@@ -1,532 +1,532 @@
-# Fallback authentication — Thiết kế phương thức xác thực dự phòng an toàn
- 
-> **Chương:** Availability  
-> **Chủ đề:** Fallback authentication
+# Fallback Authentication — Designing Safe Backup Authentication Methods
 
-**Fallback authentication** là cơ chế cho phép người dùng hoặc workload tiếp tục xác thực khi phương thức chính, thiết bị, identity provider hoặc một thành phần phụ thuộc tạm thời không khả dụng. Ví dụ: người dùng mất security key chính nhưng còn key dự phòng; ứng dụng chuyển sang IdP dự phòng khi IdP chính gặp outage; hoặc nhân viên vận hành dùng quy trình break-glass đã được kiểm soát khi hệ thống xác thực thông thường ngừng hoạt động.
+> **Chapter:** Availability  
+> **Topic:** Fallback authentication
 
-Fallback giúp tăng availability, nhưng cũng có thể tạo ra đường vòng yếu hơn phương thức chính. Nếu tài khoản quản trị dùng passkey chống phishing trong điều kiện bình thường nhưng khi gặp lỗi lại cho phép đăng nhập bằng email OTP hoặc câu hỏi bảo mật, attacker có thể chủ động gây gián đoạn để ép hệ thống hạ mức bảo đảm. Đây là **authentication downgrade**. Vì vậy, fallback phải được thiết kế như một phần của security policy và threat model, có mức bảo đảm tương đương hoặc được giới hạn theo rủi ro, thời gian, hành động và người phê duyệt.
+**Fallback authentication** is a mechanism that enables users or workloads to continue authenticating when the primary method, device, identity provider, or a dependent component is temporarily unavailable. Examples include a user who lost their primary security key using a backup key; an application switching to a standby IdP when the primary IdP suffers an outage; or an operator using a controlled break-glass procedure when normal authentication is down.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối credential, password, MFA, passkey, certificate, token, session, SSO, account recovery, risk-based authentication và availability. Người học sẽ biết phân biệt fallback authenticator với account recovery, xây dựng thứ tự ưu tiên phương thức, xử lý outage của IdP và dịch vụ phụ thuộc, giữ ranh giới tin cậy và kiểm thử các tình huống failover mà không mở ra bypass xác thực.
+Fallback increases availability, but it can also introduce a weaker path than the primary method. If an admin account normally uses a phishing-resistant passkey but falls back to email OTP or security questions upon error, an attacker can deliberately trigger disruption to force the system to lower its assurance level. This is an **authentication downgrade**. Therefore, fallbacks must be designed as part of the security policy and threat model, providing equivalent assurance or being bounded by risk, duration, action, and approver.
 
-## 1. Kết quả học tập
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting credentials, passwords, MFA, passkeys, certificates, tokens, sessions, SSO, account recovery, risk-based authentication, and availability. Learners will learn to distinguish fallback authenticators from account recovery, build method priority ordering, handle outages of IdPs and dependent services, preserve trust boundaries, and test failover scenarios without opening authentication bypasses.
 
-Sau bài học, người học có thể:
+## 1. Learning Outcomes
 
-1. Giải thích fallback authentication và phân biệt nó với retry, failover, recovery và break-glass.
-2. Xác định các thành phần có thể hỏng trong một authentication flow.
-3. Thiết kế phương thức dự phòng có mức bảo đảm phù hợp với phương thức chính và loại tài khoản.
-4. Nhận diện downgrade attack và các đường fallback yếu như SMS OTP, email OTP hoặc câu hỏi bảo mật.
-5. Xây dựng policy lựa chọn authenticator theo assurance, risk, user population và action.
-6. Thiết kế backup passkey/security key, MFA recovery và credential lifecycle an toàn.
-7. Xử lý IdP failover, JWKS/introspection outage, certificate rotation và workload identity failure.
-8. Định nghĩa fail-open, fail-closed và degraded mode theo tác động của hành động.
-9. Bảo vệ session, token, tenant context và authorization khi chuyển sang phương thức dự phòng.
-10. Xây dựng runbook, test plan và production checklist cho fallback authentication.
+After this lesson, learners can:
 
-## 2. Fallback authentication là gì?
+1. Explain fallback authentication and distinguish it from retry, failover, recovery, and break-glass.
+2. Identify components that can fail within an authentication flow.
+3. Design backup methods with assurance appropriate to the primary method and account type.
+4. Recognize downgrade attacks and weak fallback paths such as SMS OTP, email OTP, or security questions.
+5. Build authenticator selection policies based on assurance, risk, user population, and action.
+6. Design backup passkeys/security keys, MFA recovery, and secure credential lifecycles.
+7. Handle IdP failover, JWKS/introspection outages, certificate rotation, and workload identity failures.
+8. Define fail-open, fail-closed, and degraded modes according to action impact.
+9. Protect sessions, tokens, tenant context, and authorization when switching to a fallback method.
+10. Build runbooks, test plans, and production checklists for fallback authentication.
 
-Fallback authentication là một phương án xác thực thay thế được kích hoạt khi phương thức hoặc thành phần xác thực thông thường không thể hoàn tất flow. Phương án thay thế có thể là một authenticator khác đã được đăng ký, một identity provider dự phòng, một quy trình xác minh có giám sát hoặc một chế độ truy cập giới hạn.
+## 2. What Is Fallback Authentication?
 
-Ví dụ:
+Fallback authentication is an alternative authentication option activated when the normal method or authentication component cannot complete the flow. The alternative may be another registered authenticator, a backup identity provider, a supervised verification workflow, or a restricted access mode.
 
-- Người dùng không có điện thoại đang dùng security key dự phòng;
-- Laptop mất kết nối với platform authenticator nhưng người dùng có roaming security key;
-- IdP chính gặp sự cố và tổ chức chuyển sang IdP dự phòng đã được cấu hình, có mapping danh tính và trust anchor rõ ràng;
-- Nhân viên trực vận hành dùng tài khoản break-glass độc lập để khôi phục dịch vụ identity;
-- Dịch vụ workload không lấy được credential ngắn hạn và chuyển sang quy trình cấp lại qua workload identity control plane.
+Examples:
 
-Fallback phải được định nghĩa trước. Không nên để người dùng hoặc service tự chọn bất kỳ phương thức yếu hơn nào khi phương thức chính thất bại.
+- A user without their phone uses a backup security key;
+- A laptop loses connectivity to its platform authenticator, but the user has a roaming security key;
+- The primary IdP suffers an outage and the organization switches to a pre-configured backup IdP with explicit identity mapping and trust anchors;
+- On-call operators use an independent break-glass account to restore identity services;
+- A workload service cannot obtain short-lived credentials and falls back to re-issuance via the workload identity control plane.
 
-### 2.1. Fallback không phải retry
+Fallbacks must be defined upfront. Users or services must never be allowed to arbitrarily pick any weaker method whenever the primary method fails.
 
-Retry là thử lại cùng một phương thức hoặc request sau lỗi tạm thời, ví dụ gửi lại challenge sau timeout. Fallback chuyển sang phương thức hoặc thành phần thay thế, ví dụ dùng security key thứ hai thay vì platform authenticator.
+### 2.1. Fallback Is Not Retry
 
-Retry không được tạo thêm challenge vô hạn, bỏ qua rate limit hoặc làm một transaction được thực thi nhiều lần.
+Retry means attempting the same method or request again after a transient error, such as resending a challenge after a timeout. Fallback switches to an alternative method or component, such as using a second security key instead of a platform authenticator.
 
-### 2.2. Fallback không phải recovery
+Retries must not generate unbounded challenges, bypass rate limits, or cause a transaction to execute multiple times.
 
-Recovery là quy trình khôi phục quyền kiểm soát tài khoản khi người dùng mất hoặc không còn sử dụng được credential đã đăng ký. Recovery có thể cần identity proofing, approval, thời gian chờ, thông báo và thu hồi credential cũ.
+### 2.2. Fallback Is Not Recovery
 
-Fallback thường sử dụng một authenticator dự phòng đã đăng ký trước đó. Nếu người dùng không còn phương thức dự phòng, hệ thống chuyển sang recovery policy chứ không tự động coi email hoặc SMS là fallback tương đương.
+Recovery is the process of regaining control of an account when a user loses or can no longer use registered credentials. Recovery may require identity proofing, approvals, waiting periods, notifications, and revoking old credentials.
 
-### 2.3. Fallback không phải failover
+Fallback typically uses a previously registered backup authenticator. If the user has no backup method remaining, the system transitions to the recovery policy rather than automatically treating email or SMS as an equivalent fallback.
 
-Failover là chuyển một thành phần hạ tầng sang instance/region/provider khác để duy trì dịch vụ. Fallback authentication là lựa chọn phương thức hoặc trust path thay thế. Một hệ thống có thể failover IdP nhưng vẫn cần xác thực người dùng bằng cùng authenticator và policy.
+### 2.3. Fallback Is Not Failover
 
-### 2.4. Fallback không phải break-glass
+Failover is shifting an infrastructure component to another instance/region/provider to maintain service. Fallback authentication is selecting an alternative method or trust path. A system may fail over an IdP while still requiring users to authenticate with the same authenticators and policies.
 
-Break-glass là quyền truy cập khẩn cấp có phạm vi hẹp, dành cho tình huống đặc biệt và có giám sát/approval. Nó không phải phương thức đăng nhập tiện lợi thường ngày. Break-glass cần credential độc lập, lưu trữ an toàn, thời hạn, audit và diễn tập.
+### 2.4. Fallback Is Not Break-Glass
 
-## 3. Availability và security là hai mục tiêu phải cân bằng
+Break-glass is tightly scoped emergency access reserved for exceptional situations with supervision/approval. It is not a convenient everyday login method. Break-glass requires independent credentials, secure storage, time limits, auditing, and drills.
 
-Authentication là control bảo vệ dữ liệu và chức năng. Khi nó ngừng hoạt động, người dùng có thể không truy cập được dịch vụ. Nhưng cho phép mọi người đi qua một phương thức yếu hơn để khôi phục availability có thể gây account takeover.
+## 3. Availability and Security Must Be Balanced
 
-Một policy tốt phân loại hành động theo tác động:
+Authentication is a control protecting data and functionality. When it stops working, users may lose access to the service. However, letting everyone pass through a weaker method to restore availability can cause account takeover.
 
-| Hành động | Mức kiểm soát fallback gợi ý |
+A sound policy classifies actions by impact:
+
+| Action | Suggested Fallback Control Level |
 | --- | --- |
-| Xem nội dung công khai | Có thể cho phép chế độ không đăng nhập |
-| Xem dữ liệu cá nhân thông thường | Cần xác thực hợp lệ; fallback phải giữ policy account |
-| Xem/sửa dữ liệu nhạy cảm | Yêu cầu authenticator đủ assurance và session phù hợp |
-| Thêm/gỡ authenticator | Reauthentication/step-up và notification |
-| Thay recovery channel | Step-up, approval hoặc delay theo risk |
-| Cấp quyền admin | Phương thức chống phishing, approval và audit |
-| Xuất dữ liệu hàng loạt | Step-up gần thời điểm thao tác và policy riêng |
-| Thay đổi khóa/signing key | Quy trình đặc quyền, dual control và kiểm tra ngoài băng |
-| Break-glass vận hành | Chỉ tài khoản được chỉ định, scope hẹp, TTL và review sau sự kiện |
+| View public content | May allow unauthenticated mode |
+| View normal personal data | Requires valid authentication; fallback must preserve account policy |
+| View/edit sensitive data | Requires sufficient authenticator assurance and appropriate session |
+| Add/remove authenticators | Re-authentication/step-up and notification |
+| Change recovery channel | Step-up, approval, or risk-based delay |
+| Grant admin privileges | Phishing-resistant method, approval, and audit |
+| Bulk data export | Recent step-up near time of action and dedicated policy |
+| Rotate keys/signing keys | Privileged workflow, dual control, and out-of-band verification |
+| Operational break-glass | Designated accounts only, narrow scope, TTL, and post-incident review |
 
-### 3.1. Availability không có nghĩa là luôn phải cho đăng nhập
+### 3.1. Availability Does Not Mean Always Allowing Sign-In
 
-Một số hành động có thể được trì hoãn khi không thể xác minh danh tính đủ mạnh. Ví dụ, nếu cả passkey và phương thức dự phòng của admin đều không dùng được, hệ thống có thể từ chối cấp quyền admin trong thời gian outage và yêu cầu quy trình break-glass có approval.
+Certain actions can be deferred when sufficiently strong identity verification is unavailable. For example, if both an admin's passkey and backup method are unusable, the system can deny admin privilege grants during the outage and require an approved break-glass workflow.
 
-### 3.2. Đặt mục tiêu dịch vụ riêng
+### 3.2. Setting Dedicated Service Objectives
 
-Định nghĩa SLO cho:
-- Availability của login endpoint;
-- Availability của IdP và MFA provider;
-- Thời gian cấp lại authenticator;
-- Thời gian xử lý recovery;
-- Thời gian phát hiện fallback activation;
-- Tỷ lệ login hoàn tất bằng phương thức dự phòng;
-- Tỷ lệ fallback bị từ chối do policy hoặc risk.
+Define SLOs for:
+- Login endpoint availability;
+- IdP and MFA provider availability;
+- Authenticator re-issuance time;
+- Recovery processing time;
+- Fallback activation detection time;
+- Ratio of logins completed using fallback methods;
+- Ratio of fallbacks rejected by policy or risk.
 
-Không chỉ đo tỷ lệ login thành công; cần đo cả mức bảo đảm và số lần fallback được dùng.
+Do not measure only login success rates; also measure assurance levels and how often fallbacks are used.
 
-## 4. Threat model cho fallback
+## 4. Threat Model for Fallbacks
 
-Fallback tạo thêm đường đi tới cùng tài khoản hoặc resource. Attacker có thể nhắm vào đường ít được bảo vệ nhất.
+Fallbacks create additional paths to the same account or resource. Attackers can target the least-protected path.
 
-### 4.1. Các mục tiêu của attacker
+### 4.1. Attacker Objectives
 
-- Chủ động làm gián đoạn phương thức chính để buộc người dùng dùng fallback;
-- Tìm endpoint fallback yếu hơn và gọi trực tiếp;
-- Lạm dụng email/SMS recovery để chiếm tài khoản;
-- Social-engineer helpdesk để thêm authenticator;
-- Dùng IdP dự phòng có mapping hoặc policy yếu;
-- Replay challenge hoặc token từ một flow fallback;
-- Khai thác cache/stale session khi chuyển provider;
-- Lạm dụng break-glass credential hoặc quy trình emergency;
-- Dùng outage để che giấu hoạt động compromise.
+- Deliberately disrupt the primary method to force users onto a fallback;
+- Locate weaker fallback endpoints and call them directly;
+- Abuse email/SMS recovery to take over accounts;
+- Social-engineer helpdesk staff into adding an authenticator;
+- Exploit a backup IdP with weak mapping or policies;
+- Replay challenges or tokens from a fallback flow;
+- Exploit caches/stale sessions during provider switches;
+- Abuse break-glass credentials or emergency procedures;
+- Use outages as cover for compromise activity.
 
-### 4.2. Các trust boundary
+### 4.2. Trust Boundaries
 
-- Người dùng và thiết bị;
-- Browser/app và authenticator;
-- RP/application và IdP;
-- Primary provider và backup provider;
-- Gateway và backend;
-- Control plane và workload;
-- Helpdesk/operator và người yêu cầu recovery;
-- Kênh notification độc lập;
-- Session/token issuer và resource server.
+- User and device;
+- Browser/app and authenticator;
+- RP/application and IdP;
+- Primary provider and backup provider;
+- Gateway and backend;
+- Control plane and workload;
+- Helpdesk/operator and recovery requester;
+- Independent notification channel;
+- Session/token issuer and resource server.
 
-Mỗi boundary cần bằng chứng xác thực, policy, audit và cơ chế thu hồi.
+Every boundary requires authentication evidence, policy, auditing, and revocation mechanisms.
 
-### 4.3. Downgrade attack
+### 4.3. Downgrade Attacks
 
-Downgrade xảy ra khi hệ thống chấp nhận phương thức hoặc policy có assurance thấp hơn do phương thức mạnh hơn thất bại, bị attacker làm gián đoạn hoặc bị cấu hình sai.
+Downgrade occurs when a system accepts a lower-assurance method or policy because the stronger method failed, was disrupted by an attacker, or was misconfigured.
 
-Ví dụ: passkey bị timeout, trang đăng nhập hiện nút “Dùng email để nhận mã” và cho phép mã đó cấp cùng quyền admin. Nếu email account bị chiếm, attacker có thể vượt qua phishing-resistant authentication bằng con đường yếu hơn.
+Example: a passkey times out, the login page shows a "Use email to get a code" button, and allows that code to grant the same admin privileges. If the email account is compromised, an attacker can bypass phishing-resistant authentication through the weaker path.
 
-## 5. Phân loại tình huống cần fallback
+## 5. Classifying Situations Requiring Fallback
 
-| Tình huống | Loại lỗi | Phương án phù hợp |
+| Scenario | Failure Type | Appropriate Approach |
 | --- | --- | --- |
-| Security key chính bị mất | Mất authenticator | Dùng key dự phòng đã đăng ký; nếu không có thì recovery |
-| Platform authenticator không khả dụng | Thiết bị/platform | Roaming security key hoặc authenticator khác đã đăng ký |
-| Điện thoại hết pin | Thiết bị không sẵn sàng | Backup key hoặc recovery code theo policy |
-| TOTP app không đồng bộ thời gian | Lỗi thiết bị/cấu hình | Đồng bộ thời gian, dùng authenticator dự phòng |
-| SMS provider outage | Phụ thuộc viễn thông | Dùng phương thức độc lập đã đăng ký; không tự hạ sang email yếu |
-| IdP chính outage | Provider availability | Failover IdP đã tin cậy hoặc chế độ giới hạn |
-| JWKS endpoint outage | Key discovery | Dùng key đã cache còn trong policy; không tin key mới chưa xác minh |
-| Introspection outage | Token state lookup | Cache có TTL được duyệt hoặc fail closed theo risk |
-| Certificate hết hạn | Credential lifecycle | Rotation/cấp lại qua PKI; không bỏ qua certificate validation |
-| Workload identity service outage | Machine identity | Cache credential ngắn hạn theo policy hoặc khôi phục control plane |
-| Session store outage | Session availability | Failover store; không chấp nhận session không xác minh |
-| MFA provider outage | Second-factor service | Authenticator độc lập đã đăng ký hoặc giới hạn action |
-| Recovery channel mất | Account recovery | Identity proofing/helpdesk có kiểm soát |
-| Admin emergency | Operational emergency | Break-glass riêng và review sau sự kiện |
+| Primary security key lost | Lost authenticator | Use registered backup key; if none, recovery |
+| Platform authenticator unavailable | Device/platform | Roaming security key or other registered authenticator |
+| Phone battery dead | Device unavailable | Backup key or recovery code per policy |
+| TOTP app out of time sync | Device/config error | Sync time, use backup authenticator |
+| SMS provider outage | Telecom dependency | Use independent registered method; do not drop to weak email |
+| Primary IdP outage | Provider availability | Pre-trusted failover IdP or restricted mode |
+| JWKS endpoint outage | Key discovery | Use policy-valid cached keys; do not trust unverified new keys |
+| Introspection outage | Token state lookup | Approved TTL cache or fail closed by risk |
+| Certificate expired | Credential lifecycle | Rotate/re-issue via PKI; do not skip certificate validation |
+| Workload identity service outage | Machine identity | Policy-bound short-lived cached credential or restore control plane |
+| Session store outage | Session availability | Failover store; never accept unverified sessions |
+| MFA provider outage | Second-factor service | Independent registered authenticator or restrict actions |
+| Recovery channel lost | Account recovery | Controlled identity proofing/helpdesk |
+| Admin emergency | Operational emergency | Dedicated break-glass and post-incident review |
 
-## 6. Assurance và thứ tự ưu tiên phương thức
+## 6. Assurance and Method Priority Ordering
 
-Không phải phương thức nào cũng có mức bảo đảm giống nhau. Policy cần phân loại theo khả năng chống phishing, khả năng ràng buộc với thiết bị/kênh, xác minh người dùng, khả năng chống replay, độ độc lập giữa các factor và cách credential được khôi phục.
+Not all methods carry the same assurance. Policies must classify methods by phishing resistance, device/channel binding, user verification, replay resistance, factor independence, and credential recovery strength.
 
-### 6.1. Ví dụ phân nhóm
+### 6.1. Example Grouping
 
-| Nhóm | Ví dụ | Ghi chú |
+| Group | Examples | Notes |
 | --- | --- | --- |
-| Phishing-resistant public-key | Passkey/WebAuthn, FIDO2 security key | Ràng buộc RP/origin khi triển khai đúng |
-| Certificate/channel-bound | mTLS client certificate, smart card | Cần PKI, hostname và key validation đúng |
-| OTP-based | TOTP, SMS OTP, email OTP | Có thể bị phishing/relay; không mặc định chống phishing |
-| Knowledge-based | Password, PIN từ xa, câu hỏi bảo mật | Có rủi ro phishing, reuse hoặc đoán |
-| Recovery artifact | Recovery code, recovery key | Dùng một lần/giới hạn; bảo vệ như credential nhạy cảm |
-| Human-assisted recovery | Helpdesk/identity proofing | Cần proofing, approval, audit và chống social engineering |
+| Phishing-resistant public-key | Passkeys/WebAuthn, FIDO2 security keys | RP/origin bound when properly implemented |
+| Certificate/channel-bound | mTLS client certificates, smart cards | Requires proper PKI, hostname, and key validation |
+| OTP-based | TOTP, SMS OTP, email OTP | Vulnerable to real-time phishing/relay; not phishing-resistant by default |
+| Knowledge-based | Passwords, remote PINs, security questions | Risk of phishing, reuse, or guessing |
+| Recovery artifacts | Recovery codes, recovery keys | Single-use/bounded; protect as sensitive credentials |
+| Human-assisted recovery | Helpdesk/identity proofing | Requires proofing, approval, audit, and anti-social-engineering |
 
-Không suy ra một mức AAL hoặc assurance chính thức chỉ từ tên phương thức. Mức bảo đảm phụ thuộc toàn bộ quy trình enrollment, authenticator, verifier, session, recovery và policy. Nếu tổ chức sử dụng tiêu chuẩn assurance cụ thể, phải ánh xạ theo đúng yêu cầu tiêu chuẩn và triển khai thực tế.
+Do not infer a formal AAL or assurance level from a method's name alone. Assurance depends on the entire enrollment, authenticator, verifier, session, recovery, and policy lifecycle. If an organization adopts a specific assurance standard, map against the exact standard requirements and actual implementation.
 
-### 6.2. Không tự động hạ assurance
+### 6.2. Never Automatically Lower Assurance
 
-Nếu action yêu cầu phishing-resistant authentication, fallback cũng phải đáp ứng policy tương ứng hoặc action phải bị hạn chế. Không cho password/TOTP/email OTP thay thế passkey chỉ vì người dùng bấm “không dùng được passkey”.
+If an action requires phishing-resistant authentication, any fallback must also satisfy that policy or the action must be restricted. Never allow password/TOTP/email OTP to replace a passkey simply because the user clicks "can't use passkey."
 
-### 6.3. Độc lập giữa các phương thức
+### 6.3. Independence Between Methods
 
-Hai phương thức dự phòng không nên cùng phụ thuộc vào một điểm hỏng duy nhất. Ví dụ, passkey trên điện thoại và TOTP trên cùng điện thoại có thể cùng mất khi thiết bị bị mất. Một security key được cất tách biệt có thể giảm phụ thuộc chung.
+Two backup methods should not share a single point of failure. For example, a passkey on a phone and TOTP on the same phone can both be lost if the phone is lost. A separately stored security key reduces shared failure risk.
 
-## 7. Thiết kế fallback cho passkey và security key
+## 7. Designing Fallbacks for Passkeys and Security Keys
 
-Passkey/WebAuthn có khả năng chống phishing nhờ RP ID/origin binding. Fallback cần giữ đặc tính này nếu policy yêu cầu.
+Passkeys/WebAuthn resist phishing through RP ID/origin binding. Fallbacks must preserve this property when required by policy.
 
-### 7.1. Nhiều passkey đã đăng ký
+### 7.1. Multiple Registered Passkeys
 
-Người dùng có thể đăng ký:
-- Passkey trên thiết bị cá nhân;
-- Passkey trên thiết bị thứ hai;
-- Security key vật lý dự phòng;
-- Passkey đồng bộ qua hệ sinh thái được tổ chức chấp nhận.
+Users can register:
+- A passkey on a personal device;
+- A passkey on a second device;
+- A backup physical security key;
+- Synced passkeys through an organization-approved ecosystem.
 
-Mỗi credential cần credential ID, public key, trạng thái, thời điểm tạo, last-used metadata phù hợp và nhãn thiết bị do người dùng nhận biết. Không lưu private key của passkey tại RP.
+Each credential requires a credential ID, public key, status, creation timestamp, appropriate last-used metadata, and a user-recognizable device label. Never store passkey private keys at the RP.
 
-### 7.2. Key dự phòng
+### 7.2. Backup Keys
 
-Với account đặc quyền, khuyến nghị có key dự phòng được lưu tách biệt. Key dự phòng cần:
-- Đăng ký trước khi xảy ra sự cố;
-- Được kiểm tra định kỳ;
-- Có inventory/owner;
-- Không dùng chung giữa nhiều người;
-- Có quy trình thu hồi khi mất;
-- Có notification khi được sử dụng lần đầu sau thời gian dài.
+For privileged accounts, maintaining a separately stored backup key is recommended. Backup keys should be:
+- Registered before an incident occurs;
+- Tested periodically;
+- Tracked with inventory/owner;
+- Never shared across multiple people;
+- Covered by a revocation process if lost;
+- Monitored with alerts upon first use after a long period.
 
-### 7.3. Synced passkey
+### 7.3. Synced Passkeys
 
-Synced passkey có thể giúp người dùng tiếp tục đăng nhập trên thiết bị khác, nhưng mức bảo đảm phụ thuộc tài khoản đồng bộ, cơ chế bảo vệ khóa và recovery của nền tảng. Nếu tài khoản nền tảng bị chiếm, attacker có thể có đường tới passkey đã đồng bộ. Cần đưa account sync provider vào threat model.
+Synced passkeys help users keep signing in across devices, but assurance depends on the sync account, key protection, and platform recovery mechanisms. If the platform account is compromised, an attacker may reach synced passkeys. Include the sync account provider in the threat model.
 
-### 7.4. Không fallback sang OTP mà không xét policy
+### 7.4. Never Fall Back to OTP Without Policy Evaluation
 
-Nếu security policy yêu cầu phishing resistance, TOTP hoặc SMS không phải fallback tương đương. Có thể dùng recovery có kiểm soát để cấp lại passkey sau identity proofing, nhưng không nên cấp cùng quyền ngay chỉ bằng OTP yếu.
+If security policy mandates phishing resistance, TOTP or SMS is not an equivalent fallback. Controlled recovery may be used to re-issue a passkey after identity proofing, but the same privileges should not be granted immediately via weak OTP alone.
 
-## 8. Thiết kế fallback cho MFA
+## 8. Designing Fallbacks for MFA
 
-MFA thường có nhiều factor nhưng khả năng độc lập và chống phishing khác nhau.
+MFA often combines multiple factors, but their independence and phishing resistance vary.
 
-### 8.1. Backup factor đã đăng ký
+### 8.1. Registered Backup Factors
 
-Ví dụ:
-- Security key thứ hai;
-- Passkey khác;
-- TOTP authenticator dự phòng;
-- Recovery code;
-- Hardware token theo policy.
+Examples:
+- A second security key;
+- Another passkey;
+- A backup TOTP authenticator;
+- Recovery codes;
+- A hardware token per policy.
 
-Chọn factor dự phòng theo risk của account. Với admin, không nên coi email hoặc SMS là phương án mặc định chỉ vì thuận tiện.
+Select backup factors according to account risk. For admins, email or SMS should not be the default option merely for convenience.
 
-### 8.2. Recovery code
+### 8.2. Recovery Codes
 
-Recovery code nên:
-- Có entropy đủ cao;
-- Chỉ hiển thị một lần khi tạo;
-- Lưu dưới dạng verifier/hash phía server;
-- Có thể dùng một lần;
-- Có trạng thái consumed/revoked;
-- Được thay mới khi nghi lộ;
-- Không gửi trong email hoặc log;
-- Được người dùng cất an toàn ngoài thiết bị chính.
+Recovery codes should:
+- Have sufficiently high entropy;
+- Be displayed only once upon generation;
+- Be stored server-side as verifiers/hashes;
+- Be single-use;
+- Track consumed/revoked state;
+- Be rotated upon suspected exposure;
+- Never be sent via email or logged;
+- Be stored securely off the user's primary device.
 
-Nếu hệ thống tạo nhiều code, mỗi code phải có trạng thái tiêu thụ riêng. Không chấp nhận reuse và không để response tiết lộ số code còn lại trước khi xác minh phù hợp.
+If the system generates multiple codes, each code must track its own consumed state. Reject reuse and avoid revealing how many codes remain before proper verification.
 
-### 8.3. TOTP fallback
+### 8.3. TOTP Fallback
 
-TOTP có thể hữu ích khi platform authenticator không sẵn sàng, nhưng mã có thể bị phishing/relay theo thời gian thực. Nếu được phép, chỉ dùng cho action có risk phù hợp; yêu cầu step-up hoặc giới hạn session khi policy cần. Không quảng bá TOTP là phishing-resistant.
+TOTP can help when a platform authenticator is unavailable, though codes can be phished/relayed in real time. Where permitted, use it only for actions with appropriate risk; require step-up or limit sessions when policy dictates. Never market TOTP as phishing-resistant.
 
-### 8.4. SMS/email OTP
+### 8.4. SMS/Email OTP
 
-SMS và email phụ thuộc vào SIM, mailbox, carrier, forwarding và khả năng bị social engineering. Chỉ dùng khi threat model chấp nhận, có rate limit và kiểm soát recovery. Với admin hoặc dữ liệu nhạy cảm, nên có phương án mạnh hơn.
+SMS and email depend on SIMs, mailboxes, carriers, forwarding, and social engineering resistance. Use them only when accepted by the threat model, with rate limits and recovery controls. For admins or sensitive data, use stronger options.
 
-## 9. Fallback cho password và credential knowledge-based
+## 9. Fallbacks for Passwords and Knowledge-Based Credentials
 
-Password có thể là phương thức chính hoặc phương án khẩn cấp, nhưng password không tự tạo ra phishing resistance.
+Passwords may serve as a primary or emergency method, but passwords do not provide phishing resistance on their own.
 
-### 9.1. Password fallback
+### 9.1. Password Fallback
 
-Nếu ứng dụng hỗ trợ password fallback cho tài khoản passkey:
-- Phải có policy rõ ràng;
-- Password cần hash bằng KDF phù hợp;
-- Rate limit và breached-password controls;
-- MFA/step-up theo risk;
-- Không tiết lộ account state;
-- Có audit khi password fallback được sử dụng;
-- Không cho password fallback cấp action yêu cầu phishing-resistant authentication.
+If an application supports password fallback for passkey accounts:
+- Maintain an explicit policy;
+- Hash passwords with an appropriate KDF;
+- Enforce rate limiting and breached-password controls;
+- Require MFA/step-up based on risk;
+- Do not leak account state;
+- Audit whenever password fallback is used;
+- Do not let password fallback authorize actions requiring phishing-resistant authentication.
 
-### 9.2. Không dùng câu hỏi bảo mật
+### 9.2. Never Use Security Questions
 
-Câu hỏi như tên thú cưng, trường học hoặc ngày sinh thường có thể đoán, tìm trên mạng hoặc thu thập qua social engineering. Không dùng chúng như fallback đủ mạnh để khôi phục account.
+Questions such as pet names, schools, or dates of birth are often guessable, searchable online, or obtainable via social engineering. Never use them as a strong-enough fallback for account recovery.
 
-### 9.3. Không gửi password tạm qua email
+### 9.3. Never Email Temporary Passwords
 
-Nếu cần đặt lại password, dùng recovery transaction một lần, TTL ngắn, purpose binding và thông báo qua kênh đã xác minh. Không gửi password tạm hoặc credential dùng chung.
+If a password must be reset, use a one-time recovery transaction with a short TTL, purpose binding, and notification over a verified channel. Never send temporary passwords or shared credentials.
 
-## 10. Fallback khi Identity Provider gặp sự cố
+## 10. Fallbacks During Identity Provider Outages
 
-IdP outage có thể khiến nhiều ứng dụng không xác thực được người dùng. Có thể dùng IdP dự phòng, nhưng failover identity không đơn giản là đổi URL.
+An IdP outage can prevent many applications from authenticating users. A backup IdP can be used, but identity failover is not as simple as swapping a URL.
 
-### 10.1. Các yêu cầu trước khi failover
+### 10.1. Pre-Failover Requirements
 
-- Backup IdP đã được cấu hình và kiểm thử;
-- Issuer và signing key được trust theo cấu hình riêng;
-- Subject mapping ổn định, không chỉ dựa vào email;
-- Audience/client registration phù hợp;
-- Authentication context và MFA policy tương đương;
-- Redirect URI, state, nonce và callback được bảo vệ;
-- Logout, session revocation và account disable được đồng bộ;
-- Tenant/organization mapping không bị thay đổi ngoài ý muốn;
-- Audit cho biết IdP nào đã xác thực user.
+- Backup IdP is pre-configured and tested;
+- Issuer and signing keys are trusted under dedicated configuration;
+- Subject mapping is stable and does not rely solely on email;
+- Audience/client registrations are aligned;
+- Authentication context and MFA policies are equivalent;
+- Redirect URIs, `state`, `nonce`, and callbacks are protected;
+- Logout, session revocation, and account disable state are synchronized;
+- Tenant/organization mappings cannot shift unintentionally;
+- Audits record which IdP authenticated the user.
 
-### 10.2. Không tự động tin IdP bất kỳ
+### 10.2. Never Automatically Trust Arbitrary IdPs
 
-Không nhận token từ issuer mới chỉ vì IdP chính không phản hồi. Trust anchor phải được đăng ký trước, key phải được xác minh và mapping danh tính phải có chủ đích.
+Never accept tokens from a new issuer merely because the primary IdP is unresponsive. Trust anchors must be pre-registered, keys verified, and identity mappings intentional.
 
-### 10.3. Subject mapping
+### 10.3. Subject Mapping
 
-Trong OIDC, subject thường chỉ duy nhất trong phạm vi issuer. Cặp issuer + subject là định danh quan trọng; không tự động liên kết hai account chỉ vì email giống nhau. Email có thể đổi, tái sử dụng hoặc chưa được xác minh.
+In OIDC, `sub` is typically unique only within an issuer's scope. The `(issuer, subject)` pair is the critical identifier; never automatically link two accounts solely because emails match. Email addresses can change, be recycled, or remain unverified.
 
-### 10.4. Failover có thể làm mất session
+### 10.4. Failover May Invalidate Sessions
 
-Session do IdP chính tạo không tự động hợp lệ ở IdP dự phòng. Có thể cần đăng nhập lại. Không bỏ qua xác minh chỉ để giữ session liên tục. Nếu có federation/session bridging, phải có trust contract và kiểm thử riêng.
+Sessions created by the primary IdP are not automatically valid on the backup IdP. Re-login may be required. Never skip verification just to keep sessions continuous. If federation/session bridging exists, it requires a dedicated trust contract and testing.
 
-## 11. JWKS, introspection và token validation khi outage
+## 11. JWKS, Introspection, and Token Validation During Outages
 
-### 11.1. JWKS cache
+### 11.1. JWKS Caching
 
-Resource server có thể cache public key đã lấy từ JWKS endpoint để xác minh JWT khi endpoint tạm thời không khả dụng. Chỉ dùng key đã được lấy từ issuer tin cậy và còn trong policy cache. Không tin một key mới chỉ vì JWT header chứa kid hoặc jku.
+Resource servers can cache public keys fetched from the JWKS endpoint to verify JWTs when the endpoint is temporarily unreachable. Use only keys fetched from a trusted issuer that remain within the cache policy. Never trust a new key solely because the JWT header carries a `kid` or `jku`.
 
-### 11.2. Key rotation
+### 11.2. Key Rotation
 
-Khi issuer rotate signing key, verifier cần hỗ trợ overlap và refresh JWKS theo policy. Nếu endpoint outage xảy ra trong lúc key mới chưa được biết, token ký bằng key mới có thể không xác minh được. Không tắt signature validation để phục vụ availability.
+When an issuer rotates signing keys, verifiers must support overlap and policy-driven JWKS refreshes. If an endpoint outage occurs before a new key is known, tokens signed with the new key may fail verification. Never disable signature validation to preserve availability.
 
-### 11.3. Introspection outage
+### 11.3. Introspection Outages
 
-Với opaque token, introspection có thể là nguồn kiểm tra trạng thái active. Cache kết quả có TTL giới hạn. Khi outage:
-- Action ít rủi ro có thể dùng kết quả cache còn hiệu lực nếu policy cho phép;
-- Action nhạy cảm cần fail closed hoặc yêu cầu xác thực lại;
-- Không coi mọi opaque token là active chỉ vì endpoint lỗi;
-- Ghi rõ degraded mode và thời gian áp dụng.
+For opaque tokens, introspection may be the source for active status. Cache results with bounded TTLs. During an outage:
+- Low-risk actions may use valid cached results if policy permits;
+- Sensitive actions must fail closed or require re-authentication;
+- Never treat all opaque tokens as active simply because the endpoint failed;
+- Explicitly record degraded mode and its active duration.
 
-### 11.4. Token expiry
+### 11.4. Token Expiry
 
-Không kéo dài exp tùy tiện khi IdP outage. Nếu cần session continuity, thiết kế refresh token rotation, grace period và sender constraint trước; không chấp nhận token hết hạn chỉ vì không thể gọi issuer.
+Never arbitrarily extend `exp` during an IdP outage. If session continuity is needed, design refresh token rotation, grace periods, and sender constraints in advance; do not accept expired tokens simply because the issuer cannot be reached.
 
-## 12. Fallback cho certificate và workload identity
+## 12. Fallbacks for Certificates and Workload Identities
 
-Certificate-based authentication và workload identity cần cơ chế dự phòng để tránh gián đoạn service mà không bỏ qua xác minh peer.
+Certificate-based authentication and workload identities need backup mechanisms to avoid service disruption without skipping peer verification.
 
-### 12.1. Certificate rotation
+### 12.1. Certificate Rotation
 
-Khi certificate sắp hết hạn:
-- Cấp certificate mới trước khi certificate cũ hết hạn;
-- Cho phép overlap ngắn có kiểm soát;
-- Kiểm tra SAN/EKU/identity mapping;
-- Xác minh chain và revocation;
-- Gỡ certificate cũ sau khi rollout hoàn tất.
+When a certificate nears expiration:
+- Issue the new certificate before the old one expires;
+- Allow a brief, controlled overlap;
+- Validate SAN/EKU/identity mappings;
+- Verify chains and revocation;
+- Retire the old certificate once rollout completes.
 
-Nếu CA không khả dụng, không bỏ qua chain validation hoặc chấp nhận certificate self-signed không được trust. Dùng quy trình PKI dự phòng đã phê duyệt.
+If the CA is unavailable, never bypass chain validation or accept untrusted self-signed certificates. Follow approved backup PKI procedures.
 
-### 12.2. Workload identity
+### 12.2. Workload Identity
 
-Workload có thể nhận credential ngắn hạn từ platform identity service. Khi control plane outage, có thể dùng credential đã cấp và còn hạn theo policy. Không lưu một shared static secret vô thời hạn làm fallback cho mọi workload.
+Workloads can obtain short-lived credentials from a platform identity service. During a control plane outage, already-issued unexpired credentials may be used per policy. Never store an indefinite shared static secret as a fallback for all workloads.
 
-### 12.3. Service-to-service fallback
+### 12.3. Service-to-Service Fallbacks
 
-Nếu service A không thể lấy token cho service B, không gửi user token có audience khác hoặc dùng admin service account chung. Chỉ sử dụng alternate credential có audience, scope, actor và expiry đúng với operation.
+If service A cannot obtain a token for service B, never forward a user token with a different audience or switch to a shared admin service account. Use only an alternate credential whose audience, scope, actor, and expiry fit the operation.
 
-## 13. Fail-open, fail-closed và degraded mode
+## 13. Fail-Open, Fail-Closed, and Degraded Modes
 
-Ba chiến lược có trade-off khác nhau.
+The three strategies carry distinct trade-offs.
 
-- **Fail-closed:** từ chối xác thực/operation khi không thể xác minh điều kiện cần thiết.
-- **Fail-open:** cho phép tiếp tục dù một control không thể xác minh.
-- **Degraded mode:** chỉ cho phép một tập chức năng hạn chế với điều kiện và thời hạn được định nghĩa.
+- **Fail-closed:** deny authentication/operations when required conditions cannot be verified.
+- **Fail-open:** allow execution to proceed even when a control cannot be verified.
+- **Degraded mode:** permit only a restricted set of functions with defined conditions and duration.
 
-| Tình huống | Hướng xử lý thường phù hợp |
+| Scenario | Usually Appropriate Behavior |
 | --- | --- |
-| Không xác minh được password hoặc passkey | Fail closed |
-| IdP outage, nội dung công khai | Có thể tiếp tục không cần auth |
-| IdP outage, đọc dữ liệu nhạy cảm | Fail closed hoặc dùng trust path dự phòng đã kiểm thử |
-| JWKS outage với key đã cache hợp lệ | Có thể xác minh theo cache policy |
-| Introspection outage cho action đặc quyền | Fail closed |
-| MFA provider outage | Dùng authenticator độc lập đã đăng ký hoặc giới hạn action |
-| Certificate validation lỗi | Fail closed |
-| Risk engine outage | Policy dự phòng được phê duyệt; action rủi ro cao fail closed |
-| Audit pipeline outage | Có thể tạm ngừng action đặc quyền nếu không bảo đảm audit |
-| Session store outage | Failover store; không bỏ qua session validation |
+| Password or passkey cannot be verified | Fail closed |
+| IdP outage, public content | May continue without auth |
+| IdP outage, reading sensitive data | Fail closed or use tested backup trust path |
+| JWKS outage with valid cached keys | May verify per cache policy |
+| Introspection outage for privileged action | Fail closed |
+| MFA provider outage | Use registered independent authenticator or restrict actions |
+| Certificate validation failure | Fail closed |
+| Risk engine outage | Approved fallback policy; high-risk actions fail closed |
+| Audit pipeline outage | May pause privileged actions if audit cannot be guaranteed |
+| Session store outage | Failover store; never bypass session validation |
 
-### 13.1. Phân loại theo action
+### 13.1. Classifying by Action
 
-Không nên áp dụng một fail mode cho toàn bộ ứng dụng. Xem xét:
-- Độ nhạy cảm dữ liệu;
-- Mức quyền của principal;
-- Khả năng đảo ngược action;
-- Phạm vi tác động;
-- Mức assurance đã có;
-- Khả năng audit;
-- Thời gian outage;
-- Sự tồn tại của alternate trust path.
+Do not apply one fail mode across the entire application. Consider:
+- Data sensitivity;
+- Principal privilege level;
+- Reversibility of the action;
+- Blast radius;
+- Existing assurance level;
+- Audit capability;
+- Outage duration;
+- Existence of an alternate trust path.
 
-### 13.2. Degraded mode có giới hạn
+### 13.2. Bounded Degraded Mode
 
-Một degraded mode cần định nghĩa:
-- Nhóm user được phép;
-- Endpoint/resource được phép;
-- Hành động bị cấm;
-- Assurance tối thiểu;
-- Thời gian tối đa;
-- Owner và approver;
-- Monitoring riêng;
-- Điều kiện tự tắt và rollback.
+A degraded mode must define:
+- Permitted user groups;
+- Permitted endpoints/resources;
+- Prohibited actions;
+- Minimum assurance;
+- Maximum duration;
+- Owner and approver;
+- Dedicated monitoring;
+- Auto-exit conditions and rollback.
 
-Không để degraded mode trở thành cấu hình vĩnh viễn.
+Never let degraded mode become a permanent configuration.
 
-## 14. Session và token trong fallback flow
+## 14. Sessions and Tokens in Fallback Flows
 
-Chuyển phương thức xác thực không được làm mất ràng buộc giữa principal, session, assurance và action.
+Switching authentication methods must not break the bindings between principal, session, assurance, and action.
 
-### 14.1. Authentication context
+### 14.1. Authentication Context
 
-Session nên giữ thông tin cần thiết như:
+Sessions should retain necessary information such as:
 - Principal/subject;
-- Issuer và authentication method;
+- Issuer and authentication method;
 - Authentication time;
-- Assurance/context theo policy;
-- Tenant context đã xác minh;
+- Policy-defined assurance/context;
+- Verified tenant context;
 - Session version;
 - Fallback indicator;
-- Risk decision và expiry.
+- Risk decision and expiry.
 
-Không đưa secret hoặc raw authenticator response vào session metadata.
+Never store secrets or raw authenticator responses in session metadata.
 
-### 14.2. Session assurance không tự tăng
+### 14.2. Session Assurance Never Escalates Automatically
 
-Nếu người dùng đăng nhập bằng phương thức fallback có assurance thấp hơn, session không được mang nhãn assurance cao của phương thức chính. Action cần assurance cao phải yêu cầu step-up bằng phương thức phù hợp.
+If a user signs in via a lower-assurance fallback method, the session must not inherit the primary method's high-assurance label. High-assurance actions must require step-up via an appropriate method.
 
-### 14.3. Session rotation
+### 14.3. Session Rotation
 
-Khi chuyển từ recovery/fallback sang session mới:
-- Rotate session identifier;
-- Thu hồi hoặc đánh dấu session cũ theo policy;
-- Kiểm tra token family;
-- Giữ actor và audit context;
-- Xác minh tenant membership và authorization hiện tại.
+When transitioning from recovery/fallback to a new session:
+- Rotate the session identifier;
+- Revoke or mark old sessions per policy;
+- Check the token family;
+- Preserve actor and audit context;
+- Re-verify current tenant membership and authorization.
 
-### 14.4. Token audience và issuer
+### 14.4. Token Audience and Issuer
 
-Token từ IdP dự phòng cần issuer/audience được backend tin cậy theo cấu hình. Không bỏ qua issuer validation hoặc chấp nhận token từ hai issuer chỉ bằng một danh sách rộng không có mapping subject rõ ràng.
+Tokens from a backup IdP require issuer/audience trusted by backend configuration. Never skip issuer validation or accept tokens from two issuers via a broad list without explicit subject mapping.
 
-## 15. Tenant context và multi-tenant fallback
+## 15. Tenant Context and Multi-Tenant Fallbacks
 
-Trong SaaS, một người dùng có thể thuộc nhiều tenant. Fallback không được tự chọn tenant khác hoặc khôi phục quyền membership đã bị thu hồi.
+In SaaS, a user may belong to multiple tenants. Fallbacks must never auto-select another tenant or reinstate revoked memberships.
 
-### 15.1. Kiểm tra lại membership
+### 15.1. Re-Checking Membership
 
-Khi fallback login thành công:
-- Resolve tenant từ nguồn được tin cậy;
-- Kiểm tra tenant active;
-- Kiểm tra membership hiện tại;
-- Kiểm tra role/action/resource;
-- Không tin tenant claim cũ chỉ vì token đã ký;
-- Áp dụng authorization version/freshness policy.
+Upon successful fallback login:
+- Resolve the tenant from a trusted source;
+- Check that the tenant is active;
+- Check current membership;
+- Check role/action/resource permissions;
+- Do not trust stale tenant claims solely because a token is signed;
+- Enforce authorization version/freshness policies.
 
-### 15.2. Tenant switching
+### 15.2. Tenant Switching
 
-Khi user đổi tenant trong degraded mode, cần kiểm tra membership cho tenant mới và đảm bảo session/context không bị lẫn giữa các tab hoặc request song song.
+When a user switches tenants in degraded mode, verify membership for the new tenant and ensure session/context does not bleed across browser tabs or concurrent requests.
 
-### 15.3. Support access
+### 15.3. Support Access
 
-Support không được dùng fallback để bỏ qua tenant isolation. Quyền hỗ trợ phải có case, purpose, approval, tenant scope, TTL và audit.
+Support staff must not use fallbacks to bypass tenant isolation. Support access requires a case, purpose, approval, tenant scope, TTL, and audit.
 
-## 16. Account recovery và fallback
+## 16. Account Recovery and Fallback
 
-Khi không còn authenticator hợp lệ, người dùng cần recovery. Đây là điểm có nguy cơ bị social engineering cao.
+When no valid authenticators remain, users require recovery. This is a high-risk target for social engineering.
 
-### 16.1. Recovery assurance
+### 16.1. Recovery Assurance
 
-Recovery có thể bao gồm:
-- Backup authenticator đã đăng ký;
-- Recovery code;
-- Identity proofing theo mức rủi ro;
-- Helpdesk với dual control;
-- Cooldown hoặc delayed activation;
-- Notification tới kênh đã xác minh;
-- Revoke credential và session bị mất.
+Recovery may involve:
+- Registered backup authenticators;
+- Recovery codes;
+- Risk-appropriate identity proofing;
+- Helpdesk with dual control;
+- Cooldown or delayed activation;
+- Notifications to verified channels;
+- Revocation of lost credentials and sessions.
 
-Recovery method phải được đánh giá theo mức assurance thực tế. Không dùng một kênh email yếu để khôi phục quyền admin nếu login policy yêu cầu phishing-resistant authenticator.
+Recovery methods must be evaluated by actual assurance. Never use a weak email channel to recover admin privileges if login policy mandates phishing-resistant authenticators.
 
-### 16.2. Không xác minh chỉ bằng thông tin công khai
+### 16.2. Never Verify Solely with Public Information
 
-Tên, ngày sinh, chức danh, số điện thoại hoặc thông tin có trên mạng không đủ để chứng minh quyền kiểm soát account. Helpdesk cần quy trình xác minh độc lập và chống social engineering.
+Names, dates of birth, job titles, phone numbers, or publicly available data are insufficient to prove account ownership. Helpdesks require independent verification procedures and anti-social-engineering controls.
 
-### 16.3. Recovery hold và notification
+### 16.3. Recovery Holds and Notifications
 
-Với thay đổi rủi ro cao, có thể áp dụng thời gian chờ trước khi credential mới được dùng cho action nhạy cảm. Gửi thông báo tới kênh đã xác minh và cung cấp đường báo cáo nếu người dùng không khởi tạo yêu cầu.
+For high-risk changes, apply a waiting period before new credentials can perform sensitive actions. Send notifications to verified channels and provide a way to report uninitiated requests.
 
-### 16.4. Sau recovery
+### 16.4. Post-Recovery
 
-- Thu hồi credential đã mất hoặc nghi compromise;
-- Thu hồi session/token cũ theo policy;
-- Đăng ký authenticator mới;
-- Kiểm tra email/phone/IdP linking;
-- Kiểm tra role và membership;
-- Theo dõi hành vi bất thường;
-- Ghi audit đầy đủ.
+- Revoke lost or suspected compromised credentials;
+- Revoke old sessions/tokens per policy;
+- Enroll new authenticators;
+- Check email/phone/IdP linkages;
+- Check roles and memberships;
+- Monitor for anomalous behavior;
+- Record complete audits.
 
-## 17. Break-glass authentication
+## 17. Break-Glass Authentication
 
-Break-glass là đường truy cập khẩn cấp khi hệ thống identity bình thường không thể vận hành. Nó có blast radius lớn và phải được quản lý như một control đặc biệt.
+Break-glass is an emergency access path when the normal identity system cannot operate. It carries a large blast radius and must be managed as a special control.
 
-### 17.1. Nguyên tắc
+### 17.1. Principles
 
-- Tài khoản riêng, không dùng tài khoản cá nhân thông thường;
-- Chỉ định người được phép sử dụng;
-- Credential độc lập với hệ thống đang gặp sự cố;
-- Phương thức bảo vệ mạnh và cất giữ an toàn;
-- Scope tối thiểu, thời hạn ngắn;
-- Dual control/approval nếu phù hợp;
-- Alert ngay khi sử dụng;
-- Audit độc lập và review sau sự kiện;
-- Diễn tập định kỳ.
+- Dedicated accounts, never regular personal accounts;
+- Explicitly designated authorized operators;
+- Credentials independent of the outaged system;
+- Strong protection and secure custody;
+- Minimal scope, short duration;
+- Dual control/approval where appropriate;
+- Immediate alerting upon use;
+- Independent auditing and post-incident review;
+- Periodic drills.
 
-### 17.2. Không dùng chung credential
+### 17.2. Never Share Credentials
 
-Không chia sẻ một password admin qua chat hoặc tài liệu nội bộ. Credential break-glass cần được cấp cho người/thiết bị được xác định, kiểm soát checkout, rotation và attribution.
+Never share an admin password in chat or internal docs. Break-glass credentials must be issued to identified individuals/devices with checkout tracking, rotation, and attribution.
 
-### 17.3. Quy trình sau khi dùng
+### 17.3. Post-Use Procedure
 
-Sau sự kiện:
-1. Xác minh ai đã sử dụng và lý do;
-2. Review mọi action và resource đã truy cập;
-3. Thu hồi hoặc rotate credential;
-4. Kết thúc session và token;
-5. Khôi phục cấu hình authentication bình thường;
-6. Kiểm tra thay đổi trái phép;
-7. Ghi post-incident review và cải tiến runbook.
+After an incident:
+1. Verify who used it and why;
+2. Review every action and resource accessed;
+3. Revoke or rotate the credentials;
+4. Terminate sessions and tokens;
+5. Restore normal authentication configuration;
+6. Inspect for unauthorized modifications;
+7. Document a post-incident review and update runbooks.
 
-## 18. Policy matrix cho fallback
+## 18. Policy Matrix for Fallbacks
 
-Một policy matrix giúp tránh quyết định tùy tiện trong lúc outage.
+A policy matrix prevents ad-hoc decisions during outages.
 
-| Principal/action | Primary method | Fallback được phép | Không được phép |
+| Principal/Action | Primary Method | Permitted Fallback | Not Permitted |
 | --- | --- | --- | --- |
-| User thông thường, nội dung ít nhạy cảm | Passkey hoặc password + MFA theo policy | Authenticator thứ hai đã đăng ký | Bỏ qua mọi xác minh |
-| User truy cập dữ liệu cá nhân | Passkey/MFA | Backup authenticator đạt policy | Email đơn lẻ nếu policy yêu cầu MFA |
-| Admin portal | Phishing-resistant MFA | Security key dự phòng hoặc break-glass có approval | SMS/email OTP thay thế cùng quyền |
-| Thêm/gỡ credential | Reauthentication + step-up | Backup phishing-resistant authenticator | Recovery factor mới tự xác minh chính nó |
-| Workload service | Short-lived workload identity | Credential dự phòng đã cấp và còn hạn | Shared static admin secret |
-| Certificate client | mTLS certificate | Certificate thứ hai từ PKI tin cậy | Bỏ qua chain/hostname validation |
-| IdP outage | Primary federation | Backup IdP đã trust/mapping trước | Chấp nhận issuer tùy ý |
-| Helpdesk recovery | Identity proofing + approval | Dual-control procedure | Thông tin cá nhân công khai đơn lẻ |
-| Break-glass | Normal auth unavailable | Emergency credential được quản lý | Bypass không log hoặc không hết hạn |
+| Regular user, low-sensitivity content | Passkey or password + MFA per policy | Second registered authenticator | Bypassing all verification |
+| User accessing personal data | Passkey/MFA | Backup authenticator meeting policy | Email alone if policy requires MFA |
+| Admin portal | Phishing-resistant MFA | Backup security key or approved break-glass | SMS/email OTP granting the same privileges |
+| Add/remove credentials | Re-authentication + step-up | Backup phishing-resistant authenticator | New recovery factor authenticating itself |
+| Workload service | Short-lived workload identity | Pre-issued unexpired backup credential | Shared static admin secret |
+| Certificate client | mTLS certificate | Second certificate from trusted PKI | Skipping chain/hostname validation |
+| IdP outage | Primary federation | Pre-trusted/mapped backup IdP | Accepting arbitrary issuers |
+| Helpdesk recovery | Identity proofing + approval | Dual-control procedure | Public personal info alone |
+| Break-glass | Normal auth unavailable | Managed emergency credential | Unlogged or non-expiring bypass |
 
-Matrix là ví dụ. Tổ chức phải xác định policy theo threat model, dữ liệu, tiêu chuẩn assurance và khả năng vận hành.
+This matrix is an example. Organizations must define policies aligned with their threat model, data, assurance standards, and operational capabilities.
 
-## 19. Pseudocode lựa chọn fallback an toàn
+## 19. Pseudocode for Safe Fallback Selection
 
 ~~~text
 authenticate_with_fallback(request):
@@ -575,9 +575,9 @@ authenticate_with_fallback(request):
     return start_controlled_recovery_or_deny()
 ~~~
 
-Pseudocode chỉ minh họa policy flow. Thực tế cần transaction binding, challenge freshness, replay protection, rate limit, atomic consumption, audit, race handling và kiểm tra assurance theo chuẩn của tổ chức. Không cho candidate do client tự khai quyết định policy.
+This pseudocode illustrates policy flow only. Production implementations require transaction binding, challenge freshness, replay protection, rate limiting, atomic consumption, auditing, race handling, and assurance checks per organizational standards. Never let a client-declared candidate dictate policy.
 
-## 20. Pseudocode IdP failover có kiểm soát
+## 20. Pseudocode for Controlled IdP Failover
 
 ~~~text
 authenticate_via_federation(request):
@@ -621,153 +621,153 @@ authenticate_via_federation(request):
     return issue_limited_session_if_policy_allows(principal, claims)
 ~~~
 
-Không tự động liên kết principal theo email giống nhau. Token phải được xác minh chữ ký, issuer, audience, thời hạn, nonce/state theo flow và authentication context. Backup IdP cần được kiểm thử trước khi outage xảy ra.
+Never auto-link principals by matching email addresses. Tokens must pass signature, issuer, audience, expiry, flow-appropriate `nonce`/`state`, and authentication context validation. Backup IdPs must be tested before an outage occurs.
 
-## 21. Ví dụ kiến trúc: dịch vụ học tập nhiều tenant
+## 21. Architecture Example: Multi-Tenant Learning Service
 
-Một nền tảng học tập có portal cho học viên, giảng viên và quản trị viên. Passkey là phương thức ưu tiên; một số tài khoản có security key dự phòng. Identity provider chính dùng OIDC. Dịch vụ backend xác minh access token và tenant membership.
+A learning platform operates portals for students, instructors, and administrators. Passkeys are the preferred method; some accounts have backup security keys. The primary identity provider uses OIDC. Backend services verify access tokens and tenant membership.
 
-### 21.1. Người dùng thông thường
+### 21.1. Regular Users
 
-1. Người dùng thử passkey trên thiết bị chính.
-2. Nếu authenticator không khả dụng do lỗi thiết bị, UI hiển thị security key hoặc passkey khác đã đăng ký.
-3. Backend xác minh assertion cho đúng RP ID/origin và challenge.
-4. Session ghi nhận method, auth_time và fallback_used.
-5. Nếu không còn authenticator hợp lệ, bắt đầu recovery policy.
+1. The user tries the passkey on their primary device.
+2. If the authenticator is unavailable due to a device issue, the UI presents another registered security key or passkey.
+3. The backend verifies the assertion against the exact RP ID/origin and challenge.
+4. The session records `method`, `auth_time`, and `fallback_used`.
+5. If no valid authenticators remain, the recovery policy starts.
 
-### 21.2. Giảng viên truy cập bảng điểm
+### 21.2. Instructors Accessing Gradebooks
 
-Nếu IdP chính outage:
-- Có thể failover tới IdP dự phòng đã được trust và mapping;
-- Backend xác minh token từ issuer dự phòng;
-- Membership và ownership của lớp vẫn được kiểm tra;
-- Nếu không thể xác minh quyền hiện tại, từ chối sửa/xuất bảng điểm;
-- Có thể cho phép xem tài liệu công khai hoặc nội dung không nhạy cảm.
+If the primary IdP suffers an outage:
+- Fail over to a pre-trusted and mapped backup IdP;
+- The backend verifies tokens from the backup issuer;
+- Class membership and ownership are still checked;
+- If current permissions cannot be verified, deny editing/exporting gradebooks;
+- Viewing public materials or non-sensitive content may be allowed.
 
-### 21.3. Quản trị viên
+### 21.3. Administrators
 
-Admin cần phishing-resistant authentication. Nếu passkey chính không hoạt động, dùng security key thứ hai. Nếu cả hai không sẵn sàng, break-glass cần approval và alert; email OTP không được tự động cấp quyền admin tương đương.
+Admins require phishing-resistant authentication. If the primary passkey fails, use a second security key. If neither is available, break-glass requires approval and alerting; email OTP must never grant equivalent admin access.
 
-## 22. Kiểm thử fallback và failover
+## 22. Testing Fallbacks and Failover
 
-Kiểm thử trong staging với account, IdP, authenticator và provider sandbox. Không cố ý gây outage trên production hoặc thử bypass tài khoản thật.
+Test in staging using test accounts, IdPs, authenticators, and provider sandboxes. Never deliberately cause production outages or attempt bypasses on real accounts.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected Result |
 | --- | --- | --- |
-| Primary success | Authenticator chính hoạt động | Đăng nhập theo policy bình thường |
-| Backup authenticator | Key dự phòng đã đăng ký | Được chấp nhận nếu đạt assurance |
-| Unknown fallback | Client gửi loại factor chưa đăng ký | Từ chối |
-| Revoked backup | Backup credential đã revoke | Từ chối |
-| Expired recovery code | Code đã hết hạn/đã dùng | Từ chối |
-| Recovery code replay | Dùng code lần hai | Từ chối và ghi event |
-| Passkey outage | Platform authenticator không khả dụng | Chỉ hiển thị fallback đã đăng ký |
-| Downgrade | Admin passkey fail, thử SMS OTP | Từ chối nếu policy yêu cầu phishing resistance |
-| TOTP relay risk | TOTP dùng trong flow yêu cầu chống phishing | Không coi là tương đương passkey |
-| MFA provider outage | Provider timeout | Dùng factor độc lập đã đăng ký hoặc degraded policy |
-| IdP primary outage | Primary không phản hồi | Failover chỉ tới backup issuer đã trust |
-| Unknown issuer | Token từ issuer chưa đăng ký | Từ chối |
-| Subject collision | Email giống nhau ở hai IdP | Không tự động liên kết account |
-| Wrong audience | Token dự phòng dành cho resource khác | Từ chối |
-| Invalid signature | Token không xác minh được | Từ chối |
-| JWKS outage | Key đã cache còn hợp lệ | Chỉ xác minh bằng key đã trust theo cache policy |
-| Unknown signing key | kid mới nhưng JWKS không lấy được | Từ chối; không tắt signature validation |
-| Introspection outage | Action đặc quyền cần trạng thái active | Fail closed hoặc policy đã duyệt |
-| Expired access token | IdP outage kéo dài | Không tự kéo dài exp |
-| Certificate expiry | mTLS certificate hết hạn | Rotation/cấp lại; không bỏ qua validation |
-| Workload outage | Credential ngắn hạn không cấp mới được | Dùng credential còn hạn theo policy hoặc dừng workload |
-| Session store outage | Không đọc được session | Failover store; không chấp nhận session không xác minh |
-| Tenant switching | Fallback session đổi tenant | Resolve lại membership và resource scope |
-| Recovery | Không còn authenticator | Chuyển controlled recovery, không bypass |
-| Break-glass | Emergency credential được dùng | Alert, audit, scope/TTL và post-use rotation |
-| Notification | Fallback/recovery được kích hoạt | Thông báo qua kênh đã xác minh |
-| Concurrent requests | Hai flow fallback cùng consume recovery code | Chỉ một transaction thành công |
-| Rollback | Primary provider phục hồi | Trở về policy bình thường, đóng degraded mode |
-| Audit | Fallback thành công/thất bại | Ghi method, reason, issuer, actor và policy version |
-| Privacy | Alert/log được tạo | Không chứa password, OTP, token hoặc private key |
+| Primary success | Primary authenticator works | Normal login per policy |
+| Backup authenticator | Registered backup key | Accepted if assurance is met |
+| Unknown fallback | Client submits unregistered factor type | Rejected |
+| Revoked backup | Revoked backup credential | Rejected |
+| Expired recovery code | Expired/used code | Rejected |
+| Recovery code replay | Reusing a code a second time | Rejected and event logged |
+| Passkey outage | Platform authenticator unavailable | Display only registered fallbacks |
+| Downgrade | Admin passkey fails, tries SMS OTP | Rejected if policy mandates phishing resistance |
+| TOTP relay risk | TOTP used in phishing-resistant flow | Not treated as equivalent to passkey |
+| MFA provider outage | Provider times out | Use registered independent factor or degraded policy |
+| Primary IdP outage | Primary unresponsive | Fail over only to trusted backup issuer |
+| Unknown issuer | Token from unregistered issuer | Rejected |
+| Subject collision | Matching email across two IdPs | No automatic account linking |
+| Wrong audience | Backup token issued for another resource | Rejected |
+| Invalid signature | Unverifiable token | Rejected |
+| JWKS outage | Cached keys remain valid | Verify only with trusted keys per cache policy |
+| Unknown signing key | New `kid` while JWKS unreachable | Rejected; do not disable signature validation |
+| Introspection outage | Privileged action needs active state | Fail closed or follow approved policy |
+| Expired access token | Prolonged IdP outage | Do not extend `exp` |
+| Certificate expiry | mTLS certificate expired | Rotate/re-issue; do not skip validation |
+| Workload outage | Cannot mint new short-lived credentials | Use unexpired credentials per policy or halt workload |
+| Session store outage | Cannot read sessions | Failover store; never accept unverified sessions |
+| Tenant switching | Fallback session switches tenant | Re-resolve membership and resource scope |
+| Recovery | No authenticators left | Transition to controlled recovery, no bypass |
+| Break-glass | Emergency credential used | Alert, audit, scope/TTL, and post-use rotation |
+| Notification | Fallback/recovery activated | Notify via verified channel |
+| Concurrent requests | Two fallback flows consume same recovery code | Only one transaction succeeds |
+| Rollback | Primary provider recovers | Return to normal policy, exit degraded mode |
+| Audit | Fallback succeeds/fails | Record `method`, `reason`, `issuer`, `actor`, and `policy version` |
+| Privacy | Alert/log generated | Contains no passwords, OTPs, tokens, or private keys |
 
-### 22.1. Bất biến bảo mật
+### 22.1. Security Invariants
 
-- Fallback chỉ dùng authenticator đã đăng ký hoặc trust path đã phê duyệt;
-- Assurance của session phản ánh phương thức thực tế đã sử dụng;
-- Action yêu cầu phishing resistance không được hạ xuống OTP/password yếu;
-- Fallback không bỏ qua account state, membership, tenant và resource authorization;
-- Challenge/recovery artifact có purpose, TTL, replay protection và one-time consumption;
-- IdP failover chỉ dùng issuer, key và subject mapping đã được cấu hình;
-- Không chấp nhận token sai issuer/audience hoặc bỏ qua signature validation;
-- Degraded mode có scope, owner, TTL, monitoring và rollback;
-- Break-glass được audit và review sau khi sử dụng.
+- Fallbacks use only pre-registered authenticators or approved trust paths;
+- Session assurance reflects the actual method used;
+- Actions requiring phishing resistance never drop to weak OTPs/passwords;
+- Fallbacks never bypass account state, membership, tenant, or resource authorization;
+- Challenges/recovery artifacts enforce purpose, TTL, replay protection, and one-time consumption;
+- IdP failover uses only pre-configured issuers, keys, and subject mappings;
+- Never accept wrong-issuer/wrong-audience tokens or skip signature validation;
+- Degraded modes define scope, owner, TTL, monitoring, and rollback;
+- Break-glass is audited and reviewed after use.
 
-## 23. Những lỗi triển khai thường gặp
+## 23. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Fallback yếu hơn nhưng giữ nguyên quyền | Authentication downgrade | Assurance-aware policy và giới hạn action |
-| Hiển thị email OTP sau khi passkey lỗi | Attacker ép dùng đường yếu | Chỉ cho fallback đã đăng ký và đạt policy |
-| Recovery bị coi là fallback thường ngày | Recovery trở thành bypass | Tách recovery, proofing và approval |
-| IdP dự phòng chưa kiểm thử | Sai mapping hoặc token trust | Pre-register issuer, audience, keys và test |
-| Liên kết account theo email | Account takeover/collision | Mapping theo issuer + subject và proofing |
-| Chấp nhận token khi JWKS outage mà không verify | Forged token | Chỉ dùng key cache đã trust, fail closed nếu cần |
-| Kéo dài token khi outage | Session tồn tại quá lâu | TTL, refresh policy và bounded degraded mode |
-| Shared static secret cho workload | Blast radius và khó attribution | Workload identity và short-lived credential |
-| Bỏ qua certificate validation | Workload impersonation | PKI validation và rotation |
-| Không rotate session sau recovery | Session attacker vẫn sống | Revoke/rotate session và token family |
-| Fallback không ghi audit | Không biết ai đã dùng đường khẩn cấp | Audit method, actor, reason và policy |
-| Break-glass không hết hạn | Emergency account thành backdoor | TTL, checkout, rotation và review |
-| Degraded mode không tự tắt | Hạ assurance kéo dài | Expiry, owner và rollback |
-| Dùng IP làm identity | Nhận nhầm caller | Workload identity và mTLS |
-| Không kiểm tra tenant sau failover | Cross-tenant access | Membership/resource check hiện tại |
+| Weaker fallback keeps full privileges | Authentication downgrade | Assurance-aware policies and action restrictions |
+| Showing email OTP after passkey fails | Attackers force the weak path | Allow only registered, policy-compliant fallbacks |
+| Treating recovery as everyday fallback | Recovery becomes a bypass | Separate recovery, proofing, and approval |
+| Untested backup IdP | Broken mappings or token trust | Pre-register issuers, audiences, keys, and test |
+| Linking accounts by email | Account takeover/collision | Map by `issuer + subject` and proofing |
+| Accepting unverified tokens during JWKS outage | Forged tokens | Use only trusted cached keys; fail closed if needed |
+| Extending tokens during outages | Overly long-lived sessions | TTL, refresh policies, and bounded degraded mode |
+| Shared static secret for workloads | Large blast radius and poor attribution | Workload identity and short-lived credentials |
+| Skipping certificate validation | Workload impersonation | PKI validation and rotation |
+| Not rotating sessions after recovery | Attacker session stays alive | Revoke/rotate sessions and token families |
+| Unaudited fallbacks | Unknown who used emergency paths | Audit `method`, `actor`, `reason`, and `policy` |
+| Non-expiring break-glass | Emergency account becomes a backdoor | TTL, checkout, rotation, and review |
+| Degraded mode never turns off | Prolonged assurance reduction | Expiry, owner, and rollback |
+| Using IP as identity | Misidentifying callers | Workload identity and mTLS |
+| Not checking tenant after failover | Cross-tenant access | Current membership/resource checks |
 
-## 24. Checklist production
+## 24. Production Checklist
 
-1. **Inventory:** Đã liệt kê primary authenticator, backup authenticator, IdP và dependency?
-2. **Policy:** Có quy định fallback theo principal, action, tenant và assurance?
-3. **Registration:** Backup authenticator được đăng ký và xác minh trước khi sự cố?
-4. **Independence:** Backup có tránh cùng một điểm hỏng với primary?
-5. **Phishing resistance:** Action yêu cầu chống phishing có fallback tương đương?
-6. **Recovery:** Recovery được tách khỏi fallback và có proofing/approval?
-7. **Recovery artifact:** Code có entropy, hash, TTL, one-time use và rotation?
-8. **IdP failover:** Issuer, keys, audience, subject mapping và auth context đã được kiểm thử?
-9. **Token:** JWKS/introspection outage có cache policy và fail mode rõ?
-10. **Certificate:** PKI rotation, trust anchor, expiry và revocation được bảo vệ?
-11. **Workload:** Service identity không fallback sang shared secret rộng quyền?
-12. **Session:** Fallback indicator, assurance, issuer, auth_time và session rotation được quản lý?
-13. **Authorization:** Tenant membership, resource ownership và role được kiểm tra lại?
-14. **Degraded mode:** Có scope, endpoint, TTL, owner, approval, monitoring và rollback?
-15. **Break-glass:** Account riêng, credential độc lập, dual control, alert và post-use review?
-16. **Abuse protection:** Rate limit, replay protection và chống recovery spam hoạt động?
-17. **Privacy:** Notification/log không chứa token, OTP, recovery code hoặc secret?
-18. **Observability:** Có metric cho fallback success/failure, downgrade attempt, provider outage và recovery?
-19. **Testing:** Đã test primary failure, backup, unknown factor, replay, wrong issuer/audience và rollback?
-20. **Governance:** Có owner, runbook, review date và diễn tập định kỳ?
+1. **Inventory:** Are primary authenticators, backup authenticators, IdPs, and dependencies cataloged?
+2. **Policy:** Are fallbacks specified per principal, action, tenant, and assurance?
+3. **Registration:** Are backup authenticators registered and verified before incidents?
+4. **Independence:** Do backups avoid sharing single points of failure with primaries?
+5. **Phishing resistance:** Do actions requiring phishing resistance have equivalent fallbacks?
+6. **Recovery:** Is recovery separated from fallback and gated by proofing/approval?
+7. **Recovery artifacts:** Do codes enforce entropy, hashing, TTL, one-time use, and rotation?
+8. **IdP failover:** Have issuers, keys, audiences, subject mappings, and auth contexts been tested?
+9. **Tokens:** Do JWKS/introspection outages have explicit cache policies and fail modes?
+10. **Certificates:** Are PKI rotation, trust anchors, expiry, and revocation protected?
+11. **Workloads:** Do service identities avoid falling back to broad shared secrets?
+12. **Sessions:** Are fallback indicators, assurance, issuer, `auth_time`, and session rotation managed?
+13. **Authorization:** Are tenant membership, resource ownership, and roles re-checked?
+14. **Degraded mode:** Are scope, endpoints, TTL, owner, approval, monitoring, and rollback defined?
+15. **Break-glass:** Are dedicated accounts, independent credentials, dual control, alerting, and post-use review in place?
+16. **Abuse protection:** Are rate limits, replay protection, and anti-recovery-spam controls active?
+17. **Privacy:** Are notifications/logs free of tokens, OTPs, recovery codes, or secrets?
+18. **Observability:** Are there metrics for fallback success/failure, downgrade attempts, provider outages, and recovery?
+19. **Testing:** Have primary failures, backups, unknown factors, replays, wrong issuer/audience, and rollbacks been tested?
+20. **Governance:** Are owners, runbooks, review dates, and periodic drills established?
 
-## 25. Bài tập tình huống
+## 25. Scenario Exercise
 
-Một tổ chức dùng passkey làm phương thức đăng nhập chính cho quản trị viên. Khi passkey không hoạt động, trang login tự động hiển thị lựa chọn nhận OTP qua email. Email của quản trị viên được bảo vệ bằng password và SMS. IdP chính có outage nhưng ứng dụng chấp nhận token từ một IdP thứ hai dựa trên email claim mà không có subject mapping. Backend giữ session cũ sau khi recovery hoàn tất. Nhân viên vận hành có một tài khoản break-glass dùng chung không có TTL.
+An organization uses passkeys as the primary login method for administrators. When passkeys fail, the login page automatically offers an option to receive an OTP via email. The administrator's email is protected by a password and SMS. The primary IdP experiences an outage, so the application accepts tokens from a second IdP based on the `email` claim without subject mapping. The backend preserves existing sessions after recovery completes. Operators share a single break-glass account with no TTL.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định ít nhất **tám rủi ro** trong fallback, IdP failover, recovery và session lifecycle.
-2. Thiết kế policy fallback riêng cho user thường, giảng viên và admin.
-3. Xác định backup authenticator độc lập cho admin và cách enrollment trước sự cố.
-4. Thiết kế IdP failover với issuer, audience, key và subject mapping rõ ràng.
-5. Đề xuất recovery flow có proofing, approval, notification và revoke credential cũ.
-6. Xác định session/token nào phải thu hồi sau recovery.
-7. Thiết kế break-glass account có scope, owner, TTL, dual control và audit.
-8. Viết test cho downgrade, unknown issuer, subject collision, recovery replay và degraded-mode expiry.
+1. Identify at least **eight risks** across fallback, IdP failover, recovery, and session lifecycle.
+2. Design separate fallback policies for regular users, instructors, and admins.
+3. Specify independent backup authenticators for admins and pre-incident enrollment.
+4. Design IdP failover with explicit issuer, audience, keys, and subject mapping.
+5. Propose a recovery flow with proofing, approval, notification, and revocation of old credentials.
+6. Specify which sessions/tokens must be revoked after recovery.
+7. Design break-glass accounts with scope, owner, TTL, dual control, and auditing.
+8. Write tests for downgrade, unknown issuer, subject collision, recovery replay, and degraded-mode expiry.
 
-**Gợi ý đối chiếu:** Email OTP không tương đương passkey; account không được liên kết chỉ theo email; IdP dự phòng phải được trust trước; recovery phải re-establish assurance; session cũ cần xử lý; break-glass phải có owner, expiry, rotation và review.
+**Reference Hints:** Email OTP is not equivalent to passkeys; accounts must not be linked by email alone; backup IdPs must be pre-trusted; recovery must re-establish assurance; old sessions must be handled; break-glass requires owners, expiry, rotation, and review.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- **Fallback authentication** duy trì khả năng xác thực khi phương thức hoặc dependency chính không khả dụng, nhưng phải tuân thủ security policy.
-- Fallback, retry, failover, recovery và break-glass là các khái niệm khác nhau.
-- Phương thức dự phòng phải được đăng ký hoặc trust trước, có assurance phù hợp và được kiểm thử.
-- Không hạ từ phishing-resistant authentication xuống SMS/email/TOTP yếu hơn cho action có cùng yêu cầu bảo đảm.
-- IdP failover cần issuer, signing key, audience, subject mapping và authentication context được cấu hình trước.
-- JWKS/introspection outage không phải lý do để bỏ qua signature, issuer, audience hoặc expiry validation.
-- Session phải ghi nhận phương thức thực tế và không tự nâng assurance; recovery cần xử lý session/token cũ.
-- Tenant membership, resource ownership và authorization phải được kiểm tra lại sau fallback.
-- Degraded mode cần scope, TTL, owner, approval, monitoring và rollback.
-- Break-glass là quy trình khẩn cấp riêng, có credential độc lập, audit, rotation và post-use review.
+- **Fallback authentication** maintains authentication capability when primary methods or dependencies fail, but must obey security policies.
+- Fallback, retry, failover, recovery, and break-glass are distinct concepts.
+- Backup methods must be pre-registered or pre-trusted, provide appropriate assurance, and be tested.
+- Never downgrade from phishing-resistant authentication to weaker SMS/email/TOTP for actions with the same assurance requirement.
+- IdP failover requires pre-configured issuer, signing keys, audience, subject mapping, and authentication context.
+- JWKS/introspection outages are never a reason to skip signature, issuer, audience, or expiry validation.
+- Sessions must record the actual method used without inflating assurance; recovery must handle old sessions/tokens.
+- Tenant membership, resource ownership, and authorization must be re-verified after fallback.
+- Degraded modes require scope, TTL, owner, approval, monitoring, and rollback.
+- Break-glass is a separate emergency workflow with independent credentials, auditing, rotation, and post-use review.
 
-Fallback authentication an toàn khi **dịch vụ có thể tiếp tục trong giới hạn được xác định, nhưng mọi đường thay thế vẫn chứng minh đúng principal, giữ đúng assurance cho action và duy trì khả năng audit/thu hồi**. Nếu không thể xác minh đủ mức cần thiết, từ chối có kiểm soát là một quyết định availability có chủ đích để bảo vệ tài khoản và dữ liệu.
+Fallback authentication is safe when **service continues within defined boundaries, while every alternative path still proves the right principal, preserves action-level assurance, and maintains auditing/revocation capabilities**. When adequate verification is impossible, controlled denial is a deliberate availability decision to protect accounts and data.

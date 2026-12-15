@@ -1,98 +1,98 @@
-# Egress firewall và proxy tập trung
+# Centralized Egress Firewalls and Proxies
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **egress traffic**, **default deny**, **egress firewall**, **forward proxy**, **secure web gateway (SWG)**, **NAT gateway**, **DNS security**, **DLP** và ranh giới tác dụng của từng lớp.
-2. Vẽ luồng từ endpoint, server, container/pod hoặc cloud workload ra Internet/SaaS, xác định những điểm có thể thực thi chính sách **L3/L4 và L7**.
-3. Phân biệt **explicit forward proxy, transparent/intercept proxy, egress gateway**, reverse proxy và application-aware cloud firewall; hiểu HTTP `CONNECT` và các giới hạn TLS.
-4. Thiết kế ma trận **nguồn — đích — dịch vụ — mục đích — giao thức — danh tính — hành động** theo nguyên tắc **least privilege**, đồng thời giữ những đường ra thiết yếu như DNS, identity, certificate, update và telemetry.
-5. Đánh giá rủi ro vượt chính sách qua **IPv6, UDP/QUIC, DoH/DoT, DNS rebinding, shared IP/CDN, direct IP, VPN/split tunnel, alternate route và cloud NAT**.
-6. Kết hợp firewall/proxy với **classification, DLP, CASB/SSE, endpoint controls, ứng dụng, IAM**, nhận biết giới hạn quan sát nội dung mã hóa.
-7. Thiết kế hệ thống **HA, capacity, fail behavior, privacy, log/audit, ngoại lệ có hạn và incident response**, tránh biến proxy tập trung thành single point of failure.
-8. Áp dụng policy mẫu, mô phỏng quyết định bằng **Python ngoại tuyến**, lập phép thử allow/deny và giải thích kết quả **PASS, BLOCK, WARN, INCONCLUSIVE** dựa trên bằng chứng thực thi.
+1. Explain **egress traffic**, **default deny**, **egress firewall**, **forward proxy**, **secure web gateway (SWG)**, **NAT gateway**, **DNS security**, **DLP**, and the effective boundary of each layer.
+2. Trace flows from endpoints, servers, containers/pods, or cloud workloads to the Internet/SaaS, identifying points where **L3/L4 and L7** policies can be enforced.
+3. Distinguish **explicit forward proxy, transparent/intercept proxy, egress gateway**, reverse proxy, and application-aware cloud firewall; understand HTTP `CONNECT` and TLS limitations.
+4. Design a **source — destination — service — purpose — protocol — identity — action** matrix under **least privilege**, while preserving essential outbound paths such as DNS, identity, certificates, updates, and telemetry.
+5. Assess policy bypass risks via **IPv6, UDP/QUIC, DoH/DoT, DNS rebinding, shared IP/CDN, direct IP, VPN/split tunnel, alternate routes, and cloud NAT**.
+6. Combine firewalls/proxies with **classification, DLP, CASB/SSE, endpoint controls, applications, and IAM**, recognizing visibility limits on encrypted content.
+7. Design **HA, capacity, fail behavior, privacy, logging/auditing, time-bound exceptions, and incident response**, avoiding turning a centralized proxy into a single point of failure.
+8. Apply sample policies, simulate decisions using **offline Python**, construct allow/deny tests, and interpret **PASS, BLOCK, WARN, INCONCLUSIVE** results based on enforcement evidence.
 
-## 1. Bài toán: ứng dụng được phép truy cập mạng nhưng không được gửi dữ liệu đi tùy ý
+## 1. The problem: applications are allowed network access, yet must not send data arbitrarily
 
-Giả sử công ty có:
+Suppose an organization has:
 
-- Máy nhân viên truy cập SaaS qua HTTPS.
-- API xử lý đơn hàng trên Kubernetes cần gọi cổng thanh toán và kho bí mật.
-- Server database chỉ cần backup đến hệ thống đã duyệt.
-- Công cụ CI/CD cần tải package từ repository tin cậy.
-- Thiết bị quản trị cần gọi IdP, MDM, EDR và management API.
+- Employee laptops accessing SaaS over HTTPS.
+- Order-processing APIs on Kubernetes needing to call a payment gateway and secrets vault.
+- Database servers needing only to back up to an approved system.
+- CI/CD tools needing to pull packages from trusted repositories.
+- Administrative devices needing to call IdP, MDM, EDR, and management APIs.
 
-Một cấu hình egress quá rộng, ví dụ cho mọi workload kết nối `0.0.0.0/0` và `::/0` trên TCP/443, có thể làm ứng dụng chạy thuận tiện. Tuy nhiên, **TCP/443 không có nghĩa đích đáng tin, nội dung an toàn hoặc hành vi hợp lệ**. Nếu một process bị chiếm quyền, nó có thể gửi secrets, tài liệu hoặc bản ghi khách hàng qua một đích HTTPS không được duyệt.
+An overly broad egress configuration, such as allowing every workload to connect to `0.0.0.0/0` and `::/0` on TCP/443, may make applications run conveniently. However, **TCP/443 does not mean the destination is trusted, the content is safe, or the behavior is legitimate**. If a process is compromised, it can send secrets, documents, or customer records to an unapproved HTTPS destination.
 
-Ở chiều ngược lại, đặt chính sách “cấm mọi kết nối ra ngoài” mà không phân tích dependencies sẽ làm:
+Conversely, setting a policy to "ban all outbound connections" without analyzing dependencies will cause:
 
-- DNS và service discovery ngừng hoạt động.
-- OIDC/JWKS/token refresh thất bại.
-- Ứng dụng không nhận certificate trust updates hoặc không truy cập dịch vụ cấp phát cần thiết.
-- Container images, OS/EDR updates không tải được.
-- Backup, email, monitoring và webhook hợp lệ bị gián đoạn.
-- Egress proxy quá tải trở thành điểm sự cố chung.
+- DNS and service discovery to stop working.
+- OIDC/JWKS/token refreshes to fail.
+- Applications to miss certificate trust updates or fail to reach required issuance services.
+- Container images and OS/EDR updates to fail to download.
+- Legitimate backups, email, monitoring, and webhooks to be disrupted.
+- An overloaded egress proxy to become a single point of failure.
 
-**Egress firewall và proxy tập trung** phải đồng thời trả lời hai câu hỏi:
+**Centralized egress firewalls and proxies** must simultaneously answer two questions:
 
-1. **Luồng nào được đi ra và vì sao?** — quyết định theo nguồn, đích, giao thức, danh tính, dữ liệu và resource policy.
-2. **Đâu là điểm thực thi không thể dễ dàng đi vòng?** — topology, route, firewall, proxy, endpoint/cluster agent và kiểm tra bằng thử nghiệm thực tế.
+1. **Which flows are allowed outward and why?** — decided by source, destination, protocol, identity, data, and resource policy.
+2. **Where is the enforcement point that cannot easily be bypassed?** — topology, routes, firewalls, proxies, endpoint/cluster agents, and verification through real testing.
 
-Trong module `SECURITY_NETWORK_SECURITY`, đây là chủ đề thuộc chương **Kiểm soát egress và chống thất thoát dữ liệu**. Bài kết nối các lớp phân đoạn, firewall, VPN, DNS, TLS, IDS/IPS, cloud security và mô hình hóa mối đe dọa để thiết kế đường ra tối thiểu nhưng đủ cho nghiệp vụ.
+In the `SECURITY_NETWORK_SECURITY` module, this topic belongs to the **Egress Controls and Data Loss Prevention** chapter. This lesson connects segmentation, firewalls, VPNs, DNS, TLS, IDS/IPS, cloud security, and threat modeling to design minimal yet sufficient outbound paths for business operations.
 
-> **Nguyên tắc:** **NAT chỉ thay đổi địa chỉ, proxy không tự là DLP, firewall chỉ nhìn port không hiểu dữ liệu; HTTPS là mã hóa vận chuyển, không phải dấu chứng nhận hoạt động an toàn.** Cần kết hợp các cơ chế với policy theo tài nguyên và có bằng chứng thực thi.
+> **Principle:** **NAT only changes addresses, a proxy is not automatically DLP, a port-only firewall does not understand data; HTTPS is transport encryption, not a certificate of safe operation.** Mechanisms must be combined with resource-level policies and enforcement evidence.
 
-### 1.1. “Egress control” không phải một sản phẩm duy nhất
+### 1.1. "Egress control" is not a single product
 
-Một kiến trúc có thể dùng:
+An architecture may use:
 
-- Host firewall hoặc network firewall để chặn đường IP/port trái phép.
-- DNS resolver được duyệt để kiểm soát phân giải tên và hỗ trợ phát hiện.
-- Forward proxy/SWG để áp quy tắc domain, URL, user/workload và nội dung theo khả năng.
-- Egress gateway cho traffic container, mesh hoặc VPC/VNet.
-- Application allowlist hoặc cloud IAM cho API nhạy cảm.
-- DLP ở endpoint, proxy, SaaS hoặc application để bảo vệ dữ liệu.
-- SIEM/NDR/flow logs để theo dõi drift và các đường không đi qua proxy.
+- Host firewalls or network firewalls to block unauthorized IP/port paths.
+- Approved DNS resolvers to control name resolution and assist detection.
+- Forward proxies/SWGs to enforce domain, URL, user/workload, and content rules where capable.
+- Egress gateways for container, mesh, or VPC/VNet traffic.
+- Application allowlists or cloud IAM for sensitive APIs.
+- DLP at endpoints, proxies, SaaS, or applications to protect data.
+- SIEM/NDR/flow logs to monitor drift and non-proxied paths.
 
-Không lớp nào độc lập chứng minh **“không có data exfiltration”**; cần phân tích những đường đi và dữ liệu thực.
+No single layer independently proves **"no data exfiltration"**; actual paths and data must be analyzed.
 
-## 2. Phân biệt thuật ngữ nền tảng
+## 2. Distinguishing foundational terms
 
-| Thuật ngữ | Tác dụng chính | Không thể suy ra |
+| Term | Primary function | Cannot be inferred |
 |---|---|---|
-| **Ingress** | Traffic đi vào mạng, host, workload hoặc ứng dụng | Egress cũng đã được kiểm soát |
-| **Egress** | Traffic đi ra khỏi trust zone/endpoint/workload | Đích ở ngoài lúc nào cũng độc hại |
-| **Egress firewall** | Allow/deny dựa trên thuộc tính network, có thể thêm app identity/L7 tùy sản phẩm | Đọc được mọi nội dung HTTPS |
-| **Stateful filtering** | Theo dõi luồng/phiên để xử lý response theo trạng thái | User/app business authorization |
-| **NAT / SNAT / MASQUERADE** | Đổi địa chỉ/cổng nguồn, thường để private workloads đi ra | Tự động giới hạn destination hay ngăn exfil |
-| **NAT gateway** | Dịch địa chỉ, quản lý traffic ra ngoài theo cấu hình cloud/on-prem | Tự động lọc theo FQDN, nội dung hoặc identity |
-| **Explicit forward proxy** | Client biết proxy, gửi yêu cầu đến proxy để truy cập đích | Mọi client bắt buộc phải dùng nếu direct path còn mở |
-| **Transparent/intercept proxy** | Thiết bị trung gian chuyển/đón traffic mà client không chủ động cấu hình proxy | Luôn hiểu được TLS hoặc từng giao thức |
-| **Secure Web Gateway (SWG)** | Kiểm soát web egress theo user/domain/category/risk; tính năng phụ thuộc sản phẩm | Kiểm soát mọi protocol ngoài web |
-| **CASB/SSE** | Kiểm soát truy cập, cấu hình hoặc hoạt động trên dịch vụ cloud/SaaS theo chế độ triển khai | Thấy mọi nội dung trên app không được tích hợp |
-| **DLP** | Phát hiện/hạn chế dữ liệu thuộc policy khi di chuyển hoặc sử dụng | Xác định chính xác mọi bí mật hoặc không có false positive |
-| **Proxy authentication** | Gắn request với user/service identity đã xác thực | Danh tính ấy được quyền gửi bất kỳ dữ liệu nào |
-| **Service mesh egress gateway** | Điểm ra có kiểm soát cho traffic trong mesh theo cấu hình | Tự bắt mọi hostNetwork/sidecar-bypass traffic |
-| **DNS firewall/policy** | Kiểm soát domain name resolution theo policy | Chặn mọi direct-IP hoặc alternate DNS path |
-| **TLS inspection** | Giải mã/kiểm tra có kiểm soát một số luồng tại trusted proxy | Khả thi hoặc phù hợp quyền riêng tư với mọi traffic |
-| **Default deny** | Không có allow rule phù hợp thì deny | Tất cả data paths đều thực thi cùng chính sách |
+| **Ingress** | Traffic entering a network, host, workload, or application | That egress is also controlled |
+| **Egress** | Traffic leaving a trust zone/endpoint/workload | That external targets are always malicious |
+| **Egress firewall** | Allow/deny based on network attributes; may add app identity/L7 per product | Ability to read all HTTPS content |
+| **Stateful filtering** | Tracks flows/sessions to handle responses by state | User/app business authorization |
+| **NAT / SNAT / MASQUERADE** | Translates source address/port, often so private workloads can exit | Automatic destination restriction or exfil prevention |
+| **NAT gateway** | Translates addresses and manages outbound traffic per cloud/on-prem config | Automatic filtering by FQDN, content, or identity |
+| **Explicit forward proxy** | Client knows the proxy and sends requests to it to reach targets | That every client is forced to use it if direct paths remain open |
+| **Transparent/intercept proxy** | Intermediary redirecting/intercepting traffic without explicit client proxy config | Guaranteed understanding of TLS or every protocol |
+| **Secure Web Gateway (SWG)** | Controls web egress by user/domain/category/risk; features vary by product | Control over all non-web protocols |
+| **CASB/SSE** | Controls access, configuration, or activity on cloud/SaaS services per deployment mode | Visibility into content on unintegrated apps |
+| **DLP** | Detects/restricts policy-governed data in motion or in use | Exact detection of every secret or zero false positives |
+| **Proxy authentication** | Binds requests to verified user/service identities | That the identity is allowed to send any data |
+| **Service mesh egress gateway** | Controlled exit point for in-mesh traffic per config | Automatic capture of all hostNetwork/sidecar-bypass traffic |
+| **DNS firewall/policy** | Controls domain name resolution per policy | Blocking all direct-IP or alternate DNS paths |
+| **TLS inspection** | Controlled decryption/inspection of selected flows at a trusted proxy | Feasibility or privacy appropriateness for all traffic |
+| **Default deny** | Denies when no matching allow rule exists | That all data paths enforce the same policy |
 
-### 2.1. Egress được định nghĩa theo ranh giới nào?
+### 2.1. Which boundary defines egress?
 
-Một packet có thể là:
+A packet can be:
 
-- **Egress của Pod** nhưng ingress của node.
-- **Egress của VPC** nhưng ingress của đối tác qua private peering.
-- **Egress của laptop** qua local Wi-Fi trong lúc VPN split tunnel.
-- **Egress của ứng dụng** qua forward proxy, dù proxy tiếp tục có một kết nối egress độc lập.
-- **Traffic nội bộ subnet** nhưng vẫn ra khỏi một **sensitivity zone**.
+- **Pod egress** yet node ingress.
+- **VPC egress** yet partner ingress over private peering.
+- **Laptop egress** over local Wi-Fi during VPN split tunneling.
+- **Application egress** through a forward proxy, though the proxy initiates an independent egress connection.
+- **Intra-subnet traffic** that still leaves a **sensitivity zone**.
 
-Vì vậy, đừng đồng nhất “egress” với “đi Internet”. Policy phải nêu **source trust zone và destination trust zone**. Với dữ liệu nhạy cảm, các private cross-account links có thể quan trọng không kém public Internet.
+Therefore, do not equate "egress" with "going to the Internet." Policies must state **source trust zone and destination trust zone**. For sensitive data, private cross-account links can matter just as much as the public Internet.
 
-## 3. Kiến trúc nhiều lớp: firewall và proxy tập trung đứng ở đâu?
+## 3. Multi-layer architecture: where do centralized firewalls and proxies sit?
 
-### 3.1. Sơ đồ logic
+### 3.1. Logical diagram
 
 ```mermaid
 flowchart LR
@@ -110,108 +110,108 @@ flowchart LR
     F --> L
 ```
 
-Sơ đồ cho thấy **ý định**: những web flows cần proxy đi qua proxy; những protocol hợp lệ khác đi theo rule riêng; không còn default direct path tự do.
+The diagram shows **intent**: web flows requiring a proxy go through the proxy; other legitimate protocols follow dedicated rules; there is no arbitrary direct default path.
 
-Trong môi trường thật, routing và NAT có thể khác:
+In real environments, routing and NAT may differ:
 
-- Endpoint có explicit proxy PAC/MDM policy, kết nối trực tiếp tới proxy.
-- Firewall chỉ cho client kết nối đến **proxy listener** và approved non-web destinations.
-- Proxy tự mở phiên mới tới SaaS/Internet qua egress WAN/NAT.
-- Một server trong private subnet không có Internet gateway trực tiếp.
-- Kubernetes traffic có thể qua CNI/egress gateway, mesh proxy, cloud NAT và SG.
-- Cloud firewall có thể kết hợp stateful L3/L4 với domain/application policies theo khả năng vendor.
+- Endpoints have explicit proxy PAC/MDM policies and connect directly to the proxy.
+- Firewalls allow clients to connect only to the **proxy listener** and approved non-web destinations.
+- The proxy opens new sessions to SaaS/Internet via egress WAN/NAT.
+- Servers in a private subnet lack a direct Internet gateway.
+- Kubernetes traffic may traverse CNI/egress gateways, mesh proxies, cloud NAT, and SGs.
+- Cloud firewalls may combine stateful L3/L4 with domain/application policies depending on vendor capabilities.
 
-### 3.2. Tách ba mặt phẳng
+### 3.2. Separating three planes
 
-| Mặt phẳng | Thành phần | Câu hỏi |
+| Plane | Components | Question |
 |---|---|---|
-| **Control plane** | Policy store, IAM, governance, change approvals | Ai cấu hình allow/deny và exception? |
-| **Decision plane** | Policy evaluator, reputation/threat intel, DLP rules, identity mapping | Request này có đủ điều kiện không? |
-| **Data/enforcement plane** | Host/cloud firewall, proxy, gateway, agent | Traffic thật có bị allow/deny/inspect theo quyết định không? |
+| **Control plane** | Policy store, IAM, governance, change approvals | Who configures allow/deny and exceptions? |
+| **Decision plane** | Policy evaluator, reputation/threat intel, DLP rules, identity mapping | Does this request meet conditions? |
+| **Data/enforcement plane** | Host/cloud firewall, proxy, gateway, agent | Is real traffic allowed/denied/inspected per the decision? |
 
-Một policy file `deny *.example` là không đủ nếu gateway **không áp rules**, connector cũ chưa nhận policy, hoặc client còn route ngoài PEP. Cần xem **effective path và outcome**.
+A policy file `deny *.example` is insufficient if the gateway **does not apply the rules**, old connectors have not received policy, or clients still have routes bypassing the PEP. Inspect **effective paths and outcomes**.
 
-## 4. Lập danh mục luồng trước khi đặt default deny
+## 4. Inventorying flows before enabling default deny
 
-### 4.1. Các nguồn egress
+### 4.1. Egress sources
 
-- User workstations, laptops (managed/BYOD), mobile, VDI.
-- Database/application VMs; các subnet frontend, backend và quản trị.
-- Containers, Pods, namespaces, build jobs và CI runners.
-- Cloud workloads (VMs, serverless, managed services theo sản phẩm).
-- Monitoring collectors, security scanners được ủy quyền, backup agents.
+- User workstations, laptops (managed/BYOD), mobile devices, VDI.
+- Database/application VMs; frontend, backend, and management subnets.
+- Containers, Pods, namespaces, build jobs, and CI runners.
+- Cloud workloads (VMs, serverless, managed services per product).
+- Monitoring collectors, authorized security scanners, backup agents.
 - DNS forwarders, NTP, CA/OCSP/CRL services, artifact registries.
 - Partner VPNs, private links, cross-VPC/VNet traffic.
-- Legacy/OT/IoT devices sử dụng broker/proxy riêng.
+- Legacy/OT/IoT devices using dedicated brokers/proxies.
 
-### 4.2. Mẫu flow matrix
+### 4.2. Sample flow matrix
 
-| ID | Nguồn | Đích | Giao thức | Mục đích | Policy minh họa |
+| ID | Source | Destination | Protocol | Purpose | Illustrative policy |
 |---|---|---|---|---|---|
-| F01 | Employee managed browsers | Approved SaaS tenant | HTTPS/TCP 443 | Công việc | ALLOW qua authenticated SWG |
-| F02 | Employee guest/BYOD | Admin console | HTTPS | Quản trị | DENY |
-| F03 | API workloads | Payment partner endpoint | HTTPS/TCP 443 | Thanh toán | ALLOW đúng FQDN/API identity |
-| F04 | API workloads | Arbitrary Internet | TCP/443 | Không có use case | DENY |
-| F05 | API workloads | Approved DNS resolver | UDP/TCP 53 | Phân giải | ALLOW |
+| F01 | Employee managed browsers | Approved SaaS tenant | HTTPS/TCP 443 | Work | ALLOW via authenticated SWG |
+| F02 | Employee guest/BYOD | Admin console | HTTPS | Administration | DENY |
+| F03 | API workloads | Payment partner endpoint | HTTPS/TCP 443 | Payments | ALLOW exact FQDN/API identity |
+| F04 | API workloads | Arbitrary Internet | TCP/443 | No use case | DENY |
+| F05 | API workloads | Approved DNS resolver | UDP/TCP 53 | Resolution | ALLOW |
 | F06 | API workloads | Unknown DNS resolver | UDP/TCP 53 | Bypass | DENY |
-| F07 | API workloads | Cloud secrets API | HTTPS/TCP 443 | Cấu hình | ALLOW qua private/service endpoint |
+| F07 | API workloads | Cloud secrets API | HTTPS/TCP 443 | Configuration | ALLOW via private/service endpoint |
 | F08 | CI runner | Artifact registry | HTTPS/TCP 443 | Build | ALLOW scoped registry |
-| F09 | Database | Approved backup target | Tùy dịch vụ | Backup | ALLOW theo identity |
-| F10 | Database | Public file-sharing site | HTTPS | Không có nhu cầu | DENY |
-| F11 | EDR agents | Vendor EDR endpoints | HTTPS và giao thức được công bố | Sensor/updates | ALLOW có owner |
+| F09 | Database | Approved backup target | Service-dependent | Backup | ALLOW by identity |
+| F10 | Database | Public file-sharing site | HTTPS | No business need | DENY |
+| F11 | EDR agents | Vendor EDR endpoints | HTTPS and published protocols | Sensors/updates | ALLOW with owner |
 | F12 | Monitoring collector | SIEM/log endpoint | HTTPS/TCP 443 | Telemetry | ALLOW |
-| F13 | Any untrusted workload | Metadata/control service | Link-local/private | Không có nhu cầu | DENY theo nền tảng |
-| F14 | Proxy | Internet/SaaS đã duyệt | HTTPS | Truy xuất thay client | ALLOW dưới identity proxy |
-| F15 | Workloads | Proxy listener | TCP theo cấu hình | Web egress | ALLOW đúng client nhóm |
-| F16 | Workloads | Proxy bypass via direct IP | TCP/443 | Không được phê duyệt | DENY |
+| F13 | Any untrusted workload | Metadata/control service | Link-local/private | No business need | DENY per platform |
+| F14 | Proxy | Approved Internet/SaaS | HTTPS | Fetch on behalf of client | ALLOW under proxy identity |
+| F15 | Workloads | Proxy listener | Configured TCP | Web egress | ALLOW right client group |
+| F16 | Workloads | Proxy bypass via direct IP | TCP/443 | Unapproved | DENY |
 
-**FQDN, IP/CIDR, protocol, source identity, time window, risk tier và owner thực tế cần được điền bằng nguồn được phê duyệt**. Những giá trị ở bảng là ví dụ; không copy wildcard rules vào production.
+**Actual FQDNs, IPs/CIDRs, protocols, source identities, time windows, risk tiers, and owners must be populated from approved sources.** Values in the table are examples; do not copy wildcard rules into production.
 
-### 4.3. Hãy nhớ những traffic ít thấy
+### 4.3. Remember less-visible traffic
 
-- DNS, DHCP nếu kiến trúc cần, NTP/time sync, mTLS cert rotation.
-- IdP discovery, OIDC/JWKS, SAML, STS và MFA callbacks.
-- CRL/OCSP/CA endpoints khi sản phẩm cần status checking.
-- Package repositories, registry pull/push, image signature verification.
+- DNS, DHCP if required by architecture, NTP/time sync, mTLS cert rotation.
+- IdP discovery, OIDC/JWKS, SAML, STS, and MFA callbacks.
+- CRL/OCSP/CA endpoints when products require status checking.
+- Package repositories, registry pulls/pushes, image signature verification.
 - Service mesh control plane, sidecar bootstrap, certificate delivery.
-- Cloud metadata/managed identities theo kiến trúc — **không mở metadata rộng cho untrusted apps**.
-- Backup/restore, retention, incident logging và health checks.
-- Third-party webhooks, payment processors, email relay, SMS gateway.
-- IPv6 AAAA-resolved destinations, UDP QUIC và private partner APIs.
+- Cloud metadata/managed identities per architecture — **never open metadata broadly to untrusted apps**.
+- Backup/restore, retention, incident logging, and health checks.
+- Third-party webhooks, payment processors, email relays, SMS gateways.
+- IPv6 AAAA-resolved destinations, UDP QUIC, and private partner APIs.
 
-**Không chặn nhầm dịch vụ bảo mật**: nếu EDR/MDM, IdP hoặc SIEM mất egress, hệ thống có thể vừa mất khả dụng vừa mất khả năng phát hiện sự cố.
+**Do not accidentally block security services:** if EDR/MDM, IdP, or SIEM loses egress, the system can lose both availability and incident-detection capability.
 
-## 5. Egress firewall L3/L4: chức năng, state và hạn chế
+## 5. L3/L4 egress firewalls: functions, state, and limitations
 
-### 5.1. Các trường một policy có thể xét
+### 5.1. Fields a policy may evaluate
 
-Một rule network firewall điển hình có thể xét:
+A typical network firewall rule may evaluate:
 
 ```text
-source network / workload / identity (nếu hỗ trợ)
+source network / workload / identity (if supported)
 destination IP / CIDR
 protocol: TCP, UDP, ICMP/ICMPv6, ...
-destination port hoặc service
+destination port or service
 direction: egress
-state: NEW, ESTABLISHED, RELATED (tùy engine)
+state: NEW, ESTABLISHED, RELATED (engine-dependent)
 action: ALLOW / DENY / REJECT / LOG
-rule priority và policy version
+rule priority and policy version
 ```
 
-Có các firewall L7/app-aware phong phú hơn. **Một L3/L4 rule không tự hiểu URL path hoặc file upload** khi traffic chạy qua TLS.
+Richer L7/app-aware firewalls exist. **An L3/L4 rule does not automatically understand URL paths or file uploads** when traffic runs over TLS.
 
-### 5.2. Default deny đặt đúng vị trí
+### 5.2. Placing default deny in the right position
 
-Trong một mạng server, mục tiêu là:
+In a server network, the goal is:
 
-1. Xác định những flow hợp lệ thật.
-2. Cho các flow tới **proxy và approved direct services**.
-3. Chặn new outbound flows còn lại trên **đúng data path**.
-4. Theo dõi counters/logs và chặn đường qua secondary route/interface.
-5. Kiểm cả IPv4/IPv6, TCP/UDP, direct/private egress.
-6. Bảo đảm replies/established sessions được xử lý theo ngữ nghĩa stateful.
+1. Identify truly legitimate flows.
+2. Permit flows to the **proxy and approved direct services**.
+3. Block remaining new outbound flows on the **actual data path**.
+4. Monitor counters/logs and close paths via secondary routes/interfaces.
+5. Check both IPv4/IPv6, TCP/UDP, and direct/private egress.
+6. Ensure replies/established sessions are handled per stateful semantics.
 
-Ví dụ ý định:
+Intent example:
 
 ```text
 ALLOW source=api-zone -> approved-resolver UDP/TCP 53
@@ -220,40 +220,40 @@ ALLOW source=api-zone -> secrets-private-endpoint TCP 443
 DENY  source=api-zone -> ANY OTHER DESTINATION
 ```
 
-**Đây là pseudocode**; implementation khác nhau ở cloud security groups, NACL, host firewall, CNI và vendor firewalls. Tránh dùng ``iptables -F`` hoặc bật allow-all chỉ để “xem app hoạt động”.
+**This is pseudocode**; implementation differs across cloud security groups, NACLs, host firewalls, CNIs, and vendor firewalls. Avoid running `iptables -F` or enabling allow-all just to "see the app work."
 
 ### 5.3. Stateful return traffic
 
-Nếu API tạo kết nối tới proxy, proxy sẽ phản hồi trên **phiên đã được mở**. Một stateful firewall có thể cho reply dựa trên state; không cần cho proxy khởi tạo mọi kết nối mới tới API.
+If the API opens a connection to the proxy, the proxy responds on the **already opened session**. A stateful firewall can permit replies based on state; the proxy does not need permission to initiate arbitrary new connections back to the API.
 
-Ngược lại, **stateless ACL** có thể yêu cầu rule chiều phản hồi/ephemeral ports. Chính sách phải nêu **kết nối mới** và **phản hồi thuộc phiên hợp lệ** riêng, tránh chặn return path.
+Conversely, a **stateless ACL** may require explicit return-direction/ephemeral port rules. Policies must separate **new connections** from **replies belonging to valid sessions**, avoiding breaking the return path.
 
-### 5.4. Kết nối UDP và thời gian sống
+### 5.4. UDP connections and lifetimes
 
-UDP không có handshake như TCP. Firewall/conntrack có thể lưu pseudo-state với timeout ngắn. Điều này ảnh hưởng:
+UDP lacks a handshake like TCP. Firewalls/conntrack may retain pseudo-state with short timeouts. This affects:
 
 - DNS UDP 53, QUIC UDP 443.
 - Streaming/VoIP/gaming, telemetry protocols.
-- NAT bindings và idle timeouts.
-- Return path và failover.
+- NAT bindings and idle timeouts.
+- Return paths and failover.
 
-Không dùng một mẫu “allow 443” để mô tả TCP/443 và UDP/443 đồng thời nếu policy chỉ cho một transport.
+Do not use a generic "allow 443" phrase to describe both TCP/443 and UDP/443 if policy permits only one transport.
 
-### 5.5. Giới hạn IP/CIDR allowlist
+### 5.5. Limitations of IP/CIDR allowlists
 
-- Shared hosting/CDN có thể có nhiều tenant chung IP.
-- SaaS đổi địa chỉ, DNS answers, dual-stack và routing theo vùng.
-- Cho nguyên một CIDR rộng có thể mở nhiều đích không liên quan.
-- Firewall chỉ biết IP/port không xác minh tenant SaaS hoặc URL.
-- Đích đã duyệt có thể bị compromise; allowlist vẫn không ngăn việc gửi dữ liệu không phù hợp.
+- Shared hosting/CDNs can host multiple tenants on one IP.
+- SaaS providers rotate addresses, DNS answers, dual-stack endpoints, and regional routing.
+- Allowing an entire broad CIDR opens many unrelated destinations.
+- A firewall knowing only IP/port cannot verify the SaaS tenant or URL.
+- Even an approved destination can be compromised; allowlists do not stop inappropriate data transfers.
 
-IP allowlist vẫn hữu ích cho **private service endpoints, partner dedicated IPs, internal DNS hoặc gateway ingress**, nhưng không giải quyết hết web egress.
+IP allowlists remain useful for **private service endpoints, dedicated partner IPs, internal DNS, or gateway ingress**, but do not solve all web egress.
 
-## 6. NAT gateway không thay thế egress firewall
+## 6. A NAT gateway does not replace an egress firewall
 
-### 6.1. Source NAT là gì?
+### 6.1. What is Source NAT?
 
-Ví dụ:
+Example:
 
 ```text
 App private IP 10.20.3.7:53000
@@ -262,157 +262,157 @@ App private IP 10.20.3.7:53000
   -> SaaS 198.51.100.44:443
 ```
 
-NAT gateway đổi địa chỉ/cổng nguồn để remote endpoint trả về được. Với NAT egress model phổ biến, nó **không tự xác thực FQDN, URL, user hoặc nội dung**.
+A NAT gateway translates source address/port so remote endpoints can send replies back. In common NAT egress models, it **does not automatically validate FQDNs, URLs, users, or content**.
 
-Một private subnet có route `0.0.0.0/0` tới NAT gateway vẫn có thể tiếp cận Internet rộng nếu không có firewall/policy khác hạn chế.
+A private subnet with a `0.0.0.0/0` route to a NAT gateway can still reach the broad Internet unless other firewalls/policies restrict it.
 
-### 6.2. Cần phân biệt các thành phần cloud
+### 6.2. Distinguishing cloud components
 
-| Thành phần | Mục tiêu | Rủi ro nhầm lẫn |
+| Component | Purpose | Risk of confusion |
 |---|---|---|
-| Internet gateway | Kết nối VPC/VNet và Internet theo routing/provider semantics | Không tự áp domain/application policy |
-| NAT gateway | Source NAT cho private workloads | Bị hiểu nhầm là egress allowlist |
-| Network firewall | Filtering/rules/inspection theo capability | Mọi rule tự hiểu nội dung TLS |
-| Forward proxy/SWG | Xử lý web/HTTP egress và policies L7 khi cấu hình | Tự chặn direct IP dù network cho bypass |
-| Private endpoint/service endpoint | Kết nối riêng tới dịch vụ hỗ trợ | Không đồng nghĩa cloud IAM least privilege |
-| Egress gateway | Điểm ra tập trung ở mesh/VPC/CNI theo architecture | Mọi pod/hostNetwork đều đi qua nếu thiếu route restrictions |
+| Internet gateway | Connects VPC/VNet and Internet per routing/provider semantics | Does not enforce domain/application policy |
+| NAT gateway | Source NAT for private workloads | Mistaken for an egress allowlist |
+| Network firewall | Filtering/rules/inspection per capability | Assumed all rules inspect TLS content |
+| Forward proxy/SWG | Handles web/HTTP egress and L7 policies when configured | Assumed to block direct IPs even when network allows bypass |
+| Private endpoint/service endpoint | Private connectivity to supported services | Equated with cloud IAM least privilege |
+| Egress gateway | Centralized exit in mesh/VPC/CNI per architecture | Assumed all pods/hostNetwork traverse it without route restrictions |
 
-**Một NAT gateway có fixed public IP** rất hữu ích để đối tác allowlist IP nguồn, nhưng **fixed source IP không làm dữ liệu rời mạng trở nên an toàn**.
+**A NAT gateway with a fixed public IP** is very helpful for partners allowlisting source IPs, yet a **fixed source IP does not make data leaving the network safe**.
 
-### 6.3. Hiểu identity sau NAT
+### 6.3. Understanding identity behind NAT
 
-Network logs bên ngoài có thể chỉ thấy **IP NAT/proxy chung**, không thấy workload gốc. Cần:
+External network logs may show only a **shared NAT/proxy IP**, not the originating workload. You need:
 
-- Log trước NAT hoặc flow attribution theo subnet/VM/pod/identity.
-- Correlation ID hoặc authenticated proxy client principal.
-- Audit theo thời gian và NAT translation fields khi pháp lý/vận hành cho phép.
-- Giảm việc nhiều ứng dụng cùng dùng chung một proxy credential.
-- Không đưa private source IP như bằng chứng identity khi có NAT/proxy/multi-tenant.
+- Pre-NAT logging or flow attribution by subnet/VM/pod/identity.
+- Correlation IDs or authenticated proxy client principals.
+- Time-aligned auditing and NAT translation fields where legally/operationally permitted.
+- Avoiding having multiple apps share a single proxy credential.
+- Never presenting a private/NAT source IP as proof of identity when NAT/proxies/multi-tenancy exist.
 
-## 7. Forward proxy tập trung: thiết lập, phân giải và luồng kết nối
+## 7. Centralized forward proxy: setup, resolution, and connection flow
 
-### 7.1. Forward proxy khác reverse proxy
+### 7.1. Forward proxy vs reverse proxy
 
-- **Forward proxy** đứng về phía **client** và thực hiện kết nối tới tài nguyên mà client muốn truy cập. Ví dụ laptop/app gửi request qua `proxy.corp.example:3128` để ra SaaS.
-- **Reverse proxy** đứng trước **ứng dụng/server** và nhận inbound requests từ người dùng/clients. Ví dụ ingress gateway nhận HTTPS cho một app private.
+- A **forward proxy** sits on the **client** side and initiates connections to resources the client wants to access. For example, a laptop/app sends requests through `proxy.corp.example:3128` to reach SaaS.
+- A **reverse proxy** sits in front of **applications/servers** and receives inbound requests from users/clients. For example, an ingress gateway receiving HTTPS for a private app.
 
-Một gateway có thể thực hiện cả chức năng, nhưng **ngữ nghĩa access control và trust boundary khác nhau**.
+One gateway can perform both roles, but **access-control semantics and trust boundaries differ**.
 
 ### 7.2. Explicit HTTP proxy
 
-Client được cấu hình proxy bằng managed policy/OS/application settings. Một request HTTP không TLS tới proxy có thể có absolute-form request target; còn HTTPS phổ biến dùng `CONNECT` để tạo tunnel.
+Clients are configured with the proxy via managed policy/OS/application settings. A non-TLS HTTP request to the proxy can use an absolute-form request target; HTTPS commonly uses `CONNECT` to build a tunnel.
 
 ```text
 Client
    |
-   | TCP/TLS kết nối tới forward proxy (tùy proxy protocol)
+   | TCP/TLS connection to forward proxy (per proxy protocol)
    v
-Proxy xác thực client / xét destination policy
+Proxy authenticates client / evaluates destination policy
    |
-   | Proxy mở kết nối mới tới approved origin
+   | Proxy opens new connection to approved origin
    v
 Origin server / SaaS
 ```
 
-Khi proxy xác thực client, danh tính có thể dựa trên **user SSO, mTLS client cert, service token, node/workload identity** tùy sản phẩm. Không tin một header `X-User` do client tự khai nếu gateway chưa verify.
+When the proxy authenticates clients, identity may rely on **user SSO, mTLS client certs, service tokens, or node/workload identities** depending on the product. Do not trust a self-asserted `X-User` header from a client if the gateway has not verified it.
 
-### 7.3. HTTPS qua HTTP CONNECT
+### 7.3. HTTPS over HTTP CONNECT
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 Client -> Proxy: CONNECT api.partner.test:443 HTTP/1.1
 Proxy  -> Client: HTTP/1.1 200 Connection Established
-Client <-> Origin: TLS handshake và encrypted application data
+Client <-> Origin: TLS handshake and encrypted application data
 ```
 
-**Quan trọng:** Trong mô hình CONNECT tunnel thuần túy, proxy biết client và **requested authority (host:port)**, nhưng **không tự đọc được body HTTPS**. Proxy có thể cho/chặn tunnel theo policy, logs metadata và các thông tin được nhìn thấy, nhưng không phải DLP nội dung nếu không có cơ chế inspection/authorization ở lớp khác.
+**Important:** In a pure CONNECT tunnel model, the proxy knows the client and the **requested authority (host:port)**, but **cannot read the HTTPS body**. The proxy can allow/deny the tunnel per policy and log metadata and observable fields, yet it is not content DLP without inspection/authorization mechanisms at another layer.
 
-Proxy phải giới hạn `CONNECT` destinations/ports/identities để tránh biến thành một **open relay**. Không cho unrestricted tunneling tới control plane hoặc endpoint không được duyệt.
+The proxy must restrict `CONNECT` destinations/ports/identities to avoid becoming an **open relay**. Never allow unrestricted tunneling to control planes or unapproved endpoints.
 
-### 7.4. Proxy có thể thấy hostname nào?
+### 7.4. Which hostname can the proxy see?
 
-Tùy kiến trúc:
+Depending on architecture:
 
-- Requested `CONNECT` authority do client khai: là một **request target**, không tự chứng minh TLS origin identity.
-- DNS lookup phía proxy: có thể trả IP khác DNS trên client, cần kiểm policy/anti-rebinding.
-- SNI trong TLS ClientHello có thể quan sát trong một số đường, nhưng **ECH có thể che tên bên trong**.
-- Server certificate có thể được quan sát/kiểm khi proxy terminate TLS; không mặc định thấy đầy đủ trong tunnel.
-- HTTP Host, path, headers và content chỉ sẵn ở nơi có **HTTP termination/inspection phù hợp**, không phải trong mọi CONNECT tunnel.
+- Client-declared `CONNECT` authority: a **request target**, not proof of TLS origin identity.
+- Proxy-side DNS lookup: may return a different IP than the client's DNS; requires policy/anti-rebinding checks.
+- SNI in TLS ClientHello may be observable on some paths, though **ECH can conceal the inner name**.
+- Server certificates may be observed/verified when the proxy terminates TLS; not fully visible by default inside a tunnel.
+- HTTP Host, path, headers, and content are only available where **appropriate HTTP termination/inspection** occurs, not in every CONNECT tunnel.
 
-**Chỉ match SNI hoặc CONNECT hostname không đủ bảo đảm tenant và dữ liệu** khi dịch vụ dùng shared origins/CDN, redirects, wildcard domains hoặc domain-fronting-like behavior.
+**Matching only SNI or CONNECT hostname does not sufficiently assure tenant and data safety** when services use shared origins/CDNs, redirects, wildcard domains, or domain-fronting-like behavior.
 
-### 7.5. Proxy DNS versus client DNS
+### 7.5. Proxy DNS vs client DNS
 
-Một explicit forward proxy có thể thực hiện DNS resolution ở phía proxy cho origin request, nhưng:
+An explicit forward proxy can perform DNS resolution on the proxy side for origin requests, yet:
 
-- Client vẫn cần resolve **tên proxy** (trừ khi cấu hình IP).
-- Các ứng dụng có thể làm DNS riêng trước khi dùng proxy.
-- PAC/wpad/bypass lists có thể quyết định direct vs proxied traffic.
-- Một số client/protocol không hỗ trợ HTTP proxy.
-- Dịch vụ SaaS/CDN có thể chọn endpoint theo resolver region và client geography.
+- The client still needs to resolve the **proxy name** (unless configured by IP).
+- Applications may perform their own DNS lookups before using the proxy.
+- PAC/WPAD/bypass lists may govern direct vs proxied traffic.
+- Some clients/protocols do not support HTTP proxies.
+- SaaS/CDN services may pick endpoints based on resolver region and client geography.
 
-Cần thiết kế DNS policies và kiểm thử **đường thật của từng client**; không suy mọi DNS query đều diễn ra ở một nơi.
+Design DNS policies carefully and test the **actual path of each client**; do not assume all DNS queries happen in one place.
 
-## 8. Explicit, transparent, agent và service-mesh egress
+## 8. Explicit, transparent, agent, and service-mesh egress
 
-### 8.1. So sánh các mô hình
+### 8.1. Comparing the models
 
-| Mô hình | Lợi ích | Rủi ro/giới hạn |
+| Model | Benefits | Risks/limitations |
 |---|---|---|
-| **Explicit forward proxy** | Client/ứng dụng biết proxy; identity và HTTP policy rõ | App không hỗ trợ proxy; bypass nếu route trực tiếp |
-| **PAC/WPAD** | Chọn proxy theo URL/domain trong môi trường hỗ trợ | PAC logic phức tạp; client có thể không tuân thủ; WPAD cần bảo vệ |
-| **Transparent/intercept proxy** | Không cần cấu hình từng client trong một số topology | Giao thức/TLS routing khó; khó quy identity; legal/privacy constraints |
-| **Endpoint agent** | Có thể kiểm app/process/user và kết hợp posture | Tampering, OS support, unmanaged device limitations |
-| **Cloud SWG/SSE** | Có thể kết hợp proxy, CASB, threat intelligence | Vendor-specific features, availability và data residency |
-| **Service mesh egress gateway** | Điều phối traffic của workloads tham gia mesh | Không tự chặn unmeshed/hostNetwork hoặc direct paths |
-| **CNI egress gateway** | Điều khiển source IP/route theo workload/net policy, tùy CNI | Không mặc định có HTTP DLP/L7 visibility |
-| **Application-native client** | Biết endpoint business và auth chính xác | Mỗi app phải triển khai đúng controls, khó bảo đảm coverage |
+| **Explicit forward proxy** | Client/app is proxy-aware; clear identity and HTTP policy | Apps lacking proxy support; bypass if direct routes stay open |
+| **PAC/WPAD** | Selects proxy by URL/domain in supported environments | Complex PAC logic; clients may ignore; WPAD needs hardening |
+| **Transparent/intercept proxy** | No per-client config needed in certain topologies | Complex protocol/TLS routing; hard identity attribution; legal/privacy constraints |
+| **Endpoint agent** | Can inspect app/process/user and combine posture | Tampering, OS support, unmanaged device limits |
+| **Cloud SWG/SSE** | Can combine proxy, CASB, threat intelligence | Vendor-specific features, availability, and data residency |
+| **Service mesh egress gateway** | Orchestrates traffic of mesh-enrolled workloads | Does not automatically block unmeshed/hostNetwork or direct paths |
+| **CNI egress gateway** | Controls source IP/route per workload/net policy, CNI-dependent | Lacks HTTP DLP/L7 visibility by default |
+| **Application-native client** | Knows exact business endpoints and auth | Every app must implement controls correctly; hard to ensure coverage |
 
-### 8.2. Proxy tập trung phải có chặn đường vòng
+### 8.2. Centralized proxies must block bypass paths
 
-Nếu server được cấu hình `HTTPS_PROXY=http://proxy:3128` nhưng network vẫn cho `server -> Internet TCP/443` trực tiếp, một process khác có thể không sử dụng proxy.
+If a server sets `HTTPS_PROXY=http://proxy:3128` while the network still permits `server -> Internet TCP/443` directly, another process may simply skip the proxy.
 
-Mô hình network nên:
+The network model should:
 
-1. Chỉ cho workload kết nối tới approved proxy listener.
-2. Chỉ cho proxy mở kết nối Internet/approved SaaS.
-3. Có exceptional direct flows bằng rules riêng với owner và expiry.
-4. Chặn DNS bypass và alternate interfaces/routes.
-5. Kiểm traffic IPv4/IPv6, TCP/UDP và các protocols khác.
-6. Giữ các bootstrap dependencies như identity, DNS và update endpoints.
+1. Allow workloads to connect only to the approved proxy listener.
+2. Allow only the proxy to open connections to the Internet/approved SaaS.
+3. Gate exceptional direct flows with dedicated rules having owners and expiries.
+4. Block DNS bypasses and alternate interfaces/routes.
+5. Inspect IPv4/IPv6, TCP/UDP, and other protocols.
+6. Preserve bootstrap dependencies such as identity, DNS, and update endpoints.
 
-Một biến môi trường proxy chỉ là **cấu hình client**, không phải một ranh giới bảo mật không thể bypass.
+A proxy environment variable is only a **client setting**, not an unbypassable security boundary.
 
-### 8.3. No-proxy list cần quản trị
+### 8.3. No-proxy lists must be governed
 
-`NO_PROXY`/PAC exceptions có thể hữu ích cho nội bộ như localhost, metadata được thiết kế, private service endpoints. Nhưng wildcard quá rộng có thể vô hiệu hóa proxy trên nhiều đích.
+`NO_PROXY`/PAC exceptions can be helpful for internal targets like localhost, designed metadata, and private service endpoints. However, overly broad wildcards can disable proxying for many destinations.
 
-Hãy kiểm:
+Verify:
 
-- Mục tiêu nào thật sự cần bypass.
-- App/client có diễn giải dấu chấm đầu, domain suffix, CIDR và IP literals giống nhau không.
-- Không vô tình cho domain suffix rộng khớp cả destination ngoài ý định.
-- Có host/network firewall enforce giới hạn direct egress không.
-- Lưu version/owner, expiry và tests của bypass exceptions.
+- Which targets genuinely need to bypass.
+- Whether apps/clients interpret leading dots, domain suffixes, CIDRs, and IP literals identically.
+- That a broad domain suffix does not accidentally match unintended destinations.
+- Whether host/network firewalls enforce direct-egress limits.
+- Versions/owners, expiries, and tests for bypass exceptions.
 
-## 9. TLS inspection và giới hạn kỹ thuật, pháp lý
+## 9. TLS inspection and technical/legal limits
 
-### 9.1. Không có TLS inspection
+### 9.1. Without TLS inspection
 
-Một proxy chỉ làm CONNECT tunnel có thể áp:
+A proxy performing only CONNECT tunneling can enforce:
 
-- Authentication và policy theo client identity.
-- Policy theo requested target hostname/port, đôi khi DNS/IP reputation.
-- Rate/connection limits và threat signals ở metadata.
-- Audit thời điểm, kích thước/số byte và destination metadata.
-- Chặn toàn bộ category/unknown origins theo chính sách.
+- Authentication and policy by client identity.
+- Policy by requested target hostname/port, and sometimes DNS/IP reputation.
+- Rate/connection limits and metadata-level threat signals.
+- Auditing of timestamps, sizes/byte counts, and destination metadata.
+- Blocking entire categories/unknown origins per policy.
 
-Nhưng proxy **không đọc được file upload, HTTP request body hoặc nội dung cloud API bên trong TLS end-to-end** trong kiểu tunnel này. Vì vậy đừng tuyên bố đã triển khai “full DLP” chỉ nhờ cài forward proxy.
+Yet the proxy **cannot read file uploads, HTTP request bodies, or cloud API contents inside end-to-end TLS** in this tunnel mode. Never claim "full DLP" has been deployed merely by installing a forward proxy.
 
-### 9.2. Có TLS interception được phê duyệt
+### 9.2. With approved TLS interception
 
-Một SWG có thể kết thúc TLS của client và mở kết nối TLS khác tới origin:
+An SWG can terminate client TLS and open a separate TLS connection to the origin:
 
 ```text
 Managed client --TLS 1--> Trusted inspection proxy --TLS 2--> SaaS origin
@@ -420,59 +420,59 @@ Managed client --TLS 1--> Trusted inspection proxy --TLS 2--> SaaS origin
             Authorized content inspection
 ```
 
-Để an toàn:
+To be safe:
 
-- Client phải **tin CA cấp cho proxy inspection** qua cơ chế quản trị phù hợp.
-- Proxy xác minh **certificate chain/hostname của origin**, không dùng trust-all.
-- Private key của proxy inspection CA cần được bảo vệ, hạn scope và rotation.
-- Chính sách phân biệt nhóm traffic được phép kiểm tra và nhóm phải exempt.
-- Bảo vệ thông tin nhạy cảm mà proxy nhìn thấy: credentials, dữ liệu riêng, tài chính.
-- Kiểm tra protocol/HTTP correctness, certificate pinning/mTLS và application compatibility.
-- Log theo dữ liệu tối thiểu, audit quyền người quản trị có thể xem payload.
-- Có transparent user notice/consent và tuân thủ pháp lý/kế hoạch privacy.
+- Clients must **trust the CA issuing for the inspection proxy** through an appropriate management mechanism.
+- The proxy must verify the **origin's certificate chain/hostname**, never using trust-all.
+- The inspection proxy CA private key must be protected, scope-limited, and rotated.
+- Policy must distinguish traffic groups allowed for inspection from those that must be exempt.
+- Sensitive data seen by the proxy (credentials, personal data, financial data) must be protected.
+- Check protocol/HTTP correctness, certificate pinning/mTLS, and application compatibility.
+- Log minimal data and audit admin access to payloads.
+- Provide transparent user notice/consent and comply with legal/privacy requirements.
 
-**TLS inspection không phải “phá TLS” tùy ý**; đây là điểm kết thúc TLS đáng tin khi endpoint được quản trị đồng ý tin CA tương ứng. Thiết kế sai có thể tạo rủi ro lớn hơn lợi ích.
+**TLS inspection is not arbitrarily "breaking TLS"**; it is a trusted TLS termination point when managed endpoints agree to trust the corresponding CA. Poor design can introduce greater risk than benefit.
 
-### 9.3. Khi nào không nên giải mã?
+### 9.3. When should traffic not be decrypted?
 
-Một số trường hợp cần **bypass inspection có kiểm soát** hoặc dùng giải pháp khác:
+Some cases require **controlled inspection bypass** or alternative solutions:
 
-- Giao dịch nhạy cảm có yêu cầu pháp lý hoặc quyền riêng tư cụ thể.
-- Ứng dụng dùng **certificate pinning**/mTLS end-to-end không tương thích proxy MITM.
-- Ứng dụng có non-HTTP protocol hoặc payload không được parser hỗ trợ.
-- Health/medical/financial content thuộc quy tắc xử lý đặc biệt.
-- Client IoT/OT không thể cài enterprise root CA.
-- Kênh cập nhật bảo mật hoặc identity cần bảo toàn signature/trust semantics.
-- Ứng dụng dùng QUIC/HTTP3 hoặc cơ chế bảo vệ handshake ngoài khả năng inspection.
+- Sensitive transactions governed by specific legal or privacy mandates.
+- Applications using **certificate pinning** or end-to-end mTLS incompatible with MITM proxies.
+- Applications with non-HTTP protocols or payloads unsupported by parsers.
+- Healthcare/medical/financial content subject to special handling rules.
+- IoT/OT clients incapable of installing an enterprise root CA.
+- Security update or identity channels needing intact signature/trust semantics.
+- Applications using QUIC/HTTP3 or handshake protections beyond inspection capabilities.
 
-**Bypass TLS inspection không có nghĩa cho phép bỏ luôn destination filtering và logging phù hợp.** Áp layer L3/L4/domain/identity và endpoint/SaaS DLP bù khi có thể.
+**Bypassing TLS inspection does not mean dropping destination filtering and appropriate logging.** Compensate with L3/L4/domain/identity layers and endpoint/SaaS DLP where possible.
 
-### 9.4. Certificate pinning, mTLS và HTTP/3
+### 9.4. Certificate pinning, mTLS, and HTTP/3
 
-- Certificate pinning có thể khiến client từ chối proxy certificate.
-- Client-authenticated mTLS có thể không hoạt động nếu proxy nằm giữa mà không được thiết kế hỗ trợ protocol.
-- QUIC/HTTP3 dựa trên UDP; proxy HTTP CONNECT/TCP truyền thống không phải điểm inspection tương đương.
-- Các chuẩn cơ chế tunneling hiện đại như CONNECT-UDP/MASQUE có ngữ nghĩa khác, chỉ nên cho nếu sản phẩm có controls thích hợp.
-- Không vô hiệu hóa hostname verification, không dùng `--insecure` hoặc thay truststore bừa bãi chỉ để làm proxy hoạt động.
+- Certificate pinning can cause clients to reject the proxy certificate.
+- Client-authenticated mTLS may fail if a proxy sits in the middle without protocol support.
+- QUIC/HTTP3 runs over UDP; traditional HTTP CONNECT/TCP proxies are not equivalent inspection points.
+- Modern tunneling standards like CONNECT-UDP/MASQUE have different semantics and should only be enabled if products have appropriate controls.
+- Never disable hostname verification, use `--insecure`, or alter truststores indiscriminately just to make a proxy work.
 
-## 10. DNS security và egress policy theo FQDN
+## 10. DNS security and FQDN-based egress policy
 
-### 10.1. Tại sao chỉ chặn domain tại DNS chưa đủ?
+### 10.1. Why blocking domains at DNS alone is insufficient
 
-Một firewall DNS có thể từ chối truy vấn `bad.example`, nhưng một client vẫn có thể:
+A DNS firewall can refuse queries for `bad.example`, yet a client can still:
 
-- Dùng IP đã cache/biết sẵn.
-- Gọi trực tiếp IP literal qua HTTPS hoặc protocol khác.
-- Dùng resolver khác, DoT hoặc DoH nếu egress route cho phép.
-- Kết nối tới cloud/CDN IP shared với nhiều domain.
-- Sử dụng private resolver trong VPN hoặc split tunnel.
-- Dùng embedded DNS cache hoặc endpoint khác với resolver được quản trị.
+- Use a cached/pre-known IP.
+- Call an IP literal directly over HTTPS or another protocol.
+- Use another resolver, DoT, or DoH if egress routes permit.
+- Connect to a cloud/CDN IP shared with many domains.
+- Use a private resolver inside a VPN or split tunnel.
+- Use an embedded DNS cache or endpoint outside the managed resolver.
 
-Vì vậy **DNS policy hỗ trợ egress controls nhưng không thay network enforcement**. Cần limit client resolver paths, DoH/DoT endpoints khi có lý do, và direct connections.
+Therefore, **DNS policy supports egress controls but does not replace network enforcement**. Restrict client resolver paths, DoH/DoT endpoints where justified, and direct connections.
 
-### 10.2. Kiểm soát resolver
+### 10.2. Controlling resolvers
 
-Một pattern:
+One pattern:
 
 ```text
 Workload -> Approved DNS resolver UDP/TCP 53
@@ -482,108 +482,108 @@ Workload -> Arbitrary DoH HTTPS/443              Controlled by proxy/L7 policy
 Approved resolver -> Allowed authoritative recursion paths
 ```
 
-Lưu ý: DoH đi trong HTTPS nên chỉ chặn TCP/853 **không đủ**. Chặn mọi HTTPS sẽ phá ứng dụng; cần phương thức nhận diện traffic/endpoint phù hợp với pháp lý và platform.
+Note: DoH travels inside HTTPS, so blocking only TCP/853 **is not enough**. Blocking all HTTPS breaks applications; use traffic/endpoint identification methods consistent with law and platform capabilities.
 
-### 10.3. FQDN firewall và DNS rebinding
+### 10.3. FQDN firewalls and DNS rebinding
 
-Một firewall/proxy cho `api.partner.test` có thể cần theo dõi các IP khác nhau do DNS trả về. Những khó khăn:
+A firewall/proxy permitting `api.partner.test` may need to track varying IPs returned by DNS. Challenges:
 
-- **TTL và cache:** IP có thể thay trước khi policy cập nhật.
-- **Shared IP:** một IP phục vụ nhiều tenant và domains.
-- **DNS rebinding:** hostname được phép có thể đổi đích sang private/link-local IP.
-- **CNAME chains:** một domain dẫn tới CDN hoặc service endpoint khác.
-- **Split-horizon DNS:** internal và public resolver trả kết quả khác.
-- **IPv6:** AAAA endpoints có thể không nằm trong IPv4 allowlist.
+- **TTL and caches:** IPs may change before policy updates.
+- **Shared IPs:** one IP serves multiple tenants and domains.
+- **DNS rebinding:** an allowed hostname may switch its target to a private/link-local IP.
+- **CNAME chains:** a domain leads to a CDN or another service endpoint.
+- **Split-horizon DNS:** internal and public resolvers return different results.
+- **IPv6:** AAAA endpoints may be absent from IPv4 allowlists.
 
-Cần xác minh **đích sau phân giải** vẫn thuộc phạm vi an toàn; đừng chỉ so một chuỗi domain do client khai rồi cho kết nối đến IP bất kỳ.
+Verify that the **resolved destination** remains in a safe scope; never simply match a client-claimed domain string and permit connecting to an arbitrary IP.
 
-### 10.4. Allowlist theo FQDN không tự kiểm nội dung
+### 10.4. FQDN allowlists do not inspect content by themselves
 
-Một service được phép `storage.vendor.test` có thể cho các accounts/tenants khác nhau dùng chung domain. Nếu dữ liệu nhạy cảm được upload lên **account cá nhân trên cùng SaaS**, rule FQDN vẫn match.
+An allowed service `storage.vendor.test` may let different accounts/tenants share the same domain. If sensitive data is uploaded to a **personal account on the same SaaS**, the FQDN rule still matches.
 
-Khi cần ràng buộc tenant/account, tích hợp **SaaS tenant controls, CASB, app authorization, API scopes, signed upload targets hoặc DLP** phù hợp.
+When tenant/account binding is needed, integrate **SaaS tenant controls, CASB, app authorization, API scopes, signed upload targets, or DLP** as appropriate.
 
-## 11. IPv6, UDP/QUIC, ECH và nhiều đường ra
+## 11. IPv6, UDP/QUIC, ECH, and multiple outbound paths
 
-### 11.1. Dual stack là hai vùng kiểm soát
+### 11.1. Dual stack means two control scopes
 
-- `0.0.0.0/0`: toàn bộ IPv4.
-- `::/0`: toàn bộ IPv6.
-- NAT IPv4 không nhất thiết là datapath của IPv6.
-- Một Pod/VM có IPv6 global route có thể đi trực tiếp nếu cloud/host controls cho phép.
-- Firewall/proxy audit chỉ IPv4 không chứng minh IPv6 bị chặn.
-- ICMPv6 cần cho một số chức năng mạng; không đặt blanket deny không có hiểu biết.
+- `0.0.0.0/0`: all of IPv4.
+- `::/0`: all of IPv6.
+- IPv4 NAT is not necessarily the datapath for IPv6.
+- A Pod/VM with a global IPv6 route can go direct if cloud/host controls allow it.
+- An IPv4-only firewall/proxy audit does not prove IPv6 is blocked.
+- ICMPv6 is required for several network functions; do not apply a blanket deny without understanding it.
 
-**Mọi egress policy quan trọng phải được xét song song theo address family đang triển khai**.
+**Every critical egress policy must be evaluated in parallel across deployed address families.**
 
 ### 11.2. QUIC/HTTP3
 
-Đối với HTTP/3, traffic thường dùng QUIC qua UDP/443. Một network rule chặn outbound TCP/443 trực tiếp nhưng quên UDP/443 có thể tạo đường ra khác cho client hỗ trợ QUIC.
+For HTTP/3, traffic typically uses QUIC over UDP/443. A network rule blocking direct outbound TCP/443 while forgetting UDP/443 can leave an open path for QUIC-capable clients.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Chỉ cho UDP/443 tới approved egress gateway/proxy hỗ trợ QUIC.
-- Nếu không hỗ trợ kiểm soát QUIC, chặn direct UDP/443 theo chính sách và xác minh fallback TCP/HTTPS.
-- Dùng SWG/eBPF/endpoint capability có coverage với protocol cụ thể.
-- Ghi protocol/IP family trong logs và test matrix.
-- Không mặc định mọi ứng dụng sẽ fallback thành công hoặc không có hiệu ứng hiệu năng.
+- Permit UDP/443 only to an approved egress gateway/proxy that supports QUIC.
+- If QUIC control is unsupported, block direct UDP/443 per policy and verify TCP/HTTPS fallback.
+- Use SWG/eBPF/endpoint capabilities covering that specific protocol.
+- Log protocol/IP family in logs and test matrices.
+- Do not assume every application falls back cleanly or without performance impact.
 
-### 11.3. ECH và SNI visibility
+### 11.3. ECH and SNI visibility
 
-Encrypted ClientHello (ECH) có thể che một phần tên máy chủ trong TLS handshake; SNI không còn là một tín hiệu đầy đủ cho mọi lưu lượng HTTPS. Khi thiết kế filtering:
+Encrypted ClientHello (ECH) can hide part of the server name in the TLS handshake; SNI is no longer a complete signal for all HTTPS traffic. When designing filtering:
 
-- Không phụ thuộc duy nhất vào cleartext SNI.
-- Dùng authenticated proxy request target, DNS context, trusted identity hoặc chính sách ứng dụng theo khả năng.
-- Kiểm những trường hợp không thấy SNI và đặt fail behavior có chủ đích.
-- Cân nhắc privacy và tiêu chuẩn giao thức; không coi mọi ECH traffic là tấn công.
+- Do not rely solely on cleartext SNI.
+- Use authenticated proxy request targets, DNS context, trusted identity, or application policies where possible.
+- Test cases where SNI is absent and define intentional fail behavior.
+- Respect privacy and protocol standards; do not treat all ECH traffic as an attack.
 
-### 11.4. Alternate routes và tunnel
+### 11.4. Alternate routes and tunnels
 
-Một endpoint/workload có thể có nhiều đường:
+An endpoint/workload may have multiple paths:
 
-- VPN split tunnel và local Internet.
-- Secondary NIC/IPv6 interface.
-- Cloud Transit Gateway/VPC peering/private link.
-- Overlay network, mesh sidecar, hostNetwork.
-- Wi-Fi/hotspot khác khi rời văn phòng.
-- Secondary egress region khi failover.
-- SSH tunnel hoặc proxy chain được cấp phép.
+- VPN split tunnels and local Internet.
+- Secondary NIC/IPv6 interfaces.
+- Cloud Transit Gateways/VPC peering/private links.
+- Overlay networks, mesh sidecars, hostNetwork.
+- Different Wi-Fi/hotspots outside the office.
+- Secondary egress regions during failover.
+- SSH tunnels or authorized proxy chains.
 
-Các đường đó cần được **inventory và kiểm soát theo policy**, không dựa vào việc đường mặc định đã qua proxy mà bỏ qua alternate paths.
+These paths must be **inventoried and policy-controlled**, rather than assuming the default path goes through the proxy and ignoring alternate paths.
 
-## 12. Identity-aware egress: ai đang thực sự gửi request?
+## 12. Identity-aware egress: who is actually sending the request?
 
-### 12.1. Danh tính nguồn khó hơn source IP
+### 12.1. Source identity is harder than source IP
 
-Ở một NAT gateway hoặc shared forward proxy, hàng nghìn users/workloads có thể có **cùng public source IP**. Một policy “IP 203.0.113.80 được upload files” có thể cấp quyền quá rộng.
+At a NAT gateway or shared forward proxy, thousands of users/workloads may share **the same public source IP**. A policy stating "IP 203.0.113.80 may upload files" can grant overly broad permissions.
 
-Các nguồn identity có thể gồm:
+Identity sources can include:
 
-- SSO/IdP user identity ở authenticated SWG.
-- Device certificate và posture từ MDM/EDR khi liên kết đúng.
-- Workload service account/mesh identity ở môi trường hỗ trợ.
-- Machine/workload certificate mTLS.
-- Cloud IAM/workload identity ở API destination.
-- Container/Pod labels và namespace là **metadata có thể dùng để select network policy**, không tự là xác thực bằng mật mã.
-- Application API token/caller identity ở L7 nếu proxy/gateway xác minh.
+- SSO/IdP user identity at an authenticated SWG.
+- Device certificates and posture from MDM/EDR when properly bound.
+- Workload service account/mesh identity in supported environments.
+- Machine/workload mTLS certificates.
+- Cloud IAM/workload identity at API destinations.
+- Container/Pod labels and namespaces, which are **metadata usable for network policy selection**, not cryptographic authentication on their own.
+- Application API tokens/caller identities at L7 if verified by the proxy/gateway.
 
-### 12.2. Chọn identity theo trust boundary
+### 12.2. Choosing identity by trust boundary
 
-| Use case | Identity nên xem | Không chỉ dựa vào |
+| Use case | Identity to evaluate | Do not rely solely on |
 |---|---|---|
-| Employee SaaS egress | User+device+tenant/app policy | IP NAT văn phòng |
-| Server batch job | Workload certificate/service principal | Hostname tự khai |
-| Kubernetes pod HTTP | Workload verified identity hoặc node/namespace policy tùy CNI | Pod label như bearer credential |
-| Partner API | mTLS/client credential, approved egress source | Chỉ IP allowlist |
-| Sensitive file upload | Authorized user/workload và business context | “Có TCP/443 nên hợp lệ” |
-| Admin shell egress | Managed device, PAM/session, command/data policy phù hợp | VPN connected |
-| SaaS tenant restriction | Tenant/organization identity xác minh qua app/proxy | Chỉ FQDN shared SaaS |
+| Employee SaaS egress | User + device + tenant/app policy | Office NAT IP |
+| Server batch job | Workload certificate/service principal | Self-declared hostname |
+| Kubernetes pod HTTP | Verified workload identity or node/namespace policy per CNI | Pod label as a bearer credential |
+| Partner API | mTLS/client credential, approved egress source | IP allowlist alone |
+| Sensitive file upload | Authorized user/workload and business context | "It uses TCP/443 so it's valid" |
+| Admin shell egress | Managed device, PAM/session, proper command/data policy | VPN connected |
+| SaaS tenant restriction | Tenant/organization identity verified via app/proxy | Shared SaaS FQDN alone |
 
-### 12.3. Áp dụng least privilege
+### 12.3. Applying least privilege
 
-Một pipeline CI có thể được phép tải packages từ registry; không vì thế nó được phép gửi source code tới bất kỳ file-sharing site. Một monitoring collector được phép ghi log tới SIEM; không vì thế nó được phép gọi cloud admin API.
+A CI pipeline may be allowed to download packages from a registry; that does not mean it may send source code to any file-sharing site. A monitoring collector may write logs to SIEM; that does not mean it may call cloud admin APIs.
 
-Policy nên gắn với:
+Policies should bind:
 
 ```text
 (identity of source,
@@ -597,123 +597,123 @@ Policy nên gắn với:
   -> ALLOW / DENY / REVIEW / REMEDIATE / INSPECT
 ```
 
-**Giới hạn kỹ thuật:** Firewall L3/L4 không thể trực tiếp thực thi tất cả trường trên. Cần đặt policy ở điểm phù hợp — app, API gateway, SWG, CASB, IAM hoặc DLP engine — và đóng direct bypass.
+**Technical limitation:** An L3/L4 firewall cannot directly enforce all of these fields. Place policy at the right point — app, API gateway, SWG, CASB, IAM, or DLP engine — and close direct bypasses.
 
-## 13. DLP và egress: bảo vệ nội dung, không chỉ domain
+## 13. DLP and egress: protecting content, not just domains
 
-### 13.1. Bốn tình huống exfiltration phổ biến
+### 13.1. Four common exfiltration scenarios
 
-1. Nhân viên upload tài liệu nội bộ lên tài khoản lưu trữ đám mây cá nhân.
-2. Application server bị compromise gửi API token/secrets tới origin HTTPS không được duyệt.
-3. ETL job vô tình đẩy dữ liệu khách hàng tới bucket/test environment sai tenant.
-4. Insider cố chuyển file lớn qua kênh đã được mạng cho phép.
+1. An employee uploads internal documents to a personal cloud storage account.
+2. A compromised application server sends API tokens/secrets to an unapproved HTTPS origin.
+3. An ETL job accidentally pushes customer data to the wrong tenant's bucket/test environment.
+4. An insider attempts to transfer large files over a network-permitted channel.
 
-Egress firewall có thể giảm **đích được phép**, proxy/SWG có thể áp policy web và logging, còn DLP tập trung vào **nội dung/nhãn dữ liệu/hành vi**, tùy nơi có thể quan sát.
+Egress firewalls reduce **permitted destinations**, proxies/SWGs enforce web policies and logging, and DLP focuses on **content/data labels/behavior** where observable.
 
-### 13.2. DLP nhìn thấy được gì?
+### 13.2. What can DLP see?
 
-| Vị trí DLP | Nội dung có thể xét | Giới hạn |
+| DLP location | Content inspectable | Limitations |
 |---|---|---|
-| **Endpoint DLP** | File/clipboard/upload/process context trên thiết bị được quản trị | BYOD/OS/agent support, tampering và privacy |
-| **Proxy/SWG DLP** | HTTP methods, headers, bodies/files khi TLS được inspect hợp lệ | CONNECT tunnel không giải mã; pinning/QUIC/E2EE |
-| **SaaS/API CASB** | SaaS objects/sharing/upload/config theo API được cấp quyền | Tích hợp/permissions/latency; không thấy mọi ứng dụng |
-| **Application DLP** | Business records, user/tenant/data classification trước xuất | Phải được xây vào app; policy coverage |
-| **Cloud storage DLP** | Objects/events/storage labels trong cloud account | Không ngăn mọi client-side exfil channel |
-| **Network IDS/NDR** | Flow anomalies, metadata, một số payload plaintext | TLS visibility và false positives |
+| **Endpoint DLP** | File/clipboard/upload/process context on managed devices | BYOD/OS/agent support, tampering, and privacy |
+| **Proxy/SWG DLP** | HTTP methods, headers, bodies/files when TLS is lawfully inspected | Uninspected CONNECT tunnels; pinning/QUIC/E2EE |
+| **SaaS/API CASB** | SaaS objects/sharing/uploads/configs via authorized APIs | Integrations/permissions/latency; misses unintegrated apps |
+| **Application DLP** | Business records, user/tenant/data classification before export | Must be built into the app; policy coverage |
+| **Cloud storage DLP** | Objects/events/storage labels inside cloud accounts | Does not prevent all client-side exfil channels |
+| **Network IDS/NDR** | Flow anomalies, metadata, selected plaintext payloads | TLS visibility and false positives |
 
-### 13.3. DLP dựa trên classification
+### 13.3. Classification-driven DLP
 
-Policy nên phân biệt dữ liệu:
+Policies should distinguish data classes:
 
-- Public: có thể xuất theo quy tắc thông thường.
-- Internal: chỉ gửi tới dịch vụ kinh doanh được duyệt.
-- Confidential: cần identity+destination restrictions, logging/inspection phù hợp.
-- Restricted/regulated: cần approval, tokenization, encryption, tenant boundary và có thể **block export**.
-- Secrets/private keys: có thể phát hiện và block theo pattern/context, nhưng không đảm bảo bao phủ 100%.
+- Public: may be exported under normal rules.
+- Internal: send only to approved business services.
+- Confidential: requires identity+destination restrictions and appropriate logging/inspection.
+- Restricted/regulated: requires approval, tokenization, encryption, tenant boundaries, and potentially **blocking exports**.
+- Secrets/private keys: can be detected and blocked by patterns/context, though 100% coverage is never guaranteed.
 
-Một chuỗi số giống thẻ ngân hàng có thể là **false positive**; file được mã hóa hoặc dữ liệu biến đổi có thể làm DLP không phát hiện. Kết quả DLP phải là **tín hiệu giúp ra quyết định**, không nên hứa an toàn tuyệt đối.
+A digit string resembling a payment card can be a **false positive**; encrypted files or transformed data can evade DLP detection. DLP results must serve as **decision-support signals**, not promises of absolute security.
 
-### 13.4. Giảm exfil qua đích được phép
+### 13.4. Reducing exfiltration via approved destinations
 
-Nếu một SaaS service được cho phép trên `*.saas.test`, có thể cần:
+If a SaaS service is permitted on `*.saas.test`, you may need:
 
-- Chỉ cho **tenant công ty** thay vì tenant cá nhân.
-- Giới hạn upload/download/share của user hoặc service account.
-- Chặn public sharing/link creation với data class nhạy cảm.
-- Áp file tagging/classification, exact data match/fingerprinting khi có.
-- Tạo cảnh báo hành vi khối lượng lớn/anomaly, không chỉ raw size.
-- API scopes giới hạn tại đích; chỉ ứng dụng có nghiệp vụ được phép upload.
-- Policy “allow viewing, block export” cho một số vai trò.
-- Data owner approval và incident review cho ngoại lệ.
+- Restricting to the **corporate tenant** rather than personal tenants.
+- Limiting user or service-account uploads/downloads/shares.
+- Blocking public sharing/link creation for sensitive data classes.
+- File tagging/classification, exact data match/fingerprinting where available.
+- Behavioral/volume anomaly alerts rather than raw size thresholds alone.
+- Scoped API permissions at the target; only business-justified apps may upload.
+- "Allow viewing, block export" policies for certain roles.
+- Data owner approvals and incident reviews for exceptions.
 
-**Egress DLP chỉ mạnh khi kết hợp application authorization và data governance**: một domain hợp lệ không bảo đảm tất cả tài khoản hoặc thao tác trên domain đó hợp lệ.
+**Egress DLP is only strong when paired with application authorization and data governance**: a valid domain does not ensure every account or operation on that domain is legitimate.
 
-## 14. Phân loại destination: Internet, SaaS, partner, cloud và private services
+## 14. Categorizing destinations: Internet, SaaS, partner, cloud, and private services
 
-### 14.1. Không đánh đồng “private IP” với “được tin”
+### 14.1. Do not equate "private IP" with "trusted"
 
-Một đích IP thuộc RFC1918 hoặc IPv6 ULA có thể là:
+An IP in RFC1918 or IPv6 ULA space could be:
 
-- Database nội bộ cần bảo vệ.
-- Management/control plane của cloud hoặc Kubernetes.
-- Private service của đối tác qua VPN.
-- Workload thuộc tenant khác qua peering.
-- Máy cá nhân nằm cùng LAN hoặc guest VLAN.
-- Endpoint metadata/link-local nhạy cảm.
+- An internal database needing protection.
+- A cloud or Kubernetes management/control plane.
+- A partner's private service over VPN.
+- Another tenant's workload via peering.
+- A personal device on the same LAN or guest VLAN.
+- A sensitive metadata/link-local endpoint.
 
-**Egress từ một trust zone tới private destination vẫn cần policy**. Ngược lại, một dịch vụ Internet public đã được thẩm định có thể cần được allow cho nghiệp vụ cụ thể.
+**Egress from one trust zone to a private destination still requires policy.** Conversely, a vetted public Internet service may need to be allowed for a specific business need.
 
-### 14.2. Nhóm destination và loại rule phù hợp
+### 14.2. Destination groups and matching rule types
 
-| Loại đích | Phương thức kiểm soát | Rủi ro chính |
+| Destination type | Control method | Primary risk |
 |---|---|---|
-| Dedicated partner private IP | Firewall IP/CIDR + mTLS/API auth | Thay route hoặc quyền partner |
-| Public SaaS shared domain | SWG/CASB tenant-aware + IAM/DLP | Tenant cá nhân, domain shared |
-| Public web categories | SWG URL/domain reputation | Nhầm domain, nội dung mã hóa |
-| Cloud secrets API | Private endpoint + cloud IAM | Metadata/credential theft và scope |
-| OS/EDR package updates | Approved vendor endpoints | Dynamic CDN và certificate pinning |
+| Dedicated partner private IP | Firewall IP/CIDR + mTLS/API auth | Route changes or partner privilege |
+| Public SaaS shared domain | Tenant-aware SWG/CASB + IAM/DLP | Personal tenants, shared domains |
+| Public web categories | SWG URL/domain reputation | Miscategorization, encrypted content |
+| Cloud secrets API | Private endpoint + cloud IAM | Metadata/credential theft and scope |
+| OS/EDR package updates | Approved vendor endpoints | Dynamic CDNs and certificate pinning |
 | Internal database | Segmentation + DB auth/TLS | Lateral movement |
 | DNS resolver | DNS firewall, scoped DNS route | Exfil via unapproved DNS |
-| Egress proxy | Proxy auth + client allowlist | Open relay hoặc unauthorized clients |
+| Egress proxy | Proxy auth + client allowlist | Open relay or unauthorized clients |
 | Metadata endpoint | Provider-specific hardening + scoped identity | SSRF/credential access |
-| Backup/archive | Separate credentials/approvals + audit | Large data transfers khó phân biệt hợp lệ |
+| Backup/archive | Separate credentials/approvals + audit | Large legitimate transfers hard to distinguish |
 
-### 14.3. Chính sách domain cần xác thực tenant
+### 14.3. Domain policies need tenant verification
 
-Cho phép `docs.saas.example` có thể chưa đủ để ngăn dữ liệu gửi tới **tài khoản cá nhân** nếu nhiều tenants cùng tên miền. Proxy/app layer hoặc CASB cần xác định:
+Allowing `docs.saas.example` may not stop data from going to a **personal account** if multiple tenants share the domain. Proxy/app layers or CASB should determine:
 
-- Tên tổ chức/tenant/account trong request khi có thể.
-- Phân loại nguồn dữ liệu và quyền export.
-- OAuth scopes, cloud account ownership.
+- Organization/tenant/account name in the request when possible.
+- Source data classification and export permissions.
+- OAuth scopes and cloud account ownership.
 - Share permissions/public link creation.
-- Đường API khác với web UI.
-- Direct uploads tới presigned URLs/CDN storage endpoints.
-- Những ứng dụng không hỗ trợ inspection được xử lý bằng control bù.
+- API paths distinct from web UIs.
+- Direct uploads to presigned URLs/CDN storage endpoints.
+- Compensating controls for apps that do not support inspection.
 
-Không tự giả định hostname tương ứng một tenant duy nhất.
+Never assume a hostname corresponds to a single tenant.
 
-### 14.4. Dịch vụ có IP động và CDN
+### 14.4. Services with dynamic IPs and CDNs
 
-Đối với SaaS/CDN, hardcode một IP từ lần DNS lookup đầu tiên có thể khiến policy hỏng sau TTL. Ngược lại, allow CIDR quá rộng có thể mở nhiều đích.
+For SaaS/CDNs, hardcoding an IP from an initial DNS lookup can break policies after TTL expiry. Conversely, allowing overly broad CIDRs opens too many targets.
 
-Phương án tùy mức rủi ro:
+Options by risk level:
 
-1. Dùng documented vendor endpoints có owner, rà thường xuyên.
-2. Ở proxy, thực thi domain/tenant rules và kiểm DNS/rebinding thay vì chỉ raw IP.
-3. Dùng provider service tags/prefix lists nơi có hỗ trợ và biết phạm vi.
-4. Với API nhạy cảm, kiểm mTLS, hostname, application authorization và tenant.
-5. Đối với data exfil risk cao, dùng application egress broker có destination/business policy.
-6. Có regression test khi SaaS đổi CDN, certificate hoặc địa chỉ IPv6.
+1. Use documented vendor endpoints with owners, reviewed regularly.
+2. At the proxy, enforce domain/tenant rules and check DNS/rebinding instead of raw IPs alone.
+3. Use provider service tags/prefix lists where supported and scope-understood.
+4. For sensitive APIs, verify mTLS, hostname, application authorization, and tenant.
+5. For high exfil risk, use an application egress broker with destination/business policy.
+6. Keep regression tests when SaaS providers change CDNs, certificates, or IPv6 addresses.
 
-## 15. Kiến trúc egress trong cloud: route, NAT, firewall và proxy
+## 15. Cloud egress architecture: routes, NAT, firewalls, and proxies
 
-### 15.1. Phân lớp cho private workload
+### 15.1. Layering for private workloads
 
 ```mermaid
 flowchart LR
-    APP["App workload trong private subnet"] --> RT["Route / security policies"]
+    APP["App workload in private subnet"] --> RT["Route / security policies"]
     RT --> FW["Network firewall / policy enforcement"]
-    FW --> PR["Forward proxy / SWG khi là web"]
+    FW --> PR["Forward proxy / SWG when web"]
     PR --> NAT["Controlled Internet exit / NAT"]
     FW --> PE["Private service endpoint"]
     NAT --> SAAS["Approved public SaaS"]
@@ -721,99 +721,99 @@ flowchart LR
     APP -. "No direct Internet route" .-> BAD["Unknown destination"]
 ```
 
-Đường thực tế khác theo cloud provider và các bảng route/managed service. Thứ tự **firewall → proxy → NAT** là minh họa logic chứ không phải bắt buộc với mọi topology.
+Actual paths differ by cloud provider, route tables, and managed services. The order **firewall → proxy → NAT** is logically illustrative, not mandatory for every topology.
 
-### 15.2. AWS: phân biệt NAT Gateway và Network Firewall
+### 15.2. AWS: distinguishing NAT Gateway and Network Firewall
 
-Trong AWS, có thể gặp:
+In AWS, you may encounter:
 
 - VPC private subnets/route tables.
-- NAT Gateway cho IPv4 outbound theo mô hình phù hợp.
-- AWS Network Firewall/third-party firewall cho inspection/filtering khi route đi qua.
-- Security groups và network ACLs ở các ranh giới hỗ trợ.
-- VPC endpoints/PrivateLink cho dịch vụ cần private connectivity.
-- Cloud egress gateways/proxies ở VPC trung tâm theo topology hub/spoke.
+- NAT Gateway for IPv4 outbound per appropriate model.
+- AWS Network Firewall/third-party firewalls for inspection/filtering when traffic routes through them.
+- Security groups and network ACLs at supported boundaries.
+- VPC endpoints/PrivateLink for services needing private connectivity.
+- Cloud egress gateways/proxies in a central VPC under hub/spoke topologies.
 
-Điểm cần review:
+Points to review:
 
-- Private workload có route ngoài **không đi qua** firewall/proxy không?
-- Route qua firewall có symmetrical return path và availability across AZs không?
-- VPC endpoint nào được phép, endpoint policy/IAM có hạn tài nguyên không?
-- Workloads có public IP/secondary interface/IPv6 egress khác không?
-- Sự khác biệt giữa firewall domain policy và HTTP inspection capability là gì trên deployment thực?
-- NAT IP chung làm mất attribution không, và flow logs có thể correlate thế nào?
+- Do private workloads have any route **bypassing** the firewall/proxy?
+- Do firewall routes have symmetrical return paths and cross-AZ availability?
+- Which VPC endpoints are permitted, and do endpoint policies/IAM restrict resources?
+- Do workloads have public IPs/secondary interfaces/separate IPv6 egress?
+- What is the difference between firewall domain policy and HTTP inspection capability in the real deployment?
+- Do shared NAT IPs break attribution, and how can flow logs correlate?
 
-**Chỉ đặt NAT Gateway không tạo egress default deny.** Cloud IAM cũng không bị thay thế bởi FQDN allowlist.
+**Deploying a NAT Gateway alone does not create egress default deny.** Nor is cloud IAM replaced by an FQDN allowlist.
 
-### 15.3. Azure: Azure Firewall và NAT Gateway
+### 15.3. Azure: Azure Firewall and NAT Gateway
 
-Một mô hình Azure có thể dùng:
+An Azure model may use:
 
-- VNet/subnet, user-defined routes theo kiến trúc.
-- Azure Firewall hoặc giải pháp tương đương với network/application rules.
-- NAT Gateway cho outbound SNAT theo mô hình được cấu hình.
-- Private Endpoints/Service Endpoints cho một số dịch vụ.
-- NSGs ở subnet/NIC và route tới network virtual appliance.
-- Proxy/SWG nếu cần kiểm soát web theo user/tenant/DLP.
+- VNet/subnets and user-defined routes per architecture.
+- Azure Firewall or equivalent with network/application rules.
+- NAT Gateway for outbound SNAT per configured model.
+- Private Endpoints/Service Endpoints for selected services.
+- NSGs at subnet/NIC and routes to network virtual appliances.
+- Proxies/SWGs if web control by user/tenant/DLP is required.
 
-Cần phân biệt **Network Rules**, **Application Rules/FQDN-based controls** và các tính năng **TLS inspection/threat intelligence** có được bật, licensed và thực thi thực tế không. Đừng suy mọi firewall rule quan sát URL/body HTTPS.
+Distinguish **Network Rules**, **Application Rules/FQDN-based controls**, and whether **TLS inspection/threat intelligence** features are enabled, licensed, and actually enforced. Never assume every firewall rule inspects HTTPS URLs/bodies.
 
-### 15.4. Google Cloud: Cloud NAT, firewall và Secure Web Proxy
+### 15.4. Google Cloud: Cloud NAT, firewalls, and Secure Web Proxy
 
-Một môi trường Google Cloud có thể có:
+A Google Cloud environment may include:
 
-- VPC/subnets/routes và distributed firewall policies.
-- Cloud NAT cho outbound NAT của những workloads phù hợp.
-- Cloud NGFW/firewall rule sets theo khả năng triển khai.
-- Secure Web Proxy hoặc third-party SWG cho HTTP(S) egress trong kiến trúc phù hợp.
-- Private Google Access/Private Service Connect theo nhu cầu managed services.
-- Cloud IAM/service identities và VPC Flow Logs/Audit Logs.
+- VPCs/subnets/routes and distributed firewall policies.
+- Cloud NAT for outbound NAT of eligible workloads.
+- Cloud NGFW/firewall rule sets per deployment capability.
+- Secure Web Proxy or third-party SWG for HTTP(S) egress in matching architectures.
+- Private Google Access/Private Service Connect for managed service needs.
+- Cloud IAM/service identities and VPC Flow Logs/Audit Logs.
 
-Cloud NAT **không mặc định là full L7 filtering/DLP appliance**. Khi service dùng Google APIs hoặc shared endpoints, kiểm cả **IAM/resource policy**, không chỉ domain/IP.
+Cloud NAT **is not by default a full L7 filtering/DLP appliance**. When services use Google APIs or shared endpoints, inspect **IAM/resource policies**, not just domains/IPs.
 
 ### 15.5. Hub-and-spoke/centralized egress
 
-Ưu điểm:
+Advantages:
 
-- Chính sách, logging và quản trị tập trung.
-- Có một số điểm ra cố định cho partner allowlists.
-- Giảm cấu hình phân tán ở từng VPC/VNet.
-- Dễ rà soát ngoại lệ và tenant/destination restrictions.
+- Centralized policy, logging, and governance.
+- Fixed egress points for partner allowlists.
+- Reduced per-VPC/VNet configuration sprawl.
+- Easier review of exceptions and tenant/destination restrictions.
 
-Rủi ro:
+Risks:
 
-- Single point of failure nếu không HA.
-- Cross-region routing làm tăng latency/chi phí và data residency issues.
-- Một route sai có thể bypass hoặc blackhole traffic.
-- Centralized proxy credentials/logs có blast radius lớn.
-- Security policy source attribution có thể mất sau nhiều lớp NAT.
-- Đường qua public vs private endpoints khác nhau, cần kiểm nhiều route tables.
+- Single point of failure without HA.
+- Cross-region routing increases latency/cost and introduces data residency issues.
+- A misconfigured route can bypass or blackhole traffic.
+- Centralized proxy credentials/logs carry a large blast radius.
+- Security policy source attribution can be lost across multiple NAT layers.
+- Public vs private endpoint paths differ, requiring checks across multiple route tables.
 
-**“Centralized” chỉ có ý nghĩa bảo mật khi các workloads không có đường ra trực tiếp ngoài điểm kiểm soát**, hoặc mọi đường thay thế đều thực thi policy tương đương.
+**"Centralized" only provides security value when workloads have no direct path bypassing the control point**, or all alternative paths enforce equivalent policy.
 
-## 16. Kubernetes và containers: egress của Pod khác egress của node
+## 16. Kubernetes and containers: Pod egress differs from node egress
 
-### 16.1. Các đường egress cần phân biệt
+### 16.1. Egress paths to distinguish
 
-- Pod → ClusterIP/PodIP cùng cluster.
-- Pod → service ở namespace khác hoặc VPC khác.
-- Pod → Internet qua node SNAT/cloud NAT.
-- Pod → explicit HTTP proxy qua `HTTP_PROXY`/`HTTPS_PROXY`.
-- Pod → service-mesh egress gateway nếu workload được enroll và traffic được capture.
-- Pod → CNI egress gateway hoặc cloud firewall.
-- Node/container runtime → registry để pull image.
-- HostNetwork/privileged processes → network namespace và route của node.
-- DNS query qua CoreDNS/NodeLocalDNS, IP trực tiếp, DoH/DoT hoặc proxy.
+- Pod → ClusterIP/PodIP within the same cluster.
+- Pod → service in another namespace or another VPC.
+- Pod → Internet via node SNAT/cloud NAT.
+- Pod → explicit HTTP proxy via `HTTP_PROXY`/`HTTPS_PROXY`.
+- Pod → service-mesh egress gateway if workload is enrolled and traffic is captured.
+- Pod → CNI egress gateway or cloud firewall.
+- Node/container runtime → registry to pull images.
+- HostNetwork/privileged processes → node's network namespace and routes.
+- DNS queries via CoreDNS/NodeLocalDNS, direct IP, DoH/DoT, or proxy.
 
-**NetworkPolicy chọn Pods**, trong khi hoạt động của kubelet/runtime pull image có thể không dùng chính Pod network path. Đừng lấy thành công hay thất bại của image pull làm bằng chứng Pod egress policy.
+**NetworkPolicy selects Pods**, while kubelet/runtime image pulls may not use the Pod network path. Do not treat image-pull success or failure as proof of Pod egress policy.
 
-### 16.2. Native Kubernetes NetworkPolicy: egress chỉ L3/L4
+### 16.2. Native Kubernetes NetworkPolicy: L3/L4 egress only
 
-Ví dụ định nghĩa một policy cho `app=orders` chỉ được đi tới proxy pod TCP/3128 và DNS pods UDP/TCP 53. Namespace/pod labels cần xác minh với cluster thực.
+Example defining a policy allowing `app=orders` only to the proxy pod on TCP/3128 and DNS pods on UDP/TCP 53. Namespace/pod labels must be verified against the real cluster.
 
 ```yaml
-# YAML minh họa, không tự chứa namespace/pod deployments.
-# Chỉ đúng khi CNI hỗ trợ standard NetworkPolicy và label match.
+# Illustrative YAML; does not self-create namespaces/pod deployments.
+# Valid only when the CNI supports standard NetworkPolicy and matching labels.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -850,132 +850,132 @@ spec:
           port: 53
 ```
 
-Giả định:
+Assumptions:
 
-1. Proxy Pods mang label `app=approved-proxy` trong namespace `security`.
-2. DNS Pods có label `k8s-app=kube-dns` trong `kube-system`; **không đúng với mọi cluster**.
-3. Orders Pods mang label `app=orders-api` và có DNS/proxy configs đúng.
-4. CNI enforce policy với datapath thực.
-5. **Không có policy khác** cộng thêm egress allow ngoài dự kiến.
+1. Proxy Pods carry label `app=approved-proxy` in namespace `security`.
+2. DNS Pods carry label `k8s-app=kube-dns` in `kube-system`; **not true in every cluster**.
+3. Orders Pods carry label `app=orders-api` and have valid DNS/proxy configs.
+4. The CNI enforces policy on the real datapath.
+5. **No other policy** adds unintended egress allows.
 
-**NetworkPolicy chuẩn có ngữ nghĩa cộng gộp cho phép (additive allow)**: một policy khác chọn orders Pods và allow `0.0.0.0/0` có thể mở rộng egress, dù policy trên trông nghiêm ngặt.
+**Standard NetworkPolicy has additive allow semantics**: another policy selecting orders Pods and allowing `0.0.0.0/0` will widen egress, even if the policy above looks strict.
 
-### 16.3. Endpoint sau NAT và policy enforcement
+### 16.3. Endpoints after NAT and policy enforcement
 
-Kubernetes Service VIP, kube-proxy/eBPF service translation và CNI có thể ảnh hưởng endpoint IP mà rule nhìn thấy. Đặc biệt DNS service/node-local cache, proxy qua Service VIP và hostNetwork cần kiểm như các đường riêng.
+Kubernetes Service VIPs, kube-proxy/eBPF service translation, and CNIs can affect the endpoint IP a rule sees. In particular, DNS services/node-local caches, proxies behind Service VIPs, and hostNetwork must be checked as distinct paths.
 
-Không khẳng định policy ở trên **chắc chắn cho DNS chạy** mà chưa xem resolver thực và network policy implementation. Test DNS positive từ orders Pod và negative tới resolver ngoài.
+Do not claim the policy above **guarantees DNS works** without checking the actual resolver and network policy implementation. Test positive DNS from the orders Pod and negative DNS to an external resolver.
 
-### 16.4. Dùng service mesh egress gateway đúng cách
+### 16.4. Using a service mesh egress gateway properly
 
-Một mesh egress gateway có thể:
+A mesh egress gateway can:
 
-- Cung cấp điểm ra tập trung cho mesh-managed workloads.
-- Áp source principal/mTLS policy và service-level routing.
-- Log destination identity/traffic trong khả năng của data plane.
-- Tích hợp chứng thư và identity brokers.
+- Provide a centralized exit point for mesh-managed workloads.
+- Enforce source principal/mTLS policies and service-level routing.
+- Log destination identity/traffic within data-plane capabilities.
+- Integrate certificates and identity brokers.
 
-Nhưng:
+However:
 
-- Chỉ tạo gateway object không tự khiến mọi Pod đi qua nó.
-- Traffic không thuộc mesh/sidecar exclusions/hostNetwork có thể bỏ gateway.
-- ServiceEntry hoặc route declarations có thể chỉ phục vụ service discovery/routing, không nhất thiết có **default deny egress**.
-- Egress TLS đã mã hóa end-to-end có thể không được mesh đọc payload.
-- Firewall/cloud rules vẫn cần **chặn direct path** khi security intent là mandatory proxy.
-- Mesh root/trust/cert rotation có ảnh hưởng availability và security.
+- Creating a gateway object alone does not force all Pods through it.
+- Non-mesh traffic/sidecar exclusions/hostNetwork can skip the gateway.
+- ServiceEntry or route declarations may only serve discovery/routing, lacking **default deny egress**.
+- End-to-end encrypted egress TLS payloads may remain opaque to the mesh.
+- Firewalls/cloud rules are still needed to **block direct paths** when mandatory proxying is the security intent.
+- Mesh root/trust/cert rotation impacts availability and security.
 
-### 16.5. Tách quyền egress của CI Jobs, API và admin Pods
+### 16.5. Separating egress permissions for CI Jobs, APIs, and admin Pods
 
-Không để mọi Pods dùng chung một policy “allow Internet”. Ví dụ:
+Do not let all Pods share one "allow Internet" policy. For example:
 
-- `ci-builder`: approved registries và package repositories; write-back chỉ artifact store.
+- `ci-builder`: approved registries and package repositories; write-back only to artifact store.
 - `orders-api`: payment gateway, secrets, DNS, telemetry.
-- `database`: backup endpoint, replication, time/logging theo nhu cầu.
-- `monitoring`: log/metrics collectors, không Internet file sharing.
-- `security-operator`: control plane theo quyền; không dùng credential của API business.
+- `database`: backup endpoint, replication, time/logging as required.
+- `monitoring`: log/metrics collectors, no Internet file sharing.
+- `security-operator`: control plane per permissions; never uses business API credentials.
 
-Mỗi nhóm nên có owner và test cases riêng. Workload bị compromise chỉ nên có **những đường ra tối thiểu cần cho nghiệp vụ của nó**.
+Each group should have its own owner and test cases. A compromised workload should have only the **minimal outbound paths needed for its business role**.
 
-## 17. Endpoint và remote users: proxy bằng cấu hình, agent hoặc browser
+## 17. Endpoints and remote users: proxying via config, agents, or browsers
 
-### 17.1. Device đang ở ngoài văn phòng
+### 17.1. Devices outside the office
 
-Laptops có thể truy cập Internet từ:
+Laptops can access the Internet from:
 
-- LAN/VPN công ty.
-- Wi-Fi nhà/café.
-- Cellular hotspot.
-- VDI/remote desktop session.
-- Split-tunnel VPN.
-- SaaS trực tiếp qua browser hoặc native client.
+- Corporate LAN/VPN.
+- Home/café Wi-Fi.
+- Cellular hotspots.
+- VDI/remote desktop sessions.
+- Split-tunnel VPNs.
+- SaaS directly via browsers or native clients.
 
-Một proxy on-prem chỉ thấy traffic đi qua nó. Để enforce chính sách khi thiết bị rời văn phòng, cần lựa chọn:
+An on-prem proxy sees only traffic routed through it. To enforce policy when devices leave the office, choose among:
 
 - Managed secure web gateway/agent with identity and device posture.
-- VPN/full tunnel tới controlled egress khi yêu cầu.
-- Conditional access của SaaS và tenant restrictions.
-- Browser isolation/managed browser/endpoint DLP cho app nhạy cảm.
-- DNS policy và endpoint firewall khi platform hỗ trợ.
-- Application-specific access via ZTNA và data controls.
+- VPN/full tunnel to controlled egress when required.
+- SaaS conditional access and tenant restrictions.
+- Browser isolation/managed browsers/endpoint DLP for sensitive apps.
+- DNS policies and endpoint firewalls where platform-supported.
+- Application-specific access via ZTNA and data controls.
 
-### 17.2. BYOD không phải máy công ty
+### 17.2. BYOD is not a corporate-managed device
 
-Không thể giả định BYOD có agent hoặc root CA inspection do doanh nghiệp quản lý. Cần thiết kế truy cập **theo mức rủi ro tài nguyên**:
+You cannot assume BYOD has an enterprise-managed agent or inspection root CA. Design access **by resource risk level**:
 
-- App public/low risk có thể không cần interception.
-- Sensitive data có thể chỉ được mở trong VDI/browser isolation.
-- SaaS tenant policies hạn chế download/share khi unmanaged.
-- Điều kiện consent/privacy/data minimization rõ ràng.
-- Không dùng local PAC/bypass script không được quản trị làm bằng chứng enforce.
+- Public/low-risk apps may not require interception.
+- Sensitive data may only be opened inside VDI/browser isolation.
+- SaaS tenant policies restrict downloads/shares when unmanaged.
+- Clear consent/privacy/data-minimization terms.
+- Never treat unmanaged local PAC/bypass scripts as enforcement proof.
 
-### 17.3. Tài khoản người dùng và proxy identity
+### 17.3. User accounts and proxy identity
 
-Proxy auth có thể dùng SSO và policy theo user, nhưng:
+Proxy auth can leverage SSO and per-user policies, but:
 
-- Shared workstation cần tách sessions.
-- Proxy credential cache có thể tiếp tục được dùng sau user logout nếu không quản lý.
-- Headless CLI/app processes có thể không kế thừa browser SSO.
-- Service accounts không nên dùng user identity chung với nhân viên.
-- Những lệnh upload/download phải được kiểm ở application layer nếu dữ liệu nhạy cảm.
+- Shared workstations require session separation.
+- Cached proxy credentials may continue working after user logout if unmanaged.
+- Headless CLI/app processes may not inherit browser SSO.
+- Service accounts should not share user identities with employees.
+- Upload/download operations must be checked at the application layer for sensitive data.
 
-## 18. Đường tới metadata, loopback và SSRF
+## 18. Paths to metadata, loopback, and SSRF
 
-### 18.1. Vì sao là bài toán egress?
+### 18.1. Why is this an egress problem?
 
-Một web application có chức năng tải tài nguyên từ URL do người dùng nhập có thể bị lợi dụng gửi request tới **đích nội bộ không dự kiến**, bao gồm metadata, admin, link-local, localhost hoặc private services.
+A web application that fetches resources from user-supplied URLs can be abused to send requests to **unintended internal targets**, including metadata, admin endpoints, link-local, localhost, or private services.
 
-Đây là một lớp rủi ro **Server-Side Request Forgery (SSRF)**; không cần public Internet để xảy ra thất thoát dữ liệu.
+This is a **Server-Side Request Forgery (SSRF)** risk class; public Internet access is not required for data exposure to occur.
 
-### 18.2. Bảo vệ nhiều lớp
+### 18.2. Multi-layer defense
 
-- Application URL/destination allowlist theo use case, không chỉ chặn vài chuỗi.
-- Kiểm URL scheme, redirects và canonicalized hostname/IP.
-- Resolve DNS và kiểm cả **mọi IP trả về**, tránh chuyển từ public name sang internal/link-local.
-- Kiểm lại destination sau redirect và thay đổi DNS khi rủi ro cao.
-- Egress firewall/proxy không cho app reach metadata/control plane ngoài nhu cầu.
-- Provider-specific metadata protection/workload IAM least privilege.
-- Không dùng broad `NO_PROXY` khiến SSRF path bypass gateway.
-- API/secret endpoint cần authentication và authorization riêng.
-- Kiểm IPv6 link-local, IPv4-mapped IPv6, loopback, private networks và alternate routes theo kiến trúc.
-- Monitor bất thường tại egress policy và cloud identity logs.
+- Application URL/destination allowlists per use case, not just blocking a few strings.
+- Validate URL schemes, redirects, and canonicalized hostnames/IPs.
+- Resolve DNS and inspect **all returned IPs**, preventing transitions from public names to internal/link-local addresses.
+- Re-check destinations after redirects and DNS changes when risk is high.
+- Egress firewalls/proxies block apps from reaching metadata/control planes unnecessarily.
+- Provider-specific metadata protection and least-privilege workload IAM.
+- Avoid broad `NO_PROXY` entries that let SSRF paths bypass the gateway.
+- API/secret endpoints require independent authentication and authorization.
+- Check IPv6 link-local, IPv4-mapped IPv6, loopback, private networks, and alternate routes per architecture.
+- Monitor anomalies in egress policy and cloud identity logs.
 
-**Không trông chờ một regex chặn `127.0.0.1` sẽ chặn mọi SSRF**. Nhưng cũng không nên block mọi private IP nếu application bắt buộc gọi dịch vụ private có kiểm soát: áp allowlist theo service identity và business purpose.
+**Do not expect a regex blocking `127.0.0.1` to stop all SSRF.** Nor should you blindly block every private IP if an application must call a controlled private service: apply allowlists by service identity and business purpose.
 
-### 18.3. Lab kiểm thử không đụng hệ khác
+### 18.3. Lab testing without touching other systems
 
-Trong staging được phê duyệt, thử:
+In approved staging, test:
 
-- Endpoint public hợp lệ do nhóm sở hữu: **allow**.
-- Domain/đích ngoài allowlist: **deny**.
-- URL chuyển hướng tới localhost/container metadata mock do nhóm tạo: **deny**.
-- Dịch vụ private được phép: **allow chỉ từ workload có quyền**.
-- HTTPS tới IP literal không gắn hostname phù hợp: **deny nếu policy yêu cầu**.
+- Legitimate public endpoint owned by the team: **allow**.
+- Unlisted domain/destination: **deny**.
+- URL redirecting to team-created mock localhost/container metadata: **deny**.
+- Permitted private service: **allow only from authorized workloads**.
+- HTTPS to an IP literal without a matching hostname: **deny if required by policy**.
 
-Không thử đọc cloud metadata thực hoặc dịch vụ của bên thứ ba trái thẩm quyền.
+Never probe real cloud metadata or unauthorized third-party services.
 
-## 19. Chính sách proxy tập trung: allow/deny/inspect theo nguồn và đích
+## 19. Centralized proxy policies: allow/deny/inspect by source and destination
 
-### 19.1. Mẫu quyết định
+### 19.1. Decision model
 
 ```text
 Request attributes:
@@ -995,19 +995,19 @@ Decision:
   LIMITED or REMEDIATE (theory; product may differ)
 ```
 
-Mỗi control thuộc lớp phù hợp:
+Each control belongs at the right layer:
 
-- Network firewall chặn direct connections không qua proxy.
-- Proxy/SWG xác minh client và requested destinations.
-- DLP chỉ áp nội dung khi có visibility được phép và classifier thích hợp.
-- Cloud IAM/app kiểm quyền tài nguyên/tenant.
-- SOC nhận logs, làm incident response khi thấy hành vi bất thường.
+- Network firewalls block direct connections bypassing the proxy.
+- Proxies/SWGs verify clients and requested destinations.
+- DLP inspects content only when authorized visibility and appropriate classifiers exist.
+- Cloud IAM/apps enforce resource/tenant permissions.
+- SOC ingests logs and executes incident response on anomalous behavior.
 
-### 19.2. Mẫu cấu hình ý định
+### 19.2. Intent configuration sample
 
 ```yaml
-# PSEUDOCODE minh họa, KHÔNG là cấu hình Squid/Envoy/Azure
-# Firewall/AWS Network Firewall/Google Secure Web Proxy chạy trực tiếp.
+# Illustrative PSEUDOCODE, NOT directly runnable Squid/Envoy/Azure
+# Firewall/AWS Network Firewall/Google Secure Web Proxy config.
 policy_id: egress-central-proxy-v1
 default_action: deny
 source_groups:
@@ -1047,95 +1047,95 @@ enforcement:
   log_decision_and_evidence: true
 ```
 
-**Các tên source groups, destinations và categories là ví dụ.** Muốn thực thi cần map sang syntax vendor, địa chỉ, identity, DNS/HTTP controls và network routes thực tế. File đúng YAML không chứng minh security policy đang chạy.
+**Source group, destination, and category names are examples.** Execution requires mapping to vendor syntax, addresses, identities, DNS/HTTP controls, and real network routes. Valid YAML does not prove the security policy is running.
 
-### 19.3. Điều kiện deny cứng và policy theo rủi ro
+### 19.3. Hard deny conditions and risk-based policy
 
-Những tín hiệu nên là **hard block** đối với đường nhạy cảm:
+Signals that should trigger a **hard block** on sensitive paths:
 
-- Destination unapproved mới xuất hiện.
-- Cố truy cập cloud metadata/management không có business need.
-- Proxy client không xác thực trong nơi bắt buộc identity.
-- DLP high-confidence tìm thấy secret/private key gửi tới đích không duyệt.
-- Thiết bị/identity bị thu hồi hoặc workload đang incident theo policy.
-- Đường trực tiếp bỏ proxy tới SaaS bị chặn theo thiết kế.
+- Newly appearing unapproved destination.
+- Attempted access to cloud metadata/management without business need.
+- Unauthenticated proxy client where identity is mandatory.
+- High-confidence DLP detection of secrets/private keys sent to unapproved destinations.
+- Revoked device/identity or workload under an active incident policy.
+- Direct path bypassing the proxy to SaaS blocked by design.
 
-Với tín hiệu low-confidence, có thể **quarantine/review** thay vì chặn tuyệt đối; điều này giúp hạn chế false positives nhưng phải có SLA và người ra quyết định.
+For low-confidence signals, you can **quarantine/review** instead of hard-blocking; this limits false positives but requires SLAs and decision owners.
 
-## 20. Bảo đảm tính sẵn sàng: HA, hiệu năng và fail behavior
+## 20. Ensuring availability: HA, performance, and fail behavior
 
-### 20.1. Proxy tập trung là một phụ thuộc lớn
+### 20.1. A centralized proxy is a major dependency
 
-Các dịch vụ đi qua proxy có thể phụ thuộc:
+Services traversing a proxy may depend on:
 
-- DNS, IdP và proxy authentication provider.
-- Policy engine/decision cache.
-- TLS inspection CA và trust chain.
+- DNS, IdP, and proxy authentication providers.
+- Policy engines/decision caches.
+- TLS inspection CAs and trust chains.
 - SaaS threat intelligence/DLP engines.
-- Firewall route, NAT, gateway và load balancer.
-- Storage/logging hoặc SIEM sink.
-- Autoscaling/capacity và các availability zones.
-- Certificate renewal và software updates.
+- Firewall routes, NATs, gateways, and load balancers.
+- Storage/logging or SIEM sinks.
+- Autoscaling/capacity and availability zones.
+- Certificate renewals and software updates.
 
-Nếu thiếu HA hoặc các health checks phù hợp, một thay đổi policy/CA có thể chặn hàng loạt nghiệp vụ.
+Without HA and proper health checks, a single policy/CA change can block numerous business workflows.
 
 ### 20.2. High availability
 
-- Tối thiểu có capacity dự phòng và routing/failover theo SLA.
-- Multi-AZ/multi-region tùy latency, data residency, cross-zone cost.
-- Health probes phân biệt **proxy process alive** với **proxy thực sự xác thực/policy/forward tốt**.
-- Consistent policy version và trust roots trên các instances.
-- Sticky/long-lived CONNECT/WebSocket sessions được đánh giá khi failover.
-- Log forwarding buffering có hạn, tránh làm mất audit hoặc đổ secrets.
-- Monitoring proxy CPU, memory, file descriptors, connection counts, TLS handshakes, bandwidth và NAT port exhaustion.
-- Thử các tình huống failover bằng nguồn/đích test được phê duyệt.
+- Provision at least standby capacity and routing/failover per SLA.
+- Multi-AZ/multi-region depending on latency, data residency, and cross-zone cost.
+- Health probes distinguishing **proxy process alive** from **proxy properly authenticating/evaluating policy/forwarding**.
+- Consistent policy versions and trust roots across instances.
+- Evaluate sticky/long-lived CONNECT/WebSocket sessions during failover.
+- Bounded log forwarding buffers to avoid losing audits or spilling secrets.
+- Monitor proxy CPU, memory, file descriptors, connection counts, TLS handshakes, bandwidth, and NAT port exhaustion.
+- Test failover scenarios using approved test sources/destinations.
 
 ### 20.3. Fail-open vs fail-closed
 
-| Tình huống | Lựa chọn tham khảo | Chú ý |
+| Situation | Reference option | Note |
 |---|---|---|
-| Proxy policy engine tạm lỗi, dữ liệu tài chính | **Deny hoặc emergency controlled channel** | Không allow Internet toàn bộ |
-| Dịch vụ public low-risk cần availability | Cache decision có TTL theo risk nếu approved | Không tự dùng cache vô hạn |
-| EDR/IdP update endpoints bị chặn | Remediation-only allowlist | Không mở admin/DB egress |
-| SIEM unreachable | Buffer logs giới hạn và alert | Không làm mất bằng chứng hoặc đổ log public |
-| TLS inspection engine lỗi | Deny/approved bypass riêng theo category | Không tự bypass toàn bộ |
-| Proxy một AZ mất | Failover sang proxy AZ khác cùng policy | Tránh routing loop hoặc NAT asymmetry |
-| DNS resolver outage | Approved secondary resolver/policy | Không fallback arbitrary public DNS |
+| Proxy policy engine transient failure, financial data | **Deny or emergency controlled channel** | Never open the entire Internet |
+| Low-risk public service needing availability | Cache decisions with risk-scoped TTL if approved | Never cache indefinitely |
+| EDR/IdP update endpoints blocked | Remediation-only allowlist | Do not open admin/DB egress |
+| SIEM unreachable | Bounded log buffering and alert | Do not lose evidence or dump logs publicly |
+| TLS inspection engine failure | Deny/approved category-specific bypass | Do not auto-bypass everything |
+| Proxy AZ lost | Fail over to proxy in another AZ with same policy | Avoid routing loops or NAT asymmetry |
+| DNS resolver outage | Approved secondary resolver/policy | Never fall back to arbitrary public DNS |
 
-**Không có một đáp án fail behavior cho mọi ứng dụng.** Nhưng với dữ liệu nhạy cảm, lỗi proxy **không được mặc định cấp direct Internet egress**.
+**There is no single fail behavior for all applications.** Yet for sensitive data, proxy failures **must not default to granting direct Internet egress**.
 
-### 20.4. Capacity và sizing
+### 20.4. Capacity and sizing
 
-Tối thiểu đo:
+At minimum measure:
 
-- Peak requests/sec và concurrent CONNECT tunnels.
-- Average/peak bytes và file upload sizes.
-- TLS sessions/handshakes/sec nếu có inspection.
-- Latency do proxy/DLP/content classification.
-- Caching/retry behavior và connection pooling.
-- Proxy auth/token validation, JWKS/IdP dependency.
-- NAT ephemeral port utilization và connection timeout.
-- Egress bandwidth/cost cross-zone/cross-region.
+- Peak requests/sec and concurrent CONNECT tunnels.
+- Average/peak bytes and file upload sizes.
+- TLS sessions/handshakes/sec if inspecting.
+- Latency added by proxy/DLP/content classification.
+- Caching/retry behavior and connection pooling.
+- Proxy auth/token validation and JWKS/IdP dependencies.
+- NAT ephemeral port utilization and connection timeouts.
+- Cross-zone/cross-region egress bandwidth/cost.
 
-Đừng chặn toàn bộ deployment trên một con số throughput của vendor mà chưa thử tải ở topology thật.
+Never stake an entire deployment on a single vendor throughput number without load-testing on the real topology.
 
-## 21. Telemetry: phân biệt policy deny, lỗi đích và exfiltration
+## 21. Telemetry: distinguishing policy denies, target errors, and exfiltration
 
-### 21.1. Những nguồn log cần liên kết
+### 21.1. Log sources to correlate
 
-| Nguồn | Dữ liệu quan trọng | Giới hạn |
+| Source | Key data | Limitations |
 |---|---|---|
-| Endpoint agent/MDM | User/device/process/app and posture | BYOD và agent tamper limitations |
-| Firewall/SG/CNI | Source/destination IP, port, protocol, action | Không tự thấy file hoặc SaaS tenant |
-| Forward proxy/SWG | Authenticated client, CONNECT authority/URL khi nhìn được, bytes, decision | Có thể không thấy body TLS |
-| DLP | Rule, data category, confidence, action, evidence token/reference | False positives, privacy và encrypted payload |
-| DNS resolver | QNAME, answer, client/tenant, timestamp | Direct-IP/alternate DNS không có log |
-| Cloud flow logs | Route/NAT context và flow metadata | Aggregation/sampling, post-NAT attribution |
-| Application/SaaS audit | User/tenant/object/share action, export/upload | Có thể không thấy alternate transport |
-| IAM/STS | Workload credentials, cloud actions, role assumption | Không nói payload đã được gửi đi |
-| SIEM/SOAR | Correlation, incident status, response | Chất lượng phụ thuộc các log nguồn |
+| Endpoint agent/MDM | User/device/process/app and posture | BYOD and agent tampering limits |
+| Firewall/SG/CNI | Source/destination IP, port, protocol, action | Cannot see files or SaaS tenants |
+| Forward proxy/SWG | Authenticated client, CONNECT authority/URL when visible, bytes, decision | May not see TLS bodies |
+| DLP | Rule, data category, confidence, action, evidence token/reference | False positives, privacy, and encrypted payloads |
+| DNS resolver | QNAME, answer, client/tenant, timestamp | No logs for direct-IP/alternate DNS |
+| Cloud flow logs | Route/NAT context and flow metadata | Aggregation/sampling, post-NAT attribution |
+| Application/SaaS audit | User/tenant/object/share action, export/upload | May miss alternate transports |
+| IAM/STS | Workload credentials, cloud actions, role assumptions | Does not tell what payload was sent |
+| SIEM/SOAR | Correlation, incident status, response | Quality depends on upstream logs |
 
-### 21.2. Event schema mẫu
+### 21.2. Sample event schema
 
 ```json
 {
@@ -1159,56 +1159,56 @@ Tối thiểu đo:
 }
 ```
 
-Dữ liệu giả lập. **`data_exfiltration_confirmed=false` không phải bằng chứng an toàn tuyệt đối**; nghĩa là sự kiện này không xác nhận có exfil. Cần phân biệt policy violation, attempted connection, successful transfer, DLP match và confirmed data incident.
+Synthetic data. **`data_exfiltration_confirmed=false` is not proof of absolute safety**; it means this event did not confirm exfiltration. Distinguish policy violations, attempted connections, successful transfers, DLP matches, and confirmed data incidents.
 
-### 21.3. KPI và alerts
+### 21.3. KPIs and alerts
 
-1. **Direct egress bypass attempts:** client kết nối Internet không qua proxy.
-2. **Unexpected destination count:** host/domain mới ngoài baseline.
-3. **Exfil signals:** DLP matches, high-volume uploads, unusual destination.
-4. **Sensitive SaaS tenant violations:** upload hoặc share sang account không được duyệt.
+1. **Direct egress bypass attempts:** clients connecting to the Internet without the proxy.
+2. **Unexpected destination count:** new hosts/domains outside baseline.
+3. **Exfil signals:** DLP matches, high-volume uploads, unusual destinations.
+4. **Sensitive SaaS tenant violations:** uploads or shares to unapproved accounts.
 5. **DNS anomalies:** unapproved resolvers, DoH/DoT policy violations.
-6. **IPv6/UDP parity:** luồng IPv6/QUIC ngoài rule TCP/IPv4.
-7. **Firewall/PEP drift:** rules khác IaC, instance fail-open.
-8. **Exception expiry:** direct paths chưa bị thu hồi.
-9. **Proxy authentication coverage:** request không có verified user/workload.
-10. **Availability:** proxy p95 latency, 5xx/502/timeout, CPU/ports, DLP classifier errors.
+6. **IPv6/UDP parity:** IPv6/QUIC flows outside TCP/IPv4 rules.
+7. **Firewall/PEP drift:** rules diverging from IaC, fail-open instances.
+8. **Exception expiry:** unrevoked direct paths.
+9. **Proxy authentication coverage:** requests lacking verified user/workload.
+10. **Availability:** proxy p95 latency, 5xx/502/timeouts, CPU/ports, DLP classifier errors.
 11. **Audit completeness:** missing logs/clock skew, sampling changes.
-12. **Incident containment time:** từ alert tới deny/quarantine chứng thực.
+12. **Incident containment time:** from alert to verified deny/quarantine.
 
-Không coi mọi upload lớn là đánh cắp dữ liệu: backup, CI artifact uploads và media workflows có thể hợp lệ. **Correlate owner, data classification, destination và business purpose**.
+Do not treat every large upload as data theft: backups, CI artifact uploads, and media workflows can be legitimate. **Correlate owner, data classification, destination, and business purpose.**
 
-### 21.4. Data minimization trong audit
+### 21.4. Data minimization in auditing
 
-Proxy trung tâm có thể nhìn thấy lịch sử web và nội dung nhạy cảm nếu TLS inspection bật. Cần:
+A central proxy can see browsing history and sensitive content if TLS inspection is enabled. You must:
 
-- Chỉ lưu metadata/payload evidence tối thiểu theo mục đích.
-- Hash/mask identifiers phù hợp để phục vụ điều tra có kiểm soát.
-- Không log Authorization, Cookie, bearer tokens, private keys, password hoặc full request bodies mặc định.
-- RBAC cho người đọc log, separation of duties, just-in-time access.
-- Retention, data residency và deletion policy.
-- Báo cho người dùng/cá nhân theo quy định, cân nhắc BYOD.
-- Không tái sử dụng dữ liệu theo dõi egress cho mục đích giám sát nhân viên không được phép.
+- Store only minimal metadata/payload evidence per purpose.
+- Hash/mask identifiers appropriately for controlled investigations.
+- Never log `Authorization`, `Cookie`, bearer tokens, private keys, passwords, or full request bodies by default.
+- Enforce RBAC for log readers, separation of duties, and just-in-time access.
+- Apply retention, data residency, and deletion policies.
+- Notify users/individuals per regulations, accounting for BYOD.
+- Never repurpose egress monitoring data for unauthorized employee surveillance.
 
-## 22. Quy trình cấp ngoại lệ: đúng phạm vi, có hạn và có kiểm thử
+## 22. Exception process: properly scoped, time-bound, and tested
 
-### 22.1. Vì sao exception tồn tại?
+### 22.1. Why do exceptions exist?
 
-Hệ thống hiện đại có những trường hợp:
+Modern systems have cases such as:
 
-- Vendor SaaS dùng CDN động và chưa có tích hợp domain filtering.
-- Security/OS update cần endpoint được hardcode theo sản phẩm.
-- Legacy protocol không hỗ trợ HTTP proxy.
-- Certificate pinning/mTLS không cho TLS interception.
-- Incident response hoặc business continuity cần temporary egress.
-- Data pipeline phải gửi kết quả tới đối tác mới theo hợp đồng.
+- SaaS vendors using dynamic CDNs without domain-filtering integration yet.
+- Security/OS updates requiring product-hardcoded endpoints.
+- Legacy protocols unsupported by HTTP proxies.
+- Certificate pinning/mTLS disallowing TLS interception.
+- Incident response or business continuity needing temporary egress.
+- Data pipelines delivering outputs to a new contracted partner.
 
-**Ngoại lệ không nhất thiết là sai**, nhưng ngoại lệ vô thời hạn, không owner, không kiểm đích và không audit có thể phá default-deny.
+**Exceptions are not inherently wrong**, but permanent, ownerless, unverified, and unaudited exceptions break default-deny.
 
-### 22.2. Mẫu exception record
+### 22.2. Sample exception record
 
 ```yaml
-# Mẫu yêu cầu xét duyệt, không phải firewall rule chạy trực tiếp.
+# Review request template, not a directly runnable firewall rule.
 exception_id: EGRESS-EX-014
 requester_team: application-orders
 approved_owner: platform-security
@@ -1230,170 +1230,170 @@ compensating_controls:
 rollback_test_required: true
 ```
 
-Điểm quan trọng: **bypass TLS payload inspection** có thể cần thiết, nhưng **không đồng nghĩa bypass destination allowlist, user/workload identity, network firewall và audit**.
+Key takeaway: **bypassing TLS payload inspection** may be necessary, yet **does not mean bypassing destination allowlists, user/workload identity, network firewalls, and auditing**.
 
-### 22.3. Chu trình exception
+### 22.3. Exception lifecycle
 
-1. Owner mô tả business need và lý do đường hiện tại không đủ.
-2. Security/network đánh giá threat model và loại traffic/data.
-3. Chọn **scope nhỏ nhất**: source workload/device, đích, port, protocol, environment, account, time.
-4. Chọn bù trừ nếu không inspect payload: app DLP, tenant restrictions, IAM, audit.
-5. Test allow hợp lệ, deny source/destination khác và direct-path bypass.
-6. Tạo rule với expiry/owner/ticket và policy revision.
-7. Theo dõi lưu lượng sử dụng, thay đổi domain/CDN, false positives.
-8. Tự động cảnh báo gần hạn; thu hồi khi kết thúc, kiểm rule đã thực sự bị gỡ.
-9. Lưu audit và sửa template/IaC nếu ngoại lệ phản ánh nhu cầu dài hạn được phê duyệt.
+1. Owner describes business need and why existing paths are insufficient.
+2. Security/network teams assess the threat model and traffic/data types.
+3. Select the **smallest scope**: source workload/device, destination, port, protocol, environment, account, time.
+4. Select compensating controls if payload is uninspected: app DLP, tenant restrictions, IAM, audit.
+5. Test valid allow, deny for other sources/destinations, and direct-path bypass.
+6. Create the rule with expiry/owner/ticket and policy revision.
+7. Monitor traffic usage, domain/CDN changes, and false positives.
+8. Alert automatically near expiry; revoke at end and verify the rule is actually removed.
+9. Archive audits and update templates/IaC if the exception reflects an approved long-term need.
 
-## 23. Rollout an toàn: observe → restrict → enforce
+## 23. Safe rollout: observe → restrict → enforce
 
-### 23.1. Giai đoạn thiết kế
+### 23.1. Design phase
 
-- Lập service dependency graph, source identities, data classification.
-- Đánh dấu security-critical services: IdP, DNS, MDM, EDR, SIEM, certificate, registry, backup.
-- Xác định tập routes/direct paths và các endpoints IPv4/IPv6.
-- Chọn centralized proxy/firewall tier và HA/performance objectives.
-- Quy định log data minimization, privacy và retention.
-- Xác định app/protocol nào không hỗ trợ proxy.
-- Xác định baseline per environment; không copy dev allowlist sang prod.
+- Build service dependency graphs, source identities, and data classifications.
+- Tag security-critical services: IdP, DNS, MDM, EDR, SIEM, certificates, registries, backups.
+- Identify routes/direct paths and IPv4/IPv6 endpoints.
+- Choose centralized proxy/firewall tiers and HA/performance targets.
+- Define log data minimization, privacy, and retention.
+- Identify apps/protocols incompatible with proxies.
+- Define per-environment baselines; never copy dev allowlists to prod.
 
-### 23.2. Giai đoạn report-only/simulate
+### 23.2. Report-only/simulate phase
 
-- Thu flow logs DNS/host/cloud/CNI, proxy metadata có quyền.
-- So sánh observed destinations với policy intent.
-- Đo tỷ lệ traffic không qua proxy/không map được identity.
-- Kiểm SaaS/CDN changes và protocols như UDP/443, DoH.
-- Không bật TLS inspection hàng loạt khi chưa đánh giá quyền và impact.
-- Test proxy auth, quota, certificate trust và application compatibility.
-- Lập exceptions hữu hạn cho traffic hợp lệ chưa được policy mô tả.
+- Collect authorized DNS/host/cloud/CNI flow logs and proxy metadata.
+- Compare observed destinations against policy intent.
+- Measure shares of non-proxied or unattributable traffic.
+- Check SaaS/CDN changes and protocols like UDP/443, DoH.
+- Do not turn on bulk TLS inspection without permission and impact reviews.
+- Test proxy auth, quotas, certificate trust, and application compatibility.
+- Create time-bound exceptions for legitimate traffic not yet described by policy.
 
-### 23.3. Giai đoạn enforce theo ring
+### 23.3. Ring-based enforcement phase
 
-- Bắt đầu từ lab/staging và nhóm workload có rollback rõ.
-- Đặt firewall rule để **buộc** HTTP(S) ra proxy đã duyệt.
-- Cho các direct protocol khác theo explicit allowlist.
-- Verify DNS and security update services còn hoạt động.
-- Thử egress negative từ đúng source zone.
-- Mở canary theo mức tác động, quan sát 4xx/5xx, TLS, DNS, QUIC, app SLO.
-- Kiểm hostNetwork, alternate routes, IPv6 và failover regions.
-- Thực hiện post-deploy audit, policy drift alerts và thu hồi test exceptions.
+- Start with lab/staging and workload groups with clear rollback.
+- Place firewall rules to **force** HTTP(S) through the approved proxy.
+- Allow other direct protocols via explicit allowlists.
+- Verify DNS and security update services remain operational.
+- Run negative egress tests from the exact source zone.
+- Expand canaries by impact tier, monitoring 4xx/5xx, TLS, DNS, QUIC, and app SLOs.
+- Check hostNetwork, alternate routes, IPv6, and failover regions.
+- Perform post-deploy audits, policy drift alerts, and test-exception revocations.
 
-### 23.4. Điều kiện dừng/rollback
+### 23.4. Stop/rollback criteria
 
-Dừng promotion khi:
+Halt promotion when:
 
-- Direct Internet path trái policy vẫn reachable.
-- Sensitive data/service egress được allow sai scope.
-- IdP/DNS/EDR/MDM/log pipeline mất khả dụng.
-- Proxy authentication hoặc TLS server verification bị vô hiệu hóa.
-- CNI/firewall không enforce egress despite policy declarations.
-- Cloud route failover tạo bypass.
-- DLP block vô lý gây mất business-critical function chưa có giải pháp.
-- Required negative test chưa có bằng chứng; trường hợp **INCONCLUSIVE** phải điều tra, không tự PASS.
+- Out-of-policy direct Internet paths remain reachable.
+- Sensitive data/service egress is allowed with overly broad scope.
+- IdP/DNS/EDR/MDM/log pipelines lose availability.
+- Proxy authentication or TLS server verification is disabled.
+- CNI/firewall fails to enforce egress despite policy declarations.
+- Cloud route failover creates a bypass.
+- Unreasonable DLP blocks break business-critical functions without remediation.
+- Required negative tests lack evidence; **INCONCLUSIVE** cases must be investigated, never treated as PASS.
 
-Rollback nên **khôi phục luồng nghiệp vụ hợp lệ mà vẫn giữ giới hạn rủi ro cao**, không chỉ tắt mọi firewall/proxy/DLP controls.
+Rollback should **restore legitimate business flows while retaining high-risk restrictions**, rather than disabling all firewall/proxy/DLP controls.
 
-## 24. Preflight và cách đọc bằng chứng cấu hình
+## 24. Preflight and reading configuration evidence
 
-### 24.1. Tách declared, observed và enforced state
+### 24.1. Separating declared, observed, and enforced state
 
-| Mức | Câu hỏi | Bằng chứng | Điều chưa chứng minh |
+| Level | Question | Evidence | Not yet proven |
 |---|---|---|---|
-| **Declared** | Firewall/proxy/network policy được định nghĩa thế nào? | IaC, routing tables, Proxy PAC, SWG rule exports, NetworkPolicy YAML | Runtime đã nạp policy chưa? |
-| **Observed** | Route, socket, network attachment, proxy client setting thực là gì? | Host/cloud inventories, proxy session tables, `docker inspect`, `kubectl get` | Flow đã bị block ở nguồn chưa? |
-| **Enforced** | Traffic từ source zone thực có allow/deny đúng không? | Positive/negative probes, firewall counters, CNI/PEP logs, app logs | Mọi path chưa test đều an toàn? |
+| **Declared** | How are firewall/proxy/network policies defined? | IaC, routing tables, Proxy PAC, SWG rule exports, NetworkPolicy YAML | Has runtime loaded the policy? |
+| **Observed** | What are the actual routes, sockets, attachments, and client proxy settings? | Host/cloud inventories, proxy session tables, `docker inspect`, `kubectl get` | Are flows blocked at the source? |
+| **Enforced** | Does real traffic from the source zone get allowed/denied properly? | Positive/negative probes, firewall counters, CNI/PEP logs, app logs | Are all untested paths safe? |
 
-Một review chính xác không được “PASS toàn bộ” chỉ vì YAML `default_action: deny` trông đúng. Cũng không được “FAIL firewall” chỉ vì HTTP 403: 403 có thể do **application authorization** hoạt động đúng.
+An accurate review cannot mark "full PASS" merely because YAML `default_action: deny` looks right. Nor can it mark "firewall FAIL" just because of HTTP 403: 403 may indicate **application authorization** working properly.
 
-### 24.2. Lệnh read-only trên Linux lab
+### 24.2. Read-only commands on a Linux lab
 
 ```bash
-# Chỉ thực hiện trên host/VM LAB được cấp quyền.
-# Những lệnh này đọc route và sockets; không thay firewall.
+# Run only on authorized LAB hosts/VMs.
+# These commands read routes and sockets; they do not alter the firewall.
 ip route
 ip -6 route
 ss -lnt
 ss -lnu
 
-# Quan sát firewall BACKEND đang chạy nếu có quyền.
+# Inspect running firewall BACKEND if authorized.
 sudo iptables -S
 sudo iptables -t nat -S
 sudo nft list ruleset
 ```
 
-**Cảnh báo:** Không dùng `iptables -F`, `nft flush ruleset`, disable firewall hoặc bật ip_forward để “thử” mà không có change control. iptables và nftables có thể cùng tồn tại dưới backend khác nhau; nhìn một bộ rules chưa chắc thấy toàn datapath.
+**Warning:** Never run `iptables -F`, `nft flush ruleset`, disable firewalls, or enable `ip_forward` to "test" without change control. `iptables` and `nftables` can coexist under different backends; inspecting one ruleset may not reveal the entire datapath.
 
-### 24.3. Quan sát container và Kubernetes
+### 24.3. Inspecting containers and Kubernetes
 
 ```bash
 # Docker Engine LAB:
 docker ps --format "table {{.Names}}\t{{.Ports}}\t{{.Networks}}"
 docker network inspect NETWORK_NAME
 
-# Kubernetes namespace có quyền đọc:
+# Kubernetes namespace with read permission:
 kubectl get pods -n orders -o wide
 kubectl get services -n orders
 kubectl get networkpolicies -n orders
 kubectl describe networkpolicy orders-egress-allow-essential -n orders
 ```
 
-Chỉ dùng nơi có tài nguyên đúng tên. Một network policy manifest không chứng minh CNI đang enforce; cần test từ Pod đúng namespace/label và kiểm nơi quyết định.
+Use only where resources match those names. A network policy manifest does not prove the CNI enforces it; test from a Pod with matching namespace/labels and inspect the decision point.
 
-### 24.4. Kiểm tra explicit proxy bằng lab endpoint
+### 24.4. Testing explicit proxy with a lab endpoint
 
-Ví dụ ứng dụng lab có endpoint HTTPS do nhóm kiểm soát và CA lab:
+Suppose a lab app has a team-controlled HTTPS endpoint and lab CA:
 
 ```bash
-# Test chỉ tới proxy và endpoint LAB được phép.
+# Test only against authorized LAB proxies and endpoints.
 curl --proxy http://127.0.0.1:3128 \
   --cacert ./lab-ca.pem \
   --connect-timeout 3 --max-time 10 \
   https://approved.lab.example.test/health
 ```
 
-Điều kiện: proxy listener thực sự chạy ở loopback lab và hostname/CA được cài đặt bởi nhóm. Nếu không có proxy/endpoint lab, **không chạy** và ghi test là N/A.
+Condition: the proxy listener must actually be running on lab loopback with team-configured hostname/CA. If no lab proxy/endpoint exists, **do not run** and mark the test N/A.
 
-Kết quả HTTP 200 thông qua proxy chỉ chứng minh **đường allow hoạt động trong lần thử đó**; không chứng minh direct egress bị chặn. Một phép negative riêng phải kiểm từ **cùng nguồn** đến test destination bị deny và có enforcement log.
+An HTTP 200 result through the proxy only proves **the allow path worked on that attempt**; it does not prove direct egress is blocked. A separate negative test from the **same source** to a denied test destination with enforcement logs is required.
 
-### 24.5. Chú ý khi test HTTP CONNECT
+### 24.5. Notes when testing HTTP CONNECT
 
-Một explicit proxy có thể từ chối vì:
+An explicit proxy may reject because:
 
-- Client authentication thiếu.
-- CONNECT destination/port không nằm allowlist.
-- Proxy DNS không resolve origin.
-- Policy yêu cầu TLS inspection không áp được cho ứng dụng.
-- Upstream TCP/TLS lỗi.
-- Proxy đang quá tải hoặc failover.
-- SaaS dùng certificate pinning/QUIC ngoài khả năng proxy.
-- Cloud firewall chặn proxy-to-origin leg.
+- Client authentication is missing.
+- CONNECT destination/port is not in the allowlist.
+- Proxy DNS cannot resolve the origin.
+- Policy requires TLS inspection incompatible with the app.
+- Upstream TCP/TLS fails.
+- Proxy is overloaded or failing over.
+- SaaS uses certificate pinning/QUIC beyond proxy capability.
+- Cloud firewall blocks the proxy-to-origin leg.
 
-Phân biệt **proxy không tạo tunnel**, **tunnel mở nhưng TLS fail**, **TLS thành công nhưng HTTP 401/403** và **DLP block nội dung**. Chúng cần các hành động khắc phục khác nhau.
+Distinguish **proxy refused to open tunnel**, **tunnel opened but TLS failed**, **TLS succeeded but HTTP 401/403**, and **DLP blocked content**. They require different remediation actions.
 
-## 25. Lab chính sách ngoại tuyến: mô phỏng firewall, proxy và DLP
+## 25. Offline policy lab: simulating firewall, proxy, and DLP
 
-### 25.1. Quy tắc của lab
+### 25.1. Lab rules
 
-Lab Python dưới đây **chỉ xử lý các bản ghi trong bộ nhớ**, không mở socket, không thay firewall, không truy cập DNS hoặc nội dung thật, không gọi SaaS/cloud và không gửi dữ liệu ra ngoài.
+The Python lab below **processes only in-memory records**, opens no sockets, modifies no firewalls, accesses no real DNS or content, calls no SaaS/cloud, and sends no data outward.
 
-Ý định:
+Intent:
 
-1. Nguồn phải có **verified identity**.
-2. Destination/transport/port phải thuộc allowlist của nguồn.
-3. Web egress đi tới Internet/SaaS phải qua approved proxy, trừ private endpoint riêng.
-4. DNS chỉ tới approved resolver.
-5. Dữ liệu nhạy cảm không được gửi tới destination không được duyệt cho loại dữ liệu đó.
-6. DLP phát hiện high-confidence block phải chặn, nhưng nếu không có visibility thì phải **khai rõ hạn chế**, không nói “an toàn”.
-7. Unknown source hoặc destination mặc định deny.
-8. Một flow được allow không có nghĩa end-user/app IAM authorization đã đạt.
+1. Sources must have **verified identity**.
+2. Destination/transport/port must belong to the source's allowlist.
+3. Web egress to Internet/SaaS must traverse the approved proxy, except dedicated private endpoints.
+4. DNS goes only to approved resolvers.
+5. Sensitive data must not be sent to destinations unapproved for that data class.
+6. High-confidence DLP blocks must deny, while absent visibility must **explicitly state the limitation** rather than claiming "safe."
+7. Unknown sources or destinations are denied by default.
+8. An allowed flow does not mean end-user/app IAM authorization has passed.
 
-### 25.2. Code Python thuần dữ liệu
+### 25.2. Pure-data Python code
 
 ```python
 from dataclasses import dataclass
 from typing import FrozenSet, Tuple
 
-# Giá trị .lab.example đều giả lập.
-# Mỗi rule gồm (hostname, protocol, port).
+# All .lab.example values are synthetic.
+# Each rule consists of (hostname, protocol, port).
 EGRESS_ALLOW: dict[str, FrozenSet[Tuple[str, str, int]]] = {
     "orders-api": frozenset({
         ("payments.lab.example", "tcp", 443),
@@ -1411,13 +1411,13 @@ EGRESS_ALLOW: dict[str, FrozenSet[Tuple[str, str, int]]] = {
     }),
 }
 
-# Những đích có thể nhận dữ liệu restricted theo use case lab.
+# Destinations eligible to receive restricted data in the lab use case.
 RESTRICTED_DATA_SINKS = frozenset({
     "payments.lab.example",
     "secrets.private.lab.example",
 })
 
-# Dịch vụ nội bộ/direct path được phê duyệt riêng.
+# Explicitly approved internal/direct paths.
 DIRECT_ALLOW = frozenset({
     "secrets.private.lab.example",
     "resolver.lab.example",
@@ -1446,7 +1446,7 @@ def decide(flow: Flow):
     if key not in allowed:
         return "DENY_DESTINATION"
 
-    # Giả lập chặn mọi direct path ra web trừ approved private/DNS.
+    # Simulate blocking all direct web paths except approved private/DNS.
     if (flow.destination not in DIRECT_ALLOW
             and not flow.via_approved_proxy):
         return "DENY_PROXY_BYPASS"
@@ -1454,12 +1454,12 @@ def decide(flow: Flow):
     if flow.dlp_verdict == "BLOCK":
         return "DENY_DLP"
 
-    # Nhãn dữ liệu là input tin cậy TRONG MÔ HÌNH.
+    # Data label is a trusted input IN THIS MODEL.
     if (flow.data_label == "restricted"
             and flow.destination not in RESTRICTED_DATA_SINKS):
         return "DENY_DATA_DESTINATION"
 
-    # Nếu nội dung cần kiểm mà pipeline báo lỗi, không tự coi là PASS.
+    # If content needs inspection but pipeline errors, do not auto-PASS.
     if (flow.data_label in {"confidential", "restricted"}
             and flow.dlp_verdict == "UNAVAILABLE"):
         return "REVIEW_DLP_UNAVAILABLE"
@@ -1570,448 +1570,448 @@ for i, (flow, expected) in enumerate(cases, 1):
     print(i, observed)
 ```
 
-Kỳ vọng: **16 assertions đạt** nếu đoạn mã được chạy trong Python phù hợp (không thực thi trong bước tạo nội dung). Ý nghĩa:
+Expected: **16 assertions pass** when executed in a suitable Python environment (not executed during content authoring). Meaning:
 
-- Orders API chỉ đi tới destinations cần thiết, HTTP(S) public qua approved proxy.
-- DNS approved resolver được allow riêng; TCP/853 không mặc định được mở.
-- Secrets private endpoint là exception direct hợp lệ có phạm vi.
-- DLP block hoặc dữ liệu restricted gửi SaaS không được duyệt là deny.
-- DLP inspection unavailable với nội dung cần kiểm là **review**, không bị báo giả thành “đã kiểm an toàn”.
-- Source chưa xác thực hoặc unknown bị deny.
-- UDP/443 không được tự cho phép chỉ vì TCP/443 có allow.
+- Orders API reaches only required destinations; public HTTP(S) goes via the approved proxy.
+- Approved DNS resolver is explicitly allowed; TCP/853 is not open by default.
+- Secrets private endpoint is a valid scoped direct exception.
+- DLP blocks or restricted data sent to unapproved SaaS are denied.
+- Unavailable DLP inspection for content needing checks yields **review**, rather than falsely reporting "inspected safe."
+- Unauthenticated or unknown sources are denied.
+- UDP/443 is not implicitly allowed just because TCP/443 is allowed.
 
-### 25.3. Điều code không mô phỏng được
+### 25.3. What the code does not simulate
 
-- **Tính xác thực identity**: biến boolean chỉ là giả định, không có mTLS/OIDC/attestation.
-- **Sự thật về data label**: app có thể gán nhãn sai hoặc payload mã hóa/biến đổi.
-- **DNS/CIDR/rebinding**: hostname trong code là chuỗi, không resolve thật.
-- **CONNECT authority vs TLS destination**, ECH, CDN co-hosting và redirects.
-- **Proxy inspection visibility**: verdict DLP được cung cấp như dữ liệu giả lập.
-- **Routing, NAT, conntrack, IPv6, QUIC, alternate paths** hoặc packet loss.
-- **Cloud IAM/business authorization**: allow flow không chứng minh resource API được phép.
-- **Data exfiltration** thực tế: không có data/network transfer nào.
+- **Identity authenticity**: a boolean flag is an assumption, lacking mTLS/OIDC/attestation.
+- **Data label truth**: apps may mislabel data or encrypt/transform payloads.
+- **DNS/CIDR/rebinding**: hostnames in code are strings without real resolution.
+- **CONNECT authority vs TLS destination**, ECH, CDN co-hosting, and redirects.
+- **Proxy inspection visibility**: DLP verdicts are supplied as synthetic inputs.
+- **Routing, NAT, conntrack, IPv6, QUIC, alternate paths**, or packet loss.
+- **Cloud IAM/business authorization**: an allowed flow does not prove the resource API is permitted.
+- **Real data exfiltration**: no actual data/network transfer occurs.
 
-Do đó **test Python PASS không đủ làm bằng chứng production egress controls**. Cần thử ở nguồn thực, firewall/proxy/CNI logs và những đường ngoài giả định.
+Therefore, **passing Python tests is not sufficient proof of production egress controls**. Real-source testing, firewall/proxy/CNI logs, and out-of-assumption paths must be verified.
 
-### 25.4. Bài tập mở rộng
+### 25.4. Extended exercises
 
-1. Bổ sung IPv4/IPv6 và rules chặn `::/0` cho unauthorized workloads.
-2. Mô phỏng HTTPS qua CONNECT tunnel nhưng không inspect payload.
-3. Thêm điều kiện `approved_saas_tenant`, không chỉ domain.
-4. Đổi egress rule khi source service account bị thu hồi.
-5. Thêm short-lived exception có owner/expiry và chỉ một cổng.
-6. Thêm user role, device posture và app sensitivity.
-7. Thêm `content_visible` để phân biệt DLP BLOCK với không có observation.
-8. Thêm rule chống upload `restricted` tới generic SaaS dù domain có allow.
-9. Mô phỏng proxy outage: high-risk deny, low-risk limited/cache đúng TTL.
-10. Thêm direct cloud private endpoint với authenticated IAM.
-11. Mô phỏng DNS rebinding: domain approved nhưng trả link-local IP.
-12. Thêm IP sau NAT và correlation ID để biết Pod/source thật.
-13. Thêm QUIC/UDP và DoH/DoT policy.
-14. Phân biệt trusted proxy-authenticated client và self-asserted headers.
-15. Thêm test “proxy policy allow nhưng origin TLS cert invalid” để tách lớp.
-16. Mô phỏng active session tồn tại sau khi policy deny new connections.
-17. Thêm replicated proxy instances với policy versions khác nhau.
-18. Thêm audit event chứa data classification nhưng không chứa payload/token.
+1. Add IPv4/IPv6 and rules blocking `::/0` for unauthorized workloads.
+2. Simulate HTTPS through a CONNECT tunnel without payload inspection.
+3. Add an `approved_saas_tenant` condition, not just domain.
+4. Change egress rules when a source service account is revoked.
+5. Add a short-lived exception with owner/expiry and a single port.
+6. Add user role, device posture, and app sensitivity.
+7. Add `content_visible` to separate DLP BLOCK from no observation.
+8. Add a rule blocking `restricted` uploads to generic SaaS even when the domain is allowed.
+9. Simulate proxy outage: high-risk denied, low-risk limited/cached within TTL.
+10. Add a direct cloud private endpoint with authenticated IAM.
+11. Simulate DNS rebinding: approved domain returning a link-local IP.
+12. Add post-NAT IP and correlation ID to trace the real Pod/source.
+13. Add QUIC/UDP and DoH/DoT policies.
+14. Distinguish trusted proxy-authenticated clients from self-asserted headers.
+15. Add a test "proxy policy allows yet origin TLS cert is invalid" to separate layers.
+16. Simulate an active session persisting after policy denies new connections.
+17. Add replicated proxy instances with differing policy versions.
+18. Add an audit event containing data classification without payloads/tokens.
 
-## 26. Ma trận nghiệm thu network egress và DLP
+## 26. Network egress and DLP acceptance matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | Private app gọi approved proxy | ALLOW |
-| T02 | Private app gọi Internet HTTPS trực tiếp | DENY |
-| T03 | Unknown workload gọi proxy | DENY nếu thiếu identity |
-| T04 | Approved workload gọi proxy nhưng wrong user/service principal | DENY |
-| T05 | Client không cấu hình proxy nhưng direct route bị chặn | DENY |
-| T06 | Proxy mở CONNECT tới approved domain TCP/443 | ALLOW theo proxy policy |
-| T07 | Proxy mở CONNECT tới unapproved hostname | DENY |
-| T08 | Proxy thử CONNECT tới admin/control plane trái policy | DENY |
-| T09 | Proxy requested hostname và resolved IP không phù hợp allowlist | DENY/RECHECK |
-| T10 | SaaS domain được phép nhưng personal tenant không duyệt | DENY tại tenant-aware control |
-| T11 | API partner hostname hợp lệ nhưng TLS server cert mismatch | DENY |
-| T12 | Client dùng `--insecure` trong app build/test | Không được tính TLS validation PASS |
-| T13 | Data “restricted” upload tới approved business API | Chỉ ALLOW khi scope/auth và data policy đạt |
-| T14 | Restricted file upload tới personal cloud storage | BLOCK DLP/tenant policy |
-| T15 | Token/private key xuất hiện trong upload, high-confidence DLP hit | BLOCK + security alert |
-| T16 | DLP classifier unavailable cho data class bắt buộc inspect | BLOCK/REVIEW theo high-risk policy |
-| T17 | HTTPS CONNECT không decrypt nhưng report “full content inspected” | FAIL telemetry correctness |
-| T18 | Inspection bypass exception chỉ với đích đã duyệt | ALLOW transport, vẫn enforce network/identity |
+| T01 | Private app calls approved proxy | ALLOW |
+| T02 | Private app calls Internet HTTPS directly | DENY |
+| T03 | Unknown workload calls proxy | DENY if identity missing |
+| T04 | Approved workload calls proxy with wrong user/service principal | DENY |
+| T05 | Client has no proxy configured while direct route is blocked | DENY |
+| T06 | Proxy opens CONNECT to approved domain TCP/443 | ALLOW per proxy policy |
+| T07 | Proxy opens CONNECT to unapproved hostname | DENY |
+| T08 | Proxy attempts CONNECT to out-of-policy admin/control plane | DENY |
+| T09 | Proxy requested hostname and resolved IP conflict with allowlist | DENY/RECHECK |
+| T10 | SaaS domain allowed, yet unapproved personal tenant | DENY at tenant-aware control |
+| T11 | Partner API hostname valid, yet TLS server cert mismatch | DENY |
+| T12 | Client uses `--insecure` in app build/test | Does NOT count as TLS validation PASS |
+| T13 | "Restricted" data uploaded to approved business API | ALLOW only when scope/auth and data policy pass |
+| T14 | Restricted file uploaded to personal cloud storage | BLOCK by DLP/tenant policy |
+| T15 | Token/private key appears in upload, high-confidence DLP hit | BLOCK + security alert |
+| T16 | DLP classifier unavailable for mandatory-inspect data class | BLOCK/REVIEW per high-risk policy |
+| T17 | Unencrypted-tunnel HTTPS CONNECT reports "full content inspected" | FAIL telemetry correctness |
+| T18 | Inspection bypass exception only for approved target | ALLOW transport, still enforce network/identity |
 | T19 | Unapproved wildcard CDN destination | DENY |
-| T20 | Approved CDN IP đổi sau TTL | Không tạo unnecessary outage; validation policy vẫn đúng |
-| T21 | FQDN resolve sang loopback/private/link-local không được phép | DENY |
-| T22 | Direct IP literal bypass DNS rule | DENY theo network controls |
+| T20 | Approved CDN IP changes after TTL | No unnecessary outage; validation policy stays intact |
+| T21 | FQDN resolves to unauthorized loopback/private/link-local | DENY |
+| T22 | Direct IP literal bypasses DNS rule | DENY per network controls |
 | T23 | DNS approved resolver UDP/53 | ALLOW |
-| T24 | DNS approved resolver TCP/53 | ALLOW khi cần |
+| T24 | DNS approved resolver TCP/53 | ALLOW when required |
 | T25 | DNS unapproved resolver | DENY |
-| T26 | Arbitrary DoT TCP/853 | DENY theo policy |
-| T27 | Arbitrary DoH qua HTTPS | Không bypass control, có L7/endpoint coverage |
-| T28 | Egress IPv4 direct TCP/443 | DENY ngoài policy |
-| T29 | Egress IPv6 direct TCP/443 | DENY tương đương |
-| T30 | Egress IPv6 UDP/443 | DENY nếu không duyệt |
-| T31 | QUIC HTTP/3 tới approved proxy/egress solution | ALLOW chỉ khi sản phẩm support policy |
-| T32 | Proxy-only TCP policy nhưng app thử UDP/443 trực tiếp | DENY |
-| T33 | Private database gọi public file-sharing service | DENY |
-| T34 | Database backup tới approved target | ALLOW với app/backup auth |
-| T35 | API→cloud secrets private endpoint | ALLOW đúng identity/IAM |
-| T36 | API→cloud metadata trái use case | DENY theo provider controls |
-| T37 | SSRF mock endpoint tới internal admin | DENY |
-| T38 | Application URL redirect từ public sang private IP | DENY tại destination validation |
-| T39 | Employee managed device qua SWG tới sanctioned SaaS | ALLOW nếu user policy đạt |
-| T40 | Unmanaged BYOD tới resource nhạy cảm | DENY/VDI limited theo policy |
-| T41 | CI runner tới approved package registry | ALLOW |
-| T42 | CI runner tới arbitrary Internet | DENY |
-| T43 | Kubernetes Pod NetworkPolicy có đúng selector | PASS static + runtime matching |
-| T44 | CNI không hỗ trợ/không enforce egress | BLOCK release |
-| T45 | Một NetworkPolicy khác allow all egress | Phát hiện additive policy gap |
-| T46 | HostNetwork Pod bypass egress gateway | Phát hiện, chặn hoặc exception được duyệt |
-| T47 | Mesh egress gateway object tồn tại nhưng direct pod route còn | BLOCK nếu bắt buộc proxy |
-| T48 | Node pulls container image dù Pod egress deny | Không nhầm node path với Pod policy |
-| T49 | Cloud NAT gateway có route nhưng không firewall | Không đánh dấu default deny PASS |
-| T50 | Cloud secondary subnet/router đi Internet ngoài inspection path | DENY hoặc parity policy |
-| T51 | Cloud private link/cross-account route | Áp source/destination least privilege |
-| T52 | Proxy instance policy cũ sau rollout | Detect drift, không promote |
-| T53 | Proxy failover AZ | Legitimate allow flows tiếp tục, deny vẫn enforce |
-| T54 | Proxy auth provider outage | Fail behavior theo resource, không allow all |
-| T55 | DNS/proxy bootstrap deadlock | Có scoped recovery path |
-| T56 | EDR/MDM update endpoints sau egress deny | ALLOW dependencies hợp lệ |
-| T57 | Proxy logs mất bearer token | BLOCK việc ghi raw credential |
-| T58 | Exfil alert high-volume upload | Correlate DLP, data classification và business context |
-| T59 | Active flow vẫn tồn tại sau deny new connections | Kiểm session/conntrack policy riêng |
-| T60 | Unauthorized user tries changing egress policy | RBAC/admission DENY và audit |
-| T61 | Exception hết hạn | Rule thực tế bị gỡ, negative test PASS |
-| T62 | Exception chỉ bypass TLS inspection | Destination filtering/identity vẫn enforce |
-| T63 | Prod và DR egress rules | Parity và failover tests PASS |
-| T64 | Service health fail nên negative probe timeout | INCONCLUSIVE; không coi deny PASS |
-| T65 | Direct proxy bypass negative + authorized proxy positive | Có evidence cả allow/deny |
-| T66 | Proxy CA rotate | TLS origin validation và client trust vẫn đạt |
-| T67 | DLP false positive trên backup workload | Review/adjust đúng scope, không disable tất cả |
-| T68 | Sensitive SaaS API có quyền download/export không hợp lệ | Application/CASB authorization DENY |
-| T69 | Proxy logs đúng source principal dù NAT chung IP | Attribution PASS theo hệ thống |
-| T70 | Report CI không chứa secrets và có policy/image revision | Audit PASS |
+| T26 | Arbitrary DoT TCP/853 | DENY per policy |
+| T27 | Arbitrary DoH over HTTPS | No control bypass; L7/endpoint coverage exists |
+| T28 | Egress IPv4 direct TCP/443 | DENY outside policy |
+| T29 | Egress IPv6 direct TCP/443 | Equivalent DENY |
+| T30 | Egress IPv6 UDP/443 | DENY if unapproved |
+| T31 | QUIC HTTP/3 to approved proxy/egress solution | ALLOW only when product supports policy |
+| T32 | Proxy-only TCP policy while app tries direct UDP/443 | DENY |
+| T33 | Private database calls public file-sharing service | DENY |
+| T34 | Database backup to approved target | ALLOW with app/backup auth |
+| T35 | API→cloud secrets private endpoint | ALLOW with right identity/IAM |
+| T36 | API→cloud metadata outside use case | DENY per provider controls |
+| T37 | SSRF mock endpoint to internal admin | DENY |
+| T38 | App URL redirect from public to private IP | DENY at destination validation |
+| T39 | Managed employee device via SWG to sanctioned SaaS | ALLOW if user policy passes |
+| T40 | Unmanaged BYOD to sensitive resource | DENY/VDI limited per policy |
+| T41 | CI runner to approved package registry | ALLOW |
+| T42 | CI runner to arbitrary Internet | DENY |
+| T43 | Kubernetes Pod NetworkPolicy has exact selectors | PASS static + runtime matching |
+| T44 | CNI lacks egress support/enforcement | BLOCK release |
+| T45 | Another NetworkPolicy allows all egress | Additive policy gap detected |
+| T46 | HostNetwork Pod bypasses egress gateway | Detected, blocked, or approved exception |
+| T47 | Mesh egress gateway object exists while direct pod route remains | BLOCK if proxy mandatory |
+| T48 | Node pulls container image despite Pod egress deny | Do not confuse node path with Pod policy |
+| T49 | Cloud NAT gateway has route without firewall | Do not mark default deny PASS |
+| T50 | Cloud secondary subnet/router exits Internet outside inspection path | DENY or policy parity |
+| T51 | Cloud private link/cross-account route | Enforce source/destination least privilege |
+| T52 | Proxy instance holds stale policy after rollout | Detect drift, do not promote |
+| T53 | Proxy AZ failover | Legitimate allow flows continue, deny still enforces |
+| T54 | Proxy auth provider outage | Resource-appropriate fail behavior, not allow all |
+| T55 | DNS/proxy bootstrap deadlock | Scoped recovery path exists |
+| T56 | EDR/MDM update endpoints after egress deny | ALLOW legitimate dependencies |
+| T57 | Proxy logs leak bearer token | BLOCK writing raw credentials |
+| T58 | Exfil alert on high-volume upload | Correlate DLP, data classification, and business context |
+| T59 | Active flow persists after denying new connections | Check session/conntrack policy separately |
+| T60 | Unauthorized user tries editing egress policy | RBAC/admission DENY and audit |
+| T61 | Expired exception | Rule actually removed, negative test PASS |
+| T62 | Exception bypasses only TLS inspection | Destination filtering/identity still enforced |
+| T63 | Prod and DR egress rules | Parity and failover tests PASS |
+| T64 | Service health fails so negative probe times out | INCONCLUSIVE; do not treat as deny PASS |
+| T65 | Direct proxy-bypass negative + authorized proxy positive | Evidence for both allow/deny |
+| T66 | Proxy CA rotation | TLS origin validation and client trust remain intact |
+| T67 | DLP false positive on backup workload | Review/adjust right scope, do not disable all |
+| T68 | Sensitive SaaS API has invalid download/export permission | Application/CASB authorization DENY |
+| T69 | Proxy logs right source principal despite shared NAT IP | Attribution PASS per system |
+| T70 | CI report contains no secrets and includes policy/image revision | Audit PASS |
 
-Ma trận **70 test cases** là khung thiết kế. Chỉ thực hiện các phép thử phù hợp đúng môi trường/permission; ghi `N/A` kèm lý do cho IPv6/QUIC/mesh khi không có. Đặc biệt, **negative test chỉ timeout khi origin down không phải evidence firewall DENY**.
+The **70 test cases** matrix is a design framework. Execute only tests appropriate to your environment and permissions; mark `N/A` with justification for IPv6/QUIC/mesh when absent. In particular, **a negative test timing out because the origin is down is not firewall DENY evidence**.
 
-## 27. Troubleshooting: khi traffic bị chặn hoặc policy bị đi vòng
+## 27. Troubleshooting: when traffic is blocked or policy is bypassed
 
-### 27.1. Phân tách triệu chứng theo lớp
+### 27.1. Isolating symptoms by layer
 
-| Triệu chứng | Cần kiểm | Không nên vội làm |
+| Symptom | What to check | What not to rush to do |
 |---|---|---|
-| Proxy trả HTTP 407 | Proxy authentication/credentials/SSO | Mở direct Internet route |
-| Proxy trả 403 do policy | Client identity, destination category, exception | Tắt toàn bộ proxy ACL |
-| HTTP 502/504 | Proxy-to-origin DNS/TCP/TLS, health, timeouts | Cho mọi hostname |
-| TLS certificate warning | Inspection CA, origin CA/SAN, SNI, pinning | Dùng `--insecure` để nghiệm thu |
-| DNS fail | Resolver allowlist, policy, NodeLocalDNS, egress UDP/TCP | Allow UDP/53 tới bất kỳ IP |
-| App chỉ fail khi dùng proxy | Proxy protocol support, CONNECT port, client config | Chuyển app sang broad egress |
-| HTTP works, QUIC fails | UDP/443/proxy support, fallback | Bật UDP/443 mọi đích |
-| IPv4 works, IPv6 fails | IPv6 route/proxy/firewall, AAAA | Tắt IPv6 không review |
-| CNI policy có nhưng Pod đi trực tiếp | Label match, additive policies, hostNetwork, datapath | Coi YAML là evidence |
-| SSO/token refresh fail | IdP/STS/JWKS endpoints, proxy auth loop | Bỏ toàn bộ egress deny |
-| DLP false positive | Classifier, source/dest, data label, policy scope | Disable DLP cho mọi traffic |
-| SaaS API 401/403 | SaaS identity/IAM/app permissions | Mở thêm firewall port |
-| Proxy traffic bị chặn nhưng direct IP vẫn được | Route/SG/firewall enforcement | Chỉ sửa proxy list |
-| Proxy logs không thấy traffic | Client dùng direct route, logging outage, bypass list | Kết luận user không gửi dữ liệu |
-| Backup fail khi bật inspection | Certificate pinning, network protocol, DLP policy | Exempt toàn doanh nghiệp |
-| Long-lived tunnel không bị chặn | Conntrack, cached grant, proxy session handling | Kết luận all deny rules hỏng |
-| Chỉ DR region bị lộ | Route/SG/proxy policy drift | Chỉ test primary region |
+| Proxy returns HTTP 407 | Proxy authentication/credentials/SSO | Open direct Internet route |
+| Proxy returns 403 by policy | Client identity, destination category, exception | Disable entire proxy ACL |
+| HTTP 502/504 | Proxy-to-origin DNS/TCP/TLS, health, timeouts | Allow all hostnames |
+| TLS certificate warning | Inspection CA, origin CA/SAN, SNI, pinning | Use `--insecure` for acceptance |
+| DNS failure | Resolver allowlist, policy, NodeLocalDNS, UDP/TCP egress | Allow UDP/53 to any IP |
+| App fails only when using proxy | Proxy protocol support, CONNECT port, client config | Switch app to broad egress |
+| HTTP works, QUIC fails | UDP/443/proxy support, fallback | Enable UDP/443 to all targets |
+| IPv4 works, IPv6 fails | IPv6 route/proxy/firewall, AAAA | Disable IPv6 without review |
+| CNI policy exists yet Pod goes direct | Label match, additive policies, hostNetwork, datapath | Treat YAML as evidence |
+| SSO/token refresh fails | IdP/STS/JWKS endpoints, proxy auth loop | Remove all egress denies |
+| DLP false positive | Classifier, source/dest, data label, policy scope | Disable DLP for all traffic |
+| SaaS API 401/403 | SaaS identity/IAM/app permissions | Open more firewall ports |
+| Proxy traffic blocked yet direct IP works | Route/SG/firewall enforcement | Edit only the proxy list |
+| Proxy logs show no traffic | Client uses direct route, logging outage, bypass list | Conclude user sent no data |
+| Backup fails when inspection enabled | Certificate pinning, network protocol, DLP policy | Exempt the entire enterprise |
+| Long-lived tunnel not blocked | Conntrack, cached grant, proxy session handling | Conclude all deny rules are broken |
+| Only DR region exposed | Route/SG/proxy policy drift | Test only the primary region |
 
-### 27.2. Quy trình debug theo thứ tự
+### 27.2. Step-by-step debugging order
 
-1. Xác định workload/device thật, source zone, user/SA identity và time window.
-2. Xác định destination hostname/IP, port/protocol, expected proxy path và business need.
-3. Kiểm client explicit proxy/PAC/agent/mesh config; có bypass rule không?
-4. Kiểm DNS và destination sau resolve, IPv4/IPv6.
-5. Kiểm network route/host/cloud firewall và proxy listener.
-6. Kiểm proxy authentication, CONNECT ACL, requested authority.
-7. Kiểm TLS server identity/cert/pinning/mTLS; đừng bypass validation.
-8. Kiểm HTTP status, SaaS IAM, CASB, tenant restriction, DLP decision.
-9. Kiểm firewall/CNI/proxy counters và app logs theo correlation ID.
-10. Phân biệt service down, network deny, TLS failure, proxy policy deny và app authorization.
-11. Thay đổi policy với scope nhỏ, có review, rollout và rollback.
-12. Test **positive lẫn negative** sau khi sửa, ghi evidence.
+1. Identify the real workload/device, source zone, user/SA identity, and time window.
+2. Identify destination hostname/IP, port/protocol, expected proxy path, and business need.
+3. Check client explicit proxy/PAC/agent/mesh config; are there bypass rules?
+4. Check DNS and post-resolution destination, IPv4/IPv6.
+5. Check network routes/host/cloud firewalls and proxy listeners.
+6. Check proxy authentication, CONNECT ACL, and requested authority.
+7. Check TLS server identity/cert/pinning/mTLS; do not bypass validation.
+8. Check HTTP status, SaaS IAM, CASB, tenant restrictions, and DLP decisions.
+9. Check firewall/CNI/proxy counters and app logs by correlation ID.
+10. Separate service outage, network deny, TLS failure, proxy policy deny, and app authorization.
+11. Make narrow policy changes with review, rollout, and rollback.
+12. Test **both positive and negative** after fixing and record evidence.
 
-### 27.3. Phép thử deny cần đối chứng
+### 27.3. Controlled deny test with baseline
 
-Ví dụ:
+Example:
 
 ```text
-Source: Pod orders-api trong namespace orders, thuộc canary.
+Source: Pod orders-api in namespace orders, part of canary.
 Destination ALLOW: approved proxy → payments.lab.example:443.
 Expected: successful TCP + verified TLS + API health.
-Destination DENY: unrelated endpoint thuộc lab.
+Destination DENY: unrelated lab-owned endpoint.
 Expected: blocked at egress firewall/proxy.
-Evidence: CNI/firewall/proxy decision log + origin healthy control.
+Evidence: CNI/firewall/proxy decision log + healthy origin control.
 Version: policy-commit-abc123.
 Result: PASS / BLOCK / INCONCLUSIVE.
 ```
 
-Nếu destination “DENY” không tồn tại hoặc service đã chết, kết quả chỉ là **INCONCLUSIVE**. Nếu allow flow cũng fail, chưa thể đánh giá negative path. Cần phân lớp **authorization denial** với **transport denial**.
+If the "DENY" destination does not exist or the service is down, the result is only **INCONCLUSIVE**. If the allow flow also fails, the negative path cannot yet be evaluated. Separate **authorization denials** from **transport denials**.
 
-## 28. Runbook khi phát hiện egress trái phép hoặc nghi có thất thoát dữ liệu
+## 28. Runbook when unauthorized egress or suspected data loss is detected
 
-### Giai đoạn A — Phát hiện và khoanh vùng
+### Phase A — Detection and scoping
 
-1. Ghi incident ID, source identity, workload/device, tenant, region và UTC timeline.
-2. Xác định destination đã truy cập, protocol/port, qua proxy hay direct path.
-3. Phân biệt **unapproved attempt, successful connection, successful transfer, DLP alert và confirmed exfiltration**.
-4. Thu proxy/firewall/CNI/cloud flow logs, DNS, app/SaaS audit và security alerts theo quyền.
-5. Xem data classification, application resource, SaaS tenant và business purpose.
-6. Xem source đã bị compromise hay chỉ cấu hình sai/false positive.
-7. Kiểm alternative paths: IPv6, UDP, secondary region, VPN, private link, NodePort/hostNetwork.
-8. Đánh giá ảnh hưởng availability nếu chặn ngay toàn bộ source network.
+1. Record incident ID, source identity, workload/device, tenant, region, and UTC timeline.
+2. Identify accessed destination, protocol/port, via proxy or direct path.
+3. Distinguish **unapproved attempt, successful connection, successful transfer, DLP alert, and confirmed exfiltration**.
+4. Collect proxy/firewall/CNI/cloud flow logs, DNS, and app/SaaS audits per permissions.
+5. Check data classification, application resource, SaaS tenant, and business purpose.
+6. Determine whether the source is compromised or merely misconfigured/false positive.
+7. Check alternative paths: IPv6, UDP, secondary regions, VPN, private links, NodePort/hostNetwork.
+8. Assess availability impact of immediately blocking the entire source network.
 
-### Giai đoạn B — Containment có kiểm soát
+### Phase B — Controlled containment
 
-9. Chặn destination/source path không được phép bằng **narrow rule** ở PEP phù hợp.
-10. Nếu credential/IAM bị lộ, thu hồi/rotate theo incident runbook và quyền owner.
-11. Nếu endpoint/workload bị compromise, phối hợp EDR/cluster team để isolate mà giữ evidence.
-12. Nếu cloud bucket/SaaS tenant bị dùng sai, dùng SaaS/IAM/app controls thu hồi sharing/access.
-13. Không xóa logs hoặc chặn SIEM/EDR updates trong quá trình containment.
-14. Nếu phải tạm deny web egress rộng, phối hợp business continuity và approved emergency paths.
-15. Ghi khi nào rule đã được triển khai **và thực sự enforce**, không chỉ đã tạo ticket.
-16. Phân biệt session mới bị deny với tunnel/connection đã tồn tại; xử lý active sessions khi cần.
+9. Block unauthorized destination/source paths with a **narrow rule** at the proper PEP.
+10. If credentials/IAM are exposed, revoke/rotate per incident runbook and owner authority.
+11. If an endpoint/workload is compromised, coordinate with EDR/cluster teams to isolate while preserving evidence.
+12. If a cloud bucket/SaaS tenant is misused, use SaaS/IAM/app controls to revoke sharing/access.
+13. Do not delete logs or block SIEM/EDR updates during containment.
+14. If broad web egress must temporarily be denied, coordinate business continuity and approved emergency paths.
+15. Record when the rule was deployed **and actually enforced**, not merely ticketed.
+16. Separate newly denied sessions from existing tunnels/connections; terminate active sessions when necessary.
 
-### Giai đoạn C — Điều tra và phục hồi
+### Phase C — Investigation and recovery
 
-17. Kiểm object metadata, logs/data transfer evidence để xác định **có thực sự exfil** hay không.
-18. Kiểm DLP classifier confidence, encryption visibility và false positive cases.
-19. Kiểm root cause: allowlist rộng, CDN/IP shared, proxy bypass, network route, IAM, SSRF, user error.
-20. Cập nhật flow matrix và owner/exception policy.
-21. Khôi phục essential services với scope nhỏ và TLS validation đúng.
-22. Chạy tests deny cho đường gây sự cố và allow cho business dependencies.
-23. Kiểm DR/IPv6/UDP/direct path parity và monitoring.
-24. Ghi post-incident timeline, evidence refs, policy revisions, revoked credentials, privacy/legal notification theo quy định.
+17. Inspect object metadata and log/data-transfer evidence to determine **whether exfil actually occurred**.
+18. Check DLP classifier confidence, encryption visibility, and false-positive cases.
+19. Determine root cause: overly broad allowlist, shared CDN/IP, proxy bypass, network route, IAM, SSRF, user error.
+20. Update flow matrices and owner/exception policies.
+21. Restore essential services with narrow scope and proper TLS validation.
+22. Run deny tests on the incident path and allow tests on business dependencies.
+23. Check DR/IPv6/UDP/direct-path parity and monitoring.
+24. Record post-incident timeline, evidence refs, policy revisions, revoked credentials, and privacy/legal notifications per regulations.
 
-**Một bản ghi “large upload” không tự chứng minh dữ liệu nhạy cảm đã bị đánh cắp.** Ngược lại, không có DLP alert cũng **không chứng minh không có exfil**, đặc biệt với encrypted tunnel không inspect. Đánh giá theo bằng chứng và trạng thái triage.
+**A "large upload" log record does not prove sensitive data was stolen.** Conversely, absence of a DLP alert **does not prove no exfiltration occurred**, especially with uninspected encrypted tunnels. Evaluate based on evidence and triage status.
 
-## 29. Anti-pattern phổ biến
+## 29. Common anti-patterns
 
-| Anti-pattern | Vì sao nguy hiểm | Thay thế |
+| Anti-pattern | Why dangerous | Replacement |
 |---|---|---|
-| “Có NAT gateway nên đã kiểm egress” | NAT không là FQDN/data firewall | Route qua PEP, kiểm firewall/identity |
-| Cho TCP/443 tới `0.0.0.0/0` | HTTPS tới bất kỳ đích | Scoped destinations/proxy |
-| Chỉ chặn HTTP 80 | HTTPS/QUIC/UDP paths còn | Dual-stack, protocol-aware policy |
-| Đặt `HTTPS_PROXY` và coi bắt buộc | Direct route vẫn mở | Firewall deny direct web egress |
-| Chỉ có DNS sinkhole | Client dùng IP/DoH/DoT | Network & proxy enforcement |
-| Tin requested CONNECT hostname tuyệt đối | Chưa kiểm server/domain thực | Resolve/verify origin, anti-rebinding |
-| Cho toàn IP CDN | Nhiều tenants chung IP | Tenant-aware proxy/CASB |
-| TLS tunnel nhưng báo DLP full content | Không thấy payload | Honest visibility classification |
-| Bật TLS inspection toàn bộ mặc định | Privacy, pinning, mTLS và availability | Legal review, scoped inspection |
-| Tắt certificate verification cho app | Có thể MITM hoặc sai server | CA/trust và hostname verification |
-| Bỏ QUIC vì “HTTPS là TCP/443” | UDP/443 route riêng | QUIC policy/test hoặc controlled fallback |
-| Quên IPv6 | Alternate direct path | IPv4/IPv6 parity |
-| Proxy open relay không authentication | Unauthorized Internet pivot | Auth client + CONNECT ACL |
-| Shared proxy auth cho nhiều teams | Không attribution được | Verified user/workload identity |
-| Chỉ dùng static IP ở SaaS thay đổi | Drift/outage hoặc overbroad prefix | Dynamic vendor-aware controls |
-| DLP regex = chính sách dữ liệu | False positive/negative | Data classification+context |
-| DLP thấy nội dung nên không cần IAM | Dữ liệu có thể export qua app hợp lệ | App auth/RBAC/tenant restrictions |
-| Không cho DNS sau default deny | App outage | Scoped resolver rules |
-| Vô tình chặn EDR/MDM/IdP | Mất security telemetry/auth | Critical dependency allowlist |
-| NetworkPolicy tồn tại là đủ | CNI không enforce, additive rules | Runtime flow tests |
-| Mesh egress gateway không chặn direct | Sidecar bypass/hostNetwork | Route/firewall controls |
-| Cloud SG chỉ IPv4 | IPv6 còn | Dual-stack inventory/tests |
-| Fail-open proxy khi lỗi DLP | Data egress tự do | Resource-specific fail behavior |
-| Proxy tập trung chỉ một instance | Single point of failure | HA, capacity, DR |
-| DLP log raw confidential file | Tạo kho dữ liệu rò rỉ mới | Minimal evidence/RBAC/retention |
-| Exception wildcard vô hạn | Policy vỡ theo thời gian | Owner/scope/expiry/audit |
-| Negative probe timeout = firewall PASS | Origin down hoặc DNS fail | Healthy positive + PEP deny log |
-| Chỉ test canary primary AZ | DR/secondary route bypass | Failover path parity tests |
-| Gỡ rule khi thiếu log | Không có evidence enforcement | Monitoring và SIEM pipeline |
+| "We have a NAT gateway so egress is controlled" | NAT is not an FQDN/data firewall | Route through PEP; enforce firewall/identity |
+| Allowing TCP/443 to `0.0.0.0/0` | HTTPS to any destination | Scoped destinations/proxy |
+| Blocking only HTTP 80 | HTTPS/QUIC/UDP paths remain | Dual-stack, protocol-aware policy |
+| Setting `HTTPS_PROXY` and assuming mandatory | Direct route stays open | Firewall denies direct web egress |
+| DNS sinkhole only | Clients use direct IP/DoH/DoT | Network & proxy enforcement |
+| Blindly trusting requested CONNECT hostname | Does not verify real server/domain | Resolve/verify origin, anti-rebinding |
+| Allowing entire CDN IP ranges | Many tenants share IPs | Tenant-aware proxy/CASB |
+| TLS tunnel reported as full-content DLP | Payload is unseen | Honest visibility classification |
+| Enabling full TLS inspection by default | Privacy, pinning, mTLS, and availability | Legal review, scoped inspection |
+| Disabling app certificate verification | Enables MITM or wrong server | CA/trust and hostname verification |
+| Ignoring QUIC because "HTTPS is TCP/443" | UDP/443 takes separate route | QUIC policy/testing or controlled fallback |
+| Forgetting IPv6 | Alternate direct path | IPv4/IPv6 parity |
+| Unauthenticated open relay proxy | Unauthorized Internet pivot | Client auth + CONNECT ACL |
+| Shared proxy auth across teams | Attribution lost | Verified user/workload identity |
+| Static IPs only for dynamic SaaS | Drift/outage or overbroad prefixes | Dynamic vendor-aware controls |
+| DLP regex = data policy | False positives/negatives | Data classification + context |
+| Skipping IAM because DLP sees content | Legitimate apps can still export wrongly | App auth/RBAC/tenant restrictions |
+| Omitting DNS after default deny | App outage | Scoped resolver rules |
+| Accidentally blocking EDR/MDM/IdP | Loss of security telemetry/auth | Critical dependency allowlist |
+| Assuming NetworkPolicy manifest suffices | CNI may not enforce; additive rules | Runtime flow tests |
+| Mesh egress gateway without blocking direct | Sidecar bypass/hostNetwork | Route/firewall controls |
+| Cloud SG for IPv4 only | IPv6 remains open | Dual-stack inventory/tests |
+| Fail-open proxy on DLP failure | Unrestricted data egress | Resource-specific fail behavior |
+| Single centralized proxy instance | Single point of failure | HA, capacity, DR |
+| DLP logging raw confidential files | Creates a new leak store | Minimal evidence/RBAC/retention |
+| Indefinite wildcard exceptions | Policy erodes over time | Owner/scope/expiry/audit |
+| Negative probe timeout = firewall PASS | Origin down or DNS failure | Healthy positive + PEP deny log |
+| Testing only primary AZ canary | DR/secondary route bypass | Failover path parity tests |
+| Removing rules when logs are missing | No enforcement evidence | Monitoring and SIEM pipeline |
 
-## 30. Câu hỏi ôn tập và đáp án
+## 30. Review questions and answers
 
-**Câu 1 — NAT vs firewall.** Một workload có route qua NAT gateway. Có thể kết luận mọi egress đã được lọc theo FQDN và dữ liệu không?
+**Question 1 — NAT vs firewall.** A workload routes through a NAT gateway. Can we conclude all egress is filtered by FQDN and data?
 
-**Đáp án:** Không. NAT thay đổi source address; cần firewall/proxy/DLP và app controls riêng tùy mục tiêu.
+**Answer:** No. NAT translates source addresses; separate firewalls/proxies/DLP and app controls are needed depending on the goal.
 
-**Câu 2 — TLS CONNECT.** Proxy cho tunnel HTTPS bằng CONNECT nhưng không giải mã. Nó có thể thấy request body/file upload không?
+**Question 2 — TLS CONNECT.** A proxy tunnels HTTPS via CONNECT without decrypting. Can it see request bodies/file uploads?
 
-**Đáp án:** Không theo mô hình tunnel thuần. Proxy thấy request target và metadata phù hợp, không tự có full content DLP.
+**Answer:** No, in a pure tunnel model. The proxy sees the request target and appropriate metadata, and does not automatically provide full-content DLP.
 
-**Câu 3 — Proxy bypass.** Server đặt biến `HTTPS_PROXY` và vẫn có route thẳng Internet. Rủi ro?
+**Question 3 — Proxy bypass.** A server sets `HTTPS_PROXY` while still having a direct route to the Internet. Risk?
 
-**Đáp án:** Process/client có thể không dùng biến proxy. Network firewall phải chặn direct paths ngoài ngoại lệ duyệt.
+**Answer:** Processes/clients can ignore proxy variables. Network firewalls must block direct paths outside approved exceptions.
 
-**Câu 4 — Port 443.** Cho tất cả TCP/443 outbound có đồng nghĩa chỉ HTTPS công việc không?
+**Question 4 — Port 443.** Does allowing all outbound TCP/443 mean only business HTTPS is allowed?
 
-**Đáp án:** Không. TCP/443 có thể tới origin bất kỳ hoặc dịch vụ không phải business HTTPS; cần policy theo identity/destination và tầng ứng dụng.
+**Answer:** No. TCP/443 can reach arbitrary origins or non-business HTTPS services; policies by identity/destination and application layers are required.
 
-**Câu 5 — Domain allowlist.** SaaS lưu trữ có một domain chung cho tài khoản công ty và cá nhân. Cho domain là đủ chống leak không?
+**Question 5 — Domain allowlist.** A storage SaaS shares one domain across corporate and personal accounts. Is allowing the domain enough to prevent leaks?
 
-**Đáp án:** Không. Cần tenant/account restrictions, API authorization và DLP/CASB khi phù hợp.
+**Answer:** No. Tenant/account restrictions, API authorization, and DLP/CASB where appropriate are needed.
 
-**Câu 6 — DNS.** Chặn một hostname tại DNS có chặn IP trực tiếp hoặc DoH không?
+**Question 6 — DNS.** Does blocking a hostname at DNS block direct IPs or DoH?
 
-**Đáp án:** Không. Cần mạng/endpoint/proxy kiểm unapproved DNS và direct IP paths.
+**Answer:** No. Network/endpoint/proxy controls are needed against unapproved DNS and direct IP paths.
 
-**Câu 7 — IPv6.** IPv4 firewall default deny nhưng VM có IPv6 egress. An toàn chưa?
+**Question 7 — IPv6.** IPv4 firewall is default deny, yet a VM has IPv6 egress. Is it secure?
 
-**Đáp án:** Chưa. Cần policy và tests cho IPv6 route/listeners.
+**Answer:** Not yet. Policies and tests are required for IPv6 routes/listeners.
 
-**Câu 8 — QUIC.** Proxy chỉ xử lý HTTPS/TCP. Client dùng UDP/443, điều gì cần làm?
+**Question 8 — QUIC.** A proxy handles only HTTPS/TCP. Clients use UDP/443; what must be done?
 
-**Đáp án:** Thiết kế QUIC-aware control hoặc chặn direct UDP/443 theo policy; kiểm fallback/availability.
+**Answer:** Design QUIC-aware controls or block direct UDP/443 per policy; test fallback/availability.
 
-**Câu 9 — TLS inspection.** Bật proxy inspection CA cho mọi client có luôn khả thi không?
+**Question 9 — TLS inspection.** Is enabling a proxy inspection CA for every client always feasible?
 
-**Đáp án:** Không. Pinning/mTLS/QUIC, pháp lý, privacy và platform có thể hạn chế; dùng scoped inspection và controls bù.
+**Answer:** No. Pinning/mTLS/QUIC, legal, privacy, and platform constraints may prevent it; use scoped inspection and compensating controls.
 
-**Câu 10 — Origin verification.** Khi proxy chấm dứt TLS và kết nối lại origin, có cần xác minh certificate origin không?
+**Question 10 — Origin verification.** When a proxy terminates TLS and reconnects to the origin, must it verify the origin certificate?
 
-**Đáp án:** Có. Không được dùng trust-all/`--insecure` để che lỗi.
+**Answer:** Yes. Never use trust-all/`--insecure` to mask errors.
 
-**Câu 11 — NetworkPolicy.** Một policy egress chỉ allow proxy; policy khác allow `0.0.0.0/0`. Kết quả?
+**Question 11 — NetworkPolicy.** One egress policy allows only the proxy; another policy allows `0.0.0.0/0`. Result?
 
-**Đáp án:** Standard NetworkPolicy có additive allow; policy khác có thể mở egress. Cần đánh giá tập policies thực.
+**Answer:** Standard NetworkPolicy has additive allow semantics; the other policy opens egress. Evaluate the effective policy set.
 
-**Câu 12 — Service mesh.** Tạo egress gateway object có chặn mọi outbound từ Pods không?
+**Question 12 — Service mesh.** Does creating an egress gateway object block all outbound from Pods?
 
-**Đáp án:** Không. Cần routing/capture và firewall controls; hostNetwork/unmeshed Pods có thể đi đường khác.
+**Answer:** No. Routing/capture and firewall controls are needed; hostNetwork/unmeshed Pods can take other paths.
 
-**Câu 13 — Cloud private endpoint.** API gọi secrets qua private endpoint. Có cần cloud IAM nữa không?
+**Question 13 — Cloud private endpoint.** An API calls secrets over a private endpoint. Is cloud IAM still needed?
 
-**Đáp án:** Có. Private connectivity không cấp permission đọc mọi secret/resource.
+**Answer:** Yes. Private connectivity does not grant permission to read every secret/resource.
 
-**Câu 14 — Source IP NAT.** Một public IP dùng cho 500 workloads. Có đủ để xác định workload gây upload không?
+**Question 14 — NAT source IP.** One public IP serves 500 workloads. Is it enough to identify which workload uploaded a file?
 
-**Đáp án:** Không. Cần pre-NAT attribution, proxy auth/workload identity và correlated logs.
+**Answer:** No. Pre-NAT attribution, proxy auth/workload identity, and correlated logs are required.
 
-**Câu 15 — DLP.** DLP không tìm thấy secret trong tunnel TLS không được giải mã. Có thể tuyên bố nội dung sạch không?
+**Question 15 — DLP.** DLP finds no secrets inside an uninspected TLS tunnel. Can we declare the content clean?
 
-**Đáp án:** Không. Đó có thể là thiếu visibility. Cần ghi rõ inspection mode và controls khác.
+**Answer:** No. That may simply be a visibility gap. Explicitly record the inspection mode and other controls.
 
-**Câu 16 — DLP false positive.** Backup hợp lệ bị block do regex. Có nên tắt DLP toàn tổ chức?
+**Question 16 — DLP false positive.** A legitimate backup is blocked by a regex. Should DLP be disabled organization-wide?
 
-**Đáp án:** Không. Review data classification, evidence và rule scope; tạo exception hẹp nếu cần.
+**Answer:** No. Review data classification, evidence, and rule scope; create a narrow exception if needed.
 
-**Câu 17 — CDN.** Vendor đổi IP sau DNS TTL. Cách xử lý?
+**Question 17 — CDN.** A vendor rotates IPs after DNS TTL. How to handle?
 
-**Đáp án:** Dùng vendor endpoint controls, proxy domain policies có xác minh đích và monitor cập nhật; tránh CIDR quá rộng hoặc IP cứng không bảo trì.
+**Answer:** Use vendor endpoint controls, proxy domain policies with target verification, and monitor updates; avoid overly broad CIDRs or unmaintained hardcoded IPs.
 
-**Câu 18 — SSRF.** App chỉ chặn `127.0.0.1`. Đã bảo vệ metadata/loopback/private đầy đủ chưa?
+**Question 18 — SSRF.** An app blocks only `127.0.0.1`. Are metadata/loopback/private targets adequately protected?
 
-**Đáp án:** Chưa. Cần URL canonicalization, redirect/DNS/IP validation, routing/firewall và provider-specific metadata controls.
+**Answer:** Not yet. URL canonicalization, redirect/DNS/IP validation, routing/firewalls, and provider-specific metadata controls are required.
 
-**Câu 19 — Source identity.** Pod label `app=orders` có tương đương xác minh workload bằng mTLS không?
+**Question 19 — Source identity.** Is Pod label `app=orders` equivalent to verifying workload identity via mTLS?
 
-**Đáp án:** Không. Label là metadata chọn policy; verified workload identity là bước xác thực khác.
+**Answer:** No. A label is policy-selection metadata; verified workload identity is a separate authentication step.
 
-**Câu 20 — Error 407.** Proxy trả 407. Có nên mở direct Internet để ứng dụng chạy?
+**Question 20 — Error 407.** The proxy returns 407. Should we open direct Internet so the app works?
 
-**Đáp án:** Không. 407 chỉ vấn đề proxy auth; sửa credential/SSO/config theo quyền.
+**Answer:** No. 407 indicates a proxy auth issue; fix credentials/SSO/config per permissions.
 
-**Câu 21 — Deny test.** Kết nối tới đích bị cấm timeout nhưng đích cũng đang down. Có PASS không?
+**Question 21 — Deny test.** Connecting to a prohibited target times out, yet the target is also down. Is it PASS?
 
-**Đáp án:** INCONCLUSIVE. Cần positive health test và PEP logs/counters chứng minh deny.
+**Answer:** INCONCLUSIVE. Positive health controls and PEP logs/counters proving the deny are required.
 
-**Câu 22 — DLP evidence.** Proxy ghi raw Authorization token hoặc toàn bộ file nhạy cảm vào logs. Có an toàn không?
+**Question 22 — DLP evidence.** The proxy logs raw Authorization tokens or entire sensitive files. Is this safe?
 
-**Đáp án:** Không. Đây là nguồn rò dữ liệu/credential mới; cần redaction, retention và RBAC.
+**Answer:** No. This creates a new data/credential leak source; redaction, retention, and RBAC are needed.
 
-**Câu 23 — Failover.** Một proxy AZ lỗi và traffic tự đi Internet trực tiếp. Đây có phải HA tốt không?
+**Question 23 — Failover.** One proxy AZ fails and traffic automatically goes directly to the Internet. Is this good HA?
 
-**Đáp án:** Không nếu vi phạm egress policy. Failover phải giữ enforcement parity, hoặc fail theo chính sách rủi ro.
+**Answer:** No, if it violates egress policy. Failover must preserve enforcement parity or fail according to risk policy.
 
-**Câu 24 — Exception.** Một app cần tắt TLS inspection do pinning. Có được mở TCP/443 tới mọi destination không?
+**Question 24 — Exception.** An app must disable TLS inspection due to pinning. May we open TCP/443 to all destinations?
 
-**Đáp án:** Không. Có thể miễn inspect payload cho đúng app/đích, vẫn enforce destination/TLS identity/auth và audit.
+**Answer:** No. Exempt payload inspection only for that exact app/destination while still enforcing destination/TLS identity/auth and auditing.
 
-**Câu 25 — Quản lý dữ liệu.** Chặn tất cả file-sharing domains có thay application-level export authorization không?
+**Question 25 — Data governance.** Does blocking all file-sharing domains replace application-level export authorization?
 
-**Đáp án:** Không. App nội bộ hoặc approved SaaS vẫn có thể export sai; cần classification, tenant/role restrictions và DLP.
+**Answer:** No. Internal apps or approved SaaS can still export improperly; classification, tenant/role restrictions, and DLP are needed.
 
-**Câu 26 — DNS outage.** Sau default deny, agent không lấy được certificate hoặc IdP token. Bước đầu?
+**Question 26 — DNS outage.** After default deny, an agent cannot fetch certificates or IdP tokens. First step?
 
-**Đáp án:** Kiểm dependencies DNS/IdP/CA/proxy auth và route; thêm scoped allow, không mở Internet tùy ý.
+**Answer:** Inspect DNS/IdP/CA/proxy-auth dependencies and routes; add scoped allows rather than opening arbitrary Internet.
 
-**Câu 27 — Incident.** Proxy log cho thấy attempted connection blocked. Có thể kết luận data exfil thành công không?
+**Question 27 — Incident.** Proxy logs show a blocked connection attempt. Can we conclude data exfil succeeded?
 
-**Đáp án:** Không. Phân biệt attempted traffic, successful connection, transfer và confirmed data leakage.
+**Answer:** No. Distinguish attempted traffic, successful connection, transfer, and confirmed data leakage.
 
-**Câu 28 — Access to private.** Đích IP private có mặc định được tin và không cần egress filtering?
+**Question 28 — Access to private.** Are private IP destinations trusted by default and exempt from egress filtering?
 
-**Đáp án:** Không. Internal/cross-account/metadata/partner endpoints có trust boundaries và rủi ro riêng.
+**Answer:** No. Internal/cross-account/metadata/partner endpoints have their own trust boundaries and risks.
 
-**Câu 29 — Monitoring.** Không thấy log proxy cho một workload. Có thể kết luận workload không có egress?
+**Question 29 — Monitoring.** No proxy logs appear for a workload. Can we conclude the workload has no egress?
 
-**Đáp án:** Không. Có thể đi direct path, log pipeline lỗi hoặc traffic dùng protocol khác; kiểm network flow và routing.
+**Answer:** No. It could use a direct path, suffer a log pipeline outage, or use another protocol; inspect network flows and routing.
 
-**Câu 30 — Proof.** CI thấy YAML firewall deny-all, liệu có chứng minh production đã enforce?
+**Question 30 — Proof.** CI shows a deny-all firewall YAML; does that prove production enforces it?
 
-**Đáp án:** Không. Cần kiểm declared, observed và effective data path, chính sách đúng revision, positive và negative tests.
+**Answer:** No. Verify declared, observed, and effective data paths, the right policy revision, and positive/negative tests.
 
-## 31. Checklist thiết kế và vận hành
+## 31. Design and operations checklist
 
-- [ ] Có danh mục source zones, workloads/devices, owners và business egress dependencies.
-- [ ] Có ma trận source identity → destination/service/tenant → protocol/port → quyết định.
-- [ ] Đã phân biệt Internet egress với traffic private/cross-VPC/partner/metadata.
-- [ ] Đã xác định đúng điểm thực thi cho firewall L3/L4, proxy HTTP(S), SaaS/DLP và app IAM.
-- [ ] Không coi NAT gateway hoặc fixed public IP là egress default deny.
-- [ ] Web egress đi qua approved proxy/SWG khi policy yêu cầu.
-- [ ] Client direct web egress bị chặn ở firewall/network path, không chỉ đặt biến proxy.
-- [ ] Proxy listener không thành open relay; client authentication/ACL đúng.
-- [ ] Proxy CONNECT destinations/ports bị hạn theo policy, không allow-all.
-- [ ] Proxy đến origin xác minh certificate/hostname và không dùng trust-all.
-- [ ] SNI/CONNECT/DNS hostnames không được dùng làm bằng chứng tuyệt đối về SaaS tenant.
-- [ ] DNS chỉ qua resolver được duyệt; DoH/DoT/direct IP bypass đã được đánh giá.
-- [ ] FQDN allowlist xử lý TTL/CDN/IP sharing/rebinding và resolved address validation.
-- [ ] SaaS tenant restrictions và API authorization được thiết kế khi shared domains.
-- [ ] Có chính sách IPv4/IPv6 tương đương, gồm alternate routes/interfaces.
-- [ ] UDP/QUIC/HTTP3/MASQUE traffic có kiểm soát hoặc policy chặn có chủ đích.
-- [ ] Không cấm tùy tiện ICMPv6 làm mất chức năng mạng cần thiết.
-- [ ] TLS inspection chỉ áp trong scope được phép, có root CA/key protection và privacy review.
-- [ ] Certificate pinning/mTLS không bị “sửa” bằng cách tắt TLS verification.
-- [ ] Những đường không inspect payload vẫn có identity/destination/network controls.
-- [ ] Data classification/tenant/user role và DLP có mục đích, owner và false-positive handling.
-- [ ] Không tuyên bố full DLP khi chỉ có metadata CONNECT tunnel.
-- [ ] Endpoints/máy từ xa/BYOD có control phù hợp khi không đi qua mạng văn phòng.
-- [ ] Kubernetes NetworkPolicy/CNI/mesh egress controls có tests enforcement thực.
-- [ ] Không có hostNetwork/unmeshed Pod hoặc cloud route bypass ngoài phê duyệt.
-- [ ] Node image pulls, Pod egress và cloud managed service egress được phân biệt.
-- [ ] Cloud NAT, firewall, proxy, private endpoints và IAM đều được kiểm.
-- [ ] Network routes, UDR, cloud SG/NSG, cross-region failover paths đã được inventory.
-- [ ] SSRF, metadata, loopback, link-local, private CIDR paths được hạn theo nhu cầu.
-- [ ] Những dependencies như DNS, IdP, EDR, MDM, CA, registry, backup, telemetry hoạt động sau deny.
-- [ ] Proxy/SWG HA, capacity, port exhaustion và policy replication được đo/kiểm.
-- [ ] Fail-open/fail-closed được xác định theo resource risk và có remediation/emergency paths.
-- [ ] Logs phân biệt network deny, proxy auth, TLS errors, DLP verdict, app 401/403.
-- [ ] Correlation từ source workload/user qua proxy/NAT có timestamps UTC và policy revision.
-- [ ] Không log raw credentials, nội dung file nhạy cảm hoặc dữ liệu riêng vượt mục đích.
-- [ ] Có KPI bypass, DLP, visibility, IPv6/UDP, availability, drift, incident containment.
-- [ ] Mọi exception có scope/owner/approver/expiry và compensating controls.
-- [ ] Đã kiểm positive business traffic từ đúng source zone.
-- [ ] Đã kiểm negative direct egress, unapproved destinations, cross-tenant và DNS bypass.
-- [ ] Negative tests có PEP/flow evidence và positive health đối chứng.
-- [ ] Kiểm canary/DR/HA khi proxy/firewall policy rollout và thay TLS inspection CA.
-- [ ] Không đánh dấu content safe chỉ vì DLP không báo khi không có visibility.
-- [ ] Runbook incident phân loại attempt, data transfer, confirmed exfil và false positive.
-- [ ] Academic Content QA chuyên môn được thực hiện ở bước riêng trước khi xuất bản.
+- [ ] Inventory of source zones, workloads/devices, owners, and business egress dependencies exists.
+- [ ] Matrix of source identity → destination/service/tenant → protocol/port → decision exists.
+- [ ] Internet egress is distinguished from private/cross-VPC/partner/metadata traffic.
+- [ ] Exact enforcement points are defined for L3/L4 firewalls, HTTP(S) proxies, SaaS/DLP, and app IAM.
+- [ ] NAT gateways or fixed public IPs are not treated as egress default deny.
+- [ ] Web egress traverses an approved proxy/SWG when required by policy.
+- [ ] Direct client web egress is blocked at the firewall/network path, not merely via proxy variables.
+- [ ] Proxy listeners cannot act as open relays; client authentication/ACLs are valid.
+- [ ] Proxy CONNECT destinations/ports are policy-restricted, not allow-all.
+- [ ] Proxy-to-origin verifies certificates/hostnames and never uses trust-all.
+- [ ] SNI/CONNECT/DNS hostnames are not treated as absolute proof of SaaS tenant.
+- [ ] DNS goes only through approved resolvers; DoH/DoT/direct-IP bypasses are assessed.
+- [ ] FQDN allowlists handle TTL/CDN/IP sharing/rebinding and resolved-address validation.
+- [ ] SaaS tenant restrictions and API authorization are designed for shared domains.
+- [ ] Equivalent IPv4/IPv6 policies exist, including alternate routes/interfaces.
+- [ ] UDP/QUIC/HTTP3/MASQUE traffic is controlled or intentionally blocked by policy.
+- [ ] ICMPv6 is not arbitrarily blocked in ways that break required network functions.
+- [ ] TLS inspection applies only within approved scope, with root CA/key protection and privacy review.
+- [ ] Certificate pinning/mTLS is never "fixed" by disabling TLS verification.
+- [ ] Paths without payload inspection still enforce identity/destination/network controls.
+- [ ] Data classification/tenant/user role and DLP have clear purposes, owners, and false-positive handling.
+- [ ] Full DLP is never claimed when only CONNECT tunnel metadata is visible.
+- [ ] Endpoints/remote devices/BYOD have appropriate controls when off the corporate network.
+- [ ] Kubernetes NetworkPolicy/CNI/mesh egress controls have real enforcement tests.
+- [ ] No unapproved hostNetwork/unmeshed Pod or cloud route bypasses exist.
+- [ ] Node image pulls, Pod egress, and cloud managed service egress are distinguished.
+- [ ] Cloud NAT, firewalls, proxies, private endpoints, and IAM are all verified.
+- [ ] Network routes, UDRs, cloud SG/NSGs, and cross-region failover paths are inventoried.
+- [ ] SSRF, metadata, loopback, link-local, and private CIDR paths are constrained per need.
+- [ ] Dependencies such as DNS, IdP, EDR, MDM, CA, registries, backups, and telemetry work after deny.
+- [ ] Proxy/SWG HA, capacity, port exhaustion, and policy replication are measured/tested.
+- [ ] Fail-open/fail-closed behavior is defined by resource risk with remediation/emergency paths.
+- [ ] Logs distinguish network denies, proxy auth, TLS errors, DLP verdicts, and app 401/403.
+- [ ] Correlation from source workload/user through proxy/NAT includes UTC timestamps and policy revisions.
+- [ ] Raw credentials, sensitive file contents, or excessive personal data are not logged.
+- [ ] KPIs cover bypasses, DLP, visibility, IPv6/UDP, availability, drift, and incident containment.
+- [ ] Every exception has scope/owner/approver/expiry and compensating controls.
+- [ ] Positive business traffic is tested from the exact source zone.
+- [ ] Negative tests cover direct egress, unapproved destinations, cross-tenant, and DNS bypass.
+- [ ] Negative tests include PEP/flow evidence and healthy positive controls.
+- [ ] Canary/DR/HA are tested during proxy/firewall policy rollouts and TLS inspection CA changes.
+- [ ] Content is never marked safe just because DLP did not alert when visibility is absent.
+- [ ] Incident runbooks distinguish attempts, data transfers, confirmed exfil, and false positives.
+- [ ] Specialized Academic Content QA is performed as a separate step prior to publication.
 
-## 32. Tài liệu tham khảo
+## 32. References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): thiết kế policy, lọc luồng mạng và quản trị firewall.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): truy cập theo tài nguyên, identity và policy enforcement.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): least privilege, audit, information flow enforcement và data protection.
-- [NIST SP 800-190 — Application Container Security Guide](https://csrc.nist.gov/pubs/sp/800/190/final): container networking, runtime risk và policy.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): ingress/egress rules, additive semantics và CNI limitations.
-- [Istio — Egress Traffic](https://istio.io/latest/docs/tasks/traffic-management/egress/): patterns và giới hạn egress gateway/ServiceEntry theo cấu hình.
-- [Docker Docs — Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): Docker-managed firewall/NAT rules và các packet paths.
-- [AWS — NAT gateways](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html): phân biệt outbound NAT với filtering.
-- [AWS — AWS Network Firewall](https://docs.aws.amazon.com/network-firewall/latest/developerguide/what-is-aws-network-firewall.html): managed filtering/inspection theo sản phẩm.
-- [Microsoft Learn — Azure Firewall](https://learn.microsoft.com/en-us/azure/firewall/overview): network/application policies trong Azure.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): policy design, network flow filtering, and firewall governance.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): resource-based access, identity, and policy enforcement.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): least privilege, auditing, information flow enforcement, and data protection.
+- [NIST SP 800-190 — Application Container Security Guide](https://csrc.nist.gov/pubs/sp/800/190/final): container networking, runtime risk, and policy.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): ingress/egress rules, additive semantics, and CNI limitations.
+- [Istio — Egress Traffic](https://istio.io/latest/docs/tasks/traffic-management/egress/): egress gateway/ServiceEntry patterns and configuration limits.
+- [Docker Docs — Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): Docker-managed firewall/NAT rules and packet paths.
+- [AWS — NAT gateways](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html): distinguishing outbound NAT from filtering.
+- [AWS — AWS Network Firewall](https://docs.aws.amazon.com/network-firewall/latest/developerguide/what-is-aws-network-firewall.html): managed filtering/inspection per product.
+- [Microsoft Learn — Azure Firewall](https://learn.microsoft.com/en-us/azure/firewall/overview): network/application policies in Azure.
 - [Microsoft Learn — Azure NAT Gateway](https://learn.microsoft.com/en-us/azure/nat-gateway/nat-overview): outbound SNAT.
-- [Google Cloud — Cloud NAT overview](https://cloud.google.com/nat/docs/overview): NAT và phạm vi kết nối.
+- [Google Cloud — Cloud NAT overview](https://cloud.google.com/nat/docs/overview): NAT and connectivity scope.
 - [Google Cloud — Secure Web Proxy](https://cloud.google.com/secure-web-proxy/docs/overview): web egress controls.
-- [OWASP — Server-Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): xử lý outbound URL và ngăn SSRF.
-- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): xác minh TLS/certificate và channel security.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, trong đó có `CONNECT`.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 trên QUIC.
-- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000): QUIC và UDP transport.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshake, bảo mật kênh.
+- [OWASP — Server-Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): handling outbound URLs and preventing SSRF.
+- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS/certificate verification and channel security.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, including `CONNECT`.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 over QUIC.
+- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000): QUIC and UDP transport.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshake and channel security.
 - [RFC 7858 — DNS over TLS](https://www.rfc-editor.org/rfc/rfc7858): DoT.
 - [RFC 8484 — DNS Queries over HTTPS](https://www.rfc-editor.org/rfc/rfc8484): DoH.
 - [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): IPv4 private address space.
-- **Tài liệu của cloud provider/firewall/SWG/CASB/DLP/CNI/mesh đang triển khai:** phải xác minh syntax, license/capabilities, route và enforcement thực theo phiên bản, không suy từ tên sản phẩm.
-- **Quy định privacy, bảo vệ dữ liệu và hợp đồng liên quan:** áp dụng khi quan sát/chặn/giải mã lưu lượng của nhân viên, đối tác và SaaS.
+- **Documentation of the deployed cloud provider/firewall/SWG/CASB/DLP/CNI/mesh:** syntax, licensing/capabilities, routes, and real enforcement must be verified by version, never inferred from product names.
+- **Relevant privacy, data protection, and contractual regulations:** apply when observing/blocking/decrypting employee, partner, and SaaS traffic.
 
-**Ghi nhớ:** **Egress firewall giới hạn nơi và cách traffic được phép rời trust zone; forward proxy tập trung bổ sung chính sách theo client, web destination và đôi khi nội dung; NAT gateway chỉ là cơ chế dịch địa chỉ.** Muốn giảm thất thoát dữ liệu phải phối hợp **default deny có ngoại lệ rõ, proxy không bị bypass, DNS/FQDN/SaaS tenant controls, TLS đúng chuẩn, DLP đúng nơi có visibility, identity/IAM, policy cho IPv4/IPv6/QUIC và kiểm chứng thực thi qua positive/negative tests**. Một control chỉ hiệu quả trên những data paths nó thực sự bao phủ; availability, quyền riêng tư, HA và audit cũng là thành phần bắt buộc của kiến trúc.
+**Remember:** **An egress firewall restricts where and how traffic may leave a trust zone; a centralized forward proxy adds policy by client, web destination, and sometimes content; a NAT gateway is only an address-translation mechanism.** Reducing data loss requires combining **default deny with explicit exceptions, unbypassable proxies, DNS/FQDN/SaaS tenant controls, standards-compliant TLS, DLP where visibility exists, identity/IAM, policies for IPv4/IPv6/QUIC, and enforcement verification via positive/negative tests**. A control is only effective on the data paths it actually covers; availability, privacy, HA, and auditing are also mandatory parts of the architecture.

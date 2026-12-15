@@ -1,61 +1,61 @@
-# Báo cáo reconciliation trong quản lý vòng đời tài khoản IAM
+# Reconciliation Reporting in IAM Identity Lifecycle Management
 
-Một nhân viên đã rời tổ chức, hệ thống nhân sự ghi nhận trạng thái `TERMINATED`, và IAM đã gửi yêu cầu vô hiệu hóa tài khoản tới ứng dụng SaaS. Trên màn hình quản trị, yêu cầu được đánh dấu “thành công”. Tuy nhiên, khi kiểm tra trực tiếp ứng dụng, tài khoản vẫn còn hoạt động vì connector chỉ chấp nhận yêu cầu nhưng chưa áp dụng. Nếu tổ chức chỉ tổng hợp số lệnh đã gửi, báo cáo sẽ cho thấy một Leaver hoàn tất trong khi **quyền truy cập tồn dư** vẫn tồn tại.
+An employee leaves the organization, HR records status `TERMINATED`, and IAM sends an account deactivation request to a SaaS application. On the admin dashboard, the request shows "succeeded." Yet when checking the application directly, the account remains active because the connector only accepted the request without applying it. If the organization merely tallies commands sent, the report will depict a completed Leaver while **residual access** persists.
 
-**Báo cáo reconciliation (đối soát tài khoản)** là kết quả có cấu trúc của việc **so sánh trạng thái IAM mong muốn với trạng thái thực tế tại những hệ thống đích**, ghi nhận sai lệch, đánh giá mức độ rủi ro, phân công khắc phục và lưu bằng chứng xác minh. Báo cáo không chỉ để thống kê số tài khoản: nó là công cụ chứng minh các thay đổi **Joiner–Mover–Leaver (JML)** đã thực sự có hiệu lực.
+A **reconciliation report** is the structured output of **comparing desired IAM state against actual state at target systems**, recording discrepancies, assessing risk levels, assigning remediation, and storing verification evidence. Reporting is not just about counting accounts: it is the mechanism proving **Joiner–Mover–Leaver (JML)** changes actually took effect.
 
-Bài này trình bày cách thiết kế, đọc và sử dụng báo cáo reconciliation trong **Identity and Access Management (IAM)**, liên kết các nguồn nhân sự, **IdP, SSO, SCIM, RBAC/ABAC**, tài khoản đặc quyền, tài khoản dịch vụ và quy trình kiểm toán. Trọng tâm là **nội dung và chất lượng của báo cáo**: phạm vi, bằng chứng, trạng thái đối soát, các chỉ số và hành động tiếp theo.
+This lesson explains how to design, read, and use reconciliation reports in **Identity and Access Management (IAM)**, connecting HR sources, **IdP, SSO, SCIM, RBAC/ABAC**, privileged accounts, service accounts, and audit processes. The focus is on **report content and quality**: scope, evidence, reconciliation statuses, metrics, and follow-up actions.
 
-## 1. Reconciliation và báo cáo reconciliation là gì?
+## 1. What Are Reconciliation and a Reconciliation Report?
 
-**Account reconciliation** là hoạt động thu thập thông tin từ các nguồn và hệ thống đích, đối chiếu các tài khoản hoặc quyền truy cập đang tồn tại với trạng thái được chính sách cho phép, rồi phát hiện sai lệch.
+**Account reconciliation** is the activity of collecting information from sources and target systems, comparing existing accounts or access permissions against policy-authorized states, and detecting discrepancies.
 
-**Báo cáo reconciliation** là tài liệu, bảng dữ liệu hoặc dashboard cho biết:
+A **reconciliation report** is a document, table, or dashboard showing:
 
-1. **Phạm vi kiểm tra:** các hệ thống, loại danh tính và khoảng thời gian được đối soát.
-2. **Trạng thái mục tiêu:** account và entitlement nào *nên* tồn tại theo nguồn có thẩm quyền và policy.
-3. **Trạng thái quan sát:** account và entitlement nào *đang* được hệ thống đích công nhận.
-4. **Sai lệch:** đối tượng thiếu, dư, sai trạng thái, sai thuộc tính hoặc quyền không phù hợp.
-5. **Độ tin cậy của bằng chứng:** nguồn dữ liệu, thời điểm chụp, giới hạn coverage và những phần chưa xác minh.
-6. **Mức rủi ro và ưu tiên:** sai lệch nào cần xử lý ngay, đặc biệt quyền đặc quyền và Leaver.
-7. **Kết quả xử lý:** owner, tác vụ, hạn hoàn tất, kiểm chứng sau khắc phục và trạng thái đóng.
+1. **Inspection scope:** systems, identity types, and time ranges reconciled.
+2. **Target state:** which accounts and entitlements *should* exist per authoritative sources and policy.
+3. **Observed state:** which accounts and entitlements *are currently* recognized by target systems.
+4. **Discrepancies:** missing, extra, status-mismatched, attribute-mismatched, or inappropriate permissions.
+5. **Evidence confidence:** data sources, capture timestamps, coverage limits, and unverified areas.
+6. **Risk and priority:** which discrepancies require immediate action, especially privileged rights and Leavers.
+7. **Handling outcomes:** owners, tasks, completion deadlines, post-remediation verification, and closure statuses.
 
-Báo cáo có thể chạy theo lịch, theo sự kiện hoặc theo yêu cầu của kiểm toán. Nhưng một file CSV xuất ra hằng ngày **không mặc nhiên là reconciliation đáng tin** nếu dữ liệu thiếu, join sai danh tính hoặc không có quy trình xác minh sai lệch.
+Reports may run on schedule, on events, or on audit request. Yet a daily exported CSV **is not automatically reliable reconciliation** if data is incomplete, identities are mis-joined, or discrepancy verification is missing.
 
-### 1.1. So sánh ba loại trạng thái
+### 1.1. Comparing Three State Types
 
-| Loại trạng thái | Câu hỏi | Ví dụ |
+| State type | Question | Example |
 |---|---|---|
-| **Desired state** | Theo nguồn chuẩn và chính sách, account/quyền *phải ở trạng thái nào*? | Nhân viên đã Leaver không còn quyền truy cập CRM. |
-| **Requested/applied state** | IAM đã gửi hoặc hệ thống đích đã chấp nhận thao tác nào? | Connector đã gửi `active=false` và nhận phản hồi thành công. |
-| **Observed/actual state** | Hệ thống đích hiện *thực sự ghi nhận và cho phép gì*? | CRM vẫn ghi account active và cho đăng nhập trực tiếp. |
+| **Desired state** | Per authoritative sources and policy, what state *must* the account/permission be in? | Departed employee no longer has CRM access. |
+| **Requested/applied state** | Which operations did IAM send or the target accept? | Connector sent `active=false` and received success response. |
+| **Observed/actual state** | What does the target system *actually record and allow*? | CRM still records account active and allows direct login. |
 
-Khác biệt quan trọng nhất là: **gửi yêu cầu thu hồi thành công không đồng nghĩa đã thu hồi thành công**. Báo cáo tốt phải có **readback**, tức truy vấn lại trạng thái sau thay đổi, trong giới hạn khả năng quan sát của hệ thống đích.
+The key distinction: **successfully sending a revocation request does not mean revocation succeeded**. Good reports require **readback**—querying state again after changes within the target system's observability limits.
 
-### 1.2. Account reconciliation khác access review thế nào?
+### 1.2. How Does Account Reconciliation Differ from Access Review?
 
-- **Reconciliation:** so sánh dữ liệu/trạng thái mục tiêu với dữ liệu/trạng thái quan sát, tìm sai lệch kỹ thuật và quản trị.
-- **Access review/certification:** người có thẩm quyền đánh giá nhu cầu nghiệp vụ của quyền đã cấp; có thể yêu cầu thu hồi dù dữ liệu không sai kỹ thuật.
-- **Provisioning/deprovisioning:** thao tác tạo, cập nhật, vô hiệu hóa hoặc xóa account/quyền.
-- **Audit:** lưu và kiểm tra bằng chứng ai quyết định, đã làm gì và kết quả.
+- **Reconciliation:** compares target/desired data/state against observed data/state, catching technical and governance drift.
+- **Access review/certification:** authorized reviewers assess the business need of granted access; may mandate revocation even with zero technical drift.
+- **Provisioning/deprovisioning:** operations creating, updating, disabling, or deleting accounts/permissions.
+- **Audit:** preserving and reviewing evidence of who decided, what happened, and outcomes.
 
-Các hoạt động có liên quan nhưng không thay thế nhau. Ví dụ một role được cấp đúng như yêu cầu đã phê duyệt vẫn có thể trở nên không cần thiết sau vài tháng; access review phát hiện nhu cầu đổi, IAM cập nhật desired state, reconciliation kiểm tra ứng dụng đã áp dụng thay đổi.
+These activities relate without replacing one another. For instance, a role provisioned exactly as approved can become unnecessary months later; access review catches the changing need, IAM updates desired state, and reconciliation verifies the app applied the change.
 
-## 2. Vì sao báo cáo reconciliation quan trọng trong JML?
+## 2. Why Are Reconciliation Reports Critical in JML?
 
-Mỗi giai đoạn vòng đời tạo ra một kiểu rủi ro khác nhau.
+Each lifecycle stage generates distinct risks.
 
-| Giai đoạn | Trạng thái mục tiêu điển hình | Điều báo cáo cần phát hiện |
+| Stage | Typical target state | What the report must detect |
 |---|---|---|
-| **Joiner** | Tài khoản hợp lệ được tạo đúng nơi, đúng thời điểm, quyền tối thiểu. | Chưa tạo account cần thiết, tạo sai principal, quyền dư, account trùng. |
-| **Mover** | Thuộc tính/role mới được áp dụng; quyền cũ không còn hợp lệ bị thu hồi. | Phòng ban đã đổi nhưng nhóm cũ còn, direct grant không bị gỡ, SoD conflict. |
-| **Leaver** | Đăng nhập và quyền cá nhân bị chặn theo thời điểm hiệu lực; account được xử lý theo retention. | Account vẫn active, session/token ngoài chính sách, role admin còn, tác vụ thu hồi thất bại. |
-| **Workload lifecycle** | Service principal chỉ tồn tại khi workload hợp lệ và có owner. | Account máy mồ côi, credential cũ, quyền cloud không còn mục đích. |
-| **Access review** | Các quyết định giữ/gỡ quyền đã được thi hành. | Quyền bị reviewer yêu cầu thu hồi nhưng target chưa gỡ. |
+| **Joiner** | Valid accounts created in right places, on time, least privilege. | Required accounts uncreated, wrong principal created, excess access, duplicate accounts. |
+| **Mover** | New attributes/roles applied; unjustified old rights revoked. | Department changed yet old groups remain, direct grants unremoved, SoD conflicts. |
+| **Leaver** | Logins and personal access blocked at effective time; accounts handled per retention. | Account still active, out-of-policy sessions/tokens, admin roles left, failed revocation tasks. |
+| **Workload lifecycle** | Service principals exist only when workloads are valid and owned. | Orphan machine accounts, stale credentials, obsolete cloud permissions. |
+| **Access review** | Decisions to retain/revoke access enforced. | Permissions flagged for revocation by reviewer yet unremoved at target. |
 
-Điểm chung: **mục tiêu không phải báo cáo đẹp mà là giảm khoảng cách giữa chính sách và quyền hiệu lực**. Quy trình reconciliation cần phát hiện sai lệch, chỉ định hành động và kiểm tra sau xử lý.
+Common theme: **the goal is not a pretty report, but narrowing the gap between policy and effective access**. Reconciliation must surface discrepancies, assign actions, and verify post-remediation.
 
-### 2.1. Ví dụ Leaver đơn giản
+### 2.1. Simple Leaver Example
 
 ```text
 HRIS:
@@ -68,84 +68,84 @@ IAM:
   expectedAccountState = DISABLED
   requestedOperation = DISABLE_ACCOUNT
 
-CRM readback lúc 17:08:
+CRM readback at 17:08:
   accountId = crm-user-218
   actualAccountState = ACTIVE
 
 Reconciliation:
   findingType = LEAVER_ACTIVE_ACCOUNT
   result = MISMATCH
-  severity = CRITICAL (theo policy minh họa)
-  action = Kiểm tra connector và chặn truy cập tại CRM
+  severity = CRITICAL (per illustrative policy)
+  action = Inspect connector and block access at CRM
 ```
 
-Bản ghi này có ý nghĩa hơn trạng thái “request completed”, vì nó chỉ ra **đường truy cập còn tồn tại**, hệ thống đích và việc cần làm.
+This record is far more meaningful than "request completed," because it exposes the **remaining access path**, target system, and required action.
 
-## 3. Phạm vi của một báo cáo reconciliation
+## 3. Scope of a Reconciliation Report
 
-Trước khi tính bất kỳ chỉ số nào, phải quyết định **đối soát cái gì**.
+Before computing any metric, define **what is being reconciled**.
 
-### 3.1. Các lớp cần theo dõi
+### 3.1. Layers to Monitor
 
-| Lớp | Đối tượng kiểm tra | Ví dụ sai lệch |
+| Layer | Inspection target | Discrepancy example |
 |---|---|---|
-| **Identity** | Danh tính trong registry và nguồn có thẩm quyền. | Identity không có hồ sơ nguồn; hai bản ghi cùng một người. |
-| **Account** | Account tại IdP, SaaS, ứng dụng nội bộ, cloud. | Target account không liên kết identity; Leaver vẫn active. |
-| **Attribute** | Department, manager, status, loại hợp đồng, ngày hết hạn. | Mover đã có hiệu lực ở HRIS nhưng IdP giữ department cũ. |
-| **Group / role** | Membership, role trực tiếp và các role kế thừa. | Nhân viên còn nhóm phòng ban cũ. |
-| **Entitlement** | Hành động/tài nguyên mà principal được quyền truy cập. | Direct grant vượt tập quyền mục tiêu. |
-| **Privileged access** | Role admin, PAM/PIM eligible/active, JIT access. | Người chuyển khỏi vận hành vẫn có khả năng kích hoạt admin. |
-| **Credential/session** | Secret, key, chứng chỉ và phiên nếu nguồn quan sát được. | SSH key cá nhân vẫn hợp lệ sau Leaver. |
-| **Non-human identity** | Service account, workload identity, bot, pipeline principal. | Account máy không có owner hoặc workload hợp lệ. |
+| **Identity** | Identities in registry and authoritative sources. | Identity lacks source record; two records for one person. |
+| **Account** | Accounts at IdP, SaaS, internal apps, cloud. | Target account unlinked to identity; Leaver remains active. |
+| **Attribute** | Department, manager, status, contract type, expiry date. | Effective HRIS Mover yet IdP keeps old department. |
+| **Group / role** | Memberships, direct roles, and inherited roles. | Employee remains in former department group. |
+| **Entitlement** | Actions/resources a principal can access. | Direct grant exceeding target permission set. |
+| **Privileged access** | Admin roles, PAM/PIM eligible/active, JIT access. | User moved off ops yet can still activate admin. |
+| **Credential/session** | Secrets, keys, certificates, and sessions where observable. | Personal SSH key remains valid after Leaver. |
+| **Non-human identity** | Service accounts, workload identities, bots, pipeline principals. | Machine account lacks a valid owner or workload. |
 
-Không phải connector nào cũng cho phép quan sát đầy đủ các lớp. Báo cáo phải ghi **cấp độ đối soát**: chỉ account, account + group, hay cả effective access, session và credential. Nếu báo cáo chỉ có `active` của SCIM User, không thể tuyên bố đã kiểm tra hết token hoặc quyền quản trị nội bộ.
+Not every connector observes every layer fully. Reports must declare **reconciliation depth**: account-only, account + groups, or including effective access, sessions, and credentials. If a report only has SCIM `User.active`, it cannot claim all tokens or internal admin rights were checked.
 
-### 3.2. Phạm vi hệ thống và loại subject
+### 3.2. System and Subject Scope
 
-Cần ghi rõ:
+Explicitly document:
 
-- Hệ thống/tenant/project/region nào nằm trong kỳ báo cáo.
-- Phạm vi account: nhân viên, nhà thầu, khách, service principal, bot, admin riêng.
-- Nhóm quyền/role nào được xem là nhạy cảm.
-- Trạng thái lifecycle được bao phủ.
-- Các nguồn chưa tích hợp và vì sao chưa thu thập được.
-- Hệ thống nào chỉ có khả năng kiểm tra thủ công.
+- Which systems/tenants/projects/regions are in the reporting period.
+- Account scope: employees, contractors, guests, service principals, bots, separate admins.
+- Which permission groups/roles are deemed sensitive.
+- Which lifecycle states are covered.
+- Which sources are unintegrated and why they could not be collected.
+- Which systems only support manual checks.
 
-**Không có dữ liệu** là một trạng thái phải công bố, không phải bằng chứng “không có sai lệch”.
+**No data** is a state that must be disclosed, never proof of "zero discrepancies."
 
-## 4. Nguồn dữ liệu và nguồn có thẩm quyền
+## 4. Data Sources and Authoritative Sources
 
-Báo cáo reconciliation thường ghép dữ liệu từ nhiều nơi:
+Reconciliation reports typically merge data from multiple places:
 
-| Nguồn | Dữ liệu cung cấp | Vai trò trong đối soát |
+| Source | Data provided | Role in reconciliation |
 |---|---|---|
-| **HRIS / hệ thống nhà thầu** | Trạng thái công tác, ngày hiệu lực, department, manager, sponsor. | Nguồn chuẩn của quan hệ nhân sự theo chính sách. |
-| **Identity registry / IGA** | Subject ID, account mapping, quyền mục tiêu, ngoại lệ, phê duyệt. | Tính desired state và quản lý hành động. |
-| **IdP / directory** | Tài khoản, thuộc tính, group, trạng thái xác thực. | Một phần observed state và đường cấp quyền. |
-| **SCIM / API ứng dụng** | User/Group, trạng thái account và dữ liệu quyền mà connector hỗ trợ. | Bằng chứng tại target. |
-| **Cloud IAM / PAM / PIM** | Role assignment, direct grant, eligible/active privilege. | Phát hiện đặc quyền ngoài nguồn nhóm thông thường. |
-| **Secrets manager / PKI / gateway** | Metadata key/certificate, owner, thời hạn, trạng thái nếu có. | Đánh giá quyền kỹ thuật và credential. |
-| **Service catalog / CI/CD** | Workload hợp lệ, môi trường, owner, trạng thái triển khai. | Nguồn lifecycle cho machine identity. |
-| **Audit / ticket / workflow** | Request, phê duyệt, thao tác và kết quả xử lý. | Giải thích nguồn gốc sai lệch và chứng minh khắc phục. |
+| **HRIS / contractor systems** | Employment status, effective dates, department, manager, sponsor. | Source of truth for HR relationships per policy. |
+| **Identity registry / IGA** | Subject ID, account mapping, target access, exceptions, approvals. | Computes desired state and governs actions. |
+| **IdP / directory** | Accounts, attributes, groups, auth state. | Partial observed state and access grant path. |
+| **SCIM / app APIs** | `User`/`Group`, account status, connector-supported permission data. | Evidence at target. |
+| **Cloud IAM / PAM / PIM** | Role assignments, direct grants, eligible/active privileges. | Catches privileges outside typical group sources. |
+| **Secrets manager / PKI / gateway** | Key/certificate metadata, owner, expiry, status if available. | Assesses technical permissions and credentials. |
+| **Service catalog / CI/CD** | Valid workloads, environments, owners, deployment states. | Lifecycle source for machine identities. |
+| **Audit / tickets / workflows** | Requests, approvals, operations, handling results. | Explains discrepancy origins and proves remediation. |
 
-**Authoritative source phụ thuộc từng thuộc tính.** HRIS có thể xác nhận phòng ban của nhân viên nhưng không tự biết một quyền admin trực tiếp trong cơ sở dữ liệu. Ngược lại, database có thể báo role thực tế nhưng không nên tự quyết định tình trạng nhân sự của người dùng.
+**Authoritative sources depend on each attribute.** HRIS can confirm an employee's department yet does not know a direct database admin grant. Conversely, a database can report actual roles yet must not decide a user's HR employment status.
 
-### 4.1. Mô hình dữ liệu đầu vào tối thiểu
+### 4.1. Minimum Input Data Model
 
-Báo cáo có thể chuẩn hóa thành các tập dữ liệu:
+Reports can normalize inputs into datasets:
 
-1. **Identity snapshot:** `subjectId`, loại subject, trạng thái, thời điểm hiệu lực, source version.
-2. **Account inventory:** `targetSystem`, `targetAccountId`, mapping đến subject, trạng thái, thời điểm quan sát.
-3. **Desired entitlements:** role/quyền/tài nguyên hợp lệ theo policy và ngoại lệ.
-4. **Actual entitlements:** role/quyền/tài nguyên thực tế, cùng đường cấp nếu có.
-5. **Evidence metadata:** nguồn truy vấn, run ID, thời gian snapshot, độ đầy đủ, lỗi.
-6. **Workflow state:** yêu cầu đã gửi, kết quả connector, trạng thái remediate/review.
+1. **Identity snapshot:** `subjectId`, subject type, status, effective time, source version.
+2. **Account inventory:** `targetSystem`, `targetAccountId`, mapping to subject, status, observation time.
+3. **Desired entitlements:** valid roles/permissions/resources per policy and exceptions.
+4. **Actual entitlements:** actual roles/permissions/resources, plus grant paths if available.
+5. **Evidence metadata:** query source, run ID, snapshot time, completeness, errors.
+6. **Workflow state:** submitted requests, connector outcomes, remediation/review status.
 
-Một số ứng dụng không hỗ trợ export role hoặc không thể đọc session. Khi đó báo cáo phải tách **đã xác minh account** khỏi **chưa xác minh quyền**, thay vì gắn nhãn toàn bộ đối tượng là compliant.
+Some apps lack role exports or cannot read sessions. Reports must then separate **account verified** from **permissions unverified**, instead of labeling the whole subject compliant.
 
-### 4.2. Ánh xạ identity với account
+### 4.2. Mapping Identities to Accounts
 
-Báo cáo chỉ có giá trị khi ghép đúng:
+Reports are valuable only when joined accurately:
 
 ```text
 subjectId: person-1045
@@ -155,27 +155,27 @@ subjectId: person-1045
   └── Admin account id: admin-1045
 ```
 
-Không nên tự động ghép bằng **tên hoặc email** khi chưa có quy tắc xác minh: hai người có thể trùng tên, một email có thể đổi hoặc được dùng lại, service account có thể đặt tên giống nhân viên. Cần lưu namespace của ID, nguồn mapping và độ tin cậy của liên kết. Nếu mapping mơ hồ, báo cáo phải tạo **finding cần xác minh**, không tự chọn account rồi xóa.
+Do not auto-join by **name or email** without verification rules: two people can share names, emails can change or be reused, and service accounts can share employee-like names. Store ID namespaces, mapping sources, and link confidence. If mapping is ambiguous, the report must emit a **finding needing verification**, never pick an account and delete it.
 
-## 5. Mô hình so sánh desired state và actual state
+## 5. Desired State vs. Actual State Comparison Models
 
-### 5.1. Báo cáo account existence/status
+### 5.1. Account Existence/Status Reporting
 
-Một cách kiểm tra ban đầu:
+An initial check matrix:
 
-| Desired account | Observed account | Diễn giải sơ bộ |
+| Desired account | Observed account | Preliminary interpretation |
 |---|---|---|
-| Phải có, ACTIVE | Có, ACTIVE | Có thể khớp trạng thái account; cần kiểm quyền riêng. |
-| Phải có, ACTIVE | Không tìm thấy | Thiếu account hoặc lỗi thu thập/mapping. |
-| Phải DISABLED | Có, ACTIVE | Sai lệch nghiêm trọng nếu chủ thể đã mất quyền. |
-| Phải DISABLED | Có, DISABLED | Account-level match, chưa chứng minh token/session đã ngừng. |
-| Phải không còn theo chính sách xóa | Có | Account tồn dư hoặc còn hold/ngoại lệ cần xác minh. |
-| Không có chủ thể/owner hợp lệ | Có | Orphan/unmanaged candidate; cần xác minh trước xử lý. |
-| Phải có | Không thể thu thập target | **UNKNOWN**, không được coi là match hay missing chắc chắn. |
+| Required, ACTIVE | Present, ACTIVE | Account status likely matches; check permissions separately. |
+| Required, ACTIVE | Not found | Missing account or collection/mapping error. |
+| Must be DISABLED | Present, ACTIVE | Critical discrepancy if subject lost access. |
+| Must be DISABLED | Present, DISABLED | Account-level match; does not prove tokens/sessions stopped. |
+| Must not remain per delete policy | Present | Residual account or legal hold/exception needing verification. |
+| No valid subject/owner | Present | Orphan/unmanaged candidate; verify before acting. |
+| Required | Unable to collect target | **`UNKNOWN`**, never treat as certain match or missing. |
 
-### 5.2. Báo cáo entitlement
+### 5.2. Entitlement Reporting
 
-Gọi \(D\) là tập quyền mục tiêu và \(A\) là tập quyền quan sát được trong **cùng phạm vi, cùng thời điểm và cùng cách định danh quyền**. Về mặt khái niệm:
+Let \(D\) be the target permission set and \(A\) be the observed permission set within **the same scope, timestamp, and permission identifier schema**. Conceptually:
 
 \[
 \text{Missing grants}=D\setminus A
@@ -189,129 +189,129 @@ Gọi \(D\) là tập quyền mục tiêu và \(A\) là tập quyền quan sát 
 \text{Matched grants}=D\cap A
 \]
 
-Tuy nhiên **effective access** có thể đến từ nhiều đường: group trực tiếp, nested group, role trực tiếp, policy theo thuộc tính hoặc điều kiện thời gian. Vì vậy, phép trừ tập hợp chỉ đúng khi quá trình chuẩn hóa đã biểu diễn cùng một ngữ nghĩa quyền.
+However, **effective access** can arise from multiple paths: direct groups, nested groups, direct roles, attribute-based policies, or time conditions. Thus, set subtraction holds only when normalization aligns identical permission semantics.
 
-Ví dụ một quyền `reports.read` còn hiệu lực qua nhóm thứ hai dù nhóm chính đã bị gỡ. Báo cáo **membership reconciliation** có thể đánh dấu “gỡ nhóm thành công” nhưng **effective-permission reconciliation** vẫn cần báo quyền còn tồn tại.
+For instance, a `reports.read` permission stays valid through a second group after the primary group is removed. A **membership reconciliation** report might mark "group removal succeeded," yet an **effective-permission reconciliation** report must still flag that access remains.
 
-### 5.3. Quy tắc ba trạng thái: khớp, sai lệch, chưa xác minh
+### 5.3. Three-State Rule: Match, Mismatch, Unknown
 
-Một điểm dễ gây báo cáo sai là biến lỗi truy vấn thành kết luận bảo mật.
+A common reporting flaw is turning query failures into security conclusions.
 
-- **MATCH / COMPLIANT:** có bằng chứng đủ để khẳng định điều kiện đối soát được thỏa trong phạm vi đã định.
-- **MISMATCH / DRIFT:** có bằng chứng hợp lệ về khác biệt giữa trạng thái mục tiêu và thực tế.
-- **UNKNOWN / INCOMPLETE:** chưa có bằng chứng đủ, ví dụ connector lỗi, API thiếu quyền đọc hoặc snapshot quá cũ.
+- **MATCH / COMPLIANT:** sufficient evidence proves the reconciliation check passes within defined scope.
+- **MISMATCH / DRIFT:** valid evidence of divergence between desired and actual state.
+- **UNKNOWN / INCOMPLETE:** insufficient evidence, e.g., connector failure, API lacking read rights, or overly stale snapshot.
 
-Một báo cáo trưởng thành nên giữ thêm trạng thái **NOT_APPLICABLE** khi quy tắc không áp dụng, nhưng không cộng nó vào mẫu số kiểm tra như một bản ghi khớp nếu làm méo tỷ lệ.
+A mature report also tracks **`NOT_APPLICABLE`** when a rule does not apply, without adding it to the audit denominator as a matched record if doing so skews rates.
 
-## 6. Các loại finding trong báo cáo
+## 6. Finding Types in Reports
 
-Để người nhận có thể hành động, mỗi sai lệch phải có **loại rõ ràng**.
+To make findings actionable, each discrepancy needs a **clear type**.
 
-| Finding type | Dấu hiệu | Ưu tiên thường gặp |
+| Finding type | Signal | Typical priority |
 |---|---|---|
-| `LEAVER_ACTIVE_ACCOUNT` | Chủ thể đã kết thúc quan hệ nhưng target vẫn active. | Cao, tùy hệ thống và đường truy cập. |
-| `RESIDUAL_PRIVILEGED_ACCESS` | Quyền admin/PAM/JIT còn dù không còn thẩm quyền. | Rất cao trên hệ thống nhạy cảm. |
-| `ORPHAN_ACCOUNT` | Account không có identity hoặc owner hợp lệ. | Cần xác minh sớm, tránh xóa nhầm. |
-| `MISSING_REQUIRED_ACCOUNT` | Joiner hợp lệ nhưng chưa được provision account cần thiết. | Ảnh hưởng onboarding/khả năng làm việc. |
-| `EXCESS_ENTITLEMENT` | Có quyền thực tế ngoài tập quyền mục tiêu. | Tùy phạm vi và độ nhạy. |
-| `MISSING_ENTITLEMENT` | Quyền cần thiết chưa được cấp. | Ảnh hưởng vận hành; không tự bypass approval. |
-| `STALE_ATTRIBUTE` | Department/manager/status ở target lệch nguồn chuẩn. | Tùy ảnh hưởng của thuộc tính tới quyền. |
-| `ROLE_OR_GROUP_DRIFT` | Membership hoặc role assignment khác trạng thái mục tiêu. | Tăng ưu tiên nếu dẫn đến nâng quyền. |
-| `UNVERIFIED_REVOCATION` | Yêu cầu gỡ quyền đã gửi nhưng chưa có bằng chứng. | Cần theo dõi SLA và rủi ro. |
-| `ACCOUNT_DUPLICATE_CANDIDATE` | Nhiều account có khả năng thuộc một identity. | Cần xác minh mapping trước hợp nhất/xóa. |
-| `UNOWNED_SERVICE_PRINCIPAL` | Machine identity đang tồn tại nhưng thiếu owner hợp lệ. | Cao nếu có credential/quyền nhạy cảm. |
-| `DATA_COLLECTION_FAILED` | Không thể đọc target hoặc không đủ scope. | Ưu tiên sửa coverage; chưa kết luận compliant. |
+| `LEAVER_ACTIVE_ACCOUNT` | Subject ended relationship yet target remains active. | High, depending on system and access paths. |
+| `RESIDUAL_PRIVILEGED_ACCESS` | Admin/PAM/JIT rights remain without authority. | Very high on sensitive systems. |
+| `ORPHAN_ACCOUNT` | Account lacks valid identity or owner. | Needs early verification, avoid accidental deletion. |
+| `MISSING_REQUIRED_ACCOUNT` | Eligible Joiner not provisioned needed account. | Impacts onboarding/work readiness. |
+| `EXCESS_ENTITLEMENT` | Actual permissions outside target permission set. | Depends on scope and sensitivity. |
+| `MISSING_ENTITLEMENT` | Required permission not yet granted. | Operational impact; do not bypass approvals. |
+| `STALE_ATTRIBUTE` | Department/manager/status at target lags authoritative source. | Depends on attribute's impact on access. |
+| `ROLE_OR_GROUP_DRIFT` | Membership or role assignment differs from target state. | Escalate if leading to privilege elevation. |
+| `UNVERIFIED_REVOCATION` | Revoke request sent yet lacks verification evidence. | Monitor SLA and risk. |
+| `ACCOUNT_DUPLICATE_CANDIDATE` | Multiple accounts likely belong to one identity. | Verify mapping before merging/deleting. |
+| `UNOWNED_SERVICE_PRINCIPAL` | Machine identity exists yet lacks valid owner. | High if holding sensitive credentials/rights. |
+| `DATA_COLLECTION_FAILED` | Unable to read target or insufficient scope. | Prioritize fixing coverage; do not mark compliant. |
 
-Tên finding ở trên là **phân loại minh họa**, không phải bộ mã tiêu chuẩn bắt buộc. Doanh nghiệp có thể bổ sung finding về SoD, ngày hết hạn nhà thầu, credential già cỗi và quyền tự nâng cấp.
+Finding names above are an **illustrative classification**, not a mandatory standard code set. Enterprises can add findings for SoD, contractor expiry, aging credentials, and self-elevation paths.
 
-## 7. Báo cáo cần có những phần nào?
+## 7. What Sections Should a Report Have?
 
-Một báo cáo hữu ích nên cho phép cả lãnh đạo, IAM operations và auditor tìm được thông tin họ cần mà không phải tự ghép nhiều hệ thống.
+A useful report lets executives, IAM operations, and auditors find what they need without manually stitching systems together.
 
-### 7.1. Executive summary
+### 7.1. Executive Summary
 
-Phần tóm tắt nên trả lời:
+The summary should answer:
 
-- Kỳ và phạm vi kiểm tra: ví dụ snapshot ngày 01/12 cho 4 ứng dụng production.
-- Có bao nhiêu account/identity được đối soát và bao nhiêu hệ thống thu thập thành công?
-- Số finding **theo mức độ nghiêm trọng và loại**, không chỉ tổng số.
-- Bao nhiêu trường hợp Leaver/đặc quyền có đường truy cập tồn dư?
-- Có target nào **không thu thập được** hoặc bằng chứng quá cũ?
-- Sai lệch đã được xử lý, chưa xử lý và quá hạn.
-- Rủi ro nổi bật, owner và quyết định cần hỗ trợ.
+- Audit period and scope: e.g., 01/12 snapshot across 4 production apps.
+- How many accounts/identities were reconciled and how many systems collected successfully?
+- Finding counts **by severity and type**, not merely grand totals.
+- How many Leaver/privileged cases have residual access paths?
+- Were any targets **uncollectable** or backed by overly stale evidence?
+- Resolved, open, and overdue discrepancies.
+- Top risks, owners, and decisions needing support.
 
-Không nên dùng một màu xanh “100% đồng bộ” nếu hệ thống nhạy cảm nhất không trả dữ liệu. Chất lượng bằng chứng là một phần kết quả.
+Never show a green "100% synced" badge if the most sensitive system returned no data. Evidence quality is part of the result.
 
-### 7.2. Coverage và nguồn bằng chứng
+### 7.2. Coverage and Evidence Sources
 
-Mục này ghi:
+This section records:
 
-- Danh sách ứng dụng/tenant được cấu hình trong phạm vi.
-- Các connector/API đã chạy, quyền đọc dữ liệu tương ứng.
-- Mốc thời gian snapshot từng nguồn và thời gian tổng hợp.
-- Target trả lỗi hoặc chỉ cung cấp dữ liệu một phần.
-- Tỷ lệ account có identity mapping đáng tin.
-- Phạm vi kiểm tra quyền: account state, group, role, direct grant, session, token...
-- Những giả định có thể tạo false positive/false negative.
+- List of apps/tenants configured in scope.
+- Connectors/APIs run and their corresponding read permissions.
+- Per-source snapshot timestamps and aggregation time.
+- Targets returning errors or partial data only.
+- Percentage of accounts with reliable identity mappings.
+- Permission inspection depth: account state, groups, roles, direct grants, sessions, tokens, etc.
+- Assumptions that might create false positives/false negatives.
 
-### 7.3. Bảng phát hiện chi tiết
+### 7.3. Detailed Findings Table
 
-Các cột nên đủ để mở ticket và kiểm chứng:
+Columns should suffice to open tickets and verify:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `findingId` | Mã phát hiện ổn định qua các lần chạy. |
-| `runId` | Kỳ/snapshot và phiên bản quy tắc đã tạo finding. |
-| `subjectId` | Danh tính được đối soát, nếu ánh xạ đủ tin cậy. |
-| `targetSystem`, `accountId` | Đường dẫn tới account/tài nguyên tại hệ thống đích. |
-| `findingType` | Loại sai lệch được chuẩn hóa. |
-| `desiredState`, `observedState` | Giá trị mục tiêu và thực tế cùng phạm vi so sánh. |
-| `evidenceAsOf` | Thời điểm dữ liệu target được quan sát. |
-| `severity`, `reason` | Mức độ ưu tiên và căn cứ đánh giá. |
-| `owner`, `dueAt` | Đơn vị chịu trách nhiệm và hạn xử lý. |
-| `remediationStatus` | Mở, đang xử lý, chờ xác minh, đóng... |
-| `exceptionId` | Ngoại lệ được phê duyệt nếu có. |
-| `verificationEvidence` | Tham chiếu readback hoặc bằng chứng kiểm tra. |
+| `findingId` | Persistent finding ID across runs. |
+| `runId` | Period/snapshot and rule version that generated the finding. |
+| `subjectId` | Reconciled identity, if mapping confidence is sufficient. |
+| `targetSystem`, `accountId` | Path to the account/resource at the target system. |
+| `findingType` | Normalized discrepancy type. |
+| `desiredState`, `observedState` | Target and actual values within the same comparison scope. |
+| `evidenceAsOf` | When target data was observed. |
+| `severity`, `reason` | Priority and evaluation rationale. |
+| `owner`, `dueAt` | Accountable team and remediation deadline. |
+| `remediationStatus` | Open, in progress, awaiting verification, closed, etc. |
+| `exceptionId` | Approved exception if any. |
+| `verificationEvidence` | Reference to readback or test evidence. |
 
-### 7.4. Remediation và quyết định quản trị
+### 7.4. Remediation and Governance Decisions
 
-Một phần riêng cần ghi:
+A dedicated section must capture:
 
-- Việc đã sửa và kết quả đọc lại.
-- Việc đang xử lý, người chịu trách nhiệm và mốc thời gian.
-- Ngoại lệ được phê duyệt có lý do, phạm vi và ngày hết hạn.
-- Sai lệch chưa thể xác nhận vì thiếu dữ liệu.
-- Những phát hiện bị loại sau khi điều tra vì mapping sai hoặc quy tắc không áp dụng, kèm lý do.
+- Resolved items and readback outcomes.
+- In-progress items, assignees, and timelines.
+- Approved exceptions with rationale, scope, and expiry date.
+- Discrepancies unconfirmed due to missing data.
+- Findings dismissed after investigation due to wrong mappings or inapplicable rules, with justification.
 
-Không được “làm đẹp” tỷ lệ bằng cách xóa finding khỏi lịch sử; nên giữ lifecycle của finding để có thể truy vết.
+Never "beautify" metrics by deleting findings from history; preserve finding lifecycles for traceability.
 
-## 8. Ví dụ báo cáo đối soát account
+## 8. Account Reconciliation Report Example
 
-Giả sử tổ chức chạy reconciliation lúc **18:00 ngày 01/12/2026** với một số account mục tiêu.
+Suppose an organization runs reconciliation at **18:00 on 2026-12-01** across several target accounts.
 
-### 8.1. Snapshot đơn giản
+### 8.1. Simple Snapshot
 
-| Subject / target | Desired | Observed | Finding | Ghi chú |
+| Subject / target | Desired | Observed | Finding | Notes |
 |---|---|---|---|---|
-| Lan / CRM | DISABLED | ACTIVE | `LEAVER_ACTIVE_ACCOUNT` | Lan đã Leaver; target cần chặn. |
-| Bình / Finance SaaS | ACTIVE + role reader | ACTIVE + role reader | MATCH | Chỉ khớp account và role đã quan sát. |
-| Minh / Ticket SaaS | Không còn role support | Vẫn có role support | `EXCESS_ENTITLEMENT` | Minh chuyển phòng ban. |
-| Service `invoice-sync` / Cloud IAM | ACTIVE + owner hợp lệ | ACTIVE, owner thiếu | `UNOWNED_SERVICE_PRINCIPAL` | Cần xác minh ownership, chưa xóa vội. |
-| An / Analytics | ACTIVE + role viewer | Không đọc được API | `DATA_COLLECTION_FAILED` | UNKNOWN; chưa thể kết luận missing. |
+| Lan / CRM | DISABLED | ACTIVE | `LEAVER_ACTIVE_ACCOUNT` | Lan is a Leaver; target needs blocking. |
+| Binh / Finance SaaS | ACTIVE + reader role | ACTIVE + reader role | MATCH | Matches observed account and role only. |
+| Minh / Ticket SaaS | No support role | Still holds support role | `EXCESS_ENTITLEMENT` | Minh transferred departments. |
+| Service `invoice-sync` / Cloud IAM | ACTIVE + valid owner | ACTIVE, missing owner | `UNOWNED_SERVICE_PRINCIPAL` | Verify ownership; do not rush deletion. |
+| An / Analytics | ACTIVE + viewer role | Unable to read API | `DATA_COLLECTION_FAILED` | `UNKNOWN`; cannot conclude missing. |
 
-Các hàng mô tả **tình huống giả lập**; một báo cáo thật còn cần target ID, timestamp của nguồn, evidence, độ nhạy và người xử lý.
+Rows illustrate **simulated scenarios**; a real report also requires target IDs, source timestamps, evidence, sensitivity, and assignees.
 
-### 8.2. Đọc đúng kết quả
+### 8.2. Reading the Results Properly
 
-Trong 5 hàng ví dụ:
+Among the 5 example rows:
 
-- Có **3 finding được xác nhận là sai lệch** (Lan, Minh, service), với loại và rủi ro khác nhau.
-- Có **1 trường hợp khớp** theo những trường đã kiểm tra (Bình).
-- Có **1 trường hợp UNKNOWN** do không thu thập được dữ liệu (An).
+- **3 confirmed discrepancy findings** (Lan, Minh, service), with differing types and risks.
+- **1 matched case** across checked fields (Binh).
+- **1 `UNKNOWN` case** due to data collection failure (An).
 
-Nếu chỉ tính tỷ lệ khớp trên những hàng có bằng chứng đủ, tỷ lệ mẫu minh họa là **1/4 = 25%**. Nhưng đây **không phải** tỷ lệ tuân thủ IAM của toàn tổ chức: dữ liệu quá ít, khác loại kiểm tra và có một target chưa quan sát. Báo cáo thực tế phải công bố **mẫu số và phạm vi**; tốt hơn nên phân tách account-level và entitlement-level checks.
+Computing a match rate solely over rows with complete evidence yields **1/4 = 25%** in this sample. Yet this is **not** an enterprise-wide IAM compliance rate: the sample is tiny, check types differ, and one target is unobserved. Real reports must state **denominator and scope**; better yet, separate account-level and entitlement-level checks.
 
-### 8.3. Mẫu JSON cho một finding
+### 8.3. Sample JSON for One Finding
 
 ```json
 {
@@ -343,9 +343,9 @@ Nếu chỉ tính tỷ lệ khớp trên những hàng có bằng chứng đủ,
 }
 ```
 
-Đây là **schema minh họa**, không phải định dạng bắt buộc của SIEM, IdP hoặc công cụ IGA. Mức `CRITICAL` và hạn xử lý ở ví dụ chỉ thể hiện **chính sách giả định**, không phải SLA chuẩn.
+This is an **illustrative schema**, not a mandatory SIEM, IdP, or IGA tool format. The `CRITICAL` severity and deadline in the example reflect **hypothetical policy**, not a standard SLA.
 
-### 8.4. Mẫu summary dành cho người phụ trách
+### 8.4. Sample Executive/Operator Summary
 
 ```text
 RECONCILIATION RUN: iam-rec-prod-20261201
@@ -358,318 +358,318 @@ Checked examples:
   UNKNOWN:               1
 
 Critical actions:
-  - Chặn account CRM còn ACTIVE của Leaver
-  - Gỡ role Support không còn hợp lệ sau Mover
-  - Xác minh owner của service principal
+  - Block CRM account still ACTIVE for Leaver
+  - Remove Support role no longer valid after Mover
+  - Verify owner of service principal
 
 Coverage issue:
-  - Analytics API không trả đủ dữ liệu
+  - Analytics API did not return complete data
 
-Lưu ý: các giá trị trên chỉ là dữ liệu minh họa, không
-phản ánh tình trạng hệ thống thực hay doanh nghiệp cụ thể.
+Note: the values above are illustrative data only, not
+reflecting the state of any real system or specific enterprise.
 ```
 
-## 9. Chỉ số và công thức trong báo cáo
+## 9. Metrics and Formulas in Reports
 
-Chỉ số tốt phải có **định nghĩa rõ mẫu số**, tính đến dữ liệu thiếu và phân biệt quyền ở nhiều lớp.
+Good metrics have **clear denominator definitions**, account for missing data, and separate layered permissions.
 
-| Chỉ số | Cách tính/góc nhìn | Ý nghĩa |
+| Metric | Formula / perspective | Meaning |
 |---|---|---|
-| **Account match rate** | Số account checks MATCH / số account checks có kết quả kiểm chứng đủ. | Mức khớp trạng thái account trong phạm vi đã quan sát. |
-| **Unverified coverage** | Số checks UNKNOWN / tổng checks dự kiến. | Quy mô vùng chưa thể kết luận. |
-| **Target collection coverage** | Số target có snapshot đầy đủ / tổng target trong phạm vi. | Khả năng bao phủ thu thập. |
-| **Identity correlation coverage** | Số account ánh xạ tin cậy đến identity / số account quan sát đủ. | Mức quản trị liên kết danh tính. |
-| **Residual access count** | Số quyền/account không còn hợp lệ nhưng vẫn hiệu lực. | Nguy cơ Leaver/Mover chưa xử lý. |
-| **Privileged drift count** | Số sai lệch đặc quyền đã xác nhận. | Phát hiện quyền rủi ro cao. |
-| **Mean time to verify** | Thời gian từ event/đề nghị tới readback đạt tiêu chí; phân tách loại sự kiện. | Hiệu quả kiểm chứng. |
-| **Overdue finding count** | Số finding OPEN quá hạn xử lý. | Backlog còn rủi ro. |
-| **Repeat finding rate** | Tỷ lệ sai lệch xuất hiện lại sau khi đã được đánh dấu xử lý. | Chất lượng khắc phục và tự động hóa. |
-| **Approved exception age** | Tuổi và số ngoại lệ còn hiệu lực hoặc quá hạn. | Ngăn ngoại lệ trở thành quyền tồn dư lâu dài. |
+| **Account match rate** | MATCH account checks / account checks with complete verification results. | Account status conformance within observed scope. |
+| **Unverified coverage** | `UNKNOWN` checks / total planned checks. | Scale of inconclusive blind spots. |
+| **Target collection coverage** | Targets with complete snapshots / total in-scope targets. | Collection reach. |
+| **Identity correlation coverage** | Accounts reliably mapped to identities / fully observed accounts. | Level of identity-link governance. |
+| **Residual access count** | Invalid permissions/accounts still in effect. | Unhandled Leaver/Mover exposure. |
+| **Privileged drift count** | Confirmed privileged discrepancies. | Catches high-risk permissions. |
+| **Mean time to verify** | Time from event/request to passing readback; split by event type. | Verification efficiency. |
+| **Overdue finding count** | `OPEN` findings past remediation SLA. | Backlog carrying active risk. |
+| **Repeat finding rate** | Percentage of discrepancies reappearing after being marked resolved. | Remediation and automation quality. |
+| **Approved exception age** | Age and count of active or overdue exceptions. | Prevents exceptions from becoming permanent residual access. |
 
-### 9.1. Các điểm phải công bố cùng KPI
+### 9.1. Disclosures Required Alongside KPIs
 
-Ví dụ *account match rate* chỉ nên tính cho kiểm tra mà cả desired và observed state có đủ bằng chứng. Nhưng phải trình bày **UNKNOWN cùng lúc**: một tỷ lệ khớp 100% trên 10% dữ liệu quan sát được có thể gây hiểu nhầm.
+For example, *account match rate* should only be computed across checks where both desired and observed states have full evidence. Yet **`UNKNOWN` must be displayed simultaneously**: a 100% match rate across 10% observable data can be deeply misleading.
 
-Các mốc thời gian nên phân biệt:
+Timestamps to separate:
 
-- **Event effective time:** khi quyền cần thay đổi về nghiệp vụ.
-- **Event received time:** khi IAM nhận sự kiện.
-- **Action submitted time:** khi lệnh được gửi đến target.
-- **Target observed time:** khi trạng thái được đọc lại.
-- **Verified remediation time:** khi bằng chứng đủ xác nhận sai lệch được khắc phục.
+- **Event effective time:** when access should change in business terms.
+- **Event received time:** when IAM received the event.
+- **Action submitted time:** when the command was sent to the target.
+- **Target observed time:** when state was read back.
+- **Verified remediation time:** when sufficient evidence confirms the discrepancy is fixed.
 
-Nếu hệ thống có độ trễ đồng bộ hợp lệ, báo cáo nên nêu rõ **grace period theo chính sách** và không lẫn nó với thời hạn xử lý các quyền nhạy cảm.
+If systems have legitimate sync lag, reports should state the **policy grace period** and avoid mixing it with remediation deadlines for sensitive rights.
 
-### 9.2. Tránh mẫu số sai
+### 9.2. Avoiding Bad Denominators
 
-Không nên cộng một account-level match, một entitlement-level match và một access-review certification thành ba kết quả tương đương. Cần phân tầng:
+Do not add one account-level match, one entitlement-level match, and one access-review certification as three equivalent items. Stratify by tier:
 
-1. **Identity/account scope:** có đúng account và đúng trạng thái không?
-2. **Assignment scope:** role/group/entitlement đã cấp đúng không?
-3. **Effective access scope:** principal còn thực sự thực hiện được hành động nào?
-4. **Credential/session scope:** có chứng cứ đường truy cập đang tồn tại không?
+1. **Identity/account scope:** right account and right status?
+2. **Assignment scope:** right roles/groups/entitlements granted?
+3. **Effective access scope:** which actions can the principal still actually perform?
+4. **Credential/session scope:** is there evidence of live access paths?
 
-Chỉ tiêu phải được tính và diễn giải **trong cùng cấp và cùng phạm vi**, hoặc có phương pháp tổng hợp được công bố.
+Indicators must be computed and interpreted **within the same tier and scope**, or follow a published aggregation method.
 
-## 10. Đánh giá mức độ nghiêm trọng và ưu tiên khắc phục
+## 10. Severity Assessment and Remediation Prioritization
 
-Một finding có thể ảnh hưởng **bảo mật**, **khả năng làm việc**, **tuân thủ** hoặc **chất lượng dữ liệu**.
+A finding can affect **security**, **productivity**, **compliance**, or **data quality**.
 
-Các yếu tố đánh giá:
+Assessment factors:
 
-- **Lifecycle state:** Leaver, Mover, Joiner, tài khoản tạm thời, workload.
-- **Mức đặc quyền:** admin, secrets, quyền phê duyệt giao dịch, quyền đọc dữ liệu nhạy cảm.
-- **Phạm vi tài nguyên:** một nhóm nhỏ, toàn tenant hay production.
-- **Khả năng lạm dụng thực tế:** account active, session còn hiệu lực, token dài hạn hoặc quyền chỉ nằm trên giấy.
-- **Thời gian sai lệch:** tồn tại bao lâu sau mốc hiệu lực?
-- **Khả năng khắc phục:** có thể chặn trực tiếp hay cần xử lý thủ công?
-- **Độ tin cậy bằng chứng:** xác nhận trực tiếp từ target hay nghi vấn mapping?
-- **Kiểm soát bù trừ:** đã chặn ở gateway, MFA hoặc policy khác chưa?
+- **Lifecycle state:** Leaver, Mover, Joiner, temporary account, workload.
+- **Privilege level:** admin, secrets, transaction approval rights, sensitive data read rights.
+- **Resource scope:** small group, entire tenant, or production.
+- **Actual exploitability:** active account, live session, long-lived token, or purely theoretical access.
+- **Drift duration:** how long it has existed past effective time?
+- **Remediability:** directly blockable or requires manual intervention?
+- **Evidence confidence:** direct target confirmation or suspected mapping?
+- **Compensating controls:** already blocked at gateway, MFA, or another policy?
 
-Ví dụ Leaver vẫn có **direct production admin grant** thường cần ưu tiên cao hơn một Joiner chưa được cấp quyền đọc tài liệu. Tuy vậy, báo cáo không nên gán mức severity chỉ theo tên finding mà không xét đường quyền và ngữ cảnh.
+For instance, a Leaver holding a **direct production admin grant** normally outranks a Joiner missing read access to documentation. Still, reports should not assign severity strictly by finding name without inspecting access paths and context.
 
-### 10.1. Sai lệch là vấn đề cần xử lý, không mặc nhiên là sự cố tấn công
+### 10.1. A Discrepancy Is an Action Item, Not Automatically a Security Breach
 
-Phát hiện account dư không tự chứng minh người đó đã truy cập trái phép. Cần **thu hồi/kiểm soát quyền** và nếu có dấu hiệu bất thường thì điều tra nhật ký phù hợp. Báo cáo nên tách rõ:
+Finding an extra account does not prove unauthorized use occurred. **Revoke/control access** and, if anomalies appear, investigate relevant logs. Reports should separate:
 
-- **Observation:** trạng thái đọc được từ target.
-- **Policy mismatch:** khác biệt với trạng thái mục tiêu.
-- **Risk assessment:** hệ quả tiềm năng.
-- **Incident conclusion:** kết luận điều tra, nếu có, dựa trên bằng chứng khác.
+- **Observation:** state read from target.
+- **Policy mismatch:** difference from desired state.
+- **Risk assessment:** potential impact.
+- **Incident conclusion:** investigative finding, if any, backed by other evidence.
 
-Tránh diễn đạt “bị tấn công” hoặc “lộ dữ liệu” chỉ từ một role chưa bị gỡ.
+Avoid phrasing like "compromised" or "data breached" solely from an unremoved role.
 
-## 11. Quy trình tạo và phát hành báo cáo
+## 11. Report Generation and Publication Process
 
-Một quy trình có thể diễn ra theo các bước sau.
+A workflow can follow these steps.
 
-### Bước 1 — Chốt phạm vi và kỳ đối soát
+### Step 1 — Lock Scope and Reconciliation Period
 
-Chọn target/tenant, loại subject và cấp kiểm tra; ghi rõ thời điểm snapshot, tiêu chí SLA và danh sách ngoại lệ.
+Select targets/tenants, subject types, and inspection tier; document snapshot timestamps, SLA criteria, and exception lists.
 
-### Bước 2 — Thu thập desired state
+### Step 2 — Collect Desired State
 
-Từ HRIS, contractor registry, service catalog và IAM/IGA, xây dựng trạng thái mong muốn theo **policy version và ngày hiệu lực**. Với quyền đặc biệt, cần tính đến phê duyệt, JIT và ngoại lệ còn hạn.
+From HRIS, contractor registries, service catalogs, and IAM/IGA, build desired state by **policy version and effective date**. For special access, factor in approvals, JIT, and unexpired exceptions.
 
-### Bước 3 — Thu thập observed state
+### Step 3 — Collect Observed State
 
-Dùng IdP API, SCIM, cloud IAM, PAM hoặc connector khác để đọc trạng thái account, nhóm, role và quyền thực tế có thể quan sát. Mỗi kết quả phải đi kèm timestamp và trạng thái đầy đủ của lần thu thập.
+Use IdP APIs, SCIM, cloud IAM, PAM, or other connectors to read observable account states, groups, roles, and actual permissions. Every result must include a timestamp and collection completeness status.
 
-### Bước 4 — Liên kết account với danh tính
+### Step 4 — Link Accounts to Identities
 
-Ánh xạ bằng ID ổn định. Đánh dấu trường hợp mapping không rõ thay vì ghép theo tên/email một cách suy đoán.
+Map via stable IDs. Flag unclear mappings instead of speculatively joining by name/email.
 
-### Bước 5 — Chuẩn hóa dữ liệu
+### Step 5 — Normalize Data
 
-Quy đổi trạng thái và role về ngôn ngữ báo cáo chung, giữ tham chiếu giá trị gốc. Ví dụ trạng thái ứng dụng `suspended` có thể tương đương một loại account disabled theo policy nội bộ; không tự suy luận nếu hành vi đăng nhập thực tế chưa rõ.
+Translate statuses and roles into a common reporting vocabulary while keeping references to raw values. For instance, app status `suspended` may map to a disabled account type per internal policy; never assume equivalence if actual login behavior is unclear.
 
-### Bước 6 — So sánh và phân loại
+### Step 6 — Compare and Classify
 
-Áp dụng các rule theo từng loại tài khoản/tài nguyên, phát sinh MATCH/MISMATCH/UNKNOWN, loại finding, evidence và mức rủi ro.
+Apply rules per account/resource type, generating `MATCH`/`MISMATCH`/`UNKNOWN`, finding types, evidence, and risk severity.
 
-### Bước 7 — Trừ ngoại lệ hợp lệ một cách minh bạch
+### Step 7 — Transparently Deduct Valid Exceptions
 
-Ngoại lệ có phê duyệt, phạm vi, thời hạn và chính sách có thể tác động tới **desired state**. Không xóa hẳn các trường hợp ngoại lệ khỏi báo cáo; cần thể hiện số lượng, hạn review và quyền đang được giữ do ngoại lệ.
+Approved exceptions with scope, expiry, and policy basis can alter **desired state**. Never strip exceptions entirely from reports; display their counts, review deadlines, and access retained under exceptions.
 
-### Bước 8 — Tạo finding và giao owner
+### Step 8 — Create Findings and Assign Owners
 
-Gắn finding với target, identity, nguyên nhân, ưu tiên, thời hạn và đội xử lý. Bảo đảm finding trùng ở nhiều kỳ được theo dõi thành **một vòng đời xử lý** khi thích hợp, thay vì mỗi ngày tạo ticket mới không liên kết.
+Bind findings to target, identity, root cause, priority, deadline, and owning team. Ensure recurring findings across periods are tracked as **one remediation lifecycle** where appropriate, rather than spawning disconnected daily tickets.
 
-### Bước 9 — Khắc phục và readback
+### Step 9 — Remediate and Read Back
 
-Gửi lệnh gỡ/cấp phù hợp, điều tra dữ liệu sai hoặc quản lý ngoại lệ. Chỉ đánh dấu **VERIFIED** khi có bằng chứng đúng phạm vi từ target.
+Send appropriate grant/revoke commands, investigate wrong data, or manage exceptions. Mark **`VERIFIED`** only upon correctly scoped target evidence.
 
-### Bước 10 — Phát hành báo cáo theo quyền truy cập
+### Step 10 — Publish Reports by Access Control
 
-Cung cấp summary cho quản lý, báo cáo chi tiết cho IAM operations và bằng chứng kiểm toán cho người có thẩm quyền. Bảo vệ thông tin account/nhóm nhạy cảm, danh sách admin và dữ liệu nhân sự.
+Deliver summaries to management, detailed reports to IAM operations, and audit evidence to authorized auditors. Protect sensitive account/group info, admin lists, and HR data.
 
-### 11.1. Sơ đồ workflow
+### 11.1. Workflow Diagram
 
 ```mermaid
 flowchart TD
-    A["HRIS / Service catalog / IAM policy<br/>Desired state"] --> N["Chuẩn hóa và mapping identity"]
+    A["HRIS / Service catalog / IAM policy<br/>Desired state"] --> N["Normalize and map identities"]
     B["IdP / SCIM / SaaS / Cloud / PAM<br/>Observed state"] --> N
-    N --> C{"Bằng chứng đủ và còn mới?"}
-    C -->|"Không"| U["UNKNOWN: coverage gap / lỗi thu thập"]
-    C -->|"Có"| D["So sánh desired - actual"]
-    D --> E{"Khớp?"}
-    E -->|"Có"| M["MATCH + evidence"]
-    E -->|"Không"| F["Finding + severity + owner"]
-    F --> R["Remediation / phê duyệt ngoại lệ"]
-    R --> V["Readback target"]
-    V --> Z{"Đã đạt trạng thái mục tiêu?"}
-    Z -->|"Có"| X["VERIFIED/CLOSED + audit"]
-    Z -->|"Chưa"| F
-    U --> K["Sửa collection, mapping, quyền đọc API"]
+    N --> C{"Evidence complete and fresh?"}
+    C -->|"No"| U["UNKNOWN: coverage gap / collection error"]
+    C -->|"Yes"| D["Compare desired - actual"]
+    D --> E{"Match?"}
+    E -->|"Yes"| M["MATCH + evidence"]
+    E -->|"No"| F["Finding + severity + owner"]
+    F --> R["Remediation / exception approval"]
+    R --> V["Target readback"]
+    V --> Z{"Target state achieved?"}
+    Z -->|"Yes"| X["VERIFIED/CLOSED + audit"]
+    Z -->|"No"| F
+    U --> K["Fix collection, mapping, API read rights"]
     K --> B
     M --> P["Report summary + detail + coverage"]
     X --> P
     U --> P
 ```
 
-Sơ đồ minh họa luồng logic. Khi phát hiện **Leaver còn quyền đặc biệt**, quy trình chặn truy cập có thể phải chạy ngay theo chính sách, không chờ báo cáo định kỳ được phát hành.
+The diagram shows logical flow. Upon detecting a **Leaver with privileged access**, access blocking may need immediate execution per policy without waiting for scheduled report publication.
 
-## 12. Reconciliation qua IdP, SSO và SCIM
+## 12. Reconciliation Across IdP, SSO, and SCIM
 
-### 12.1. IdP: thuộc tính và nhóm chưa phải toàn bộ quyền
+### 12.1. IdP: Attributes and Groups Are Not All Permissions
 
-IdP thường có account, trạng thái và group. Nhưng một người có thể còn:
+The IdP usually holds accounts, status, and groups. Yet a person may also hold:
 
-- Role trực tiếp tại SaaS không đồng bộ từ group IdP.
-- Tài khoản quản trị cục bộ.
-- Direct grant tại cloud/database.
-- Role từ nested group mà báo cáo chưa expand.
-- Khả năng kích hoạt role qua PAM/PIM.
-- Session hoặc token còn hiệu lực.
+- Direct roles in SaaS not synced from IdP groups.
+- Local administrative accounts.
+- Direct grants in cloud/databases.
+- Roles from nested groups not expanded by the report.
+- Ability to activate roles via PAM/PIM.
+- Active sessions or tokens.
 
-Vì vậy báo cáo lấy riêng dữ liệu IdP chỉ nên ghi **IdP-level reconciliation**, không tuyên bố “mọi quyền đã thu hồi”.
+Thus, reports pulling only IdP data should state **IdP-level reconciliation**, never claim "all access revoked."
 
-### 12.2. SSO: đăng nhập liên kết khác với trạng thái phiên tại ứng dụng
+### 12.2. SSO: Federated Login Differs from App Session State
 
-**Single Sign-On (SSO)** qua SAML/OIDC có thể cung cấp thông tin xác thực và claims cho ứng dụng. Việc đổi `employmentStatus` ở IdP hoặc khóa SSO thường ảnh hưởng tới **khả năng đăng nhập mới**, nhưng không mặc nhiên kết thúc mọi session đã mở.
+**Single Sign-On (SSO)** via SAML/OIDC passes authentication info and claims to apps. Updating `employmentStatus` at the IdP or locking SSO normally affects **new sign-ins**, yet does not automatically terminate all open sessions.
 
-Báo cáo nên tách:
+Reports should separate:
 
-- Account login được IdP cho phép hay chặn?
-- Ứng dụng đích còn account active không?
-- Nếu có khả năng đọc session/token, còn đường sử dụng hiện hành không?
-- App có login cục bộ hoặc credential API không phụ thuộc SSO không?
+- Does the IdP allow or block login?
+- Does the target app still have an active account?
+- If sessions/tokens are readable, do active paths remain?
+- Does the app have local logins or API credentials independent of SSO?
 
-Không có dữ liệu session nghĩa là **chưa xác minh ở lớp session**, không phải bằng chứng session đã bị thu hồi.
+Absence of session data means **unverified at the session layer**, not proof sessions were revoked.
 
-### 12.3. SCIM: phân biệt trạng thái User với quyền hiệu lực
+### 12.3. SCIM: Distinguishing User Status from Effective Access
 
-**SCIM** chuẩn hóa quản lý một số đối tượng như User và Group ở hệ thống hỗ trợ. Báo cáo có thể dùng GET/List để kiểm tra account hoặc membership sau các thao tác provisioning.
+**SCIM** standardizes managing objects like `User` and `Group` on supported systems. Reports can use GET/List to inspect accounts or memberships after provisioning actions.
 
-Ví dụ:
+For example:
 
-- Desired: `active=false` với User của Leaver.
-- Observed: SCIM User vẫn `active=true`.
-- Finding: account status mismatch cần xử lý.
-- Sau connector update, gọi readback để xem giá trị mới.
+- Desired: `active=false` for Leaver's User.
+- Observed: SCIM User still `active=true`.
+- Finding: account status mismatch needing action.
+- After connector update, call readback to verify the new value.
 
-Nhưng `active=false` **không đồng nghĩa DELETE User**, và cả hai không tự chứng minh mọi token, role nội bộ hoặc session của ứng dụng đã bị chặn. Báo cáo phải thể hiện giới hạn này.
+Yet `active=false` **does not mean DELETE User**, and neither proves all tokens, internal roles, or app sessions are blocked. Reports must state this limitation.
 
-### 12.4. RBAC/ABAC cần nhìn vào quyền thực tế
+### 12.4. RBAC/ABAC Must Look at Actual Permissions
 
-- Với **RBAC**, báo cáo nên ghi role/group được cấp trực tiếp hoặc kế thừa, mapping từ role tới action, scope và quyền được cấp qua nhiều đường.
-- Với **ABAC**, báo cáo cần kiểm tra nguồn và độ mới của thuộc tính, policy version, điều kiện resource/context và cách resource server đánh giá quyền.
+- For **RBAC**, reports should list direct or inherited roles/groups, role-to-action mappings, scopes, and multi-path grants.
+- For **ABAC**, reports must check attribute provenance and freshness, policy version, resource/context conditions, and how resource servers evaluate access.
 
-Một bản ghi `department=finance` đã cập nhật ở IdP không chứng minh application ABAC đang dùng đúng giá trị mới nếu token còn claims cũ. Đối soát ABAC có thể cần **kiểm thử quyết định authorization** theo các ngữ cảnh được phê duyệt hoặc chứng cứ từ policy engine, không chỉ so sánh text field.
+An updated `department=finance` record at the IdP does not prove app ABAC uses the fresh value if tokens hold old claims. ABAC reconciliation may require **testing authorization decisions** across approved contexts or policy engine evidence, not just comparing text fields.
 
-## 13. Kiểm tra quyền đặc biệt và tài khoản dịch vụ
+## 13. Inspecting Privileged Access and Service Accounts
 
-### 13.1. Privileged reconciliation
+### 13.1. Privileged Reconciliation
 
-Với quyền quản trị, báo cáo cần xem ít nhất:
+For administrative access, reports should check at least:
 
-- Role admin tại IdP, cloud và ứng dụng.
-- **PAM/PIM eligible và active assignments**.
-- Direct grants và quyền có thể tự cấp thêm quyền.
-- Quyền truy cập secrets manager, khóa/certificate khi inventory có dữ liệu.
-- Quyền tạm thời/JIT đã quá hạn.
-- Ngoại lệ break-glass và owner có thẩm quyền.
-- Trạng thái thu hồi của Leaver hoặc người đã Mover khỏi đội quản trị.
+- Admin roles in IdP, cloud, and apps.
+- **PAM/PIM eligible and active assignments**.
+- Direct grants and rights that can self-grant further rights.
+- Access to secrets managers, keys/certificates where inventory data exists.
+- Overdue temporary/JIT access.
+- Break-glass exceptions and authorized owners.
+- Revocation status of Leavers or Movers leaving admin teams.
 
-Nếu một nhân viên không có active admin role nhưng còn **eligible role có thể kích hoạt**, báo cáo chỉ đọc active assignments sẽ bỏ sót đặc quyền.
+If an employee has no active admin role yet holds an **eligible role they can activate**, reports reading only active assignments will miss the privilege.
 
-### 13.2. Reconciliation cho machine identity
+### 13.2. Reconciliation for Machine Identities
 
-Machine identity không có HRIS record theo kiểu nhân viên. Desired state có thể đến từ service catalog, hệ thống CI/CD, nền tảng workload hoặc hợp đồng tích hợp.
+Machine identities lack HRIS employee records. Desired state can come from service catalogs, CI/CD systems, workload platforms, or integration contracts.
 
-Các câu hỏi báo cáo nên trả lời:
+Questions reports should answer:
 
-- Service principal này thuộc ứng dụng, workload và môi trường nào?
-- Owner team còn tồn tại và có chịu trách nhiệm không?
-- Workload còn triển khai/hợp lệ hay đã decommission?
-- Role và trust policy có vượt mục đích không?
-- Credential nào sắp hết hạn hoặc đã quá kỳ rotation?
-- Có principal không được sử dụng lâu nhưng vẫn có quyền production không?
-- Khi kỹ sư tạo service account nghỉ việc, ownership và quyền truy cập secrets đã được bàn giao chưa?
+- Which app, workload, and environment does this service principal belong to?
+- Does the owner team still exist and maintain accountability?
+- Is the workload still deployed/valid or decommissioned?
+- Do roles and trust policies exceed its purpose?
+- Which credentials are nearing expiry or overdue for rotation?
+- Are long-unused principals still holding production rights?
+- When the engineer who created the service account leaves, were ownership and secrets access handed over?
 
-**Không tự xóa service account chỉ vì nhân viên từng tạo nó Leaver.** Finding “owner missing” phải đưa đến xác minh workload và chuyển ownership hoặc decommission đúng chính sách.
+**Never auto-delete a service account solely because its creator left (Leaver).** An "owner missing" finding must lead to workload verification and ownership transfer or policy-compliant decommissioning.
 
-## 14. Độ mới dữ liệu, eventual consistency và false positive
+## 14. Data Freshness, Eventual Consistency, and False Positives
 
-### 14.1. Snapshot khác thời điểm có thể tạo sai lệch giả
+### 14.1. Skewed Snapshot Timestamps Can Create False Drift
 
-Giả sử HRIS cập nhật phòng ban lúc 09:00, IdP lúc 09:02 và ứng dụng lúc 09:05. Nếu báo cáo chụp HRIS lúc 09:01 nhưng chụp ứng dụng lúc 08:58, việc so sánh có thể báo sai lệch không phản ánh một snapshot hợp lệ cùng thời điểm.
+Suppose HRIS updates department at 09:00, IdP at 09:02, and the app at 09:05. If a report snapshots HRIS at 09:01 yet snapshots the app at 08:58, comparison may flag drift that does not reflect a valid point-in-time snapshot.
 
-Cần lưu **observedAt của từng nguồn**, window đối soát và mức trễ cho phép. Với ứng dụng bất đồng bộ, có thể dùng một cửa sổ quan sát đủ để xem kết quả hội tụ, nhưng **không áp dụng grace period rộng cho Leaver đặc quyền** khi chính sách yêu cầu chặn khẩn cấp.
+Store **per-source `observedAt`**, reconciliation windows, and acceptable lag. For asynchronous apps, use an observation window long enough for convergence, yet **never apply broad grace periods to privileged Leavers** when policy mandates urgent blocking.
 
-### 14.2. Những nguồn gây false positive
+### 14.2. Sources of False Positives
 
-- Sự kiện mới chưa tới thời điểm hiệu lực nhưng đã được tính desired state.
-- Namespace account ID chưa mapping đúng; account đã tồn tại dưới ID khác.
-- Ứng dụng dùng trạng thái `suspended` nhưng report chỉ hiểu `disabled`.
-- Ngoại lệ giữ quyền bàn giao còn hiệu lực nhưng không được đưa vào desired state.
-- Connector chỉ đọc một trang kết quả hoặc bị giới hạn quyền API.
-- Thay đổi policy/role mapping chưa được đồng bộ phiên bản.
-- Target thực thi quyền qua nhóm lồng nhau mà report chỉ đọc group trực tiếp.
+- New events not yet at effective time already factored into desired state.
+- Unmapped account ID namespaces; account already exists under another ID.
+- App uses `suspended` status while report only understands `disabled`.
+- Valid unexpired handover exceptions omitted from desired state.
+- Connector reads only one page of results or is API-permission limited.
+- Policy/role mapping changes not yet version-synced.
+- Target enforces access via nested groups while report reads only direct groups.
 
-### 14.3. Những nguồn gây false negative
+### 14.3. Sources of False Negatives
 
-- Báo cáo coi `active=false` là mọi phiên đã hết hiệu lực.
-- Chỉ kiểm group IdP, bỏ qua direct grant trong cloud.
-- Chỉ kiểm account con người, bỏ qua service principal và bot.
-- App có local login nhưng inventory chỉ nắm SSO.
-- Quyền cấp qua ABAC/claim cũ vẫn cho phép API gọi trong thời gian token còn hạn.
-- Dùng timestamp quá cũ nhưng vẫn đánh dấu dữ liệu compliant.
-- Target API trả danh sách rỗng vì thiếu quyền đọc; báo cáo hiểu là “không có quyền”.
+- Report treats `active=false` as all sessions invalidated.
+- Checking only IdP groups, missing direct cloud grants.
+- Checking only human accounts, skipping service principals and bots.
+- App has local logins while inventory tracks only SSO.
+- Access via ABAC/stale claims still permits API calls while tokens remain valid.
+- Using overly stale timestamps yet marking data compliant.
+- Target API returns an empty list due to missing read rights; report interprets it as "no access."
 
-Báo cáo tin cậy phải tách **sai lệch đã xác nhận**, **nghi vấn** và **coverage gap**, không sửa kết quả bằng cách bỏ qua các trường hợp khó.
+Trustworthy reports must separate **confirmed drift**, **suspected cases**, and **coverage gaps**, never altering results by ignoring hard cases.
 
-## 15. Workflow khắc phục và vòng đời finding
+## 15. Remediation Workflows and Finding Lifecycles
 
-Một finding không nên sống độc lập với hành động khắc phục. Có thể thiết kế:
+Findings should never live disconnected from remediation actions. You can design:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `OPEN` | Có sai lệch hoặc vấn đề coverage được xác định. |
-| `TRIAGED` | Đã xác minh loại, rủi ro và owner. |
-| `REMEDIATION_PENDING` | Đang chờ thao tác, approval hoặc thời điểm hiệu lực. |
-| `REMEDIATION_APPLIED` | Lệnh đã áp dụng/target phản hồi, chưa xác minh đủ. |
-| `PENDING_VERIFICATION` | Chờ readback hoặc cửa sổ hội tụ được phê duyệt. |
-| `VERIFIED_CLOSED` | Bằng chứng tại target cho thấy trạng thái mục tiêu đạt yêu cầu. |
-| `APPROVED_EXCEPTION` | Khác biệt được cho phép có phạm vi và ngày hết hạn. |
-| `FALSE_POSITIVE_CLOSED` | Kết quả kiểm tra xác nhận finding do rule/mapping sai. |
-| `BLOCKED_OR_ESCALATED` | Không thể khắc phục đúng hạn; cần điều phối rủi ro. |
+| `OPEN` | Discrepancy or coverage issue identified. |
+| `TRIAGED` | Type, risk, and owner verified. |
+| `REMEDIATION_PENDING` | Awaiting action, approval, or effective time. |
+| `REMEDIATION_APPLIED` | Command applied/target responded, insufficiently verified yet. |
+| `PENDING_VERIFICATION` | Awaiting readback or approved convergence window. |
+| `VERIFIED_CLOSED` | Target evidence shows desired state meets criteria. |
+| `APPROVED_EXCEPTION` | Difference permitted with scope and expiry date. |
+| `FALSE_POSITIVE_CLOSED` | Inspection confirmed finding stemmed from wrong rule/mapping. |
+| `BLOCKED_OR_ESCALATED` | Unable to remediate on time; requires risk coordination. |
 
-Các trạng thái là **mẫu thiết kế**, không phải yêu cầu của một tiêu chuẩn cụ thể. Quan trọng là **REMEDIATION_APPLIED khác VERIFIED_CLOSED**.
+These statuses are a **design pattern**, not requirements of a specific standard. Crucially, **`REMEDIATION_APPLIED` differs from `VERIFIED_CLOSED`**.
 
-### 15.1. Không tự động xóa mọi account bị báo orphan
+### 15.1. Never Auto-Delete Every Account Flagged as Orphan
 
-“Không ánh xạ được identity” có thể do:
+"Cannot map identity" may happen because:
 
-- Identity nguồn bị thiếu dữ liệu hoặc connector lỗi.
-- Account là service account hợp lệ, cần owner theo nhóm.
-- Account thuộc nhà cung cấp/đối tác do hệ thống khác quản lý.
-- Account thực sự mồ côi sau Leaver.
-- Account được tạo tạm vì khôi phục sự cố.
+- Source identity data is missing or connector failed.
+- Account is a valid service account needing a team owner.
+- Account belongs to a vendor/partner managed by another system.
+- Account is genuinely orphaned post-Leaver.
+- Account was temporarily created for incident recovery.
 
-Cần xác minh trước hành động phá hủy hoặc tạo downtime. Với account có quyền đặc biệt và không rõ owner, có thể áp dụng biện pháp hạn chế truy cập theo quy trình rủi ro trong lúc điều tra.
+Verify before destructive or outage-causing actions. For privileged accounts with unclear owners, apply risk-workflow access restrictions during investigation.
 
-### 15.2. Chống tái xuất hiện sai lệch
+### 15.2. Preventing Discrepancy Recurrence
 
-Sau khi gỡ một role tại target, nếu nguồn provisioning vẫn giữ role trong desired state, connector có thể **cấp lại** khi chạy đồng bộ tiếp theo. Vì thế remediation phải kiểm tra cả:
+After removing a role at the target, if the provisioning source still holds the role in desired state, the connector may **re-grant** it on the next sync. Therefore, remediation must check all four:
 
-1. **Nguồn chính sách/trạng thái mục tiêu** đã đúng chưa?
-2. **Tác vụ thay đổi tại target** đã áp dụng chưa?
-3. **Readback** xác nhận quyền thực tế đã đổi chưa?
-4. **Lần chạy reconciliation tiếp theo** có thấy sai lệch quay lại không?
+1. Is the **policy/desired-state source** corrected?
+2. Was the **target change operation** applied?
+3. Does **readback** confirm actual permissions changed?
+4. Does the **next reconciliation run** show the discrepancy staying gone?
 
-Một finding tái diễn có thể chỉ ra lỗi thiết kế luồng nguồn, không chỉ lỗi thao tác đơn lẻ.
+A recurring finding may indicate a source-flow design flaw, not just an isolated operational error.
 
-## 16. Thiết kế kỹ thuật cho báo cáo có thể lặp lại
+## 16. Technical Design for Repeatable Reporting
 
-### 16.1. Run ID, fingerprint và version
+### 16.1. Run ID, Fingerprint, and Versioning
 
-Mỗi lần chạy cần có `runId`, khoảng thời gian, tập target, phiên bản policy và thời điểm snapshot. Mỗi finding nên có **khóa định danh hoặc fingerprint ổn định** dựa trên loại sai lệch, target, account, entitlement và scope.
+Each run needs a `runId`, time window, target set, policy version, and snapshot time. Each finding needs a **stable identifier or fingerprint** based on discrepancy type, target, account, entitlement, and scope.
 
-Ví dụ:
+Example:
 
 ```text
-Finding identity (khái niệm):
+Finding identity (conceptual):
   targetSystem + targetAccountId
   + findingType + resourceScope + entitlementId
 
@@ -678,9 +678,9 @@ Run-specific fields:
   + actualState + evidenceRef + policyVersion
 ```
 
-Nhờ đó, cùng một grant dư có thể được theo dõi xuyên nhiều kỳ mà không tạo 30 ticket không liên quan; nhưng mỗi kỳ vẫn giữ snapshot độc lập để kiểm toán.
+Thus, the same excess grant can be tracked across periods without spawning 30 unrelated tickets, while each period retains independent snapshots for auditing.
 
-### 16.2. Pseudocode tính finding
+### 16.2. Finding Calculation Pseudocode
 
 ```text
 reconcile(run):
@@ -713,111 +713,111 @@ reconcile(run):
     publishSummaryWithCoverageAndLimitations()
 ```
 
-Đây là **pseudocode**, không phải chương trình triển khai trực tiếp. Với dữ liệu lớn cần xử lý phân trang, concurrency, retry, rate limit, policy revision, quyền đọc API, bảo vệ PII và cơ chế snapshot nhất quán.
+This is **pseudocode**, not a directly deployable program. Large datasets require pagination, concurrency, retries, rate limits, policy revisions, API read rights, PII protection, and snapshot consistency mechanisms.
 
-### 16.3. Chạy lại không được làm thay đổi quyền trái phép
+### 16.3. Re-Runs Must Not Make Unauthorized Permission Changes
 
-Bản thân bước **reporting** nên ưu tiên read-only. Nếu có chế độ **auto-remediation**, cần tách rõ quyền và điều kiện kích hoạt:
+The **reporting** step itself should prefer read-only behavior. If an **auto-remediation** mode exists, strictly separate permissions and trigger conditions:
 
-- Chỉ chạy những hành động đã được chính sách cho phép.
-- Không tự cấp quyền nhạy cảm vì một nguồn dữ liệu thiếu hoặc chưa xác minh.
-- Kiểm tra account/target ID, phiên bản nguồn và thời điểm hiệu lực trước khi sửa.
-- Có approval phù hợp, idempotency và nhật ký thay đổi.
-- Không khôi phục quyền Leaver chỉ vì bước khác của workflow thất bại.
-- Readback sau thao tác và giữ trạng thái cần kiểm tra nếu target không chắc chắn.
+- Execute only policy-approved actions.
+- Never auto-grant sensitive access due to missing or unverified source data.
+- Verify account/target ID, source version, and effective time before editing.
+- Require proper approvals, idempotency, and change logs.
+- Never restore Leaver access simply because another workflow step failed.
+- Read back after editing and keep an inspection-needed status if the target is uncertain.
 
-**Báo cáo phát hiện sai lệch** và **quyết định tự động sửa** là hai trách nhiệm khác nhau.
+**Reporting detected discrepancies** and **deciding to auto-fix** are two separate responsibilities.
 
-## 17. Bảo mật và quyền riêng tư của báo cáo reconciliation
+## 17. Security and Privacy of Reconciliation Reports
 
-Một báo cáo chi tiết có thể lộ:
+A detailed report can expose:
 
-- Danh sách người dùng và trạng thái nhân sự.
-- Account admin, vai trò production hoặc dữ liệu cấu hình nhạy cảm.
-- Service principal, điểm tích hợp và những target chưa có kiểm soát đầy đủ.
-- Mối quan hệ giữa phòng ban, manager và resource owner.
-- Đường cấp quyền, ngoại lệ và điểm yếu vận hành.
+- User lists and HR employment statuses.
+- Admin accounts, production roles, and sensitive configs.
+- Service principals, integration points, and insufficiently controlled targets.
+- Relationships among departments, managers, and resource owners.
+- Access grant paths, exceptions, and operational weaknesses.
 
-Vì vậy:
+Therefore:
 
-1. **Giới hạn người xem theo vai trò:** lãnh đạo thấy summary thích hợp; IAM operations thấy target và thông tin khắc phục; auditor được truy xuất bằng chứng theo thẩm quyền.
-2. **Data minimization:** không xuất toàn bộ HRIS, mật khẩu, private key, token, secret hoặc tài liệu nhận dạng vào báo cáo.
-3. **Tham chiếu bằng chứng:** lưu ID và đường truy cập bảo mật tới dữ liệu chi tiết thay vì sao chép dữ liệu nhạy cảm nhiều nơi.
-4. **Bảo vệ tính toàn vẹn:** ghi ai tạo/sửa/đóng finding, chính sách và phiên bản dữ liệu.
-5. **Giới hạn retention:** báo cáo và dữ liệu xuất phải có thời hạn lưu giữ phù hợp yêu cầu kiểm toán và pháp luật áp dụng.
-6. **Cẩn trọng khi gửi email:** báo cáo chi tiết về đặc quyền có thể không phù hợp để gửi hàng loạt dưới dạng file đính kèm không kiểm soát.
+1. **Role-based viewer restrictions:** leadership sees appropriate summaries; IAM operations sees targets and remediation info; auditors access evidence per authority.
+2. **Data minimization:** do not export full HRIS profiles, passwords, private keys, tokens, secrets, or ID documents into reports.
+3. **Evidence references:** store IDs and secure paths to detailed data instead of duplicating sensitive records everywhere.
+4. **Integrity protection:** log who created/edited/closed findings, policies, and data versions.
+5. **Retention limits:** reports and exports must have retention windows matching audit and applicable legal requirements.
+6. **Email caution:** detailed privilege reports may be unsuitable for broad distribution as uncontrolled attachments.
 
-Không nên gắn dữ liệu bí mật vào thông báo cảnh báo chỉ để đội xử lý nhìn thấy “đầy đủ”.
+Do not attach secrets to alert notifications simply so responders see "everything."
 
-## 18. Tình huống thực hành
+## 18. Practice Scenarios
 
-### Tình huống A — Leaver bị đánh dấu hoàn tất quá sớm
+### Scenario A — Leaver Marked Complete Too Early
 
-Một nhân viên đã Leaver. IAM gửi `active=false` tới ứng dụng qua SCIM và nhận HTTP thành công. Báo cáo ghi “đã thu hồi toàn bộ truy cập”, nhưng API token của ứng dụng vẫn còn được chấp nhận.
+An employee left. IAM sent `active=false` to an app via SCIM and received HTTP success. The report recorded "all access revoked," yet the app's API tokens remain accepted.
 
-**Câu hỏi:** Báo cáo đang nhầm trạng thái nào? Cần bổ sung bằng chứng gì?
+**Question:** Which states is the report confusing? What evidence must be added?
 
-**Gợi ý:** phân biệt requested/applied với observed/effective access. Cần kiểm tra account tại target, quyền, cơ chế chấp nhận token/phiên và nêu rõ phần không thể quan sát.
+**Hint:** Distinguish requested/applied from observed/effective access. Inspect the target account, permissions, token/session acceptance mechanisms, and state what cannot be observed.
 
-### Tình huống B — Dữ liệu API trống
+### Scenario B — Empty API Data
 
-Một ứng dụng SaaS trả về danh sách group trống vì token của connector thiếu scope đọc group. Báo cáo đánh dấu tất cả account “không còn quyền”.
+A SaaS app returned an empty group list because the connector token lacked scope to read groups. The report marked all accounts as "no remaining access."
 
-**Câu hỏi:** Kết quả nào là phù hợp hơn: MATCH, MISMATCH hay UNKNOWN?
+**Question:** Which result is more appropriate: MATCH, MISMATCH, or UNKNOWN?
 
-**Gợi ý:** UNKNOWN hoặc DATA_COLLECTION_FAILED. Phải khắc phục scope/quyền truy vấn và đối soát lại trước khi kết luận.
+**Hint:** `UNKNOWN` or `DATA_COLLECTION_FAILED`. Fix query scope/permissions and re-reconcile before concluding.
 
-### Tình huống C — Mover để lại quyền trực tiếp
+### Scenario C — Mover Retains Direct Permissions
 
-Một nhân viên chuyển từ Support sang Finance. IdP đã gỡ group Support; báo cáo chỉ so nhóm IdP nên ghi MATCH. Ứng dụng CRM vẫn có direct role `cases.export`.
+An employee transferred from Support to Finance. IdP removed the Support group; the report compared only IdP groups and marked `MATCH`. CRM still holds direct role `cases.export`.
 
-**Câu hỏi:** Báo cáo đang thiếu lớp kiểm tra nào?
+**Question:** Which inspection layer is the report missing?
 
-**Gợi ý:** cần thu thập role/direct grant tại CRM và đánh giá effective entitlements, không chỉ membership ở IdP.
+**Hint:** Must collect roles/direct grants inside CRM and evaluate effective entitlements, not just IdP membership.
 
-### Tình huống D — Account mồ côi là workload hợp lệ
+### Scenario D — Orphan Account Is a Valid Workload
 
-Hệ thống phát hiện một cloud principal không liên kết được với mã nhân viên và định xóa tự động. Thực tế principal phục vụ pipeline sao lưu hằng đêm nhưng thiếu owner trong service catalog.
+The system flagged a cloud principal unlinked to any employee ID and scheduled auto-deletion. In reality, the principal serves nightly backup pipelines yet lacks an owner in the service catalog.
 
-**Câu hỏi:** Phải xử lý finding thế nào?
+**Question:** How should the finding be handled?
 
-**Gợi ý:** xác minh workload, nguồn xác thực và owner có thẩm quyền; đánh giá phạm vi quyền/credential. Có thể gắn owner mới hoặc decommission nếu không còn cần, không xóa dựa trên việc thiếu HRIS record.
+**Hint:** Verify the workload, authoritative source, and authorized owner; evaluate permission/credential scope. Assign a new owner or decommission if unneeded—do not delete solely for lacking an HRIS record.
 
-### Tình huống E — Báo cáo xanh nhưng coverage thấp
+### Scenario E — Green Report Yet Low Coverage
 
-Dashboard ghi “98% tài khoản khớp”, nhưng chỉ đối soát được 20% hệ thống do các connector còn lại bị lỗi.
+The dashboard displays "98% accounts matched," yet only 20% of systems were reconciled because remaining connectors failed.
 
-**Câu hỏi:** Vì sao con số 98% gây hiểu nhầm? Cần thêm chỉ số và thông tin nào?
+**Question:** Why is 98% misleading? What metrics and info must be added?
 
-**Gợi ý:** công bố sample size, coverage theo target/rủi ro, UNKNOWN count và hệ thống thiếu dữ liệu. Không ngoại suy tình trạng của 80% hệ thống chưa kiểm tra.
+**Hint:** Disclose sample size, per-target/risk coverage, `UNKNOWN` counts, and systems missing data. Do not extrapolate to the 80% uninspected systems.
 
-## 19. Checklist thiết kế báo cáo reconciliation
+## 19. Reconciliation Report Design Checklist
 
-Trước khi đưa báo cáo vào vận hành, hãy kiểm tra:
+Before putting a report into production, verify:
 
-1. **Mục đích** đã rõ: hỗ trợ JML, audit, vận hành hay phát hiện quyền đặc quyền?
-2. **Phạm vi** đã ghi rõ hệ thống, tenant, loại account và cấp đối soát?
-3. **Nguồn có thẩm quyền** của trạng thái nhân sự, owner, role và policy đã được xác định theo thuộc tính?
-4. **Identity mapping** sử dụng ID ổn định, namespace và quy tắc xử lý mơ hồ?
-5. **Desired state** đã tính đúng thời điểm hiệu lực, ngoại lệ được phê duyệt và chính sách RBAC/ABAC?
-6. **Actual state** đã được thu thập trực tiếp từ những target liên quan với quyền đọc đủ?
-7. Có phân biệt **MATCH, MISMATCH, UNKNOWN và NOT_APPLICABLE**?
-8. Có nêu rõ **độ mới snapshot**, source version, policy version và giới hạn eventual consistency?
-9. Phân loại finding có hỗ trợ Leaver, Mover, Joiner, orphan, account dư, role dư và direct grant?
-10. Có bao phủ tài khoản **Administrator, PAM/PIM eligible, JIT và tài khoản dịch vụ** theo khả năng?
-11. Có phân biệt **trạng thái account** với **effective access**, session và credential?
-12. **KPI** có mẫu số và cấp kiểm tra rõ ràng, không coi UNKNOWN là compliant?
-13. Mỗi finding có owner, severity, hạn, bằng chứng và trạng thái remediation?
-14. Có quy trình phát hiện **false positive**, mapping sai và ngoại lệ đã duyệt mà không xóa lịch sử?
-15. Sau khắc phục có **readback** và chỉ đóng khi tiêu chí kiểm chứng đạt?
-16. Có thể nhận diện finding tái diễn ở các lần chạy sau?
-17. Tác vụ auto-remediation có quyền hạn riêng, phê duyệt, idempotency và kiểm tra trước khi sửa?
-18. Báo cáo có giới hạn dữ liệu nhạy cảm, không chứa token, mật khẩu hoặc secret?
-19. Nhật ký và bằng chứng có thể truy vết, bảo vệ toàn vẹn và retention theo chính sách?
-20. Những hệ thống chưa thu thập được có được nêu rõ thành **coverage gap** cùng kế hoạch xử lý?
+1. Is the **purpose** clear: supporting JML, audit, operations, or privileged access detection?
+2. Is **scope** documented with systems, tenants, account types, and reconciliation depth?
+3. Are **authoritative sources** for HR status, owners, roles, and policies defined per attribute?
+4. Does **identity mapping** use stable IDs, namespaces, and ambiguity rules?
+5. Is **desired state** computed accurately for effective dates, approved exceptions, and RBAC/ABAC policies?
+6. Is **actual state** collected directly from relevant targets with sufficient read permissions?
+7. Are **MATCH, MISMATCH, UNKNOWN, and NOT_APPLICABLE** distinguished?
+8. Are **snapshot freshness**, source version, policy version, and eventual consistency limits stated?
+9. Does finding classification support Leaver, Mover, Joiner, orphan, extra accounts, extra roles, and direct grants?
+10. Are **Administrator, PAM/PIM eligible, JIT, and service accounts** covered as feasible?
+11. Is **account status** separated from **effective access**, sessions, and credentials?
+12. Do **KPIs** state clear denominators and inspection tiers without counting `UNKNOWN` as compliant?
+13. Does every finding have an owner, severity, deadline, evidence, and remediation status?
+14. Is there a process for **false positives**, wrong mappings, and approved exceptions without erasing history?
+15. Is **readback** performed after fixes and closed only when verification criteria pass?
+16. Can recurring findings be tracked across subsequent runs?
+17. Do auto-remediation tasks have separate privileges, approvals, idempotency, and pre-edit checks?
+18. Does the report minimize sensitive data, containing no tokens, passwords, or secrets?
+19. Are logs and evidence traceable, integrity-protected, and retained per policy?
+20. Are uncollected systems clearly listed as **coverage gaps** with remediation plans?
 
-## Kết luận
+## Conclusion
 
-**Báo cáo reconciliation** là cơ chế kiểm chứng và quản trị sai lệch giữa **trạng thái IAM mong muốn** và **trạng thái account/quyền thực tế** tại các hệ thống đích. Báo cáo tốt không chỉ nêu số lượng tài khoản đã cấp hoặc thu hồi, mà còn có **phạm vi, nguồn bằng chứng, thời điểm quan sát, loại sai lệch, mức rủi ro, owner, tiến độ xử lý và kết quả readback**.
+**Reconciliation reporting** is the mechanism for verifying and governing discrepancies between **desired IAM state** and **actual account/permission state** across target systems. A good report does more than count provisioned or revoked accounts—it documents **scope, evidence sources, observation timestamps, discrepancy types, risk levels, owners, remediation progress, and readback outcomes**.
 
-Trong mô hình **Joiner–Mover–Leaver**, báo cáo giúp phát hiện account chưa được cấp, quyền cũ còn tồn tại sau thay đổi nhiệm vụ và đường truy cập chưa bị chặn khi người dùng rời tổ chức. **IdP, SSO, SCIM, RBAC/ABAC, PAM** và các ứng dụng cung cấp những lớp dữ liệu khác nhau; không lớp nào đơn lẻ bảo đảm mọi quyền đã được xác minh. Khi tổ chức công bố cả **mức độ khớp lẫn phần chưa quan sát được**, xử lý từng finding đến lúc có bằng chứng và theo dõi sai lệch tái diễn, reconciliation trở thành một biện pháp thực tế để giảm **quyền truy cập tồn dư** và tăng chất lượng kiểm toán IAM.
+In the **Joiner–Mover–Leaver** model, reporting surfaces unprovisioned accounts, old access lingering after role changes, and unblocked access paths when users depart. **IdP, SSO, SCIM, RBAC/ABAC, PAM**, and applications supply distinct data layers; no single layer guarantees all permissions are verified. When an organization publishes both **match rates and unobservable gaps**, drives every finding to evidence-backed closure, and monitors recurring drift, reconciliation becomes a practical control to curb **residual access** and elevate IAM audit quality.

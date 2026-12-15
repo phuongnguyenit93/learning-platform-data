@@ -1,83 +1,83 @@
-# Attribute conflict — xử lý xung đột thuộc tính danh tính
+# Attribute conflict — handling identity attribute conflicts
 
-HR ghi An thuộc phòng Risk, directory vẫn ghi Finance, còn một token chưa hết hạn cũng chứa Finance. Ứng dụng nên dùng giá trị nào để quyết định An được đọc tài liệu của phòng nào?
+HR records An in the Risk department, the directory still records Finance, and an unexpired token also contains Finance. Which value should the application use to decide which department's documents An may read?
 
-Nếu lấy giá trị được nhận cuối cùng, một bản đồng bộ cũ đến muộn có thể khôi phục quyền đã thu hồi. Nếu hợp nhất mọi giá trị, An có thể được quyền của cả hai phòng. Nếu tùy tiện chọn một hệ thống cho mọi thuộc tính, dữ liệu do người dùng tự sửa có thể ghi đè dữ liệu dùng để kiểm soát truy cập.
+If taking the last received value, a late-arriving old sync can restore revoked permissions. If merging all values, An could gain rights for both departments. If arbitrarily picking one system for every attribute, user-editable data can overwrite access-control data.
 
-**Attribute conflict** là tình huống có những khẳng định không tương thích về một thuộc tính trong cùng phạm vi ý nghĩa, danh tính và thời gian đang được xét. Xử lý xung đột trong IAM là xác định dữ liệu nào được chấp nhận cho từng mục đích, lưu được căn cứ của lựa chọn và điều chỉnh những quyền đã được suy ra từ dữ liệu đó.
+**Attribute conflict** is a situation where incompatible assertions exist about an attribute within the same semantic scope, identity, and evaluated timeframe. Handling conflicts in IAM means determining which data is accepted for each purpose, preserving the basis for that choice, and adjusting permissions derived from that data.
 
-Bài học tập trung vào thuộc tính danh tính và tác động của chúng đến xác thực, phân quyền, liên kết danh tính, provisioning và vòng đời quyền. Các schema, ID và quy tắc ưu tiên trong ví dụ là thiết kế minh họa của một tổ chức, không phải thứ tự nguồn được tiêu chuẩn quy định sẵn.
+This lesson focuses on identity attributes and their impact on authentication, authorization, identity linking, provisioning, and permission lifecycles. Schemas, IDs, and precedence rules in the examples are illustrative designs of an organization, not a standardized source hierarchy.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định khi nào hai giá trị thực sự xung đột và khi nào chỉ khác cách biểu diễn hoặc thời điểm hiệu lực.
-- Phân biệt nguồn có thẩm quyền, bản sao, dữ liệu tự khai và một khẳng định đã được ký.
-- Xây dựng hợp đồng giải quyết theo thuộc tính, tenant, loại danh tính và mục đích sử dụng.
-- Tránh các lỗi last-writer-wins, hợp nhất quyền ngoài ý muốn và coi thiếu dữ liệu là giá trị mặc định.
-- Diễn đạt kết quả chưa giải quyết được thay vì âm thầm chọn một giá trị.
-- Theo dõi tác động đến token, nhóm, cache, quyền ứng dụng và audit sau khi xung đột được xử lý.
+- Determine when two values genuinely conflict and when they differ only in representation or effective time.
+- Distinguish authoritative sources, replicas, self-declared data, and signed assertions.
+- Build resolution contracts by attribute, tenant, identity kind, and usage purpose.
+- Avoid mistakes such as last-writer-wins, unintended permission unions, and treating missing data as a default value.
+- Express unresolved outcomes rather than silently picking a value.
+- Track impacts on tokens, groups, caches, app permissions, and audits after a conflict is resolved.
 
-Kiến thức đầu vào gồm phân biệt xác thực với phân quyền và hiểu vai trò của thuộc tính như department, employment status, manager hoặc tenant trong IAM.
+Prerequisites include distinguishing authentication from authorization and understanding the role of attributes like department, employment status, manager, or tenant in IAM.
 
-## 2. Trước khi gọi là xung đột, phải xác định điều đang so sánh
+## 2. Before calling it a conflict, define what is being compared
 
-### 2.1. Cùng tên field chưa chắc cùng ý nghĩa
+### 2.1. Same field name does not guarantee same meaning
 
-Một hệ thống có `status=active` để nói hợp đồng lao động còn hiệu lực; hệ thống khác dùng `active` để nói tài khoản được phép đăng nhập. Nhân viên vẫn đang làm việc nhưng bị khóa truy cập để xử lý sự cố là trạng thái nghiệp vụ hoàn toàn có thể xảy ra.
+One system has `status=active` to mean an active employment contract; another uses `active` to mean the account is permitted to log in. An employee still actively employed yet suspended from access during an incident is an entirely realistic business state.
 
-Nếu ép hai field vào cùng thuộc tính `active`, IAM có thể chọn HR làm nguồn ưu tiên rồi mở lại tài khoản đã bị khóa. Cách mô hình hóa rõ hơn là:
+If forcing both fields into one `active` attribute, IAM might prioritize HR and re-open a locked account. A clearer model is:
 
 ```text
-employmentStatus = ACTIVE        -- do nguồn nhân sự xác nhận
-accessSuspended = true          -- do quy trình bảo mật xác nhận
+employmentStatus = ACTIVE        -- confirmed by HR source
+accessSuspended = true          -- confirmed by security workflow
 
-Được xét cấp quyền thông thường khi:
+Eligible for normal permissions when:
     employmentStatus == ACTIVE
     AND accessSuspended == false
-    AND các điều kiện khác của hành động được đáp ứng
+    AND other action conditions are met
 ```
 
-Hai dữ kiện trên cùng đúng; chúng không cần ghi đè nhau. Quy tắc kết hợp thuộc tính khác với quy tắc giải quyết hai giá trị cho cùng một thuộc tính.
+Both facts are simultaneously true; they do not need to overwrite each other. Rules combining attributes differ from rules resolving two values for the same attribute.
 
-### 2.2. Khóa so sánh cần đủ phạm vi
+### 2.2. Comparison keys need sufficient scope
 
-Một đơn vị so sánh có thể được mô tả bằng:
+A unit of comparison can be described as:
 
 ```text
 (subject, tenant, attribute, semantic-context, effective-time)
 ```
 
-Ví dụ, phòng ban chính của An trong tenant A không phải cùng dữ kiện với phòng ban của An trong tenant B. Người kiêm nhiệm có hai assignment được phê duyệt cũng không mặc nhiên là hồ sơ lỗi.
+For example, An's primary department in tenant A is not the same fact as An's department in tenant B. A dual-hatted person with two approved assignments is not implicitly a broken profile either.
 
-Trước khi so sánh, cần trả lời:
+Before comparing, answer:
 
-1. Hai bản ghi có chắc thuộc cùng một danh tính nội bộ không?
-2. Thuộc tính có cùng ý nghĩa và schema không?
-3. Giá trị thuộc tenant hoặc tổ chức nào?
-4. Hai khẳng định có áp dụng cho cùng khoảng thời gian không?
-5. Thuộc tính là đơn trị, đa trị hay một tập quan hệ có điều kiện?
+1. Do both records definitely belong to the same internal identity?
+2. Do the attributes share the same semantics and schema?
+3. Which tenant or organization do the values belong to?
+4. Do both assertions apply to the same time interval?
+5. Is the attribute single-valued, multi-valued, or a set of conditional relationships?
 
-### 2.3. Những tình huống nhìn giống nhau nhưng cần cách xử lý khác nhau
+### 2.3. Situations that look similar yet need different handling
 
-| Tình huống | Bản chất | Cách tiếp cận |
+| Situation | Nature | Approach |
 | --- | --- | --- |
-| `Finance` và `dep-1042` đã có ánh xạ được quản lý | Khác biểu diễn | Chuẩn hóa về định danh cùng ý nghĩa |
-| HR ghi Risk, directory giữ Finance từ trước lần chuyển phòng | Bản sao chậm | Xác định nguồn và phiên bản hiệu lực |
-| Hai bản ghi HR hiện hành cùng thẩm quyền ghi hai phòng chính khác nhau | Xung đột nội dung | Cần quy tắc hoặc xác minh từ chủ sở hữu dữ liệu |
-| Người làm ở hai tenant, mỗi nơi có một phòng khác nhau | Khác phạm vi | Tách theo tenant |
-| Phòng chính và vị trí kiêm nhiệm được phê duyệt | Nhiều quan hệ hợp lệ | Giữ loại quan hệ và hiệu lực riêng |
-| Sự kiện đổi phòng có hiệu lực vào tuần sau | Khác thời gian | Lưu lịch thay đổi, chưa mở quyền sớm |
-| Hai tài khoản trùng email nhưng có định danh nguồn khác nhau | Có thể sai liên kết danh tính | Xác minh correlation trước khi hợp nhất |
+| `Finance` and `dep-1042` have a managed mapping | Different representation | Normalize to the semantically same identifier |
+| HR says Risk, directory keeps Finance from before transfer | Lagging replica | Determine authoritative source and effective version |
+| Two current HR records with equal authority state different primary departments | Content conflict | Needs rule or confirmation from data owner |
+| Person works in two tenants with different departments | Different scope | Separate by tenant |
+| Primary department and approved secondment | Multiple valid relationships | Retain distinct relationship kinds and validities |
+| Department-change event takes effect next week | Different timing | Store scheduled change; do not open permissions early |
+| Two accounts share email yet have different source IDs | Possible wrong identity link | Verify correlation before merging |
 
-Một bộ giải quyết tốt bắt đầu bằng việc giảm các “xung đột giả” mà không xóa những khác biệt có ý nghĩa bảo mật.
+A good resolver starts by eliminating "false conflicts" without erasing security-meaningful differences.
 
-## 3. Dữ liệu phải đi cùng nguồn gốc và thời gian
+## 3. Data must carry provenance and timing
 
-### 3.1. Giá trị trần không đủ để ra quyết định
+### 3.1. Bare values are not enough to decide
 
-Hai chuỗi `departmentId=dep-risk` và `departmentId=dep-finance` không cho biết giá trị nào nên được dùng. Một evidence, tức bản ghi khẳng định thuộc tính cùng căn cứ nguồn, có thể gồm:
+Two strings `departmentId=dep-risk` and `departmentId=dep-finance` do not tell which value should be used. Evidence—a record asserting an attribute with source basis—may include:
 
 ```json
 {
@@ -96,123 +96,123 @@ Hai chuỗi `departmentId=dep-risk` và `departmentId=dep-finance` không cho bi
 }
 ```
 
-Đây là mô hình nội bộ minh họa, không phải payload SCIM chuẩn. Hệ thống tiếp nhận còn phải xác minh nguồn có quyền khẳng định thuộc tính ấy cho đúng đối tượng và phạm vi. Trường `sourceSystem` do client tùy ý gửi không tự tạo ra sự tin cậy.
+This is an illustrative internal model, not a standard SCIM payload. Receiving systems must still verify the source is allowed to assert that attribute for the exact subject and scope. A `sourceSystem` field arbitrarily sent by a client creates no trust.
 
-### 3.2. Các mốc thời gian trả lời các câu hỏi khác nhau
+### 3.2. Timestamps answer different questions
 
-`effectiveFrom` cho biết thời điểm có hiệu lực nghiệp vụ. `receivedAt` cho biết khi nào thông điệp đến. `sourceConfirmedAt` cho biết thời điểm dữ liệu được xác nhận theo hợp đồng nguồn. Thời điểm tạo token hoặc làm mới cache là những mốc khác.
+`effectiveFrom` tells when business validity starts. `receivedAt` tells when the message arrived. `sourceConfirmedAt` tells when data was confirmed per the source contract. Token creation or cache refresh times are different milestones.
 
-Một thông điệp đến sau có thể chứa dữ liệu cũ. Một token được ký sau có thể được tạo từ directory chưa đồng bộ. Đọc lại bản sao cũ lúc 10 giờ không biến dữ liệu nhân sự của 8 giờ thành dữ liệu được nguồn xác nhận ở 10 giờ.
+A later-arriving message can contain stale data. A later-signed token can come from an unsynchronized directory. Reading a stale replica at 10:00 does not turn 08:00 HR data into data confirmed by the source at 10:00.
 
-Chênh lệch đồng hồ còn khiến timestamp từ hai hệ thống không phù hợp để xếp hạng trực tiếp. Nếu cần so thứ tự, dùng cơ chế phiên bản trong phạm vi mà nguồn bảo đảm và quản lý thời gian hiệu lực riêng.
+Clock skew also makes timestamps from two systems unsuitable for direct ranking. If ordering is needed, use version mechanisms within the scope guaranteed by the source and manage effective times separately.
 
-### 3.3. Phiên bản không phải một con số toàn cục
+### 3.3. Versions are not a global number
 
-Không thể kết luận `directoryVersion=920` mới hơn `hrVersion=184`: hai số được tạo theo hai cơ chế khác nhau. Ngay trong cùng nguồn, version có thể áp dụng cho toàn resource thay vì riêng field đang xét.
+You cannot conclude `directoryVersion=920` is newer than `hrVersion=184`: the two numbers come from different mechanisms. Even within one source, versions may apply to the entire resource rather than the specific evaluated field.
 
-Nếu nguồn cung cấp ETag hoặc chuỗi version không có hợp đồng thứ tự, hãy coi nó là giá trị opaque để đối chiếu theo giao thức. Không sắp xếp từ điển các ETag để đoán bản ghi nào mới hơn.
+If a source provides ETags or version strings without ordering contracts, treat them as opaque values for protocol matching. Never sort ETags lexicographically to guess which record is newer.
 
-## 4. Nguồn có thẩm quyền được xác định theo thuộc tính
+## 4. Authoritative sources are defined per attribute
 
-### 4.1. Không có một hệ thống luôn đúng cho mọi field
+### 4.1. No single system is always right for every field
 
-Một ma trận do tổ chức xây dựng có thể là:
+An organization-built matrix might look like:
 
-| Thuộc tính chuẩn | Nguồn được chấp nhận trong ví dụ | Ràng buộc bổ sung |
+| Canonical attribute | Accepted source in example | Additional constraint |
 | --- | --- | --- |
-| `employmentStatus` của nhân viên | HR được phê duyệt cho pháp nhân tương ứng | Kiểm tra thời điểm hiệu lực |
-| `primaryDepartmentId` | HR và bảng ánh xạ tổ chức đã duyệt | Không lấy từ form hồ sơ tự sửa |
-| `accessSuspended` | Quy trình bảo mật hoặc quản trị truy cập | Chỉ nguồn được ủy quyền mới đặt hoặc gỡ hold |
-| `preferredDisplayName` | Hồ sơ người dùng theo quy tắc sản phẩm | Chỉ phục vụ hiển thị trong ví dụ |
-| `contractorSponsorId` | Quy trình quản lý nhà thầu | Có thời hạn của hợp tác |
-| `workloadOwnerId` | Danh mục dịch vụ hoặc nền tảng workload | Xác minh trách nhiệm sở hữu dịch vụ |
+| Employee `employmentStatus` | Approved HR for corresponding legal entity | Check effective time |
+| `primaryDepartmentId` | HR and approved org mapping table | Do not take from self-editable profile form |
+| `accessSuspended` | Security or access-governance workflow | Only delegated sources may set or lift holds |
+| `preferredDisplayName` | User profile per product rules | Display only in the example |
+| `contractorSponsorId` | Contractor management workflow | Has engagement expiration |
+| `workloadOwnerId` | Service catalog or workload platform | Verify service ownership accountability |
 
-Đây là lựa chọn của ví dụ. Tổ chức khác có thể có nguồn khác, nhưng vẫn cần xác định thẩm quyền theo thuộc tính và loại danh tính.
+These are choices of the example. Another organization may have different sources, yet still needs to define authority per attribute and identity type.
 
-Directory thường đóng vai trò phân phối bản sao. IdP có thể phát hành claim từ directory. Ứng dụng có thể lưu cache của claim. Ba bản cùng nói Finance không có nghĩa có ba bằng chứng độc lập chống lại một bản HR nói Risk.
+Directories often distribute replicas. IdPs may issue claims from directories. Applications may cache claims. Three copies saying Finance do not constitute three independent proofs against one HR record saying Risk.
 
-### 4.2. Xác thực nguồn và thẩm quyền của nguồn là hai việc
+### 4.2. Source authentication and source authority are two tasks
 
-Kết nối TLS, credential connector hoặc chữ ký có thể giúp xác định dữ liệu đến từ bên nào. Sau đó IAM vẫn phải kiểm tra bên ấy được phép xác nhận điều gì.
+TLS connections, connector credentials, or signatures help establish which party data came from. Afterward, IAM must still check what that party is permitted to assert.
 
-IdP của đối tác có thể có quyền khẳng định danh tính và một số quan hệ trong tổ chức đối tác, nhưng không tự có quyền gán vai trò quản trị cho tenant nội bộ. Một ứng dụng SaaS nhận provisioning cũng không mặc nhiên trở thành nguồn chủ cho `employmentStatus`.
+A partner IdP may assert identities and some relationships inside the partner organization, yet lack authority to assign admin roles for an internal tenant. A SaaS app receiving provisioning does not automatically become the master source for `employmentStatus`.
 
-### 4.3. Quyền cấu hình resolver cũng là quyền nhạy cảm
+### 4.3. Resolver config permissions are also sensitive privileges
 
-Nếu một người có thể đổi nguồn ưu tiên của department từ HR sang hồ sơ tự khai, họ có thể thay đổi người được cấp quyền mà không trực tiếp sửa role nào. Bảng ánh xạ, rule ưu tiên, rule fallback và override cần có chủ sở hữu, kiểm soát thay đổi và lịch sử tương ứng.
+If someone can change the preferred source for department from HR to self-declared profiles, they can change who receives access without directly editing any role. Mapping tables, precedence rules, fallback rules, and overrides need owners, change control, and corresponding history.
 
-Không đưa các lựa chọn này vào tham số request để client tự chọn nguồn được tin cậy. Cấu hình phải được nạp từ chính sách server đã được quản lý.
+Never expose these choices in request parameters so clients pick which source is trusted. Configurations must load from managed server policies.
 
-## 5. Những chiến lược giải quyết và giới hạn của chúng
+## 5. Resolution strategies and their limitations
 
-### 5.1. Ưu tiên theo nguồn có thẩm quyền
+### 5.1. Precedence by authoritative source
 
-Với `primaryDepartmentId`, hợp đồng có thể yêu cầu dùng HR hiện hành đã được xác minh. Directory khác HR được ghi nhận là bản sao lệch, rồi được đồng bộ lại.
+For `primaryDepartmentId`, the contract may require using current verified HR data. A directory differing from HR is flagged as a drifted replica and re-synchronized.
 
-Nếu HR không đủ mới hoặc không truy cập được, không tự chuyển sang dữ liệu tự khai chỉ để có một giá trị. Fallback chỉ hợp lệ nếu đã được định nghĩa cho thuộc tính, mục đích và điều kiện đó; một bản sao có provenance và giới hạn độ trễ được chấp nhận có thể có vai trò khác với giá trị nhập tay không có bằng chứng.
+If HR is not fresh enough or unreachable, do not switch to self-declared data just to have a value. Fallbacks are valid only when defined for that attribute, purpose, and condition; a replica with provenance and accepted lag bounds plays a different role than unverified manual input.
 
-### 5.2. Theo phiên bản trong cùng một dòng dữ liệu
+### 5.2. Versioning within a single data stream
 
-Nếu nguồn cam kết revision tăng trong một luồng cụ thể, một sự kiện cũ đến muộn có thể được nhận diện và không được ghi đè trạng thái mới. Quy tắc này cần xử lý riêng lịch tương lai, hủy lịch và thay đổi hiệu lực hồi tố.
+If a source commits to increasing revisions in a specific stream, a late-arriving stale event can be recognized and prevented from overwriting newer state. This rule needs separate handling for future schedules, cancellations, and retroactive changes.
 
-Không chỉ chọn revision lớn nhất rồi áp dụng ngay nếu thay đổi đó chưa đến thời điểm có hiệu lực. Cũng không loại mọi thông điệp cũ theo timestamp nhận khi chúng chứa thông tin cần thiết để sửa lịch sử.
+Do not simply pick the largest revision and apply it immediately if the change has not reached its effective time. Nor should you drop every older message by receipt timestamp when it carries needed historical corrections.
 
-### 5.3. Hợp nhất tập giá trị phải theo ngữ nghĩa
+### 5.3. Merging multi-valued sets must follow semantics
 
-Với quyền hoặc nhóm, phép hợp có thể mở rộng truy cập. Nếu nguồn A ghi có quyền `invoice:approve` còn nguồn B nói quyền đó đã kết thúc, lấy hợp hai tập sẽ giữ lại đặc quyền cũ.
+For permissions or groups, taking the union can widen access. If Source A lists `invoice:approve` while Source B states that right ended, unioning both sets keeps the old privilege.
 
-Một số tập giá trị có thể hợp nhất khi mỗi nguồn được ủy quyền cấp những phần riêng, các giá trị còn hiệu lực và quy tắc thu hồi theo từng lý do cấp đã rõ. Không suy từ việc một field là mảng rằng mọi phần tử ở mọi nguồn đều được giữ.
+Some sets can be merged when each source is delegated distinct subsets, values remain valid, and revocation rules per grant basis are clear. Never infer from a field being an array that all elements from all sources stay.
 
-Phép giao cũng không phải giải pháp mặc định cho mọi thuộc tính. Nó có thể loại bỏ dữ liệu đúng hoặc không có ý nghĩa với field đơn trị. Cần xác định đang giải quyết dữ kiện, tập quyền dương, trạng thái cấm hay những quan hệ độc lập.
+Intersection is not a universal default for every attribute either. It can drop valid data or be meaningless for single-valued fields. Clarify whether you are resolving facts, positive permission sets, deny states, or independent relationships.
 
-### 5.4. Last-writer-wins chỉ hợp lệ khi hợp đồng cho phép
+### 5.4. Last-writer-wins is valid only when contracts permit
 
-Một sản phẩm có thể dùng giá trị ghi sau cho một tùy chọn giao diện ít tác động, nếu quy tắc người ghi và thứ tự đã rõ. Với thuộc tính phân quyền, “đến sau” không đủ chứng minh đúng nguồn, đúng thời gian hoặc quyền ghi.
+A product may use the latest write for a low-impact UI preference if writer and ordering rules are clear. For authorization attributes, "arrived last" does not prove right source, right time, or write authority.
 
-Một connector ghi lại toàn resource từ bản cache cũ có thể là writer cuối cùng nhưng mang dữ liệu lỗi thời. Vì vậy cần phân biệt writer cuối ở nơi nhận với thay đổi mới nhất có thẩm quyền ở nguồn.
+A connector writing back an entire resource from a stale cache can be the last writer while carrying outdated data. Therefore distinguish the last writer at the receiver from the latest authoritative change at the source.
 
-### 5.5. Override có thời hạn và có phạm vi
+### 5.5. Time-limited and scoped overrides
 
-Một ngoại lệ được duyệt có thể cho phép An tiếp tục đọc một tập tài liệu bàn giao trong ba ngày. Không nhất thiết sửa department chuẩn thành cả phòng cũ và phòng mới để đạt mục tiêu này.
+An approved exception can let An keep reading handover documents for three days. You do not need to edit canonical department to both the old and new departments to achieve that goal.
 
-Nên biểu diễn ngoại lệ bằng quyền hoặc quan hệ riêng có phạm vi tài nguyên, hành động, thời hạn, người duyệt và lý do. Nếu có override dữ liệu thật sự, cần xác định override thuộc field nào, ai được tạo, khi hết hạn phục hồi theo nguồn nào và cách xử lý nguồn thay đổi trong thời gian override.
+Represent exceptions via separate permissions or relationships with resource scope, actions, expiration, approver, and justification. If real data overrides exist, specify which fields they cover, who may create them, which source restores on expiration, and how source changes during the override are handled.
 
-### 5.6. Chưa giải quyết được là một kết quả hợp lệ
+### 5.6. Unresolved is a valid outcome
 
-Khi hai nguồn ngang thẩm quyền cùng khẳng định hai giá trị không tương thích và hợp đồng không chọn được, resolver nên trả trạng thái xung đột. Không chọn phần tử đầu danh sách vì thứ tự trả về thuận tiện.
+When two equal-authority sources assert incompatible values and the contract cannot pick one, the resolver should return a conflict state. Never pick the first item in a list because return order happens to be convenient.
 
-Kết quả có thể là:
+Outcomes can be:
 
 ```text
-RESOLVED: đã xác định giá trị được chấp nhận
-ABSENT: nguồn có thẩm quyền xác nhận không có giá trị theo ngữ nghĩa đã định
-CONFLICT: còn những khẳng định không tương thích chưa thể chọn
-STALE: bằng chứng vượt giới hạn được phép sử dụng
-INVALID: bằng chứng không phù hợp schema, phạm vi hoặc hợp đồng
-UNAVAILABLE: chưa lấy được bằng chứng cần thiết
+RESOLVED: accepted value determined
+ABSENT: authoritative source confirms no value per defined semantics
+CONFLICT: incompatible assertions remain unselectable
+STALE: evidence exceeds permitted usage limit
+INVALID: evidence violates schema, scope, or contract
+UNAVAILABLE: required evidence could not be obtained
 ```
 
-Đây là các trạng thái thiết kế minh họa. Ý nghĩa và hành vi khi nhận từng trạng thái phải được quy định ở điểm thực thi quyền.
+These are illustrative design states. Semantics and behavior on each state must be defined at permission enforcement points.
 
-## 6. Một quy trình giải quyết có thể giải thích được
+## 6. An explainable resolution workflow
 
-### 6.1. Chuỗi xử lý
+### 6.1. Processing chain
 
 ```mermaid
 flowchart TD
-    A[Nhận các khẳng định thuộc tính] --> B[Xác minh nguồn và quyền ghi]
-    B --> C[Kiểm tra subject, tenant, schema và kiểu dữ liệu]
-    C --> D[Chuẩn hóa theo ánh xạ được quản lý]
-    D --> E[Xác định hiệu lực, phiên bản và độ mới]
-    E --> F[Áp dụng hợp đồng thẩm quyền của thuộc tính]
-    F --> G{Có kết quả xác định?}
-    G -->|Có| H[Giá trị hoặc xác nhận không có giá trị]
-    G -->|Chưa| I[Trạng thái xung đột hoặc thiếu bằng chứng]
-    H --> J[Đánh giá quyền và ghi trace]
+    A[Receive attribute assertions] --> B[Verify source and write authority]
+    B --> C[Validate subject, tenant, schema, and data type]
+    C --> D[Normalize via managed mappings]
+    D --> E[Evaluate validity, version, and freshness]
+    E --> F[Apply attribute's authority contract]
+    F --> G{Deterministic outcome?}
+    G -->|Yes| H[Value or confirmed absence]
+    G -->|No| I[Conflict or missing-evidence state]
+    H --> J[Evaluate permission and record trace]
     I --> J
 ```
 
-### 6.2. Thuật toán ở mức thiết kế
+### 6.2. Design-level algorithm
 
 ```text
 resolve(attribute, subject, tenant, purpose, evaluationTime):
@@ -236,9 +236,9 @@ resolve(attribute, subject, tenant, purpose, evaluationTime):
     return RESOLVED(value) or ABSENT
 ```
 
-Thuật toán không bắt buộc một dịch vụ hoặc sản phẩm cụ thể. Điểm quan trọng là các bước quyết định được kiểm soát, có đầu vào đủ ngữ cảnh và không biến một trường thiếu thành một giá trị cấp quyền mặc định.
+The algorithm does not mandate a specific service or product. What matters is that decision steps are controlled, inputs carry full context, and missing fields never turn into default permission-granting values.
 
-### 6.3. Kết quả cần mang theo căn cứ
+### 6.3. Outcomes must carry their basis
 
 ```json
 {
@@ -260,44 +260,44 @@ Thuật toán không bắt buộc một dịch vụ hoặc sản phẩm cụ th�
 }
 ```
 
-Một kết quả đã giải quyết được vẫn có thể cần sửa bản sao lệch. Ngược lại, số lần đồng bộ thành công không chứng minh resolver đã có giá trị hợp lệ cho một hành động nhạy cảm.
+A resolved outcome may still require fixing drifted replicas. Conversely, counts of successful syncs do not prove the resolver holds a valid value for a sensitive action.
 
-## 7. Thiếu, xóa, rỗng và không truy cập được không đồng nghĩa
+## 7. Missing, deleted, empty, and unreachable are not synonymous
 
-Một thông điệp chỉ cập nhật `displayName` mà không có department chưa chắc muốn xóa department. Cần biết nó là snapshot đầy đủ, projection chỉ trả một số field hay bản cập nhật từng phần theo giao thức.
+A message updating only `displayName` without department probably does not intend to delete department. You must know whether it is a full snapshot, a projection returning selected fields, or a partial update under the protocol.
 
-| Dạng đầu vào | Câu hỏi cần trả lời trước khi xử lý |
+| Input form | Question to answer before handling |
 | --- | --- |
-| Field không xuất hiện | Không thay đổi, không được trả về hay thật sự không có? |
-| `null` | Nguồn dùng để xóa, biểu diễn chưa biết hay không chấp nhận giá trị này? |
-| Chuỗi rỗng | Giá trị hiển thị rỗng hay cách mã hóa thao tác xóa? |
-| Tập rỗng | Đã xác nhận không có quan hệ, hay connector chưa tải được? |
-| Thao tác remove rõ ràng | Caller có thẩm quyền kết thúc giá trị hoặc quan hệ này không? |
-| Timeout khi đọc nguồn | Chưa biết trạng thái hiện hành, không phải xác nhận giá trị đã bị xóa |
+| Field omitted | Unchanged, not returned, or genuinely absent? |
+| `null` | Used by source to delete, represent unknown, or invalid value? |
+| Empty string | Blank display value or encoding of deletion? |
+| Empty set | Confirmed no relationships, or connector failed to load? |
+| Explicit remove operation | Does caller have authority to end this value or relation? |
+| Timeout reading source | Current state unknown, not confirmation value was deleted |
 
-Không thể có một quy tắc `null` dùng chung mà bỏ qua schema và giao thức. Resolver cần giữ riêng trạng thái bằng chứng và nội dung giá trị.
+There can be no universal `null` rule ignoring schemas and protocols. Resolvers must keep evidence status separate from value content.
 
-Nếu nguồn có thẩm quyền đã xác nhận xóa một quan hệ, không dùng bản cache cũ để lấp chỗ trống rồi khôi phục quyền. Nếu chỉ mất kết nối, cũng không được tự tuyên bố nguồn xác nhận xóa dữ liệu.
+If an authoritative source confirmed removing a relationship, never fill the gap with a stale cache entry and restore permissions. If a connection merely timed out, do not declare the source confirmed data deletion either.
 
-Lưu ý ranh giới giữa dữ kiện và hành vi an toàn: hệ thống có thể tạm từ chối hành động phụ thuộc thuộc tính khi thiếu dữ liệu, nhưng không vì thế phải ghi sai rằng nhân viên đã nghỉ việc hoặc phòng ban đã bị xóa.
+Note the boundary between facts and safe behavior: a system may temporarily deny attribute-dependent actions when data is missing, without falsely recording that an employee resigned or a department was deleted.
 
-## 8. Liên kết danh tính và đồng bộ là hai điểm dễ tạo xung đột
+## 8. Identity linking and sync are two common conflict points
 
-### 8.1. Phải liên kết đúng người trước khi hợp nhất thuộc tính
+### 8.1. Link the right person before merging attributes
 
-Hai bản ghi cùng email có thể là cùng một người, nhưng email cũng có thể đổi, được tái sử dụng hoặc do hai miền quản lý khác nhau. Nếu correlation sai, resolver sẽ cố giải quyết thuộc tính của hai danh tính khác nhau như thể chúng thuộc một người.
+Two records sharing an email may be the same person, yet emails can also change, be reused, or be managed by two different domains. If correlation is wrong, the resolver tries to reconcile attributes of two distinct identities as though they belonged to one person.
 
-Trong OIDC, cặp `iss` và `sub` được dùng để định danh người dùng ổn định trong ngữ cảnh bên phát hành. Khi dùng UserInfo cùng luồng đăng nhập, `sub` của UserInfo phải khớp chính xác với `sub` trong ID token trước khi dùng dữ liệu phản hồi. [Nguồn: OpenID Connect Core, Claim Stability và UserInfo](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OIDC, the `iss` and `sub` pair stably identifies a user within the issuer's context. When using UserInfo alongside login, UserInfo's `sub` must match the ID token's `sub` exactly before using response data. [Source: OpenID Connect Core, Claim Stability and UserInfo](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Điều đó không tạo một định danh chung tự động giữa mọi issuer hoặc client. Nếu muốn liên kết hai tài khoản nguồn vào một subject nội bộ, cần một quy trình correlation được quản lý. Không hợp nhất chỉ vì họ tên, tên đăng nhập hoặc email nhìn giống nhau.
+That does not create an automatic shared identifier across all issuers or clients. To link two source accounts to one internal subject, use a governed correlation workflow. Never merge merely because full names, usernames, or emails look similar.
 
-SCIM phân biệt `id` ổn định do service provider cấp với `externalId` do provisioning client cấp trong phạm vi provisioning domain. Không coi cùng chuỗi `externalId` từ hai domain là cùng một người. [Nguồn: RFC 7643, Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+SCIM distinguishes service-provider-assigned stable `id` from provisioning-client-supplied `externalId` scoped to the provisioning domain. Never treat identical `externalId` strings from two domains as the same person. [Source: RFC 7643, Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-### 8.2. Kiểm soát cập nhật đồng thời bằng giao thức
+### 8.2. Concurrency control via protocol
 
-Giả sử connector đọc resource phiên bản `W/"r-73"`, sau đó một tác nhân khác cập nhật resource. Connector không nên ghi lại toàn bộ bản đọc cũ để sửa mỗi department.
+Suppose a connector reads resource version `W/"r-73"`, then another actor updates the resource. The connector should not write back the entire old read just to edit department.
 
-Một request minh họa cho phần cập nhật đã được resolver xác định:
+An illustrative request for updating only what the resolver decided:
 
 ```http
 PATCH /scim/v2/Users/scim-user-901 HTTP/1.1
@@ -318,27 +318,27 @@ If-Match: W/"r-73"
 }
 ```
 
-Ví dụ giả định server hỗ trợ PATCH và conditional update bằng version/ETag; giá trị `If-Match` được lấy từ resource đã đọc. Nếu server báo precondition không còn đúng, connector cần đọc trạng thái mới, đánh giá lại khác biệt và chỉ gửi thay đổi vẫn được cho phép. Không bỏ header rồi thử ghi đè bằng bản cũ.
+The example assumes the server supports PATCH and conditional updates via version/ETag; the `If-Match` value comes from the previously read resource. If the server reports the precondition no longer holds, the connector must re-read current state, re-evaluate differences, and send only changes still permitted. Never strip the header and retry overwriting with stale data.
 
-SCIM hỗ trợ versioning bằng HTTP ETag và quy định một PATCH request là atomic trên resource được cập nhật. Tính atomic đó không biến nhiều ứng dụng downstream thành một transaction chung. [Nguồn: RFC 7644, PATCH và Versioning Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.14).
+SCIM supports versioning via HTTP ETags and specifies that a PATCH request is atomic on the updated resource. That atomicity does not turn multiple downstream applications into a single shared transaction. [Source: RFC 7644, PATCH and Versioning Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.14).
 
-### 8.3. Hai tầng xung đột khác nhau
+### 8.3. Two distinct conflict layers
 
-Conditional update xử lý tình huống resource đã đổi kể từ lần đọc. Resolver xử lý ý nghĩa thuộc tính, nguồn có thẩm quyền và giá trị mong muốn. Cập nhật không bị race vẫn có thể ghi một giá trị sai nếu resolver chọn nguồn không đúng.
+Conditional updates handle resources changing since read time. Resolvers handle attribute semantics, authoritative sources, and desired values. A race-free update can still write a wrong value if the resolver picked the wrong source.
 
-Chiều ngược lại, quyết định đúng vẫn có thể bị connector làm hỏng nếu ghi đè field ngoài phạm vi, bỏ qua xung đột phiên bản hoặc lặp lại payload cũ vô hạn. Hai tầng cần kết hợp nhưng không thay thế nhau.
+Conversely, a right decision can still be broken by a connector that overwrites out-of-scope fields, ignores version conflicts, or replays old payloads endlessly. Both layers must work together without replacing each other.
 
-## 9. Ví dụ Java: resolver cho một thuộc tính đơn trị
+## 9. Java example: resolver for a single-valued attribute
 
-### 9.1. Hợp đồng của ví dụ
+### 9.1. Example contract
 
-Ví dụ chỉ giải quyết `primaryDepartmentId`. Nguồn có thẩm quyền được server chọn từ cấu hình cho tenant và loại danh tính. Danh sách đầu vào là các **snapshot hiện hành** đã qua xác minh provenance và kiểm tra correlation, không phải danh sách mọi sự kiện lịch sử.
+The example resolves only `primaryDepartmentId`. The authoritative source is selected by the server from configuration for the tenant and identity type. The input list consists of **current snapshots** that have passed provenance verification and correlation checks, not a list of all historical events.
 
-Tầng nạp dữ liệu phải xử lý thứ tự sự kiện, lịch tương lai và hủy lịch trước khi tạo snapshot hiện hành. Resolver không đoán thứ tự từ ETag hoặc tự chọn bản nhận sau. Trong hợp đồng này, nhiều snapshot khác nhau cùng được đưa vào như trạng thái hiện hành của nguồn chính là đầu vào chưa xác định được.
+The ingestion layer must handle event ordering, future schedules, and schedule cancellations before producing current snapshots. The resolver does not guess order from ETags or pick whichever arrived later. Under this contract, multiple differing snapshots submitted as current state of the primary source represent an indeterminate input.
 
-Nguồn chính thiếu, quá cũ hoặc mâu thuẫn sẽ trả `UNRESOLVED`. Ví dụ không cấu hình fallback sang directory; một bản sao có giá trị khác được theo dõi để đối soát, không được tự thay nguồn chính.
+A missing, too-stale, or conflicting primary source returns `UNRESOLVED`. The example configures no fallback to the directory; a replica holding a differing value is tracked for reconciliation, never substituted for the primary source.
 
-### 9.2. Mã minh họa
+### 9.2. Illustrative code
 
 ```java
 import java.time.Duration;
@@ -350,7 +350,7 @@ public final class DepartmentAttributeResolver {
     public enum Presence { VALUE, CLEARED }
     public enum State { RESOLVED, ABSENT, UNRESOLVED }
 
-    // Evidence đã qua xác minh nguồn; không bind trực tiếp từ request client.
+    // Source-verified evidence; never bind directly from client requests.
     public record VerifiedEvidence(
             String subjectId,
             String tenantId,
@@ -439,179 +439,179 @@ public final class DepartmentAttributeResolver {
 }
 ```
 
-Mã yêu cầu Java hỗ trợ record và `Stream.toList()`. Các cấu trúc là ví dụ ứng dụng, không triển khai đầy đủ SCIM hoặc một hệ thống xác minh nguồn.
+The code requires Java supporting records and `Stream.toList()`. Structures are application examples and do not implement full SCIM or a source-verification system.
 
-`distinct()` chỉ loại các bản evidence bằng nhau theo record; nó không hợp nhất hai nguồn hoặc suy luận hai version khác nhau là cùng trạng thái. Nếu có hai snapshot khác nhau cùng nguồn chính, tầng dữ liệu phải làm rõ đâu là trạng thái hiện hành hoặc chuyển sang xử lý xung đột.
+`distinct()` only deduplicates equal evidence records; it does not merge two sources or infer two different versions represent the same state. If two differing snapshots exist from the same primary source, the data layer must clarify which is current or escalate to conflict handling.
 
-`sourceVersion` được giữ để truy vết, không dùng để so sánh thứ tự. `usableUntil` phải phản ánh những ranh giới hiệu lực đã biết, bao gồm thay đổi được lên lịch khi liên quan. Giới hạn độ mới là cấu hình theo mục đích sử dụng, không có một TTL mặc định áp dụng cho mọi hành động.
+`sourceVersion` is kept for tracing, not ordering comparisons. `usableUntil` must reflect known validity boundaries, including scheduled changes where relevant. Freshness limits are configured per usage purpose, with no single default TTL applying to every action.
 
-### 9.3. Cách dùng kết quả tại điểm phân quyền
+### 9.3. Using outcomes at authorization points
 
-Một luồng đọc tài liệu phòng ban chỉ được dùng `value` khi state là `RESOLVED` và các điều kiện khác cũng hợp lệ. `ABSENT` không được biến thành quyền toàn phòng, còn `UNRESOLVED` không được thay bằng giá trị cũ chỉ vì đã từng đăng nhập thành công.
-
-```text
-+ RESOLVED(dep-risk): có thể tiếp tục so phạm vi tài liệu theo policy
-+ ABSENT: không có quan hệ phòng ban để cấp quyền theo nhánh này
-+ UNRESOLVED: chưa có căn cứ dùng thuộc tính này để cho phép
-```
-
-Dấu `+` ở đây là ký hiệu trình bày các trường hợp, không phải phép hợp quyền. Quyền theo ngoại lệ hoặc quan hệ khác, nếu có, phải được đánh giá theo policy của chính nó.
-
-Trong hệ thống thực, cần lưu thêm resolution ID, hợp đồng đã dùng, các evidence được chọn hoặc bị loại và lý do. Mã chỉ trả kết quả thu gọn để làm rõ cách tránh fallback ngoài hợp đồng.
-
-## 10. Tác động của xung đột đến quyết định truy cập
-
-### 10.1. Thuộc tính không phải quyết định quyền hoàn chỉnh
-
-ABAC đánh giá thuộc tính của chủ thể, tài nguyên, thao tác và điều kiện môi trường theo policy. Giải quyết được department chỉ tạo ra một đầu vào; nó chưa chứng minh người dùng có quyền hành động trên tài nguyên. [Nguồn: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
-
-Ví dụ:
+A department-document read flow may use `value` only when state is `RESOLVED` and other conditions also hold. `ABSENT` must not turn into department-wide permissions, and `UNRESOLVED` must not be replaced with a stale value merely because the user once logged in successfully.
 
 ```text
-Cho phép đọc tài liệu phòng ban khi:
-    danh tính và phiên được xác minh
-    AND tài khoản đang được phép hoạt động
-    AND không có security hold áp dụng cho hành động này
-    AND tenant của chủ thể và tài nguyên khớp
-    AND có quyền hành động tương ứng
-    AND kết quả department đã được chấp nhận cho mục đích này
-    AND department khớp phạm vi tài nguyên
-    AND các điều kiện phân loại dữ liệu được đáp ứng
++ RESOLVED(dep-risk): may proceed to compare document scope per policy
++ ABSENT: no department relationship to grant permission via this branch
++ UNRESOLVED: insufficient basis to use this attribute to allow
 ```
 
-Một token còn hạn hoặc department đã giải quyết đúng không bỏ qua các điều kiện còn lại.
+The `+` sign here is a bullet-presentation symbol, not a permission union. Permissions via exceptions or other relationships, if any, must be evaluated under their own policies.
 
-### 10.2. Chặn đúng hành động phụ thuộc bằng chứng
+In real systems, also store resolution ID, contract used, selected or rejected evidence, and reasons. The code returns a condensed outcome to highlight how to avoid off-contract fallbacks.
 
-Một xung đột `preferredDisplayName` có thể chỉ khiến ứng dụng tạm hiển thị định danh thay tên. Một xung đột tenant, trạng thái được phép hoạt động hoặc phạm vi quyền có thể khiến hành động liên quan không được phép tiếp tục.
+## 10. Impact of conflicts on access decisions
 
-Cần khai báo thuộc tính nào là đầu vào bắt buộc của quyết định nào. Không bỏ qua xung đột quan trọng để giữ luồng hoạt động, nhưng cũng không suy rằng mọi xung đột hồ sơ đều phải khóa toàn bộ tài khoản.
+### 10.1. An attribute is not a complete permission decision
 
-Nếu một nguồn không được phép tự đặt trạng thái cấm, không cho nó khóa mọi tài khoản chỉ bằng cách gửi `suspended=true`. Chính các khẳng định thu hồi hoặc cấm cũng phải đến từ nguồn có thẩm quyền và đúng phạm vi.
+ABAC evaluates attributes of subjects, resources, actions, and environmental conditions against policies. Resolving department yields only one input; it does not prove the user has permission to act on the resource. [Source: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-### 10.3. Giữ nguyên snapshot trong một quyết định
+Example:
 
-Nếu ứng dụng đọc department trước lần chuyển phòng, quyền hành động sau lần chuyển phòng và trạng thái tài khoản ở một bản cache khác, nó có thể tạo một tổ hợp chưa từng là trạng thái hợp lệ của danh tính.
+```text
+Allow reading department document when:
+    identity and session are verified
+    AND account is permitted to operate
+    AND no security hold applies to this action
+    AND subject's and resource's tenants match
+    AND holds corresponding action permission
+    AND department outcome is accepted for this purpose
+    AND department matches resource scope
+    AND data-classification conditions are satisfied
+```
 
-Có thể dùng snapshot thuộc tính đã giải quyết cùng một revision nội bộ, hoặc cơ chế kiểm tra nhất quán phù hợp với yêu cầu của thao tác. Một thay đổi ảnh hưởng phạm vi truy cập cần làm mất hiệu lực những quyết định hoặc cache liên quan theo thiết kế.
+An unexpired token or a properly resolved department does not bypass the remaining conditions.
 
-Với thao tác ghi nhạy cảm, còn phải xử lý việc dữ liệu hoặc quyền thay đổi giữa lúc đánh giá và lúc ghi. Resolver không tự thay thế transaction, kiểm tra phiên bản tài nguyên hoặc các ràng buộc nghiệp vụ.
+### 10.2. Block the exact actions depending on that evidence
 
-## 11. Sửa xung đột phải bao gồm các quyền suy ra
+A `preferredDisplayName` conflict may only cause the application to temporarily show an identifier instead of a name. A conflict on tenant, active status, or permission scope may halt affected operations from proceeding.
 
-### 11.1. Giá trị chuẩn đúng chưa đủ
+Declare which attributes are mandatory inputs for which decisions. Do not ignore critical conflicts just to keep flows running, yet do not conclude every profile conflict must lock the entire account.
 
-Sau khi xác định department của An là Risk, các nơi sau có thể vẫn giữ hệ quả của Finance:
+If a source is not permitted to set a blocking status, do not let it lock any account simply by sending `suspended=true`. Revocation or hold assertions themselves must come from authoritative sources within the right scope.
 
-- Nhóm hoặc role được cấp tự động từ department cũ.
-- Quyền gán trực tiếp bởi một provisioning rule cũ.
-- Token hoặc session context đã được tạo trước đó.
-- Cache quyết định phân quyền và cache nội dung đã được lọc theo quyền cũ.
-- Ứng dụng SaaS, tác vụ export hoặc dịch vụ liên quan chưa nhận thay đổi.
+### 10.3. Preserve snapshot consistency within one decision
 
-Phải quản lý các hệ quả này theo hợp đồng của từng đích. Một phản hồi cập nhật hồ sơ thành công không chứng minh quyền cũ đã kết thúc.
+If an application reads department before a transfer, action permission after the transfer, and account status from another cache, it can assemble a combination that was never a valid state of the identity.
 
-### 11.2. Theo dõi lý do cấp quyền
+You can use an attribute snapshot resolved under one internal revision, or consistency checks suited to the action's requirements. A change affecting access scope should invalidate related decisions or caches per design.
 
-Giả sử nhóm tài liệu Finance được cấp cho An vì assignment nhân sự `assignment-901`. Khi assignment kết thúc, hệ thống phải nhận ra lý do cấp này đã hết hiệu lực.
+For sensitive writes, also handle data or permissions changing between evaluation and commit. Resolvers do not replace transactions, resource version checks, or business constraints.
 
-Nếu An còn một quyền bàn giao được duyệt độc lập, quyền ấy được đánh giá theo phạm vi và thời hạn riêng. Thiếu provenance có thể khiến hệ thống giữ tất cả quyền để tránh xóa nhầm, hoặc xóa cả quyền vẫn hợp lệ.
+## 11. Resolving conflicts must include derived permissions
 
-Lý do cấp cần cho biết rule, nguồn, assignment hoặc phê duyệt liên quan, thời gian hiệu lực và quyền đích. Khi dữ liệu nguồn hoặc rule thay đổi, có thể tính lại những quyền bị tác động thay vì sửa tay không để lại căn cứ.
+### 11.1. Getting the canonical value right is not enough
 
-### 11.3. Chặn việc phục hồi trạng thái cũ
+Once An's department is determined to be Risk, the following places may still retain consequences of Finance:
 
-Một bản đồng bộ Finance cũ đến sau khi đã chuyển sang Risk không được mở lại quyền Finance. Cần phối hợp quản lý version nguồn, trạng thái hiện hành, lịch hiệu lực, tính idempotent và đối soát.
+- Groups or roles auto-granted from the old department.
+- Permissions directly assigned by an old provisioning rule.
+- Already-created tokens or session contexts.
+- Authorization decision caches and content caches filtered by old permissions.
+- SaaS apps, export jobs, or related services that have not received the change.
 
-Nếu một connector gửi lại sự kiện đã xử lý, kết quả không được tạo thêm một lý do cấp mới không có thời hạn. Nếu sửa lại rule nguồn ưu tiên, cần đánh giá tác động đến cả quyền đang có và quyền đang chờ cấp.
+Manage these downstream effects per each target's contract. A successful profile-update response does not prove old permissions ended.
 
-Rollback cấu hình không đồng nghĩa phục hồi toàn bộ dữ liệu hoặc quyền về một thời điểm cũ. Có thể đã có các thay đổi nhân sự hợp lệ xảy ra trong lúc cấu hình lỗi; việc phục hồi phải bảo toàn những thay đổi đó.
+### 11.2. Tracking grant bases
 
-## 12. Vận hành, xử lý thủ công và audit
+Suppose the Finance documents group was granted to An due to HR assignment `assignment-901`. When that assignment ends, the system must recognize this grant basis has expired.
 
-### 12.1. Hồ sơ xung đột cần có chủ sở hữu
+If An still holds an independently approved handover permission, that right is evaluated under its own scope and expiration. Missing provenance can cause systems either to keep all permissions to avoid accidental deletion, or to delete still-valid permissions.
 
-Một case cần giải quyết có thể ghi loại thuộc tính, subject/tenant, nguồn liên quan, mức tác động đến quyền, thời điểm phát hiện, trạng thái và đơn vị chịu trách nhiệm. Không gửi toàn bộ hồ sơ hoặc token cho mọi người tham gia xử lý.
+Grant bases should identify rule, source, relevant assignment or approval, validity window, and target right. When source data or rules change, affected rights can be recomputed instead of making ad-hoc manual edits without audit trails.
 
-Nhóm IAM có thể sửa mapping, nhưng quyết định phòng ban nhân sự thực sự thuộc đơn vị nào thường cần chủ sở hữu dữ liệu tổ chức. Nhóm bảo mật quản lý security hold; người dùng không tự gỡ hold bằng cách cập nhật hồ sơ.
+### 11.3. Preventing old state resurrection
 
-### 12.2. Xử lý thủ công không được tạo một nguồn vô thời hạn
+An old Finance sync arriving after moving to Risk must not re-open Finance permissions. Combine source version tracking, current state, effective schedules, idempotency, and reconciliation.
 
-Một quyết định thủ công cần nêu giá trị hoặc kết quả được chấp nhận, bằng chứng đã đối chiếu, người phê duyệt và tác động đến quyền. Nếu chỉ là biện pháp tạm thời, phải có điều kiện hoặc thời điểm kết thúc.
+If a connector replays an already-processed event, it must not create a new perpetual grant basis. If editing source precedence rules, evaluate impact on both active and pending grants.
 
-Ưu tiên sửa nguyên nhân ở nơi có thẩm quyền hoặc rule ánh xạ, rồi đối soát các đích. Chỉ sửa một field downstream có thể bị lần đồng bộ kế tiếp ghi đè hoặc tiếp tục tạo xung đột lặp lại.
+Rolling back configuration does not mean restoring all data and permissions to an old point in time. Valid HR changes may have happened while config was faulty; recovery must preserve those valid changes.
 
-### 12.3. Nội dung audit hữu ích
+## 12. Operations, manual resolution, and auditing
 
-Một trace nên cho phép trả lời:
+### 12.1. Conflict cases need owners
 
-1. Quyết định nào đã dùng thuộc tính này?
-2. Resolver đã nhận những evidence nào và chúng thuộc phạm vi nào?
-3. Giá trị nào được chọn, loại hoặc để ở trạng thái chưa giải quyết?
-4. Hợp đồng phiên bản nào quyết định kết quả?
-5. Việc cấp hoặc thu hồi quyền nào đã diễn ra sau đó?
-6. Đích nào đã được xác minh cập nhật, đích nào còn chờ?
+A case needing resolution can record attribute type, subject/tenant, involved sources, permission impact, detection time, status, and responsible unit. Never expose entire profiles or tokens to everyone handling the case.
 
-Chỉ lưu dữ liệu cần thiết và bảo vệ quyền đọc audit. Mã tham chiếu evidence có thể đủ cho phần log thông thường, còn giá trị chi tiết được giữ trong kho có quyền truy cập phù hợp.
+IAM teams can fix mappings, yet deciding which HR department an employee actually belongs to usually requires organizational data owners. Security teams manage security holds; users cannot lift holds by updating their profiles.
 
-### 12.4. Chỉ số cần nhìn theo tác động
+### 12.2. Manual handling must not create a perpetual source
 
-Các chỉ số có thể gồm số xung đột chưa giải quyết, thời gian tồn tại, nguồn gây lặp, mức lệch bản sao, độ trễ thu hồi quyền và số lần fallback được dùng theo hợp đồng.
+A manual resolution must state the accepted value or outcome, reconciled evidence, approver, and permission impact. If temporary, it must have termination conditions or an expiration timestamp.
 
-Không chỉ đo tỷ lệ payload provisioning thành công. Hệ thống có thể gửi thành công mọi request nhưng vẫn giữ quyền sai do rule resolver hoặc rule thu hồi chưa đúng.
+Prefer fixing root causes at authoritative sources or mapping rules, then reconciling targets. Patching only a downstream field can be overwritten on the next sync or repeatedly recreate conflicts.
 
-## 13. Ma trận tự thực hành
+### 12.3. Useful audit content
 
-Ma trận sau mô tả kỳ vọng theo hợp đồng minh họa: HR-A làm nguồn chính cho phòng ban của nhân viên trong tenant A; directory là bản sao; security hold do quy trình bảo mật quản lý riêng.
+A trace should allow answering:
 
-| Tình huống | Kết quả mong đợi | Điều cần nhận diện |
+1. Which decision used this attribute?
+2. Which evidence items did the resolver receive, and what were their scopes?
+3. Which value was selected, rejected, or left unresolved?
+4. Which contract version decided the outcome?
+5. Which permission grants or revocations followed afterward?
+6. Which targets were verified updated, and which remain pending?
+
+Store only needed data and protect audit read permissions. Evidence references may suffice in routine logs, while detailed values reside in a store with appropriate access controls.
+
+### 12.4. Impact-oriented metrics
+
+Metrics can include unresolved conflict count, age of open conflicts, recurring offending sources, replica drift, permission revocation latency, and frequency of contract-governed fallbacks.
+
+Do not measure only provisioning payload success rates. A system can send every request successfully yet still retain wrong permissions due to faulty resolver or revocation rules.
+
+## 13. Self-practice matrix
+
+The following matrix describes expectations under an illustrative contract: HR-A is the primary source for employee departments in tenant A; directory is a replica; security holds are managed separately by security workflows.
+
+| Scenario | Expected outcome | What to recognize |
 | --- | --- | --- |
-| HR-A và directory khác nhau; HR-A hợp lệ, đủ mới | Dùng giá trị HR-A, ghi nhận lệch và đối soát | Giải quyết được không có nghĩa hết chênh lệch |
-| HR-A quá cũ, directory có thời điểm nhận mới hơn | Chưa tự chọn directory | Received time không tạo thẩm quyền |
-| Hai snapshot hiện hành của HR-A mâu thuẫn | Chưa chọn giá trị, tạo case xử lý | Không lấy phần tử đầu |
-| Bản tin HR cũ đến sau trạng thái HR mới | Không khôi phục quyền cũ | Version cần đúng phạm vi nguồn |
-| Hai tên khác nhau đã được ánh xạ tới cùng phòng | Cùng giá trị chuẩn | Khác biểu diễn không nhất thiết xung đột |
-| Tên gần giống nhưng chưa có ánh xạ | Không tự gộp | Chuẩn hóa không được tự sáng tác ý nghĩa |
-| Cùng subject trong hai tenant có hai department | Giữ theo phạm vi tenant | Không hợp nhất xuyên tenant |
-| HR xác nhận active, security hold đang hiệu lực | Hành động thuộc hold không được mở | Hai thuộc tính độc lập cùng đúng |
-| Người dùng sửa hồ sơ thành Admin hoặc Finance | Không ghi đè thuộc tính dùng cho quyền | Kiểm tra quyền khẳng định của writer |
-| Nguồn chính xác nhận xóa quan hệ | Không lấp lại bằng bản sao cũ | Removal phải có ngữ nghĩa rõ |
-| Nguồn timeout | Đánh dấu chưa có bằng chứng hiện hành | Unavailable không phải xác nhận xóa |
-| Event đổi phòng chưa tới ngày hiệu lực | Chưa mở quyền của phòng mới | Tách received time và effective time |
-| ETag không khớp khi PATCH | Đọc lại và đánh giá thay đổi | Không bỏ kiểm soát đồng thời |
-| UserInfo có sub khác ID token | Không dùng dữ liệu UserInfo đó | Kiểm tra liên kết đúng danh tính |
-| Resolver đã chọn Risk nhưng nhóm Finance còn membership cũ | Chưa hoàn tất thu hồi quyền | Giá trị chuẩn và quyền thực tế là hai điểm kiểm tra |
+| HR-A and directory differ; HR-A is valid and fresh | Use HR-A value, flag drift, and reconcile | Being resolvable does not eliminate drift |
+| HR-A too stale while directory has fresher receipt time | Do not auto-pick directory | Receipt time does not create authority |
+| Two current HR-A snapshots conflict | Do not pick a value; open resolution case | Never pick first element |
+| Old HR message arrives after newer HR state | Do not restore old permissions | Versions need source-specific scope |
+| Two different names mapped to the same department | Same canonical value | Different representation is not necessarily conflict |
+| Similar names without an existing mapping | Do not auto-merge | Normalization must not invent meaning |
+| Same subject in two tenants has two departments | Keep per tenant scope | Never merge across tenants |
+| HR confirms active, security hold is in effect | Hold-covered actions stay blocked | Independent attributes apply together |
+| User edits profile to Admin or Finance | Does not overwrite authorization attribute | Check writer assertion authority |
+| Primary source confirms relationship removal | Do not backfill with stale replica | Removal must have explicit semantics |
+| Source times out | Mark as lacking current evidence | Unavailable is not deletion confirmation |
+| Transfer event not yet at effective date | Do not open new department rights early | Separate receipt time and effective time |
+| ETag mismatch on PATCH | Re-read and evaluate diff | Never drop concurrency control |
+| UserInfo `sub` differs from ID token | Do not use that UserInfo data | Check exact identity binding |
+| Resolver picked Risk yet Finance group keeps old membership | Permission revocation incomplete | Canonical value and effective rights are two checkpoints |
 
-Đây là tình huống để người học dự đoán và đối chiếu khi xây dựng hệ thống thử nghiệm, không phải báo cáo rằng mã hay hạ tầng đã được thực thi trong môi trường cụ thể.
+These scenarios are for learners to predict and cross-check when building test systems, not a report claiming code or infrastructure was executed in a specific environment.
 
-Thử thêm hai tình huống: xung đột ở field chỉ dùng hiển thị và xung đột ở field bắt buộc cho quyền ghi. Giải thích tại sao tác động đến hành vi ứng dụng có thể khác nhau dù cả hai đều là sai lệch dữ liệu.
+Try two more scenarios: a conflict on a display-only field and a conflict on a field mandatory for write permissions. Explain why impacts on application behavior can differ even though both are data discrepancies.
 
-## 14. Phân tích tình huống: nhiều bản sao đồng thuận nhưng đều cũ
+## 14. Case analysis: multiple replicas agree, yet all are stale
 
-### 14.1. Diễn biến
+### 14.1. Sequence of events
 
-Trong một tình huống minh họa, HR xác nhận An chuyển từ Finance sang Risk lúc 09:00. Kho danh tính nhận thay đổi lúc 09:01. Một connector đọc từ directory cũ gửi Finance lúc 09:02. IdP cấp token lúc 09:03 từ chính directory ấy và claim vẫn là Finance.
+In an illustrative scenario, HR confirms An transferred from Finance to Risk at 09:00. The identity store receives the change at 09:01. A connector reading from an old directory sends Finance at 09:02. The IdP issues a token at 09:03 from that same directory, and the claim still reads Finance.
 
-Một bộ resolver dùng số đông sẽ thấy directory, ứng dụng và token cùng mang Finance nên chọn Finance. Một bộ dùng thời điểm nhận sẽ chọn bản gửi 09:02 hoặc token 09:03. Cả hai cách đều không xét đường đi của dữ liệu.
+A majority-vote resolver sees directory, application, and token all carrying Finance and picks Finance. A receipt-time resolver picks the 09:02 sync or 09:03 token. Neither approach traces data lineage.
 
-### 14.2. Xác định bằng chứng
+### 14.2. Determining evidence
 
-Ba giá trị Finance không độc lập; chúng cùng bắt nguồn từ bản directory chậm. Token được tạo lúc 09:03 không chứng minh nguồn đã xác nhận department của An ở 09:03.
+Three Finance values are not independent; they all originate from the lagging directory. A token created at 09:03 does not prove the authoritative source confirmed An's department at 09:03.
 
-Hợp đồng nguồn chính cho department chọn evidence HR đã có hiệu lực và còn trong giới hạn sử dụng. Directory được đánh dấu cần đối soát. Nếu không đủ bằng chứng xác minh HR hoặc thời gian hiệu lực, trạng thái phải phản ánh điều chưa biết thay vì dựa vào số đông bản sao.
+The primary-source contract for department picks the effective HR evidence within usage bounds. The directory is flagged for reconciliation. If HR verification or validity time lacks sufficient evidence, state must reflect the unknown rather than relying on replica majority.
 
-### 14.3. Tác động đến truy cập
+### 14.3. Access impact
 
-Giá trị chuẩn là Risk nhưng việc xử lý chưa kết thúc: cần thu hồi các lý do cấp quyền Finance đã hết hiệu lực, cập nhật bản sao, làm mất hiệu lực cache liên quan và xử lý token/session theo cơ chế được thiết kế.
+The canonical value is Risk, yet handling is not finished: expire Finance grant bases, update replicas, invalidate related caches, and handle tokens/sessions per designed mechanisms.
 
-Nếu quyền bàn giao vẫn hợp lệ, giữ nó bằng một lý do cấp riêng có thời hạn. Nếu còn security hold, việc đổi phòng không được tự gỡ hold.
+If handover rights remain valid, keep them under a separate time-bound grant basis. If a security hold remains, transferring departments must not lift the hold.
 
-Trace của sự việc cần thể hiện nguồn đã chọn, bản sao bị loại, rule áp dụng và bằng chứng các đích thực thi đã thay đổi. Như vậy có thể giải thích cả quyết định dữ liệu lẫn kết quả truy cập thực tế.
+The incident trace must record the chosen source, rejected replicas, applied rules, and proof that enforcement targets updated. That explains both the data decision and the actual access outcome.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Xung đột thuộc tính cần được xét trong đúng danh tính, tenant, ý nghĩa và khoảng thời gian. Nhiều giá trị khác nhau có thể là quan hệ hợp lệ, bản sao chậm, sai ánh xạ hoặc một xung đột thật chưa giải quyết được.
+Attribute conflicts must be evaluated within the exact identity, tenant, semantics, and timeframe. Differing values can represent valid multi-relationships, lagging replicas, broken mappings, or genuine unresolved conflicts.
 
-Nguồn có thẩm quyền phải được xác định theo từng thuộc tính và mục đích. Thứ tự nhận, số lượng bản sao hoặc chữ ký hợp lệ không tự quyết định giá trị nào đúng cho một policy hiện hành.
+Authoritative sources must be defined per attribute and purpose. Receipt order, replica count, or valid signatures do not decide which value is right for a current policy.
 
-Resolver cần trả kết quả cùng căn cứ, giữ rõ khác biệt giữa đã giải quyết, xác nhận không có giá trị và chưa đủ bằng chứng. Quy trình hoàn tất khi các quyền và điểm thực thi liên quan đã phản ánh kết quả đúng, với lịch sử đủ để giải thích và xử lý những lần đồng bộ sau.
+Resolvers must return outcomes with their basis, preserving clear boundaries among resolved, confirmed absent, and insufficient evidence. The process is complete when affected permissions and enforcement points reflect the right outcome, with history sufficient for explanations and subsequent syncs.

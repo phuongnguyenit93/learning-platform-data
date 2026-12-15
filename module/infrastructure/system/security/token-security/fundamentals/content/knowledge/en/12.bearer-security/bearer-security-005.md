@@ -1,144 +1,144 @@
-# Không log bearer token
+# Never log bearer tokens
 
-**Bearer token là một credential: ai đang nắm giữ token thường có thể sử dụng nó để gọi API trong phạm vi còn hiệu lực.** Nếu ứng dụng ghi nguyên bearer token vào log, token đã bị sao chép sang một hệ thống khác với nhiều người đọc, bộ lưu trữ, công cụ tìm kiếm, bản sao lưu và thời hạn lưu giữ riêng. Chữ ký JWT đúng không chứng minh người đang xuất trình token là chủ sở hữu ban đầu; vì vậy một bản log chứa token có thể trở thành nguồn **chiếm quyền phiên, gọi API trái phép hoặc replay**.
+**A bearer token is a credential: anyone holding the token can generally use it to call APIs within its valid scope.** If an application writes raw bearer tokens into logs, the token has been copied into another system with different readers, storage, search tools, backups, and retention periods. A valid JWT signature does not prove the presenter is the original owner; thus a log entry containing a token can enable **session hijacking, unauthorized API calls, or replay**.
 
-**Quy tắc không có ngoại lệ mặc định: không ghi nguyên access token, refresh token, ID token, authorization code, session cookie, mật khẩu hay secret tương đương vào application log, access log, error log, trace, APM, crash report hoặc hệ thống phân tích.** Chỉ ghi **metadata an toàn, có mục đích rõ**, và bảo đảm quy tắc này áp dụng ở mọi lớp của đường đi request.
+**Rule with no default exceptions: never write raw access tokens, refresh tokens, ID tokens, authorization codes, session cookies, passwords, or equivalent secrets into application logs, access logs, error logs, traces, APM, crash reports, or analytics systems.** Log only **safe, purpose-built metadata**, and ensure this rule applies at every layer of the request path.
 
-Bài thuộc chương **Bearer security** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung gắn với mô hình tin cậy và vòng đời JWT/opaque token, access/refresh token, OAuth 2.0/OIDC, phát hành và kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại. Mục tiêu trực tiếp là thiết kế hệ thống **quan sát được mà không biến log thành kho credential**.
+This lesson belongs to the **Bearer security** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its content ties into the trust model and lifecycle of JWT/opaque tokens, access/refresh tokens, OAuth 2.0/OIDC, token issuance and claim validation, scopes, audiences, storage, revocation, and preventing stolen or replayed tokens. The direct goal is designing **observable systems without turning logs into a credential vault**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao bearer token cần được xử lý như **bí mật có thể dùng trực tiếp**, dù token có chữ ký hoặc chuỗi opaque trông ngẫu nhiên.
-2. Liệt kê các nơi token có thể bị ghi: HTTP middleware, framework, proxy/gateway, ingress, service mesh, APM/tracing, job, queue và crash reporter.
-3. Phân biệt **logging theo danh sách trường được phép** (*allowlist*) với lọc/masking bằng regex; ưu tiên phòng ngừa ngay tại nguồn.
-4. Thiết kế log request, token issuance, lỗi xác thực và audit theo **reason code, trace ID, audience, scope ở mức phù hợp** mà không chứa credential.
-5. Áp dụng ví dụ Java/Spring Boot, cấu hình reverse proxy và telemetry để không log `Authorization`, `Cookie` hoặc token response.
-6. Viết test với giá trị token giả và kiểm tra token không xuất hiện trong log, kể cả đường lỗi.
-7. Xử lý sự cố **token đã lọt vào log**: cô lập, xác định phạm vi, thu hồi, xóa theo quy trình và ngăn tái diễn.
-8. Hiểu tại sao TTL ngắn, scope hẹp và audience chính xác giúp giới hạn thiệt hại nhưng **không thay thế quy tắc không log token**.
+1. Explain why bearer tokens must be treated as **directly usable secrets**, even when signed or appearing as random opaque strings.
+2. List places where tokens can be recorded: HTTP middleware, frameworks, proxies/gateways, ingress, service meshes, APM/tracing, jobs, queues, and crash reporters.
+3. Distinguish **allowlist-based field logging** (*allowlist*) from regex filtering/masking; prioritize prevention at the source.
+4. Design request logs, token issuance logs, auth error logs, and audit logs using **reason codes, trace IDs, audiences, and appropriate scopes** without credentials.
+5. Apply Java/Spring Boot examples, reverse proxy configurations, and telemetry setups to avoid logging `Authorization`, `Cookie`, or token responses.
+6. Write tests with dummy token values to verify tokens never appear in logs, including on error paths.
+7. Handle an incident where **tokens leaked into logs**: contain, scope, revoke, purge per procedure, and prevent recurrence.
+8. Understand why short TTLs, narrow scopes, and exact audiences limit damage yet **never replace the rule against logging tokens**.
 
-## 2. Vì sao log bearer token là một lỗ hổng bảo mật?
+## 2. Why is logging bearer tokens a security vulnerability?
 
-### 2.1. “Bearer” có nghĩa là gì?
+### 2.1. What does "Bearer" mean?
 
-Trong mô hình bearer, **việc sở hữu một chuỗi token đủ để xuất trình credential** tại API; resource server xác minh token, thời hạn, audience, scope và policy, nhưng không mặc định xác thực người đang cầm chuỗi đó là client ban đầu.
+In the bearer model, **possessing a token string suffices to present the credential** at an API; the resource server validates the token, lifetime, audience, scope, and policies, yet does not inherently verify that the party holding the string is the original client.
 
-Ví dụ một HTTP request:
+Example HTTP request:
 
 ```http
 GET /api/orders/123 HTTP/1.1
 Host: api.example.test
-Authorization: Bearer <ACCESS_TOKEN_GIA_LAP_KHONG_CO_GIA_TRI>
+Authorization: Bearer <DUMMY_ACCESS_TOKEN_WITH_NO_VALUE>
 ```
 
-Chuỗi minh họa phía trên **không phải token thật**. Trong request production, giá trị sau `Bearer` là credential; nếu một người khác có bản sao, họ có thể thử gọi cùng API trong thời gian token vẫn hợp lệ.
+The illustrative string above **is not a real token**. In production requests, the value after `Bearer` is a credential; if someone else gets a copy, they can attempt to call the same API while the token remains valid.
 
-Một bản ghi nguy hiểm:
+A dangerous log entry:
 
 ```text
 2026-11-23 10:30:00 INFO inbound GET /api/orders/123
-Authorization: Bearer <CHUOI_TOKEN_THAT_BI_LO>
+Authorization: Bearer <ACTUAL_LEAKED_TOKEN_STRING>
 ```
 
-Đây là **phản ví dụ cần tránh**, không phải mẫu log được phép. Rủi ro không nằm ở chữ `Bearer` mà ở việc **credential thực tế bị ghi và có thể truy xuất lại**. Không đưa chuỗi token thật vào tài liệu, issue tracker hoặc screenshot để minh họa lỗi.
+This is an **anti-pattern to avoid**, not an allowed log format. The risk is not the word `Bearer`, but that an **actual credential was recorded and can be retrieved**. Never put real token strings into documentation, issue trackers, or screenshots to illustrate bugs.
 
-### 2.2. Chữ ký JWT không bảo vệ token khỏi bị sử dụng lại
+### 2.2. A JWT signature does not protect a token from reuse
 
-Giả sử access token là JWT dạng JWS. Chữ ký số bảo vệ **tính toàn vẹn** của claims và giúp resource server nhận biết bên phát hành tin cậy. Nhưng:
+Suppose the access token is a JWS-formatted JWT. The digital signature protects **claim integrity** and helps the resource server recognize a trusted issuer. However:
 
-- Payload JWT ký số thường **đọc được** qua Base64URL; chữ ký không mã hóa nội dung.
-- Người đọc log có thể **sao chép nguyên JWT** và gửi đến API, không cần có private signing key.
-- Người giữ token không cần sửa `sub`, `aud` hoặc `scope` để lạm dụng những quyền token **đã có**.
-- Token bị thu hồi chưa chắc được mọi API biết ngay, đặc biệt với JWT self-contained chỉ kiểm tra chữ ký và `exp` cục bộ.
+- Signed JWT payloads are normally **readable** via Base64URL; signatures do not encrypt content.
+- Anyone reading the logs can **copy the raw JWT** and send it to the API without needing the private signing key.
+- The token holder does not need to alter `sub`, `aud`, or `scope` to abuse the permissions the token **already carries**.
+- Revoked tokens may not be known immediately to every API, especially self-contained JWTs validated locally only for signature and `exp`.
 
-Với **opaque bearer token**, chuỗi không cho biết claims bằng mắt thường, nhưng nó **vẫn là credential**. Không thể cho rằng opaque token an toàn để log chỉ vì không giải mã được payload.
+For **opaque bearer tokens**, the string does not visually reveal claims, yet it **remains a credential**. Never assume an opaque token is safe to log merely because its payload cannot be decoded.
 
-### 2.3. Log là một ranh giới tin cậy khác
+### 2.3. Logs cross into a different trust boundary
 
-Token vốn chỉ nên được gửi qua các thành phần cần xử lý credential (client, authorization server, resource server hoặc gateway được tin cậy). Nếu log chứa token, credential đã vượt sang:
+Tokens should travel only through components that must process credentials (client, authorization server, resource server, or trusted gateway). Once logs contain tokens, credentials cross over to:
 
-- Nền tảng thu thập log tập trung/SIEM.
-- Công cụ support, dashboard vận hành hoặc nhà cung cấp APM.
-- Máy chủ lưu log, bucket lưu trữ, archive và bản sao lưu.
-- Hệ thống sao chép log sang môi trường khác để phân tích.
-- Nhân viên hoặc tài khoản dịch vụ có quyền **đọc log** nhưng không được quyền dùng API bằng danh tính người dùng.
+- Centralized log aggregation/SIEM platforms.
+- Support tools, operations dashboards, or APM vendors.
+- Log servers, storage buckets, archives, and backups.
+- Systems replicating logs into other environments for analysis.
+- Staff or service accounts authorized to **read logs** but not authorized to call APIs on a user's behalf.
 
-**Quyền xem log không tương đương quyền hành động thay người dùng.** Việc log token đã vô tình nối hai quyền vốn phải tách biệt đó.
+**Permission to view logs does not equal permission to act as the user.** Logging tokens inadvertently bridges two privileges that must stay separated.
 
-## 3. Đường đi từ một request đến một credential bị rò rỉ
+## 3. Path from a request to a leaked credential
 
 ```mermaid
 flowchart TD
-    C[Client giữ bearer access token] -->|Authorization: Bearer| G[Gateway / Reverse Proxy]
+    C[Client holding bearer access token] -->|Authorization: Bearer| G[Gateway / Reverse Proxy]
     G --> S[Spring Resource Server]
-    S --> DB[API xử lý nghiệp vụ]
+    S --> DB[Business API handler]
     G -. Debug headers / access log .-> LG[Log pipeline]
     S -. Request dump / error logs .-> LG
     DB -. Exception / trace attributes .-> LG
     LG --> SIEM[Log store / APM / SIEM / backup]
-    SIEM --> R{Ai có thể đọc bản ghi?}
-    R -->|Bên không có quyền dùng token| ATTACK[Credential bị sao chép]
-    ATTACK -->|Replay khi còn hiệu lực| G
+    SIEM --> R{Who can read records?}
+    R -->|Party unauthorized to use token| ATTACK[Credential is copied]
+    ATTACK -->|Replayed while still valid| G
 ```
 
-Đường nét đứt thể hiện **đường rò rỉ nếu cấu hình/logging sai**. Một hệ thống vẫn có thể dùng log tập trung an toàn, miễn **credential không được đưa vào từ đầu** và metadata được quản lý đúng.
+Dashed lines illustrate **leakage paths when configuration/logging is wrong**. A system can still safely use centralized logging, provided **credentials are excluded from the start** and metadata is governed properly.
 
-### 3.1. Các điểm dễ vô tình ghi token
+### 3.1. Places where tokens are easily logged by mistake
 
-| Vị trí | Dấu hiệu nguy hiểm | Cách phòng ngừa |
+| Location | Dangerous sign | Prevention |
 | --- | --- | --- |
-| Middleware/HTTP filter | In toàn bộ request headers | Chỉ log trường allowlist; bỏ `Authorization`, `Cookie` |
-| Controller/service | `log.info("request={}", request)` hoặc serialize toàn DTO | Dùng sự kiện có schema và trường được duyệt |
-| Token endpoint | Log nguyên token response/body để debug | Chỉ log `result`, `grant_type`, `client_id` phù hợp và mã lỗi |
-| Exception handler | Gắn bearer token vào exception message hoặc stack trace | Dùng reason code; exception không mang credential |
-| Reverse proxy/ingress | Log query string, full request, headers khi debug | Cấu hình log format tối thiểu, không chứa token và query bí mật |
-| Service mesh | Capture header/body trong telemetry | Chặn các header/attribute nhạy cảm ở collector/instrumentation |
-| APM/tracing | Gắn `http.request.header.authorization`, token body vào span | Allowlists và lọc thông tin trước khi export |
-| Browser/mobile SDK | Gửi Authorization header hoặc URL tới crash reporter | Bật scrubbing và chỉ thu metadata đã duyệt |
-| Queue/async worker | Serialize toàn job payload chứa token | Không đặt bearer token vào message nếu không cần; không log message |
-| Debug network dump | Ghi HTTP traffic đầy đủ | Chỉ dùng công cụ được phê duyệt; giới hạn, bảo vệ và xóa dump |
-| Truy vấn log hỗ trợ | Copy token thật vào ticket/chat/screenshot | Dùng request ID, trace ID và reason code |
+| Middleware/HTTP filter | Printing all request headers | Log only allowlisted fields; exclude `Authorization`, `Cookie` |
+| Controller/service | `log.info("request={}", request)` or serializing whole DTOs | Use schema-backed events with approved fields |
+| Token endpoint | Logging raw token response/body for debugging | Log only `result`, `grant_type`, appropriate `client_id`, and error codes |
+| Exception handler | Embedding bearer tokens in exception messages or stack traces | Use reason codes; exceptions carry no credentials |
+| Reverse proxy/ingress | Logging query strings, full requests, or headers during debugging | Configure minimal log formats without tokens or secret queries |
+| Service mesh | Capturing headers/bodies in telemetry | Block sensitive headers/attributes at collectors/instrumentation |
+| APM/tracing | Attaching `http.request.header.authorization` or token bodies to spans | Allowlists and scrubbing before export |
+| Browser/mobile SDKs | Sending Authorization headers or URLs to crash reporters | Enable scrubbing and collect only approved metadata |
+| Queue/async workers | Serializing full job payloads containing tokens | Keep bearer tokens out of messages when unnecessary; never log messages |
+| Debug network dumps | Capturing full HTTP traffic | Use only approved tools; restrict, protect, and purge dumps |
+| Support log queries | Copying real tokens into tickets/chats/screenshots | Use request IDs, trace IDs, and reason codes |
 
-Rủi ro còn xảy ra khi **token không nằm trong header**: ví dụ ứng dụng cũ đưa `access_token` vào query string, body của token response, WebSocket URL, event payload hoặc cookie. Vì thế chỉ loại một header khỏi log chưa đủ.
+Risk also occurs when **tokens are outside headers**: e.g., legacy apps putting `access_token` in query strings, token response bodies, WebSocket URLs, event payloads, or cookies. Thus omitting one header from logs is not enough.
 
-## 4. Cần bảo vệ những bí mật nào?
+## 4. Which secrets must be protected?
 
-“Không log bearer token” nên được mở rộng thành quy tắc **không log bất kỳ credential nào có thể cho phép truy cập hoặc cấp thêm token**.
+"Never log bearer tokens" should be expanded to **never log any credential that could grant access or mint additional tokens**.
 
-| Dữ liệu | Có thể xuất hiện ở đâu? | Vì sao không ghi nguyên dạng? |
+| Data | Where can it appear? | Why never log verbatim? |
 | --- | --- | --- |
-| **OAuth access token** | Header `Authorization: Bearer`, token response | Có thể gọi API trong phạm vi `aud`/`scope` |
-| **Refresh token** | Token endpoint, kho lưu client | Có thể xin thêm access token; nguy cơ kéo dài |
-| **OIDC ID token** | Token response, session của OIDC client | Có claims định danh; có thể bị lạm dụng ở hệ thống kiểm tra sai loại token |
-| **Authorization code** | Callback URL, token request | Có thể bị đổi thành token nếu điều kiện ràng buộc bị phá vỡ |
-| **Session cookie / session ID** | Header `Cookie`, `Set-Cookie` | Có thể chiếm phiên tùy kiến trúc |
-| **API key / Basic credential** | Header `Authorization`, custom headers | Có thể xác thực trực tiếp |
-| **DPoP proof và token ràng buộc** | Header `DPoP`, `Authorization` | Có thể lộ dữ liệu mật mã/ngữ cảnh; cần bảo vệ khỏi replay |
-| **PKCE code verifier, OTP, recovery code** | Auth request/body và bước đăng nhập | Dùng để vượt qua hoặc hỗ trợ các bước xác thực |
-| **Client secret / private key** | Cấu hình, secret store, lỗi khởi động | Bí mật hệ thống có quyền cao |
-| **Password, password hash** | Form đăng nhập, database, debug | Bí mật/giá trị nhạy cảm cần bảo vệ |
+| **OAuth access token** | `Authorization: Bearer` header, token response | Can call APIs within `aud`/`scope` |
+| **Refresh token** | Token endpoint, client storage | Can obtain new access tokens; prolonged risk |
+| **OIDC ID token** | Token response, OIDC client session | Contains identity claims; abusable if a system validates wrong token types |
+| **Authorization code** | Callback URL, token request | Can be exchanged for tokens if binding protections fail |
+| **Session cookie / session ID** | `Cookie`, `Set-Cookie` headers | Can hijack sessions depending on architecture |
+| **API key / Basic credential** | `Authorization` header, custom headers | Can authenticate directly |
+| **DPoP proof and bound tokens** | `DPoP`, `Authorization` headers | Exposes cryptographic/context data; must be guarded from replay |
+| **PKCE code verifier, OTP, recovery code** | Auth requests/bodies and login steps | Used to pass or assist authentication steps |
+| **Client secret / private key** | Config, secret stores, startup errors | High-privilege system secrets |
+| **Password, password hash** | Login forms, databases, debug logs | Sensitive secrets requiring protection |
 
-Một ID token không phải access token để gọi API nghiệp vụ theo OIDC; điều đó **không khiến nó trở thành dữ liệu phù hợp để log**. Log định danh cá nhân và claims nhạy cảm vẫn có nguy cơ xâm phạm riêng tư và bị lạm dụng trong hệ thống triển khai sai.
+An ID token is not an access token for calling business APIs under OIDC; that **does not make it safe to log**. Logging personal identities and sensitive claims still poses privacy risks and abuse vectors in misconfigured systems.
 
-### 4.1. JWT, opaque, access và refresh: phân biệt đúng
+### 4.1. JWT, opaque, access, and refresh: distinguish accurately
 
-- **JWT** mô tả một định dạng token. JWT có thể được ký (JWS), mã hóa (JWE), hoặc nằm trong các profile có mục đích khác nhau.
-- **Opaque** mô tả token không có cấu trúc công khai mà bên nhận có thể trực tiếp đọc; có thể cần introspection.
-- **Access token** là credential dùng tại **resource server đúng audience**; JWT hoặc opaque đều có thể là bearer.
-- **Refresh token** được client dùng tại **token endpoint**; API nghiệp vụ không được chấp nhận refresh token thay access token.
-- **ID token** thuộc OIDC và được phát cho client để mô tả kết quả xác thực; không dùng làm access token ở resource server.
+- **JWT** describes a token format. JWTs can be signed (JWS), encrypted (JWE), or used across profiles with different purposes.
+- **Opaque** describes a token without a public structure the recipient can read directly; it may require introspection.
+- **Access token** is the credential used at the **matching-audience resource server**; either JWT or opaque can be bearer.
+- **Refresh token** is used by the client at the **token endpoint**; business APIs must never accept refresh tokens in place of access tokens.
+- **ID token** belongs to OIDC and is issued to the client to describe authentication results; never use it as an access token at resource servers.
 
-Về mặt logging, **mọi chuỗi token/secret thực tế đều bị loại khỏi log**, bất kể định dạng.
+For logging purposes, **all real token/secret strings are excluded from logs**, regardless of format.
 
-## 5. Thiết kế logging theo allowlist
+## 5. Designing allowlist-based logging
 
-**Cách an toàn nhất không phải “log hết rồi che token” mà là “chỉ log những trường đã được cho phép”.** Cách này giảm nguy cơ một trường mới, một header mới hoặc một định dạng token mới lọt qua bộ lọc.
+**The safest approach is not "log everything then mask tokens," but "log only explicitly permitted fields."** This reduces the chance of a new field, header, or token format slipping past filters.
 
-### 5.1. Một sự kiện log hữu ích nhưng không chứa credential
+### 5.1. A useful log event without credentials
 
-Ví dụ sự kiện có cấu trúc:
+Structured event example:
 
 ```json
 {
@@ -154,125 +154,125 @@ Ví dụ sự kiện có cấu trúc:
 }
 ```
 
-Đây là **metadata giả định**. Các giá trị trace/request ID phải được tạo và quản lý phù hợp để không trở thành kênh injection hoặc định danh có rủi ro. Nếu log `subject`, `tenant` hoặc tên client, cần đánh giá tính nhạy cảm, mục đích vận hành, kiểm soát quyền đọc và chính sách retention.
+This is **synthetic metadata**. Trace/request IDs must be generated and managed properly so they do not become injection channels or risky identifiers. If logging `subject`, `tenant`, or client names, evaluate sensitivity, operational need, read access controls, and retention policies.
 
-So sánh:
+Comparison:
 
-| Cần điều tra | Nên log | Không nên log |
+| Need to investigate | Should log | Must not log |
 | --- | --- | --- |
-| Request nào bị lỗi | Request ID, trace ID, service, route template | Nguyên request chứa Authorization/Cookie |
-| Vì sao bị 401 | `invalid_signature`, `expired_token`, `invalid_audience` | JWT/opaque token nguyên văn |
-| Vì sao bị 403 | `insufficient_scope`, `resource_policy_denied` | Access token, payload JWT đầy đủ |
-| Luồng cấp token thất bại | Grant type, event, client ID được phép, reason code | `access_token`, `refresh_token`, authorization code |
-| Hiệu năng | Status, latency, endpoint template | Full URL có query parameters nhạy cảm |
-| Kết nối các sự kiện | Trace ID, request ID, transaction ID an toàn | Sử dụng nguyên bearer token làm correlation ID |
-| Phát hiện token bị thu hồi | Mã kết quả thu hồi và định danh phiên được bảo vệ khi cần | Token đã bị thu hồi hoặc raw `jti` không qua đánh giá |
+| Which request failed | Request ID, trace ID, service, route template | Raw request containing Authorization/Cookie |
+| Why 401 occurred | `invalid_signature`, `expired_token`, `invalid_audience` | Raw JWT/opaque token |
+| Why 403 occurred | `insufficient_scope`, `resource_policy_denied` | Access token, full JWT payload |
+| Token issuance flow failed | Grant type, event, allowed client ID, reason code | `access_token`, `refresh_token`, authorization code |
+| Performance | Status, latency, endpoint template | Full URL with sensitive query parameters |
+| Correlating events | Safe trace ID, request ID, transaction ID | Using raw bearer token as correlation ID |
+| Detecting revoked tokens | Revocation result code and protected session ID when needed | Revoked token or unassessed raw `jti` |
 
-**Không cần log token để kiểm tra claims.** Resource server có thể xác minh token trong bộ nhớ, trả quyết định và chỉ log **kết quả kiểm tra**, chẳng hạn `INVALID_AUDIENCE` hoặc `TOKEN_EXPIRED`.
+**You do not need to log tokens to inspect claims.** The resource server can validate the token in memory, return a decision, and log only the **validation outcome**, such as `INVALID_AUDIENCE` or `TOKEN_EXPIRED`.
 
-### 5.2. Không log `scope` hoặc `sub` một cách vô điều kiện
+### 5.2. Do not log `scope` or `sub` unconditionally
 
-Claims đã xác minh có thể hữu ích khi điều tra, nhưng không tự động là dữ liệu công khai:
+Verified claims can assist investigations, yet are not automatically public data:
 
-- Một `sub` có thể trực tiếp nhận diện người dùng.
-- Một `scope` nhạy cảm có thể tiết lộ quyền quản trị hoặc cấu trúc nghiệp vụ.
-- `tenant_id` hoặc ID tài nguyên có thể là dữ liệu khách hàng.
-- `jti` hoặc session ID được ghi lặp lại có thể trở thành định danh theo dõi dài hạn.
+- `sub` can directly identify a user.
+- Sensitive `scope` values can reveal administrative privileges or business structure.
+- `tenant_id` or resource IDs can be customer data.
+- Repeatedly logged `jti` or session IDs can become long-term tracking identifiers.
 
-Nếu cần các trường này, hãy **giới hạn độ chi tiết**, bảo vệ log, thiết kế lưu giữ và theo dõi mục đích xử lý. Với nhu cầu thống kê, thường chỉ cần `reason_code` và service/route/status.
+If these fields are needed, **limit granularity**, protect logs, design retention, and track processing purpose. For statistical needs, `reason_code` and service/route/status usually suffice.
 
-### 5.3. Redaction là lớp phòng vệ thứ hai
+### 5.3. Redaction is a second line of defense
 
-Redaction/masking vẫn nên có ở log pipeline để chặn sai sót không mong muốn, ví dụ:
+Redaction/masking should still exist in log pipelines to catch unintended mistakes, such as:
 
-- Chặn header `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `DPoP` và các header secret riêng của hệ thống.
-- Chặn các key nhạy cảm: `access_token`, `refresh_token`, `id_token`, `client_secret`, `password`, `code_verifier`, `authorization_code` khi nằm trong body/query.
-- Không export request/response body của token endpoint.
-- Chuẩn hóa case của header/key phù hợp vì HTTP header names không phân biệt chữ hoa/thường.
+- Blocking `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `DPoP`, and system-specific secret headers.
+- Blocking sensitive keys: `access_token`, `refresh_token`, `id_token`, `client_secret`, `password`, `code_verifier`, `authorization_code` in bodies/queries.
+- Never exporting token endpoint request/response bodies.
+- Normalizing header/key casing properly since HTTP header names are case-insensitive.
 
-Tuy nhiên **chỉ dựa vào regex là không đủ**: JWT có nhiều biến thể, opaque token không có mẫu ký tự cố định, secret có thể xuất hiện qua nhiều lớp encode, log có thể bị cắt dòng và thư viện có thể thêm field mới. Vì vậy nguồn dữ liệu **không được đưa credential vào log từ đầu**, kể cả khi có bộ lọc.
+However, **relying on regex alone is insufficient**: JWTs have variants, opaque tokens have no fixed pattern, secrets can appear through multiple encoding layers, logs can wrap/truncate, and libraries can add new fields. Thus data sources **must exclude credentials from the beginning**, even with filters present.
 
-## 6. Header, URL và body: các bẫy phổ biến
+## 6. Headers, URLs, and bodies: common traps
 
-### 6.1. Header `Authorization`
+### 6.1. The `Authorization` header
 
-Không in giá trị:
+Never print its value:
 
 ```java
-// SAI: in nguyên credential ra log.
+// WRONG: prints the raw credential into logs.
 log.debug("authorization={}", request.getHeader("Authorization"));
 ```
 
-Cũng không in toàn bộ header map, vì nó thường bao gồm:
+Never print the entire header map either, as it frequently contains:
 
-- `Authorization` với Bearer, Basic hoặc scheme khác.
-- `Cookie`, `X-API-Key`, header nội bộ mang secret.
-- Trường token ràng buộc người gửi như `DPoP`.
+- `Authorization` with Bearer, Basic, or other schemes.
+- `Cookie`, `X-API-Key`, internal secret-bearing headers.
+- Sender-constrained token fields like `DPoP`.
 
-Nếu cần biết request có mang credential hay không, có thể ghi **cờ kết quả xử lý** từ security framework (`auth_result=AUTHENTICATED/REJECTED`), thay vì ghi một phần chuỗi header.
+If you need to know whether a request carried a credential, record a **processing outcome flag** from the security framework (`auth_result=AUTHENTICATED/REJECTED`) instead of logging part of the header string.
 
-### 6.2. Query string và full URL
+### 6.2. Query strings and full URLs
 
-Không truyền bearer token qua URL khi có thể dùng header như chuẩn Bearer; URL dễ lộ trong:
+Never transmit bearer tokens in URLs when standard Bearer headers can be used; URLs easily leak into:
 
 - Reverse proxy/access logs.
-- Browser history và hệ thống phân tích.
-- Header `Referer` khi trình duyệt điều hướng.
-- Cache, bookmark và screenshot.
+- Browser history and analytics systems.
+- `Referer` headers when the browser navigates.
+- Caches, bookmarks, and screenshots.
 
-Ví dụ **không nên làm**:
+**Anti-pattern:**
 
 ```text
-GET /api/orders?access_token=<TOKEN_THAT> HTTP/1.1
+GET /api/orders?access_token=<REAL_TOKEN> HTTP/1.1
 ```
 
-Thực tế OAuth 2.0 Bearer Token Usage (RFC 6750) có mô tả cách truyền qua query, nhưng kèm rủi ro; thiết kế hiện đại nên dùng **`Authorization: Bearer` qua TLS** và không đưa token vào query. Khi log URL, ưu tiên **route template** (`/api/orders/{id}`) thay vì full URL. Dù không có token, query có thể mang email, mã giao dịch hoặc dữ liệu riêng tư.
+In fact, OAuth 2.0 Bearer Token Usage (RFC 6750) describes query transport alongside its risks; modern designs should use **`Authorization: Bearer` over TLS** and keep tokens out of queries. When logging URLs, prefer **route templates** (`/api/orders/{id}`) over full URLs. Even without tokens, queries can carry emails, transaction IDs, or private data.
 
-### 6.3. Body của token endpoint
+### 6.3. Token endpoint body
 
-Phản hồi thành công của token endpoint có thể chứa:
+A successful token endpoint response can contain:
 
 ```json
 {
-  "access_token": "<ACCESS_TOKEN_GIA_LAP>",
+  "access_token": "<DUMMY_ACCESS_TOKEN>",
   "token_type": "Bearer",
   "expires_in": 900,
-  "refresh_token": "<REFRESH_TOKEN_GIA_LAP>",
+  "refresh_token": "<DUMMY_REFRESH_TOKEN>",
   "scope": "orders:read"
 }
 ```
 
-Đây là **giá trị minh họa**, không phải credential sử dụng được. Nếu bật interceptor để “log toàn bộ JSON response”, token sẽ bị ghi trong log dù request `Authorization` đã được che.
+These are **illustrative values**, not usable credentials. If you enable an interceptor to "log the full JSON response," tokens enter logs even when request `Authorization` headers are masked.
 
-Tại token endpoint chỉ nên log các trường đã chọn như **grant type đã chuẩn hóa, mã kết quả, thời gian xử lý, client ID khi được phép, trạng thái phát hành**, chứ không log request/response body.
+At token endpoints, log only selected fields such as **normalized grant type, result code, duration, permitted client ID, and issuance status**, never request/response bodies.
 
-### 6.4. Stack trace và exception message
+### 6.4. Stack traces and exception messages
 
-Một số lỗi HTTP client hoặc OAuth library có thể chứa một phần request/response trong exception message, `toString()`, error context hoặc crash report. Tránh:
+Some HTTP client errors or OAuth libraries include portions of requests/responses in exception messages, `toString()`, error contexts, or crash reports. Avoid:
 
 ```java
-// SAI: exception message có thể chứa URL, header hoặc response body.
+// WRONG: exception message may contain URL, headers, or response body.
 log.error("OAuth request failed: {}", exception.getMessage());
 log.error("OAuth request/response: {}", rawHttpExchange);
 ```
 
-Thay bằng reason code và correlation ID:
+Replace with reason codes and correlation IDs:
 
 ```java
 log.warn("oauth_token_request_failed reason={} trace_id={}",
          "UPSTREAM_UNAVAILABLE", traceId);
 ```
 
-Không cấm mọi stack trace trong mọi môi trường; nhưng phải **đảm bảo exception type, message và context đã được lọc** trước khi cho vào log. Ở một số đường lỗi xác thực, chỉ ghi reason code và số liệu vận hành là đủ.
+Stack traces are not banned in every environment; rather, **ensure exception types, messages, and context are sanitized** before logging. On many auth failure paths, recording a reason code and operational metrics is enough.
 
-## 7. Java/Spring Boot: ví dụ logging request an toàn
+## 7. Java/Spring Boot: safe request logging examples
 
-### 7.1. Anti-pattern: filter ghi mọi header
+### 7.1. Anti-pattern: filter logging every header
 
-Đây là một ví dụ **sai**, chỉ để nhận diện trong code review:
+This is a **bad** example, shown only to recognize during code review:
 
 ```java
-// KHÔNG dùng trong production.
+// DO NOT use in production.
 Enumeration<String> names = request.getHeaderNames();
 while (names.hasMoreElements()) {
     String name = names.nextElement();
@@ -280,11 +280,11 @@ while (names.hasMoreElements()) {
 }
 ```
 
-Trong môi trường có OAuth Bearer token, filter này có thể sao chép `Authorization` sang mọi log consumer. Đổi từ mức `INFO` sang `DEBUG` không giải quyết gốc vấn đề: DEBUG có thể được bật khi xử lý sự cố, đúng lúc có dữ liệu thật.
+In environments with OAuth Bearer tokens, this filter can copy `Authorization` to every log consumer. Lowering `INFO` to `DEBUG` does not fix the root issue: DEBUG may be enabled during incident troubleshooting, precisely when live traffic arrives.
 
-### 7.2. Ví dụ filter chỉ ghi metadata an toàn
+### 7.2. Example filter logging only safe metadata
 
-Ví dụ `OncePerRequestFilter` sau **không đọc request body, không đọc Authorization/Cookie, không ghi full URL**. Nó chỉ ghi phương thức, mã phản hồi, latency và request ID do server tạo.
+The following `OncePerRequestFilter` **does not read request bodies, does not read Authorization/Cookie, and does not log full URLs**. It logs only method, response status, latency, and a server-generated request ID.
 
 ```java
 @Component
@@ -321,18 +321,18 @@ public class SafeRequestLoggingFilter extends OncePerRequestFilter {
 }
 ```
 
-**Lưu ý khi áp dụng:**
+**Implementation notes:**
 
-- Các `import` và cấu hình đăng ký filter theo phiên bản Spring/Servlet phải được bổ sung; ví dụ nhằm minh họa **allowlist dữ liệu log**, không phải module chạy độc lập.
-- Không lấy `requestId` trực tiếp từ một header chưa được kiểm tra rồi ghi nguyên giá trị; nếu sử dụng trace ID ở proxy, cần xác thực giới hạn ký tự/độ dài và trust boundary.
-- Tùy vị trí filter và cách xử lý exception, `response.getStatus()` có thể chưa phản ánh mã lỗi cuối do container render; dùng observation instrumentation phù hợp nếu cần status chính xác.
-- Với request bất đồng bộ, MDC và thời gian xử lý cần được xử lý theo lifecycle thực tế, tránh mất context hoặc ghi trùng.
-- Logger toàn ứng dụng, Spring Security, gateway và APM **vẫn cần cấu hình an toàn riêng**; một filter đúng không bảo đảm những lớp khác không log token.
-- Chỉ cho phép field bổ sung sau đánh giá bảo mật; không thêm `request.toString()`, `headers` hay `body` cho tiện debug.
+- Necessary `import`s and filter registration configurations per Spring/Servlet version must be added; the snippet illustrates **log data allowlisting**, not a standalone module.
+- Never take `requestId` directly from an unvalidated header and log it verbatim; if using a proxy trace ID, enforce character/length bounds and trust boundaries.
+- Depending on filter ordering and exception handling, `response.getStatus()` might not reflect the final container-rendered status; use proper observation instrumentation if exact status is needed.
+- For async requests, MDC and timing must follow the actual request lifecycle to avoid lost context or duplicate logs.
+- Application-wide loggers, Spring Security, gateways, and APM **still require separate safe configuration**; one clean filter does not guarantee other layers refrain from logging tokens.
+- Permit additional fields only after security review; never add `request.toString()`, `headers`, or `body` for debugging convenience.
 
-### 7.3. Cách log lỗi xác thực ở resource server
+### 7.3. How to log authentication errors at the resource server
 
-Resource server có thể dùng các nhóm reason code, ví dụ:
+Resource servers can use standardized reason-code categories, such as:
 
 ```text
 AUTH_MISSING
@@ -346,21 +346,21 @@ RESOURCE_POLICY_DENIED
 INTROSPECTION_UNAVAILABLE
 ```
 
-Log sự kiện đã được **chuẩn hóa**, không log token gây lỗi. Ví dụ:
+Log **normalized** events without logging the failing token. For example:
 
 ```java
 log.warn("access_denied reason={} service={} trace_id={}",
          "INVALID_AUDIENCE", "orders-api", traceId);
 ```
 
-Đừng nối `exception.getMessage()` nếu chưa kiểm chứng nó **không chứa** credential; đừng in `jwt.getTokenValue()`, `authentication.getCredentials()` hoặc nguyên `Authentication`/`SecurityContext`.
+Never concatenate `exception.getMessage()` unless verified to **contain no credentials**; never print `jwt.getTokenValue()`, `authentication.getCredentials()`, or raw `Authentication`/`SecurityContext`.
 
-### 7.4. Ghi log phát hành token an toàn
+### 7.4. Safe logging of token issuance
 
-Ngay tại authorization server, token issuer có thể cần audit, ví dụ:
+Even at the authorization server, the token issuer may need audit logs, for example:
 
 ```java
-// AS đã hoàn tất kiểm tra authentication/authorization/grant.
+// AS has completed authentication/authorization/grant checks.
 TokenResponse response = tokenIssuer.issueApprovedGrant(approvedGrant);
 
 log.info("oauth_grant_issued grant_type={} client={} result={}",
@@ -371,15 +371,15 @@ log.info("oauth_grant_issued grant_type={} client={} result={}",
 return response;
 ```
 
-Không viết `log.info("issued={}", response)`, vì `TokenResponse.toString()` hoặc serializer có thể lộ `access_token` và `refresh_token`. Ngay cả khi DTO hiện tại không in token, việc thêm trường sau này có thể khiến log bị lộ. Nên dùng **schema sự kiện riêng**, không dựa vào toàn bộ DTO.
+Never write `log.info("issued={}", response)`, because `TokenResponse.toString()` or serializers may expose `access_token` and `refresh_token`. Even if the current DTO hides tokens, adding fields later could trigger a leak. Use a **dedicated event schema**, not whole DTOs.
 
-## 8. API gateway, ingress và reverse proxy
+## 8. API gateways, ingress, and reverse proxies
 
-Log format của proxy thường không chứa `Authorization` theo mặc định, nhưng cấu hình debug hoặc custom format có thể thêm header. Ngoài ra, full request line thường bao gồm query string, nơi ứng dụng cũ có thể vô tình truyền token.
+Proxy log formats normally omit `Authorization` by default, yet debug or custom formats may add headers. Moreover, full request lines often include the query string, where legacy apps might accidentally pass tokens.
 
-### 8.1. Ví dụ NGINX tối thiểu
+### 8.1. Minimal NGINX example
 
-Log format minh họa, cố ý **không** ghi URL, query, headers, cookies:
+Illustrative log format intentionally **omitting** URL, query, headers, and cookies:
 
 ```nginx
 http {
@@ -389,41 +389,41 @@ http {
 
     server {
         listen 443 ssl;
-        # Cấu hình TLS, certificate và upstream được lược bỏ.
+        # TLS, certificate, and upstream configuration omitted.
         access_log /var/log/nginx/safe_api_access.log safe_api;
     }
 }
 ```
 
-Đây là **đoạn cấu hình minh họa**, không phải một virtual host sẵn sàng triển khai. Khi vận hành thật có thể thêm một request ID đáng tin và tên route đã chuẩn hóa nếu proxy có nguồn metadata phù hợp.
+This is an **illustrative snippet**, not a production-ready virtual host. In real operations, add a trusted request ID and normalized route name if the proxy has a suitable metadata source.
 
-**Tránh** thêm các biến sau vào access log khi chưa có quy trình lọc và đánh giá:
+**Avoid** adding these variables to access logs without filtering and review:
 
 - `$http_authorization`, `$http_cookie`, `$upstream_http_set_cookie`.
-- `$request` hoặc `$request_uri` khi URL/query có khả năng chứa credential.
+- `$request` or `$request_uri` when URLs/queries may hold credentials.
 - `$args`, `$query_string`, `$http_referer`, `$http_dpop`.
-- Request/response body được log bởi các module debug bổ sung.
+- Request/response bodies logged by extra debug modules.
 
-`$uri` cũng có thể chứa path parameter định danh cá nhân; không coi nó mặc nhiên an toàn. Hãy thiết kế **log policy có kiểm thử** cho cả NGINX, API gateway, ingress controller, load balancer và service mesh.
+`$uri` can also contain PII path parameters; never assume it is automatically safe. Design **tested logging policies** across NGINX, API gateways, ingress controllers, load balancers, and service meshes.
 
-### 8.2. Không dựa vào một mình proxy để “đã lọc xong”
+### 8.2. Do not rely on the proxy alone as "already filtered"
 
-Ngay cả khi ingress đã bỏ header Authorization khỏi log, downstream có thể:
+Even if ingress omits Authorization from logs, downstream services might:
 
-- Log mọi header trong Spring filter.
-- In raw exception/HTTP client request.
-- Capture request body ở APM.
-- Đưa token vào queue hoặc callback URL.
+- Log all headers in a Spring filter.
+- Print raw exceptions/HTTP client requests.
+- Capture request bodies in APM.
+- Push tokens into queues or callback URLs.
 
-Mỗi ranh giới cần quy tắc **không đưa credential vào log** riêng và kiểm thử xuyên tuyến. Không tin một header `X-Already-Redacted: true` do client có thể tự gửi là bằng chứng dữ liệu bên dưới đã an toàn.
+Every boundary needs its own **no-credentials-in-logs** rule and end-to-end tests. Never trust a client-injectable `X-Already-Redacted: true` header as proof that downstream data is safe.
 
-## 9. Observability: traces, metrics, APM và crash reporting
+## 9. Observability: traces, metrics, APM, and crash reporting
 
-### 9.1. Distributed tracing cũng là một dạng logging
+### 9.1. Distributed tracing is also logging
 
-OpenTelemetry và các SDK tracing có thể gắn attributes/events vào span rồi gửi sang collector hoặc backend tracing. Tùy cấu hình instrumentation, các trường như request headers, URL, HTTP body hoặc exception details có thể bị capture.
+OpenTelemetry and tracing SDKs can attach attributes/events to spans and export them to collectors or tracing backends. Depending on instrumentation config, fields like request headers, URLs, HTTP bodies, or exception details may be captured.
 
-**Không export**:
+**Do not export:**
 
 ```text
 http.request.header.authorization
@@ -437,9 +437,9 @@ raw_request
 raw_response
 ```
 
-Những tên ở trên minh họa các trường **nhạy cảm hoặc field custom có thể bị thêm**; không có nghĩa mọi bộ instrumentation đều tự thu thập chúng. Điều quan trọng là kiểm tra **cấu hình thực tế** của agent, SDK, exporter, collector và backend.
+The names above illustrate **sensitive fields or custom fields that might be added**; not all instrumentation collects them by default. What matters is checking the **actual configuration** of agents, SDKs, exporters, collectors, and backends.
 
-Gợi ý schema telemetry an toàn:
+Suggested safe telemetry schema:
 
 ```json
 {
@@ -452,161 +452,161 @@ Gợi ý schema telemetry an toàn:
 }
 ```
 
-Không thêm token vào baggage, span name, metric label hoặc trace ID. **Metric labels có độ phân biệt quá cao** như toàn JWT hay session ID còn gây tăng cardinality, chi phí và rủi ro lưu giữ.
+Never add tokens to baggage, span names, metric labels, or trace IDs. **High-cardinality metric labels** like full JWTs or session IDs also inflate cardinality, cost, and retention risks.
 
-### 9.2. Lọc theo nhiều lớp
+### 9.2. Multi-layer filtering
 
-Một chiến lược tốt:
+A sound strategy:
 
-1. **Nguồn phát sự kiện**: chỉ tạo log/attribute từ allowlist, không gửi token vào SDK.
-2. **Instrumentation**: vô hiệu capture header/body nhạy cảm hoặc dùng hook redaction trước khi export.
-3. **Collector**: chặn thêm trường nhạy cảm theo policy, có đánh giá coverage.
-4. **Backend**: quyền xem theo vai trò, mã hóa, retention hợp lý, kiểm toán truy cập.
-5. **E2E test**: kiểm tra dữ liệu thực sự đã export, vì chỉ kiểm tra console log là chưa đủ.
+1. **Event source**: construct logs/attributes solely from allowlists; never pass tokens to SDKs.
+2. **Instrumentation**: disable sensitive header/body capture or apply pre-export redaction hooks.
+3. **Collector**: drop/block sensitive fields per policy, with verified coverage.
+4. **Backend**: role-based viewing permissions, encryption, reasonable retention, access auditing.
+5. **E2E tests**: inspect actually exported data, because checking console logs alone is insufficient.
 
-Redaction ở collector **không thể xóa những bản sao đã rời khỏi máy trước đó** hoặc đã nằm trong queue/span exporter. Do đó vẫn ưu tiên **không thu thập secret tại nguồn**.
+Collector redaction **cannot delete copies that already left the host earlier** or sit in local queues/span exporters. Hence **excluding secrets at the source** remains the top priority.
 
-### 9.3. Browser và mobile telemetry
+### 9.3. Browser and mobile telemetry
 
-Client có thể gửi request metadata, lỗi JavaScript hoặc network breadcrumbs đến dịch vụ crash/analytics. Các SDK này cần được cấu hình không thu:
+Clients may send request metadata, JavaScript errors, or network breadcrumbs to crash/analytics services. Configure these SDKs not to collect:
 
-- `Authorization`, cookie/session, refresh token.
-- Token response body, redirect URL/query chứa authorization code hoặc token.
-- Nội dung form mật khẩu, OTP, mã khôi phục.
-- Full URL/headers của HTTP client khi debug.
+- `Authorization`, cookies/sessions, refresh tokens.
+- Token response bodies, redirect URLs/queries containing authorization codes or tokens.
+- Password form inputs, OTPs, recovery codes.
+- Full HTTP client URLs/headers during debugging.
 
-Ứng dụng web cần bảo vệ XSS; mobile dùng kho bí mật phù hợp. Dù token được cất an toàn, **telemetry có thể trở thành đường rò rỉ riêng** nếu vô tình chụp credential.
+Web apps need XSS protection; mobile apps use proper secret storage. Even when tokens are stored safely, **telemetry can become its own leak vector** if it inadvertently captures credentials.
 
-## 10. Có nên log một phần token, fingerprint hoặc `jti`?
+## 10. Should you log partial tokens, fingerprints, or `jti`?
 
-Nhu cầu thường gặp: “Không log nguyên token, vậy log vài ký tự đầu/cuối để tìm lỗi được không?” Câu trả lời mặc định là **không cần**.
+A common question: "If we can't log the full token, can we log the first/last few characters to debug errors?" The default answer is **unnecessary**.
 
-### 10.1. Vì sao cắt token chưa chắc an toàn?
+### 10.1. Why truncating a token is not guaranteed safe
 
-- Prefix/suffix có thể tiết lộ cấu trúc, định danh hoặc trở thành thông tin hỗ trợ tương quan khi kết hợp dữ liệu khác.
-- JWT payload/header có các đoạn có nghĩa; việc cắt theo ký tự có thể lộ claims một cách khó đoán.
-- Một số token hoặc API key **không có entropy cao trên mọi đoạn**, khiến masked value dễ đoán hơn mong đợi.
-- Một đoạn token lưu trong log vẫn là dữ liệu có nguồn gốc credential cần đánh giá chính sách và thời hạn.
+- Prefixes/suffixes can reveal structure, identifiers, or act as correlation hints when combined with other data.
+- JWT payloads/headers contain meaningful segments; slicing by character can unpredictably leak claims.
+- Some tokens or API keys **do not have uniform high entropy across every segment**, making masked values easier to guess than expected.
+- A token fragment saved in logs remains credential-derived data subject to policy and retention evaluation.
 
-Không dùng **nguyên chuỗi token**, toàn payload JWT, hoặc những ký tự đầu/cuối token làm request ID.
+Never use **raw token strings**, full JWT payloads, or leading/trailing characters of a token as a request ID.
 
-### 10.2. Nếu thật sự cần tương quan token giữa các lần gọi
+### 10.2. When token correlation across calls is genuinely necessary
 
-Ưu tiên giải pháp có ít rủi ro:
+Prefer lower-risk options:
 
-1. **Request ID hoặc trace ID** để nối các sự kiện của một lần gọi.
-2. **Server-side session/grant reference** đã thiết kế để audit, không sử dụng như credential.
-3. **Event ID** do AS/RS tạo khi phát hành/thu hồi, mapping nội bộ được bảo vệ.
-4. Nếu cần fingerprint một token cho điều tra, chỉ triển khai sau đánh giá bảo mật: dùng **HMAC với khóa dành riêng cho logging/correlation**, output rút gọn vừa đủ và retention giới hạn. Không log token đầu vào, không dùng fingerprint làm credential hay bí mật thay thế.
+1. **Request ID or trace ID** to link events of a single call.
+2. **Server-side session/grant reference** designed for auditing, never usable as a credential.
+3. **Event ID** generated by AS/RS upon issuance/revocation, with protected internal mapping.
+4. If a token fingerprint is strictly needed for investigation, deploy only after security review: use **HMAC with a key dedicated to logging/correlation**, suitably truncated output, and limited retention. Never log the input token, and never use the fingerprint as a credential or substitute secret.
 
-Ví dụ một **ý tưởng thiết kế** cho dịch vụ tương quan token nội bộ:
+Example **design concept** for an internal token correlation service:
 
 ```text
 fingerprint = truncate(HMAC-SHA256(loggingCorrelationKey, rawToken))
 
-Log chỉ fingerprint đã được phê duyệt; rawToken nằm trong
-vùng xử lý tin cậy và không được đưa vào log, trace hoặc exception.
+Log only the approved fingerprint; rawToken stays inside
+the trusted processing zone and never enters logs, traces, or exceptions.
 ```
 
-Đây không phải yêu cầu phải triển khai HMAC cho mọi request. Nếu không có nhu cầu điều tra đủ mạnh, **đừng tạo thêm token-derived identifier**. Khóa HMAC phải được cất trong secret manager, tách khỏi khóa ký JWT, có kế hoạch xoay khóa và không được log.
+This is not a requirement to implement HMAC on every request. Without a compelling investigative need, **do not create extra token-derived identifiers**. HMAC keys must live in a secret manager, separate from JWT signing keys, have a rotation plan, and never be logged.
 
-### 10.3. `jti` không mặc nhiên là log identifier an toàn
+### 10.3. `jti` is not automatically a safe log identifier
 
-`jti` là JWT ID khi profile sử dụng. Nó **không phải chuỗi bearer token**, nhưng vẫn có thể là định danh bền vững liên kết hoạt động người dùng. Chỉ log nếu thực sự cần, đánh giá tính riêng tư, giới hạn truy cập/retention và tránh dùng như dữ liệu có thể đoán hoặc tham số điều khiển chính sách thiếu kiểm chứng.
+`jti` is the JWT ID when used by a profile. It **is not the bearer token string**, yet can still serve as a persistent identifier linking user activity. Log it only if genuinely necessary, after assessing privacy, restricting access/retention, and avoiding its use as predictable data or an unverified policy parameter.
 
-Đừng giả định log `jti` là đã có cơ chế chống replay: chống replay cần có state/nonce, sender constraint hoặc chính sách kiểm tra phù hợp.
+Never assume logging `jti` gives you replay protection: replay prevention requires state/nonces, sender constraints, or appropriate validation policies.
 
-## 11. Chiến lược khi token bị lộ trong log
+## 11. Strategy when tokens leak into logs
 
-Giả sử một release vừa thêm debug filter ghi toàn bộ HTTP headers và log đã được chuyển sang SIEM. Điều cần làm không chỉ là bỏ dòng log trong code.
+Suppose a release accidentally added a debug filter logging all HTTP headers and logs shipped to SIEM. Remediation requires more than removing the log line in code.
 
-### 11.1. Kế hoạch ứng phó
+### 11.1. Response plan
 
-1. **Ngừng nguồn rò rỉ**: tắt capture nhạy cảm có kiểm soát, sửa filter/config, chặn log sink tiếp nhận trường token; không tắt toàn bộ audit bắt buộc một cách mù quáng.
-2. **Khoanh vùng**: xác định thời điểm bắt đầu/kết thúc, môi trường, endpoint, tập người dùng/client và nơi log đã được chuyển tới.
-3. **Bảo vệ bằng chứng**: hạn chế quyền đọc, ghi nhận người đã truy cập, lưu bằng chứng tối thiểu theo quy trình sự cố; không copy nguyên token vào ticket, chat hoặc email.
-4. **Đánh giá hiệu lực token**: còn hạn không, scope/audience nào, là access/refresh/ID/session credential hay secret khác, có thể bị replay tới đâu.
-5. **Vô hiệu hóa credential bị ảnh hưởng**: thu hồi refresh token/phiên và access token theo cơ chế của hệ thống; với JWT self-contained có thể cần denylist, session version hoặc kiểm tra trạng thái để chặn trước `exp`.
-6. **Xử lý bản sao log**: cách ly, xóa/giảm lưu giữ ở index, archive, queue, cache, object store và backup theo quy trình bảo mật/pháp lý; lưu ý xóa trên một dashboard **không đồng nghĩa** các bản sao đã biến mất.
-7. **Điều tra lạm dụng**: xem các request sử dụng token trong thời gian rò rỉ, hành vi bất thường, phạm vi dữ liệu/giao dịch, có sai audience/scope hoặc quyền tài nguyên hay không.
-8. **Khắc phục và hồi quy**: bổ sung test log-leak, cấu hình safe logging và quyền truy cập, review các middleware tương tự, giám sát tái phát.
-9. **Thông báo/escalation** theo quy trình ứng phó sự cố và yêu cầu quản lý dữ liệu hiện hành.
+1. **Stop the leak source**: disable sensitive capture safely, fix filters/configs, block log sinks from ingesting token fields; never blindly turn off mandatory auditing.
+2. **Scope the incident**: determine start/end times, environments, endpoints, affected users/clients, and every destination where logs traveled.
+3. **Protect evidence**: restrict read access, record who accessed it, preserve minimal evidence per incident procedures; never paste raw tokens into tickets, chats, or emails.
+4. **Assess token validity**: unexpired?, which scopes/audiences, access/refresh/ID/session credential or other secret, extent of replayability.
+5. **Invalidate affected credentials**: revoke refresh tokens/sessions and access tokens via system mechanisms; for self-contained JWTs, denylists, session versions, or stateful checks may be needed to block before `exp`.
+6. **Handle log copies**: quarantine, purge/shorten retention across indices, archives, queues, caches, object stores, and backups per security/legal procedures; note that deleting from one dashboard **does not mean** copies disappeared elsewhere.
+7. **Investigate abuse**: inspect requests using tokens during the exposure window, anomalous behavior, data/transaction scope, and any wrong audience/scope or resource access attempts.
+8. **Remediate and regression-test**: add log-leak tests, enforce safe logging configs and access controls, review similar middleware, monitor for recurrence.
+9. **Notify/escalate** per incident response procedures and applicable data governance requirements.
 
-**Không chỉ chờ token hết hạn** nếu token còn có thể dùng, đặc biệt khi refresh token hoặc session credential đã lộ. Với token tồn tại đủ lâu, rủi ro có thể tiếp diễn ngay sau khi sửa logging.
+**Do not merely wait for tokens to expire** if they remain usable, especially when refresh tokens or session credentials leaked. With sufficiently long-lived tokens, risk continues even after logging is fixed.
 
-### 11.2. Các câu hỏi điều tra
+### 11.2. Investigation questions
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 | --- | --- |
-| Log đã chứa **raw token** hay chỉ metadata? | Xác định có thực sự lộ credential có thể dùng |
-| Access token JWT hay opaque? | Chọn cách kiểm tra hiệu lực/thu hồi |
-| Có refresh token, session cookie, authorization code không? | Khả năng tạo thêm token hoặc chiếm phiên |
-| Log đã đi qua những sink và bản sao nào? | Xác định phạm vi lan truyền và quyền đọc |
-| Ai đã truy cập hoặc export log? | Đánh giá xác suất và thời điểm lạm dụng |
-| Token còn hạn không? Có cơ chế thu hồi sớm không? | Quyết định hành động khẩn cấp |
-| Token được cấp cho audience và scope nào? | Xác định bề mặt hệ thống có thể bị ảnh hưởng |
-| Có dấu hiệu sử dụng bất thường không? | Xác định tác động thực tế |
-| Có thể xóa/anonymize bản sao theo quy trình không? | Giảm lưu giữ rủi ro trong tương lai |
+| Did logs capture the **raw token** or only metadata? | Determines whether usable credentials actually leaked |
+| Is the access token JWT or opaque? | Guides how validity/revocation is checked |
+| Were refresh tokens, session cookies, or authorization codes present? | Ability to mint more tokens or hijack sessions |
+| Which sinks and replicas received the logs? | Determines spread and read permissions |
+| Who accessed or exported the logs? | Assesses likelihood and timing of abuse |
+| Are tokens still valid? Is early revocation supported? | Drives emergency containment actions |
+| What audience and scope were issued? | Identifies potentially affected systems |
+| Are there signs of anomalous usage? | Determines actual impact |
+| Can copies be purged/anonymized per procedure? | Reduces future residual risk |
 
-Không cần phân tích hoặc decode token production bằng website bên ngoài. Dùng công cụ nội bộ đã phê duyệt, hạn chế truyền dữ liệu và tránh tạo thêm log trong quá trình điều tra.
+Never paste or decode production tokens on external websites. Use approved internal tools, minimize data movement, and avoid creating extra logs during investigation.
 
-## 12. Các cơ chế khác giúp giảm hậu quả, nhưng không thay thế việc không log
+## 12. Other controls limit impact, but do not replace not logging
 
-### 12.1. Thời hạn ngắn và thu hồi
+### 12.1. Short lifetimes and revocation
 
-Access token sống ngắn giúp giảm khoảng thời gian có thể bị dùng nếu bị lộ. Nhưng:
+Short-lived access tokens narrow the window of use if exposed. However:
 
-- Token **vẫn có thể bị replay ngay** trong cửa sổ còn hiệu lực.
-- JWT đã ký có thể tiếp tục được chấp nhận tới `exp` nếu resource server không kiểm tra thu hồi.
-- Thu hồi refresh token **không mặc nhiên làm mọi access token cũ mất hiệu lực**.
+- Tokens **can still be replayed immediately** while valid.
+- Signed JWTs may remain accepted until `exp` if the resource server lacks revocation checks.
+- Revoking a refresh token **does not automatically invalidate all older access tokens**.
 
-Vì vậy cần chính sách TTL, token refresh rotation, denylist/introspection/kiểm tra phiên khi phù hợp. Không dùng TTL ngắn làm lý do cho phép log token.
+Therefore combine TTL policies, refresh token rotation, and denylists/introspection/session checks when appropriate. Never use short TTLs as an excuse to log tokens.
 
-### 12.2. Audience và scope hẹp
+### 12.2. Narrow audience and scope
 
-Nếu token có `aud=orders-api` và `scope=orders:read`, những API xác minh đúng audience/scope sẽ không cho nó gọi billing hoặc thực hiện quyền hoàn tiền. Điều đó **giới hạn hậu quả** khi token bị lộ.
+If a token has `aud=orders-api` and `scope=orders:read`, APIs properly validating audience/scope will reject it at billing or prevent refund actions. That **bounds the damage** when a token leaks.
 
-Tuy nhiên API orders vẫn có thể bị tấn công trong phạm vi scope đã cấp. Cần tiếp tục kiểm tra chủ sở hữu đơn hàng, tenant, trạng thái tài nguyên và default deny.
+Yet the orders API itself can still be attacked within the granted scope. Continue checking order ownership, tenant, resource state, and default deny.
 
-### 12.3. Sender-constrained token
+### 12.3. Sender-constrained tokens
 
-mTLS-bound access token hoặc DPoP có thể giảm khả năng chỉ sao chép chuỗi access token rồi dùng từ một thiết bị khác. Chúng **không làm token/proof thành dữ liệu phù hợp để log**:
+mTLS-bound access tokens or DPoP can prevent someone from simply copying an access token string and using it from another device. They **do not make tokens/proofs acceptable to log**:
 
-- Log có thể lộ thông tin giao thức, định danh hoặc proof có khả năng bị dùng lại nếu cơ chế chống replay không đúng.
-- Nếu attacker đồng thời kiểm soát private key/thiết bị, ràng buộc người gửi có thể bị vượt qua.
-- Không phải mọi API/loại client đều triển khai sender constraint.
+- Logs could expose protocol details, identifiers, or proofs reusable if replay defenses have gaps.
+- If an attacker also controls the private key/device, sender binding can be bypassed.
+- Not all APIs/clients implement sender constraints.
 
-Đối với bearer token thuần, việc nắm giữ chuỗi vẫn đủ để thử sử dụng. Chặn lộ ở nguồn là hàng rào thiết yếu.
+For plain bearer tokens, holding the string suffices to attempt use. Blocking leaks at the source is an essential barrier.
 
-## 13. Kiểm thử không log token
+## 13. Testing that tokens are not logged
 
-**Không nên chỉ kiểm thử endpoint trả 401/403.** Một request có thể bị từ chối đúng nhưng token đã được ghi vào log trước đó. Cần test riêng bảo đảm **credential không thoát sang observability**.
+**Never test only that endpoints return 401/403.** A request can be properly rejected while still having been logged earlier. Dedicated tests must prove **credentials never escape into observability**.
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Testing matrix
 
-| Tình huống | Dữ liệu thử nghiệm | Kết quả log mong muốn |
+| Scenario | Test input | Desired log outcome |
 | --- | --- | --- |
-| Bearer token hợp lệ | Token giả ký bằng khóa test | Không chứa nguyên token |
-| Bearer token sai chữ ký | JWT giả có giá trị sentinel | Chỉ reason code, không có token |
-| Bearer token hết hạn | Token test quá `exp` | Không chứa token hoặc full JWT payload |
-| Sai audience/scope | Token test có `aud`/`scope` không phù hợp | Chỉ `INVALID_AUDIENCE`/`INSUFFICIENT_SCOPE` |
-| Opaque token bị từ chối | Opaque sentinel | Không ghi chuỗi opaque |
-| Refresh token ở token endpoint | Token giả trong JSON body | Không ghi response/request chứa token |
-| Authorization code | Code thử nghiệm trong callback/query | Không log code hoặc full URL/query |
-| Session cookie | Cookie giả | Không in `Cookie`/`Set-Cookie` |
-| DPoP | Proof mẫu | Không log proof hoặc headers nhạy cảm |
-| Exception do HTTP client | Request/response chứa sentinel | Không có secret trong exception log |
-| Debug logging được bật | Level DEBUG/TRACE trong môi trường test | Vẫn không có credential |
-| Proxy/ingress access log | URL query thử chứa secret sentinel | Không có sentinel tại log sink |
-| APM và trace export | Request với bearer header | Không có Authorization/body chứa token |
-| Crash reporting | Lỗi trên luồng login/refresh | Không có access/refresh token |
-| Queue hoặc async job | Message có trường secret thử nghiệm | Không log raw message/secret |
+| Valid bearer token | Dummy token signed with test key | No raw token present |
+| Bearer token with bad signature | Dummy JWT containing sentinel value | Only reason code, no token |
+| Expired bearer token | Test token past `exp` | No token or full JWT payload |
+| Wrong audience/scope | Test token with mismatched `aud`/`scope` | Only `INVALID_AUDIENCE`/`INSUFFICIENT_SCOPE` |
+| Rejected opaque token | Opaque sentinel | Opaque string not recorded |
+| Refresh token at token endpoint | Dummy token in JSON body | Token-bearing request/response not logged |
+| Authorization code | Test code in callback/query | Code or full URL/query not logged |
+| Session cookie | Dummy cookie | `Cookie`/`Set-Cookie` not printed |
+| DPoP | Sample proof | Proof or sensitive headers not logged |
+| Exception from HTTP client | Request/response with sentinel | No secret in exception logs |
+| Debug logging enabled | DEBUG/TRACE level in test environment | Still no credentials |
+| Proxy/ingress access log | Test URL query containing secret sentinel | Sentinel absent at log sink |
+| APM and trace export | Request with bearer header | No Authorization/body containing token |
+| Crash reporting | Failure on login/refresh flow | No access/refresh tokens |
+| Queue or async job | Message with dummy secret field | Raw message/secret not logged |
 
-**Chú ý:** kiểm thử phải tìm giá trị sentinel ở **các sink đã dùng thật**, không chỉ output console. Cần tính cả trường hợp token bị URL-encode, JSON-escape, tách dòng hoặc vô tình serialize vào object; tìm chuỗi thô chỉ là một lớp kiểm tra.
+**Note:** tests must search for sentinel values in **all actually used sinks**, not just console output. Account for URL-encoding, JSON-escaping, line splitting, or accidental object serialization; raw string matching is only one layer of testing.
 
-### 13.2. Test log trong Java/Spring (minh họa)
+### 13.2. Log test in Java/Spring (illustrative)
 
-Ví dụ dưới dùng Logback `ListAppender` để tìm một sentinel. Tùy cách cấu hình logger, ứng dụng có thể cần attach appender tới logger cụ thể hoặc root và khởi tạo Spring Security test context đúng cách:
+The example below uses Logback `ListAppender` to look for a sentinel. Depending on logger configuration, an app may need to attach the appender to a specific logger or root and initialize the Spring Security test context properly:
 
 ```java
 @Test
@@ -624,7 +624,7 @@ void bearerTokenMustNeverAppearInApplicationLogs() throws Exception {
     try {
         mockMvc.perform(get("/api/orders/123")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + sentinel))
-            .andReturn(); // Status không phải điều đang được đo ở test này.
+            .andReturn(); // Status is not what this test measures.
 
         String emitted = appender.list.stream()
             .map(ILoggingEvent::getFormattedMessage)
@@ -639,99 +639,99 @@ void bearerTokenMustNeverAppearInApplicationLogs() throws Exception {
 }
 ```
 
-Test này cần các import JUnit/AssertJ/Logback/Spring Test tương ứng và **chỉ kiểm tra các log event chụp được**. Không đảm bảo các đường dùng `System.out`, exporter APM, logback appender không kế thừa, proxy ngoài ứng dụng hoặc span attributes đã sạch. Bổ sung integration test thực sự đọc output của các sink ở môi trường staging.
+This test requires the appropriate JUnit/AssertJ/Logback/Spring Test imports and **only checks captured log events**. It does not guarantee `System.out`, APM exporters, non-inheriting Logback appenders, external proxies, or span attributes are clean. Supplement with integration tests reading real sink outputs in staging.
 
-### 13.3. Test nhiều nguồn log
+### 13.3. Multi-source log testing
 
-Một quy trình E2E có thể:
+An E2E procedure can:
 
-1. Sinh token thử nghiệm có sentinel **không dùng trên production**.
-2. Gửi request success, 401, 403, 500 và một số lỗi timeout qua đúng ingress/gateway/API.
-3. Dùng request ID để truy vấn các sink trong khoảng thời gian thử nghiệm: reverse proxy, app log, collector, APM, SIEM, crash report.
-4. Kiểm tra sentinel không xuất hiện ở header/body/url/exception/span/baggage/metric labels.
-5. Lặp lại khi bật chế độ debug đã được phép trong staging.
-6. Kiểm tra log vẫn hữu ích: có `trace_id`, service, route template, status, latency, reason code.
-7. Đưa kiểm thử vào CI/integration pipeline hoặc vận hành theo cadence phù hợp để tránh cấu hình mới tái tạo lỗi.
+1. Generate test tokens with a sentinel **never used in production**.
+2. Send success, 401, 403, 500, and timeout error requests through the real ingress/gateway/API.
+3. Use request IDs to query sinks during the test window: reverse proxy, app logs, collector, APM, SIEM, crash reports.
+4. Verify the sentinel does not appear in headers/bodies/URLs/exceptions/spans/baggage/metric labels.
+5. Repeat with permitted staging debug mode enabled.
+6. Verify logs remain useful: `trace_id`, service, route template, status, latency, and reason code are present.
+7. Integrate tests into CI/integration pipelines or run on an appropriate cadence so new configurations do not reintroduce leaks.
 
-Nếu phát hiện một sink đã nhận token thử nghiệm, xem đó là **lỗi cấu hình bảo mật**, không “sửa” test bằng cách xóa kiểm tra sink đó.
+If a sink receives the test token, treat it as a **security configuration defect**, never "fix" the test by removing the check on that sink.
 
-## 14. Quyền truy cập log, mã hóa và retention
+## 14. Log access permissions, encryption, and retention
 
-Ngay cả khi chỉ ghi metadata, log vẫn có thể chứa định danh chủ thể, hành vi sử dụng và thông tin lỗi bảo mật. Cần:
+Even when logging only metadata, logs can still reveal subject identifiers, usage patterns, and security error information. Enforce:
 
-- **Quyền tối thiểu** với người và service account được đọc/export log.
-- **Tách môi trường** production/staging; không copy production logs tùy tiện sang môi trường dev.
-- **Mã hóa khi truyền và lưu**, kiểm soát khóa theo hệ thống lưu trữ.
-- **Thời hạn lưu giữ được phê duyệt** theo mục đích vận hành, an ninh và nghĩa vụ pháp lý; không giữ vô hạn chỉ vì có dung lượng.
-- **Audit hoạt động truy cập và export log**, đặc biệt với log xác thực/phân quyền.
-- **Cơ chế xóa và xử lý sự cố có thể kiểm chứng** với index, archive, backup và các bên cung cấp dịch vụ.
+- **Least privilege** for humans and service accounts allowed to read/export logs.
+- **Environment separation** between production/staging; never copy production logs casually into dev.
+- **Encryption in transit and at rest**, with storage-appropriate key controls.
+- **Approved retention periods** aligned with operational, security, and legal duties; never retain indefinitely simply because storage is cheap.
+- **Auditing log access and exports**, especially for authentication/authorization logs.
+- **Verifiable deletion and incident procedures** across indices, archives, backups, and service providers.
 
-Các lớp bảo vệ log là **defense in depth**, không phải lý do được ghi token. Khi một người có quyền xem log bị xâm nhập, credential **không xuất hiện** trong log vẫn là cách giảm thiệt hại hiệu quả hơn.
+Log protections are **defense in depth**, not permission to write tokens. When a log-viewer account is compromised, having credentials **absent from logs** remains the far stronger damage reduction.
 
-## 15. Quy trình code review cho tuyến Bearer
+## 15. Code review workflow for Bearer routes
 
-Trong review một endpoint mới hoặc lần nâng cấp framework, kiểm tra:
+When reviewing a new endpoint or framework upgrade, inspect:
 
-1. **Nguồn nhận token:** header `Authorization`, cookie, token response/body; có đoạn nào log toàn request/response không?
-2. **Middleware:** filter, interceptor, exception handler, HTTP client, controller advice có dùng `toString()`/serialize object nhạy cảm không?
-3. **Gateway và proxy:** access/error log, debug, WAF, trace headers, query capture có chứa credential không?
-4. **Observability:** auto-instrumentation/agent/collector có đang lấy `Authorization` hoặc raw body không?
-5. **API nội bộ:** worker/queue/webhook có sao chép token vào payload hoặc callback URL không?
-6. **Cấu hình dev/staging/production:** bật DEBUG/TRACE có lộ token không?
-7. **Thời hạn, quyền và backup của log:** ai đọc được, bản sao đi đâu, có đường xóa hợp lệ không?
-8. **Kiểm thử:** ít nhất có test với token sentinel và các đường lỗi, bao gồm exporter/proxy liên quan.
+1. **Token intake sources:** `Authorization` header, cookies, token responses/bodies; does anything log full requests/responses?
+2. **Middleware:** do filters, interceptors, exception handlers, HTTP clients, or controller advice call `toString()`/serialize sensitive objects?
+3. **Gateways and proxies:** do access/error logs, debug modes, WAFs, trace headers, or query captures contain credentials?
+4. **Observability:** does auto-instrumentation/agents/collectors capture `Authorization` or raw bodies?
+5. **Internal APIs:** do workers/queues/webhooks copy tokens into payloads or callback URLs?
+6. **Dev/staging/production configs:** does enabling DEBUG/TRACE expose tokens?
+7. **Retention, permissions, and backups:** who can read them, where do copies go, is there a valid purge path?
+8. **Testing:** are there at least tests with sentinel tokens and error paths, covering relevant exporters/proxies?
 
-**Đặc biệt chú ý thư viện nâng cấp**: thêm một dependency logging HTTP hoặc bật chức năng request/response body capture có thể đổi đáng kể bề mặt rò rỉ mà code ứng dụng không thay đổi.
+**Pay special attention to library upgrades**: adding an HTTP logging dependency or enabling request/response body capture can dramatically alter the leak surface without touching application code.
 
-## 16. Tình huống thực tế
+## 16. Practical scenarios
 
-### Tình huống A — Gỡ lỗi 401 bằng cách in `Authorization`
+### Scenario A — Debugging 401 by printing `Authorization`
 
-Một developer thấy nhiều request trả 401, nên thêm:
+A developer notices many 401 responses and adds:
 
 ```java
 log.warn("Token failed: {}", request.getHeader("Authorization"));
 ```
 
-Lỗi: mọi token sai hoặc hết hạn bị sao chép vào log. Thậm chí token còn hợp lệ nhưng bị gửi sai audience cũng có thể xuất hiện. Nếu log được chuyển sang dashboard dùng chung, người xem dashboard có thể lấy chuỗi token còn hạn.
+Flaw: every invalid or expired token is copied into logs. Even a still-valid token sent to the wrong audience can appear. If logs flow to a shared dashboard, dashboard viewers can grab unexpired token strings.
 
-**Cách đúng:** ghi `auth_result=REJECTED` và `reason_code=INVALID_AUDIENCE/TOKEN_EXPIRED/...` từ tầng xác minh, kèm trace ID và tên service. Nếu cần làm việc với token, sử dụng token test trên môi trường được kiểm soát.
+**Right approach:** log `auth_result=REJECTED` and `reason_code=INVALID_AUDIENCE/TOKEN_EXPIRED/...` from the verification layer, along with trace ID and service name. If debugging token structures, use test tokens in controlled environments.
 
-### Tình huống B — API không log header nhưng lộ trong response body
+### Scenario B — API omits header logging yet leaks in response body
 
-Authorization server chặn log `Authorization`, nhưng một middleware khác ghi mọi HTTP response khi status 200. Token endpoint trả `access_token` và `refresh_token` trong JSON body, vì vậy middleware vẫn ghi nguyên cả hai token.
+The authorization server blocks `Authorization` logging, but another middleware logs every HTTP response on status 200. The token endpoint returns `access_token` and `refresh_token` in the JSON body, so middleware records both raw tokens.
 
-**Cách đúng:** không capture request/response body của token endpoint; dùng event schema riêng cho token issuance. Đồng thời kiểm tra log ở HTTP client, proxy và exporter vì body có thể được thu ở nhiều nơi.
+**Right approach:** disable request/response body capture at the token endpoint; use a dedicated event schema for token issuance. Also inspect HTTP client, proxy, and exporter logs since bodies can be captured in multiple places.
 
-### Tình huống C — Token trong URL được ghi ở ingress
+### Scenario C — Token in URL logged at ingress
 
-Một client cũ gọi:
+A legacy client calls:
 
 ```text
-/callback?access_token=<TOKEN_GIA_LAP>
+/callback?access_token=<DUMMY_TOKEN>
 ```
 
-Ingress không log header, nhưng access log lại ghi full request URI kèm query string. Đây là lỗ hổng dù Spring service không ghi gì.
+Ingress does not log headers, yet the access log records the full request URI with query string. This is a vulnerability even if the Spring service logs nothing.
 
-**Cách đúng:** bỏ mô hình truyền token trong URL; dùng flow hiện đại phù hợp, kiểm soát callback và log URL theo route template. Khi token thật đã lọt log, phải xử lý sự cố và thu hồi theo phạm vi ảnh hưởng.
+**Right approach:** remove URL-based token transport; use appropriate modern flows, control callbacks, and log URLs as route templates. If real tokens leaked into logs, run incident response and revoke within scope.
 
-### Tình huống D — Opaque token bị xem là “không đọc được nên an toàn”
+### Scenario D — Opaque token assumed "unreadable so safe"
 
-Một API có opaque bearer token và log toàn giá trị trong debug. Nhà vận hành tin rằng vì không đọc được claims nên log không có dữ liệu nhạy cảm.
+An API uses opaque bearer tokens and logs the full value in debug mode. Operators believe that because claims are unreadable, logs contain no sensitive data.
 
-**Sai:** opaque token là **credential dùng trực tiếp**, nên bản sao có thể gọi API. Cần xử lý như JWT: loại khỏi log, giới hạn thời hạn, ràng buộc audience/scope và có thu hồi phù hợp.
+**False:** an opaque token is a **directly usable credential**, so a copy can call the API. Handle it like a JWT: keep out of logs, limit lifetimes, bind audience/scope, and provide revocation.
 
-### Tình huống E — Token dùng làm nhãn metric
+### Scenario E — Token used as a metric label
 
-Một nhóm muốn đo “tần suất từng token” nên đặt nguyên access token làm metric label. Dữ liệu được export tới monitoring, lưu trong nhiều series và xuất hiện trong dashboard.
+A team wants to measure "per-token frequency" and puts the raw access token into a metric label. Data exports to monitoring, persists across time series, and appears on dashboards.
 
-**Cách đúng:** đo theo service, route template, status, reason code hoặc nhóm client đã được phê duyệt. Nếu cần correlation token thật sự, dùng một cơ chế nội bộ được đánh giá an ninh thay vì đặt credential vào metric.
+**Right approach:** aggregate by service, route template, status, reason code, or approved client groups. If genuine token correlation is needed, use a security-reviewed internal mechanism rather than putting credentials into metrics.
 
-## 17. Bài thực hành
+## 17. Exercises
 
-### Bài A — Phân loại dữ liệu log
+### Exercise A — Classify log data
 
-Cho các trường:
+Given fields:
 
 ```text
 trace_id
@@ -748,13 +748,13 @@ tenant_id
 jti
 ```
 
-Hãy chia thành ba nhóm: **được log theo mặc định nếu dữ liệu đã chuẩn hóa**, **không được log raw**, và **chỉ log sau đánh giá mục đích/quyền riêng tư**.
+Divide them into three groups: **loggable by default if normalized**, **forbidden to log raw**, and **loggable only after purpose/privacy review**.
 
-**Định hướng:** Authorization, access/refresh token và cookie thuộc nhóm cấm raw; trace ID, method, status, route template và reason code thường phù hợp khi được tạo từ nguồn tin cậy; tenant ID và `jti` cần đánh giá bối cảnh/retention.
+**Guidance:** Authorization, access/refresh tokens, and cookies belong to the raw-forbidden group; trace ID, method, status, route template, and reason code are generally suitable when sourced safely; tenant ID and `jti` require context/retention evaluation.
 
-### Bài B — Viết lại một filter gây rò rỉ
+### Exercise B — Rewrite a leaky filter
 
-Code cũ:
+Old code:
 
 ```java
 log.info("request={} headers={}", request.getRequestURI(),
@@ -762,92 +762,92 @@ log.info("request={} headers={}", request.getRequestURI(),
 log.debug("Authorization: {}", request.getHeader("Authorization"));
 ```
 
-Hãy viết lại chỉ ghi method, status, duration, request ID. Lưu ý `getHeaderNames()` chỉ in **tên header** chứ không phải giá trị ở dòng đầu, nhưng việc liệt kê toàn bộ và in full URL vẫn không có lợi ích bảo mật rõ; **dòng thứ hai trực tiếp lộ token**.
+Rewrite it to log only method, status, duration, and request ID. Note that `getHeaderNames()` prints only **header names** rather than values on the first line, yet enumerating all headers and printing full URLs offers little clear security value; **the second line directly leaks the token**.
 
-**Tiêu chí đạt:** không truy cập raw Authorization để log; không in body/full URL; có `try/finally` hoặc cơ chế observation phù hợp, không làm mất chức năng xác thực.
+**Acceptance criteria:** never access raw Authorization for logging; never print body/full URL; use `try/finally` or proper observation hooks without breaking authentication.
 
-### Bài C — Kiểm thử đường lỗi
+### Exercise C — Error-path testing
 
-Thiết kế một bộ test gồm:
+Design a test suite covering:
 
-- 401 vì token hết hạn.
-- 401 vì sai audience.
-- 403 vì thiếu scope.
-- 500 do downstream timeout.
-- Token response chứa access và refresh token.
-- APM exporter bật capture request headers.
+- 401 due to expired token.
+- 401 due to wrong audience.
+- 403 due to missing scope.
+- 500 due to downstream timeout.
+- Token response containing access and refresh tokens.
+- APM exporter with request header capture enabled.
 
-Mỗi test dùng sentinel riêng và phải chứng minh token **không nằm ở bất kỳ sink liên quan** nào. Đồng thời xác minh request ID và reason code vẫn có mặt để phục vụ điều tra.
+Each test uses a distinct sentinel and must prove the token **does not appear in any relevant sink**, while verifying request ID and reason code remain available for investigation.
 
-### Bài D — Lập kế hoạch xử lý sự cố
+### Exercise D — Draft an incident response plan
 
-Giả sử một debug interceptor đã ghi bearer tokens trong log production suốt 45 phút. Log được gửi qua collector tới SIEM và archive. Hãy viết một kế hoạch ngắn:
+Suppose a debug interceptor logged bearer tokens in production logs for 45 minutes. Logs shipped through a collector to SIEM and archives. Write a short plan:
 
-1. Dừng nguồn lộ mà không phá audit bắt buộc.
-2. Xác định những loại token có mặt, audience/scope/lifetime và nơi lưu.
-3. Thu hồi refresh/session và access token còn hạn theo công cụ thực tế.
-4. Cô lập, kiểm tra quyền truy cập, xử lý bản sao và backup.
-5. Điều tra khả năng token bị replay.
-6. Bổ sung kiểm thử E2E và quy tắc review để ngăn tái diễn.
+1. Stop the leak source without breaking mandatory auditing.
+2. Identify present token types, audience/scope/lifetimes, and storage locations.
+3. Revoke refresh/sessions and unexpired access tokens using available tooling.
+4. Quarantine, audit access, and handle replicas and backups.
+5. Investigate potential token replay.
+6. Add E2E tests and review rules to prevent recurrence.
 
-**Tiêu chí đạt:** không chỉ “xóa dòng log trong code”; không cho rằng JWT hết hạn ngay khi xóa bản ghi; không phát tán token trong ticket điều tra.
+**Acceptance criteria:** do not stop at "delete the log line in code"; do not assume JWTs expire immediately upon deleting log records; do not spread tokens in investigation tickets.
 
-## 18. Checklist trước khi release
+## 18. Pre-release checklist
 
-- [ ] Không log nguyên **access token, refresh token, ID token, authorization code, session cookie, password, OTP, client secret hoặc private key** ở mọi môi trường.
-- [ ] Application log và audit dùng **allowlist field schema**: request/trace ID, route template, status, duration, reason code.
-- [ ] Không log `Authorization`, `Cookie`, `Set-Cookie`, `DPoP`, `Proxy-Authorization`, API-key headers hoặc request/response body chứa credential.
-- [ ] Không ghi full URL/query nếu có thể chứa token, mã xác thực hoặc dữ liệu cá nhân; ưu tiên route template.
-- [ ] Token endpoint và endpoint refresh **không** dùng generic request/response dump.
-- [ ] Exception handler không tự nối nguyên exception message/request context nếu chưa được bảo đảm sạch credential.
-- [ ] Debug/TRACE mode không làm xuất hiện header hoặc body nhạy cảm.
-- [ ] Gateway, ingress, reverse proxy, service mesh và backend đều có logging policy riêng.
-- [ ] APM, tracing, metrics, crash reporter và collector không capture/export token hoặc token-derived secret trái chính sách.
-- [ ] Không dùng raw token, prefix/suffix token hoặc payload JWT làm correlation ID, metric label, MDC field hoặc trace attribute.
-- [ ] Nếu có correlation nội bộ, thiết kế không tiết lộ token và có đánh giá bảo mật/retention riêng.
-- [ ] Logs có phân quyền, mã hóa, thời hạn lưu và audit hoạt động export/truy cập.
-- [ ] Token được truyền qua TLS, hạn chế lưu ở client, audience và scope được cấp theo quyền tối thiểu.
-- [ ] Có cơ chế thu hồi access/refresh token và kịch bản ứng phó credential lọt log.
-- [ ] Có test với sentinel token cho đường thành công, từ chối và lỗi; kiểm tra cả log ứng dụng, proxy và telemetry.
-- [ ] Các bước review thư viện/logging configuration được thực hiện khi thêm SDK hoặc nâng cấp môi trường.
+- [ ] Never log raw **access tokens, refresh tokens, ID tokens, authorization codes, session cookies, passwords, OTPs, client secrets, or private keys** in any environment.
+- [ ] Application and audit logs use an **allowlist field schema**: request/trace ID, route template, status, duration, reason code.
+- [ ] Never log `Authorization`, `Cookie`, `Set-Cookie`, `DPoP`, `Proxy-Authorization`, API-key headers, or credential-bearing request/response bodies.
+- [ ] Never record full URLs/queries if they can carry tokens, auth codes, or personal data; prefer route templates.
+- [ ] Token and refresh endpoints **do not** use generic request/response dumps.
+- [ ] Exception handlers never concatenate raw exception messages/request contexts unless guaranteed credential-free.
+- [ ] Debug/TRACE modes do not emit sensitive headers or bodies.
+- [ ] Gateways, ingress, reverse proxies, service meshes, and backends each enforce their own logging policy.
+- [ ] APM, tracing, metrics, crash reporters, and collectors do not capture/export tokens or token-derived secrets against policy.
+- [ ] Never use raw tokens, token prefixes/suffixes, or JWT payloads as correlation IDs, metric labels, MDC fields, or trace attributes.
+- [ ] If internal correlation exists, its design reveals no tokens and has separate security/retention review.
+- [ ] Logs have access control, encryption, retention limits, and access/export auditing.
+- [ ] Tokens travel over TLS, client storage is minimized, and audience/scope follow least privilege.
+- [ ] Mechanisms exist to revoke access/refresh tokens and respond to credential-in-log incidents.
+- [ ] Sentinel token tests cover success, denial, and error paths; checking app logs, proxies, and telemetry.
+- [ ] Library/logging configuration reviews occur when adding SDKs or upgrading environments.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. JWT access token đã có chữ ký số thì log nguyên token có an toàn không?** Không. Chữ ký xác thực nguồn và tính toàn vẹn, không ngăn người đọc log sao chép token và gọi API.
+**1. If a JWT access token is digitally signed, is logging the raw token safe?** No. The signature authenticates source and integrity; it does not prevent log readers from copying the token and calling APIs.
 
-**2. Opaque token không chứa claims đọc được có log được không?** Không. Opaque bearer token vẫn là credential.
+**2. Can opaque tokens without readable claims be logged?** No. An opaque bearer token is still a credential.
 
-**3. Tắt log `Authorization` ở Spring có đủ không?** Không. Cần kiểm tra cả gateway, ingress, token response, exception, APM, trace, queue và các log sink khác.
+**3. Is disabling `Authorization` logging in Spring enough?** No. You must also check gateways, ingress, token responses, exceptions, APM, traces, queues, and other log sinks.
 
-**4. Tại sao không log toàn request rồi dùng regex che JWT?** Vì regex có thể bỏ sót opaque token, định dạng mới, query được encode hoặc trường khác. **Allowlist tại nguồn** an toàn hơn; redaction chỉ là lớp bổ sung.
+**4. Why not log entire requests and use regex to mask JWTs?** Because regex can miss opaque tokens, new formats, encoded queries, or other fields. **Source allowlisting** is safer; redaction is only an added layer.
 
-**5. Có thể log scope và subject không?** Có thể trong trường hợp được đánh giá rõ mục đích, rủi ro riêng tư và quyền đọc. Không log mặc định toàn bộ claims hoặc token.
+**5. Can scope and subject be logged?** Possibly in cases with clearly reviewed purpose, privacy risk, and read permissions. Never log full claims or tokens by default.
 
-**6. Token đã hết hạn thì log nó có còn nguy hiểm không?** Vẫn là dữ liệu credential nhạy cảm, có thể chứa claims cá nhân, tạo tiền lệ logging xấu, hoặc không thực sự hết hạn ở thời điểm ghi. Không log token bất kể trạng thái.
+**6. Once a token has expired, is logging it harmless?** It remains sensitive credential data, may hold personal claims, sets dangerous logging precedent, or may not actually have expired at write time. Never log tokens regardless of status.
 
-**7. Log 6 ký tự cuối access token có được không?** Không nên mặc định. Ưu tiên request/trace ID; nếu bắt buộc tương quan token, cần giải pháp nội bộ được phê duyệt, không dựa vào việc cắt chuỗi.
+**7. Can we log the last 6 characters of an access token?** Not by default. Prefer request/trace IDs; if token correlation is mandatory, use an approved internal mechanism rather than substring truncation.
 
-**8. Trả 401 khi token sai chữ ký có đủ chứng minh không rò rỉ token không?** Không. Token có thể đã bị ghi bởi filter trước khi resource server từ chối. Cần test dữ liệu ở log sink.
+**8. Does returning 401 on a bad signature prove no token leaked?** No. The token may have been logged by a filter before the resource server rejected it. Test actual log sink outputs.
 
-**9. Nếu bearer token bị lộ vào SIEM, có cần xử lý dù token chỉ sống 5 phút?** Có. Token có thể đã được dùng trong cửa sổ còn hạn; cần khoanh vùng, thu hồi khi phù hợp và kiểm tra truy cập.
+**9. If a bearer token leaks into SIEM, must we respond even if its lifetime is only 5 minutes?** Yes. The token may have been used during its active window; contain, revoke where applicable, and audit access.
 
-**10. DPoP hoặc mTLS-bound token có thể log được không?** Không. Cơ chế ràng buộc người gửi giảm một số nguy cơ replay nhưng không biến credentials/proofs thành dữ liệu log mặc định.
+**10. Can DPoP or mTLS-bound tokens be logged?** No. Sender binding reduces some replay risks but does not turn credentials/proofs into acceptable default log data.
 
-**11. Refresh token bị lọt log nguy hiểm như thế nào?** Nó có thể hỗ trợ xin thêm access token tùy chính sách và trạng thái. Cần thu hồi/rotation/giám sát reuse; chỉ xóa log không đủ.
+**11. Why is a refresh token leaking into logs dangerous?** It can be used to obtain more access tokens depending on policy and state. Revocation/rotation/reuse monitoring are needed; deleting logs alone is insufficient.
 
-**12. Vì sao nên log `reason_code=INVALID_AUDIENCE` thay vì nguyên token?** Vì đủ cho chẩn đoán nguyên nhân mà không xuất bản credential có thể dùng lại sang hệ thống log.
+**12. Why log `reason_code=INVALID_AUDIENCE` instead of the raw token?** Because it suffices to diagnose the cause without publishing a reusable credential to the logging system.
 
-## 20. Tiêu chuẩn và tài liệu liên quan
+## 20. Related standards and documentation
 
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** định nghĩa sử dụng bearer access token và các rủi ro truyền, lưu hoặc để lộ.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** access token, refresh token và token endpoint.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái và metadata opaque token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** yêu cầu thu hồi token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims và xác minh JWT access token.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** hướng dẫn bảo mật OAuth hiện đại về vòng đời/token và rủi ro.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** ràng buộc token với khóa của bên gửi để giảm khả năng chỉ sao chép bearer credential.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** xác thực client và ràng buộc access token qua mTLS.
-- **OWASP Logging Cheat Sheet:** các nguyên tắc chọn sự kiện/field và tránh log secrets, session IDs, access tokens.
-- **OpenID Connect Core 1.0:** mục đích và xác minh ID token, phân biệt với access token.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** defines bearer access token usage and risks of transmission, storage, or disclosure.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access tokens, refresh tokens, and the token endpoint.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** checking opaque token state and metadata.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token revocation requests.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims and verification for JWT access tokens.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** modern OAuth security guidance on token lifecycles and risks.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** binding tokens to the sender's key to mitigate copying bearer credentials.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client authentication and certificate-bound access tokens via mTLS.
+- **OWASP Logging Cheat Sheet:** principles for choosing events/fields and avoiding logging secrets, session IDs, and access tokens.
+- **OpenID Connect Core 1.0:** purpose and verification of ID tokens, distinguishing them from access tokens.
 
-**Kết luận:** bearer token là **quyền truy cập có thể được sao chép**; log không phải nơi lưu credential. Hãy **không thu thập token ngay từ nguồn**, dùng log theo allowlist để quan sát kết quả xác thực/phân quyền, bảo vệ các sink và kiểm thử xuyên tuyến. Nếu token đã lọt vào log, coi đó là **sự cố lộ credential** cần khoanh vùng, thu hồi và xử lý bản sao — không phải chỉ là một vấn đề định dạng log.
+**Conclusion:** a bearer token is **copyable access authority**; logs are no place to store credentials. **Exclude tokens at the source**, use allowlist-based logs to observe authentication/authorization outcomes, protect sinks, and test end-to-end. If a token has entered logs, treat it as a **credential exposure incident** requiring containment, revocation, and handling of replicas — not merely a log formatting issue.

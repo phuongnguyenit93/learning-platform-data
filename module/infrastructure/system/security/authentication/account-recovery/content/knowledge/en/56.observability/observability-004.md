@@ -1,249 +1,249 @@
-# Recovery dashboard design — Thiết kế dashboard cho luồng khôi phục tài khoản
+# Recovery dashboard design — Designing dashboards for the account recovery flow
 
-## 1. Dashboard cần hỗ trợ quyết định gì?
+## 1. What decisions should the dashboard support?
 
-Một dashboard khôi phục tài khoản cần giúp người vận hành phát hiện và khoanh vùng những vấn đề ảnh hưởng đến khả năng lấy lại quyền truy cập một cách an toàn. Chỉ hiển thị số yêu cầu và tỷ lệ thành công sẽ không đủ.
+An account recovery dashboard must help operators detect and isolate issues affecting the ability to regain access safely. Simply displaying request volume and success rate is not enough.
 
-Một hệ thống có thể trả HTTP 200 đều đặn nhưng không gửi được mã xác minh. Tỷ lệ hoàn tất cũng có thể tăng vì một chính sách xác minh bị vô hiệu hóa, hoặc giảm vì hệ thống đang chặn đúng một đợt lạm dụng.
+A system can return HTTP 200 steadily while failing to send verification codes. Completion rate can also rise because a verification policy was disabled, or drop because the system is correctly blocking an abuse wave.
 
-Trong phạm vi khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, dashboard nên trả lời bốn câu hỏi:
+Across recovery for lost passwords, MFA, passkeys, or authentication devices, a dashboard should answer four questions:
 
-1. **Dịch vụ có hoạt động không?** API, hàng đợi, dữ liệu và các phụ thuộc có đáp ứng đúng hợp đồng?
-2. **Người dùng đang mắc ở đâu?** Tạo yêu cầu, nhận hướng dẫn, chứng minh danh tính, đăng ký phương thức mới hay hoàn tất?
-3. **Các kiểm soát an toàn có biểu hiện bất thường không?** Chặn lạm dụng, sử dụng token một lần, thay factor và thu hồi session đang diễn ra thế nào?
-4. **Dữ liệu trên màn hình có đáng tin không?** Có thiếu sự kiện, mất scrape, callback trễ hoặc thay đổi định nghĩa chỉ số?
+1. **Is the service operating?** Are APIs, queues, data stores, and dependencies meeting their contracts?
+2. **Where are users getting stuck?** Creating requests, receiving instructions, proving identity, enrolling new factors, or completing?
+3. **Are safety controls behaving abnormally?** How are abuse blocking, single-use token enforcement, factor replacement, and session revocation behaving?
+4. **Is the data on screen trustworthy?** Are there missing events, missed scrapes, delayed callbacks, or changed metric definitions?
 
-Dashboard phục vụ quan sát và điều tra. Quyết định cấp quyền recovery vẫn do hệ thống giao dịch và chính sách bảo mật thực thi; một biểu đồ màu xanh không tạo ra quyền bỏ qua xác minh.
+Dashboards serve observation and investigation. Recovery authorization decisions remain enforced by transactional systems and security policies; a green chart never grants permission to bypass verification.
 
-## 2. Chọn đối tượng sử dụng và phạm vi dữ liệu
+## 2. Select audiences and data scopes
 
-Các nhóm khác nhau cần những mức chi tiết khác nhau.
+Different teams need different levels of detail.
 
-| Người dùng dashboard | Câu hỏi chính | Mức dữ liệu phù hợp |
+| Dashboard user | Primary question | Appropriate data level |
 | --- | --- | --- |
-| SRE hoặc người trực vận hành | Có sự cố đang ảnh hưởng recovery không? | Chỉ số tổng hợp, độ trễ, lỗi, hàng đợi và phụ thuộc |
-| Nhóm an ninh hoặc chống gian lận | Lưu lượng có dấu hiệu lạm dụng hoặc vượt kiểm soát không? | Sự kiện và kết quả chính sách đã chuẩn hóa, truy cập điều tra có kiểm soát |
-| Nhóm hỗ trợ | Một trường hợp được phân quyền đang ở bước nào? | Timeline tối thiểu của đúng trường hợp được giao |
-| Nhóm sản phẩm | Người dùng hợp lệ gặp khó khăn ở bước nào? | Funnel theo cohort, phương thức recovery và thời gian chờ |
-| Người quản lý dịch vụ | Mức độ đáp ứng cam kết thay đổi ra sao? | SLI, xu hướng và ảnh hưởng đã được tổng hợp |
+| SRE or on-call operator | Is an incident impacting recovery? | Aggregate metrics, latency, errors, queues, and dependencies |
+| Security or anti-fraud team | Does traffic show signs of abuse or control bypass? | Normalized policy events and outcomes, controlled investigation access |
+| Support team | Which step is an authorized case currently at? | Minimal timeline for the specific assigned case |
+| Product team | Where are legitimate users struggling? | Cohort funnels, recovery methods, and wait times |
+| Service owner | How is SLA/SLO attainment trending? | Aggregated SLIs, trends, and impact |
 
-Không cần đưa tất cả vào một trang. Có thể có một trang tổng quan chung và các trang chuyên sâu với quyền truy cập riêng.
+Not everything belongs on a single page. There can be a shared overview page and specialized pages with separate access controls.
 
-Phạm vi mặc định phải rõ ràng: môi trường, vùng, dịch vụ, khoảng thời gian và loại recovery. Dashboard production không nên tự trộn dữ liệu staging hoặc các request tổng hợp dùng để theo dõi hệ thống.
+Default scope must be explicit: environment, region, service, time range, and recovery type. Production dashboards must not mix in staging data or synthetic monitoring requests.
 
-Với hệ thống nhiều tenant, lọc hiển thị chưa đủ để bảo vệ dữ liệu. API truy vấn, nguồn dữ liệu và đường dẫn drill-down cũng phải thực thi phân quyền tenant. Không dựa vào việc người dùng “không thấy nút chọn tenant khác”.
+In multi-tenant systems, display-level filtering is not enough to protect data. Query APIs, data sources, and drill-down paths must also enforce tenant authorization. Never rely on a user "not seeing a dropdown for other tenants."
 
-## 3. Định nghĩa đơn vị đo trước khi vẽ biểu đồ
+## 3. Define measurement units before drawing charts
 
-Một lần người dùng nhấn nút, một HTTP request, một recovery request và một lần gửi SMS là những đơn vị khác nhau.
+A user button click, an HTTP request, a recovery request, and an SMS send are different units.
 
-Ví dụ:
+For example:
 
 ```text
-Một recovery request R:
-    3 HTTP request do retry phía client
-    2 lần gửi email
-    4 lần thử nhập mã
-    1 lần xác minh thành công
-    1 lần commit thay đổi bảo mật
+One recovery request R:
+    3 HTTP requests due to client retries
+    2 email sends
+    4 code-entry attempts
+    1 successful verification
+    1 committed security change
 ```
 
-Nếu cộng tất cả thành “11 recovery”, dashboard sẽ không còn phản ánh đúng hành trình.
+Summing all of these into "11 recoveries" prevents the dashboard from reflecting the actual journey.
 
-Nên thống nhất từ điển chỉ số:
+Standardize a metric dictionary:
 
-| Khái niệm | Đơn vị | Quy tắc đếm |
+| Concept | Unit | Counting rule |
 | --- | --- | --- |
-| API attempt | Một lần xử lý HTTP hoặc RPC | Đếm mỗi lần xử lý theo thời điểm kết thúc đã định nghĩa |
-| Recovery request | Một ý định recovery có ID bền vững | Đếm một lần khi tạo thành công |
-| Challenge attempt | Một lần thử đáp ứng challenge | Phân biệt đúng, sai, hết hạn và bị giới hạn |
-| Notification attempt | Một lần nộp yêu cầu gửi | Phân biệt với notification nghiệp vụ và kết quả chuyển phát |
-| Recovery completion | Một thay đổi bảo mật đã commit | Đếm theo thao tác nghiệp vụ, không đếm lại khi trả receipt cho retry |
-| Session revocation work | Một yêu cầu thực thi hàng rào thu hồi | Phân biệt thời điểm ghi quyết định và thời điểm các bên thực thi đạt điều kiện |
+| API attempt | One HTTP or RPC handling | Count each handling at the defined completion boundary |
+| Recovery request | One recovery intent with a durable ID | Count once upon successful creation |
+| Challenge attempt | One attempt to satisfy a challenge | Distinguish valid, invalid, expired, and rate-limited |
+| Notification attempt | One delivery submission | Distinguish from business notification and delivery outcome |
+| Recovery completion | One committed security change | Count by business operation, not recounted when returning a receipt on retry |
+| Session revocation work | One revocation barrier enforcement request | Distinguish decision recording time from when parties satisfy the condition |
 
-Phản hồi chung cho một định danh tài khoản không tồn tại có thể vẫn là xử lý API đúng. Nó không nhất thiết tạo một recovery request thật. Cần tách số lượt gọi công khai khỏi số workflow thực sự được tạo trong hệ thống, đồng thời bảo vệ dữ liệu phân biệt này khỏi người dùng không có quyền.
+A generic response for a nonexistent account identifier can still be valid API handling. It does not necessarily create a real recovery request. Separate public call volume from workflows actually created in the system, while protecting that distinction from unauthorized users.
 
-Mỗi metric quan trọng cần ghi rõ nguồn, đơn vị, thời điểm ghi nhận, các trường hợp loại trừ và người chịu trách nhiệm. Đổi ý nghĩa metric phải được quản lý như một thay đổi hợp đồng dữ liệu.
+Each key metric should specify source, unit, recording point, exclusions, and owner. Changing a metric's semantics must be governed as a data contract change.
 
-## 4. Bố cục dashboard theo thứ tự điều tra
+## 4. Lay out the dashboard in investigation order
 
-Một bố cục thực dụng đi từ ảnh hưởng tổng thể tới nguyên nhân có thể kiểm chứng:
+A pragmatic layout progresses from overall impact to verifiable root cause:
 
 ```text
 +------------------------------------------------------------------+
-| Phạm vi: production / vùng / loại recovery / thời gian / data age  |
+| Scope: environment / region / recovery type / time / data age    |
 +------------------------------------------------------------------+
-| API system error | p95 server latency | pending recovery | dữ liệu |
+| API system error | p95 server latency | pending recovery | data  |
 +------------------------------------------------------------------+
-| Lưu lượng và kết quả chính sách | Chú thích deploy/policy/incident |
+| Traffic and policy outcomes   | Deploy / policy / incident notes |
 +------------------------------------------------------------------+
-| Funnel theo cohort và nhánh recovery | Tuổi request đang chờ       |
+| Funnel by cohort & recovery branch | Age of pending requests     |
 +------------------------------------------------------------------+
-| Gửi hướng dẫn | Xác minh bằng chứng | Commit | Thu hồi session      |
+| Instruction delivery | Evidence check | Commit | Session revoke  |
 +------------------------------------------------------------------+
-| Tín hiệu lạm dụng và an toàn | Hàng đợi hỗ trợ/đối soát              |
+| Abuse and safety signals | Support / reconciliation queues       |
 +------------------------------------------------------------------+
-| Database / worker / provider | Telemetry lag và sự kiện bị loại    |
+| Database / worker / provider | Telemetry lag and dropped events  |
 +------------------------------------------------------------------+
 ```
 
-Mỗi panel nên có:
+Each panel should include:
 
-- Tên phản ánh chính xác điều đang đo.
-- Đơn vị và cửa sổ thời gian.
-- Bộ lọc đang áp dụng.
-- Số lượng mẫu hoặc mức bao phủ khi cần.
-- Trạng thái không có dữ liệu.
-- Đường dẫn điều tra hoặc runbook tương ứng.
+- A title reflecting accurately what is measured.
+- Unit and time window.
+- Applied filters.
+- Sample count or coverage where relevant.
+- A no-data state.
+- Link to the corresponding investigation path or runbook.
 
-Không dùng một ô “Recovery health: 99%” nếu người xem không biết mẫu số, loại request và ý nghĩa của phần trăm đó. Một tổng điểm tùy ý có thể che lỗi nghiêm trọng của một bước ít lưu lượng.
+Do not use a "Recovery health: 99%" tile if viewers do not know the denominator, request types, and meaning of that percentage. An arbitrary composite score can hide severe failures in a low-traffic step.
 
-Màu sắc cần đi kèm nhãn hoặc ký hiệu. Trạng thái `UNKNOWN`, thiếu dữ liệu và bình thường phải khác nhau; không biến tất cả thành màu xanh vì chưa ghi nhận lỗi.
+Colors should be paired with labels or symbols. `UNKNOWN`, missing data, and normal must look different; do not turn everything green simply because no errors were recorded.
 
-## 5. Lớp sức khỏe dịch vụ: tốc độ, tải, lỗi và giới hạn
+## 5. Service health layer: speed, load, errors, and limits
 
-Google SRE đề xuất theo dõi bốn nhóm tín hiệu: latency, traffic, errors và saturation. Với recovery, có thể dùng chúng làm nền rồi bổ sung trạng thái nghiệp vụ và an toàn. Xem [Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/).
+Google SRE recommends tracking four golden signals: latency, traffic, errors, and saturation. For recovery, use them as a base and layer business and safety state on top. See [Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/).
 
-| Nhóm panel | Ví dụ trong recovery | Cách đọc |
+| Panel group | Recovery examples | How to read |
 | --- | --- | --- |
-| Traffic | API attempt theo bước và phương thức | Nhu cầu đang tăng ở điểm nào |
-| Latency | p50, p95 và p99 thời gian xử lý phía server | Một nhóm request có đang chậm bất thường |
-| Errors | Timeout, lỗi lưu trữ, lỗi gọi provider và lỗi commit | Dịch vụ có thực hiện được trách nhiệm kỹ thuật |
-| Saturation | Worker bận, pool kết nối, backlog và tuổi job cũ nhất | Nút thắt có đang tích tụ |
+| Traffic | API attempts by step and method | Where demand is growing |
+| Latency | p50, p95, and p99 server processing time | Whether a request group is abnormally slow |
+| Errors | Timeouts, storage errors, provider call errors, commit failures | Whether the service fulfills its technical responsibility |
+| Saturation | Busy workers, connection pools, backlog, oldest job age | Whether bottlenecks are accumulating |
 
-Phân biệt lỗi hệ thống với kết quả chính sách:
+Distinguish system errors from policy outcomes:
 
 ```text
 system_error:
-    không đọc được trạng thái recovery
+    unable to read recovery state
     provider timeout
-    transaction không thể hoàn tất do sự cố hạ tầng
+    transaction failed to complete due to infrastructure outage
 
 policy_outcome:
-    challenge không đúng
-    token hết hạn
-    yêu cầu bị rate limit
-    bằng chứng chưa đủ
-    cần đánh giá bổ sung
+    incorrect challenge
+    expired token
+    rate-limited request
+    insufficient evidence
+    requires additional review
 ```
 
-Các kết quả chính sách vẫn có thể gây trải nghiệm xấu hoặc phản ánh cấu hình sai, nhưng gộp chúng vào lỗi hạ tầng sẽ làm mất khả năng chẩn đoán.
+Policy outcomes can still cause a poor user experience or reflect misconfiguration, but lumping them into infrastructure errors destroys diagnostic clarity.
 
-Cũng không dùng HTTP status làm nguồn duy nhất. Một endpoint trả 200 để tránh lộ sự tồn tại tài khoản vẫn có thể gặp lỗi nội bộ cần được ghi nhận an toàn. Ngược lại, một phản hồi từ chối có chủ đích không nhất thiết là dịch vụ bị hỏng.
+Also do not use HTTP status as the sole source. An endpoint returning 200 to prevent account existence disclosure can still hit internal errors that must be safely recorded. Conversely, an intentional rejection response does not necessarily indicate a broken service.
 
-Phân tích latency theo kết quả. Nếu các request lỗi trả về rất nhanh, trung bình chung có thể giảm trong lúc trải nghiệm thực tế xấu đi. Số mẫu thấp cũng cần được hiển thị cạnh percentile.
+Break down latency by outcome. If failing requests return very quickly, overall average latency can drop right as actual user experience degrades. Sample counts should also be displayed alongside percentiles.
 
-## 6. Funnel theo cohort thay vì chia hai tổng không cùng tập
+## 6. Cohort funnels instead of dividing two mismatched totals
 
-Một funnel recovery có thể gồm:
+A recovery funnel might include:
 
 ```mermaid
 flowchart LR
-    A[Request được tạo] --> B[Challenge được phát hành]
-    B --> C[Bằng chứng đạt yêu cầu]
-    C --> D[Thay đổi bảo mật đã commit]
-    D --> E[Đạt điều kiện kiểm soát session]
-    B --> F[Hết hạn hoặc người dùng dừng]
-    C --> G[Cần hỗ trợ hoặc đánh giá bổ sung]
+    A[Request created] --> B[Challenge issued]
+    B --> C[Evidence accepted]
+    C --> D[Security change committed]
+    D --> E[Session control conditions met]
+    B --> F[Expired or user abandoned]
+    C --> G[Support or additional review needed]
 ```
 
-Đây là mô hình minh họa. Một số nhánh dùng recovery code lưu sẵn không cần gửi email; nhánh identity proofing có thể cần chờ đánh giá. Không ép mọi hành trình qua cùng một chuỗi bước rồi coi bước không áp dụng là thất bại.
+This is an illustrative model. Some branches use pre-saved recovery codes without sending email; identity proofing branches may wait for review. Do not force every journey through the exact same sequence and treat inapplicable steps as failures.
 
-Lỗi tính phổ biến:
+Common calculation mistake:
 
 ```text
-completion_rate = số completion trong 1 giờ / số request tạo trong 1 giờ
+completion_rate = completions in 1 hour / requests created in 1 hour
 ```
 
-Tử số có thể thuộc các request tạo từ giờ trước. Khi lưu lượng biến động, kết quả có thể sai lệch hoặc vượt 100%.
+The numerator may belong to requests created in the previous hour. When traffic fluctuates, the result can be skewed or exceed 100%.
 
-Một chỉ số cohort rõ ràng hơn:
+A clearer cohort metric:
 
 ```text
-C = tập recovery request được tạo trong khoảng [t0, t1)
+C = set of recovery requests created in [t0, t1)
 
 completion_within_H =
-    số request thuộc C hoàn tất trong H kể từ lúc tạo
+    requests in C completed within H of creation
     ------------------------------------------------
-    số request thuộc C đã có đủ H thời gian quan sát
+    requests in C with at least H observation time
 ```
 
-Phải xác định rõ chính sách đối với request chưa có đủ thời gian theo dõi. Có thể chỉ công bố cohort đã trưởng thành, hoặc hiển thị riêng kết quả tạm thời với số lượng còn đang chờ. Không coi request mới tạo vài giây là “đã bỏ cuộc”.
+Clearly define the policy for requests without enough observation time yet. You can publish only matured cohorts, or show interim results alongside the count still pending. Never treat a request created a few seconds ago as "abandoned."
 
-Ví dụ minh họa, với H bằng 30 phút:
+Illustrative example with H = 30 minutes:
 
-| Cohort | Đủ thời gian quan sát | Hoàn tất trong H | Còn thiếu thời gian quan sát |
+| Cohort | Matured observation time | Completed within H | Insufficient observation time |
 | --- | --- | --- | --- |
 | 09:00–09:10 | 100 | 76 | 0 |
-| 10:00–10:10 tại thời điểm 10:15 | Chưa đủ cho toàn bộ cohort | Chưa kết luận | Có request đang chờ |
+| 10:00–10:10 measured at 10:15 | Not yet complete for full cohort | Inconclusive | Pending requests exist |
 
-Ba mươi phút chỉ là tham số minh họa, không phải thời hạn phù hợp cho mọi quy trình. Nhánh hỗ trợ thủ công có thể cần cửa sổ khác.
+Thirty minutes is only an illustrative parameter, not an appropriate deadline for every workflow. Manual support branches may require a different window.
 
-Ngoài tỷ lệ hoàn tất, hiển thị số tuyệt đối, request hết hạn, request bị hủy, request chờ hỗ trợ và phân bố thời gian ở từng bước.
+Beyond completion rate, display absolute counts, expired requests, cancelled requests, support-pending requests, and step-by-step duration distributions.
 
-## 7. Những panel đặc thù cho khôi phục tài khoản
+## 7. Account-recovery-specific panels
 
-### 7.1. Token và challenge
+### 7.1. Tokens and challenges
 
-Theo dõi số lần phát hành, thử dùng, dùng thành công, hết hạn, bị thay thế và bị từ chối do đã tiêu thụ.
+Track counts issued, attempted, successfully used, expired, superseded, and rejected as already consumed.
 
-Một đợt tăng lỗi “đã dùng” có thể do người dùng nhấn lặp, client retry hoặc replay có chủ đích. Dashboard cần liên kết tới dữ liệu điều tra có phân quyền, thay vì tự khẳng định đó là tấn công.
+A spike in "already used" errors can result from double-clicks, client retries, or intentional replay. The dashboard should link to authorized investigation data rather than asserting on its own that it is an attack.
 
-Một tỷ lệ token đúng cao cũng chưa chứng minh an toàn. Nó có thể xuất phát từ một chiến dịch phishing, rò rỉ kênh nhận hoặc thay đổi chính sách làm giảm điều kiện kiểm tra.
+A high valid-token rate does not prove safety either. It could stem from a phishing campaign, leaked delivery channel, or a policy change that lowered verification requirements.
 
-### 7.2. Notification
+### 7.2. Notifications
 
-Tách những mốc sau:
+Separate these milestones:
 
-- Ý định gửi đã được ghi bền vững.
-- Provider đã nhận.
-- Provider báo chuyển phát.
-- Chuyển phát thất bại.
-- Kết quả chưa xác định.
-- Còn yêu cầu đối soát hoặc fallback.
+- Send intent durably recorded.
+- Provider accepted.
+- Provider reported delivery.
+- Delivery failed.
+- Outcome unknown.
+- Pending reconciliation or fallback.
 
-Không dùng “đã chuyển phát” để suy ra “người dùng đã xác minh”. Theo dõi tuổi các notification chưa có kết quả và thời gian còn lại trước khi challenge hết hạn.
+Do not infer "user verified" from "delivered." Track the age of notifications without a final result and the time remaining before the challenge expires.
 
-### 7.3. Identity proofing và hỗ trợ
+### 7.3. Identity proofing and support
 
-Hiển thị backlog theo loại công việc, tuổi hồ sơ cũ nhất, thời gian phản hồi và kết quả đã chuẩn hóa. Phân biệt thời gian xử lý tự động, thời gian chờ nhân sự và thời gian chờ người dùng.
+Display backlog by work type, oldest dossier age, turnaround time, and normalized outcomes. Distinguish automated processing time, staff wait time, and user wait time.
 
-Các hồ sơ đang chờ thường gây ảnh hưởng lớn nhưng chưa tạo một observation “đã hoàn tất”. Vì vậy, chỉ dùng histogram thời gian xử lý của hồ sơ đã xong có thể che backlog đang tăng.
+Pending dossiers often cause major impact without yet producing a "completed" observation. Therefore, relying solely on a processing-time histogram of finished dossiers can hide a growing backlog.
 
-### 7.4. Commit thay đổi bảo mật
+### 7.4. Committing security changes
 
-Theo dõi kết quả commit, xung đột phiên bản, thao tác bị từ chối vì trạng thái thay đổi và các kết quả commit chưa xác định đang cần đối soát.
+Track commit outcomes, version conflicts, operations rejected due to state change, and indeterminate commit outcomes requiring reconciliation.
 
-Đếm completion từ kết quả nghiệp vụ đã commit, không đếm từ lúc bắt đầu method hoặc lúc trả HTTP thành công. Retry nhận lại cùng một receipt không tạo thêm completion.
+Count completions from committed business outcomes, not from method entry or returning HTTP success. Retries returning the same receipt must not produce another completion.
 
-### 7.5. Session sau recovery
+### 7.5. Post-recovery sessions
 
-Hiển thị các công việc thu hồi còn chờ, độ trễ thực thi và sự kiện một thành phần chưa đạt hàng rào phiên bản theo hợp đồng.
+Display pending revocation work, enforcement latency, and events where a component has not yet met the version barrier per contract.
 
-Nếu gateway dùng cache trạng thái session, độ trễ invalidation là một tín hiệu quan trọng. Có sự kiện “đã phát lệnh thu hồi” chưa đủ để kết luận mọi nơi đã từ chối session cũ.
+If a gateway caches session state, invalidation latency is an important signal. An event saying "revocation command issued" is not enough to conclude old sessions are rejected everywhere.
 
-Dashboard phản ánh mức bao phủ của cơ chế đo. Không thấy sự kiện chấp nhận session cũ không tự chứng minh bất biến luôn được giữ, nhất là khi telemetry chỉ lấy mẫu.
+The dashboard reflects the coverage of the measurement mechanism. Seeing no stale-session acceptance events does not prove the invariant always holds, especially when telemetry is sampled.
 
-## 8. Thiết kế metric và truy vấn có thể giải thích
+## 8. Explainable metric and query design
 
-Một bộ tên metric minh họa:
+An illustrative metric set:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `recovery_api_attempts_total` | Counter | API attempt theo bước và kết quả kỹ thuật |
-| `recovery_api_duration_seconds` | Histogram | Thời gian xử lý API phía server |
-| `recovery_transition_total` | Counter | Chuyển trạng thái nghiệp vụ đã được ghi nhận |
-| `recovery_pending_requests` | Gauge | Request đang chờ theo bước |
-| `recovery_oldest_pending_created_timestamp_seconds` | Gauge | Thời điểm tạo request chờ lâu nhất trong nhóm |
-| `recovery_notification_attempts_total` | Counter | Lần gửi theo kênh và kết quả nộp yêu cầu |
-| `recovery_reconciliation_pending` | Gauge | Công việc chưa xác định cần đối soát |
-| `recovery_telemetry_lag_seconds` | Gauge | Độ trễ của pipeline quan sát theo định nghĩa đã công bố |
+| `recovery_api_attempts_total` | Counter | API attempts by step and technical outcome |
+| `recovery_api_duration_seconds` | Histogram | Server-side API processing duration |
+| `recovery_transition_total` | Counter | Recorded business state transitions |
+| `recovery_pending_requests` | Gauge | Pending requests by step |
+| `recovery_oldest_pending_created_timestamp_seconds` | Gauge | Creation timestamp of oldest pending request in group |
+| `recovery_notification_attempts_total` | Counter | Send attempts by channel and submission outcome |
+| `recovery_reconciliation_pending` | Gauge | Indeterminate tasks awaiting reconciliation |
+| `recovery_telemetry_lag_seconds` | Gauge | Observability pipeline lag per published definition |
 
-Counter đo số sự kiện tích lũy; gauge đo trạng thái có thể tăng hoặc giảm. Khi vẽ tốc độ counter, phải xử lý reset do tiến trình khởi động lại. Không dùng tốc độ thay đổi của gauge như thể đó là số request phát sinh.
+Counters measure cumulative events; gauges measure state that can increase or decrease. When plotting counter rates, handle resets from process restarts. Do not use a gauge's rate of change as if it were the incoming request rate.
 
-Prometheus lưu ý rằng mỗi tổ hợp label tạo thêm time series và chi phí tài nguyên. Vì vậy, cần kiểm soát cardinality thay vì đưa mọi ID vào metric. Xem [Instrumentation](https://prometheus.io/docs/practices/instrumentation/).
+Prometheus notes that each label combination adds time series and resource cost. Therefore, control cardinality rather than placing every ID into metrics. See [Instrumentation](https://prometheus.io/docs/practices/instrumentation/).
 
-Các chiều phân tích có thể phù hợp nếu tập giá trị được kiểm soát:
+Dimensions that may be suitable if their value sets are controlled:
 
 ```text
 environment
@@ -255,11 +255,11 @@ outcome_class
 channel
 ```
 
-Tránh dùng account ID, recovery ID, email, số điện thoại, địa chỉ IP hoặc token làm label. Một ID đã hash vẫn có thể tạo cardinality không giới hạn và vẫn có khả năng liên kết hành vi.
+Avoid using account ID, recovery ID, email, phone number, IP address, or token as labels. Even a hashed ID can create unbounded cardinality and still allow behavioral correlation.
 
-Phân tích theo tenant hoặc policy version có nhiều giá trị có thể phù hợp hơn với kho sự kiện hoặc hệ thống phân tích chuyên dụng, có lọc quyền và giới hạn chi phí truy vấn.
+Breakdowns by high-cardinality dimensions like tenant or policy version may fit better in an event store or dedicated analytics system with permission filters and query cost bounds.
 
-Ví dụ truy vấn SQL phân loại kết quả kỹ thuật từ một bảng đã chuẩn hóa:
+Example SQL query classifying technical outcomes from a normalized table:
 
 ```sql
 SELECT
@@ -279,142 +279,142 @@ WHERE observed_at >= :from_time
 GROUP BY step;
 ```
 
-Truy vấn minh họa đếm API attempt, không tính tỷ lệ hoàn tất recovery. Nếu không có mẫu, kết quả tỷ lệ phải là không xác định hoặc không có dữ liệu; không tự gán thành 0% lỗi.
+This illustrative query counts API attempts, not recovery completion rate. If there are no samples, the ratio result must be unknown or no-data; do not default it to 0% errors.
 
-Để tính tuổi request cũ nhất, có thể lấy thời gian hiện tại trừ timestamp tạo của request còn chờ lâu nhất. Khi không còn request, hiển thị “không có request chờ”; khi exporter mất dữ liệu, hiển thị “không biết”. Hai trường hợp này khác nhau.
+To compute oldest request age, subtract the creation timestamp of the oldest pending request from current time. When no requests are pending, display "no pending requests"; when an exporter loses data, display "unknown." Those two cases are different.
 
-## 9. SLI và SLO: đo đúng trách nhiệm của hệ thống
+## 9. SLIs and SLOs: measure the system's true responsibility
 
-Một SLI chỉ có ý nghĩa khi good event và eligible event được định nghĩa rõ.
+An SLI is meaningful only when `good` events and `eligible` events are clearly defined.
 
-Ví dụ SLI xử lý kỹ thuật của một bước:
+Example technical-processing SLI for a step:
 
 ```text
 eligible:
-    các API attempt hợp lệ thuộc phạm vi đã công bố
+    valid API attempts within the published scope
 
 good:
-    attempt kết thúc bằng kết quả kỹ thuật đúng hợp đồng,
-    gồm nhận yêu cầu bền vững hoặc quyết định chính sách hợp lệ
+    attempts ending in a contract-compliant technical outcome,
+    including durable request acceptance or valid policy decision
 
 bad:
-    lỗi hệ thống hoặc vi phạm điều kiện thời gian theo hợp đồng
+    system errors or deadline violations per contract
 ```
 
-Kết quả chính sách từ chối có thể là good event về độ tin cậy kỹ thuật, nhưng vẫn được phân tích riêng về an toàn và trải nghiệm. Không dùng cách phân loại này để che một chính sách sai đang chặn người dùng hợp lệ.
+A policy denial can be a `good` event for technical reliability, yet still analyzed separately for safety and user experience. Do not use this classification to mask a misconfigured policy blocking legitimate users.
 
-Một SLI khác có thể đo thời gian từ khi server nhận lệnh hoàn tất có đủ quyền tới khi có kết quả commit bền vững. Không đưa thời gian người dùng đi tìm thiết bị hoặc chờ bộ phận hỗ trợ vào cùng histogram xử lý server.
+Another SLI can measure time from when the server receives an authorized completion command until durable commit result. Do not put the time a user spends searching for a device or waiting for support into the same server-processing histogram.
 
-Với pipeline bất đồng bộ, cần đo cả kết quả hoàn tất lẫn công việc quá hạn đang chờ. Chỉ đếm những job đã kết thúc có thể khiến hệ thống trông bình thường khi job đang bị kẹt.
+For asynchronous pipelines, measure both completed outcomes and overdue pending work. Counting only finished jobs can make the system look normal while jobs are stuck.
 
-Mỗi SLO cần:
+Every SLO needs:
 
-- Cửa sổ đánh giá.
-- Mục tiêu và phạm vi áp dụng.
-- Nguồn sự kiện.
-- Cách xử lý dữ liệu thiếu.
-- Các ngoại lệ được phê duyệt.
-- Người chịu trách nhiệm và hành động khi vi phạm.
+- Evaluation window.
+- Target and applicable scope.
+- Event source.
+- Missing-data handling.
+- Approved exceptions.
+- Owner and action when violated.
 
-Không lấy một con số như 99,9% từ dịch vụ khác rồi mặc định áp dụng cho mọi bước recovery. Các nhánh tự động và thủ công có trách nhiệm thời gian khác nhau.
+Do not copy a number like 99.9% from another service and apply it by default to every recovery step. Automated and manual branches have different timing responsibilities.
 
-## 10. Tín hiệu an toàn và giới hạn của việc diễn giải
+## 10. Safety signals and interpretation limits
 
-Panel an toàn có thể bao gồm:
+Safety panels may include:
 
-| Tín hiệu | Điều cần tìm hiểu thêm |
+| Signal | What to investigate further |
 | --- | --- |
-| Request tăng đột biến | Chiến dịch lạm dụng, sự cố đăng nhập hay một thay đổi sản phẩm |
-| Rate-limit denial tăng | Đang chặn đúng hành vi hay cấu hình quá chặt |
-| Thử dùng token hết hạn tăng | Chuyển phát chậm, giao diện gây nhầm lẫn hay hành vi tự động |
-| Đổi MFA hoặc passkey tăng sau recovery | Nhu cầu thực tế, thay đổi flow hay hoạt động đáng ngờ |
-| Khiếu nại “không phải tôi” tăng | Mức độ xác nhận sự cố, tác động và độ trễ tiếp nhận |
-| Chênh lệch trước/sau policy | Cùng cohort và loại request có thật sự so sánh được |
+| Request spike | Abuse campaign, login outage, or product change |
+| Rate-limit denials rising | Blocking abusive behavior accurately or overly tight configuration |
+| Expired-token attempts rising | Slow delivery, confusing UI, or automated probing |
+| Post-recovery MFA or passkey changes rising | Real user demand, flow changes, or suspicious activity |
+| "Wasn't me" complaints rising | Confirmed incident severity, impact, and intake lag |
+| Pre/post-policy discrepancy | Whether cohorts and request types are truly comparable |
 
-Chú thích thời điểm deploy, đổi provider, đổi policy và incident lên trục thời gian. Sự trùng thời điểm hỗ trợ khoanh vùng, nhưng chưa chứng minh quan hệ nhân quả.
+Annotate deploys, provider switches, policy updates, and incidents on the timeline. Temporal coincidence helps narrow scope, but does not prove causality.
 
-Các chỉ số an toàn cũng có độ trễ. Một tài khoản bị chiếm đoạt có thể chỉ được báo cáo nhiều giờ hoặc nhiều ngày sau. Tỷ lệ “chưa có khiếu nại” không đồng nghĩa với tỷ lệ “khôi phục an toàn”.
+Safety metrics also carry lag. An account takeover may only be reported hours or days later. A "zero complaints so far" rate does not equal a "safe recovery" rate.
 
-Không tối ưu dashboard chỉ để tăng completion. Nếu giảm điều kiện xác minh làm completion tăng nhưng nguy cơ chiếm đoạt cao hơn, đó không phải cải thiện.
+Do not optimize a dashboard solely to raise completions. If lowering verification checks increases completions while increasing takeover risk, that is not an improvement.
 
-Tương tự, “chặn nhiều hơn” chưa chứng minh chống lạm dụng tốt hơn nếu người dùng hợp lệ bị đẩy vào nhánh mất quyền truy cập. Cần kết hợp kết quả điều tra và phản hồi hỗ trợ đã có căn cứ.
+Similarly, "blocking more" does not prove better abuse defense if legitimate users are pushed into losing access. Combine findings with verified investigations and grounded support feedback.
 
-## 11. Liên kết metrics, log, trace và audit mà không lộ bí mật
+## 11. Link metrics, logs, traces, and audit without exposing secrets
 
-Mỗi nguồn có vai trò riêng:
+Each source has its own role:
 
 ```mermaid
 flowchart TD
-    A[Sự kiện nghiệp vụ đã commit] --> B[Audit và event store]
-    A --> C[Projection và số liệu cohort]
-    D[API và worker telemetry] --> E[Metrics và trace]
-    F[Provider callback đã xác thực] --> B
-    B --> G[Dashboard có phân quyền]
+    A[Committed business events] --> B[Audit and event store]
+    A --> C[Projections and cohort metrics]
+    D[API and worker telemetry] --> E[Metrics and traces]
+    F[Verified provider callbacks] --> B
+    B --> G[Access-controlled dashboards]
     C --> G
     E --> G
-    G --> H[Timeline điều tra theo quyền]
+    G --> H[Authorized investigation timeline]
 ```
 
-Metrics giúp nhận biết xu hướng. Trace giúp theo dõi một lần xử lý qua các thành phần. Audit mô tả sự kiện bảo mật bền vững và ai đã thực hiện hành động.
+Metrics help spot trends. Traces help follow a single execution across components. Audit describes durable security events and who performed an action.
 
-Không dùng một trace được lấy mẫu làm nguồn chuẩn để đếm đầy đủ completion. Một counter tăng sau commit cũng có thể bị thiếu nếu tiến trình dừng trước khi xuất metric. Với báo cáo cần độ chính xác nghiệp vụ, dùng sự kiện bền vững có chống trùng và cơ chế đối soát.
+Do not use sampled traces as the authoritative source for complete completion counts. A post-commit counter can also be lost if a process stops before exporting metrics. For reports needing business accuracy, use durable events with deduplication and reconciliation.
 
-Drill-down nên mang theo phạm vi và khoảng thời gian, rồi chỉ cho người có quyền tra cứu ID cần thiết. Không đặt token hoặc URL khôi phục đầy đủ trong liên kết dashboard.
+Drill-downs should carry scope and time range, and only allow authorized personnel to look up required IDs. Do not place tokens or full recovery URLs in dashboard links.
 
-OWASP khuyến nghị loại bỏ hoặc bảo vệ dữ liệu nhạy cảm như password, access token và giá trị định danh session trong log, đồng thời kiểm soát quyền truy cập dữ liệu ghi nhận. Nguyên tắc này cũng áp dụng cho dữ liệu phía sau dashboard. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends excluding or protecting sensitive data such as passwords, access tokens, and session identifiers in logs, and controlling access to recorded data. The same principle applies to the data backing dashboards. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Thông tin danh tính, tài liệu xác minh và địa chỉ liên hệ chỉ nên xuất hiện khi thật sự cần, trong một chế độ điều tra có quyền riêng. Tránh bảng tổng quan liệt kê hàng loạt người đang gặp sự cố recovery.
+Identity information, verification documents, and contact addresses should appear only when strictly necessary, in an authorized investigation mode. Avoid overview tables listing large numbers of people experiencing recovery issues.
 
-Dashboard mặc định nên chỉ đọc. Các hành động thay MFA, thu hồi session hoặc phê duyệt recovery cần một luồng riêng có xác minh quyền, lý do thao tác và audit; không gắn hành động nhạy cảm vào một ô biểu đồ chỉ vì tiện vận hành.
+Dashboards should be read-only by default. Actions like replacing MFA, revoking sessions, or approving recovery require a separate flow with authorization checks, operation reasons, and auditing; do not attach sensitive actions directly to a chart widget merely for operational convenience.
 
-## 12. Quan sát chính pipeline quan sát
+## 12. Monitor the observability pipeline itself
 
-Một dashboard không có lỗi có thể do collector đã ngừng nhận dữ liệu.
+A dashboard showing zero errors may mean the collector stopped receiving data.
 
-Cần hiển thị:
+Display:
 
-- Thời điểm dữ liệu được cập nhật thành công gần nhất.
-- Độ trễ giữa sự kiện và lúc có thể truy vấn.
-- Số sự kiện bị loại vì schema không hợp lệ.
-- Sự kiện trùng được nhận và xử lý.
-- Độ trễ callback và các sự kiện chờ ánh xạ.
-- Tình trạng scraper, exporter và worker tổng hợp.
-- Phiên bản định nghĩa metric hoặc projection đang áp dụng.
+- Time of the most recent successful data refresh.
+- Latency between event occurrence and query availability.
+- Events dropped due to invalid schemas.
+- Duplicate events received and processed.
+- Callback lag and events awaiting correlation.
+- Health of scrapers, exporters, and aggregation workers.
+- Active version of metric or projection definitions.
 
-Nếu biểu đồ không có mẫu, giữ khoảng trống hoặc nhãn “No data”. Không nội suy thành hoạt động bình thường hoặc tự thay bằng số 0.
+If a chart has no samples, preserve gaps or display a "No data" label. Do not interpolate as normal activity or replace with zero.
 
-Đối với thời gian, ghi nhận rõ thời điểm nghiệp vụ và thời điểm tiếp nhận. Callback đến muộn cần được gán đúng cửa sổ phân tích theo định nghĩa metric; không tùy ý dùng thời gian đến để sửa các cohort đã báo cáo.
+For timestamps, distinguish business time from ingestion time. Late-arriving callbacks must be attributed to the proper analysis window per the metric definition; do not arbitrarily use arrival time to alter already-reported cohorts.
 
-Nếu dùng synthetic monitoring, phân biệt request tổng hợp với người dùng thật. Nó cần tài khoản và đích nhận được kiểm soát, giới hạn tần suất, đồng thời không làm tăng tải hoặc gửi thông báo tới khách hàng ngoài ý muốn. Synthetic thành công ở một nhánh cũng chưa đại diện cho mọi phương thức recovery.
+If using synthetic monitoring, separate synthetic requests from real users. They require controlled accounts and destinations, rate limits, and must not add load or notify customers unintentionally. Synthetic success on one branch also does not represent all recovery methods.
 
-Thời hạn lưu của dữ liệu chi tiết và dữ liệu tổng hợp có thể khác nhau. Xóa một bản ghi khỏi màn hình không đồng nghĩa dữ liệu đã được xóa khỏi cache, bản export hoặc kho log; chính sách lưu giữ cần bao phủ các nơi đó.
+Retention periods of detailed data and aggregated data may differ. Deleting a record from a screen does not mean it has been purged from caches, exports, or log stores; retention policies must cover all those locations.
 
-## 13. Một tình huống đọc dashboard
+## 13. A dashboard reading scenario
 
-Giả sử trong một vùng, số request recovery tăng 40% so với khoảng thời gian tương đương. API latency và lỗi hệ thống chưa thay đổi nhiều, nhưng số challenge hết hạn bắt đầu tăng.
+Suppose in one region, recovery requests jump 40% compared to a comparable period. API latency and system errors have barely changed, yet expired challenges begin rising.
 
-Một cách điều tra:
+An investigation path:
 
-1. Kiểm tra dữ liệu có còn cập nhật và phạm vi đang chọn có đúng không.
-2. Xem request tăng ở phương thức nào, có tách lưu lượng tổng hợp và retry chưa.
-3. Mở panel notification: provider acceptance bình thường nhưng delivery chưa xác định đang tăng.
-4. Xem tuổi notification và callback lag để phân biệt chậm gửi với chậm ghi nhận kết quả.
-5. So sánh cohort đã đủ thời gian quan sát; không kết luận từ cohort vừa tạo.
-6. Đối chiếu thời điểm đổi provider, policy và deploy.
-7. Kiểm tra mức ảnh hưởng và runbook phù hợp trước khi đề xuất biện pháp.
+1. Verify whether data is still fresh and the selected scope is accurate.
+2. Check which recovery methods saw request growth, and verify synthetic traffic and retries are separated.
+3. Open the notification panel: provider acceptance is normal, while indeterminate delivery outcomes are rising.
+4. Inspect notification age and callback lag to distinguish slow sending from slow outcome ingestion.
+5. Compare cohorts with sufficient observation time; do not conclude from a brand-new cohort.
+6. Correlate timestamps of provider changes, policy updates, and deploys.
+7. Assess impact severity and consult the appropriate runbook before proposing mitigations.
 
-Tăng 40% trong ví dụ chỉ là dữ liệu tình huống. Nó không phải ngưỡng cảnh báo chung.
+The 40% increase in this example is strictly scenario data. It is not a universal alert threshold.
 
-Nếu callback pipeline bị chậm nhưng thư vẫn đến, tác động khác với tình huống provider không chuyển phát. Nếu worker queue bị kẹt trước khi gửi, độ tuổi công việc sẽ giúp tìm nút thắt. Không nên xử lý cả ba bằng cách nới thời hạn token hoặc tắt kiểm soát chống lạm dụng.
+If the callback pipeline is lagging while emails still arrive, the impact differs from a provider failing to deliver. If worker queues are stuck before sending, job age helps locate the bottleneck. None of these three should be addressed by extending token lifetimes or disabling anti-abuse controls.
 
-## 14. Đặc tả tối thiểu cho một panel
+## 14. Minimum specification for a panel
 
-Trước khi triển khai, có thể mô tả panel bằng một hợp đồng ngắn:
+Before implementation, a panel can be described by a short contract:
 
 ```yaml
 panel:
-  title: Request đang chờ xác minh quá thời gian quan sát
-  purpose: Phát hiện tích tụ ở bước xác minh
+  title: Requests waiting for verification beyond observation window
+  purpose: Detect accumulation at the verification step
   unit: recovery_request
   source: durable_recovery_projection
   population:
@@ -435,6 +435,6 @@ panel:
   drilldown: authorized_recovery_timeline
 ```
 
-Đây là ví dụ đặc tả nội dung, không phải cấu hình của một sản phẩm dashboard cụ thể.
+This is a content specification example, not the configuration of a specific dashboard product.
 
-Một panel có giá trị khi người xem hiểu dữ liệu đại diện cho điều gì, những giới hạn nào còn tồn tại và cần kiểm tra bước nào tiếp theo. Khi các panel cùng dùng đơn vị đo, phạm vi và định nghĩa nhất quán, dashboard mới có thể hỗ trợ recovery an toàn mà không đánh đổi bảo mật để đạt một tỷ lệ đẹp.
+A panel is valuable when viewers understand what the data represents, what limitations exist, and what step to inspect next. Only when panels share consistent units, scopes, and definitions can dashboards support safe recovery without trading security for prettier metrics.

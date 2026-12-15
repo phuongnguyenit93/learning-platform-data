@@ -1,40 +1,40 @@
-# Patch operation trong SCIM provisioning
+# Patch Operation in SCIM Provisioning
 
-## 1. Patch operation là gì?
+## 1. What Is the Patch Operation?
 
-**SCIM PATCH** là thao tác cập nhật **một phần tài nguyên** trong giao thức **System for Cross-domain Identity Management (SCIM) 2.0**. Thay vì gửi lại toàn bộ bản ghi người dùng hoặc nhóm, hệ thống quản lý danh tính có thể mô tả rõ **thuộc tính cần thêm, xóa hay thay thế**, rồi yêu cầu dịch vụ đích áp dụng thay đổi.
+**SCIM PATCH** is an operation to update **part of a resource** in the **System for Cross-domain Identity Management (SCIM) 2.0** protocol. Instead of resending an entire user or group record, the identity management system can explicitly describe **which attributes to add, remove, or replace**, and ask the target service to apply the changes.
 
-Trong IAM, hai tài nguyên SCIM thường gặp là:
+In IAM, the two common SCIM resources are:
 
-- **`User`:** tài khoản, họ tên, email, trạng thái `active` và các thuộc tính người dùng theo schema.
-- **`Group`:** nhóm và danh sách thành viên `members`, thường được ánh xạ tới quyền trong ứng dụng.
+- **`User`:** account, full name, email, `active` status, and schema-defined user attributes.
+- **`Group`:** group and `members` list, commonly mapped to permissions within an application.
 
-Ví dụ: một nhân viên rời tổ chức. IAM cần vô hiệu hóa tài khoản tại SaaS. Thay vì thay cả hồ sơ, client gửi một PATCH để đặt `active=false`. Khi người dùng chuyển dự án, client có thể PATCH một `Group` để gỡ đúng membership cũ, không xóa cả nhóm và không ảnh hưởng những thành viên khác.
+For example, an employee leaves the organization. IAM needs to disable their account in a SaaS app. Instead of replacing the entire profile, the client sends a PATCH to set `active=false`. When a user transfers projects, the client can PATCH a `Group` to remove only the obsolete membership without deleting the entire group or affecting other members.
 
-**Căn cứ chuẩn:** SCIM 2.0 xác định mô hình tài nguyên trong **RFC 7643** và giao thức thao tác, trong đó có PATCH, trong **RFC 7644**. Khả năng hỗ trợ, ràng buộc schema và hành vi thực tế vẫn cần kiểm tra với từng SCIM service provider.
+**Standards basis:** SCIM 2.0 defines the resource model in **RFC 7643** and protocol operations, including PATCH, in **RFC 7644**. Actual support, schema constraints, and behavior must still be verified with each SCIM service provider.
 
-### 1.1. PATCH phục vụ việc gì trong JML?
+### 1.1. What Does PATCH Serve in JML?
 
-| Giai đoạn | Sự kiện | Ví dụ dùng PATCH |
+| Phase | Event | Example PATCH Usage |
 |---|---|---|
-| **Joiner** | Nhân viên bắt đầu làm việc | Bổ sung thuộc tính, kích hoạt tài khoản, thêm user vào nhóm được duyệt |
-| **Mover** | Đổi phòng ban, vai trò, dự án | Thay thuộc tính, gỡ nhóm cũ, thêm nhóm mới |
-| **Leaver** | Nghỉ việc hoặc kết thúc hợp đồng | Đặt `active=false`, gỡ thành viên khỏi nhóm, thu hồi các entitlement do SCIM quản lý |
-| **Reconciliation** | Trạng thái đích lệch chính sách | Sửa phần dữ liệu sai khác rồi đọc lại trạng thái |
-| **Service account lifecycle** | Đổi owner hoặc kết thúc workload | Chỉnh các thuộc tính/nhóm được provider hỗ trợ, phối hợp vòng đời secret riêng |
+| **Joiner** | Employee starts working | Fill in attributes, activate account, add user to approved groups |
+| **Mover** | Department, role, or project change | Update attributes, remove old groups, add new groups |
+| **Leaver** | Resignation or contract end | Set `active=false`, remove group members, revoke SCIM-managed entitlements |
+| **Reconciliation** | Target state drifts from policy | Fix discrepant data fields, then read back state |
+| **Service account lifecycle** | Owner change or workload retirement | Edit provider-supported attributes/groups; coordinate separate secret lifecycle |
 
-**PATCH là công cụ thực thi một thay đổi dữ liệu, không phải chính sách quyết định ai được cấp quyền.** Chính sách IAM/IGA phải xác định **vì sao** thay đổi được phép trước khi connector gửi request.
+**PATCH is a mechanism to execute a data change, not the policy deciding who gets access.** IAM/IGA policy must determine **why** a change is authorized before the connector sends the request.
 
-## 2. SCIM client, service provider và tài nguyên
+## 2. SCIM Client, Service Provider, and Resources
 
-Một kiến trúc SCIM có thể bao gồm:
+A SCIM architecture may include:
 
-- **Nguồn nghiệp vụ:** HRIS/HCM, hệ thống hợp đồng, sponsor hoặc service catalog.
-- **IAM/IGA:** giải quyết danh tính, áp dụng RBAC/ABAC, kiểm tra SoD, điều phối yêu cầu.
-- **SCIM client / connector:** chuyển trạng thái mong muốn thành yêu cầu theo giao thức SCIM.
-- **SCIM service provider:** dịch vụ đích cung cấp `/Users`, `/Groups` và các chức năng SCIM được hỗ trợ.
-- **Ứng dụng:** sử dụng tài khoản/nhóm/role để cho phép hoặc từ chối truy cập thực tế.
-- **Reconciliation:** đọc lại kết quả, phát hiện lỗi và quyền truy cập tồn dư.
+- **Business source:** HRIS/HCM, contract system, sponsor, or service catalog.
+- **IAM/IGA:** resolves identities, applies RBAC/ABAC, checks SoD, orchestrates requests.
+- **SCIM client / connector:** translates desired state into SCIM protocol requests.
+- **SCIM service provider:** target service exposing `/Users`, `/Groups`, and supported SCIM capabilities.
+- **Application:** uses accounts/groups/roles to allow or deny actual access.
+- **Reconciliation:** reads back outcomes, detects errors, and identifies residual access.
 
 ```mermaid
 flowchart LR
@@ -42,47 +42,47 @@ flowchart LR
     IAM --> C["SCIM client / connector"]
     C -->|"PATCH /Users/{id}"| U["SCIM User resource"]
     C -->|"PATCH /Groups/{id}"| G["SCIM Group resource"]
-    U --> APP["Ứng dụng SaaS / hệ thống đích"]
+    U --> APP["SaaS app / target system"]
     G --> APP
-    APP -->|"GET /Users, /Groups; trạng thái quyền"| R["Readback / reconciliation"]
+    APP -->|"GET /Users, /Groups; permission state"| R["Readback / reconciliation"]
     R --> IAM
     IAM --> AUD["Audit / escalation"]
     R --> AUD
 ```
 
-Các ID trong URI là **ID tài nguyên tại provider**, không mặc nhiên là mã nhân sự hoặc email. Connector cần ánh xạ **identity ID từ IAM** đến **target user ID** và **target group ID** trong đúng tenant.
+IDs in the URI are **provider resource IDs**, not automatically employee numbers or email addresses. The connector must map **IAM identity IDs** to **target user IDs** and **target group IDs** within the right tenant.
 
-### 2.1. PATCH không thay thế SSO
+### 2.1. PATCH Does Not Replace SSO
 
-- **SCIM PATCH**: cập nhật tài khoản và nhóm, tùy mức provider hỗ trợ.
-- **IdP**: xác thực, MFA và chính sách phiên.
-- **SSO/OIDC/SAML**: chuyển kết quả xác thực giữa IdP và ứng dụng.
-- **RBAC/ABAC**: kiểm tra quyền dựa trên role, thuộc tính và ngữ cảnh.
-- **Ứng dụng đích**: thực thi entitlement và quyền dữ liệu.
+- **SCIM PATCH**: updates accounts and groups, depending on provider support.
+- **IdP**: authentication, MFA, and session policy.
+- **SSO/OIDC/SAML**: transfers authentication results between IdP and application.
+- **RBAC/ABAC**: checks permissions based on roles, attributes, and context.
+- **Target application**: enforces entitlements and data permissions.
 
-Một tài khoản được thêm vào nhóm bằng SCIM **không tự động có phiên đăng nhập**. Ngược lại, một người có phiên SSO hợp lệ không mặc nhiên được vào mọi nhóm ứng dụng.
+An account added to a group via SCIM **does not automatically get a login session**. Conversely, a person with a valid SSO session does not automatically belong to every app group.
 
-## 3. PATCH khác POST, PUT và DELETE như thế nào?
+## 3. How Does PATCH Differ from POST, PUT, and DELETE?
 
-| HTTP method | Tác dụng thường gặp trong SCIM | Ví dụ | Lưu ý |
+| HTTP Method | Typical Effect in SCIM | Example | Notes |
 |---|---|---|---|
-| **POST** | Tạo tài nguyên mới trong collection | `POST /Users` | Timeout có thể đã tạo user; retry phải chống trùng |
-| **GET** | Tra cứu tài nguyên hoặc danh sách | `GET /Groups/{id}` | Phục vụ readback và reconciliation |
-| **PUT** | Thay thế/cập nhật tài nguyên theo hợp đồng SCIM | `PUT /Users/{id}` | Cần hiểu quy tắc giữ thuộc tính readOnly và dữ liệu không gửi |
-| **PATCH** | Cập nhật một phần bằng các operation có chỉ định | `PATCH /Users/{id}` | Đặc biệt hữu ích cho thuộc tính và membership |
-| **DELETE** | Xóa tài nguyên theo API provider | `DELETE /Users/{id}` | Không giống disable; phải xét lưu giữ dữ liệu |
+| **POST** | Creates a new resource in a collection | `POST /Users` | Timeouts may have already created the user; retries must prevent duplicates |
+| **GET** | Retrieves a resource or list | `GET /Groups/{id}` | Used for readback and reconciliation |
+| **PUT** | Replaces/updates a resource per SCIM contract | `PUT /Users/{id}` | Must understand rules for preserving readOnly attributes and omitted fields |
+| **PATCH** | Partial update via specified operations | `PATCH /Users/{id}` | Especially useful for attributes and memberships |
+| **DELETE** | Deletes a resource per provider API | `DELETE /Users/{id}` | Not the same as disable; must consider data retention |
 
-**Remove membership qua PATCH không phải DELETE group.** Nếu một nhân viên Leaver, thường phải gỡ **người đó** khỏi nhóm, không gửi `DELETE /Groups/{id}` khiến tất cả thành viên khác bị ảnh hưởng.
+**Removing membership via PATCH is not DELETE group.** If an employee is a Leaver, normally you remove **that person** from the group—do not send `DELETE /Groups/{id}` and disrupt every other member.
 
-### 3.1. Vì sao PATCH tiện cho provisioning?
+### 3.1. Why Is PATCH Convenient for Provisioning?
 
-Giả sử nhóm `finance-readers` có 800 thành viên. Để thêm một người, thay vì đọc toàn bộ nhóm rồi gửi lại cả danh sách qua PUT, client có thể gửi operation **add** đúng member. Cách này giảm dữ liệu phải truyền và giảm một số rủi ro ghi đè danh sách do thao tác đồng thời.
+Suppose the `finance-readers` group has 800 members. To add one person, instead of reading the entire group and sending the whole list back via PUT, the client can send an **add** operation for just that member. This reduces payload size and reduces certain list-overwrite risks from concurrent operations.
 
-Tuy nhiên, **PATCH không tự động tránh mọi race condition**. Cần kiểm tra hỗ trợ version/ETag, ràng buộc thao tác theo tài khoản và đối soát sau thay đổi.
+However, **PATCH does not automatically prevent all race conditions**. Check version/ETag support, per-account operation serialization, and post-change reconciliation.
 
-## 4. Cấu trúc một yêu cầu SCIM PATCH
+## 4. Structure of a SCIM PATCH Request
 
-Một request thường nhắm trực tiếp tới một tài nguyên đã biết:
+A request normally targets a known resource directly:
 
 ```http
 PATCH /scim/v2/Users/target-user-1042 HTTP/1.1
@@ -105,57 +105,57 @@ Accept: application/scim+json
 }
 ```
 
-Trong đó:
+Where:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `PATCH /Users/{id}` | Chỉ định tài nguyên User của provider cần cập nhật |
-| `Authorization` | Chứng minh quyền gọi SCIM API theo cơ chế được cấu hình |
-| `Content-Type: application/scim+json` | Media type của nội dung SCIM |
-| `schemas` | Xác định thông điệp PATCH bằng URN `...:PatchOp` |
-| `Operations` | Danh sách các operation phải xử lý theo thứ tự |
-| `op` | Loại thao tác: `add`, `remove` hoặc `replace` |
-| `path` | Đường dẫn chọn thuộc tính/giá trị; tính bắt buộc tùy operation |
-| `value` | Giá trị mới hoặc tập thuộc tính cần thêm/thay, theo schema |
+| `PATCH /Users/{id}` | Specifies the provider User resource to update |
+| `Authorization` | Proves permission to call the SCIM API per configured mechanism |
+| `Content-Type: application/scim+json` | SCIM content media type |
+| `schemas` | Identifies the PATCH message via URN `...:PatchOp` |
+| `Operations` | List of operations to process in order |
+| `op` | Operation type: `add`, `remove`, or `replace` |
+| `path` | Path selecting the attribute/value; requirement varies by operation |
+| `value` | New value or set of attributes to add/replace, per schema |
 
-Ví dụ sử dụng token và hostname **giả**; không bao giờ đưa token thật vào tài liệu hoặc log.
+The example uses **synthetic** token and hostname values; never place real tokens in documentation or logs.
 
-### 4.1. Các yêu cầu nền tảng
+### 4.1. Baseline Requirements
 
-- Gửi qua **HTTPS/TLS** với xác minh máy chủ và certificate hợp lệ.
-- Dùng **ID đích đã được đối soát**, không ghép URI từ tên/email tự khai báo.
-- Áp dụng quyền connector tối thiểu để chỉ sửa user/group được quản lý.
-- Kiểm tra **khả năng PATCH** và schema của provider trước khi sử dụng.
-- Phân biệt thao tác đã **được server nhận** với quyền đã **có hiệu lực** ở ứng dụng.
+- Send over **HTTPS/TLS** with host and certificate verification.
+- Use **reconciled target IDs**; never build URIs from self-reported names/emails.
+- Apply least-privilege connector permissions to modify only managed users/groups.
+- Check provider **PATCH capabilities** and schemas before using.
+- Distinguish an operation **accepted by the server** from permissions **effective in the application**.
 
-## 5. Ba operation cốt lõi: add, remove, replace
+## 5. The Three Core Operations: add, remove, replace
 
-| Operation | Mục đích | Tình huống |
+| Operation | Purpose | Scenario |
 |---|---|---|
-| **`add`** | Thêm thuộc tính hoặc giá trị vào tài nguyên theo schema | Thêm một thành viên nhóm, bổ sung email hoặc thuộc tính còn thiếu |
-| **`remove`** | Gỡ thuộc tính hoặc giá trị được đường dẫn chỉ định | Gỡ user khỏi nhóm dự án khi Mover/Leaver |
-| **`replace`** | Thay giá trị của thuộc tính/đường dẫn mục tiêu | Đặt `active=false` hoặc thay `department`, `name.familyName` |
+| **`add`** | Adds attributes or values to a resource per schema | Adding a group member, adding a missing email or attribute |
+| **`remove`** | Removes attributes or values selected by path | Removing a user from a project group on Mover/Leaver |
+| **`replace`** | Replaces the value at the target attribute/path | Setting `active=false` or updating `department`, `name.familyName` |
 
-Một PATCH có thể chứa **nhiều operation**. Thứ tự xử lý quan trọng, nhất là khi operation sau phụ thuộc kết quả operation trước.
+A PATCH can contain **multiple operations**. Execution order matters, especially when a later operation depends on an earlier one.
 
-### 5.1. Điều kiện mà schema đặt ra
+### 5.1. Constraints Imposed by Schema
 
-Không phải thuộc tính nào cũng có thể tùy ý sửa:
+Not every attribute can be modified arbitrarily:
 
-- Thuộc tính **readOnly** không thể được thay đổi như trường mutable thông thường.
-- Thuộc tính **immutable** có thể bị giới hạn thay đổi sau khi đã đặt.
-- Thuộc tính **required** phải đáp ứng ràng buộc schema.
-- Thuộc tính **single-valued** khác thuộc tính **multi-valued**.
-- Giá trị phải đúng **kiểu dữ liệu và định dạng**.
-- Extension thuộc tính có thể yêu cầu **schema URI** và quyền quản trị cụ thể.
+- **readOnly** attributes cannot be changed like regular mutable fields.
+- **immutable** attributes may restrict modification once set.
+- **required** attributes must satisfy schema constraints.
+- **single-valued** attributes differ from **multi-valued** attributes.
+- Values must match **data type and format**.
+- Extension attributes may require specific **schema URIs** and administrative permissions.
 
-Provider phải kiểm tra ràng buộc của mình. Client không nên giả định `PATCH` luôn có thể sửa mọi trường mà `GET` trả về.
+Providers must enforce their constraints. Clients must not assume `PATCH` can edit every field returned by `GET`.
 
-## 6. Operation add: thêm thuộc tính hoặc giá trị
+## 6. The add Operation: Adding Attributes or Values
 
-**`add`** được dùng để thêm giá trị theo mục tiêu được chỉ định. Trên thuộc tính nhiều giá trị, trường hợp điển hình là thêm phần tử vào collection.
+**`add`** adds values at the specified target. On multi-valued attributes, the typical case is adding an element to a collection.
 
-### 6.1. Thêm một người vào Group
+### 6.1. Adding One Person to a Group
 
 ```http
 PATCH /scim/v2/Groups/group-project-p1 HTTP/1.1
@@ -179,13 +179,13 @@ Content-Type: application/scim+json
 }
 ```
 
-Ý nghĩa: thêm `target-user-1042` vào tập `members` của `group-project-p1`. Server cần bảo đảm đối tượng đích, ràng buộc kiểu và quyền của connector hợp lệ.
+Meaning: add `target-user-1042` to the `members` set of `group-project-p1`. The server must validate the target object, type constraints, and connector authorization.
 
-**Không xóa hoặc ghi đè danh sách thành viên hiện có** khi mục tiêu chỉ là thêm một người. Phải kiểm tra provider triển khai `members` và `add` đúng như hợp đồng đã công bố.
+**Do not clear or overwrite the existing member list** when the goal is simply to add one person. Verify the provider implements `members` and `add` per its published contract.
 
-### 6.2. Add khi không chỉ rõ path
+### 6.2. Add Without Specifying a Path
 
-Một PATCH có thể biểu diễn nhiều thuộc tính trong `value` khi không cung cấp `path`, phù hợp quy tắc operation:
+A PATCH can express multiple attributes in `value` when `path` is omitted, per operation rules:
 
 ```json
 {
@@ -202,17 +202,17 @@ Một PATCH có thể biểu diễn nhiều thuộc tính trong `value` khi khô
 }
 ```
 
-Ví dụ này chỉ mang tính minh họa. **Việc thuộc tính đã tồn tại và cách hợp nhất giá trị** phụ thuộc ngữ nghĩa `add`, loại thuộc tính và kiểm tra của provider; không tự dùng `add` để ghi đè những trường không được phép.
+This example is illustrative only. **How existing attributes and value merging behave** depends on `add` semantics, attribute type, and provider checks; never misuse `add` to overwrite disallowed fields.
 
-### 6.3. Trùng member hoặc giá trị
+### 6.3. Duplicate Members or Values
 
-Khi retry một yêu cầu `add` sau timeout, có thể member **đã được thêm ở lần trước**. Client nên đọc lại group và so sánh **member ID** thay vì gửi thêm vô hạn. Các provider có thể chuẩn hóa hoặc xử lý trùng giá trị theo schema, nên kết quả an toàn nhất là **đối soát trạng thái cuối**.
+When retrying an `add` request after a timeout, the member may **already have been added in the previous attempt**. The client should re-read the group and compare **member IDs** instead of resending endlessly. Providers may normalize or deduplicate values per schema, so the safest check is **reconciling the final state**.
 
-## 7. Operation remove: gỡ chính xác giá trị
+## 7. The remove Operation: Precisely Removing Values
 
-**`remove`** thường được dùng để gỡ một thuộc tính hoặc các phần tử được chọn bởi `path`. Đây là thao tác quan trọng trong **Mover và Leaver** vì nó hỗ trợ thu hồi membership.
+**`remove`** removes an attribute or elements selected by `path`. This is a vital operation in **Mover and Leaver** because it revokes memberships.
 
-### 7.1. Gỡ đúng một thành viên của Group
+### 7.1. Removing One Exact Group Member
 
 ```http
 PATCH /scim/v2/Groups/group-project-p1 HTTP/1.1
@@ -231,13 +231,13 @@ Content-Type: application/scim+json
 }
 ```
 
-Biểu thức `members[value eq "target-user-1042"]` chỉ định phần tử `members` có `value` khớp user ID đó.
+The expression `members[value eq "target-user-1042"]` targets the `members` element whose `value` matches that user ID.
 
-**Không dùng `"path": "members"` khi mục tiêu chỉ là gỡ một người**: cách đó nhắm tới **toàn bộ thuộc tính membership**, có thể làm mất thành viên khác nếu server cho phép. Càng không gửi DELETE tới Group dùng chung.
+**Never use `"path": "members"` when the goal is removing one person**: that targets **the entire membership attribute**, potentially wiping out all other members if the server permits it. Even worse is sending DELETE to a shared Group.
 
-### 7.2. Gỡ thuộc tính không còn cần
+### 7.2. Removing an Unneeded Attribute
 
-Ví dụ một thuộc tính tùy chọn:
+Example with an optional attribute:
 
 ```json
 {
@@ -251,24 +251,24 @@ Ví dụ một thuộc tính tùy chọn:
 }
 ```
 
-Trước khi thực hiện, client phải kiểm tra `nickName` thuộc schema được hỗ trợ và được phép xóa. Với trường bắt buộc, readOnly hoặc đường dẫn không phù hợp, server có thể trả lỗi.
+Before executing, the client must verify `nickName` belongs to a supported schema and is removable. On required fields, readOnly fields, or invalid paths, the server may return an error.
 
-### 7.3. Nếu phần tử đã không còn tồn tại?
+### 7.3. What If the Element Is Already Absent?
 
-Trong quy trình retry/reconciliation, việc **không thấy membership** có thể là **desired state đã đạt**. Nhưng `404` hoặc lỗi path không tự động chứng minh điều đó: có thể sai Group ID, tenant, user ID hoặc filter. Client phải phân biệt:
+In retry/reconciliation workflows, **seeing the membership is absent** may mean **the desired state is achieved**. Yet a `404` or path error does not automatically prove that: the Group ID, tenant, user ID, or filter might be wrong. The client must verify:
 
-- Tài nguyên đích còn tồn tại và đúng đối tượng.
-- Membership đích đã thực sự vắng mặt.
-- SCIM provider có hỗ trợ bộ lọc `valuePath` tương ứng không.
-- Một rule hoặc connector khác có thể **thêm lại** membership không.
+- The target resource still exists and is the right object.
+- The target membership is genuinely absent.
+- Whether the SCIM provider supports that `valuePath` filter.
+- Whether another rule or connector could **re-add** the membership.
 
-Mục tiêu nghiệp vụ là **quyền được thu hồi**, không phải nhất thiết thu được một mã HTTP cụ thể.
+The business goal is that **access is revoked**, not necessarily receiving one specific HTTP code.
 
-## 8. Operation replace: thay thế giá trị
+## 8. The replace Operation: Replacing Values
 
-**`replace`** dùng để thiết lập giá trị mới cho đường dẫn được chỉ định. Trong JML, trường hợp phổ biến là thay trạng thái tài khoản hoặc thuộc tính nhân sự đã được phép đồng bộ.
+**`replace`** sets a new value at the specified path. In JML, common cases include changing account status or authorized HR attributes.
 
-### 8.1. Vô hiệu hóa tài khoản khi Leaver
+### 8.1. Disabling an Account on Leaver
 
 ```http
 PATCH /scim/v2/Users/target-user-1042 HTTP/1.1
@@ -288,13 +288,13 @@ Content-Type: application/scim+json
 }
 ```
 
-`active` là thuộc tính boolean của SCIM User. Trong nhiều tích hợp, đặt `active=false` biểu thị tài khoản không còn hoạt động. Tuy nhiên **ngữ nghĩa thực thi cụ thể phụ thuộc provider**: ứng dụng có thể còn phiên hoạt động, token độc lập hoặc role local.
+`active` is a SCIM User boolean attribute. In many integrations, setting `active=false` marks the account inactive. However, **exact enforcement semantics depend on the provider**: the app may retain active sessions, independent tokens, or local roles.
 
-**Không khẳng định Leaver đã hoàn tất chỉ từ PATCH `active=false` thành công**.
+**Never declare Leaver complete solely from a successful PATCH `active=false`.**
 
-### 8.2. Thay một thuộc tính con
+### 8.2. Replacing a Sub-Attribute
 
-Đổi họ của user, nếu trường được quản lý và sửa:
+Changing a user's family name, if the field is managed and editable:
 
 ```json
 {
@@ -309,11 +309,11 @@ Content-Type: application/scim+json
 }
 ```
 
-Đường dẫn `name.familyName` chọn thuộc tính con của một **complex attribute**. Khi cập nhật danh tính, cần dùng nguồn có thẩm quyền cho trường đó, không cho dữ liệu tự khai báo vô cớ ghi đè hồ sơ nhân sự.
+The path `name.familyName` selects a sub-attribute of a **complex attribute**. When updating identity fields, rely on the authoritative source for that field—never let unverified self-service data overwrite HR records.
 
-### 8.3. Thay giá trị trong phần tử nhiều giá trị
+### 8.3. Replacing a Value Inside a Multi-Valued Element
 
-Ví dụ sửa email loại `work`:
+Example updating an email of type `work`:
 
 ```json
 {
@@ -328,11 +328,11 @@ Ví dụ sửa email loại `work`:
 }
 ```
 
-Đây là dạng **valuePath** kết hợp **sub-attribute**. Chỉ dùng nếu schema/provider hỗ trợ kiểu biểu thức và tồn tại phần tử phù hợp. Thay email chưa chắc phải đổi ID tài khoản: nên liên kết danh tính bằng ID ổn định thay vì email.
+This combines a **valuePath** with a **sub-attribute**. Use only if the schema/provider supports this expression and a matching element exists. Changing an email does not necessarily mean changing the account ID: link identities by stable IDs rather than emails.
 
-### 8.4. Replace khi không có path
+### 8.4. Replace Without a Path
 
-Một operation có thể truyền object chứa nhiều cặp thuộc tính–giá trị khi bỏ `path`:
+An operation may pass an object of attribute–value pairs while omitting `path`:
 
 ```json
 {
@@ -349,44 +349,44 @@ Một operation có thể truyền object chứa nhiều cặp thuộc tính–g
 }
 ```
 
-Không nên nhầm cách này với **PUT toàn bộ tài nguyên**. Đó vẫn là thao tác PATCH theo những trường được cung cấp, chịu ràng buộc schema và hành vi chuẩn. Với thay đổi nhạy cảm, **path tường minh** thường dễ kiểm tra tác động hơn.
+Do not confuse this form with **a full-resource PUT**. It remains a PATCH operation over the supplied fields, subject to schema constraints and standard behavior. For sensitive changes, an **explicit path** is usually easier to audit for impact.
 
-## 9. Cú pháp path và valuePath
+## 9. Path and valuePath Syntax
 
-`path` cho biết **vùng dữ liệu cần tác động**. SCIM PATCH định nghĩa ngữ pháp đường dẫn riêng, không giống **JSONPath** và cũng không phải URL filesystem.
+`path` indicates **the data target to modify**. SCIM PATCH defines its own path grammar, distinct from **JSONPath** and filesystem URLs.
 
-### 9.1. Các dạng thường gặp
+### 9.1. Common Forms
 
-| Dạng path | Ví dụ | Ý nghĩa |
+| Path Form | Example | Meaning |
 |---|---|---|
-| Attribute | `active` | Thuộc tính top-level |
-| Complex sub-attribute | `name.familyName` | Trường con của thuộc tính phức hợp |
-| Multi-valued attribute | `members` | Danh sách thành viên |
-| Value filter | `members[value eq "target-user-1042"]` | Chọn member theo `value` |
-| Value filter + sub-attribute | `emails[type eq "work"].value` | Chọn email work rồi cập nhật `value` |
-| Extension-qualified path | `urn:...:extension:...:User:department` | Thuộc tính mở rộng có namespace đúng schema |
+| Attribute | `active` | Top-level attribute |
+| Complex sub-attribute | `name.familyName` | Sub-field of a complex attribute |
+| Multi-valued attribute | `members` | Member list |
+| Value filter | `members[value eq "target-user-1042"]` | Selects member by `value` |
+| Value filter + sub-attribute | `emails[type eq "work"].value` | Selects work email, updates `value` |
+| Extension-qualified path | `urn:...:extension:...:User:department` | Extension attribute with exact schema namespace |
 
-Những đường dẫn dùng `urn:...` ở đây là **khái niệm**, không phải chuỗi schema hoàn chỉnh. Khi thao tác extension thật, phải sử dụng **URI schema đã được provider công bố**.
+Paths using `urn:...` here are **conceptual**, not complete schema strings. When operating on real extensions, use the **schema URI published by the provider**.
 
-### 9.2. Filter trong dấu ngoặc vuông
+### 9.2. Filters Inside Square Brackets
 
-`members[value eq "target-user-1042"]` sử dụng phép so sánh `eq` trên sub-attribute `value`.
+`members[value eq "target-user-1042"]` uses `eq` comparison on the `value` sub-attribute.
 
-Cần phân biệt **SCIM PATCH path filter** với query parameter `filter` dùng tìm kiếm `GET /Users?filter=...`. Hai nơi dùng cú pháp liên quan nhưng **khác bối cảnh và mục tiêu**.
+Distinguish **SCIM PATCH path filters** from the `filter` query parameter used in `GET /Users?filter=...`. Both share related syntax yet **serve different contexts and purposes**.
 
-Không lấy một filter tùy ý do người dùng gửi rồi ghép trực tiếp vào path. Ứng dụng phải xác minh định danh, escape chuỗi theo quy tắc SCIM và JSON, cùng giới hạn những thuộc tính được phép chọn.
+Never take an arbitrary user-supplied filter and concatenate it into `path`. The application must validate identifiers, escape strings per SCIM and JSON rules, and restrict selectable attributes.
 
-### 9.3. Hai lớp escaping
+### 9.3. Two Layers of Escaping
 
-Trong request JSON, dấu ngoặc kép bên trong chuỗi path phải escape thành `\"`. Khi tạo path từ user ID có ký tự đặc biệt, còn phải dùng **escaping phù hợp với biểu thức SCIM filter** để tránh thay đổi ý nghĩa bộ lọc.
+Inside a JSON request, double quotes inside the path string must be escaped as `\"`. When building paths from user IDs containing special characters, apply **SCIM filter-compatible escaping** as well so the filter meaning cannot be altered.
 
-Do đó, nên dùng **SCIM SDK hoặc thư viện tạo filter/path** đã được kiểm tra, thay vì nối chuỗi từ thông tin người dùng tùy ý.
+Therefore, use a vetted **SCIM SDK or filter/path builder library**, rather than concatenating arbitrary user strings.
 
-## 10. Một PATCH chứa nhiều operation: thứ tự và tính nguyên tử
+## 10. Multiple Operations in One PATCH: Ordering and Atomicity
 
-Một thông điệp `Operations` có thể chứa **nhiều thao tác theo thứ tự xuất hiện**. Theo quy tắc SCIM PATCH, provider phải áp dụng các operation trong một PATCH theo **thứ tự đã đưa ra** và bảo đảm **tính nguyên tử của request**: nếu một operation lỗi, kết quả PATCH đó không được để lại một phần thay đổi như thể toàn bộ thành công.
+An `Operations` array can contain **multiple operations in order of appearance**. Under SCIM PATCH rules, the provider must apply operations in a single PATCH in **the given order** and preserve **request atomicity**: if one operation fails, that PATCH must not leave partial changes behind as if the whole request succeeded.
 
-Ví dụ cập nhật trạng thái và tên hiển thị trong cùng tài nguyên:
+Example updating status and display name on the same resource:
 
 ```json
 {
@@ -406,51 +406,51 @@ Ví dụ cập nhật trạng thái và tên hiển thị trong cùng tài nguy�
 }
 ```
 
-### 10.1. Giới hạn của tính nguyên tử
+### 10.1. Limits of Atomicity
 
-**Tính nguyên tử chỉ áp dụng trong phạm vi một yêu cầu PATCH tới một tài nguyên theo giao thức.** Nó **không** tạo giao dịch phân tán giữa:
+**Atomicity applies only within a single PATCH request to one resource under the protocol.** It does **not** create a distributed transaction across:
 
-- `PATCH /Users/{id}` và `PATCH /Groups/{id}`.
-- SCIM provider A và SCIM provider B.
-- Directory, IdP, SSO session và ứng dụng SaaS.
-- API cập nhật nhóm và API thu hồi token riêng.
+- `PATCH /Users/{id}` and `PATCH /Groups/{id}`.
+- SCIM provider A and SCIM provider B.
+- Directory, IdP, SSO sessions, and SaaS applications.
+- Group-update APIs and standalone token-revocation APIs.
 
-Ví dụ một Leaver có thể được disable tài khoản thành công nhưng gỡ group ở ứng dụng khác thất bại. Workflow phải ghi **partial success theo hệ thống**, retry và đối soát, không tự rollback bằng cách kích hoạt lại tài khoản đã khóa.
+For example, a Leaver may have their account disabled successfully while removing a group in another app fails. Workflows must record **per-system partial success**, retry, and reconcile—never auto-roll back by re-enabling a locked account.
 
-### 10.2. Đừng nhồi mọi việc vào một PATCH
+### 10.2. Do Not Cram Everything Into One PATCH
 
-Mỗi tài nguyên có ID/đường dẫn riêng. Không thể tạo một request PATCH duy nhất đến một User rồi kỳ vọng nó sửa đồng thời mọi Group và session/token ở các hệ thống khác nhau.
+Each resource has its own ID and path. You cannot send a single PATCH request to one User and expect it to simultaneously update all Groups and sessions/tokens across disparate systems.
 
-Hãy dùng một **bộ điều phối JML có trạng thái**, tạo nhiều thao tác có phụ thuộc rõ và kiểm tra từng kết quả.
+Use a **stateful JML orchestrator** that creates multiple operations with explicit dependencies and verifies each outcome.
 
-## 11. Cách server phản hồi và xác minh kết quả
+## 11. Server Responses and Result Verification
 
-Một provider có thể trả **resource representation** khi thành công hoặc trả trạng thái thành công không có body, tùy hợp đồng giao thức và khả năng hỗ trợ.
+A provider may return the **resource representation** on success or a bodyless success status, depending on the protocol contract and capabilities.
 
-Các tình huống thường cần phân biệt:
+Situations to distinguish:
 
-- `200 OK` với tài nguyên sau cập nhật.
-- `204 No Content` nếu provider hỗ trợ phản hồi không body theo đặc tả và hành vi cấu hình.
-- Một thao tác được chấp nhận nhưng việc **phân quyền trong ứng dụng** còn có độ trễ xử lý hoặc đồng bộ.
-- Lỗi validation, authorization, version conflict hoặc giới hạn tốc độ.
+- `200 OK` with updated resource.
+- `204 No Content` if the provider supports bodyless responses per specification and configured behavior.
+- Request accepted while **in-app authorization** incurs processing or sync latency.
+- Validation, authorization, version conflict, or rate-limit errors.
 
-**Không lấy HTTP `2xx` làm bằng chứng tuyệt đối rằng quyền đã đổi trong mọi phiên và mọi ứng dụng.** Cần kiểm tra trạng thái mục tiêu đúng cách.
+**Never treat HTTP `2xx` as absolute proof that permissions changed across all sessions and applications.** Verify the target state properly.
 
-### 11.1. Phân biệt ba cấp độ hoàn tất
+### 11.1. Distinguishing Three Completion Levels
 
-| Trạng thái trong IAM | Điều đã biết | Điều chưa được chứng minh |
+| State in IAM | What Is Known | What Is Not Yet Proven |
 |---|---|---|
-| `SENT` | Connector đã gửi yêu cầu | Provider đã áp dụng thay đổi |
-| `APPLIED` | Provider xác nhận thao tác phù hợp hợp đồng | Quyền hiệu lực ở toàn ứng dụng/phiên đã cập nhật |
-| `VERIFIED` | Đã đọc/kiểm tra lại trạng thái trong phạm vi kiểm soát | Những hệ thống ngoài phạm vi hoặc token không quan sát được cũng đã an toàn |
+| `SENT` | Connector dispatched the request | Provider applied the change |
+| `APPLIED` | Provider confirmed the operation per contract | Effective permissions across apps/sessions updated |
+| `VERIFIED` | Re-read/checked state within control scope | Out-of-scope systems or unobservable tokens are also safe |
 
-Hệ thống nên ghi rõ phạm vi kiểm chứng `VERIFIED`: ví dụ **SCIM group membership verified**, không đánh đồng với **all sessions revoked**.
+Systems should explicitly record the `VERIFIED` scope: e.g., **SCIM group membership verified**, never equating it with **all sessions revoked**.
 
-## 12. Xử lý lỗi SCIM PATCH
+## 12. Handling SCIM PATCH Errors
 
-Server có thể trả mã HTTP và **SCIM Error** với schema tương ứng, chẳng hạn URN `urn:ietf:params:scim:api:messages:2.0:Error`. Các trường lỗi có thể gồm `status`, `detail` và `scimType` theo tình huống.
+The server may return an HTTP status and a **SCIM Error** with its schema, such as URN `urn:ietf:params:scim:api:messages:2.0:Error`. Error fields can include `status`, `detail`, and `scimType` depending on the situation.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -464,42 +464,42 @@ Content-Type: application/scim+json
 }
 ```
 
-Đây là một **thông điệp ví dụ**, không phải đảm bảo provider sẽ trả `scimType` đúng như vậy trong mọi trường hợp.
+This is an **example message**, not a guarantee that every provider returns that exact `scimType` in all cases.
 
-### 12.1. Bảng xử lý lỗi
+### 12.1. Error-Handling Table
 
-| HTTP hoặc dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| HTTP or Symptom | Possible Cause | Handling |
 |---|---|---|
-| `400` / `invalidPath` | Path/filter sai hoặc provider không hỗ trợ | Kiểm tra cú pháp, schema và khả năng provider |
-| `400` / `invalidValue` | Giá trị không hợp lệ với schema | Sửa dữ liệu nguồn hoặc mapping; không retry nguyên payload |
-| `401` | Credential hết hạn hoặc xác thực API thất bại | Làm mới token an toàn; không lặp vô hạn |
-| `403` | Connector không đủ quyền sửa tài nguyên | Điều tra authorization/scope, không bỏ kiểm soát |
-| `404` | User/Group ID sai, tài nguyên đã xóa hoặc chưa xuất hiện | Đối soát target ID và trạng thái trước khi quyết định |
-| `409` | Xung đột ràng buộc, uniqueness hoặc trạng thái | Truy vấn đích, xác minh chính xác chủ thể |
-| `412` | Điều kiện phiên bản/`If-Match` không còn khớp | Đọc lại phiên bản và tính lại thay đổi |
-| `429` | Vượt rate limit | Tôn trọng `Retry-After` nếu hợp lệ, dùng backoff+jitter |
-| `500/502/503/504` | Lỗi đích tạm thời | Retry có giới hạn, kiểm tra kết quả chưa biết |
-| Timeout / mất kết nối | Không rõ request đã áp dụng hay chưa | **Readback trước retry** nếu thao tác có tác dụng phụ |
-| `2xx` nhưng quyền chưa đổi | App xử lý bất đồng bộ hoặc có role riêng | Reconcile quyền thực tế, không đánh dấu hoàn tất toàn phần |
+| `400` / `invalidPath` | Wrong path/filter or unsupported by provider | Inspect syntax, schema, and provider capabilities |
+| `400` / `invalidValue` | Value violates schema | Fix source data or mapping; do not retry raw payload |
+| `401` | Expired credential or failed API auth | Refresh token securely; do not loop infinitely |
+| `403` | Connector lacks rights to edit resource | Investigate authz/scopes; do not bypass controls |
+| `404` | Wrong User/Group ID, deleted resource, or not yet visible | Reconcile target ID and state before deciding |
+| `409` | Constraint, uniqueness, or state conflict | Query target; verify exact subject |
+| `412` | Version/`If-Match` condition mismatch | Re-read version and recompute change |
+| `429` | Rate limit exceeded | Honor valid `Retry-After`, use backoff+jitter |
+| `500/502/503/504` | Transient target error | Bounded retry; inspect unknown outcomes |
+| Timeout / connection loss | Unclear whether request was applied | **Readback before retry** if operation has side effects |
+| `2xx` yet permissions unchanged | App processes asynchronously or has separate roles | Reconcile effective permissions; do not mark fully complete |
 
-Không nên retry mù một request `add` khi server đã thêm member nhưng phản hồi bị mất; cũng không bỏ qua một lỗi `403` bằng cách cấp cho connector quyền quản trị toàn tenant.
+Never blindly retry an `add` request when the server already added the member and only the response was lost; likewise, never fix a `403` error by giving the connector tenant-wide admin privileges.
 
-## 13. Concurrency control và ETag/If-Match
+## 13. Concurrency Control and ETag/If-Match
 
-Hai worker IAM hoặc một quản trị viên ứng dụng có thể cùng sửa một tài nguyên. Nếu không kiểm soát cạnh tranh, thao tác dựa trên dữ liệu cũ có thể ghi đè cập nhật mới.
+Two IAM workers or an application admin may edit the same resource concurrently. Without concurrency control, an operation built on stale data can overwrite newer updates.
 
-SCIM có thể cung cấp **version của resource** và hỗ trợ **ETag/If-Match** theo năng lực provider.
+SCIM can provide **resource versions** and support **ETag/If-Match** depending on provider capabilities.
 
-### 13.1. Ví dụ ý tưởng
+### 13.1. Conceptual Example
 
-1. Client đọc `GET /Groups/group-project-p1`.
-2. Provider trả phiên bản trong `meta.version` hoặc ETag theo hợp đồng.
-3. Client tính PATCH gỡ đúng một thành viên dựa trên trạng thái vừa đọc.
-4. Client gửi `If-Match` với phiên bản mà provider cho phép sử dụng.
-5. Nếu tài nguyên đã thay đổi và điều kiện không còn hợp lệ, provider có thể trả `412 Precondition Failed`.
-6. Client **đọc lại** và tính lại diff, không lặp nguyên request không kiểm tra.
+1. Client reads `GET /Groups/group-project-p1`.
+2. Provider returns version in `meta.version` or ETag per contract.
+3. Client computes a PATCH removing one specific member based on the observed state.
+4. Client sends `If-Match` with the version permitted by the provider.
+5. If the resource changed and the condition fails, the provider may return `412 Precondition Failed`.
+6. Client **re-reads** and recomputes the diff rather than blindly repeating the request.
 
-Ví dụ header **giả định**:
+**Hypothetical** header example:
 
 ```http
 PATCH /scim/v2/Groups/group-project-p1 HTTP/1.1
@@ -519,101 +519,101 @@ If-Match: "version-18"
 }
 ```
 
-Giá trị ETag trong ví dụ chỉ minh họa; phải **dùng chính xác giá trị và cơ chế conditional request mà provider công bố**, có thể khác định dạng trong ví dụ.
+The ETag value above is illustrative only; **use the exact conditional request mechanism and value published by the provider**, which may differ in format.
 
-### 13.2. Không chỉ dựa vào If-Match
+### 13.2. Do Not Rely Only on If-Match
 
-Không phải mọi provider đều hỗ trợ versioning hoặc kiểm tra đồng thời như nhau. Cần kết hợp:
+Not every provider supports versioning or identical concurrency checks. Combine:
 
-- Hàng đợi hoặc khóa theo `identity_id` / `target_account_id` nếu phù hợp.
-- `source_version` của HRIS/IGA để ngăn tác vụ cũ chạy sau tác vụ mới.
-- API version/ETag khi có.
-- **Readback và reconciliation** sau thao tác.
-- Cảnh báo khi cùng một membership bị add/remove liên tục do hai nguồn quản lý.
+- Per-`identity_id` / `target_account_id` queues or locks where appropriate.
+- HRIS/IGA `source_version` to prevent stale tasks from running after newer ones.
+- API version/ETag when available.
+- **Readback and reconciliation** after operations.
+- Alerts when the same membership is repeatedly added/removed due to dual-source management.
 
-## 14. Idempotency và retry khi PATCH bị timeout
+## 14. Idempotency and Retries When PATCH Times Out
 
-Trong hệ thống phân tán, một request có thể **đã áp dụng thành công nhưng client không nhận được phản hồi**. Điều này đặc biệt quan trọng với membership và sự kiện Leaver.
+In distributed systems, a request may **succeed on the server while the client receives no response**. This is particularly critical for memberships and Leaver events.
 
-### 14.1. Desired-state thay vì “gửi lại cho đến khi 200”
+### 14.1. Desired-State Instead of “Resend Until 200”
 
-Giả sử IAM muốn bảo đảm user không còn thuộc `project-p1-readers`:
+Suppose IAM must ensure a user is no longer in `project-p1-readers`:
 
-1. Gửi PATCH `remove`.
-2. Kết nối timeout.
-3. Đọc lại `Group` và membership tại provider khi có thể.
-4. Nếu user **đã không còn** trong nhóm, ghi trạng thái mục tiêu đạt.
-5. Nếu vẫn còn, xác định lỗi tạm thời, version và chính sách trước khi retry.
-6. Nếu group không truy cập được hoặc kết quả mơ hồ, giữ trạng thái `UNKNOWN/RETRY_PENDING` và cảnh báo theo rủi ro.
+1. Send PATCH `remove`.
+2. Connection times out.
+3. Re-read `Group` and memberships from the provider when possible.
+4. If the user is **already absent** from the group, record target state achieved.
+5. If still present, check transient error, version, and policy before retrying.
+6. If the group is unreachable or outcome is ambiguous, keep `UNKNOWN/RETRY_PENDING` and alert per risk.
 
-Đây là cách diễn đạt **ensure absent** hoặc **ensure present**, giúp retry an toàn hơn việc phát lại event một cách mù quáng.
+This expresses **ensure absent** or **ensure present**, making retries far safer than blindly replaying events.
 
-### 14.2. Các thuộc tính có mức retry khác nhau
+### 14.2. Attributes Have Different Retry Safety
 
-- `replace active=false` thường có **đích trạng thái rõ ràng**, dễ đối soát.
-- `remove members[value eq "..."]` có thể idempotent ở mức **trạng thái mong muốn**, nhưng response khi phần tử đã vắng mặt có thể khác nhau tùy provider.
-- `add members` cần tránh thành viên trùng, mapping sai và quyền được gán từ nhiều nguồn.
-- `replace` một giá trị dựa trên nguồn cũ có thể trở nên **sai** nếu HRIS/IGA đã cập nhật phiên bản mới.
-- Tạo credential/secret qua API khác không được coi là an toàn để retry chỉ vì quy trình SCIM có các thao tác cập nhật idempotent.
+- `replace active=false` typically has a **clear target state**, easy to reconcile.
+- `remove members[value eq "..."]` can be idempotent at the **desired-state** level, though provider responses when the element is already absent may vary.
+- `add members` must avoid duplicate members, wrong mappings, and multi-source grants.
+- `replace` using stale source data can become **wrong** if HRIS/IGA already published a newer version.
+- Creating credentials/secrets via another API must not be assumed retry-safe merely because SCIM update steps are idempotent.
 
-### 14.3. Backoff và ngân sách retry
+### 14.3. Backoff and Retry Budgets
 
-Khi gặp `429` hoặc lỗi server tạm thời, retry nên sử dụng:
+When encountering `429` or transient server errors, retries should apply:
 
-- Exponential backoff có **jitter**.
-- Tôn trọng `Retry-After` nếu server cung cấp và giá trị phù hợp.
-- Giới hạn lần thử/tổng thời gian.
-- Cảnh báo khi quá deadline, nhất là với thu hồi Leaver.
-- **Dead-letter/exception queue** có owner và khả năng xử lý lại sau khi khắc phục.
-- Kiểm tra **desired state hiện hành** mỗi lần chuẩn bị phát lại.
+- Exponential backoff with **jitter**.
+- Honoring `Retry-After` if supplied by the server with a reasonable value.
+- Bounded attempt count / total duration.
+- Alerts when deadlines expire, especially for Leaver revocations.
+- **Dead-letter/exception queues** with an owner and replay capability after remediation.
+- Checking **current desired state** before every replay attempt.
 
-## 15. Khả năng SCIM của provider: kiểm tra trước khi triển khai
+## 15. Provider SCIM Capabilities: Check Before Deploying
 
-SCIM có phần chuẩn và phần tính năng do từng provider công bố/hỗ trợ. Không được viết connector dựa trên giả định **mọi ứng dụng hỗ trợ PATCH đầy đủ**.
+SCIM includes standard parts and provider-advertised/supported parts. Never write connectors assuming **every application supports full PATCH**.
 
-### 15.1. Các mục cần xác minh
+### 15.1. Items to Verify
 
-| Hạng mục | Câu hỏi triển khai |
+| Item | Implementation Question |
 |---|---|
-| **SCIM version** | Provider hỗ trợ SCIM 2.0 hay biến thể/vendor API? |
-| **Patch support** | Endpoint có hỗ trợ PATCH không, và hỗ trợ `add/remove/replace` tới thuộc tính nào? |
-| **Group support** | Có hỗ trợ `/Groups`, `members` và lọc theo member ID không? |
-| **Schema discovery** | Có `/Schemas` và `/ResourceTypes`, extension nào được hỗ trợ? |
-| **ServiceProviderConfig** | Provider công bố những chức năng như PATCH, filter, bulk, ETag ở mức nào? |
-| **Versioning** | Có ETag và conditional update không? |
-| **Readback** | Có thể `GET` lại User/Group và quan sát role thực tế không? |
-| **Rate limit** | Có `429`, `Retry-After`, quota riêng theo tenant không? |
-| **Asynchronous behavior** | Khi nào thay đổi thực sự tới ứng dụng và session? |
-| **Permissions** | Token connector có được sửa nhóm, tài khoản và tenant mục tiêu không? |
-| **Error behavior** | Lỗi path, conflict, noTarget và validation được trả theo hợp đồng nào? |
+| **SCIM version** | Does the provider support SCIM 2.0 or a variant/vendor API? |
+| **Patch support** | Does the endpoint support PATCH, and `add/remove/replace` on which attributes? |
+| **Group support** | Does it support `/Groups`, `members`, and filtering by member ID? |
+| **Schema discovery** | Are `/Schemas` and `/ResourceTypes` exposed, and which extensions are supported? |
+| **ServiceProviderConfig** | To what extent are PATCH, filter, bulk, and ETag advertised? |
+| **Versioning** | Are ETag and conditional updates supported? |
+| **Readback** | Can you `GET` User/Group back and observe actual roles? |
+| **Rate limits** | Are there `429`, `Retry-After`, or per-tenant quotas? |
+| **Asynchronous behavior** | When do changes actually reach the app and sessions? |
+| **Permissions** | Is the connector token authorized to edit the target groups, accounts, and tenant? |
+| **Error behavior** | Under what contract are path, conflict, noTarget, and validation errors returned? |
 
-`ServiceProviderConfig` là nguồn thông tin discovery hữu ích nếu provider triển khai; cần kiểm tra **bằng chứng từ API hoặc tài liệu của đích**, không chỉ suy từ tên sản phẩm.
+`ServiceProviderConfig` is a useful discovery source when implemented; verify **evidence from the target's API or docs**, not just the product name.
 
-### 15.2. Nếu provider không hỗ trợ PATH phức tạp
+### 15.2. When a Provider Does Not Support Complex Paths
 
-Một số ứng dụng có thể hỗ trợ thay `active` nhưng không hỗ trợ valuePath như `members[value eq "..."]`. Khi đó:
+Some applications support changing `active` but do not support valuePaths like `members[value eq "..."]`. In that case:
 
-- Không tự biến thao tác **remove one member** thành **replace toàn bộ group** nếu chưa đánh giá race và tính đúng.
-- Sử dụng endpoint/chức năng mà provider chính thức hỗ trợ.
-- Nếu cần đọc toàn bộ nhóm và cập nhật có điều kiện, phải có kiểm soát version/đồng thời thích hợp.
-- Nếu không thể tự động an toàn, chuyển workflow có owner, SLA và xác minh sau khi xử lý.
+- Never convert **remove one member** into **replace the whole group** without evaluating races and correctness.
+- Use the endpoints/features officially supported by the provider.
+- If reading the entire group and performing a conditional update is needed, enforce appropriate version/concurrency control.
+- If safe automation is impossible, route to an owned workflow with SLAs and post-action verification.
 
-## 16. PATCH cho Joiner: cấp quyền đúng thời điểm
+## 16. PATCH for Joiner: Granting Access at the Right Time
 
-Ví dụ nhân viên mới **An** có `worker_id=W-1042` và được phê duyệt tham gia dự án P1 từ ngày 01/12.
+Example: new employee **An** has `worker_id=W-1042` and is approved to join project P1 starting 01/12.
 
-### 16.1. Các bước trước khi PATCH
+### 16.1. Pre-PATCH Steps
 
-1. HRIS xác nhận quan hệ và **ngày hiệu lực**.
-2. Identity proofing liên kết đúng người với danh tính IAM.
-3. IAM/IGA tính role và entitlement nền từ **RBAC/ABAC**.
-4. Chủ sở hữu tài nguyên phê duyệt quyền bổ sung nếu cần.
-5. SCIM connector tìm đúng **target user ID** và **group ID**.
-6. Chỉ khi điều kiện có hiệu lực được đáp ứng mới gửi lệnh cấp group tương ứng.
+1. HRIS confirms the relationship and **effective date**.
+2. Identity proofing binds the right person to the IAM identity.
+3. IAM/IGA computes baseline roles and entitlements from **RBAC/ABAC**.
+4. Resource owners approve additional permissions if required.
+5. SCIM connector locates the exact **target user ID** and **group ID**.
+6. Only once effective conditions are satisfied does it dispatch the group grant command.
 
-### 16.2. Cấp group bằng add
+### 16.2. Granting a Group with add
 
-Connector thực thi:
+Connector executes:
 
 ```json
 {
@@ -630,26 +630,26 @@ Connector thực thi:
 }
 ```
 
-Đích là `PATCH /Groups/group-project-p1`. Sau đó connector phải **đọc lại** membership và, nếu có khả năng, entitlement thực tế ở app P1.
+Target is `PATCH /Groups/group-project-p1`. Afterward, the connector must **read back** membership and, where possible, effective entitlements in app P1.
 
-### 16.3. Pre-provisioning không tự cấp quyền
+### 16.3. Pre-Provisioning Does Not Automatically Grant Access
 
-Tài khoản có thể được tạo trước ngày bắt đầu, nhưng **cấp nhóm nghiệp vụ sớm** có thể cho người chưa có hiệu lực truy cập tài liệu. IAM cần tách **account exists** với **access enabled**, theo chính sách và ngày hiệu lực.
+An account can be created before the start date, but **granting business groups early** can expose documents to someone not yet active. IAM must separate **account exists** from **access enabled** per policy and effective date.
 
-## 17. PATCH cho Mover: thêm quyền mới, thu hồi quyền cũ
+## 17. PATCH for Mover: Adding New Permissions, Revoking Old Ones
 
-Giả sử người dùng chuyển từ dự án P1 sang P2, và hai dự án dùng các Group khác nhau.
+Suppose a user transfers from project P1 to P2, and the two projects use different Groups.
 
-**Desired state** sau chuyển:
+**Desired state** after transfer:
 
-- Không còn trong `group-project-p1` nếu không có assignment hợp lệ khác.
-- Thuộc `group-project-p2` nếu có phê duyệt và đã đến ngày hiệu lực.
-- Giữ các quyền nền vẫn còn căn cứ.
-- Không có xung đột SoD với các quyền tài chính/quản trị.
+- Absent from `group-project-p1` unless another valid assignment exists.
+- Member of `group-project-p2` if approved and past the effective date.
+- Retain still-justified baseline permissions.
+- No SoD conflicts with financial/administrative permissions.
 
-### 17.1. Hai PATCH trên hai tài nguyên
+### 17.1. Two PATCH Requests on Two Resources
 
-Đầu tiên, gỡ khỏi P1:
+First, remove from P1:
 
 ```json
 {
@@ -663,9 +663,9 @@ Giả sử người dùng chuyển từ dự án P1 sang P2, và hai dự án d�
 }
 ```
 
-Gửi tới `PATCH /Groups/group-project-p1`.
+Sent to `PATCH /Groups/group-project-p1`.
 
-Sau khi đã xử lý yêu cầu cấp quyền P2 theo policy:
+Once P2 access request is processed per policy:
 
 ```json
 {
@@ -680,58 +680,58 @@ Sau khi đã xử lý yêu cầu cấp quyền P2 theo policy:
 }
 ```
 
-Gửi tới `PATCH /Groups/group-project-p2`.
+Sent to `PATCH /Groups/group-project-p2`.
 
-**Đây là hai request riêng**, nên không có giao dịch nguyên tử chung. Phải theo dõi kết quả của từng nhóm, xử lý thứ tự theo SoD và xác minh quyền hiệu lực.
+**These are two separate requests**, so there is no shared atomic transaction. Track each group's outcome, enforce SoD ordering, and verify effective permissions.
 
-### 17.2. Quyền chồng lấn có thời hạn
+### 17.2. Time-Bound Overlapping Access
 
-Nếu nghiệp vụ cho phép giữ quyền P1 thêm hai ngày để bàn giao, cần có **ngoại lệ được phê duyệt, owner và thời hạn**. IAM không nên tự bỏ lệnh gỡ P1 vô hạn chỉ vì đã thêm được P2.
+If the business approves keeping P1 access for two extra days for handover, require an **approved exception, owner, and expiration date**. IAM must not indefinitely skip removing P1 simply because P2 was added.
 
-## 18. PATCH cho Leaver: disable và gỡ membership
+## 18. PATCH for Leaver: Disabling and Removing Membership
 
-Leaver là bối cảnh nhạy cảm vì quyền không còn hợp lệ phải được thu hồi theo SLA và rủi ro.
+Leaver is sensitive because invalid permissions must be revoked within SLA and risk bounds.
 
-### 18.1. Một quy trình offboarding
+### 18.1. An Offboarding Workflow
 
-1. Nhận sự kiện Leaver có thẩm quyền từ HRIS/VMS/sponsor.
-2. Xác minh identity ID, nguồn, thời điểm hiệu lực và các quan hệ còn hoạt động.
-3. **Disable IdP** hoặc chặn đăng nhập theo chính sách.
-4. PATCH tài khoản SaaS `active=false` nếu provider hỗ trợ.
-5. PATCH các nhóm để **gỡ membership** khi cần, không xóa nhóm dùng chung.
-6. Thu hồi role gán trực tiếp, local account, PAT/API key và credential độc lập theo phạm vi.
-7. Xử lý session và refresh/access token theo cơ chế hệ thống hỗ trợ.
-8. Đọc lại trạng thái User/Group và entitlement ở từng đích.
-9. Ghi `VERIFIED` hoặc ngoại lệ chưa xử lý theo từng ứng dụng.
+1. Receive authoritative Leaver event from HRIS/VMS/sponsor.
+2. Verify identity ID, source, effective timestamp, and remaining active relationships.
+3. **Disable IdP** or block sign-in per policy.
+4. PATCH SaaS account `active=false` if supported by provider.
+5. PATCH groups to **remove membership** as needed without deleting shared groups.
+6. Revoke directly assigned roles, local accounts, PATs/API keys, and standalone credentials within scope.
+7. Handle sessions and refresh/access tokens via system-supported mechanisms.
+8. Read back User/Group state and entitlements at each target.
+9. Record `VERIFIED` or open exceptions per application.
 
-### 18.2. Vấn đề token còn hiệu lực
+### 18.2. The Active Token Problem
 
-**SCIM PATCH không phải giao thức thu hồi token.** Đặt `active=false` hoặc gỡ Group không tự sửa nội dung JWT đã phát hành, không tự hủy mọi session cookie của app hoặc OAuth refresh token.
+**SCIM PATCH is not a token revocation protocol.** Setting `active=false` or removing a Group does not alter already-issued JWTs, destroy app session cookies, or revoke OAuth refresh tokens.
 
-Đối với quyền nhạy cảm, cần phối hợp IdP, SSO, token revocation, session termination, API gateway hoặc điểm kiểm tra quyền phù hợp. Không tuyên bố **“Leaver hoàn tất”** chỉ từ một PATCH thành công.
+For sensitive permissions, coordinate IdP, SSO, token revocation, session termination, API gateways, or authorization enforcement points. Never declare **“Leaver complete”** from a single successful PATCH.
 
-### 18.3. Khi có nhiều quan hệ
+### 18.3. When Multiple Relationships Exist
 
-Nếu một người chấm dứt assignment P1 nhưng vẫn còn hợp đồng P2, không tự gửi `active=false` cho **tài khoản chung** khi tài khoản đó vẫn được phép tồn tại. Tính lại tập quyền theo **toàn bộ quan hệ hợp lệ** trước khi chọn action.
+If a person ends assignment P1 yet still holds contract P2, do not blindly send `active=false` to **the shared account** while that account remains justified. Recompute permissions across **all valid relationships** before selecting actions.
 
-## 19. Chống stale event: không cấp lại quyền sau Leaver
+## 19. Preventing Stale Events: Never Re-Grant Access After Leaver
 
-Một lỗi phổ biến trong hệ thống có retry:
+A common bug in systems with retries:
 
-1. Joiner gửi PATCH `add member` cho P1 nhưng connector timeout.
-2. HRIS phát sự kiện Leaver hoặc hủy gia nhập.
-3. IAM disable tài khoản và gỡ quyền.
-4. Worker cũ retry `add member` của Joiner.
-5. User bị **cấp lại membership** sau khi quan hệ đã kết thúc.
+1. Joiner sends PATCH `add member` for P1, and the connector times out.
+2. HRIS emits a Leaver or hire-cancellation event.
+3. IAM disables the account and revokes permissions.
+4. An old worker retries the Joiner `add member`.
+5. The User is **re-added to membership** after their relationship ended.
 
-Cách phòng ngừa:
+Prevention:
 
-- Gắn mỗi tác vụ với `identity_id`, `source_event_id`, `source_version` và `effective_at`.
-- Đọc **trạng thái có thẩm quyền hiện hành** trước khi retry.
-- Tính lại **desired groups** từ assignment còn hợp lệ.
-- Đánh dấu job cũ `SUPERSEDED` nếu không còn nhu cầu.
-- Không tin thứ tự queue là đủ khi các API đích xử lý bất đồng bộ.
-- Sau Leaver, đối soát lần cuối để phát hiện membership được thêm lại.
+- Tag every task with `identity_id`, `source_event_id`, `source_version`, and `effective_at`.
+- Read **current authoritative state** before retrying.
+- Recompute **desired groups** from valid assignments.
+- Mark stale jobs `SUPERSEDED` when no longer needed.
+- Never trust queue ordering alone when target APIs process asynchronously.
+- After Leaver, run final reconciliation to detect re-added memberships.
 
 ```mermaid
 sequenceDiagram
@@ -743,103 +743,103 @@ sequenceDiagram
     HR->>IAM: Joiner approved (version 10)
     IAM->>Q: ADD member P1, source v10
     Q->>SCIM: PATCH Group ADD
-    SCIM--xQ: Timeout / không rõ kết quả
+    SCIM--xQ: Timeout / unknown outcome
     HR->>IAM: Leaver / cancelled (version 11)
     IAM->>SCIM: ENSURE inactive + REMOVE memberships
-    IAM->>Q: Đánh dấu grant v10 không còn hợp lệ
+    IAM->>Q: Mark grant v10 obsolete
     Q->>IAM: Retry v10?
-    IAM-->>Q: SUPERSEDED, không ADD
-    IAM->>SCIM: GET User / Group để đối soát
-    SCIM-->>IAM: Trạng thái thực tế
-    IAM->>IAM: VERIFIED hoặc cảnh báo quyền tồn dư
+    IAM-->>Q: SUPERSEDED, do not ADD
+    IAM->>SCIM: GET User / Group to reconcile
+    SCIM-->>IAM: Actual state
+    IAM->>IAM: VERIFIED or alert residual access
 ```
 
-## 20. Thuộc tính nhiều giá trị và nhóm lồng nhau
+## 20. Multi-Valued Attributes and Nested Groups
 
-SCIM Group có trường `members` nhưng ứng dụng có thể còn các cách cấp quyền khác nhau.
+SCIM Groups have a `members` field, yet applications may grant access in multiple ways.
 
-### 20.1. Direct membership
+### 20.1. Direct Membership
 
-`members` thường thể hiện thành viên trực tiếp của Group SCIM. PATCH xóa đúng `members[value eq "..."]` chỉ tác động một quan hệ cụ thể.
+`members` typically represents direct members of a SCIM Group. PATCH removing `members[value eq "..."]` affects only that specific relationship.
 
-### 20.2. Nested/dynamic group
+### 20.2. Nested/Dynamic Groups
 
-Tùy nền tảng, quyền có thể đến từ:
+Depending on the platform, access can come from:
 
-- Nhóm lồng nhau, trong đó Group là thành viên của Group khác.
-- Nhóm động tính từ thuộc tính account.
-- Mapping group từ IdP sang role SaaS.
-- Role gán trực tiếp tại ứng dụng ngoài Group SCIM.
-- Chính sách ABAC dựa trên department, project và tenant.
-- Token/session chứa claim đã phát hành trước khi thay đổi.
+- Nested groups, where a Group is a member of another Group.
+- Dynamic groups computed from account attributes.
+- Group mappings from the IdP to SaaS roles.
+- Roles assigned directly in the application outside SCIM Groups.
+- ABAC policies based on department, project, and tenant.
+- Tokens/sessions carrying claims issued before the change.
 
-Vì vậy **một PATCH gỡ membership không chắc gỡ được mọi đường cấp quyền**. Khi thiết kế Leaver hoặc Mover, reconciliation cần đối chiếu quyền hiệu lực theo khả năng của đích.
+Therefore, **a PATCH removing membership may not remove every access path**. When designing Leaver or Mover, reconciliation must inspect effective entitlements per target capabilities.
 
-### 20.3. Cẩn thận với ownership của Group
+### 20.3. Be Careful with Group Ownership
 
-Một group có thể do **SCIM client A** quản lý, còn ứng dụng giữ các thành viên hoặc role nội bộ từ nguồn khác. Không nên tự PATCH gỡ những membership không thuộc phạm vi quản trị nếu chính sách nguồn chưa xác nhận. Trường hợp tranh chấp ownership phải được xử lý qua governance.
+A group may be managed by **SCIM client A** while the app maintains internal members or roles from another source. Never PATCH to remove out-of-scope memberships unless source policy confirms ownership. Ownership conflicts must be resolved through governance.
 
-## 21. Account linking, externalId và tránh nhầm người
+## 21. Account Linking, externalId, and Avoiding Misidentification
 
-SCIM User thường có `id` do provider quản lý và có thể có `externalId` do client dùng để liên kết đối tượng. Đây là các khái niệm khác nhau:
+A SCIM User usually has a provider-managed `id` and may have a client-used `externalId` for object correlation. These are distinct concepts:
 
-| Trường / ID | Ai cấp hoặc quản lý? | Mục đích |
+| Field / ID | Who Assigns or Manages? | Purpose |
 |---|---|---|
-| `worker_id` | HRIS/HCM | Định danh nghiệp vụ trong nguồn nhân sự |
-| `identity_id` | IAM/IGA | Liên kết chủ thể và các account |
-| `id` của SCIM User | Service provider | Định danh tài nguyên User tại đích |
-| `externalId` | SCIM client theo hợp đồng mapping | Hỗ trợ đối chiếu tài nguyên từ bên quản lý |
-| `userName` | Theo policy và schema provider | Tên tài khoản, có thể thay đổi hoặc tái sử dụng |
-| Email | Nguồn hồ sơ phù hợp | Thuộc tính liên lạc, không phải ID bất biến |
+| `worker_id` | HRIS/HCM | Business identifier in HR source |
+| `identity_id` | IAM/IGA | Links subject and accounts |
+| SCIM User `id` | Service provider | Target User resource identifier |
+| `externalId` | SCIM client per mapping contract | Helps correlate resources from managing side |
+| `userName` | Per provider policy and schema | Account name; mutable or recyclable |
+| Email | Appropriate profile source | Contact attribute, not an immutable ID |
 
-**Không mặc định `externalId` được mọi provider bảo đảm duy nhất theo mọi tenant**, và không ghép user chỉ vì email trùng. Cần ràng buộc:
+**Never assume `externalId` is guaranteed globally unique across all tenants by every provider**, and never merge users merely because emails match. Enforce:
 
-- Đúng tenant/environment.
-- Đúng User ID/Group ID.
-- Quan hệ account–identity có nguồn và lịch sử rõ ràng.
-- Quy trình xử lý rehire, đổi email, chuyển pháp nhân và các account trùng.
+- Exact tenant/environment.
+- Exact User ID/Group ID.
+- Clear source and history for account–identity relationships.
+- Workflows for rehires, email changes, legal entity transfers, and duplicate accounts.
 
-Nếu không xác định chắc tài khoản đích, **không gửi PATCH có tác dụng thay quyền**.
+Without confirmed target account identity, **never send a PATCH that alters permissions**.
 
-## 22. Bảo mật khi vận hành SCIM PATCH
+## 22. Security in Operating SCIM PATCH
 
-SCIM connector thường có quyền tạo, cập nhật hoặc disable nhiều user. Nếu bị chiếm, nó có thể gây cấp thừa quyền hoặc gián đoạn hàng loạt.
+SCIM connectors typically hold permissions to create, update, or disable many users. If compromised, they can cause over-provisioning or mass outages.
 
-### 22.1. Bảo vệ kết nối và credential
+### 22.1. Protecting Connections and Credentials
 
-- Bắt buộc HTTPS/TLS đúng cấu hình, xác minh certificate và hostname.
-- Dùng OAuth bearer token, mTLS hoặc cơ chế đã được provider hỗ trợ và doanh nghiệp phê duyệt.
-- Lưu secret tại secret manager; không đưa token vào source code, ticket, queue hoặc log.
-- Giới hạn token theo **scope, tenant, quyền và tuổi thọ** thích hợp.
-- Rà soát quyền connector định kỳ; không cấp role admin toàn bộ hệ thống khi chỉ cần sửa một tập user/group.
+- Enforce properly configured HTTPS/TLS with certificate and hostname validation.
+- Use OAuth bearer tokens, mTLS, or provider-supported enterprise-approved methods.
+- Store secrets in a secret manager; never place tokens in source code, tickets, queues, or logs.
+- Limit tokens by appropriate **scope, tenant, permissions, and lifetime**.
+- Review connector permissions periodically; never grant system-wide admin roles when managing only a subset of users/groups.
 
-### 22.2. Chống thao tác nhầm đích
+### 22.2. Preventing Mis-Targeted Operations
 
-Trước mỗi PATCH cần kiểm tra:
+Before every PATCH, check:
 
-1. **Nguồn nghiệp vụ có thẩm quyền** và thời điểm hiệu lực.
-2. **Identity mapping** và target resource ID.
-3. **Tenant** và URL đã được cho phép.
-4. **Loại thao tác** có nằm trong danh mục được tự thực thi không.
-5. **Phê duyệt** cấp quyền nhạy cảm và kiểm tra SoD.
-6. **Version** của nguồn, policy và resource nếu có.
-7. **Giới hạn thay đổi hàng loạt**, tránh một rule sai disable hàng nghìn tài khoản.
+1. **Authoritative business source** and effective time.
+2. **Identity mapping** and target resource ID.
+3. Authorized **tenant** and URL.
+4. Whether the **operation type** is allowed for automated execution.
+5. **Approvals** for sensitive grants and SoD checks.
+6. **Versions** of source, policy, and resource if available.
+7. **Bulk change limits** to prevent a bad rule from disabling thousands of accounts.
 
-Không cho client tự cung cấp raw SCIM path tùy ý để thay một Group khác hoặc thuộc tính nhạy cảm. Cần bảo vệ chống **broken object-level authorization** tại lớp API.
+Never let clients supply arbitrary raw SCIM paths to alter another Group or sensitive attribute. Guard against **broken object-level authorization** at the API layer.
 
-### 22.3. Data minimization và audit
+### 22.3. Data Minimization and Auditing
 
-Chỉ đọc và thay những thuộc tính cần thiết. Không lưu token bearer, mật khẩu, secret hay hồ sơ HR nhạy cảm trong request log. Khi cần debug, dùng `operation_id`, ID được phép, code lỗi, policy version và kết quả đã redaction.
+Read and modify only required attributes. Never store bearer tokens, passwords, secrets, or sensitive HR records in request logs. When debugging, use `operation_id`, allowed IDs, error codes, policy versions, and redacted outcomes.
 
-## 23. Sửa lệch tự động bằng PATCH và reconciliation
+## 23. Automated Drift Remediation with PATCH and Reconciliation
 
-Trong **Account reconciliation**, IAM so sánh:
+In **Account reconciliation**, IAM compares:
 
-- **Desired state:** quyền/tài khoản được phép theo HRIS/IGA và các ngoại lệ còn hiệu lực.
-- **Observed state:** giá trị User/Group/role thực tế tại SCIM provider và ứng dụng.
-- **Drift:** khác biệt có ý nghĩa cần đánh giá.
+- **Desired state:** accounts/permissions allowed by HRIS/IGA and active exceptions.
+- **Observed state:** actual User/Group/role values at the SCIM provider and application.
+- **Drift:** meaningful discrepancies requiring evaluation.
 
-Ví dụ:
+Example:
 
 ```text
 Desired:
@@ -857,56 +857,56 @@ Plan:
   Verify target state; review remaining tokens/roles separately
 ```
 
-### 23.1. Không tự sửa mọi khác biệt
+### 23.1. Do Not Auto-Fix Every Discrepancy
 
-Một thuộc tính địa chỉ có thể khác do ứng dụng sở hữu bản địa; một role có thể là ngoại lệ đã duyệt; một account không có HR record có thể là service account. Vì vậy auto-remediation chỉ nên áp dụng khi:
+An address attribute may differ because the app owns it natively; a role might be an approved exception; an account without an HR record might be a service account. Therefore, apply auto-remediation only when:
 
-- Source, ownership và account mapping chắc chắn.
-- Có đủ phê duyệt.
-- Policy cho phép action.
-- Không làm thay đổi quyền của người khác.
-- Có readback và khả năng xử lý lỗi.
+- Source, ownership, and account mapping are certain.
+- Required approvals exist.
+- Policy authorizes the action.
+- Other people's permissions will not be altered.
+- Readback and error handling are in place.
 
-### 23.2. Kiểm soát dao động
+### 23.2. Controlling Oscillation
 
-Nếu SCIM client A gỡ người dùng khỏi group trong khi connector B liên tục thêm lại, hệ thống sẽ **dao động**. Cần điều tra ownership, rule nhóm động, nguồn dữ liệu và thứ tự đồng bộ; không retry remove vô hạn.
+If SCIM client A removes a user from a group while connector B continuously re-adds them, the system will **oscillate**. Investigate ownership, dynamic group rules, data sources, and sync ordering—never retry removals infinitely.
 
-## 24. Ví dụ xuyên suốt: nhân viên chuyển phòng rồi nghỉ việc
+## 24. End-to-End Example: Employee Transfers Departments, Then Departs
 
-Giả sử **Linh** có `worker_id=W-1042` trong HRIS, `identity_id=I-1042` trong IAM và `id=target-user-1042` trong SaaS báo cáo.
+Suppose **Linh** has `worker_id=W-1042` in HRIS, `identity_id=I-1042` in IAM, and `id=target-user-1042` in the reporting SaaS.
 
-### Giai đoạn A — Joiner
+### Phase A — Joiner
 
-Ngày bắt đầu 01/12, Linh được duyệt sử dụng báo cáo của dự án P1. IAM:
+Effective 01/12, Linh is approved to use reports for project P1. IAM:
 
-1. Xác minh identity proofing và quan hệ hợp lệ.
-2. Liên kết account SaaS đúng ID.
-3. Kiểm tra RBAC/ABAC và phê duyệt role đọc P1.
-4. Gửi PATCH `add` Linh vào `group-project-p1`.
-5. Đọc lại group; ghi kết quả đã xác minh.
+1. Verifies identity proofing and valid employment relationship.
+2. Links the SaaS account to the exact ID.
+3. Checks RBAC/ABAC and P1 reader role approval.
+4. Sends PATCH `add` for Linh to `group-project-p1`.
+5. Reads back the group; records verified outcome.
 
-### Giai đoạn B — Mover
+### Phase B — Mover
 
-Linh chuyển sang dự án P2. HRIS cập nhật assignment và ngày hiệu lực. IAM tính rằng quyền P1 hết căn cứ, quyền P2 đã được phê duyệt.
+Linh moves to project P2. HRIS updates assignment and effective date. IAM computes P1 access has lost justification and P2 access is approved.
 
-- PATCH `remove` đúng Linh khỏi Group P1.
-- PATCH `add` Linh vào Group P2.
-- Kiểm tra SoD, giới hạn quyền chồng lấn theo thời hạn được duyệt nếu có.
-- Đọc lại membership tại cả hai group; kiểm tra quyền local ứng dụng.
+- PATCH `remove` Linh specifically from Group P1.
+- PATCH `add` Linh to Group P2.
+- Checks SoD and limits any overlapping transition window if approved.
+- Reads back memberships in both groups; checks local app permissions.
 
-### Giai đoạn C — Leaver
+### Phase C — Leaver
 
-Linh nghỉ việc. HRIS xác nhận thời điểm hiệu lực. IAM:
+Linh leaves the organization. HRIS confirms the effective timestamp. IAM:
 
-- Disable đăng nhập IdP theo chính sách.
-- PATCH `active=false` tại SaaS.
-- Gỡ membership Group P2 và các group còn gắn với quan hệ đã kết thúc.
-- Xử lý phiên, token và credential độc lập bằng cơ chế riêng.
-- Đối soát quyền hiệu lực ở các hệ thống.
+- Disables IdP login per policy.
+- Sends PATCH `active=false` to SaaS.
+- Removes Group P2 membership and other groups tied to the ended relationship.
+- Handles standalone sessions, tokens, and credentials via separate mechanisms.
+- Reconciles effective permissions across systems.
 
-Nếu PATCH Group P2 timeout, IAM **không mặc định đã thất bại**; nó kiểm tra lại Group. Nếu membership còn tồn tại, tạo retry có kiểm soát và cảnh báo. Nếu đã vắng mặt, có thể coi trạng thái mục tiêu ở Group P2 đã đạt.
+If PATCH on Group P2 times out, IAM **does not assume failure**; it re-reads the Group. If membership remains, trigger bounded retry and alert. If already absent, target state for Group P2 can be marked achieved.
 
-### 24.1. Kết quả audit minh họa
+### 24.1. Illustrative Audit Outcome
 
 ```json
 {
@@ -926,95 +926,95 @@ Nếu PATCH Group P2 timeout, IAM **không mặc định đã thất bại**; n�
 }
 ```
 
-Bản ghi chỉ xác minh **Group membership**; audit của session/token và các hệ thống khác phải được theo dõi riêng.
+This record verifies **Group membership** only; audits of sessions/tokens and other systems must be tracked separately.
 
-## 25. Bảng kiểm soát triển khai cho ứng dụng đích
+## 25. Deployment Control Table for Target Applications
 
-Trước khi bật SCIM PATCH tự động trong production, đội IAM có thể lập checklist:
+Before enabling automated SCIM PATCH in production, the IAM team can establish a checklist:
 
-| Hạng mục | Cần xác nhận |
+| Item | Must Confirm |
 |---|---|
-| **API capability** | Provider hỗ trợ PATCH, Users, Groups, valuePath nào? |
-| **Identity mapping** | Có target user/group ID và tenant đúng, không dựa email đơn lẻ? |
-| **Schema** | Thuộc tính mutable, required, multi-valued và extension đã rõ? |
-| **Permission** | Connector có quyền tối thiểu phù hợp? |
-| **Data ownership** | Ai là source of truth cho từng thuộc tính/membership? |
-| **JML events** | Có `effective_at`, source version và quy trình hủy sự kiện? |
-| **Approvals** | Quyền đặc quyền/SoD cần duyệt trước khi add? |
-| **Concurrency** | Có version/If-Match, xử lý `412` và race? |
-| **Retry** | Có readback khi timeout, backoff, budget và escalation? |
-| **Observability** | Có đọc lại User/Group và quyền hiệu lực ứng dụng? |
-| **Session/token** | Có kênh thu hồi độc lập cho Leaver? |
-| **Partial failures** | Mỗi đích có trạng thái VERIFIED/PENDING/FAILED riêng? |
-| **Change safety** | Có dry-run, hạn mức batch và kill switch? |
-| **Audit/privacy** | Log không chứa bearer token hoặc PII không cần thiết? |
+| **API capability** | Which PATCH, Users, Groups, and valuePaths does the provider support? |
+| **Identity mapping** | Are target user/group IDs and tenants accurate without relying solely on email? |
+| **Schema** | Are mutable, required, multi-valued, and extension attributes clear? |
+| **Permissions** | Does the connector hold appropriate least-privilege permissions? |
+| **Data ownership** | Who is the source of truth for each attribute/membership? |
+| **JML events** | Are `effective_at`, source versions, and event cancellation flows handled? |
+| **Approvals** | Are approvals and SoD checked before adding privileged access? |
+| **Concurrency** | Are version/If-Match, `412` handling, and races covered? |
+| **Retries** | Are readback on timeout, backoff, budgets, and escalation implemented? |
+| **Observability** | Are User/Group readbacks and effective app permissions checked? |
+| **Sessions/tokens** | Is there an independent revocation channel for Leaver? |
+| **Partial failures** | Does each target track separate VERIFIED/PENDING/FAILED states? |
+| **Change safety** | Are dry-run, batch caps, and a kill switch available? |
+| **Audit/privacy** | Are logs free of bearer tokens and unnecessary PII? |
 
-## 26. Các tình huống kiểm thử quan trọng
+## 26. Critical Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| `replace active=false` với User hợp lệ | Account chuyển sang trạng thái đích; readback đạt |
-| `add members` vào Group đúng tenant | Chỉ thêm user được duyệt; không làm mất thành viên cũ |
-| `remove members[value eq "..."]` | Chỉ gỡ đúng member; các thành viên khác giữ nguyên |
-| Replace `name.familyName` | Thuộc tính được thay theo schema, những trường khác không bị sửa trái ý |
-| Replace `emails[type eq "work"].value` | Đúng phần tử work được xử lý khi provider hỗ trợ |
-| `remove "members"` ngoài ý định | Bị kiểm tra kế hoạch chặn do tác động cả nhóm |
-| Thiếu `schemas` hoặc PatchOp URN không hợp lệ | Provider trả lỗi validation phù hợp |
-| `op` không nằm trong add/remove/replace | Request bị từ chối |
-| Path không hỗ trợ hoặc sai cú pháp | Không thay đổi tài nguyên ngoài dự kiến |
-| Ghi vào thuộc tính readOnly/immutable sai policy | Thao tác bị từ chối theo schema |
-| Nhiều operation, một operation lỗi | Request không để lại cập nhật nửa chừng theo tính nguyên tử SCIM |
-| `If-Match` phiên bản cũ | Không ghi đè; client đọc lại và tính diff |
-| SCIM Group không hỗ trợ PATCH/valuePath | Connector chuyển phương án hỗ trợ hoặc xử lý ngoại lệ |
-| Timeout sau `add` nhưng user đã là member | Readback phát hiện và không tạo tác dụng phụ trùng |
-| Timeout sau `remove` nhưng user đã vắng mặt | Readback xác nhận desired state đạt |
-| `429` có `Retry-After` | Retry có giới hạn theo rate limit |
-| `403` do connector thiếu quyền | Không retry vô hạn hoặc tăng đặc quyền tùy tiện |
-| Sự kiện Joiner cũ retry sau Leaver | Không cấp lại group, job bị superseded |
-| Mover có hai assignment hợp lệ | Chỉ gỡ những quyền không còn bất kỳ căn cứ nào |
-| App còn role direct sau gỡ group | Không đánh dấu thu hồi mọi entitlement hoàn tất |
-| `active=false` nhưng app session còn | Tiếp tục xử lý phiên/token theo policy và khả năng đích |
-| `externalId` trùng hoặc email đổi | Không tự ghép nhầm user |
-| Service account thiếu HR record | Kiểm tra service catalog/CMDB, không tự disable |
-| Hai connector cùng quản lý group | Phát hiện dao động, ownership conflict |
-| Log SCIM PATCH chứa bearer token | Redact và kiểm tra quyền truy cập log |
-| Ứng dụng xử lý cập nhật bất đồng bộ | Chờ/truy vấn readback, không tuyên bố VERIFIED quá sớm |
+| `replace active=false` on valid User | Account transitions to target state; readback passes |
+| `add members` to Group in right tenant | Only approved user added; existing members preserved |
+| `remove members[value eq "..."]` | Only exact member removed; remaining members untouched |
+| Replace `name.familyName` | Attribute updated per schema; unrelated fields untouched |
+| Replace `emails[type eq "work"].value` | Exact work element updated when supported by provider |
+| Accidental `remove "members"` | Blocked by plan guard due to group-wide impact |
+| Missing `schemas` or invalid PatchOp URN | Provider returns appropriate validation error |
+| `op` outside add/remove/replace | Request rejected |
+| Unsupported path or invalid syntax | No unintended resource modification |
+| Writing readOnly/immutable attribute violating policy | Operation rejected per schema |
+| Multiple operations, one fails | Request leaves no partial update per SCIM atomicity |
+| `If-Match` stale version | No overwrite; client re-reads and recomputes diff |
+| SCIM Group lacks PATCH/valuePath support | Connector switches to supported path or opens exception |
+| Timeout after `add` when user already member | Readback detects presence; no duplicate side effects |
+| Timeout after `remove` when user already absent | Readback confirms desired state achieved |
+| `429` with `Retry-After` | Bounded retry honoring rate limit |
+| `403` due to missing connector rights | No infinite retry or arbitrary privilege escalation |
+| Old Joiner retries after Leaver | Does not re-grant group; job marked superseded |
+| Mover with two valid assignments | Removes only permissions lacking any remaining basis |
+| App retains direct role after group removal | Do not mark all entitlement revocation complete |
+| `active=false` yet app session remains | Continue handling sessions/tokens per policy and target capabilities |
+| Duplicate `externalId` or email change | Never auto-link wrong user |
+| Service account lacks HR record | Check service catalog/CMDB; do not auto-disable |
+| Two connectors managing same group | Detect oscillation and ownership conflict |
+| SCIM PATCH log contains bearer token | Redact and audit log access permissions |
+| App processes updates asynchronously | Wait/poll readback; do not declare VERIFIED prematurely |
 
-## 27. Những hiểu lầm phổ biến
+## 27. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “PATCH là sửa bất kỳ trường nào trong User” | Chỉ các trường/path được schema và provider cho phép |
-| “PATCH giống PUT nhưng payload nhỏ hơn” | PATCH mang danh sách operation và ngữ nghĩa cập nhật từng phần |
-| “`remove members` chỉ xóa một người” | Path `members` nhắm thuộc tính membership; phải dùng valuePath để chọn đúng người |
-| “Có PATCH là mọi app đều hỗ trợ Group membership” | Phải kiểm tra capabilities riêng của provider |
-| “Một PATCH nhiều operation đảm bảo mọi hệ thống cùng cập nhật” | Tính nguyên tử chỉ trong một request tới một tài nguyên |
-| “Nhận HTTP 200 là token bị thu hồi” | SCIM không tự quản lý mọi session/token |
-| “Add group là tự cấp quyền hợp lệ” | Phải có role mapping, approval, RBAC/ABAC và SoD |
-| “Gỡ group ở SCIM là hết mọi quyền” | Còn role direct, nested/dynamic group hoặc session cũ |
-| “Retry PATCH luôn an toàn” | Event có thể cũ, kết quả timeout chưa rõ, provider có hành vi riêng |
-| “Email hoặc userName là khóa bất biến” | Phải dùng target ID và liên kết danh tính đáng tin |
-| “`externalId` được mọi SaaS bảo đảm unique toàn cục” | Không mặc nhiên; phải xác định phạm vi/hợp đồng mapping |
-| “Leaver chỉ cần `active=false`” | Còn IdP, SSO, phiên, token, credential và quyền ngoài SCIM |
-| “PATCH sửa lỗi nguồn HRIS” | PATCH sửa trạng thái đích; nguồn có thẩm quyền phải được xử lý riêng |
+| “PATCH lets you edit any field in User” | Only fields/paths permitted by schema and provider |
+| “PATCH is like PUT with a smaller payload” | PATCH carries an operation list with partial-update semantics |
+| “`remove members` deletes only one person” | Path `members` targets the entire membership attribute; use valuePath to select one person |
+| “Having PATCH means every app supports Group membership” | Check provider-specific capabilities |
+| “One multi-operation PATCH atomically updates all systems” | Atomicity applies only to one request on one resource |
+| “Receiving HTTP 200 means tokens are revoked” | SCIM does not automatically manage all sessions/tokens |
+| “Adding a group automatically grants valid permissions” | Requires role mapping, approvals, RBAC/ABAC, and SoD |
+| “Removing a SCIM group removes all permissions” | Direct roles, nested/dynamic groups, or old sessions may remain |
+| “Retrying PATCH is always safe” | Events may be stale, timeouts ambiguous, and providers behave differently |
+| “Email or userName is an immutable key” | Use target IDs and trusted identity links |
+| “`externalId` is guaranteed globally unique by every SaaS” | Not by default; define scope/mapping contract |
+| “Leaver only needs `active=false`” | Also address IdP, SSO, sessions, tokens, credentials, and non-SCIM permissions |
+| “PATCH fixes HRIS source errors” | PATCH fixes target state; authoritative sources must be fixed separately |
 
-## 28. Nguyên tắc cần ghi nhớ
+## 28. Principles to Remember
 
-**SCIM PATCH là cơ chế cập nhật một phần User/Group bằng các operation `add`, `remove` và `replace`**, đặc biệt hữu ích khi cần điều chỉnh thuộc tính và membership trong hệ thống IAM.
+**SCIM PATCH is the mechanism to partially update Users/Groups via `add`, `remove`, and `replace` operations**, especially valuable when adjusting attributes and memberships in IAM systems.
 
-Để dùng đúng:
+To use it properly:
 
-1. **Hiểu đúng mô hình:** PATCH sửa tài nguyên SCIM, không thay thế quyết định authorization, identity proofing, MFA hay SSO.
-2. **Dùng đúng cú pháp:** `schemas` PatchOp, danh sách `Operations`, `op`, `path` và `value` theo schema.
-3. **Chọn mục tiêu hẹp nhất:** khi gỡ một thành viên, dùng bộ lọc chọn member thay vì gỡ toàn bộ thuộc tính Group.
-4. **Phân biệt add/remove/replace:** cập nhật giá trị theo ngữ nghĩa từng operation, không coi chúng hoán đổi được.
-5. **Tôn trọng phạm vi nguyên tử:** nhiều operation trong một PATCH được áp dụng theo thứ tự và tính nguyên tử; các request và ứng dụng khác không cùng giao dịch.
-6. **Kiểm tra provider:** hỗ trợ Users/Groups, PATCH, valuePath, ETag và đặc điểm schema có thể khác nhau.
-7. **Bảo vệ concurrency và retry:** source version, If-Match khi hỗ trợ, idempotency và readback sau timeout.
-8. **Áp dụng đúng JML:** Joiner cấp quyền đã duyệt; Mover vừa cấp vừa thu hồi; Leaver disable/gỡ quyền và kiểm tra token/phiên riêng.
-9. **Không cấp lại quyền lỗi thời:** mọi retry phải xét desired state mới nhất, nhất là khi Leaver đã có hiệu lực.
-10. **Giữ bảo mật connector:** TLS, quyền tối thiểu, tenant/account mapping, chống injection và log đã redaction.
-11. **Xác minh quyền hiệu lực:** `GET` lại User/Group và đối soát role/local entitlement/session của ứng dụng.
-12. **Ghi bằng chứng đầy đủ:** tách SENT/APPLIED/VERIFIED, theo dõi lỗi, exception và quyền truy cập tồn dư.
+1. **Understand the model:** PATCH modifies SCIM resources; it does not replace authorization decisions, identity proofing, MFA, or SSO.
+2. **Use exact syntax:** `PatchOp` `schemas`, `Operations` list, `op`, `path`, and `value` per schema.
+3. **Target the narrowest scope:** when removing one member, use a member-selecting filter instead of clearing the entire Group attribute.
+4. **Distinguish add/remove/replace:** update values per each operation's semantics; never treat them as interchangeable.
+5. **Respect atomicity boundaries:** multiple operations in one PATCH execute in order and atomically; other requests and apps are outside that transaction.
+6. **Inspect providers:** support for Users/Groups, PATCH, valuePath, ETag, and schema details varies.
+7. **Protect concurrency and retries:** source versions, If-Match when supported, idempotency, and post-timeout readback.
+8. **Apply JML properly:** Joiner grants approved access; Mover both grants and revokes; Leaver disables/revokes and checks tokens/sessions separately.
+9. **Never re-grant stale permissions:** every retry must consult the latest desired state, especially once Leaver is effective.
+10. **Keep connectors secure:** TLS, least privilege, tenant/account mapping, injection prevention, and redacted logs.
+11. **Verify effective permissions:** `GET` back User/Group and reconcile app roles/local entitlements/sessions.
+12. **Record complete evidence:** separate SENT/APPLIED/VERIFIED, track errors, exceptions, and residual access.
 
-**Kết luận:** giá trị của SCIM PATCH nằm ở việc **thay đổi chính xác phần tài khoản hoặc nhóm cần thay đổi**, nhưng an toàn IAM chỉ đạt được khi thao tác đó xuất phát từ nguồn và chính sách hợp lệ, được bảo vệ trước lỗi đồng thời/retry, và **được xác minh ở trạng thái quyền thực tế** sau mỗi sự kiện Joiner–Mover–Leaver.
+**Conclusion:** the value of SCIM PATCH lies in **precisely modifying only the needed portion of an account or group**, yet IAM security is achieved only when that operation stems from valid sources and policies, is guarded against concurrency/retry bugs, and **is verified against actual permission state** after every Joiner–Mover–Leaver event.

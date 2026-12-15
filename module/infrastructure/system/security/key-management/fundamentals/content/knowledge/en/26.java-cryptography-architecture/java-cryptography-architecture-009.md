@@ -1,80 +1,80 @@
 # KEM
 
-Khi hai hệ thống cần trao đổi dữ liệu bí mật qua một mạng không tin cậy, chúng cần thiết lập một khóa đối xứng mà người nghe lén không thể tính ra. **KEM (Key Encapsulation Mechanism)** là cơ chế dùng khóa công khai của bên nhận để tạo một bí mật dùng chung và một gói dữ liệu *encapsulation*. Bên nhận dùng khóa riêng tương ứng cùng gói encapsulation để khôi phục cùng bí mật đó.
+When two systems need to exchange confidential data over an untrusted network, they must establish a symmetric key that an eavesdropper cannot compute. A **KEM (Key Encapsulation Mechanism)** is a mechanism that uses the recipient's public key to generate a shared secret and an *encapsulation* data payload. The recipient uses the corresponding private key together with the encapsulation to recover that same secret.
 
-KEM thường là thành phần đầu tiên của mã hóa lai: KEM thiết lập bí mật, sau đó hệ thống dùng khóa dẫn xuất từ bí mật để mã hóa dữ liệu bằng thuật toán đối xứng có xác thực như AES-GCM hoặc ChaCha20-Poly1305. KEM không tự mã hóa một thông điệp tùy ý và cũng không tự xác thực danh tính người gửi. Thiết kế an toàn cần kết hợp KEM với KDF, AEAD, xác minh khóa công khai và quy trình quản lý khóa.
+A KEM is typically the first component of hybrid encryption: the KEM establishes a secret, and the system then uses a key derived from that secret to encrypt data with an authenticated symmetric algorithm such as AES-GCM or ChaCha20-Poly1305. A KEM does not directly encrypt arbitrary messages, nor does it inherently authenticate the sender's identity. A secure design must combine KEM with a KDF, AEAD, public key verification, and key management procedures.
 
-Trong Java Cryptography Architecture (JCA/JCE), API `javax.crypto.KEM` được chuẩn hóa từ Java 21. API này cho phép ứng dụng yêu cầu provider thực hiện encapsulation và decapsulation mà không phải tự cài đặt toán học mật mã của thuật toán.
+In the Java Cryptography Architecture (JCA/JCE), the `javax.crypto.KEM` API was standardized starting in Java 21. This API enables applications to request a provider to execute encapsulation and decapsulation without implementing the algorithm's cryptographic mathematics manually.
 
-## 1. KEM giải quyết vấn đề gì?
+## 1. What Problem Does a KEM Solve?
 
-Giả sử một dịch vụ cần gửi dữ liệu cho một máy chủ nhận. Máy chủ có một cặp khóa KEM gồm khóa công khai và khóa riêng. Khóa công khai có thể được phân phối cho các bên gửi; khóa riêng được giữ bí mật tại máy chủ.
+Suppose a service needs to send data to a receiving server. The server holds a KEM key pair consisting of a public key and a private key. The public key can be distributed to senders; the private key is kept secret on the server.
 
-Nếu bên gửi chỉ mã hóa dữ liệu bằng khóa công khai, nó cần một thuật toán mã hóa khóa công khai có thể mã hóa trực tiếp dữ liệu. KEM giải quyết một nhiệm vụ hẹp hơn: bên gửi dùng khóa công khai để tạo ra một bí mật ngẫu nhiên và một encapsulation; bên nhận dùng khóa riêng để khôi phục bí mật tương ứng. Hai bên sau đó dùng bí mật này để dẫn xuất khóa đối xứng.
+If the sender simply encrypts data using a public key, it needs a public-key encryption algorithm capable of encrypting data directly. A KEM solves a narrower task: the sender uses the public key to generate a random secret and an encapsulation; the recipient uses the private key to recover the matching secret. Both parties then derive symmetric keys from this secret.
 
-KEM phù hợp với mô hình mã hóa lai vì:
+KEM fits the hybrid encryption model because:
 
-- Mật mã khóa công khai dùng để thiết lập bí mật mà không cần chia sẻ khóa bí mật từ trước.
-- Mật mã đối xứng xử lý dữ liệu lớn với hiệu năng tốt.
-- Khóa đối xứng được tạo riêng cho từng phiên hoặc thông điệp, giúp giới hạn phạm vi ảnh hưởng khi một khóa bị lộ.
-- Cơ chế có thể được chuẩn hóa và thay thế theo thuật toán KEM mà provider hỗ trợ.
+- Public-key cryptography establishes a secret without requiring a pre-shared secret key.
+- Symmetric cryptography processes large volumes of data efficiently.
+- Symmetric keys are generated separately per session or message, limiting blast radius if a key is compromised.
+- The mechanism can be standardized and swapped according to the KEM algorithms supported by providers.
 
-## 2. Encapsulation và decapsulation
+## 2. Encapsulation and Decapsulation
 
-Một KEM có hai thao tác chính:
+A KEM has two primary operations:
 
-1. **Encapsulation:** bên gửi nhận khóa công khai của bên nhận, sinh bí mật dùng chung và tạo dữ liệu encapsulation. Kết quả gồm bí mật/khóa được dẫn xuất và gói encapsulation cần gửi cho bên nhận.
-2. **Decapsulation:** bên nhận dùng khóa riêng cùng gói encapsulation để tái tạo bí mật/khóa giống bên gửi.
+1. **Encapsulation:** the sender takes the recipient's public key, generates a shared secret, and produces encapsulation data. The result includes the derived secret/key and the encapsulation payload to send to the recipient.
+2. **Decapsulation:** the recipient uses their private key along with the encapsulation payload to reproduce the same secret/key as the sender.
 
 ```mermaid
 sequenceDiagram
-    participant S as Bên gửi
-    participant R as Bên nhận
-    Note over S,R: Bên gửi đã có khóa công khai KEM của bên nhận
+    participant S as Sender
+    participant R as Recipient
+    Note over S,R: Sender already has the recipient's KEM public key
     S->>S: Encapsulate(public key)
-    S->>S: Nhận shared secret và encapsulation
-    S->>S: Dẫn xuất khóa AEAD
-    S->>R: Gửi encapsulation, nonce và ciphertext
+    S->>S: Obtain shared secret and encapsulation
+    S->>S: Derive AEAD key
+    S->>R: Send encapsulation, nonce, and ciphertext
     R->>R: Decapsulate(private key, encapsulation)
-    R->>R: Dẫn xuất cùng khóa AEAD
-    R->>R: AEAD decrypt và kiểm tra tag
+    R->>R: Derive same AEAD key
+    R->>R: AEAD decrypt and verify tag
 ```
 
-Hai bên phải dùng cùng thuật toán, tham số, cách dẫn xuất khóa và ngữ cảnh giao thức. Nếu thay đổi một trong các thành phần đó mà không cập nhật đồng bộ, hai bên có thể không tạo ra cùng khóa hoặc không giải mã được dữ liệu.
+Both parties must use the exact same algorithm, parameters, key derivation method, and protocol context. Changing any of these components without synchronized updates can prevent the two sides from deriving the same key or decrypting the data.
 
-Gói encapsulation không phải khóa bí mật. Nó là dữ liệu cần thiết để bên nhận tái tạo bí mật. Trong các KEM dựa trên Diffie-Hellman, dữ liệu này thường chứa thông tin khóa công khai tạm thời hoặc dữ liệu tương đương theo thuật toán. Kẻ nghe lén có thể nhìn thấy encapsulation nhưng không được phép suy ra bí mật nếu thuật toán và khóa được dùng đúng.
+The encapsulation payload is not a secret key. It is the data needed by the recipient to reconstruct the secret. In Diffie-Hellman-based KEMs, this payload typically contains ephemeral public key information or algorithm-equivalent data. An eavesdropper can observe the encapsulation, but must not be able to deduce the secret when the algorithm and keys are used properly.
 
-## 3. KEM khác gì key agreement và mã hóa khóa công khai?
+## 3. How Does a KEM Differ from Key Agreement and Public-Key Encryption?
 
-Các cơ chế này có liên quan nhưng có mô hình sử dụng khác nhau:
+These mechanisms are related but have different usage models:
 
-| Cơ chế | Đầu vào chính | Kết quả | Cách dùng thường gặp |
+| Mechanism | Primary Inputs | Output | Common Usage |
 |---|---|---|---|
-| Key agreement, ví dụ ECDH | Khóa riêng của mỗi bên và khóa công khai của bên kia | Bí mật dùng chung | Hai bên đều có đóng góp khóa riêng vào quá trình thiết lập bí mật |
-| KEM | Khóa công khai của bên nhận ở phía encapsulator; khóa riêng của bên nhận ở phía decapsulator | Bí mật dùng chung và dữ liệu encapsulation | Bên gửi tạo bí mật cho người nhận mà không cần khóa riêng dài hạn của chính mình |
-| Public-key encryption, ví dụ RSA-OAEP | Khóa công khai để mã hóa; khóa riêng để giải mã | Bản rõ được mã hóa và khôi phục | Mã hóa trực tiếp một lượng dữ liệu nhỏ hoặc một khóa đối xứng ngẫu nhiên |
+| Key agreement, e.g., ECDH | Each party's private key and the other party's public key | Shared secret | Both parties contribute private keys to establishing the secret |
+| KEM | Recipient's public key on the encapsulator side; recipient's private key on the decapsulator side | Shared secret and encapsulation data | Sender establishes a secret for the recipient without needing a long-term private key of its own |
+| Public-key encryption, e.g., RSA-OAEP | Public key to encrypt; private key to decrypt | Encrypted and recovered plaintext | Direct encryption of small data or a random symmetric key |
 
-Một số KEM được xây dựng từ phép toán Diffie-Hellman và có quan hệ toán học với key agreement, nhưng KEM chuẩn hóa giao diện theo cặp thao tác encapsulate/decapsulate. Ứng dụng không nên tự thay thế KEM bằng cách gọi ECDH rồi tự ghép dữ liệu nếu giao thức yêu cầu một KEM chuẩn cụ thể.
+Some KEMs are constructed from Diffie-Hellman operations and are mathematically related to key agreement, yet a KEM standardizes the interface around the encapsulate/decapsulate pair. Applications should not substitute a KEM by calling ECDH and manually assembling payloads when a protocol mandates a specific standard KEM.
 
-KEM cũng khác với việc mã hóa trực tiếp dữ liệu lớn bằng RSA. Trong kiến trúc lai, KEM thiết lập khóa; AEAD mã hóa dữ liệu. Cách phân chia này phù hợp với giao thức hiện đại và tránh giới hạn kích thước bản rõ của thuật toán khóa công khai.
+A KEM also differs from encrypting large data directly with RSA. In hybrid architectures, the KEM establishes the key; AEAD encrypts the data. This separation aligns with modern protocols and avoids plaintext size limitations of public-key algorithms.
 
-## 4. KEM trong Java Cryptography Architecture
+## 4. KEM in the Java Cryptography Architecture
 
-API `javax.crypto.KEM` được giới thiệu trong Java 21. Đây là API JCE có thể lấy implementation từ provider thông qua cơ chế `getInstance()` tương tự `Cipher`, `Mac` hoặc `KeyAgreement`.
+The `javax.crypto.KEM` API was introduced in Java 21. It is a JCE API that obtains implementations from providers via `getInstance()`, similar to `Cipher`, `Mac`, or `KeyAgreement`.
 
-Các kiểu quan trọng gồm:
+Key types include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `KEM` | Đối tượng đại diện cho implementation KEM do provider cung cấp |
-| `KEM.Encapsulator` | Tạo encapsulation bằng khóa công khai của bên nhận |
-| `KEM.Decapsulator` | Khôi phục khóa từ encapsulation bằng khóa riêng của bên nhận |
-| `KEM.Encapsulated` | Kết quả encapsulation, gồm khóa, dữ liệu encapsulation và tham số liên quan |
-| `KEM.getInstance()` | Chọn thuật toán KEM và provider |
-| `newEncapsulator()` | Tạo đối tượng thực hiện encapsulation |
-| `newDecapsulator()` | Tạo đối tượng thực hiện decapsulation |
+| `KEM` | Object representing a provider-supplied KEM implementation |
+| `KEM.Encapsulator` | Creates an encapsulation using the recipient's public key |
+| `KEM.Decapsulator` | Recovers the key from an encapsulation using the recipient's private key |
+| `KEM.Encapsulated` | Encapsulation result, containing the key, encapsulation bytes, and associated parameters |
+| `KEM.getInstance()` | Selects the KEM algorithm and provider |
+| `newEncapsulator()` | Creates an object that performs encapsulation |
+| `newDecapsulator()` | Creates an object that performs decapsulation |
 
-Ví dụ khởi tạo implementation:
+Initialization example:
 
 ```java
 KEM kem = KEM.getInstance("DHKEM");
@@ -83,19 +83,19 @@ KEM.Encapsulator encapsulator = kem.newEncapsulator(recipientPublicKey);
 System.out.println(encapsulator.providerName());
 ```
 
-Tên thuật toán được hỗ trợ phụ thuộc provider và phiên bản JDK. `DHKEM` là tên thuật toán KEM dựa trên Diffie-Hellman được các provider hỗ trợ theo cấu hình tương ứng. Không được giả định mọi JDK hoặc provider đều cung cấp cùng danh sách thuật toán, nhóm đường cong hoặc bộ tham số.
+Supported algorithm names depend on the provider and JDK version. `DHKEM` is a Diffie-Hellman-based KEM algorithm name supported by providers per corresponding configuration. Do not assume every JDK or provider offers the same list of algorithms, curves, or parameter sets.
 
-Nếu không chỉ định provider trong `KEM.getInstance()`, provider được chọn cho encapsulator và decapsulator có thể khác nhau tùy khóa và tham số truyền vào. Có thể xem provider thực tế bằng `providerName()` trên từng đối tượng. Ứng dụng có thể chỉ định provider rõ ràng nếu kiến trúc yêu cầu:
+If no provider is specified in `KEM.getInstance()`, the provider chosen for the encapsulator and decapsulator may differ depending on the passed keys and parameters. The actual provider can be inspected via `providerName()` on each object. Applications can explicitly specify a provider if architecture requires:
 
 ```java
 KEM kem = KEM.getInstance("DHKEM", provider);
 ```
 
-Trong triển khai thực tế, hãy kiểm tra provider được phép sử dụng và xử lý `NoSuchAlgorithmException` hoặc lỗi khởi tạo khi thuật toán không có sẵn.
+In real deployments, verify which providers are permitted and handle `NoSuchAlgorithmException` or initialization errors when an algorithm is unavailable.
 
-## 5. Ví dụ encapsulate và decapsulate bằng Java 21+
+## 5. Encapsulation and Decapsulation Example in Java 21+
 
-Đoạn mã dưới đây minh họa luồng cơ bản với `DHKEM`. `recipientPublicKey` và `recipientPrivateKey` là một cặp khóa tương thích với thuật toán và provider được chọn. Trong ví dụ, hai bên yêu cầu API tạo khóa AES 128 bit từ cùng một vùng của bí mật KEM.
+The snippet below illustrates the basic flow with `DHKEM`. `recipientPublicKey` and `recipientPrivateKey` form a key pair compatible with the chosen algorithm and provider. In the example, both sides ask the API to produce a 128-bit AES key from the same slice of the KEM secret.
 
 ```java
 import java.security.PrivateKey;
@@ -128,19 +128,19 @@ public final class KemExample {
 }
 ```
 
-Phía gửi gọi `encapsulate()` và giữ `result.key()` làm khóa AES; phía nhận truyền đúng `encapsulation` vào `decapsulate()` và nhận khóa AES tương ứng. Hai bên cần thống nhất `from`, `to` và tên thuật toán (`AES`). Ví dụ dùng vùng byte từ 0 đến 16 để tạo khóa AES 128 bit. Có thể chọn độ dài khác nếu KEM và thuật toán đích hỗ trợ. Đây là ví dụ trích một vùng của bí mật KEM theo API; giao thức sản xuất nên tuân theo KDF và key schedule đã chuẩn hóa (chẳng hạn HPKE) để ràng buộc khóa với mục đích và ngữ cảnh sử dụng.
+The sender calls `encapsulate()` and retains `result.key()` as the AES key; the recipient passes the exact `encapsulation` to `decapsulate()` and receives the matching AES key. Both sides must agree on `from`, `to`, and the algorithm name (`AES`). The example uses the byte range from 0 to 16 to create a 128-bit AES key. Other lengths may be selected if supported by the KEM and target algorithm. This illustrates extracting a slice of the KEM secret via the API; production protocols should follow standardized KDFs and key schedules (such as HPKE) to bind keys to their purpose and usage context.
 
-Không truyền tham số cho `encapsulate()` sẽ tạo `SecretKey` mang toàn bộ bí mật với tên thuật toán `Generic`; đây thường là đầu vào cho KDF. Overload `encapsulate(from, to, algorithm)` trả về một phần bí mật dưới dạng khóa có tên thuật toán được chỉ định. Provider có thể không hỗ trợ mọi tổ hợp vùng byte và tên thuật toán, vì vậy cần kiểm tra khả năng hỗ trợ của implementation.
+Calling `encapsulate()` with no arguments returns a `SecretKey` holding the entire secret with algorithm name `Generic`; this typically serves as input to a KDF. The `encapsulate(from, to, algorithm)` overload returns a portion of the secret as a key with the specified algorithm name. Providers may not support every combination of byte slice and algorithm name, so verify implementation support.
 
-Đoạn mã chỉ minh họa trao đổi khóa. Ứng dụng vẫn cần xác minh khóa công khai của bên nhận đến từ đúng nguồn, chọn bộ tham số được chấp thuận và dùng khóa sinh ra với một thuật toán bảo vệ dữ liệu phù hợp.
+The snippet only demonstrates key exchange. Applications still need to verify that the recipient's public key comes from the right source, choose approved parameter sets, and use the generated key with an appropriate data protection algorithm.
 
-Một số KEM cần `AlgorithmParameterSpec` khi tạo encapsulator. Khi đó, bên gửi dùng overload `newEncapsulator(publicKey, spec, secureRandom)`. Nếu tham số cần được chuyển cho bên nhận, provider có thể đưa chúng vào `KEM.Encapsulated.params()`. Bên nhận phải tái tạo đúng `AlgorithmParameterSpec` và truyền vào `newDecapsulator(privateKey, spec)`. Metadata này cần được chuyển và ràng buộc với đúng thông điệp theo giao thức.
+Some KEMs require an `AlgorithmParameterSpec` when creating an encapsulator. In that case, the sender uses the `newEncapsulator(publicKey, spec, secureRandom)` overload. If parameters must be conveyed to the recipient, the provider may include them in `KEM.Encapsulated.params()`. The recipient must reconstruct the matching `AlgorithmParameterSpec` and pass it into `newDecapsulator(privateKey, spec)`. This metadata must be transmitted and bound to the exact message per protocol.
 
-## 6. Dùng khóa KEM với AEAD để mã hóa dữ liệu
+## 6. Using a KEM Key with AEAD to Encrypt Data
 
-KEM chỉ tạo bí mật/khóa. Để mã hóa dữ liệu, ứng dụng thường dùng khóa đó với một AEAD như `AES/GCM/NoPadding`. AEAD vừa bảo vệ tính bí mật vừa kiểm tra tính toàn vẹn của ciphertext và dữ liệu bổ sung được xác thực (AAD).
+A KEM only produces a secret/key. To encrypt data, applications typically pair that key with an AEAD cipher such as `AES/GCM/NoPadding`. AEAD protects both confidentiality and integrity of the ciphertext and Additional Authenticated Data (AAD).
 
-Ví dụ phía gửi sau khi encapsulate:
+Sender side after encapsulation:
 
 ```java
 import java.security.SecureRandom;
@@ -159,7 +159,7 @@ cipher.updateAAD(contextInfo);
 byte[] ciphertext = cipher.doFinal(plaintext);
 ```
 
-Phía nhận dùng khóa tạo ra từ `decapsulate()` và đúng nonce, AAD:
+Recipient side using the key produced by `decapsulate()` and the exact nonce and AAD:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -171,110 +171,110 @@ cipher.updateAAD(contextInfo);
 byte[] plaintext = cipher.doFinal(ciphertext);
 ```
 
-Trong thông điệp truyền đi, bên gửi cần chuyển cho bên nhận tối thiểu dữ liệu encapsulation, nonce, ciphertext và thông tin phiên bản/thuật toán cần thiết. Không gửi khóa AES hoặc bí mật KEM dưới dạng bản rõ. `contextInfo` có thể chứa định danh giao thức, phiên bản, danh tính hai bên hoặc metadata cần ràng buộc với ciphertext; hai bên phải tạo AAD giống hệt nhau.
+In the transmitted message, the sender must provide at minimum the encapsulation payload, nonce, ciphertext, and necessary version/algorithm information. Never send the AES key or KEM secret in plaintext. `contextInfo` may hold protocol identifiers, versions, party identities, or metadata to bind to the ciphertext; both sides must construct identical AAD.
 
-Với AES-GCM, nonce 96 bit là lựa chọn phổ biến. Không được tái sử dụng cùng nonce với cùng khóa AES. Nếu mỗi encapsulation tạo một khóa AES mới cho một thông điệp, vẫn cần bảo đảm mỗi cặp khóa/nonce không bị sử dụng lặp lại do retry, khôi phục trạng thái hoặc lỗi triển khai.
+With AES-GCM, a 96-bit nonce is a common choice. Never reuse the same nonce with the same AES key. Even if each encapsulation establishes a fresh AES key for a single message, ensure each key/nonce pair cannot be reused due to retries, state recovery, or implementation bugs.
 
-## 7. KEM, KDF và HPKE
+## 7. KEM, KDF, and HPKE
 
-Trong thiết kế giao thức, KEM thường được kết hợp với **KDF (Key Derivation Function)** và **AEAD**. KDF tạo khóa theo mục đích sử dụng từ bí mật KEM và ngữ cảnh giao thức. AEAD dùng khóa đã dẫn xuất để bảo vệ bản tin.
+In protocol design, a KEM is commonly combined with a **KDF (Key Derivation Function)** and **AEAD**. The KDF derives purpose-specific keys from the KEM secret and protocol context. AEAD uses the derived keys to protect messages.
 
-**HPKE (Hybrid Public Key Encryption)** là một cấu trúc chuẩn hóa kết hợp KEM, KDF và AEAD. HPKE quy định cách thiết lập context, dẫn xuất khóa, nonce và xử lý bản tin, giúp các triển khai tương thích với nhau. KEM API của Java cung cấp thao tác KEM; chỉ gọi `KEM.encapsulate()` và `decapsulate()` không có nghĩa ứng dụng đã triển khai đầy đủ HPKE.
+**HPKE (Hybrid Public Key Encryption)** is a standardized construction combining KEM, KDF, and AEAD. HPKE specifies context setup, key derivation, nonce handling, and message processing so implementations interoperate cleanly. Java's KEM API provides the KEM primitive; merely calling `KEM.encapsulate()` and `decapsulate()` does not mean the application has implemented full HPKE.
 
-Nếu cần tương thích HPKE, phải tuân theo đúng phiên bản RFC, suite identifier, KEM, KDF, AEAD, mode, serialization và test vector của giao thức. Không tự ghép các thuật toán có vẻ tương thích rồi gọi kết quả là HPKE.
+If HPKE interoperability is required, follow the exact RFC version, suite identifiers, KEM, KDF, AEAD, mode, serialization, and test vectors of the specification. Never assemble algorithms that appear compatible and label the result HPKE.
 
-Trong JCA, KDF có thể được cung cấp bởi API/provider phù hợp hoặc thư viện giao thức. Hãy dùng một KDF đã được chuẩn hóa, có domain separation và context binding theo thiết kế. Không dùng trực tiếp bí mật KEM làm mật khẩu, IV hoặc khóa cho nhiều thuật toán khác nhau mà không có quy trình dẫn xuất khóa rõ ràng.
+In JCA, the KDF may be supplied by an appropriate API/provider or protocol library. Use a standardized KDF with domain separation and context binding per design. Never use a raw KEM secret directly as a password, IV, or key across multiple distinct algorithms without explicit key derivation.
 
-## 8. Khóa công khai, xác thực và danh tính bên nhận
+## 8. Public Keys, Authentication, and Recipient Identity
 
-KEM bảo đảm bên gửi và bên nhận có thể tạo cùng bí mật khi khóa được sử dụng đúng, nhưng không tự xác nhận khóa công khai thuộc về danh tính nào. Nếu kẻ tấn công thay khóa công khai của máy chủ bằng khóa của chính mình, bên gửi có thể encapsulate bí mật cho kẻ tấn công.
+A KEM ensures the sender and recipient can derive the same secret when keys are used properly, but does not by itself verify which identity owns a public key. If an attacker replaces the server's public key with their own, the sender will encapsulate a secret for the attacker.
 
-Trước khi encapsulate, ứng dụng phải xác minh nguồn gốc khóa công khai, ví dụ:
+Before encapsulating, the application must verify the provenance of the public key, for example:
 
-- Xác minh chứng thư X.509 và chuỗi tin cậy theo chính sách PKI.
-- Kiểm tra thời hạn, mục đích sử dụng, thuật toán và trạng thái thu hồi của chứng thư.
-- Xác minh khóa công khai lấy từ một kênh phân phối khóa đã xác thực hoặc một kho khóa có kiểm soát.
-- Ràng buộc khóa với định danh bên nhận và định danh ứng dụng trong metadata/AAD.
+- Verify the X.509 certificate and trust chain per PKI policy.
+- Check certificate validity period, intended usage, algorithm, and revocation status.
+- Obtain the public key from an authenticated distribution channel or controlled key store.
+- Bind the key to the recipient identifier and application identifier in metadata/AAD.
 
-KEM cũng không tự xác thực bên gửi. Bất kỳ ai có khóa công khai của bên nhận đều có thể tạo một encapsulation mới. Nếu giao thức cần xác thực người gửi, phải bổ sung chữ ký số, chứng thư, xác thực ở tầng giao thức hoặc một chế độ đã được chuẩn hóa có xác thực. Không nên coi việc giải mã AEAD thành công là bằng chứng danh tính người gửi nếu giao thức không có cơ chế xác thực tương ứng.
+A KEM also does not inherently authenticate the sender. Anyone holding the recipient's public key can create a new encapsulation. If the protocol requires sender authentication, add digital signatures, certificates, protocol-level authentication, or a standardized authenticated mode. Do not treat successful AEAD decryption as proof of sender identity if the protocol lacks corresponding authentication.
 
-## 9. Quản lý vòng đời khóa KEM
+## 9. Managing the KEM Key Lifecycle
 
-Khóa KEM của bên nhận là tài sản mật mã cần được quản lý như các khóa riêng quan trọng khác. Khóa công khai có thể được phân phối rộng hơn, nhưng cần bảo đảm tính xác thực và gắn với đúng key identifier. Khóa riêng phải được bảo vệ, giới hạn quyền decapsulation và có quy trình thay thế khi hết hạn hoặc bị xâm phạm.
+The recipient's KEM key is a cryptographic asset that must be managed like other critical private keys. The public key can be distributed more broadly, while ensuring authenticity and association with the proper key identifier. The private key must be protected, restricted for decapsulation, and have replacement procedures upon expiration or compromise.
 
-| Giai đoạn | Kiểm soát cần có |
+| Stage | Required Controls |
 |---|---|
-| Tạo khóa | Dùng provider và nguồn ngẫu nhiên được chấp thuận; chọn thuật toán/nhóm tham số theo chính sách |
-| Cấp phát khóa công khai | Xác thực danh tính bên nhận, công bố key ID, thuật toán, tham số và thời hạn |
-| Lưu trữ khóa riêng | Giới hạn quyền đọc và decapsulation; cân nhắc HSM/KMS nếu provider hỗ trợ |
-| Sử dụng | Ghi audit thao tác, giới hạn đối tượng được yêu cầu decapsulation và tránh xuất khóa riêng |
-| Xoay vòng | Phát hành khóa công khai mới, cập nhật bên gửi và duy trì khả năng giải mã dữ liệu cũ trong thời gian chuyển tiếp |
-| Thu hồi | Ngừng phân phối khóa công khai cũ, đánh dấu key ID không còn được dùng và cập nhật chính sách chấp nhận |
-| Hủy | Xử lý bản sao lưu, bản sao khóa và metadata theo chính sách lưu giữ, phục hồi và hủy khóa |
+| Key generation | Use an approved provider and random source; choose algorithm/parameter group per policy |
+| Public key distribution | Authenticate recipient identity; publish key ID, algorithm, parameters, and validity |
+| Private key storage | Restrict read and decapsulation permissions; consider HSM/KMS if supported by provider |
+| Usage | Audit operations, restrict callers authorized for decapsulation, and avoid exporting private keys |
+| Rotation | Publish a new public key, update senders, and retain decryption capability for old data during transition |
+| Revocation | Stop distributing the old public key, mark key ID inactive, and update acceptance policies |
+| Destruction | Handle backups, key copies, and metadata per retention, recovery, and destruction policies |
 
-Đối với dữ liệu lưu trữ lâu dài, ciphertext cần mang key ID và metadata đủ để chọn đúng khóa riêng khi giải mã. Khi xoay vòng khóa KEM, không được xóa khóa riêng cũ ngay nếu dữ liệu cũ vẫn cần được giải mã. Một chiến lược thường dùng là tạo DEK cho dữ liệu, dùng KEM để thiết lập bí mật, qua KDF tạo KEK rồi dùng KEK để bọc (wrap) DEK; ciphertext dữ liệu được lưu cùng encapsulation và key ID. Khi xoay vòng, có thể bọc lại DEK bằng KEK mới theo chính sách mà không nhất thiết mã hóa lại toàn bộ dữ liệu lớn.
+For long-lived stored data, ciphertexts must carry a key ID and sufficient metadata to select the right private key during decryption. When rotating KEM keys, do not delete the old private key immediately if older data still needs decryption. A common strategy is to generate a DEK for data, use KEM to establish a secret, derive a KEK via a KDF, and wrap the DEK with the KEK; the data ciphertext is stored alongside the encapsulation and key ID. Upon rotation, the DEK can be rewrapped with a new KEK per policy without re-encrypting the entire bulk dataset.
 
-## 10. Bảo vệ khóa riêng bằng KMS/HSM và provider
+## 10. Protecting Private Keys with KMS/HSM and Providers
 
-JCA chọn implementation thông qua provider. Một provider có thể thực hiện KEM trong phần mềm hoặc kết nối tới thiết bị/phần cứng mật mã tùy dịch vụ được triển khai. Nếu khóa riêng KEM được giữ trong HSM, ứng dụng cần kiểm tra provider có hỗ trợ thuật toán KEM và thao tác decapsulation với khóa không xuất được hay không.
+JCA selects implementations via providers. A provider may execute KEM in software or interface with cryptographic hardware depending on the deployed service. If a KEM private key is held in an HSM, verify whether the provider supports the KEM algorithm and decapsulation with non-exportable keys.
 
-Không phải mọi KMS/HSM đều hỗ trợ mọi KEM hoặc cho phép dùng trực tiếp qua `javax.crypto.KEM`. Có thể cần provider PKCS#11, provider chuyên biệt hoặc API riêng của dịch vụ. Trước khi chọn kiến trúc, cần xác minh:
+Not every KMS/HSM supports every KEM or permits direct usage through `javax.crypto.KEM`. A PKCS#11 provider, specialized provider, or service-specific API may be required. Before settling on an architecture, verify:
 
-- Thuật toán KEM và nhóm tham số có được thiết bị/provider hỗ trợ không.
-- Có thể tạo khóa trong thiết bị và giữ khóa riêng không xuất được không.
-- Quyền decapsulation có thể giới hạn theo danh tính dịch vụ và mục đích không.
-- Provider có audit, xử lý lỗi, giới hạn tốc độ và hỗ trợ xoay vòng không.
-- Có thể khôi phục hoặc chuyển đổi khóa theo yêu cầu nghiệp vụ mà không làm lộ khóa riêng không.
+- Whether the KEM algorithm and parameter group are supported by the device/provider.
+- Whether keys can be generated inside the device and kept non-exportable.
+- Whether decapsulation permissions can be scoped by service identity and purpose.
+- Whether the provider supports auditing, error handling, rate limiting, and rotation.
+- Whether keys can be recovered or migrated per business requirements without exposing private keys.
 
-Việc đưa khóa vào HSM không tự giải quyết xác thực khóa công khai hoặc quản lý metadata. Ứng dụng vẫn phải xác minh khóa công khai, quản lý key ID, bảo vệ encapsulation/ciphertext và giám sát hoạt động sử dụng khóa.
+Placing a key in an HSM does not automatically solve public key authentication or metadata management. Applications must still verify public keys, manage key IDs, protect encapsulations/ciphertexts, and monitor key usage.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Handling
 
-| Tình huống | Nguyên nhân có thể | Cách xử lý |
+| Situation | Possible Cause | Remediation |
 |---|---|---|
-| `NoSuchAlgorithmException` | Provider không có KEM được yêu cầu | Kiểm tra JDK, provider, tên thuật toán và cấu hình triển khai |
-| `InvalidKeyException` | Khóa không phù hợp với KEM hoặc provider | Kiểm tra loại khóa, nhóm tham số và nguồn cấp khóa |
-| `InvalidAlgorithmParameterException` | Tham số không được provider hỗ trợ | Dùng bộ tham số được công bố và kiểm thử trên đúng provider |
-| `DecapsulateException` | Encapsulation sai định dạng, không hợp lệ hoặc không thể xử lý | Từ chối thông điệp, ghi log an toàn và không bỏ qua lỗi |
-| Hai bên tạo khóa khác nhau | Không thống nhất thuật toán, tham số hoặc vùng byte/algorithm đầu ra | Đồng bộ cấu hình KEM và cách gọi encapsulate/decapsulate |
-| AEAD xác thực thất bại | Khóa, nonce, AAD hoặc ciphertext không khớp; dữ liệu bị sửa | Từ chối bản tin; không trả plaintext một phần hoặc bỏ qua tag |
-| Không giải mã được dữ liệu cũ | Khóa riêng cũ đã bị xóa hoặc key ID không còn tra cứu được | Duy trì chính sách lưu giữ khóa và metadata cho dữ liệu cần giải mã |
+| `NoSuchAlgorithmException` | Provider lacks the requested KEM | Check JDK, provider, algorithm name, and deployment config |
+| `InvalidKeyException` | Key is unsuitable for the KEM or provider | Check key type, parameter group, and key provenance |
+| `InvalidAlgorithmParameterException` | Parameters are unsupported by the provider | Use published parameter sets and test on the exact provider |
+| `DecapsulateException` | Malformed, invalid, or unprocessable encapsulation | Reject the message, log safely, and never ignore errors |
+| Both sides derive different keys | Mismatched algorithm, parameters, or byte slice/algorithm output | Synchronize KEM configuration and encapsulate/decapsulate calls |
+| AEAD authentication fails | Key, nonce, AAD, or ciphertext mismatch; tampered data | Reject message; never return partial plaintext or ignore tag |
+| Unable to decrypt historical data | Old private key deleted or key ID unresolvable | Maintain key retention and metadata policies for decryptable data |
 
-Không nên thử nhiều khóa riêng tùy tiện cho đến khi một khóa giải mã được bản tin. Cách làm đó có thể tạo ra lỗ hổng oracle hoặc mở rộng quyền truy cập ngoài chính sách. Hãy định tuyến bằng key ID đã xác thực, giới hạn số lần thử và ghi audit theo quy định.
+Never try multiple private keys indiscriminately until one decrypts the message. Doing so can introduce oracle vulnerabilities or bypass access policies. Route by authenticated key ID, bound retries, and log audits per policy.
 
-## 12. Lựa chọn thuật toán và khả năng tương thích
+## 12. Algorithm Selection and Compatibility
 
-Việc chọn KEM cần dựa trên giao thức, mức bảo mật, hiệu năng, yêu cầu tương thích và khả năng của provider. Cần xác định rõ:
+KEM selection should be based on protocol, security level, performance, interoperability requirements, and provider capabilities. Explicitly define:
 
-- Tên thuật toán KEM và phiên bản chuẩn tương ứng.
-- Loại khóa và nhóm tham số được sử dụng.
-- Độ dài bí mật hoặc khóa đầu ra cần thiết.
-- Cách kết hợp KDF và AEAD, bao gồm key size, nonce và AAD.
-- Định dạng serialization của encapsulation và metadata.
-- Khả năng tương tác giữa các JDK/provider và hệ thống bên ngoài.
-- Lộ trình thay thế thuật toán khi có thay đổi tiêu chuẩn hoặc chính sách mật mã.
+- KEM algorithm name and corresponding standard version.
+- Key type and parameter group in use.
+- Required output secret or key length.
+- How KDF and AEAD are combined, including key size, nonce, and AAD.
+- Serialization format for encapsulation and metadata.
+- Interoperability across JDKs/providers and external systems.
+- Migration path when standards or cryptographic policies change.
 
-Không nên tự thiết kế KEM mới hoặc sửa thuật toán chuẩn để phù hợp với một API cục bộ. Nếu provider không hỗ trợ KEM mong muốn, hãy chọn implementation đã được kiểm định và tương thích với giao thức, hoặc thay đổi kiến trúc theo quy trình đánh giá bảo mật.
+Do not design custom KEMs or modify standard algorithms to fit a local API. If a provider does not support the desired KEM, select a vetted implementation compatible with the protocol, or adjust the architecture through a security review process.
 
-## 13. Checklist triển khai KEM trong Java
+## 13. KEM Implementation Checklist in Java
 
-- Xác định Java runtime tối thiểu; API `javax.crypto.KEM` yêu cầu Java 21 trở lên.
-- Xác minh provider có triển khai thuật toán KEM và loại khóa cần dùng.
-- Xác minh khóa công khai của bên nhận trước khi encapsulate.
-- Dùng `KEM.Encapsulator` và `KEM.Decapsulator` với cùng thuật toán, tham số và cách tạo khóa đầu ra.
-- Gửi encapsulation cùng metadata cần thiết; không gửi shared secret hoặc khóa AES.
-- Kết hợp khóa KEM với AEAD và nonce đúng quy tắc; ràng buộc ngữ cảnh bằng AAD.
-- Bổ sung xác thực bên gửi nếu giao thức yêu cầu; KEM tự thân không xác thực danh tính người gửi.
-- Quản lý key ID, thời hạn, quyền decapsulation, audit, xoay vòng, thu hồi và hủy khóa riêng.
-- Duy trì khóa cũ khi còn ciphertext cần giải mã và kiểm thử quy trình phục hồi.
-- Kiểm thử interoperability, lỗi encapsulation/decapsulation, sai AAD, sửa ciphertext và tình huống provider không khả dụng.
+- Determine the minimum Java runtime; the `javax.crypto.KEM` API requires Java 21 or later.
+- Verify the provider implements the required KEM algorithm and key type.
+- Authenticate the recipient's public key before encapsulating.
+- Use `KEM.Encapsulator` and `KEM.Decapsulator` with matching algorithms, parameters, and output key derivation.
+- Transmit the encapsulation with necessary metadata; never transmit the shared secret or AES key.
+- Pair the KEM key with AEAD and proper nonce rules; bind context via AAD.
+- Add sender authentication if required by the protocol; KEM itself does not authenticate sender identity.
+- Manage key IDs, validity, decapsulation permissions, auditing, rotation, revocation, and private key destruction.
+- Retain old keys while dependent ciphertexts remain decryptable, and test recovery workflows.
+- Test interoperability, encapsulation/decapsulation errors, wrong AAD, tampered ciphertexts, and provider unavailability.
 
-KEM là một khối xây dựng quan trọng trong kiến trúc mã hóa lai. Khi dùng API `javax.crypto.KEM` đúng cách, ứng dụng Java có thể thiết lập bí mật với khóa công khai của bên nhận và chuyển phần bảo vệ dữ liệu sang AEAD. Mức an toàn cuối cùng vẫn phụ thuộc vào xác thực khóa công khai, lựa chọn provider và tham số, quản lý khóa riêng, cách ràng buộc ngữ cảnh và khả năng vận hành xuyên suốt vòng đời khóa.
+A KEM is an important building block in hybrid encryption architectures. When `javax.crypto.KEM` is used properly, Java applications can establish a secret with a recipient's public key and delegate data protection to AEAD. Ultimate security still depends on public key authentication, provider and parameter selection, private key protection, context binding, and operational governance throughout the key lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API: `javax.crypto.KEM`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)
-- [Java SE 21 API: `KEM.Encapsulator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Encapsulator.html) và [`KEM.Decapsulator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Decapsulator.html)
+- [Java SE 21 API: `KEM.Encapsulator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Encapsulator.html) and [`KEM.Decapsulator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Decapsulator.html)
 - [Java SE 21 API: `KEM.Encapsulated`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Encapsulated.html)
 - [JEP 452: Key Encapsulation Mechanism API](https://openjdk.org/jeps/452)
 - [RFC 9180: Hybrid Public Key Encryption (HPKE)](https://www.rfc-editor.org/rfc/rfc9180)

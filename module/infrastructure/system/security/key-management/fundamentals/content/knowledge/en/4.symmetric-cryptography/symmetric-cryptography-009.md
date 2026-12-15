@@ -1,155 +1,155 @@
-# Nonce trong mật mã đối xứng: ý nghĩa, tính duy nhất và cách quản lý an toàn
+# Nonces in Symmetric Cryptography: Meaning, Uniqueness, and Safe Management
 
-> **Chương:** Mật mã đối xứng  
+> **Chapter:** Symmetric Cryptography  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-**Nonce** là giá trị dùng cho một lần hoặc một ngữ cảnh thực hiện phép toán mật mã (*number used once*). Trong nhiều thuật toán mã hóa đối xứng hiện đại, nonce được đưa cùng **khóa bí mật** vào phép toán để phân biệt những lần mã hóa, kể cả khi plaintext giống nhau. Nonce thường **không cần giữ bí mật**, nhưng phải thỏa mãn quy tắc của thuật toán, nhất là **không được lặp dưới cùng một khóa** khi chế độ mã hóa yêu cầu tính duy nhất.
+A **nonce** is a value used for a single invocation or context of a cryptographic operation (*number used once*). In many modern symmetric encryption algorithms, the nonce is supplied alongside the **secret key** into the operation to distinguish encryptions, even when the plaintext is identical. Nonces usually **do not need to be kept secret**, but must satisfy the algorithm's rules—above all, **never repeating under the same key** when the mode requires uniqueness.
 
-Ví dụ, với **AES-GCM**, một khóa AES có thể mã hóa nhiều bản ghi, miễn mỗi lần mã hóa có nonce hợp lệ và duy nhất trong phạm vi khóa đó. Nếu tái sử dụng cùng cặp **(key, nonce)**, những bảo đảm về tính bí mật và tính xác thực của GCM bị phá vỡ nghiêm trọng. Khóa AES dài 256 bit không cứu được lỗi thiết kế này.
+For example, with **AES-GCM**, one AES key can encrypt many records as long as each encryption uses a valid, unique nonce within that key's scope. Reusing the same **(key, nonce)** pair severely breaks GCM's confidentiality and authenticity guarantees. A 256-bit AES key cannot rescue this design flaw.
 
-Nonce là chi tiết nhỏ nhưng liên quan trực tiếp đến **vòng đời khóa**: tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy. Hệ thống có KMS/HSM bảo vệ khóa vẫn có thể gặp sự cố nếu ứng dụng quản lý nonce sai.
+A nonce is a small detail yet directly tied to the **key lifecycle**: generation, provisioning, storage, usage, rotation, revocation, and destruction. Even a system with KMS/HSM protecting its keys can suffer incidents if the application mismanages nonces.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt nonce với **khóa, IV, salt, counter, authentication tag** và token chống phát lại.
-- Hiểu yêu cầu **duy nhất** và **khó đoán** của nonce/IV tùy thuật toán.
-- Giải thích hậu quả của nonce reuse trong **AES-GCM, AES-CTR, ChaCha20-Poly1305**.
-- Chọn cách sinh nonce phù hợp: ngẫu nhiên, bộ đếm hoặc dẫn xuất theo giao thức.
-- Tránh trùng nonce trong hệ thống nhiều node, có retry, restart và rotate key.
-- Thiết kế định dạng lưu ciphertext, nonce, tag, AAD và key ID; sử dụng Java 17 JCA để minh họa.
+- Distinguish a nonce from **keys, IVs, salts, counters, authentication tags**, and anti-replay tokens.
+- Understand **uniqueness** and **unpredictability** requirements of nonces/IVs depending on the algorithm.
+- Explain the consequences of nonce reuse in **AES-GCM, AES-CTR, and ChaCha20-Poly1305**.
+- Choose an appropriate nonce generation approach: random, counter-based, or protocol-derived.
+- Avoid nonce collisions in multi-node systems with retries, restarts, and key rotations.
+- Design storage formats for ciphertext, nonce, tag, AAD, and key ID; use Java 17 JCA to illustrate.
 
-## 1. Nonce đóng vai trò gì trong phép mã hóa?
+## 1. What role does a nonce play in encryption?
 
-Một phép mã hóa có xác thực kèm dữ liệu bổ sung (*authenticated encryption with associated data*, **AEAD**) có thể được biểu diễn:
+An authenticated encryption with associated data (**AEAD**) operation can be expressed as:
 
 \[
 (C,T)=\operatorname{Encrypt}(K,N,P,A)
 \]
 
-| Ký hiệu | Ý nghĩa | Cần giữ bí mật? |
+| Symbol | Meaning | Must keep secret? |
 |---|---|---|
-| \(K\) | **Key** — khóa đối xứng | Có |
-| \(N\) | **Nonce** — giá trị phân biệt lần sử dụng | Thường không |
-| \(P\) | **Plaintext** — dữ liệu trước mã hóa | Thường có |
-| \(A\) | **AAD** — dữ liệu phụ được xác thực nhưng không mã hóa | Không nhất thiết |
-| \(C\) | **Ciphertext** — bản mã | Không nhất thiết |
-| \(T\) | **Authentication tag** — giá trị dùng để kiểm tra tính xác thực/toàn vẹn | Có thể lưu cùng ciphertext |
+| \(K\) | **Key** — symmetric key | Yes |
+| \(N\) | **Nonce** — value distinguishing each invocation | Usually no |
+| \(P\) | **Plaintext** — pre-encryption data | Usually yes |
+| \(A\) | **AAD** — auxiliary data authenticated without encryption | Not necessarily |
+| \(C\) | **Ciphertext** — encrypted output | Not necessarily |
+| \(T\) | **Authentication tag** — value verifying authenticity/integrity | Can be stored with ciphertext |
 
-Để giải mã, ứng dụng phải cung cấp **đúng khóa, nonce, ciphertext, tag và AAD** đã dùng. Nếu kiểm tra authentication tag thất bại, **không được chấp nhận plaintext**.
+To decrypt, the application must provide the **exact key, nonce, ciphertext, tag, and AAD** used. If authentication tag verification fails, **never accept the plaintext**.
 
-Nonce không phải một khóa thứ hai. Ứng dụng thường **lưu nonce cùng ciphertext và tag** mà không cần giấu nó. Giá trị bí mật cần bảo vệ là key và plaintext; metadata khác cần bảo vệ tùy bối cảnh.
+A nonce is not a second key. Applications routinely **store the nonce alongside ciphertext and tag** without hiding it. The secrets requiring protection are the key and plaintext; other metadata depends on context.
 
-### 1.1. Minh họa hai lần mã hóa một plaintext
+### 1.1. Illustrating two encryptions of one plaintext
 
 ```text
-Khóa K:       AES key bí mật
+Key K:        secret AES key
 Plaintext P:  {"status":"PAID"}
 
-Lần 1: Encrypt(K, nonce N1, P, AAD) -> ciphertext C1 + tag T1
-Lần 2: Encrypt(K, nonce N2, P, AAD) -> ciphertext C2 + tag T2
+Call 1: Encrypt(K, nonce N1, P, AAD) -> ciphertext C1 + tag T1
+Call 2: Encrypt(K, nonce N2, P, AAD) -> ciphertext C2 + tag T2
 
-Với AES-GCM: N1 phải khác N2 nếu dùng cùng khóa K.
-Lưu: [keyId, N1, C1, T1] và [keyId, N2, C2, T2].
+For AES-GCM: N1 must differ from N2 if using the same key K.
+Store: [keyId, N1, C1, T1] and [keyId, N2, C2, T2].
 ```
 
-Mục tiêu không phải làm nonce “bí mật”, mà là đảm bảo những lần mã hóa có **ngữ cảnh duy nhất theo khóa**, đúng đặc tả thuật toán.
+The goal is not making the nonce "secret," but ensuring each encryption has a **unique per-key context** per algorithm specification.
 
-## 2. Hai thuộc tính khác nhau: duy nhất và khó đoán
+## 2. Two distinct properties: uniqueness and unpredictability
 
-### 2.1. Tính duy nhất (*uniqueness*)
+### 2.1. Uniqueness
 
-Với **AES-GCM** và nhiều AEAD phổ biến, quy tắc cốt lõi là:
+With **AES-GCM** and many popular AEADs, the core rule is:
 
-> Không thực hiện hai phép mã hóa khác nhau với **cùng một cặp (key, nonce)**.
+> Never execute two different encryption operations with the **same (key, nonce) pair**.
 
-Tính duy nhất được xét **trong phạm vi một khóa**. Một giá trị nonce có thể xuất hiện dưới hai khóa độc lập khác nhau nếu thuật toán cho phép. Tuy nhiên không được để lỗi key ID hoặc rotation khiến cùng một khóa thực tế được dùng lặp nonce mà hệ thống tưởng đó là hai khóa.
+Uniqueness is scoped **per individual key**. The same nonce value may appear under two truly independent keys if the algorithm allows it. However, key ID or rotation bugs must never allow the same underlying key to reuse nonces while the system believes it is using two keys.
 
-Với AES-GCM, **nonce 96 bit (12 byte)** là lựa chọn thông dụng và được khuyến nghị. Có API cho phép nonce dài khác, nhưng việc xử lý/giới hạn có thể khác; không nên tự chọn kích thước tùy ý.
+For AES-GCM, a **96-bit (12-byte) nonce** is the common, recommended choice. Some APIs allow other lengths, though processing/limits differ; avoid choosing arbitrary sizes.
 
-### 2.2. Tính khó đoán (*unpredictability*)
+### 2.2. Unpredictability
 
-**Nonce duy nhất không nhất thiết phải ngẫu nhiên.** Một counter tăng dần có thể duy nhất nếu được cấp phát chính xác, dù mọi người đoán được số tiếp theo.
+**A unique nonce does not necessarily have to be random.** An incrementing counter can be unique when properly allocated, even though anyone can predict the next number.
 
-- **AES-GCM:** tính duy nhất dưới cùng khóa là yêu cầu thiết yếu; một cấu trúc nonce từ bộ đếm được quản lý đúng có thể hợp lệ.
-- **AES-CBC:** IV có yêu cầu riêng, điển hình là **khó đoán** đối với kẻ tấn công trong mô hình bảo mật thông dụng; counter dễ đoán có thể không phù hợp.
-- **Challenge-response:** nonce được dùng để chứng minh sự mới mẻ của yêu cầu có thể cần cả tính khó đoán và chống phát lại. Đây là ngữ cảnh khác với nonce mã hóa GCM.
+- **AES-GCM:** uniqueness under the same key is the essential requirement; a properly managed counter-based nonce structure can be valid.
+- **AES-CBC:** IVs have distinct requirements, typically **unpredictability** to an attacker in standard security models; predictable counters may be unsuitable.
+- **Challenge-response:** a nonce proving request freshness may require both unpredictability and anti-replay tracking. This is a different context from GCM encryption nonces.
 
-Không áp dụng nguyên xi quy tắc nonce của GCM sang CBC, ECDSA hoặc một giao thức khác.
+Never copy GCM's nonce rules verbatim over to CBC, ECDSA, or other protocols.
 
-## 3. Phân biệt nonce, IV, salt, counter và tag
+## 3. Distinguishing nonce, IV, salt, counter, and tag
 
-| Thuật ngữ | Nhiệm vụ | Yêu cầu quản lý |
+| Term | Responsibility | Management requirement |
 |---|---|---|
-| **Nonce** | Phân biệt một lần gọi hoặc ngữ cảnh của phép toán mật mã | Duy nhất hoặc khó đoán theo đặc tả |
-| **IV** (*initialization vector*) | Khởi tạo trạng thái của chế độ mã hóa | Có thể đóng vai trò nonce, nhưng yêu cầu khác nhau giữa GCM/CBC |
-| **Salt** | Làm khác đầu vào của password hashing/KDF và giảm lợi ích của bảng tiền tính toán | Thường ngẫu nhiên và lưu cùng kết quả hash/KDF |
-| **Counter** | Số đếm block, bản ghi hoặc lần mã hóa | Không được quay vòng dẫn tới lặp trạng thái dưới cùng khóa |
-| **Authentication tag** | Kiểm tra tính toàn vẹn/xác thực của ciphertext và AAD | Phải xác minh trước khi chấp nhận plaintext |
-| **Key ID / version** | Chỉ ra khóa dùng để giải mã | Không thay nonce; cần ràng buộc metadata thích hợp |
-| **Challenge nonce** | Ràng buộc phản hồi với yêu cầu mới | Có thể đòi hỏi khó đoán và chống phát lại |
+| **Nonce** | Distinguishes one invocation or context of a cryptographic operation | Unique or unpredictable per specification |
+| **IV** (*initialization vector*) | Initializes encryption mode state | Can act as a nonce, though requirements differ between GCM/CBC |
+| **Salt** | Differentiates inputs to password hashing/KDFs and reduces precomputation table usefulness | Usually random and stored with the hash/KDF output |
+| **Counter** | Tracks blocks, records, or encryptions | Must not wrap around to repeat state under the same key |
+| **Authentication tag** | Verifies integrity/authenticity of ciphertext and AAD | Must be verified before accepting plaintext |
+| **Key ID / version** | Identifies which key decrypts | Does not replace a nonce; requires proper metadata binding |
+| **Challenge nonce** | Binds a response to a fresh request | May require unpredictability and anti-replay tracking |
 
-Trong Java, **AES-GCM** dùng lớp `GCMParameterSpec` truyền vào một tham số mang tên IV; giá trị này thực hiện vai trò **nonce của GCM**. Tên trong API không thay thế quy tắc bảo mật của thuật toán.
+In Java, **AES-GCM** uses `GCMParameterSpec` taking a parameter named IV; this value serves as **GCM's nonce**. API parameter names do not override algorithm security rules.
 
-**Salt của PBKDF2/Argon2 không thay thế nonce AES-GCM.** Salt dùng ở bước dẫn xuất từ mật khẩu; sau khi có key, ứng dụng vẫn phải quản lý nonce cho **mỗi lần mã hóa**.
+**A PBKDF2/Argon2 salt does not replace an AES-GCM nonce.** Salts belong to password key derivation; once you hold the key, the application still must manage a nonce for **every encryption**.
 
-## 4. Nonce và IV trong các thuật toán đối xứng
+## 4. Nonces and IVs across symmetric algorithms
 
-| Thuật toán/chế độ | Vai trò của nonce/IV | Rủi ro nếu dùng sai |
+| Algorithm/mode | Role of nonce/IV | Risk if misused |
 |---|---|---|
-| **AES-GCM** | Nonce thường 96 bit, duy nhất theo khóa | Lặp key/nonce gây rò rỉ quan hệ plaintext và nguy cơ giả mạo tag |
-| **AES-CTR** | Nonce/counter block xác định keystream | Lặp keystream làm lộ XOR của plaintext |
-| **ChaCha20-Poly1305 (IETF)** | Nonce 96 bit, duy nhất theo khóa | Lặp keystream và khóa Poly1305 dùng một lần; phá vỡ bí mật/toàn vẹn |
-| **XChaCha20-Poly1305** | Nonce 192 bit theo đặc tả tương ứng, thuận tiện với chiến lược sinh ngẫu nhiên | Rủi ro va chạm ngẫu nhiên thấp hơn, nhưng không được bỏ qua giới hạn của API |
-| **AES-CBC** | IV có yêu cầu khó đoán trong mô hình thông dụng | IV không phù hợp gây rò rỉ; CBC một mình không có xác thực |
-| **AES-SIV/GCM-SIV** | Chế độ được thiết kế chống chịu nonce reuse tốt hơn GCM ở một mức độ nhất định | Không đồng nghĩa lặp nonce tùy ý là vô hại; vẫn có các giới hạn và rò rỉ có thể xảy ra |
+| **AES-GCM** | Typically 96-bit nonce, unique per key | Repeating key/nonce leaks plaintext relationships and risks tag forgery |
+| **AES-CTR** | Nonce/counter block defining keystream | Repeating keystream leaks XOR of plaintexts |
+| **ChaCha20-Poly1305 (IETF)** | 96-bit nonce, unique per key | Repeating keystream and one-time Poly1305 key; breaks confidentiality/integrity |
+| **XChaCha20-Poly1305** | 192-bit nonce per spec, convenient for random generation | Lower random collision risk, yet API limits must not be ignored |
+| **AES-CBC** | IV requiring unpredictability in standard models | Improper IV leaks info; CBC alone lacks authentication |
+| **AES-SIV/GCM-SIV** | Modes designed to tolerate some nonce-misuse scenarios better than GCM | Does not mean arbitrary nonce repetition is harmless; limits and leaks still exist |
 
-Với ứng dụng mới, nên ưu tiên **AEAD có triển khai được kiểm chứng** thay vì tự ghép chế độ mã hóa và MAC. Bảng này chỉ tập trung vào nonce, chưa phải hướng dẫn chọn đầy đủ thuật toán.
+For new applications, prefer **vetted AEAD implementations** rather than assembling encryption modes and MACs yourself. This table focuses solely on nonces and is not a full algorithm selection guide.
 
-## 5. Vì sao tái sử dụng nonce nguy hiểm?
+## 5. Why is nonce reuse dangerous?
 
-### 5.1. AES-CTR: tái sử dụng keystream làm lộ quan hệ plaintext
+### 5.1. AES-CTR: keystream reuse exposes plaintext relationships
 
-CTR kết hợp plaintext với keystream \(S\) bằng XOR:
+CTR combines plaintext with keystream \(S\) using XOR:
 
 \[
 C_1=P_1\oplus S,\qquad C_2=P_2\oplus S
 \]
 
-Nếu hai thông điệp vô tình dùng cùng keystream do trùng key và nonce/counter:
+If two messages accidentally use the same keystream due to key and nonce/counter collision:
 
 \[
 C_1\oplus C_2=P_1\oplus P_2
 \]
 
-Attacker biết hoặc đoán được phần plaintext thứ nhất có thể suy ra phần tương ứng của plaintext thứ hai. Không cần biết khóa AES để khai thác quan hệ này.
+An attacker knowing or guessing part of the first plaintext can deduce the corresponding part of the second plaintext. Knowing the AES key is unnecessary to exploit this relation.
 
-### 5.2. AES-GCM: mất cả bảo mật và xác thực
+### 5.2. AES-GCM: loses both confidentiality and authenticity
 
-**AES-GCM** kết hợp cơ chế mã hóa dựa trên counter và cơ chế xác thực GHASH. Tái sử dụng nonce dưới cùng key có thể làm lặp keystream và để lộ thông tin phục vụ **giả mạo tag** trong những điều kiện nhất định. Hậu quả không đơn thuần là “hai ciphertext giống nhau”.
+**AES-GCM** combines counter-based encryption with GHASH authentication. Reusing a nonce under the same key repeats the keystream and can leak information enabling **tag forgery** under certain conditions. The consequence is far worse than merely "two identical ciphertexts."
 
-Sau khi xảy ra nonce reuse, chỉ phát nonce mới từ thời điểm đó **không khôi phục** bí mật của các bản ghi đã mã hóa sai. Phải đánh giá phạm vi, thay khóa và có thể mã hóa lại dữ liệu liên quan.
+Once nonce reuse occurs, merely issuing fresh nonces from that point forward **does not restore** confidentiality of badly encrypted records. Assess scope, replace keys, and potentially re-encrypt affected data.
 
-### 5.3. Ví dụ lỗi trong cluster
+### 5.3. Cluster bug example
 
 ```text
-Key K:       một khóa AES-GCM dùng chung toàn bộ order-service
+Key K:       one AES-GCM key shared across order-service
 
-Node A khởi động: counter = 0
-Node B khởi động: counter = 0
+Node A boots: counter = 0
+Node B boots: counter = 0
 
 Node A: Encrypt(K, nonce=0, order-123)
 Node B: Encrypt(K, nonce=0, order-456)
 
-=> Trùng (K, nonce), dù mỗi node nghĩ mình có counter riêng.
+=> Colliding (K, nonce), even though each node thought it had its own counter.
 ```
 
-Lỗi xuất phát từ **thiết kế cấp phát nonce và quản lý khóa**, không cần có bug trong bản thân thư viện AES. KMS có thể bảo vệ key gốc nhưng không tự biết hai node đã dùng cùng nonce nếu ứng dụng tự mã hóa bằng DEK ở ngoài KMS.
+The bug originates from **nonce allocation and key management design**, without any bug in the AES library itself. KMS can protect the root key yet cannot automatically know two nodes reused a nonce when the application encrypts locally with a DEK outside KMS.
 
-## 6. Ba chiến lược sinh nonce
+## 6. Three nonce generation strategies
 
-### 6.1. Nonce ngẫu nhiên từ CSPRNG
+### 6.1. Random nonces from CSPRNG
 
-Với AES-GCM, cách thông dụng là sinh **12 byte** mới từ **CSPRNG** cho từng lần mã hóa:
+With AES-GCM, a common approach is generating **12 fresh bytes** from a **CSPRNG** for each encryption:
 
 ```java
 import java.security.SecureRandom;
@@ -159,75 +159,75 @@ byte[] nonce = new byte[12];
 random.nextBytes(nonce);
 ```
 
-Ưu điểm: đơn giản, không cần counter bền vững cho từng khóa khi tổng số phép mã hóa nằm trong giới hạn phù hợp. Hạn chế: nonce ngẫu nhiên vẫn có **xác suất va chạm**. Cần giới hạn số lần dùng key, tuân thủ chuẩn/chính sách của provider và rotate key đúng lúc.
+Pros: simple, no durable per-key counter needed when total invocations stay within proper bounds. Cons: random nonces still carry a **collision probability**. Cap invocations per key, adhere to provider/standard bounds, and rotate keys on time.
 
-Giả sử nonce phân bố độc lập, đều trên không gian 96 bit, với \(q\) lần sinh thì xác suất có **ít nhất một va chạm** gần đúng:
+Assuming independent, uniformly distributed 96-bit nonces, after \(q\) invocations under the same key, the probability of **at least one collision** is approximately:
 
 \[
 p_{\mathrm{collision}}\approx\frac{q(q-1)}{2^{97}}
 \]
 
-Ví dụ với \(q=10^6\), xác suất xấp xỉ \(6{,}3\times10^{-18}\) trong mô hình lý tưởng. Đây chỉ là ước lượng xác suất, **không phải cam kết duy nhất tuyệt đối**; lỗi RNG, tái tạo state từ snapshot hoặc cấu hình hệ thống có thể làm nguy cơ cao hơn nhiều.
+For instance, at \(q=10^6\), probability is roughly \(6.3\times10^{-18}\) under an ideal model. This is only a probabilistic estimate, **not an absolute uniqueness guarantee**; RNG bugs, snapshot state cloning, or misconfiguration can raise risks dramatically.
 
-### 6.2. Nonce từ counter duy nhất
+### 6.2. Nonces from a unique counter
 
-Một bộ đếm tăng đơn điệu có thể tránh va chạm ngẫu nhiên, nhưng phải giải quyết:
+A monotonically increasing counter avoids random collisions, provided it solves:
 
-- **Restart:** không quay về giá trị đã dùng dưới cùng key.
-- **Nhiều node:** các writer không được cùng chiếm một giá trị nonce theo khóa.
-- **Rollback/restore:** trạng thái snapshot cũ không được tạo lại nonce đã cấp trước đó.
-- **Overflow:** không tăng counter quá không gian cấp phát cho phép.
-- **Retry:** không trả nonce đã dùng về pool để cấp lại chỉ vì transaction timeout.
+- **Restarts:** never revert to previously spent values under the same key.
+- **Multi-node:** writers must never claim overlapping nonce values per key.
+- **Rollbacks/restores:** old snapshot states must never re-issue previously allocated nonces.
+- **Overflow:** never let the counter wrap past its allocated space.
+- **Retries:** never return a spent nonce to a pool just because a transaction timed out.
 
-Thiết kế có thể dành **một phần nonce cho writer ID được cấp độc nhất** và **phần còn lại cho counter**. Ví dụ minh họa 96 bit = 32 bit writer ID + 64 bit counter, nếu đặc tả thuật toán cho phép cách dựng đó. Mỗi writer ID phải được quản lý không trùng dưới cùng key, và mỗi counter phải bền vững khi restart. Đây là một mô hình phân vùng, không phải cấu hình có thể chép vào mọi hệ thống mà không đánh giá.
+Designs can dedicate **part of the nonce to a uniquely assigned writer ID** and **the remainder to a counter**. For example, 96 bits = 32-bit writer ID + 64-bit counter, if algorithm rules permit that construction. Each writer ID must be uniquely governed under the key, and each counter persisted durably across restarts. This is a partitioning pattern, not a template to copy blindly into every system without review.
 
-### 6.3. Nonce dẫn xuất theo giao thức
+### 6.3. Protocol-derived nonces
 
-Không phải mỗi bản ghi đều sinh một nonce random. Trong **TLS 1.3**, nonce cho bản ghi có thể được dựng từ **static IV của traffic key** XOR với **sequence number đã được đệm theo đặc tả**. Điều quan trọng là quy tắc giao thức bảo đảm nonce không lặp trong phạm vi traffic key và có cơ chế cập nhật key.
+Not every record generates a random nonce. In **TLS 1.3**, record nonces can be constructed from the **traffic key's static IV** XORed with the **padded sequence number per specification**. Crucially, protocol rules guarantee nonces never repeat within a traffic key's lifetime and enforce key updates.
 
-**Không tự thay công thức nonce của TLS hoặc JSSE.** Hãy để thư viện giao thức quản lý sequence number, nonce, key schedule và key update. Ứng dụng chỉ tự sinh nonce khi thực hiện phép mã hóa ở tầng ứng dụng như AES-GCM để lưu dữ liệu.
+**Never override TLS or JSSE nonce formulas yourself.** Let the protocol library manage sequence numbers, nonces, key schedules, and key updates. Applications generate nonces directly only when performing application-layer encryption like AES-GCM for data storage.
 
-### 6.4. Gợi ý lựa chọn
+### 6.4. Selection guidance
 
-| Trường hợp | Hướng tiếp cận |
+| Case | Approach |
 |---|---|
-| Service mã hóa record bằng AES-GCM, số lượng phép mã hóa được kiểm soát | Nonce 96 bit từ CSPRNG, theo dõi ngân sách sử dụng key |
-| Hệ thống throughput lớn có state cấp phát đáng tin | Counter construction theo chuẩn và kiểm soát state bền vững |
-| Nhiều writer cùng dùng một key | Chia miền nonce hoặc tách key theo writer, bảo đảm không trùng |
-| TLS/QUIC hoặc giao thức đã định nghĩa nonce | Dùng đúng API/giao thức thay vì tạo riêng |
-| Cần giảm nguy cơ lỗi khi nonce bị lặp | Cân nhắc AEAD chống chịu misuse phù hợp cùng các giới hạn của nó |
+| Service encrypting records with AES-GCM, bounded operation count | 96-bit CSPRNG nonce, tracking per-key usage budget |
+| High-throughput system with reliable allocation state | Standard counter construction with durable state control |
+| Multiple writers sharing one key | Partition nonce spaces or isolate keys per writer to guarantee no overlap |
+| TLS/QUIC or protocols with defined nonces | Use proper protocol/library APIs instead of custom generation |
+| Need to reduce risk of accidental nonce reuse | Consider suitable misuse-resistant AEADs alongside their limits |
 
-## 7. Nonce trong hệ thống phân tán, retry và restart
+## 7. Nonces in distributed systems, retries, and restarts
 
-### 7.1. Nhiều writer chia sẻ một key
+### 7.1. Multiple writers sharing one key
 
-Nếu node A và node B cùng dùng key K nhưng cả hai khởi tạo counter 0, chắc chắn có nguy cơ lặp nonce. Những hướng khả thi:
+If node A and node B share key K and both start counters at 0, nonce collisions are guaranteed. Viable approaches:
 
-1. **Key riêng theo node/tenant/writer** và metadata cho phép chọn đúng key khi decrypt.
-2. **Miền nonce tách biệt:** mỗi writer có prefix được cấp duy nhất + counter không lặp.
-3. **Bộ cấp phát tập trung hoặc lease:** giữ cấp phát không trùng, xử lý gián đoạn mạng, lease và failover.
+1. **Separate keys per node/tenant/writer** with metadata locating the right key on decrypt.
+2. **Disjoint nonce domains:** each writer holds a uniquely allocated prefix + non-repeating counter.
+3. **Centralized allocator or leases:** preserves non-overlapping allocation while handling network partitions, leases, and failovers.
 
-Mỗi hướng cần một phương án xử lý backup, restore, di chuyển node và thay khóa. Không có giải pháp tự an toàn khi bỏ qua trạng thái thực tế.
+Every approach requires handling backups, restores, node migrations, and key rotation. No design is automatically safe if real operational state is ignored.
 
-### 7.2. Retry: mã hóa lại khác với ghi lại
+### 7.2. Retries: re-encrypting vs. re-storing
 
-Giả sử bản ciphertext đã được tạo nhưng request lưu trữ bị timeout:
+Suppose ciphertext was generated, yet the storage request timed out:
 
-- **Gửi lại chính ciphertext/nonce/tag cũ đến storage** có thể là retry thao tác ghi, không phải một phép mã hóa AES-GCM mới.
-- **Gọi mã hóa thêm lần nữa** dưới cùng key phải có nonce mới, cho dù plaintext giống hệt.
-- **Mã hóa lại bằng nonce cũ nhưng plaintext/AAD khác** tạo lỗi nghiêm trọng.
+- **Resending the exact saved ciphertext/nonce/tag to storage** can retry the write without running a new AES-GCM encryption.
+- **Calling encrypt again** under the same key requires a fresh nonce, even for identical plaintext.
+- **Re-encrypting with the old nonce but altered plaintext/AAD** creates a severe security flaw.
 
-Hãy tách rõ **bước mã hóa** và **bước lưu trữ**. Không mặc định rằng transaction ID cố định sẽ là nonce an toàn cho mọi lần retry.
+Separate the **encryption step** from the **storage step**. Never assume a fixed transaction ID is a safe nonce across all retries.
 
-### 7.3. Rollback, restore và key rotation
+### 7.3. Rollbacks, restores, and key rotation
 
-Nếu ứng dụng phục hồi snapshot có counter cũ trong khi bản mã được tạo sau snapshot vẫn tồn tại, counter có thể tái sử dụng nonce. Cần bảo đảm state cấp phát không đi lùi hoặc **chuyển sang key mới** trước khi tiếp tục mã hóa.
+If an application restores a snapshot holding an old counter while ciphertexts created after that snapshot still exist, the counter can reuse nonces. Ensure allocation state never rolls backward or **rotate to a fresh key** before resuming encryption.
 
-Khi rotate key, tính duy nhất được xét theo key mới. Ciphertext cũ vẫn phải lưu **key ID/version và nonce** để giải mã bằng đúng key. Chỉ đổi key ID trong metadata không tương đương mã hóa lại dữ liệu.
+When rotating keys, uniqueness resets relative to the new key. Old ciphertexts must still store **key ID/version and nonce** to decrypt with the old key. Updating only key ID metadata does not re-encrypt data.
 
-## 8. Thiết kế bản ghi ciphertext để lưu và giải mã
+## 8. Designing ciphertext records for storage and decryption
 
-Một bản ghi mã hóa có xác thực có thể có cấu trúc:
+An authenticated encrypted record can have the structure:
 
 ```text
 EncryptedRecord {
@@ -237,36 +237,36 @@ EncryptedRecord {
   nonce: <12 bytes>
   ciphertext: <encrypted bytes>
   tag: <16 bytes>
-  aadContext: <metadata cần được xác thực>
+  aadContext: <metadata to authenticate>
 }
 ```
 
-Ứng dụng phải giữ **nonce, tag, ciphertext, thuật toán và định danh khóa** phù hợp. Một số thư viện trả **ciphertext và tag gộp** trong cùng mảng byte; cần tài liệu hóa cách serialize để đọc đúng.
+Applications must persist **nonce, tag, ciphertext, algorithm, and key identifier** properly. Some libraries return **ciphertext and tag combined** in one byte array; document serialization clearly to parse properly.
 
-**AAD** (*additional authenticated data*) cho phép bảo vệ tính toàn vẹn của metadata **không mã hóa**, ví dụ tenant ID, loại record hoặc phiên bản định dạng. Phía decrypt phải xây dựng **đúng cùng byte AAD**; tốt nhất ràng buộc metadata quan trọng với nguồn tin cậy, tránh dùng thông tin bị thay tùy ý làm căn cứ quyết định quyền truy cập.
+**AAD** (*additional authenticated data*) protects integrity of **unencrypted** metadata such as tenant ID, record type, or format version. Decryption must reconstruct the **exact same AAD bytes**; ideally bind critical metadata from trusted sources and avoid relying on arbitrarily mutable fields for authorization.
 
 ```mermaid
 flowchart LR
     P["Plaintext"] --> ENC["AEAD Encrypt"]
-    K["Khóa bí mật K"] --> ENC
-    N["Nonce mới trong phạm vi K"] --> ENC
+    K["Secret key K"] --> ENC
+    N["Fresh nonce within K"] --> ENC
     A["AAD: tenant, version"] --> ENC
     ENC --> CT["Ciphertext C + tag T"]
-    N --> OUT["Bản ghi được lưu"]
+    N --> OUT["Stored record"]
     CT --> OUT
     ID["Key ID / version"] --> OUT
     A --> OUT
-    OUT --> DEC["AEAD Decrypt + xác minh tag"]
-    KEY["Khóa đúng theo key ID"] --> DEC
-    DEC -->|Tag đúng| RESULT["Chấp nhận plaintext"]
-    DEC -->|Tag sai| FAIL["Từ chối bản ghi"]
+    OUT --> DEC["AEAD Decrypt + verify tag"]
+    KEY["Exact key per key ID"] --> DEC
+    DEC -->|Valid tag| RESULT["Accept plaintext"]
+    DEC -->|Invalid tag| FAIL["Reject record"]
 ```
 
-Nếu phải đọc dữ liệu nhiều năm sau, việc đánh rơi nonce cũng làm bản ghi **không giải mã được**, dù vẫn còn key. Kiểm soát tính nhất quán, backup và migration của metadata là một phần quan trọng của key management.
+If data must remain readable years later, losing the nonce also renders the record **undecryptable**, even if the key is intact. Consistency, backup, and migration of metadata are vital parts of key management.
 
-## 9. Ví dụ Java 17: AES-GCM với nonce mới cho từng lần mã hóa
+## 9. Java 17 example: AES-GCM with a fresh nonce per encryption
 
-Ví dụ Java dùng JCA/JCE. Mỗi lần gọi `encrypt()` tạo nonce **12 byte** bằng `SecureRandom`. `GCMParameterSpec(128, nonce)` yêu cầu authentication tag **128 bit**. Bản ghi được đóng gói theo thứ tự: version (1 byte), nonce (12 byte), ciphertext gộp với tag.
+This Java example uses JCA/JCE. Each `encrypt()` call generates a **12-byte** nonce using `SecureRandom`. `GCMParameterSpec(128, nonce)` specifies a **128-bit** authentication tag. Records are packed sequentially: version (1 byte), nonce (12 bytes), and ciphertext combined with tag.
 
 ```java
 import java.nio.ByteBuffer;
@@ -286,15 +286,15 @@ public final class AesGcmNonceDemo {
     private static final int TAG_BYTES = TAG_BITS / 8;
     private static final byte FORMAT_VERSION = 1;
 
-    // Demo dùng AAD hằng số; thực tế cần ràng buộc metadata
-    // theo bản ghi, với canonical encoding và nguồn tin cậy.
+    // Demo uses constant AAD; real systems must bind per-record
+    // metadata with canonical encoding from trusted sources.
     private static final byte[] AAD =
             "orders:v1|tenant=demo".getBytes(StandardCharsets.UTF_8);
 
     public static byte[] encrypt(SecretKey key, byte[] plaintext)
             throws GeneralSecurityException {
         byte[] nonce = new byte[NONCE_BYTES];
-        RANDOM.nextBytes(nonce); // Sinh mới cho MỖI lần encrypt.
+        RANDOM.nextBytes(nonce); // Generate fresh for EVERY encrypt call.
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(
@@ -305,7 +305,7 @@ public final class AesGcmNonceDemo {
         cipher.updateAAD(AAD);
         byte[] ciphertextAndTag = cipher.doFinal(plaintext);
 
-        // Với JCA GCM, ciphertext và tag nằm trong cùng mảng byte.
+        // With JCA GCM, ciphertext and tag are in the same byte array.
         return ByteBuffer.allocate(1 + NONCE_BYTES + ciphertextAndTag.length)
                 .put(FORMAT_VERSION)
                 .put(nonce)
@@ -335,14 +335,14 @@ public final class AesGcmNonceDemo {
                 key,
                 new GCMParameterSpec(TAG_BITS, nonce)
         );
-        cipher.updateAAD(AAD); // Phải khớp AAD khi encrypt.
+        cipher.updateAAD(AAD); // Must match AAD used during encrypt.
         return cipher.doFinal(ciphertextAndTag);
-        // Tag sai -> GeneralSecurityException (thường AEADBadTagException).
+        // Invalid tag -> GeneralSecurityException (typically AEADBadTagException).
     }
 
     public static void main(String[] args) throws Exception {
-        // Demo chỉ giữ key trong một tiến trình. Hệ thống thật
-        // cần giữ key qua KMS / envelope encryption để giải mã sau.
+        // Demo holds key inside one process only. Real systems
+        // need KMS / envelope encryption to decrypt later.
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
         SecretKey key = generator.generateKey();
@@ -361,148 +361,148 @@ public final class AesGcmNonceDemo {
 }
 ```
 
-**Những điều cần lưu ý:**
+**Important points to note:**
 
-1. **Nonce được lưu trong bản ghi.** Khi decrypt phải dùng **chính nonce đã dùng khi encrypt**, không tạo nonce mới.
-2. **Tag là một phần của dữ liệu đầu ra JCA.** Nếu sai key, nonce, ciphertext, tag hoặc AAD, phép giải mã sẽ thất bại với xác suất rất cao. Trong Java, lỗi thường thể hiện qua `AEADBadTagException`; không được nuốt lỗi rồi cố dùng plaintext.
-3. **AAD cần chuẩn hóa byte encoding.** Trong ứng dụng đa tenant phải xây AAD ổn định từ ngữ cảnh đáng tin, không mặc định một chuỗi hằng cho mọi record.
-4. Ví dụ chỉ có **một key trong bộ nhớ**, chưa có key ID, rotation, KMS/HSM hoặc ngân sách số phép mã hóa. Dự án thật cần quản lý cả những yếu tố này.
-5. Việc hai bản ghi khác nhau **không chứng minh** nonce không thể va chạm. Nonce random có xác suất va chạm và cần chính sách giới hạn số phép mã hóa theo key.
-6. Khi lưu dữ liệu thật, phải kiểm tra format, giới hạn kích thước, quyền truy cập, lỗi storage; không in key hoặc plaintext nhạy cảm ra log.
+1. **The nonce is stored in the record.** During decryption, reuse the **exact nonce from encryption**—do not generate a new nonce.
+2. **The tag is part of JCA's output.** Any wrong key, nonce, ciphertext, tag, or AAD causes decryption to fail with overwhelming probability. In Java, failures typically raise `AEADBadTagException`; never swallow errors and use plaintext.
+3. **AAD needs canonical byte encoding.** Multi-tenant apps must build stable AAD from trusted context rather than hardcoding a single constant for all records.
+4. The example keeps **one key in memory**, without key IDs, rotation, KMS/HSM, or invocation budgets. Production projects must manage all of these.
+5. Seeing two distinct records **does not prove** nonces cannot collide. Random nonces carry collision odds and require per-key invocation limits.
+6. When persisting real data, validate format, size limits, access rights, and storage errors; never print keys or sensitive plaintext to logs.
 
-## 10. Kết nối nonce với KMS/HSM và envelope encryption
+## 10. Connecting nonces to KMS/HSM and envelope encryption
 
-Trong **envelope encryption**, một **KEK** (*key-encryption key*) được KMS/HSM bảo vệ. Ứng dụng sinh hoặc nhận **DEK** (*data-encryption key*) để mã hóa dữ liệu thực tế. Quy trình phổ biến:
+In **envelope encryption**, a **KEK** (*key-encryption key*) is protected by KMS/HSM. Applications generate or receive a **DEK** (*data-encryption key*) to encrypt actual data. Typical workflow:
 
-1. **KMS/HSM** quản lý KEK, chính sách IAM và thao tác wrap/unwrap hoặc GenerateDataKey.
-2. Ứng dụng có **DEK** thích hợp cho phạm vi dữ liệu cần bảo vệ.
-3. Ứng dụng mã hóa bằng **AES-GCM**, cấp **nonce mới phù hợp cho mỗi lần mã hóa dưới DEK**.
-4. DEK được wrap bằng KEK, còn kho dữ liệu lưu **ciphertext, nonce, tag, wrapped DEK, key ID và metadata**.
-5. Khi đọc, KMS unwrap DEK theo quyền hợp lệ; ứng dụng dùng đúng **DEK, nonce, ciphertext, tag và AAD** để giải mã.
+1. **KMS/HSM** manages the KEK, IAM policies, and wrap/unwrap or GenerateDataKey APIs.
+2. The application obtains an appropriate **DEK** for the data scope to protect.
+3. The application encrypts with **AES-GCM**, allocating a **suitable fresh nonce for each encryption under that DEK**.
+4. The DEK is wrapped with the KEK, while the datastore stores **ciphertext, nonce, tag, wrapped DEK, key ID, and metadata**.
+5. On read, KMS unwraps the DEK per valid permissions; the application supplies the matching **DEK, nonce, ciphertext, tag, and AAD** to decrypt.
 
 ```mermaid
 flowchart TD
-    KMS["KMS/HSM quản lý KEK"] --> WRAP["Wrap / Unwrap DEK"]
-    DEK["DEK của tập dữ liệu"] --> WRAP
+    KMS["KMS/HSM manages KEK"] --> WRAP["Wrap / Unwrap DEK"]
+    DEK["Dataset DEK"] --> WRAP
     DEK --> ENC["AES-GCM Encrypt"]
-    NONCE["Nonce mới trong phạm vi DEK"] --> ENC
+    NONCE["Fresh nonce within DEK scope"] --> ENC
     DATA["Plaintext"] --> ENC
     ENC --> OUT["Ciphertext + tag"]
     WRAP --> W["Wrapped DEK"]
-    NONCE --> STORE["Kho lưu trữ"]
+    NONCE --> STORE["Data Store"]
     OUT --> STORE
     W --> STORE
     META["Key ID, version, AAD"] --> STORE
 ```
 
-**KMS không tự bảo đảm nonce duy nhất** nếu ứng dụng nhận plaintext DEK rồi tự mã hóa ở ngoài KMS. Trách nhiệm cấp nonce thuộc về **thành phần trực tiếp thực hiện phép mã hóa**, trừ khi API mã hóa của dịch vụ đã quản lý nonce theo hợp đồng rõ ràng.
+**KMS does not automatically enforce nonce uniqueness** if the application receives a plaintext DEK and encrypts outside KMS. Nonce allocation belongs to the **component directly executing encryption**, unless the service's direct encryption API manages nonces under an explicit contract.
 
-**Rotate KEK** không sửa lỗi **nonce reuse dưới DEK**. Nếu cùng DEK được dùng với nonce trùng, chỉ rewrap DEK bằng KEK mới sẽ không thay đổi các ciphertext đã được tạo sai. Cần đánh giá phạm vi ảnh hưởng và có thể **sinh DEK mới, mã hóa lại dữ liệu**.
+**Rotating the KEK** does not fix **nonce reuse under a DEK**. If a DEK was used with duplicate nonces, rewrapping that DEK under a new KEK leaves the flawed ciphertexts unchanged. Assess impact scope and potentially **generate a new DEK and re-encrypt data**.
 
-### 10.1. Key rotation và cặp (key, nonce)
+### 10.1. Key rotation and (key, nonce) pairs
 
-Về nguyên tắc, cùng nonce có thể xuất hiện **dưới hai khóa mật mã độc lập khác nhau** nếu thuật toán cho phép, vì cặp key/nonce là khác. Nhưng hệ thống phải đảm bảo key **thực sự đã thay** và metadata luôn trỏ đúng key. Rotation không thay thế thiết kế cấp phát nonce chính xác.
+In principle, the same nonce can appear **under two genuinely independent cryptographic keys** if the algorithm permits, since the (key, nonce) pairs differ. However, the system must guarantee the key **actually changed** and metadata always resolves the right key. Rotation does not replace accurate nonce allocation.
 
-### 10.2. IAM và kiểm toán
+### 10.2. IAM and auditing
 
-IAM/KMS policy cần giới hạn ai có thể gọi **GenerateDataKey, Encrypt, Decrypt, Wrap/Unwrap** theo đúng vai trò. Audit nên ghi đủ **key ID, workload, writer, số lần mã hóa, sự kiện rotate, counter rollover và thay đổi cấu hình cấp nonce**. Không ghi key material, plaintext DEK, KEK hoặc dữ liệu khách hàng nhạy cảm vào log.
+IAM/KMS policies must restrict who can invoke **GenerateDataKey, Encrypt, Decrypt, and Wrap/Unwrap** by role. Audits should record **key ID, workload, writer, encryption count, rotation events, counter rollovers, and nonce-allocator config changes**. Never log key material, plaintext DEKs, KEKs, or sensitive customer data.
 
-Nonce thường công khai, nhưng metadata liên kết nonce với một record nhạy cảm vẫn cần được quản lý quyền truy cập và lưu trữ theo chính sách.
+Nonces are usually public, yet metadata linking a nonce to a sensitive record still warrants access controls and policy-compliant retention.
 
-## 11. Nonce không tự giải quyết replay attack
+## 11. Nonces do not automatically prevent replay attacks
 
-Một nhầm lẫn phổ biến là: “nonce đã duy nhất thì không thể phát lại bản tin.” **AEAD không tự lưu lịch sử các bản tin đã xử lý.**
+A common misconception is: "since the nonce is unique, messages cannot be replayed." **AEAD does not track history of processed messages.**
 
 ```text
 packet = (nonce N, ciphertext C, tag T)
 
-Server nhận packet lần đầu: xác minh tag thành công.
-Attacker gửi lại nguyên packet N/C/T.
-Nếu server không có replay protection, tag vẫn hợp lệ.
+Server receives packet first time: tag verifies successfully.
+Attacker resends identical packet N/C/T.
+Without replay protection, the tag still verifies.
 ```
 
-Nonce bảo đảm giả định an toàn cho **phép mã hóa**, còn chống phát lại cần cơ chế giao thức hoặc ứng dụng như sequence number, replay window, message ID, TTL, trạng thái đã xử lý và idempotency. Metadata chống replay có thể được ràng buộc bằng AAD, nhưng **chỉ đưa sequence vào AAD chưa đủ** nếu bên nhận không kiểm tra tính mới.
+Nonces satisfy the safety assumption for the **encryption operation**, whereas anti-replay requires protocol or application mechanisms such as sequence numbers, replay windows, message IDs, TTLs, processed-state tracking, and idempotency. Anti-replay metadata can be bound via AAD, yet **merely putting a sequence number in AAD is insufficient** if the receiver never verifies freshness.
 
-Trong **challenge-response**, nonce có thể đóng vai trò khác: chứng minh phản hồi thuộc một challenge mới, và khi đó nonce có thể cần khó đoán. Ngoài phạm vi đối xứng, **ECDSA** cũng sử dụng giá trị mỗi chữ ký thường gọi là nonce \(k\); tái sử dụng nó có thể làm lộ private key. Không lấy cách sinh/định nghĩa nonce của GCM áp dụng cho ECDSA.
+In **challenge-response**, a nonce plays a different role: proving a response answers a fresh challenge, where unpredictability may be required. Outside symmetric crypto, **ECDSA** also uses a per-signature value often called a nonce \(k\); reusing it can expose the private key. Never apply GCM's nonce rules/construction to ECDSA.
 
-## 12. Quy trình xử lý khi phát hiện nonce reuse
+## 12. Incident response procedure when nonce reuse is detected
 
-Lặp nonce dưới cùng key của một AEAD như AES-GCM là **sự cố mật mã**, kể cả khi chưa có bằng chứng dữ liệu đã bị kẻ tấn công đọc hoặc sửa.
+Nonce repetition under the same key of an AEAD like AES-GCM is a **cryptographic incident**, even without evidence that data was read or modified by an attacker.
 
-### Bước 1 — Chặn phát sinh thêm bản mã sai
+### Step 1 — Halt further flawed ciphertexts
 
-Tạm dừng hoặc chuyển tuyến luồng mã hóa bị lỗi. Khoanh vùng **key ID/version, thuật toán, writer, node, thời điểm và trạng thái counter/RNG**. Nếu nguyên nhân là counter reset, writer ID trùng hoặc cấu hình nonce cố định, phải sửa cơ chế cấp nonce trước khi tiếp tục hoạt động.
+Pause or reroute the faulty encryption pipeline. Isolate **key ID/version, algorithm, writer, node, timestamps, and counter/RNG state**. If caused by a counter reset, duplicate writer ID, or static nonce config, fix the nonce allocator before resuming.
 
-### Bước 2 — Bảo toàn bằng chứng, tìm record bị ảnh hưởng
+### Step 2 — Preserve evidence and locate affected records
 
-Thu thập metadata cho các cặp **(key ID, nonce)** trùng, thời điểm tạo, request ID và log truy cập bản mã. Không xuất key plaintext hay dữ liệu khách hàng vào ticket/log chỉ để xác minh. Phân biệt **số bản ghi có nguy cơ** với **số bản ghi xác nhận bị khai thác**.
+Collect metadata for duplicate **(key ID, nonce)** pairs, creation times, request IDs, and ciphertext access logs. Never copy plaintext keys or customer data into tickets/logs just to verify. Distinguish **records at risk** from **records confirmed exploited**.
 
-### Bước 3 — Đánh giá tính bí mật và toàn vẹn
+### Step 3 — Assess confidentiality and integrity
 
-Xác định attacker có thể truy cập ciphertext nào, biết hoặc đoán plaintext nào, và có khả năng giả mạo bản mã hay không. Nếu nghi có tag giả hoặc dữ liệu bị sửa, phải đối chiếu với nguồn tin cậy/backup đã xác minh; không mặc định ciphertext hiện tại chắc chắn đáng tin.
+Determine which ciphertexts an attacker could access, which plaintexts might be known or guessable, and whether ciphertext forgery was feasible. If forged tags or tampering are suspected, reconcile against trusted sources/verified backups; never assume current ciphertext is automatically trustworthy.
 
-### Bước 4 — Thay khóa và di chuyển dữ liệu
+### Step 4 — Rotate keys and migrate data
 
-Ngừng dùng key/DEK bị ảnh hưởng để **mã hóa mới**. Tạo key thay thế trong môi trường an toàn và khắc phục nonce allocation. Với dữ liệu lưu lâu dài, đánh giá việc **mã hóa lại dữ liệu bằng key và nonce mới**, xử lý tính nhất quán, retry và kiểm chứng nguồn dữ liệu trước khi migration.
+Stop using the affected key/DEK for **new encryptions**. Create a replacement key in a secure environment and fix nonce allocation. For long-lived data, assess **re-encrypting data with a new key and fresh nonces**, handling consistency, retries, and source verification before migration.
 
-### Bước 5 — Thu hồi có kiểm soát và giám sát
+### Step 5 — Controlled revocation and monitoring
 
-Theo dõi lỗi giải mã, tiến độ migration, trạng thái key và cảnh báo counter bất thường. Không hủy khóa cũ quá sớm khi còn dữ liệu cần khôi phục; nhưng cũng không tiếp tục cấp quyền mã hóa mới trên key đã gặp lỗi. Bổ sung kiểm tra failover, restore, retry, key budget và replay vào quy trình phòng ngừa.
+Monitor decryption errors, migration progress, key states, and anomalous counter alerts. Do not destroy old keys prematurely while recoverable data remains; simultaneously ensure no new encryptions are allowed on the compromised key. Add failover, restore, retry, key-budget, and replay tests to preventive controls.
 
-## 13. Anti-pattern thường gặp
+## 13. Common anti-patterns
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Hard-code nonce 12 byte bằng 0 và mã hóa nhiều bản tin bằng một key | Chắc chắn lặp cặp key/nonce | Sinh nonce mới hoặc cấp bằng counter duy nhất |
-| Dùng timestamp theo mili giây làm nonce | Nhiều request cùng mili giây hoặc nhiều node có thể trùng | CSPRNG hoặc cơ chế cấp phát duy nhất |
-| Dùng `java.util.Random` thay vì CSPRNG cho nonce random | Không có bảo đảm an toàn mật mã của nguồn ngẫu nhiên | Dùng `SecureRandom` hoặc cơ chế giao thức yêu cầu |
-| Node reset counter = 0 mỗi lần khởi động | Có thể tái sử dụng nonce đã dùng dưới key cũ | Counter bền vững, chia miền nonce hoặc đổi key |
-| Retry mã hóa với cùng nonce | Có nguy cơ lặp keystream, phá vỡ GCM | Nonce mới cho phép mã hóa mới; retry lưu đúng ciphertext cũ khi phù hợp |
-| Lưu ciphertext nhưng bỏ nonce hoặc tag | Không giải mã hoặc xác thực được bản ghi | Lưu format, key ID, nonce, ciphertext, tag |
-| Xem nonce là secret phải giấu, bỏ qua uniqueness | Không ngăn lặp nonce | Bảo vệ key, quản lý nonce theo thuật toán |
-| Lấy salt password KDF làm nonce cho mọi record | Salt phục vụ mục đích khác, không bảo đảm nonce không lặp theo key | Cấp nonce riêng cho từng phép mã hóa |
-| Rotate KEK nhưng giữ DEK đã bị lỗi nonce | Ciphertext cũ vẫn bị ảnh hưởng | Xem xét thay DEK và reencrypt |
-| Tin AEAD tự chống replay | Bản tin hợp lệ gửi lại vẫn có thể được xác thực | Replay window, sequence, TTL, idempotency |
-| Chuyển sang CBC với IV từ counter vì GCM cho phép counter nonce | CBC có yêu cầu IV khác và thiếu xác thực tích hợp | Chọn AEAD phù hợp, tuân thủ mode và đặc tả |
+| Hardcoding a 12-byte zero nonce and encrypting multiple records with one key | Guaranteed (key, nonce) repetition | Generate fresh nonces or allocate with unique counters |
+| Using millisecond timestamps as nonces | Concurrent requests in the same millisecond or multiple nodes can collide | CSPRNG or guaranteed unique allocator |
+| Using `java.util.Random` instead of CSPRNG for random nonces | Lacks cryptographic randomness guarantees | Use `SecureRandom` or protocol-required generator |
+| Node resetting counter = 0 on every boot | Can reuse nonces already spent under an old key | Durable counters, partitioned nonce spaces, or key rotation |
+| Retrying encryption with the same nonce | Risks repeating keystream, breaking GCM | Fresh nonce per new encryption; retry storing exact old ciphertext when appropriate |
+| Storing ciphertext without nonce or tag | Cannot decrypt or authenticate record | Store format, key ID, nonce, ciphertext, tag |
+| Treating nonces as secrets to hide while ignoring uniqueness | Does not prevent nonce collisions | Protect keys; manage nonces per algorithm rules |
+| Using a password-KDF salt as a nonce for all records | Salts serve a different goal and do not ensure per-key non-repetition | Allocate distinct nonces per encryption |
+| Rotating KEK while keeping a DEK that suffered nonce errors | Old ciphertexts remain impacted | Consider replacing DEK and re-encrypting |
+| Assuming AEAD prevents replay automatically | Replayed valid messages still verify | Replay windows, sequences, TTLs, idempotency |
+| Using counter IVs in CBC because GCM permits counter nonces | CBC has different IV rules and lacks built-in authentication | Pick appropriate AEAD, follow mode and specifications |
 
-## 14. Checklist trước khi đưa AES-GCM vào production
+## 14. Checklist before taking AES-GCM to production
 
-1. **Key scope:** key nào mã hóa record, có phạm vi riêng cho tenant/writer không, có key ID/version để decrypt không?
-2. **Nonce source:** mỗi lần mã hóa cấp nonce thế nào, kích thước/cách dựng có đúng mode và API không?
-3. **Uniqueness:** có giới hạn số lần dùng key hoặc cách chứng minh không lặp, bao gồm multi-node, retry, failover, snapshot và restore không?
-4. **AEAD:** tag được xác minh đầy đủ, sai tag có bị từ chối, ứng dụng có tránh dùng plaintext chưa xác thực không?
-5. **AAD:** metadata cần xác thực (tenant, record type, version) có byte encoding nhất quán và nguồn tin cậy không?
-6. **Record format:** có lưu nonce/tag/ciphertext/key ID, xử lý sai version, cắt cụt hoặc mất metadata không?
-7. **KMS/HSM:** KEK/DEK nằm ở đâu, thành phần nào chịu trách nhiệm cấp nonce, IAM giới hạn quyền dùng khóa ra sao?
-8. **Rotation:** có ngân sách dùng key, kế hoạch đổi key và khả năng decrypt dữ liệu cũ không?
-9. **Audit:** có phát hiện bất thường của writer/counter, thay policy và key rotation mà không ghi secret không?
-10. **Sự cố:** đã thử kịch bản duplicate nonce, replay, tag sai, rollback counter và migration DEK chưa?
+1. **Key scope:** which key encrypts records, is it scoped per tenant/writer, and are key ID/versions tracked for decryption?
+2. **Nonce source:** how does every encryption receive a nonce, and do size/layout match mode and API?
+3. **Uniqueness:** are invocation caps or uniqueness proofs enforced across multi-node, retries, failovers, snapshots, and restores?
+4. **AEAD:** is the tag verified in full, invalid tags rejected, and unauthenticated plaintext never used?
+5. **AAD:** do authenticated metadata fields (tenant, record type, version) use consistent byte encoding and trusted sources?
+6. **Record format:** are nonce/tag/ciphertext/key ID stored, handling bad versions, truncation, or missing metadata?
+7. **KMS/HSM:** where do KEK/DEK reside, who owns nonce allocation, and how does IAM restrict key usage?
+8. **Rotation:** are key budgets, rotation plans, and historical decryption paths established?
+9. **Auditing:** can anomalies in writers/counters, policy edits, and key rotations be detected without logging secrets?
+10. **Incidents:** have duplicate nonce, replay, bad tag, counter rollback, and DEK migration scenarios been tested?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1. Nonce AES-GCM có cần giữ bí mật như AES key không?**  
-Không. Nonce thường được lưu cùng ciphertext; yêu cầu cốt lõi là **không lặp dưới cùng key**.
+**1. Does an AES-GCM nonce need to be kept secret like an AES key?**  
+No. Nonces are typically stored alongside ciphertext; the core requirement is **never repeating under the same key**.
 
-**2. Nonce bằng 0 xuất hiện dưới hai key AES thật sự độc lập có nhất thiết sai không?**  
-Không nhất thiết. Với GCM, giới hạn không lặp được xét cho **cặp (key, nonce)**. Tuy nhiên cần đảm bảo hệ thống thực sự dùng hai key khác nhau, không lỗi key ID/rotation.
+**2. Is having a zero nonce appear under two truly independent AES keys inherently wrong?**  
+Not necessarily. For GCM, non-repetition applies per **(key, nonce) pair**. However, ensure the system genuinely uses two distinct keys without key ID/rotation bugs.
 
-**3. Sinh nonce 96 bit ngẫu nhiên có chắc chắn không trùng không?**  
-Không. Nó có xác suất va chạm. Cần CSPRNG, giới hạn số lần mã hóa dưới key và tuân thủ ngân sách theo chuẩn; nếu muốn tránh va chạm bằng cấu trúc phải quản lý counter và writer chính xác.
+**3. Does generating 96-bit random nonces guarantee zero collisions?**  
+No. It carries a collision probability. Use CSPRNG, cap encryptions per key, and obey standard budgets; to prevent collisions structurally, manage counters and writers accurately.
 
-**4. Vì sao GCM nonce reuse nguy hiểm hơn việc hai ciphertext giống nhau?**  
-Vì reuse làm hỏng giả định keystream và GHASH; có nguy cơ lộ plaintext và giả mạo tag, không chỉ lộ tính bằng nhau của dữ liệu.
+**4. Why is GCM nonce reuse worse than merely revealing two identical ciphertexts?**  
+Because reuse breaks keystream and GHASH assumptions, risking plaintext exposure and tag forgery rather than only leaking data equality.
 
-**5. Gửi lại nguyên ciphertext, nonce và tag hợp lệ có tự bị AEAD từ chối không?**  
-Không. AEAD có thể xác thực lại cùng packet. Cần replay protection riêng.
+**5. Will resending an exact valid ciphertext, nonce, and tag be rejected automatically by AEAD?**  
+No. AEAD can validate the identical packet again. Separate replay protection is needed.
 
-**6. Đã dùng KMS/HSM thì có thể bỏ qua nonce management không?**  
-Không. Nếu ứng dụng tự mã hóa bằng DEK, nó chịu trách nhiệm về nonce; nếu dùng API mã hóa trực tiếp của dịch vụ, phải hiểu dịch vụ cấp và kiểm soát nonce như thế nào.
+**6. Once using KMS/HSM, can nonce management be ignored?**  
+No. If the application encrypts locally using a DEK, it owns nonce management; if using direct service encryption APIs, understand how the service allocates and governs nonces.
 
-**7. Rotate KEK có sửa được dữ liệu đã bị nonce reuse dưới DEK cũ không?**  
-Không. Rewrap DEK bằng KEK mới không thay đổi những ciphertext đã dùng cặp (DEK, nonce) sai. Cần đánh giá phạm vi và có thể thay DEK rồi reencrypt.
+**7. Does rotating a KEK fix data that suffered nonce reuse under an old DEK?**  
+No. Rewrapping a DEK under a new KEK does not change ciphertexts created with a bad (DEK, nonce) pair. Assess scope and consider replacing the DEK and re-encrypting.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-**Nonce là giá trị phân biệt lần sử dụng khóa, thường công khai nhưng phải tuân thủ nghiêm ngặt quy tắc của thuật toán.** Với **AES-GCM, AES-CTR và ChaCha20-Poly1305**, lặp nonce dưới cùng key có thể phá vỡ tính bí mật và toàn vẹn. Với các chế độ khác, IV/nonce có thể còn đòi hỏi tính khó đoán.
+**A nonce distinguishes key invocations; it is usually public yet must strictly obey algorithm rules.** In **AES-GCM, AES-CTR, and ChaCha20-Poly1305**, repeating a nonce under the same key can break confidentiality and integrity. In other modes, IVs/nonces may additionally require unpredictability.
 
-Trong kiến trúc an toàn, nonce là một phần của **vòng đời khóa và dữ liệu mã hóa**: sinh đúng, bảo đảm duy nhất theo key, lưu cùng ciphertext/tag, xử lý multi-node/retry/restart, đặt giới hạn sử dụng, thay key và giám sát sự cố. **KMS/HSM bảo vệ key; thành phần thực hiện mã hóa phải dùng nonce đúng cách**. Cần cả hai để bảo toàn tính bí mật, tính toàn vẹn và khả năng giải mã dữ liệu.
+In secure architectures, nonces are part of **key and encrypted-data lifecycles**: generate properly, guarantee per-key uniqueness, store alongside ciphertext/tag, handle multi-node/retry/restart edge cases, enforce usage limits, rotate keys, and monitor incidents. **KMS/HSM protects keys; the component executing encryption must use nonces properly.** Both are required to preserve confidentiality, integrity, and decryptability.

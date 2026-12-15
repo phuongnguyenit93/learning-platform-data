@@ -1,145 +1,145 @@
-# Salt trong scrypt
+# Salt in scrypt
 
-**Salt** là dãy byte được sinh riêng cho mỗi lần tạo password hash, rồi được đưa cùng mật khẩu vào thuật toán dẫn xuất khóa dựa trên mật khẩu. Với **scrypt**, salt giúp hai người dùng có cùng mật khẩu vẫn có kết quả hash khác nhau, làm giảm khả năng dùng lại bảng hash tính trước và buộc kẻ tấn công dò đoán ngoại tuyến phải xử lý từng salt.
+**Salt** is a byte sequence generated uniquely for each password hash creation, then fed alongside the password into the password-based key derivation function. With **scrypt**, a salt ensures two users with the same password still produce different hash outputs, reduces the reuse of precomputed hash tables, and forces an offline attacker to process each salt individually.
 
-Bài **“Salt trong scrypt”** thuộc chương **scrypt** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Mục tiêu là hiểu đúng nơi salt tham gia thuật toán, cách sinh/lưu/xác minh salt bằng thư viện, cách nó kết hợp với chi phí tính toán và bộ nhớ, và các lưu ý khi nâng cấp hash. Nội dung đặt scrypt trong bối cảnh lưu/xác minh mật khẩu an toàn, phân biệt password hashing với mã hóa thông thường, đồng thời đối chiếu với Argon2id, bcrypt và PBKDF2.
+The lesson **“Salt in scrypt”** belongs to the **scrypt** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. Its objective is to understand precisely where salt enters the algorithm, how to generate, store, and verify salts with standard libraries, how salt pairs with computational and memory cost, and key considerations during hash upgrades. It situates scrypt within secure password storage and verification, distinguishes password hashing from general encryption, and compares scrypt with Argon2id, bcrypt, and PBKDF2.
 
-> **Ghi nhớ:** Salt **không phải bí mật** và **không làm mật khẩu yếu trở thành mạnh**. Giá trị của nó nằm ở sự khác nhau giữa các lần băm; scrypt cung cấp thêm chi phí tính toán và bộ nhớ cho mỗi lần thử.
+> **Remember:** Salt is **not a secret** and **does not turn a weak password into a strong one**. Its value lies in separating individual hash outputs; scrypt supplies additional computational and memory cost per attempt.
 
-## 1. Vì sao scrypt cần salt?
+## 1. Why Does scrypt Need a Salt?
 
-Giả sử hai tài khoản đều dùng mật khẩu `mau-mat-khau`. Nếu một hệ thống dùng công thức băm nhanh không có salt, hai hash trùng nhau và kẻ tấn công chỉ cần tính một lần cho ứng viên đó:
+Suppose two accounts both use the password `mau-mat-khau`. If a system uses a fast hash without salt, both hashes match and an attacker only has to compute that candidate once:
 
 ```text
-Tài khoản A: SHA256("mau-mat-khau")  -> H
-Tài khoản B: SHA256("mau-mat-khau")  -> H
-                         Hai hash giống nhau
+Account A: SHA256("mau-mat-khau")  -> H
+Account B: SHA256("mau-mat-khau")  -> H
+                         Both hashes are identical
 ```
 
-Khi dùng scrypt với **salt khác nhau**, ta có:
+When using scrypt with **distinct salts**, we get:
 
 ```text
-Tài khoản A:
+Account A:
   password = "mau-mat-khau"
-  salt     = S_A (ngẫu nhiên, riêng)
+  salt     = S_A (random, unique)
   hash     = scrypt(password, S_A, N, r, p, dkLen) -> H_A
 
-Tài khoản B:
+Account B:
   password = "mau-mat-khau"
-  salt     = S_B (ngẫu nhiên, riêng)
+  salt     = S_B (random, unique)
   hash     = scrypt(password, S_B, N, r, p, dkLen) -> H_B
 
-Thông thường S_A != S_B và H_A != H_B.
+Typically S_A != S_B and H_A != H_B.
 ```
 
-Kẻ tấn công có database vẫn **biết được salt của từng tài khoản**; họ có thể tính lại scrypt với một mật khẩu dự đoán và salt đó. Nhưng một cặp giá trị tính sẵn cho `S_A` không trực tiếp thay cho phép tính với `S_B`. Đây là khác biệt quan trọng so với việc dùng chung một salt cho cả hệ thống.
+An attacker with the database still **knows each account's salt**; they can recompute scrypt with a candidate password and that salt. However, precomputed entries for `S_A` cannot directly substitute for computing against `S_B`. This is a critical difference from using one system-wide salt.
 
-### 1.1. Salt chống được điều gì?
+### 1.1. What Does Salt Protect Against?
 
-| Mối đe dọa hoặc hiện tượng | Không có salt / salt dùng chung | Salt ngẫu nhiên riêng trong scrypt |
+| Threat or Scenario | No Salt / Shared Salt | Unique Random Salt in scrypt |
 | --- | --- | --- |
-| Hai người dùng chọn cùng mật khẩu | Có thể tạo cùng hash khi thuật toán và tham số giống nhau | Thường tạo hash khác nhau |
-| Bảng tra cứu hash tính sẵn | Có thể sử dụng một bộ kết quả tính trước cho nhiều tài khoản | Phải xét salt cụ thể; khó dùng chung một bảng |
-| Rainbow table | Bảng dành cho công thức không salt có thể áp dụng lại | Bảng đó không khớp trực tiếp; chuẩn bị bảng cho mọi salt là không thực tế với không gian salt đủ rộng |
-| Dò mật khẩu ngoại tuyến của **một** tài khoản | Có thể thử ứng viên bằng hash đã lấy | **Vẫn có thể thử** khi biết salt; mỗi thử phải chạy scrypt với tham số tương ứng |
-| Mật khẩu dễ đoán | Dễ bị thử sớm | **Vẫn dễ đoán** dù có salt |
-| Tấn công đăng nhập trực tuyến | Gửi nhiều request lên máy chủ | Salt không thay thế rate limit, MFA hay kiểm soát chống lạm dụng |
+| Two users choose the same password | Can yield identical hashes under matching algorithm and parameters | Generally yields distinct hashes |
+| Precomputed hash lookup tables | A single precomputed dataset can be applied across many accounts | Must target a specific salt; impractical to share one table |
+| Rainbow tables | Tables built for unsalted formulas can be reused | Those tables do not match directly; building tables for every salt is infeasible over a large salt space |
+| Offline password guessing against **one** account | Can test candidates using stolen hash | **Still possible** once salt is known; each guess must run scrypt with matching parameters |
+| Easily guessable passwords | Easily guessed early | **Still easily guessed** despite salt |
+| Online login attacks | Flood requests at the server | Salt does not replace rate limiting, MFA, or anti-abuse controls |
 
-Salt ngăn **tái sử dụng phép tính ở quy mô nhiều bản ghi** tốt hơn việc chỉ tăng độ dài mật khẩu theo quy luật cố định. Tuy nhiên, với một bản ghi có salt đã biết, kẻ tấn công vẫn có thể thử từ điển hoặc tập ứng viên ưu tiên. Chính **work factor memory-hard của scrypt** mới làm mỗi phép thử đó tốn tài nguyên hơn so với SHA-256 thuần.
+Salt prevents **cross-record computation reuse** far better than merely enforcing fixed-pattern password length rules. Nevertheless, for a single record with a known salt, an attacker can still run dictionary or prioritized candidate searches. It is **scrypt's memory-hard work factor** that makes each such attempt far costlier in resources than plain SHA-256.
 
-## 2. Salt đi vào scrypt ở đâu?
+## 2. Where Does Salt Enter scrypt?
 
-scrypt là một hàm dẫn xuất khóa dựa trên mật khẩu; các đầu vào quan trọng thường được ký hiệu như sau:
+scrypt is a password-based key derivation function; its primary inputs are commonly written as:
 
 \[
 \operatorname{scrypt}(P,S,N,r,p,dkLen)\longrightarrow DK
 \]
 
-Trong đó:
+Where:
 
-- `P` (*password/passphrase*): dữ liệu mật khẩu đầu vào, được biến đổi sang byte theo chính sách nhất quán.
-- `S` (*salt*): dãy byte bổ sung, thông thường được sinh ngẫu nhiên riêng khi tạo hash.
-- `N`: tham số chi phí CPU/bộ nhớ; trong những API phổ biến phải là lũy thừa của 2 lớn hơn 1.
-- `r`: tham số kích thước khối, ảnh hưởng mức dùng bộ nhớ và công việc.
-- `p`: tham số song song hóa/công việc theo cấu trúc scrypt.
-- `dkLen`: số byte đầu ra dẫn xuất (`DK`, *derived key*).
+- `P` (*password/passphrase*): input password data, converted to bytes under a consistent policy.
+- `S` (*salt*): additional byte sequence, normally randomly generated per hash creation.
+- `N`: CPU/memory cost parameter; in common APIs, must be a power of 2 greater than 1.
+- `r`: block size parameter, influencing memory usage and workload.
+- `p`: parallelization/workload parameter per scrypt's structure.
+- `dkLen`: number of output bytes derived (`DK`, *derived key*).
 
-Theo cấu trúc scrypt trong RFC 7914, **salt `S` tham gia giai đoạn PBKDF2-HMAC-SHA-256 ban đầu**, tạo dữ liệu cho các bước trộn bộ nhớ như `ROMix`; kết quả tiếp tục được xử lý để dẫn xuất đầu ra cuối cùng. Không nên hiểu scrypt đơn giản là “SHA-256 nhiều lần cộng salt” hay “lấy hash SHA-256 xong nối thêm salt”.
+In scrypt's RFC 7914 structure, **salt `S` enters the initial PBKDF2-HMAC-SHA-256 stage**, producing input data for the memory-mixing steps such as `ROMix`; the result is then processed to derive the final output. Never think of scrypt simply as “multiple rounds of SHA-256 plus salt” or “hashing with SHA-256 and appending a salt.”
 
-Hệ quả quan trọng là **salt phải được cung cấp lại chính xác** khi kiểm tra mật khẩu. Salt khác dù chỉ một byte thường cho kết quả khác và làm xác minh thất bại.
+An important consequence is that **the exact same salt must be supplied** when verifying a password. Even a single-byte difference in the salt generally produces a different output and causes verification to fail.
 
-### 2.1. Salt và chi phí bộ nhớ có chức năng khác nhau
+### 2.1. Salt and Memory Cost Serve Different Roles
 
-**Salt** làm đầu ra thay đổi theo từng bản ghi; **N/r/p** quyết định lượng công việc mà một phép dẫn xuất cần thực hiện. Với scrypt, bộ nhớ làm việc cốt lõi thường được ước lượng gần:
-
-\[
-\text{Memory}\approx128\times N\times r\ \text{byte}
-\]
-
-Đây là ước lượng cho phần chính, **không phải tổng RAM chính xác** của một tiến trình: triển khai, `p`, overhead, bộ đệm và concurrency còn ảnh hưởng mức sử dụng thực tế.
-
-Ví dụ minh họa với `N=2^{14}=16384`, `r=8`:
+**Salt** varies outputs across records; **N/r/p** govern how much work a single derivation performs. For scrypt, core working memory is commonly approximated as:
 
 \[
-128\times16384\times8=16\,777\,216\ \text{byte}\approx16\ \text{MiB}.
+\text{Memory}\approx128\times N\times r\ \text{bytes}
 \]
 
-Nếu chạy 20 tác vụ băm cùng lúc, chỉ riêng bộ nhớ lõi theo mô hình đơn giản có thể đạt khoảng **320 MiB**, chưa tính overhead. Tăng `salt` từ 16 byte lên 32 byte **không tương đương** việc tăng `N` hay làm bộ nhớ cốt lõi tăng gấp đôi.
+This is an estimate of the core component, **not exact total process RAM**: implementation details, `p`, overhead, buffers, and concurrency all affect actual consumption.
 
-Các số trên dùng cho **giải thích**, không phải một bộ tham số production tối ưu hoặc khuyến nghị bảo mật cố định. Cần đánh giá cấu hình hiện hành, khả năng chống dò đoán và tài nguyên hạ tầng thật.
+Illustrative example with `N=2^{14}=16384`, `r=8`:
 
-### 2.2. Vì sao scrypt được gọi là memory-hard?
+\[
+128\times16384\times8=16\,777\,216\ \text{bytes}\approx16\ \text{MiB}.
+\]
 
-scrypt sử dụng cấu trúc trộn có vùng dữ liệu trung gian lớn; nếu đối thủ cố giảm RAM cho một lần thử, họ có thể phải tái tính toán dữ liệu và trả thêm chi phí thời gian. Điều này hạn chế lợi thế của việc triển khai hàng loạt phép thử trên GPU/ASIC chỉ có nhiều đơn vị tính toán nhưng bộ nhớ và băng thông hữu hạn.
+Running 20 concurrent hashes under this simple model requires roughly **320 MiB** of core memory alone, before overhead. Increasing `salt` from 16 bytes to 32 bytes **is not equivalent** to raising `N` and does not double core memory.
 
-Memory-hard **không có nghĩa** GPU hoặc ASIC không thể chạy scrypt. Thiết bị chuyên dụng vẫn có thể được thiết kế để đáp ứng yêu cầu bộ nhớ, và hiệu quả còn tùy phần cứng, cấu hình `N/r/p`, băng thông, chi phí điện và mức song song. Salt giải quyết vấn đề **bảng tính sẵn dùng chung**; memory hardness giải quyết vấn đề **chi phí của từng phép thử**.
+These numbers are for **explanation**, not an optimal production configuration or fixed security recommendation. Evaluate current guidance, offline guessing resistance, and real infrastructure capacity.
 
-## 3. Cách sinh salt đúng cho scrypt
+### 2.2. Why Is scrypt Called Memory-Hard?
 
-### 3.1. Sử dụng CSPRNG
+scrypt uses a mixing structure with a large intermediate buffer; if an adversary tries to reduce RAM for a single guess, they may have to recompute intermediate values and pay additional computation time. This curtails the advantage of scaling massive concurrent attempts on GPUs or ASICs that pack many compute units behind limited memory and bandwidth.
 
-Khi tạo hash lần đầu (đăng ký, đặt lại hoặc đổi mật khẩu), ứng dụng cần tạo một salt **mới** bằng bộ sinh số ngẫu nhiên an toàn về mật mã (*CSPRNG*). Độ dài **16 byte = 128 bit** là một lựa chọn thực tế phổ biến cho salt; sử dụng kích thước thích hợp với thư viện và chính sách, không tự suy luận rằng salt càng dài sẽ làm mật khẩu có thêm entropy.
+Memory-hard **does not mean** GPUs or ASICs cannot run scrypt. Specialized hardware can still be built to satisfy memory demands, and efficiency depends on hardware, `N/r/p` settings, bandwidth, power cost, and parallelism. Salt solves **shared precomputed tables**; memory hardness addresses **per-guess resource cost**.
 
-Một salt 128 bit được sinh ngẫu nhiên độc lập có không gian giá trị rất lớn, nên xác suất trùng ngẫu nhiên giữa số lượng tài khoản thông thường cực nhỏ. Giá trị mới nên được tạo **mỗi khi tạo một hash mới**, kể cả khi cùng người dùng xác thực lại mật khẩu cũ.
+## 3. Generating Salts Properly for scrypt
 
-Python minh họa tạo salt:
+### 3.1. Using a CSPRNG
+
+When hashing a password initially (registration, reset, or password change), the application must generate a **fresh** salt using a cryptographically secure pseudorandom number generator (*CSPRNG*). A length of **16 bytes = 128 bits** is a common practical choice for salts; use a size aligned with your library and policy, and do not assume longer salts add entropy to the password itself.
+
+An independently generated 128-bit random salt spans a massive value space, making accidental collisions across typical account counts vanishingly unlikely. A fresh salt should be generated **every time a new hash is created**, even when the same user re-hashes an existing password.
+
+Python illustration for salt generation:
 
 ```python
 import secrets
 
-salt = secrets.token_bytes(16)  # 16 byte salt mới; không phải mật khẩu
+salt = secrets.token_bytes(16)  # 16 bytes of fresh salt; not a password
 assert len(salt) == 16
 ```
 
-**Không dùng** một trong các cách sau để thay CSPRNG:
+**Never use** any of the following in place of a CSPRNG:
 
-- Salt cố định chung cho tất cả tài khoản, ví dụ `"system-salt-2026"`.
-- Email, username, mã định danh người dùng hoặc ngày sinh làm trực tiếp salt.
-- Timestamp, số thứ tự trong database hoặc tên máy chủ, vì chúng có thể dự đoán và/hoặc trùng.
-- `random.random()` hay các bộ sinh giả ngẫu nhiên không được thiết kế cho mục đích mật mã.
-- Salt lấy từ một tài khoản rồi tái sử dụng khi tạo hash cho tài khoản khác.
+- A fixed global salt shared across all accounts, e.g., `"system-salt-2026"`.
+- Email, username, user ID, or date of birth directly as the salt.
+- Timestamps, sequential database IDs, or hostnames, as they are predictable and/or can collide.
+- `random.random()` or non-cryptographic pseudorandom number generators.
+- A salt copied from one account and reused when hashing another account.
 
-**Không nhất thiết salt phải bí mật**. Salt có thể và thường nên được lưu cùng hash; việc giữ bí mật salt không phải cơ chế bảo mật chính. Dữ liệu cần bảo mật tuyệt đối hơn là **mật khẩu bản rõ**, các khóa bí mật bổ sung (nếu có) và khả năng truy cập cơ sở dữ liệu/hash.
+**Salts do not have to be secret.** Salts can and generally should be stored alongside the hash; keeping salts secret is not a primary defense. What requires strict confidentiality are **plaintext passwords**, additional secret keys (if any), and access to the database/hash store itself.
 
-### 3.2. Lưu salt ở dạng byte hay Base64/hex?
+### 3.2. Storing Salt as Raw Bytes or Base64/Hex?
 
-Salt do CSPRNG tạo là **byte bất kỳ**, có thể chứa ký tự không in được. Khi lưu vào database có thể dùng cột nhị phân hoặc mã hóa thành Base64/hex để biểu diễn an toàn dưới dạng text. Cả Base64 lẫn hex chỉ là **mã hóa biểu diễn**, không phải mã hóa bảo mật.
+A CSPRNG salt consists of **arbitrary bytes** that may contain non-printable characters. In a database, it can be stored in a binary column or encoded as Base64/hex for safe text representation. Both Base64 and hex are **encoding formats**, not security encryption.
 
-| Biểu diễn | Ưu điểm | Điều cần nhớ |
+| Representation | Advantage | What to Remember |
 | --- | --- | --- |
-| Binary (`BLOB`/`BYTEA`) | Giữ nguyên byte, không cần chuyển đổi text | DB/driver phải xử lý đúng kiểu nhị phân |
-| Base64 | Gọn hơn hex với cùng dữ liệu | Giải mã chính xác trước khi đưa vào scrypt |
-| Hex | Dễ đọc trong một số công cụ, triển khai đơn giản | Chiếm khoảng hai ký tự cho một byte |
+| Binary (`BLOB`/`BYTEA`) | Preserves exact bytes without text conversion | DB/driver must handle binary types properly |
+| Base64 | More compact than hex for the same data | Decode accurately before passing into scrypt |
+| Hex | Easy to inspect in tooling, simple implementation | Uses two characters per byte |
 
-Hai chuỗi Base64 khác nhau về cách viết có thể làm người đọc nhầm, nên luôn định nghĩa **một định dạng lưu nhất quán**, validate chặt và không biến đổi salt như text người dùng. Khi dùng Base64, giá trị `salt_b64` phải được **giải mã lại thành byte gốc** trước khi gọi API.
+Inconsistent Base64 representations can cause confusion, so always define **one consistent storage format**, validate strictly, and never transform salts like user text. When using Base64, the `salt_b64` string must be **decoded back to its original bytes** before calling the API.
 
-## 4. Hash, lưu và xác minh bằng thư viện Python
+## 4. Hashing, Storing, and Verifying with Python Libraries
 
-Python cung cấp `hashlib.scrypt` để dẫn xuất byte đầu ra, nhưng khác với một số API password hashing cấp cao, hàm này **không tự sinh salt** và **không tự tạo chuỗi lưu gồm tham số**. Ứng dụng phải tổ chức đúng bản ghi chứa thuật toán, phiên bản/định dạng, `N`, `r`, `p`, salt và đầu ra.
+Python provides `hashlib.scrypt` to derive output bytes, yet unlike some high-level password-hashing APIs, it **does not automatically generate salts** and **does not format a self-contained record string with parameters**. The application must carefully store records containing the algorithm, format/version, `N`, `r`, `p`, salt, and digest.
 
-> **Phạm vi ví dụ:** Đoạn code sau minh họa cách sử dụng API và kiểm tra salt trong **môi trường học tập**, không phải module xác thực production hoàn chỉnh. `N=2^{14},r=8,p=1` chỉ được chọn để ví dụ dễ chạy; chính sách thực tế cần cập nhật theo hướng dẫn bảo mật hiện hành và benchmark hạ tầng. Ví dụ chỉ chấp nhận **một bộ tham số được cho phép** để tránh xử lý chi phí tùy ý từ dữ liệu, nên chưa minh họa toàn bộ khả năng xác minh các hash lịch sử.
+> **Example Scope:** The code below illustrates API usage and salt checks in a **learning environment**, not a complete production authentication module. `N=2^{14},r=8,p=1` is chosen only so the example runs quickly; production policy must follow current security guidance and infrastructure benchmarks. The example accepts only **one permitted parameter set** to avoid executing arbitrary record costs, so it does not demonstrate full legacy hash verification.
 
-### 4.1. Tạo bản ghi có đầy đủ tham số và salt
+### 4.1. Creating a Record with Full Parameters and Salt
 
 ```python
 import base64
@@ -148,13 +148,13 @@ import hmac
 import secrets
 
 
-# Chính sách CHỈ MINH HỌA, cần thay bằng giá trị đã được review/benchmark.
+# ILLUSTRATIVE POLICY ONLY; replace with reviewed/benchmarked values.
 N = 1 << 14
 R = 8
 P = 1
 DK_LEN = 32
 SALT_LEN = 16
-MAXMEM = 64 * 1024 * 1024  # ngưỡng tài nguyên của API, không phải cost
+MAXMEM = 64 * 1024 * 1024  # API resource limit, not cryptographic cost
 
 
 def encode_b64(data: bytes) -> str:
@@ -162,7 +162,7 @@ def encode_b64(data: bytes) -> str:
 
 
 def derive(password: str, salt: bytes) -> bytes:
-    # Luôn chuyển password theo cùng một chính sách mã hóa byte.
+    # Always encode passwords under one consistent byte policy.
     return hashlib.scrypt(
         password.encode("utf-8"),
         salt=salt,
@@ -175,7 +175,7 @@ def derive(password: str, salt: bytes) -> bytes:
 
 
 def create_password_record(password: str) -> dict[str, object]:
-    salt = secrets.token_bytes(SALT_LEN)  # salt mới ở MỖI lần tạo hash
+    salt = secrets.token_bytes(SALT_LEN)  # fresh salt on EVERY hash creation
     digest = derive(password, salt)
     return {
         "algorithm": "scrypt",
@@ -189,9 +189,9 @@ def create_password_record(password: str) -> dict[str, object]:
     }
 ```
 
-Bản ghi được trả về chứa **cả tham số và salt**, vì nếu chỉ lưu `hash_b64`, hệ thống không thể xác minh chính xác khi người dùng đăng nhập. Với ứng dụng thật, hãy dùng định dạng dữ liệu có phiên bản và schema được kiểm thử; **không coi dictionary này là một chuẩn tương thích liên nền tảng**. Việc chọn thư viện hoặc wrapper được duy trì, có giao diện password hashing cấp cao và định dạng ổn định, thường giảm đáng kể lỗi tích hợp.
+The returned record stores **both parameters and salt**, because storing `hash_b64` alone makes verifying logins impossible. In real applications, use a versioned data format with a tested schema; **do not treat this dictionary as a cross-platform standard**. Choosing a maintained library or wrapper with a high-level password-hashing interface and stable format significantly reduces integration errors.
 
-### 4.2. Xác minh với salt đã lưu
+### 4.2. Verifying with the Stored Salt
 
 ```python
 def verify_password_record(password: str, record: dict[str, object]) -> bool:
@@ -201,8 +201,8 @@ def verify_password_record(password: str, record: dict[str, object]) -> bool:
         if record.get("format_version") != 1:
             return False
 
-        # Ví dụ cho phép DUY NHẤT chính sách đã duyệt.
-        # Production cần allowlist/giới hạn cho các cấu hình cũ hợp lệ.
+        # Example allows ONLY the approved policy.
+        # Production requires an allowlist/bounds for valid legacy configs.
         if any(type(record.get(key)) is not int for key in ("n", "r", "p", "dklen")):
             return False
         if (record["n"], record["r"], record["p"], record["dklen"]) != (
@@ -215,27 +215,27 @@ def verify_password_record(password: str, record: dict[str, object]) -> bool:
         if not isinstance(salt_text, str) or not isinstance(hash_text, str):
             return False
         if len(salt_text) > 128 or len(hash_text) > 256:
-            return False  # tránh decode dữ liệu rất lớn trong ví dụ
+            return False  # avoid decoding oversized payloads in example
 
         salt = base64.b64decode(salt_text, validate=True)
         expected = base64.b64decode(hash_text, validate=True)
         if len(salt) != SALT_LEN or len(expected) != DK_LEN:
             return False
 
-        # KHÔNG sinh salt mới khi xác minh.
+        # DO NOT generate a new salt during verification.
         candidate = derive(password, salt)
         return hmac.compare_digest(candidate, expected)
     except (KeyError, ValueError, TypeError, OverflowError, MemoryError):
-        # Trong dịch vụ thật cần ghi mã lỗi an toàn để phát hiện bản ghi hỏng.
-        # Không log mật khẩu hoặc nội dung record.
+        # In production services, log safe error codes to detect corrupt records.
+        # Never log passwords or record contents.
         return False
 ```
 
-**Vì sao dùng `hmac.compare_digest`?** Khi so sánh hai giá trị digest, việc sử dụng API so sánh phù hợp tránh tạo ra sai khác thời gian dễ quan sát từ cách so sánh thủ công. Nó là lớp phòng vệ bổ sung, không thay thế các biện pháp ngăn dò đoán mật khẩu. Ví dụ đã kiểm tra kích thước hai digest trước khi so sánh.
+**Why use `hmac.compare_digest`?** When comparing two digests, using an appropriate comparison API avoids introducing observable timing differences that naive manual comparisons can leak. It is an extra defensive layer, not a substitute for anti-guessing controls. The example verifies both digest lengths before comparing.
 
-**Vì sao phải giới hạn tham số?** Một bản ghi hash bị lỗi hoặc bị sửa thành `N` cực lớn có thể khiến chương trình cấp phát RAM quá mức. Production cần bảo vệ tính toàn vẹn của dữ liệu, validate schema và giới hạn tài nguyên, đồng thời **hỗ trợ tường minh** các chính sách cũ vẫn còn được phép xác minh. Hàm ví dụ từ chối mọi tham số ngoài cấu hình hiện tại để giữ phạm vi đơn giản, nên không thể dùng nguyên xi cho rehash các bản ghi có `N/r/p` khác.
+**Why restrict parameters?** A corrupted or tampered hash record with an enormous `N` can force excessive RAM allocation. Production must protect data integrity, validate schemas, enforce resource caps, and **explicitly support** legacy policies still permitted for verification. The example function rejects everything outside the current profile for simplicity, so it cannot directly verify records with different `N/r/p` during rehashing.
 
-### 4.3. Kiểm chứng các thuộc tính quan trọng
+### 4.3. Verifying Key Properties
 
 ```python
 example_password = "only-a-classroom-example-do-not-use"
@@ -255,13 +255,13 @@ changed_salt["salt_b64"] = record_b["salt_b64"]
 assert not verify_password_record(example_password, changed_salt)
 ```
 
-Hai bản ghi cùng mật khẩu có salt khác nhau và hash khác nhau là **hành vi mong đợi**. Khi sửa salt trong bản ghi A bằng salt của bản ghi B nhưng giữ hash của A, phép xác minh thất bại vì scrypt không còn nhận đúng đầu vào đã sử dụng để tạo hash A.
+Two records for the same password having different salts and different hashes is **expected behavior**. When record A's salt is replaced with record B's salt while keeping record A's hash, verification fails because scrypt no longer receives the exact input used to produce hash A.
 
-Đây chỉ là kiểm tra hành vi API, không phải chứng minh bảo mật hoặc benchmark thuật toán. Không thực thi các ví dụ với mật khẩu của tài khoản thật, và không ghi bản ghi hash vào log/telemetry vì chúng vẫn có giá trị cho tấn công ngoại tuyến khi bị lộ.
+This only verifies API behavior, not cryptographic security or benchmark performance. Never run these exercises with real account passwords, and never log hash records to telemetry or logs because they remain valuable for offline attacks if leaked.
 
-## 5. Sử dụng scrypt ở Node.js
+## 5. Using scrypt in Node.js
 
-Trong Node.js, module `node:crypto` cung cấp `randomBytes` và `scrypt`. Hàm `scrypt` tiêu chuẩn có giao diện bất đồng bộ theo callback; có thể dùng `promisify` để đợi kết quả. Ví dụ sau tập trung vào việc sinh salt và giữ nguyên tham số để lưu:
+In Node.js, `node:crypto` provides `randomBytes` and `scrypt`. The standard `scrypt` function uses a callback-based asynchronous interface; `promisify` can be used to await results. The following example focuses on salt generation and preserving parameters for storage:
 
 ```javascript
 const { randomBytes, scrypt } = require("node:crypto");
@@ -269,7 +269,7 @@ const { promisify } = require("node:util");
 
 const scryptAsync = promisify(scrypt);
 
-// Thông số chỉ minh họa, cần review/benchmark trước khi dùng thực tế.
+// Illustrative values only; review/benchmark before production use.
 const parameters = {
   N: 1 << 14,
   r: 8,
@@ -292,88 +292,88 @@ async function createPasswordRecord(password) {
   };
 }
 
-// verify cần đọc saltBase64 và n/r/p từ bản ghi,
-// kiểm tra chúng theo allowlist, dẫn xuất lại và so sánh digest an toàn.
-// Không dùng randomBytes() để tạo salt mới cho bước verify.
+// Verification must read saltBase64 and n/r/p from the stored record,
+// validate them against an allowlist, re-derive, and compare digests safely.
+// Never call randomBytes() to generate a new salt during verification.
 ```
 
-Tên tham số và giới hạn mặc định có thể khác nhau giữa thư viện hoặc phiên bản runtime. `maxmem` là **giới hạn tài nguyên cho lời gọi thư viện**, không phải tham số thay cho `N`, `r` hay `p` và không nên được dùng để suy ra chi phí tấn công.
+Parameter names and default bounds can differ across libraries or runtime versions. `maxmem` is a **resource limit on the library call**, not a substitute for `N`, `r`, or `p`, and should not be used to infer attack cost.
 
-Khi triển khai Node.js thực tế, cần dùng API so sánh kết quả có đặc tính an toàn thích hợp (ví dụ `timingSafeEqual` sau khi kiểm tra độ dài), bảo vệ lỗi đầu vào và xây dựng format lưu có phiên bản. Không tự giả định một chuỗi encode scrypt của framework A sẽ tự động tương thích với framework B chỉ vì cùng tên `scrypt`.
+In real Node.js deployments, use a comparison API with appropriate safety properties (e.g., `timingSafeEqual` after length validation), guard against input errors, and establish a versioned storage format. Never assume a scrypt string produced by framework A automatically works with framework B merely because both say `scrypt`.
 
-## 6. Vì sao không sinh salt mới lúc đăng nhập?
+## 6. Why Must You Not Generate a New Salt on Login?
 
-Đây là lỗi tích hợp phổ biến khi lập trình viên hiểu “salt phải ngẫu nhiên” nhưng chưa hiểu vòng đời dữ liệu.
+This is a common integration mistake when developers remember “salt must be random” without understanding the data lifecycle.
 
 ```text
-KHI TẠO HASH:
-  password + salt_MOI -> scrypt -> hash
-  lưu: thuật toán | N | r | p | salt | hash
+ON HASH CREATION:
+  password + NEW_salt -> scrypt -> hash
+  store: algorithm | N | r | p | salt | hash
 
-KHI XÁC MINH:
-  password_vua_nhap + salt_DA_LUU -> scrypt -> candidate
-  so sánh candidate với hash_DA_LUU
+ON VERIFICATION:
+  submitted_password + STORED_salt -> scrypt -> candidate
+  compare candidate with STORED_hash
 
-SAI:
-  password_vua_nhap + salt_MOI -> scrypt -> candidate_khac
-  so sánh với hash_DA_LUU => thường luôn sai
+INCORRECT:
+  submitted_password + NEW_salt -> scrypt -> different_candidate
+  compare with STORED_hash => always fails in practice
 ```
 
-Mỗi salt mới tạo ra một phép dẫn xuất khác. Vì vậy **đăng ký, đổi mật khẩu, đặt lại mật khẩu và rehash** là những thời điểm tạo salt mới; **xác minh mật khẩu** phải sử dụng salt đã lưu cùng hash đó. Khi nâng cấp chính sách, verify trước bằng tham số cũ rồi hash lại bằng salt mới sau khi đã xác minh đúng.
+Each fresh salt yields a distinct derivation. Therefore, **registration, password change, password reset, and rehashing** are the moments to generate a new salt; **password verification** must reuse the salt stored with that hash. When upgrading policy, verify first with legacy parameters, then rehash with a fresh salt once verified.
 
-Không nên tự thay salt của bản ghi trong database mà giữ nguyên digest: điều này làm bản ghi không còn nhất quán và người dùng không thể đăng nhập bằng mật khẩu đúng.
+Never replace a record's salt in the database while leaving the digest unchanged: this corrupts consistency and locks the user out even with the right password.
 
-## 7. Salt và rainbow table: chi phí tái sử dụng tính toán
+## 7. Salt and Rainbow Tables: The Cost of Reusing Computation
 
-**Rainbow table** là phương pháp chuẩn bị các chuỗi hash/reduction để đánh đổi chi phí tính toán trước với dung lượng lưu trữ. Nếu nhiều tài khoản sử dụng cùng công thức băm không có salt, một bảng được tạo từ trước có thể được dùng lại để tìm một số mật khẩu ứng viên.
+**Rainbow tables** are precomputed hash/reduction chains trading precomputation effort for storage space. If many accounts share an unsalted hashing formula, a prebuilt table can be reused to recover candidate passwords.
 
-Với salt đủ rộng và độc lập, bảng tính cho `scrypt(password, S_A, ...)` không trực tiếp áp dụng cho `scrypt(password, S_B, ...)`. Muốn bao phủ mọi giá trị salt có thể dùng sẽ cần khối lượng tiền tính toán không thực tế khi salt được chọn ngẫu nhiên từ không gian lớn.
+With sufficiently large, independent salts, a table computed for `scrypt(password, S_A, ...)` cannot be applied directly to `scrypt(password, S_B, ...)`. Covering every possible salt value requires an infeasible amount of precomputation when salts are drawn randomly from a large space.
 
-| Giả định minh họa | Tài khoản không có salt riêng | Tài khoản có salt ngẫu nhiên riêng |
+| Illustrative Assumption | Unsalted Accounts | Accounts with Unique Random Salts |
 | --- | --- | --- |
-| 1.000.000 mật khẩu ứng viên, 1.000 tài khoản | Có thể tính trước cùng một công thức một lần rồi tra nhiều bản ghi | Để thử **toàn bộ** một triệu ứng viên với **cả** 1.000 salt khác nhau, có thể cần tới khoảng một tỷ phép dẫn xuất riêng |
-| Hai người dùng đặt cùng mật khẩu | Hash giống nhau nếu thuật toán và tham số giống nhau | Hash thường khác nhau; không suy ra mật khẩu trùng chỉ bằng so chuỗi |
-| Đã tìm được mật khẩu của một tài khoản | Có thể nhận diện trực tiếp các bản ghi trùng hash | Không tự chứng minh mật khẩu của tài khoản khác cũng vậy |
+| 1,000,000 candidate passwords, 1,000 accounts | Can precompute the same formula once and look up across many records | Testing **all** one million candidates against **all** 1,000 distinct salts can require roughly one billion separate derivations |
+| Two users choose the same password | Identical hashes if algorithm and parameters match | Hashes generally differ; cannot deduce matching passwords by string comparison |
+| One account's password is cracked | Matching hashes in other records are immediately exposed | Does not automatically reveal whether other accounts share that password |
 
-Các con số **không phải dự báo thời gian crack**: kẻ tấn công có thể chỉ tập trung một tài khoản, ưu tiên ứng viên phổ biến hoặc dừng sớm. Ngay cả khi salt đã làm bảng tính sẵn không dùng chung được, việc thử một mật khẩu yếu vẫn có thể thành công; vì thế cần vừa **salt riêng**, vừa **scrypt với tham số chi phí phù hợp**, vừa **bí mật đầu vào khó đoán**.
+These figures are **not crack-time forecasts**: an attacker may target a single account, prioritize common candidates, or stop early. Even though salts eliminate shared precomputed tables, guessing a weak password can still succeed; thus you need **unique salts**, **scrypt with proper cost parameters**, and **unpredictable input secrets**.
 
-## 8. Salt, pepper và mã hóa khác nhau thế nào?
+## 8. How Do Salt, Pepper, and Encryption Differ?
 
-| Thành phần | Cần bí mật? | Vai trò trong password storage |
+| Component | Must Be Secret? | Role in Password Storage |
 | --- | --- | --- |
-| **Password/passphrase** | Có | Giá trị được người dùng biết hoặc bộ sinh mật khẩu tạo ra, cần khó đoán |
-| **Salt** | Không | Làm khác nhau giữa các lần tạo hash, chống tra cứu tính sẵn dùng chung |
-| **scrypt cost `N/r/p`** | Không | Điều chỉnh lượng tính toán và bộ nhớ cho mỗi ứng viên |
-| **Pepper** (nếu dùng) | Có | Bí mật bổ sung giữ ngoài DB theo thiết kế được đánh giá; không thay salt |
-| **Hash/digest** | Không phải mật khẩu bản rõ, nhưng cần bảo vệ truy cập | Chứng cứ xác minh; khi bị lấy, đối thủ có thể thử đoán ngoại tuyến |
-| **Khóa mã hóa** | Có | Dùng để giải mã dữ liệu cần khôi phục; không thay thế hash mật khẩu |
+| **Password/passphrase** | Yes | Secret known by the user or generated by a password manager; should be unpredictable |
+| **Salt** | No | Differentiates hash creations, defeating shared precomputed lookups |
+| **scrypt cost `N/r/p`** | No | Controls computational and memory work per candidate |
+| **Pepper** (if used) | Yes | Additional secret kept outside the DB under an evaluated design; does not replace salt |
+| **Hash/digest** | Not plaintext, but access must be protected | Verification proof; if stolen, attackers can guess offline |
+| **Encryption key** | Yes | Used to decrypt recoverable data; does not replace password hashing |
 
-**Password hashing không phải mã hóa thông thường.** Với xác thực website, hệ thống cần `verify` từ mật khẩu nhập; không cần giải ngược digest. Với kho mật khẩu cần điền lại mật khẩu dịch vụ, phải có thiết kế mã hóa có xác thực và quản lý khóa riêng. scrypt cũng có thể được dùng làm KDF dẫn xuất khóa mã hóa trong một thiết kế phù hợp, nhưng **việc dẫn xuất khóa không tự cung cấp mã hóa, nonce, tính toàn vẹn hay cơ chế quản lý khóa**.
+**Password hashing is not general encryption.** For website authentication, the system needs to `verify` submitted passwords; it never needs to decrypt digests back into plaintext. For password vaults that must autofill service passwords, authenticated encryption and dedicated key management are required. scrypt can also serve as a KDF to derive encryption keys in an appropriate design, but **key derivation alone does not supply encryption, nonces, integrity, or key lifecycle management**.
 
-Pepper không nên bị nhét tùy ý vào chuỗi password/salt qua một công thức tự chế. Nó phải được quản lý như một bí mật có vòng đời, chính sách xoay vòng và đánh giá tác động khi mất hoặc bị lộ, đồng thời vẫn dùng salt độc lập cho mỗi hash.
+A pepper must not be ad-hoc concatenated into password/salt strings using a homemade formula. It must be managed as a secret with lifecycle controls, rotation policy, and loss/exposure impact analysis, while still maintaining an independent salt per hash.
 
-## 9. Nâng cấp hash scrypt và salt trong quá trình di trú
+## 9. Upgrading scrypt Hashes and Salts During Migration
 
-Theo thời gian, phần cứng và khả năng tấn công thay đổi; một cấu hình `N/r/p` từng phù hợp có thể trở nên quá rẻ. Ứng dụng cần lưu metadata đủ để nhận diện chính sách của bản ghi và tạo hash mới khi cần.
+Over time, hardware and attack capabilities advance; an `N/r/p` profile that once sufficed can become too cheap. Applications must store enough metadata to identify each record's policy and regenerate hashes when needed.
 
-### 9.1. Một quy trình rehash an toàn
+### 9.1. A Safe Rehashing Workflow
 
 ```text
-1. Lấy bản ghi hiện có: algorithm, version, N/r/p, salt, hash.
-2. Kiểm tra định dạng và giới hạn các tham số được cho phép.
-3. Tính scrypt từ password vừa nhập với salt/tham số ĐÃ LƯU.
-4. So sánh kết quả bằng API so sánh phù hợp.
-5. Nếu sai: không tạo hash thay thế, không cấp phiên.
-6. Nếu đúng và chính sách đã cũ:
-      sinh salt MỚI bằng CSPRNG
-      tạo hash MỚI với N/r/p theo chính sách hiện tại
-      cập nhật DB có điều kiện, tránh ghi đè thay đổi đồng thời
-7. Tiếp tục các kiểm soát tài khoản, MFA và cấp phiên theo chính sách.
+1. Read stored record: algorithm, version, N/r/p, salt, hash.
+2. Validate format and verify parameters fall within permitted limits.
+3. Compute scrypt from submitted password using STORED salt and parameters.
+4. Compare outputs using an appropriate comparison API.
+5. If mismatch: do not generate a replacement hash; do not issue a session.
+6. If match and policy is legacy:
+      generate a NEW salt via CSPRNG
+      compute a NEW hash using current N/r/p policy
+      update DB conditionally to avoid overwriting concurrent changes
+7. Proceed with account checks, MFA, and session issuance per policy.
 ```
 
-**Cập nhật có điều kiện** (*compare-and-swap*) nghĩa là chỉ ghi hash mới nếu bản ghi hiện tại trong DB vẫn đúng bằng bản ghi đã đọc và xác minh. Nếu người dùng đổi mật khẩu trong một luồng song song trước khi rehash hoàn tất, không được ghi đè hash của mật khẩu mới bằng hash của mật khẩu cũ.
+**Conditional update** (*compare-and-swap*) means writing the new hash only if the current database record still equals the record read and verified. If the user changed their password in a parallel request before rehashing completed, never overwrite the new password's hash with a hash of the old password.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 old_record = db.read_password_record(account_id)
@@ -392,97 +392,97 @@ else:
     deny_with_generic_message()
 ```
 
-Lớp `verify_using_approved_legacy_policy` phải xác định đúng định dạng và tham số cũ **được phép**; tuyệt đối không chấp nhận `N` cực lớn từ bản ghi hỏng rồi cấp phát RAM không kiểm soát. Hàm Python minh họa ở phần 4 chỉ hỗ trợ một chính sách để đơn giản; hệ thống di trú cần tách rõ các policy lịch sử, giới hạn số lượng thuật toán và kiểm thử thêm.
+`verify_using_approved_legacy_policy` must enforce valid formats and **approved** legacy parameters; never accept huge `N` values from corrupted records to trigger unbounded RAM allocations. The Python example in section 4 supported one policy for simplicity; migration systems should explicitly separate legacy policies, restrict allowed algorithms, and test thoroughly.
 
-### 9.2. Di trú từ các thuật toán khác
+### 9.2. Migrating from Other Algorithms
 
-- **Argon2id:** nếu là mục tiêu chính sách mới, xác minh scrypt cũ bằng đúng thư viện scrypt; khi mật khẩu đúng, tạo hash Argon2id mới với salt mới.
-- **bcrypt:** hash cũ có định dạng và giới hạn đầu vào riêng; không thể đổi tiền tố bcrypt thành scrypt hay ngược lại.
-- **PBKDF2:** xác minh bằng PRF, vòng lặp và salt của bản ghi cũ; sau đó mới tạo hash mới khi được phép.
-- **Hash nhanh/không salt:** cân nhắc rủi ro và yêu cầu đặt lại mật khẩu. Không thể biến một hash cũ thành hash mạnh tương đương với mật khẩu gốc chỉ bằng cách thay nhãn, nối salt hay băm lại chuỗi hash cũ.
+- **Argon2id:** if adopting it as the new target policy, verify legacy scrypt hashes with a proper scrypt library; upon success, create a new Argon2id hash with a fresh salt.
+- **bcrypt:** legacy hashes have their own encoding format and input limits; you cannot swap a bcrypt prefix for scrypt or vice versa.
+- **PBKDF2:** verify using the stored record's PRF, iteration count, and salt; only then create a new hash when permitted.
+- **Fast/unsalted hashes:** assess risk and require password resets. You cannot transform a legacy hash into an equivalent strong hash of the original password merely by relabeling, appending a salt, or re-hashing the old hash string.
 
-Không đổi **chỉ** `salt` hoặc `N` trong bản ghi đang lưu rồi giữ nguyên digest. Hai giá trị đó là một phần của phép tính tạo digest, nên metadata mới sẽ không còn khớp. Hash cũ đã bị đánh cắp cũng không biến mất chỉ vì database hiện tại được rehash; xử lý sự cố phải tính tới bản sao đã lộ.
+Never alter **only** `salt` or `N` in a stored record while keeping the digest intact. Both values are inputs to the digest calculation, so the altered metadata will no longer verify. Nor do leaked legacy hashes vanish simply because the live database is rehashed; incident response must address the exposed copy.
 
-## 10. Kiểm soát đăng nhập để việc dùng scrypt an toàn
+## 10. Login Controls for Operating scrypt Safely
 
-scrypt memory-hard giúp tăng chi phí crack ngoại tuyến nhưng tạo chi phí thật cho máy chủ. Vì vậy người triển khai cần:
+Memory-hard scrypt raises offline cracking cost but imposes real cost on your servers. Deployers must enforce:
 
-1. **Rate limiting đa tín hiệu** theo tài khoản, nguồn truy cập và hành vi để giảm tấn công trực tuyến; giới hạn đồng thời cho các phép verify tốn RAM.
-2. **Giới hạn kích thước đầu vào** phù hợp, tránh request chứa mật khẩu rất lớn gây chiếm tài nguyên; không âm thầm cắt ngắn mật khẩu.
-3. **Quy tắc byte/Unicode nhất quán:** quyết định rõ encoding, có/không normalization, giữ nguyên ý nghĩa khoảng trắng; đăng ký và xác minh phải dùng cùng chính sách.
-4. **Phản hồi lỗi chung:** không tiết lộ tài khoản có tồn tại qua thông báo khác biệt. Nếu dùng phép KDF giả cho tài khoản không có thật để giảm sai khác thời gian, cần tính chi phí RAM để tránh bị lợi dụng gây tải cao.
-5. **Không log bí mật:** loại bỏ mật khẩu bản rõ, hash, token và pepper khỏi request logs, APM/tracing, exception, crash dump và bản export debug.
-6. **Bảo vệ database/backup:** phân quyền và quản lý bản sao hash; tuy salt không cần bí mật, bảng hash bị lộ vẫn cho phép dò ngoại tuyến.
-7. **Theo dõi chi phí:** benchmark p50/p95/p99, CPU, RAM/peak RSS, thông lượng, lỗi OOM và số công việc verify đồng thời trong môi trường gần production.
-8. **Rà soát định kỳ:** thư viện và tham số có thể lỗi thời; lên kế hoạch nâng cấp hash thay vì tin rằng một cấu hình sẽ an toàn mãi mãi.
+1. **Multi-signal rate limiting** by account, request source, and behavior to curb online attacks; enforce concurrency caps on RAM-heavy verifications.
+2. **Reasonable input size limits** to reject requests carrying huge passwords before consuming resources; never silently truncate passwords.
+3. **Consistent byte/Unicode rules:** explicitly decide encoding, normalization (or lack thereof), and whitespace preservation; registration and verification must use identical policies.
+4. **Generic error responses:** never reveal whether an account exists via distinct messages. If performing a dummy KDF for nonexistent accounts to reduce timing differences, include its RAM cost in capacity planning to prevent resource exhaustion abuse.
+5. **Never log secrets:** strip plaintext passwords, hashes, tokens, and peppers from request logs, APM/tracing, exceptions, crash dumps, and debug exports.
+6. **Protect databases and backups:** enforce access controls and manage hash copies; although salts are not secret, leaked hash tables enable offline guessing.
+7. **Monitor costs:** benchmark p50/p95/p99 latency, CPU, RAM/peak RSS, throughput, OOM errors, and concurrent verification jobs in production-like environments.
+8. **Review regularly:** libraries and parameters age; plan hash upgrades rather than assuming one configuration stays safe indefinitely.
 
-Không giải quyết nghẽn tải bằng cách tự động tạo **hash yếu hơn** cho người dùng đăng ký trong giờ cao điểm. Cần kiểm soát tiếp nhận request, tài nguyên và kế hoạch mở rộng, thay vì làm yếu chính sách lưu mật khẩu một cách khó dự đoán.
+Never resolve load bottlenecks by automatically creating **weaker hashes** for users registering during peak hours. Control request admission, resources, and scaling capacity instead of unpredictably weakening password storage policy.
 
-## 11. Các hiểu nhầm cần loại bỏ
+## 11. Misconceptions to Eliminate
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “Salt được giấu đi thì scrypt mới an toàn.” | **Sai** | Salt được lưu cùng hash; an toàn phụ thuộc vào sự khác biệt giữa các salt và chi phí KDF |
-| “Cùng một mật khẩu phải tạo cùng hash để dễ xác minh.” | **Sai** | Salt riêng thường tạo hash khác nhau; xác minh bằng salt đã lưu |
-| “Khi login phải sinh một salt mới để bảo mật hơn.” | **Sai** | Thay salt sẽ khiến kết quả không khớp hash cũ |
-| “Salt 128 bit làm mật khẩu có thêm 128 bit entropy.” | **Sai** | Entropy của mật khẩu xuất phát từ cách chọn mật khẩu, không từ salt công khai |
-| “scrypt có salt thì một mật khẩu phổ biến không thể crack.” | **Sai** | Salt không ngăn thử ứng viên phổ biến; `N/r/p` làm mỗi phép thử đắt hơn |
-| “maxmem=64 MiB nghĩa là chi phí scrypt đang dùng 64 MiB.” | **Sai** | `maxmem` giới hạn tài nguyên thư viện; bộ nhớ làm việc do tham số và triển khai quyết định |
-| “Chỉ lưu digest của scrypt là đủ.” | **Sai** | Cần salt, `N/r/p`, `dkLen` và định dạng/thuật toán để xác minh và nâng cấp |
-| “Một salt cố định ngẫu nhiên 256 bit cho cả hệ thống là tốt.” | **Sai** | Dùng chung làm mất sự cô lập và cho phép tái sử dụng tính toán giữa các tài khoản |
-| “Tăng độ dài salt gấp đôi làm scrypt chậm gấp đôi.” | **Sai** | Không có quan hệ nhân đôi chi phí như vậy; điều chỉnh work factor bằng tham số phù hợp |
+| “scrypt is only secure if the salt is kept hidden.” | **False** | Salt is stored alongside the hash; security relies on salt uniqueness and KDF cost |
+| “The same password must yield the same hash for easy verification.” | **False** | Unique salts yield distinct hashes; verify using the stored salt |
+| “On login, generate a fresh salt for extra security.” | **False** | Changing the salt prevents matching the stored hash |
+| “A 128-bit salt adds 128 bits of entropy to the password.” | **False** | Password entropy comes from how the password is chosen, not the public salt |
+| “With salted scrypt, a common password cannot be cracked.” | **False** | Salt does not prevent guessing common candidates; `N/r/p` makes each guess costlier |
+| “maxmem=64 MiB means scrypt is using 64 MiB of cost.” | **False** | `maxmem` is a library resource limit; working memory is determined by parameters and implementation |
+| “Storing just the scrypt digest is sufficient.” | **False** | You need salt, `N/r/p`, `dkLen`, and format/algorithm metadata to verify and upgrade |
+| “One 256-bit random salt fixed system-wide is fine.” | **False** | Shared salts eliminate isolation and allow computation reuse across accounts |
+| “Doubling salt length makes scrypt twice as slow.” | **False** | No such cost doubling exists; adjust work factors using the proper parameters |
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercises
 
-### Tình huống A: hai người dùng cùng mật khẩu
+### Scenario A: Two Users with the Same Password
 
-Hệ thống dùng `scrypt(P,S,N,r,p,dkLen)` với `N/r/p` giống nhau. Hai người dùng chọn cùng mật khẩu nhưng mỗi người có salt 16 byte khác nhau.
+A system uses `scrypt(P,S,N,r,p,dkLen)` with identical `N/r/p`. Two users pick the same password, but each gets a distinct 16-byte salt.
 
-**Câu hỏi:** có nên xem hai hash khác nhau là dấu hiệu thư viện hoạt động lỗi?
+**Question:** should two different hashes be treated as a library bug?
 
-**Giải thích:** Không. Đó là kết quả mong đợi khi salt khác nhau. Mỗi hash cần được xác minh bằng chính salt đã dùng lúc tạo.
+**Explanation:** No. That is the expected outcome when salts differ. Each hash must be verified with the exact salt used when it was created.
 
-### Tình huống B: tính ngân sách bộ nhớ
+### Scenario B: Memory Budget Calculation
 
-Để minh họa, dịch vụ dùng `N=2^{15}`, `r=8`. Hãy ước lượng bộ nhớ làm việc cốt lõi cho một phép scrypt và cho 12 phép đồng thời, bỏ qua `p` và overhead triển khai.
+For illustration, a service uses `N=2^{15}`, `r=8`. Estimate core working memory for one scrypt call and for 12 concurrent calls, ignoring `p` and implementation overhead.
 
-**Giải thích:**
+**Explanation:**
 
 \[
-128\times32768\times8=33\,554\,432\ \text{byte}=32\ \text{MiB/hash}.
+128\times32768\times8=33\,554\,432\ \text{bytes}=32\ \text{MiB/hash}.
 \]
 
-Với 12 phép đồng thời: `12 × 32 MiB = 384 MiB`. Đây là ước lượng lõi, không phải tổng RAM thực tế; cần benchmark và quản lý số tác vụ để tránh OOM.
+For 12 concurrent calls: `12 × 32 MiB = 384 MiB`. This is a core estimate, not total actual RAM; benchmark and bound concurrent tasks to avoid OOM.
 
-### Tình huống C: chuyển salt qua Base64
+### Scenario C: Passing Base64 Salt Improperly
 
-Một ứng dụng lưu salt bằng Base64 nhưng khi verify lại truyền **các byte ký tự của chuỗi Base64** vào scrypt thay vì giải mã Base64.
+An application stores the salt in Base64, but during verification passes **the ASCII bytes of the Base64 string** directly into scrypt instead of decoding the Base64 first.
 
-**Giải thích:** Scrypt nhận một salt khác byte gốc nên kết quả không khớp. Cần xác định format và giải mã nhất quán; Base64 không phải một lớp bảo mật.
+**Explanation:** scrypt receives a different byte sequence than the original salt, so verification fails. Define the storage format clearly and decode consistently; Base64 is not a security layer.
 
-### Tình huống D: thay tham số trực tiếp trong DB
+### Scenario D: Editing Parameters Directly in the DB
 
-Nhóm phát triển đổi `N=16384` thành `N=32768` trong record cũ, giữ nguyên salt và digest vì muốn tăng chi phí mà không đợi người dùng đăng nhập.
+A team updates `N=16384` to `N=32768` in legacy records while keeping the old salt and digest, hoping to raise cost without waiting for users to log in.
 
-**Giải thích:** Không hợp lệ; digest cũ được tạo theo `N` ban đầu. Cần verify với bộ tham số cũ, rồi khi mật khẩu đúng tạo hash mới có salt mới và tham số mới; hoặc thực hiện reset an toàn.
+**Explanation:** Invalid; old digests were derived with the original `N`. You must verify with the old parameter set first, and once the password is confirmed correct, generate a new hash with a fresh salt and new parameters — or perform a secure reset.
 
-### Tình huống E: kẻ tấn công có bản sao database
+### Scenario E: Attacker Has a Database Copy
 
-Một kỹ sư đề xuất chỉ bật CAPTCHA và rate limiting vì hash đã có salt, không cần quan tâm cấu hình `N/r/p`.
+An engineer proposes enabling only CAPTCHA and rate limiting because hashes are already salted, claiming `N/r/p` tuning is unnecessary.
 
-**Giải thích:** CAPTCHA và rate limiting giảm thử mật khẩu **trực tuyến**, nhưng đối thủ có bản sao database có thể thử ứng viên **ngoại tuyến**. Salt cản bảng tính sẵn dùng chung; scrypt với cost phù hợp làm mỗi phép thử tốn tài nguyên. Cả hai đều cần thiết.
+**Explanation:** CAPTCHA and rate limiting curb **online** guessing, whereas an adversary with a database copy tests candidates **offline**. Salt blocks shared precomputed tables; properly tuned scrypt makes each attempt expensive. Both are necessary.
 
-### Checklist thiết kế và code review
+### Design and Code Review Checklist
 
-- [ ] Salt được sinh bằng CSPRNG mới cho **mỗi lần tạo hash**, ít nhất đáp ứng độ dài theo chính sách/thư viện.
-- [ ] Không dùng chung salt, không lấy trực tiếp email/username/timestamp làm salt.
-- [ ] Salt được lưu chính xác (binary/Base64/hex) với thuật toán, phiên bản, `N/r/p`, `dkLen` và hash.
-- [ ] Lúc verify luôn dùng salt/tham số của **record đang lưu**, không sinh salt mới.
-- [ ] Các tham số trong bản ghi được kiểm tra với schema/allowlist và giới hạn tài nguyên; không tin dữ liệu hỏng.
-- [ ] So sánh digest bằng API phù hợp như `hmac.compare_digest`, không tự thiết kế phép so sánh khác biệt thời gian.
-- [ ] Phân biệt salt, pepper, work factor và khóa mã hóa; không dùng SHA-256 thuần làm password hashing.
-- [ ] Benchmark cấu hình scrypt dưới tải đồng thời trên phần cứng gần production, đo RAM và lỗi OOM.
-- [ ] Có chính sách xác minh hash cũ được phép, rehash với salt mới sau xác minh, cập nhật DB có điều kiện.
-- [ ] Không lộ mật khẩu, hash, token hoặc pepper qua log, debug, tracing và bản backup thiếu bảo vệ.
+- [ ] A fresh salt is generated via CSPRNG for **every hash creation**, meeting at least policy/library length requirements.
+- [ ] No shared salts; emails, usernames, or timestamps are never used directly as salts.
+- [ ] Salt is stored accurately (binary/Base64/hex) alongside algorithm, version, `N/r/p`, `dkLen`, and hash.
+- [ ] Verification always uses the **stored record's** salt and parameters, never generating a new salt.
+- [ ] Record parameters are validated against a schema/allowlist and resource bounds; corrupted data is never trusted.
+- [ ] Digests are compared with a timing-safe API such as `hmac.compare_digest`, not custom variable-time comparisons.
+- [ ] Salt, pepper, work factors, and encryption keys are clearly distinguished; plain SHA-256 is never used for password hashing.
+- [ ] scrypt parameters are benchmarked under concurrent load on production-like hardware, measuring RAM and OOM behavior.
+- [ ] Policy covers verifying permitted legacy hashes, rehashing with a fresh salt upon verification, and conditional DB updates.
+- [ ] Passwords, hashes, tokens, and peppers are never exposed in logs, debug output, tracing, or unprotected backups.
 
-**Kết luận:** salt trong scrypt là đầu vào công khai nhưng **phải được sinh mới và gần như duy nhất cho mỗi lần tạo hash**. Salt làm hạn chế việc nhận diện mật khẩu trùng và tái sử dụng kết quả tính sẵn, còn `N/r/p` và cấu trúc memory-hard quyết định chi phí mỗi phép đoán. Một hệ thống an toàn phải lưu salt/metadata đầy đủ, xác minh với giá trị đã lưu, giới hạn tài nguyên, nâng cấp hash khi có mật khẩu hợp lệ và kết hợp chống lạm dụng trong toàn bộ luồng đăng nhập.
+**Conclusion:** salt in scrypt is a public input that **must be freshly generated and virtually unique for every hash creation**. Salt prevents detecting identical passwords and reusing precomputed results, while `N/r/p` and the memory-hard structure determine the cost of each guess. A secure system stores complete salt/metadata, verifies with stored values, enforces resource bounds, upgrades hashes when valid passwords are available, and layers anti-abuse protections across the entire authentication flow.

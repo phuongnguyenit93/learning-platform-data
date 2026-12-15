@@ -1,63 +1,63 @@
-# Monitoring thiết bị lạ trong mạng không dây
+# Monitoring unknown devices in wireless networks
 
-**Monitoring thiết bị lạ** là quá trình quan sát, đối chiếu danh tính và phân loại các điểm truy cập (**Access Point, AP**) hoặc thiết bị đầu cuối (**station/client**) được phát hiện trong môi trường Wi-Fi để nhận ra những thành phần **chưa được cấp quyền, không rõ chủ sở hữu hoặc có hành vi rủi ro**. Đối tượng quan sát không chỉ là thiết bị đã kết nối thành công vào WLAN của tổ chức: một AP giả danh, AP không được quản lý cắm vào mạng nội bộ, thiết bị khách liên tục thử xác thực, điện thoại bật hotspot hoặc thiết bị IoT dùng sai vùng mạng đều có thể cần đánh giá.
+**Monitoring unknown devices** is the process of observing, correlating identities, and classifying access points (**APs**) or endpoints (**stations/clients**) detected in a Wi-Fi environment to identify components that are **unauthorized, ownerless, or exhibiting risky behavior**. Observation covers more than devices already joined to the corporate WLAN: an impersonating AP, an unmanaged AP plugged into internal wired ports, clients repeatedly attempting auth, phones running hotspots, or IoT hardware on the wrong zone may all require triage.
 
-Bài học thuộc chương **Wireless security** của module **SECURITY_NETWORK_SECURITY**, gắn với phòng vệ nhiều lớp từ phân đoạn mạng, firewall, VPN, IDS/IPS và xác thực kết nối đến bảo vệ DNS, mạng không dây và hạ tầng cloud. Trọng tâm là biết phân tích tín hiệu vô tuyến và log kết nối, mô hình hóa mối đe dọa, giám sát xâm nhập và xây dựng kiến trúc mạng an toàn. **Phát hiện thiết bị lạ không đồng nghĩa thiết bị đó độc hại**: một mạng Wi-Fi của hàng xóm, thiết bị cá nhân được phép hoặc MAC được hệ điều hành thay đổi có thể xuất hiện trong dữ liệu mà không phải sự cố.
+This lesson belongs to the **Wireless security** chapter of the **SECURITY_NETWORK_SECURITY** module, connecting defense in depth across segmentation, firewalls, VPNs, IDS/IPS, and authentication through DNS protection, wireless security, and cloud infrastructure. The focus is analyzing RF signals and connection logs, threat modeling, intrusion monitoring, and secure network design. **Detecting an unknown device does not mean it is malicious**: a neighbor's Wi-Fi, permitted personal gear, or OS-randomized MACs regularly appear without indicating an incident.
 
-**Nguyên tắc an toàn:** chỉ thực hiện kiểm kê, đo đạc, thu thập gói và phản ứng trên hạ tầng do tổ chức quản lý hoặc được cấp quyền; không gây nhiễu sóng, phát frame ngắt kết nối, đánh chiếm AP của người khác hoặc truy cập vào thiết bị bên ngoài phạm vi. Bài thực hành sử dụng sự kiện và định danh giả lập, không cần thử kỹ thuật tấn công trên Wi-Fi thực.
+**Safety principle:** conduct inventory, measurements, packet capture, and response strictly on infrastructure you manage or are authorized to test; never jam RF, inject disconnect frames, take over others' APs, or access out-of-scope hardware. Exercises use synthetic events and IDs without attacking live Wi-Fi networks.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **rogue AP**, **evil twin**, **neighbor AP**, **unauthorized client**, **BYOD chưa đăng ký**, **IoT lạ** và một hotspot được cấp quyền.
-2. Hiểu những gì cảm biến WIDS/WIPS nhìn thấy từ **beacon, probe, association và tín hiệu vô tuyến**, cùng các giới hạn trong giám sát.
-3. Thiết kế luồng telemetry từ **wireless controller/AP, RF sensor, RADIUS/802.1X, NAC, switch, DHCP, DNS, firewall, EDR và SIEM** để xác định thiết bị và phạm vi truy cập.
-4. Giải thích vì sao **SSID, BSSID/MAC, RSSI, vendor OUI hoặc vị trí dự đoán** không đủ để kết luận danh tính, nhất là khi MAC randomization và nhiều radio cùng hoạt động.
-5. Xây dựng quy tắc cảnh báo theo rủi ro, phân biệt **thiết bị chưa biết** với **thiết bị đã vượt ranh giới tin cậy**.
-6. Thiết kế quy trình điều tra, xác minh chủ sở hữu, xử lý an toàn và khôi phục mà không gây gián đoạn mạng lân cận.
-7. Kiểm tra hiệu quả phát hiện bằng dữ liệu tổng hợp và ma trận **true positive, false positive, false negative, telemetry gap**.
-8. Quản lý inventory, quyền truy cập log, cảnh báo sức khỏe cảm biến và quy trình thay đổi cho WLAN doanh nghiệp.
+1. Distinguish **rogue AP**, **evil twin**, **neighbor AP**, **unauthorized client**, **unregistered BYOD**, **unknown IoT**, and authorized hotspots.
+2. Understand what WIDS/WIPS sensors observe from **beacons, probes, associations, and RF telemetry**, along with monitoring limits.
+3. Design telemetry flows across **WLAN controllers/APs, RF sensors, RADIUS/802.1X, NAC, switches, DHCP, DNS, firewalls, EDR, and SIEM** to identify devices and access scope.
+4. Explain why **SSID, BSSID/MAC, RSSI, vendor OUI, or estimated location** cannot conclusively prove identity—especially under MAC randomization and multi-radio APs.
+5. Build risk-driven alerting rules distinguishing **unrecognized devices** from **devices crossing trust boundaries**.
+6. Design workflows for investigation, owner verification, safe remediation, and recovery without disrupting neighboring networks.
+7. Validate detection effectiveness using synthetic datasets and a matrix covering **true positives, false positives, false negatives, and telemetry gaps**.
+8. Manage inventory, log access privacy, sensor health alerts, and change control for enterprise WLANs.
 
-## 2. Thế nào là một thiết bị Wi-Fi "lạ"?
+## 2. What makes a Wi-Fi device “unknown”?
 
-Một thiết bị là **unknown** khi hệ thống chưa liên kết được nó với inventory/identity đáng tin tại thời điểm quan sát. Một thiết bị là **unauthorized** khi không có quyền sử dụng một tài nguyên hoặc chức năng cụ thể. **Suspicious** có nghĩa là tín hiệu/hành vi cần điều tra; **confirmed malicious** chỉ nên dùng khi đã có bằng chứng đủ cho kết luận theo quy trình ứng cứu.
+A device is **unknown** when systems cannot link it to trusted inventory/identity at observation time. A device is **unauthorized** when it lacks permission to use a given resource or function. **Suspicious** signals require investigation; **confirmed malicious** applies only when solid evidence supports it under incident-response procedures.
 
-| Nhóm phát hiện | Mô tả | Nguy cơ có thể có | Điều phải xác minh |
+| Detection category | Description | Potential risk | Must verify |
 | --- | --- | --- | --- |
-| **Managed AP** | AP được tổ chức quản lý, có inventory và chứng thực phù hợp | Thiết bị bị cấu hình sai hoặc tài khoản quản trị bị lạm dụng vẫn có thể rủi ro | Serial/controller ID, site, firmware, config, cổng uplink |
-| **Rogue AP** | AP hoạt động không được phê duyệt, đặc biệt nếu nối vào mạng nội bộ được bảo vệ | Tạo đường vào WLAN bỏ qua NAC, policy hoặc phân đoạn | Có **kết nối wired/bridged tới mạng nội bộ thật không**, ai sở hữu |
-| **Evil twin / impersonating AP** | AP phát tên hoặc đặc điểm khiến người dùng nhầm với mạng hợp lệ | Dẫn client kết nối nhầm; rủi ro thu thập thông tin hoặc trung gian tùy bảo vệ client | SSID, loại security, BSSID, chứng thực máy chủ, client association, quan sát đa nguồn |
-| **Neighbor AP** | Wi-Fi của văn phòng/hộ dân lân cận nằm trong vùng thu sóng | Thường không phải incident; có thể ảnh hưởng kênh hoặc gây nhầm | Không thuộc mạng dây tổ chức, chủ sở hữu và chính sách địa điểm |
-| **Personal hotspot / tethering** | Điện thoại/thiết bị tạo AP để chia sẻ kết nối | Có thể bỏ qua đường egress/DNS công ty nếu người dùng kết nối | Có được chính sách cho phép không; client thực sự kết nối nơi nào |
-| **Unauthorized client / station** | Client thử hoặc đã kết nối vào WLAN không được cấp quyền | Truy cập sai VLAN, dùng credential không phù hợp, thiết bị chưa quản lý | RADIUS outcome, NAC posture, SSID, VLAN, session, identity |
-| **BYOD chưa đăng ký** | Thiết bị cá nhân xuất hiện nhưng chưa được gắn quy trình chủ sở hữu | Truy cập chưa phân loại; không nhất thiết độc hại | Quy định BYOD, guest onboarding, MDM/endpoint posture |
-| **IoT/OT không kiểm kê** | Camera, máy in, thiết bị hội nghị, cảm biến, thiết bị công nghiệp phát hiện mới | Firmware cũ, mật khẩu yếu, khả năng di chuyển ngang | Asset owner, loại thiết bị, vị trí, vùng mạng, nhu cầu kết nối |
-| **Thiết bị được cấp phép tạm thời** | AP/sensor/thiết bị khách cho sự kiện, kiểm thử, nhà thầu | Có thể bị báo nhầm khi thiếu dữ liệu thay đổi | Ticket, thời hạn, vùng và kết nối được phép |
-| **Thiết bị không xác định vì mất dữ liệu** | Có MAC/SSID nhưng thiếu association hoặc log controller | Phân loại sai do telemetry gap | Coverage, timestamp, nguồn quan sát, tình trạng collector |
+| **Managed AP** | Org-managed AP with proper inventory and auth | Misconfiguration or abused admin account can still pose risk | Serial/controller ID, site, firmware, config, uplink port |
+| **Rogue AP** | Unapproved active AP, especially if wired into protected internal networks | Opens WLAN entry bypassing NAC, policy, or segmentation | **Is it wired/bridged to real internal LAN?**, who owns it |
+| **Evil twin / impersonating AP** | AP broadcasting names/traits to mimic a legitimate network | Steers clients onto wrong network; risks credential/traffic exposure depending on client defenses | SSID, security type, BSSID, server auth, client associations, multi-source sight |
+| **Neighbor AP** | Nearby office/residential Wi-Fi inside reception range | Usually non-incident; may crowd channels or confuse users | Absent from internal wired LAN, external owner, venue policy |
+| **Personal hotspot / tethering** | Phone/device creating an AP to share connectivity | May bypass corporate egress/DNS if corporate clients attach | Permitted by policy? Which network is the client actually using? |
+| **Unauthorized client / station** | Client attempting or completing join onto unapproved WLAN | Wrong VLAN access, improper credentials, unmanaged device | RADIUS outcome, NAC posture, SSID, VLAN, session, identity |
+| **Unregistered BYOD** | Personal hardware seen outside owner onboarding | Unclassified access; not inherently hostile | BYOD policy, guest onboarding, MDM/endpoint posture |
+| **Uninventoried IoT/OT** | Newly spotted camera, printer, conference gear, sensor, industrial unit | Old firmware, weak passwords, lateral movement capability | Asset owner, device type, location, zone, required connections |
+| **Temporarily authorized device** | AP/sensor/guest gear for events, testing, or contractors | Easily misflagged when change data is missing | Ticket, expiry, approved zone and connections |
+| **Unidentified due to data gap** | MAC/SSID seen without association or controller logs | Misclassification caused by telemetry gap | Coverage, timestamps, observers, collector health |
 
-**Một SSID giống tên công ty không đủ chứng minh đó là evil twin**, vì nhiều tổ chức cùng dùng tên như "Guest". Ngược lại, một AP có SSID khác tên công ty nhưng cắm vào cổng Ethernet nội bộ có thể là **rogue AP nghiêm trọng hơn** một AP giả tên đang ở ngoài phạm vi mạng dây.
+**Matching a corporate SSID does not prove an evil twin**, since many venues share names like “Guest.” Conversely, an AP with an unrelated name plugged into an internal Ethernet jack can be a **far more severe wired rogue AP** than an external SSID spoofer off the wired LAN.
 
-### 2.1. Ba câu hỏi phân loại quan trọng nhất
+### 2.1. Three core classification questions
 
-1. **Thiết bị nào?** Có thể gắn observation với inventory, credential, radio/BSSID, serial hoặc tài khoản nào không?
-2. **Thiết bị đang ở đâu và kết nối tới gì?** Chỉ được thu sóng trong không gian hay đã liên kết với switch/VLAN/SSID, truy cập VPN, DNS, ứng dụng và dữ liệu nội bộ?
-3. **Có được cấp quyền cho hành động đó không?** Một thiết bị được phép vào Guest WLAN vẫn không mặc nhiên được phép vào hệ thống quản trị hoặc mạng sản xuất.
+1. **Which device is it?** Can the observation link to inventory, credentials, radio/BSSID, serial, or an account?
+2. **Where is it and what does it touch?** Only heard over the air, or linked to switch/VLAN/SSID, VPN, DNS, apps, and internal data?
+3. **Is that behavior authorized?** A device permitted on Guest WLAN still has zero default permission to reach management or production.
 
-Thay vì gán trạng thái "an toàn/nguy hiểm" cố định cho một địa chỉ MAC, hãy xác định **identity + thời điểm + mạng/vùng + hoạt động + chứng cứ**.
+Rather than stamping static “safe/dangerous” tags on MAC addresses, capture **identity + timestamp + network/zone + activity + evidence**.
 
-## 3. Tín hiệu kỹ thuật của Wi-Fi dùng để phát hiện
+## 3. Technical Wi-Fi signals used for detection
 
-### 3.1. AP, SSID, BSSID và radio
+### 3.1. AP, SSID, BSSID, and radio
 
-- **SSID:** tên mạng Wi-Fi mà người dùng thường thấy, không phải bằng chứng danh tính hay sở hữu. Nhiều AP phát cùng SSID để hỗ trợ roaming.
-- **BSSID:** định danh của một basic service set trong kiến trúc 802.11; thường biểu diễn dưới dạng địa chỉ MAC và có thể liên quan tới từng radio/virtual AP. **Một thiết bị vật lý có thể có nhiều BSSID**.
-- **Station/client MAC:** địa chỉ lớp liên kết phía client quan sát trong kết nối; có thể được thay đổi/ngẫu nhiên hóa.
-- **Radio/channel/band:** xác định phạm vi thu phát, chẳng hạn 2,4 GHz, 5 GHz, 6 GHz ở hệ thống hỗ trợ.
-- **AP name/controller ID/serial:** metadata quản trị đáng tin hơn SSID/BSSID khi lấy từ controller/inventory đã được kiểm soát.
-- **RSSI/SNR:** chỉ số cường độ/tỷ số tín hiệu trên một điểm thu; hữu ích phân tích vùng phủ nhưng không trực tiếp chứng minh vị trí vật lý hay khoảng cách chính xác.
+- **SSID:** user-visible Wi-Fi name; not proof of identity or ownership. Many APs share an SSID for roaming.
+- **BSSID:** identifier of a basic service set in 802.11, typically shown as a MAC address per radio/virtual AP. **One physical device can emit many BSSIDs.**
+- **Station/client MAC:** link-layer client address seen in exchanges; can be altered/randomized.
+- **Radio/channel/band:** operational spectrum, such as 2.4 GHz, 5 GHz, or 6 GHz where supported.
+- **AP name/controller ID/serial:** management metadata far more trustworthy than SSID/BSSID when sourced from controlled controllers/inventory.
+- **RSSI/SNR:** signal strength/ratio at one receiver; aids coverage analysis yet cannot directly prove exact physical coordinates or distance.
 
-Ví dụ một AP hợp lệ có hai BSSID được controller quản lý:
+Example of one valid controller-managed AP carrying two BSSIDs:
 
 ~~~text
 Inventory device: AP-HN-F3-014
@@ -69,166 +69,166 @@ Guest BSSID:       02:1A:2B:3C:40:11
 Uplink port:       sw-f3-02 / Ethernet1/0/14
 ~~~
 
-Đây chỉ là bản ghi lab. Không coi BSSID trong bản scan RF là bằng chứng rằng thiết bị đúng serial; cần đối chiếu controller và switch port nếu mục đích là **chứng minh AP thuộc mạng doanh nghiệp**.
+This is a lab record only. Never treat a BSSID from an RF scan as proof a unit holds that serial; check controller and switchports to **prove an AP belongs to enterprise infrastructure**.
 
-### 3.2. Các bước kết nối Wi-Fi
+### 3.2. Wi-Fi joining steps
 
 ~~~mermaid
 sequenceDiagram
     participant C as Wi-Fi client
     participant A as Access Point
     participant W as WLC / NAC / RADIUS
-    C->>A: Quan sát beacon / probe theo hoạt động scan
-    Note over C,A: SSID, BSSID, capability, channel có thể được quan sát
-    C->>A: Authentication / Association (tùy loại WLAN)
-    A->>W: Chính sách WLAN và xác thực doanh nghiệp nếu cấu hình
-    W-->>A: Kết quả và thuộc tính phiên / role / VLAN
-    A-->>C: Kết nối được thiết lập hoặc bị từ chối
-    Note over C,W: 4-way handshake / key establishment theo bảo mật WLAN
-    C->>A: Traffic đã được bảo vệ theo cấu hình phiên
+    C->>A: Observe beacons / probes while scanning
+    Note over C,A: SSID, BSSID, capabilities, channel observable
+    C->>A: Authentication / Association (varies by WLAN type)
+    A->>W: WLAN policy and Enterprise auth if configured
+    W-->>A: Outcome and session / role / VLAN attributes
+    A-->>C: Connection established or rejected
+    Note over C,W: 4-way handshake / key setup per WLAN security
+    C->>A: Protected traffic per session config
 ~~~
 
-Sơ đồ là mô hình đơn giản. **WPA2/WPA3-Personal, WPA2/WPA3-Enterprise và các giao thức 802.11** có trình tự chi tiết khác nhau; EAP/RADIUS không nhất thiết xuất hiện trong mạng dùng PSK/SAE. Không khẳng định mọi bước "authentication" ở 802.11 là xác minh danh tính người dùng như đăng nhập ứng dụng. Một số frame quản lý xuất hiện **trước khi phiên dữ liệu được bảo vệ hoàn toàn**.
+Simplified model. **WPA2/WPA3-Personal, WPA2/WPA3-Enterprise, and 802.11 variants** follow distinct detailed sequences; EAP/RADIUS does not appear on PSK/SAE networks. Do not mistake 802.11 link-layer “authentication” for application-level user identity verification. Some management frames appear **before data encryption is fully active**.
 
-### 3.3. Dữ liệu WIDS có thể quan sát
+### 3.3. Data observable by WIDS
 
-| Tín hiệu | Nội dung được nhìn thấy khi cảm biến hỗ trợ | Dùng để làm gì | Hạn chế |
+| Signal | Visible when sensor supports | Used for | Limitations |
 | --- | --- | --- | --- |
-| **Beacon** | SSID, BSSID, channel, capability/security advertised và timing | Tìm AP/SSID mới, thay đổi cấu hình phát sóng | Có thể bị giả; một beacon không chứng minh uplink vào mạng dây |
-| **Probe request/response** | Tín hiệu khám phá mạng của client và AP | Nhận diện client/SSID scan, AP xuất hiện | Probe có thể bị giới hạn/ẩn, MAC randomization, privacy |
-| **Association/reassociation** | Client cố liên kết với BSSID/AP | Xác định client và điểm WLAN đang được dùng | Cảm biến phải quan sát đúng kênh/thời điểm; log controller có thể rõ hơn |
-| **Authentication/EAP/RADIUS metadata** | Kết quả xác thực, phương thức, danh tính được hệ thống xác thực | Phân biệt thất bại/hợp lệ và identity | Chỉ từ mạng/công cụ có quyền; không nên log secret/EAP payload nhạy cảm |
-| **Deauthentication/disassociation event** | Sự kiện thay đổi trạng thái kết nối | Phân tích gián đoạn, roaming, hoạt động bất thường | Không mọi event là tấn công; một số management frames có thể được bảo vệ bởi PMF |
-| **RSSI/SNR/channel utilization** | Cường độ và đặc điểm phổ/kênh từ điểm thu | Hỗ trợ phân vùng RF, phát hiện trùng/kênh nghẽn | Bị ảnh hưởng vật cản, đa đường, công suất phát, hướng anten |
-| **WLAN controller client session** | AP phục vụ, SSID, thời điểm, role/VLAN, kết quả NAC | Bằng chứng endpoint đã kết nối với WLAN tổ chức | Không thấy AP lạ bên ngoài không quản lý nếu không có RF sensor |
-| **Switch MAC table / LLDP / port status** | Cổng mạng dây nhìn thấy MAC và trạng thái link | Điều tra AP lạ có uplink vào LAN hay không | MAC học qua bridge, LLDP có thể thiếu/không đáng tin nếu do thiết bị ngoài phát |
+| **Beacon** | SSID, BSSID, channel, advertised capabilities/security, timing | Spot new APs/SSIDs, broadcast config shifts | Can be spoofed; beacons do not prove wired LAN uplinks |
+| **Probe request/response** | Client and AP discovery frames | Spot client/SSID scans, AP appearances | Probes may be suppressed/hidden; MAC randomization/privacy |
+| **Association/reassociation** | Client attempting to join BSSID/AP | Identify active client and WLAN | Sensor must watch the right channel/time; controller logs are clearer |
+| **Auth/EAP/RADIUS metadata** | Auth outcome, method, verified identity | Distinguish valid vs. failed auth and identity | Only from authorized systems; never log secrets/raw sensitive EAP |
+| **Deauth/disassoc events** | Link teardown events | Analyze drops, roaming, anomalies | Not every event is an attack; some frames protected by PMF |
+| **RSSI/SNR/channel utilization** | Power and spectrum load at receiver | RF zoning, channel conflict/congestion detection | Skewed by obstacles, multipath, power, antenna aim |
+| **WLAN controller client session** | Serving AP, SSID, timestamp, role/VLAN, NAC outcome | Proof endpoint joined org WLAN | Blind to unmanaged external hotspots without RF sensors |
+| **Switch MAC table / LLDP / port state** | Port-learned MACs and link state | Check if unknown AP links to wired LAN | Bridged MACs; LLDP can be missing or spoofed by external gear |
 
-**Passive monitoring** quan sát các frame có thể thu được mà không chủ động làm gián đoạn thiết bị. Cảm biến muốn thấy đầy đủ các kênh phải có radio/kênh và thời gian dwell phù hợp; một thiết bị đứng một kênh không thể nhìn mọi hoạt động trên toàn bộ băng tần cùng lúc.
+**Passive monitoring** listens to receivable frames without disrupting devices. Sensors need proper radios, channels, and dwell times; a sensor parked on one channel misses simultaneous traffic across the rest of the band.
 
-### 3.4. Vì sao một thiết bị có thể trông như nhiều thiết bị?
+### 3.4. Why can one device look like multiple devices?
 
-Những yếu tố làm số đếm "thiết bị lạ" tăng mà không phải có thêm người dùng:
+Factors inflating “unknown device” counts without adding real people:
 
-- Một AP phát nhiều BSSID trên cùng radio cho Corporate/Guest/IoT SSID.
-- Client dùng **MAC ngẫu nhiên** khi scan, hoặc địa chỉ riêng theo SSID và thời điểm/hệ điều hành.
-- Thiết bị có nhiều interface (Wi-Fi, Ethernet, Bluetooth, cellular).
-- Cùng client di chuyển giữa AP trong roaming; log association có thể được ghi tại nhiều controller.
-- Một số thiết bị có nhiều radio hoặc liên kết đa băng (ví dụ cơ chế **Multi-Link Operation** ở thiết bị hỗ trợ Wi-Fi 7), cần mô hình định danh tương ứng.
-- Client bị reset/đổi network profile hoặc thay adapter; MAC khác trong khi owner không đổi.
-- Collector nhận event trùng do retry hoặc nhiều sensor quan sát cùng một frame/thiết bị.
+- One AP emits multiple BSSIDs on the same radio for Corporate/Guest/IoT SSIDs.
+- Clients use **randomized MACs** while scanning, or per-SSID/time-rotating addresses by OS policy.
+- Devices carry multiple interfaces (Wi-Fi, Ethernet, Bluetooth, cellular).
+- Roaming clients bounce across APs, generating association logs across controllers.
+- Multi-radio or multi-link devices (such as **Multi-Link Operation** in Wi-Fi 7 hardware) needing tailored identity models.
+- Clients reset/recreate network profiles or swap adapters, changing MACs while the owner stays unchanged.
+- Collectors receive duplicate events from retries or overlapping sensor views.
 
-Vì vậy **đếm số MAC quan sát được không bằng số thiết bị vật lý**; báo cáo phải phân biệt **RF identities, authenticated sessions và managed assets**.
+Thus, **counting observed MACs does not equal physical devices**; reports must separate **RF identities, authenticated sessions, and managed assets**.
 
-## 4. Kiến trúc giám sát thiết bị lạ theo nhiều lớp
+## 4. Multi-layer architecture for monitoring unknown devices
 
 ~~~mermaid
 flowchart LR
-    RF["Không gian Wi-Fi\nAP quản lý, client, neighbor, unknown"] --> S["WIDS sensors / managed AP RF scans"]
+    RF["Wi-Fi space\nManaged APs, clients, neighbors, unknowns"] --> S["WIDS sensors / managed AP RF scans"]
     AP["WLAN controller / AP management"] --> COL["Collector / ingestion"]
     S --> COL
-    SW["Switch, wired ports,\nDHCP, DNS, firewall"] --> COL
+    SW["Switches, wired ports,\nDHCP, DNS, firewalls"] --> COL
     ID["802.1X / RADIUS / NAC,\nMDM / EDR inventory"] --> COL
     COL --> P["Parse, normalize,\ntime-align, deduplicate"]
-    P --> E["Enrichment:\nasset owner, site,\npolicy, session, RF"]
+    P --> E["Enrich:\nasset owner, site,\npolicy, session, RF"]
     E --> SIEM[("SIEM / WIDS analysis")]
     SIEM --> C["Case / SOC-NOC-WLAN triage"]
-    C --> ACT["Phản ứng được phê duyệt\nport control / NAC / device owner"]
-    ACT -. "Cập nhật và xác minh" .-> AP
-    ACT -. "Cập nhật và xác minh" .-> SW
+    C --> ACT["Approved response\nport control / NAC / device owner"]
+    ACT -. "Update and verify" .-> AP
+    ACT -. "Update and verify" .-> SW
 ~~~
 
-Nên tách **nguồn quan sát RF** và **bằng chứng kết nối vào mạng doanh nghiệp**. Một SSID lạ phát bên ngoài trụ sở chỉ là quan sát không dây; một cổng Ethernet thuộc mạng production có AP ngoài danh sách quản lý là vấn đề liên quan kiểm soát truy cập vật lý và LAN.
+Separate **RF observations** from **evidence of corporate network entry**. An unfamiliar SSID outside headquarters is purely an RF sighting; an uninventoried AP wired into a production Ethernet port is a physical access and LAN control issue.
 
-### 4.1. Vai trò của WIDS và WIPS
+### 4.1. Roles of WIDS and WIPS
 
-**Wireless IDS (WIDS)** quan sát và tạo alert về mạng không dây. **Wireless IPS (WIPS)** là hệ thống có thêm khả năng ngăn chặn/kiểm soát theo thiết kế sản phẩm, thường tích hợp AP/controller và chính sách WLAN. Tên tính năng và phạm vi thực thi không giống nhau ở mọi nhà cung cấp.
+A **Wireless IDS (WIDS)** observes and alerts on wireless events. A **Wireless IPS (WIPS)** adds active blocking/containment capabilities per product design, often tied into APs/controllers and WLAN policy. Feature names and scope vary across vendors.
 
-| Thành phần | Khả năng chính | Lưu ý |
+| Component | Primary capability | Notes |
 | --- | --- | --- |
-| Sensor RF thụ động | Quét và phân tích tín hiệu AP/client trong các băng/kênh hỗ trợ | Vị trí vật lý, kênh, thời gian scan quyết định coverage |
-| Managed AP trong monitoring mode | Thu nhận RF telemetry ngoài việc phục vụ client (theo năng lực phần cứng) | Có thể ảnh hưởng dung lượng phục vụ khi radio chia thời gian; cần thiết kế |
-| WLAN controller | Inventory AP, client association, SSID, security profile, roaming, event log | Không tự quan sát mọi rogue AP trên mọi kênh |
-| WIDS analysis | Đối chiếu BSSID/SSID/capabilities và behavior với policy | Phải kiểm chứng alert với nguồn bổ trợ |
-| WIPS enforcement | Chặn/giới hạn theo WLAN/NAC hoặc tính năng radio hỗ trợ | **Không tự ý phát deauth/jamming**; cần xem quyền, quy định và tác động |
-| NAC/802.1X/RADIUS | Kiểm soát danh tính, posture, VLAN/role của client được quản lý | Không ngăn mọi hotspot riêng hoặc AP ở ngoài mạng doanh nghiệp |
-| Wired access controls | 802.1X wired, port security, quản trị switch | Hữu ích để ngăn rogue AP nối mạng dây |
-| SIEM/SOAR | Ghép sự kiện đa nguồn, case và hỗ trợ ứng phó | Không nên tự cô lập thiết bị quan trọng dựa trên một RF observation |
+| Passive RF sensor | Scans/analyzes AP and client signals on supported bands/channels | Physical placement, channels, and scan cadence dictate coverage |
+| Managed AP in monitor mode | Captures RF telemetry alongside client service (per hardware) | Time-sliced radios can impact client capacity; plan carefully |
+| WLAN controller | AP inventory, client associations, SSIDs, security profiles, roaming, logs | Cannot observe all external rogue APs across every channel alone |
+| WIDS analytics | Compares BSSID/SSID/capabilities and behavior against policy | Must corroborate alerts with auxiliary sources |
+| WIPS enforcement | Restricts/contains via WLAN/NAC or supported radio features | **Never blindly transmit deauth/jamming**; check authority, laws, impact |
+| NAC/802.1X/RADIUS | Enforces identity, posture, and VLAN/role for managed clients | Cannot stop personal hotspots or external off-LAN APs |
+| Wired access controls | Wired 802.1X, port security, switch governance | Vital for blocking rogue APs plugged into the LAN |
+| SIEM/SOAR | Cross-source correlation, case tracking, response support | Never auto-isolate critical ports from one RF sighting alone |
 
-**WIPS không mặc nhiên có quyền can thiệp vào mọi AP đang phát sóng quanh văn phòng.** Ngắt kết nối client của mạng không thuộc tổ chức có thể trái chính sách/quy định và gây gián đoạn người khác. Ưu tiên các hành động tại **mạng, tài khoản, cổng và AP mà tổ chức sở hữu**.
+**WIPS carries no automatic right to interfere with every AP broadcasting near the office.** Disconnecting third-party networks can violate policy/law and disrupt bystanders. Focus actions on **networks, accounts, ports, and APs owned by your organization**.
 
-### 4.2. Phân vùng mạng và đường đi dữ liệu
+### 4.2. Network partitions and data paths
 
-Một kiến trúc WLAN thường chia:
+Typical WLAN partitioning:
 
-- **Corporate WLAN:** 802.1X, identity/managed posture và role/VLAN được duyệt; chỉ truy cập dịch vụ theo nhu cầu.
-- **Guest WLAN:** tách logic/định tuyến khỏi mạng quản trị và dữ liệu; policy egress riêng.
-- **IoT WLAN:** cấp quyền theo nhóm thiết bị, áp microsegmentation/firewall; hạn chế east–west.
-- **Management network:** dành cho controller/AP/sensor, API quản trị và log; không cho khách thông thường truy cập.
-- **Quarantine/onboarding network:** phục vụ thiết bị chưa xác minh, chỉ cho quy trình đăng ký/khắc phục.
+- **Corporate WLAN:** 802.1X, verified identity/managed posture, approved role/VLAN; least-privilege service access.
+- **Guest WLAN:** logically/routed isolated from management and data; dedicated egress policy.
+- **IoT WLAN:** per-group permissions, microsegmentation/firewalls; tight east–west limits.
+- **Management network:** dedicated to controllers/APs/sensors, admin APIs, and logs; unreachable from ordinary clients.
+- **Quarantine/onboarding network:** for unverified devices, allowing enrollment/remediation only.
 
-Một rogue AP nối vào LAN có thể **bỏ qua chính sách cấp quyền của WLAN chính thức** nếu cổng dây không có kiểm soát thích hợp. Vì vậy, giám sát thiết bị lạ phải liên kết với **switch port authorization, NAC, VLAN, DHCP snooping và firewall**, không chỉ quan sát trên RF.
+A rogue AP wired into the LAN can **bypass official WLAN admission policies** if wired switchports lack controls. Thus, unknown-device monitoring must link with **switchport authorization, NAC, VLANs, DHCP snooping, and firewalls**, not just RF listening.
 
-### 4.3. Mô hình vị trí sensor
+### 4.3. Sensor placement strategy
 
-| Vị trí | Ưu tiên quan sát | Điểm mù thường gặp |
+| Location | Monitoring priorities | Common blind spots |
 | --- | --- | --- |
-| Tầng làm việc đông người | Corporate/Guest SSID, roaming, hotspot, thiết bị BYOD | Nhiễu, vách ngăn, tầng lân cận |
-| Phòng họp / hội nghị | AP lạ, thiết bị trình chiếu, hotspot tạm thời | Nhiều thiết bị mới hợp lệ theo sự kiện |
-| Khu sản xuất/OT | WLAN công nghiệp, bridge IoT, thiết bị bảo trì | RF khó đo, không thể gây gián đoạn thiết bị an toàn |
-| Kho và khu vực ngoại vi | AP gần cổng, thiết bị mới, dịch vụ guest | Coverage ở ngoại vi và kênh thay đổi |
-| Data center / tầng kỹ thuật | AP cắm vào LAN, điểm quản trị không dây trái quy định | NIDS RF không chứng minh AP có nối cổng dây nào |
-| Mạng chi nhánh | Inventory đồng bộ, SSID theo policy từng cơ sở | WAN/SIEM gián đoạn, controller cục bộ khác cấu hình |
+| Crowded office floors | Corporate/Guest SSIDs, roaming, hotspots, BYOD | Interference, partitions, adjacent floors |
+| Meeting / conference rooms | Unknown APs, casting gear, temporary hotspots | Many legitimate event-driven visitor devices |
+| Manufacturing / OT areas | Industrial WLANs, IoT bridges, maintenance gear | Harsh RF; cannot risk disrupting safety gear |
+| Warehouses and perimeters | Gate-adjacent APs, new hardware, guest bleed | Perimeter edge coverage and channel shifts |
+| Data centers / IDF closets | LAN-plugged APs, unapproved wireless admin | RF NIDS cannot prove which switchport an AP uses |
+| Branch offices | Synced inventory, per-site SSID policies | WAN/SIEM drops; local controllers drifting config |
 
-**RF coverage không tương đương Wi-Fi client coverage.** Thiết kế cảm biến phải được khảo sát theo băng tần, kênh, công suất, vật cản và yêu cầu bắt sự kiện; đo tại một vị trí không bảo đảm nhìn thấy toàn bộ khu vực.
+**RF sensor coverage does not equal Wi-Fi client coverage.** Survey sensors by band, channel, power, obstructions, and capture goals; one sensor spot rarely covers an entire floor.
 
-## 5. Nguồn dữ liệu và chuỗi bằng chứng nhận diện thiết bị
+## 5. Data sources and device-identification evidence chains
 
-### 5.1. Quan sát RF và nhật ký truy cập khác nhau
+### 5.1. RF observations vs. access logs
 
-Giả sử một sensor phát hiện BSSID lạ phát **Corp-WiFi** ở gần tầng 3. Chỉ với beacon, ta biết **có một tín hiệu tự nhận** tên mạng và đặc điểm như vậy, **chưa biết** AP đó có nối LAN công ty hay không, ai sở hữu, có client nào kết nối và đã truy cập tài nguyên gì.
+Suppose a sensor spots an unknown BSSID broadcasting **Corp-WiFi** near floor 3. From the beacon alone, we know **a signal claims** that name and capability set—**not** whether it connects to the corporate LAN, who owns it, whether clients joined, or what resources were touched.
 
-Nếu controller ghi client X đã association với **managed AP**, RADIUS ghi identity X xác thực thành công, NAC gán role Guest và firewall chỉ cho phép Internet, ta mới có bức tranh về **phiên kết nối cụ thể**. Bên cạnh đó, một AP lạ có thể vẫn phát cùng SSID dù **không có client nào kết nối**, khiến mức độ phơi nhiễm khác trường hợp đã ghi nhận client được chuyển sang nó.
+If the controller logs Client X associating to a **managed AP**, RADIUS logs Identity X passing auth, NAC assigns Guest role, and the firewall permits Internet only, we see a **concrete connection session**. Conversely, an unknown AP might mimic the corporate SSID with **zero clients connected**, posing different exposure than one actively capturing client associations.
 
-| Nguồn telemetry | Trường nên có | Câu hỏi hỗ trợ | Không chứng minh |
+| Telemetry source | Key fields | Questions answered | Does not prove |
 | --- | --- | --- | --- |
-| WIDS RF | BSSID, SSID, channel/band, security capability, RSSI, first/last seen, sensor ID | Có tín hiệu AP/client nào mới xuất hiện? | AP có thật sự nối mạng công ty? |
-| WLAN controller | AP ID/serial, radio, BSSID, SSID, association, roam, session state | Thiết bị đang nằm trên AP quản lý nào? | Một hotspot không được quản lý ngoài vùng controller |
-| RADIUS / 802.1X | Auth result, identity đã được kiểm tra, EAP method, AP/NAS, timestamp, session ID | Ai/thiết bị nào đã được xác thực vào WLAN? | Người đó là chủ của mọi MAC từng quan sát |
-| NAC / MDM / EDR | Device ID, certificate, posture, owner, loại/nhóm thiết bị, compliance status | Client có được quản lý/cấp quyền không? | RF sensor có thể thấy thiết bị khi không có agent |
-| DHCP | MAC/client ID, lease IP, VLAN, thời điểm bắt đầu/kết thúc | IP nào được cấp cho client ở một thời điểm? | IP vẫn thuộc client đó ở thời điểm khác |
-| Switch | Port/interface, learned MAC, VLAN, link state, dot1x status, LLDP khi có | Có dấu hiệu AP/bridge nối vào cổng nào? | LLDP và MAC đơn lẻ là danh tính được xác thực |
-| DNS / DHCP / gateway | Query metadata, giao thức, IP nguồn, next hop | Thiết bị đã dùng dịch vụ mạng nào? | Thiết bị cố ý hoặc có khả năng tấn công |
-| Firewall / IDS / IPS | 5-tuple, action, policy, NAT mapping, sensor | Thiết bị có tiếp cận vùng nhạy cảm không? | Quyền ứng dụng, bằng chứng chiếm quyền chỉ qua IP |
-| SIEM / inventory | Event correlation, asset owner, change ticket, approved SSID/AP | Thiết bị có phù hợp với chính sách không? | Mọi bản ghi trong inventory đều còn đúng |
+| WIDS RF | BSSID, SSID, channel/band, security caps, RSSI, first/last seen, sensor ID | Did a new AP/client signal appear? | Whether the AP connects to corporate LAN |
+| WLAN controller | AP ID/serial, radio, BSSID, SSID, association, roam, session state | Which managed AP hosts the device? | Unmanaged off-controller hotspots without RF sensors |
+| RADIUS / 802.1X | Auth result, verified identity, EAP method, AP/NAS, timestamp, session ID | Who/which device authenticated to WLAN? | That user owns every historical MAC seen |
+| NAC / MDM / EDR | Device ID, certificate, posture, owner, device group, compliance | Is the client managed/authorized? | RF sensors still see agentless gear |
+| DHCP | MAC/client ID, IP lease, VLAN, start/end timestamps | Which IP belonged to a client at a given time? | That the IP still belongs to that client later |
+| Switch | Port/interface, learned MAC, VLAN, link state, dot1x status, LLDP if present | Is an AP/bridge wired into a specific port? | LLDP or MAC alone as verified identity |
+| DNS / DHCP / gateway | Query metadata, protocol, source IP, next hop | Which network services did the device use? | Malicious intent or capability |
+| Firewall / IDS / IPS | 5-tuple, action, policy, NAT mapping, sensor | Did the device touch sensitive zones? | App rights or compromise solely from IP |
+| SIEM / inventory | Event correlation, asset owner, change tickets, approved SSID/AP | Does the device comply with policy? | That every inventory record is still fresh |
 
-**Điểm mấu chốt:** tìm và lưu được **thời điểm hiệu lực** của identity/session. Một IP DHCP hoặc một địa chỉ MAC xuất hiện trong log hôm qua không mặc nhiên thuộc cùng thiết bị hoặc cùng người dùng hôm nay.
+**Crucial point:** capture and store the **validity window** of identities/sessions. A DHCP IP or MAC in yesterday's log does not automatically belong to the same device or person today.
 
-### 5.2. Các khóa join đáng tin và độ tin cậy
+### 5.2. Trustworthy join keys and confidence levels
 
-Có thể chia nhận diện thành các mức:
+Classify identification confidence in tiers:
 
-| Mức độ | Dữ liệu | Độ tin cậy có điều kiện |
+| Level | Data | Conditional confidence |
 | --- | --- | --- |
-| Quan sát sơ bộ | SSID, BSSID, RSSI, OUI, tên được phát | **Thấp**: có thể bị giả, bị thay, không đủ chỉ định chủ sở hữu |
-| Liên hệ phiên WLAN | Controller ID, AP ID, association ID, role/VLAN, timestamp | **Trung bình đến cao** cho kết nối qua AP quản lý nếu log xác thực được |
-| Danh tính đã xác thực | 802.1X identity, EAP-TLS certificate identity, NAC device ID, session record | **Cao hơn** khi certificate validation, binding và lifecycle đúng |
-| Liên kết endpoint/owner | MDM asset ID, EDR host ID, CMDB owner, change ticket | **Có giá trị** khi inventory mới, nguồn tin cậy và phân quyền quản trị đúng |
-| Kết nối mạng thực tế | DHCP lease, switch port, flow logs và firewall rule ID | **Xác nhận đường đi/khả năng truy cập** ở điểm quan sát, không tự chứng minh động cơ |
+| Preliminary observation | SSID, BSSID, RSSI, OUI, advertised name | **Low**: easily spoofed or changed; insufficient for ownership |
+| WLAN session linkage | Controller ID, AP ID, association ID, role/VLAN, timestamp | **Medium to high** for managed-AP links if logs are authentic |
+| Authenticated identity | 802.1X identity, EAP-TLS cert identity, NAC device ID, session record | **Higher** when cert validation, binding, and lifecycle hold |
+| Endpoint/owner linkage | MDM asset ID, EDR host ID, CMDB owner, change ticket | **Valuable** when inventory is current, authoritative, and access-controlled |
+| Actual network path | DHCP lease, switchport, flow logs, and firewall rule ID | **Confirms reachability** at observed points; does not prove motive |
 
-Đừng nâng một phép gán danh tính **suy diễn** thành **đã được xác thực** trong SIEM. Ví dụ đặt trường 'identity_source=mac_oui_heuristic' và 'confidence=low' nếu chỉ đoán loại thiết bị từ OUI, thay vì ghi 'owner=Employee-A' không có bằng chứng.
+Never promote an **inferred** attribution into **verified** inside SIEM. Set e.g. `identity_source=mac_oui_heuristic` and `confidence=low` when guessing hardware from an OUI rather than writing `owner=Employee-A` without proof.
 
-### 5.3. MAC randomization và tính riêng tư
+### 5.3. MAC randomization and privacy
 
-Nhiều hệ điều hành sử dụng **địa chỉ MAC ngẫu nhiên hóa** khi khám phá Wi-Fi, khi kết nối một SSID hoặc theo chính sách riêng. Địa chỉ có thể duy trì ổn định theo từng mạng trong một giai đoạn nhưng cũng có thể thay đổi. Vì vậy:
+Modern OSs apply **MAC address randomization** during Wi-Fi scanning, per SSID, or on policy intervals. Addresses may stay stable per network for a window or rotate. Therefore:
 
-- Một MAC chưa có trong inventory không tự đồng nghĩa một người lạ đang xâm nhập.
-- Một thiết bị có thể hiện nhiều MAC qua thời gian; **không dùng số MAC để ước lượng chính xác số người**.
-- Nhãn **vendor OUI** trên MAC có thể sai khi dùng địa chỉ locally administered; không dựa vào OUI để quyết định model/loại thiết bị quan trọng.
-- Không yêu cầu tắt MAC randomization cho toàn bộ thiết bị chỉ để tiện giám sát; đánh giá quyền riêng tư và chính sách endpoint.
-- Với mạng doanh nghiệp, dùng **802.1X certificate identity, NAC/MDM identity** hoặc credential đã được kiểm tra để gắn thiết bị/phiên, thay vì biến MAC thành bằng chứng danh tính duy nhất.
-- Khi thiết bị không thuộc quản lý tổ chức, chỉ thu thập dữ liệu tối thiểu phục vụ an toàn mạng; kiểm soát retention và quyền truy cập.
+- An uninventoried MAC does not automatically indicate an intruder.
+- One device can emit multiple MACs over time; **never use MAC counts as exact headcounts**.
+- **Vendor OUI** labels fail on locally administered addresses; never rely on OUIs to classify critical hardware types.
+- Do not mandate disabling MAC randomization globally just to simplify tracking; weigh privacy and endpoint policy.
+- On enterprise networks, use **802.1X certificate identities, NAC/MDM identities**, or verified credentials to bind sessions rather than treating MACs as sole identity.
+- For unmanaged devices, collect only minimal security telemetry; govern retention and access.
 
-Ví dụ một tập sự kiện giả:
+Synthetic event example:
 
 ~~~text
 09:00 - WLAN sees 02:11:22:33:44:55 on Corp-WiFi.
@@ -237,144 +237,144 @@ Ví dụ một tập sự kiện giả:
 14:01 - RADIUS auth success; device certificate ID = lab-device-42.
 
 Interpretation:
-  Có thể là cùng thiết bị ở hai phiên khác MAC,
-  khi certificate identity được xác thực và quản lý đúng.
-  Không gộp mọi MAC tương tự hoặc mọi certificate subject text tùy ý.
+  May be the same device across two sessions with different MACs,
+  when certificate identity is properly validated and managed.
+  Never merge arbitrary similar MACs or unverified certificate subject strings.
 ~~~
 
-Trong ví dụ, mọi địa chỉ MAC và certificate ID đều là **giả lập**. Các chứng chỉ cần được xác minh CA, chuỗi tin cậy, thuộc tính danh tính và trạng thái hiệu lực theo cơ chế NAC thực tế; không dựa vào chuỗi subject do client tự khai.
+All MACs and certificate IDs above are **synthetic**. Certificates must undergo CA, trust-chain, identity-attribute, and validity validation via real NAC logic—never trust self-asserted subject strings.
 
-### 5.4. NAT, proxy và IP không đủ quy nguồn
+### 5.4. NAT, proxies, and why IPs cannot attribute alone
 
-Một WLAN có thể đưa khách ra Internet qua **NAT chung**. Log ở dịch vụ cloud bên ngoài sẽ chỉ thấy IP egress, không có BSSID hoặc danh tính client. Tương tự, một firewall chỉ thấy IP của **wireless gateway** nếu traffic đã được NAT hoặc proxy:
+A WLAN may send guests to the Internet via **shared NAT**. External cloud logs see only the egress IP, never the BSSID or client identity. Likewise, firewalls see only the **wireless gateway** IP if traffic is NATted or proxied:
 
 ~~~text
 Client 10.40.30.55:53211 -> Gateway 10.40.30.1
-NAT    203.0.113.20:41001 -> Dịch vụ ngoài 192.0.2.80:443
+NAT    203.0.113.20:41001 -> External service 192.0.2.80:443
 ~~~
 
-Để tương quan, cần **DHCP lease/role, NAC session, client IP–MAC mapping đúng thời điểm, NAT source-port mapping và flow time**. Địa chỉ trong TEST-NET ở đây dùng minh họa, không phải IP sản xuất. Một log bên ngoài chứa public IP NAT **không đủ** để xác định người dùng Wi-Fi đã tạo kết nối.
+Correlation requires **DHCP leases/roles, NAC sessions, time-aligned IP–MAC mappings, NAT source-port logs, and flow timestamps**. TEST-NET addresses here are illustrative, not production IPs. An external log holding a public NAT IP **cannot** identify the Wi-Fi user on its own.
 
-### 5.5. Đặc điểm vùng phủ và giới hạn định vị RF
+### 5.5. Coverage quirks and RF localization limits
 
-Một số nền tảng WLAN sử dụng nhiều sensor đo cường độ tín hiệu hoặc phương pháp vị trí để ước lượng AP/client nằm trong khu vực nào. Kết quả phụ thuộc:
+Some WLAN platforms combine signal readings across sensors to estimate AP/client zones. Accuracy depends on:
 
-- Vị trí/mật độ cảm biến và khảo sát RF.
-- Vật cản, đa đường, công suất phát, hướng anten và nhiễu.
-- Channel hopping, dwell time, thiết bị chuyển radio/band.
-- Thời điểm xuất hiện, client roaming và cấu trúc tòa nhà.
+- Sensor placement/density and RF calibration surveys.
+- Obstacles, multipath, transmit power, antenna patterns, and noise.
+- Channel hopping, dwell times, and multi-band switches.
+- Timing, client roaming, and building materials.
 
-**RSSI lớn hơn không chứng minh thiết bị ở ngay cạnh sensor**; cũng không thể suy ra địa chỉ căn hộ hay vị trí người dùng chính xác từ vài quan sát RSSI không hiệu chuẩn. Dùng định vị để **ưu tiên kiểm tra vật lý trong khu vực được phép**, kết hợp switch/controller records, chứ không đưa kết luận danh tính từ tọa độ dự đoán.
+**Higher RSSI does not prove a device sits next to a sensor**; nor can uncalibrated RSSI readings pinpoint an apartment or exact person. Use localization strictly to **prioritize authorized physical checks** alongside switch/controller records—never treat predicted coordinates as identity proof.
 
-## 6. Những trường hợp phát hiện cần ưu tiên
+## 6. High-priority detection cases
 
-### 6.1. AP không được quản lý cắm vào mạng dây nội bộ
+### 6.1. Unmanaged AP plugged into internal wired LAN
 
-Một điểm truy cập cá nhân có thể được cắm vào switch của tổ chức. Nếu cổng không áp NAC hoặc port policy đúng, client Wi-Fi có thể đi vào mạng LAN mà không qua WLAN controller/802.1X của doanh nghiệp.
+A personal AP gets plugged into a corporate switch. If the port lacks NAC or proper policy, Wi-Fi clients enter the LAN bypassing corporate WLAN controllers/802.1X.
 
-**Luồng kiểm chứng:**
+**Verification flow:**
 
-1. WIDS thấy BSSID/SSID không có trong inventory tại khu vực văn phòng.
-2. Switch có port mới lên link, learned MAC và đặc điểm traffic giống bridge/AP (chỉ là tín hiệu ban đầu).
-3. NAC/wired 802.1X cho biết port/device **đã được cấp quyền hay chưa**, VLAN được gán.
-4. DHCP/firewall/flow log thể hiện thiết bị sau port có thể nhận IP và tiếp cận mạng nào.
-5. Chủ cổng, change ticket và owner địa điểm xác nhận thiết bị có được phép hay không.
+1. WIDS spots an uninventoried BSSID/SSID in an office zone.
+2. Switch reports a newly active port, learned MACs, and AP/bridge-like traffic (initial indicator only).
+3. Wired NAC/802.1X shows whether the port/device **is authorized** and which VLAN is assigned.
+4. DHCP/firewall/flow logs reveal whether downstream devices pull IPs and reach networks.
+5. Port owner, change tickets, and site owner confirm whether the device is approved.
 
-**Mức ưu tiên cao** nếu có bằng chứng AP không được phép **kết nối vùng nội bộ nhạy cảm** hoặc bypass quyền. Hành động phù hợp thường là **kiểm soát cổng wired, thu hẹp VLAN/ACL hoặc tách port** theo phê duyệt, thay vì phát deauth vô tuyến có thể ảnh hưởng người khác.
+**High priority** when evidence shows an unauthorized AP **bridged to sensitive internal zones** or bypassing controls. Proper action is **wired port control, narrowing VLANs/ACLs, or approved port shutdown**, rather than over-the-air deauth affecting bystanders.
 
-### 6.2. Evil twin hoặc SSID impersonation
+### 6.2. Evil twin or SSID impersonation
 
-Ví dụ tổ chức phát **Corp-Secure** với WPA2/WPA3-Enterprise và xác thực máy chủ RADIUS bằng certificate. Một AP ngoài hệ quản lý xuất hiện cùng SSID nhưng có profile security khác, hoặc quảng bá thuộc tính bất thường.
+Suppose the company broadcasts **Corp-Secure** with WPA2/WPA3-Enterprise and certificate-based RADIUS authentication. An unmanaged AP appears with the same SSID yet a differing security profile or unusual capabilities.
 
-**Tín hiệu cần xem:**
+**Signals to check:**
 
-- BSSID/PHY/security advertisement không khớp danh sách managed AP.
-- SSID giống một mạng cần bảo vệ nhưng thuộc tính cipher, AKM hoặc PMF không như policy.
-- Có client cố liên kết tới BSSID chưa được duyệt hay không.
-- RADIUS/controller log có chứng cứ kết nối hợp lệ tới managed AP không.
-- Hệ điều hành/client có **xác minh chứng chỉ máy chủ EAP** đúng hay đã bị cấu hình bỏ qua.
-- Khu vực và thời điểm có sự kiện mạng demo, nhà thầu, hàng xóm, AP cũ chưa tháo hay không.
+- BSSID/PHY/security advertisements mismatch the managed AP list.
+- SSID matches a protected network while cipher, AKM, or PMF diverges from policy.
+- Are clients attempting to associate with the unapproved BSSID?
+- Do RADIUS/controller logs show valid connections to managed APs?
+- Do OS/client profiles **enforce EAP server certificate validation**, or were checks disabled?
+- Are there demos, contractors, neighbors, or un-decommissioned old APs at that spot and time?
 
-**SSID/BSSID giống nhau không chứng minh AP đã giả được danh tính**: nhiều SSID trùng tình cờ, và BSSID có thể bị spoof. Sự khác biệt bảo mật làm tăng nghi vấn, nhưng cần kết hợp dữ liệu identity/session và quan sát được phép trước khi kết luận.
+**Matching SSID/BSSID does not prove AP impersonation succeeded**: identical SSIDs arise coincidentally, and BSSIDs can be spoofed. Security differences heighten suspicion, yet still require identity/session data and authorized checks before concluding.
 
-Phòng vệ quan trọng là **client profile cấu hình EAP-TLS hoặc phương thức Enterprise được chấp thuận với kiểm tra chứng chỉ máy chủ chính xác**, loại bỏ tự động kết nối mạng không được duyệt, quản lý cấu hình WLAN bằng MDM/GPO phù hợp, và dùng WIDS để phát hiện/điều tra.
+Key defenses are **MDM/GPO-enforced client profiles using EAP-TLS or approved Enterprise auth with strict server certificate checking**, disabling auto-join to untrusted networks, and WIDS monitoring/triage.
 
-### 6.3. Unauthorized client cố truy cập Corporate WLAN
+### 6.3. Unauthorized client attempting Corporate WLAN
 
-Client lạ có thể thử association nhiều lần hoặc 802.1X xác thực thất bại. Một số trường hợp hợp lệ như mật khẩu đã thay, chứng chỉ hết hạn hoặc giờ hệ thống sai cũng tạo chuỗi lỗi tương tự.
+An unknown client may attempt repeated associations or fail 802.1X auth. Benign causes like password rotations, expired certificates, or clock skew generate similar error bursts.
 
-Điều tra cần tách:
+Separate states during triage:
 
-| Trạng thái | Diễn giải nên dùng | Bằng chứng |
+| State | Proper interpretation | Evidence |
 | --- | --- | --- |
-| Probe/scan thấy SSID | Client đang khám phá mạng | RF observation; **chưa xác thực** |
-| 802.11 association attempt | Client đang thử liên kết | AP/controller event; có thể chưa qua NAC |
-| 802.1X failed | Không được xác thực theo policy tại thời điểm đó | RADIUS result/reason, AP ID, EAP method |
-| 802.1X success nhưng quarantine | Danh tính được nhận nhưng posture/chính sách còn giới hạn | NAC role, certificate/session, assigned VLAN |
-| 802.1X success, corp role | Phiên được cấp quyền theo policy | Identity đã xác minh, AP, VLAN/role, timestamp |
-| Client sau đó vào vùng nhạy cảm | Reachability thực tế cần đánh giá | Firewall/flow/application logs và quyền của ứng dụng |
+| Probe/scan sees SSID | Client is discovering networks | RF observation; **unauthenticated** |
+| 802.11 association attempt | Client tries linking | AP/controller event; may precede NAC |
+| 802.1X failed | Rejected under current policy | RADIUS result/reason, AP ID, EAP method |
+| 802.1X success, quarantined | Identity recognized yet posture/policy restricted | NAC role, cert/session, assigned VLAN |
+| 802.1X success, corp role | Session admitted per policy | Verified identity, AP, VLAN/role, timestamp |
+| Client subsequently enters sensitive zone | Real reachability requiring review | Firewall/flow/app logs and app authorization |
 
-Một client phát nhiều yêu cầu **không tự là tấn công brute-force**. Có thể do roaming, driver, bản vá 802.1X, RADIUS timeout hoặc profile lỗi. Dùng **tỷ lệ/chuỗi sự kiện cùng identity**, ngữ cảnh và số hệ thống ảnh hưởng.
+A client emitting many attempts **is not automatically brute-forcing**. Roaming, driver glitches, 802.1X patches, RADIUS timeouts, or stale profiles cause loops too. Evaluate **event rates per identity**, context, and scope of impacted gear.
 
-### 6.4. Hotspot cá nhân, BYOD và thiết bị IoT lạ
+### 6.4. Personal hotspots, BYOD, and unknown IoT
 
-Một điện thoại bật hotspot có thể là kết nối Internet dự phòng hợp lệ cho cá nhân, nhưng có thể vi phạm chính sách nếu:
+A phone hotspot can be legitimate backup connectivity, yet violates policy when:
 
-- Thiết bị công ty đồng thời kết nối vào mạng quản trị/Corporate WLAN và Internet qua hotspot theo cách tạo đường bypass trái ý định.
-- Người dùng chia sẻ kết nối từ máy có quyền truy cập dữ liệu nội bộ tới thiết bị không được quản lý.
-- Hotspot hoặc bridge nối LAN nội bộ với WLAN không được cấp quyền.
+- A corporate machine simultaneously bridges corporate/management WLAN with a hotspot, creating an unintended bypass.
+- A user shares corporate-network access from a privileged laptop to unmanaged devices.
+- A hotspot/bridge links the internal LAN to an unauthorized WLAN.
 
-Hãy phân biệt **hotspot ở gần** với **hotspot được máy doanh nghiệp dùng**, và phân biệt **thiết bị IoT mới được mua có ticket** với **thiết bị không rõ chủ**. Bản ghi MDM/EDR hoặc hệ điều hành có thể giúp biết network interface nào đang hoạt động, nhưng cần quyền truy cập endpoint và chính sách riêng tư.
+Distinguish **nearby hotspots** from **hotspots actively used by corporate hosts**, and **ticketed new IoT** from **ownerless hardware**. MDM/EDR or OS telemetry can show active interfaces, subject to endpoint access rights and privacy policy.
 
-### 6.5. AP thay cấu hình bảo mật hoặc phát thêm SSID
+### 6.5. AP alters security profile or adds an SSID
 
-Managed AP bỗng phát một SSID mới hoặc chuyển từ Enterprise sang một kiểu xác thực yếu hơn có thể là **drift cấu hình** hoặc thay đổi có phê duyệt. Cần kiểm tra:
+A managed AP suddenly broadcasting a new SSID or dropping from Enterprise to weaker auth may be **config drift** or an approved edit. Inspect:
 
-1. Tên AP/serial/controller và change history.
+1. AP name/serial/controller and change history.
 2. WLAN profile, AKM/cipher, PMF policy, VLAN/role.
-3. BSSID/SSID được controller ánh xạ tới profile nào.
-4. Người hoặc automation thay cấu hình, quyền RBAC.
-5. Client nào đã được phép kết nối khi policy thay đổi.
-6. Có đường từ SSID đó đến mạng nhạy cảm bị mở rộng không.
+3. Which profile the controller maps to that BSSID/SSID.
+4. Which operator or automation modified settings, plus RBAC permissions.
+5. Which clients connected while policy changed.
+6. Whether paths opened from that SSID to sensitive networks.
 
-**Không chỉ dựa vào beacon** để kết luận một thiết bị vật lý bị cấu hình lại; đối chiếu cấu hình thực tại controller và audit log.
+**Never rely on beacons alone** to claim physical tampering; inspect actual controller configs and audit logs.
 
-### 6.6. Sự kiện management frame bất thường
+### 6.6. Anomalous management-frame events
 
-Tăng vọt sự kiện disassociation/deauthentication, association failure hoặc client roaming liên tục có thể do lỗi RF, thiết bị/driver, thay đổi kênh, AP reboot, 802.11r/PMF compatibility hoặc hành vi can thiệp.
+Spikes in disassociation/deauthentication, association errors, or client ping-ponging can stem from RF noise, client drivers, channel shifts, AP reboots, 802.11r/PMF bugs, or active interference.
 
-Một WIDS có thể phát hiện mẫu đáng ngờ, nhưng **không đủ căn cứ từ số lần deauth để quy kết tấn công**. Cần so:
+WIDS can spot suspicious patterns, yet **deauth counts alone cannot attribute an attack**. Compare:
 
-- Radio metrics: airtime, noise, channel switch, DFS event, client count.
-- Controller/AP firmware, reboot và change timeline.
-- PMF negotiation/profile và loại frame quan sát.
-- Hành vi client trên nhiều AP/band và bằng chứng của sensor khác.
-- Sự cố nguồn điện, uplink, DHCP hoặc RADIUS gây lặp kết nối.
+- Radio metrics: airtime, noise, channel switches, DFS events, client counts.
+- Controller/AP firmware, reboots, and change timelines.
+- PMF negotiation/profiles and observed frame subtypes.
+- Client behavior across APs/bands and corroboration from other sensors.
+- Power, uplink, DHCP, or RADIUS outages driving reconnect loops.
 
-Khuyến nghị **không phát frame chủ động** để "kiểm thử WIPS" ở môi trường chung nếu chưa có quyền, vùng RF cô lập và đánh giá tác động. Đối với hệ thống production, kiểm thử phòng vệ bằng sự kiện giả lập và kiểm tra cấu hình thường an toàn hơn.
+Avoid **actively injecting frames** to “test WIPS” in shared environments without authorization, RF isolation, and impact assessment. In production, verify defenses safely via synthetic log injection and config audits.
 
-## 7. Quy tắc phát hiện, mức độ ưu tiên và xử lý false positive
+## 7. Detection rules, prioritization, and false positives
 
-### 7.1. Phân loại theo mức ảnh hưởng, không chỉ dựa vào tên cảnh báo
+### 7.1. Prioritize by impact, not alert title alone
 
-| Case mẫu | Dữ liệu hiện có | Mức ưu tiên gợi ý | Cần xác minh |
+| Sample case | Available data | Suggested priority | Must verify |
 | --- | --- | --- | --- |
-| BSSID lạ phát một SSID phổ biến, không có uplink nội bộ | RF beacon từ neighbor | **Thấp / Inventory** | Có phải AP hàng xóm/sự kiện hợp lệ? |
-| SSID Corporate bị phát bởi AP không quản lý, không thấy client kết nối | RF + managed AP inventory | **Trung bình / cần điều tra** | Profile security, phạm vi, phản hồi client, owner |
-| AP không duyệt xuất hiện trên switch port mạng production | Switch/NAC + RF/inventory | **Cao** | Port, VLAN, asset owner, reachability, thay đổi |
-| Một client lạ 802.1X thất bại vài lần | RADIUS failed | **Theo ngữ cảnh** | Thiết bị mới, cert hết hạn, profile hoặc sự cố NAC |
-| Danh tính hợp lệ được gán role quản trị trái policy | NAC role + identity + firewall | **Cao** | Rule/config sai, quyền ứng dụng, có truy cập thực tế không |
-| SSID Corporate bị đổi bảo mật xuống ngoài baseline | Controller audit + RF | **Cao** nếu hiệu lực | Change ticket, scope, client affected |
-| Nhiều AP báo mất WIDS heartbeat sau thay firmware | Sensor health | **Vấn đề coverage** | Không có dữ liệu không bằng không có thiết bị lạ |
-| Hotspot cá nhân chỉ phát sóng bên ngoài | RF observation, không có corporate client | **Thấp**, tùy policy | Không can thiệp mạng không thuộc quyền quản lý |
-| Client doanh nghiệp chuyển sang hotspot ngoài, rồi có lưu lượng trái policy | MDM/network telemetry + flow | **Cần điều tra** | Kết nối thật, dữ liệu truy cập, quyền thiết bị |
+| Unknown BSSID broadcasts common name, no internal uplink | Neighbor RF beacon | **Low / Inventory** | Neighbor AP or legitimate event? |
+| Corporate SSID broadcast by unmanaged AP, zero client joins | RF + managed AP inventory | **Medium / investigate** | Security profile, reach, client behavior, owner |
+| Unapproved AP appears on production switchport | Switch/NAC + RF/inventory | **High** | Port, VLAN, owner, reachability, recent changes |
+| Unknown client fails 802.1X a few times | RADIUS failed | **Contextual** | New device, expired cert, profile, or NAC glitch |
+| Valid identity gets over-privileged admin role | NAC role + identity + firewall | **High** | Bad rule/config, app rights, actual access |
+| Corporate SSID downgraded below baseline | Controller audit + RF | **High if active** | Change ticket, scope, impacted clients |
+| Multiple APs lose WIDS heartbeats post-firmware | Sensor health | **Coverage gap** | Absence of data does not mean zero rogues |
+| Personal hotspot active outside only | RF sight, zero corporate clients | **Low**, per policy | Never tamper with unowned external networks |
+| Corporate client joins external hotspot, then anomalous flows appear | MDM/network telemetry + flows | **Investigate** | Actual connections, accessed data, device privileges |
 
-Đây là mức ưu tiên **minh họa**, không phải khung chấm điểm bắt buộc. Ưu tiên thực tế phụ thuộc criticality, khu vực, loại mạng, quy định và khả năng kiểm chứng.
+Priorities are **illustrative**, not a mandatory scoring framework. Real priority depends on criticality, zone, network type, regulations, and verifiability.
 
-### 7.2. Quy tắc phát hiện khái niệm
+### 7.2. Conceptual detection rule
 
 ~~~yaml
-# Pseudo-YAML mô tả ý định; không phải policy áp trực tiếp lên WLC/WIDS/SIEM.
+# Pseudo-YAML expressing intent; not directly runnable on WLC/WIDS/SIEM.
 detection_id: WLAN-UNMANAGED-AP-01
 title: Suspected unapproved AP with corporate wired connectivity
 required_sources:
@@ -397,158 +397,158 @@ action:
   radio_disruption: disabled
 ~~~
 
-Điều kiện **wired_connection_evidence** thể hiện nguyên tắc: không gán nhãn "AP rogue đang nối LAN" chỉ vì có beacon giống SSID công ty. Bằng chứng uplink có thể đến từ cổng switch và xác minh hiện trường; việc cùng xuất hiện một MAC trong hai nguồn chưa chắc chứng minh quan hệ vật lý nếu không có mapping đáng tin.
+The **`wired_connection_evidence`** condition enforces the principle: never label “LAN-connected rogue AP” solely from a corporate-looking beacon. Uplink proof comes from switchports and site verification; seeing matching MACs in two logs rarely proves physical equivalence without trusted mapping.
 
-### 7.3. Tuning theo đặc điểm từng site
+### 7.3. Tuning per site profile
 
-Một site hội nghị sẽ có nhiều hotspot mới, còn một kho sản xuất ít thay đổi có thể kỳ vọng danh sách thiết bị ổn định. Rule nên có:
+A conference site sees nonstop new visitor hotspots, while a static warehouse expects an unchanging device roster. Rules need:
 
-- **Baseline** số AP/client theo thời gian, channel/band, địa điểm và loại khu vực.
-- **Approved SSID/AP inventory** theo serial, controller, site và version.
-- **Change calendar** cho sự kiện, nhà thầu, AP tạm thời, nâng cấp firmware.
-- **Grouping** nhiều sensor thấy cùng RF identity trong cửa sổ thời gian hợp lý.
-- **Deduplication** event do retry/roaming; lưu first_seen/last_seen và số nguồn thực.
-- **Confidence/uncertainty** đối với MAC randomization, vị trí RF và owner chưa biết.
-- **Negative testing** thiết bị ngoài vùng cấp quyền không thể vào Corporate/NAC role.
-- **Điều kiện hết hạn ngoại lệ**, không giữ allowlist vĩnh viễn cho một BSSID mới không được xác thực.
+- **Baselines** for AP/client counts by hour, channel/band, site, and zone type.
+- **Approved SSID/AP inventory** by serial, controller, site, and version.
+- **Change calendars** for events, contractors, temporary APs, and firmware rollouts.
+- **Grouping** multiple sensors seeing the same RF identity within a tuned window.
+- **Deduplication** across retries/roaming while retaining `first_seen`/`last_seen` and observer count.
+- **Confidence/uncertainty flags** for MAC randomization, RF localization, and unknown owners.
+- **Negative tests** confirming unauthorized devices cannot enter Corporate/NAC roles.
+- **Expiring exceptions**—never permanently allowlist an unverified new BSSID.
 
-Một rule "**SSID == Corp-Secure và BSSID chưa có trong danh sách → tự chặn**" có thể tạo false positive lớn khi controller thay AP hợp lệ hoặc môi trường hàng xóm có SSID trùng. Tốt hơn: tạo case, đối chiếu **inventory + security profile + liên kết mạng dây + client session + owner** trước khi containment.
+A naive rule like “**SSID == Corp-Secure and unlisted BSSID → auto-block**” generates severe false positives during AP replacements or when neighbors pick matching names. Better to open a case and check **inventory + security profile + wired link + client sessions + owner** prior to containment.
 
-### 7.4. Mức độ tin cậy và impact nên tách riêng
+### 7.4. Separate confidence from impact
 
-Ví dụ hai cảnh báo:
+Compare two alerts:
 
 ~~~text
 Alert A:
-  RF sensor phát SSID lạ, RSSI mạnh.
-  Confidence rằng có AP phát sóng: tương đối cao.
-  Confidence rằng AP nối LAN công ty: chưa đủ.
-  Confirmed impact: chưa có.
+  RF sensor hears unknown SSID, strong RSSI.
+  Confidence an AP is broadcasting: relatively high.
+  Confidence the AP is wired to corporate LAN: insufficient.
+  Confirmed impact: none yet.
 
 Alert B:
-  Switch/NAC ghi một port đã liên kết với thiết bị không được duyệt.
-  DHCP/firewall ghi truy cập production từ VLAN đó.
-  Confidence về network reachability: cao hơn nếu log tương quan đúng.
-  Confirmed impact: cần xác minh quyền và hành vi thực tế.
+  Switch/NAC logs an unapproved device linked on a port.
+  DHCP/firewall logs production access from that VLAN.
+  Confidence in network reachability: higher if logs correlate cleanly.
+  Confirmed impact: verify actual privileges and actions.
 ~~~
 
-Không cộng tùy tiện RSSI, số beacon, số event và một "AI threat score" thành bằng chứng xác thực mà không có thiết kế/validation. **Nhãn do mô hình dự đoán phải được kiểm tra bằng evidence**, nhất là trước hành động làm gián đoạn.
+Never add RSSI, beacon counts, event counts, and an opaque “AI threat score” into pseudo-proof without validation. **Model-predicted labels require evidence verification**, especially before disruptive response.
 
-## 8. Cấu hình bảo mật WLAN hỗ trợ giám sát thiết bị lạ
+## 8. WLAN security configs supporting unknown-device monitoring
 
-### 8.1. Xác thực và mã hóa là lớp phòng vệ trước thiết bị chưa được duyệt
+### 8.1. Authentication and encryption guard against unapproved devices
 
-Monitoring không thể thay cho **kiểm soát truy cập ngay khi kết nối**. Cấu hình WLAN nên phù hợp loại thiết bị, khả năng hỗ trợ và chính sách tổ chức:
+Monitoring cannot replace **admission control at connection time**. Match WLAN security to hardware support and organizational policy:
 
-| Loại WLAN/cơ chế | Ưu điểm và tình huống | Lưu ý vận hành/bảo mật |
+| WLAN / mechanism | Strengths and use cases | Operational/security notes |
 | --- | --- | --- |
-| **WPA2-Enterprise / WPA3-Enterprise với 802.1X** | Cấp quyền theo user/device khi tích hợp hệ thống xác thực, RADIUS/NAC | Kiểm tra certificate/server identity ở client; EAP method và cipher phải được hỗ trợ/duyệt |
-| **EAP-TLS** | Có thể xác thực bằng chứng chỉ client và danh tính máy chủ được kiểm tra, thuận tiện quản lý thiết bị | Cần PKI, vòng đời certificate, revocation/policy, chống cấp sai credential |
-| **WPA3-Personal (SAE)** | Phù hợp một số môi trường nhỏ, thiết bị không có 802.1X | Dùng passphrase đủ mạnh; mật khẩu chung không xác định rõ danh tính từng user |
-| **WPA2-Personal (PSK)** | Có thể cần cho thiết bị tương thích cũ | Quản lý/luân chuyển PSK và cô lập IoT; một PSK chung gây khó quy nguồn |
-| **Enhanced Open/OWE** khi hỗ trợ | Mã hóa kết nối Wi-Fi không yêu cầu mật khẩu truyền thống trong một số mạng mở | **Không xác thực danh tính AP/người dùng như Enterprise**; không thay TLS/authorization |
-| **Open guest WLAN** nếu còn dùng | Tiện truy cập khách | Dữ liệu trên liên kết có thể không được bảo vệ ở mức Wi-Fi như WLAN mã hóa; cần captive portal/chính sách và TLS ứng dụng phù hợp |
+| **WPA2-Enterprise / WPA3-Enterprise with 802.1X** | Grants user/device permissions via auth infrastructure and RADIUS/NAC | Validate server cert/identity on clients; use approved EAP and ciphers |
+| **EAP-TLS** | Authenticates via client cert and verified server identity; strong fleet governance | Needs PKI, cert lifecycle, revocation/policy, safe enrollment |
+| **WPA3-Personal (SAE)** | Fits small sites or hardware lacking 802.1X | Use strong passphrases; shared secrets cannot attribute individual users |
+| **WPA2-Personal (PSK)** | Needed for legacy compatibility | Rotate PSKs and isolate IoT; shared PSKs hinder attribution |
+| **Enhanced Open/OWE** where supported | Encrypts open Wi-Fi links without shared passwords | **Does not authenticate AP/users like Enterprise**; does not replace TLS/authZ |
+| **Open guest WLAN** if still used | Low-friction visitor access | Link data lacks Wi-Fi encryption; pair with captive portal/policy and app TLS |
 
-Đặc tính bảo mật của **6 GHz và các chuẩn Wi-Fi mới** khác môi trường 2,4/5 GHz; phải tuân theo yêu cầu bảo mật, PMF và khả năng được nền tảng hỗ trợ tại băng tần đó. Không suy rằng AP nào phát cùng SSID ở 2,4/5/6 GHz có cùng security profile hoặc sensor đều quét được cả ba băng.
+Security characteristics of **6 GHz and modern Wi-Fi standards** differ from 2.4/5 GHz; adhere to band-specific security, PMF, and platform capabilities. Never assume APs broadcasting one SSID across 2.4/5/6 GHz share identical profiles or that sensors scan all three bands.
 
-**Không nên dùng MAC filtering như cơ chế xác thực chính**: MAC có thể thay đổi/giả mạo và không đại diện chắc chắn cho danh tính thiết bị. Cần xác thực bằng credential hoặc certificate đã được kiểm tra và giới hạn role/network theo nguyên tắc least privilege.
+**Never use MAC filtering as primary authentication**: MACs can be spoofed/changed and do not solidly prove device identity. Authenticate via verified credentials or certificates and enforce least-privilege roles/networks.
 
 ### 8.2. PMF (Protected Management Frames)
 
-**IEEE 802.11w / Protected Management Frames (PMF)** bảo vệ **một số loại management frame quan trọng** trong các điều kiện phiên đã được thiết lập/đàm phán phù hợp, giúp giảm rủi ro giả mạo một số frame deauthentication/disassociation. Nhưng:
+**IEEE 802.11w / Protected Management Frames (PMF)** shields **certain key management frames** under negotiated session states, reducing spoofing of deauthentication/disassociation frames. However:
 
-- PMF **không chứng minh BSSID/SSID là của tổ chức**, không tự ngăn AP khác phát tên giống.
-- Không nên hiểu rằng **mọi beacon/probe/management frame đều có bảo vệ PMF**.
-- Cần phân biệt PMF **capable, required, negotiated** theo capability WLAN và client; nếu profile yêu cầu PMF, client cũ có thể không kết nối được.
-- Một cảnh báo deauth bất thường cần đối chiếu PMF state, loại frame và log controller, không suy ra một hành vi tấn công chỉ từ tên event.
-- Roaming/fast transition và firmware cũ có thể tương tác với PMF; thử nghiệm tương thích trước khi đổi chính sách diện rộng.
+- PMF **does not prove a BSSID/SSID belongs to your organization**, nor stop others broadcasting lookalike names.
+- Never assume **every beacon/probe/management frame carries PMF protection**.
+- Distinguish PMF **capable, required, and negotiated** across WLAN and client capabilities; requiring PMF can lock out older clients.
+- Correlate deauth alerts with PMF state, frame subtype, and controller logs rather than assuming attacks from alert names alone.
+- Fast roaming and legacy firmware can interact with PMF; test compatibility prior to broad rollouts.
 
-Giám sát nên ghi **security policy kỳ vọng và policy thực** của mỗi SSID, bao gồm loại AKM/cipher, PMF và những ngoại lệ có phê duyệt.
+Monitoring should track both **expected and actual security policy** per SSID, including AKM/cipher, PMF, and approved exceptions.
 
-### 8.3. 802.1X, RADIUS và quy trình cấp quyền
+### 8.3. 802.1X, RADIUS, and authorization flows
 
-Đối với Corporate WLAN, chuỗi kiểm soát điển hình:
+Typical Corporate WLAN control chain:
 
 ~~~mermaid
 flowchart LR
-    C["Client doanh nghiệp"] --> A["AP / WLC"]
+    C["Enterprise client"] --> A["AP / WLC"]
     A --> R["RADIUS / AAA"]
     R --> I["PKI / IAM / device policy"]
     R --> NAC["NAC role / VLAN / posture"]
     NAC --> SEG["Network firewall / segmentation"]
-    SEG --> APP["Ứng dụng với authn/authz riêng"]
-    A -. "Client/AP event" .-> LOG["SIEM / WIDS"]
+    SEG --> APP["Apps with own AuthN/AuthZ"]
+    A -. "Client/AP events" .-> LOG["SIEM / WIDS"]
     R -. "Auth result" .-> LOG
     NAC -. "Assigned role" .-> LOG
     SEG -. "Allow / deny logs" .-> LOG
 ~~~
 
-Trong sơ đồ, NAC có thể nằm trong controller, RADIUS policy engine hoặc hệ thống riêng. Kết quả xác thực có thể cấp một role/VLAN được phê duyệt, nhưng **không đồng nghĩa user đã có quyền truy cập mọi ứng dụng trong VLAN đó**.
+Here, NAC may reside inside the controller, RADIUS engine, or an external appliance. Authentication can assign an approved role/VLAN, yet **does not grant universal access to every application inside that VLAN**.
 
-Các kiểm soát phòng vệ:
+Defensive controls:
 
-1. Cấp client profile bằng MDM hoặc cơ chế quản trị được kiểm soát.
-2. Yêu cầu kiểm tra **chứng chỉ máy chủ RADIUS đúng CA và danh tính mong đợi**, tránh tùy chọn bỏ qua xác minh.
-3. Đối với EAP-TLS, quản lý private key, cấp/thu hồi certificate và liên kết identity tới asset owner.
-4. Giới hạn số và phạm vi các exception cho thiết bị IoT không hỗ trợ 802.1X; không dồn mọi thiết bị ngoại lệ vào production VLAN.
-5. Ghi kết quả authentication, assigned role, thời điểm và AP ID cho triage; **không ghi mật khẩu hoặc secret**.
-6. Đảm bảo availability/HA của RADIUS/NAC để lỗi dịch vụ xác thực không bị nhầm thành thiết bị độc hại.
+1. Push client profiles via MDM or controlled management tooling.
+2. Require **RADIUS server certificate validation pinning CA and expected identity**; block bypass options.
+3. For EAP-TLS, protect private keys, govern cert issuance/revocation, and link identities to asset owners.
+4. Limit counts and scope of non-802.1X IoT exceptions; never dump exception devices into production VLANs.
+5. Log auth outcomes, assigned roles, timestamps, and AP IDs for triage—**never log passwords or secrets**.
+6. Maintain RADIUS/NAC HA so auth-service outages aren't mistaken for malicious devices.
 
-### 8.4. Network segmentation và kiểm soát đường dây
+### 8.4. Network segmentation and wired controls
 
-WLAN bảo mật tốt vẫn cần **firewall/microsegmentation** theo loại tài nguyên:
+Even a tightly secured WLAN requires **firewalls/microsegmentation** by resource class:
 
 ~~~text
-Corporate SSID -> policy theo identity/role -> API được duyệt
-Guest SSID     -> Internet egress theo policy; DENY private management/data
-IoT SSID       -> broker/management được duyệt; DENY east-west tùy thiết kế
-Quarantine     -> onboarding/repair endpoints; DENY production
-AP management  -> controller/log server; chỉ từ mạng quản trị
+Corporate SSID -> identity/role policy -> approved APIs
+Guest SSID     -> Internet egress per policy; DENY private management/data
+IoT SSID       -> approved brokers/management; DENY east-west per design
+Quarantine     -> onboarding/remediation endpoints; DENY production
+AP management  -> controller/log servers; admin network only
 ~~~
 
-Nếu một AP không được phép **cắm vào mạng dây**, các lớp như wired 802.1X, port security, giới hạn trunk/tagged VLAN, switch management ACL và inventory cổng giúp giảm khả năng bỏ qua chính sách WLAN. Không mặc định một **uplink mang VLAN production** phải được cấp cho mọi cổng có AP/bridge.
+To block unauthorized **wired AP plug-ins**, wired 802.1X, port security, trunk/tagged VLAN pruning, switch management ACLs, and port inventories prevent bypassing WLAN controls. Never hand out **production VLAN trunks** across arbitrary wall jacks.
 
-### 8.5. Bảo vệ management plane
+### 8.5. Protecting the management plane
 
-Hãy bảo vệ **controller, AP, RF sensor, RADIUS, NAC và SIEM** như tài sản an ninh quan trọng: MFA/RBAC cho quản trị, TLS/API được chứng thực, vòng đời firmware và certificate, change audit, management VLAN, backup/restore. Một thiết bị "managed" nhưng controller credential bị lộ có thể thay đổi SSID hoặc role hợp lệ về hình thức.
+Treat **controllers, APs, RF sensors, RADIUS, NAC, and SIEM** as tier-zero security assets: enforce admin MFA/RBAC, authenticated TLS/APIs, firmware and certificate lifecycles, change audits, management VLANs, and tested backups. Compromising controller credentials lets attackers create officially “managed” rogue SSIDs or alter roles.
 
-## 9. Thu thập, chuẩn hóa và tương quan trong SIEM
+## 9. Collection, normalization, and correlation in SIEM
 
-### 9.1. Pipeline giám sát
+### 9.1. Monitoring pipeline
 
 ~~~mermaid
 flowchart LR
     RF["WIDS RF observations"] --> COL["Collector / transport"]
-    W["WLC, RADIUS, NAC, switch,\nDHCP, MDM, firewall"] --> COL
+    W["WLC, RADIUS, NAC, switches,\nDHCP, MDM, firewalls"] --> COL
     COL --> V["Validate schema, source, time"]
-    V --> E["Enrich: site, asset,\nrole, session, approved change"]
-    E --> D["Dedup + entity resolution\nđánh dấu confidence"]
+    V --> E["Enrich: site, asset,\nrole, session, approved changes"]
+    E --> D["Dedup + entity resolution\nmark confidence"]
     D --> SIEM[("SIEM detections / case history")]
     SIEM --> TRIAGE["SOC + WLAN + Network owner"]
-    V --> H["Sensor/collector health alert"]
+    V --> H["Sensor/collector health alerts"]
 ~~~
 
-Những nguồn không đồng nhất có thể dùng syslog, webhook/API, JSON, message queue hoặc cloud log integration. Ưu tiên **kênh vận chuyển được xác thực/mã hóa**, buffer/retry, kiểm tra schema, timestamp và idempotency. Nếu collector lỗi, SIEM phải báo **mất visibility**, không gắn trạng thái "không có thiết bị lạ".
+Heterogeneous sources use syslog, webhooks/APIs, JSON, queues, or cloud connectors. Prioritize **authenticated/encrypted transport**, buffering/retries, schema validation, timestamps, and idempotency. When collectors break, SIEM must raise a **visibility-loss alert**, never report “zero unknown devices.”
 
-### 9.2. Schema sự kiện nên chuẩn hóa
+### 9.2. Recommended normalized event schema
 
-| Trường logic | Mục đích | Cảnh báo diễn giải |
+| Logical field | Purpose | Interpretation warning |
 | --- | --- | --- |
-| event.id, event.time, ingest.time | Định danh/dedup và so độ trễ | Phân biệt event-time với thời điểm ingest |
-| observer.id, observer.site, observer.kind | Biết sensor/controller/switch nào thấy event | Sensor khác site có thể thấy cùng AP qua RF |
-| event.category, event.action | Beacon seen, association, auth success/failure, switch link, policy deny | Không map "observed" thành "connected" |
-| wlan.ssid, wlan.bssid, wlan.band/channel | Xác định RF identity | Chúng có thể bị giả hoặc thay theo radio |
-| client.mac / client.session_id | Liên kết client với phiên | MAC randomization và roaming làm thay đổi định danh |
-| ap.device_id / ap.serial / controller.id | Gắn AP với inventory quản lý | Chỉ tin từ controller/inventory đáng tin |
-| auth.identity / cert_id / result | Nhận diện kết quả 802.1X | Phải xác thực identity; ẩn nội dung định danh theo chính sách |
-| nac.role, vlan.id, switch.port | Phân tích quyền LAN | Role/VLAN thay theo thời gian và policy |
-| network.src_ip/dst_ip, ports, direction | Tương quan DHCP/firewall/flow | Xét NAT, IP lease, điểm quan sát |
-| rf.rssi, rf.sensor_count | Hỗ trợ zone/radio observation | Không tự biến RSSI thành tọa độ chính xác |
-| classification, confidence, rationale | Trạng thái unknown/approved/suspicious/confirmed | Lưu **lý do và nguồn bằng chứng**, không chỉ điểm số |
-| change.ticket, exception.expiry, owner | Giải thích thiết bị tạm thời | Ticket hết hạn không xác nhận thiết bị hiện tại |
-| raw_event_ref, correlation_id | Truy vết quyết định | Lưu raw theo retention và quyền truy cập phù hợp |
+| event.id, event.time, ingest.time | Dedup and latency tracking | Separate event time from ingest time |
+| observer.id, observer.site, observer.kind | Which sensor/controller/switch saw it | Cross-site sensors can hear neighboring APs over RF |
+| event.category, event.action | Beacon seen, association, auth pass/fail, switch link, policy deny | Never map “observed” to “connected” |
+| wlan.ssid, wlan.bssid, wlan.band/channel | RF identity | Can be spoofed or vary by radio |
+| client.mac / client.session_id | Links client to session | MAC randomization and roaming change identifiers |
+| ap.device_id / ap.serial / controller.id | Ties AP to managed inventory | Trust only from authoritative controller/inventory |
+| auth.identity / cert_id / result | Captures 802.1X outcome | Validate identity; redact sensitive personal fields per policy |
+| nac.role, vlan.id, switch.port | Evaluates LAN rights | Role/VLAN varies over time and policy |
+| network.src_ip/dst_ip, ports, direction | Correlates DHCP/firewall/flows | Account for NAT, lease churn, and vantage point |
+| rf.rssi, rf.sensor_count | Aids zone/radio insight | Never turn RSSI directly into exact coordinates |
+| classification, confidence, rationale | Unknown/approved/suspicious/confirmed state | Preserve **rationale and source evidence**, not just a score |
+| change.ticket, exception.expiry, owner | Explains temporary gear | Expired tickets do not authorize active gear |
+| raw_event_ref, correlation_id | Decision audit trail | Retain raw logs under proper retention and access control |
 
-### 9.3. JSON event giả lập
+### 9.3. Synthetic JSON events
 
 ~~~json
 {
@@ -572,9 +572,9 @@ Những nguồn không đồng nhất có thể dùng syslog, webhook/API, JSON,
 }
 ~~~
 
-Đây là **schema minh họa**, không phải event format chính thức của một WLC/WIDS/vendor; địa điểm, BSSID và thời gian đều giả lập. **Bản ghi không nói rằng AP đã xâm nhập LAN**. Nếu sau đó thấy controller/wired logs, SIEM cần giữ cả evidence mới và trạng thái phân loại thay đổi theo thời gian.
+This is an **illustrative schema**, not a specific WLC/WIDS vendor format; site, BSSID, and times are synthetic. **This event does not say the AP breached the LAN.** When subsequent controller/wired logs arrive, SIEM should append new evidence and evolve classification over time.
 
-Ví dụ sự kiện bổ trợ:
+Corroborating switch event example:
 
 ~~~json
 {
@@ -593,380 +593,380 @@ Ví dụ sự kiện bổ trợ:
 }
 ~~~
 
-Trong thực tế **AP BSSID không nhất thiết trùng MAC Ethernet uplink**. Một MAC khớp trong hai log có thể do cấu hình sản phẩm hoặc giả mạo; cần chứng cứ mapping từ controller, switch LLDP đã được kiểm tra, NAC hoặc xác minh hiện trường trước khi kết luận là cùng một thiết bị vật lý.
+In reality, **an AP's BSSID does not necessarily equal its Ethernet uplink MAC**. Matching MACs across two logs can reflect hardware behavior or spoofing; verify mapping via controller, checked switch LLDP, NAC, or site inspection before concluding they are the same physical box.
 
-### 9.4. Quy tắc correlation theo mức độ
+### 9.4. Tiered correlation rules
 
-**Use case A – AP lạ gần Corp-Secure:**
-
-~~~text
-IF RF sensor thấy SSID thuộc danh sách Corporate
-AND BSSID chưa được xác minh là managed
-AND security advertisement khác WLAN baseline
-THEN tạo case "SSID impersonation suspected"
-     gắn sensor/site/first_seen/last_seen
-     tìm managed AP inventory và client association evidence
-     KHÔNG tự ghi "rogue wired AP" hoặc phát frame ngắt kết nối
-~~~
-
-**Use case B – AP lạ có khả năng nối vào LAN:**
+**Use case A – Unrecognized AP near Corp-Secure:**
 
 ~~~text
-IF RF alert cho AP không được phê duyệt
-AND switch/NAC có bằng chứng kết nối không được duyệt
-AND physical device/port mapping đã được xác minh
-THEN nâng mức ưu tiên theo VLAN/role và reachable assets
-     mở case với owner mạng và onsite support
-     containment chỉ ở port/policy tổ chức sở hữu, có phê duyệt
+IF RF sensor sees SSID in Corporate list
+AND BSSID unverified as managed
+AND security advertisement differs from WLAN baseline
+THEN open case "SSID impersonation suspected"
+     attach sensor/site/first_seen/last_seen
+     query managed AP inventory and client association evidence
+     DO NOT label "rogue wired AP" or transmit disconnect frames
 ~~~
 
-**Use case C – unknown client được cấp role quá rộng:**
+**Use case B – Unknown AP possibly wired into LAN:**
+
+~~~text
+IF RF alert flags unapproved AP
+AND switch/NAC shows unapproved attachment evidence
+AND physical device/port mapping is verified
+THEN elevate priority by VLAN/role and reachable assets
+     assign case to network owner and onsite support
+     contain solely on org-owned port/policy with approval
+~~~
+
+**Use case C – Unknown client receives overly broad role:**
 
 ~~~text
 IF RADIUS auth result == success
-AND NAC identity/device posture chưa đạt yêu cầu
-AND assigned role có production reachability trái chính sách
-THEN tạo case kiểm tra NAC / WLAN authorization
-     đối chiếu VLAN, policy change, firewall flow và asset owner
-     hạn chế quyền theo quy trình; không suy đó là tấn công đã thành công
+AND NAC identity/device posture fails requirements
+AND assigned role grants out-of-policy production reachability
+THEN open NAC / WLAN authorization audit case
+     check VLAN, policy edits, firewall flows, and asset owner
+     restrict privilege per workflow; do not assume confirmed breach
 ~~~
 
-**Use case D – coverage suy giảm:**
+**Use case D – Coverage degradation:**
 
 ~~~text
-IF sensor heartbeat / RF scan coverage không còn dữ liệu
-OR WLAN controller export log lỗi
+IF sensor heartbeat / RF scan coverage stops reporting
+OR WLAN controller log export fails
 THEN alert "wireless monitoring blind spot"
-     ghi site, sensor, time window, data-loss estimate
-     không kết luận "không thấy rogue AP" trong giai đoạn đó
+     record site, sensor, time window, estimated data loss
+     never conclude "no rogue APs present" during the outage
 ~~~
 
-Các rule trên chỉ mô tả **logic phát hiện**, không phải lệnh có thể triển khai nguyên vẹn trên một SIEM cụ thể. Cần xây schema mapping, event-time window và quyền truy cập phù hợp.
+These rules express **detection logic**, not copy-paste syntax for any particular SIEM. Build appropriate schema mappings, event-time windows, and access controls.
 
-### 9.5. Tránh correlation sai khi client roaming
+### 9.5. Avoiding false correlation during client roaming
 
-Một client có thể rời AP ở tầng 2 rồi kết nối AP ở tầng 3 trong vài giây. Nếu SIEM ghép mọi event "new BSSID + reassociation" thành case thiết bị lạ, số cảnh báo sẽ cao. Nên:
+A client can leave a floor-2 AP and attach to a floor-3 AP within seconds. If SIEM turns every “new BSSID + reassociation” into an unknown-device case, alert fatigue explodes. Instead:
 
-- Phân biệt **AP BSSID** với **client MAC** và identity đã xác thực.
-- Ghi old/new AP ID, timestamp, roam reason và session continuity khi controller hỗ trợ.
-- Dùng **session ID, cert/device ID, controller record** và cửa sổ thời gian được hiệu chỉnh để hiểu cùng một phiên.
-- Không gộp các user khác nhau chỉ vì dùng cùng NAT IP/địa chỉ gateway.
-- Khi có nhiều sensor phát cùng event, dedup theo sensor/event ID phù hợp nhưng vẫn giữ số sensor để xem coverage.
+- Separate **AP BSSID** from **client MAC** and verified identities.
+- Record old/new AP IDs, timestamps, roam reasons, and session continuity where supported.
+- Join via **session ID, cert/device ID, controller records**, and calibrated time windows.
+- Never merge distinct users merely because they share a NAT/gateway IP.
+- When multiple sensors report the same frame/event, deduplicate by sensor/event ID while retaining sensor counts for coverage visibility.
 
-### 9.6. Sensor health là một loại cảnh báo bảo mật
+### 9.6. Sensor health is a security alert
 
-Theo dõi AP/sensor không gửi dữ liệu, packet drops, radio/channel scanning bị vô hiệu, CPU overload, collector queue, lỗi parser, event lag và lệch đồng hồ. **Cảnh báo im lặng** là điều phải thiết kế chủ động: nếu một tầng mất telemetry, WIDS có thể không còn khả năng báo thiết bị mới.
+Watch for silent APs/sensors, packet drops, disabled channel scanning, CPU saturation, collector queues, parser failures, ingest lag, and clock skew. **Silence alerts** must be engineered proactively: if a floor loses telemetry, WIDS loses visibility into new hardware.
 
-## 10. Quy trình SOC/NOC xử lý khi phát hiện thiết bị lạ
+## 10. SOC/NOC triage workflow for unknown devices
 
-### 10.1. Các bước điều tra
+### 10.1. Investigation steps
 
-1. **Nhận alert và phân biệt loại sự kiện:** RF observation, auth failure, client association, wired port hoặc policy violation.
-2. **Kiểm tra chất lượng:** sensor có hoạt động bình thường, clock đúng và event không trùng không?
-3. **Đối chiếu inventory/approved change:** SSID/BSSID/serial/owner/ticket/site và thời hạn AP tạm thời.
-4. **Xác minh radio/site:** sensor nào thấy, cùng băng/kênh nào, có AP hợp lệ đa BSSID hoặc neighbor đã biết không?
-5. **Xác minh kết nối thật:** controller sessions, RADIUS/NAC, switch port, DHCP/IP mapping, firewall/flow và nguồn dữ liệu có quyền.
-6. **Đánh giá rủi ro:** thiết bị có thực sự vào corporate LAN/role nhạy cảm hoặc gây suy giảm dịch vụ không?
-7. **Chọn phản ứng đúng phạm vi:** sửa policy, khóa credential, NAC quarantine, kiểm soát switch port, liên hệ asset owner hoặc kiểm tra vật lý được phê duyệt.
-8. **Xác minh sau xử lý:** connection path bị giới hạn như dự kiến, thiết bị hợp lệ vẫn hoạt động, alert và log kết quả được ghi.
-9. **Đóng case và cải tiến:** cập nhật inventory, exception, WIDS rule, MDM profile, NAC policy, training hoặc quy trình thay đổi.
+1. **Intake alert and classify event type:** RF observation, auth failure, client association, wired port, or policy breach.
+2. **Check telemetry health:** is the sensor healthy, clock synced, and event non-duplicate?
+3. **Cross-check inventory/approved changes:** SSID/BSSID/serial/owner/ticket/site and temporary AP expirations.
+4. **Verify radio/site context:** which sensors saw it, what band/channel, could it be a multi-BSSID managed AP or known neighbor?
+5. **Verify real connectivity:** controller sessions, RADIUS/NAC, switchports, DHCP/IP mappings, firewall/flows, and authoritative logs.
+6. **Assess risk:** did it enter corporate LAN/sensitive roles or degrade service?
+7. **Pick scoped response:** adjust policy, lock credentials, NAC quarantine, restrict switchport, contact asset owner, or run approved physical check.
+8. **Verify post-action:** forbidden path closed as expected, legitimate devices keep working, alert and action outcomes logged.
+9. **Close and improve:** update inventory, exceptions, WIDS rules, MDM profiles, NAC policies, training, or change processes.
 
-### 10.2. Sơ đồ quyết định
+### 10.2. Decision flowchart
 
 ~~~mermaid
 flowchart TD
-    A["WIDS/SIEM: thiết bị lạ"] --> B{"Sensor và event có hợp lệ?"}
-    B -- "Không / thiếu" --> BH["Khôi phục telemetry,\nđánh dấu unknown"]
-    B -- "Có" --> C{"Có trong inventory / change ticket?"}
-    C -- "Có" --> CI["Kiểm tra serial, site,\npolicy và hiệu lực"]
-    C -- "Không" --> D{"Chỉ quan sát RF hay có kết nối thật?"}
-    D -- "Chỉ RF" --> RF["Đánh giá neighbor / hotspot /\nSSID impersonation, theo dõi"]
-    D -- "Có bằng chứng network" --> E{"Vượt quyền / vùng nhạy cảm?"}
-    E -- "Không" --> P["Onboard/đăng ký, giới hạn role,\nđối chiếu owner"]
-    E -- "Có hoặc nghiêm trọng" --> F["SOC/NOC review và phê duyệt\ncontainment có phạm vi"]
-    F --> G["NAC / wired port / ACL\nhoặc hành động quản lý hợp pháp"]
-    G --> H["Xác minh, bảo toàn bằng chứng,\nrollback khi cần"]
+    A["WIDS/SIEM: unknown device"] --> B{"Sensor and event valid?"}
+    B -- "No / incomplete" --> BH["Restore telemetry,\nmark unknown"]
+    B -- "Yes" --> C{"In inventory / change ticket?"}
+    C -- "Yes" --> CI["Verify serial, site,\npolicy, and validity"]
+    C -- "No" --> D{"RF sighting only or real connection?"}
+    D -- "RF only" --> RF["Evaluate neighbor / hotspot /\nSSID impersonation, monitor"]
+    D -- "Network evidence exists" --> E{"Crossed privilege / sensitive zone?"}
+    E -- "No" --> P["Onboard/register, bound role,\nconfirm owner"]
+    E -- "Yes or severe" --> F["SOC/NOC review & approve\nscoped containment"]
+    F --> G["NAC / wired port / ACL\nor lawful management action"]
+    G --> H["Verify, preserve evidence,\nrollback if needed"]
     CI --> H
     RF --> H
     P --> H
     BH --> H
 ~~~
 
-### 10.3. Hành động ứng phó và tác động
+### 10.3. Response actions and their impacts
 
-| Hành động | Thường phù hợp khi | Điều kiện/giới hạn |
+| Action | Usually appropriate when | Conditions/limits |
 | --- | --- | --- |
-| Mở ticket, thêm quan sát, kiểm kê onsite | Chỉ có RF observation, rủi ro thấp/chưa xác minh | Không được tự nhận thiết bị thuộc quyền tổ chức |
-| Xác nhận với chủ địa điểm/owner | AP/IoT chưa có ticket, phát hiện tại phòng họp/kho | Không thu thập thông tin người dùng ngoài nhu cầu |
-| Đưa client có quyền quản trị vào role quarantine | Identity/session trên WLAN do tổ chức kiểm soát không đạt posture | Có owner, quy trình, đường onboarding và rollback |
-| Chặn/giới hạn switch port của tổ chức | AP không được phép có wired attachment đã xác minh | Kiểm tra port có gánh nhiều dịch vụ/thiết bị quan trọng không; phê duyệt |
-| Thu hồi credential/certificate bị lạm dụng | Có bằng chứng quyền/identity bị chiếm hoặc vi phạm | Xác minh tài khoản, scope, quy trình ứng cứu và khả năng phục hồi |
-| Đổi WLAN profile / tăng yêu cầu PMF/802.1X | Security baseline không đáp ứng | Kiểm thử compatibility, client IoT/legacy, kế hoạch cutover |
-| Thông báo người dùng tránh kết nối SSID nghi vấn | Có nguy cơ impersonation cần cảnh báo | Cung cấp tên mạng/cấu hình chính thức; tránh quy kết đơn vị khác khi chưa rõ |
-| Cải thiện NAC/port controls | Rogue AP phát hiện từ LAN | Ngăn kết nối trái quyền tại hệ thống mình sở hữu |
-| Hành động chủ động trên RF | Một số WIPS có tính năng can thiệp | **Không phải lựa chọn mặc định**; chỉ sau đánh giá quyền, pháp lý, tác động và quy trình cụ thể |
+| Open ticket, monitor closer, onsite inventory | RF observation only, low/unverified risk | Never assume the gear belongs to your organization |
+| Confirm with site manager/owner | Unticketed AP/IoT spotted in meeting room/warehouse | Collect no user data beyond operational need |
+| Place managed client into quarantine role | Identity/session on org WLAN fails posture | Requires owner, workflow, onboarding path, and rollback |
+| Shut/restrict org switchport | Confirmed unauthorized wired AP attachment | Verify port isn't trunking critical services/users; obtain approval |
+| Revoke abused credentials/certificates | Evidence shows stolen/misused identity or rights | Check scope, incident procedures, and recovery impact |
+| Update WLAN profile / raise PMF/802.1X bar | Security baseline falls short | Test client/IoT/legacy compatibility and cutover plan |
+| Warn users off suspicious SSIDs | Active impersonation warrants user caution | State official network names/configs; avoid accusing neighbors prematurely |
+| Strengthen NAC/port controls | Wired rogue AP traced to open LAN jacks | Prevent unauthorized access on owned switches |
+| Active RF countermeasures | Some WIPS offer radio interference features | **Never default**; requires authority, legal, impact, and formal process review |
 
-**Không tự động dùng deauthentication để xử lý một AP nghi vấn.** Các cơ chế can thiệp RF có thể làm gián đoạn thiết bị của bên thứ ba, ảnh hưởng an toàn hoạt động và vi phạm quy định địa phương. Biện pháp quản trị **switch/NAC/firewall/identity mà tổ chức sở hữu** thường dễ kiểm soát và kiểm toán hơn.
+**Never automatically use deauthentication against a suspect AP.** RF interference disrupts third-party hardware, threatens operational safety, and can breach local regulations. Managing **your own switches, NAC, firewalls, and identities** is far more controllable and auditable.
 
-### 10.4. Ví dụ case: AP lạ ở phòng kỹ thuật
+### 10.4. Example case: unknown AP near a utility room
 
-Một sensor nhận BSSID chưa có trong inventory với SSID **Corp-Secure**. Switch log cùng khu vực báo cổng Ethernet chưa được phê duyệt, nhưng chưa xác định AP đó nối cổng nào.
+A sensor detects an uninventoried BSSID broadcasting **Corp-Secure**. Switch logs in the same wing show an unapproved Ethernet port up, yet do not confirm which device sits on that port.
 
-**Không kết luận ngay** hai event là cùng thiết bị. SOC/NOC cần xác minh port–asset mapping bằng dữ liệu quản lý và kiểm tra hiện trường được phép. Nếu chứng minh có một AP ngoài quản lý nối vào **VLAN sản xuất**, ưu tiên kiểm soát cổng đó, đối chiếu các phiên/flow đã được cấp quyền, rà credential và kiểm tra cấu hình switch. Nếu chỉ là AP hàng xóm với SSID trùng, ghi nhận và điều chỉnh rule để tránh nhiễu.
+**Do not jump straight to assuming both events are the same box.** SOC/NOC must verify port–asset mapping with management data and authorized onsite checks. If an unmanaged AP is confirmed wired to a **production VLAN**, prioritize securing that switchport, audit recent sessions/flows, rotate exposed credentials, and inspect switch configs. If it turns out to be a neighbor's lookalike SSID, document it and tune rules to cut noise.
 
-### 10.5. Mẫu case có thể kiểm toán
+### 10.5. Auditable case template
 
-| Trường | Nội dung cần ghi |
+| Field | Details to record |
 | --- | --- |
-| Case ID và thời gian | ID, first_seen, last_seen, event_time và timezone |
-| Loại quan sát | AP beacon, association, auth, wired port, policy change, health issue |
-| Source/observer | Sensor/controller/switch ID, site, mức độ tin cậy dữ liệu |
-| Wireless identity | SSID, BSSID, band/channel, security profile, MAC nếu cần |
-| Đối chiếu asset | Serial/controller/AP ID, owner, change ticket, inventory match |
-| Session/network evidence | RADIUS result, NAC role, switch VLAN/port, DHCP lease, firewall flow |
-| Rủi ro và giới hạn | Known/unknown/unauthorized/confirmed, impact đã quan sát, dữ liệu còn thiếu |
-| Biện pháp | Người duyệt, hành động, thời điểm, phạm vi và rollback |
-| Kết quả | Có chặn đúng đường không, client hợp lệ còn hoạt động, số alert đã giảm? |
-| Follow-up | Owner, thời hạn review, thay đổi inventory/policy và bằng chứng |
+| Case ID and timestamps | ID, first_seen, last_seen, event_time, and timezone |
+| Observation type | AP beacon, association, auth, wired port, policy change, health gap |
+| Source/observer | Sensor/controller/switch ID, site, data reliability |
+| Wireless identity | SSID, BSSID, band/channel, security profile, MAC if needed |
+| Asset comparison | Serial/controller/AP ID, owner, change ticket, inventory match |
+| Session/network evidence | RADIUS outcome, NAC role, switch VLAN/port, DHCP lease, firewall flows |
+| Risk and bounds | Known/unknown/unauthorized/confirmed, observed impact, missing data |
+| Response | Approver, action, timestamp, scope, and rollback |
+| Verification | Did it block the path? Are valid clients healthy? Did alerts drop? |
+| Follow-up | Owner, review date, inventory/policy updates, and evidence |
 
-## 11. Mô hình hóa mối đe dọa trong giám sát thiết bị lạ
+## 11. Threat modeling in unknown-device monitoring
 
-Thiết kế WIDS/WIPS nên xuất phát từ **tài sản cần bảo vệ, đường đi và ranh giới tin cậy**, không chỉ danh sách mẫu tấn công. Một thiết bị phát sóng trong tầm thu không có cùng quyền và tác động như một thiết bị đã được cấp role trong LAN.
+WIDS/WIPS design should start from **assets to protect, paths, and trust boundaries**, not just attack signature lists. A device transmitting over the air has very different privileges and blast radius than one holding an active LAN role.
 
-### 11.1. Ma trận threat scenario
+### 11.1. Threat scenario matrix
 
-| ID | Tài sản/ranh giới | Tình huống rủi ro | Điều kiện cần xảy ra | Kiểm soát và bằng chứng |
+| ID | Asset/boundary | Risk scenario | Preconditions | Controls and evidence |
 | --- | --- | --- | --- | --- |
-| W-01 | Corporate Wi-Fi | AP không được phê duyệt phát cùng SSID | Người dùng có thể nhầm AP và kết nối | Client profile Enterprise, kiểm tra server certificate, WIDS RF + association telemetry |
-| W-02 | LAN production | Rogue AP cắm vào switch không bảo vệ | Cổng cấp mạng nội bộ cho thiết bị ngoài policy | Wired 802.1X, port controls, DHCP/flow, switch evidence |
-| W-03 | Guest → production | Guest client truy cập VLAN/zone nhạy cảm | Firewall/ACL/role cấu hình quá rộng | Segmentation default deny, negative connectivity tests |
-| W-04 | WLAN identities | Credential/certificate bị lạm dụng | Danh tính có thể xác thực sai người/thiết bị | PKI lifecycle, NAC/AAA audit, endpoint investigation |
-| W-05 | IoT fleet | Thiết bị IoT chưa quản lý vào mạng rộng | Shared PSK/ngoại lệ được cấp VLAN quá mức | Inventory IoT, NAC/role, network isolation, application authorization |
-| W-06 | Control plane | Controller/WIDS account bị sửa policy trái phép | Quyền quản trị quá rộng, audit thiếu | MFA, RBAC, change diff, SIEM alerts |
-| W-07 | Wireless availability | Nhiều client rớt kết nối bất thường | RF interference, cấu hình lỗi hoặc can thiệp | PMF theo thiết kế, RF metrics, controller/session logs |
-| W-08 | Monitoring coverage | Sensor bị tắt/không hỗ trợ băng mới | Có khoảng trống giám sát | Heartbeat, survey, channel/band coverage audits |
-| W-09 | Tính riêng tư | Log probe/identity bị thu thập hoặc chia sẻ quá mức | Query/export không được kiểm soát | Data minimization, retention, RBAC, export audit |
-| W-10 | Định danh | MAC randomization khiến gán sai owner | SIEM join theo MAC/OUI mà bỏ qua time/session | EAP-TLS/MDM identity, confidence annotation, event-time joins |
-| W-11 | Response automation | SIEM tự cô lập cổng chứa thiết bị quan trọng từ RF alert sai | Không có human review/scope/rollback | Approval, dependency check, dry-run, time-limited change |
-| W-12 | Hybrid/campus connectivity | AP ở chi nhánh gửi log muộn, SIEM gộp nhầm | WAN lag, clock skew, collector retry | Event time, buffer, dedup và data quality |
+| W-01 | Corporate Wi-Fi | Unapproved AP broadcasts matching SSID | Users can confuse APs and associate | Enterprise client profiles, server cert checks, WIDS RF + association telemetry |
+| W-02 | Production LAN | Rogue AP plugged into unprotected switch | Port grants internal LAN access to unapproved gear | Wired 802.1X, port controls, DHCP/flows, switch evidence |
+| W-03 | Guest → production | Guest client reaches sensitive VLANs/zones | Over-permissive firewall/ACL/role | Default-deny segmentation, negative reachability tests |
+| W-04 | WLAN identities | Credentials/certificates abused | Identity authenticates wrong person/device | PKI lifecycle, NAC/AAA audits, endpoint investigation |
+| W-05 | IoT fleet | Unmanaged IoT lands on broad network | Shared PSK or wide exception VLAN | IoT inventory, NAC/roles, network isolation, app authZ |
+| W-06 | Control plane | Controller/WIDS account tampered | Over-broad admin rights, weak audit | MFA, RBAC, config diffs, SIEM alerts |
+| W-07 | Wireless availability | Mass client drops | RF interference, misconfiguration, or disruption | PMF per design, RF metrics, controller/session logs |
+| W-08 | Monitoring coverage | Sensors down or blind to new bands | Visibility gap exists | Heartbeats, surveys, channel/band coverage audits |
+| W-09 | Privacy | Probe/identity logs over-collected or leaked | Uncontrolled queries/exports | Data minimization, retention, RBAC, export audits |
+| W-10 | Identification | MAC randomization skews owner attribution | SIEM joins by MAC/OUI ignoring time/session | EAP-TLS/MDM identity, confidence tags, event-time joins |
+| W-11 | Response automation | SIEM auto-shuts critical port on bad RF alert | Lacks human review/scope/rollback | Approvals, dependency checks, dry runs, time-bound changes |
+| W-12 | Hybrid/campus links | Branch AP logs arrive late; SIEM mis-groups | WAN lag, clock skew, collector retries | Event time, buffering, dedup, and data-quality flags |
 
-### 11.2. STRIDE cho mạng không dây
+### 11.2. STRIDE for wireless networks
 
-- **Spoofing:** AP tự nhận SSID/BSSID giống mạng công ty, hoặc thiết bị dùng danh tính/credential không hợp lệ.
-- **Tampering:** thay WLAN security profile, VLAN/NAC role hoặc controller config trái quyền.
-- **Repudiation:** không truy ra ai cấp quyền vào Corporate WLAN vì chỉ có MAC ngẫu nhiên và thiếu RADIUS/session logs.
-- **Information disclosure:** client kết nối nhầm AP; log chứa danh tính/thiết bị hoặc traffic riêng tư bị lộ.
-- **Denial of Service:** AP/controller hoặc RF bị quá tải/gián đoạn; phản ứng WIPS quá mạnh có thể trở thành nguyên nhân gián đoạn.
-- **Elevation of privilege:** Guest/IoT hoặc thiết bị ngoài danh sách được cấp production role nhờ policy sai hoặc quyền quản trị bị lạm dụng.
+- **Spoofing:** AP mimics corporate SSID/BSSID, or device uses invalid identity/credentials.
+- **Tampering:** WLAN security profile, VLAN/NAC role, or controller config altered without authorization.
+- **Repudiation:** inability to trace who joined Corporate WLAN because only randomized MACs exist without RADIUS/session logs.
+- **Information disclosure:** client joins wrong AP; logs expose personal device/identity details or cleartext traffic.
+- **Denial of Service:** AP/controller or RF overloaded/disrupted; aggressive WIPS countermeasures themselves cause outages.
+- **Elevation of privilege:** Guest/IoT or unlisted gear receives a production role via bad policy or abused admin access.
 
-STRIDE giúp đặt câu hỏi **đường tấn công nào cần thêm điều kiện**. Chẳng hạn một AP giả tên chỉ tạo cơ hội nhầm kết nối; để chiếm credential hoặc truy cập dữ liệu, còn phụ thuộc EAP server validation, mã hóa, người dùng, ứng dụng và các kiểm soát khác.
+STRIDE clarifies **which attack paths need added prerequisites**. For instance, a lookalike SSID creates only an association trap; stealing credentials or reading data still depends on EAP server validation, encryption, user actions, apps, and adjacent controls.
 
-### 11.3. Attack tree mức phòng vệ
+### 11.3. Defensive attack tree
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu rủi ro: thiết bị không được phép\ntruy cập hoặc ảnh hưởng WLAN"] --> B{"Đường tiếp cận"}
-    B --> C["Qua RF/SSID"]
-    B --> D["Qua LAN/uplink"]
-    B --> E["Qua danh tính hợp lệ bị lạm dụng"]
-    C --> CF["WIDS, client profile,\nserver certificate validation"]
-    D --> DF["Wired NAC, switch/port control,\nsegmentation, change audit"]
-    E --> EF["PKI/AAA, posture,\nrole và authorization"]
-    CF --> R["SIEM triage và evidence"]
+    A["Risk goal: unauthorized device\naccesses or disrupts WLAN"] --> B{"Access vector"}
+    B --> C["Via RF/SSID"]
+    B --> D["Via LAN/uplink"]
+    B --> E["Via abused valid identity"]
+    C --> CF["WIDS, client profiles,\nserver certificate validation"]
+    D --> DF["Wired NAC, switch/port controls,\nsegmentation, change audits"]
+    E --> EF["PKI/AAA, posture,\nroles and authorization"]
+    CF --> R["SIEM triage and evidence"]
     DF --> R
     EF --> R
-    R --> S["Containment thuộc hạ tầng sở hữu\nvà rollback được phê duyệt"]
+    R --> S["Containment on owned infra\nand approved rollback"]
 ~~~
 
-Sơ đồ chỉ mô tả **điểm cần bảo vệ**, không phải hướng dẫn tạo AP giả hoặc khai thác mạng người khác.
+This diagram highlights **defensive choke points**, not instructions to build fake APs or exploit external networks.
 
-### 11.4. Residual risk và kiểm soát quyền ứng dụng
+### 11.4. Residual risk and application authorization
 
-Ngay cả khi khách/IoT được cấp đúng VLAN và AP là managed, hệ thống vẫn có thể gặp rủi ro từ lỗ hổng firmware, dịch vụ mặc định, tài khoản bị lộ hoặc phân quyền ứng dụng yếu. Vì vậy:
+Even when guests/IoT land in the right VLAN on managed APs, firmware bugs, default services, leaked accounts, or weak app authorization still create risk. Therefore:
 
-1. Áp policy mạng theo **least privilege** và giám sát east–west.
-2. Xác thực/authorization ở ứng dụng và dịch vụ nhạy cảm, không chỉ dựa vào "đã kết nối SSID Corporate".
-3. Quản lý bản vá và firmware của AP, controller, client và IoT.
-4. Đưa log từ firewall/IDS/IPS/DNS/EDR vào SIEM để phát hiện hành vi sau kết nối.
-5. Đặt mạng quản trị AP và hạ tầng AAA trong vùng bảo vệ riêng.
+1. Enforce **least privilege** in network policy and monitor east–west traffic.
+2. Require application/service authentication and authorization—never trust “connected to Corporate SSID” alone.
+3. Patch APs, controllers, clients, and IoT firmware.
+4. Feed firewall/IDS/IPS/DNS/EDR logs into SIEM to spot post-join behavior.
+5. Keep AP management and AAA infrastructure in an isolated management zone.
 
-## 12. Triển khai monitoring có kiểm soát
+## 12. Controlled monitoring deployment
 
-### 12.1. Bước 1 — Xác định phạm vi và inventory
+### 12.1. Step 1 — Define scope and inventory
 
-Trước khi bật cảnh báo:
+Before turning on alerts:
 
-- Kiểm kê **site, tầng, khu vực, SSID được cấp quyền, BSSID/radio, AP serial/controller, switch uplink và chủ sở hữu**.
-- Liệt kê các **băng/kênh** mà hệ thống phải quan sát, bao gồm 6 GHz nếu WLAN tổ chức đang dùng và sensor hỗ trợ.
-- Phân loại các mạng **Corporate, Guest, IoT, Quarantine và Management**.
-- Ghi những mạng được phép xuất hiện gần khu vực: AP của đơn vị thuê chung, sự kiện nhà thầu hoặc mạng của khách.
-- Quy định chuẩn WPA/802.1X/PMF, CA/certificate, role, VLAN và NAC policy mong đợi.
-- Gắn quyền quản trị inventory và quy trình onboard/offboard AP, IoT, BYOD, thiết bị sự kiện.
-- Xác định mục tiêu **privacy, retention và quyền điều tra** được chấp thuận.
+- Inventory **sites, floors, zones, authorized SSIDs, BSSIDs/radios, AP serials/controllers, switch uplinks, and owners**.
+- List **bands/channels** requiring visibility, including 6 GHz if deployed and supported by sensors.
+- Classify **Corporate, Guest, IoT, Quarantine, and Management** networks.
+- Document expected nearby networks: co-tenants, contractor events, or visitor venues.
+- Specify expected WPA/802.1X/PMF standards, CA/certificates, roles, VLANs, and NAC policies.
+- Assign inventory governance and onboarding/offboarding flows for APs, IoT, BYOD, and event gear.
+- Establish approved **privacy, retention, and investigation access** policies.
 
-Inventory không được xây chỉ từ một bản scan RF; nên lấy nguồn quản trị đáng tin và đối chiếu thực tế theo kỳ.
+Never build inventory solely from a single RF scan; source from trusted management systems and reconcile periodically.
 
-### 12.2. Bước 2 — Khảo sát coverage cảm biến
+### 12.2. Step 2 — Survey sensor coverage
 
-Khảo sát theo khu vực:
+Assess by zone:
 
-| Câu hỏi | Cách xác minh |
+| Question | How to verify |
 | --- | --- |
-| Sensor quét băng/kênh nào? | Cấu hình radio và kết quả RF survey từ công cụ được cấp quyền |
-| Có theo dõi được AP mới ở tầng/khu vực cần bảo vệ? | Đặt thiết bị test được cấp phép hoặc phát synthetic test event phù hợp, không quét mạng người khác |
-| Sensor có thấy nhiều BSSID của managed AP? | So RF observations với controller inventory |
-| Sensor có giảm coverage khi phục vụ traffic? | Theo dõi radio mode, scan schedule, channel utilization |
-| Có blind spot khi DFS/channel changes hoặc triển khai 6 GHz? | Test monitoring capability theo thiết bị và quy định địa phương |
-| WAN/collector mất kết nối có thông báo không? | Heartbeat tests, queue depth và event delivery alerts |
-| Có vị trí nào thu sóng ngoài phạm vi tổ chức? | Review chính sách quyền riêng tư và phạm vi xử lý dữ liệu |
+| Which bands/channels do sensors scan? | Radio configs and RF survey results from authorized tools |
+| Can sensors spot new APs on protected floors/areas? | Place an authorized test device or emit synthetic test events; never scan outsiders |
+| Do sensors see all BSSIDs of managed APs? | Compare RF observations against controller inventory |
+| Do sensors lose coverage while serving clients? | Monitor radio modes, scan schedules, channel utilization |
+| Are there blind spots on DFS/channel shifts or 6 GHz? | Test monitoring capabilities per hardware and local regulations |
+| Do WAN/collector disconnects raise alerts? | Heartbeat tests, queue depth, and delivery alerts |
+| Do any sensors pick up signals outside org premises? | Review privacy policies and data-handling boundaries |
 
-**Không kiểm thử bằng deauthentication hoặc gây nhiễu mạng lân cận.** Có thể dùng một AP lab được phép phát SSID thử nghiệm hoặc replay synthetic observation trong SIEM, sau đó đo liệu detector tạo đúng case hay không.
+**Never test using deauthentication or jamming against neighboring networks.** Use an authorized lab AP broadcasting a test SSID or replay synthetic observations in SIEM to verify detection rules create the right cases.
 
-### 12.3. Bước 3 — Thiết lập đường thu thập đáng tin
+### 12.3. Step 3 — Build reliable ingestion pipelines
 
-Kết nối controller, sensor, NAC/RADIUS, switch, DHCP và firewall bằng các phương thức export log được hỗ trợ. Kiểm tra:
+Connect controllers, sensors, NAC/RADIUS, switches, DHCP, and firewalls via supported log exports. Verify:
 
-1. **Đồng bộ thời gian** (UTC trong SIEM và clock sync ở thiết bị).
-2. **Nguồn có thể xác minh**: collector biết log đến từ AP/controller nào, không chấp nhận sự kiện giả từ người dùng ngoài.
-3. **Truyền an toàn**: xác thực và mã hóa khi hỗ trợ; credential ingest có quyền tối thiểu.
-4. **Buffer/retry/dedup**: log không bị mất im lặng khi WAN/collector đứt; không nhân đôi event sau retry.
-5. **Schema mapping**: phân biệt seen, associated, authenticated, authorized, denied, disconnected và contained.
-6. **Data quality**: nếu thiếu switch evidence thì trạng thái rogue-connected phải là **chưa xác minh**.
+1. **Time synchronization** (UTC in SIEM and NTP on gear).
+2. **Verifiable sources**: collectors confirm which AP/controller sent logs, rejecting forged external input.
+3. **Secure transport**: authenticated and encrypted where supported; least-privilege ingest credentials.
+4. **Buffering/retries/dedup**: no silent log loss across WAN drops; no duplicate events after retries.
+5. **Schema mapping**: distinguish seen, associated, authenticated, authorized, denied, disconnected, and contained.
+6. **Data quality**: without switch evidence, wired-rogue status must remain **unverified**.
 
-### 12.4. Bước 4 — Detection-only trước, enforcement sau
+### 12.4. Step 4 — Detection-only first, enforcement second
 
-Giai đoạn đầu nên dùng **alert-only/count** để hiểu baseline và false positives. Có thể bật một số network access controls ngay từ đầu theo tiêu chuẩn tổ chức (ví dụ NAC không cho client thiếu identity vào VLAN production); không cần tắt các lớp bảo vệ hiện hữu chỉ vì WIDS đang ở chế độ quan sát.
+Start in **alert-only/counting** mode to establish baselines and tune false positives. Existing access controls (like NAC keeping unidentified clients off production VLANs) can stay active—never lower existing defenses just because WIDS is tuning.
 
-Sau khi có evidence về rule:
+Once rule evidence stabilizes:
 
-- Đưa SSID/BSSID đã được xác minh hợp lệ vào inventory; **không** tự cho phép SSID chỉ vì xuất hiện nhiều lần.
-- Tách rule "unknown AP RF" khỏi rule "unapproved wired AP" và "unauthorized Corporate association".
-- Tuning theo site, band, role và thời gian thay đổi; ghi chủ owner.
-- Xây test cases cho AP hợp lệ mới, hotspot lân cận, client random MAC, auth fail, rogue AP đã xác minh, sensor mất log.
-- Thiết lập quy trình phê duyệt containment đối với cổng wired, NAC/quarantine hoặc đổi WLAN profile.
+- Add verified valid SSIDs/BSSIDs to inventory; **never** auto-trust an SSID just because it appears often.
+- Separate “unknown RF AP” rules from “unapproved wired AP” and “unauthorized Corporate association.”
+- Tune per site, band, role, and maintenance schedule; assign owners.
+- Build test cases for valid new APs, neighbor hotspots, randomized client MACs, auth failures, confirmed wired rogues, and sensor log loss.
+- Establish approval workflows for wired-port containment, NAC/quarantine, or WLAN profile changes.
 
-### 12.5. Bước 5 — Kiểm thử trước và sau thay đổi
+### 12.5. Step 5 — Pre- and post-change validation
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected result |
 | --- | --- |
-| Thêm AP quản lý có ticket, serial và cấu hình chuẩn | Inventory cập nhật; không bị phân loại rogue sau đồng bộ |
-| AP test chưa duyệt xuất hiện trong RF, không uplink LAN | Alert quan sát hoặc nghi vấn, **không** khẳng định có wired access |
-| Cổng wired nối thiết bị không được duyệt | Wired NAC chặn/giới hạn theo policy và tạo log |
-| Client có cert hợp lệ, profile đúng | Corporate WLAN auth success và role phù hợp |
-| Client thiếu cert hoặc sai server validation | Không được xác thực vào role production |
-| Guest client thử kết nối vùng quản trị | Firewall/segmentation deny đúng |
-| Thiết bị IoT được duyệt | Có thể liên lạc đúng broker/dịch vụ, không đi rộng vào production |
-| MAC client thay đổi theo OS | Không nhân đôi case hoặc gán nhầm owner nếu identity/session chứng minh |
-| WIDS sensor hoặc collector ngừng gửi heartbeat | SIEM báo mất coverage, không kết luận không có AP lạ |
-| Phép thử khôi phục từ quarantine | Role/port trở về trạng thái đúng theo phê duyệt, không gián đoạn ngoài phạm vi |
+| Add managed AP with ticket, serial, and standard config | Inventory syncs; not flagged rogue post-sync |
+| Unapproved test AP appears in RF, no LAN uplink | Observation or suspicion alert; **no** wired-access claim |
+| Unapproved gear plugged into wired port | Wired NAC blocks/restricts per policy and logs |
+| Client with valid cert and right profile | Corporate WLAN auth succeeds with matching role |
+| Client missing cert or wrong server check | Blocked from production role |
+| Guest client probes management zone | Firewall/segmentation denies cleanly |
+| Approved IoT device | Reaches permitted broker/service only, blocked from production |
+| Client MAC changes per OS | Does not duplicate cases or misassign owner when verified identity proves continuity |
+| WIDS sensor or collector stops heartbeats | SIEM alerts coverage loss; never claims zero unknown APs |
+| Quarantine recovery test | Role/port restores cleanly per approval without collateral outage |
 
-### 12.6. Bước 6 — Vận hành theo vòng đời
+### 12.6. Step 6 — Lifecycle governance
 
-Khi đổi controller, AP firmware, SSID, security profile, EAP/CA, thêm băng 6 GHz, chuyển switch/uplink, triển khai MDM, thêm chi nhánh hoặc đổi SIEM schema, phải **review detection và coverage**. Một rule từng đúng có thể lỗi khi thiết bị được thay thế và BSSID thay đổi, hoặc RADIUS log đổi format.
+Whenever swapping controllers, AP firmware, SSIDs, security profiles, EAP/CA, enabling 6 GHz, changing switches/uplinks, deploying MDM, opening branches, or altering SIEM schemas, **review detections and coverage**. Rules that worked cleanly can break when new hardware shifts BSSIDs or RADIUS changes log formats.
 
-Đặt **change version**, owner, ngày review, ngưỡng sức khỏe và các phép thử regression trong tài liệu vận hành. Các exception cho hội nghị/nhà thầu cần có thời hạn; sau sự kiện phải thu hồi quyền và rà lại thiết bị còn xuất hiện.
+Document **change versions**, owners, review dates, health thresholds, and regression tests in runbooks. Event/contractor exceptions need explicit expirations; revoke permissions afterward and confirm temporary devices are gone.
 
-## 13. Đo lường, điều tra lỗi và chất lượng phát hiện
+## 13. Metrics, troubleshooting, and detection quality
 
-### 13.1. Metric cần theo dõi
+### 13.1. Metrics to track
 
-| Chỉ số | Diễn giải | Lưu ý |
+| Metric | Interpretation | Notes |
 | --- | --- | --- |
-| Managed AP inventory coverage | Tỷ lệ AP theo danh sách quản trị được giám sát và có liên kết site | Không chỉ dựa số BSSID |
-| RF sensor coverage theo band/channel | Khu vực/kênh có khả năng quan sát | Có thể có blind spot hoặc dwell time không đủ |
-| New/unknown RF identities per site | Xu hướng AP/client chưa khớp inventory | Không đồng nghĩa số thiết bị vật lý hoặc số tấn công |
-| Auth success/failure per SSID/identity | Chất lượng kết nối/điều kiện NAC | Auth failures có thể do cert/driver/RADIUS lỗi |
-| Rogue wired attachment confirmed | Số trường hợp có bằng chứng uplink trái policy | Cần tiêu chuẩn xác minh rõ ràng |
-| False positive rate đã được điều tra | Chất lượng detection và công sức SOC | Không dùng "case đóng" thay cho false positive |
-| Time to detect/triage/contain | Hiệu quả quy trình theo mức nghiêm trọng | Không tối ưu tốc độ bằng cách tự chặn không kiểm soát |
-| Sensor/collector heartbeat và lag | Mức độ tin cậy telemetry | Mất log phải tạo health alert |
-| NAC role drift / policy violations | Thiết bị được gán quyền vượt thiết kế | Đối chiếu change calendar và IAM |
-| User experience | Roaming failures, disconnects, authentication latency | Theo dõi tác động của rule/PMF/firmware changes |
-| Quarantine impact / rollback success | Khả năng khôi phục truy cập hợp lệ | Không coi số thiết bị bị cô lập cao là thành tích |
-| Log retention/access audit | Quản trị quyền riêng tư và dữ liệu | Giảm MAC/identity và dữ liệu nhạy cảm không cần thiết |
+| Managed AP inventory coverage | Percentage of cataloged APs actively monitored and mapped to sites | Do not count raw BSSIDs alone |
+| RF sensor coverage by band/channel | Areas/channels with verified visibility | Account for blind spots or insufficient dwell time |
+| New/unknown RF identities per site | Trend of APs/clients missing inventory match | Does not equal physical headcount or attack count |
+| Auth success/failure by SSID/identity | Connection health and NAC behavior | Failures can stem from expired certs, drivers, or RADIUS |
+| Confirmed rogue wired attachments | Cases with solid out-of-policy uplink evidence | Requires clear verification standard |
+| Investigated false-positive rate | Detection quality and SOC load | Never treat “closed case” automatically as false positive |
+| Time to detect/triage/contain | Process speed by severity | Never chase speed via uncontrolled auto-blocking |
+| Sensor/collector heartbeats and lag | Telemetry trustworthiness | Dropped logs must fire health alerts |
+| NAC role drift / policy violations | Devices granted out-of-design rights | Cross-check change calendars and IAM |
+| User experience | Roam failures, drops, auth latency | Monitor impact of rule/PMF/firmware updates |
+| Quarantine impact / rollback success | Ability to restore valid access | High quarantine counts are not a trophy |
+| Log retention/access audits | Privacy and data governance | Minimize unneeded MAC/identity/sensitive storage |
 
-### 13.2. Các nguyên nhân tạo báo động sai
+### 13.2. Common false-alarm causes
 
-| Triệu chứng | Nguyên nhân thường gặp | Điều cần làm |
+| Symptom | Common cause | Action |
 | --- | --- | --- |
-| Nhiều AP "lạ" sau khi thay AP mới | BSSID/serial chưa đồng bộ inventory | Đối chiếu controller và ticket đổi thiết bị |
-| Cùng SSID Corporate xuất hiện tại nhiều nơi | Nhiều AP hợp lệ cùng SSID, hàng xóm dùng tên trùng | Kiểm tra managed AP ID, security profile, client session |
-| Một người dùng xuất hiện nhiều MAC | MAC randomization hoặc nhiều adapter/interface | Liên hệ session/EAP-TLS/MDM, không dựa OUI |
-| 802.1X failed tăng sau giờ cập nhật | CA/certificate hết hạn, RADIUS timeout, profile thay đổi | Kiểm tra AAA health, chứng chỉ và drift |
-| Vùng RF báo deauth tăng | Roaming, channel change, driver, PMF mismatch, nghẽn | Xem RF/AP metrics và timeline sự cố |
-| RSSI của AP lạ thay đổi mạnh | Multipath, vật cản, sensor chuyển kênh | Không suy ra di chuyển hoặc vị trí chính xác |
-| Switch log có MAC giống BSSID ngoài RF | AP có MAC radio/uplink khác hoặc có spoof/mapping sai | Xác minh physical port/serial và policy |
-| Sensor nhìn rất ít thiết bị mới | Mất RF coverage, sai radio mode, collector lỗi | Heartbeat, survey, scan config |
-| WLAN log ghi client đã auth nhưng firewall không thấy | Local switching, VLAN, routing, log point, policy | Vẽ đường traffic thực; không kết luận client không kết nối |
-| Cùng một case được mở nhiều lần | Event retry hoặc nhiều sensor nhận cùng frame | Dedup/grouping theo time/site/source với raw event references |
-| Sự kiện đến muộn sau mất WAN | Buffer/replay, clock skew | Dùng event-time, lưu ingest-time và cảnh báo lag |
-| Guest hotspot xuất hiện nhưng không có client doanh nghiệp | Neighbor hoặc hotspot cá nhân | Giới hạn điều tra theo quyền, không xử lý trái phạm vi |
+| Many “unknown” APs after hardware refresh | BSSIDs/serials not synced to inventory | Cross-check controller and swap tickets |
+| Corporate SSID appears in many places | Multiple valid APs sharing SSID, or neighbor using lookalike name | Check managed AP ID, security profile, client sessions |
+| One user shows many MACs | MAC randomization or multiple adapters | Correlate session/EAP-TLS/MDM rather than OUI |
+| 802.1X failures spike post-update | Expired CA/cert, RADIUS timeout, profile drift | Check AAA health, certs, and config drift |
+| RF zone spikes in deauth alerts | Roaming, channel change, drivers, PMF mismatch, congestion | Inspect RF/AP metrics and change timeline |
+| Unknown AP's RSSI swings wildly | Multipath, obstacles, sensor channel hopping | Do not infer physical movement or exact spot |
+| Switch log shares MAC with external RF BSSID | AP has distinct/matching radio/uplink MAC, spoofing, or bad mapping | Verify physical port/serial and policy |
+| Sensor sees suspiciously few new devices | Lost RF coverage, wrong radio mode, broken collector | Check heartbeats, survey, scan config |
+| WLAN shows auth success yet firewall sees nothing | Local switching, VLAN, routing, logging vantage, policy | Trace real traffic path; do not assume no connection |
+| Same case opens repeatedly | Collector retries or multiple sensors hearing same frame | Deduplicate by time/site/source preserving raw refs |
+| Delayed events after WAN drop | Buffering/replay, clock skew | Correlate on event time, keep ingest time, alert on lag |
+| Guest hotspot appears with zero corporate clients | Neighbor or personal hotspot | Bound investigation by authority; ignore out-of-scope networks |
 
-### 13.3. Chuỗi kiểm tra khi phát hiện vấn đề
+### 13.3. Diagnostic sequence on alerts
 
 ~~~text
 Alert "unknown wireless device"
   |
-  +-- Sensor/radio/collector khỏe và thời gian đúng?
+  +-- Sensor/radio/collector healthy and clocks synced?
   |      |
-  |      +-- Không: xử lý telemetry gap trước
+  |      +-- No: fix telemetry gap first
   |
-  +-- Event là beacon/probe hay authenticated session?
+  +-- Event is beacon/probe or authenticated session?
   |      |
-  |      +-- Chỉ RF: so inventory, security profile, site
+  |      +-- RF only: check inventory, security profile, site
   |      |
-  |      +-- Session: so RADIUS, NAC role, device identity
+  |      +-- Session: check RADIUS, NAC role, device identity
   |
-  +-- Có bằng chứng AP/client nối vào LAN của tổ chức?
+  +-- Evidence AP/client connects to org LAN?
   |      |
-  |      +-- Chưa: không tự gán rogue wired / compromise
+  |      +-- Not yet: never mark wired rogue / compromise
   |      |
-  |      +-- Có: xác minh port, VLAN, DHCP, policy, asset
+  |      +-- Yes: verify port, VLAN, DHCP, policy, asset
   |
-  +-- Có đường tới tài sản nhạy cảm trái thiết kế?
+  +-- Unplanned path to sensitive assets?
   |      |
-  |      +-- Có: ưu tiên containment trong phạm vi được duyệt
+  |      +-- Yes: prioritize scoped authorized containment
   |      |
-  |      +-- Không/chưa đủ: theo dõi, làm rõ owner và bằng chứng
+  |      +-- No/unproven: monitor, clarify owner and evidence
   |
-  +-- Ghi quyết định, kiểm tra tác động, cập nhật detection
+  +-- Log decision, verify impact, tune detections
 ~~~
 
-### 13.4. Phân biệt lỗi WLAN, DNS và ứng dụng
+### 13.4. Separating WLAN, DNS, and application failures
 
-Một client có thể:
+A client might:
 
-1. Nhìn thấy Corp-Secure.
-2. Association thành công với AP quản lý.
-3. 802.1X thành công và nhận role/VLAN.
-4. Nhận IP/DNS từ DHCP.
-5. DNS phân giải tên dịch vụ nội bộ.
-6. Kết nối TCP/TLS tới API.
-7. Bị ứng dụng từ chối HTTP 403.
+1. See Corp-Secure.
+2. Associate with a managed AP.
+3. Pass 802.1X and get a role/VLAN.
+4. Obtain IP/DNS via DHCP.
+5. Resolve an internal service hostname via DNS.
+6. Establish TCP/TLS to the API.
+7. Receive HTTP 403 from the application.
 
-Đây là **những bước độc lập**. Lỗi ở bước 7 không có nghĩa thiết bị là rogue hoặc WPA3/802.1X bị lỗi; có thể quyền ứng dụng hoạt động đúng. Ngược lại, auth success vào Corporate WLAN không chứng minh client được phép đọc một database. Kết hợp NAC/firewall/IDS/DNS/application logs để phân loại đúng tầng.
+These are **independent steps**. Failure at step 7 does not make the device a rogue or mean WPA3/802.1X broke; application authorization may be working properly. Conversely, Corporate WLAN auth success does not entitle a client to read a database. Combine NAC/firewall/IDS/DNS/application logs to pinpoint the exact layer.
 
-### 13.5. Bảo vệ dữ liệu giám sát
+### 13.5. Protecting monitoring data
 
-Các bản ghi gồm MAC, username, location/sensor, thời điểm và lịch sử di chuyển có thể phản ánh thói quen người dùng. Chính sách nên:
+Records containing MACs, usernames, locations/sensors, timestamps, and movement history reflect user habits. Policy should:
 
-- Thu thập **dữ liệu tối thiểu** để phát hiện, xử lý và kiểm toán rủi ro.
-- Gắn retention và access control theo mục đích (vận hành, SOC, điều tra).
-- Pseudonymize/mask khi báo cáo tổng hợp không cần danh tính chi tiết.
-- Audit việc truy vấn/export dữ liệu định danh và phân quyền phân tích location.
-- Tránh lưu mật khẩu, EAP secret, packet payload hoặc credential trong telemetry không cần thiết.
-- Chỉ dùng dữ liệu RF từ phạm vi được phép, không dùng kỹ thuật theo dõi cá nhân ngoài chính sách.
+- Collect **minimal data** required for detection, response, and risk audit.
+- Bind retention and access control to purpose (operations, SOC, investigation).
+- Pseudonymize/mask aggregate reports lacking need for raw identities.
+- Audit queries/exports of identifying data and restrict location analytics.
+- Avoid storing passwords, EAP secrets, packet payloads, or credentials unnecessarily in telemetry.
+- Use RF data strictly from authorized areas, never running unauthorized personal tracking.
 
-Thiết bị "lạ" không trao cho quản trị viên quyền thu thập mọi thông tin của người ở gần. Mọi thao tác cần phù hợp quy định và mục đích an ninh đã phê duyệt.
+Seeing an “unknown” device grants administrators no right to harvest arbitrary personal data from bystanders. Every step must align with approved policy and security purpose.
 
-## 14. Bài lab tổng hợp: xác minh thiết bị lạ bằng sự kiện giả lập
+## 14. Comprehensive lab: verifying unknown devices using synthetic events
 
-Lab này chỉ dùng **synthetic event data** để người học mô phỏng SIEM/WIDS correlation, không cần tạo AP giả, ghi gói của bên thứ ba, phát deauth hoặc kết nối thử vào mạng không được phép.
+This lab uses **synthetic event data** only so learners practice SIEM/WIDS correlation without creating spoofed APs, sniffing third parties, sending deauths, or probing unauthorized networks.
 
-### 14.1. Sơ đồ lab và chính sách mong đợi
+### 14.1. Lab topology and expected policy
 
 ~~~text
-Khu vực HN-F3:
+Area HN-F3:
   Managed AP:
     AP-F3-014 (serial LAB-AP-014)
     Corp-Secure BSSID 02:1A:2B:3C:40:10
@@ -977,24 +977,24 @@ Khu vực HN-F3:
     rf-sensor-f3-02
 
   Corporate WLAN:
-    WPA2/WPA3-Enterprise theo policy được duyệt
+    Approved WPA2/WPA3-Enterprise policy
     RADIUS + NAC role Corp
-    Chỉ các workload/người dùng đúng quyền vào API nội bộ
+    Only properly authorized workloads/users reach internal APIs
 
   Guest WLAN:
     Isolated guest VLAN 230
-    Không được truy cập vùng Management/Data
+    Blocked from Management/Data zones
 
   IoT WLAN:
-    Role IoT chỉ được truy cập IoT broker qua cổng được duyệt
+    IoT role allowed to IoT broker on approved port only
 
-  Phát hiện mới:
-    BSSID 02:7A:30:40:50:66 phát Corp-Secure (chưa có inventory)
+  New detection:
+    BSSID 02:7A:30:40:50:66 broadcasting Corp-Secure (missing from inventory)
 ~~~
 
-**Không dùng địa chỉ MAC lab làm bằng chứng định danh thực.** AP quản lý có thể phát nhiều BSSID, một BSSID RF không nhất thiết trùng MAC Ethernet, và không có cách ánh xạ an toàn phổ quát giữa hai loại MAC cho mọi thiết bị.
+**Do not treat lab MAC addresses as real-world identity proof.** Managed APs emit multiple BSSIDs, RF BSSIDs need not match Ethernet MACs, and no universal safe 1:1 mapping exists between both MAC types across all gear.
 
-### 14.2. Bộ sự kiện đầu vào
+### 14.2. Input event dataset
 
 ~~~json
 [
@@ -1115,23 +1115,23 @@ Khu vực HN-F3:
 ]
 ~~~
 
-Tất cả bản ghi là **synthetic**, đặc biệt trường "physical_device_verified": false ở L03 chỉ ra **chưa có bằng chứng cổng 1/0/22 là AP mang BSSID ở L01**. Việc có hai sự kiện gần nhau trong thời gian/site chỉ gợi ý điều tra, không được tự gắn kết chúng thành một đối tượng vật lý.
+All records are **synthetic**; specifically, `"physical_device_verified": false` in L03 indicates **there is no proof yet that port 1/0/22 hosts the AP bearing L01's BSSID**. Proximity in time and site triggers investigation, never automatic merging into one physical object.
 
-### 14.3. Kết quả tương quan mong đợi
+### 14.3. Expected correlation outcomes
 
-| Nhóm case | Dữ liệu | Kết luận tạm thời chính xác | Hành động tiếp theo |
+| Case group | Events | Accurate interim conclusion | Next actions |
 | --- | --- | --- | --- |
-| **CASE-A: SSID impersonation suspected** | L01 + L02 | AP RF phát Corp-Secure với profile khác, không khớp inventory | Kiểm tra RF/site, controller, client liên kết, owner; không khẳng định evil twin thành công |
-| **CASE-B: wired attachment unapproved** | L03 | Có cổng switch với thiết bị chưa được phê duyệt; chưa chứng minh liên hệ CASE-A | Xác minh asset/uplink/port bằng nguồn quản trị và onsite, đánh giá VLAN |
-| **CASE-C: client auth failure cần hỗ trợ** | L04 + L05 | Managed device có chứng chỉ chờ gia hạn; không có bằng chứng xâm nhập | Theo quy trình PKI/MDM, hỗ trợ chứng chỉ, kiểm tra auth sau renew |
-| **CASE-D: AP tạm thời theo lịch** | L06 + L07 | Có lịch sự kiện hợp lệ phù hợp SSID/site/time, nhưng vẫn cần kiểm tra owner thực tế | Gắn event ticket, theo dõi tới expiry; không blanket trust tất cả BSSID cùng SSID |
-| **CASE-E: segmentation hoạt động** | L08 | Guest→management đã bị firewall deny theo rule | Giữ log kiểm chứng, xem có nguồn cố ý thử trái quyền không |
-| **CASE-F: blind spot** | L09 | Sensor HN-F2 không gửi heartbeat, thiếu khả năng giám sát | Khôi phục sensor/collector và ghi coverage gap |
-| **CASE-G: client MAC đổi** | L10 + L11 | Cùng identity đã được xác minh trong lab dù MAC đổi | Không tạo incident nhân đôi; giữ từng session với timestamp |
+| **CASE-A: SSID impersonation suspected** | L01 + L02 | RF AP broadcasts Corp-Secure with altered profile, absent from inventory | Check RF/site, controller, client associations, owner; never declare confirmed evil twin |
+| **CASE-B: wired attachment unapproved** | L03 | Switchport holds unapproved device; linkage to CASE-A unproven | Verify asset/uplink/port via admin tools and onsite; evaluate VLAN |
+| **CASE-C: client auth failure needing support** | L04 + L05 | Managed device awaiting certificate renewal; no intrusion evidence | Follow PKI/MDM workflow, renew cert, verify auth afterward |
+| **CASE-D: scheduled temporary AP** | L06 + L07 | Valid event calendar entry matches SSID/site/time; still verify real owner | Link event ticket, track through expiry; never blanket-trust all BSSIDs sharing SSID |
+| **CASE-E: segmentation functioning** | L08 | Guest→management denied by firewall rule | Retain verification log; inspect if source persistently probes |
+| **CASE-F: blind spot** | L09 | HN-F2 sensor missed heartbeat; monitoring gap exists | Restore sensor/collector and document coverage gap |
+| **CASE-G: client MAC rotated** | L10 + L11 | Same verified lab identity despite MAC change | Avoid duplicate incidents; retain both sessions with timestamps |
 
-**Tình huống đáng chú ý nhất:** CASE-A và CASE-B có thể liên quan nhưng **thiếu mapping đáng tin**. Dù CASE-B là một unapproved wired attachment cần xử lý theo policy, nó không tự chứng minh CASE-A là AP cắm trên đúng port đó.
+**Most notable nuance:** CASE-A and CASE-B might connect, yet **lack trustworthy mapping**. Even though CASE-B is an unapproved wired attachment needing policy handling, it does not prove CASE-A sits on that exact port.
 
-### 14.4. Thuật toán giả cho pipeline tương quan
+### 14.4. Correlation pipeline pseudocode
 
 ~~~text
 input:
@@ -1172,261 +1172,261 @@ before_containment:
     record_rollback_and_success_criteria()
 ~~~
 
-Pseudo-code không gắn với ngôn ngữ lập trình hay sản phẩm SIEM nào. Trong môi trường có nhiều sensor, cần cơ chế **event dedup, late events, time skew, enrichment provenance** và phân biệt "không có dữ liệu" với "không có sự kiện".
+Pseudocode is language- and SIEM-agnostic. Multi-sensor deployments need **event deduplication, late-event handling, clock-skew tolerance, enrichment provenance**, and clear separation between “missing data” and “zero events.”
 
-### 14.5. Bộ kiểm thử detection
+### 14.5. Detection test suite
 
-| Test | Dữ liệu và thay đổi giả lập | Kết quả mong đợi |
+| Test | Synthetic data and variations | Expected result |
 | --- | --- | --- |
-| DT01 | Chỉ L01, không có controller inventory | Phân loại **unknown AP**, không khẳng định rogue connected |
-| DT02 | L01 + L02 | Cảnh báo AP lạ có SSID/profile nghi vấn, giữ evidence |
-| DT03 | L01 + L03 nhưng physical mapping chưa xác minh | **Hai dấu hiệu độc lập**, không tự ghép chúng thành cùng thiết bị |
-| DT04 | Thêm mapping onsite đã được xác nhận cho L01–L03 | Nâng độ tin cậy rogue wired AP sau khi review |
-| DT05 | L04 + L05 | Hỗ trợ PKI/MDM thay vì mặc định gán brute-force |
-| DT06 | L06 + L07, ticket còn hiệu lực | Có thể phân loại event được duyệt **khi xác minh owner**, không suppress vĩnh viễn |
-| DT07 | L07 hết hạn nhưng L06 còn xuất hiện | Mở case rà lại/tắt thiết bị tạm nếu thuộc quyền |
-| DT08 | L08 | Ghi nhận deny ở Guest→Management, không kết luận đã compromise |
-| DT09 | L09 | Cảnh báo sức khỏe sensor, ghi khoảng trống coverage |
-| DT10 | L10 + L11 và identity binding đã xác minh | Nhận diện cùng device asset khi phù hợp, giữ hai session riêng |
-| DT11 | L01 bị sensor retry hai lần | Dedup RF event nhưng giữ số lần quan sát và sensor |
-| DT12 | L03 bị ingest trễ 20 phút | Correlation theo event time, ghi độ trễ để đánh giá |
-| DT13 | L01 xuất hiện ở hai site do sensor metadata sai | Đánh dấu data-quality anomaly; không suy di chuyển vật lý tức thì |
-| DT14 | Client unknown thử auth rồi bị RADIUS reject | Không có bằng chứng client được vào Corporate role |
-| DT15 | NAC gán role Corp cho client thiếu posture theo policy | High-priority policy mismatch, cần xác minh route/ACL và owner |
-| DT16 | AP khác SSID nhưng nối cổng production ngoài policy | Vẫn phải phát hiện wired rogue; không chỉ tìm SSID trùng tên |
+| DT01 | Only L01, missing controller inventory | Classify **unknown AP**, never assert wired rogue |
+| DT02 | L01 + L02 | Alert unknown AP with suspicious SSID/profile, keep evidence |
+| DT03 | L01 + L03 with unverified physical mapping | **Two independent cases**, never auto-merged into one device |
+| DT04 | Add confirmed onsite mapping linking L01–L03 | Elevate wired rogue AP confidence post-review |
+| DT05 | L04 + L05 | Route to PKI/MDM support instead of flagging brute-force |
+| DT06 | L06 + L07 with active ticket | Classify approved **upon owner check**, never permanently suppress |
+| DT07 | L07 expired while L06 continues broadcasting | Reopen review / decommission if owned |
+| DT08 | L08 | Log Guest→Management deny, never declare compromise |
+| DT09 | L09 | Raise sensor health alert and record coverage gap |
+| DT10 | L10 + L11 with verified identity binding | Link to same asset cleanly while keeping two sessions |
+| DT11 | L01 retried twice by sensor | Deduplicate RF event while preserving sight count and sensor |
+| DT12 | L03 ingested 20 minutes late | Correlate by event time and log ingest delay |
+| DT13 | L01 appears at two sites due to bad sensor metadata | Flag data-quality anomaly; never infer instant physical teleport |
+| DT14 | Unknown client tries auth and receives RADIUS reject | Zero evidence client entered Corporate role |
+| DT15 | NAC assigns Corp role to non-compliant client | High-priority policy mismatch; check routes/ACLs and owner |
+| DT16 | AP with different SSID plugged into production port | Still detected as wired rogue; do not filter solely on SSID match |
 
-### 14.6. Bài thực hành ở máy được cấp quyền
+### 14.6. Hands-on exercise on an authorized host
 
-Trên **máy Windows do bạn quản lý và được phép kiểm tra**, có thể dùng lệnh quan sát cấu hình mạng của chính máy:
+On a **Windows host you manage and are authorized to inspect**, inspect local network settings:
 
 ~~~powershell
-# Kiểm tra trạng thái kết nối WLAN của máy đang dùng.
+# Check WLAN connection status of the current machine.
 netsh wlan show interfaces
 
-# Xem các mạng được hệ điều hành quét và liệt kê.
+# View networks scanned and listed by the OS.
 netsh wlan show networks mode=bssid
 
-# Kiểm tra IP và DNS theo giao diện đã được cấp quyền.
+# Check IP and DNS on authorized interfaces.
 ipconfig /all
 ~~~
 
-Các lệnh này không bảo đảm hiển thị đầy đủ RF evidence mà một WIDS chuyên dụng có, và hệ điều hành/driver có thể không trả mọi BSSID/PMF attribute. **Không dùng danh sách BSSID quanh máy để suy ra ai sở hữu hoặc ở phòng nào**. Việc scan mạng trong môi trường có quy định riêng vẫn phải tuân theo quyền và chính sách hạ tầng.
+These commands do not guarantee full RF visibility like dedicated WIDS, and OS/drivers may omit BSSID/PMF details. **Never use local BSSID lists to guess who owns an AP or which room it sits in.** Active scanning in regulated environments must obey infrastructure rules and permissions.
 
-Trên máy Linux được cấp phép, tùy môi trường có thể dùng:
+On an authorized Linux host, depending on environment:
 
 ~~~bash
-# Chỉ xem trạng thái Wi-Fi qua NetworkManager trên máy của bạn nếu có.
+# View Wi-Fi status via NetworkManager on your machine if available.
 nmcli device status
 nmcli device wifi list
 
-# Xem địa chỉ IP và tuyến của chính máy.
+# View local IP addresses and routes.
 ip address show
 ip route
 ~~~
 
-Không phải mọi máy Linux có NetworkManager hoặc card Wi-Fi hỗ trợ scan. Lệnh xem Wi-Fi có thể tạo quét thông thường theo cách driver quản lý; không tương đương thu thập toàn bộ gói hoặc cố ý thử xác thực AP lạ.
+Not every Linux system runs NetworkManager or a scan-capable Wi-Fi card. Viewing Wi-Fi lists triggers standard driver-managed scans—not full packet capture or attempting to authenticate against unfamiliar APs.
 
-### 14.7. Câu hỏi trả lời sau lab
+### 14.7. Post-lab analysis questions
 
-Viết bản phân tích một trang:
+Write a one-page analysis:
 
-1. Những event nào là **RF observation**, những event nào là **bằng chứng xác thực** hoặc **wired network link**?
-2. Có đủ căn cứ để gọi L01 là **rogue wired AP** chưa? Thiếu chứng cứ gì?
-3. L04 có chứng minh client bị chiếm quyền hay đang thử mật khẩu không? Những nguyên nhân lành tính nào đáng kiểm tra?
-4. L06 có nên bị WIPS tự ngắt ngay không? Ticket và ownership quyết định gì?
-5. Vì sao L10 và L11 nên gắn cùng asset ID nhưng vẫn lưu hai phiên kết nối riêng?
-6. Nếu L09 kéo dài, có thể nói "tầng 2 không có AP lạ" hay không?
-7. Đề xuất **một hành động containment hợp pháp, hạn chế tác động** cho CASE-B nếu onsite xác minh thiết bị không được cấp quyền.
-8. Tạo ma trận test **5 allow / 5 deny** cho Corporate/Guest/IoT/quarantine; không dùng kỹ thuật tấn công.
+1. Which events are **RF observations**, and which are **authentication evidence** or **wired network links**?
+2. Is there sufficient proof to call L01 a **wired rogue AP**? Which evidence is missing?
+3. Does L04 prove the client is compromised or password-spraying? What benign causes deserve checking?
+4. Should WIPS immediately disconnect L06? How do tickets and ownership govern this?
+5. Why should L10 and L11 share an asset ID while retaining two separate connection sessions?
+6. If L09 persists, can you claim “floor 2 has no unknown APs”?
+7. Propose **one lawful, low-impact containment action** for CASE-B if onsite checks confirm an unauthorized box.
+8. Build a **5 allow / 5 deny** test matrix across Corporate/Guest/IoT/quarantine without offensive techniques.
 
-## 15. Tình huống vận hành thực tế
+## 15. Practical operational scenarios
 
-### Tình huống A — Phòng họp xuất hiện nhiều SSID không có trong inventory
+### Scenario A — Conference floor sees surge of uninventoried SSIDs
 
-Sáng thứ Hai, WIDS tăng 40% số BSSID chưa nhận diện tại tầng hội nghị. Ban tổ chức đang có nhiều đoàn khách và hotspot cá nhân.
+Monday morning, WIDS reports a 40% jump in unrecognized BSSIDs on the conference floor. Multiple visitor delegations and personal hotspots are active.
 
-**Phân tích:** biến động số BSSID không tương đương 40% số thiết bị độc hại. Đối chiếu lịch sự kiện, vị trí sensor, SSID/security, cổng switch được cấp và phiên Corporate của thiết bị công ty. Nếu không có bằng chứng truy cập trái phép, phân loại observation và điều chỉnh baseline theo site. Không phát deauth đối với hotspot của khách.
+**Analysis:** a rise in BSSID count does not equal 40% malicious devices. Cross-check event calendars, sensor placement, SSID/security modes, active switchports, and corporate device sessions. Lacking unauthorized-access evidence, classify as expected observations and adjust site baselines. Never deauth visitor hotspots.
 
-### Tình huống B — AP giống Corp-Secure nhưng client không kết nối được
+### Scenario B — Lookalike Corp-Secure AP while clients fail to connect
 
-WIDS phát hiện BSSID không quản lý quảng bá Corp-Secure và một số laptop báo thông báo cảnh báo chứng chỉ khi thử kết nối.
+WIDS spots an unmanaged BSSID advertising Corp-Secure while several laptops pop certificate warnings when trying to join.
 
-**Phân tích:** cần điều tra khả năng impersonation, nhưng cũng kiểm tra CA/certificate server RADIUS và thay đổi profile của AP hợp lệ. Tại endpoint, yêu cầu **không bỏ qua cảnh báo chứng chỉ**, chỉ dùng cấu hình WLAN chính thức và báo nhóm IT. SOC/WLAN lưu RF evidence, kiểm tra managed controller, identity log và mức ảnh hưởng; không kết luận credential bị đánh cắp nếu không có bằng chứng.
+**Analysis:** investigate potential impersonation, while also checking RADIUS CA/server certificates and valid AP profile edits. Instruct endpoints **never to bypass certificate warnings**, stick to official WLAN configs, and report to IT. SOC/WLAN preserves RF evidence, inspects controllers, identity logs, and impact—never asserting credential theft without evidence.
 
-### Tình huống C — Máy in IoT dùng PSK chung vào VLAN production
+### Scenario C — IoT printer joins production VLAN via shared PSK
 
-Một máy in mới được nhân viên triển khai bằng shared PSK. NAC gán VLAN mặc định cho phép truy cập thêm các server production ngoài phạm vi in.
+Staff deploy a new printer using a shared PSK. NAC places it in a default VLAN allowing access to production servers beyond printing needs.
 
-**Phân tích:** rủi ro chính là **quyền mạng quá rộng**, dù máy in không cố tình tấn công. Đưa máy in vào quy trình onboarding, xác định owner và phiên bản firmware, đổi role/VLAN IoT phù hợp, siết firewall theo máy chủ in được phê duyệt và kiểm tra luồng in bình thường. Không chỉ thêm MAC máy in vào allowlist.
+**Analysis:** the core risk is **excessive network privilege**, even though the printer is benign. Bring the printer through onboarding, document owner and firmware, shift to a proper IoT role/VLAN, lock firewalls strictly to approved print servers, and verify printing works. Never just toss the printer MAC onto an allowlist.
 
-### Tình huống D — Hệ thống WIDS báo "deauth attack" sau nâng cấp AP
+### Scenario D — WIDS flags “deauth attack” after AP upgrade
 
-Sau cập nhật controller/firmware, một số client cũ rớt kết nối; số event disassociation tăng, và WIDS đặt nhãn cảnh báo.
+Following controller/firmware updates, older clients drop offline; disassociation events surge, and WIDS triggers an attack label.
 
-**Phân tích:** so PMF requirements, roaming/802.11r, channel management, driver client, RF load, RADIUS latency và change ticket. Nếu phát hiện thiết lập PMF yêu cầu khiến client không tương thích, cần kế hoạch xử lý thiết bị/SSID riêng được duyệt thay vì nới bảo mật toàn mạng tùy tiện. Không kết luận có AP lạ phát frame can thiệp khi chưa có dữ liệu.
+**Analysis:** inspect PMF mandates, 802.11r roaming, channel plans, client drivers, RF load, RADIUS latency, and change tickets. If required PMF locked out legacy clients, follow an approved exception/separate-SSID plan rather than weakening global security. Never declare rogue frame injection without corroborating data.
 
-### Tình huống E — Wi-Fi Guest truy cập được ứng dụng quản trị
+### Scenario E — Guest Wi-Fi reaches the management dashboard
 
-Firewall cho phép nhầm Guest VLAN tới dashboard quản trị. Một client chưa được quản lý dùng Guest SSID gọi được TCP/443 của dashboard.
+A firewall change accidentally permits Guest VLAN traffic to the admin dashboard. An unmanaged client on Guest SSID hits TCP/443 on the dashboard.
 
-**Phân tích:** lỗi phân đoạn xảy ra ngay cả khi AP hoàn toàn được quản lý và không có evil twin. Kiểm tra effective ACL/firewall/routing, thu hẹp role mạng, yêu cầu MFA/authorization ở dashboard, test guest→management bị deny và corporate admin→management vẫn hoạt động.
+**Analysis:** segmentation failed even though APs are fully managed with no evil twin present. Inspect effective ACLs/firewalls/routing, tighten network roles, enforce MFA/authorization on the dashboard, and test both guest→management deny and corporate-admin→management allow.
 
-### Tình huống F — Sensor không nhìn thấy hotspot ở băng 6 GHz
+### Scenario F — Sensors miss 6 GHz hotspots
 
-Một khu vực chuyển sang AP hỗ trợ 6 GHz nhưng RF sensor cũ chỉ có khả năng quét 2,4/5 GHz. Dashboard cho thấy "không có thiết bị mới".
+An area upgrades to 6 GHz APs while older RF sensors scan only 2.4/5 GHz. Dashboards show “zero new devices.”
 
-**Phân tích:** đây là **khoảng trống giám sát**; không có alert không có nghĩa không có AP mới. Kiểm kê hỗ trợ băng/kênh, cập nhật khảo sát coverage, firmware/hardware và kiểm thử bằng thiết bị test được cấp phép. Theo dõi metric sensor capability thay vì chỉ kiểm số event.
+**Analysis:** this is a **monitoring blind spot**; zero alerts never means zero new APs. Audit band/channel hardware support, update coverage surveys, upgrade sensors/firmware, and validate using authorized test devices. Track sensor-capability metrics instead of just event counts.
 
-### Tình huống G — Client được xem là "lạ" sau khi đổi MAC nhưng identity không đổi
+### Scenario G — Client flagged “unknown” after MAC change despite unchanged identity
 
-Laptop công ty thay địa chỉ MAC riêng cho một profile Wi-Fi, khiến SIEM tạo nhiều case unknown clients. RADIUS vẫn xác thực thiết bị bằng chứng chỉ quản lý hợp lệ.
+A corporate laptop rotates its private MAC for a Wi-Fi profile, prompting SIEM to open multiple unknown-client cases. RADIUS continues authenticating it smoothly via its valid managed certificate.
 
-**Phân tích:** cần cập nhật entity resolution theo **device certificate/session ID** và thời gian, không tự vô hiệu hóa MAC randomization để giảm alert. Lưu lý do gắn hai phiên cùng một asset; tránh gán dữ liệu theo chuỗi certificate subject không được xác minh.
+**Analysis:** update entity resolution to join on **device certificate/session ID** and timestamps, never disabling MAC randomization just to quiet alerts. Document why both sessions link to one asset; avoid joining on unverified certificate subject strings.
 
-### Tình huống H — Rogue AP nghi vấn xuất hiện đồng thời với cổng switch mới
+### Scenario H — Suspected rogue AP coincides with a new switchport
 
-WIDS thấy AP chưa duyệt gần phòng kỹ thuật; switch ở cùng tầng có một cổng mới nhận DHCP lease và một MAC lạ.
+WIDS spots an unapproved AP near a utility room; a floor switch simultaneously logs a newly active port receiving a DHCP lease and an unfamiliar MAC.
 
-**Phân tích:** đây là hai tín hiệu đáng ưu tiên nhưng chưa đủ để chứng minh cùng một thiết bị. NOC/onsite xác định cổng, thiết bị, uplink, VLAN và quyền kết nối. Nếu có bằng chứng AP không được duyệt nối vào production, áp wired NAC hoặc vô hiệu đúng port sau review tác động và phê duyệt; lưu log để kiểm tra lưu lượng đã đi qua trước khi xử lý.
+**Analysis:** these are high-priority leads, yet insufficient to prove they are one device. NOC/onsite must verify port, device, uplink, VLAN, and access rights. If confirmed an unauthorized box wired to production, enforce wired NAC or disable that exact port post-impact review and approval; preserve logs to audit prior traffic.
 
-## 16. Checklist triển khai và quản trị định kỳ
+## 16. Deployment and periodic governance checklist
 
-### 16.1. Inventory, phạm vi và quyền sở hữu
+### 16.1. Inventory, scope, and ownership
 
-- [ ] Mọi AP quản lý có serial/controller ID, site/tầng, BSSID theo radio, loại SSID và uplink port được kiểm kê.
-- [ ] Có quy trình bổ sung/xóa AP, BYOD/IoT, thiết bị nhà thầu và hotspot tạm thời.
-- [ ] Có danh sách SSID/security profile đã phê duyệt theo khu vực, cả Corporate, Guest, IoT và Management.
-- [ ] Quy trình thay controller/firmware/AP có cập nhật inventory, policy và detection.
-- [ ] Xác định ranh giới khu vực được phép thu thập/điều tra RF và chính sách dữ liệu cá nhân.
-- [ ] Inventory có owner, lần xác minh gần nhất, nguồn dữ liệu và thời gian hiệu lực.
+- [ ] Every managed AP has serial/controller ID, site/floor, per-radio BSSIDs, SSID types, and uplink port inventoried.
+- [ ] Workflows exist for adding/removing APs, BYOD/IoT, contractor gear, and temporary hotspots.
+- [ ] Approved SSID/security profiles documented per site across Corporate, Guest, IoT, and Management.
+- [ ] Controller/firmware/AP swap procedures update inventory, policy, and detections.
+- [ ] Defined boundaries for authorized RF collection/investigation and personal data policies.
+- [ ] Inventory tracks owners, last verification date, authoritative source, and validity periods.
 
-### 16.2. Hạ tầng WLAN và bảo mật kết nối
+### 16.2. WLAN infrastructure and connection security
 
-- [ ] Corporate WLAN dùng cơ chế xác thực/mã hóa phù hợp, kiểm tra certificate RADIUS ở client.
-- [ ] PKI/EAP-TLS hoặc phương thức Enterprise được duyệt có cấp/thu hồi certificate và kiểm soát identity.
-- [ ] Profile PMF, roaming, cipher/AKM và các ngoại lệ legacy được review có kiểm thử.
-- [ ] Guest/IoT/Quarantine tách mạng; default deny với các vùng production/management không được phép.
-- [ ] Wired switch port và cổng AP có NAC/port policy/802.1X phù hợp để giảm rogue wired AP.
-- [ ] Management plane AP/WLC/RADIUS/NAC/SIEM có RBAC, MFA khi phù hợp, audit và cập nhật bảo mật.
-- [ ] Đường DNS, DHCP, NAT/VPN, firewall và ứng dụng được kiểm tra độc lập với trạng thái kết nối Wi-Fi.
+- [ ] Corporate WLAN uses suitable auth/encryption with client-side RADIUS certificate validation.
+- [ ] PKI/EAP-TLS or approved Enterprise method maintains cert issuance/revocation and identity controls.
+- [ ] PMF, roaming, cipher/AKM profiles, and legacy exceptions reviewed with testing.
+- [ ] Guest/IoT/Quarantine isolated; default deny to unauthorized production/management zones.
+- [ ] Wired switchports and AP ports enforce NAC/port policies/802.1X to curb wired rogue APs.
+- [ ] AP/WLC/RADIUS/NAC/SIEM management plane enforces RBAC, MFA where appropriate, audits, and patching.
+- [ ] DNS, DHCP, NAT/VPN, firewalls, and apps verified independently of Wi-Fi link status.
 
-### 16.3. WIDS/WIPS và cảm biến
+### 16.3. WIDS/WIPS and sensors
 
-- [ ] Biết sensor nào quét băng/kênh nào, nơi đặt, chế độ và thời điểm quét.
-- [ ] Có RF survey và thử khả năng nhìn thấy AP test được cấp quyền, không chỉ dựa vào heartbeat.
-- [ ] Biết giới hạn khi theo dõi 6 GHz hoặc thiết bị đa radio/multi-link.
-- [ ] Rule phân biệt RF-only unknown AP, suspicious SSID impersonation và **confirmed rogue wired AP**.
-- [ ] Có correlation với controller, RADIUS/NAC, switch, DHCP, firewall và inventory.
-- [ ] Không coi MAC/OUI/SSID/RSSI là bằng chứng nhận diện tuyệt đối.
-- [ ] Không bật auto-deauth/jamming ngoài phạm vi được duyệt; ưu tiên containment tại hạ tầng sở hữu.
-- [ ] Có phát hiện sensor offline, thiếu kênh, queue đầy, parser lỗi và log trễ.
+- [ ] Know which bands/channels each sensor scans, physical placement, mode, and cadence.
+- [ ] Conducted RF surveys and tested visibility against authorized test APs, not solely heartbeats.
+- [ ] Documented limits monitoring 6 GHz or multi-radio/multi-link hardware.
+- [ ] Rules separate RF-only unknown APs, suspected SSID impersonation, and **confirmed wired rogue APs**.
+- [ ] Correlates with controllers, RADIUS/NAC, switches, DHCP, firewalls, and inventory.
+- [ ] Never treats MAC/OUI/SSID/RSSI as absolute identity proof.
+- [ ] Auto-deauth/jamming disabled outside authorized scope; containment favors owned infrastructure.
+- [ ] Detects offline sensors, missing channels, full queues, parser errors, and delayed logs.
 
-### 16.4. SIEM/SOC và phản ứng
+### 16.4. SIEM/SOC and response
 
-- [ ] Event có thời gian, sensor/site, loại observation, identity/session, role và nguồn chứng cứ.
-- [ ] Có event-time correlation, dedup, data-quality flag và evidence provenance.
-- [ ] Có rule theo khu vực/rủi ro, owner, ngoại lệ có thời hạn và kiểm thử false positive.
-- [ ] Các case phân biệt **observed, associated, authenticated, authorized, network reachable, compromised**.
-- [ ] Có quy trình đối chiếu owner, review tác động, phê duyệt containment và rollback.
-- [ ] Không tự chặn IP/MAC từ một RF alert đơn lẻ, đặc biệt khi endpoint hoặc VLAN dùng chung.
-- [ ] Có negative tests Guest→Management, IoT→Production và client thiếu chứng chỉ→Corporate.
-- [ ] Log MAC/location/identity được truy cập theo RBAC, giảm dữ liệu và giữ trong thời hạn cho phép.
-- [ ] Sau incident có postmortem, kiểm tra sensor gap, cải tiến rule và chính sách mạng.
+- [ ] Events capture timestamp, sensor/site, observation type, identity/session, role, and evidence source.
+- [ ] Implements event-time correlation, dedup, data-quality flags, and evidence provenance.
+- [ ] Rules scoped by site/risk, owner, expiring exceptions, and false-positive testing.
+- [ ] Cases distinguish **observed, associated, authenticated, authorized, network reachable, and compromised**.
+- [ ] Procedures cover owner checks, impact review, containment approval, and rollback.
+- [ ] Never auto-blocks IPs/MACs from one raw RF alert, especially on shared endpoints or VLANs.
+- [ ] Runs negative tests for Guest→Management, IoT→Production, and uncertified client→Corporate.
+- [ ] MAC/location/identity logs governed by RBAC, data minimization, and allowed retention.
+- [ ] Post-incidents trigger postmortems, sensor-gap checks, and rule/policy improvements.
 
-### 16.5. Sổ kiểm kê cảnh báo mẫu
+### 16.5. Sample alert catalog
 
-| Tên use case | Phạm vi | Dữ liệu bắt buộc | Owner | Action mặc định |
+| Use case | Scope | Mandatory data | Owner | Default action |
 | --- | --- | --- | --- | --- |
-| Unknown AP observed | RF tại site | BSSID/SSID, sensor, time, inventory | WLAN team | Case/triage, không radio containment |
-| Suspected SSID impersonation | Corporate SSID | RF profile, managed inventory, client evidence | WLAN + SOC | Điều tra, thông báo client theo policy |
-| Unapproved wired AP | LAN/uplink | Switch/NAC, physical mapping, VLAN, owner | Network + SOC | Review kiểm soát port có phê duyệt |
-| Unauthorized Corporate client | WLAN auth | RADIUS session, EAP result, NAC role, time | IAM/NAC + WLAN | Từ chối/quarantine theo policy |
-| BYOD/IoT unknown | Guest/IoT/Onboarding | Device ID/owner, role, firewall | Endpoint/IoT owner | Onboarding và quyền mạng tối thiểu |
-| WLAN security drift | AP/WLC config | Config diff, serial, change ticket | WLAN + Change mgmt | Điều chỉnh có kiểm soát |
-| Monitoring blind spot | Sensor/WLC exporter | Heartbeat, last event, scan capability | WLAN monitoring | Khôi phục telemetry, ghi vùng bị ảnh hưởng |
+| Unknown AP observed | Site RF | BSSID/SSID, sensor, time, inventory | WLAN team | Open case/triage; no radio containment |
+| Suspected SSID impersonation | Corporate SSID | RF profile, managed inventory, client evidence | WLAN + SOC | Investigate, warn clients per policy |
+| Unapproved wired AP | LAN/uplink | Switch/NAC, physical mapping, VLAN, owner | Network + SOC | Review port containment with approval |
+| Unauthorized Corporate client | WLAN auth | RADIUS session, EAP result, NAC role, time | IAM/NAC + WLAN | Reject/quarantine per policy |
+| Unknown BYOD/IoT | Guest/IoT/Onboarding | Device ID/owner, role, firewall | Endpoint/IoT owner | Onboard with least-privilege network rights |
+| WLAN security drift | AP/WLC config | Config diff, serial, change ticket | WLAN + Change mgmt | Controlled remediation |
+| Monitoring blind spot | Sensor/WLC exporter | Heartbeat, last event, scan capability | WLAN monitoring | Restore telemetry; document affected zone |
 
-## 17. Câu hỏi ôn tập
+## 17. Review questions
 
-**Câu 1.** WIDS phát hiện SSID Corp-Secure từ một BSSID không có trong inventory. Đã đủ kết luận đây là rogue AP cắm vào LAN công ty chưa?
+**Question 1.** WIDS detects Corp-Secure from an uninventoried BSSID. Is that enough to conclude a rogue AP is wired into the corporate LAN?
 
-*Gợi ý:* Chưa. Cần phân biệt tín hiệu RF với wired uplink đã xác minh; SSID/BSSID có thể trùng, bị giả hoặc từ AP hợp lệ chưa đồng bộ inventory.
+*Hint:* No. Separate RF signals from verified wired uplinks; SSIDs/BSSIDs can collide, be spoofed, or belong to a valid un-synced AP.
 
-**Câu 2.** Rogue AP, evil twin và neighbor AP khác nhau thế nào?
+**Question 2.** How do rogue AP, evil twin, and neighbor AP differ?
 
-*Gợi ý:* Rogue AP là AP không được cấp quyền, đặc biệt đáng lo khi nối mạng nội bộ; evil twin/impersonation tìm cách khiến client nhầm với mạng hợp lệ; neighbor AP có thể chỉ là mạng lân cận không liên quan.
+*Hint:* Rogue AP is an unapproved AP, especially risky if wired internally; evil twin/impersonation tries tricking clients into mistaking it for a trusted network; neighbor AP is an unrelated adjacent network.
 
-**Câu 3.** Vì sao số lượng MAC trong RF log có thể vượt số thiết bị vật lý?
+**Question 3.** Why can MAC counts in RF logs exceed physical device counts?
 
-*Gợi ý:* MAC randomization, nhiều radio/BSSID, adapter và roaming, cùng dữ liệu trùng do collector.
+*Hint:* MAC randomization, multiple radios/BSSIDs, multiple adapters, roaming, and collector duplicate sightings.
 
-**Câu 4.** Trong Corporate WLAN dùng 802.1X, dữ liệu nào giúp xác nhận một client có danh tính được cấp quyền?
+**Question 4.** On a Corporate WLAN using 802.1X, which records confirm a client holds an authorized identity?
 
-*Gợi ý:* RADIUS authentication result, certificate/identity đã được xác minh, NAC role và session time từ nguồn được tin cậy. Không chỉ BSSID, SSID hoặc địa chỉ MAC.
+*Hint:* RADIUS authentication result, verified certificate/identity, NAC role, and session timestamps from trusted sources—not BSSID, SSID, or MAC alone.
 
-**Câu 5.** PMF có ngăn được mọi AP phát SSID giả giống công ty không?
+**Question 5.** Does PMF stop all APs from broadcasting lookalike corporate SSIDs?
 
-*Gợi ý:* Không. PMF bảo vệ một số management frame khi phiên thỏa điều kiện; không xác thực SSID/beacon hoặc thay thế server certificate validation.
+*Hint:* No. PMF protects certain management frames under valid session states; it does not authenticate SSIDs/beacons or replace server certificate validation.
 
-**Câu 6.** Vì sao một RADIUS authentication failure không tự chứng minh client đang brute-force?
+**Question 6.** Why does a RADIUS authentication failure not automatically prove brute-force?
 
-*Gợi ý:* Có thể do chứng chỉ hết hạn, đồng hồ, cấu hình EAP, driver, roaming hoặc RADIUS service lỗi. Cần xem session history và nguyên nhân.
+*Hint:* Expired certificates, clock skew, EAP settings, drivers, roaming, or RADIUS outages cause failures too. Inspect session history and reason codes.
 
-**Câu 7.** Tại sao việc chỉ quét RF không đủ để xác định rogue AP đã vào VLAN production?
+**Question 7.** Why is RF scanning alone insufficient to prove a rogue AP entered the production VLAN?
 
-*Gợi ý:* RF observation không cho biết uplink; cần kiểm tra switch port, wired NAC, physical mapping, DHCP/firewall flow và zone.
+*Hint:* RF sightings do not reveal uplinks; inspect switchports, wired NAC, physical mapping, DHCP/firewall flows, and zones.
 
-**Câu 8.** Guest client đã kết nối thành công Guest SSID thì có được phép truy cập dashboard quản trị không?
+**Question 8.** Once a guest connects cleanly to the Guest SSID, are they permitted to access the management dashboard?
 
-*Gợi ý:* Không mặc định. Access control ở firewall/ACL/segmentation và quyền ứng dụng phải độc lập với việc association/authentication vào WLAN.
+*Hint:* Not by default. Firewall/ACL/segmentation and application authorization must enforce independently of WLAN association/authentication.
 
-**Câu 9.** Vì sao cần kiểm soát cả AP ở mạng dây và thiết bị Wi-Fi đầu cuối?
+**Question 9.** Why govern both wired-network ports and Wi-Fi endpoints?
 
-*Gợi ý:* AP không được phép cắm vào LAN có thể bỏ qua WLAN controller/NAC; client đã kết nối Corporate vẫn có thể gây rủi ro nếu role hoặc quyền ứng dụng sai.
+*Hint:* Unapproved APs plugged into the LAN bypass WLAN controllers/NAC; properly connected Corporate clients can still pose risks if roles or app rights are too broad.
 
-**Câu 10.** Một AP lạ xuất hiện mạnh RSSI ở phòng hội nghị. Có thể kết luận nó thuộc người ngồi gần sensor nhất không?
+**Question 10.** An unknown AP shows strong RSSI in a conference room. Can you conclude it belongs to the person nearest the sensor?
 
-*Gợi ý:* Không. RSSI phụ thuộc công suất/vật cản/đa đường/anten; không dùng nó làm bằng chứng danh tính hoặc vị trí chính xác.
+*Hint:* No. RSSI varies with power, obstacles, multipath, and antennas; never use it as identity proof or exact positioning.
 
-**Câu 11.** WIDS không gửi cảnh báo trong vài giờ. Có thể nói khu vực không có thiết bị lạ không?
+**Question 11.** WIDS fires zero alerts for hours. Can you state the area has zero unknown devices?
 
-*Gợi ý:* Chỉ khi đã xác nhận sensor/collector hoạt động và có coverage; "không có alert" không có nghĩa "không có sự kiện".
+*Hint:* Only once sensor/collector health and coverage are verified; “no alerts” does not equal “no events.”
 
-**Câu 12.** Vì sao không nên tự động phát deauth để chặn mọi hotspot lạ quanh trụ sở?
+**Question 12.** Why avoid auto-transmitting deauths to block every unfamiliar hotspot around headquarters?
 
-*Gợi ý:* Có thể làm gián đoạn mạng của bên thứ ba, vi phạm quy định và gây rủi ro an toàn; chỉ can thiệp trên hạ tầng và trong phạm vi được cấp quyền, ưu tiên network/identity containment.
+*Hint:* Risks disrupting third-party networks, breaking regulations, and causing outages; intervene solely within owned infrastructure/authority, favoring network/identity containment.
 
-**Câu 13.** Nếu client Wi-Fi được phép vào Corp VLAN nhưng API trả HTTP 403, nên sửa WLAN hay API?
+**Question 13.** If a Wi-Fi client reaches the Corp VLAN yet receives HTTP 403 from an API, should you fix the WLAN or the API?
 
-*Gợi ý:* Xác định trước tầng nào từ chối. HTTP 403 có thể là authorization ứng dụng đúng, không phải lỗi Wi-Fi.
+*Hint:* Identify the rejecting layer first. HTTP 403 may be working application authorization rather than a Wi-Fi bug.
 
-**Câu 14.** Vì sao một laptop có MAC mới nhưng EAP-TLS vẫn xác thực là cùng asset?
+**Question 14.** Why does a laptop with a rotated MAC still authenticate under EAP-TLS as the same asset?
 
-*Gợi ý:* Thiết bị có thể đổi MAC riêng, trong khi certificate/device identity được xác minh và quản lý ổn định theo session.
+*Hint:* The host rotated its private MAC while its verified certificate/device identity remained stable per session.
 
-**Câu 15.** Một client IoT kết nối mạng bằng PSK đúng nhưng cần truy cập database production. Được cấp quyền chưa?
+**Question 15.** An IoT client joins using the right PSK and needs the production database. Is it authorized?
 
-*Gợi ý:* Chưa. PSK/association không tương đương DB authorization hay firewall allow; chỉ mở luồng đã được duyệt.
+*Hint:* No. PSK/association does not grant DB authorization or firewall access; open only approved flows.
 
-**Câu 16.** Monitoring ở 2,4/5 GHz có đủ khi tổ chức bật 6 GHz không?
+**Question 16.** Is 2.4/5 GHz monitoring sufficient once the organization turns on 6 GHz?
 
-*Gợi ý:* Không thể khẳng định. Phải kiểm tra phần cứng/sensor, channel coverage, chế độ scanning, quy định radio và vùng phủ.
+*Hint:* Cannot be assumed. Verify sensor hardware, channel coverage, scan modes, radio regulations, and coverage footprints.
 
-**Câu 17.** Vì sao một sự kiện RF tại tầng 3 và một sự kiện switch cổng mới tại tầng 3 chưa đủ để kết luận cùng thiết bị?
+**Question 17.** Why are an RF sighting on floor 3 and a newly active switchport on floor 3 insufficient to prove they are the same box?
 
-*Gợi ý:* Chỉ có quan hệ thời gian/địa điểm, thiếu physical mapping đáng tin giữa BSSID và MAC uplink/port; cần xác minh asset/onsite hoặc controller.
+*Hint:* Time and floor proximity lack reliable physical mapping between BSSID and uplink MAC/port; verify via controller or onsite asset check.
 
-**Câu 18.** Dữ liệu nào cần giữ để điều tra mà không thu thập thông tin người dùng quá mức?
+**Question 18.** Which data should be retained for investigations without over-collecting user personal info?
 
-*Gợi ý:* Event time, nguồn sensor, identity đã xác minh khi cần, session/role/zone, rule/action, evidence ID; ẩn secret, giới hạn location/identity và retention.
+*Hint:* Event time, sensor source, verified identity when needed, session/role/zone, rule/action, evidence IDs; redact secrets and limit location/identity retention.
 
-## 18. Tổng kết
+## 18. Summary
 
-- **Monitoring thiết bị lạ** là bài toán **quan sát, xác minh danh tính, kiểm tra quyền và ranh giới mạng**, không chỉ liệt kê SSID hoặc MAC nhìn thấy trong không khí.
-- **Unknown không đồng nghĩa malicious**. Cần phân biệt managed AP, neighbor AP, rogue AP đã xác minh uplink, evil twin nghi vấn, unauthorized client, BYOD và IoT theo bằng chứng.
-- **WIDS/WIPS và RF sensor** cho thấy tín hiệu vô tuyến trong vùng phủ được thiết kế; muốn kết luận thiết bị đã vào LAN cần controller/NAC/RADIUS/switch/DHCP/firewall evidence phù hợp.
-- **SSID, BSSID, RSSI, OUI và MAC** có giới hạn định danh; MAC randomization, multi-radio, nhiều BSSID và roaming có thể tạo false positive. Ưu tiên **identity/session đã xác thực** khi cần quy nguồn.
-- **802.1X/EAP-TLS, WPA2/WPA3, kiểm tra certificate, PMF, VLAN/role và microsegmentation** là các lớp bảo vệ độc lập bổ trợ cho monitoring. PMF không tự chặn mọi SSID impersonation và kết nối Wi-Fi thành công không thay quyền ứng dụng.
-- **SIEM correlation** cần event time, source provenance, asset owner, session identity, network path, rule action và data-quality flags. Sensor im lặng có thể do coverage gap.
-- **Phản ứng an toàn** thường là quản lý tài khoản, NAC/quarantine, switch port, ACL hoặc kiểm tra onsite có phê duyệt trên hạ tầng tổ chức sở hữu; tránh tự ý deauth/jamming mạng của người khác.
-- **Vận hành liên tục** cần inventory có owner, baseline theo site, thử cả trường hợp allow/deny, cập nhật sensor khi thay băng tần/firmware, cảnh báo health, kiểm soát thay đổi và bảo vệ dữ liệu cá nhân.
-- **Kết quả tốt nhất** không phải số lượng "thiết bị lạ" bị chặn, mà là khả năng **phân biệt đúng rủi ro, kiểm chứng bằng chứng, giảm đường truy cập trái phép và duy trì tính sẵn sàng của WLAN hợp lệ**.
+- **Monitoring unknown devices** is an **observation, identity-verification, permission-checking, and network-boundary** discipline—not just listing overheard SSIDs or MACs.
+- **Unknown does not mean malicious.** Distinguish managed APs, neighbor APs, uplink-confirmed rogue APs, suspected evil twins, unauthorized clients, BYOD, and IoT via evidence.
+- **WIDS/WIPS and RF sensors** reveal radio signals within designed coverage; proving LAN entry requires matching controller/NAC/RADIUS/switch/DHCP/firewall evidence.
+- **SSID, BSSID, RSSI, OUI, and MAC** carry identification limits; MAC randomization, multi-radios, multi-BSSIDs, and roaming cause false positives. Prefer **verified identities/sessions** for attribution.
+- **802.1X/EAP-TLS, WPA2/WPA3, certificate checks, PMF, VLANs/roles, and microsegmentation** act as independent defensive layers alongside monitoring. PMF does not stop all SSID spoofing, and joining Wi-Fi never replaces app authorization.
+- **SIEM correlation** requires event time, source provenance, asset owners, session identities, network paths, rule actions, and data-quality flags. Silent sensors may reflect coverage gaps.
+- **Safe responses** rely on account governance, NAC/quarantine, switchports, ACLs, or approved onsite checks on owned infrastructure—never unauthorized deauth/jamming of external networks.
+- **Continuous operations** require owned inventory, site baselines, allow/deny testing, sensor updates across bands/firmware, health alerts, change control, and personal data protection.
+- **The best outcome** is not the count of blocked “unknown devices,” but accurately **distinguishing real risk, verifying evidence, closing unauthorized paths, and sustaining availability for legitimate WLAN users**.

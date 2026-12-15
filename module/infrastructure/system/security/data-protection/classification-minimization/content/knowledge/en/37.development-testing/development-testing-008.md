@@ -1,12 +1,12 @@
-# Snapshot cleanup — Dọn dẹp bản chụp dữ liệu trong Development và testing
+# Snapshot cleanup — Cleaning up data snapshots in Development and testing
 
-## 1. Snapshot cleanup là gì?
+## 1. What is snapshot cleanup?
 
-**Snapshot cleanup** là quy trình **xác định, đánh giá, hạn chế truy cập, xóa hoặc cho hết hạn các bản chụp dữ liệu/trạng thái** không còn cần thiết, đồng thời bảo toàn những snapshot còn mục đích hoặc nghĩa vụ lưu giữ hợp lệ. Trong bối cảnh development và testing, snapshot có thể chứa toàn bộ hoặc một phần database, filesystem, container volume, virtual machine, bộ kết quả kiểm thử, notebook, test failure artifacts hoặc dữ liệu được sao từ production.
+**Snapshot cleanup** is the process of **identifying, evaluating, restricting access to, deleting, or expiring data/state snapshots** that are no longer needed, while preserving snapshots that retain a valid purpose or retention obligation. In development and testing, snapshots can hold all or part of a database, filesystem, container volume, virtual machine, test result set, notebook, test failure artifact, or data copied from production.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, snapshot cleanup không chỉ nhằm tiết kiệm dung lượng. Nó bảo đảm việc **phân loại, xác định mục đích, giảm dữ liệu được sao chép, giới hạn quyền, áp retention, xóa dữ liệu và bảo vệ bản sao/log/test data xuyên suốt vòng đời**.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, snapshot cleanup is not merely about saving disk space. It ensures **classification, purpose specification, reduction of copied data, permission boundaries, retention enforcement, deletion, and protection of copies/logs/test data across the entire lifecycle**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Production orders DB
@@ -18,142 +18,142 @@ Production orders DB
    -> cloud backup / device sync
 ~~~
 
-Xóa snapshot ban đầu chưa chắc xóa dữ liệu đã được restore vào test database, hoặc các exports, volumes, logs và backup khác. Ngược lại, một snapshot có vẻ “cũ” có thể đang được dùng trong disaster recovery, điều tra hoặc tái hiện một regression được phê duyệt. Vì vậy **đủ điều kiện cleanup** là quyết định dựa trên purpose, dependency, retention và hold, không chỉ ngày tạo.
+Deleting the initial snapshot does not automatically delete data restored into a test database, or other exports, volumes, logs, and backups. Conversely, an apparently “old” snapshot might still support disaster recovery, an investigation, or an approved regression reproduction. Therefore **cleanup eligibility** is a decision based on purpose, dependencies, retention, and holds—not creation date alone.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt snapshot, backup, clone, image, checkpoint, test artifact và export.
-2. Kiểm kê snapshot trên cloud, database, máy developer, CI/CD, Kubernetes và hệ thống AI.
-3. Đánh giá **purpose, owner, classification, environment, tenant, retention, hold và dependencies** trước khi xóa.
-4. Thiết kế snapshot lifecycle để hạn chế phát sinh bản sao dữ liệu production trong dev/test.
-5. Xóa snapshot đúng phạm vi và xử lý parent/child, reference counting, clones, versions và shared storage.
-6. Ngăn pipeline, restore, replay hoặc lịch snapshot tự tạo lại dữ liệu đã bị xóa hợp lệ.
-7. Viết manifest, policy as code, pseudo-orchestrator và quy trình kiểm chứng per target.
-8. Kiểm thử cleanup không xóa nhầm backup/chứng cứ của mục đích đang hoạt động.
-9. Bảo vệ quyền truy cập, encryption keys, audit và dữ liệu nằm trong snapshots.
-10. Xây runbook cho snapshot bị quên, snapshot chứa PII, xóa nhầm và phục hồi đúng chính sách.
+1. Distinguish snapshots, backups, clones, images, checkpoints, test artifacts, and exports.
+2. Inventory snapshots across cloud services, databases, developer machines, CI/CD, Kubernetes, and AI systems.
+3. Evaluate **purpose, owner, classification, environment, tenant, retention, holds, and dependencies** prior to deletion.
+4. Design snapshot lifecycles to curb production data copies in dev/test.
+5. Delete snapshots strictly within scope and handle parent/child links, reference counting, clones, versions, and shared storage.
+6. Prevent pipelines, restores, replays, or scheduled jobs from recreating validly deleted data.
+7. Write manifests, policy as code, pseudo-orchestrators, and per-target verification workflows.
+8. Test that cleanup never accidentally deletes backups/evidence tied to active purposes.
+9. Protect access permissions, encryption keys, audits, and data residing inside snapshots.
+10. Build runbooks for forgotten snapshots, snapshots containing PII, accidental deletions, and policy-compliant recovery.
 
-### 1.2. Phạm vi bài
+### 1.2. Lesson scope
 
-Bài tập trung vào **snapshot cleanup trong phát triển và kiểm thử**, không thay toàn bộ chiến lược data backup/disaster recovery. Những snapshot cần bảo toàn cho DR, business continuity, records hoặc legal hold phải theo policies riêng. Khi nói “xóa” cần chỉ rõ **xóa tham chiếu logic**, **xóa phiên bản/tệp hiện hành**, **thu hồi blocks/bytes vật lý theo backend**, hay **xóa khả năng giải mã**; các trạng thái này không giống nhau.
+This lesson focuses on **snapshot cleanup in development and testing**, and does not replace the full data backup/disaster recovery strategy. Snapshots preserved for DR, business continuity, records management, or legal holds must follow dedicated policies. When speaking of “deletion,” distinguish **removing a logical reference**, **deleting the current version/file**, **reclaiming physical blocks/bytes per backend**, and **destroying decryption capability**; these states are not equivalent.
 
-## 2. Các kiểu snapshot cần phân biệt
+## 2. Snapshot types to distinguish
 
-| Loại | Ví dụ | Nơi tồn tại | Rủi ro |
+| Type | Example | Where it lives | Risk |
 |---|---|---|---|
-| **Database snapshot** | Managed DB snapshot/PITR point | DB service/object backend | Chứa full records và log lịch sử |
-| **Database dump** | `pg_dump`, SQL/CSV/Parquet export | Local, bucket, CI artifact | Bản sao độc lập, dễ phát tán |
-| **Filesystem snapshot** | Copy-on-write volume/filesystem | Workstation, NAS, cloud disk | Còn file đã xóa khỏi current view |
-| **VM snapshot/image** | VM disk/memory image | Hypervisor/cloud account | Có thể chứa credentials, memory/secrets |
-| **Container volume snapshot** | Snapshot DB volume của test stack | Container host/cloud volume | Không mất khi container dừng |
-| **Container image layer** | Image chứa fixtures/files | Registry/cache/worker | Layer cũ còn sau build mới |
-| **Kubernetes VolumeSnapshot** | CSI snapshot PVC | Cluster/storage provider | Còn phụ thuộc snapshot content/retention |
-| **CI test snapshot** | Golden output, HAR, test-report attachment | CI artifact store | Có thể chứa response body/token |
-| **UI snapshot** | Screenshot, visual regression baseline | Repo, image storage | Lộ thông tin trên màn hình |
-| **IDE/debug snapshot** | Heap dump, profiler trace, notebook output | Local workspace/tool cache | Raw memory/data và secrets |
+| **Database snapshot** | Managed DB snapshot/PITR point | DB service/object backend | Contains full records and historical logs |
+| **Database dump** | `pg_dump`, SQL/CSV/Parquet export | Local disk, bucket, CI artifact | Independent copy, easy to disseminate |
+| **Filesystem snapshot** | Copy-on-write volume/filesystem | Workstation, NAS, cloud disk | Retains files deleted from current view |
+| **VM snapshot/image** | VM disk/memory image | Hypervisor/cloud account | May contain credentials, memory/secrets |
+| **Container volume snapshot** | Snapshot of test-stack DB volume | Container host/cloud volume | Survives container shutdown |
+| **Container image layer** | Image containing fixtures/files | Registry/cache/worker | Old layers persist after new builds |
+| **Kubernetes VolumeSnapshot** | CSI snapshot of a PVC | Cluster/storage provider | Depends on `VolumeSnapshotContent`/retention |
+| **CI test snapshot** | Golden output, HAR, test-report attachment | CI artifact store | May hold response bodies/tokens |
+| **UI snapshot** | Screenshot, visual regression baseline | Repo, image storage | Exposes on-screen information |
+| **IDE/debug snapshot** | Heap dump, profiler trace, notebook output | Local workspace/tool cache | Raw memory/data and secrets |
 | **Analytics/ML snapshot** | Training/evaluation snapshot, feature export | Lakehouse/notebook/model registry | Record linkage, long retention |
-| **RAG/vector snapshot** | Chunk/index backup | Vector DB/object store | Chunks/embedding/metadata còn tồn tại |
-| **Application checkpoint** | State file, queue consumer checkpoint | Staging/event systems | Có thể tái tạo records đã xóa |
-| **Backup/archive** | Restore point, immutable archive | DR vault/provider | Nghĩa vụ lưu riêng |
+| **RAG/vector snapshot** | Chunk/index backup | Vector DB/object store | Chunks/embeddings/metadata persist |
+| **Application checkpoint** | State file, queue consumer checkpoint | Staging/event systems | Can replay/recreate deleted records |
+| **Backup/archive** | Restore point, immutable archive | DR vault/provider | Separate retention obligations |
 
-### 2.1. Snapshot không có định nghĩa chung ở mọi nền tảng
+### 2.1. “Snapshot” has no universal definition across platforms
 
-“Snapshot” có thể là metadata tham chiếu các data blocks dùng chung, copy-on-write chain, một full copy, incremental change set hoặc bản chụp trạng thái ứng dụng. **Không được suy rằng xóa một snapshot sẽ thu hồi ngay mọi byte**, cũng không suy rằng mọi snapshot có khả năng restore độc lập.
+A “snapshot” may be metadata referencing shared data blocks, a copy-on-write chain, a full copy, an incremental changeset, or an application state capture. **Never assume deleting a snapshot immediately reclaims all bytes**, nor assume every snapshot can restore independently.
 
-### 2.2. Một snapshot có thể chứa cả dữ liệu và quyền truy cập
+### 2.2. A snapshot can hold both data and access credentials
 
-VM/disk snapshots hoặc heap dumps có thể chứa `.env`, private keys, database credentials, cookies, session tokens, query results và log files. Do đó classification của snapshot thường phải phản ánh **dữ liệu nhạy cảm nhất có khả năng chứa trong đó**, chưa thể gắn nhãn “Internal” chỉ vì nó thuộc môi trường staging.
+VM/disk snapshots or heap dumps can hold `.env` files, private keys, database credentials, cookies, session tokens, query results, and log files. Accordingly, a snapshot's classification must reflect **the most sensitive data it could contain**, never labeled “Internal” solely because it belongs to staging.
 
-### 2.3. “Golden snapshot” không phải luôn là dữ liệu giả
+### 2.3. A “golden snapshot” is not always fake data
 
-Một golden test fixture có thể đã bắt đầu bằng dữ liệu production rồi mask vài trường. Phải có provenance và kiểm tra khả năng liên kết. Screenshot hoặc HAR chứa synthetic usernames vẫn có thể mang **token thật** nếu test dùng credential production.
+A golden test fixture may have started from production data with a few fields masked. Require provenance and linkability checks. Even a screenshot or HAR with synthetic usernames can still carry **real tokens** if the test used production credentials.
 
-## 3. Snapshot, backup, clone và checkpoint khác nhau
+## 3. Snapshots, backups, clones, and checkpoints differ
 
-| Đối tượng | Mục đích điển hình | Điều cần kiểm tra trước cleanup |
+| Object | Typical purpose | What to check before cleanup |
 |---|---|---|
-| Snapshot test | Tái tạo trạng thái cho một test/release | Test còn active, owner, retention |
-| Snapshot phục hồi | Khôi phục dịch vụ | Recovery objectives, dependency chain |
-| Clone | Môi trường có logical copy riêng | Có consumer active? Đã phát sinh dữ liệu mới? |
-| Backup | Phục hồi sau lỗi/mất dữ liệu | Chính sách DR, immutability, legal hold |
-| Checkpoint | Resume pipeline/job | Job còn chạy? Replay cần dữ liệu cũ? |
-| Export | Truyền dữ liệu sang công cụ/người nhận khác | Recipient, link, downloaded copies |
-| Cache | Tăng tốc xử lý/hiển thị | TTL, invalidation và dữ liệu có thể tái tạo |
-| Test evidence | Giải thích lỗi build/regression | Có cần giữ bản gốc hay chỉ minimal metrics? |
+| Test snapshot | Reproduce state for a test/release | Test still active, owner, retention |
+| Recovery snapshot | Restore service | Recovery objectives, dependency chain |
+| Clone | Environment with separate logical copy | Active consumers? New data written? |
+| Backup | Recovery after failure/data loss | DR policy, immutability, legal holds |
+| Checkpoint | Resume pipeline/job | Job still running? Replay needs old data? |
+| Export | Transfer data to another tool/recipient | Recipients, links, downloaded copies |
+| Cache | Speed up processing/rendering | TTL, invalidation, regenerable data |
+| Test evidence | Explain build/regression failure | Keep raw copy or minimal metrics only? |
 
-### 3.1. Snapshot cũ không đồng nghĩa không cần
+### 3.1. An old snapshot is not automatically unneeded
 
-Một mốc chụp trước khi migration lớn có thể đang là rollback point đã duyệt. Một snapshot debug sau khi bug đã đóng có thể không còn mục đích, nhưng nếu liên quan sự cố đang điều tra thì có thể phải giữ bằng cơ chế evidence riêng. Cần **owner + decision + retention**, không chỉ nhãn `old`.
+A snapshot taken before a major migration may be an approved rollback point. A debug snapshot after a bug is closed may no longer have a purpose, yet if tied to an active incident investigation, it may require retention under a separate evidence mechanism. Require **owner + decision + retention**, never just an `old` label.
 
-### 3.2. Clone đã thay đổi cần xử lý như tài sản riêng
+### 3.2. Modified clones must be treated as separate assets
 
-Một DB clone có thể bắt đầu từ snapshot nguồn nhưng nhận migrations, writes và test results. Xóa snapshot nguồn không tự xóa clone; xóa clone chưa chắc giải phóng các snapshots mà clone tham chiếu. Copy inventory và lifecycle phải tách các đối tượng.
+A DB clone may start from a source snapshot yet accumulate migrations, writes, and test results. Deleting the source snapshot does not delete the clone; deleting the clone does not necessarily free snapshots the clone referenced. Copy inventories and lifecycles must track them separately.
 
-### 3.3. Cleanup khác retention policy enforcement
+### 3.3. Cleanup differs from retention policy enforcement
 
-Một job dọn snapshot chạy hằng ngày không tự xác định được mỗi object có quyền xóa hay không. **Retention policy** là điều kiện/ngoại lệ; **cleanup worker** là cơ chế thực thi trong scope; **verification** là bước chứng minh kết quả.
+A daily snapshot cleanup job cannot decide on its own whether each object is eligible for deletion. **Retention policy** defines conditions/exceptions; the **cleanup worker** executes within scope; **verification** proves the result.
 
-## 4. Mục đích của snapshot trong development/testing
+## 4. Purposes of snapshots in development/testing
 
-### 4.1. Những mục đích có thể hợp lệ
+### 4.1. Potentially valid purposes
 
-- Tái hiện lỗi phức tạp theo một case có owner.
-- Kiểm tra migration và rollback trong một khoảng triển khai đã duyệt.
-- Kiểm thử khôi phục, chaos testing hoặc availability trên dữ liệu synthetic.
-- Tạo baseline cho visual regression bằng tài khoản giả.
-- Kiểm tra data contracts, schema/feature flags và backward compatibility.
-- Đo hiệu năng trên dataset tổng hợp đủ mô phỏng distribution.
-- Tái hiện bug bảo mật với synthetic secrets/actors.
-- Giữ evidence cho một incident hoặc obligation cụ thể trong kho được bảo vệ.
+- Reproducing a complex bug under an owned case.
+- Validating migrations and rollbacks within an approved deployment window.
+- Testing recovery, chaos scenarios, or availability on synthetic data.
+- Establishing visual regression baselines using fake accounts.
+- Testing data contracts, schema/feature flags, and backward compatibility.
+- Measuring performance on a synthetic dataset modeling target distributions.
+- Reproducing security bugs with synthetic secrets/actors.
+- Preserving evidence for a specific incident or obligation in a protected vault.
 
-### 4.2. Những lý do yếu hoặc không đủ
+### 4.2. Weak or insufficient rationales
 
-- “Có thể sau này sẽ dùng lại”.
-- “Đội trước để lại nên cứ giữ”.
-- “Chi phí storage chưa đáng kể”.
-- “Đã mã hóa rồi thì retention không quan trọng”.
-- “Tên file có chữ sanitized nên chắc an toàn”.
-- “Để toàn bộ production data trên laptop để debug tiện hơn”.
-- “Cứ xóa hết snapshots trên 30 ngày vì không query”.
+- “We might need it again later.”
+- “The previous team left it here, so keep it.”
+- “Storage costs are negligible.”
+- “It's encrypted, so retention doesn't matter.”
+- “The filename says `sanitized`, so it's probably safe.”
+- “Keeping all production data on a laptop makes debugging easier.”
+- “Just delete every snapshot older than 30 days because nobody queried it.”
 
-**Mục đích phải có phạm vi, chủ sở hữu và điều kiện kết thúc**. Nếu không thể xác định mục đích, ghi `REVIEW_REQUIRED` hoặc áp biện pháp hạn quyền tạm thời; không đoán giữ vĩnh viễn cũng không tự xóa dữ liệu có thể đang hold.
+**Every purpose must have scope, an owner, and an end condition**. When purpose cannot be determined, record `REVIEW_REQUIRED` or apply temporary access restrictions—never guess at keeping forever or blindly delete data that might be under a hold.
 
-## 5. Data classification và ma trận necessity cho snapshot
+## 5. Data classification and necessity matrix for snapshots
 
-Một snapshot có thể là **container dữ liệu đa loại**. Cần xem những records/fields thực sự được chụp và có thể giảm gì trước khi tạo snapshot.
+A snapshot can be a **multi-category data container**. Inspect which records/fields are actually captured and what can be minimized before taking the snapshot.
 
-| Data category | Dùng trong test? | Phương án ưu tiên | Điều cần cảnh giác |
+| Data category | Needed in tests? | Preferred approach | Watch out for |
 |---|---|---|---|
-| Customer name/email | Thường không | Synthetic unique identities | Masked values vẫn linkable |
-| Phone/address | Chỉ test validation/flow | Dummy/sandbox contacts | Không gửi SMS/parcel thật |
-| Transaction IDs | Khi kiểm concurrency | Synthetic IDs | Stable IDs có thể join |
-| Order events | Test state transitions | Deterministic event fixtures | Old events có thể replay |
-| Payment tokens | Không dùng token production | Sandbox/payment stubs | Token trong images/logs |
-| Access tokens/secrets | Không | Test secret đã vô hiệu | Memory/core dumps vẫn nhạy cảm |
-| Session cookies | Test auth | Synthetic isolated sessions | HAR/headers chứa cookie |
-| SQL schema/indexes | Thường có | Schema-only export | SQL comments hoặc seeds chứa PII |
-| Histograms/performance stats | Có khi cần | Approved aggregated statistics | Rare cohorts có thể nhận diện |
-| Support chat/free text | Thường không | Synthetic content | Regex mask dễ bỏ sót |
-| ML training records | Theo case nghiên cứu duyệt | Synthetic/approved benchmark | Model snapshots, embeddings còn copies |
-| Audit/evidence | Chỉ khi authorized | Minimal protected metadata | Không dump toàn vụ việc |
+| Customer name/email | Usually no | Synthetic unique identities | Masked values remain linkable |
+| Phone/address | Only for validation/flow tests | Dummy/sandbox contacts | Never send real SMS/parcels |
+| Transaction IDs | When testing concurrency | Synthetic IDs | Stable IDs enable joins |
+| Order events | Testing state transitions | Deterministic event fixtures | Old events can replay |
+| Payment tokens | Never use prod tokens | Sandbox/payment stubs | Tokens inside images/logs |
+| Access tokens/secrets | No | Disabled test secrets | Memory/core dumps remain sensitive |
+| Session cookies | Testing auth | Synthetic isolated sessions | HAR/headers holding cookies |
+| SQL schema/indexes | Often yes | Schema-only export | SQL comments or seeds holding PII |
+| Histograms/perf stats | Sometimes needed | Approved aggregated stats | Rare cohorts can identify individuals |
+| Support chat/free text | Usually no | Synthetic content | Regex masking easily misses PII |
+| ML training records | Approved research cases | Synthetic/approved benchmarks | Model snapshots, embeddings keep copies |
+| Audit/evidence | Only when authorized | Minimal protected metadata | Never dump an entire incident |
 
-### 5.1. Ưu tiên giảm dữ liệu **trước khi chụp**
+### 5.1. Minimize data **before taking the snapshot**
 
-Một snapshot full database có hàng trăm cột nhạy cảm nhưng test chỉ cần phân phối số dòng theo tháng là quá mức. Nếu nền tảng hỗ trợ, tạo **test dataset projection có filter và transformation trong vùng được bảo vệ**, rồi snapshot dataset đã giảm dữ liệu. Không kéo bản raw về máy dev rồi mới mask.
+Taking a full database snapshot with hundreds of sensitive columns when tests need only monthly row-count distributions is excessive. Where supported, build a **filtered and transformed test dataset projection inside a protected zone**, then snapshot that minimized dataset. Never pull raw data to a dev machine to mask afterward.
 
-### 5.2. Tránh coi de-identification là mặc định an toàn
+### 5.2. Avoid treating de-identification as safe by default
 
-Xóa email nhưng giữ customer ID, địa điểm hiếm, timestamp chi tiết và event chain vẫn có thể cho phép tái nhận diện. Một output chỉ được gọi anonymized khi đã đánh giá theo threat model; nếu chưa, tiếp tục áp classification/retention.
+Dropping email while keeping customer ID, rare locations, granular timestamps, and event chains can still permit re-identification. An output is anonymous only after evaluation against a threat model; otherwise, continue enforcing classification and retention.
 
-### 5.3. Synthetic data còn cần kịch bản phù hợp
+### 5.3. Synthetic data still needs realistic scenarios
 
-Snapshot synthetic cho integration tests nên bao phủ NULL, duplicate keys, timezones, stale versions, race conditions, RLS/tenant scopes và retention holds. Một bản snapshot chứa nhiều production rows không tự giúp test tốt hơn bộ fixture nhỏ có expected outcomes rõ.
+Synthetic snapshots for integration tests should cover NULLs, duplicate keys, timezones, stale versions, race conditions, RLS/tenant scopes, and retention holds. A snapshot packed with production rows does not inherently test better than a compact fixture with clear expected outcomes.
 
-## 6. Threat model: snapshot không còn thuộc “một hệ thống”
+## 6. Threat model: snapshots no longer belong to “one system”
 
-### 6.1. Những đường rủi ro
+### 6.1. Risk paths
 
 ~~~mermaid
 flowchart LR
@@ -168,35 +168,35 @@ flowchart LR
   G --> J["Restore/replay paths"]
 ~~~
 
-### 6.2. Các actor và quyền
+### 6.2. Actors and permissions
 
-| Actor | Có thể làm gì | Rủi ro |
+| Actor | Capabilities | Risk |
 |---|---|---|
-| Developer | Tạo/restore snapshot trong test env | Vô ý sao production hoặc chia sẻ |
-| CI/CD runner | Tạo artifact/test snapshot tự động | Bản sao nằm trong long-lived artifacts |
-| DBA/cloud admin | Snapshot DB và restore rộng | Quyền cao, tenant scope quá lớn |
-| Platform operator | Delete snapshot/volume/storage | Xóa nhầm DR chain hoặc legal hold |
-| Support engineer | Tải file reproducer | Upload vào ticket/chat/SaaS |
-| ML engineer | Cache dataframes/checkpoints | Training snapshots tồn tại dài |
-| External vendor | Nhận bản sao snapshot hoặc log | Retention/subprocessors khác |
-| Attacker | Truy cập workstation, CI hoặc storage | Khôi phục PII/secrets từ old snapshots |
+| Developer | Create/restore snapshots in test env | Accidentally copying production or sharing |
+| CI/CD runner | Auto-create artifacts/test snapshots | Copies persisting in long-lived artifacts |
+| DBA/cloud admin | Snapshot DBs and restore broadly | High privilege, overly broad tenant scope |
+| Platform operator | Delete snapshots/volumes/storage | Accidentally deleting DR chains or legal holds |
+| Support engineer | Download reproducer files | Uploading to tickets/chat/SaaS |
+| ML engineer | Cache dataframes/checkpoints | Long-lived training snapshots |
+| External vendor | Receive snapshot copies or logs | Different retention/subprocessors |
+| Attacker | Access workstation, CI, or storage | Recovering PII/secrets from old snapshots |
 
-### 6.3. Mối đe dọa điển hình
+### 6.3. Typical threats
 
-1. Snapshot production được dùng trong QA không có quyền tương đương.
-2. Snapshot chứa decrypted secrets còn trong disk blocks/heap dumps.
-3. Snapshot test lưu lâu hơn mục đích hoặc dự án đã đóng.
-4. Delete snapshot khiến DR/rollback mất một restore point bắt buộc.
-5. Delete logical snapshot nhưng dependent clone/version vẫn còn.
-6. Script cleanup dùng wildcard xóa nhầm tenant/project khác.
-7. Restore snapshot cũ hồi sinh dữ liệu đã bị xóa hợp lệ.
-8. CI artifact hoặc visual snapshot vô tình công bố PII trong PR.
-9. Snapshot được chia sẻ ra ngoài nhưng không có recipient register.
-10. Audit cleanup copy raw snapshot “để làm bằng chứng”.
+1. A production snapshot used in QA without equivalent access controls.
+2. Snapshots containing decrypted secrets surviving in disk blocks/heap dumps.
+3. Test snapshots retained past their purpose or after project closure.
+4. Snapshot deletion breaking a mandatory DR/rollback restore point.
+5. Logical snapshot deletion leaving dependent clones/versions intact.
+6. Cleanup script wildcards deleting another tenant's or project's data.
+7. Restoring an old snapshot resurrecting validly deleted data.
+8. CI artifacts or visual snapshots inadvertently publishing PII in a PR.
+9. Snapshots shared externally with no recipient register.
+10. Cleanup audits copying the raw snapshot “as proof.”
 
-## 7. Inventory: biết snapshot nào ở đâu, thuộc ai và phụ thuộc gì
+## 7. Inventory: knowing which snapshots exist, who owns them, and what depends on them
 
-### 7.1. Metadata tối thiểu
+### 7.1. Minimum metadata
 
 ~~~yaml
 snapshot_asset:
@@ -226,24 +226,24 @@ snapshot_asset:
   status: active
 ~~~
 
-YAML là **schema quản trị minh họa**, không phải API cloud/Kubernetes/DB trực tiếp. Snapshot refs và object names có thể vẫn là dữ liệu nội bộ nhạy cảm, cần giới hạn quyền và retention cho registry.
+This YAML is an **illustrative governance schema**, not a direct cloud/Kubernetes/DB API. Snapshot refs and object names can still be sensitive internal data, requiring restricted permissions and retention on the registry itself.
 
-### 7.2. Nguồn discovery
+### 7.2. Discovery sources
 
-- Cloud provider inventory, tags và snapshot listing APIs.
-- Database system catalogs, managed DB snapshot/PITR config.
-- Kubernetes CSI VolumeSnapshots/PVC bindings và cloud volumes.
-- CI pipeline artifacts, build retention, test reports.
-- Docker/Podman volumes và container image registries.
-- IDE/DB client/notebook workspace file inventories **trong phạm vi được phép**.
-- Object versioning, lifecycle, replication và DR vaults.
-- Tickets/approval records, export/recipient registers và data lineage.
+- Cloud provider inventories, tags, and snapshot listing APIs.
+- Database system catalogs, managed DB snapshot/PITR configs.
+- Kubernetes CSI `VolumeSnapshots`/PVC bindings and cloud volumes.
+- CI pipeline artifacts, build retention settings, and test reports.
+- Docker/Podman volumes and container image registries.
+- IDE/DB client/notebook workspace file inventories **within authorized scope**.
+- Object versioning, lifecycle rules, replication, and DR vaults.
+- Tickets/approval records, export/recipient registers, and data lineage.
 
-### 7.3. Bản đồ phải có “unknown” và “external”
+### 7.3. The map must include “unknown” and “external”
 
-Inventory không thể tự khẳng định phát hiện mọi downloaded CSV, local disk image hoặc file được gửi ngoài. Khi chưa đủ thông tin, ghi `UNKNOWN_NEEDS_REVIEW` hoặc `RECIPIENT_CONFIRMATION_PENDING`, không coi chưa tìm thấy = không tồn tại.
+An inventory cannot claim to discover every downloaded CSV, local disk image, or externally sent file. When information is incomplete, record `UNKNOWN_NEEDS_REVIEW` or `RECIPIENT_CONFIRMATION_PENDING`—never equate “not found” with “does not exist.”
 
-## 8. Snapshot lifecycle: từ tạo, chia sẻ, dùng đến xóa
+## 8. Snapshot lifecycle: from creation, sharing, and use to deletion
 
 ~~~mermaid
 flowchart TD
@@ -264,7 +264,7 @@ flowchart TD
   M --> N["Case closed for declared scope"]
 ~~~
 
-### 8.1. Các trạng thái hữu ích
+### 8.1. Useful states
 
 ~~~text
 ACTIVE
@@ -282,34 +282,34 @@ VERIFIED_FOR_DECLARED_SCOPE
 FAILED_NEEDS_RECONCILIATION
 ~~~
 
-Một snapshot có thể hợp lệ cần giữ thêm nhưng phải đặt trong restricted storage. `RETAINED_WITH_REASON` khác `DELETED`; không gộp số liệu.
+A snapshot may legitimately require continued retention, yet must be moved to restricted storage. `RETAINED_WITH_REASON` differs from `DELETED`; never conflate their counts.
 
-### 8.2. TTL phải từ policy có thẩm quyền
+### 8.2. TTL must come from an authoritative policy
 
-TTL cho test snapshots có thể dựa mốc job complete, case closure hoặc created_at theo policy. Không dùng con số ngày tùy tiện để đè nghĩa vụ DR/hold. Nếu thời điểm giữ tính theo ngày giao dịch hay lịch incident, kiểm tra timezone/UTC và clock source.
+TTLs for test snapshots can anchor on job completion, case closure, or `created_at` per policy. Never use an arbitrary day count to override DR/hold obligations. When retention dates depend on transaction dates or incident schedules, verify timezones/UTC and clock sources.
 
-### 8.3. Dừng nguồn tạo snapshot
+### 8.3. Stop snapshot-creating sources
 
-Nếu cron nightly vẫn tạo `debug-snapshot` hoặc CI job tiếp tục upload screenshots chứa PII, cleanup chỉ chữa triệu chứng. Cần thay pipeline ở điểm tạo, vô hiệu hóa jobs đã retire và enforce snapshot creation contract.
+If a nightly cron still generates `debug-snapshot` or a CI job keeps uploading PII screenshots, cleanup only treats symptoms. Fix the pipeline at the point of creation, disable retired jobs, and enforce the snapshot creation contract.
 
-## 9. Khi nào được phép xóa snapshot?
+## 9. When is deleting a snapshot permitted?
 
-### 9.1. Điều kiện trước hành động không thể đảo ngược
+### 9.1. Preconditions before irreversible action
 
-1. Định danh đúng snapshot resource/version, environment, account/region và tenant.
-2. Source/copy lineage đủ cho phạm vi hành động, không nhầm snapshot với live disk.
-3. Có purpose, owner và retention policy được kiểm tra ở thời điểm phù hợp.
-4. Không có legal hold/records/recovery obligations trái hành động xóa.
-5. Clone/child snapshots, dependent restores, jobs, images và recovery chain đã được đánh giá.
-6. Đã cân nhắc backup windows, rollback plans và approved DR objectives.
-7. Các writers/schedules có nguy cơ tái tạo snapshot đã xử lý đúng phạm vi.
-8. Có phê duyệt scope/action và least-privilege worker identity.
-9. Có expected resource version hoặc guard tương đương nếu backend hỗ trợ.
-10. Có method xác minh deletion, pending versions/replicas và audit metadata-only.
+1. Accurately identify the snapshot resource/version, environment, account/region, and tenant.
+2. Source/copy lineage covers the action scope, avoiding confusing a snapshot with a live disk.
+3. Purpose, owner, and retention policy checked at the appropriate time.
+4. No legal holds/records/recovery obligations conflict with deletion.
+5. Clones/child snapshots, dependent restores, jobs, images, and recovery chains evaluated.
+6. Backup windows, rollback plans, and approved DR objectives considered.
+7. Writers/schedules at risk of recreating the snapshot handled within scope.
+8. Scope/action approval and least-privilege worker identity in place.
+9. Expected resource version or equivalent guard present if supported by the backend.
+10. Method in place to verify deletion, pending versions/replicas, and metadata-only auditing.
 
-### 9.2. Ma trận quyết định
+### 9.2. Decision matrix
 
-| Purpose | Hold/retention | Dependency | Hướng xử lý |
+| Purpose | Hold/retention | Dependency | Action |
 |---|---|---|---|
 | Retired | Expired, no hold | None | Eligible for deletion |
 | Active migration | Within approved window | Rollback required | Retain with owner review |
@@ -318,16 +318,16 @@ Nếu cron nightly vẫn tạo `debug-snapshot` hoặc CI job tiếp tục uploa
 | Active DR snapshot | Valid DR policy | Restore chain | Retain under DR policy |
 | Retired | Legal hold scoped to data | May be evidence | Retain held scope/review |
 | Retired | Expired | Old CI artifacts in vendor | Delete eligible local + follow-up recipient |
-| Retired | Backup still retained | No active use | Remove active/copies eligible, control backup restore |
+| Retired | Backup still retained | No active use | Remove eligible active/copies, control backup restore |
 | Tenant A expired | Tenant B still needed | Shared volume | Granular action; no blind whole-volume deletion |
 
-### 9.3. “Snapshot unused 90 days” chỉ là tín hiệu
+### 9.3. “Snapshot unused for 90 days” is only a signal
 
-Không query snapshot trong 90 ngày chưa chứng minh không cần: restore point có thể chỉ dùng khi failure xảy ra hoặc phục vụ báo cáo quý/năm. Kết hợp owner confirmation, DR catalog, scheduled jobs, access logs, holds và purpose state.
+Not querying a snapshot for 90 days does not prove it is unneeded: a restore point may be reserved for failures or quarterly/annual reporting. Combine owner confirmation, DR catalogs, scheduled jobs, access logs, holds, and purpose state.
 
-## 10. Deletion manifest: chỉ xóa mục tiêu đã được duyệt
+## 10. Deletion manifest: delete only approved targets
 
-Một snapshot cleanup case nên có **manifest** trước khi xóa, bao gồm known targets, dependency reviews, action, version và evidence method. Không đưa raw payload vào manifest.
+A snapshot cleanup case should have a **manifest** prior to deletion, listing known targets, dependency reviews, actions, versions, and verification methods. Never place raw payloads inside the manifest.
 
 ~~~yaml
 snapshot_cleanup_case:
@@ -385,48 +385,48 @@ snapshot_cleanup_case:
     completion_scope: explicit
 ~~~
 
-### 10.1. Manifest không phải approval tự động
+### 10.1. A manifest is not automatic approval
 
-Việc một script ghi `approved_action: delete` không trao quyền xóa. Case phải tham chiếu nguồn phê duyệt thật và được kiểm tra trước hành động không thể đảo ngược.
+A script setting `approved_action: delete` does not grant authority to delete. The case must reference an authentic approval source and be validated before any irreversible action.
 
-### 10.2. Granularity phải được kiểm tra
+### 10.2. Granularity must be checked
 
-Nếu volume/snapshot chứa cả tenants A/B, quyết định xóa riêng A không cho phép delete whole volume. Cần scoped logical deletion, migrate B trước hoặc kiến trúc snapshot per-tenant để phù hợp policy.
+If a volume/snapshot holds both tenants A and B, a decision to delete only A does not permit deleting the whole volume. Execute scoped logical deletion, migrate B first, or architect per-tenant snapshots to fit policy.
 
-### 10.3. Metadata có thể cũng nhạy cảm
+### 10.3. Metadata can also be sensitive
 
-Một file path với email/tenant ID hoặc screenshot name có thể tiết lộ thông tin. Ưu tiên opaque IDs, protected manifests và không lưu secrets vào ticket, labels hoặc CI logs.
+A file path with an email/tenant ID or a screenshot name can disclose information. Prefer opaque IDs and protected manifests, and keep secrets out of tickets, labels, and CI logs.
 
 
-## 11. Database snapshots, PITR và managed database clones
+## 11. Database snapshots, PITR, and managed database clones
 
-Database snapshots thường được dùng để test schema migrations hoặc tái hiện bug. Tuy nhiên **snapshot cấp database** có thể giữ tất cả records của nguồn tại một thời điểm, gồm PII/secrets và dữ liệu có legal hold. Dùng production snapshot để “có dữ liệu thực tế” trong dev/test không phải lựa chọn mặc định.
+Database snapshots are frequently used to test schema migrations or reproduce bugs. However, a **database-level snapshot** can preserve every source record at a point in time, including PII/secrets and data under legal hold. Using production snapshots “to have realistic data” in dev/test should not be the default choice.
 
-### 11.1. Cần biết backend thực
+### 11.1. Know the actual backend
 
-Các dịch vụ managed PostgreSQL/MySQL/NoSQL, storage snapshots, point-in-time recovery và read replicas có hành vi khác nhau:
+Managed PostgreSQL/MySQL/NoSQL services, storage snapshots, point-in-time recovery, and read replicas behave differently:
 
-- Snapshot thủ công có thể có lifecycle riêng với automated backups.
-- PITR dùng log history/WAL/binlog và retention policy, không nhất thiết một snapshot object độc lập.
-- Clone có thể dùng shared storage blocks/metadata hoặc copy vật lý tùy backend.
-- Một restore từ snapshot tạo database mới, phải được quản lý như **active data copy**.
-- Xóa snapshot reference chưa chắc xóa ngay các physical blocks còn shared.
-- Thao tác xóa snapshot có thể asynchronous và bị chặn bởi resource/hold dependencies.
+- Manual snapshots may have separate lifecycles from automated backups.
+- PITR uses log history/WAL/binlog and retention policies, not necessarily a standalone snapshot object.
+- Clones may use shared storage blocks/metadata or physical copies depending on the backend.
+- Restoring from a snapshot creates a new database that must be governed as an **active data copy**.
+- Deleting a snapshot reference may not immediately delete shared physical blocks.
+- Snapshot deletion can be asynchronous and blocked by resource/hold dependencies.
 
-**Không dùng chung một câu lệnh CLI cho mọi provider**. Xác minh account, resource ID, region, version, lock/retention và semantics của provider thực trước deletion.
+**Never use one generic CLI command across all providers**. Verify account, resource ID, region, version, locks/retention, and actual provider semantics before deletion.
 
-### 11.2. Ví dụ PostgreSQL schema-only để thay snapshot dữ liệu
+### 11.2. PostgreSQL schema-only example to replace data snapshots
 
 ~~~bash
-# Demo về hướng tiếp cận schema-only, không phải lệnh tự chạy trong production.
+# Demo of a schema-only approach; not a command to run blindly in production.
 pg_dump --schema-only --no-owner --no-privileges \
   --dbname="$APPROVED_TEST_DB_URL" \
   --file="test-schema.sql"
 ~~~
 
-Một schema-only dump vẫn có thể chứa comments, function definitions, default values, extension/config details hoặc identifiers nội bộ; cần review đầu ra trước khi đưa lên repo. Không đặt mật khẩu trong shell arguments hoặc echo DB URL có secret vào logs. Đối với dữ liệu migration, thêm synthetic seed script thay vì full production dump.
+A schema-only dump can still contain comments, function definitions, default values, extension/config details, or internal identifiers; review the output before committing to a repo. Never put passwords in shell arguments or echo DB URLs containing secrets into logs. For migration data, pair with a synthetic seed script instead of a full production dump.
 
-### 11.3. Khi phải phục hồi snapshot cho một case có phê duyệt
+### 11.3. When a snapshot must be restored for an approved case
 
 ~~~text
 approved test case
@@ -439,88 +439,88 @@ approved test case
   -> reconcile source snapshot and backup lifecycle
 ~~~
 
-Một snapshot có thể chỉ được phép dùng trong secure remote workspace; không vì có quyền restore mà tự được tải xuống laptop.
+A snapshot may be permitted only inside a secure remote workspace; permission to restore does not automatically grant permission to download to a laptop.
 
-### 11.4. Rủi ro shared source records
+### 11.4. Shared source record risks
 
-Nếu snapshot chứa records của nhiều tenants, một case test chỉ liên quan tenant A không tự cấp quyền cho developer xem B. RLS ở app có thể không được áp cho DBA-level restore hoặc SQL dump; cần row/field minimization **trước snapshot**, hoặc dùng isolated test data.
+If a snapshot holds records for multiple tenants, a test case involving tenant A does not grant developers permission to view tenant B. App-level RLS may not enforce on a DBA-level restore or SQL dump; apply row/field minimization **before taking the snapshot**, or use isolated test data.
 
-### 11.5. Đừng dùng `DROP DATABASE` thay cleanup scope
+### 11.5. Do not use `DROP DATABASE` as a substitute for scoped cleanup
 
-Xóa nguyên restored DB có thể đúng nếu environment chỉ chứa test case và không có users/retention khác. Nhưng khi nhiều jobs chia sẻ staging database, drop làm mất dữ liệu hợp lệ. Cần environment ownership, dependency locks và explicit approval.
+Dropping an entire restored DB may be right if the environment holds only one test case and has no other users/retention needs. Yet when multiple jobs share a staging database, dropping destroys valid data. Require environment ownership, dependency locks, and explicit approval.
 
-## 12. Filesystem snapshots và local developer machine
+## 12. Filesystem snapshots and local developer machines
 
-Các hệ điều hành và filesystem có thể duy trì versions, restore points hoặc backups. Một developer xóa `customer.csv` khỏi workspace không chắc bản cũ đã mất khỏi OS snapshot, cloud sync hoặc external drive.
+Operating systems and filesystems can retain versions, restore points, or backups. A developer deleting `customer.csv` from a workspace cannot assume old copies vanished from OS snapshots, cloud sync, or external drives.
 
-### 12.1. Các vùng cần inventory trong phạm vi được cấp quyền
+### 12.1. Areas to inventory within authorized scope
 
-- Test-workspace directories và Downloads đã đăng ký.
-- VM images, disk backup folders và workspace snapshots.
-- IDE local history, database client export history và notebook checkpoints.
-- Temporary files, crash/heap dumps, debugger output.
-- Browser cache, cookies, IndexedDB, HAR exports phục vụ test.
-- Mobile emulator/app test databases và screenshots.
-- Managed device backups, synced work folders và shared drives.
-- Development container bind mounts và persistent volumes.
+- Test-workspace directories and registered Downloads folders.
+- VM images, disk backup folders, and workspace snapshots.
+- IDE local history, database client export histories, and notebook checkpoints.
+- Temporary files, crash/heap dumps, and debugger outputs.
+- Browser caches, cookies, IndexedDB, and HAR exports used in testing.
+- Mobile emulator/app test databases and screenshots.
+- Managed device backups, synced work folders, and shared drives.
+- Development container bind mounts and persistent volumes.
 
-Không quét toàn bộ dữ liệu cá nhân trên thiết bị unmanaged trái quyền/phạm vi. Có thể dùng endpoint management/DLP trong phạm vi tổ chức cho phép, thông báo hợp lệ và metadata minimization.
+Never scan personal data on unmanaged devices outside your authority/scope. Endpoint management/DLP may be used within organizationally permitted scope, with proper notice and metadata minimization.
 
-### 12.2. Quy tắc với local snapshot
+### 12.2. Rules for local snapshots
 
-1. Mặc định dùng **synthetic fixtures** để không tạo PII snapshot.
-2. Khi tạo exceptional local snapshot, gắn owner, purpose, classification và expiry.
-3. Dùng managed encrypted storage, khóa màn hình, EDR và quyền file tối thiểu.
-4. Ngăn cloud-drive sync không được phê duyệt cho thư mục có dữ liệu nhạy cảm.
-5. Không commit snapshots/binary dumps vào Git/LFS.
-6. Hạn quyền app/IDE plugins và remote-support tools truy cập workspace.
-7. Cleanup phải gồm file, imported DB, exports, temporary files và snapshots/backup có trong scope.
-8. Xác minh trạng thái còn ở system snapshot/sync provider theo khả năng thực tế.
+1. Default to **synthetic fixtures** so no PII snapshots are created.
+2. When an exceptional local snapshot is created, attach owner, purpose, classification, and expiry.
+3. Use managed encrypted storage, screen locks, EDR, and least-privilege file permissions.
+4. Block unapproved cloud-drive sync on folders holding sensitive data.
+5. Never commit snapshots/binary dumps to Git/LFS.
+6. Restrict app/IDE plugins and remote-support tools from accessing sensitive workspaces.
+7. Cleanup must include files, imported DBs, exports, temp files, and in-scope snapshots/backups.
+8. Verify residual status at system snapshot/sync providers as practically feasible.
 
-### 12.3. Xóa file và secure deletion khác nhau
+### 12.3. File deletion differs from secure deletion
 
-Trên SSD, copy-on-write FS, encrypted volumes hoặc cloud-backed folders, overwrite một file bằng công cụ truyền thống có thể **không ghi đè đúng blocks**. Không hứa “secure erase vật lý” chỉ vì lệnh delete/overwrite thành công. Dùng cơ chế lifecycle của nền tảng, encryption/key management và thiết kế không lưu raw từ đầu; mô tả rõ phạm vi kết quả.
+On SSDs, copy-on-write filesystems, encrypted volumes, or cloud-backed folders, overwriting a file with traditional tools may **not overwrite the physical blocks**. Never promise “physical secure erase” just because a delete/overwrite command succeeded. Rely on platform lifecycle mechanisms, encryption/key management, and avoiding raw local storage from the start; describe outcome scope accurately.
 
-## 13. VM snapshots, images và block storage volumes
+## 13. VM snapshots, images, and block storage volumes
 
-### 13.1. VM image có thể chứa nhiều dữ liệu không chủ ý
+### 13.1. VM images can contain substantial unintended data
 
-Một VM dev được tạo từ production-like image có thể chứa:
-- Application secrets/config và cached credentials.
-- SSH keys, cloud CLI profiles hoặc service-account tokens.
-- SQL dumps, heap dumps, test data và log files.
-- Browser sessions, cached objects, local notebooks.
-- User home files, package manager configs và shell history.
+A dev VM built from a production-like image can hold:
+- Application secrets/configs and cached credentials.
+- SSH keys, cloud CLI profiles, or service-account tokens.
+- SQL dumps, heap dumps, test data, and log files.
+- Browser sessions, cached objects, and local notebooks.
+- User home files, package manager configs, and shell histories.
 
-**Snapshot cấp máy** thường có phạm vi lớn hơn dataset cụ thể, nên phải phân loại theo dữ liệu có thể chứa trong snapshot chứ không chỉ theo tên resource.
+**Machine-level snapshots** usually have broader scope than a specific dataset, so classify them by the data they could contain rather than by resource name alone.
 
-### 13.2. Dependency chain và incremental snapshots
+### 13.2. Dependency chains and incremental snapshots
 
-Trong nhiều storage systems, snapshots chia sẻ blocks; xóa một snapshot có thể chuyển dependencies hoặc khiến provider quản lý việc thu hồi blocks mà không phá snapshots còn cần. Ngược lại có hệ thống yêu cầu giữ parent/child chain để restore. Cần kiểm tra semantics thực, **không tự xóa “snapshot cha”** theo heuristic ngày tạo.
+In many storage systems, snapshots share blocks; deleting one snapshot may shift dependencies or let the provider reclaim blocks without breaking surviving snapshots. Conversely, some systems require keeping parent/child chains for restores. Inspect actual semantics—**never automatically delete “parent snapshots”** by creation-age heuristics.
 
-### 13.3. Quyết định theo resource lifecycle
+### 13.3. Decisions by resource lifecycle
 
-| Resource | Kiểm tra |
+| Resource | Checks |
 |---|---|
-| VM instance | Còn test/owner? Có running jobs? |
-| Boot/data volumes | Còn attached, retained, shared? |
+| VM instance | Test/owner still active? Running jobs? |
+| Boot/data volumes | Still attached, retained, shared? |
 | Manual snapshots | Purpose/hold, consumers, version |
-| Golden images | Dùng cho CI base, DR hay test baseline? |
-| Image layers | Có secret/PII trong older layers? |
-| Cross-account share | Ai còn quyền restore? |
-| Cross-region replica | Copy cần lifecycle riêng? |
+| Golden images | Used for CI base, DR, or test baseline? |
+| Image layers | Secrets/PII in older layers? |
+| Cross-account share | Who still holds restore rights? |
+| Cross-region replica | Copy needs separate lifecycle? |
 
-### 13.4. Snapshot sharing cũng là data sharing
+### 13.4. Snapshot sharing is data sharing
 
-Một disk snapshot được share cho account/partner khác có thể cho bên đó **restore toàn bộ dữ liệu**, dù chỉ định dùng làm debug image. Cần record recipients, access scope/expiration, encrypted snapshot sharing constraints và downstream confirmation khi gỡ.
+Sharing a disk snapshot with another account/partner lets that party **restore all underlying data**, even if intended only as a debug image. Track recipients, access scope/expiration, encrypted snapshot sharing constraints, and downstream confirmation on removal.
 
-## 14. Docker/Podman volumes, container images và compose stacks
+## 14. Docker/Podman volumes, container images, and compose stacks
 
-### 14.1. Dừng container không xóa volume
+### 14.1. Stopping a container does not delete its volume
 
-Một local PostgreSQL/Redis/Elasticsearch container thường dùng named volume. Khi container bị xóa, volume vẫn có thể tồn tại và giữ rows/logs/indexes. Docker image layers cũng có thể giữ tệp đã được copy vào build context ở bước trước.
+A local PostgreSQL/Redis/Elasticsearch container commonly uses a named volume. Once the container is removed, the volume can persist and hold rows/logs/indexes. Docker image layers can also retain files copied into the build context at an earlier step.
 
-### 14.2. Mẫu compose dùng synthetic fixtures
+### 14.2. Compose template using synthetic fixtures
 
 ~~~yaml
 services:
@@ -545,34 +545,34 @@ volumes:
   test_db_state:
 ~~~
 
-Đây là **minh họa để học**: plaintext password ở Compose chỉ là test value, không dùng production secrets; một internal Docker network cũng không thay authentication nếu service có đường truy cập khác. `test_db_state` vẫn tồn tại đến khi được cleanup theo quyền và chính sách.
+This is an **illustrative learning example**: the plaintext password in Compose is a test-only value, never a production secret; an internal Docker network also does not replace authentication if a service has other access paths. `test_db_state` persists until cleaned per authority and policy.
 
-### 14.3. Không chạy lệnh xóa tổng quát bừa bãi
+### 14.3. Never run indiscriminate broad deletion commands
 
-Các lệnh prune volumes/images hoặc `docker compose down -v` có thể xóa test data cần giữ của project khác nếu scope không đúng. Chỉ dọn **đúng stack, volume, project label và owner** sau dependency review. Lệnh cleanup cần preview target list, version/resource guard và đối soát.
+Volume/image prune commands or `docker compose down -v` can wipe test data another project still needs if poorly scoped. Clean only the **exact stack, volume, project label, and owner** after dependency review. Cleanup commands need target-list previews, version/resource guards, and reconciliation.
 
-### 14.4. Docker build và layer retention
+### 14.4. Docker builds and layer retention
 
-Nếu một Dockerfile `COPY` file chứa secret/PII vào layer rồi xóa trong RUN tiếp theo, dữ liệu vẫn có thể nằm trong older layer của image. **Không đưa raw dumps/secrets vào build context**; dùng synthetic fixtures, build secrets và ignore rules phù hợp. Đối với image bị lộ, cần review registry tags/digests, caches, mirrors và old layers, không chỉ xóa file hiện tại.
+If a Dockerfile `COPY`s a file containing secrets/PII into a layer and deletes it in a later `RUN`, the data can still reside in the image's older layer. **Never put raw dumps/secrets into the build context**; use synthetic fixtures, build secrets, and proper ignore rules. For exposed images, review registry tags/digests, caches, mirrors, and old layers—not just the current file.
 
-### 14.5. Container logs là bản sao
+### 14.5. Container logs are copies
 
-Một test thất bại có thể in SQL query results, bearer tokens hoặc PII vào container logs; cleanup DB volume không xóa logs nếu log driver hoặc CI đã lưu ở nơi khác. Áp logging minimization ở nguồn và retention cho cả runtime/container logs.
+A failed test can print SQL query results, bearer tokens, or PII to container logs; cleaning up the DB volume does not erase logs if a log driver or CI already shipped them elsewhere. Enforce logging minimization at the source and retention on runtime/container logs as well.
 
-## 15. Kubernetes PVC, VolumeSnapshot và ephemeral environments
+## 15. Kubernetes PVC, VolumeSnapshot, and ephemeral environments
 
-### 15.1. Kubernetes có nhiều đối tượng liên quan
+### 15.1. Kubernetes involves multiple linked objects
 
-- `PersistentVolumeClaim` (PVC): claim storage cho workload.
+- `PersistentVolumeClaim` (PVC): storage claim for a workload.
 - `PersistentVolume` (PV): underlying volume/lifecycle.
-- `VolumeSnapshot`: đối tượng snapshot logic (nếu CSI hỗ trợ).
-- `VolumeSnapshotContent`: ánh xạ snapshot tới backend và deletion policy.
-- StorageClass/CSI driver, cloud snapshots và backup operator resources.
-- Helm release, ephemeral namespaces, secrets, logs và job artifacts.
+- `VolumeSnapshot`: logical snapshot object (when CSI supports it).
+- `VolumeSnapshotContent`: maps snapshot to backend and deletion policy.
+- StorageClass/CSI drivers, cloud snapshots, and backup operator resources.
+- Helm releases, ephemeral namespaces, secrets, logs, and job artifacts.
 
-Một namespace bị xóa không có nghĩa mọi PV/backend snapshot đã mất, nhất là khi reclaim/deletion policies đặt retain hoặc backup operator tự sao chép. Phải xem **driver/version/policy** cụ thể.
+Deleting a namespace does not mean every PV/backend snapshot disappeared, especially when reclaim/deletion policies are set to retain or a backup operator copies snapshots separately. Verify the specific **driver/version/policy**.
 
-### 15.2. Cleanup theo ownership graph
+### 15.2. Cleanup by ownership graph
 
 ~~~mermaid
 flowchart TD
@@ -586,7 +586,7 @@ flowchart TD
   G --> I["Backup/replica/restore"]
 ~~~
 
-### 15.3. Chính sách cho snapshot test namespace
+### 15.3. Policy for test namespace snapshots
 
 ~~~yaml
 ephemeral_test_snapshot_policy:
@@ -616,31 +616,31 @@ ephemeral_test_snapshot_policy:
     record_resource_refs_not_snapshot_contents: true
 ~~~
 
-Đây là policy mẫu, **không tự cấu hình Kubernetes**. Không tự đặt `deletionPolicy: Delete` cho mọi VolumeSnapshotClass nếu chưa review hiệu quả đối với các bản phục hồi đang cần.
+This is a sample policy, **not an automatic Kubernetes configuration**. Never blindly set `deletionPolicy: Delete` on every `VolumeSnapshotClass` without reviewing its impact on needed recovery points.
 
-### 15.4. Dọn theo namespace không đủ nếu cross-namespace/cross-cluster
+### 15.4. Namespace-scoped cleanup is insufficient across namespaces/clusters
 
-Một backup operator có thể gửi snapshots từ test cluster sang object store hoặc DR account khác. Các artifacts cần có owner/retention riêng. Nếu data được restore sang cluster khác, đó là active copy cần được kiểm kê.
+A backup operator may ship snapshots from a test cluster to another object store or DR account. Those artifacts need their own owner/retention. If data is restored into another cluster, that is an active copy requiring inventory.
 
-## 16. CI/CD pipeline snapshots, build artifacts và test failure captures
+## 16. CI/CD pipeline snapshots, build artifacts, and test failure captures
 
-### 16.1. CI dễ lưu dữ liệu lâu hơn một test
+### 16.1. CI readily retains data longer than a single test
 
-Unit/integration tests có thể sinh:
-- Screenshot/video từ browser automation.
-- HAR/network traces chứa headers, cookies, response data.
-- Test reports XML/HTML và attachment dumps.
-- Local DB test snapshots hoặc exported tables.
-- Application debug logs, heap dumps, stack traces.
-- Build cache, Docker layers và machine images.
-- Failed-job artifacts đưa lên vendor-hosted CI storage.
-- PR comments hoặc issue attachments chứa raw output.
+Unit/integration tests can emit:
+- Screenshots/videos from browser automation.
+- HAR/network traces holding headers, cookies, and response data.
+- XML/HTML test reports and attachment dumps.
+- Local DB test snapshots or exported tables.
+- Application debug logs, heap dumps, and stack traces.
+- Build caches, Docker layers, and machine images.
+- Failed-job artifacts uploaded to vendor-hosted CI storage.
+- PR comments or issue attachments containing raw output.
 
-### 16.2. Mặc định không chụp raw production
+### 16.2. Never capture raw production by default
 
-CI phải dùng test credentials và synthetic fixtures. Nếu pipeline nhận production data, cần xem lại architecture/permissions ngay thay vì chỉ gắn TTL cho artifact. Một test job trên public fork/PR có threat model khác protected internal branch.
+CI must use test credentials and synthetic fixtures. If a pipeline receives production data, fix the architecture/permissions immediately rather than merely slapping a TTL onto artifacts. A test job on a public fork/PR has a different threat model than a protected internal branch.
 
-### 16.3. Snapshot-on-failure cần lọc trước khi lưu
+### 16.3. Snapshot-on-failure must filter prior to storage
 
 ~~~text
 test fails
@@ -652,112 +652,112 @@ test fails
   -> enforce retention and access policy
 ~~~
 
-Redaction tự động có thể sai sót, nhất là ảnh/DOM/JSON nested. Với dữ liệu nhạy cảm, tốt hơn **không capture** hoặc capture trong test fixture synthetic đã chứng minh.
+Automated redaction can make mistakes, especially on images/DOM/nested JSON. For sensitive data, it is better **not to capture** or to capture strictly against proven synthetic test fixtures.
 
-### 16.4. CI artifact retention khác object deletion hoàn tất
+### 16.4. CI artifact retention differs from complete object deletion
 
-Xóa artifact trên UI hoặc giảm retention setting thường tác động tới các bản được provider quản lý theo semantics của nền tảng. Cần xem caches, runner workspace, external artifact mirrors, downloads và backups. Không tuyên bố bytes đã bị thu hồi vật lý chỉ từ việc artifact biến mất ở UI.
+Deleting an artifact in the UI or shortening a retention setting generally affects provider-managed copies per platform semantics. Account for caches, runner workspaces, external artifact mirrors, downloads, and backups. Never claim bytes were physically reclaimed just because an artifact disappeared from the UI.
 
-### 16.5. Test reports cũng là dữ liệu cần phân loại
+### 16.5. Test reports are also data requiring classification
 
-Tên test case chứa email/ID, output SQL parameters, screenshot filenames hoặc serialized expected response có thể tiết lộ. Audit/CI logs không nên chứa raw PII ngay cả khi artifact zip được xóa sau đó.
+Test case names containing emails/IDs, output SQL parameters, screenshot filenames, or serialized expected responses can leak data. Audit/CI logs must not hold raw PII even if the artifact zip is deleted later.
 
-## 17. IDE, debugger, heap dumps và notebook checkpoints
+## 17. IDE, debugger, heap dumps, and notebook checkpoints
 
-### 17.1. Những snapshot phát sinh tự động
+### 17.1. Automatically generated snapshots
 
-| Công cụ | Bản chụp có thể có | Control |
+| Tool | Potential snapshot | Control |
 |---|---|---|
-| IDE local history | Versions của file/dumps | Workspace/data minimization |
-| DB client | Query result grid, saved SQL/export | Không query raw nếu không cần |
-| Debugger | Variables, memory watches | Không capture secrets |
-| JVM heap dump | Object memory có PII/tokens | Restricted access và lifecycle |
+| IDE local history | Versions of files/dumps | Workspace/data minimization |
+| DB client | Query result grids, saved SQL/exports | Do not query raw unless needed |
+| Debugger | Variables, memory watches | Never capture secrets |
+| JVM heap dump | Object memory with PII/tokens | Restricted access and lifecycle |
 | Profiler | Request names, SQL/call stacks | Sanitize attributes |
-| Jupyter notebook | Serialized output cells, checkpoints | Clear sensitive outputs và copy review |
-| Notebook autosave | Bản cũ nằm trong checkpoints/cloud sync | Retention/cleanup |
-| Terminal/shell | History, scrollback, transcripts | Không nhập credentials dạng plain command |
-| Clipboard | Copy rows/passwords | Device policies và user training |
+| Jupyter notebook | Serialized output cells, checkpoints | Clear sensitive outputs and review copies |
+| Notebook autosave | Old copies in checkpoints/cloud sync | Retention/cleanup |
+| Terminal/shell | History, scrollback, transcripts | Never enter plaintext credentials in commands |
+| Clipboard | Copied rows/passwords | Device policies and user training |
 
-### 17.2. Heap dumps cực kỳ nhạy cảm
+### 17.2. Heap dumps are highly sensitive
 
-Một JVM heap dump tạo khi OOM có thể chứa tokens, passwords, customer records và cả intermediate serialization buffers. Không tải dump production về máy cá nhân mặc định; dùng restricted diagnostics hoặc synthetic reproduction. Nếu phải thu thập theo incident, xử lý như high-classified evidence với access, retention và approved analysis workspace.
+A JVM heap dump generated on OOM can contain tokens, passwords, customer records, and intermediate serialization buffers. Never download production dumps to personal machines by default; use restricted diagnostics or synthetic reproduction. When collected for an incident, treat as high-classified evidence with access controls, retention, and an approved analysis workspace.
 
-### 17.3. Notebook checkpoint không phải file vô hại
+### 17.3. Notebook checkpoints are not harmless files
 
-Xóa CSV nguồn nhưng giữ notebook với output `df.head()` có thể vẫn lưu rows, plots, text snippets và metadata liên kết khách. Cleanup gồm output cells, notebook checkpoints, exported figures, local caches và cloud notebooks theo quyền.
+Deleting a source CSV while keeping a notebook with `df.head()` output can still preserve rows, plots, text snippets, and customer-linkable metadata. Cleanup must cover output cells, notebook checkpoints, exported figures, local caches, and cloud notebooks within authorized scope.
 
-### 17.4. “Clear output” không xóa Git history
+### 17.4. “Clear output” does not erase Git history
 
-Nếu notebook đã commit một output nhạy cảm vào Git, việc clear output trong working tree không tự xóa commit đã tồn tại hoặc remote clones. Cần response workflow: hạn quyền, đánh giá exposure, rotate credentials nếu có, review history rewrite và các recipients; không tự xóa repo để “dọn”.
+If a notebook already committed sensitive output to Git, clearing output in the working tree does not erase existing commits or remote clones. Follow a response workflow: restrict access, evaluate exposure, rotate credentials if present, and review history rewrites and recipients—never delete an entire repo unilaterally to “clean up.”
 
-## 18. Browser, mobile emulator và visual regression snapshots
+## 18. Browser, mobile emulator, and visual regression snapshots
 
-### 18.1. Browser storage và HAR
+### 18.1. Browser storage and HAR
 
-Browser dùng cho test có thể giữ cookies, localStorage, IndexedDB, service worker caches, saved passwords, devtools network records và HAR captures. Nếu profile dùng chung cho nhiều tests/tenants, dữ liệu có thể rò qua sessions khác. Ưu tiên isolated ephemeral browser profiles và synthetic users.
+Browsers used in tests can retain cookies, `localStorage`, IndexedDB, service worker caches, saved passwords, devtools network logs, and HAR captures. Sharing a profile across tests/tenants can leak data between sessions. Prefer isolated ephemeral browser profiles and synthetic users.
 
-### 18.2. Screenshots có thể tiết lộ cả foreground và background
+### 18.2. Screenshots can expose both foreground and background
 
-Visual regression snapshot có thể chứa tên khách, địa chỉ, QR/barcodes, token trong URL hoặc internal dashboard. Trước khi lưu test artifact, nên render fixture giả, dùng UI test mode và tránh chụp màn hình người dùng thật. Không chỉ vẽ black rectangle sau khi ảnh đã upload tới SaaS nếu raw image còn tồn tại ở backend.
+Visual regression snapshots can capture customer names, addresses, QR/barcodes, tokens in URLs, or internal dashboards. Before saving test artifacts, render fake fixtures, use UI test mode, and avoid screenshotting real users. Never rely on drawing a black rectangle after uploading an image to SaaS if the raw original remains on the backend.
 
-### 18.3. Mobile emulator/simulator có state
+### 18.3. Mobile emulators/simulators hold state
 
-Các test trên mobile có thể lưu app databases, keychain/session tokens, photos, notification contents và screenshot captures. Uninstall app không luôn chứng minh đã xóa emulator snapshot hoặc CI-managed device image. Cần reset lifecycle, isolated test accounts và review retention.
+Mobile tests can store app databases, keychain/session tokens, photos, notification contents, and screenshot captures. Uninstalling an app does not always prove emulator snapshots or CI-managed device images were erased. Enforce reset lifecycles, isolated test accounts, and retention reviews.
 
-### 18.4. Local test profile và remote browser provider
+### 18.4. Local test profiles and remote browser providers
 
-Một remote browser testing SaaS có thể lưu video, network logs và screenshots. Đó là **recipient** mới và phải có contract/copy inventory, không phải “chỉ chạy test trên cloud” nên mặc định được phép gửi PII.
+A remote browser testing SaaS may retain videos, network logs, and screenshots. That is a new **recipient** requiring a contract/copy inventory—never assume “it's just running cloud tests” permits sending PII.
 
-## 19. Test database seeds, migration snapshots và rollback points
+## 19. Test database seeds, migration snapshots, and rollback points
 
-### 19.1. Snapshot dùng để test migration
+### 19.1. Snapshots used to test migrations
 
-Một pre-migration snapshot có thể là rollback point theo deployment plan. Cần giữ cho tới khi exit criteria của migration được duyệt, nhưng không kéo dài vô thời hạn vì “có thể cần rollback”.
+A pre-migration snapshot can serve as a rollback point per the deployment plan. Retain it until migration exit criteria are approved, but never extend indefinitely “in case we ever need to roll back.”
 
-### 19.2. Tiêu chí thoát an toàn
+### 19.2. Safe exit criteria
 
-- Migration/rollback validation đã đạt trong synthetic/staging.
-- Data owner và deployment owner xác nhận mốc chụp không còn cần cho plan.
-- DR/backup đã có đường phục hồi phù hợp khác.
-- Không có open incident/hold hoặc agreed rollback window còn hiệu lực.
-- Dependent environments hoặc PITR requirements đã được review.
-- Copy/clone/backup inventory rõ và có deletion manifest.
+- Migration/rollback validation passed in synthetic/staging.
+- Data owner and deployment owner confirm the snapshot is no longer needed for the plan.
+- DR/backup provides an alternative valid recovery path.
+- No open incident/hold or active agreed rollback window remains.
+- Dependent environments or PITR requirements have been reviewed.
+- Copy/clone/backup inventory is clear and a deletion manifest exists.
 
-### 19.3. Snapshot của test data không tự cần giữ mãi cho regression
+### 19.3. Test data snapshots do not automatically belong in permanent regression storage
 
-Nếu test có deterministic seed/scripts, **tái tạo fixture từ code** thường tốt hơn giữ binary snapshot nhiều tháng. Nhưng cần bảo đảm reproducibility và dependency versions; nếu snapshot chứa state phức tạp chưa thể mô phỏng, document lý do và thời hạn review.
+If tests have deterministic seeds/scripts, **regenerating fixtures from code** is usually better than keeping binary snapshots for months. Ensure reproducibility and pinned dependency versions; if a snapshot holds complex state not yet easily simulated, document the rationale and a review deadline.
 
-### 19.4. SQL seeds có thể chứa dữ liệu thật
+### 19.4. SQL seeds can contain real data
 
-Một seed file tạo từ production query rồi commit vào repository là snapshot dưới dạng text. Khi cần test uniqueness/date/amount, tạo synthetic rows. Không dùng số điện thoại/email thật làm “ví dụ demo” chỉ vì nhìn giống test data.
+A seed file generated from a production query and committed to a repository is a snapshot in text form. When testing uniqueness/dates/amounts, generate synthetic rows. Never use real phone numbers/emails as “demo examples” merely because they look like test data.
 
-## 20. Data science, ML training và vector/RAG snapshots
+## 20. Data science, ML training, and vector/RAG snapshots
 
-### 20.1. Một ML snapshot không chỉ là raw CSV
+### 20.1. An ML snapshot is not just a raw CSV
 
-Một pipeline có thể lưu data shards, train/validation splits, cached tokenization, embeddings, feature snapshots, labels, evaluation prompts/responses, model checkpoints và experiment tracking artifacts. Mỗi bản có retention và purpose/recipient riêng; không coi xóa file nguồn là xóa mọi derivatives.
+A pipeline may store data shards, train/validation splits, cached tokenizations, embeddings, feature snapshots, labels, evaluation prompts/responses, model checkpoints, and experiment tracking artifacts. Each copy has its own retention and purpose/recipient; never assume deleting the source file removes all derivatives.
 
-### 20.2. Model weights và data snapshots khác nhau
+### 20.2. Model weights and data snapshots differ
 
-Xóa training dataset khỏi object storage **không tự làm model đã huấn luyện quên tác động dữ liệu**. Nếu cần giải quyết một deletion request liên quan training data, phải review provenance, dependencies, khả năng retraining/unlearning theo công nghệ và những nghĩa vụ tương ứng. Không hứa “unlearned” chỉ dựa trên snapshot cleanup.
+Deleting a training dataset from object storage **does not automatically make a trained model forget the data's influence**. Resolving a deletion request affecting training data requires reviewing provenance, dependencies, technical feasibility of retraining/unlearning, and applicable obligations. Never promise “unlearned” solely from snapshot cleanup.
 
-### 20.3. Feature store và serving state
+### 20.3. Feature stores and serving state
 
-Offline feature snapshot bị xóa có thể còn online feature rows, model cache hoặc deployed model dependencies. Nếu feature còn phục vụ một model hợp lệ, không được phá availability chỉ vì nó có tên `old`; cần consumer/retention review và migration plan.
+Deleting an offline feature snapshot can leave online feature rows, model caches, or deployed model dependencies intact. If a feature still serves a valid model, do not break availability merely because it has `old` in its name; conduct consumer/retention reviews and migration planning.
 
 ### 20.4. RAG corpus snapshots
 
-Một RAG document có thể biến thành extracted text, chunks, embeddings, vector indexes, rerank caches và source versions. Snapshot vector DB không chỉ giữ vector mà có thể chứa raw chunk text/metadata. Khi ngừng purpose, cleanup cần xét các representations và index backups.
+A RAG document can expand into extracted text, chunks, embeddings, vector indexes, rerank caches, and source versions. A vector DB snapshot holds not only vectors, but often raw chunk text/metadata as well. When a purpose ends, cleanup must address those representations and index backups.
 
-### 20.5. Evaluation data cũng cần dữ liệu giả khi có thể
+### 20.5. Evaluation datasets should also use fake data when possible
 
-Những bộ test có support tickets, emails hoặc messages thật có thể chứa PII của nhiều người. Ưu tiên synthetic cases; nếu cần đánh giá trên records thật, cần approved purpose, classification, access scope, retention, deletion và provider policies riêng.
+Evaluation sets built from real support tickets, emails, or messages can contain PII for many people. Prefer synthetic cases; if evaluation on real records is necessary, apply dedicated approved purpose, classification, access scope, retention, deletion, and provider policies.
 
-## 21. Object storage versions, archive và external copies
+## 21. Object storage versions, archives, and external copies
 
-### 21.1. Xóa current object không đủ với versioning
+### 21.1. Deleting the current object is insufficient with versioning
 
-Một snapshot file được ghi vào object store có thể có current và noncurrent versions, delete markers, replicas và lifecycle history. Gọi delete theo key có thể chỉ ẩn current view hoặc tạo marker, tùy provider. Cần **version-aware deletion plan** và kiểm tra object lock/retention.
+A snapshot file written to an object store can have current and noncurrent versions, delete markers, replicas, and lifecycle history. Calling delete by key may only hide the current view or insert a marker, depending on the provider. Implement a **version-aware deletion plan** and check object locks/retention.
 
 ### 21.2. Object storage cleanup flow
 
@@ -772,50 +772,50 @@ resolve snapshot_ref and object manifest
   -> record pending provider-backup retention
 ~~~
 
-Không xóa immutable/locked object trái policy. Không giả định mọi cloud provider có cùng API hoặc tính nhất quán.
+Never delete immutable/locked objects against policy. Never assume every cloud provider shares identical APIs or consistency guarantees.
 
-### 21.3. Archive và cold storage không là deletion
+### 21.3. Archives and cold storage are not deletion
 
-Di chuyển test snapshot từ hot bucket sang archive vẫn là giữ dữ liệu. Nếu purpose đã hết và không có retention obligation, một archive lâu năm có thể là overretention. Cần expiry/review rõ, không dùng “archive cheap” thay quyết định giữ.
+Moving a test snapshot from a hot bucket to cold archive still retains the data. Once purpose expires with no retention obligation, a multi-year archive can become overretention. Set clear expiry/reviews rather than using “cheap archive” as a substitute for a retention decision.
 
-### 21.4. Copy ở bên nhận
+### 21.4. Recipient copies
 
-Snapshots đã chia sẻ cho QA vendor, managed CI service hoặc external data-science workspace không biến mất chỉ vì source bucket xóa. Cần recipient register, revoke access, request confirmation, đối soát việc provider giữ backups và ghi status **pending/confirmed/not-verifiable**.
+Snapshots shared with a QA vendor, managed CI service, or external data-science workspace do not vanish when the source bucket is emptied. Maintain a recipient register, revoke access, request confirmation, reconcile provider backups, and track status as **pending/confirmed/not-verifiable**.
 
-### 21.5. Không lưu snapshot vào public URLs
+### 21.5. Never store snapshots at public URLs
 
-Một signed URL cho object snapshot có thể bị lộ qua chat/ticket/log. Token expiration/revoke không xóa dữ liệu đã tải trước đó. Dùng short-lived URLs theo purpose, restricted recipients và theo dõi data copies; không nhúng raw customer IDs trong object keys.
+A signed URL to an object snapshot can leak via chat/tickets/logs. Token expiry/revocation does not delete copies downloaded earlier. Use short-lived purpose-scoped URLs, restrict recipients, track data copies, and never embed raw customer IDs in object keys.
 
 
-## 22. Encryption, key lifecycle và crypto-erasure
+## 22. Encryption, key lifecycle, and crypto-erasure
 
-### 22.1. Mã hóa giúp bảo vệ, không tự cho phép giữ lâu
+### 22.1. Encryption protects data; it does not justify long retention
 
-Một snapshot được mã hóa ở rest có thể giảm rủi ro khi mất quyền đọc storage, nhưng nếu developer/runner có quyền decrypt, snapshot vẫn chứa dữ liệu gốc. Encryption không thay purpose/retention, source minimization hoặc copy/recipient controls.
+A snapshot encrypted at rest lowers risk if raw storage read access is lost, yet if developers/runners hold decrypt access, the snapshot still exposes original data. Encryption never replaces purpose/retention, source minimization, or copy/recipient controls.
 
-### 22.2. Dữ liệu và key có thể dùng chung
+### 22.2. Data and keys can be shared
 
-Một encryption key có thể bảo vệ nhiều DB snapshots, volumes và những dữ liệu phải giữ. **Hủy key để “xóa” một snapshot** có thể phá khả năng phục hồi của nhiều snapshots khác hoặc dữ liệu đang hold. Phải có key-to-data lineage và xem DEK, KEK, escrow, key versions và backups.
+One encryption key may protect multiple DB snapshots, volumes, and data required to be kept. **Destroying a key to “erase” one snapshot** can render other snapshots or held records unrecoverable. Maintain key-to-data lineage covering DEKs, KEKs, escrow, key versions, and backups.
 
-### 22.3. Crypto-erasure phải có điều kiện
+### 22.3. Crypto-erasure requires strict conditions
 
-| Điều kiện | Vì sao cần |
+| Condition | Why required |
 |---|---|
-| Encryption domain tương ứng đúng scope | Không làm mất dữ liệu ngoài case |
-| Không còn plaintext exports/copies | Xóa key không xóa plaintext |
-| Không còn key copies/escrow phục hồi | Nếu có thể decrypt thì chưa crypto-erased |
-| Key deletion thực sự completed | Disabled/scheduled không bằng destroyed |
-| Không có hold/DR requirement | Không phá evidence/recovery |
-| Metadata và old logs được review | PII có thể còn ngoài ciphertext |
-| Kết quả được ghi đúng mức kiểm chứng | Không hứa physical overwrite |
+| Encryption domain matches exact scope | Avoids destroying out-of-scope data |
+| No surviving plaintext exports/copies | Deleting a key does not delete plaintext |
+| No recoverable key copies/escrow | If decryptable, not crypto-erased |
+| Key deletion actually completed | Disabled/scheduled is not destroyed |
+| No hold/DR requirements | Avoids destroying evidence/recovery |
+| Metadata and old logs reviewed | PII may remain outside ciphertext |
+| Outcome reported at verified level | Never promise physical overwrite |
 
-### 22.4. Deletion của key thường là thao tác riêng
+### 22.4. Key deletion is usually a separate operation
 
-Một số KMS áp waiting period hoặc pending deletion; không coi response “scheduled” là hoàn tất. Với snapshot encrypted thuộc vendor/cloud, phải biết bên nào giữ key và bản sao nào còn decrypt được.
+Some KMS platforms enforce a waiting period or pending deletion; never treat a “scheduled” status as complete. For vendor/cloud-encrypted snapshots, know who holds the keys and which copies remain decryptable.
 
-## 23. Dependency graph và thứ tự cleanup
+## 23. Dependency graph and cleanup order
 
-### 23.1. Một snapshot có những dependency không hiển thị
+### 23.1. A snapshot has hidden dependencies
 
 ~~~mermaid
 flowchart TD
@@ -830,36 +830,36 @@ flowchart TD
   F --> J["Cloud sync copy"]
 ~~~
 
-Xóa S1 không tự xóa R1, E1, notebook output hoặc external copies; nhưng S1 có thể ảnh hưởng S2/restore chain tùy storage semantics. Trước deletion, truy vấn **upstream references, downstream consumers, clones/replicas và restore requirements**.
+Deleting S1 does not automatically delete R1, I1, notebook outputs, or external copies; yet S1 may affect S2/the restore chain depending on storage semantics. Before deletion, query **upstream references, downstream consumers, clones/replicas, and restore requirements**.
 
-### 23.2. Đề xuất thứ tự theo nguyên tắc
+### 23.2. Recommended order in principle
 
-1. Xác định purpose và legal/records hold.
-2. Dừng hoặc cấu hình lại jobs sinh snapshot mới.
-3. Inventory snapshots, restored clones và downstream copies.
-4. Xác định resource IDs/versions và dependency edges.
-5. Đánh giá có thể xóa một phần/field/tenant hay phải giữ một phần.
-6. Thu hồi shared/access links không cần.
-7. Thực thi deletion trên **eligible targets** theo semantics provider.
-8. Cleanup derivatives/restored environments riêng.
-9. Đối soát object versions, replicas, backups và bên nhận.
-10. Xác minh không tái tạo snapshot hoặc dữ liệu đã bị xóa sau restore/replay.
+1. Verify purpose and legal/records holds.
+2. Stop or reconfigure jobs that create new snapshots.
+3. Inventory snapshots, restored clones, and downstream copies.
+4. Identify resource IDs/versions and dependency edges.
+5. Assess whether partial/field/tenant deletion is possible or partial retention is required.
+6. Revoke unnecessary shares/access links.
+7. Execute deletion on **eligible targets** per provider semantics.
+8. Clean up derivatives/restored environments separately.
+9. Reconcile object versions, replicas, backups, and recipients.
+10. Verify that snapshots or deleted data are not recreated after restores/replays.
 
-Không có một thứ tự luôn đúng cho mọi backend. Nếu phụ thuộc requires parent retention, hoặc việc xóa nguồn trước mất mapping để tìm copies, điều phối phải thay đổi và được review.
+No single order fits every backend. If a dependency requires parent retention, or deleting the source first loses the mapping needed to locate copies, adjust and review the orchestration order.
 
-### 23.3. Có thể thay xóa bằng detach/restrict không?
+### 23.3. Can deletion be replaced by detach/restrict?
 
-Nếu một snapshot đang bị hold nhưng bị share quá rộng, hành động phù hợp có thể là **revoke external access và giữ trong vault hạn quyền**. Revoke không phải delete; trạng thái phải là `RESTRICTED_RETAINED` với evidence và review date.
+If a snapshot is under hold yet overly broadly shared, the proper action may be **revoking external access and retaining it inside a restricted vault**. Revocation is not deletion; its status must be `RESTRICTED_RETAINED` with evidence and a review date.
 
-### 23.4. Quản trị cross-tenant snapshots
+### 23.4. Governing cross-tenant snapshots
 
-Một whole-database snapshot chứa tenants A/B không thể xóa chỉ A ở cấp snapshot bằng API xóa toàn resource. Giải pháp có thể là (a) targeted deletion trong restored active copy, (b) rebuild snapshot riêng đã minimization đúng scope, (c) retention exception có guard hoặc (d) thiết kế kiến trúc tách tenant từ đầu. Không drop toàn shared snapshot chỉ vì A hết purpose.
+A whole-database snapshot holding tenants A and B cannot delete only A at the snapshot level via a whole-resource delete API. Solutions include (a) targeted deletion inside a restored active copy, (b) rebuilding a separate scope-minimized snapshot, (c) a guarded retention exception, or (d) tenant-isolated snapshot architecture from the outset. Never drop a whole shared snapshot merely because A's purpose ended.
 
-## 24. Restore và replay: ngăn snapshot hồi sinh dữ liệu đã xóa
+## 24. Restores and replays: preventing snapshots from resurrecting deleted data
 
-### 24.1. Khôi phục snapshot cũ có thể vi phạm quyết định mới
+### 24.1. Restoring an old snapshot can violate newer decisions
 
-Một test restore từ snapshot tuần trước có thể tái xuất hiện thông tin của một chủ thể đã được xóa hôm qua, hoặc quyền truy cập/nhãn dữ liệu đã đổi. Đây là **data resurrection** chứ không chỉ là sự cố sao lưu.
+A test restore from last week's snapshot can bring back data for a subject deleted yesterday, or reinstate outdated permissions/labels. This is **data resurrection**, not merely a backup glitch.
 
 ### 24.2. Restore gate
 
@@ -876,13 +876,13 @@ flowchart TD
   I --> J["Dispose restored copy and related artifacts"]
 ~~~
 
-Snapshot có thể cần giữ vì DR/hold, nhưng việc restore để phục vụ test không thể bỏ qua **current deletion/authorization policy**. Khi không có ledger hiện hành hoặc khả năng reapply, không mở môi trường cho người dùng tùy ý.
+A snapshot may need retention for DR/holds, yet restoring it for testing cannot bypass **current deletion/authorization policies**. Without an up-to-date ledger and reapplication capability, never open the environment to arbitrary users.
 
-### 24.3. Snapshot và CDC/event archives
+### 24.3. Snapshots and CDC/event archives
 
-Một test database restore cũ có thể khởi động consumer replay events cũ và tái tạo khách đã xóa. Dùng version-aware deletion barriers, purpose checks, queues isolation và idempotency. Không dùng client-supplied timestamps làm duy nhất quyết định độ mới của event.
+Restoring an old test database can trigger consumers to replay old events and recreate deleted customers. Enforce version-aware deletion barriers, purpose checks, queue isolation, and idempotency. Never rely solely on client-supplied timestamps to judge event recency.
 
-### 24.4. Test restore bằng synthetic subjects
+### 24.4. Test restores with synthetic subjects
 
 ~~~text
 T0: Snapshot contains synthetic subject TEST-A.
@@ -892,17 +892,17 @@ T3: Apply ledger before opening API or BI.
 Expected: TEST-A is not served; other test data remains usable.
 ~~~
 
-Nếu chỉ test snapshot restoration succeeds mà không test quyền/xóa hiện hành, dễ bỏ qua data resurrection.
+Testing only that snapshot restoration succeeds while skipping current permissions/deletions misses data resurrection.
 
-### 24.5. Deletion ledger cũng cần tối thiểu hóa
+### 24.5. The deletion ledger also needs minimization
 
-Ledger có thể chứa opaque subject/tenant refs và effective versions, là dữ liệu có khả năng liên kết. Cần classification, access, retention đủ dài cho restore windows nhưng không vô hạn.
+A ledger may hold opaque subject/tenant refs and effective versions, which remain linkable data. Apply classification, access controls, and retention long enough for restore windows without keeping it indefinitely.
 
-## 25. Deletion orchestration: nhiều hệ thống, không atomic transaction
+## 25. Deletion orchestration: multiple systems, no atomic transaction
 
-Xóa một snapshot cloud, local volume, CI artifact, object version và SaaS copy thường không nằm trong cùng một transaction. Dùng **per-target state machine**, retries, idempotency và reconciliation.
+Deleting a cloud snapshot, local volume, CI artifact, object version, and SaaS copy rarely happens inside one transaction. Use a **per-target state machine**, retries, idempotency, and reconciliation.
 
-### 25.1. Pseudocode điều phối
+### 25.1. Orchestration pseudocode
 
 ~~~text
 function cleanUpSnapshot(caseRef):
@@ -960,42 +960,42 @@ function cleanUpSnapshot(caseRef):
         markPartialWithOpenTargets(case)
 ~~~
 
-Pseudocode không phải API của Kubernetes, Docker, managed DB hay cloud storage. Implementation cần provider adapters, version/ETag preconditions nếu có, locks, retry budgets, timeouts, credential scope và error handling.
+This pseudocode is not an API for Kubernetes, Docker, managed DBs, or cloud storage. Real implementations require provider adapters, version/ETag preconditions where available, locks, retry budgets, timeouts, credential scoping, and error handling.
 
-### 25.2. Dùng stable operation ID
+### 25.2. Use a stable operation ID
 
-Khi API delete timeout, không biết chắc backend đã thực hiện. Không đổi target hoặc tạo operation key mới để retry mù; kiểm tra operation status/listing/version và chỉ retry idempotently khi semantics cho phép.
+When a delete API times out, it is unknown whether the backend executed it. Do not change targets or mint a new operation key for blind retries; check operation status/listings/versions and retry idempotently only when semantics allow.
 
-### 25.3. Không tự tạo backup mới chỉ để rollback hard delete
+### 25.3. Never create a new backup just to roll back a hard delete
 
-Một worker “phòng hờ” export full snapshot trước khi xóa đang tạo **một bản sao nhạy cảm mới**. Nếu business continuity cần protection, phải có phương án được duyệt, phạm vi/retention rõ; không tự sao raw data khi purpose giữ đã hết.
+A worker exporting a full snapshot “just in case” before deletion creates **a brand-new sensitive copy**. If business continuity requires protection, use an approved mechanism with clear scope/retention—never self-copy raw data after retention ends.
 
-### 25.4. Không rollback bằng cách hồi sinh dữ liệu đã xóa hợp lệ
+### 25.4. Never roll back by resurrecting validly deleted data
 
-Nếu việc xóa CI artifact thành công nhưng vendor copy fail, case có thể là **PARTIALLY_VERIFIED**. Không restore raw snapshot vào test workspace để “đồng bộ” rồi đợi xóa lại. Hoàn tất target còn pending bằng quy trình riêng.
+If CI artifact deletion succeeds while a vendor copy fails, the case may be **`PARTIALLY_VERIFIED`**. Never restore a raw snapshot into the test workspace “to resync” and re-delete later. Complete the remaining pending target via its own workflow.
 
-### 25.5. Batching, rate limits và throttling
+### 25.5. Batching, rate limits, and throttling
 
-Dọn hàng nghìn snapshots/versions cần pagination, provider rate limit, retry-with-backoff và kiểm soát blast radius. Không dùng wildcard không có expected resource set. Có thể lập batch sizes, dry-run counts, run budget và yêu cầu stop khi sai khác lớn.
+Cleaning thousands of snapshots/versions requires pagination, provider rate limits, retry-with-backoff, and blast-radius controls. Never use wildcards without an expected resource set. Set batch sizes, dry-run counts, run budgets, and circuit-breakers on large discrepancies.
 
-## 26. Bằng chứng cleanup và audit không tạo bản sao nhạy cảm
+## 26. Cleanup evidence and auditing without creating sensitive copies
 
-### 26.1. Các mức xác minh
+### 26.1. Verification levels
 
-| Evidence | Có thể xác nhận | Không tự chứng minh |
+| Evidence | What it can confirm | What it does not prove |
 |---|---|---|
-| Snapshot API delete acknowledged | Provider đã nhận/thực thi theo contract | Bytes đã thu hồi vật lý |
-| Catalog absent | Logical resource không còn trong listing | Backups/replicas/downloads không còn |
-| Version list reconciled | Versions trong scope đã xử lý | External copies được xóa |
-| CI artifact missing | Artifact không còn qua CI UI/API | Runner caches/vendor backup đã xóa |
-| PVC/VolumeSnapshot absent | K8s object đã được xử lý | Cloud backend disk đã xóa nếu policy retain |
-| Docker volume absent | Named volume trong scope không còn | Host backup/image layers đã hết |
-| Clone inventory resolved | Dependencies còn/đã retire rõ | Không có shadow copies |
-| Restore gate test passed | Test scope không phục vụ dữ liệu đã xóa | Mọi restore scenario đều được test |
-| SaaS receipt | Provider xác nhận theo terms/scope | Mọi internal backup bytes đều mất |
-| KMS key destroyed | Key material theo scope không thể dùng lại | Plaintext exports không còn |
+| Snapshot API delete acknowledged | Provider accepted/executed per contract | Physical bytes reclaimed |
+| Catalog absent | Logical resource gone from listings | Backups/replicas/downloads gone |
+| Version list reconciled | In-scope versions processed | External copies deleted |
+| CI artifact missing | Artifact gone via CI UI/API | Runner caches/vendor backups erased |
+| PVC/VolumeSnapshot absent | K8s object handled | Cloud backend disk deleted if policy retains |
+| Docker volume absent | In-scope named volume gone | Host backups/image layers erased |
+| Clone inventory resolved | Active/retired dependencies clear | Zero shadow copies exist |
+| Restore gate test passed | Test scope does not serve deleted data | Every restore scenario was tested |
+| SaaS receipt | Provider confirmed per terms/scope | All internal backup bytes gone |
+| KMS key destroyed | Key material in scope unusable | Plaintext exports gone |
 
-### 26.2. Event metadata-only
+### 26.2. Metadata-only event
 
 ~~~yaml
 snapshot_cleanup_event:
@@ -1020,20 +1020,20 @@ snapshot_cleanup_event:
   case_state: partially_verified
 ~~~
 
-Không log connection strings, signed URLs, raw filenames chứa email, unmasked query rows hoặc snapshot payload. Opaque refs có thể liên kết và vẫn cần retention/ACL.
+Never log connection strings, signed URLs, raw filenames containing emails, unmasked query rows, or snapshot payloads. Opaque refs can remain linkable and still require retention/ACLs.
 
-### 26.3. Ghi đúng partial states
+### 26.3. Record partial states accurately
 
-Một case có active snapshot đã xóa, nhưng copied QA database và provider backups chưa xử lý, phải được mô tả là **partially verified**. `DELETE_REQUESTED`, `ACKNOWLEDGED`, `ACTIVE_ABSENT_VERIFIED`, `RETAINED_WITH_REASON` và `CLOSED_FOR_SCOPE` là những trạng thái khác nhau.
+A case where the active snapshot is deleted while a copied QA database and provider backups remain pending must be reported as **partially verified**. `DELETE_REQUESTED`, `ACKNOWLEDGED`, `ACTIVE_ABSENT_VERIFIED`, `RETAINED_WITH_REASON`, and `CLOSED_FOR_SCOPE` are distinct states.
 
-### 26.4. Audit phải phân biệt candidate, approved, executed và verified
+### 26.4. Audits must separate candidates, approved, executed, and verified
 
-Nếu một job chỉ phát hiện 50 “old snapshots”, không báo đã xóa 50. Cần thống kê: số candidates, số được duyệt, số active resource deleted, số target verified, số retained-with-reason và số external copies pending. Đơn vị đếm phải thống nhất (logical snapshot vs physical version vs restored clone).
+If a job discovers 50 “old snapshots,” do not report 50 deleted. Report: candidate count, approved count, active resources deleted, verified targets, retained-with-reason count, and pending external copies. Counting units must remain consistent (logical snapshots vs physical versions vs restored clones).
 
 
-## 27. Policy as code cho snapshot cleanup
+## 27. Policy as code for snapshot cleanup
 
-Một chính sách tự động dọn snapshots phải mô tả **khai báo tạo mới, thời hạn, quyền, ngoại lệ, phụ thuộc, loại storage và mức xác minh**, không chỉ một cron script xóa file cũ.
+An automated snapshot cleanup policy must define **creation declarations, retention deadlines, permissions, exceptions, dependencies, storage types, and verification levels**—not just a cron script deleting old files.
 
 ~~~yaml
 snapshot_cleanup_policy:
@@ -1138,119 +1138,119 @@ snapshot_cleanup_policy:
     - restore_gate_or_cleanup_test_failed
 ~~~
 
-Đây là **DSL tham khảo**, không phải config có thể nạp trực tiếp vào cloud/Kubernetes/CI. Mỗi rule chỉ có hiệu lực khi có resolver, authorization decision, provider adapter và tests thực thi nó.
+This is a **reference DSL**, not a configuration that can be loaded directly into cloud/Kubernetes/CI systems. Each rule takes effect only when backed by resolvers, authorization decisions, provider adapters, and enforcement tests.
 
-### 27.1. Quyền tạo và quyền xóa phải tách nhau
+### 27.1. Creation and deletion permissions must be separated
 
-Một developer có thể được tạo test snapshot trong môi trường isolated nhưng không có quyền xóa DR backups toàn tổ chức. Một cleanup worker nên chỉ được phép xóa **targets đã approved**, không có quyền enumerate/download mọi production data hoặc disable object locks.
+A developer may create test snapshots inside an isolated environment without holding permission to delete organization-wide DR backups. A cleanup worker should only delete **approved targets**, lacking permissions to enumerate/download all production data or disable object locks.
 
-### 27.2. TTL không đủ nếu không kiểm tra hold
+### 27.2. TTL is insufficient without checking holds
 
-Một lifecycle rule gắn expiration ngắn có thể tự dọn dữ liệu hợp lệ trong nhiều trường hợp. Nhưng nếu snapshot đang nằm trong approved evidence hold, retention hoặc migration rollback window, cần ngoại lệ phù hợp với backend. Nếu không thể selective hold với cơ chế TTL hiện tại, review kiến trúc storage trước khi bật rule.
+A short-expiration lifecycle rule cleans up valid data cleanly in many cases. Yet if a snapshot sits under an approved evidence hold, retention rule, or migration rollback window, backend-compatible exceptions are required. If current TTL mechanisms cannot support selective holds, review the storage architecture before turning the rule on.
 
-### 27.3. DLP scan hỗ trợ phát hiện, không thay policy
+### 27.3. DLP scans assist discovery; they do not replace policy
 
-Một snapshot file không match regex email vẫn có thể chứa binary tokens, hashes hoặc indirect identifiers. Inventory và classification theo source/provenance phải là nền tảng; DLP dùng để bổ sung giám sát và tìm chỗ data drift.
+A snapshot file matching no email regex can still contain binary tokens, hashes, or indirect identifiers. Source/provenance-based inventory and classification must be the foundation; DLP serves to supplement monitoring and catch data drift.
 
-### 27.4. Metadata và policy version là thành phần của truy vết
+### 27.4. Metadata and policy versions are part of traceability
 
-Một deletion case approved ở policy v2 có thể không còn đúng nếu provider thay snapshot backend, owner/tenant chuyển hoặc hold mới được áp. Revalidate ngay trước thao tác không thể đảo ngược; nếu mâu thuẫn, stop/review thay vì dùng `force=true` để vượt qua.
+A deletion case approved under policy v2 may no longer be valid if a provider changes snapshot backends, owner/tenant changes, or a new hold is placed. Revalidate immediately before irreversible actions; if conflicts arise, stop/review rather than forcing through with `force=true`.
 
-## 28. Kiểm thử snapshot cleanup và tránh xóa nhầm
+## 28. Testing snapshot cleanup and preventing accidental deletion
 
-Bộ test cần chứng minh **xóa đúng phần đủ điều kiện, không xóa phần còn nghĩa vụ, xử lý bản sao thật và không hồi sinh dữ liệu sau restore**. Test phải có synthetic fixtures và negative cases.
+Tests must prove **eligible targets are deleted, obligated targets are preserved, real copies are handled, and restored snapshots never resurrect deleted data**. Use synthetic fixtures and negative test cases.
 
-### 28.1. Ma trận kiểm thử quyết định và quyền
+### 28.1. Decision and authorization test matrix
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Retired test snapshot | Purpose đóng, retention hết, không dependency | Eligible theo policy |
-| Active test case | Test còn đang điều tra | Không xóa |
-| Migration rollback window | Chưa hết thời hạn rollback | Retain |
-| DR restore point | Snapshot là recovery dependency | Retain/review |
-| Unknown owner | Snapshot không có owner | Restrict/review |
-| Missing purpose | Chỉ ghi `temporary` | Không auto-delete |
-| Telemetry unused | Không read trong 90 ngày | Không suy đủ điều kiện |
-| Expired retention | Đã đến hạn, không hold | Dọn theo scope |
-| Active legal hold | Snapshot chứa evidence đang hold | Không xóa held scope |
-| Hold applied after approval | Job đang pending, hold xuất hiện | Recheck và stop |
-| Hold release | Hold đã được giải phóng đúng quyền | Tính eligibility lại |
-| Retention time boundary | Cutoff UTC/timezone | Không xóa sớm |
-| Wrong tenant | Tenant A yêu cầu xóa B | Deny |
-| Wrong environment | Case test, target production | Deny |
-| Wrong account/region | Resource name tương tự ở account khác | Deny |
-| Stale snapshot version | Object đã bị thay | Precondition mismatch |
-| Shared tenant volume | A hết hạn, B vẫn hợp lệ | Không xóa toàn volume |
-| Unauthorized worker | Role không có quyền | Deny/alert, không dùng admin fallback |
-| Expired approval | Approval đã quá hạn | Re-review |
-| Unknown dependency | Có clone/restore chain chưa rõ | Review, không force delete |
+| Retired test snapshot | Purpose closed, retention expired, no dependencies | Eligible per policy |
+| Active test case | Test still under investigation | Do not delete |
+| Migration rollback window | Rollback period still active | Retain |
+| DR restore point | Snapshot is a recovery dependency | Retain/review |
+| Unknown owner | Snapshot lacks an owner | Restrict/review |
+| Missing purpose | Labeled only `temporary` | Do not auto-delete |
+| Unused telemetry | Zero reads in 90 days | Do not infer eligibility |
+| Expired retention | Past deadline, no hold | Clean within scope |
+| Active legal hold | Snapshot holds preserved evidence | Do not delete held scope |
+| Hold applied after approval | Job pending, hold appears | Recheck and stop |
+| Hold release | Hold released with proper authority | Recompute eligibility |
+| Retention time boundary | UTC/timezone cutoff | Do not delete prematurely |
+| Wrong tenant | Tenant A requests deleting B | Deny |
+| Wrong environment | Test case, production target | Deny |
+| Wrong account/region | Similar resource name in another account | Deny |
+| Stale snapshot version | Object changed since review | Precondition mismatch |
+| Shared tenant volume | A expired, B still valid | Never delete whole volume |
+| Unauthorized worker | Role lacks permission | Deny/alert; no admin fallback |
+| Expired approval | Approval past deadline | Re-review |
+| Unknown dependency | Unclear clone/restore chain | Review; never force delete |
 
-### 28.2. Database, cloud và storage tests
+### 28.2. Database, cloud, and storage tests
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| DB snapshot API accepted | Job deletion async | Không gọi verified ngay |
-| PITR still retained | Active snapshot gone, logs còn | Retention exception rõ |
-| Restored database copy | Snapshot source deleted, restored DB còn | Copy target pending |
-| Incremental chain | Parent/child dependency | Không phá required restore chain |
+| DB snapshot API accepted | Deletion job is asynchronous | Do not mark verified immediately |
+| PITR still retained | Active snapshot gone, logs remain | Explicit retention exception |
+| Restored database copy | Source snapshot deleted, restored DB persists | Copy target pending |
+| Incremental chain | Parent/child dependency | Do not break required restore chain |
 | Clone uses shared blocks | Parent snapshot referenced | Platform semantics reviewed |
-| VM terminated | Disk/snapshot vẫn tồn tại | Inventory catches residual |
-| Final snapshot | DB deletion tạo backup cuối | Explicit disposition |
-| Docker container stopped | Named volume còn | Volume xử lý riêng |
-| Docker image layer | Raw synthetic marker ở older layer | Scan/cleanup lineage |
-| Compose cleanup | Command dự kiến xóa toàn stack | Guard target scope |
-| Kubernetes namespace deleted | PV/VolumeSnapshot vẫn retained | Backend object reconciled |
-| CSI deletionPolicy Retain | K8s snapshot object absent | Không báo physical backend removed |
-| Cross-region replica | Primary absent, replica còn | Pending/verify |
-| Versioned object | Delete marker nhưng noncurrent file còn | Version-aware check |
-| Object lock | Version bị lock theo policy | Retain without bypass |
-| Archive file | Object moved to cold tier | Không báo deleted |
-| Backend API throttling | Cleanup gặp quota/rate limit | Bounded retry/backoff |
-| API timeout | Không rõ kết quả delete | Reconcile |
-| Parallel deletion workers | Cùng snapshot/version | Idempotent, không double-delete nhầm |
-| Pagination | Snapshot list nhiều trang | Không bỏ sót/không lặp target |
+| VM terminated | Disks/snapshots still exist | Inventory catches residuals |
+| Final snapshot | DB deletion emits final backup | Explicit disposition |
+| Docker container stopped | Named volume persists | Volume handled separately |
+| Docker image layer | Synthetic marker in older layer | Scan/clean lineage |
+| Compose cleanup | Command targets whole stack | Guard target scope |
+| Kubernetes namespace deleted | PV/VolumeSnapshot retained | Backend object reconciled |
+| CSI `deletionPolicy: Retain` | K8s snapshot object absent | Never report physical backend removed |
+| Cross-region replica | Primary absent, replica remains | Pending/verify |
+| Versioned object | Delete marker present, noncurrent file persists | Version-aware check |
+| Object lock | Version locked by policy | Retain without bypass |
+| Archive file | Object moved to cold tier | Never report deleted |
+| Backend API throttling | Cleanup hits quota/rate limit | Bounded retry/backoff |
+| API timeout | Delete outcome unknown | Reconcile |
+| Parallel deletion workers | Same snapshot/version | Idempotent; no double-delete errors |
+| Pagination | Multi-page snapshot list | No missed or duplicated targets |
 
-### 28.3. Development artifacts và recipients
+### 28.3. Development artifacts and recipients
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| CI screenshot | Capture chứa synthetic email | Không upload ngoài contract |
-| CI HAR | Header chứa synthetic token | Redaction/no capture |
-| Test failure logs | SQL bind values chứa marker | Không log raw |
-| CI runner cache | Artifact UI deleted, local runner copy còn | Copy review |
-| Git history | Snapshot text đã commit | Incident/copy review |
-| Notebook saved output | CSV đã xóa, `.ipynb` còn row | Checkpoint cleanup |
-| IDE local history | Query result file còn | Managed local policy |
-| Browser HAR/profile | Session tokens trong browser test | Isolated cleanup |
-| Mobile emulator | App data còn sau uninstall | Snapshot reset/verify |
-| Build layers | Secret trong earlier image layer | Remove vulnerable images/cache lineage |
-| Cloud sync | Test dump tự upload | Prevent/remediate recipient |
-| Vendor CI platform | Provider giữ artifact theo terms | Report pending/verified |
-| Shared snapshot | Account khác đã clone | Recipient confirmation |
-| Direct URL | Snapshot link revoked, download cũ còn | Không claim gone everywhere |
-| Masked-but-linkable fixture | Stable identifiers vẫn nhận diện | Classification controls remain |
+| CI screenshot | Capture contains synthetic email | Never upload outside contract |
+| CI HAR | Header contains synthetic token | Redaction/no capture |
+| Test failure logs | SQL bind values hold marker | Never log raw |
+| CI runner cache | Artifact deleted in UI, runner copy remains | Copy review |
+| Git history | Text snapshot committed | Incident/copy review |
+| Notebook saved output | CSV deleted, `.ipynb` retains rows | Checkpoint cleanup |
+| IDE local history | Query result file persists | Managed local policy |
+| Browser HAR/profile | Session tokens in test browser | Isolated cleanup |
+| Mobile emulator | App data survives uninstall | Snapshot reset/verify |
+| Build layers | Secret in earlier image layer | Remove vulnerable images/cache lineage |
+| Cloud sync | Test dump auto-uploaded | Prevent/remediate recipient |
+| Vendor CI platform | Provider retains artifacts per terms | Report pending/verified |
+| Shared snapshot | Another account cloned it | Recipient confirmation |
+| Direct URL | Snapshot link revoked, old download persists | Never claim gone everywhere |
+| Masked-but-linkable fixture | Stable identifiers remain identifying | Classification controls remain |
 
-### 28.4. Restore, privacy và AI tests
+### 28.4. Restore, privacy, and AI tests
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Old snapshot restore | Synthetic subject đã xóa xuất hiện ở T0 | Barrier áp trước serving |
-| Deletion ledger unavailable | Restore không có trạng thái mới | Quarantine |
-| CDC replay | Event cũ tạo lại record | Versioned barrier ngăn |
-| Old ACL in snapshot | User đã bị thu hồi quyền | Apply current authorization |
-| RAG vector backup | Document xóa nhưng chunk/vector còn | Target-specific cleanup |
-| Feature snapshot | Offline gone, online store còn | Pending online reconciliation |
-| Model-training copy | Dataset file gone, checkpoint còn | No unlearning claim |
-| Shared encryption key | KMS key dùng cho nhiều dữ liệu | Không destroy |
-| Key pending deletion | Key còn khôi phục được | Không ghi completed crypto-erasure |
+| Old snapshot restore | Deleted synthetic subject exists at T0 | Barrier enforced before serving |
+| Deletion ledger unavailable | Restore lacks current state | Quarantine |
+| CDC replay | Old event recreates record | Versioned barrier blocks |
+| Old ACL in snapshot | User access since revoked | Apply current authorization |
+| RAG vector backup | Document deleted, chunks/vectors remain | Target-specific cleanup |
+| Feature snapshot | Offline gone, online store remains | Pending online reconciliation |
+| Model-training copy | Dataset file gone, checkpoint remains | No unlearning claim |
+| Shared encryption key | KMS key shared across datasets | Do not destroy |
+| Key pending deletion | Key still recoverable | Never mark crypto-erasure completed |
 | Audit event leak | Snapshot path/raw data in logs | Metadata-only |
-| Unknown external copy | Copy inventory thiếu | Reopen/reconcile |
-| Case partial | Active removed, vendor pending | Không mark fully completed |
-| Synthetic DLP marker | Marker nằm trong artifact ngoài scope | Test fail/contain |
-| Classification changed | Snapshot bị nâng nhãn | Access/review trigger |
-| Retention exception | Legal evidence còn phải giữ | Correct retained state |
+| Unknown external copy | Incomplete copy inventory | Reopen/reconcile |
+| Case partial | Active removed, vendor pending | Never mark fully completed |
+| Synthetic DLP marker | Marker in out-of-scope artifact | Test fail/contain |
+| Classification changed | Snapshot upgraded in sensitivity | Trigger access/review |
+| Retention exception | Legal evidence must stay | Accurate retained state |
 
-### 28.5. Bộ test synthetic tham khảo
+### 28.5. Reference synthetic test suite
 
 ~~~yaml
 snapshot_cleanup_test_fixture:
@@ -1284,9 +1284,9 @@ snapshot_cleanup_test_fixture:
     provider_pending_not_reported_as_verified: true
 ~~~
 
-Không dùng production PII, real tokens hoặc snapshot giữ chứng cứ thật để test deletion. Các giá trị đều dành cho môi trường isolated, nơi có thể cho phép xóa mà không ảnh hưởng business.
+Never use production PII, real tokens, or snapshots holding real evidence to test deletion. All values belong to an isolated environment where deletion is safe and carries no business impact.
 
-### 28.6. Bất biến kiểm thử
+### 28.6. Testing invariants
 
 ~~~text
 for each cleanup_case:
@@ -1310,13 +1310,13 @@ for each restore_or_replay:
     assert cleanup_of_ephemeral_restored_environment_is_scheduled()
 ~~~
 
-Pseudo-invariants không phải test framework chạy trực tiếp; chuyển thành positive/negative tests, provider API mocks và end-to-end checks trên các adapters liên quan.
+Pseudo-invariants are not an executable test framework; translate them into positive/negative tests, provider API mocks, and end-to-end checks on the relevant adapters.
 
-## 29. Case study: dọn snapshot của nền tảng thương mại đa tenant
+## 29. Case study: cleaning up snapshots on a multi-tenant commerce platform
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Một nền tảng thương mại có môi trường production, staging, developer workstations, PostgreSQL managed database, Docker local, Kubernetes test cluster, CI artifacts, BI và AI evaluation. Tháng này nhóm QA đã hoàn thành một migration nhưng phát hiện nhiều snapshots cũ.
+A commerce platform operates production, staging, developer workstations, a managed PostgreSQL database, local Docker, a Kubernetes test cluster, CI artifacts, BI, and AI evaluation. This month QA completed a migration and discovered many old snapshots.
 
 ~~~text
 Production orders + customers
@@ -1330,65 +1330,65 @@ Production orders + customers
   -> DR snapshot in protected vault
 ~~~
 
-Giả định dữ liệu gồm nhiều tenants, một số trường contact/payment refs, một invoice đang hold và một chủ thể đã có approved deletion request sau thời điểm snapshot. Các cases cần được review độc lập.
+Assume data spans multiple tenants, includes contact/payment refs, one invoice under hold, and one subject with an approved deletion request dated after the snapshot. Each case requires independent review.
 
-### 29.2. Mười tình huống
+### 29.2. Ten scenarios
 
-**A — Snapshot regression cũ:** Snapshot test được tạo khi migration bắt đầu, mọi tests đã pass và rollback window đã kết thúc. Không còn consumer được biết, retention/hold đã review.
+**A — Old regression snapshot:** Test snapshot taken when migration began; all tests passed and the rollback window closed. No known consumers remain; retention/holds reviewed.
 
-**B — DR snapshot:** Snapshot cùng tuổi nhưng nằm trong DR vault và vẫn thuộc recovery objectives có hiệu lực.
+**B — DR snapshot:** Same age, stored in the DR vault and still bound to active recovery objectives.
 
-**C — Docker volume còn:** Developer đã xóa SQL dump khỏi `Downloads` nhưng local PostgreSQL volume có toàn bộ dữ liệu đã restore.
+**C — Surviving Docker volume:** A developer deleted the SQL dump from `Downloads`, yet a local PostgreSQL volume holds all restored data.
 
-**D — CI screenshot:** Một test thất bại tạo screenshot chứa thông tin khách và upload vào external CI vendor; PR đã đóng.
+**D — CI screenshot:** A failed test captured a screenshot holding customer info and uploaded it to an external CI vendor; the PR is closed.
 
-**E — VolumeSnapshot retained:** Namespace Kubernetes đã xóa nhưng `VolumeSnapshotContent`/cloud backend snapshot vẫn còn do retention/reclaim policy.
+**E — Retained VolumeSnapshot:** The Kubernetes namespace was deleted, yet `VolumeSnapshotContent`/cloud backend snapshots persist due to retention/reclaim policy.
 
-**F — Shared snapshot:** Một database snapshot chứa tenant A/B. Owner A yêu cầu cleanup nhưng B còn purpose/hold hợp lệ.
+**F — Shared snapshot:** One database snapshot holds tenants A and B. Owner A requests cleanup while B retains a valid purpose/hold.
 
-**G — Old data resurrection:** Sau khi một chủ thể có approved deletion, QA khôi phục snapshot cũ và app test trả lại hồ sơ cũ.
+**G — Old data resurrection:** After a subject received an approved deletion, QA restores an old snapshot and the test app serves the old profile again.
 
-**H — Object versions:** Snapshot archive object bị delete theo key, nhưng noncurrent versions và replica vẫn tồn tại.
+**H — Object versions:** A snapshot archive object was deleted by key, yet noncurrent versions and replicas persist.
 
-**I — Notebook evaluation:** Team ML dừng experiment; notebook checkpoints, feature snapshot và evaluation outputs vẫn chứa linked IDs.
+**I — Evaluation notebook:** The ML team stopped an experiment; notebook checkpoints, feature snapshots, and evaluation outputs still hold linkable IDs.
 
-**J — Key cleanup:** Kỹ sư đề nghị hủy một KMS key dùng chung cho nhiều snapshots để tiết kiệm thời gian xóa.
+**J — Key cleanup:** An engineer proposes destroying a KMS key shared across multiple snapshots to save deletion time.
 
-### 29.3. Bài tập
+### 29.3. Exercises
 
-1. Phân loại A–J thành **eligible, retain, review, restrict, pending** với lý do cụ thể.
-2. Xây inventory snapshot theo `owner/source/purpose/classification/region/tenant/retention/hold/copies`.
-3. Viết dependency graph gồm DB snapshot, restored DB, Docker volume, CI artifact, object versions và DR vault.
-4. Đề xuất cách tạo synthetic migration fixture thay production snapshot cho lần sau.
-5. Phân biệt A và B: vì sao tuổi snapshot không đủ quyết định cleanup?
-6. Với C, mô tả vì sao xóa dump không xóa volume và các logs/exports liên quan.
-7. Với D, đề xuất bước containment và follow-up với external CI vendor.
-8. Với E, phân biệt Kubernetes API object deletion với cloud backend resource.
-9. Với F, đề xuất action không xóa dữ liệu tenant B.
-10. Với G, mô tả restore gate áp deletion ledger trước khi test access.
-11. Với H, thiết kế version/replica reconciliation.
-12. Với I, phân biệt notebook snapshot, vector/feature state và model weights.
-13. Với J, giải thích shared-key blast radius.
-14. Viết deletion manifest cho A có case approval, expected version, copies và verification states.
-15. Đề xuất 20 tests gồm wrong tenant, hold change, API timeout, replay và audit.
-16. Viết status report trung thực khi active snapshot deleted nhưng vendor CI còn pending.
+1. Classify A–J into **eligible, retain, review, restrict, pending** with concrete reasoning.
+2. Build a snapshot inventory by `owner/source/purpose/classification/region/tenant/retention/hold/copies`.
+3. Draw a dependency graph covering DB snapshot, restored DB, Docker volume, CI artifact, object versions, and DR vault.
+4. Propose how to build a synthetic migration fixture instead of a production snapshot next time.
+5. Contrast A and B: why is snapshot age insufficient to decide cleanup?
+6. For C, explain why deleting the dump does not delete the volume and related logs/exports.
+7. For D, propose containment steps and follow-up with the external CI vendor.
+8. For E, distinguish Kubernetes API object deletion from the cloud backend resource.
+9. For F, propose an action that does not delete tenant B's data.
+10. For G, describe a restore gate applying the deletion ledger before test access.
+11. For H, design version/replica reconciliation.
+12. For I, distinguish notebook snapshots, vector/feature state, and model weights.
+13. For J, explain shared-key blast radius.
+14. Write a deletion manifest for A with case approval, expected version, copies, and verification states.
+15. Propose 20 tests covering wrong tenant, hold changes, API timeouts, replays, and audits.
+16. Write an honest status report when the active snapshot is deleted while vendor CI remains pending.
 
-### 29.4. Hướng giải
+### 29.4. Guided solutions
 
-| Case | Quyết định chính | Lý do |
+| Case | Primary decision | Rationale |
 |---|---|---|
-| A | Eligible after verified review | Purpose/rollback window đã kết thúc |
-| B | Retain with reason | DR dependency còn hợp lệ |
-| C | Cleanup local imported data/volume separately | Dump delete không xóa DB state |
-| D | Contain + recipient lifecycle review | Screenshot chứa dữ liệu đã ra SaaS |
-| E | Reconcile CSI/backend snapshot | API object không đồng nghĩa storage removed |
-| F | Retain/rebuild granularly | Shared tenants và hold |
-| G | Restrict restore + reapply deletion ledger | Không phục vụ deleted subject |
-| H | Version-aware deletion + replica review | Noncurrent copy tồn tại |
-| I | Dataset/artifact lifecycle + ML provenance review | Không tự suy model unlearned |
-| J | Do not destroy shared KMS key | Có dữ liệu khác phải giữ |
+| A | Eligible after verified review | Purpose/rollback window closed |
+| B | Retain with reason | DR dependency still valid |
+| C | Clean local imported data/volume separately | Deleting dump leaves DB state intact |
+| D | Contain + recipient lifecycle review | Screenshot sent data to external SaaS |
+| E | Reconcile CSI/backend snapshot | API object deletion ≠ storage removal |
+| F | Retain/rebuild granularly | Shared tenants and active hold |
+| G | Restrict restore + reapply deletion ledger | Must not serve deleted subject |
+| H | Version-aware deletion + replica review | Noncurrent copies exist |
+| I | Dataset/artifact lifecycle + ML provenance review | Cannot assume model unlearned |
+| J | Do not destroy shared KMS key | Protects other retained data |
 
-### 29.5. Một báo cáo tình huống có trách nhiệm
+### 29.5. Accountable case report
 
 ~~~yaml
 snapshot_case_report:
@@ -1410,24 +1410,24 @@ snapshot_case_report:
   raw_data_in_report: false
 ~~~
 
-Các con số chỉ minh họa; `reviewed_targets` không nhất thiết bằng tổng các bản sao nếu units khác nhau. Trong báo cáo thật, phải nêu rõ **logical assets, target resources và outstanding actions** để tránh cộng trùng.
+Numbers are illustrative; `reviewed_targets` need not equal the sum of copies if units differ. Real reports must state **logical assets, target resources, and outstanding actions** clearly to avoid double counting.
 
-## 30. Runbook ứng phó sự cố snapshot
+## 30. Snapshot incident response runbook
 
-### 30.1. Phân loại
+### 30.1. Classification
 
-| Sự cố | Ví dụ | Mục tiêu |
+| Incident | Example | Objective |
 |---|---|---|
-| Overretention | Test snapshot tồn tại sau khi purpose hết | Review và cleanup đúng scope |
-| Unexpected sensitive copy | Production dump xuất hiện trong QA bucket | Restrict, identify lineage/recipients |
-| Data exposure | CI artifact public chứa khách/credential | Contain, đánh giá thực tế và response |
-| Wrong-target delete | Xóa snapshot của tenant khác | Stop worker, assess impact, recovery |
-| Restore failure | Cleanup phá restore chain | Recovery/DR incident response |
-| Data resurrection | Restore/replay đem về dữ liệu đã xóa | Quarantine, reapply deletion |
-| Vendor pending | CI SaaS không xác nhận purge | Escalation/contract review |
-| KMS mistake | Key bị disable/destroy ảnh hưởng data khác | Key/DR incident management |
+| Overretention | Test snapshot persists after purpose ends | Scope-accurate review and cleanup |
+| Unexpected sensitive copy | Production dump found in QA bucket | Restrict, trace lineage/recipients |
+| Data exposure | Public CI artifact holds customer/credential | Contain, assess actual scope, respond |
+| Wrong-target delete | Deleted another tenant's snapshot | Stop worker, assess impact, recover |
+| Restore failure | Cleanup broke a restore chain | Recovery/DR incident response |
+| Data resurrection | Restore/replay brings back deleted data | Quarantine, reapply deletions |
+| Vendor pending | CI SaaS fails to confirm purge | Escalation/contract review |
+| KMS mistake | Key disabled/destroyed impacting other data | Key/DR incident management |
 
-### 30.2. Phát hiện bản sao production ở nơi không được phép
+### 30.2. Detecting an unauthorized production copy
 
 ~~~text
 detect unexpected snapshot/copy
@@ -1442,140 +1442,140 @@ detect unexpected snapshot/copy
   -> update tests, data map and prevention policy
 ~~~
 
-Không biến incident response thành **xóa chứng cứ** đang có nghĩa vụ giữ. Đồng thời không để raw data không kiểm soát trong ticket/Slack/CI logs chỉ vì có case điều tra.
+Do not turn incident response into **destroying evidence** under a preservation obligation. Equally, never leave uncontrolled raw data in tickets/Slack/CI logs merely because an investigation is open.
 
-### 30.3. Xóa nhầm snapshot vẫn cần tuân deletion hiện hành
+### 30.3. Accidental snapshot deletions must still respect current deletions
 
-Nếu phải restore vì cleanup nhầm, restore vào vùng hạn quyền, kiểm tra snapshot có chứa records đã xóa hợp lệ không, áp ledger/ACL/labels trước cutover. Không tạo recovery copy mới mà không có owner/retention.
+If restoring due to an accidental cleanup, restore into a restricted zone, check whether the snapshot holds validly deleted records, and apply the ledger/ACLs/labels before cutover. Never create a new recovery copy without an owner and retention.
 
-### 30.4. Không coi mọi unexpected snapshot là confirmed breach
+### 30.4. Do not treat every unexpected snapshot as a confirmed breach
 
-Một snapshot bị tạo sai policy chưa tự chứng minh attacker đã đọc nó. Đánh giá quyền, access logs, sharing, actual exposure, copies và timeline. Nhưng nếu snapshot chứa credentials nhạy cảm đã được chia sẻ, phải xử lý khẩn cấp theo độ rủi ro, không chờ mọi bằng chứng hoàn hảo mới containment.
+A snapshot created in violation of policy does not prove an attacker read it. Evaluate permissions, access logs, sharing, actual exposure, copies, and timelines. However, if a snapshot holds sensitive shared credentials, respond urgently per risk without waiting for perfect evidence before containment.
 
-### 30.5. Khắc phục nguyên nhân gốc
+### 30.5. Root-cause remediation
 
-- Tại sao test cần production data?
-- Ai bật auto snapshot hoặc giữ image cũ?
-- Tại sao thiếu owner/purpose/TTL/hold?
-- Vì sao CI capture raw screenshots/logs?
-- Tại sao snapshots được share cross-account?
-- Vì sao resource cleanup không nhìn thấy backend volume?
-- Vì sao restore gate không áp deletion ledger?
-- Policy/automation/tests nào cần sửa để tránh lặp lại?
+- Why did tests need production data?
+- Who enabled auto-snapshots or kept old images?
+- Why were owner/purpose/TTL/holds missing?
+- Why did CI capture raw screenshots/logs?
+- Why were snapshots shared cross-account?
+- Why did resource cleanup miss backend volumes?
+- Why did the restore gate fail to apply the deletion ledger?
+- Which policies/automation/tests need fixes to prevent recurrence?
 
 
-## 31. Những sai lầm thường gặp
+## 31. Common mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right practice |
 |---|---|---|
-| Xem tất cả snapshots hơn 30 ngày là rác | Xóa nhầm DR/rollback/evidence | Purpose, retention, hold và owner review |
-| Snapshot ở test nên không nhạy cảm | Production PII/secrets vẫn còn | Classification theo source/content |
-| Có encryption nên được giữ vô hạn | Data overretention | Lifecycle và purpose |
-| Delete snapshot = xóa restored DB | Active data copy còn | Copy inventory/derivative cleanup |
-| Xóa container là xóa named volume | Local DB state tồn tại | Volume lifecycle riêng |
-| Docker build rồi xóa file secret trong RUN sau | Older image layer vẫn chứa | Không copy secret vào build context |
-| Delete Kubernetes namespace là xóa mọi snapshot | PV/CSI backend giữ lại | Reconcile VolumeSnapshotContent/provider |
-| CI artifact biến mất khỏi UI là xóa vật lý | Runner/provider caches còn | Scoped evidence và retention |
-| Xóa screenshot mới, quên Git history | Committed snapshots còn | Repo/remote copy review |
-| Xóa CSV, quên notebook output | Data được serialize trong notebook | Checkpoints/figures/output cleanup |
-| Mask email là anonymous | Linkable ID/rare records còn | Risk assessment và synthetic fixtures |
-| Dùng production snapshot để test dễ hơn | Sao dữ liệu vượt mục đích | Synthetic/remote restricted debugging |
-| Dùng wildcard cleanup toàn bucket | Cross-tenant data loss | Explicit approved manifests/versions |
-| Không kiểm tra legal hold | Phá chứng cứ | Hold revalidation trước delete |
-| Không kiểm tra backup chain | Phá recovery | Dependency/DR review |
-| Xóa primary snapshot, quên replica | Bản sao còn | Region/version reconciliation |
-| Chuyển sang archive = đã xóa | Data còn lưu | Retention/expiry và purpose |
-| Disable key = crypto-erasure hoàn tất | Key có thể khôi phục | Key state + copies review |
-| Destroy shared encryption key | Mất dữ liệu hợp lệ khác | Key-to-data mapping |
-| Dùng root/admin role dọn tiện hơn | Blast radius rất lớn | Least privilege và target scope |
-| Bật TTL không xét ngoại lệ | Xóa snapshot đang hold | Policy-aware lifecycle |
-| Không dừng snapshot cron | Dữ liệu tự tạo lại | Stop producers/monitor |
-| Không có restore gate | Đã xóa lại xuất hiện | Deletion ledger applied before serving |
-| Rely on HTTP/API 202 as success | Async chưa hoàn thành | Poll/reconcile |
-| Retry bằng operation mới không kiểm tra | Duplicate action/side effects | Stable IDs, idempotency |
-| Log raw snapshot filenames và contents | Audit chứa PII | Protected opaque metadata |
-| Tạo full backup để chứng minh cleanup | Bản sao nhạy cảm mới | Minimal evidence |
-| Unknown copy mặc định không có | Báo hoàn tất sai | Unknown/pending states |
-| Bỏ qua bên nhận SaaS | Không dọn hết scope | Recipient register/confirmation |
-| Đo số TB đã xóa là thành công | Có thể xóa nhầm | Safety/coverage/verification KPIs |
-| Restore toàn snapshot vì cleanup nhầm | Hồi sinh deleted subjects | Restricted restore + current policy |
-| Dọn máy nhân viên vượt quyền | Xâm phạm dữ liệu cá nhân | Scoped inventory/device policy |
-| Chỉ kiểm thử happy path | Bỏ qua hold/race/wrong tenant | Negative end-to-end tests |
+| Treating all snapshots >30 days as junk | Accidentally deletes DR/rollback/evidence | Purpose, retention, hold, and owner review |
+| Assuming test snapshots are non-sensitive | Production PII/secrets remain | Classify by source/content |
+| Encryption means keeping forever is fine | Data overretention | Enforce lifecycle and purpose |
+| Deleting snapshot = deleting restored DB | Active data copy persists | Copy inventory/derivative cleanup |
+| Removing container deletes named volume | Local DB state survives | Separate volume lifecycle |
+| Deleting secret file in a later Docker `RUN` | Older image layer still holds it | Never copy secrets into build context |
+| Deleting K8s namespace deletes all snapshots | PV/CSI backend retains them | Reconcile `VolumeSnapshotContent`/provider |
+| CI artifact gone from UI = physical erase | Runner/provider caches remain | Scoped evidence and retention |
+| Deleting new screenshot, forgetting Git history | Committed snapshots survive | Repo/remote copy review |
+| Deleting CSV, forgetting notebook outputs | Data serialized in notebook | Checkpoint/figure/output cleanup |
+| Masking emails makes data anonymous | Linkable IDs/rare records survive | Risk assessment and synthetic fixtures |
+| Using production snapshots for easier testing | Over-copying beyond purpose | Synthetic/remote restricted debugging |
+| Wildcard cleanup across a whole bucket | Cross-tenant data loss | Explicit approved manifests/versions |
+| Skipping legal hold checks | Destroys evidence | Revalidate holds before delete |
+| Skipping backup chain checks | Breaks recovery | Dependency/DR review |
+| Deleting primary snapshot, forgetting replicas | Copies survive | Region/version reconciliation |
+| Moving to archive = deleted | Data still retained | Retention/expiry and purpose |
+| Disabling key = crypto-erasure complete | Key may be recoverable | Key state + copies review |
+| Destroying shared encryption key | Loses other valid data | Key-to-data mapping |
+| Using root/admin roles for cleanup convenience | Huge blast radius | Least privilege and target scope |
+| Enabling TTL without exceptions | Deletes held snapshots | Policy-aware lifecycle |
+| Failing to stop snapshot cron | Data recreates itself | Stop producers/monitor |
+| Missing restore gate | Deleted data reappears | Apply deletion ledger before serving |
+| Relying on HTTP/API 202 as success | Async deletion incomplete | Poll/reconcile |
+| Retrying with a new operation key blindly | Duplicate actions/side effects | Stable IDs, idempotency |
+| Logging raw snapshot filenames and contents | Audit logs leak PII | Protected opaque metadata |
+| Creating a full backup to prove cleanup | New sensitive copy created | Minimal evidence |
+| Assuming unknown copies do not exist | False completion reporting | Explicit unknown/pending states |
+| Ignoring SaaS recipients | Incomplete scope cleanup | Recipient register/confirmation |
+| Measuring TB deleted as success | May reflect accidental deletions | Safety/coverage/verification KPIs |
+| Restoring whole snapshot after accidental cleanup | Resurrects deleted subjects | Restricted restore + current policy |
+| Cleaning employee laptops beyond authority | Invades personal data | Scoped inventory/device policy |
+| Testing only the happy path | Misses holds/races/wrong tenants | Negative end-to-end tests |
 
-### 31.1. Bài học về “hoàn tất”
+### 31.1. Lesson on “completion”
 
-Một job dọn snapshot có thể thành công về mặt API nhưng vẫn còn data trong cloned volumes, noncurrent versions, external CI provider hoặc backup retention. **Không đóng case theo cảm tính**: kết quả phải phản ánh đúng scope, danh sách targets, evidence và các ngoại lệ.
+A snapshot cleanup job can return API success while data survives in cloned volumes, noncurrent versions, external CI providers, or backup retention. **Never close a case by guesswork**: outcomes must accurately reflect scope, target lists, evidence, and exceptions.
 
-## 32. Checklist triển khai Snapshot cleanup
+## 32. Snapshot cleanup implementation checklist
 
-### 32.1. Kiểm kê và tạo snapshot
+### 32.1. Inventory and snapshot creation
 
-- [ ] Dataset/source có owner, purpose, classification và retention policy.
-- [ ] Snapshot có resource ID/version, environment, account/region và thời điểm tạo.
-- [ ] Có approval riêng nếu nguồn từ production hoặc chứa PII/secret.
-- [ ] Đã thử synthetic/mock/schema-only thay production snapshot.
-- [ ] Scope của snapshot chỉ gồm fields/rows/tenants thực sự cần.
-- [ ] Test environment có quyền, encryption, network isolation và egress controls.
-- [ ] Không chứa production credentials trong image, heap dump, fixtures và CI artifacts.
-- [ ] Snapshot được đăng ký vào catalog/copy registry khi tạo.
-- [ ] Có lifecycle/TTL rõ từ purpose và policy, không tự đoán theo tuổi.
-- [ ] Có list recipients, shares, downloads, clones và restores đã biết.
-- [ ] Snapshot/filenames/tags không lộ raw subject identity nếu không cần.
+- [ ] Dataset/source has an owner, purpose, classification, and retention policy.
+- [ ] Snapshot records resource ID/version, environment, account/region, and creation time.
+- [ ] Separate approval exists if sourced from production or holding PII/secrets.
+- [ ] Synthetic/mock/schema-only options evaluated before production snapshots.
+- [ ] Snapshot scope includes only genuinely needed fields/rows/tenants.
+- [ ] Test environment enforces IAM, encryption, network isolation, and egress controls.
+- [ ] No production credentials inside images, heap dumps, fixtures, or CI artifacts.
+- [ ] Snapshot registered in catalog/copy registry at creation time.
+- [ ] Clear lifecycle/TTL derived from purpose and policy, never guessed by age.
+- [ ] Known recipients, shares, downloads, clones, and restores listed.
+- [ ] Snapshot names/filenames/tags avoid exposing raw subject identities needlessly.
 
-### 32.2. Đánh giá trước cleanup
+### 32.2. Pre-cleanup evaluation
 
-- [ ] Purpose còn hay đã đóng được xác nhận từ owner.
-- [ ] Retention và legal hold được review theo đúng scope.
-- [ ] Có dependency graph của parent, child, clone và restore chain.
-- [ ] Có đánh giá DR, migration rollback window và incident evidence.
-- [ ] Xác định đúng target ID/version/tenant/environment, không wildcard.
-- [ ] Có quyết định riêng cho shared/multi-tenant snapshots.
-- [ ] Có approved deletion manifest và authority phù hợp.
-- [ ] Có dry-run target list/size/count không chứa raw PII.
-- [ ] Đã dừng hoặc sửa schedules/snapshot creators không còn purpose.
-- [ ] Có plan chống recreate/restore data ngoài policy.
-- [ ] Worker chỉ có least-privilege permissions.
-- [ ] Revalidate holds, versions và owner ngay trước irreversible delete.
+- [ ] Active vs closed purpose confirmed with the owner.
+- [ ] Retention and legal holds reviewed for the exact scope.
+- [ ] Dependency graph built for parents, children, clones, and restore chains.
+- [ ] DR, migration rollback windows, and incident evidence evaluated.
+- [ ] Exact target ID/version/tenant/environment identified—no wildcards.
+- [ ] Explicit decision made for shared/multi-tenant snapshots.
+- [ ] Approved deletion manifest and proper authority in place.
+- [ ] Dry-run target list/size/count generated without raw PII.
+- [ ] Schedules/snapshot creators with no remaining purpose stopped or updated.
+- [ ] Plan in place to block non-compliant re-creation/restores.
+- [ ] Cleanup worker holds strictly least-privilege permissions.
+- [ ] Holds, versions, and owner revalidated immediately before irreversible deletion.
 
-### 32.3. Xử lý bản sao theo công nghệ
+### 32.3. Technology-specific copy handling
 
-- [ ] Database snapshot và PITR/automated backups có policies riêng.
-- [ ] Restored QA DB/clone có disposition riêng; không dựa vào source deletion.
-- [ ] Local dumps và imported DB volumes được kiểm kê trong phạm vi có quyền.
-- [ ] Docker volumes, images/layers và container logs có lifecycle.
-- [ ] Kubernetes PVC/PV/VolumeSnapshots/VolumeSnapshotContent/backend snapshots được đối soát.
-- [ ] VM images, disks, incremental chains và cross-account shares được review.
-- [ ] CI artifacts, runner caches, screenshots, HAR và test reports được kiểm soát.
-- [ ] Git history, IDE local history, notebook checkpoints được xem xét khi liên quan.
-- [ ] Browser/mobile emulator sessions và snapshots được dọn theo policy.
-- [ ] Object storage current/noncurrent versions, locks và replicas được kiểm tra.
-- [ ] AI/ML feature, training/evaluation, RAG/vector snapshots có lineage/retention.
-- [ ] External recipients và SaaS copies có request/confirmation hoặc pending state.
-- [ ] Không hủy shared encryption key để xóa một dataset nhỏ.
-- [ ] Không báo physical erasure nếu backend chỉ xác nhận logical deletion.
+- [ ] Database snapshots and PITR/automated backups governed by separate policies.
+- [ ] Restored QA DBs/clones carry separate disposition; never rely on source deletion.
+- [ ] Local dumps and imported DB volumes inventoried within authorized scope.
+- [ ] Docker volumes, images/layers, and container logs have lifecycles.
+- [ ] Kubernetes PVC/PV/`VolumeSnapshots`/`VolumeSnapshotContent`/backend snapshots reconciled.
+- [ ] VM images, disks, incremental chains, and cross-account shares reviewed.
+- [ ] CI artifacts, runner caches, screenshots, HARs, and test reports governed.
+- [ ] Git history, IDE local history, and notebook checkpoints reviewed where relevant.
+- [ ] Browser/mobile emulator sessions and snapshots cleaned per policy.
+- [ ] Object storage current/noncurrent versions, locks, and replicas inspected.
+- [ ] AI/ML feature, training/evaluation, and RAG/vector snapshots have lineage/retention.
+- [ ] External recipients and SaaS copies tracked with requests/confirmations or pending states.
+- [ ] Shared encryption keys never destroyed to erase one small dataset.
+- [ ] Physical erasure never claimed when backends confirm only logical deletion.
 
-### 32.4. Kiểm chứng và vận hành
+### 32.4. Verification and operations
 
-- [ ] Delete API asynchronous được poll/reconcile.
-- [ ] Retry idempotent, có stable operation ID, expected version và rate limits.
-- [ ] Unknown outcomes không được xem là success.
-- [ ] Evidence metadata-only, không dump snapshot contents hay secrets.
-- [ ] Có trạng thái per-target: verified, pending, retained, exception, unknown.
-- [ ] Có restore gate áp current deletion ledger, tenant ACLs và classification.
-- [ ] Test snapshot restore không hồi sinh records đã xóa trước khi serving.
-- [ ] Test không xóa nhầm DR/hold/shared tenant resources.
-- [ ] Test Docker/Kubernetes/backend snapshot còn sau xóa logical objects.
-- [ ] Test object versions/replicas, CI vendor và notebook outputs.
-- [ ] Test API timeout, approval stale, hold change và parallel workers.
-- [ ] Audit/case có owner, status và review trigger cho pending targets.
-- [ ] Có metrics: eligible, deleted active, verified, copies pending, exceptions.
-- [ ] Có runbook cho data exposure, wrong-target deletion và recovery.
-- [ ] Khi source, recipient, storage driver, backup policy hoặc CI tool đổi, cleanup policy được review lại.
-- [ ] Không thực thi cleanup trên file ngoài cặp mục tiêu được giao/được phê duyệt.
+- [ ] Asynchronous delete APIs polled/reconciled.
+- [ ] Retries are idempotent with stable operation IDs, expected versions, and rate limits.
+- [ ] Unknown outcomes are never treated as success.
+- [ ] Evidence is metadata-only, never dumping snapshot contents or secrets.
+- [ ] Per-target statuses tracked: verified, pending, retained, exception, unknown.
+- [ ] Restore gate applies current deletion ledger, tenant ACLs, and classification.
+- [ ] Snapshot restore tested not to resurrect deleted records prior to serving.
+- [ ] Tested not to accidentally delete DR/held/shared-tenant resources.
+- [ ] Tested that Docker/Kubernetes/backend snapshots do not persist after logical deletion.
+- [ ] Tested object versions/replicas, CI vendors, and notebook outputs.
+- [ ] Tested API timeouts, stale approvals, hold changes, and parallel workers.
+- [ ] Audits/cases include owners, statuses, and review triggers for pending targets.
+- [ ] Metrics tracked: eligible, active deleted, verified, copies pending, exceptions.
+- [ ] Runbooks exist for data exposure, wrong-target deletion, and recovery.
+- [ ] Cleanup policies re-reviewed whenever sources, recipients, storage drivers, backup policies, or CI tools change.
+- [ ] Cleanup never executed on files outside the assigned/approved target scope.
 
-## 33. Tổng kết: Snapshot cleanup là quản trị vòng đời bản sao
+## 33. Summary: Snapshot cleanup is copy-lifecycle governance
 
-Một bản chụp dev/test có thể là một file, DB image, volume, CI artifact, notebook checkpoint hoặc storage snapshot; **tên gọi giống nhau không làm cho cơ chế xóa và nghĩa vụ lưu giữ giống nhau**. Cần bắt đầu từ câu hỏi: **snapshot được tạo vì mục đích gì, dữ liệu nào thật sự cần, ai có quyền dùng, ai đã nhận và khi nào nhu cầu kết thúc?**
+A dev/test snapshot can be a file, DB image, volume, CI artifact, notebook checkpoint, or storage snapshot; **sharing a name does not mean sharing deletion mechanisms or retention obligations**. Start by asking: **why was the snapshot created, what data is truly needed, who is authorized to use it, who received it, and when does the need end?**
 
 ~~~text
 Purpose and classification
@@ -1590,14 +1590,4 @@ Purpose and classification
   -> per-target evidence and honest case status
 ~~~
 
-**Điểm cần ghi nhớ:** *Snapshot cleanup* không chỉ là xóa những file cũ để giải phóng dung lượng. Nó là cách **giảm dữ liệu nhạy cảm bị lưu giữ ngoài mục đích trong toàn bộ development/testing lifecycle**, đồng thời bảo vệ snapshots còn nghĩa vụ, tránh xóa nhầm phụ thuộc và ngăn bản phục hồi làm dữ liệu đã xóa xuất hiện trở lại. Một kết quả đáng tin phải nói rõ **đã xóa ở đâu, đang giữ ở đâu vì lý do nào và bản sao nào còn cần đối soát**, thay vì khẳng định “xóa sạch mọi nơi” khi không có bằng chứng.
-
-
-
-
-
-
-
-
-
-
+**Key takeaway:** *Snapshot cleanup* is not just deleting old files to reclaim storage. It is how you **minimize sensitive data retained beyond its purpose across the entire development/testing lifecycle**, while protecting snapshots under valid obligations, avoiding broken dependencies, and preventing restores from resurrecting deleted data. A credible outcome states clearly **where deletion occurred, where retention remains and why, and which copies still require reconciliation**—rather than claiming “erased everywhere” without evidence.

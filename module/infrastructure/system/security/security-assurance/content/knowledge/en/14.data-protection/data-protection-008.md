@@ -1,249 +1,249 @@
-# Data masking
+# Data Masking
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **data masking (che giấu dữ liệu)** là gì, mục tiêu giảm phơi bày thông tin, phạm vi có thể bảo vệ và những điều masking **không thể thay thế**.
-- Phân biệt **static data masking**, **dynamic data masking**, **redaction**, **tokenization**, **pseudonymization**, **anonymization**, **encryption** và **data minimization**.
-- Lựa chọn phép che dữ liệu theo **phân loại, mục đích xử lý, vai trò, tài nguyên, ngữ cảnh và threat scenario**; đánh giá nguy cơ khôi phục hoặc suy luận giá trị gốc.
-- Thiết kế các luồng Spring Boot không để lọt dữ liệu nguyên gốc qua API, serialization, logs, traces, exports, analytics hoặc môi trường thử nghiệm.
-- Viết yêu cầu và kiểm thử **positive/negative**, bao gồm phân quyền, các định dạng đầu vào, thiếu chính sách, lỗi tích hợp và trường hợp che dữ liệu không đủ.
-- Áp dụng **Claim – Argument – Evidence** để chứng minh masking được thực thi trên đúng bản build, môi trường và đường dữ liệu, đồng thời quản lý findings và residual risk.
+- Explain what **data masking** is, its goal of reducing information exposure, the scope it can protect, and what masking **cannot replace**.
+- Distinguish **static data masking**, **dynamic data masking**, **redaction**, **tokenization**, **pseudonymization**, **anonymization**, **encryption**, and **data minimization**.
+- Select data masking transformations based on **classification, processing purpose, role, resource, context, and threat scenarios**; assess risks of recovering or inferring original values.
+- Design Spring Boot flows that prevent raw original data from leaking via APIs, serialization, logs, traces, exports, analytics, or test environments.
+- Write requirements and **positive/negative** tests, covering authorization, input formats, missing policies, integration errors, and insufficient masking cases.
+- Apply **Claim - Argument - Evidence** to prove masking executes on the exact build, environment, and data paths while managing findings and residual risks.
 
-## 1. Data masking là gì?
+## 1. What Is Data Masking?
 
-**Data masking** là kỹ thuật biến đổi hoặc thay thế cách biểu diễn một giá trị để **giới hạn lượng thông tin gốc bị lộ** đối với người, dịch vụ hoặc môi trường không có nhu cầu xem đầy đủ. Ví dụ: với email `lan.nguyen@example.edu`, giao diện hỗ trợ học viên có thể chỉ hiển thị `l***@example.edu`. Mục tiêu không nhất thiết là làm giá trị hoàn toàn không thể nhận diện; đôi khi chỉ cần một phần thông tin đủ để nhân viên hỗ trợ nhận biết đúng hồ sơ mà không thấy toàn bộ dữ liệu.
+**Data masking** is the technique of transforming or substituting how a value is represented to **limit the amount of original information exposed** to people, services, or environments that do not need full visibility. For example, for the email `lan.nguyen@example.edu`, a learner support UI might display only `l***@example.edu`. The goal is not necessarily to render values completely unidentifiable; sometimes partial information suffices for support staff to confirm the right profile without viewing full data.
 
-Trong nền tảng học tập:
+In the learning platform:
 
-- Học viên có quyền xem địa chỉ email của chính mình có thể thấy giá trị đầy đủ trong một chức năng được cho phép.
-- Nhân viên hỗ trợ chỉ cần xác nhận người học đã liên kết đúng địa chỉ liên hệ; họ có thể chỉ thấy email được mask, **nếu** policy cho phép.
-- Người vận hành phân tích lỗi API cần biết request ID và loại lỗi, **không** cần xem bảng điểm hoặc token xuất hiện trong payload.
-- Bộ dữ liệu dùng để demo hoặc kiểm thử có thể phải thay giá trị nhận diện thật bằng dữ liệu giả hoặc đã biến đổi.
+- Learners authorized to view their own email addresses may see the full value within permitted functions.
+- Support staff only need to confirm a learner linked the right contact address; they may view a masked email **if** policy permits.
+- Operators analyzing API errors need request IDs and error types—**not** gradebooks or tokens appearing in payloads.
+- Datasets used for demos or testing may need real identifying values replaced with mock or transformed data.
 
-Trong chương **Data protection** của module **SECURITY_SECURITY_ASSURANCE**, masking chỉ hữu ích khi được xem như một **security control có thể kiểm chứng**: vì sao dữ liệu cần che, ai được thấy dạng nào, ở đâu phép che diễn ra, đường nào còn giá trị gốc và bằng chứng nào cho thấy quy tắc đã thực thi đúng.
+Within the **Data protection** chapter of **SECURITY_SECURITY_ASSURANCE**, masking is useful only when treated as a **verifiable security control**: why data must be masked, who sees which form, where masking occurs, which paths still hold original values, and what evidence demonstrates rules actually executed.
 
-**Nguyên tắc cốt lõi:** *masking giảm phơi bày, nhưng không tự giải quyết quyền truy cập*. Nếu một giáo viên không được phép xem hồ sơ học viên B, trả về điểm số đã che một phần **không phải** lý do để cho phép giáo viên A truy cập hồ sơ B. Cần **authorization theo đối tượng** trước, sau đó mới quyết định trường nào được hiển thị và ở mức chi tiết nào.
+**Core principle:** *masking reduces exposure, yet does not solve access control on its own.* If an instructor is unauthorized to view learner B's profile, returning partially masked grades **does not** justify letting instructor A access profile B. Enforce **object-level authorization** first, then decide which fields appear and at what level of detail.
 
-### 1.1. Ví dụ ngắn về mức phơi bày
+### 1.1. Brief Examples of Exposure Levels
 
-| Trường gốc | Dạng trả về minh họa | Mục đích | Phần vẫn bị lộ |
+| Original Field | Illustrative Output | Purpose | Still Exposed |
 | --- | --- | --- | --- |
-| `lan.nguyen@example.edu` | `l***@example.edu` | Hỗ trợ nhận biết địa chỉ mà không hiển thị toàn bộ local part. | Chữ đầu, domain; có thể suy luận nếu tập người nhỏ. |
-| `0912345678` | `******5678` | Xác nhận bốn số cuối của số điện thoại. | Bốn số cuối; vẫn có giá trị nhận dạng trong một số bối cảnh. |
-| `GRADE: 8.75` | `[REDACTED]` | Log hoặc phản hồi không được phép tiết lộ điểm. | Có thể còn tiết lộ sự tồn tại của trường, nếu policy cho phép. |
-| `learnerId=42` | ID tham chiếu ngẫu nhiên có thời hạn | Giảm khả năng suy ra ID tuần tự trong báo cáo. | Nếu còn ánh xạ hoặc metadata khác, vẫn có thể liên kết người học. |
-| JWT access token | `[REDACTED]` | Không để secret/token xuất hiện trong log. | Không nên giữ lại prefix/suffix nếu không có lý do bảo mật phù hợp. |
+| `lan.nguyen@example.edu` | `l***@example.edu` | Help recognize the address without showing the entire local part. | First character, domain; inferable within small user sets. |
+| `0912345678` | `******5678` | Confirm the last four phone digits. | Last four digits; still carries identifying value in some contexts. |
+| `GRADE: 8.75` | `[REDACTED]` | Logs or responses prohibited from disclosing grades. | May still reveal the field's existence if policy permits. |
+| `learnerId=42` | Time-bound random reference ID | Reduce guessability of sequential IDs in reports. | If mappings or other metadata exist, learners may still be linked. |
+| JWT access token | `[REDACTED]` | Keep secrets/tokens out of logs. | Do not retain prefixes/suffixes without valid security justification. |
 
-Những kết quả này là **minh họa**, không phải mẫu mask an toàn chung. Một số trường như **credential, khóa bí mật hoặc mã dùng để xác thực** nên được **loại bỏ hoàn toàn** khỏi log và báo cáo, thay vì tiết lộ “bốn ký tự cuối” theo thói quen. Cần xem dữ liệu, mục đích và khả năng suy luận trong tình huống cụ thể.
+These outputs are **illustrative**, not universal safe masking templates. Certain fields such as **credentials, secret keys, or authentication codes** should be **completely omitted** from logs and reports rather than revealing "the last four characters" out of habit. Evaluate data, purpose, and inference feasibility in context.
 
-## 2. Masking khác những kỹ thuật bảo vệ dữ liệu nào?
+## 2. How Masking Differs from Other Data Protection Techniques
 
-Thuật ngữ “che dữ liệu” thường bị dùng rất rộng. Trong assurance cần mô tả **đúng phép biến đổi**, vì khả năng khôi phục giá trị gốc và threat được xử lý là khác nhau.
+The phrase "data masking" is often used loosely. In assurance, describe the **exact transformation**, because original-value recoverability and addressed threats differ.
 
-| Kỹ thuật | Cách hoạt động thường gặp | Có thể hoàn nguyên? | Điểm cần kiểm chứng |
+| Technique | Common Mechanism | Reversible? | What Must Be Verified |
 | --- | --- | --- | --- |
-| **Display/partial masking** | Giữ một phần, thay phần còn lại bằng ký hiệu hoặc giá trị giả. | Có thể suy luận hoặc khôi phục trong tập nhỏ; giá trị gốc vẫn ở nguồn. | Mask ở đúng điểm trả dữ liệu, không lộ qua trường khác. |
-| **Static data masking** | Tạo bộ dữ liệu đã biến đổi để dùng ở môi trường/đích khác. | Phụ thuộc phương pháp; có thể giữ liên kết hoặc bị đoán ngược. | Kiểm tra **toàn bộ bản sao**, liên kết giữa bảng và độ khó tái nhận diện. |
-| **Dynamic data masking** | Thay hình thức dữ liệu ở thời điểm đọc/trả kết quả theo policy. | Dữ liệu nguồn giữ nguyên, chủ thể có quyền khác vẫn có thể đọc bản gốc. | Thực thi đúng role/resource/context trên **mọi đường truy cập**. |
-| **Redaction/suppression** | Bỏ trường hoặc thay toàn bộ bằng `[REDACTED]`. | Bản trình bày không chứa giá trị gốc; nguồn có thể vẫn giữ. | Kiểm tra không rò trong metadata, logs, lỗi và đường phụ. |
-| **Tokenization** | Thay giá trị bằng token và có thể lưu ánh xạ trong vault. | Có thể nếu vault/khóa ánh xạ cho phép. | Vault, quyền detokenize, audit, thời hạn và vòng đời token. |
-| **Pseudonymization** | Thay thuộc tính định danh bằng mã khác, giữ khả năng liên kết khi có thông tin bổ sung. | Có thể liên kết lại bởi bên giữ thông tin bổ sung hoặc qua phân tích. | Tách/bảo vệ khóa ánh xạ, nguy cơ liên kết giữa các bộ dữ liệu. |
-| **Anonymization** | Biến đổi sao cho cá nhân không thể được nhận diện một cách hợp lý trong bối cảnh đánh giá. | Mục tiêu là không thể tái nhận diện hợp lý, nhưng cần đánh giá thường xuyên. | Nguy cơ tái nhận diện khi kết hợp dữ liệu phụ và thay đổi công nghệ. |
-| **Encryption** | Chuyển dữ liệu thành ciphertext với khóa phù hợp. | Có, nếu có quyền và khóa giải mã. | Quản lý khóa, thuật toán, xác thực/toàn vẹn, quyền giải mã. |
-| **Data minimization** | Không thu thập, không trả hoặc không giữ dữ liệu không cần thiết. | Không áp dụng nếu dữ liệu không tồn tại tại nơi nhận. | Schema, truy vấn và pipeline thật có tránh chuyển dữ liệu thừa không? |
+| **Display/partial masking** | Keeps part of a value; replaces the rest with symbols or placeholders. | Inferable or recoverable in small sets; raw value stays at source. | Masks at the right response point; never leaked via other fields. |
+| **Static data masking** | Generates a transformed dataset copy for use in another environment/destination. | Depends on method; may keep links or be reverse-guessed. | Check **all copies**, cross-table links, and re-identification difficulty. |
+| **Dynamic data masking** | Alters data appearance at read/response time per policy. | Source data stays intact; differently privileged actors can still read raw. | Properly enforced across role/resource/context on **every access path**. |
+| **Redaction/suppression** | Drops fields or replaces entire values with `[REDACTED]`. | Output lacks raw value; source may still retain it. | Verify no leaks in metadata, logs, errors, and side paths. |
+| **Tokenization** | Substitutes values with tokens, optionally stored in a mapping vault. | Yes, if vault/mapping keys permit. | Vault security, detokenization rights, audits, token expiry, and lifecycle. |
+| **Pseudonymization** | Replaces identifying attributes with alternate IDs while preserving linkability with extra info. | Linkable by holders of extra info or via analysis. | Separate/protect mapping keys; cross-dataset linkage risks. |
+| **Anonymization** | Transforms data so individuals cannot be reasonably identified in the assessed context. | Aims to prevent reasonable re-identification, yet needs regular reassessment. | Re-identification risks when combined with auxiliary data and tech advances. |
+| **Encryption** | Converts data into ciphertext using appropriate keys. | Yes, with authorization and decryption keys. | Key management, algorithms, authentication/integrity, decryption rights. |
+| **Data minimization** | Avoids collecting, returning, or keeping unnecessary data. | N/A if data never reaches the destination. | Do live schemas, queries, and pipelines avoid transferring excess data? |
 
-**Masking không đồng nghĩa anonymization.** Giữ bốn số cuối điện thoại, vài ký tự email hoặc cùng một token ổn định có thể cho phép liên kết với nguồn khác. Một bộ dữ liệu dùng thử đã thay tên bằng `Student-001` nhưng giữ nguyên ngày sinh, điểm, lớp và thời gian nộp bài vẫn có thể nhận dạng lại người học.
+**Masking does not equate to anonymization.** Keeping the last four phone digits, a few email characters, or one stable token can enable linking with external sources. A test dataset replacing names with `Student-001` while keeping exact birthdates, grades, classes, and submission timestamps can still re-identify learners.
 
-### 2.1. Hai trường hợp cần chọn kỹ thuật khác masking
+### 2.1. Two Cases Requiring Alternatives to Masking
 
-**Trường hợp A – không được biết giá trị:** Nếu nhân viên hỗ trợ không cần biết điểm của học viên, tốt hơn là **không truy vấn/không trả trường điểm** thay vì chỉ gửi `"grade": "***"`. Điều này giúp giảm cả nguy cơ rò rỉ qua serialization, cache và logging.
+**Case A — Must not know the value:** If support staff have no need to know learner grades, **do not query or return the grade field** instead of sending `"grade": "***"`. This cuts leakage risks across serialization, caches, and logs.
 
-**Trường hợp B – cần bảo vệ khi lưu và truyền:** Mã hóa phù hợp vẫn cần thiết cho dữ liệu nhạy cảm ngay cả khi UI hiển thị dạng che. Mask ở giao diện **không bảo vệ** file backup bị tải trái phép, một service account có quyền đọc toàn bộ DB hoặc đường API phụ trả bản ghi thô.
+**Case B — Needs protection at rest and in transit:** Sensitive data still requires encryption even when the UI masks it. UI masking **does not protect** an improperly downloaded backup, an over-privileged DB service account, or a secondary API returning raw records.
 
-## 3. Thiết kế masking theo rủi ro, vai trò và mục đích
+## 3. Designing Masking Around Risk, Roles, and Purpose
 
-Trước khi áp dụng một thư viện tạo dấu sao, cần xác định:
+Before applying an asterisk-padding library, determine:
 
-1. **Tài sản và mức phân loại:** email liên hệ, số điện thoại, kết quả học tập, hồ sơ chứng chỉ, giấy tờ định danh, credential hay dữ liệu tổng hợp?
-2. **Security objective:** bảo vệ confidentiality, privacy, integrity hay giảm tác động nếu nhân viên hỗ trợ xem nhầm dữ liệu?
-3. **Chủ thể và vai trò:** chính học viên, giáo viên phụ trách lớp, support, Operator, auditor, vendor hay service account?
-4. **Hành động và phạm vi:** tìm kiếm, đọc một hồ sơ, xuất hàng loạt, cập nhật, gửi thông báo, ghi log, phân tích hay tải file?
-5. **Mục đích chính đáng:** điều gì thật sự cần để hoàn thành tác vụ? Có thể bỏ trường hoàn toàn không?
-6. **Điểm kiểm soát:** masking diễn ra khi query, xây DTO, render, xuất CSV, ghi log hay tại DB view? Có đường bypass không?
-7. **Khả năng suy luận:** các ký tự được giữ lại có giúp nhận diện khi ghép với tên, lớp nhỏ, thời gian và dữ liệu khác không?
-8. **Bằng chứng:** test và quan sát runtime nào chứng minh đúng đối tượng nhận được đúng mức dữ liệu?
+1. **Asset and classification:** Contact email, phone number, academic results, certificate records, identity documents, credentials, or aggregated data?
+2. **Security objective:** Protect confidentiality, privacy, integrity, or reduce blast radius if support staff view the wrong record?
+3. **Subject and role:** The learner themselves, assigned class instructor, support, Operator, auditor, vendor, or service account?
+4. **Action and scope:** Searching, reading one profile, bulk exporting, updating, sending notifications, logging, analytics, or downloading files?
+5. **Legitimate purpose:** What is genuinely required to complete the task? Can the field be omitted entirely?
+6. **Control point:** Does masking occur at query time, DTO construction, rendering, CSV export, logging, or DB views? Are there bypass paths?
+7. **Inference feasibility:** Do retained characters enable identification alongside names, small classes, timestamps, and other fields?
+8. **Evidence:** Which tests and runtime observations prove the right actor receives the right data granularity?
 
-### 3.1. Ma trận mục đích và mức hiển thị minh họa
+### 3.1. Illustrative Purpose and Visibility Matrix
 
-| Chủ thể/luồng | Email | Số điện thoại | Điểm cá nhân | Hồ sơ proofing |
+| Subject / Flow | Email | Phone Number | Personal Grades | Proofing Records |
 | --- | --- | --- | --- | --- |
-| **Học viên xem tài khoản của mình** | Đầy đủ nếu chức năng và phiên được phép. | Đầy đủ hoặc chỉ xác nhận tùy tác vụ. | Xem điểm của chính mình theo nghiệp vụ. | Chỉ thông tin trạng thái cần thiết, tránh trả tài liệu gốc. |
-| **Giáo viên được phân công lớp** | Chỉ trường liên hệ thực sự cần và được phê duyệt. | Có thể mask hoặc không cung cấp. | Chỉ dữ liệu lớp/học viên thuộc quyền. | Không mặc định truy cập. |
-| **Nhân viên hỗ trợ** | Dạng mask để xác nhận hồ sơ khi phù hợp. | Có thể chỉ bốn số cuối nếu mục đích cho phép. | Không trả mặc định. | Chỉ trạng thái/đường xử lý được ủy quyền. |
-| **Operator debug sự cố** | Ưu tiên không đưa vào logs/traces. | Không ghi. | Không ghi. | Không ghi tài liệu, sinh trắc hay secret. |
-| **Analytics được phê duyệt** | Ưu tiên bỏ hoặc pseudonymize có đánh giá. | Thường không cần. | Chỉ dữ liệu/độ chi tiết phù hợp mục đích. | Không mặc định truy cập. |
-| **API public** | Không có dữ liệu cá nhân không được công bố. | Không có. | Chỉ nội dung có căn cứ công khai. | Không có. |
+| **Learner viewing own account** | Full if feature and session permit. | Full or confirmation-only by task. | View own grades per business rules. | Necessary status info only; avoid returning raw documents. |
+| **Class-assigned instructor** | Only genuinely needed and approved contact fields. | May mask or omit. | Only authorized class/learner data. | No access by default. |
+| **Support staff** | Masked form to verify profile where appropriate. | Possibly last four digits if purpose allows. | Not returned by default. | Authorized status/workflow paths only. |
+| **Operator debugging incidents** | Prefer omitting from logs/traces. | Do not log. | Do not log. | Never log documents, biometrics, or secrets. |
+| **Approved analytics** | Prefer omitting or assessed pseudonymization. | Rarely needed. | Granularity aligned with purpose only. | No access by default. |
+| **Public API** | No unpublished personal data. | None. | Only content with publication basis. | None. |
 
-Ma trận **không cấp quyền tự động** cho từng vai trò. Thẩm quyền xem một hồ sơ còn phụ thuộc người học, lớp, tenant, thời điểm, mục đích và các quy định áp dụng. Đôi khi **ẩn cả trường** an toàn và đơn giản hơn che một phần.
+This matrix **does not grant automatic access** to roles. Authority to view a record also depends on learner, class, tenant, timing, purpose, and applicable rules. Often, **hiding the whole field** is safer and simpler than partial masking.
 
-### 3.2. Viết requirement có thể kiểm chứng
+### 3.2. Writing Verifiable Requirements
 
-Ví dụ `DP-MASK-01`:
+Example `DP-MASK-01`:
 
-> Đối với chức năng hỗ trợ học viên trên production, tài khoản support được phân quyền theo hồ sơ chỉ được nhận **email đã che phần local part** và **số điện thoại đã che theo chính sách**; các trường điểm, tài liệu identity proofing và credential **không được đưa vào response**. Người không có quyền với hồ sơ phải bị từ chối trước khi dữ liệu được trả.
+> For learner support functions in production, support accounts authorized per profile may receive only **emails with local-part masking** and **policy-masked phone numbers**; grade fields, identity proofing documents, and credentials **must be excluded from responses**. Callers unauthorized for a profile must be denied before any data is returned.
 
-Để đủ cho kiểm thử, yêu cầu cần thêm: định nghĩa chính xác định dạng che; handling cho `null`, dữ liệu sai định dạng và Unicode; danh sách endpoint/response; mức dữ liệu được phép lộ; owner của rule; điều kiện đổi quyền; bằng chứng và trạng thái khi policy không khả dụng.
+To make requirements testable, specify exact mask formats; handling for `null`, malformed inputs, and Unicode; endpoint/response lists; permitted exposure levels; rule owners; permission-change triggers; evidence; and fallback behavior when policy is unavailable.
 
-## 4. Các kỹ thuật masking và giới hạn cụ thể
+## 4. Specific Masking Techniques and Their Limitations
 
-### 4.1. Che một phần bằng ký tự
+### 4.1. Partial Character Masking
 
-Ví dụ email `l***@example.edu` hoặc điện thoại `******5678`. Dễ triển khai và hữu ích để đối chiếu hồ sơ, nhưng **domain email, chữ đầu và bốn số cuối là thông tin thật**, không thể xem như không tiết lộ dữ liệu cá nhân.
+Examples: email `l***@example.edu` or phone `******5678`. Easy to build and useful for confirming profiles, yet **email domains, initials, and last four digits are real data**, not non-personal data.
 
-Lỗi thường gặp:
+Common pitfalls:
 
-- Hàm mask dựa vào vị trí byte/UTF-16 mà không xét Unicode hoặc định dạng biến thể.
-- Chuỗi rất ngắn (`a@b.co`) vô tình lộ hết phần đáng lẽ phải che.
-- Format khác nhau giữa UI, API, PDF, email thông báo và log.
-- Tưởng rằng mask ở React/Vue đã chặn người dùng đọc full value trong HTTP response.
-- Sử dụng cùng một giá trị đã che như **bí mật để xác thực người gọi**; vài ký tự còn lại có thể bị đoán.
+- Masking by byte/UTF-16 indices without handling Unicode or variant formats.
+- Very short strings (`a@b.co`) accidentally exposing everything meant to be masked.
+- Inconsistent formats across UI, API, PDF, notification emails, and logs.
+- Assuming React/Vue masking stops users from reading full values inside HTTP responses.
+- Using the masked value itself as a **caller authentication secret**; remaining characters are easily guessed.
 
-**Tiêu chí:** định nghĩa rõ phần nào được giữ, trong trường hợp nào **redact toàn bộ** và không cho đầu vào sai định dạng rơi về “trả nguyên giá trị”.
+**Criterion:** Explicitly define which parts stay, when to **fully redact**, and prevent malformed inputs from falling back to "return raw value."
 
-### 4.2. Redaction và suppression
+### 4.2. Redaction and Suppression
 
-Redaction thay toàn bộ giá trị bằng token hiển thị như `[REDACTED]`; suppression loại hẳn trường khỏi payload. Cần phân biệt:
+Redaction replaces entire values with display tokens like `[REDACTED]`; suppression drops the field from payloads altogether. Distinguish:
 
-- `"identityDocument": "[REDACTED]"`: cho biết **trường tồn tại** nhưng không lộ nội dung.
-- Không có trường `identityDocument`: giảm dữ liệu gửi tới nơi nhận.
-- `"identityDocument": null`: có thể biểu thị không có dữ liệu, không nhất thiết là bị hạn quyền.
+- `"identityDocument": "[REDACTED]"`: reveals **the field exists** without exposing content.
+- Omitting `identityDocument`: minimizes data sent to recipients.
+- `"identityDocument": null`: may imply absence of data rather than access restriction.
 
-Điều này ảnh hưởng đến **semantics**, UX và privacy; API contract phải tránh để người dùng suy đoán nhầm. Những API công khai không nên tiết lộ sự tồn tại của hồ sơ nếu chính sự tồn tại ấy là thông tin nhạy cảm.
+This impacts **semantics**, UX, and privacy; API contracts must avoid enabling unintended inference. Public APIs should not leak a profile's existence if existence itself is sensitive.
 
-### 4.3. Substitution và format-preserving masking
+### 4.3. Substitution and Format-Preserving Masking
 
-Với dữ liệu thử nghiệm, có thể thay email thật bằng giá trị hợp lệ về định dạng và thay tên bằng tên giả. Lợi ích là ứng dụng vẫn chạy các luồng kiểm thử. Nhưng phải xem:
+For test data, real emails can be replaced with format-valid fakes and real names with mock names, keeping app flows runnable. Yet watch out:
 
-- Thay thế có thể vô tình tạo email/số điện thoại **thật của người khác**, khiến hệ thống test gửi thông báo ra ngoài.
-- Giữ cùng định dạng/độ dài giúp test, nhưng cũng giữ thông tin phụ hoặc dễ bị phân tích.
-- Nếu thay từng bảng độc lập, quan hệ giữa hồ sơ học viên và điểm có thể mất; nếu dùng một ánh xạ chung ổn định thì tăng nguy cơ **linkability**.
-- Với định dạng dữ liệu đặc biệt, cần đảm bảo generated values không trùng với giá trị thật và không được dùng để xác thực.
+- Substitutions might accidentally generate **real people's emails/phones**, causing test environments to message strangers.
+- Preserving format/length helps testing yet leaks secondary traits or invites analysis.
+- Masking tables independently can break learner-to-grade joins; using one deterministic map increases **linkability**.
+- For specialized formats, ensure generated values never collide with real ones or work for authentication.
 
-**Đối với test:** ưu tiên tạo **synthetic data** từ đầu nếu đủ yêu cầu; static masking bản sao production chỉ khi thực sự cần và có kế hoạch bảo vệ pipeline cũng như kết quả.
+**For testing:** prefer generating **synthetic data** from scratch where sufficient; statically mask production clones only when truly needed and with plans protecting both pipelines and outputs.
 
-### 4.4. Deterministic masking, hashing và tokenization
+### 4.4. Deterministic Masking, Hashing, and Tokenization
 
-Đôi khi analytics cần giữ khả năng join các bản ghi của cùng người. Một mã thay thế **ổn định** cho cùng nguồn có thể hỗ trợ, nhưng tạo nguy cơ liên kết qua nhiều datasets.
+Analytics sometimes needs to join records for the same individual. A **consistent** substitute ID supports joins yet introduces cross-dataset linkage risk.
 
-Không nên dùng **hash thường của email hoặc số điện thoại** rồi kết luận đã ẩn danh. Không gian giá trị có thể dự đoán được, cho phép dictionary/guessing attack; kết quả ổn định còn cho phép theo dõi chéo. Nếu cần pseudonym ổn định, phải xem thiết kế với **khóa bí mật được quản lý**, domain separation theo mục đích, quyền truy cập và mức rủi ro; dùng primitive đã được đánh giá, không tự phát minh thuật toán.
+Never run **plain hashes of emails or phone numbers** and declare data anonymous. Small value spaces invite dictionary/guessing attacks; stable outputs enable cross-tracking. When consistent pseudonyms are necessary, design with **managed secret keys**, purpose-based domain separation, access controls, and risk sizing; use vetted primitives rather than inventing algorithms.
 
-Tokenization với vault có thể hỗ trợ thay ID gốc khi chia sẻ, nhưng **quyền detokenize**, log truy cập vault, tenant binding, rotation, backup và nguy cơ lộ bảng ánh xạ đều cần controls. **Pseudonym không tự là dữ liệu vô danh.**
+Vaulted tokenization helps replace raw IDs during sharing, yet **detokenization rights**, vault access logs, tenant binding, rotation, backups, and mapping-table exposure all require controls. **Pseudonyms are not automatically anonymous data.**
 
-## 5. Static data masking: bảo vệ môi trường ngoài production
+## 5. Static Data Masking: Protecting Non-Production Environments
 
-**Static data masking (SDM)** tạo một **bản sao đã biến đổi** trước khi chia sẻ hoặc đưa dữ liệu sang môi trường khác. Mục tiêu thường là hỗ trợ kiểm thử, đào tạo, demo hay phân tích được phê duyệt mà không cấp dữ liệu nguyên gốc.
+**Static data masking (SDM)** produces a **transformed copy** before sharing or moving data into another environment. Typical goals include testing, training, demos, or approved analytics without exposing raw originals.
 
-### 5.1. Một pipeline SDM có kiểm soát
+### 5.1. A Controlled SDM Pipeline
 
 ```mermaid
 flowchart LR
-    DB[("Production data: classified")] --> X["Export qua identity chuyên dụng"]
-    X --> T["Transform/mask trong vùng an toàn"]
+    DB[("Production data: classified")] --> X["Export via dedicated identity"]
+    X --> T["Transform/mask in secure zone"]
     T --> V["Validation: format, linkage, leak checks"]
-    V --> G{"Đạt tiêu chí?"}
-    G -->|Có| ST[("Non-production dataset có nhãn và owner")]
-    G -->|Không| STOP["Không publish; tạo finding"]
-    ST --> AUD["Retention, IAM, audit và cleanup"]
+    V --> G{"Criteria met?"}
+    G -->|Yes| ST[("Non-production dataset with labels and owner")]
+    G -->|No| STOP["Do not publish; raise finding"]
+    ST --> AUD["Retention, IAM, audit, and cleanup"]
 ```
 
-**Điểm quan trọng:** bước `Export` và `Transform` có thể xử lý dữ liệu production **chưa mask**; toàn bộ pipeline trung gian phải được bảo vệ ở mức phù hợp. Không được sao chép DB production vào một bucket test có quyền rộng rồi mới bắt đầu chạy masking.
+**Crucial detail:** the `Export` and `Transform` steps touch **unmasked** production data; the entire intermediate pipeline needs commensurate protection. Never dump production DBs into a broad-access test bucket before running masking.
 
-### 5.2. Checklist kiểm chứng chất lượng
+### 5.2. Quality Verification Checklist
 
-1. **Scope đầy đủ:** bảng, object, log, attachment, image, free-text, file export, snapshot và các cột mới đã được kiểm kê chưa?
-2. **Data subject linkage:** khi một học viên xuất hiện ở nhiều bảng, đã thay những định danh cần che mà vẫn giữ integrity của quan hệ cần thiết cho test chưa?
-3. **Dữ liệu tự do:** các trường nhận xét của giáo viên có thể chứa tên, email, số điện thoại hoặc thông tin đặc biệt không theo cấu trúc.
-4. **Uniqueness/format:** các trường cần duy nhất, date-range, checksum, foreign key, phân phối dữ liệu, edge cases có được bảo toàn cho mục đích test không?
-5. **Dữ liệu thật còn sót:** sample kiểm tra và các phép dò độc lập có phát hiện số định danh thật, raw email, token, URL tải nhạy cảm hoặc tên hiếm không?
-6. **Đường gửi thông báo:** email/SMS/payment/webhook trên staging đã được sandbox hóa để không gửi tới người thật chưa?
-7. **Isolation:** tài khoản, IAM, network, secrets và quyền debug của non-production có phù hợp độ nhạy còn lại không?
-8. **Provenance:** dữ liệu đến từ bản production nào, biến đổi bằng rule/version gì, ai duyệt và kết quả xác minh lưu đâu?
-9. **Retention:** bản sao trung gian, output, backup và artifact lỗi đã được dọn theo chính sách chưa?
+1. **Full scope:** Are tables, objects, logs, attachments, images, free-text, export files, snapshots, and new columns inventoried?
+2. **Data subject linkage:** Where one learner spans multiple tables, are identifiers replaced while preserving test-needed referential integrity?
+3. **Free-form text:** Instructor comment fields may hold names, emails, phone numbers, or unstructured special details.
+4. **Uniqueness/formats:** Are required uniqueness, date ranges, checksums, foreign keys, distributions, and edge cases preserved for testing?
+5. **Residual real data:** Do verification samples and independent probes detect real IDs, raw emails, tokens, sensitive URLs, or rare names?
+6. **Outbound notifications:** Are staging email/SMS/payment/webhooks sandboxed so nothing reaches real users?
+7. **Isolation:** Do non-prod accounts, IAM, networks, secrets, and debug rights match remaining sensitivity?
+8. **Provenance:** Which production snapshot supplied the data, which rule/version transformed it, who approved, and where is verification stored?
+9. **Retention:** Are intermediate copies, outputs, backups, and failed artifacts cleaned up per policy?
 
-**Một vài test không tìm thấy PII không chứng minh toàn bộ dữ liệu đã an toàn.** Phải đánh giá mức bao phủ, false negative, tính liên kết và nguy cơ tái nhận diện trong bối cảnh thực tế.
+**A few checks finding no PII do not prove the entire dataset is safe.** Assess coverage, false negatives, linkability, and contextual re-identification risk.
 
-### 5.3. Dữ liệu synthetic so với dữ liệu đã mask
+### 5.3. Synthetic Data vs. Masked Data
 
-| Lựa chọn | Ưu điểm | Hạn chế |
+| Option | Pros | Cons |
 | --- | --- | --- |
-| **Synthetic data được tạo mới** | Không cần đưa bản ghi người thật vào pipeline; dễ quản lý mục đích. | Có thể thiếu edge cases, phân phối hoặc quan hệ phức tạp. |
-| **Static masked clone** | Có thể giữ cấu trúc/quan hệ gần production để test migration hoặc performance. | Phải bảo vệ quá trình tạo; vẫn có rủi ro rò rỉ, suy luận và phân loại sai. |
-| **Subset được kiểm soát** | Giảm khối lượng dữ liệu và bề mặt phơi bày. | Bản ghi còn lại có thể vẫn chứa dữ liệu nhạy cảm; subset không phải masking. |
-| **Redacted/minimized dataset** | Loại bỏ hẳn trường không cần dùng cho mục đích. | Test phụ thuộc trường bị bỏ có thể không còn thực tế. |
+| **Newly generated synthetic data** | No real user records enter pipelines; easy purpose control. | May miss edge cases, distributions, or complex relationships. |
+| **Static masked clone** | Preserves production-like structures/relations for migration or perf tests. | Must secure creation pipeline; residual leakage, inference, and misclassification risks remain. |
+| **Controlled subset** | Cuts data volume and exposure surface. | Remaining rows still hold sensitive data; subsetting is not masking. |
+| **Redacted/minimized dataset** | Strips fields unneeded for the purpose. | Tests relying on dropped fields may lose realism. |
 
-Quyết định nên dựa trên **rủi ro, nhu cầu kiểm thử và bằng chứng**. Không mặc định rằng tạo dữ liệu giả từ production luôn cần thiết hoặc luôn an toàn hơn synthetic data.
+Choose based on **risk, test requirements, and evidence**. Never assume cloning and masking production is always necessary or safer than synthetic data.
 
-## 6. Dynamic data masking: giới hạn hiển thị ở thời điểm truy cập
+## 6. Dynamic Data Masking: Limiting Visibility at Access Time
 
-**Dynamic data masking (DDM)** giữ dữ liệu gốc tại nguồn nhưng trình bày giá trị che theo **quyền của chủ thể và ngữ cảnh truy cập**. Nó có thể được triển khai tại DB/view, API/service hoặc một tầng bảo vệ riêng.
+**Dynamic data masking (DDM)** keeps original data intact at the source while presenting masked values based on **subject permissions and access context**. It can live in DBs/views, APIs/services, or dedicated protection layers.
 
-### 6.1. Một luồng truy cập có điểm kiểm soát rõ
+### 6.1. An Access Flow with Clear Checkpoints
 
 ```mermaid
 flowchart TD
-    U["Học viên / Support / Giáo viên"] --> ID["Authentication và trusted identity"]
+    U["Learner / Support / Instructor"] --> ID["Authentication and trusted identity"]
     ID --> AUTH["Object-level authorization: learnerId + action"]
-    AUTH --> Q{"Có quyền với tài nguyên?"}
-    Q -->|Không| DENY["Deny; không trả dữ liệu"]
-    Q -->|Có| POL["Policy: purpose + field visibility"]
-    POL --> PROJ["Query/DTO: chỉ trường cần thiết"]
-    PROJ --> MASK["Mask hoặc redact theo policy"]
-    MASK --> API["API response / notification được phép"]
-    PROJ -.-> AUD["Audit tối thiểu, không chứa dữ liệu gốc"]
+    AUTH --> Q{"Authorized for resource?"}
+    Q -->|No| DENY["Deny; return no data"]
+    Q -->|Yes| POL["Policy: purpose + field visibility"]
+    POL --> PROJ["Query/DTO: needed fields only"]
+    PROJ --> MASK["Mask or redact per policy"]
+    MASK --> API["Authorized API response / notification"]
+    PROJ -.-> AUD["Minimal audit without raw data"]
     DB[("Learner data")] --> PROJ
 ```
 
-Sơ đồ thể hiện **ý định thiết kế**, chưa phải kết quả chứng minh. Dù UI thấy email đã mask, dữ liệu raw vẫn có thể tồn tại ở database, các caches, queue, traces hoặc service nội bộ; cần đánh giá các trust boundaries tương ứng.
+This diagram expresses **design intent**, not proof. Even if the UI sees masked emails, raw data may still sit in databases, caches, queues, traces, or internal services; evaluate corresponding trust boundaries.
 
-### 6.2. Ưu tiên thực thi tại điểm có thể tin cậy
+### 6.2. Prioritize Enforcement at Trusted Points
 
-| Vị trí mask | Lợi ích | Nguy cơ cần chú ý |
+| Masking Location | Benefit | Risks to Watch |
 | --- | --- | --- |
-| **Frontend/UI** | Giúp người dùng nhìn đúng dạng che; cải thiện UX. | Nếu API đã gửi raw, người dùng vẫn thấy qua network/DevTools. Không phải control bảo vệ đầy đủ. |
-| **API/service DTO** | Có thể kết hợp authorization, business purpose và field-level policy. | Cần bao phủ mọi controller, export, debug serialization và error responses. |
-| **Database view/column masking** | Giảm dữ liệu lộ qua một số vai trò truy vấn trực tiếp. | Owner/admin/role khác có thể bypass; driver và quyền DB phải được xem xét. |
-| **Data access/projection** | Không đưa trường không cần vào memory hoặc tầng trên. | SQL/query phụ, repository khác có thể vẫn truy cập raw. |
-| **Proxy/gateway** | Tập trung một số quy tắc response. | Không nhìn hết semantics nghiệp vụ; lỗi route, streaming, compression hoặc schema mới có thể bypass. |
+| **Frontend/UI** | Shows users the right masked view; improves UX. | If API already sent raw data, users read it via network/DevTools. Incomplete security control. |
+| **API/service DTO** | Combines authorization, business purpose, and field-level policies. | Must cover all controllers, exports, debug serialization, and error responses. |
+| **Database view/column masking** | Reduces exposure across certain direct-query roles. | Owners/admins/other roles may bypass; check drivers and DB grants. |
+| **Data access/projection** | Keeps unneeded fields out of memory and upper layers. | Secondary SQL/queries or other repositories may still read raw columns. |
+| **Proxy/gateway** | Centralizes certain response rules. | Lacks full business semantics; route bugs, streaming, compression, or new schemas can bypass. |
 
-Tùy rủi ro, nên kết hợp **lọc dữ liệu ngay từ truy vấn**, **authorization tại server**, **masking trước serialization** và **IAM của dữ liệu nguồn**. Không xem “có một điểm che” là đảm bảo mọi đường đã được kiểm soát.
+Depending on risk, combine **query-time field filtering**, **server-side authorization**, **pre-serialization masking**, and **source data IAM**. Never assume "having one masking point" secures all paths.
 
-### 6.3. Thay đổi chính sách và fail-safe
+### 6.3. Policy Changes and Fail-Safe Behavior
 
-Nếu không xác định được nhãn dữ liệu hoặc quyền hiển thị do policy store không khả dụng, không nên mặc định cho full value. Quy tắc thường phù hợp là **từ chối, bỏ trường hoặc yêu cầu review** tùy business process và thiết kế đã phê duyệt; phải test hành vi khi policy timeout, cache cũ hoặc service lỗi.
+If data labels or visibility permissions cannot be resolved because the policy store is unreachable, never default to returning full values. Appropriate rules usually **deny, drop fields, or require review** per approved business process and design; test behavior during policy timeouts, stale caches, and service failures.
 
-Nếu một người dùng **được phép** xem bản gốc, phải có mục đích, điều kiện và quyền rõ ràng; “nút xem đầy đủ” không được tự động bật chỉ vì user đã đăng nhập.
+If a user is **authorized** to see raw originals, require explicit purpose, conditions, and rights; a "show full" toggle must never unlock simply because the user signed in.
 
-## 7. Ví dụ Java/Spring Boot: trả về dữ liệu liên hệ đã che
+## 7. Java/Spring Boot Example: Returning Masked Contact Details
 
-### 7.1. Tình huống và yêu cầu
+### 7.1. Scenario and Requirements
 
-Service `learning-progress-api` cung cấp chức năng nhân viên hỗ trợ xem thông tin liên hệ để hỗ trợ học viên. Nhân viên phải được **phân công xử lý hồ sơ** trước khi có quyền truy cập; họ chỉ cần email và số điện thoại dạng che, không cần điểm hay hồ sơ proofing.
+The `learning-progress-api` service lets support agents view contact details to assist learners. Agents must be **assigned to the profile** prior to access; they only need masked email and phone, not grades or proofing records.
 
-Các yêu cầu:
+Requirements:
 
-| ID | Control statement | Tiêu chí kiểm chứng |
+| ID | Control Statement | Verification Criteria |
 | --- | --- | --- |
-| `MASK-AUTH-01` | Chỉ tài khoản support có quyền trên `learnerId` mới được xem bản liên hệ hỗ trợ. | Support không được phân công bị từ chối; test không có dữ liệu trả. |
-| `MASK-FIELD-02` | Response hỗ trợ chỉ chứa các trường được phép và email/phone đã mask bằng rule phía server. | Không chứa raw email/phone, grade hoặc proofing payload. |
-| `MASK-SRC-03` | Định dạng che và quyền hiển thị được lấy từ policy đáng tin, không tin tham số `showFull=true` từ client. | Request cố bật full value không làm đổi mức hiển thị. |
-| `MASK-LOG-04` | Logs, traces và lỗi của đường hỗ trợ không chứa dữ liệu liên hệ thô hoặc token. | Test/log review end-to-end, truy vết sự kiện tối thiểu. |
-| `MASK-OPS-05` | Khi thay API, DTO, policy hoặc logging, các phép kiểm liên quan phải được chạy lại. | CI/release evidence và post-deploy verification phù hợp. |
+| `MASK-AUTH-01` | Only support accounts authorized on `learnerId` may view support contacts. | Unassigned support denied; test returns zero data. |
+| `MASK-FIELD-02` | Support responses contain only permitted fields with server-masked email/phone. | Contains no raw email/phone, grades, or proofing payloads. |
+| `MASK-SRC-03` | Mask formats and visibility come from trusted policy, ignoring client `showFull=true`. | Requests attempting full-value flags do not alter visibility. |
+| `MASK-LOG-04` | Support-path logs, traces, and errors contain no raw contacts or tokens. | End-to-end log/trace tests; minimal event tracing. |
+| `MASK-OPS-05` | When APIs, DTOs, policies, or logging change, relevant checks must rerun. | Appropriate CI/release evidence and post-deploy verification. |
 
-### 7.2. Hàm mask định dạng hiển thị
+### 7.2. Display Formatting Masker Function
 
-Ví dụ Java đơn giản, có xử lý `null` và chuỗi không đúng định dạng theo cách **redact toàn bộ**:
+Simple Java example handling `null` and malformed strings via **full redaction**:
 
 ```java
 @Component
@@ -255,19 +255,19 @@ public class ContactMasker {
         if (at <= 0 || at == raw.length() - 1) {
             return "[REDACTED]";
         }
-        // Giữ ký tự Unicode đầu tiên của local part để hỗ trợ nhận biết.
+        // Keep the first Unicode code point of the local part to aid recognition.
         int firstCodePointEnd = raw.offsetByCodePoints(0, 1);
         String first = raw.substring(0, firstCodePointEnd);
         String domain = raw.substring(at + 1);
 
-        // Ví dụ cố định: không biểu thị độ dài local part.
+        // Fixed pattern: does not reveal local-part length.
         return first + "***@" + domain;
     }
 
     public String maskPhone(String raw) {
         if (raw == null) return null;
 
-        // Ví dụ dành cho dữ liệu số ASCII đã chuẩn hóa ở tầng nhập liệu.
+        // Example assumes ASCII digits normalized at input layer.
         String digits = raw.replaceAll("[^0-9]", "");
         if (digits.length() < 4) return "[REDACTED]";
         return "******" + digits.substring(digits.length() - 4);
@@ -275,11 +275,11 @@ public class ContactMasker {
 }
 ```
 
-Đoạn mã chỉ minh họa **dạng hiển thị**, không phải thư viện masking chuẩn để áp dụng cho mọi quốc gia/định dạng. Trong hệ thống thực, cần xác thực/chuẩn hóa đầu vào, xét Unicode, địa chỉ email quốc tế, số quốc tế, dữ liệu hỏng, domain nhạy cảm và **mức thông tin được phép tiết lộ**. Hàm trả domain và chữ đầu email vẫn có thể hỗ trợ suy luận danh tính. Đối với dữ liệu cực kỳ nhạy cảm, **redact hoặc không trả trường** có thể phù hợp hơn.
+This snippet illustrates **display formatting** only, not a universal masking library for all countries/formats. Real systems must validate/normalize inputs, account for Unicode, international emails, international numbers, malformed data, sensitive domains, and **permitted disclosure levels**. Returning domains and first initials can still aid identity inference. For ultra-sensitive data, **redaction or field omission** may be preferable.
 
-### 7.3. Tránh trả entity gốc ra API
+### 7.3. Avoid Returning Raw Entities via API
 
-Thiết kế DTO hỗ trợ có thể giữ chỉ những trường cần thiết:
+Support DTO design retaining only required fields:
 
 ```java
 public record SupportLearnerView(
@@ -315,13 +315,13 @@ public class LearnerSupportService {
 }
 ```
 
-Các loại `LearnerRepository`, `SupportContactProjection`, `ResourceNotFoundException` và bean `supportAccess` là **thành phần giả định của ứng dụng**; cần tự định nghĩa tương ứng. Phương thức `canViewContact` phải đối chiếu **authentication tin cậy, vai trò và phân công hồ sơ thực**, không chỉ `hasRole('SUPPORT')`. `@EnableMethodSecurity` phải được kích hoạt và lời gọi đi qua cơ chế bảo vệ thật của Spring. Trong thiết kế tốt hơn, projection chỉ lấy đúng email/phone/reference, không tải toàn bộ entity có điểm, tài liệu định danh và thuộc tính khác.
+`LearnerRepository`, `SupportContactProjection`, `ResourceNotFoundException`, and the `supportAccess` bean are **illustrative application components** to be defined as appropriate. `canViewContact` must verify **trusted authentication, roles, and active profile assignment**, not merely `hasRole('SUPPORT')`. `@EnableMethodSecurity` must be enabled and invocations must traverse Spring's real security proxy. Better yet, projections fetch strictly email/phone/reference rather than loading full entities holding grades, ID documents, and extra properties.
 
-**Không** trả entity JPA rồi hy vọng `@JsonIgnore` hoặc frontend sẽ che đủ: annotation/DTO có thể bị bỏ qua ở một endpoint phụ, serializer khác, background export hoặc logger mặc định. Cần chỉ rõ schema, đường vào và tầng thực thi.
+**Never** return a JPA entity hoping `@JsonIgnore` or frontend code hides enough: annotations/DTOs can be bypassed by secondary endpoints, other serializers, background exports, or default loggers. Specify exact schemas, entry points, and enforcement layers.
 
-### 7.4. Test masking cùng authorization
+### 7.4. Testing Masking Alongside Authorization
 
-Giả sử fixture ở server có học viên `42`, email `lan.nguyen@example.edu`, số điện thoại `0912345678`; tài khoản `support-a` được phân công xử lý hồ sơ, `support-b` không được phân công.
+Assume server fixtures define learner `42`, email `lan.nguyen@example.edu`, phone `0912345678`; `support-a` is assigned to the profile while `support-b` is unassigned.
 
 ```java
 @SpringBootTest
@@ -354,17 +354,17 @@ class SupportContactMaskingIT {
 }
 ```
 
-Đây là **mẫu test**, giả định controller/fixture/security filters tồn tại, sử dụng các static imports tương ứng của JUnit, MockMvc, Spring Security Test và Hamcrest. Phải kiểm tra cả tình huống **không xác thực, quyền vừa thu hồi, learnerId thuộc tenant khác, dữ liệu `null`/không hợp lệ và request cố yêu cầu full value**. Test từ chối không thể chỉ dựa vào mã `403` nếu thất bại thực chất do security filter cấu hình nhầm hoặc endpoint không tồn tại; cần đối chứng tài khoản hợp lệ và quan sát policy được thực thi.
+This is a **test sample** assuming controllers/fixtures/security filters exist with matching static imports from JUnit, MockMvc, Spring Security Test, and Hamcrest. Also test **unauthenticated requests, recently revoked access, cross-tenant `learnerId`, `null`/malformed data, and requests forcing full values**. Denial tests cannot rely solely on `403` if failures actually stem from misconfigured security filters or missing routes; verify positive contrast accounts and observe policy execution.
 
-Những test về response **không chứng minh logs hoặc DB không chứa raw data**. Để chứng minh `MASK-LOG-04`, phải dùng một phép kiểm riêng bắt và xem log/traces từ nguồn đến sink, cũng như review cấu hình HTTP access logging và exception handlers.
+Response tests **do not prove logs or DBs avoid raw leaks**. To prove `MASK-LOG-04`, use dedicated tests capturing and inspecting logs/traces from source to sink, plus review HTTP access logging and exception handler configs.
 
-## 8. Masking trong log, tracing, monitoring và thông báo
+## 8. Masking in Logs, Tracing, Monitoring, and Notifications
 
-Logs và traces thường là nguồn rò dữ liệu không chủ đích vì được truy cập bởi nhiều nhân viên, công cụ và nhà cung cấp. Masking ở API response **không** ngăn log ghi request body trước khi service xử lý.
+Logs and traces often leak data unintentionally because numerous staff, tools, and vendors read them. API response masking **does not** stop loggers from recording request bodies prior to service execution.
 
-### 8.1. Ưu tiên không ghi dữ liệu thô
+### 8.1. Prioritize Not Logging Raw Data
 
-Một audit event hỗ trợ nghiệp vụ có thể là:
+A business support audit event might look like:
 
 ```json
 {
@@ -377,165 +377,165 @@ Một audit event hỗ trợ nghiệp vụ có thể là:
 }
 ```
 
-Đây là dữ liệu giả minh họa. Event nên phản ánh **hành động và quyết định**, không chứa email gốc, điểm, token hay tài liệu proofing. Ngay cả `actorRef`, `learnerRef` và địa chỉ mạng có thể là dữ liệu cá nhân hoặc metadata nhạy cảm nên cần phân quyền log và retention theo chính sách.
+This is illustrative mock data. Events should reflect **actions and decisions**, omitting raw emails, grades, tokens, or proofing files. Even `actorRef`, `learnerRef`, and network addresses can constitute personal data or sensitive metadata, requiring log authorization and policy-driven retention.
 
-### 8.2. Những đường log cần kiểm tra
+### 8.2. Logging Paths to Inspect
 
-| Nguồn | Nguy cơ | Kiểm chứng cần có |
+| Source | Risk | Verification Needed |
 | --- | --- | --- |
-| **HTTP access/request logging** | Query string hoặc request body chứa PII/credential. | Kiểm tra cấu hình filter/proxy, payload thực và đường fallback. |
-| **Application debug logs** | Developer in nguyên entity bằng `toString()`. | Review code, test log không có raw field, cấp quyền thay đổi log level. |
-| **Exception/stack trace** | Exception message, SQL args hoặc validation input lộ dữ liệu. | Test lỗi, xem response và sink, không chỉ happy path. |
-| **Distributed tracing/APM** | Span attributes chứa headers, parameters hoặc payload. | Review trace enrichment và cài đặt exporter/vendor. |
-| **Metrics** | User ID/email được gắn thành label có cardinality cao. | Kiểm tra metric series/labels, bỏ định danh không cần. |
-| **Notifications/tickets** | Email, SMS, issue tracker gửi thông tin thô cho bên không cần biết. | Test template, danh sách người nhận, DLP và retention. |
-| **Dead-letter queues** | Job lỗi được sao chép nguyên dữ liệu nhạy cảm. | Kiểm tra payload, quyền xem DLQ, retry và TTL. |
+| **HTTP access/request logging** | Query strings or request bodies hold PII/credentials. | Inspect filter/proxy configs, live payloads, and fallback paths. |
+| **Application debug logs** | Developers print entire entities via `toString()`. | Code reviews, raw-field-free log tests, restrict log-level toggling rights. |
+| **Exceptions/stack traces** | Exception messages, SQL args, or validation inputs leak data. | Test error paths, check responses and sinks—not just happy paths. |
+| **Distributed tracing/APM** | Span attributes capture headers, parameters, or payloads. | Review trace enrichment and exporter/vendor settings. |
+| **Metrics** | User ID/email attached as high-cardinality labels. | Inspect metric series/labels; strip unnecessary identifiers. |
+| **Notifications/tickets** | Emails, SMS, issue trackers send raw info to unneeded recipients. | Test templates, recipient lists, DLP, and retention. |
+| **Dead-letter queues** | Failed jobs clone full sensitive payloads. | Inspect payloads, DLQ viewing rights, retries, and TTLs. |
 
-**Regex redaction sau khi log đã gửi ra ngoài không đủ mạnh**: dữ liệu có thể đã nằm trong agent buffer, stdout, collector hay backup. Lựa chọn tốt hơn là **không xây log event chứa raw field**, kiểm soát schema và mask trước khi phát sự kiện; có defense-in-depth tại sink khi phù hợp.
+**Post-emission regex redaction is weak:** data may already linger in agent buffers, stdout, collectors, or backups. Far better is **never constructing log events with raw fields**, enforcing schemas and masking prior to emission, supplemented by sink defense-in-depth where appropriate.
 
-### 8.3. Một số sai lầm của masking theo pattern
+### 8.3. Pattern-Based Masking Pitfalls
 
-- Pattern bỏ sót Unicode, khoảng trắng, phân tách số điện thoại, token format mới hoặc dữ liệu tự do.
-- Pattern rộng quá mức làm hỏng dữ liệu cần điều tra, nhưng cũng không chứng minh không còn PII.
-- Dữ liệu lộ trong **header hoặc exception** dù body được mask.
-- Một bản log đã mask được copy vào ticket rồi chứa thêm screenshot có dữ liệu thật.
-- Mặc định `toString()` của record/entity đưa field gốc vào logs ở nhánh lỗi.
+- Patterns miss Unicode, whitespace, phone separators, new token formats, or free-form text.
+- Overly broad patterns corrupt data needed for investigation yet still fail to guarantee zero PII.
+- Data leaks in **headers or exceptions** even when bodies are masked.
+- Masked logs pasted into tickets accompany screenshots holding real values.
+- Default `toString()` on records/entities dumps raw fields into logs during error branches.
 
-Vì vậy test cần dùng **tập dữ liệu đa dạng**, kiểm soát lượng log thu thập và có người review chất lượng, không chỉ đo “số lần regex thay thế ký tự”.
+Tests must therefore use **diverse datasets**, control log volume, and include human quality reviews—not just count "how many times regex replaced characters."
 
-## 9. Data masking cho exports, reports và bên thứ ba
+## 9. Data Masking for Exports, Reports, and Third Parties
 
-Khi dữ liệu rời hệ thống nguồn (CSV, PDF, email, BI report, API đối tác), **đường che có thể khác** đường hiển thị trên màn hình. Trước khi xuất, cần xác định mục đích và người nhận có quyền xem dạng nào.
+When data leaves source systems (CSVs, PDFs, emails, BI reports, partner APIs), **masking paths often differ** from UI display paths. Before exporting, establish purpose and what granularity recipients are authorized to see.
 
-### 9.1. Một bảng quyết định xuất dữ liệu
+### 9.1. Data Export Decision Table
 
-| Tình huống | Quy tắc mong đợi | Test/evidence |
+| Scenario | Expected Rule | Tests/Evidence |
 | --- | --- | --- |
-| Giáo viên xuất điểm lớp đang phụ trách | Chỉ các trường được phê duyệt, đúng học viên/lớp; trường liên hệ che/bỏ theo mục đích. | Test object-level authz, schema CSV và content sample theo fixture. |
-| Giáo viên thử đổi `courseId` | **Từ chối**, không cho xuất bản mask để bù lỗi quyền. | Negative test và chứng cứ job/file không được tạo. |
-| Support tải báo cáo liên hệ | Đúng trường đã mask, giới hạn record count/scope. | Test authz, format, quota, download và audit. |
-| Vendor nhận dữ liệu qua API | Áp dụng data sharing contract, mục đích và trường tối thiểu, mask/tokenize khi phù hợp. | Contract mapping, integration test, partner test, logs về delivery. |
-| Analytics đọc bộ dữ liệu đã pseudonymize | Giới hạn linkability; mapping key được bảo vệ ở nơi riêng. | Review mô hình dữ liệu, quyền vault, kiểm thử join/re-identification. |
-| Gửi thông báo lỗi export | Không đính kèm bản ghi thô vào ticket/log/email. | Error-path test và template review. |
+| Instructor exports assigned class grades | Approved fields and class learners only; contact fields masked/omitted per purpose. | Object-level authz tests, CSV schema, and fixture content checks. |
+| Instructor tries swapping `courseId` | **Deny**; never emit masked exports to compensate for broken permissions. | Negative tests and proof no job/file was created. |
+| Support downloads contact report | Exact masked fields, bounded record counts/scope. | Authz, format, quota, download, and audit tests. |
+| Vendor receives data via API | Apply data sharing contract, purpose, minimal fields; mask/tokenize where fitting. | Contract mappings, integration tests, partner tests, delivery logs. |
+| Analytics reads pseudonymized dataset | Restrict linkability; protect mapping keys separately. | Data model reviews, vault IAM, join/re-identification tests. |
+| Sending export error notifications | Never attach raw records to tickets/logs/emails. | Error-path tests and template reviews. |
 
-### 9.2. Một số điểm đặc biệt của CSV/PDF
+### 9.2. Specifics of CSV and PDF Exports
 
-**CSV:** Không chỉ mask các cột nhận diện; phải kiểm soát **nội dung không mong muốn** trong cell, encoding và cách dữ liệu có thể được xử lý bởi ứng dụng bảng tính. Một trường văn bản do người dùng cung cấp bắt đầu bằng ký tự đặc biệt có thể gây **CSV formula injection** khi mở trong spreadsheet. Cần có chiến lược xuất dữ liệu an toàn được kiểm chứng riêng; masking PII không tự giải quyết vấn đề này.
+**CSV:** Do not mask identifying columns alone; control **unexpected cell content**, encodings, and spreadsheet interpretation. User-supplied text starting with special characters can trigger **CSV formula injection** when opened in spreadsheets. Maintain a separately verified secure export strategy; PII masking does not solve this.
 
-**PDF:** Một đoạn chữ được phủ hình chữ nhật đen có thể **vẫn tồn tại trong text layer, metadata hoặc nội dung gốc**. Cần dùng redaction đúng kỹ thuật tạo file và thử **extract/copy/search** nội dung đã che, không chỉ kiểm tra bằng mắt. Ảnh chụp PDF đã che chưa chứng minh file gốc thực sự không còn dữ liệu.
+**PDF:** Black rectangles drawn over text may **leave underlying text layers, metadata, or raw content intact**. Use proper file-content redaction and test **extracting/copying/searching** masked content rather than relying on visual checks. Screenshots of redacted PDFs do not prove original files lack data.
 
-**Download URL:** Một URL được đặt thời hạn ngắn là control giảm phơi bày, nhưng **không mask nội dung**. Quyền tải, scope, replay và khả năng chia sẻ URL vẫn phải được đánh giá. Cần kiểm tra quyền ở đường tải, không chỉ khi tạo job.
+**Download URLs:** Short-lived URLs reduce exposure windows yet **do not mask contents**. Download authorization, scope, replay, and URL sharing risks still require evaluation. Verify permissions at the download path, not just at job creation.
 
-## 10. Rủi ro tái nhận diện và dữ liệu dẫn xuất
+## 10. Re-Identification Risk and Derived Data
 
-### 10.1. Mask vẫn có thể cho phép suy luận
+### 10.1. Masked Data Can Still Enable Inference
 
-Giả sử lớp chỉ có ba học viên và dashboard xuất điểm theo ngày nộp. Dù đã thay tên bằng `A`, `B`, `C`, giáo viên khác có thể đối chiếu lịch nộp bài hoặc một bảng công khai để suy ra người tương ứng. Tương tự, địa chỉ email `l***@example.edu` có thể đủ nhận diện nếu trong bộ phận chỉ có một người tên bắt đầu bằng L ở domain đó.
+Suppose a class has three learners and a dashboard exports grades by submission date. Even if names become `A`, `B`, `C`, another instructor can cross-reference submission schedules or public rosters to deduce individuals. Likewise, `l***@example.edu` uniquely identifies someone if only one department member's name starts with L under that domain.
 
-Các nguồn tái nhận diện phổ biến gồm:
+Common re-identification vectors:
 
-- **Dữ liệu bổ trợ:** danh sách lớp, lịch công bố, vị trí, timestamp hoặc nguồn bên ngoài.
-- **Giá trị hiếm:** độ tuổi hoặc điểm số cực trị, lớp có một học viên.
-- **Pseudonym ổn định:** cùng token xuất hiện ở nhiều báo cáo cho phép theo dõi chéo.
-- **Độ dài/định dạng:** giữ nguyên cấu trúc hoặc chiều dài tiết lộ thuộc tính của giá trị gốc.
-- **Sai khác giữa các lần xuất:** so sánh bản xuất trước và sau để suy ra người được thêm/bớt.
-- **Mối quan hệ:** mạng xã hội, nhóm lớp, giao dịch, các khóa ngoại và liên kết dữ liệu.
+- **Auxiliary data:** Class rosters, publication schedules, locations, timestamps, or external sources.
+- **Rare values:** Extreme ages or scores, single-learner classes.
+- **Stable pseudonyms:** Same token recurring across reports enables cross-tracking.
+- **Length/format:** Preserving structure or length reveals original-value traits.
+- **Diffs across exports:** Comparing successive exports reveals added/removed individuals.
+- **Relationships:** Social graphs, study groups, transactions, foreign keys, and data joins.
 
-### 10.2. Đánh giá hiệu quả theo người tấn công giả định
+### 10.2. Evaluating Against an Assumed Attacker
 
-Một đánh giá masking tốt cần nêu rõ **attacker model**: người nhận biết thêm gì, có thể truy vấn lặp lại không, có quyền truy cập dataset liên quan không, có thể đối chiếu public data không. Độ “khó đoán ngược” phải được xem xét theo bối cảnh, không dựa vào việc chuỗi trông nhiều dấu sao.
+A sound masking review states the **attacker model**: what extra knowledge recipients hold, whether repeated queries are possible, whether linked datasets are accessible, and whether public data can be cross-referenced. Difficulty of reversal must be evaluated contextually, never judged by how many asterisks appear.
 
-Khi mục tiêu là **không thể nhận diện người học một cách hợp lý**, chỉ partial masking thường không đủ. Cần xem các biện pháp như giảm độ chi tiết, tổng hợp an toàn, hạn chế truy vấn, che những nhóm quá nhỏ, giới hạn người nhận và đánh giá nguy cơ tái nhận diện. Nếu chưa đánh giá, **không tự tuyên bố dữ liệu đã được anonymized**.
+When the objective is **preventing reasonable learner identification**, partial masking alone rarely suffices. Consider precision reduction, safe aggregation, query throttling, suppressing small groups, recipient restrictions, and re-identification assessments. Without assessment, **never claim data is anonymized**.
 
-## 11. Data masking và vòng đời dữ liệu
+## 11. Data Masking and the Data Lifecycle
 
-Masking có thể xảy ra ở một bước, trong khi dữ liệu gốc tiếp tục tồn tại ở nơi khác. Cần theo dõi:
+Masking may occur at one step while raw originals persist elsewhere. Track:
 
-1. **Collection:** chỉ thu dữ liệu cần thiết; tránh tạo nhiều giá trị nhạy cảm vô ích.
-2. **Primary storage:** phân loại, quyền truy cập và mã hóa phù hợp; masking không thay thế các controls này.
-3. **Processing:** quyết định trường nào được đưa vào các bước tiếp theo; tránh log raw dữ liệu trong transform.
-4. **Delivery:** API, UI, CSV/PDF, notifications và vendor phải có mức hiển thị nhất quán theo mục đích.
-5. **Copy/backup:** bản sao chưa mask và intermediate datasets phải có owner, quyền, retention.
-6. **Test/analytics:** đánh giá static masking hoặc synthetic data, không mặc định test environment là nơi có thể để raw production.
-7. **Retention/deletion:** masking **không phải xóa dữ liệu gốc**; khi hết mục đích vẫn phải xử lý lifecycle, backups, token vault và bản sao theo nghĩa vụ.
-8. **Reclassification:** thay loại dữ liệu, mục đích, đối tác hay khả năng suy luận có thể làm yêu cầu masking thay đổi.
+1. **Collection:** Collect only needed fields; avoid creating useless sensitive values.
+2. **Primary storage:** Appropriate classification, access controls, and encryption; masking never replaces these controls.
+3. **Processing:** Decide which fields advance to subsequent steps; keep raw data out of transform logs.
+4. **Delivery:** APIs, UIs, CSVs/PDFs, notifications, and vendors must enforce purpose-consistent visibility.
+5. **Copies/backups:** Unmasked copies and intermediate datasets need owners, permissions, and retention.
+6. **Testing/analytics:** Evaluate static masking or synthetic data; never treat test environments as places safe for raw production clones.
+7. **Retention/deletion:** Masking **does not delete source data**; upon purpose end, handle lifecycles, backups, token vaults, and copies per obligations.
+8. **Reclassification:** Changing data types, purposes, partners, or inference feasibility can alter masking rules.
 
-### 11.1. Dữ liệu dẫn xuất phải được đánh giá lại
+### 11.1. Derived Data Must Be Re-Evaluated
 
-Một báo cáo đã mask email nhưng giữ `learnerId` tuần tự và `courseId` có thể vẫn thuộc nhóm dữ liệu cá nhân; không nên tự hạ nhãn từ `CONFIDENTIAL` xuống `PUBLIC`. Ngược lại, một báo cáo thống kê đã được biến đổi và kiểm chứng đầy đủ có thể có yêu cầu xử lý khác, nhưng **declassification cần quyết định có căn cứ và chủ phê duyệt**.
+A report with masked emails yet retaining sequential `learnerId` and `courseId` may remain personal data; never self-downgrade `CONFIDENTIAL` to `PUBLIC`. Conversely, properly transformed and verified statistical reports may merit different handling, yet **declassification requires justified decisions and authorized approvers**.
 
-Chỉ dùng `max(classification)` cho mọi phép biến đổi cũng không phải thuật toán phân loại hoàn chỉnh: kết hợp nhiều nguồn có thể **làm tăng rủi ro**, còn giảm thiểu/ẩn danh được kiểm chứng có thể làm thay đổi rủi ro. Cần dùng **owner, mục đích và đánh giá khả năng nhận diện**.
+Simply applying `max(classification)` to every transformation is also incomplete: combining sources can **raise risk**, while verified minimization/anonymization can shift risk. Rely on **owners, purposes, and identifiability assessments**.
 
-## 12. Kiểm soát, chủ sở hữu và thẩm quyền
+## 12. Controls, Owners, and Authorities
 
-| Vai trò | Trách nhiệm với data masking | Bằng chứng |
+| Role | Data Masking Responsibility | Evidence |
 | --- | --- | --- |
-| **Data owner/business owner** | Xác định mục đích, trường nào cần xem, ai được phép, duyệt yêu cầu masking theo phân loại. | Data handling decision, chính sách trường/role, phạm vi. |
-| **Privacy/Legal/Compliance** | Đánh giá dữ liệu cá nhân, chia sẻ, retention và nghĩa vụ áp dụng. | Review mục đích và hạn xử lý, đánh giá privacy khi cần. |
-| **Security architect** | Threat model, lựa chọn control phù hợp và các đường bypass. | Design review, trust boundaries, control mapping. |
-| **Developer** | Triển khai filtering/DTO/masking, test edge cases, sửa findings. | Code review, unit/integration tests, schema snapshot. |
-| **Platform/DB Operator** | Quản lý quyền DB, IAM, log sink, backup và môi trường thử nghiệm. | Effective permissions, config/runtime checks, backup policies. |
-| **Vendor/partner owner** | Giới hạn dữ liệu gửi và kiểm tra trách nhiệm của nhà cung cấp. | Contract, integration test, data transfer logs phù hợp. |
-| **Assurance reviewer/auditor** | Kiểm tra design, implementation, operating effectiveness; xác định thiếu bằng chứng. | CAE, audit findings, re-test và kết luận phạm vi. |
-| **Risk owner** | Xử lý residual risk và ngoại lệ trong thẩm quyền. | Risk decision, điều kiện, hạn xem lại. |
+| **Data owner/business owner** | Defines purpose, needed fields, authorized audiences; approves masking rules per classification. | Data handling decisions, field/role policies, scope. |
+| **Privacy/Legal/Compliance** | Assesses personal data, sharing, retention, and applicable obligations. | Purpose and processing-limit reviews, privacy assessments when needed. |
+| **Security architect** | Threat models, control selection, and bypass paths. | Design reviews, trust boundaries, control mappings. |
+| **Developer** | Implements filtering/DTOs/masking, edge-case tests, fixes findings. | Code reviews, unit/integration tests, schema snapshots. |
+| **Platform/DB Operator** | Manages DB rights, IAM, log sinks, backups, and test environments. | Effective permissions, config/runtime checks, backup policies. |
+| **Vendor/partner owner** | Constrains outbound fields and verifies vendor duties. | Contracts, integration tests, appropriate data-transfer logs. |
+| **Assurance reviewer/auditor** | Inspects design, implementation, operating effectiveness; flags missing evidence. | CAE, audit findings, retests, and scoped conclusions. |
+| **Risk owner** | Handles residual risks and exceptions within authority. | Risk decisions, conditions, review deadlines. |
 
-Không nên cho một nhân sự tự **hạ classification → bỏ masking → phê duyệt chia sẻ → tự xác nhận PASS** trong một thay đổi rủi ro cao. Cần phân tách nhiệm vụ hoặc kiểm soát bù trừ hợp lệ.
+Never let one individual **downgrade classification -> disable masking -> approve sharing -> self-certify PASS** on a high-risk change. Require separation of duties or valid compensating controls.
 
-### 12.1. Quy trình thay đổi rule masking
+### 12.1. Process for Changing Masking Rules
 
-- Đề xuất thay đổi phải chỉ rõ **dữ liệu, mục đích, vai trò nhận, nguồn nhãn và hậu quả nếu lộ**.
-- Review thay đổi policy và data flow: endpoint, DTO, export, log, vendor, test data.
-- Phân định **thay đổi giảm mức che** (tiết lộ nhiều hơn) với **thay đổi định dạng** đơn thuần; thay đổi giảm mức che có thể cần phê duyệt mạnh hơn.
-- Cập nhật control statement, test cases, schema và privacy/data handling record.
-- Deploy, kiểm tra runtime và giám sát sau phát hành; xác minh có instance/pipeline cũ còn hoạt động không.
-- Ghi finding khi vi phạm; ngoại lệ nếu được phép phải có scope/hạn/residual risk, không đổi kết quả FAIL thành PASS.
+- Change proposals must specify **data, purpose, recipient roles, label sources, and exposure consequences**.
+- Review policy and data-flow impacts across endpoints, DTOs, exports, logs, vendors, and test data.
+- Distinguish **masking-reduction changes** (revealing more) from pure **formatting changes**; reductions may need stricter approvals.
+- Update control statements, test cases, schemas, and privacy/data-handling records.
+- Deploy, verify runtime, and monitor post-release; confirm no legacy instances/pipelines stay active.
+- Log findings upon violations; permitted exceptions require scope/expiry/residual risk and never flip FAIL to PASS.
 
-## 13. Threat-to-control mapping và tiêu chí kiểm chứng
+## 13. Threat-to-Control Mapping and Verification Criteria
 
-| Threat ID | Kịch bản | Controls cần thiết | Verification |
+| Threat ID | Scenario | Needed Controls | Verification |
 | --- | --- | --- | --- |
-| `T-MASK-01` | Support đọc email đầy đủ vượt nhu cầu. | Field-level policy, response DTO đã mask, object authorization. | Test support đúng/sai hồ sơ, kiểm tra JSON không có raw email. |
-| `T-MASK-02` | Client yêu cầu `showFull=true` để bypass che. | Chỉ server xác định mức hiển thị; bỏ qua thuộc tính client không tin cậy. | Negative test query/body/header override. |
-| `T-MASK-03` | Stack trace/log tiết lộ điểm hoặc tài liệu proofing. | Minimized structured audit, lọc payload và log sink permissions. | Error-path test từ source đến log collector, review metadata. |
-| `T-MASK-04` | CSV export bỏ qua policy của UI. | Export schema theo purpose/recipient, authz theo tài nguyên và masking tại server. | Test nội dung CSV/PDF, quyền tải, metadata, URL expiry. |
-| `T-MASK-05` | Bản sao production dùng cho test còn định danh thật. | Synthetic/SDM pipeline được kiểm chứng, protected transformation zone. | Coverage discovery, leakage sample, referential integrity, permissions. |
-| `T-MASK-06` | Pseudonym ổn định bị liên kết với nguồn khác. | Phân vùng token/key theo mục đích, giới hạn dữ liệu phụ trợ, đánh giá linkability. | Adversarial re-identification review, vault IAM, mapping audit. |
-| `T-MASK-07` | Chính sách masking bị lỗi và trả dữ liệu thô. | Fail-safe policy evaluation, default deny/redact, alert và re-test. | Test timeout/missing label/unknown role; post-deploy validation. |
-| `T-MASK-08` | File PDF phủ đen bằng hình nhưng vẫn có text gốc. | Redaction ở file content, xử lý metadata/embedded text. | Extract/search/copy thử; review output PDF của đúng build. |
+| `T-MASK-01` | Support reads full emails beyond business need. | Field-level policy, masked response DTOs, object authorization. | Test support on assigned/unassigned profiles; verify JSON lacks raw emails. |
+| `T-MASK-02` | Client sends `showFull=true` to bypass masking. | Server-only visibility determination; ignore untrusted client flags. | Negative tests overriding queries/bodies/headers. |
+| `T-MASK-03` | Stack traces/logs leak grades or proofing records. | Minimized structured auditing, payload filtering, log sink permissions. | Error-path tests from source to log collector; metadata reviews. |
+| `T-MASK-04` | CSV export bypasses UI policies. | Purpose/recipient export schemas, resource-level authz, server-side masking. | Test CSV/PDF contents, download rights, metadata, URL expiry. |
+| `T-MASK-05` | Staging production clone still holds real identifiers. | Verified synthetic/SDM pipeline, protected transformation zone. | Discovery coverage, leakage samples, referential integrity, permissions. |
+| `T-MASK-06` | Stable pseudonym linked against external sources. | Purpose-scoped tokens/keys, limit auxiliary fields, linkability reviews. | Adversarial re-identification reviews, vault IAM, mapping audits. |
+| `T-MASK-07` | Masking policy errors out and leaks raw data. | Fail-safe policy evaluation, default deny/redact, alerts, and retests. | Timeout/missing-label/unknown-role tests; post-deploy validation. |
+| `T-MASK-08` | PDF covered with black boxes retains original text. | File-content redaction, strip metadata/embedded text. | Test extract/search/copy; review PDF outputs of exact build. |
 
-Những mã ID là **ví dụ nội bộ**, không phải mã chuẩn bắt buộc. Một threat có thể cần nhiều controls; data masking thường chỉ là **một lớp** trong chương trình data protection.
+These IDs are **internal examples**, not mandatory standard codes. One threat may demand multiple controls; data masking is usually **one layer** within a data protection program.
 
-## 14. Claim – Argument – Evidence cho data masking
+## 14. Claim - Argument - Evidence for Data Masking
 
-Một claim assurance phải nói rõ **điều gì được chứng minh**, với **dữ liệu nào, người nhận nào và luồng nào**. Tránh claim quá rộng như “PII của ứng dụng đã được mask toàn bộ”.
+Assurance claims must specify **what is proven**, for **which data, recipients, and flows**. Avoid overly broad claims like "all application PII is masked."
 
-### 14.1. Claim có giới hạn
+### 14.1. Scoped Claim
 
-**Claim:** “Trên bản phát hành R của `learning-progress-api`, trong các đường hỗ trợ hồ sơ đã kiểm kê, tài khoản support được phân công chỉ nhận thông tin liên hệ dạng mask theo chính sách; tài khoản không có quyền không được nhận dữ liệu, và audit event của những đường này không lưu thông tin liên hệ nguyên gốc.”
+**Claim:** "On release R of `learning-progress-api`, across inventoried profile-support paths, assigned support accounts receive only policy-masked contact details; unauthorized accounts receive no data, and audit events on these paths store no raw contact details."
 
 **Argument:**
 
-1. Data inventory và classification xác định chính xác những trường liên hệ nhạy cảm, nguồn và endpoints thuộc phạm vi.
-2. Quyền truy cập theo đối tượng được kiểm tra **trước** truy vấn/response; quy tắc mask/omit được lấy từ policy tin cậy phía server.
-3. DTO/projection chỉ giữ những trường cần thiết và đã mask trước serialization; không có đường phụ được biết đến trả entity raw.
-4. Positive/negative tests và review code chứng minh hành vi API với các identity và fixtures được chọn.
-5. Kiểm tra log/traces/error paths xác minh payload không chứa raw contact ở những nguồn và sink đã được kiểm.
-6. Evidence gắn với build, cấu hình và thời điểm deploy; những luồng chưa kiểm được nêu rõ trong trạng thái assurance.
+1. Data inventory and classification accurately identify sensitive contact fields, sources, and in-scope endpoints.
+2. Object-level access is checked **before** querying/responding; mask/omit rules derive from server-side trusted policy.
+3. DTOs/projections retain only needed fields masked prior to serialization; no known secondary routes return raw entities.
+4. Positive/negative tests and code reviews prove API behavior with chosen identities and fixtures.
+5. Log/trace/error-path inspections verify payloads omit raw contacts across checked sources and sinks.
+6. Evidence ties to builds, configs, and deploy times; unchecked flows are explicitly noted in assurance status.
 
 **Evidence:**
 
-| Lập luận | Evidence cần có | Giới hạn |
+| Reasoning Step | Required Evidence | Limitations |
 | --- | --- | --- |
-| Biết đúng nơi có dữ liệu | Data inventory, schema, API contract, DFD, catalog nhãn và owner. | Discovery có thể bỏ sót endpoint ít dùng hoặc trace vendor. |
-| Authorization thật | Access policy, fixture theo quan hệ support–hồ sơ, test negative/positive. | `403` có thể do lỗi route/CSRF nếu thiếu đối chứng. |
-| Masking DTO đúng | Code review, unit tests các format, integration JSON tests, schema diff. | Chưa chứng minh CSV, PDF, batch và error paths khác. |
-| Logging không lộ | Test từ source đến sink và review log/tracing config trên môi trường phù hợp. | Một mẫu log không bao phủ tất cả nhánh lỗi. |
-| Runtime khớp bản test | Build ID, release record, effective config, API smoke/security check sau deploy. | Runtime có thể drift khi flag hoặc policy thay đổi. |
-| Vòng đời và ngoại lệ | Owner approval, findings, risk decision, re-test và retention record. | Approval không tự chứng minh control có hiệu lực. |
+| Know where data lives | Data inventory, schemas, API contracts, DFDs, label catalogs, and owners. | Discovery may miss rarely used endpoints or vendor traces. |
+| Real authorization | Access policies, support-profile relationship fixtures, negative/positive tests. | `403` can stem from route/CSRF errors without positive contrast. |
+| Accurate DTO masking | Code reviews, format unit tests, JSON integration tests, schema diffs. | Does not yet prove CSV, PDF, batch, and other error paths. |
+| Logs do not leak | Source-to-sink tests and log/tracing config reviews in matching environments. | One log sample does not cover every error branch. |
+| Runtime matches tested build | Build IDs, release records, effective configs, post-deploy smoke/security checks. | Runtime can drift when flags or policies change. |
+| Lifecycle and exceptions | Owner approvals, findings, risk decisions, retests, and retention records. | Approvals do not prove control effectiveness. |
 
-**Giới hạn claim:** kết luận “không thấy raw trong 20 response đã thử” khác với “không có đường nào có thể tiết lộ raw”. Phải nêu rõ scope, tập test, mức bao phủ, nguồn nhận và các giả định chưa kiểm chứng.
+**Claim limitations:** Concluding "no raw data appeared in 20 tested responses" differs from "no path can leak raw data." State scope, test sets, coverage, recipients, and unverified assumptions clearly.
 
-### 14.2. Mẫu hồ sơ verification
+### 14.2. Verification Record Template
 
 ```yaml
 control_id: "MASK-FIELD-02"
@@ -575,98 +575,98 @@ reassess_on:
   - "API schema, data classification, authorization or log pipeline change"
 ```
 
-Đây là **mẫu minh họa**, không phải chứng nhận đã thực thi. Khi chưa có artifact thật từ build/môi trường liên quan thì **không điền PASS**. Bản ghi assurance không được chứa raw email, tài liệu proofing hoặc secret chỉ để “chứng minh” masking; có thể dùng fixtures an toàn và bằng chứng đã lọc, với đường truy cập an toàn để kiểm tra khi thực sự cần.
+This is an **illustrative template**, not proof of execution. Without real artifacts from the relevant build/environment, **never populate PASS**. Assurance records must not store raw emails, proofing files, or secrets just to "prove" masking; use safe fixtures and redacted evidence, with restricted access when deeper inspection is genuinely needed.
 
-### 14.3. Phân biệt ba trạng thái
+### 14.3. Distinguishing Three Statuses
 
-| Trạng thái | Khi nào dùng | Hành động |
+| Status | When to Use | Action |
 | --- | --- | --- |
-| **PASS trong phạm vi** | Test/review phù hợp, không có sai lệch trọng yếu được biết đến và evidence còn hiệu lực cho claim đã xác định. | Lưu bằng chứng, scope và trigger kiểm tra lại. |
-| **FAIL** | Test/quan sát xác nhận dữ liệu raw bị trả hoặc ghi trái yêu cầu. | Tạo finding, đánh giá ảnh hưởng, khắc phục, re-test; có thể kích hoạt incident response. |
-| **INSUFFICIENT_EVIDENCE** | Không rõ population, chưa test export/log/runtime, policy unavailable hoặc artifact không đáng tin. | Thu thập bổ sung; chưa tuyên bố đạt. |
+| **PASS within scope** | Appropriate tests/reviews pass, no known critical deviations, and valid evidence supports the stated claim. | Save evidence, scope, and reassessment triggers. |
+| **FAIL** | Tests/observations confirm raw data returned or logged against requirements. | Open finding, assess impact, remediate, retest; potentially trigger incident response. |
+| **INSUFFICIENT_EVIDENCE** | Unknown population, untested exports/logs/runtime, unavailable policy, or untrustworthy artifacts. | Gather missing items; do not declare pass. |
 
-Ngoại lệ chính sách được phê duyệt đúng thẩm quyền phải có trạng thái riêng, phạm vi, thời hạn và residual risk. **Ngoại lệ không biến một control masking đang FAIL thành PASS.**
+Authorized policy exceptions require a dedicated status, scope, duration, and residual risk. **Exceptions never convert a FAILING masking control into PASS.**
 
-## 15. Continuous assurance, phát hiện drift và metrics
+## 15. Continuous Assurance, Drift Detection, and Metrics
 
-Masking là control dễ lỗi thời khi schema và luồng dữ liệu đổi. Cần tái kiểm tra khi:
+Masking controls quickly decay as schemas and data flows evolve. Re-verify when:
 
-- Thêm cột/field nhạy cảm hoặc đổi schema của entity/DTO/GraphQL.
-- Thêm endpoint xuất dữ liệu, report, download, email template hoặc API đối tác.
-- Chuyển cơ chế authentication/authorization, thêm role, tenant hoặc support workflow.
-- Thay library serializer, global exception handler, log filter, APM/trace exporter.
-- Bật debug logging, thay data pipeline, data warehouse hoặc job nền.
-- Đưa production copy sang staging hoặc thêm vendor xử lý dữ liệu.
-- Điều chỉnh classification, privacy requirement, retention hoặc mục đích.
-- Phát hiện giá trị gốc ở log, backup, ticket, file export hoặc môi trường thử nghiệm.
+- Adding sensitive columns/fields or altering entity/DTO/GraphQL schemas.
+- Adding export endpoints, reports, downloads, email templates, or partner APIs.
+- Changing authN/authZ mechanisms, adding roles, tenants, or support workflows.
+- Swapping serialization libraries, global exception handlers, log filters, or APM/trace exporters.
+- Enabling debug logging, altering data pipelines, data warehouses, or background jobs.
+- Copying production data to staging or onboarding data-processing vendors.
+- Adjusting classification, privacy requirements, retention, or purposes.
+- Discovering raw values in logs, backups, tickets, exports, or test environments.
 
-### 15.1. Những chỉ số có ích
+### 15.1. Useful Metrics
 
-| KPI/KRI | Câu hỏi | Hạn chế |
+| KPI/KRI | Question | Limitation |
 | --- | --- | --- |
-| Tỷ lệ đường dữ liệu nhạy cảm có owner và policy masking/omit | Có biết phạm vi thực sự cần che không? | Dashboard có thể bỏ sót luồng ngoài catalog. |
-| Tỷ lệ API/export nhạy cảm có negative test theo tài nguyên | Có phát hiện trường hợp người không đúng quyền nhận dữ liệu không? | Test pass không chứng minh mọi endpoint đã kiểm kê. |
-| Số dữ liệu raw bị phát hiện trong logs/exports/test datasets | Có rò rỉ trái chính sách qua đường phụ không? | Scanner có false positive/negative, cần xác nhận. |
-| Tỷ lệ SDM jobs được xác minh leak check và provenance | Pipeline chuyển dữ liệu sang non-prod có được kiểm soát không? | Kiểm tra pattern không đủ cho dữ liệu tự do/khả năng suy luận. |
-| Số changes ảnh hưởng masking chưa có re-test | Evidence có mất hiệu lực khi hệ thống đổi không? | Phải tính cả thay đổi cấu hình ngoài Git. |
-| Thời gian từ finding đến khắc phục đã xác minh | Lỗ hổng phơi bày được giải quyết kịp thời không? | Ticket đóng không thay thế kiểm tra runtime. |
-| Tỷ lệ permissions tới data source và token vault được review | Người có thể bypass masking có được hạn quyền không? | Cần kiểm tra effective permissions, không chỉ danh sách được phê duyệt. |
-| Số ngoại lệ quá hạn hoặc thiếu bù trừ | Có đang giữ sai khác không được kiểm soát? | Ngoại lệ hợp lệ vẫn chứa residual risk. |
+| % sensitive data paths with owner and mask/omit policy | Do we know the true scope needing masking? | Dashboards may omit out-of-catalog flows. |
+| % sensitive APIs/exports with resource-level negative tests | Do we catch cases where unauthorized actors receive data? | Passing tests do not prove all endpoints were inventoried. |
+| Count of raw data hits detected in logs/exports/test datasets | Are secondary paths leaking against policy? | Scanners have false positives/negatives requiring verification. |
+| % SDM jobs passing leak checks and provenance | Are non-prod data pipelines controlled? | Pattern checks miss free-text and inference risks. |
+| Count of masking-impacting changes lacking retests | Does evidence expire as systems evolve? | Must capture config changes outside Git too. |
+| Time from finding to verified remediation | Are exposure gaps closed promptly? | Ticket closure does not replace runtime verification. |
+| % permissions to data sources and token vaults reviewed | Are potential masking bypassers restricted? | Check effective permissions, not just approved lists. |
+| Count of overdue or uncompensated exceptions | Are temporary deviations drifting out of control? | Valid exceptions still carry residual risk. |
 
-Chọn chỉ số dựa trên **quyết định cần đưa ra**, có nguồn, mẫu số population và owner. “100% API đã mask” không đáng tin nếu chỉ đo những API đã gắn annotation do chính developer khai báo mà không đối chiếu toàn bộ inventory.
+Select metrics tied to **decisions**, with clear sources, denominators, and owners. "100% APIs masked" is untrustworthy if measured only across APIs self-annotated by developers without reconciling the full inventory.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Che ở frontend nhưng gửi raw data qua API. | Người gọi xem được giá trị đầy đủ qua HTTP response. | Mask/omit tại backend, kết hợp object authorization. |
-| Coi email có dấu sao là anonymous. | Dữ liệu còn linkable và có thể bị suy luận. | Đánh giá re-identification theo bối cảnh; không đổi nhãn tùy tiện. |
-| Chỉ kiểm vai trò `SUPPORT`, không kiểm hồ sơ được giao. | Người hỗ trợ đọc thông tin của học viên khác. | Phân quyền theo chủ thể–tài nguyên trước masking. |
-| Đánh dấu `PUBLIC` khi không có classification. | Dữ liệu chưa review bị trả raw. | Fail-safe, yêu cầu quyết định nhãn đáng tin. |
-| Reuse entity ở nhiều endpoint rồi mong `@JsonIgnore` giải quyết. | Serializer/DTO/exports khác vẫn có thể lộ. | Projection/response DTO và schema tests theo từng đường. |
-| Chỉ kiểm happy path, bỏ logs và error handler. | Request lỗi/trace tiết lộ dữ liệu nguyên gốc. | Test cả nhánh lỗi và nguồn log-to-sink. |
-| Thay tên nhưng giữ date/grade/unique ID trong test DB. | Có thể tái nhận diện học viên thật. | Synthetic/SDM có kiểm chứng liên kết và nguy cơ suy luận. |
-| Hash thường email rồi công bố “đã ẩn danh”. | Dễ dictionary attack hoặc liên kết nhiều dữ liệu. | Chọn cơ chế pseudonym phù hợp, bảo vệ khóa và scope. |
-| Dùng cùng token ổn định cho nhiều đối tác. | Bên nhận có thể ghép dữ liệu giữa các ngữ cảnh. | Giới hạn token theo mục đích và quyền, đánh giá linkability. |
-| Vẽ hình đen lên PDF. | Text layer hoặc metadata còn nội dung gốc. | Redaction thật và thử extract/copy/search. |
-| Tắt audit hoàn toàn để tránh lộ thông tin. | Mất khả năng điều tra, không biết ai truy cập. | Audit tối thiểu có schema được duyệt và bảo vệ log. |
-| Chỉ kiểm thông tin che trong staging rồi kết luận production. | Policy/config/role/logging runtime có thể khác. | Gắn test với build, môi trường và kiểm tra sau deploy. |
-| Mask data rồi cho rằng không cần retention/deletion. | Bản gốc, token vault và bản sao vẫn tồn tại. | Xử lý vòng đời dữ liệu và điều kiện xóa riêng. |
-| Ngoại lệ được duyệt thì tự chuyển FAIL sang PASS. | Che giấu residual risk và lỗ hổng chưa sửa. | Ghi ngoại lệ riêng, re-test trước khi đóng finding. |
+| Masking on the frontend while sending raw data via API. | Callers read full values in HTTP responses. | Mask/omit on the backend paired with object authorization. |
+| Treating starred emails as anonymous. | Data remains linkable and inferable. | Assess contextual re-identification; never arbitrarily downgrade labels. |
+| Checking `SUPPORT` role only without checking assigned profile. | Support staff read other learners' details. | Enforce subject-resource authorization before masking. |
+| Defaulting to `PUBLIC` when classification is missing. | Unreviewed data gets exposed raw. | Fail-safe; require trusted label decisions. |
+| Reusing entities across endpoints hoping `@JsonIgnore` suffices. | Other serializers/DTOs/exports still leak. | Dedicated projections/response DTOs and per-path schema tests. |
+| Testing happy paths only, ignoring logs and error handlers. | Failed requests/traces expose raw values. | Test error branches and log-to-sink paths. |
+| Swapping names while keeping dates/grades/unique IDs in test DBs. | Real learners can be re-identified. | Verified synthetic/SDM addressing linkage and inference risks. |
+| Running plain hashes on emails and calling it "anonymized." | Vulnerable to dictionary attacks and cross-dataset linking. | Pick suitable pseudonym mechanics; protect keys and scope. |
+| Sharing one consistent token across multiple partners. | Recipients can correlate data across contexts. | Scope tokens by purpose and permissions; assess linkability. |
+| Drawing black boxes over PDFs. | Underlying text layer or metadata retains raw content. | Real redaction plus extract/search/copy tests. |
+| Disabling auditing completely to prevent leaks. | Destroys investigative visibility into access. | Minimal auditing with approved schemas and protected logs. |
+| Testing masking only in staging and assuming production matches. | Runtime policies/configs/roles/logging may differ. | Bind tests to builds, environments, and post-deploy checks. |
+| Assuming masked data needs no retention/deletion. | Originals, token vaults, and copies still persist. | Govern data lifecycles and deletion rules separately. |
+| Flipping FAIL to PASS once an exception is approved. | Hides residual risk and unfixed gaps. | Track exceptions separately; retest before closing findings. |
 
-## 17. Bài tập tình huống: che dữ liệu trên chức năng hỗ trợ và xuất điểm
+## 17. Case Study Exercise: Masking Data in Support and Grade Export Features
 
-**Bối cảnh:** nền tảng học tập Java/Spring Boot có ba đường xử lý:
+**Context:** A Java/Spring Boot learning platform has three processing paths:
 
-1. `GET /api/learners/{learnerId}/support-contact`: controller trả entity `Learner` đầy đủ; frontend dùng JavaScript thay email/số điện thoại bằng dấu sao.
-2. `POST /api/courses/{courseId}/grades/exports`: giáo viên xuất bảng điểm qua worker; trong CSV, tên học viên được thay bằng `Student-001` nhưng giữ ID nội bộ, ngày nộp bài, email và điểm.
-3. `POST /api/support/cases`: khi validation lỗi, exception logger ghi nguyên request body, bao gồm email, số định danh và ghi chú của học viên.
+1. `GET /api/learners/{learnerId}/support-contact`: controller returns the full `Learner` entity; frontend JavaScript replaces email/phone with asterisks.
+2. `POST /api/courses/{courseId}/grades/exports`: instructors export gradebooks via a worker; inside the CSV, learner names become `Student-001` while retaining internal IDs, submission timestamps, emails, and grades.
+3. `POST /api/support/cases`: on validation errors, the exception logger dumps the raw request body, including learner email, ID numbers, and notes.
 
-Ngoài ra, đội QA tạo một bản sao DB production trong staging, chạy script chỉ thay `first_name` và `last_name`. Một nhà cung cấp báo cáo đề nghị nhận các CSV đã “mask” qua bucket chung có URL chia sẻ dài hạn. Dashboard bảo mật báo `100% masking enabled` vì frontend hiển thị các trường che đúng format.
+Additionally, QA clones the production DB into staging via a script replacing only `first_name` and `last_name`. A reporting vendor proposes receiving "masked" CSVs through a shared bucket with long-lived public URLs. The security dashboard reports `100% masking enabled` because the frontend displays properly formatted masked fields.
 
-### 17.1. Nhiệm vụ thực hành
+### 17.1. Practical Tasks
 
-1. Liệt kê ít nhất **sáu threat scenarios**, phân biệt lộ qua API, export, logs, staging, storage và nguy cơ tái nhận diện.
-2. Xác định các trường **phải bỏ**, **có thể mask một phần**, **chỉ được trả khi có quyền đầy đủ** trong chức năng support. Lập ma trận role–resource–purpose.
-3. Viết lại requirement cho endpoint support: kiểm quyền theo học viên tại server, response DTO, quy tắc mask và fail-safe. Nêu negative tests bắt buộc.
-4. Thiết kế lại static masking pipeline cho QA; nguồn dữ liệu nào phải được discover và kiểm chứng trước khi phát hành dataset cho staging?
-5. Giải thích vì sao `Student-001` không bảo đảm ẩn danh khi vẫn giữ những trường có thể liên kết. Đề xuất kiểm tra tái nhận diện theo tập đối tượng và nguồn phụ trợ.
-6. Viết các test cho **CSV và PDF**: schema không chứa trường ngoài mục đích, quyền theo lớp, xử lý dữ liệu/metadata, redaction thực chất và an toàn khi mở bằng spreadsheet.
-7. Lập kế hoạch kiểm tra **request log, exception, tracing, queue, DLQ và vendor sink**, mô tả evidence nào hỗ trợ kết luận log không chứa dữ liệu thô.
-8. Thiết kế một **Claim – Argument – Evidence** cho masking endpoint support; chỉ rõ đâu là design review, implementation test, operating evidence và residual risk.
-9. Xác định vì sao KPI `100% masking enabled` chưa có căn cứ. Đề xuất population đầy đủ và hai chỉ số có khả năng phát hiện coverage thiếu.
-10. Nếu phát hiện bucket chung cho phép người ngoài đọc CSV trái chính sách, hãy phân biệt **control FAIL** với kết luận “đã xảy ra rò rỉ thực tế”. Ai chịu trách nhiệm điều tra và bằng chứng nào cần bảo toàn?
+1. List at least **six threat scenarios**, distinguishing API, export, log, staging, storage, and re-identification risks.
+2. Determine fields that **must be omitted**, **may be partially masked**, and **returned only with full authorization** in support features. Build a role-resource-purpose matrix.
+3. Rewrite requirements for the support endpoint: server-side learner authorization, response DTOs, masking rules, and fail-safe handling. List mandatory negative tests.
+4. Redesign the static masking pipeline for QA; which data sources must be discovered and verified before releasing staging datasets?
+5. Explain why `Student-001` does not guarantee anonymity while retaining linkable fields. Propose re-identification checks considering population size and auxiliary data.
+6. Write tests for **CSV and PDF**: schema excludes out-of-purpose fields, class-level authorization, data/metadata handling, genuine redaction, and spreadsheet formula safety.
+7. Plan inspections across **request logs, exceptions, tracing, queues, DLQs, and vendor sinks**, detailing evidence proving logs omit raw data.
+8. Design a **Claim - Argument - Evidence** for masking on the support endpoint; distinguish design reviews, implementation tests, operating evidence, and residual risk.
+9. Explain why the KPI `100% masking enabled` is unfounded. Propose a complete population denominator and two metrics able to expose missing coverage.
+10. If the shared bucket allows unauthorized external CSV reads against policy, distinguish **control FAIL** from declaring an "actual breach occurred." Who leads the investigation and which evidence must be preserved?
 
-### 17.2. Gợi ý đối chiếu
+### 17.2. Self-Check Guidance
 
-**Mask trên frontend không ngăn lộ API response.** Mask tên ở CSV nhưng vẫn giữ email, ID và timestamp có thể làm dữ liệu nhận diện được. Staging clone chỉ thay tên cũng không đủ cho những trường nhạy cảm khác hoặc free-text; transform pipeline phải được bảo vệ ngay từ khi nhận dữ liệu gốc.
+**Frontend masking does not stop API response exposure.** Masking names in CSVs while retaining emails, IDs, and timestamps can keep data identifiable. Staging clones replacing only names fail on other sensitive columns and free-text fields; transformation pipelines must be protected from the moment raw data is ingested.
 
-**Đối với người không có quyền**, trả phiên bản đã che của tài nguyên vẫn có thể vi phạm authorization; cần **từ chối**. Với người có quyền support, chỉ trả các trường đã được duyệt, được che/loại bỏ ở phía server; kiểm thử cả success và error paths. Log và trace có thể rò dữ liệu dù response đã đúng.
+**For unauthorized callers**, returning masked versions of a resource still violates authorization; **deny access**. For authorized support staff, return only approved fields masked/omitted server-side; test both success and error paths. Logs and traces can leak data even when responses are clean.
 
-**Các bằng chứng cần có** gồm inventory, policy trường theo role/purpose, API/CSV tests, code review, log-to-sink check, quyền bucket và runtime identity, SDM leak assessment, vendor data-sharing controls, release/config và remediation re-test. Nếu chưa đánh giá một đường quan trọng, trạng thái phù hợp là `INSUFFICIENT_EVIDENCE`; nếu đã kiểm chứng file nhạy cảm truy cập công khai thì là `FAIL` cho yêu cầu liên quan, nhưng cần điều tra thêm để xác định có bị truy cập trái phép thực tế hay không.
+**Required evidence** includes inventory, role/purpose field policies, API/CSV tests, code reviews, log-to-sink checks, bucket permissions and runtime identities, SDM leak assessments, vendor data-sharing controls, release/config records, and remediation retests. Unassessed critical paths require `INSUFFICIENT_EVIDENCE`; verified public access to sensitive files is a `FAIL` on the relevant requirement, requiring further investigation to determine whether unauthorized reads actually occurred.
 
-## Tổng kết
+## Summary
 
-**Data masking** giới hạn những phần dữ liệu gốc được tiết lộ cho một chủ thể hoặc môi trường cụ thể. Hiệu quả phụ thuộc vào **threat/risk scenario, quyền theo tài nguyên, mục đích xử lý, cách biến đổi, nơi thực thi và nguy cơ tái nhận diện**. Masking không tự thay thế **authorization, encryption, data minimization, retention** hoặc chính sách chia sẻ dữ liệu.
+**Data masking** limits which parts of original data are revealed to a specific subject or environment. Effectiveness hinges on **threat/risk scenarios, resource-level authorization, processing purpose, transformation method, enforcement point, and re-identification risk**. Masking never independently replaces **authorization, encryption, data minimization, retention**, or data-sharing governance.
 
-Trong chương trình **security assurance**, phải nối được **classification và mục đích → yêu cầu mức hiển thị → masking/omission ở đúng điểm → kiểm thử API, export, logs và bản sao → evidence theo build/runtime → xử lý finding và tái kiểm tra khi thay đổi**. Chỉ khi bằng chứng đủ cho phạm vi đã công bố mới có thể kết luận control đạt; những đường chưa kiểm hoặc dữ liệu chưa xác định phải được ghi rõ thay vì mặc định an toàn.
+In a **security assurance** program, connect **classification and purpose -> visibility requirements -> masking/omission at right checkpoints -> API, export, log, and copy tests -> build/runtime evidence -> finding remediation and re-verification upon change**. Only when evidence covers the stated scope can a control be concluded effective; unexamined paths or unclassified data must be reported explicitly rather than assumed safe.

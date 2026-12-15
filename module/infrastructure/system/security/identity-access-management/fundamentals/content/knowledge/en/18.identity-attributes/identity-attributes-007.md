@@ -1,75 +1,75 @@
-# Department attribute — thuộc tính phòng ban trong IAM
+# Department attribute — department attribute in IAM
 
-Một ứng dụng cho phép nhân viên xem tài liệu nội bộ của phòng mình bằng điều kiện `user.department == document.department`. Điều kiện ngắn gọn này che giấu nhiều câu hỏi: phòng ban do ai xác nhận, hai giá trị có cùng hệ định danh không, người kiêm nhiệm thuộc phòng nào, và quyền cũ mất lúc nào khi nhân viên chuyển bộ phận?
+An application lets employees view internal documents of their own department using the condition `user.department == document.department`. This short condition hides many questions: who confirms the department, do the two values share the same identifier system, which department does a dual-hatted person belong to, and when do old permissions end when an employee transfers departments?
 
-**Department attribute** là thuộc tính mô tả phòng ban mà một danh tính có quan hệ tổ chức với nó. Trong hệ thống đơn giản, thuộc tính có thể là một chuỗi như `Finance`. Trong IAM, khi thuộc tính tham gia quyết định cấp quyền, cần quản lý cả ý nghĩa, nguồn dữ liệu, phạm vi tổ chức và thời gian hiệu lực của quan hệ đó.
+A **department attribute** is an attribute describing the department with which an identity has an organizational relationship. In simple systems, the attribute may be a string such as `Finance`. In IAM, when the attribute participates in granting access, the system must manage its meaning, data source, organizational scope, and validity period of that relationship.
 
-Bài học xem phòng ban như một đầu vào của quản lý danh tính và quyền truy cập. Từ đầu vào này, hệ thống có thể xây dựng chính sách ABAC, phân công quyền nền theo tổ chức và điều chỉnh quyền trong vòng đời nhân sự. Thuộc tính phòng ban không tự tạo ra quyền nghiệp vụ hoặc đặc quyền quản trị.
+This lesson treats department as an input to identity and access management. From this input, a system can build ABAC policies, assign baseline organization-scoped permissions, and adjust permissions across personnel lifecycles. The department attribute does not by itself create business permissions or administrative privileges.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt phòng ban với chức danh, vai trò truy cập, nhóm, người quản lý và trung tâm chi phí.
-- Thiết kế định danh phòng ban ổn định, có phạm vi tenant hoặc tổ chức rõ ràng.
-- Xác định nguồn có thẩm quyền và ai được phép thay đổi thuộc tính dùng cho phân quyền.
-- Giải thích cách trao đổi thông tin phòng ban qua SCIM và claim tùy chỉnh.
-- Kết hợp phòng ban với quyền hành động, trạng thái danh tính và thuộc tính tài nguyên.
-- Phân tích chuyển phòng ban, kiêm nhiệm, tái cơ cấu và dữ liệu chưa đồng bộ.
+- Distinguish department from job title, access role, group, manager, and cost center.
+- Design stable department identifiers with clear tenant or organizational scope.
+- Identify authoritative sources and who may modify attributes used for authorization.
+- Explain how department info is exchanged via SCIM and custom claims.
+- Combine department with action permissions, identity status, and resource attributes.
+- Analyze department transfers, secondary assignments, reorganizations, and unsynchronized data.
 
-Các ví dụ giả định người đọc đã biết sự khác nhau giữa xác thực và phân quyền. `tenant-a`, `dep-finance`, `user-an` và những mốc thời gian trong bài là dữ liệu minh họa, không đại diện cho tài khoản hoặc tổ chức thực.
+Examples assume the reader knows the difference between authentication and authorization. `tenant-a`, `dep-finance`, `user-an`, and the timestamps in this lesson are illustrative data and do not represent real accounts or organizations.
 
-## 2. Department mô tả điều gì?
+## 2. What does department describe?
 
-### 2.1. Một quan hệ tổ chức, không chỉ một nhãn trên hồ sơ
+### 2.1. An organizational relationship, not just a profile label
 
-Giả sử hồ sơ của An hiển thị:
+Suppose An's profile displays:
 
 ```text
-Nhân viên: An
-Phòng ban chính: Tài chính
-Chức danh: Chuyên viên phân tích
-Người quản lý: Bình
-Trung tâm chi phí: CC-120
+Employee: An
+Primary department: Finance
+Job title: Analyst
+Manager: Binh
+Cost center: CC-120
 ```
 
-Department trả lời An được xếp vào đơn vị phòng ban nào theo mô hình của tổ chức. Nó không trực tiếp trả lời An được duyệt chi, xem lương hay quản trị tài khoản hay không.
+Department answers which departmental unit An is placed in according to the organization's model. It does not directly answer whether An can approve expenses, view salaries, or administer accounts.
 
-Một người thuộc phòng Tài chính có thể chỉ được đọc tài liệu hướng dẫn chung; người khác được xử lý hóa đơn; một số ít được phê duyệt khoản chi trong giới hạn. Những quyền đó cần chính sách hoặc entitlement tương ứng.
+One person in Finance may only read general guidelines; another processes invoices; a few can approve expenditures within limits. Those permissions require corresponding policies or entitlements.
 
-Nếu hệ thống có nhiều loại quan hệ, phải đặt tên rõ: phòng ban nhân sự chính thức, phòng ban của vị trí kiêm nhiệm, đơn vị chủ quản dự án hay đơn vị bảo trợ tài khoản nhà thầu. Không gộp tất cả vào một chuỗi `department` rồi để mỗi ứng dụng tự diễn giải khác nhau.
+If a system has multiple relationship types, name them clearly: official HR department, secondary-assignment department, project-owning unit, or contractor-sponsoring unit. Do not merge everything into a single `department` string and let each application interpret it differently.
 
-### 2.2. Phân biệt các khái niệm dễ bị dùng thay thế
+### 2.2. Distinguishing concepts often used interchangeably
 
-| Khái niệm | Ý nghĩa chính | Vì sao không đồng nghĩa với department |
+| Concept | Primary meaning | Why it is not synonymous with department |
 | --- | --- | --- |
-| Department | Đơn vị phòng ban theo cấu trúc tổ chức | Là dữ liệu quan hệ tổ chức |
-| Job title | Chức danh hoặc tên công việc | Cùng chức danh có thể ở nhiều phòng |
-| Access role | Gói quyền theo chức năng | Một phòng thường có nhiều mức quyền |
-| Group | Tập hợp thành viên | Có thể phục vụ dự án, thông báo hoặc cấp quyền |
-| Manager | Quan hệ quản lý giữa các danh tính | Quản lý không nhất thiết trùng ranh giới phòng |
-| Cost center | Đơn vị hạch toán chi phí | Có thể gom hoặc chia khác cơ cấu nhân sự |
-| Division | Cấp đơn vị theo mô hình doanh nghiệp | Không có một quan hệ cấp bậc giống nhau cho mọi tổ chức |
-| Tenant | Miền tổ chức hoặc khách hàng của ứng dụng | Nhiều tenant có thể cùng tên phòng ban |
+| Department | Departmental unit in organizational structure | It is organizational-relationship data |
+| Job title | Role title or job name | The same title can exist across multiple departments |
+| Access role | Functional permission bundle | One department usually has multiple permission levels |
+| Group | Collection of members | Can serve projects, notifications, or permission grants |
+| Manager | Reporting relationship between identities | Management lines do not always match department boundaries |
+| Cost center | Cost-accounting unit | May group or split differently from HR structure |
+| Division | Enterprise unit tier | No single hierarchical relationship applies to all orgs |
+| Tenant | Organizational or customer domain in the app | Multiple tenants can have the same department name |
 
-Ví dụ, nhóm `invoice-approvers` có thể có thành viên từ Tài chính và Vận hành. Department giúp xác định một phần phạm vi, còn nhóm hoặc entitlement phê duyệt xác định khả năng thực hiện hành động.
+For instance, group `invoice-approvers` may include members from both Finance and Operations. Department helps define part of the scope, while the approval group or entitlement determines ability to perform the action.
 
-### 2.3. Mục đích sử dụng quyết định mức tin cậy cần có
+### 2.3. Intended usage determines required trust level
 
-Một trường phòng ban dùng để tìm đồng nghiệp có yêu cầu khác với trường dùng để mở kho tài liệu nhạy cảm. Trước khi đưa thuộc tính vào policy, cần biết:
+A department field used to look up colleagues has different requirements than one used to open a sensitive document store. Before bringing an attribute into policy, know:
 
-1. Thuộc tính chỉ phục vụ hiển thị hay còn quyết định quyền?
-2. Quyết định nào sẽ thay đổi khi giá trị này thay đổi?
-3. Sai hoặc chậm cập nhật có thể mở quyền cho ai?
-4. Hệ thống có biết giá trị đang dùng còn hiệu lực không?
+1. Is the attribute for display only, or does it also decide permissions?
+2. Which decisions will change when this value changes?
+3. Who could gain access if the value is wrong or slow to update?
+4. Does the system know whether the current value is still effective?
 
-Việc một trường đã tồn tại trong directory không tự chứng minh nó đủ đáng tin cậy cho mọi quyết định bảo mật.
+The fact that a field exists in a directory does not prove it is trustworthy enough for every security decision.
 
-## 3. Định danh phòng ban và tên hiển thị
+## 3. Department identifiers and display names
 
-### 3.1. Tránh dùng tên làm khóa chính sách
+### 3.1. Avoid using names as policy keys
 
-Những chuỗi sau có thể nói về cùng một phòng, nhưng cũng có thể là các đơn vị khác nhau:
+The following strings may refer to the same department, or they may be distinct units:
 
 ```text
 Finance
@@ -79,58 +79,58 @@ Finance Operations
 Finance - North
 ```
 
-Chỉ chuyển chữ thường và loại khoảng trắng không giải quyết được sự khác nhau về ý nghĩa. Hai công ty đều có `Finance`; một công ty cũng có thể có hai phòng tên Tài chính ở hai pháp nhân hoặc hai đơn vị thành viên.
+Simply lowercasing and trimming spaces does not resolve semantic differences. Two companies both have `Finance`; one company can also have two Finance departments across two legal entities or subsidiaries.
 
-Một mô hình phòng ban nội bộ có thể là:
+An internal department model might be:
 
 ```json
 {
   "tenantId": "tenant-a",
   "departmentId": "dep-1042",
   "departmentCode": "FIN",
-  "displayName": "Tài chính",
+  "displayName": "Finance",
   "parentDepartmentId": "dep-corporate",
   "status": "active"
 }
 ```
 
-Đây là schema ứng dụng minh họa. `departmentId` là định danh ổn định trong tenant; `displayName` phục vụ con người; `departmentCode` có thể theo quy tắc nghiệp vụ. Không giả định code là bất biến hoặc duy nhất toàn cầu nếu nguồn tổ chức không cam kết điều đó.
+This is an illustrative application schema. `departmentId` is a stable identifier within the tenant; `displayName` serves humans; `departmentCode` may follow business rules. Do not assume codes are immutable or globally unique unless the organizational source guarantees it.
 
-Policy nên so sánh định danh chuẩn trong phạm vi tương ứng. Đổi tên Tài chính thành Tài chính doanh nghiệp không nên tự động làm mất hoặc mở rộng quyền khi thực thể phòng ban vẫn là thực thể cũ.
+Policies should compare canonical identifiers within the corresponding scope. Renaming Finance to Corporate Finance should not automatically revoke or expand permissions while the department entity remains the same entity.
 
-### 3.2. Phạm vi tenant phải đi cùng định danh
+### 3.2. Tenant scope must accompany the identifier
 
-Một khóa so sánh an toàn về mặt mô hình có thể là cặp:
+A model-safe comparison key can be the pair:
 
 ```text
 (tenantId, departmentId)
 ```
 
-Đừng chỉ so sánh `departmentId` nếu hệ thống cho phép cùng mã xuất hiện trong nhiều tenant. Cũng không nên bỏ kiểm tra tenant vì hiện tại mọi ID đang là UUID; tính khó trùng của ID không thay thế ý nghĩa ranh giới tổ chức trong policy.
+Do not compare `departmentId` alone if the system permits the same code across multiple tenants. Nor should tenant checks be skipped just because IDs are currently UUIDs; low collision probability of IDs does not replace organizational boundary semantics in policy.
 
-Khi tiếp nhận danh tính liên kết, nguồn phát hành thuộc tổ chức nào và phép ánh xạ vào tenant nào phải được xác định trước. Claim `department=Finance` từ một nhà cung cấp danh tính đối tác không tự tương đương với `dep-1042` của doanh nghiệp mình.
+When ingesting federated identities, which organization the issuer belongs to and which tenant it maps into must be defined beforehand. A claim `department=Finance` from a partner identity provider does not automatically equal your enterprise's `dep-1042`.
 
-### 3.3. Ánh xạ dữ liệu bên ngoài
+### 3.3. Mapping external data
 
-Nếu nguồn chỉ gửi tên, cần một quy tắc ánh xạ có chủ sở hữu, chẳng hạn:
+If a source sends only names, an owned mapping rule is needed, such as:
 
-| Nguồn và tổ chức | Giá trị nguồn | Định danh chuẩn |
+| Source and organization | Source value | Canonical identifier |
 | --- | --- | --- |
-| HR-A, công ty A | `Finance` | `tenant-a/dep-1042` |
-| HR-A, công ty A | `Tài chính` | `tenant-a/dep-1042` |
-| HR-B, công ty B | `Finance` | `tenant-b/dep-7780` |
+| HR-A, company A | `Finance` | `tenant-a/dep-1042` |
+| HR-A, company A | `Tài chính` | `tenant-a/dep-1042` |
+| HR-B, company B | `Finance` | `tenant-b/dep-7780` |
 
-Giá trị chưa biết hoặc ánh xạ đến nhiều phòng phải được đánh dấu chưa giải quyết. Không tự đoán theo chuỗi gần giống khi kết quả có thể cấp quyền.
+Unknown values or values mapping to multiple departments must be marked unresolved. Do not guess by fuzzy string matching when the result can grant permissions.
 
-Danh sách alias phục vụ tương thích cần được quản lý khi phòng đổi tên hoặc tái cơ cấu. Một alias cũ không nên được tái sử dụng cho phòng mới nếu điều đó làm các bản ghi cũ bị hiểu sang thực thể khác.
+Compatibility alias lists must be managed during renames or reorganizations. An old alias must not be reused for a new department if doing so causes historical records to be interpreted as a different entity.
 
-## 4. Mô hình một người thuộc nhiều phòng ban
+## 4. Modeling a person belonging to multiple departments
 
-### 4.1. Primary department không biểu diễn mọi phạm vi công việc
+### 4.1. Primary department does not represent every work scope
 
-Một người có thể có phòng ban chính để báo cáo nhân sự và có vị trí kiêm nhiệm trong đơn vị khác. Chọn giá trị đầu tiên trong danh sách hoặc ghép thành chuỗi `Finance, Risk` sẽ khiến policy khó xác định quan hệ nào được dùng cho hành động nào.
+One person may have a primary department for HR reporting and a secondary assignment in another unit. Picking the first value in a list or joining into a string `Finance, Risk` makes it hard for policies to determine which relationship applies to which action.
 
-Một mô hình quan hệ có thời gian hiệu lực rõ hơn:
+A relationship model with explicit validity intervals is clearer:
 
 ```json
 {
@@ -158,70 +158,70 @@ Một mô hình quan hệ có thời gian hiệu lực rõ hơn:
 }
 ```
 
-`null` ở `validUntil` trong schema minh họa có nghĩa chưa ấn định thời điểm kết thúc, không có nghĩa bỏ qua khả năng thu hồi. Những trường này là lựa chọn của mô hình nội bộ, không phải các trường department chuẩn của SCIM.
+`null` in `validUntil` in this illustrative schema means no end time is scheduled yet, not that revocation can be ignored. These fields are choices of the internal model, not standard SCIM department fields.
 
-### 4.2. Quan hệ tổ chức nào được dùng để cấp quyền?
+### 4.2. Which organizational relationships are used to grant permissions?
 
-Không phải mọi assignment đều được phép mở cùng một loại dữ liệu. Một đợt hỗ trợ dự án có thể chỉ cấp quyền đọc tài liệu dự án, không cấp quyền đọc dữ liệu nhân sự của phòng tiếp nhận.
+Not every assignment may open the same class of data. A project-support stint may grant read access to project documents without granting access to the host department's HR records.
 
-Tầng tạo ngữ cảnh phân quyền cần chọn các quan hệ được policy cụ thể chấp nhận. Ví dụ, tập `authorizedDepartmentIds` có thể được xây dựng từ vị trí chính và các vị trí kiêm nhiệm đã phê duyệt cho loại tài liệu tương ứng.
+The authorization-context builder must select the relationships accepted by the specific policy. For example, an `authorizedDepartmentIds` set can be built from primary employment and approved secondments for that document type.
 
-Tên tập này chỉ có ý nghĩa khi hợp đồng tạo dữ liệu được quản lý. Không đổi tên một danh sách tự khai thành `authorizedDepartmentIds` rồi xem nó là đáng tin cậy.
+This set name is only meaningful when the data-construction contract is governed. Never rename a self-declared list to `authorizedDepartmentIds` and treat it as trustworthy.
 
-### 4.3. Cấu trúc cha con không mặc nhiên truyền quyền
+### 4.3. Parent–child structure does not implicitly propagate permissions
 
-Nếu phòng Risk nằm trong khối Corporate, thành viên của Corporate chưa chắc được đọc mọi tài liệu của Risk. Chiều ngược lại cũng không tự động đúng.
+If Risk sits under Corporate, Corporate members are not automatically allowed to read all Risk documents. The reverse is not automatically true either.
 
-Chính sách có thể cho phép quyền theo cây tổ chức, nhưng phải nêu rõ chiều kế thừa, loại tài nguyên, hành động và các nhánh ngoại lệ. Khi cây tổ chức thay đổi, những quyền suy ra từ cây cũng phải được tính lại.
+Policies may allow permissions along an organizational tree, but they must state inheritance direction, resource types, actions, and exception branches. When the org tree changes, permissions derived from the tree must also be recomputed.
 
-Đường dẫn như `Corporate/Finance/Payroll` thuận tiện để hiển thị, nhưng dùng nó làm ID sẽ khiến việc di chuyển một nhánh thay đổi định danh hàng loạt. Nên quản lý quan hệ cha con tách khỏi định danh của từng đơn vị.
+Paths like `Corporate/Finance/Payroll` are convenient for display, yet using them as IDs causes moving one branch to break identifiers in bulk. Parent–child relationships should be managed separately from each unit's identifier.
 
-## 5. Nguồn có thẩm quyền và quyền sửa thuộc tính
+## 5. Authoritative sources and attribute edit permissions
 
-### 5.1. Phân quyền cho người ghi dữ liệu phòng ban
+### 5.1. Authorizing writers of department data
 
-Nguồn có thẩm quyền có thể là hệ thống nhân sự, danh mục tổ chức đã phê duyệt hoặc quy trình quản lý đối tác. Lựa chọn tùy loại danh tính và mô hình doanh nghiệp, không phải mọi tài khoản đều đi qua cùng một nguồn HR.
+The authoritative source may be an HR system, an approved organizational directory, or a partner-management workflow. The choice depends on identity type and enterprise model; not every account goes through the same HR source.
 
-Cần xác định riêng:
+Separately specify:
 
-- Ai định nghĩa và tạo thực thể phòng ban.
-- Ai xác nhận quan hệ của người dùng với phòng ban.
-- Ai được sửa phép ánh xạ giữa nguồn ngoài và ID nội bộ.
-- Ai được phê duyệt ngoại lệ truy cập vượt ranh giới phòng.
+- Who defines and creates department entities.
+- Who confirms a user's relationship to a department.
+- Who may edit mappings between external sources and internal IDs.
+- Who may approve cross-department access exceptions.
 
-Nếu người dùng tự sửa `department` trên màn hình hồ sơ và trường đó quyết định quyền, việc sửa hồ sơ có thể trở thành đường tự cấp quyền. Trường tự khai để hiển thị nên được phân biệt với thuộc tính đã xác minh dùng cho policy.
+If users can edit `department` on their own profile screen and that field determines permissions, profile editing can become a self-privilege-escalation path. Self-declared display fields should be separated from verified attributes used by policies.
 
-### 5.2. Không dùng last-writer-wins một cách mù quáng
+### 5.2. Do not use last-writer-wins blindly
 
-Một ứng dụng downstream sửa tên phòng rồi đồng bộ ngược lên directory có thể ghi đè thông tin HR. Hai connector cùng ghi còn có thể tạo vòng lặp, mỗi bên liên tục sửa dữ liệu của bên kia.
+A downstream application editing a department name and syncing back up to the directory can overwrite HR information. Two connectors writing simultaneously can also create a loop, each side continuously overwriting the other.
 
-Nên có hợp đồng theo từng field: nguồn nào làm chủ, nguồn nào chỉ đọc, trường nào là override có thời hạn và cách giải quyết xung đột. Tài khoản provisioning chỉ được sửa thuộc tính và đối tượng nằm trong phạm vi được cấp.
+There should be a per-field contract: which source is master, which is read-only, which fields allow time-bound overrides, and how conflicts resolve. Provisioning accounts may only edit attributes and objects within their granted scope.
 
-Một bản ghi provenance hữu ích có thể lưu `sourceSystem`, ID bản ghi nguồn, phiên bản nguồn, thời điểm hiệu lực và thời điểm xác nhận dữ liệu. Việc kết nối được bảo vệ không tự chứng minh dữ liệu nguồn đã phản ánh thay đổi nhân sự mới nhất.
+A useful provenance record can store `sourceSystem`, source record ID, source version, effective time, and confirmation timestamp. Having a secured connection does not by itself prove source data reflects the latest HR change.
 
-### 5.3. Phân biệt các thời điểm
+### 5.3. Distinguishing timestamps
 
-| Mốc thời gian | Câu hỏi nó trả lời |
+| Timestamp | Question it answers |
 | --- | --- |
-| `effectiveAt` | Thay đổi có hiệu lực nghiệp vụ từ lúc nào? |
-| `receivedAt` | Hệ thống nhận thông điệp từ lúc nào? |
-| `sourceConfirmedAt` | Dữ liệu đã được nguồn có thẩm quyền xác nhận gần nhất lúc nào? |
-| `snapshotCreatedAt` | Bản ngữ cảnh hoặc bản sao hiện tại được tạo lúc nào? |
-| `validUntil` | Ngữ cảnh hoặc quan hệ này được chấp nhận đến lúc nào? |
+| `effectiveAt` | When does the change take business effect? |
+| `receivedAt` | When did the system receive the message? |
+| `sourceConfirmedAt` | When was the data last confirmed by the authoritative source? |
+| `snapshotCreatedAt` | When was the current context or replica created? |
+| `validUntil` | Until when is this context or relationship accepted? |
 
-Đọc lại một bản directory cũ vào thời điểm mới không làm dữ liệu HR trong đó trở nên mới. Không được đặt lại `sourceConfirmedAt` chỉ vì cache vừa được làm mới từ một bản sao chưa đồng bộ.
+Reading an old directory copy at a new point in time does not make the HR data inside it fresh. Never reset `sourceConfirmedAt` merely because a cache was just refreshed from an unsynchronized replica.
 
-## 6. Department trong SCIM và OpenID Connect
+## 6. Department in SCIM and OpenID Connect
 
-### 6.1. Trường department của SCIM Enterprise User
+### 6.1. The department field in SCIM Enterprise User
 
-SCIM định nghĩa `department` trong enterprise extension của User với schema URI:
+SCIM defines `department` in the enterprise extension of User with schema URI:
 
 ```text
 urn:ietf:params:scim:schemas:extension:enterprise:2.0:User
 ```
 
-Một resource minh họa:
+An illustrative resource:
 
 ```json
 {
@@ -242,13 +242,13 @@ Một resource minh họa:
 }
 ```
 
-Trong schema chuẩn này, `department` là một chuỗi đơn trị, không bắt buộc, mô tả tên phòng ban và không có ràng buộc duy nhất. Nó không tự biểu diễn nhiều assignment hoặc ID phòng ban ổn định. [Nguồn: RFC 7643, Enterprise User và enterprise schema](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.3).
+In this standard schema, `department` is a single-valued, optional string describing a department name with no uniqueness constraint. It does not natively represent multiple assignments or stable department IDs. [Source: RFC 7643, Enterprise User and enterprise schema](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.3).
 
-Khi cần nhiều quan hệ hoặc mã phòng ban, hai phía phải thống nhất extension hoặc mô hình trao đổi khác. Không tự thay giá trị chuỗi chuẩn thành mảng đối tượng rồi kỳ vọng mọi connector hiểu được.
+When multiple relationships or department codes are needed, both sides must agree on an extension or another exchange model. Do not unilaterally turn the standard string value into an array of objects and expect every connector to understand it.
 
-Schema mô tả field có thể ghi không có nghĩa mọi người dùng đều được quyền sửa nó. Service provider vẫn phải kiểm soát caller nào được thay đổi thuộc tính và việc thay đổi có được đưa vào luồng phân quyền hay không.
+A schema marking a field writable does not mean every user has permission to modify it. The service provider must still control which callers can alter the attribute and whether changes feed into authorization flows.
 
-### 6.2. Ví dụ cập nhật bằng SCIM PATCH
+### 6.2. Example update using SCIM PATCH
 
 ```http
 PATCH /scim/v2/Users/scim-user-901 HTTP/1.1
@@ -269,15 +269,15 @@ If-Match: W/"user-version-73"
 }
 ```
 
-Request này minh họa thay tên phòng được trao đổi; nó không tự chứng minh quyền đã được thu hồi ở mọi ứng dụng. Header `If-Match` chỉ có ý nghĩa khi server hỗ trợ versioning/ETag và giá trị đến từ resource đã đọc. Khi precondition không còn đúng, connector phải xử lý xung đột thay vì ghi đè bằng dữ liệu cũ. [Nguồn: RFC 7644, PATCH và Versioning Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2).
+This request illustrates exchanging a department name change; it does not prove permissions were revoked in every application. The `If-Match` header is meaningful only when the server supports versioning/ETag and the value came from a previously read resource. When the precondition no longer holds, the connector must handle the conflict rather than overwriting with stale data. [Source: RFC 7644, PATCH and Versioning Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2).
 
-ETag là phiên bản để kiểm soát cập nhật resource, không phải timestamp đảm bảo nguồn HR đã được đồng bộ. Cập nhật field department cũng không đồng nghĩa các group suy ra, cache hay phiên đang hoạt động đã thay đổi theo.
+An ETag is a version for controlling resource updates, not a timestamp guaranteeing HR sources are synchronized. Updating the department field also does not mean derived groups, caches, or active sessions have changed accordingly.
 
-### 6.3. Department không phải Standard Claim của OIDC Core
+### 6.3. Department is not an OIDC Core Standard Claim
 
-Danh sách Standard Claims của OpenID Connect Core không định nghĩa claim `department`. Hai hệ thống muốn trao đổi thông tin này phải thống nhất claim mở rộng, ý nghĩa và quy tắc tin cậy; đặc tả khuyến nghị tên claim chống xung đột khi dùng claim bổ sung. [Nguồn: OpenID Connect Core, Standard Claims và Additional Claims](https://openid.net/specs/openid-connect-core-1_0.html#AdditionalClaims).
+OpenID Connect Core's Standard Claims list does not define a `department` claim. Two systems wishing to exchange this info must agree on an extension claim, its semantics, and trust rules; the specification recommends collision-resistant claim names when using additional claims. [Source: OpenID Connect Core, Standard Claims and Additional Claims](https://openid.net/specs/openid-connect-core-1_0.html#AdditionalClaims).
 
-Ví dụ một phần claim tùy chỉnh theo hợp đồng nội bộ:
+Example excerpt of custom claims under an internal contract:
 
 ```json
 {
@@ -287,51 +287,51 @@ Ví dụ một phần claim tùy chỉnh theo hợp đồng nội bộ:
 }
 ```
 
-Đây không phải token hoàn chỉnh hoặc claim chuẩn dùng chung cho mọi nhà cung cấp. ID token phục vụ client xác minh thông tin đăng nhập; không lấy nó làm access token cho một API chỉ vì bên trong có claim phòng ban. API cần xác minh loại token, nguồn phát hành, đối tượng nhận, thời hạn và quyền theo hợp đồng của nó.
+This is not a complete token or a standard claim shared across all providers. ID tokens serve clients verifying login info; do not use one as an access token for an API just because it holds a department claim. APIs must verify token type, issuer, audience, expiration, and permissions per their contracts.
 
-Chữ ký hợp lệ chứng minh claim đến từ bên phát hành và chưa bị sửa theo cơ chế xác minh tương ứng; nó không chứng minh nhân viên chưa chuyển phòng kể từ lúc token được cấp. Dữ liệu đã ký vẫn có thể cũ.
+A valid signature proves claims came from the issuer and were not tampered with per the corresponding verification mechanism; it does not prove the employee has not transferred departments since the token was issued. Signed data can still be stale.
 
-## 7. Dùng department trong chính sách phân quyền
+## 7. Using department in authorization policies
 
-### 7.1. Kết hợp thuộc tính chủ thể và tài nguyên
+### 7.1. Combining subject and resource attributes
 
-Trong ABAC, quyền được đánh giá từ thuộc tính chủ thể, tài nguyên, thao tác và điều kiện môi trường theo policy. Department thường là một thuộc tính chủ thể và cũng có thể là thuộc tính sở hữu của tài nguyên. [Nguồn: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+In ABAC, permissions are evaluated from subject, resource, action, and environmental attributes against policies. Department is commonly a subject attribute and can also be a resource ownership attribute. [Source: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-Ví dụ chính sách đọc tài liệu nội bộ phòng ban:
+Example policy for reading internal departmental documents:
 
 ```text
 permit(subject, "document:read", document, context) =
-    subject đã được xác thực và đang hoạt động
+    subject is authenticated and active
     AND subject.tenantId == document.tenantId
-    AND có quyền "department-document:read" trong tenant đang xét
-    AND dữ liệu quan hệ phòng ban đủ tin cậy và còn hiệu lực
-    AND document.departmentId thuộc subject.authorizedDepartmentIds
+    AND holds permission "department-document:read" in evaluated tenant
+    AND department relationship data is sufficiently trusted and valid
+    AND document.departmentId is in subject.authorizedDepartmentIds
     AND document.classification == "department-internal"
 ```
 
-Policy giới hạn một loại tài liệu cụ thể. Tài liệu lương hoặc hồ sơ điều tra có phân loại khác không được đọc chỉ vì cùng phòng. Quyền ghi, duyệt, chia sẻ hoặc xuất hàng loạt cần các quyết định riêng.
+The policy restricts to a specific document class. Payroll documents or investigation files with a different classification cannot be read merely for sharing a department. Write, approve, share, or bulk export permissions require separate decisions.
 
-### 7.2. Department phía tài nguyên cũng phải đáng tin cậy
+### 7.2. Resource-side department must also be trustworthy
 
-Nếu người tạo tài liệu được tự đổi `document.departmentId`, họ có thể đưa tài liệu vào một phạm vi mà người nhận không được phép thấy, hoặc làm người khác mất quyền. Việc chuyển tài nguyên giữa các phòng là thao tác thay đổi phạm vi truy cập, cần quyền riêng và audit phù hợp.
+If document creators can freely change `document.departmentId`, they could move a document into a scope recipients are not permitted to see, or cause others to lose access. Moving resources between departments is a scope-changing operation requiring separate permissions and proper auditing.
 
-Không nhất thiết gắn tài liệu với phòng hiện tại của tác giả bằng một phép join động. Khi tác giả chuyển từ Tài chính sang Risk, tài liệu tài chính cũ không nên tự chuyển sang Risk nếu nghiệp vụ không yêu cầu điều đó.
+Do not automatically bind a document to the author's current department via a dynamic join. When an author transfers from Finance to Risk, old finance documents should not automatically move to Risk unless business logic requires it.
 
-Nên xác định rõ tài nguyên được sở hữu bởi phòng nào, ở thời điểm nào và ai có quyền chuyển quyền quản lý. Thuộc tính phòng ban của chủ thể và thuộc tính phòng ban của tài nguyên có vòng đời khác nhau.
+Clearly define which department owns a resource, at what point in time, and who has authority to transfer management responsibility. Subject department attributes and resource department attributes have different lifecycles.
 
-### 7.3. Ngoại lệ phải có phạm vi riêng
+### 7.3. Exceptions need their own scope
 
-Nhân viên kiểm toán có thể được đọc tài liệu của nhiều phòng trong một đợt kiểm tra. Quan hệ hỗ trợ này không nhất thiết phải được mô hình hóa bằng cách sửa phòng ban nhân sự của họ.
+Auditors may be permitted to read documents across multiple departments during an audit cycle. This support relationship does not need to be modeled by editing their HR department.
 
-Có thể dùng một quyền hoặc quan hệ được phê duyệt riêng, gồm danh sách tài nguyên/phòng, hành động và thời hạn. Policy khi đó kết hợp phạm vi thường lệ và ngoại lệ, trong khi vẫn giữ tenant và các điều kiện bảo mật bắt buộc.
+A separately approved permission or relationship can be used, specifying the resource/department list, actions, and expiration. Policy then combines regular scope with exceptions while retaining tenant and mandatory security conditions.
 
-Quản lý của một phòng cũng không mặc nhiên có đặc quyền mọi hành động. Quyền phê duyệt cần xét loại giao dịch, giới hạn giá trị và quy tắc tách biệt nhiệm vụ, chẳng hạn không tự phê duyệt đề nghị do mình tạo.
+A department manager also does not implicitly hold privileges for every action. Approval rights must consider transaction type, value limits, and separation-of-duties rules, such as never self-approving a request they created.
 
-## 8. Ví dụ Java: đánh giá quyền đọc tài liệu phòng ban
+## 8. Java example: evaluating department document read access
 
-Ví dụ sau nhận snapshot do tầng IAM đáng tin cậy tạo. `departmentIds` chỉ chứa các quan hệ hiện hành được policy tài liệu này chấp nhận. `permissions` đã được tính cho đúng `tenantId`. Không bind những record này trực tiếp từ payload do client gửi.
+The following example accepts a snapshot created by a trusted IAM layer. `departmentIds` contains only current relationships accepted by this document policy. `permissions` are already computed for the exact `tenantId`. Do not bind these records directly from client-sent payloads.
 
-`sourceConfirmedAt` phản ánh thời điểm dữ liệu được xác nhận theo hợp đồng nguồn, còn `validUntil` giới hạn thời gian dùng snapshot. Nếu đã biết một lần chuyển phòng trong tương lai, thời hạn snapshot cần kết thúc không muộn hơn thời điểm thay đổi liên quan đó.
+`sourceConfirmedAt` reflects when data was confirmed per the source contract, while `validUntil` limits snapshot usage duration. If a future department transfer is already known, snapshot expiration should end no later than that relevant change time.
 
 ```java
 import java.time.Duration;
@@ -417,103 +417,103 @@ public final class DepartmentDocumentPolicy {
 }
 ```
 
-Đây là minh họa cho một policy, không phải toàn bộ hệ thống xác thực, kiểm chứng nguồn hoặc truy xuất tài liệu. Record và constructor không tự tạo sự tin cậy; tầng gọi phải kiểm tra định dạng ID, hợp đồng nguồn, trạng thái quan hệ và nguồn token trước khi tạo snapshot.
+This illustrates one policy, not a complete authentication, source-verification, or document-retrieval system. Records and constructors do not create trust on their own; the calling layer must check ID formats, source contracts, relationship states, and token provenance before constructing snapshots.
 
-Điểm thực thi chỉ trả dữ liệu khi `effect == PERMIT`. `DENY` nghĩa điều kiện không cho phép; `INDETERMINATE` nghĩa không có đủ dữ liệu đáng tin cậy để quyết định cho phép. Cả hai đều không mở quyền, nhưng phân biệt lý do giúp xử lý sự cố đồng bộ hoặc ngữ cảnh bị lỗi.
+Enforcement points return data only when `effect == PERMIT`. `DENY` means conditions do not allow access; `INDETERMINATE` means there is insufficient trustworthy data to decide allow. Neither opens access, but distinguishing reasons helps troubleshoot sync failures or malformed contexts.
 
-`maxAttributeAge` là cấu hình theo yêu cầu của ứng dụng và hành động, không có một giá trị mặc định phù hợp mọi hệ thống. Đặt thời hạn ngắn hơn chỉ có ý nghĩa khi dữ liệu được xác nhận thực sự từ nguồn phù hợp; không dùng thời điểm vừa đọc cache làm bằng chứng nguồn đã mới.
+`maxAttributeAge` is configured per application and action requirements; there is no single default suitable for all systems. Setting a shorter limit is meaningful only when data is genuinely confirmed from the right source; never use cache read time as proof of fresh source data.
 
-Ví dụ chỉ đánh giá đọc tài liệu. Không dùng nguyên kết quả này để cho phép sửa, tải toàn kho, quản lý thành viên hoặc thực hiện đặc quyền quản trị.
+The example evaluates only document reading. Never reuse this outcome directly to permit editing, bulk repository downloads, membership management, or administrative privileges.
 
-## 9. Department trong vòng đời joiner, mover, leaver
+## 9. Department in joiner, mover, leaver lifecycles
 
-### 9.1. Joiner — người mới
+### 9.1. Joiner — new arrivals
 
-Ở thời điểm tạo tài khoản, thông tin phòng ban có thể chưa đầy đủ. Hệ thống cần phân biệt dữ liệu đang chờ xác nhận với một tập quan hệ đã được xác nhận là rỗng.
+At account creation time, department information may be incomplete. Systems need to distinguish pending confirmation from a confirmed empty relationship set.
 
-Không chọn phòng mặc định có quyền rộng chỉ để việc provisioning không bị lỗi. Có thể cho người dùng truy cập chức năng chung đã được cấp độc lập, trong khi quyền phụ thuộc phòng ban chờ nguồn có thẩm quyền xác nhận.
+Do not assign a broad default department just so provisioning does not error. Users can be given general functions granted independently, while department-dependent permissions await authoritative confirmation.
 
-Khi quan hệ được kích hoạt, chỉ cấp các quyền nền đã được phê duyệt cho quan hệ ấy. Quyền quản trị, phê duyệt giá trị cao hoặc truy cập hồ sơ nhạy cảm có thể cần quy trình bổ sung.
+When the relationship activates, grant only baseline permissions approved for that relationship. Administrative rights, high-value approvals, or sensitive record access may need additional workflows.
 
-### 9.2. Mover — chuyển phòng ban
+### 9.2. Mover — department transfer
 
-Giả sử An chuyển từ `dep-1042` sang `dep-2088` tại thời điểm T. Một quy trình cần xử lý cả cấp quyền mới và thu hồi quyền cũ:
+Suppose An transfers from `dep-1042` to `dep-2088` at time T. A workflow must handle both granting new permissions and revoking old permissions:
 
-| Thời điểm | Trạng thái cần quản lý |
+| Time | State to manage |
 | --- | --- |
-| Trước T | Quan hệ cũ còn hiệu lực; quan hệ mới có thể đang chờ |
-| T có hiệu lực | Quan hệ cũ kết thúc, quan hệ mới bắt đầu theo quyết định đã duyệt |
-| Sau T | Policy, nhóm suy ra, cache và ứng dụng nhận thay đổi |
-| Sau khoảng lan truyền cho phép | Quyền cũ không còn được chấp nhận ở những điểm thực thi liên quan |
+| Before T | Old relationship still active; new relationship may be pending |
+| T effective | Old relationship ends, new relationship begins per approved decision |
+| After T | Policies, derived groups, caches, and applications receive the change |
+| After allowed propagation window | Old permissions no longer accepted at relevant enforcement points |
 
-Không tự cấp cả hai phạm vi để tránh gián đoạn nếu chưa có quy tắc chồng lấn được phê duyệt. Nếu cần giai đoạn bàn giao, biểu diễn nó bằng quan hệ hoặc quyền bổ sung có ngày kết thúc.
+Do not automatically keep both scopes to avoid disruption without an approved overlap rule. If a handover period is needed, represent it via an additional relationship or permission with an end date.
 
-Một yêu cầu thu hồi quyền phải xét đường truy cập thực tế: nhóm được tạo tự động, quyền được gán trực tiếp, quyền trong SaaS, vai trò cloud, phiên, cache quyền và công việc chạy nền. Đổi chuỗi department trong directory chưa đủ để hoàn tất mover.
+A permission-revocation check must cover actual access paths: auto-generated groups, directly assigned permissions, SaaS rights, cloud roles, sessions, permission caches, and background jobs. Updating the department string in a directory is not enough to finish a mover flow.
 
-### 9.3. Leaver — nghỉ việc hoặc kết thúc hợp tác
+### 9.3. Leaver — departure or end of engagement
 
-Xóa department khỏi hồ sơ không thay thế việc vô hiệu hóa danh tính và thu hồi khả năng sử dụng hệ thống. Policy cần kiểm tra trạng thái danh tính độc lập với quan hệ phòng ban.
+Removing a department from a profile does not replace disabling the identity and revoking system access. Policies must check identity state independently of department relationships.
 
-Quan hệ phòng ban cũ có thể được giữ trong lịch sử để phục vụ giải thích dữ liệu hoặc audit. Lịch sử đó không được trộn vào tập quan hệ hiện hành khi tính quyền.
+Old department relationships can be kept in history for data explanation or audits. That history must never be mixed into the current relationship set when computing permissions.
 
-### 9.4. Tái cơ cấu phòng ban
+### 9.4. Department reorganizations
 
-Đổi tên, sáp nhập, chia tách và giải thể có tác động khác nhau. Đổi tên cùng thực thể thường giữ ID; sáp nhập hoặc chia tách cần quyết định về thực thể tiếp nhận, tài nguyên và quyền tương ứng.
+Renames, mergers, splits, and dissolutions have different impacts. Renaming the same entity usually preserves ID; mergers or splits require decisions on successor entities, resources, and corresponding permissions.
 
-Không mặc định mọi thành viên của hai phòng sáp nhập được đọc toàn bộ dữ liệu cũ của nhau. Việc chuyển người và chuyển tài nguyên là hai quá trình có thể cần các quyết định riêng.
+Do not assume all members of two merged departments may read all of each other's historical data. Moving people and moving resources are two processes that may need separate decisions.
 
-Khi phòng bị giải thể, cần đóng khả năng cấp mới, giải quyết các assignment còn hiệu lực và đánh giá các policy còn tham chiếu ID cũ. Không tái sử dụng ID phòng đã đóng cho một đơn vị mới để tránh hiểu nhầm lịch sử và quyền tồn dư.
+When a department is dissolved, stop new grants, resolve active assignments, and review policies still referencing the old ID. Never reuse a closed department ID for a new unit to avoid confusing history and residual permissions.
 
-## 10. Đồng bộ, token cũ và thời gian thu hồi quyền
+## 10. Synchronization, stale tokens, and permission revocation time
 
-### 10.1. Một chuỗi thay đổi có nhiều điểm trễ
+### 10.1. A change chain has multiple lag points
 
 ```mermaid
 flowchart LR
-    H[Nguồn tổ chức có thẩm quyền] --> M[Chuẩn hóa và xác định hiệu lực]
-    M --> I[Kho danh tính và quan hệ]
-    I --> G[Nhóm và quyền được suy ra]
-    I --> T[Claim hoặc ngữ cảnh truy cập]
-    G --> P[Điểm thực thi policy]
+    H[Authoritative org source] --> M[Normalize and determine validity]
+    M --> I[Identity and relationship store]
+    I --> G[Derived groups and permissions]
+    I --> T[Claims or access context]
+    G --> P[Policy enforcement point]
     T --> P
-    P --> A[Quyết định và audit]
+    P --> A[Decision and audit]
 ```
 
-An có thể đã chuyển phòng trong HR nhưng directory chưa nhận; directory đã nhận nhưng token cũ còn được API chấp nhận; token mới đã đúng nhưng quyền gán trực tiếp ở ứng dụng khác chưa được thu hồi.
+An may have transferred in HR while the directory has not received it; the directory has received it while an old token is still accepted by the API; the new token is correct while directly assigned permissions in another app have not been revoked.
 
-Vì vậy thời hạn token không phải toàn bộ thời gian thu hồi. Một token vừa được cấp từ directory cũ vẫn có thể mang department cũ. Nếu muốn cam kết thời gian thu hồi, phải quản lý độ trễ phát hiện ở nguồn, độ trễ lan truyền và thời gian các điểm thực thi còn chấp nhận trạng thái cũ.
+Therefore, token lifetime is not total revocation time. A newly issued token from a stale directory can still carry the old department. To commit to a revocation window, manage source-detection lag, propagation lag, and how long enforcement points still accept stale state.
 
-### 10.2. Lựa chọn cơ chế theo loại hành động
+### 10.2. Choosing mechanisms by action type
 
-| Cơ chế | Hỗ trợ điều gì? | Giới hạn phải biết |
+| Mechanism | What does it help with? | Limits to know |
 | --- | --- | --- |
-| Token có thời hạn ngắn | Giới hạn thời gian chấp nhận một snapshot token | Không sửa dữ liệu nguồn đang cũ |
-| Đọc thuộc tính hiện hành khi quyết định | Có thể phản ánh thay đổi gần điểm thực thi | Phụ thuộc khả năng sẵn sàng và độ mới của nguồn |
-| Version danh tính/quyền | Phát hiện snapshot cũ khi đối chiếu phiên bản hiện hành | Version trong token đơn độc không tự kiểm tra được |
-| Event làm mất hiệu lực cache | Giảm thời gian dùng quyết định hoặc dữ liệu cũ | Cần xử lý mất sự kiện, trùng lặp và sai thứ tự |
-| Đối soát định kỳ | Phát hiện chênh lệch giữa nguồn và đích | Không tự đáp ứng thu hồi tức thời |
+| Short-lived tokens | Limits acceptance window of a token snapshot | Does not fix stale source data |
+| Read current attributes at decision time | Can reflect changes close to enforcement point | Depends on source availability and freshness |
+| Identity/permission version | Detects stale snapshot when compared against current version | Version in token alone cannot self-verify |
+| Cache invalidation events | Reduces time spent using stale decisions or data | Must handle lost, duplicate, and out-of-order events |
+| Periodic reconciliation | Detects drift between source and target | Does not achieve instant revocation alone |
 
-Một ứng dụng có thể kết hợp các cơ chế. Hành động đọc tài liệu chung và hành động quản trị có thể cần mức độ mới khác nhau, nhưng cách xử lý khi dữ liệu không đủ tin cậy phải được xác định trước.
+An application may combine mechanisms. General document reading and administrative actions may need different freshness levels, yet how to behave when data is insufficiently trusted must be defined beforehand.
 
-Nếu nguồn thuộc tính không truy cập được, không tự coi chủ thể thuộc mọi phòng. Với chức năng phụ thuộc department, có thể từ chối hoặc sử dụng một snapshot còn trong giới hạn đã được phê duyệt; lựa chọn đó phải là một phần của policy và yêu cầu vận hành.
+If the attribute source is unreachable, never assume the subject belongs to all departments. For department-dependent features, deny or use a snapshot within an approved limit; that choice must be part of policy and operational requirements.
 
-### 10.3. Idempotency, thứ tự sự kiện và hiệu lực tương lai
+### 10.3. Idempotency, event ordering, and future effective dates
 
-Connector cần nhận diện một thay đổi đã xử lý để không cấp hoặc thu hồi lặp ngoài ý muốn. Một sự kiện cũ đến muộn không được ghi đè trạng thái mới chỉ vì nó được nhận sau.
+Connectors must recognize an already-processed change so they do not repeatedly grant or revoke unintentionally. A late-arriving stale event must not overwrite newer state just because it arrived later.
 
-Phiên bản cần có phạm vi rõ, chẳng hạn theo bản ghi nguồn hoặc theo luồng thay đổi của subject. Không so sánh hai số version từ hai hệ thống độc lập rồi kết luận số lớn hơn luôn mới hơn.
+Versions need a clear scope, such as per source record or per subject change stream. Never compare two version numbers from two independent systems and conclude the larger number is newer.
 
-Sự kiện có thời điểm hiệu lực tương lai cần được lưu và áp dụng đúng thời điểm. “Đã nhận thay đổi” khác với “đã bắt đầu cấp quyền”. Cũng cần đối soát để phát hiện trường hợp lịch thay đổi bị hủy hoặc điều chỉnh.
+Events with future effective dates must be stored and applied at the right time. "Change received" differs from "permissions started." Reconciliation is also needed to catch canceled or modified scheduled changes.
 
-Đối soát phải kiểm tra giá trị thực tế ở đích và những quyền suy ra liên quan. Một lần gửi SCIM thành công về mặt HTTP không chứng minh mọi cơ chế phân quyền downstream đã hoàn tất.
+Reconciliation must inspect actual target values and related derived permissions. An HTTP-successful SCIM call does not prove all downstream authorization mechanisms have completed.
 
-## 11. Group và role suy ra từ department
+## 11. Groups and roles derived from department
 
-### 11.1. Theo dõi lý do cấp quyền
+### 11.1. Tracking grant basis
 
-Một quy tắc có thể nói thành viên của `dep-1042` được vào nhóm tài liệu nội bộ Tài chính. Khi quan hệ phòng ban kết thúc, IAM cần biết membership nào do quy tắc đó tạo ra để thu hồi đúng.
+A rule might state that members of `dep-1042` join the Finance internal documents group. When the department relationship ends, IAM needs to know which memberships were created by that rule in order to revoke them accurately.
 
-Một bản ghi lý do cấp quyền có thể gồm:
+A grant-basis record could contain:
 
 ```text
 subject: user-an
@@ -521,81 +521,81 @@ entitlement: finance-internal-documents
 grantSource: department-rule
 ruleId: dept-docs-v3
 assignmentId: assignment-901
-validUntil: thời điểm kết thúc hiệu lực được xác định
+validUntil: defined expiration time
 ```
 
-Nếu cùng entitlement còn được cấp từ một nhiệm vụ đặc biệt đã phê duyệt, việc thu hồi phải xét mô hình kết hợp các lý do cấp. Không xóa bừa mọi quyền trùng tên, nhưng cũng không giữ mãi quyền cũ chỉ vì hệ thống không còn biết nó đến từ đâu.
+If the same entitlement is also granted from an approved special duty, revocation must account for the model combining grant bases. Do not blindly delete every entitlement with the same name if their grant bases differ, yet do not keep old entitlements forever because the system lost track of where they came from.
 
-### 11.2. Tránh coi cùng phòng là vai trò đặc quyền
+### 11.2. Avoid treating same department as a privileged role
 
-Quy tắc `department == IT => system-admin` mở quyền quá rộng nếu không có quy trình bổ sung. Cùng làm việc trong bộ phận kỹ thuật không chứng minh cần đặc quyền quản trị cho mọi hệ thống.
+A rule `department == IT => system-admin` grants overly broad rights without additional workflows. Working in the technical department does not prove every person needs admin privileges across all systems.
 
-Department phù hợp để cung cấp ngữ cảnh, giới hạn phạm vi hoặc làm một điều kiện đủ nhỏ trong quy trình cấp quyền. Những đặc quyền mạnh cần chủ sở hữu, lý do nghiệp vụ, thời hạn và cơ chế phê duyệt phù hợp với rủi ro của hành động.
+Department is suitable for providing context, scoping boundaries, or acting as a small condition in a granting workflow. Strong privileges need owners, business justification, expiration, and approval mechanisms matched to the action's risk.
 
-## 12. Danh tính bên ngoài và workload
+## 12. External identities and workloads
 
-### 12.1. Nhà thầu và đối tác
+### 12.1. Contractors and partners
 
-Một nhà thầu không có phòng ban trong HR nhân viên có thể có đơn vị bảo trợ hoặc assignment hợp tác được quản lý riêng. Không gán họ vào phòng nội bộ chỉ để khớp một rule cấp quyền nếu quan hệ thực tế khác.
+A contractor without an employee HR department may have a sponsoring unit or a separately managed engagement assignment. Do not assign them to an internal department just to satisfy a granting rule if the actual relationship differs.
 
-Nếu đối tác gửi department qua liên kết danh tính, cần kiểm soát nguồn nào được phép xác nhận loại quan hệ nào. Tên phòng ở tổ chức đối tác không tự làm phát sinh quyền trong tenant nội bộ.
+If a partner sends a department via federated identity, control which source may confirm which relationship types. A partner organization's department name does not automatically generate rights in an internal tenant.
 
-### 12.2. Workload không có phòng ban nhân sự theo cùng nghĩa
+### 12.2. Workloads do not have HR departments in the same sense
 
-Một service account có thể có đơn vị sở hữu chịu trách nhiệm vận hành. Thuộc tính `owningDepartmentId` giúp quản trị vòng đời, liên hệ và audit, nhưng không nên tự kế thừa mọi quyền của nhân viên trong phòng ấy.
+A service account may have an owning unit responsible for operations. An `owningDepartmentId` attribute helps manage lifecycles, contacts, and audits, yet it should not automatically inherit all permissions of employees in that department.
 
-Quyền của workload cần xuất phát từ công việc dịch vụ được phép làm, tài nguyên và tenant/phạm vi tương ứng. Khi chủ sở hữu dịch vụ chuyển phòng, hệ thống phải xác định lại trách nhiệm quản trị; không tự mở rộng quyền chạy của dịch vụ theo mọi assignment của người quản lý mới.
+Workload permissions must come from the work the service is allowed to perform, its resources, and its corresponding tenant/scope. When a service owner transfers departments, the system must re-establish administrative responsibility rather than expanding the service's runtime permissions to match all assignments of the new manager.
 
-## 13. Audit, quyền riêng tư và ma trận thực hành
+## 13. Auditing, privacy, and practice matrix
 
-### 13.1. Giải thích được quyết định
+### 13.1. Explaining decisions
 
-Một quyết định truy cập có thể lưu subject, tenant, hành động, tài nguyên, ID phòng liên quan, nguồn/phiên bản thuộc tính, phiên bản policy, kết quả và thời điểm đánh giá. Những dữ liệu này giúp trả lời tại sao An được đọc tài liệu ở thời điểm cụ thể.
+An access decision can record subject, tenant, action, resource, relevant department IDs, attribute source/version, policy version, outcome, and evaluation time. This data helps answer why An could read a document at a specific time.
 
-Không cần ghi toàn bộ hồ sơ nhân sự hoặc token vào log để giải thích một phép so sánh phòng ban. Tên phòng và quan hệ tổ chức có thể là thông tin cần giới hạn phân phối; chỉ đưa claim cần thiết cho ứng dụng nhận và kiểm soát quyền xem log.
+You do not need to log entire HR profiles or tokens to explain a department comparison. Department names and org relationships can be restricted-distribution information; pass only needed claims to receiving apps and control log read access.
 
-Lịch sử cần cho điều tra hoặc báo cáo không có nghĩa ứng dụng thông thường được quyền đọc mọi assignment trong quá khứ. Phạm vi lưu trữ và truy cập lịch sử phải theo mục đích sử dụng đã xác định.
+Retaining history for investigations or reporting does not mean ordinary applications may read all past assignments. Storage and access scope for history must follow the defined purpose.
 
-### 13.2. Ma trận tình huống
+### 13.2. Scenario matrix
 
-Giả sử tài liệu D1 thuộc `tenant-a/dep-1042`, có phân loại `department-internal`. Các tình huống dưới là kỳ vọng để người học tự kiểm chứng với policy minh họa, không phải báo cáo rằng hệ thống thực đã được kiểm thử.
+Suppose document D1 belongs to `tenant-a/dep-1042` with classification `department-internal`. The scenarios below are expectations for learners to verify against the illustrative policy, not a report that a real system was tested.
 
-| Tình huống | Kết quả mong đợi | Ý nghĩa |
+| Scenario | Expected outcome | Meaning |
 | --- | --- | --- |
-| An cùng tenant, quan hệ đúng phòng, có quyền đọc, snapshot hợp lệ | Cho phép | Đủ các điều kiện áp dụng |
-| An đúng phòng nhưng thiếu quyền hành động | Từ chối | Department không thay entitlement |
-| An cùng tenant nhưng chỉ thuộc phòng khác | Từ chối | Kiểm tra phạm vi phòng |
-| Một người ở tenant B có cùng tên phòng Finance | Từ chối | Tên trùng không vượt tenant |
-| Tài liệu D1 đổi phân loại sang loại hạn chế khác | Policy này từ chối | Quyền cùng phòng không bao phủ mọi dữ liệu |
-| Department tự khai từ form hồ sơ | Không dùng để cấp quyền | Kiểm tra nguồn có thẩm quyền |
-| Quan hệ kiêm nhiệm chưa tới ngày bắt đầu | Chưa cấp phạm vi mới | Hiệu lực nghiệp vụ khác thời điểm nhận |
-| Quan hệ kiêm nhiệm đã hết hạn | Không còn trong tập phòng được phép | Thu hồi theo thời gian |
-| Phòng đổi tên nhưng giữ cùng ID và quan hệ | Phạm vi không đổi chỉ vì nhãn mới | Tách tên và định danh |
-| Snapshot quá giới hạn độ mới | Không cho phép từ snapshot đó | Tránh dùng thuộc tính cũ |
-| Token còn hạn sau khi nhân viên chuyển phòng | Đánh giá theo cơ chế thu hồi đã thiết kế | Thời hạn token chưa đủ chứng minh quan hệ hiện hành |
-| Tài khoản bị vô hiệu hóa nhưng còn department | Từ chối | Trạng thái danh tính kiểm tra riêng |
-| Bản ghi nguồn thiếu department do lỗi đồng bộ | Không tự cấp phòng mặc định | Thiếu dữ liệu không mở rộng quyền |
-| Sự kiện chuyển phòng cũ đến sau sự kiện mới | Không phục hồi quyền cũ | Quản lý version và thứ tự |
-| Tác giả chuyển phòng | Không tự chuyển phòng sở hữu tài liệu | Phân biệt subject và resource |
+| An same tenant, right dept relationship, read permission, valid snapshot | Permit | All applicable conditions satisfied |
+| An right dept but lacks action permission | Deny | Department does not replace entitlement |
+| An same tenant but only belongs to another dept | Deny | Enforces department scope |
+| Someone in tenant B with same Finance dept name | Deny | Matching name does not cross tenants |
+| Document D1 changes classification to another restricted type | This policy denies | Same-department permission does not cover all data |
+| Self-declared department from profile form | Not used to grant permissions | Enforces authoritative source |
+| Secondment relationship has not reached start date | New scope not granted yet | Business effective time differs from receipt time |
+| Secondment relationship has expired | No longer in allowed department set | Time-based revocation |
+| Department renamed while keeping same ID and relationship | Scope unchanged solely by new label | Separates name and identifier |
+| Snapshot exceeds freshness limit | Not permitted from that snapshot | Avoids using stale attributes |
+| Token still unexpired after employee transfers dept | Evaluated per designed revocation mechanism | Token lifetime alone does not prove current relationship |
+| Account disabled while department remains | Deny | Identity state checked independently |
+| Source record missing department due to sync error | Does not assign default department | Missing data does not expand permissions |
+| Old transfer event arrives after new event | Does not restore old permissions | Version and ordering management |
+| Author transfers departments | Does not automatically transfer document owning dept | Distinguishes subject and resource |
 
-Thực hành thêm bằng cách đổi một điều kiện mỗi lần: tenant, quyền hành động, tập phòng, thời hạn, trạng thái subject hoặc phân loại tài liệu. Dự đoán kết quả trước khi gọi bộ đánh giá để nhận ra điều kiện nào thật sự quyết định quyền.
+Practice further by changing one condition at a time: tenant, action permission, department set, expiration, subject status, or document classification. Predict the outcome before calling the evaluator to identify which condition actually decides access.
 
-## 14. Tình huống phân tích: đã đổi phòng nhưng vẫn còn quyền
+## 14. Case analysis: transferred department yet still holds permissions
 
-An chuyển từ Tài chính sang Risk. HR cập nhật đúng, directory hiển thị đúng và một token mới đã có phòng Risk. Tuy nhiên, An vẫn tải được thư mục dùng chung của Tài chính.
+An transfers from Finance to Risk. HR updates correctly, the directory displays correctly, and a new token already carries Risk. Yet An can still download Finance's shared folder.
 
-Nhóm vận hành phát hiện quy tắc provisioning chỉ thêm thành viên vào nhóm `finance-internal-documents` khi department là Finance, nhưng không có nhánh thu hồi khi department thay đổi. Ứng dụng lưu trữ chỉ kiểm tra nhóm, không đọc department trực tiếp.
+The operations team discovers the provisioning rule only adds members to the `finance-internal-documents` group when department is Finance, without a revocation branch when department changes. The storage app only checks groups and never reads department directly.
 
-Lỗi nằm ở vòng đời quyền suy ra. Sửa claim hoặc rút ngắn thời hạn token không làm membership cũ biến mất. Quy trình cần theo dõi lý do cấp nhóm, kết thúc lý do gắn với assignment cũ, tính lại membership hiệu lực và xác minh kết quả ở ứng dụng đích.
+The bug lies in the lifecycle of derived permissions. Fixing claims or shortening token lifetime does not remove the old membership. The workflow must track group grant reasons, terminate the reason tied to the old assignment, recompute effective memberships, and verify the result in the target application.
 
-Nếu An cần quyền bàn giao trong ba ngày, quy trình có thể cấp một ngoại lệ được duyệt có thời hạn. Ngoại lệ ấy cần được phân biệt với quyền nền từ phòng ban; sau thời hạn, nó cũng phải được thu hồi.
+If An needs handover access for three days, the workflow can grant an approved time-bound exception. That exception must be kept separate from baseline department permissions; once expired, it must be revoked as well.
 
-Tình huống cho thấy một thuộc tính có thể đúng ở nguồn nhưng quyền thực tế vẫn sai ở điểm thực thi. Quản lý department trong IAM bao gồm cả quản lý các hệ quả cấp quyền của nó.
+This case shows an attribute can be accurate at the source while actual permissions remain wrong at the enforcement point. Managing department in IAM includes managing its authorization consequences.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Department là dữ liệu về quan hệ tổ chức của danh tính. Khi dùng để phân quyền, cần định danh ổn định, phạm vi tenant rõ, nguồn có thẩm quyền và thời gian hiệu lực được quản lý.
+Department is data about an identity's organizational relationship. When used for authorization, it requires stable identifiers, clear tenant scope, authoritative sources, and managed validity periods.
 
-Tên hiển thị, phòng ban chính và tập phòng được phép dùng cho một policy là những khái niệm khác nhau. Cùng phòng không tự cấp quyền hành động, quyền quản trị hoặc quyền đọc mọi loại tài nguyên.
+Display names, primary departments, and department sets allowed for a policy are distinct concepts. Sharing a department does not automatically grant action permissions, admin privileges, or access to every class of resource.
 
-Thay đổi phòng ban phải đi đến những quyền suy ra, nhóm, claim, cache và ứng dụng thực thi. Lưu lịch sử để giải thích quá khứ, đồng thời giữ rõ ranh giới giữa quan hệ lịch sử và quan hệ đang được chấp nhận để cấp quyền.
+Department changes must propagate to derived permissions, groups, claims, caches, and enforcing applications. Retain history to explain the past while keeping a clear boundary between historical relationships and relationships currently accepted for granting permissions.

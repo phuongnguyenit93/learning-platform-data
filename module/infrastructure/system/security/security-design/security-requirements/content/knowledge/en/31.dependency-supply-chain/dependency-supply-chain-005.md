@@ -1,42 +1,42 @@
 # Transitive dependency
 
-## 1. Dependency gián tiếp là gì và vì sao cần yêu cầu bảo mật riêng?
+## 1. What is a transitive dependency and why does it need separate security requirements?
 
-**Transitive dependency** là thành phần mà một hệ thống sử dụng thông qua quan hệ phụ thuộc của thành phần khác. Nếu ứng dụng A khai báo thư viện B, còn B phụ thuộc C, thì C là dependency gián tiếp của A trong ngữ cảnh phân giải đang xét. B là dependency trực tiếp vì A khai báo quan hệ đó.
+A **transitive dependency** is a component that a system uses through another component's dependency relationship. If application A declares library B, and B depends on C, then C is a transitive dependency of A in the resolution context under consideration. B is a direct dependency because A declares that relationship.
 
-Quan hệ trực tiếp hay gián tiếp phụ thuộc điểm gốc, không phải thuộc tính cố định của package. C có thể là gián tiếp đối với A nhưng trực tiếp đối với B. Nếu A bổ sung khai báo trực tiếp C, vai trò của C trong đồ thị cũng thay đổi; trách nhiệm bảo vệ không giảm vì trước đó C nằm sâu nhiều tầng.
+Whether a relationship is direct or transitive depends on the root point, not an immutable property of a package. C can be transitive for A yet direct for B. If A adds a direct declaration for C, C's role in the graph also shifts; protection responsibilities do not diminish just because C previously sat multiple layers deep.
 
-Trong chương **Dependency và supply chain** của module yêu cầu bảo mật, bài toán là biến rủi ro từ các thành phần được kéo theo thành yêu cầu cụ thể, đo được và có bằng chứng. Danh sách dependency trong file khai báo gốc chưa đủ để kết luận ứng dụng dùng thành phần nào, thành phần đó đến từ đâu hoặc đã được sửa lỗ hổng hay chưa.
+In the **Dependency and supply chain** chapter of the security requirements module, the challenge is turning risks from pulled-in components into concrete, measurable, evidence-backed requirements. The dependency list in a root declaration file is insufficient to conclude which components the application uses, where they came from, or whether vulnerabilities have been fixed.
 
-Một thư viện gián tiếp có thể phân tích dữ liệu không tin cậy, xử lý xác thực, nạp mã native hoặc chạy ngay trong quá trình build. Đối phương không cần sửa dependency mà nhóm đã tự khai báo nếu có thể chiếm một mắt xích sâu hơn và khiến pipeline chấp nhận artifact của nó.
+An indirect library can parse untrusted data, handle authentication, load native code, or execute right during the build process. Adversaries do not need to alter dependencies the team explicitly declared if they can compromise a deeper link and get the pipeline to accept its artifact.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt khai báo, kết quả phân giải và thành phần thực sự được đóng gói hoặc thực thi.
-2. Xác định mọi đường đưa một thành phần gián tiếp vào runtime hoặc môi trường build.
-3. Viết yêu cầu inventory, nguồn artifact, đánh giá lỗ hổng và kiểm soát pipeline.
-4. Chọn nâng dependency cha, quản lý version, thay thế hoặc loại trừ theo rủi ro và khả năng tương thích.
-5. Gắn quyết định xử lý với đồ thị, release artifact, bằng chứng kiểm thử và thời hạn ngoại lệ.
+1. Distinguish declarations, resolution outcomes, and components actually packaged or executed.
+2. Identify every path introducing an indirect component into runtime or the build environment.
+3. Write requirements for inventory, artifact sources, vulnerability assessment, and pipeline controls.
+4. Choose between upgrading parent dependencies, managing versions, replacing, or excluding based on risk and compatibility.
+5. Tie remediation decisions to graphs, release artifacts, test evidence, and exception deadlines.
 
-## 2. Từ danh sách khai báo đến đồ thị thực tế
+## 2. From declaration list to actual graph
 
-### 2.1. Ba biểu diễn cần phân biệt
+### 2.1. Three representations to distinguish
 
-| Biểu diễn | Trả lời câu hỏi nào? | Chưa tự chứng minh điều gì? |
+| Representation | Which question does it answer? | What does it not by itself prove? |
 |---|---|---|
-| Dependency được khai báo | Thành phần hoặc constraint nào được tác giả yêu cầu? | Version cuối, artifact được tải và nội dung release |
-| Đồ thị đã phân giải | Resolver đã chọn thành phần/version nào cho cấu hình cụ thể? | Tất cả mã được đóng gói, nạp động hoặc tải ở bước khác |
-| Inventory của artifact và môi trường thực thi | Release hoặc build thực dùng những thành phần nào? | Thành phần không có lỗ hổng hoặc chắc chắn không thể bị khai thác |
+| Declared dependencies | Which components or constraints did the author request? | Final version, downloaded artifact, and release contents |
+| Resolved graph | Which components/versions did the resolver pick for a specific configuration? | All code packaged, dynamically loaded, or fetched in other steps |
+| Artifact and execution environment inventory | Which components does the release or build actually use? | That components lack vulnerabilities or are definitely unexploitable |
 
-Một dự án có thể có kết quả khác nhau cho runtime, test, công cụ build, annotation processor, hệ điều hành hoặc profile. Inventory phải gắn với cấu hình, nền tảng và release cụ thể. Không lấy graph của một lệnh kiểm thử trên máy phát triển làm bằng chứng duy nhất cho artifact production.
+A project can have different results across runtime, test, build tools, annotation processors, operating systems, or profiles. Inventories must bind to specific configurations, platforms, and releases. Do not take a graph from a test command on a developer workstation as the sole evidence for production artifacts.
 
-Đồ thị thường được biểu diễn thành cây để dễ đọc, nhưng một thành phần có thể có nhiều cha và nhiều đường từ root. Các dòng lặp hoặc dòng được rút gọn trong báo cáo không có nghĩa chỉ còn một quan hệ. Nếu metadata có chu trình hoặc không thể phân giải đầy đủ, công cụ phải xử lý có giới hạn và báo trạng thái chưa xác định, không bỏ cạnh rồi đánh dấu inventory hoàn tất.
+Graphs are often rendered as trees for readability, yet one component can have multiple parents and multiple paths from the root. Repeated or collapsed lines in reports do not mean only one relationship remains. If metadata contains cycles or cannot resolve fully, tools must handle them boundedly and report an undetermined state rather than dropping edges and marking the inventory complete.
 
-### 2.2. Ví dụ có nhiều đường tới cùng một dependency
+### 2.2. Example with multiple paths to the same dependency
 
-Các tên package, version và mã advisory trong bài đều là dữ liệu giả định để học thiết kế; chúng không mô tả lỗ hổng thật của một sản phẩm đang tồn tại.
+Package names, versions, and advisory codes in this lesson are hypothetical data for learning design; they do not describe real vulnerabilities in an existing product.
 
 ```text
 report-service
@@ -49,153 +49,153 @@ report-service
     └── fixture-server:1.3            [transitive, test]
 ```
 
-`codec-core:1.6` xuất hiện qua hai đường runtime. Nếu chỉ loại cạnh `token-parser → codec-core`, đường qua `export-engine` vẫn còn. Với một classloader chung và kết quả phân giải chọn một bản codec, một artifact có thể phục vụ nhiều caller; với cơ chế cách ly hoặc đóng gói riêng, nhiều bản có thể cùng tồn tại. Cần đọc kết quả thực thay vì đoán từ sơ đồ khai báo.
+`codec-core:1.6` appears via two runtime paths. Excluding only the edge `token-parser → codec-core` leaves the path through `export-engine` intact. With a shared classloader and a resolution choosing one codec version, one artifact may serve multiple callers; with isolation or separate packaging, multiple versions can coexist. Read actual outputs instead of guessing from declaration diagrams.
 
-`fixture-server:1.3` thuộc graph test trong ví dụ và không được đóng gói vào runtime. Tuy nhiên, nếu nó thực thi trong CI có quyền đọc secret hoặc ghi artifact release, rủi ro supply chain vẫn cần xử lý. “Không có trong production JAR” không đồng nghĩa “không ảnh hưởng production”.
+`fixture-server:1.3` belongs to the test graph in the example and is not packaged into runtime. However, if it executes in CI with privileges to read secrets or write release artifacts, supply chain risks still require handling. “Not in the production JAR” does not mean “cannot affect production”.
 
-### 2.3. Version được yêu cầu khác version được chọn
+### 2.3. Requested version differs from selected version
 
-Giả sử nâng `token-parser` làm nó yêu cầu `codec-core:1.8`, còn `export-engine` vẫn yêu cầu `1.6`. Không thể kết luận toàn ứng dụng đã dùng `1.8` chỉ từ thay đổi này. Resolver còn có quy tắc chọn version, constraint của platform/BOM, override, lockfile, profile và các đường đóng gói khác.
+Suppose upgrading `token-parser` causes it to request `codec-core:1.8`, while `export-engine` still requests `1.6`. One cannot conclude the whole application now uses `1.8` solely from that change. Resolvers also apply version selection rules, platform/BOM constraints, overrides, lockfiles, profiles, and other packaging paths.
 
-Một resolver có thể ưu tiên một nhánh, một constraint hoặc một version theo quy tắc của hệ sinh thái. Không mặc định công cụ luôn chọn bản mới nhất hoặc luôn chọn bản an toàn. Bằng chứng cần chỉ rõ version đã chọn và lý do chọn cho đúng cấu hình.
+A resolver may prioritize a branch, a constraint, or a version per ecosystem rules. Do not assume tools always pick the newest or safest version. Evidence must specify the selected version and selection rationale for the exact configuration.
 
-Thậm chí version hiển thị là `1.8` cũng chưa xác định đủ artifact nếu nguồn có thể thay nội dung cùng version. Cần gắn thành phần với nguồn được phép, định danh artifact và digest của bytes đã dùng. Một digest chỉ giúp xác định nội dung; nó không tự chứng minh tác giả đáng tin hoặc nội dung không độc hại.
+Even a displayed version `1.8` does not sufficiently identify an artifact if sources can swap contents under the same version. Bind components to permitted sources, artifact identifiers, and digests of used bytes. A digest only identifies contents; it does not prove the author is trustworthy or contents are non-malicious.
 
-## 3. Mô hình đe dọa cho dependency gián tiếp
+## 3. Threat model for transitive dependencies
 
-### 3.1. Tài sản và ranh giới tin cậy
+### 3.1. Assets and trust boundaries
 
-Tài sản cần bảo vệ gồm mã và dữ liệu ứng dụng, quyền của tiến trình runtime, secret trong CI, artifact release, chữ ký/provenance và khả năng phục hồi sau cập nhật. Đồ thị dependency là một phần của chuỗi đưa mã từ nhà cung cấp vào các miền quyền đó.
+Assets to protect include application code and data, runtime process privileges, CI secrets, release artifacts, signatures/provenance, and post-update recoverability. The dependency graph is part of the chain bringing vendor code into those privilege domains.
 
 ```mermaid
 flowchart LR
-    M["Manifest, platform và lock/constraint"] --> R["Resolver theo cấu hình được kiểm soát"]
-    S["Repository và metadata bên ngoài"] --> R
-    R --> G["Graph đã phân giải + nguồn + digest"]
-    G --> B["Build cô lập; kiểm soát công cụ và processor"]
-    B --> P["Artifact đóng gói"]
-    P --> I["Inventory/SBOM và kiểm tra policy"]
-    I --> D["Promote theo digest và triển khai"]
-    A["Advisory mới và bằng chứng khai thác"] --> E["Đánh giá lại release đang chạy"]
+    M["Manifest, platform, and locks/constraints"] --> R["Resolver under controlled configuration"]
+    S["External repositories and metadata"] --> R
+    R --> G["Resolved graph + source + digest"]
+    G --> B["Isolated build; control tools and processors"]
+    B --> P["Packaged artifact"]
+    P --> I["Inventory/SBOM and policy checks"]
+    I --> D["Promote by digest and deploy"]
+    A["New advisories and exploit evidence"] --> E["Re-evaluate running releases"]
     D --> E
-    E --> F["Sửa, giảm thiểu hoặc ngoại lệ có hạn"]
+    E --> F["Fix, mitigate, or time-boxed exception"]
 ```
 
-Nhóm kiểm soát manifest gốc nhưng thường không kiểm soát toàn bộ metadata, maintainer, repository hoặc code của dependency sâu hơn. Pipeline phải quyết định thông tin nào được chấp nhận, dưới danh tính nào và trước khi mã bên ngoài được thực thi.
+Teams control root manifests yet usually do not control all metadata, maintainers, repositories, or code of deeper dependencies. Pipelines must decide which information is accepted, under what identities, and before external code executes.
 
-### 3.2. Các kịch bản rủi ro
+### 3.2. Risk scenarios
 
-| Mã | Kịch bản | Điều cần chứng minh |
+| Code | Scenario | What must be proven |
 |---|---|---|
-| R1 | Một thành phần gián tiếp có lỗ hổng và xử lý đầu vào không tin cậy | Release nào bị ảnh hưởng, đường phụ thuộc và điều kiện khai thác |
-| R2 | Dependency công cụ build hoặc processor thực thi mã với quyền CI lớn | Kiểm soát trước thực thi, cách ly và quyền tối thiểu |
-| R3 | Resolver lấy artifact từ nguồn sai hoặc nội dung bị thay thế | Chính sách nguồn, định danh, digest và chuỗi tin cậy |
-| R4 | Mã bị shade/repack/vendor hoặc tải động nên inventory bỏ sót | Đối chiếu graph với artifact và hành vi thực thi |
-| R5 | Override/exclusion xử lý cảnh báo nhưng gây lỗi hoặc vẫn còn đường khác | Mọi đường đã xử lý và kiểm thử tương thích/chức năng |
-| R6 | Ngoại lệ, kết quả reachability hoặc dữ liệu đánh giá đã lỗi thời | Phạm vi, bằng chứng, chủ sở hữu và thời hạn đánh giá lại |
-| R7 | Gate dùng graph, advisory hoặc kết quả scan của release khác | Liên kết digest, cấu hình và độ mới của bằng chứng |
+| R1 | An indirect component has a vulnerability and processes untrusted input | Which releases are affected, dependency paths, and exploit conditions |
+| R2 | A build tool or processor dependency executes code with high CI privileges | Pre-execution controls, isolation, and least privilege |
+| R3 | Resolver fetches artifact from wrong source or altered content | Source policies, identifiers, digests, and trust chains |
+| R4 | Shaded/repacked/vendored or dynamically loaded code missed by inventory | Reconciliation of graph with artifact and execution behavior |
+| R5 | Overrides/exclusions clear alerts yet break app or leave other paths open | All paths addressed and compatibility/functional tests passed |
+| R6 | Stale exceptions, reachability results, or assessment data | Scope, evidence, owner, and re-evaluation deadlines |
+| R7 | Gate uses graphs, advisories, or scan results from another release | Digest bindings, configurations, and evidence freshness |
 
-### 3.3. Lỗ hổng đã biết và mã độc là hai bài toán khác nhau
+### 3.3. Known vulnerabilities and malware are two distinct problems
 
-Một scanner không có cảnh báo có thể chỉ có nghĩa dữ liệu hiện có chưa nhận diện một lỗ hổng áp dụng. Nó không chứng minh package không độc hại, không chứng minh nguồn tải đúng và không chứng minh publisher chưa bị chiếm quyền.
+A scanner reporting zero alerts may simply mean available data has not identified an applicable vulnerability. It does not prove a package is non-malicious, download sources are accurate, or publishers are uncompromised.
 
-Dependency confusion, chiếm tài khoản maintainer, thay artifact hoặc lợi dụng registry có thể ảnh hưởng cả thành phần trực tiếp và gián tiếp. Tự động chọn version mới nhất không giải quyết được những kịch bản đó. Chính sách nguồn, review thay đổi graph, kiểm soát quyền build và bằng chứng nguồn gốc cần phối hợp với quản lý lỗ hổng.
+Dependency confusion, maintainer account takeovers, artifact swapping, or registry abuse can affect both direct and indirect components. Auto-selecting the latest version does not solve those scenarios. Source policies, graph change reviews, build privilege controls, and provenance evidence must coordinate with vulnerability management.
 
-## 4. Đặc tả inventory cho toàn bộ closure cần bảo vệ
+## 4. Specifying inventory for the full closure to protect
 
-### 4.1. Xác định closure theo mục đích
+### 4.1. Defining closure by purpose
 
-**Dependency closure** là tập thành phần có thể đi tới theo các quan hệ phụ thuộc từ một root trong phạm vi đã định. Trong yêu cầu bảo mật, cần nêu root, loại quan hệ, configuration, platform và thời điểm thu thập; không chỉ nói “scan toàn bộ dependency”.
+A **dependency closure** is the set of components reachable along dependency relationships from a root within a defined scope. In security requirements, state the root, relationship types, configuration, platform, and collection timestamp; do not just say “scan all dependencies”.
 
-Hồ sơ tham chiếu của `report-service` yêu cầu:
+The reference profile for `report-service` requires:
 
-- Graph runtime của release và inventory các thư viện thực sự nằm trong artifact hoặc môi trường runtime nằm trong phạm vi phát hành.
-- Graph test và graph công cụ build/processor/plugin có thể chạy trong pipeline, được ghi nhận riêng để đánh giá quyền thực thi.
-- Nhận diện mã nhúng/shaded, thư viện native, mã vendor và các bước tải thêm được cho phép; phần chưa nhận diện phải được ghi là chưa xác định.
-- Nếu release là container image, liên kết thêm inventory của runtime/base image theo phạm vi triển khai; một graph Java không đại diện cho các package hệ điều hành.
+- Runtime graph of the release and inventory of libraries actually residing inside the release artifact or runtime environment.
+- Test graph and build tool/processor/plugin graph capable of running in the pipeline, recorded separately to evaluate execution privileges.
+- Identification of embedded/shaded code, native libraries, vendored code, and permitted extra download steps; unidentified parts must be recorded as undetermined.
+- If the release is a container image, additionally link the runtime/base image inventory per deployment scope; a Java graph does not represent OS packages.
 
-Không buộc mọi công cụ build phải nằm trong SBOM runtime. Cần giữ đúng vai trò và có inventory/bằng chứng build riêng, thay vì trộn tất cả thành một danh sách rồi đánh giá như có cùng đường khai thác.
+Do not force every build tool into the runtime SBOM. Preserve accurate roles and keep separate build inventories/evidence rather than lumping everything into one list and assessing them as if sharing the same exploitation path.
 
-### 4.2. Dữ liệu tối thiểu cho một thành phần
+### 4.2. Minimum data for a component
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Component identity | Hệ sinh thái, namespace/tên và version, tránh trùng tên giữa các hệ |
-| Artifact identity | Variant/classifier/platform hoặc thuộc tính cần thiết để biết đúng binary |
-| Digest và nguồn | Liên kết bytes đã sử dụng với repository/proxy được phép |
-| Quan hệ và đường từ root | Xác định ai kéo theo, còn đường nào và ai cần sửa |
-| Scope/phase | Runtime, test, build, processor hoặc thành phần tải thêm |
-| Vị trí trong release | Archive/layer/path hoặc trạng thái không đóng gói vào runtime |
-| Resolution context | Commit, cấu hình, platform, lock/constraint và công cụ/bản cấu hình phân giải |
-| Assessment reference | Advisory, bằng chứng ngữ cảnh, quyết định policy và ngoại lệ nếu có |
+| Component identity | Ecosystem, namespace/name, and version, avoiding name collisions across systems |
+| Artifact identity | Variant/classifier/platform or attributes needed to pinpoint the exact binary |
+| Digest and source | Link used bytes to permitted repository/proxy |
+| Relationships and root path | Identify what pulled it in, remaining paths, and who needs to fix |
+| Scope/phase | Runtime, test, build, processor, or extra loaded component |
+| Location in release | Archive/layer/path or non-packaged runtime status |
+| Resolution context | Commit, configuration, platform, lock/constraints, and resolution tool/config |
+| Assessment reference | Advisories, context evidence, policy decisions, and exceptions if any |
 
-Không dùng tên file JAR làm định danh duy nhất. Một archive có thể bị đổi tên, chứa nhiều thành phần hoặc có tên/version không phản ánh đúng nội dung. Bằng chứng từ resolver và phân tích artifact cần bổ sung cho nhau.
+Do not use JAR filenames as unique identifiers. An archive can be renamed, contain multiple components, or have names/versions misrepresenting contents. Evidence from resolvers and artifact analysis must complement each other.
 
-### 4.3. SBOM, lockfile và provenance có vai trò riêng
+### 4.3. SBOMs, lockfiles, and provenance play distinct roles
 
-SBOM mô tả thành phần và quan hệ theo dữ liệu được tạo; chất lượng phụ thuộc công cụ, phạm vi và khả năng nhận diện. Lockfile hoặc cơ chế khóa giải quyết việc giữ kết quả phân giải trong ngữ cảnh mà công cụ hỗ trợ. Provenance liên kết artifact với quá trình tạo nó và các thuộc tính được chứng thực.
+SBOMs describe components and relationships per generated data; quality depends on tools, scope, and identification capability. Lockfiles or locking mechanisms address preserving resolution results within tool-supported contexts. Provenance links artifacts to their creation process and attested attributes.
 
-Không có loại bằng chứng nào tự khẳng định “không có lỗ hổng”. Một graph đã khóa có thể khóa đúng một bản dễ bị tấn công; một SBOM được ký có thể ký một danh sách thiếu; provenance hợp lệ vẫn cần được đối chiếu với builder và policy được tin cậy.
+No single evidence type certifies “no vulnerabilities”. A locked graph can lock an easily attacked version; a signed SBOM can sign an incomplete list; valid provenance still needs cross-checking against trusted builders and policies.
 
-Yêu cầu cần ghi rõ nơi tạo, nơi kiểm tra, digest của artifact được mô tả và cách xử lý thành phần chưa phân loại. Với hồ sơ production trong bài, chưa xác định được thành phần ngoài hợp đồng hoặc thiếu inventory bắt buộc là điều kiện chặn promote, không được coi là kết quả sạch.
+Requirements must specify creation location, verification location, digest of the described artifact, and handling of unclassified components. For the production profile in this lesson, unidentified out-of-contract components or missing mandatory inventories are promotion blockers, not clean results.
 
-## 5. Kiểm soát nguồn và kết quả phân giải
+## 5. Controlling sources and resolution outcomes
 
-### 5.1. Repository được phép và quyền xuất bản
+### 5.1. Permitted repositories and publishing rights
 
-Resolver phải dùng tập nguồn được phê duyệt, có quy tắc ánh xạ namespace nội bộ và bên ngoài. Không để package nội bộ tự động rơi sang registry công khai chỉ vì nguồn riêng lỗi hoặc không có version cần tìm. Proxy/cache cũng phải giữ được nguồn và tính toàn vẹn của artifact, không chỉ tăng tốc tải.
+Resolvers must use approved source sets with mapping rules for internal and external namespaces. Do not let internal packages fall back to public registries merely because private sources fail or lack requested versions. Proxies/caches must also preserve sources and artifact integrity, not merely speed up downloads.
 
-Credential của repository cần quyền tối thiểu và đúng mục đích. Job chỉ đọc dependency không nên có quyền ghi đè artifact release hoặc công bố package vào namespace nội bộ. Không đưa token repository vào log khi resolver báo lỗi.
+Repository credentials need least privilege and purpose-fitting scope. Jobs only reading dependencies must not hold rights to overwrite release artifacts or publish packages into internal namespaces. Do not expose repository tokens in logs when resolvers error out.
 
-Checksum hoặc chữ ký phải được đánh giá theo nguồn tin cậy. Nếu artifact và checksum đều lấy từ cùng một nguồn đã bị kiểm soát, sự khớp nhau không tự chứng minh nội dung là bản được tổ chức chấp nhận. Chính sách cần quản lý nguồn metadata, người phát hành hoặc bản digest đã được phê duyệt phù hợp mô hình đe dọa.
+Checksums or signatures must be evaluated against trusted sources. If both artifact and checksum come from the same compromised source, matching does not by itself prove the content is organizationally approved. Policies must govern metadata sources, publishers, or approved digests fitting the threat model.
 
-### 5.2. Giảm thay đổi không được review
+### 5.2. Reducing unreviewed changes
 
-Hồ sơ release cần kết quả phân giải xác định được, có version/constraint và cơ chế khóa hoặc kiểm soát tương đương. Selector động, version range hoặc artifact có thể thay nội dung phải có chính sách riêng; không cho chúng âm thầm làm đổi graph giữa lần kiểm tra và lần build release.
+Release profiles need deterministic resolution outcomes, with versions/constraints and locking mechanisms or equivalent controls. Dynamic selectors, version ranges, or mutable-content artifacts require separate policies; do not let them silently alter graphs between verification and release builds.
 
-Khi dependency thay đổi, review cần xem cả phần graph được thêm/bớt, nguồn mới, công cụ có thể thực thi và thay đổi quyền. Một diff chỉ tăng version của dependency trực tiếp có thể kéo theo hàng chục thành phần khác.
+When dependencies change, reviews need to inspect added/removed graph segments, new sources, executable tools, and privilege changes. A diff bumping one direct dependency version can pull in dozens of other components.
 
-Cache không được trở thành đường bỏ qua kiểm tra nguồn/digest. Cần phát hiện bytes khác cho một định danh đã được chấp nhận, giữ bằng chứng và từ chối theo policy. Lockfile của một cấu hình cũng không tự khóa plugin, toolchain hoặc thành phần tải ngoài nếu chúng không thuộc cơ chế đó.
+Caches must not become a route bypassing source/digest checks. Detect differing bytes for an approved identifier, retain evidence, and reject per policy. One configuration's lockfile also does not automatically lock plugins, toolchains, or external downloads outside that mechanism.
 
-## 6. Từ advisory tới kết luận ảnh hưởng
+## 6. From advisory to impact conclusion
 
-### 6.1. Không đồng nhất severity với rủi ro của release
+### 6.1. Do not equate severity with release risk
 
-Một đánh giá cần xác định đúng component/version, độ tin cậy của advisory, điều kiện kích hoạt, vai trò runtime/build và quyền mà mã có thể sử dụng. Tính năng bị ảnh hưởng có bật không? Có xử lý dữ liệu không tin cậy không? Có đường thực thi qua reflection, plugin, serialization hoặc native code mà công cụ tĩnh không thấy không?
+Assessments must identify exact component/version, advisory reliability, trigger conditions, runtime/build role, and privileges code can wield. Is the affected feature enabled? Does it process untrusted data? Are there execution paths via reflection, plugins, serialization, or native code missed by static tools?
 
-Đối với một lỗ hổng runtime, thư viện hiện diện chưa tự chứng minh điều kiện khai thác đã đạt. Ngược lại, không thấy lời gọi trong một báo cáo tĩnh không đủ để kết luận an toàn. Đối với công cụ build, việc nó không có trong runtime không loại bỏ rủi ro đánh cắp secret hoặc sửa artifact khi build.
+For runtime vulnerabilities, library presence does not prove exploitation conditions are met. Conversely, seeing no calls in a static report does not suffice to conclude safety. For build tools, absence from runtime does not eliminate risks of stealing secrets or altering artifacts during builds.
 
-### 6.2. Kết luận không bị ảnh hưởng cần bằng chứng và thời hạn
+### 6.2. Not-affected conclusions require evidence and deadlines
 
-Một bản ghi đánh giá có thể nêu: component và artifact digest, advisory, điều kiện bị loại trừ, cấu hình/feature liên quan, phương pháp kiểm tra, người sở hữu và sự kiện bắt buộc đánh giá lại. Nếu dùng tài liệu hoặc bản ghi dạng VEX, cần kiểm tra nguồn và phạm vi áp dụng, không tự tin chỉ vì có trường “not affected”.
+An assessment record may list: component and artifact digest, advisory, exclusion conditions, relevant config/features, verification method, owner, and mandatory re-evaluation events. When using VEX-style documents or records, check source and applicability scope rather than trusting merely a “not affected” field.
 
-Kết luận reachability hoặc “không bật tính năng” phải bị xem xét lại khi mã, cấu hình, dependency graph hoặc cách triển khai thay đổi. Không tạo suppression toàn cục theo tên package để làm mọi release tương lai mất cảnh báo.
+Reachability or “feature disabled” conclusions must be revisited when code, configurations, dependency graphs, or deployments change. Do not create global suppressions by package name that silence alerts on all future releases.
 
-Trong ví dụ, `ADV-DEMO-01` giả định ảnh hưởng `codec-core:1.6` khi xử lý một kiểu đầu vào báo cáo và có bản sửa minh họa `1.8`. Đây là dữ liệu phòng thử. Khi xử lý hệ thống thật, phạm vi bị ảnh hưởng và bản sửa phải lấy từ nguồn bằng chứng đã được quy trình của tổ chức chấp nhận, không suy từ số version lớn hơn.
+In the example, `ADV-DEMO-01` hypothetically affects `codec-core:1.6` when processing a report input type and has an illustrative fix `1.8`. This is lab data. In real systems, affected ranges and fixes must come from evidence sources accepted by organizational processes, not inferred from higher version numbers.
 
-## 7. Xử lý dependency gián tiếp mà không che mất rủi ro
+## 7. Addressing transitive dependencies without masking risk
 
-### 7.1. Các lựa chọn và điều cần kiểm chứng
+### 7.1. Options and what to verify
 
-| Lựa chọn | Khi có thể phù hợp | Điều cần xác minh |
+| Option | When potentially appropriate | What to verify |
 |---|---|---|
-| Nâng dependency cha | Nhà cung cấp đã cập nhật dependency và hỗ trợ tổ hợp mới | Các đường cha khác, version cuối và thay đổi chức năng |
-| Quản lý/constraint version gián tiếp | Cần chọn bản đã sửa và các caller tương thích | Constraint có hiệu lực thật; không phá ABI/API hoặc hành vi |
-| Thay dependency cha hoặc tính năng | Thành phần không còn được duy trì hoặc quyền quá rộng | Mã còn lại, dữ liệu chuyển đổi và khoảng trống chức năng |
-| Loại trừ dependency | Chứng minh chức năng không cần nó hoặc có thay thế hợp lệ | Không còn đường khác và runtime không lỗi khi gọi tính năng |
-| Giảm thiểu tạm thời | Chưa thể cập nhật nhưng có kiểm soát chặn điều kiện khai thác | Hiệu lực đầu cuối, thời hạn, giám sát và chủ sở hữu rủi ro |
+| Upgrade parent dependency | Vendor updated dependency and supports new combination | Other parent paths, final version, and functional changes |
+| Manage/constrain transitive version | Need to pick fixed version and callers are compatible | Constraints take real effect; does not break ABI/API or behavior |
+| Replace parent dependency or feature | Component unmaintained or overly privileged | Remaining code, data migration, and functional gaps |
+| Exclude dependency | Proven unneeded by feature or valid replacement exists | No other paths remain and runtime does not error calling features |
+| Temporary mitigation | Cannot update yet, yet controls block exploit conditions | End-to-end efficacy, deadline, monitoring, and risk owner |
 
-Không lựa chọn nào được coi là thành công chỉ vì công cụ hết báo một dòng cảnh báo. Phải xây lại graph, đối chiếu artifact và kiểm thử đường chức năng bị ảnh hưởng. Cần xét test, processor và công cụ build theo phạm vi riêng, không chỉ runtime.
+No option counts as successful merely because a tool stops printing an alert line. Rebuild the graph, cross-check the artifact, and test affected functional paths. Address tests, processors, and build tools in their own scopes rather than runtime alone.
 
-### 7.2. Ví dụ nâng cha và kiểm tra mọi đường
+### 7.2. Example: upgrading parent and checking every path
 
-Giả sử `http-adapter:3.3` kéo theo `token-parser:2.5` và bản này yêu cầu `codec-core:1.8`. Sau nâng cấp, đường qua `export-engine:5.0` vẫn yêu cầu `1.6`. Có thể cần nâng `export-engine`, áp constraint được hỗ trợ hoặc thay chức năng; kết quả tùy resolver và cách đóng gói.
+Suppose `http-adapter:3.3` pulls in `token-parser:2.5` requesting `codec-core:1.8`. Post-upgrade, the path via `export-engine:5.0` still requests `1.6`. Upgrading `export-engine`, applying supported constraints, or swapping features may be required; results depend on resolvers and packaging.
 
-Kết quả mong muốn của hồ sơ ví dụ là không còn binary `codec-core:1.6` trong phạm vi release bị ảnh hưởng, component đã sửa được dùng đúng và mọi caller cần thiết vẫn hoạt động. Nếu một bản `1.6` đã được shade bên trong archive của cha, override ở graph bên ngoài có thể không thay đổi nó. Khi đó cần bản cha đã thay mã nhúng hoặc giải pháp xử lý chính archive đó.
+The desired outcome for the example profile is no `codec-core:1.6` binary inside the affected release scope, the fixed component used properly, and all needed callers working. If a `1.6` copy is shaded inside a parent archive, external graph overrides might not change it. In that case, a parent build with updated embedded code or handling that exact archive is needed.
 
-### 7.3. Ví dụ quản lý version trong dự án Maven
+### 7.3. Example: managing versions in a Maven project
 
-Đây là đoạn XML minh họa cho các tọa độ giả định trong bài, không phải dependency cần cài vào dự án thật:
+This XML snippet illustrates hypothetical coordinates from the lesson, not dependencies to install in real projects:
 
 ```xml
 <dependencyManagement>
@@ -209,13 +209,13 @@ Kết quả mong muốn của hồ sơ ví dụ là không còn binary `codec-co
 </dependencyManagement>
 ```
 
-`dependencyManagement` quản lý version/cấu hình khi dependency thuộc graph tương ứng; nó không tự thêm một thư viện vào ứng dụng chỉ vì có một mục trong danh sách quản lý. Một BOM/platform cũng là dữ liệu quản lý, không phải bằng chứng rằng mọi artifact đóng gói đã đổi hoặc bản được chọn chắc chắn an toàn.
+`dependencyManagement` manages versions/configurations when the dependency belongs to the corresponding graph; it does not add a library to an application just by appearing in the management list. A BOM/platform is also management data, not proof that packaged artifacts changed or the selected version is certainly safe.
 
-Sau thay đổi phải đọc kết quả phân giải hiệu lực cho đúng module/profile và kiểm tra artifact release. Nếu bổ sung C thành dependency trực tiếp để kiểm soát version, cần hiểu rằng đã thay đổi graph khai báo và tiếp nhận trách nhiệm quản lý nó; không chỉ thêm một dòng để “ép scanner”.
+After edits, read effective resolution results for the right module/profile and check the release artifact. If adding C as a direct dependency to control versions, understand that you altered the declared graph and assumed maintenance responsibility for it; do not add a line just to “force the scanner”.
 
-Kiểm thử cần chạm các đường gọi từ cả `token-parser` và `export-engine`, bao gồm dữ liệu biên và hành vi lỗi. Compile thành công không chứng minh tương thích hành vi, phản xạ, serialization, native interface hoặc thứ tự nạp class ở runtime.
+Tests must exercise call paths from both `token-parser` and `export-engine`, including boundary data and error behavior. Successful compilation does not prove compatibility in behavior, reflection, serialization, native interfaces, or runtime class loading order.
 
-### 7.4. Ví dụ exclusion chỉ xử lý một đường
+### 7.4. Example: exclusion handles only one path
 
 ```xml
 <dependency>
@@ -231,23 +231,23 @@ Kiểm thử cần chạm các đường gọi từ cả `token-parser` và `exp
 </dependency>
 ```
 
-Exclusion trong ví dụ chỉ loại thành phần khỏi đường phụ thuộc được cấu hình qua `http-adapter`; `export-engine → codec-core` vẫn có thể đưa nó vào. Không coi việc một nhánh trong báo cáo biến mất là đã loại toàn bộ component.
+The exclusion in the example removes the component only from the dependency path configured via `http-adapter`; `export-engine → codec-core` can still pull it in. Do not equate one branch vanishing from a report with removing the entire component.
 
-Nếu sau khi loại mọi đường mà code của cha vẫn cần codec, ứng dụng có thể lỗi nạp class hoặc xử lý sai. Vô hiệu toàn bộ dependency transitively cũng có thể làm thiếu nhiều thành phần cần thiết. Chỉ dùng exclusion khi chứng minh chức năng không cần nó hoặc cơ chế thay thế đáp ứng hợp đồng.
+If parent code still needs the codec after removing all paths, the application can suffer class-loading errors or misbehavior. Disabling entire dependencies transitively can also leave many needed components missing. Use exclusions only when proving functionality does not need them or replacements meet contracts.
 
-Scope, optional dependency, exclusion và constraint có quy tắc theo hệ sinh thái/cấu hình. Yêu cầu bảo mật nên ghi hành vi đầu cuối cần đạt và bằng chứng thực tế, thay vì giả định một từ khóa có cùng hiệu lực ở mọi công cụ.
+Scopes, optional dependencies, exclusions, and constraints follow ecosystem/configuration rules. Security requirements should state end-to-end desired behavior and actual evidence rather than assuming a keyword carries identical effect across all tools.
 
-## 8. Đưa yêu cầu vào pipeline và vận hành
+## 8. Embedding requirements into pipelines and operations
 
-### 8.1. Kiểm soát trước khi mã dependency được chạy
+### 8.1. Controls before dependency code executes
 
-Build plugin, processor, generator hoặc script cài đặt có thể chạy trước khi có artifact để scan. Cần xác định chúng như các consumer thực thi mã, kiểm soát nguồn và version, giới hạn mạng/quyền ghi, không cấp secret production cho bước không cần và tách quyền build với ký/phát hành.
+Build plugins, processors, generators, or install scripts can execute before an artifact exists to scan. Identify them as code-executing consumers, control sources and versions, restrict network/write privileges, withhold production secrets from steps that do not need them, and separate build privileges from signing/releasing.
 
-Khi có bước resolve/review trước thực thi, bản thân công cụ xử lý metadata cũng phải nằm trong miền build được giới hạn. Không để kiểm tra dependency kích hoạt hook không đáng tin bằng quyền release. Cơ chế scan cuối pipeline không đảo ngược được một secret đã bị lấy hoặc một hệ thống bên ngoài đã bị tác động ở bước build.
+When pre-execution resolution/review steps exist, the metadata-processing tool itself must sit inside a restricted build domain. Do not let dependency checks trigger untrusted hooks with release privileges. End-of-pipeline scanning cannot undo a stolen secret or an external system tampered with during build steps.
 
-### 8.2. Gate phải gắn với artifact phát hành
+### 8.2. Gates must bind to the released artifact
 
-Một luồng tham chiếu:
+A reference flow:
 
 ```text
 controlled_release_build(source, approved_config):
@@ -273,143 +273,143 @@ controlled_release_build(source, approved_config):
     authorize_promotion_for_exact_digest(artifact_digest, evidence)
 ```
 
-Các hàm mô tả trách nhiệm, không phải API đã tự có các bảo đảm. `reconcile` phải giải thích khác biệt hợp lệ như dependency test không đóng gói và ghi nhận khác biệt chưa giải thích, kể cả mã nhúng. Nếu có thành phần tải lúc chạy, cần inventory và policy cho đường đó; nếu không quản lý được thì tắt khả năng tương ứng trong hồ sơ release.
+Functions describe responsibilities, not APIs that provide guarantees out of the box. `reconcile` must explain valid differences like unpackaged test dependencies and flag unexplained differences, including embedded code. If runtime-loaded components exist, require inventory and policy for that path; if unmanageable, disable the corresponding capability in the release profile.
 
-Không scan artifact A rồi ký hoặc deploy artifact B vì cùng tên/version. Bằng chứng phải liên kết commit, graph/configuration, SBOM/inventory, kết quả đánh giá, ngoại lệ và digest đúng artifact được promote. Tài liệu được ký chỉ hữu ích khi bên nhận xác minh chữ ký, chủ thể ký, phạm vi và policy liên quan.
+Do not scan artifact A then sign or deploy artifact B because of identical name/version. Evidence must link commit, graph/configuration, SBOM/inventory, assessment results, exceptions, and exact promoted artifact digest. Signed documents are useful only when consumers verify signatures, signing principals, scopes, and relevant policies.
 
-### 8.3. Đánh giá lại những gì đang chạy
+### 8.3. Re-evaluating what is running
 
-Advisory mới có thể xuất hiện sau khi release đã được chấp nhận. Cần liên kết inventory với deployment hiện tại để tìm release/instance bị ảnh hưởng, thay vì chỉ scan các pull request mới.
+New advisories can emerge after a release has been accepted. Link inventories to current deployments to locate affected releases/instances rather than scanning only new pull requests.
 
-Khi có dependency độc hại hoặc builder đáng ngờ, cần chặn đường phát hành liên quan, cách ly artifact và đánh giá secret/quyền đã được dùng. Một rebuild từ cùng cache không đáng tin hoặc chỉ thay metadata version chưa đủ để phục hồi chuỗi tin cậy. Phải xác minh nguồn, builder và đầu vào được phép trước khi phát hành lại.
+When facing malicious dependencies or suspect builders, block related release paths, quarantine artifacts, and assess used secrets/privileges. Rebuilding from the same untrusted cache or merely bumping version metadata is insufficient to restore the trust chain. Verify permitted sources, builders, and inputs before re-releasing.
 
-Rollback chỉ được chọn artifact còn được policy hiện hành chấp nhận. Nếu release cũ chứa thành phần vừa xác nhận nguy hiểm, không tự mở lại ngoại lệ hết hạn để rollback. Có thể cần tắt tính năng, giới hạn traffic hoặc một phương án phục hồi khác theo rủi ro đã xác định.
+Rollbacks may select only artifacts still accepted by current policy. If an old release contains a newly confirmed dangerous component, do not auto-reopen expired exceptions to roll back. Disabling features, limiting traffic, or alternative recovery options may be needed per identified risk.
 
-## 9. Đặc tả thời gian, ngoại lệ và audit
+## 9. Specifying timelines, exceptions, and audits
 
-### 9.1. Hồ sơ tham chiếu đo được
+### 9.1. Measurable reference profile
 
-Các mốc sau chỉ là ví dụ cho `report-service`; tổ chức cần chọn theo rủi ro và khả năng đáp ứng:
+The following milestones are examples for `report-service`; organizations must choose based on risk and response capacity:
 
-| Điều kiện | Yêu cầu ví dụ |
+| Condition | Example requirement |
 |---|---|
-| Inventory/graph | Tạo và liên kết cho mỗi artifact release trước promote; không dùng graph của release khác |
-| Advisory snapshot tại gate | Làm mới thành công trong 24 giờ gần nhất; advisory liên quan mới đã tiếp nhận phải được xử lý dù snapshot trước còn trong hạn |
-| Triage cảnh báo liên quan | Hoàn tất trong 24 giờ từ lúc hệ thống quản lý tiếp nhận tín hiệu |
-| Critical có điều kiện khai thác áp dụng và chưa có biện pháp đạt yêu cầu | Chặn promote mới; với production hiện hữu, sửa hoặc áp dụng kiểm soát được xác minh trong 72 giờ từ xác nhận ảnh hưởng |
-| Ngoại lệ của hồ sơ | Tối đa 7 ngày từ lúc cấp, gắn component/release/phạm vi cụ thể, không tự gia hạn |
-| Kiểm tra artifact và bytes | Mọi component trong phạm vi phải được nhận diện hoặc ghi chưa xác định; phần chưa xác định bắt buộc không được đánh dấu sạch |
+| Inventory/graph | Generated and bound for each release artifact prior to promote; do not reuse another release's graph |
+| Advisory snapshot at gate | Successfully refreshed within last 24 hours; newly received relevant advisories must be processed even if prior snapshot is still within window |
+| Triage relevant alerts | Completed within 24 hours of management system receiving signal |
+| Applicable critical with exploit conditions and lacking satisfactory controls | Block new promotes; for existing production, fix or apply verified controls within 72 hours of confirmed impact |
+| Profile exceptions | At most 7 days from issuance, bound to exact component/release/scope, no auto-renewal |
+| Artifact and byte verification | All in-scope components identified or marked undetermined; mandatory unknowns must not be marked clean |
 
-Không đợi hết 72 giờ nếu đã có dấu hiệu khai thác hoặc mã độc; khi đó kích hoạt quy trình sự cố và kiểm soát tức thời phù hợp. Một SLO sửa lỗi là hạn xử lý tối đa của hồ sơ, không phải sự cho phép tiếp tục vận hành bất chấp tác động đang xảy ra.
+Do not wait out 72 hours if signs of exploitation or malware already exist; activate incident response and immediate controls accordingly. A remediation SLO is a profile's maximum handling deadline, not permission to keep operating despite active impact.
 
-Nếu nguồn advisory hoặc scanner lỗi, trạng thái là không đánh giá được theo mức độ và hạn bằng chứng, không phải “0 lỗ hổng”. Khi quá hạn 24 giờ hoặc thiếu bằng chứng bắt buộc, gate không được promote release mới. Việc xử lý các deployment đang chạy cần quy trình vận hành riêng; không tự tắt toàn hệ thống chỉ vì một dịch vụ scan tạm lỗi.
+If advisory sources or scanners fail, status is unassessed per evidence severity and deadline, not “0 vulnerabilities”. When exceeding 24 hours or lacking mandatory evidence, gates must not promote new releases. Handling running deployments requires separate operational workflows; do not shut down the entire system simply because a scan service briefly fails.
 
-### 9.2. Ngoại lệ phải giới hạn đúng phạm vi
+### 9.2. Exceptions must be strictly scoped
 
-Bản ghi ngoại lệ cần component/version/digest, advisory hoặc rủi ro, artifact/deployment, điều kiện áp dụng, lý do, biện pháp giảm thiểu, người chịu trách nhiệm, người có thẩm quyền chấp nhận và ngày hết hạn. Kế hoạch sửa phải gắn với đường dependency và dependency cha cần thay đổi.
+Exception records need component/version/digest, advisory or risk, artifact/deployment, applicability conditions, rationale, mitigations, accountable owner, approving authority, and expiration date. Fix plans must tie to dependency paths and parent dependencies requiring change.
 
-Ngoại lệ không được áp dụng cho mọi version tương lai theo một tên package. Thay artifact, graph, cấu hình hoặc điều kiện khai thác phải làm hệ thống đánh giá lại. Hết hạn thì gate từ chối dùng ngoại lệ; gia hạn cần một quyết định mới có bằng chứng cập nhật, không phải script đổi ngày tự động.
+Exceptions must not apply to all future versions under a package name. Changes to artifacts, graphs, configurations, or exploit conditions must trigger re-evaluation. Upon expiration, gates reject using the exception; renewals require a new decision with updated evidence, not scripts auto-advancing dates.
 
-### 9.3. Audit và chỉ số phản ánh đúng vấn đề
+### 9.3. Audits and metrics reflecting the real problem
 
-Ghi các sự kiện resolve, thay đổi graph, tải artifact, quyết định policy, cấp/hết hạn ngoại lệ và promote theo digest. Trường dữ liệu cần có commit, cấu hình/platform, component/path, nguồn đã che dữ liệu nhạy cảm, digest, advisory snapshot, policy version, quyết định, thời điểm và chủ thể.
+Log resolution events, graph changes, artifact downloads, policy decisions, exception grants/expirations, and digest-bound promotions. Data fields need commit, config/platform, component/path, sanitized source, digest, advisory snapshot, policy version, decision, timestamp, and actor.
 
-Không ghi token repository, URL chứa credential, biến môi trường bí mật hoặc toàn bộ nội dung cấu hình vào log. Báo cáo scanner/SBOM có thể lộ kiến trúc nội bộ; cần quyền truy cập và chính sách lưu phù hợp.
+Do not write repository tokens, credential-bearing URLs, secret environment variables, or full config contents into logs. Scanner/SBOM reports can expose internal architecture; appropriate access rights and retention policies are required.
 
-Chỉ số hữu ích gồm số release thiếu inventory bắt buộc, thành phần chưa xác định, ngoại lệ sắp hết hạn, thời gian triage/sửa và số deployment còn bị ảnh hưởng. Đếm tổng cảnh báo hoặc số dependency trực tiếp không đủ phản ánh rủi ro từ toàn bộ graph. Một tỷ lệ “coverage 100%” phải nêu mẫu số và phạm vi; không suy thành bằng chứng mọi mã nhúng đều đã được phát hiện.
+Useful metrics include releases lacking mandatory inventory, unidentified components, expiring exceptions, triage/fix times, and deployments still affected. Counting total alerts or direct dependencies is insufficient to reflect full-graph risk. A “100% coverage” figure must state denominator and scope; do not infer it proves all embedded code has been detected.
 
-## 10. Ma trận rủi ro, yêu cầu và bằng chứng nghiệm thu
+## 10. Matrix of risks, requirements, and acceptance evidence
 
-Từ “phải” dưới đây mô tả nghĩa vụ của hồ sơ tham chiếu, không tuyên bố các mốc ví dụ là chuẩn chung. Chủ sở hữu tính năng chịu trách nhiệm sử dụng component; nền tảng build/release chịu trách nhiệm cưỡng chế tương ứng; nhóm an toàn hỗ trợ policy và đánh giá rủi ro.
+The word “must” below describes obligations of the reference profile, without claiming example milestones are universal standards. Feature owners own component usage; build/release platforms own corresponding enforcement; security teams support policies and risk assessment.
 
-| ID / rủi ro | Yêu cầu kiểm chứng được | Điểm cưỡng chế / chủ sở hữu | Ca và bằng chứng |
+| ID / risk | Verifiable requirement | Enforcement point / owner | Cases and evidence |
 |---|---|---|---|
-| TD-01 / R4, R7 | Mỗi release phải có graph theo cấu hình và inventory runtime; build/test/tooling được nhận diện trong phạm vi riêng. | Resolver, phân tích artifact; build và nhóm tính năng | AC-01: component sâu, test-only, build-only và mã nhúng có trạng thái đúng, phần chưa biết không bị bỏ qua. |
-| TD-02 / R1, R5 | Với component cần xử lý, phải xác định mọi đường từ root trong phạm vi; xóa một cạnh không được coi là đã loại toàn bộ. | Phân tích graph; nhóm tính năng | AC-02: còn đường qua export-engine thì codec vẫn bị đánh giá. |
-| TD-03 / R3 | Artifact phải đến từ nguồn được phép, gắn định danh và digest; nguồn sai hoặc bytes không khớp bị từ chối. | Repository/proxy và resolver; nền tảng supply chain | AC-03: thử nguồn fallback và thay bytes; không được build/promote bằng artifact đó. |
-| TD-04 / R3, R7 | Release phải có version/constraint và cơ chế khóa/kiểm soát kết quả; drift giữa kiểm tra và build phải được phát hiện. | Resolver, cache và gate; build/release | AC-04: đổi metadata/selector/cache làm đổi graph thì bằng chứng cũ không được tái sử dụng. |
-| TD-05 / R2 | Tool/plugin/processor bên ngoài phải qua policy trước thực thi và chạy với quyền tối thiểu, tách khỏi quyền ký/phát hành không cần thiết. | Builder và danh tính CI; nền tảng build | AC-05: fixture build không lấy được secret production hoặc ghi artifact được promote ngoài luồng. |
-| TD-06 / R1, R6 | Đánh giá phải xác định component, advisory, điều kiện áp dụng, phase và bằng chứng; kết luận không ảnh hưởng phải có phạm vi và trigger đánh giá lại. | Bộ đánh giá và chủ ứng dụng | AC-06: thay feature/config/graph làm kết luận cũ phải được xem xét lại. |
-| TD-07 / R1, R5 | Nâng/override/exclusion chỉ được chấp nhận sau khi kiểm tra graph, artifact và tương thích của các caller liên quan. | Build, test và review thay đổi; nhóm tính năng | AC-07: bản cũ không còn ngoài ngoại lệ hợp lệ và các đường parse/export vẫn đáp ứng hợp đồng. |
-| TD-08 / R4, R7 | Bằng chứng graph/SBOM/đánh giá/ngoại lệ phải gắn đúng digest artifact và context; chỉ promote digest đã được cho phép. | Gate và deploy; nhóm release | AC-08: thay artifact hoặc dùng SBOM release khác bị từ chối. |
-| TD-09 / R1, R7 | Gate phải xử lý bằng chứng thiếu/lỗi/quá hạn; snapshot advisory quá 24 giờ hoặc thiếu kiểm tra bắt buộc không được thành kết quả sạch. | Gate, dữ liệu đánh giá; nền tảng và nhóm an toàn | AC-09: scanner lỗi, feed cũ và thành phần chưa nhận diện chặn promote theo policy. |
-| TD-10 / R1, R6 | Triage trong 24 giờ, xử lý critical áp dụng trong 72 giờ từ xác nhận; ngoại lệ tối đa 7 ngày, không tự gia hạn. | Quản lý rủi ro và inventory deployment; chủ tính năng | AC-10: đồng hồ kiểm soát chứng minh deadline, hết hạn và phạm vi ngoại lệ được cưỡng chế. |
-| TD-11 / R3, R7 | Audit phải truy vết quyết định tới nguồn/component/digest/context/policy và che credential trên mọi đầu ra trong phạm vi. | CI, proxy, gate và audit; vận hành | AC-11: đối chiếu đủ sự kiện, không thấy marker secret fixture trong log/báo cáo lỗi. |
-| TD-12 / R2, R6 | Advisory mới và sự cố chuỗi cung ứng phải xác định được deployment bị ảnh hưởng; phục hồi/rollback không bỏ policy hiện hành. | Inventory, incident và deploy; vận hành/release | AC-12: tìm đúng release đang chạy, chặn rollback nguy hiểm và phát hành lại từ đầu vào được chấp nhận. |
+| TD-01 / R4, R7 | Every release must have a per-config graph and runtime inventory; build/test/tooling identified in separate scopes. | Resolver, artifact analysis; build and feature teams | AC-01: deep, test-only, build-only, and embedded code have accurate states, unknowns not dropped. |
+| TD-02 / R1, R5 | For components needing remediation, identify all paths from root in scope; removing one edge does not count as full removal. | Graph analysis; feature team | AC-02: remaining path via export-engine keeps codec under evaluation. |
+| TD-03 / R3 | Artifacts must come from permitted sources, bound to ID and digest; wrong sources or mismatched bytes rejected. | Repository/proxy and resolver; supply chain platform | AC-03: test fallback source and swap bytes; cannot build/promote with that artifact. |
+| TD-04 / R3, R7 | Releases must have versions/constraints and outcome locking/controls; drift between check and build detected. | Resolver, cache, and gate; build/release | AC-04: changing metadata/selectors/cache alters graph so old evidence is not reused. |
+| TD-05 / R2 | External tools/plugins/processors must pass policy before execution and run with least privilege, separated from unnecessary signing/release rights. | Builder and CI identity; build platform | AC-05: fixture build cannot read production secrets or write out-of-band promoted artifacts. |
+| TD-06 / R1, R6 | Assessments must specify component, advisory, applicable conditions, phase, and evidence; not-affected conclusions have scope and re-evaluation triggers. | Assessor and application owner | AC-06: changing features/config/graph forces review of old conclusions. |
+| TD-07 / R1, R5 | Upgrades/overrides/exclusions accepted only after checking graph, artifact, and compatibility of relevant callers. | Build, test, and change review; feature team | AC-07: old version gone outside valid exceptions and parse/export paths still meet contracts. |
+| TD-08 / R4, R7 | Graph/SBOM/assessment/exception evidence must bind to exact artifact digest and context; promote only permitted digests. | Gate and deploy; release team | AC-08: swapping artifact or using another release's SBOM is rejected. |
+| TD-09 / R1, R7 | Gate must handle missing/failed/stale evidence; advisory snapshots >24h or missing mandatory checks never become clean results. | Gate, evaluation data; platform and security | AC-09: scanner errors, stale feeds, and unidentified components block promote per policy. |
+| TD-10 / R1, R6 | Triage in 24h, handle applicable criticals in 72h from confirmation; exceptions max 7 days, no auto-renewal. | Risk management and deployment inventory; feature owner | AC-10: controlled clocks prove deadlines, expirations, and exception scopes enforced. |
+| TD-11 / R3, R7 | Audits must trace decisions to source/component/digest/context/policy and mask credentials across all in-scope outputs. | CI, proxy, gate, and audit; operations | AC-11: reconcile full event trail, zero fixture secret markers in logs/error reports. |
+| TD-12 / R2, R6 | New advisories and supply chain incidents must pinpoint affected deployments; recovery/rollback does not bypass current policy. | Inventory, incident, and deploy; ops/release | AC-12: locates exact running releases, blocks dangerous rollbacks, and re-releases from accepted inputs. |
 
-## 11. Ví dụ test và acceptance criteria
+## 11. Example tests and acceptance criteria
 
-### 11.1. Môi trường kiểm thử có kiểm soát
+### 11.1. Controlled test environment
 
-Dùng package/repository fixture với đồ thị ở mục 2, các artifact vô hại có digest xác định và advisory `ADV-DEMO-01` giả định. Bộ fixture có thể thêm bản shade, component test-only và một plugin chỉ thử truy cập marker trong sandbox; không dùng mã độc hoặc credential production thật.
+Use fixture packages/repositories matching the Section 2 graph, benign artifacts with known digests, and hypothetical advisory `ADV-DEMO-01`. The fixture set can include a shaded version, a test-only component, and a plugin that only tries accessing a sandbox marker; do not use real malware or real production credentials.
 
-Mỗi ca cần bằng chứng tại resolver, artifact và nơi gate/deploy quyết định. Đường hợp lệ phải chạy được: nếu tất cả tải dependency đều lỗi vì registry thử hỏng, việc không promote chưa chứng minh policy phân biệt đúng.
+Each case needs evidence at the resolver, artifact, and gate/deploy decision points. Valid paths must work: if all dependency downloads fail because a test registry is broken, failing to promote does not prove policies distinguish properly.
 
-### 11.2. Các ca nghiệm thu
+### 11.2. Acceptance cases
 
-**AC-01 — Inventory theo ngữ cảnh, truy vết TD-01.**
+**AC-01 — Context-aware inventory, tracing TD-01.**
 
-Given graph mẫu và release có runtime component, fixture test-only, tool build-only cùng một archive nhúng codec; when tạo graph/inventory cho release; then phân biệt được các phase và phát hiện hoặc ghi rõ thành phần nhúng chưa nhận diện. Một component bắt buộc chưa xác định phải chặn trạng thái inventory hoàn tất, không tự biến thành không tồn tại. SBOM runtime không bị yêu cầu liệt kê tool không đóng gói như thể nó nằm trong runtime.
+Given the sample graph and a release with runtime components, test-only fixtures, build-only tools, plus an archive embedding the codec; when generating release graph/inventory; then phases are distinguished and embedded/unidentified components are detected or clearly noted. A mandatory undetermined component must block complete inventory status, not silently become absent. Runtime SBOMs are not required to list unpackaged tools as if running in runtime.
 
-**AC-02 — Nhiều đường tới cùng component, truy vết TD-02.**
+**AC-02 — Multiple paths to the same component, tracing TD-02.**
 
-Given codec đi qua `token-parser` và `export-engine`; when chỉ exclude nhánh `http-adapter`; then graph/artifact vẫn cho thấy đường còn lại và đánh giá `ADV-DEMO-01` không biến mất. Khi xử lý đủ đường, phải chứng minh không còn binary cũ trong phạm vi, kể cả bản đóng gói riêng nếu có.
+Given codec entering via `token-parser` and `export-engine`; when excluding only the `http-adapter` branch; then graph/artifact still shows the remaining path and the `ADV-DEMO-01` assessment does not vanish. When addressing all paths, prove no old binary remains in scope, including separately packaged copies if any.
 
-**AC-03 — Nguồn và digest, truy vết TD-03.**
+**AC-03 — Source and digest, tracing TD-03.**
 
-Thử cho repository riêng không tìm thấy package rồi cung cấp package cùng tên ở một nguồn ngoài policy; resolver không được tự chấp nhận fallback. Tiếp theo thay bytes của một version fixture nhưng giữ định danh; kiểm tra digest phải phát hiện và chặn sử dụng theo policy. Đối chứng là artifact đúng nguồn/digest được phép tải và xử lý. Không chỉ kiểm tra checksum do cùng nguồn bị thay bytes tự cung cấp.
+Make the private repository fail to find a package and serve a same-named package from an out-of-policy source; the resolver must not auto-accept fallback. Next, alter bytes of a fixture version while keeping identifiers; digest checks must detect and block use per policy. Control case is an artifact from an allowed source/digest downloading and processing cleanly. Do not check only checksums self-provided by the same byte-altered source.
 
-**AC-04 — Drift trong phân giải, truy vết TD-04.**
+**AC-04 — Resolution drift, tracing TD-04.**
 
-Sau khi tạo bằng chứng kiểm tra, thay metadata selector động, constraint hoặc nội dung cache fixture trước build. Hệ thống phải giữ đúng kết quả đã được phê duyệt hoặc phát hiện drift và buộc phân giải/đánh giá lại. Chạy riêng cấu hình runtime và test để xác nhận lock hoặc bằng chứng của cấu hình này không mặc nhiên thay cho cấu hình kia.
+After generating verification evidence, alter dynamic selector metadata, constraints, or fixture cache contents before build. The system must preserve approved results or detect drift and force re-resolution/re-evaluation. Run runtime and test configurations separately to confirm one config's lock or evidence does not implicitly substitute for the other.
 
-**AC-05 — Dependency chạy trong build, truy vết TD-05.**
+**AC-05 — Dependencies running during build, tracing TD-05.**
 
-Cho plugin/processor fixture thực hiện thao tác thử vô hại: đọc một đường secret giả định không được cấp, truy cập mạng ngoài allowlist hoặc ghi vào vùng ký/phát hành. Policy trước thực thi và sandbox phải từ chối các khả năng ngoài quyền, có audit và không để artifact chưa được gate đi vào release. Việc plugin không xuất hiện trong runtime SBOM không được làm ca này bị bỏ qua.
+Have a fixture plugin/processor attempt benign probes: reading an ungranted hypothetical secret path, making network calls outside allowlists, or writing to signing/release areas. Pre-execution policies and sandboxes must deny out-of-scope capabilities, generate audits, and keep ungated artifacts out of release. The plugin's absence from the runtime SBOM must not cause this case to be skipped.
 
-**AC-06 — Đánh giá điều kiện ảnh hưởng, truy vết TD-06.**
+**AC-06 — Impact condition assessment, tracing TD-06.**
 
-Với advisory giả định, tạo một cấu hình không bật đường xử lý bị ảnh hưởng và ghi bằng chứng/phạm vi cho kết luận tương ứng. Sau đó bật feature hoặc đổi caller/graph để điều kiện có thể áp dụng; kết luận cũ không còn được dùng tự động. Thử trường hợp công cụ reachability không quan sát được một đường reflection; trạng thái không xác định không được dùng làm bằng chứng chắc chắn không ảnh hưởng.
+With the hypothetical advisory, create a config disabling the affected processing path and record evidence/scope for the corresponding conclusion. Then enable the feature or change callers/graphs so conditions can apply; the old conclusion must no longer apply automatically. Test a case where reachability tools miss a reflection path; undetermined status must not serve as definite proof of non-impact.
 
-**AC-07 — Sửa đúng và giữ tương thích, truy vết TD-07.**
+**AC-07 — Fixing properly while maintaining compatibility, tracing TD-07.**
 
-Áp dụng từng phương án nâng cha, quản lý version và exclusion trên fixture. Sau thay đổi, kiểm tra version/digest thực tế và các bản nhúng; chạy các luồng parse/export bình thường, dữ liệu biên và lỗi. Một override làm hết cảnh báo nhưng gây lỗi nạp class hoặc sai nội dung báo cáo phải bị từ chối. Một bản sửa hợp lệ phải đáp ứng cả policy và hợp đồng chức năng.
+Apply each option—parent upgrade, version management, and exclusion—on fixtures. Post-change, inspect actual versions/digests and embedded copies; exercise normal parse/export flows, boundary data, and errors. An override that clears alerts yet causes class-loading errors or wrong report contents must be rejected. A valid fix must satisfy both policy and functional contracts.
 
-**AC-08 — Liên kết bằng chứng với release, truy vết TD-08.**
+**AC-08 — Binding evidence to releases, tracing TD-08.**
 
-Đánh giá artifact A rồi thử promote B có cùng tên/version nhưng digest khác; gate phải từ chối. Thử đính SBOM, graph hoặc ngoại lệ của release khác, cấu hình khác hoặc platform không phù hợp; hệ thống phải phát hiện không khớp. Đối chứng là promote chính xác digest đã được cho phép cùng evidence hợp lệ.
+Assess artifact A then attempt promoting B with the same name/version but different digest; gate must reject. Try attaching an SBOM, graph, or exception from another release, config, or mismatched platform; the system must detect the mismatch. Control case is promoting the exact permitted digest alongside valid evidence.
 
-**AC-09 — Lỗi và độ mới của dữ liệu, truy vết TD-09.**
+**AC-09 — Failures and data freshness, tracing TD-09.**
 
-Cho scanner lỗi, trả báo cáo thiếu phần bắt buộc hoặc làm lần cập nhật advisory thành công gần nhất quá 24 giờ. Gate không được diễn giải các tình huống đó thành không có rủi ro. Tiếp nhận một advisory liên quan mới trong khi snapshot cũ còn dưới 24 giờ; release liên quan phải được đánh giá lại theo tín hiệu mới, không đợi hết hạn snapshot để xử lý.
+Force scanner errors, return reports missing mandatory parts, or age the latest successful advisory update past 24 hours. Gate must not interpret those cases as zero risk. Intake a new relevant advisory while the old snapshot is still under 24 hours; affected releases must be re-evaluated against the new signal rather than waiting for snapshot expiration to act.
 
-**AC-10 — Deadline và ngoại lệ, truy vết TD-10.**
+**AC-10 — Deadlines and exceptions, tracing TD-10.**
 
-Dùng đồng hồ kiểm soát để đo từ lúc tiếp nhận tín hiệu đến triage trong 24 giờ và từ xác nhận critical áp dụng đến xử lý trong 72 giờ. Tạo ngoại lệ fixture có hạn tối đa 7 ngày, rồi thử dùng với version/digest khác hoặc sau thời điểm hết hạn; gate phải từ chối. Thay đổi graph/config ảnh hưởng giả định của ngoại lệ phải kích hoạt đánh giá lại. Không đánh dấu đạt chỉ vì đã tạo một ticket có hạn nhưng quá hạn không được phát hiện hoặc xử lý.
+Use controlled clocks to measure signal intake to triage within 24 hours and applicable critical confirmation to remediation within 72 hours. Create a fixture exception capped at 7 days, then test using it with another version/digest or past expiration; gate must reject. Graph/config changes invalidating exception assumptions must trigger re-evaluation. Do not mark passing merely because a time-boxed ticket was filed if overdue states go undetected or unhandled.
 
-**AC-11 — Audit và dữ liệu nhạy cảm, truy vết TD-11.**
+**AC-11 — Audit and sensitive data, tracing TD-11.**
 
-Thực hiện resolve, từ chối nguồn, đổi graph, cấp ngoại lệ và promote fixture. Đối chiếu actor, component/path, digest, context, advisory snapshot và policy version. Dùng token repository fixture có marker để kiểm tra log CI, lỗi resolver, report và artifact diagnostic; marker không được lộ. Báo cáo cần giữ đủ định danh để điều tra dù URL nhạy cảm đã được che.
+Execute resolution, source rejection, graph changes, exception issuance, and fixture promotion. Reconcile actor, component/path, digest, context, advisory snapshot, and policy version. Use a marked fixture repository token to inspect CI logs, resolver errors, reports, and diagnostic artifacts; the marker must not leak. Reports must keep enough identifiers to investigate even with sensitive URLs masked.
 
-**AC-12 — Advisory sau phát hành và phục hồi, truy vết TD-12.**
+**AC-12 — Post-release advisories and recovery, tracing TD-12.**
 
-Triển khai hai release fixture có graph khác nhau rồi tiếp nhận `ADV-DEMO-01`; inventory phải tìm đúng release/deployment bị ảnh hưởng và mở việc xử lý có chủ sở hữu. Thử rollback về một digest đang bị policy chặn; deploy không được bỏ gate chỉ vì đây là release từng thành công. Với tín hiệu builder hoặc cache bị can thiệp, quy trình phải cách ly đầu vào liên quan và chỉ phát hành lại khi bằng chứng nguồn/build hiện hành đạt yêu cầu.
+Deploy two fixture releases with different graphs then intake `ADV-DEMO-01`; inventory must pinpoint affected releases/deployments and open owned remediation tasks. Attempt rolling back to a policy-blocked digest; deploy must not skip gates merely because it previously succeeded. With signals of tampered builders or caches, workflows must quarantine affected inputs and re-release only when current source/build evidence meets requirements.
 
-### 11.3. Điều kiện chấp nhận của hồ sơ
+### 11.3. Dossier acceptance criteria
 
-Hồ sơ nghiệm thu phải liên kết TD-01–TD-12 với chủ sở hữu, cấu hình cưỡng chế, artifact digest và kết quả AC-01–AC-12 trên kiến trúc thực. Các ca trên là đặc tả kiểm thử cần thực hiện, không phải tuyên bố rằng một hệ thống cụ thể đã chạy và đạt.
+Acceptance dossiers must link TD-01–TD-12 to owners, enforcement configurations, artifact digests, and AC-01–AC-12 results on the real architecture. The cases above are test specifications to execute, not claims that a specific system has already run and passed.
 
-Các bằng chứng phải giải thích phần không áp dụng hoặc chưa xác định; không dùng một báo cáo sạch để che phần chưa thu thập. Khi đổi resolver, repository, công cụ đóng gói, classifier/platform, processor hoặc policy, cần chạy lại các ca bị ảnh hưởng và cập nhật kết luận.
+Evidence must explain non-applicable or undetermined parts; do not use a clean report to conceal uncollected areas. When changing resolvers, repositories, packaging tools, classifiers/platforms, processors, or policies, re-run affected cases and update conclusions.
 
-## 12. Những nhầm lẫn cần tránh khi viết yêu cầu
+## 12. Misconceptions to avoid when writing requirements
 
-| Cách diễn đạt chưa đủ | Cách đặc tả rõ hơn |
+| Insufficient phrasing | Clearer specification |
 |---|---|
-| “Chỉ review thư viện do đội tự thêm.” | Xác định closure runtime/build và nguồn mã của từng release, gồm mọi mức gián tiếp trong phạm vi. |
-| “Có lockfile là an toàn.” | Kiểm tra graph/bytes được kiểm soát và đánh giá rủi ro của đúng thành phần đã khóa. |
-| “Thêm exclusion để hết cảnh báo.” | Chứng minh xử lý mọi đường và mọi bản nhúng, giữ đúng chức năng và quyền. |
-| “Severity thấp hoặc không reachable nên bỏ qua vĩnh viễn.” | Ghi ngữ cảnh, bằng chứng, thời hạn và sự kiện đánh giá lại; phân biệt thiếu dữ liệu với không ảnh hưởng. |
-| “Có SBOM hoặc chữ ký là đã đạt supply chain security.” | Xác minh phạm vi, nguồn tin cậy, liên kết digest và policy quyết định sử dụng artifact. |
-| “Scan ở cuối pipeline là đủ.” | Kiểm soát mã chạy trong build trước thực thi và đánh giá artifact trước promote, rồi theo dõi advisory sau phát hành. |
+| “Review only libraries added by our team.” | Define runtime/build closures and code sources per release, including all in-scope indirect levels. |
+| “Having a lockfile means it's safe.” | Verify controlled graphs/bytes and assess risks of exact locked components. |
+| “Add an exclusion to clear alerts.” | Prove all paths and embedded copies are handled, preserving functionality and privileges. |
+| “Low severity or unreachable, so ignore permanently.” | Record context, evidence, deadline, and re-evaluation events; separate missing data from unaffected. |
+| “Having an SBOM or signature achieves supply chain security.” | Verify scope, trust sources, digest binding, and artifact usage policies. |
+| “Scanning at the end of the pipeline is enough.” | Control build-time executing code prior to run, assess artifacts before promote, and monitor post-release advisories. |
 
-Một yêu cầu tốt về transitive dependency trả lời được thành phần nào đã vào hệ thống, qua đường nào, từ nguồn nào, có thể chạy ở đâu và dựa vào bằng chứng nào để được chấp nhận. Đồ thị làm rõ quan hệ; inventory xác nhận phạm vi thực; policy và kiểm thử biến các quan sát đó thành quyết định phát hành có thể kiểm chứng.
+A good requirement on transitive dependencies answers which components entered the system, via which paths, from which sources, where they can execute, and on what evidence they were accepted. Graphs clarify relationships; inventories confirm actual scope; policies and tests turn those observations into verifiable release decisions.

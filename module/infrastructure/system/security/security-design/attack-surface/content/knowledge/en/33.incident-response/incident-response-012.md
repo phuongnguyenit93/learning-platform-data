@@ -1,147 +1,147 @@
 # Post-incident attack surface review
 
-Post-incident attack surface review là hoạt động rà soát lại bề mặt tấn công sau khi một sự cố bảo mật đã được phát hiện, kiểm soát và xử lý ở mức cần thiết. Mục tiêu là xác định những tài sản, điểm vào, luồng dữ liệu, danh tính, ranh giới tin cậy và quan hệ phụ thuộc đã góp phần tạo điều kiện cho sự cố; tìm các đường tấn công tương tự còn tồn tại; và chuyển bài học từ sự cố thành thay đổi có thể kiểm chứng trong thiết kế, vận hành và giám sát.
+Post-incident attack surface review is the activity of re-examining the attack surface after a security incident has been detected, contained, and handled to the necessary degree. The goal is to identify assets, entry points, data flows, identities, trust boundaries, and dependencies that enabled the incident; find similar attack paths still existing; and turn incident lessons into verifiable changes in design, operations, and monitoring.
 
-Một sự cố thường chỉ bộc lộ một phần của vấn đề. Log có thể cho thấy attacker đã đi vào qua một API, nhưng nguyên nhân sâu hơn có thể là endpoint cũ không có owner, service account có quyền quá rộng, secret dùng chung, đường truy cập trực tiếp bỏ qua gateway hoặc hệ thống monitoring không phát hiện thay đổi DNS. Nếu chỉ vá điểm khai thác đầu tiên, các đường tấn công có cùng điều kiện vẫn có thể tồn tại.
+An incident often reveals only part of the problem. Logs might show an attacker entered through an API, yet deeper causes may be an unowned legacy endpoint, an overly privileged service account, shared secrets, direct access paths bypassing a gateway, or monitoring missing DNS changes. If only the initial exploit point is patched, attack paths sharing the same conditions may still exist.
 
-Rà soát sau sự cố cần kết hợp bằng chứng kỹ thuật, timeline, inventory tài sản, sơ đồ luồng dữ liệu, quan hệ danh tính và thay đổi cấu hình. Kết quả cần chỉ ra điều gì đã xảy ra, vì sao các kiểm soát không ngăn hoặc phát hiện kịp thời, những bề mặt nào còn phơi lộ, ai chịu trách nhiệm và cách xác minh biện pháp cải thiện. Hoạt động này tập trung vào hệ thống và điều kiện tạo ra rủi ro, không quy lỗi cá nhân.
+Post-incident review must combine technical evidence, timeline, asset inventory, data flow diagrams, identity relationships, and configuration changes. Outputs must show what happened, why controls failed to prevent or detect in time, which surfaces remain exposed, who is accountable, and how improvements will be verified. This activity focuses on systems and conditions creating risk, not blaming individuals.
 
-Bài học trình bày cách xác định phạm vi, bảo toàn evidence, dựng lại attack path, rà soát toàn bộ bề mặt liên quan, đánh giá kiểm soát, ưu tiên remediation, cập nhật inventory và xác minh thay đổi sau sự cố.
+This lesson covers scoping, preserving evidence, reconstructing attack paths, reviewing all related surfaces, evaluating controls, prioritizing remediation, updating inventory, and verifying post-incident changes.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mục đích và thời điểm thực hiện post-incident attack surface review.
-- Phân biệt incident response, root cause analysis, lessons learned và attack surface review.
-- Xác định phạm vi tài sản, danh tính, điểm vào, luồng dữ liệu và phụ thuộc liên quan đến sự cố.
-- Dựng lại timeline và attack path từ evidence đã được bảo toàn.
-- Phân tích nguyên nhân trực tiếp, điều kiện góp phần và kiểm soát bị thiếu hoặc bị bypass.
-- Tìm các tài sản và đường tấn công tương tự có thể chưa bị phát hiện.
-- Đánh giá thay đổi về cloud, network, API, identity, endpoint, vendor và software supply chain.
-- Chuyển phát hiện thành remediation có owner, ưu tiên, thời hạn và tiêu chí xác minh.
-- Cập nhật inventory, data flow, trust boundary, threat model và detection coverage.
-- Đo lường việc hoàn thành hành động sau sự cố và kiểm tra nguy cơ tái diễn.
+- Explain the purpose and timing of a post-incident attack surface review.
+- Distinguish incident response, root cause analysis, lessons learned, and attack surface review.
+- Scope assets, identities, entry points, data flows, and dependencies involved in an incident.
+- Reconstruct timeline and attack paths from preserved evidence.
+- Analyze direct causes, contributing factors, and missing or bypassed controls.
+- Locate similar assets and attack paths that may not yet have been detected.
+- Evaluate changes across cloud, network, API, identity, endpoint, vendor, and software supply chain.
+- Convert findings into remediation with owner, priority, deadline, and verification criteria.
+- Update inventory, data flows, trust boundaries, threat models, and detection coverage.
+- Measure completion of post-incident actions and check recurrence risk.
 
-## 1. Post-incident attack surface review là gì?
+## 1. What is a post-incident attack surface review?
 
-Post-incident attack surface review là một cuộc rà soát có cấu trúc sau sự cố nhằm hiểu bề mặt tấn công đã cho phép sự cố xảy ra, mở rộng hoặc kéo dài như thế nào. Phạm vi không dừng ở máy chủ hay endpoint trực tiếp bị khai thác. Nó xem xét các tài sản và quan hệ có thể tạo điều kiện cho attacker đi vào, nâng quyền, di chuyển ngang, truy cập dữ liệu, duy trì hiện diện hoặc quay lại.
+A post-incident attack surface review is a structured review after an incident to understand how the attack surface enabled the incident to occur, expand, or persist. Scope does not stop at the directly exploited server or endpoint. It examines assets and relationships that could enable an attacker to enter, elevate privileges, move laterally, access data, maintain presence, or return.
 
-Một cuộc rà soát tốt trả lời các câu hỏi:
+A solid review answers these questions:
 
-1. Tài sản nào bị tác động, được sử dụng làm điểm vào hoặc nằm trên đường tấn công?
-2. Điểm vào nào có thể tiếp cận từ Internet, mạng nội bộ, đối tác hoặc workload khác?
-3. Danh tính và credential nào đã được sử dụng, bị lộ hoặc bị lạm dụng?
-4. Dữ liệu nào đã đi qua những ranh giới tin cậy nào?
-5. Kiểm soát nào đã ngăn chặn, phát hiện, giới hạn hoặc thất bại?
-6. Có tài sản hoặc đường tấn công tương tự nào chưa được kiểm tra?
-7. Thay đổi nào cần thực hiện để giảm bề mặt tấn công và ngăn tái diễn?
-8. Bằng chứng nào sẽ chứng minh các thay đổi đã có hiệu lực?
+1. Which assets were impacted, served as entry points, or lay along the attack path?
+2. Which entry points were reachable from the Internet, internal networks, partners, or other workloads?
+3. Which identities and credentials were used, exposed, or abused?
+4. Which data crossed which trust boundaries?
+5. Which controls prevented, detected, limited, or failed?
+6. Are there similar assets or attack paths not yet inspected?
+7. What changes are needed to reduce the attack surface and prevent recurrence?
+8. What evidence will prove the changes took effect?
 
-Review có thể được thực hiện sau khi containment và các hành động cấp thiết đã ổn định. Với sự cố kéo dài hoặc có nhiều hệ thống liên quan, có thể chia thành các đợt: rà soát nhanh để xử lý exposure đang tồn tại, sau đó phân tích sâu hơn khi evidence và phạm vi đã rõ.
+Reviews can start once containment and urgent actions have stabilized. For prolonged incidents or multi-system involvement, reviews can be phased: rapid review to close existing exposure, followed by deeper analysis once evidence and scope clarify.
 
-## 2. Phân biệt incident response và attack surface review
+## 2. Distinguishing incident response and attack surface review
 
-Incident response tập trung phát hiện, phân tích, containment, eradication, recovery và điều phối xử lý sự cố. Attack surface review dùng kết quả của quá trình đó để xác định những điều kiện trong hệ thống đã tạo ra hoặc khuếch đại rủi ro và những bề mặt tương tự cần được kiểm tra.
+Incident response focuses on detection, analysis, containment, eradication, recovery, and handling coordination. Attack surface review uses those outputs to identify systemic conditions that created or amplified risk and similar surfaces needing inspection.
 
-| Hoạt động | Câu hỏi trọng tâm | Đầu ra |
+| Activity | Core question | Output |
 |---|---|---|
-| Incident response | Sự cố đang diễn ra thế nào và cần kiểm soát ra sao? | Timeline, containment, eradication, recovery và incident record. |
-| Root cause analysis | Điều kiện gốc nào dẫn đến sự cố? | Root cause, contributing factors và causal evidence. |
-| Lessons learned | Tổ chức cần cải thiện điều gì? | Bài học, quyết định và action items. |
-| Attack surface review | Những tài sản, điểm vào, luồng và quan hệ nào tạo ra hoặc còn duy trì đường tấn công? | Asset delta, attack path, control gap, remediation và verification plan. |
-| Retest | Biện pháp đã giảm hoặc loại bỏ exposure chưa? | Evidence xác minh và trạng thái finding. |
+| Incident response | How is the incident unfolding and how must it be controlled? | Timeline, containment, eradication, recovery, and incident record. |
+| Root cause analysis | What underlying conditions led to the incident? | Root causes, contributing factors, and causal evidence. |
+| Lessons learned | What must the organization improve? | Lessons, decisions, and action items. |
+| Attack surface review | Which assets, entry points, flows, and relationships created or sustain attack paths? | Asset delta, attack paths, control gaps, remediation, and verification plan. |
+| Retest | Have measures reduced or eliminated exposure? | Verification evidence and finding status. |
 
-Các hoạt động có thể chia sẻ evidence và người tham gia, nhưng không nên nhầm lẫn mục tiêu. Một sự cố có thể đã được containment mà attack surface vẫn còn tồn tại. Ngược lại, một số remediation cần được lên kế hoạch sau khi điều tra hoàn tất để tránh làm mất bằng chứng hoặc gây gián đoạn hệ thống.
+Activities may share evidence and participants, but goals must not be conflated. An incident may be contained while the attack surface still remains. Conversely, some remediation needs planning after investigation wraps up to avoid destroying evidence or disrupting systems.
 
-## 3. Nguyên tắc thực hiện review
+## 3. Principles for conducting reviews
 
-Rà soát sau sự cố cần tuân theo các nguyên tắc:
+Post-incident reviews should follow these principles:
 
-- **Evidence first:** kết luận dựa trên bằng chứng có nguồn gốc, thời gian và giới hạn rõ ràng.
-- **System focused:** phân tích điều kiện kỹ thuật, quy trình và kiểm soát thay vì quy lỗi cá nhân.
-- **Scope aware:** ghi rõ tài sản và thời gian đã kiểm tra, phần nào chưa đủ dữ liệu.
-- **Least disruption:** ưu tiên thu thập read-only và phối hợp thay đổi theo quy trình.
-- **Traceability:** mỗi finding có liên kết với evidence, owner, action và tiêu chí xác minh.
-- **Risk based:** ưu tiên đường tấn công có tác động lớn và khả năng tái diễn cao.
-- **No premature closure:** không coi một bản vá đơn lẻ là hoàn tất nếu đường tấn công tương tự còn tồn tại.
-- **Continuous update:** cập nhật inventory, sơ đồ và threat model sau khi có bằng chứng mới.
+- **Evidence first:** conclusions rely on evidence with clear origin, timestamps, and limitations.
+- **System focused:** analyze technical, procedural, and control conditions instead of blaming individuals.
+- **Scope aware:** explicitly state assets and time windows inspected, and where data was insufficient.
+- **Least disruption:** prefer read-only collection and coordinate changes through standard workflows.
+- **Traceability:** every finding links to evidence, owner, action, and verification criteria.
+- **Risk based:** prioritize attack paths with high impact and high recurrence likelihood.
+- **No premature closure:** do not treat a single patch as complete if similar attack paths remain.
+- **Continuous update:** update inventory, diagrams, and threat models as new evidence emerges.
 
-Một review có thể kết luận rằng một số giả thuyết ban đầu không được evidence hỗ trợ. Ghi rõ điều đó giúp tránh biến suy đoán thành sự thật trong báo cáo và các hành động tiếp theo.
+A review may conclude that some initial hypotheses are unsupported by evidence. Explicitly noting this prevents turning speculation into fact in reports and follow-up actions.
 
-## 4. Xác định thời điểm và phạm vi
+## 4. Determining timing and scope
 
-Bắt đầu review khi các hoạt động khẩn cấp đã đủ ổn định để nhóm có thể phân tích mà không cản trở containment. Không cần chờ mọi công việc phục hồi hoàn tất mới lập danh sách exposure cần xử lý.
+Begin the review once urgent operations are stable enough for the team to analyze without hindering containment. Do not wait for all recovery work to finish before listing exposures needing remediation.
 
-Phạm vi nên dựa trên:
+Scope should consider:
 
-- Incident scope và thời gian xảy ra.
-- Tài sản trực tiếp bị xâm nhập hoặc thay đổi.
-- Tài sản liên quan qua identity, network, API, data flow và dependency.
-- Tài khoản, token, certificate, key và service identity có thể bị ảnh hưởng.
-- Dịch vụ cloud, container, endpoint, database, storage và SaaS liên quan.
-- Vendor, managed service, CI/CD và software supply chain.
-- Môi trường production, staging, development và disaster recovery có quan hệ với sự cố.
-- Các bản sao, replica, image, backup hoặc template có thể tái tạo trạng thái dễ bị tổn thương.
+- Incident scope and timeframe.
+- Directly compromised or altered assets.
+- Assets linked via identity, network, API, data flow, and dependency.
+- Potentially affected accounts, tokens, certificates, keys, and service identities.
+- Related cloud services, containers, endpoints, databases, storage, and SaaS.
+- Vendors, managed services, CI/CD, and software supply chain.
+- Production, staging, development, and disaster recovery environments connected to the incident.
+- Copies, replicas, images, backups, or templates capable of recreating vulnerable state.
 
-Phạm vi cần có ranh giới rõ ràng: những gì đã xác minh, những gì đang điều tra và những gì chưa thể kiểm tra. Nếu evidence cho thấy một hệ thống phụ thuộc có khả năng bị ảnh hưởng, mở rộng scope theo quy trình và ghi lý do.
+Scope needs clear boundaries: what is verified, what is under investigation, and what could not be checked. If evidence shows a dependent system may be affected, expand scope per procedure and record the reason.
 
-## 5. Thu thập đầu vào và bảo toàn evidence
+## 5. Gathering inputs and preserving evidence
 
-Review cần sử dụng evidence từ incident response và các nguồn vận hành. Trước khi phân tích, xác định nguồn nào đã được thu thập, ai quản lý, thời điểm, tính toàn vẹn và giới hạn của từng nguồn.
+Reviews rely on evidence from incident response and operational sources. Before analyzing, determine which sources were collected, who manages them, collection times, integrity, and limitations of each source.
 
-Các nguồn thường hữu ích:
+Commonly useful sources:
 
-- Incident timeline, incident ticket và quyết định containment.
-- Alert, SIEM event, EDR telemetry và cloud audit log.
-- Network flow, DNS query, proxy, firewall và load balancer log.
-- API gateway, application, authentication và authorization log.
-- IAM policy, role assignment, service account và token issuance record.
-- Container runtime, orchestration event, image digest và deployment history.
-- Database audit, query log, object access log và storage policy.
-- Secret manager, KMS, certificate issuance và key rotation record.
-- CI/CD pipeline, source control, build provenance và artifact registry.
-- Change management, service catalog, asset inventory và ownership record.
-- Vendor notification, support case và third-party access record.
+- Incident timeline, incident ticket, and containment decisions.
+- Alerts, SIEM events, EDR telemetry, and cloud audit logs.
+- Network flows, DNS queries, proxy, firewall, and load balancer logs.
+- API gateway, application, authentication, and authorization logs.
+- IAM policies, role assignments, service accounts, and token issuance records.
+- Container runtime, orchestration events, image digests, and deployment history.
+- Database audits, query logs, object access logs, and storage policies.
+- Secret managers, KMS, certificate issuance, and key rotation records.
+- CI/CD pipelines, source control, build provenance, and artifact registries.
+- Change management, service catalogs, asset inventory, and ownership records.
+- Vendor notices, support cases, and third-party access records.
 
-Bảo toàn evidence theo quy trình incident response. Ghi nhận nguồn, người thu thập, thời gian, phương pháp, hash hoặc cơ chế integrity khi phù hợp. Không chỉnh sửa bản gốc trong quá trình phân tích. Bản sao phục vụ điều tra cần được lưu ở vị trí có quyền truy cập và retention phù hợp.
+Preserve evidence per incident response procedures. Record source, collector, timestamp, method, hash, or integrity mechanism where appropriate. Never edit originals during analysis. Working copies for investigation must reside in storage with appropriate access control and retention.
 
 ### 5.1. Evidence register
 
-| Trường | Mô tả |
+| Field | Description |
 |---|---|
-| Evidence ID | Mã tham chiếu duy nhất. |
-| Source | Hệ thống hoặc người cung cấp evidence. |
-| Time range | Khoảng thời gian dữ liệu bao phủ. |
-| Collected at | Thời điểm thu thập. |
-| Collector | Người hoặc service identity thực hiện. |
-| Method | Export, API query, image acquisition hoặc log collection. |
-| Integrity | Hash, signature hoặc biện pháp bảo đảm toàn vẹn. |
-| Scope | Asset, tenant, region hoặc hệ thống liên quan. |
-| Limitations | Retention gap, clock skew, missing fields hoặc sampling. |
-| Storage reference | Vị trí lưu trữ có kiểm soát. |
+| Evidence ID | Unique reference identifier. |
+| Source | System or person providing the evidence. |
+| Time range | Time window covered by the data. |
+| Collected at | Collection timestamp. |
+| Collector | Person or service identity executing collection. |
+| Method | Export, API query, image acquisition, or log collection. |
+| Integrity | Hash, signature, or integrity assurance mechanism. |
+| Scope | Relevant asset, tenant, region, or system. |
+| Limitations | Retention gaps, clock skew, missing fields, or sampling. |
+| Storage reference | Controlled storage location. |
 
-Không đưa secret, token hoặc dữ liệu cá nhân nguyên vẹn vào tài liệu review. Sử dụng reference, fingerprint an toàn hoặc bản đã redaction.
+Never place plaintext secrets, tokens, or personal data inside review documents. Use references, safe fingerprints, or redacted copies.
 
-## 6. Dựng lại timeline sự cố
+## 6. Reconstructing the incident timeline
 
-Timeline là nền tảng để nối các quan sát thành một chuỗi hành động có thể kiểm tra. Thời gian từ nhiều hệ thống có thể khác nhau do timezone, clock drift, ingest delay hoặc log buffering.
+The timeline forms the foundation linking observations into a testable sequence of actions. Timestamps across systems can vary due to time zones, clock drift, ingestion delay, or log buffering.
 
-Các mốc cần tìm:
+Milestones to locate:
 
-- Hoạt động trinh sát hoặc truy cập ban đầu.
-- Request, exploit attempt hoặc authentication bất thường đầu tiên.
-- Thời điểm credential bị lạm dụng hoặc token được phát hành.
-- Thay đổi quyền, cấu hình, DNS, route hoặc firewall.
-- Lateral movement giữa các service hoặc network segment.
-- Truy cập, truy vấn hoặc export dữ liệu.
-- Persistence, scheduled task, new account hoặc deployment bất thường.
-- Alert đầu tiên và thời điểm analyst xác nhận.
-- Containment, revoke credential, isolate host hoặc block route.
-- Eradication, recovery và xác minh dịch vụ.
-- Thay đổi khẩn cấp sau sự cố.
+- Reconnaissance or initial access activity.
+- First anomalous request, exploit attempt, or authentication.
+- When credentials were abused or tokens were issued.
+- Changes to permissions, configurations, DNS, routes, or firewalls.
+- Lateral movement between services or network segments.
+- Data access, queries, or exports.
+- Persistence, scheduled tasks, new accounts, or unusual deployments.
+- First alert and analyst confirmation time.
+- Containment, credential revocation, host isolation, or route blocking.
+- Eradication, recovery, and service verification.
+- Post-incident emergency changes.
 
-Mỗi sự kiện nên có timestamp gốc, timezone, nguồn log, asset, actor, action và độ tin cậy. Khi chuẩn hóa về UTC, vẫn giữ giá trị gốc để truy vết. Không khẳng định thứ tự chính xác nếu clock skew hoặc log retention không cho phép.
+Each event should include raw timestamp, time zone, log source, asset, actor, action, and confidence level. When normalizing to UTC, retain original values for traceability. Do not assert exact ordering if clock skew or log retention does not allow it.
 
 ~~~mermaid
 flowchart TD
@@ -156,62 +156,62 @@ flowchart TD
     I --> J[Remediation and verification]
 ~~~
 
-Sơ đồ là mô hình minh họa. Timeline thực tế có thể có nhánh song song, nhiều điểm vào hoặc một số bước chưa được xác nhận. Dùng trạng thái confirmed, probable và unknown để phân biệt mức độ chắc chắn.
+The diagram is an illustrative model. Real timelines may have parallel branches, multiple entry points, or unconfirmed steps. Use confirmed, probable, and unknown statuses to distinguish confidence levels.
 
-## 7. Xác định tài sản bị tác động và tài sản liên quan
+## 7. Identifying impacted and related assets
 
-Không chỉ kiểm tra host được nêu trong alert. Một tài sản có thể là điểm vào, pivot, nơi lưu credential, nơi xử lý dữ liệu hoặc dependency được attacker lợi dụng.
+Do not inspect only the host named in an alert. An asset may be an entry point, pivot, credential store, data processor, or dependency leveraged by an attacker.
 
-Kiểm kê:
+Inventory:
 
-- Public IP, domain, subdomain, endpoint và certificate.
-- VM, container, pod, serverless function và workload.
-- API, gateway, ingress, reverse proxy và load balancer.
-- Database, queue, cache, object storage và search index.
-- Identity provider, directory, role, group và service account.
-- CI/CD runner, build agent, source repository và artifact registry.
-- SaaS, support portal, vendor connection và remote access.
-- Backup, snapshot, image, template và disaster recovery asset.
-- Thiết bị mạng, endpoint người dùng và hệ thống quản trị.
-- Tài sản shadow IT hoặc tài sản không có owner được phát hiện trong evidence.
+- Public IPs, domains, subdomains, endpoints, and certificates.
+- VMs, containers, pods, serverless functions, and workloads.
+- APIs, gateways, ingress, reverse proxies, and load balancers.
+- Databases, queues, caches, object storage, and search indexes.
+- Identity providers, directories, roles, groups, and service accounts.
+- CI/CD runners, build agents, source repositories, and artifact registries.
+- SaaS, support portals, vendor connections, and remote access.
+- Backups, snapshots, images, templates, and disaster recovery assets.
+- Network devices, user endpoints, and administrative systems.
+- Shadow IT assets or unowned assets uncovered in evidence.
 
-Với mỗi asset, ghi asset ID ổn định, owner, môi trường, criticality, exposure, dữ liệu xử lý, dependency, thời gian hoạt động và nguồn inventory. IP hoặc hostname đơn lẻ có thể thay đổi; cần giữ lịch sử ánh xạ để tránh gán sai owner.
+For each asset, record a stable asset ID, owner, environment, criticality, exposure, processed data, dependencies, active timeframe, and inventory source. Single IPs or hostnames can change; maintain mapping history to avoid misassigning owners.
 
-## 8. Rà soát điểm vào ban đầu
+## 8. Reviewing initial entry points
 
-Điểm vào là nơi attacker lần đầu có khả năng tương tác với hệ thống hoặc nơi bằng chứng cho thấy quyền truy cập trái phép bắt đầu.
+An entry point is where an attacker first had the ability to interact with the system or where evidence indicates unauthorized access began.
 
-Các nhóm điểm vào cần xem xét:
+Entry point groups to examine:
 
-- Public web và API endpoint.
-- VPN, remote desktop, SSH, bastion và remote management.
-- Identity federation, SSO, OAuth application và password reset.
-- Email, collaboration platform và file sharing.
-- Public cloud service, storage, control plane và metadata endpoint.
-- Vendor access, support account và managed service.
-- CI/CD webhook, package registry và build pipeline.
-- DNS, certificate, subdomain và domain takeover condition.
-- Thiết bị mạng, firmware, management interface và exposed protocol.
-- Endpoint người dùng, browser extension và software distribution.
+- Public web and API endpoints.
+- VPN, remote desktop, SSH, bastions, and remote management.
+- Identity federation, SSO, OAuth applications, and password resets.
+- Email, collaboration platforms, and file sharing.
+- Public cloud services, storage, control planes, and metadata endpoints.
+- Vendor access, support accounts, and managed services.
+- CI/CD webhooks, package registries, and build pipelines.
+- DNS, certificates, subdomains, and domain takeover conditions.
+- Network appliances, firmware, management interfaces, and exposed protocols.
+- User endpoints, browser extensions, and software distribution.
 
-Đối chiếu điểm vào với inventory và network exposure trước sự cố. Tìm endpoint không có owner, route legacy, API version cũ, public test environment, tài khoản nhà cung cấp hết hạn hoặc service có thể truy cập trực tiếp ngoài gateway.
+Cross-check entry points against pre-incident inventory and network exposure. Look for unowned endpoints, legacy routes, old API versions, public test environments, expired vendor accounts, or services directly reachable outside gateways.
 
-Không mặc định điểm vào đầu tiên là nguyên nhân duy nhất. Attacker có thể đã có credential từ trước hoặc đi vào qua một hệ thống bên thứ ba. Ghi rõ evidence nào xác nhận initial access và giả thuyết nào chưa được chứng minh.
+Do not assume the first entry point is the sole cause. An attacker may have obtained credentials earlier or entered via a third-party system. Clearly state which evidence confirms initial access and which hypotheses remain unproven.
 
-## 9. Dựng attack path từ evidence
+## 9. Building attack paths from evidence
 
-Attack path mô tả chuỗi điều kiện và hành động cho phép attacker tiến từ một điểm tiếp cận tới tài sản hoặc tác động mục tiêu.
+An attack path describes the sequence of conditions and actions enabling an attacker to move from an access point to a target asset or impact.
 
-Một đường tấn công có thể gồm:
+An attack path may include:
 
-1. Điểm vào có thể tiếp cận.
-2. Lỗ hổng, cấu hình yếu hoặc credential bị lộ.
-3. Quyền ban đầu của actor.
-4. Trust boundary bị vượt qua.
-5. Quyền hoặc danh tính được sử dụng tiếp.
-6. Kết nối tới service hoặc data store khác.
-7. Truy cập dữ liệu, thay đổi cấu hình hoặc duy trì hiện diện.
-8. Tác động cuối cùng.
+1. Reachable entry point.
+2. Vulnerability, weak configuration, or exposed credential.
+3. Actor's initial privileges.
+4. Crossed trust boundary.
+5. Subsequent permissions or identities used.
+6. Connections to other services or data stores.
+7. Data access, configuration modification, or persistence.
+8. Final impact.
 
 ~~~mermaid
 flowchart LR
@@ -225,65 +225,65 @@ flowchart LR
     X --> I
 ~~~
 
-Khi dựng path, phân biệt hành động đã quan sát với bước suy luận. Ví dụ log chứng minh service account đã truy vấn database; điều đó không tự chứng minh attacker đã đọc mọi bảng. Cần evidence bổ sung về query, result, export hoặc data access.
+When constructing paths, separate observed actions from inferred steps. For instance, logs prove a service account queried a database; that alone does not prove the attacker read every table. Supplemental evidence on queries, results, exports, or data access is required.
 
-Một path có thể bị chặn ở nhiều điểm. Ghi nhận cả kiểm soát đã hoạt động để giữ lại những biện pháp hiệu quả.
+A path can be blocked at multiple points. Record effective controls too so working defenses are retained.
 
-## 10. Rà soát identity và credential
+## 10. Reviewing identities and credentials
 
-Identity thường là yếu tố nối nhiều tài sản. Một credential có quyền rộng hoặc được dùng chung có thể biến một điểm vào nhỏ thành đường di chuyển ngang.
+Identity often links multiple assets. One broadly privileged or shared credential can turn a minor entry point into a lateral movement path.
 
-Rà soát:
+Review:
 
-- User account, privileged account và service account đã xuất hiện trong timeline.
-- Role, group, permission và policy trước/sau sự cố.
-- Token issuer, audience, scope, expiry và delegation.
-- API key, access key, SSH key, certificate và client secret.
-- Workload identity và service-to-service authentication.
-- MFA, conditional access và session lifetime.
-- Tài khoản inactive, orphaned, shared hoặc vendor account.
-- Quy trình cấp, rotate, revoke và break-glass.
-- Quyền của support, operator và automation.
-- Quan hệ trust giữa domain, tenant, cloud account và identity provider.
+- User accounts, privileged accounts, and service accounts appearing in the timeline.
+- Roles, groups, permissions, and policies before/after the incident.
+- Token issuers, audiences, scopes, expiries, and delegations.
+- API keys, access keys, SSH keys, certificates, and client secrets.
+- Workload identities and service-to-service authentication.
+- MFA, conditional access, and session lifetimes.
+- Inactive, orphaned, shared, or vendor accounts.
+- Issuance, rotation, revocation, and break-glass procedures.
+- Support, operator, and automation privileges.
+- Trust relationships across domains, tenants, cloud accounts, and identity providers.
 
-Kiểm tra credential có được tái sử dụng, cấp quá rộng, không hết hạn, lưu trong artifact hoặc có thể dùng ở audience khác không. Xác định token hoặc key nào đã bị revoke và những bản sao nào có thể còn hiệu lực.
+Check whether credentials were reused, over-privileged, non-expiring, stored in artifacts, or usable at other audiences. Determine which tokens or keys were revoked and which copies might remain valid.
 
-Nếu một service account bị lạm dụng, tìm mọi workload và pipeline dùng cùng identity. Việc đổi secret ở một service không đủ nếu credential cũ còn được lưu trong worker, backup hoặc môi trường khác.
+If a service account was abused, find every workload and pipeline using the same identity. Changing a secret in one service is insufficient if the old credential remains stored in workers, backups, or other environments.
 
-## 11. Rà soát privilege escalation và lateral movement
+## 11. Reviewing privilege escalation and lateral movement
 
-Sau điểm vào ban đầu, attacker có thể khai thác quyền quá rộng, trust relationship, cấu hình mạng hoặc quyền điều khiển workload để mở rộng phạm vi.
+Beyond the initial entry point, attackers can exploit broad permissions, trust relationships, network configurations, or workload control rights to expand scope.
 
-Các đường cần kiểm tra:
+Paths to check:
 
-- Local privilege escalation và quyền quản trị hệ điều hành.
-- Cloud IAM role assumption và permission escalation.
-- Kubernetes service account, RBAC, secret và control plane access.
-- Service-to-service token có scope rộng.
-- Shared administrator credential hoặc SSH key.
-- Trust giữa tenant, domain, subscription hoặc account.
-- Network segment cho phép kết nối không cần thiết.
-- CI/CD runner có quyền truy cập production.
-- Backup hoặc management plane có quyền rộng.
-- Worker, queue consumer và automation dùng quyền của service.
+- Local privilege escalation and OS administrative rights.
+- Cloud IAM role assumptions and permission escalation.
+- Kubernetes service accounts, RBAC, secrets, and control plane access.
+- Broadly scoped service-to-service tokens.
+- Shared administrator credentials or SSH keys.
+- Cross-tenant, cross-domain, cross-subscription, or cross-account trusts.
+- Network segments permitting unnecessary connectivity.
+- CI/CD runners with production access.
+- Backups or management planes with broad permissions.
+- Workers, queue consumers, and automation leveraging service permissions.
 
-Tìm những đường tấn công tương tự ở asset cùng nhóm, cùng image, cùng template hoặc cùng policy. Đừng chỉ vá tài khoản cụ thể nếu nguyên nhân là một role được gán cho cả nhóm workload.
+Look for similar attack paths across assets in the same group, image, template, or policy. Do not patch only a specific account if the root cause is a role assigned across a whole workload group.
 
-## 12. Rà soát data flow và ranh giới tin cậy
+## 12. Reviewing data flows and trust boundaries
 
-Một sự cố rò rỉ dữ liệu hoặc thay đổi trái phép cần được xem xét theo luồng dữ liệu hoàn chỉnh: nguồn, xử lý, lưu trữ, truyền tải và nơi tiêu thụ.
+A data breach or unauthorized modification incident must be examined across the full data flow: source, processing, storage, transit, and consumption.
 
-Xác định:
+Determine:
 
-- Dữ liệu nào bị truy cập, thay đổi hoặc có nguy cơ bị lộ.
-- Nguồn dữ liệu và hệ thống downstream.
-- API, queue, event, file transfer hoặc replication path.
-- Ranh giới giữa Internet, DMZ, application, data layer và vendor.
-- Mã hóa khi truyền và khi lưu.
-- Authorization ở từng service và data store.
-- Cache, export, backup, analytics và search index.
-- Data retention, deletion và khả năng phục hồi.
-- Data classification và tenant separation.
+- Which data was accessed, modified, or at risk of exposure.
+- Data sources and downstream systems.
+- API, queue, event, file transfer, or replication paths.
+- Boundaries between the Internet, DMZ, application, data layer, and vendors.
+- Encryption in transit and at rest.
+- Authorization at each service and data store.
+- Caches, exports, backups, analytics, and search indexes.
+- Data retention, deletion, and recovery capability.
+- Data classification and tenant separation.
 
 ~~~mermaid
 flowchart LR
@@ -300,484 +300,483 @@ flowchart LR
     style C fill:#e8f1ff,stroke:#4776b8
 ~~~
 
-Sơ đồ data flow cần thể hiện trust boundary và identity trên mỗi hop. Nếu attacker truy cập được dữ liệu qua export job hoặc analytics store, chỉ khóa endpoint ban đầu không đủ.
+Data flow diagrams must show trust boundaries and identities at every hop. If an attacker accessed data via an export job or analytics store, locking down only the initial endpoint is insufficient.
 
-Không giả định dữ liệu đã được xóa chỉ vì bản ghi chính không còn. Kiểm tra replica, cache, backup, log, data lake và file export theo policy lưu trữ.
+Do not assume data was deleted just because primary records are gone. Inspect replicas, caches, backups, logs, data lakes, and file exports against retention policies.
 
-## 13. Rà soát cloud, network và configuration surface
+## 13. Reviewing cloud, network, and configuration surface
 
-Sự cố có thể bắt nguồn từ cấu hình cloud hoặc network làm lộ dịch vụ, cho phép truy cập ngoài dự kiến hoặc tạo đường vòng qua kiểm soát trung tâm.
+Incidents can stem from cloud or network configurations exposing services, permitting unexpected access, or creating bypasses around central controls.
 
-Kiểm tra:
+Inspect:
 
-- Security group, firewall, network ACL và route table.
-- Public IP, load balancer, ingress và private endpoint.
-- Cloud account, project, subscription và region.
-- IAM policy, resource policy, permission boundary và trust policy.
-- Public bucket, snapshot, image và object ACL.
-- Metadata service, control plane và management endpoint.
-- DNS record, dangling CNAME và certificate SAN.
-- Kubernetes ingress, network policy, RBAC và admission control.
-- Configuration drift, IaC state và template dùng để tái tạo.
-- Bastion, VPN, peering, transit gateway và private connectivity.
-- Monitoring, metrics, debug và health endpoint.
+- Security groups, firewalls, network ACLs, and route tables.
+- Public IPs, load balancers, ingress, and private endpoints.
+- Cloud accounts, projects, subscriptions, and regions.
+- IAM policies, resource policies, permission boundaries, and trust policies.
+- Public buckets, snapshots, images, and object ACLs.
+- Metadata services, control planes, and management endpoints.
+- DNS records, dangling CNAMEs, and certificate SANs.
+- Kubernetes ingress, network policies, RBAC, and admission controls.
+- Configuration drift, IaC state, and recreation templates.
+- Bastions, VPNs, peering, transit gateways, and private connectivity.
+- Monitoring, metrics, debug, and health endpoints.
 
-Đối chiếu cấu hình trước sự cố, trong sự cố và sau containment. Một thay đổi khẩn cấp có thể tạm thời đóng exposure nhưng không giải quyết nguồn tạo ra cấu hình. Tìm pipeline, template hoặc policy có thể tái áp dụng cấu hình cũ.
+Compare configurations pre-incident, during the incident, and post-containment. An emergency change may temporarily close exposure without fixing the source generating the configuration. Locate pipelines, templates, or policies capable of reapplying old configs.
 
-## 14. Rà soát application, API và runtime
+## 14. Reviewing applications, APIs, and runtime
 
-Đối với ứng dụng và API, review cần xem cả route công khai, route nội bộ, phiên bản cũ, chức năng quản trị và luồng bất đồng bộ.
+For applications and APIs, reviews must inspect public routes, internal routes, old versions, administrative functions, and asynchronous flows.
 
-Rà soát:
+Review:
 
-- API inventory và route discovery.
-- Authentication, authorization và object-level access.
-- Input validation, deserialization và injection sink.
-- File upload, download, preview và export.
-- Error handling, stack trace và debug mode.
-- CORS, cache, cookie và security header.
-- GraphQL resolver, WebSocket channel và gRPC method.
-- Legacy API version, undocumented endpoint và test route.
-- Feature flag, plugin, extension và dynamic code loading.
-- Runtime dependency, package và image digest.
-- Secret/configuration trong bundle, environment và log.
-- Rate limit, abuse control và workflow state.
+- API inventory and route discovery.
+- Authentication, authorization, and object-level access.
+- Input validation, deserialization, and injection sinks.
+- File upload, download, preview, and export.
+- Error handling, stack traces, and debug modes.
+- CORS, caching, cookies, and security headers.
+- GraphQL resolvers, WebSocket channels, and gRPC methods.
+- Legacy API versions, undocumented endpoints, and test routes.
+- Feature flags, plugins, extensions, and dynamic code loading.
+- Runtime dependencies, packages, and image digests.
+- Secrets/configuration in bundles, environments, and logs.
+- Rate limits, abuse controls, and workflow states.
 
-So sánh route và cấu hình hiện tại với thời điểm sự cố. Nếu route đã bị gỡ, kiểm tra các API version khác hoặc origin endpoint có thể cung cấp cùng chức năng.
+Compare current routes and configs with those at incident time. If a route was removed, check other API versions or origin endpoints providing equivalent functionality.
 
-## 15. Rà soát endpoint, email và thiết bị người dùng
+## 15. Reviewing endpoints, email, and user devices
 
-Nếu sự cố bắt đầu từ endpoint hoặc tài khoản người dùng, xem xét cả thiết bị, phần mềm và đường phân phối cấu hình.
+If an incident began at an endpoint or user account, examine devices, software, and configuration distribution paths.
 
-Kiểm tra:
+Inspect:
 
-- EDR coverage và trạng thái sensor.
-- Patch level, OS build và phần mềm dễ bị tổn thương.
-- Local admin, credential cache và browser session.
-- Extension, script, macro và application allowlisting.
-- Email gateway, attachment handling và link protection.
-- Device management, compliance state và disk encryption.
-- Remote support tool và quyền truy cập vendor.
-- USB, removable media và thiết bị ngoại vi theo phạm vi sự cố.
-- Local secret, SSH key, certificate và developer credential.
-- Backup endpoint và cơ chế restore.
+- EDR coverage and sensor status.
+- Patch levels, OS builds, and vulnerable software.
+- Local admins, credential caches, and browser sessions.
+- Extensions, scripts, macros, and application allowlisting.
+- Email gateways, attachment handling, and link protection.
+- Device management, compliance state, and disk encryption.
+- Remote support tools and vendor access permissions.
+- USB, removable media, and peripherals within incident scope.
+- Local secrets, SSH keys, certificates, and developer credentials.
+- Endpoint backups and restore mechanisms.
 
-Tìm thiết bị khác có cùng image, policy, software version hoặc người dùng có cùng quyền. Nếu sự cố xuất phát từ một endpoint không được quản lý, cần đánh giá inventory gap và cách phát hiện thiết bị mới.
+Search for other devices sharing the same image, policy, software version, or users with matching privileges. If the incident originated on an unmanaged endpoint, assess inventory gaps and how new devices are detected.
 
-## 16. Rà soát vendor và software supply chain
+## 16. Reviewing vendors and software supply chain
 
-Bên thứ ba có thể là điểm vào, nơi lưu dữ liệu, thành phần build hoặc một trust relationship. Review cần xác định rủi ro vượt khỏi ranh giới tổ chức.
+Third parties can be entry points, data stores, build components, or trust relationships. Reviews must capture risks crossing organizational boundaries.
 
-Rà soát:
+Review:
 
-- Vendor identity và tài khoản hỗ trợ.
-- VPN, remote access, API key và certificate của đối tác.
-- Phạm vi dữ liệu vendor được phép truy cập.
-- SaaS integration, OAuth consent và webhook.
-- Source repository, CI/CD runner và build artifact.
-- Package registry, dependency, container base image và plugin.
-- SBOM, provenance, signing key và release process.
-- Quyền truy cập khi hợp đồng hoặc hỗ trợ kết thúc.
-- Thông báo sự cố từ vendor và thời điểm tổ chức nhận được.
-- Điều khoản thông báo, retention và quyền điều tra.
+- Vendor identities and support accounts.
+- Partner VPNs, remote access, API keys, and certificates.
+- Scope of data vendors are allowed to access.
+- SaaS integrations, OAuth consents, and webhooks.
+- Source repositories, CI/CD runners, and build artifacts.
+- Package registries, dependencies, container base images, and plugins.
+- SBOMs, provenance, signing keys, and release processes.
+- Access revocation when contracts or support engagements end.
+- Incident notices from vendors and when the organization received them.
+- Contractual notification, retention, and investigation right terms.
 
-Nếu một dependency bị xâm phạm, xác định artifact nào chứa dependency đó, build nào đã sử dụng và workload nào đang chạy. Nếu vendor account bị lạm dụng, kiểm tra các account, token và integration có cùng trust model.
+If a dependency was compromised, identify which artifacts contain it, which builds used it, and which workloads run it. If a vendor account was abused, check accounts, tokens, and integrations sharing the same trust model.
 
-Không kết luận vendor là nguyên nhân chỉ vì một request đến từ hạ tầng vendor. Cần evidence về identity, request, quyền và trách nhiệm của từng bên.
+Do not blame a vendor solely because a request originated from vendor infrastructure. Evidence on identity, requests, permissions, and each party's responsibilities is required.
 
-## 17. Kiểm tra persistence và đường quay lại
+## 17. Checking persistence and return paths
 
-Containment có thể chặn điểm vào đã biết nhưng attacker có thể còn persistence hoặc một đường truy cập khác.
+Containment may block known entry points while attackers retain persistence or alternative access paths.
 
-Các khu vực cần kiểm tra theo phạm vi sự cố:
+Areas to check within incident scope:
 
-- User và service account mới hoặc thay đổi bất thường.
-- SSH key, authorized key, certificate và API token mới.
-- Scheduled task, cron job, startup item và service.
-- Container image, sidecar, init container và deployment manifest.
-- Cloud access key, role trust, policy và automation.
-- OAuth app, refresh token, webhook và integration.
-- DNS record, proxy, firewall rule và remote access configuration.
-- CI/CD pipeline, runner, build hook và artifact.
-- Backup, snapshot hoặc template có thể khôi phục persistence.
-- Mail forwarding, inbox rule và delegation.
-- Monitoring agent hoặc security tool bị thay đổi.
+- New or unusually altered user and service accounts.
+- New SSH keys, authorized keys, certificates, and API tokens.
+- Scheduled tasks, cron jobs, startup items, and services.
+- Container images, sidecars, init containers, and deployment manifests.
+- Cloud access keys, role trusts, policies, and automation.
+- OAuth apps, refresh tokens, webhooks, and integrations.
+- DNS records, proxies, firewall rules, and remote access configs.
+- CI/CD pipelines, runners, build hooks, and artifacts.
+- Backups, snapshots, or templates capable of restoring persistence.
+- Mail forwarding, inbox rules, and delegation.
+- Modified monitoring agents or security tools.
 
-Sử dụng evidence và phương pháp điều tra đã được phê duyệt. Không thực hiện hành động phá hủy hoặc xóa artifact trước khi nhóm incident response bảo toàn bằng chứng. Sau eradication, retest các đường quay lại để xác minh persistence không còn và không có cơ chế tự tái tạo.
+Use approved evidence and investigative methods. Never perform destructive actions or delete artifacts before the incident response team preserves evidence. Post-eradication, retest return paths to confirm persistence is gone and no self-recreation mechanism remains.
 
-## 18. Đánh giá kiểm soát đã hoạt động và khoảng trống kiểm soát
+## 18. Evaluating effective controls and control gaps
 
-Không chỉ liệt kê những gì thất bại. Cần xác định kiểm soát nào đã giới hạn tác động, phát hiện hành vi hoặc giúp phục hồi.
+Do not list only what failed. Identify which controls limited impact, detected behavior, or aided recovery.
 
-Đánh giá theo từng giai đoạn:
+Evaluate across stages:
 
-| Giai đoạn | Kiểm soát cần xem xét |
+| Stage | Controls to review |
 |---|---|
 | Prevention | Secure configuration, patching, MFA, least privilege, segmentation, input validation. |
-| Detection | EDR, SIEM, cloud audit, anomaly detection, DNS/network monitoring. |
-| Containment | Network isolation, token revocation, account disable, firewall block. |
-| Eradication | Image rebuild, secret rotation, persistence removal, policy correction. |
-| Recovery | Restore validation, integrity check, access review, monitoring tăng cường. |
-| Learning | Asset inventory, threat model, detection rule, runbook và training. |
+| Detection | EDR, SIEM, cloud audits, anomaly detection, DNS/network monitoring. |
+| Containment | Network isolation, token revocation, account disablement, firewall blocking. |
+| Eradication | Image rebuilds, secret rotation, persistence removal, policy corrections. |
+| Recovery | Restore validation, integrity checks, access reviews, heightened monitoring. |
+| Learning | Asset inventory, threat models, detection rules, runbooks, and training. |
 
-Với mỗi kiểm soát, ghi:
+For each control, document:
 
-- Kiểm soát được thiết kế để ngăn hoặc phát hiện điều gì?
-- Nó đã được triển khai trên tài sản nào?
-- Nó có hoạt động tại thời điểm sự cố không?
-- Attacker đã bypass, né tránh hay không chạm tới nó?
-- Evidence nào chứng minh hiệu quả hoặc thất bại?
-- Điều kiện nào khiến kiểm soát không bao phủ?
-- Có thể tăng coverage hoặc cải thiện tín hiệu bằng cách nào?
+- What was the control designed to prevent or detect?
+- On which assets was it deployed?
+- Was it active at the time of the incident?
+- Did the attacker bypass it, evade it, or never touch it?
+- What evidence demonstrates effectiveness or failure?
+- Which conditions prevented coverage?
+- How can coverage or signal quality be improved?
 
-Một kiểm soát không phát cảnh báo có thể do log không được thu thập, parser lỗi, retention thiếu, rule không bao phủ hoặc alert không được triage. Phân biệt các nguyên nhân này để chọn hành động đúng.
+A control failing to alert could stem from uncollected logs, broken parsers, missing retention, uncovered rules, or untriaged alerts. Distinguish these causes to choose the right action.
 
-## 19. Phân tích root cause và contributing factors
+## 19. Analyzing root causes and contributing factors
 
-Root cause analysis cần đi xa hơn việc ghi "server chưa vá" hoặc "người dùng bấm link". Cần tìm điều kiện kỹ thuật và tổ chức khiến sự cố có thể xảy ra và kéo dài.
+Root cause analysis must go deeper than writing "server unpatched" or "user clicked link." Identify technical and organizational conditions that enabled the incident to occur and persist.
 
-Nhóm yếu tố thường gặp:
+Common factor groups:
 
-- Asset không được inventory hoặc không có owner.
-- Exposure tồn tại lâu nhưng không được rà soát.
-- Identity có quyền rộng hoặc credential dùng chung.
-- Trust boundary không rõ hoặc không được enforce.
-- Service nội bộ tin request từ mạng nội bộ.
-- Dependency hoặc image không có quy trình cập nhật.
-- Logging không đủ để nhận diện hành động.
-- Alert không có owner hoặc SLA.
-- Quy trình change không bao phủ DNS, cloud và vendor.
-- Backup hoặc template giữ cấu hình cũ.
-- Exception không có expiry hoặc review.
-- Thiếu test cho đường truy cập phụ.
+- Assets uninventoried or unowned.
+- Long-lived exposures unreviewed.
+- Broadly privileged identities or shared credentials.
+- Unclear or unenforced trust boundaries.
+- Internal services trusting requests from internal networks.
+- Dependencies or images lacking update processes.
+- Insufficient logging to attribute actions.
+- Alerts lacking owners or SLAs.
+- Change processes omitting DNS, cloud, and vendors.
+- Backups or templates retaining old configs.
+- Exceptions without expiry or review.
+- Lack of testing for secondary access paths.
 
-Dùng causal chain để nối điều kiện và kết quả. Tránh dừng ở một yếu tố đơn lẻ nếu evidence cho thấy nhiều điều kiện cùng cần thiết.
+Use causal chains to connect conditions and outcomes. Avoid stopping at one factor when evidence shows multiple conditions were jointly necessary.
 
-Ví dụ: một endpoint admin có thể truy cập từ Internet do security group rộng; endpoint không yêu cầu MFA; service account có quyền đọc nhiều tenant; logging không ghi actor; alert không được tạo vì route không nằm trong inventory. Mỗi yếu tố góp phần tạo ra một phần của attack path.
+For example: an admin endpoint was Internet-reachable due to a broad security group; the endpoint did not enforce MFA; the service account had read rights across tenants; logging omitted the actor; no alert fired because the route was missing from inventory. Each factor contributed part of the attack path.
 
-## 20. Tìm tài sản và đường tấn công tương tự
+## 20. Finding similar assets and attack paths
 
-Một finding trên một asset có thể chỉ là biểu hiện của mẫu cấu hình hoặc quy trình chung.
+A finding on one asset may simply manifest a common configuration pattern or workflow.
 
-Tìm các nhóm tương tự:
+Search for similar groups:
 
-- Cùng image, package, base image hoặc deployment template.
-- Cùng security group, IAM role, trust policy hoặc network segment.
-- Cùng API gateway, framework, middleware hoặc route pattern.
-- Cùng service account, secret hoặc certificate authority.
-- Cùng vendor, SaaS integration hoặc CI/CD runner.
-- Cùng DNS zone, domain registrar hoặc certificate profile.
-- Cùng storage policy, backup configuration hoặc export workflow.
-- Cùng môi trường, region, tenant hoặc business unit.
-- Cùng owner team hoặc quy trình change.
+- Same image, package, base image, or deployment template.
+- Same security group, IAM role, trust policy, or network segment.
+- Same API gateway, framework, middleware, or route pattern.
+- Same service account, secret, or certificate authority.
+- Same vendor, SaaS integration, or CI/CD runner.
+- Same DNS zone, domain registrar, or certificate profile.
+- Same storage policy, backup config, or export workflow.
+- Same environment, region, tenant, or business unit.
+- Same owner team or change workflow.
 
-Dùng stable attribute để xác định phạm vi, không chỉ tìm bằng hostname hoặc tên service. Kết quả tìm kiếm cần được xác minh vì hai tài sản có tên giống nhau có thể khác cấu hình và ownership.
+Use stable attributes to scope, rather than searching solely by hostname or service name. Search results must be verified because identically named assets may differ in config and ownership.
 
-Nếu phát hiện cùng root cause ở asset khác, tạo finding riêng hoặc liên kết theo parent issue tùy hệ thống quản lý. Mỗi asset vẫn cần owner, scope, deadline và evidence retest.
+If the same root cause is found on other assets, create separate findings or link under a parent issue depending on tracking systems. Every asset still needs an owner, scope, deadline, and retest evidence.
 
-## 21. Đánh giá tác động và mức độ ưu tiên
+## 21. Assessing impact and prioritization
 
-Ưu tiên remediation theo khả năng attacker tái sử dụng đường tấn công, mức độ phơi lộ và tác động tới tổ chức.
+Prioritize remediation by how easily attackers can reuse the attack path, exposure level, and organizational impact.
 
-Các yếu tố:
+Factors:
 
-- Internet exposure và khả năng truy cập từ nguồn không tin cậy.
-- Criticality của tài sản và dữ liệu.
-- Quyền của identity hoặc workload liên quan.
-- Khả năng di chuyển ngang và blast radius.
-- Đường truy cập tới control plane hoặc security tooling.
-- Mức độ phổ biến của root cause trên nhiều asset.
-- Credential hoặc key có thể dùng ở nhiều hệ thống.
-- Evidence về exploitation hoặc data access.
-- Khả năng tái tạo cấu hình dễ bị tổn thương.
-- Thời gian tồn tại và mức độ phát hiện hiện tại.
-- Phụ thuộc vendor hoặc thời gian cần phối hợp bên ngoài.
+- Internet exposure and reachability from untrusted sources.
+- Asset and data criticality.
+- Permissions of involved identities or workloads.
+- Lateral movement potential and blast radius.
+- Access paths to control planes or security tooling.
+- Prevalence of the root cause across multiple assets.
+- Credentials or keys usable across multiple systems.
+- Evidence of exploitation or data access.
+- Likelihood of recreating vulnerable configs.
+- Duration of existence and current detection level.
+- Vendor dependencies or external coordination lead time.
 
-Có thể dùng ma trận:
+A matrix can be used:
 
-| Exposure | Impact | Hướng ưu tiên |
+| Exposure | Impact | Priority direction |
 |---|---|---|
-| Public, dễ truy cập | Critical/high | Xử lý khẩn cấp, xác minh containment và tìm asset tương tự. |
-| Internal, có quyền rộng | High | Giới hạn identity, phân đoạn và kiểm tra đường lateral movement. |
-| Limited access, dữ liệu nhạy cảm | High | Kiểm tra authorization, data flow và audit. |
-| Low exposure, impact thấp | Medium/low | Đưa vào backlog có owner, deadline và theo dõi. |
-| Chưa rõ exposure hoặc impact | Unknown | Thu thập evidence nhanh để giảm bất định trước khi hạ ưu tiên. |
+| Public, easily reachable | Critical/high | Handle urgently, verify containment, and locate similar assets. |
+| Internal, broad privileges | High | Restrict identities, segment, and inspect lateral movement paths. |
+| Limited access, sensitive data | High | Inspect authorization, data flows, and audits. |
+| Low exposure, low impact | Medium/low | Place into backlog with owner, deadline, and tracking. |
+| Unclear exposure or impact | Unknown | Collect rapid evidence to reduce uncertainty before lowering priority. |
 
-Không hạ mức độ chỉ vì điểm vào ban đầu đã bị chặn. Các credential, route phụ hoặc bản sao có thể còn tồn tại.
+Do not downgrade severity merely because the initial entry point was blocked. Credentials, secondary routes, or copies may remain.
 
-## 22. Xây dựng remediation plan sau sự cố
+## 22. Building a post-incident remediation plan
 
-Mỗi action cần xử lý một điều kiện cụ thể và có cách xác minh kết quả.
+Each action must address a specific condition and define how results are verified.
 
-Một remediation record nên có:
+A remediation record should contain:
 
-- Finding hoặc review item ID.
-- Mô tả vấn đề và evidence.
-- Asset, owner và phạm vi.
-- Root cause hoặc contributing factor.
-- Action cụ thể.
-- Priority và lý do.
-- Owner thực hiện và reviewer.
-- Due date và dependency.
-- Risk reduction mong đợi.
-- Tiêu chí pass/fail.
-- Evidence cần lưu.
-- Kế hoạch rollback hoặc xử lý gián đoạn.
-- Trạng thái và lịch retest.
+- Finding or review item ID.
+- Issue description and evidence.
+- Asset, owner, and scope.
+- Root cause or contributing factor.
+- Specific action.
+- Priority and rationale.
+- Implementing owner and reviewer.
+- Due date and dependencies.
+- Expected risk reduction.
+- Pass/fail criteria.
+- Evidence to preserve.
+- Rollback or disruption handling plan.
+- Status and retest schedule.
 
-Nhóm action có thể gồm:
+Action groups may include:
 
-- Loại bỏ endpoint hoặc tài sản không còn cần thiết.
-- Vá package, rebuild image và triển khai đầy đủ.
-- Giảm quyền IAM, service account và token scope.
-- Rotate/revoke credential và certificate.
-- Siết firewall, security group và network route.
-- Bổ sung authorization tại service sở hữu tài nguyên.
-- Chặn đường truy cập trực tiếp bỏ qua gateway.
-- Sửa data flow, encryption, storage policy và retention.
-- Cải thiện logging, alert, inventory và ownership.
-- Sửa IaC/template để cấu hình cũ không tái xuất.
-- Cập nhật vendor access và software supply chain controls.
+- Removing unnecessary endpoints or assets.
+- Patching packages, rebuilding images, and completing full rollout.
+- Reducing IAM, service account, and token scopes.
+- Rotating/revoking credentials and certificates.
+- Tightening firewalls, security groups, and network routes.
+- Adding authorization inside resource-owning services.
+- Blocking direct access paths bypassing gateways.
+- Fixing data flows, encryption, storage policies, and retention.
+- Improving logging, alerts, inventory, and ownership.
+- Fixing IaC/templates so old configs do not reappear.
+- Updating vendor access and software supply chain controls.
 
-Tránh action chung chung như "tăng cường bảo mật" hoặc "cải thiện monitoring". Viết rõ thay đổi, tài sản, owner và cách kiểm tra.
+Avoid vague actions like "harden security" or "improve monitoring." Write explicit changes, assets, owners, and test methods.
 
-## 23. Cập nhật inventory, data flow và threat model
+## 23. Updating inventory, data flows, and threat models
 
-Sau review, tài liệu kiến trúc cần phản ánh trạng thái đã được xác minh.
+After review, architecture documentation must reflect the verified state.
 
-Cập nhật:
+Update:
 
-- Asset inventory và ownership.
-- External exposure và service endpoint.
-- Identity inventory, role và trust relationship.
-- Data flow, storage, replication và export.
-- Trust boundary và network segmentation.
-- API catalog và version lifecycle.
-- Cloud account, resource và dependency.
-- Vendor integration và access path.
-- Software component, SBOM và build provenance.
-- Threat model, attack tree và abuse case.
-- Detection coverage và telemetry source.
-- Exception, accepted risk và review date.
+- Asset inventory and ownership.
+- External exposures and service endpoints.
+- Identity inventory, roles, and trust relationships.
+- Data flows, storage, replication, and exports.
+- Trust boundaries and network segmentation.
+- API catalog and version lifecycle.
+- Cloud accounts, resources, and dependencies.
+- Vendor integrations and access paths.
+- Software components, SBOMs, and build provenance.
+- Threat models, attack trees, and abuse cases.
+- Detection coverage and telemetry sources.
+- Exceptions, accepted risks, and review dates.
 
-Mỗi thay đổi nên có ngày, nguồn evidence và owner. Giữ lịch sử để có thể biết sơ đồ trước sự cố khác gì trạng thái sau remediation. Không sửa sơ đồ thành trạng thái lý tưởng nếu chưa triển khai hoặc chưa xác minh.
+Each update should carry date, evidence source, and owner. Preserve history so pre-incident diagrams can be compared against post-remediation state. Never edit diagrams to an idealized state before deployment or verification.
 
-## 24. Cải thiện detection và monitoring
+## 24. Improving detection and monitoring
 
-Một review có giá trị cần chuyển những gì học được thành khả năng phát hiện sớm hơn.
+A worthwhile review converts lessons learned into earlier detection capability.
 
-Các cải tiến có thể gồm:
+Improvements may include:
 
-- Alert khi public exposure thay đổi ngoài change window.
-- Phát hiện DNS record, certificate SAN hoặc subdomain mới.
-- Theo dõi role, group, policy và service account change.
-- Alert khi workload gọi endpoint hoặc resource ngoài baseline.
-- Ghi nhận API action, actor, tenant và resource ID.
-- Theo dõi secret issuance, rotation và revoke.
-- Kiểm tra image digest, package và deployment drift.
-- Phát hiện public storage, snapshot và artifact mới.
-- Bổ sung telemetry cho queue, worker và service-to-service.
-- Cải thiện correlation giữa identity, network và data access.
-- Xác định owner, severity và response runbook cho từng alert.
+- Alerts when public exposure changes outside change windows.
+- Detecting new DNS records, certificate SANs, or subdomains.
+- Tracking role, group, policy, and service account modifications.
+- Alerts when workloads call endpoints or resources outside baseline.
+- Logging API actions, actors, tenants, and resource IDs.
+- Monitoring secret issuance, rotation, and revocation.
+- Checking image digests, packages, and deployment drift.
+- Detecting new public storage, snapshots, and artifacts.
+- Adding telemetry for queues, workers, and service-to-service traffic.
+- Improving correlation across identity, network, and data access.
+- Defining owner, severity, and response runbook for each alert.
 
-Mỗi detection mới cần có nguồn dữ liệu, logic, test case, owner, expected response và giới hạn. Một rule không được kiểm thử có thể tạo false positive hoặc false negative mới.
+Every new detection requires data sources, logic, test cases, owner, expected response, and limitations. Untested rules can introduce new false positives or false negatives.
 
-## 25. Xác minh remediation và kiểm tra không tái diễn
+## 25. Verifying remediation and testing non-recurrence
 
-Khi action được báo hoàn thành, cần xác minh trên tài sản thực tế. Evidence triển khai không tự chứng minh risk reduction.
+Once an action is reported complete, verify on live assets. Deployment evidence does not automatically prove risk reduction.
 
-Retest có thể bao gồm:
+Retests can include:
 
-1. Kiểm tra asset và instance thuộc scope.
-2. Xác minh cấu hình, package, identity hoặc endpoint đã thay đổi.
-3. Kiểm tra đường tấn công gốc không còn hoạt động.
-4. Kiểm tra các đường tương tự và route thay thế.
-5. Kiểm tra credential cũ đã revoke.
-6. Kiểm tra template, image và pipeline không tái tạo cấu hình cũ.
-7. Kiểm tra log và detection rule mới phát tín hiệu đúng.
-8. Chạy negative test và regression test phù hợp.
-9. Ghi evidence, giới hạn và người review.
-10. Cập nhật finding và residual risk.
+1. Checking in-scope assets and instances.
+2. Verifying configurations, packages, identities, or endpoints changed.
+3. Confirming the original attack path no longer works.
+4. Checking similar paths and alternative routes.
+5. Confirming old credentials are revoked.
+6. Verifying templates, images, and pipelines do not recreate old configs.
+7. Testing that logs and new detection rules fire properly.
+8. Running appropriate negative and regression tests.
+9. Recording evidence, limitations, and reviewer.
+10. Updating findings and residual risk.
 
-Nếu một hành động mới chỉ giảm exposure nhưng không loại bỏ nguyên nhân, ghi rõ residual risk và thời hạn. Không đánh dấu action fixed nếu chưa đủ evidence.
+If an action only reduces exposure without eliminating the root cause, explicitly record residual risk and deadlines. Do not mark an action fixed without sufficient evidence.
 
-## 26. Quản lý rủi ro còn lại và ngoại lệ
+## 26. Managing residual risks and exceptions
 
-Một số hệ thống legacy hoặc phụ thuộc vendor không thể thay đổi ngay. Risk acceptance cần được quản lý có thời hạn và điều kiện.
+Some legacy systems or vendor dependencies cannot change immediately. Risk acceptance must be time-bound and conditional.
 
-Record ngoại lệ nên gồm:
+An exception record should include:
 
-- Rủi ro và đường tấn công còn tồn tại.
-- Asset và dữ liệu bị ảnh hưởng.
-- Lý do chưa thể remediation.
-- Compensating control đang áp dụng.
-- Bằng chứng kiểm tra hiệu lực của control.
-- Risk owner và người phê duyệt.
-- Ngày bắt đầu, expiry và review schedule.
-- Điều kiện làm ngoại lệ mất hiệu lực.
-- Kế hoạch chuyển đổi hoặc loại bỏ nguyên nhân.
-- Trigger để mở lại khi threat hoặc exposure thay đổi.
+- Remaining risk and attack path.
+- Affected assets and data.
+- Reason remediation cannot yet occur.
+- Applied compensating controls.
+- Evidence verifying control effectiveness.
+- Risk owner and approver.
+- Start date, expiry, and review schedule.
+- Conditions invalidating the exception.
+- Migration or root cause elimination plan.
+- Triggers to reopen if threats or exposure change.
 
-Không dùng risk acceptance để thay thế remediation lâu dài mà không có quyết định và thời hạn. Khi có evidence mới về exploitation hoặc thay đổi exposure, đánh giá lại ngay.
+Never use risk acceptance to replace long-term remediation without explicit decisions and deadlines. Re-evaluate immediately when new exploitation evidence or exposure changes arise.
 
-## 27. Điều phối review và tránh blame
+## 27. Facilitating reviews and avoiding blame
 
-Review hiệu quả cần sự tham gia của incident response, security engineering, platform, application owner, cloud/network, identity, data owner và vendor management khi liên quan.
+Effective reviews require participation from incident response, security engineering, platform, application owners, cloud/network, identity, data owners, and vendor management as relevant.
 
-Cách điều phối:
+Facilitation practices:
 
-- Chỉ định facilitator và owner cho từng workstream.
-- Dùng timeline và evidence chung có kiểm soát truy cập.
-- Phân biệt facts, hypotheses và unknowns.
-- Ghi bất đồng và bằng chứng cần bổ sung.
-- Tránh đưa dữ liệu nhạy cảm không cần thiết vào biên bản.
-- Xác định action owner có quyền thực hiện thay đổi.
-- Escalate khi action phụ thuộc nhiều nhóm hoặc vendor.
-- Theo dõi blocker và quyết định có thời hạn.
-- Ghi nhận kiểm soát đã hoạt động tốt để duy trì.
-- Tập trung vào cải thiện hệ thống, quyền hạn, công cụ và quy trình.
+- Designate a facilitator and owners per workstream.
+- Use a shared, access-controlled timeline and evidence base.
+- Separate facts, hypotheses, and unknowns.
+- Record disagreements and supplemental evidence needed.
+- Avoid placing unnecessary sensitive data in meeting notes.
+- Identify action owners holding authority to implement changes.
+- Escalate when actions span multiple teams or vendors.
+- Track blockers and time-bound decisions.
+- Acknowledge controls that performed well so they are maintained.
+- Focus on improving systems, permissions, tooling, and processes.
 
-Không dùng review để gán lỗi cá nhân dựa trên một alert bị bỏ qua hoặc một change thiếu thông tin nếu chưa hiểu bối cảnh, trách nhiệm và thiết kế kiểm soát. Mục tiêu là xây dựng điều kiện để lỗi tương tự khó xảy ra và dễ được phát hiện hơn.
+Never use reviews to assign personal blame for a missed alert or an under-documented change without understanding context, responsibilities, and control design. The aim is building conditions where similar errors are harder to make and easier to catch.
 
-## 28. Chỉ số theo dõi sau incident review
+## 28. Post-incident review tracking metrics
 
-Đo lường nên tập trung vào thay đổi thực tế của bề mặt tấn công và khả năng kiểm soát, không chỉ số lượng action đóng.
+Measurements should focus on tangible changes to the attack surface and control effectiveness, not merely closed action counts.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Review coverage | Tỷ lệ asset và trust boundary trong scope đã được rà soát. |
-| Unknown asset count | Số tài sản mới hoặc chưa có owner được phát hiện. |
-| Exposure reduction | Số endpoint, port hoặc quyền công khai được loại bỏ/giới hạn. |
-| Privilege reduction | Mức giảm quyền rộng hoặc credential dùng chung. |
-| Attack path closure | Tỷ lệ đường tấn công đã có evidence xác minh bị chặn. |
-| Remediation aging | Thời gian action mở theo mức ưu tiên. |
-| Retest pass rate | Tỷ lệ remediation đạt tiêu chí retest. |
-| Recurrence rate | Tỷ lệ root cause hoặc cấu hình dễ bị tổn thương tái xuất. |
-| Detection coverage | Tỷ lệ tài sản/luồng quan trọng có telemetry và alert phù hợp. |
-| Evidence completeness | Tỷ lệ finding có evidence, owner và decision đầy đủ. |
-| Exception aging | Thời gian ngoại lệ còn hiệu lực và quá hạn review. |
-| Time to detect | Thời gian từ hành vi liên quan đến detection hợp lệ. |
+| Review coverage | Percentage of in-scope assets and trust boundaries reviewed. |
+| Unknown asset count | Number of newly discovered or unowned assets uncovered. |
+| Exposure reduction | Number of public endpoints, ports, or permissions eliminated/restricted. |
+| Privilege reduction | Reduction in broad privileges or shared credentials. |
+| Attack path closure | Percentage of attack paths with evidence confirming blockage. |
+| Remediation aging | Open duration of actions by priority. |
+| Retest pass rate | Percentage of remediations passing retest criteria. |
+| Recurrence rate | Rate at which root causes or vulnerable configs reappear. |
+| Detection coverage | Percentage of critical assets/flows with appropriate telemetry and alerts. |
+| Evidence completeness | Percentage of findings with complete evidence, owner, and decisions. |
+| Exception aging | Active exception duration and overdue reviews. |
+| Time to detect | Time from relevant behavior to valid detection. |
 
-Báo cáo theo asset class, owner, root cause và loại kiểm soát. Không coi một action được đánh dấu done là bằng chứng risk reduction nếu chưa có retest.
+Report by asset class, owner, root cause, and control type. Never treat an action marked done as proof of risk reduction without retesting.
 
-## 29. Tình huống thực hành: API bị lạm dụng để truy cập dữ liệu tenant khác
+## 29. Practical scenario: API abused to access another tenant's data
 
-Một nền tảng SaaS phát hiện user của tenant A đọc được tài liệu thuộc tenant B bằng cách thay document ID. Incident response xác nhận request đã đi qua API Gateway, Document Service truy vấn storage bằng service identity có quyền đọc toàn bộ bucket. Audit log ở storage không giữ actor ban đầu. Export Worker cũng dùng cùng quyền service.
+A SaaS platform discovers a user in tenant A read documents belonging to tenant B by altering the document ID. Incident response confirms requests passed through the API Gateway, and the Document Service queried storage using a service identity permitted to read the entire bucket. Storage audit logs did not retain the original actor. The Export Worker also used the same service identity.
 
-### 29.1. Dựng lại đường tấn công
+### 29.1. Reconstructing the attack path
 
-- Điểm vào là API endpoint có thể truy cập từ Internet.
-- Authentication xác minh user nhưng Document Service không kiểm tra ownership của từng document.
-- Service identity có quyền đọc toàn bộ bucket.
-- Export Worker nhận document ID từ queue và dùng cùng quyền rộng.
-- Storage log chỉ ghi service identity, không liên kết đầy đủ với initiating user.
-- Một số API version cũ vẫn dùng cùng data access library.
+- Entry point is an Internet-reachable API endpoint.
+- Authentication verifies the user, yet Document Service fails to check per-document ownership.
+- Service identity holds read access across the entire bucket.
+- Export Worker pulls document IDs from a queue using the same broad permissions.
+- Storage logs record only the service identity, without full linkage to the initiating user.
+- Older API versions still use the same data access library.
 
-### 29.2. Rà soát bề mặt liên quan
+### 29.2. Reviewing related surfaces
 
-Tìm tất cả endpoint đọc document, attachment, preview, history và export. Kiểm tra mọi tenant, API version, worker, region, cache và storage bucket. Xác định service account nào có quyền tương tự, token nào có thể truy cập bucket và liệu có đường gọi trực tiếp storage.
+Locate all endpoints reading documents, attachments, previews, history, and exports. Inspect all tenants, API versions, workers, regions, caches, and storage buckets. Identify which service accounts hold similar permissions, which tokens can access the bucket, and whether direct storage call paths exist.
 
-### 29.3. Remediation và xác minh
+### 29.3. Remediation and verification
 
-- Bổ sung object-level authorization trong Document Service.
-- Giới hạn storage access theo service và prefix/tenant khi kiến trúc cho phép.
-- Tách identity cho Document Service và Export Worker.
-- Gắn actor, tenant và correlation context vào job; xác minh lại tại consumer.
-- Bảo vệ API version cũ và gỡ route không còn hỗ trợ.
-- Kiểm tra cache, signed URL và file export đã phát hành.
-- Cập nhật audit để liên kết actor ban đầu với workload.
-- Retest positive và cross-tenant negative case trên mọi route và worker.
-- Quét các service khác dùng cùng identity hoặc library.
+- Add object-level authorization inside Document Service.
+- Restrict storage access by service and prefix/tenant where architecture allows.
+- Separate identities for Document Service and Export Worker.
+- Attach actor, tenant, and correlation context to jobs; re-verify at consumers.
+- Secure older API versions and remove unsupported routes.
+- Check caches, signed URLs, and already-issued export files.
+- Update auditing to link the originating actor with workload actions.
+- Retest positive and cross-tenant negative cases across all routes and workers.
+- Scan other services using the same identity or library.
 
-Closure chỉ được xem xét khi đường truy cập chéo tenant đã bị chặn trên toàn bộ scope và evidence chứng minh các workload đang chạy policy mới.
+Closure is considered only when cross-tenant access paths are blocked across the entire scope and evidence proves workloads run the new policies.
 
-## 30. Tình huống thực hành: credential vendor bị lạm dụng
+## 30. Practical scenario: vendor credential abused
 
-Một tài khoản hỗ trợ của nhà cung cấp bị sử dụng ngoài lịch bảo trì. Tài khoản có quyền remote access tới một network segment chứa hệ thống quản trị. Incident response đã disable account và chặn phiên kết nối.
+A vendor support account is used outside maintenance windows. The account has remote access rights to a network segment housing administrative systems. Incident response disabled the account and terminated the session.
 
-Review cần xác định:
+The review must determine:
 
-- Account được cấp cho cá nhân hay dùng chung.
-- MFA, session expiry và approval có được enforce không.
-- Vendor có thể truy cập những host và port nào.
-- Credential hoặc certificate có được dùng ở hệ thống khác không.
-- Có session, API token hoặc key khác còn hiệu lực không.
-- Log có ghi actor, device, source IP và hành động không.
-- Tài khoản có thể được cấp lại tự động qua identity sync không.
-- Các vendor khác có cùng cấu hình và quyền tương tự không.
+- Whether the account was assigned to an individual or shared.
+- Whether MFA, session expiry, and approval were enforced.
+- Which hosts and ports the vendor could reach.
+- Whether credentials or certificates were used on other systems.
+- Whether other sessions, API tokens, or keys remain valid.
+- Whether logs capture actor, device, source IP, and actions.
+- Whether the account could be automatically re-provisioned via identity sync.
+- Whether other vendors share the same configuration and permissions.
 
-Action có thể gồm chuyển sang named identity, JIT access, MFA, approval theo ticket, giới hạn host/port, session recording phù hợp, expiry tự động và review vendor access định kỳ. Retest cần xác minh account cũ không còn truy cập, đường cấp lại đã được kiểm soát và các vendor account tương tự đã được rà soát.
+Actions may include switching to named identities, JIT access, MFA, ticket-based approval, host/port restrictions, appropriate session recording, automatic expiry, and periodic vendor access reviews. Retesting must verify the old account no longer has access, re-provisioning paths are controlled, and similar vendor accounts have been reviewed.
 
-## 31. Checklist thực hiện Post-incident attack surface review
+## 31. Post-incident attack surface review checklist
 
-### Chuẩn bị
+### Preparation
 
-- [ ] Containment và yêu cầu bảo toàn evidence đã được phối hợp.
-- [ ] Incident scope, time window và owner được xác định.
-- [ ] Evidence register có nguồn, thời gian, integrity và giới hạn.
-- [ ] Facts, hypotheses và unknowns được phân biệt.
-- [ ] Nhóm tham gia và người điều phối được chỉ định.
+- [ ] Containment and evidence preservation requirements coordinated.
+- [ ] Incident scope, time window, and owner defined.
+- [ ] Evidence register contains source, time, integrity, and limitations.
+- [ ] Facts, hypotheses, and unknowns distinguished.
+- [ ] Participants and facilitator designated.
 
-### Phân tích bề mặt tấn công
+### Attack surface analysis
 
-- [ ] Timeline được dựng từ nhiều nguồn và chuẩn hóa thời gian.
-- [ ] Asset bị tác động và asset liên quan được kiểm kê.
-- [ ] Điểm vào, route, port và endpoint được xác định.
-- [ ] Identity, credential, role và trust relationship được rà soát.
-- [ ] Privilege escalation và lateral movement được phân tích.
-- [ ] Data flow, storage, replication và trust boundary được kiểm tra.
-- [ ] Cloud, network, application, endpoint và vendor surface được rà soát.
-- [ ] Persistence và đường quay lại được kiểm tra.
-- [ ] Asset tương tự và cấu hình tái sử dụng được tìm kiếm.
+- [ ] Timeline built from multiple sources with normalized timestamps.
+- [ ] Impacted and related assets inventoried.
+- [ ] Entry points, routes, ports, and endpoints identified.
+- [ ] Identities, credentials, roles, and trust relationships reviewed.
+- [ ] Privilege escalation and lateral movement analyzed.
+- [ ] Data flows, storage, replication, and trust boundaries inspected.
+- [ ] Cloud, network, application, endpoint, and vendor surfaces reviewed.
+- [ ] Persistence and return paths checked.
+- [ ] Similar assets and reused configurations searched.
 
-### Cải thiện và xác minh
+### Improvement and verification
 
-- [ ] Root cause và contributing factors có evidence.
-- [ ] Kiểm soát hiệu quả và control gap được ghi nhận.
-- [ ] Remediation có owner, priority, deadline và pass/fail criteria.
-- [ ] Inventory, data flow, threat model và detection được cập nhật.
-- [ ] Credential, policy, template và image liên quan được xử lý.
-- [ ] Retest bao phủ đường tấn công gốc và đường tương tự.
-- [ ] Residual risk và exception có owner, expiry và review.
-- [ ] Evidence closure được lưu và có thể kiểm toán.
-- [ ] Recurrence monitoring và action tracking được thiết lập.
+- [ ] Root causes and contributing factors backed by evidence.
+- [ ] Effective controls and control gaps documented.
+- [ ] Remediation has owner, priority, deadline, and pass/fail criteria.
+- [ ] Inventory, data flows, threat model, and detections updated.
+- [ ] Related credentials, policies, templates, and images handled.
+- [ ] Retesting covers original and similar attack paths.
+- [ ] Residual risks and exceptions have owners, expiry, and reviews.
+- [ ] Closure evidence preserved and auditable.
+- [ ] Recurrence monitoring and action tracking established.
 
-## 32. Tiêu chí hoàn thành
+## 32. Completion criteria
 
-Một post-incident attack surface review đạt chất lượng khi có thể chứng minh:
+A post-incident attack surface review meets quality standards when it demonstrates:
 
-- Phạm vi review và giới hạn evidence được ghi rõ.
-- Timeline có nguồn và độ tin cậy cho từng sự kiện quan trọng.
-- Tài sản, điểm vào, identity, data flow và trust boundary liên quan đã được kiểm kê.
-- Attack path được dựng từ evidence và phân biệt facts với giả thuyết.
-- Root cause và contributing factors giải thích được vì sao sự cố xảy ra hoặc kéo dài.
-- Các tài sản và đường tấn công tương tự đã được đánh giá.
-- Kiểm soát hiệu quả, control gap và detection gap được ghi nhận.
-- Remediation có owner, priority, deadline và tiêu chí xác minh.
-- Inventory, kiến trúc, threat model và monitoring được cập nhật theo trạng thái thực tế.
-- Credential và đường persistence liên quan đã được xử lý và xác minh.
-- Retest chứng minh các đường tấn công trong scope đã được đóng hoặc giảm rủi ro theo quyết định có thẩm quyền.
-- Residual risk và exception có thời hạn, owner và lịch review.
-- Có action tracking và recurrence monitoring sau khi review kết thúc.
+- Review scope and evidence limitations are clearly documented.
+- Timeline cites sources and confidence levels for each key event.
+- Related assets, entry points, identities, data flows, and trust boundaries are inventoried.
+- Attack paths are built from evidence, separating facts from hypotheses.
+- Root causes and contributing factors explain why the incident occurred or persisted.
+- Similar assets and attack paths have been assessed.
+- Effective controls, control gaps, and detection gaps are documented.
+- Remediation has owners, priorities, deadlines, and verification criteria.
+- Inventory, architecture, threat models, and monitoring are updated to reflect reality.
+- Related credentials and persistence paths are handled and verified.
+- Retesting proves in-scope attack paths are closed or risk-reduced under authorized decisions.
+- Residual risks and exceptions have deadlines, owners, and review schedules.
+- Action tracking and recurrence monitoring exist after review completion.
 
-Nếu evidence chưa đủ để xác định một đường tấn công hoặc kết luận root cause, ghi rõ unknown và hành động thu thập bổ sung. Không biến giả thuyết thành kết luận chỉ để hoàn tất báo cáo.
+If evidence is insufficient to establish an attack path or conclude a root cause, clearly record unknowns and supplemental collection actions. Never turn hypotheses into conclusions just to finish a report.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Post-incident review:** hoạt động rà soát sau sự cố để xác định nguyên nhân và cải thiện hệ thống.
-- **Attack surface:** tập hợp tài sản, điểm vào và đường tương tác có thể bị lợi dụng.
-- **Attack path:** chuỗi điều kiện và hành động dẫn từ điểm tiếp cận tới tài sản hoặc tác động mục tiêu.
-- **Initial access:** điểm hoặc phương thức attacker dùng để có quyền truy cập ban đầu.
-- **Lateral movement:** di chuyển từ một hệ thống hoặc danh tính sang hệ thống khác.
-- **Privilege escalation:** tăng quyền vượt mức được cấp ban đầu.
-- **Persistence:** cơ chế giúp attacker duy trì hoặc khôi phục quyền truy cập.
-- **Trust boundary:** ranh giới nơi danh tính, dữ liệu hoặc quyền cần được xác minh.
-- **Data flow:** đường dữ liệu đi qua các thành phần và ranh giới của hệ thống.
-- **Contributing factor:** điều kiện góp phần làm sự cố xảy ra hoặc tăng tác động.
-- **Root cause:** nguyên nhân gốc cần xử lý để giảm khả năng tái diễn.
-- **Evidence register:** danh mục evidence có nguồn, thời gian, integrity và giới hạn.
-- **Containment:** hành động giới hạn phạm vi hoặc tác động của sự cố.
-- **Eradication:** loại bỏ nguyên nhân, persistence hoặc thành phần độc hại.
-- **Residual risk:** rủi ro còn lại sau các biện pháp xử lý.
-- **Recurrence:** sự cố hoặc điều kiện dễ bị tổn thương tái xuất.
-
+- **Post-incident review:** post-incident examination to determine causes and improve systems.
+- **Attack surface:** set of assets, entry points, and interaction paths that can be exploited.
+- **Attack path:** sequence of conditions and actions leading from an access point to a target asset or impact.
+- **Initial access:** point or method an attacker uses to gain initial access.
+- **Lateral movement:** moving from one system or identity to another.
+- **Privilege escalation:** gaining privileges beyond those originally granted.
+- **Persistence:** mechanism enabling an attacker to maintain or regain access.
+- **Trust boundary:** boundary where identity, data, or permissions must be verified.
+- **Data flow:** path data takes across system components and boundaries.
+- **Contributing factor:** condition contributing to an incident occurring or escalating impact.
+- **Root cause:** underlying cause requiring remediation to reduce recurrence likelihood.
+- **Evidence register:** catalog of evidence with source, time, integrity, and limitations.
+- **Containment:** action limiting incident scope or impact.
+- **Eradication:** removing root causes, persistence, or malicious components.
+- **Residual risk:** risk remaining after treatment measures.
+- **Recurrence:** reappearance of an incident or vulnerable condition.

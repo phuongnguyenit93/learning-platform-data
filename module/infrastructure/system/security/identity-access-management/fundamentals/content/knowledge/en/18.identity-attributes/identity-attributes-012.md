@@ -1,248 +1,248 @@
 # Attribute freshness
 
-## 1. Độ mới của thuộc tính là gì?
+## 1. What is attribute freshness?
 
-**Attribute freshness** là mức độ mà một giá trị thuộc tính còn đủ mới để được sử dụng cho **một quyết định cụ thể**. Câu hỏi không chỉ là “giá trị này có chữ ký hợp lệ không?” mà còn là:
+**Attribute freshness** is the degree to which an attribute value remains recent enough to be used for **a specific decision**. The question is not only "does this value have a valid signature?" but also:
 
-> Nguồn có thẩm quyền đã xác nhận giá trị này vào lúc nào, nó có thể đã thay đổi từ đó đến nay không, và quyết định hiện tại chấp nhận độ trễ bao nhiêu?
+> When did the authoritative source confirm this value, could it have changed since then, and how much lag does the current decision tolerate?
 
-Trong IAM, những thuộc tính như trạng thái tài khoản, membership tenant, vai trò, nhóm, thiết bị tuân thủ hay quyền đặc biệt có thể thay đổi trong khi phiên đăng nhập vẫn tồn tại.
+In IAM, attributes such as account state, tenant membership, roles, groups, device compliance, or special permissions can change while a login session still exists.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00: Alice có quyền EXPORT_CUSTOMER_DATA.
-09:05: Quản trị viên thu hồi quyền.
-09:06: Alice gọi API xuất dữ liệu bằng một credential còn hạn.
+09:00: Alice holds permission EXPORT_CUSTOMER_DATA.
+09:05: Administrator revokes the permission.
+09:06: Alice calls the data-export API with an unexpired credential.
 ~~~
 
-Nếu API chỉ kiểm tra credential chưa hết hạn rồi dùng quyền từ snapshot lúc 09:00, quyết định có thể dựa trên dữ liệu cũ.
+If the API only verifies that the credential is unexpired and reads permissions from the 09:00 snapshot, the decision may rely on stale data.
 
-Độ mới là một điều kiện đầu vào của phân quyền. Một thuộc tính đủ mới vẫn có thể dẫn đến `DENY`, chẳng hạn trạng thái tài khoản mới nhất là `DISABLED`. Ngược lại, một giá trị có nội dung cho phép nhưng đã quá cũ không nhất thiết còn được dùng để cho phép.
+Freshness is an input condition to authorization. A sufficiently fresh attribute can still result in `DENY`, such as when the latest account state is `DISABLED`. Conversely, a value whose content allows access yet is too stale must no longer be used to permit.
 
-Trong nền tảng IAM, chủ đề này liên quan trực tiếp đến vòng đời quyền, MFA, phiên, SSO, OAuth/OIDC, cấp phát tài khoản, workload identity và kiểm toán. Người học cần biết dữ liệu quyền đi qua những lớp nào và thời điểm nào thực sự quyết định việc thực thi.
+In an IAM platform, this topic connects directly to permission lifecycles, MFA, sessions, SSO, OAuth/OIDC, account provisioning, workload identity, and auditing. Learners must understand which layers permission data passes through and which point in time actually governs enforcement.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt độ mới của thuộc tính, tuổi token và thời điểm xác thực.
-- Xác định các mốc thời gian, nguồn có thẩm quyền và độ trễ liên quan.
-- Thiết kế hợp đồng freshness cho từng thuộc tính và hành động.
-- Tính thời hạn tái sử dụng mà không vô tình làm mới bằng chứng cũ.
-- Phối hợp TTL, version, sự kiện thu hồi và kiểm tra tại thời điểm sử dụng.
-- Kiểm thử tình huống dữ liệu cũ, mất kết nối và cập nhật đến sai thứ tự.
+- Distinguish attribute freshness, token age, and authentication time.
+- Identify relevant timestamps, authoritative sources, and lag points.
+- Design freshness contracts per attribute and action.
+- Compute reuse deadlines without accidentally refreshing old evidence.
+- Combine TTLs, versions, revocation events, and time-of-use checks.
+- Test stale data, disconnections, and out-of-order updates.
 
-## 2. Đúng nguồn, toàn vẹn và đủ mới là các yêu cầu khác nhau
+## 2. Right source, integrity, and freshness are distinct requirements
 
-| Yêu cầu | Câu hỏi | Ví dụ lỗi |
+| Requirement | Question | Error example |
 | --- | --- | --- |
-| Toàn vẹn | Giá trị có bị sửa trên đường truyền/lưu trữ không? | Client sửa `role` trong JSON |
-| Nguồn có thẩm quyền | Nguồn này có quyền xác nhận thuộc tính không? | Hồ sơ tự sửa được dùng để quyết định vai trò |
-| Đúng phạm vi | Giá trị áp dụng cho đúng subject, tenant và tài nguyên không? | Dùng role tenant A cho tenant B |
-| Độ mới | Bằng chứng còn nằm trong mức tuổi được chấp nhận không? | Dùng membership đã bị thu hồi |
-| Hiệu lực nghiệp vụ | Giá trị đã bắt đầu hoặc đã hết hiệu lực chưa? | Dùng quyền tạm thời sau thời điểm kết thúc |
-| Tính nhất quán | Những thuộc tính được kết hợp có tạo thành trạng thái hợp lệ không? | Ghép role mới với trạng thái tài khoản cũ |
+| Integrity | Was the value altered in transit or storage? | Client modifies `role` in JSON |
+| Authoritative source | Does this source have authority to confirm the attribute? | Self-editable profile used to decide roles |
+| Right scope | Does the value apply to the right subject, tenant, and resource? | Using tenant A role for tenant B |
+| Freshness | Is evidence still within the accepted age limit? | Using a revoked membership |
+| Business validity | Has the value started or already expired? | Using temporary permission after its end time |
+| Consistency | Do combined attributes form a valid logical state? | Combining new role with stale account state |
 
-Chữ ký hợp lệ có thể bảo vệ một snapshot cũ nguyên vẹn. Đọc dữ liệu qua TLS có thể xác nhận đúng server nhưng server đó vẫn đang dùng bản sao chưa đồng bộ.
+A valid signature can preserve an old snapshot intact. Reading data over TLS confirms the server, yet that server may still be reading an unsynchronized replica.
 
-Vì vậy, cần xác minh đúng nguồn và đúng phạm vi trước khi tuổi dữ liệu có ý nghĩa. Không thể dùng một timestamp rất mới do client tự đặt để chứng minh quyền mới.
+Therefore, verify the right source and scope before data age becomes meaningful. Never use a very recent client-set timestamp to prove fresh permissions.
 
-Đồng thời, “mới” không đồng nghĩa “đúng với thế giới thực”. Nếu dữ liệu nhân sự chưa được cập nhật sau khi nhân viên nghỉ việc, việc đọc cơ sở dữ liệu ngay bây giờ chỉ xác nhận trạng thái đang được lưu tại nguồn đó.
+At the same time, "fresh" does not mean "accurate to the real world." If HR data has not been updated after an employee leaves, querying the database right now only confirms the state currently stored in that source.
 
-## 3. Những chiếc đồng hồ không được đánh đồng
+## 3. Clocks that must not be equated
 
-### 3.1. Các mốc thời gian thường gặp
+### 3.1. Common timestamps
 
-Tên trường dưới đây là cách đặt tên minh họa, không phải schema chung của một chuẩn:
+The field names below are illustrative naming, not a universal schema of any standard:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| `effectiveAt` | Khi thay đổi có hiệu lực theo nghiệp vụ |
-| `sourceUpdatedAt` | Khi nguồn ghi nhận việc thay đổi giá trị |
-| `authorityCheckedAt` | Khi giá trị được xác nhận bằng một phép đọc/đánh giá có ý nghĩa tại nguồn có thẩm quyền |
-| `fetchedAt` | Khi một thành phần lấy được bản biểu diễn |
-| `cachedAt` | Khi bản biểu diễn được đưa vào cache |
-| `tokenIssuedAt` | Khi token được cấp |
-| `authenticatedAt` | Khi người dùng được xác thực theo cơ chế tương ứng |
-| `decidedAt` | Khi policy đưa ra quyết định |
-| `enforcedAt` | Khi hành động được thực thi |
-| `validUntil` | Khi giá trị hoặc bằng chứng hết hiệu lực theo hợp đồng |
+| `effectiveAt` | When a change takes business effect |
+| `sourceUpdatedAt` | When the source recorded a value change |
+| `authorityCheckedAt` | When the value was confirmed by a meaningful read/evaluation at the authoritative source |
+| `fetchedAt` | When a component retrieved the representation |
+| `cachedAt` | When the representation was placed into cache |
+| `tokenIssuedAt` | When the token was issued |
+| `authenticatedAt` | When the user authenticated under the corresponding mechanism |
+| `decidedAt` | When policy made the decision |
+| `enforcedAt` | When the action was enforced |
+| `validUntil` | When the value or evidence expires per contract |
 
-Các mốc này có thể gần nhau, nhưng không được tự thay thế cho nhau.
+These timestamps may be close together, yet they must not substitute for one another.
 
-### 3.2. Cập nhật lần cuối không phải xác nhận lần cuối
+### 3.2. Last updated is not last confirmed
 
-Một thuộc tính `department = FINANCE` có thể không thay đổi trong nhiều năm. Nếu nguồn có thẩm quyền vừa được kiểm tra và vẫn xác nhận giá trị đó, dữ liệu có thể đủ mới cho quyết định.
+An attribute `department = FINANCE` may stay unchanged for years. If the authoritative source was just checked and still confirms that value, the data can be fresh enough for a decision.
 
-Ngược lại, hồ sơ người dùng vừa đổi tên hiển thị không chứng minh role và membership trong hồ sơ đó vừa được kiểm tra lại từ nguồn gốc.
+Conversely, a user profile whose display name was just updated does not prove roles and memberships inside that profile were just re-checked against their origin source.
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
 lastChangedAt:
-    Giá trị thay đổi lần cuối khi nào?
+    When did the value last change?
 
 lastAuthoritativelyCheckedAt:
-    Lần gần nhất có đủ bằng chứng rằng giá trị đang đúng
-    theo hợp đồng nguồn là khi nào?
+    When was there last sufficient evidence that the value is accurate
+    per the source contract?
 ~~~
 
-Không nên dùng tuổi từ `lastChangedAt` làm tiêu chí duy nhất để loại bỏ mọi thuộc tính lâu không đổi.
+Do not use age since `lastChangedAt` as the sole criterion to reject every infrequently changing attribute.
 
-### 3.3. Fetch mới từ cache cũ không làm dữ liệu mới
+### 3.3. A fresh fetch from a stale cache does not make data fresh
 
 ~~~text
-Nguồn gốc -> bản sao đồng bộ -> broker danh tính -> API -> cache quyền
+Origin source -> synced replica -> identity broker -> API -> permission cache
 ~~~
 
-Nếu API vừa nhận dữ liệu từ broker nhưng broker đang dùng bản sao cũ, `fetchedAt = now` chỉ mô tả thời điểm API nhận dữ liệu.
+If the API just received data from the broker while the broker used a stale replica, `fetchedAt = now` describes only when the API received the payload.
 
-Không được thực hiện:
+Never do:
 
 ~~~text
-Đọc bản cache cũ.
-Gán lại checkedAt = now.
-Coi giá trị đủ mới thêm một chu kỳ nữa.
+Read stale cache entry.
+Reset checkedAt = now.
+Treat value as fresh for another cycle.
 ~~~
 
-Đó là việc kéo dài tuổi bằng chứng mà không có xác nhận mới. Nếu mọi lớp đều làm như vậy, dữ liệu có thể được giữ quá lâu mà từng cache riêng lẻ vẫn có vẻ “vừa cập nhật”.
+That extends evidence age without new confirmation. If every layer does that, data can stay alive far too long while each individual cache still looks "just updated."
 
-## 4. Token, xác thực lại và freshness thuộc tính
+## 4. Tokens, re-authentication, and attribute freshness
 
-### 4.1. `iat` và `exp` mô tả token
+### 4.1. `iat` and `exp` describe the token
 
-RFC 7519 định nghĩa `iat` là thời điểm JWT được cấp và `exp` là thời điểm hết hạn xử lý token. Hai claim này không định nghĩa thời điểm mọi thuộc tính bên trong được đọc lại từ nguồn gốc. [Nguồn: RFC 7519, mục 4.1.4 và 4.1.6](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4).
+RFC 7519 defines `iat` as when a JWT was issued and `exp` as its expiration time for token processing. Those two claims do not define when every attribute inside was re-read from its origin source. [Source: RFC 7519, Sections 4.1.4 and 4.1.6](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4).
 
-Một token vừa được cấp có thể chứa:
+A freshly issued token may contain:
 
 ~~~text
 tokenIssuedAt = 09:10
-role = ADMIN, được lấy từ snapshot lúc 08:40
+role = ADMIN, taken from a snapshot at 08:40
 ~~~
 
-Tuổi token là một phút vào 09:11, nhưng bằng chứng về role đã có tuổi 31 phút nếu 08:40 là mốc xác nhận có ý nghĩa.
+Token age is one minute at 09:11, yet role evidence is already 31 minutes old if 08:40 was the meaningful confirmation timestamp.
 
-Token ngắn hạn có thể giới hạn khoảng tái sử dụng snapshot trong một thiết kế phù hợp. Nó không tự giải quyết độ trễ nguồn, quy trình cấp lại dùng dữ liệu cũ hoặc các cache nằm sau bước xác minh token.
+Short-lived tokens can bound snapshot reuse in a suitable design. They do not automatically fix source lag, re-issuance flows reading stale data, or caches sitting behind token verification.
 
-### 4.2. `auth_time` không phải thời điểm mọi quyền được làm mới
+### 4.2. `auth_time` is not when all permissions were refreshed
 
-Trong OpenID Connect, `max_age` giới hạn thời gian kể từ lần người dùng được xác thực tích cực; khi dùng tham số này, ID token trả về phải có `auth_time`. Đây là cơ chế về tuổi của việc xác thực. [Nguồn: OpenID Connect Core, mục 3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+In OpenID Connect, `max_age` bounds the time since the user was actively authenticated; when using this parameter, the returned ID token must include `auth_time`. This is a mechanism about authentication age. [Source: OpenID Connect Core, Section 3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Một lần xác thực lại hoặc hoàn tất MFA giúp cung cấp bằng chứng về người đang hiện diện và mức bảo đảm tương ứng. Nó không tự chứng minh rằng quyền xuất dữ liệu chưa bị thu hồi, nếu policy vẫn đọc role từ snapshot cũ.
+Re-authenticating or completing MFA provides evidence about who is present and the corresponding assurance level. It does not prove data-export permission was not revoked if policy still reads roles from an old snapshot.
 
-Nếu hành động cần cả xác thực gần đây và quyền mới, cần kiểm tra riêng hai điều kiện:
+If an action needs both recent authentication and fresh permissions, check both conditions separately:
 
 ~~~text
-authentication_age đủ nhỏ
-AND authorization_attributes đủ mới
-AND nội dung policy cho phép hành động
+authentication_age is sufficiently small
+AND authorization_attributes are sufficiently fresh
+AND policy content permits the action
 ~~~
 
-### 4.3. Refresh token không phải lệnh “refresh mọi thuộc tính”
+### 4.3. A refresh token is not a "refresh all attributes" command
 
-Dùng refresh token có thể tạo access token mới theo hợp đồng của authorization server. Việc authorization server đọc lại nguồn quyền nào, sử dụng cache nào và áp dụng chính sách nào là đặc tính triển khai cần được biết.
+Using a refresh token can produce a new access token per the authorization server's contract. Which permission sources the authorization server re-reads, which caches it uses, and which policies it applies are implementation properties you must know.
 
-Không được suy ra:
+Never infer:
 
 ~~~text
-access token mới -> membership mới nhất ở mọi hệ thống
+new access token -> latest memberships across all systems
 ~~~
 
-Tương tự, gọi UserInfo hoặc một API hồ sơ ngay bây giờ chỉ cung cấp dữ liệu theo ngữ nghĩa và độ mới mà endpoint đó thực sự bảo đảm. Thời điểm nhận response không chứng minh mọi nguồn phía sau đã đồng bộ.
+Similarly, calling UserInfo or a profile API right now supplies data only with the semantics and freshness that endpoint actually guarantees. Response receipt time does not prove all upstream sources are synchronized.
 
-## 5. Định nghĩa freshness theo thuộc tính và hành động
+## 5. Defining freshness by attribute and action
 
-### 5.1. Không có một TTL phù hợp cho mọi dữ liệu
+### 5.1. No single TTL fits all data
 
-Tên hiển thị, trạng thái tài khoản, quyền quản trị và tình trạng thiết bị có mức thay đổi và hậu quả khác nhau.
+Display names, account states, admin permissions, and device posture have different change rates and consequences.
 
-Một nhóm phát triển có thể thiết kế bảng như sau:
+A development team might design a table like:
 
-| Thuộc tính | Hành động | Yêu cầu trong ví dụ |
+| Attribute | Action | Requirement in example |
 | --- | --- | --- |
-| `displayName` | Hiển thị lời chào | Chấp nhận snapshot dài hơn |
-| `membershipState` | Đọc tài liệu tenant | Có giới hạn tuổi và xử lý thu hồi |
-| `exportPermission` | Xuất dữ liệu khách hàng | Giới hạn tuổi ngắn hơn, kiểm tra gần bước tạo kết quả |
-| `deviceCompliance` | Truy cập dữ liệu nhạy cảm | Kiểm tra theo bằng chứng từ nguồn đánh giá thiết bị |
-| `privilegedGrant` | Thao tác quản trị | Ràng buộc thời hạn grant và quy tắc kiểm tra hiện tại |
+| `displayName` | Show greeting | Accepts longer-lived snapshot |
+| `membershipState` | Read tenant documents | Bounded age and revocation handling |
+| `exportPermission` | Export customer data | Shorter age bound; check near result generation |
+| `deviceCompliance` | Access sensitive data | Check per evidence from device evaluation source |
+| `privilegedGrant` | Administrative action | Grant expiration bound and current-check rules |
 
-Bảng chỉ minh họa cách phân loại. Giá trị thời gian cụ thể phải xuất phát từ yêu cầu nghiệp vụ, độ trễ nguồn và bảo đảm hệ thống thực sự đạt được.
+This table only illustrates categorization. Specific durations must derive from business needs, source lag, and guarantees the system actually achieves.
 
-Đặt TTL rất ngắn cho một bản sao vốn chậm nhiều giờ không tạo ra dữ liệu gần thời gian thực.
+Setting a tiny TTL on a replica that lags by hours does not produce near-real-time data.
 
-### 5.2. Hợp đồng freshness cần trả lời đủ câu hỏi
+### 5.2. Freshness contracts must answer all questions
 
-Với từng thuộc tính dùng để cho phép, có thể ghi rõ:
+For each attribute used to grant access, specify:
 
 ~~~text
-Tên thuộc tính và ý nghĩa:
-    membershipState trong application tenant
+Attribute name and semantics:
+    membershipState in application tenant
 
-Khóa phạm vi:
+Scope key:
     tenantId + subjectId + membership generation
 
-Nguồn có thẩm quyền:
+Authoritative source:
     membership service
 
-Phép xác nhận:
-    đọc trạng thái theo hợp đồng nhất quán đã chọn
+Confirmation operation:
+    read status under chosen consistency contract
 
-Tuổi tối đa được chấp nhận:
-    theo hành động đang xét
+Maximum acceptable age:
+    per evaluated action
 
-Độ trễ phía nguồn và bất định thời gian:
-    giới hạn đã biết, không phải ước lượng tùy ý
+Upstream source lag and timing uncertainty:
+    known bounds, not arbitrary guesses
 
-Thời hạn nghiệp vụ:
-    validFrom, validUntil nếu có
+Business validity interval:
+    validFrom, validUntil if any
 
-Làm mới:
-    lấy lại bằng chứng từ nguồn phù hợp
+Refresh:
+    re-fetch evidence from appropriate source
 
-Khi không làm mới được:
-    dừng, yêu cầu thử lại hoặc dùng ngoại lệ đã được định nghĩa
+When refresh fails:
+    halt, ask to retry, or use defined exception
 
-Thu hồi:
-    sự kiện, version, kiểm tra hiện tại và độ trễ hiệu lực
+Revocation:
+    events, versions, current checks, and effective latency
 
 Audit:
-    nguồn, thời điểm xác nhận, version và thời hạn sử dụng
+    source, confirmation time, version, and usage deadline
 ~~~
 
-Một cờ `fresh=true` không đủ nếu không có phạm vi, chính sách và mốc thời gian để diễn giải.
+A `fresh=true` flag is insufficient without scope, policy, and timestamps to interpret it.
 
-### 5.3. Độ mới có thể là một kết quả trung gian
+### 5.3. Freshness can be an intermediate outcome
 
-Một thành phần lấy dữ liệu thuộc tính có thể cung cấp bằng chứng cho bộ quyết định policy. Có thể phân biệt:
+An attribute-fetching component can supply evidence to a policy decision point. Distinguish:
 
 ~~~text
 FRESH:
-    Đủ điều kiện thời gian theo rule đang dùng.
+    Meets timing conditions under active rule.
 
 REFRESH_REQUIRED:
-    Cần lấy bằng chứng mới trước khi xét cho phép.
+    Need fresh evidence before evaluating allow.
 
 INVALID / UNTRUSTED:
-    Không thể dùng bằng chứng này theo hợp đồng.
+    Cannot use this evidence per contract.
 
 DENY:
-    Nội dung policy không cho phép hành động.
+    Policy content does not permit the action.
 ~~~
 
-`FRESH` chưa phải `ALLOW`. Đổi `membershipState` từ `ACTIVE` sang `REVOKED` rồi đọc lại sẽ tạo ra dữ liệu mới nhưng phải làm hành động bị từ chối.
+`FRESH` is not `ALLOW` yet. Changing `membershipState` from `ACTIVE` to `REVOKED` and re-reading produces fresh data that must cause the action to be denied.
 
-## 6. Tính thời hạn sử dụng mà không đặt lại tuổi bằng chứng
+## 6. Computing usage deadlines without resetting evidence age
 
-### 6.1. Một mô hình tính minh họa
+### 6.1. An illustrative calculation model
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
-- `t_check`: mốc xác nhận có ý nghĩa được truyền cùng bằng chứng.
-- `B`: ngân sách tuổi tối đa cho thuộc tính ở hành động hiện tại.
-- `L`: giới hạn độ trễ nguồn phía trước chưa được phản ánh trong `t_check`.
-- `U`: bất định đồng hồ mà policy dự phòng theo hướng thận trọng.
-- `t_business_end`: thời điểm hết hiệu lực nghiệp vụ của bằng chứng.
+- `t_check`: meaningful confirmation timestamp carried with the evidence.
+- `B`: maximum age budget for the attribute in the current action.
+- `L`: upstream source lag bound not already reflected in `t_check`.
+- `U`: clock uncertainty reserved conservatively by policy.
+- `t_business_end`: business expiration timestamp of the evidence.
 
-Có thể chọn:
+One can choose:
 
 ~~~text
 freshness_deadline = t_check + B - L - U
@@ -253,97 +253,97 @@ usable_until = min(
 )
 ~~~
 
-Theo hợp đồng của ví dụ, bằng chứng chỉ được dùng khi:
+Under the example's contract, evidence may only be used when:
 
 ~~~text
 now < usable_until
 ~~~
 
-Các điều kiện khác như đúng nguồn, đúng subject/tenant, chưa bị vô hiệu hóa và đã đến thời điểm bắt đầu hiệu lực vẫn cần được kiểm tra.
+Other conditions such as right source, right subject/tenant, non-revocation, and having reached start validity still need checking.
 
-`L` phải dựa trên mô hình nguồn thực tế. Không trừ cùng một độ trễ hai lần nếu `t_check` đã mô tả mốc quan sát tại nguồn gốc. Ngược lại, không gán `L = 0` chỉ vì không biết độ trễ.
+`L` must be grounded in the real source model. Do not subtract the same lag twice if `t_check` already captures observation at the origin source. Conversely, never set `L = 0` simply because lag is unknown.
 
-Nếu không có giới hạn đáng tin cậy cho độ trễ nguồn, không thể dùng công thức này để tuyên bố một giới hạn cứng về độ mới so với nguồn gốc hoặc thế giới thực.
+Without a reliable bound on upstream lag, you cannot use this formula to claim a hard freshness bound relative to the origin source or real world.
 
-### 6.2. Ví dụ số
+### 6.2. Numeric example
 
-Giả sử đây là các giá trị do hệ thống minh họa đã xác lập:
+Suppose these values were established by the illustrative system:
 
 ~~~text
 t_check        = 09:00:00
-B              = 120 giây
-L              = 20 giây
-U              = 5 giây
+B              = 120 seconds
+L              = 20 seconds
+U              = 5 seconds
 t_business_end = 09:10:00
 ~~~
 
-Khi đó:
+Then:
 
 ~~~text
 freshness_deadline = 09:01:35
 usable_until       = 09:01:35
 ~~~
 
-Ở 09:01:34, điều kiện thời gian còn đạt. Tại đúng 09:01:35, nó không còn đạt theo quy tắc nửa mở đã chọn.
+At 09:01:34, the timing condition still passes. At exactly 09:01:35, it fails under the chosen half-open rule.
 
-Nếu quyền tạm thời hết hiệu lực lúc 09:01:00, `usable_until` phải là 09:01:00 dù dữ liệu vẫn chưa vượt ngân sách tuổi.
+If a temporary permission expires at 09:01:00, `usable_until` must be 09:01:00 even though the data has not exceeded its age budget.
 
-Những con số này chỉ phục vụ bài toán minh họa, không phải khuyến nghị TTL cho mọi hệ thống IAM.
+These numbers serve only this illustrative exercise, not TTL recommendations for all IAM systems.
 
-### 6.3. Không cộng “clock skew” tùy ý để kéo dài quyền
+### 6.3. Do not add arbitrary "clock skew" to extend access
 
-Sai lệch đồng hồ phải được xử lý theo hợp đồng thời gian. Không nên tự thêm một khoảng dung sai ở từng tầng rồi vô tình kéo dài thời hạn qua nhiều tầng.
+Clock skew must be handled per a timing contract. Avoid adding a tolerance margin at each layer and accidentally stretching lifetimes across multiple layers.
 
-Ví dụ của bài dự phòng `U` bằng cách rút ngắn thời hạn. Nó cũng từ chối timestamp xác nhận nằm trong tương lai so với đồng hồ kiểm tra. Hệ thống khác có thể có quy tắc riêng, nhưng phải biết quy tắc đó ảnh hưởng thế nào đến bảo đảm.
+This lesson's example reserves `U` by tightening deadlines. It also rejects confirmation timestamps lying in the future relative to the checking clock. Other systems may have different rules, yet they must understand how those rules impact guarantees.
 
-Một timestamp thay đổi giữa các máy không tự tạo ra thứ tự toàn cục cho các sự kiện. Version hoặc thứ tự stream cũng cần ngữ nghĩa riêng.
+Timestamps varying across machines do not automatically establish a global event ordering. Versions or stream sequences also need their own semantics.
 
-## 7. Cache nhiều tầng có thể cộng dồn độ trễ
+## 7. Multi-tier caches can accumulate lag
 
-Giả sử role ở nguồn bị thu hồi lúc 09:00:00:
-
-~~~text
-Broker giữ cache role cũ thêm gần 60 giây.
-09:00:59: Broker cấp token mới từ cache cũ.
-Token đó có thời hạn 5 phút.
-API chỉ dùng role trong token đến lúc token hết hạn.
-~~~
-
-Nếu không có cơ chế chặn khác, snapshot quyền cũ có thể còn được chấp nhận gần đến 09:05:59. Việc token có thời hạn năm phút không đồng nghĩa thu hồi được áp dụng trong năm phút kể từ thay đổi ở nguồn.
-
-Với một chuỗi xử lý nối tiếp, giới hạn trễ có thể cần tính đến:
+Suppose a role at the source is revoked at 09:00:00:
 
 ~~~text
-Độ trễ phát hiện thay đổi tại nguồn
-+ độ trễ đồng bộ
-+ thời gian còn tái sử dụng snapshot ở tầng cấp credential
-+ thời gian tái sử dụng tại tầng nhận
-+ độ trễ thực thi hoặc vô hiệu hóa
-+ phần bất định liên quan
+Broker keeps stale role cache for nearly 60 seconds.
+09:00:59: Broker issues a new token from the stale cache.
+That token has a 5-minute lifetime.
+API only uses the role inside the token until token expiration.
 ~~~
 
-Không phải mọi kiến trúc đều cộng các số theo cách này. Một kiểm tra chặn độc lập có thể rút ngắn cửa sổ; nhiều nhánh khác nhau có thể có đường chậm khác nhau. Cần phân tích đúng đường thực thi của hành động, không chỉ đọc TTL ở một lớp.
+Without another blocking control, the stale permission snapshot can still be accepted nearly until 09:05:59. A five-minute token lifetime does not mean revocation applies within five minutes of the source change.
 
-Một nguyên tắc hữu ích là truyền mốc xác nhận hoặc deadline của bằng chứng thay vì chỉ truyền thời điểm copy:
+For a serial processing chain, lag bounds may need to account for:
 
 ~~~text
-Cache A xác nhận bằng chứng dùng được đến 09:01:35.
-Cache B nhận lúc 09:01:20.
-Cache B chỉ còn tối đa 15 giây theo deadline đó,
-không được bắt đầu lại một TTL 120 giây.
+Source change detection lag
++ synchronization lag
++ snapshot reuse time at credential-issuance layer
++ reuse time at receiving layer
++ enforcement or invalidation lag
++ related clock/processing uncertainty
 ~~~
 
-Nếu một lớp thật sự xác nhận lại với nguồn theo hợp đồng, nó có thể tạo bằng chứng mới. Việc chỉ nạp lại cùng một snapshot không đáp ứng điều kiện đó.
+Not every architecture adds numbers identically. An independent blocking check can shorten the window; parallel branches may have different slow paths. Analyze the action's actual execution path rather than reading one layer's TTL.
 
-## 8. Ví dụ Java: đánh giá độ mới của một bằng chứng
+A helpful principle is propagating the confirmation timestamp or evidence deadline rather than only the copy timestamp:
 
-### 8.1. Phạm vi của ví dụ
+~~~text
+Cache A confirms evidence usable until 09:01:35.
+Cache B receives it at 09:01:20.
+Cache B has at most 15 seconds left under that deadline;
+it must not start a fresh 120-second TTL.
+~~~
 
-Đoạn mã Java 17 sau đánh giá điều kiện thời gian cho một thuộc tính, chẳng hạn `membershipState`. Nó áp dụng mô hình ngân sách ở phần trước.
+If a layer genuinely re-confirms with the source per contract, it can produce fresh evidence. Merely reloading the exact same snapshot does not meet that requirement.
 
-Dữ liệu đầu vào phải được tạo bởi adapter server sau khi nguồn, kênh truyền và nội dung bằng chứng đã được xác minh. So sánh một chuỗi `sourceId` không tự xác thực nguồn; đó chỉ là kiểm tra nguồn đã xác minh có phù hợp rule đang dùng không.
+## 8. Java example: evaluating freshness of an evidence record
 
-`upstreamLagBound` là giới hạn mà adapter có cơ sở để xác nhận. Nếu không biết giới hạn này thì chưa có đủ bằng chứng cho mô hình, không tự điền số không.
+### 8.1. Scope of the example
+
+The Java 17 snippet below evaluates timing conditions for an attribute such as `membershipState`. It applies the budget model from the previous section.
+
+Inputs must be constructed by a server adapter after source, transport channel, and evidence content have been verified. Comparing a `sourceId` string does not authenticate the source; it only checks whether an already-verified source matches the active rule.
+
+`upstreamLagBound` is a bound the adapter has a basis to confirm. If that bound is unknown, there is insufficient evidence for the model; never fill in zero.
 
 ~~~java
 import java.time.DateTimeException;
@@ -488,254 +488,254 @@ final class AttributeFreshness {
 }
 ~~~
 
-### 8.2. Cách sử dụng kết quả
+### 8.2. How to use the outcome
 
-Một luồng xét quyền có thể là:
+An authorization flow might be:
 
 ~~~text
 assessment = assess(evidence, expectedScope, rule, serverNow)
 
-Nếu assessment không phải FRESH:
-    làm mới theo hợp đồng hoặc dừng hành động.
+If assessment is not FRESH:
+    refresh per contract or halt the action.
 
-Nếu assessment là FRESH:
-    tiếp tục kiểm tra nội dung thuộc tính và policy.
+If assessment is FRESH:
+    proceed to evaluate attribute content and policy.
 
-Ví dụ:
-    membershipState phải là ACTIVE;
-    permission phải bao gồm hành động;
-    tenant và tài nguyên phải phù hợp.
+Example:
+    membershipState must be ACTIVE;
+    permissions must include the action;
+    tenant and resource must match.
 ~~~
 
-`value = REVOKED` có thể có assessment `FRESH`. Đây là bằng chứng mới cho một kết quả từ chối.
+`value = REVOKED` can have an assessment of `FRESH`. That is fresh evidence for a deny decision.
 
-Không nhận `now` từ request của client. Trong ứng dụng thật, thời gian nên đến từ đồng hồ server được truyền vào thành phần đánh giá; có thể dùng `Clock` để kiểm thử các ranh giới mà không cần chờ thời gian thực.
+Never accept `now` from a client request. In real applications, time must come from a server clock injected into the evaluator; a `Clock` can be used to test boundaries without sleeping in real time.
 
-Các constructor chỉ kiểm tra một phần cấu trúc tối thiểu. Adapter còn cần kiểm tra schema, ý nghĩa thuộc tính, định danh và cơ chế bảo vệ dữ liệu theo hợp đồng thật.
+Constructors enforce only minimal structural checks. Adapters still need to validate schemas, attribute semantics, identifiers, and data protections per real contracts.
 
-### 8.3. Những bảo đảm không nằm trong hàm
+### 8.3. Guarantees not included in the function
 
-Hàm chưa xác minh token, không đọc lại nguồn, không kiểm tra version hiện tại và không khóa một membership khỏi thay đổi đồng thời. Nó chỉ đánh giá bằng chứng theo rule và thời gian đã truyền vào.
+The function does not verify tokens, re-read sources, check current versions, or lock a membership against concurrent modification. It only evaluates evidence against rules and the supplied timestamp.
 
-Ngay cả khi assessment vừa trả `FRESH`, membership vẫn có thể bị thu hồi sau đó. Nhu cầu chặn thao tác đang chạy phải được giải quyết ở cơ chế thực thi, không thể suy ra từ phép tính timestamp.
+Even when `assess` just returned `FRESH`, membership can be revoked immediately afterward. Requirements to block in-flight operations must be addressed in enforcement mechanisms rather than inferred from timestamp math.
 
-Ví dụ không biểu diễn yêu cầu “không cho phép bất kỳ độ trễ nào” bằng `maxAge = 0`. Một yêu cầu nhất quán mạnh cần mô tả điểm kiểm tra, nguồn đọc và thứ tự với lệnh thu hồi; đặt TTL bằng không không tự tạo ra bảo đảm đó.
+The example does not represent "zero lag allowed" via `maxAge = 0`. A strong-consistency requirement must specify checkpoints, read sources, and ordering relative to revocations; setting TTL to zero does not create that guarantee by itself.
 
-## 9. Các cách lấy thuộc tính và giới hạn của chúng
+## 9. Ways to fetch attributes and their limitations
 
-### 9.1. Snapshot trong credential
+### 9.1. Snapshots in credentials
 
-Ưu điểm là giảm số lần gọi nguồn và hỗ trợ xác minh cục bộ. Đổi lại, snapshot có thể tiếp tục tồn tại sau khi dữ liệu gốc thay đổi.
+The benefit is reducing source calls and enabling local verification. The tradeoff is that snapshots can outlive changes to origin data.
 
-Phù hợp hay không phụ thuộc tuổi được chấp nhận, cơ chế thu hồi và hành động. Nếu dùng snapshot, cần biết mốc xác nhận có ý nghĩa hoặc bảo đảm nguồn khi snapshot được tạo; không tự dùng `iat` thay thế.
+Suitability depends on accepted age, revocation mechanisms, and the action. If using snapshots, know the meaningful confirmation time or source guarantee when the snapshot was built; never substitute `iat`.
 
-### 9.2. Đọc theo yêu cầu
+### 9.2. On-demand reads
 
-API hoặc bộ cung cấp thuộc tính có thể đọc trạng thái từ nguồn trước quyết định. Cách này giảm phụ thuộc vào snapshot lâu sống, nhưng còn phụ thuộc:
+APIs or attribute providers can read status from the source before deciding. This reduces reliance on long-lived snapshots, yet still depends on:
 
-- Nguồn đọc là authority hay replica.
-- Mức nhất quán và độ trễ của nguồn.
-- Cache trong client, broker hoặc dịch vụ nguồn.
-- Hành vi khi nguồn không truy cập được.
+- Whether the read target is the authority or a replica.
+- Consistency level and source lag.
+- Caches in clients, brokers, or source services.
+- Behavior when the source is unreachable.
 
-Một lệnh gọi qua mạng ở mỗi request không có nghĩa mỗi request đọc được trạng thái mới nhất đã commit tại nguồn gốc.
+Making a network call on every request does not mean every request reads the latest committed state at the origin source.
 
 ### 9.3. OAuth introspection
 
-OAuth introspection cho resource server hỏi authorization server về trạng thái `active` và metadata của token. RFC 7662 cho phép cache nhưng nêu rõ đánh đổi về độ mới; response có `exp` không được cache vượt mốc đó. [Nguồn: RFC 7662, mục 2.2 và 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
+OAuth introspection lets resource servers ask the authorization server about `active` status and token metadata. RFC 7662 allows caching while noting freshness tradeoffs; responses with `exp` must not be cached past that point. [Source: RFC 7662, Sections 2.2 and 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
 
-`active = true` không tự nói rằng mọi role vừa được truy vấn lại từ nguồn nhân sự. Phải biết server tính trạng thái và metadata bằng nguồn nào. Nếu nó chỉ xác minh token rồi trả claim gốc, việc gọi endpoint không tự làm mới claim đó.
+`active = true` does not imply all roles were just re-queried from HR. You must know how the server computes status and metadata. If it merely verifies the token and echoes original claims, calling the endpoint does not refresh those claims.
 
-### 9.4. Đồng bộ hoặc nhận sự kiện thay đổi
+### 9.4. Syncing or receiving change events
 
-Ứng dụng có thể duy trì bản sao thuộc tính bằng đồng bộ định kỳ hoặc sự kiện. Cách này hỗ trợ giảm độ trễ mà không đọc authority cho mọi request.
+Applications can maintain an attribute replica via periodic sync or events. This lowers latency without querying the authority on every request.
 
-Nhưng cần biết dữ liệu đã được đồng bộ đến đâu, sự kiện có bị mất không, và bản sao có bị phân kỳ không. Đồng bộ là một đường truyền dữ liệu có trạng thái, không phải lời bảo đảm mặc định rằng mọi replica luôn mới.
+Yet you must know how current the sync is, whether events can drop, and whether replicas can diverge. Synchronization is a stateful data pipeline, not an automatic guarantee that every replica is always fresh.
 
-Có thể kết hợp snapshot có tuổi giới hạn, sự kiện vô hiệu hóa nhanh và đối soát để phát hiện sự kiện bị bỏ sót.
+You can combine bounded-age snapshots, fast invalidation events, and reconciliation to catch missed events.
 
-## 10. Metadata SCIM không phải xác nhận mới cho từng thuộc tính
+## 10. SCIM metadata is not per-attribute fresh confirmation
 
-SCIM định nghĩa `meta.lastModified` là thời điểm gần nhất chi tiết resource được cập nhật tại service provider. `meta.version` liên quan đến entity-tag và cơ chế versioning của resource. [Nguồn: RFC 7643, mục 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+SCIM defines `meta.lastModified` as the most recent time a resource's details were updated at the service provider. `meta.version` relates to entity-tags and resource versioning mechanisms. [Source: RFC 7643, Section 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-Điều đó không tự biến `meta.lastModified` thành thời điểm nguồn nhân sự vừa xác nhận mọi thuộc tính. Một thay đổi trên hồ sơ có thể không liên quan đến role hoặc membership đang xét.
+That does not automatically make `meta.lastModified` the time HR just confirmed every attribute. A profile edit might be unrelated to the role or membership under evaluation.
 
-Không nên coi một entity-tag bất kỳ là số nguyên tăng dần. Nếu thiết kế cần thứ tự sự kiện hoặc authorization epoch, cần trường có hợp đồng phù hợp; không so sánh từ điển hai ETag để đoán bản nào mới hơn.
+Do not treat an arbitrary entity-tag as a monotonically increasing integer. If a design needs event ordering or authorization epochs, use a field with an appropriate contract; never compare two ETags lexicographically to guess which is newer.
 
-Ví dụ về dữ liệu nội bộ do ứng dụng tự định nghĩa:
+Example of custom internal data defined by an application:
 
 ~~~text
 value = ACTIVE
-sourceResourceVersion = một định danh phiên bản opaque
-authorityCheckedAt = mốc xác nhận theo hợp đồng adapter
-localReceivedAt = mốc ứng dụng nhận dữ liệu
+sourceResourceVersion = an opaque version identifier
+authorityCheckedAt = confirmation time per adapter contract
+localReceivedAt = when application received data
 ~~~
 
-Các trường bổ sung phải có nguồn gốc rõ ràng. Không tự gán `authorityCheckedAt = localReceivedAt` nếu adapter chỉ nhận một bản sao không biết độ trễ.
+Additional fields must have clear provenance. Never set `authorityCheckedAt = localReceivedAt` if the adapter only received a replica of unknown lag.
 
-## 11. Sự kiện thu hồi, version và thứ tự cập nhật
+## 11. Revocation events, versions, and update ordering
 
-### 11.1. Sự kiện giúp rút ngắn cửa sổ, nhưng vẫn cần xử lý lỗi
+### 11.1. Events shrink windows, yet still need error handling
 
-Giả sử:
+Suppose:
 
 ~~~text
 membership(Alice, T-A), version 41: ACTIVE
 membership(Alice, T-A), version 42: REVOKED
 ~~~
 
-Khi sự kiện version 42 tới, ứng dụng có thể cập nhật bản sao, vô hiệu hóa cache và ngừng chấp nhận snapshot cũ theo policy.
+When the version 42 event arrives, the application can update its replica, invalidate caches, and stop accepting old snapshots per policy.
 
-Version phải có phạm vi và thứ tự được định nghĩa. Một số tăng dần theo membership không nhất thiết so sánh được với số của membership khác hoặc nguồn khác.
+Versions need a defined scope and ordering. A monotonically increasing number per membership is not necessarily comparable with numbers for another membership or another source.
 
-### 11.2. Sự kiện đến sai thứ tự không được khôi phục quyền cũ
-
-~~~text
-Nhận version 42: REVOKED.
-Sau đó nhận lại version 41: ACTIVE.
-~~~
-
-Nếu xử lý theo “response tới sau thắng”, trạng thái cũ có thể ghi đè trạng thái thu hồi.
-
-Một thiết kế có version tăng dần có thể cập nhật có điều kiện:
+### 11.2. Out-of-order events must not restore old permissions
 
 ~~~text
-Chỉ áp dụng sự kiện nếu version mới hơn
-version đã chấp nhận cho đúng subject + tenant + generation.
+Receive version 42: REVOKED.
+Later receive version 41: ACTIVE.
 ~~~
 
-Nếu xảy ra khoảng trống version hoặc nguồn không bảo đảm chuỗi đầy đủ, consumer cần hành vi phù hợp như lấy snapshot hiện tại hoặc đối soát. Không suy ra rằng thiếu sự kiện nghĩa là không có thay đổi.
+If handled with "last response wins," old state can overwrite revocation.
 
-### 11.3. Xóa và tạo lại cần tránh hồi sinh bằng chứng cũ
-
-Nếu membership được xóa rồi tạo mới với version quay về `1`, credential của membership trước có thể bị hiểu sai.
-
-Có thể cần định danh thế hệ membership, authorization epoch hoặc cơ chế không tái sử dụng định danh/phiên bản theo cách gây nhập nhằng.
-
-Một dấu thu hồi hoặc watermark phải sống đủ lâu để chặn các snapshot cũ mà hệ thống vẫn có thể chấp nhận. Xóa dấu thu hồi quá sớm có thể làm credential chưa hết hạn hoạt động lại nếu đường kiểm tra mặc định cho phép.
-
-### 11.4. “Có số version” chưa đủ để biết hiện tại
-
-Token có `membershipVersion = 41` chỉ giúp phát hiện cũ nếu bên nhận biết version hiện tại đáng tin cậy là bao nhiêu.
-
-Nếu bên nhận đang cache version 41 trong khi authority đã ở 42, phép so sánh vẫn trả “khớp”. Cơ chế cấp và làm mới watermark/version phải có bảo đảm độ mới riêng.
-
-Cần kiểm tra thứ tự ghi dữ liệu, phát sự kiện, consumer và cache. Nếu thay đổi đã commit nhưng sự kiện không được phát, chỉ có TTL hoặc đối soát không nhất thiết đáp ứng yêu cầu thu hồi nhanh.
-
-## 12. Freshness của nhiều thuộc tính và quyết định được cache
-
-### 12.1. Thời hạn quyết định phụ thuộc mọi bằng chứng cần thiết
-
-Giả sử một quyết định xuất dữ liệu cần:
+A design with monotonically increasing versions can update conditionally:
 
 ~~~text
-membershipState dùng được đến 09:01:35
-exportPermission dùng được đến 09:01:10
-deviceCompliance dùng được đến 09:00:50
-credential dùng được đến 09:05:00
+Apply event only if version is newer than
+the version already accepted for that exact subject + tenant + generation.
 ~~~
 
-Nếu không có xác nhận mới, quyết định `ALLOW` không được tái sử dụng vượt 09:00:50.
+If a version gap occurs or the source does not guarantee complete sequences, consumers need appropriate behavior such as fetching the current snapshot or reconciling. Never infer from a missing event that nothing changed.
 
-Có thể mô hình hóa:
+### 11.3. Delete and recreate must avoid resurrecting old evidence
+
+If a membership is deleted and recreated with version resetting to `1`, credentials from the prior membership can be misinterpreted.
+
+Membership generation IDs, authorization epochs, or non-ambiguous identifier/version policies may be needed.
+
+A revocation marker or watermark must live long enough to block old snapshots the system might still accept. Expiring revocation markers too early can let unexpired credentials work again if the default check path allows it.
+
+### 11.4. "Having a version number" is not enough to know current state
+
+A token with `membershipVersion = 41` helps detect staleness only if the receiver knows what the trustworthy current version is.
+
+If the receiver caches version 41 while the authority is already at 42, the comparison still returns "match." Mechanisms supplying and refreshing watermarks/versions need their own freshness guarantees.
+
+Verify the sequence of data writes, event emissions, consumers, and caches. If a change committed while the event failed to emit, TTL or reconciliation alone may not meet fast revocation requirements.
+
+## 12. Freshness of multiple attributes and cached decisions
+
+### 12.1. Decision deadlines depend on all required evidence
+
+Suppose an export decision needs:
+
+~~~text
+membershipState usable until 09:01:35
+exportPermission usable until 09:01:10
+deviceCompliance usable until 09:00:50
+credential usable until 09:05:00
+~~~
+
+Without fresh confirmation, the `ALLOW` decision must not be reused past 09:00:50.
+
+This can be modeled as:
 
 ~~~text
 decision_usable_until = min(
-    thời hạn các thuộc tính cần thiết,
-    thời hạn credential,
-    thời hạn grant nghiệp vụ,
-    thời hạn tái sử dụng policy/quyết định
+    deadlines of required attributes,
+    credential deadline,
+    business grant deadline,
+    policy/decision reuse limit
 )
 ~~~
 
-Công thức chỉ giới hạn thời gian. Cache key và điều kiện vô hiệu hóa còn cần phản ánh subject, tenant, action, resource, version policy và dữ liệu thực sự ảnh hưởng quyết định.
+This formula bounds only time. Cache keys and invalidation conditions must also reflect subject, tenant, action, resource, policy version, and data actually affecting the decision.
 
-### 12.2. Mới riêng lẻ chưa chắc nhất quán khi kết hợp
+### 12.2. Individually fresh may not be consistent when combined
 
-Giả sử một thay đổi nghiệp vụ vừa:
+Suppose a business change just:
 
 ~~~text
-Chuyển người dùng khỏi nhóm A.
-Thu hồi grant do nhóm A cấp.
+Removed user from group A.
+Revoked grant produced by group A.
 ~~~
 
-Nếu policy đọc membership cũ nhưng grant mới hoặc ngược lại, nó có thể kết hợp các phần không cùng một trạng thái logic.
+If policy reads old membership with new grant or vice versa, it may combine parts that never belonged to the same logical state.
 
-Tùy yêu cầu, có thể cần snapshot chung, revision vector, transaction trong cùng nguồn hoặc đọc lại các điều kiện liên quan. Không giả định mọi thuộc tính có timestamp gần nhau thì chắc chắn nhất quán.
+Depending on requirements, you may need joint snapshots, revision vectors, intra-source transactions, or re-reading related conditions. Never assume attributes with close timestamps are guaranteed consistent.
 
-Cũng không thể dùng một số version toàn cục giả định khi dữ liệu đến từ nhiều nguồn không có cơ chế phối hợp đó.
+Nor can you use a hypothetical global version number when data comes from multiple sources without such coordination.
 
-### 12.3. Cache từ chối cũng có tác động
+### 12.3. Caching denials also has impact
 
-Cache `DENY` quá lâu có thể làm người vừa được cấp quyền tiếp tục bị chặn. Đây chủ yếu là vấn đề khả dụng và tính đúng chức năng, trong khi cache `ALLOW` sau thu hồi có thể làm lộ quyền.
+Caching `DENY` too long can keep a newly authorized user blocked. This is primarily an availability and correctness issue, whereas caching `ALLOW` after revocation can leak permissions.
 
-Không nên dùng chung một chính sách thời gian một cách máy móc cho mọi kết quả. Cache `DENY` cũng cần đúng phạm vi, không được làm sai quyền của tenant hoặc subject khác.
+Do not mechanically apply the exact same timing policy to every outcome. `DENY` caches also need proper scoping so they do not break permissions for other tenants or subjects.
 
-## 13. Khi không làm mới được: biểu diễn đúng trạng thái
+## 13. When refresh fails: represent state accurately
 
-Các tình huống sau cần được phân biệt:
+The following situations must be distinguished:
 
-| Kết quả lấy thuộc tính | Ý nghĩa |
+| Attribute fetch outcome | Meaning |
 | --- | --- |
-| Nguồn xác nhận membership `REVOKED` | Có dữ liệu cho một quyết định từ chối |
-| Không có membership theo hợp đồng nguồn | Không có quan hệ cho phép tương ứng |
-| Timeout khi gọi nguồn | Chưa xác định được trạng thái hiện tại |
-| Bản cache đã quá hạn | Có snapshot cũ nhưng không đủ mới cho rule này |
-| Response sai schema hoặc sai phạm vi | Không có bằng chứng hợp lệ cho yêu cầu |
-| Nguồn chỉ đưa tuổi dữ liệu không rõ | Không đủ cơ sở khẳng định giới hạn freshness |
+| Source confirms membership `REVOKED` | Facts exist for a deny decision |
+| No membership per source contract | No corresponding allow relationship |
+| Timeout calling source | Current state unknown |
+| Cache entry expired | Old snapshot exists but not fresh enough for this rule |
+| Malformed schema or wrong-scope response | No valid evidence for request |
+| Source provides unclear data age | Insufficient basis to assert freshness bound |
 
-Không ghi đè trạng thái thật thành `ACTIVE` hoặc `REVOKED` chỉ vì request gọi nguồn thất bại.
+Never overwrite real state to `ACTIVE` or `REVOKED` just because a source request failed.
 
-Với hành động cần bằng chứng mới, luồng có thể dừng và trả lỗi phù hợp để thử lại. Hành động không được thực hiện thành công chỉ vì hệ thống đang thiếu thông tin.
+For actions needing fresh evidence, the flow can halt and return an appropriate retryable error. Actions must not succeed simply because the system lacks information.
 
-Một số sản phẩm có thể định nghĩa cho phép dùng dữ liệu cũ có giới hạn đối với chức năng ít nhạy cảm. Nếu chọn điều đó, cần phạm vi, thời hạn tuyệt đối và điều kiện rõ ràng; không dùng ngoại lệ cho mọi hành động hoặc gia hạn vô tận khi nguồn tiếp tục lỗi.
+Some products may define bounded stale-data usage for low-sensitivity functions. If choosing that, specify explicit scope, absolute time caps, and conditions; never allow exceptions for every action or extend indefinitely while the source keeps failing.
 
-`Stale-while-revalidate` có thể phù hợp cho thông tin hiển thị. Với dữ liệu dùng để cấp quyền, trả snapshot cũ trước rồi kiểm tra lại sau chỉ hợp lệ khi chính sách thực sự chấp nhận độ trễ tương ứng. Việc cập nhật sau không thu hồi được lần đọc dữ liệu đã hoàn tất.
+`Stale-while-revalidate` can fit display information. For authorization data, returning a stale snapshot first and re-checking later is valid only if policy genuinely accepts that lag. Refreshing afterward cannot undo a completed data read.
 
-## 14. Kiểm tra gần thời điểm thực thi và tác vụ chạy lâu
+## 14. Checking near execution time and long-running tasks
 
-### 14.1. Quyết định đầu request có thể hết hiệu lực trước khi dùng
+### 14.1. Decisions at request start can expire before use
 
 ~~~text
-09:00:00: Kiểm tra thuộc tính, ALLOW.
-09:00:20: Người dùng bị thu hồi quyền.
-09:03:00: Một job bắt đầu đọc dữ liệu để xuất.
+09:00:00: Attributes checked, ALLOW.
+09:00:20: User's permission is revoked.
+09:03:00: A job begins reading data to export.
 ~~~
 
-Nếu yêu cầu nghiệp vụ là người dùng phải còn quyền lúc xuất, kiểm tra lúc nhận request chưa đủ.
+If business rules require the user to still hold permission at export time, checking at request intake is insufficient.
 
-Cần định nghĩa quyền được xét tại lúc tạo job, lúc bắt đầu, từng lô xử lý hay trước khi giao kết quả. Job hệ thống phải có policy workload riêng; không tự dùng quyền tài khoản dịch vụ để bỏ qua yêu cầu của job thực hiện thay người dùng.
+Specify whether permissions are evaluated at job creation, at job start, per batch, or before delivering results. System jobs need separate workload policies; never use service-account rights to bypass requirements of user-delegated jobs.
 
-### 14.2. Một luồng có điểm làm mới và dừng rõ ràng
+### 14.2. A flow with clear refresh and halt points
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu và phạm vi] --> B[Lấy các bằng chứng thuộc tính]
-    B --> C[Đánh giá nguồn, hiệu lực và độ mới]
-    C -->|Cần làm mới| D[Lấy bằng chứng mới theo hợp đồng]
+    A[Receive request and scope] --> B[Fetch attribute evidence]
+    B --> C[Evaluate source, validity, and freshness]
+    C -->|Refresh required| D[Fetch fresh evidence per contract]
     D --> C
-    C -->|Không thể xác minh| E[Dừng theo chính sách lỗi]
-    C -->|Đủ điều kiện| F[Đánh giá nội dung policy]
+    C -->|Unverifiable| E[Halt per failure policy]
+    C -->|Eligible| F[Evaluate policy content]
     F -->|DENY| E
-    F -->|ALLOW| G[Thực thi trong thời hạn và cơ chế nhất quán]
-    G --> H[Ghi audit và trả kết quả]
+    F -->|ALLOW| G[Execute within deadline and consistency mechanism]
+    G --> H[Write audit and return result]
 ~~~
 
-Luồng làm mới phải có giới hạn số lần/thời gian. Không lặp vô hạn khi nguồn luôn trả dữ liệu không đủ mới.
+Refresh loops must have retry/time bounds. Never loop infinitely when a source consistently returns insufficiently fresh data.
 
-### 14.3. Freshness không tự giải quyết TOCTOU
+### 14.3. Freshness does not solve TOCTOU by itself
 
-Khoảng trống giữa kiểm tra và sử dụng liên quan đến thứ tự với lệnh thu hồi. Nếu cần bảo đảm một thu hồi đã commit sẽ chặn thao tác chưa commit, phải thiết kế cơ chế nhất quán phù hợp.
+The gap between check and use involves ordering relative to revocations. If you need a committed revocation to block an uncommitted operation, design an appropriate consistency mechanism.
 
-Có thể cần kiểm tra version tại bước ghi, phối hợp transaction hoặc một điểm quyết định có thứ tự rõ ràng. Chỉ đặt timestamp rất gần thời điểm thực thi không tạo ra tính nguyên tử.
+This may require version checks at write time, transaction coordination, or a clearly ordered decision point. Putting timestamps very close to execution does not create atomicity on its own.
 
-Đối với tác dụng phụ bên ngoài như gửi email, xuất file hoặc gọi hệ thống thanh toán, rollback dữ liệu nội bộ không tự thu hồi hành động đã gửi. Cần xác định bước nào thực sự được bảo vệ và điểm nào không thể rút lại theo quy trình.
+For external side effects such as sending emails, exporting files, or calling payment systems, rolling back internal data does not undo sent actions. Identify which steps are genuinely protected and which points cannot be retracted procedurally.
 
-Freshness là bảo đảm có giới hạn thời gian; nó không tự chứng minh tính nhất quán tuyến tính hoặc thu hồi tức thì trên một hệ thống phân tán.
+Freshness is a time-bounded guarantee; it does not prove linearizability or instant revocation across a distributed system.
 
-## 15. Quan sát, đo lường và kiểm toán
+## 15. Observability, metrics, and auditing
 
-Một quyết định có thể ghi metadata tối thiểu:
+A decision can log minimal metadata:
 
 ~~~text
 subjectId
@@ -745,7 +745,7 @@ resourceReference
 attributeNames
 sourceIds
 sourceVersions
-checkedAt của các bằng chứng liên quan
+checkedAt of relevant evidence
 freshnessRuleVersion
 decidedAt
 decisionUsableUntil
@@ -754,95 +754,95 @@ internalReason
 requestId
 ~~~
 
-Không nhất thiết log toàn bộ giá trị thuộc tính, token hoặc hồ sơ người dùng. Metadata thời gian và nguồn thường đã đủ để điều tra vì sao snapshot được dùng; bản thân log vẫn cần kiểm soát truy cập.
+You do not need to log full attribute values, tokens, or user profiles. Timing and source metadata usually suffice to explain why a snapshot was used; logs themselves still need access control.
 
-Những chỉ số có thể hữu ích:
+Metrics that may be useful:
 
-- Tuổi bằng chứng tại thời điểm quyết định.
-- Độ trễ từ thay đổi nguồn đến khi điểm thực thi ngừng cho phép.
-- Số lần làm mới thất bại hoặc bị từ chối vì dữ liệu cũ.
-- Độ trễ đồng bộ, khoảng trống sự kiện và số lần đối soát sửa lệch.
-- Tỷ lệ timestamp bất thường hoặc version đến sai thứ tự.
-- Số thao tác bắt đầu trước nhưng thực thi sau thời điểm thu hồi.
+- Evidence age at decision time.
+- Latency from source change to enforcement points stopping allowance.
+- Count of failed refreshes or rejections due to stale data.
+- Sync lag, event gaps, and reconciliation corrections.
+- Rate of anomalous timestamps or out-of-order versions.
+- Count of operations started before yet executed after revocation.
 
-Giá trị trung bình hoặc percentile tốt không tự chứng minh giới hạn cứng. Nếu policy dựa vào độ trễ tối đa 20 giây, cần hiểu cách phát hiện và xử lý khi nguồn vượt giới hạn.
+Good averages or percentiles do not prove hard bounds. If policy relies on a 20-second maximum lag, know how to detect and respond when the source exceeds that bound.
 
-Cần xác định thời điểm bắt đầu đo: từ thay đổi nghiệp vụ, từ lúc nguồn ghi nhận hay từ lúc sự kiện được phát. Các phép đo có mốc bắt đầu khác nhau không thể dùng thay cho nhau.
+Define measurement start points: from business change, from source recording, or from event emission. Measurements with different starting points are not interchangeable.
 
-## 16. Kiểm thử bằng đồng hồ kiểm soát được
+## 16. Testing with a controllable clock
 
-Với ví dụ số ở phần 6, hãy giữ `now` dưới sự điều khiển của test thay vì dùng sleep. Có thể dùng `Clock.fixed` hoặc truyền trực tiếp `Instant` vào hàm như ví dụ Java.
+For the numeric example in Section 6, keep `now` under test control instead of sleeping. Use `Clock.fixed` or pass `Instant` directly into functions as in the Java example.
 
-| Tình huống | Kết quả thời gian/phạm vi mong đợi |
+| Scenario | Expected timing/scope outcome |
 | --- | --- |
-| Đúng nguồn, đúng phạm vi, trước deadline | `FRESH` |
-| Tại đúng `usableUntil` | Không còn `FRESH` theo hợp đồng nửa mở |
-| Sau deadline, còn trong hiệu lực nghiệp vụ | `REFRESH_REQUIRED` |
-| Chưa đến `validFrom` | `NOT_YET_VALID` |
-| Tại đúng `validUntil` nghiệp vụ | `BUSINESS_EXPIRED` |
-| Timestamp xác nhận nằm trong tương lai | `FUTURE_TIMESTAMP` theo ví dụ |
-| Evidence thuộc tenant khác | `WRONG_SCOPE` |
-| Evidence thuộc subject khác | `WRONG_SCOPE` |
-| Nguồn đã xác minh nhưng rule không chấp nhận | `UNTRUSTED_SOURCE` |
-| Giới hạn lag nguồn vượt mức rule cho phép | `UPSTREAM_LAG_EXCEEDED` |
-| Lag nguồn không xác định | Không tự tạo evidence có lag bằng không |
-| Cộng/trừ thời gian vượt miền biểu diễn | `INVALID_EVIDENCE` |
-| Giá trị `REVOKED` nhưng đủ mới | Có thể `FRESH`, nhưng policy phải từ chối |
-| Cache B nhận snapshot cũ từ cache A | Không đặt lại deadline |
-| Token mới dùng role từ snapshot cũ | Tuổi thuộc tính không đổi thành tuổi token |
-| Sự kiện version mới tới trước version cũ | Không khôi phục trạng thái cũ |
-| Consumer bỏ lỡ sự kiện thu hồi | Phát hiện/đối soát và giới hạn tuổi phải hoạt động |
-| Nguồn timeout khi bằng chứng đã hết hạn | Không cho phép hành động cần bằng chứng mới |
-| Quyết định cache qua deadline của một thuộc tính | Không tiếp tục tái sử dụng `ALLOW` |
-| Job chạy sau thu hồi | Tuân thủ thời điểm xét quyền đã công bố |
+| Right source, right scope, before deadline | `FRESH` |
+| At exact `usableUntil` | No longer `FRESH` per half-open contract |
+| Past deadline, within business validity | `REFRESH_REQUIRED` |
+| Before `validFrom` | `NOT_YET_VALID` |
+| At exact business `validUntil` | `BUSINESS_EXPIRED` |
+| Confirmation timestamp in the future | `FUTURE_TIMESTAMP` per example |
+| Evidence belongs to another tenant | `WRONG_SCOPE` |
+| Evidence belongs to another subject | `WRONG_SCOPE` |
+| Verified source not accepted by rule | `UNTRUSTED_SOURCE` |
+| Source lag bound exceeds rule allowance | `UPSTREAM_LAG_EXCEEDED` |
+| Unknown source lag | Never synthesize evidence with zero lag |
+| Time addition/subtraction overflows range | `INVALID_EVIDENCE` |
+| `REVOKED` value yet fresh | May be `FRESH`, yet policy must deny |
+| Cache B receives stale snapshot from cache A | Does not reset deadline |
+| Fresh token carries role from old snapshot | Attribute age does not become token age |
+| Newer version event arrives before older version | Does not restore old state |
+| Consumer misses revocation event | Detection/reconciliation and age bounds must act |
+| Source times out when evidence expired | Action requiring fresh evidence not permitted |
+| Cached decision past one attribute's deadline | Does not continue reusing `ALLOW` |
+| Job runs after revocation | Complies with published evaluation timing |
 
-Cần thêm test tích hợp chứng minh rằng:
+Add integration tests proving that:
 
-1. Adapter không gán lại mốc xác nhận khi chỉ đọc cache cũ.
-2. Policy không hiểu `FRESH` thành `ALLOW`.
-3. Deadline qua các tầng không bị kéo dài.
-4. Credential hết hạn không được cứu bằng cache quyết định còn hạn.
-5. Cơ chế version xử lý đúng subject, tenant và generation.
-6. Thao tác bị từ chối không tạo tác dụng phụ trái phép.
-7. Bảo đảm về thao tác đồng thời được kiểm chứng với hệ thống dữ liệu thật.
+1. Adapters do not reset confirmation timestamps when merely reading stale caches.
+2. Policies do not interpret `FRESH` as `ALLOW`.
+3. Deadlines do not extend across layers.
+4. Expired credentials are not rescued by unexpired decision caches.
+5. Version mechanisms handle subject, tenant, and generation properly.
+6. Denied operations produce no unauthorized side effects.
+7. Concurrency guarantees are verified against real data stores.
 
-Ma trận là nội dung hướng dẫn kiểm thử, không phải báo cáo rằng các đoạn mã đã được chạy trên ứng dụng hoàn chỉnh.
+This matrix is testing guidance, not a report claiming code snippets were run on a complete application.
 
-## 17. Ngộ nhận và bài tập vận dụng
+## 17. Misconceptions and practice exercise
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| JWT hợp lệ nghĩa là thuộc tính hiện tại | Token có thể bảo vệ nguyên vẹn snapshot cũ |
-| `iat` mới nghĩa là role mới | Cần biết mốc xác nhận và nguồn của role |
-| `auth_time` mới nghĩa là membership mới | Tuổi xác thực và độ mới thuộc tính là hai điều kiện |
-| Refresh token luôn đọc lại mọi quyền | Phụ thuộc hợp đồng và cache của authorization server |
-| Fetch lại là làm mới | Có thể chỉ lấy lại cùng bản sao cũ |
-| `lastModified` mới chứng minh mọi trường mới | Có thể chỉ một phần resource vừa thay đổi |
-| Có introspection là không còn dữ liệu cũ | Cần biết cách tính metadata và cache của nó |
-| Có sự kiện thu hồi là thu hồi tức thì | Cần xử lý độ trễ, mất sự kiện và thứ tự |
-| Có version là biết version hiện tại | Bản tham chiếu version cũng có yêu cầu độ mới |
-| TTL bằng không tạo nhất quán mạnh | Cần nguồn đọc và thứ tự thực thi/thu hồi phù hợp |
-| Dữ liệu `FRESH` thì cho phép | Nội dung thuộc tính và policy vẫn có thể từ chối |
-| Tất cả dữ liệu hết hạn cùng lúc | Quyết định phải tuân theo deadline của bằng chứng cần thiết |
+| Valid JWT means attributes are current | Tokens can preserve stale snapshots intact |
+| Fresh `iat` means roles are fresh | Must know confirmation time and source of roles |
+| Fresh `auth_time` means memberships are fresh | Authentication age and attribute freshness are two conditions |
+| Refresh tokens always re-read all rights | Depends on authorization server contract and caches |
+| Re-fetching is refreshing | May merely re-fetch the same stale replica |
+| Fresh `lastModified` proves all fields fresh | Only part of the resource may have changed |
+| Introspection means no stale data | Must know how its metadata and caches work |
+| Revocation events mean instant revocation | Must handle lag, dropped events, and ordering |
+| Having a version means knowing current version | Version references also have freshness requirements |
+| Zero TTL creates strong consistency | Requires suitable read sources and execution/revocation order |
+| `FRESH` data means allow | Attribute content and policy can still deny |
+| All data expires together | Decisions must obey the tightest required evidence deadline |
 
-Bài tập: một cổng quản trị cho phép xuất danh sách khách hàng khi:
+Exercise: an admin portal permits exporting customer lists when:
 
 ~~~text
 accountState = ACTIVE
 membershipState = ACTIVE
-permission bao gồm CUSTOMER_EXPORT
+permissions include CUSTOMER_EXPORT
 deviceCompliance = COMPLIANT
 ~~~
 
-Hãy thiết kế hợp đồng freshness cho từng điều kiện và trả lời:
+Design freshness contracts for each condition and answer:
 
-- Nguồn nào có thẩm quyền xác nhận từng thuộc tính?
-- Mốc nào là thời điểm xác nhận có ý nghĩa, thay vì thời điểm copy?
-- Những độ trễ nào tồn tại từ nguồn đến API?
-- Credential mới có thể được cấp từ cache cũ ở đâu?
-- Deadline của quyết định xuất được tính thế nào?
-- Khi quyền bị thu hồi lúc job đang đợi, bước nào phải kiểm tra lại?
-- Nếu đồng bộ mất sự kiện hoặc source timeout, hành động nào được tiếp tục?
-- Có thể đo và kiểm thử độ trễ thu hồi từ mốc nào?
+- Which source is authoritative to confirm each attribute?
+- Which timestamp is the meaningful confirmation time instead of copy time?
+- What lag points exist from source to API?
+- Where could a new credential be issued from a stale cache?
+- How is the export decision's deadline computed?
+- When permissions are revoked while a job is queued, which step must re-check?
+- If sync drops events or a source times out, which actions may continue?
+- From which milestone can revocation latency be measured and tested?
 
-Một thiết kế đủ rõ phải chỉ ra **bằng chứng đến từ đâu, được xác nhận khi nào, được dùng đến bao giờ và điều gì xảy ra khi không còn đủ mới**. Những câu trả lời cần gắn với đúng hành động và đường thực thi thực tế.
+A clear design must show **where evidence comes from, when it was confirmed, until when it may be used, and what happens when it is no longer fresh enough**. Those answers must tie to exact actions and real execution paths.

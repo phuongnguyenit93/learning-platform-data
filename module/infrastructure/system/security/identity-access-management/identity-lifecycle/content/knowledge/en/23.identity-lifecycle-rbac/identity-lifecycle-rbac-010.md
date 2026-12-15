@@ -1,326 +1,326 @@
-# Rà soát RBAC trong quản lý vòng đời danh tính IAM
+# RBAC Review in IAM Identity Lifecycle Management
 
-## 1. Rà soát RBAC là gì?
+## 1. What Is an RBAC Review?
 
-**Rà soát RBAC** (*Role-Based Access Control review*) là hoạt động đánh giá có hệ thống xem **vai trò, quan hệ gán vai trò, quyền thuộc vai trò và quyền truy cập có hiệu lực** còn phù hợp với công việc, nguồn có thẩm quyền, chính sách an ninh và thời gian được phép sử dụng hay không. Kết quả rà soát phải tạo ra **quyết định có trách nhiệm, hành động sửa sai và bằng chứng kiểm chứng**, không dừng ở việc một quản lý bấm nút “Approve”.
+An **RBAC review** (*Role-Based Access Control review*) is a systematic evaluation of whether **roles, role assignments, permissions within roles, and effective access** remain aligned with job duties, authoritative sources, security policies, and permitted timeframes. A review must produce **accountable decisions, corrective actions, and verifiable evidence**—not stop at a manager clicking "Approve."
 
-Ví dụ, một nhân viên trước đây thuộc bộ phận Sales được chuyển sang Finance. Hệ thống IAM đã thêm vai trò `finance-analyst`, nhưng quyền `customer-export` của vai trò Sales vẫn còn vì tài khoản nằm trong nhóm cũ. Rà soát RBAC cần phát hiện **quyền tích lũy (*permission creep*)**, xác định quyền nào không còn căn cứ và theo dõi thu hồi đến khi ứng dụng thực tế không cho phép xuất dữ liệu khách hàng.
+For example, an employee previously in Sales moves to Finance. IAM added `finance-analyst`, yet the Sales `customer-export` right persisted because the account remained in an old group. An RBAC review must uncover **permission creep**, identify unjustified rights, and track revocation until the actual application blocks customer data export.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, rà soát RBAC liên kết trực tiếp với **Joiner–Mover–Leaver (JML)**: xác định quyền ban đầu cho người mới, tính lại quyền khi thay đổi vai trò, thu hồi đầy đủ khi nghỉ việc hoặc hết hợp đồng. Kiến trúc liên quan **HRIS/contract registry, Identity Provider (IdP), Single Sign-On (SSO), SCIM, IGA, ABAC, tài khoản dịch vụ, kiểm toán** và mục tiêu giảm quyền truy cập tồn dư.
+Within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, RBAC review ties directly to **Joiner–Mover–Leaver (JML)**: defining initial new-hire access, recomputing access on role shifts, and fully revoking access on termination or contract end. Architecture spans **HRIS/contract registries, Identity Providers (IdP), Single Sign-On (SSO), SCIM, IGA, ABAC, service accounts, auditing**, and reducing residual access.
 
-Sau bài học, người đọc có thể thiết kế một chiến dịch rà soát quyền dựa trên rủi ro, xác định effective access, phân biệt **role review** và **access certification**, phát hiện xung đột **Segregation of Duties (SoD)**, giao quyết định cho đúng owner, thực thi thu hồi qua connector an toàn và đối soát trạng thái cuối.
+After this lesson, readers can design a risk-based access review campaign, determine effective access, distinguish **role review** and **access certification**, detect **Segregation of Duties (SoD)** conflicts, route decisions to the right owners, safely execute revocations through connectors, and reconcile final state.
 
-> **Nguyên tắc cốt lõi:** một vai trò tồn tại trong danh mục hoặc một account có nhóm “đúng tên” chưa phải bằng chứng rằng **quyền thực tế** đang tuân thủ RBAC. Phải kiểm tra cả các đường gán trực tiếp, vai trò kế thừa, quyền cục bộ và phiên/token còn hiệu lực.
+> **Core principle:** A role existing in a catalog or an account holding a "right-sounding" group is not proof that **actual access** complies with RBAC. Inspect direct grants, inherited roles, local rights, and live sessions/tokens.
 
-## 2. Nhắc lại mô hình RBAC: người dùng, vai trò, quyền và phiên
+## 2. Reviewing the RBAC Model: Users, Roles, Permissions, and Sessions
 
-**RBAC** biểu diễn quyền truy cập qua vai trò thay vì cấp thủ công từng quyền cho từng người dùng. Theo mô hình nền tảng, có ba tập:
+**RBAC** expresses access through roles instead of manually assigning individual permissions per user. The foundational model has three sets:
 
-- **Users/Subjects (`U`)**: các danh tính hoặc chủ thể được quản lý, bao gồm nhân viên, guest và có thể là danh tính phi con người theo thiết kế.
-- **Roles (`R`)**: các nhóm trách nhiệm/quyền nghiệp vụ, ví dụ `invoice-reviewer` hoặc `crm-reader`.
-- **Permissions (`P`)**: quyền thực hiện một hành động trên tài nguyên hoặc phạm vi, ví dụ `report:read:finance`.
+- **Users/Subjects (`U`)**: managed identities or subjects, including employees, guests, and optionally non-human identities by design.
+- **Roles (`R`)**: business responsibility/permission groupings, e.g., `invoice-reviewer` or `crm-reader`.
+- **Permissions (`P`)**: rights to execute actions on resources or scopes, e.g., `report:read:finance`.
 
-Hai quan hệ thường gặp:
+Two common relations:
 
-- **User Assignment (`UA ⊆ U × R`)**: ai được gán vai trò nào.
-- **Permission Assignment (`PA ⊆ R × P`)**: mỗi vai trò trao những quyền gì.
+- **User Assignment (`UA ⊆ U × R`)**: who holds which roles.
+- **Permission Assignment (`PA ⊆ R × P`)**: which permissions each role confers.
 
-**Role hierarchy** có thể cho phép một vai trò kế thừa quyền của vai trò khác. Ngoài ra còn có **constraints**, chẳng hạn xung đột SoD hoặc yêu cầu không cho kích hoạt hai vai trò tại cùng thời điểm.
+**Role hierarchy** lets one role inherit permissions from another. **Constraints** also exist, such as SoD conflicts or forbidding simultaneous activation of two roles.
 
 ```mermaid
 flowchart LR
-    HR["HRIS / Hợp đồng / Owner"] --> IGA["IAM/IGA: chính sách và phê duyệt"]
+    HR["HRIS / Contracts / Owners"] --> IGA["IAM/IGA: policies and approvals"]
     IGA --> UA["User-to-role assignments"]
     UA --> R["Role catalog + hierarchy"]
     R --> PA["Role-to-permission assignments"]
     PA --> E["Effective entitlements"]
     D["Direct grants / local admin / exceptions"] --> E
-    E --> APP["Ứng dụng/API: authorization"]
+    E --> APP["Application/API: authorization"]
     APP --> O["Observed access + audit"]
     O --> IGA
 ```
 
-Mô hình thực tế có thể kết hợp **RBAC với ABAC**. Một vai trò cho phép đọc hóa đơn nhưng **ABAC** giới hạn vào pháp nhân, tenant, trạng thái hợp đồng, mức phân loại dữ liệu hoặc mức xác thực của phiên. Rà soát RBAC vì vậy phải hiểu **đúng phạm vi quyền**, không suy từ một chuỗi tên role duy nhất.
+Real models often combine **RBAC with ABAC**. A role grants invoice reading, while **ABAC** restricts by legal entity, tenant, contract state, data classification, or session assurance level. RBAC reviews must therefore understand **exact access scope**, never guessing from a single role name string.
 
-### RBAC không đồng nghĩa group membership
+### RBAC Is Not Synonymous with Group Membership
 
-Một **nhóm IdP/directory** có thể dùng để biểu diễn vai trò, nhưng nhóm chỉ là phương tiện kỹ thuật. Nếu group `finance-users` ánh xạ đến nhiều quyền ở SaaS, một thay đổi của group có thể tác động nhiều hệ thống. Ngược lại, ứng dụng có thể gán `super-admin` trực tiếp không đi qua group IAM. Cả hai đường đều cần nằm trong **bản đồ quyền có hiệu lực**.
+An **IdP/directory group** may represent a role, yet a group is merely a technical vehicle. If `finance-users` maps to multiple SaaS rights, editing that group impacts multiple systems. Conversely, an app might grant `super-admin` directly, bypassing IAM groups. Both paths belong in the **effective access map**.
 
-## 3. Rà soát RBAC khác những hoạt động gần nhau thế nào?
+## 3. How RBAC Review Differs from Related Activities
 
-| Hoạt động | Câu hỏi chính | Đầu ra |
+| Activity | Core Question | Output |
 | --- | --- | --- |
-| **Role design/engineering** | Cần tạo những vai trò nghiệp vụ nào, ranh giới và quyền ra sao? | Role catalog, mapping, owner, chính sách |
-| **Role review** | Vai trò hiện có còn đúng nhiệm vụ, quyền trong vai trò có quá rộng hoặc trùng lặp không? | Sửa/gộp/tách/ngừng vai trò, thu hẹp permission |
-| **User access review/certification** | Chủ thể cụ thể còn cần role hoặc entitlement đó không? | KEEP/REVOKE/MODIFY/ESCALATE và phê duyệt |
-| **SoD analysis** | Hai quyền hoặc vai trò có tạo xung đột kiểm soát không? | Conflict, remediation, ngoại lệ hoặc kiểm soát bù |
-| **Provisioning/deprovisioning** | Quyết định cấp/thu hồi được áp ở hệ thống đích thế nào? | Account/role/group được sửa, kết quả thực thi |
-| **Reconciliation** | Desired state có trùng với actual/effective state không? | Drift report và xử lý sai lệch |
-| **Authentication/SSO** | Chủ thể có chứng minh được quyền kiểm soát credential không? | Phiên xác thực, token/assertion |
-| **Runtime authorization** | Request này có được phép trên tài nguyên cụ thể không? | Cho phép hoặc từ chối hành động |
+| **Role design/engineering** | Which business roles are needed, with what boundaries and permissions? | Role catalog, mappings, owners, policies |
+| **Role review** | Do existing roles still match duties; are their permissions overly broad or duplicated? | Edit/merge/split/retire roles, narrow permissions |
+| **User access review/certification** | Does a specific subject still need that role or entitlement? | KEEP/REVOKE/MODIFY/ESCALATE and approvals |
+| **SoD analysis** | Do two permissions or roles create a control conflict? | Conflicts, remediation, exceptions, or compensating controls |
+| **Provisioning/deprovisioning** | How are grant/revoke decisions applied in target systems? | Modified accounts/roles/groups, execution results |
+| **Reconciliation** | Does desired state match actual/effective state? | Drift report and discrepancy resolution |
+| **Authentication/SSO** | Has the subject proven control of credentials? | Auth session, tokens/assertions |
+| **Runtime authorization** | Is this request allowed on this specific resource? | Permit or deny action |
 
-**Access review** có thể là một phần của quy trình **Identity Governance and Administration (IGA)**; **role review** tập trung vào bản thân mô hình quyền. Hai chiều này phải phối hợp: nếu một vai trò chứa quyền quá rộng, việc 100 quản lý xác nhận “nhân viên cần vai trò này” **không sửa được thiết kế role đang sai**.
+**Access review** can sit within **Identity Governance and Administration (IGA)**; **role review** focuses on the permission model itself. Both must align: if a role contains overly broad access, having 100 managers confirm "the employee needs this role" **never fixes the flawed role design**.
 
-### Rà soát theo sự kiện và theo chu kỳ
+### Event-Driven vs. Periodic Reviews
 
-- **Event-driven review:** phát sinh ngay khi Joiner, Mover, Leaver, thay manager, hợp đồng, rủi ro an ninh hoặc cấu trúc role thay đổi.
-- **Periodic certification:** rà soát theo kỳ do chính sách nội bộ xác định, ưu tiên quyền rủi ro cao và các nhóm không có tín hiệu JML đầy đủ.
-- **Continuous controls monitoring:** so desired/actual access liên tục hoặc thường xuyên để tìm quyền ngoài luồng, tài khoản mồ côi và ngoại lệ quá hạn.
+- **Event-driven review:** triggered immediately on Joiner, Mover, Leaver, manager changes, contracts, security risks, or role-structure edits.
+- **Periodic certification:** scheduled cycles set by internal policy, prioritizing high-risk rights and groups lacking full JML signals.
+- **Continuous controls monitoring:** continuously or frequently comparing desired vs. actual access to spot out-of-band rights, orphan accounts, and overdue exceptions.
 
-Không có một **chu kỳ rà soát mặc định** phù hợp cho mọi hệ thống. Quyền production, tài chính hoặc dữ liệu nhạy cảm thường cần tần suất và SLA chặt hơn quyền đọc tài liệu công khai; tổ chức quyết định theo rủi ro, quy định và nghĩa vụ kiểm soát hiện hành.
+No single **default review cadence** suits every system. Production, financial, or sensitive data access typically needs tighter cadences and SLAs than public documentation reading; organizations decide based on risk, regulations, and control obligations.
 
-## 4. Phạm vi review: không chỉ ai thuộc role nào
+## 4. Review Scope: Beyond Just Who Holds Which Role
 
-Để rà soát chính xác, phải liệt kê **đối tượng**, **đường cấp quyền**, **nguồn quyết định** và **điểm thực thi**.
+To review accurately, enumerate **subjects**, **grant paths**, **decision sources**, and **enforcement points**.
 
-| Đối tượng | Ví dụ | Sai lệch dễ bị bỏ sót |
+| Target | Example | Commonly Missed Drift |
 | --- | --- | --- |
-| Danh tính người | Nhân viên, nhà thầu, guest, rehire | Chủ thể hết hợp đồng nhưng account còn active |
-| Danh tính phi con người | Service account, bot, CI/CD workload | Không có owner hoặc scope vẫn dùng khi ứng dụng ngừng |
-| Role nghiệp vụ | `finance-analyst`, `support-agent` | Role quá rộng, không có owner |
-| Entitlement ứng dụng | `approve-payment`, `customer-export` | Quyền trực tiếp ngoài role catalog |
-| Group/directory | Nhóm LDAP/AD/IdP và nested groups | Kế thừa role không được hiển thị trực tiếp |
-| Quyền cloud và PAM | Role production, root/admin, JIT privileged session | Đặc quyền dài hạn hoặc break-glass không được kiểm tra |
-| Attribute dùng bởi ABAC | `partnerId`, `department`, `dataScope` | Thuộc tính stale hoặc sai nguồn |
-| Local account | Account tạo thủ công, fallback login | Không liên kết với identity registry |
-| Phiên/credential | SSO session, PAT, API key, token OAuth | Quyền cũ còn dùng qua token đã phát |
-| Ngoại lệ | Quyền bàn giao, quyền sự cố có hạn | Không có hạn, owner hay lần tái duyệt |
+| Human identities | Employees, contractors, guests, rehires | Contract ended yet account remains active |
+| Non-human identities | Service accounts, bots, CI/CD workloads | Ownerless or still scoped after app shutdown |
+| Business roles | `finance-analyst`, `support-agent` | Overly broad or ownerless roles |
+| App entitlements | `approve-payment`, `customer-export` | Direct rights outside the role catalog |
+| Groups/directories | LDAP/AD/IdP groups and nested groups | Indirect role inheritance hidden from direct views |
+| Cloud and PAM access | Production roles, root/admin, JIT privileged sessions | Standing privileges or unreviewed break-glass |
+| ABAC attributes | `partnerId`, `department`, `dataScope` | Stale attributes or untrusted sources |
+| Local accounts | Manually created accounts, fallback logins | Unlinked from identity registry |
+| Sessions/credentials | SSO sessions, PATs, API keys, OAuth tokens | Old permissions usable via issued tokens |
+| Exceptions | Handover access, time-bound incident access | Lacking expiry, owner, or re-review |
 
-**Phải xác định nguồn điều khiển từng đường cấp**: IGA role catalog, IdP group, directory LDAP, SCIM Group, quyền ứng dụng cấp thẳng, entitlement từ IAM cloud hay chính sách ABAC. Nếu không biết nguồn cấp, có thể thu hồi ở một nơi rồi bị cơ chế đồng bộ khác **cấp lại**.
+**Identify the controlling source of every grant path**: IGA role catalog, IdP groups, LDAP directory, SCIM Groups, direct in-app grants, cloud IAM entitlements, or ABAC policies. Without knowing the source, revoking in one place can be **re-provisioned** by another sync mechanism.
 
-### Hai chiều rà soát
+### Two Review Directions
 
-**User → Role → Permission:** người này đang có khả năng làm gì, vì sao, còn cần không?
+**User → Role → Permission:** What can this person do, why, and is it still needed?
 
-**Role → Permission → User:** một thay đổi role sẽ ảnh hưởng ai, có mở rộng dữ liệu/đặc quyền cho nhiều người không?
+**Role → Permission → User:** Whom does a role change affect, and does it widen data/privileges for many people?
 
-Hai chiều phải cùng được xem xét khi thay role catalog. Một role cũ chỉ có ít người dùng vẫn có thể tạo rủi ro lớn nếu chứa quyền ghi dữ liệu sản xuất.
+Both directions must be assessed when altering the role catalog. An old role with few holders can still pose huge risk if it grants production write access.
 
-## 5. Mô hình dữ liệu và nguồn sự thật của review
+## 5. Data Model and Source of Truth for Reviews
 
-Rà soát không nên dựa vào danh sách Excel hoặc ảnh chụp group đã cũ mà không biết thời điểm lấy dữ liệu. Mỗi bản ghi quyền cần gắn với **identity ổn định, nguồn, thời gian và loại quan hệ**.
+Reviews must not rely on stale spreadsheets or group snapshots lacking capture timestamps. Every access record should bind to **stable identities, sources, timestamps, and relationship types**.
 
-Các thực thể logic hữu ích:
+Useful logical entities:
 
-| Thực thể | Các trường quan trọng | Mục đích |
+| Entity | Key Fields | Purpose |
 | --- | --- | --- |
-| `Identity` | `identityId`, loại chủ thể, source key, `lifecycleStatus` | Không dùng email làm khóa bất biến |
-| `Employment/Contract` | Đơn vị, manager, sponsor, job code, effective interval | Căn cứ nghiệp vụ để tính quyền |
-| `RoleDefinition` | `roleId`, mô tả, owner, rủi ro, trạng thái, version | Chứng minh role được quản trị |
-| `RolePermission` | `roleId`, `permissionId`, scope, hiệu lực | Kiểm tra quyền bên trong role |
-| `RoleAssignment` | `identityId`, `roleId`, nguồn gán, người duyệt, hạn | Kiểm tra ai được cấp vai trò |
-| `DirectGrant` | account, entitlement, owner, lý do, hạn | Phát hiện quyền ngoài RBAC |
-| `RoleHierarchy` | role cha/con, chính sách kế thừa | Tính effective permissions |
-| `ReviewDecision` | campaign ID, reviewer, quyết định, căn cứ, due date | Theo dõi certification |
-| `Execution/Observation` | target ID, connector action, readback, thời gian | Chứng minh quyền thực tế đã thay đổi |
+| `Identity` | `identityId`, subject kind, source key, `lifecycleStatus` | Avoid using email as an immutable key |
+| `Employment/Contract` | Unit, manager, sponsor, job code, effective interval | Business basis for computing access |
+| `RoleDefinition` | `roleId`, description, owner, risk, status, version | Proves role is governed |
+| `RolePermission` | `roleId`, `permissionId`, scope, validity | Inspects permissions inside roles |
+| `RoleAssignment` | `identityId`, `roleId`, grant source, approver, expiry | Inspects who holds which role |
+| `DirectGrant` | account, entitlement, owner, reason, expiry | Detects access outside RBAC |
+| `RoleHierarchy` | parent/child roles, inheritance policy | Computes effective permissions |
+| `ReviewDecision` | campaign ID, reviewer, decision, basis, due date | Tracks certification |
+| `Execution/Observation` | target ID, connector action, readback, timestamp | Proves actual access changed |
 
-Trong các hệ thống thực, một tên role hoặc group có thể đổi. **ID ổn định và version** giúp phân biệt một lần rename với một quyền mới; khi di chuyển tenant hoặc hợp nhất identity, cần kiểm tra mapping, không tự suy từ username/email giống nhau.
+In real systems, role or group names can change. **Stable IDs and versions** distinguish renames from new privileges; during tenant migrations or identity merges, check mappings instead of matching identical usernames/emails blindly.
 
-**Nguồn có thẩm quyền** của `employmentStatus` thường là HRIS; của guest là sponsor/hợp đồng; của role và permission là owner nghiệp vụ/ứng dụng; của account thực tế là ứng dụng đích. **Một hệ thống có dữ liệu không có nghĩa nó có thẩm quyền quyết định mọi thuộc tính**.
+The **authoritative source** for `employmentStatus` is typically HRIS; for guests, the sponsor/contract; for roles and permissions, business/app owners; for actual accounts, the target application. **Having data does not make a system authoritative for every attribute.**
 
-## 6. Effective access: tính quyền có hiệu lực mới thấy rủi ro
+## 6. Effective Access: Only Evaluating Effective Rights Reveals Risk
 
-Người dùng có thể được gán một role cơ bản nhưng vẫn có nhiều quyền ngoài role thông qua **nested groups, direct grants, local administrator, tài khoản thay thế, exception, permission kế thừa hoặc session chứa claim cũ**.
+Users assigned a basic role may hold extensive extra privileges via **nested groups, direct grants, local administrators, alternate accounts, exceptions, inherited permissions, or stale-claim sessions**.
 
-Ví dụ:
+Example:
 
 ```text
 identityId: id-1042
 
-Assignments hiện có:
+Current assignments:
   direct role: finance-report-reader
   directory group: office-employees
   nested group: office-employees -> legacy-ops
   SaaS direct grant: customer-export
   privileged exception: cloud-admin (expiresAt: 2026-11-24)
 
-Quyền có hiệu lực có thể gồm:
+Effective permissions may include:
   finance-report:read
   intranet:login
   legacy-system:write
   customer:export
-  cloud:* (theo phạm vi ngoại lệ)
+  cloud:* (within exception scope)
 
-Desired state sau Mover:
+Desired state after Mover:
   finance-report:read
   intranet:login
 ```
 
-Rà soát chỉ nhìn hai assignment đầu có thể bỏ sót `customer-export`, `legacy-system:write` và quyền cloud đặc biệt.
+Reviewing only the first two assignments would miss `customer-export`, `legacy-system:write`, and special cloud rights.
 
-### Phải đọc quyền theo đúng ngữ nghĩa hệ thống đích
+### Read Permissions with Exact Target Semantics
 
-Một phép hợp tập đơn giản chỉ là **mô hình tư duy**. Trong thực tế:
+Simple set union is only a **mental model**. In reality:
 
-- Role hierarchy có thể mở rộng quyền hoặc áp constraints.
-- **Deny rule** hoặc điều kiện ABAC có thể hạn chế một grant đã có.
-- Quyền gán trực tiếp, chính sách cấp tổ chức, nhóm đồng bộ và quyền theo resource đều có thể cùng tham gia.
-- Một session hoặc access token đã phát có thể chứa claim chưa cập nhật; ứng dụng phải đánh giá hiệu lực theo cơ chế của mình.
-- Quyền `report:read` cho tenant A **không tương đương** quyền `report:read` cho toàn bộ tenant.
+- Role hierarchies can expand permissions or apply constraints.
+- **Deny rules** or ABAC conditions can restrict existing grants.
+- Direct grants, org-level policies, synced groups, and resource permissions may all interact.
+- Issued sessions or access tokens may carry unrefreshed claims; apps evaluate validity per their own mechanisms.
+- `report:read` for tenant A **is not equivalent** to `report:read` across all tenants.
 
-Do đó, nên mô tả một entitlement bằng **(action, resource, scope, effect, điều kiện, nguồn)** thay vì một chuỗi tên permission duy nhất. Nếu ứng dụng có cơ chế `allow`/`deny` hoặc policy engine riêng, **kết quả hiệu lực** cần được kiểm tra theo quy tắc của nó.
+Describe an entitlement as **(action, resource, scope, effect, conditions, source)** rather than a lone permission string. If an app has `allow`/`deny` rules or its own policy engine, verify **effective outcomes** under its rules.
 
-### Không đo quyền chỉ từ group membership
+### Never Measure Access Solely by Group Membership
 
-Một user bị gỡ khỏi SCIM Group `sales-readers` chưa chắc mất quyền nếu vẫn có direct grant `sales-report:read`. Rà soát phải nối **group → role → permission → application effective access** và đối soát lại sau thu hồi.
+Removing a user from SCIM Group `sales-readers` does not guarantee loss of access if a direct grant `sales-report:read` remains. Reviews must connect **group → role → permission → application effective access** and reconcile post-revocation.
 
-## 7. Vai trò, trách nhiệm và phân tách quyền phê duyệt
+## 7. Roles, Responsibilities, and Separating Approval Authority
 
-Rà soát RBAC là hoạt động quản trị, không chỉ là thao tác của đội IT. Các bên phải có quyền quyết định ở **đúng phạm vi**.
+RBAC reviews are governance activities, not solely IT chores. Participants must decide strictly within **their proper authority**.
 
-| Vai trò tham gia | Trách nhiệm phù hợp |
+| Participating Role | Appropriate Responsibility |
 | --- | --- |
-| **Business role owner** | Xác nhận mục đích role, đối tượng phù hợp, tính cần thiết của role |
-| **Application owner** | Chứng thực mapping role sang entitlement và tác động khi sửa quyền |
-| **Data/resource owner** | Xác định ai được đọc/sửa/phê duyệt dữ liệu cụ thể và phạm vi |
-| **Manager / sponsor** | Xác nhận nhu cầu công việc của người dùng/guest trong phạm vi quản lý |
-| **IGA/IAM team** | Tạo chiến dịch, dữ liệu review, policy, điều phối gỡ/cấp, đối soát |
-| **Security/Compliance** | Định nghĩa rủi ro, SoD, ngoại lệ, giám sát chất lượng và kiểm toán |
-| **Connector/Platform owner** | Thực thi thay đổi tại IdP, LDAP, SCIM, SaaS, cloud, PAM |
-| **Auditor** | Kiểm tra bằng chứng và tính độc lập theo yêu cầu; không tự duyệt quyền của mình |
+| **Business role owner** | Confirms role purpose, eligible audience, and ongoing need |
+| **Application owner** | Attests role-to-entitlement mappings and change impact |
+| **Data/resource owner** | Defines who may read/edit/approve specific data and scopes |
+| **Manager / sponsor** | Confirms user/guest job need within reporting scope |
+| **IGA/IAM team** | Runs campaigns, review data, policies, revoke/grant orchestration, reconciliation |
+| **Security/Compliance** | Defines risk, SoD, exceptions, quality oversight, and audits |
+| **Connector/Platform owner** | Executes changes in IdP, LDAP, SCIM, SaaS, cloud, PAM |
+| **Auditor** | Inspects evidence and required independence; never self-approves own access |
 
-**Không giao toàn bộ quyền quyết định cho người có lợi ích xung đột.** Ví dụ người sở hữu quyền `payment-approve` không nên là người duy nhất tự xác nhận quyền đó vẫn hợp lệ nếu chính sách yêu cầu kiểm soát độc lập. Với quyền đặc quyền, cần owner phù hợp và quy trình phê duyệt/đánh giá bổ sung.
+**Do not hand total decision power to someone with a conflict of interest.** For instance, someone holding `payment-approve` must not be the sole certifier confirming they still need it when policy requires independent control. Sensitive privileges need appropriate owners and extra review/approval.
 
-### Ai chịu trách nhiệm với quyền phát sinh ở nơi khác?
+### Who Is Accountable for Access Originating Elsewhere?
 
-Nếu IGA chỉ cấp role `finance-reader`, còn application admin gán trực tiếp `tenant-admin`, hệ thống review phải ghi **grant source** và điều phối application owner xử lý. Không thể chuyển trách nhiệm sang HRIS chỉ vì đó là nguồn danh tính.
+If IGA grants only `finance-reader` while an app admin directly assigns `tenant-admin`, the review system must surface **grant source** and route remediation to the application owner. Responsibility cannot be dumped on HRIS merely because it is the identity source.
 
-## 8. Khi nào kích hoạt rà soát RBAC?
+## 8. When to Trigger RBAC Reviews
 
-Một chương trình review tốt kết hợp các **trigger có thẩm quyền** với đánh giá định kỳ theo rủi ro.
+A sound review program combines **authoritative triggers** with risk-based periodic evaluations.
 
-| Trigger | Tại sao cần review? | Độ ưu tiên |
+| Trigger | Why Review Is Needed | Priority |
 | --- | --- | --- |
-| **Joiner** | Role ban đầu phải đúng job/sponsor và ngày hiệu lực | Trước cấp quyền hoặc tại thời điểm bắt đầu |
-| **Mover** | Quyền cũ dễ tích lũy, role mới có thể xung đột SoD | Trước/thời điểm chuyển vai trò theo chính sách |
-| **Leaver** | Phải thu hồi account, quyền và đường truy cập tồn dư | Theo SLA thu hồi và mức rủi ro |
-| **Rehire** | Không được tự phục hồi mọi grant lịch sử | Trước khi kích hoạt lại account |
-| **Thay manager/sponsor** | Nhu cầu và người chịu trách nhiệm phê duyệt thay đổi | Kiểm tra lại quyền liên quan |
-| **Thay role definition** | Một thay đổi có thể ảnh hưởng hàng trăm người | Impact analysis trước rollout |
-| **Thêm ứng dụng/dữ liệu nhạy cảm** | Quyền cũ có thể trở nên rủi ro hơn khi scope mở rộng | Trước cấp quyền/ra mắt |
-| **SoD conflict hoặc grant ngoài luồng** | Có dấu hiệu sai chính sách hoặc vi phạm kiểm soát | Xử lý theo mức độ |
-| **Quyền đặc quyền/break-glass** | Rủi ro cao ngay cả khi ít người có quyền | Rà soát riêng, theo hạn và sự kiện |
-| **Đối tác hết hợp đồng** | Guest có thể còn hoạt động dù IdP nguồn vẫn cho login | Khi nguồn hợp đồng xác nhận |
-| **Workload đổi owner/ngừng chạy** | Service account có thể trở thành account mồ côi | Khi service registry thay đổi |
-| **Chu kỳ certification** | Bắt quyền cũ, quyền bên ngoài luồng và role không còn phù hợp | Theo kỳ do chính sách quy định |
+| **Joiner** | Initial roles must match job/sponsor and effective date | Prior to provisioning or at start time |
+| **Mover** | Old rights accumulate easily; new roles may cause SoD conflicts | Before/at role transition per policy |
+| **Leaver** | Must revoke accounts, rights, and residual access paths | Per revocation SLA and risk tier |
+| **Rehire** | Never auto-restore all historical grants | Before reactivating account |
+| **Manager/sponsor change** | Business need and accountable approver changed | Recheck related access |
+| **Role definition change** | One edit can impact hundreds of holders | Impact analysis prior to rollout |
+| **Adding sensitive apps/data** | Old rights become riskier as scope expands | Before provisioning/launch |
+| **SoD conflict or out-of-band grant** | Signals policy error or control breach | Handle per severity |
+| **Privileged/break-glass access** | High risk even with few holders | Dedicated time-bound and event reviews |
+| **Partner contract expiration** | Guests may stay active even if home IdP still allows login | When contract source confirms |
+| **Workload owner/shutdown change** | Service accounts risk becoming orphans | When service registry updates |
+| **Certification cycle** | Catches stale access, out-of-band rights, obsolete roles | Per policy cadence |
 
-**Một signal không đăng nhập lâu** có thể là tín hiệu review, nhưng không đủ để tự kết luận cần xóa mọi role: account dự phòng hoặc workflow theo mùa có thể ít login nhưng vẫn có nhiệm vụ được duyệt. Ngược lại, **login thường xuyên** không chứng minh quyền đang được phép.
+**Long login inactivity** can be a review signal, yet is insufficient alone to wipe all roles: standby accounts or seasonal workflows may rarely log in while still serving approved duties. Conversely, **frequent logins** do not prove access complies with policy.
 
-## 9. Quy trình rà soát RBAC từ dữ liệu đến thu hồi
+## 9. RBAC Review Workflow: From Data to Revocation
 
 ```mermaid
 flowchart TD
     A["Trigger JML / periodic / risk alert"] --> B["Scope campaign + owner + cutoff snapshot"]
-    B --> C["Thu thập identity, role, group, direct grants"]
-    C --> D["Tính effective access + provenance"]
-    D --> E["So desired vs observed + SoD + risk"]
-    E --> F["Reviewer phù hợp: owner / manager / data owner"]
-    F --> G{"Quyết định?"}
-    G -->|KEEP| H["Giữ với căn cứ và hạn rà soát"]
-    G -->|REVOKE / MODIFY| I["IGA orchestration: revoke hoặc chỉnh scope"]
-    G -->|ESCALATE| J["Phê duyệt, exception có hạn hoặc điều tra"]
+    B --> C["Collect identities, roles, groups, direct grants"]
+    C --> D["Compute effective access + provenance"]
+    D --> E["Compare desired vs observed + SoD + risk"]
+    E --> F["Appropriate reviewer: owner / manager / data owner"]
+    F --> G{"Decision?"}
+    G -->|KEEP| H["Retain with justification and review expiry"]
+    G -->|REVOKE / MODIFY| I["IGA orchestration: revoke or adjust scope"]
+    G -->|ESCALATE| J["Approval, time-bound exception, or investigation"]
     I --> K["SCIM / IdP / SaaS / PAM / Cloud"]
     K --> L["Readback + runtime authorization check"]
-    H --> M["Audit và báo cáo"]
+    H --> M["Audit and reporting"]
     J --> M
-    L --> N{"Desired state đã đạt?"}
-    N -->|Đã đạt| M
-    N -->|Chưa đạt| O["PARTIAL / retry / owner + deadline"]
+    L --> N{"Desired state reached?"}
+    N -->|Reached| M
+    N -->|Not reached| O["PARTIAL / retry / owner + deadline"]
     O --> L
 ```
 
-Một chiến dịch nên có **mốc chụp dữ liệu (*snapshot/cutoff*)** để reviewer biết mình đang xem trạng thái nào. Đồng thời, bộ điều phối không được dùng một quyết định review cũ để ghi đè **sự kiện Leaver hoặc role policy mới hơn** trong lúc campaign đang chạy.
+Campaigns should lock a **data snapshot (*snapshot/cutoff*)** so reviewers know which point in time they evaluate. Meanwhile, the orchestrator must never let an old review decision overwrite **a newer Leaver event or updated role policy** arriving mid-campaign.
 
-### Bước 1 — Định nghĩa phạm vi và mức rủi ro
+### Step 1 — Define Scope and Risk Tier
 
-Chọn ứng dụng, tenant, role, nhóm chủ thể, thời hạn, owner, reviewer và tiêu chí hoàn tất. Ưu tiên role có quyền ghi/duyệt tài chính, xuất dữ liệu, cloud production, hệ thống chứa thông tin nhạy cảm, quyền người ngoài và account không có owner.
+Select apps, tenants, roles, subject groups, deadlines, owners, reviewers, and completion criteria. Prioritize roles permitting financial writes/approvals, data exports, production cloud, sensitive data systems, external users, and ownerless accounts.
 
-### Bước 2 — Thu thập dữ liệu và nguồn gán
+### Step 2 — Collect Data and Grant Provenance
 
-Lấy role catalog từ IGA, account từ registry/IdP, nhóm từ directory/SCIM, direct grant từ từng ứng dụng và quyền đặc biệt từ PAM/cloud. Ghi **timestamp và nguồn**, vì dữ liệu có thể lệch do event đồng bộ và replication.
+Pull the role catalog from IGA, accounts from registries/IdP, groups from directory/SCIM, direct grants from each app, and special rights from PAM/cloud. Record **timestamps and sources**, since sync and replication lag can skew data.
 
-### Bước 3 — Tính effective state và desired state
+### Step 3 — Compute Effective State and Desired State
 
-Từ vai trò nghiệp vụ, job code, loại quan hệ, hợp đồng và chính sách, xác định quyền **nên có**. Từ dữ liệu ứng dụng/connector, xác định quyền **đang có**, kèm đường gán và scope.
+From business roles, job codes, engagement types, contracts, and policies, determine **what access should exist**. From app/connector data, determine **what access actually exists**, along with grant paths and scopes.
 
-### Bước 4 — Phát hiện sai lệch và xung đột
+### Step 4 — Detect Discrepancies and Conflicts
 
-Tạo danh sách: quyền thiếu, quyền thừa, role không owner, user leaver còn quyền, quyền SoD xung đột, exception quá hạn, direct grant không có quyết định và mapping không rõ. Đánh dấu mức độ rủi ro và người ra quyết định.
+Generate lists of: missing access, excess access, ownerless roles, Leavers retaining access, SoD conflicts, overdue exceptions, unapproved direct grants, and unclear mappings. Tag risk levels and decision makers.
 
-### Bước 5 — Reviewer đưa quyết định có căn cứ
+### Step 5 — Reviewers Make Informed Decisions
 
-Reviewer phải nhìn thấy **mô tả vai trò, quyền có hiệu lực, dữ liệu/tài nguyên tác động, người dùng cần quyền cho nhiệm vụ nào, nguồn gán và thời hạn**. Với quyền nguy hiểm, chỉ đưa tên group kỹ thuật là thiếu thông tin.
+Reviewers must see **role descriptions, effective permissions, impacted data/resources, the user's job justification, grant source, and expiry**. For dangerous rights, showing only a technical group name is inadequate.
 
-### Bước 6 — Thực thi và readback
+### Step 6 — Execute and Read Back
 
-Quyết định REVOKE/MODIFY tạo workflow tới IdP/SCIM/API/PAM. Khi connector báo thành công, tiếp tục đọc lại quyền ở nguồn đích, kiểm tra **actual effective access** và giải quyết session/token liên quan nếu cần.
+REVOKE/MODIFY decisions trigger workflows to IdP/SCIM/APIs/PAM. Even after connectors report success, read back target state, check **actual effective access**, and handle related sessions/tokens as needed.
 
-### Bước 7 — Kiểm toán và đóng
+### Step 7 — Audit and Close
 
-Lưu quyết định, lý do, reviewer, bằng chứng thực thi, trạng thái cuối và ngoại lệ. **Không đánh dấu hoàn tất** khi các bước revoke bắt buộc còn `PARTIAL` hoặc không thể xác minh.
+Store decisions, justifications, reviewers, execution evidence, final state, and exceptions. **Never mark complete** while mandatory revocations remain `PARTIAL` or unverifiable.
 
-## 10. Lập danh mục role (*role catalog*) dễ rà soát
+## 10. Building an Easily Reviewable Role Catalog
 
-Rà soát RBAC chỉ hiệu quả nếu role có mô tả ổn định và thuộc quyền quản trị của một owner.
+RBAC reviews only work when roles have stable descriptions and accountable owners.
 
-| Trường | Ví dụ | Lý do |
+| Field | Example | Why |
 | --- | --- | --- |
-| `roleId` | `FINANCE_REPORT_READER` | Khóa ổn định, không phụ thuộc tên hiển thị |
-| `businessPurpose` | Đọc báo cáo tài chính theo pháp nhân | Reviewer hiểu nhu cầu |
-| `ownerId` | Business role owner được chỉ định | Có người chịu trách nhiệm |
-| `permissionSet` | `report:read` trên `legalEntity=VN` | Xác định quyền thực tế và scope |
-| `eligibilityRule` | Nhân viên Finance có job code phù hợp | Hạn chế role ngoài đối tượng |
-| `riskTier` | High khi có dữ liệu nhạy cảm | Ưu tiên, tần suất, phê duyệt |
-| `sodConstraints` | Không đồng thời với `PAYMENT_RELEASE` | Tránh xung đột |
-| `defaultDuration` | Theo quan hệ lao động; ngoại lệ có hạn | Tránh quyền không hết hạn |
-| `systemMappings` | IdP group, SaaS role, cloud policy refs | Theo dõi đường thực thi |
-| `lifecycleStatus` | Draft/Active/Deprecated/Retired | Ngăn dùng role đã ngừng |
-| `version` | `v12` | Impact analysis trước khi sửa role |
+| `roleId` | `FINANCE_REPORT_READER` | Stable key independent of display name |
+| `businessPurpose` | Read financial reports by legal entity | Reviewers understand business need |
+| `ownerId` | Designated business role owner | Clear accountability |
+| `permissionSet` | `report:read` on `legalEntity=VN` | Defines actual permissions and scope |
+| `eligibilityRule` | Finance employees with matching job code | Restricts role to intended audience |
+| `riskTier` | High when involving sensitive data | Sets priority, frequency, approvals |
+| `sodConstraints` | Incompatible with `PAYMENT_RELEASE` | Prevents conflicts |
+| `defaultDuration` | Tied to employment; exceptions time-bound | Avoids non-expiring access |
+| `systemMappings` | IdP groups, SaaS roles, cloud policy refs | Tracks enforcement paths |
+| `lifecycleStatus` | Draft/Active/Deprecated/Retired | Blocks use of retired roles |
+| `version` | `v12` | Impact analysis before editing roles |
 
-### Role explosion và role mining
+### Role Explosion and Role Mining
 
-**Role explosion** xảy ra khi tổ chức tạo quá nhiều role có ý nghĩa gần giống hoặc ghép mọi biến thể phòng ban/dự án/tài nguyên thành một role riêng. Reviewer không thể hiểu và dễ approve theo thói quen. Có thể dùng **role mining** từ dữ liệu quyền hiện tại để đề xuất vai trò, nhưng **không được coi quyền đang có là quyền đúng**: tập dữ liệu có thể chứa cấp quyền sai từ trước.
+**Role explosion** occurs when organizations spawn too many near-identical roles or turn every department/project/resource variant into a separate role. Reviewers lose comprehension and approve out of habit. **Role mining** from current permissions can suggest roles, yet **current permissions must never be assumed right**: datasets often contain past over-provisioning.
 
-Một quy trình làm sạch role nên:
+A role cleanup workflow should:
 
-1. Phát hiện role không còn user hoặc không có owner.
-2. Tìm role chồng lấn nhiều permission nhưng khác tên.
-3. Kiểm tra role quá rộng có thể tách thành read/write/approve hoặc scope theo tài nguyên.
-4. Xác nhận tác động đến user, permission và SoD trước thay đổi.
-5. Chuyển sang role mới bằng kế hoạch migration có readback và rollback an toàn theo policy.
-6. Ngừng role cũ và ngăn connector/nhóm khác tự cấp lại.
+1. Find roles with zero users or no owner.
+2. Identify roles overlapping heavily in permissions under different names.
+3. Inspect overly broad roles splittable into read/write/approve or resource-scoped rights.
+4. Assess impact on users, permissions, and SoD prior to edits.
+5. Migrate to new roles via plans with readback and policy-safe rollback.
+6. Retire old roles and block connectors/groups from re-provisioning them.
 
-**Không gộp role chỉ vì tên giống nhau hoặc có 80% quyền giống nhau** khi 20% khác biệt liên quan đến phê duyệt thanh toán hoặc dữ liệu mật.
+**Do not merge roles merely for similar names or 80% permission overlap** when the remaining 20% involves payment approval or confidential data.
 
-## 11. Phân tích quyền theo nguyên tắc least privilege
+## 11. Analyzing Permissions Under Least Privilege
 
-**Least privilege** yêu cầu chủ thể có quyền **tối thiểu cần thiết** để thực hiện nhiệm vụ được phê duyệt, trong phạm vi và thời gian thích hợp. Rà soát role không chỉ hỏi “có cần hệ thống này không” mà còn hỏi “cần những hành động nào, trên dữ liệu nào, đến khi nào”.
+**Least privilege** requires subjects to hold only the **minimum access necessary** for approved duties, within appropriate scope and duration. Role reviews ask not only "do they need this system?" but "which actions, on which data, until when?"
 
-Ví dụ:
+Example:
 
-| Vai trò | Quyền ban đầu | Phát hiện | Hướng cải tiến |
+| Role | Initial Access | Finding | Improvement |
 | --- | --- | --- | --- |
-| `support-agent` | Đọc mọi ticket, export mọi khách hàng | Export không cần cho hỗ trợ tuyến 1 | Tách `ticket:read:assigned` và quyền export cần phê duyệt |
-| `finance-analyst` | Đọc và sửa mọi hóa đơn | Nhu cầu chỉ là báo cáo | Tách `report:read` khỏi `invoice:write` |
-| `project-admin` | Quản lý toàn tenant | Chỉ quản trị một workspace | Scope theo `projectId`; hạn role |
-| `data-engineer` | Quyền production vĩnh viễn | Chỉ cần sửa khi triển khai | PAM/JIT grant có hạn |
-| `external-reviewer` | Có thể đọc tài liệu các đối tác khác | Bị thiếu tenant isolation | Áp ABAC `partnerId` và kiểm tra resource |
+| `support-agent` | Read all tickets, export all customers | Export unneeded for Tier 1 support | Split `ticket:read:assigned` and approval-gated export |
+| `finance-analyst` | Read and edit all invoices | Needs reporting only | Separate `report:read` from `invoice:write` |
+| `project-admin` | Manage entire tenant | Administers one workspace only | Scope by `projectId`; time-bound role |
+| `data-engineer` | Standing production access | Needs edits only during releases | Time-bound PAM/JIT grants |
+| `external-reviewer` | Can read other partners' docs | Lacks tenant isolation | Enforce ABAC `partnerId` and resource checks |
 
-**Dữ liệu truy cập gần đây là một tín hiệu, không phải căn cứ duy nhất**. Nếu một quyền không được dùng trong 90 ngày, có thể cần review; nhưng không tự khẳng định người đó “không cần” nếu đây là nhiệm vụ định kỳ hoặc tài khoản phục hồi khẩn cấp. Ngược lại, việc dùng một quyền nhiều lần không tự chứng minh quyền đó đúng chính sách.
+**Recent access logs are a signal, not sole proof**. If a permission went unused for 90 days, review it; do not blindly assume it is unneeded if it serves periodic tasks or emergency recovery. Conversely, frequent use does not prove the right complies with policy.
 
-### Đánh giá quyền trên từng tài nguyên
+### Evaluating Resource-Level Permissions
 
-Nếu vai trò `reports-reader` cho đọc dữ liệu theo pháp nhân, phải kiểm tra cách ứng dụng thực thi `report.legalEntity` hoặc `tenantId`. Không dùng xác thực SSO hay việc thuộc group làm bằng chứng đủ cho phép đọc toàn bộ tài nguyên. **RBAC xác định một nhóm quyền; ABAC hoặc resource authorization có thể giới hạn hiệu lực theo đối tượng và ngữ cảnh.**
+If `reports-reader` reads data per legal entity, verify how the app enforces `report.legalEntity` or `tenantId`. Never treat SSO authentication or group membership as sufficient proof for reading all resources. **RBAC defines a permission bundle; ABAC or resource authorization constrains effect per object and context.**
 
-## 12. Rà soát SoD: xung đột tĩnh, động và quyền gián tiếp
+## 12. Reviewing SoD: Static, Dynamic, and Indirect Conflicts
 
-**Segregation of Duties (SoD)** nhằm tránh để cùng một chủ thể kiểm soát toàn bộ các bước nhạy cảm của một quy trình. Có thể có:
+**Segregation of Duties (SoD)** prevents one subject from controlling all sensitive steps of a process. Variants include:
 
-- **Static SoD (SSD):** không cho cùng một user **được gán** tổ hợp role xung đột, ví dụ vừa tạo vừa duyệt nhà cung cấp.
-- **Dynamic SoD (DSD):** những role nhất định có thể tồn tại trong danh sách được gán nhưng **không được kích hoạt hoặc sử dụng đồng thời trong một phiên/ngữ cảnh** theo chính sách và khả năng nền tảng.
-- **Transaction/contextual SoD:** kiểm tra tách biệt người lập và người duyệt trên **cùng một giao dịch cụ thể**, cần kiểm tra ở ứng dụng chứ không chỉ role catalog.
+- **Static SoD (SSD):** forbids **assigning** conflicting role combinations to one user, e.g., vendor creation and approval.
+- **Dynamic SoD (DSD):** certain roles may coexist in assigned lists yet **cannot be activated or used simultaneously in one session/context** per policy and platform capability.
+- **Transaction/contextual SoD:** enforces separating preparer and approver on **the exact same transaction**, requiring in-app checks beyond the role catalog.
 
-Ví dụ:
+Example:
 
 ```text
 SoD rule: NO_SAME_PERSON_CREATE_AND_APPROVE_PAYMENT
@@ -334,63 +334,63 @@ Effective permissions of user id-518:
   via nested GROUP_LEGACY_FINANCE -> payment:approve
 
 Finding:
-  SOD_CONFLICT (dù danh sách direct roles không có "PAYMENT_APPROVER")
+  SOD_CONFLICT (even though direct roles omit "PAYMENT_APPROVER")
 ```
 
-Rà soát cần mở rộng nested roles/groups, direct grants, role tạm và quyền quản trị. Nếu một actor có thể **tự thêm role cho chính mình**, đó cũng là đường nâng quyền phải đánh giá, kể cả khi role phân quyền hiện tại trông hợp lệ.
+Reviews must expand nested roles/groups, direct grants, temporary roles, and admin privileges. If an actor can **self-assign roles**, that escalation path must also be evaluated even when their current roles look clean.
 
-### Ngoại lệ SoD có điều kiện
+### Conditional SoD Exceptions
 
-Có trường hợp cần ngoại lệ trong sự cố hoặc tổ chức nhỏ không đủ người. Quy trình phải ghi **lý do, phạm vi giao dịch, người phê duyệt độc lập, thời hạn, kiểm soát bù và bằng chứng kiểm tra sau sử dụng**. Không tạo một exception không bao giờ hết hạn rồi dùng nó như “chính sách mới”.
+Incidents or small teams may require temporary exceptions. Workflows must record **reason, transaction scope, independent approver, expiration, compensating controls, and post-use audit evidence**. Never create non-expiring exceptions that become a shadow policy.
 
-Khi chuyển vai trò có xung đột, có thể phải **thu hồi role cũ trước khi cấp role mới**. Không áp một thứ tự “luôn grant trước, revoke sau” cho mọi Mover.
+When transitioning between conflicting roles, you may need to **revoke the old role before granting the new one**. Do not blindly apply "always grant first, revoke later" to every Mover.
 
-## 13. Rà soát quyền đặc quyền và tài khoản break-glass
+## 13. Reviewing Privileged Access and Break-Glass Accounts
 
-Đặc quyền như `tenant-admin`, `production-deploy`, quyền đọc secrets, thay IAM policy, sửa audit log hoặc cấp quyền cho người khác cần được xem riêng vì hậu quả lớn hơn quyền thường.
+Privileges such as `tenant-admin`, `production-deploy`, reading secrets, editing IAM policies, altering audit logs, or granting access to others demand separate scrutiny given their higher blast radius.
 
-**Những điểm kiểm tra chính:**
+**Key checks:**
 
-- Người sở hữu account, vai trò nghiệp vụ, mục đích đặc quyền và hệ thống/tài nguyên áp dụng.
-- Quyền có tồn tại thường trực hay có thể chuyển thành **just-in-time (JIT) privileged access**?
-- Quy trình phê duyệt, MFA chống phishing, thiết bị và mức bảo đảm xác thực phù hợp.
-- Quyền cấp role, thay policy hoặc kiểm soát log có tạo xung đột SoD không?
-- Session/credential/PAT/API key đặc quyền có TTL, rotation, vault, audit và cơ chế revoke khi Mover/Leaver không?
-- Đặc quyền được gán trực tiếp trong cloud/SaaS có được đưa vào IGA review không?
+- Account owner, business role, privilege purpose, and covered systems/resources.
+- Does access stand permanently or can it convert to **just-in-time (JIT) privileged access**?
+- Approval flow, phishing-resistant MFA, device posture, and authentication assurance.
+- Do role-granting, policy-editing, or log-control rights create SoD conflicts?
+- Do privileged sessions/credentials/PATs/API keys have TTLs, rotation, vaulting, auditing, and Mover/Leaver revocation?
+- Are privileges assigned directly in cloud/SaaS pulled into IGA reviews?
 
-### Break-glass account
+### Break-Glass Accounts
 
-**Break-glass** là khả năng truy cập khẩn cấp dùng khi đường quản trị thường bị gián đoạn; không phải account quản trị dùng hằng ngày. Rà soát nên xác minh:
+**Break-glass** is emergency access used when normal admin paths fail—never a daily admin account. Reviews should verify:
 
-1. Có owner và mục đích rõ; người dùng không tùy ý chia sẻ bí mật.
-2. Credential được bảo vệ, quyền và điều kiện sử dụng phù hợp.
-3. Có cảnh báo và kiểm toán khi sử dụng, đánh giá sau sự cố.
-4. Có quy trình kiểm thử có kiểm soát để bảo đảm tài khoản thực sự hoạt động lúc khẩn cấp.
-5. Không gắn vòng đời break-glass cứng vào tài khoản của một nhân viên duy nhất.
+1. Clear owner and purpose; users never casually share secrets.
+2. Credentials protected; privileges and activation conditions appropriate.
+3. Usage alerts, auditing, and post-incident reviews exist.
+4. Controlled testing verifies the account actually works in emergencies.
+5. Break-glass lifecycle is not hard-tied to a single employee's account.
 
-**Không xóa tự động mọi break-glass chỉ vì lâu không đăng nhập**. Nhưng tài khoản này vẫn cần owner, tiêu chí tồn tại, kiểm soát đặc quyền và lịch rà soát nghiêm ngặt.
+**Do not auto-delete break-glass accounts merely for long login inactivity.** Still, enforce owners, existence criteria, privilege controls, and strict review schedules.
 
-## 14. Joiner: rà soát role trước và sau cấp quyền ban đầu
+## 14. Joiner: Reviewing Roles Before and After Initial Provisioning
 
-Với **Joiner**, HRIS hoặc nguồn hợp đồng xác nhận một chủ thể mới được phép gia nhập. Identity proofing/enrollment liên kết đúng người với hồ sơ IAM, còn IGA xác định **vai trò mặc định** theo job code/đơn vị và **quyền bổ sung** theo phê duyệt.
+For **Joiner**, HRIS or contract sources confirm an eligible newcomer. Identity proofing/enrollment binds the right person to the IAM profile, while IGA determines **default roles** by job code/unit and **add-on rights** by approval.
 
-Một kế hoạch hợp lý:
+A sound plan:
 
-1. Xác nhận danh tính chuẩn và `effectiveAt`; tránh tạo trùng từ email/username đã tồn tại.
-2. Xác định danh mục **birthright access** thực sự cần cho nhóm nhân sự.
-3. Kiểm tra role eligibility, least privilege và SoD **trước provisioning**.
-4. Phê duyệt quyền ngoài mặc định, với owner và thời hạn.
-5. Provision qua IdP/LDAP/SCIM/API; không kích hoạt quyền nhạy cảm trước ngày được phép.
-6. Đọc lại role và entitlement tại đích, đối chiếu chính sách.
-7. Theo dõi nếu account được tạo nhưng nhóm/quyền chưa đạt, không báo Joiner hoàn tất giả.
+1. Confirm canonical identity and `effectiveAt`; avoid duplicate creation from existing emails/usernames.
+2. Define the **birthright access** catalog genuinely needed for each worker group.
+3. Check role eligibility, least privilege, and SoD **prior to provisioning**.
+4. Approve non-default access with owners and durations.
+5. Provision via IdP/LDAP/SCIM/APIs; do not activate sensitive permissions before permitted dates.
+6. Read back roles and entitlements at targets and reconcile against policy.
+7. Monitor accounts created without complete groups/permissions; never falsely report Joiner complete.
 
-**Rà soát Joiner không cần một chiến dịch certification thủ công cho mọi quyền cơ bản** nếu hệ thống có chính sách tự động đã được phê duyệt và kiểm soát đủ. Tuy nhiên chính sách cấp role mặc định vẫn phải được rà soát định kỳ để không âm thầm mở rộng phạm vi.
+**Joiner reviews do not require manual certification campaigns for every baseline permission** if automated policies are approved and well-controlled. Still, review baseline assignment policies periodically so their scope does not silently creep.
 
-## 15. Mover: trọng tâm của quyền tích lũy
+## 15. Mover: Epicenter of Privilege Accumulation
 
-**Mover** là lúc quyền cũ dễ bị giữ lại nhất. Nhân viên đổi phòng ban, vị trí, pháp nhân, dự án hoặc manager; dữ liệu HRIS cập nhật nhưng nhiều ứng dụng vẫn giữ role cũ được gán trực tiếp từ những lần trước.
+**Mover** is when old permissions are most commonly left behind. Employees switch departments, roles, legal entities, projects, or managers; HRIS updates while apps retain old roles directly assigned years ago.
 
-Ví dụ:
+Example:
 
 ```text
 Before Mover:
@@ -413,61 +413,61 @@ To keep:
   ROLE_COMPANY_EMPLOYEE
 ```
 
-Một bài review Mover phải xác minh **cả loại role và đường cấp thực tế**. Nếu quyền export được cấp trực tiếp tại CRM, việc gỡ `ROLE_SALES_AGENT` khỏi IdP group không tự loại direct grant.
+A Mover review must verify **both role type and actual grant path**. If export was granted directly in CRM, removing `ROLE_SALES_AGENT` from an IdP group will not clear the direct grant.
 
-### Thời điểm hiệu lực và bàn giao
+### Effective Timing and Handover
 
-Có thể có ngoại lệ bàn giao cần giữ quyền cũ trong vài ngày, nhưng phải có **owner, phạm vi, ngày hết hạn, kiểm tra SoD và cơ chế tự động thu hồi**. Nếu quyền cũ và mới tạo xung đột SoD, cần chính sách riêng về thứ tự thu hồi/cấp; không dùng “thời gian bàn giao” để duy trì xung đột vô hạn.
+Handover exceptions keeping old access for a few days need an **owner, scope, expiration date, SoD check, and automated revocation**. If old and new rights violate SoD, enforce explicit revoke/grant ordering policies; never abuse "handover periods" to leave conflicts open indefinitely.
 
-### Session chứa quyền cũ
+### Sessions Holding Old Permissions
 
-Khi role thay đổi, các phiên OIDC/SAML hoặc access token đã phát có thể còn claim cũ. Review phải xác định hệ thống nào cần **invalidate session, step-up, thu hồi refresh token, giảm TTL hoặc kiểm tra quyền runtime**. SCIM group update không mặc định làm mọi JWT cũ hết hiệu lực.
+When roles change, existing OIDC/SAML sessions or issued access tokens may retain old claims. Reviews must clarify which systems need **session invalidation, step-up, refresh-token revocation, shorter TTLs, or runtime permission checks**. SCIM group updates do not automatically invalidate existing JWTs.
 
-## 16. Leaver, guest hết hạn và rehire: rà soát để không còn đường truy cập
+## 16. Leaver, Expired Guests, and Rehire: Reviewing Until No Access Paths Remain
 
-Với **Leaver**, mục tiêu an ninh không phải chỉ “gỡ role khỏi danh sách” mà là **ngăn khả năng truy cập không còn được phép** ở các hệ thống liên quan.
+For **Leaver**, the security objective is not merely "removing roles from a list," but **preventing unauthorized access** across relevant systems.
 
-| Thành phần | Điều cần rà soát/thu hồi |
+| Component | What to Review / Revoke |
 | --- | --- |
-| IdP/Directory | Account bị disable theo cơ chế hỗ trợ; nhóm và role không còn căn cứ |
-| SCIM/SaaS | Local account, SCIM Group, role và direct grants tại ứng dụng |
-| SSO/session | Phiên IdP và phiên từng RP/SP; không suy một logout xử lý mọi nơi |
-| OAuth/API | Refresh token, PAT, API key và access token còn được chấp nhận |
-| Cloud/PAM | Privileged roles, JIT grants, session đặc quyền, credential |
-| Guest/B2B | Sponsor, hợp đồng của bên tiếp nhận, local entitlement và hạn |
-| Service identity | Owner và workload thực tế, không xóa nhầm dịch vụ đang chạy |
-| Dữ liệu | Bàn giao/retention theo chính sách trước khi xóa account nếu cần |
+| IdP/Directory | Account disabled per supported mechanism; unjustified groups and roles |
+| SCIM/SaaS | Local accounts, SCIM Groups, roles, and direct in-app grants |
+| SSO/sessions | IdP sessions and per-RP/SP sessions; never assume one logout clears all |
+| OAuth/APIs | Refresh tokens, PATs, API keys, and still-accepted access tokens |
+| Cloud/PAM | Privileged roles, JIT grants, privileged sessions, credentials |
+| Guest/B2B | Sponsor, host-side contract, local entitlements, and expiry |
+| Service identities | Actual owners and workloads; never delete running services by mistake |
+| Data | Handover/retention per policy prior to account deletion if needed |
 
-Một **guest** có thể tiếp tục được xác thực bởi IdP của đối tác ngay sau khi hợp đồng với tổ chức tiếp nhận hết hiệu lực. Tổ chức sở hữu tài nguyên vẫn phải **disable guest và thu hồi role nội bộ**, không chờ bên đối tác xóa account home.
+A **guest** may continue authenticating via a partner IdP after their contract with the host organization expires. The resource-owning organization must still **disable the guest and revoke internal roles**, rather than waiting for the partner to delete the home account.
 
-**Rehire** không phải thao tác bật lại tất cả role trước đây. IAM phải xác minh liên kết danh tính và kỳ quan hệ mới, tính desired roles từ chính sách hiện tại, kiểm tra credential/recovery và loại quyền cũ không còn được phê duyệt.
+**Rehire** is not flipping all past roles back on. IAM must verify identity correlation and the new engagement period, compute desired roles from current policies, verify credentials/recovery, and strip stale unapproved rights.
 
-### Leaver event đến muộn hoặc bị phát lại
+### Late or Replayed Leaver Events
 
-Nếu sau khi xử lý Leaver `sourceVersion=22` lại nhận Mover `sourceVersion=20`, bộ điều phối không được dùng quyết định cũ để cấp lại quyền. Review/connector phải truy trạng thái có thẩm quyền mới nhất và **lifecycle generation** khi có rehire, không tin thứ tự nhận sự kiện.
+If a Mover `sourceVersion=20` arrives after processing Leaver `sourceVersion=22`, the orchestrator must never apply the stale decision to re-grant access. Reviews/connectors must query the latest authoritative state and **lifecycle generation** on rehire, never trusting event arrival order.
 
-## 17. RBAC review cho tài khoản dịch vụ và workload
+## 17. RBAC Reviews for Service Accounts and Workloads
 
-Một service account thường không có manager HRIS và có thể dùng quyền lâu dài trong cloud, database hoặc ứng dụng tích hợp. Rà soát RBAC cho **non-human identity (NHI)** cần dựa vào **service registry, workload owner, mục đích, môi trường và luồng phụ thuộc**.
+Service accounts usually lack HRIS managers and can hold long-lived rights in cloud, databases, or integration apps. RBAC reviews for **non-human identities (NHIs)** rely on **service registries, workload owners, purposes, environments, and dependency flows**.
 
-Ví dụ `svc-invoice-sync` có quyền đọc hàng đợi hóa đơn và ghi báo cáo vào object storage. Nhân viên ban đầu tạo tài khoản nghỉ việc nhưng workload vẫn cần chạy. Review đúng phải:
+For example, `svc-invoice-sync` reads an invoice queue and writes reports to object storage. The original engineer who created it leaves, yet the workload must continue running. Proper review must:
 
-1. Xác minh dịch vụ còn được sử dụng; xác định owner/backup owner mới.
-2. Kiểm kê group, role, scope API, certificate, secret và trust conditions.
-3. Kiểm tra có quyền ngoài mục đích, ví dụ quyền `storage:delete-all` không cần cho tác vụ ghi báo cáo.
-4. Giảm scope, chuyển sang managed identity hoặc workload federation nếu phù hợp.
-5. Có kế hoạch rotation/revoke credential khi owner hoặc môi trường thay đổi.
-6. Khi workload bị ngừng, deprovision role/credential và đối soát quyền thực tế.
+1. Verify the service is still active; assign a new primary/backup owner.
+2. Inventory groups, roles, API scopes, certificates, secrets, and trust conditions.
+3. Check for out-of-purpose rights, e.g., `storage:delete-all` unneeded for writing reports.
+4. Narrow scope, migrating to managed identities or workload federation where appropriate.
+5. Plan credential rotation/revocation when owners or environments change.
+6. When the workload retires, deprovision roles/credentials and reconcile actual access.
 
-**Leaver của nhân viên owner không đồng nghĩa Leaver của workload**. Ngược lại, một workload không còn hoạt động nhưng còn cloud admin hoặc API key hợp lệ phải được xử lý như danh tính có rủi ro tồn dư.
+**An employee owner's Leaver is not the workload's Leaver.** Conversely, a decommissioned workload retaining cloud admin or valid API keys represents residual access risk.
 
-### Role theo workload cần ràng buộc ngữ cảnh
+### Workload Roles Need Context Constraints
 
-Trong các mô hình workload federation, role có thể gắn với **issuer, audience, subject, repo, branch, namespace, service account hoặc environment**. Review cần kiểm tra **điều kiện tin cậy** chứ không chỉ tên `CI_DEPLOY_ROLE`; nếu trust policy cho phép mọi job của một tổ chức nhận role production, phạm vi có thể quá rộng dù tên role nghe hợp lý.
+In workload federation models, roles can bind to **issuer, audience, subject, repo, branch, namespace, service account, or environment**. Reviews must inspect **trust conditions**, not just a `CI_DEPLOY_ROLE` name; if a trust policy allows any job across an org to assume a production role, scope is too broad regardless of how neat the role name looks.
 
-## 18. Rà soát RBAC trong kiến trúc IdP, SSO, SCIM và ABAC
+## 18. RBAC Reviews Across IdP, SSO, SCIM, and ABAC Architecture
 
-Một tổ chức thường triển khai quyền qua nhiều lớp:
+Enterprises typically enforce access across multiple layers:
 
 ```mermaid
 sequenceDiagram
@@ -477,32 +477,32 @@ sequenceDiagram
     participant I as IdP / Directory
     participant S as SCIM / SaaS
     participant A as Application / API
-    H->>G: Event Joiner/Mover/Leaver có version
-    G->>G: Tính role và permission theo policy
+    H->>G: Versioned Joiner/Mover/Leaver event
+    G->>G: Compute roles and permissions per policy
     G->>G: SoD, owner review, approve/revoke
-    G->>I: Cập nhật group/account theo vai trò
+    G->>I: Update groups/accounts by role
     G->>S: SCIM/API create/modify/disable
-    I-->>A: Kết quả đăng nhập qua OIDC/SAML
-    A->>A: Kiểm tra RBAC/ABAC theo resource
-    S-->>G: Readback User/Group/entitlement
-    A-->>G: Observed access và audit
+    I-->>A: Sign-in result via OIDC/SAML
+    A->>A: Check RBAC/ABAC per resource
+    S-->>G: Readback User/Group/entitlements
+    A-->>G: Observed access and audit
     G->>G: Reconciliation / exceptions
 ```
 
-**IdP/Directory** có thể lưu nhóm; **SCIM** có thể đồng bộ Users/Groups; **SSO** trao kết quả xác thực; **RBAC/ABAC tại ứng dụng** quyết định thực thi. Các thành phần này không thay thế nhau.
+**IdP/Directory** stores groups; **SCIM** syncs Users/Groups; **SSO** delivers authentication results; **Application RBAC/ABAC** enforces decisions. These components do not substitute for one another.
 
-| Sự kiện review | Thay đổi điều phối | Vì sao cần kiểm tra thêm? |
+| Review Event | Orchestration Change | Why Additional Verification Is Needed |
 | --- | --- | --- |
-| Gỡ role trong IGA | Tạo quyết định revoke | Chưa chắc connector đã chạy |
-| Gỡ nhóm IdP | Directory group membership thay đổi | SaaS có thể chưa đồng bộ hoặc còn direct grant |
-| SCIM PATCH Group thành công | Provider báo cập nhật membership | Ứng dụng có thể cache quyền hoặc map group khác |
-| SSO đăng nhập thành công | Người dùng đã qua xác thực | Không chứng minh role vẫn được phép |
-| Token còn chữ ký hợp lệ | Token chưa hết hạn theo kiểm tra mật mã | Quyền có thể đã bị thu hồi sau khi phát token |
-| ABAC từ chối resource | Tài nguyên được chặn tại runtime | Không xóa grant sai trong role catalog nếu chưa sửa chính sách |
+| Role removed in IGA | Revoke decision created | Connector may not have executed yet |
+| IdP group removed | Directory group membership changed | SaaS may lag in sync or keep direct grants |
+| SCIM PATCH Group succeeded | Provider reported membership update | App may cache rights or map another group |
+| SSO login succeeded | User passed authentication | Does not prove role remains allowed |
+| Token signature valid | Token unexpired cryptographically | Access may have been revoked post-issuance |
+| ABAC denies resource | Resource blocked at runtime | Does not delete flawed catalog grants until policy updates |
 
-### Ví dụ thu hồi member qua SCIM
+### Example Removing a Member via SCIM
 
-Một connector có thể dùng SCIM PATCH **nếu service provider hỗ trợ** để bỏ một user khỏi Group:
+A connector may use SCIM PATCH **if supported by the service provider** to remove a user from a Group:
 
 ```http
 PATCH /scim/v2/Groups/sp-group-sales HTTP/1.1
@@ -517,42 +517,42 @@ Authorization: Bearer <TEST_OR_CONNECTOR_TOKEN>
 }
 ```
 
-Đoạn request là **minh họa**, không có token thực. Phải lấy Group ID/User ID chính xác từ provider và kiểm tra `ServiceProviderConfig`, schema cùng hỗ trợ PATCH/valuePath. Sau thao tác, GET lại Group hoặc nguồn observed state đáng tin, đồng thời kiểm tra quyền ứng dụng; **HTTP 2xx chưa đủ chứng minh quyền đã bị thu hồi thực tế**.
+This request is **illustrative**, containing no real token. Obtain exact Group/User IDs from the provider and verify `ServiceProviderConfig`, schemas, and PATCH/valuePath support. Afterward, GET the Group or trusted observed-state source and verify app access; **HTTP 2xx alone does not prove access was actually revoked**.
 
-## 19. Chiến dịch access certification: chuẩn bị, quyết định và đóng
+## 19. Access Certification Campaigns: Preparation, Decisions, and Closure
 
-Một chiến dịch rà soát quyền theo kỳ có thể sử dụng **certification campaign** với danh sách các **review items**. Để reviewer ra quyết định có ý nghĩa, không nên chỉ xuất bảng `userName, roleName`.
+Periodic access review campaigns use **certification campaigns** listing **review items**. To enable meaningful decisions, avoid exporting bare `userName, roleName` tables.
 
-Thông tin mỗi item nên gồm:
+Each item should include:
 
-- `identityId`, trạng thái JML, manager/sponsor và loại chủ thể.
-- Application/tenant/resource, role/permission ID ổn định, scope và nguồn cấp.
-- Role owner, risk tier, SoD conflicts, dấu hiệu sử dụng gần đây nếu có.
-- Ngày cấp, người phê duyệt, thời hạn và quyết định review trước đó.
-- Thông tin quy trình nghiệp vụ và tác động dự kiến nếu thu hồi.
-- Quyết định `KEEP`, `REVOKE`, `MODIFY`, `ESCALATE` hoặc `NEEDS_INFO` theo workflow.
-- Deadline, người chịu trách nhiệm, bằng chứng execution/readback, exception nếu có.
+- `identityId`, JML status, manager/sponsor, and subject kind.
+- Application/tenant/resource, stable role/permission ID, scope, and grant source.
+- Role owner, risk tier, SoD conflicts, recent usage signals if available.
+- Grant date, approver, expiration, and prior review decisions.
+- Business workflow context and expected impact if revoked.
+- Decisions `KEEP`, `REVOKE`, `MODIFY`, `ESCALATE`, or `NEEDS_INFO` per workflow.
+- Deadline, accountable party, execution/readback evidence, and exceptions if any.
 
-### Quyết định nên có ý nghĩa cụ thể
+### Decisions Should Carry Clear Meaning
 
-| Quyết định | Điều kiện hợp lý | Hành động tiếp theo |
+| Decision | Valid Condition | Next Action |
 | --- | --- | --- |
-| **KEEP** | Nhu cầu có căn cứ, đúng scope, không vi phạm policy | Lưu lý do, thời hạn rà soát, owner |
-| **REVOKE** | Không còn nhu cầu hoặc entitlement không được phép | Tạo lệnh thu hồi và readback |
-| **MODIFY** | Cần quyền nhưng scope hoặc thời hạn đang quá rộng | Thay role/attribute/permission theo quyết định |
-| **ESCALATE** | Xung đột SoD, owner mơ hồ hoặc dữ liệu không đủ | Chuyển tới approver/đội chịu trách nhiệm |
-| **EXCEPTION** | Có căn cứ đặc biệt đã duyệt, rủi ro/kiểm soát bù | Ghi hạn và lịch kiểm tra lại |
-| **NO_DECISION** | Reviewer chưa phản hồi hoặc quá hạn | Nhắc, escalation; không tự coi là KEEP |
+| **KEEP** | Justified need, right scope, policy-compliant | Store reason, review expiry, owner |
+| **REVOKE** | No longer needed or disallowed entitlement | Issue revoke command and read back |
+| **MODIFY** | Access needed yet scope or duration too broad | Update role/attributes/permissions per decision |
+| **ESCALATE** | SoD conflict, unclear owner, or missing data | Route to responsible approver/team |
+| **EXCEPTION** | Approved special basis, risk/compensating control | Record expiry and re-review schedule |
+| **NO_DECISION** | Reviewer unresponsive or overdue | Remind, escalate; never auto-treat as KEEP |
 
-**Không áp dụng “không trả lời = đồng ý giữ quyền” như quy tắc mặc định.** Với quyền cao, chiến dịch quá hạn cần escalation và quyết định xử lý theo chính sách. Tương tự, **tự động thu hồi mọi quyền khi quá hạn** cũng cần xem rủi ro gián đoạn hoạt động, phê duyệt và phân loại tài nguyên; không dùng một cơ chế cứng cho mọi role.
+**Never default to "no response = keep access."** For elevated privileges, overdue campaigns need escalation and policy-driven handling. Equally, **auto-revoking everything on deadline** requires weighing outage risk, approvals, and resource classification; avoid one rigid rule for every role.
 
-### Kiểm soát chất lượng quyết định
+### Decision Quality Controls
 
-Reviewer có thể bị **rubber stamping** — duyệt hàng trăm quyền mà không xem xét. Hệ thống nên nêu quyền nhạy cảm rõ ràng, yêu cầu lý do cho quyết định giữ quyền ngoại lệ, ưu tiên item rủi ro cao, tránh reviewer tự duyệt quyền của mình và kiểm tra mẫu độc lập theo chính sách.
+Reviewers are prone to **rubber stamping**—approving hundreds of items unexamined. Systems should highlight sensitive rights, require justifications for exception keeps, prioritize high-risk items, block self-review, and audit independent samples per policy.
 
-## 20. Mẫu dữ liệu review có thể kiểm toán
+## 20. Auditable Review Data Model
 
-Dưới đây là **dữ liệu nghiệp vụ minh họa**, không phải schema chuẩn của SCIM, OIDC hay một sản phẩm IGA cụ thể.
+Below is **illustrative business data**, not a standard schema for SCIM, OIDC, or a specific IGA product.
 
 ```json
 {
@@ -584,13 +584,13 @@ Dưới đây là **dữ liệu nghiệp vụ minh họa**, không phải schema
 }
 ```
 
-Ví dụ phản ánh **decision đã có nhưng execution còn partial**. Không được coi item hoàn tất vì `decision=REVOKE` khi quyền vẫn còn trong ứng dụng. Trường `verifiedAt` chỉ được điền sau khi có bằng chứng readback hoặc kiểm tra trạng thái tương đương.
+This example shows **a decision made while execution remains partial**. Never mark an item complete just because `decision=REVOKE` while the privilege persists in the app. `verifiedAt` is populated only after readback or equivalent state verification.
 
-**Tối thiểu hóa dữ liệu:** lưu ID tham chiếu, role/permission và chứng cứ cần thiết; không sao chép password, access token, giấy tờ định danh, toàn bộ dữ liệu HR hoặc những attribute cá nhân không cần vào báo cáo certification.
+**Data minimization:** store reference IDs, roles/permissions, and necessary evidence; never copy passwords, access tokens, identity documents, full HR files, or unnecessary personal attributes into certification reports.
 
-## 21. Giả mã đánh giá và xử lý một review item
+## 21. Pseudocode Evaluating and Remediating a Review Item
 
-Đoạn sau minh họa cách nối **sự kiện, quyền mong muốn, observed state và quyết định reviewer** mà vẫn chống ghi đè thay đổi mới.
+The snippet below shows how to connect **events, desired access, observed state, and reviewer decisions** while preventing stale overwrites.
 
 ```text
 reviewAndRemediate(identityId, targetSystem, reviewItem):
@@ -644,114 +644,114 @@ reviewAndRemediate(identityId, targetSystem, reviewItem):
     return ESCALATE_OR_NEEDS_INFO
 ```
 
-Đây là **giả mã khái niệm**, không phải API của một IGA. Trong triển khai thật, việc phát hiện group lồng nhau, policy deny, transaction constraints, quyền ngoài connector và runtime access cần thực hiện bằng cơ chế phù hợp từng ứng dụng.
+This is **conceptual pseudocode**, not an IGA API. Real deployments must detect nested groups, deny policies, transaction constraints, out-of-connector grants, and runtime access via app-appropriate mechanisms.
 
-### Ba lưu ý quan trọng
+### Three Important Caveats
 
-1. **Không thực thi quyết định từ snapshot cũ** nếu HRIS hoặc policy vừa thay đổi. Có thể phải lấy lại dữ liệu và xin reviewer xác nhận lại.
-2. **Không rollback quyền một cách máy móc** nếu thu hồi quyền cũ để giải quyết SoD rồi grant quyền mới thất bại. Cần xử lý theo desired state và mức rủi ro hiện hành.
-3. **Không coi `KEEP` là cấp quyền mới**. Nếu review phát hiện một grant không tồn tại nhưng reviewer chọn KEEP, phải có luồng request/approval riêng trước khi provisioning.
+1. **Never execute decisions from stale snapshots** if HRIS or policy just changed. Refresh data and re-confirm with reviewers when needed.
+2. **Never mechanically roll back access** if revoking an old role to satisfy SoD succeeded and granting the new role failed. Resolve according to current desired state and risk.
+3. **Never treat `KEEP` as a new provisioning grant**. If a review discovers a missing grant yet the reviewer picks KEEP, route through a separate request/approval flow before provisioning.
 
-## 22. Đối soát sau review: quyết định chưa đủ, phải đo observed state
+## 22. Post-Review Reconciliation: Decisions Are Not Enough—Measure Observed State
 
-Rà soát RBAC thường thất bại ở bước cuối: reviewer đã yêu cầu thu hồi nhưng không có ai xác minh quyền đã biến mất.
+RBAC reviews often fail at the final mile: reviewers requested revocation, yet nobody verified the privilege disappeared.
 
-| Desired state | Observed state | Đánh giá và xử lý |
+| Desired State | Observed State | Assessment and Action |
 | --- | --- | --- |
-| Nhân viên không còn role Sales | IdP group đã gỡ; SaaS direct grant vẫn còn | `PARTIAL`; xử lý trực tiếp ở SaaS |
-| Guest hết hạn | Home IdP vẫn cho đăng nhập; local guest active | Chặn guest theo hợp đồng của bên tiếp nhận |
-| Role Finance chỉ đọc | API cho phép sửa hóa đơn | Lỗi authorization/mapping cần sửa tại resource server |
-| Quyền đặc quyền hết hạn | PAM session còn active | Revoke session/grant theo sản phẩm và xác minh |
-| Service account đã dừng | API key vẫn được chấp nhận | Thu hồi credential và quyền service |
-| Role đã retired | Một connector tự gán lại role cũ | Sửa nguồn cấp, policy sync và kiểm tra lần đồng bộ sau |
-| Reviewer chọn REVOKE | Ticket “Closed” nhưng chưa có readback | Chưa đủ bằng chứng, mở lại remediation |
-| Hệ thống đích tạm offline | Không có observed state đáng tin | `BLOCKED/PARTIAL`, biện pháp bù và escalation |
+| Employee no longer holds Sales role | IdP group removed; SaaS direct grant stays | `PARTIAL`; remediate directly in SaaS |
+| Guest expired | Home IdP still authenticates; local guest active | Block guest under host organization's contract |
+| Finance role read-only | API permits editing invoices | Authorization/mapping bug needing resource-server fix |
+| Privileged access expired | PAM session remains active | Revoke session/grant per product and verify |
+| Service account retired | API key still accepted | Revoke credentials and service rights |
+| Role retired | Connector auto-reassigned old role | Fix grant source, sync policy, recheck next sync |
+| Reviewer chose REVOKE | Ticket "Closed" without readback | Insufficient evidence; reopen remediation |
+| Target system offline | No reliable observed state | `BLOCKED/PARTIAL`, compensating controls, escalation |
 
-### Kiểm soát sự kiện lặp và race condition
+### Controlling Duplicate Events and Race Conditions
 
-Một hệ thống phân tán có thể nhận request grant/revoke nhiều lần. Cần `requestId`, version của sự kiện nguồn, thời điểm hiệu lực, ID tài nguyên đích, policy version và **idempotent execution**. Nếu API timeout, đọc lại target state trước khi gửi yêu cầu tạo hoặc sửa; không tạo role mới để tránh conflict. Với request cạnh tranh, dùng serialize/ETag hoặc cơ chế concurrency phù hợp.
+Distributed systems can receive grant/revoke requests multiple times. Track `requestId`, source event version, effective time, target resource ID, policy version, and **idempotent execution**. After API timeouts, read back target state before resending create/edit calls; avoid spawning duplicate roles on conflict. For concurrent requests, use serialization/ETags or appropriate concurrency control.
 
-**Readback ở một replica** có thể chưa thấy thay đổi vì eventual consistency. Hệ thống cần xác định SLA đối soát, retry có giới hạn và kiểm tra ở **nơi có thẩm quyền quan sát quyền**. Không lấy “thử lại một lần vẫn chưa có dữ liệu” làm bằng chứng role đã được xóa.
+**Reading from a replica** may miss updates due to eventual consistency. Define reconciliation SLAs, bounded retries, and check **authoritative access sources**. Never treat "one retry showed nothing yet" as proof a role was deleted.
 
-## 23. Những lỗi thiết kế và tình huống khó trong rà soát RBAC
+## 23. Common Design Mistakes and Tricky Cases in RBAC Reviews
 
-| Vấn đề | Tại sao nguy hiểm? | Cách xử lý |
+| Issue | Why Dangerous? | Remediation |
 | --- | --- | --- |
-| **Role quá rộng** | Một role cấp nhiều permission không liên quan | Role engineering, tách permission và kiểm tra impact |
-| **Role không có owner** | Không ai xác nhận mục đích và thay đổi | Giao owner, review hoặc retire role |
-| **Reviewer chỉ xem tên nhóm** | Không biết group có quyền gì | Hiển thị permission và scope thực tế |
-| **Direct grant ẩn** | Gỡ role nhưng quyền vẫn có | Inventory entitlement tại ứng dụng, so provenance |
-| **Nested group không được mở rộng** | Không thấy quyền kế thừa | Role/group graph traversal và kiểm tra cycle |
-| **Đổi email hoặc DN** | Correlation sai người, account trùng | ID ổn định và xác minh mapping |
-| **Privilege creep sau Mover** | Cộng quyền mới nhưng không trừ quyền cũ | Desired/actual diff và revoke |
-| **Group sync cấp lại quyền** | Manual fix bị connector ghi đè | Sửa tại nguồn gán có thẩm quyền |
-| **Stale JWT/session** | Quyền cũ còn dùng dù role đã thay | TTL/revocation, re-evaluate authorization |
-| **Approval theo thói quen** | Campaign đóng nhưng không giảm rủi ro | Risk-based review, reason codes, kiểm tra độc lập |
-| **SoD chỉ kiểm tra role trực tiếp** | Quyền gián tiếp có thể tạo xung đột | Tính effective permission và transaction SoD |
-| **Break-glass bị bỏ quên** | Quyền khẩn cấp trở thành quyền lâu dài | Owner, alert, thử nghiệm và audit |
-| **Service account không có owner** | Quyền máy tồn dư không ai chịu trách nhiệm | Service registry, reassignment và review riêng |
-| **Event cũ sau Leaver** | Tái cấp quyền cho người đã nghỉ | Version/generation và state check |
-| **Không đối soát** | Quyết định REVOKE nhưng quyền không đổi | Readback, ticket partial, SLA và owner |
+| **Overly broad roles** | One role grants unrelated permissions | Role engineering, split permissions, impact checks |
+| **Ownerless roles** | Nobody validates purpose and edits | Assign owners, review, or retire roles |
+| **Reviewers see only group names** | Unaware of what permissions a group confers | Display actual permissions and scopes |
+| **Hidden direct grants** | Removing role leaves access intact | Inventory in-app entitlements, track provenance |
+| **Unexpanded nested groups** | Inherited permissions invisible | Role/group graph traversal and cycle checks |
+| **Email or DN changes** | Wrong user correlation, duplicate accounts | Stable IDs and mapping verification |
+| **Mover privilege creep** | Adds new rights without subtracting old | Desired/actual diff and revocation |
+| **Group sync re-grants access** | Manual fixes overwritten by connector | Fix at the authoritative grant source |
+| **Stale JWT/session** | Old rights usable despite role changes | TTL/revocation, re-evaluate authorization |
+| **Habitual approvals** | Campaigns close without reducing risk | Risk-based review, reason codes, independent checks |
+| **SoD checks only direct roles** | Indirect access creates conflicts | Compute effective permissions and transaction SoD |
+| **Forgotten break-glass** | Emergency rights turn standing | Owners, alerts, testing, and audits |
+| **Ownerless service accounts** | Unaccountable residual machine access | Service registry, reassignment, separate review |
+| **Stale events after Leaver** | Re-provisions terminated user access | Versioning/generations and state checks |
+| **Skipping reconciliation** | REVOKE decided yet access unchanged | Readback, partial tickets, SLAs, and owners |
 
-### Một số tình huống cần quyết định có điều kiện
+### Cases Requiring Conditional Decisions
 
-**1. Người dùng cần quyền tạm để bàn giao.** Đặt hạn, scope, owner và kiểm tra SoD; không giữ quyền vô thời hạn hoặc bỏ qua thu hồi theo mốc.
+**1. User needs temporary handover access.** Set expiry, scope, owner, and SoD check; never retain indefinitely or skip milestone revocation.
 
-**2. Một role có 0 user nhưng vẫn là quyền phục hồi khẩn cấp.** Không xóa vô điều kiện; xác nhận owner, mục đích dự phòng và kịch bản sử dụng.
+**2. A role has 0 users yet serves emergency recovery.** Do not delete unconditionally; confirm owner, standby purpose, and usage scenarios.
 
-**3. Quyền xuất dữ liệu không xuất hiện trong role catalog.** Có thể là grant trực tiếp hoặc chính sách ứng dụng; đánh dấu `UNMANAGED_ENTITLEMENT`, xác minh nguồn và xử lý, không tự cho rằng quyền hợp lệ.
+**3. Data-export right absent from role catalog.** Likely a direct grant or app policy; flag `UNMANAGED_ENTITLEMENT`, verify provenance, and resolve—never assume valid.
 
-**4. Nhân viên nghỉ việc nhưng account service do người đó tạo vẫn chạy.** Chuyển ownership, giảm quyền và xoay credential nếu cần; không vô hiệu workload sản xuất chỉ vì owner cũ Leaver.
+**4. Employee leaves while a service account they created keeps running.** Transfer ownership, narrow rights, and rotate credentials if needed; do not disable production workloads solely because the former owner left.
 
-## 24. Kiểm toán, bằng chứng và chỉ số chất lượng rà soát
+## 24. Auditing, Evidence, and Review Quality Metrics
 
-Một review có thể phải phục vụ đánh giá nội bộ, điều tra hoặc yêu cầu kiểm soát. **Bằng chứng phải chứng minh cả quyết định lẫn việc thực thi**.
+Reviews may support internal assessments, investigations, or compliance mandates. **Evidence must prove both decisions and execution.**
 
-### Audit trail nên chứa
+### What the Audit Trail Should Contain
 
-- Campaign ID, scope, mốc snapshot, danh mục role và phiên bản chính sách.
-- `identityId`, target account ID, role/permission ID, scope, nguồn gán, trạng thái JML.
-- Reviewer, thẩm quyền, thời điểm, quyết định, căn cứ nghiệp vụ và lịch sử escalation.
-- SoD findings, ngoại lệ, kiểm soát bù, owner và hạn.
-- Request ID cấp/thu hồi, connector, trạng thái từng đích và lỗi.
-- Readback của quyền effective tại ứng dụng, thời điểm xác minh và kết quả đối soát.
-- Quy tắc lưu giữ, phân quyền xem báo cáo và biện pháp che dữ liệu cá nhân.
+- Campaign ID, scope, snapshot timestamp, role catalog, and policy version.
+- `identityId`, target account ID, role/permission ID, scope, grant source, JML state.
+- Reviewer, authority, timestamp, decision, business basis, and escalation history.
+- SoD findings, exceptions, compensating controls, owners, and expirations.
+- Grant/revoke request IDs, connectors, per-target states, and errors.
+- Readback of effective app access, verification time, and reconciliation outcome.
+- Retention rules, report-viewing permissions, and PII masking controls.
 
-**Không ghi mật khẩu, bearer token, khóa riêng hoặc thông tin nhạy cảm không cần thiết vào bằng chứng review.** Một bảng báo cáo có danh tính và quyền quản trị có thể là dữ liệu nhạy cảm: phải được bảo vệ và chia sẻ đúng người.
+**Never log passwords, bearer tokens, private keys, or unnecessary sensitive details in review evidence.** Reports listing identities and admin privileges are sensitive assets: protect and share only on a need-to-know basis.
 
-### Chỉ số hữu ích
+### Useful Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Certification completion rate** | Tỷ lệ item đã có quyết định hợp lệ; tách với remediation |
-| **Remediation verified rate** | Tỷ lệ REVOKE/MODIFY có readback xác nhận quyền cuối |
-| **Excess entitlement count** | Số quyền không có căn cứ trong desired state |
-| **Leaver with active access** | Chủ thể đã Leaver nhưng còn đường truy cập không được phép |
-| **Mover privilege creep rate** | Tỷ lệ Mover còn quyền cũ hoặc scope dư |
-| **SoD conflict backlog** | Số xung đột chưa giải quyết, phân loại rủi ro và tuổi |
-| **Ownerless roles/accounts** | Role/account thiếu owner có thẩm quyền |
-| **High-risk exception overdue** | Quyền đặc biệt giữ quá hạn rà soát |
-| **Review decision age** | Khoảng thời gian từ snapshot/decision đến action, phát hiện quyết định stale |
-| **Privileged standing access** | Số quyền cao tồn tại thường trực thay vì theo nhu cầu |
-| **Direct-grant visibility** | Tỷ lệ ứng dụng có thể kiểm kê grant nằm ngoài group |
-| **Reconciliation drift** | Khác biệt giữa desired và actual/effective access |
-| **False-positive/false-negative findings** | Chất lượng policy và nguồn dữ liệu trong phát hiện sai lệch |
+| **Certification completion rate** | Share of items with valid decisions; separated from remediation |
+| **Remediation verified rate** | Share of REVOKE/MODIFY with readback confirming final access |
+| **Excess entitlement count** | Unjustified rights outside desired state |
+| **Leaver with active access** | Terminated subjects retaining unauthorized access paths |
+| **Mover privilege creep rate** | Share of Movers keeping old roles or excess scopes |
+| **SoD conflict backlog** | Unresolved conflicts, categorized by risk and age |
+| **Ownerless roles/accounts** | Roles/accounts lacking authoritative owners |
+| **High-risk exception overdue** | Privileged rights retained past review deadline |
+| **Review decision age** | Lag from snapshot/decision to action, surfacing stale decisions |
+| **Privileged standing access** | Elevated rights held permanently rather than on demand |
+| **Direct-grant visibility** | Share of apps able to inventory grants outside groups |
+| **Reconciliation drift** | Differences between desired and actual/effective access |
+| **False-positive/false-negative findings** | Policy and data-source quality in detecting discrepancies |
 
-**Không coi 100% item đã bấm Approve là chương trình RBAC thành công.** Nếu quyền vượt phạm vi, SoD xung đột và leaver vẫn active, tỷ lệ hoàn thành hành chính cao không chứng minh rủi ro được giảm. Đánh giá cần gắn với **số quyền sai được sửa, thời gian xử lý và bằng chứng cuối**.
+**Never equate 100% Approved items with RBAC program success.** If out-of-scope rights, SoD breaches, and active Leavers remain, high administrative completion proves no risk reduction. Tie evaluations to **fixed bad access, remediation time, and final evidence**.
 
-## 25. Tình huống thực tế: Mover, SoD và quyền tồn dư ở nhiều ứng dụng
+## 25. Real-World Scenario: Mover, SoD, and Residual Access Across Apps
 
-Một doanh nghiệp có HRIS, IAM/IGA, IdP SSO, directory nhóm và hai SaaS: CRM cùng Finance ERP. Nhân viên **Lan** có `identityId=id-518`, ban đầu làm Sales, sau đó chuyển sang Finance.
+An enterprise runs HRIS, IAM/IGA, IdP SSO, a directory for groups, and two SaaS apps: CRM and Finance ERP. Employee **Lan** has `identityId=id-518`, starting in Sales and later moving to Finance.
 
-### Giai đoạn A — Baseline trước chuyển vai trò
+### Phase A — Pre-Transfer Baseline
 
-HRIS xác nhận Lan là nhân viên đang hoạt động. IGA ghi nhận các vai trò `SALES_AGENT` và `EMPLOYEE_BASIC`. Directory có nhóm `sales-team`. CRM còn một **direct grant** `customer-export` do application admin cấp cho một chiến dịch trước đây. Bộ review thu thập snapshot và nhận diện rằng grant này không nằm trong role catalog, không có hạn và chưa có owner phê duyệt hiện hành.
+HRIS confirms Lan is an active employee. IGA records `SALES_AGENT` and `EMPLOYEE_BASIC`. Directory holds group `sales-team`. CRM also retains a **direct grant** `customer-export` issued by an app admin for an earlier campaign. The review gathers a snapshot and notices this grant sits outside the role catalog, lacks an expiration, and has no current owner approval.
 
-**Phát hiện:** role catalog hiện tại chỉ mô tả một phần effective access. Quyền xuất dữ liệu cần được đánh giá riêng, không chỉ xem tên nhóm.
+**Finding:** the role catalog describes only part of effective access. Data-export access requires separate scrutiny beyond group names.
 
-### Giai đoạn B — Mover có hiệu lực
+### Phase B — Effective Mover
 
-HRIS phát Mover sang Finance với `sourceVersion=22`. IGA tính quyền:
+HRIS emits Mover to Finance with `sourceVersion=22`. IGA computes permissions:
 
 ```text
 Desired after Mover:
@@ -764,48 +764,48 @@ Must revoke:
   customer-export (direct grant)
 
 Must not grant without extra control:
-  PAYMENT_RELEASE (SoD với INVOICE_REVIEWER theo policy)
+  PAYMENT_RELEASE (SoD with INVOICE_REVIEWER per policy)
 ```
 
-Role owner Finance xác nhận quyền đọc báo cáo và review hóa đơn, data owner không duyệt quyền giải ngân. SoD kiểm tra cả nhóm kế thừa và quyền trực tiếp. Mọi ngoại lệ bàn giao CRM, nếu có, cần owner và hạn rõ ràng.
+The Finance role owner confirms report reading and invoice review; the data owner denies disbursement rights. SoD checks both inherited groups and direct grants. Any CRM handover exception, if needed, requires a clear owner and expiry.
 
-### Giai đoạn C — Thực thi qua IdP/SCIM và phát hiện partial
+### Phase C — Execution via IdP/SCIM and Partial Detection
 
-Bộ provisioning gỡ Lan khỏi nhóm Sales ở IdP/directory, cấp Group Finance qua SCIM và thu hồi quyền trực tiếp tại CRM. Connector IdP và SCIM báo thành công. Tuy nhiên, CRM API bị timeout khi gỡ `customer-export`. IAM **không khẳng định quyền đã mất**; hệ thống đọc lại CRM và vẫn thấy direct grant, nên workflow là `PARTIAL`.
+Provisioning removes Lan from the Sales group in IdP/directory, adds the Finance Group via SCIM, and revokes the direct CRM permission. IdP and SCIM connectors report success. However, the CRM API times out while removing `customer-export`. IAM **refuses to claim access is gone**; reading back CRM still shows the direct grant, leaving the workflow `PARTIAL`.
 
-Đội ứng dụng xử lý request theo ID tương quan, xác minh grant bị gỡ và bảo đảm không còn đường cấp khác. Nếu CRM còn session cũ có quyền export, ứng dụng cần đánh giá lại authorization hoặc thực hiện biện pháp session/token phù hợp.
+The app team resolves the request by correlation ID, confirms grant removal, and verifies no alternate grant paths exist. If CRM holds an old session carrying export rights, the app re-evaluates authorization or executes appropriate session/token measures.
 
-### Giai đoạn D — Certification và audit
+### Phase D — Certification and Audit
 
-Business role owner xác nhận role Finance đúng nhu cầu; data owner xác nhận không có quyền giải ngân; application owner xác nhận direct grant CRM đã bị gỡ. Bằng chứng nối sự kiện HRIS, phiên bản role catalog, quyết định reviewer, các request API và trạng thái quyền cuối ở CRM/Finance.
+The business role owner confirms Finance roles fit duties; the data owner confirms no disbursement rights exist; the app owner confirms the CRM direct grant is gone. Evidence links the HRIS event, role catalog version, reviewer decisions, API calls, and final access state in CRM/Finance.
 
-**Kết quả:** một review thành công không chỉ cho thấy Lan thuộc vai trò Finance, mà còn chứng minh **Lan không còn quyền Sales ngoài chính sách**, không có xung đột SoD, các đường cấp đều được kiểm soát và không còn tài khoản/quyền mồ côi.
+**Outcome:** a successful review proves not only that Lan holds Finance roles, but also **that Lan holds no out-of-policy Sales access**, zero SoD conflicts exist, all grant paths are governed, and no orphan accounts/rights linger.
 
-### Giai đoạn E — Leaver sau đó
+### Phase E — Subsequent Leaver
 
-Khi Lan rời tổ chức, HRIS gửi Leaver mới hơn. IAM vô hiệu hóa IdP và account đích, thu hồi entitlement, xử lý token/session còn hiệu lực theo khả năng sản phẩm và đối soát. Quyết định certification Mover trước đó **không được dùng để khôi phục quyền** cho một danh tính đã Leaver.
+When Lan leaves the company, HRIS emits a newer Leaver event. IAM disables the IdP and target accounts, revokes entitlements, handles live tokens/sessions per product capabilities, and reconciles. Earlier Mover certification decisions **must never be used to restore access** for a Leaver identity.
 
-## 26. Checklist triển khai rà soát RBAC
+## 26. RBAC Review Implementation Checklist
 
-1. **Phạm vi:** ứng dụng, tenant, tài nguyên, loại chủ thể và role rủi ro cao nào nằm trong đợt review?
-2. **Nguồn sự thật:** HRIS/contract/service registry nào xác nhận trạng thái, manager, sponsor và thời điểm hiệu lực?
-3. **Identity correlation:** có nối `identityId` ổn định với từng account đích, không dùng email làm khóa duy nhất không?
-4. **Role catalog:** mọi role có mục đích, owner, permission scope, risk tier, version và trạng thái lifecycle không?
-5. **Effective access:** đã mở rộng nested roles/groups, direct grants, local admin, cloud/PAM và ngoại lệ chưa?
-6. **ABAC:** thuộc tính giới hạn tenant, pháp nhân, tài nguyên và điều kiện phiên có đúng nguồn và đủ mới không?
-7. **SoD:** đã kiểm tra xung đột tĩnh, động và transaction-level, gồm các quyền kế thừa hoặc cấp trực tiếp chưa?
-8. **Least privilege:** role có quyền tối thiểu và phạm vi phù hợp; có thể tách role quá rộng hoặc quyền đặc quyền thường trực không?
-9. **Reviewer:** người xác nhận có quyền và đủ thông tin, có kiểm soát tự phê duyệt và xung đột lợi ích không?
-10. **Campaign:** có snapshot, cutoff, hạn quyết định, `KEEP/REVOKE/MODIFY/ESCALATE` và giải thích được không?
-11. **Joiner:** quyền mặc định đúng role, được duyệt, chỉ kích hoạt đúng ngày và không tạo tài khoản trùng không?
-12. **Mover:** quyền cũ bị thu hồi, role mới không xung đột, ngoại lệ bàn giao có hạn và session cũ được xử lý không?
-13. **Leaver/guest:** có thu hồi account, nhóm, quyền cục bộ, API key/phiên và hợp đồng hết hạn ở cả bên tiếp nhận không?
-14. **Service/workload:** account máy có owner, môi trường, scope, trust và kế hoạch chuyển giao/thu hồi riêng không?
-15. **IdP/SCIM:** đã kiểm tra mapping Group/User, nguồn gán, khả năng PATCH/API, retry và quyền có hiệu lực tại SaaS không?
-16. **Chống stale state:** có event version, policy version, concurrency/idempotency và rehire generation để ngăn cấp lại quyền cũ không?
-17. **Reconciliation:** mọi quyết định REVOKE/MODIFY đã có readback và xử lý được trường hợp `PARTIAL` chưa?
-18. **Audit:** có chứng cứ nối event, policy, reviewer, SoD, connector action và trạng thái thực tế không lộ secret không?
-19. **Đo lường:** có tách completion hành chính với tỷ lệ remediation thực sự, backlog SoD và quyền tồn dư không?
-20. **Vòng cải tiến:** kết quả review có được dùng để chỉnh role catalog, quy trình cấp quyền và các cảnh báo liên tục không?
+1. **Scope:** Which apps, tenants, resources, subject kinds, and high-risk roles enter the review?
+2. **Source of truth:** Which HRIS/contract/service registry confirms status, manager, sponsor, and effective timestamps?
+3. **Identity correlation:** Are stable `identityId` values linked to each target account instead of relying solely on email?
+4. **Role catalog:** Do all roles have purposes, owners, permission scopes, risk tiers, versions, and lifecycle states?
+5. **Effective access:** Are nested roles/groups, direct grants, local admins, cloud/PAM, and exceptions expanded?
+6. **ABAC:** Do attributes bounding tenants, legal entities, resources, and session conditions come from fresh trusted sources?
+7. **SoD:** Are static, dynamic, and transaction-level conflicts checked, including inherited and direct access?
+8. **Least privilege:** Do roles carry minimal permissions and right scopes; can overly broad roles or standing privileges be split?
+9. **Reviewers:** Do certifiers hold proper authority and information, with blocks against self-approval and conflicts of interest?
+10. **Campaign:** Are snapshots, cutoffs, deadlines, `KEEP/REVOKE/MODIFY/ESCALATE`, and explainability implemented?
+11. **Joiner:** Are baseline rights role-accurate, approved, activated only on start date, and free of duplicate accounts?
+12. **Mover:** Are old rights revoked, new roles conflict-free, handover exceptions time-bound, and stale sessions handled?
+13. **Leaver/guest:** Are accounts, groups, local rights, API keys/sessions, and expired contracts revoked on the host side?
+14. **Service/workload:** Do machine accounts have dedicated owners, environments, scopes, trust rules, and transition/retirement plans?
+15. **IdP/SCIM:** Are Group/User mappings, grant sources, PATCH/API support, retries, and effective SaaS access verified?
+16. **Stale-state protection:** Are event versions, policy versions, concurrency/idempotency, and rehire generations preventing old-access re-grants?
+17. **Reconciliation:** Do all REVOKE/MODIFY decisions include readback and `PARTIAL` handling?
+18. **Audit:** Does evidence connect events, policies, reviewers, SoD, connector actions, and actual state without exposing secrets?
+19. **Metrics:** Are administrative completion rates separated from real remediation rates, SoD backlogs, and residual access?
+20. **Continuous improvement:** Do review findings feed back into role catalogs, provisioning flows, and continuous alerts?
 
-**Rà soát RBAC là cơ chế duy trì tính đúng đắn của quyền trong suốt vòng đời danh tính, không phải thủ tục xác nhận danh sách nhóm định kỳ.** Muốn giảm quyền truy cập tồn dư, tổ chức phải hiểu role và permission có hiệu lực, có owner phê duyệt, kiểm tra SoD/least privilege, thực thi thay đổi qua IdP/SCIM/API/PAM rồi xác nhận tại ứng dụng. Khi kết hợp với Joiner–Mover–Leaver, ABAC, kiểm toán và reconciliation, hoạt động rà soát giúp bảo đảm **đúng chủ thể, đúng quyền, đúng tài nguyên, đúng thời điểm — và thực sự thu hồi khi không còn cần thiết**.
+**RBAC review is the mechanism keeping permissions accurate across the identity lifecycle—not a periodic rubber-stamp of group lists.** To cut residual access, organizations must understand effective roles and permissions, enforce owner approvals, verify SoD/least privilege, execute changes across IdP/SCIM/APIs/PAM, and confirm inside applications. Combined with Joiner–Mover–Leaver, ABAC, auditing, and reconciliation, reviews help ensure **the right subject, right access, right resource, right time—and real revocation when no longer needed**.

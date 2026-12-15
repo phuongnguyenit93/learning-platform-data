@@ -1,109 +1,109 @@
-# Schema classification – Phân loại dữ liệu ngay trong cấu trúc Database
+# Schema classification – Classifying data directly within the Database structure
 
-**Schema classification** là quá trình xác định, mô tả, gắn nhãn, phê duyệt và duy trì **loại dữ liệu, mức độ nhạy cảm và ràng buộc xử lý** của những thành phần cấu trúc cơ sở dữ liệu: database, schema/namespace, bảng, cột, document field, JSON path, view, kết quả truy vấn và các bản dẫn xuất. Mục tiêu không chỉ để biết cột nào là email, mà còn để **chọn đúng dữ liệu cần thu, cấp quyền cho đúng người và mục đích, giảm dữ liệu khi query/export, bảo vệ bản sao, áp retention và ngăn dữ liệu đã xóa quay lại sau restore**.
+**Schema classification** is the process of identifying, describing, labeling, approving, and maintaining the **data categories, sensitivity levels, and handling constraints** of database structural components: databases, schemas/namespaces, tables, columns, document fields, JSON paths, views, query results, and derived copies. The goal is not merely to know which column is an email, but also to **select the right data to collect, grant permissions to the right actors and purposes, minimize data during query/export, protect copies, enforce retention, and prevent deleted data from returning after a restore**.
 
-Ví dụ, database của hệ thống giao hàng có bảng orders với order_status và sku_code thuộc thông tin vận hành, contact_phone và delivery_address là thông tin liên hệ, còn identity_document_ref tham chiếu đến giấy tờ xác minh cần bảo vệ cao. Nếu database chỉ được gắn nhãn INTERNAL vì phần lớn bảng là đơn hàng, một truy vấn SELECT * hoặc bản sao sang QA có thể đưa thông tin nhạy cảm cho người không cần biết. Ngược lại, nếu dữ liệu nguồn vẫn có identityDocument trong bảng nhưng ứng dụng **chỉ che cột khi render UI**, không thể xem database hoặc backup đã trở thành dữ liệu mức thấp.
+For example, an order delivery system database has an `orders` table with `order_status` and `sku_code` as operational information, `contact_phone` and `delivery_address` as contact information, and `identity_document_ref` referencing verification documents that require high protection. If the database is labeled only as `INTERNAL` because most tables are orders, a `SELECT *` query or a copy to QA could expose sensitive information to people who do not need to know it. Conversely, if source data still contains `identityDocument` in the table and the application **only masks the column when rendering the UI**, the database or backup cannot be considered low-sensitivity data.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chương **Database**, bài này liên kết **data inventory, phân loại, gắn nhãn, mục đích sử dụng, giới hạn phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa dữ liệu, log, bản sao và dữ liệu kiểm thử**. Schema classification là một **hợp đồng dữ liệu có version**, làm đầu vào cho kiểm soát kỹ thuật và các quyết định của data owner, không phải bảng ghi chú tĩnh.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, chapter **Database**, this lesson connects **data inventory, classification, labeling, processing purposes, sharing scope limits, masking, collection minimization, retention, data deletion, logs, copies, and test data**. Schema classification is a **versioned data contract** serving as input for technical controls and data owner decisions, not a static note table.
 
-> **Nguyên tắc trung tâm:** nhãn phân loại phải dựa trên **ý nghĩa và dữ liệu thực có thể truy cập**, không chỉ tên cột, kiểu SQL, chú thích hoặc một detector. Với dữ liệu chưa biết, **không tự gán PUBLIC**. Mỗi quyết định cần có **nguồn gốc, phạm vi, version, owner, purpose, trạng thái kiểm chứng và đường thực thi**; khi schema hoặc nội dung đổi thì kiểm soát phải được đánh giá lại.
+> **Core principle:** classification labels must be based on **meaning and actual accessible data**, not merely column names, SQL types, comments, or a single detector. For unknown data, **do not automatically assign `PUBLIC`**. Every decision needs **provenance, scope, version, owner, purpose, verification state, and an enforcement path**; when schema or content changes, controls must be re-evaluated.
 
-## 1. Vì sao phải phân loại ở mức schema?
+## 1. Why classify at the schema level?
 
-Chỉ phân loại ở cấp database hoặc service thường **quá thô**. Một bảng có thể chứa cả dữ liệu phục vụ nhiều mục đích, từ trạng thái đơn hàng đến địa chỉ cá nhân và dữ liệu đã đưa vào free text. Mức schema/column giúp xác định **field nào cần cho từng operation**, không phải trao nguyên object hoặc full dump.
+Classifying only at the database or service level is usually **too coarse**. A single table can hold data serving multiple purposes, from order statuses to personal addresses and data entered into free text. The schema/column level helps determine **which fields are needed for each operation**, rather than handing over the entire object or a full dump.
 
-| Tình huống | Phân loại schema không đầy đủ | Rủi ro |
+| Scenario | Incomplete schema classification | Risk |
 | --- | --- | --- |
-| SELECT * FROM customers cho dashboard | Không phân biệt phone/address với status | Dashboard/BI có nhiều dữ liệu hơn cần. |
-| Field mới identityNumber được thêm vào DTO | Migration chỉ thêm VARCHAR | CDC, API, log, backup nhận dữ liệu nhạy cảm mà không cập nhật policy. |
-| notes thuộc VARCHAR/TEXT | Coi TEXT là INTERNAL vì không có tên PII | Khách hàng nhập email, hồ sơ, secret vào free text. |
-| JSON payload có nested customer.contact | Chỉ kiểm tra tên cột payload | Nested fields không được inventory/masking. |
-| View đã che dữ liệu | Coi raw table đã giảm phân loại | DB role có thể đọc raw table trực tiếp. |
-| Một cột được mã hóa | Gắn PUBLIC vì ciphertext | Principal có decrypt có thể thấy nội dung thật. |
-| Analytics join ba bảng | Dùng nhãn thấp nhất của mỗi bảng | Suy luận/liên kết hành vi cá nhân. |
-| Replication và backup | Nhãn chỉ ở database chính | Bản copy chứa raw data với quyền khác. |
-| Record đã xóa ở SoR | Không theo dõi lịch sử trong snapshots/log | Restore làm dữ liệu xuất hiện trở lại. |
+| `SELECT * FROM customers` for a dashboard | Does not distinguish phone/address from status | Dashboard/BI receives more data than needed. |
+| New field `identityNumber` added to DTO | Migration only adds `VARCHAR` | CDC, API, logs, and backups receive sensitive data without policy updates. |
+| `notes` of type `VARCHAR/TEXT` | Treats `TEXT` as `INTERNAL` because it is not named PII | Customers enter emails, records, or secrets into free text. |
+| JSON payload has nested `customer.contact` | Only checks the payload column name | Nested fields are not inventoried/masked. |
+| Masked view | Treats the raw table as downgraded in classification | A DB role can read the raw table directly. |
+| An encrypted column | Labeled `PUBLIC` because it is ciphertext | A principal with decrypt access can see the real content. |
+| Analytics joins three tables | Uses the lowest label of each table | Inference/linkage of personal behavior. |
+| Replication and backup | Labels exist only on the primary database | Copies contain raw data with different permissions. |
+| Record deleted at SoR | Does not track history in snapshots/logs | Restore makes the data reappear. |
 
-**Phân loại không thay authorization.** Biết cột CONFIDENTIAL chỉ có ý nghĩa vận hành khi API, SQL roles, views, export jobs, ETL, backup và quyền quản trị được thiết kế tương ứng.
+**Classification does not replace authorization.** Knowing a column is `CONFIDENTIAL` only has operational meaning when APIs, SQL roles, views, export jobs, ETL, backups, and administrative privileges are designed accordingly.
 
-## 2. Phân biệt schema metadata, dữ liệu thật và decision
+## 2. Distinguishing schema metadata, actual data, and decisions
 
-Ba lớp không nên trộn lẫn:
+Three layers should not be conflated:
 
-1. **Schema metadata:** tên column, SQL type, nullable, default, foreign key, index, constraint, comment và nơi sử dụng.
-2. **Data/content evidence:** những giá trị thực có trong rows, nested JSON, documents, free text, lịch sử hoặc phiên bản dẫn xuất.
-3. **Classification decision:** data category, sensitivity, owner, allowed purpose/recipient, handling restrictions, record class và approval/evidence.
+1. **Schema metadata:** column name, SQL type, nullable, default, foreign key, index, constraint, comment, and usage locations.
+2. **Data/content evidence:** actual values present in rows, nested JSON, documents, free text, history, or derived versions.
+3. **Classification decision:** data category, sensitivity, owner, allowed purpose/recipient, handling restrictions, record class, and approval/evidence.
 
-Ví dụ một cột có tên account_ref và kiểu TEXT: chỉ từ metadata chưa biết liệu đó là ID ngẫu nhiên không thể tra hay khóa tra được hồ sơ cá nhân. Nếu account_ref được join với customer_profile theo quyền của người đọc, nó có thể là **linkable personal identifier**; không nên tự coi vô hại.
+For example, a column named `account_ref` with type `TEXT`: from metadata alone, it is unknown whether it is an untraceable random ID or a key that can look up a personal profile. If `account_ref` can be joined with `customer_profile` under the reader's privileges, it may be a **linkable personal identifier**; it should not be assumed harmless.
 
-| Nguồn thông tin | Dùng để làm gì | Không đủ để kết luận |
+| Information source | Used for | Insufficient to conclude |
 | --- | --- | --- |
-| information_schema | Liệt kê bảng/cột/kiểu/defaults theo quyền hiện có | Không cho biết mọi bản ghi thuộc loại dữ liệu gì. |
-| Column comment | Truyền đạt mục đích/classification hint | Không đảm bảo comment đúng, đầy đủ hoặc enforced. |
-| ERD/foreign keys | Tìm đường join và mức liên kết | Không thể hiện mọi join logic ở ứng dụng/ETL. |
-| Data contract | Phạm vi field và semantic dùng tại API/event | Không đảm bảo producer chưa gửi unknown fields. |
-| Content detector | Tìm một số pattern PII/secrets | False negatives, sampling và unsupported formats. |
-| Data owner decision | Xác nhận ý nghĩa/mục đích/retention | Vẫn cần đối chiếu nội dung và effective controls. |
-| Runtime authorization test | Kiểm chứng một principal/action cụ thể | Không chứng minh mọi đường bypass không tồn tại. |
+| `information_schema` | Listing tables/columns/types/defaults under current permissions | Does not tell what data category every record belongs to. |
+| Column comment | Communicating purpose/classification hints | Does not guarantee comments are accurate, complete, or enforced. |
+| ERD/foreign keys | Finding join paths and linkage levels | Does not represent all join logic in application/ETL. |
+| Data contract | Field scope and semantics used at API/event boundaries | Does not guarantee producers have not sent unknown fields. |
+| Content detector | Finding certain PII/secret patterns | False negatives, sampling limits, and unsupported formats. |
+| Data owner decision | Confirming meaning/purpose/retention | Still needs reconciliation with actual content and effective controls. |
+| Runtime authorization test | Verifying a specific principal/action | Does not prove no bypass paths exist. |
 
-## 3. Taxonomy: loại dữ liệu không giống mức nhạy cảm
+## 3. Taxonomy: data category is not sensitivity level
 
-**Data category** trả lời “đây là dữ liệu gì?”, còn **classification level** trả lời “cần mức bảo vệ thế nào?”. Một nhãn duy nhất không nhất thiết mô tả đúng tenant, purpose hoặc nghĩa vụ retention.
+**Data category** answers "what kind of data is this?", whereas **classification level** answers "what level of protection is needed?". A single label does not necessarily describe tenant, purpose, or retention obligations accurately.
 
-### Ví dụ category
+### Category examples
 
-| Category | Ví dụ field | Ngữ cảnh đáng xem |
+| Category | Example fields | Context worth examining |
 | --- | --- | --- |
-| **CONTACT** | email, mobilePhone, alternateContact | Có thể liên hệ tới cá nhân. |
-| **LOCATION** | deliveryAddress, gpsCoordinates | Địa chỉ hoặc vị trí có thể nhạy cảm theo bối cảnh. |
-| **IDENTITY** | identityNumber, documentImageRef | Định danh và tài liệu xác minh. |
-| **PAYMENT** | paymentInstrumentRef, billingAddress | Không log/xuất dư; có policy riêng. |
-| **AUTH_SECRET** | apiKey, resetToken, authSession | Credential, thường cần xử lý chuyên biệt. |
-| **BUSINESS_INTERNAL** | discountPolicy, internalCost | Bí mật thương mại, không nhất thiết PII. |
-| **OPERATIONAL** | retryCount, inventoryState | Có thể ít nhạy cảm nếu không link cá nhân. |
-| **FREE_TEXT** | supportMessage, internalNote | Có thể chứa nhiều loại dữ liệu chưa dự kiến. |
-| **DEVICE_OR_NETWORK** | ipAddress, deviceId, fingerprint | Có thể liên kết hoặc suy diễn hành vi. |
-| **DERIVED_FEATURE** | segmentScore, modelEmbedding | Có thể biểu lộ/cho phép suy luận thông tin cá nhân. |
+| **CONTACT** | `email`, `mobilePhone`, `alternateContact` | Can contact an individual. |
+| **LOCATION** | `deliveryAddress`, `gpsCoordinates` | Address or location may be sensitive depending on context. |
+| **IDENTITY** | `identityNumber`, `documentImageRef` | Identification and verification documents. |
+| **PAYMENT** | `paymentInstrumentRef`, `billingAddress` | Do not log/over-export; subject to separate policies. |
+| **AUTH_SECRET** | `apiKey`, `resetToken`, `authSession` | Credentials, usually requiring specialized handling. |
+| **BUSINESS_INTERNAL** | `discountPolicy`, `internalCost` | Trade secrets, not necessarily PII. |
+| **OPERATIONAL** | `retryCount`, `inventoryState` | May be less sensitive if not linked to individuals. |
+| **FREE_TEXT** | `supportMessage`, `internalNote` | May contain multiple unexpected data categories. |
+| **DEVICE_OR_NETWORK** | `ipAddress`, `deviceId`, `fingerprint` | May link or infer behavior. |
+| **DERIVED_FEATURE** | `segmentScore`, `modelEmbedding` | May reveal or enable inference of personal information. |
 
-### Thang nhãn minh họa
+### Illustrative label scale
 
-Giả sử tổ chức dùng **PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED**. Đây chỉ là **ví dụ nội bộ**, không phải tiêu chuẩn áp dụng cho tất cả nơi.
+Suppose an organization uses **PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED**. This is only an **internal example**, not a standard applicable everywhere.
 
-| Level | Ví dụ minh họa | Xử lý gợi ý |
+| Level | Illustrative example | Suggested handling |
 | --- | --- | --- |
-| **PUBLIC** | Public product category đã qua duyệt xuất bản | Chỉ public scope, vẫn quản trị integrity. |
-| **INTERNAL** | Operational codes không công khai | Chỉ workforce/service roles hợp lệ. |
-| **CONFIDENTIAL** | Contact, deliveryAddress, một số transaction data | Field/record access, purpose-based export và logging minimization. |
-| **RESTRICTED** | Identity documents hoặc privileged secrets | Hạn quyền chặt, scoped decrypt/export, purpose review. |
+| **PUBLIC** | Public product category approved for publication | Public scope only; still govern integrity. |
+| **INTERNAL** | Non-public operational codes | Valid workforce/service roles only. |
+| **CONFIDENTIAL** | Contact, `deliveryAddress`, certain transaction data | Field/record access, purpose-based export, and logging minimization. |
+| **RESTRICTED** | Identity documents or privileged secrets | Strict privilege limits, scoped decrypt/export, purpose review. |
 
-Một database có thể chứa dữ liệu **CONFIDENTIAL nhưng có residency restriction riêng**, hoặc dữ liệu **INTERNAL thuộc một legal hold**. Không suy legal basis, allowed region hoặc số ngày retention từ một thang nhãn.
+A database may contain **CONFIDENTIAL data with separate residency restrictions**, or **INTERNAL data under a legal hold**. Do not infer legal basis, allowed region, or retention days from a single label scale.
 
-## 4. Các cấp phân loại: database, namespace, table, column, row, JSON path
+## 4. Classification levels: database, namespace, table, column, row, JSON path
 
-Tùy workload và DB engine, classification cần thiết ở nhiều cấp:
+Depending on the workload and DB engine, classification is needed at multiple levels:
 
-| Cấp | Ví dụ | Hạn chế |
+| Level | Example | Limitations |
 | --- | --- | --- |
-| **DB instance/cluster** | Commerce production database | Cấp bảo vệ chung bảo thủ, quá rộng cho consumer cụ thể. |
-| **SQL schema/namespace** | customer_core, reporting, archive | Nhóm tables; không bảo đảm cùng loại dữ liệu trong mọi bảng. |
-| **Table/collection** | customer_profile, support_ticket | Có thể chứa nhiều mức khác nhau theo column/row. |
-| **Column/field** | contact_phone, status, identity_doc_ref | Free text/JSON có thể chứa dữ liệu ngoài semantic đã khai báo. |
-| **JSON path/nested field** | profile.contacts.secondaryEmail | Paths biến đổi, arrays/dynamic keys gây khó kiểm kê. |
-| **Row/record** | Ticket của một người có giấy tờ nhạy cảm | Cần record-scoped policy và ownership/tenant conditions. |
-| **Cell/value** | Một value trong free text chứa token | Thường detector chỉ có evidence theo content; khó enforce tại SQL thuần. |
-| **View/materialized view** | customer_support_projection | Nhãn phụ thuộc projection, joins, filters và khả năng suy luận. |
-| **Query result/export** | CSV từ analytics | Dataset mới có purpose/recipient/retention và classification riêng. |
-| **Snapshot/backup/replica** | Full DB backup từ tháng trước | Có thể giữ dữ liệu lịch sử và nhãn trước thay đổi. |
+| **DB instance/cluster** | Commerce production database | Conservative general protection level; too broad for specific consumers. |
+| **SQL schema/namespace** | `customer_core`, `reporting`, `archive` | Groups tables; does not guarantee the same data category across all tables. |
+| **Table/collection** | `customer_profile`, `support_ticket` | May contain multiple levels by column/row. |
+| **Column/field** | `contact_phone`, `status`, `identity_doc_ref` | Free text/JSON may contain data outside declared semantics. |
+| **JSON path/nested field** | `profile.contacts.secondaryEmail` | Varying paths, arrays/dynamic keys make inventory difficult. |
+| **Row/record** | Ticket of a person with sensitive documents | Requires record-scoped policy and ownership/tenant conditions. |
+| **Cell/value** | A value in free text containing a token | Detectors usually only have content evidence; hard to enforce in pure SQL. |
+| **View/materialized view** | `customer_support_projection` | Label depends on projection, joins, filters, and inference risk. |
+| **Query result/export** | CSV from analytics | New dataset with its own purpose/recipient/retention and classification. |
+| **Snapshot/backup/replica** | Full DB backup from last month | May retain historical data and pre-change labels. |
 
-**Scope phân loại khác scope cấp quyền.** Ví dụ metadata của một cột RESTRICTED có thể khiến **toàn database snapshot phải được bảo vệ ở mức cao** nếu bản snapshot có thể restore toàn bộ dữ liệu, nhưng API READ của một view chỉ lấy order.status có thể được cấp theo điều kiện khác nếu không lộ raw fields.
+**Classification scope differs from authorization scope.** For example, metadata of a single `RESTRICTED` column may require **the entire database snapshot to be protected at a high level** if the snapshot can restore all data, whereas a `READ` API for a view returning only `order.status` can be granted under different conditions if raw fields are not exposed.
 
-### Schema không chỉ là SQL DDL
+### Schema is not just SQL DDL
 
-Trong NoSQL/document DB, schema có thể nằm trong **JSON Schema, collection validators, application DTO, event contract hoặc tự suy từ dữ liệu thực**. Thiếu DDL cố định không phải lý do miễn classification.
+In NoSQL/document DBs, schemas may reside in **JSON Schema, collection validators, application DTOs, event contracts, or be inferred from actual data**. Lack of fixed DDL is not a reason to exempt classification.
 
-## 5. Phân loại nhiều chiều và nguyên tắc hợp thành
+## 5. Multi-dimensional classification and composition principles
 
-Một hệ thống có thể dùng thang confidentiality tuyến tính cho mức bảo vệ, nhưng giữ **purpose, tenant, record class, export restriction, residency, hold và retention** như những chiều độc lập.
+A system may use a linear confidentiality scale for protection levels, while keeping **purpose, tenant, record class, export restriction, residency, hold, and retention** as independent dimensions.
 
 ~~~text
 columnClassification = {
@@ -119,27 +119,27 @@ columnClassification = {
 }
 ~~~
 
-### Mức bảo vệ của bảng hỗn hợp
+### Protection level of mixed tables
 
-Với một chiều sensitivity tuyến tính và bảng chưa tách dữ liệu, có thể dùng:
+With a linear sensitivity dimension and an unsplit table, one can use:
 
 \[
-L_{\text{table}} = \max \{L_{\text{columns và contents có thể đọc}}\}
+L_{\text{table}} = \max \{L_{\text{readable columns and contents}}\}
 \]
 
-Điều này **không có nghĩa toàn bộ cột đều thuộc loại RESTRICTED**. Nó chỉ nói rằng role có thể SELECT toàn bảng hoặc restore toàn snapshot phải được bảo vệ theo scope cao nhất trong đó.
+This **does not mean every column is `RESTRICTED`**. It only states that a role able to `SELECT` the entire table or restore the entire snapshot must be protected according to the highest scope within it.
 
-### Các ràng buộc có thể xung đột
+### Constraints that may conflict
 
-Nếu dữ liệu từ nguồn A chỉ được xử lý trong region X và nguồn B chỉ được xử lý trong region Y, một bảng join cả hai có thể **không có đích hợp lệ**. Không giải quyết bằng cách gắn một nhãn “nhạy cảm hơn”. Phải **giảm dữ liệu, tách bảng, thay cách join hoặc không thực hiện** thao tác đó.
+If data from source A may only be processed in region X and source B only in region Y, a table joining both may **have no valid destination**. Do not resolve this by assigning a "more sensitive" label. One must **minimize data, split tables, change the join approach, or not perform** that operation.
 
-### Không lấy giá trị trung bình
+### Do not average labels
 
-Một bảng triệu rows có một cột identityDocument RESTRICTED vẫn không được xem INTERNAL chỉ vì 99% field là order status. Khi có dữ liệu ít nhạy hơn được trích xuất, **output subset** có thể được đánh giá riêng sau khi xác minh không chứa raw/history/hidden fields ngoài scope.
+A million-row table with one `RESTRICTED` `identityDocument` column must still not be treated as `INTERNAL` just because 99% of fields are order statuses. When less sensitive data is extracted, the **output subset** can be evaluated separately after verifying it contains no out-of-scope raw/history/hidden fields.
 
-## 6. Data inventory và schema graph
+## 6. Data inventory and schema graph
 
-Kiểm kê cần nối **source data → schema/field → query/processing → output/copy → người nhận**. Không chỉ dừng ở ERD.
+Inventory needs to connect **source data -> schema/field -> query/processing -> output/copy -> recipient**. Do not stop at an ERD.
 
 ~~~mermaid
 flowchart TD
@@ -162,22 +162,22 @@ flowchart TD
   LINE --> LIFE["Retention, correction, deletion and verification"]
 ~~~
 
-### Thành phần metadata nên được đăng ký
+### Metadata components to register
 
-- **DB/instance ref, schema/namespace, object/column identity và version**.
-- **Data owner, business meaning, approved purposes và affected record classes**.
+- **DB/instance ref, schema/namespace, object/column identity, and version**.
+- **Data owner, business meaning, approved purposes, and affected record classes**.
 - **Data category, sensitivity, tenant/subject scope, key/identifier semantics**.
-- **Source/decision provenance, classifier version, coverage và timestamp**.
+- **Source/decision provenance, classifier version, coverage, and timestamp**.
 - **Consumers: views, jobs, CDC connectors, APIs, dashboards, exports, backups**.
-- **Effective access policies, masking/encryption, retention/hold refs và copies**.
+- **Effective access policies, masking/encryption, retention/hold refs, and copies**.
 
-### Không ghi raw PII vào catalog
+### Do not write raw PII into the catalog
 
-Catalog là **control plane metadata**, có thể cần thiết nhưng vẫn có khả năng liên kết dữ liệu. Dùng opaque assetRef, fieldRef và evidenceRef; không lưu hàng mẫu có email/phone, private key hoặc full raw JSON trong mô tả classification.
+The catalog is **control-plane metadata**; it may be necessary yet still capable of linking data. Use opaque `assetRef`, `fieldRef`, and `evidenceRef`; do not store sample rows containing emails/phones, private keys, or full raw JSON in classification descriptions.
 
-## 7. Tình huống minh họa: schema thương mại điện tử
+## 7. Illustrative scenario: e-commerce schema
 
-Xét một schema logic (tên trường minh họa) có bảng:
+Consider a logical schema (illustrative field names) with tables:
 
 ~~~sql
 CREATE TABLE customer_profile (
@@ -210,50 +210,50 @@ CREATE TABLE identity_verification (
 );
 ~~~
 
-Đây là **mô hình phục vụ học tập**, chưa thể hiện đầy đủ foreign keys, unique constraints, concurrency, indexes hoặc tất cả yêu cầu thiết kế multi-tenant. Không dùng trực tiếp như schema production đã được harden.
+This is an **educational model** and does not fully represent foreign keys, unique constraints, concurrency, indexes, or all multi-tenant design requirements. Do not use it directly as a hardened production schema.
 
-### Ví dụ phân loại field
+### Field classification examples
 
-| Object.field | Data category | Nhãn minh họa | Ghi chú |
+| Object.field | Data category | Illustrative label | Notes |
 | --- | --- | --- | --- |
-| customer_profile.tenant_ref | TENANT_IDENTIFIER | INTERNAL/CONFIDENTIAL theo bối cảnh | Bắt buộc lọc tenant, có thể link các records. |
-| customer_profile.customer_ref | LINKABLE_IDENTIFIER | CONFIDENTIAL khi có thể tra hồ sơ | Không suy opaque là anonymous. |
-| customer_profile.display_name | PERSONAL_NAME | CONFIDENTIAL | Chỉ cần cho một số mục đích. |
-| customer_profile.contact_email | CONTACT | CONFIDENTIAL | Không log raw, hạn export. |
-| customer_profile.contact_phone | CONTACT | CONFIDENTIAL | Tùy use case có relay/ref thay raw. |
-| customer_profile.delivery_address | LOCATION + FREE_FORM_JSON | CONFIDENTIAL | Nested fields cần kiểm kê và protection. |
-| customer_profile.preferences | PREFERENCES/UNKNOWN_DYNAMIC | Cần content/risk review | Có thể chứa địa chỉ hoặc note bất ngờ. |
-| customer_profile.account_state | OPERATIONAL + LINKABLE | INTERNAL hoặc cao hơn theo context | Đừng tách khỏi tenant/record permissions. |
-| orders.status | OPERATIONAL | INTERNAL | Không đủ để hạ cả bảng orders. |
-| orders.sku_code | BUSINESS_OPERATIONAL | INTERNAL | Khi join có thể thể hiện hành vi mua sắm. |
-| orders.support_note | FREE_TEXT | CONFIDENTIAL/RESTRICTED tùy nội dung | Có thể chứa PII/secret do người nhập. |
-| identity_verification.document_ref | ID_DOCUMENT_LINK | RESTRICTED theo scope | Reference có thể mở tài liệu nhạy cảm. |
+| `customer_profile.tenant_ref` | `TENANT_IDENTIFIER` | `INTERNAL`/`CONFIDENTIAL` depending on context | Mandatory tenant filter; can link records. |
+| `customer_profile.customer_ref` | `LINKABLE_IDENTIFIER` | `CONFIDENTIAL` when profile lookup is possible | Do not infer opaque means anonymous. |
+| `customer_profile.display_name` | `PERSONAL_NAME` | `CONFIDENTIAL` | Needed only for certain purposes. |
+| `customer_profile.contact_email` | `CONTACT` | `CONFIDENTIAL` | Do not log raw; restrict export. |
+| `customer_profile.contact_phone` | `CONTACT` | `CONFIDENTIAL` | Depending on use case, use relay/ref instead of raw. |
+| `customer_profile.delivery_address` | `LOCATION` + `FREE_FORM_JSON` | `CONFIDENTIAL` | Nested fields need inventory and protection. |
+| `customer_profile.preferences` | `PREFERENCES`/`UNKNOWN_DYNAMIC` | Requires content/risk review | May contain unexpected addresses or notes. |
+| `customer_profile.account_state` | `OPERATIONAL` + `LINKABLE` | `INTERNAL` or higher depending on context | Do not separate from tenant/record permissions. |
+| `orders.status` | `OPERATIONAL` | `INTERNAL` | Insufficient to downgrade the entire `orders` table. |
+| `orders.sku_code` | `BUSINESS_OPERATIONAL` | `INTERNAL` | When joined, may reveal purchasing behavior. |
+| `orders.support_note` | `FREE_TEXT` | `CONFIDENTIAL`/`RESTRICTED` depending on content | May contain user-entered PII/secrets. |
+| `identity_verification.document_ref` | `ID_DOCUMENT_LINK` | `RESTRICTED` by scope | Reference can open sensitive documents. |
 
-**Một cột document_ref không chứa pixels của giấy tờ** nhưng nếu là locator có thể truy xuất tài liệu, access policy của cột và endpoint dereference vẫn quan trọng. Không dùng “chỉ là reference” để cấp quyền bulk export tự do.
+**A `document_ref` column does not contain document pixels**, but if it is a locator capable of retrieving a document, the access policy for the column and the dereference endpoint remains critical. Do not use "just a reference" to grant unrestricted bulk export permissions.
 
-## 8. Cột không có tên nhạy cảm vẫn có thể chứa dữ liệu nhạy cảm
+## 8. Columns without sensitive names can still hold sensitive data
 
-Một số tên field gây hiểu lầm:
+Some field names are misleading:
 
-| Tên được coi là vô hại | Nội dung có thể thực chứa | Cách xử lý |
+| Name assumed harmless | Possible actual content | Handling approach |
 | --- | --- | --- |
-| message | Họ tên, số ID, phone, triệu chứng, secrets | Label FREE_TEXT, scan theo context và hạn chế output. |
-| metadata | JSON kèm email, IP, auth context | Nested path inventory và schema validation. |
-| payload | Serialized customer object | Ngăn unknown fields qua ingestion contract. |
-| error | Upstream response/exception có token | Error code và safe metadata, không raw dump. |
-| notes | Địa chỉ hoặc thông tin gia đình | Purpose/recipient review và retention. |
-| raw_event | Before/after images từ CDC | Có thể phản chiếu toàn bảng. |
-| blob | Tệp PDF/ảnh/cấu trúc khác | Object classification + parser coverage. |
-| fingerprint | Thông tin thiết bị liên kết người dùng | Device category và inference risk. |
-| feature_vector | Embeddings/model features | Có thể link hoặc suy luận dữ liệu nguồn. |
+| `message` | Full name, ID number, phone, symptoms, secrets | Label `FREE_TEXT`, scan by context, and restrict output. |
+| `metadata` | JSON with email, IP, auth context | Nested path inventory and schema validation. |
+| `payload` | Serialized customer object | Prevent unknown fields via ingestion contract. |
+| `error` | Upstream response/exception containing token | Error code and safe metadata, no raw dump. |
+| `notes` | Address or family information | Purpose/recipient review and retention. |
+| `raw_event` | Before/after images from CDC | May mirror the entire table. |
+| `blob` | PDF/image/other structured files | Object classification + parser coverage. |
+| `fingerprint` | Device information linking users | Device category and inference risk. |
+| `feature_vector` | Embeddings/model features | May link or infer source data. |
 
-### Dữ liệu lịch sử
+### Historical data
 
-Column hiện tại có thể chứa các rows mới không nhạy cảm, nhưng **backup, audit history, CDC log hoặc partition cũ** vẫn mang values trước khi classification policy được cập nhật. Với schema changes, phải xét **effective content tại từng thời điểm và các bản dẫn xuất**, không chỉ DDL hiện tại.
+A current column may contain non-sensitive new rows, while **backups, audit history, CDC logs, or old partitions** still carry values from before the classification policy was updated. For schema changes, evaluate **effective content at each point in time and derived copies**, not just current DDL.
 
-## 9. Phân loại JSON, XML, arrays và nested structures
+## 9. Classifying JSON, XML, arrays, and nested structures
 
-Nhiều hệ thống dùng JSONB/JSON columns hoặc document-oriented DB để chứa thông tin mở rộng. Một column name payload chứa **schema động** không làm mất yêu cầu phân loại.
+Many systems use `JSONB`/`JSON` columns or document-oriented DBs to hold extensible information. A column named `payload` containing a **dynamic schema** does not eliminate classification requirements.
 
 ~~~json
 {
@@ -275,79 +275,79 @@ Nhiều hệ thống dùng JSONB/JSON columns hoặc document-oriented DB để 
 
 ### Path-based classification
 
-| JSON path | Nội dung | Decision |
+| JSON path | Content | Decision |
 | --- | --- | --- |
-| $.orderRef | Order reference | Linkable identifier nếu truy ngược được. |
-| $.shipping.regionCode | Địa bàn dạng vùng | Cần xét precision và context. |
-| $.shipping.receiver.contactPhone | Contact | CONFIDENTIAL theo ví dụ. |
-| $.shipping.receiver.fullAddress | Delivery location | CONFIDENTIAL theo ví dụ. |
-| $.support.messages[*].text | Free text | REVIEW/CONFIDENTIAL hoặc cao hơn theo content. |
+| `$.orderRef` | Order reference | Linkable identifier if traceable back. |
+| `$.shipping.regionCode` | Regional area code | Evaluate precision and context. |
+| `$.shipping.receiver.contactPhone` | Contact | `CONFIDENTIAL` per example. |
+| `$.shipping.receiver.fullAddress` | Delivery location | `CONFIDENTIAL` per example. |
+| `$.support.messages[*].text` | Free text | `REVIEW`/`CONFIDENTIAL` or higher depending on content. |
 
-### Vấn đề dynamic keys
+### The dynamic keys problem
 
-Một client có thể thêm $.shipping.receiver.identityNumber dù schema trước đó không có. **Không thể chỉ phân loại các paths đã biết và cho unknown paths qua tự động**. Data contract nên **reject/quarantine hoặc strip unknown fields theo thiết kế được duyệt**; scanner cần tính tới arrays, embedded objects, polymorphic values và format/version.
+A client may add `$.shipping.receiver.identityNumber` even though the prior schema did not have it. **You cannot classify only known paths and let unknown paths pass automatically**. Data contracts should **reject/quarantine or strip unknown fields per approved design**; scanners must account for arrays, embedded objects, polymorphic values, and formats/versions.
 
-### XML/LOB và tệp đính kèm
+### XML/LOB and attachments
 
-XML có elements/attributes, embedded documents và namespaces. LOB/BLOB có thể chứa ảnh/PDF hoặc serialized objects. Nếu DB classifier không đọc được nội dung, ghi **UNSUPPORTED/DECRYPT_UNAVAILABLE**, kế thừa protection floor của source và yêu cầu review; không mặc định column BLOB là INTERNAL.
+XML has elements/attributes, embedded documents, and namespaces. LOB/BLOB may contain images/PDFs or serialized objects. If the DB classifier cannot read the content, record **UNSUPPORTED/DECRYPT_UNAVAILABLE**, inherit the source protection floor, and require review; do not default a `BLOB` column to `INTERNAL`.
 
-## 10. Data discovery và schema profiling có kiểm soát
+## 10. Controlled data discovery and schema profiling
 
-Một công cụ discovery có thể **đọc metadata, kiểm tra mẫu dữ liệu, thống kê sự xuất hiện pattern hoặc đánh giá document content**. Việc phân loại cần độ bao phủ và giới hạn; không được tự mở rộng quyền SELECT mọi bảng để scanner hoạt động.
+A discovery tool may **read metadata, inspect data samples, collect pattern statistics, or evaluate document content**. Classification needs coverage and limits; do not automatically grant `SELECT` on all tables just so a scanner can operate.
 
-### Các lớp evidence
+### Evidence layers
 
-| Phương pháp | Phát hiện tốt | Giới hạn |
+| Method | Good at detecting | Limitations |
 | --- | --- | --- |
-| **Metadata inspection** | Tên/kiểu cột, comments, FK, schema/version | Không thấy giá trị thực hoặc dữ liệu trong JSON. |
-| **Contract-driven labels** | Field semantics được data owner phê duyệt | Dữ liệu ngoài contract vẫn có thể xuất hiện. |
-| **Content detectors** | Các mẫu định danh, contact, secrets | False positives/negatives, format biến thể. |
-| **Safe statistical profiling** | NULL ratio, length distribution, format count | Aggregate vẫn có thể nhạy cảm nếu nhóm nhỏ. |
-| **Sample-based scan** | Đánh giá nhanh patterns trong subset | Không chứng minh toàn bộ dữ liệu không chứa PII. |
-| **Full scoped scan** | Bao phủ các rows/fields theo plan | Tài nguyên/latency/quyền và unsupported values. |
-| **Application lineage** | Object-to-field business meaning | Không chắc mọi downstream copy được đăng ký. |
-| **Manual owner review** | Căn cứ use case/retention/recipient | Không tự kiểm chứng actual content và runtime access. |
+| **Metadata inspection** | Column names/types, comments, FKs, schema/version | Does not see actual values or data inside JSON. |
+| **Contract-driven labels** | Field semantics approved by data owner | Out-of-contract data may still appear. |
+| **Content detectors** | Identifier, contact, and secret patterns | False positives/negatives, format variants. |
+| **Safe statistical profiling** | NULL ratio, length distribution, format counts | Aggregates can still be sensitive in small groups. |
+| **Sample-based scan** | Fast pattern evaluation in a subset | Does not prove the entire dataset contains no PII. |
+| **Full scoped scan** | Covers rows/fields per plan | Resource/latency/permission constraints and unsupported values. |
+| **Application lineage** | Object-to-field business meaning | Not certain every downstream copy is registered. |
+| **Manual owner review** | Rationale for use case/retention/recipient | Does not automatically verify actual content and runtime access. |
 
-### Trạng thái quét
+### Scan statuses
 
-**NOT_STARTED, IN_PROGRESS, COMPLETE_WITH_FINDINGS, COMPLETE_NO_FINDINGS_WITH_COVERAGE, PARTIAL_COVERAGE, UNSUPPORTED_FORMAT, DECRYPT_UNAVAILABLE, SCAN_FAILED, RESULT_STALE** cần được diễn đạt riêng. “Không có finding” chỉ có nghĩa detector không tìm thấy theo phạm vi đọc được và bộ luật hiện tại.
+**NOT_STARTED, IN_PROGRESS, COMPLETE_WITH_FINDINGS, COMPLETE_NO_FINDINGS_WITH_COVERAGE, PARTIAL_COVERAGE, UNSUPPORTED_FORMAT, DECRYPT_UNAVAILABLE, SCAN_FAILED, RESULT_STALE** must be expressed distinctly. "No findings" only means the detector found nothing within the readable scope and current rule set.
 
-### Độ nhạy của hoạt động kiểm tra
+### Operational sensitivity of inspection
 
-Profiler có thể tăng I/O, lock pressure, query contention hoặc chi phí trên cloud DB. Chọn **read-only role, projection, sampling có chủ đích, rate limits, query timeout, replica phù hợp và vùng xử lý hợp lệ**. Nếu scanner xuất raw rows vào log, bucket hoặc vendor, nó tạo ra **một bản sao dữ liệu mới** cần chính sách riêng.
+A profiler can increase I/O, lock pressure, query contention, or cloud DB costs. Choose a **read-only role, projection, purposeful sampling, rate limits, query timeouts, an appropriate replica, and a valid processing region**. If a scanner exports raw rows to logs, buckets, or vendors, it creates **a new data copy** requiring its own policy.
 
-### Cách truyền kết quả mà không chứa PII
+### How to transmit results without PII
 
-Thay vì lưu “samplePhone=...”, ghi **categoryRef=CONTACT, detectorRef, countBucket, confidenceBand, coverageRef, observedAt và evidenceRef**. Nếu reviewer cần xem ví dụ thực, sử dụng đường truy cập có quyền, purpose và audit; không thêm plaintext vào catalog.
+Instead of storing `"samplePhone=..."`, record **categoryRef=CONTACT, detectorRef, countBucket, confidenceBand, coverageRef, observedAt, and evidenceRef**. If a reviewer needs to view real examples, use an authorized, purpose-bound, audited access path; do not add plaintext to the catalog.
 
-## 11. Phân loại dựa trên schema contract, không chỉ SQL type
+## 11. Classification based on schema contracts, not SQL types alone
 
-**Tên field + type** cung cấp gợi ý, nhưng không đủ xác định dữ liệu có liên quan cá nhân hay có thể dùng như credential.
+**Field name + type** provide hints, but are insufficient to determine whether data relates to an individual or can be used as a credential.
 
-| Type/shape | Ngữ nghĩa khả dĩ | Rủi ro suy đoán |
+| Type/shape | Possible semantics | Inference risk |
 | --- | --- | --- |
-| VARCHAR(255) | Email, customerRef, enum, secret | Một type có nhiều category. |
-| INTEGER | Age, retry count, internalId | INT vẫn có thể là dữ liệu cá nhân/linkable. |
-| UUID | EventRef, customerRef, tenantRef | UUID không tự là anonymous. |
-| JSONB | Profile, config, payload | Nested PII và secret động. |
-| TIMESTAMP | Thời điểm hệ thống hoặc hành vi cá nhân | Link với actor/event có thể nhạy cảm. |
-| BYTEA/BLOB | Encoded document, encrypted token, binary media | Không tự đoán theo định dạng. |
-| DECIMAL | Giá bán, thu nhập, thanh toán | Business context quyết định handling. |
-| ARRAY | Tags, contact list, role claims | Có thể chứa data categories khác nhau. |
+| `VARCHAR(255)` | Email, `customerRef`, enum, secret | One type covers many categories. |
+| `INTEGER` | Age, retry count, `internalId` | `INT` can still be personal/linkable data. |
+| `UUID` | `EventRef`, `customerRef`, `tenantRef` | `UUID` is not automatically anonymous. |
+| `JSONB` | Profile, config, payload | Dynamic nested PII and secrets. |
+| `TIMESTAMP` | System timestamp or personal behavior | Linking to actor/event may be sensitive. |
+| `BYTEA/BLOB` | Encoded document, encrypted token, binary media | Cannot guess by format. |
+| `DECIMAL` | Price, income, payment | Business context determines handling. |
+| `ARRAY` | Tags, contact list, role claims | May hold different data categories. |
 
-### Data contract là gì?
+### What is a data contract?
 
-Một **data contract** xác định field name/type, business meaning, allowed values, producer, consumer, mục đích được phép, category/label, null semantics, retention và version/compatibility rules. Contract cũng nêu **những field không được thu**, không chỉ những field đã có.
+A **data contract** defines field name/type, business meaning, allowed values, producer, consumer, permitted purposes, category/label, null semantics, retention, and version/compatibility rules. A contract also states **which fields must not be collected**, not only those already present.
 
-### Đổi type không làm giảm nhạy cảm
+### Changing type does not reduce sensitivity
 
-Mã hóa email thành BYTEA, map phone thành BIGINT hoặc chuyển địa chỉ sang JSON không làm dữ liệu mất tính nhạy cảm. Cần xét **khả năng giải mã/đọc, liên kết qua keys và quyền của người nhận**.
+Encrypting email into `BYTEA`, mapping phone to `BIGINT`, or moving address to JSON does not make data non-sensitive. One must evaluate **decryption/read capability, key linkage, and recipient permissions**.
 
-## 12. Column và table labels: kế thừa, nâng cấp, hạ cấp
+## 12. Column and table labels: inheritance, escalation, downgrade
 
-**Một table có nhiều columns** nên lưu chi tiết classification từng scope, nhưng quyền đọc toàn bảng, full backup hoặc bulk export phải xét mức cao nhất và ràng buộc hợp thành.
+**A table with multiple columns** should store granular classification per scope, while full-table reads, full backups, or bulk exports must consider the highest level and composed constraints.
 
-### Ví dụ
+### Example
 
 ~~~text
 table: orders
@@ -365,88 +365,88 @@ fullTableBackup:
   handling: RESTRICTED plus record-class and tenant obligations
 ~~~
 
-### Inheritance không phải bản sao tag mù quáng
+### Inheritance is not blind tag copying
 
-- **Full table snapshot:** bao phủ mọi cột/row có trong version được chụp.
-- **Projection view:** có thể giảm scope nếu thực sự không đọc/cung cấp các field ngoài projection, và quyền consumer không bypass.
-- **Join view:** có thể tăng khả năng liên kết hoặc suy luận, dù các cột nguồn không quá nhạy cảm riêng lẻ.
-- **Aggregate:** phải xét nhóm nhỏ, repeated queries và auxiliary data.
-- **Archived partition:** không hạ nhãn chỉ vì dữ liệu cũ.
-- **Masked/tokenized output:** cần reclassification có bằng chứng và phạm vi recipient riêng.
+- **Full table snapshot:** covers all columns/rows present in the captured version.
+- **Projection view:** can reduce scope if it truly does not read/expose fields outside the projection and consumer privileges cannot bypass it.
+- **Join view:** can increase linkability or inference even if individual source columns are not highly sensitive.
+- **Aggregate:** must evaluate small groups, repeated queries, and auxiliary data.
+- **Archived partition:** do not downgrade labels merely because data is old.
+- **Masked/tokenized output:** requires evidence-backed reclassification and a separate recipient scope.
 
-### Hạ nhãn phải có bằng chứng
+### Downgrading requires evidence
 
-Nếu data owner chuyển support_note từ RESTRICTED xuống INTERNAL do “không còn PII”, cần xác minh **nội dung thực/định dạng, historical partitions, materialized views, backups, logs, CDC và copies**. Hạ nhãn trên schema current chưa tự làm những bản lịch sử sạch.
+If a data owner moves `support_note` from `RESTRICTED` down to `INTERNAL` due to "no more PII", one must verify **actual content/format, historical partitions, materialized views, backups, logs, CDC, and copies**. Downgrading the current schema does not automatically clean historical copies.
 
-## 13. Keys, indexes, constraints và metadata cũng có thể nhạy cảm
+## 13. Keys, indexes, constraints, and metadata can also be sensitive
 
-Schema metadata có thể chứa thông tin hữu ích cho điều tra hoặc attacker. Index có thể lưu giá trị/derived keys; unique constraints và error messages có thể tiết lộ sự tồn tại của một giá trị.
+Schema metadata can contain information useful for investigations or attackers. Indexes can store values/derived keys; unique constraints and error messages can reveal the existence of a value.
 
-| Thành phần | Ví dụ rủi ro | Kiểm soát |
+| Component | Risk example | Control |
 | --- | --- | --- |
-| **Primary/foreign keys** | ID cho phép join hồ sơ qua nhiều bảng | Phân loại linkability, không tự coi random key là vô danh. |
-| **Unique constraint** | Thông báo vi phạm uniqueness tiết lộ email đã tồn tại | Chuẩn hóa error response và rate limits, không echo raw values. |
-| **B-tree/GiST/GIN indexes** | Indexed values/text tokens theo DB engine | Bảo vệ backup/raw storage và index permissions. |
-| **Partial indexes** | Predicate tiết lộ nhóm người thỏa điều kiện | Review metadata visibility và query leakage khi phù hợp. |
-| **CHECK/DEFAULT expressions** | Có thể chứa literal, enum nhạy cảm hoặc config | Không nhúng secret vào DDL/comments/defaults. |
-| **Column comments** | Người viết paste dữ liệu mẫu thật | Giới hạn metadata values, review và catalog minimization. |
-| **Triggers/stored procedures** | Sao chép PII vào audit/history | Kiểm kê derived tables và allowed operations. |
-| **Partition keys** | Tenant/region/period metadata | Giới hạn metadata access nếu có rủi ro liên kết. |
-| **Statistics/query plans** | Aggregate distributions theo giá trị cột | Hạn quyền và precision khi cần. |
+| **Primary/foreign keys** | ID allows joining profiles across tables | Classify linkability; do not assume random keys are anonymous. |
+| **Unique constraint** | Uniqueness violation message reveals an email already exists | Standardize error responses and rate limits; do not echo raw values. |
+| **B-tree/GiST/GIN indexes** | Indexed values/text tokens depending on DB engine | Protect backups/raw storage and index permissions. |
+| **Partial indexes** | Predicate reveals the group of people meeting a condition | Review metadata visibility and query leakage when applicable. |
+| **CHECK/DEFAULT expressions** | May contain literals, sensitive enums, or config | Do not embed secrets in DDL/comments/defaults. |
+| **Column comments** | Author pastes real sample data | Restrict metadata values, review, and minimize catalog entries. |
+| **Triggers/stored procedures** | Copy PII into audit/history | Inventory derived tables and allowed operations. |
+| **Partition keys** | Tenant/region/period metadata | Restrict metadata access if linkage risk exists. |
+| **Statistics/query plans** | Aggregate distributions by column value | Restrict permissions and precision when needed. |
 
-### Error và diagnostic output
+### Error and diagnostic output
 
-DB engine hoặc ORM có thể trả về **constraint names, offending input, SQL text, bind values, row details** tùy tình huống/phiên bản. Không tự log mọi exception trong API. Dùng **errorCode/SQLState/class**, field path được duyệt và opaque correlationRef; log query template thay raw bound data.
+DB engines or ORMs can return **constraint names, offending input, SQL text, bind values, and row details** depending on situation/version. Do not blindly log all exceptions in APIs. Use **errorCode/SQLState/class**, approved field paths, and opaque `correlationRef`; log query templates instead of raw bound data.
 
-### Database metadata không phải miễn trừ security
+### Database metadata is not exempt from security
 
-Chú thích dạng “this table contains RESTRICTED identities” có thể cần cho quản trị nhưng cũng giúp đối thủ định vị mục tiêu. Cấp quyền catalog/DDL/column comments theo nhu cầu; **auditor cần đọc classification registry không tự cần đọc toàn database rows**.
+Comments like `"this table contains RESTRICTED identities"` may be needed for governance but also help adversaries locate targets. Grant catalog/DDL/column comments on a need-to-know basis; **an auditor needing to read the classification registry does not automatically need to read all database rows**.
 
-## 14. Views, materialized views và query results phải phân loại lại
+## 14. Views, materialized views, and query results must be reclassified
 
-Data classification không dừng ở các bảng nguồn. Một view có thể là **cửa sổ dữ liệu được giới hạn** hoặc **đường bypass** nếu cấp quyền sai.
+Data classification does not stop at source tables. A view can be a **restricted data window** or a **bypass path** if permissions are misconfigured.
 
-| Output | Nội dung | Classification issue |
+| Output | Content | Classification issue |
 | --- | --- | --- |
-| **Simple projection** | order_ref, status | ID có thể link đến khách; scope cần review. |
-| **Join** | Orders + customerProfile + device | Tạo khả năng tái nhận diện/hành vi mới. |
-| **Materialized view** | Cached customer analytics | Bản copy vật lý độc lập cần owner/retention/access. |
-| **Temporary query result** | CSV/report trong notebook | Dữ liệu rời DB protection boundary. |
-| **Stored procedure result** | User-defined masked fields | Functions/privileges có thể chạy dưới security context đặc biệt. |
-| **ORM projection** | DTO trả API | Field mới có thể tự xuất nếu serialize entity. |
+| **Simple projection** | `order_ref`, `status` | ID may link to customer; scope needs review. |
+| **Join** | Orders + `customerProfile` + device | Creates new re-identification/behavioral capability. |
+| **Materialized view** | Cached customer analytics | Independent physical copy needing owner/retention/access. |
+| **Temporary query result** | CSV/report in notebook | Data leaves the DB protection boundary. |
+| **Stored procedure result** | User-defined masked fields | Functions/privileges may execute under special security contexts. |
+| **ORM projection** | DTO returned by API | New field may auto-expose if entity is serialized. |
 
-### SELECT * là rủi ro schema drift
+### `SELECT *` is a schema drift risk
 
-Một query sử dụng SELECT * có thể trả **cột mới** ngay khi migration thêm field nhạy cảm. Với các API, ETL và exports, ưu tiên **explicit projection đã review**; contract tests phát hiện field thêm ngoài allowlist.
+A query using `SELECT *` can return **new columns** as soon as a migration adds sensitive fields. For APIs, ETL, and exports, prefer **reviewed explicit projections**; contract tests detect added fields outside the allowlist.
 
-### View không bảo vệ mọi đường đọc
+### Views do not protect every read path
 
-View đã mask cột chỉ có hiệu lực nếu consumer **không có quyền SELECT trực tiếp raw table**, không có quyền gọi SECURITY DEFINER function sai hoặc đọc dump/backups. Kiểm thử effective permissions, không chỉ SQL text của view.
+A view that masks columns is only effective if consumers **do not have direct `SELECT` on the raw table**, cannot call misconfigured `SECURITY DEFINER` functions, and cannot read dumps/backups. Test effective permissions, not just the view's SQL text.
 
-## 15. Query inference, joins và low-cardinality data
+## 15. Query inference, joins, and low-cardinality data
 
-Ngay cả khi raw PII đã bị loại, một tập output có thể cho phép suy luận thông tin cá nhân từ dữ liệu liên kết.
+Even when raw PII has been removed, an output set can allow inferring personal information from linked data.
 
-### Ví dụ
+### Example
 
-Một báo cáo theo regionCode, ageBand và rareDiagnosis có **group size một người**. Không xuất tên/email nhưng recipient biết người duy nhất trong nhóm có thể suy ra thuộc tính riêng tư. Một loạt truy vấn COUNT gần giống nhau cũng có thể lộ dữ liệu qua **differencing**.
+A report by `regionCode`, `ageBand`, and `rareDiagnosis` has a **group size of one person**. Even without exporting names/emails, a recipient who knows the sole person in that group can infer private attributes. A series of similar `COUNT` queries can also expose data via **differencing**.
 
-### Câu hỏi cần trả lời trước khi hạ nhãn output
+### Questions to answer before downgrading output
 
-1. Có **direct identifiers** hoặc **quasi-identifiers** không?
-2. Consumer có auxiliary data để nối output với cá nhân/tenant không?
-3. Dataset có nhóm quá nhỏ hoặc unique combinations không?
-4. Có thể gọi nhiều truy vấn để suy ra giá trị bị che không?
-5. Các field biểu diễn suy luận nhạy cảm mới dù nguồn ban đầu là operational không?
-6. Output có được **tách biệt, không kèm raw source, query logs hoặc mapping**?
+1. Are there **direct identifiers** or **quasi-identifiers**?
+2. Does the consumer have auxiliary data to link output to individuals/tenants?
+3. Does the dataset contain overly small groups or unique combinations?
+4. Can multiple queries be issued to infer masked values?
+5. Do fields represent new sensitive inferences even if the initial source was operational?
+6. Is the output **isolated, without accompanying raw sources, query logs, or mappings**?
 
-### Aggregation không tự là anonymization
+### Aggregation is not automatically anonymization
 
-Tùy mục đích, có thể áp threshold, bucketization, suppression, hạn chế truy vấn hoặc kỹ thuật bảo vệ thống kê thích hợp. Nhưng **một ngưỡng đếm bất kỳ không phải bảo đảm ẩn danh**; cần đánh giá rủi ro theo dữ liệu, consumer và kiểu truy vấn.
+Depending on purpose, thresholds, bucketization, suppression, query restrictions, or appropriate statistical disclosure controls may be applied. However, **an arbitrary count threshold does not guarantee anonymity**; risk must be evaluated by data, consumer, and query patterns.
 
-## 16. SQL metadata introspection: phát hiện schema an toàn
+## 16. SQL metadata introspection: safe schema discovery
 
-Ví dụ **PostgreSQL** dùng information_schema để liệt kê cột. Query trả metadata theo quyền truy cập/catalog visibility của vai trò chạy, **không phải scan giá trị bảng**.
+**PostgreSQL** example using `information_schema` to list columns. The query returns metadata according to the access/catalog visibility of the executing role, **not by scanning table values**.
 
 ~~~sql
 SELECT
@@ -463,15 +463,15 @@ WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
 ORDER BY table_schema, table_name, ordinal_position;
 ~~~
 
-### Cần lưu ý
+### Caveats to note
 
-- information_schema cho kết quả theo **database engine/version và quyền**; không khẳng định nhìn thấy mọi schema/table/column khi role bị hạn chế.
-- Một view hoặc foreign table có thể xuất hiện theo semantics khác; cần map object type khi thiết kế catalog.
-- **column_default** có thể chứa literal gây rủi ro nếu tổ chức đặt giá trị nhạy cảm vào DDL; kiểm soát người đọc/report/export metadata.
-- Tên cột, kiểu và nullability **không xác nhận dữ liệu thực** hoặc đầy đủ JSON paths.
-- Với MySQL, SQL Server, Oracle hoặc document DB, schema introspection có cú pháp/hệ thống catalog khác; không copy query này rồi giả định cross-platform.
+- `information_schema` returns results based on **database engine/version and permissions**; it does not assert visibility of every schema/table/column when the role is restricted.
+- A view or foreign table may appear with different semantics; map object types when designing the catalog.
+- **`column_default`** may contain risky literals if sensitive values are placed in DDL; control who reads/reports/exports metadata.
+- Column names, types, and nullability **do not confirm actual data** or complete JSON paths.
+- For MySQL, SQL Server, Oracle, or document DBs, schema introspection has different syntax/catalog systems; do not copy this query and assume cross-platform equivalence.
 
-### Liệt kê views như data assets
+### Listing views as data assets
 
 ~~~sql
 SELECT
@@ -483,11 +483,11 @@ WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
 ORDER BY table_schema, table_name;
 ~~~
 
-Để quản lý đầy đủ **materialized views, partitions, triggers, stored routines, policies và indexes**, cần các catalog hoặc APIs tương ứng của DB engine. Chỉ với information_schema.tables chưa phải inventory toàn bộ data assets.
+To fully govern **materialized views, partitions, triggers, stored routines, policies, and indexes**, corresponding DB engine catalogs or APIs are required. `information_schema.tables` alone is not an inventory of all data assets.
 
-## 17. SQL metadata introspection: foreign keys và lineage ban đầu
+## 17. SQL metadata introspection: foreign keys and initial lineage
 
-Foreign keys giúp tìm **đường liên kết có cấu trúc**, nhưng không bao phủ joins logic trong ứng dụng, ETL, JSON references hoặc BI.
+Foreign keys help find **structured linkage paths**, but do not cover logical joins in application code, ETL, JSON references, or BI.
 
 ~~~sql
 SELECT
@@ -511,50 +511,50 @@ WHERE tc.constraint_type = 'FOREIGN KEY'
 ORDER BY tc.table_schema, tc.table_name, kcu.ordinal_position;
 ~~~
 
-**Lưu ý quan trọng:** với **foreign key nhiều cột**, join qua constraint_column_usage như trên không nhất thiết ánh xạ từng cặp cột theo đúng vị trí. Query này chỉ phù hợp **discovery sơ bộ**. Để xây lineage chuẩn, cần dùng **constraint ordinals và engine-specific catalogs** (ví dụ pg_constraint với conkey/confkey kết hợp ordinality trong PostgreSQL) hoặc một metadata API đã kiểm chứng. Không ra quyết định quyền cho từng cột từ query sơ bộ này.
+**Important note:** for **multi-column foreign keys**, joining through `constraint_column_usage` as above does not necessarily map each column pair by exact position. This query is suitable only for **preliminary discovery**. To build accurate lineage, use **constraint ordinals and engine-specific catalogs** (e.g., `pg_constraint` with `conkey`/`confkey` combined with ordinality in PostgreSQL) or a verified metadata API. Do not make per-column permission decisions from this preliminary query.
 
-### Những đường lineage khác
+### Other lineage paths
 
-- SQL join trong code/migrations, views/materialized views.
-- ORM relationship và repository queries.
-- Stored procedures/triggers và event processors.
+- SQL joins in code/migrations, views/materialized views.
+- ORM relationships and repository queries.
+- Stored procedures/triggers and event processors.
 - CDC, stream topics, ETL jobs, file exports.
-- Data warehouse, search index, cache, SaaS sync, AI/RAG indexing.
-- Backups, snapshots và restores.
+- Data warehouses, search indexes, caches, SaaS syncs, AI/RAG indexing.
+- Backups, snapshots, and restores.
 
-**Tìm được FK không có nghĩa biết ai đang đọc dữ liệu.** Classification cần kết hợp dependency graph với **access logs/consumer registry và mục đích**; không thu raw query/rows khi metadata đã đủ cho discovery.
+**Finding an FK does not mean knowing who is reading the data.** Classification must combine the dependency graph with **access logs/consumer registry and purpose**; do not collect raw queries/rows when metadata suffices for discovery.
 
-## 18. Versioned schema classification: migration là sự kiện dữ liệu
+## 18. Versioned schema classification: migration is a data event
 
-Mỗi schema migration có thể **thay đổi phạm vi thu thập và chia sẻ dữ liệu**, kể cả khi database vẫn hoạt động tốt và migration được deploy tự động.
+Every schema migration can **alter data collection and sharing scope**, even when the database continues running smoothly and migrations deploy automatically.
 
-### Các thay đổi cần review
+### Changes requiring review
 
-| DDL/application change | Nguy cơ classification |
+| DDL/application change | Classification risk |
 | --- | --- |
-| ADD COLUMN contact_phone | Thêm CONTACT data vào bảng và exports. |
-| ADD COLUMN metadata JSONB | Dynamic nested PII chưa có path registry. |
-| RENAME COLUMN | Nhãn/policy tham chiếu tên cũ bị mất hoặc lạc sang cột khác. |
-| DROP COLUMN | Raw values có thể còn trong backup, WAL, replica hoặc query results. |
-| CHANGE TYPE | Cột từ enum sang TEXT có thể chứa free text. |
-| ALTER DEFAULT | Đặt secret/PII literal vào DDL hoặc logs. |
-| NEW VIEW / SELECT * | Output có thể tự bao gồm fields nhạy cảm mới. |
-| ADD TRIGGER/history | Tạo dữ liệu dẫn xuất/old values. |
-| NEW INDEX | Tạo copy/index chứa sensitive keys/tokens. |
-| NEW CDC publication | Dữ liệu sang consumer/vendor mới. |
-| NEW PARTITION/ARCHIVE | Retention/label có thể không tự áp cho child copies. |
+| `ADD COLUMN contact_phone` | Adds `CONTACT` data to table and exports. |
+| `ADD COLUMN metadata JSONB` | Dynamic nested PII without a path registry. |
+| `RENAME COLUMN` | Labels/policies referencing the old name are lost or misapplied to another column. |
+| `DROP COLUMN` | Raw values may remain in backups, WAL, replicas, or query results. |
+| `CHANGE TYPE` | Column changed from enum to `TEXT` may hold free text. |
+| `ALTER DEFAULT` | Puts secret/PII literal into DDL or logs. |
+| `NEW VIEW / SELECT *` | Output may automatically include newly added sensitive fields. |
+| `ADD TRIGGER/history` | Creates derived data/old values. |
+| `NEW INDEX` | Creates copy/index containing sensitive keys/tokens. |
+| `NEW CDC publication` | Data flows to new consumer/vendor. |
+| `NEW PARTITION/ARCHIVE` | Retention/labels may not auto-apply to child copies. |
 
-### Định nghĩa “xong migration”
+### Definition of "migration done"
 
-Không chỉ DDL apply thành công. Cần **schema contract version**, owner/label của new/renamed paths, consumer impact, permission tests, DLP coverage, backup/export lineage và rollback plan. Nếu đổi cột làm field mới chảy vào SaaS, migration có **data-sharing impact**.
+Not merely DDL applying successfully. It requires **schema contract version**, owner/label of new/renamed paths, consumer impact, permission tests, DLP coverage, backup/export lineage, and rollback plan. If a column change causes a new field to flow into SaaS, the migration has **data-sharing impact**.
 
-### Rename không tự đồng nghĩa một field mới
+### Rename does not automatically mean a new field
 
-Nếu một cột được đổi từ phone sang contact_phone, có thể preserve identity và classification qua stable columnRef hoặc mapping migration. Nếu không, pipeline có thể coi contact_phone là UNKNOWN hoặc vô tình mất label đã có. **Không suy cùng nghĩa chỉ vì tên gần giống; owner review** khi semantic đổi.
+If a column is renamed from `phone` to `contact_phone`, identity and classification can be preserved via a stable `columnRef` or migration mapping. Otherwise, the pipeline might treat `contact_phone` as `UNKNOWN` or accidentally lose existing labels. **Do not assume identical meaning purely from similar names; require owner review** when semantics change.
 
-## 19. Manifest JSON: classification ở mức field có provenance
+## 19. Manifest JSON: field-level classification with provenance
 
-Một manifest có version cho phép nối **schema, data owner, scope, field labels, scan evidence và control decision** mà không đưa raw rows vào catalog.
+A versioned manifest connects **schema, data owner, scope, field labels, scan evidence, and control decisions** without placing raw rows in the catalog.
 
 ~~~json
 {
@@ -613,17 +613,17 @@ Một manifest có version cho phép nối **schema, data owner, scope, field la
 }
 ~~~
 
-### Đọc đúng nhãn UNKNOWN
+### Reading the `UNKNOWN` label properly
 
-Khi preferences có nested fields chưa được kiểm tra, không được lấy tableProtectionFloor=CONFIDENTIAL rồi coi có thể mở read/export như thể không còn rủi ro. **Mức bảo vệ hiệu lực phải đi kèm trạng thái REVIEW_REQUIRED và hành động hạn chế tương ứng**.
+When `preferences` has uninspected nested fields, you must not take `tableProtectionFloor=CONFIDENTIAL` and treat read/export as open with no remaining risk. **The effective protection level must accompany `REVIEW_REQUIRED` state and corresponding restrictive actions**.
 
-### Vì sao cần sourceSchemaVersion?
+### Why `sourceSchemaVersion` is needed
 
-Nếu migration thêm field nhạy cảm nhưng scanner và policy chỉ biết schema@18, manifest phải bị coi **STALE** cho schema@19. Một approval áp vào phiên bản cũ không nên tự mở đường export những field mới.
+If a migration adds a sensitive field while the scanner and policy only know `schema@18`, the manifest must be treated as **STALE** for `schema@19`. An approval applied to an older version must not automatically open export paths for new fields.
 
-## 20. SQL: catalog classification độc lập bảng nghiệp vụ
+## 20. SQL: classification catalog independent of business tables
 
-Ví dụ PostgreSQL xây catalog metadata với identity ổn định và history decisions. Đây là **mô hình logic**, không phải một hệ thống governance đầy đủ về authorization, FK tới nguồn registry hoặc migrations.
+PostgreSQL example building a metadata catalog with stable identities and decision history. This is a **logical model**, not a full governance system with authorization, FKs to source registries, or migrations.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS data_governance;
@@ -703,20 +703,20 @@ CREATE TABLE data_governance.dataset_copy (
 );
 ~~~
 
-### Chú ý về UNIQUE và NULL
+### Notes on `UNIQUE` and `NULL`
 
-Trong PostgreSQL, UNIQUE thông thường có semantics cho NULL khác với một số kỳ vọng về định danh đường dẫn; nếu path_ref NULL, có thể tồn tại nhiều rows cùng những cột khác nhau nhưng tưởng là duplicate. **Ví dụ này cần quy tắc canonical path/dedup hoặc constraint/index phù hợp với phiên bản DB** khi triển khai thực tế. Không dùng catalog demo như production DDL không cần review.
+In PostgreSQL, standard `UNIQUE` semantics for `NULL` differ from some expectations for path identifiers; if `path_ref` is `NULL`, multiple rows with otherwise identical columns might be allowed despite seeming like duplicates. **This example requires canonical path/dedup rules or constraints/indexes suited to the DB version** in actual implementation. Do not use the demo catalog as unreviewed production DDL.
 
-### Chú ý về quyền truy cập catalog
+### Notes on catalog access control
 
-Catalog có thông tin về các trường nhạy cảm và graph consumers. Nên tách **READ_GOVERNANCE_METADATA** khỏi quyền đọc raw rows, hạn chế ALTER/UPDATE decisions, lưu history/audit để không một producer tự đổi sensitivity rồi nới quyền.
+The catalog contains information about sensitive fields and consumer graphs. Separate `READ_GOVERNANCE_METADATA` from raw row read permissions, restrict `ALTER`/`UPDATE` on decisions, and store history/audits so no producer can change sensitivity on its own to relax permissions.
 
-## 21. SQL: truy vấn drift giữa metadata và classification registry
+## 21. SQL: querying drift between metadata and the classification registry
 
-Ví dụ các truy vấn sau hỗ trợ **review thiếu nhãn/khác phiên bản**, không tự chứng minh classification đúng hoặc tự áp policy.
+The following example queries support **reviewing missing labels/version mismatches**, and do not by themselves prove classifications are accurate or enforce policies.
 
 ~~~sql
--- Liệt kê cột có trong database nhưng chưa có field classification.
+-- List columns present in the database that lack a field classification.
 SELECT
     c.table_schema,
     c.table_name,
@@ -735,7 +735,7 @@ WHERE c.table_schema = 'public'
   AND f.field_ref IS NULL
 ORDER BY c.table_name, c.ordinal_position;
 
--- Dataset catalog đã đánh dấu cần review hoặc chưa verified.
+-- Dataset catalog entries marked as needing review or not yet verified.
 SELECT
     dataset_ref,
     source_schema_version,
@@ -745,7 +745,7 @@ FROM data_governance.dataset_catalog
 WHERE effective_label_ref IN ('UNKNOWN', 'REVIEW_REQUIRED')
    OR last_verified_at IS NULL;
 
--- Các field bị review hoặc có nhãn chưa quyết định.
+-- Fields under review or with undecided labels.
 SELECT
     dataset_ref,
     field_ref,
@@ -757,7 +757,7 @@ FROM data_governance.field_classification
 WHERE owner_review_state <> 'APPROVED'
    OR sensitivity_ref IN ('UNKNOWN', 'REVIEW_REQUIRED');
 
--- Copies chưa được đối soát hoặc có lifecycle exception.
+-- Copies not yet reconciled or with lifecycle exceptions.
 SELECT
     copy_ref,
     source_dataset_ref,
@@ -769,21 +769,21 @@ WHERE verified_at IS NULL
    OR lifecycle_state IN ('UNKNOWN', 'REVIEW_REQUIRED', 'PARTIAL');
 ~~~
 
-### Các giới hạn của truy vấn
+### Limitations of the queries
 
-- Nếu catalog fieldRef lưu một path có JSON subfield, query LEFT JOIN theo cột chưa xác nhận **mọi JSON paths đã được duyệt**.
-- Một dataset có nhiều data categories cho cùng cột có thể sinh nhiều rows; cần mô hình cardinality rõ.
-- Nếu dataset_catalog không có row tương ứng, việc LEFT JOIN chỉ trả candidate unknown; không được coi mọi cột thuộc một nhãn nhất định.
-- **No missing rows** không chứng minh thông tin owner/category đúng. Cần đối chiếu trusted data contracts, source versions và actual content.
-- Đối với views/materialized views/partitions, cần inventory bổ sung theo engine-specific catalogs.
+- If catalog `fieldRef` stores a path with a JSON subfield, a `LEFT JOIN` by column does not confirm **all JSON paths have been approved**.
+- A dataset with multiple data categories for the same column can produce multiple rows; a clear cardinality model is needed.
+- If `dataset_catalog` lacks a corresponding row, the `LEFT JOIN` only returns unknown candidates; columns must not be assumed to belong to any fixed label.
+- **No missing rows** does not prove owner/category info is correct. Reconcile against trusted data contracts, source versions, and actual content.
+- For views/materialized views/partitions, additional inventory via engine-specific catalogs is required.
 
-### Detector tạo đề xuất, không tự ghi quyền
+### Detectors generate proposals, not permissions
 
-Nếu scanner phát hiện số ID trong notes, nên tạo **finding/evidenceRef và REVIEW_REQUIRED** hoặc nâng protection floor theo rule đã phê duyệt. Không cho scanner tự cấp EXPORT_PERMISSION vì một cột không khớp pattern.
+If a scanner detects an ID number in `notes`, it should create a **finding/evidenceRef and `REVIEW_REQUIRED`** or raise the protection floor per approved rules. Do not let a scanner grant `EXPORT_PERMISSION` just because a column did not match a pattern.
 
 ## 22. Policy-as-data: baseline Schema classification
 
-YAML dưới đây là **mô hình khái niệm cho policy registry/CI gate**, không phải cú pháp mặc định của PostgreSQL, Spring Boot, một ORM hoặc DB cloud.
+The YAML below is a **conceptual model for a policy registry/CI gate**, not default syntax of PostgreSQL, Spring Boot, an ORM, or cloud DBs.
 
 ~~~yaml
 schemaClassificationPolicy:
@@ -874,11 +874,11 @@ schemaClassificationPolicy:
     - unauthorized_cross_tenant_data_access
 ~~~
 
-### Đọc đúng YAML
+### Reading the YAML properly
 
-**HIGHEST_ACCESSIBLE_SENSITIVITY** chỉ là nguyên tắc cho chiều confidentiality trong phạm vi phù hợp, không giải quyết tất cả ràng buộc đa chiều. **verifyRlsAndColumnPrivilegesWhereSupported** nhắc kiểm thử khả năng của database engine, không đảm bảo sản phẩm tự có một governance module. **requireClassificationOnNewColumns** là điều kiện CI/approval cần triển khai thật, không phải chỉ thêm config là DDL bị chặn.
+**HIGHEST_ACCESSIBLE_SENSITIVITY** is only a principle for the confidentiality dimension within an appropriate scope; it does not resolve all multi-dimensional constraints. **verifyRlsAndColumnPrivilegesWhereSupported** reminds us to test database engine capabilities, not that a product inherently includes a governance module. **requireClassificationOnNewColumns** is a CI/approval requirement that must actually be implemented—merely adding config will not block DDL.
 
-## 23. Mã giả: phân loại schema theo trusted source và content evidence
+## 23. Pseudocode: classifying schemas from trusted sources and content evidence
 
 ~~~text
 function classifyDatabaseSchema(sourceDbRef, schemaVersionRef):
@@ -930,13 +930,13 @@ function classifyDatabaseSchema(sourceDbRef, schemaVersionRef):
     return result.metadataOnlyDecisionRefs
 ~~~
 
-**Đây là mã giả**, không tự xác nhận schema hiện tại có thể quét toàn bộ. Nếu migrations chạy song song, phải **bind quyết định tới schema revision và effective policy version**, tránh dùng content scan ở phiên bản trước để mở quyền version mới.
+**This is pseudocode** and does not by itself confirm the current schema can be scanned completely. If migrations run concurrently, **bind decisions to the schema revision and effective policy version**, avoiding using a prior version's content scan to open permissions on a new version.
 
-### Phân tích unknown paths
+### Analyzing unknown paths
 
-Trường JSON động chưa có contract không nên được tự gán INTERNAL. Với đường ingest, có thể **reject/strip/quarantine fields theo policy**, đồng thời giữ error log metadata-only. Nếu scan unavailable, chỉ cho những hành động an toàn đã được duyệt; không fail-open cho public share hoặc export raw.
+Dynamic JSON fields without a contract should not be automatically assigned `INTERNAL`. On the ingest path, one can **reject/strip/quarantine fields per policy**, while keeping error logs metadata-only. If scanning is unavailable, allow only approved safe actions; do not fail open to public sharing or raw export.
 
-## 24. Mã giả: gate cho migration thêm hoặc đổi cột
+## 24. Pseudocode: gate for migrations adding or altering columns
 
 ~~~text
 function evaluateSchemaMigration(migrationRef, targetDeploymentRef):
@@ -983,13 +983,13 @@ function evaluateSchemaMigration(migrationRef, targetDeploymentRef):
     return RELEASE_APPROVED_WITH_POST_DEPLOY_VERIFICATION(release)
 ~~~
 
-### Sau khi triển khai
+### After deployment
 
-Hệ thống vẫn phải **kiểm tra runtime schema version, roles/permissions, downstream CDC, query exports và DLP evidence**. Nếu deployment chỉ thành công một phần hoặc policy registry chưa đồng bộ, giữ consumer access hạn chế theo quyết định. Không báo migration “bảo vệ dữ liệu PASS” chỉ vì công cụ DDL trả success.
+The system must still **verify runtime schema version, roles/permissions, downstream CDC, query exports, and DLP evidence**. If deployment only partially succeeded or the policy registry is out of sync, keep consumer access restricted per decision. Do not report a migration as "data protection PASS" solely because the DDL tool returned success.
 
-## 25. Workflow từ schema change tới data access
+## 25. Workflow from schema change to data access
 
-Một database schema classification program phải nối **schema registry, application contract, review và kiểm soát quyền chạy thật**.
+A database schema classification program must connect **schema registry, application contracts, reviews, and real runtime access controls**.
 
 ~~~mermaid
 flowchart TD
@@ -1011,47 +1011,47 @@ flowchart TD
     O --> B
 ~~~
 
-### Ba lớp kiểm tra khác nhau
+### Three distinct verification layers
 
-**Design check:** field/label/purpose đã được phê duyệt. **Deployment check:** migration, policy và applications được triển khai với đúng version. **Runtime check:** principal thật chỉ đọc/xuất được dữ liệu đúng scope; CDC/vendor/backup nhận đúng projection. Ba kiểm tra này không thể gộp vào một boolean migrationSucceeded.
+**Design check:** field/label/purpose approved. **Deployment check:** migration, policy, and applications deployed with matching versions. **Runtime check:** real principals can only read/export data within scope; CDC/vendors/backups receive the proper projection. These three checks cannot be collapsed into a single `migrationSucceeded` boolean.
 
-### Phương án khi business cần deploy nhưng classification chưa đủ
+### Approach when business needs to deploy before classification is complete
 
-Có thể áp mô hình **expand-and-contract có bước hạn chế**: thêm cột nhưng chưa cấp quyền read/export hoặc chưa bật producer ghi dữ liệu thật, hoàn tất owner review và classification rồi mới mở ingestion/consumer. Điều kiện cụ thể cần xét fail-safe và tính tương thích; không đơn giản đặt label tạm INTERNAL để triển khai nhanh.
+One can apply an **expand-and-contract pattern with a restricted step**: add the column without granting read/export permissions or enabling producers to write real data, complete owner review and classification, and only then open ingestion/consumers. Specific conditions must consider fail-safe behavior and compatibility; do not simply set a temporary `INTERNAL` label to ship faster.
 
-## 26. RBAC, column privileges và Row-Level Security
+## 26. RBAC, column privileges, and Row-Level Security
 
-Trong hệ quản trị quan hệ, **GRANT/REVOKE, column privileges, views, functions và Row-Level Security (RLS)** là các công cụ khác nhau. Schema classification cho biết cần bảo vệ scope nào, **không tự tạo SQL privilege**.
+In relational DBMSs, **GRANT/REVOKE, column privileges, views, functions, and Row-Level Security (RLS)** are different tools. Schema classification indicates which scope needs protection; it **does not automatically create SQL privileges**.
 
-| Cơ chế | Phạm vi | Không tự giải quyết |
+| Mechanism | Scope | Does not solve on its own |
 | --- | --- | --- |
-| **Table GRANT** | Cho phép thao tác trên bảng | Có thể quá rộng nếu bảng chứa cột RESTRICTED. |
-| **Column SELECT privilege** | Cho đọc một số cột trong engine hỗ trợ | Không thay lọc tenant/row. |
-| **RLS** | Hạn chế hàng theo policy/role | Không che cột; có điều kiện bypass tùy role/engine. |
-| **Views** | Cung cấp projection/derived output | Consumer vẫn có thể đọc raw nếu còn quyền khác. |
-| **Stored procedures/functions** | Tạo API data access có logic riêng | SECURITY DEFINER/ownership sai có thể vượt privileges. |
-| **Dynamic masking** | Thay/ẩn giá trị cho người đọc theo chính sách | Bản gốc vẫn còn ở storage, backup hoặc admin path. |
-| **Application authorization** | Purpose/tenant/ownership theo workflow | Không thay DB-layer least privilege nếu app credentials bị lộ. |
-| **Encryption/KMS** | Bảo vệ dữ liệu/khóa theo điều kiện | Principal được decrypt vẫn đọc được plaintext. |
+| **Table GRANT** | Permits operations on a table | May be too broad if the table contains `RESTRICTED` columns. |
+| **Column SELECT privilege** | Allows reading specific columns on supported engines | Does not replace tenant/row filtering. |
+| **RLS** | Restricts rows by policy/role | Does not mask columns; has bypass conditions depending on role/engine. |
+| **Views** | Provides projections/derived outputs | Consumers may still read raw if other privileges remain. |
+| **Stored procedures/functions** | Creates data-access APIs with custom logic | Misconfigured `SECURITY DEFINER`/ownership can bypass privileges. |
+| **Dynamic masking** | Replaces/hides values for readers per policy | Raw values still exist in storage, backups, or admin paths. |
+| **Application authorization** | Purpose/tenant/ownership per workflow | Does not replace DB-layer least privilege if app credentials leak. |
+| **Encryption/KMS** | Protects data/keys under conditions | Principals authorized to decrypt still read plaintext. |
 
-### Một nguyên tắc RBAC
+### An RBAC principle
 
-Role hỗ trợ đơn hàng không tự cần SELECT identity_document_ref; một data analyst có thể cần aggregate đã review nhưng không cần contact_phone raw. **Không cấp SELECT toàn bảng cho mọi role rồi dùng UI để che cột**. Khi DB hỗ trợ quyền cột, view hoặc function, nên có đường truy cập chuyên biệt và kiểm thử negative cases.
+An order-support role does not automatically need `SELECT` on `identity_document_ref`; a data analyst may need reviewed aggregates without needing raw `contact_phone`. **Do not grant full-table `SELECT` to every role and rely on UI to hide columns**. When the DB supports column privileges, views, or functions, establish dedicated access paths and test negative cases.
 
-### RLS không phải row-level classification metadata
+### RLS is not row-level classification metadata
 
-RLS enforce **bộ lọc hàng** theo tenant/owner/access predicate, nhưng không gắn nhãn RESTRICTED cho cell hay tự kiểm tra purpose. Khi dùng RLS phải xét **table owner, superuser, BYPASSRLS, SECURITY DEFINER, direct copy/export và chính sách của engine cụ thể**.
+RLS enforces **row filters** by tenant/owner/access predicate, but does not label cells `RESTRICTED` or check processing purposes automatically. When using RLS, examine **table owner, superuser, `BYPASSRLS`, `SECURITY DEFINER`, direct copies/exports, and engine-specific policies**.
 
-## 27. PostgreSQL ví dụ: quyền đọc cột và view tối thiểu
+## 27. PostgreSQL example: minimal column read privileges and view
 
-Ví dụ dưới cho thấy **project field nhỏ cho một role**. Đây là SQL minh họa môi trường PostgreSQL với bảng orders ở mục 7; cần role/privilege governance thực tế, không copy nguyên vào production.
+The example below shows **projecting a small set of fields for a role**. This is illustrative PostgreSQL SQL for the `orders` table in section 7; real role/privilege governance is required—do not copy directly to production.
 
 ~~~sql
--- Vai trò chỉ nhận những field được duyệt cho operational reporting.
+-- Role receives only fields approved for operational reporting.
 CREATE ROLE order_status_reader NOLOGIN;
 
--- Nếu ứng dụng có role LOGIN riêng, DBA gán membership theo quy trình duyệt.
--- Không GRANT quyền rộng cho PUBLIC hoặc các role không có mục đích.
+-- If the app has a separate LOGIN role, DBA assigns membership via approved workflow.
+-- Do not GRANT broad permissions to PUBLIC or roles without a purpose.
 REVOKE ALL ON TABLE public.orders FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO order_status_reader;
 
@@ -1059,30 +1059,30 @@ GRANT SELECT (tenant_ref, order_ref, status)
     ON public.orders
     TO order_status_reader;
 
--- View projection không chứa customer_ref hoặc support_note.
+-- Projection view excludes customer_ref or support_note.
 CREATE VIEW public.order_status_projection AS
 SELECT tenant_ref, order_ref, status
 FROM public.orders;
 
--- Nếu cấp quyền qua view, vẫn cần kiểm tra owner/role/RLS.
+-- If granting via view, still inspect owner/role/RLS.
 GRANT SELECT ON public.order_status_projection TO order_status_reader;
 ~~~
 
-### Cảnh báo khi triển khai
+### Deployment warnings
 
-- Với PostgreSQL, **view có semantics về quyền của view owner**; trên các phiên bản hỗ trợ security_invoker, lựa chọn chế độ cũng có tác động tới cách kiểm tra quyền/RLS. Không mặc định view luôn dùng đúng quyền của caller trong mọi version.
-- View trong ví dụ không tự lọc tenant. Nếu reader có quyền SELECT ở các tenant khác, chỉ giới hạn column chưa đủ.
-- Role được GRANT quyền cột nhưng nếu đồng thời là thành viên của role có **table-level SELECT**, quyền hiệu lực vẫn rộng hơn.
-- **RLS cần thiết kế và test độc lập** cho multi-tenant, kể cả khi query chỉ truy cập view.
-- Data export qua connection khác, DB superuser, managed backup API hoặc snapshot restore **không nhất thiết bị ràng buộc bởi GRANT của role ứng dụng**.
+- In PostgreSQL, **views have semantics tied to the view owner's privileges**; on versions supporting `security_invoker`, choosing that mode also impacts privilege/RLS checks. Do not assume views always use the caller's privileges across all versions.
+- The view in the example does not filter tenants itself. If a reader has `SELECT` across other tenants, restricting columns alone is insufficient.
+- Even if a role is granted column privileges, if it is simultaneously a member of a role with **table-level `SELECT`**, effective privileges remain broader.
+- **RLS must be designed and tested independently** for multi-tenancy, even when queries only access views.
+- Data exports via other connections, DB superusers, managed backup APIs, or snapshot restores **are not necessarily constrained by application role `GRANT`s**.
 
-### Không phát hành raw table cho consumer view-only
+### Do not expose raw tables to view-only consumers
 
-Nếu dùng view làm API dữ liệu, consumer không được kế thừa quyền raw table qua role khác. Có thể cần đặt view trong schema truy cập được và raw tables trong schema hạn chế, với quyền/ownership được review; tùy DB version cần chú ý security context, security barriers, function volatility và side-channel inference.
+If using a view as a data API, consumers must not inherit raw-table privileges through another role. You may need to place views in an accessible schema and raw tables in a restricted schema, with reviewed privileges/ownership; depending on DB version, attend to security context, security barriers, function volatility, and side-channel inference.
 
-## 28. PostgreSQL ví dụ: RLS theo tenant và điều kiện an toàn
+## 28. PostgreSQL example: tenant-scoped RLS and safety conditions
 
-**Row-Level Security** có thể hạn chế dữ liệu theo tenant_ref. SQL bên dưới minh họa chính sách cơ bản; **không đủ để dùng production nếu caller có thể tự chọn tenant_id** hoặc có quyền bypass.
+**Row-Level Security** can restrict data by `tenant_ref`. The SQL below illustrates a basic policy; **it is insufficient for production if callers can choose `tenant_id` themselves** or possess bypass privileges.
 
 ~~~sql
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
@@ -1097,48 +1097,48 @@ USING (
 );
 ~~~
 
-### Điều kiện bảo mật bắt buộc
+### Mandatory security conditions
 
-1. **current_setting('app.tenant_ref') là context có thể bị SET bởi session có quyền chạy SQL.** Không coi đây là nguồn xác thực tenant đáng tin nếu user có quyền SQL tùy ý.
-2. Một lớp ứng dụng có thẩm quyền phải **xác thực principal, gắn tenant từ server-side trusted identity**, không nhận trực tiếp từ request param.
-3. Connection pooling phải **đặt lại/giới hạn scope context theo transaction** để không rò tenant giữa requests; cần test transaction boundaries và error paths.
-4. Role truy cập không được có **BYPASSRLS** hoặc quyền/ownership cho phép vượt policy; FORCE ROW LEVEL SECURITY có semantics riêng, không áp cho superuser hoặc role BYPASSRLS.
-5. Policy cho SELECT không tự bao phủ **INSERT, UPDATE, DELETE**; cần USING/WITH CHECK và quyền tương ứng theo action.
-6. Views, SECURITY DEFINER routines, child tables, materialized views, backup/replica và CDC có thể có **effective security context khác**.
-7. **Tenant isolation không thay classification:** row tenant A chứa RESTRICTED vẫn không tự cho phép role A xuất toàn bộ dữ liệu của tenant.
+1. **`current_setting('app.tenant_ref')` is a context variable that can be `SET` by any session permitted to run SQL.** Do not treat it as a trusted tenant authentication source if users have arbitrary SQL access.
+2. An authoritative application layer must **authenticate the principal and bind the tenant from server-side trusted identity**, not directly from request parameters.
+3. Connection pooling must **reset/scope context per transaction** to avoid cross-request tenant leakage; test transaction boundaries and error paths.
+4. Accessing roles must not have **`BYPASSRLS`** or privileges/ownership enabling policy bypass; `FORCE ROW LEVEL SECURITY` has specific semantics and does not apply to superusers or `BYPASSRLS` roles.
+5. A `SELECT` policy does not cover **`INSERT`, `UPDATE`, `DELETE`**; action-specific `USING`/`WITH CHECK` and privileges are required.
+6. Views, `SECURITY DEFINER` routines, child tables, materialized views, backups/replicas, and CDC may have **different effective security contexts**.
+7. **Tenant isolation does not replace classification:** a tenant A row containing `RESTRICTED` data still does not automatically allow role A to export all tenant data.
 
-### Mô hình mạnh hơn khi threat model yêu cầu
+### Stronger models when required by the threat model
 
-Nếu khách hàng tự chạy SQL hoặc nhiều roles phức tạp, cân nhắc **database-per-tenant/schema isolation, dedicated roles, signed/validated context ở lớp kiểm soát hoặc proxy query policy**, tùy DB/provider và mức rủi ro. Không dựa vào một custom GUC user-settable như authentication primitive.
+If customers run SQL directly or multiple complex roles exist, consider **database-per-tenant/schema isolation, dedicated roles, signed/validated context at a control layer, or proxy query policies**, depending on DB/provider and risk level. Do not rely on a user-settable custom GUC as an authentication primitive.
 
-### Test cần làm
+### Tests to perform
 
-Query cùng một role với **tenant A**, **tenant B**, **no tenant context**, **session reuse**, **role elevated** và **view access**. Xác minh không lộ hàng B khi A có context; đồng thời thử export/copy API bên ngoài đường SQL thường để tìm bypass.
+Query with the same role for **tenant A**, **tenant B**, **no tenant context**, **session reuse**, **elevated role**, and **view access**. Verify tenant B rows are not leaked when tenant A context is active; also probe export/copy APIs outside the normal SQL path to find bypasses.
 
-## 29. Masking động, masking tĩnh và tokenization theo schema
+## 29. Dynamic masking, static masking, and tokenization by schema
 
-Schema classification cho biết **field nào cần làm mờ hoặc không được xuất**; phép biến đổi phải được lựa chọn theo mục đích và vị trí thực hiện.
+Schema classification identifies **which fields need obfuscation or exclusion**; transformations must be chosen by purpose and enforcement point.
 
-| Biện pháp | Đầu ra | Vấn đề cần chú ý |
+| Measure | Output | Key concerns |
 | --- | --- | --- |
-| **Field projection** | Không trả field không cần | Ưu tiên hơn masking nếu workflow không cần trường đó. |
-| **Dynamic view masking** | Caller thấy giá trị đã che theo role | Raw table, backup và admin path vẫn chứa plaintext. |
-| **Static masking** | Bản sao đã thay giá trị | Cần kiểm tra free text, FK, histories và staging/raw copies. |
-| **Tokenization** | ID/secret thay bằng token | Token mapping vault/key vẫn cần classification và quyền. |
-| **Redaction** | Loại đoạn nhạy cảm khỏi document/notes | Hidden content/metadata/attachments có thể còn. |
-| **Hashing** | Giá trị digest | Email/phone dễ dò và hash ổn định cho phép liên kết. |
-| **Aggregation** | Tổng theo nhóm | Nhóm nhỏ/differencing có thể suy luận cá nhân. |
-| **Synthetic fixtures** | Data giả phục vụ test | Cần kiểm chứng không sao chép gần nguyên dữ liệu thật. |
+| **Field projection** | Omits unneeded fields | Preferred over masking when workflow does not need the field. |
+| **Dynamic view masking** | Caller sees masked values by role | Raw tables, backups, and admin paths still hold plaintext. |
+| **Static masking** | Copy with replaced values | Must check free text, FKs, histories, and staging/raw copies. |
+| **Tokenization** | ID/secret replaced with token | Token mapping vault/keys still require classification and privileges. |
+| **Redaction** | Removes sensitive spans from documents/notes | Hidden content/metadata/attachments may remain. |
+| **Hashing** | Digest values | Email/phone are easily brute-forced, and stable hashes enable linkage. |
+| **Aggregation** | Group totals | Small groups/differencing can infer individuals. |
+| **Synthetic fixtures** | Fake data for testing | Must verify it does not closely replicate real data. |
 
-### Mục đích quyết định có cần raw field không
+### Purpose determines whether raw fields are needed
 
-Ví dụ logistics service có thể cần delivery_address một lúc để giao hàng; analytics chỉ cần regionCode và count. **Không export full address rồi mask ở BI** khi có thể projection ngay từ query/ETL. Ở chiều ngược lại, việc thiếu dữ liệu cần thiết cho chức năng không nên dẫn tới workaround tải full DB dump không kiểm soát.
+For instance, a logistics service may temporarily need `delivery_address` for delivery; analytics only needs `regionCode` and count. **Do not export full addresses and mask them in BI** when projection can happen right at the query/ETL layer. Conversely, lacking needed operational data must not lead to a workaround of downloading uncontrolled full DB dumps.
 
-### Minh họa view che số liên hệ
+### Illustrative contact-hiding view
 
 ~~~sql
--- Ví dụ minh họa output ít dữ liệu, không dùng như cơ chế bảo vệ
--- nếu consumer vẫn có SELECT raw table.
+-- Illustrative minimal output; not a protection mechanism
+-- if consumers still have SELECT on the raw table.
 CREATE VIEW public.customer_contact_summary AS
 SELECT
     tenant_ref,
@@ -1148,58 +1148,58 @@ SELECT
 FROM public.customer_profile;
 ~~~
 
-**Giá trị boolean có thể vẫn mang ý nghĩa riêng tư** tùy purpose, và view có thể bị dùng để nối với các nguồn khác. Cần xét cả tenant isolation và quyền consumer; không mặc định view này PUBLIC.
+**A boolean value can still carry privacy meaning** depending on purpose, and the view may be joined with other sources. Both tenant isolation and consumer permissions must be considered; do not default this view to `PUBLIC`.
 
-## 30. Field-level encryption, KMS và secret handling
+## 30. Field-level encryption, KMS, and secret handling
 
-Mã hóa at rest/TLS bảo vệ một số threat paths nhưng **không hạ nhãn của raw data**. Một field được encrypt có thể vẫn là RESTRICTED nếu actor được cấp quyền decrypt hoặc vẫn có plaintext trong logs/backups.
+Encryption at rest/TLS protects certain threat paths, but **does not downgrade raw data labels**. An encrypted field can still be `RESTRICTED` if an actor has decrypt permissions or plaintext remains in logs/backups.
 
-### Những tình huống thường nhầm
+### Common misconceptions
 
-| Tình huống | Lý do cần giữ classification |
+| Scenario | Reason to retain classification |
 | --- | --- |
-| Column mã hóa thành BYTEA | Plaintext có thể được decrypt bởi service/KMS. |
-| Application-managed encryption | App logs hoặc exception có thể in plaintext trước encrypt. |
-| DB transparent data encryption | DB SELECT hợp lệ vẫn trả plaintext. |
-| Always-encrypted/client encryption | Một số consumer có keys vẫn đọc được; schema discovery có thể bị giới hạn. |
-| Shared key dùng cho nhiều fields/tenants | Key scope tạo blast radius; không tự hỗ trợ xóa một subject. |
-| Tokenized customerRef | Token vault, mapping và correlations vẫn cần bảo vệ. |
-| Deterministic encryption/hash | Có thể hỗ trợ equality matching nhưng cũng gây linkability. |
+| Column encrypted as `BYTEA` | Plaintext can be decrypted by service/KMS. |
+| Application-managed encryption | App logs or exceptions may print plaintext before encryption. |
+| DB transparent data encryption | Valid DB `SELECT` still returns plaintext. |
+| Always-encrypted/client encryption | Some consumers hold keys and read it; schema discovery may be limited. |
+| Shared key across fields/tenants | Key scope creates blast radius; does not support single-subject deletion. |
+| Tokenized `customerRef` | Token vault, mapping, and correlations still need protection. |
+| Deterministic encryption/hash | Supports equality matching but introduces linkability. |
 
-### Đối với passwords/secrets
+### For passwords/secrets
 
-**Password verification** thường nên dùng **password hashing chuyên dụng có salt và work factor** phù hợp, không lưu plaintext hoặc “encrypted password” dễ giải mã để kiểm tra. API keys/reset tokens nên được thiết kế với phạm vi, vòng đời và cách xác minh riêng. Đừng đưa secrets vào column comments, database migration scripts, query logs hay debugging payloads.
+**Password verification** should generally use **dedicated password hashing with appropriate salt and work factor**, rather than storing plaintext or easily decryptable "encrypted passwords" for verification. API keys/reset tokens should be designed with separate scopes, lifecycles, and verification methods. Do not put secrets in column comments, database migration scripts, query logs, or debugging payloads.
 
-### Key erasure không thay record deletion
+### Key erasure does not replace record deletion
 
-Hủy một KMS key chung để xóa một subject có thể làm mất khả năng đọc dữ liệu khác có nghĩa vụ lưu. Crypto-erasure chỉ là phương án khi **key scope, alternate copies, plaintext exports, key backups và dependencies** được xác minh và phù hợp với policy/khả năng nền tảng.
+Destroying a shared KMS key to delete one subject can render other obligated records unreadable. Crypto-erasure is only viable when **key scope, alternate copies, plaintext exports, key backups, and dependencies** are verified and align with policy/platform capabilities.
 
-## 31. Multi-tenant DB: phân loại kết hợp với owner/tenant boundary
+## 31. Multi-tenant DB: combining classification with owner/tenant boundaries
 
-Trong mô hình shared database, một bảng chứa rows thuộc nhiều tenants. **Cùng nhãn CONFIDENTIAL không cho tenant A quyền xem dữ liệu tenant B**.
+In a shared database model, one table stores rows from multiple tenants. **Sharing the `CONFIDENTIAL` label does not grant tenant A permission to view tenant B's data**.
 
-| Cơ chế | Ý nghĩa | Điều cần kiểm chứng |
+| Mechanism | Meaning | What must be verified |
 | --- | --- | --- |
-| **Tenant-scoped queries** | Giới hạn rows theo tenant | Tenant binding trusted, không dùng input giả mạo. |
-| **RLS** | Bảo vệ DB-layer theo predicate | Role bypass/ownership và transaction context. |
-| **Database-per-tenant** | Cô lập tài nguyên/credential | Shared services/logs/backups vẫn có thể trộn. |
-| **Application field authorization** | Chỉ trả cột đúng operation | DTO/query projection và nested JSON. |
-| **Tenant-aware CDC** | Consumer chỉ nhận rows/fields được duyệt | Broker topics, DLQ, replay, connector privileges. |
-| **Backup/restore isolation** | Restore đúng scope vào mạng private | Full shared backup có thể chứa nhiều tenants. |
+| **Tenant-scoped queries** | Restricts rows by tenant | Trusted tenant binding; do not use spoofable input. |
+| **RLS** | DB-layer predicate protection | Role bypass/ownership and transaction context. |
+| **Database-per-tenant** | Isolates resources/credentials | Shared services/logs/backups may still mix data. |
+| **Application field authorization** | Returns only columns valid for the operation | DTO/query projection and nested JSON. |
+| **Tenant-aware CDC** | Consumers receive only approved rows/fields | Broker topics, DLQ, replay, connector privileges. |
+| **Backup/restore isolation** | Restores within scope on private network | Full shared backups may contain multiple tenants. |
 
-### Ví dụ tình huống cross-tenant
+### Cross-tenant scenario example
 
-Một khách hàng tenant A được cấp quyền lấy “backup tài khoản của mình”. Nếu công cụ backup chỉ chụp **toàn shared DB**, không được cấp bản full backup đó cho tenant A. Cần thiết kế **tenant-scoped logical export/restore** nếu có thể, có classification, audit, kiểm chứng không chứa rows B/C và retention của bản export.
+A customer of tenant A is authorized to retrieve "their account backup". If the backup tool captures **the entire shared DB**, that full backup must not be handed to tenant A. Design **tenant-scoped logical export/restore** where possible, with classification, auditing, verification that tenant B/C rows are absent, and export retention.
 
-### Role quản trị và quyền đầy đủ
+### Admin roles and broad privileges
 
-DBA, backup operator và service accounts có thể có mức quyền khác app readers. Classification cần được nối với **administrative access controls, just-in-time approvals, audit và separation of duties**, không tuyên bố RLS kiểm soát mọi principal trong cluster.
+DBAs, backup operators, and service accounts may have different privilege levels than app readers. Classification must connect to **administrative access controls, just-in-time approvals, auditing, and separation of duties**, rather than claiming RLS governs every principal in the cluster.
 
-## 32. CDC, event stream và ETL: chuyển classification xuống downstream
+## 32. CDC, event streams, and ETL: propagating classification downstream
 
-Một cột mới có thể được thêm vào source rồi tự chạy qua **change-data-capture connector, raw event topic, lake và SaaS API** nếu pipeline phát nguyên record.
+A new column added to a source can automatically flow through a **change-data-capture connector, raw event topic, data lake, and SaaS API** if the pipeline emits full records.
 
-### Data flow minh họa
+### Illustrative data flow
 
 ~~~mermaid
 flowchart LR
@@ -1221,41 +1221,41 @@ flowchart LR
     BK --> LIFE
 ~~~
 
-### Yêu cầu khi thêm field
+### Requirements when adding a field
 
-1. CDC producer chỉ phát **schemaVersion và fields có contract**, không tự thêm mọi column vào output.
-2. Consumer có **purpose và approved categories**, không chỉ topic-level read.
-3. Raw CDC stream nếu có chứa before/after rows phải được phân loại theo **field nhạy cảm nhất**, có quyền hẹp/retention phù hợp.
-4. DLQ/retries có thể giữ original event, cần **access/TTL/hold và deletion plan**.
-5. Data lake/storage files không được bypass SQL masking qua direct object access.
-6. SaaS connector phải được duyệt **fields, OAuth scopes, region, recipient và onward sharing**.
-7. Khi label source nâng hoặc field bị xóa, cần **reclassification và copy lineage reconciliation**.
+1. CDC producers emit only **`schemaVersion` and contracted fields**, rather than auto-including every column in output.
+2. Consumers have **approved purposes and categories**, not merely topic-level read access.
+3. Raw CDC streams containing before/after rows must be classified by their **most sensitive field**, with narrow privileges and appropriate retention.
+4. DLQ/retries may retain original events and require **access/TTL/hold and deletion plans**.
+5. Data lake/storage files must not bypass SQL masking via direct object access.
+6. SaaS connectors must be approved for **fields, OAuth scopes, region, recipient, and onward sharing**.
+7. When a source label escalates or a field is deleted, **reclassification and copy lineage reconciliation** are required.
 
-### Fail-open rất nguy hiểm
+### Failing open is very dangerous
 
-Nếu registry phân loại unavailable, không gửi toàn record raw “cho kịp analytics” rồi hứa scrub sau. Có thể **tạm lưu private trong vùng được duyệt, pause unapproved egress hoặc phát event metadata-only** theo policy/safety. Data minimization phải xảy ra **trước khi dữ liệu rời trust boundary**.
+If the classification registry is unavailable, do not ship full raw records "to keep analytics on time" while promising to scrub later. One can **hold privately in an approved zone, pause unapproved egress, or emit metadata-only events** per policy/safety. Data minimization must occur **before data leaves the trust boundary**.
 
-## 33. Backup, snapshot, replica và export theo schema classification
+## 33. Backups, snapshots, replicas, and exports under schema classification
 
-Một data label ở cột không tự truyền đến **database backup, logical dump, WAL/PITR log, replica, snapshot hoặc test restore**. Các bản sao có thể chứa dữ liệu ở **schema version và label revision lịch sử**, không tương đương trạng thái hiện tại.
+A column data label does not automatically propagate to **database backups, logical dumps, WAL/PITR logs, replicas, snapshots, or test restores**. Copies may contain data from **historical schema versions and label revisions**, not matching the current state.
 
-| Asset | Nội dung cần xét | Chính sách |
+| Asset | Content to examine | Policy |
 | --- | --- | --- |
-| **Full database snapshot** | Tất cả bảng/cột/row trong scope có thể restore | Protection floor đủ cho toàn dữ liệu, backup owner và keys. |
-| **Incremental/differential backup** | Thay đổi cùng base dependencies | Nhãn artifact và effective restore point có thể khác nhau. |
-| **WAL/PITR segments** | Giá trị thay đổi trước/sau, transactions | Có thể giữ nội dung được update/delete về sau. |
-| **Logical SQL dump** | Row values, schema/DDL, extensions | Cần classification manifest cho file dump; hạn quyền export. |
-| **Replica/read-only DB** | Data tương tự nguồn nhưng quyền khác | Reconcile role/IAM/row policies, region và CDC state. |
-| **Cold archive** | Partition/old table/history | Không hạ nhãn chỉ vì ít truy cập. |
-| **Temporary restore** | Bản mới trong QA/DR/incident | Isolated network, current labels/ACL/deletion ledger và TTL. |
-| **BI/CSV export** | Query result có projection/joins | Asset mới với recipient/purpose/retention/lineage riêng. |
+| **Full database snapshot** | All tables/columns/rows in restorable scope | Protection floor sufficient for all data, backup owner, and keys. |
+| **Incremental/differential backup** | Changes plus base dependencies | Artifact label and effective restore point may differ. |
+| **WAL/PITR segments** | Before/after change values, transactions | May hold content later updated/deleted. |
+| **Logical SQL dump** | Row values, schema/DDL, extensions | Needs classification manifest for dump file; restrict export access. |
+| **Replica/read-only DB** | Data similar to source with different permissions | Reconcile role/IAM/row policies, region, and CDC state. |
+| **Cold archive** | Partitions/old tables/history | Do not downgrade labels merely for infrequent access. |
+| **Temporary restore** | New copy in QA/DR/incident | Isolated network, current labels/ACL/deletion ledger, and TTL. |
+| **BI/CSV export** | Query result with projections/joins | New asset with its own recipient/purpose/retention/lineage. |
 
-### Ví dụ nhãn thay đổi theo thời gian
+### Example of labels changing over time
 
 ~~~text
 T0:
   customer_profile.contact_email = CONFIDENTIAL
-  orders.support_note = INTERNAL (nhãn cũ, chưa review nội dung)
+  orders.support_note = INTERNAL (old label, content not yet reviewed)
   full snapshot F0 captured
 
 T1:
@@ -1274,214 +1274,214 @@ T3:
   must be applied before data can be served or exported
 ~~~
 
-**Không có nghĩa “hạ nhãn nguồn hiện tại” là mọi bản backup cũ được hạ nhãn.** Cần ràng buộc manifest vào backup identity/capture time/source version và có reconciliation khi restore.
+**Downgrading the current source does not mean all old backups are downgraded.** Bind manifests to backup identity/capture time/source version and perform reconciliation on restore.
 
-### Phân loại bản copy sau query
+### Classifying post-query copies
 
-Nếu người dùng chỉ xuất order_ref và status cho báo cáo, output cần **classification riêng** theo content thực, linkability, recipient và purpose. **Raw snapshot** vẫn giữ nhãn của toàn DB; không hạ nhãn bản gốc do một consumer chỉ dùng một subset.
+If a user exports only `order_ref` and `status` for a report, the output needs its **own classification** based on actual content, linkability, recipient, and purpose. **Raw snapshots** retain the label of the entire DB; do not downgrade the original copy because one consumer uses a subset.
 
-## 34. Retention, correction và deletion gắn với record class
+## 34. Retention, correction, and deletion tied to record classes
 
-**Sensitivity không tự định nghĩa retention.** Một trường contact_email và một chứng từ giao dịch có thể cùng mức CONFIDENTIAL nhưng khác **purpose, trigger, nghĩa vụ giữ và điều kiện xóa**.
+**Sensitivity does not define retention.** A `contact_email` field and a transaction record may both be `CONFIDENTIAL`, yet differ in **purpose, triggers, retention obligations, and deletion conditions**.
 
-### Các chiều quyết định lifecycle
+### Lifecycle decision dimensions
 
-| Chiều | Ví dụ | Điều cần ghi |
+| Dimension | Example | What to record |
 | --- | --- | --- |
-| **Record class** | CUSTOMER_CONTACT, TRANSACTION_RECORD, SUPPORT_TICKET | Quy tắc riêng theo loại hồ sơ. |
-| **Processing purpose** | Shipping, support, analytics, fraud review | Dùng đến thời điểm/điều kiện nào. |
-| **Trigger** | Account closed, order completed, incident closed | Nguồn sự kiện có thẩm quyền. |
-| **Retention rule** | Thời hạn được duyệt theo bối cảnh áp dụng | PolicyRef/version, không suy từ nhãn. |
-| **Valid hold** | Scope record/case được giữ phục vụ yêu cầu hợp lệ | Authority, owner, review trigger, expiry/closure. |
-| **Copy dependency** | Incremental phụ thuộc full backup | Không xóa phá khả năng phục hồi hợp lệ. |
-| **Data location** | Source, archive, SaaS vendor, QA, search, log | Phạm vi disposition/evidence từng copy. |
+| **Record class** | `CUSTOMER_CONTACT`, `TRANSACTION_RECORD`, `SUPPORT_TICKET` | Specific rules per record type. |
+| **Processing purpose** | Shipping, support, analytics, fraud review | Until what point/condition it is used. |
+| **Trigger** | Account closed, order completed, incident closed | Authoritative event source. |
+| **Retention rule** | Duration approved for the applicable context | `PolicyRef`/version; do not infer from label. |
+| **Valid hold** | Record/case scope retained for valid requirements | Authority, owner, review trigger, expiry/closure. |
+| **Copy dependency** | Incrementals depend on full backup | Do not break valid recovery capability via deletion. |
+| **Data location** | Source, archive, SaaS vendor, QA, search, logs | Per-copy disposition/evidence scope. |
 
-### Xóa trường trong schema khác xóa nội dung
+### Dropping a schema field differs from deleting content
 
-**DROP COLUMN** thay đổi DDL, nhưng raw values có thể còn ở snapshots, WAL, archive hoặc exports; DB engine và storage semantics khác nhau. Không báo “đã xóa hoàn toàn mọi bản” chỉ vì migration không còn field. Có thể cần **data disposition workflow** riêng cho source records, derived tables, backup versions, vendor copies và restore suppression.
+**`DROP COLUMN`** changes DDL, but raw values may remain in snapshots, WAL, archives, or exports; DB engines and storage semantics vary. Do not report "all copies completely deleted" merely because a migration removed the field. A dedicated **data disposition workflow** may be needed for source records, derived tables, backup versions, vendor copies, and restore suppression.
 
-### Xóa theo yêu cầu cá nhân không xóa vô điều kiện hồ sơ khác
+### Individual deletion requests do not unconditionally delete other records
 
-Một khách hàng yêu cầu xóa contact data có thể không làm giao dịch còn nghĩa vụ lưu được phép xóa ngay. Data owner/legal reviewer xác định **record class, scope và ngoại lệ hợp lệ**; hệ thống thực thi từng decision, không dùng một cờ deleteAllCustomerData để phá DB backup chứa hồ sơ của nhiều người.
+A customer requesting deletion of contact data may not allow immediate deletion of transactions still under retention obligations. Data owners/legal reviewers determine **record class, scope, and valid exceptions**; the system executes per decision rather than using a `deleteAllCustomerData` flag that destroys multi-user DB backups.
 
-### Reapply decisions khi restore
+### Reapplying decisions on restore
 
-Lưu deletion/correction/hold decisions trong **registry đáng tin không phụ thuộc bản backup cũ**. Restore trong môi trường private, đồng bộ decisions sau mốc backup, kiểm tra row/field access, classification, tenant isolation và secrets trước khi phục vụ. Không chỉ test “database khôi phục có thể chạy SQL”.
+Store deletion/correction/hold decisions in a **trusted registry independent of old backups**. Restore into a private environment, synchronize decisions post-backup timestamp, and verify row/field access, classification, tenant isolation, and secrets before serving. Do not test solely whether "the restored database can run SQL".
 
-## 35. Database audit, query logs và telemetry theo nhãn
+## 35. Database audits, query logs, and label-aware telemetry
 
-DB log và application telemetry có thể chứa **SQL text, bound values, exception details, credentials, user IDs, record samples, trigger payload hoặc CDC before/after images**. Phân loại cột giúp xác định **những trường không được tự động log**, nhưng cần kiểm soát đường logger thực.
+DB logs and application telemetry can contain **SQL text, bound values, exception details, credentials, user IDs, record samples, trigger payloads, or CDC before/after images**. Column classification identifies **which fields must not be auto-logged**, while actual logger paths must be controlled.
 
-| Producer | Rủi ro | Hướng thay thế |
+| Producer | Risk | Safer alternative |
 | --- | --- | --- |
-| ORM SQL debug | In query params có phone/ID | Query fingerprint/template, duration, SQLState. |
-| Database slow query logs | Có thể chứa literal values trong SQL | Query shape/normalized plan và quyền/retention. |
-| API exception logger | Serialize entire entity hoặc validation body | Error class, reasonCode, routeTemplate. |
-| Trigger audit/history | Lưu toàn row before/after | Selective audit fields, scoped purpose, record class. |
-| CDC error/DLQ | Dump message payload khi parsing fail | EventRef, schemaVersion, errorCode; bảo vệ DLQ. |
+| ORM SQL debug | Prints query params containing phone/ID | Query fingerprint/template, duration, SQLState. |
+| Database slow query logs | May contain literal values in SQL | Query shape/normalized plan and access/retention controls. |
+| API exception logger | Serializes entire entity or validation body | Error class, `reasonCode`, `routeTemplate`. |
+| Trigger audit/history | Stores full before/after row | Selective audit fields, scoped purpose, record class. |
+| CDC error/DLQ | Dumps message payload on parse failure | `EventRef`, `schemaVersion`, `errorCode`; protect DLQ. |
 | DB monitoring/APM | Bind values, SQL text, session IDs | Metadata-only tracing, vendor controls. |
-| Migration tools | DDL logs có seed data/secret | Không dùng raw production data trong migration logs. |
+| Migration tools | DDL logs contain seed data/secrets | Do not use raw production data in migration logs. |
 
-### Audit có thể cần độc lập debug
+### Audits may need independence from debugging
 
-**Security audit** cần provenance/integrity và quyền truy cập riêng, nhưng vẫn phải tối thiểu hóa dữ liệu. Không dùng nhu cầu audit để cho phép in raw entity vào log WARN/ERROR hoặc giữ vô hạn query results.
+**Security audits** require provenance/integrity and dedicated access controls, yet must still minimize data. Do not use audit needs to justify printing raw entities into `WARN`/`ERROR` logs or retaining query results indefinitely.
 
-### Các điểm cần test
+### Points to test
 
-Gửi synthetic request chứa token/email giả đến một flow DB, kiểm tra **stdout, ORM logger, DB log, APM, collector spool, SIEM, vendor và CI reports** trong phạm vi có thể. Nếu SDK chỉ “che trong UI” nhưng raw event đã tới vendor, chưa đạt data minimization.
+Send a synthetic request containing a fake token/email to a DB flow, and inspect **stdout, ORM logger, DB logs, APM, collector spool, SIEM, vendors, and CI reports** within feasible scope. If an SDK only "masks in the UI" while raw events already reached the vendor, data minimization is not achieved.
 
-## 36. NoSQL/document schema classification và schema-on-read
+## 36. NoSQL/document schema classification and schema-on-read
 
-Mongo-like/document stores, key-value stores và data lakes có thể **không có schema vật lý cứng cho từng record**. Tuy nhiên ứng dụng vẫn có **logical schema** qua validators, DTO, API contracts, topics và dữ liệu đã được ghi.
+Mongo-like/document stores, key-value stores, and data lakes may **lack a rigid physical schema per record**. Nevertheless, applications still have a **logical schema** via validators, DTOs, API contracts, topics, and written data.
 
-### Các thách thức
+### Challenges
 
-| Thách thức | Ví dụ | Giải pháp quản trị |
+| Challenge | Example | Governance solution |
 | --- | --- | --- |
-| **Dynamic fields** | Một document tự thêm identityNumber | Contract allowlist và unknown path review. |
-| **Heterogeneous documents** | V1/V2/V3 cùng collection | Classification theo schema/version và actual content. |
-| **Nested arrays** | contacts[*].email | Path wildcard/array element handling. |
-| **Sparse keys** | Field chỉ có ở một số records | Sampling không chứng minh không có sensitive field. |
-| **Embedded files** | Base64 PDF/ảnh trong JSON | Type/content scan hoặc giữ protection floor. |
-| **Schema-on-read** | Truy vấn Parquet files/JSON objects | File-level classification, query result lineage. |
-| **Indexes/search documents** | Copy text từ source sang inverted index | Derived copy classification và access/retention. |
-| **TTL index/document expiry** | DB xóa tự động một số records | Cần xét replicas, backups, audit và hold. |
+| **Dynamic fields** | A document self-adds `identityNumber` | Contract allowlist and unknown path review. |
+| **Heterogeneous documents** | V1/V2/V3 in the same collection | Classify by schema/version and actual content. |
+| **Nested arrays** | `contacts[*].email` | Path wildcard/array element handling. |
+| **Sparse keys** | Field exists only in some records | Sampling does not prove absence of sensitive fields. |
+| **Embedded files** | Base64 PDF/image in JSON | Type/content scan or preserve protection floor. |
+| **Schema-on-read** | Querying Parquet files/JSON objects | File-level classification, query result lineage. |
+| **Indexes/search documents** | Copies text from source to inverted index | Derived copy classification and access/retention. |
+| **TTL index/document expiry** | DB auto-deletes certain records | Must check replicas, backups, audits, and holds. |
 
-### Schema evolution không chỉ là DDL
+### Schema evolution is not only DDL
 
-Khi API nhận payload JSON, **field mới có thể vào collection mà không có migration file**. Cần CI/contract tests, production schema sampling có kiểm soát và cảnh báo unknown keys; không coi việc database chấp nhận document là approval cho field đó.
+When an API receives JSON payloads, **new fields can enter a collection without any migration file**. CI/contract tests, controlled production schema sampling, and unknown-key alerts are needed; do not treat the database accepting a document as approval for that field.
 
-### Truy cập document-level
+### Document-level access
 
-Document classification có thể bao gồm **category của nested fields và record-level sensitivity**, nhưng chính sách truy cập ở database/SDK có thể không hỗ trợ field masking giống SQL. Nếu không enforce được, dùng **narrow service/API, tách collection, projection hoặc giảm lưu dữ liệu**; không tự tuyên bố có policy chỉ vì gắn nhãn vào JSON Schema.
+Document classification can cover **nested field categories and record-level sensitivity**, but database/SDK access policies may not support SQL-like field masking. If unenforceable at the store, use **narrow services/APIs, split collections, projections, or minimize stored data**; do not claim a policy exists merely by annotating a JSON Schema.
 
-## 37. Xử lý sự cố under-classification và exceptions
+## 37. Handling under-classification incidents and exceptions
 
-**Under-classification** xảy ra khi một field có dữ liệu nhạy cảm hơn quyết định/nhãn đang dùng. Ví dụ support_note bị gắn INTERNAL nhưng có tài liệu ID hoặc production API key; người đọc được granted nội dung qua báo cáo hoặc log.
+**Under-classification** occurs when a field contains more sensitive data than its current decision/label reflects. For example, `support_note` is labeled `INTERNAL` yet contains ID documents or production API keys; readers are granted content via reports or logs.
 
-### Runbook tóm tắt
+### Summary runbook
 
-1. **Validate finding:** xác định field path, schema version, record class, source, detector coverage và tính tin cậy.
-2. **Contain exposure:** hạn raw SELECT/export, disable broad BI view hoặc SaaS sync trong scope khi cần, siết key/role.
-3. **Identify copies:** DB/replica/CDC, warehouse, indexes, backups, QA, logs, vendor và manual exports.
-4. **Assess actual access:** principal có quyền gì, có evidence đọc/tải không; không suy vắng log là không từng bị đọc.
-5. **Reclassify:** owner/authority cập nhật label và current handling, giữ historical decision/evidence.
-6. **Handle secrets:** phối hợp credential owner đánh giá revoke/rotate nếu secret còn hiệu lực đã bị lộ.
-7. **Remediate consumers:** sửa projections/views/RLS/masking, shrink CDC payload, update APIs/SDK defaults.
-8. **Review lifecycle:** correction/deletion/retention/hold theo phạm vi; không xóa bừa audit/forensic copies.
-9. **Verify:** synthetic access tests, copy-level policy reconciliation, scan coverage và destination restrictions.
-10. **Prevent recurrence:** CI migration gate, unknown field detection, policy test corpus và ownership.
+1. **Validate finding:** determine field path, schema version, record class, source, detector coverage, and reliability.
+2. **Contain exposure:** restrict raw `SELECT`/export, disable broad BI views or SaaS sync in scope as needed, tighten keys/roles.
+3. **Identify copies:** DB/replica/CDC, warehouse, indexes, backups, QA, logs, vendors, and manual exports.
+4. **Assess actual access:** what privileges principals held, whether read/download evidence exists; do not assume absence of logs means never read.
+5. **Reclassify:** owner/authority updates label and current handling, preserving historical decisions/evidence.
+6. **Handle secrets:** coordinate with credential owners to evaluate revoke/rotate if active secrets were exposed.
+7. **Remediate consumers:** fix projections/views/RLS/masking, shrink CDC payloads, update API/SDK defaults.
+8. **Review lifecycle:** correction/deletion/retention/hold within scope; do not recklessly delete audit/forensic copies.
+9. **Verify:** synthetic access tests, copy-level policy reconciliation, scan coverage, and destination restrictions.
+10. **Prevent recurrence:** CI migration gate, unknown field detection, policy test corpus, and ownership.
 
-### Exception không thay classification
+### Exceptions do not alter classification
 
-Một đội điều tra có thể cần quyền xem support_note RESTRICTED cho incidentRef cụ thể. Duyệt theo **principal, action, records, purpose, time window, destination và audit**, không hạ nhãn support_note thành INTERNAL chỉ để query chạy.
+An investigation team might need permission to view `RESTRICTED` `support_note` for a specific `incidentRef`. Approve by **principal, action, records, purpose, time window, destination, and audit**, rather than downgrading `support_note` to `INTERNAL` just to make a query run.
 
-### Khi scanner không thể đọc
+### When the scanner cannot read
 
-Một encrypted BLOB hoặc document không hỗ trợ parser cần **UNKNOWN_WITH_PROTECTION_FLOOR**. Có thể giữ private theo policy để không phá dịch vụ, nhưng không cho bulk export/QA restore rộng như thể đã được scan sạch.
+An encrypted BLOB or unsupported document format requires **`UNKNOWN_WITH_PROTECTION_FLOOR`**. It can remain private per policy to avoid breaking services, but must not be allowed broad bulk export or QA restore as if scanned clean.
 
-## 38. Metrics và monitoring của chương trình Schema classification
+## 38. Metrics and monitoring for a Schema classification program
 
-Đừng đánh giá thành công chỉ bằng số lượng cột đã gắn label. Cần đo **độ bao phủ, độ chính xác, hiệu quả cấp quyền và khả năng quản lý bản sao**.
+Do not measure success solely by the count of labeled columns. Measure **coverage, accuracy, access-control effectiveness, and copy governance**.
 
-| Metric | Ý nghĩa | Phát hiện vấn đề |
+| Metric | Meaning | Issue detected |
 | --- | --- | --- |
-| **Schema inventory completeness** | Tables/views/fields/JSON paths có owner và version | Một số schema/partitions không có catalog. |
-| **Field classification coverage** | Tỷ lệ field đã có category/label/decision | Field mới không qua review. |
-| **UNKNOWN field count** | Trường/JSON paths chưa xác minh | Content ngoài contract hoặc parser lỗi. |
-| **Scan coverage by category** | Tỷ lệ scope detector thực sự kiểm tra | Metadata-only scan bị hiểu thành full scan. |
-| **Under-classification findings** | Field/record nhạy cảm hơn nhãn đang dùng | Owner review và runtime restrictions chậm. |
-| **Source schema to catalog drift** | DDL revision khác catalog | Migration không cập nhật classification. |
-| **Unknown consumers** | Views, jobs, CDC/SaaS chưa có purpose/owner | Shadow data pipeline. |
-| **SELECT-star high-risk paths** | Queries/DTO/ETL có thể tự kéo cột mới | Data minimization bị phá khi schema đổi. |
-| **Sensitive field export count** | Export raw thuộc scope có kiểm soát | Bulk export ngoài purpose. |
-| **Cross-tenant data access violations** | Rows tenant B lộ cho A | Query/RLS/role context sai. |
-| **RLS/column permission drift** | Runtime grants không theo policy | Broad role, owner/bypass hoặc view. |
-| **Masking bypass findings** | Raw table/backup/file dễ đọc ngoài view | Data plane khác SQL layer. |
-| **Copy-level label coverage** | Replica/backup/warehouse có current handling | Data copies không có owner/retention. |
-| **Retention rule coverage** | Record classes có trigger/policy/hold | Giữ vô hạn hoặc xóa nhầm. |
-| **Restored deleted-record findings** | Record đã xóa được phục vụ sau restore | Không apply current decision ledger. |
-| **DB log PII leak findings** | SQL params/errors chứa raw PII/secret | Logger/agent/collector chưa tối thiểu. |
-| **Classification review turnaround** | Thời gian xử lý findings/migrations | Bottleneck làm developer bypass. |
-| **Policy decision evidence coverage** | Nhãn có provenance, approval và runtime test | Tag-only governance. |
-| **New sensitive data category discovery** | Data category mới từ free text/JSON | Taxonomy hoặc contracts chưa theo kịp. |
-| **Exception age and scope** | Exemptions còn tồn tại quá nhu cầu | Permission creep. |
+| **Schema inventory completeness** | Tables/views/fields/JSON paths with owner and version | Some schemas/partitions lack catalog entries. |
+| **Field classification coverage** | Share of fields with category/label/decision | New fields bypassing review. |
+| **UNKNOWN field count** | Unverified fields/JSON paths | Out-of-contract content or parser errors. |
+| **Scan coverage by category** | Share of scope actually inspected by detectors | Metadata-only scan mistaken for full scan. |
+| **Under-classification findings** | Fields/records more sensitive than current label | Slow owner review and runtime restrictions. |
+| **Source schema to catalog drift** | DDL revision differs from catalog | Migrations not updating classification. |
+| **Unknown consumers** | Views, jobs, CDC/SaaS lacking purpose/owner | Shadow data pipelines. |
+| **SELECT-star high-risk paths** | Queries/DTOs/ETL that can auto-pull new columns | Data minimization broken on schema changes. |
+| **Sensitive field export count** | Raw exports within controlled scope | Bulk export outside purpose. |
+| **Cross-tenant data access violations** | Tenant B rows exposed to A | Broken query/RLS/role context. |
+| **RLS/column permission drift** | Runtime grants diverge from policy | Broad roles, owner/bypass, or views. |
+| **Masking bypass findings** | Raw tables/backups/files readable outside view | Data planes beyond SQL layer. |
+| **Copy-level label coverage** | Replicas/backups/warehouses have current handling | Data copies lacking owner/retention. |
+| **Retention rule coverage** | Record classes have triggers/policies/holds | Infinite retention or wrongful deletion. |
+| **Restored deleted-record findings** | Deleted records served after restore | Failure to apply current decision ledger. |
+| **DB log PII leak findings** | SQL params/errors contain raw PII/secrets | Loggers/agents/collectors unminimized. |
+| **Classification review turnaround** | Time to process findings/migrations | Bottlenecks pushing developers to bypass. |
+| **Policy decision evidence coverage** | Labels have provenance, approval, and runtime tests | Tag-only governance. |
+| **New sensitive data category discovery** | New data categories found in free text/JSON | Taxonomy or contracts lagging behind. |
+| **Exception age and scope** | Exemptions outliving necessity | Permission creep. |
 
-### Metrics cũng phải tối thiểu hóa
+### Metrics must also be minimized
 
-Không tạo monitoring labels là **email, phone, citizen ID hoặc raw customerRef**. Dùng **datasetRef, categoryRef, policyRef, schemaVersion, service, outcome** và aggregate counts. Nếu cần điều tra một subject, phải qua case-scoped data access và audit riêng.
+Do not create monitoring labels containing **emails, phones, citizen IDs, or raw `customerRef`**. Use **`datasetRef`, `categoryRef`, `policyRef`, `schemaVersion`, `service`, `outcome`**, and aggregate counts. If investigating a subject is needed, use case-scoped data access and separate auditing.
 
-### KPI có thể gây lệch
+### KPIs that can mislead
 
-“100% column đã được gắn tag” vẫn không chứng minh scanner đã đọc content hoặc RLS đang chặn tenant khác. “Không có PII findings” có thể do chưa scan encrypted JSON. Đo đồng thời **field accuracy, coverage confidence, effective denial tests và data flows**.
+"100% of columns tagged" still does not prove scanners read content or RLS blocks other tenants. "Zero PII findings" may be due to unscanned encrypted JSON. Measure **field accuracy, coverage confidence, effective denial tests, and data flows** simultaneously.
 
-## 39. Ma trận kiểm thử Schema classification
+## 39. Schema classification test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Database mới có bảng nhưng chưa có catalog | RESTRICT/REVIEW cho high-risk sharing. |
-| New VARCHAR column contact_phone | Migration gate yêu cầu category/label/owner. |
-| Cột tên state nhưng chứa ID number giả | Content finding + owner review, không dựa tên. |
-| Column kiểu UUID chứa customerRef | Nhận diện linkability, không auto PUBLIC. |
-| Nested JSON thêm $.identity.documentNo | Unknown path bị reject/quarantine/review. |
-| JSON array chứa nested email | Scanner/contract kiểm tra wildcard path. |
-| Free text notes chứa production-like synthetic token | Incident/secret category route; không log canary. |
-| Encrypted BLOB không scan được | DECRYPT_UNAVAILABLE, không tự hạ nhãn. |
-| Scanner chỉ kiểm tra sample 10% | Coverage ghi đúng 10%, không báo toàn dataset CLEAN. |
-| DDL rename giữ semantic field | Preserve stable fieldRef/decision mapping sau review. |
-| DDL rename làm đổi nghĩa | Không tự kế thừa nhãn theo tên gần giống. |
-| ALTER type enum sang TEXT | Review khả năng free text nhạy cảm mới. |
-| DROP COLUMN có historical backups | Giữ nhãn cho copies cũ, xử lý lifecycle riêng. |
-| New view dùng SELECT * | Contract test phát hiện field mới bị lộ. |
-| Materialized view chứa phone raw | View được inventory như copy và bảo vệ theo nội dung. |
-| View đã mask nhưng role có raw table SELECT | Effective access test FAIL. |
-| Role chỉ có column SELECT được duyệt | Không đọc được support_note/identity_doc_ref. |
-| RLS tenantRef missing | Không hiển thị hàng thuộc tenant khác. |
-| Caller tự SET app.tenant_ref tùy ý | Threat model/test nhận thấy GUC không thể là trusted identity. |
-| Connection pool tái sử dụng session | Tenant context được reset đúng, không rò giữa requests. |
-| App role có BYPASSRLS | Access review phát hiện quyền không phù hợp. |
-| Security definer routine đọc raw table | Function/ownership review và negative test. |
-| Hàng thuộc tenant B cùng nhãn tenant A | A vẫn bị deny trên B. |
-| Support agent được xem ticket nhưng bulk export | Action-scoped policy ngăn export ngoài purpose. |
-| Phân loại bảng INTERNAL nhưng một cột RESTRICTED | Table/backup protection floor phù hợp RESTRICTED. |
-| Analytics join tạo cohort một người | Inference review không auto anonymous. |
-| Static masked output còn free-text PII | Không auto downgrade; transform verification fail. |
-| Hash email trong export | Linkability review, không coi là anonymous. |
-| Field-level encryption với key grant rộng | Quyền decrypt/recovery được review độc lập nhãn. |
-| SQL error trả offending raw value | Log/exception sanitization test phát hiện. |
-| ORM bind parameter TRACE bật | Không xuất plaintext email/token vào sink. |
-| CDC tự phát new column | Contract/allowlist ngăn unapproved egress. |
-| CDC DLQ lưu original message | Access/retention/copy inventory kiểm tra. |
-| Data lake view mask nhưng raw file public | Direct storage read bị chặn, test phát hiện bypass. |
-| SaaS connector yêu cầu thêm OAuth fields | Change approval kiểm tra recipient/purpose. |
-| Backup full có RESTRICTED, incremental chỉ INTERNAL | Restore-point protection không hạ theo incremental. |
-| Snapshot F0 trước khi source xóa contact | Restore gate reapply deletion trước serving. |
-| Data correction xảy ra sau backup | Restore gate apply current corrected value/restriction. |
-| Legal hold áp một subset | Không xóa trái hold hoặc giữ cả database vô hạn không review. |
-| QA muốn raw production restore | Hạn chế hoặc yêu cầu isolated approval; ưu tiên synthetic. |
-| Catalog stale khi schema deploy mới | Reclassification/release gate không mở export. |
-| Source label registry unavailable | Sensitive export fail-safe, không cho qua bằng tag cũ. |
-| Copy được gửi sang region không duyệt | Destination policy deny hoặc review. |
-| Data owner yêu cầu hạ nhãn mà không có evidence | Deny/review; giữ lịch sử decision. |
-| DB admin đọc được raw data ngoài RLS | Boundary được ghi rõ, admin/JIT/audit controls độc lập. |
-| Test chỉ dùng superuser | Bổ sung test với app role thực và denied identities. |
-| Versioned manifest scan v1, schema v2 | Không tái sử dụng approval không khớp version. |
+| New database has tables without catalog entries | `RESTRICT`/`REVIEW` for high-risk sharing. |
+| New `VARCHAR` column `contact_phone` | Migration gate requires category/label/owner. |
+| Column named `state` containing fake ID numbers | Content finding + owner review, not name-based. |
+| `UUID` column storing `customerRef` | Recognizes linkability; not auto-`PUBLIC`. |
+| Nested JSON adds `$.identity.documentNo` | Unknown path rejected/quarantined/reviewed. |
+| JSON array contains nested emails | Scanner/contract inspects wildcard path. |
+| Free-text notes contain production-like synthetic token | Routed to incident/secret category; do not log canary. |
+| Encrypted BLOB cannot be scanned | `DECRYPT_UNAVAILABLE`; do not auto-downgrade label. |
+| Scanner inspects only a 10% sample | Coverage records exact 10%; do not report whole dataset `CLEAN`. |
+| DDL rename preserves field semantics | Preserves stable `fieldRef`/decision mapping after review. |
+| DDL rename changes meaning | Does not auto-inherit label by similar name. |
+| `ALTER` type enum to `TEXT` | Reviews potential for new sensitive free text. |
+| `DROP COLUMN` with historical backups | Retains labels for old copies; separate lifecycle handling. |
+| New view uses `SELECT *` | Contract test detects newly exposed field. |
+| Materialized view contains raw phone | View inventoried as copy and protected per content. |
+| Masked view while role holds raw table `SELECT` | Effective access test FAILS. |
+| Role has only approved column `SELECT` | Cannot read `support_note`/`identity_doc_ref`. |
+| RLS `tenantRef` missing | Does not display rows belonging to other tenants. |
+| Caller arbitrarily `SET`s `app.tenant_ref` | Threat model/test recognizes GUC cannot be trusted identity. |
+| Connection pool reuses session | Tenant context properly reset; no cross-request leak. |
+| App role has `BYPASSRLS` | Access review flags inappropriate privilege. |
+| `SECURITY DEFINER` routine reads raw table | Function/ownership review and negative test. |
+| Tenant B row with same label as tenant A | A is still denied on B. |
+| Support agent can view ticket but attempts bulk export | Action-scoped policy blocks export outside purpose. |
+| Table classified `INTERNAL` but one column `RESTRICTED` | Table/backup protection floor reflects `RESTRICTED`. |
+| Analytics join produces single-person cohort | Inference review; not auto-anonymous. |
+| Static masked output still has free-text PII | No auto-downgrade; transform verification fails. |
+| Hashed email in export | Linkability review; not treated as anonymous. |
+| Field-level encryption with broad key grants | Decrypt/recovery permissions reviewed independently of label. |
+| SQL error returns offending raw value | Log/exception sanitization test detects it. |
+| ORM bind parameter `TRACE` enabled | Does not emit plaintext email/token to sinks. |
+| CDC auto-emits new column | Contract/allowlist blocks unapproved egress. |
+| CDC DLQ stores original message | Access/retention/copy inventory checks it. |
+| Data lake view masks while raw file is public | Direct storage read blocked; test detects bypass. |
+| SaaS connector requests extra OAuth fields | Change approval checks recipient/purpose. |
+| Full backup is `RESTRICTED`, incremental only `INTERNAL` | Restore-point protection does not drop to incremental level. |
+| Snapshot F0 taken before source deletes contact | Restore gate reapplies deletion before serving. |
+| Data correction occurs after backup | Restore gate applies current corrected value/restriction. |
+| Legal hold applies to a subset | Neither violates hold nor retains entire database indefinitely without review. |
+| QA requests raw production restore | Restricted or requires isolated approval; prefer synthetic. |
+| Catalog stale when new schema deploys | Reclassification/release gate does not open export. |
+| Source label registry unavailable | Sensitive export fails safe; does not pass on stale tags. |
+| Copy sent to unapproved region | Destination policy denies or requires review. |
+| Data owner requests downgrade without evidence | Deny/review; preserve decision history. |
+| DB admin can read raw data outside RLS | Boundary documented; independent admin/JIT/audit controls. |
+| Tests run only with superuser | Add tests with real app roles and denied identities. |
+| Versioned manifest scanned v1, schema v2 | Do not reuse approval on mismatched version. |
 
-### Ba cấp độ test
+### Three test levels
 
-**Unit:** classification rule composition, category/field mappings, unknown handling và stable field identity. **Integration:** migrations, ORM queries, views, column GRANT, RLS, scanners, CDC, log sinks. **End-to-end:** dùng **synthetic data**, thử identity/tenant/role/consumer thật trong môi trường được phép, kiểm tra data copies/restore và denied export.
+**Unit:** classification rule composition, category/field mappings, unknown handling, and stable field identity. **Integration:** migrations, ORM queries, views, column `GRANT`, RLS, scanners, CDC, and log sinks. **End-to-end:** using **synthetic data**, test real identities/tenants/roles/consumers in permitted environments, verifying data copies/restore and denied exports.
 
-### Vì sao negative tests quan trọng?
+### Why negative tests matter
 
-Chỉ test user A đọc thành công đơn hàng của A chưa đủ. Cần chứng minh **A không đọc B**, support không thấy giấy tờ RESTRICTED, analyst không bypass view qua raw file, backup operator không phát hành full DB dump cho QA, và parser error không dump sensitive JSON vào log.
+Testing only that user A can successfully read A's orders is insufficient. You must prove **A cannot read B**, support cannot see `RESTRICTED` documents, analysts cannot bypass views via raw files, backup operators cannot release full DB dumps to QA, and parser errors do not dump sensitive JSON into logs.
 
-### Giới hạn verification
+### Verification limitations
 
-Một test với 10 records giả có thể chứng minh **policy routing**, không chứng minh data discovery đã bao phủ toàn production. Một scanner phát hiện token giả không chứng minh mọi format secret trong free text được nhận biết. Báo cáo nên phân biệt **functional access test, content coverage và copy/retention evidence**.
+A test with 10 fake records can verify **policy routing**, not that data discovery covered all of production. A scanner detecting a fake token does not prove every secret format in free text is recognized. Reports should separate **functional access tests, content coverage, and copy/retention evidence**.
 
-## 40. Bài tập tình huống: phân loại schema cho nền tảng giao hàng
+## 40. Case study: classifying schemas for a delivery platform
 
-Một hệ thống Spring Boot dùng PostgreSQL phục vụ đơn hàng nhiều tenant:
+A Spring Boot system using PostgreSQL serves multi-tenant orders:
 
 ~~~text
 core database:
@@ -1553,155 +1553,155 @@ initial proposal:
   delete only active customer rows
 ~~~
 
-### Yêu cầu thực hành
+### Practice requirements
 
-1. Xây **field/JSON path classification matrix** cho năm bảng, categories, labels và record classes.
-2. Tính **protection floor** của orders và customer_profile, phân biệt cột, view và full backup.
-3. Thiết kế **schema inventory + stable field IDs + provenance/decision version** cho schema 17/18.
-4. Phân biệt **metadata discovery, content scan** và gaps ở free text/JSON/WAL.
-5. Thiết kế **migration gate** cho orders.identityNumber và preferences.secondaryEmail.
-6. Đề xuất query projections để không dùng SELECT * và giảm payload của API/CDC/BI.
-7. Chỉ ra **tenantRef từ HTTP header và session GUC** không phải trusted authentication.
-8. Thiết kế **RLS, role/column privileges, views, function access và negative tests**.
-9. Đánh giá quyền raw table của analytics và support vendor.
-10. Xử lý classification của CDC outbox, order_audit, warehouse join và export SaaS.
-11. Phân loại F0, WAL/PITR và QA restore theo lịch sử source labels/decisions.
-12. Thiết kế xử lý **contact deletion**, transaction retention và scoped legal hold nếu có.
-13. Xây **logging/privacy incident response** cho canary trong DB error logs.
-14. Đề xuất **metrics, tests, owner và evidence** để kết luận remediation đã có hiệu lực.
+1. Build a **field/JSON path classification matrix** for the five tables, categories, labels, and record classes.
+2. Compute the **protection floor** of `orders` and `customer_profile`, distinguishing columns, views, and full backups.
+3. Design a **schema inventory + stable field IDs + provenance/decision version** for schemas 17/18.
+4. Distinguish **metadata discovery, content scans**, and gaps in free text/JSON/WAL.
+5. Design a **migration gate** for `orders.identityNumber` and `preferences.secondaryEmail`.
+6. Propose query projections to avoid `SELECT *` and reduce API/CDC/BI payloads.
+7. Show why **`tenantRef` from HTTP headers and session GUCs** is not trusted authentication.
+8. Design **RLS, role/column privileges, views, function access, and negative tests**.
+9. Assess raw-table permissions of analytics and the support vendor.
+10. Handle classification for CDC outbox, `order_audit`, warehouse joins, and SaaS exports.
+11. Classify F0, WAL/PITR, and QA restores based on historical source labels/decisions.
+12. Design handling for **contact deletion**, transaction retention, and scoped legal holds if any.
+13. Build a **logging/privacy incident response** for the canary in DB error logs.
+14. Propose **metrics, tests, owners, and evidence** to conclude remediation is effective.
 
-## 41. Hướng giải tham khảo cho tình huống
+## 41. Reference solution guide for the scenario
 
-### Bước 1 – Phân loại từng field thay vì nhãn bảng chung
+### Step 1 – Classify per field instead of broad table labels
 
-**contact_email, contact_phone, delivery_address và secondaryEmail** thuộc CONTACT/LOCATION, cần handling phù hợp CONFIDENTIAL theo ví dụ; identityNumber và document_ref thuộc nhóm định danh có mức RESTRICTED; status/sku_code là thông tin vận hành theo mục đích nhưng customer_ref/order_ref có thể link tới người. **support_note và JSON payload** phải đánh dấu FREE_TEXT/UNKNOWN_DYNAMIC với protection floor bảo thủ cho đến khi đủ evidence. **orders không được giữ nhãn INTERNAL sau khi thêm identityNumber**.
+**`contact_email`, `contact_phone`, `delivery_address`, and `secondaryEmail`** belong to `CONTACT`/`LOCATION`, requiring handling appropriate to `CONFIDENTIAL` per the example; `identityNumber` and `document_ref` belong to the identification group at `RESTRICTED`; `status`/`sku_code` are purpose-bound operational info, though `customer_ref`/`order_ref` can link to individuals. **`support_note` and JSON payloads** must be marked `FREE_TEXT`/`UNKNOWN_DYNAMIC` with a conservative protection floor until sufficient evidence is gathered. **`orders` must not keep the `INTERNAL` label after adding `identityNumber`**.
 
-### Bước 2 – Lưu manifest và schema revision có thể kiểm chứng
+### Step 2 – Store verifiable manifests and schema revisions
 
-Ghi versioned catalog theo **stable fieldRef, sourceSchemaVersion=18, owner, category, label, purpose, record class, evidence, current handling và consumers**. Data owner review trường mới; scanner chỉ cung cấp findings/coverage, không tự quyết định export. Old manifest ở schema 17 giữ cho audit nhưng không mở quyền bản schema 18.
+Record the versioned catalog with **stable `fieldRef`, `sourceSchemaVersion=18`, owner, category, label, purpose, record class, evidence, current handling, and consumers**. The data owner reviews new fields; scanners only supply findings/coverage and do not decide exports. The old schema 17 manifest is kept for audit but does not grant permissions for schema 18.
 
-### Bước 3 – Chặn đường egress trước khi phát data mới
+### Step 3 – Block egress paths before emitting new data
 
-Đưa new identityNumber vào **classification/migration gate**; nếu chưa có approval, không tự publish qua CDC/outbox hoặc BI export. Thay SELECT * bằng explicit columns cho từng purpose. Partner chỉ cần order status thì dùng **scoped projection** có tenant/recipient/purpose checks, không chuyển full orders row hoặc customer contact.
+Route the new `identityNumber` through the **classification/migration gate**; without approval, do not auto-publish via CDC/outbox or BI exports. Replace `SELECT *` with explicit columns per purpose. A partner needing only order status uses a **scoped projection** with tenant/recipient/purpose checks, without sending full `orders` rows or customer contacts.
 
-### Bước 4 – Sửa tenant isolation và permissions
+### Step 4 – Fix tenant isolation and permissions
 
-Không chấp nhận tenantRef từ HTTP header như nguồn sự thật nếu caller có thể giả mạo. Ứng dụng xác thực principal và lấy tenant scope từ trusted authorization context; DB pool thiết lập/reset context theo transaction nếu dùng RLS. Kiểm tra **role memberships, BYPASSRLS, table-level grants, view owners và vendor SELECT**; thu hẹp raw table read của analytics/vendor, chỉ cung cấp approved view/API.
+Do not accept `tenantRef` from an HTTP header as a source of truth if callers can spoof it. The application authenticates the principal and derives tenant scope from a trusted authorization context; the DB pool sets/resets context per transaction if using RLS. Inspect **role memberships, `BYPASSRLS`, table-level grants, view owners, and vendor `SELECT`**; narrow raw table reads for analytics/vendors, providing only approved views/APIs.
 
-### Bước 5 – Xử lý free text và JSON
+### Step 5 – Handle free text and JSON
 
-Scan support_note, order_audit.before_image/after_image, outbox.payload và preferences.* theo quyền/coverage phù hợp. Nếu free text chứa liên kết tài liệu hoặc secret, đánh giá **data classification + source/copy exposure**, rotate credentials khi cần, hạn raw logs và các đường AI/RAG access. Không coi mọi TEXT vô hại hoặc quét được 10% là full coverage.
+Scan `support_note`, `order_audit.before_image`/`after_image`, `outbox.payload`, and `preferences.*` with appropriate permissions and coverage. If free text contains document links or secrets, assess **data classification + source/copy exposure**, rotate credentials as needed, restrict raw logs, and lock down AI/RAG access paths. Do not assume every `TEXT` column is harmless or treat a 10% scan as full coverage.
 
-### Bước 6 – CDC, warehouse và SaaS
+### Step 6 – CDC, warehouse, and SaaS
 
-CDC raw stream chứa before/after rows và có thể cả identityNumber; phân loại theo field nhạy cảm nhất trong scope, hạn quyền, retention và DLQ. Curated event dùng **allowlist**, không phát toàn row; warehouse joins được đánh giá khả năng linkability. BI CSV có **manifest/output classification và copy lineage**; OAuth scopes của CRM SaaS giới hạn theo fields/recipient.
+The CDC raw stream contains before/after rows and potentially `identityNumber`; classify it by the most sensitive field in scope, and restrict permissions, retention, and DLQs. Curated events use an **allowlist** rather than emitting full rows; warehouse joins are evaluated for linkability. BI CSVs require **manifests/output classification and copy lineage**; CRM SaaS OAuth scopes are restricted by fields/recipient.
 
-### Bước 7 – Historical backups và data deletion
+### Step 7 – Historical backups and data deletion
 
-F0 và WAL/PITR có thể giữ contact đã xóa. Không hạ nhãn F0 vì current SoR đã xử lý xong; không xóa base backup tùy tiện khi incremental còn phụ thuộc hoặc có nghĩa vụ lưu. Khi QA cần regression, ưu tiên **synthetic/verified masked dataset**; nếu restore được duyệt thì dùng private isolated environment, reapply deletion/correction/labels/ACL/secrets trước khi mở cho người dùng.
+F0 and WAL/PITR may retain deleted contacts. Do not downgrade F0 just because the current SoR finished processing; do not arbitrarily delete base backups while incrementals still depend on them or retention obligations exist. When QA needs regression testing, prefer **synthetic/verified masked datasets**; if a restore is approved, use a private isolated environment and reapply deletion/correction/labels/ACL/secrets before opening to users.
 
-### Bước 8 – Logging và runtime verification
+### Step 8 – Logging and runtime verification
 
-Tắt raw SQL parameter/error-body capture ngoài policy, không ghi token/phone vào log. Kiểm tra **ORM, DB engine, APM, collector, SIEM/vendor và backup log copies** theo khả năng. Chạy synthetic canary tests, so actual SQL GRANT/RLS/view/role privileges, negative access từ tenant khác và vendor role; đối chiếu catalog với schema 18 sau migration.
+Disable raw SQL parameter/error-body capture outside policy, and do not write tokens/phones to logs. Inspect **ORM, DB engine, APM, collectors, SIEM/vendors, and backup log copies** where feasible. Run synthetic canary tests, compare actual SQL `GRANT`/RLS/view/role privileges, run negative access tests from another tenant and the vendor role, and reconcile the catalog with schema 18 post-migration.
 
-### Bước 9 – Bằng chứng hoàn tất
+### Step 9 – Completion evidence
 
-Đủ cơ sở báo cáo khi có **classification matrix/manifest, migration approvals, SQL projection diff, effective role/tenant tests, CDC/export verification, scanner coverage, backup/restore safeguards và copy retention evidence**. Nếu vendor mới hứa sẽ xóa dữ liệu cũ, ghi **PENDING_VENDOR_CONFIRMATION**, không báo mọi copy đã biến mất.
+Sufficient basis for reporting exists when there is a **classification matrix/manifest, migration approvals, SQL projection diffs, effective role/tenant tests, CDC/export verification, scanner coverage, backup/restore safeguards, and copy retention evidence**. If a vendor only promised to delete old data, record **`PENDING_VENDOR_CONFIRMATION`**, not that all copies have disappeared.
 
-## 42. Anti-pattern và sai lầm phổ biến
+## 42. Common anti-patterns and mistakes
 
-| Anti-pattern | Vì sao nguy hiểm | Cách sửa |
+| Anti-pattern | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Chỉ gắn nhãn cả DB là INTERNAL | Bỏ cột/JSON/record nhạy cảm | Field-level + protection floor. |
-| Tên cột không có chữ email nên vô hại | Free text/payload vẫn chứa PII | Data meaning + content/coverage review. |
-| UUID là anonymous | Có thể join ngược ra cá nhân | Linkability và purpose review. |
-| INTEGER không phải PII | ID/age/location code cũng liên kết được | Context-based classification. |
-| JSONB luôn INTERNAL | Dynamic paths có ID/secret mới | Contract + unknown path gating. |
-| Scanner không có finding = PUBLIC | Parser/sample có giới hạn | Evidence/coverage và conservative handling. |
-| Log sample raw rows trong catalog | Governance trở thành bản sao PII | Opaque refs + metadata-only evidence. |
-| Ghi secret vào column comment | Catalog/DDL logs tiết lộ secret | Chỉ ghi classification refs. |
-| Lấy label trung bình các cột | Một trường RESTRICTED bị bỏ qua | Table/backup protection floor hợp thành. |
-| Tự hạ nhãn khi field đã masked trên UI | Raw table/backup vẫn còn | Phân biệt source và derived copies. |
-| SQL SELECT * trong ETL/API | Cột mới tự chảy sang consumer | Explicit projections + schema contract. |
-| Column GRANT thay RLS | Row tenant khác vẫn có thể đọc | Tenant-scoped row policies và tests. |
-| RLS thay column masking | Cột nhạy cảm vẫn nằm trong rows được phép | Column rights/views và purpose. |
-| Tin app.tenant_ref do client gửi | Caller có thể đổi context | Trusted identity/tenant binding. |
-| Không reset session tenant trong pool | Cross-tenant leakage | Transaction-scoped context/reset và tests. |
-| RLS chống được mọi admin/backup access | Owners/superuser/BYPASSRLS khác | Separate privileges/JIT/audit và restore policy. |
-| VIEW đã mask nghĩa raw table không đọc được | Role kế thừa direct SELECT | Effective permission audits. |
-| Hạ nhãn vì column đã mã hóa | Có thể decrypt và logs còn plaintext | Content label độc lập encryption. |
-| Hash email thành anonymous | Dễ dò và link cross-datasets | Risk review/minimize/tokens có scope. |
-| Không phân loại materialized views/indexes | Bản derived có thể có raw data | View/index/consumer lineage. |
-| Drop column nghĩa xóa mọi dữ liệu | WAL/backup/export còn historical values | Lifecycle/copy disposition. |
-| Schema rename tự mất classification | Consumer dùng fieldRef mới chưa có nhãn | Stable identities + migration mapping. |
-| CDC phát toàn rows mặc định | New sensitive field lan ra analytics | Event projection + schema review. |
-| DLP lỗi thì cho export thô | UNKNOWN/false negative leak | Fail-safe/restrict. |
-| SaaS app có thể SELECT toàn CRM vì cần support | Recipient scope quá rộng | Field projection/service broker. |
-| QA restore raw production như mặc định | Tạo kho dữ liệu nhạy cảm mới | Synthetic/masked + isolate/TTL. |
-| Backup incremental mới INTERNAL hạ nhãn cả chain | Full base vẫn RESTRICTED | Restore-point classification. |
-| Nhãn RESTRICTED phải giữ mãi | Nhãn không định nghĩa retention | Record class/purpose/hold/trigger. |
-| Xóa SoR nghĩa xóa hết copies | Snapshots/index/CDC/log/SaaS còn | Copy lineage + evidence per copy. |
-| Một role DB có SELECT là đã đúng purpose | Action/recipient/volume có thể khác | Policy by principal/action/purpose. |
-| Test chỉ chạy với superuser | Không đại diện app/tenant permissions | Negative tests with real roles. |
-| Rely vào comment classification để enforce | SQL engine không tự biết policy comment | Explicit IAM/SQL grants/masking/approval. |
-| Chỉ đếm số field đã có label | Nhãn có thể sai/stale | Drift/coverage/effective policy metrics. |
-| Under-classification thì xóa hết log/audit | Có thể phá evidence/hold | Contain + scoped incident/lifecycle review. |
+| Labeling only the whole DB `INTERNAL` | Misses sensitive columns/JSON/records | Field-level classification + protection floor. |
+| Column name lacks "email" so it is harmless | Free text/payloads still hold PII | Data meaning + content/coverage review. |
+| `UUID` is anonymous | Can be joined back to individuals | Linkability and purpose review. |
+| `INTEGER` is not PII | IDs/ages/location codes can still link | Context-based classification. |
+| `JSONB` is always `INTERNAL` | Dynamic paths hold new IDs/secrets | Contract + unknown path gating. |
+| Scanner has zero findings = `PUBLIC` | Parsers/samples have limitations | Evidence/coverage and conservative handling. |
+| Logging sample raw rows in the catalog | Governance becomes a PII copy | Opaque refs + metadata-only evidence. |
+| Putting secrets in column comments | Catalog/DDL logs expose secrets | Record only classification refs. |
+| Averaging column labels | A single `RESTRICTED` field gets ignored | Composed table/backup protection floor. |
+| Auto-downgrading when UI masks a field | Raw tables/backups remain | Distinguish source and derived copies. |
+| SQL `SELECT *` in ETL/APIs | New columns silently flow to consumers | Explicit projections + schema contracts. |
+| Column `GRANT` replaces RLS | Other tenants' rows remain readable | Tenant-scoped row policies and tests. |
+| RLS replaces column masking | Sensitive columns remain in allowed rows | Column rights/views and purpose. |
+| Trusting client-sent `app.tenant_ref` | Callers can switch context | Trusted identity/tenant binding. |
+| Not resetting session tenant in pool | Cross-tenant leakage | Transaction-scoped context/reset and tests. |
+| RLS stops all admin/backup access | Owners/superusers/`BYPASSRLS` differ | Separate privileges/JIT/audit and restore policies. |
+| Masked `VIEW` means raw table unreadable | Role inherits direct `SELECT` | Effective permission audits. |
+| Downgrading because column is encrypted | Can be decrypted, and logs hold plaintext | Content label independent of encryption. |
+| Hashing email makes it anonymous | Easily brute-forced and linked cross-datasets | Risk review/minimize/scoped tokens. |
+| Not classifying materialized views/indexes | Derived copies may contain raw data | View/index/consumer lineage. |
+| Dropping column deletes all data | WAL/backups/exports hold historical values | Lifecycle/copy disposition. |
+| Schema rename loses classification | Consumers use new `fieldRef` without labels | Stable identities + migration mappings. |
+| CDC emits full rows by default | New sensitive fields spread to analytics | Event projection + schema review. |
+| Allowing raw export when DLP fails | `UNKNOWN`/false negative leaks | Fail safe/restrict. |
+| SaaS app can `SELECT` whole CRM for support | Recipient scope too broad | Field projection/service broker. |
+| QA restores raw production by default | Creates a new sensitive data store | Synthetic/masked + isolate/TTL. |
+| New `INTERNAL` incremental lowers whole chain | Full base remains `RESTRICTED` | Restore-point classification. |
+| `RESTRICTED` label means keep forever | Labels do not define retention | Record class/purpose/hold/trigger. |
+| Deleting SoR deletes all copies | Snapshots/indexes/CDC/logs/SaaS remain | Copy lineage + evidence per copy. |
+| DB role `SELECT` means purpose is valid | Action/recipient/volume may differ | Policy by principal/action/purpose. |
+| Testing only with superuser | Does not represent app/tenant permissions | Negative tests with real roles. |
+| Relying on classification comments to enforce | SQL engines do not auto-enforce comment policies | Explicit IAM/SQL grants/masking/approvals. |
+| Counting only labeled fields | Labels may be wrong/stale | Drift/coverage/effective policy metrics. |
+| Deleting all logs/audits on under-classification | May destroy evidence/holds | Contain + scoped incident/lifecycle review. |
 
-## 43. Checklist tự đánh giá và kết quả học tập
+## 43. Self-assessment checklist and learning outcomes
 
-- Tôi giải thích được **Schema classification** và vì sao nhãn cấp bảng/database chưa đủ?
-- Tôi phân biệt **data category, confidentiality level, purpose, tenant, record class, label source và policy decision**?
-- Tôi biết **schema metadata không phải chứng cứ đầy đủ về nội dung**?
-- Data inventory có **database, schema, table, column, JSON path, row, view, stored procedure, index, backup và derived outputs**?
-- Tôi có **data owner, stable fieldRef, schemaVersion, labelVocabularyVersion, decisionRef và evidenceRef**?
-- Tôi phân loại được cột CONTACT, LOCATION, IDENTITY, PAYMENT, AUTH_SECRET, FREE_TEXT và LINKABLE_IDENTIFIER theo context?
-- Tôi hiểu **column type VARCHAR/UUID/JSONB/BLOB không tự quyết định sensitivity**?
-- Tôi biết vì sao **một cột RESTRICTED có thể nâng protection floor của full table backup**?
-- Tôi không lấy **trung bình/đa số field labels** làm classification của một bảng hỗn hợp?
-- JSON/nested array có **path allowlist, unknown field handling và versioned contract**?
-- Content scan có **phạm vi, coverage, detector version, error/unsupported/decrypt state**, không chỉ CLEAN flag?
-- Tôi biết **scan no findings** chưa đủ kết luận không còn PII hoặc secrets?
-- Profiler không ghi raw samples vào **catalog, logs, ticket hoặc vendor** ngoài purpose?
-- Tôi đã kiểm tra **FK, views, materialized views, triggers, indexes, audit history và dependencies** theo khả năng DB?
-- Tôi có phân biệt **metadata introspection, content evidence và decision owner approval**?
-- Một schema migration thêm/đổi/rename/drop cột có **impact review** tới APIs/CDC/BI/log/backup?
-- Tôi dùng **stable field IDs/migration mappings** để không mất labels sau rename?
-- Tôi biết vì sao **DROP COLUMN không tự xóa mọi historical backup copies**?
-- Applications/ETL/exports có **explicit field projection**, không dùng SELECT * vô kiểm soát?
-- IAM/SQL roles cấp quyền theo **action, field, row, tenant, purpose và recipient**?
-- Tôi phân biệt **column-level SELECT privileges, views, RLS, dynamic masking và encryption**?
-- Tôi biết **RLS không che cột** và **column GRANT không lọc rows theo tenant**?
-- RLS tenant context đến từ **trusted authentication**, không phải HTTP header/session setting tự khai?
-- Connection pool có xử lý **reset/context binding** để tránh lộ tenant giữa requests?
-- Tôi đã xét **DB owner, BYPASSRLS, SECURITY DEFINER và admin/backup paths** như biên quyền riêng?
-- Một masked view không còn đường **raw table SELECT** cho consumer không được phép?
-- Tôi hiểu **mã hóa không làm giảm classification**, đặc biệt khi key/decrypt grants còn hiệu lực?
-- Tokenization/hashing/aggregation có **linkability/inference assessment**, không tự anonymous?
-- Schema classification được truyền tới **CDC, event bus, DLQ, warehouse, SaaS và BI query exports**?
-- Raw CDC topic và underlying lake files có **access/retention controls** độc lập SQL view?
-- Nếu field mới không có label, **unapproved egress bị chặn hoặc hạn chế** thay vì fail-open?
-- Data category/label được xem xét lại khi **free-text findings, schema drift hoặc join output thay đổi**?
-- Tôi phân biệt **artifact classification và restore-point classification** với full/incremental backup?
-- Backup, WAL/PITR, read replicas, snapshots, QA clones có **label/copy lineage/owner/retention**?
-- Dữ liệu đã correction/deletion hợp lệ có **reconciliation ledger khi restore**?
-- Retention dựa trên **record class, purpose, trigger, valid hold và recovery dependency**, không chỉ nhãn?
-- Các bản copy trong logs, exports, SaaS hoặc test có **disposition evidence** theo scope?
-- DB/ORM/APM không phát **raw SQL binds, PII hoặc secrets** vào telemetry thông thường?
-- Under-classification có runbook **contain, discover copies, reclassify, remediate, verify**?
-- Exception theo **principal/action/resource/purpose/time**, không hạ label chung để mở quyền?
-- Tôi có test **unauthorized columns, cross-tenant rows, direct raw table, SELECT *, unknown JSON, CDC drift và restore safety**?
-- Tests dùng **synthetic records/secret canaries** và kiểm cả error/collector/log paths?
-- Metrics theo dõi **coverage, stale decisions, label drift, runtime grants, exports, unknown consumers và copy retention**, không chỉ tổng số tags?
-- Tôi hiểu **một manifest/policy YAML chỉ là thiết kế**, cần kiểm chứng quyền hiệu lực dưới identities và versions thực?
-- Tôi có thể trình bày **ai quyết định, ai thực thi, ai review và bằng chứng nào chứng minh** classification đúng ở từng data scope?
+- Can I explain **Schema classification** and why table/database-level labels alone are insufficient?
+- Do I distinguish **data category, confidentiality level, purpose, tenant, record class, label source, and policy decision**?
+- Do I understand that **schema metadata is not sufficient evidence of content**?
+- Does the data inventory include **databases, schemas, tables, columns, JSON paths, rows, views, stored procedures, indexes, backups, and derived outputs**?
+- Do I have **data owner, stable `fieldRef`, `schemaVersion`, `labelVocabularyVersion`, `decisionRef`, and `evidenceRef`**?
+- Can I classify `CONTACT`, `LOCATION`, `IDENTITY`, `PAYMENT`, `AUTH_SECRET`, `FREE_TEXT`, and `LINKABLE_IDENTIFIER` columns by context?
+- Do I understand that **column types `VARCHAR`/`UUID`/`JSONB`/`BLOB` do not determine sensitivity on their own**?
+- Do I know why **a single `RESTRICTED` column can raise the protection floor of a full table backup**?
+- Do I avoid taking the **average/majority of field labels** as the classification of a mixed table?
+- Do JSON/nested arrays have **path allowlists, unknown field handling, and versioned contracts**?
+- Do content scans record **scope, coverage, detector version, and error/unsupported/decrypt states**, rather than just a `CLEAN` flag?
+- Do I understand that **a scan with no findings** is insufficient to conclude there is no PII or secrets?
+- Do profilers avoid writing raw samples into **catalogs, logs, tickets, or vendors** outside purpose?
+- Have I checked **FKs, views, materialized views, triggers, indexes, audit history, and dependencies** per DB capabilities?
+- Do I distinguish **metadata introspection, content evidence, and owner decision approval**?
+- Does a schema migration adding/altering/renaming/dropping columns undergo an **impact review** across APIs/CDC/BI/logs/backups?
+- Do I use **stable field IDs/migration mappings** so labels are not lost after renames?
+- Do I understand why **`DROP COLUMN` does not automatically delete all historical backup copies**?
+- Do applications/ETL/exports use **explicit field projections** rather than uncontrolled `SELECT *`?
+- Do IAM/SQL roles grant privileges by **action, field, row, tenant, purpose, and recipient**?
+- Do I distinguish **column-level `SELECT` privileges, views, RLS, dynamic masking, and encryption**?
+- Do I know that **RLS does not mask columns** and **column `GRANT` does not filter rows by tenant**?
+- Does RLS tenant context come from **trusted authentication**, not HTTP headers or self-declared session settings?
+- Do connection pools handle **reset/context binding** to prevent cross-request tenant leakage?
+- Have I accounted for **DB owner, `BYPASSRLS`, `SECURITY DEFINER`, and admin/backup paths** as separate privilege boundaries?
+- Does a masked view leave no **raw table `SELECT`** path for unauthorized consumers?
+- Do I understand that **encryption does not reduce classification**, especially when key/decrypt grants remain active?
+- Do tokenization/hashing/aggregation undergo **linkability/inference assessment** rather than being treated as automatically anonymous?
+- Is schema classification propagated to **CDC, event buses, DLQs, warehouses, SaaS, and BI query exports**?
+- Do raw CDC topics and underlying lake files have **access/retention controls** independent of SQL views?
+- If a new field lacks a label, is **unapproved egress blocked or restricted** instead of failing open?
+- Are data categories/labels re-evaluated when **free-text findings, schema drift, or join outputs change**?
+- Do I distinguish **artifact classification and restore-point classification** for full/incremental backups?
+- Do backups, WAL/PITR, read replicas, snapshots, and QA clones have **labels/copy lineage/owners/retention**?
+- Does legitimately corrected/deleted data have a **reconciliation ledger upon restore**?
+- Is retention based on **record class, purpose, trigger, valid hold, and recovery dependencies**, not labels alone?
+- Do copies in logs, exports, SaaS, or tests have **scoped disposition evidence**?
+- Do DBs/ORMs/APMs avoid emitting **raw SQL binds, PII, or secrets** into routine telemetry?
+- Does under-classification have a runbook to **contain, discover copies, reclassify, remediate, and verify**?
+- Are exceptions scoped by **principal/action/resource/purpose/time**, without downgrading general labels to open access?
+- Have I tested **unauthorized columns, cross-tenant rows, direct raw table access, `SELECT *`, unknown JSON, CDC drift, and restore safety**?
+- Do tests use **synthetic records/secret canaries** and check error/collector/log paths?
+- Do metrics track **coverage, stale decisions, label drift, runtime grants, exports, unknown consumers, and copy retention**, not just total tag counts?
+- Do I understand that **a manifest/policy YAML is only a design** and requires verifying effective privileges under real identities and versions?
+- Can I explain **who decides, who enforces, who reviews, and what evidence proves** proper classification at each data scope?
 
-### Bốn artifact nên có khi triển khai
+### Four artifacts to maintain during implementation
 
-1. **Versioned data contract & classification manifest:** nguồn, schema version, field/JSON paths, category, label, purpose, record class và owner.
-2. **Consumer/lineage inventory:** views, APIs, stored procedures, CDC, exports, SaaS, backups và các bản dẫn xuất.
-3. **Policy & runtime evidence:** SQL privileges/RLS/view/masking, safe default, migration gate, negative tests và drift monitoring.
-4. **Lifecycle & exception register:** retention/hold/correction/deletion, restore reconciliation, vendor copies, approval và audit.
+1. **Versioned data contract & classification manifest:** source, schema version, field/JSON paths, category, label, purpose, record class, and owner.
+2. **Consumer/lineage inventory:** views, APIs, stored procedures, CDC, exports, SaaS, backups, and derived copies.
+3. **Policy & runtime evidence:** SQL privileges/RLS/views/masking, safe defaults, migration gates, negative tests, and drift monitoring.
+4. **Lifecycle & exception register:** retention/hold/correction/deletion, restore reconciliation, vendor copies, approvals, and audits.
 
-Nếu thiếu **artifact thứ nhất**, dễ gán nhãn theo tên và bỏ sót field. Nếu thiếu **artifact thứ hai**, không biết field mới đã lan tới đâu. Nếu thiếu **artifact thứ ba**, labels có thể không được enforce. Nếu thiếu **artifact thứ tư**, dữ liệu có thể bị giữ quá lâu, xóa sai hoặc hồi sinh sau restore.
+Without the **first artifact**, labels tend to be assigned by name and miss fields. Without the **second artifact**, you do not know where new fields have spread. Without the **third artifact**, labels may go unenforced. Without the **fourth artifact**, data may be kept too long, deleted improperly, or resurrected after a restore.
 
-**Kết quả học tập mong đợi:** người học có thể **thiết kế Schema classification** cho database quan hệ và document stores, định nghĩa taxonomy theo category/sensitivity cùng purpose và record classes; kiểm kê bảng/cột/JSON paths và data lineage; phân biệt metadata với actual content và scan coverage; xử lý schema migration, rename, view/joins và CDC drift; ánh xạ classification sang SQL GRANT, RLS, view, masking, encryption và quyền tenant; bảo vệ backups, logs, exports, SaaS và QA copies; đồng thời xây dựng **manifest JSON, policy YAML, SQL catalog, migration gate, test matrix, monitoring và tình huống thực hành** để dữ liệu được thu thập, đọc, chia sẻ, sao lưu, sửa và xóa theo **đúng phạm vi, đúng người nhận, đúng mục đích và đúng thời hạn có thể kiểm chứng**.
+**Expected learning outcome:** learners can **design Schema classification** for relational databases and document stores; define taxonomies by category/sensitivity alongside purposes and record classes; inventory tables/columns/JSON paths and data lineage; distinguish metadata from actual content and scan coverage; handle schema migrations, renames, views/joins, and CDC drift; map classification to SQL `GRANT`, RLS, views, masking, encryption, and tenant rights; protect backups, logs, exports, SaaS, and QA copies; and build **JSON manifests, YAML policies, SQL catalogs, migration gates, test matrices, monitoring, and practical scenarios** so data is collected, read, shared, backed up, corrected, and deleted within **the right scope, for the right recipients, for the right purposes, and within verifiable timeframes**.

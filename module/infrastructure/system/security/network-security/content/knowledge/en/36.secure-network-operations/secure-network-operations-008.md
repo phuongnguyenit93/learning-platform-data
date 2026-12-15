@@ -1,123 +1,123 @@
-# Quản lý cấu hình bằng version control
+# Managing Configuration with Version Control
 
-## 1. Vì sao cấu hình mạng cần được quản lý như mã nguồn?
+## 1. Why Must Network Configurations Be Managed as Source Code?
 
-Trong một hệ thống mạng, một thay đổi nhỏ về **firewall rule, VLAN, VRF, BGP route policy, VPN peer, DNS resolver, Wi-Fi access policy hoặc cloud security group** có thể làm gián đoạn dịch vụ, mở đường truy cập trái phép hoặc khiến hệ thống giám sát không còn nhìn thấy sự kiện. Quản trị cấu hình bằng **version control** giúp mọi thay đổi có lịch sử, có người chịu trách nhiệm, có thể so sánh, kiểm thử và quay lại phiên bản phù hợp khi cần.
+In a network environment, a small edit to a **firewall rule, VLAN, VRF, BGP route policy, VPN peer, DNS resolver, Wi-Fi access policy, or cloud security group** can disrupt services, open unauthorized access paths, or blind monitoring systems. Managing configurations with **version control** gives every change history, accountability, diff visibility, testing, and the ability to roll back to a known-good revision when needed.
 
-Trong chương **Quản trị vận hành mạng an toàn** thuộc mô-đun **SECURITY_NETWORK_SECURITY**, kỹ thuật này kết nối nhiều lớp phòng vệ: phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, mạng không dây và hạ tầng cloud. Mục tiêu không chỉ là lưu các file cấu hình vào Git, mà là tạo một **quy trình kiểm soát thay đổi cấu hình** xuyên suốt từ đề xuất chính sách đến xác minh trạng thái đang hoạt động.
+In the **Secure Network Operations Governance** chapter of the **SECURITY_NETWORK_SECURITY** module, this practice connects multiple defense layers: network segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless networks, and cloud infrastructure. The objective is not merely storing config files in Git, but building an end-to-end **configuration change-control workflow** from policy proposal to verifying live runtime state.
 
-Ví dụ, một kỹ sư muốn mở TCP/443 từ mạng ứng dụng tới API thanh toán. Nếu chỉnh rule trực tiếp trên firewall rồi thông báo trong chat, nhóm vận hành khó trả lời ai đã cho phép, vì sao, từ lúc nào và có mở cả subnet không cần thiết hay không. Nếu sử dụng Git, pull request, policy review, kiểm thử và deployment có giám sát, thay đổi được đối chiếu với yêu cầu nghiệp vụ và điều kiện bảo mật cụ thể.
+For example, an engineer wants to open TCP/443 from the application network to the payment API. Editing the firewall rule directly and mentioning it in chat leaves operations unable to prove who approved it, why, since when, or whether an entire subnet was exposed needlessly. Using Git, pull requests, policy reviews, testing, and monitored deployment binds every change to a concrete business need and security boundary.
 
-**Kết quả mong đợi của bài học:**
+**Expected lesson outcomes:**
 
-- Phân biệt **desired configuration**, **effective/running configuration**, **startup/saved configuration** và bản sao lưu.
-- Tổ chức repository, nhánh, phiên bản, môi trường và metadata quản trị phù hợp.
-- Thiết kế workflow có phê duyệt, kiểm thử, phát hành, đối chiếu drift và rollback.
-- Bảo vệ bí mật trong cấu hình, khóa truy cập, runner CI/CD và kho Git.
-- Áp dụng version control vào router, switch, firewall, VPN, DNS, IDS/IPS, cloud và Kubernetes.
-- Xác định bằng chứng audit, thước đo vận hành và điểm dừng để triển khai an toàn.
+- Distinguish **desired configuration**, **effective/running configuration**, **startup/saved configuration**, and backups.
+- Structure repositories, branches, versions, environments, and governance metadata properly.
+- Design workflows incorporating approvals, testing, deployment, drift reconciliation, and rollback.
+- Protect configuration secrets, access keys, CI/CD runners, and Git repositories.
+- Apply version control across routers, switches, firewalls, VPNs, DNS, IDS/IPS, cloud, and Kubernetes.
+- Define audit evidence, operational metrics, and stop conditions for safe rollouts.
 
-**Nguyên tắc:** Git hỗ trợ lịch sử và review, **không tự bảo đảm cấu hình an toàn, thiết bị đã áp dụng đúng, hoặc có bản backup có thể phục hồi**.
+**Principle:** Git provides history and reviewability, yet **does not by itself guarantee that a configuration is secure, was applied accurately to devices, or yields a restorable backup**.
 
-## 2. Các loại trạng thái phải phân biệt
+## 2. Configuration States That Must Be Distinguished
 
-| Trạng thái | Ý nghĩa | Câu hỏi quan trọng |
-| --- | --- | --- |
-| **Desired state** | Cấu hình mong muốn đã được duyệt trong Git/IaC | Phiên bản nào là nguồn sự thật, ai phê duyệt? |
-| **Rendered state** | Cấu hình tạo từ template, inventory và biến môi trường | Cấu hình cuối cùng có đúng đối tượng và giá trị? |
-| **Candidate state** | Thay đổi chuẩn bị áp dụng trên thiết bị hỗ trợ transaction/commit | Có khác gì trạng thái đang chạy? |
-| **Running/effective state** | Cấu hình đang có hiệu lực trên thiết bị hoặc dịch vụ | Thiết bị thực sự đang áp chính sách gì? |
-| **Startup/saved state** | Cấu hình sẽ được nạp khi khởi động lại, tùy nền tảng | Có khác running state và gây lỗi sau reboot không? |
-| **Observed state** | Hành vi được chứng minh bằng log, metric, flow và kiểm thử | Allow/deny trên traffic thật có đúng kỳ vọng? |
-| **Backup/snapshot** | Bản sao phục vụ khôi phục hoặc pháp chứng ở một mốc thời gian | Có đủ bí mật/phụ thuộc, toàn vẹn và restore được không? |
+| State | Meaning | Key Question |
+|---|---|---|
+| **Desired state** | Approved target configuration in Git/IaC | Which revision is the source of truth, and who approved it? |
+| **Rendered state** | Configuration generated from templates, inventory, and environment variables | Does the final output resolve exact objects and values? |
+| **Candidate state** | Staged edits ready to apply on devices supporting transactions/commits | How does it differ from running state? |
+| **Running/effective state** | Configuration actively enforced on the device or service | What policy is the device truly enforcing right now? |
+| **Startup/saved state** | Configuration loaded on reboot, depending on platform | Does it differ from running state and risk breakage on reboot? |
+| **Observed state** | Behavior proven through logs, metrics, flows, and live tests | Do real allow/deny traffic outcomes match expectations? |
+| **Backup/snapshot** | Point-in-time copy for recovery or forensics | Does it contain needed secrets/dependencies, pass integrity checks, and restore cleanly? |
 
-Một commit có thể là nguồn sự thật cho **ý định cấu hình**, nhưng không phản ánh những thay đổi ngoài luồng được thực hiện trên thiết bị trong tình huống khẩn cấp. Ngược lại, cấu hình lấy từ router không nhất thiết là chuẩn phải triển khai cho các router khác vì có thể chứa **IP, interface, serial, secret hoặc session-specific parameters**.
+A commit can serve as the source of truth for **configuration intent**, yet fail to reflect out-of-band emergency edits made on a device. Conversely, a configuration pulled from one router is not necessarily deployable verbatim to another because it may contain **IPs, interfaces, serial numbers, secrets, or session-specific parameters**.
 
-### 2.1. Version control khác backup
+### 2.1. Version Control vs. Backups
 
-| Khía cạnh | Git/version control | Backup cấu hình |
-| --- | --- | --- |
-| Chức năng chính | Quản lý thay đổi, review, provenance, so sánh phiên bản | Khôi phục trạng thái thiết bị/dịch vụ sau sự cố |
-| Đối tượng tối ưu | Policy, template, cấu hình được phép lưu và tài liệu quyết định | Cấu hình export đủ thông tin và dependency cần thiết |
-| Lịch sử | Commit, diff, tag, pull request | Recovery points, snapshots, retention |
-| Bảo mật secret | Nên dùng references và kho secret riêng | Có thể phải lưu bí mật dưới mã hóa/kho kiểm soát |
-| Chứng minh trạng thái thực | Không tự chứng minh đã deploy thành công | Cũng không tự chứng minh thiết bị đang chạy bản đó |
-| Phục hồi thiết bị | Cần pipeline, đúng platform, secrets, firmware | Cần restore test, khóa giải mã và tương thích |
+| Aspect | Git / Version Control | Configuration Backup |
+|---|---|---|
+| Primary role | Change control, review, provenance, version comparison | Restoring device/service state after an outage |
+| Best-suited content | Policies, templates, storable configs, and decision records | Full exports including required dependencies and state |
+| History | Commits, diffs, tags, pull requests | Recovery points, snapshots, retention |
+| Secret handling | Use secret references and external vaults | May need to store encrypted secrets in controlled vaults |
+| Proof of live state | Does not prove successful deployment | Does not alone prove the device is currently running it |
+| Device recovery | Requires pipeline, matching platform, secrets, firmware | Requires restore tests, decryption keys, and hardware compatibility |
 
-Không khuyến nghị đưa **raw running-config có credential** vào một repository rồi coi đó là cả backup lẫn version control. Có thể duy trì **repository chính sách đã làm sạch**, đồng thời có **kho backup riêng được mã hóa và bảo vệ** để phục hồi đầy đủ.
+Avoid pushing **raw running configs containing credentials** into a repository and treating it as both backup and version control. Maintain a **sanitized policy repository** alongside a separate **encrypted, access-controlled backup vault** for full disaster recovery.
 
-## 3. Xác định phạm vi cấu hình cần quản lý
+## 3. Scoping Configurations Under Management
 
-Mỗi loại tài sản có mô hình cấu hình và phụ thuộc khác nhau.
+Different asset classes have distinct configuration models and dependencies.
 
-| Loại hệ thống | Nội dung thích hợp quản lý bằng version control | Điểm cần lưu ý |
-| --- | --- | --- |
-| **Router, switch** | VLAN, VRF, interface template, routing policy, ACL, QoS, NTP/syslog | Dynamic routes và neighbor state không phải desired config |
-| **Firewall/NGFW** | Security zones, objects, rules, NAT, logging policy, IDS profile references | Thứ tự rule, rule ID và implicit/default deny có ý nghĩa |
-| **VPN** | Tunnel parameters, peer references, route/policy, authentication method | PSK, private key, certificate material cần bảo vệ riêng |
-| **DNS/DHCP** | Zone definition, forwarding, resolver ACL, DHCP ranges, policy | Serial/TTL, split-horizon, secret TSIG nếu có |
-| **Wi-Fi/NAC** | SSID policy, VLAN mappings, 802.1X/RADIUS integration | Thiết bị, chứng chỉ và controller database có thể lưu riêng |
-| **WAF/LB/API gateway** | Listener, backend/service mapping, route, WAF rules, TLS profile references | TLS private key và secret không nên commit |
-| **IDS/IPS/NDR** | Bật/tắt rule, threshold, exception có lý do, sensor routing | Rule signatures/tuning và false positives cần review |
-| **Cloud network** | VPC/VNet, subnets, route tables, security group/NSG, gateway, IAM boundaries | Cloud API state và resource IDs có thể thay đổi tự động |
-| **Kubernetes/CNI/mesh** | NetworkPolicy, Gateway/Ingress, mesh auth policy, namespace labels | Cần kiểm tra CNI hỗ trợ; policy có thể phụ thuộc selectors |
-| **Automation/collector** | Inventory schemas, templates, validation rules, deploy workflows | CI token và runtime credentials phải ở kho riêng |
+| System Type | Content Suited for Version Control | Considerations |
+|---|---|---|
+| **Router, switch** | VLANs, VRFs, interface templates, routing policies, ACLs, QoS, NTP/syslog | Dynamic routes and neighbor state are not desired config |
+| **Firewall/NGFW** | Security zones, objects, rules, NAT, logging policies, IDS profile references | Rule order, rule IDs, and implicit/default deny are critical |
+| **VPN** | Tunnel parameters, peer references, routes/policies, auth methods | PSKs, private keys, and cert material require separate vaults |
+| **DNS/DHCP** | Zone definitions, forwarders, resolver ACLs, DHCP ranges, policies | Serial/TTL, split-horizon, and TSIG secrets if used |
+| **Wi-Fi/NAC** | SSID policies, VLAN mappings, 802.1X/RADIUS integration | Devices, certificates, and controller databases may sit elsewhere |
+| **WAF/LB/API gateway** | Listeners, backend/service mappings, routes, WAF rules, TLS profile refs | Never commit TLS private keys or secrets |
+| **IDS/IPS/NDR** | Rule enable/disable, thresholds, justified exceptions, sensor routing | Signature tuning and false positives require review |
+| **Cloud network** | VPC/VNet, subnets, route tables, SGs/NSGs, gateways, IAM boundaries | Cloud API state and resource IDs may mutate dynamically |
+| **Kubernetes/CNI/mesh** | NetworkPolicy, Gateway/Ingress, mesh auth policies, namespace labels | Confirm CNI support; policies depend on label selectors |
+| **Automation/collector** | Inventory schemas, templates, validation rules, deploy workflows | CI tokens and runtime credentials belong in secret stores |
 
-**Đừng cố đưa tất cả vào Git chỉ vì dữ liệu có thể xuất thành text.** Routing table động, ARP/NAT session, transient pod IP, private keys, token, password và customer payload có vòng đời, độ nhạy hoặc ngữ nghĩa khác nhau. Các dữ liệu này có thể phục vụ telemetry/backup nhưng không phải đối tượng commit plaintext vào Git.
+**Do not cram everything into Git merely because it exports as text.** Dynamic routing tables, ARP/NAT sessions, transient pod IPs, private keys, tokens, passwords, and customer payloads differ in lifecycle, sensitivity, and semantics. They belong in telemetry or encrypted backups, never plaintext Git.
 
-### 3.1. Chọn đơn vị thay đổi
+### 3.1. Choosing the Unit of Change
 
-Một thay đổi có thể là một rule của firewall, một cấu hình toàn thiết bị, một DNS record hoặc một policy cho nhiều cloud account. Chọn đơn vị cho phép:
+A change unit might be one firewall rule, an entire device config, a DNS record, or a multi-account cloud policy. Good change boundaries provide:
 
-1. Owner rõ ràng.
-2. Review đủ ngữ cảnh nghiệp vụ.
-3. Kiểm thử có thể tái hiện.
-4. Rollback không ghi đè những thay đổi độc lập.
-5. Ít xung đột trong môi trường nhiều nhóm.
+1. Clear ownership.
+2. Business context for reviewers.
+3. Reproducible testing.
+4. Rollback without overwriting unrelated changes.
+5. Minimal merge conflicts across teams.
 
-Ví dụ, phân tách policy theo **zone, service và environment** hữu ích hơn một file chứa mọi cấu hình của toàn tập đoàn nếu công cụ hỗ trợ tổng hợp an toàn. Nhưng phải bảo đảm bước render kiểm tra **tổng thể policy cuối** để phát hiện xung đột, trùng rule và ảnh hưởng thứ tự.
+Splitting policies by **zone, service, and environment** works better than a single monolithic file for an entire enterprise—provided tooling validates the **combined rendered policy** to catch conflicts, duplicates, and ordering interactions.
 
-## 4. Kiến trúc GitOps/Configuration-as-Code căn bản
+## 4. Core GitOps / Configuration-as-Code Architecture
 
 ~~~mermaid
 flowchart TD
-    R[Business/network owner yêu cầu thay đổi] --> PR[Git branch + pull request]
-    PR --> V[Lint, schema, security policy và diff]
-    V --> A{Review + phê duyệt hợp lệ?}
-    A -->|Không| X[Sửa yêu cầu hoặc từ chối]
-    A -->|Có| M[Merge vào protected branch]
-    M --> B[Render cấu hình với inventory được tin cậy]
+    R[Business/network owner requests change] --> PR[Git branch + pull request]
+    PR --> V[Lint, schema, security policy, and diff]
+    V --> A{Valid review + approval?}
+    A -->|No| X[Revise request or reject]
+    A -->|Yes| M[Merge into protected branch]
+    M --> B[Render config using trusted inventory]
     B --> S[Staging / canary / policy simulation]
-    S --> D{Đạt test và change gate?}
-    D -->|Không| X
-    D -->|Có| P[Deploy bằng danh tính ít quyền]
-    P --> O[Readback effective config + traffic test]
-    O --> C{Đúng trạng thái và không tác động?}
-    C -->|Có| E[Lưu deployment evidence + monitor drift]
-    C -->|Không| RB[Dừng / rollback có kiểm soát]
+    S --> D{Tests and change gate pass?}
+    D -->|No| X
+    D -->|Yes| P[Deploy with least-privilege identity]
+    P --> O[Read back effective config + traffic tests]
+    O --> C{Expected state and zero unintended impact?}
+    C -->|Yes| E[Archive deployment evidence + monitor drift]
+    C -->|No| RB[Halt / controlled rollback]
     RB --> E
 ~~~
 
-Đây là workflow tham khảo; **GitOps** nhấn mạnh quản lý trạng thái mong muốn bằng Git và quá trình reconcile của hệ thống. Không phải mọi thiết bị mạng hỗ trợ transaction hoặc reconciliation an toàn như Kubernetes. Với CLI network appliances, một số thao tác chỉ có thể thực hiện **theo lệnh và trình tự phụ thuộc**, nên phải lập kế hoạch thay đổi, kiểm thử và rollback riêng.
+This is a reference workflow; **GitOps** emphasizes managing desired state in Git with automated reconciliation. Not every network appliance supports Kubernetes-style atomic transactions or safe reconciliation. For CLI-driven appliances, certain changes execute only as **ordered, dependency-sensitive commands**, requiring dedicated change plans, testing, and rollback procedures.
 
-### 4.1. Những thành phần và trách nhiệm
+### 4.1. Components and Least-Privilege Boundaries
 
-| Thành phần | Vai trò | Quyền phải giới hạn |
-| --- | --- | --- |
-| Git repository | Source of truth cho nội dung đã phê duyệt | Merge/delete/tag và visibility có kiểm soát |
-| Inventory/IPAM/CMDB | Asset ID, site, zone, role, version, owner | Chỉ nguồn dữ liệu được xác minh mới được render |
-| Secret manager/PKI | Credential và certificate material | Không đưa khóa vào repository/log |
-| CI validation | Kiểm tra syntax, schema, policy, diff, threat checks | Không cần quyền sửa production |
-| CD/reconciler | Áp policy đã phê duyệt tới đúng tài sản | Scope theo environment/asset, có audit |
-| Device/network API | Nơi áp và kiểm chứng cấu hình | Read/commit/rollback tùy chức năng và phê duyệt |
-| Telemetry/monitoring | Đo allow/deny, lỗi kết nối, drift, health | Quyền chỉ đọc và bảo vệ log |
-| Backup repository | Lưu recovery point, dữ liệu thiết bị thực | Tách khỏi Git và tài khoản có quyền xóa production |
+| Component | Role | Privileges to Restrict |
+|---|---|---|
+| Git repository | Source of truth for approved definitions | Control merge/delete/tag and read visibility |
+| Inventory/IPAM/CMDB | Asset ID, site, zone, role, version, owner | Render only from verified data sources |
+| Secret manager/PKI | Credentials and certificate material | Keep raw keys out of repos and logs |
+| CI validation | Checks syntax, schema, policy, diff, threat rules | Needs zero write access to production |
+| CD/reconciler | Applies approved policies to target assets | Scoped by environment/asset with audit logs |
+| Device/network API | Enforces and verifies configurations | Read/commit/rollback per role and approval |
+| Telemetry/monitoring | Measures allow/deny, connection errors, drift, health | Read-only access and log tamper protection |
+| Backup repository | Stores recovery points and full device data | Isolated from Git and production delete rights |
 
-**Một pipeline đủ quyền sửa mọi firewall, VPN, DNS và cloud IAM** trở thành mục tiêu tấn công cực kỳ nhạy cảm. Thiết kế hệ thống automation phải có blast radius thấp hơn hoặc ít nhất được kiểm soát chặt chẽ bằng ranh giới trust, danh tính và audit.
+**A single pipeline authorized to modify every firewall, VPN, DNS server, and cloud IAM role** is a prime high-value target. Bound automation blast radius using strict trust boundaries, scoped identities, and auditing.
 
-## 5. Tổ chức repository và phân tách môi trường
+## 5. Repository Structure and Environment Isolation
 
-Ví dụ cây thư mục mang tính kiến trúc, không phải chuẩn bắt buộc:
+This directory tree is an architectural illustration, not a rigid standard:
 
 ~~~text
 network-config/
@@ -146,154 +146,154 @@ network-config/
   .gitignore
 ~~~
 
-**Không lưu private key, PSK, secret plaintext, cloud access token hoặc raw backup có mật khẩu trong cây này.** Những giá trị cần thiết khi render/deploy được tham chiếu bằng ID tới kho secrets có phân quyền. Các tên và cấu trúc thư mục có thể khác tùy team, vendor và hệ thống quản lý thay đổi.
+**Never store private keys, PSKs, plaintext secrets, cloud access tokens, or raw password-bearing backups in this tree.** Reference secrets needed during rendering or deployment via IDs pointing to an access-controlled secret vault. Naming and layout vary by team, vendor, and change tooling.
 
-### 5.1. Mô hình repository
+### 5.1. Repository Topology Models
 
-- **Monorepo:** thuận tiện kiểm soát shared policy, cross-service changes và test tổng thể; cần bảo vệ phạm vi CODEOWNERS và quyền truy cập.
-- **Repo theo domain/site/đội:** giới hạn blast radius và phân quyền; cần cơ chế xử lý phụ thuộc liên repo.
-- **Repo chính sách và repo triển khai riêng:** giảm quyền của nhóm review policy và runner triển khai; cần ánh xạ chính xác artifact được duyệt.
+- **Monorepo:** simplifies shared policies, cross-service changes, and holistic testing; requires strict CODEOWNERS and access scoping.
+- **Per-domain/site/team repos:** limits blast radius and isolates permissions; requires managing cross-repo dependencies.
+- **Separate policy and deployment repos:** separates policy reviewers from deployment runner privileges; requires strict artifact provenance mapping.
 
-Không chọn theo sở thích Git đơn thuần. Chọn theo **ranh giới ownership, sự phụ thuộc và yêu cầu audit**, rồi kiểm chứng mô hình quyền trên server Git và CI/CD.
+Choose based on **ownership boundaries, dependencies, and audit requirements** rather than personal Git preference, then verify permissions across both the Git server and CI/CD platform.
 
-### 5.2. Định danh môi trường
+### 5.2. Environment Isolation
 
-Tách staging và production bằng **cả cấu trúc repository lẫn danh tính/credential của pipeline**. Một đường dẫn tên staging không ngăn script có quyền production áp nhầm tài nguyên. Mỗi environment nên có:
+Separate staging and production using **both repository structure and pipeline identities/credentials**. A folder named `staging` will not stop a script holding production credentials from modifying live devices. Each environment needs:
 
-- Account/tenant/project được phép.
-- Asset IDs rõ ràng.
-- Protected branch/environment approval.
-- Credential giới hạn đúng tài sản/operation.
-- Khác biệt về change window, test gates và rollback.
+- Explicit permitted accounts/tenants/projects.
+- Distinct asset IDs.
+- Protected branch/environment approval gates.
+- Credentials scoped solely to that environment's assets and operations.
+- Separate change windows, test gates, and rollback procedures.
 
-## 6. Bảo vệ secrets, thông tin nhạy cảm và lịch sử Git
+## 6. Protecting Secrets, Sensitive Info, and Git History
 
-Một file cấu hình thiết bị có thể chứa hostname, subnet nội bộ, access rule, SNMP community, password hash, private key, pre-shared key VPN, API token hoặc certificate material. **Private Git repository vẫn có thể bị lộ** qua clone, backup của developer, CI artifacts, fork, package cache hoặc token bị chiếm.
+Device config files may reveal hostnames, internal subnets, access rules, SNMP communities, password hashes, private keys, VPN PSKs, API tokens, or certificate material. **Even a private Git repository can leak** via clones, developer laptops, CI artifacts, forks, caches, or compromised tokens.
 
-### 6.1. Quy tắc dữ liệu
+### 6.1. Data Handling Rules
 
-| Loại dữ liệu | Khuyến nghị | Vì sao |
-| --- | --- | --- |
-| Policy/rule không có secret | Có thể version control sau phân loại quyền đọc | Giúp review và diff |
-| Template và tham chiếu secret | Commit ID/URI tham chiếu, không commit giá trị bí mật | Tách quyền đọc policy và quyền decrypt |
-| Private key, VPN PSK, service token | Dùng secret manager, PKI hoặc kho mã hóa chuyên biệt | Rotation, audit, truy cập hạn chế |
-| Raw running config có secret | Backup mã hóa riêng, kiểm soát truy cập | Dùng để restore, không phát tán qua Git |
-| Config diff có secret | Redact bản báo cáo, giữ bản gốc ở kho hạn chế | Tránh lộ qua PR, review bot, log |
-| IaC plan/state | Hạn chế quyền và mã hóa; state có thể chứa secret | Không coi plan/state là file vô hại |
+| Data Type | Recommendation | Rationale |
+|---|---|---|
+| Secret-free policies/rules | Version control under scoped read access | Enables clean diffs and review |
+| Templates and secret references | Commit reference IDs/URIs, never secret values | Separates policy reading from secret decryption |
+| Private keys, VPN PSKs, service tokens | Store in secret manager, PKI, or dedicated encrypted vault | Enables rotation, auditing, restricted access |
+| Raw running configs with secrets | Dedicated encrypted, access-controlled backups | Used for restore, not distributed via Git |
+| Config diffs containing secrets | Redact reports; keep originals in restricted storage | Prevents leakage in PRs, bots, and logs |
+| IaC plans/state | Restrict access and encrypt; state may hold secrets | Never treat plans/state as harmless text |
 
-Các giải pháp như **SOPS với KMS**, sealed secrets hoặc encryption-at-rest có thể phù hợp trong bối cảnh riêng nhưng **không tự thay thế quản trị khóa, IAM, audit và rotation**. Phải hiểu ai có quyền decrypt, việc thu hồi quyền ảnh hưởng các bản cũ ra sao và liệu secret có bị lộ ở bước render/log hay không.
+Tools like **SOPS with KMS**, sealed secrets, or encryption-at-rest help in specific setups, yet **do not replace key governance, IAM, auditing, and rotation**. Understand who holds decryption rights, how revoking access affects old commits, and whether secrets leak during rendering or logging.
 
-### 6.2. Git ignore không xóa lịch sử
+### 6.2. `.gitignore` Does Not Erase History
 
-**.gitignore chỉ ngăn file chưa được track được thêm theo cách thông thường**, không xóa dữ liệu đã commit. Nếu secret vô tình được commit:
+**`.gitignore` only prevents untracked files from being added normally**; it does not scrub committed data. If a secret is accidentally committed:
 
-1. Ngừng chia sẻ/triển khai artifact chứa secret theo quy trình ứng phó.
-2. **Rotate hoặc revoke secret**; không chỉ xóa một commit rồi coi là an toàn.
-3. Đánh giá các bản clone, CI logs/artifacts, fork và những nơi có thể đã nhân bản secret.
-4. Xử lý lịch sử Git theo quy trình và quyền hạn của tổ chức, phối hợp với những người đang dùng repository.
-5. Ghi nhận sự cố và thêm secret scanning, review để tránh tái diễn.
+1. Halt distribution/deployment of artifacts holding the secret per incident procedures.
+2. **Rotate or revoke the secret**; never delete one commit and declare it safe.
+3. Audit clones, CI logs/artifacts, forks, and caches where the secret may have replicated.
+4. Scrub Git history per organizational procedure and authority in coordination with repo users.
+5. Log the incident and add secret scanning and review checks to prevent recurrence.
 
-Không đưa secret thật vào ví dụ bài học hoặc commit “tạm rồi xóa”. **Git history, caches và mirrors có thể còn bản cũ**.
+Never commit real secrets into instructional examples or “temporarily before deleting.” **Git history, caches, and mirrors retain prior objects.**
 
-### 6.3. Bảo vệ máy và danh tính làm việc
+### 6.3. Securing Workstations and Identities
 
-Bật MFA/SSO và branch protection cho kho; review quyền repository định kỳ; không cho phép force-push vào nhánh triển khai trừ quy trình được kiểm soát. Git commit ký số hoặc artifact được ký giúp xác minh nguồn/byte khi hệ thống khóa đáng tin, **không chứng minh cấu hình đã an toàn hoặc review đầy đủ**.
+Enable MFA/SSO and branch protections; review repo access periodically; prohibit force-pushes on deployment branches outside controlled procedures. Signed Git commits or signed artifacts help verify byte provenance when key infrastructure is trusted, yet **do not prove a configuration is secure or adequately reviewed**.
 
-CI runner nên có quyền mạng tối thiểu, tách build/test khỏi deploy, cấp token ngắn hạn khi có thể và không lộ credential vào output. Tránh chạy mã từ pull request không tin cậy trên runner có production secrets.
+CI runners should hold minimal network privileges, separate build/test from deployment, use short-lived tokens where possible, and mask credentials from outputs. Never run untrusted pull-request code on runners carrying production secrets.
 
-## 7. Workflow pull request và kiểm soát thay đổi
+## 7. Pull Request Workflow and Change Control
 
-Một thay đổi production nên có mô tả:
+A production change PR should state:
 
-1. **Vì sao?** Ticket, incident hoặc yêu cầu nghiệp vụ.
-2. **Cái gì?** Policy, asset, zone, port, protocol và environment.
-3. **Ai?** Người đề xuất, owner, người phê duyệt, người triển khai.
-4. **Tác động?** Traffic hiện hữu, nhóm người dùng, hệ thống phụ thuộc, đường đi về.
-5. **Kiểm thử?** Positive, negative, failure path và kiểm tra cấu hình.
-6. **Khôi phục?** Pre-change backup, version trước, thời gian rollback và quyền truy cập recovery.
-7. **Quan sát?** Những log/metric chứng minh thay đổi không phá vỡ dịch vụ.
+1. **Why?** Ticket, incident, or business requirement.
+2. **What?** Policy, assets, zones, ports, protocols, and environment.
+3. **Who?** Requester, owner, approvers, implementer.
+4. **Impact?** Existing traffic, user groups, dependencies, return paths.
+5. **Testing?** Positive, negative, failure-path, and config validation tests.
+6. **Recovery?** Pre-change backup, prior revision, rollback duration, and recovery access.
+7. **Observability?** Logs/metrics proving the change preserved service health.
 
-### 7.1. Ma trận trách nhiệm
+### 7.1. Responsibility Matrix
 
-| Vai trò | Quyền và nhiệm vụ |
-| --- | --- |
-| Requester / service owner | Xác nhận nhu cầu và phạm vi luồng nghiệp vụ |
-| Network engineer | Soạn cấu hình, đánh giá topology/NAT/routing |
-| Security reviewer | Kiểm tra least privilege, boundary, audit và rủi ro |
-| Change approver | Quyết định được triển khai trong cửa sổ nào |
-| Pipeline identity | Render/apply đúng artifact tới đúng tài sản |
-| NOC/SRE/on-call | Theo dõi tác động, quyết định dừng/rollback |
-| Auditor | Truy xuất version, approval, deployment và readback |
+| Role | Privileges and Duties |
+|---|---|
+| Requester / service owner | Confirms business need and flow scope |
+| Network engineer | Authors config, analyzes topology/NAT/routing |
+| Security reviewer | Checks least privilege, boundaries, auditing, and risk |
+| Change approver | Authorizes deployment within a specific window |
+| Pipeline identity | Renders/applies exact artifact to exact assets |
+| NOC/SRE/on-call | Watches impact, triggers halt/rollback |
+| Auditor | Traces version, approval, deployment, and readback |
 
-Áp dụng **separation of duties** khi mức rủi ro yêu cầu: người tạo thay đổi không nên tự bypass mọi review, tự cấp quyền và xóa audit. Không nhất thiết mọi thay đổi lab phải qua cùng quy trình production; lựa chọn dựa trên mức độ nhạy cảm.
+Enforce **separation of duties** commensurate with risk: change authors must not bypass reviews, grant themselves privileges, and alter audits. Lab changes need not follow the full production process; tailor gates to asset sensitivity.
 
-### 7.2. Pull request cần hiển thị semantic diff
+### 7.2. Pull Requests Need Semantic Diffs
 
-Text diff thông thường hữu ích nhưng chưa đủ cho thiết bị có rule order, object references hoặc implicit defaults. Một PR tốt nên cho biết:
+Raw text diffs help yet fall short for rule-ordered appliances, object references, or implicit defaults. A solid PR surfaces:
 
-- Rule nào được thêm, sửa, xóa; vị trí và độ ưu tiên.
-- Source/destination zones, subnet/CIDR, protocol/port và action.
-- Có mở rộng từ một host sang cả subnet hoặc **any-to-any** không.
-- Có thay NAT, route, DNS, VPN, logging, IDS/IPS hay management access không.
-- Rendered config có khác dự kiến; có tác động lên IPv6/UDP/QUIC không.
-- Số lượng flow được thêm quyền, danh tính và thời gian exception.
+- Which rules were added, modified, or deleted; positions and priorities.
+- Source/destination zones, subnets/CIDRs, protocols/ports, and actions.
+- Whether scope widened from a single host to a whole subnet or **any-to-any**.
+- Whether NAT, routing, DNS, VPN, logging, IDS/IPS, or management access changed.
+- Whether rendered config matches expectations and how IPv6/UDP/QUIC are affected.
+- Newly permitted flow counts, identities, and exception expirations.
 
-Một thay đổi YAML chỉ một dòng vẫn có thể thay đổi hàng nghìn rule được render. Review phải bao gồm cả **đầu ra cuối** và những người chịu trách nhiệm ở tài sản bị ảnh hưởng.
+A one-line YAML edit can expand thousands of rendered rules. Reviews must inspect **final rendered outputs** alongside owners of impacted assets.
 
-## 8. Thực hành Git cơ bản cho một thay đổi cấu hình
+## 8. Basic Git Practice for a Configuration Change
 
-Ví dụ sau **chỉ làm trên repository thử nghiệm đã được cấp quyền**, không tự áp cấu hình vào thiết bị. Giả sử thư mục đang là một Git repository có branch chính là **main** và file policy đã có:
+The commands below apply **strictly to an authorized test repository**, never pushing straight to live devices. Assume the directory is a Git repository with main branch **main** and an existing policy file:
 
 ~~~bash
-# Kiểm tra nhánh hiện tại và file bị thay đổi.
+# Check current branch and modified files.
 git status
 git branch --show-current
 
-# Đồng bộ nhánh làm việc theo quy trình của đội.
+# Sync working branch per team workflow.
 git switch main
 git pull --ff-only
 
-# Tạo nhánh cho một thay đổi đã được duyệt.
+# Create a branch for an approved change.
 git switch -c change/segmentation-payment-042
 
-# Chỉ xem phần khác biệt và kiểm tra format trước khi commit.
+# Inspect only the policy diff and whitespace checks before committing.
 git diff -- policies/production/segmentation.yml
 git diff --check
 
-# Chỉ stage file policy đã kiểm tra không chứa secret.
+# Stage only the verified policy file free of secrets.
 git add -- policies/production/segmentation.yml
 git diff --cached
 
-# Ghi lại lý do với mã change ticket.
+# Record rationale with the change ticket ID.
 git commit -m "CHG-042: limit payment ingress to approved source"
 
-# Publish nhánh vào remote theo quyền được cấp;
-# mở pull request và review, KHÔNG push thẳng production.
+# Publish branch to remote per permissions;
+# open a pull request for review—DO NOT push straight to production.
 git push -u origin change/segmentation-payment-042
 ~~~
 
-Trong ví dụ, kỹ sư phải **chỉnh file policy có chủ đích trước khi chạy git add**; lệnh trên không tự tạo hay sửa rule nào. Các hệ thống Git có thể dùng tên nhánh khác hoặc quy trình GitOps khác.
+In this example, the engineer must **deliberately edit the policy file before `git add`**; these commands do not generate or alter rules themselves. Teams may use different branch names or GitOps flows.
 
-Lệnh **git diff --check** chủ yếu phát hiện lỗi whitespace, không xác nhận semantics của firewall rule. **Git commit** tạo một lịch sử thay đổi, chưa chạy kiểm thử kết nối, chưa deploy và chưa khôi phục thứ gì.
+`git diff --check` catches whitespace errors rather than validating firewall semantics. `git commit` records local history—it does not test connectivity, deploy, or restore anything.
 
-### 8.1. Đọc lịch sử và xác định phiên bản
+### 8.1. Reading History and Inspecting Revisions
 
 ~~~bash
-# Xem lịch sử đã có của đúng file.
+# View commit history for the specific file.
 git log --oneline -- policies/production/segmentation.yml
 
-# So phần thay đổi giữa hai revision đã chọn.
-git diff <revision-truoc> <revision-sau> -- policies/production/segmentation.yml
+# Compare changes between two selected revisions.
+git diff <prior-revision> <next-revision> -- policies/production/segmentation.yml
 
-# Xem nội dung chính xác tại một revision (không triển khai).
+# View exact contents at a specific revision (read-only, no deployment).
 git show <revision>:policies/production/segmentation.yml
 ~~~
 
-Các chuỗi **revision-truoc, revision-sau, revision** là ký hiệu placeholder; thay bằng commit/tag được xác minh trước khi chạy. Khi xử lý phiên bản chứa thông tin nhạy cảm, hạn chế nơi xuất nội dung và quyền truy cập.
+`<prior-revision>`, `<next-revision>`, and `<revision>` are placeholders; substitute verified commit hashes or tags before running. When viewing revisions holding sensitive topology details, restrict output storage and access.
 
-## 9. Ví dụ policy theo luồng: giảm quyền thay vì mở cổng hàng loạt
+## 9. Flow-Based Policy Example: Shrinking Privilege Instead of Opening Blanket Ports
 
-Giả sử vùng **APP** chỉ được gọi **Payment API** qua TCP/8443; **GUEST** không được gọi trực tiếp; Payment service là thành phần duy nhất được truy cập Payment DB. Ví dụ dưới đây là **schema chính sách minh họa do tổ chức định nghĩa, không phải YAML được một firewall bất kỳ chấp nhận**:
+Suppose the **APP** zone may call **Payment API** only on TCP/8443; **GUEST** has no direct access; and Payment service alone can reach Payment DB. The YAML below uses an **illustrative organization-defined schema, not syntax accepted directly by any vendor firewall**:
 
 ~~~yaml
 policy_id: payment-segmentation
@@ -326,51 +326,51 @@ rules:
     log: true
 ~~~
 
-**Cần làm rõ khi triển khai thật:**
+**Clarifications for real implementations:**
 
-- Các giá trị **service** phải ánh xạ tới tài sản/workload identity hoặc địa chỉ đáng tin, không tự lấy từ input người dùng.
-- Kiểm tra **default deny** được engine hỗ trợ như mong đợi; thứ tự rule, statefulness, NAT và chiều reply có ý nghĩa.
-- Đánh giá dependencies như DNS, NTP, identity, health check, telemetry và management plane.
-- Nếu môi trường có IPv6 hoặc UDP/QUIC, phải có policy phù hợp, không mặc định rằng TCP/IPv4 bao phủ toàn bộ.
-- Cổng chỉ là ví dụ; yêu cầu thực tế có thể sử dụng các cổng khác.
+- `service` values must resolve to trusted asset/workload identities or addresses, never raw user inputs.
+- Verify **default deny** behaves as intended in the target engine; rule order, statefulness, NAT, and return paths matter.
+- Account for dependencies: DNS, NTP, identity, health checks, telemetry, and management planes.
+- If IPv6 or UDP/QUIC is active, define matching policies instead of assuming TCP/IPv4 covers everything.
+- Ports are illustrative; real services may use different ports.
 
-**Đặt policy cạnh test cases** giúp reviewer biết cấu hình kỳ vọng ngăn điều gì, thay vì chỉ nhìn một dòng **action: deny**.
+**Pairing policies with test cases** shows reviewers what the config is expected to prevent rather than reading `action: deny` in a vacuum.
 
-### 9.1. Ma trận kiểm thử policy
+### 9.1. Policy Verification Matrix
 
-| Mã test | Nguồn → đích | Kỳ vọng | Bằng chứng |
-| --- | --- | --- | --- |
+| Test ID | Source → Destination | Expectation | Evidence |
+|---|---|---|---|
 | T01 | Order service → Payment API TCP/8443 | Allow | Access log + firewall/CNI flow |
-| T02 | Guest → Payment API TCP/8443 | Deny | Firewall deny + kiểm thử từ guest zone |
-| T03 | Order service → Payment DB TCP/5432 | Deny | Firewall/NetworkPolicy và database audit |
+| T02 | Guest → Payment API TCP/8443 | Deny | Firewall deny + test from guest zone |
+| T03 | Order service → Payment DB TCP/5432 | Deny | Firewall/NetworkPolicy and database audit |
 | T04 | Payment service → Payment DB TCP/5432 | Allow | DB connection + principal audit |
-| T05 | Workload ngoài allowlist → Payment service | Deny | Policy/flow log |
-| T06 | Admin đã xác thực → management plane | Chỉ quyền được phê duyệt | PAM/AAA audit |
-| T07 | DNS/telemetry dependencies | Đúng như kiến trúc | Resolver/syslog metrics |
-| T08 | Failover hoặc route bất đối xứng (lab) | Không tạo bypass | Route/session logs |
+| T05 | Non-allowlisted workload → Payment service | Deny | Policy/flow log |
+| T06 | Authenticated admin → management plane | Approved permissions only | PAM/AAA audit |
+| T07 | DNS/telemetry dependencies | Matches architecture | Resolver/syslog metrics |
+| T08 | Failover or asymmetric route (lab) | Creates no bypass | Route/session logs |
 
-**Chỉ thử nghiệm trên hệ thống có quyền kiểm tra.** Một phép thử kết nối thành công tới TCP/8443 chưa chứng minh ứng dụng đã xử lý request đúng hoặc người gọi có quyền nghiệp vụ; authn/authz còn phải được kiểm tra ở lớp phù hợp.
+**Test only on authorized systems.** A passing TCP/8443 connection does not prove the app handled the request or enforced caller permissions; check authentication and authorization at the application layer too.
 
-## 10. Tự động hóa CI: kiểm tra cấu hình trước khi merge
+## 10. CI Automation: Pre-Merge Validation Gates
 
-Một pipeline kiểm tra nên chạy từ rẻ và ít tác động đến đắt và phụ thuộc môi trường:
+Run cheap, non-invasive checks before expensive, environment-dependent gates:
 
-| Cổng kiểm soát | Ví dụ kiểm tra | Nếu thất bại |
-| --- | --- | --- |
-| Syntax/format | YAML/JSON parse, schema, naming, whitespace | Chặn merge, trả lỗi rõ |
-| Inventory references | Asset/zone/service có tồn tại, owner hợp lệ | Chặn rule mồ côi hoặc sai môi trường |
-| Secret scanning | Tìm token/private key/PSK/credential mẫu | Chặn và kích hoạt xử lý secret nếu có thật |
-| Least privilege | Không có any-to-any, cổng quản trị mở sai zone, exception hết hạn | Chặn hoặc yêu cầu phê duyệt có căn cứ |
-| Semantic diff | Rule order, NAT, route, DNS, security group, identity | Người review nhận được tác động |
-| Render/compile | Template có tạo cấu hình đúng vendor/version không | Không deploy |
-| Policy test | Positive, negative, conflict, default deny | Chặn merge hoặc deploy |
-| Simulation/lab | Test traffic và protocol behavior tại staging | Không triển khai production |
-| Drift/preflight | Thiết bị hiện tại có khác baseline hoặc policy đang thay đổi không | Dừng để điều tra và reconcile |
-| Approval | Owner/security/change gate đã duyệt | Không cho production job chạy |
+| Control Gate | Example Check | On Failure |
+|---|---|---|
+| Syntax/format | YAML/JSON parse, schema, naming, whitespace | Block merge with clear error |
+| Inventory references | Assets/zones/services exist; valid owners | Block orphan rules or cross-env typos |
+| Secret scanning | Detect tokens, private keys, PSKs, credential patterns | Block and trigger secret incident handling if real |
+| Least privilege | No `any-to-any`, exposed admin ports in wrong zones, expired exceptions | Block or require justified approval |
+| Semantic diff | Rule order, NAT, routing, DNS, security groups, identities | Surface impact to reviewers |
+| Render/compile | Templates build valid vendor/version output | Do not deploy |
+| Policy tests | Positive, negative, conflict, default deny checks | Block merge or deploy |
+| Simulation/lab | Traffic and protocol tests in staging | Halt production rollout |
+| Drift/preflight | Live device diverges from baseline or concurrent change underway | Pause to investigate and reconcile |
+| Approval | Owner/security/change gates signed off | Prevent production job execution |
 
-**Không chạy code từ pull request không tin cậy với credential production.** Một workflow CI thực thi script trong repo có thể bị sửa để in token, gửi dữ liệu ra ngoài hoặc thay artifact build. Tách **untrusted validation** khỏi **trusted deployment**, cố định dependency version, giới hạn network egress và yêu cầu artifact provenance.
+**Never run untrusted pull-request code with production credentials.** A CI workflow executing scripts from a repo could be edited in a PR to dump tokens, exfiltrate data, or tamper with build outputs. Separate **untrusted validation** from **trusted deployment**, pin dependency versions, restrict egress, and enforce artifact provenance.
 
-### 10.1. Ví dụ logic kiểm tra rule (pseudocode)
+### 10.1. Example Rule-Validation Logic (Pseudocode)
 
 ~~~text
 input: approved_policy, inventory, expected_matrix
@@ -391,326 +391,326 @@ assert tests for forbidden flows pass
 produce sanitized diff + test report for human review
 ~~~
 
-Đây là **pseudocode mô tả quy trình**, không phải trình thông dịch để copy và chạy. Các rule mang tính nghiệp vụ như “không mở SSH từ GUEST” phải được định nghĩa thành điều kiện kiểm thử cụ thể và được kiểm tra trên **effective policy**, không chỉ source YAML.
+This is **process pseudocode**, not an executable interpreter. Business rules like “never allow SSH from GUEST” must become explicit tests evaluated against **effective policy**, not merely source YAML.
 
-## 11. Triển khai cấu hình an toàn: chỉ merge chưa đủ
+## 11. Safe Configuration Deployment: Merging Is Not Enough
 
-Một deployment cần liên kết chính xác **Git commit → rendered artifact → thiết bị/đích → trạng thái thực tế**.
+A deployment must link **Git commit → rendered artifact → target devices → live state**.
 
-### 11.1. Trước khi áp
+### 11.1. Pre-Apply
 
-1. Chốt artifact hash, commit ID, change ticket, target asset IDs và environment.
-2. Đọc lại active/saved configuration, kiểm tra không có drift chưa được xử lý.
-3. Lưu recovery point hợp lệ và bảo đảm có kênh quản trị dự phòng.
-4. Kiểm tra nguồn điện, HA/failover, route, security policy, khả năng truy cập NTP/DNS/AAA.
-5. Thông báo NOC/SOC và owner; thiết lập metrics và **stop conditions**.
-6. Nếu thiết bị hỗ trợ candidate/transaction, dùng cơ chế validate/commit-confirmed hoặc rollback native **đúng theo vendor**.
+1. Lock artifact hash, commit ID, change ticket, target asset IDs, and environment.
+2. Read back active/saved configs to ensure no unresolved drift exists.
+3. Capture a valid recovery point and confirm out-of-band management access.
+4. Check power, HA/failover health, routing, security policies, and NTP/DNS/AAA reachability.
+5. Notify NOC/SOC and owners; define metrics and **stop conditions**.
+6. Where devices support candidate/transactional commits, use vendor-native validation, commit-confirmed, or rollback features.
 
-Không giả định mọi appliance hỗ trợ atomic commit hoặc commit-confirmed. Một lệnh thay management ACL có thể khiến mất kết nối trước khi kịp apply lệnh sửa tiếp theo.
+Never assume every appliance supports atomic commits or `commit-confirmed`. A management ACL edit can drop your SSH session before the next corrective command arrives.
 
-### 11.2. Khi áp
+### 11.2. During Apply
 
-**Ưu tiên canary, từng site hoặc từng nhóm tài sản nhỏ**, không đẩy đồng thời toàn bộ cấu hình nhạy cảm. Nếu hệ thống cần nhiều bước, xác định thứ tự không làm mất DNS, identity, route, management hoặc quan hệ HA. Bảo đảm pipeline biết mình đang áp **đúng revision** đã được phê duyệt; không dựng lại cấu hình bằng dependency chưa khóa sau khi approval.
+**Prefer canary rollouts, site-by-site, or small asset batches** rather than pushing sensitive configs everywhere simultaneously. For multi-step changes, order commands so DNS, identity, routing, management, and HA sync stay intact. Ensure the pipeline deploys the **exact approved revision**—never re-resolve unpinned dependencies after approval.
 
-### 11.3. Sau khi áp
+### 11.3. Post-Apply
 
-Read back **running/effective state** bằng cách phù hợp nhà cung cấp; so với cấu hình được render và ghi lý do nếu có chênh lệch hợp lệ. Kiểm tra các luồng:
+Read back **running/effective state** via vendor-appropriate methods; compare against rendered output and document any legitimate variance. Verify flows:
 
-- **Positive tests:** traffic được phép vẫn hoạt động.
-- **Negative tests:** traffic phải chặn vẫn bị chặn.
-- **Operational tests:** DNS, VPN, syslog, NTP, quản trị và HA còn khỏe.
-- **Failure-path tests:** failover, return path và tunnel khi thuộc phạm vi kiểm thử.
+- **Positive tests:** permitted traffic works.
+- **Negative tests:** blocked traffic remains blocked.
+- **Operational tests:** DNS, VPN, syslog, NTP, management, and HA stay healthy.
+- **Failure-path tests:** failover, return paths, and tunnels where in test scope.
 
-Lưu deployment ID, policy version, timestamp UTC, người phê duyệt, status, log ref và kết quả kiểm chứng. **Pipeline trả success không chứng minh end-to-end behavior**.
+Archive deployment ID, policy version, UTC timestamp, approvers, status, log references, and verification results. **Pipeline success does not prove end-to-end behavior.**
 
-## 12. Drift detection: phát hiện cấu hình ngoài luồng
+## 12. Drift Detection: Catching Out-of-Band Changes
 
-**Configuration drift** là sai khác giữa trạng thái mong muốn được quản trị và trạng thái thực đang áp dụng. Drift có thể do thao tác thủ công, automation khác, firmware update, controller tự sửa, thay đổi hạ tầng cloud hoặc ứng cứu khẩn cấp.
+**Configuration drift** is divergence between governed desired state and live enforced state. Drift stems from manual edits, competing automation, firmware updates, self-modifying controllers, cloud changes, or emergency fixes.
 
-### 12.1. Cách phát hiện
+### 12.1. Detection Flow
 
 ~~~mermaid
 flowchart LR
-    G[Git desired config] --> R[Render theo inventory và secrets refs]
-    R --> N[Normalize config để so sánh]
-    D[Device effective config readback] --> N2[Normalize theo vendor]
+    G[Git desired config] --> R[Render with inventory and secret refs]
+    R --> N[Normalize config for comparison]
+    D[Device effective config readback] --> N2[Vendor-aware normalization]
     N --> CMP[Semantic comparison]
     N2 --> CMP
-    CMP --> Q{Có khác biệt đáng kể?}
-    Q -->|Không| OK[Đã đồng bộ theo phạm vi kiểm tra]
-    Q -->|Có| C[Alert, owner review và change lookup]
-    C --> E{Thay đổi hợp lệ?}
-    E -->|Có| A[Cập nhật Git qua review]
-    E -->|Không rõ / nguy hiểm| I[Điều tra, bảo toàn chứng cứ]
+    CMP --> Q{Significant difference?}
+    Q -->|No| OK[In sync within checked scope]
+    Q -->|Yes| C[Alert, owner review, and change lookup]
+    C --> E{Valid authorized change?}
+    E -->|Yes| A[Update Git via review]
+    E -->|Unclear / dangerous| I[Investigate and preserve evidence]
 ~~~
 
-**Không tự động ghi đè mọi drift ngay lập tức.** Một emergency fix có thể đang giữ production hoạt động; reconcile mù quáng có thể làm tái phát sự cố. Trước khi sửa cần xác định thay đổi có owner, ticket, nguyên nhân và mức ảnh hưởng.
+**Never blindly overwrite every detected drift immediately.** An emergency hotfix might be keeping production alive; blind reconciliation could re-trigger the outage. Before remediating, determine the owner, ticket, cause, and blast radius.
 
-### 12.2. Phân biệt drift thật với nhiễu
+### 12.2. Separating True Drift from Noise
 
-Một số thiết bị tự thêm timestamp, counters, dynamic routes, line order, default values hoặc session IDs. So sánh text thô dễ báo sai. Nên dùng parser/vendor API hoặc **semantic diff** hiểu cú pháp, thứ tự và reference.
+Devices insert dynamic timestamps, counters, dynamic routes, line ordering, defaults, or session IDs. Raw text diffs trigger noisy false positives. Use parsers, vendor APIs, or **semantic diffs** that understand syntax, ordering, and references.
 
-Các trường thay đổi động có thể được chuẩn hóa **trong bản sao phục vụ so sánh**, nhưng không nên sửa raw backup hoặc dữ liệu gốc. Đặc biệt **thứ tự firewall rule** không thể sắp xếp tùy ý, vì đổi thứ tự có thể đổi kết quả allow/deny.
+Dynamic fields can be normalized in **comparison copies**, never by altering raw backups. In particular, **firewall rule ordering** must never be sorted arbitrarily, because reordering changes allow/deny outcomes.
 
-### 12.3. Khi nào auto-remediate?
+### 12.3. When to Auto-Remediate?
 
-Chỉ cân nhắc tự động khôi phục drift khi:
+Consider automated drift remediation only when:
 
-- Chính sách và giới hạn tác động rõ ràng.
-- Có xác nhận không phải thay đổi khẩn cấp hợp lệ.
-- Đã kiểm tra phạm vi tài sản và bảo đảm không tạo outage.
-- Có canary, rollback và log chứng minh hành động.
-- Tổ chức chấp nhận rủi ro auto-remediation cho lớp cấu hình đó.
+- Policy and blast-radius limits are explicit.
+- Checks confirm the change is not a valid active emergency fix.
+- Asset scope is verified safe against causing outages.
+- Canary rollout, rollback, and audit logs exist.
+- The organization formally accepts auto-remediation risk for that config class.
 
-Với cấu hình có thể khóa management plane hoặc thay route diện rộng, mặc định nên **cảnh báo và yêu cầu review** thay vì auto-force.
+For settings that could lock out the management plane or shift wide routing, default to **alerting and human review** instead of auto-forcing overwrites.
 
-## 13. Rollback, restore và tình huống emergency
+## 13. Rollback, Restore, and Emergencies
 
-**Git revert** tạo một commit đảo thay đổi ở source; nó không tự khôi phục mọi packet path hoặc trạng thái thiết bị. **Device rollback** áp một phiên bản cấu hình cũ bằng cơ chế của platform. **Restore** là tái dựng thiết bị/dịch vụ từ bản backup, có thể cần firmware, license, certificate và secrets.
+**Git revert** creates a commit reversing source edits; it does not automatically restore packet paths or device state. **Device rollback** reloads a prior config revision via platform-native mechanisms. **Restore** rebuilds a device/service from backups, potentially requiring firmware, licenses, certificates, and secrets.
 
-| Cơ chế | Phù hợp khi | Điều cần kiểm chứng |
-| --- | --- | --- |
-| Git revert | Muốn thay lại desired config và đưa qua review/deploy | Có thay đổi mới khác phụ thuộc không? |
-| Native rollback/commit confirmed | Device hỗ trợ quay lại config trước theo transaction | Có giữ management và state phù hợp không? |
-| Redeploy last-known-good artifact | Cấu hình trước đã kiểm thử và phù hợp hạ tầng hiện tại | Secrets, policy, dependencies có còn hợp lệ? |
-| Backup restore | Thiết bị mất cấu hình/hỏng hoặc phải dựng lại | Model, firmware, license, PKI và restore test |
-| Manual emergency correction | Cần duy trì dịch vụ trong sự cố và automation không khả dụng | Có incident commander, audit, cập nhật Git sau |
+| Mechanism | Best Used When | What Must Be Verified |
+|---|---|---|
+| Git revert | Reversing desired config through standard review/deploy | Do newer changes depend on it? |
+| Native rollback / commit confirmed | Appliance supports transactional config rollback | Does management and session state remain intact? |
+| Redeploy last-known-good artifact | Previous config is tested and fits current infrastructure | Are secrets, policies, and dependencies still valid? |
+| Backup restore | Appliance lost config/failed and needs rebuild | Model, firmware, license, PKI, and restore test |
+| Manual emergency correction | Preserving service during incident when automation is down | Incident commander, audit trail, post-event Git sync |
 
-**Lỗi thường gặp:** muốn khôi phục connectivity nên quay lại một commit cũ nhưng commit ấy cũng xóa các rule đã được phê duyệt sau đó. Cần xem semantic diff, trạng thái live và ảnh hưởng chung, không dùng Git history như nút "Undo production" không có kiểm tra.
+**Common mistake:** restoring connectivity by rolling back to an older commit, inadvertently deleting unrelated rules approved afterward. Always inspect semantic diffs, live state, and cumulative impact rather than treating Git history as a blind “Undo production” button.
 
-### 13.1. Break-glass và đồng bộ sau sự cố
+### 13.1. Break-Glass and Post-Incident Reconciliation
 
-Khi pipeline/IdP/Git không khả dụng, tổ chức cần phương án quản trị khẩn cấp có MFA hoặc cơ chế break-glass được bảo vệ, giới hạn quyền, audit và phê duyệt phù hợp. Sau khi khôi phục:
+When pipelines, IdP, or Git are unavailable, organizations need MFA-protected emergency admin or audited, scoped, approved break-glass access. Post-recovery:
 
-1. Bảo toàn trạng thái và log sự cố.
-2. Xác nhận cấu hình khẩn cấp đang hiệu lực.
-3. So sánh với Git desired state và điều tra chênh lệch.
-4. Đưa thay đổi hợp lệ trở lại Git qua quy trình review.
-5. Thu hồi quyền khẩn cấp và kiểm tra lần deploy kế tiếp không đảo nhầm sửa lỗi.
+1. Preserve incident state and logs.
+2. Confirm the emergency config currently enforced.
+3. Diff against Git desired state and investigate discrepancies.
+4. Port valid changes back into Git through review.
+5. Revoke emergency access and ensure the next deploy does not accidentally revert the fix.
 
-Không nên che giấu emergency changes bằng cách sửa lịch sử Git hoặc xóa audit.
+Never hide emergency edits by rewriting Git history or purging audits.
 
-## 14. Tính toàn vẹn, provenance và audit trail
+## 14. Integrity, Provenance, and Audit Trails
 
-Để truy vết một rule production từ ý định đến thực thi, nên liên kết:
+To trace a production rule from intent to enforcement, link:
 
 ~~~text
 Requirement / Incident / Change ticket
        ↓
-Pull request, reviewers và decision
+Pull request, reviewers, and decision
        ↓
 Git commit + build/render artifact hash
        ↓
 CI policy/syntax/negative tests
        ↓
-Deployment ID, identity, asset IDs, timestamp UTC
+Deployment ID, identity, asset IDs, UTC timestamp
        ↓
 Device effective config readback / backup ID
        ↓
-Network telemetry và post-change validation
+Network telemetry and post-change validation
 ~~~
 
-### 14.1. Những metadata tối thiểu
+### 14.1. Minimum Metadata
 
-| Trường | Ví dụ | Mục đích |
-| --- | --- | --- |
-| change_id | CHG-EXAMPLE-042 | Liên kết mục đích và approval |
-| git_revision | Commit hash từ repository | Xác định source chính xác |
-| artifact_hash | SHA-256 bản render đã duyệt | Chống build khác nội dung review |
-| asset_id | fw-app-01 | Xác định thiết bị theo inventory |
-| platform/version | Vendor OS/firmware revision | Kiểm tra tương thích |
-| deployment_time_utc | Thời gian có offset UTC | Correlate log |
-| deploy_identity | Service identity có quyền giới hạn | Truy cứu thao tác |
-| pre_change_backup_id | Recovery point đã kiểm tra | Rollback/restore |
-| policy_test_result | Matrix ID và kết quả | Bằng chứng compliance |
-| readback_reference | Tệp/log cấu hình thực tế sau deploy | Xác minh apply |
-| incident/rollback reference | Mã sự cố hoặc biên bản rollback | Đóng vòng vận hành |
+| Field | Example | Purpose |
+|---|---|---|
+| `change_id` | CHG-EXAMPLE-042 | Links purpose and approvals |
+| `git_revision` | Commit hash from repo | Pinpoints exact source |
+| `artifact_hash` | SHA-256 of approved rendered output | Prevents building different content than reviewed |
+| `asset_id` | fw-app-01 | Identifies device in inventory |
+| `platform/version` | Vendor OS/firmware revision | Verifies compatibility |
+| `deployment_time_utc` | Timestamp with UTC offset | Correlates logs |
+| `deploy_identity` | Least-privilege service identity | Attributes actions |
+| `pre_change_backup_id` | Verified recovery point | Rollback/restore |
+| `policy_test_result` | Matrix ID and outcome | Compliance evidence |
+| `readback_reference` | Post-deploy live config file/log | Verifies enforcement |
+| `incident/rollback reference` | Incident ID or rollback record | Closes operational loop |
 
-Git commit ID và hash file chỉ hỗ trợ đối chiếu byte/phiên bản trong điều kiện hệ thống nguồn tin cậy. **Hash khớp không chứng minh chính sách được phê duyệt, an toàn hoặc đã triển khai đúng**. Audit phải được bảo vệ khỏi sửa/xóa bởi cùng tài khoản đang deploy.
+Git commit IDs and file hashes verify byte integrity only when the source system is trusted. **Matching hashes do not prove a policy was approved, safe, or properly enforced.** Protect audit logs from alteration or deletion by the same account that executes deployments.
 
-### 14.2. Backup Git và backup thiết bị đều cần
+### 14.2. Both Git Backups and Device Backups Are Needed
 
-Bảo vệ repository Git (remote redundancy, access controls, backups, disaster recovery), nhưng đồng thời lưu **device configuration backup đã mã hóa và test restore**. Nếu mất Git, không được mất toàn bộ policy history; nếu thiết bị hỏng, không được chỉ còn YAML thiếu PKI/firmware dependencies. Ít nhất một bản cần nằm ngoài miền lỗi bị ảnh hưởng; có thể dùng immutable/offline theo rủi ro và chính sách tổ chức.
+Protect the Git repository (redundant remotes, access controls, backups, DR), while also retaining **encrypted, restore-tested device configuration backups**. Losing Git must not erase policy history; losing an appliance must not leave only YAML devoid of PKI/firmware dependencies. Store at least one backup copy outside the primary failure domain, using immutable/offline storage per risk and policy.
 
-## 15. Các đặc thù theo công nghệ mạng
+## 15. Technology-Specific Nuances
 
-### 15.1. Firewall, ACL và NAT
+### 15.1. Firewalls, ACLs, and NAT
 
-Rule order, object/group expansion, source/destination zone, NAT precedence và implicit defaults có ý nghĩa bảo mật. Một review chỉ xem line diff có thể bỏ qua tác động lớn của một address group được mở rộng. Kiểm thử cả traffic hợp lệ và không được phép ở **đúng nguồn và đường đi**.
+Rule order, object/group expansion, source/destination zones, NAT precedence, and implicit defaults carry security consequences. Reviewing only a line diff misses the impact of an expanded address group. Test both permitted and prohibited traffic from **actual sources and paths**.
 
-### 15.2. Router, BGP, VLAN và VRF
+### 15.2. Routers, BGP, VLANs, and VRFs
 
-Policy routing, route redistribution, BGP filters, VRF leak và interface templates cần được kiểm tra với topology thực. **Config chuẩn không bảo đảm forwarding table đang có đường như dự kiến**, vì route động và neighbor state thay đổi theo thời gian. Có thể dùng simulation/lab hoặc kiểm tra show-state theo nhà cung cấp sau deploy.
+Policy routing, route redistribution, BGP filters, VRF leaking, and interface templates must be checked against live topology. **Clean configs do not guarantee expected forwarding tables**, since dynamic routes and neighbor state change over time. Use simulations/labs or vendor show-state checks post-deploy.
 
-### 15.3. VPN và PKI
+### 15.3. VPNs and PKI
 
-Tunnel configuration có thể version control nhưng private key, PSK và certificate material phải được quản trị riêng. Kiểm tra chính sách route, peer, cipher/proposal compatibility, certificate lifecycle và split tunneling; backup/restore phải tính đến việc **cấp lại hoặc khôi phục danh tính**. Không ghi secret vào diff hoặc pipeline logs.
+Tunnel definitions belong in version control, while private keys, PSKs, and certificate material stay in dedicated vaults. Check routing policies, peers, cipher/proposal compatibility, certificate lifecycles, and split tunneling; backup/restore plans must account for **re-issuing or recovering identities**. Keep secrets out of diffs and pipeline logs.
 
 ### 15.4. DNS
 
-DNS zone có record, TTL, serial và quyền cập nhật động. Với authoritative DNS, serial cần tuân theo cơ chế quản lý zone thực tế; không sửa tùy tiện gây sai đồng bộ. **Dynamic updates** và managed DNS API có thể tạo drift khác với file desired; cần quyết định cái nào là nguồn sự thật. Kiểm thử từ nhiều resolver/view, cả A/AAAA nếu có split horizon.
+DNS zones involve records, TTLs, serials, and dynamic update permissions. For authoritative DNS, manage serials consistently with live zone mechanics so replication stays intact. **Dynamic updates** and managed DNS APIs can create drift against desired files; pick one clear source of truth. Test from multiple resolvers/views, covering both A and AAAA for split horizon.
 
-### 15.5. IDS/IPS, WAF và monitoring
+### 15.5. IDS/IPS, WAF, and Monitoring
 
-Một rule IDS hay WAF mới có thể gây false positives hoặc block traffic hợp lệ. Version control cần đi cùng baseline, shadow mode khi nền tảng hỗ trợ, tuning/test traffic và theo dõi alert quality. **Không tắt toàn bộ rule** chỉ để tránh báo động, và không dùng một ngoại lệ bao trùm toàn site khi chỉ cần điều chỉnh một luồng.
+New IDS or WAF rules can cause false positives or drop legitimate traffic. Pair version control with baselines, shadow/detection mode where supported, traffic tuning, and alert-quality tracking. **Never disable entire rulesets** merely to silence noise, and never use site-wide bypasses when a single flow needs tuning.
 
-### 15.6. Cloud và Kubernetes
+### 15.6. Cloud and Kubernetes
 
-Cloud IaC mô tả resource nhưng **state files, resource IDs, IAM permissions và API eventual consistency** ảnh hưởng tới triển khai. Một Terraform plan có thể chứa thông tin nhạy cảm; không công khai artifact. Kubernetes NetworkPolicy có thể được quản lý bằng GitOps nhưng cần xác nhận **CNI thực thi**, ingress/egress là hai chiều riêng và một số traffic node/host-network có ngoại lệ tùy nền tảng.
+Cloud IaC declares resources, yet **state files, resource IDs, IAM permissions, and API eventual consistency** govern rollout. Terraform plans can hold sensitive data; keep artifacts private. Kubernetes NetworkPolicies manage cleanly via GitOps, provided you verify **CNI enforcement**, separate ingress/egress directions, and platform exceptions for node/host-network traffic.
 
-Service mesh chính sách mTLS và authorization giúp xác thực workload nhưng không thay thế DB/app authorization. Khi pod IP thay đổi, dùng selectors hoặc identity được xác minh; đừng phụ thuộc thủ công vào địa chỉ của một pod đã bị thay thế.
+Service-mesh mTLS and authorization authenticate workloads yet do not replace DB/app authorization. Because pod IPs are ephemeral, target verified selectors or identities rather than hardcoding transient pod IPs.
 
-## 16. Case study: PR mở rộng firewall rule ngoài ý định
+## 16. Case Study: PR Unintentionally Expanding a Firewall Rule
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một hệ thống đơn hàng có hai vùng **APP** và **PAYMENT**. Theo thiết kế, chỉ order-service được phép gọi payment-service trên TCP/8443. Nhân sự vận hành cần bổ sung một instance order-service mới; trong PR, người đề xuất vô tình đổi nguồn từ **nhóm workload order-service** thành **toàn subnet APP**.
+An ordering system spans **APP** and **PAYMENT** zones. By design, only `order-service` may call `payment-service` on TCP/8443. Operations needs to add one new `order-service` instance; in the PR, the author accidentally swaps the source from the **`order-service` workload group** to the **entire APP subnet**.
 
 ~~~text
-Trước (ý định đã duyệt):
+Before (approved intent):
   Source: order-service identity / approved endpoints
   Destination: payment-service TCP/8443
   Action: allow
 
-Sau (đề xuất sai):
-  Source: toàn subnet APP
+After (erroneous proposal):
+  Source: entire APP subnet
   Destination: payment-service TCP/8443
   Action: allow
 ~~~
 
-Với hệ thống thực, policy có thể dựa trên địa chỉ IP, security group hoặc workload identity. Ở đây nội dung là **mẫu mô tả logic**, không phải cú pháp firewall.
+In real environments, policies may match IPs, security groups, or workload identities. This snippet illustrates **logical intent**, not firewall syntax.
 
-### 16.2. Phát hiện trước triển khai
+### 16.2. Catching It Pre-Deployment
 
-| Cổng kiểm tra | Quan sát | Kết luận |
-| --- | --- | --- |
-| Text diff | Source object đổi từ nhóm service sang APP subnet | Có phạm vi quyền mở rộng |
-| Semantic policy check | Số workload có thể gọi payment-service tăng đáng kể | Cần dừng review |
-| Negative test | Một workload khác trong APP có thể kết nối | Vi phạm yêu cầu least privilege |
-| Reviewer | Không có change ticket cho phép mở cả subnet | Từ chối PR |
-| CI gate | Block merge cho đến khi sửa rule và test đạt | Ngăn thay đổi sai đi vào production |
+| Gate | Observation | Outcome |
+|---|---|---|
+| Text diff | Source object swapped from service group to APP subnet | Privilege scope widened |
+| Semantic policy check | Count of workloads able to reach `payment-service` spiked | Halt for review |
+| Negative test | An unrelated APP workload succeeded in connecting | Violates least privilege |
+| Reviewer | No change ticket authorizes opening the entire subnet | Reject PR |
+| CI gate | Blocks merge until rule is fixed and tests pass | Stops bad edit before production |
 
-Sau khi sửa PR để chọn đúng workload/identity, pipeline chạy lại positive và negative tests; reviewer phê duyệt theo chính sách. Cần lưu PR, commit và report của phiên bản được phê duyệt.
+After revising the PR to target the right workload/identity, the pipeline re-runs positive and negative tests and reviewers approve per policy. Archive the PR, commit, and approved test report.
 
-### 16.3. Nếu sai lệch đã xuất hiện ở production
+### 16.3. What If the Divergence Already Reached Production?
 
-Giả sử một kỹ sư sửa trực tiếp rule trên firewall trong sự cố, rồi quên cập nhật Git. Drift detection phát hiện effective source khác desired source. **Không nên vội auto-revert** nếu đó là emergency change hợp lệ còn cần thiết. Nhóm network xác nhận incident ticket, mức ảnh hưởng và kế hoạch đóng quyền; sau khi có quyết định, thực hiện thay đổi có kiểm soát, retest các luồng và cập nhật Git/history. Một rule mở quá rộng là rủi ro bảo mật, nhưng khôi phục mù quáng cũng có thể làm mất dịch vụ.
+Suppose an engineer edited the firewall directly during an outage and forgot to update Git. Drift detection flags that live source differs from desired source. **Do not immediately auto-revert** if it is a valid active emergency fix. Network confirms the incident ticket, impact, and closure plan; once decided, execute a controlled remediation, retest flows, and update Git history. An overbroad rule is a security risk, yet blind reversion can take down production.
 
-### 16.4. Những bằng chứng cần có
+### 16.4. Required Evidence
 
-- Policy mong muốn tại commit đã duyệt.
-- Rendered config và semantic diff.
-- Log reviewer/approval và CI test outputs.
-- Device readback, firewall session/deny logs và deployment ID.
-- Bản backup trước thay đổi và kết quả kiểm thử sau thay đổi.
-- Thông tin drift, người xử lý, mốc UTC và action đóng sự cố.
+- Desired policy at the approved commit.
+- Rendered config and semantic diff.
+- Reviewer/approval logs and CI test outputs.
+- Device readback, firewall session/deny logs, and deployment ID.
+- Pre-change backup and post-change verification results.
+- Drift records, handler, UTC timestamps, and incident closure actions.
 
-## 17. Chỉ số vận hành của quản lý cấu hình
+## 17. Configuration Management Operational Metrics
 
-| Chỉ số | Ý nghĩa | Điều cần lưu ý |
-| --- | --- | --- |
-| **Asset coverage** | Tỷ lệ thiết bị quan trọng được quản trị theo version | Không đánh đồng có repo với có kiểm chứng |
-| **Change approval coverage** | Tỷ lệ thay đổi có reviewer và change reference | Đánh giá cả emergency exceptions |
-| **Deploy success + validation pass** | Triển khai thành công và positive/negative tests đạt | Success command chưa đủ |
-| **Drift age và drift count** | Sai khác tồn tại bao lâu, phạm vi nào | Phải lọc nhiễu runtime config |
-| **Time to detect unsafe change** | Mất bao lâu từ thay đổi đến cảnh báo | Cần event timestamp chính xác |
-| **Time to rollback/recover** | Khả năng phục hồi cấu hình được đo | Phân biệt revert, rollback và restore |
-| **Policy test coverage** | Bao nhiêu yêu cầu mạng được kiểm chứng | Không chỉ đếm số rule |
-| **Failed pipeline và secret alerts** | Lỗi automation, nguy cơ leak | Đánh giá nguyên nhân, tránh chỉ đếm sự kiện |
-| **Unreviewed exceptions** | Rule khẩn cấp chưa được hợp thức hóa hoặc hết hạn | Có owner và mốc đóng |
-| **Device state accuracy** | Tỷ lệ desired và effective khớp theo semantic comparison | Lưu ngữ nghĩa và phạm vi so sánh |
+| Metric | Meaning | Caveats |
+|---|---|---|
+| **Asset coverage** | Critical devices governed under version control | Having a repo does not equal live verification |
+| **Change approval coverage** | Changes with reviewers and change references | Include emergency exceptions |
+| **Deploy success + validation pass** | Clean rollout with passing positive/negative tests | Command success alone is insufficient |
+| **Drift age and drift count** | How long discrepancies persist and across what scope | Filter benign runtime config noise |
+| **Time to detect unsafe change** | Elapsed time from change to alert | Requires accurate event timestamps |
+| **Time to rollback/recover** | Measured configuration recovery speed | Distinguish revert, rollback, and restore |
+| **Policy test coverage** | Share of network requirements covered by checks | Do not count raw rule numbers alone |
+| **Failed pipelines and secret alerts** | Automation defects and exposure risks | Investigate root causes, not raw alert counts |
+| **Unreviewed exceptions** | Emergency rules awaiting formalization or expired | Assign owners and closure dates |
+| **Device state accuracy** | Semantic match rate between desired and effective state | Document semantics and comparison scope |
 
-Chỉ số cần phân theo mức độ quan trọng của thiết bị và zone. Một firewall thanh toán quan trọng hơn nhiều switch lab; báo cáo tổng hợp có thể che những tài sản rủi ro cao chưa được quản trị.
+Slice metrics by device criticality and zone. A payment firewall matters far more than a lab switch; aggregate averages can hide unmanaged high-risk assets.
 
-## 18. Sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Tác hại | Cách khắc phục |
-| --- | --- | --- |
-| Commit raw backup có secrets | Lộ credential, topology và key | Kho backup riêng mã hóa; secret references |
-| Cho rằng private repo đủ bảo mật | Clone, CI, token hoặc artifacts vẫn có thể lộ | MFA, least privilege, secret scan, vault |
-| Dùng .gitignore để “xóa” secret đã commit | Secret vẫn tồn tại trong history/mirrors | Rotate/revoke, xử lý lịch sử theo quy trình |
-| Chỉ quản lý file template, không kiểm tra rendered output | Template đổi một dòng nhưng mở nhiều luồng | Diff và test policy cuối |
-| Có Git commit nhưng deploy thủ công khác bản đã review | Không truy được production về source | Artifact pin, deployment ID và readback |
-| So text của running config và báo drift hàng loạt | Dynamic fields tạo false positives | Vendor-aware semantic normalization |
-| Auto-overwrite mọi drift | Có thể xóa emergency fix hoặc làm mất quản trị | Owner review và canary trước remediation |
-| Test chỉ có allow cases | Không phát hiện mở rộng quyền ngoài ý định | Negative tests, default-deny matrix |
-| Bỏ qua NAT/return path/IPv6/QUIC | False confidence về segmentation | Test từ đúng zone và nhiều protocol phù hợp |
-| Cho runner CI quyền production khi xử lý PR không tin cậy | Lộ token hoặc bị lạm dụng deploy | Tách trust boundary validation/deployment |
-| Merge và deploy đồng loạt mọi thiết bị | Một lỗi gây gián đoạn diện rộng | Canary, phased rollout và stop conditions |
-| Chỉ rollback Git mà bỏ qua device state | Desired thay nhưng production chưa đổi | Native rollback/readback/traffic validation |
-| Không có backup hoặc recovery credential | Không thể khôi phục khi mất route, IdP hoặc PKI | Backup riêng, break-glass, restore drills |
-| Bỏ quên DNS/NTP/AAA/syslog dependencies | Default deny làm mất vận hành | Inventory và test dependencies |
-| Không ghi owner hoặc change ticket | Dễ có rule vô chủ và exception lâu dài | CODEOWNERS, ADR, exception expiry |
-| Dùng cùng credential cho mọi môi trường | Chiếm một pipeline có thể ảnh hưởng cả hệ thống | Tách token, tenant, approval và blast radius |
+| Mistake | Harm | Fix |
+|---|---|---|
+| Committing raw backups with secrets | Leaks credentials, topology, and keys | Use separate encrypted backup vaults; secret references |
+| Assuming private repos are safe enough | Clones, CI, tokens, or artifacts still leak | MFA, least privilege, secret scanning, vaults |
+| Using `.gitignore` to “delete” committed secrets | Secrets persist in Git history/mirrors | Rotate/revoke; scrub history per procedure |
+| Checking only templates, ignoring rendered output | One template edit silently opens many paths | Diff and test final compiled policies |
+| Having Git commits yet deploying different manual edits | Cannot trace production back to source | Pin artifacts, track deployment IDs, read back live state |
+| Diffing raw running-config text and triggering drift storms | Dynamic fields cause false positives | Vendor-aware semantic normalization |
+| Auto-overwriting every drift | Wipes out valid emergency fixes or locks out management | Owner review and canary before remediation |
+| Testing only allow cases | Misses unintended privilege expansion | Negative tests and default-deny matrices |
+| Ignoring NAT/return paths/IPv6/QUIC | False confidence in segmentation | Test from actual zones across relevant protocols |
+| Giving CI runners production access on untrusted PRs | Leaks tokens or enables malicious deploys | Isolate validation from deployment trust boundaries |
+| Merging and deploying everywhere simultaneously | Single bug causes global outage | Canary, phased waves, and stop conditions |
+| Rolling back Git without touching live devices | Desired state changes while production stays broken | Native rollback, readback, and live traffic validation |
+| Lacking backups or recovery credentials | Cannot recover if routing, IdP, or PKI fails | Independent backups, break-glass, restore drills |
+| Forgetting DNS/NTP/AAA/syslog dependencies | Default deny breaks operations | Inventory and test infrastructure dependencies |
+| Omitting owners or change tickets | Creates orphan rules and permanent exceptions | CODEOWNERS, ADRs, exception expirations |
+| Reusing one credential across environments | Compromising one pipeline impacts everything | Separate tokens, tenants, approvals, and blast radius |
 
-## 19. Mẫu Architecture Decision Record (ADR)
+## 19. Architecture Decision Record (ADR) Template
 
-Mẫu dưới đây dùng để lưu lý do áp dụng version control thay vì chỉ ghi “dùng Git”.
+Use this template to document why version control is adopted rather than merely writing “use Git.”
 
 ~~~markdown
-# ADR-EXAMPLE-008: Quản trị cấu hình bảo mật mạng bằng Git
+# ADR-EXAMPLE-008: Managing Network Security Configurations with Git
 
-Trạng thái: Proposed
+Status: Proposed
 Owner: Network Security + Platform Operations
-Ngày: 2026-11-28
+Date: 2026-11-28
 
-## Bối cảnh
-- Nhiều firewall, VPN gateway, router và cloud network policy.
-- Có thay đổi thủ công, khó review và khó xác minh drift.
-- Thiết bị khác nhau về running/saved config và cơ chế rollback.
+## Context
+- Multiple firewalls, VPN gateways, routers, and cloud network policies.
+- Manual edits occur, making review and drift verification difficult.
+- Devices differ in running/saved configs and rollback mechanisms.
 
-## Mục tiêu
-- Desired policy có owner, change reference, review và version.
-- Không lưu raw secret trong Git.
-- Có CI syntax/semantic/negative test và deployment evidence.
-- Có backup và runbook phục hồi độc lập với Git.
+## Objectives
+- Desired policies carry owners, change references, reviews, and versions.
+- Zero raw secrets stored in Git.
+- CI runs syntax/semantic/negative tests and captures deployment evidence.
+- Backups and recovery runbooks operate independently of Git.
 
-## Phương án
-- A: Chỉ quản lý thủ công kèm backup thiết bị.
-- B: Git cho policy và review, deploy có kiểm soát theo đợt.
-- C: GitOps reconcile tự động cho mọi tài sản.
+## Options
+- A: Manual management with device backups only.
+- B: Git for policies and reviews, with controlled phased deployments.
+- C: Automated GitOps reconciliation across all assets.
 
-## Quyết định đề xuất
-- Chọn B cho thiết bị mạng truyền thống và những vùng production nhạy cảm.
-- Thí điểm C ở nền tảng hỗ trợ policy reconcile an toàn.
+## Proposed Decision
+- Adopt B for traditional network appliances and sensitive production zones.
+- Pilot C on platforms supporting safe policy reconciliation.
 
-## Rủi ro/trade-offs
-- CI/CD/collector cần phân quyền, on-call và patching.
-- Drift do emergency fix phải được xử lý có review.
-- Không phải vendor nào cũng hỗ trợ atomic apply hoặc rollback.
+## Risks / Trade-offs
+- CI/CD and collectors require access control, on-call support, and patching.
+- Drift from emergency fixes must enter formal review.
+- Not all vendors support atomic apply or rollback.
 
-## Điều kiện chấp nhận
-- PR approval + codeowner/security review theo mức rủi ro.
-- CI secret scan, policy diff, positive/negative tests.
-- Device readback xác nhận effective config.
-- Restore drill và kiểm tra failover theo lịch.
+## Acceptance Criteria
+- PR approvals + codeowner/security review aligned with risk tier.
+- CI secret scanning, policy diffs, and positive/negative tests.
+- Device readback confirming effective config.
+- Scheduled restore drills and failover checks.
 
-## Rà soát lại
-- Khi mở cloud account/site mới, đổi IAM/PKI hoặc vendor firmware.
-- Khi deployment incident, secret exposure hoặc drift tăng.
+## Review Triggers
+- Opening new cloud accounts/sites, changing IAM/PKI, or major vendor firmware shifts.
+- Deployment incidents, secret exposure, or rising drift rates.
 ~~~
 
-ADR cần được chấp thuận bởi owner thực tế và cập nhật trạng thái theo vòng đời quyết định. Nó không thay thế change ticket cho một thay đổi firewall cụ thể.
+ADRs must be approved by real owners and updated across the decision lifecycle. They do not replace change tickets for individual firewall edits.
 
-## 20. Checklist áp dụng version control cho cấu hình mạng
+## 20. Checklist for Adopting Version Control on Network Configs
 
-- [ ] Đã xác định tài sản, service owner, trust boundaries và mức độ quan trọng.
-- [ ] Đã phân biệt desired, rendered, candidate, running, startup và observed state.
-- [ ] Đã lựa chọn chính sách/template nào thuộc Git và dữ liệu nào cần backup riêng.
-- [ ] Repository có cấu trúc theo owner/environment/asset đủ rõ và quyền truy cập hạn chế.
-- [ ] Secrets, PSK, private key, token và raw backup nhạy cảm không nằm ở Git plaintext.
-- [ ] Branch protection, CODEOWNERS, MFA, approval và signed/provenance controls phù hợp.
-- [ ] Pull request ghi change ticket, lý do, scope, risk, test và rollback plan.
-- [ ] CI kiểm tra schema, reference, semantic diff, secret scan và dangerous broad allow.
-- [ ] Có positive, negative, dependency và failure-path tests cho policy trọng yếu.
-- [ ] Build artifact được pin với commit đã phê duyệt; CI runner chưa tin cậy không có quyền production.
-- [ ] Deploy đúng environment/asset, giới hạn canary/concurrency và có stop conditions.
-- [ ] Có pre-change backup, out-of-band/recovery access và thủ tục rollback phù hợp vendor.
-- [ ] Sau deploy có readback effective config, traffic tests, audit và health metrics.
-- [ ] Drift detection dùng semantic comparison, xử lý emergency changes bằng review.
-- [ ] Firewall/NAT, DNS, VPN, Wi-Fi/NAC, IDS/IPS, cloud và Kubernetes có chính sách riêng phù hợp.
-- [ ] Git repository và kho backup được bảo vệ, sao lưu ở miền lỗi độc lập và thử restore.
-- [ ] Log/metrics có timestamp UTC, identity, policy version và trạng thái change.
-- [ ] Đã xác định owner/on-call, policy exception expiry và chu kỳ rà soát.
+- [ ] Assets, service owners, trust boundaries, and criticality are mapped.
+- [ ] Desired, rendered, candidate, running, startup, and observed states are distinguished.
+- [ ] Policies/templates belonging in Git are separated from full device backups.
+- [ ] Repo structure reflects owners/environments/assets clearly with restricted access.
+- [ ] Secrets, PSKs, private keys, tokens, and sensitive raw backups never sit plaintext in Git.
+- [ ] Branch protections, CODEOWNERS, MFA, approvals, and signing/provenance controls are active.
+- [ ] Pull requests record change tickets, rationale, scope, risk, tests, and rollback plans.
+- [ ] CI enforces schema, references, semantic diffs, secret scanning, and dangerous broad-allow blocks.
+- [ ] Positive, negative, dependency, and failure-path tests cover critical policies.
+- [ ] Build artifacts pin to approved commits; untrusted PR runners hold no production privileges.
+- [ ] Deployments target exact environments/assets with canary/concurrency limits and stop conditions.
+- [ ] Pre-change backups, OOB recovery access, and vendor-appropriate rollback steps exist.
+- [ ] Post-deploy verifies readback effective configs, traffic tests, audits, and health metrics.
+- [ ] Drift detection uses semantic comparison and routes emergency edits through review.
+- [ ] Firewall/NAT, DNS, VPN, Wi-Fi/NAC, IDS/IPS, cloud, and Kubernetes have tailored policies.
+- [ ] Git repos and backup vaults are protected, stored in separate failure domains, and restore-tested.
+- [ ] Logs/metrics capture UTC timestamps, identities, policy versions, and change statuses.
+- [ ] Owners/on-call contacts, exception expirations, and review schedules are defined.
 
-**Kết luận:** quản lý cấu hình bằng version control không đơn thuần là lưu file vào Git. Đó là một cơ chế quản trị an toàn gồm **nguồn sự thật được phê duyệt, kiểm tra ý nghĩa chính sách, triển khai có kiểm soát, đối chiếu trạng thái đang chạy và khả năng khôi phục**. Khi Git, automation, phân quyền, backup và telemetry hoạt động cùng nhau, những thay đổi ở firewall, VPN, DNS, routing, IDS/IPS và cloud trở nên có thể giải thích, kiểm chứng và phục hồi mà không đánh đổi an toàn mạng lấy tốc độ thao tác.
+**Conclusion:** managing configurations with version control is far more than dropping files into Git. It is a secure governance mechanism uniting **approved sources of truth, semantic policy checks, controlled rollouts, live state reconciliation, and recoverability**. When Git, automation, access controls, backups, and telemetry work together, changes across firewalls, VPNs, DNS, routing, IDS/IPS, and cloud become explainable, verifiable, and recoverable without trading network security for speed.

@@ -1,159 +1,159 @@
-# Thu hồi token cũ sau khi đổi mật khẩu
+# Revoking Old Tokens After a Password Change
 
-## 1. Vì sao đổi mật khẩu chưa đủ để bảo vệ tài khoản?
+## 1. Why Is Changing the Password Not Enough to Protect the Account?
 
-Trong chương **Đổi mật khẩu**, bài **“Thu hồi token cũ”** giải quyết một tình huống điển hình: người dùng nghi ngờ mật khẩu bị lộ, đã đổi sang mật khẩu mới, nhưng kẻ tấn công **vẫn đang đăng nhập trên một thiết bị khác**. Nếu hệ thống chỉ thay cột `password_hash`, những phiên đã xác thực trước đó có thể tiếp tục hợp lệ cho đến khi hết hạn.
+In the **Password Change** chapter, the lesson **"Revoking Old Tokens"** addresses a classic scenario: a user suspects password compromise, changes to a new password, yet the attacker **remains signed in on another device**. If the system updates only the `password_hash` column, previously authenticated sessions can stay valid until expiration.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, dùng salt, điều chỉnh chi phí và nâng cấp hash, đồng thời bảo vệ luồng đăng nhập. Thu hồi token là **bước bảo vệ phiên** tiếp nối sau xác minh mật khẩu; nó không thay thế password hashing nhưng quyết định liệu đổi mật khẩu có chấm dứt quyền truy cập cũ hay không.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is storing and verifying passwords safely against offline guessing, distinguishing password hashing from general-purpose encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, applying salts, tuning costs, upgrading hashes, and securing the login flow. Token revocation is the **session-protection step** following password verification; it does not replace password hashing, but it determines whether a password change terminates prior access.
 
-**Ý chính:** password hash được kiểm tra khi **đăng nhập hoặc xác minh lại**; một session cookie hoặc bearer token hợp lệ thường cho phép các request tiếp theo **không phải nhập lại mật khẩu**. Vì vậy, cập nhật password hash mới không tự động khiến mọi session/token cũ mất hiệu lực.
+**Key takeaway:** the password hash is checked at **login or re-verification**; a valid session cookie or bearer token normally lets subsequent requests proceed **without re-entering the password**. Consequently, updating the password hash does not automatically invalidate old sessions or tokens.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt session ID, access token, refresh token, reset token và “remember-me” token theo khả năng thu hồi.
-- Xác định chính sách **giữ phiên hiện tại** hay **đăng xuất tất cả thiết bị** sau đổi mật khẩu, reset hoặc nghi ngờ bị chiếm tài khoản.
-- Thiết kế **credential/session version (auth epoch)** để làm mất hiệu lực token cũ khi password hash thay đổi.
-- Giải thích giới hạn của **JWT access token tự xác minh** và vì sao JWT ngắn hạn vẫn có một khoảng thời gian rủi ro.
-- Xử lý race condition, cache, hệ thống phân tán và lỗi giữa các kho dữ liệu.
-- Viết pseudocode/SQL cho quy trình thay password hash, tăng phiên bản xác thực, thu hồi refresh token và phát hành phiên mới.
-- Lập checklist và bộ kiểm thử nhằm xác nhận token cũ bị từ chối **thực tế ở API được bảo vệ**.
+- Distinguish session IDs, access tokens, refresh tokens, reset tokens, and "remember-me" tokens by revocability.
+- Define policies for **keeping the current session** versus **signing out all devices** after a password change, reset, or suspected account takeover.
+- Design a **credential/session version (auth epoch)** to invalidate old tokens when the password hash changes.
+- Explain the limitations of **self-verifying JWT access tokens** and why short-lived JWTs still leave a window of risk.
+- Handle race conditions, caches, distributed systems, and failures across separate data stores.
+- Write pseudocode/SQL for rotating the password hash, incrementing the auth version, revoking refresh tokens, and issuing a new session.
+- Build a checklist and test suite confirming that old tokens are **actually rejected at protected APIs**.
 
-## 2. Những loại token nào có thể tồn tại?
+## 2. What Types of Tokens May Exist?
 
-Từ “token cũ” là một cách nói chung. Trước khi thiết kế thu hồi, phải kiểm kê những credential có thể cấp hoặc duy trì quyền truy cập:
+"Old token" is a broad phrase. Before designing revocation, inventory every credential capable of granting or sustaining access:
 
-| Loại credential | Công dụng thường gặp | Nguy cơ sau khi đổi mật khẩu | Cách vô hiệu hóa thường gặp |
+| Credential Type | Typical Use | Risk After Password Change | Typical Invalidation Mechanism |
 |---|---|---|---|
-| **Session ID / session cookie** | Trỏ đến phiên đăng nhập lưu phía server | Phiên cũ có thể tiếp tục gọi API | Xóa/đánh dấu revoked bản ghi session, tăng session epoch và kiểm tra tại middleware |
-| **Access token có trạng thái** | Bearer token được tra cứu hoặc introspect ở server | Token còn sống có thể truy cập tài nguyên | Đánh dấu token revoked trong kho cấp phát/introspection |
-| **JWT access token tự xác minh** | API xác minh chữ ký và các claim cục bộ | JWT hợp lệ vẫn được chấp nhận tới `exp` nếu không kiểm tra trạng thái server | Check auth epoch, denylist `jti`, introspection hoặc dùng TTL ngắn với cửa sổ còn lại được chấp nhận rõ |
-| **Refresh token** | Xin access token mới mà không nhập lại mật khẩu | Có thể tạo vô hạn hoặc nhiều access token mới nếu còn hiệu lực | Thu hồi token family/grant, xóa hoặc chặn bản ghi; dùng rotation và reuse detection |
-| **Remember-me / persistent login token** | Duy trì đăng nhập dài hạn giữa các phiên | Khôi phục lại phiên sau khi đã đổi password | Thu hồi grant/tokens dài hạn theo account/device |
-| **Password-reset token** | Chứng minh quyền đặt lại mật khẩu trong thời gian ngắn | Link reset cũ có thể bị dùng lại | Single-use, expire, thu hồi các yêu cầu reset cũ và tiêu thụ token nguyên tử |
-| **Magic link / email login token** | Đăng nhập bằng liên kết ngắn hạn | Link đang lưu có thể tạo phiên mới sau đổi password | Hủy token chưa dùng theo chính sách/rủi ro, hoặc ràng buộc với auth epoch |
-| **Trusted-device / MFA remember token** | Ghi nhớ thiết bị hoặc bỏ qua một bước kiểm tra bổ sung | Có thể giúp duy trì độ tin cậy của thiết bị bị chiếm | Đánh giá thu hồi khi nghi ngờ xâm nhập; chính sách tách biệt khỏi session |
-| **API key / personal access token** | Tự động hóa, tích hợp dịch vụ | Có thể tiếp tục truy cập bất kể người dùng đổi password | Chính sách thu hồi riêng, xem xét ảnh hưởng tích hợp; không tùy tiện làm hỏng hệ thống ngoài phạm vi |
+| **Session ID / session cookie** | Points to a server-stored login session | Old session can keep calling APIs | Delete/mark session record revoked, increment session epoch, and check in middleware |
+| **Stateful access token** | Bearer token looked up or introspected server-side | Live token can still access resources | Mark token revoked in issuance/introspection store |
+| **Self-verifying JWT access token** | API validates signature and claims locally | Valid JWT remains accepted until `exp` without server state checks | Check auth epoch, `jti` denylist, introspection, or use short TTL with explicit residual window |
+| **Refresh token** | Mints new access tokens without re-entering password | Can generate unlimited or many new access tokens if still valid | Revoke token family/grant, delete or block record; use rotation and reuse detection |
+| **Remember-me / persistent login token** | Maintains long-lived login across sessions | Restores a session after password change | Revoke long-lived grants/tokens per account/device |
+| **Password-reset token** | Proves authority to reset password for a short time | Old reset link could be reused | Single-use, expiration, revoke prior reset requests, and atomic token consumption |
+| **Magic link / email login token** | Short-lived link-based login | Stored link could create a new session post-change | Cancel unused tokens per policy/risk, or bind to auth epoch |
+| **Trusted-device / MFA remember token** | Remembers device or skips an extra check | Could sustain trust on a compromised device | Evaluate revoking on suspected compromise; separate policy from session |
+| **API key / personal access token** | Automation, service integrations | Keeps accessing regardless of user password change | Dedicated revocation policy considering integration impact; avoid arbitrarily breaking out-of-scope systems |
 
-**Không nên đồng nhất tất cả loại token.** Ví dụ một OAuth grant cho ứng dụng bên thứ ba có vòng đời và quyền sở hữu khác session web; password change có thể cần thu hồi nếu sự cố nghiêm trọng, nhưng không được ngầm giả định “đổi mật khẩu” luôn có nghĩa “thu hồi toàn bộ API key”. Chính sách phải xác định rõ những đối tượng bị ảnh hưởng, kể cả các phiên đăng nhập từ SSO/Identity Provider.
+**Do not lump all token types together.** For example, a third-party OAuth grant has a different lifecycle and ownership than a web session; a password change may require revoking it during severe incidents, but never assume "password change" automatically means "revoke all API keys." Policies must enumerate affected objects, including SSO/Identity Provider login sessions.
 
-### 2.1. Thu hồi trên server khác xóa cookie ở trình duyệt
+### 2.1. Server-Side Revocation Differs from Clearing Browser Cookies
 
-Gọi `deleteCookie("session")` chỉ yêu cầu **một trình duyệt** xóa giá trị cookie. Nếu kẻ tấn công đã sao chép session ID, việc xóa cookie tại thiết bị của nạn nhân **không làm bản sao token của kẻ tấn công trở nên vô hiệu**.
+Calling `deleteCookie("session")` only asks **one browser** to drop the cookie value. If an attacker copied the session ID, deleting the cookie on the victim's device **does not invalidate the attacker's copy of the token**.
 
-Thu hồi thật sự cần điểm kiểm soát phía **server**: bản ghi phiên/token đã bị đánh dấu không hợp lệ, hoặc middleware từ chối các credential có phiên bản cũ so với trạng thái tài khoản.
+True revocation requires a **server-side** enforcement point: the session/token record is marked invalid, or middleware rejects credentials carrying a stale version compared to account state.
 
-Ngược lại, **chỉ thu hồi trên server** mà không xóa/rotate cookie hiện tại có thể khiến UX khó hiểu và bỏ sót một số luồng nhận session mới. Hai thao tác phục vụ hai mục tiêu khác nhau và thường cần kết hợp.
+Conversely, **server-side revocation alone** without clearing/rotating the current cookie can create confusing UX and miss flows expecting a new session. The two actions serve different goals and usually belong together.
 
-### 2.2. Token được cấp ở nhiều tầng
+### 2.2. Tokens Issued Across Multiple Layers
 
-Một hệ thống có thể có:
+A system may have:
 
-- Cookie của ứng dụng web.
-- Refresh token tại auth service.
-- Access JWT được microservice đọc trực tiếp.
-- Phiên ở Identity Provider (IdP), ví dụ SSO/OIDC.
-- Phiên ở các thiết bị di động đã offline.
-- Token của một dịch vụ background hoặc dịch vụ bên thứ ba.
+- Web application cookies.
+- Refresh tokens at the auth service.
+- Access JWTs verified directly by microservices.
+- Sessions at an Identity Provider (IdP), such as SSO/OIDC.
+- Offline sessions on mobile devices.
+- Background job or third-party service tokens.
 
-**Thu hồi trong một bảng DB không tự động thu hồi tại mọi tầng.** Cần sơ đồ luồng token và xác định **điểm quyết định chấp nhận** ở từng API.
+**Revoking in one DB table does not automatically revoke across every layer.** Diagram the token flow and identify the **acceptance decision point** at each API.
 
-## 3. Threat model: kẻ tấn công biết mật khẩu hay đã lấy được token?
+## 3. Threat Model: Does the Attacker Know the Password or Hold a Token?
 
-### 3.1. Chỉ biết mật khẩu cũ
+### 3.1. Knows Only the Old Password
 
-Nếu kẻ tấn công chỉ có mật khẩu cũ mà **chưa đăng nhập và chưa có session**, việc thay hash đúng cách và xác minh theo password KDF mới sẽ khiến mật khẩu cũ không còn hợp lệ tại bước login. Điều kiện là luồng đăng nhập thực sự dùng credential mới và không có fallback không an toàn.
+If the attacker only knows the old password and **is not logged in with no session**, replacing the hash properly and verifying with the new password KDF blocks the old password at login. This assumes the login flow genuinely uses the new credential and has no insecure fallback.
 
-Cần lưu password mới bằng **password KDF chuyên dụng** như Argon2id, scrypt, bcrypt hoặc PBKDF2 theo chính sách, với **salt ngẫu nhiên mới** và tham số được hiệu chỉnh. Không giữ password cũ ở một trường phụ, không lưu bản rõ hoặc mã hóa có thể đảo ngược.
+Store the new password using a **dedicated password KDF** such as Argon2id, scrypt, bcrypt, or PBKDF2 per policy, with a **fresh random salt** and tuned parameters. Never keep the old password in a shadow column, never store plaintext, and never use reversible encryption.
 
-### 3.2. Kẻ tấn công đã có session/refresh token
+### 3.2. Attacker Already Holds a Session/Refresh Token
 
-Nếu đối thủ đã đăng nhập trước khi password được đổi, session hoặc refresh token có thể vẫn được chấp nhận. Khi đó đổi hash **không đủ**. Cần thu hồi các quyền đã cấp và đóng đường dùng refresh token tạo phiên mới.
+If the adversary logged in before the password changed, their session or refresh token may still be accepted. Changing the hash **is not enough**. Revoke issued authority and close the refresh-token path for minting new sessions.
 
-### 3.3. Kẻ tấn công kiểm soát email, thiết bị hoặc phiên hiện tại
+### 3.3. Attacker Controls Email, Device, or Current Session
 
-Ngay cả khi token cũ bị thu hồi, đối thủ có thể:
+Even after old tokens are revoked, an adversary might:
 
-- Dùng email bị chiếm để yêu cầu reset password lần nữa.
-- Tạo session mới từ thiết bị đang nhiễm mã độc.
-- Dùng recovery code/MFA bypass hoặc token tin cậy chưa bị thu hồi.
-- Tái dùng API key, OAuth grant hoặc SSO session còn hiệu lực.
+- Use a compromised email account to request another password reset.
+- Create a new session from a malware-infected device.
+- Abuse recovery codes/MFA bypasses or unrevoked trusted-device tokens.
+- Reuse valid API keys, OAuth grants, or SSO sessions.
 
-**Thu hồi token chỉ xử lý những credential mà hệ thống có khả năng quản lý.** Khi nghi ngờ account takeover, cần nâng mức bảo vệ: xác minh danh tính độc lập, rà soát phương thức khôi phục, MFA/passkey, khóa phiên, log bảo mật và xử lý sự cố.
+**Token revocation only addresses credentials the system controls.** When account takeover is suspected, escalate protections: independent identity verification, auditing recovery methods, MFA/passkeys, session locks, security logs, and incident response.
 
-## 4. Chính sách sau đổi mật khẩu: giữ phiên nào?
+## 4. Post-Change Policy: Which Sessions Survive?
 
-Không có chính sách duy nhất phù hợp mọi sản phẩm; cần phân biệt rõ **đổi mật khẩu khi đã đăng nhập** và **đặt lại mật khẩu sau khi mất quyền truy cập**.
+No single policy fits every product; clearly distinguish **password change while logged in** from **password reset after losing access**.
 
-| Tình huống | Chính sách điển hình cần cân nhắc | Lý do |
+| Scenario | Typical Policy to Consider | Reason |
 |---|---|---|
-| Người dùng đã xác thực, đổi mật khẩu chủ động | Thu hồi **các phiên khác**; có thể giữ phiên hiện tại sau khi rotate token và xác minh lại | Hạn chế phiền toái nhưng ngăn thiết bị khác tiếp tục đăng nhập |
-| Người dùng chọn “Đăng xuất mọi thiết bị” | Thu hồi tất cả phiên/refresh token; nếu giữ hoạt động ở thiết bị này phải tạo phiên mới an toàn theo chính sách | Hành vi rõ ràng, dễ truyền đạt |
-| Reset mật khẩu qua quên mật khẩu | Thường ưu tiên thu hồi **toàn bộ phiên hiện hữu**, refresh/remember tokens và vô hiệu hóa các reset token chưa dùng | Quá trình reset có thể xuất phát từ thiết bị hoặc mật khẩu đã bị mất kiểm soát |
-| Phát hiện/phản hồi account takeover | Thu hồi toàn bộ quyền truy cập thích hợp, xử lý SSO/grant và buộc step-up | Kẻ tấn công có thể đã sở hữu token hiện hữu |
-| Tài khoản dịch vụ có API keys | Có kế hoạch rotation/revocation riêng theo mức độ sự cố | Thu hồi bừa bãi có thể gây ngừng hoạt động sản phẩm |
+| Authenticated user proactively changes password | Revoke **other sessions**; may keep current session after token rotation and re-verification | Minimizes friction while cutting off other devices |
+| User clicks "Sign out all devices" | Revoke all sessions/refresh tokens; if staying active here, create a safe new session per policy | Clear, communicable behavior |
+| Forgot-password reset | Usually default to revoking **all existing sessions**, refresh/remember tokens, and unused reset tokens | Reset may stem from a compromised device or password |
+| Detected/suspected account takeover | Revoke all relevant access, handle SSO/grants, and force step-up | Attacker may hold the active token |
+| Service account with API keys | Separate rotation/revocation plan by incident severity | Indiscriminate revocation can cause production outages |
 
-Với trường hợp **giữ phiên hiện tại**, không nên giữ nguyên session ID đã được cấp trước khi đổi mật khẩu mà không đánh giá nguy cơ session fixation/copy. Có thể **rotate session ID**, tạo một session mới mang auth epoch mới, và thu hồi session cũ.
+When **keeping the current session**, do not leave the pre-change session ID untouched without evaluating session fixation/copy risk. You can **rotate the session ID**, create a new session tagged with the new auth epoch, and revoke the old session.
 
-Không cho phép một yêu cầu đổi mật khẩu xuất phát từ **session vừa bị thu hồi** tiếp tục cấp quyền chỉ vì request đã bắt đầu trước thời điểm đổi.
+Never allow a password-change request originating from a **just-revoked session** to keep granting access simply because the request began before the change.
 
-### 4.1. Step-up trước thao tác thay mật khẩu
+### 4.1. Step-Up Before Changing the Password
 
-Đổi mật khẩu là một **sensitive action**. Một session đăng nhập đã lâu có thể cần:
+Password change is a **sensitive action**. An older login session may require:
 
-1. Nhập lại **mật khẩu hiện tại** qua verifier chuẩn, hoặc bằng chứng xác thực được chính sách chấp nhận.
-2. MFA/reauthentication bổ sung nếu rủi ro cao, thiết bị lạ hoặc yêu cầu tổ chức.
-3. Phòng chống CSRF cho endpoint dùng cookie, kiểm tra Origin và session.
-4. Rate limiting/throttling cho các lần thử password hiện tại và request đổi password.
-5. Kiểm tra password mới với chính sách độ mạnh/denylist và hạn chế lưu log.
+1. Re-entering the **current password** via the standard verifier, or policy-accepted authentication proof.
+2. Additional MFA/reauthentication for high risk, unfamiliar devices, or organizational policy.
+3. CSRF protection on cookie-based endpoints, Origin checks, and session validation.
+4. Rate limiting/throttling on current-password attempts and password-change requests.
+5. Validating the new password against strength/denylist policies and minimizing logging.
 
-Không lấy việc người dùng **biết session token** làm bằng chứng tuyệt đối rằng họ được phép đổi mật khẩu mà không cần xác minh bổ sung.
+Never treat possession of a **session token** as absolute proof of authorization to change the password without additional verification.
 
-## 5. Quy trình an toàn: verify cũ → hash mới → thu hồi token
+## 5. Safe Workflow: Verify Old -> Hash New -> Revoke Tokens
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant API as Auth service
     participant DB as Credential DB
     participant KDF as Password library
     participant S as Session/Token store
-    U->>API: Đổi mật khẩu (old, new)
-    API->>API: Xác thực session, CSRF, rate limit, step-up
-    API->>DB: Đọc hash, credential version, auth epoch
-    DB-->>API: Snapshot credential hiện tại
-    API->>KDF: Verify old password bằng salt/cost đã lưu
-    KDF-->>API: Khớp
-    API->>KDF: Hash new password, salt MỚI, cost hiện hành
+    U->>API: Change password (old, new)
+    API->>API: Validate session, CSRF, rate limit, step-up
+    API->>DB: Read hash, credential version, auth epoch
+    DB-->>API: Current credential snapshot
+    API->>KDF: Verify old password with stored salt/cost
+    KDF-->>API: Match
+    API->>KDF: Hash new password, FRESH salt, current cost
     KDF-->>API: New password hash
-    API->>DB: Transaction: compare version + update hash + tăng epoch
-    DB-->>API: Commit thành công
-    API->>S: Thu hồi phiên/refresh grants theo epoch
-    S-->>API: Xác nhận hoặc xử lý retry bền vững
-    API->>API: Rotate/tạo phiên mới nếu chính sách cho phép
-    API-->>U: Thông báo thành công và trạng thái phiên
+    API->>DB: Transaction: compare version + update hash + increment epoch
+    DB-->>API: Commit succeeded
+    API->>S: Revoke sessions/refresh grants by epoch
+    S-->>API: Confirmed or durable retry handled
+    API->>API: Rotate/create new session if policy allows
+    API-->>U: Report success and session status
 ```
 
-Sơ đồ mô tả **trình tự logic**, không có nghĩa cập nhật DB và token store ở hệ thống khác có thể được commit nguyên tử bằng một transaction SQL. Nếu session store ở Redis/IdP, phải có cơ chế phiên bản xác thực **được kiểm tra khi sử dụng token** và quy trình lan truyền/retry khi nhiều hệ thống khác nhau tham gia.
+The diagram depicts **logical sequence**, not a guarantee that DB updates and an external token store commit atomically in one SQL transaction. If the session store lives in Redis or an IdP, enforce an auth-version mechanism **checked on token use** plus propagation/retry across participating systems.
 
-**Điều kiện thành công:** hệ thống chỉ được khẳng định đã “đăng xuất mọi thiết bị” khi cơ chế kiểm tra token ở các dịch vụ được bảo vệ thực sự từ chối token cũ theo cam kết, hoặc phải nói rõ độ trễ/giới hạn còn lại.
+**Success condition:** the system should only claim "signed out of all devices" when token checks at protected services actually reject old tokens per SLA—or else explicitly disclose residual delay/limits.
 
-### 5.1. Không dùng salt cũ khi tạo hash cho mật khẩu mới
+### 5.1. Do Not Reuse the Old Salt When Hashing the New Password
 
-Khi verify mật khẩu hiện tại, dùng **salt và tham số của stored hash**. Khi tạo hash cho mật khẩu mới, sinh **salt ngẫu nhiên mới** bằng CSPRNG và dùng work factor/thuật toán đang được phê duyệt.
+When verifying the current password, use the **stored hash's salt and parameters**. When hashing the new password, generate a **fresh random salt** with a CSPRNG and use the approved work factor and algorithm.
 
-Password hash mới được lưu dưới dạng chuỗi tự mô tả hoặc bản ghi có thuật toán, phiên bản, cost, salt và digest. Không chỉ `SHA256(new_password)`, không hash lại digest cũ và không ghi plaintext.
+Store the new password hash as a self-describing string or record containing algorithm, version, cost, salt, and digest. Never store just `SHA256(new_password)`, never re-hash the old digest, and never write plaintext.
 
-### 5.2. Không phát phiên mới trước khi trạng thái thu hồi được xác lập
+### 5.2. Do Not Issue a New Session Before Revocation State Is Established
 
-Nếu client nhận “đổi mật khẩu thành công” trong khi DB đã thay hash nhưng hệ thống thu hồi session vẫn đang lỗi, có thể còn một khoảng thời gian token cũ được sử dụng. Thiết kế phải có **một ranh giới an toàn rõ ràng**, chẳng hạn middleware kiểm tra auth epoch hiện hành trước mọi yêu cầu được bảo vệ.
+If the client receives "password changed successfully" while the DB changed the hash yet session revocation is still failing, old tokens remain usable for a window. The design must have a **clear safety boundary**, such as middleware checking the active auth epoch on every protected request.
 
-Nếu hệ thống không hỗ trợ bảo đảm thu hồi ngay, cần công bố mô hình nhất quán, xử lý lỗi/cảnh báo đúng và không khẳng định chắc chắn “mọi token cũ đã vô hiệu” trước khi việc này thực sự đúng.
+If the system cannot guarantee immediate revocation, state the consistency model explicitly, handle errors/alerts properly, and avoid asserting "all old tokens are invalid" before that becomes true.
 
-## 6. Cách 1: thu hồi server-side session
+## 6. Approach 1: Server-Side Session Revocation
 
-Với session stateful, cookie chỉ chứa một session ID ngẫu nhiên đủ entropy; trạng thái phiên nằm ở một kho server.
+With stateful sessions, the cookie holds only a random session ID with sufficient entropy; session state resides in a server store.
 
-Ví dụ schema logic:
+Example logical schema:
 
 ```text
 sessions (
@@ -167,32 +167,32 @@ sessions (
 )
 ```
 
-**Không cần lưu raw session ID** nếu có thể tra bằng hash an toàn phù hợp cho token có entropy cao. Trong schema minh họa, `session_id_hash` là khóa tra cứu cho token ngẫu nhiên, **không dùng password KDF** để băm token có entropy cao nếu kiến trúc không yêu cầu.
+**Do not store raw session IDs** if you can look them up via a secure hash suitable for high-entropy tokens. In the illustrative schema, `session_id_hash` is a lookup key for a random token—**do not use a password KDF** to hash high-entropy random tokens unless architecture specifically requires it.
 
-Thu hồi mọi session theo account có thể thực hiện bằng việc đánh dấu `revoked_at`, xóa các session hoặc tăng **auth epoch** để middleware từ chối mọi phiên có `auth_epoch_at_issue` cũ.
+Revoking all sessions for an account can set `revoked_at`, delete session rows, or increment **auth epoch** so middleware rejects any session with an older `auth_epoch_at_issue`.
 
-### 6.1. Xóa hay đánh dấu revoked?
+### 6.1. Delete or Mark Revoked?
 
-- **Xóa:** giảm bản ghi còn hoạt động; có thể cần giữ audit event ngoài bảng session để phục vụ điều tra.
-- **Đánh dấu revoked:** thuận tiện cho audit và kiểm soát truy cập, nhưng phải có job cleanup và thời hạn lưu hợp lý.
-- **Auth epoch:** cho phép kiểm tra đồng loạt token cũ không cần cập nhật từng hàng, với điều kiện **mọi request đều đối chiếu epoch hiện hành**.
+- **Delete:** shrinks active rows; may require keeping audit events outside the session table for investigations.
+- **Mark revoked:** convenient for auditing and access control, but requires a cleanup job and sensible retention window.
+- **Auth epoch:** enables bulk rejection of old tokens without updating every row, provided **every request checks the active epoch**.
 
-Có thể kết hợp các cơ chế: auth epoch là ranh giới từ chối tức thời ở middleware, còn job thu hồi/xóa session là bước dọn dữ liệu và hỗ trợ giao diện danh sách thiết bị.
+You can combine mechanisms: auth epoch acts as the immediate rejection gate in middleware, while a session revocation/cleanup job tidies records and backs the device-list UI.
 
-### 6.2. Giữ lại phiên hiện tại như thế nào?
+### 6.2. How to Keep the Current Session?
 
-Một chính sách cho phép ở lại sau đổi mật khẩu có thể:
+A policy allowing the user to remain signed in after password change can:
 
-1. Tăng auth epoch để làm hết hiệu lực **mọi** phiên cũ.
-2. Tạo **session ID mới** cho phiên vừa được xác minh lại, gắn auth epoch mới.
-3. Trả cookie mới với thuộc tính bảo vệ và vô hiệu cookie cũ.
-4. Không chấp nhận session ID cũ từ cả thiết bị hiện tại lẫn bản sao đã bị lấy cắp.
+1. Increment auth epoch to invalidate **all** old sessions.
+2. Create a **new session ID** for the freshly reauthenticated session, stamped with the new auth epoch.
+3. Return the new cookie with protective attributes and invalidate the old cookie.
+4. Reject the old session ID from both the current device and any stolen copy.
 
-Cookie nên được thiết lập qua TLS và có `Secure`, `HttpOnly`, `SameSite` phù hợp; cần bảo vệ CSRF cho thao tác thay đổi trạng thái, kiểm soát domain/path và ngăn session fixation. `SameSite` là một lớp hỗ trợ, **không thay thế** mọi kiểm soát CSRF theo mô hình ứng dụng.
+Cookies should be set over TLS with `Secure`, `HttpOnly`, and an appropriate `SameSite`; enforce CSRF protection on state-changing operations, control domain/path, and prevent session fixation. `SameSite` is a supporting layer and **does not replace** application-appropriate CSRF defenses.
 
-## 7. Cách 2: auth epoch / credential version
+## 7. Approach 2: Auth Epoch / Credential Version
 
-Một mô hình dễ kiểm chứng khi thu hồi hàng loạt là lưu **số phiên bản xác thực tăng đơn điệu** cho mỗi tài khoản.
+An easily verifiable model for bulk revocation stores a **monotonically increasing authentication version** per account:
 
 ```text
 users (
@@ -204,7 +204,7 @@ users (
 )
 ```
 
-Khi tạo session/access token, gắn `auth_epoch_at_issue = users.auth_epoch`. Mỗi lần request được bảo vệ, middleware phải đối chiếu với **epoch hiện hành**:
+When minting a session/access token, embed `auth_epoch_at_issue = users.auth_epoch`. On every protected request, middleware must compare against the **current epoch**:
 
 ```text
 valid_session =
@@ -215,59 +215,59 @@ valid_session =
     AND token_not_individually_revoked_if_applicable
 ```
 
-Khi đổi mật khẩu, tăng `auth_epoch` bằng một transaction nhất quán với thay `password_hash`. Tất cả token được cấp trước đó có epoch thấp hơn bị từ chối.
+On password change, increment `auth_epoch` in a transaction consistent with swapping `password_hash`. All previously issued tokens carrying a lower epoch are rejected.
 
-### 7.1. Dùng số nguyên tăng đơn điệu thay vì so timestamp
+### 7.1. Use Monotonic Integers Instead of Timestamp Comparisons
 
-Một số thiết kế dùng `password_changed_at` rồi từ chối token có `iat < password_changed_at`. Cách này có thể hoạt động nếu được thiết kế cẩn thận, nhưng dễ vướng:
+Some designs store `password_changed_at` and reject tokens with `iat < password_changed_at`. This can work if carefully engineered, yet easily trips over:
 
-- Độ phân giải timestamp thấp (hai sự kiện trong cùng giây).
-- Lệch đồng hồ giữa các node và giữa signer/consumer.
-- Quy tắc làm tròn timestamp ở JWT hoặc DB.
-- Trạng thái đồng thời khi hai lần đổi mật khẩu xảy ra gần nhau.
+- Coarse timestamp resolution (two events in the same second).
+- Clock skew between nodes or between signer and consumer.
+- Timestamp rounding rules in JWTs or databases.
+- Concurrent states when two password changes happen closely together.
 
-**Số nguyên auth epoch tăng đơn điệu** thường dễ kiểm tra hơn đối với yêu cầu vô hiệu hóa hàng loạt. Nếu dùng thời gian, phải đánh giá độ phân giải và clock skew, không dùng phép so sánh thời gian ngây thơ rồi tự cho là thu hồi tức thời.
+A **monotonically increasing integer auth epoch** is usually cleaner to check for bulk invalidation. If using timestamps, account for resolution and clock skew rather than doing a naive comparison and claiming instant revocation.
 
-### 7.2. Auth epoch cần được đọc ở đâu?
+### 7.2. Where Must Auth Epoch Be Read?
 
-Đây là ràng buộc quyết định hiệu lực thu hồi:
+This constraint determines actual revocation effectiveness:
 
-- Nếu mọi API đọc epoch hiện hành từ kho tin cậy hoặc introspection, token cũ có thể bị từ chối sau khi thay đổi đã commit, trong giới hạn nhất quán của hệ thống.
-- Nếu epoch bị **cache trong 5 phút**, một node có thể tiếp tục cho phép token cũ trong **thời gian cache chưa được làm mới**, trừ khi có cơ chế invalidation đáng tin.
-- Nếu microservice chỉ xác minh chữ ký JWT mà **không hề kiểm tra epoch**, việc tăng epoch tại Auth service **không tác dụng** đối với microservice đó.
+- If every API reads the active epoch from an authoritative store or introspection endpoint, old tokens are rejected once the change commits, within the system's consistency bounds.
+- If the epoch is **cached for 5 minutes**, a node can keep accepting old tokens **until the cache refreshes**, unless reliable invalidation exists.
+- If a microservice verifies only the JWT signature and **never checks the epoch**, incrementing the epoch in the Auth service has **zero effect** on that microservice.
 
-Cần xác định một **cam kết thời gian thu hồi** và thiết kế lookup/invalidation tương ứng. Không được gọi một kiến trúc “revoke immediate” nếu vẫn có cache stale không được kiểm soát.
+Define a **revocation latency commitment** and design lookup/invalidation to match. Never label an architecture "immediate revocation" if uncontrolled stale caches remain.
 
-### 7.3. Khác nhau giữa credential version và auth epoch
+### 7.3. Difference Between Credential Version and Auth Epoch
 
-Hai số có thể được thiết kế riêng:
+The two counters can be separated:
 
-- `credential_version`: thay khi cập nhật password hash, đổi mật khẩu hoặc thực hiện rehash, dùng cho **compare-and-swap**.
-- `auth_epoch`: tăng khi muốn **vô hiệu hóa các phiên/token trước đó**, ví dụ đổi mật khẩu, reset, sự cố bảo mật hoặc logout-all.
+- `credential_version`: changes on password-hash updates, password changes, or rehashes; used for **compare-and-swap**.
+- `auth_epoch`: increments when **invalidating prior sessions/tokens**, such as password changes, resets, security incidents, or logout-all.
 
-**Không nhất thiết tăng auth epoch cho mọi rehash kỹ thuật.** Nếu chỉ nâng cost Argon2id sau một lần đăng nhập thành công, sản phẩm có thể muốn giữ các session hợp lệ thay vì buộc mọi thiết bị đăng nhập lại. Việc tách hai phiên bản giúp diễn đạt rõ chính sách.
+**Do not automatically increment auth epoch for every technical rehash.** If you simply upgrade Argon2id cost after a valid login, the product may prefer keeping valid sessions alive instead of forcing all devices to sign in again. Separating the two versions expresses policy cleanly.
 
-Ngược lại, khi **người dùng đổi mật khẩu thực sự**, có thể tăng cả hai trong cùng transaction để bảo đảm credential mới không đi kèm phiên cũ còn quyền truy cập.
+Conversely, when a **user genuinely changes their password**, increment both in the same transaction so the new credential never coexists with privileged old sessions.
 
-## 8. Cách 3: refresh token và token family
+## 8. Approach 3: Refresh Tokens and Token Families
 
-### 8.1. Tại sao phải thu hồi refresh token?
+### 8.1. Why Must Refresh Tokens Be Revoked?
 
-Trong nhiều ứng dụng mobile/web, access token chỉ sống trong thời gian ngắn; refresh token sống lâu hơn để lấy access token mới mà không cần nhập lại mật khẩu.
+In many mobile/web apps, access tokens are short-lived while refresh tokens live longer to mint new access tokens without re-entering the password.
 
-Nếu chỉ chặn access token tại một API nhưng **refresh token cũ vẫn có thể đổi lấy access token mới**, kẻ tấn công có thể khôi phục quyền truy cập sau khi token cũ hết hạn. Đây là một thất bại phổ biến khi triển khai “đăng xuất tất cả thiết bị”.
+If you block access tokens at one API yet **the old refresh token can still mint new access tokens**, an attacker regains access once the old token expires. This is a common failure when implementing "sign out of all devices."
 
-Sau password change theo chính sách thu hồi, refresh token/grant của các phiên bị ảnh hưởng phải bị vô hiệu, và **endpoint refresh** cũng phải kiểm tra auth epoch, revoke status, expiration và rotation state.
+After a password change under revocation policy, affected refresh tokens/grants must be invalidated, and the **refresh endpoint** must also verify auth epoch, revocation status, expiration, and rotation state.
 
-### 8.2. Refresh token rotation
+### 8.2. Refresh Token Rotation
 
-**Rotation** là mô hình mỗi lần sử dụng refresh token hợp lệ, server cấp một refresh token mới và làm token cũ không còn dùng được. Nếu một refresh token đã bị thay thế được dùng lại, đó có thể là dấu hiệu token bị sao chép.
+**Rotation** means each valid use of a refresh token issues a new refresh token and retires the previous one. If an already-replaced refresh token is presented again, it may indicate token theft.
 
-Tùy thiết kế, **reuse detection** có thể thu hồi cả token family hoặc grant và yêu cầu đăng nhập lại. Tuy nhiên cần quản lý race khi hai tab/app gửi refresh gần như đồng thời; không mọi reuse đều chứng minh có kẻ tấn công. Chính sách phải được kiểm thử với retry, network failure và ứng dụng có nhiều worker.
+Depending on design, **reuse detection** can revoke the entire token family or grant and force re-login. However, handle races when two tabs/apps send refresh requests nearly simultaneously; not every reuse proves an attacker. Test policies against retries, network failures, and multi-worker apps.
 
-### 8.3. Thu hồi tại thời điểm đổi mật khẩu
+### 8.3. Revoking at Password Change Time
 
-Ví dụ:
+Example:
 
 ```text
 refresh_token_families (
@@ -281,17 +281,17 @@ refresh_token_families (
 )
 ```
 
-Khi password đổi, có thể tăng auth epoch khiến toàn bộ family cũ không thể được sử dụng, đồng thời đánh dấu revoked để tiện audit và dọn dữ liệu.
+When the password changes, incrementing auth epoch renders all old families unusable while marking them revoked for auditing and cleanup.
 
-**Tránh lưu refresh token nguyên văn.** Token phải đủ entropy, dùng cơ chế lưu và tra cứu có kiểm soát, không đưa vào log hoặc query string. Với token bearer ngẫu nhiên, lưu hash token thay vì giá trị thô thường là lựa chọn thích hợp.
+**Avoid storing raw refresh tokens.** Tokens must have sufficient entropy, controlled storage and lookup, and stay out of logs or query strings. For random bearer tokens, storing the token hash instead of the raw value is typically appropriate.
 
-## 9. Cách 4: access JWT tự xác minh và giới hạn thu hồi
+## 9. Approach 4: Self-Verifying Access JWTs and Revocation Limits
 
-### 9.1. Vì sao JWT ký đúng vẫn có thể hợp lệ sau password change?
+### 9.1. Why Can a Properly Signed JWT Remain Valid After a Password Change?
 
-Một JWT access token thường có `sub`, `iat`, `exp` cùng các claim về audience, issuer và quyền, được ký bởi Authorization Server. Một resource server có thể xác minh chữ ký và thời hạn **hoàn toàn cục bộ**.
+A JWT access token typically contains `sub`, `iat`, `exp`, plus audience, issuer, and permission claims signed by the Authorization Server. A resource server can verify the signature and expiration **entirely locally**.
 
-Nếu việc xác minh chỉ kiểm tra:
+If verification checks only:
 
 ```text
 signature_valid
@@ -299,61 +299,61 @@ AND exp_not_reached
 AND issuer_and_audience_valid
 ```
 
-thì resource server **không biết** tài khoản vừa đổi mật khẩu. JWT cũ có thể tiếp tục dùng tới `exp` nếu không bổ sung kiểm soát trạng thái.
+then the resource server **does not know** the account just changed its password. The old JWT stays usable until `exp` unless state checks are added.
 
-Tăng `auth_epoch` trong DB **không làm chữ ký JWT thay đổi**. Tương tự, thu hồi refresh token không thể tự “xóa” một access JWT đã phát hành.
+Incrementing `auth_epoch` in the DB **does not alter an old JWT's signature**. Likewise, revoking a refresh token cannot retroactively "delete" an already-issued access JWT.
 
-### 9.2. Các lựa chọn kỹ thuật
+### 9.2. Technical Options
 
-| Giải pháp | Khả năng từ chối access token cũ | Đánh đổi |
+| Solution | Ability to Reject Old Access Tokens | Trade-offs |
 |---|---|---|
-| **Epoch check trên mỗi request** | Có thể từ chối sau khi epoch mới được quan sát | Tăng DB/cache/introspection lookup; phụ thuộc tính nhất quán |
-| **Denylist theo JWT `jti`** | Từ chối các token cụ thể khi resource server kiểm tra denylist | Cần lưu/lan truyền `jti`, TTL và đảm bảo mọi API kiểm tra |
-| **Introspection/token gateway** | Quyết định trạng thái token tập trung | Chi phí network, độ sẵn sàng và caching |
-| **Access token sống ngắn + thu hồi refresh** | Hạn chế thời gian token cũ còn dùng, **không vô hiệu ngay** access token đã cấp | Vẫn có cửa sổ rủi ro đến `exp` nếu không có state check |
-| **Đổi signing key** | Có thể làm nhiều JWT cùng key không còn hợp lệ | Phạm vi ảnh hưởng rộng, không phù hợp để thu hồi riêng một tài khoản |
+| **Epoch check on every request** | Rejects once new epoch is observed | Adds DB/cache/introspection lookups; depends on consistency |
+| **Denylist by JWT `jti`** | Rejects specific tokens when resource server checks denylist | Must store/propagate `jti`, TTLs, and ensure all APIs check |
+| **Introspection / token gateway** | Centralized token status decision | Network overhead, availability dependency, and caching |
+| **Short-lived access token + refresh revocation** | Bounds how long old tokens work; **does not immediately invalidate** issued access tokens | Residual risk window until `exp` without state checks |
+| **Rotate signing key** | Invalidates many JWTs under the retired key | Broad blast radius; unsuitable for revoking a single account |
 
-Nếu yêu cầu là **thu hồi ngay mọi quyền truy cập cũ**, không thể chỉ dựa vào JWT tự xác minh với TTL dài và không có kiểm tra trạng thái. Phải thêm cơ chế trạng thái được mọi resource server tuân thủ.
+If the requirement is **immediate revocation of all old access**, you cannot rely solely on long-lived self-verifying JWTs without state checks. Add a stateful mechanism honored by every resource server.
 
-### 9.3. Claim và kiểm tra cơ bản vẫn bắt buộc
+### 9.3. Basic Claims and Checks Remain Mandatory
 
-Ngay cả với auth epoch, resource server vẫn phải xác minh **thuật toán chữ ký được cho phép, chữ ký hợp lệ, issuer, audience, thời hạn, subject, quyền/scopes và các claim bắt buộc**. Không lấy `epoch` của JWT chưa được xác thực làm bằng chứng đáng tin.
+Even with auth epoch, resource servers must still validate **allowed signing algorithms, valid signature, issuer, audience, expiration, subject, scopes/permissions, and required claims**. Never trust an `epoch` read from an unverified JWT.
 
-Nếu có `jti` denylist, nên lưu đến khi token chắc chắn hết hạn (kèm skew cần thiết) rồi dọn; nếu dùng epoch, phải có cơ chế phát hiện tài khoản bị khóa/xóa và xử lý version invalid.
+With a `jti` denylist, retain entries until tokens definitely expire (plus needed clock skew) before pruning; with epoch checks, handle locked/deleted accounts and invalid versions cleanly.
 
-**Không log raw JWT**, kể cả vì mục đích debug; bearer token có thể cấp quyền khi bị sao chép.
+**Never log raw JWTs**, even for debugging; copied bearer tokens grant access.
 
-## 10. Token reset mật khẩu và mã một lần
+## 10. Password-Reset Tokens and One-Time Codes
 
-Một luồng quên mật khẩu thường phát **reset token** qua một kênh kiểm soát riêng, có TTL ngắn. Token này không phải session đăng nhập, nhưng có quyền thay đổi bí mật và cần được thu hồi đúng lúc.
+A forgot-password flow typically issues a **reset token** via a separate controlled channel with a short TTL. Though not a login session, it holds authority to change the secret and must be revoked promptly.
 
-### 10.1. Tính một lần và tiêu thụ nguyên tử
+### 10.1. Single-Use and Atomic Consumption
 
-Khi reset token hợp lệ được sử dụng:
+When a valid reset token is used:
 
-1. Kiểm tra phạm vi, thời hạn, trạng thái chưa dùng và các ràng buộc bảo mật.
-2. Xác nhận người dùng theo quy trình recovery đã thiết kế.
-3. Dùng password KDF tạo hash mới với salt mới.
-4. **Đánh dấu reset token đã dùng trong cùng giao dịch nhất quán với đổi credential** nếu có thể.
-5. Thu hồi các reset token, link recovery hoặc quyền đăng nhập liên quan theo chính sách.
-6. Tăng auth epoch, thu hồi session/refresh token cũ và thông báo an ninh.
+1. Check scope, expiration, unused status, and security constraints.
+2. Confirm the user per the designed recovery workflow.
+3. Use a password KDF to create a new hash with a fresh salt.
+4. **Mark the reset token used in the same consistent transaction as the credential change** if possible.
+5. Revoke related reset tokens, recovery links, or login authorizations per policy.
+6. Increment auth epoch, revoke old sessions/refresh tokens, and send a security alert.
 
-Nếu hai request cùng dùng một reset token, chỉ **một request** được phép thành công; cần transaction, conditional update/unique constraint hoặc cơ chế tương đương, không chỉ đọc `used=false` rồi cập nhật sau.
+If two requests submit the same reset token concurrently, at most **one request** may succeed; use transactions, conditional updates/unique constraints, or equivalent mechanisms rather than reading `used=false` and updating later.
 
-### 10.2. Không để reset token cũ sử dụng lại sau khi đổi mật khẩu
+### 10.2. Preventing Old Reset Tokens from Re-Use After Password Change
 
-Một cơ chế hữu ích là gắn reset token với `reset_generation` hoặc `auth_epoch`. Khi password change/reset thành công, tăng generation và làm các token cũ không còn hợp lệ.
+A useful technique binds reset tokens to `reset_generation` or `auth_epoch`. When a password change or reset succeeds, incrementing the generation invalidates older tokens.
 
-Tuy nhiên, nếu người dùng đã yêu cầu nhiều reset token song song, cần xác định rõ **tất cả token cũ** hay chỉ token đã dùng bị vô hiệu. Chính sách nên ưu tiên hạn chế đường tấn công và tránh cho link cũ quyền đổi mật khẩu lần nữa.
+If the user requested multiple reset tokens in parallel, explicitly decide whether **all old tokens** or only the redeemed token are invalidated. Policies should minimize attack surface and prevent stale links from changing the password again.
 
-Các token hồi phục cần được lưu dưới dạng hash có kiểm soát, có expiration/single-use và rate limiting; không phải password hash cần kiểm tra bằng PBKDF2 nếu token ngẫu nhiên đủ entropy và dùng một cơ chế lưu token phù hợp.
+Store recovery tokens as controlled hashes with expiration/single-use and rate limiting; unlike passwords, high-entropy random tokens do not need PBKDF2 if stored via an appropriate token-hashing scheme.
 
-## 11. SQL minh họa: đổi mật khẩu và tăng auth epoch
+## 11. Illustrative SQL: Changing Password and Incrementing Auth Epoch
 
-Giả sử password hash và auth epoch nằm trong cùng **credential database** có hỗ trợ transaction. Có thể mô hình hóa:
+Suppose password hashes and auth epoch live in the same transactional **credential database**. This can be modeled as:
 
 ```sql
--- SCHEMA LOGIC MINH HỌA, KHÔNG CHẠY TRỰC TIẾP TRONG PRODUCTION.
+-- ILLUSTRATIVE LOGICAL SCHEMA, NOT FOR DIRECT PRODUCTION EXECUTION.
 CREATE TABLE account_credentials (
     user_id            BIGINT PRIMARY KEY,
     password_hash      TEXT NOT NULL,
@@ -363,21 +363,21 @@ CREATE TABLE account_credentials (
 );
 
 CREATE TABLE refresh_token_families (
-    family_id          BIGINT PRIMARY KEY,
-    user_id            BIGINT NOT NULL,
+    family_id           BIGINT PRIMARY KEY,
+    user_id             BIGINT NOT NULL,
     auth_epoch_at_issue BIGINT NOT NULL,
-    revoked_at         TIMESTAMP NULL,
-    expires_at         TIMESTAMP NOT NULL
+    revoked_at          TIMESTAMP NULL,
+    expires_at          TIMESTAMP NOT NULL
 );
 ```
 
-Một ý tưởng transaction **đổi mật khẩu sau khi đã xác minh danh tính**, sử dụng version để bảo vệ cạnh tranh đồng thời:
+A conceptual transaction for **changing password after identity verification**, using version checks against concurrency:
 
 ```sql
 BEGIN;
 
--- Password hash mới đã được tạo bằng password KDF + salt mới.
--- Chỉ chấp nhận nếu credential không thay từ lúc đọc/verify.
+-- New password hash was already computed with password KDF + fresh salt.
+-- Accept only if credential did not change since read/verify.
 UPDATE account_credentials
 SET password_hash = :new_hash,
     credential_version = credential_version + 1,
@@ -386,10 +386,10 @@ SET password_hash = :new_hash,
 WHERE user_id = :user_id
   AND credential_version = :expected_version;
 
--- BẮT BUỘC kiểm tra số hàng được UPDATE = 1;
--- nếu 0: ROLLBACK rồi yêu cầu xác minh lại theo trạng thái mới.
+-- MUST verify updated row count = 1;
+-- if 0: ROLLBACK and require re-verification against new state.
 
--- Tùy schema, đánh dấu refresh grants cũ bị thu hồi.
+-- Depending on schema, mark old refresh grants revoked.
 UPDATE refresh_token_families
 SET revoked_at = CURRENT_TIMESTAMP
 WHERE user_id = :user_id
@@ -398,29 +398,29 @@ WHERE user_id = :user_id
 COMMIT;
 ```
 
-**Quan trọng:** đoạn SQL thể hiện logic transaction, nhưng **phải kiểm tra row count giữa hai lệnh**; không được commit một transaction khi cập nhật credential thất bại. Ngoài ra, ví dụ chưa mô tả hết cách khóa/concurrency, xử lý session tại kho khác hoặc thông báo người dùng.
+**Important:** the SQL illustrates transaction logic, yet **the application must check row count between statements**; never commit when the credential update fails. Additionally, this example omits full locking/concurrency details, external session stores, and user notifications.
 
-### 11.1. Vì sao cập nhật có điều kiện?
+### 11.1. Why Conditional Updates?
 
-Hai thao tác đổi mật khẩu có thể diễn ra gần nhau:
+Two password-change operations can overlap:
 
-- Request A xác minh password cũ và tạo hash mới A.
-- Request B cũng xác minh trước khi A commit, tạo hash mới B.
-- Nếu không có kiểm tra `credential_version`, thao tác đến sau có thể ghi đè thao tác trước, dẫn đến trạng thái khó dự đoán.
+- Request A verifies old password and computes new hash A.
+- Request B also verifies before A commits, computing new hash B.
+- Without checking `credential_version`, the later write overwrites the earlier one, producing unpredictable state.
 
-Với điều kiện `WHERE credential_version = :expected_version`, chỉ một thao tác dựa trên cùng version có thể thành công; request còn lại phải xử lý **conflict** và xác minh lại theo chính sách. Việc tăng epoch phải gắn chặt với thao tác đổi credential thành công.
+With `WHERE credential_version = :expected_version`, only one operation based on that version can succeed; the other hits a **conflict** and must reauthenticate per policy. Incrementing the epoch must be tightly coupled to the successful credential swap.
 
-Không giữ transaction DB dài chỉ để chờ một phép Argon2id/scrypt tốn RAM/CPU chạy. Thường nên đọc snapshot/version, verify/hash ngoài transaction dài, sau đó dùng cập nhật có điều kiện trong transaction ngắn.
+Never hold a long DB transaction open while an expensive Argon2id/scrypt run executes. Normally read snapshot/version, verify/hash outside any long transaction, and apply the conditional update inside a short transaction.
 
-### 11.2. Rehash kỹ thuật khác user password change
+### 11.2. Technical Rehash vs. User Password Change
 
-Khi hệ thống nâng cost của hash **nhưng người dùng không đổi mật khẩu**, có thể chỉ tăng `credential_version` để bảo vệ cập nhật có điều kiện, **không tăng `auth_epoch`** nếu không có chính sách đăng xuất các session khác.
+When the system upgrades hash cost **without the user changing their password**, you can increment only `credential_version` to guard the conditional update, **without incrementing `auth_epoch`** if policy does not want to sign out other sessions.
 
-Ngược lại, đổi password do người dùng chủ động hoặc reset sau nghi ngờ xâm nhập thường cần tăng epoch và thu hồi quyền truy cập cũ theo chính sách đã công bố.
+Conversely, user-initiated password changes or resets after suspected compromise typically require incrementing the epoch and revoking prior access per published policy.
 
-## 12. Pseudocode: xử lý đổi mật khẩu không tạo phiên cũ mới
+## 12. Pseudocode: Password Change Without Minting Stale Sessions
 
-Đây là pseudocode thiết kế, không phải một endpoint có thể sao chép trực tiếp vào production:
+This is design pseudocode, not a production-ready endpoint to copy verbatim:
 
 ```text
 change_password(session, current_password, new_password):
@@ -439,7 +439,7 @@ change_password(session, current_password, new_password):
 
     validate_new_password_policy(new_password)
     new_hash = approved_password_hasher.hash(new_password)
-    # Thuật toán chuyên dụng + salt MỚI + cost hiện hành.
+    # Dedicated algorithm + FRESH salt + current cost.
 
     result = credential_store.atomic_change_if_version_matches(
         user_id=principal.user_id,
@@ -456,7 +456,7 @@ change_password(session, current_password, new_password):
     if result != COMMITTED:
         return controlled_failure_without_claiming_revocation()
 
-    # Mọi API được bảo vệ phải kiểm tra epoch mới hoặc tương đương.
+    # Every protected API must check the new epoch or equivalent.
     propagate_revocation_event_with_retry()
 
     if policy.keep_this_device_authenticated:
@@ -474,251 +474,251 @@ change_password(session, current_password, new_password):
     return success_with_truthful_revocation_status()
 ```
 
-Các hành vi bắt buộc cần được hoàn thiện trong sản phẩm thật:
+Mandatory behaviors to complete in a real implementation:
 
-- KDF verify/hash phải được giới hạn CPU/RAM, số tác vụ đồng thời và timeout/backpressure.
-- Mọi đường dùng token phải tôn trọng `auth_epoch` đã commit, nếu không lời gọi “revoke refresh family” không đủ.
-- Nếu token store là hệ thống độc lập, cần **outbox và cơ chế retry bền vững** hoặc kiến trúc kiểm tra state trên từng request; không coi `propagate_revocation_event_with_retry()` là transaction phân tán thần kỳ.
-- Nếu kẻ tấn công đã chiếm **session đang đổi mật khẩu**, cần step-up phù hợp và tùy chính sách thu hồi toàn bộ, không vô tình cho phép họ tự tạo phiên mới.
-- Thông báo bảo mật chỉ nên nói những gì đã được bảo đảm: nếu access JWT cũ có cửa sổ hiệu lực tới `exp`, phải có sự nhất quán giữa lời thông báo và mô hình kỹ thuật.
+- KDF verify/hash must have CPU/RAM limits, concurrency caps, and timeouts/backpressure.
+- Every token consumption path must respect the committed `auth_epoch`; otherwise calling "revoke refresh family" is not enough.
+- If the token store is an independent system, use an **outbox and durable retry mechanism** or per-request state checks; do not treat `propagate_revocation_event_with_retry()` as a magic distributed transaction.
+- If an attacker hijacked the **session performing the password change**, enforce proper step-up and policy-based full revocation so they cannot mint a fresh session for themselves.
+- Security notices must state only what is guaranteed: if old access JWTs have a validity window until `exp`, align the user message with the technical model.
 
-## 13. Hệ thống phân tán: vì sao thu hồi “ngay lập tức” khó?
+## 13. Distributed Systems: Why Is "Immediate" Revocation Hard?
 
-Một hệ thống nhiều service có thể lưu:
+A multi-service system might store:
 
-- Password hash/epoch ở PostgreSQL.
-- Session ở Redis.
-- Refresh grant ở một Authorization Server.
-- JWT ở thiết bị và API Gateway.
-- Cache epoch tại nhiều microservice.
+- Password hashes/epochs in PostgreSQL.
+- Sessions in Redis.
+- Refresh grants in an Authorization Server.
+- JWTs on devices and at the API Gateway.
+- Epoch caches across multiple microservices.
 
-Khi đổi password, **không thể giả định** một transaction SQL tự lan tới các thành phần còn lại.
+On password change, **you cannot assume** a single SQL transaction automatically reaches all other components.
 
-### 13.1. Mẫu thiết kế state-check là ranh giới kiểm soát
+### 13.1. State-Check Pattern as the Control Boundary
 
-Một phương án là coi **epoch trong kho dữ liệu nguồn** là điểm ra quyết định. Mọi access/refresh phải kiểm tra epoch trước khi chấp nhận, thông qua DB, cache có invalidation đáng tin hoặc introspection.
+One approach treats the **epoch in the authoritative store** as the decision point. Every access/refresh checks the epoch before acceptance via DB, reliably invalidated cache, or introspection.
 
-**Đánh đổi:** tăng thời gian tra cứu và phụ thuộc độ sẵn sàng của kho. Phải xác định xử lý khi kho epoch không sẵn sàng; nếu yêu cầu bảo mật là thu hồi chặt, việc cho phép theo cache cũ trong thời gian không xác định có thể phá cam kết an toàn.
+**Trade-off:** adds lookup latency and availability coupling to that store. Define failure behavior if the epoch store is unreachable; when strict revocation is required, allowing stale caches indefinitely can break the security promise.
 
-### 13.2. Transactional outbox
+### 13.2. Transactional Outbox
 
-Nếu cần phát sự kiện `CredentialChanged`/ `RevokeSessions` tới các thành phần khác, có thể ghi **bản ghi outbox trong cùng transaction** cập nhật password hash và epoch. Một worker đáng tin cậy sẽ gửi sự kiện tới message bus và retry khi thất bại.
+When emitting `CredentialChanged` / `RevokeSessions` events to other components, write an **outbox record in the same transaction** that updates the password hash and epoch. A reliable worker publishes events to the message bus and retries on failure.
 
 ```mermaid
 flowchart TD
-    A["Đổi password đã xác minh"]
-    B["DB transaction: hash mới + epoch mới + outbox"]
-    C{"Commit thành công?"}
-    D["Không thông báo hoàn thành; xử lý lỗi"]
-    E["Epoch mới là state chính thức"]
-    F["Outbox worker publish sự kiện"]
-    G["Session/refresh stores thu hồi idempotent"]
-    H["API check epoch hoặc trạng thái đã cập nhật"]
+    A["Verified password change"]
+    B["DB transaction: new hash + new epoch + outbox"]
+    C{"Commit succeeded?"}
+    D["Do not report completion; handle error"]
+    E["New epoch is authoritative state"]
+    F["Outbox worker publishes event"]
+    G["Session/refresh stores revoke idempotently"]
+    H["APIs check epoch or updated state"]
     A --> B --> C
-    C -- "Không" --> D
-    C -- "Có" --> E --> F --> G
+    C -- "No" --> D
+    C -- "Yes" --> E --> F --> G
     E --> H
     G --> H
 ```
 
-Outbox giúp **không đánh mất ý định thu hồi khi publish bị lỗi**. Nhưng sự kiện phát sau commit có thể đến trễ; **outbox một mình không bảo đảm token cũ bị từ chối tức thời** ở một resource server chỉ đọc cache cũ.
+An outbox ensures **revocation intent is not lost when publishing fails**. However, post-commit events can arrive late; **an outbox alone does not guarantee old tokens are rejected immediately** by a resource server reading a stale cache.
 
-Cần idempotency: xử lý lại cùng một sự kiện không được làm epoch tăng vô hạn hoặc mở lại grant. Sự kiện nên chứa version và danh tính cần thiết ở mức tối thiểu, không chứa mật khẩu hay hash.
+Design for idempotency: reprocessing the same event must not keep incrementing the epoch or re-open grants. Events should carry only minimal needed version and identity data, never passwords or hashes.
 
-### 13.3. Race giữa login, refresh và password change
+### 13.3. Races Between Login, Refresh, and Password Change
 
-Giả sử:
+Suppose:
 
-1. Refresh request đọc auth epoch = 8.
-2. Password change tăng epoch lên 9 và commit.
-3. Refresh request phát token dựa trên epoch 8.
+1. A refresh request reads auth epoch = 8.
+2. A password change increments epoch to 9 and commits.
+3. The refresh request mints a token stamped with epoch 8.
 
-Nếu resource server kiểm tra epoch hiện hành, token epoch 8 sẽ bị từ chối ngay khi kiểm tra thấy 9. Nếu resource server chỉ verify chữ ký, token mới vừa được phát **vẫn có thể hợp lệ**.
+If resource servers check the active epoch, the epoch-8 token is rejected as soon as 9 is seen. If resource servers only check signatures, the newly minted token **may still work**.
 
-Cần thiết kế refresh issuance đồng bộ với thay đổi credential, ví dụ kiểm tra epoch ngay trước khi commit grant/token trong một transaction phù hợp hoặc chấp nhận rằng **token epoch cũ sẽ bị từ chối ở điểm sử dụng**. Không dựa vào một lần đọc epoch ở đầu request rồi coi trạng thái bất biến.
+Coordinate refresh issuance with credential changes—for instance, re-checking epoch right before committing the grant/token in an appropriate transaction, or ensuring **stale-epoch tokens are rejected at point of use**. Never read epoch once at request start and treat state as immutable.
 
-### 13.4. In-flight request sau khi đổi mật khẩu
+### 13.4. In-Flight Requests After Password Change
 
-Một API request đã được xác thực **trước** khi epoch tăng có thể đang thực thi thao tác dài. Thu hồi token thường ngăn **các lần kiểm tra xác thực mới**; nó không tự động hủy công việc đã bắt đầu hoặc đảo ngược một giao dịch đã hoàn tất.
+An API request authenticated **before** the epoch incremented may be executing a long operation. Token revocation usually blocks **new authentication checks**; it does not automatically abort started work or roll back completed transactions.
 
-Với thao tác đặc biệt nhạy cảm như chuyển tiền, đổi email, thay MFA hoặc thêm khóa API, cân nhắc **kiểm tra lại trạng thái phiên/epoch ngay trước hành động không thể đảo ngược** và quản lý transaction/authorization phù hợp.
+For especially sensitive actions like money transfers, email changes, MFA edits, or adding API keys, consider **re-checking session/epoch state right before irreversible actions** alongside proper transaction/authorization controls.
 
-Đừng tuyên bố “mọi request đang chạy bị hủy ngay” nếu hệ thống không có khả năng đó.
+Never claim "all running requests cancel immediately" if the system cannot enforce that.
 
-## 14. Trải nghiệm người dùng và thông báo bảo mật
+## 14. User Experience and Security Notifications
 
-### 14.1. Thông báo rõ phạm vi thu hồi
+### 14.1. Clearly Communicate Revocation Scope
 
-Người dùng cần biết liệu hệ thống:
+Users need to know whether the system:
 
-- Đã đăng xuất mọi thiết bị khác hay chưa.
-- Có giữ phiên hiện tại bằng một session **mới** hay không.
-- Những ứng dụng/tích hợp nào không bị ảnh hưởng.
-- Có cần đăng nhập lại trên mobile/desktop không.
-- Có cảnh báo hoặc thao tác tiếp theo nếu nghi ngờ bị xâm nhập không.
+- Signed out all other devices.
+- Kept the current session using a **new** session.
+- Left certain apps/integrations unaffected.
+- Requires re-login on mobile/desktop.
+- Provides alerts or next steps if compromise is suspected.
 
-Không cung cấp thông báo “thành công hoàn toàn” khi hệ thống chưa bảo đảm các access token cũ đã bị từ chối. Khi tồn tại cửa sổ TTL do kiến trúc JWT, cần phản ánh đúng cam kết an ninh và ưu tiên cải thiện nếu yêu cầu sản phẩm đòi thu hồi nhanh.
+Never present a "complete success" notice if old access tokens are not yet guaranteed to be rejected. Where a JWT TTL window exists, communicate the security guarantee accurately and prioritize tightening it if rapid revocation is required.
 
-### 14.2. Thông báo qua kênh độc lập
+### 14.2. Notify Through an Independent Channel
 
-Sau đổi mật khẩu, nên gửi thông báo bảo mật tới kênh được quản lý, **không chứa password, reset token hoặc session ID**. Nếu người dùng **không tự thực hiện** thay đổi, thông báo cần hướng dẫn bước xử lý sự cố và liên hệ hỗ trợ qua đường chính thức.
+After a password change, send a security notice to a managed channel **containing no passwords, reset tokens, or session IDs**. If the user **did not make** the change, include incident remediation steps and official support channels.
 
-Không dùng đường thông báo để vô tình tiết lộ dữ liệu cá nhân qua địa chỉ chưa xác minh. Không tự động gửi credential mới trong email hay SMS.
+Never accidentally expose personal data through unverified addresses in notifications. Never send new credentials automatically in email or SMS.
 
-### 14.3. Giữ khả năng phục hồi tài khoản
+### 14.3. Preserve Account Recoverability
 
-Thu hồi toàn bộ session mà không có một đường login/recovery an toàn có thể khiến người dùng bị khóa trong tình huống mạng lỗi hoặc MFA bị mất. Khi thiết kế, cần có:
+Revoking all sessions without a safe re-login/recovery path can lock users out during network outages or MFA loss. In your design, include:
 
-- Quy trình re-login/recovery tin cậy và đủ xác thực.
-- Cơ chế hỗ trợ người dùng bị mất thiết bị hoặc quyền truy cập MFA.
-- Rate limit và kiểm soát chống account takeover trong luồng hỗ trợ.
-- Kế hoạch xử lý sự cố khi token store, email hoặc IdP chưa đồng bộ.
+- A reliable, well-authenticated re-login/recovery flow.
+- Support procedures for users who lost a device or MFA access.
+- Rate limits and anti-account-takeover controls in support flows.
+- Incident playbooks when token stores, email, or the IdP fall out of sync.
 
-**Không nới lỏng xác minh danh tính chỉ để giảm tỷ lệ lỗi sau thu hồi.**
+**Never weaken identity verification merely to lower post-revocation error rates.**
 
-## 15. Kiểm thử: thế nào là thu hồi thành công?
+## 15. Testing: What Counts as Successful Revocation?
 
-Cần kiểm thử không chỉ việc DB có `revoked_at`, mà là **hành vi xác thực thực tế** ở các endpoint dùng token.
+Do not test only whether the DB has `revoked_at`; test **real authentication behavior** at token-consuming endpoints.
 
-| Kịch bản thử với tài khoản/credential giả lập | Kết quả mong đợi |
+| Test Scenario with Synthetic Account / Credentials | Expected Result |
 |---|---|
-| Đổi password hợp lệ từ thiết bị A | Hash mới được tạo bằng salt mới; auth epoch tăng theo chính sách |
-| Đăng nhập lại với password cũ | Bị từ chối sau commit; không có fallback |
-| Đăng nhập với password mới | Thành công nếu account/MFA/policy hợp lệ |
-| Dùng session ID cũ từ thiết bị B | Bị từ chối tại middleware theo chính sách |
-| Dùng session ID cũ của chính A | Bị từ chối sau khi rotate, nếu hệ thống tạo phiên mới |
-| Dùng refresh token cũ | Không xin được access token mới |
-| Dùng access JWT cũ | Bị từ chối nếu yêu cầu immediate state-check; nếu TTL-only, xác minh chính xác cửa sổ còn hiệu lực theo cam kết |
-| Gửi lại reset token đã dùng | Bị từ chối; token dùng một lần |
-| Dùng hai reset request đồng thời với cùng token | Tối đa một yêu cầu thành công |
-| Hai password-change request cùng version | Tối đa một cập nhật thành công; request còn lại conflict |
-| Refresh token race với password change | Không thể dùng grant cũ để duy trì quyền sau thời điểm thu hồi được cam kết |
-| Redis/session service không sẵn sàng | Không được “mở” quyền cho token epoch cũ do fallback thiếu an toàn |
-| Một API pod cache epoch cũ | Kiểm tra giới hạn propagation; không tuyên bố immediate nếu còn stale cache |
-| Account bị vô hiệu hóa sau password change | Token hiện hành không được vượt qua trạng thái account |
-| User chọn giữ phiên A | A có session ID mới; phiên A cũ và thiết bị B không còn hiệu lực |
-| User chọn logout all | Không giữ session A cũ; bước login tiếp theo cần xác thực |
-| Rehash KDF tự động không đổi password | Không tăng auth epoch ngoài chủ đích, tránh logout hàng loạt không cần thiết |
-| Đổi password khi có session do IdP cấp | Xác nhận chính sách IdP/SSO và phần nào app có thể thu hồi |
+| Valid password change from device A | New hash created with fresh salt; auth epoch increments per policy |
+| Re-login with old password | Rejected after commit; no fallback |
+| Login with new password | Succeeds if account/MFA/policy valid |
+| Use old session ID from device B | Rejected by middleware per policy |
+| Use A's own old session ID | Rejected after rotation, if system created a new session |
+| Use old refresh token | Cannot mint a new access token |
+| Use old access JWT | Rejected if immediate state-check required; if TTL-only, verify exact residual validity window |
+| Re-submit already-used reset token | Rejected; token is single-use |
+| Two concurrent reset requests with same token | At most one request succeeds |
+| Two password-change requests on same version | At most one update succeeds; other receives conflict |
+| Refresh token racing with password change | Old grant cannot sustain access past committed revocation point |
+| Redis/session service unavailable | Must not fail open to old-epoch tokens |
+| One API pod caches stale epoch | Verify propagation bound; never claim immediate if stale cache persists |
+| Account disabled after password change | Active tokens cannot bypass account status |
+| User chooses to keep session A | A gets a new session ID; old session A and device B are invalid |
+| User chooses logout all | Old session A is not retained; next login requires authentication |
+| Automated KDF rehash without password change | Does not unintentionally increment auth epoch and trigger mass logout |
+| Password change with IdP-issued sessions | Confirm IdP/SSO policy and which portions the app can revoke |
 
-### 15.1. Kiểm thử tính nhất quán khi lỗi
+### 15.1. Testing Consistency Under Failure
 
-Cần chủ động tạo lỗi **trong môi trường được cấp phép**:
+Actively inject faults **in authorized test environments**:
 
-1. Lỗi KDF hash sau khi verify mật khẩu cũ.
-2. DB transaction fail trước commit.
-3. DB commit thành công nhưng Redis/session-store không nhận sự kiện.
-4. Outbox message gửi hai lần hoặc đến không theo thứ tự.
-5. Kết nối client đứt sau commit nhưng trước khi nhận response.
-6. Retry password change khi client không biết lần đầu đã thành công chưa.
-7. Thay password cùng lúc một request login hoặc refresh đang chạy.
+1. KDF hash failure after verifying the old password.
+2. DB transaction failure before commit.
+3. DB commits successfully, but Redis/session-store misses the event.
+4. Outbox message delivered twice or out of order.
+5. Client connection drops after commit before receiving the response.
+6. Password-change retry when the client does not know if the first attempt succeeded.
+7. Password change overlapping an active login or refresh request.
 
-Đối với mọi trường hợp, hệ thống phải có **trạng thái nguồn đáng tin**, không cấp phiên từ thông tin cũ ngoài chính sách, và không vô tình khôi phục quyền truy cập của token đã thu hồi.
+In every case, the system must maintain an **authoritative source of truth**, never mint sessions from stale info outside policy, and never accidentally restore revoked tokens' access.
 
-### 15.2. Metrics và audit cần thiết
+### 15.2. Essential Metrics and Audit Events
 
-- `password_change_success`, `password_change_conflict`, lỗi policy/reauth.
-- `session_revocation_count` và số lượng session bị thu hồi.
-- `refresh_revocation_count`, refresh token reuse detection.
-- `stale_epoch_rejection` và số request token cũ bị từ chối.
-- `revocation_event_lag`, outbox backlog và số lần retry.
-- Độ trễ password KDF, login và refresh, CPU/RAM usage, KDF queue.
-- Số sự cố reauthentication và khôi phục tài khoản.
+- `password_change_success`, `password_change_conflict`, policy/reauth failures.
+- `session_revocation_count` and number of revoked sessions.
+- `refresh_revocation_count`, refresh-token reuse detections.
+- `stale_epoch_rejection` and count of rejected stale token requests.
+- `revocation_event_lag`, outbox backlog, and retry counts.
+- Latency of password KDF, login, and refresh; CPU/RAM usage; KDF queue depth.
+- Count of reauthentication and account-recovery incidents.
 
-Audit event cần ghi người thực hiện (theo danh tính nội bộ), thời điểm, phương thức xác thực, phạm vi thu hồi và kết quả **mà không chứa password, raw token, password hash hay OTP**. Kiểm soát quyền đọc audit và thời hạn lưu.
+Audit events must record the actor (by internal identity), timestamp, authentication method, revocation scope, and outcome **without containing passwords, raw tokens, password hashes, or OTPs**. Enforce read permissions and retention on audit logs.
 
-## 16. Tình huống thực hành: đổi password nhưng JWT cũ còn vào API
+## 16. Practice Scenario: Password Changed, Yet Old JWT Still Enters APIs
 
-Một ứng dụng dùng:
+An application uses:
 
-- Argon2id để hash mật khẩu.
-- Access JWT có thời hạn **30 phút**.
-- Refresh token có thời hạn **30 ngày** và được lưu trong DB.
-- Resource server tự verify chữ ký JWT, không tra DB hay kiểm tra `auth_epoch`.
-- Khi người dùng đổi password, code chỉ cập nhật `password_hash`.
+- Argon2id to hash passwords.
+- Access JWTs with a **30-minute** lifetime.
+- Refresh tokens with a **30-day** lifetime stored in the DB.
+- Resource servers verifying JWT signatures locally without querying the DB or checking `auth_epoch`.
+- Password-change code that updates only `password_hash`.
 
-Một người dùng mất điện thoại, nghi người khác đã sao chép access JWT và refresh token, nên đổi mật khẩu trên laptop.
+A user loses their phone, suspects someone copied the access JWT and refresh token, and changes their password on a laptop.
 
-### 16.1. Phân tích
+### 16.1. Analysis
 
-**Thứ nhất**, mật khẩu cũ không còn qua được login nếu hash đã đổi và verifier đúng.
+**First**, the old password can no longer pass login if the hash changed and the verifier is sound.
 
-**Thứ hai**, access JWT bị sao chép **vẫn có thể được resource server chấp nhận tới lúc `exp`**, vì chữ ký và hạn dùng không thay đổi. Nếu refresh token chưa bị thu hồi, đối thủ còn có thể tạo access token mới trong thời gian dài.
+**Second**, the copied access JWT **can still be accepted by resource servers until `exp`**, since neither its signature nor expiration changed. If the refresh token was not revoked, the adversary can even mint new access tokens for weeks.
 
-**Thứ ba**, việc đổi salt hoặc tăng cost Argon2id **không ảnh hưởng** đến session/JWT đã phát hành. Password hashing và quản lý phiên là hai lớp tách biệt.
+**Third**, changing the salt or raising Argon2id cost **does not affect** already-issued sessions/JWTs. Password hashing and session management are separate layers.
 
-### 16.2. Đề xuất xử lý
+### 16.2. Recommended Fix
 
-1. Thêm **auth epoch** trong dữ liệu tài khoản và gắn với token/session.
-2. Khi đổi password có xác thực/step-up, cập nhật hash mới và tăng epoch nguyên tử.
-3. Thu hồi refresh token family/grant cũ và kiểm tra epoch tại **refresh endpoint**.
-4. Tại resource server, bổ sung state check/denylist/introspection theo yêu cầu thu hồi; không chỉ verify chữ ký.
-5. Dùng access TTL ngắn như một **biện pháp giảm cửa sổ rủi ro**, không coi đó là thu hồi tức thời.
-6. Nếu người dùng giữ phiên laptop, rotate session/token theo epoch mới; không dùng lại giá trị cũ.
-7. Đảm bảo tất cả API và microservice thực hiện kiểm tra thống nhất; thử token cũ từ thiết bị B.
-8. Theo dõi propagation, cache lag và lỗi hệ thống phân tán; bổ sung outbox nếu thu hồi ở store ngoài DB.
+1. Add an **auth epoch** to account data and bind it to tokens/sessions.
+2. On password change with verification/step-up, atomically update the new hash and increment the epoch.
+3. Revoke old refresh token families/grants and check the epoch at the **refresh endpoint**.
+4. At resource servers, add state checks/denylist/introspection matching revocation requirements; do not verify signatures alone.
+5. Treat short access TTLs as a **window-reduction measure**, not immediate revocation.
+6. If keeping the laptop session, rotate the session/token to the new epoch; never reuse the old value.
+7. Ensure all APIs and microservices enforce consistent checks; test old tokens from device B.
+8. Monitor propagation, cache lag, and distributed errors; add an outbox if revoking external stores.
 
-**Bài học:** thông báo “Đã đổi mật khẩu và đăng xuất mọi thiết bị” chỉ đáng tin nếu mỗi điểm xác minh token **thực sự từ chối** những token cũ trong phạm vi thời gian đã cam kết.
+**Lesson:** claiming "Password changed and signed out of all devices" is trustworthy only if every token verification point **actually rejects** old tokens within the promised timeframe.
 
-## 17. Các sai lầm phổ biến
+## 17. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| “Đổi password hash tự động logout mọi phiên” | Session/access token cũ vẫn truy cập được | Revocation state/epoch và middleware kiểm tra |
-| Chỉ xóa cookie trên thiết bị hiện tại | Bản sao cookie ở thiết bị khác vẫn hợp lệ | Thu hồi token phía server |
-| Chỉ thu hồi access token mà không thu hồi refresh token | Refresh token có thể tạo token mới | Revoke family/grant và kiểm tra trạng thái refresh |
-| Chỉ thu hồi refresh, bỏ qua access JWT dài hạn | JWT cũ còn dùng tới `exp` | State-check, denylist/introspection hoặc chấp nhận TTL rõ |
-| Tăng auth epoch nhưng API không đối chiếu | Thay đổi DB không có tác dụng với bearer JWT | Bắt buộc check epoch tại mọi resource server |
-| Cache epoch vô thời hạn | Token cũ được chấp nhận lâu hơn cam kết | Cache invalidation và TTL có giới hạn |
-| Gộp đổi password và rehash cost với chính sách logout | Rehash ngầm làm mọi thiết bị bị đăng xuất | Tách credential version và auth epoch |
-| Dùng timestamp độ phân giải thấp để revoke | Race, xử lý sai khi `iat` cùng giây | Monotonic auth epoch hoặc thiết kế thời gian chuẩn |
-| Phát token mới trước khi transaction thành công | Token không khớp trạng thái chính thức, rối rollback | Gắn phát hành với commit và version |
-| Chỉ dùng outbox mà hứa revoke immediate | Sự kiện còn nằm trong queue, API vẫn nhận token | State-check ở ranh giới tài nguyên |
-| Tự động đăng xuất mà không có recovery | Khó phục hồi khi mất MFA/thiết bị | Quy trình recovery an toàn |
-| Không thử logout trên nhiều service | Một microservice bỏ qua epoch | Kiểm thử end-to-end từng ranh giới |
-| Log raw refresh/access token để debug | Token bị sao chép có thể bị lạm dụng | Log ID/metadata an toàn, redaction |
-| Không xử lý token reset cũ | Link cũ vẫn có thể đổi mật khẩu lần nữa | One-time reset và invalidate generation |
-| Bỏ qua in-flight request | Hành động nhạy cảm vẫn có thể hoàn tất sau revoke | Recheck authorization khi cần trước commit |
+| "Changing password hash automatically logs out all sessions" | Old sessions/access tokens keep working | Revocation state/epoch and middleware checks |
+| Clearing cookie only on the current device | Copied cookies on other devices remain valid | Server-side token revocation |
+| Revoking access tokens without refresh tokens | Refresh token can mint new tokens | Revoke family/grant and check state on refresh |
+| Revoking refresh only, ignoring long-lived access JWTs | Old JWT stays usable until `exp` | State-check, denylist/introspection, or explicit TTL acceptance |
+| Incrementing auth epoch without APIs checking it | DB update has no effect on bearer JWTs | Enforce epoch checks at every resource server |
+| Caching epoch indefinitely | Old tokens accepted longer than promised | Cache invalidation and bounded TTLs |
+| Combining password change and cost rehash under logout policy | Silent rehash logs out all devices unexpectedly | Separate `credential_version` and `auth_epoch` |
+| Using low-resolution timestamps for revocation | Races and bugs when `iat` is in the same second | Monotonic auth epoch or proper time design |
+| Minting new tokens before transaction commits | Tokens mismatch authoritative state, messy rollbacks | Tie issuance to commit and version |
+| Relying solely on an outbox yet promising immediate revocation | Event sits in queue while API accepts token | State-check at resource boundaries |
+| Signing out all sessions with no recovery path | Hard recovery when MFA/device is lost | Safe recovery workflow |
+| Not testing logout across multiple services | One microservice ignores epoch | End-to-end tests across every boundary |
+| Logging raw refresh/access tokens for debug | Copied tokens can be abused | Log safe IDs/metadata, apply redaction |
+| Ignoring old reset tokens | Old link can change password again | One-time reset and generation invalidation |
+| Ignoring in-flight requests | Sensitive action finishes post-revocation | Re-check authorization before commit when needed |
 
-## 18. Checklist triển khai và câu hỏi tự kiểm tra
+## 18. Implementation Checklist and Self-Check Questions
 
 **Checklist:**
 
-- [ ] Có sơ đồ các loại credential: session, access, refresh, remember-me, reset, magic link, API key/grant.
-- [ ] Đã xác định chính sách cho đổi password chủ động, reset, logout-all và account takeover.
-- [ ] Đổi password là sensitive action, có reauthentication/step-up, CSRF protection và rate limiting.
-- [ ] Password mới được lưu bằng password KDF được phê duyệt, **salt mới**, cost theo chính sách.
-- [ ] Cập nhật hash và tăng auth epoch nhất quán trong transaction; có conditional version check.
-- [ ] Session server-side bị thu hồi hoặc từ chối dựa trên epoch; session ID cũ không được tái sử dụng.
-- [ ] Refresh token family/grant cũ bị thu hồi, rotation/reuse detection hoạt động theo chính sách.
-- [ ] JWT access token cũ không vượt qua điểm xác minh nếu yêu cầu thu hồi tức thời; mọi resource server có state check/denylist hoặc phương án tương đương.
-- [ ] Reset token là single-use và các link cũ được vô hiệu hóa theo chính sách.
-- [ ] Caching và event propagation có độ trễ được kiểm soát; outbox có retry/idempotency nếu cần.
-- [ ] Lỗi DB/Redis/IdP không dẫn đến tự động chấp nhận token đã thu hồi.
-- [ ] In-flight request và cạnh tranh login/refresh/password change đã được kiểm thử.
-- [ ] Có cách giữ phiên hiện tại bằng **token mới** khi chính sách cho phép; không giữ session ID cũ.
-- [ ] Có thông báo thay đổi bảo mật và recovery phù hợp nhưng không tiết lộ password/token.
-- [ ] Audit/metrics theo dõi số token bị từ chối, độ trễ revoke, conflict và lỗi hệ thống.
-- [ ] Không log plaintext password, hash nguyên vẹn, bearer token, OTP hoặc reset token.
-- [ ] Có kiểm thử tích hợp từ nhiều thiết bị, nhiều API và qua môi trường phân tán.
+- [ ] Map every credential type: session, access, refresh, remember-me, reset, magic link, API key/grant.
+- [ ] Define policies for proactive password change, reset, logout-all, and account takeover.
+- [ ] Treat password change as a sensitive action with reauthentication/step-up, CSRF protection, and rate limiting.
+- [ ] Store the new password with an approved password KDF, **fresh salt**, and policy cost.
+- [ ] Update hash and increment auth epoch consistently in a transaction with conditional version checks.
+- [ ] Server-side sessions are revoked or rejected by epoch; old session IDs are never reused.
+- [ ] Old refresh token families/grants are revoked; rotation/reuse detection operates per policy.
+- [ ] Old JWT access tokens do not pass verification when immediate revocation is required; every resource server runs state-check/denylist or equivalent.
+- [ ] Reset tokens are single-use and old links are invalidated per policy.
+- [ ] Caching and event propagation lag are bounded; outbox has retry/idempotency where needed.
+- [ ] DB/Redis/IdP outages do not fail open to accepting revoked tokens.
+- [ ] In-flight requests and login/refresh/password-change races are tested.
+- [ ] When policy keeps the current session, issue a **new token**; never keep the old session ID.
+- [ ] Send security change notifications and provide safe recovery without leaking passwords/tokens.
+- [ ] Audit/metrics track rejected tokens, revocation lag, conflicts, and system errors.
+- [ ] Never log plaintext passwords, full hashes, bearer tokens, OTPs, or reset tokens.
+- [ ] Integration tests cover multiple devices, multiple APIs, and distributed environments.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao đổi password hash trong DB không tự động làm một session cookie cũ hết hiệu lực?
-2. Xóa cookie ở browser khác gì thu hồi session tại server?
-3. Khi nào nên giữ phiên hiện tại, và tại sao cần rotate session ID sau password change?
-4. `auth_epoch` giúp vô hiệu hóa token cũ thế nào? Mọi API phải làm gì để cơ chế có hiệu lực?
-5. Vì sao chỉ thu hồi refresh token không đồng nghĩa access JWT đang lưu đã lập tức vô hiệu?
-6. Nếu JWT được chấp nhận chỉ dựa trên chữ ký và `exp`, đổi password ở Auth service có ảnh hưởng gì ngay đến JWT đó?
-7. Một cache epoch 5 phút gây nguy cơ gì khi hệ thống hứa “logout all immediately”?
-8. Sự khác nhau giữa `credential_version` dùng cho rehash CAS và `auth_epoch` dùng cho logout là gì?
-9. Vì sao số nguyên tăng đơn điệu có thể an toàn hơn so timestamp `password_changed_at` độ phân giải giây?
-10. Transactional outbox giúp điều gì và **không bảo đảm** điều gì?
-11. Nếu refresh request bắt đầu trước password change và phát token sau commit, cần xử lý race như thế nào?
-12. Vì sao reset token phải được tiêu thụ nguyên tử và các link reset cũ có thể cần bị thu hồi?
-13. Trong trường hợp nghi ngờ account takeover, những grant/token nào ngoài phiên web phải được rà soát?
-14. Tại sao một thao tác nhạy cảm đang chạy có thể cần kiểm tra epoch lại trước khi commit?
-15. Khi nào phải thông báo người dùng rằng một access token có thể còn hiệu lực trong cửa sổ TTL thay vì hứa đã thu hồi tức thì?
-16. Vì sao tăng cost Argon2id cho cùng mật khẩu không thay thế việc thu hồi token hoặc đổi mật khẩu đã bị lộ?
+1. Why does changing the password hash in the DB not automatically invalidate an old session cookie?
+2. How does clearing cookies in a browser differ from revoking a session on the server?
+3. When should the current session be kept, and why rotate the session ID after a password change?
+4. How does `auth_epoch` invalidate old tokens? What must every API do for it to take effect?
+5. Why does revoking a refresh token not mean an active access JWT is immediately void?
+6. If a JWT is accepted solely on signature and `exp`, what immediate effect does changing the password at the Auth service have on that JWT?
+7. What risk does a 5-minute epoch cache create when the system promises "logout all immediately"?
+8. What is the difference between `credential_version` for rehash CAS and `auth_epoch` for logout?
+9. Why can a monotonically increasing integer be safer than comparing a second-resolution `password_changed_at` timestamp?
+10. What does a transactional outbox guarantee, and what does it **not** guarantee?
+11. If a refresh request starts before a password change and issues a token post-commit, how must that race be handled?
+12. Why must reset tokens be consumed atomically, and why may old reset links need revocation?
+13. In a suspected account takeover, what grants/tokens beyond web sessions must be reviewed?
+14. Why might an in-progress sensitive operation need to re-check epoch right before committing?
+15. When must users be informed that an access token may stay valid within a TTL window instead of claiming instant revocation?
+16. Why does raising Argon2id cost on the same password not replace token revocation or changing a compromised password?
 
-**Ghi nhớ:** đổi mật khẩu an toàn gồm **hai mục tiêu độc lập nhưng liên quan**: (1) mật khẩu cũ không vượt qua bước password verification, nhờ tạo hash mới bằng salt/cost phù hợp; và (2) các **quyền truy cập đã cấp trước đó** không còn được chấp nhận theo chính sách, nhờ thu hồi session/refresh/reset token và kiểm tra trạng thái của access token. Chỉ một câu lệnh cập nhật `password_hash` hoặc một lần xóa cookie không thể thay thế toàn bộ công việc này.
+**Remember:** secure password change has **two independent yet connected goals**: (1) the old password no longer passes password verification, achieved by creating a new hash with proper salt and cost; and (2) **previously granted access** is no longer accepted per policy, achieved by revoking session/refresh/reset tokens and checking access token state. Neither a single `password_hash` update statement nor clearing one browser cookie can substitute for all of this work.

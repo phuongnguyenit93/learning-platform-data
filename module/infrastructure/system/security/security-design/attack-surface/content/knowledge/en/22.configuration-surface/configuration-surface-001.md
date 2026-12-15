@@ -1,51 +1,51 @@
 # Application properties
 
-Ứng dụng cần cấu hình để biết cách xác thực người dùng, kết nối database, gọi API bên ngoài, ghi log, bật tính năng và xử lý dữ liệu. Các giá trị này thường nằm trong file application.properties, YAML, biến môi trường, command-line arguments, secret manager, config server hoặc nền tảng orchestration. Chúng quyết định hành vi thực tế của ứng dụng và vì vậy là một phần trực tiếp của configuration attack surface.
+Applications need configuration to know how to authenticate users, connect to databases, call external APIs, write logs, enable features, and process data. These values typically reside in `application.properties` files, YAML, environment variables, command-line arguments, secret managers, config servers, or orchestration platforms. They determine the actual behavior of the application and are therefore a direct part of the configuration attack surface.
 
-**Application properties** là các thuộc tính cấu hình có tên và giá trị mà ứng dụng đọc trong lúc khởi động hoặc trong quá trình chạy. Một property có thể điều khiển hành vi nghiệp vụ, kết nối hạ tầng, cơ chế bảo mật, giới hạn tài nguyên hoặc tính năng quản trị. Property có thể là giá trị không nhạy cảm như tên service, hoặc là dữ liệu nhạy cảm như credential, private key reference và endpoint nội bộ.
+**Application properties** are named configuration attributes with values that an application reads at startup or during runtime. A property can control business behavior, infrastructure connectivity, security mechanisms, resource limits, or administrative features. A property may be non-sensitive data such as a service name, or sensitive data such as credentials, private key references, and internal endpoints.
 
-Một property sai có thể vô hiệu hóa TLS, mở endpoint quản trị, cho phép CORS quá rộng, làm session cookie thiếu thuộc tính bảo vệ, chuyển traffic tới máy chủ giả mạo hoặc khiến ứng dụng dùng database account có quyền quá lớn. Một property bị override từ nguồn ưu tiên cao hơn có thể làm cấu hình đã review mất hiệu lực. Một config server bị xâm phạm có thể thay đổi hành vi của nhiều service cùng lúc.
+An incorrect property can disable TLS, expose administrative endpoints, allow overly broad CORS, leave session cookies missing protection attributes, route traffic to a spoofed server, or cause the application to use a database account with excessive privileges. A property overridden from a higher-precedence source can invalidate a previously reviewed configuration. A compromised config server can alter the behavior of multiple services simultaneously.
 
-Thiết kế an toàn cần kiểm kê property, xác định nguồn cấp và precedence, xác thực kiểu và giá trị, tách secret khỏi cấu hình thông thường, kiểm soát ai được thay đổi cấu hình, bảo vệ quá trình reload và ghi audit cho mọi thay đổi có ảnh hưởng bảo mật.
+Secure design requires inventorying properties, identifying sources and precedence, validating types and values, separating secrets from regular configuration, controlling who can modify configuration, protecting the reload process, and logging audits for every security-impacting change.
 
-## 1. Application properties trong attack surface
+## 1. Application properties in the attack surface
 
-Application properties là giao diện điều khiển hành vi của ứng dụng. Khác với dữ liệu nghiệp vụ, một property có thể tác động tới nhiều request hoặc toàn bộ vòng đời service.
+Application properties serve as the control interface for application behavior. Unlike business data, a single property can affect many requests or the entire service lifecycle.
 
-Các nhóm property phổ biến:
+Common property groups:
 
-- **Identity và authentication:** issuer, audience, JWKS endpoint, session lifetime, MFA requirement.
-- **Authorization:** role mapping, default access, policy mode và permission cache.
-- **Network:** listen address, port, proxy trust, outbound endpoint, timeout và TLS.
-- **Data store:** database host, schema, pool size, encryption và migration mode.
-- **Messaging:** broker endpoint, topic, queue, consumer group và retry.
-- **Application behavior:** feature flag, upload limit, pagination, rate limit và validation mode.
-- **Operations:** log level, health endpoint, metrics, tracing, debug mode và admin interface.
-- **Secrets references:** tên secret, key reference, certificate reference hoặc secret manager path.
+- **Identity and authentication:** issuer, audience, JWKS endpoint, session lifetime, MFA requirement.
+- **Authorization:** role mapping, default access, policy mode, and permission cache.
+- **Network:** listen address, port, proxy trust, outbound endpoint, timeout, and TLS.
+- **Data store:** database host, schema, pool size, encryption, and migration mode.
+- **Messaging:** broker endpoint, topic, queue, consumer group, and retry.
+- **Application behavior:** feature flag, upload limit, pagination, rate limit, and validation mode.
+- **Operations:** log level, health endpoint, metrics, tracing, debug mode, and admin interface.
+- **Secrets references:** secret name, key reference, certificate reference, or secret manager path.
 
-Không phải property nào cũng nhạy cảm như nhau. Cần phân loại theo tác động nếu giá trị bị đọc, sửa, giả mạo hoặc bị thiếu.
+Not every property is equally sensitive. They must be classified by the impact if their values are read, modified, spoofed, or missing.
 
-### 1.1. Property và secret khác nhau
+### 1.1. Properties and secrets are different
 
-Property thường mô tả cách ứng dụng hoạt động. Secret là credential hoặc dữ liệu bí mật dùng để xác thực hay giải mã. Một property có thể chứa secret trực tiếp, nhưng thiết kế tốt thường lưu reference tới secret manager thay vì lưu giá trị bí mật trong file cấu hình.
+Properties generally describe how an application operates. Secrets are credentials or confidential data used for authentication or decryption. A property can hold a secret directly, but good design typically stores a reference to a secret manager instead of storing the secret value in a configuration file.
 
-Ví dụ:
+Examples:
 
-- Không nhạy cảm: tên service, giới hạn trang, locale mặc định.
-- Nhạy cảm về kiến trúc: hostname database, private endpoint, tên queue nội bộ.
-- Secret: database password, API token, signing key, private key và session encryption key.
+- Non-sensitive: service name, page limit, default locale.
+- Architecturally sensitive: database hostname, private endpoint, internal queue name.
+- Secret: database password, API token, signing key, private key, and session encryption key.
 
-Không đưa secret vào property file chỉ vì framework hỗ trợ đọc từ file. Cần có quy tắc lưu trữ, cấp quyền, rotation và redaction riêng.
+Do not put secrets into property files simply because the framework supports reading from files. Separate rules for storage, access permissions, rotation, and redaction are required.
 
-### 1.2. Property không phải nguồn authorization
+### 1.2. Properties are not a source of authorization
 
-Một property như admin.enabled, allow-all hoặc trusted.tenant không nên trở thành cách duy nhất để cấp quyền cho một người dùng hoặc tenant. Authorization cần dựa trên identity đã xác thực và policy được kiểm soát.
+A property such as `admin.enabled`, `allow-all`, or `trusted.tenant` should not become the sole way to grant permissions to a user or tenant. Authorization must be based on an authenticated identity and controlled policies.
 
-Feature flag có thể bật chức năng nhưng không thay thế kiểm tra quyền trên từng request. Nếu một flag mở tính năng quản trị, endpoint vẫn cần authentication và authorization độc lập.
+A feature flag can enable a capability, but it does not replace per-request permission checks. If a flag enables an administrative feature, the endpoint still needs independent authentication and authorization.
 
-## 2. Vòng đời cấu hình
+## 2. Configuration lifecycle
 
-Một property có thể đi qua nhiều bước trước khi ảnh hưởng tới request:
+A property can pass through multiple steps before affecting a request:
 
 ~~~mermaid
 flowchart LR
@@ -60,473 +60,473 @@ flowchart LR
   validate --> reject["Reject / rollback"]
 ~~~
 
-Các bước cần được xác định rõ:
+The steps that must be clearly defined:
 
-1. Nguồn nào cung cấp property.
-2. Thứ tự ưu tiên khi nhiều nguồn cùng khai báo.
-3. Cách chuyển chuỗi thành kiểu dữ liệu.
-4. Quy tắc kiểm tra giá trị và quan hệ giữa các property.
-5. Thành phần nào nhận cấu hình.
-6. Thời điểm cấu hình có hiệu lực.
-7. Cách audit, rollback và khôi phục khi lỗi.
+1. Which source provides the property.
+2. Precedence order when multiple sources declare the same property.
+3. How strings are converted into data types.
+4. Rules for validating values and relationships between properties.
+5. Which component receives the configuration.
+6. When the configuration takes effect.
+7. How to audit, roll back, and recover on failure.
 
-### 2.1. Static và dynamic configuration
+### 2.1. Static and dynamic configuration
 
-Static configuration thường được đọc khi ứng dụng khởi động. Dynamic configuration có thể được tải lại khi service đang chạy, chẳng hạn feature flag, rate limit hoặc endpoint routing.
+Static configuration is typically read when the application starts up. Dynamic configuration can be reloaded while the service is running, such as feature flags, rate limits, or endpoint routing.
 
-Dynamic configuration giúp phản ứng nhanh nhưng tạo thêm đường thay đổi hành vi mà không cần release ứng dụng. Cần có xác thực nguồn, schema validation, approval, version, audit và rollback.
+Dynamic configuration enables rapid response but introduces another path to alter behavior without an application release. It requires source authentication, schema validation, approval, versioning, auditing, and rollback.
 
 ### 2.2. Effective configuration
 
-Giá trị trong file không nhất thiết là giá trị ứng dụng đang dùng. Environment variable, command-line argument, remote config hoặc platform injection có thể ghi đè giá trị ban đầu.
+The value in a file is not necessarily the value the application is using. Environment variables, command-line arguments, remote config, or platform injection can override the initial value.
 
-Vì vậy, cần kiểm tra effective configuration sau khi tất cả nguồn đã được hợp nhất và binding hoàn tất. Báo cáo cấu hình hiệu lực phải redaction secret và chỉ cho người có quyền xem.
+Therefore, it is necessary to inspect the effective configuration after all sources have been merged and binding is complete. Effective configuration reports must redact secrets and only be viewable by authorized personnel.
 
-## 3. Nguồn cấu hình và thứ tự ưu tiên
+## 3. Configuration sources and precedence order
 
-Ứng dụng có thể nhận property từ nhiều nguồn:
+An application can receive properties from multiple sources:
 
-| Nguồn | Ví dụ | Rủi ro |
+| Source | Example | Risk |
 |---|---|---|
-| Built-in default | Giá trị mặc định trong code | Default không an toàn hoặc bị quên cập nhật |
-| Packaged config | File đi kèm artifact | Lộ topology hoặc secret bị đóng gói |
-| Mounted config file | ConfigMap, volume hoặc file deploy | Quyền filesystem và thay file |
-| Environment variable | Runtime environment | Override ngoài review, leak qua process |
-| Command-line argument | Startup parameter | Người chạy process có thể đổi hành vi |
-| Remote config server | Central configuration service | Compromise có thể ảnh hưởng nhiều ứng dụng |
-| Secret manager | Secret reference và value | Identity đọc secret quá rộng |
-| Orchestrator injection | Kubernetes, VM agent hoặc platform | Quyền control plane và drift |
-| Feature flag service | Flag theo tenant hoặc rollout | Bật tính năng nguy hiểm ngoài quy trình |
+| Built-in default | Default values in code | Insecure defaults or forgotten updates |
+| Packaged config | Files bundled with artifact | Topology leakage or packaged secrets |
+| Mounted config file | ConfigMap, volume, or deploy file | Filesystem permissions and file replacement |
+| Environment variable | Runtime environment | Out-of-review overrides, leakage via process |
+| Command-line argument | Startup parameter | The user running the process can alter behavior |
+| Remote config server | Central configuration service | Compromise can affect multiple applications |
+| Secret manager | Secret reference and value | Overly broad identity reading secrets |
+| Orchestrator injection | Kubernetes, VM agent, or platform | Control plane permissions and drift |
+| Feature flag service | Per-tenant or rollout flags | Enabling dangerous features outside process |
 
 ### 3.1. Document precedence
 
-Framework có thể áp dụng thứ tự ưu tiên khác nhau giữa default, file, environment, command line và remote source. Không nên giả định một thứ tự chung cho mọi framework.
+Frameworks may apply different precedence orders among defaults, files, environment variables, command lines, and remote sources. A universal order should not be assumed across all frameworks.
 
-Tổ chức cần:
+The organization needs to:
 
-- Ghi rõ precedence theo phiên bản framework đang dùng.
-- Xác định property nào được phép override từ từng nguồn.
-- Cấm nguồn có độ tin cậy thấp override security-critical property.
-- Ghi lại nguồn cung cấp effective value.
-- Kiểm thử precedence trong môi trường staging.
+- Document the exact precedence for the framework version in use.
+- Define which properties are allowed to be overridden from each source.
+- Prohibit lower-trust sources from overriding security-critical properties.
+- Record the source providing the effective value.
+- Test precedence in the staging environment.
 
-### 3.2. Override nguy hiểm
+### 3.2. Dangerous overrides
 
-Ví dụ, file cấu hình production đặt authentication bắt buộc nhưng một environment variable có thể override thành chế độ permissive. Nếu người có quyền sửa deployment manifest hoặc pipeline có thể thay biến này, họ có thể vô hiệu hóa policy đã review.
+For example, a production configuration file sets authentication as mandatory, but an environment variable might override it to permissive mode. If someone with permission to modify the deployment manifest or pipeline can change this variable, they can disable the reviewed policy.
 
-Security-critical property nên có policy riêng, chẳng hạn chỉ lấy từ nguồn quản trị được bảo vệ, không cho override từ command line hoặc request parameter.
+Security-critical properties should have dedicated policies, such as only accepting values from protected management sources and disallowing overrides from the command line or request parameters.
 
-### 3.3. Default và fallback
+### 3.3. Defaults and fallbacks
 
-Default phải an toàn khi property bị thiếu. Với authentication, authorization, TLS, encryption và access control, ưu tiên fail closed. Không tự chuyển sang chế độ cho phép rộng khi không đọc được config server hoặc secret manager.
+Defaults must be secure when a property is missing. For authentication, authorization, TLS, encryption, and access control, prefer failing closed. Do not automatically switch to a permissive mode when unable to read the config server or secret manager.
 
-Fallback có thể phù hợp với telemetry hoặc cache không nhạy cảm, nhưng cần định nghĩa rõ. Không dùng cùng một chiến lược fallback cho mọi property.
+Fallbacks may be appropriate for telemetry or non-sensitive caches, but must be clearly defined. Do not use the same fallback strategy for all properties.
 
 ### 3.4. Configuration drift
 
-Drift xảy ra khi cấu hình thực tế khác với cấu hình đã review hoặc khai báo trong source of truth. Nguyên nhân có thể là thay đổi thủ công, biến môi trường, hotfix, remote config hoặc controller.
+Drift occurs when the actual configuration differs from the reviewed configuration or what is declared in the source of truth. Causes can include manual changes, environment variables, hotfixes, remote config, or controllers.
 
-Định kỳ so sánh desired state với effective state; cảnh báo thay đổi ngoài change record; xác định owner và cách khôi phục.
+Periodically compare desired state with effective state; alert on changes outside change records; identify owners and recovery procedures.
 
-## 4. Property schema, type và validation
+## 4. Property schema, types, and validation
 
-Không nên coi mọi property là chuỗi tùy ý. Cần định nghĩa schema để xác định kiểu, giá trị hợp lệ, mặc định, độ nhạy cảm và quan hệ với property khác.
+Every property should not be treated as an arbitrary string. A schema must be defined to specify types, valid values, defaults, sensitivity, and relationships with other properties.
 
 ### 4.1. Typed configuration
 
-Bind property vào kiểu dữ liệu rõ ràng như boolean, integer, duration, URI, enum hoặc cấu trúc có schema. Tránh parse thủ công ở nhiều nơi vì mỗi thành phần có thể diễn giải khác nhau.
+Bind properties to explicit data types such as boolean, integer, duration, URI, enum, or structured schemas. Avoid manual parsing in multiple places because each component may interpret values differently.
 
-Ví dụ:
+Examples:
 
-- Timeout là duration có giới hạn tối thiểu và tối đa.
-- Port là integer trong dải hợp lệ.
-- TLS mode là enum, không phải chuỗi tự do.
-- Allowed origins là danh sách origin đã parse và chuẩn hóa.
-- Retry count là số nguyên không âm có giới hạn.
-- Endpoint là URI có scheme và host được kiểm tra.
+- Timeout is a duration with minimum and maximum bounds.
+- Port is an integer within a valid range.
+- TLS mode is an enum, not a free-form string.
+- Allowed origins is a parsed and normalized list of origins.
+- Retry count is a bounded non-negative integer.
+- Endpoint is a URI with a validated scheme and host.
 
-### 4.2. Range và cross-field validation
+### 4.2. Range and cross-field validation
 
-Một property riêng lẻ có thể hợp lệ nhưng kết hợp với property khác lại không an toàn. Ví dụ:
+An individual property may be valid, yet unsafe when combined with another property. Examples:
 
-- Session lifetime dài nhưng refresh token không rotate.
-- CORS bật credentials cùng wildcard origin.
-- TLS verification tắt trong khi endpoint là production.
-- Debug mode bật cùng admin endpoint public.
-- Retry vô hạn cùng queue không có dead-letter policy.
-- Upload limit quá lớn cùng worker concurrency cao.
+- Long session lifetime while refresh tokens do not rotate.
+- CORS enabling credentials together with a wildcard origin.
+- TLS verification disabled while the endpoint is production.
+- Debug mode enabled together with a public admin endpoint.
+- Infinite retries together with a queue lacking a dead-letter policy.
+- Excessive upload limit together with high worker concurrency.
 
-Kiểm tra cả giá trị đơn và các invariant giữa nhiều property.
+Validate both individual values and invariants across multiple properties.
 
-### 4.3. Unknown property
+### 4.3. Unknown properties
 
-Property sai tên có thể bị framework bỏ qua, khiến ứng dụng chạy bằng default không dự kiến. Trong môi trường production, nên phát hiện unknown hoặc deprecated property bằng validation, warning hoặc startup failure tùy mức độ quan trọng.
+A misspelled property may be ignored by the framework, causing the application to run with unexpected defaults. In production environments, unknown or deprecated properties should be detected via validation, warnings, or startup failure depending on severity.
 
-Không tự động chấp nhận mọi property mới từ remote source. Schema cần được version hóa và thay đổi có review.
+Do not automatically accept arbitrary new properties from remote sources. Schemas must be versioned and changes reviewed.
 
-### 4.4. Enum và allowlist
+### 4.4. Enums and allowlists
 
-Với property quyết định mode, parser hoặc destination, dùng allowlist. Ví dụ chỉ cho phép TLS mode đã hỗ trợ, endpoint service trong registry được phê duyệt hoặc log level trong tập giá trị xác định.
+For properties that determine modes, parsers, or destinations, use allowlists. For example, only permit supported TLS modes, service endpoints in an approved registry, or log levels within a defined set of values.
 
-Không cho phép giá trị tùy ý được diễn giải thành expression, class name, script, shell command hoặc dynamic code.
+Do not allow arbitrary values to be interpreted as expressions, class names, scripts, shell commands, or dynamic code.
 
-### 4.5. Validate sau khi resolve
+### 4.5. Validate after resolution
 
-Nếu property có placeholder, interpolation hoặc tham chiếu secret, validate giá trị cuối cùng sau khi resolve. Một chuỗi placeholder hợp lệ có thể trỏ tới giá trị runtime không hợp lệ hoặc nguồn không được phép.
+If a property contains placeholders, interpolation, or secret references, validate the final value after resolution. A syntactically valid placeholder string might resolve to an invalid runtime value or an unauthorized source.
 
-Không log raw resolved secret khi validation thất bại. Chỉ ghi property name, source, validation rule và trạng thái đã redaction.
+Do not log raw resolved secrets when validation fails. Only log the property name, source, validation rule, and redacted status.
 
-## 5. Property binding và mass assignment
+## 5. Property binding and mass assignment
 
-Một số framework tự động bind property từ nhiều nguồn vào object cấu hình. Nếu binding quá rộng, người dùng hoặc nguồn không tin cậy có thể thay đổi trường mà ứng dụng không định cho phép.
+Some frameworks automatically bind properties from multiple sources into configuration objects. If binding is overly broad, users or untrusted sources can modify fields the application did not intend to expose.
 
-### 5.1. Bind theo namespace
+### 5.1. Bind by namespace
 
-Nhóm property theo prefix và component rõ ràng, ví dụ app.security, app.database hoặc app.integrations. Tránh bind toàn bộ request parameter hoặc map tùy ý vào object cấu hình nội bộ.
+Group properties under clear prefixes and components, such as `app.security`, `app.database`, or `app.integrations`. Avoid binding entire request parameters or arbitrary maps into internal configuration objects.
 
-### 5.2. Không bind config từ request
+### 5.2. Do not bind config from requests
 
-Không cho HTTP request, webhook payload hoặc message header ghi trực tiếp vào application properties. Nếu người dùng được phép chỉnh một số tùy chọn, tạo API nghiệp vụ riêng với schema, authorization, validation và audit.
+Do not allow HTTP requests, webhook payloads, or message headers to write directly to application properties. If users are allowed to adjust certain options, create a dedicated business API with schema, authorization, validation, and auditing.
 
-### 5.3. Immutable configuration object
+### 5.3. Immutable configuration objects
 
-Sau khi load và validate, ưu tiên cấu hình bất biến hoặc chỉ cập nhật qua một service được kiểm soát. Tránh để nhiều component có thể sửa trực tiếp cùng một map cấu hình toàn cục.
+After loading and validating, prefer immutable configuration or updating only through a controlled service. Avoid letting multiple components directly mutate the same global configuration map.
 
-### 5.4. Mass assignment và property pollution
+### 5.4. Mass assignment and property pollution
 
-Nếu ứng dụng merge object cấu hình từ nhiều nguồn không tin cậy, các key đặc biệt hoặc key lồng nhau có thể ghi đè trường bảo mật. Dùng allowlist field, typed schema, reject unknown key khi phù hợp và không merge arbitrary map vào security settings.
+If an application merges configuration objects from multiple untrusted sources, special keys or nested keys can overwrite security fields. Use field allowlists, typed schemas, reject unknown keys where appropriate, and do not merge arbitrary maps into security settings.
 
-## 6. Secret và credential trong application properties
+## 6. Secrets and credentials in application properties
 
-Secret thường xuất hiện trong cấu hình kết nối database, message broker, email, cloud API và service-to-service. Nếu lưu trực tiếp, chúng có thể bị lộ qua repository, artifact, backup, support bundle hoặc log.
+Secrets frequently appear in configuration for databases, message brokers, email, cloud APIs, and service-to-service connections. If stored directly, they can leak through repositories, artifacts, backups, support bundles, or logs.
 
-### 6.1. Secret reference
+### 6.1. Secret references
 
-Thay vì lưu password trực tiếp, cấu hình có thể giữ reference tới secret manager. Runtime identity đọc đúng secret cần thiết khi khởi động hoặc khi refresh credential.
+Instead of storing passwords directly, configuration can hold a reference to a secret manager. The runtime identity reads the exact secret needed at startup or during credential refresh.
 
-Reference cũng có thể nhạy cảm vì tiết lộ tên service, môi trường hoặc topology. Giới hạn quyền đọc metadata và không công khai toàn bộ config.
+References can also be sensitive because they reveal service names, environments, or topology. Limit metadata read permissions and do not expose the entire configuration publicly.
 
 ### 6.2. Secret manager access
 
-- Dùng workload identity riêng cho ứng dụng.
-- Chỉ cấp quyền đọc secret theo path hoặc key cụ thể.
-- Tách secret theo environment và service.
-- Không dùng một master credential để đọc toàn bộ secret store.
-- Ghi audit mỗi lần đọc hoặc thay đổi secret.
-- Có rotation và revocation.
+- Use a dedicated workload identity for the application.
+- Only grant read permissions for secrets by specific path or key.
+- Separate secrets by environment and service.
+- Do not use a single master credential to read the entire secret store.
+- Log audit events for every secret read or modification.
+- Have rotation and revocation in place.
 
-### 6.3. Environment variable
+### 6.3. Environment variables
 
-Environment variable tiện cho runtime injection nhưng có thể bị lộ qua process inspection, crash dump, diagnostic endpoint, shell tracing hoặc cấu hình debug. Không giả định environment variable là secret store.
+Environment variables are convenient for runtime injection but can be exposed through process inspection, crash dumps, diagnostic endpoints, shell tracing, or debug configurations. Do not assume environment variables are a secret store.
 
-Chỉ inject secret vào process cần dùng; giới hạn quyền truy cập process; tránh dump toàn bộ environment; không đưa giá trị vào command line hoặc log.
+Only inject secrets into processes that need them; restrict process access permissions; avoid dumping the entire environment; do not pass values in command lines or logs.
 
-### 6.4. Secret file và mounted volume
+### 6.4. Secret files and mounted volumes
 
-Nếu ứng dụng cần đọc secret từ file:
+If an application must read secrets from files:
 
-- Mount vào đúng container và đúng path.
-- Đặt permission tối thiểu.
-- Dùng read-only mount khi phù hợp.
-- Không đưa file vào image hoặc source repository.
-- Không chia sẻ volume với container không cần secret.
-- Có rotation và reload an toàn.
+- Mount them into the exact container and exact path.
+- Set least-privilege permissions.
+- Use read-only mounts where appropriate.
+- Do not include the files in images or source repositories.
+- Do not share volumes with containers that do not need the secret.
+- Have safe rotation and reload mechanisms.
 
-Kubernetes Secret thường được biểu diễn dưới dạng base64 trong manifest/API; base64 không phải encryption. Bảo vệ etcd encryption at rest, RBAC, API access và node access theo cấu hình cluster.
+Kubernetes Secrets are typically represented as base64 in manifests/APIs; base64 is not encryption. Protect etcd encryption at rest, RBAC, API access, and node access according to cluster configuration.
 
-### 6.5. Không log effective secret
+### 6.5. Do not log effective secrets
 
-Diagnostic endpoint, startup banner, configuration dump và exception có thể vô tình in secret. Dùng metadata đánh dấu sensitive property và redaction mặc định. Không dựa vào việc developer nhớ xóa từng field.
+Diagnostic endpoints, startup banners, configuration dumps, and exceptions can accidentally print secrets. Use metadata to mark sensitive properties and redact by default. Do not rely on developers remembering to remove individual fields.
 
-## 7. Remote configuration và config server
+## 7. Remote configuration and config servers
 
-Central configuration service giúp quản lý nhiều ứng dụng nhưng cũng tạo điểm kiểm soát tập trung. Một thay đổi sai có thể ảnh hưởng hàng loạt service.
+A central configuration service helps manage many applications but also creates a centralized control point. An incorrect change can affect fleets of services.
 
-### 7.1. Authentication và authorization
+### 7.1. Authentication and authorization
 
-Ứng dụng phải xác thực config server; config server phải xác thực client. Dùng TLS và workload identity hoặc credential riêng. Giới hạn service chỉ đọc namespace, application và environment của nó.
+Applications must authenticate the config server; the config server must authenticate clients. Use TLS and workload identities or dedicated credentials. Restrict services to reading only their own namespace, application, and environment.
 
-Không cho mọi service đọc toàn bộ config repository hoặc secret path.
+Do not allow every service to read the entire config repository or secret paths.
 
-### 7.2. Integrity và provenance
+### 7.2. Integrity and provenance
 
-Config cần có version, source revision, owner và change record. Với cấu hình có tác động lớn, dùng approval và chữ ký hoặc cơ chế integrity phù hợp trước khi phát hành.
+Configs must have a version, source revision, owner, and change record. For high-impact configurations, use approvals and signatures or appropriate integrity mechanisms prior to release.
 
-Không tải config từ URL do client hoặc property không tin cậy chỉ định. Endpoint config server phải được cấu hình từ nguồn đáng tin cậy.
+Do not load config from a URL specified by a client or untrusted property. The config server endpoint must be configured from a trusted source.
 
-### 7.3. Availability và fallback
+### 7.3. Availability and fallback
 
-Nếu config server không khả dụng, ứng dụng cần hành vi đã định nghĩa. Với property bảo mật, không fallback sang cấu hình permissive hoặc secret cũ không còn hợp lệ. Có thể dùng last-known-good config đã xác minh nếu policy cho phép.
+If the config server is unavailable, the application needs defined behavior. For security properties, do not fall back to permissive configuration or stale invalid credentials. Verified last-known-good config may be used if policy permits.
 
 ### 7.4. Blast radius
 
-Chia namespace, project hoặc tenant config; rollout theo nhóm nhỏ; canary và rollback. Không phát hành thay đổi bảo mật toàn fleet mà không có đánh giá tác động.
+Segregate config namespaces, projects, or tenants; roll out in small cohorts; use canary and rollback. Do not release fleet-wide security changes without an impact assessment.
 
-### 7.5. Config server là tài sản đặc quyền
+### 7.5. Config servers are privileged assets
 
-Bảo vệ admin API, signing key, repository, database và deployment pipeline của config server. Thay đổi trust policy hoặc quyền publish config phải được audit độc lập.
+Protect admin APIs, signing keys, repositories, databases, and deployment pipelines of the config server. Changes to trust policies or config publish permissions must be independently audited.
 
-## 8. Parser, interpolation và configuration injection
+## 8. Parsers, interpolation, and configuration injection
 
-File cấu hình là input có cấu trúc. Parser và cơ chế resolve property có thể mở rộng bề mặt tấn công.
+Configuration files are structured input. Parsers and property resolution mechanisms can expand the attack surface.
 
-### 8.1. YAML, JSON và properties parser
+### 8.1. YAML, JSON, and properties parsers
 
-Dùng parser được duy trì và cấu hình an toàn. Tránh unsafe object deserialization, custom constructor không cần thiết hoặc parser cho phép thực thi code khi load dữ liệu.
+Use maintained parsers with secure configurations. Avoid unsafe object deserialization, unnecessary custom constructors, or parsers that allow code execution when loading data.
 
-Với YAML, kiểm tra schema và tránh các tính năng tag/object construction không cần thiết. Với JSON, giới hạn độ sâu, số field và kích thước. Với properties file, xử lý encoding và escape theo chuẩn framework.
+For YAML, validate schemas and avoid unnecessary tag/object construction features. For JSON, limit depth, field count, and size. For properties files, handle encoding and escaping according to framework standards.
 
-### 8.2. Include và import
+### 8.2. Include and import
 
-Một config có thể include file khác hoặc import từ URL. Nếu path hoặc URL do nguồn không tin cậy kiểm soát, có thể tạo path traversal, đọc file ngoài phạm vi hoặc SSRF.
+A config may include another file or import from a URL. If the path or URL is controlled by an untrusted source, it can cause path traversal, out-of-scope file reads, or SSRF.
 
-Chỉ cho phép nguồn import đã cấu hình; giới hạn scheme, host và thư mục; chặn redirect tới host không được phép; không cho remote config tự mở rộng nguồn tùy ý.
+Only allow configured import sources; restrict schemes, hosts, and directories; block redirects to unauthorized hosts; do not allow remote config to arbitrarily expand sources.
 
-### 8.3. Placeholder và interpolation
+### 8.3. Placeholders and interpolation
 
-Placeholder có thể tham chiếu environment, file, secret manager hoặc property khác. Giới hạn namespace được phép và ngăn chuỗi tham chiếu vòng lặp. Không cho input người dùng tham gia vào biểu thức interpolation có quyền đọc file hoặc environment.
+Placeholders can reference environment variables, files, secret managers, or other properties. Restrict allowed namespaces and prevent circular reference chains. Do not allow user input to enter interpolation expressions that have permission to read files or environment variables.
 
-### 8.4. Expression language
+### 8.4. Expression languages
 
-Một số framework hỗ trợ expression trong cấu hình. Expression có thể truy cập object, gọi method hoặc thực thi logic. Không evaluate expression từ config do người dùng hoặc repository không tin cậy kiểm soát. Tắt tính năng không cần và dùng literal value hoặc enum.
+Some frameworks support expressions inside configuration. Expressions can access objects, invoke methods, or execute logic. Do not evaluate expressions from configurations controlled by users or untrusted repositories. Disable unnecessary features and use literal values or enums.
 
-### 8.5. Command và script property
+### 8.5. Command and script properties
 
-Property như startup command, post-deploy hook, health check command hoặc script path có thể dẫn tới thực thi mã. Giá trị phải đến từ nguồn được bảo vệ, được review và có allowlist. Không đưa property đó vào shell bằng string concatenation.
+Properties such as startup commands, post-deploy hooks, health check commands, or script paths can lead to code execution. Values must come from protected sources, be reviewed, and use allowlists. Do not pass such properties to a shell via string concatenation.
 
-## 9. Các property bảo mật quan trọng
+## 9. Security-critical properties
 
-Property bảo mật cần owner, default an toàn, validation chặt và kiểm tra effective value sau deploy.
+Security properties require owners, secure defaults, strict validation, and post-deployment verification of effective values.
 
 ### 9.1. Authentication
 
-Các property có thể gồm issuer, audience, JWKS URI, allowed algorithm, token clock skew, session lifetime và login policy.
+Properties may include issuer, audience, JWKS URI, allowed algorithms, token clock skew, session lifetime, and login policy.
 
-Rà soát:
+Review:
 
-- Issuer và audience được allowlist.
-- Không cho phép algorithm yếu hoặc none.
-- JWKS endpoint dùng TLS và host được xác minh.
-- Không tắt signature validation khi endpoint key lỗi.
-- Clock skew có giới hạn.
-- Session và refresh token có thời hạn phù hợp.
-- Thay đổi authentication mode cần approval.
+- Issuer and audience are allowlisted.
+- Weak algorithms or `none` are prohibited.
+- JWKS endpoint uses TLS with verified host.
+- Signature validation is not disabled when the key endpoint fails.
+- Clock skew is bounded.
+- Session and refresh tokens have appropriate lifetimes.
+- Changes to authentication mode require approval.
 
 ### 9.2. Authorization
 
-Default access phải fail closed. Không dùng cấu hình mặc định cho phép mọi user hoặc mọi tenant. Role mapping và policy source phải được kiểm soát, version hóa và audit.
+Default access must fail closed. Do not use a default configuration that allows every user or every tenant. Role mappings and policy sources must be controlled, versioned, and audited.
 
-Nếu policy service không khả dụng, định nghĩa hành vi rõ cho từng action; action nhạy cảm không được tự chuyển sang allow.
+If the policy service is unavailable, define explicit behavior per action; sensitive actions must never automatically switch to allow.
 
-### 9.3. TLS và certificate
+### 9.3. TLS and certificates
 
-Rà soát:
+Review:
 
-- TLS version tối thiểu theo baseline hiện hành.
-- Certificate validation được bật.
-- Trust store chỉ chứa CA cần thiết.
-- Hostname verification không bị tắt.
-- Private key được lưu trong secret manager hoặc HSM phù hợp.
-- Certificate expiry và rotation được giám sát.
-- Không dùng insecure skip verify trong production.
+- Minimum TLS version follows current baselines.
+- Certificate validation is enabled.
+- Trust store contains only necessary CAs.
+- Hostname verification is not disabled.
+- Private keys are stored in an appropriate secret manager or HSM.
+- Certificate expiry and rotation are monitored.
+- Insecure skip-verify is never used in production.
 
 ### 9.4. CORS
 
-Chỉ cho phép origin cần thiết. Tránh wildcard origin khi credentials được bật. Không phản chiếu Origin bất kỳ vào Access-Control-Allow-Origin. Phân biệt CORS với authorization; CORS không ngăn client không phải browser gọi API.
+Only allow necessary origins. Avoid wildcard origins when credentials are enabled. Do not reflect arbitrary `Origin` headers into `Access-Control-Allow-Origin`. Distinguish CORS from authorization; CORS does not prevent non-browser clients from calling APIs.
 
-### 9.5. Cookie và session
+### 9.5. Cookies and sessions
 
-Kiểm tra Secure, HttpOnly, SameSite, domain, path, session timeout và rotation. Không đặt cookie domain quá rộng nếu subdomain có mức tin cậy khác nhau. Không cho config override cookie security trong production mà không có approval.
+Inspect `Secure`, `HttpOnly`, `SameSite`, domain, path, session timeout, and rotation. Do not set overly broad cookie domains if subdomains have different trust levels. Do not allow config to override cookie security in production without approval.
 
-### 9.6. Proxy và host trust
+### 9.6. Proxy and host trust
 
-Chỉ tin forwarded header từ proxy đã xác định. Canonical host và public base URL nên đến từ config được bảo vệ hoặc allowlist. Không tạo password reset URL hoặc redirect dựa trên Host header tùy ý.
+Only trust forwarded headers from identified proxies. Canonical host and public base URL should come from protected config or an allowlist. Do not generate password reset URLs or redirects based on an arbitrary `Host` header.
 
 ### 9.7. Database
 
-Tách runtime identity khỏi migration/admin identity. Giới hạn host, database, schema và quyền. TLS verification cần bật; connection pool, timeout và retry phải có giới hạn.
+Separate runtime identities from migration/admin identities. Restrict host, database, schema, and privileges. TLS verification must be enabled; connection pools, timeouts, and retries must be bounded.
 
-Không để debug hoặc health endpoint hiển thị connection string và credential.
+Do not allow debug or health endpoints to display connection strings and credentials.
 
-### 9.8. Logging và diagnostics
+### 9.8. Logging and diagnostics
 
-Production log level nên phù hợp; tránh debug/trace chứa payload hoặc credential. Error response không nên hiển thị stack trace hoặc config nội bộ cho người dùng. Diagnostic endpoint chỉ mở cho nhóm vận hành được xác thực.
+Production log levels should be appropriate; avoid debug/trace containing payloads or credentials. Error responses should not display stack traces or internal config to users. Diagnostic endpoints must only be open to authenticated operations teams.
 
-### 9.9. Management và health endpoints
+### 9.9. Management and health endpoints
 
-Endpoint health, metrics, env, config, heap dump, thread dump và management có thể tiết lộ thông tin hoặc cho phép thao tác. Chỉ expose endpoint cần thiết, giới hạn mạng và authentication, tắt endpoint nguy hiểm và redaction dữ liệu.
+Health, metrics, env, config, heap dump, thread dump, and management endpoints can disclose information or allow operations. Only expose necessary endpoints, restrict network access and authentication, disable dangerous endpoints, and redact data.
 
-Với Spring Boot Actuator, cần review danh sách endpoint được expose qua web và quyền truy cập từng endpoint. Không expose toàn bộ endpoint chỉ để tiện debug.
+For Spring Boot Actuator, review the list of endpoints exposed over the web and access permissions for each endpoint. Do not expose all endpoints merely for debugging convenience.
 
-## 10. Feature flags và dynamic properties
+## 10. Feature flags and dynamic properties
 
-Feature flag có thể thay đổi hành vi mà không cần deploy. Flag liên quan tới security control cần được quản lý như cấu hình đặc quyền.
+Feature flags can alter behavior without deployment. Flags related to security controls must be managed as privileged configuration.
 
-### 10.1. Flag không thay authorization
+### 10.1. Flags do not replace authorization
 
-Một flag bật chức năng admin không đồng nghĩa user được phép dùng chức năng đó. Endpoint vẫn phải kiểm tra quyền. Flag chỉ quyết định tính năng có khả dụng hay không.
+A flag enabling an admin feature does not mean the user is allowed to use that feature. The endpoint must still check permissions. The flag only determines whether the feature is available.
 
-### 10.2. Flag theo tenant
+### 10.2. Per-tenant flags
 
-Nếu flag được cấu hình theo tenant, kiểm tra tenant context từ identity đã xác minh. Không cho user sửa tenant ID để bật tính năng ở tenant khác.
+If a flag is configured per tenant, verify the tenant context from a verified identity. Do not allow users to modify tenant IDs to enable features on another tenant.
 
-### 10.3. Kill switch
+### 10.3. Kill switches
 
-Kill switch có thể tắt chức năng khi xảy ra sự cố. Bảo vệ quyền thay đổi, xác định ai được bật lại, ghi audit và test đường hoạt động khi config service không khả dụng.
+Kill switches can disable a feature during an incident. Protect modification permissions, define who can re-enable them, audit changes, and test the behavior when the config service is unavailable.
 
-### 10.4. Rollout và targeting
+### 10.4. Rollout and targeting
 
-Giới hạn rollout theo nhóm, tenant, region hoặc cohort. Không đưa PII hoặc secret vào targeting rule. Theo dõi thay đổi targeting và bảo đảm rule không vô tình bao gồm toàn bộ production.
+Restrict rollouts by group, tenant, region, or cohort. Do not include PII or secrets in targeting rules. Monitor targeting changes and ensure rules do not accidentally cover all of production.
 
-### 10.5. Atomic update
+### 10.5. Atomic updates
 
-Khi reload nhiều property liên quan, tránh trạng thái nửa cũ nửa mới. Validate toàn bộ snapshot rồi áp dụng nguyên tử; nếu validation thất bại, giữ last-known-good hoặc fail theo policy.
+When reloading multiple related properties, avoid half-old, half-new states. Validate the entire snapshot and apply it atomically; if validation fails, keep the last-known-good state or fail according to policy.
 
 ## 11. Tenant-specific configuration
 
-Ứng dụng multi-tenant có thể cho phép mỗi tenant tùy chỉnh theme, integration, limit hoặc feature. Đây là bề mặt riêng vì cấu hình của một tenant không được ảnh hưởng tenant khác.
+Multi-tenant applications may allow each tenant to customize themes, integrations, limits, or features. This is a distinct surface because one tenant's configuration must not affect other tenants.
 
-### 11.1. Tách cấu hình theo tenant
+### 11.1. Segregate configuration by tenant
 
-Mỗi record cấu hình phải gắn với tenant đã xác minh và được bảo vệ bằng authorization ở cấp object. Không dùng tenant ID do client tự gửi làm khóa duy nhất.
+Every configuration record must be bound to a verified tenant and protected by object-level authorization. Do not use a client-supplied tenant ID as the sole key.
 
-### 11.2. Allowlist property
+### 11.2. Property allowlist
 
-Chỉ cho tenant chỉnh property nghiệp vụ đã phê duyệt như locale, branding hoặc notification preference. Không cho tenant sửa TLS, authentication issuer, database endpoint, secret reference, network route hoặc admin setting.
+Only allow tenants to modify approved business properties such as locale, branding, or notification preferences. Do not allow tenants to modify TLS, authentication issuers, database endpoints, secret references, network routes, or admin settings.
 
-### 11.3. Giới hạn và validation
+### 11.3. Limits and validation
 
-Giới hạn kích thước, số lượng, kiểu và tần suất thay đổi. Validate URL, hostname, regex và template theo đúng ngữ cảnh sử dụng. Một tenant không được dùng config để gọi nội bộ hoặc truy cập resource của tenant khác.
+Limit size, count, type, and change frequency. Validate URLs, hostnames, regexes, and templates according to their exact usage context. One tenant must not be able to use config to call internal services or access another tenant's resources.
 
 ### 11.4. Isolation
 
-Cache key, config lookup và event reload phải bao gồm tenant context. Kiểm thử không để cấu hình tenant A bị trả về hoặc áp dụng cho tenant B.
+Cache keys, config lookups, and reload events must include tenant context. Test to ensure tenant A's configuration is never returned to or applied for tenant B.
 
-## 12. Configuration file và deployment platform
+## 12. Configuration files and deployment platforms
 
-Property file có thể nằm trong source, image, mounted volume, ConfigMap, VM filesystem hoặc remote store. Mỗi vị trí có quyền truy cập và vòng đời khác nhau.
+Property files can live in source, images, mounted volumes, ConfigMaps, VM filesystems, or remote stores. Each location has different access permissions and lifecycles.
 
-### 12.1. Không đóng gói môi trường vào image
+### 12.1. Do not bake environments into images
 
-Image nên chứa default không nhạy cảm và application code. Cấu hình môi trường và secret được inject lúc deploy theo policy. Không bake production password, private endpoint credential hoặc signing key vào image layer.
+Images should contain non-sensitive defaults and application code. Environment configuration and secrets are injected at deployment time per policy. Do not bake production passwords, private endpoint credentials, or signing keys into image layers.
 
-### 12.2. File permission và ownership
+### 12.2. File permissions and ownership
 
-Giới hạn ai có thể đọc/sửa file cấu hình. Dùng owner và permission phù hợp; không để world-writable config hoặc thư mục cha. Theo dõi file integrity và thay đổi ngoài deployment pipeline.
+Restrict who can read/modify configuration files. Use appropriate owners and permissions; avoid world-writable configs or parent directories. Monitor file integrity and changes outside the deployment pipeline.
 
-### 12.3. Kubernetes ConfigMap và Secret
+### 12.3. Kubernetes ConfigMaps and Secrets
 
-ConfigMap phù hợp cho dữ liệu cấu hình không bí mật; Secret dành cho dữ liệu nhạy cảm nhưng cần cấu hình encryption at rest, RBAC và access control. Pod chỉ mount resource cần thiết. Không cho mọi container trong Pod đọc secret nếu không cần.
+ConfigMaps are suitable for non-secret configuration data; Secrets are for sensitive data but require encryption at rest, RBAC, and access control. Pods should only mount required resources. Do not let every container in a Pod read secrets if unnecessary.
 
-### 12.4. Environment và deployment manifest
+### 12.4. Environment and deployment manifests
 
-Deployment manifest, Helm values, Terraform variables và CI variables đều có thể thay đổi effective config. Bảo vệ repository, pipeline, state và quyền deploy. Review thay đổi security-critical property như code.
+Deployment manifests, Helm values, Terraform variables, and CI variables can all change effective config. Protect repositories, pipelines, state, and deploy permissions. Review changes to security-critical properties like code.
 
-### 12.5. Image và config compatibility
+### 12.5. Image and config compatibility
 
-Config mới có thể không tương thích với phiên bản ứng dụng cũ. Version hóa schema; kiểm tra compatibility trước rollout; tránh property bị bỏ qua âm thầm hoặc có default khác giữa phiên bản.
+New configs may be incompatible with older application versions. Version schemas; test compatibility before rollout; avoid properties being silently ignored or having different defaults across versions.
 
 ## 13. Configuration change management
 
-Thay đổi property có thể thay đổi ranh giới tin cậy hoặc mở endpoint mới. Cần quản lý thay đổi theo mức độ rủi ro.
+Changing a property can shift trust boundaries or open new endpoints. Changes must be managed according to risk level.
 
-### 13.1. Change record
+### 13.1. Change records
 
-Mỗi thay đổi quan trọng nên ghi:
+Each significant change should record:
 
-- Property hoặc nhóm property thay đổi.
-- Giá trị trước/sau đã redaction.
-- Lý do và ticket.
-- Người yêu cầu và người phê duyệt.
-- Source of truth và version.
-- Environment và service bị ảnh hưởng.
-- Thời điểm hiệu lực.
-- Kết quả validation.
+- Property or group of properties changed.
+- Redacted before/after values.
+- Reason and ticket.
+- Requester and approver.
+- Source of truth and version.
+- Affected environments and services.
+- Effective timestamp.
+- Validation result.
 - Rollback plan.
 
-### 13.2. Approval theo rủi ro
+### 13.2. Risk-based approval
 
-Thay đổi log level có thể ít rủi ro hơn thay đổi authentication issuer, CORS, TLS, admin endpoint hoặc database identity. Đặt approval và separation of duties tương ứng.
+Changing a log level may carry lower risk than changing an authentication issuer, CORS, TLS, admin endpoint, or database identity. Set approvals and separation of duties accordingly.
 
-### 13.3. Canary và staged rollout
+### 13.3. Canary and staged rollouts
 
-Phát hành config cho một nhóm nhỏ trước. Theo dõi lỗi authentication, authorization, connection và resource usage; sau đó mở rộng theo từng giai đoạn.
+Release config to a small cohort first. Monitor authentication, authorization, connection errors, and resource usage; then expand in stages.
 
 ### 13.4. Rollback
 
-Lưu phiên bản cấu hình trước đó đã được xác minh. Rollback phải khôi phục cả nhóm property có quan hệ với nhau và được audit. Không rollback về cấu hình permissive chỉ để khôi phục availability.
+Retain previously verified configuration versions. Rollbacks must restore the entire group of related properties and be audited. Do not roll back to a permissive configuration merely to restore availability.
 
-### 13.5. Emergency change
+### 13.5. Emergency changes
 
-Emergency change cần actor được xác minh, lý do, phạm vi, thời hạn và audit. Sau sự kiện phải review, hợp thức hóa hoặc rollback, và thu hồi quyền tạm thời.
+Emergency changes require a verified actor, reason, scope, expiration, and audit. Following the event, review, formalize or roll back, and revoke temporary permissions.
 
-## 14. Logging, audit và monitoring
+## 14. Logging, auditing, and monitoring
 
-Application properties cần được giám sát cả khi khởi động lẫn khi thay đổi runtime.
+Application properties must be monitored both at startup and during runtime changes.
 
-### 14.1. Sự kiện cần ghi
+### 14.1. Events to record
 
 - Config source added/removed.
-- Property created, changed, deprecated hoặc deleted.
-- Effective value changed, đã redaction.
-- Secret reference hoặc identity binding thay đổi.
+- Property created, changed, deprecated, or deleted.
+- Effective value changed (redacted).
+- Secret reference or identity binding changed.
 - Config reload success/failure.
-- Validation rejection và fallback.
-- Feature flag targeting hoặc rollout thay đổi.
-- Admin endpoint exposure thay đổi.
-- TLS, authentication, CORS hoặc authorization policy thay đổi.
-- Config server access và publication event.
-- Drift detection và rollback.
+- Validation rejection and fallback.
+- Feature flag targeting or rollout changed.
+- Admin endpoint exposure changed.
+- TLS, authentication, CORS, or authorization policy changed.
+- Config server access and publication events.
+- Drift detection and rollback.
 
-### 14.2. Context cần liên kết
+### 14.2. Context to correlate
 
-Ghi service, environment, tenant nếu phù hợp, property name, source, config version, actor, approval, timestamp và result. Không ghi secret value hoặc toàn bộ config dump.
+Record service, environment, tenant if applicable, property name, source, config version, actor, approval, timestamp, and result. Do not log secret values or full config dumps.
 
-### 14.3. Dấu hiệu bất thường
+### 14.3. Anomaly indicators
 
-- Security-critical property đổi ngoài change window.
-- Production config nhận override từ nguồn không được phép.
-- Debug hoặc actuator endpoint được expose đột ngột.
-- TLS verification hoặc authentication validation bị tắt.
-- CORS origin chuyển thành wildcard.
-- Config server được truy cập từ workload lạ.
-- Secret manager read tăng đột biến.
-- Dynamic config reload thất bại liên tục.
-- Tenant-specific config chứa URL hoặc property ngoài allowlist.
-- Effective config khác desired state.
+- Security-critical property changed outside change windows.
+- Production config receiving overrides from unauthorized sources.
+- Debug or actuator endpoints suddenly exposed.
+- TLS verification or authentication validation disabled.
+- CORS origin switched to wildcard.
+- Config server accessed by an unfamiliar workload.
+- Sudden spike in secret manager reads.
+- Dynamic config reloads failing repeatedly.
+- Tenant-specific config containing URLs or properties outside the allowlist.
+- Effective config differing from desired state.
 
-### 14.4. Bảo vệ audit
+### 14.4. Protecting audit logs
 
-Gửi audit tới hệ thống tập trung mà application operator thông thường không thể sửa hoặc xóa. Hạn chế quyền xem config vì metadata có thể tiết lộ topology, endpoint và tên secret.
+Send audit logs to a centralized system that regular application operators cannot modify or delete. Restrict config viewing permissions because metadata can reveal topology, endpoints, and secret names.
 
 ## 15. Application properties inventory
 
-Inventory giúp xác định property nào ảnh hưởng bảo mật, ai quản lý và giá trị đến từ đâu.
+An inventory helps identify which properties impact security, who manages them, and where values originate.
 
-### 15.1. Trường thông tin nên có
+### 15.1. Recommended fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Property name | Tên đầy đủ |
-| Description | Mục đích |
-| Component | Service hoặc module sử dụng |
-| Type | Boolean, integer, duration, URI, enum hoặc structure |
-| Classification | Public, internal, sensitive hoặc secret |
-| Security impact | Authentication, network, data, operations hoặc feature |
-| Default | Giá trị mặc định an toàn |
-| Allowed values | Range, enum hoặc allowlist |
-| Source of truth | File, env, secret manager hoặc config server |
-| Precedence | Quy tắc override |
-| Owner | Team chịu trách nhiệm |
-| Change approval | Người hoặc policy phê duyệt |
-| Reload behavior | Startup-only hoặc dynamic |
-| Audit source | Nơi ghi thay đổi |
+| Property name | Full name |
+| Description | Purpose |
+| Component | Service or module using it |
+| Type | Boolean, integer, duration, URI, enum, or structure |
+| Classification | Public, internal, sensitive, or secret |
+| Security impact | Authentication, network, data, operations, or feature |
+| Default | Safe default value |
+| Allowed values | Range, enum, or allowlist |
+| Source of truth | File, env, secret manager, or config server |
+| Precedence | Override rules |
+| Owner | Responsible team |
+| Change approval | Approving person or policy |
+| Reload behavior | Startup-only or dynamic |
+| Audit source | Where changes are recorded |
 | Environment scope | Dev, staging, production |
-| Last reviewed | Ngày rà soát |
+| Last reviewed | Review date |
 
-Không lưu raw secret trong inventory. Dùng reference tới secret manager và metadata cần thiết.
+Do not store raw secrets in the inventory. Use references to the secret manager and necessary metadata.
 
-### 15.2. Ví dụ inventory
+### 15.2. Inventory example
 
 ~~~yaml
 application_property:
@@ -551,185 +551,185 @@ application_property:
     - production
 ~~~
 
-Giá trị chỉ minh họa. Range và thời hạn thực tế cần theo threat model, yêu cầu nghiệp vụ và chính sách của tổ chức.
+Values are illustrative only. Actual ranges and lifetimes must follow threat models, business requirements, and organizational policies.
 
-### 15.3. Đối chiếu inventory
+### 15.3. Inventory reconciliation
 
-Định kỳ đối chiếu inventory với:
+Periodically reconcile the inventory against:
 
-- Property schema trong source code.
-- File properties/YAML trong repository và artifact.
-- Environment variable của deployment.
-- ConfigMap, Secret và mounted volume.
-- Secret manager và cloud IAM.
-- Remote config server và feature flag service.
-- Deployment manifest, Helm values và infrastructure code.
-- Effective config report và audit log.
+- Property schemas in source code.
+- Properties/YAML files in repositories and artifacts.
+- Deployment environment variables.
+- ConfigMaps, Secrets, and mounted volumes.
+- Secret managers and cloud IAM.
+- Remote config servers and feature flag services.
+- Deployment manifests, Helm values, and infrastructure code.
+- Effective config reports and audit logs.
 
-## 16. Quy trình thiết kế application properties an toàn
+## 16. Secure application properties design process
 
-### Bước 1: Liệt kê property
+### Step 1: Enumerate properties
 
-Tập hợp property từ source, deployment, environment, secret manager, config server và feature flag service.
+Collect properties from source, deployments, environments, secret managers, config servers, and feature flag services.
 
-### Bước 2: Phân loại tác động
+### Step 2: Classify impact
 
-Đánh dấu property liên quan tới authentication, authorization, network, secret, data store, diagnostics và feature.
+Flag properties related to authentication, authorization, network, secrets, data stores, diagnostics, and features.
 
-### Bước 3: Xác định source và precedence
+### Step 3: Define sources and precedence
 
-Chỉ rõ nguồn nào được phép cấp giá trị, nguồn nào có thể override và ai có quyền sửa từng nguồn.
+Specify which sources are allowed to supply values, which sources can override them, and who has permission to modify each source.
 
-### Bước 4: Định nghĩa schema
+### Step 4: Define schema
 
-Khai báo type, default, allowed range, enum, cross-field invariant và sensitivity.
+Declare types, defaults, allowed ranges, enums, cross-field invariants, and sensitivity.
 
-### Bước 5: Tách secret
+### Step 5: Separate secrets
 
-Dùng secret manager hoặc workload identity; giới hạn secret access và redaction.
+Use a secret manager or workload identity; restrict secret access and apply redaction.
 
-### Bước 6: Bảo vệ parser và remote source
+### Step 6: Protect parsers and remote sources
 
-Dùng parser an toàn, allowlist import, validate interpolation và xác thực config server.
+Use safe parsers, allowlist imports, validate interpolation, and authenticate config servers.
 
-### Bước 7: Kiểm soát thay đổi
+### Step 7: Control changes
 
-Version hóa config, review, approval, canary, audit và rollback.
+Version configs, review, approve, canary, audit, and maintain rollback.
 
-### Bước 8: Kiểm tra effective config
+### Step 8: Verify effective config
 
-Xác minh giá trị cuối cùng sau binding và override trong từng environment; không hiển thị secret.
+Verify final values after binding and overrides in each environment; do not expose secrets.
 
-### Bước 9: Giám sát drift
+### Step 9: Monitor drift
 
-So sánh desired state với runtime state và xử lý thay đổi ngoài quy trình.
+Compare desired state against runtime state and handle out-of-process changes.
 
-## 17. Kiểm thử bảo mật application properties
+## 17. Application properties security testing
 
-Chỉ kiểm thử môi trường, config server và tài khoản được phê duyệt. Dùng secret thử nghiệm; không in hoặc sao chép credential production vào log hay tài liệu kiểm thử.
+Only test approved environments, config servers, and accounts. Use test secrets; never print or copy production credentials into logs or test documentation.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test matrix
 
-| Hạng mục | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| Default | Security property bị thiếu | Default fail closed |
-| Precedence | Nguồn không tin cậy override security property | Bị từ chối hoặc override bị chặn |
-| Type validation | Boolean/duration/URI sai kiểu | Startup hoặc reload thất bại an toàn |
-| Range | Timeout hoặc size vượt giới hạn | Bị từ chối |
-| Cross-field | CORS wildcard cùng credentials | Validation thất bại |
-| Unknown property | Property sai tên hoặc không hỗ trợ | Có cảnh báo hoặc fail theo policy |
-| Secret storage | Secret xuất hiện trong source/image | Scanner phát hiện và credential được rotate |
-| Secret access | Service đọc secret ngoài scope | Secret manager từ chối |
-| Log redaction | Config dump chứa secret | Secret không xuất hiện |
-| Remote config | Client không xác thực đọc config | Bị từ chối |
-| Config integrity | Config version hoặc signature không hợp lệ | Không áp dụng |
-| Import | URL/path ngoài allowlist | Bị từ chối |
-| Parser | YAML/object payload không an toàn | Bị từ chối |
-| Interpolation | Placeholder trỏ tới nguồn không được phép | Bị từ chối |
-| Dynamic reload | Một property trong snapshot không hợp lệ | Không áp dụng trạng thái nửa vời |
-| Rollback | Config mới gây lỗi bảo mật | Khôi phục last-known-good đã xác minh |
-| Feature flag | Tenant sửa flag của tenant khác | Bị từ chối |
-| Management endpoint | Endpoint nhạy cảm bị expose ngoài policy | Network/auth policy chặn |
-| TLS | Certificate invalid hoặc hostname mismatch | Kết nối thất bại |
-| Drift | Runtime value khác desired state | Cảnh báo và xử lý |
-| Audit | Security property bị thay đổi | Có actor, source, version và approval |
+| Default | Security property missing | Default fails closed |
+| Precedence | Untrusted source overrides security property | Rejected or override blocked |
+| Type validation | Malformed boolean/duration/URI | Startup or reload fails safely |
+| Range | Timeout or size exceeds limits | Rejected |
+| Cross-field | CORS wildcard with credentials | Validation fails |
+| Unknown property | Misspelled or unsupported property | Warning or failure per policy |
+| Secret storage | Secret appears in source/image | Scanner detects and credential is rotated |
+| Secret access | Service reads out-of-scope secret | Secret manager denies |
+| Log redaction | Config dump contains secret | Secret does not appear |
+| Remote config | Unauthenticated client reads config | Rejected |
+| Config integrity | Invalid config version or signature | Not applied |
+| Import | URL/path outside allowlist | Rejected |
+| Parser | Unsafe YAML/object payload | Rejected |
+| Interpolation | Placeholder points to unauthorized source | Rejected |
+| Dynamic reload | One property in snapshot is invalid | Half-applied state does not occur |
+| Rollback | New config causes security error | Restores verified last-known-good |
+| Feature flag | Tenant modifies another tenant's flag | Rejected |
+| Management endpoint | Sensitive endpoint exposed outside policy | Network/auth policy blocks |
+| TLS | Invalid certificate or hostname mismatch | Connection fails |
+| Drift | Runtime value differs from desired state | Alerted and handled |
+| Audit | Security property modified | Records actor, source, version, and approval |
 
-### 17.2. Kiểm thử precedence
+### 17.2. Testing precedence
 
-Tạo một property thử nghiệm với giá trị khác nhau ở default, file, environment và command line. Xác minh thứ tự thực tế của framework và ghi lại nguồn tạo effective value. Lặp lại với security-critical property trong môi trường thử nghiệm để bảo đảm nguồn không được phép không thể override.
+Create a test property with different values across defaults, files, environment variables, and command line. Verify the actual framework order and record which source produces the effective value. Repeat with security-critical properties in a test environment to ensure unauthorized sources cannot override them.
 
-### 17.3. Kiểm thử dynamic reload
+### 17.3. Testing dynamic reload
 
-Gửi config hợp lệ rồi config không hợp lệ. Xác minh ứng dụng áp dụng snapshot hợp lệ nguyên tử, không rơi vào trạng thái một phần. Kiểm tra audit, rollback và hành vi khi config server mất kết nối.
+Submit valid config followed by invalid config. Verify the application applies valid snapshots atomically and does not fall into a partial state. Check audit, rollback, and behavior when the config server loses connectivity.
 
-### 17.4. Kiểm thử tenant isolation
+### 17.4. Testing tenant isolation
 
-Tạo hai tenant thử nghiệm với property khác nhau. Thử đọc, sửa, cache và reload chéo tenant; xác minh cấu hình của tenant này không được áp dụng cho tenant khác.
+Create two test tenants with distinct properties. Attempt cross-tenant reads, modifications, caching, and reloads; verify one tenant's configuration is never applied to another.
 
-## 18. Giám sát và ứng phó sự cố cấu hình
+## 18. Monitoring and configuration incident response
 
-### 18.1. Tín hiệu bất thường
+### 18.1. Anomaly signals
 
-- Authentication hoặc authorization mode thay đổi không có approval.
-- Debug, trace hoặc management endpoint được bật trong production.
-- TLS verification bị tắt hoặc trust store thay đổi bất thường.
-- Database hoặc outbound endpoint chuyển sang host lạ.
-- CORS, cookie hoặc proxy trust thay đổi ngoài baseline.
-- Config server publish version ngoài change window.
-- Secret reference đổi sang path hoặc identity khác.
-- Feature flag bật cho toàn bộ tenant ngoài rollout.
-- Effective config drift so với desired state.
-- Service reload liên tục hoặc fallback bất thường.
+- Authentication or authorization mode changed without approval.
+- Debug, trace, or management endpoints enabled in production.
+- TLS verification disabled or trust store changed abnormally.
+- Database or outbound endpoint switched to an unfamiliar host.
+- CORS, cookies, or proxy trust changed outside baseline.
+- Config server publishing versions outside change windows.
+- Secret reference changed to another path or identity.
+- Feature flag enabled for all tenants outside rollout.
+- Effective config drifting from desired state.
+- Service reloading continuously or falling back abnormally.
 
-### 18.2. Khi nghi cấu hình bị sửa trái phép
+### 18.2. When unauthorized config modification is suspected
 
-1. Xác định service, environment, property, source và config version.
-2. Lưu audit event và effective config đã redaction.
-3. Dừng rollout hoặc dynamic reload nếu có thể.
-4. Thu hồi identity hoặc quyền publish config bị nghi xâm phạm.
-5. Xác định property nào đã ảnh hưởng tới request và dữ liệu.
-6. Khôi phục phiên bản cấu hình đã xác minh.
-7. Rotate secret nếu config hoặc log có thể đã làm lộ credential.
-8. Kiểm tra endpoint, TLS, authentication, CORS và outbound connection.
-9. Kiểm tra các service khác dùng chung config source.
-10. Bảo toàn log và deployment metadata.
-11. Kiểm thử lại effective config và security invariant.
-12. Cập nhật inventory, owner và quy trình change control.
+1. Identify service, environment, property, source, and config version.
+2. Preserve audit events and redacted effective config.
+3. Halt rollouts or dynamic reloads if possible.
+4. Revoke identities or config publishing permissions suspected of compromise.
+5. Determine which properties affected requests and data.
+6. Restore a verified configuration version.
+7. Rotate secrets if config or logs may have exposed credentials.
+8. Inspect endpoints, TLS, authentication, CORS, and outbound connections.
+9. Check other services sharing the same config source.
+10. Preserve logs and deployment metadata.
+11. Re-test effective config and security invariants.
+12. Update inventory, owners, and change control procedures.
 
-Không chỉ khôi phục file trong repository. Cần kiểm tra environment override, remote config, mounted file và dynamic state vì chúng có thể tiếp tục ghi đè cấu hình đã khôi phục.
+Do not merely restore files in the repository. Inspect environment overrides, remote configs, mounted files, and dynamic state because they can continue overriding the restored configuration.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-- **Chỉ review file cấu hình:** bỏ qua environment variable, CLI và remote override.
-- **Đặt secret trong application.properties:** credential có thể đi vào source, image hoặc artifact.
-- **Tin masking là đủ:** secret vẫn có thể bị đọc qua process, file hoặc network.
-- **Dùng default permissive:** ứng dụng mở quyền khi config bị thiếu.
-- **Không validate effective value:** cấu hình cuối cùng có thể khác giá trị đã review.
-- **Cho remote config sửa mọi property:** một nguồn có thể thay đổi cả authentication và network.
-- **Bind arbitrary map:** property không dự kiến có thể ghi đè security setting.
-- **Evaluate expression từ config:** biến cấu hình thành đường thực thi code.
-- **Import URL tùy ý:** tạo SSRF hoặc đọc nguồn ngoài phạm vi.
-- **Expose toàn bộ actuator/management endpoint:** tiết lộ thông tin hoặc mở thao tác quản trị.
-- **Dùng wildcard CORS cùng credentials:** mở rộng origin ngoài dự kiến.
-- **Tắt TLS verification để sửa lỗi:** cho phép kết nối tới endpoint giả mạo.
-- **Không version hóa feature flag:** khó biết ai đã bật tính năng và khi nào.
-- **Reload từng property riêng lẻ:** tạo trạng thái cấu hình nửa cũ nửa mới.
-- **Không kiểm tra tenant isolation:** cấu hình của tenant này ảnh hưởng tenant khác.
-- **Không theo dõi drift:** thay đổi thủ công tồn tại ngoài source of truth.
+- **Reviewing only config files:** overlooking environment variables, CLI, and remote overrides.
+- **Putting secrets in `application.properties`:** credentials can enter source, images, or artifacts.
+- **Trusting masking is enough:** secrets can still be read via process, files, or network.
+- **Using permissive defaults:** the application opens permissions when config is missing.
+- **Not validating effective values:** the final configuration may differ from reviewed values.
+- **Letting remote config modify every property:** one source can alter both authentication and networking.
+- **Binding arbitrary maps:** unexpected properties can overwrite security settings.
+- **Evaluating expressions from config:** turns configuration into a code execution path.
+- **Importing arbitrary URLs:** creates SSRF or reads out-of-scope sources.
+- **Exposing all actuator/management endpoints:** leaks information or exposes administrative operations.
+- **Using wildcard CORS with credentials:** widens origins beyond intent.
+- **Disabling TLS verification to fix errors:** allows connections to spoofed endpoints.
+- **Not versioning feature flags:** makes it hard to know who enabled a feature and when.
+- **Reloading properties individually:** creates half-old, half-new configuration states.
+- **Not testing tenant isolation:** one tenant's config affects another tenant.
+- **Not monitoring drift:** manual changes persist outside the source of truth.
 
-## 20. Checklist thiết kế và vận hành
+## 20. Design and operations checklist
 
-Trước khi đưa ứng dụng vào production, hãy kiểm tra:
+Before deploying an application to production, verify:
 
-- [ ] Có inventory property và owner.
-- [ ] Property được phân loại theo sensitivity và security impact.
-- [ ] Source of truth và precedence được ghi rõ.
-- [ ] Security-critical property chỉ nhận giá trị từ nguồn được bảo vệ.
-- [ ] Default cho authentication, authorization và TLS là fail closed.
-- [ ] Property được bind vào type rõ ràng và validate range.
-- [ ] Cross-field invariant được kiểm tra.
-- [ ] Unknown/deprecated property được phát hiện.
-- [ ] Không bind request hoặc arbitrary map vào security settings.
-- [ ] Secret được lưu trong secret manager hoặc cơ chế phù hợp.
-- [ ] Environment variable và secret file có quyền truy cập tối thiểu.
-- [ ] Secret được redaction khỏi log, diagnostics và error.
-- [ ] Remote config có authentication, authorization và integrity.
-- [ ] Config import và interpolation bị giới hạn.
-- [ ] Parser không dùng unsafe deserialization hoặc expression evaluation không cần thiết.
-- [ ] TLS, CORS, cookie, proxy trust và management endpoint có baseline.
-- [ ] Feature flag không thay thế authorization.
-- [ ] Tenant-specific config có isolation và allowlist.
-- [ ] Dynamic reload được validate và áp dụng nguyên tử.
-- [ ] Config change có owner, approval, audit và rollback.
-- [ ] Effective config được kiểm tra sau deploy.
-- [ ] Drift và thay đổi ngoài change record được cảnh báo.
-- [ ] Có kiểm thử precedence, secret leakage, tenant isolation và rollback.
+- [ ] Property inventory and owners exist.
+- [ ] Properties are classified by sensitivity and security impact.
+- [ ] Source of truth and precedence are clearly documented.
+- [ ] Security-critical properties only accept values from protected sources.
+- [ ] Defaults for authentication, authorization, and TLS fail closed.
+- [ ] Properties are bound to explicit types and range-validated.
+- [ ] Cross-field invariants are verified.
+- [ ] Unknown/deprecated properties are detected.
+- [ ] Requests or arbitrary maps are not bound into security settings.
+- [ ] Secrets are stored in a secret manager or appropriate mechanism.
+- [ ] Environment variables and secret files have least-privilege access.
+- [ ] Secrets are redacted from logs, diagnostics, and errors.
+- [ ] Remote config has authentication, authorization, and integrity.
+- [ ] Config imports and interpolation are restricted.
+- [ ] Parsers do not use unsafe deserialization or unnecessary expression evaluation.
+- [ ] TLS, CORS, cookies, proxy trust, and management endpoints have baselines.
+- [ ] Feature flags do not replace authorization.
+- [ ] Tenant-specific configs have isolation and allowlists.
+- [ ] Dynamic reloads are validated and applied atomically.
+- [ ] Config changes have owners, approvals, audits, and rollbacks.
+- [ ] Effective config is verified after deployment.
+- [ ] Drift and changes outside change records are alerted.
+- [ ] Tests cover precedence, secret leakage, tenant isolation, and rollback.
 
-## 21. Ví dụ thực hành: cấu hình an toàn cho web API
+## 21. Practical example: secure configuration for a web API
 
-Giả sử một web API dùng OIDC để xác thực, PostgreSQL làm database, một service nội bộ để gửi thông báo và Spring Boot Actuator cho health monitoring. Mục tiêu là cấu hình riêng theo environment, giữ secret ngoài artifact và không expose endpoint quản trị.
+Suppose a web API uses OIDC for authentication, PostgreSQL as its database, an internal service for notifications, and Spring Boot Actuator for health monitoring. The goal is to separate configs by environment, keep secrets outside artifacts, and avoid exposing administrative endpoints.
 
-### 21.1. Ví dụ application.properties
+### 21.1. Example application.properties
 
 ~~~properties
 spring.application.name=invoice-api
@@ -753,65 +753,65 @@ management.endpoint.health.show-details=never
 logging.level.root=INFO
 ~~~
 
-Đây là cấu hình minh họa theo phong cách Spring Boot. Tên property và đơn vị duration cần được kiểm tra theo phiên bản framework thực tế. Giá trị password ở đây chỉ là placeholder; runtime cần lấy secret từ secret manager hoặc cơ chế được phê duyệt. Không commit credential thật vào file.
+This is an illustrative configuration in Spring Boot style. Property names and duration units must be verified against the actual framework version. The password value here is only a placeholder; runtime must retrieve the secret from a secret manager or approved mechanism. Never commit real credentials into files.
 
-### 21.2. Tách theo environment
+### 21.2. Environment separation
 
-- Development dùng database và identity provider riêng.
-- Staging dùng role và secret staging.
-- Production dùng identity và secret production, được cấp qua workload identity.
-- Production config chỉ được publish từ pipeline được bảo vệ.
-- Environment variable chỉ override property nằm trong allowlist.
+- Development uses a dedicated database and identity provider.
+- Staging uses staging roles and secrets.
+- Production uses production identity and secrets, provisioned via workload identity.
+- Production config is only published from protected pipelines.
+- Environment variables only override properties within the allowlist.
 
 ### 21.3. Validation
 
-Khi khởi động, ứng dụng kiểm tra:
+At startup, the application verifies:
 
-- OIDC issuer thuộc allowlist và dùng HTTPS.
-- Audience không rỗng.
-- Session idle timeout nằm trong range đã duyệt.
-- CORS origin là origin cụ thể, không wildcard khi dùng credential.
-- Database TLS verification được bật theo policy.
-- Pool size và timeout nằm trong giới hạn.
-- Chỉ health endpoint được expose qua management web.
-- Không có debug mode hoặc error stack trace trong production.
+- OIDC issuer is in the allowlist and uses HTTPS.
+- Audience is non-empty.
+- Session idle timeout is within the approved range.
+- CORS origin is an explicit origin, not a wildcard when using credentials.
+- Database TLS verification is enabled per policy.
+- Pool size and timeout are within bounds.
+- Only the health endpoint is exposed over management web.
+- No debug mode or error stack traces in production.
 
-Nếu validation security-critical thất bại, ứng dụng không nhận traffic và phát cảnh báo; không tự chuyển sang authentication hoặc TLS permissive.
+If security-critical validation fails, the application refuses to accept traffic and raises an alert; it does not automatically fall back to permissive authentication or TLS.
 
-### 21.4. Thay đổi cấu hình
+### 21.4. Configuration changes
 
-1. Người vận hành tạo change record.
-2. Pipeline validate schema và policy.
-3. Người có thẩm quyền review property security-sensitive.
-4. Config được publish thành version mới.
-5. Một instance canary tải config, validate và báo effective version.
-6. Theo dõi authentication, database và error metrics.
-7. Rollout theo nhóm; rollback nếu invariant bị vi phạm.
-8. Audit ghi actor, version, property names và kết quả, không ghi secret value.
+1. The operator creates a change record.
+2. The pipeline validates schema and policy.
+3. An authorized reviewer reviews security-sensitive properties.
+4. Config is published as a new version.
+5. A canary instance loads the config, validates it, and reports the effective version.
+6. Monitor authentication, database, and error metrics.
+7. Roll out in cohorts; roll back if invariants are violated.
+8. Audit logs record actor, version, property names, and result, without logging secret values.
 
-### 21.5. Kiểm thử
+### 21.5. Testing
 
-- Environment variable không được phép không thể override OIDC issuer.
-- Secret password không xuất hiện trong log hoặc actuator.
-- CORS origin ngoài allowlist bị từ chối.
-- Management endpoint env/config không được expose.
-- Config server không xác thực không thể đọc hoặc publish cấu hình.
-- Config không hợp lệ không được áp dụng một phần.
-- Runtime effective config khớp version đã phê duyệt.
+- Disallowed environment variables cannot override the OIDC issuer.
+- Secret passwords do not appear in logs or actuator.
+- CORS origins outside the allowlist are rejected.
+- Management endpoints `env`/`config` are not exposed.
+- Unauthenticated config server clients cannot read or publish configs.
+- Invalid configs are not partially applied.
+- Runtime effective config matches the approved version.
 
-Ví dụ này cho thấy application properties cần được quản lý như một phần của release và access control. File cấu hình chỉ là một nguồn; điều quan trọng là giá trị hiệu lực, nguồn gốc và quyền thay đổi của chúng.
+This example shows that application properties must be managed as part of release and access control. The configuration file is only one source; what matters are the effective values, their provenance, and permissions to modify them.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Vì sao application properties thuộc attack surface?
-2. Effective configuration khác file cấu hình như thế nào?
-3. Vì sao cần document precedence giữa file, environment và remote config?
-4. Những property nào nên fail closed khi thiếu hoặc lỗi?
-5. Vì sao secret manager reference vẫn cần được bảo vệ?
-6. Property binding quá rộng có thể gây mass assignment hoặc property pollution ra sao?
-7. Remote config server cần những kiểm soát identity và integrity nào?
-8. Vì sao dynamic configuration cần atomic update và rollback?
-9. Feature flag có thể thay thế authorization không?
-10. Inventory cần ghi những gì mà không lưu raw secret?
+1. Why do application properties belong to the attack surface?
+2. How does effective configuration differ from a configuration file?
+3. Why is it necessary to document precedence between files, environment variables, and remote config?
+4. Which properties should fail closed when missing or invalid?
+5. Why do secret manager references still need protection?
+6. How can overly broad property binding cause mass assignment or property pollution?
+7. What identity and integrity controls does a remote config server need?
+8. Why does dynamic configuration need atomic updates and rollback?
+9. Can a feature flag replace authorization?
+10. What should an inventory record without storing raw secrets?
 
-Application properties quyết định hành vi runtime và có thể thay đổi trực tiếp ranh giới bảo mật của ứng dụng. Thiết kế an toàn xác định source of truth và precedence, dùng typed schema và validation, tách secret, bảo vệ remote config, giới hạn dynamic change, kiểm tra effective value và audit mọi thay đổi quan trọng. Khi inventory bao phủ cả file, environment, secret manager, config server và feature flag, tổ chức có thể phát hiện cấu hình bị override hoặc drift trước khi nó mở ra đường truy cập ngoài dự kiến.
+Application properties determine runtime behavior and can directly alter an application's security boundaries. Secure design defines sources of truth and precedence, uses typed schemas and validation, separates secrets, protects remote configs, limits dynamic changes, inspects effective values, and audits every significant change. When the inventory covers files, environments, secret managers, config servers, and feature flags, organizations can detect overridden configs or drift before they open unintended access paths.

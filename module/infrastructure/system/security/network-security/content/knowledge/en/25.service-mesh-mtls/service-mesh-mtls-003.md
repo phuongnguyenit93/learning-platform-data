@@ -1,70 +1,70 @@
-# mTLS giữa các workload: xác thực kết nối và xây dựng ranh giới tin cậy trong service mesh
+# Workload-to-Workload mTLS: Authenticating Connections and Building Trust Boundaries in a Service Mesh
 
-Giả sử một nền tảng thương mại điện tử có dịch vụ **checkout** gọi **inventory**, **payment** và **identity** trong cùng Kubernetes cluster. Tất cả đều ở mạng private, nhưng một Pod đã bị xâm nhập hoặc một workload cấu hình sai vẫn có thể thử kết nối tới địa chỉ của các service khác. Mạng private và việc gọi đúng Service DNS không tự chứng minh **bên đang gọi là ai**, **bên được gọi có đúng danh tính dự kiến không**, cũng không đảm bảo **dữ liệu trên đường đi được bảo vệ**.
+Suppose an e-commerce platform has a **checkout** service calling **inventory**, **payment**, and **identity** inside the same Kubernetes cluster. All reside on a private network, yet a compromised Pod or misconfigured workload could still attempt to connect to other services' addresses. A private network and resolving the right Service DNS do not prove **who the caller is**, **whether the callee matches the expected identity**, or **that data in transit is protected**.
 
-**Mutual Transport Layer Security (mTLS)** sử dụng TLS để **cả hai phía xác thực lẫn nhau**, thường thông qua chứng thư X.509 và bằng chứng sở hữu khóa riêng, đồng thời bảo vệ tính bí mật và toàn vẹn của dữ liệu trên đoạn kết nối được mã hóa. Trong **service mesh**, những chức năng như cấp chứng thư ngắn hạn, phân phối trust bundle, thiết lập kết nối mTLS và quan sát lưu lượng có thể được điều phối tự động bởi **control plane** và thực thi bởi **data plane** (sidecar, proxy chia sẻ hoặc mô hình khác). Tuy nhiên, **mTLS không tự thay thế authorization theo service, phương thức hay tài nguyên nghiệp vụ**.
+**Mutual Transport Layer Security (mTLS)** uses TLS so that **both sides authenticate each other**, typically via X.509 certificates and proof of private key possession, while protecting confidentiality and integrity of data on the encrypted connection segment. In a **service mesh**, functions such as short-lived certificate issuance, trust bundle distribution, mTLS connection setup, and traffic telemetry can be orchestrated automatically by the **control plane** and enforced by the **data plane** (sidecars, shared proxies, or other models). However, **mTLS does not replace authorization by service, method, or business resource**.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, bài học thuộc chương **Service mesh và mTLS**; chủ đề kết nối với phân đoạn mạng, firewall, VPN, PKI, TLS, DNS, Kubernetes, IDS/IPS, giám sát và thiết kế mạng Zero Trust. Mục tiêu là hiểu **workload identity, trust boundary, vòng đời chứng thư, chế độ bắt buộc mTLS, kiểm soát đường bypass và quy trình xác minh ALLOW/DENY** trên những đường mạng cụ thể.
+Within the **SECURITY_NETWORK_SECURITY** module, this lesson belongs to the **Service mesh and mTLS** chapter; the topic connects with network segmentation, firewalls, VPNs, PKI, TLS, DNS, Kubernetes, IDS/IPS, monitoring, and Zero Trust network design. The goal is to understand **workload identity, trust boundaries, certificate lifecycles, mTLS enforcement modes, bypass controls, and ALLOW/DENY verification workflows** across specific network paths.
 
-> **Nguyên tắc cốt lõi:** Có TLS không nhất thiết có mTLS; có mTLS không đồng nghĩa caller được phép thực hiện mọi RPC; thấy biểu tượng “mesh enabled” không chứng minh mọi đường đi đều đã được bảo vệ. Hãy kiểm tra **đúng hai danh tính, đúng điểm kết thúc TLS, đúng policy, đúng route và đúng kết quả nghiệp vụ**.
+> **Core principle:** Having TLS does not guarantee mTLS; having mTLS does not mean the caller may invoke every RPC; seeing a "mesh enabled" badge does not prove every path is protected. Verify **both identities, exact TLS termination points, effective policies, routes, and business outcomes**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **plaintext TCP/HTTP, server-authenticated TLS và mTLS**.
-2. Giải thích **handshake, certificate chain, SAN, trust anchor, khóa riêng, CertificateVerify, TLS session** và vai trò xác thực hai chiều.
-3. Mô tả **workload identity, SPIFFE ID, X.509-SVID, trust domain, trust bundle và service account** mà không nhầm chúng với IP/hostname.
-4. Hiểu cách **control plane cấp/luân chuyển identity**, data plane thiết lập mTLS trong **sidecar** hoặc mô hình không dùng sidecar.
-5. Phân biệt **peer authentication** với **authorization**, đặc biệt khi triển khai chế độ **STRICT/PERMISSIVE** trong hệ thống hỗ trợ.
-6. Thiết kế **least-privilege service-to-service access** kết hợp NetworkPolicy, service identity, L4/L7 policy và application authorization.
-7. Nhận ra những đường **plaintext bypass, policy gaps, port exclusions, hostNetwork, ingress/egress gateway, external dependencies** và rủi ro multi-cluster.
-8. Thiết kế quy trình **bootstrap identity, certificate rotation, CA rollover, điều tra expired/untrusted certificates** và xử lý khi control plane gián đoạn.
-9. Xác định dữ liệu quan sát cần có: **TLS/mesh telemetry, principal, workload, route, authorization decision, HTTP/gRPC status** mà không lộ secret.
-10. Áp dụng **lab an toàn, runbook và ma trận positive/negative tests** trước khi tuyên bố kết nối workload đã được bảo vệ.
+1. Distinguish **plaintext TCP/HTTP, server-authenticated TLS, and mTLS**.
+2. Explain **handshakes, certificate chains, SANs, trust anchors, private keys, CertificateVerify, TLS sessions**, and the role of mutual authentication.
+3. Describe **workload identity, SPIFFE IDs, X.509-SVIDs, trust domains, trust bundles, and service accounts** without confusing them with IPs/hostnames.
+4. Understand how the **control plane issues/rotates identities** and how the data plane establishes mTLS in **sidecar** or non-sidecar models.
+5. Distinguish **peer authentication** from **authorization**, especially when deploying **STRICT/PERMISSIVE** modes in supporting systems.
+6. Design **least-privilege service-to-service access** combining NetworkPolicy, service identity, L4/L7 policies, and application authorization.
+7. Identify **plaintext bypasses, policy gaps, port exclusions, hostNetwork, ingress/egress gateways, external dependencies**, and multi-cluster risks.
+8. Design workflows for **identity bootstrapping, certificate rotation, CA rollovers, investigating expired/untrusted certificates**, and handling control-plane disruptions.
+9. Identify required observability data: **TLS/mesh telemetry, principals, workloads, routes, authorization decisions, and HTTP/gRPC statuses** without leaking secrets.
+10. Apply **safe labs, runbooks, and positive/negative test matrices** before declaring workload connections protected.
 
-## 2. TLS một chiều và mTLS khác nhau như thế nào?
+## 2. How Do One-Way TLS and mTLS Differ?
 
-Với **TLS thông thường**, client thường xác thực danh tính của server qua chứng thư. Server chưa nhất thiết xác thực danh tính client bằng chứng thư TLS; ứng dụng có thể dùng token, session, OAuth hoặc cách khác để xác thực người gọi ở lớp cao hơn.
+With **standard TLS**, the client typically authenticates the server's identity via certificate. The server does not necessarily authenticate the client's identity via a TLS certificate; the application may use tokens, sessions, OAuth, or other means to authenticate callers at a higher layer.
 
-**mTLS** bổ sung bước server yêu cầu và xác thực chứng thư của client (hoặc cơ chế tương ứng trong TLS), sao cho **cả hai phía** đều có bằng chứng xác thực ở tầng vận chuyển. Cả TLS và mTLS đều cần cấu hình đúng CA/trust policy, verification, cipher/protocol và private-key protection.
+**mTLS** adds the step where the server requests and verifies the client's certificate (or corresponding TLS mechanism) so that **both sides** hold transport-layer authentication proof. Both TLS and mTLS require properly configured CA/trust policies, verification, ciphers/protocols, and private-key protection.
 
-| Mô hình | Server được client xác thực? | Client được server xác thực bằng TLS certificate? | Dữ liệu trên hop được mã hóa? |
+| Model | Server authenticated by client? | Client authenticated by server via TLS certificate? | Data encrypted on the hop? |
 |---|---|---|---|
-| **Plaintext TCP/HTTP** | Không bằng TLS | Không | Không bằng TLS |
-| **Server-authenticated TLS** | Có, nếu kiểm tra danh tính/trust đúng | Thường không | Có trên TLS hop |
-| **mTLS** | Có | Có | Có trên TLS hop |
-| **mTLS + application authorization** | Có | Có | Có, và thêm quyết định quyền nghiệp vụ |
+| **Plaintext TCP/HTTP** | Not via TLS | No | Not via TLS |
+| **Server-authenticated TLS** | Yes, if identity/trust checks are correct | Usually no | Yes, on the TLS hop |
+| **mTLS** | Yes | Yes | Yes, on the TLS hop |
+| **mTLS + application authorization** | Yes | Yes | Yes, plus business permission decisions |
 
-**Mã hóa không đồng nghĩa xác thực đầy đủ.** Một kết nối TLS với chế độ bỏ kiểm tra chứng thư hoặc chấp nhận CA quá rộng có thể bị sai đích. Tương tự, mTLS với một CA tin cậy nhưng **không ràng buộc SAN/identity mong đợi** có thể xác thực “một workload nào đó” mà không xác thực đúng service đích.
+**Encryption does not equal complete authentication.** A TLS connection configured to skip certificate validation or accept an overly broad CA can reach the wrong destination. Likewise, mTLS with a trusted CA but **without binding to expected SANs/identities** can authenticate "some workload" without verifying the intended service.
 
-### mTLS bảo vệ những điều gì?
+### What does mTLS protect?
 
-- **Bí mật trên đường truyền (confidentiality)** của TLS application data giữa các điểm kết thúc được xác định.
-- **Toàn vẹn (integrity)**: phát hiện sửa đổi dữ liệu được TLS bảo vệ trên hop.
-- **Xác thực peer** dựa vào chứng thư/khóa và trust policy đúng.
-- **Nền tảng cho policy dựa trên workload identity** và audit attribution.
+- **Confidentiality in transit** for TLS application data between defined termination points.
+- **Integrity**: detecting tampering of TLS-protected data on the hop.
+- **Peer authentication** based on valid certificates/keys and trust policies.
+- **Foundation for workload-identity-based policies** and audit attribution.
 
-### mTLS không tự bảo vệ những điều gì?
+### What does mTLS not automatically protect?
 
-- **Phân quyền tới object/tenant** hoặc hành động nghiệp vụ.
-- **Đoạn sau TLS termination** nếu proxy gửi plaintext tiếp.
-- **Endpoint bị chiếm quyền**, nơi dữ liệu sau giải mã và private key có thể bị lạm dụng.
-- **Giao thức không đi qua data plane mTLS** hoặc các cổng bị loại khỏi proxy.
-- **DDoS/resource exhaustion** từ workload đã có danh tính hợp lệ.
-- **Sự đúng đắn của policy routing/identity mapping** khi cấu hình sai.
+- **Object/tenant authorization** or business actions.
+- **Segments after TLS termination** if a proxy forwards plaintext onward.
+- **Compromised endpoints**, where post-decryption data and private keys can be abused.
+- **Protocols outside the mTLS data plane** or ports excluded from the proxy.
+- **DDoS/resource exhaustion** from workloads that already hold valid identities.
+- **Correctness of routing/identity-mapping policies** when misconfigured.
 
-## 3. Phân biệt IP/network identity và workload identity
+## 3. Distinguishing IP/Network Identity from Workload Identity
 
-Trong môi trường cloud/Kubernetes, một workload có thể liên tục đổi **Pod IP, node, vùng triển khai** hoặc replica. Một NetworkPolicy cho phép nguồn theo Pod/namespace labels, còn mTLS xác minh **danh tính mật mã** gắn với workload theo chính sách.
+In cloud/Kubernetes environments, a workload may continuously change **Pod IP, node, deployment zone**, or replica. A NetworkPolicy allows sources by Pod/namespace labels, whereas mTLS verifies a **cryptographic identity** bound to the workload by policy.
 
 ~~~text
 Workload checkout
   namespace: shop
   serviceAccount: checkout-sa
-  Pod IP hôm nay: 10.244.1.20
-  Pod IP sau rollout: 10.244.3.18
-  Mesh workload identity (minh họa):
+  Pod IP today: 10.244.1.20
+  Pod IP after rollout: 10.244.3.18
+  Mesh workload identity (illustrative):
     spiffe://cluster.local/ns/shop/sa/checkout-sa
 
 Workload inventory
@@ -74,24 +74,24 @@ Workload inventory
     spiffe://cluster.local/ns/catalog/sa/inventory-sa
 ~~~
 
-Đây là **ví dụ mô hình danh tính**, không bảo đảm mọi mesh/cluster đều cấp identity có định dạng và trust domain giống vậy. Giá trị **cluster.local** trong chuỗi SPIFFE minh họa là tên trust domain; không được nhầm với tên DNS Service **.svc.cluster.local** dù chúng có thể trùng phần chữ.
+This is an **identity model example**; not every mesh/cluster issues identities with the exact same format and trust domain. The value **`cluster.local`** in the illustrative SPIFFE string is a trust domain name; do not confuse it with Kubernetes Service DNS **`.svc.cluster.local`** even if they share text.
 
-### Mỗi thuộc tính trả lời một câu hỏi khác nhau
+### Each attribute answers a different question
 
-| Thuộc tính | Ý nghĩa | Hạn chế |
+| Attribute | Meaning | Limitation |
 |---|---|---|
-| **Pod IP** | Nơi có thể định tuyến gói tới trong một thời điểm | Biến động, có thể NAT/proxy |
-| **Namespace label** | Nhóm Pod/resource theo Kubernetes API | Có thể bị thay nếu RBAC quá rộng |
-| **ServiceAccount** | Principal Kubernetes gắn cho Pod | Cần bảo vệ quyền gán, token và bootstrap identity |
-| **SPIFFE ID / workload identity** | Tên danh tính dùng cho xác thực giữa workload theo trust domain | Cần issuance, validation và policy chính xác |
-| **TLS certificate SAN** | Tên/danh tính được chứng thư xác nhận | Phải match identity mong đợi, không chỉ chain valid |
-| **Application user ID** | Người dùng cuối trong request | Không tự bằng workload identity của gateway |
+| **Pod IP** | Where packets can be routed at a given moment | Ephemeral, subject to NAT/proxying |
+| **Namespace label** | Grouping Pods/resources via Kubernetes API | Can be modified if RBAC is too broad |
+| **ServiceAccount** | Kubernetes principal attached to a Pod | Assignment rights, tokens, and identity bootstrap must be protected |
+| **SPIFFE ID / workload identity** | Logical identity name for workload authentication within a trust domain | Requires accurate issuance, validation, and policy |
+| **TLS certificate SAN** | Name/identity attested by the certificate | Must match expected identity, not just a valid chain |
+| **Application user ID** | End user inside the request | Not automatically equal to a gateway's workload identity |
 
-**Có network path tới một IP không đồng nghĩa caller có service identity được phép; một service identity được xác thực cũng không thay user authentication trong ứng dụng.**
+**Having a network path to an IP does not mean the caller holds an authorized service identity; an authenticated service identity also does not replace user authentication in the application.**
 
-## 4. Mô hình hóa mối đe dọa east–west traffic
+## 4. Threat Modeling East–West Traffic
 
-**East–west traffic** là các luồng giữa service/workload bên trong trung tâm dữ liệu hoặc cloud, như API→DB, gateway→backend, service→broker. Tên gọi “internal” không có nghĩa các peer đều đáng tin.
+**East–west traffic** consists of service/workload flows inside a data center or cloud, such as API→DB, gateway→backend, or service→broker. Calling it "internal" does not mean peers are trustworthy.
 
 ~~~text
                  Internet / User
@@ -111,22 +111,22 @@ Workload inventory
                  tries lateral access
 ~~~
 
-| Mối đe dọa | Nếu chỉ dùng IP/“mạng private” | mTLS hỗ trợ thế nào? | Vẫn cần gì? |
+| Threat | If relying only on IP/"private network" | How does mTLS help? | What is still needed? |
 |---|---|---|---|
-| **Giả mạo dịch vụ** | DNS/route/proxy sai hoặc đích giả | Server identity validation | Discovery policy, SAN match, DNS safeguards |
-| **Giả mạo caller** | Workload khác ở cùng subnet gọi API | Client identity validation | AuthorizationPolicy, application auth |
-| **Nghe lén trên hop** | Traffic cleartext trong overlay/VPC | TLS encryption | Bảo vệ proxy endpoints, logs và keys |
-| **Lateral movement** | Pod bị chiếm quyền gọi các Pod khác | Policy theo danh tính mTLS | NetworkPolicy, least privilege, segmentation |
-| **Workload compromised** | Service hợp lệ bị điều khiển | Identity vẫn nhận diện service đó | Runtime isolation, EDR, behavior/rate limits |
-| **Cross-tenant data access** | Một RPC hợp lệ yêu cầu object tenant khác | Không tự chặn | Object-level authorization |
-| **Availability attack** | Nhiều kết nối/stream gây quá tải | Không tự giải quyết | Rate/concurrency limit, circuit breaker, DDoS defense |
-| **Rogue certificate issuance** | Danh tính sai được cấp chứng thư | mTLS có thể bị đánh lừa bởi CA bị xâm phạm | CA security, attestation, trust governance |
+| **Service spoofing** | Wrong DNS/route/proxy or spoofed target | Server identity validation | Discovery policy, SAN match, DNS safeguards |
+| **Caller spoofing** | Another workload on the same subnet calls API | Client identity validation | AuthorizationPolicy, application auth |
+| **On-hop eavesdropping** | Cleartext traffic in overlay/VPC | TLS encryption | Protecting proxy endpoints, logs, and keys |
+| **Lateral movement** | Compromised Pod calls other Pods | mTLS-identity-based policies | NetworkPolicy, least privilege, segmentation |
+| **Workload compromised** | Legitimate service is hijacked | Identity still identifies that service | Runtime isolation, EDR, behavior/rate limits |
+| **Cross-tenant data access** | Valid RPC requests another tenant's object | Does not block automatically | Object-level authorization |
+| **Availability attack** | Flood of connections/streams causes overload | Does not solve automatically | Rate/concurrency limits, circuit breakers, DDoS defense |
+| **Rogue certificate issuance** | Wrong identity issued a certificate | mTLS can be fooled by a compromised CA | CA security, attestation, trust governance |
 
-**Kết luận threat model:** mTLS là một **kiểm soát xác thực/mã hóa hop**, không phải bằng chứng một workload không thể gây hại khi chính nó đã bị chiếm quyền.
+**Threat model conclusion:** mTLS is a **hop authentication/encryption control**, not proof that a workload cannot cause harm once itself compromised.
 
-## 5. TLS handshake và xác thực hai chiều ở mức khái niệm
+## 5. TLS Handshake and Mutual Authentication at a Conceptual Level
 
-Quy trình cụ thể khác nhau theo **TLS 1.2/TLS 1.3**, session resumption và thư viện. Ở trường hợp TLS 1.3 full handshake có xác thực client bằng certificate:
+Exact flows vary by **TLS 1.2/TLS 1.3**, session resumption, and libraries. For a TLS 1.3 full handshake with client certificate authentication:
 
 ~~~text
 Client workload                        Server workload
@@ -145,86 +145,86 @@ Client workload                        Server workload
        |                                       |
        | ===== authenticated TLS data ======= |
 
-* Tóm tắt về client certificate authentication;
-  thứ tự/định dạng đầy đủ phải theo phiên bản TLS đang dùng.
+* Summary of client certificate authentication;
+  exact order/format follows the TLS version in use.
 ~~~
 
-**Trong TLS 1.3, nhiều handshake messages sau ServerHello được bảo vệ bằng khóa handshake; sơ đồ trên không mô tả mọi byte/frame.** Thông điệp **CertificateVerify** chứng minh phía tương ứng sở hữu khóa riêng phù hợp với certificate; chỉ thấy một tập certificate trong log không đủ chứng minh xác thực đã hoàn thành.
+**In TLS 1.3, many handshake messages after ServerHello are encrypted with handshake keys; the diagram above does not depict every byte/frame.** The **`CertificateVerify`** message proves the respective party possesses the private key matching the certificate; seeing a certificate set in logs alone does not prove authentication completed.
 
-### Hai phía thực sự kiểm tra những gì?
+### What do both sides actually verify?
 
-1. **Certificate chain** tới trust anchor được phép, với các điều kiện path validation.
-2. **Validity interval** (notBefore/notAfter) và đồng hồ đủ chính xác.
-3. **Certificate signature, key usage, Extended Key Usage**, thuật toán và các ràng buộc liên quan.
-4. **SAN/identity** được phép cho server hoặc client theo cơ chế mesh/SPIFFE.
-5. **Possession of private key** được chứng minh trong handshake khi dùng certificate auth.
-6. **Trust domain, issuer và policy** phù hợp, không chỉ “được ký bởi bất kỳ CA có trong máy”.
-7. **Trạng thái kết nối và handshake result** ở TLS endpoint đã kiểm chứng.
+1. **Certificate chain** up to an allowed trust anchor, meeting path validation conditions.
+2. **Validity interval** (`notBefore`/`notAfter`) with sufficiently synchronized clocks.
+3. **Certificate signature, key usage, Extended Key Usage**, algorithms, and related constraints.
+4. **SAN/identity** permitted for server or client under mesh/SPIFFE rules.
+5. **Possession of private key** proved during the handshake when using certificate auth.
+6. **Trust domain, issuer, and policy** matching, not merely "signed by any CA installed on the host."
+7. **Connection state and handshake outcome** at the verified TLS endpoint.
 
-### Trust là quan hệ có điều kiện
+### Trust is a conditional relationship
 
-Một certificate được ký bởi CA hợp lệ chỉ cho biết **CA đó xác nhận một tập thuộc tính danh tính**; nó **không tự tạo quyền gọi method DeletePayment**. Hệ thống tiếp tục phải xác định **principal này được gọi service/method nào và trên dữ liệu nào**.
+A certificate signed by a valid CA only states **that CA attests to a set of identity attributes**; it **does not grant permission to invoke `DeletePayment`**. The system must still decide **which services/methods that principal may call and on which data**.
 
-## 6. X.509, SAN và chứng thư workload
+## 6. X.509, SAN, and Workload Certificates
 
-Service mesh có thể cấp chứng thư X.509 ngắn hạn cho workload. Các trường quan trọng bao gồm:
+A service mesh can issue short-lived X.509 certificates to workloads. Key fields include:
 
-| Thuộc tính | Ý nghĩa an ninh |
+| Attribute | Security significance |
 |---|---|
-| **Subject / Issuer** | Chủ thể và tổ chức/chứng thư phát hành; với SPIFFE chủ yếu phải đọc SAN |
-| **Serial number** | Định danh chứng thư từ CA; dùng trong inventory/revocation |
-| **Not Before / Not After** | Khoảng hiệu lực; liên quan rotation và clock |
-| **Subject Alternative Name (SAN)** | Chứa danh tính, ví dụ **URI SAN** cho SPIFFE ID |
-| **Key Usage / EKU** | Mục đích khóa: xác thực TLS server/client theo policy |
-| **Public key / signature algorithm** | Cơ sở xác minh certificate và handshake |
-| **Certificate chain** | Chuỗi tin cậy qua intermediate đến root/trust anchor |
+| **Subject / Issuer** | Subject and issuing entity/certificate; for SPIFFE, primarily read the SAN |
+| **Serial number** | Certificate identifier from the CA; used in inventory/revocation |
+| **Not Before / Not After** | Validity window; tied to rotation and clocks |
+| **Subject Alternative Name (SAN)** | Holds identities, e.g., **URI SAN** for a SPIFFE ID |
+| **Key Usage / EKU** | Key purpose: TLS server/client authentication per policy |
+| **Public key / signature algorithm** | Basis for certificate verification and handshake |
+| **Certificate chain** | Trust chain through intermediates to root/trust anchor |
 
-Trong mô hình SPIFFE X.509-SVID, **SPIFFE ID được biểu diễn qua URI SAN**, không phải chỉ trong Common Name. Một implementation có thể dùng URI SAN phù hợp thay cho DNS hostname; **kiểm tra hostname bằng tiêu chí DNS SAN không tương đương kiểm tra SPIFFE ID**.
+In the SPIFFE X.509-SVID model, **the SPIFFE ID is represented in a URI SAN**, not solely in the Common Name. An implementation may use an appropriate URI SAN instead of a DNS hostname; **checking a hostname via DNS SAN criteria is not equivalent to checking a SPIFFE ID**.
 
-### Chứng thư không phải private key
+### A certificate is not a private key
 
-- **Certificate/public key** có thể được phân phối để phía khác xác minh.
-- **Private key** phải giữ bí mật, giới hạn quyền đọc và vòng đời.
-- **Trust bundle** chứa trust anchors/CA certificates để xác minh peer, không được coi như private key.
-- **SVID** là chứng thực danh tính workload; **X.509-SVID** gồm certificate chain và private key tương ứng, còn trust bundle dùng để xác minh các SVID được phân phối/quản lý riêng theo cơ chế identity.
+- **Certificate/public key** can be distributed for other parties to verify.
+- **Private key** must remain secret, with restricted read access and lifecycle controls.
+- **Trust bundle** holds trust anchors/CA certificates to verify peers, and must not be treated like a private key.
+- **SVID** is a workload identity credential; an **X.509-SVID** consists of a certificate chain and matching private key, while trust bundles used to verify SVIDs are distributed/managed separately per the identity mechanism.
 
-**Không ghi private key, token bootstrap hoặc SVID material vào log, tracing hay artefact công khai.** Nếu workload bị chiếm quyền và có quyền dùng private key hiện hành, mTLS vẫn có thể xác thực workload đó theo danh tính đã được cấp; cần bổ sung host/runtime security và quy trình incident response.
+**Never write private keys, bootstrap tokens, or SVID material into logs, traces, or public artifacts.** If a workload is compromised and has access to the active private key, mTLS will still authenticate that workload under its issued identity; host/runtime security and incident response procedures are required.
 
-## 7. SPIFFE ID, SVID và trust domain
+## 7. SPIFFE ID, SVID, and Trust Domain
 
-**SPIFFE** đưa ra mô hình định danh workload thống nhất. Một SPIFFE ID thường có dạng URI:
+**SPIFFE** (Secure Production Identity Framework for Everyone) defines a uniform workload identity representation. A SPIFFE ID typically uses a URI form:
 
 ~~~text
 spiffe://<trust-domain>/<workload-identity-path>
 
-Ví dụ:
+Examples:
 spiffe://cluster.local/ns/shop/sa/checkout-sa
 spiffe://cluster.local/ns/catalog/sa/inventory-sa
 ~~~
 
-Trong ví dụ, **trust domain = cluster.local**. Phần đường dẫn là quy ước ánh xạ danh tính workload của một hệ thống cụ thể; SPIFFE không bắt buộc mọi tổ chức phải dùng **/ns/.../sa/...**. Một hệ thống dùng SPIRE hoặc mesh khác có thể xây workload selectors/path theo quy ước được phê duyệt.
+In the example, **trust domain = `cluster.local`**. The path portion is a system-specific convention mapping workload identity; SPIFFE does not require every organization to use **`/ns/.../sa/...`**. Systems using SPIRE or another mesh can construct workload selectors/paths following approved conventions.
 
-### SPIFFE và SVID
+### SPIFFE and SVIDs
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **SPIFFE ID** | Định danh workload dạng URI theo trust domain |
-| **SVID** | Tài liệu/credential chứng minh danh tính SPIFFE |
-| **X.509-SVID** | Certificate chain chứa SPIFFE ID trong URI SAN và private key tương ứng; trust bundle là dữ liệu tin cậy đi kèm qua cơ chế phân phối riêng |
-| **JWT-SVID** | Chứng thực SPIFFE dạng JWT, có ngữ nghĩa xác minh khác TLS certificate |
-| **Trust domain** | Phạm vi quản trị danh tính và trust anchors được xác định |
-| **Trust bundle** | Tập chứng thư CA/trust anchor để xác minh SVID tương ứng |
-| **Workload attestation** | Cơ chế xác định workload nào được cấp một danh tính |
+| **SPIFFE ID** | URI-formatted workload identifier within a trust domain |
+| **SVID** | Verifiable credential proving a SPIFFE identity |
+| **X.509-SVID** | Certificate chain with SPIFFE ID in URI SAN and matching private key; trust bundle provides verification anchors via separate distribution |
+| **JWT-SVID** | JWT-formatted SPIFFE credential with different verification semantics from TLS certificates |
+| **Trust domain** | Governance scope of identity and defined trust anchors |
+| **Trust bundle** | Set of CA certificates/trust anchors to verify corresponding SVIDs |
+| **Workload attestation** | Mechanism determining which workload is entitled to an identity |
 
-**Không đồng nhất JWT-SVID với mTLS.** JWT-SVID thường được dùng như token xác thực theo audience/verification phù hợp; mTLS sử dụng cơ chế TLS certificate auth. Có thể dùng hai cơ chế phối hợp trong kiến trúc, nhưng không thay thế nguyên tắc xác minh từng loại.
+**Do not equate JWT-SVID with mTLS.** A JWT-SVID is typically used as an authentication token with appropriate audience/verification; mTLS uses TLS certificate authentication. The two can work together in an architecture, without substituting each other's verification rules.
 
-### Trust domain không nhất thiết trùng Kubernetes cluster
+### A trust domain does not necessarily match a Kubernetes cluster
 
-Một mesh có thể có một trust domain cho nhiều cluster, hoặc nhiều trust domain cho nhiều vùng/đối tác. Quyết định này có tác động lớn tới **policy namespace/ServiceAccount**, trust sharing và blast radius nếu CA hoặc bootstrap identity bị xâm phạm.
+A mesh may share one trust domain across multiple clusters, or use separate trust domains across regions or partners. This decision heavily impacts **namespace/ServiceAccount policies**, trust sharing, and blast radius if a CA or identity bootstrap is compromised.
 
-## 8. Identity bootstrap: workload được cấp chứng thư bằng cách nào?
+## 8. Identity Bootstrap: How Does a Workload Obtain Its Certificate?
 
-**Bootstrap** là khâu khó của mọi hệ thống danh tính: một workload mới chưa có chứng thư mTLS được tin cậy, vậy CA/identity service dựa vào đâu để cấp đúng identity?
+**Bootstrapping** is the hardest step in any identity system: a brand-new workload lacks a trusted mTLS certificate yet, so how does the CA/identity service verify what identity to issue?
 
 ~~~text
       Kubernetes Pod starts
@@ -248,24 +248,24 @@ Một mesh có thể có một trust domain cho nhiều cluster, hoặc nhiều 
         Data plane mTLS
 ~~~
 
-### Yêu cầu thiết kế
+### Design requirements
 
-1. **Xác thực nguồn bootstrap**: token/attestation phải được kiểm tra issuer, audience, expiry và identity phù hợp.
-2. **Không để Pod tự chọn service identity bất kỳ** bằng cách tự gửi tên trong CSR mà CA không ràng buộc với bằng chứng workload.
-3. **Giới hạn quyền gán ServiceAccount**: không phải mọi tenant được tạo Pod với ServiceAccount đặc quyền.
-4. **Giới hạn quyền CA/issuer**: workload không được cấp certificate thay service khác.
-5. **Bảo vệ kênh phân phối** chứng thư/khóa qua agent, SDS hoặc cơ chế tương ứng.
-6. **Ràng buộc trust domain và namespace** với chính sách cấp phát, tránh giả mạo cross-cluster.
-7. **Audit issuance** và theo dõi các identity mới, certificate lifetime/rotation errors.
+1. **Authenticate the bootstrap source**: tokens/attestation must be validated for issuer, audience, expiry, and matching identity.
+2. **Never let Pods freely pick any service identity** by submitting an arbitrary name in a CSR unbound by workload evidence.
+3. **Restrict ServiceAccount assignment rights**: not every tenant may create Pods with privileged ServiceAccounts.
+4. **Restrict CA/issuer privileges**: workloads cannot issue certificates on behalf of other services.
+5. **Protect the distribution channel** for certificates/keys via agent, SDS, or equivalent mechanism.
+6. **Bind trust domain and namespace** to issuance policies to prevent cross-cluster spoofing.
+7. **Audit issuance** and monitor newly created identities and certificate lifetime/rotation errors.
 
-**Cấp chứng thư tự động không bảo đảm danh tính đúng** nếu khâu bootstrap hoặc quyền tạo workload bị cấu hình quá rộng.
+**Automatic certificate issuance does not ensure accurate identity** if bootstrapping or workload creation permissions are overly permissive.
 
-## 9. Control plane và data plane của service mesh
+## 9. Mesh Control Plane and Data Plane
 
-Service mesh thường phân tách:
+A service mesh typically separates:
 
-- **Control plane**: điều phối cấu hình routing, policy, trust, workload discovery và phân phối chứng thư/secret theo sản phẩm.
-- **Data plane**: các proxy/agent thực sự nhận kết nối, xác thực/mã hóa, định tuyến và thu telemetry.
+- **Control plane**: coordinates routing configs, policies, trust, workload discovery, and certificate/secret distribution per product.
+- **Data plane**: proxies/agents that actually accept connections, authenticate/encrypt, route, and collect telemetry.
 
 ~~~text
                   Mesh Control Plane
@@ -281,23 +281,23 @@ Service mesh thường phân tách:
          Network/CNI/Cloud routing
 ~~~
 
-Không phải mesh nào cũng **vận chuyển mọi gói dữ liệu qua control plane**. Thông thường control plane cung cấp điều phối và chứng thư, còn **data plane thực hiện các kết nối trực tiếp qua mạng**. Nếu control plane mất tạm thời, những kết nối và cấu hình đã được phân phối **có thể** tiếp tục hoạt động tùy TTL, proxy state và kiến trúc, nhưng **rotation/reconfiguration/scale-out** có thể bị ảnh hưởng.
+Not every mesh **transports every data packet through the control plane**. Usually the control plane handles orchestration and certificates, while **the data plane conducts direct network connections**. If the control plane goes down briefly, already-distributed connections and configurations **may** continue running depending on TTLs, proxy state, and architecture, though **rotation/reconfiguration/scale-out** can be impacted.
 
-### Câu hỏi phải xác minh
+### Questions to verify
 
-| Lớp | Điều cần kiểm tra |
+| Layer | What to check |
 |---|---|
-| **CA / issuer** | Ai được phép cấp identity? Root/intermediate/trust domain ở đâu? |
-| **Config distribution** | Proxy nào nhận policy, thời điểm và phiên bản nào? |
-| **Certificate distribution** | Cơ chế SDS/agent/mount có bảo vệ khóa riêng không? |
-| **Data plane** | Kết nối nào thật sự dùng mTLS, phiên bản TLS nào? |
-| **Sidecar injection/enrollment** | Pod nào được đưa vào mesh, Pod nào bị loại trừ? |
-| **Telemetry** | Có thấy cả successful và denied peer identities không? |
-| **Failure handling** | Khi CA/control plane lỗi, proxy có fail-open plaintext không? |
+| **CA / issuer** | Who is authorized to issue identities? Where are root/intermediate/trust domains? |
+| **Config distribution** | Which proxies received the policy, at what time and version? |
+| **Certificate distribution** | Does the SDS/agent/mount protect private keys? |
+| **Data plane** | Which connections truly use mTLS, and which TLS version? |
+| **Sidecar injection/enrollment** | Which Pods are enrolled in the mesh, and which are excluded? |
+| **Telemetry** | Are both successful and denied peer identities visible? |
+| **Failure handling** | When the CA/control plane fails, do proxies fail-open to plaintext? |
 
-## 10. Sidecar, shared proxy và ambient data plane
+## 10. Sidecar, Shared Proxy, and Ambient Data Plane
 
-Trong **sidecar architecture**, một proxy (ví dụ Envoy trong một số mesh) chạy cùng Pod hoặc gần workload, điều khiển traffic theo cơ chế redirect/proxy configuration. Ứng dụng có thể vẫn giao tiếp plaintext với **local proxy trong cùng network namespace**, còn proxy thiết lập **mTLS trên hop tới proxy của peer**.
+In a **sidecar architecture**, a proxy (such as Envoy in some meshes) runs alongside the Pod or close to the workload, steering traffic via redirect/proxy rules. The application may still communicate in plaintext with the **local proxy inside the same network namespace**, while the proxy establishes **mTLS on the hop to the peer proxy**.
 
 ~~~text
 Pod A                            Pod B
@@ -310,11 +310,11 @@ Pod A                            Pod B
                 encrypted/authenticated mesh hop
 ~~~
 
-**Điểm kết thúc mTLS nằm ở proxy**, không nhất thiết ở chính process ứng dụng. Với threat model cần mã hóa end-to-end tới ứng dụng, phải phân tích tiếp **local plaintext hop**, host trust và có thể cân nhắc TLS/mTLS ở ứng dụng.
+**The mTLS termination point is the proxy**, not necessarily the application process itself. For threat models requiring end-to-end encryption to the application, continue analyzing the **local plaintext hop**, host trust, and consider app-level TLS/mTLS.
 
-### Không phải mọi mesh đều dùng sidecar cho từng Pod
+### Not every mesh uses a per-Pod sidecar
 
-Một số kiến trúc có **shared per-node proxy hoặc ambient data plane**:
+Some architectures use **shared per-node proxies or an ambient data plane**:
 
 ~~~text
 Pod A app
@@ -326,47 +326,47 @@ Node-level secure tunnel proxy
                          Pod B app
 ~~~
 
-Trong những mô hình này, **tính năng L4 mTLS và khả năng L7 routing/authorization** có thể do những thành phần khác nhau cung cấp. Ví dụ, mô hình ambient của Istio phân biệt thành phần tunnel L4 với **waypoint proxy** phục vụ một số nhu cầu L7. Không suy rằng mọi policy về HTTP method được thi hành ở cùng điểm với L4 identity khi chưa xác minh data path.
+In these models, **L4 mTLS and L7 routing/authorization** may be delivered by different components. For example, Istio's ambient model separates the L4 tunnel component from a **waypoint proxy** serving L7 needs. Do not assume HTTP method policies are enforced at the same point as L4 identity without verifying the data path.
 
-### So sánh mô hình
+### Model comparison
 
-| Mô hình | Ưu điểm thường gặp | Rủi ro hoặc điều kiện cần xét |
+| Model | Typical advantages | Risks or conditions to evaluate |
 |---|---|---|
-| **Sidecar per Pod** | Policy/telemetry gần workload, hỗ trợ L7 khi cấu hình | Sidecar injection/port exclusions, resource overhead, app→proxy local hop |
-| **Shared/ambient L4 proxy** | Có thể giảm sidecar footprint và bật mTLS cấp node/workload | Host/data-plane boundary, waypoint cho L7, coverage của namespace/node |
-| **Application-native mTLS** | Endpoint TLS nằm trong ứng dụng, kiểm soát identity trực tiếp | Quản lý cert/rotation trong app, SDK và vận hành phức tạp |
-| **Gateway-mediated TLS** | Kiểm soát tập trung trên ingress/egress | Các hop phía sau gateway có thể không cùng policy |
+| **Sidecar per Pod** | Policy/telemetry close to workload, L7 support when configured | Sidecar injection/port exclusions, resource overhead, app→proxy local hop |
+| **Shared/ambient L4 proxy** | Reduces sidecar footprint and enables node/workload-level mTLS | Host/data-plane boundary, waypoint for L7, namespace/node coverage |
+| **Application-native mTLS** | TLS endpoint sits inside the application, direct identity control | In-app cert/rotation management, SDK and operational complexity |
+| **Gateway-mediated TLS** | Centralized control at ingress/egress | Hops behind the gateway may not share the same policy |
 
-**Không có một mô hình mặc nhiên an toàn hơn trong mọi hệ thống.** Cần hiểu điểm kết thúc mTLS, quyền của proxy và nơi application authorization được áp dụng.
+**No model is inherently more secure in every system.** Understand mTLS termination points, proxy privileges, and where application authorization is enforced.
 
-## 11. Service mesh khác firewall, VPN và NetworkPolicy
+## 11. Service Mesh vs. Firewalls, VPNs, and NetworkPolicy
 
-| Công cụ | Giải quyết tốt | Không tự giải quyết |
+| Tool | Solves well | Does not solve alone |
 |---|---|---|
-| **Firewall / SG / NACL** | Kiểm soát địa chỉ, port, direction, zone | Workload identity hay quyền nghiệp vụ chi tiết |
-| **Kubernetes NetworkPolicy** | L3/L4 access dựa Pod/namespace/CIDR theo CNI | Certificate identity và HTTP method |
-| **VPN/IPsec** | Bảo vệ tunnel/đường giữa mạng/điểm kết nối | Xác thực từng workload trong tunnel nếu không có lớp khác |
-| **Server-authenticated TLS** | Client xác minh server và mã hóa trên hop | Peer client certificate identity |
-| **Service mesh mTLS** | Peer workload identity, mã hóa và telemetry trên mesh path | Quyền user/object nếu không có policy khác |
-| **AuthorizationPolicy/API gateway** | Cho phép caller/service/method theo identity và điều kiện | Không tự đảm bảo mọi đường traffic đi qua enforcement point |
-| **Application authorization** | Quyền tới object/tenant/transaction | Không thay L3/L4 segmentation và bảo vệ tunnel |
+| **Firewall / SG / NACL** | Controls addresses, ports, directions, zones | Workload identity or fine-grained business permissions |
+| **Kubernetes NetworkPolicy** | L3/L4 access by Pod/namespace/CIDR via CNI | Certificate identity and HTTP methods |
+| **VPN/IPsec** | Protects tunnels/paths between networks/sites | Authenticating individual workloads inside the tunnel without another layer |
+| **Server-authenticated TLS** | Client verifies server and encrypts hop | Peer client certificate identity |
+| **Service mesh mTLS** | Peer workload identity, encryption, telemetry on mesh paths | User/object permissions without other policies |
+| **AuthorizationPolicy/API gateway** | Permits callers/services/methods by identity and conditions | Does not guarantee all traffic traverses the enforcement point |
+| **Application authorization** | Permissions on objects/tenants/transactions | Does not replace L3/L4 segmentation and tunnel protection |
 
-**Defense-in-depth:** một request hợp lệ thường phải đồng thời **có route**, **được firewall/NetworkPolicy cho phép**, **được mTLS xác thực peer**, **được service policy cho phép** và **được ứng dụng phân quyền dữ liệu**.
+**Defense-in-depth:** a valid request must typically simultaneously **have a route**, **be permitted by firewall/NetworkPolicy**, **authenticate its peer via mTLS**, **be permitted by service policy**, and **pass application data authorization**.
 
-## 12. Peer authentication: bắt buộc mTLS hay chấp nhận plaintext?
+## 12. Peer Authentication: Enforce mTLS or Accept Plaintext?
 
-Các mesh có thể có chế độ điều khiển **cách server chấp nhận kết nối**. Trong Istio, những chế độ thường gặp của **PeerAuthentication** gồm:
+Meshes may provide modes controlling **how servers accept connections**. In Istio, common **PeerAuthentication** modes include:
 
-- **STRICT:** chỉ chấp nhận traffic với mTLS phù hợp theo policy áp dụng.
-- **PERMISSIVE:** hỗ trợ chuyển đổi khi có cả caller mTLS và caller plaintext trên đường được phép; cần kiểm tra enforcement và nguy cơ downgrade.
-- **DISABLE:** vô hiệu mTLS ở phạm vi được chọn theo cách triển khai.
-- **UNSET:** không thiết lập mode trực tiếp ở cấp đó; hiệu lực phụ thuộc chính sách kế thừa và cấu hình/phiên bản.
+- **STRICT:** accepts only traffic with valid mTLS per the applied policy.
+- **PERMISSIVE:** supports transitions where both mTLS and plaintext callers exist on permitted paths; enforcement and downgrade risks must be reviewed.
+- **DISABLE:** disables mTLS in the selected scope per implementation behavior.
+- **UNSET:** does not set a mode directly at that level; effective behavior depends on inherited policies and configuration/version.
 
-Đây là **thuật ngữ của Istio**, không phải danh sách chuẩn mTLS chung cho mọi sản phẩm. Một số dataplane modes có hạn chế đối với DISABLE hoặc các loại policy; cần xác minh **API version, mode, scope và hiệu lực thực tế** trên cluster.
+These are **Istio terms**, not a universal mTLS list across all products. Some dataplane modes restrict `DISABLE` or policy types; verify **API version, mode, scope, and effective enforcement** on the cluster.
 
-### STRICT không có nghĩa chỉ một caller được phép
+### STRICT does not mean only one caller is allowed
 
-Giả sử catalog server đặt **STRICT mTLS**. Một workload khác có certificate hợp lệ thuộc trust domain mesh vẫn có thể **hoàn tất mTLS handshake**, dù nó không được phép gọi catalog theo logic nghiệp vụ, nếu không có authorization policy phù hợp.
+Suppose the catalog server sets **STRICT mTLS**. Another workload holding a valid certificate from the mesh trust domain can still **complete the mTLS handshake**, even if it has no business reason to call catalog, unless an appropriate authorization policy exists.
 
 ~~~text
 Pod X in trust domain
@@ -382,11 +382,11 @@ Catalog proxy: peer authenticated
      Catalog application
 ~~~
 
-**Peer authentication trả lời “ai đang nói chuyện và qua kênh nào?”; authorization trả lời “peer đó được làm gì?”**. Chỉ bật STRICT không phải cách triển khai least privilege giữa các workload.
+**Peer authentication answers "who is talking and over what channel?"; authorization answers "what is that peer allowed to do?"** Enabling STRICT alone does not implement least privilege between workloads.
 
-## 13. Ví dụ Istio PeerAuthentication STRICT tại namespace
+## 13. Example Istio Namespace-Level PeerAuthentication STRICT
 
-Trong một mesh **Istio được cấu hình theo cơ chế hỗ trợ CRD này**, ví dụ minh họa:
+In an **Istio mesh configured to support this CRD**, an illustrative example:
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -399,29 +399,29 @@ spec:
     mode: STRICT
 ~~~
 
-Trong mô hình Istio sidecar phù hợp, policy này có ý định **yêu cầu mTLS cho inbound traffic tới các workload thuộc phạm vi áp dụng** ở namespace catalog. Đây là **ví dụ học tập, không phải file triển khai cho mọi version/mode**.
+In an appropriate Istio sidecar model, this policy intends to **require mTLS for inbound traffic to applicable workloads** in the `catalog` namespace. This is an **educational example, not a deployment file for every version/mode**.
 
-### Điều phải kiểm tra trước khi áp dụng
+### Checks before applying
 
-1. Cluster đã cài **Istio CRDs/control plane**, đúng API version và namespace chưa?
-2. Các workload đích thực sự **tham gia mesh** và data plane đang thực thi policy chưa?
-3. Có **PeerAuthentication cấp mesh/workload hoặc port-level** với độ ưu tiên/ghi đè liên quan không?
-4. Những client hợp lệ đã có **mTLS-compatible data plane** chưa?
-5. Có luồng từ **Ingress Gateway, legacy VM, health checker hoặc external service** cần đường chuyển đổi rõ ràng không?
-6. Có **port exclusions/hostNetwork/direct service routes** khiến một đường không qua enforcement point không?
-7. Sẽ kiểm chứng **plaintext DENY** và **mTLS caller được phép ALLOW** bằng phép thử nào?
+1. Has the cluster installed **Istio CRDs/control plane** with matching API version and namespace?
+2. Are target workloads actually **enrolled in the mesh** and is the data plane enforcing the policy?
+3. Are there **mesh-wide, workload, or port-level PeerAuthentications** with relevant precedence/overrides?
+4. Do all valid clients have an **mTLS-compatible data plane**?
+5. Are there flows from an **Ingress Gateway, legacy VM, health checker, or external service** needing an explicit migration path?
+6. Do **port exclusions/hostNetwork/direct service routes** bypass the enforcement point?
+7. Which tests will verify **plaintext DENY** and **authorized mTLS caller ALLOW**?
 
-**Không chuyển cả namespace từ PERMISSIVE sang STRICT trong production mà chưa xác minh mọi caller.** Những hệ thống legacy dùng HTTP cleartext tới Pod có thể mất kết nối; cần kế hoạch onboarding, canary, metrics và rollback.
+**Never flip an entire namespace from PERMISSIVE to STRICT in production without verifying every caller.** Legacy systems using cleartext HTTP to Pods can lose connectivity; onboarding, canarying, metrics, and rollback plans are required.
 
-### Namespace-wide khác workload-specific
+### Namespace-wide vs. workload-specific
 
-Một policy namespace có thể tác động nhiều service trong cùng namespace. Khi một service đặc thù cần mode khác, phải có quyết định rủi ro và kế hoạch chuyển đổi riêng; **không bật ngoại lệ plaintext trên toàn namespace chỉ vì một dependency chưa được nâng cấp**.
+A namespace policy affects multiple services in that namespace. When a specific service requires a different mode, make an explicit risk decision and migration plan; **do not open plaintext exceptions across an entire namespace just because one dependency has not been upgraded**.
 
-## 14. Authorization theo workload principal
+## 14. Authorization by Workload Principal
 
-Sau khi xác thực peer bằng mTLS, proxy hoặc application có thể ràng buộc principal với policy. Trong Istio, **AuthorizationPolicy** có thể mô tả caller identities, method/path/port và các điều kiện khác tùy mode, protocol và enforcement point.
+After peer authentication via mTLS, proxies or applications can bind principals to policies. In Istio, **`AuthorizationPolicy`** can specify caller identities, methods/paths/ports, and other conditions depending on mode, protocol, and enforcement point.
 
-### Ví dụ chỉ cho checkout gọi inventory TCP/8080
+### Example allowing only checkout to call inventory TCP/8080
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -445,74 +445,74 @@ spec:
               - "8080"
 ~~~
 
-**Phạm vi ví dụ:** cú pháp minh họa một workload **Istio sidecar** trong **catalog** với nhãn **app=inventory**, sử dụng trust domain **cluster.local**. Một số kiểu Istio principal thể hiện identity không có tiền tố **spiffe://** trong field authorization; không được tự chèn/loại bỏ tiền tố khi chưa kiểm tra tài liệu API.
+**Example scope:** syntax illustrates an **Istio sidecar** workload in **`catalog`** labeled **`app=inventory`**, using trust domain **`cluster.local`**. Some Istio principal styles omit the **`spiffe://`** prefix in authorization fields; never add or strip prefixes without checking API documentation.
 
-### Tại sao policy này chưa đủ?
+### Why is this policy still not enough?
 
-- Nó cho phép principal trên **port 8080**, chưa giới hạn một RPC **GetInventory** cụ thể.
-- Nếu application nhận request từ gateway đại diện người dùng, principal **checkout-sa** vẫn không cho biết **end-user ID**.
-- Policy có thể không được thực thi với traffic không đi qua proxy/waypoint thích hợp.
-- Nếu có **các policy khác** hoặc policy cấp mesh cùng áp dụng, hiệu lực thực tế cần tính theo semantics của Istio.
-- Với **ambient mesh**, vị trí gắn L4/L7 authorization policy và cấu hình **targetRefs/waypoint** có thể khác kiểu sidecar selector ở trên.
+- It permits the principal on **port 8080**, without restricting a specific **`GetInventory`** RPC.
+- If the application receives requests from a gateway acting on behalf of a user, principal **`checkout-sa`** still does not reveal the **end-user ID**.
+- The policy may not apply to traffic not passing through an appropriate proxy/waypoint.
+- If **other policies** or mesh-wide policies apply, effective outcome follows Istio evaluation semantics.
+- In **ambient mesh**, placement of L4/L7 authorization policies and **`targetRefs`/waypoint** configuration may differ from the sidecar selector above.
 
-**Không copy nguyên manifest vào production nếu chưa xác định mode của dataplane.** Trong một số mô hình chỉ có L4 proxy, không có đủ thông tin HTTP để áp chính sách method/path; cần waypoint/gateway hoặc application-layer controls.
+**Do not copy manifests verbatim into production without knowing the dataplane mode.** In L4-only proxy models, HTTP details are unavailable to enforce method/path rules; waypoints/gateways or application-layer controls are needed.
 
-### Lựa chọn cho dịch vụ gRPC
+### Options for gRPC services
 
-Với gRPC, một method thông dụng có đường dẫn HTTP/2 dạng:
+For gRPC, a typical method has an HTTP/2 path formatted as:
 
 ~~~text
 /inventory.v1.InventoryService/GetItem
 ~~~
 
-L7 authorization có thể dùng identity + gRPC method/path nếu proxy thực sự hiểu HTTP/2 và gRPC trên đoạn đó. Nhưng ứng dụng vẫn phải kiểm tra **quyền đối với item_id hoặc tenant**. Không suy role admin từ việc một service caller có chứng thư hợp lệ.
+L7 authorization can match identity + gRPC method/path if the proxy actually parses HTTP/2 and gRPC on that hop. Still, the application must check **permissions for `item_id` or tenant**. Never infer admin roles simply because a service caller holds a valid certificate.
 
-## 15. Mô hình ma trận IAM/workload authorization
+## 15. IAM / Workload Authorization Matrix Model
 
-Thiết kế chính sách nên bắt đầu từ **luồng nghiệp vụ cần thiết**:
+Policy design should start from **required business flows**:
 
 | Caller | Target | Network | mTLS | Service authorization | Business authorization |
 |---|---|---|---|---|---|
-| **shop/checkout-sa** | **catalog/inventory-sa** | TCP/8080 | Bắt buộc | ALLOW GetItem/Reserve | Chỉ item/tenant theo caller context |
-| **shop/checkout-sa** | **finance/payment-sa** | TCP/8443 | Bắt buộc | ALLOW CreatePayment theo policy | Idempotency, user/transaction rights |
-| **catalog/inventory-sa** | **data/catalog-db** | TCP/5432 | Theo ứng dụng/mesh/proxy | Chỉ workload inventory | DB roles và quyền schema |
-| **sandbox/test-sa** | **finance/payment-sa** | TCP/8443 | Nếu có kết nối thì vẫn xác thực | **DENY** | Không đến business logic |
-| **monitoring/collector-sa** | **catalog/inventory metrics** | TCP/9090 | Theo thiết kế | ALLOW metrics only | Che dữ liệu nhạy cảm |
-| **unknown client** | **catalog/inventory-sa** | TCP/8080 | Không có trusted identity | **DENY** | Không đến business logic |
+| **shop/checkout-sa** | **catalog/inventory-sa** | TCP/8080 | Required | ALLOW GetItem/Reserve | Only items/tenants matching caller context |
+| **shop/checkout-sa** | **finance/payment-sa** | TCP/8443 | Required | ALLOW CreatePayment per policy | Idempotency, user/transaction rights |
+| **catalog/inventory-sa** | **data/catalog-db** | TCP/5432 | Per app/mesh/proxy | Inventory workload only | DB roles and schema permissions |
+| **sandbox/test-sa** | **finance/payment-sa** | TCP/8443 | Authenticated if reachable | **DENY** | Does not reach business logic |
+| **monitoring/collector-sa** | **catalog/inventory metrics** | TCP/9090 | Per design | ALLOW metrics only | Mask sensitive data |
+| **unknown client** | **catalog/inventory-sa** | TCP/8080 | No trusted identity | **DENY** | Does not reach business logic |
 
-### Phân biệt ALLOW ở các lớp
+### Distinguishing ALLOW across layers
 
-Một flow được **NetworkPolicy cho qua** nhưng **mTLS handshake bị từ chối** là kết quả bảo mật có ý nghĩa khi caller không có certificate. Một flow **mTLS thành công** nhưng **AuthorizationPolicy DENY** cũng có thể là kết quả đúng khi principal không có quyền. Một flow đạt cả hai mà **application trả PERMISSION_DENIED** vẫn có thể đúng do object-level authorization.
+A flow **permitted by NetworkPolicy** yet **rejected at the mTLS handshake** is a meaningful security outcome when the caller lacks a certificate. A flow where **mTLS succeeds** yet **AuthorizationPolicy DENYs** can also be the right outcome when the principal lacks permission. A flow passing both where **the application returns `PERMISSION_DENIED`** may still be correct due to object-level authorization.
 
-**Không dùng một trường “success=true” duy nhất trong dashboard để tổng hợp tất cả các tầng.** Cần ghi **đang thất bại ở lớp nào** và identity nào đã được kiểm tra.
+**Do not use a single `success=true` field in a dashboard to summarize all layers.** Record **which layer failed** and which identity was verified.
 
-## 16. Danh tính ServiceAccount và quyền tạo workload
+## 16. ServiceAccount Identity and Workload Creation Permissions
 
-Trong Kubernetes, ServiceAccount là một phần quan trọng của workload identity trong nhiều hệ thống mesh. Nhưng quyền **tạo Pod sử dụng ServiceAccount nào** và quyền **sửa labels/namespace** có ảnh hưởng trực tiếp tới an toàn của PKI bootstrap.
+In Kubernetes, ServiceAccounts form a critical part of workload identity in many meshes. Consequently, permissions on **who can create Pods using which ServiceAccount** and **who can edit labels/namespaces** directly impact PKI bootstrap security.
 
-### Rủi ro phổ biến
+### Common risks
 
-1. Mọi Deployment đều dùng **default ServiceAccount**, gây chia sẻ identity quá rộng.
-2. Team dev có quyền triển khai Pod sử dụng **ServiceAccount đặc quyền của service production** trong cùng namespace.
-3. Có quyền sửa label để khiến workload được chọn vào một nhóm traffic/policy không mong muốn.
-4. Mesh issuer **không ràng buộc CSR với identity thực** từ workload attestation.
-5. Sidecar injection bị bỏ qua ở Pod mới nhưng các route cũ vẫn cho phép plaintext.
-6. Một số workloads có **hostNetwork/privileged** tạo đường điều khiển khó bao phủ bằng NetworkPolicy thường.
+1. Every Deployment uses the **`default` ServiceAccount**, over-sharing identity.
+2. Dev teams have rights to deploy Pods using a **production service's privileged ServiceAccount** in the same namespace.
+3. Permissions allow modifying labels so a workload gets selected into an unintended traffic/policy group.
+4. The mesh issuer **fails to bind CSRs to real identity** from workload attestation.
+5. Sidecar injection is skipped on new Pods while older routes still allow plaintext.
+6. Some workloads run **`hostNetwork`/privileged**, creating control paths hard to cover with standard NetworkPolicies.
 
-### Các biện pháp
+### Countermeasures
 
-- Mỗi service nhạy cảm có **ServiceAccount riêng**; không dùng chung identity không có lý do.
-- RBAC/admission giới hạn ai được **create/update Pod/Deployment/ServiceAccount** và nhãn bảo mật.
-- Tắt auto-mount ServiceAccount token khi ứng dụng không cần gọi Kubernetes API, theo nhu cầu bootstrap mesh.
-- Không đồng nhất **Kubernetes API RBAC** với **quyền gọi HTTP giữa services**.
-- Xác minh **token audience, issuer, lifecycle** khi dùng token để bootstrap danh tính.
-- Theo dõi các certificate được cấp **cho principal mới** và thay đổi policy liên quan.
+- Give each sensitive service its **own ServiceAccount**; avoid sharing identities without justification.
+- Use RBAC/admission to restrict who can **create/update Pods/Deployments/ServiceAccounts** and security labels.
+- Disable auto-mounting ServiceAccount tokens when apps do not need the Kubernetes API, subject to mesh bootstrap needs.
+- Do not equate **Kubernetes API RBAC** with **HTTP call permissions between services**.
+- Validate **token audience, issuer, and lifecycle** when tokens bootstrap identity.
+- Monitor certificates issued **for new principals** and changes to related policies.
 
-**Gắn label checkout lên một Pod không phải bằng chứng mật mã nó là checkout.** Nếu policy mạng tin labels, cần bảo vệ quyền chỉnh labels; nếu authorization dựa vào mTLS identity, cần bảo vệ issuance và private key.
+**Attaching a `checkout` label to a Pod is not cryptographic proof it is `checkout`.** If network policies trust labels, protect label editing rights; if authorization relies on mTLS identity, protect issuance and private keys.
 
-## 17. Bảo vệ khóa riêng và phân phối chứng thư
+## 17. Protecting Private Keys and Distributing Certificates
 
-Trong một số mesh, proxy nhận chứng thư/khóa riêng qua **Secret Discovery Service (SDS)** hoặc agent cục bộ, thay vì ứng dụng tự tải chứng thư từ file cố định.
+In some meshes, proxies obtain certificates/private keys via **Secret Discovery Service (SDS)** or a local agent instead of the application loading certs from static files.
 
 ~~~text
 Identity issuer / CA
@@ -526,25 +526,25 @@ Identity issuer / CA
     TLS connection handshake
 ~~~
 
-### Các ràng buộc cần xác minh
+### Constraints to verify
 
-| Rủi ro | Biện pháp |
+| Risk | Measure |
 |---|---|
-| **Private key bị lộ qua filesystem/secret** | Hạn chế mount/permissions, tránh log/debug dump |
-| **Unauthorized agent connection** | Bảo vệ Unix socket/API và xác thực workload |
-| **Key reuse giữa services** | Cấp danh tính và khóa theo workload theo yêu cầu |
-| **Old certificate tồn tại quá lâu** | Short-lived SVID, rotation và expiry alert |
-| **CA signing key bị xâm phạm** | Issuer isolation, key management, audit, incident response |
-| **Clock drift** | Đồng bộ thời gian và theo dõi notBefore/notAfter |
-| **Trust bundle sai** | Cấu hình đúng trust domain/roots, kiểm thử cross-cluster |
+| **Private key leaked via filesystem/secret** | Restrict mounts/permissions, avoid logs/debug dumps |
+| **Unauthorized agent connection** | Secure Unix socket/API and authenticate workload |
+| **Key reuse across services** | Issue identities and keys per workload as required |
+| **Old certificates persist too long** | Short-lived SVIDs, rotation, and expiry alerts |
+| **CA signing key compromised** | Issuer isolation, key management, audit, incident response |
+| **Clock drift** | Time synchronization and monitoring `notBefore`/`notAfter` |
+| **Wrong trust bundle** | Configure proper trust domains/roots, test cross-cluster |
 
-**Không yêu cầu pod operator tải private key ra terminal để “kiểm chứng mTLS”.** Có thể dùng read-only metadata, certificate subject/SAN/expiry ở điểm được phép hoặc các mesh metrics mà không tiết lộ private key.
+**Never instruct a Pod operator to dump a private key to the terminal to "verify mTLS."** Use read-only metadata, certificate subject/SAN/expiry from authorized inspection points, or mesh metrics without exposing private keys.
 
-## 18. Certificate issuance, rotation và CA rollover
+## 18. Certificate Issuance, Rotation, and CA Rollover
 
-Một service mesh thường sử dụng chứng thư workload **ngắn hạn** và tự động **renew/rotate** trước khi hết hạn, giảm thời gian một credential bị lộ còn dùng được và hạn chế thao tác thủ công.
+A service mesh typically uses **short-lived** workload certificates and automatically **renews/rotates** them before expiry, shrinking the usability window of a leaked credential and avoiding manual steps.
 
-### Vòng đời tiêu biểu
+### Typical lifecycle
 
 ~~~text
 Workload scheduled / starts
@@ -564,14 +564,14 @@ Workload scheduled / starts
     Old material expires / is discarded
 ~~~
 
-### Rotation cần chú ý
+### Rotation points to watch
 
-- **NotAfter:** cảnh báo trước hết hạn với thời gian đủ cho nhân sự/đợt rollback.
-- **Renewal errors:** issuer unavailable, CSR bị từ chối, permission drift.
-- **Trust bundle synchronization:** bên xác minh phải tin đúng root/intermediate trong giai đoạn chuyển đổi.
-- **Existing connections:** khi chứng thư thay đổi, session đang hoạt động có thể tiếp tục theo ngữ nghĩa TLS/proxy; không đồng nghĩa mọi kết nối cũ lập tức bị hủy.
-- **Canary/new Pods:** Pod mới có thể gặp lỗi bootstrap khi Pod cũ vẫn chạy bình thường.
-- **Key protection:** rotation không được làm lộ private key qua debug/log/CI artifacts.
+- **`NotAfter`:** alert well ahead of expiry for operators/rollback windows.
+- **Renewal errors:** unavailable issuer, rejected CSRs, permission drift.
+- **Trust bundle synchronization:** verifiers must trust the right root/intermediate during transitions.
+- **Existing connections:** when certificates change, active sessions may persist per TLS/proxy semantics; old connections do not necessarily drop immediately.
+- **Canary/new Pods:** new Pods may hit bootstrap errors while existing Pods continue running normally.
+- **Key protection:** rotation must not leak private keys via debug logs/CI artifacts.
 
 ### Root/intermediate CA rollover
 
@@ -583,41 +583,41 @@ Phase 4: Verify all workloads have migrated
 Phase 5: Remove CA-old from trust bundle safely
 ~~~
 
-Trình tự là **mô hình giải thích**; quy trình thực có thể phức tạp hơn với intermediate rotation, trust domain federation và certificate chain. **Không gỡ CA-old trước khi những client/server còn dùng chain cũ chuyển xong**, và không duy trì hai trust anchors vô thời hạn nếu một anchor đã không còn được kiểm soát.
+This sequence is an **explanatory model**; real procedures can be more complex with intermediate rotation, trust domain federation, and certificate chains. **Do not remove CA-old before clients/servers still using the old chain finish migrating**, and do not keep two trust anchors indefinitely if one anchor is no longer trusted/controlled.
 
-### Revocation và chứng thư ngắn hạn
+### Revocation and short-lived certificates
 
-Mesh sử dụng chứng thư sống ngắn đôi khi dựa vào **expiry/rotation và policy changes** hơn là kiểm tra CRL/OCSP cho từng kết nối. Khả năng revocation thực tế **phụ thuộc sản phẩm, kiểu credential và proxy**. Nếu khóa bị nghi lộ, cần **incident response và thu hẹp quyền/cách ly workload ngay**, không chỉ chờ certificate tự hết hạn.
+Meshes using short-lived certificates often rely on **expiry/rotation and policy updates** rather than per-connection CRL/OCSP checks. Actual revocation capabilities **depend on the product, credential type, and proxy**. If a key is suspected compromised, trigger **incident response and restrict/isolate the workload immediately**, rather than waiting for the certificate to expire naturally.
 
-## 19. Control plane/CA outage: hệ thống phản ứng thế nào?
+## 19. Control Plane/CA Outage: How Does the System Respond?
 
-Nếu mesh CA hoặc control plane gián đoạn, **những mTLS connection đã thiết lập có thể tiếp tục**; nhưng Pod mới cần chứng thư, kết nối mới, rotation, policy pushes và thay đổi endpoints có thể gặp lỗi.
+If the mesh CA or control plane is disrupted, **existing established mTLS connections may continue**; however, new Pods needing certificates, new connections, rotations, policy pushes, and endpoint updates can fail.
 
-### Những tình huống cần thử trong lab
+### Scenarios to test in the lab
 
-| Tình huống | Khả năng ảnh hưởng |
+| Scenario | Potential impact |
 |---|---|
-| Proxy đang phục vụ, control plane mất vài phút | Có thể dùng cấu hình/cache hiện có |
-| Pod mới start khi CA không cấp certificate | Không bootstrap mTLS identity được |
-| Certificate gần hết hạn khi renewal bị lỗi | New handshakes có thể thất bại sau expiry |
-| Trust bundle rollout nửa chừng | Peer tin CA khác nhau, connection failure |
-| Policy change không tới một nhóm proxy | Quyền thực thi không đồng nhất giữa replicas |
-| Recovery đồng thời nhiều Pod | Issuer/load burst, cần capacity/rate limiting |
+| Proxy serving traffic, control plane down for minutes | May continue using cached/current config |
+| New Pod starts while CA cannot issue certificates | Cannot bootstrap mTLS identity |
+| Certificate nearing expiry while renewal fails | New handshakes may fail after expiry |
+| Trust bundle rollout half-complete | Peers trust different CAs, causing connection failures |
+| Policy change misses a subset of proxies | Inconsistent enforcement across replicas |
+| Simultaneous recovery of many Pods | Issuer/load burst, requiring capacity/rate limiting |
 
-**Không bật plaintext fallback tự động để “giữ availability” nếu hệ thống phải bắt buộc mTLS.** Với bảo vệ dữ liệu nhạy cảm, kết nối **không xác thực được peer** phải từ chối theo chính sách. Những phương án degraded mode cần được phê duyệt từ threat model, không phát sinh từ thao tác chữa cháy tùy ý.
+**Never enable automatic plaintext fallback to "preserve availability" when mTLS is mandatory.** For sensitive data protection, connections that **fail peer authentication** must be rejected per policy. Any degraded mode must be pre-approved from the threat model, never improvised during firefighting.
 
-### Tiêu chí chọn giải pháp HA
+### Criteria for selecting HA solutions
 
-- Control plane/CA có **replicas**, health, backup và cơ chế failover được thiết kế?
-- Trust/key issuance có **rate/availability SLO**?
-- New workloads được dự trù certificate bootstrap trong rolling upgrade?
-- Proxy có **observability** khi policy/secret quá cũ?
-- Đồng hồ node/VM có đủ tin cậy cho TLS validation?
-- Recovery có kiểm thử **không downgrade plaintext**?
+- Do the control plane/CA have **replicas**, health checks, backups, and tested failover?
+- Does trust/key issuance have an **availability/rate SLO**?
+- Are new workloads accounted for in certificate bootstrap capacity during rolling upgrades?
+- Do proxies provide **observability** when policies/secrets grow stale?
+- Are node/VM clocks reliable enough for TLS validation?
+- Does recovery testing verify **no plaintext downgrade**?
 
-## 20. Ingress Gateway và nơi TLS được kết thúc
+## 20. Ingress Gateway and Where TLS Terminates
 
-Traffic từ Internet hoặc đối tác có thể dùng **server-authenticated TLS, client mTLS hoặc protocol khác** tới edge gateway; gateway sau đó tạo một kết nối khác tới workload trong mesh.
+Traffic from the Internet or partners may use **server-authenticated TLS, client mTLS, or another protocol** to an edge gateway; the gateway then initiates a separate connection to a workload inside the mesh.
 
 ~~~text
 Browser / Partner
@@ -635,20 +635,20 @@ Workload inventory
 Business data
 ~~~
 
-**TLS Hop A không phải TLS Hop B.** Certificate và identity của user/partner phía ngoài khác **workload identity của gateway** khi gateway gọi backend. Backend không nên suy **gateway-sa** là người dùng cuối cùng và cấp mọi quyền cho tất cả request.
+**TLS Hop A is not TLS Hop B.** An external user/partner's certificate and identity differ from the **gateway's workload identity** when calling a backend. Backends must not treat **`gateway-sa`** as the end user and grant blanket permissions to all requests.
 
-### Những kiểm soát cần có
+### Controls needed
 
-1. Edge xác thực **server name, TLS policy và client token/mTLS** nếu hợp đồng yêu cầu.
-2. Gateway xác minh/truyền **end-user identity** bằng cơ chế đáng tin (token có audience, signature, TTL).
-3. Backend mesh xác minh **gateway workload identity** và **AuthorizationPolicy**.
-4. Backend ứng dụng xác minh **user/tenant/resource authorization**.
-5. Traffic giữa gateway và backend bảo vệ đúng hop, không phụ thuộc “mạng internal là an toàn”.
-6. Không tin **X-Forwarded-User hoặc custom headers** từ client bên ngoài nếu gateway không xóa/ghi đè và bảo vệ nguồn.
+1. The edge validates **server name, TLS policy, and client token/mTLS** if required by contract.
+2. The gateway verifies/propagates **end-user identity** via trusted mechanisms (tokens with audience, signature, TTL).
+3. The backend mesh verifies **gateway workload identity** and **AuthorizationPolicy**.
+4. The backend application verifies **user/tenant/resource authorization**.
+5. Traffic between gateway and backend protects the right hop, never relying on "internal network is safe."
+6. Do not trust **`X-Forwarded-User` or custom headers** from external clients unless the gateway strips/overwrites them and secures the source.
 
-## 21. Egress Gateway, external services và chỗ mTLS dừng lại
+## 21. Egress Gateway, External Services, and Where mTLS Stops
 
-Khi workload gọi một API bên ngoài mesh, remote service có thể không có **mesh SPIFFE identity** và không tham gia cùng CA/trust domain. Không thể giả định **mTLS xuyên suốt tới mọi Internet host** chỉ vì app đã bật sidecar.
+When a workload calls an API outside the mesh, the remote service may lack a **mesh SPIFFE identity** and not share the same CA/trust domain. You cannot assume **end-to-end mTLS to every Internet host** merely because the app has a sidecar.
 
 ~~~text
 Mesh workload
@@ -662,46 +662,46 @@ Mesh workload
   Third-party API
 ~~~
 
-### Những điểm phải phân tích
+### Points to analyze
 
-| Đoạn kết nối | Identity/trust cần kiểm tra |
+| Connection segment | Identity/trust to verify |
 |---|---|
-| Workload → egress proxy | Mesh workload identity, policy caller → gateway |
-| Egress proxy → external API | DNS/SNI, public/private CA, hostname/SAN hoặc external client cert |
-| Response external → proxy → workload | Correct origin, content validation, authorization |
-| External private link/VPN | Route/firewall và TLS; VPN identity không thay workload identity |
+| Workload → egress proxy | Mesh workload identity, caller → gateway policy |
+| Egress proxy → external API | DNS/SNI, public/private CA, hostname/SAN or external client cert |
+| External response → proxy → workload | Correct origin, content validation, authorization |
+| External private link/VPN | Routing/firewall and TLS; VPN identity does not replace workload identity |
 
-Nếu proxy **passthrough TLS** thay vì terminate, data-plane có thể không có đủ metadata L7 để ra quyết định theo URL/method. Nếu proxy **terminate và tái mã hóa**, cần kiểm tra **cả hai TLS hops**. Cấu hình **ServiceEntry/egress policies** của từng mesh có thể ảnh hưởng discovery nhưng không tự chứng minh external API đã xác thực caller.
+If the proxy **passes TLS through** instead of terminating, the data plane may lack L7 metadata to decide by URL/method. If the proxy **terminates and re-encrypts**, check **both TLS hops**. Mesh **`ServiceEntry`/egress policies** affect discovery, but do not automatically prove the external API authenticated the caller.
 
-**Không coi egress gateway là biện pháp duy nhất chống exfiltration.** Cần network segmentation, policy theo đích, DNS governance, monitoring và quyền app/secret tối thiểu.
+**Do not treat an egress gateway as the sole anti-exfiltration control.** Network segmentation, destination policies, DNS governance, monitoring, and minimal app/secret privileges are required.
 
-## 22. HTTP/2, gRPC, TCP và cách mTLS được áp dụng
+## 22. HTTP/2, gRPC, TCP, and How mTLS Applies
 
-mTLS bảo vệ **kênh truyền**; các tính năng authorization và telemetry phía trên phụ thuộc proxy hiểu được **giao thức ứng dụng** tới mức nào.
+mTLS protects the **transport channel**; authorization and telemetry above it depend on how well the proxy understands the **application protocol**.
 
-| Traffic | Data plane có thể biết | Điều cần kiểm tra |
+| Traffic | What the data plane can see | What to check |
 |---|---|---|
-| **TCP opaque** | Source/destination workload, port, bytes, connection status | Không tự biết business operation trong payload |
-| **HTTP/1.1** | Method, path, headers khi proxy có quyền giải mã/parse | L7 policies và header trust boundaries |
-| **HTTP/2** | Stream và HTTP semantics khi proxy hỗ trợ | Per-stream identity/request context, gRPC status |
-| **gRPC** | Service/method, status/trailers khi proxy gRPC-aware | Authz theo method và resource trong message |
-| **Database protocol** | TCP identity/port; có thể hỗ trợ protocol filters tùy product | DB authentication/roles vẫn bắt buộc |
-| **Message broker** | Peer connection, một số metadata theo filter | ACL/topic/consumer group authorization |
-| **UDP/QUIC** | Phụ thuộc proxy/mesh/CNI và chế độ kết nối | Không giả định TCP mTLS policy tự bao phủ UDP |
+| **Opaque TCP** | Source/destination workload, port, bytes, connection status | Cannot automatically see business operations in payload |
+| **HTTP/1.1** | Method, path, headers when proxy decrypts/parses | L7 policies and header trust boundaries |
+| **HTTP/2** | Streams and HTTP semantics when supported | Per-stream identity/request context, gRPC status |
+| **gRPC** | Service/method, status/trailers when proxy is gRPC-aware | AuthZ by method and in-message resources |
+| **Database protocol** | TCP identity/port; optional protocol filters per product | DB authentication/roles remain mandatory |
+| **Message broker** | Peer connection, some filter metadata | ACL/topic/consumer group authorization |
+| **UDP/QUIC** | Depends on proxy/mesh/CNI and connection mode | Do not assume TCP mTLS policy covers UDP |
 
-### TLS origination và protocol detection
+### TLS origination and protocol detection
 
-Nếu ứng dụng **đã dùng TLS riêng** bên trong, sidecar có thể chỉ thấy **TCP/TLS encrypted payload**, không thể tự đọc HTTP method trừ khi phù hợp với kiến trúc TLS termination. Ngược lại, application plaintext tới sidecar có thể cho proxy đọc/kiểm soát L7 trước khi thiết lập mesh mTLS. Phải phân biệt:
+If the application **already uses its own internal TLS**, the sidecar may see only **TCP/TLS encrypted payload**, unable to read HTTP methods unless aligned with TLS termination architecture. Conversely, plaintext from app to sidecar lets the proxy inspect/control L7 before initiating mesh mTLS. Distinguish:
 
-- **Application TLS**: TLS kết thúc trong application hoặc trước đó.
-- **Mesh mTLS**: TLS kết thúc ở mesh data plane giữa proxies/agents.
-- **End-to-end TLS**: thuật ngữ phải định nghĩa **endpoint cụ thể**, không chỉ nhìn hình khóa trên dashboard.
+- **Application TLS**: TLS terminating in the application or earlier.
+- **Mesh mTLS**: TLS terminating at the mesh data plane between proxies/agents.
+- **End-to-end TLS**: a term requiring **specific endpoints** to be defined, not just looking at a padlock icon on a dashboard.
 
-Không nên bật transparent proxy hoặc L7 filters mà chưa biết **HTTP/2, gRPC streaming, websocket, TCP database, TLS passthrough** có được hỗ trợ đúng không.
+Do not enable transparent proxying or L7 filters without verifying **HTTP/2, gRPC streaming, WebSockets, TCP databases, and TLS passthrough** are properly supported.
 
-## 23. Truy cập trực tiếp, excluded ports và bypass quanh data plane
+## 23. Direct Access, Excluded Ports, and Data Plane Bypasses
 
-Một mối nguy lớn là traffic đi qua một con đường **không được proxy/mTLS policy kiểm soát**.
+A major risk is traffic taking a path **uncontrolled by proxy/mTLS policies**.
 
 ~~~text
 Authorized intended path:
@@ -712,35 +712,35 @@ Possible unintended path:
                       (only if routing/listener/policy permits)
 ~~~
 
-### Nguyên nhân có thể tạo bypass
+### Potential causes of bypass
 
-1. Một Pod **không được inject/enroll** vào mesh trong khi vẫn có route tới backend.
-2. **Inbound/outbound port exclusions** loại service port hoặc management port khỏi redirect.
-3. **hostNetwork hoặc node-originated traffic** có đường thực thi khác mạng Pod thường.
-4. Một container **privileged/NET_ADMIN** có quyền hoặc cấu hình làm thay đổi traffic redirection.
-5. Một load balancer/Service route tới **listener thứ hai** không nằm trong policy mTLS.
-6. Mạng cho phép **direct Pod IP** và ứng dụng không có chính sách bảo vệ khi proxy không intercept.
-7. Sidecar/agent không sẵn sàng, nhưng **app vẫn khởi động phục vụ** ở chế độ fallback không được phê duyệt.
-8. Một endpoint debug/metrics không được catalog hóa, dùng plaintext không có authorization.
+1. A Pod is **not injected/enrolled** into the mesh yet still has a route to the backend.
+2. **Inbound/outbound port exclusions** omit service or management ports from redirection.
+3. **`hostNetwork` or node-originated traffic** takes a different execution path than normal Pod networking.
+4. A **`privileged`/`NET_ADMIN`** container has capabilities or configs altering traffic redirection.
+5. A load balancer/Service routes to a **secondary listener** outside mTLS policy.
+6. The network permits **direct Pod IP** connections and the app lacks protection when the proxy does not intercept.
+7. The sidecar/agent is not ready, yet **the app starts serving** in an unapproved fallback mode.
+8. An uncataloged debug/metrics endpoint runs plaintext without authorization.
 
-### Những phép kiểm chứng nên có
+### Verifications to perform
 
-| Đường | Kỳ vọng nếu có policy bắt buộc mTLS/least privilege |
+| Path | Expectation under mandatory mTLS/least-privilege policy |
 |---|---|
-| Workload được cấp quyền → Service DNS | mTLS PASS và business request ALLOW |
-| Workload được cấp quyền → Pod IP | Không bỏ qua authz/mTLS theo kiến trúc |
-| Workload không có mesh identity → service port | DENY ở lớp thích hợp |
-| Workload trong mesh nhưng principal không được phép | mTLS có thể PASS; authorization phải DENY |
-| hostNetwork/legacy client → service | DENY hoặc qua gateway/bridge có mTLS đã duyệt |
-| Untrusted workload → admin/metrics/debug | DENY; không mở chỉ vì dùng port khác |
+| Authorized workload → Service DNS | mTLS PASS and business request ALLOW |
+| Authorized workload → Pod IP | Does not bypass authZ/mTLS per architecture |
+| Workload without mesh identity → service port | DENY at the appropriate layer |
+| In-mesh workload with unauthorized principal | mTLS may PASS; authorization must DENY |
+| hostNetwork/legacy client → service | DENY or traverse approved mTLS gateway/bridge |
+| Untrusted workload → admin/metrics/debug | DENY; never leave open simply because of a different port |
 
-**Không kiểm thử bằng cách tắt sidecar/mTLS trên production**. Sử dụng staging và **workload test được phê duyệt**, giới hạn số yêu cầu, audit và dừng khi thấy ảnh hưởng.
+**Never test by disabling sidecars/mTLS in production.** Use staging and **approved test workloads**, limit request counts, audit, and stop if impact is observed.
 
-## 24. Namespace và NetworkPolicy vẫn cần thiết khi đã có mTLS
+## 24. Namespaces and NetworkPolicy Remain Necessary With mTLS
 
-Mạng Kubernetes **không tự ngăn Pod khác namespace gọi nhau**. Nếu chỉ bật STRICT mTLS, một workload thuộc trust domain vẫn có thể sở hữu chứng thư hợp lệ và tiếp cận một service mà nó không có quyền nghiệp vụ, trừ khi có policy bổ sung.
+Kubernetes networking **does not automatically prevent Pods across namespaces from calling each other**. Enabling STRICT mTLS alone still allows a workload within the trust domain holding a valid certificate to reach a service it has no business calling, unless additional policies exist.
 
-### Kết hợp hai trục kiểm soát
+### Combining two control axes
 
 ~~~text
         Source Pod in shop namespace
@@ -756,19 +756,19 @@ Mạng Kubernetes **không tự ngăn Pod khác namespace gọi nhau**. Nếu ch
              Application authorization
 ~~~
 
-| Policy | Dùng để giới hạn |
+| Policy | Used to restrict |
 |---|---|
-| **Kubernetes NetworkPolicy** | Source/destination Pod/namespace/IP/port theo CNI |
-| **Mesh PeerAuthentication** | Kênh đến có đòi mTLS/identity hay không |
-| **Mesh AuthorizationPolicy** | Workload principal được gọi service/port/method nào |
-| **Application policy** | Dữ liệu/hành động user hoặc tenant được phép |
-| **RBAC/admission** | Ai được đổi cấu hình trust/policy/Pod/labels |
+| **Kubernetes NetworkPolicy** | Source/destination Pod/namespace/IP/port per CNI |
+| **Mesh PeerAuthentication** | Whether inbound channels require mTLS/identity |
+| **Mesh AuthorizationPolicy** | Which service/port/method a workload principal can call |
+| **Application policy** | Data/actions allowed for a user or tenant |
+| **RBAC/admission** | Who may alter trust/policy/Pod/label configs |
 
-**NetworkPolicy là lớp chặn bổ trợ**, nhưng không phải mọi CNI đều thực thi cùng một path. Trong một số mesh, proxy traffic, gateway NAT hoặc ambient routing có thể ảnh hưởng **điểm áp policy**; test trong cluster thật là bước bắt buộc.
+**NetworkPolicy is a complementary blocking layer**, though not all CNIs enforce identical paths. In some meshes, proxy traffic, gateway NAT, or ambient routing can affect **policy enforcement points**; testing on the real cluster is mandatory.
 
-## 25. Multi-cluster, multi-network và trust domain federation
+## 25. Multi-Cluster, Multi-Network, and Trust Domain Federation
 
-Khi hai cluster ở hai region hoặc hai nhà cung cấp cloud cần gọi nhau, mTLS có thể mở rộng theo mô hình **shared trust domain**, **trust-domain alias** hoặc **federation** được quản trị. Mỗi lựa chọn thay đổi phạm vi danh tính được tin.
+When two clusters across regions or cloud providers call each other, mTLS can extend via a governed **shared trust domain**, **trust-domain alias**, or **federation** model. Each choice alters the scope of trusted identities.
 
 ~~~text
 Cluster A / Region A                  Cluster B / Region B
@@ -781,98 +781,98 @@ Trust domain: corp-a.test             Trust domain: corp-b.test
                    trust federation
 ~~~
 
-**corp-a.test/corp-b.test là tên mô tả**, không phải hệ thống đã cấu hình. Xác thực giữa hai trust domains phải có **trust bundles, certificate path validation, SPIFFE ID mapping và authorization** được phê duyệt.
+**`corp-a.test`/`corp-b.test` are descriptive placeholders**, not configured systems. Cross-domain authentication must have approved **trust bundles, certificate path validation, SPIFFE ID mapping, and authorization**.
 
-### Những quyết định quan trọng
+### Key decisions
 
-1. **Trust boundary:** cluster khác có được cấp danh tính **cùng quyền** với cluster hiện tại không?
-2. **Root/CA trust:** có tin toàn bộ root của cluster kia hay chỉ một tập issuer/identity nhất định?
-3. **Alias/canonicalization:** principal có thể được đổi tên giữa trust domains không và ở đâu?
-4. **Namespace collision:** hai cluster đều có namespace shop/serviceaccount checkout-sa, liệu chúng có bị nhận nhầm là cùng workload?
-5. **Routing và gateways:** đâu là điểm termination, source identity nào được backend thấy?
-6. **Revocation/incident response:** khi CA của đối tác bị nghi xâm phạm, ai có quyền ngắt trust?
-7. **Network controls:** peering/VPN/Transit Gateway/firewall có giới hạn đúng nguồn/đích không?
-8. **Telemetry:** logs có giữ **trust domain/cluster identity** đủ để điều tra không?
+1. **Trust boundary:** should the other cluster issue identities with **equal privileges** to the local cluster?
+2. **Root/CA trust:** trust the partner cluster's entire root or only specific issuers/identities?
+3. **Alias/canonicalization:** can principals be renamed across trust domains, and where?
+4. **Namespace collision:** if both clusters have namespace `shop`/ServiceAccount `checkout-sa`, could they be mistaken for the same workload?
+5. **Routing and gateways:** where are termination points, and which source identity does the backend observe?
+6. **Revocation/incident response:** if a partner CA is suspected compromised, who has authority to sever trust?
+7. **Network controls:** do peering/VPN/Transit Gateway/firewalls restrict exact sources/destinations?
+8. **Telemetry:** do logs preserve **trust domain/cluster identity** sufficiently for investigations?
 
-**Cùng chuỗi /ns/shop/sa/checkout-sa ở hai cluster không tự là cùng danh tính đáng tin.** Chính sách authorization cần tính cả trust domain/issuer và federation contract.
+**An identical `/ns/shop/sa/checkout-sa` string across two clusters is not automatically the same trusted identity.** Authorization policies must account for trust domain/issuer and the federation contract.
 
-## 26. Dùng mTLS với VM, bare metal và legacy workloads
+## 26. Using mTLS with VMs, Bare Metal, and Legacy Workloads
 
-Không phải tất cả workload đều là Kubernetes Pod có ServiceAccount. Một VM, batch worker, service on-prem hoặc thiết bị network cũng có thể cần tham gia trust domain hoặc đi qua gateway.
+Not every workload is a Kubernetes Pod with a ServiceAccount. A VM, batch worker, on-prem service, or network appliance may also need to join a trust domain or traverse a gateway.
 
-### Các phương án kiến trúc
+### Architectural options
 
-| Phương án | Cách bảo vệ | Cần xem |
+| Option | Protection method | What to examine |
 |---|---|---|
-| **Identity agent trên VM** | Attestation/issuance SVID cho workload VM | Node identity, agent permissions, key storage |
-| **Mesh gateway bridge** | Kết thúc TLS/mTLS rồi gọi mesh service | Gateway identity có đại diện đúng caller không? |
-| **Application-native mTLS** | Ứng dụng tự xác minh cert/workload identity | Library support, rotation, SAN validation |
-| **VPN + TLS/mTLS** | Bảo vệ đường WAN và danh tính workload | Tunnel không thay client identity |
-| **Temporary legacy exception** | Cho phép hẹp theo IP/port trong giai đoạn chuyển đổi | Owner, expiry, risk acceptance, rollback |
+| **Identity agent on VM** | Attestation/SVID issuance for VM workloads | Node identity, agent permissions, key storage |
+| **Mesh gateway bridge** | Terminates TLS/mTLS then calls mesh service | Does gateway identity accurately represent caller? |
+| **Application-native mTLS** | App validates certs/workload identities directly | Library support, rotation, SAN validation |
+| **VPN + TLS/mTLS** | Protects WAN path and workload identity | Tunnel does not replace client identity |
+| **Temporary legacy exception** | Narrowly permitted by IP/port during transition | Owner, expiry, risk acceptance, rollback |
 
-**Không để một “legacy exception” tồn tại vô thời hạn** rồi trở thành đường plaintext quanh các service nhạy cảm. Đặt ngày kết thúc, thống kê traffic, kế hoạch chuyển sang mTLS và kiểm thử trước khi gỡ.
+**Never leave a "legacy exception" in place indefinitely**, turning it into a plaintext path around sensitive services. Set an end date, measure traffic, plan mTLS migration, and test before removing it.
 
-## 27. Hiệu năng, resource limits và availability
+## 27. Performance, Resource Limits, and Availability
 
-mTLS có chi phí **handshake, CPU mã hóa, bộ nhớ proxy, certificate verification và telemetry**. Thường có thể giảm overhead bằng connection reuse, TLS session mechanisms và tối ưu proxy, nhưng **không nên tắt xác thực để tăng hiệu năng** khi chính sách an ninh yêu cầu.
+mTLS incurs costs in **handshakes, cryptographic CPU, proxy memory, certificate verification, and telemetry**. Overhead can often be reduced via connection reuse, TLS session mechanisms, and proxy tuning, but **never disable verification to boost performance** when security policy requires it.
 
-### Điểm cần benchmark
+### Points to benchmark
 
-- Handshake latency và new connections/s theo các loại client.
+- Handshake latency and new connections/s across client types.
 - In-flight connections/HTTP/2 streams, proxy CPU/memory, connection pools.
-- p50/p95/p99 API latency trước/sau bật mTLS.
-- Certificate renewal, config push và concurrent rollouts.
-- Retry amplification nếu TLS handshake lỗi hoặc endpoint flapping.
-- Proxy buffer/queue saturation và ảnh hưởng tới app SLO.
-- Streaming/long-lived connection khi cert rotation hoặc pod drain.
+- p50/p95/p99 API latency before/after enabling mTLS.
+- Certificate renewal, config pushes, and concurrent rollouts.
+- Retry amplification if TLS handshakes fail or endpoints flap.
+- Proxy buffer/queue saturation and impact on app SLOs.
+- Streaming/long-lived connections during cert rotation or Pod draining.
 
 ### Failure classification
 
-| Kết quả | Có thể do | Không được làm |
+| Result | Possible cause | Do not do |
 |---|---|---|
-| **TLS handshake failure** | Untrusted CA, identity mismatch, expired cert, TLS protocol issue | Tự tắt verify để gọi cho chạy |
-| **mTLS PASS, HTTP 403** | Mesh/app authorization từ chối | Mở service to all để chữa quyền |
-| **mTLS PASS, HTTP 503/gRPC UNAVAILABLE** | Backend unhealthy, routing/proxy/circuit breaker | Quy kết luôn cho PKI |
-| **Proxy timeout** | Network path, overload, response queue, policy | Tăng timeout vô hạn |
-| **Client certificate renewal fail** | CA/control plane outage, bootstrap/RBAC | Chuyển plaintext ngoài change control |
-| **Certificate valid, principal denied** | Identity không được cấp quyền method/service | Đổi certificate tùy tiện |
+| **TLS handshake failure** | Untrusted CA, identity mismatch, expired cert, TLS protocol issue | Disable verification just to make it work |
+| **mTLS PASS, HTTP 403** | Mesh/app authorization denied | Open service to all to fix permissions |
+| **mTLS PASS, HTTP 503/gRPC UNAVAILABLE** | Unhealthy backend, routing/proxy/circuit breaker | Immediately blame PKI |
+| **Proxy timeout** | Network path, overload, response queue, policy | Increase timeouts indefinitely |
+| **Client certificate renewal fails** | CA/control plane outage, bootstrap/RBAC | Switch to plaintext outside change control |
+| **Valid certificate, denied principal** | Identity lacks permission for method/service | Arbitrarily change certificates |
 
-**Availability và security phải cùng được kiểm thử.** Một thay đổi làm tăng tỷ lệ ALLOW bằng cách bỏ yêu cầu mTLS có thể làm cải thiện uptime số học nhưng phá vỡ tiêu chí bảo mật.
+**Availability and security must be tested together.** A change that raises ALLOW rates by dropping mTLS may improve raw uptime metrics while breaking security requirements.
 
-## 28. Đo mTLS coverage và policy enforcement
+## 28. Measuring mTLS Coverage and Policy Enforcement
 
-“mTLS enabled” trong cấu hình hoặc dashboard chỉ là **một tín hiệu**. Để kết luận coverage, cần định nghĩa rõ **tập lưu lượng kỳ vọng**, phạm vi quan sát và tỷ lệ kết nối thực sự mã hóa/xác thực.
+"mTLS enabled" in a config or dashboard is only **one signal**. Concluding true coverage requires defining the **expected traffic set**, observation scope, and percentage of connections actually encrypted/authenticated.
 
-### Tầng đo quan trọng
+### Key measurement layers
 
-| Tầng | Quan sát cần có |
+| Layer | Observation needed |
 |---|---|
-| **Workload inventory** | Pod/VM/service nào nằm trong mesh, identity, owner và env |
+| **Workload inventory** | Which Pods/VMs/services are in the mesh, identity, owner, and env |
 | **Certificate inventory** | SPIFFE IDs/SANs, issuer, trust domain, expiry, rotation success |
-| **Data plane connections** | TLS/mTLS mode, peer identities, handshake result |
-| **Policy distribution** | Proxy nào có bản policy/trust bundle hiện tại |
+| **Data plane connections** | TLS/mTLS mode, peer identities, handshake outcomes |
+| **Policy distribution** | Which proxies hold the current policy/trust bundle |
 | **Authorization** | Allowed/denied principals by service/method, reason |
 | **Network** | Route/path, Pod IP/gateway/NAT, NetworkPolicy drops |
 | **Application** | HTTP/gRPC status, tenant authorization, resource outcome |
 | **Exceptions** | Out-of-mesh services, excluded ports, legacy HTTP exceptions |
 
-### Những KPI có thể thiết kế
+### Designable KPIs
 
-- **Expected-mTLS coverage:** phần trăm luồng **được yêu cầu mTLS** có bằng chứng mTLS tại đúng hop.
-- **Unknown/unclassified rate:** tỷ lệ traffic không xác định được peer identity hoặc TLS mode.
-- **Unauthenticated attempts:** số lượng/nguồn kết nối bị chặn vì thiếu chứng thư theo baseline.
-- **Unauthorized principal attempts:** số request có mTLS identity hợp lệ nhưng không được phép truy cập service.
-- **Certificate health:** tỷ lệ chứng thư gần hết hạn, renewal failed, CA/trust drift.
-- **Policy convergence lag:** thời gian cấu hình mới được data planes nhận và thực thi.
-- **User-facing SLO:** tỷ lệ request đúng nghiệp vụ thành công, latency sau rotation/rollout.
+- **Expected-mTLS coverage:** percentage of **mTLS-required** flows with mTLS evidence at the right hop.
+- **Unknown/unclassified rate:** ratio of traffic with undetermined peer identity or TLS mode.
+- **Unauthenticated attempts:** count/sources of connections blocked for lacking certificates against baseline.
+- **Unauthorized principal attempts:** requests with valid mTLS identities yet disallowed from calling the service.
+- **Certificate health:** share of certs nearing expiry, failed renewals, CA/trust drift.
+- **Policy convergence lag:** time until new configs reach data planes and take effect.
+- **User-facing SLO:** business request success rate and latency after rotation/rollout.
 
-### Giới hạn của phép đo
+### Measurement limitations
 
-Một NIDS ngoài mesh có thể chỉ thấy **TCP/IP flow hoặc TLS metadata**, không đọc service identity/SPIFFE SAN sau khi TLS bắt đầu hoặc không thấy HTTP/gRPC payload. Phải phối hợp **proxy telemetry, CNI flow records, cert inventory và app logs**; không kết luận traffic không tồn tại chỉ vì sensor không nhìn thấy plaintext.
+An out-of-mesh NIDS may see only **TCP/IP flows or TLS metadata**, unable to read service identities/SPIFFE SANs once TLS starts or inspect HTTP/gRPC payloads. Combine **proxy telemetry, CNI flow records, cert inventory, and app logs**; never conclude traffic does not exist just because a sensor cannot see plaintext.
 
-## 29. Logging, tracing và cảnh báo không làm lộ dữ liệu
+## 29. Logging, Tracing, and Alerting Without Leaking Data
 
-### Mẫu sự kiện đã che dữ liệu
+### Redacted event example
 
 ~~~text
 timestamp=2026-11-28T13:30:00+07:00
@@ -895,42 +895,42 @@ client_private_key=[NOT_COLLECTED]
 authorization_token=[REDACTED]
 ~~~
 
-Đây là **log giả lập**, không phải output cố định của một mesh. Một số proxies chỉ log **peer principal** hoặc TLS security level mà không tự log destination identity; ứng dụng/mesh exporter cần được cấu hình đúng. Không tự thêm dữ liệu nhạy cảm vào log vì muốn forensic chi tiết.
+This is a **simulated log**, not fixed output from any mesh. Some proxies log only **peer principal** or TLS security level without automatically logging destination identity; applications/mesh exporters must be configured accordingly. Never add sensitive data to logs just for forensic detail.
 
-### Những sự kiện cần cảnh báo
+### Events requiring alerts
 
-| Tín hiệu | Vì sao quan trọng |
+| Signal | Why it matters |
 |---|---|
-| **Handshake failures tăng đột ngột** | CA/trust drift, cert expiry, policy migration hoặc client lỗi |
-| **Unknown principal trên service nhạy cảm** | Workload không enrolled, proxy bypass hoặc attribution gap |
-| **Plaintext traffic vào mesh-required listener** | Đường chưa tuân thủ mTLS policy |
-| **Policy DENY từ service bất thường** | Lateral access attempt hoặc rollout sai |
-| **Certificate nearing expiry / rotation failure** | Nguy cơ hết hạn đồng loạt gây outage |
-| **Issuer/trust bundle unexpected change** | Rủi ro supply chain/CA governance |
-| **New service account identity** | Workload mới có thể thay đổi quyền mặc định |
-| **Unexpected port exclusions** | Có thể tạo đường không đi qua data plane |
-| **Policy version skew** | Một số proxies có thể thực thi quyền không nhất quán |
-| **L7 authz errors sau mesh change** | Thay trust/route có thể ảnh hưởng identity propagation |
+| **Sudden spike in handshake failures** | CA/trust drift, cert expiry, policy migration, or client errors |
+| **Unknown principal on sensitive service** | Unenrolled workload, proxy bypass, or attribution gap |
+| **Plaintext traffic on mTLS-required listener** | Path violating mTLS policy |
+| **Policy DENY from unusual service** | Lateral access attempt or misconfigured rollout |
+| **Certificate nearing expiry / rotation failure** | Risk of widespread synchronized outage |
+| **Unexpected issuer/trust bundle change** | Supply chain/CA governance risk |
+| **New service account identity** | New workload may alter default permissions |
+| **Unexpected port exclusions** | May create paths bypassing the data plane |
+| **Policy version skew** | Some proxies may enforce inconsistent permissions |
+| **L7 authz errors after mesh change** | Trust/route changes can affect identity propagation |
 
-### Nguyên tắc bảo vệ telemetry
+### Telemetry protection principles
 
-- Không lưu **private key, full certificate key material, bootstrap token, Authorization header hoặc cookies**.
-- Giới hạn danh sách principal và trace theo **RBAC/retention**; identity có thể tiết lộ cấu trúc hệ thống.
-- Tách **policy decision** khỏi **transport handshake result** để điều tra chính xác.
-- Với tracing, **trace ID không phải danh tính**, có thể do client gửi trong một số tình huống.
-- Theo dõi **logs thiếu dữ liệu** như một coverage gap, không coi “không thấy DENY” là đã an toàn.
+- Never store **private keys, full certificate key material, bootstrap tokens, Authorization headers, or cookies**.
+- Restrict principal lists and traces via **RBAC/retention**; identities can reveal internal architecture.
+- Separate **policy decisions** from **transport handshake results** for accurate investigation.
+- In tracing, **trace IDs are not identities** and can be client-supplied in some cases.
+- Monitor **missing log data** as a coverage gap, rather than assuming "zero DENYs means safe."
 
-## 30. Runbook phân loại sự cố mTLS giữa workload
+## 30. Incident Triage Runbook for Workload-to-Workload mTLS
 
-### Bước 1 — Xác định phạm vi và trust boundary
+### Step 1 — Identify scope and trust boundary
 
-1. Lấy **thời gian, source/destination workload, namespace, cluster, ServiceAccount, Pod/VM, node/region, port**.
-2. Xác định client kết nối **Pod IP, Service DNS, mesh gateway, external address** hay một path khác.
-3. Kiểm tra **ngữ nghĩa lỗi**: DNS failure, TCP timeout/refused, TLS alert/handshake failure, policy DENY, HTTP/gRPC status.
-4. Kiểm tra **thay đổi gần đây**: cert rotation, CA rollover, injection, deployment, mesh upgrade, trust domain, NetworkPolicy, route/VPN.
-5. Gắn owner cho **PKI, mesh control plane, app và network** theo điểm lỗi.
+1. Gather **time, source/destination workloads, namespace, cluster, ServiceAccount, Pod/VM, node/region, port**.
+2. Determine if the client connected via **Pod IP, Service DNS, mesh gateway, external address**, or another path.
+3. Check **error semantics**: DNS failure, TCP timeout/refused, TLS alert/handshake failure, policy DENY, HTTP/gRPC status.
+4. Review **recent changes**: cert rotation, CA rollover, injection, deployments, mesh upgrades, trust domains, NetworkPolicy, routes/VPN.
+5. Assign owners across **PKI, mesh control plane, app, and network** based on the failure point.
 
-### Bước 2 — Định vị tầng
+### Step 2 — Locate the failing layer
 
 ~~~text
 Cross-workload RPC failed
@@ -955,40 +955,40 @@ Cross-workload RPC failed
                                     policy           result/timeout
 ~~~
 
-### Bước 3 — Xem chứng thư mà không lộ private key
+### Step 3 — Inspect certificates without leaking private keys
 
-- Validity **notBefore/notAfter**, issuer, SAN URI và trust domain.
-- Client có certificate material phù hợp và server **thật sự yêu cầu/kiểm tra client cert** không?
-- Peer identities có đúng với ServiceAccount/cluster/trust domain được cấp quyền không?
-- Data plane có **policy/trust bundle phiên bản mới** chưa?
-- Có chứng thư bị cấp sai identity, trùng không mong muốn hoặc hết hạn đồng loạt không?
+- Validity **`notBefore`/`notAfter`**, issuer, URI SAN, and trust domain.
+- Does the client possess proper certificate material and does the server **actually request/verify client certs**?
+- Do peer identities match the authorized ServiceAccount/cluster/trust domain?
+- Does the data plane hold the **latest policy/trust bundle version**?
+- Was any certificate issued with the wrong identity, unintended duplicates, or bulk expiry?
 
-### Bước 4 — Containment có kiểm soát
+### Step 4 — Controlled containment
 
-1. Nếu principal trái quyền xuất hiện, áp **AuthorizationPolicy/NetworkPolicy deny-by-default** tương ứng theo change đã duyệt.
-2. Nếu cert sắp hết hạn, khôi phục **issuer/rotation** thay vì tắt xác thực.
-3. Nếu CA rollover không đồng bộ, sửa trust bundle/issuance theo quy trình có khả năng rollback, không thêm CA lạ tùy tiện.
-4. Nếu sidecar injection/bypass sai, sửa **admission/redirect/excluded ports** và kiểm tra đường thực.
-5. Nếu gateway truyền user identity không an toàn, sửa **token validation, header sanitization** trước khi phục hồi route.
-6. Nếu nghi CA/khóa riêng bị xâm phạm, thực hiện **incident response, identity isolation và key rotation**, lưu bằng chứng theo quy định.
+1. If an unauthorized principal appears, apply corresponding **deny-by-default AuthorizationPolicy/NetworkPolicy** under approved change control.
+2. If certs are near expiry, restore **issuer/rotation** instead of disabling verification.
+3. If a CA rollover is out of sync, fix trust bundles/issuance per a rollback-capable procedure—never add arbitrary CAs.
+4. If sidecar injection/bypass is misconfigured, fix **admission/redirects/excluded ports** and verify the live path.
+5. If a gateway propagates user identity insecurely, fix **token validation and header sanitization** before restoring routes.
+6. If CA/private key compromise is suspected, execute **incident response, identity isolation, and key rotation**, preserving evidence per policy.
 
-### Bước 5 — Hậu kiểm
+### Step 5 — Post-verification
 
-Chỉ kết luận xử lý thành công khi đồng thời thấy:
+Declare resolution complete only when all are simultaneously observed:
 
-- **Caller hợp lệ → service đúng**: mTLS PASS, identity match, service authz ALLOW, business result đúng.
-- **Caller không có chứng thư/không enrolled**: không dùng plaintext để bypass.
-- **Caller mTLS hợp lệ nhưng không có quyền**: service authz DENY.
-- **Caller được gọi method nhưng không có quyền object/tenant**: app DENY.
-- **Đường direct Pod IP/hostNetwork/legacy** không tạo bypass ngoài ý định.
-- **Certificate rotation và trust** hoạt động tiếp sau deploy/failover.
-- **Telemetry và audit** đủ chứng minh các lớp đã được thực thi.
+- **Authorized caller → right service**: mTLS PASS, identity match, service authZ ALLOW, correct business outcome.
+- **Caller without cert/unenrolled**: cannot bypass using plaintext.
+- **Caller with valid mTLS but no permission**: service authZ DENY.
+- **Caller permitted method but lacking object/tenant rights**: app DENY.
+- **Direct Pod IP/hostNetwork/legacy paths** create no unintended bypass.
+- **Certificate rotation and trust** continue working after deploy/failover.
+- **Telemetry and audits** sufficiently prove every layer was enforced.
 
-## 31. Case study 1: chuyển PERMISSIVE sang STRICT làm gián đoạn dịch vụ
+## 31. Case Study 1: Switching PERMISSIVE to STRICT Disrupts a Service
 
-**Bối cảnh giả định:** Nhóm vận hành đã bật service mesh cho phần lớn Pod thuộc namespace **catalog**. Một batch worker cũ chạy trên VM kết nối thẳng tới **inventory:8080** qua VPN bằng HTTP cleartext. Sau khi bật **PeerAuthentication STRICT** tại catalog, batch worker bắt đầu timeout hoặc nhận lỗi kết nối; các Pod mesh-native vẫn gọi thành công.
+**Hypothetical scenario:** Operations enabled the service mesh for most Pods in the **`catalog`** namespace. An older batch worker running on a VM connects directly to **`inventory:8080`** over VPN using cleartext HTTP. After enabling **PeerAuthentication STRICT** on `catalog`, the batch worker starts timing out or seeing connection errors while mesh-native Pods continue succeeding.
 
-### Timeline giả lập
+### Simulated timeline
 
 ~~~text
 09:00  Mesh control plane healthy, inventory available.
@@ -1002,35 +1002,35 @@ Changes:
   VM client: not onboarded to mesh identity
 ~~~
 
-### Giả thuyết cần kiểm tra
+### Hypotheses to verify
 
-1. VM không có **client identity** được chấp thuận để thiết lập mesh mTLS.
-2. Route/VPN tới inventory thay đổi đúng lúc, không liên quan policy.
-3. VM có TLS nhưng **trust domain/client cert không đúng**.
-4. Strict policy được áp quá rộng cho namespace gồm nhiều loại callers.
-5. Gateway chuyển tiếp VM traffic nhưng **không origination mTLS** tới backend.
+1. The VM lacks an approved **client identity** to establish mesh mTLS.
+2. Routes/VPN to inventory changed simultaneously, unrelated to policy.
+3. The VM uses TLS but with the **wrong trust domain/client cert**.
+4. The strict policy was scoped too broadly across a namespace with diverse callers.
+5. A gateway forwards VM traffic without **originating mTLS** to the backend.
 
-### Cách xác minh
+### Verification steps
 
-- Đối chiếu **peer identity và handshake errors** ở data plane, không chỉ HTTP logs.
-- Kiểm tra **policy scope, version/config convergence** của các proxy inventory.
-- Thực hiện một phép thử **từ VM test được cho phép** trên staging, không thay đổi production firewall tùy ý.
-- Xác nhận mesh-native caller dùng đúng mTLS và vẫn được authorization.
+- Check **peer identity and handshake errors** in the data plane, not just HTTP logs.
+- Verify **policy scope, version/config convergence** on inventory proxies.
+- Run an authorized test **from a staging test VM**, without altering production firewalls arbitrarily.
+- Confirm mesh-native callers use proper mTLS and remain authorized.
 
-### Phương án khắc phục
+### Remediation options
 
-1. Ưu tiên **onboard VM bằng identity agent** hoặc cho VM đi qua gateway có **client/peer authentication** rõ ràng.
-2. Nếu cần giai đoạn chuyển đổi, dùng **ngoại lệ nhỏ nhất**, cô lập port/workload, có owner, expiry, telemetry và phê duyệt rủi ro.
-3. Không bật PERMISSIVE cho mọi workload nhạy cảm chỉ để cứu một batch job.
-4. Kiểm tra lại **plaintext DENY** trên các service không có ngoại lệ, **mTLS ALLOW** với caller hợp lệ, và user-level authorization.
+1. Prefer **onboarding the VM with an identity agent** or routing it through a gateway with explicit **client/peer authentication**.
+2. If a transition period is required, use the **narrowest exception**, isolating port/workload with an owner, expiry, telemetry, and risk approval.
+3. Never switch all sensitive workloads to PERMISSIVE just to rescue one batch job.
+4. Re-verify **plaintext DENY** on non-exempt services, **mTLS ALLOW** for valid callers, and user-level authorization.
 
-**Bài học:** Migration mTLS phải lập danh mục caller và trust boundary trước khi chuyển STRICT; một kết nối legacy mất dịch vụ không chứng minh STRICT sai, mà có thể cho thấy một dependency chưa được đưa vào mô hình identity.
+**Lesson:** mTLS migration must inventory callers and trust boundaries before switching to STRICT; a legacy connection losing service does not prove STRICT is wrong—it highlights a dependency not yet brought into the identity model.
 
-## 32. Case study 2: CA rollover làm workload mới không bắt tay được
+## 32. Case Study 2: CA Rollover Prevents New Workloads from Handshaking
 
-**Bối cảnh giả định:** Một mesh chuẩn bị chuyển intermediate CA. Một nhóm proxies/agents nhận certificate chain mới nhưng không nhận đủ **trust bundle** mới do lỗi phân phối config trên một node. Pod cũ còn các session hiện hành nên hệ thống trông tương đối khỏe; khi autoscaling tạo Pod mới, các gRPC calls tới một số backends thất bại.
+**Hypothetical scenario:** A mesh prepares to rotate its intermediate CA. A group of proxies/agents receives the new certificate chain yet fails to receive the updated **trust bundle** due to a config distribution error on one node. Existing Pods hold open sessions so the system looks mostly healthy; when autoscaling spins up new Pods, gRPC calls to some backends fail.
 
-### Dấu hiệu
+### Symptoms
 
 ~~~text
 Region A:
@@ -1049,26 +1049,26 @@ Observed:
   TLS trust/path validation errors
 ~~~
 
-### Nguyên nhân không nằm ở port 8443
+### Why port 8443 is not the root cause
 
-TCP route và firewall đều cho gói đến; **xác thực certificate chain thất bại** ở bước TLS, trước khi service policy xử lý request. Mở NACL/SG hoặc tắt hostname/identity validation không sửa nguyên nhân gốc và có thể tạo lỗ hổng.
+TCP routes and firewalls pass packets; **certificate chain validation fails** during TLS before service policies process requests. Opening NACLs/SGs or disabling hostname/identity validation will not fix the root cause and introduces vulnerabilities.
 
-### Hướng xử lý
+### Remediation
 
-1. Kiểm tra issuer/chain/trust bundle từ **nguồn chứng thư công khai đã được cấp quyền**, không tải private keys.
-2. Đối chiếu chính xác **proxy config version/secret distribution**, các node/cluster và thời điểm rollover.
-3. Khôi phục trình tự **trust-new-before-issue-new**, tuân theo quy trình CA rollover được phê duyệt.
-4. Duy trì khả năng phục hồi cho Pod mới và xác minh certificate renewals tự động.
-5. Không giữ một CA đã bị nghi xâm phạm chỉ để tăng tỷ lệ handshake thành công; nếu có compromise, dùng incident response riêng.
-6. Test trên **new pods, existing sessions, rolling restart và regional failover**, không chỉ một connection lâu đời.
+1. Inspect issuer/chain/trust bundles from **authorized public certificate sources**, without downloading private keys.
+2. Correlate exact **proxy config versions/secret distribution**, nodes/clusters, and rollover timestamps.
+3. Restore the **trust-new-before-issue-new** sequence per approved CA rollover procedure.
+4. Maintain recovery capacity for new Pods and verify automatic certificate renewals.
+5. Never keep a suspected compromised CA merely to boost handshake success rates; if compromised, follow incident response.
+6. Test across **new Pods, existing sessions, rolling restarts, and regional failover**, not only long-lived connections.
 
-**Bài học:** Certificate hợp lệ theo thời gian chưa đủ; peer còn phải tin đúng **issuer/trust chain** và xác minh đúng **SPIFFE identity/trust domain**.
+**Lesson:** Time-valid certificates are insufficient; peers must also trust the right **issuer/trust chain** and verify the exact **SPIFFE identity/trust domain**.
 
-## 33. Case study 3: mTLS hoàn toàn hợp lệ nhưng vẫn có lateral access
+## 33. Case Study 3: Completely Valid mTLS Yet Lateral Access Occurs
 
-**Bối cảnh giả định:** Các microservice trong namespace **shop** sử dụng chung ServiceAccount **default** nên có cùng workload identity theo quy ước mesh. Inventory đặt STRICT mTLS nhưng không có AuthorizationPolicy giới hạn callers. Một test processor bị xâm nhập có thể gọi method inventory thay checkout.
+**Hypothetical scenario:** Microservices in the **`shop`** namespace share the **`default`** ServiceAccount, giving them the same workload identity under mesh conventions. Inventory sets STRICT mTLS but lacks an AuthorizationPolicy restricting callers. A compromised test processor can invoke inventory methods impersonating checkout.
 
-### Kết quả dễ gây hiểu nhầm
+### Misleading result
 
 ~~~text
 Caller:
@@ -1088,24 +1088,24 @@ Business:
   potentially unintended API operation reached
 ~~~
 
-### Điểm thất bại ở đâu?
+### Where did the failure occur?
 
-**mTLS đang làm đúng chức năng xác thực**, nhưng **identity quá rộng** và **authorization không giới hạn phương thức/nguồn**. Nếu inventory còn tin một tenant_id do client gửi, lỗi có thể lan sang **object-level authorization**.
+**mTLS is performing authentication properly**, but **the identity is too broad** and **authorization does not restrict methods/sources**. If inventory also trusts a client-supplied `tenant_id`, the flaw escalates to **object-level authorization**.
 
-### Sửa theo thứ tự
+### Ordered remediation
 
-1. Cấp **ServiceAccount riêng** cho checkout và test-processor; bảo vệ quyền tạo Pod/gán ServiceAccount.
-2. Yêu cầu inventory chỉ nhận principal **checkout-sa** trên các route/port được phê duyệt.
-3. Dùng NetworkPolicy ngăn Pod không được duyệt tới inventory ở L3/L4.
-4. Ở ứng dụng, kiểm tra **user/token/tenant/resource** độc lập với mesh identity.
-5. Xác nhận **unapproved workload có chứng thư hợp lệ** vẫn bị **AuthorizationPolicy DENY**.
-6. Test một caller hợp lệ nhưng truy cập object ngoài quyền để chứng minh **app DENY**.
+1. Assign **dedicated ServiceAccounts** to checkout and test-processor; protect Pod creation/ServiceAccount assignment rights.
+2. Require inventory to accept only the **`checkout-sa`** principal on approved routes/ports.
+3. Use NetworkPolicy to block unapproved Pods from reaching inventory at L3/L4.
+4. In the application, validate **user/token/tenant/resource** independently of mesh identity.
+5. Verify **unapproved workloads with valid certificates** are **DENIED by AuthorizationPolicy**.
+6. Test an authorized caller accessing an out-of-scope object to prove **app DENY**.
 
-**Bài học:** mTLS không giải quyết phân quyền thay ứng dụng. Identity phân biệt kém (cùng một ServiceAccount cho nhiều service) làm giảm giá trị audit và chính sách least privilege.
+**Lesson:** mTLS does not enforce authorization on behalf of the application. Coarse identities (sharing one ServiceAccount across many services) degrade audit value and least-privilege policies.
 
-## 34. Case study 4: trust-domain alias làm phạm vi tin cậy rộng hơn thiết kế
+## 34. Case Study 4: Trust-Domain Alias Widens Trust Scope Beyond Design
 
-**Bối cảnh giả định:** Cluster A và B có cùng tên namespace/service account. Để hợp nhất nhanh, nhóm cấu hình một cơ chế alias/federation rộng, sau đó policy ở cluster A chỉ so khớp phần identity **/ns/shop/sa/checkout-sa** mà không phân biệt trust domain hoặc issuer.
+**Hypothetical scenario:** Clusters A and B share identical namespace and service account names. To unify quickly, the team configures a broad alias/federation mechanism, and policies in Cluster A match only the **`/ns/shop/sa/checkout-sa`** portion without distinguishing trust domain or issuer.
 
 ~~~text
 Cluster A:
@@ -1118,22 +1118,22 @@ Risky interpretation:
   treating both as "same checkout" without formal federation scope.
 ~~~
 
-### Hướng kiểm soát
+### Controls
 
-- Ràng buộc **trust domain/issuer/cluster identity** đúng theo federation contract.
-- Chỉ alias những identity/nhóm cần thiết; không tin toàn bộ cluster đối tác mặc nhiên.
-- Định nghĩa ai có thể cấp ServiceAccount tên trùng và ai có thể sửa policy.
-- Đo **principal nhận thực** ở backend, không suy từ Kubernetes namespace name.
-- Diễn tập **thu hồi trust của cluster đối tác** nếu CA hoặc admin boundary bị xâm phạm.
-- Kiểm tra NetworkPolicy/cloud gateway ở mỗi phía; federation chỉ là một lớp.
+- Bind **trust domain/issuer/cluster identity** strictly per the federation contract.
+- Alias only specific required identities/groups; never trust an entire partner cluster by default.
+- Define who can provision same-named ServiceAccounts and edit policies.
+- Measure **verified principals** at the backend rather than inferring from Kubernetes namespace names.
+- Drill **revoking partner cluster trust** if a CA or admin boundary is compromised.
+- Verify NetworkPolicy/cloud gateways on each side; federation is only one layer.
 
-**Bài học:** Đổi cấu hình trust domain có thể ảnh hưởng **toàn bộ tập principal được tin**, không phải chỉ sửa một URL.
+**Lesson:** Altering trust domain config can affect the **entire set of trusted principals**, not merely one URL.
 
-## 35. Lab an toàn: quan sát mTLS và policy ở môi trường được cấp quyền
+## 35. Safe Lab: Observing mTLS and Policies in an Authorized Environment
 
-Mục tiêu bài lab là chứng minh **mTLS peer identity và authorization** bằng phép thử ít tác động trong **staging/isolated cluster**. Không tắt TLS, không gỡ sidecar, không trích xuất private key, không thay default mesh policy trên production chỉ để minh họa.
+This lab aims to prove **mTLS peer identity and authorization** via low-impact tests in a **staging/isolated cluster**. Never disable TLS, remove sidecars, extract private keys, or alter production default mesh policies just to demonstrate.
 
-### 35.1. Chuẩn bị ma trận caller
+### 35.1. Prepare the caller matrix
 
 ~~~text
 Namespace: shop
@@ -1157,12 +1157,12 @@ Policy target:
   Preserve application object-level auth
 ~~~
 
-Với các service HTTP/gRPC thật, cần **health/test method read-only có phép** và tài khoản/token lab. Không dùng dữ liệu thanh toán hoặc customer secrets.
+For real HTTP/gRPC services, use an **authorized read-only health/test method** and lab accounts/tokens. Never use real payment data or customer secrets.
 
-### 35.2. Đọc trạng thái các resource Kubernetes
+### 35.2. Inspect Kubernetes resource state
 
 ~~~bash
-# Chọn context đã được cấp quyền; những lệnh sau chỉ đọc API.
+# Select an authorized context; these commands only read API state.
 kubectl config current-context
 kubectl get namespaces --show-labels
 kubectl get pods -n shop -o wide
@@ -1173,68 +1173,68 @@ kubectl get networkpolicies -n shop
 kubectl get networkpolicies -n catalog
 ~~~
 
-Các lệnh này giúp nắm workload/labels/SA/network policy nhưng **không tự chứng minh có mTLS**. Không in ServiceAccount tokens hoặc Kubernetes Secrets vào báo cáo.
+These commands show workloads/labels/SAs/network policies, yet **do not prove mTLS is active**. Never print ServiceAccount tokens or Kubernetes Secrets into reports.
 
-### 35.3. Đọc chính sách Istio nếu cluster hỗ trợ
+### 35.3. Inspect Istio policies if supported by the cluster
 
 ~~~bash
-# Chỉ sử dụng nếu đúng cluster có Istio CRDs này.
+# Use only on clusters with these Istio CRDs installed.
 kubectl get peerauthentications.security.istio.io -A
 kubectl get authorizationpolicies.security.istio.io -A
 
-# Xem policy đích và kiểm tra principal/selector.
+# Inspect target policies and verify principals/selectors.
 kubectl get peerauthentications.security.istio.io -n catalog -o yaml
 kubectl get authorizationpolicies.security.istio.io -n catalog -o yaml
 ~~~
 
-**Không có CRD này không đồng nghĩa cluster không có mTLS**: mesh khác, application-native mTLS hoặc mode khác có thể được sử dụng. Ngược lại, resource tồn tại không chứng minh data plane đã nhận và đang thực thi đúng policy.
+**Absence of these CRDs does not mean the cluster lacks mTLS**: another mesh, application-native mTLS, or another mode may be used. Conversely, resource presence does not prove the data plane received and enforces the policy properly.
 
-### 35.4. Xem chứng thư X.509 công khai đã được cấp cho lab
+### 35.4. Inspect public X.509 certificates issued for the lab
 
-Nếu service owner cung cấp **bản certificate công khai** và **trust bundle công khai** dùng trong lab:
+If the service owner provides a **public certificate copy** and **public trust bundle** for the lab:
 
 ~~~bash
-# Không dùng private key trong phép đọc này.
+# No private key is used in this inspection.
 openssl x509 -in workload-public.crt \
   -noout -subject -issuer -dates \
   -ext subjectAltName
 
-# Kiểm tra chuỗi với CA/intermediate được phê duyệt.
+# Verify chain against approved CA/intermediates.
 openssl verify \
   -CAfile trust-bundle.pem \
   -untrusted intermediates.pem \
   workload-public.crt
 ~~~
 
-**openssl verify PASS chỉ chứng minh một khía cạnh path validation theo option đang dùng**, không đủ kết luận workload đã hoàn tất **mTLS client/server authentication**, peer đã match **SPIFFE URI SAN**, identity đã được cấp đúng hay L7 authorization đang thực thi. Nếu certificate chứa URI SAN, so khớp URI bằng cơ chế identity-aware phù hợp thay vì cho rằng **-verify_hostname** kiểu DNS là kiểm tra SPIFFE.
+**`openssl verify` PASS proves only one aspect of path validation per the flags used**, insufficient to conclude the workload completed **mTLS client/server authentication**, matched the **SPIFFE URI SAN**, received the right identity, or enforces L7 authorization. If a certificate contains a URI SAN, match the URI using an identity-aware mechanism rather than treating DNS-style **`-verify_hostname`** as a SPIFFE check.
 
-**Chỉ dùng file được cung cấp cho lab; không chạy lệnh đọc Secret/private-key của workload thật**. Nếu không có certificate public hoặc intermediate chain, ghi **NOT_TESTED** thay vì tự tìm credential ngoài phạm vi.
+**Use only files supplied for the lab; never run commands to read Secrets/private keys of real workloads.** If public certificates or intermediate chains are unavailable, record **NOT_TESTED** rather than hunting for credentials out of scope.
 
-### 35.5. Kiểm chứng từ một caller đã được phép
+### 35.5. Verify from an authorized caller
 
-Nếu Pod kiểm thử đã có sẵn và có **curl**, có thể gọi một endpoint read-only:
+If a test Pod is prepared and includes **`curl`**, call a read-only endpoint:
 
 ~~~bash
-# Hostname và pod chỉ là ví dụ; phải thay bằng tài sản lab đã được phép.
+# Hostname and pod are examples; replace with authorized lab assets.
 kubectl exec -n shop checkout-test -- \
   curl --connect-timeout 2 --max-time 5 \
   --silent --show-error \
   http://inventory.catalog.svc.cluster.local:8080/health
 ~~~
 
-Trong một **sidecar mesh**, URL HTTP từ application tới sidecar có thể là plaintext ở local hop, trong khi proxy dùng **mTLS trên network hop** đến backend. **Curl thành công không chứng minh mesh mTLS thành công** nếu chưa đối chiếu proxy identity/transport telemetry trên đường; cần giám sát đúng data plane và route.
+In a **sidecar mesh**, the HTTP URL from app to sidecar may be plaintext on the local hop while proxies use **mTLS over the network hop** to the backend. **A successful `curl` does not prove mesh mTLS succeeded** without checking proxy identity/transport telemetry along the path; inspect the actual data plane and route.
 
-### 35.6. Phép thử âm tính có phép
+### 35.6. Authorized negative tests
 
-Từ một **sandbox-test Pod** (nếu đã được cấp quyền để thực hiện thử), kiểm tra một request read-only tương tự tới inventory. Kỳ vọng:
+From a **`sandbox-test` Pod** (if authorized to test), send a similar read-only request to inventory. Expectations:
 
-- Nếu sandbox thiếu mesh identity và đường buộc mTLS: **transport authentication fails** hoặc bị ngăn ở lớp network.
-- Nếu sandbox có mTLS identity hợp lệ nhưng **không có authorization**: **policy DENY**.
-- Nếu API yêu cầu user identity: **ứng dụng từ chối** khi thiếu quyền, dù mTLS peer được xác thực.
+- If sandbox lacks mesh identity on an mTLS-required path: **transport authentication fails** or network layers block it.
+- If sandbox holds a valid mTLS identity yet **lacks authorization**: **policy DENY**.
+- If the API requires user identity: **application denies** when permissions are absent, even if mTLS peer authenticated.
 
-Lỗi cụ thể (timeout, reset, 403, gRPC PERMISSION_DENIED, v.v.) **tùy proxy, network path và ứng dụng**. Không coi một HTTP status duy nhất là chữ ký chuẩn của mọi loại DENY.
+Exact error shapes (timeout, reset, 403, gRPC `PERMISSION_DENIED`, etc.) **depend on proxy, network path, and application**. Never treat a single HTTP status as the universal signature of every DENY type.
 
-### 35.7. Phiếu kết quả
+### 35.7. Result sheet
 
 ~~~text
 Lab ID:                MESH-MTLS-001
@@ -1261,153 +1261,153 @@ Verdict:               [PASS/FAIL/INCONCLUSIVE]
 Owner/change record:   [responsible team/ticket]
 ~~~
 
-**INCONCLUSIVE** là kết quả đúng nếu chỉ có manifest mà không biết enforcement point, thiếu telemetry handshake/peer identity hoặc không xác minh được route thật. Không kết luận “mTLS phủ 100%” từ một test service duy nhất.
+**INCONCLUSIVE** is the accurate verdict if you only have manifests without knowing the enforcement point, lack handshake/peer identity telemetry, or have not verified the real route. Never claim "100% mTLS coverage" from a single service test.
 
-## 36. Ma trận kiểm thử mTLS và authorization giữa workload
+## 36. Workload-to-Workload mTLS and Authorization Testing Matrix
 
-Bảng dưới đây mô tả **mục tiêu và kết quả kỳ vọng**; không phải lệnh khai thác hay thử tải. Thực hiện ở **lab/staging với service owners và stop conditions**. Trường hợp gây ngắt CA, proxy, VPN hoặc thay đổi trust ở production cần change/diễn tập được phê duyệt riêng.
+The table below describes **objectives and expected outcomes**; these are not exploit commands or load tests. Execute in **lab/staging with service owners and stop conditions**. Cases disrupting CA, proxies, VPNs, or altering trust in production require separately approved changes/drills.
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **MTLS-01** | Checkout với đúng identity gọi inventory hợp lệ | mTLS PASS, authz ALLOW, API trả kết quả đúng |
-| **MTLS-02** | Client thiếu certificate ở listener bắt buộc mTLS | Transport DENY theo policy |
-| **MTLS-03** | Client dùng certificate do CA không được tin | Handshake/peer validation FAIL |
-| **MTLS-04** | Server certificate có identity không phải inventory | Client từ chối identity mismatch |
-| **MTLS-05** | Certificate hợp lệ về chain nhưng NotAfter đã qua | Validation FAIL; alert expiry |
-| **MTLS-06** | Certificate chưa đến NotBefore vì clock sai | Validation FAIL, xử lý clock/time |
-| **MTLS-07** | Cert có issuer đúng nhưng URI SAN không khớp | Identity validation FAIL |
-| **MTLS-08** | Workload gửi chứng thư không được cấp đúng client EKU/policy | TLS verification đúng mục đích |
-| **MTLS-09** | Workload thuộc mesh nhưng principal không được phép tới inventory | mTLS có thể PASS; authz DENY |
-| **MTLS-10** | Checkout có quyền GetItem nhưng không có quyền DeleteItem | L7 method policy/app DENY |
-| **MTLS-11** | Checkout có method ALLOW nhưng request item của tenant khác | Object-level authorization DENY |
-| **MTLS-12** | Namespace catalog chuyển sang STRICT trong staging | Caller hợp lệ hoạt động, plaintext client bị từ chối |
-| **MTLS-13** | Một workload legacy chưa enrolled | Không có fallback plaintext ngoài ngoại lệ có phép |
-| **MTLS-14** | Có PeerAuthentication cùng scope với config khác | Xác định effective mode và rule precedence theo sản phẩm |
-| **MTLS-15** | Có AuthorizationPolicy không chọn đúng labels/targetRefs | Phát hiện policy gap và sửa |
-| **MTLS-16** | Pod không được sidecar inject/enroll | Không có đường bypass tới backend nhạy cảm |
-| **MTLS-17** | Service port nằm trong danh sách excluded ports | Phát hiện plaintext/unprotected path |
-| **MTLS-18** | Client gọi trực tiếp Pod IP thay vì Service DNS | Không bypass mesh authn/authz |
-| **MTLS-19** | hostNetwork hoặc node-originated client | Node/host exception được kiểm soát, không vượt trust boundary |
-| **MTLS-20** | App→sidecar local hop là plaintext | Threat model ghi rõ điểm TLS termination |
-| **MTLS-21** | Mô hình ambient chỉ L4 nhưng cần authz gRPC method | Có waypoint/app L7 enforcement đã xác minh |
-| **MTLS-22** | Client dùng HTTP/2/gRPC streaming dài | mTLS ổn định, deadline/rotation/drain phù hợp |
-| **MTLS-23** | Opaque TCP database qua mesh | Peer identity đúng, DB auth/role vẫn được kiểm tra |
-| **MTLS-24** | UDP hoặc protocol không thuộc khả năng mesh | Coverage gap được nhận diện và bảo vệ riêng |
-| **MTLS-25** | Sidecar/proxy restart trong staging | Không tự downgrade plaintext; phục hồi SLO |
-| **MTLS-26** | Proxy chưa nhận policy/secret mới | Phát hiện config version skew và remediation |
-| **MTLS-27** | CA tạm gián đoạn trong lab | Existing vs new workloads được đánh giá riêng |
-| **MTLS-28** | Cert renew trước khi hết hạn | Rotation thành công, không gián đoạn ngoài SLO |
-| **MTLS-29** | CA rollover với dual trust bundle | Trust distribution/issuance đúng trình tự |
-| **MTLS-30** | Gỡ CA-old sau khi mọi workload đã chuyển | Không còn handshake failures do CA-old |
-| **MTLS-31** | Incident nghi lộ certificate private key | Có identity isolation/rotation/audit, không chờ expiry đơn thuần |
-| **MTLS-32** | Ingress Gateway nhận user, gọi backend | Backend thấy gateway identity và user identity được xác minh riêng |
-| **MTLS-33** | External API qua egress gateway | Kiểm tra cả mesh hop và external TLS/SAN/trust |
-| **MTLS-34** | Multi-cluster shared trust domain | Identity không bị đánh đồng chỉ vì cùng tên namespace |
-| **MTLS-35** | Multi-domain federation | Chỉ những issuers/principals được duyệt được tin |
-| **MTLS-36** | Mất VPN/transit route trong hybrid | Phân loại network outage, không tắt mTLS |
-| **MTLS-37** | IPv4/IPv6 trong cluster dual-stack | Không có đường v6 bypass policy |
-| **MTLS-38** | Untrusted namespace có certificate mesh hợp lệ | Không được dùng identity hợp lệ để gọi mọi service |
-| **MTLS-39** | ServiceAccount chung cho nhiều workloads | Phát hiện identity collision/sprawl và tách quyền |
-| **MTLS-40** | Nhãn Pod/namespace bị thay ngoài quyền | Admission/RBAC bảo vệ membership và policy |
-| **MTLS-41** | Mesh policy cấu hình ALLOW nhưng CNI deny | Triage phân biệt mạng, handshake, authz |
-| **MTLS-42** | HTTP 403/gRPC PERMISSION_DENIED sau mTLS PASS | Dashboard phân loại đúng authorization failure |
-| **MTLS-43** | Telemetry bị thiếu trên một đường traffic | Đánh dấu coverage UNKNOWN, không tuyên bố encrypted |
-| **MTLS-44** | Log/trace có credentials giả | Key/token bị redacted, principal metadata có kiểm soát |
-| **MTLS-45** | Load test hợp lệ ở staging theo budget | TLS overhead, CPU, p95/p99, resource limits đáp ứng SLO |
-| **MTLS-46** | Sau rollout policy trong production theo canary | Positive và negative tests đúng, có rollback xác định |
+| **MTLS-01** | Checkout with valid identity calls authorized inventory | mTLS PASS, authZ ALLOW, API returns expected result |
+| **MTLS-02** | Client without certificate hits mTLS-required listener | Transport DENY per policy |
+| **MTLS-03** | Client presents certificate signed by untrusted CA | Handshake/peer validation FAIL |
+| **MTLS-04** | Server certificate identity is not inventory | Client rejects identity mismatch |
+| **MTLS-05** | Chain-valid certificate past `NotAfter` | Validation FAIL; expiry alert fires |
+| **MTLS-06** | Certificate prior to `NotBefore` due to clock skew | Validation FAIL, clock/time remediated |
+| **MTLS-07** | Valid issuer yet mismatched URI SAN | Identity validation FAIL |
+| **MTLS-08** | Workload sends cert lacking proper client EKU/policy | TLS verification enforces key purpose |
+| **MTLS-09** | In-mesh workload with unauthorized principal calls inventory | mTLS may PASS; authZ DENY |
+| **MTLS-10** | Checkout allowed `GetItem` but not `DeleteItem` | L7 method policy/app DENY |
+| **MTLS-11** | Checkout has method ALLOW yet requests another tenant's item | Object-level authorization DENY |
+| **MTLS-12** | Namespace `catalog` switches to STRICT in staging | Valid callers succeed, plaintext clients rejected |
+| **MTLS-13** | Unenrolled legacy workload | No plaintext fallback outside approved exceptions |
+| **MTLS-14** | PeerAuthentications at same scope with different configs | Effective mode and precedence verified per product |
+| **MTLS-15** | AuthorizationPolicy selects wrong labels/targetRefs | Policy gap detected and fixed |
+| **MTLS-16** | Pod lacks sidecar injection/enrollment | No bypass path to sensitive backends |
+| **MTLS-17** | Service port listed in excluded ports | Plaintext/unprotected path detected |
+| **MTLS-18** | Client calls Pod IP directly instead of Service DNS | Does not bypass mesh authN/authZ |
+| **MTLS-19** | `hostNetwork` or node-originated client | Node/host exception controlled, does not cross trust boundary |
+| **MTLS-20** | App→sidecar local hop is plaintext | Threat model documents TLS termination points |
+| **MTLS-21** | L4-only ambient model needing gRPC method authZ | Verified waypoint/app L7 enforcement present |
+| **MTLS-22** | Client uses long-lived HTTP/2/gRPC streaming | Stable mTLS, appropriate deadlines/rotation/drain |
+| **MTLS-23** | Opaque TCP database through mesh | Valid peer identity, DB auth/roles still enforced |
+| **MTLS-24** | UDP or protocol outside mesh capabilities | Coverage gap identified and protected separately |
+| **MTLS-25** | Sidecar/proxy restart in staging | No automatic plaintext downgrade; SLO recovers |
+| **MTLS-26** | Proxy misses new policy/secret | Config version skew detected and remediated |
+| **MTLS-27** | Temporary CA disruption in lab | Existing vs. new workloads assessed separately |
+| **MTLS-28** | Cert renews before expiration | Rotation succeeds without out-of-SLO disruption |
+| **MTLS-29** | CA rollover with dual trust bundle | Trust distribution/issuance sequenced properly |
+| **MTLS-30** | Remove CA-old after all workloads migrate | No remaining handshake failures from CA-old |
+| **MTLS-31** | Incident of suspected certificate private key leak | Identity isolation/rotation/audit executed, not just waiting for expiry |
+| **MTLS-32** | Ingress Gateway receives user, calls backend | Backend sees gateway identity and separately verified user identity |
+| **MTLS-33** | External API via egress gateway | Both mesh hop and external TLS/SAN/trust verified |
+| **MTLS-34** | Multi-cluster shared trust domain | Identities not equated solely by identical namespace names |
+| **MTLS-35** | Multi-domain federation | Only approved issuers/principals trusted |
+| **MTLS-36** | VPN/transit route loss in hybrid setup | Classified as network outage without disabling mTLS |
+| **MTLS-37** | IPv4/IPv6 in dual-stack cluster | No v6 path bypasses policy |
+| **MTLS-38** | Untrusted namespace holds valid mesh certificate | Cannot use valid identity to call arbitrary services |
+| **MTLS-39** | Shared ServiceAccount across workloads | Identity collision/sprawl detected and privileges separated |
+| **MTLS-40** | Unauthorized Pod/namespace label change | Admission/RBAC protects membership and policy |
+| **MTLS-41** | Mesh policy set to ALLOW yet CNI denies | Triage distinguishes network, handshake, and authZ |
+| **MTLS-42** | HTTP 403/gRPC `PERMISSION_DENIED` after mTLS PASS | Dashboard accurately classifies authorization failure |
+| **MTLS-43** | Telemetry missing on a traffic path | Coverage marked UNKNOWN, not declared encrypted |
+| **MTLS-44** | Logs/traces contain dummy credentials | Keys/tokens redacted, principal metadata controlled |
+| **MTLS-45** | Valid load test in staging within budget | TLS overhead, CPU, p95/p99, resource limits meet SLO |
+| **MTLS-46** | Post-rollout policy canary in production | Positive and negative tests pass with defined rollback |
 
-### Quy tắc đánh giá
+### Evaluation rules
 
-- **PASS**: có bằng chứng từ đúng endpoints và data plane rằng authentication, authorization và business outcome đáp ứng kỳ vọng.
-- **FAIL**: chứng minh được một đường plaintext/bypass ngoài quyền, một caller trái quyền được cho phép, hoặc caller hợp lệ bị từ chối ngoài chính sách.
-- **INCONCLUSIVE**: thiếu TLS identity telemetry, sai điểm quan sát, chưa xác định trust domain/CA, thiếu CNI coverage hoặc không có quyền thử đường liên quan.
-- **NOT_APPLICABLE**: kiến trúc không có hạng mục đó (ví dụ cluster không dùng ambient hoặc không có IPv6), có ghi rõ phạm vi.
+- **PASS**: evidence from exact endpoints and data planes proves authentication, authorization, and business outcomes match expectations.
+- **FAIL**: an unauthorized plaintext/bypass path is proved, an unauthorized caller is permitted, or an authorized caller is rejected against policy.
+- **INCONCLUSIVE**: missing TLS identity telemetry, wrong observation point, undetermined trust domain/CA, lacking CNI coverage, or no permission to test the relevant path.
+- **NOT_APPLICABLE**: architecture lacks that item (e.g., cluster does not use ambient or IPv6), with scope clearly noted.
 
-**Một phép thử âm tính thất bại không tự chứng minh mTLS đang chặn**: DNS sai hoặc service tắt cũng có thể gây timeout. Phải xác nhận **đúng loại denial và enforcement point**.
+**A failing negative test alone does not prove mTLS is blocking**: wrong DNS or a stopped service can also cause timeouts. Always confirm **the exact denial type and enforcement point**.
 
-## 37. Những hiểu nhầm và sai sót phổ biến
+## 37. Common Misconceptions and Mistakes
 
-| Nhận định sai | Vì sao sai | Cách hiểu phù hợp |
+| Misconception | Why it is wrong | Accurate understanding |
 |---|---|---|
-| “Mạng nội bộ nên không cần TLS” | Workload có thể bị chiếm, cloud/VPN có ranh giới phức tạp | Xác thực/mã hóa theo threat model |
-| “TLS và mTLS là một” | TLS thông thường có thể chỉ xác thực server | mTLS yêu cầu xác thực hai phía |
-| “HTTPS ở gateway nghĩa backend có mTLS” | TLS có thể terminate và chuyển plaintext | Kiểm tra từng hop |
-| “Cert chain valid nghĩa đúng service” | Cần SAN/URI identity và trust domain đúng | Xác thực peer identity được kỳ vọng |
-| “Common Name luôn là danh tính SPIFFE” | X.509-SVID dùng URI SAN | Kiểm tra đúng SAN/identity |
-| “SPIFFE ID là Pod IP” | SPIFFE ID tách khỏi network address | Xác thực identity bất biến theo vai trò |
-| “ServiceAccount name là bằng chứng mật mã” | Cần issuance/attestation/handshake | Kiểm tra SVID và CA |
-| “JWT-SVID tự là mTLS” | Token JWT không phải TLS client certificate | Phân biệt cơ chế credential |
-| “Có sidecar là tự tất cả traffic mTLS” | Injection, exclusions, host path, mesh mode ảnh hưởng | Inventory/route coverage tests |
-| “STRICT cho phép chỉ service có quyền gọi” | STRICT yêu cầu mTLS, không tự làm authorization | AuthorizationPolicy/least privilege |
-| “PERMISSIVE chắc chắn an toàn như STRICT” | Có thể cho plaintext trong giai đoạn chuyển đổi | Onboard caller và chuyển sang STRICT có phép |
-| “Có AuthorizationPolicy nghĩa mọi đường đều được bảo vệ” | Enforcement point có thể bị bypass | Test direct PodIP, port/host paths |
-| “mTLS peer hợp lệ được đọc mọi tenant” | Identity service khác identity người dùng | Object-level authorization |
-| “Cùng ServiceAccount cho mọi Pod thuận tiện mà vẫn an toàn” | Mất phân biệt principal và tăng blast radius | Tách ServiceAccount/rights |
-| “Mọi proxy trong mesh có cùng policy ngay khi apply YAML” | Config propagation có thể chậm/lỗi | Monitor version convergence |
-| “CA mới được tin ở một node là đủ cho rollover” | Peer còn dùng trust bundle cũ | Phân phối trust trước issuance |
-| “Short-lived cert giải quyết revocation ngay lập tức” | Cert bị lộ còn dùng được tới khi bị chặn/hết hạn | Isolation/incident response |
-| “Có cert mới thì mọi session cũ tự bị ngắt” | TLS sessions/connection lifecycle khác renewal | Xem session lifetime và drain |
-| “Control plane hỏng là data plane lập tức ngừng” | Cấu hình/kết nối cũ có thể tiếp tục | Phân biệt existing/new/rotation |
-| “Control plane hỏng thì nên tự bật plaintext” | Làm mất bảo mật khi sự cố availability | Fail closed theo policy |
-| “TLS passthrough vẫn cho proxy đọc mọi HTTP method” | Payload L7 có thể vẫn mã hóa trong app TLS | Xem termination và parsing |
-| “NetworkPolicy không còn cần khi có mTLS” | mTLS không loại mọi nguồn có identity hoặc DoS | L3/L4 segmentation |
-| “VPN bảo vệ WAN thì xác thực service không cần thiết” | VPN xác thực tunnel, không mọi workload | mTLS/service identity bổ trợ |
-| “Trust domain = Kubernetes namespace” | Trust domain là phạm vi identity riêng | Phân biệt cluster, namespace, SA |
-| “Hai cluster có same SA path là cùng principal” | Còn issuer/trust domain/cluster boundary | Federation có kiểm soát |
-| “Gateway identity bằng user cuối” | Gateway đang gọi thay người dùng | End-user token/context riêng |
-| “Mesh mTLS tự bảo vệ tới external Internet service” | External hop có TLS/trust khác | Kiểm tra egress boundary |
-| “mTLS bảo vệ luôn private key trong app memory” | Endpoint bị chiếm có thể dùng key | Runtime security và key protection |
-| “Một gRPC 200 chứng minh quyền API đúng” | grpc-status và resource authorization riêng | Đo đủ transport/status/business |
-| “IDS không thấy HTTP là không có traffic” | TLS làm payload ẩn trước TLS termination | Proxy/app telemetry |
-| “Tất cả mesh có cùng API PeerAuthentication” | CRDs, defaults, modes khác nhau | Theo tài liệu sản phẩm/version |
-| “Certificate hết hạn chỉ ảnh hưởng Pod mới” | New handshakes hoặc renewals có thể lỗi nhiều nơi | Theo dõi vòng đời và connection state |
-| “Chỉ test happy path là đủ” | Plaintext và unauthorized peer có thể vẫn được phép | Positive + negative tests |
+| "Internal networks don't need TLS" | Workloads can be compromised; cloud/VPN boundaries are complex | Authenticate/encrypt per threat model |
+| "TLS and mTLS are the same" | Standard TLS may authenticate only the server | mTLS requires mutual authentication |
+| "HTTPS at gateway means backend has mTLS" | TLS can terminate and forward plaintext | Verify every hop |
+| "Valid cert chain means right service" | Exact SAN/URI identity and trust domain are also needed | Validate expected peer identity |
+| "Common Name is always the SPIFFE identity" | X.509-SVID uses URI SAN | Verify exact SAN/identity |
+| "SPIFFE ID is a Pod IP" | SPIFFE ID is decoupled from network addresses | Authenticate immutable role-based identity |
+| "ServiceAccount name is cryptographic proof" | Issuance/attestation/handshake are required | Verify SVID and CA |
+| "JWT-SVID itself is mTLS" | A JWT token is not a TLS client certificate | Distinguish credential mechanisms |
+| "Having a sidecar makes all traffic mTLS" | Injection, exclusions, host paths, mesh modes affect coverage | Run inventory/route coverage tests |
+| "STRICT allows only authorized services to call" | STRICT mandates mTLS, not authorization | Use AuthorizationPolicy/least privilege |
+| "PERMISSIVE is definitely as safe as STRICT" | Can accept plaintext during transition | Onboard callers and migrate to STRICT properly |
+| "Having AuthorizationPolicy means every path is protected" | Enforcement points can be bypassed | Test direct Pod IP, port/host paths |
+| "Valid mTLS peer may read every tenant" | Service identity differs from user identity | Enforce object-level authorization |
+| "Sharing one ServiceAccount for all Pods is convenient and safe" | Loses principal distinction and increases blast radius | Separate ServiceAccounts/rights |
+| "Every proxy in the mesh has the new policy right upon YAML apply" | Config propagation can lag or fail | Monitor version convergence |
+| "Trusting the new CA on one node suffices for rollover" | Peers still use old trust bundles | Distribute trust before issuance |
+| "Short-lived certs solve revocation immediately" | Leaked certs stay valid until blocked or expired | Isolation/incident response |
+| "A new cert automatically drops all old sessions" | TLS sessions/connection lifecycles differ from renewal | Check session lifetimes and draining |
+| "Control plane failure stops the data plane instantly" | Cached configs/existing connections may continue | Separate existing/new/rotation behaviors |
+| "If the control plane breaks, auto-enable plaintext" | Destroys security during availability incidents | Fail closed per policy |
+| "TLS passthrough still lets proxies read every HTTP method" | L7 payload may stay encrypted inside app TLS | Check termination and parsing |
+| "NetworkPolicy is unnecessary once mTLS exists" | mTLS does not stop all identified sources or DoS | Maintain L3/L4 segmentation |
+| "VPN protects WAN so service authentication is unneeded" | VPN authenticates tunnels, not every workload | mTLS/service identity complements |
+| "Trust domain = Kubernetes namespace" | Trust domain is an independent identity scope | Distinguish cluster, namespace, SA |
+| "Same SA path in two clusters means same principal" | Issuer/trust domain/cluster boundaries still differ | Governed federation |
+| "Gateway identity equals end user" | Gateway calls on behalf of users | Separate end-user tokens/context |
+| "Mesh mTLS protects calls out to external Internet services" | External hops have different TLS/trust | Check egress boundaries |
+| "mTLS also protects private keys inside app memory" | Compromised endpoints can use active keys | Runtime security and key protection |
+| "gRPC 200 proves API permissions are right" | `grpc-status` and resource authorization are separate | Measure transport/status/business |
+| "IDS sees no HTTP so there is no traffic" | TLS hides payloads prior to TLS termination | Use proxy/app telemetry |
+| "All meshes share the same PeerAuthentication API" | CRDs, defaults, and modes differ | Follow product/version docs |
+| "Expired certificates affect only new Pods" | New handshakes or renewals fail across many places | Track lifecycle and connection state |
+| "Testing only the happy path is enough" | Plaintext and unauthorized peers may still pass | Run positive + negative tests |
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-1. TLS server-authenticated khác mTLS ở bước xác thực nào?
-2. mTLS bảo vệ tính bí mật và toàn vẹn trên đoạn kết nối nào? Vì sao cần nêu **TLS termination points**?
-3. Certificate chain validation khác việc so khớp **SAN/identity mong đợi** thế nào?
-4. CertificateVerify có vai trò gì trong xác thực dựa trên chứng thư?
-5. SPIFFE ID là gì? Nó khác Pod IP và Kubernetes Service DNS ra sao?
-6. X.509-SVID chứa SPIFFE ID ở đâu? Vì sao không chỉ xem Common Name?
-7. Trust domain khác namespace thế nào? Vì sao cùng namespace/SA path ở hai cluster chưa tự là cùng identity?
-8. Workload attestation dùng làm gì trong certificate issuance?
-9. Vì sao việc cho Pod tự khai báo danh tính bất kỳ trong CSR là nguy hiểm?
-10. Mesh control plane và data plane có trách nhiệm khác nhau gì?
-11. Sidecar architecture đặt điểm kết thúc mTLS ở đâu? Có nhất thiết app process dùng TLS trên local hop không?
-12. Ambient L4 proxy và waypoint L7 khác nhau về loại thông tin/policy có thể xử lý như thế nào?
-13. STRICT mTLS trong Istio nhằm bảo đảm điều gì và **không** tự bảo đảm điều gì?
-14. Một client có mTLS hợp lệ nhưng không được phép gọi DeletePayment thì bị chặn ở đâu?
-15. Vì sao dùng default ServiceAccount cho nhiều ứng dụng làm identity policy kém chính xác?
-16. RBAC/admission có vai trò gì với quyền gắn ServiceAccount/labels và phát hành certificate?
-17. Vì sao một Pod sidecar không được inject có thể trở thành security gap?
-18. Bạn sẽ kiểm tra port exclusions và direct Pod IP path ra sao mà không ảnh hưởng production?
-19. Certificate rotation cần theo dõi những yếu tố gì ngoài thời gian NotAfter?
-20. CA rollover nên phối hợp giai đoạn trust bundle và issuance như thế nào?
-21. Nếu một private key bị lộ, vì sao không thể chỉ chờ chứng thư ngắn hạn tự hết hạn?
-22. Điều gì có thể xảy ra khi control plane không phản hồi nhưng các proxy đã có cấu hình cũ?
-23. Ingress gateway identity khác end-user identity thế nào?
-24. Khi gateway kết thúc TLS rồi gọi backend, cần xác minh những hop nào?
-25. Vì sao mTLS trong mesh không tự cấp client certificate tin cậy cho external API?
-26. Một HTTP/gRPC policy có hoạt động đúng với opaque TCP hoặc app-native TLS không?
-27. NetworkPolicy và mTLS kết hợp ra sao để giới hạn lateral movement?
-28. Vì sao proxy metrics báo authenticated peer nhưng database vẫn có thể bị truy cập trái quyền?
-29. Khi mTLS handshake lỗi, làm sao phân biệt CA trust, URI SAN, expiry, routing và authorization?
-30. Trong case study chuyển STRICT, nên khôi phục legacy VM theo phương án nào mà không mở plaintext toàn namespace?
-31. Trong case study CA rollover, vì sao những session cũ có thể khỏe nhưng Pod mới thất bại?
-32. Trong case study dùng chung ServiceAccount, cần chỉnh những chính sách nào để ngăn lateral access?
-33. Các giả định trust-domain federation nào có thể làm sai một policy principal?
-34. Vì sao một phép thử từ Pod không có quyền bị timeout chưa chứng minh NetworkPolicy hay mTLS DENY đúng?
-35. Cần những trường telemetry nào để chứng minh **đúng client identity, đúng server identity, đúng mTLS và đúng AuthorizationPolicy**?
-36. Nêu ít nhất bốn loại traffic cần test để phát hiện đường bypass quanh mesh.
-37. Bạn sẽ xử lý thế nào nếu CA/control plane bị lỗi trong lúc rollout mà vẫn giữ nguyên chính sách bảo mật?
-38. Hãy thiết kế ma trận test cho **checkout → inventory ALLOW**, **sandbox → inventory DENY** và **checkout → tenant B object DENY**.
+1. At which authentication step does server-authenticated TLS differ from mTLS?
+2. Over which connection segment does mTLS protect confidentiality and integrity? Why must **TLS termination points** be explicitly stated?
+3. How does certificate chain validation differ from matching **expected SAN/identity**?
+4. What role does `CertificateVerify` play in certificate-based authentication?
+5. What is a SPIFFE ID? How does it differ from a Pod IP and Kubernetes Service DNS?
+6. Where does an X.509-SVID store the SPIFFE ID? Why not inspect only the Common Name?
+7. How does a trust domain differ from a namespace? Why is the same namespace/SA path in two clusters not automatically the same identity?
+8. What is workload attestation used for during certificate issuance?
+9. Why is allowing a Pod to self-declare any identity in a CSR dangerous?
+10. What different responsibilities do the mesh control plane and data plane have?
+11. Where does a sidecar architecture place the mTLS termination point? Does the app process necessarily use TLS on the local hop?
+12. How do ambient L4 proxies and L7 waypoints differ in the types of information/policies they can enforce?
+13. What does Istio `STRICT` mTLS ensure, and what does it **not** automatically ensure?
+14. Where is a client with valid mTLS blocked if it lacks permission to invoke `DeletePayment`?
+15. Why does sharing the `default` ServiceAccount across multiple apps weaken identity policy precision?
+16. What role do RBAC/admission play regarding ServiceAccount/label assignment and certificate issuance?
+17. Why can an uninjected Pod become a security gap?
+18. How would you verify port exclusions and direct Pod IP paths without impacting production?
+19. Beyond `NotAfter`, what factors must certificate rotation monitor?
+20. How should CA rollover coordinate trust bundle and issuance phases?
+21. If a private key leaks, why can you not simply wait for a short-lived certificate to expire?
+22. What can happen when the control plane stops responding while proxies hold cached configs?
+23. How does an ingress gateway's identity differ from an end-user identity?
+24. When a gateway terminates TLS and calls a backend, which hops must be verified?
+25. Why does mesh mTLS not automatically provide trusted client certificates for external APIs?
+26. Can an HTTP/gRPC policy work properly on opaque TCP or app-native TLS?
+27. How do NetworkPolicy and mTLS combine to limit lateral movement?
+28. Why can proxy metrics report an authenticated peer while a database remains vulnerable to unauthorized access?
+29. When an mTLS handshake fails, how do you distinguish CA trust, URI SAN, expiry, routing, and authorization?
+30. In the STRICT migration case study, how should the legacy VM be restored without opening plaintext across the whole namespace?
+31. In the CA rollover case study, why did existing sessions stay healthy while new Pods failed?
+32. In the shared ServiceAccount case study, which policies must be adjusted to stop lateral access?
+33. Which trust-domain federation assumptions can break a principal policy?
+34. Why does a timeout from an unauthorized Pod not prove NetworkPolicy or mTLS DENY worked properly?
+35. Which telemetry fields are needed to prove **exact client identity, exact server identity, valid mTLS, and matching AuthorizationPolicy**?
+36. List at least four traffic types to test for discovering mesh bypass paths.
+37. How would you handle a CA/control plane failure during a rollout while preserving security policy?
+38. Design a test matrix for **checkout → inventory ALLOW**, **sandbox → inventory DENY**, and **checkout → tenant B object DENY**.
 
-## 39. Ghi nhớ trọng tâm
+## 39. Key Takeaways
 
-**mTLS giữa các workload** là cơ chế TLS xác thực **cả hai phía** và mã hóa dữ liệu trên các đoạn kết nối được triển khai đúng. Trong service mesh, danh tính thường được quản lý qua **PKI, X.509/SPIFFE/SVID, trust domain, issuance, rotation** và được **data plane proxy/agent** thực thi theo cấu hình từ **control plane**. Một certificate hợp lệ chỉ có giá trị khi **chain, thời gian, SAN/identity, trust domain và possession of private key** được xác minh phù hợp.
+**Workload-to-workload mTLS** is a TLS mechanism that authenticates **both sides** and encrypts data on properly deployed connection segments. In a service mesh, identities are typically managed via **PKI, X.509/SPIFFE/SVID, trust domains, issuance, and rotation**, and enforced by **data plane proxies/agents** configured by the **control plane**. A valid certificate holds value only when **chain, validity period, SAN/identity, trust domain, and private key possession** are properly verified.
 
-**Peer authentication không phải authorization.** Chế độ **STRICT** có thể từ chối client không dùng mTLS nhưng không tự giới hạn những workload có chứng thư hợp lệ. Cần kết hợp **NetworkPolicy/firewall phân đoạn L3/L4, mesh AuthorizationPolicy theo principal/service/method, application-level authorization theo user/tenant/object và RBAC/admission bảo vệ danh tính**. Chú ý các đường **sidecar không được inject, excluded ports, direct Pod IP, hostNetwork, ingress/egress gateway, VM legacy, multi-cluster, IPv6 và TLS termination tại proxy**.
+**Peer authentication is not authorization.** **STRICT** mode rejects non-mTLS clients without limiting other workloads holding valid certificates. Combine **L3/L4 NetworkPolicy/firewall segmentation, mesh AuthorizationPolicy by principal/service/method, application-level user/tenant/object authorization, and RBAC/admission protecting identity**. Watch for **uninjected sidecars, excluded ports, direct Pod IPs, hostNetwork, ingress/egress gateways, legacy VMs, multi-cluster setups, IPv6, and proxy TLS termination**.
 
-Để vận hành an toàn, hãy xác định **tập workload được yêu cầu mTLS, nơi bắt đầu/kết thúc TLS từng hop, policy ở đúng data plane, certificate inventory và trust bundle**, cùng khả năng **rotation/CA rollover, resilience khi control plane lỗi và telemetry được redacted**. Nghiệm thu phải có **positive/negative tests**: caller có quyền hoạt động, caller thiếu certificate không vượt qua xác thực, caller có certificate nhưng thiếu quyền bị chặn, và quyền object/tenant vẫn được ứng dụng kiểm tra. **Không tuyên bố bảo vệ hoàn chỉnh chỉ vì cấu hình mTLS đã được bật; cần bằng chứng trên đường truyền thực tế và cả các đường có thể bypass.**
+To operate safely, define **the set of workloads requiring mTLS, where TLS starts/ends per hop, policies at the right data plane, certificate inventories, and trust bundles**, alongside **rotation/CA rollover, resilience during control plane outages, and redacted telemetry**. Acceptance requires **positive/negative tests**: authorized callers succeed, callers lacking certificates fail authentication, callers with certificates yet lacking permissions are blocked, and object/tenant permissions remain verified by the application. **Never claim complete protection merely because mTLS is enabled in config; require evidence on real paths as well as potential bypass paths.**

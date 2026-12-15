@@ -1,339 +1,339 @@
-# Vault replication trong hệ thống PAM
+# Vault Replication in PAM Systems
 
-## 1. Vì sao vault cần replication?
+## 1. Why Does the Vault Need Replication?
 
-Trong hệ thống Privileged Access Management (PAM), vault bảo vệ credential quản trị, mật khẩu tài khoản dịch vụ, khóa SSH và những thông tin cho phép truy cập hạ tầng nhạy cảm. Vault còn lưu chính sách xác định ai được lấy credential, điều kiện cấp quyền và trạng thái của các thao tác quản lý bí mật.
+In a Privileged Access Management (PAM) system, the vault protects administrative credentials, service account passwords, SSH keys, and information that grants access to sensitive infrastructure. The vault also stores policies defining who may retrieve credentials, authorization conditions, and the state of secret management operations.
 
-Nếu trung tâm dữ liệu chứa vault ngừng hoạt động, tác động không chỉ là “không xem được mật khẩu”. Một dịch vụ có thể không lấy được credential để khởi động, tác vụ rotation có thể dừng giữa chừng, và đội ứng phó sự cố có thể không mở được phiên quản trị cần thiết để khôi phục hệ thống.
+If the data center hosting the vault goes down, the impact is not merely "unable to view passwords." A service may fail to retrieve credentials to start up, rotation tasks may halt mid-flight, and the incident response team may be unable to open the administrative sessions required to restore systems.
 
-**Vault replication là quá trình duy trì bản sao dữ liệu và trạng thái vault tại các thành phần khác theo một cơ chế nhất quán được xác định trước.** Mục tiêu là giúp hệ thống tiếp tục cung cấp quyền truy cập được kiểm soát khi một thành phần hoặc một địa điểm gặp sự cố.
+**Vault replication is the process of maintaining copies of vault data and state across other components according to a predefined consistency mechanism.** The goal is to enable the system to continue providing controlled access when a component or site suffers an outage.
 
-Một thiết kế replication tốt phải trả lời đồng thời:
+A sound replication design must answer simultaneously:
 
-- Bản sao chứa những gì và không chứa những gì?
-- Khi nào một thay đổi được coi là bền vững?
-- Bản sao có thể phục vụ loại yêu cầu nào?
-- Ai có quyền quyết định chuyển vai trò?
-- Sau khi chuyển, credential, policy và trạng thái rotation còn khớp với hệ thống đích không?
-- Bằng chứng truy cập và thay đổi quyền có tiếp tục được ghi nhận không?
+- What does the replica contain, and what does it not contain?
+- When is a change considered durable?
+- Which types of requests can the replica serve?
+- Who holds authority to decide a role transition?
+- After switching, do credentials, policies, and rotation states still match the target systems?
+- Is evidence of access and permission changes still recorded?
 
-Trong bài này, “vault” là thành phần lưu trữ và quản lý bí mật của PAM. Các nguyên tắc kiến trúc được trình bày theo hướng tổng quát. Phần riêng về HashiCorp Vault sử dụng đúng tên cơ chế của sản phẩm; không mặc định mọi sản phẩm PAM có hành vi giống nhau.
+In this lesson, "vault" refers to PAM's secret storage and management component. Architectural principles are presented generally. The dedicated section on HashiCorp Vault uses exact product mechanism names; do not assume all PAM products behave identically.
 
-## 2. Phân biệt replication, high availability, backup và disaster recovery
+## 2. Distinguishing Replication, High Availability, Backup, and Disaster Recovery
 
-Các khái niệm liên quan nhưng không thay thế cho nhau.
+These concepts are related but do not replace one another.
 
-| Khái niệm | Câu hỏi chính | Cách tiếp cận điển hình | Giới hạn cần nhớ |
+| Concept | Core Question | Typical Approach | Limitations to Remember |
 | --- | --- | --- | --- |
-| Replication | Làm sao duy trì nhiều bản sao trạng thái? | Sao chép thay đổi giữa node hoặc giữa cluster | Có thể sao chép cả thay đổi sai hoặc xóa nhầm |
-| High availability — HA | Làm sao tiếp tục phục vụ khi thành phần hỏng? | Nhiều node, phát hiện lỗi, chuyển node phục vụ | Các node cùng địa điểm vẫn có thể mất đồng thời |
-| Backup | Làm sao lấy lại dữ liệu ở một thời điểm trước? | Snapshot hoặc bản sao có lịch sử, retention và kiểm thử khôi phục | Khôi phục thường mất thời gian; bản mới nhất có thể chưa có thay đổi gần nhất |
-| Disaster recovery — DR | Làm sao phục hồi dịch vụ sau sự cố lớn? | Hạ tầng dự phòng, replication/backup, runbook, nhân sự và diễn tập | Có dữ liệu dự phòng chưa đủ để có dịch vụ sử dụng được |
+| Replication | How to maintain multiple copies of state? | Copying changes between nodes or between clusters | Can also replicate bad changes or accidental deletions |
+| High availability — HA | How to continue serving when a component fails? | Multiple nodes, failure detection, traffic/role switchover | Nodes in the same site can still fail simultaneously |
+| Backup | How to recover data from an earlier point in time? | Snapshots or copies with history, retention, and restore testing | Restoration usually takes time; latest backup may lack recent changes |
+| Disaster recovery — DR | How to restore service after a major outage? | Standby infrastructure, replication/backups, runbooks, staff, and drills | Having standby data is not enough to have usable service |
 
-Ví dụ, ba node vault cùng chạy trong một phòng máy giúp chịu lỗi một máy chủ theo thiết kế phù hợp. Nếu cả phòng máy mất điện và hệ thống dự phòng cũng phụ thuộc cùng nguồn điện, số lượng node không giải quyết được lỗi chung đó.
+For example, three vault nodes running in one server room tolerate a single server failure under an appropriate design. If the entire server room loses power and the backup power system depends on the same feed, node count does not solve that shared failure.
 
-Tương tự, bản sao nhận thay đổi liên tục có thể nhận ngay thao tác xóa một secret do quản trị viên thực hiện nhầm. Muốn quay lại trạng thái trước khi xóa, vẫn cần cơ chế lịch sử hoặc backup đã được bảo vệ.
+Similarly, a replica continuously receiving changes may immediately receive an erroneous secret deletion performed by an administrator. Returning to the state before deletion still requires protected history or backup mechanisms.
 
-Đối với PAM, tiêu chí phục hồi phải đi đến hành vi nghiệp vụ: người có quyền hợp lệ lấy được credential cần thiết hoặc mở được phiên được cấp phép, người đã bị thu hồi quyền tiếp tục bị từ chối, và các thao tác đó tạo được bằng chứng.
+For PAM, recovery criteria must extend to business behavior: authorized users obtain needed credentials or open granted sessions, users whose access was revoked continue to be denied, and those operations generate evidence.
 
-## 3. Hai tầng replication thường gặp
+## 3. Two Common Replication Tiers
 
-### 3.1. Sao chép trong một cluster
+### 3.1. Intra-Cluster Replication
 
-Một cluster có thể gồm nhiều node cùng duy trì trạng thái thông qua storage backend. Khi backend sử dụng cơ chế đồng thuận, các node tham gia biểu quyết về trạng thái được chấp nhận.
+A cluster may consist of multiple nodes maintaining state jointly through a storage backend. When the backend uses a consensus mechanism, nodes participate in voting on accepted state.
 
-Với một nhóm gồm N voting node sử dụng biểu quyết đa số:
+For a group of N voting nodes using majority voting:
 
 ```text
 quorum = floor(N / 2) + 1
 ```
 
-Ba voting node cần ít nhất hai node để có đa số; năm voting node cần ít nhất ba. Đây là phép tính về voting node của nhóm đồng thuận, không phải phép tính áp dụng cho mọi node xuất hiện trong sơ đồ triển khai.
+Three voting nodes require at least two nodes for a majority; five voting nodes require at least three. This calculation applies to voting nodes of the consensus group, not to every node appearing in a deployment diagram.
 
-Phân bố lỗi quan trọng không kém số node. Nếu hai trong ba voting node cùng nằm ở một failure domain, việc mất domain đó có thể làm nhóm mất quorum. Một node ở xa nhưng không có quyền biểu quyết cũng không tự động làm tăng khả năng chịu lỗi theo công thức trên.
+Failure distribution matters as much as node count. If two of three voting nodes sit in the same failure domain, losing that domain can cost the group its quorum. A remote node without voting rights also does not automatically increase fault tolerance under the formula above.
 
-Trong HashiCorp Vault, Integrated Storage sử dụng giao thức đồng thuận để sao chép dữ liệu giữa các node thuộc cùng cluster. Cơ chế này phục vụ lưu trữ và HA bên trong cluster; không nên gọi nó là quan hệ DR giữa hai cluster độc lập. Xem [Integrated Storage](https://developer.hashicorp.com/vault/docs/concepts/integrated-storage).
+In HashiCorp Vault, Integrated Storage uses a consensus protocol to replicate data among nodes within the same cluster. This mechanism provides storage and HA inside a cluster; it should not be called a DR relationship between two independent clusters. See [Integrated Storage](https://developer.hashicorp.com/vault/docs/concepts/integrated-storage).
 
-### 3.2. Sao chép giữa các cluster
+### 3.2. Inter-Cluster Replication
 
-Ở tầng này, cluster A và cluster B có storage, vòng đời vận hành và vai trò phục hồi riêng. Dữ liệu được truyền qua liên kết replication theo khả năng sản phẩm.
+At this tier, cluster A and cluster B have separate storage, operational lifecycles, and recovery roles. Data is transmitted over a replication link according to product capabilities.
 
-Một mô hình dễ kiểm soát là:
+A controllable model is:
 
 ```mermaid
 flowchart LR
-    C[Client PAM và workload] --> E[Endpoint dịch vụ]
-    E --> A[Cluster A đang phục vụ]
-    A -->|Replication| B[Cluster B dự phòng]
-    A --> LA[Audit tại A]
-    B --> LB[Audit tại B]
-    LA --> S[Kho bằng chứng độc lập]
+    C[PAM clients and workloads] --> E[Service endpoint]
+    E --> A[Serving Cluster A]
+    A -->|Replication| B[Standby Cluster B]
+    A --> LA[Audit at A]
+    B --> LB[Audit at B]
+    LA --> S[Independent evidence store]
     LB --> S
 ```
 
-Sơ đồ chỉ biểu diễn đường đi logic. Không có nghĩa endpoint tự động được phép chuyển tới B, hoặc B đã có quyền phục vụ mọi API. Cơ chế chuyển vai trò phải được thiết kế riêng.
+The diagram shows logical paths only. It does not mean the endpoint is automatically permitted to switch to B, or that B already holds authority to serve all APIs. Role transition mechanisms must be designed separately.
 
-Mỗi cluster cũng có thể cần HA nội bộ. Một cluster dự phòng chỉ có một node có thể trở thành điểm lỗi đơn ngay sau khi được đưa vào phục vụ.
+Each cluster may also need internal HA. A standby cluster with only one node can become a single point of failure immediately after being brought into service.
 
-## 4. Xác định phạm vi dữ liệu được sao chép
+## 4. Scoping What Data Is Replicated
 
-Không dùng câu “đã bật replication” làm bằng chứng rằng toàn bộ PAM đã có bản sao đầy đủ. Cần lập ma trận dữ liệu, cơ chế sao chép và cách xác minh.
+Do not use "replication is enabled" as proof that all of PAM has a complete copy. Build a matrix of data, replication mechanisms, and verification methods.
 
-| Nhóm trạng thái | Cần xác định | Nguy cơ khi thiếu hoặc trễ |
+| State Group | What Must Be Identified | Risk When Missing or Lagging |
 | --- | --- | --- |
-| Secret và phiên bản | Giá trị, metadata, phiên bản, trạng thái xóa/hủy | Bản dự phòng trả credential cũ hoặc thiếu secret |
-| Policy và quyền | ACL, mapping nhóm, điều kiện cấp quyền | Quyền mới không có hiệu lực hoặc quyền đã thu hồi vẫn còn |
-| Cấu hình xác thực | Auth method, role, trust và phụ thuộc IdP | Có secret nhưng người dùng/workload không đăng nhập được |
-| Token và lease | Có được sao chép không, hiệu lực ở cluster nào | Token bị từ chối, lease hết hạn hoặc không quản lý được vòng đời |
-| Rotation và reconciliation | Lịch, quyền sở hữu job, trạng thái bước đang chạy | Hai job đổi cùng một mật khẩu hoặc bỏ sót lần đổi |
-| Khóa và seal | Cơ chế khởi động, quyền dùng KMS/HSM, khả năng giải mã | Có dữ liệu nhưng cluster không mở được |
-| Audit và bằng chứng | Nơi ghi, nơi lưu, khả năng truy xuất sau sự cố | Khôi phục được truy cập nhưng thiếu lịch sử kiểm toán |
-| Cấu hình vận hành | Chứng chỉ TLS, DNS, LB, firewall, plugin, connector | Cluster khỏe nhưng client hoặc hệ thống đích không kết nối được |
+| Secrets and versions | Values, metadata, versions, delete/destroy state | Standby returns stale credentials or lacks secrets |
+| Policies and permissions | ACLs, group mappings, grant conditions | New permissions fail to take effect or revoked permissions persist |
+| Auth configuration | Auth methods, roles, trust, and IdP dependencies | Secrets exist, yet users/workloads cannot log in |
+| Tokens and leases | Whether replicated and in which cluster valid | Tokens rejected, leases expired, or lifecycle unmanageable |
+| Rotation and reconciliation | Schedules, job ownership, in-flight step status | Two jobs rotate the same password or miss a rotation |
+| Keys and seal | Startup mechanism, KMS/HSM permissions, decryption capability | Data exists, yet cluster cannot unseal |
+| Audit and evidence | Write location, storage location, post-incident retrieval | Access restored, yet audit history missing |
+| Operational config | TLS certs, DNS, LB, firewalls, plugins, connectors | Cluster healthy, yet clients or targets cannot connect |
 
-Ma trận này là danh sách cần khảo sát, không phải cam kết rằng mọi sản phẩm đều sao chép mọi hàng.
+This matrix is an assessment checklist, not a guarantee that every product replicates every row.
 
-Đặc biệt, cần tách trạng thái **bên trong vault** và trạng thái **bên ngoài vault**:
+In particular, separate **in-vault state** from **out-of-vault state**:
 
-- Vault có thể lưu mật khẩu một tài khoản, nhưng tài khoản thực tế nằm trên database hoặc máy chủ.
-- Vault có thể lưu cấu hình dùng KMS, nhưng quyền IAM và tính sẵn sàng của KMS nằm ngoài storage vault.
-- Vault có thể ghi sự kiện audit, nhưng kho lưu trữ audit tập trung có vòng đời và cơ chế bảo vệ riêng.
-- PAM có thể tham chiếu một bản ghi phiên, nhưng video hoặc luồng dữ liệu phiên nằm ở dịch vụ khác.
+- The vault may store an account's password, while the actual account resides on a database or server.
+- The vault may store KMS configuration, while KMS IAM permissions and availability reside outside vault storage.
+- The vault may write audit events, while the central audit store has its own lifecycle and protection mechanisms.
+- PAM may reference a session recording, while video or session streams reside in another service.
 
-Bản sao của vault chỉ có giá trị khi những phụ thuộc cần thiết cũng hoạt động và quan hệ giữa chúng còn đúng.
+A vault replica is only valuable when required dependencies also function and relationships among them remain accurate.
 
-## 5. Mô hình đồng bộ và bất đồng bộ
+## 5. Synchronous and Asynchronous Models
 
-### 5.1. Replication đồng bộ
+### 5.1. Synchronous Replication
 
-Trong một thiết kế đồng bộ, điều kiện trả lời thành công cho thao tác ghi có liên quan đến việc bản sao cần thiết đã xác nhận thay đổi theo contract của hệ thống.
+In a synchronous design, returning success to a write operation depends on required replicas acknowledging the change under the system's contract.
 
-Ưu điểm là có thể giảm khoảng dữ liệu đã được xác nhận nhưng chưa tới tập bản sao bắt buộc. Đổi lại, đường truyền hoặc thành phần tham gia xác nhận có thể ảnh hưởng đến độ trễ và khả năng chấp nhận ghi.
+The advantage is reducing the window of acknowledged data that has not yet reached the mandatory replica set. In return, network links or acknowledging members can affect write latency and write availability.
 
-Không được suy ra rằng cứ “đồng bộ” là RPO bằng 0 cho mọi sự cố. Cần biết rõ:
+One must not infer that "synchronous" guarantees zero RPO for every failure. It is necessary to know clearly:
 
-- Xác nhận đến từ bộ nhớ hay lưu trữ bền vững?
-- Những bản sao nào nằm trong điều kiện xác nhận?
-- Phạm vi chịu lỗi là một node, một cluster hay cả vùng?
-- Có chế độ vận hành suy giảm làm thay đổi điều kiện xác nhận không?
+- Does acknowledgment come from memory or durable storage?
+- Which replicas are included in the acknowledgment condition?
+- Is the fault-tolerance scope one node, one cluster, or an entire region?
+- Is there a degraded operating mode that alters the acknowledgment condition?
 
-### 5.2. Replication bất đồng bộ
+### 5.2. Asynchronous Replication
 
-Trong một thiết kế bất đồng bộ, hệ thống nguồn có thể xác nhận ghi trước khi bản sao ở xa nhận và áp dụng thay đổi.
+In an asynchronous design, the source system may acknowledge a write before a remote replica receives and applies the change.
 
-Mô hình này giảm sự phụ thuộc trực tiếp của thao tác ghi vào đường truyền xa, nhưng tạo ra một khoảng thời gian mà nguồn và bản sao chưa có cùng trạng thái.
+This model reduces the direct dependency of writes on remote links, but creates a time window where source and replica do not yet share identical state.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-10:00:00  Nguồn xác nhận ghi policy phiên bản 18.
-10:00:02  Nguồn xác nhận ghi secret phiên bản 42.
-10:00:03  Nguồn ngừng hoạt động.
-10:00:03  Bản dự phòng mới áp dụng tới policy 18, secret 41.
+10:00:00  Source acknowledges write of policy version 18.
+10:00:02  Source acknowledges write of secret version 42.
+10:00:03  Source stops operating.
+10:00:03  Standby has applied up to policy 18, secret 41.
 ```
 
-Bản dự phòng có thể có policy mới nhưng vẫn chưa có secret mới nhất. Các hệ thống có thứ tự transaction hoặc cơ chế đóng gói khác nhau sẽ có hành vi khác; ví dụ trên chỉ nhằm cho thấy không thể nhìn một tín hiệu “link connected” để kết luận mọi dữ liệu nghiệp vụ đã đồng bộ.
+The standby may have the new policy yet still lack the latest secret. Systems with different transaction ordering or batching mechanisms will behave differently; the example above merely demonstrates that one cannot look at a "link connected" signal and conclude all business data is synchronized.
 
-Với workload cần đọc ngay sau ghi, phải biết thao tác đọc ở bản sao có bảo đảm thấy thay đổi vừa ghi hay không. Retry có giới hạn, định tuyến về nguồn hoặc cơ chế consistency của sản phẩm có thể là một phần thiết kế. Không giải quyết bằng cách bỏ qua kiểm tra quyền khi replica chưa có trạng thái mới.
+For workloads needing read-after-write, it must be known whether reads on a replica guarantee seeing just-written changes. Bounded retries, routing back to source, or product consistency mechanisms may be part of the design. Do not solve this by bypassing permission checks when a replica lacks fresh state.
 
-### 5.3. Lag là tín hiệu, không phải kết luận đầy đủ
+### 5.3. Lag Is a Signal, Not a Complete Conclusion
 
-Các chỉ số hữu ích gồm trạng thái liên kết, độ trễ áp dụng, backlog, tốc độ sinh thay đổi, tốc độ xử lý và thời điểm tiến triển gần nhất.
+Useful metrics include link status, apply lag, backlog, change generation rate, processing rate, and last progress timestamp.
 
-Chỉ so sánh các log index hoặc sequence number nếu tài liệu sản phẩm xác nhận chúng thuộc cùng quan hệ và có thể so sánh. Index trong một nhóm Raft không mặc nhiên có cùng ý nghĩa với index của quan hệ replication giữa cluster.
+Only compare log indices or sequence numbers if product documentation confirms they belong to the same relationship and are comparable. An index within a Raft group does not automatically carry the same meaning as an index in an inter-cluster replication relationship.
 
-Một khoảng chênh số bản ghi cũng không tự động đổi được thành số giây mất dữ liệu. Để đánh giá RPO thực tế, cần liên hệ mốc ghi đã được xác nhận với mốc trạng thái đã được phục hồi và kiểm chứng.
+A record count difference also does not automatically convert into seconds of data loss. To evaluate actual RPO, correlate acknowledged write markers with verified recovered state markers.
 
-## 6. Đặt RPO và RTO cho quyền truy cập đặc quyền
+## 6. Setting RPO and RTO for Privileged Access
 
-**RPO — Recovery Point Objective** là mục tiêu về khoảng mất dữ liệu có thể chấp nhận khi phục hồi.
+**RPO — Recovery Point Objective** is the target for acceptable data loss window upon recovery.
 
-**RTO — Recovery Time Objective** là mục tiêu về thời gian đưa dịch vụ trở lại mức sử dụng được đã thống nhất.
+**RTO — Recovery Time Objective** is the target for the time required to bring a service back to an agreed usable level.
 
-Với PAM, nên đặt mục tiêu theo luồng công việc, không chỉ theo tiến trình vault:
+For PAM, targets should be set by workflow, not merely by vault process:
 
-| Luồng công việc | Ví dụ mục tiêu giả định | Điều cần đo trong diễn tập |
+| Workflow | Example Hypothetical Target | What to Measure in Drills |
 | --- | --- | --- |
-| Lấy secret phục vụ workload trọng yếu | RTO không quá 10 phút | Thời điểm workload lấy được secret và kết nối thành công tới đích |
-| Thu hồi quyền người vận hành | RPO không quá 1 phút | Thay đổi thu hồi có tồn tại và thực sự chặn truy cập ở điểm phục hồi |
-| Rotation tài khoản quản trị | Không chấp nhận hai bộ điều phối cùng ghi | Trạng thái chủ sở hữu và sự khớp credential với hệ thống đích |
-| Lưu bằng chứng | Khôi phục đường ghi audit trước khi mở lại luồng quản trị thông thường | Ghi và truy xuất được sự kiện kiểm thử từ cluster mới |
+| Secret retrieval for critical workloads | RTO no more than 10 minutes | When the workload retrieves the secret and connects successfully to target |
+| Operator access revocation | RPO no more than 1 minute | Whether revocation change exists and actually blocks access at recovery point |
+| Admin account rotation | No dual writers permitted | Owner state and credential match with target system |
+| Evidence persistence | Restore audit write path before reopening normal admin flows | Write and retrieve test events from the new cluster |
 
-Các con số trên là dữ liệu bài tập, không phải khuyến nghị mặc định cho mọi tổ chức. Mục tiêu thực tế phải phản ánh mức quan trọng của hệ thống, khả năng sản phẩm và điều kiện vận hành.
+The figures above are exercise data, not default recommendations for every organization. Real targets must reflect system criticality, product capabilities, and operational conditions.
 
-RTO thường bao gồm nhiều phần:
+RTO typically comprises multiple components:
 
 ```text
-RTO thực đo =
-    thời gian phát hiện
-  + thời gian đánh giá và quyết định
-  + thời gian cô lập nguồn cũ
-  + thời gian chuyển vai trò
-  + thời gian chuyển endpoint/client
-  + thời gian xác minh nghiệp vụ
+Measured RTO =
+    detection time
+  + assessment and decision time
+  + old-source isolation time
+  + role transition time
+  + endpoint/client switchover time
+  + business verification time
 ```
 
-Các hoạt động có thể chồng lấp, nên tổng trên là cách phân rã để phân tích chứ không phải công thức bắt buộc cho mọi phép đo.
+Activities may overlap, so the sum above is an analytical breakdown rather than a mandatory formula for every measurement.
 
-Một lần promote mất vài giây không có nghĩa RTO của PAM chỉ vài giây. Nếu client giữ DNS cache cũ hoặc hệ thống mới không tới được database, luồng truy cập vẫn chưa phục hồi.
+A promotion taking a few seconds does not mean PAM's RTO is only a few seconds. If clients retain stale DNS caches or the new system cannot reach the database, the access flow has not yet recovered.
 
-## 7. Kiến trúc tham chiếu cho vault của PAM
+## 7. Reference Architecture for a PAM Vault
 
-Giả sử tổ chức có hai địa điểm A và B. A phục vụ chính; B phục hồi khi mất A.
+Suppose an organization has two sites, A and B. A serves primarily; B recovers when A is lost.
 
-Thiết kế có thể gồm:
+A design may include:
 
-1. Mỗi địa điểm có cluster vault đủ khả năng HA nội bộ theo thiết kế của sản phẩm.
-2. A truyền dữ liệu tới B bằng quan hệ replication được hỗ trợ.
-3. Client truy cập qua endpoint đã có phương án chuyển đổi, timeout và retry.
-4. Đường quản trị phục hồi được giới hạn cho nhóm vận hành có thẩm quyền.
-5. Hai địa điểm có đường kết nối tới IdP, KMS/HSM, hệ thống đích và kho audit theo yêu cầu của từng luồng.
-6. Backup có lịch sử được bảo vệ độc lập với luồng replication.
+1. Each site has a vault cluster with sufficient internal HA per product design.
+2. A replicates data to B using a supported replication relationship.
+3. Clients access through an endpoint with planned switchover, timeouts, and retries.
+4. Recovery management paths are restricted to authorized operations personnel.
+5. Both sites have network paths to IdP, KMS/HSM, target systems, and audit stores as required by each flow.
+6. Backups with history are protected independently from the replication stream.
 
-Tính độc lập phải được kiểm tra ở các lớp thực tế: nguồn điện, mạng, tài khoản quản trị hạ tầng, dịch vụ khóa và miền lưu trữ. Hai cluster ở hai địa chỉ IP khác nhau vẫn có thể phụ thuộc cùng một thiết bị mạng hoặc cùng một quyền quản trị bị xâm phạm.
+Independence must be checked at physical layers: power, network, infrastructure admin accounts, key services, and storage domains. Two clusters at two IP addresses can still depend on the same network device or the same compromised administrative credential.
 
-Đường replication cần bảo vệ tính bí mật và tính xác thực của hai đầu theo cơ chế sản phẩm hỗ trợ. Quyền thiết lập, thay đổi hoặc hủy quan hệ replication là quyền nhạy cảm, cần cấp tối thiểu, phê duyệt phù hợp và có audit.
+The replication link must protect confidentiality and mutual authentication using product-supported mechanisms. Permissions to set up, modify, or tear down replication relationships are sensitive privileges requiring least privilege, proper approval, and auditing.
 
-Không dùng cùng một tài khoản quyền cao không giới hạn cho mọi việc: vận hành thường ngày, thiết lập replication, promote DR, chỉnh policy và đọc secret. Tách các trách nhiệm này giúp giảm phạm vi ảnh hưởng của lỗi thao tác hoặc tài khoản bị chiếm.
+Do not use the same unrestricted high-privilege account for everything: daily operations, configuring replication, promoting DR, editing policies, and reading secrets. Separating these responsibilities reduces the blast radius of operator error or account compromise.
 
-## 8. Ví dụ sản phẩm: ba cơ chế trong HashiCorp Vault
+## 8. Product Example: Three Mechanisms in HashiCorp Vault
 
-Cần phân biệt cơ chế nội bộ cluster và hai loại replication giữa cluster trong HashiCorp Vault.
+Intra-cluster mechanisms and two inter-cluster replication types in HashiCorp Vault must be distinguished.
 
-| Cơ chế | Phạm vi và mục tiêu | Điểm cần hiểu |
+| Mechanism | Scope and Goal | Key Points to Understand |
 | --- | --- | --- |
-| Integrated Storage | Sao chép storage giữa node cùng cluster | Hỗ trợ HA nội bộ; không tự tạo một cluster DR độc lập |
-| DR replication | Chuẩn bị cluster dự phòng để thay thế nguồn | DR secondary không phục vụ yêu cầu client thông thường trước khi được promote |
-| Performance replication | Phân bố một số xử lý tới các cluster gần client | Không phải bản thay thế đầy đủ cho DR |
+| Integrated Storage | Replicating storage among nodes in the same cluster | Supports internal HA; does not itself create an independent DR cluster |
+| DR replication | Preparing a standby cluster to replace the source | DR secondary does not serve normal client requests before promotion |
+| Performance replication | Distributing some processing to clusters closer to clients | Not a complete replacement for DR |
 
-DR replication và performance replication là các tính năng thuộc phạm vi sản phẩm/giấy phép được HashiCorp công bố; không mặc định một bản cài đặt bất kỳ có sẵn hai tính năng này. Quan hệ giữa các cluster truyền thay đổi bất đồng bộ. Xem [Vault Enterprise replication](https://developer.hashicorp.com/vault/docs/enterprise/replication).
+DR replication and performance replication are features within product/licensing tiers published by HashiCorp; do not assume any given installation includes both features. Inter-cluster relationships propagate changes asynchronously. See [Vault Enterprise replication](https://developer.hashicorp.com/vault/docs/enterprise/replication).
 
-### 8.1. DR replication
+### 8.1. DR Replication
 
-DR secondary giữ bản sao phục vụ phục hồi, bao gồm trạng thái token và lease của nguồn theo cơ chế của Vault. Secondary phải được promote trước khi tiếp nhận luồng client thông thường. Vault không tự quyết định promote DR secondary.
+A DR secondary holds a copy for recovery, including source token and lease state per Vault's mechanism. The secondary must be promoted before accepting normal client traffic. Vault does not automatically decide to promote a DR secondary.
 
-Cơ chế này giúp duy trì trạng thái xác thực khi chuyển sang cluster phục hồi, nhưng vẫn cần kiểm tra hạn token, TTL, kết nối và trạng thái các hệ thống ngoài vault. Replication cũng không thay thế backup có lịch sử. Xem [Disaster recovery replication](https://developer.hashicorp.com/vault/docs/enterprise/replication/disaster-recovery).
+This mechanism helps maintain authentication state when moving to the recovery cluster, yet token expiration, TTLs, connectivity, and external system states must still be verified. Replication also does not replace historical backups. See [Disaster recovery replication](https://developer.hashicorp.com/vault/docs/enterprise/replication/disaster-recovery).
 
-### 8.2. Performance replication
+### 8.2. Performance Replication
 
-Performance secondary có thể xử lý một số yêu cầu tại chỗ, nhưng token và lease được quản lý cục bộ theo cluster; không phải toàn bộ trạng thái đều được sao chép như mô hình DR. Các thao tác ghi vào dữ liệu được replicate thường cần chuyển tới primary, còn local mount có hành vi riêng.
+A performance secondary can handle some requests locally, but tokens and leases are managed locally per cluster; not all state is replicated as in the DR model. Writes to replicated data typically need forwarding to the primary, while local mounts have distinct behavior.
 
-Do đó, không được coi performance secondary như một DR secondary có thể thay nguồn mà không cần đánh giá khác biệt trạng thái. Xem [Performance replication](https://developer.hashicorp.com/vault/docs/enterprise/replication/performance).
+Therefore, do not treat a performance secondary as a DR secondary capable of replacing the source without assessing state differences. See [Performance replication](https://developer.hashicorp.com/vault/docs/enterprise/replication/performance).
 
-Bài học kiến trúc là phải kiểm kê **loại yêu cầu**, **loại dữ liệu** và **phạm vi hiệu lực** của credential/token. Nhãn “secondary” đứng một mình chưa cho biết một cluster có thể làm gì.
+The architectural lesson is to inventory **request types**, **data types**, and **validity scope** of credentials/tokens. The label "secondary" alone does not tell you what a cluster can do.
 
-## 9. Replication và tính đúng đắn của rotation
+## 9. Replication and Rotation Correctness
 
-Rotation có ít nhất hai phía cần nhất quán:
+Rotation has at least two sides that must stay consistent:
 
-- Credential mà vault cho là hiện hành.
-- Credential mà hệ thống đích thực sự chấp nhận.
+- The credential the vault considers current.
+- The credential the target system actually accepts.
 
-Ngoài ra còn có chủ sở hữu tác vụ, trạng thái kiểm chứng, thời điểm lần chạy và các workload đang dùng credential.
+In addition, there are task ownership, verification status, execution timestamp, and workloads consuming the credential.
 
-### 9.1. Kịch bản credential bị lệch sau sự cố
+### 9.1. Post-Incident Credential Skew Scenario
 
-Xét mật khẩu của tài khoản dịch vụ `svc-reporting` trên database thử nghiệm. W1 và W2 là nhãn phiên bản, không phải giá trị mật khẩu.
+Consider the password of service account `svc-reporting` on a test database. W1 and W2 are version labels, not password values.
 
 ```text
-t0: Vault A và Vault B biết phiên bản W1; database chấp nhận W1.
-t1: Bộ điều phối rotation tại A đổi database sang W2.
-t2: A ghi nhận W2; thay đổi chưa được áp dụng tại B.
-t3: A mất hoàn toàn.
-t4: B được chuyển sang phục vụ và vẫn biết W1.
+t0: Vault A and Vault B know version W1; database accepts W1.
+t1: Rotation coordinator at A changes database to W2.
+t2: A records W2; change has not yet been applied at B.
+t3: A is completely lost.
+t4: B is switched to serve and still knows W1.
 ```
 
-Lúc này, lấy secret từ B có thể thành công về mặt API nhưng ứng dụng dùng W1 vẫn đăng nhập thất bại vào database.
+At this point, reading the secret from B may succeed at the API layer, yet the application using W1 still fails to log into the database.
 
-Không thể giải quyết chắc chắn bằng cách “replicate lại từ A” khi A chưa phục hồi. Cũng không nên thực hiện thêm một lần rotation thiếu kiểm soát để che triệu chứng.
+This cannot be reliably solved by "replicating back from A" while A has not recovered. Nor should an uncontrolled extra rotation be triggered to mask symptoms.
 
-Cần xử lý tài khoản bị ảnh hưởng theo runbook reconciliation đã được phê duyệt:
+Affected accounts must be handled according to an approved reconciliation runbook:
 
-1. Xác định tác vụ rotation cuối cùng có thể đã thay đổi hệ thống đích.
-2. Dừng hoặc khóa điều phối với đúng tài khoản bị ảnh hưởng để tránh ghi đồng thời.
-3. Dùng kênh phục hồi được ủy quyền để kiểm tra hoặc thiết lập credential mới theo khả năng hệ thống đích.
-4. Cập nhật vault đang có thẩm quyền, kiểm chứng đăng nhập bằng thao tác tối thiểu.
-5. Cho phép workload lấy phiên bản đúng; thu hồi credential cũ khi cơ chế đích cho phép và theo quy trình.
-6. Mở lại lịch rotation sau khi xác nhận trạng thái đã khớp và có bằng chứng.
+1. Identify the last rotation task that may have modified the target system.
+2. Pause or lock coordination for the specific affected account to prevent concurrent writes.
+3. Use an authorized recovery channel to inspect or establish a new credential according to target system capabilities.
+4. Update the authoritative vault and verify login using a minimal operation.
+5. Allow workloads to fetch the correct version; revoke old credentials when target mechanisms allow and per procedure.
+6. Re-enable the rotation schedule after confirming state alignment with evidence.
 
-Không lưu mật khẩu vào ticket, log hoặc ảnh chụp kết quả. Bằng chứng có thể sử dụng account ID, version ID, thời gian, operation ID và kết quả kiểm chứng.
+Do not store passwords in tickets, logs, or result screenshots. Evidence can use account ID, version ID, timestamp, operation ID, and verification result.
 
-### 9.2. Bảo đảm một chủ thể điều phối cho mỗi tài khoản
+### 9.2. Ensuring a Single Coordinator per Account
 
-Hai vault có dữ liệu giống nhau không có nghĩa hai bộ điều phối được phép cùng đổi một tài khoản.
+Two vaults having identical data does not mean two coordinators are allowed to rotate the same account simultaneously.
 
-Một nguyên tắc vận hành hữu ích là: **tại một thời điểm, mỗi tài khoản được quản lý chỉ có một bên có thẩm quyền thực hiện rotation/reconciliation.**
+A useful operational principle is: **at any given time, each managed account has only one entity authorized to perform rotation/reconciliation.**
 
-Việc bảo đảm nguyên tắc đó phụ thuộc sản phẩm: cơ chế leadership, khóa phân tán, fencing token, kiểm soát connector hoặc quyền tại hệ thống đích. Nếu gọi một cơ chế là “fencing”, phải chứng minh bên cũ thực sự không thể ghi tiếp; một nhãn trong dashboard chưa đủ.
+Enforcing that principle depends on the product: leadership mechanisms, distributed locks, fencing tokens, connector controls, or permissions on the target system. If a mechanism is called "fencing," it must be proven that the old side truly cannot continue writing; a dashboard label is not enough.
 
-Trong thời gian chuyển vai trò, một khoảng dừng rotation có kiểm soát có thể phù hợp hơn việc cho hai bộ điều phối chạy đồng thời. Khoảng dừng cần được theo dõi, có giới hạn và có phương án xử lý cho credential sắp hết hạn hoặc bị nghi lộ.
+During role transition, a controlled rotation pause may be preferable to letting two coordinators run concurrently. Pauses should be monitored, bounded, and paired with handling plans for expiring or suspected-compromised credentials.
 
-## 10. Ngăn split-brain khi liên kết bị đứt
+## 10. Preventing Split-Brain When Links Break
 
-Split-brain trong ngữ cảnh vận hành này xảy ra khi hai phía cùng tự coi mình là bên có thẩm quyền và tạo ra các thay đổi không tương thích.
+Split-brain in this operational context occurs when both sides consider themselves authoritative and produce incompatible changes.
 
-Ví dụ, A vẫn kết nối được với database nhưng không kết nối được với B. Đội tại B thấy A “mất liên lạc”, promote B và mở lại rotation. Nếu A vẫn còn quyền đổi password trên cùng database, hai phía có thể ghi đè kết quả của nhau.
+For example, A can still reach the database but cannot reach B. The team at B sees A "unreachable," promotes B, and resumes rotation. If A still retains permission to change passwords on the same database, both sides can overwrite each other's results.
 
-Phát hiện A không truy cập được từ một vị trí không chứng minh A đã dừng hoạt động.
+Observing that A is unreachable from one location does not prove A has stopped operating.
 
-Trước khi cho B nhận quyền ghi, phải có bằng chứng theo thiết kế về việc cô lập hoặc thu hồi thẩm quyền của A. Biện pháp có thể liên quan đến đường mạng tới hệ thống đích, trạng thái dịch vụ, connector, quyền của bộ điều phối hoặc cơ chế fencing được sản phẩm hỗ trợ.
+Before granting B write authority, there must be designed evidence of isolating or revoking A's authority. Measures may involve network paths to target systems, service state, connectors, coordinator permissions, or product-supported fencing mechanisms.
 
-Việc cô lập phải bao phủ các đường có khả năng thay đổi trạng thái. Chỉ chuyển DNS của người dùng sang B không cắt quyền của job nền tại A.
+Isolation must cover all paths capable of changing state. Simply switching user DNS to B does not cut off background jobs at A.
 
-Cũng cần phân biệt hai tình huống:
+Two situations must also be distinguished:
 
-- **Phân hoạch trong một nhóm đồng thuận:** quorum và giao thức storage quyết định phía nào còn được ghi.
-- **Chuyển quyền giữa hai cluster:** cần quy tắc chuyển vai trò của replication và các biện pháp vận hành; không mặc định quorum của cluster A giải quyết được quyền của cluster B.
+- **Partition within a consensus group:** quorum and storage protocols decide which side may still write.
+- **Role transfer between two clusters:** replication transition rules and operational measures are required; do not assume cluster A's quorum resolves cluster B's authority.
 
-Trong thiết kế có một nguồn ghi có thẩm quyền, nếu chưa chứng minh được quyền ghi đã chuyển an toàn, cần giữ trạng thái hạn chế theo runbook và sử dụng kênh khẩn cấp đã chuẩn bị cho nhu cầu bắt buộc.
+In a single-authoritative-writer design, if safe transfer of write authority has not been proven, maintain a restricted state per runbook and use prepared emergency channels for mandatory needs.
 
-## 11. Quy trình chuyển vai trò có kế hoạch
+## 11. Planned Failover Procedure
 
-Chuyển có kế hoạch phù hợp khi bảo trì địa điểm hoặc di chuyển dịch vụ. Vì nguồn còn hoạt động, có cơ hội giảm thay đổi đang dở và xác minh trạng thái trước khi chuyển.
+Planned switchover fits site maintenance or service migration. Because the source is still healthy, there is an opportunity to drain in-flight changes and verify state before switching.
 
-### Bước 1 — Chốt phạm vi và điều kiện thành công
+### Step 1 — Lock Scope and Success Criteria
 
-Xác định rõ cluster chuyển đi, cluster nhận vai trò, nhóm client, tài khoản đặc quyền và hệ thống đích trong phạm vi.
+Clearly identify the outgoing cluster, incoming cluster, client groups, privileged accounts, and target systems in scope.
 
-Điều kiện thành công phải gồm kiểm chứng luồng truy cập hợp lệ, từ chối truy cập không hợp lệ, trạng thái rotation và đường audit. Lưu mốc thời gian bắt đầu và người phê duyệt.
+Success criteria must include verifying valid access flows, denying invalid access, rotation state, and audit paths. Record start timestamp and approver.
 
-### Bước 2 — Kiểm tra đích và phụ thuộc
+### Step 2 — Check Target and Dependencies
 
-Kiểm tra sức khỏe cluster dự phòng, khả năng mở vault, dung lượng, replication, đồng hồ, TLS, IdP, hệ thống đích và audit.
+Check standby cluster health, ability to unseal/open vault, capacity, replication, clocks, TLS, IdP, target systems, and audit.
 
-Không chỉ kiểm tra kết nối TCP. Với phụ thuộc quan trọng, cần xác minh hoạt động tương ứng bằng danh tính thử nghiệm được giới hạn.
+Do not check TCP connectivity alone. For critical dependencies, verify corresponding functionality using a restricted test identity.
 
-### Bước 3 — Kiểm soát thay đổi
+### Step 3 — Control Changes
 
-Theo runbook, tạm dừng hoặc giới hạn các thay đổi có thể tạo bất nhất trong cửa sổ chuyển: rotation đang chạy, tác vụ cấp secret nhạy cảm và thay đổi policy.
+Per runbook, pause or limit changes that could create inconsistency during the switchover window: running rotations, sensitive secret issuance tasks, and policy edits.
 
-Không áp dụng quy tắc dừng giống nhau cho mọi sản phẩm. Cần biết cơ chế nào tự bảo đảm thứ tự và cơ chế nào cần phối hợp thủ công.
+Do not apply identical pause rules to every product. Know which mechanisms guarantee ordering automatically and which require manual coordination.
 
-### Bước 4 — Xác minh mốc dữ liệu
+### Step 4 — Verify Data Markers
 
-Ghi nhận mốc thay đổi đã được nguồn xác nhận, trạng thái áp dụng tại đích và giới hạn của phép đo. Dùng đối tượng canary không chứa secret thật để xác nhận trạng thái cần thiết.
+Record the change marker acknowledged by the source, apply status at the target, and measurement limitations. Use a canary object containing no real secrets to confirm required state.
 
-“Mọi biểu đồ đang xanh” chưa đủ nếu không biết biểu đồ phản ánh tình trạng ở thời điểm nào.
+"All charts are green" is insufficient without knowing what point in time those charts reflect.
 
-### Bước 5 — Chuyển thẩm quyền và endpoint
+### Step 5 — Switch Authority and Endpoints
 
-Thực hiện demote/promote hoặc quy trình chuyển được sản phẩm hỗ trợ; xác minh nguồn cũ đã mất quyền ghi liên quan trước khi mở ghi tại đích mới.
+Execute product-supported demote/promote or switchover procedures; verify the old source has lost relevant write authority before enabling writes on the new target.
 
-Chuyển endpoint và xử lý kết nối tồn tại, cache, retry và client pinning. Không coi thay DNS là toàn bộ thao tác failover.
+Switch endpoints and handle existing connections, caches, retries, and client pinning. Do not treat DNS changes as the entirety of failover.
 
-### Bước 6 — Kiểm chứng và khôi phục nhịp vận hành
+### Step 6 — Verify and Resume Normal Operational Cadence
 
-Kiểm thử có kiểm soát việc đăng nhập, lấy secret, từ chối truy cập sai quyền, kết nối tới một đích thử nghiệm và ghi audit.
+Run controlled tests for login, secret retrieval, denying unauthorized access, connecting to a test target, and audit logging.
 
-Mở lại rotation theo thứ tự ưu tiên sau khi xác nhận một bên có thẩm quyền. Kết thúc cửa sổ chuyển khi các tiêu chí nghiệp vụ đạt, không chỉ khi lệnh chuyển vai trò trả thành công.
+Re-enable rotation in priority order after confirming single-writer authority. Close the switchover window only when business criteria pass, not merely when the role-switch command returns success.
 
-## 12. Failover khẩn cấp khi nguồn không còn truy cập được
+## 12. Emergency Failover When the Source Is Unreachable
 
-Trong sự cố thật, không phải lúc nào cũng biết chính xác thay đổi cuối cùng của nguồn. Quyết định cần thể hiện phần đã biết, phần chưa biết và rủi ro được chấp nhận.
+In a real incident, the source's exact final change is not always known. Decisions must state what is known, what is unknown, and what risk is accepted.
 
-Một bản ghi quyết định tối thiểu có thể theo mẫu:
+A minimal decision record can follow this template:
 
 ```yaml
-# Mẫu hồ sơ vận hành minh họa; không phải cấu hình của sản phẩm vault.
+# Illustrative operational record template; not a vault product configuration.
 incident_id: PAM-DR-EXERCISE-021
 source_cluster: site-a
 candidate_cluster: site-b
@@ -355,184 +355,184 @@ validation_required:
   - audit-pipeline
 ```
 
-Không đưa token promote, credential hoặc dữ liệu secret vào hồ sơ này.
+Do not include promote tokens, credentials, or secret data in this record.
 
-Sau failover, ưu tiên kiểm tra các nhóm dễ có sai lệch:
+After failover, prioritize checking groups prone to skew:
 
-- Credential vừa rotation hoặc đang reconciliation trước sự cố.
-- Quyền vừa cấp hoặc vừa thu hồi.
-- Token/lease sắp hết hạn và workload cần renew.
-- Tài khoản có tác vụ đang chạy từ địa điểm cũ.
-- Đối tượng chưa xác minh được trạng thái sao chép.
+- Credentials recently rotated or reconciling before the incident.
+- Permissions recently granted or revoked.
+- Expiring tokens/leases and workloads needing renewal.
+- Accounts with tasks running from the old site.
+- Objects whose replication status could not be verified.
 
-Đối với thông tin không có bằng chứng, ghi rõ “chưa xác định”, không tự chuyển thành “đã đồng bộ”. Nếu rủi ro của một tài khoản quá cao, có thể cần giới hạn truy cập hoặc reconciliation trước khi mở lại theo quyết định ứng phó sự cố.
+For information lacking evidence, explicitly record "unknown" rather than converting it to "synchronized." If an account's risk is too high, access may need restriction or reconciliation before reopening under incident response decisions.
 
-Quy trình khẩn cấp phải có kênh break-glass độc lập với thành phần đang hỏng, nhưng quyền khẩn cấp vẫn cần giới hạn, theo dõi, thu hồi và rà soát sau sử dụng.
+Emergency procedures must have a break-glass channel independent of the failed component, yet emergency privileges still require bounds, monitoring, revocation, and post-use review.
 
-## 13. Failback: đưa hệ thống trở về trạng thái mục tiêu
+## 13. Failback: Returning the System to Target State
 
-Failback không phải chỉ trỏ DNS về địa điểm cũ.
+Failback is not just pointing DNS back to the old site.
 
-Sau khi B đã nhận ghi, B có thể chứa thay đổi mà A chưa có. Đưa A quay lại phục vụ từ trạng thái cũ có thể làm mất policy mới, trả credential cũ hoặc tái kích hoạt công việc đã được chuyển sang B.
+After B has accepted writes, B may contain changes that A lacks. Returning A to service from stale state can lose new policies, serve old credentials, or reactivate jobs already moved to B.
 
-Trình tự tổng quát:
+General sequence:
 
-1. Giữ A ngoài luồng phục vụ ghi trong khi đánh giá.
-2. Xác định B hiện là nguồn trạng thái có thẩm quyền.
-3. Kiểm tra tình trạng hạ tầng A và nguyên nhân sự cố.
-4. Đưa A về vai trò dự phòng từ B bằng quy trình sản phẩm hỗ trợ; có thể cần tái đồng bộ hoặc khởi tạo lại phần dữ liệu đích theo runbook.
-5. Xác minh dữ liệu, phụ thuộc và quyền tại A.
-6. Nếu cần chuyển vai trò về A, thực hiện một lần chuyển có kế hoạch với điều kiện thành công rõ ràng.
+1. Keep A out of write-serving paths during evaluation.
+2. Establish that B is currently the authoritative state source.
+3. Inspect A's infrastructure health and incident root cause.
+4. Return A to standby role under B using product-supported procedures; resynchronization or reinitialization of target data may be needed per runbook.
+5. Verify data, dependencies, and permissions at A.
+6. If roles must move back to A, execute a planned switchover with explicit success criteria.
 
-Không tự ghép hai tập dữ liệu vault bằng sao chép file hoặc chọn “bản mới hơn” theo thời gian sửa file. Hệ thống mã hóa, storage đồng thuận và replication có contract riêng; thao tác ngoài contract có thể tạo trạng thái không hợp lệ.
+Do not manually merge two vault datasets by copying files or picking the "newer copy" by file modification timestamp. Encryption systems, consensus storage, and replication have strict contracts; out-of-contract actions can produce invalid state.
 
-Nếu phát hiện hai phía đã thay đổi cùng tài khoản, xử lý như một tình huống bất nhất cần reconciliation và phân tích bằng chứng. Không coi resync thành công là bằng chứng rằng mọi credential ở hệ thống đích đã đúng.
+If both sides are found to have modified the same account, treat it as an inconsistency requiring reconciliation and evidence analysis. Do not treat a successful resync as proof that all credentials on target systems match.
 
-## 14. Giám sát để biết replica có thể phục hồi hay không
+## 14. Monitoring to Know Whether a Replica Can Recover
 
-Mục tiêu giám sát không dừng ở “replication có kết nối”.
+Monitoring objectives do not stop at "replication connected."
 
-| Nhóm tín hiệu | Cần quan sát | Hành động có ý nghĩa |
+| Signal Group | What to Observe | Meaningful Action |
 | --- | --- | --- |
-| Liên kết | Ngắt kết nối, lỗi xác thực, lỗi TLS | Kiểm tra đường truyền, trust và thời điểm bắt đầu lỗi |
-| Tiến triển | Trạng thái áp dụng không tiến, backlog tăng | Phân biệt nguồn không có thay đổi với replica bị kẹt |
-| Năng lực | Disk, IOPS, CPU, bộ nhớ, băng thông | Xử lý nguyên nhân khiến replica không theo kịp |
-| HA nội bộ | Quorum, node lỗi, trạng thái seal | Đánh giá đích có đủ khả năng phục vụ sau promote |
-| Phụ thuộc | IdP, KMS/HSM, đích quản lý, audit | Xác minh luồng nghiệp vụ và chuẩn bị đường phục hồi |
-| An toàn vận hành | Hai bên cùng chạy rotation, thay đổi vai trò bất thường | Ngăn ghi đồng thời và kiểm tra tính hợp lệ của quyết định |
-| Bằng chứng | Độ trễ hoặc mất sự kiện audit | Khôi phục đường bằng chứng và ghi nhận khoảng thiếu |
+| Link | Disconnects, auth errors, TLS errors | Inspect network path, trust, and error start time |
+| Progress | Apply state stalled, growing backlog | Distinguish idle source from stuck replica |
+| Capacity | Disk, IOPS, CPU, memory, bandwidth | Address cause preventing replica from keeping up |
+| Internal HA | Quorum, failed nodes, seal state | Assess whether target can serve after promotion |
+| Dependencies | IdP, KMS/HSM, managed targets, audit | Verify business flows and prepare recovery paths |
+| Operational safety | Both sides running rotation, unexpected role changes | Prevent concurrent writes and verify decision validity |
+| Evidence | Audit lag or dropped events | Restore evidence pipeline and record gaps |
 
-Ngưỡng cảnh báo cần gắn với mục tiêu phục hồi. Ví dụ, nếu RPO của một luồng là một phút, cảnh báo sau nhiều giờ không giúp đáp ứng mục tiêu đó. Tuy nhiên không được lấy “lag báo 20 giây” làm bằng chứng chắc chắn rằng toàn bộ rủi ro mất dữ liệu chỉ là 20 giây.
+Alert thresholds must tie to recovery objectives. For instance, if a flow's RPO is one minute, an alert firing after hours does not help meet that goal. However, do not take "lag reports 20 seconds" as conclusive proof that total data loss risk is only 20 seconds.
 
-Canary nên là đối tượng riêng, không chứa credential thật và có policy tối thiểu. Có thể cập nhật một mã kiểm thử tại nguồn, kiểm tra mã tương ứng ở bản sao qua giao diện được hỗ trợ, rồi ghi thời điểm quan sát. Với replica không cho đọc dữ liệu ứng dụng trước promote, cần dùng telemetry phù hợp hoặc kiểm chứng trong diễn tập.
+A canary should be a dedicated object containing no real credentials and having minimal policy. A test code can be updated at the source, checked on the replica through a supported interface, and the observation timestamp recorded. For replicas that do not permit reading application data before promotion, use appropriate telemetry or verify during drills.
 
-Canary chỉ kiểm chứng phạm vi của nó. Một canary KV không tự chứng minh token, lease, local data, policy hay session recording đều đã được bảo vệ.
+A canary proves only its own scope. A KV canary does not automatically prove tokens, leases, local data, policies, or session recordings are protected.
 
-## 15. Bảo vệ quyền và bằng chứng của hệ thống replication
+## 15. Protecting Replication Permissions and Evidence
 
-### 15.1. Least privilege cho vận hành
+### 15.1. Least Privilege for Operations
 
-Danh tính thiết lập replication, danh tính thực hiện chuyển vai trò và danh tính workload có nhu cầu khác nhau.
+Identities configuring replication, identities performing role transitions, and workload identities have different needs.
 
-Workload cần đọc secret không nên có quyền thay đổi topology. Người theo dõi sức khỏe không mặc định cần xem giá trị secret. Người phê duyệt failover không nhất thiết phải giữ vật liệu khóa phục hồi.
+A workload needing to read secrets should not have permission to alter topology. A health monitor does not by default need to view secret values. A failover approver does not necessarily hold recovery key material.
 
-Nếu hệ thống hỗ trợ JIT/JEA, có thể chỉ cấp quyền vận hành nhạy cảm trong cửa sổ đã duyệt và giới hạn tới thao tác cần thiết. Cơ chế cấp quyền này cũng phải có phương án khi IdP hoặc kênh quản trị thông thường mất.
+If the system supports JIT/JEA, sensitive operational privileges can be granted only within an approved window and scoped to required actions. This granting mechanism must also have a plan when the IdP or normal management channel fails.
 
-### 15.2. Vật liệu khôi phục và khóa
+### 15.2. Recovery Material and Keys
 
-Cần biết cluster dự phòng mở vault bằng cơ chế nào, phụ thuộc vào tài nguyên khóa nào và ai có quyền sử dụng chúng.
+It is necessary to know by which mechanism the standby cluster unseals the vault, which key resources it depends on, and who has permission to use them.
 
-Không coi recovery key, unseal key, credential KMS và token thao tác DR là những thứ có thể thay thế cho nhau. Tên gọi và chức năng cụ thể phụ thuộc sản phẩm/cấu hình. Runbook phải chỉ rõ loại vật liệu cần thiết và cách lưu giữ được kiểm soát.
+Do not treat recovery keys, unseal keys, KMS credentials, and DR operation tokens as interchangeable. Exact names and functions depend on product/configuration. The runbook must specify required material types and controlled storage practices.
 
-Diễn tập phải kiểm chứng khả năng sử dụng cơ chế phục hồi, không chỉ kiểm kê rằng “có một phong bì” hoặc “có secret chứa khóa”. Nếu vật liệu phục hồi chỉ lấy được từ chính vault đang hỏng, chuỗi phục hồi có thể bị vòng lặp.
+Drills must verify usability of the recovery mechanism, not merely inventory that "an envelope exists" or "a secret contains keys." If recovery material can only be retrieved from the failed vault itself, the recovery chain may suffer a circular dependency.
 
-### 15.3. Audit độc lập với sự tồn tại của nguồn
+### 15.3. Audit Independent of Source Survival
 
-Lưu thông tin quyết định, thay đổi vai trò, người thực hiện và kết quả kiểm chứng tại nơi có thể truy xuất khi nguồn không còn.
+Store decision details, role transitions, operators, and verification results where they remain retrievable when the source is gone.
 
-Nên có đủ định danh để liên kết sự kiện giữa cluster, PAM gateway, bộ điều phối rotation và hệ thống đích. Đồng bộ thời gian giúp phân tích nhưng không thay thế các operation ID hoặc request ID.
+Sufficient identifiers should exist to correlate events across clusters, PAM gateways, rotation coordinators, and target systems. Time synchronization aids analysis, but does not replace operation IDs or request IDs.
 
-Bằng chứng không cần chứa secret. Các trường như account ID, policy version, cluster ID, thời gian, thao tác, kết quả và tham chiếu phê duyệt thường phù hợp hơn việc chụp màn hình mật khẩu.
+Evidence does not need to contain secrets. Fields such as account ID, policy version, cluster ID, timestamp, operation, outcome, and approval reference are usually more appropriate than password screenshots.
 
-## 16. Bài thực hành: chứng minh khả năng phục hồi
+## 16. Lab Exercise: Proving Recoverability
 
-Bài thực hành dùng môi trường cô lập, tài khoản thử nghiệm và cơ chế replication được sản phẩm hỗ trợ. Không sử dụng credential production.
+The exercise uses an isolated environment, test accounts, and product-supported replication mechanisms. Do not use production credentials.
 
-### 16.1. Chuẩn bị
+### 16.1. Preparation
 
-Chuẩn bị hai cluster hoặc hai vai trò theo mô hình được cấp phép/hỗ trợ, một hệ thống đích thử nghiệm, tài khoản đọc secret hợp lệ và một danh tính không có quyền đọc secret đó.
+Prepare two clusters or two roles under a licensed/supported model, a test target system, an authorized secret-reading account, and an identity without permission to read that secret.
 
-Tạo các đối tượng thử nghiệm:
+Create test objects:
 
-- Một secret giả với version ID.
-- Một policy cho phép danh tính A đọc secret.
-- Một danh tính B bị từ chối đọc.
-- Một tài khoản đích có thể kiểm chứng credential bằng thao tác tối thiểu.
-- Một canary có mã thay đổi và thời gian ghi nhận.
-- Nơi thu nhận audit của cả hai phía.
+- A dummy secret with a version ID.
+- A policy allowing identity A to read the secret.
+- An identity B denied read access.
+- A target account whose credential can be verified with a minimal operation.
+- A canary with a changing code and recorded timestamp.
+- An audit collection destination for both sides.
 
-Chốt mục tiêu RPO/RTO giả định trước khi bắt đầu. Ghi rõ những phần dữ liệu nào có hoặc không thuộc cơ chế replication đang thử.
+Lock in hypothetical RPO/RTO targets before starting. Document which data parts are or are not covered by the replication mechanism under test.
 
-### 16.2. Thử lỗi một node
+### 16.2. Single-Node Failure Test
 
-Dừng có kiểm soát một node trong cluster phục vụ theo quy trình phòng lab. Kiểm tra cluster còn khả năng đáp ứng hay không và thời gian gián đoạn thực tế.
+Perform a controlled stop of one node in the serving cluster per lab procedure. Verify whether the cluster remains responsive and measure actual interruption duration.
 
-Mục tiêu là phân biệt failover node trong cluster với DR giữa cluster. Không promote cluster dự phòng chỉ vì một node đã được HA nội bộ xử lý.
+The goal is distinguishing intra-cluster node failover from inter-cluster DR. Do not promote the standby cluster merely because a single node was already handled by internal HA.
 
-### 16.3. Thử gián đoạn liên kết replication
+### 16.3. Replication Link Interruption Test
 
-Ngắt có kiểm soát liên kết giữa hai phía nhưng giữ khả năng quan sát.
+Perform a controlled break of the link between both sides while keeping observability intact.
 
-Ghi một thay đổi canary tại nguồn nếu mô hình cho phép; quan sát backlog, cảnh báo và hành vi của replica. Kiểm tra luồng nào tiếp tục được phục vụ và luồng nào phụ thuộc nguồn.
+Write a canary change at the source if the model permits; observe backlog, alerts, and replica behavior. Check which flows continue serving and which depend on the source.
 
-Không promote chỉ để thử “xem có được không” khi chưa cô lập quyền ghi của nguồn theo thiết kế.
+Do not promote just to test "if it works" without isolating source write authority per design.
 
-### 16.4. Thử chuyển có kế hoạch
+### 16.4. Planned Switchover Test
 
-Khôi phục liên kết, đợi tiến triển và xác minh mốc dữ liệu. Thực hiện quy trình chuyển có kế hoạch đã nêu ở trên.
+Restore the link, wait for progress, and verify data markers. Execute the planned switchover procedure outlined above.
 
-Sau chuyển, thực hiện các kiểm chứng:
+After switching, perform these verifications:
 
-| Phép kiểm | Kết quả mong đợi |
+| Check | Expected Result |
 | --- | --- |
-| Danh tính A lấy secret | Thành công theo policy |
-| Danh tính B lấy secret | Bị từ chối |
-| Workload thử nghiệm dùng credential | Kết nối được với hệ thống đích |
-| Thao tác thay đổi thử nghiệm | Chỉ bên có thẩm quyền thực hiện |
-| Audit của thao tác thành công và bị từ chối | Truy xuất được tại kho bằng chứng |
-| Client còn kết nối/cache cũ | Hành vi được ghi nhận và xử lý theo thiết kế |
-| Rotation thử nghiệm sau khi mở lại | Hoàn tất một lần, credential khớp đích |
+| Identity A reads secret | Succeeds per policy |
+| Identity B reads secret | Denied |
+| Test workload uses credential | Connects to target system |
+| Test modification operation | Executed only by authoritative side |
+| Audit of permitted and denied ops | Retrievable at evidence store |
+| Client with stale connection/cache | Behavior recorded and handled per design |
+| Test rotation after re-enabling | Completes once, credential matches target |
 
-### 16.5. Thử tình huống lệch credential
+### 16.5. Credential Skew Scenario Test
 
-Trong phòng lab, tạo một cửa sổ replication bị gián đoạn và thực hiện rotation trên tài khoản thử nghiệm theo kịch bản được kiểm soát. Mục tiêu là tạo được trạng thái “đích đã đổi nhưng replica chưa biết” nếu sản phẩm/mô hình cho phép.
+In the lab, create a replication outage window and perform a rotation on a test account under a controlled scenario. The goal is creating the state "target changed but replica unaware" if the product/model allows.
 
-Thực hiện failover theo runbook rồi chứng minh vì sao API đọc secret thành công chưa đủ. Dùng quy trình reconciliation của sản phẩm để đưa tài khoản về trạng thái khớp.
+Execute failover per runbook, then demonstrate why a successful secret-read API call is insufficient. Use the product's reconciliation workflow to bring the account back into alignment.
 
-Nếu môi trường không cho tái hiện an toàn, thực hiện tabletop bằng bảng trạng thái W1/W2, quyền của từng phía và bằng chứng cần thu. Không phá cơ chế storage để ép tạo lỗi.
+If the environment does not allow safe reproduction, conduct a tabletop exercise using W1/W2 state tables, permissions of each side, and required evidence. Do not corrupt storage mechanisms to force errors.
 
-### 16.6. Hồ sơ kết quả
+### 16.6. Result Record
 
-Báo cáo nên ghi:
+The report should record:
 
-- Topology, vai trò, phiên bản và phạm vi tính năng được thử.
-- Mốc thời gian phát hiện, quyết định, cô lập, chuyển vai trò và phục hồi luồng nghiệp vụ.
-- Mốc dữ liệu đã xác minh, thay đổi có thể mất và cách kết luận RPO thực đo.
-- Kết quả cho phép/từ chối truy cập, credential consistency và audit.
-- Những bước thủ công, phụ thuộc hoặc quyền còn gây chậm.
-- Cách failback và trạng thái cuối cùng của hai phía.
+- Topology, roles, versions, and feature scope tested.
+- Timestamps for detection, decision, isolation, role transition, and business flow recovery.
+- Verified data markers, potentially lost changes, and how measured RPO was concluded.
+- Allow/deny access results, credential consistency, and audit results.
+- Manual steps, dependencies, or permissions still causing delays.
+- Failback approach and final state of both sides.
 
-Chỉ kết luận đạt khi phép đo thực tế đáp ứng mục tiêu đã đặt. Một lần diễn tập thành công cũng không chứng minh mọi kiểu sự cố đều đã được bao phủ.
+Conclude pass only when actual measurements meet stated targets. A single successful drill also does not prove every incident type is covered.
 
-## 17. Các hiểu nhầm cần tránh
+## 17. Misconceptions to Avoid
 
-| Hiểu nhầm | Cách đánh giá đúng |
+| Misconception | Correct Assessment |
 | --- | --- |
-| Nhiều node nghĩa là đã có DR | Kiểm tra failure domain và khả năng mất cả cluster |
-| Replica kết nối nghĩa là dữ liệu luôn mới | Kiểm tra tiến triển áp dụng và mốc nghiệp vụ |
-| Replication thay cho backup | Giữ khả năng phục hồi về thời điểm trước thay đổi sai |
-| Hai bên có secret giống nhau thì cùng rotation được | Bảo đảm một bên có thẩm quyền cho từng tài khoản |
-| Promote thành công nghĩa là PAM phục hồi | Kiểm chứng client, IdP, đích quản lý và audit |
-| Chuyển DNS đã cô lập nguồn cũ | Kiểm tra mọi đường ghi, kể cả job nền và connector |
-| Mọi secondary đều giữ token/lease như nhau | Đọc contract của đúng loại replication và loại dữ liệu |
-| Failback chỉ là quay lại địa chỉ cũ | Đồng bộ từ nguồn hiện có thẩm quyền rồi chuyển có kế hoạch |
-| Backup được chép sang B nên chắc chắn phục hồi được | Thử mở, giải mã và khôi phục trong điều kiện dự kiến |
-| Audit nằm trong vault nên không cần kiểm tra riêng | Xác minh toàn bộ đường ghi, lưu trữ và truy xuất bằng chứng |
+| Multiple nodes mean DR is covered | Check fault domains and risk of losing the entire cluster |
+| Replica connected means data is always fresh | Check apply progress and business markers |
+| Replication replaces backups | Preserve ability to restore to before bad changes |
+| Both sides have identical secrets so both can rotate | Ensure a single authoritative side per account |
+| Successful promote means PAM has recovered | Verify clients, IdP, managed targets, and audit |
+| Switching DNS isolated the old source | Check all write paths, including background jobs and connectors |
+| All secondaries retain tokens/leases identically | Read the contract for the exact replication type and data type |
+| Failback is just pointing back to the old address | Sync from the currently authoritative source, then switch over cleanly |
+| Backup copied to B guarantees recoverability | Test opening, decrypting, and restoring under expected conditions |
+| Audit sits inside vault so no separate check needed | Verify the entire write, storage, and evidence retrieval pipeline |
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-**Vì sao sao chép thành công secret vẫn chưa bảo đảm một ứng dụng đăng nhập được?**
+**Why does successfully replicating a secret still not guarantee an application can log in?**
 
-Vì credential trên hệ thống đích có thể đã thay đổi khác với bản vault đang phục vụ; ứng dụng cũng có thể gặp lỗi xác thực, mạng hoặc quyền. Cần kiểm chứng luồng sử dụng credential tới đích, không chỉ API đọc secret.
+Because the credential on the target system may have changed away from what the vault serves; the application may also encounter authentication, network, or permission errors. The credential usage flow to the target must be verified, not just the secret-read API.
 
-**Một replica trễ có thể gây rủi ro gì ngoài việc trả mật khẩu cũ?**
+**What risks can a lagging replica introduce besides returning an old password?**
 
-Nó có thể chưa nhận thay đổi thu hồi quyền, cấu hình xác thực hoặc trạng thái quản lý vòng đời liên quan. Phải đánh giá theo loại dữ liệu và contract replication.
+It may not yet have received permission revocations, authentication configuration changes, or related lifecycle management states. Evaluation must be done by data type and replication contract.
 
-**Tại sao không tự động promote mỗi khi mất kết nối tới nguồn?**
+**Why not automatically promote whenever connectivity to the source is lost?**
 
-Mất liên lạc không chứng minh nguồn đã ngừng ghi. Nếu hai phía cùng thay đổi credential hay policy, bất nhất có thể làm gián đoạn hoặc mở sai quyền truy cập.
+Loss of communication does not prove the source stopped writing. If both sides change credentials or policies simultaneously, inconsistency can cause outages or grant erroneous access.
 
-**Bằng chứng nào giúp kết luận failover thành công?**
+**What evidence supports concluding failover succeeded?**
 
-Bên mới có thẩm quyền rõ ràng, dữ liệu được đánh giá theo RPO, luồng hợp lệ hoạt động, luồng sai quyền bị từ chối, credential khớp hệ thống đích và audit có thể truy xuất. Đồng thời phải xác nhận bên cũ không tiếp tục thực hiện các thao tác ghi gây xung đột.
+The new side has clear authority, data is evaluated against RPO, valid flows work, unauthorized flows are denied, credentials match target systems, and audit is retrievable. At the same time, confirm the old side does not continue performing conflicting writes.

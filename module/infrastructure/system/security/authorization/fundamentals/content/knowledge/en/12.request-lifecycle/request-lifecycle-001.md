@@ -1,18 +1,18 @@
-# Nhận request
+# Receiving a Request
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả **giai đoạn nhận request** trong vòng đời xử lý phân quyền: từ biên mạng tới khi server có yêu cầu chuẩn hóa đủ điều kiện để đánh giá authorization.
-2. Phân biệt **xác thực (authentication)**, **kiểm tra đầu vào**, **xác định action/resource/tenant** và **quyết định cấp quyền (authorization)**; không coi request đã được tiếp nhận là đã được phép thực hiện.
-3. Xác định **ranh giới tin cậy** của URL, header, cookie, body, JWT, proxy, queue và service-to-service call.
-4. Chuẩn bị tập dữ liệu `subject – action – resource – context` đáng tin cho PEP/PDP, kể cả RBAC, ABAC, quyền cấp đối tượng và tenant.
-5. Triển khai ví dụ nhận HTTP request phía server, xử lý lỗi an toàn, logging/correlation, kiểm thử những cách bỏ qua phân quyền như BOLA/IDOR, đổi tenant hoặc giả mạo quyền.
+1. Describe the **request reception stage** in the authorization lifecycle: from the network edge until the server has a normalized request ready for authorization evaluation.
+2. Distinguish **authentication**, **input validation**, **identifying action/resource/tenant**, and **authorization decision-making**; never treat an accepted request as an authorized one.
+3. Identify **trust boundaries** across URLs, headers, cookies, request bodies, JWTs, proxies, queues, and service-to-service calls.
+4. Prepare a trustworthy `subject – action – resource – context` dataset for the PEP/PDP, covering RBAC, ABAC, object-level permissions, and tenants.
+5. Implement a server-side HTTP request reception example with safe error handling, logging/correlation, and testing against authorization bypasses such as BOLA/IDOR, tenant switching, or permission spoofing.
 
-## 1. “Nhận request” là bước nào trong request lifecycle?
+## 1. Where Does "Receiving a Request" Fit in the Request Lifecycle?
 
-Một client gửi yêu cầu đến server để thực hiện hành động nghiệp vụ, ví dụ:
+A client sends a request to the server to perform a business action, for example:
 
 ```http
 PATCH /tenants/A/documents/D42 HTTP/1.1
@@ -20,148 +20,148 @@ Authorization: Bearer <access-token>
 Content-Type: application/json
 X-Request-ID: client-provided-trace
 
-{"title":"Tài liệu mới","role":"admin","tenantId":"B"}
+{"title":"New Document","role":"admin","tenantId":"B"}
 ```
 
-Đây chỉ là **thông tin bên ngoài hệ thống đưa vào**. Ngay cả khi request có access token, URL trông hợp lệ và body đủ trường, server **chưa thể kết luận** client có quyền sửa tài liệu D42.
+This is merely **untrusted external input**. Even if the request carries an access token, a well-formed URL, and all expected body fields, the server **cannot yet conclude** that the client is authorized to modify document D42.
 
-Giai đoạn **nhận request** gồm những công việc ban đầu như tiếp nhận qua ingress, xác định route/action nghiệp vụ, giới hạn và phân tích đầu vào, xác thực chủ thể khi endpoint yêu cầu, tạo mã tương quan và xác định các dữ kiện cần truy vấn ở server. Sau đó hệ thống mới có thể đánh giá và cưỡng chế quyền cho **tài nguyên thật**. Thứ tự chi tiết tùy framework: một số giới hạn kích thước hoặc kiểm tra HTTP được thực hiện trước xác thực, còn một số validation body chỉ cần thiết sau đó.
+The **request reception** stage covers initial tasks such as ingress acceptance, determining the route/business action, limiting and parsing input, authenticating the subject when required by the endpoint, generating a correlation ID, and identifying the facts that must be queried on the server. Only then can the system evaluate and enforce permissions on the **actual resource**. The exact order depends on the framework: some size limits or HTTP checks run before authentication, while some body validations are only needed afterward.
 
 ```mermaid
 flowchart TD
-    A[Client / service gửi request] --> B[Ingress / gateway tiếp nhận kết nối]
-    B --> C[Giới hạn request, route, request ID]
-    C --> D[Authentication ở server]
-    D --> E{Danh tính hợp lệ?}
-    E -->|Không| X[401 / từ chối]
-    E -->|Có| F[Parse và validate tham số nghiệp vụ]
-    F --> G[Chuẩn hóa action, tenant và resource ID]
-    G --> H[Nạp membership, resource, ACL và context đáng tin]
-    H --> I[PEP yêu cầu PDP đánh giá]
-    I --> J{Quyết định cuối PERMIT?}
-    J -->|Không| Y[Không thực thi, audit]
-    J -->|Có| K[Thực thi với guard tại thời điểm đọc/ghi]
-    K --> L[Response và audit outcome]
+    A[Client / service sends request] --> B[Ingress / gateway accepts connection]
+    B --> C[Request limits, routing, request ID]
+    C --> D[Server-side authentication]
+    D --> E{Valid identity?}
+    E -->|No| X[401 / reject]
+    E -->|Yes| F[Parse and validate business parameters]
+    F --> G[Normalize action, tenant, and resource ID]
+    G --> H[Load membership, resource, ACL, and trusted context]
+    H --> I[PEP requests PDP evaluation]
+    I --> J{Final decision PERMIT?}
+    J -->|No| Y[Do not execute, audit]
+    J -->|Yes| K[Execute with read/write-time guards]
+    K --> L[Response and outcome audit]
 ```
 
-**Ranh giới học tập của bài:** Trọng tâm là làm sao chuyển một request bên ngoài thành **dữ kiện an toàn** trước khi cho phép xử lý. Các bước đánh giá policy, ghi database và trả response được giới thiệu để thấy mối liên hệ, không phải để giả định bước nhận request tự quyết định mọi quyền.
+**Lesson scope:** The focus is on turning an external request into **safe, verified facts** before allowing processing. Policy evaluation, database writes, and response generation are introduced to show how the stages connect, not to suggest that the reception step decides all permissions on its own.
 
-## 2. Authentication khác authorization ngay từ đầu
+## 2. Authentication Differs from Authorization from the Start
 
-Trong một request, cần trả lời hai nhóm câu hỏi độc lập:
+Within a single request, two independent groups of questions must be answered:
 
-| Câu hỏi | Ví dụ | Vai trò |
+| Question | Example | Role |
 | --- | --- | --- |
-| **Ai đang gửi?** | Token hợp lệ thuộc `user:lan`? | Authentication |
-| **Yêu cầu muốn làm gì?** | `document:update` hay `document:share`? | Route và ánh xạ action |
-| **Muốn tác động đến đâu?** | D42 thực sự ở tenant A hay B? | Truy vấn và kiểm chứng tài nguyên |
-| **Được phép làm không?** | Lan có role, ACL, context phù hợp không? | Authorization |
-| **Có thực hiện an toàn được không?** | D42 chưa khóa và quyền còn hiệu lực lúc ghi? | Enforcement/transaction |
+| **Who is sending this?** | Does a valid token belong to `user:lan`? | Authentication |
+| **What does the request want to do?** | `document:update` or `document:share`? | Routing and action mapping |
+| **What does it want to affect?** | Is D42 actually in tenant A or B? | Resource lookup and verification |
+| **Is it allowed?** | Does Lan have the right role, ACL, and context? | Authorization |
+| **Can it be executed safely?** | Is D42 unlocked and is the permission still valid at write time? | Enforcement/transaction |
 
-Authentication thành công **không** ngụ ý authorization thành công. Một token hợp lệ của Lan có thể dùng để đọc D42, nhưng không để xóa D42; token của admin tenant A không tự cấp quyền trên tài liệu tenant B.
+Successful authentication does **not** imply successful authorization. A valid token belonging to Lan may allow reading D42, but not deleting D42; an admin token for tenant A does not automatically grant permissions on documents in tenant B.
 
-Trong một hệ thống nhiều tenant, cùng một user có thể là `editor` tại A và `viewer` tại B. Do đó, sau xác thực server cần lấy **role/membership tại tenant của tài nguyên**, thay vì hỏi “user có role editor ở đâu đó không?”.
+In a multi-tenant system, the same user may be an `editor` in tenant A and a `viewer` in tenant B. Therefore, after authentication, the server must retrieve the **role/membership in the resource's tenant**, rather than asking "does the user have the editor role somewhere?"
 
-**Điểm dễ nhầm:** Xác thực service với mTLS hoặc workload token chỉ nhận diện service gọi API. Service vẫn cần policy riêng theo action và resource; “đến từ mạng nội bộ” không có nghĩa được phép sửa mọi dữ liệu.
+**Common pitfall:** Authenticating a service with mTLS or a workload token only identifies the calling service. The service still needs its own per-action and per-resource policy; "coming from the internal network" does not mean it is allowed to modify all data.
 
-## 3. Ranh giới tin cậy ở đầu request
+## 3. Trust Boundaries at the Start of a Request
 
-Một request có nhiều nguồn thông tin; không phải nguồn nào cũng đủ tin cậy để cấp quyền:
+A request carries many sources of information; not all of them are trustworthy enough to grant permissions:
 
-| Nguồn | Client có thể kiểm soát? | Cách dùng an toàn |
+| Source | Can client control it? | Safe usage |
 | --- | --- | --- |
-| Path `/tenants/A/.../D42` | Có | Chỉ là **lựa chọn đích**; đối chiếu với membership và resource từ DB |
-| Query string, body JSON | Có | Parse/validate như input; không tin `isAdmin`, `ownerId`, `permissions` từ body |
-| HTTP method | Có thể chọn request method | Server ánh xạ tới **action nghiệp vụ cố định** của route/handler |
-| Access token | Client có thể gửi, sao chép hoặc thay token | Chỉ tin claim sau xác minh chữ ký/issuer/audience/thời hạn và yêu cầu phiên |
-| Cookie phiên | Browser tự đính kèm, có thể bị tấn công ở tầng web | Session lookup/verification và kiểm soát CSRF khi cần |
-| `X-Forwarded-For`, `Forwarded` | Có thể bị tự khai nếu ingress không chặn | Chỉ dùng khi proxy được tin, header đã được chuẩn hóa an toàn |
-| `X-User-ID`, `X-Role` | Có thể tự giả nếu client đi thẳng tới backend | Chỉ tin khi một gateway đã xác thực, tách đường kết nối và chống giả mạo header |
-| Role, group, ACL | Không nên lấy từ client | Nạp từ nguồn quản lý quyền có thẩm quyền, xét độ mới và tenant |
-| Resource owner/status/tenant | Client có thể đoán nhưng không xác nhận được | Nạp tài nguyên thật ở server và áp giới hạn tenant |
-| Dấu thời gian request | Client có thể sửa | Dùng đồng hồ server cho ngữ cảnh bảo mật |
-| Message queue payload | Producer có thể điền/giả mạo nếu pipeline yếu | Kiểm tra service principal, bản ghi job và scope phía server |
+| Path `/tenants/A/.../D42` | Yes | Only a **target selection**; verify against membership and resource from DB |
+| Query string, JSON body | Yes | Parse/validate as input; do not trust `isAdmin`, `ownerId`, `permissions` from body |
+| HTTP method | Client can choose request method | Server maps it to a **fixed business action** of the route/handler |
+| Access token | Client can send, copy, or swap tokens | Trust claims only after verifying signature/issuer/audience/expiry and session requirements |
+| Session cookie | Browser attaches automatically, vulnerable to web-layer attacks | Session lookup/verification and CSRF controls where needed |
+| `X-Forwarded-For`, `Forwarded` | Can be self-asserted if ingress does not strip/block | Use only when proxy is trusted and headers are safely normalized |
+| `X-User-ID`, `X-Role` | Can be forged if client reaches backend directly | Trust only when an authenticated gateway isolates connections and prevents header spoofing |
+| Role, group, ACL | Should not come from client | Load from an authoritative permission store, accounting for freshness and tenant |
+| Resource owner/status/tenant | Client can guess but cannot attest | Load the real resource on the server and enforce tenant boundaries |
+| Request timestamp | Client can forge | Use server clock for security context |
+| Message queue payload | Producer can populate/forge if pipeline is weak | Verify service principal, job record, and scope on the server |
 
-Khi dùng API gateway, **ranh giới tin cậy phải được triển khai**, không chỉ được ghi trong sơ đồ. Ví dụ, ứng dụng chỉ được tin header danh tính do gateway phát hành khi client bên ngoài không thể tự chèn header tương tự, đường từ gateway đến app có xác thực/phân đoạn phù hợp và app không có đường truy cập công khai bỏ qua gateway.
+When using an API gateway, **trust boundaries must be enforced in implementation**, not just drawn on a diagram. For example, an application may trust gateway-issued identity headers only if external clients cannot inject those headers themselves, the path from gateway to app is properly authenticated/segmented, and the app has no public path bypassing the gateway.
 
-Một nguyên tắc hữu ích: **“Dữ liệu đầu vào dùng để mô tả yêu cầu; bằng chứng từ nguồn đáng tin mới được dùng để cấp quyền.”**
+A useful principle: **"Input data describes what is requested; only evidence from trusted sources may grant permissions."**
 
-## 4. Các bước tiếp nhận: từ đường truyền đến route
+## 4. Reception Steps: From Wire to Route
 
-### 4.1. Kiểm soát yêu cầu tại ingress
+### 4.1. Request Controls at Ingress
 
-Lớp gateway/ingress thường xử lý TLS, giới hạn kích thước, timeout, giới hạn tốc độ, chuẩn HTTP và định tuyến. Những lớp này giúp giảm tấn công tài nguyên và lỗi parsing, nhưng **không thay thế authorization cấp đối tượng**.
+The gateway/ingress layer typically handles TLS, size limits, timeouts, rate limiting, HTTP compliance, and routing. These layers mitigate resource exhaustion and parsing bugs, but **do not replace object-level authorization**.
 
-Với endpoint sửa tài liệu, cần giới hạn body tối đa, từ chối `Content-Type` không hỗ trợ, kiểm soát số lượng tham số và chuẩn hóa đường dẫn theo cách framework thống nhất. Nếu gateway và backend hiểu khác nhau về URL, method, header hoặc HTTP body, request có thể bị đánh giá theo một route nhưng thực thi theo route khác.
+For a document-editing endpoint, enforce maximum body size, reject unsupported `Content-Type` values, bound parameter counts, and normalize paths consistently with the framework. If the gateway and backend interpret URLs, methods, headers, or HTTP bodies differently, a request could be evaluated under one route and executed under another.
 
-**Giữ thống nhất cách parse giữa các lớp.** Không được có tình huống proxy coi hai đường dẫn là một, backend coi là hai; lớp đầu kiểm tra `GET` nhưng backend lại thực hiện action cập nhật; hoặc có hai header `Authorization` mâu thuẫn được các lớp xử lý khác nhau.
+**Keep parsing consistent across layers.** Never allow a proxy to treat two paths as identical while the backend treats them as distinct; the edge to inspect a `GET` while the backend executes an update action; or two conflicting `Authorization` headers to be handled differently across layers.
 
-### 4.2. Chọn route và định danh action nghiệp vụ
+### 4.2. Route Matching and Business Action Identification
 
-Nên ánh xạ action ở **server**, ví dụ:
+Actions should be mapped on the **server**, for example:
 
-| Route | Action thật | Resource đích |
+| Route | Real Action | Target Resource |
 | --- | --- | --- |
-| `GET /tenants/:t/documents/:id` | `document:read` | Tài liệu thật |
-| `PATCH /tenants/:t/documents/:id` | `document:update` | Tài liệu thật |
-| `POST /tenants/:t/documents/:id/share` | `document:share` | Tài liệu và tập quyền chia sẻ |
-| `POST /tenants/:t/projects/:p/documents` | `document:create` | Project chứa tài liệu mới |
-| `POST /tenants/:t/invoices/:id/approve` | `invoice:approve` | Hóa đơn và trạng thái nghiệp vụ |
+| `GET /tenants/:t/documents/:id` | `document:read` | Real document |
+| `PATCH /tenants/:t/documents/:id` | `document:update` | Real document |
+| `POST /tenants/:t/documents/:id/share` | `document:share` | Document and sharing permission set |
+| `POST /tenants/:t/projects/:p/documents` | `document:create` | Parent project holding the new document |
+| `POST /tenants/:t/invoices/:id/approve` | `invoice:approve` | Invoice and business state |
 
-**Không** lấy `action` do client gửi trong JSON để quyết định policy. Client có thể cố gửi `action=document:read` vào một endpoint thực sự gọi `update`. HTTP verb cũng không đủ để suy action: `POST` có thể là export, approve, tạo hoặc tìm kiếm; `PUT` đôi khi có nhánh tạo mới (upsert).
+Do **not** take an `action` supplied by the client in JSON to drive policy evaluation. A client might try sending `action=document:read` to an endpoint that actually performs `update`. HTTP verbs alone are also insufficient to infer actions: `POST` can mean export, approve, create, or search; `PUT` sometimes has an upsert/create branch.
 
-### 4.3. Phân tích và validate đầu vào
+### 4.3. Parsing and Validating Input
 
-Định nghĩa schema cho path, query và body; kiểm tra loại, độ dài, định dạng, giá trị enum và field không cho phép. Ví dụ endpoint đổi tiêu đề chỉ nên nhận `title`, không cho client cập nhật `tenantId`, `createdBy`, `ownerId`, `acl` hoặc `role` bằng cách gửi thêm JSON.
+Define schemas for path, query, and body; validate types, lengths, formats, enum values, and disallowed fields. For example, a title-update endpoint should accept only `title`, and must not let the client update `tenantId`, `createdBy`, `ownerId`, `acl`, or `role` by adding extra JSON fields.
 
-Input không hợp lệ thường dẫn đến `400`/`422` tùy giao thức. **Input hợp lệ chưa phải input được cấp quyền**: `documentId` đúng cú pháp không có nghĩa user được truy cập tài liệu đó.
+Invalid input typically results in `400`/`422` depending on the protocol. **Valid input is not authorized input**: a syntactically valid `documentId` does not mean the user may access that document.
 
-## 5. Xác thực chủ thể ở server
+## 5. Server-Side Subject Authentication
 
-Sau khi xác định route yêu cầu bảo vệ, server cần có một **identity đáng tin**. Một trong hai mô hình thường gặp:
+Once a route is identified as requiring protection, the server needs a **trusted identity**. One of two common models applies:
 
-- **Session cookie:** Server xác nhận phiên còn hoạt động, liên kết với user và các điều kiện phiên; áp CSRF protection cho request có rủi ro khi cookie được browser tự gửi.
-- **Bearer token/JWT:** Middleware xác minh chữ ký và thuật toán dự kiến, issuer, audience, `exp`/`nbf`, ràng buộc token và cách thu hồi phù hợp; chỉ sau đó mới lấy `subjectId`. Token bị sai `audience` không thể dùng trên API khác chỉ vì được ký hợp lệ.
+- **Session cookie:** The server verifies that the session is active, bound to the user, and satisfies session conditions; apply CSRF protection for risky requests when cookies are sent automatically by browsers.
+- **Bearer token/JWT:** Middleware verifies the signature and expected algorithm, issuer, audience, `exp`/`nbf`, token bindings, and applicable revocation checks; only then does it extract `subjectId`. A token with the wrong `audience` cannot be used on another API merely because it has a valid signature.
 
-Nếu endpoint được bảo vệ mà không có credentials hợp lệ, thường trả `401`. Nếu credentials hợp lệ nhưng thiếu quyền với tài nguyên, thường trả `403` hoặc `404` theo chính sách không tiết lộ sự tồn tại của tài nguyên.
+If a protected endpoint receives no valid credentials, it typically returns `401`. If credentials are valid but lack permission for the resource, it typically returns `403` or `404` according to resource-existence disclosure policies.
 
-**Phân biệt rõ ba thứ:**
+**Clearly distinguish three things:**
 
-1. **Verified identity:** `subjectId` xác định từ session/token hợp lệ.
-2. **Requested tenant:** tenant client đang nhắm tới, cần kiểm chứng.
-3. **Effective permissions:** các quyền hiệu lực ở **đúng tenant và tài nguyên**, lấy từ grant/role/ACL đáng tin và có độ mới phù hợp.
+1. **Verified identity:** `subjectId` established from a valid session/token.
+2. **Requested tenant:** the tenant the client is targeting, which must be verified.
+3. **Effective permissions:** active permissions in the **exact tenant and resource**, retrieved from authoritative grants/roles/ACLs with appropriate freshness.
 
-Không đưa danh sách role từ body, query hoặc header tự khai vào `verified identity`. Claim role có trong token đã ký cũng cần xét **tenant scope và độ mới sau thu hồi quyền**.
+Never merge role lists from the body, query, or self-asserted headers into `verified identity`. Even role claims inside a signed token must be checked for **tenant scope and freshness after permission revocation**.
 
-## 6. Chuyển URL thành tài nguyên thật
+## 6. Turning a URL into a Real Resource
 
-Ví dụ Lan gửi:
+Suppose Lan sends:
 
 ```text
 GET /tenants/A/documents/D42
 ```
 
-Các giá trị `A` và `D42` **chưa chứng minh** tài liệu D42 thuộc A, chưa chứng minh Lan có membership A, và chưa cho biết ACL. Server cần thực hiện truy vấn có ràng buộc:
+The values `A` and `D42` **do not prove** that document D42 belongs to A, do not prove Lan has membership in A, and say nothing about the ACL. The server must execute a constrained lookup:
 
 ```sql
--- Ví dụ nạp tài liệu trong phạm vi tenant đích.
+-- Example loading a document within the target tenant scope.
 SELECT id, tenant_id, owner_id, status, visibility, version
 FROM documents
 WHERE id = :document_id
   AND tenant_id = :requested_tenant_id;
 ```
 
-Nếu truy vấn không có kết quả, endpoint có thể trả `404` mà không tiết lộ tài liệu có tồn tại ở tenant khác hay không. Nếu có tài liệu thuộc A, server vẫn phải xác minh actor thuộc tenant A và được phép thực hiện `document:read` trên **D42 cụ thể**.
+If the query returns no rows, the endpoint can return `404` without disclosing whether the document exists in another tenant. If a document does exist in A, the server must still verify that the actor belongs to tenant A and is allowed to perform `document:read` on **D42 specifically**.
 
-**BOLA/IDOR:** User đổi `D42` thành `D43`. Nếu server chỉ xác thực rồi truy vấn `WHERE id = :id`, nó có thể trả tài liệu của người khác. Kiểm tra quyền cấp đối tượng phải dùng ID và thuộc tính của **bản ghi thật được trả về**, không chỉ role tổng quát hoặc một cờ “đã đăng nhập”.
+**BOLA/IDOR:** A user changes `D42` to `D43`. If the server only authenticates and then queries `WHERE id = :id`, it might return someone else's document. Object-level authorization must use the ID and attributes of the **actual returned record**, not just a coarse role or an "authenticated" flag.
 
-Với **create action**, đối tượng mới chưa có ID nên cần nạp **project/container cha** và kiểm tra `document:create` tại đó; không thể “kiểm tra owner của tài liệu chưa tồn tại” một cách máy móc.
+For a **create action**, the new object has no ID yet, so the server must load the **parent project/container** and check `document:create` there; it cannot mechanically "check the owner of a document that does not exist yet."
 
-## 7. Xây dựng tập facts cho authorization
+## 7. Building the Fact Set for Authorization
 
-PEP (Policy Enforcement Point) là nơi cưỡng chế quyền, thường ở API/controller/service. PDP (Policy Decision Point) đánh giá chính sách. PIP (Policy Information Point) cung cấp thông tin role, membership, ACL và thuộc tính resource; PAP (Policy Administration Point) quản trị policy.
+The PEP (Policy Enforcement Point) is where permissions are enforced, typically in the API/controller/service layer. The PDP (Policy Decision Point) evaluates policies. The PIP (Policy Information Point) supplies roles, memberships, ACLs, and resource attributes; the PAP (Policy Administration Point) manages policies.
 
-Một yêu cầu chuẩn hóa để đưa sang PDP có thể có:
+A normalized request passed to the PDP might look like:
 
 ```json
 {
@@ -186,23 +186,23 @@ Một yêu cầu chuẩn hóa để đưa sang PDP có thể có:
 }
 ```
 
-**Đây là mô tả dữ kiện bên trong server**, không phải mẫu body cho client tự gửi. Từng trường phải có nguồn đáng tin:
+**This is an internal server-side fact representation**, not a body template for clients to submit. Every field must come from a trusted source:
 
-| Trường | Ai thiết lập? | Mục đích |
+| Field | Who sets it? | Purpose |
 | --- | --- | --- |
-| `subject.id` | Authentication middleware | Principal thực |
-| `roleAtTenant`, group membership | PIP/DB quyền, theo đúng tenant | RBAC và grant hiệu lực |
-| `action` | Router/command handler | Tránh client đánh tráo hành động |
-| `resource.id/tenantId/ownerId/status` | DB nghiệp vụ | Quyền cấp đối tượng và ABAC |
-| `activeTenantId` | Client chọn đích, server đã đối chiếu | Giữ ranh giới tenant |
-| `requestId` | Server tạo hoặc chuẩn hóa dưới giới hạn | Log tương quan, không cấp quyền |
-| `authTime`/`mfaAt` nếu policy cần | Session/IdP được xác minh | Context đủ mới cho thao tác nhạy cảm |
+| `subject.id` | Authentication middleware | Real principal |
+| `roleAtTenant`, group membership | PIP/permission DB, scoped to exact tenant | RBAC and effective grants |
+| `action` | Router/command handler | Prevents client from swapping actions |
+| `resource.id/tenantId/ownerId/status` | Business DB | Object-level permissions and ABAC |
+| `activeTenantId` | Client selects target, server verifies | Preserves tenant boundary |
+| `requestId` | Server-generated or bounded-normalized | Log correlation, does not grant permission |
+| `authTime`/`mfaAt` if required by policy | Verified session/IdP | Sufficiently fresh context for sensitive operations |
 
-**Context thiếu hoặc không tin cậy:** Nếu MFA gần đây là bắt buộc mà không xác minh được `mfaAt`, PDP phải không cấp quyền. Nếu thiếu ACL do lỗi PIP, không tự đổi thành “public”. Những trạng thái như `INDETERMINATE` hay `NOT_APPLICABLE` **không phải `PERMIT`** ở biên PEP.
+**Missing or untrusted context:** If recent MFA is required and `mfaAt` cannot be verified, the PDP must not grant access. If an ACL is missing due to a PIP error, do not fall back to "public". States such as `INDETERMINATE` or `NOT_APPLICABLE` **are not `PERMIT`** at the PEP boundary.
 
-## 8. Luồng tổng thể với một request cụ thể
+## 8. End-to-End Flow with a Concrete Request
 
-Giả sử Lan là `editor` trong tenant A, sở hữu D42 và D42 đang `active`. Lan muốn đổi tiêu đề.
+Suppose Lan is an `editor` in tenant A, owns D42, and D42 is `active`. Lan wants to update the title.
 
 ```mermaid
 sequenceDiagram
@@ -214,7 +214,7 @@ sequenceDiagram
     participant PDP as Policy / PDP
     participant DB as Database
     C->>GW: PATCH /tenants/A/documents/D42
-    GW->>PEP: Forward request đã giới hạn kích thước
+    GW->>PEP: Forward size-limited request
     PEP->>PEP: Route = document:update, validate path/body
     PEP->>IdP: Verify credentials
     IdP-->>PEP: user:lan
@@ -222,22 +222,22 @@ sequenceDiagram
     PIP-->>PEP: role editor, owner Lan, status active
     PEP->>PDP: subject, document:update, D42, context
     PDP-->>PEP: PERMIT / DENY + reason, policy version
-    alt PERMIT cuối cùng
-        PEP->>DB: Update với tenant/version/status guards
-        DB-->>PEP: Commit hoặc conflict
-        PEP-->>C: 200 hoặc mã kết quả phù hợp
-    else Không có PERMIT
-        PEP-->>C: 403/404, không ghi
+    alt Final PERMIT
+        PEP->>DB: Update with tenant/version/status guards
+        DB-->>PEP: Commit or conflict
+        PEP-->>C: 200 or appropriate result code
+    else Not PERMIT
+        PEP-->>C: 403/404, no write
     end
 ```
 
-Nếu Lan đổi D42 thành một tài liệu tenant B, **ngay cả khi JWT vẫn hợp lệ**, truy vấn theo tenant A không được trả tài liệu đó. Nếu role của Lan bị thu hồi trước khi ghi, service phải đáp ứng **hợp đồng thu hồi quyền** bằng điều kiện transaction hoặc tái kiểm tra phù hợp.
+If Lan swaps D42 for a document in tenant B, **even with a valid JWT**, a query scoped to tenant A must not return that document. If Lan's role is revoked before the write, the service must satisfy its **permission revocation contract** using appropriate transaction conditions or re-checks.
 
-## 9. TypeScript: nhận request và tạo trusted request context
+## 9. TypeScript: Receiving a Request and Building Trusted Request Context
 
-Ví dụ dưới đây dùng kiểu TypeScript và **pseudocode cho API** để minh họa ranh giới trách nhiệm. Các hàm `verifyAccessToken`, `parse...`, `load...`, `authorizeDocument` và `updateWithAuthorizationGuards` phải được hiện thực; code không phải chương trình độc lập có thể copy chạy ngay.
+The example below uses TypeScript types and **API pseudocode** to illustrate responsibility boundaries. Functions such as `verifyAccessToken`, `parse...`, `load...`, `authorizeDocument`, and `updateWithAuthorizationGuards` must be implemented; the code is not a standalone runnable program.
 
-Trước tiên, định nghĩa đối tượng nội bộ sau bước nhận request:
+First, define the internal object produced after the request reception stage:
 
 ```ts
 type Role = "viewer" | "editor" | "admin";
@@ -259,11 +259,11 @@ type Document = {
 
 type TrustedRequestContext = {
   requestId: string;
-  identity: VerifiedIdentity;  // Chỉ từ authentication middleware.
-  action: Action;             // Chỉ từ router/handler.
-  targetTenantId: string;     // Đã đối chiếu membership + resource.
-  resource: Document;         // Từ DB, không từ body.
-  roleAtTenant: Role;         // Từ kho role/membership.
+  identity: VerifiedIdentity;  // Only from authentication middleware.
+  action: Action;             // Only from router/handler.
+  targetTenantId: string;     // Verified against membership + resource.
+  resource: Document;         // From DB, never from body.
+  roleAtTenant: Role;         // From role/membership store.
 };
 
 type Decision = {
@@ -272,7 +272,7 @@ type Decision = {
   policyVersion: string;
 };
 
-// Ví dụ PDP thuần, chỉ dùng facts đã được xác minh.
+// Pure PDP example using only verified facts.
 function authorizeDocument(
   facts: TrustedRequestContext
 ): Decision {
@@ -314,12 +314,12 @@ function authorizeDocument(
 }
 ```
 
-Hàm PDP này minh họa **RBAC** (`roleAtTenant`), **quyền cấp đối tượng** (`ownerId`), **ABAC** (`status/visibility`) và **tenant isolation**. Nó **không** thực hiện truy vấn DB, không nhận HTTP request thô và không được gọi với role/owner do client tự khai. Đầu vào phải đi qua **schema validation runtime** và các kiểm tra nguồn tin cậy; union type của TypeScript không tự bảo vệ JSON.
+This PDP function illustrates **RBAC** (`roleAtTenant`), **object-level permissions** (`ownerId`), **ABAC** (`status/visibility`), and **tenant isolation**. It does **not** perform DB queries, accept raw HTTP requests, or get called with self-asserted client roles/owners. Inputs must pass through **runtime schema validation** and trusted-source checks; TypeScript union types do not validate JSON at runtime.
 
-### 9.1. PEP ở endpoint
+### 9.1. PEP at the Endpoint
 
 ```ts
-// PSEUDOCODE: các helper/DB/query bên dưới là hợp đồng minh họa.
+// PSEUDOCODE: helpers/DB/queries below are illustrative contracts.
 async function patchDocumentHandler(request) {
   const requestId = createServerRequestId();
   const identity = await verifyAccessToken(request);
@@ -333,7 +333,7 @@ async function patchDocumentHandler(request) {
   if (!path.ok || !body.ok) return http(422);
   const { tenantId, documentId } = path.value;
 
-  // Action được buộc cố định ở handler, không phải từ body/header.
+  // Action is fixed in the handler, never taken from body/header.
   const action: Action = "document:update";
   const membership = await loadActiveMembership(
     identity.subjectId, tenantId
@@ -343,7 +343,7 @@ async function patchDocumentHandler(request) {
     return http(403);
   }
 
-  // Đọc resource thật, có tenant scope ngay tại query.
+  // Load real resource, scoped by tenant in the query itself.
   const document = await db.documents.findFirst({
     where: { id: documentId, tenantId },
   });
@@ -363,7 +363,7 @@ async function patchDocumentHandler(request) {
     decision = authorizeDocument(facts);
   } catch {
     auditPolicyFailure({ requestId, action, tenantId, documentId });
-    return http(503); // Fail closed: không thực hiện ghi.
+    return http(503); // Fail closed: do not write.
   }
 
   auditAuthorizationDecision({
@@ -372,8 +372,8 @@ async function patchDocumentHandler(request) {
   });
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Phần thực thi phải bảo vệ lại quyền và tiền điều kiện
-  // khi commit để tránh TOCTOU, mass assignment và ghi sai tenant.
+  // Execution must re-protect permissions and preconditions
+  // at commit time to prevent TOCTOU, mass assignment, and cross-tenant writes.
   return updateWithAuthorizationGuards({
     actorId: identity.subjectId,
     tenantId,
@@ -384,156 +384,156 @@ async function patchDocumentHandler(request) {
 }
 ```
 
-**Chú ý về ví dụ:** `parseTitlePatchStrict` chỉ chấp nhận trường tiêu đề hợp lệ và từ chối trường thừa như `role`, `acl`, `tenantId`, `ownerId`. `loadActiveMembership` phải xác minh trạng thái account/membership và role **đúng tenant**. `updateWithAuthorizationGuards` cần thực sự kiểm tra lại các bất biến tại điểm commit, không chỉ là một câu `UPDATE documents SET title=... WHERE id=...`.
+**Notes on the example:** `parseTitlePatchStrict` accepts only a valid title field and rejects extra fields such as `role`, `acl`, `tenantId`, and `ownerId`. `loadActiveMembership` must verify account/membership status and role in the **exact tenant**. `updateWithAuthorizationGuards` must actually re-verify invariants at commit time, rather than running a bare `UPDATE documents SET title=... WHERE id=...`.
 
-Một lỗ hổng nguy hiểm là kiểm tra quyền cho D42 nhưng sau đó dùng ID khác từ body khi ghi. Hợp đồng nội bộ cần giữ **một tài nguyên mục tiêu đã được xác minh** cho cùng action từ lúc chuẩn hóa đến lúc thực thi.
+A dangerous vulnerability is checking permissions for D42 and then using a different ID from the body when writing. The internal contract must preserve **a single verified target resource** for the same action from normalization through execution.
 
-## 10. Request context nên được tạo một lần và bảo vệ khỏi sửa đổi
+## 10. Request Context Should Be Constructed Once and Protected from Mutation
 
-Khi ứng dụng có nhiều middleware, có thể tạo một đối tượng `TrustedRequestContext` hoặc cấu trúc tương đương sau xác thực/tra cứu, rồi truyền nó vào service qua **một giao diện nội bộ có kiểm soát**. Các lớp downstream không nên tự ghép context mới từ JSON bên ngoài để “tiện triển khai”.
+When an application has multiple middlewares, it can construct a `TrustedRequestContext` object or equivalent structure after authentication/lookup and pass it into services through **a controlled internal interface**. Downstream layers should not assemble a new context from external JSON "for convenience."
 
-Một context tốt đáp ứng:
+A well-designed context satisfies:
 
-- **Nguồn rõ ràng:** identity từ auth middleware; action từ router; tenant/resource từ DB/PIP; thời gian từ server.
-- **Scope chính xác:** role gắn tenant, grant gắn resource và action, không dùng “user là admin ở đâu đó”.
-- **Độ mới được xác định:** token, membership, MFA, ACL có quy tắc TTL/thu hồi; không mặc định cache cũ luôn đúng.
-- **Tính toàn vẹn trong luồng:** không cho client hoặc middleware không đáng tin sửa `subjectId`/`role` sau khi xác minh.
-- **Truy vết được:** request ID, policy version và các mã lý do nội bộ liên kết với hành động thật.
+- **Clear provenance:** identity from auth middleware; action from router; tenant/resource from DB/PIP; time from server.
+- **Exact scope:** role bound to tenant, grant bound to resource and action—never "user is admin somewhere."
+- **Defined freshness:** tokens, memberships, MFA, and ACLs have TTL/revocation rules; never assume stale caches remain valid.
+- **In-flight integrity:** prevent clients or untrusted middleware from mutating `subjectId`/`role` after verification.
+- **Traceability:** request ID, policy version, and internal reason codes linked to actual actions.
 
-Không nhất thiết “đóng băng” mọi facts đến cuối request: trạng thái tài nguyên và quyền có thể thay đổi. Với thao tác đọc nhạy cảm hoặc ghi, phải chọn cơ chế kiểm tra lại dữ liệu phù hợp để không dùng quyết định cũ trái hợp đồng thu hồi.
+You do not necessarily "freeze" all facts until the end of the request: resource state and permissions can change. For sensitive reads or writes, choose an appropriate re-verification mechanism so stale decisions are not used in violation of revocation contracts.
 
-## 11. Request từ job nền, gRPC hoặc service khác
+## 11. Requests from Background Jobs, gRPC, or Other Services
 
-Không phải request nào cũng là HTTP từ browser. Worker tiêu thụ message broker cũng là **một điểm tiếp nhận lệnh** và cần nguyên tắc tương tự.
+Not every request is HTTP from a browser. A worker consuming from a message broker is also **a command reception point** and requires the same principles.
 
-| Đường vào | Danh tính nên xác thực | Dữ liệu không tự tin |
+| Entry path | Identity to authenticate | Untrusted data |
 | --- | --- | --- |
-| Browser → REST | Session/token của user, CSRF khi phù hợp | Body và header tự khai, path ID |
-| Mobile → REST | Token người dùng hợp lệ | Role/tenant/owner tự khai |
-| API → gRPC service | Service principal qua token/mTLS và (nếu có) delegation | `X-User-ID`/metadata không chứng thực |
-| Queue → background worker | Workload identity của worker + job record server | `actorId`, `tenantId`, `scope` trong message thô |
-| Cron / scheduled task | Service identity và policy vận hành | “Job nội bộ” không đồng nghĩa quyền global admin |
-| Webhook đối tác | Bằng chứng nguồn webhook phù hợp (signature/secret/mTLS...) | Chỉ IP, event body hoặc ID bên ngoài |
+| Browser → REST | User session/token, CSRF where applicable | Self-asserted body and headers, path IDs |
+| Mobile → REST | Valid user token | Self-asserted role/tenant/owner |
+| API → gRPC service | Service principal via token/mTLS and (if any) delegation | Unauthenticated `X-User-ID`/metadata |
+| Queue → background worker | Worker workload identity + server-side job record | `actorId`, `tenantId`, `scope` in raw message |
+| Cron / scheduled task | Service identity and operational policy | "Internal job" does not imply global admin privilege |
+| Partner webhook | Appropriate webhook source proof (signature/secret/mTLS...) | IP alone, event body, or external IDs |
 
-Với tác vụ **thay mặt người dùng** (on-behalf-of), service phải phân biệt **người khởi tạo** với **service đang thực thi**, kiểm tra scope/delegation, tenant và thời hạn của job. Không lấy đặc quyền của worker để tự động vượt phạm vi người dùng. Nếu quyền người dùng bị thu hồi trong khi job đang chờ, cần quy định và áp dụng thời điểm quyền còn hiệu lực.
+For **on-behalf-of** tasks, services must distinguish the **initiator** from the **executing service**, verifying scope/delegation, tenant, and job expiration. Never use worker privileges to automatically exceed the user's scope. If the user's permissions are revoked while a job is queued, define and enforce the effective permission point-in-time rule.
 
-## 12. Những lỗi phổ biến ngay khi tiếp nhận request
+## 12. Common Mistakes at Request Reception
 
-| Sai lầm | Hậu quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Cho phép request vì JWT có chữ ký hợp lệ | Authentication bị nhầm với authorization | Cần policy theo action, tenant và resource |
-| Dùng `role` từ JSON body | Giả mạo admin | Nạp role từ membership đã xác minh |
-| Tin `tenantId` trong URL là đúng | Truy cập xuyên tenant | So membership và resource tenant từ DB |
-| Chỉ kiểm tra `document:read` ở endpoint update | Vượt quyền sửa | Action phải ánh xạ từ handler thực |
-| Trả resource trước khi kiểm tra quyền | Lộ dữ liệu, BOLA/IDOR | PEP bảo vệ mọi đường đọc/ghi |
-| Truyền `X-Forwarded-For` tự khai vào policy mạng | Vượt điều kiện mạng nội bộ | Chỉ tin ingress/proxy được cấu hình và xác thực |
-| Body cho phép field ngoài schema | Mass assignment, đổi ACL/owner | Schema strict và danh sách trường có thể sửa |
-| Không giới hạn body/timeout | Tốn tài nguyên, tấn công từ chối dịch vụ | Giới hạn kích thước và ngân sách xử lý |
-| Cache `PERMIT` chỉ theo userId | Dùng quyền tài liệu A cho B hoặc action khác | Key theo subject, tenant, action, resource và phiên bản; xét TTL |
-| Không phân biệt role tenant A/B | Quyền chảy xuyên tổ chức | Membership có scope tenant, mặc định deny |
-| PIP lỗi nhưng code dùng giá trị mặc định admin | Fail-open | Chặn và ghi lỗi khi facts bắt buộc không tải được |
-| Gateway có PEP nhưng job nền gọi thẳng DB | Đường bypass chính sách | Enforcement ở service/command dùng chung |
-| Ghi trước rồi mới kiểm tra quyền | Side effect trái phép dù response `403` | Authorization trước hiệu ứng, guard khi commit |
+| Allowing a request because the JWT has a valid signature | Authentication confused with authorization | Require policy by action, tenant, and resource |
+| Using `role` from JSON body | Admin spoofing | Load role from verified membership |
+| Trusting `tenantId` in the URL as proof | Cross-tenant access | Cross-check membership and resource tenant from DB |
+| Checking only `document:read` on an update endpoint | Unauthorized modification | Map action from the real handler |
+| Returning resource before checking permissions | Data leak, BOLA/IDOR | PEP protects every read/write path |
+| Passing self-asserted `X-Forwarded-For` into network policy | Bypassing internal-network checks | Trust only configured and authenticated ingress/proxy |
+| Allowing un-schematized body fields | Mass assignment, changing ACL/owner | Strict schema and allowlist of editable fields |
+| No body size/timeout limits | Resource exhaustion, DoS | Enforce size limits and processing budgets |
+| Caching `PERMIT` keyed only by userId | Reusing document A permission for B or another action | Key by subject, tenant, action, resource, and version; enforce TTL |
+| Not separating tenant A/B roles | Permissions leak across organizations | Tenant-scoped membership, default deny |
+| PIP fails and code falls back to admin default | Fail-open | Block and log error when required facts fail to load |
+| Gateway has PEP but background job queries DB directly | Policy bypass path | Enforce in shared service/command layer |
+| Writing first and checking permissions afterward | Unauthorized side effects despite `403` response | Authorize before effects, guard at commit |
 
-Đặc biệt cần thận trọng với **request normalization**. Nếu gateway và backend hiểu URL, tên header, method override hoặc encoding theo hai cách khác nhau, chính sách có thể kiểm tra một action nhưng controller chạy action khác. Cấu hình parsing/routing nhất quán là một phần của bảo vệ ở biên.
+Take special care with **request normalization**. If the gateway and backend interpret URLs, header names, method overrides, or encoding differently, policy might inspect one action while the controller runs another. Consistent parsing/routing configuration is part of edge protection.
 
-## 13. Xử lý lỗi và HTTP status ngay từ đầu
+## 13. Early Error Handling and HTTP Status Codes
 
-Không nên dùng một mã trả lời duy nhất cho mọi lỗi. Các mã sau là cách phân loại **thường gặp**, cần điều chỉnh theo hợp đồng API:
+Avoid returning a single status code for every failure. The following codes are a **common** classification, to be adapted to the API contract:
 
-| Điều kiện | Trạng thái phù hợp | Ghi chú |
+| Condition | Appropriate status | Notes |
 | --- | --- | --- |
-| Body/path không hợp lệ | `400` hoặc `422` | Không xử lý dữ liệu sai schema |
-| Token/session thiếu hoặc không hợp lệ | `401` | Authentication chưa thành công |
-| Credentials hợp lệ nhưng thiếu quyền | `403` | Không có `PERMIT` |
-| Resource không tồn tại hoặc không lộ sự tồn tại ngoài scope | `404` | Giảm khả năng liệt kê tài nguyên khác tenant |
-| Payload vượt kích thước cho phép | `413` | Kiểm soát ngay tại ingress |
-| Rate limit vượt ngưỡng | `429` | Không thay thế authz |
-| Version/resource thay đổi khi ghi | `409` hoặc `412` | Conflict, cần tải lại và đánh giá phù hợp |
-| PIP/PDP/authn dependency không khả dụng | `503` hay lỗi dịch vụ thích hợp | Fail closed, không thực hiện hành động |
+| Invalid body/path | `400` or `422` | Do not process schema-invalid data |
+| Missing or invalid token/session | `401` | Authentication did not succeed |
+| Valid credentials but lacking permission | `403` | No `PERMIT` |
+| Resource does not exist or existence hidden outside scope | `404` | Reduces cross-tenant resource enumeration |
+| Payload exceeds allowed size | `413` | Enforced right at ingress |
+| Rate limit exceeded | `429` | Does not replace authz |
+| Version/resource changed before write | `409` or `412` | Conflict; must reload and re-evaluate appropriately |
+| PIP/PDP/authn dependency unavailable | `503` or appropriate service error | Fail closed, do not execute action |
 
-**Không tiết lộ thông tin nhạy cảm qua lỗi.** Client không cần biết tài liệu D42 có tồn tại ở tenant B hay tên role nội bộ nào bị thiếu. Reason chi tiết nên đưa vào audit được bảo vệ; response công khai chỉ cung cấp mức giải thích phù hợp.
+**Do not leak sensitive information through errors.** Clients do not need to know whether document D42 exists in tenant B or which internal role name is missing. Detailed reasons belong in protected audits; public responses should give only an appropriate level of explanation.
 
-**Không tự biến exception thành `PERMIT`.** Với engine trả `PERMIT`, `DENY`, `NOT_APPLICABLE` hoặc `INDETERMINATE`, PEP chỉ đi tiếp khi có **quyết định cuối `PERMIT` hợp lệ** và nghĩa vụ bắt buộc có thể thực hiện.
+**Never turn exceptions into `PERMIT`.** With engines returning `PERMIT`, `DENY`, `NOT_APPLICABLE`, or `INDETERMINATE`, the PEP proceeds only on a **valid final `PERMIT` decision** whose mandatory obligations can be fulfilled.
 
-## 14. Request ID, audit và độ tin cậy của log
+## 14. Request ID, Audit, and Log Trustworthiness
 
-Khi tiếp nhận request, server nên tạo hoặc chuẩn hóa **request ID**, gắn vào trace để liên kết gateway, PEP, PDP, DB và worker. Header request ID client cung cấp có thể hữu ích cho tương quan nhưng **không dùng làm bằng chứng danh tính hoặc quyền**; phải giới hạn độ dài, ký tự và tránh injection vào log.
+Upon receiving a request, the server should generate or normalize a **request ID** and attach it to traces linking gateway, PEP, PDP, DB, and workers. A client-supplied request ID header can help with correlation, **but must never be used as proof of identity or permission**; enforce length/character limits and prevent log injection.
 
-| Trường audit | Ví dụ | Dùng để làm gì |
+| Audit field | Example | Purpose |
 | --- | --- | --- |
-| `timestamp`, `requestId` | Thời điểm và ID tương quan | Điều tra một request qua các thành phần |
-| `subjectId`, `principalType` | `user:lan`, `user` | Ai đã xác thực |
-| `action` | `document:update` | Hành động nghiệp vụ được ánh xạ |
-| `tenantId`, `resourceId` | `A`, `D42` | Đích được yêu cầu và đã được kiểm chứng |
-| `decision`, `reason`, `policyVersion` | `DENY`, `NO_TENANT_MEMBERSHIP`, `v1` | Giải thích quyết định |
-| `executionOutcome` | `blocked`, `committed`, `conflict` | Phân biệt quyết định với kết quả thực thi |
-| `duration`, `sourceCategory` | Độ trễ, nguồn ingress | Quan sát sự cố hiệu năng và trust boundary |
+| `timestamp`, `requestId` | Timestamp and correlation ID | Trace one request across components |
+| `subjectId`, `principalType` | `user:lan`, `user` | Who was authenticated |
+| `action` | `document:update` | Mapped business action |
+| `tenantId`, `resourceId` | `A`, `D42` | Requested and verified target |
+| `decision`, `reason`, `policyVersion` | `DENY`, `NO_TENANT_MEMBERSHIP`, `v1` | Explain decision |
+| `executionOutcome` | `blocked`, `committed`, `conflict` | Distinguish decision from execution result |
+| `duration`, `sourceCategory` | Latency, ingress source | Observe performance issues and trust boundaries |
 
-Không lưu nguyên bearer token, session cookie, password, nội dung tài liệu/hóa đơn hoặc body đầy đủ vào log mặc định. Tránh đưa IP cá nhân và thông tin nhạy cảm vào log khi không cần; kiểm soát quyền truy cập và thời hạn lưu.
+Do not log raw bearer tokens, session cookies, passwords, document/invoice contents, or full bodies by default. Avoid logging personal IPs or sensitive data unnecessarily; control log access and retention.
 
-Request có thể bị từ chối trước khi xác thực: trong trường hợp đó **không suy ra actor** từ header tự khai để ghi `subjectId`; ghi trạng thái “unauthenticated” hoặc mã nguồn chưa xác thực.
+A request may be rejected before authentication: in that case, **do not infer an actor** from self-asserted headers to populate `subjectId`; log an "unauthenticated" state or unverified source code instead.
 
-## 15. Ma trận kiểm thử bước nhận request
+## 15. Request Reception Test Matrix
 
-Fixture: Lan đã xác thực, đang hoạt động, là `editor` tại tenant A, là owner D42; D42 thuộc A, `active`, `version=7`. Minh chỉ có role `viewer` tại A. D43 thuộc tenant B; mọi API sửa tài liệu yêu cầu `document:update`. Kỳ vọng bao gồm cả **quyết định** lẫn **không có side effect trái phép**.
+Fixture: Lan is authenticated, active, an `editor` in tenant A, and owner of D42; D42 belongs to A, is `active`, `version=7`. Minh has only the `viewer` role in A. D43 belongs to tenant B; all document-editing APIs require `document:update`. Expectations include both the **decision** and **no unauthorized side effects**.
 
-| Ca | Request hoặc điều kiện | Kỳ vọng |
+| Case | Request or condition | Expectation |
 | --- | --- | --- |
-| 1 | Lan `PATCH /tenants/A/documents/D42` với body `{"title":"Mới"}` | Được xét `document:update`; có thể commit nếu guard còn đúng |
-| 2 | Không gửi token tới route cần xác thực | `401`; không đọc/ghi tài liệu |
-| 3 | Token có chữ ký hợp lệ nhưng sai `audience` | `401`; không coi là phiên API hợp lệ |
-| 4 | Token hết hạn hoặc issuer không được tin | `401`; không tạo trusted identity |
-| 5 | Minh gửi PATCH D42 | `DENY`/`403`; không ghi |
-| 6 | Lan chỉ có role editor ở A nhưng PATCH D43 thuộc B | Không đọc/ghi D43; `404` hoặc từ chối an toàn |
-| 7 | Request chọn tenant B nhưng tài liệu D42 thuộc A | Không coi D42 thuộc B; `404`/chặn |
-| 8 | Body có `role:"admin"` | Từ chối field cấm hoặc bỏ qua theo schema đã định; không nâng quyền |
-| 9 | Body có `tenantId:"B", ownerId:"minh"` | Không cho sửa trường quyền/tenant; không ghi dữ liệu giả |
-| 10 | Client gửi `action:"document:read"` vào PATCH | Handler vẫn đánh giá `document:update`; không bị đánh tráo |
-| 11 | Body title không phải string hoặc vượt giới hạn | `400`/`422`; không thực thi |
-| 12 | Body quá lớn | `413` ở ingress/backend; không đi tiếp |
-| 13 | Header `X-Forwarded-For` giả IP doanh nghiệp | Không thay đổi context mạng nếu ingress không chứng thực |
-| 14 | Header `X-Role: admin` trực tiếp tới backend | Không tạo principal có role admin |
-| 15 | DB/PIP không nạp được membership | Không `PERMIT`; fail closed và log lỗi |
-| 16 | D42 chuyển `locked` trước commit | Guard ngăn ghi trái trạng thái |
-| 17 | Truy cập GraphQL/gRPC cùng action nhưng không qua REST controller | PEP của service vẫn bảo vệ |
-| 18 | Cache quyền từ D42 bị dùng cho D43 | Không dùng lại `PERMIT` không đúng resource/action |
-| 19 | Request ID do client gửi chứa xuống dòng/ký tự điều khiển | Từ chối/chuẩn hóa an toàn; không log injection |
-| 20 | Endpoint mới chưa có policy | `DENY`/`NOT_APPLICABLE` cuối; không cho qua mặc định |
+| 1 | Lan `PATCH /tenants/A/documents/D42` with body `{"title":"New"}` | Evaluated for `document:update`; can commit if guards still hold |
+| 2 | No token sent to route requiring authentication | `401`; no document read/write |
+| 3 | Validly signed token with wrong `audience` | `401`; not treated as a valid API session |
+| 4 | Expired token or untrusted issuer | `401`; no trusted identity created |
+| 5 | Minh sends PATCH D42 | `DENY`/`403`; no write |
+| 6 | Lan has editor role only in A but PATCHes D43 in B | No read/write on D43; `404` or safe denial |
+| 7 | Request selects tenant B but document D42 belongs to A | Do not treat D42 as belonging to B; `404`/block |
+| 8 | Body contains `role:"admin"` | Reject forbidden field or ignore per defined schema; no privilege escalation |
+| 9 | Body contains `tenantId:"B", ownerId:"minh"` | Disallow editing permission/tenant fields; no forged data written |
+| 10 | Client sends `action:"document:read"` in PATCH | Handler still evaluates `document:update`; not swapped |
+| 11 | Body title is not a string or exceeds limit | `400`/`422`; no execution |
+| 12 | Oversized body | `413` at ingress/backend; does not proceed |
+| 13 | `X-Forwarded-For` header spoofs corporate IP | Does not alter network context unless authenticated by ingress |
+| 14 | `X-Role: admin` header sent directly to backend | Does not create an admin principal |
+| 15 | DB/PIP fails to load membership | No `PERMIT`; fail closed and log error |
+| 16 | D42 becomes `locked` before commit | Guard blocks write violating state |
+| 17 | GraphQL/gRPC accesses same action bypassing REST controller | Service PEP still enforces protection |
+| 18 | Cached permission from D42 reused for D43 | Do not reuse `PERMIT` for wrong resource/action |
+| 19 | Client-supplied Request ID contains newlines/control characters | Reject/safely normalize; no log injection |
+| 20 | New endpoint without policy yet | Final `DENY`/`NOT_APPLICABLE`; do not allow by default |
 
-**Cách kiểm thử:**
+**How to test:**
 
-- **Unit test parser/route:** phân tích path/body/HTTP method, header trùng, kiểu sai, kích thước, ký tự không hợp lệ; kiểm chứng server luôn ánh xạ action đúng.
-- **Authentication test:** token sai chữ ký, issuer, audience, expiry, session revoke, service token sai mục đích; không sinh verified identity.
-- **Authorization test:** role theo tenant, resource ID thực, ACL/owner, trạng thái, context; chính sách phải mặc định từ chối khi không có `PERMIT`.
-- **Integration test API/DB:** gọi trực tiếp API với URL và body giả; kiểm tra không chỉ status code mà **DB không đổi, dữ liệu không lộ và audit đúng**.
-- **Concurrency test:** đổi ACL, membership, owner, trạng thái tài liệu trong lúc request chờ; hợp đồng thu hồi và transaction guard phải được đáp ứng.
-- **Các đường vào khác:** REST, GraphQL, worker, queue và API nội bộ không được có đường bỏ qua PEP.
+- **Parser/route unit tests:** test path/body/HTTP method parsing, duplicate headers, wrong types, sizes, invalid characters; verify server always maps the right action.
+- **Authentication tests:** bad signature, wrong issuer, wrong audience, expiry, revoked session, wrong-purpose service token; must not produce a verified identity.
+- **Authorization tests:** tenant-scoped roles, real resource IDs, ACL/owner, state, context; policies must default deny without `PERMIT`.
+- **API/DB integration tests:** call APIs directly with forged URLs and bodies; check not only status codes, but also **unchanged DB state, no data leakage, and accurate audits**.
+- **Concurrency tests:** change ACL, membership, owner, or document state while a request is pending; revocation contracts and transaction guards must hold.
+- **Other entry paths:** REST, GraphQL, workers, queues, and internal APIs must have no path bypassing the PEP.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercise
 
-Hệ thống có hai tenant `North` và `South`. An là `editor` của North, sở hữu tài liệu N1; Bình là `admin` của South nhưng không thuộc North. N1 đang `active` và không cho public sharing.
+A system has two tenants `North` and `South`. An is an `editor` of North and owns document N1; Binh is an `admin` of South and does not belong to North. N1 is `active` and does not allow public sharing.
 
-Hãy xác định dữ kiện đáng tin cần lấy và kết quả phù hợp:
+Determine the trusted facts to retrieve and the appropriate outcome:
 
-1. An gửi `PATCH /tenants/North/documents/N1`, body có `{"title":"Báo cáo"}`.
-2. Bình gửi PATCH N1, body có `{"role":"admin","tenantId":"North"}`.
-3. An gửi PATCH N1 nhưng đính kèm `X-User-ID: binh` và `X-Role: admin`.
-4. An đổi URL thành tài liệu S5 của South, nhưng vẫn gửi token North.
-5. API nhận yêu cầu tạo tài liệu trong project P1 chưa có document ID. Cần xác minh đích nào?
-6. Gateway đã kiểm tra token, nhưng một worker nhận job cập nhật tài liệu gọi thẳng database mà không đánh giá quyền. Điều gì cần thay đổi?
+1. An sends `PATCH /tenants/North/documents/N1` with body `{"title":"Report"}`.
+2. Binh sends PATCH N1 with body `{"role":"admin","tenantId":"North"}`.
+3. An sends PATCH N1 with headers `X-User-ID: binh` and `X-Role: admin`.
+4. An changes the URL to document S5 in South, while still sending a North token.
+5. The API receives a request to create a document in project P1 with no document ID yet. Which target must be verified?
+6. The gateway checked the token, yet a worker receiving a document-update job calls the database directly without evaluating permissions. What needs to change?
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Kết quả / dữ liệu cần dùng | Lý do |
+| Question | Outcome / data required | Reason |
 | --- | --- | --- |
-| 1 | Xác thực An; nạp membership North và N1 thật; đánh giá `document:update`; có thể `PERMIT` | Đúng actor, tenant, owner, trạng thái và action |
-| 2 | `DENY`; body bị từ chối hoặc loại trường cấm | Admin South không tạo quyền tại North |
-| 3 | Không dùng header tự khai để thay subject/role | Identity phải được xác minh ở biên tin cậy |
-| 4 | Không truy cập S5; `404`/`403` phù hợp | Token North không cấp quyền tài nguyên South |
-| 5 | Nạp **project P1 và tenant**, đánh giá `document:create` trên container | Tài liệu mới chưa tồn tại để có ACL riêng |
-| 6 | Thêm PEP ở service/worker và authorization cho đúng job, tenant, resource; guard khi ghi | Gateway không bảo vệ mọi đường thực thi |
+| 1 | Authenticate An; load North membership and real N1; evaluate `document:update`; can `PERMIT` | Valid actor, tenant, owner, state, and action |
+| 2 | `DENY`; body rejected or forbidden fields stripped | South admin grants no permissions in North |
+| 3 | Do not use self-asserted headers to override subject/role | Identity must be verified at the trust boundary |
+| 4 | No access to S5; appropriate `404`/`403` | North token grants no access to South resources |
+| 5 | Load **project P1 and tenant**, evaluate `document:create` on the container | New document does not exist yet to have its own ACL |
+| 6 | Add PEP in service/worker and authorize for the job, tenant, and resource; guard at write time | Gateway does not protect every execution path |
 
-## 17. Ghi nhớ
+## 17. Key Takeaway
 
-**Nhận request là lúc thiết lập ranh giới tin cậy, không phải lúc mặc định cấp quyền.** Server phải xác thực đúng actor, xác định action nghiệp vụ từ route thực, validate đầu vào, kiểm tra tenant và nạp resource/role/ACL từ nguồn đáng tin trước khi xây dựng `subject – action – resource – context` cho PDP. PEP chỉ được thực thi sau **quyết định cuối `PERMIT`**, không cho dữ liệu client tự khai như `role`, `ownerId`, `tenantId`, IP hoặc MFA vượt qua chính sách. Giới hạn request, logging, deny-by-default, kiểm thử BOLA/IDOR và bảo vệ các điều kiện khi commit là những lớp cần thiết để toàn bộ request lifecycle an toàn.
+**Request reception is where trust boundaries are established, not where access is granted by default.** The server must authenticate the real actor, determine the business action from the real route, validate input, verify the tenant, and load resources/roles/ACLs from trusted sources before building `subject – action – resource – context` for the PDP. The PEP may execute only after a **final `PERMIT` decision**, never allowing client-asserted fields like `role`, `ownerId`, `tenantId`, IP, or MFA to bypass policy. Request limits, logging, deny-by-default, BOLA/IDOR testing, and commit-time condition guards are the essential layers that keep the entire request lifecycle secure.

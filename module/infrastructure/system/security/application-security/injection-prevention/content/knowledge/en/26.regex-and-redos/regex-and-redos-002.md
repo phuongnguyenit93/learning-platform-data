@@ -1,175 +1,175 @@
-# User-controlled regex: kiểm soát biểu thức chính quy do người dùng quyết định
+# User-controlled regex: controlling regular expressions supplied by users
 
-## 1. Vì sao “cho người dùng nhập regex” là một quyết định bảo mật?
+## 1. Why is "letting users enter regex" a security decision?
 
-**Regular expression (regex)** là một ngôn ngữ mô tả mẫu ký tự. Nó hữu ích để kiểm tra định dạng, tìm kiếm và biến đổi văn bản. Tuy nhiên, regex không chỉ là một chuỗi text: khi chương trình đưa một pattern vào **regex compiler** và **matching engine**, những ký tự như `.`, `*`, `+`, `|`, `(`, `)`, `[`, `]` và `\` được diễn giải theo **ngữ pháp**.
+A **regular expression (regex)** is a language for describing character patterns. It is useful for format validation, searching, and transforming text. However, a regex is not just a text string: when a program passes a pattern into a **regex compiler** and **matching engine**, characters such as `.`, `*`, `+`, `|`, `(`, `)`, `[`, `]`, and `\` are interpreted according to **grammar**.
 
-Khi một ứng dụng cho phép người dùng ảnh hưởng đến regex pattern, cần phân biệt hai mục đích rất khác nhau:
+When an application lets users influence a regex pattern, two very different goals must be distinguished:
 
-1. **Người dùng chỉ muốn tìm một chuỗi literal**, ví dụ tìm tên file `report(2026).csv`. Trong trường hợp này, các dấu ngoặc và dấu chấm là **dữ liệu**; không có lý do để người dùng điều khiển regex syntax.
-2. **Người dùng thật sự được phép viết regex**, ví dụ một tính năng tìm kiếm nâng cao dành cho nhân viên được cấp quyền. Khi đó pattern là **một chương trình nhỏ do người dùng soạn**, phải được đánh giá cả về quyền, tài nguyên và độ phức tạp.
+1. **The user only wants to search for a literal string**, such as finding the filename `report(2026).csv`. In this case, parentheses and dots are **data**; there is no reason for the user to control regex syntax.
+2. **The user is genuinely allowed to write regexes**, such as an advanced search feature for authorized staff. Here the pattern is **a small user-authored program** that must be evaluated for permissions, resources, and complexity.
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~python
 import re
 
 def find_records_unsafe(records, user_query):
-    pattern = re.compile(user_query)  # User quyết định regex syntax.
+    pattern = re.compile(user_query)  # User dictates regex syntax.
     return [item for item in records if pattern.search(item["name"])]
 ~~~
 
-Khi client nhập `report.*`, chương trình không còn tìm literal `report.*`; nó tìm một chuỗi bắt đầu bằng `report` rồi theo sau là bất kỳ ký tự nào. Đây là **semantic injection**: người dùng được quyền thay đổi cách chương trình hiểu biểu thức tìm kiếm.
+When the client submits `report.*`, the program no longer searches for the literal `report.*`; it searches for a string starting with `report` followed by any characters. This is **semantic injection**: the user gains the ability to change how the program interprets the search expression.
 
-Ngoài việc thay đổi kết quả, một pattern có cấu trúc gây **catastrophic backtracking** trong những regex engines nhất định có thể khiến CPU tiêu thụ rất lớn. Nhóm nguy cơ này gọi là **Regular Expression Denial of Service (ReDoS)**. Điều quan trọng: **ReDoS cũng có thể xảy ra khi pattern do developer cố định nhưng attacker điều khiển text đầu vào**.
+Beyond altering results, a pattern structured to trigger **catastrophic backtracking** in certain regex engines can cause heavy CPU consumption. This risk category is called **Regular Expression Denial of Service (ReDoS)**. Crucially: **ReDoS can also occur when the pattern is fixed by the developer while an attacker controls the input text**.
 
-Trong bài **“User-controlled regex”**, thuộc chương **“Regex và ReDoS”** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, chúng ta xét cả ranh giới **data → regex source** và chi phí **regex matching/compilation**. Module còn bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; nguyên tắc chung luôn là **không vô tình nâng dữ liệu không tin cậy thành cú pháp điều khiển**.
+In **"User-controlled regex"**, part of the **"Regex and ReDoS"** chapter of module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, we examine both the **data → regex source** boundary and the cost of **regex matching/compilation**. The module also covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; the overarching rule is always **never inadvertently elevate untrusted data into control syntax**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **regex source**, **literal user text**, **flags/options**, **text được so khớp** và **regex engine**.
-2. Nhận diện regex injection khi nối giá trị bên ngoài vào pattern hoặc nhận raw pattern.
-3. Giải thích vì sao ReDoS có thể đến từ **attacker-controlled pattern**, **attacker-controlled input**, hoặc cả hai.
-4. Thiết kế API dùng `contains`, `starts_with`, `equals`, typed filters hoặc literal escaping thay vì raw regex.
-5. Hiểu các giới hạn của escaping, input-length cap, regex timeout, backtracking engines và linear-time engines.
-6. Tạo **quyền cho regex authoring**, kiểm soát tenant scope, resource quotas, observability và test an toàn.
-7. Phân biệt regex injection với các sink khác như SQL, HTML, shell, template và CSV.
+1. Distinguish **regex source**, **literal user text**, **flags/options**, **matched text**, and **regex engine**.
+2. Identify regex injection when external values are concatenated into a pattern or raw patterns are accepted.
+3. Explain why ReDoS can arise from an **attacker-controlled pattern**, **attacker-controlled input**, or both.
+4. Design APIs using `contains`, `starts_with`, `equals`, typed filters, or literal escaping instead of raw regex.
+5. Understand the limits of escaping, input-length caps, regex timeouts, backtracking engines, and linear-time engines.
+6. Establish **permissions for regex authoring**, tenant scope controls, resource quotas, observability, and safe tests.
+7. Distinguish regex injection from other sinks such as SQL, HTML, shell, template, and CSV.
 
-## 2. Regex là một ngôn ngữ cú pháp, không phải chỉ một string
+## 2. Regex is a syntactic language, not just a string
 
-Một regex pattern gồm **các ký tự literal** và **các ký hiệu điều khiển**. Ví dụ khái niệm:
+A regex pattern consists of **literal characters** and **control symbols**. Conceptual example:
 
 ~~~text
 ^invoice-[0-9]{4}\.pdf$
 ~~~
 
-Trong nhiều regex flavors thông dụng:
+In many common regex flavors:
 
-- `^`: neo ở đầu chuỗi hoặc đầu dòng theo mode.
-- `invoice-`: ký tự literal.
-- `[0-9]`: character class gồm chữ số ASCII.
-- `{4}`: lặp bốn lần.
-- `\.`: dấu chấm literal; khác với `.` có thể khớp nhiều ký tự.
-- `$`: neo ở cuối chuỗi hoặc cuối dòng theo mode.
+- `^`: anchors to start of string or start of line depending on mode.
+- `invoice-`: literal characters.
+- `[0-9]`: character class containing ASCII digits.
+- `{4}`: repeats four times.
+- `\.`: literal dot; unlike `.` which can match many characters.
+- `$`: anchors to end of string or end of line depending on mode.
 
-Một dấu `.` trong text người dùng **không có quyền tự trở thành wildcard** nếu yêu cầu nghiệp vụ chỉ là “tìm đúng tên file”.
+A `.` in user text **has no right to silently become a wildcard** when the business requirement is simply "find the exact filename".
 
-### 2.1. Thành phần phải tách rõ
+### 2.1. Components that must be clearly separated
 
-| Thành phần | Ví dụ | Ai nên kiểm soát? |
+| Component | Example | Who should control it? |
 | --- | --- | --- |
-| **Regex source/pattern** | `^invoice-[0-9]{4}\.pdf$` | Developer hoặc author được cấp quyền |
-| **User literal** | `report(2026).csv` | Người dùng cung cấp, giữ là data |
-| **Flags** | Case-insensitive, multiline, unicode, global | API/server policy hoặc allowlist |
-| **Haystack/input text** | Dòng log, nội dung email, tiêu đề | Có thể không tin cậy; cần giới hạn |
-| **Engine** | Python `re`, Java `Pattern`, JS `RegExp`, RE2 | Do deployment/code lựa chọn |
-| **Operation** | Search, full match, replace, split, filter | Contract rõ ràng |
-| **Output/cost** | Matches, groups, duration, số records | Giới hạn tài nguyên và quyền |
+| **Regex source/pattern** | `^invoice-[0-9]{4}\.pdf$` | Developer or authorized author |
+| **User literal** | `report(2026).csv` | Supplied by user, kept as data |
+| **Flags** | Case-insensitive, multiline, unicode, global | API/server policy or allowlist |
+| **Haystack/input text** | Log lines, email body, titles | May be untrusted; needs limits |
+| **Engine** | Python `re`, Java `Pattern`, JS `RegExp`, RE2 | Chosen by deployment/code |
+| **Operation** | Search, full match, replace, split, filter | Explicit contract |
+| **Output/cost** | Matches, groups, duration, record count | Resource and permission limits |
 
-**Lỗi thiết kế phổ biến** là cho client gửi một field `query` nhưng backend ngầm gọi `re.compile(query)`. Nếu UI quảng cáo chức năng **“tìm chữ”**, API không được âm thầm hiểu như **“chạy một chương trình regex do người dùng viết”**.
+**A common design flaw** is letting the client send a `query` field while the backend quietly calls `re.compile(query)`. If the UI advertises **"text search"**, the API must not silently interpret it as **"run a user-written regex program"**.
 
-## 3. Hai con đường tới ReDoS
+## 3. Two paths to ReDoS
 
-### 3.1. Pattern do attacker điều khiển
+### 3.1. Attacker-controlled pattern
 
 ~~~text
 Request:
   {"pattern": "(a+)+$"}
 Backend:
   compile(pattern)
-  match trên tài liệu dài
+  match over long document
 ~~~
 
-Pattern `(a+)+$` là ví dụ kinh điển của **nested quantifiers**. Với một số backtracking engines và chuỗi gần khớp nhưng bị sai ở cuối, engine có thể phải xem xét rất nhiều cách chia chuỗi thành các nhóm, làm thời gian tăng mạnh.
+The pattern `(a+)+$` is a classic example of **nested quantifiers**. With certain backtracking engines and a nearly-matching string that fails at the end, the engine may inspect a vast number of ways to partition the string into groups, sharply increasing execution time.
 
-Pattern ví dụ này chỉ dùng để **minh họa cấu trúc**. Không cần chạy với chuỗi cực dài để học cơ chế; không thử stress trên dịch vụ hoặc dữ liệu thật.
+This example pattern is only for **illustrating structure**. There is no need to run it with an extremely long string to study the mechanism; do not stress-test against real services or data.
 
-### 3.2. Pattern cố định nhưng text do attacker điều khiển
+### 3.2. Fixed pattern with attacker-controlled text
 
 ~~~python
-# Pattern là literal của developer, nhưng có thể có độ phức tạp xấu.
+# Pattern is a developer literal, yet may have poor complexity.
 PATTERN = r"^(a+)+$"
 
-# text đến từ HTTP request.
-# ReDoS vẫn có thể xảy ra nếu regex engine backtracking
-# và text kích hoạt nhiều nhánh thất bại.
+# text comes from an HTTP request.
+# ReDoS can still happen if the regex engine backtracks
+# and text triggers many failing branches.
 ~~~
 
-Vì vậy **chỉ cấm user nhập regex không đủ để phòng ReDoS**. Developer cần review pattern cố định và input bounds.
+Therefore, **simply banning user-entered regexes is not enough to prevent ReDoS**. Developers must review fixed patterns and input bounds.
 
-### 3.3. Pattern và text đều có thể không đáng tin
+### 3.3. Both pattern and text may be untrusted
 
-Một dịch vụ tìm kiếm trên logs có thể cho user đưa cả regex và chọn tập records rất rộng. Nếu backend compile regex này rồi chạy trên hàng triệu log lines, mức tải có thể trở thành:
+A log search service might let users provide both a regex and select a very broad set of records. If the backend compiles this regex and runs it over millions of log lines, the load can become:
 
 ~~~text
-Số bản ghi × thời gian match của mỗi bản ghi
- + chi phí compile pattern
- + chi phí tạo groups/results/serialization
+Number of records × match time per record
+ + pattern compilation cost
+ + group/result/serialization creation cost
 ~~~
 
-Độ dài pattern nhỏ không tự bảo đảm thời gian match nhỏ, và một pattern tưởng đơn giản có thể được chạy lặp quá nhiều lần. **Tài nguyên toàn bộ operation** mới là yếu tố cần kiểm soát.
+A short pattern length does not guarantee a short match time, and a seemingly simple pattern can be executed far too many times. **Total operation resources** are what must be controlled.
 
-## 4. Mô hình trust boundary
+## 4. Trust boundary model
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / DB / webhook / AI text"] --> B["Parse request và định nghĩa intent"]
-    B --> C{"Người dùng muốn gì?"}
-    C -->|Tìm literal| D["contains / startsWith<br/>hoặc escape literal"]
-    C -->|Chọn điều kiện| E["Enum / typed DSL / safe query builder"]
+    A["HTTP / DB / webhook / AI text"] --> B["Parse request and define intent"]
+    B --> C{"What does the user want?"}
+    C -->|Literal search| D["contains / startsWith<br/>or escape literal"]
+    C -->|Condition selection| E["Enum / typed DSL / safe query builder"]
     C -->|Regex authoring| F["Permission + syntax policy<br/>engine + quotas"]
-    D --> G["Input scope đã authorize"]
+    D --> G["Authorized input scope"]
     E --> G
     F --> G
     G --> H["Bounded matching / evaluation"]
-    H --> I["Giới hạn matches, result size,<br/>time, CPU và concurrency"]
-    I --> J["Serialize output theo sink"]
-    K["Raw untrusted string"] -. "Không nâng thành syntax" .-> L["Regex compiler tự do"]
+    H --> I["Limit matches, result size,<br/>time, CPU, and concurrency"]
+    I --> J["Serialize output per sink"]
+    K["Raw untrusted string"] -. "Do not elevate to syntax" .-> L["Unrestricted regex compiler"]
 ~~~
 
-**Authorization, parsing và hiệu năng phải được kiểm soát cùng lúc:**
+**Authorization, parsing, and performance must be controlled together:**
 
-- Người dùng được phép truy vấn **những records nào**?
-- Người dùng được phép đưa **loại điều kiện nào**?
-- Với điều kiện đó, engine có thể tiêu thụ **bao nhiêu tài nguyên**?
-- Kết quả được dùng tiếp ở SQL/HTML/CSV/script sink hay không?
+- **Which records** is the user permitted to query?
+- **What kinds of conditions** is the user permitted to supply?
+- With those conditions, **how many resources** can the engine consume?
+- Are the results used downstream in SQL/HTML/CSV/script sinks?
 
-Một regex đúng về cú pháp vẫn có thể là yêu cầu **không được phép** hoặc có chi phí quá lớn.
+A syntactically valid regex can still be an **unauthorized** or overly expensive request.
 
-## 5. Regex injection khác với ReDoS
+## 5. Regex injection vs. ReDoS
 
-| Khái niệm | Ranh giới bị ảnh hưởng | Tác động minh họa |
+| Concept | Affected boundary | Illustrative impact |
 | --- | --- | --- |
-| Regex injection | Literal data bị đưa thành regex grammar | Tìm sai phạm vi, bỏ qua điều kiện mong muốn |
-| Attacker-authored regex | Client được quyền gửi pattern hoàn chỉnh | Truy cập chức năng matching ngoài chủ ý, chi phí tính toán |
-| ReDoS | Complexity của compilation/matching | CPU saturation, timeout, queue backlog |
-| Query injection | Dữ liệu bị đưa thành SQL/NoSQL/search expression | Thay đổi cấu trúc truy vấn hoặc quyền dữ liệu |
-| Regex-based filter bypass | Regex thay vì exact ID/allowlist | Một giá trị đáng lẽ so khớp chính xác trở thành broad match |
-| Regex replacement injection | User thay đổi replacement template | Kết quả thay thế sai do cú pháp backreference |
-| Regex in template/code | Regex source bị đưa tiếp vào engine khác | Injection mới theo context downstream |
+| Regex injection | Literal data treated as regex grammar | Incorrect search scope, bypassing intended conditions |
+| Attacker-authored regex | Client allowed to send complete patterns | Unintended matching capabilities, computational cost |
+| ReDoS | Complexity of compilation/matching | CPU saturation, timeouts, queue backlog |
+| Query injection | Data turned into SQL/NoSQL/search expression | Alters query structure or data permissions |
+| Regex-based filter bypass | Regex used instead of exact ID/allowlist | A value meant for exact matching becomes a broad match |
+| Regex replacement injection | User alters replacement template | Incorrect replacement output due to backreference syntax |
+| Regex in template/code | Regex source passed into another engine | New injection in downstream context |
 
-**Không phải tất cả user-controlled regex đều là lỗ hổng.** Một công cụ dành cho người dùng chuyên nghiệp có thể chủ động cho phép regex. Khi đó regex là **một ngôn ngữ được sản phẩm hỗ trợ**, cần permission/engine/limits/test rõ ràng. Lỗ hổng xuất hiện khi năng lực đó **vượt ngoài hợp đồng hoặc thiếu giới hạn bảo mật**.
+**Not every user-controlled regex is a vulnerability.** A power-user tool may intentionally support regex. In that case, regex is **a product-supported language** requiring clear permissions/engine/limits/tests. A vulnerability arises when that capability **exceeds the contract or lacks security boundaries**.
 
-## 6. Anti-pattern: nối user text vào regex
+## 6. Anti-pattern: concatenating user text into a regex
 
-Một ví dụ xác minh extension file bằng tên do người dùng nhập:
+An example validating a file extension using a user-provided name:
 
 ~~~python
 import re
 
 def matches_filename_unsafe(filename: str, extension: str) -> bool:
-    # KHÔNG AN TOÀN khi extension là dữ liệu tùy ý.
+    # UNSAFE when extension is arbitrary data.
     pattern = r"^report\." + extension + r"$"
     return re.fullmatch(pattern, filename) is not None
 ~~~
 
-Nếu `extension` chỉ là `csv` thì có vẻ đúng. Nhưng nếu user có thể đưa các ký hiệu regex, họ có thể làm biểu thức mở rộng phạm vi, thay đổi semantics hoặc gây lỗi compile.
+If `extension` is simply `csv`, it looks fine. But if the user can supply regex symbols, they can widen the expression's scope, alter semantics, or trigger compile errors.
 
-### 6.1. Hướng tốt nhất: enum thay regex
+### 6.1. Best approach: enum instead of regex
 
-Nếu sản phẩm chỉ nhận định dạng CSV và PDF:
+If the product only accepts CSV and PDF formats:
 
 ~~~python
 ALLOWED_EXTENSIONS = {"csv", "pdf"}
@@ -183,11 +183,11 @@ def matches_report_filename(filename: str, ext: str) -> bool:
     return filename == "report." + ext
 ~~~
 
-Không có nhu cầu regex, vì đây chỉ là **so sánh tên file literal**. Dùng string equality loại bỏ hẳn parser regex khỏi đường đi.
+There is no need for regex, since this is just **literal filename comparison**. Using string equality removes the regex parser from the path altogether.
 
-### 6.2. Khi cần regex cho một phần khác của pattern
+### 6.2. When regex is needed for another part of the pattern
 
-Nếu nghiệp vụ cần giữ cấu trúc regex do developer định nghĩa và chỉ thay một đoạn literal:
+If business logic needs to keep a developer-defined regex structure and only substitute a literal segment:
 
 ~~~python
 import re
@@ -198,30 +198,30 @@ def matches_named_report(filename: str, user_label: str) -> bool:
     if type(filename) is not str or len(filename) > 256:
         return False
 
-    # user_label là data literal, không trở thành regex source tùy ý.
+    # user_label is literal data, does not become arbitrary regex source.
     pattern = r"report-" + re.escape(user_label) + r"\.csv"
     return re.fullmatch(pattern, filename) is not None
 ~~~
 
-`re.escape` biến những ký tự đặc biệt của Python regex thành **literal matching syntax** cho vị trí đang xây dựng. Pattern có nguồn gốc chính từ code, đoạn user chỉ được phép khớp đúng ký tự gốc.
+`re.escape` converts Python regex special characters into **literal matching syntax** for the position being built. The pattern originates mainly from code, while the user segment is only allowed to match its exact original characters.
 
-**Chú ý:** `re.escape` là escaping **cho regex pattern của Python**, không phải cho replacement string, SQL, JavaScript regex literal, HTML hoặc shell. Nó cũng không chứng minh pattern tổng thể không có ReDoS nếu phần fixed regex xung quanh đã có cấu trúc nguy hiểm.
+**Note:** `re.escape` is escaping **for Python regex patterns**, not for replacement strings, SQL, JavaScript regex literals, HTML, or shell. Nor does it prove the overall pattern is free of ReDoS if the surrounding fixed regex already has a dangerous structure.
 
-## 7. Tránh regex khi chỉ cần contains, equals, starts_with
+## 7. Avoiding regex when contains, equals, or starts_with suffices
 
-Trong các API thông thường, có thể dùng các phép toán typed đơn giản hơn:
+In standard APIs, simpler typed operations can be used:
 
-| Nhu cầu nghiệp vụ | Giải pháp | Có cần regex? |
+| Business need | Solution | Is regex needed? |
 | --- | --- | --- |
-| Tìm chuỗi con | `needle in haystack` | Không |
-| Bắt đầu bằng tiền tố | `startswith(prefix)` | Không |
-| Kết thúc bằng hậu tố | `endswith(suffix)` | Không |
-| So sánh mã tài nguyên | Exact equality | Không |
-| Kiểm tra enum | Membership trong allowlist | Không |
-| Kiểm tra một cấu trúc nhỏ cố định | Parser/validator hoặc regex cố định đã review | Có thể |
-| Tìm pattern phức tạp do analyst viết | Restricted regex feature | Có thể, với giới hạn rõ |
+| Substring search | `needle in haystack` | No |
+| Starts with prefix | `startswith(prefix)` | No |
+| Ends with suffix | `endswith(suffix)` | No |
+| Compare resource code | Exact equality | No |
+| Enum check | Allowlist membership | No |
+| Validate a small fixed structure | Parser/validator or reviewed fixed regex | Possibly |
+| Match complex analyst-written pattern | Restricted regex feature | Possibly, with strict limits |
 
-Ví dụ Python, không dùng regex cho tìm kiếm literal:
+Python example without regex for literal search:
 
 ~~~python
 def search_literal(title: str, needle: str) -> bool:
@@ -230,27 +230,27 @@ def search_literal(title: str, needle: str) -> bool:
     if type(needle) is not str or not (1 <= len(needle) <= 80):
         raise ValueError("Invalid search term")
 
-    # Cân nhắc semantics Unicode/casefold theo sản phẩm.
+    # Consider Unicode/casefold semantics per product requirements.
     return needle.casefold() in title.casefold()
 ~~~
 
-`casefold()` phù hợp cho một số so sánh Unicode không phân biệt hoa thường, nhưng không phải quy tắc search của mọi ngôn ngữ. Trong những ứng dụng tìm kiếm tiếng Việt có yêu cầu bỏ dấu, tokenization hoặc stemming, cần quy định riêng. **Không tự biến một phép tìm kiếm literal thành regex** chỉ vì muốn hỗ trợ case-insensitive.
+`casefold()` suits certain case-insensitive Unicode comparisons, though it is not the search rule for every language. In Vietnamese search applications requiring accent stripping, tokenization, or stemming, dedicated rules must be defined. **Do not turn a literal search into a regex** solely to support case-insensitivity.
 
-### 7.1. API nên nói rõ intent
+### 7.1. APIs should state intent explicitly
 
-Không nên:
+Avoid:
 
 ~~~json
 {"query": "report.*"}
 ~~~
 
-nếu không rõ `query` nghĩa là text hay regex. Hướng rõ ràng:
+when it is unclear whether `query` means text or regex. A clearer direction:
 
 ~~~json
 {"mode": "literal", "value": "report.*"}
 ~~~
 
-hoặc một DSL:
+or a DSL:
 
 ~~~json
 {
@@ -260,11 +260,11 @@ hoặc một DSL:
 }
 ~~~
 
-Khi đó người dùng biết chuỗi dấu chấm và dấu sao được tìm **theo literal**, không bị xem là các toán tử regex.
+Then users know the dots and asterisks are searched **literally**, rather than treated as regex operators.
 
-## 8. Python: re.escape đúng vị trí, không dùng bừa
+## 8. Python: re.escape in the right place, not indiscriminately
 
-Python `re.escape` thích hợp khi **chèn một chuỗi literal vào regex pattern source**:
+Python `re.escape` is appropriate when **inserting a literal string into regex pattern source**:
 
 ~~~python
 import re
@@ -276,23 +276,23 @@ assert safe_pattern.search("found a+b(c).txt here")
 assert not safe_pattern.search("found aaabcXtxt here")
 ~~~
 
-Regex được tạo từ `re.escape` có ý nghĩa tìm **ký tự tương ứng**. Nếu chỉ dùng để tìm chuỗi con, `literal in text` đơn giản hơn và tránh compiler regex.
+The regex created from `re.escape` is meant to match the **corresponding characters**. If only substring search is needed, `literal in text` is simpler and avoids the regex compiler.
 
-### 8.1. Escaping phải gắn với engine và nơi đặt
+### 8.1. Escaping must match the engine and placement
 
-Nếu developer tạo:
+If a developer writes:
 
 ~~~python
 pattern = "[" + re.escape(user_characters) + "]"
 ~~~
 
-thì vẫn phải hiểu **character-class syntax**, ký tự nối xung quanh và cách xử lý input trống. Escaping là công cụ, không thay việc thiết kế regex có cấu trúc. Nếu sản phẩm cho người dùng định nghĩa toàn bộ character class hoặc quantifier, đó không còn là **literal escaping**.
+they still must understand **character-class syntax**, surrounding joining characters, and empty input handling. Escaping is a tool, not a substitute for structured regex design. If the product lets users define entire character classes or quantifiers, that is no longer **literal escaping**.
 
-Một số regex flavors có cú pháp mở rộng, option mode và escapes khác nhau. Không copy `re.escape` output thành SQL regex hoặc JS `RegExp` rồi mặc định semantics giống nhau.
+Different regex flavors have different extended syntaxes, option modes, and escapes. Do not copy `re.escape` output into SQL regex or JS `RegExp` and assume identical semantics.
 
-### 8.2. re.escape không dùng cho replacement
+### 8.2. re.escape is not for replacements
 
-Trong Python:
+In Python:
 
 ~~~python
 import re
@@ -300,21 +300,21 @@ import re
 result = re.sub(r"invoice-[0-9]+", lambda match: user_replacement, text)
 ~~~
 
-`lambda` trả về một replacement **literal** do user cung cấp. Ngược lại, truyền raw replacement string có thể khiến backslash sequences hoặc group references được `re.sub` diễn giải theo cú pháp replacement. **Pattern escaping và replacement escaping khác nhau**.
+The `lambda` returns a **literal** user-supplied replacement. Conversely, passing a raw replacement string can cause `re.sub` to interpret backslash sequences or group references as replacement syntax. **Pattern escaping and replacement escaping are different**.
 
-Khi chỉ cần thay một chuỗi literal:
+When only replacing a literal string:
 
 ~~~python
 output = text.replace(needle, replacement)
 ~~~
 
-có thể là thiết kế đơn giản hơn rất nhiều. Vẫn giới hạn input/output sizes và quyền dữ liệu.
+can be a far simpler design. Still bound input/output sizes and data permissions.
 
-## 9. JavaScript: RegExp.escape và literal search
+## 9. JavaScript: RegExp.escape and literal search
 
-Trong JavaScript hiện đại, `RegExp.escape` được thiết kế để escape text sẽ được dùng làm literal trong regex pattern. Cần kiểm tra khả năng hỗ trợ của môi trường triển khai hoặc sử dụng một polyfill đáng tin cậy phù hợp phiên bản.
+In modern JavaScript, `RegExp.escape` is designed to escape text to be used as a literal inside a regex pattern. Check deployment runtime support or use a reliable version-appropriate polyfill.
 
-Ví dụ với API hỗ trợ:
+Example with API support:
 
 ~~~javascript
 function exactRegexForLiteral(userValue) {
@@ -336,40 +336,40 @@ console.assert(regex.test("report(2026).csv"));
 console.assert(!regex.test("reportA2026Bcsv"));
 ~~~
 
-`RegExp.escape` xử lý nhiều chi tiết về regex literal escaping, kể cả một số trường hợp vị trí ghép vào pattern. Không giả định một hàm `replace` ngắn tùy ý là tương đương trong tất cả các regex contexts/flags.
+`RegExp.escape` handles many details of regex literal escaping, including certain edge cases at pattern concatenation boundaries. Do not assume an arbitrary short `replace` function is equivalent across all regex contexts/flags.
 
-**Nếu nhu cầu chỉ là exact match**, dùng `candidate === userValue` thay vì tạo regex.
+**If the requirement is simply exact match**, use `candidate === userValue` instead of constructing a regex.
 
-### 9.1. Flags là một phần policy
+### 9.1. Flags are part of policy
 
 ~~~javascript
-// Không để client tự quyết định toàn bộ flags string nếu không cần.
+// Do not let the client dictate the entire flags string unnecessarily.
 new RegExp(pattern, userSuppliedFlags);
 ~~~
 
-Flags có thể thay đổi **case matching, multiline behavior, Unicode modes, dotAll, global/sticky state** hoặc hành vi khác tùy runtime. Không chỉ giới hạn pattern rồi cho phép mọi flag.
+Flags can change **case matching, multiline behavior, Unicode modes, dotAll, global/sticky state**, or other runtime-dependent behaviors. Do not restrict only the pattern while allowing any flag.
 
-Đối với chức năng lọc records, dùng flags literal được duyệt như `"u"` hoặc `"iu"` tùy semantics. **Không dùng `g` hoặc `y` mặc định** nếu chỉ cần Boolean testing; chúng ảnh hưởng `lastIndex` khi tái sử dụng một `RegExp` object.
+For record filtering, use approved literal flags such as `"u"` or `"iu"` depending on semantics. **Do not use `g` or `y` by default** if only boolean testing is needed; they affect `lastIndex` when reusing a `RegExp` object.
 
-### 9.2. Bẫy RegExp.test và lastIndex
+### 9.2. The RegExp.test and lastIndex trap
 
 ~~~javascript
-// Ví dụ trạng thái g làm test qua nhiều item dễ nhầm.
+// Example where g state makes testing across multiple items error-prone.
 const regex = /a/g;
 
 console.log(regex.test("a")); // true
-console.log(regex.test("a")); // có thể false do lastIndex
+console.log(regex.test("a")); // may be false due to lastIndex
 ~~~
 
-Nếu chức năng chỉ kiểm tra mỗi record có khớp hay không, dùng regex **không có `g`/`y`** hoặc kiểm soát state đúng cách. Đây là **semantic correctness**, không phải ReDoS trực tiếp, nhưng có thể làm kết quả lọc/audit sai.
+If the feature only checks whether each record matches, use a regex **without `g`/`y`** or manage state properly. This is a **semantic correctness** issue rather than direct ReDoS, yet it can cause incorrect filtering/audit results.
 
-### 9.3. Không nhầm HTML escaping với regex escaping
+### 9.3. Do not confuse HTML escaping with regex escaping
 
-`&lt;`, `&quot;` và URL percent-encoding là cách biểu diễn cho các sink khác. Chúng không biến text user thành regex literal an toàn. Cần dùng cách phù hợp với **regex engine đang xử lý pattern**, hoặc bỏ hẳn regex.
+`&lt;`, `&quot;`, and URL percent-encoding are representations for other sinks. They do not turn user text into a safe regex literal. Use the mechanism appropriate for **the regex engine processing the pattern**, or eliminate regex altogether.
 
-## 10. Java: Pattern.quote và Matcher.quoteReplacement
+## 10. Java: Pattern.quote and Matcher.quoteReplacement
 
-Trong Java, `Pattern.quote(...)` biến một input thành phần literal trong regex pattern:
+In Java, `Pattern.quote(...)` turns an input into a literal segment within a regex pattern:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -389,9 +389,9 @@ public final class ExactNameMatch {
 }
 ~~~
 
-`Pattern.quote` dùng cho **pattern source**, không giải quyết việc tên file hoặc object có hợp quyền không.
+`Pattern.quote` is for **pattern source**; it does not determine whether the filename or object is authorized.
 
-Ở replacement side:
+On the replacement side:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -403,102 +403,102 @@ String output = Pattern.compile("item-[0-9]+")
     .replaceAll(safeReplacement);
 ~~~
 
-`Matcher.quoteReplacement` xử lý cú pháp replacement như `$1` và backslash. Không dùng `Pattern.quote` cho replacement string; hai API xử lý **hai grammar khác nhau**.
+`Matcher.quoteReplacement` handles replacement syntax such as `$1` and backslashes. Do not use `Pattern.quote` for replacement strings; the two APIs handle **two different grammars**.
 
-### 10.1. Java Pattern và ReDoS
+### 10.1. Java Pattern and ReDoS
 
-Java `java.util.regex.Pattern` thường sử dụng backtracking cho nhiều biểu thức. Không mặc định **mọi regex của Java đều chạy tuyến tính**. Giới hạn pattern/text, review cấu trúc, kiểm soát số lần match và cân nhắc engine/architecture khác nếu cho người dùng viết pattern.
+Java `java.util.regex.Pattern` typically uses backtracking for many expressions. Do not assume **every Java regex runs in linear time**. Bound pattern/text lengths, review structure, control match counts, and consider another engine/architecture if letting users write patterns.
 
-## 11. Regex engine khác nhau về độ phức tạp và tính năng
+## 11. Regex engines differ in complexity and features
 
-Không phải tất cả regex engines cùng dùng thuật toán hoặc hỗ trợ cùng cú pháp.
+Not all regex engines use the same algorithm or support the same syntax.
 
-| Nhóm engine/công nghệ | Tính chất khái quát | Điều cần đánh giá |
+| Engine/technology family | General characteristics | What to evaluate |
 | --- | --- | --- |
-| Python `re` | Backtracking trên nhiều pattern | Nested/ambiguous quantifiers, thời gian match |
-| JavaScript `RegExp` | Độ phức tạp phụ thuộc engine và pattern | Backtracking, flags, runtime behavior |
-| Java `Pattern` | Backtracking cho nhiều cấu trúc | Pattern cost, concurrency và timeout |
-| PCRE/PCRE2 | Nhiều tính năng mạnh, thường backtracking | Limits cho match/depth/heap tùy engine/API |
-| RE2 | Thiết kế tránh catastrophic backtracking với tập tính năng giới hạn | Không hỗ trợ mọi PCRE features; cần limits compile/memory |
-| Rust `regex` crate | Thiết kế bounded/linear-time matching cho tập cú pháp được hỗ trợ | Pattern size, compile memory/time, output |
-| Engine tích hợp DB/search | Phụ thuộc DB/index/parser | Query cost, index use, tenant scope |
+| Python `re` | Backtracking on many patterns | Nested/ambiguous quantifiers, match time |
+| JavaScript `RegExp` | Complexity depends on engine and pattern | Backtracking, flags, runtime behavior |
+| Java `Pattern` | Backtracking for many constructs | Pattern cost, concurrency, and timeouts |
+| PCRE/PCRE2 | Many powerful features, typically backtracking | Limits for match/depth/heap per engine/API |
+| RE2 | Designed to avoid catastrophic backtracking with a restricted feature set | Does not support all PCRE features; needs compile/memory limits |
+| Rust `regex` crate | Designed for bounded/linear-time matching for supported syntax subset | Pattern size, compile memory/time, output |
+| DB/search built-in engine | Depends on DB/index/parser | Query cost, index usage, tenant scope |
 
-Bảng là định hướng, không thay tài liệu phiên bản cụ thể. Một engine có bảo đảm tránh **exponential backtracking** không làm mọi regex query trở nên “miễn phí”: compile, memory, số patterns, số records, capture groups và dữ liệu lớn vẫn tốn tài nguyên.
+This table is a guide, not a replacement for version-specific documentation. An engine with guarantees against **exponential backtracking** does not make every regex query "free": compilation, memory, pattern count, record count, capture groups, and large data still consume resources.
 
-### 11.1. Khi cần xử lý regex không tin cậy
+### 11.1. When untrusted regexes must be processed
 
-Ưu tiên **một engine có đặc tính độ phức tạp được kiểm soát**, ví dụ RE2 hoặc các engine tương tự có giới hạn cú pháp, nếu tính năng cần thiết phù hợp. Những engine này có thể **không hỗ trợ backreferences/lookarounds** hoặc một số semantics mà người dùng PCRE quen thuộc.
+Prefer **an engine with controlled complexity characteristics**, such as RE2 or similar engines with restricted syntax, if the required features fit. These engines may **not support backreferences/lookarounds** or certain semantics familiar to PCRE users.
 
-Không âm thầm chuyển engine rồi báo pattern vẫn tương đương. Hợp đồng API phải thông báo **regex flavor** và các tính năng được hỗ trợ; test syntax, Unicode/case behavior và matching semantics.
+Do not silently switch engines and claim patterns remain equivalent. The API contract must declare the **regex flavor** and supported features; test syntax, Unicode/case behavior, and matching semantics.
 
-### 11.2. “Linear time” có các điều kiện
+### 11.2. "Linear time" comes with conditions
 
-Ngay cả engine tránh exponential backtracking thường có chi phí phụ thuộc **kích thước pattern, kích thước input và số kết quả**. Một API nhận hàng nghìn patterns hoặc quét cả kho dữ liệu vẫn có thể hết RAM/CPU. **Bảo đảm thuật toán phải đi kèm quotas vận hành**.
+Even engines that avoid exponential backtracking typically have costs dependent on **pattern size, input size, and result count**. An API accepting thousands of patterns or scanning an entire data store can still exhaust RAM/CPU. **Algorithmic guarantees must be paired with operational quotas**.
 
-## 12. Catastrophic backtracking: vì sao một input gần đúng có thể rất chậm?
+## 12. Catastrophic backtracking: why a near-match input can be very slow
 
-Một số pattern cho phép nhiều cách chia cùng một đoạn ký tự:
+Some patterns allow many ways to partition the same segment of characters:
 
 ~~~text
 (a+)+$
 ~~~
 
-Quan sát cấu trúc:
+Observe the structure:
 
-1. `a+` khớp một hoặc nhiều chữ `a`.
-2. Toàn bộ nhóm `(a+)` lại bị lượng từ `+` lặp một hoặc nhiều lần.
-3. Với chuỗi dài gồm nhiều chữ `a`, engine backtracking có thể thử nhiều cách chia chúng giữa các nhóm.
-4. Nếu cuối chuỗi chứa ký tự làm điều kiện neo `$` thất bại, engine có thể quay lui rất nhiều lần trước khi kết luận không khớp.
+1. `a+` matches one or more `a` characters.
+2. The entire group `(a+)` is repeated one or more times by the outer `+` quantifier.
+3. For a long string of `a`s, a backtracking engine can try many ways of splitting them across groups.
+4. If the end of the string contains a character that causes the `$` anchor condition to fail, the engine may backtrack many times before concluding no match.
 
-Ví dụ dữ liệu **rất ngắn** để phân tích bằng mắt:
+A **very short** data example for visual analysis:
 
 ~~~text
 aaaa!
 ~~~
 
-Đây không phải hướng dẫn tạo tải lớn; không cần thử hàng nghìn hoặc hàng triệu ký tự. Điểm cần hiểu là **độ phức tạp có thể tăng rất nhanh khi n tăng**, dù pattern không dài.
+This is not an instruction for generating heavy load; there is no need to test thousands or millions of characters. The key takeaway is that **complexity can grow very quickly as n increases**, even when the pattern is short.
 
-### 12.1. Các kiểu rủi ro thường gặp
+### 12.1. Common risky patterns
 
-- Nested quantifiers như `(x+)+`.
-- Alternation có nhánh chồng lấn như `(a|aa)+` trong một số điều kiện.
-- Quantified optional subexpressions tạo nhiều phương án tương đương.
-- Pattern nhiều nhóm không neo thích hợp dẫn tới nhiều lần thử lại.
-- Backreferences hoặc lookarounds phức tạp với khả năng xử lý tùy engine.
-- Repeated global matching trên nhiều vị trí/records làm tăng tổng cost.
+- Nested quantifiers such as `(x+)+`.
+- Alternation with overlapping branches such as `(a|aa)+` under certain conditions.
+- Quantified optional subexpressions creating multiple equivalent options.
+- Multi-group patterns lacking appropriate anchors leading to repeated retries.
+- Complex backreferences or lookarounds depending on engine handling.
+- Repeated global matching across many positions/records increasing total cost.
 
-**Không phải mọi pattern chứa lượng từ lồng nhau đều chắc chắn gây exponential complexity trên mọi engine.** Cần đánh giá **regex engine, anchors, cú pháp cụ thể và input class**.
+**Not every pattern containing nested quantifiers necessarily causes exponential complexity on every engine.** You must evaluate the **regex engine, anchors, specific syntax, and input class**.
 
-### 12.2. Một cấu trúc đơn giản hơn
+### 12.2. A simpler structure
 
-Nếu yêu cầu chỉ là “toàn chuỗi gồm một hoặc nhiều chữ `a`”:
+If the requirement is simply "the entire string consists of one or more `a`s":
 
 ~~~text
 ^a+$
 ~~~
 
-Pattern đơn giản này không có nested ambiguous repetitions kiểu trên. Nhưng trong production cần chọn **full-match semantics đúng engine**, giới hạn input length và review mọi nhánh khác của pattern.
+This simple pattern lacks the nested ambiguous repetitions shown above. In production, however, select **engine-appropriate full-match semantics**, limit input length, and review all other branches of the pattern.
 
-### 12.3. Anchors không phải thuốc chữa tổng quát
+### 12.3. Anchors are not a universal cure
 
-Thêm `^`/`$` có thể giảm việc thử match ở nhiều vị trí và làm rõ semantics, nhưng **không nhất thiết giải quyết catastrophic backtracking bên trong một pattern**. Anchors là công cụ cấu trúc, không thay phân tích độ phức tạp.
+Adding `^`/`$` can reduce match attempts at multiple positions and clarify semantics, but **does not necessarily eliminate catastrophic backtracking inside a pattern**. Anchors are a structural tool, not a replacement for complexity analysis.
 
-## 13. Regex authoring có cần thiết không?
+## 13. Is regex authoring necessary?
 
-Trước khi thêm một field `regex` vào API, hãy hỏi:
+Before adding a `regex` field to an API, ask:
 
-1. Người dùng muốn **tìm literal** hay thực sự cần toán tử regex?
-2. Có thể diễn đạt bằng **typed predicates**: equals, contains, prefix, suffix, numeric range, enum?
-3. Có cần hỗ trợ tất cả regex syntax hay một subset nhỏ?
-4. Có bao nhiêu records/text bytes được quét mỗi request?
-5. User nào được phép chạy biểu thức trên dữ liệu nào?
-6. Có thể chạy trên index/search engine đã giới hạn cost không?
-7. Regex matching có thể bị sử dụng như một phần của **policy cấp quyền** hay không?
-8. Có yêu cầu timeout, cancellation, audit và rate limits?
+1. Do users want **literal search** or do they genuinely need regex operators?
+2. Can it be expressed with **typed predicates**: equals, contains, prefix, suffix, numeric range, enum?
+3. Is full regex syntax needed, or only a small subset?
+4. How many records/text bytes are scanned per request?
+5. Which users are permitted to run expressions over which data?
+6. Can it run on an index/search engine with bounded cost?
+7. Could regex matching be used as part of an **authorization policy**?
+8. Are timeouts, cancellation, auditing, and rate limits required?
 
-Nếu câu trả lời là “người dùng chỉ lọc theo trạng thái, email domain hoặc tên file”, thì **không cần regex DSL mạnh**.
+If the answer is "users only filter by status, email domain, or filename", then **a powerful regex DSL is unnecessary**.
 
-### 13.1. Mẫu API an toàn hơn
+### 13.1. A safer API pattern
 
 ~~~json
 {
@@ -510,17 +510,17 @@ Nếu câu trả lời là “người dùng chỉ lọc theo trạng thái, ema
 }
 ~~~
 
-Server định nghĩa trường, operator, data type và quyền. Giá trị dấu ngoặc/dấu chấm vẫn chỉ là text.
+The server defines the field, operator, data type, and permissions. Parentheses and dots in `value` remain plain text.
 
-### 13.2. Tránh regex trong authorization rule do client viết
+### 13.2. Avoid client-written regex in authorization rules
 
-Nếu API cho phép user gửi một regex để quyết định có được xem một record hay không, user đang được quyền **định nghĩa policy**. Họ có thể gửi một pattern rất rộng để khớp mọi record. Đây là lỗi **authorization** ngay cả khi engine không bị ReDoS.
+If an API lets a user submit a regex to decide whether they can view a record, the user is being allowed to **define policy**. They can submit a very broad pattern to match every record. This is an **authorization** flaw even if the engine does not suffer from ReDoS.
 
-Chính sách tenant/ACL phải do backend áp **trước và độc lập** với filter tự chọn.
+Tenant/ACL policies must be enforced by the backend **before and independently** of user-selected filters.
 
-## 14. DSL lọc dữ liệu: giới hạn ngữ nghĩa và chi phí
+## 14. Data-filtering DSL: bounding semantics and cost
 
-Ví dụ một typed filter contract:
+Example of a typed filter contract:
 
 ~~~json
 {
@@ -532,17 +532,17 @@ Ví dụ một typed filter contract:
 }
 ~~~
 
-Backend cần kiểm tra:
+The backend must verify:
 
-- `field` thuộc danh sách được phép lọc và phù hợp quyền actor.
-- `op` là enum được phép cho **kiểu field ấy**.
-- `value` đúng kiểu/miền/độ dài.
-- `all`, `any` và logic nesting bị giới hạn **độ sâu và số node**.
-- `limit` là số có giới hạn, pagination được xác định.
-- Tenant/owner/ACL predicates do server bắt buộc, không bị client OR-overwrite.
-- Dùng query builder phù hợp; không nối raw field/operator/value vào SQL hoặc regex source.
+- `field` belongs to the allowlist of filterable fields and matches actor permissions.
+- `op` is an allowed enum for **that field type**.
+- `value` has the correct type/domain/length.
+- `all`, `any`, and logical nesting are bounded in **depth and node count**.
+- `limit` is a bounded number with defined pagination.
+- Tenant/owner/ACL predicates are enforced by the server and cannot be OR-overwritten by the client.
+- An appropriate query builder is used; do not concatenate raw fields/operators/values into SQL or regex source.
 
-### 14.1. Ví dụ evaluator Python không dùng eval hay regex
+### 14.1. Python evaluator example without eval or regex
 
 ~~~python
 ALLOWED_STATUSES = {"pending", "paid", "cancelled"}
@@ -568,80 +568,80 @@ def evaluate_public_filter(rule: dict, record: dict) -> bool:
     raise ValueError("Unsupported field/operator")
 ~~~
 
-Đây là hàm minh họa **một predicate**. Nó không nhận source regex, không tạo pattern động và không truy cập object graph tùy ý. Trong production phải lấy `record` từ tập dữ liệu **đã kiểm tra quyền**, không dùng evaluator để thay authorization.
+This function illustrates **a single predicate**. It accepts no regex source, builds no dynamic patterns, and does not traverse arbitrary object graphs. In production, `record` must come from an **already authorized** dataset; do not use the evaluator as a substitute for authorization.
 
-### 14.2. Tránh filter dữ liệu sai thứ tự
+### 14.2. Avoid filtering data in the wrong order
 
-Không nên:
+Do not do:
 
 ~~~text
-Load tất cả đơn hàng toàn hệ thống
-  -> áp user regex trong memory
-  -> chọn 50 kết quả
-  -> cố kiểm tra tenant ở cuối
+Load all orders across the entire system
+  -> apply user regex in memory
+  -> take 50 results
+  -> try checking tenant at the end
 ~~~
 
-Đúng hơn:
+Better:
 
 ~~~text
 Authenticate actor
-  -> scope query theo tenant/ACL
-  -> áp typed filters và giới hạn
-  -> paginate/return data đã authorize
+  -> scope query by tenant/ACL
+  -> apply typed filters and limits
+  -> paginate/return authorized data
 ~~~
 
-Ngăn ReDoS không sửa được lỗi lộ dữ liệu giữa tenant.
+Preventing ReDoS does not fix cross-tenant data exposure.
 
-## 15. Khi thật sự cần nhận raw regex: mô hình sản phẩm có kiểm soát
+## 15. When raw regex is genuinely required: a controlled product model
 
-Có những công cụ hợp lệ: SIEM log search, code search, data-quality rules, text analytics hoặc những bộ lọc do admin quản trị. Với chúng, hỗ trợ regex phải được xem như **một tính năng có quyền và ngân sách tài nguyên**.
+There are legitimate tools: SIEM log search, code search, data-quality rules, text analytics, or admin-managed filters. For these, regex support must be treated as **a feature with explicit permissions and a resource budget**.
 
-### 15.1. Cấp quyền theo operation và data scope
+### 15.1. Authorizing by operation and data scope
 
-- **Ai được soạn regex?** End user, analyst hay admin?
-- **Ai được chạy?** Có cần approval cho saved regex rules không?
-- **Dữ liệu nào được quét?** Chỉ logs/records trong tenant/role của actor.
-- **Regex dùng làm gì?** Search thông thường khác policy/alerting/automation.
-- **Kết quả có side effects?** Một rule có thể kích hoạt job, thông báo hoặc xuất dữ liệu.
-- **Ai có quyền sửa/duyệt rule đang chạy theo lịch?** Lưu revision/audit.
+- **Who may author regexes?** End users, analysts, or admins?
+- **Who may execute them?** Is approval required for saved regex rules?
+- **What data may be scanned?** Only logs/records within the actor's tenant/role.
+- **What is the regex used for?** Ordinary search differs from policy/alerting/automation.
+- **Do results have side effects?** A rule might trigger jobs, notifications, or data exports.
+- **Who can edit/approve scheduled rules?** Keep revisions and audit trails.
 
-Một user có quyền *xem text* không tự có quyền *viết một regex tốn tài nguyên chạy trên cả hệ thống*.
+A user permitted to *view text* does not automatically have permission to *author an expensive regex running system-wide*.
 
-### 15.2. Hợp đồng pattern cụ thể
+### 15.2. Concrete pattern contract
 
-Ví dụ nếu có một trường `regex_pattern`, cần công bố:
+For example, if there is a `regex_pattern` field, publish:
 
-- Regex flavor/engine được hỗ trợ.
-- Pattern length tối đa (bytes/code points).
+- Supported regex flavor/engine.
+- Maximum pattern length (bytes/code points).
 - Allowed flags.
-- Unsupported constructs (nếu dùng restricted engine).
+- Unsupported constructs (when using a restricted engine).
 - Max haystack bytes per item.
-- Max items per query và max matches/result bytes.
-- Timeout/budget và cách trả mã lỗi khi vượt limits.
-- Tần suất gọi, concurrency và saved-rule schedule.
-- Semantics của Unicode, case-insensitive, anchors và multiline.
+- Max items per query and max matches/result bytes.
+- Timeout/budget and error codes returned when limits are exceeded.
+- Call frequency, concurrency, and saved-rule schedule.
+- Semantics for Unicode, case-insensitivity, anchors, and multiline.
 
-**Không nên cố làm một “regex sanitizer” chung chỉ bằng cách xóa vài ký tự.** Cú pháp regex có nhiều cách biểu diễn; nếu cần subset, hãy **parse/validate AST hoặc dùng engine vốn chỉ hỗ trợ tập cú pháp giới hạn**.
+**Do not try to build a generic "regex sanitizer" simply by stripping a few characters.** Regex syntax has many representations; if a subset is required, **parse/validate the AST or use an engine that natively supports only a restricted syntax set**.
 
-## 16. Flags và mode có thể thay đổi kết quả lẫn tài nguyên
+## 16. Flags and modes can change both results and resources
 
-Flags không phải trang trí. Tùy engine, chúng có thể:
+Flags are not decorative. Depending on the engine, they can:
 
-- Bật case-insensitive matching.
-- Thay đổi `^`/`$` trong multiline mode.
-- Cho `.` khớp newline (dotAll/singleline).
-- Thay đổi Unicode-aware matching.
-- Bật verbose/comments mode.
-- Bật global/sticky state trong JavaScript.
-- Tác động đến cách match, group hoặc xử lý input.
+- Enable case-insensitive matching.
+- Change `^`/`$` in multiline mode.
+- Allow `.` to match newlines (dotAll/singleline).
+- Change Unicode-aware matching.
+- Enable verbose/comments mode.
+- Enable global/sticky state in JavaScript.
+- Affect how matches, groups, or input processing behave.
 
-### 16.1. Đừng nhận raw flags tùy ý
+### 16.1. Do not accept arbitrary raw flags
 
 ~~~json
 {"pattern": "some text", "flags": "anything"}
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~json
 {
@@ -651,134 +651,134 @@ Tốt hơn:
 }
 ~~~
 
-Server chuyển Boolean/enum sang một tập flags đã duyệt. Nếu regex engine không hỗ trợ một flag, trả lỗi rõ ràng thay vì âm thầm đổi semantics.
+The server maps booleans/enums to an approved set of flags. If the regex engine does not support a flag, return an explicit error rather than silently changing semantics.
 
-### 16.2. Sự khác biệt giữa match và search
+### 16.2. The difference between match and search
 
-- **Full match:** cả chuỗi phải khớp pattern.
-- **Search:** tìm một đoạn con ở vị trí bất kỳ.
-- **Prefix match:** khớp từ đầu.
-- **Global iteration:** tìm nhiều matches và có thể tạo rất nhiều kết quả.
+- **Full match:** the entire string must match the pattern.
+- **Search:** finds a substring at any position.
+- **Prefix match:** matches from the start.
+- **Global iteration:** finds multiple matches and can generate very large result sets.
 
-Một regex `[0-9]+` có thể hợp lệ cho “tìm chữ số trong text”, nhưng không hợp lệ để xác minh rằng **toàn bộ ID chỉ chứa chữ số** nếu API dùng `search` thay `fullmatch`.
+A regex `[0-9]+` may be valid for "find digits in text", but invalid for verifying that **an entire ID contains only digits** if the API uses `search` instead of `fullmatch`.
 
-**Không dùng regex search như một chứng minh kiểm tra toàn chuỗi nếu nghiệp vụ cần full validation.**
+**Do not use regex search as proof of full-string validation when business logic requires complete validation.**
 
-## 17. Chỉ escape input không thay việc review pattern tổng thể
+## 17. Escaping input alone does not replace reviewing the overall pattern
 
-Một đoạn text đã được `re.escape` hoặc `RegExp.escape` có thể không tự mang regex syntax, nhưng pattern bao quanh nó vẫn có thể phức tạp.
+A piece of text processed by `re.escape` or `RegExp.escape` may not carry regex syntax itself, yet the surrounding pattern can still be complex.
 
-Ví dụ developer có một cấu trúc vốn dễ backtracking, rồi ghép một literal đã escape vào một nhánh khác. **Escaping chỉ đảm bảo đoạn user không trở thành meta-syntax**, không tạo ra bảo đảm chạy tuyến tính cho toàn pattern.
+For example, a developer has a construct already prone to backtracking and concatenates an escaped literal into another branch. **Escaping only guarantees the user segment does not become meta-syntax**; it does not confer linear-time guarantees on the whole pattern.
 
-### 17.1. Escaping không phải sanitizer cho regex authoring
+### 17.1. Escaping is not a sanitizer for regex authoring
 
-Nếu sản phẩm cho người dùng **viết regex có chủ đích**, escape toàn bộ pattern sẽ phá chức năng: các ký hiệu `[]`, `+`, `|`... sẽ bị xem là literal. Thay vì “sanitize raw pattern”, cần áp **permission + restricted syntax/engine + quotas**.
+If the product lets users **intentionally write regexes**, escaping the entire pattern breaks the feature: symbols like `[]`, `+`, `|` will be treated as literals. Instead of "sanitizing raw patterns", enforce **permissions + restricted syntax/engine + quotas**.
 
-### 17.2. Đừng double-escape
+### 17.2. Do not double-escape
 
-Một string có dấu backslash có thể qua JSON decoding trước khi tới regex compiler. Nếu ứng dụng vừa escape ở frontend vừa escape lần nữa ở backend, pattern thực tế có thể tìm dấu backslash literal thay vì ký tự dự định.
+A string with backslashes may pass through JSON decoding before reaching the regex compiler. If the application escapes on the frontend and escapes again on the backend, the actual pattern may search for literal backslashes instead of the intended character.
 
-Nên xác định rõ **input contract**: client gửi text data; server chỉ escape tại sink regex khi cần. Tránh lưu “chuỗi đã escape sẵn cho mọi regex engine” trong database.
+Define a clear **input contract**: the client sends text data; the server escapes only at the regex sink when needed. Avoid storing "pre-escaped strings for all regex engines" in the database.
 
-## 18. Timeout: cần hiểu giới hạn của từng runtime
+## 18. Timeouts: understand the limits of each runtime
 
-“Đặt timeout cho regex” nghe đơn giản nhưng không phải API nào cũng cung cấp **cancellation đáng tin cậy** cho một lần match đang bị backtracking trong cùng thread.
+"Setting a timeout on regex" sounds simple, but not every API provides **reliable cancellation** for a match backtracking on the same thread.
 
 ### 18.1. Python re
 
-`re` của Python không cung cấp một timeout per-search tiêu chuẩn trong API phổ biến. Giới hạn thời gian của HTTP request ở một lớp ngoài có thể không dừng ngay một regex match chạy CPU trong process/thread đó.
+Python's `re` does not provide a standard per-search timeout in its common API. Imposing an HTTP request time limit at an outer layer may not immediately stop a CPU-bound regex match running in that process/thread.
 
-Khi cần xử lý pattern không tin cậy bằng một engine có thể backtracking:
+When untrusted patterns must be handled with a potentially backtracking engine:
 
-- Ưu tiên chuyển sang engine có đặc tính độ phức tạp phù hợp.
-- Nếu phải dùng backtracking regex, cân nhắc **worker process cô lập** có wall-clock deadline và cơ chế kill process.
-- Giới hạn CPU/memory, số matches, pattern/text sizes và concurrency.
-- Tránh tiếp tục chạy regex ở process chính sau khi request timeout.
+- Prefer switching to an engine with suitable complexity characteristics.
+- If a backtracking regex must be used, consider an **isolated worker process** with a wall-clock deadline and process kill mechanism.
+- Limit CPU/memory, match count, pattern/text sizes, and concurrency.
+- Avoid leaving regexes running in the main process after a request times out.
 
-Một số thư viện ngoài stdlib có API timeout nhưng cần kiểm tra semantics và phiên bản; **không giả định `re.search` mặc định có timeout**.
+Some third-party libraries outside the stdlib have timeout APIs, though semantics and versions must be verified; **do not assume `re.search` has a timeout by default**.
 
 ### 18.2. JavaScript / Node.js
 
-`RegExp.test` hoặc `String.match` thường là thao tác đồng bộ; `Promise.race` với một timer **không nhất thiết ngắt được một regex evaluation đang chiếm event loop**.
+`RegExp.test` or `String.match` is usually synchronous; `Promise.race` with a timer **does not necessarily interrupt a regex evaluation occupying the event loop**.
 
-Đối với user-authored regex có rủi ro, dùng engine có time bounds phù hợp hoặc **isolate sang Worker Thread / process** có thể bị terminate bởi một cơ chế giám sát không phụ thuộc vào thread bị block. Tùy workload và mức độ cô lập cần thiết, **process isolation** giúp đặt CPU/memory limits rõ hơn worker thread cùng process.
+For risky user-authored regexes, use an engine with suitable time bounds or **isolate into a Worker Thread / process** that can be terminated by a supervisor independent of the blocked thread. Depending on workload and required isolation level, **process isolation** provides clearer CPU/memory limits than a worker thread in the same process.
 
 ### 18.3. Java
 
-Chỉ chạy `Pattern.matcher(...).matches()` trong `Future` rồi gọi `cancel(true)` **không đảm bảo** matcher sẽ dừng tức thì nếu nó không quan sát interrupt theo cách mong đợi. Một thread bị kẹt có thể tiếp tục tiêu CPU sau khi caller trả timeout.
+Simply running `Pattern.matcher(...).matches()` inside a `Future` and calling `cancel(true)` **does not guarantee** the matcher will stop immediately if it does not observe interrupts as expected. A stuck thread can continue consuming CPU after the caller returns a timeout.
 
-Cần engine phù hợp hoặc một **process/job boundary có thể hủy chắc chắn**. Trong hệ thống nhiều request, tránh tạo threads vô hạn chỉ để bọc timeout.
+Use an appropriate engine or a **process/job boundary that can be reliably terminated**. In high-request systems, avoid spawning unbounded threads just to wrap timeouts.
 
-### 18.4. Timeout là defense in depth
+### 18.4. Timeout is defense in depth
 
-Ngay cả khi timeout thật sự dừng công việc, nhiều requests cùng timeout có thể gây nghẽn pool. Phải áp **rate limit, queue cap, concurrency cap, resource limits và monitoring**.
+Even when a timeout genuinely stops work, many concurrent requests hitting the timeout can saturate the pool. You must enforce **rate limits, queue caps, concurrency caps, resource limits, and monitoring**.
 
-## 19. Giới hạn pattern, input và output cùng lúc
+## 19. Limit pattern, input, and output simultaneously
 
-Một policy hiệu quả cần nhiều mức hạn chế:
+An effective policy requires multiple layers of limits:
 
-| Giới hạn | Bảo vệ gì? | Ghi chú |
+| Limit | What does it protect? | Notes |
 | --- | --- | --- |
-| Pattern bytes | Compile/memory explosion, pattern abuse | Không bảo đảm match time tốt |
-| Number of groups | Capture allocation/output | Tùy khả năng engine |
-| Repetition/AST depth | Những cấu trúc không mong muốn | Cần parser/engine phù hợp |
-| Input/haystack bytes | Giới hạn mỗi lần match | Không đủ nếu pattern exponential |
-| Records scanned | Tổng số match calls | Tenant/ACL trước khi scan |
-| Max matches | Kết quả quá lớn | Với global search, chống empty-match loop |
-| Output bytes | Serialization/storage/network | Truncate có contract |
-| Wall-clock deadline | Chặn tác vụ chạy lâu | Cần cancellation thật |
-| CPU/memory | Bảo vệ worker node | Process/container quotas |
-| Concurrency/rate | Chặn nhiều job đồng thời | Theo actor/tenant/IP nếu phù hợp |
-| Saved rules | Giảm việc chạy tự động vô hạn | Duyệt và giới hạn schedule |
+| Pattern bytes | Compile/memory explosion, pattern abuse | Does not guarantee fast match time |
+| Number of groups | Capture allocation/output | Depends on engine capabilities |
+| Repetition/AST depth | Unwanted constructs | Requires appropriate parser/engine |
+| Input/haystack bytes | Bounds each match | Insufficient if pattern is exponential |
+| Records scanned | Total match calls | Apply tenant/ACL before scanning |
+| Max matches | Oversized results | With global search, prevents empty-match loops |
+| Output bytes | Serialization/storage/network | Truncate per contract |
+| Wall-clock deadline | Stops long-running tasks | Requires real cancellation |
+| CPU/memory | Protects worker nodes | Process/container quotas |
+| Concurrency/rate | Blocks many simultaneous jobs | Per actor/tenant/IP as appropriate |
+| Saved rules | Reduces unbounded automated runs | Review and limit schedules |
 
-Không có một ngưỡng “50 ký tự regex là an toàn” cho mọi engine. Nên chọn giới hạn theo chức năng, benchmark thật và ngân sách tài nguyên; **đánh giá complexity của pattern và kiểm soát operation scope** là điều kiện quan trọng.
+There is no universal "50 regex characters is safe" threshold for every engine. Choose limits based on functionality, real benchmarks, and resource budgets; **evaluating pattern complexity and controlling operation scope** are essential prerequisites.
 
-### 19.1. Cẩn trọng với capture groups
+### 19.1. Be careful with capture groups
 
-Nếu pattern có nhiều groups và ứng dụng trả tất cả captures trên nhiều matches, response có thể lớn dù match nhanh. Giới hạn số groups, số matches, kích thước mỗi capture và output. Nếu chỉ cần Boolean filter, **không thu thập captures không cần thiết**.
+If a pattern has many groups and the application returns all captures across many matches, the response can grow large even when matching is fast. Limit group count, match count, size per capture, and output size. If only a boolean filter is needed, **do not collect unnecessary captures**.
 
-### 19.2. Empty matches và global iteration
+### 19.2. Empty matches and global iteration
 
-Một pattern có thể khớp **chuỗi rỗng**. Một vòng lặp tự viết để tìm nhiều matches nhưng không bảo đảm cursor tiến lên có thể bị lặp vô hạn. Sử dụng API iteration được duy trì và test zero-length matches; giới hạn số kết quả.
+A pattern can match the **empty string**. A hand-written loop finding multiple matches without ensuring the cursor advances can enter an infinite loop. Use maintained iteration APIs, test zero-length matches, and cap the number of results.
 
-## 20. Regex ở database và search engine
+## 20. Regex in databases and search engines
 
-Một API lọc records có thể đẩy regex xuống database:
+A record-filtering API may push regex down to the database:
 
 ~~~json
 {"field": "name", "regex": "^invoice.*"}
 ~~~
 
-Rủi ro có thể gồm:
+Risks can include:
 
-- Matcher bên database có complexity khác backend.
-- Pattern cho phép bypass business filter semantics.
-- Index không được dùng hoặc query quét quá nhiều records.
-- Query từ một tenant làm ảnh hưởng hiệu năng tenant khác.
-- Regex flags/options không được áp policy.
-- Database query layer có ngữ pháp riêng ngoài regex.
+- The database-side matcher has different complexity than the backend.
+- The pattern allows bypassing business filter semantics.
+- Indexes are unused or the query scans too many records.
+- Queries from one tenant degrade performance for other tenants.
+- Regex flags/options are not governed by policy.
+- The database query layer has its own grammar beyond regex.
 
-### 20.1. SQL parameters không tự “escape regex”
+### 20.1. SQL parameters do not automatically "escape regex"
 
-Ví dụ giả định backend truyền user pattern làm **bound SQL parameter** cho một toán tử regex của database. Điều đó có thể chống **SQL injection**, nhưng **regex engine vẫn xem parameter là regex source** nếu API gọi regex semantics.
+Suppose the backend passes a user pattern as a **bound SQL parameter** to a database regex operator. That can prevent **SQL injection**, yet **the regex engine still treats the parameter as regex source** because the API invokes regex semantics.
 
-**SQL parameterization bảo vệ SQL syntax; regex pattern policy bảo vệ regex syntax và ReDoS.** Hai lớp khác nhau.
+**SQL parameterization protects SQL syntax; regex pattern policy protects regex syntax and ReDoS.** They are two separate layers.
 
-### 20.2. Không cho user thay query operator
+### 20.2. Do not let users swap query operators
 
-Đối với document databases, nhận raw filter objects có thể tạo NoSQL injection **ngoài** chuyện regex. Tạo typed filters theo field/operator allowlist và bind values theo API tương ứng. Không giao trực tiếp object với operator tùy ý cho database driver.
+For document databases, accepting raw filter objects can introduce NoSQL injection **beyond** regex concerns. Construct typed filters from field/operator allowlists and bind values via the corresponding API. Do not hand objects with arbitrary operators directly to the database driver.
 
-### 20.3. Query timeout không thay resource policy
+### 20.3. Query timeout does not replace resource policy
 
-Database statement timeout, query budget và scan limit hữu ích, nhưng không thay **index selection, pattern complexity, tenant scope** và concurrency controls. Đánh giá các features regex được server database hỗ trợ thay vì giả định giống Python hoặc JavaScript.
+Database statement timeouts, query budgets, and scan limits are helpful, but they do not replace **index selection, pattern complexity, tenant scope**, and concurrency controls. Evaluate the regex features supported by the database server rather than assuming parity with Python or JavaScript.
 
-## 21. Regex trong security validation và access control
+## 21. Regex in security validation and access control
 
-Regex đôi khi được dùng để validate email, username, filename, route hoặc policy.
+Regex is sometimes used to validate emails, usernames, filenames, routes, or policies.
 
-### 21.1. “Match được” không có nghĩa đã validate đúng
+### 21.1. "Matches" does not mean properly validated
 
-Một pattern chỉ tìm substring có thể chấp nhận một input dài chứa đoạn hợp lệ ở giữa. Khi cần validate toàn chuỗi, dùng **full-match API** hoặc anchors đúng semantics.
+A pattern that only searches for a substring can accept a long input containing a valid segment in the middle. When full-string validation is required, use a **full-match API** or anchors with exact semantics.
 
 Python:
 
@@ -794,119 +794,119 @@ def valid_username(value: object) -> bool:
     )
 ~~~
 
-Pattern được code kiểm soát, input length có giới hạn bởi fullmatch pattern. Trong production vẫn cần thống nhất Unicode normalization, uniqueness, reserved names và authorization theo nghiệp vụ.
+The pattern is code-controlled, and input length is bounded by the fullmatch pattern. In production, you still need consistent Unicode normalization, uniqueness, reserved names, and business authorization.
 
-### 21.2. Đừng trao cho client quyền thay validation rule
+### 21.2. Do not grant clients the power to alter validation rules
 
-Nếu client gửi pattern “xác minh mã giảm giá của chính mình”, họ có thể chọn một regex nhận mọi mã. Một regex engine tuyến tính cũng không ngăn lỗi logic này.
+If a client sends a pattern to "validate their own coupon code", they can choose a regex matching all codes. Even a linear-time regex engine does not prevent this logic flaw.
 
-Cần phân biệt **user-configured presentation/search filters** với **server-enforced validation/authorization policy**.
+Distinguish **user-configured presentation/search filters** from **server-enforced validation/authorization policy**.
 
-### 21.3. Regex trong WAF và routing
+### 21.3. Regex in WAFs and routing
 
-Một pattern được dùng ở security gateway, API routing hoặc firewall rule có ảnh hưởng lớn. Chỉ admin được cấp quyền mới được chỉnh, phải có review/versioning, rollback, staged rollout và test chi phí. Không cho dữ liệu request quyết định policy source.
+A pattern used in a security gateway, API routing, or firewall rule has broad impact. Only authorized admins should modify it, with review/versioning, rollback, staged rollout, and cost testing. Never let request data dictate policy source.
 
-## 22. Unicode, normalization và regex semantics
+## 22. Unicode, normalization, and regex semantics
 
-Regex có thể tương tác với Unicode theo nhiều cách:
+Regex can interact with Unicode in multiple ways:
 
-- `\w`, `\d` và `\s` có định nghĩa thay đổi theo regex flavor, flags hoặc locale.
-- Case-insensitive matching không đồng nhất trên mọi ngôn ngữ.
-- Một ký tự nhìn như một glyph có thể được tạo bởi nhiều code points.
-- NFC/NFKC normalization có thể thay đổi chuỗi được so khớp.
-- Một số engine xử lý grapheme clusters/Unicode properties khác nhau.
-- `.`, anchors và newline definitions thay đổi theo flags và flavor.
+- `\w`, `\d`, and `\s` definitions vary by regex flavor, flags, or locale.
+- Case-insensitive matching is not uniform across all languages.
+- A character appearing as one glyph can be composed of multiple code points.
+- NFC/NFKC normalization can alter the string being matched.
+- Different engines handle grapheme clusters/Unicode properties differently.
+- `.`, anchors, and newline definitions change with flags and flavors.
 
-### 22.1. Đừng copy cùng regex giữa mọi engine
+### 22.1. Do not copy the same regex across every engine
 
-Một regex của JavaScript chưa chắc có cú pháp/semantics giống Python `re`, Java `Pattern`, PostgreSQL regex hoặc RE2. Nếu sản phẩm có frontend và backend cùng validate, **backend phải là nơi quyết định cuối cùng**, sử dụng contract và test theo engine thực.
+A JavaScript regex may not share the same syntax/semantics as Python `re`, Java `Pattern`, PostgreSQL regex, or RE2. If both frontend and backend validate, **the backend must be the final authority**, using contracts and tests tailored to the actual engine.
 
-### 22.2. Normalize trước khi kiểm tra nếu nghiệp vụ yêu cầu
+### 22.2. Normalize before checking if business logic requires it
 
-Nếu ứng dụng xác định mã người dùng phải ở NFC, hãy normalize dữ liệu **theo chính sách được công bố**, rồi validate/match chính giá trị sẽ được lưu/sử dụng. Không validate một phiên bản rồi xử lý phiên bản khác sau đó.
+If the application specifies that user codes must be in NFC, normalize data **according to the published policy**, then validate/match the exact value that will be stored/used. Do not validate one representation and process a different one later.
 
-Normalization không phải “bản vá ReDoS”: một pattern xấu vẫn có thể xấu trên chuỗi đã normalize.
+Normalization is not a "ReDoS patch": a bad pattern can still behave badly on normalized strings.
 
-### 22.3. Casefold và substring là một lựa chọn khác regex
+### 22.3. Casefold and substring as an alternative to regex
 
-Khi nhu cầu là tìm literal không phân biệt case, `casefold` hoặc một search index theo ngôn ngữ có thể phù hợp. Nhưng việc casefold có thể thay đổi độ dài chuỗi, nên không dùng vị trí trả về trên transformed text làm offset của raw text mà không tính toán đúng.
+When the requirement is case-insensitive literal search, `casefold` or a language-aware search index may fit. However, casefolding can change string length, so do not use offsets returned on transformed text as indices into raw text without proper mapping.
 
-## 23. Second-order regex injection từ database hoặc cấu hình
+## 23. Second-order regex injection from databases or configuration
 
-Một data flow có thể:
+A data flow might look like:
 
 ~~~text
-User tạo saved search rule
-   -> API lưu "pattern" bằng prepared SQL
-   -> Background job đọc DB
+User creates a saved search rule
+   -> API saves "pattern" using prepared SQL
+   -> Background job reads DB
    -> re.compile(pattern)
-   -> scan toàn bộ logs theo lịch
+   -> scans all logs on schedule
    -> alert / export
 ~~~
 
-Dù prepared SQL bảo vệ **câu truy vấn lúc lưu**, `pattern` vẫn là **untrusted regex source** ở job sau. Đây là **second-order injection**: dữ liệu đã lưu được đánh giá như cú pháp ở thời điểm khác.
+Although prepared SQL protects **the query at save time**, `pattern` remains an **untrusted regex source** in the later job. This is **second-order injection**: stored data is evaluated as syntax at a different point in time.
 
-### 23.1. Khi lưu rule do user viết
+### 23.1. When storing user-written rules
 
-- Có trường `mode` phân biệt literal/regex.
-- Xác minh **ai được quyền tạo và chạy** rule.
-- Ghi version/owner/tenant, không dùng rule của tenant khác.
-- Validate pattern length/syntax/flags theo engine được hỗ trợ.
-- Giới hạn scheduler frequency, data scope, execution budget.
-- Có cơ chế pause/rollback/delete.
-- Revalidate nếu engine/runtime/permission thay đổi.
-- Ghi audit metadata và lỗi compile an toàn, không log raw secrets.
+- Include a `mode` field distinguishing literal vs. regex.
+- Verify **who is authorized to create and run** the rule.
+- Record version/owner/tenant; never execute another tenant's rule.
+- Validate pattern length/syntax/flags per the supported engine.
+- Limit scheduler frequency, data scope, and execution budget.
+- Provide pause/rollback/delete controls.
+- Revalidate if the engine/runtime/permissions change.
+- Log audit metadata and compile errors safely without logging raw secrets.
 
-### 23.2. Nội dung từ AI cũng là input không tin cậy
+### 23.2. AI-generated content is also untrusted input
 
-Nếu LLM được yêu cầu sinh một regex để lọc email/logs, pattern trả về **không tự đáng tin**. Dù có vẻ “do hệ thống sinh ra”, nó phải qua cùng **restricted pattern policy, giới hạn tài nguyên, authorization và approval** trước khi chạy. Prompt instruction không thay được các ràng buộc kỹ thuật.
+If an LLM is asked to generate a regex to filter emails/logs, the returned pattern is **not automatically trustworthy**. Even if it appears "system-generated", it must pass through the same **restricted pattern policy, resource limits, authorization, and approval** before execution. Prompt instructions do not replace technical controls.
 
-## 24. Kiểm thử an toàn: không cần payload làm treo máy
+## 24. Safe testing: no machine-hanging payloads needed
 
-Mục tiêu của test là chứng minh đúng trust boundary và kiểm soát tài nguyên, **không cần chạy những input khiến engine tiêu CPU quá mức**.
+The goal of testing is to prove proper trust boundaries and resource controls, **without running inputs that force the engine into excessive CPU consumption**.
 
-### 24.1. Ma trận test quan trọng
+### 24.1. Key test matrix
 
-| Tình huống | Input minh họa | Kỳ vọng |
+| Scenario | Illustrative input | Expectation |
 | --- | --- | --- |
-| Literal chứa dấu chấm | `report.csv` | Dấu chấm không là wildcard |
-| Literal chứa ngoặc | `report(2026)` | Ngoặc không là nhóm regex |
-| Literal chứa dấu sao | `price*` | Không trở thành quantifier |
-| Literal chứa dấu gạch chéo ngược | `a\b` | Round-trip đúng theo hợp đồng |
-| Raw regex ở API literal | `.*` | Được coi là text hoặc reject mode mismatch |
-| Regex flag ngoài allowlist | `g`/`y` không phù hợp | Reject |
-| Pattern sai cú pháp | `([` | Trả lỗi controlled |
-| Pattern quá dài | Vượt cap | Reject trước compile |
-| Text quá dài | Vượt cap | Reject/bounded scan |
-| Pattern nested quantifiers | `(a+)+$` | Không chạy trong unrestricted backtracking path |
-| Fullmatch vs search | `abc` trong `xabcx` | Validate toàn chuỗi phải reject |
-| Empty match | Pattern khớp `""` | Iterator tiến lên/bounded |
-| Unicode | Tiếng Việt, emoji, combining marks | Semantics theo contract |
-| User-authored regex | Actor không có quyền | Reject trước compile/run |
-| Tenant scope | Actor A truy vấn data tenant B | Không scan/trả dữ liệu B |
-| Database regex | User source qua parameter | Vẫn phải enforce regex policy |
-| Saved regex rule | DB/queue job | Revalidate quyền/budget khi chạy |
-| Timeout | Job vượt deadline giả lập | Cancellation thật/worker cleanup |
-| Output limits | Nhiều matches/captures | Bounded output |
-| Observability | Pattern bị từ chối | Ghi code/metadata, không làm log injection |
-| Engine upgrade | Regex parser version đổi | Regression tests/flavor contract |
+| Literal with dot | `report.csv` | Dot is not a wildcard |
+| Literal with parentheses | `report(2026)` | Parentheses are not regex groups |
+| Literal with asterisk | `price*` | Does not become a quantifier |
+| Literal with backslash | `a\b` | Round-trips accurately per contract |
+| Raw regex on literal API | `.*` | Treated as text or rejected for mode mismatch |
+| Disallowed regex flag | Unapproved `g`/`y` | Rejected |
+| Syntactically invalid pattern | `([` | Returns controlled error |
+| Overlong pattern | Exceeds cap | Rejected before compile |
+| Overlong text | Exceeds cap | Rejected/bounded scan |
+| Nested quantifiers pattern | `(a+)+$` | Does not run in unrestricted backtracking path |
+| Fullmatch vs. search | `abc` in `xabcx` | Whole-string validation must reject |
+| Empty match | Pattern matching `""` | Iterator advances/bounded |
+| Unicode | Vietnamese, emoji, combining marks | Semantics match contract |
+| User-authored regex | Unauthorized actor | Rejected before compile/run |
+| Tenant scope | Actor A queries tenant B data | Does not scan/return B's data |
+| Database regex | User source via parameter | Must still enforce regex policy |
+| Saved regex rule | DB/queue job | Revalidate permissions/budget on execution |
+| Timeout | Job exceeds simulated deadline | Real cancellation/worker cleanup |
+| Output limits | Many matches/captures | Bounded output |
+| Observability | Rejected pattern | Logs code/metadata without log injection |
+| Engine upgrade | Regex parser version changes | Regression tests/flavor contract |
 
-### 24.2. Tránh benchmark ReDoS trực tiếp trong CI chung
+### 24.2. Avoid running ReDoS benchmarks directly in shared CI
 
-Một test như “pattern xấu phải bị timeout” mà chạy matcher backtracking trực tiếp trên input lớn có thể **treo CI**, nhất là nếu timeout wrapper không ngắt được matcher.
+A test like "bad pattern must time out" that runs a backtracking matcher directly on large input can **hang CI**, especially if the timeout wrapper cannot kill the matcher.
 
-Thay vì vậy:
+Instead:
 
-1. Test syntax/allowlist **trước khi compile**.
+1. Test syntax/allowlists **before compilation**.
 2. Test pattern size/text size quotas.
-3. Test rejection của những constructs bị policy cấm.
-4. Test với **chuỗi rất ngắn** để chứng minh semantics.
-5. Dùng **fake worker/mock job** để kiểm tra timeout/cancellation control flow.
-6. Nếu cần benchmark complexity, chạy trong **môi trường cô lập, resource capped**, có cơ chế kill rõ ràng và nguồn test được phê duyệt.
+3. Test rejection of policy-forbidden constructs.
+4. Test with **very short strings** to prove semantics.
+5. Use a **fake worker/mock job** to test timeout/cancellation control flow.
+6. If complexity benchmarking is needed, run it in an **isolated, resource-capped environment** with explicit kill mechanisms and approved test inputs.
 
-## 25. Unit test Python: literal không trở thành regex
+## 25. Python unit test: literals do not become regex
 
-Ví dụ pytest:
+Pytest example:
 
 ~~~python
 import pytest
@@ -918,7 +918,7 @@ def exact_literal_match(value: str, literal: str) -> bool:
     if type(literal) is not str or not (1 <= len(literal) <= 80):
         raise ValueError("Invalid literal")
 
-    # Nếu chỉ cần equality, không cần regex.
+    # If only equality is needed, no regex is required.
     return value == literal
 
 def regex_literal_match(value: str, literal: str) -> bool:
@@ -955,15 +955,15 @@ def test_limits_are_enforced():
         regex_literal_match("x" * 257, "x")
 ~~~
 
-**Tác dụng:** test kiểm tra **literal semantics** và input lengths. Nó không chứng minh một API khác cho phép raw regex an toàn; cần kiểm tra **tất cả call sites của `re.compile`/`re.search`** nơi source có thể đến từ user.
+**Purpose:** the tests verify **literal semantics** and input lengths. They do not prove another API allowing raw regex is safe; you must audit **all `re.compile`/`re.search` call sites** where source may originate from users.
 
-### 25.1. Đừng dùng `re.escape` để “hợp thức hóa” regex do user viết
+### 25.1. Do not use `re.escape` to "validate" user-written regexes
 
-Nếu tính năng yêu cầu user-authored regex, test trên chỉ phù hợp cho **literal mode**, không cho advanced regex mode. Hai modes phải có **API contracts và tests riêng**.
+If the feature requires user-authored regex, the tests above only apply to **literal mode**, not advanced regex mode. The two modes must have **separate API contracts and tests**.
 
-## 26. JavaScript test: giữ đúng semantics và flags
+## 26. JavaScript test: preserving semantics and flags
 
-Một test đơn giản cho `RegExp.escape` trên runtime hỗ trợ:
+A simple test for `RegExp.escape` on a supported runtime:
 
 ~~~javascript
 import test from "node:test";
@@ -976,7 +976,7 @@ function matchesLiteral(candidate, literal) {
     throw new Error("Invalid arguments");
   }
 
-  // Không cần regex nếu chỉ kiểm tra equality.
+  // No regex needed if only checking equality.
   return candidate === literal;
 }
 
@@ -997,22 +997,22 @@ test("global flag has stateful test semantics", () => {
 });
 ~~~
 
-Test thứ ba nhắc rằng một `RegExp` có `g` có thể cho kết quả khác giữa các calls do `lastIndex`. Không nên mặc định tái sử dụng regex global để test Boolean filter qua mọi record.
+The third test reminds us that a `RegExp` with `g` can return different results across calls due to `lastIndex`. Do not reuse a global regex by default for boolean filtering across records.
 
-### 26.1. Khi cần integration test search API
+### 26.1. When integration testing a search API
 
-- Gửi text `"report.*"` trong **literal mode**; kiểm tra nó không match `report123`.
-- Gửi invalid `mode`/`flags`; endpoint trả lỗi 4xx có kiểm soát.
-- Gửi raw regex vào endpoint chỉ hỗ trợ literal; nó phải được coi là literal hoặc bị từ chối theo contract, không được đánh giá âm thầm.
-- Actor không có quyền regex authoring không compile được pattern.
-- Cross-tenant records không xuất hiện trong matching dataset hoặc output.
-- Đo query duration, scanned count, matches count và worker cancellation trong test environment.
+- Send `"report.*"` in **literal mode**; verify it does not match `report123`.
+- Send invalid `mode`/`flags`; endpoint returns a controlled 4xx error.
+- Send a raw regex to an endpoint supporting only literal mode; it must be treated as literal or rejected per contract, never silently evaluated as regex.
+- An actor lacking regex-authoring permission cannot compile patterns.
+- Cross-tenant records never appear in the matching dataset or output.
+- Measure query duration, scanned count, match count, and worker cancellation in the test environment.
 
-## 27. Case study: tìm kiếm nhật ký nhiều tenant
+## 27. Case study: multi-tenant log search
 
-Một nền tảng giám sát cho phép mỗi tenant tìm theo `user_agent`, `message` và `request_id`.
+A monitoring platform allows each tenant to search by `user_agent`, `message`, and `request_id`.
 
-### 27.1. Thiết kế ban đầu
+### 27.1. Initial design
 
 API:
 
@@ -1026,23 +1026,23 @@ API:
 Backend:
 
 ~~~python
-# ANTI-PATTERN: user pattern không giới hạn và phạm vi quá rộng.
+# ANTI-PATTERN: unbounded user pattern and overly broad scope.
 pattern = re.compile(request_body["pattern"])
 for event in all_system_logs:
     if pattern.search(event["message"]):
         results.append(event)
 ~~~
 
-Các vấn đề:
+Issues:
 
-1. User không được tách khỏi **regex syntax**.
-2. Pattern nguy hiểm có thể chiếm CPU trên log messages dài.
-3. Quét `all_system_logs` trước quyền tenant/role là lỗi nghiêm trọng.
-4. Kết quả không có cap có thể tiêu tốn RAM/response bytes.
-5. Một saved search job có thể chạy lại pattern tốn tài nguyên nhiều lần.
-6. Nếu log message đưa tiếp vào HTML/CSV, còn rủi ro XSS/CSV injection ở downstream sink.
+1. Users are not separated from **regex syntax**.
+2. Dangerous patterns can monopolize CPU on long log messages.
+3. Scanning `all_system_logs` before checking tenant/role permissions is a critical flaw.
+4. Uncapped results can exhaust RAM/response bytes.
+5. A saved search job can re-run an expensive pattern repeatedly.
+6. If log messages flow downstream into HTML/CSV, XSS/CSV injection risks also arise at downstream sinks.
 
-### 27.2. Thiết kế lại: literal search là mặc định
+### 27.2. Redesign: literal search as default
 
 Client:
 
@@ -1057,18 +1057,18 @@ Client:
 
 Backend:
 
-1. Authenticate actor và xác định tenant/roles.
-2. Chọn tập log records đã scoped theo ACL/tenant.
-3. Validate `field` trong allowlist.
-4. Validate `value` type/length; hiểu là **literal text**.
-5. Dùng search/index API phù hợp thay regex, có query/time/scan budgets.
-6. Giới hạn result count và paginate.
-7. Log audit metadata, không ghi toàn bộ pattern hay secrets nếu không cần.
-8. Trả output JSON; UI render message bằng safe text binding.
+1. Authenticate actor and determine tenant/roles.
+2. Select log records already scoped by ACL/tenant.
+3. Validate `field` against allowlist.
+4. Validate `value` type/length; treat as **literal text**.
+5. Use an appropriate search/index API instead of regex, with query/time/scan budgets.
+6. Bound result count and paginate.
+7. Log audit metadata without recording full patterns or secrets unnecessarily.
+8. Return JSON output; UI renders messages via safe text binding.
 
-### 27.3. Advanced regex dành cho analyst
+### 27.3. Advanced regex for analysts
 
-Nếu product vẫn cần advanced regex:
+If the product still requires advanced regex:
 
 ~~~json
 {
@@ -1080,139 +1080,139 @@ Nếu product vẫn cần advanced regex:
 }
 ~~~
 
-Bổ sung:
+Additional controls:
 
-- Kiểm tra role `LOG_REGEX_SEARCH` do backend quản lý.
-- Giới hạn fields và dataset scope.
-- Công bố regex flavor, reject pattern unsupported.
-- Dùng engine tránh exponential backtracking nếu phù hợp.
-- Bounded pattern size, text size, records scanned, matches và concurrency.
-- Deadline có cơ chế terminate task, không chỉ trả HTTP timeout.
-- Saved rules có owner, version, review và scheduler quota.
-- Quan sát CPU, duration, rejection reason và queue pressure.
-- Retest sau nâng engine, DB hoặc thay đổi proxy/collector.
+- Check the backend-managed `LOG_REGEX_SEARCH` role.
+- Restrict fields and dataset scope.
+- Publish the regex flavor and reject unsupported patterns.
+- Use an engine that avoids exponential backtracking when appropriate.
+- Bound pattern size, text size, records scanned, matches, and concurrency.
+- Enforce deadlines that actually terminate the task, not merely return an HTTP timeout.
+- Saved rules require owner, version, review, and scheduler quotas.
+- Monitor CPU, duration, rejection reasons, and queue pressure.
+- Retest after upgrading the engine, DB, or changing proxies/collectors.
 
-### 27.4. Tiêu chí chấp nhận
+### 27.4. Acceptance criteria
 
-- Literal text chứa `.` hoặc `*` không thành wildcard.
-- Invalid regex mode/flags bị từ chối.
-- User không có quyền advanced mode không biên dịch raw regex.
-- Tenant A không scan được dữ liệu tenant B.
-- Input dài/pattern dài không vào matcher ngoài budget.
-- Worker vượt deadline được dừng thực tế.
-- Results và output size có giới hạn.
-- Không log raw search string thành event metadata tin cậy.
-- HTML/CSV exports xử lý dữ liệu log theo sink của chúng.
+- Literal text containing `.` or `*` does not act as a wildcard.
+- Invalid regex mode/flags are rejected.
+- Users without advanced-mode permissions cannot compile raw regexes.
+- Tenant A cannot scan Tenant B's data.
+- Long inputs/patterns do not enter the matcher outside budget.
+- Workers exceeding deadlines are genuinely terminated.
+- Result count and output size are bounded.
+- Raw search strings are not logged as trusted event metadata.
+- HTML/CSV exports handle log data appropriately for their sinks.
 
-## 28. Những ngộ nhận phổ biến
+## 28. Common misconceptions
 
-**“Regex không phải ngôn ngữ lập trình nên không có injection.”** Không. Regex có cú pháp điều khiển; khi user literal biến thành pattern source, semantics bị thay đổi.
+**"Regex isn't a programming language, so there's no injection."** No. Regex has control syntax; when user literals become pattern source, semantics are altered.
 
-**“Chỉ cần dùng `re.escape` là hết ReDoS.”** Không. `re.escape` giữ một đoạn literal, nhưng pattern cố định xung quanh, input size và tổng số matches vẫn có thể gây cost lớn.
+**"Just using `re.escape` eliminates ReDoS."** No. `re.escape` keeps one segment literal, but surrounding fixed patterns, input size, and total match counts can still incur heavy costs.
 
-**“Pattern do code viết thì không có ReDoS.”** Sai. Backtracking pattern của developer có thể bị attacker-controlled input làm chậm.
+**"Code-authored patterns can't have ReDoS."** False. Developer-written backtracking patterns can still be slowed down by attacker-controlled input.
 
-**“Chỉ chặn `(a+)+`.”** Không đủ. Có nhiều cấu trúc mơ hồ và phụ thuộc engine; denylist một vài fragment không tạo bảo đảm complexity.
+**"Just block `(a+)+`."** Insufficient. Many ambiguous structures exist and depend on the engine; denylisting a few fragments offers no complexity guarantee.
 
-**“Regex dài dưới 100 ký tự thì an toàn.”** Không đúng. Một pattern ngắn vẫn có cấu trúc gây exponential backtracking; pattern size cap chỉ là một lớp.
+**"Regexes shorter than 100 characters are safe."** Incorrect. A short pattern can still trigger exponential backtracking; a pattern size cap is only one layer.
 
-**“Có HTTP timeout thì matcher chắc chắn dừng.”** Không. Timeout response không luôn gián đoạn regex đang chạy đồng bộ.
+**"With an HTTP timeout, the matcher definitely stops."** No. A timeout response does not always interrupt a synchronous regex running on CPU.
 
-**“Promise.race sẽ hủy được `RegExp.test`.”** Không nhất thiết. Nếu regex block event loop, timer/Promise không ngắt được thao tác đồng bộ.
+**"`Promise.race` cancels `RegExp.test`."** Not necessarily. If the regex blocks the event loop, the timer/Promise cannot interrupt the synchronous operation.
 
-**“Java Future.cancel(true) luôn ngắt Pattern.matcher.”** Không bảo đảm. Cần đánh giá interrupt/cancellation thực tế hoặc process boundary.
+**"Java `Future.cancel(true)` always interrupts `Pattern.matcher`."** Not guaranteed. Real interrupt/cancellation behavior or a process boundary must be evaluated.
 
-**“Dùng RE2 thì không cần giới hạn.”** Không. RE2 hạn chế catastrophic backtracking với syntax hỗ trợ, nhưng vẫn có chi phí compile/memory, quét dữ liệu và output.
+**"Using RE2 means no limits are needed."** No. RE2 curbs catastrophic backtracking for supported syntax, yet compilation/memory, data scanning, and output still carry costs.
 
-**“SQL parameter binding khiến regex query an toàn.”** Nó bảo vệ SQL grammar, không tự bảo vệ regex engine được DB gọi để match parameter.
+**"SQL parameter binding makes regex queries safe."** It protects SQL grammar, not the regex engine invoked by the DB to match the parameter.
 
-**“Có anchors thì mọi regex tuyến tính.”** Không. Anchors có thể giảm số vị trí thử nhưng không loại nested ambiguous backtracking bên trong.
+**"With anchors, every regex is linear."** No. Anchors can reduce tested positions but do not remove nested ambiguous backtracking inside.
 
-**“Cấm raw regex ở UI là đủ.”** Không. API có thể bị gọi trực tiếp hoặc saved pattern từ DB/queue/AI có thể đi vào matcher sau đó.
+**"Blocking raw regex in the UI is enough."** No. The API can be called directly, or saved patterns from DB/queue/AI can enter the matcher later.
 
-**“User có quyền đọc log nghĩa là được chạy mọi regex trên tất cả log.”** Không. Pattern authoring, scan cost và tenant scope là quyền riêng.
+**"A user permitted to read logs can run any regex across all logs."** No. Pattern authoring, scan cost, and tenant scope are separate permissions.
 
-**“Regex escape và replacement escape là một.”** Không. Python `re.escape`/Java `Pattern.quote` dành cho pattern; replacement strings có grammar riêng.
+**"Regex escaping and replacement escaping are the same."** No. Python `re.escape`/Java `Pattern.quote` are for patterns; replacement strings have their own grammar.
 
-**“Regex chạy nhanh trên một test nhỏ thì chắc chắn an toàn.”** Không. Complexity có thể tăng rất mạnh ở input dài hoặc gần-match.
+**"A regex that runs fast on one small test is definitely safe."** No. Complexity can surge sharply on long or near-match inputs.
 
-**“Regex engine của frontend và backend giống nhau.”** Không nhất thiết. Syntax, Unicode, flags và matching algorithm khác theo runtime.
+**"Frontend and backend regex engines are identical."** Not necessarily. Syntax, Unicode, flags, and matching algorithms differ across runtimes.
 
-## 29. Checklist code review user-controlled regex
+## 29. Code review checklist: user-controlled regex
 
-1. Input user là **literal text** hay chủ động là regex authoring?
-2. API có nêu rõ `mode` và contract không, hay gọi regex âm thầm?
-3. Có nơi nào đưa request/DB/webhook/AI output trực tiếp vào `re.compile`, `RegExp`, `Pattern.compile`, PCRE hoặc DB regex API?
-4. Có nối user text vào pattern mà **không escape theo engine** không?
-5. Có thể bỏ regex và dùng exact/contains/prefix/enum/typed DSL không?
-6. Khi cần literal escaping, đã dùng đúng API như `re.escape`, `RegExp.escape`, `Pattern.quote`?
-7. Pattern cố định quanh input đã được review ReDoS và semantics chưa?
-8. Có nhầm pattern escaping với replacement escaping (`Matcher.quoteReplacement`, callable replacement) không?
-9. Có cho user điều khiển flags, match/search/global mode mà không allowlist không?
-10. Có dùng `fullmatch` khi validate toàn chuỗi, không dùng search vô tình?
-11. Engine nào thực sự compile/match? Có dùng RE2/linear-time engine nếu hỗ trợ tính năng?
-12. Nếu engine backtracking, có đánh giá nested quantifiers/overlapping alternatives/lookarounds/backrefs?
-13. Có giới hạn pattern bytes, input bytes, nhóm, số matches, records scanned và output?
-14. Timeout có **thực sự dừng** matcher/job hay chỉ dừng request/Promise?
-15. Có isolation/process quotas/rate/concurrency controls cho user-authored patterns?
-16. Tenant/ACL scope có được áp **trước matching**, không để regex quyết định authorization?
-17. Saved rules từ DB có owner/version/approval và revalidation lúc chạy?
-18. Regex trong SQL/NoSQL/search engine có policy riêng ngoài parameter binding?
-19. Unicode/case/normalization và backend/frontend flavor có nhất quán?
-20. Có test invalid syntax, metacharacter literals, empty matches, flags, huge output và cross-tenant?
-21. Có kiểm thử resource behavior trong môi trường cô lập, không stress CI production?
-22. Log lỗi pattern có chứa secrets hay tạo log injection không?
-23. Result được đưa sang HTML/CSV/template/shell/AI có được bảo vệ ở sink mới?
-24. Sau nâng runtime/regex library/DB, có regression tests đúng environment?
+1. Is user input **literal text** or intentionally regex authoring?
+2. Does the API explicitly specify `mode` and contract, or does it invoke regex silently?
+3. Does anywhere pass request/DB/webhook/AI output directly into `re.compile`, `RegExp`, `Pattern.compile`, PCRE, or a DB regex API?
+4. Is user text concatenated into a pattern **without engine-appropriate escaping**?
+5. Can regex be dropped in favor of exact/contains/prefix/enum/typed DSL?
+6. When literal escaping is needed, are proper APIs like `re.escape`, `RegExp.escape`, `Pattern.quote` used?
+7. Have fixed patterns surrounding input been reviewed for ReDoS and semantics?
+8. Is pattern escaping confused with replacement escaping (`Matcher.quoteReplacement`, callable replacement)?
+9. Can users control flags or match/search/global modes without an allowlist?
+10. Is `fullmatch` used for whole-string validation instead of accidental search?
+11. Which engine actually compiles/matches? Can RE2/linear-time engines be used if features are supported?
+12. If backtracking, have nested quantifiers/overlapping alternatives/lookarounds/backrefs been evaluated?
+13. Are pattern bytes, input bytes, groups, match counts, scanned records, and output bounded?
+14. Do timeouts **actually stop** the matcher/job, or merely stop the request/Promise?
+15. Are there isolation/process quotas/rate/concurrency controls for user-authored patterns?
+16. Is tenant/ACL scope enforced **before matching**, rather than letting regex decide authorization?
+17. Do saved rules from DB have owner/version/approval and runtime revalidation?
+18. Do regexes in SQL/NoSQL/search engines have policies beyond parameter binding?
+19. Are Unicode/case/normalization and backend/frontend flavors consistent?
+20. Do tests cover invalid syntax, metacharacter literals, empty matches, flags, huge output, and cross-tenant isolation?
+21. Is resource behavior tested in an isolated environment without stressing shared/production CI?
+22. Do pattern error logs avoid containing secrets or creating log injection?
+23. Are results sent to HTML/CSV/template/shell/AI protected at the new sink?
+24. After runtime/regex library/DB upgrades, are environment-specific regression tests run?
 
-## 30. Bài tập thực hành
+## 30. Practice exercises
 
-### Bài 1 — Tách literal khỏi regex
+### Exercise 1 — Separating literals from regex
 
-Một endpoint nhận `"report(2026).csv"` và gọi `re.compile(user_query)`.
+An endpoint receives `"report(2026).csv"` and calls `re.compile(user_query)`.
 
-**Yêu cầu:** xác định ranh giới data-to-pattern; sửa bằng substring/equality hoặc `re.escape` nếu bắt buộc dùng regex. Viết test với dấu `.`, `(`, `)` và `*`.
+**Task:** identify the data-to-pattern boundary; fix using substring/equality or `re.escape` if regex is mandatory. Write tests with `.`, `(`, `)`, and `*`.
 
-### Bài 2 — ReDoS không cần user pattern
+### Exercise 2 — ReDoS without a user pattern
 
-Developer dùng `^(a+)+$` để validate một trường, còn user chỉ gửi giá trị của trường đó.
+A developer uses `^(a+)+$` to validate a field, while the user only sends the field value.
 
-**Yêu cầu:** giải thích tại sao vẫn có ReDoS với một backtracking engine, phân tích nguyên nhân nested quantifiers, đề xuất pattern đơn giản hơn và input limits. Không chạy stress test.
+**Task:** explain why ReDoS still happens on a backtracking engine, analyze the nested quantifier cause, and propose a simpler pattern plus input limits. Do not run stress tests.
 
-### Bài 3 — Regex timeout không phải hủy công việc
+### Exercise 3 — Regex timeout is not work cancellation
 
-Một Node.js endpoint dùng `Promise.race([doRegexSync(), timeoutPromise])` với regex đồng bộ.
+A Node.js endpoint uses `Promise.race([doRegexSync(), timeoutPromise])` with a synchronous regex.
 
-**Yêu cầu:** giải thích vì sao event loop có thể vẫn bị block; đề xuất engine có time bounds phù hợp hoặc worker/process với watchdog và resource quotas.
+**Task:** explain why the event loop can remain blocked; propose an engine with suitable time bounds or a worker/process with a watchdog and resource quotas.
 
-### Bài 4 — Saved search rule
+### Exercise 4 — Saved search rule
 
-Một user tạo regex và lưu vào DB bằng prepared SQL. Cron job đọc pattern để quét logs mỗi phút.
+A user creates a regex and stores it in a DB via prepared SQL. A cron job reads the pattern to scan logs every minute.
 
-**Yêu cầu:** phân tích second-order regex injection, quyền author/run, scheduler quotas, runtime revalidation, tenant scope và cancellation.
+**Task:** analyze second-order regex injection, author/run permissions, scheduler quotas, runtime revalidation, tenant scope, and cancellation.
 
-### Bài 5 — SQL regex operator
+### Exercise 5 — SQL regex operator
 
-Một SQL query có parameter chứa regex do user đưa. SQL injection đã bị chặn nhờ bound parameter.
+A SQL query has a parameter containing a user-supplied regex. SQL injection is blocked via bound parameters.
 
-**Yêu cầu:** giải thích tại sao regex injection hoặc ReDoS vẫn có thể tồn tại; đề xuất policy cho syntax/cost và index/query planning.
+**Task:** explain why regex injection or ReDoS can still exist; propose syntax/cost policies and index/query planning controls.
 
-### Bài 6 — Replacement string
+### Exercise 6 — Replacement string
 
-Một tính năng thay thế text nhận cả `pattern` và `replacement`.
+A text replacement feature accepts both `pattern` and `replacement`.
 
-**Yêu cầu:** phân biệt grammar của regex pattern và replacement template. Dùng `Matcher.quoteReplacement` trong Java hoặc callable replacement của Python khi replacement chỉ là dữ liệu.
+**Task:** distinguish regex pattern grammar from replacement template grammar. Use Java `Matcher.quoteReplacement` or Python callable replacement when `replacement` is strictly data.
 
-### Bài 7 — API multi-tenant
+### Exercise 7 — Multi-tenant API
 
-Một log-search API cho user viết raw regex và quét mọi log trước khi lọc theo tenant.
+A log-search API lets users write raw regexes and scans all logs before filtering by tenant.
 
-**Yêu cầu:** thiết kế lại flow authenticate → tenant/ACL scope → typed filter/regex permission → bounded match → pagination; nêu test đảm bảo không scan dữ liệu ngoài phạm vi.
+**Task:** redesign the flow as authenticate → tenant/ACL scope → typed filter/regex permission → bounded match → pagination; specify tests proving out-of-scope data is never scanned.
 
-## 31. Tổng kết
+## 31. Summary
 
-**User-controlled regex** là một ranh giới bảo mật quan trọng bởi một pattern không phải text thông thường: nó là **source của một ngôn ngữ** có cú pháp điều khiển và chi phí thực thi phụ thuộc vào engine/input. Nếu chức năng chỉ cần tìm **literal**, ưu tiên string operations hoặc escape input theo **đúng regex engine và vị trí sử dụng**. Nếu sản phẩm chủ động cho phép regex authoring, phải coi đó là một khả năng có **quyền, flavor được công bố, giới hạn cú pháp và ngân sách tài nguyên**.
+**User-controlled regex** is a critical security boundary because a pattern is not ordinary text: it is **source code for a language** with control syntax and execution costs governed by engine and input. When a feature only requires **literal search**, prefer string operations or escape input according to **the exact regex engine and usage context**. When a product intentionally permits regex authoring, treat it as a capability requiring **permissions, declared flavor, syntax restrictions, and a resource budget**.
 
-**ReDoS** có thể xảy ra từ pattern do người dùng nhập hoặc pattern do developer viết nhưng input do attacker điều khiển. Phòng vệ cần kết hợp: review độ phức tạp, engine tránh catastrophic backtracking khi phù hợp, giới hạn pattern/text/output, giới hạn records/concurrency, deadline **có cancellation thực sự**, isolation và quan sát vận hành. Regex escaping **không** thay complexity review; HTTP timeout **không** thay process cancellation; regex engine tuyến tính **không** thay quotas và authorization.
+**ReDoS** can arise from user-entered patterns or developer-written patterns with attacker-controlled input. Defense requires combining complexity review, engines avoiding catastrophic backtracking where suitable, limits on patterns/text/output, limits on records/concurrency, deadlines **with real cancellation**, isolation, and operational monitoring. Regex escaping **does not** replace complexity review; an HTTP timeout **does not** replace process cancellation; a linear-time regex engine **does not** replace quotas and authorization.
 
-Nguyên tắc xuyên suốt module phòng chống injection là **tách dữ liệu khỏi cú pháp và giữ quyền theo từng sink**. Một string đã lưu an toàn bằng SQL parameter binding vẫn không tự đáng tin khi được compile thành regex; một kết quả tìm kiếm đã được regex-filter an toàn vẫn cần bảo vệ khi đi sang HTML, CSV, log, template, shell hoặc hệ thống AI.
+The guiding principle throughout the injection prevention module is **separating data from syntax and enforcing permissions at every sink**. A string safely stored via SQL parameter binding is not automatically trustworthy when compiled into a regex; a safely regex-filtered search result still needs protection when flowing into HTML, CSV, logs, templates, shell, or AI systems.

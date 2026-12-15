@@ -1,81 +1,81 @@
 # Recovery email template
 
-## 1. Mẫu email khôi phục cần giúp người dùng làm đúng việc
+## 1. A recovery email template needs to help users do the right thing
 
-Email khôi phục tài khoản là một thông điệp bảo mật có thể mang liên kết hoặc mã chứng minh quyền tiếp cận một kênh đã đăng ký. Mẫu email phải giúp người nhận hiểu vì sao có thư, hành động nào đang được đề nghị, thời hạn sử dụng và cách xử lý nếu họ không khởi tạo yêu cầu.
+An account recovery email is a security message that may carry a link or code proving access to a registered channel. The email template must help recipients understand why they received the message, what action is being requested, its expiration time, and what to do if they did not initiate the request.
 
-Trong hệ thống hỗ trợ mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, cùng một câu “khôi phục tài khoản” có thể che giấu các mức quyền rất khác nhau. Một email xác minh địa chỉ chưa chứng minh đủ điều kiện để tắt MFA. Một thông báo tiếp nhận hồ sơ cũng chưa có nghĩa tài khoản đã được khôi phục. Nội dung mẫu phải phản ánh chính xác trạng thái và mục đích của quy trình.
+In systems supporting lost passwords, MFA, passkeys, or authenticator devices, the same phrase "account recovery" can conceal very different permission levels. An address verification email does not prove eligibility to disable MFA. A case receipt notification does not mean the account has been recovered either. Template content must accurately reflect the state and purpose of the workflow.
 
-Mẫu email còn là nơi dữ liệu từ dịch vụ khôi phục được chuyển sang tiêu đề thư, HTML, plain text và nhà cung cấp gửi. Nếu dùng dữ liệu sai nguồn hoặc escape sai ngữ cảnh, một mẫu có hình thức đẹp vẫn có thể đưa người dùng tới trang giả, làm lộ token hoặc gây hiểu nhầm về an toàn tài khoản.
+The email template is also where data from the recovery service is transferred into message headers, HTML, plain text, and the delivery provider. If data comes from the wrong source or is escaped in the wrong context, a well-formatted template can still direct users to a fake page, leak tokens, or mislead them about account safety.
 
-Bài học tập trung vào thiết kế mẫu và hợp đồng dữ liệu của email khôi phục. Các ví dụ dùng domain `.test` và placeholder để minh họa; không chứa liên kết hoặc token thực tế.
+This lesson focuses on template design and the data contract for recovery emails. The examples use `.test` domains and placeholders for illustration; they do not contain real links or tokens.
 
-### Mục tiêu học tập
+### Learning objectives
 
-- Xây nội dung email phù hợp với từng mục đích và trạng thái khôi phục.
-- Tách dữ liệu đáng tin khỏi input mà người yêu cầu có thể kiểm soát.
-- Tạo hai bản HTML và plain text nhất quán, đọc được và ít phụ thuộc tài nguyên ngoài.
-- Bảo vệ bí mật khi render, gửi, retry và quan sát việc giao thư.
-- Phân biệt gửi email, mở email, xác minh bằng chứng và hoàn tất khôi phục.
+- Build email content suited to each recovery purpose and state.
+- Separate trusted data from input that the requester can control.
+- Produce consistent, readable HTML and plain text versions with minimal external resource dependencies.
+- Protect secrets during rendering, sending, retrying, and delivery observation.
+- Distinguish sending an email, opening an email, verifying proof, and completing recovery.
 
-## 2. Hợp đồng nội dung của một email khôi phục
+## 2. Content contract of a recovery email
 
-Người nhận cần trả lời được các câu hỏi sau mà không phải đoán:
+Recipients need to be able to answer the following questions without guessing:
 
-| Câu hỏi | Nội dung cần có | Điều cần tránh |
+| Question | Required content | What to avoid |
 | --- | --- | --- |
-| Thư này liên quan dịch vụ nào? | Tên dịch vụ quen thuộc và danh tính người gửi ổn định. | Tên thương hiệu lấy từ request chưa kiểm tra. |
-| Vì sao tôi nhận thư? | Mô tả ngắn mục đích, chẳng hạn yêu cầu đặt lại mật khẩu. | Khẳng định người nhận tự yêu cầu khi hệ thống chỉ biết có ai đó nhập identifier. |
-| Tôi cần làm gì? | Một hành động chính với nhãn rõ nghĩa. | Nhiều nút cạnh tranh, quảng cáo hoặc yêu cầu trả lời kèm bí mật. |
-| Hành động có giá trị đến khi nào? | Hạn dùng phản ánh đúng bản ghi token và múi giờ rõ ràng. | Tuyên bố thời gian không khớp token hoặc luôn tính lại từ lúc mở thư. |
-| Nếu tôi không yêu cầu thì sao? | Hướng dẫn bỏ qua và đường hỗ trợ chính thức khi có dấu hiệu bất thường. | Đe dọa khóa tài khoản nếu không bấm hoặc khẳng định chắc chắn tài khoản an toàn. |
-| Thư có thể chia sẻ không? | Nhắc không chia sẻ liên kết, mã và mật khẩu. | Đề nghị chuyển tiếp nguyên thư cho hỗ trợ. |
+| Which service does this email relate to? | Familiar service name and stable sender identity. | Brand name taken from an unverified request. |
+| Why am I receiving this email? | Brief description of the purpose, such as a password reset request. | Claiming the recipient requested it themselves when the system only knows someone entered an identifier. |
+| What do I need to do? | One primary action with a clear label. | Competing buttons, advertisements, or asking to reply with secrets. |
+| How long is the action valid? | Expiration reflecting the token record and an explicit time zone. | Stating a duration that mismatches the token or always recalculating from when the message is opened. |
+| What if I did not request this? | Instructions to ignore it and an official support path for unusual activity. | Threatening to lock the account if not clicked, or guaranteeing the account is definitely safe. |
+| Can this email be shared? | Reminder not to share links, codes, or passwords. | Asking to forward the entire email to support. |
 
-Một email khởi tạo không nên nói “Tài khoản đã được xác minh” hay “MFA đã được gỡ” nếu sự kiện nghiệp vụ mới chỉ là phát hành bằng chứng. Câu chữ không được đi trước quyền mà máy chủ thật sự cấp.
+An initiation email should not say "Account has been verified" or "MFA has been removed" if the business event was only issuing proof. The wording must not get ahead of the permissions the server has actually granted.
 
-### 2.1. Tiêu đề và preheader
+### 2.1. Subject and preheader
 
-Tiêu đề nên ngắn, mô tả đúng mục đích và tránh dữ liệu nhạy cảm. Ví dụ:
+The subject should be short, accurately describe the purpose, and avoid sensitive data. For example:
 
 ```text
-Hướng dẫn đặt lại mật khẩu Dịch vụ Mẫu
+Password reset instructions for Example Service
 ```
 
-Không đặt token, OTP, email đầy đủ, số điện thoại, mã session hoặc chi tiết thiết bị nhạy cảm trong subject. Subject và đoạn xem trước có thể xuất hiện trên màn hình khóa, hộp thư chia sẻ hoặc hệ thống lưu trữ thông báo.
+Do not put tokens, OTPs, full email addresses, phone numbers, session IDs, or sensitive device details in the subject. The subject and preview text can appear on lock screens, shared mailboxes, or notification archives.
 
-Preheader là phần văn bản xem trước mà nhiều email client hiển thị cạnh tiêu đề. Có thể dùng:
+The preheader is the preview text that many email clients display next to the subject. You can use:
 
 ```text
-Xác minh quyền truy cập email để tiếp tục yêu cầu đặt lại mật khẩu.
+Verify email access to continue your password reset request.
 ```
 
-Không để phần xem trước vô tình lấy ngay URL chứa token ở đầu body. Tuy nhiên, preheader ẩn không bảo đảm mọi email client sẽ hiển thị cùng một đoạn. Toàn bộ email vẫn cần hạn chế dữ liệu cá nhân không cần thiết.
+Do not let the preview inadvertently pull a token-bearing URL from the top of the body. However, a hidden preheader does not guarantee every email client will display the same snippet. The entire email still needs to minimize unnecessary personal data.
 
-### 2.2. Chọn từ theo mức độ chắc chắn
+### 2.2. Choosing wording by level of certainty
 
-Có thể viết “Chúng tôi nhận được một yêu cầu đặt lại mật khẩu”. Không nên mặc định viết “Bạn vừa yêu cầu” vì người khởi tạo có thể là người khác.
+You can write "We received a password reset request". You should not write "You just requested" by default because someone else may have initiated it.
 
-Cũng không viết “Bấm link để đăng nhập ngay” nếu link chỉ mở quy trình xác minh. Nhãn “Tiếp tục đặt lại mật khẩu” cho biết đích đến phù hợp hơn. Đối với mất MFA hoặc passkey, nhãn có thể là “Tiếp tục xác minh khôi phục”.
+Also avoid writing "Click the link to sign in now" if the link only opens a verification flow. A label such as "Continue password reset" indicates a more accurate destination. For lost MFA or passkeys, the label can be "Continue recovery verification".
 
-## 3. Chọn mẫu theo mục đích và trạng thái phía máy chủ
+## 3. Selecting templates by server-side purpose and state
 
-Không dùng một mẫu duy nhất rồi chèn một chuỗi mục đích tùy ý do client gửi. Máy chủ nên ánh xạ một tập giá trị nghiệp vụ hợp lệ sang các mẫu đã được duyệt:
+Do not use a single template and inject an arbitrary purpose string sent by the client. The server should map a set of valid business values to approved templates:
 
-| Sự kiện hoặc mục đích | Thông điệp chính | Hành động phù hợp |
+| Event or purpose | Main message | Appropriate action |
 | --- | --- | --- |
-| Yêu cầu đặt lại mật khẩu | Có yêu cầu và cần xác minh để tiếp tục. | Mở quy trình đặt lại mật khẩu. |
-| Bắt đầu khôi phục khi mất MFA | Cần thực hiện các bước xác minh theo chính sách. | Tiếp tục quy trình, chưa hứa gỡ MFA. |
-| Khôi phục khi mất passkey hoặc thiết bị | Có yêu cầu khôi phục phương thức truy cập. | Xác minh và thực hiện bước được cho phép, chưa tự đăng ký yếu tố mới. |
-| Hồ sơ đang chờ đánh giá | Hồ sơ đã được tiếp nhận hoặc đang chờ. | Xem hướng dẫn công khai hoặc trạng thái có kiểm soát quyền. |
-| Hoàn tất thay đổi thông tin xác thực | Một thay đổi cụ thể đã hoàn tất. | Hướng dẫn kiểm tra an ninh nếu không nhận ra hoạt động. |
+| Password reset request | A request was made and verification is needed to continue. | Open the password reset flow. |
+| Start recovery for lost MFA | Policy-required verification steps must be completed. | Continue the flow, without promising MFA removal yet. |
+| Recovery for lost passkey or device | A request was made to recover an access method. | Verify and perform the permitted step, without auto-enrolling a new factor. |
+| Case pending review | The case has been received or is pending. | View public instructions or permission-controlled status. |
+| Credential change completed | A specific change has completed. | Instructions to check security if the activity is not recognized. |
 
-Email mang bằng chứng khôi phục và email thông báo sau thay đổi có thể dùng cùng hệ thống gửi, nhưng cần mẫu riêng. Thông báo hoàn tất thường không cần chứa token khôi phục mới.
+Emails carrying recovery proof and post-change notification emails can share the same delivery system, but they need separate templates. Completion notifications generally do not need to contain a new recovery token.
 
-Ngôn ngữ email không quyết định mức bảo đảm danh tính. Dù mẫu ghi đúng mục đích, endpoint nhận token vẫn phải kiểm tra tài khoản, tenant, purpose, hạn dùng và trạng thái. Không dựa vào tên mẫu hoặc một field trong URL để thay thế các kiểm tra đó.
+Email wording does not determine identity assurance level. Even if the template states the right purpose, the token-receiving endpoint must still check the account, tenant, purpose, expiration, and state. Do not rely on the template name or a field in the URL to replace those checks.
 
-## 4. Hợp đồng dữ liệu cho bộ render
+## 4. Data contract for the renderer
 
-Một model minh họa có thể được tổ chức như sau:
+An illustrative model can be organized as follows:
 
 ```text
 RecoveryEmailModel
@@ -93,73 +93,73 @@ RecoveryEmailModel
   correlationId
 ```
 
-Mỗi trường phải có nguồn và quy tắc sử dụng rõ ràng:
+Each field must have a clear source and usage rules:
 
-| Trường | Nguồn phù hợp | Ràng buộc |
+| Field | Appropriate source | Constraints |
 | --- | --- | --- |
-| `templateId`, `templateVersion` | Ánh xạ nghiệp vụ do máy chủ kiểm soát. | Không dùng đường dẫn template do người yêu cầu cung cấp. |
-| `locale` | Sở thích đã lưu hoặc lựa chọn thuộc danh sách hỗ trợ. | Không ghép trực tiếp locale vào đường dẫn file tùy ý. |
-| `serviceName` | Cấu hình thương hiệu hoặc tenant đã xác minh. | Giới hạn độ dài, ký tự điều khiển và escape khi render. |
-| `purpose` | Quy trình khôi phục đã tạo. | Chỉ dùng giá trị hợp lệ; không chèn mô tả tự do thành nội dung bảo mật. |
-| `recipientAddress` | Kênh khôi phục hợp lệ gắn với tài khoản. | Không dùng một `sendTo` tùy ý để chuyển bằng chứng sang địa chỉ khác. |
-| `actionUrl` | Bộ phát hành link với origin và route tin cậy. | HTTPS, đích được phép, đúng token và đúng quy trình. |
-| `expiresAt` | Hạn dùng của token trong bản ghi phía máy chủ. | Không tính lại từ thời điểm render hoặc mở thư. |
-| `expiresAtText` | Định dạng từ `expiresAt` với locale và múi giờ xác định. | Nêu rõ múi giờ; không lấy nguyên chuỗi từ request. |
-| `officialRecoveryUrl`, `supportUrl` | Cấu hình URL công khai đã kiểm tra. | Không chứa token và không có chuyển hướng tùy ý. |
-| `correlationId` | Mã vận hành không có quyền khôi phục. | Không dùng thay token; tránh đưa chi tiết nội bộ không cần thiết vào email. |
+| `templateId`, `templateVersion` | Server-controlled business mapping. | Do not use a template path supplied by the requester. |
+| `locale` | Saved preference or selection from a supported list. | Do not concatenate locale directly into an arbitrary file path. |
+| `serviceName` | Verified brand or tenant configuration. | Restrict length, control characters, and escape when rendering. |
+| `purpose` | The created recovery workflow. | Only use valid values; do not insert free-form descriptions into security content. |
+| `recipientAddress` | Valid recovery channel bound to the account. | Do not use an arbitrary `sendTo` to divert proof to another address. |
+| `actionUrl` | Link issuer with a trusted origin and route. | HTTPS, allowed destination, matching token, and matching workflow. |
+| `expiresAt` | Token expiration in the server-side record. | Do not recalculate from render time or email open time. |
+| `expiresAtText` | Formatted from `expiresAt` with a defined locale and time zone. | State the time zone clearly; do not take a raw string from the request. |
+| `officialRecoveryUrl`, `supportUrl` | Verified public URL configuration. | Must not contain tokens or arbitrary redirects. |
+| `correlationId` | Operational identifier with no recovery privileges. | Do not use in place of a token; avoid putting unnecessary internal details in the email. |
 
-Việc dữ liệu nằm trong cơ sở dữ liệu không tự làm nó đáng tin ở mọi ngữ cảnh. Tên tenant hoặc tên hiển thị có thể do một quản trị viên nhập. Chúng vẫn cần được giới hạn và escape khi dùng trong nội dung hoặc header.
+Just because data resides in a database does not automatically make it trusted in every context. A tenant name or display name might be entered by an administrator. They still need to be constrained and escaped when used in body content or headers.
 
-### 4.1. Dữ liệu tối thiểu thường tốt hơn cá nhân hóa quá mức
+### 4.1. Minimal data is usually better than excessive personalization
 
-Mẫu có thể bắt đầu bằng “Xin chào,” thay vì tên tài khoản. Điều này giảm phụ thuộc vào dữ liệu hồ sơ và giảm khả năng chèn nội dung ngoài ý muốn.
+Templates can start with "Hello," instead of the account name. This reduces reliance on profile data and reduces the chance of unintended content injection.
 
-Nếu sản phẩm cần hiển thị thời điểm yêu cầu, địa điểm gần đúng hoặc thiết bị, chỉ dùng tín hiệu đã xử lý và có giá trị hỗ trợ quyết định. Không xem User-Agent hay định vị IP là bằng chứng danh tính. Không đưa chuỗi User-Agent thô, vị trí quá chi tiết hoặc identifier không cần thiết vào thư.
+If the product needs to display request time, approximate location, or device, only use processed signals that meaningfully support decision-making. Do not treat User-Agent or IP geolocation as identity proof. Do not include raw User-Agent strings, overly precise locations, or unnecessary identifiers in the email.
 
-Địa chỉ gửi tới, danh sách CC/BCC và địa chỉ Reply-To phải được xây bằng API thư có cấu trúc. Đừng ghép chuỗi header với input chưa kiểm tra; đặc biệt từ chối ký tự CR/LF trong các trường mà hợp đồng không cho phép xuống dòng.
+The recipient address, CC/BCC lists, and Reply-To address must be built using a structured mail API. Do not concatenate header strings with unvalidated input; in particular, reject CR/LF characters in fields where the contract does not allow line breaks.
 
-## 5. Mẫu plain text tiếng Việt
+## 5. Vietnamese plain text template
 
-Ví dụ sau dành cho yêu cầu đặt lại mật khẩu. Các placeholder là ký hiệu minh họa cho bộ template, không phải cú pháp bắt buộc của một thư viện cụ thể.
+The following example is for a password reset request. The placeholders are illustrative symbols for a template engine, not required syntax for a specific library.
 
 ```text
-Tiêu đề: Hướng dẫn đặt lại mật khẩu {{serviceName}}
+Subject: Password reset instructions for {{serviceName}}
 
-Xin chào,
+Hello,
 
-Chúng tôi nhận được một yêu cầu đặt lại mật khẩu cho tài khoản tại
+We received a password reset request for your account at
 {{serviceName}}.
 
-Dùng liên kết dưới đây để xác minh quyền truy cập email và tiếp tục
-các bước đặt lại mật khẩu:
+Use the link below to verify email access and continue
+the password reset steps:
 
 {{actionUrl}}
 
-Liên kết chỉ được sử dụng một lần và hết hạn lúc {{expiresAtText}}.
-Nếu liên kết đã hết hạn, hãy tự mở trang khôi phục chính thức để bắt đầu
-một yêu cầu mới:
+This link can only be used once and expires at {{expiresAtText}}.
+If the link has expired, open the official recovery page directly to start
+a new request:
 {{officialRecoveryUrl}}
 
-Nếu bạn không yêu cầu đặt lại mật khẩu, bạn có thể bỏ qua email này.
-Nếu nhận nhiều yêu cầu bất thường, hãy tự truy cập dịch vụ để kiểm tra
-an ninh tài khoản hoặc xem hướng dẫn tại:
+If you did not request a password reset, you can ignore this email.
+If you receive multiple unusual requests, visit the service directly to check
+account security or view the guide at:
 {{supportUrl}}
 
-Không chia sẻ liên kết này. Nhân viên hỗ trợ không yêu cầu bạn gửi
-mật khẩu, mã xác thực hoặc toàn bộ liên kết khôi phục qua email.
+Do not share this link. Support staff will never ask you to send
+your password, verification code, or the full recovery link by email.
 
-Đội ngũ {{serviceName}}
+The {{serviceName}} Team
 ```
 
-Câu “chỉ được sử dụng một lần” chỉ phù hợp khi máy chủ thật sự thực hiện tiêu thụ bằng chứng nguyên tử. Nếu thiết kế đổi link thành một grant khôi phục có thời hạn, việc sử dụng một lần ở đây là đổi token thành grant; các bước tiếp theo có thể cần nhiều request trong phạm vi grant đó.
+The statement "can only be used once" is only accurate when the server genuinely performs atomic proof consumption. If the design exchanges the link for a time-limited recovery grant, single-use here means exchanging the token for the grant; subsequent steps may require multiple requests within that grant's scope.
 
-Không dùng câu “Bỏ qua email sẽ hủy mọi phiên khôi phục” trừ khi hệ thống có cơ chế tương ứng. Không hành động không đồng nghĩa với việc đã ghi nhận từ chối, thu hồi token hoặc kiểm tra an ninh.
+Do not use wording like "Ignoring this email will cancel all recovery sessions" unless the system has a corresponding mechanism. Inaction does not equate to recording a rejection, revoking a token, or performing a security check.
 
-Hạn dùng nên có dạng rõ ràng, chẳng hạn `14:30 ngày 23/11/2026 (UTC+07:00)` trong dữ liệu minh họa. Một chuỗi như “sau 15 phút” dễ trở nên sai khi email bị xếp hàng hoặc giao chậm. Nếu dùng thời lượng tương đối, cần nói rõ tính từ thời điểm phát hành và vẫn bảo đảm nhất quán với hạn dùng thực tế.
+The expiration time should be in a clear format, such as `14:30 on 23/11/2026 (UTC+07:00)` in illustrative data. A string like "in 15 minutes" easily becomes inaccurate when emails are queued or delayed. If using relative duration, clearly state that it is counted from the time of issuance and ensure it remains consistent with the actual expiration.
 
-## 6. Mẫu HTML tương ứng
+## 6. Corresponding HTML template
 
-HTML nên có ít thành phần, chữ đọc được, một hành động chính và một đường hỗ trợ công khai. Không cần JavaScript, form, ảnh ngoài, font ngoài hay nội dung quảng cáo trong email khôi phục.
+HTML should have minimal components, readable text, one primary action, and one public support path. There is no need for JavaScript, forms, external images, external fonts, or promotional content in recovery emails.
 
 ```html
 <!doctype html>
@@ -167,12 +167,12 @@ HTML nên có ít thành phần, chữ đọc được, một hành động chí
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hướng dẫn đặt lại mật khẩu</title>
+  <title>Password reset instructions</title>
 </head>
 <body style="margin:0; padding:0; background:#f3f4f6; color:#111827;">
   <div aria-hidden="true"
        style="display:none; max-height:0; overflow:hidden;">
-    Xác minh quyền truy cập email để tiếp tục yêu cầu đặt lại mật khẩu.
+    Verify email access to continue your password reset request.
   </div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
     <tr>
@@ -186,56 +186,56 @@ HTML nên có ít thành phần, chữ đọc được, một hành động chí
                 {{serviceName}}
               </p>
               <h1 style="margin:0 0 20px; font-size:24px; line-height:1.3;">
-                Tiếp tục đặt lại mật khẩu
+                Continue password reset
               </h1>
-              <p>Xin chào,</p>
+              <p>Hello,</p>
               <p>
-                Chúng tôi nhận được một yêu cầu đặt lại mật khẩu
-                cho tài khoản tại {{serviceName}}.
+                We received a password reset request
+                for your account at {{serviceName}}.
               </p>
               <p>
-                Dùng liên kết dưới đây để xác minh quyền truy cập email
-                và tiếp tục các bước đặt lại mật khẩu.
+                Use the link below to verify email access
+                and continue the password reset steps.
               </p>
               <p style="margin:24px 0;">
                 <a href="{{actionUrl}}"
                    style="display:inline-block; padding:12px 20px;
                           background:#1e40af; color:#ffffff;
                           text-decoration:none; border-radius:6px;">
-                  Tiếp tục đặt lại mật khẩu
+                  Continue password reset
                 </a>
               </p>
               <p>
-                Liên kết chỉ được sử dụng một lần và hết hạn lúc
+                This link can only be used once and expires at
                 <strong>{{expiresAtText}}</strong>.
               </p>
-              <p>Nếu nút không hoạt động, sao chép toàn bộ liên kết sau:</p>
+              <p>If the button does not work, copy the full link below:</p>
               <p style="word-break:break-all;">
                 <a href="{{actionUrl}}" style="color:#1e40af;">
                   {{actionUrl}}
                 </a>
               </p>
               <p>
-                Nếu liên kết đã hết hạn, hãy tự mở
+                If the link has expired, open the
                 <a href="{{officialRecoveryUrl}}" style="color:#1e40af;">
-                  trang khôi phục chính thức
+                  official recovery page
                 </a>
-                để bắt đầu một yêu cầu mới.
+                directly to start a new request.
               </p>
               <p>
-                Nếu bạn không yêu cầu đặt lại mật khẩu, bạn có thể bỏ qua
-                email này. Nếu nhận nhiều yêu cầu bất thường, hãy tự truy cập
-                dịch vụ để kiểm tra an ninh tài khoản hoặc xem
+                If you did not request a password reset, you can ignore
+                this email. If you receive multiple unusual requests, visit
+                the service directly to check account security or view the
                 <a href="{{supportUrl}}" style="color:#1e40af;">
-                  hướng dẫn hỗ trợ an ninh
+                  security support guide
                 </a>.
               </p>
               <p>
-                Không chia sẻ liên kết này. Nhân viên hỗ trợ không yêu cầu
-                bạn gửi mật khẩu, mã xác thực hoặc toàn bộ liên kết
-                khôi phục qua email.
+                Do not share this link. Support staff will never ask
+                you to send your password, verification code, or the full
+                recovery link by email.
               </p>
-              <p style="margin:24px 0 0;">Đội ngũ {{serviceName}}</p>
+              <p style="margin:24px 0 0;">The {{serviceName}} Team</p>
             </td>
           </tr>
         </table>
@@ -246,69 +246,69 @@ HTML nên có ít thành phần, chữ đọc được, một hành động chí
 </html>
 ```
 
-Nút bấm là một thẻ liên kết thông thường để vẫn hoạt động khi email client không hỗ trợ một số CSS. Văn bản của nút nói rõ hành động; người dùng không cần phân biệt chỉ bằng màu sắc. Các bảng có `role="presentation"` phục vụ bố cục, không diễn đạt dữ liệu dạng bảng cho công cụ hỗ trợ.
+The button is a standard anchor tag so it still works when an email client does not support certain CSS. The button text clearly states the action; users do not need to rely on color alone to distinguish it. Tables with `role="presentation"` are for layout and do not present tabular data to assistive technologies.
 
-Không cần logo tải từ server ngoài để biết phải làm gì. Nếu dùng logo, nội dung và nút vẫn phải đọc được khi ảnh bị chặn; ảnh có mô tả thay thế phù hợp và không được dùng làm pixel theo dõi.
+No logo loaded from an external server is needed to know what to do. If a logo is used, the content and button must remain readable when images are blocked; images must have appropriate alt text and must not be used as tracking pixels.
 
-Bản HTML và plain text phải dùng cùng token, cùng mục đích, cùng thời hạn và cùng đích hỗ trợ. Đây là hai biểu diễn của một email, không phải hai yêu cầu khôi phục riêng.
+The HTML and plain text versions must use the same token, same purpose, same expiration, and same support destination. They are two representations of one email, not two separate recovery requests.
 
-## 7. Escape dữ liệu và kiểm tra URL trước khi render
+## 7. Escaping data and validating URLs before rendering
 
-### 7.1. Escape không thay thế xác minh ý nghĩa
+### 7.1. Escaping does not replace semantic validation
 
-`actionUrl` phải được tạo từ origin và route tin cậy. Sau khi kiểm tra ý nghĩa và cấu trúc URL, bộ render còn phải escape khi đặt vào thuộc tính HTML.
+`actionUrl` must be built from a trusted origin and route. After checking URL semantics and structure, the renderer must also escape it when placing it into HTML attributes.
 
-Nếu chỉ HTML-escape một URL `javascript:...` hoặc một link tới domain không được phép, thuộc tính có thể đúng cú pháp nhưng vẫn không an toàn. Ngược lại, URL đúng đích vẫn có thể phá cấu trúc HTML nếu dữ liệu được chèn sai ngữ cảnh.
+If you only HTML-escape a `javascript:...` URL or a link to a disallowed domain, the attribute may be syntactically valid yet still unsafe. Conversely, a URL with the right destination can still break HTML structure if data is inserted in the wrong context.
 
-| Ngữ cảnh | Xử lý cần có |
+| Context | Required handling |
 | --- | --- |
-| Giá trị query của link | Encode theo thành phần URI khi phát hành link. |
-| Thuộc tính `href` | URL đã được kiểm tra, sau đó escape thuộc tính HTML. |
-| Văn bản HTML | Escape HTML cho dữ liệu động. |
-| Body plain text | Không dùng entity HTML; kiểm soát ký tự điều khiển và bố cục. |
-| Subject, From, Reply-To | Dùng API MIME/header, kiểm tra dữ liệu và không cho chèn CR/LF. |
+| Link query values | URI-component encode when issuing the link. |
+| `href` attribute | Validated URL, then HTML-attribute escape. |
+| HTML text | HTML-escape dynamic data. |
+| Plain text body | Do not use HTML entities; control control characters and layout. |
+| Subject, From, Reply-To | Use a MIME/header API, validate data, and disallow CR/LF injection. |
 
-Trong HTML, dấu phân cách query `&` được biểu diễn thành `&amp;` khi nằm trong mã thuộc tính. Trong plain text, URL vẫn dùng `&`. Không dùng lại chuỗi đã escape HTML làm URL gốc hoặc body plain text.
+In HTML, the query separator `&` is represented as `&amp;` when inside attribute markup. In plain text, the URL still uses `&`. Do not reuse an HTML-escaped string as the raw URL or plain text body.
 
-Không bật tính năng render HTML thô cho tên người dùng, tên tenant hoặc thông điệp do người gửi nhập. Mẫu email bảo mật không nên nhận một field `customHtml` không có kiểm soát. Bản dịch cũng cần qua quy trình kiểm soát nội dung, đặc biệt các vị trí có link và markup.
+Do not enable raw HTML rendering for usernames, tenant names, or sender-supplied messages. Security email templates should not accept an uncontrolled `customHtml` field. Translations also need to go through a content review process, especially where links and markup appear.
 
-### 7.2. Model thiếu dữ liệu phải dừng trước khi gửi
+### 7.2. Missing model data must halt before sending
 
-Nếu thiếu token, URL không đúng đích, purpose không khớp mẫu hoặc hạn dùng không hợp lệ, không gửi một email “gần đúng”. Dừng công việc gửi và ghi lỗi vận hành đã che dữ liệu nhạy cảm.
+If a token is missing, the URL destination is wrong, the purpose does not match the template, or the expiration is invalid, do not send an "approximate" email. Halt the send job and log an operational error with sensitive data masked.
 
-Một nút có `href=""`, placeholder chưa thay hoặc link về trang chủ có thể làm người dùng thử lại liên tục, tạo thêm tải và tăng nguy cơ họ tin một email giả xuất hiện sau đó.
+A button with `href=""`, an unreplaced placeholder, or a link to the home page can cause users to retry repeatedly, increasing load and increasing the risk that they trust a spoofed email that arrives later.
 
-Không đưa toàn bộ model vào thông báo lỗi. Nhiều cơ chế log tự động của đối tượng dữ liệu có thể in cả `actionUrl` và `recipientAddress`. Chỉ ghi tên trường lỗi, mã template, phiên bản và mã tương quan không có quyền khôi phục.
+Do not include the entire model in error messages. Many automatic object-logging mechanisms can print both `actionUrl` and `recipientAddress`. Only log the failing field name, template ID, version, and a correlation ID that holds no recovery privileges.
 
-## 8. Ngôn ngữ, thời gian và khả năng tiếp cận
+## 8. Language, time, and accessibility
 
-### 8.1. Chọn locale có kiểm soát
+### 8.1. Controlled locale selection
 
-Locale có thể đến từ tùy chọn tài khoản hoặc một lựa chọn hợp lệ trong yêu cầu, tùy chính sách. Không cho locale quyết định origin, tenant hay mục đích khôi phục. Nếu không có bản dịch phù hợp, dùng bản dự phòng đã được duyệt cho cùng mục đích.
+Locale can come from account preferences or a valid selection in the request, depending on policy. Do not let locale determine the origin, tenant, or recovery purpose. If no matching translation exists, use an approved fallback for the same purpose.
 
-Không fallback từ email mất MFA sang một mẫu “đăng nhập bằng link” chỉ vì mẫu đó có sẵn. Một bản dịch thiếu phải được xử lý như vấn đề nội dung hoặc cấu hình, không làm thay đổi ý nghĩa bảo mật.
+Do not fall back from a lost-MFA email to a "sign in with link" template just because that template happens to exist. A missing translation must be treated as a content or configuration issue, without changing security semantics.
 
-Tên hành động, hạn dùng và hướng dẫn khi không yêu cầu cần nhất quán giữa các ngôn ngữ. Tránh dịch bằng cách nối nhiều mảnh câu nếu điều đó làm nhầm chủ thể hoặc thời điểm hết hạn.
+Action names, expiration times, and instructions for when a request was not made must stay consistent across languages. Avoid translating by concatenating sentence fragments if doing so causes confusion about the actor or expiration time.
 
-### 8.2. Hạn dùng phải dựa trên cùng một thời điểm
+### 8.2. Expiration must be based on the same point in time
 
-Lưu thời điểm chuẩn trong dữ liệu nghiệp vụ, rồi định dạng thành chuỗi hiển thị với múi giờ rõ ràng. Không dựa vào múi giờ mặc định của một worker vì các worker có thể chạy ở vùng khác nhau.
+Store the canonical timestamp in business data, then format it into a display string with an explicit time zone. Do not rely on a worker's default time zone because workers may run in different regions.
 
-Nếu email nằm trong hàng đợi lâu đến mức token đã hết hạn, worker không tự gia hạn token hoặc sửa dòng thời gian để email trông còn mới. Nó cần áp dụng chính sách bỏ qua, hủy hoặc yêu cầu phát hành lại bằng chứng theo một thao tác được kiểm soát.
+If an email sits in the queue long enough for the token to expire, the worker must not extend the token or rewrite the timeline to make the email look fresh. It must apply a policy to skip, cancel, or require re-issuing proof through a controlled operation.
 
-Một email gửi thành công ở phút cuối vẫn có thể đến sau hạn. Hướng dẫn bắt đầu yêu cầu mới qua trang chính thức giúp người dùng xử lý tình huống đó mà không gửi token cho hỗ trợ.
+An email sent successfully at the last minute can still arrive after expiration. Instructions to start a new request via the official page help users handle that situation without sending tokens to support.
 
-### 8.3. Thiết kế khi HTML hoặc CSS bị hạn chế
+### 8.3. Designing for restricted HTML or CSS
 
-Email cần đọc được trên màn hình nhỏ, khi ảnh bị chặn và khi một phần CSS không được áp dụng. Dùng văn bản thật, kích thước chữ hợp lý và liên kết có nhãn mô tả. Bản plain text là đường tiếp cận bổ sung, không phải một dòng “hãy mở bản HTML”.
+Emails need to be readable on small screens, when images are blocked, and when part of the CSS is not applied. Use real text, reasonable font sizes, and links with descriptive labels. The plain text version is a supplementary access path, not a single line saying "please open the HTML version".
 
-Dark mode, cách email client đổi màu và cơ chế bảo vệ link có thể làm nội dung hiển thị khác nhau. Cần kiểm chứng trên các client mà sản phẩm hỗ trợ trước khi phát hành; một đoạn HTML có cú pháp đúng chưa bảo đảm giao diện nhất quán ở mọi nơi.
+Dark mode, email client color rewriting, and link-protection mechanisms can make content render differently. Test across product-supported clients before release; syntactically valid HTML does not guarantee consistent appearance everywhere.
 
-## 9. Gửi thư và vận hành không được làm đổi ý nghĩa của mẫu
+## 9. Mail sending and operations must not alter template semantics
 
-### 9.1. Một thông điệp, hai biểu diễn MIME
+### 9.1. One message, two MIME representations
 
-Email có thể dùng cấu trúc:
+The email can use the structure:
 
 ```text
 multipart/alternative
@@ -316,82 +316,82 @@ multipart/alternative
   text/html; charset=UTF-8
 ```
 
-Dùng thư viện gửi email để xử lý MIME, mã hóa Unicode, địa chỉ và header. Không tự ghép dữ liệu thô thành toàn bộ thư bằng phép nối chuỗi.
+Use an email sending library to handle MIME, Unicode encoding, addresses, and headers. Do not manually assemble raw data into an entire message via string concatenation.
 
-Danh tính From nên ổn định, đến từ domain do dịch vụ kiểm soát. Reply-To cần phản ánh đúng cách hỗ trợ vận hành; không dùng địa chỉ do người khởi tạo nhập. Có thể nêu rõ hộp thư không nhận phản hồi nếu đúng thực tế và cung cấp kênh hỗ trợ chính thức.
+The From identity should be stable and come from a domain controlled by the service. Reply-To should accurately reflect operational support practices; do not use an address entered by the initiator. You can clearly state that the mailbox does not accept replies if that is actually the case, and provide the official support channel.
 
-Các cơ chế xác thực domain gửi như SPF, DKIM và DMARC góp phần chống giả mạo và hỗ trợ giao thư theo cấu hình của hệ thống email. Chúng không chứng minh người nhận đã yêu cầu khôi phục, cũng không sửa được một `actionUrl` bị ghép sai domain trong mẫu.
+Sending-domain authentication mechanisms such as SPF, DKIM, and DMARC help prevent spoofing and support mail delivery according to email system configuration. They do not prove the recipient requested recovery, nor can they fix an `actionUrl` built with the wrong domain in the template.
 
-### 9.2. Không đo mức thành công bằng việc mở email
+### 9.2. Do not measure success by email opens
 
-Pixel mở thư và hệ thống click tracking có thể làm lộ thêm dữ liệu hoặc đưa token qua bên trung gian. Nên tránh chúng trong email chứa bằng chứng khôi phục, đồng thời kiểm tra cả cấu hình mặc định của nhà cung cấp.
+Open-tracking pixels and click-tracking systems can leak additional data or route tokens through intermediaries. Avoid them in emails containing recovery proof, and also check provider default settings.
 
-Các trạng thái cần tách biệt:
+States to keep separate:
 
-| Tín hiệu | Điều có thể kết luận | Điều chưa thể kết luận |
+| Signal | What can be concluded | What cannot be concluded yet |
 | --- | --- | --- |
-| Nhà cung cấp chấp nhận gửi | Công việc đã được nhà cung cấp tiếp nhận. | Email đã vào hộp thư hoặc người dùng đã đọc. |
-| Có sự kiện giao thư | Có tín hiệu giao theo ngữ nghĩa của nhà cung cấp. | Người nhận đã xác minh danh tính. |
-| Có GET vào link | Một tác nhân đã mở URL. | Chủ tài khoản bấm; trình quét cũng có thể mở. |
-| Token được đổi thành grant hợp lệ | Bằng chứng được hệ thống chấp nhận theo chính sách của bước đó. | Mọi bước khôi phục đã hoàn tất. |
-| Chuyển trạng thái khôi phục hoàn tất | Các điều kiện nghiệp vụ cuối đã được đáp ứng. | Mọi session cũ đã bị thu hồi nếu chưa thực hiện chính sách session. |
+| Provider accepted send | The job was accepted by the provider. | The email reached the inbox or the user read it. |
+| Delivery event received | There is a delivery signal per provider semantics. | The recipient verified their identity. |
+| GET on the link | An agent opened the URL. | The account owner clicked; a scanner could also have opened it. |
+| Token exchanged for valid grant | Proof was accepted by the system under that step's policy. | All recovery steps are complete. |
+| Recovery state transitions to complete | Final business conditions have been met. | All old sessions have been revoked if session policy has not been executed. |
 
-Mẫu email không nên có link GET thực hiện thay đổi thông tin xác thực ngay khi mở. Một trang tiếp nhận có thể yêu cầu bước xác nhận chủ động và bảo vệ request thay đổi trạng thái; nội dung nút cần mô tả đúng trải nghiệm đó.
+Email templates should not contain GET links that modify credentials immediately upon opening. A landing page can require an active confirmation step and protect state-changing requests; the button text needs to accurately describe that experience.
 
-### 9.3. Retry và phiên bản mẫu
+### 9.3. Retries and template versions
 
-Một lệnh gửi có thể gắn với `eventId`, `templateId`, `templateVersion`, locale, recipient đã xác định và bằng chứng đã phát hành. Retry cùng sự kiện giữ nguyên token và ý nghĩa; không tự sinh một bằng chứng mới mỗi lần render lại.
+A send command can be tied to `eventId`, `templateId`, `templateVersion`, locale, resolved recipient, and issued proof. Retrying the same event preserves the token and semantics; do not auto-generate new proof on every re-render.
 
-Để tránh một retry dùng nội dung mới không tương thích, có thể ghim phiên bản mẫu cho sự kiện hoặc lưu bản render đã mã hóa với quyền truy cập và thời gian lưu phù hợp. Cả hai cách cần cân bằng việc tái lập nội dung với rủi ro lưu bản sao token.
+To prevent a retry from using incompatible new content, you can pin the template version to the event or store an encrypted rendered output with appropriate access controls and retention. Both approaches must balance content reproducibility against the risk of storing copies of the token.
 
-Gửi một lần trong nghiệp vụ không bảo đảm nhà cung cấp chỉ giao một email khi có timeout giữa hai hệ thống. Dedupe theo event ID và khả năng của nhà cung cấp cần được thiết kế riêng. Template không giải quyết được khoảng trống này, nhưng phải tránh hứa rằng người dùng sẽ chỉ nhận đúng một thư trong mọi tình huống.
+Sending once in business logic does not guarantee the provider will only deliver one email if a timeout occurs between the two systems. Deduplication by event ID and provider capabilities must be designed separately. Templates cannot solve this gap, but must avoid promising that the user will receive exactly one email in every situation.
 
-Nếu có bounce hoặc địa chỉ bị suppression, không tự chuyển thư chứa token sang một địa chỉ mới do người yêu cầu cung cấp. Thay đổi kênh khôi phục là một quyết định an ninh cần quy trình xác minh riêng.
+If a bounce occurs or an address is suppressed, do not automatically divert the token-bearing message to a new address supplied by the requester. Changing a recovery channel is a security decision requiring its own verification workflow.
 
-## 10. Các lỗi nội dung làm tăng rủi ro
+## 10. Content mistakes that increase risk
 
-| Lỗi trong mẫu hoặc bộ render | Hệ quả | Cách xử lý phù hợp |
+| Mistake in template or renderer | Consequence | Appropriate handling |
 | --- | --- | --- |
-| Dùng subject “Tài khoản sắp bị xóa, bấm ngay” cho yêu cầu khôi phục thông thường | Tạo áp lực và huấn luyện người dùng làm theo email đe dọa. | Tiêu đề đúng sự kiện và hướng dẫn bình tĩnh, cụ thể. |
-| Đặt token hoặc mã xác thực trong preheader | Lộ bí mật qua phần xem trước và thông báo. | Chỉ mô tả mục đích trong phần xem trước. |
-| Nhãn nút hiển thị domain chính thức nhưng href tới đích khác | Người dùng khó nhận biết đường đi thật. | Dùng URL từ cấu hình tin cậy và kiểm tra bản render. |
-| Đề nghị gửi mật khẩu hoặc chuyển tiếp nguyên thư cho hỗ trợ | Biến hỗ trợ thành nơi tập trung bí mật. | Hướng dẫn hỗ trợ qua mã tương quan không có quyền khôi phục. |
-| Dùng tên hoặc mô tả do người yêu cầu nhập làm HTML thô | Có thể chèn link hoặc nội dung giả vào email. | Giới hạn dữ liệu và escape theo ngữ cảnh. |
-| Ghi “MFA đã bị gỡ” khi mới bắt đầu xét duyệt | Gây hiểu nhầm trạng thái và quyền tài khoản. | Chọn mẫu dựa trên chuyển trạng thái đã được ghi nhận. |
-| Tạo hạn dùng mới khi retry gửi | Nội dung và token không còn nhất quán. | Định dạng lại từ đúng `expiresAt` đã lưu. |
-| Bật click tracking trên link chứa token | Bí mật đi qua dịch vụ theo dõi và log của họ. | Tắt theo dõi cho thư bảo mật và kiểm tra luồng gửi thực tế. |
-| Ghi toàn bộ model khi render lỗi | Lộ link và recipient trong log vận hành. | Chỉ ghi dữ liệu chẩn đoán đã giới hạn và che bí mật. |
+| Using subject "Account about to be deleted, click now" for normal recovery requests | Creates pressure and trains users to follow threatening emails. | Event-accurate subject and calm, specific instructions. |
+| Placing token or verification code in preheader | Leaks secrets through previews and notifications. | Only describe the purpose in the preview text. |
+| Button label displays official domain while href goes elsewhere | Makes it hard for users to recognize the real destination. | Use URLs from trusted configuration and inspect rendered output. |
+| Asking users to send passwords or forward the entire email to support | Turns support into a concentration point for secrets. | Direct support inquiries through a correlation ID with no recovery privileges. |
+| Using requester-supplied name or description as raw HTML | Can inject spoofed links or content into the email. | Constrain data and escape by context. |
+| Saying "MFA has been removed" when review has only just started | Misleads about account state and permissions. | Select templates based on recorded state transitions. |
+| Generating a new expiration on send retry | Content and token become inconsistent. | Reformat from the exact stored `expiresAt`. |
+| Enabling click tracking on token-bearing links | Secrets pass through tracking services and their logs. | Disable tracking for security emails and inspect actual send flows. |
+| Logging the full model on render error | Leaks links and recipients in operational logs. | Only log bounded diagnostic data and mask secrets. |
 
-Không nên thêm link “Không phải tôi” có khả năng khóa tài khoản hoặc hủy mọi phiên chỉ bằng GET. Nếu sản phẩm cần cơ chế báo cáo hoặc từ chối, hành động đó cần thiết kế quyền, xác nhận và tác động riêng; một nút trong template không đủ để làm quyết định đó an toàn.
+Do not add a "Not me" link capable of locking the account or terminating all sessions via GET alone. If the product needs a reporting or rejection mechanism, that action requires its own authorization, confirmation, and impact design; a single button in a template is not enough to make that decision safe.
 
-## 11. Tình huống minh họa xuyên suốt
+## 11. End-to-end illustrative scenario
 
-Giả sử người dùng mất mật khẩu gửi yêu cầu lúc 14:00. Máy chủ tạo token hết hạn lúc 14:15, ghi sự kiện gửi và chọn mẫu `recovery.password.start` phiên bản đã duyệt.
+Suppose a user who lost their password submits a request at 14:00. The server creates a token expiring at 14:15, records the send event, and selects the approved version of template `recovery.password.start`.
 
-1. Bộ render nhận recipient từ kênh khôi phục của tài khoản, không từ một trường `sendTo` của request.
-2. `actionUrl` được tạo từ recovery origin đã cấu hình; hai bản email cùng dùng URL đó.
-3. `expiresAtText` hiển thị đúng thời điểm 14:15 với múi giờ đã chọn, không phải 15 phút sau lúc worker chạy.
-4. Mẫu mô tả yêu cầu đặt lại mật khẩu và việc xác minh email; nó không tuyên bố mật khẩu đã đổi.
-5. Worker gửi lúc 14:02, nhà cung cấp quét GET link trước người dùng; việc quét không được làm token bị tiêu thụ.
-6. Người dùng mở thư lúc 14:05 và thực hiện các bước xác nhận theo chính sách; máy chủ quyết định quyền dựa trên token và quy trình.
-7. Sau khi đổi mật khẩu thành công, hệ thống có thể gửi một thông báo hoàn tất riêng và thực hiện chính sách session. Không dùng lại email khởi tạo như bằng chứng rằng các bước đó đã xảy ra.
+1. The renderer receives the recipient from the account's recovery channel, not from a `sendTo` field in the request.
+2. `actionUrl` is generated from the configured recovery origin; both email versions use that same URL.
+3. `expiresAtText` displays the exact time 14:15 in the chosen time zone, not 15 minutes after the worker runs.
+4. The template describes the password reset request and email verification; it does not claim the password has changed.
+5. The worker sends at 14:02, and a provider scanner performs a GET on the link before the user; scanning must not consume the token.
+6. The user opens the email at 14:05 and completes confirmation steps per policy; the server determines permissions based on the token and workflow.
+7. After a successful password change, the system may send a separate completion notification and execute session policy. Do not reuse the initiation email as proof that those steps occurred.
 
-Nếu worker chỉ bắt đầu lúc 14:20, mẫu không được sửa thành “hết hạn lúc 14:35”. Hệ thống xử lý bằng chứng hết hạn theo chính sách vận hành; việc render không có quyền gia hạn.
+If the worker only starts at 14:20, the template must not be changed to "expires at 14:35". The system handles expired proof per operational policy; rendering has no authority to extend validity.
 
-Nếu người nhận không khởi tạo yêu cầu, hướng dẫn bỏ qua không làm hệ thống tự coi họ đã xác nhận từ chối. Token sẽ hết hạn hoặc bị thu hồi theo cơ chế thật sự được thiết kế, và các yêu cầu bất thường vẫn cần kiểm soát chống lạm dụng ở phía máy chủ.
+If the recipient did not initiate the request, the instruction to ignore it does not cause the system to treat them as having confirmed a rejection. The token will expire or be revoked according to the mechanism actually designed, and unusual requests still need server-side anti-abuse controls.
 
-## 12. Các điều cần kiểm chứng trước khi phát hành mẫu
+## 12. Items to verify before releasing a template
 
-Những tình huống sau giúp đánh giá mẫu trong hệ thống thực thi:
+The following scenarios help evaluate templates in an executable system:
 
-- Render mọi purpose và locale được hỗ trợ; đối chiếu subject, nhãn nút, trạng thái và hạn dùng ở cả HTML lẫn plain text.
-- Thử tên thương hiệu chứa ký tự HTML, chuỗi dài và ký tự điều khiển; bảo đảm chúng không tạo markup hoặc header ngoài ý muốn.
-- Thử URL sai scheme, sai domain, thiếu token và placeholder chưa thay; công việc gửi phải bị chặn trước khi gọi nhà cung cấp.
-- Thử thời điểm gần hết hạn, hàng đợi chậm và retry; thông điệp không tự cấp lại hoặc gia hạn bằng chứng.
-- Mở thư khi ảnh bị chặn, trên màn hình nhỏ, với trình đọc màn hình và các client được sản phẩm hỗ trợ.
-- Kiểm tra bản thư sau khi nhà cung cấp xử lý để phát hiện tracking, URL rewriting hoặc footer tự chèn làm thay đổi luồng bí mật.
-- Tìm token giả được dùng cho kiểm chứng trong log, APM, sự kiện phân tích và bản chẩn đoán; không dùng token thật của người dùng cho việc này.
-- Mô phỏng GET của trình quét và xác nhận rằng email không dẫn tới thao tác nhạy cảm chỉ bằng một lượt mở link.
-- Đối chiếu sự kiện hoàn tất khôi phục với việc gửi thông báo và xử lý session; không dùng trạng thái gửi thư làm bằng chứng hoàn tất.
+- Render every supported purpose and locale; cross-check subject, button label, state, and expiration in both HTML and plain text.
+- Test brand names containing HTML characters, long strings, and control characters; ensure they do not create unintended markup or headers.
+- Test URLs with wrong schemes, wrong domains, missing tokens, and unreplaced placeholders; the send job must be blocked before calling the provider.
+- Test near-expiration times, slow queues, and retries; the message must not automatically reissue or extend proof.
+- Open the email with images blocked, on small screens, with screen readers, and across product-supported clients.
+- Inspect the message after provider processing to detect tracking, URL rewriting, or auto-inserted footers that alter the secret flow.
+- Search for dummy test tokens in logs, APM, analytics events, and diagnostic dumps; do not use real user tokens for this check.
+- Simulate scanner GET requests and confirm the email does not trigger sensitive operations from a single link open.
+- Cross-check recovery completion events with notification delivery and session handling; do not use email delivery status as proof of completion.
 
-Các mục trên là yêu cầu kiểm chứng khi triển khai, không phải kết quả thử nghiệm đã được thực hiện cho một hệ thống cụ thể. Một recovery email template tốt giữ đúng ý nghĩa của quy trình, hướng dẫn người dùng rõ ràng và mang ít dữ liệu nhạy cảm nhất cần thiết để thực hiện bước khôi phục được phép.
+The items above are verification requirements for implementation, not test results already executed for a specific system. A good recovery email template preserves workflow semantics, guides the user clearly, and carries the minimum sensitive data required to complete the permitted recovery step.

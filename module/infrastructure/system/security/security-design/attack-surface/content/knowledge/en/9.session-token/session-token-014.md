@@ -1,16 +1,16 @@
-# Cross-device session
+# Cross-Device Sessions
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài này, bạn có thể giải thích cách quản lý phiên khi một người dùng đăng nhập trên nhiều thiết bị, phân biệt phiên tài khoản với phiên của từng thiết bị, thiết kế cơ chế đăng ký và nhận diện thiết bị có giới hạn, đồng thời quản lý token, thời hạn, rotation và thu hồi độc lập. Bạn cũng sẽ biết cách xây dựng danh sách phiên đang hoạt động, hỗ trợ đăng xuất một thiết bị hoặc tất cả thiết bị, bảo vệ luồng xác thực chéo thiết bị, đồng bộ trạng thái thu hồi và kiểm thử an toàn.
+After this lesson, you will be able to explain how to manage sessions when a user logs in across multiple devices, distinguish account sessions from per-device sessions, design bounded device registration and recognition mechanisms, and manage tokens, lifetimes, rotation, and revocation independently. You will also learn how to build an active-sessions list, support logging out one device or all devices, protect cross-device authentication flows, synchronize revocation state, and test safely.
 
-## 1. Cross-device session là gì?
+## 1. What is a Cross-Device Session?
 
-**Cross-device session** là cách ứng dụng quản lý các phiên truy cập của cùng một tài khoản trên nhiều thiết bị hoặc client khác nhau, ví dụ laptop, điện thoại, máy tính bảng, trình duyệt khác hoặc ứng dụng desktop. Người dùng có thể đăng nhập trên nhiều thiết bị cùng lúc, chuyển tiếp công việc giữa các thiết bị và quản lý những phiên còn hoạt động.
+A **cross-device session** refers to how an application manages concurrent access sessions for the same account across multiple devices or clients—such as a laptop, phone, tablet, different browsers, or desktop applications. Users can stay logged in across multiple devices simultaneously, resume work between devices, and manage active sessions.
 
-Một tài khoản có thể có nhiều phiên đồng thời. Mỗi phiên đại diện cho một lần đăng nhập hoặc một ngữ cảnh client cụ thể, có định danh, thời điểm tạo, thời hạn, trạng thái và thông tin quản lý riêng. Khi điện thoại bị mất, người dùng có thể thu hồi phiên của điện thoại mà vẫn giữ phiên trên laptop. Khi tài khoản bị xâm nhập, người dùng hoặc quản trị viên có thể kết thúc tất cả phiên.
+An account can have multiple concurrent sessions. Each session represents a specific login event or client context, with its own identifier, creation timestamp, lifetime, status, and management metadata. When a phone is lost, the user can revoke the phone's session while keeping the laptop session active. When an account is compromised, the user or an administrator can terminate all sessions.
 
-Ví dụ một người dùng đăng nhập trên ba client:
+Example of a user logged in on three clients:
 
 ```mermaid
 flowchart TD
@@ -23,35 +23,35 @@ flowchart TD
     S3 --> V3[Cookie / session record C]
 ```
 
-Các phiên cùng thuộc một tài khoản nhưng có thể dùng cơ chế xác thực và lưu trữ khác nhau. Cookie phiên của trình duyệt không nên được sao chép sang ứng dụng di động; refresh token của mobile không nên được dùng làm credential cho browser. Mỗi client cần có credential và chính sách phù hợp với nền tảng của nó.
+Sessions belonging to the same account may use different authentication and storage mechanisms. A browser's session cookie should not be copied to a mobile app; a mobile app's refresh token should not be used as a browser credential. Each client needs credentials and policies suited to its platform.
 
-## 2. Phân biệt tài khoản, thiết bị và phiên
+## 2. Distinguishing Account, Device, and Session
 
-Ba khái niệm này cần được mô hình hóa riêng:
+These three concepts must be modeled separately:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Tài khoản (*account*) | Danh tính người dùng trong hệ thống | Một khách hàng hoặc nhân viên |
-| Thiết bị/client (*device/client*) | Thiết bị hoặc ứng dụng mà người dùng sử dụng | iPhone, laptop, browser profile, desktop app |
-| Phiên (*session*) | Một lần xác thực và trạng thái truy cập được cấp cho client | Phiên đăng nhập Chrome trên laptop |
+| Account | User identity in the system | A customer or employee |
+| Device/client | Hardware or application used by the user | iPhone, laptop, browser profile, desktop app |
+| Session | An authentication event and access state granted to a client | Chrome login session on a laptop |
 
-Một thiết bị có thể có nhiều phiên theo thời gian, chẳng hạn sau khi đăng xuất rồi đăng nhập lại. Một thiết bị cũng có thể có nhiều tài khoản. Một tài khoản có thể có nhiều phiên trên cùng một thiết bị, ví dụ hai browser profile hoặc hai ứng dụng khác nhau.
+A device can have multiple sessions over time, such as after logging out and back in. A device can also host multiple accounts. An account can have multiple sessions on the same device, such as two browser profiles or two distinct apps.
 
-Vì vậy, không nên dùng một `device_id` duy nhất để thay thế session identifier. Session ID là credential dùng để truy cập phiên; device identifier là metadata hoặc định danh thiết bị được quản lý theo một mục đích riêng. Biết device ID không được phép tạo ra phiên đăng nhập hoặc chứng minh người dùng đang kiểm soát thiết bị.
+Therefore, never use a single `device_id` in place of a session identifier. A session ID is a credential used to access a session; a device identifier is metadata or a device record managed for a separate purpose. Knowing a device ID must never create a login session or prove the user currently controls the device.
 
-### 2.1. Session độc lập theo client
+### 2.1. Client-Independent Sessions
 
-Mỗi lần đăng nhập nên tạo một session record riêng, có thể thu hồi độc lập. Việc này giới hạn tác động khi một thiết bị bị mất hoặc một credential bị lộ. Session record nên liên kết với account ID, client/device record nếu có, trạng thái xác thực, thời hạn và metadata cần thiết.
+Each login should create an independent session record capable of independent revocation. This limits impact when a single device is lost or a credential is exposed. The session record should link to the account ID, client/device record if present, authentication state, lifetimes, and needed metadata.
 
-### 2.2. Không đồng nhất device recognition với authentication
+### 2.2. Do Not Equate Device Recognition with Authentication
 
-Ứng dụng có thể nhận diện thiết bị dựa trên thông tin đã đăng ký, cookie thiết bị, khóa công khai hoặc tín hiệu môi trường. Những tín hiệu này hỗ trợ đánh giá rủi ro và hiển thị danh sách phiên, nhưng không tự chứng minh người đang dùng thiết bị là chủ tài khoản.
+Applications may recognize devices based on registered data, device cookies, public keys, or environmental signals. These signals aid risk evaluation and displaying session lists, yet do not by themselves prove the person using the device is the account owner.
 
-Fingerprint trình duyệt, địa chỉ IP, User-Agent, model thiết bị và vị trí ước lượng có thể thay đổi hoặc bị giả mạo. Không nên dựa duy nhất vào chúng để bỏ qua MFA hoặc cấp quyền. Nếu dùng device binding bằng khóa mật mã, cần xác định cách tạo, bảo vệ, xoay vòng và thu hồi khóa đó.
+Browser fingerprints, IP addresses, User-Agents, device models, and estimated locations can change or be spoofed. Never rely solely on them to bypass MFA or grant privileges. If using cryptographic device binding, define how keys are generated, protected, rotated, and revoked.
 
-## 3. Kiến trúc quản lý phiên nhiều thiết bị
+## 3. Multi-Device Session Management Architecture
 
-Một kiến trúc thường có identity service cấp phiên, session store quản lý trạng thái, API gateway hoặc backend xác minh request, và client lưu credential theo nền tảng.
+An architecture typically comprises an identity service issuing sessions, a session store managing state, an API gateway or backend validating requests, and clients storing credentials according to their platforms.
 
 ```mermaid
 flowchart TD
@@ -67,226 +67,226 @@ flowchart TD
     E --> G
 ```
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- Mỗi lần đăng nhập tạo credential riêng cho client hoặc phiên.
-- Session store có thể liên kết phiên với account và device metadata nhưng không coi device metadata là bằng chứng xác thực.
-- Credential được lưu bằng cơ chế phù hợp với nền tảng.
-- Refresh token được giới hạn, rotation và phát hiện reuse nếu kiến trúc sử dụng.
-- Người dùng có thể xem và thu hồi phiên theo quyền được phép.
-- Thu hồi phải có hiệu lực trên mọi backend, cache và region liên quan.
-- Thay đổi mật khẩu, MFA, role hoặc trạng thái tài khoản có thể kích hoạt thu hồi theo policy.
+- Each login creates distinct credentials for that client or session.
+- The session store can link sessions to accounts and device metadata without treating device metadata as authentication proof.
+- Credentials are stored using platform-appropriate mechanisms.
+- Refresh tokens enforce limits, rotation, and reuse detection if used by the architecture.
+- Users can view and revoke sessions within permitted rights.
+- Revocation takes effect across all involved backends, caches, and regions.
+- Changes to passwords, MFA, roles, or account status can trigger revocation per policy.
 
-Không cần thiết phải có một dịch vụ device registry riêng cho mọi ứng dụng. Với hệ thống nhỏ, metadata thiết bị có thể nằm trong session record. Điều quan trọng là dữ liệu và trách nhiệm được xác định rõ, và việc thu hồi phiên không phụ thuộc vào một thông tin thiết bị dễ giả mạo.
+A standalone device registry service is unnecessary for every application. For smaller systems, device metadata can live inside the session record. What matters is clearly defined data and responsibilities, and ensuring session revocation never relies on easily spoofed device attributes.
 
-## 4. Đăng nhập trên thiết bị mới
+## 4. Logging In on a New Device
 
-Khi người dùng đăng nhập trên thiết bị mới, hệ thống cần xác thực người dùng theo chính sách, đánh giá rủi ro và tạo một phiên mới. Không nên sao chép session ID đang hoạt động từ thiết bị cũ sang thiết bị mới chỉ để tạo trải nghiệm tiếp tục đăng nhập.
+When a user logs in on a new device, the system must authenticate the user per policy, assess risk, and create a new session. Never copy an active session ID from an old device to a new device merely to create a seamless login experience.
 
-Một luồng tham khảo:
+Reference flow:
 
-1. Client mới gửi yêu cầu đăng nhập qua kênh được bảo vệ.
-2. Identity service xác minh thông tin đăng nhập và yêu cầu MFA hoặc step-up authentication theo rủi ro.
-3. Server tạo session identifier hoặc token mới dành riêng cho client đó.
-4. Session record được lưu với account, thời điểm, loại client, trạng thái xác thực và thời hạn.
-5. Người dùng nhận thông báo đăng nhập mới nếu policy yêu cầu.
-6. Client lưu credential trong vùng lưu trữ phù hợp với nền tảng.
-7. Backend kiểm tra session/token ở mọi request tiếp theo.
+1. New client sends a login request over a protected channel.
+2. Identity service verifies credentials and prompts for MFA or step-up authentication based on risk.
+3. Server creates a new session identifier or token dedicated to that client.
+4. Session record is saved with account, timestamp, client type, authentication status, and lifetimes.
+5. User receives a new-login notification if required by policy.
+6. Client saves credentials in platform-appropriate storage.
+7. Backend validates the session/token on every subsequent request.
 
-Nếu người dùng chọn “tin cậy thiết bị này”, cần làm rõ tác động: lựa chọn đó có thể giảm số lần MFA trong một khoảng thời gian, nhưng không nên bỏ qua xác thực cho mọi hành động nhạy cảm. Trạng thái trusted device cần thời hạn, khả năng thu hồi và bằng chứng đăng ký; nó không nên được suy ra chỉ từ việc một cookie còn tồn tại.
+If a user selects "trust this device," clarify its effect: that choice may reduce MFA frequency for a bounded period, yet should not skip authentication for sensitive actions. Trusted device status requires an expiration, revocability, and registration evidence; it must not be inferred solely from an existing cookie.
 
-## 5. Lưu trữ credential theo nền tảng
+## 5. Platform-Specific Credential Storage
 
-Credential của phiên phải được lưu ở nơi phù hợp với loại client. Mục tiêu là giảm khả năng bị đọc bởi ứng dụng khác, mã độc hoặc script không đáng tin cậy.
+Session credentials must be stored where appropriate for the client type. The objective is reducing readability by other apps, malware, or untrusted scripts.
 
-| Client | Cách lưu trữ thường dùng | Lưu ý bảo mật |
+| Client | Typical Storage | Security Notes |
 |---|---|---|
-| Web browser | Cookie `Secure`, `HttpOnly`, `SameSite` cho session | Tránh lưu session credential dài hạn trong `localStorage`; đánh giá CSRF và XSS |
-| iOS app | Keychain hoặc cơ chế bảo vệ credential của hệ điều hành | Chọn accessibility class phù hợp; xử lý backup, migration và thiết bị bị jailbreak theo policy |
-| Android app | Android Keystore kết hợp lưu trữ được bảo vệ | Bảo vệ khóa và token; xem xét backup, thiết bị root và app integrity như tín hiệu rủi ro |
-| Desktop app | Credential store của hệ điều hành | Tránh file cấu hình hoặc plaintext; giới hạn quyền tiến trình và backup |
-| CLI/service client | Secret manager, credential helper hoặc workload identity | Ưu tiên credential ngắn hạn; tránh token trong command history và log |
+| Web browser | `Secure`, `HttpOnly`, `SameSite` cookies for sessions | Avoid storing long-lived session credentials in `localStorage`; assess CSRF and XSS |
+| iOS app | Keychain or OS credential protection mechanisms | Choose suitable accessibility class; address backups, migration, and jailbroken devices per policy |
+| Android app | Android Keystore paired with protected storage | Protect keys and tokens; treat backups, rooted devices, and app integrity as risk signals |
+| Desktop app | OS credential store | Avoid config files or plaintext; restrict process permissions and backups |
+| CLI/service client | Secret manager, credential helper, or workload identity | Prefer short-lived credentials; keep tokens out of command history and logs |
 
-Không có kho lưu trữ client nào loại bỏ hoàn toàn rủi ro khi thiết bị đã bị chiếm quyền. Cần kết hợp thời hạn, scope, rotation, thu hồi và bảo vệ thiết bị. Với ứng dụng di động, không hardcode client secret hoặc private key dùng chung trong binary; mã ứng dụng có thể bị phân tích.
+No client storage completely eliminates risk when a device is compromised. Combine lifetimes, scopes, rotation, revocation, and device protection. For mobile apps, never hardcode shared client secrets or private keys in binaries; application code can be reverse-engineered.
 
-## 6. Refresh token rotation và phát hiện reuse
+## 6. Refresh Token Rotation and Reuse Detection
 
-Ứng dụng native thường dùng access token ngắn hạn và refresh token để xin access token mới. Refresh token có giá trị cao vì có thể duy trì quyền truy cập lâu hơn access token.
+Native apps typically use short-lived access tokens and refresh tokens to obtain new access tokens. Refresh tokens hold high value because they maintain access longer than access tokens.
 
-Với refresh token rotation, mỗi lần sử dụng token hợp lệ để đổi token mới, server phát hành refresh token tiếp theo và vô hiệu hóa token trước. Nếu token cũ bị dùng lại sau khi đã được xoay vòng, đây có thể là dấu hiệu token đã bị sao chép.
+With refresh token rotation, each valid exchange issues the next refresh token and invalidates the previous one. If an old token is used again after rotation, it may indicate the token was copied.
 
-Một mô hình tham khảo:
+Reference model:
 
 ```mermaid
 flowchart TD
     A[Refresh token R1] --> B[Token endpoint]
-    B --> C{R1 hợp lệ và chưa dùng?}
-    C -->|Có| D[Thu hồi R1]
-    D --> E[Phát hành access token + R2]
-    C -->|Không / reuse| F[Đánh dấu token family có rủi ro]
-    F --> G[Thu hồi family hoặc yêu cầu xác thực lại]
+    B --> C{R1 valid and unused?}
+    C -->|Yes| D[Revoke R1]
+    D --> E[Issue access token + R2]
+    C -->|No / reuse| F[Flag token family as risky]
+    F --> G[Revoke family or require re-authentication]
 ```
 
-Refresh token rotation cần xử lý request đồng thời từ cùng một client. Nếu hai request hợp lệ dùng cùng refresh token gần như cùng lúc, một request có thể bị hiểu nhầm là reuse. Client và server cần cơ chế đồng bộ, idempotency hoặc grace policy được thiết kế cẩn thận, đồng thời vẫn bảo đảm token cũ không thể bị dùng lại tùy ý.
+Refresh token rotation must handle concurrent requests from the same client. If two valid requests use the same refresh token nearly simultaneously, one request could be mistaken for reuse. Client and server need carefully designed synchronization, idempotency, or grace policies while ensuring old tokens cannot be reused arbitrarily.
 
-Refresh token nên được ràng buộc với client/session hoặc token family, có scope và thời hạn phù hợp, được lưu an toàn và có khả năng thu hồi. Không ghi token vào log, analytics hoặc URL. Với ứng dụng hỗ trợ nhiều thiết bị, token family của một thiết bị nên độc lập để thu hồi thiết bị đó mà không vô hiệu hóa mọi client khác, trừ khi có sự kiện bảo mật yêu cầu revoke-all.
+Refresh tokens should be bound to clients/sessions or token families, have appropriate scopes and lifetimes, be stored securely, and be revocable. Never record tokens in logs, analytics, or URLs. For multi-device apps, each device's token family should be independent so revoking one device does not invalidate all other clients, unless a security event mandates revoke-all.
 
-## 7. Danh sách thiết bị và phiên đang hoạt động
+## 7. Active Devices and Sessions List
 
-Một trang quản lý phiên giúp người dùng nhận biết nơi tài khoản đang được sử dụng và chủ động kết thúc phiên không còn cần thiết.
+A session management page helps users see where their account is active and proactively end unneeded sessions.
 
-Thông tin hiển thị có thể gồm:
+Displayed information may include:
 
-- Tên client hoặc loại thiết bị, ví dụ trình duyệt desktop hoặc ứng dụng mobile.
-- Thời điểm đăng nhập và hoạt động gần nhất.
-- Vị trí ước lượng hoặc IP đã rút gọn nếu có nhu cầu rõ ràng.
-- Trạng thái phiên: hiện tại, đang hoạt động, hết hạn hoặc đã thu hồi.
-- Tín hiệu thiết bị đã đăng ký hoặc phương thức xác thực gần nhất.
-- Hành động kết thúc phiên này hoặc tất cả phiên khác.
+- Client name or device type, e.g., desktop browser or mobile app.
+- Login timestamp and most recent activity.
+- Approximate location or truncated IP if clearly needed.
+- Session state: current, active, expired, or revoked.
+- Registered device signal or most recent authentication method.
+- Actions to terminate this session or all other sessions.
 
-Chỉ hiển thị metadata cần thiết để người dùng nhận diện phiên. Không hiển thị session ID, access token, refresh token, khóa thiết bị hoặc thông tin nhạy cảm. Vị trí IP chỉ là ước lượng và có thể sai; giao diện nên diễn đạt rõ điều đó để tránh kết luận nhầm có xâm nhập.
+Display only the metadata necessary for users to recognize sessions. Never display session IDs, access tokens, refresh tokens, device keys, or sensitive info. IP-based locations are estimates and can be inaccurate; the UI should clarify this to prevent false compromise conclusions.
 
-### 7.1. Phiên hiện tại
+### 7.1. Current Session
 
-Giao diện có thể đánh dấu phiên đang dùng để người dùng tránh vô tình đăng xuất khỏi thiết bị hiện tại. Nếu người dùng chọn thu hồi phiên hiện tại, cần xác định hành vi rõ ràng: vô hiệu hóa phía server, xóa credential và chuyển về trạng thái chưa đăng nhập.
+The UI may highlight the active session so users avoid accidentally logging out of their current device. If a user chooses to revoke the current session, define clear behavior: invalidate server-side, clear credentials, and transition to an unauthenticated state.
 
-### 7.2. Kết thúc một phiên
+### 7.2. Terminating One Session
 
-Khi người dùng thu hồi một thiết bị, backend cần kiểm tra quyền sở hữu tài khoản, xác định session record hoặc token family tương ứng, cập nhật trạng thái revoked và phát sự kiện để các node khác cập nhật cache. Không dựa vào device label do client gửi để xác định phiên cần thu hồi.
+When a user revokes one device, the backend must verify account ownership, locate the corresponding session record or token family, mark it revoked, and emit events for other nodes to update caches. Never rely on client-sent device labels to choose which session to revoke.
 
-### 7.3. Kết thúc tất cả phiên
+### 7.3. Terminating All Sessions
 
-Revoke-all thường được dùng khi nghi ngờ tài khoản bị xâm nhập, đổi mật khẩu hoặc người dùng muốn kết thúc mọi phiên. Thao tác cần được xác nhận rõ, audit và thực hiện nhất quán trên toàn bộ thiết bị. Có thể giữ lại phiên hiện tại nếu policy cho phép, nhưng giao diện phải mô tả chính xác kết quả.
+Revoke-all is typically used upon suspected account compromise, password changes, or when a user wants to close every session. The action must be explicitly confirmed, audited, and executed consistently across all devices. The current session may be preserved if policy allows, provided the UI accurately describes the outcome.
 
-## 8. Đồng bộ thu hồi trên nhiều máy chủ và vùng
+## 8. Synchronizing Revocation Across Servers and Regions
 
-Trong hệ thống phân tán, thu hồi phiên ở một node không đủ nếu node khác vẫn dùng cache cũ. Cần có cơ chế để mọi thành phần xác minh đều nhận biết phiên đã bị thu hồi trong thời gian phù hợp với rủi ro.
+In distributed systems, revoking a session on one node is insufficient if other nodes continue using stale caches. Mechanisms are needed so every verifying component learns about revoked sessions within a risk-appropriate timeframe.
 
-Các mô hình có thể dùng:
+Models to use:
 
-- **Shared session store:** mọi node đọc trạng thái từ kho phiên chung.
-- **Revocation event:** dịch vụ phiên phát sự kiện để gateway và service xóa cache hoặc cập nhật trạng thái.
-- **Session/account version:** mỗi tài khoản có phiên bản hoặc mốc thu hồi; session chỉ hợp lệ nếu khớp trạng thái hiện tại.
-- **Token introspection:** resource server hỏi authorization server về trạng thái token khi cần.
-- **Short-lived access token:** giảm thời gian còn hiệu lực của token đã phát hành trước khi refresh token bị thu hồi.
+- **Shared session store:** all nodes read state from a common session store.
+- **Revocation events:** session service emits events for gateways and services to evict caches or update state.
+- **Session/account version:** each account carries a version or revocation timestamp; sessions are valid only if matching current state.
+- **Token introspection:** resource servers query the authorization server about token status when needed.
+- **Short-lived access tokens:** shrink the remaining validity window of tokens issued before refresh token revocation.
 
-Mỗi mô hình có đánh đổi về độ trễ, tính sẵn sàng và tải hệ thống. Với thao tác nhạy cảm, cần cân nhắc kiểm tra trạng thái mới nhất thay vì chỉ tin cache dài hạn. Nếu event bị mất hoặc một region bị tách mạng, cần có cơ chế đồng bộ lại và giới hạn hành vi fail-open.
+Each model trades off latency, availability, and system load. For sensitive operations, consider checking the latest state rather than trusting long-lived caches. If events are lost or a region partitions, provide reconciliation mechanisms and limit fail-open behavior.
 
-Không nên tuyên bố revoke-all đã hoàn tất chỉ vì API nhận yêu cầu. Hệ thống cần có cách xác nhận các validator quan trọng đã áp dụng trạng thái thu hồi hoặc ghi nhận thời gian tối đa để trạng thái có hiệu lực toàn hệ thống.
+Never declare revoke-all complete merely because an API accepted the request. The system needs ways to confirm critical validators applied the revocation state or document the maximum time for state to take effect system-wide.
 
-## 9. Cross-device authentication bằng QR hoặc mã ghép nối
+## 9. Cross-Device Authentication via QR or Pairing Codes
 
-Một số ứng dụng cho phép người dùng đăng nhập thiết bị mới bằng cách quét QR hoặc nhập mã từ một thiết bị đã đăng nhập. Cơ chế này thuận tiện nhưng tạo một luồng cấp quyền giữa hai thiết bị và cần được thiết kế như một giao thức xác thực riêng.
+Some applications allow users to log in on a new device by scanning a QR code or entering a code from an already logged-in device. This is convenient yet creates a cross-device authorization flow that must be designed as its own authentication protocol.
 
-Luồng ghép nối tham khảo:
+Reference pairing flow:
 
 ```mermaid
 sequenceDiagram
-    participant N as Thiết bị mới
+    participant N as New device
     participant S as Auth service
-    participant O as Thiết bị đã đăng nhập
-    N->>S: Tạo pairing request
-    S-->>N: Pairing code/QR ngắn hạn
-    O->>S: Quét QR và xác thực phiên hiện tại
-    S-->>O: Hiển thị thiết bị, ứng dụng và yêu cầu
-    O->>S: Người dùng xác nhận rõ ràng
-    S-->>N: Hoàn tất pairing và cấp credential mới
+    participant O as Logged-in device
+    N->>S: Create pairing request
+    S-->>N: Short-lived pairing code/QR
+    O->>S: Scan QR and authenticate current session
+    S-->>O: Display new device, app, and request
+    O->>S: User explicitly confirms
+    S-->>N: Complete pairing and issue new credentials
 ```
 
-Các kiểm soát cần có:
+Required controls:
 
-- Pairing code đủ ngẫu nhiên, có thời hạn ngắn, dùng một lần và có thể hủy.
-- Yêu cầu ghép nối được ràng buộc với đúng client, transaction và mục đích.
-- Thiết bị đã đăng nhập phải hiển thị rõ thiết bị mới, ứng dụng, thời điểm và quyền sắp được cấp.
-- Người dùng phải xác nhận rõ ràng; không tự động phê duyệt chỉ vì QR được quét.
-- Server kiểm tra trạng thái phiên của thiết bị phê duyệt và quyền của tài khoản.
-- Credential mới được cấp riêng cho thiết bị mới; không gửi lại session cookie hoặc refresh token của thiết bị cũ.
-- Giới hạn số pairing request, số lần thử mã và khả năng polling.
-- Có thể hủy pairing từ một trong hai thiết bị và ghi audit event.
+- Pairing codes must have sufficient randomness, short lifetimes, single-use enforcement, and cancellation support.
+- Pairing requests must be bound to the proper client, transaction, and purpose.
+- The logged-in device must clearly display the new device, application, timestamp, and permissions to be granted.
+- Users must confirm explicitly; never auto-approve merely upon scanning a QR code.
+- The server verifies the approving device's session status and account permissions.
+- New credentials are issued specifically for the new device; never send over the old device's session cookie or refresh token.
+- Rate-limit pairing requests, code attempts, and polling.
+- Support canceling pairing from either device and record audit events.
 
-QR hoặc pairing code là thông tin mang quyền trong một giao dịch ngắn hạn. Nếu bị chụp hoặc chuyển tiếp, người khác có thể cố gắng hoàn tất ghép nối. Thiết bị phê duyệt cần xác minh nội dung yêu cầu và người dùng không nên quét QR đăng nhập từ trang hoặc thông điệp không đáng tin cậy.
+A QR or pairing code carries authorization within a short-lived transaction. If photographed or forwarded, another person could attempt to complete pairing. The approving device must verify request details, and users should never scan login QR codes from untrusted pages or messages.
 
-### 9.1. Chống login phishing và approval fatigue
+### 9.1. Preventing Login Phishing and Approval Fatigue
 
-Kẻ tấn công có thể hiển thị QR của một phiên đăng nhập do họ khởi tạo và dụ nạn nhân quét bằng thiết bị đang đăng nhập. Nếu nạn nhân xác nhận mà không hiểu yêu cầu, tài khoản có thể được ghép với thiết bị của kẻ tấn công.
+Attackers can display a QR code from a login session they initiated and trick victims into scanning it with a logged-in device. If victims confirm without understanding the request, the account can become paired to the attacker's device.
 
-Giảm rủi ro bằng cách hiển thị ngữ cảnh dễ hiểu, yêu cầu xác nhận rõ, cho biết loại thiết bị và vị trí ước lượng, không dùng thông báo mơ hồ chỉ có nút “Approve”, giới hạn số yêu cầu pending và cảnh báo khi có nhiều yêu cầu liên tiếp. Người dùng cần có cách từ chối và báo cáo yêu cầu không phải do họ khởi tạo.
+Mitigate risk by displaying clear context, requiring explicit confirmation, showing device type and approximate location, avoiding vague prompts with only an "Approve" button, limiting pending requests, and alerting on consecutive requests. Users need a way to deny and report requests they did not initiate.
 
-### 9.2. Liên kết giữa passkey và thiết bị khác
+### 9.2. Linking Passkeys Across Devices
 
-Một số luồng passkey cho phép dùng điện thoại để xác thực trên laptop thông qua QR và kênh gần như Bluetooth. Đây là quy trình xác thực chéo thiết bị; nó không có nghĩa session của điện thoại được sao chép sang laptop. Sau khi xác thực, ứng dụng hoặc relying party tạo phiên riêng cho client mới theo giao thức và policy.
+Some passkey flows allow using a phone to authenticate on a laptop via QR codes and proximity channels like Bluetooth. This is a cross-device authentication ceremony; it does not mean the phone's session is copied to the laptop. After authentication, the application or relying party creates a separate session for the new client per protocol and policy.
 
-## 10. Device binding và tín hiệu tin cậy
+## 10. Device Binding and Trust Signals
 
-Device binding có thể liên kết phiên hoặc credential với một khóa được tạo và giữ trong vùng bảo vệ của thiết bị. Khi có request, client chứng minh quyền kiểm soát khóa thay vì chỉ gửi một bearer token có thể sao chép.
+Device binding can tie sessions or credentials to a key generated and stored inside a device's protected area. On requests, the client proves control of the key rather than sending only a copyable bearer token.
 
-Các cơ chế có thể gặp:
+Mechanisms encountered:
 
-- Khóa phần cứng hoặc khóa trong secure enclave/keystore.
-- Proof-of-possession token hoặc cơ chế ràng buộc token với khóa.
-- Mutual TLS cho client hoặc workload phù hợp.
-- Device certificate do tổ chức cấp và quản lý.
-- Attestation hoặc tín hiệu integrity của nền tảng.
+- Hardware-backed keys or keys inside secure enclaves/keystores.
+- Proof-of-possession tokens or key-bound token mechanisms.
+- Mutual TLS for appropriate clients or workloads.
+- Organization-issued and managed device certificates.
+- Platform attestation or integrity signals.
 
-Device binding có thể giảm giá trị của token bị sao chép sang thiết bị khác, nhưng không loại bỏ mọi rủi ro. Malware có thể thao tác trên chính thiết bị đã đăng ký; khóa có thể bị mất, reset hoặc không còn truy cập được; attestation có thể không có trên mọi nền tảng. Cần có quy trình khôi phục và thu hồi thiết bị.
+Device binding lowers the value of a token copied to another device, yet does not eliminate all risk. Malware can operate on the registered device itself; keys can be lost, reset, or become inaccessible; attestation may be unavailable on all platforms. Recovery and device revocation workflows are required.
 
-Không dùng fingerprint trình duyệt như một bí mật. Fingerprint có thể thay đổi do cập nhật, cài extension, quyền riêng tư hoặc cấu hình mạng; nó cũng có thể bị giả mạo. Dùng fingerprint làm một tín hiệu rủi ro nhẹ, không làm credential duy nhất.
+Never use browser fingerprints as secrets. Fingerprints change with updates, extensions, privacy settings, or network configs, and can be spoofed. Use fingerprints as lightweight risk signals, never as sole credentials.
 
-## 11. Quản lý quyền và thay đổi trạng thái tài khoản
+## 11. Permission Management and Account Status Changes
 
-Các phiên trên nhiều thiết bị có thể tồn tại trong khi quyền của tài khoản thay đổi. Ví dụ, người dùng bị gỡ khỏi tenant, mất role quản trị hoặc tài khoản bị đình chỉ. Hệ thống cần quyết định thay đổi nào áp dụng ngay, thay đổi nào yêu cầu reauthentication và thay đổi nào thu hồi toàn bộ phiên.
+Multi-device sessions can remain open while account permissions change—for example, a user is removed from a tenant, loses an admin role, or has their account suspended. The system must decide which changes take effect immediately, which require reauthentication, and which revoke all sessions.
 
-Các sự kiện nên được xem xét:
+Events to evaluate:
 
-- Đổi hoặc reset mật khẩu.
-- Thay đổi MFA hoặc phương thức xác thực.
-- Thêm hoặc gỡ role, group hoặc tenant membership.
-- Tài khoản bị suspend, disable hoặc delete.
-- Quản trị viên thu hồi quyền hoặc phát hiện compromise.
-- Thiết bị bị báo mất hoặc bị xóa khỏi danh sách tin cậy.
-- Refresh token reuse hoặc dấu hiệu session theft.
+- Password change or reset.
+- MFA or authentication method changes.
+- Adding or removing roles, groups, or tenant memberships.
+- Account suspension, disablement, or deletion.
+- Administrator privilege revocation or detected compromise.
+- Device reported lost or removed from trusted list.
+- Refresh token reuse or signs of session theft.
 
-Với ứng dụng đa tenant, mỗi request cần xác minh quyền theo trạng thái membership hiện tại hoặc cơ chế cache có invalidation đáng tin cậy. Không giữ role cũ vô thời hạn trong session record. Nếu quyền được snapshot để tối ưu, phải có cơ chế phiên bản hoặc sự kiện thu hồi khi quyền thay đổi.
+For multi-tenant applications, every request must check permissions against current membership status or reliably invalidated caches. Never retain stale roles indefinitely in session records. If permissions are snapshotted for optimization, use versioning or revocation events when permissions change.
 
-## 12. Bảo vệ quyền riêng tư khi quản lý thiết bị
+## 12. Protecting Privacy in Device Management
 
-Danh sách thiết bị và phiên có thể chứa IP, vị trí ước lượng, loại thiết bị, tên trình duyệt, thời điểm hoạt động và tín hiệu bảo mật. Đây là dữ liệu có thể liên kết với người dùng và thói quen sử dụng.
+Device and session lists can contain IPs, approximate locations, device types, browser names, activity timestamps, and security signals. This data correlates with users and usage habits.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-- Chỉ thu thập metadata cần thiết cho bảo mật và quản lý phiên.
-- Giải thích mục đích thu thập và thời hạn lưu giữ.
-- Không thu thập fingerprint quá chi tiết nếu không có nhu cầu rõ ràng.
-- Giới hạn quyền truy cập lịch sử phiên cho người dùng và vai trò vận hành phù hợp.
-- Rút gọn hoặc làm mờ IP/vị trí khi không cần giá trị đầy đủ.
-- Xóa hoặc ẩn danh metadata cũ theo chính sách retention.
-- Không hiển thị credential hoặc khóa thiết bị trong giao diện quản lý phiên.
+- Collect only metadata necessary for security and session management.
+- Explain collection purposes and retention periods.
+- Avoid overly granular fingerprinting without clear necessity.
+- Restrict session history access to the user and appropriate operational roles.
+- Truncate or mask IPs/locations when full values are unnecessary.
+- Purge or anonymize old metadata per retention policies.
+- Never display credentials or device keys in session management UIs.
 
-Nếu hiển thị vị trí, cần nói rõ đó là ước lượng từ mạng và có thể không chính xác. Không dùng vị trí ước lượng làm bằng chứng duy nhất để kết luận tài khoản bị xâm nhập.
+If displaying locations, state clearly that they are network estimates and may be inaccurate. Never use estimated location as sole proof to conclude an account was compromised.
 
-## 13. Kiểm kê cross-device session
+## 13. Inventorying Cross-Device Sessions
 
-Inventory nên thể hiện cơ chế phiên theo client và mối liên hệ giữa account, device và session.
+The inventory should represent session mechanisms per client and relationships among account, device, and session.
 
-Các trường có thể gồm:
+Fields may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Session ID/reference | Định danh nội bộ; không lưu hoặc hiển thị bearer credential nguyên dạng |
-| Account ID | Tài khoản sở hữu phiên |
-| Client type | Browser, iOS, Android, desktop, CLI hoặc service |
-| Device reference | Tham chiếu thiết bị đã đăng ký nếu có |
-| Authentication method | Password, MFA, passkey, SSO hoặc device credential |
-| Created / last active | Thời điểm tạo và hoạt động gần nhất |
-| Idle / absolute expiry | Chính sách hết hạn |
-| Token family reference | Liên kết refresh token rotation nếu có, không lưu token thực |
-| Device trust state | Trusted, untrusted, unknown hoặc revoked theo policy |
-| Scope / tenant context | Phạm vi quyền và tenant áp dụng |
-| Revocation state | Active, revoked, expired hoặc compromised |
-| Validator / region | Thành phần và vùng có trách nhiệm xác minh |
-| Owner / last verified | Nhóm chịu trách nhiệm và thời điểm xác minh |
+| Session ID/reference | Internal identifier; never store or display raw bearer credentials |
+| Account ID | Account owning the session |
+| Client type | Browser, iOS, Android, desktop, CLI, or service |
+| Device reference | Reference to registered device, if any |
+| Authentication method | Password, MFA, passkey, SSO, or device credential |
+| Created / last active | Creation and most recent activity timestamps |
+| Idle / absolute expiry | Expiration policies |
+| Token family reference | Links refresh token rotation if present, without storing real tokens |
+| Device trust state | Trusted, untrusted, unknown, or revoked per policy |
+| Scope / tenant context | Applicable permission scopes and tenant |
+| Revocation state | Active, revoked, expired, or compromised |
+| Validator / region | Responsible validating component and region |
+| Owner / last verified | Responsible team and verification timestamp |
 
-Ví dụ bản ghi minh họa:
+Illustrative record example:
 
 ```yaml
 session_reference: SESS-REF-9021
@@ -309,96 +309,96 @@ owner: identity-platform-team
 last_verified: "2026-11-28"
 ```
 
-Đây là ví dụ cấu trúc. Không lưu session ID thực, access token, refresh token, private key hoặc cookie vào inventory. Dùng ID tham chiếu nội bộ không thể sử dụng như credential.
+This is a structural example. Never store real session IDs, access tokens, refresh tokens, private keys, or cookies in the inventory. Use internal reference IDs unusable as credentials.
 
-## 14. Kiểm thử cross-device session có kiểm soát
+## 14. Controlled Cross-Device Session Testing
 
-Kiểm thử cần có scope rõ ràng: ứng dụng, môi trường, loại thiết bị, tài khoản thử nghiệm, số phiên, thao tác pairing và quyền thu hồi. Không sử dụng session hoặc thiết bị của người dùng thật nếu không có ủy quyền riêng.
+Testing requires a clear scope: applications, environments, device types, test accounts, session counts, pairing actions, and revocation permissions. Never use real users' sessions or devices without explicit authorization.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. **Đăng nhập nhiều client:** tạo phiên thử nghiệm riêng trên browser, mobile hoặc desktop và xác minh mỗi phiên có record/credential riêng.
-2. **Kiểm tra danh sách phiên:** xác minh metadata hiển thị đúng, không lộ token hoặc thông tin nhạy cảm.
-3. **Thu hồi một phiên:** kết thúc phiên của thiết bị thử nghiệm A và xác minh các phiên B/C vẫn hoạt động theo policy.
-4. **Thu hồi tất cả:** thực hiện revoke-all và xác minh mọi validator, region và refresh token family liên quan đều từ chối credential cũ.
-5. **Kiểm tra rotation:** xác minh refresh token cũ bị vô hiệu hóa sau khi đổi và reuse được phát hiện theo thiết kế.
-6. **Kiểm tra thay đổi quyền:** gỡ role hoặc tenant membership rồi xác minh phiên hiện có không giữ quyền cũ ngoài thời gian cho phép.
-7. **Kiểm tra thiết bị tin cậy:** xác minh việc đăng ký, đổi tên, mất thiết bị và thu hồi device binding.
-8. **Kiểm tra QR pairing:** xác minh code hết hạn, dùng một lần, gắn đúng client và cần xác nhận rõ từ thiết bị đã đăng nhập.
-9. **Kiểm tra đồng bộ:** xác minh cache, replica và region nhận trạng thái thu hồi trong giới hạn đã quy định.
-10. **Kiểm tra log và cảnh báo:** bảo đảm không ghi credential, đồng thời phát hiện sự kiện đăng nhập mới, revoke và refresh reuse.
+1. **Multi-client login:** create separate test sessions on browser, mobile, or desktop and verify each session gets its own record/credential.
+2. **Inspect session list:** verify metadata displays accurately without leaking tokens or sensitive info.
+3. **Revoke one session:** end test device A's session and verify sessions B/C remain functional per policy.
+4. **Revoke all:** execute revoke-all and verify all validators, regions, and related refresh token families reject old credentials.
+5. **Check rotation:** verify old refresh tokens are invalidated after exchange and reuse is detected per design.
+6. **Check permission changes:** remove a role or tenant membership and verify existing sessions do not retain stale permissions beyond allowed windows.
+7. **Check trusted devices:** verify registration, renaming, lost device handling, and device binding revocation.
+8. **Check QR pairing:** verify codes expire, are single-use, bind to the right client, and require explicit confirmation from the logged-in device.
+9. **Check synchronization:** verify caches, replicas, and regions receive revocation state within defined bounds.
+10. **Check logs and alerts:** ensure no credentials are logged, while new logins, revocations, and refresh reuse trigger detection.
 
-Ưu tiên dùng test account, môi trường staging, thiết bị kiểm thử và provider sandbox. Không cố tình đánh cắp token, quét QR của người khác, tạo tải refresh đồng thời lớn hoặc gửi hàng loạt push approval. Với race condition, dùng test harness giới hạn và theo dõi tài nguyên theo kế hoạch được duyệt.
+Prefer test accounts, staging environments, test devices, and provider sandboxes. Never attempt to steal tokens, scan someone else's QR code, generate heavy concurrent refresh loads, or send floods of push approvals. For race conditions, use a bounded test harness and monitor resources per an approved plan.
 
-## 15. Giám sát và ứng phó sự cố
+## 15. Monitoring and Incident Response
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Đăng nhập mới trên thiết bị hoặc client chưa từng thấy.
-- Nhiều phiên được tạo trong thời gian ngắn cho cùng tài khoản.
-- Refresh token cũ bị sử dụng lại sau rotation.
-- Một session xuất hiện từ nhiều ngữ cảnh không hợp lý trong thời gian ngắn.
-- Thử pairing hoặc xác nhận QR thất bại lặp lại.
-- Revoke-one hoặc revoke-all được thực hiện, đặc biệt từ tài khoản quản trị.
-- Phiên tiếp tục hoạt động sau khi tài khoản bị suspend hoặc quyền bị thu hồi.
-- Trạng thái trusted device thay đổi ngoài quy trình.
-- Một region hoặc node không nhận được sự kiện thu hồi.
+- New logins on previously unseen devices or clients.
+- Multiple sessions created within a short window for the same account.
+- Old refresh tokens reused after rotation.
+- A single session appearing from incompatible contexts within a short timeframe.
+- Repeated failed pairing or QR confirmation attempts.
+- Revoke-one or revoke-all executions, especially from admin accounts.
+- Sessions continuing to operate after account suspension or permission revocation.
+- Out-of-process changes to trusted device state.
+- A region or node failing to receive revocation events.
 
-Khi có dấu hiệu compromise:
+When indicators of compromise appear:
 
-1. Xác định tài khoản, client, session reference, token family và khoảng thời gian liên quan.
-2. Thu hồi phiên hoặc token family nghi bị lộ; dùng revoke-all nếu phạm vi chưa rõ hoặc rủi ro cao.
-3. Yêu cầu xác thực lại và MFA theo policy.
-4. Thu hồi device binding hoặc thiết bị đã đăng ký nếu cần.
-5. Xác minh trạng thái thu hồi đã lan đến mọi validator và region.
-6. Bảo toàn audit log đã loại bỏ credential và bằng chứng liên quan.
-7. Điều tra nguyên nhân như malware, phishing, QR pairing abuse, token storage hoặc lỗi đồng bộ.
-8. Thông báo cho người dùng và chủ sở hữu dịch vụ theo quy trình.
-9. Cập nhật inventory, sửa kiểm soát và kiểm thử lại.
+1. Identify involved accounts, clients, session references, token families, and timeframes.
+2. Revoke suspected exposed sessions or token families; use revoke-all if scope is unclear or risk is high.
+3. Require re-authentication and MFA per policy.
+4. Revoke device bindings or registered devices if needed.
+5. Verify revocation state propagated to all validators and regions.
+6. Preserve credential-scrubbed audit logs and related evidence.
+7. Investigate root causes such as malware, phishing, QR pairing abuse, token storage, or sync bugs.
+8. Notify users and service owners per procedure.
+9. Update inventory, fix controls, and retest.
 
-Không nên lưu session ID hoặc refresh token nguyên dạng trong log để điều tra. Dùng session reference, token family ID hoặc hash/HMAC được thiết kế cho correlation mà không tạo thêm kho bearer credential.
+Never store raw session IDs or refresh tokens in logs for investigation. Use session references, token family IDs, or hashes/HMACs designed for correlation without creating extra bearer credential stores.
 
-## 16. Ví dụ: quản lý phiên cho nền tảng SaaS
+## 16. Example: Session Management for a SaaS Platform
 
-Một người dùng của nền tảng SaaS đăng nhập bằng trình duyệt laptop và ứng dụng di động. Sau đó họ dùng điện thoại để xác thực passkey cho laptop mới thông qua QR pairing.
+A user of a SaaS platform logs in via a laptop browser and a mobile app. Later, they use their phone to authenticate a passkey for a new laptop via QR pairing.
 
-Hệ thống tạo ba phiên độc lập: browser laptop, mobile app và browser laptop mới. Phiên web dùng cookie host-only có `Secure`, `HttpOnly` và `SameSite`; mobile app lưu refresh token trong vùng lưu trữ bảo vệ của hệ điều hành; browser mới nhận cookie riêng sau khi pairing được xác nhận.
+The system creates three independent sessions: laptop browser, mobile app, and new laptop browser. Web sessions use host-only cookies with `Secure`, `HttpOnly`, and `SameSite`; the mobile app stores refresh tokens in OS-protected storage; the new browser receives its own cookie after pairing is confirmed.
 
-Trang “Thiết bị và phiên” hiển thị loại client, thời điểm đăng nhập, hoạt động gần nhất và vị trí ước lượng. Người dùng có thể kết thúc riêng phiên điện thoại bị mất. Backend thu hồi session record và token family của mobile, phát sự kiện đến gateway và xác minh credential cũ không còn hoạt động. Phiên laptop vẫn dùng được.
+The "Devices and Sessions" page displays client type, login time, last activity, and approximate location. The user can terminate only the lost phone's session. The backend revokes the mobile session record and token family, emits events to the gateway, and confirms old credentials no longer work. Laptop sessions remain usable.
 
-Nếu quản trị viên phát hiện tài khoản bị chiếm, họ có thể revoke-all. Identity service đánh dấu tất cả session và refresh token family đã thu hồi, tăng account session version và phát sự kiện. Các node kiểm tra phiên bản mới; access token ngắn hạn đã phát hành trước đó bị giới hạn theo thời gian sống hoặc được introspect đối với thao tác nhạy cảm.
+If an administrator detects account takeover, they can execute revoke-all. The identity service marks all sessions and refresh token families revoked, increments the account session version, and emits events. Nodes verify the new version; previously issued short-lived access tokens are bounded by lifetime or introspected for sensitive operations.
 
-## 17. Những hiểu lầm thường gặp
+## 17. Common Misconceptions
 
-- **“Một tài khoản chỉ nên có một session ID.”** Nhiều thiết bị cần các phiên độc lập để quản lý và thu hồi riêng.
-- **“Device ID là credential đăng nhập.”** Device reference chỉ là định danh hoặc metadata; không thay thế xác thực.
-- **“Copy cookie sang thiết bị mới là cách tiếp tục phiên.”** Mỗi client nên có credential riêng được cấp sau xác thực.
-- **“Fingerprint trình duyệt chứng minh thiết bị tin cậy.”** Fingerprint thay đổi và có thể giả mạo; chỉ nên dùng như tín hiệu rủi ro.
-- **“Revoke trên một node là đủ.”** Cache, replica và region khác có thể vẫn chấp nhận phiên nếu không đồng bộ.
-- **“Refresh token rotation không cần xử lý request đồng thời.”** Retry và concurrency có thể tạo false positive hoặc lỗ hổng reuse nếu không thiết kế đúng.
-- **“QR được quét là có thể tự động đăng nhập.”** Cần ràng buộc transaction và xác nhận rõ trên thiết bị đã xác thực.
-- **“Trusted device không cần MFA nữa.”** Trạng thái tin cậy có thời hạn và không loại bỏ step-up cho thao tác nhạy cảm.
-- **“IP khác là bằng chứng tài khoản bị xâm nhập.”** IP và vị trí có thể thay đổi; cần nhiều tín hiệu và ngữ cảnh.
-- **“Revoke-all hoàn tất ngay khi API trả thành công.”** Cần xác minh trạng thái đã có hiệu lực trên các validator liên quan.
+- **"An account should have only one session ID."** Multiple devices require independent sessions for separate management and revocation.
+- **"A Device ID is a login credential."** Device references are merely identifiers or metadata; they do not replace authentication.
+- **"Copying cookies to a new device is how sessions continue."** Each client needs its own credentials issued after authentication.
+- **"Browser fingerprints prove a trusted device."** Fingerprints change and can be spoofed; use them only as risk signals.
+- **"Revoking on one node is enough."** Caches, replicas, and other regions may keep accepting sessions without synchronization.
+- **"Refresh token rotation doesn't need concurrent-request handling."** Retries and concurrency can cause false positives or reuse gaps if poorly designed.
+- **"Scanning a QR code automatically logs in."** Transaction binding and explicit confirmation on the authenticated device are required.
+- **"Trusted devices never need MFA again."** Trust status has an expiration and does not eliminate step-up for sensitive actions.
+- **"A different IP proves account compromise."** IPs and locations change naturally; multiple signals and context are required.
+- **"Revoke-all is done as soon as the API returns success."** Confirm state took effect across relevant validators.
 
-## 18. Checklist cross-device session review
+## 18. Cross-Device Session Review Checklist
 
-- [ ] Mỗi lần đăng nhập trên client/thiết bị có session hoặc token family riêng chưa?
-- [ ] Account, device và session được mô hình hóa riêng chưa?
-- [ ] Device metadata có được xem là tín hiệu thay vì bằng chứng xác thực duy nhất không?
-- [ ] Credential được lưu theo cơ chế an toàn phù hợp với browser, mobile, desktop và CLI chưa?
-- [ ] Refresh token có rotation, expiry, reuse detection và revoke theo thiết bị không?
-- [ ] Người dùng có thể xem và nhận diện phiên mà không lộ credential không?
-- [ ] Revoke-one và revoke-all có cập nhật server-side state và mọi validator không?
-- [ ] Cache, replica và multi-region có đồng bộ thu hồi trong giới hạn quy định không?
-- [ ] Đổi mật khẩu, MFA, role, tenant hoặc trạng thái tài khoản có kích hoạt xử lý phiên phù hợp không?
-- [ ] QR pairing có code ngẫu nhiên, ngắn hạn, dùng một lần và xác nhận rõ ràng không?
-- [ ] Device binding có quy trình đăng ký, mất thiết bị, khôi phục và thu hồi không?
-- [ ] Metadata thiết bị và vị trí có được giảm thiểu, bảo vệ và lưu giữ theo policy không?
-- [ ] Log có correlation mà không chứa session ID hoặc token nguyên dạng không?
-- [ ] Kiểm thử đã xác minh revoke-one, revoke-all, token reuse và quyền trên nhiều thiết bị trong scope chưa?
-- [ ] Có cảnh báo cho đăng nhập mới, pairing bất thường và lỗi đồng bộ thu hồi không?
+- [ ] Does every login on a client/device receive a separate session or token family?
+- [ ] Are account, device, and session modeled separately?
+- [ ] Is device metadata treated as a signal rather than sole authentication proof?
+- [ ] Are credentials stored using secure mechanisms suited to browser, mobile, desktop, and CLI?
+- [ ] Do refresh tokens support rotation, expiry, reuse detection, and per-device revocation?
+- [ ] Can users view and recognize sessions without exposing credentials?
+- [ ] Do revoke-one and revoke-all update server-side state and all validators?
+- [ ] Do caches, replicas, and multi-region setups synchronize revocation within defined bounds?
+- [ ] Do password, MFA, role, tenant, or account status changes trigger appropriate session handling?
+- [ ] Does QR pairing use random, short-lived, single-use codes and explicit confirmation?
+- [ ] Does device binding have workflows for registration, lost devices, recovery, and revocation?
+- [ ] Are device and location metadata minimized, protected, and retained per policy?
+- [ ] Do logs provide correlation without containing raw session IDs or tokens?
+- [ ] Did testing verify revoke-one, revoke-all, token reuse, and multi-device permissions within scope?
+- [ ] Are alerts configured for new logins, anomalous pairing, and revocation sync failures?
 
-## Kết luận
+## Conclusion
 
-Cross-device session cho phép một tài khoản truy cập từ nhiều thiết bị nhưng cần quản lý từng phiên độc lập, credential riêng và khả năng thu hồi có hiệu lực toàn hệ thống. Khi tách account, device và session; bảo vệ token theo nền tảng; hỗ trợ quản lý phiên, rotation và revoke; thiết kế QR pairing có xác nhận; đồng bộ trạng thái trên các node và giám sát hành vi bất thường, đội ngũ có thể duy trì trải nghiệm đa thiết bị mà vẫn giới hạn tác động khi một thiết bị hoặc credential bị xâm phạm.
+Cross-device sessions let one account access services from multiple devices, yet require managing each session independently, issuing separate credentials, and enforcing system-wide effective revocation. By separating account, device, and session; protecting tokens by platform; supporting session management, rotation, and revocation; designing confirmed QR pairing; synchronizing state across nodes; and monitoring anomalies, teams can maintain a multi-device experience while limiting impact if a single device or credential is compromised.

@@ -1,236 +1,236 @@
 # Insecure design
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích insecure design là điểm yếu bắt nguồn từ yêu cầu, mô hình, kiến trúc hoặc quyết định thiết kế bảo mật không đầy đủ.
-- Phân biệt lỗi thiết kế với lỗi triển khai, cấu hình và vận hành; xác định khi nào một finding có nhiều nguyên nhân.
-- Xác định tài sản, actor, trust boundary, security assumption, abuse case và security requirement.
-- Lập threat model cho luồng dữ liệu, chức năng nghiệp vụ và quyền truy cập.
-- Nhận diện lỗi thiết kế trong workflow, authorization, tenant isolation, recovery, rate limit, resource allocation và fail-safe behavior.
-- Ánh xạ finding tới CWE phù hợp, đặc biệt CWE-657, CWE-840, CWE-841 và các weakness chuyên biệt liên quan.
-- Thiết kế guardrail, safe default, defense in depth và security invariant.
-- Đánh giá rủi ro theo khả năng lạm dụng, business impact, blast radius và khả năng phát hiện.
-- Xây dựng remediation, regression test và evidence để ngăn lỗi thiết kế tái diễn.
+- Explain insecure design as a weakness originating from insufficient security requirements, models, architecture, or design decisions.
+- Distinguish design flaws from implementation, configuration, and operational errors; identify when a finding has multiple causes.
+- Identify assets, actors, trust boundaries, security assumptions, abuse cases, and security requirements.
+- Build threat models for data flows, business functions, and access controls.
+- Identify design flaws in workflows, authorization, tenant isolation, recovery, rate limiting, resource allocation, and fail-safe behavior.
+- Map findings to appropriate CWEs, particularly CWE-657, CWE-840, CWE-841, and related specialized weaknesses.
+- Design guardrails, safe defaults, defense in depth, and security invariants.
+- Assess risk by abuse likelihood, business impact, blast radius, and detectability.
+- Establish remediation, regression tests, and evidence to prevent design flaws from recurring.
 
-## 1. Insecure design là gì?
+## 1. What is insecure design?
 
-**Insecure design (thiết kế không an toàn)** là tình trạng hệ thống thiếu hoặc áp dụng sai các quyết định bảo mật ở cấp yêu cầu, kiến trúc, mô hình nghiệp vụ hoặc quy trình. Thiết kế có thể cho phép một hành vi nguy hiểm ngay cả khi code thực hiện đúng đặc tả hiện tại.
+**Insecure design** occurs when a system lacks or misapplies security decisions at the requirements, architecture, business model, or workflow level. A design can permit dangerous behavior even when code faithfully implements the current specification.
 
-Ví dụ:
-- Một API cho phép người dùng đổi owner của object chỉ bằng cách gửi owner ID mới.
-- Quy trình hoàn tiền không kiểm tra trạng thái thanh toán và có thể được gọi nhiều lần.
-- Hệ thống chỉ dựa vào giao diện để ẩn chức năng admin mà backend không kiểm tra quyền.
-- Một workflow cho phép bỏ qua bước phê duyệt bằng cách gọi endpoint phía sau trực tiếp.
-- Dịch vụ không có giới hạn tài nguyên nên một caller có thể làm cạn worker hoặc queue.
-- Quy trình khôi phục tài khoản cho phép kẻ tấn công chiếm quyền chỉ bằng thông tin dễ đoán.
-- Một service dùng chung credential và quyền trên nhiều tenant, làm tăng phạm vi ảnh hưởng khi bị compromise.
+Examples:
+- An API allows users to change an object's owner simply by sending a new owner ID.
+- A refund workflow never checks payment status and can be invoked multiple times.
+- A system relies solely on the UI to hide admin functions without backend permission checks.
+- A workflow allows skipping an approval step by calling a downstream endpoint directly.
+- A service lacks resource limits so one caller can exhaust workers or queues.
+- An account recovery flow allows attackers to take over accounts using guessable details.
+- A service shares credentials and permissions across multiple tenants, expanding compromise blast radius.
 
-Điểm chung là hệ thống không có requirement, invariant hoặc boundary đủ để ngăn hành vi sai. Việc sửa một dòng code có thể xử lý biểu hiện, nhưng cần xem xét liệu thiết kế và các luồng tương tự còn cho phép cùng loại lạm dụng hay không.
+The common thread is that the system lacks sufficient requirements, invariants, or boundaries to prevent improper behavior. Patching a single line of code may address one symptom, yet you must assess whether the design and parallel flows still permit the same class of abuse.
 
-### 1.1. Design flaw và implementation bug
+### 1.1. Design flaws versus implementation bugs
 
-- **Design flaw:** mô hình quyền, workflow, trust boundary hoặc security requirement vốn đã thiếu hoặc sai.
-- **Implementation bug:** code không thực hiện đúng một thiết kế an toàn đã xác định.
-- **Configuration weakness:** cấu hình triển khai làm suy yếu thiết kế hoặc control.
-- **Operational weakness:** quy trình cấp quyền, giám sát, phê duyệt hoặc ứng phó không được duy trì.
+- **Design flaw:** permission models, workflows, trust boundaries, or security requirements themselves are missing or flawed.
+- **Implementation bug:** code fails to carry out an established secure design accurately.
+- **Configuration weakness:** deployment settings weaken the design or controls.
+- **Operational weakness:** processes for provisioning, monitoring, approvals, or response are not maintained.
 
-Một sự cố có thể có cả bốn loại. Ví dụ thiết kế cho phép bulk export không giới hạn, code thực hiện đúng endpoint, production không bật quota và đội vận hành không giám sát export. Cần ghi root cause và các yếu tố góp phần riêng biệt.
+A single incident can involve all four. For instance, the design allows unbounded bulk exports, code faithfully implements the endpoint, production omits quotas, and operations does not monitor exports. Document root cause and contributing factors separately.
 
-## 2. Vì sao insecure design thuộc attack surface?
+## 2. Why does insecure design belong to the attack surface?
 
-Attack surface không chỉ là endpoint, port hoặc input. Nó còn bao gồm quyết định hệ thống cho phép ai làm gì, theo trình tự nào, với giới hạn nào và trong điều kiện nào.
+The attack surface is more than endpoints, ports, or inputs. It also encompasses decisions about who the system lets do what, in what sequence, under what limits, and under what conditions.
 
-Thiết kế không an toàn có thể xuất hiện trong:
-- Business workflow, approval và transaction lifecycle.
-- Authentication, authorization và account recovery.
-- Tenant isolation và resource ownership.
-- API contract, trust boundary và service-to-service communication.
-- File upload, export, import và data sharing.
-- Resource allocation, quota, retry và concurrency.
-- Admin console, support tool và break-glass.
-- Default configuration, feature flag và fallback behavior.
-- Audit, monitoring, retention và incident response.
-- Third-party integration, webhook và delegated access.
+Insecure design can appear in:
+- Business workflows, approvals, and transaction lifecycles.
+- Authentication, authorization, and account recovery.
+- Tenant isolation and resource ownership.
+- API contracts, trust boundaries, and service-to-service communication.
+- File uploads, exports, imports, and data sharing.
+- Resource allocation, quotas, retries, and concurrency.
+- Admin consoles, support tools, and break-glass workflows.
+- Default configurations, feature flags, and fallback behaviors.
+- Auditing, monitoring, retention, and incident response.
+- Third-party integrations, webhooks, and delegated access.
 
-### 2.1. Tác động
+### 2.1. Impact
 
-- Người dùng thực hiện nghiệp vụ ngoài quyền hoặc ngoài trạng thái cho phép.
-- Attacker bỏ qua bước kiểm tra bằng cách gọi API khác.
-- Một tenant đọc hoặc thay đổi tài nguyên của tenant khác.
-- Một tài khoản hoặc service compromise ảnh hưởng nhiều hệ thống.
-- Dịch vụ bị cạn CPU, memory, connection, queue hoặc chi phí.
-- Quy trình recovery bị lạm dụng để chiếm tài khoản.
-- Hệ thống không có evidence để xác định hành vi và phạm vi ảnh hưởng.
-- Security control được đặt ở UI hoặc gateway nhưng không enforce tại resource owner.
+- Users execute business actions outside allowed privileges or states.
+- Attackers bypass checks by invoking alternative APIs.
+- One tenant reads or alters another tenant's resources.
+- One compromised account or service impacts many systems.
+- Services exhaust CPU, memory, connections, queues, or budgets.
+- Recovery workflows are abused to hijack accounts.
+- Systems lack evidence to determine actions and impact scope.
+- Security controls sit in the UI or gateway without enforcement at the resource owner.
 
-### 2.2. Design review cần nhìn theo abuse
+### 2.2. Design reviews must think in terms of abuse
 
-Ngoài câu hỏi “chức năng có hoạt động không?”, hãy hỏi:
-- Ai có thể lạm dụng chức năng này?
-- Có thể gọi sai thứ tự hoặc lặp lại không?
-- Có thể bỏ qua một actor hoặc approval không?
-- Có thể thay đổi context, tenant, owner hoặc resource ID không?
-- Điều gì xảy ra khi dependency chậm, lỗi hoặc trả kết quả không rõ?
-- Nếu một service bị compromise, attacker có thể làm gì tiếp?
-- Hệ thống có giới hạn thiệt hại và phát hiện được không?
+Beyond asking "does the feature work?", ask:
+- Who could abuse this feature?
+- Can it be invoked out of order or repeatedly?
+- Can an actor or approval be bypassed?
+- Can context, tenant, owner, or resource IDs be altered?
+- What happens when dependencies are slow, fail, or return ambiguous results?
+- If one service is compromised, what can an attacker do next?
+- Does the system contain damage and detect abuse?
 
-## 3. Phân biệt insecure design với các nhóm weakness khác
+## 3. Distinguishing insecure design from other weakness groups
 
-Một finding nên mô tả nguyên nhân trực tiếp và cách hệ thống bị lạm dụng.
+A finding should describe the direct cause and how the system can be abused.
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Category | Question | Example |
 |---|---|---|
-| Insecure design | Requirement/architecture có thiếu security invariant? | Workflow không có bước xác nhận owner |
-| Implementation | Code có sai so với thiết kế? | Endpoint quên gọi authorization check |
-| Configuration | Runtime setting có làm control mất hiệu lực? | Debug hoặc public access bật ngoài dự kiến |
-| Operational | Control có được vận hành đúng? | Access review không diễn ra |
-| Vulnerability in dependency | Component bên ngoài có lỗi đã biết? | Library parser có CVE |
-| Data handling | Dữ liệu có được bảo vệ đúng vòng đời? | Log lưu payload nhạy cảm |
+| Insecure design | Do requirements/architecture miss security invariants? | Workflow lacks an owner verification step |
+| Implementation | Does code deviate from the design? | Endpoint forgets to call the authorization check |
+| Configuration | Do runtime settings disable controls? | Debug mode or public access enabled unintentionally |
+| Operational | Are controls operated properly? | Access reviews fail to occur |
+| Vulnerability in dependency | Do external components carry known flaws? | Parser library has a CVE |
+| Data handling | Is data protected across its lifecycle? | Logs capture sensitive payloads |
 
-### 3.1. Một lỗi có thể ánh xạ nhiều CWE?
+### 3.1. Can one bug map to multiple CWEs?
 
-Có thể có primary CWE và related CWE nếu có nhiều weakness độc lập. Ví dụ thiết kế thiếu quota là nguyên nhân; implementation không kiểm tra kích thước request là biểu hiện. Không gắn nhiều CWE chỉ vì một finding có nhiều hậu quả.
+There may be a primary CWE and related CWEs when multiple independent weaknesses exist. For example, design omitting quotas is the cause; implementation failing to check request size is a manifestation. Do not attach multiple CWEs merely because one finding has multiple consequences.
 
-### 3.2. Không dùng CWE-657 cho mọi lỗi
+### 3.2. Do not use CWE-657 for everything
 
-CWE-657 là weakness về vi phạm nguyên tắc thiết kế an toàn. Nó phù hợp khi evidence cho thấy nguyên tắc thiết kế bị vi phạm nhưng chưa có weakness chuyên biệt hơn. Nếu có lỗi workflow, authorization hoặc resource limit cụ thể, chọn CWE chuyên biệt phù hợp và có thể ghi CWE-657 như related mapping khi policy yêu cầu.
+CWE-657 covers violations of secure design principles. It fits when evidence shows design principles were violated and no more specific weakness applies. When concrete workflow, authorization, or resource-limit flaws exist, pick the appropriate specialized CWE and optionally list CWE-657 as a related mapping when policy requires.
 
-## 4. Common Weakness Enumeration cho insecure design
+## 4. Common Weakness Enumeration for insecure design
 
-**Common Weakness Enumeration (CWE)** là hệ thống phân loại weakness. CWE hỗ trợ chuẩn hóa finding, phân tích xu hướng và liên kết remediation.
+**Common Weakness Enumeration (CWE)** classifies weaknesses. CWE supports standardizing findings, trend analysis, and linking remediation.
 
-Một số mapping thường liên quan tới insecure design:
+Mappings commonly associated with insecure design:
 
-| CWE | Tên weakness thường dùng | Khi nào xem xét |
+| CWE | Common weakness name | When to consider |
 |---|---|---|
-| CWE-657 | Violation of Secure Design Principles | Nguyên tắc thiết kế bảo mật bị vi phạm |
-| CWE-840 | Business Logic Errors | Lỗi logic nghiệp vụ ở cấp quy tắc |
-| CWE-841 | Improper Enforcement of Behavioral Workflow | Không enforce đúng thứ tự/trạng thái workflow |
-| CWE-799 | Improper Control of Interaction Frequency | Thiếu kiểm soát tần suất tương tác |
-| CWE-770 | Allocation of Resources Without Limits or Throttling | Không giới hạn cấp phát tài nguyên |
-| CWE-653 | Insufficient Compartmentalization | Không phân tách đủ các miền/tài nguyên |
-| CWE-284 | Improper Access Control | Kiểm soát truy cập không phù hợp |
-| CWE-862 | Missing Authorization | Thiếu kiểm tra authorization |
-| CWE-863 | Incorrect Authorization | Authorization được thực hiện sai |
-| CWE-639 | Authorization Bypass Through User-Controlled Key | Dùng key do user kiểm soát để vượt quyền object |
-| CWE-269 | Improper Privilege Management | Quản lý privilege không đúng |
-| CWE-250 | Execution with Unnecessary Privileges | Thực thi với quyền không cần thiết |
-| CWE-306 | Missing Authentication for Critical Function | Chức năng quan trọng thiếu authentication |
-| CWE-693 | Protection Mechanism Failure | Cơ chế bảo vệ không hoạt động như yêu cầu |
-| CWE-1188 | Initialization of Resource with Insecure Default | Resource được khởi tạo với default không an toàn |
-| CWE-352 | Cross-Site Request Forgery (CSRF) | Request thay đổi trạng thái không có chống giả mạo phù hợp |
-| CWE-1021 | Improper Restriction of Rendered UI Layers or Frames | UI có thể bị nhúng/che phủ ngoài ý muốn |
-| CWE-434 | Unrestricted Upload of File with Dangerous Type | Upload không kiểm soát loại file nguy hiểm |
-| CWE-345 | Insufficient Verification of Data Authenticity | Không xác minh tính xác thực của dữ liệu |
-| CWE-602 | Client-Side Enforcement of Server-Side Security | Dựa vào client để enforce control phía server |
-| CWE-346 | Origin Validation Error | Xác thực origin không đúng |
+| CWE-657 | Violation of Secure Design Principles | Secure design principles are violated |
+| CWE-840 | Business Logic Errors | Business logic errors at the rule level |
+| CWE-841 | Improper Enforcement of Behavioral Workflow | Failing to enforce proper workflow order/state |
+| CWE-799 | Improper Control of Interaction Frequency | Missing interaction frequency controls |
+| CWE-770 | Allocation of Resources Without Limits or Throttling | Unbounded resource allocation |
+| CWE-653 | Insufficient Compartmentalization | Insufficient separation of domains/resources |
+| CWE-284 | Improper Access Control | Improper access control |
+| CWE-862 | Missing Authorization | Missing authorization checks |
+| CWE-863 | Incorrect Authorization | Authorization performed incorrectly |
+| CWE-639 | Authorization Bypass Through User-Controlled Key | Using user-controlled keys to bypass object access |
+| CWE-269 | Improper Privilege Management | Improper privilege management |
+| CWE-250 | Execution with Unnecessary Privileges | Running with unnecessary privileges |
+| CWE-306 | Missing Authentication for Critical Function | Critical functions missing authentication |
+| CWE-693 | Protection Mechanism Failure | Protection mechanisms fail to function as required |
+| CWE-1188 | Initialization of Resource with Insecure Default | Resources initialized with insecure defaults |
+| CWE-352 | Cross-Site Request Forgery (CSRF) | State-changing requests lack proper anti-forgery protection |
+| CWE-1021 | Improper Restriction of Rendered UI Layers or Frames | UI can be embedded/overlaid unintentionally |
+| CWE-434 | Unrestricted Upload of File with Dangerous Type | Unrestricted upload of dangerous file types |
+| CWE-345 | Insufficient Verification of Data Authenticity | Failing to verify data authenticity |
+| CWE-602 | Client-Side Enforcement of Server-Side Security | Relying on clients to enforce server-side controls |
+| CWE-346 | Origin Validation Error | Improper origin validation |
 
-Tên và quan hệ CWE có thể thay đổi theo phiên bản catalog. Trước khi tạo báo cáo chính thức, đối chiếu catalog/version được tổ chức sử dụng và chọn weakness cụ thể nhất có evidence.
+CWE names and relationships can vary across catalog versions. Before issuing formal reports, check the catalog/version used by your organization and pick the most specific evidence-backed weakness.
 
-### 4.1. CWE category và weakness
+### 4.1. CWE categories and weaknesses
 
-Một số CWE là category hoặc mô tả rộng, không phải lúc nào cũng là lựa chọn tốt nhất cho một finding cụ thể. CWE-840 có thể giúp nhóm business logic errors; CWE-841 mô tả workflow enforcement cụ thể hơn. Khi có weakness chuyên biệt, ưu tiên mapping đó.
+Some CWEs are broad categories or high-level descriptions and are not always the best choice for a specific finding. CWE-840 groups business logic errors; CWE-841 describes workflow enforcement more specifically. Prefer specialized mappings when available.
 
-### 4.2. CWE không phải severity
+### 4.2. CWE is not severity
 
-CWE là loại weakness, không phải điểm rủi ro. Severity cần đánh giá theo exploitability, impact, scope, exposure và context của hệ thống.
+CWE is a weakness type, not a risk score. Severity must be evaluated by exploitability, impact, scope, exposure, and system context.
 
-## 5. Quy trình mapping insecure design
+## 5. Process for mapping insecure design
 
-### Bước 1: Xác định chức năng và tài sản
+### Step 1: Identify features and assets
 
-Ghi application, workflow, data, actor, resource và business purpose bị ảnh hưởng.
+Record affected applications, workflows, data, actors, resources, and business purposes.
 
-### Bước 2: Viết behavior mong đợi
+### Step 2: Document expected behavior
 
-Mô tả trạng thái hợp lệ, actor được phép, action, điều kiện và kết quả. Không bắt đầu chỉ từ một payload hoặc một dòng code.
+Describe valid states, permitted actors, actions, conditions, and outcomes. Do not start from a single payload or line of code alone.
 
-### Bước 3: Xác định assumption
+### Step 3: Identify assumptions
 
-Ghi các giả định về identity, trust, tenant, order, approval, rate, dependency và failure behavior.
+Record assumptions about identity, trust, tenants, ordering, approvals, rates, dependencies, and failure behavior.
 
-### Bước 4: Tạo abuse case
+### Step 4: Create abuse cases
 
-Mô tả actor có thể làm gì sai mục đích: bỏ qua bước, replay, đổi object ID, vượt quota, giả mạo sender hoặc chiếm quyền recovery.
+Describe how actors could misuse the feature: skipping steps, replaying, swapping object IDs, exceeding quotas, spoofing senders, or hijacking recovery.
 
-### Bước 5: Xác định root cause
+### Step 5: Determine root cause
 
-Xác định requirement, architecture decision, control placement hoặc invariant nào thiếu/sai. Phân biệt với implementation/configuration góp phần.
+Identify which requirements, architectural decisions, control placements, or invariants are missing or flawed. Separate from contributing implementation/configuration bugs.
 
-### Bước 6: Xác định CWE
+### Step 6: Identify CWE
 
-Chọn weakness chuyên biệt phù hợp với root cause. Dùng CWE-657 hoặc CWE-840 khi mapping rộng hơn là phù hợp; không gán chỉ vì finding có từ “design”.
+Select the specialized weakness matching the root cause. Use CWE-657 or CWE-840 when broader mapping fits; never assign it merely because a finding mentions "design".
 
-### Bước 7: Ghi impact và evidence
+### Step 7: Record impact and evidence
 
-Ghi resource, principal, state, boundary, dữ liệu, hành vi quan sát được và giới hạn thử nghiệm.
+Document resources, principals, states, boundaries, data, observed behaviors, and testing boundaries.
 
-### Bước 8: Đề xuất remediation
+### Step 8: Propose remediation
 
-Định nghĩa security invariant, control point, owner, regression test, rollout và monitoring.
+Define new security invariants, control points, owners, regression tests, rollouts, and monitoring.
 
-### 5.1. Finding record mẫu
+### 5.1. Sample finding record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Finding ID | Mã finding |
-| Asset/workflow | Hệ thống hoặc nghiệp vụ |
-| Business purpose | Mục đích hợp lệ |
-| Actors | Principal và role liên quan |
-| Expected behavior | Trạng thái/transition hợp lệ |
-| Abuse case | Hành vi bị lạm dụng |
-| Trust boundary | Boundary bị ảnh hưởng |
-| Root cause | Thiếu sót thiết kế |
-| Primary CWE | Weakness cụ thể nhất |
-| Related CWE | Weakness độc lập/góp phần |
+| Finding ID | Finding identifier |
+| Asset/workflow | System or business flow |
+| Business purpose | Legitimate objective |
+| Actors | Involved principals and roles |
+| Expected behavior | Valid states/transitions |
+| Abuse case | Misused behavior |
+| Trust boundary | Affected boundary |
+| Root cause | Design deficiency |
+| Primary CWE | Most specific weakness |
+| Related CWE | Independent/contributing weakness |
 | Impact | Confidentiality, integrity, availability |
-| Evidence | DFD, test, code path, audit |
-| Remediation | Requirement và control mới |
-| Regression | Test ngăn tái diễn |
-| Owner/status | Người xử lý và trạng thái |
+| Evidence | DFDs, tests, code paths, audits |
+| Remediation | New requirements and controls |
+| Regression | Tests preventing recurrence |
+| Owner/status | Assignee and status |
 
-## 6. Security requirement và design invariant
+## 6. Security requirements and design invariants
 
-Security requirement chuyển mục tiêu bảo mật thành điều kiện có thể kiểm tra.
+Security requirements turn security goals into testable conditions.
 
-Ví dụ:
-- Chỉ principal được xác thực và có quyền trên resource mới được đọc hoặc sửa.
-- Mỗi tenant chỉ truy cập dữ liệu thuộc tenant đó, trừ chia sẻ được phê duyệt.
-- Một giao dịch chỉ được hoàn tiền một lần trong trạng thái hợp lệ.
-- Một approval phải đến từ actor độc lập theo policy.
-- Mọi export nhạy cảm phải có scope, quota, audit và recipient được phép.
-- Khi identity hoặc policy service không thể xác minh, thao tác nhạy cảm phải bị từ chối.
-- Mọi secret và credential phải có owner, scope và lifecycle.
-- Một request không được cấp tài nguyên vượt quota của principal hoặc tenant.
+Examples:
+- Only authenticated principals authorized on a resource may read or modify it.
+- Each tenant accesses only data belonging to that tenant, barring approved sharing.
+- A transaction may be refunded at most once while in a valid state.
+- An approval must originate from an independent actor per policy.
+- Every sensitive export requires scope, quota, auditing, and permitted recipients.
+- When identity or policy services cannot verify, sensitive operations must be denied.
+- Every secret and credential must have an owner, scope, and lifecycle.
+- A request must not allocate resources exceeding the principal's or tenant's quota.
 
-### 6.1. Invariant
+### 6.1. Invariants
 
-Invariant là điều kiện phải luôn đúng ở mọi đường thực thi. Ví dụ: tổng số tiền hoàn không vượt số tiền đã thanh toán; object luôn gắn với tenant hợp lệ; chỉ một trạng thái terminal được ghi nhận.
+An invariant is a condition that must always remain true across all execution paths. Examples: total refunded amount never exceeds paid amount; objects always bind to valid tenants; at most one terminal state is recorded.
 
-### 6.2. Requirement phải đo được
+### 6.2. Requirements must be measurable
 
-Tránh câu như “hệ thống phải an toàn”. Viết requirement kiểm tra được: “Mỗi request đọc object phải xác minh tenant và permission phía server trước khi trả dữ liệu.”
+Avoid statements like "the system must be secure." Write verifiable requirements: "Every object-read request must verify tenant and permissions server-side before returning data."
 
 ### 6.3. Security acceptance criteria
 
-Mỗi requirement cần có test positive, negative, boundary và failure. Định nghĩa evidence cần thu thập trước khi triển khai.
+Every requirement needs positive, negative, boundary, and failure tests. Define required evidence prior to deployment.
 
-## 7. Threat modeling và design review
+## 7. Threat modeling and design reviews
 
-Threat modeling xem xét tài sản, actor, trust boundary, attack path và control trước khi code hoàn tất.
+Threat modeling examines assets, actors, trust boundaries, attack paths, and controls before code is finalized.
 
-### 7.1. Các bước
+### 7.1. Steps
 
-1. Xác định scope, asset và business purpose.
-2. Liệt kê actor hợp lệ, actor không tin cậy và dependency.
-3. Vẽ data flow và trust boundary.
-4. Xác định entry point, privileged operation và sensitive store.
-5. Viết abuse case và threat scenario.
-6. Xác định preventive, detective và recovery control.
-7. Gán owner, risk và acceptance criteria.
-8. Cập nhật khi kiến trúc hoặc dependency thay đổi.
+1. Define scope, assets, and business purpose.
+2. List legitimate actors, untrusted actors, and dependencies.
+3. Diagram data flows and trust boundaries.
+4. Identify entry points, privileged operations, and sensitive stores.
+5. Write abuse cases and threat scenarios.
+6. Define preventive, detective, and recovery controls.
+7. Assign owners, risks, and acceptance criteria.
+8. Update when architecture or dependencies change.
 
 ~~~mermaid
 flowchart TD
@@ -247,72 +247,72 @@ flowchart TD
 
 ### 7.2. STRIDE
 
-| Threat | Câu hỏi design review |
+| Threat | Design review question |
 |---|---|
-| Spoofing | Identity/sender có thể bị giả mạo không? |
-| Tampering | State, request hoặc data có thể bị sửa không? |
-| Repudiation | Có audit đủ để truy vết không? |
-| Information disclosure | Data có thể tới sai actor/tenant không? |
-| Denial of service | Resource có quota và backpressure không? |
-| Elevation of privilege | Có thể vượt role, workflow hoặc trust boundary không? |
+| Spoofing | Can identity/sender be spoofed? |
+| Tampering | Can state, requests, or data be modified? |
+| Repudiation | Is auditing sufficient for traceability? |
+| Information disclosure | Can data reach the wrong actor/tenant? |
+| Denial of service | Do resources have quotas and backpressure? |
+| Elevation of privilege | Can roles, workflows, or trust boundaries be bypassed? |
 
-STRIDE là một cách cấu trúc threat; không thay business abuse case hoặc privacy review.
+STRIDE structures threat identification; it does not replace business abuse cases or privacy reviews.
 
-### 7.3. Abuse case
+### 7.3. Abuse cases
 
-Mô tả mục tiêu của attacker thay vì chỉ liệt kê vulnerability. Ví dụ “người mua hoàn tiền nhiều lần bằng cách gửi lại request” cụ thể hơn “API thiếu bảo mật”.
+Describe attacker goals rather than simply listing vulnerabilities. For instance, "a buyer obtains multiple refunds by resending requests" is more concrete than "API lacks security."
 
 ## 8. Business logic errors — CWE-840
 
-Business logic error xảy ra khi quy tắc nghiệp vụ cho phép trạng thái hoặc hành vi không hợp lệ. Có thể code chạy đúng theo rule đã viết nhưng rule đó thiếu điều kiện an toàn.
+Business logic errors arise when business rules permit invalid states or behaviors. Code may follow written rules accurately while those rules lack safe conditions.
 
-Ví dụ:
-- Discount có thể áp dụng nhiều lần ngoài policy.
-- Người dùng tự phê duyệt giao dịch do chính mình tạo.
-- Refund vượt số tiền thanh toán.
-- User đổi giá sau khi quote được xác nhận.
-- Loyalty point được cộng lặp qua retry.
-- Account bị chuyển trạng thái mà không xác minh điều kiện.
+Examples:
+- Discounts applied multiple times outside policy.
+- Users self-approving transactions they created.
+- Refunds exceeding paid amounts.
+- Users changing prices after a quote is confirmed.
+- Loyalty points credited repeatedly via retries.
+- Accounts transitioning states without verifying preconditions.
 
-### 8.1. Xác định invariant nghiệp vụ
+### 8.1. Defining business invariants
 
-Với mỗi operation, định nghĩa:
-- Actor và role.
+For each operation, define:
+- Actors and roles.
 - Preconditions.
-- State trước và sau.
-- Giá trị tối đa/tối thiểu.
-- Điều kiện thời gian.
+- Before and after states.
+- Minimum/maximum values.
+- Time constraints.
 - Idempotency.
-- Approval và separation of duties.
-- Side effect và rollback.
+- Approvals and separation of duties.
+- Side effects and rollbacks.
 
 ### 8.2. Server-side enforcement
 
-Quy tắc nghiệp vụ cần được enforce ở backend hoặc service sở hữu state. Không dựa vào frontend, mobile app hoặc client-side validation.
+Business rules must be enforced by the backend or state-owning service. Never rely on frontends, mobile apps, or client-side validation.
 
-### 8.3. Atomicity và concurrency
+### 8.3. Atomicity and concurrency
 
-Hai request đồng thời có thể cùng vượt qua kiểm tra số dư hoặc trạng thái. Dùng transaction, optimistic/pessimistic locking, unique constraint hoặc idempotency theo thiết kế.
+Two concurrent requests can both pass balance or state checks. Use transactions, optimistic/pessimistic locking, unique constraints, or idempotency by design.
 
 ### 8.4. Mapping
 
-CWE-840 phù hợp khi root cause là business logic error. Nếu lỗi cụ thể là workflow step bị bỏ qua, xem CWE-841; nếu thiếu authorization, xem CWE-862 hoặc CWE-863.
+CWE-840 fits when the root cause is a business logic error. If the exact flaw is skipped workflow steps, see CWE-841; if missing authorization, see CWE-862 or CWE-863.
 
 ## 9. Workflow enforcement — CWE-841
 
-Workflow là chuỗi trạng thái và hành động có thứ tự. Insecure design xuất hiện khi hệ thống cho phép bỏ qua, lặp lại hoặc đảo thứ tự bước mà không kiểm tra state.
+A workflow is an ordered sequence of states and actions. Insecure design occurs when systems allow skipping, repeating, or reversing steps without state checks.
 
-Ví dụ:
-- Checkout cho phép capture payment trước khi order được xác nhận.
-- Password reset cho phép đổi password mà không dùng recovery token hợp lệ.
-- Approval workflow cho phép submit trực tiếp trạng thái approved.
-- KYC có thể bỏ qua bước xác minh.
-- Shipment có thể chuyển sang delivered trước khi dispatch.
-- Account closure không revoke session hoặc token.
+Examples:
+- Checkout allows capturing payment before order confirmation.
+- Password reset allows changing passwords without a valid recovery token.
+- Approval workflows accept direct submission of an `approved` state.
+- KYC allows skipping verification steps.
+- Shipments transition to `delivered` before `dispatch`.
+- Account closure fails to revoke sessions or tokens.
 
-### 9.1. State machine
+### 9.1. State machines
 
-Mô hình hóa trạng thái và transition rõ ràng. Mỗi transition cần xác định actor, guard condition, side effect và audit.
+Model states and transitions explicitly. Each transition must specify actor, guard conditions, side effects, and auditing.
 
 ~~~mermaid
 stateDiagram-v2
@@ -325,727 +325,727 @@ stateDiagram-v2
     Executed --> [*]
 ~~~
 
-Đây là ví dụ khái niệm. Mỗi transition phải được kiểm tra ở server side và xử lý đồng thời an toàn.
+This is a conceptual example. Every transition must be validated server-side and handle concurrency safely.
 
-### 9.2. Không tin trạng thái từ client
+### 9.2. Never trust client-supplied state
 
-Client chỉ gửi yêu cầu action. Server tải state hiện tại từ nguồn tin cậy, kiểm tra transition và cập nhật atomic. Không nhận status=approved hoặc role=admin như bằng chứng.
+Clients only submit action requests. The server loads current state from a trusted source, verifies the transition, and updates atomically. Never accept `status=approved` or `role=admin` as proof.
 
-### 9.3. Replay và idempotency
+### 9.3. Replay and idempotency
 
-Một action có thể bị gửi lại do retry hoặc attacker replay. Dùng idempotency key, unique operation ID, nonce hoặc state transition one-time phù hợp.
+Actions may be resent due to retries or attacker replays. Apply idempotency keys, unique operation IDs, nonces, or one-time state transitions as appropriate.
 
 ### 9.4. Separation of duties
 
-Với tác vụ nhạy cảm, requester không được tự approve nếu policy yêu cầu độc lập. Xác minh approver identity và không chỉ kiểm tra role name từ request.
+For sensitive operations, requesters must not self-approve when policy requires independence. Verify approver identity rather than trusting a role name from the request.
 
 ### 9.5. Mapping
 
-CWE-841 phù hợp khi hệ thống không enforce đúng behavioral workflow. Nếu root cause là missing authorization cho endpoint, ghi CWE-862/863 theo evidence.
+CWE-841 fits when a system fails to enforce behavioral workflows properly. When root cause is missing endpoint authorization, record CWE-862/863 per evidence.
 
-## 10. Authorization và resource ownership trong thiết kế
+## 10. Authorization and resource ownership in design
 
-Authorization cần được thiết kế quanh subject, action, resource và context. Một hệ thống có login không đồng nghĩa có kiểm soát quyền đầy đủ.
+Authorization must be designed around subject, action, resource, and context. Having login does not imply complete access control.
 
 ### 10.1. Object-level authorization
 
-Mỗi read, update, delete, share và export cần kiểm tra quyền trên object cụ thể. Không chỉ xác minh user có thể gọi endpoint.
+Every read, update, delete, share, and export must check permissions on the specific object. Never verify only whether the user can call the endpoint.
 
-### 10.2. User-controlled key
+### 10.2. User-controlled keys
 
-Nếu caller có thể đổi object ID và truy cập resource của người khác, xem xét CWE-639. Đây là một trường hợp authorization bypass thông qua key do user kiểm soát.
+If callers can swap object IDs to access others' resources, evaluate CWE-639. This is an authorization bypass through user-controlled keys.
 
-### 10.3. Missing và incorrect authorization
+### 10.3. Missing and incorrect authorization
 
-- CWE-862: authorization check bị thiếu.
-- CWE-863: authorization check có nhưng quyết định sai.
-- CWE-284: nhóm access control không phù hợp.
-- CWE-269: privilege management sai.
-- CWE-250: process chạy với quyền không cần thiết.
+- CWE-862: authorization check is missing.
+- CWE-863: authorization check exists yet decides wrongly.
+- CWE-284: improper access control category.
+- CWE-269: improper privilege management.
+- CWE-250: processes running with unnecessary privileges.
 
 ### 10.4. Policy design
 
-Định nghĩa resource owner, role, relationship, tenant, action, context, deny behavior và policy precedence. Tránh rule mơ hồ như “internal users can access all”.
+Define resource owners, roles, relationships, tenants, actions, contexts, deny behaviors, and policy precedence. Avoid vague rules like "internal users can access all."
 
 ### 10.5. Deny by default
 
-Nếu không có policy cho phép rõ ràng, từ chối thao tác nhạy cảm. Khi policy service lỗi hoặc timeout, không fallback sang allow.
+When no explicit allow policy applies, deny sensitive operations. When policy services fail or time out, never fall back to allow.
 
-## 11. Authentication, recovery và trust assumptions
+## 11. Authentication, recovery, and trust assumptions
 
-Thiết kế authentication cần xét cả đăng nhập, session, recovery, enrollment, federation và service identity.
+Authentication design must cover login, sessions, recovery, enrollment, federation, and service identities.
 
-### 11.1. Critical function
+### 11.1. Critical functions
 
-Chức năng nhạy cảm như thay đổi credential, thêm factor, đổi payout destination hoặc quản lý admin cần xác thực phù hợp với rủi ro.
+Sensitive actions such as changing credentials, adding factors, altering payout destinations, or managing admins require authentication matched to risk.
 
-CWE-306 có thể phù hợp nếu critical function thiếu authentication. Nếu authentication mechanism yếu hoặc credential được bảo vệ kém, chọn weakness chuyên biệt khác.
+CWE-306 can apply if critical functions lack authentication. If authentication mechanisms are weak or credentials poorly protected, pick specialized weaknesses instead.
 
 ### 11.2. Account recovery
 
-Recovery là đường thay thế authentication chính. Thiết kế cần:
-- Xác minh identity bằng yếu tố phù hợp.
-- Token ngắn hạn, one-time và ràng buộc purpose.
-- Không tiết lộ account existence ngoài policy.
-- Rate limit và audit.
-- Thông báo tới kênh đã đăng ký.
-- Thu hồi session hoặc token theo policy sau recovery.
+Recovery is an alternative path to primary authentication. Designs must:
+- Verify identity using appropriate factors.
+- Use short-lived, one-time, purpose-bound tokens.
+- Avoid disclosing account existence outside policy.
+- Enforce rate limits and auditing.
+- Notify via registered channels.
+- Revoke sessions or tokens per policy after recovery.
 
-### 11.3. Recovery code và support workflow
+### 11.3. Recovery codes and support workflows
 
-Support agent không nên có thể bỏ qua control chỉ bằng thông tin công khai. Quy trình override cần approval, evidence, giới hạn và audit.
+Support agents must not bypass controls using public information alone. Overrides require approval, evidence, limits, and auditing.
 
-### 11.4. Service identity
+### 11.4. Service identities
 
-Mỗi workload có identity và scope riêng. Tránh shared credential có thể truy cập mọi tenant hoặc environment.
+Every workload needs its own identity and scope. Avoid shared credentials accessing all tenants or environments.
 
 ### 11.5. Mapping
 
-CWE-306, CWE-522, CWE-798 hoặc weakness authentication khác chỉ dùng khi root cause cụ thể phù hợp. Không gán CWE-657 thay cho weakness authentication đã xác định rõ.
+Use CWE-306, CWE-522, CWE-798, or other authentication weaknesses only when concrete root causes align. Never use CWE-657 as a substitute for clearly identified authentication weaknesses.
 
-## 12. Rate limiting và interaction frequency — CWE-799
+## 12. Rate limiting and interaction frequency — CWE-799
 
-CWE-799 liên quan việc không kiểm soát tần suất tương tác. Thiết kế thiếu rate limit có thể cho phép brute force, enumeration, abuse API hoặc chi phí tăng không kiểm soát.
+CWE-799 covers improper control of interaction frequency. Missing rate limits allow brute force, enumeration, API abuse, or runaway costs.
 
-### 12.1. Những điểm cần giới hạn
+### 12.1. Points needing limits
 
-- Login, MFA challenge và recovery.
+- Login, MFA challenges, and recovery.
 - OTP/SMS/email dispatch.
-- Search và expensive query.
-- Export/download.
-- Invitation và account creation.
-- Password reset và verification.
-- Payment, coupon và promotion.
-- Webhook, callback và public API.
-- AI inference hoặc external API call có cost.
+- Searches and expensive queries.
+- Exports/downloads.
+- Invitations and account creation.
+- Password resets and verification.
+- Payments, coupons, and promotions.
+- Webhooks, callbacks, and public APIs.
+- AI inference or external API calls incurring costs.
 
-### 12.2. Thiết kế limit theo context
+### 12.2. Contextual limit design
 
-Không chỉ giới hạn IP. Xem xét user, account, tenant, token, endpoint, device, resource và global capacity. Kết hợp rate, burst, concurrency, quota và cost.
+Limit more than IP alone. Consider user, account, tenant, token, endpoint, device, resource, and global capacity. Combine rates, bursts, concurrency, quotas, and cost caps.
 
-### 12.3. Behavior khi vượt limit
+### 12.3. Behavior when limits are exceeded
 
-Trả response nhất quán, retry-after khi phù hợp, tránh account enumeration và ghi metric. Không tạo lockout dễ bị lạm dụng để từ chối dịch vụ cho người khác.
+Return consistent responses, `Retry-After` headers where appropriate, avoid account enumeration, and record metrics. Avoid creating lockouts easily abused to deny service to others.
 
-### 12.4. Distributed system
+### 12.4. Distributed systems
 
-Rate limit phải hoạt động qua nhiều instance và region theo yêu cầu. Local in-memory counter có thể bị bypass bằng cách gửi request qua nhiều node.
+Rate limits must operate across multiple instances and regions as required. Local in-memory counters can be bypassed by distributing requests across nodes.
 
-## 13. Resource allocation và throttling — CWE-770
+## 13. Resource allocation and throttling — CWE-770
 
-CWE-770 mô tả cấp phát tài nguyên không có giới hạn hoặc throttling. Thiết kế cần xác định budget cho CPU, memory, storage, thread, connection, queue, file size và external call.
+CWE-770 describes resource allocation without limits or throttling. Designs must define budgets for CPU, memory, storage, threads, connections, queues, file sizes, and external calls.
 
-### 13.1. Resource budget
+### 13.1. Resource budgets
 
-Mỗi endpoint/job cần:
-- Request size và record count tối đa.
-- Timeout và deadline.
-- Concurrency limit.
-- Queue capacity và backpressure.
-- Retry budget.
-- Memory/CPU limit.
-- Storage quota và retention.
-- External API budget.
+Each endpoint/job requires:
+- Maximum request size and record count.
+- Timeouts and deadlines.
+- Concurrency limits.
+- Queue capacities and backpressure.
+- Retry budgets.
+- Memory/CPU limits.
+- Storage quotas and retention.
+- External API budgets.
 
-### 13.2. Retry storm
+### 13.2. Retry storms
 
-Retry vô hạn hoặc retry đồng bộ có thể khuếch đại sự cố dependency. Dùng exponential backoff, jitter, max attempt, circuit breaker và dead-letter policy.
+Unbounded or synchronous retries can amplify dependency outages. Use exponential backoff, jitter, max attempts, circuit breakers, and dead-letter policies.
 
-### 13.3. Expensive operation
+### 13.3. Expensive operations
 
-Report, search, image processing và AI inference cần quota hoặc async job. Không để request đơn lẻ chiếm worker không giới hạn.
+Reports, searches, image processing, and AI inference need quotas or async jobs. Never let single requests tie up workers unboundedly.
 
 ### 13.4. Cost abuse
 
-Giới hạn theo tenant/user và cảnh báo khi chi phí hoặc volume bất thường. Xem cost là một tài nguyên cần bảo vệ.
+Cap usage by tenant/user and alert on abnormal cost or volume spikes. Treat cost as a resource needing protection.
 
-## 14. Compartmentalization và blast radius — CWE-653
+## 14. Compartmentalization and blast radius — CWE-653
 
-Compartmentalization chia hệ thống thành miền có quyền, dữ liệu và failure boundary riêng. Thiếu phân tách làm một compromise lan rộng.
+Compartmentalization divides systems into domains with distinct privileges, data, and failure boundaries. Lack of separation lets a compromise spread.
 
-### 14.1. Isolation dimension
+### 14.1. Isolation dimensions
 
-- Tenant và customer.
-- Environment dev/test/staging/production.
-- Workload và service identity.
-- Data classification.
-- Network zone và cloud account.
-- Build, deploy và runtime.
-- Admin plane và data plane.
-- Backup và production.
+- Tenants and customers.
+- Dev/test/staging/production environments.
+- Workloads and service identities.
+- Data classifications.
+- Network zones and cloud accounts.
+- Build, deploy, and runtime.
+- Admin plane and data plane.
+- Backups and production.
 
-### 14.2. Shared credential
+### 14.2. Shared credentials
 
-Một credential dùng cho nhiều service làm tăng blast radius. Tách identity, key, secret, role và network path theo workload.
+One credential shared across services widens blast radius. Separate identities, keys, secrets, roles, and network paths per workload.
 
-### 14.3. Shared database
+### 14.3. Shared databases
 
-Nếu nhiều tenant hoặc service dùng chung database, enforce tenant scope ở query/data layer, tách role và giới hạn schema/table. Network segmentation đơn lẻ không đảm bảo data isolation.
+If tenants or services share databases, enforce tenant scoping at query/data layers, separate roles, and restrict schemas/tables. Network segmentation alone does not ensure data isolation.
 
 ### 14.4. Mapping
 
-CWE-653 có thể phù hợp khi thiếu compartmentalization là weakness trực tiếp. Nếu lỗi là một query thiếu tenant filter, xem thêm CWE authorization cụ thể theo root cause.
+CWE-653 fits when missing compartmentalization is the direct weakness. If the bug is a query missing a tenant filter, also evaluate specific authorization CWEs per root cause.
 
-## 15. Privilege design và separation of duties
+## 15. Privilege design and separation of duties
 
-Thiết kế privilege xác định ai có thể thực hiện hành động và ai có thể phê duyệt hành động đó.
+Privilege design defines who can perform actions and who can approve them.
 
 ### 15.1. Role explosion
 
-Quá nhiều role khó review và dễ có quyền chồng chéo. Thiết kế role theo job function, resource scope và lifecycle.
+Too many roles are hard to review and prone to overlapping permissions. Design roles around job functions, resource scopes, and lifecycles.
 
 ### 15.2. Separation of duties
 
-Tách các hành động tạo, phê duyệt, thực thi và kiểm tra cho giao dịch có rủi ro cao. Không để một principal tự tạo và tự duyệt cùng một thay đổi nếu policy yêu cầu độc lập.
+Separate creation, approval, execution, and review for high-risk transactions. Never let one principal both create and approve the same change when independence is required.
 
-### 15.3. Just-in-time privilege
+### 15.3. Just-in-time privileges
 
-Quyền admin tạm thời cần request, approval, MFA, expiry, scope và audit. Tự động thu hồi sau thời hạn.
+Temporary admin privileges require requests, approvals, MFA, expirations, scopes, and audits. Revoke automatically upon expiration.
 
 ### 15.4. Break-glass
 
-Quyền khẩn cấp cần điều kiện kích hoạt rõ, credential bảo vệ, alert tức thời và hậu kiểm độc lập. Không dùng break-glass để thay quy trình access thông thường.
+Emergency privileges require clear activation triggers, protected credentials, immediate alerts, and independent post-use review. Never use break-glass to bypass routine access processes.
 
 ### 15.5. Mapping
 
-CWE-269 phù hợp với quản lý privilege sai; CWE-250 phù hợp khi process chạy với quyền dư. Chọn theo nguyên nhân cụ thể.
+CWE-269 fits improper privilege management; CWE-250 fits processes running with unnecessary privileges. Pick per exact root cause.
 
-## 16. Secure defaults và fail-safe behavior — CWE-1188/CWE-693
+## 16. Secure defaults and fail-safe behavior — CWE-1188/CWE-693
 
-Default thường tồn tại trước khi operator hoàn tất cấu hình. Nếu default mở rộng quyền hoặc tắt control, một deployment mới có thể không an toàn.
+Defaults exist before operators finish configuring systems. If defaults expand privileges or disable controls, fresh deployments start insecure.
 
-### 16.1. Safe default
+### 16.1. Safe defaults
 
-- Authentication bật cho chức năng nhạy cảm.
-- Authorization deny-by-default.
-- Debug và verbose error tắt trong production.
-- Public access tắt cho data store.
-- TLS verification bật.
-- CORS và egress allowlist rõ.
-- Secret không có giá trị mặc định dùng chung.
-- Admin endpoint không public mặc định.
-- Resource quota và retention được xác định.
+- Authentication enabled for sensitive functions.
+- Deny-by-default authorization.
+- Debug and verbose errors disabled in production.
+- Public access disabled for data stores.
+- TLS verification enabled.
+- Explicit CORS and egress allowlists.
+- No shared default secrets.
+- Admin endpoints not public by default.
+- Resource quotas and retention defined.
 
 ### 16.2. Fail closed
 
-Khi identity, policy, key hoặc dependency quan trọng không thể xác minh, từ chối thao tác nhạy cảm. Không tự chuyển sang anonymous, allow-all hoặc plaintext.
+When identities, policies, keys, or critical dependencies cannot be verified, deny sensitive operations. Never fall back to anonymous, allow-all, or plaintext.
 
-### 16.3. Fail-safe không có nghĩa luôn dừng toàn hệ thống
+### 16.3. Fail-safe does not always mean halting everything
 
-Thiết kế graceful degradation cho chức năng không nhạy cảm, nhưng không làm suy yếu invariant. Ví dụ health check có thể vẫn hoạt động trong khi export bị từ chối nếu authorization service không sẵn sàng.
+Design graceful degradation for non-sensitive functions without weakening invariants. For instance, health checks can stay up while exports are denied if the authorization service is unavailable.
 
 ### 16.4. Initialization
 
-Kiểm tra trạng thái ban đầu của resource, account, role và security setting. CWE-1188 có thể phù hợp khi resource được khởi tạo với insecure default; CWE-693 khi protection mechanism không đạt mục tiêu.
+Inspect initial states of resources, accounts, roles, and security settings. CWE-1188 applies when resources initialize with insecure defaults; CWE-693 applies when protection mechanisms fail to fulfill their intent.
 
-## 17. CSRF, UI trust và client-side enforcement
+## 17. CSRF, UI trust, and client-side enforcement
 
-Một thiết kế web cần giả định browser có thể tự động gửi credential và client có thể bị điều khiển.
+Web designs must assume browsers automatically attach credentials and clients can be manipulated.
 
 ### 17.1. CSRF — CWE-352
 
-Nếu browser tự gửi cookie/session, request thay đổi trạng thái có thể bị kích hoạt từ site khác. Thiết kế cần CSRF token hoặc cơ chế phù hợp, SameSite cookie, origin validation và không dùng GET cho state-changing action.
+When browsers send cookies/sessions automatically, state-changing requests can be triggered from other sites. Designs need CSRF tokens or suitable protections, `SameSite` cookies, origin checks, and never using `GET` for state-changing actions.
 
 ### 17.2. Clickjacking/UI redress — CWE-1021
 
-Trang có thể bị nhúng trong frame và người dùng bị lừa click vào control. Dùng frame-ancestors hoặc X-Frame-Options theo compatibility, và thiết kế xác nhận hành động nhạy cảm.
+Pages may be framed to trick users into clicking controls. Use `frame-ancestors` or `X-Frame-Options` per compatibility, and require explicit confirmation for sensitive actions.
 
 ### 17.3. Client-side enforcement — CWE-602
 
-Ẩn button hoặc kiểm tra role ở JavaScript không bảo vệ API. Backend phải enforce authorization trên mỗi action.
+Hiding buttons or checking roles in JavaScript does not protect APIs. Backends must enforce authorization on every action.
 
 ### 17.4. Origin validation — CWE-346
 
-Nếu trust origin hoặc source không được xác minh đúng, có thể phát sinh cross-origin hoặc trust confusion. Xác định allowed origin và semantics của proxy/header.
+Improperly validating trusted origins or sources can cause cross-origin or trust confusion. Define allowed origins and proxy/header semantics clearly.
 
-### 17.5. Mapping cẩn trọng
+### 17.5. Careful mapping
 
-CSRF, clickjacking và client-side enforcement có weakness chuyên biệt. Chỉ gán chúng khi behavior cụ thể được chứng minh; không gom mọi lỗi UI vào insecure design.
+CSRF, clickjacking, and client-side enforcement have dedicated weaknesses. Assign them only when the specific behavior is proven; do not lump every UI flaw into insecure design.
 
-## 18. Upload, import và content handling
+## 18. Uploads, imports, and content handling
 
-File upload/import là một workflow gồm validation, storage, parsing, scanning, access và deletion.
+File upload/import is a workflow spanning validation, storage, parsing, scanning, access, and deletion.
 
-### 18.1. Design requirement
+### 18.1. Design requirements
 
-- File type và size allowlist.
-- Tách storage khỏi web root.
-- Tên file do server sinh hoặc normalize an toàn.
-- Quét malware khi phù hợp.
-- Parse trong sandbox/worker hạn chế.
-- Không execute file upload.
-- Kiểm soát archive depth và decompression ratio.
-- Authorization theo owner/tenant.
-- TTL và cleanup cho temporary file.
+- File-type and size allowlists.
+- Storage separated from web roots.
+- Server-generated or safely normalized filenames.
+- Malware scanning where appropriate.
+- Parsing inside restricted sandboxes/workers.
+- Never executing uploaded files.
+- Bounding archive depths and decompression ratios.
+- Authorization by owner/tenant.
+- TTLs and cleanup for temporary files.
 
 ### 18.2. CWE-434
 
-CWE-434 phù hợp khi upload cho phép file type nguy hiểm không được hạn chế. Nếu vấn đề là path traversal, parser bug hoặc malware handling, mapping thêm weakness tương ứng thay vì chỉ gán CWE-434.
+CWE-434 applies when uploads allow dangerous file types without restriction. If the flaw involves path traversal, parser bugs, or malware handling, map corresponding weaknesses instead of relying solely on CWE-434.
 
-### 18.3. Import workflow
+### 18.3. Import workflows
 
-Không import trực tiếp vào production state trước khi validate schema, owner, authorization và business rule. Có staging, preview, approval và rollback cho thao tác ảnh hưởng lớn.
+Never import directly into production state before validating schemas, owners, authorization, and business rules. Provide staging, previews, approvals, and rollbacks for high-impact operations.
 
-## 19. Trust boundary và third-party design
+## 19. Trust boundaries and third-party design
 
-Third-party integration tạo một miền trust mới. Thiết kế cần xác định data scope, identity, purpose, failure behavior và quyền của đối tác.
+Third-party integrations introduce new trust domains. Designs must specify data scope, identity, purpose, failure behavior, and partner privileges.
 
-### 19.1. Webhook
+### 19.1. Webhooks
 
-Xác minh signature, timestamp, replay protection và sender identity. Không tin payload chỉ vì request đến từ IP quen thuộc.
+Verify signatures, timestamps, replay protection, and sender identities. Never trust payloads merely because requests arrive from familiar IPs.
 
-### 19.2. API credential
+### 19.2. API credentials
 
-Mỗi integration có credential riêng, scope hẹp, rotation và owner. Không dùng shared key giữa nhiều partner hoặc environment.
+Each integration needs dedicated credentials, narrow scopes, rotation, and an owner. Never share keys across multiple partners or environments.
 
 ### 19.3. Data sharing
 
-Chỉ gửi field cần thiết. Xác định recipient, region, retention, onward transfer, deletion và audit.
+Send only necessary fields. Define recipients, regions, retention, onward transfers, deletion, and auditing.
 
-### 19.4. Dependency failure
+### 19.4. Dependency failures
 
-Thiết kế timeout, retry, circuit breaker, idempotency và fallback. Không để fallback bypass authentication hoặc gửi dữ liệu tới endpoint không được phê duyệt.
+Design timeouts, retries, circuit breakers, idempotency, and fallbacks. Never let fallbacks bypass authentication or route data to unapproved endpoints.
 
 ### 19.5. Mapping
 
-Nếu root cause là không xác minh authenticity, xem CWE-345. Nếu trust origin bị kiểm tra sai, xem CWE-346. Nếu flow tạo SSRF hoặc injection, mapping theo weakness chuyên biệt đó.
+If root cause is failing to verify authenticity, consider CWE-345. If trusted origins are mischecked, consider CWE-346. If flows introduce SSRF or injection, map those specialized weaknesses.
 
-## 20. Privacy và data protection by design
+## 20. Privacy and data protection by design
 
-Privacy cần được đưa vào yêu cầu và kiến trúc từ đầu.
+Privacy must be built into requirements and architecture from the start.
 
 ### 20.1. Data minimization
 
-Chỉ thu thập và chia sẻ field cần thiết. Không lưu dữ liệu “có thể sẽ cần” nếu chưa có purpose và retention.
+Collect and share only necessary fields. Never store data "just in case" without a defined purpose and retention period.
 
 ### 20.2. Purpose limitation
 
-Mỗi consumer cần mục đích hợp lệ và quyền tương ứng. Không tái sử dụng dữ liệu cho mục đích mới chỉ vì đã có sẵn.
+Each consumer requires a valid purpose and matching permissions. Never repurpose data merely because it is already stored.
 
-### 20.3. Retention và deletion
+### 20.3. Retention and deletion
 
-Thiết kế deletion propagation qua primary store, cache, queue, search index, analytics, backup và processor. Xác định legal hold và exception.
+Design deletion propagation across primary stores, caches, queues, search indexes, analytics, backups, and processors. Specify legal holds and exceptions.
 
-### 20.4. Privacy threat
+### 20.4. Privacy threats
 
-Đánh giá inference, linkage, re-identification, excessive collection và unexpected sharing. Aggregate data vẫn có thể nhạy cảm nếu nhóm quá nhỏ.
+Assess inference, linkage, re-identification, excessive collection, and unexpected sharing. Even aggregated data can remain sensitive when cohorts are tiny.
 
 ### 20.5. Mapping
 
-Insecure privacy design có thể liên quan CWE-657 hoặc weakness cụ thể về access, exposure, retention hay authentication. Chọn theo root cause; không tự tạo CWE mapping không có trong catalog.
+Insecure privacy design may relate to CWE-657 or concrete weaknesses for access, exposure, retention, or authentication. Choose by root cause; never invent CWE mappings absent from the catalog.
 
-## 21. Resilience và graceful degradation
+## 21. Resilience and graceful degradation
 
-Thiết kế an toàn phải xác định behavior khi dependency lỗi, chậm, mất kết nối hoặc trả dữ liệu không đáng tin.
+Secure design must specify behavior when dependencies fail, slow down, disconnect, or return untrusted data.
 
-### 21.1. Dependency timeout
+### 21.1. Dependency timeouts
 
-Đặt timeout và deadline. Không để request chờ vô hạn hoặc giữ connection/worker không giới hạn.
+Enforce timeouts and deadlines. Never let requests wait indefinitely or hold connections/workers unboundedly.
 
-### 21.2. Circuit breaker và backpressure
+### 21.2. Circuit breakers and backpressure
 
-Ngăn một dependency lỗi làm sụp toàn hệ thống. Giới hạn queue, concurrency và retry.
+Prevent one failing dependency from taking down the whole system. Cap queues, concurrency, and retries.
 
-### 21.3. Fallback policy
+### 21.3. Fallback policies
 
-Fallback phải giữ security invariant. Không dùng cached authorization quá hạn hoặc dữ liệu stale để cho phép hành động nhạy cảm.
+Fallbacks must preserve security invariants. Never rely on expired cached authorization or stale data to approve sensitive operations.
 
 ### 21.4. Recovery
 
-Xác định backup, restore, failover, key recovery và owner. Kiểm thử khôi phục trong môi trường kiểm soát.
+Define backups, restores, failovers, key recovery, and owners. Test recovery in controlled environments.
 
 ### 21.5. Mapping
 
-Resource exhaustion có thể liên quan CWE-770 hoặc CWE-799. Chọn theo việc thiếu giới hạn tài nguyên hay thiếu kiểm soát tần suất tương tác.
+Resource exhaustion may relate to CWE-770 or CWE-799. Distinguish missing resource limits from missing interaction-frequency controls.
 
-## 22. Observability, audit và accountability
+## 22. Observability, auditing, and accountability
 
-Thiết kế cần có khả năng giải thích ai đã làm gì, trên resource nào, bằng quyền nào và kết quả ra sao.
+Designs must be able to explain who did what, on which resource, under what privileges, and with what outcome.
 
-### 22.1. Audit event
+### 22.1. Audit events
 
-Ghi principal, action, resource, tenant, decision, reason, correlation ID và timestamp cho hoạt động nhạy cảm.
+Log principal, action, resource, tenant, decision, reason, correlation ID, and timestamp for sensitive operations.
 
-### 22.2. Không log secret
+### 22.2. Never log secrets
 
-Audit metadata không nên chứa password, token, private key hoặc raw payload không cần thiết.
+Audit metadata must not contain passwords, tokens, private keys, or unnecessary raw payloads.
 
 ### 22.3. Tamper resistance
 
-Audit nên được chuyển tới nơi lưu trữ có quyền và retention độc lập với workload được giám sát.
+Audits should ship to storage with permissions and retention independent of the monitored workload.
 
-### 22.4. Detection requirement
+### 22.4. Detection requirements
 
-Định nghĩa alert cho:
-- Privilege escalation hoặc role change.
-- Bulk export và unusual access.
-- Workflow transition bất thường.
-- Rate/quota vượt ngưỡng.
-- Ownership/tenant change.
-- Break-glass activation.
-- Security control bị tắt.
-- Recovery hoặc credential reset bất thường.
+Define alerts for:
+- Privilege escalation or role changes.
+- Bulk exports and unusual access.
+- Abnormal workflow transitions.
+- Threshold breaches on rates/quotas.
+- Ownership/tenant changes.
+- Break-glass activations.
+- Disabled security controls.
+- Abnormal recovery or credential resets.
 
 ### 22.5. Accountability
 
-Mỗi control có owner, runbook, SLA xử lý và escalation path. Alert không có người nhận hoặc không có action là control chưa hoàn chỉnh.
+Every control needs an owner, runbook, response SLA, and escalation path. An alert without an owner or action is an incomplete control.
 
 ## 23. Common design anti-patterns
 
-- **Security by obscurity:** dựa vào URL khó đoán hoặc hidden button thay authorization.
-- **Trust by network location:** coi mọi traffic nội bộ là đáng tin.
-- **Client-side security:** chỉ kiểm tra quyền ở browser/mobile.
-- **Shared administrator:** dùng một tài khoản admin cho nhiều người và service.
-- **Unlimited operation:** không quota cho export, search, upload hoặc expensive job.
-- **Implicit workflow:** dựa vào thứ tự UI thay state transition phía server.
-- **Fail open:** cho phép hành động khi policy/identity service lỗi.
-- **Over-broad integration:** một token có quyền trên nhiều tenant hoặc nhiều service.
-- **Mutable ownership:** client có thể đổi owner/tenant bằng update thông thường.
-- **Unbounded retry:** retry vô hạn tạo amplification.
-- **Hidden approval:** không có audit hoặc approver độc lập.
-- **Unowned control:** không có owner hoặc lịch review cho security requirement.
+- **Security by obscurity:** relying on hard-to-guess URLs or hidden buttons instead of authorization.
+- **Trust by network location:** treating all internal traffic as trustworthy.
+- **Client-side security:** enforcing permissions only in browsers/mobile apps.
+- **Shared administrator:** sharing one admin account across multiple people and services.
+- **Unlimited operations:** omitting quotas on exports, searches, uploads, or expensive jobs.
+- **Implicit workflows:** relying on UI order rather than server-side state transitions.
+- **Fail open:** permitting actions when policy/identity services error.
+- **Over-broad integrations:** one token carrying permissions across many tenants or services.
+- **Mutable ownership:** letting clients alter owners/tenants via ordinary updates.
+- **Unbounded retries:** infinite retries creating amplification.
+- **Hidden approvals:** lacking audits or independent approvers.
+- **Unowned controls:** lacking owners or review schedules for security requirements.
 
-### 23.1. Vì sao anti-pattern khó phát hiện?
+### 23.1. Why anti-patterns are hard to catch
 
-Happy path vẫn hoạt động. Test chức năng thường xác minh user hợp lệ làm được việc, nhưng không kiểm tra actor khác, trạng thái sai, replay, concurrency, failure và abuse case.
+Happy paths still work. Functional tests usually confirm valid users succeed, while omitting checks for other actors, invalid states, replays, concurrency, failures, and abuse cases.
 
-## 24. Security architecture pattern và guardrail
+## 24. Security architecture patterns and guardrails
 
-Pattern giúp tái sử dụng quyết định an toàn, nhưng cần phù hợp với context.
+Patterns help reuse safe decisions, provided they fit context.
 
-### 24.1. Reference architecture
+### 24.1. Reference architectures
 
-Cung cấp pattern đã được review cho authentication, authorization, secret management, logging, API, data store, network và deployment.
+Provide vetted patterns for authentication, authorization, secret management, logging, APIs, data stores, networks, and deployment.
 
 ### 24.2. Secure defaults
 
-Template, module và service scaffold nên bật control an toàn mặc định. Developer cần có đường đi rõ để dùng pattern đã được phê duyệt.
+Templates, modules, and service scaffolds should enable safe controls by default. Give developers clear paths to adopt approved patterns.
 
-### 24.3. Guardrail
+### 24.3. Guardrails
 
-Policy-as-code, admission control, schema validation và deployment gate có thể ngăn cấu hình lệch baseline.
+Policy-as-code, admission controls, schema validation, and deployment gates can prevent configurations from drifting off baseline.
 
-### 24.4. Golden path
+### 24.4. Golden paths
 
-Cung cấp cách triển khai dễ dùng, có security control tích hợp, tài liệu và owner. Nếu đường an toàn quá khó, nhóm có thể tạo workaround không kiểm soát.
+Provide ergonomic implementation paths with built-in security controls, documentation, and owners. If the secure path is too difficult, teams may invent unmonitored workarounds.
 
-### 24.5. Exception
+### 24.5. Exceptions
 
-Exception cần lý do, scope, owner, approver, expiry, compensating control và review. Không để exception thành default mới.
+Exceptions require rationale, scope, owner, approver, expiration, compensating controls, and review. Never let exceptions become the new default.
 
-## 25. Mapping matrix cho insecure design
+## 25. Mapping matrix for insecure design
 
-Bảng này là điểm bắt đầu. CWE chính thức phải được chọn theo catalog version và evidence của root cause.
+This table is a starting point. Official CWEs must match the catalog version and root-cause evidence.
 
-| Design weakness | CWE gợi ý | Evidence cần tìm | Hướng remediation |
+| Design weakness | Suggested CWE | Evidence to look for | Remediation direction |
 |---|---|---|---|
-| Nguyên tắc thiết kế an toàn bị vi phạm | CWE-657 | Design decision và invariant thiếu | Security requirement, threat model |
-| Business rule sai | CWE-840 | Quy tắc nghiệp vụ cho phép abuse | Invariant và server-side rule |
-| Workflow bỏ qua/lặp bước | CWE-841 | Transition không kiểm tra state | State machine, atomic transition |
-| Không giới hạn tần suất | CWE-799 | Endpoint/actor không có interaction control | Rate limit, quota, abuse detection |
-| Không giới hạn tài nguyên | CWE-770 | Allocation/queue/job không có budget | Resource budget, backpressure |
-| Thiếu compartmentalization | CWE-653 | Shared trust/identity/resource quá rộng | Isolation, separate identity |
-| Access control không phù hợp | CWE-284 | Policy/scope không đúng | Authorization model |
-| Thiếu authorization | CWE-862 | Sensitive action không check permission | Server-side authorization |
-| Authorization sai | CWE-863 | Decision dùng sai context/relationship | Policy test, deny-by-default |
-| Object key bypass | CWE-639 | User-controlled key truy cập object khác | Object-level authorization |
-| Privilege management sai | CWE-269 | Role/permission lifecycle sai | JIT, role review, SoD |
-| Quyền runtime dư | CWE-250 | Process identity có quyền không cần | Least privilege |
-| Critical function thiếu authentication | CWE-306 | Sensitive function không xác thực | Strong authentication |
-| Insecure default | CWE-1188 | Default resource/config yếu | Secure initialization |
-| Protection mechanism failure | CWE-693 | Control không đạt mục tiêu | Defense in depth, validation |
-| CSRF | CWE-352 | Browser credential bị lợi dụng | CSRF protection, origin policy |
-| UI framing/clickjacking | CWE-1021 | UI có thể bị frame/overlay | Frame policy, confirmation |
-| Dangerous file upload | CWE-434 | File type không giới hạn | Allowlist, quarantine, sandbox |
-| Authenticity không được xác minh | CWE-345 | Sender/data origin không được verify | Signature, authenticated channel |
-| Client-side enforcement | CWE-602 | Server dựa vào client check | Server-side enforcement |
-| Origin validation | CWE-346 | Trust origin sai | Strict origin validation |
+| Secure design principles violated | CWE-657 | Missing design decisions and invariants | Security requirements, threat models |
+| Flawed business rules | CWE-840 | Business rules permitting abuse | Invariants and server-side rules |
+| Workflow steps skipped/repeated | CWE-841 | Transitions missing state checks | State machines, atomic transitions |
+| No frequency limits | CWE-799 | Endpoints/actors lacking interaction controls | Rate limits, quotas, abuse detection |
+| Unbounded resource allocation | CWE-770 | Allocations/queues/jobs lacking budgets | Resource budgets, backpressure |
+| Insufficient compartmentalization | CWE-653 | Overly broad shared trust/identities/resources | Isolation, separate identities |
+| Improper access control | CWE-284 | Flawed policies/scopes | Authorization models |
+| Missing authorization | CWE-862 | Sensitive actions lack permission checks | Server-side authorization |
+| Incorrect authorization | CWE-863 | Decisions use wrong context/relationships | Policy tests, deny-by-default |
+| Object key bypass | CWE-639 | User-controlled keys access other objects | Object-level authorization |
+| Improper privilege management | CWE-269 | Flawed role/permission lifecycles | JIT, role reviews, SoD |
+| Excessive runtime privileges | CWE-250 | Process identities hold unneeded rights | Least privilege |
+| Critical functions lack authentication | CWE-306 | Sensitive functions lack authentication | Strong authentication |
+| Insecure defaults | CWE-1188 | Weak default resources/configs | Secure initialization |
+| Protection mechanism failure | CWE-693 | Controls fail to achieve objectives | Defense in depth, validation |
+| CSRF | CWE-352 | Browser credentials exploited | CSRF protection, origin policies |
+| UI framing/clickjacking | CWE-1021 | UI can be framed/overlaid | Frame policies, confirmation |
+| Dangerous file upload | CWE-434 | Unrestricted file types | Allowlists, quarantine, sandboxes |
+| Authenticity unverified | CWE-345 | Sender/data origins unverified | Signatures, authenticated channels |
+| Client-side enforcement | CWE-602 | Server relies on client checks | Server-side enforcement |
+| Origin validation | CWE-346 | Flawed origin trust checks | Strict origin validation |
 
-### 25.1. Ví dụ mapping
+### 25.1. Mapping examples
 
-**Finding A:** người dùng có thể gửi request hoàn tiền nhiều lần dù UI chỉ hiển thị một lần. Nếu business rule và workflow không bảo đảm one-time transition, xem CWE-840/CWE-841; nếu endpoint thiếu authorization độc lập, ghi thêm CWE tương ứng.
+**Finding A:** Users can submit refund requests repeatedly even though the UI displays the button once. If business rules and workflows fail to guarantee one-time transitions, evaluate CWE-840/CWE-841; if endpoints also lack independent authorization, record the matching CWE.
 
-**Finding B:** endpoint export không có quota theo tenant và có thể tạo job vô hạn. Xem CWE-799 hoặc CWE-770 theo root cause.
+**Finding B:** An export endpoint lacks tenant quotas and can spawn unlimited jobs. Evaluate CWE-799 or CWE-770 based on root cause.
 
-**Finding C:** nhiều microservice dùng cùng một identity có quyền đọc mọi tenant. Xem CWE-653 và privilege weakness phù hợp; mô tả rõ shared identity và blast radius.
+**Finding C:** Multiple microservices share one identity with read access across all tenants. Evaluate CWE-653 and matching privilege weaknesses; document shared identity and blast radius clearly.
 
-**Finding D:** backend tin owner_id từ request để quyết định quyền object. Xem CWE-639 hoặc CWE-863 theo behavior đã chứng minh.
+**Finding D:** The backend trusts `owner_id` from requests to decide object access. Evaluate CWE-639 or CWE-863 based on proven behavior.
 
-**Finding E:** hệ thống khởi tạo admin endpoint public với default credential. Mapping có thể gồm CWE-1188 và weakness authentication/credential cụ thể nếu evidence xác nhận.
+**Finding E:** A system initializes public admin endpoints with default credentials. Mappings may include CWE-1188 and specific authentication/credential weaknesses if evidence confirms.
 
-## 26. Risk prioritization cho design finding
+## 26. Risk prioritization for design findings
 
-Đánh giá rủi ro theo:
-- Asset và data classification.
-- Attacker capability và access prerequisite.
-- Exposure qua Internet, partner, internal hoặc privileged path.
-- Mức quyền của process/identity.
-- Số tenant, user và service có thể bị ảnh hưởng.
-- Khả năng lạm dụng lặp lại hoặc tự động hóa.
-- Khả năng phát hiện và thời gian containment.
-- Dependency và blast radius.
-- Cost, safety và business impact.
-- Compensating control hiện có.
+Prioritize risk by:
+- Assets and data classification.
+- Attacker capabilities and access prerequisites.
+- Exposure via Internet, partners, internal, or privileged paths.
+- Privilege levels of processes/identities.
+- Number of potentially impacted tenants, users, and services.
+- Potential for repeated or automated abuse.
+- Detectability and containment time.
+- Dependencies and blast radius.
+- Financial, safety, and business impact.
+- Existing compensating controls.
 
-### 26.1. Risk không chỉ là technical severity
+### 26.1. Risk is not just technical severity
 
-Một lỗi workflow trong payout hoặc account recovery có thể có tác động nghiệp vụ lớn dù không có code execution. Ngược lại, một design concern không có attack path hoặc impact rõ cần được ghi nhận với uncertainty thay vì phóng đại.
+A workflow flaw in payouts or account recovery can carry huge business impact without code execution. Conversely, a design concern lacking a clear attack path or impact should be noted with uncertainty rather than inflated.
 
 ### 26.2. Residual risk
 
-Sau remediation, ghi phần rủi ro còn lại, owner chấp nhận, expiry và monitoring. Không coi việc thêm một control là bằng chứng toàn bộ risk đã biến mất.
+Post-remediation, record remaining risk, accepting owner, expiration, and monitoring. Never treat adding a single control as proof that all risk has disappeared.
 
-## 27. Verification và test strategy
+## 27. Verification and test strategy
 
-Design weakness cần được kiểm tra ở cả requirement, architecture và runtime.
+Design weaknesses must be verified across requirements, architecture, and runtime.
 
 ### 27.1. Requirement review
 
-Kiểm tra security invariant có rõ, measurable và có owner không. Tìm requirement mâu thuẫn hoặc giả định không được xác minh.
+Verify security invariants are explicit, measurable, and owned. Hunt for conflicting requirements or unverified assumptions.
 
 ### 27.2. Architecture review
 
-Review DFD, trust boundary, identity, data store, dependency, failure path và administrative path.
+Review DFDs, trust boundaries, identities, data stores, dependencies, failure paths, and administrative paths.
 
-### 27.3. Abuse-case test
+### 27.3. Abuse-case testing
 
-Viết test cho:
-- Actor sai hoặc tenant sai.
-- Request sai thứ tự.
-- Replay và duplicate.
-- Concurrent action.
-- Missing/expired approval.
-- Dependency timeout/failure.
-- Quota và resource boundary.
-- Recovery và break-glass.
-- Transfer/decommission.
-- Rollback và partial failure.
+Write tests for:
+- Wrong actors or wrong tenants.
+- Out-of-order requests.
+- Replays and duplicates.
+- Concurrent actions.
+- Missing/expired approvals.
+- Dependency timeouts/failures.
+- Quotas and resource boundaries.
+- Recovery and break-glass flows.
+- Transfers/decommissioning.
+- Rollbacks and partial failures.
 
-### 27.4. Property-based test
+### 27.4. Property-based testing
 
-Kiểm tra invariant qua nhiều input/state, ví dụ tổng refund không vượt tổng payment hoặc tenant A không đọc được object của tenant B.
+Check invariants across wide inputs/states, such as total refunds never exceeding total payments or tenant A never reading tenant B's objects.
 
-### 27.5. Chaos/failure test
+### 27.5. Chaos/failure testing
 
-Trong môi trường được phê duyệt, mô phỏng dependency chậm hoặc unavailable để xác minh fail-safe, retry budget và graceful degradation.
+In approved environments, simulate slow or unavailable dependencies to verify fail-safe behavior, retry budgets, and graceful degradation.
 
 ### 27.6. Regression
 
-Mỗi finding cần test chứng minh hành vi sai trước fix và behavior an toàn sau fix, dùng fixture và evidence đã redact.
+Every finding requires tests demonstrating flawed behavior pre-fix and safe behavior post-fix using redacted fixtures and evidence.
 
 ## 28. Remediation workflow
 
-### Bước 1: Mô tả abuse case
+### Step 1: Describe the abuse case
 
-Nêu actor, asset, precondition, action và tác động. Tránh mô tả mơ hồ như “thiếu bảo mật”.
+State actor, asset, preconditions, action, and impact. Avoid vague wording like "lacks security."
 
-### Bước 2: Xác định root cause
+### Step 2: Determine root cause
 
-Tách requirement, design decision, implementation, configuration và operation.
+Separate requirements, design decisions, implementation, configuration, and operations.
 
-### Bước 3: Chọn CWE
+### Step 3: Select CWE
 
-Chọn weakness cụ thể nhất. Ghi CWE-657 hoặc CWE-840 như mapping rộng chỉ khi phù hợp và không thay thế weakness chuyên biệt.
+Pick the most specific weakness. Record CWE-657 or CWE-840 as broader mappings only when appropriate and never in place of specialized weaknesses.
 
-### Bước 4: Định nghĩa invariant mới
+### Step 4: Define new invariants
 
-Viết điều kiện phải luôn đúng, actor nào được làm gì, trong state nào và dưới giới hạn nào.
+Write conditions that must always hold, which actors may do what, in which states, and under what limits.
 
-### Bước 5: Chọn control placement
+### Step 5: Choose control placement
 
-Enforce tại resource owner/service boundary; không chỉ UI hoặc gateway. Thêm identity, policy, quota, isolation hoặc state machine tùy root cause.
+Enforce at resource owners/service boundaries, not merely in the UI or gateway. Add identities, policies, quotas, isolation, or state machines based on root cause.
 
-### Bước 6: Thiết kế failure behavior
+### Step 6: Design failure behavior
 
-Xác định timeout, retry, rollback, partial failure, audit và safe fallback.
+Specify timeouts, retries, rollbacks, partial failures, auditing, and safe fallbacks.
 
-### Bước 7: Thêm test
+### Step 7: Add tests
 
-Positive, negative, boundary, concurrency, replay và failure tests.
+Positive, negative, boundary, concurrency, replay, and failure tests.
 
-### Bước 8: Triển khai và theo dõi
+### Step 8: Deploy and monitor
 
-Deploy theo rollout có kiểm soát. Theo dõi metric, audit, alert và user impact.
+Roll out in a controlled manner. Watch metrics, audits, alerts, and user impact.
 
-### Bước 9: Cập nhật tài liệu
+### Step 9: Update documentation
 
-Cập nhật architecture, threat model, CWE mapping, runbook, owner và review date.
+Update architectures, threat models, CWE mappings, runbooks, owners, and review dates.
 
-## 29. Ví dụ thực tế: phê duyệt hoàn tiền
+## 29. Real-world example: refund approval
 
-Một nền tảng thương mại điện tử cho phép nhân viên support yêu cầu hoàn tiền. Thiết kế ban đầu chỉ ẩn nút refund sau khi hoàn tất và frontend disable nút khi đã gửi request.
+An e-commerce platform lets support staff request refunds. The initial design merely hides the refund button after completion and disables it in the frontend upon submission.
 
-Abuse case:
-- Nhân viên gửi nhiều request song song.
-- Client gửi request trực tiếp sau khi UI đã ẩn nút.
-- Request được replay sau timeout.
-- Người tạo refund tự phê duyệt.
-- Refund được thực hiện khi order đã bị chargeback.
-- Một tenant thao tác trên order của tenant khác.
+Abuse cases:
+- Staff send multiple parallel requests.
+- Clients send direct requests after the UI hides the button.
+- Requests are replayed after timeouts.
+- Refund creators self-approve.
+- Refunds execute on orders already charged back.
+- A tenant operates on another tenant's orders.
 
-Thiết kế lại:
-1. Server xác thực principal và tenant context.
-2. Server tải order và payment state từ nguồn tin cậy.
-3. Policy kiểm tra role, ownership, amount và business purpose.
-4. State machine chỉ cho phép transition từ trạng thái eligible.
-5. Refund request có unique idempotency key.
-6. Approval cần principal độc lập theo threshold.
-7. Database transaction/constraint ngăn duplicate refund.
-8. Payment service có credential và scope riêng.
-9. Audit ghi requester, approver, order, amount và result.
-10. Rate/quota giới hạn theo user, tenant và payment account.
-11. Failure path có reconciliation job và không tự retry vô hạn.
-12. Alert khi refund volume hoặc pattern vượt baseline.
-
-Mapping:
-- CWE-840 nếu business rule cho phép hành vi refund không hợp lệ.
-- CWE-841 nếu workflow không enforce đúng transition/approval.
-- CWE-799 nếu thiếu kiểm soát tần suất.
-- CWE-639/CWE-862/CWE-863 nếu object-level authorization sai hoặc thiếu.
-- Chỉ ghi những CWE có evidence độc lập.
-
-## 30. Ví dụ thực tế: tenant isolation cho SaaS
-
-Một SaaS lưu document của nhiều tenant trong cùng database. API nhận document ID và backend query record theo ID. Thiết kế chưa quy định tenant check ở mọi consumer.
-
-Abuse case:
-- User tenant A thay document ID bằng ID của tenant B.
-- Background export worker đọc document theo ID mà không có tenant context.
-- Cache key chỉ dùng document ID.
-- Admin support có quyền đọc mọi tenant mà không cần just-in-time approval.
-
-Thiết kế lại:
-1. Tenant context lấy từ authenticated identity.
-2. Query luôn kết hợp document ID và tenant ID đã xác minh.
-3. Cache key chứa tenant scope và resource ID.
-4. Queue message có tenant context đã ký/xác minh và worker re-authorize.
-5. Export job dùng workload identity riêng và scope tenant.
-6. Support access dùng just-in-time privilege, approval và audit.
-7. Test negative case giữa tenant A/B.
-8. Monitoring phát hiện cross-tenant access denial và bulk export.
+Redesign:
+1. Server authenticates principal and tenant context.
+2. Server loads order and payment state from trusted sources.
+3. Policy checks role, ownership, amount, and business purpose.
+4. State machine permits transitions strictly from eligible states.
+5. Refund requests carry unique idempotency keys.
+6. Approvals require an independent principal above thresholds.
+7. Database transactions/constraints prevent duplicate refunds.
+8. Payment services use dedicated credentials and scopes.
+9. Audits capture requester, approver, order, amount, and outcome.
+10. Rates/quotas limit per user, tenant, and payment account.
+11. Failure paths run reconciliation jobs without infinite retries.
+12. Alerts trigger when refund volume or patterns exceed baselines.
 
 Mapping:
-- CWE-653 nếu thiếu compartmentalization là design weakness.
-- CWE-639 nếu user-controlled key cho phép bypass authorization.
-- CWE-862 hoặc CWE-863 nếu authorization thiếu hoặc sai.
-- CWE-284 có thể dùng ở mức rộng khi policy access control không phù hợp.
+- CWE-840 if business rules permit invalid refund behavior.
+- CWE-841 if workflows fail to enforce transitions/approvals.
+- CWE-799 if frequency controls are missing.
+- CWE-639/CWE-862/CWE-863 if object-level authorization is wrong or missing.
+- Record only CWEs supported by independent evidence.
 
-## 31. Monitoring và detection cho design weakness
+## 30. Real-world example: tenant isolation for SaaS
 
-Một số design weakness không thể phát hiện chỉ bằng signature. Monitoring cần quan sát business invariant và hành vi.
+A SaaS platform stores documents for multiple tenants in the same database. An API accepts a document ID and the backend queries records by ID. The design never mandated tenant checks across all consumers.
 
-### 31.1. Tín hiệu cần theo dõi
+Abuse cases:
+- Tenant A user swaps a document ID for Tenant B's ID.
+- Background export workers read documents by ID without tenant context.
+- Cache keys use only document ID.
+- Admin support holds read access to all tenants without just-in-time approval.
 
-- Workflow transition bất thường hoặc không hợp lệ.
-- Duplicate transaction/refund/payout.
-- Approval do cùng actor tạo và duyệt.
-- Request vượt rate, quota hoặc concurrency.
-- Bulk export và cross-tenant denial.
-- Privilege grant, owner transfer hoặc break-glass.
-- Recovery attempt và factor reset bất thường.
-- Resource allocation, queue depth và retry tăng.
-- Security control bị tắt hoặc fallback activated.
-- Unowned resource hoặc exception quá hạn.
+Redesign:
+1. Derive tenant context from authenticated identities.
+2. Queries always combine document ID and verified tenant ID.
+3. Cache keys include tenant scope and resource ID.
+4. Queue messages carry signed/verified tenant context and workers re-authorize.
+5. Export jobs use dedicated workload identities scoped per tenant.
+6. Support access requires just-in-time privileges, approvals, and auditing.
+7. Add negative tests between Tenant A and Tenant B.
+8. Monitor cross-tenant access denials and bulk exports.
 
-### 31.2. Business metric và security metric
+Mapping:
+- CWE-653 if missing compartmentalization is the design weakness.
+- CWE-639 if user-controlled keys bypass authorization.
+- CWE-862 or CWE-863 if authorization is missing or incorrect.
+- CWE-284 broadly when access control policies are improper.
 
-Theo dõi cả metric nghiệp vụ và bảo mật. Ví dụ số refund thành công cần đối chiếu với số order eligible; số account recovery cần đối chiếu với baseline và risk signal.
+## 31. Monitoring and detection for design weaknesses
 
-### 31.3. Alert có owner
+Some design weaknesses cannot be caught by signatures alone. Monitoring must observe business invariants and behavior.
 
-Mỗi alert cần severity, threshold, destination, owner, runbook, response SLA và escalation. Alert không có người nhận không tạo ra khả năng xử lý.
+### 31.1. Signals to monitor
 
-### 31.4. Không log dữ liệu nhạy cảm
+- Abnormal or invalid workflow transitions.
+- Duplicate transactions/refunds/payouts.
+- Approvals created and approved by the same actor.
+- Requests exceeding rates, quotas, or concurrency.
+- Bulk exports and cross-tenant denials.
+- Privilege grants, ownership transfers, or break-glass use.
+- Unusual recovery attempts and factor resets.
+- Spikes in resource allocation, queue depth, and retries.
+- Disabled security controls or activated fallbacks.
+- Unowned resources or expired exceptions.
 
-Ghi event ID, actor, resource, state transition, decision và timestamp. Tránh lưu raw payload, password hoặc token trong monitoring.
+### 31.2. Business metrics and security metrics
 
-## 32. Incident response khi insecure design bị lạm dụng
+Track both business and security metrics. For example, reconcile successful refunds against eligible orders; compare account recoveries against baselines and risk signals.
 
-Khi phát hiện business workflow hoặc architecture bị khai thác:
+### 31.3. Owned alerts
 
-### Bước 1: Xác định scope
+Every alert needs severity, threshold, destination, owner, runbook, response SLA, and escalation. Unowned alerts create no response capability.
 
-Ghi system, workflow, actor, resource, tenant, state, time window, version và dependency.
+### 31.4. Never log sensitive data
 
-### Bước 2: Bảo toàn evidence
+Record event ID, actor, resource, state transition, decision, and timestamp. Avoid storing raw payloads, passwords, or tokens in monitoring systems.
 
-Thu thập audit, transaction log, request ID, state history, approval record, deployment change và identity event. Giữ integrity và access control cho evidence.
+## 32. Incident response when insecure design is abused
 
-### Bước 3: Containment
+When abuse of business workflows or architecture is discovered:
 
-Theo incident commander:
-- Tạm dừng action hoặc workflow bị lạm dụng.
-- Thu hẹp role, token hoặc service identity liên quan.
-- Giới hạn rate, quota hoặc egress.
-- Cô lập integration hoặc endpoint bị ảnh hưởng.
-- Bảo toàn dữ liệu cần điều tra.
-- Không áp dụng workaround làm suy yếu invariant khác.
+### Step 1: Determine scope
 
-### Bước 4: Đánh giá tác động
+Record systems, workflows, actors, resources, tenants, states, time windows, versions, and dependencies.
 
-Xác định tài nguyên, dữ liệu, giao dịch, tenant và user bị ảnh hưởng. Phân biệt action đã được thử, action thành công và tác động thực tế.
+### Step 2: Preserve evidence
 
-### Bước 5: Khắc phục thiết kế
+Collect audits, transaction logs, request IDs, state histories, approval records, deployment changes, and identity events. Maintain integrity and access controls for evidence.
 
-Bổ sung requirement, state transition, authorization, quota, isolation hoặc recovery control. Sửa code/config cần thiết để enforce thiết kế.
+### Step 3: Containment
 
-### Bước 6: Phục hồi
+Per incident commander:
+- Pause abused actions or workflows.
+- Narrow involved roles, tokens, or service identities.
+- Cap rates, quotas, or egress.
+- Isolate affected integrations or endpoints.
+- Preserve data needed for investigation.
+- Never apply workarounds that break other invariants.
 
-Kiểm tra data integrity, reconcile transaction, thu hồi credential, chạy regression và theo dõi behavior sau rollout.
+### Step 4: Assess impact
 
-### Bước 7: Rút kinh nghiệm
+Identify affected resources, data, transactions, tenants, and users. Distinguish attempted actions, successful actions, and actual impact.
 
-Cập nhật threat model, CWE mapping, architecture pattern, test suite, monitoring và owner remediation.
+### Step 5: Remediate design
 
-## 33. Checklist rà soát insecure design
+Add requirements, state transitions, authorization, quotas, isolation, or recovery controls. Update code/configs needed to enforce the design.
 
-- [ ] Asset, actor, business purpose và trust boundary được xác định.
-- [ ] Security requirement có thể kiểm tra và có owner.
-- [ ] Abuse case được viết cho chức năng nhạy cảm.
-- [ ] Business invariant được định nghĩa ở server side.
-- [ ] Workflow có state machine và transition guard.
-- [ ] Replay, duplicate và concurrency được xử lý.
-- [ ] Requester/approver separation được enforce khi cần.
-- [ ] Object-level authorization được kiểm tra trên từng resource.
-- [ ] Tenant context lấy từ identity đã xác minh.
-- [ ] User-controlled key không thể vượt quyền object.
-- [ ] Privilege và service identity theo least privilege.
-- [ ] Shared resource/credential có compartmentalization phù hợp.
-- [ ] Rate limit, quota, timeout và resource budget được thiết kế.
-- [ ] Retry, queue và backpressure có giới hạn.
-- [ ] Default an toàn và fail closed cho thao tác nhạy cảm.
-- [ ] Authentication và account recovery có threat model riêng.
-- [ ] Admin, support và break-glass có approval, expiry và audit.
-- [ ] File upload/import có allowlist, quarantine và sandbox.
-- [ ] Third-party/webhook xác minh sender, signature và replay.
-- [ ] Data minimization, retention và deletion được thiết kế.
-- [ ] Failure/fallback không bypass security invariant.
-- [ ] Audit đủ để truy vết action, actor, state và resource.
-- [ ] Monitoring bao phủ business abuse và security invariant.
-- [ ] CWE mapping dựa trên root cause và evidence.
-- [ ] Related CWE chỉ được thêm khi có weakness độc lập.
-- [ ] Test bao gồm positive, negative, boundary, replay và concurrency.
-- [ ] Regression test chứng minh remediation.
-- [ ] Exception có owner, scope, expiry và compensating control.
-- [ ] Threat model và architecture được cập nhật khi hệ thống thay đổi.
-- [ ] Incident response có runbook và escalation owner.
+### Step 6: Recover
 
-## 34. Kết luận
+Verify data integrity, reconcile transactions, revoke credentials, run regressions, and monitor post-rollout behavior.
 
-Insecure design xuất hiện khi yêu cầu, mô hình nghiệp vụ, kiến trúc hoặc trust boundary không ngăn được hành vi lạm dụng. Vì vậy, review cần đi từ asset, actor và abuse case tới invariant, workflow, authorization, resource limit, isolation, recovery và failure behavior.
+### Step 7: Lessons learned
 
-CWE-657 giúp mô tả vi phạm nguyên tắc thiết kế an toàn; CWE-840 và CWE-841 hữu ích cho business logic và workflow. Các weakness chuyên biệt như CWE-799, CWE-770, CWE-653, CWE-862, CWE-863 và CWE-639 giúp chỉ rõ cơ chế sai. Mapping phải dựa trên root cause và evidence, không dựa vào tên finding hoặc hậu quả suy đoán.
+Update threat models, CWE mappings, architecture patterns, test suites, monitoring, and remediation owners.
 
-Thiết kế an toàn cần requirement đo được, control được enforce ở server/resource owner, default an toàn, least privilege, quota, audit và regression test. Threat modeling và abuse-case review nên được cập nhật khi có service, integration, tenant, data flow hoặc business rule mới. Mỗi control cần owner và cách xác minh để duy trì hiệu lực trong suốt vòng đời hệ thống.
+## 33. Insecure design review checklist
 
-## Thuật ngữ cần nhớ
+- [ ] Assets, actors, business purposes, and trust boundaries are identified.
+- [ ] Security requirements are testable and owned.
+- [ ] Abuse cases are documented for sensitive functions.
+- [ ] Business invariants are defined server-side.
+- [ ] Workflows have state machines and transition guards.
+- [ ] Replays, duplicates, and concurrency are handled.
+- [ ] Requester/approver separation is enforced when required.
+- [ ] Object-level authorization is checked per resource.
+- [ ] Tenant context derives from verified identities.
+- [ ] User-controlled keys cannot bypass object permissions.
+- [ ] Privileges and service identities follow least privilege.
+- [ ] Shared resources/credentials have appropriate compartmentalization.
+- [ ] Rate limits, quotas, timeouts, and resource budgets are designed.
+- [ ] Retries, queues, and backpressure are bounded.
+- [ ] Secure defaults and fail-closed behavior apply to sensitive operations.
+- [ ] Authentication and account recovery have dedicated threat models.
+- [ ] Admin, support, and break-glass paths have approvals, expirations, and audits.
+- [ ] File uploads/imports enforce allowlists, quarantine, and sandboxes.
+- [ ] Third parties/webhooks verify senders, signatures, and replays.
+- [ ] Data minimization, retention, and deletion are designed.
+- [ ] Failures/fallbacks never bypass security invariants.
+- [ ] Audits suffice to trace actions, actors, states, and resources.
+- [ ] Monitoring covers business abuse and security invariants.
+- [ ] CWE mappings rest on root causes and evidence.
+- [ ] Related CWEs are added only for independent weaknesses.
+- [ ] Tests cover positive, negative, boundary, replay, and concurrency cases.
+- [ ] Regression tests prove remediation.
+- [ ] Exceptions have owners, scopes, expirations, and compensating controls.
+- [ ] Threat models and architectures are updated when systems change.
+- [ ] Incident response includes runbooks and escalation owners.
 
-- **Insecure design:** thiếu sót ở yêu cầu, kiến trúc hoặc mô hình khiến hệ thống cho phép hành vi không an toàn.
-- **Security requirement:** yêu cầu bảo mật có thể kiểm tra.
-- **Design invariant:** điều kiện bảo mật phải luôn đúng.
-- **Abuse case:** mô tả cách một actor lạm dụng chức năng.
-- **Threat modeling:** phương pháp xác định threat, boundary và control.
-- **CWE:** Common Weakness Enumeration, hệ thống phân loại weakness.
+## 34. Conclusion
+
+Insecure design emerges when requirements, business models, architectures, or trust boundaries fail to block abusive behavior. Consequently, reviews must trace from assets, actors, and abuse cases through invariants, workflows, authorization, resource caps, isolation, recovery, and failure behavior.
+
+CWE-657 helps capture violations of secure design principles; CWE-840 and CWE-841 fit business logic and workflows. Specialized weaknesses like CWE-799, CWE-770, CWE-653, CWE-862, CWE-863, and CWE-639 pinpoint specific flaws. Mappings must rest on root causes and evidence rather than finding names or speculative consequences.
+
+Secure design demands measurable requirements, controls enforced at servers/resource owners, safe defaults, least privilege, quotas, auditing, and regression tests. Threat modeling and abuse-case reviews must be refreshed whenever services, integrations, tenants, data flows, or business rules change. Every control requires an owner and verification method to remain effective across the system lifecycle.
+
+## Key terms to remember
+
+- **Insecure design:** deficiencies in requirements, architecture, or models allowing unsafe system behavior.
+- **Security requirement:** a verifiable security obligation.
+- **Design invariant:** a security condition that must always hold.
+- **Abuse case:** description of how an actor misuses a feature.
+- **Threat modeling:** structured approach to identifying threats, boundaries, and controls.
+- **CWE:** Common Weakness Enumeration, a weakness classification system.
 - **CWE-657:** Violation of Secure Design Principles.
 - **CWE-840:** Business Logic Errors.
 - **CWE-841:** Improper Enforcement of Behavioral Workflow.
@@ -1058,10 +1058,9 @@ Thiết kế an toàn cần requirement đo được, control được enforce �
 - **CWE-269:** Improper Privilege Management.
 - **CWE-250:** Execution with Unnecessary Privileges.
 - **CWE-1188:** Initialization of Resource with Insecure Default.
-- **Fail closed:** từ chối thao tác khi không xác minh được điều kiện bảo mật.
-- **Separation of duties:** tách trách nhiệm để một actor không tự thực hiện mọi bước nhạy cảm.
-- **Blast radius:** phạm vi thiệt hại khi một thành phần hoặc identity bị compromise.
-- **Compartmentalization:** phân tách resource, identity hoặc trust domain để giới hạn lan rộng.
-- **Idempotency:** bảo đảm thao tác lặp không tạo side effect ngoài dự kiến.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-
+- **Fail closed:** denying operations when security conditions cannot be verified.
+- **Separation of duties:** dividing responsibilities so one actor cannot perform every sensitive step alone.
+- **Blast radius:** scope of damage if a component or identity is compromised.
+- **Compartmentalization:** separating resources, identities, or trust domains to contain spread.
+- **Idempotency:** ensuring repeated operations produce no unintended extra side effects.
+- **Least privilege:** granting strictly minimum required permissions.

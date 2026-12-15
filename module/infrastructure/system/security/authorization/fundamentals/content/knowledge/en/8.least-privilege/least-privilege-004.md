@@ -1,92 +1,92 @@
-# Least privilege cho user: cấp đúng quyền cần thiết, đúng phạm vi và đúng thời điểm
+# Least privilege for users: granting the right permissions, scope, and timing
 
-**Least privilege** (nguyên tắc đặc quyền tối thiểu) đối với người dùng là nguyên tắc mỗi tài khoản chỉ được cấp **những quyền thật sự cần để hoàn thành nhiệm vụ được giao**, trong **phạm vi tài nguyên phù hợp** và **khoảng thời gian cần thiết**. Quyền thừa làm tăng thiệt hại khi tài khoản bị chiếm đoạt, nhân viên thao tác nhầm hoặc một API có lỗ hổng kiểm soát truy cập.
+**Least privilege** for users is the principle that each account is granted only **the permissions genuinely needed to perform an assigned task**, within **the appropriate resource scope** and for **the required time period**. Excess permissions amplify damage when an account is compromised, when an employee makes a mistake, or when an API has an access control vulnerability.
 
-Ví dụ: Lan phụ trách biên tập tài liệu của dự án A tại tenant `T1`. Lan cần đọc và sửa bản nháp thuộc dự án, nhưng không cần đọc hợp đồng riêng tư của bộ phận pháp chế, xuất toàn bộ dữ liệu khách hàng, quản lý thành viên tenant hoặc sửa tài liệu của `T2`. Cấp role `super_admin` cho Lan chỉ vì “cho tiện làm việc” sẽ tạo ra nhiều quyền không cần thiết.
+For example: Lan is responsible for editing documents in project A within tenant `T1`. Lan needs to read and edit drafts belonging to the project, but does not need to read private legal contracts, export all customer data, manage tenant members, or modify documents in `T2`. Granting Lan `super_admin` simply "for convenience" creates vast unnecessary privilege.
 
-Bài học **Least privilege cho user** nằm trong chương **Least privilege** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta áp dụng mô hình **subject – action – resource – context** để thiết kế RBAC, ABAC, quyền theo đối tượng và tenant; đồng thời thực thi kiểm tra quyền ở server, quản trị thay đổi quyền, ghi audit và kiểm thử các lỗ hổng truy cập.
+The lesson **Least privilege for users** belongs to the **Least privilege** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. We apply the **subject – action – resource – context** model to design RBAC, ABAC, object-level, and tenant-scoped permissions, while enforcing checks on the server, governing permission changes, logging audits, and testing for access flaws.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích least privilege ở cấp **người dùng**, phân biệt **xác thực danh tính**, **permission được cấp** và **quyết định authorization**.
-2. Xác định quyền tối thiểu theo **hành động, tài nguyên, tenant, thời gian và điều kiện ngữ cảnh**.
-3. Thiết kế vai trò RBAC nhỏ, kết hợp ABAC, quyền đối tượng và quyền tạm thời khi cần.
-4. Mô tả vòng đời cấp quyền, phê duyệt, rà soát, chuyển vai trò, thu hồi và xử lý trường hợp khẩn cấp.
-5. Triển khai và kiểm thử quyết định phân quyền tại server để tránh vượt quyền, IDOR/BOLA và truy cập xuyên tenant.
+1. Explain least privilege at the **user** level, distinguishing **identity authentication**, **granted permissions**, and **authorization decisions**.
+2. Define minimum permissions by **action, resource, tenant, time, and contextual conditions**.
+3. Design narrow RBAC roles combined with ABAC, object-level permissions, and temporary grants when needed.
+4. Describe the lifecycle of granting, approving, reviewing, changing roles, revoking, and handling emergency access.
+5. Implement and test server-side authorization decisions to prevent privilege escalation, IDOR/BOLA, and cross-tenant access.
 
-## 2. Least privilege thực sự giới hạn những gì?
+## 2. What does least privilege actually restrict?
 
-Trong một yêu cầu truy cập, có thể biểu diễn:
+An access request can be expressed as:
 
 ```text
 authorize(subject, action, resource, context, policy) -> ALLOW | DENY
 ```
 
-Least privilege tác động đến **cách định nghĩa và cấp quyền** cho chủ thể, cũng như **cách policy giới hạn quyền khi sử dụng**:
+Least privilege shapes **how permissions are defined and granted** to a subject, as well as **how policies constrain those permissions at use time**:
 
-| Chiều giới hạn | Câu hỏi thiết kế | Ví dụ cho Lan |
+| Constraint dimension | Design question | Example for Lan |
 | --- | --- | --- |
-| **Subject** | Tài khoản nào cần quyền? Tài khoản còn hoạt động không? | Chỉ tài khoản nhân viên Lan đã được xác thực |
-| **Action** | Lan thật sự cần làm thao tác nào? | `document:read`, `document:update`; chưa cần `document:export` |
-| **Resource** | Được thao tác với đối tượng nào? | Bản nháp dự án A do Lan phụ trách |
-| **Tenant/phạm vi tổ chức** | Quyền có hiệu lực ở đâu? | Tenant `T1`, không áp dụng sang `T2` |
-| **Thời gian** | Khi nào quyền bắt đầu và kết thúc? | Quyền xuất dữ liệu bổ sung chỉ hiệu lực trong một ca làm việc đã được duyệt |
-| **Context/environment** | Điều kiện nào phải đúng khi sử dụng? | Tài khoản hoạt động, tài liệu chưa khóa, MFA mới được xác nhận cho thao tác nhạy cảm |
+| **Subject** | Which account needs access? Is the account still active? | Only Lan's authenticated employee account |
+| **Action** | Which exact operations does Lan need? | `document:read`, `document:update`; `document:export` not yet needed |
+| **Resource** | Which objects may be acted upon? | Drafts in project A assigned to Lan |
+| **Tenant/org scope** | Where is the permission valid? | Tenant `T1`, never extending to `T2` |
+| **Time** | When does the permission start and end? | Extra export permission valid only during an approved shift |
+| **Context/environment** | Which conditions must hold at use time? | Active account, unlocked document, recent MFA verified for sensitive actions |
 
-Vì vậy, **“ít quyền” không đơn giản là có ít role**. Một role duy nhất như `employee` nhưng cho đọc tất cả khách hàng là quá rộng. Một hệ thống có nhiều role nhưng kiểm soát đúng hành động và tài nguyên có thể an toàn hơn một role quản trị bao trùm.
+Therefore, **"fewer permissions" does not simply mean having fewer roles**. A single role like `employee` that permits reading all customers is overly broad. A system with multiple roles that tightly controls actions and resources can be much safer than one sweeping administrative role.
 
-### 2.1. Xác thực không đồng nghĩa với được cấp quyền
+### 2.1. Authentication does not mean authorization
 
-Authentication chứng minh danh tính người dùng; permission biểu diễn những khả năng đã cấp; authorization đánh giá **yêu cầu hiện tại**. Lan có phiên đăng nhập hợp lệ và permission `document:update` vẫn có thể bị từ chối khi sửa tài liệu của người khác hoặc tài liệu thuộc tenant khác.
+Authentication proves the user's identity; permissions express granted capabilities; authorization evaluates **the current request**. Even with a valid login session and the `document:update` permission, Lan can still be denied when editing someone else's document or a document in another tenant.
 
 ```text
-Lan đăng nhập thành công    → Authentication: PASS
-Lan có document:update T1  → Permission theo role: CÓ
-Lan sửa DOC-42 của Bình     → Authorization: DENY (không thuộc phạm vi)
+Lan logs in successfully     → Authentication: PASS
+Lan has document:update T1   → Role permission: YES
+Lan edits Binh's DOC-42      → Authorization: DENY (out of scope)
 ```
 
-**Nguyên tắc deny by default:** nếu người dùng chưa được cấp một quyền cụ thể, quyền hết hiệu lực, thiếu dữ liệu bắt buộc hoặc không có chính sách cho phép hợp lệ, server không thực hiện hành động được bảo vệ.
+**Deny-by-default principle:** if a user has not been granted a specific permission, the permission has expired, required data is missing, or no valid allow policy matches, the server must not execute the protected action.
 
-### 2.2. Least privilege và nhu cầu công việc
+### 2.2. Least privilege and job needs
 
-Điểm khởi đầu là **công việc cần hoàn thành**, không phải danh sách tất cả thao tác hệ thống hỗ trợ. Với một nhiệm vụ “biên tập bản nháp”, hãy tách: cần đọc gì, cần sửa gì, có cần chia sẻ công khai/xóa vĩnh viễn/xuất dữ liệu không, kết quả tác động tới người hoặc tenant nào, và cần quyền bao lâu. Một quyền chỉ được bổ sung khi có nhu cầu và chủ thể được phép thực hiện nhiệm vụ đó.
+The starting point is **the job to be done**, not a catalog of all operations the system supports. For a "draft editing" task, break down: what must be read, what must be edited, whether public sharing/permanent deletion/exporting is needed, which people or tenants the outcome affects, and how long the permission is needed. A permission is added only when there is a valid need and the subject is authorized for that task.
 
-## 3. Ví dụ: xây dựng quyền tối thiểu cho user trong ứng dụng tài liệu
+## 3. Example: building user least privilege in a document app
 
-Giả sử ứng dụng lưu tài liệu của nhiều tenant, mỗi tài liệu có `tenantId`, `ownerId`, `visibility`, `status` và `classification`. Ta chọn những role **theo tenant**, có quyền nền nhỏ:
+Suppose the application stores documents across multiple tenants, and each document has `tenantId`, `ownerId`, `visibility`, `status`, and `classification`. We choose **tenant-scoped** roles with small baseline permissions:
 
-| Role trong tenant | Permission nền | Quyền không mặc nhiên có |
+| Role in tenant | Baseline permissions | Permissions NOT implicitly included |
 | --- | --- | --- |
-| `viewer` | `document:read` | Sửa, xuất, chia sẻ, quản lý thành viên |
-| `contributor` | `document:read`, `document:update` | Xuất dữ liệu hàng loạt, xóa vĩnh viễn, cấp role cho người khác |
-| `tenant_admin` | `member:manage` theo tenant | Đọc mọi tài liệu riêng tư, xuất dữ liệu của khách hàng |
+| `viewer` | `document:read` | Edit, export, share, manage members |
+| `contributor` | `document:read`, `document:update` | Bulk export, permanent delete, assign roles to others |
+| `tenant_admin` | `member:manage` within tenant | Read all private documents, export customer data |
 
-Ở ví dụ này, `tenant_admin` quản lý thành viên nhưng **không tự động được đọc nội dung dữ liệu**. Đây là lựa chọn chính sách minh họa: ứng dụng khác có thể cần một số khả năng hỗ trợ riêng cho admin, nhưng phải cấp chúng rõ ràng và có kiểm soát.
+In this example, `tenant_admin` manages memberships but **does not automatically gain read access to data content**. This is an illustrative policy choice: another application might require specific support capabilities for admins, which must be granted explicitly and under strict controls.
 
-### 3.1. Phân quyền theo từng đối tượng
+### 3.1. Per-object authorization
 
-Role chỉ xác định **loại hành động có thể cân nhắc**. Quy tắc đối tượng tiếp tục giới hạn:
+A role only determines **the types of actions eligible for consideration**. Object rules narrow further:
 
-- Người có `document:read` chỉ đọc tài liệu được chia sẻ trong tenant hoặc tài liệu họ có quyền riêng.
-- Người có `document:update` chỉ sửa **bản nháp mà họ là chủ sở hữu**, chưa bị khóa.
-- `document:export` là quyền nhạy cảm riêng, không tự đi theo `document:read` hoặc `document:update`.
-- User không được tự đặt `ownerId` hay `tenantId` trong request rồi lấy đó làm căn cứ cho phép.
+- Someone with `document:read` only reads documents shared within the tenant or documents they have explicit access to.
+- Someone with `document:update` only edits **drafts they own** that are not locked.
+- `document:export` is a separate sensitive permission, not bundled with `document:read` or `document:update`.
+- Users must not set `ownerId` or `tenantId` in a request and have the server use those values as grounds for approval.
 
-| Yêu cầu | Quyền nền | Điều kiện đối tượng/tenant | Kết quả |
+| Request | Baseline permission | Object/tenant condition | Result |
 | --- | --- | --- | --- |
-| Lan là contributor `T1`, sửa bản nháp của mình trong `T1` | Có `document:update` | Đạt | **ALLOW** |
-| Lan sửa bản nháp riêng tư của Bình trong `T1` | Có `document:update` | Không phải chủ sở hữu | **DENY** |
-| Lan sửa bản nháp của mình trong `T2`, nơi Lan chỉ là viewer | Không có quyền sửa `T2` | Sai phạm vi cấp quyền | **DENY** |
-| Lan xuất tập tài liệu của `T1` để gửi bên ngoài | Không có `document:export` | Không cần xét tiếp các điều kiện nhạy cảm | **DENY** |
-| Bình là tenant admin của `T1`, đọc hợp đồng private của Lan | Không có quyền đọc dữ liệu theo role ví dụ | Admin không có quyền nội dung mặc định | **DENY** |
+| Lan is contributor in `T1`, edits own draft in `T1` | Has `document:update` | Met | **ALLOW** |
+| Lan edits Binh's private draft in `T1` | Has `document:update` | Not owner | **DENY** |
+| Lan edits own draft in `T2`, where Lan is only viewer | Lacks edit permission in `T2` | Out of grant scope | **DENY** |
+| Lan exports `T1` document set to send externally | Lacks `document:export` | No need to evaluate sensitive conditions | **DENY** |
+| Binh is tenant admin of `T1`, reads Lan's private contract | Lacks data-read permission under example role | Admin has no default content access | **DENY** |
 
-Không nên suy diễn rằng “nếu là owner thì được làm mọi thứ”. Chủ sở hữu vẫn có thể thiếu permission `export`, `share`, `delete` hoặc không đáp ứng điều kiện nghiệp vụ.
+Never assume "if you are the owner, you can do everything." Owners can still lack `export`, `share`, or `delete` permissions or fail business-state conditions.
 
-### 3.2. RBAC và ABAC bổ sung cho nhau
+### 3.2. RBAC and ABAC complement each other
 
-**RBAC** thuận tiện để cấp quyền theo chức năng; **ABAC** giúp giới hạn theo tài nguyên và ngữ cảnh:
+**RBAC** is convenient for granting functional permissions; **ABAC** narrows access by resource and context:
 
 ```text
 ALLOW document:update WHEN
@@ -101,19 +101,19 @@ ALLOW document:update WHEN
 OTHERWISE DENY
 ```
 
-Trong policy này, permission `document:update` là điều kiện cần nhưng **không đủ**. Việc owner, tenant và trạng thái đều phải đúng làm cho quyền được sử dụng **đúng phạm vi nhiệm vụ**.
+In this policy, `document:update` is a necessary condition, **not sufficient on its own**. Requiring owner, tenant, and status to align keeps the permission bounded to **the exact task scope**.
 
-## 4. Quyền tạm thời: chỉ cấp khi cần và tự hết hạn
+## 4. Temporary permissions: grant only when needed and auto-expire
 
-Một số tác vụ hiếm khi xảy ra, như xuất báo cáo chứa thông tin nhạy cảm, không nên yêu cầu user giữ quyền thường trực quanh năm. Có thể dùng **quyền tạm thời có giới hạn** (*time-bound grant*, thường là một hình thức just-in-time access):
+Rare tasks, such as exporting a report containing sensitive data, should not require a user to hold standing permissions year-round. Use **temporary scoped grants** (*time-bound grants*, often a form of just-in-time access):
 
-1. User gửi yêu cầu nêu **mục đích**, tài nguyên và khoảng thời gian cần quyền.
-2. Người có thẩm quyền phê duyệt theo chính sách, có thể yêu cầu MFA hoặc xác thực lại.
-3. Hệ thống tạo grant cho **một action hoặc tập tài nguyên cụ thể**, gắn tenant và thời điểm hết hạn.
-4. Server vẫn kiểm tra membership, quyền đối tượng và điều kiện ngữ cảnh cho **từng lần sử dụng**.
-5. Khi hết hạn hoặc bị thu hồi, grant không còn hiệu lực và hệ thống ghi lại việc sử dụng phù hợp.
+1. The user submits a request stating the **purpose**, resource, and time window needed.
+2. An authorized approver signs off per policy, potentially requiring MFA or re-authentication.
+3. The system creates a grant for a **specific action or resource set**, bound to a tenant and expiration timestamp.
+4. The server still checks membership, object-level access, and context conditions on **every invocation**.
+5. Once expired or revoked, the grant loses effect and usage is logged appropriately.
 
-Ví dụ grant minh họa:
+Illustrative grant example:
 
 ```json
 {
@@ -128,70 +128,70 @@ Ví dụ grant minh họa:
 }
 ```
 
-Đây là **bản ghi từ hệ thống cấp quyền đáng tin cậy**, không phải JSON do client tự gửi để tự cấp quyền. Đã có grant `document:export` cũng không cho phép xuất tài liệu `restricted` nếu policy bảo vệ dữ liệu đang cấm, và không được dùng grant của tenant `T1` với tài liệu `T2`.
+This is a **record from a trusted authorization store**, not JSON sent by the client to grant itself permissions. Having a `document:export` grant also does not allow exporting a `restricted` document if data-protection policy forbids it, nor can a `T1` grant be used on `T2` documents.
 
-**Khác biệt quan trọng:** MFA mới chỉ tăng độ tin cậy rằng đúng người đang thao tác; MFA **không tự tạo ra quyền** `document:export`. Grant và điều kiện MFA phải được đánh giá riêng.
+**Crucial distinction:** fresh MFA only increases assurance that the right person is acting; MFA **does not create** the `document:export` permission. Grants and MFA conditions must be evaluated independently.
 
-### 4.1. Quyền khẩn cấp (*break-glass*)
+### 4.1. Emergency access (*break-glass*)
 
-Trong một số sự cố sản xuất có thể cần quyền khẩn cấp ngoài role thông thường. Nếu nghiệp vụ có yêu cầu, cần cơ chế **riêng**: xác thực mạnh, lý do/số phiếu, phạm vi nhỏ nhất có thể, thời hạn ngắn, giám sát và hậu kiểm bắt buộc. Không biến tài khoản user hằng ngày thành super admin vĩnh viễn hoặc cho phép bỏ qua chính sách bằng một header như `emergency=true` do client tự khai.
+Production incidents may occasionally require emergency privileges outside normal roles. When required by the business, provide a **separate** mechanism: strong authentication, justification/ticket number, minimal possible scope, short lifetime, monitoring, and mandatory post-incident review. Never turn daily user accounts into permanent super admins or allow bypassing policy via a client-supplied header like `emergency=true`.
 
-## 5. Vòng đời quản lý quyền người dùng
+## 5. User permission management lifecycle
 
-Least privilege không chỉ là bài toán thiết kế role ban đầu. Người dùng đổi dự án, thăng chức, nghỉ việc hoặc rời tenant; nếu quyền cũ không được thu hồi thì đặc quyền có thể **tích lũy theo thời gian** (*privilege creep*).
+Least privilege is not solely an initial role-design problem. Users switch projects, get promoted, leave the company, or exit a tenant; if old permissions are not revoked, privileges **accumulate over time** (*privilege creep*).
 
-| Giai đoạn | Việc cần làm | Rủi ro nếu bỏ qua |
+| Stage | Required action | Risk if skipped |
 | --- | --- | --- |
-| **Joiner** – gia nhập | Tạo tài khoản; cấp bộ quyền cơ bản theo chức năng và tenant đã xác minh | Vừa vào đã có quyền rộng không cần thiết |
-| **Access request** – yêu cầu thêm | Ghi rõ action, scope, lý do, thời hạn; người có thẩm quyền duyệt | Cấp quyền theo thói quen hoặc không có chủ sở hữu |
-| **Mover** – chuyển công việc | Cấp quyền cho nhiệm vụ mới, **thu hồi quyền của nhiệm vụ cũ** | Quyền cũ tồn tại sau khi đổi bộ phận |
-| **Periodic review** – rà soát | Owner nghiệp vụ xác nhận danh sách người, quyền, tenant và tài nguyên | Không ai phát hiện role/quyền đã dư thừa |
-| **Leaver** – rời tổ chức/tenant | Vô hiệu hóa tài khoản, membership, phiên và quyền tạm theo chính sách | Người đã rời vẫn truy cập được dữ liệu |
+| **Joiner** | Create account; grant baseline permissions by function and verified tenant | Broad unnecessary permissions from day one |
+| **Access request** | Specify action, scope, justification, expiration; authorized approver reviews | Habit-based granting or ownerless permissions |
+| **Mover** | Grant permissions for new task, **revoke permissions from old task** | Stale permissions linger after team transfers |
+| **Periodic review** | Business owner confirms list of users, permissions, tenants, and resources | Nobody catches redundant roles/grants |
+| **Leaver** | Deactivate account, memberships, sessions, and temporary grants per policy | Departed users retain data access |
 
-Ví dụ: Hôm qua Lan phụ trách dự án A; hôm nay chuyển sang dự án B. Nếu chỉ **thêm** quyền cho B mà không thu hồi quyền A, sau vài lần chuyển dự án Lan có thể giữ quyền truy cập rất rộng. Thiết kế tốt coi **thu hồi** là một phần bắt buộc của thay đổi công việc.
+Example: Yesterday Lan worked on project A; today she transfers to project B. If you only **add** permissions for B without revoking A, after several transfers Lan will hold very broad access. Good design treats **revocation** as a mandatory part of role/job transitions.
 
-### 5.1. Tách người đề nghị, người duyệt và người thực thi
+### 5.1. Separating requester, approver, and executor
 
-Với quyền nhạy cảm, nên áp dụng **separation of duties (SoD)**: user không được tự phê duyệt việc cấp quyền đặc biệt cho chính mình. Người được quản lý thành viên không nhất thiết được tự cấp `tenant_admin` hoặc `billing:approve` cho chính mình; thay đổi quyền cần dựa trên quy tắc ủy quyền và phê duyệt đáng tin cậy.
+For sensitive permissions, apply **separation of duties (SoD)**: users must not self-approve special privilege grants. Someone managing members should not necessarily be allowed to grant `tenant_admin` or `billing:approve` to themselves; permission changes must rely on trusted delegation and approval rules.
 
-Ví dụ trong hệ thống tài chính, người tạo hóa đơn có thể không được là người duyệt chính hóa đơn đó, dù họ có role `approver` trên tenant. SoD là **quy tắc ở cấp hành động và quan hệ đối tượng**, bổ sung cho việc cấp bộ permission tối thiểu.
+For example, in a financial system, the creator of an invoice might be barred from approving that same invoice, even if they hold the `approver` role in the tenant. SoD is a **per-action and per-object relationship rule**, complementing minimum permission sets.
 
-### 5.2. Thu hồi quyền phải có hiệu lực với phiên đang tồn tại
+### 5.2. Revocation must affect active sessions
 
-Một người dùng có thể có **token hợp lệ** nhưng role hoặc membership đã bị thu hồi. Vì thế, không nên coi mọi claim quyền trong token sống lâu là nguồn sự thật vĩnh viễn. Tùy kiến trúc, hệ thống cần kết hợp:
+A user may hold a **valid token** even after their role or membership has been revoked. Therefore, never treat claims inside a long-lived token as permanent truth. Depending on architecture, combine:
 
-- Kiểm tra membership/grant hiện hành tại server, có TTL/cache và khả năng invalidation rõ ràng.
-- Access token thời hạn phù hợp; cơ chế vô hiệu hóa phiên hoặc thu hồi token khi cần.
-- Tái đánh giá quyền với thao tác nhạy cảm và khi tải lại tài nguyên dẫn xuất đã tạo trước đó.
-- Kiểm soát sự kiện đồng thời: quyền bị thu hồi hoặc đối tượng đổi trạng thái giữa bước kiểm tra và cập nhật.
+- Current membership/grant lookups on the server, with explicit TTL/cache and invalidation controls.
+- Appropriate access token lifetimes; session invalidation or token revocation mechanisms when needed.
+- Permission re-evaluation for sensitive operations and when re-downloading previously generated derived artifacts.
+- Concurrency controls: permissions revoked or objects changing state between check and update.
 
-Không có một TTL chung phù hợp cho mọi hệ thống; độ trễ thu hồi chấp nhận được phải được xác định theo mức nhạy cảm của dữ liệu và thao tác.
+No single TTL fits every system; acceptable revocation latency must be determined by the sensitivity of the data and operations.
 
-## 6. Kiến trúc thực thi ở server
+## 6. Server-side enforcement architecture
 
-Quyền hiển thị trên giao diện có thể giúp trải nghiệm người dùng, nhưng **UI ẩn nút không phải kiểm soát bảo mật**. Mọi API đọc, sửa, export, chia sẻ và thao tác hàng loạt đều phải có điểm kiểm tra quyền ở server.
+UI visibility can improve user experience, yet **hiding buttons in the UI is not a security control**. Every read, edit, export, share, and bulk API must enforce permission checks on the server.
 
 ```mermaid
 flowchart TD
-    A[User gửi request] --> B[Authentication middleware]
-    B --> C{Principal hợp lệ?}
-    C -->|Không| D[401 / từ chối]
-    C -->|Có| E[PEP: xác định action và tenant yêu cầu]
-    E --> F[PIP: lấy membership, grant và resource tin cậy]
-    F --> G[PDP: đánh giá policy ít quyền nhất]
+    A[User sends request] --> B[Authentication middleware]
+    B --> C{Valid principal?}
+    C -->|No| D[401 / reject]
+    C -->|Yes| E[PEP: identify requested action and tenant]
+    E --> F[PIP: fetch trusted membership, grant, and resource]
+    F --> G[PDP: evaluate least-privilege policy]
     G --> H{ALLOW?}
-    H -->|Không / lỗi| I[Không thực thi và ghi audit]
-    H -->|Có| J[Server thực thi với phạm vi đã cho phép]
-    J --> K[Audit / kiểm soát thay đổi đồng thời]
+    H -->|No / error| I[Do not execute and write audit log]
+    H -->|Yes| J[Server executes within permitted scope]
+    J --> K[Audit / concurrency checks]
 ```
 
-**PEP** (Policy Enforcement Point) chặn và thực thi quyết định. **PDP** (Policy Decision Point) đánh giá policy. **PIP** (Policy Information Point) cung cấp thuộc tính tin cậy; **PAP** (Policy Administration Point) quản lý và phát hành policy. Những thành phần này có thể nằm trong cùng API hoặc tách thành dịch vụ, nhưng trách nhiệm phải rõ ràng.
+**PEP** (Policy Enforcement Point) intercepts and enforces decisions. **PDP** (Policy Decision Point) evaluates policies. **PIP** (Policy Information Point) supplies trusted attributes; **PAP** (Policy Administration Point) manages and publishes policies. These components can live within the same API or as separate services, provided responsibilities remain clear.
 
-Với ứng dụng đa tenant, chỉ truy vấn theo `documentId` rồi kiểm tra `role=editor` là không đủ. Nên giới hạn dữ liệu theo tenant từ membership đáng tin cậy và vẫn đánh giá object-level authorization trước khi trả nội dung. `tenantId` trong URL chỉ cho biết **tenant người dùng muốn truy cập**, không chứng minh user thuộc tenant đó.
+For multi-tenant applications, querying by `documentId` alone and checking `role=editor` is insufficient. Scope data to the tenant from trusted membership and still evaluate object-level authorization before returning content. A `tenantId` in the URL only indicates **which tenant the user wants to access**, not that the user belongs to it.
 
-## 7. Ví dụ TypeScript: quyết định quyền tối thiểu cho user
+## 7. TypeScript example: user least-privilege decision
 
-Ví dụ dưới đây xây dựng policy cho tài liệu, cho thấy một role nền nhỏ có thể kết hợp với grant xuất dữ liệu **đúng tài liệu, đúng tenant và chưa hết hạn**. Các dữ liệu `subject`, membership, grant và `resource` được giả định đã lấy từ nguồn server tin cậy. Mã tập trung vào **logic quyết định**, không triển khai bước xác minh token hoặc lưu trữ quyền.
+The example below builds a document policy showing how a small baseline role combines with an export grant bound to the **exact document, exact tenant, and active validity window**. `subject`, memberships, grants, and `resource` are assumed to come from trusted server sources. The code focuses on **decision logic**, omitting token verification and permission storage.
 
 ```ts
 type Role = "viewer" | "contributor" | "tenant_admin";
@@ -230,8 +230,8 @@ type Document = Readonly<{
 }>;
 
 type Context = Readonly<{
-  nowMs: number; // Từ đồng hồ server
-  lastMfaAtMs: number | null; // Từ phiên/IdP đã xác minh
+  nowMs: number; // From server clock
+  lastMfaAtMs: number | null; // From verified session/IdP
 }>;
 
 type Decision =
@@ -241,7 +241,7 @@ type Decision =
 const roleActions: Record<Role, readonly Action[]> = {
   viewer: ["document:read"],
   contributor: ["document:read", "document:update"],
-  tenant_admin: [], // Quản trị membership dùng policy riêng.
+  tenant_admin: [], // Membership administration uses a separate policy.
 };
 
 function authorizeDocumentForUser(
@@ -278,7 +278,7 @@ function authorizeDocumentForUser(
   }
 
   if (action === "document:export") {
-    // Export không thuộc quyền nền của viewer/contributor.
+    // Export is not part of viewer/contributor baseline permissions.
     if (resource.classification !== "standard") {
       return deny("RESTRICTED_EXPORT");
     }
@@ -297,7 +297,7 @@ function authorizeDocumentForUser(
     );
     if (!hasScopedGrant) return deny("NO_ACTIVE_EXPORT_GRANT");
 
-    // Ví dụ yêu cầu MFA hoàn tất trong 10 phút gần nhất.
+    // Example requires MFA completed within the last 10 minutes.
     const mfaAge = context.lastMfaAtMs === null
       ? NaN
       : now - context.lastMfaAtMs;
@@ -307,13 +307,13 @@ function authorizeDocumentForUser(
     return { effect: "ALLOW" };
   }
 
-  return deny("UNKNOWN_ACTION"); // Kiểm tra cả tại ranh giới runtime.
+  return deny("UNKNOWN_ACTION"); // Also validated at runtime boundaries.
 }
 ```
 
-Ở đây, `tenant_admin` có thể quản lý membership qua một **policy riêng** nhưng không có quyền đọc/export tài liệu từ bảng role này. Người dùng có grant export tạm thời vẫn phải có **quyền đọc tài liệu hiện hành**, đúng tenant, tài liệu không restricted và MFA còn mới. Đây là cách kết hợp quyền nền tối thiểu với quyền nâng cao có thời hạn.
+Here, `tenant_admin` can manage memberships via a **separate policy**, yet holds no document read/export rights from this role table. A user with a temporary export grant must still hold **current read access to the document**, the matching tenant, a non-restricted document, and fresh MFA. This demonstrates combining least-privilege baseline permissions with time-bound elevated grants.
 
-Ví dụ:
+Example:
 
 ```ts
 const now = Date.parse("2026-11-28T03:15:00Z");
@@ -339,36 +339,36 @@ const doc: Document = {
 authorizeDocumentForUser(lan, "document:update", doc, {
   nowMs: now, lastMfaAtMs: null,
 });
-// ALLOW: quyền sửa nền, owner, đúng tenant, bản nháp chưa khóa.
+// ALLOW: baseline edit right, owner, matching tenant, unlocked draft.
 
 authorizeDocumentForUser(lan, "document:export", doc, {
   nowMs: now, lastMfaAtMs: now - 3 * 60_000,
 });
-// ALLOW: có grant chính xác, chưa hết hạn và MFA cách 3 phút.
+// ALLOW: exact valid grant, not expired, MFA 3 minutes ago.
 
 authorizeDocumentForUser(lan, "document:export", { ...doc, id: "DOC-99" }, {
   nowMs: now, lastMfaAtMs: now - 3 * 60_000,
 });
-// DENY: grant chỉ dành cho DOC-42.
+// DENY: grant is only for DOC-42.
 ```
 
-**Giới hạn của ví dụ:** Việc có `approvedBy` không tự chứng minh người duyệt hợp lệ; phần cấp grant phải xác minh người duyệt, chống tự duyệt và ghi sự kiện. Server phải validate dữ liệu runtime vì TypeScript type không kiểm chứng JSON từ DB, cache hoặc mạng. Đồng thời, ở hệ thống cho một user nhiều membership trong một tenant, chính sách phải định nghĩa rõ cách kết hợp role; không tùy tiện lấy role đầu tiên rồi suy diễn quyền.
+**Limitations of the example:** Having `approvedBy` alone does not prove a valid approver; grant issuance must verify the approver, prevent self-approval, and log the event. The server must validate data at runtime because TypeScript types do not verify JSON from a DB, cache, or network. Moreover, in systems allowing multiple memberships per user in a single tenant, policy must clearly specify how roles combine; never arbitrarily grab the first role and infer permissions.
 
-### 7.1. Gắn quyết định vào endpoint
+### 7.1. Integrating the decision into an endpoint
 
-Một endpoint đọc tài liệu có thể vận hành theo cách sau (mã giả dùng giao diện repository/middleware của ứng dụng):
+A document-read endpoint can operate as follows (pseudocode using application repository/middleware interfaces):
 
 ```ts
 app.get("/tenants/:tenantId/documents/:id", requireAuthentication,
   async (req, res) => {
     const subject = await membershipService.loadVerifiedUser(req.auth.userId);
-    const tenantId = req.params.tenantId; // Đích yêu cầu, chưa phải bằng chứng quyền.
+    const tenantId = req.params.tenantId; // Requested target, not proof of permission.
     const resource = await documents.findWithinTenant(tenantId, req.params.id);
     if (!resource) return res.sendStatus(404);
 
     const decision = authorizeDocumentForUser(
       subject,
-      "document:read", // Action được endpoint xác định, không từ body.
+      "document:read", // Action set by endpoint, never from body.
       resource,
       { nowMs: Date.now(), lastMfaAtMs: req.auth.verifiedMfaAtMs },
     );
@@ -379,30 +379,30 @@ app.get("/tenants/:tenantId/documents/:id", requireAuthentication,
   });
 ```
 
-Trong production, truy vấn nên được giới hạn sau khi kiểm tra membership hợp lệ của tenant, nếu phù hợp kiến trúc; với tài nguyên nhạy cảm, API cũng có thể trả `404` khi không được phép để giảm lộ sự tồn tại của tài liệu. `toAuthorizedDocumentView` chỉ trả các trường mà người dùng được phép xem. Không chỉ kiểm tra ở endpoint đơn lẻ: danh sách, tìm kiếm, export, URL tải xuống và background job cũng phải giữ đúng phạm vi.
+In production, queries should be scoped after checking valid tenant membership where appropriate for the architecture; for sensitive resources, the API can also return `404` when unauthorized to minimize leaking document existence. `toAuthorizedDocumentView` returns only the fields the user is allowed to view. Do not enforce only on single-item endpoints: lists, searches, exports, download URLs, and background jobs must uphold the exact same boundaries.
 
-Khi cập nhật dữ liệu, việc kiểm tra quyền và ghi DB cần xử lý **time-of-check to time-of-use (TOCTOU)**: nếu tài liệu bị khóa hoặc quyền bị thu hồi giữa hai bước, phải có transaction, cập nhật có điều kiện hoặc kiểm soát phiên bản thích hợp.
+When updating data, permission checks and DB writes must handle **time-of-check to time-of-use (TOCTOU)**: if a document is locked or permissions are revoked between the two steps, use appropriate transactions, conditional updates, or version checks.
 
-## 8. Những lỗi khiến user có nhiều quyền hơn cần thiết
+## 8. Mistakes that leave users with more permissions than needed
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Mặc định mọi người là `admin` để dễ hỗ trợ | Quyền rộng từ ngày đầu | Role cơ bản ít quyền; phê duyệt từng quyền nâng cao |
-| Dùng `*:*` hoặc wildcard mở rộng theo mọi action mới | Action mới vô tình được cấp | Allowlist action tường minh, review khi thêm tính năng |
-| Role không gắn tenant | User của `T1` truy cập `T2` | Membership và grant bắt buộc có phạm vi tenant |
-| Có permission `read` là xem được mọi ID | IDOR/BOLA | Kiểm tra owner, quan hệ chia sẻ và object-level authorization |
-| Gộp `view`, `export`, `share`, `delete` thành một nhóm | Người chỉ cần xem có thể phát tán/xóa dữ liệu | Tách action theo nhiệm vụ và mức độ rủi ro |
-| Giữ quyền sau khi chuyển nhóm công việc | Privilege creep | Revoke quyền cũ khi thay đổi nhiệm vụ, rà soát định kỳ |
-| Tin role trong JWT đến hết hạn dài dù đã bị thu hồi | Quyền cũ tiếp tục hoạt động | Token/session lifecycle, lookup hiện hành, cache invalidation |
-| Cho user tự duyệt/cấp quyền nhạy cảm | Tự nâng đặc quyền | SoD, phê duyệt độc lập và kiểm tra actor của thao tác grant |
-| Ẩn nút trên UI rồi không kiểm tra API | Gọi trực tiếp vẫn sửa được | Authorization tại PEP server cho mọi đường nhạy cảm |
-| Khẩn cấp thì bỏ qua policy hoàn toàn | Không kiểm soát, khó truy vết | Break-glass có giới hạn, thời hạn và audit |
+| Making everyone `admin` by default for easy support | Over-broad access from day one | Minimal baseline roles; individual approval for elevated permissions |
+| Using `*:*` or wildcards that expand to all new actions | New actions are granted unintentionally | Explicit action allowlists, reviewed when adding features |
+| Roles not bound to a tenant | Users in `T1` access `T2` | Require tenant scope on memberships and grants |
+| `read` permission grants access to any ID | IDOR/BOLA | Check ownership, sharing relationships, and object-level authorization |
+| Bundling `view`, `export`, `share`, `delete` into one group | Read-only users can exfiltrate or delete data | Split actions by task and risk level |
+| Keeping old permissions after changing teams | Privilege creep | Revoke old permissions on job changes, run periodic reviews |
+| Trusting JWT roles until long expiration despite revocation | Old permissions continue working | Token/session lifecycle, current lookups, cache invalidation |
+| Letting users self-approve/grant sensitive rights | Self-elevation | SoD, independent approval, and actor checks on grant operations |
+| Hiding UI buttons without API checks | Direct calls still modify data | Server-side PEP authorization on all sensitive paths |
+| Bypassing policies completely in emergencies | Uncontrolled, hard to trace | Bounded break-glass with expiration and audit |
 
-Một chính sách cấp quyền tốt cần xét cả **quyền đã cấp ở thời điểm tạo tài khoản** và **đường có thể tích lũy hoặc tự nâng quyền sau đó**. Ví dụ user có `member:manage` không được phép sửa `role=tenant_admin` của chính mình nếu chính sách không cho phép.
+A sound granting policy evaluates both **permissions granted at account creation** and **paths to accumulate or self-escalate permissions later**. For example, a user holding `member:manage` must not be allowed to set `role=tenant_admin` on themselves if policy prohibits it.
 
-## 9. Audit, rà soát và đo hiệu quả least privilege
+## 9. Auditing, reviewing, and measuring least-privilege effectiveness
 
-Để vận hành least privilege, nhóm quản trị cần biết **ai có quyền gì, ở đâu, do ai phê duyệt và còn cần thiết hay không**. Một event audit về quyết định truy cập có thể chứa:
+To operate least privilege, administrators need to know **who holds what permission, where, approved by whom, and whether it is still needed**. An access decision audit event can contain:
 
 ```json
 {
@@ -417,59 +417,59 @@ Một chính sách cấp quyền tốt cần xét cả **quyền đã cấp ở 
 }
 ```
 
-Ngoài audit truy cập, việc **cấp, sửa, gia hạn, phê duyệt và thu hồi** quyền cũng cần dấu vết: ai yêu cầu, ai phê duyệt, mục đích, đối tượng/tenant, hiệu lực và thời điểm. Không ghi token, mật khẩu, cookie phiên, nội dung bí mật hoặc dữ liệu cá nhân không cần thiết vào log.
+Beyond access audits, **granting, modifying, extending, approving, and revoking** permissions also need an audit trail: requester, approver, purpose, object/tenant, validity window, and timestamp. Never log tokens, passwords, session cookies, secrets, or unnecessary personal data.
 
-Chỉ số vận hành có thể theo dõi gồm:
+Operational metrics to track include:
 
-- Số lượng tài khoản có role đặc quyền cao và tỷ lệ có lý do nghiệp vụ rõ ràng.
-- Số grant tạm thời đã hết hạn nhưng còn được hệ thống chấp nhận (mục tiêu là **0**).
-- Thời gian từ lúc rời tenant hoặc chuyển vai trò đến khi quyền cũ không còn hiệu lực.
-- Tỷ lệ quyền lâu không sử dụng được rà soát và thu hồi **sau khi xác minh không còn cần thiết**.
-- Số lần policy từ chối truy cập chéo tenant, đọc/sửa đối tượng trái quyền, hoặc yêu cầu tự nâng cấp quyền.
+- Number of accounts with high-privilege roles and the proportion with clear business justification.
+- Number of expired temporary grants still accepted by the system (target: **0**).
+- Time elapsed from leaving a tenant or changing roles until old permissions cease to work.
+- Rate of long-unused permissions reviewed and revoked **after verifying they are no longer needed**.
+- Count of policy denials for cross-tenant access, unauthorized object read/edit, or self-elevation attempts.
 
-Chỉ số là tín hiệu để kiểm tra và cải tiến, **không chứng minh tuyệt đối** rằng mọi quyền đều đúng. Một permission ít được dùng có thể vẫn cần thiết cho nhiệm vụ khẩn cấp; quyết định thu hồi phải có chủ sở hữu nghiệp vụ và phương án cấp lại phù hợp.
+Metrics are signals to inspect and improve, **not absolute proof** that every permission is right-sized. An infrequently used permission may still be necessary for emergency duties; revocation decisions require a business owner and a suitable re-grant path.
 
-## 10. Kiểm thử least privilege cho user
+## 10. Testing least privilege for users
 
-Kiểm thử cả hàm policy lẫn endpoint thật. Cố định user và tài nguyên rồi thay đổi từng yếu tố **action, resource, tenant, thời gian, session và grant**:
+Test both the policy function and real endpoints. Hold the user and resource fixed while varying **action, resource, tenant, time, session, and grant**:
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test case | Condition | Expected outcome |
 | --- | --- | --- |
-| Quyền tối thiểu đúng | Contributor sửa bản nháp do mình sở hữu trong tenant hiện hành | **ALLOW** |
-| Viewer cố sửa | Viewer sửa bản nháp của mình | **DENY** |
-| Sửa tài liệu người khác | Contributor có `update` nhưng owner khác | **DENY** |
-| Tài liệu đã khóa/xuất bản | Contributor là owner nhưng không còn bản nháp có thể sửa | **DENY** |
-| Chuyển tenant | Contributor ở `T1`, viewer ở `T2`, muốn sửa tài liệu `T2` | **DENY** |
-| Không thuộc tenant | User truy cập bản ghi của `T3` | **DENY**, không lộ dữ liệu |
-| Xuất khi thiếu grant | Có quyền đọc nhưng không có grant export | **DENY** |
-| Grant đúng tài nguyên | Có grant export hợp lệ cho `DOC-42` và MFA mới | **ALLOW** nếu các điều kiện nguồn đạt |
-| Grant sai tài nguyên | Dùng grant `DOC-42` để xuất `DOC-99` | **DENY** |
-| Grant sai tenant | Dùng grant của `T1` cho tài nguyên `T2` | **DENY** |
-| Grant chưa bắt đầu | Thời điểm trước `notBefore` | **DENY** |
-| Grant đúng lúc hết hạn | `nowMs === expiresAtMs` | **DENY** |
-| MFA không đủ mới | Grant đúng nhưng MFA quá 10 phút hoặc thiếu bằng chứng | **DENY** |
-| Tài liệu restricted | Grant đúng nhưng classification `restricted` | **DENY** |
-| Thu hồi membership | Session còn hợp lệ nhưng membership bị vô hiệu | **DENY** |
-| Tự cấp quyền | User gửi yêu cầu nâng role hoặc phê duyệt grant của mình trái policy | **DENY** |
-| Giả mạo dữ liệu client | Body chứa `role=tenant_admin`, `ownerId=lan`, `mfaFresh=true` | Không thay đổi dữ liệu quyền được xác minh |
-| API list và bulk | Một danh sách chứa tài nguyên ngoài quyền | Không trả dữ liệu trái phép; không sửa bản ghi bị cấm |
-| Token/quyền cache cũ | Quyền đã thu hồi nhưng request còn token cũ | Quyền cũ không vượt thời hạn thu hồi đã cam kết |
+| Exact least privilege | Contributor edits own draft in current tenant | **ALLOW** |
+| Viewer attempts edit | Viewer edits their own draft | **DENY** |
+| Edit someone else's doc | Contributor has `update` but different owner | **DENY** |
+| Locked/published doc | Contributor is owner but doc is no longer an editable draft | **DENY** |
+| Switch tenant | Contributor in `T1`, viewer in `T2`, tries to edit `T2` doc | **DENY** |
+| Not in tenant | User accesses record in `T3` | **DENY**, no data leaked |
+| Export without grant | Has read access but no export grant | **DENY** |
+| Grant matches resource | Valid export grant for `DOC-42` and fresh MFA | **ALLOW** if source conditions pass |
+| Grant wrong resource | Uses `DOC-42` grant to export `DOC-99` | **DENY** |
+| Grant wrong tenant | Uses `T1` grant on `T2` resource | **DENY** |
+| Grant not yet active | Current time before `notBefore` | **DENY** |
+| Grant at exact expiry | `nowMs === expiresAtMs` | **DENY** |
+| Stale MFA | Valid grant but MFA older than 10 minutes or missing | **DENY** |
+| Restricted document | Valid grant but `restricted` classification | **DENY** |
+| Revoked membership | Valid session but membership deactivated | **DENY** |
+| Self-granting | User attempts role elevation or self-approves grant against policy | **DENY** |
+| Client-forged fields | Body includes `role=tenant_admin`, `ownerId=lan`, `mfaFresh=true` | Does not alter verified permission data |
+| List and bulk APIs | List includes out-of-scope resources | Unauthorized items omitted; forbidden records unmodified |
+| Stale token/cached rights | Revoked permission while request carries old token | Stale permission does not outlive committed revocation window |
 
-**Unit test** kiểm tra logic của hàm authorization với các dữ liệu đầu vào cố định. **Integration test** phải chạy qua authentication middleware, nguồn membership, repository, API, export và cache, vì một hàm policy đúng vẫn có thể bị bỏ qua ở endpoint khác. Khi thêm action, role hoặc resource mới, cần kiểm tra rằng **không có quyền mặc định ngoài dự kiến**.
+**Unit tests** verify authorization function logic with fixed inputs. **Integration tests** must run through authentication middleware, membership stores, repositories, APIs, exports, and caches, because a correct policy function can still be bypassed on another endpoint. When adding new actions, roles, or resources, verify that **no unexpected default permissions appear**.
 
-### Bài tập tình huống
+### Scenario exercise
 
-Lan làm tại tenant `T1`, role `contributor`. Lúc 10:00 Lan có quyền sửa bản nháp `A` do mình sở hữu. Lúc 10:10 Lan được duyệt grant `document:export` cho `A` có hiệu lực đến 10:30, với điều kiện MFA mới và tài liệu không restricted. Lúc 10:20, Lan thử dùng grant đó xuất tài liệu `B` của đồng nghiệp. Lúc 10:31, Lan thử xuất lại `A` dù vừa thực hiện MFA. Đến ngày hôm sau, Lan rời dự án và membership `T1` bị thu hồi.
+Lan works in tenant `T1` with role `contributor`. At 10:00, Lan has permission to edit draft `A` that she owns. At 10:10, Lan is approved for a `document:export` grant on `A` valid until 10:30, conditioned on fresh MFA and non-restricted status. At 10:20, Lan tries using that grant to export a colleague's document `B`. At 10:31, Lan tries exporting `A` again right after completing MFA. The next day, Lan leaves the project and her `T1` membership is revoked.
 
-**Câu hỏi:** Điều gì được phép, điều gì phải từ chối?
+**Question:** What is allowed, and what must be denied?
 
-**Đáp án:** Sửa `A` lúc 10:00 được phép nếu bản nháp chưa khóa và các điều kiện khác đạt. Xuất `A` trong 10:10–trước 10:30 được phép **chỉ khi** có quyền đọc nguồn, grant đúng phạm vi và MFA hợp lệ. Xuất `B` lúc 10:20 bị từ chối vì grant chỉ dành cho `A`, đồng thời có thể thiếu quyền đọc đối tượng. Xuất `A` lúc 10:31 bị từ chối vì grant hết hạn, dù MFA còn mới. Sau khi membership `T1` bị thu hồi, các yêu cầu cần quyền trong tenant này phải bị từ chối dù phiên đăng nhập chưa hết hạn.
+**Answer:** Editing `A` at 10:00 is allowed if the draft is unlocked and other conditions pass. Exporting `A` between 10:10 and before 10:30 is allowed **only if** Lan holds source read access, the scoped grant, and valid MFA. Exporting `B` at 10:20 is denied because the grant is solely for `A`, and Lan may also lack object-level read access. Exporting `A` at 10:31 is denied because the grant expired, even with fresh MFA. After `T1` membership is revoked, requests requiring permissions in that tenant must be denied even if the login session has not expired.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-- **Least privilege cho user** là cấp quyền tối thiểu **theo nhiệm vụ, action, resource, tenant và thời hạn**, đồng thời kiểm tra điều kiện ngữ cảnh tại lúc sử dụng.
-- **Đăng nhập thành công không đồng nghĩa được phép**: quyền nền từ RBAC phải được giới hạn bằng ABAC, quyền đối tượng và tenant.
-- **Tách thao tác nhạy cảm** như export, share, delete, quản trị quyền khỏi quyền đọc/sửa thông thường; quyền đặc biệt nên có phạm vi nhỏ, phê duyệt và thời hạn phù hợp.
-- **Quản lý vòng đời quyền** gồm cấp mới, phê duyệt, chuyển vai trò, rà soát, thu hồi và xử lý khẩn cấp; tránh quyền tích lũy sau khi đổi công việc.
-- **Server phải thực thi authorization ở mọi đường truy cập** theo deny by default; không tin role, owner, tenant, grant hoặc trạng thái MFA do client tự khai.
-- **Kiểm thử các ca bị từ chối** cũng quan trọng như ca được phép: sai ID, sai tenant, grant hết hạn, quyền bị thu hồi, thao tác hàng loạt và tự nâng quyền.
+- **Least privilege for users** means granting minimal permissions **by task, action, resource, tenant, and duration**, while checking context conditions at use time.
+- **Successful login does not imply authorization**: baseline RBAC permissions must be constrained by ABAC, object-level permissions, and tenant boundaries.
+- **Separate sensitive operations** such as export, share, delete, and permission administration from routine read/edit access; special permissions should be narrowly scoped, approved, and time-bound.
+- **Manage the permission lifecycle** across onboarding, approvals, role transfers, reviews, revocation, and emergency access; prevent privilege creep after job changes.
+- **The server must enforce authorization on all access paths** following deny by default; never trust client-asserted roles, owners, tenants, grants, or MFA states.
+- **Testing deny cases** is just as important as testing allow cases: wrong IDs, wrong tenants, expired grants, revoked permissions, bulk operations, and self-elevation.

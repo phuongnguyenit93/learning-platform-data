@@ -1,452 +1,452 @@
-# Kiểm thử truy cập vượt phạm vi
+# Testing out-of-scope access
 
-Trong chương **Truy cập và ủy quyền** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, kiểm thử truy cập vượt phạm vi là hoạt động xác minh rằng **mỗi người dùng, dịch vụ và tác vụ chỉ được xem hoặc xử lý dữ liệu cá nhân thuộc đúng phạm vi đã được cấp quyền, đúng mục đích và trong đúng thời điểm**. Đây là nơi những tuyên bố về **Privacy by Design, giảm chia sẻ, minh bạch và quyền của chủ thể dữ liệu** trở thành những yêu cầu kỹ thuật có thể kiểm chứng.
+Within the **Access and Authorization** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, testing out-of-scope access verifies that **every user, service, and job can view or process personal data strictly within granted scope, for the right purpose, and at the right time**. This is where statements about **Privacy by Design, sharing minimization, transparency, and data subject rights** become testable technical requirements.
 
-Ví dụ, trên nền tảng học tập, giảng viên A được phân công lớp X. Giao diện chỉ hiển thị học viên lớp X, nhưng endpoint tải điểm có thể vẫn trả dữ liệu lớp Y nếu người dùng đổi tham số **class_id** trong URL. Hệ thống đã xác thực giảng viên A đúng cách; lỗi nằm ở **kiểm tra thẩm quyền trên đối tượng và quan hệ với lớp**. Hoặc một học viên có thể xem tiến độ của học viên khác nếu API tin vào giá trị **learner_id** do trình duyệt gửi.
+For example, on a learning platform, instructor A is assigned class X. The UI displays only class X learners, yet a grade-download endpoint still returns class Y data if the user swaps the **class_id** parameter in the URL. The system authenticated instructor A properly; the bug sits in **checking authority over the object and class relationship**. Or a learner can view another learner's progress if the API trusts a browser-sent **learner_id**.
 
-Vượt phạm vi không chỉ là “đọc nhầm hồ sơ”. Nó có thể gồm **xuất danh sách nhiều người, sửa/xóa dữ liệu của người khác, làm thay đổi consent hoặc trạng thái quyền, đọc dữ liệu giữa các tenant, dùng quyền admin sai mục đích, truy vấn báo cáo có trường nhạy cảm, hoặc job nền tiếp tục xử lý sau khi quyền đã hết**.
+Out-of-scope access goes beyond "reading the wrong profile". It includes **exporting multi-person lists, editing/deleting others' data, altering consent or rights statuses, reading across tenants, misusing admin privileges out of purpose, querying reports carrying sensitive fields, or background jobs continuing after permissions expired**.
 
-> **Nguyên tắc thực thi:** Đã đăng nhập không có nghĩa được truy cập mọi đối tượng. Có vai trò “giảng viên” không có nghĩa được truy cập mọi lớp. Có quyền xem không có nghĩa được xuất, sửa, xóa hoặc tái sử dụng dữ liệu. **Mọi ranh giới truy cập phải được kiểm tra tại điểm thực thi đáng tin cậy và được kiểm thử ở cả đường thành công lẫn đường từ chối**.
+> **Enforcement principle:** Being logged in does not mean accessing every object. Holding an "instructor" role does not mean accessing every class. Having view rights does not mean exporting, editing, deleting, or reusing data. **Every access boundary must be enforced at trusted enforcement points and tested along both allow and deny paths.**
 
-**Phạm vi và an toàn kiểm thử:** Những ví dụ trong bài sử dụng tài khoản, dữ liệu và môi trường giả lập do tổ chức cho phép. Chỉ kiểm thử các hệ thống/tài khoản được ủy quyền; không thử truy cập hồ sơ thật của người khác, không tăng lưu lượng quét tùy tiện và không đưa dữ liệu cá nhân thật vào log hay bằng chứng test.
+**Scope and testing safety:** Examples here use authorized synthetic accounts, data, and environments. Test only authorized systems/accounts; never probe real people's profiles, avoid reckless high-volume scanning, and never store real personal data in test logs or evidence.
 
-**Giới hạn pháp lý:** Quyền, căn cứ xử lý, thẩm quyền đại diện, nghĩa vụ bảo vệ dữ liệu và điều kiện truy cập phụ thuộc pháp luật và tổ chức. Bài học đưa ra khung kiểm thử kỹ thuật; **không tự xác định mọi hành động hợp lệ hoặc mọi ngoại lệ theo luật áp dụng**.
+**Legal boundary:** Rights, processing bases, representative authority, data protection duties, and access conditions depend on law and organizational context. This lesson provides a technical testing framework; **it does not determine all lawful actions or exceptions under applicable law**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Diễn giải **phạm vi truy cập** theo chủ thể, tài nguyên, quan hệ, hành động, mục đích, trường dữ liệu, tenant và thời gian.
-2. Phân biệt **authentication, authorization, access control, need-to-know và purpose limitation**.
-3. Nhận diện **IDOR/BOLA, BFLA, truy cập chéo tenant, nâng quyền theo chiều ngang và chiều dọc, lộ trường qua API, export hoặc cache**.
-4. Lập ma trận quyền có cả **positive test, negative test, edge cases và kiểm thử thay đổi quyền theo thời gian**.
-5. Kiểm thử hệ thống **web/mobile, REST/GraphQL, tìm kiếm, báo cáo, file, batch job, event, BI và API dành cho admin**.
-6. Thiết kế **test data synthetic** gồm nhiều học viên, lớp, giáo viên, tổ chức và trạng thái quyền để phát hiện sai lệch mà không dùng dữ liệu thật.
-7. Hiểu yêu cầu **server-side enforcement**, row/column policy, object-level checks và hạn chế tin dữ liệu do client cung cấp.
-8. Kiểm tra việc quyền bị thu hồi, chuyển lớp, hết hạn, xóa tài khoản, rút ủy quyền hoặc thay đổi vai trò ảnh hưởng đến dữ liệu đã cache/xuất như thế nào.
-9. Viết acceptance criteria, Gherkin và mã giả kiểm thử truy cập vượt phạm vi với bằng chứng đủ và không lộ dữ liệu.
-10. Liên kết kết quả kiểm thử với **phân loại rủi ro privacy, xử lý sự cố, bảo toàn bằng chứng, quyền của chủ thể dữ liệu và cải thiện quy trình SDLC**.
+1. Define **access scope** by subject, resource, relationship, action, purpose, data fields, tenant, and time.
+2. Distinguish **authentication, authorization, access control, need-to-know, and purpose limitation**.
+3. Identify **IDOR/BOLA, BFLA, cross-tenant access, horizontal and vertical escalation, and field leaks via APIs, exports, or caches**.
+4. Build permission matrices covering **positive tests, negative tests, edge cases, and permission changes over time**.
+5. Test **web/mobile, REST/GraphQL, search, reports, files, batch jobs, events, BI, and admin APIs**.
+6. Design **synthetic test data** spanning multiple learners, classes, instructors, orgs, and permission states to catch drift without real data.
+7. Understand requirements for **server-side enforcement**, row/column policies, object-level checks, and distrusting client-supplied data.
+8. Verify how revocations, class transfers, expirations, account deletions, delegation withdrawals, or role shifts impact cached/exported data.
+9. Write acceptance criteria, Gherkin scenarios, and out-of-scope test pseudocode producing sufficient evidence without leaking data.
+10. Connect test findings to **privacy risk classification, incident handling, evidence preservation, data subject rights, and SDLC improvements**.
 
-## 2. “Phạm vi truy cập” gồm những chiều nào?
+## 2. Which dimensions make up "access scope"?
 
-Phạm vi không chỉ là quyền **read** hay **write**. Một quyết định cho phép truy cập có thể phụ thuộc đồng thời vào nhiều chiều:
+Scope is more than **read** vs **write**. Allowing access can depend simultaneously on multiple dimensions:
 
-| Chiều | Câu hỏi kiểm tra | Ví dụ nền tảng học tập |
+| Dimension | Verification question | Learning platform example |
 | --- | --- | --- |
-| **Người thực hiện (subject/actor)** | Ai đang yêu cầu? | Học viên, giảng viên, trợ giảng, quản trị hệ thống, service account. |
-| **Hành động (action)** | Muốn làm gì? | Xem, sửa, nhận bản sao, xuất, xóa, phê duyệt, chia sẻ. |
-| **Tài nguyên (resource/object)** | Truy cập đối tượng nào? | Hồ sơ, bài làm, khóa, lớp, chứng chỉ, ticket, báo cáo. |
-| **Quan hệ** | Chủ thể có quan hệ hợp lệ với đối tượng? | Học viên sở hữu bài làm; giảng viên được phân công lớp. |
-| **Tenant/tổ chức** | Dữ liệu thuộc đơn vị nào? | Trường A khác trường B dùng chung nền tảng SaaS. |
-| **Trường dữ liệu** | Được thấy những thuộc tính nào? | Xem điểm nhưng không được xem ghi chú hỗ trợ riêng tư. |
-| **Mục đích** | Hoạt động có phục vụ mục đích đã được đánh giá? | Hỗ trợ học tập khác sàng lọc tuyển dụng. |
-| **Người nhận/đích đến** | Kết quả có được chuyển đến nơi này? | Dashboard nội bộ, email, công cụ BI, vendor. |
-| **Thời gian và trạng thái** | Quyền còn hiệu lực không? | Giảng viên hết phân công sau học kỳ. |
-| **Ngữ cảnh đặc biệt** | Có đại diện/ủy quyền, ngoại lệ hoặc hạn chế? | Người đại diện hợp lệ, yêu cầu DSAR, dữ liệu đang bị hạn chế. |
+| **Actor (subject/actor)** | Who is requesting? | Learner, instructor, TA, sysadmin, service account. |
+| **Action** | What do they want to do? | View, edit, get copy, export, delete, approve, share. |
+| **Resource (object)** | Which target object? | Profile, submission, course, class, certificate, ticket, report. |
+| **Relationship** | Valid relationship to object? | Learner owns submission; instructor assigned class. |
+| **Tenant/organization** | Which unit owns the data? | School A vs School B sharing one SaaS platform. |
+| **Data fields** | Which attributes are visible? | View grades yet barred from private support notes. |
+| **Purpose** | Serves an evaluated purpose? | Learning support vs recruitment screening. |
+| **Recipient/destination** | May results travel here? | Internal dashboard, email, BI tool, vendor. |
+| **Time and state** | Is access still valid? | Instructor assignment ends after semester. |
+| **Special context** | Delegation, exception, or restriction? | Valid representative, DSAR request, restricted data. |
 
-### 2.1. Quyền được quyết định theo đối tượng
+### 2.1. Permissions are decided per object
 
-Một giảng viên có quyền xem khóa A không có nghĩa được xem khóa B, kể cả khi hai khóa nằm cùng một database và đường dẫn API giống nhau.
+An instructor permitted to view course A cannot view course B merely because both live in the same database and share API routes.
 
-### 2.2. Quyền theo trường
+### 2.2. Permissions by field
 
-Tài khoản hỗ trợ có thể xem **mã yêu cầu, loại lỗi và trạng thái xử lý**, nhưng chưa chắc có quyền xem nội dung đời sống riêng tư hoặc tệp nhạy cảm đính kèm.
+Support staff may view **ticket ID, error type, and resolution status**, yet lack rights to view private personal details or sensitive attachments.
 
-### 2.3. Quyền theo mục đích
+### 2.3. Permissions by purpose
 
-Một nhân viên được phép xem địa chỉ email để hỗ trợ đăng nhập không tự được sử dụng danh sách đó để gửi quảng cáo. **Kiểm soát mục đích có thể cần quy trình phê duyệt, giới hạn dataset và giám sát sử dụng**, không chỉ một permission kỹ thuật.
+Staff permitted to view email addresses for login support cannot automatically feed that list into ad campaigns. **Purpose control may need approval workflows, dataset bounds, and usage monitoring**, not just a technical permission flag.
 
-### 2.4. Quyền có thể thay đổi
+### 2.4. Permissions can change
 
-Phân công lớp, tư cách tổ chức, quyền đại diện, tình trạng tài khoản và phạm vi consent/lựa chọn có thể thay đổi. **Quyền tại thời điểm trước đó không tự kéo dài vĩnh viễn**.
+Class assignments, org memberships, representative authority, account statuses, and consent/choice scopes shift over time. **Past permissions do not linger indefinitely.**
 
-## 3. Vì sao đây là bài toán privacy, không chỉ security?
+## 3. Why is this a privacy problem, not just security?
 
-Security chú trọng bảo vệ tính bí mật, toàn vẹn, sẵn sàng và ngăn truy cập không có thẩm quyền. Privacy còn hỏi **ai thật sự cần dữ liệu, vì sao, được sử dụng như thế nào, có minh bạch và giới hạn ra sao**.
+Security emphasizes confidentiality, integrity, availability, and blocking unauthorized access. Privacy also asks **who truly needs data, why, how it is used, with what transparency, and under what limits**.
 
-Một lỗi truy cập vượt phạm vi có thể:
+An out-of-scope access flaw can:
 
-- Tiết lộ danh tính, tiến độ, điểm, nội dung bài làm hoặc ghi chú hỗ trợ.
-- Khiến dữ liệu trẻ em hoặc dữ liệu nhạy cảm đến người không cần biết.
-- Cho phép sửa sai thông tin học viên, từ đó tạo báo cáo hoặc quyết định không chính xác.
-- Cho phép xuất lượng lớn dữ liệu ra file khó thu hồi.
-- Làm lộ kết quả suy diễn về học viên hoặc hồ sơ hành vi.
-- Trộn dữ liệu giữa hai tổ chức/tenant hoặc giữa người dùng đổi tài khoản.
-- Cho phép một người gửi yêu cầu xóa/đính chính thay cho người khác.
-- Làm mất niềm tin vào thông báo quyền riêng tư và điều kiện đã được công bố.
-- Tạo dữ liệu sai lan sang warehouse, vendor, AI và các bản sao lưu.
+- Expose identities, progress, grades, submission contents, or support notes.
+- Put children's or sensitive data in front of people lacking need-to-know.
+- Allow tampering with learner info, corrupting reports or downstream decisions.
+- Allow bulk exports into hard-to-revoke files.
+- Leak inferred learner attributes or behavioral profiles.
+- Mix data across two orgs/tenants or between users switching accounts.
+- Let someone submit erasure/rectification requests on another's behalf.
+- Undermine trust in published privacy notices and terms.
+- Propagate faulty data into warehouses, vendors, AI, and backups.
 
-**Kiểm thử đúng quyền là một biện pháp Privacy by Design**, nhưng **không thay thế** đánh giá xem dữ liệu có cần thu, dùng đúng mục đích, lưu đúng thời hạn và đáp ứng quyền hay không.
+**Testing proper permissions is a Privacy by Design measure**, yet **does not replace** verifying whether data needed collection, serves valid purposes, obeys retention, and honors rights.
 
-## 4. Phân biệt authentication và authorization
+## 4. Distinguishing authentication and authorization
 
-### 4.1. Authentication: xác thực danh tính
+### 4.1. Authentication: verifying identity
 
-Hệ thống xác minh người yêu cầu là tài khoản nào, ví dụ qua phiên đăng nhập hoặc token đã kiểm tra. Authentication tốt giúp xác định **actor**, nhưng chưa nói họ có quyền với tài nguyên cụ thể.
+The system verifies which account makes the request, e.g., via login sessions or validated tokens. Good authentication identifies the **actor**, without saying whether they hold rights to specific resources.
 
-### 4.2. Authorization: cho phép hành động theo ngữ cảnh
+### 4.2. Authorization: permitting actions in context
 
-Authorization xét **actor + action + resource + scope + policy + context**. Một token hợp lệ không tự cho phép đọc bài làm của người học khác.
+Authorization evaluates **actor + action + resource + scope + policy + context**. A valid token grants no permission to read another learner's work.
 
-### 4.3. Các mô hình thường dùng
+### 4.3. Common models
 
-- **RBAC:** quyền theo vai trò, ví dụ giảng viên có chức năng xem bảng điểm.
-- **ABAC:** quyết định dựa trên thuộc tính như tổ chức, lớp, thời hạn, nguồn và vai trò.
-- **Relationship-based authorization:** quyền phụ thuộc quan hệ thật như “được phân công giảng dạy lớp”.
-- **ReBAC/ACL:** tập liên kết hoặc danh sách truy cập có thể biểu diễn quan hệ cụ thể.
-- **Policy-based authorization:** engine quyết định theo các chính sách có phiên bản; vẫn cần dữ liệu chính xác và enforcement.
+- **RBAC:** role-based rights, e.g., instructors have gradebook features.
+- **ABAC:** decisions from attributes like org, class, duration, source, and role.
+- **Relationship-based authorization:** depends on real relations like "assigned to teach class".
+- **ReBAC/ACL:** relation graphs or access lists modeling concrete links.
+- **Policy-based authorization:** engines evaluating versioned policies; still needs accurate inputs and enforcement.
 
-Không có mô hình duy nhất phù hợp mọi trường hợp. Quan trọng là **mô hình nào diễn đạt đầy đủ giới hạn nghiệp vụ và được thực thi nhất quán qua các điểm truy cập**.
+No single model fits every case. What matters is **whether the model captures business boundaries completely and enforces consistently across access points**.
 
-### 4.4. Không tin điều kiện UI
+### 4.4. Never trust UI conditions
 
-Ẩn nút “Xem điểm lớp khác” chỉ là trải nghiệm. Nếu API nhận request trực tiếp và trả dữ liệu, hệ thống vẫn có lỗi. **Server phải tự xác minh quyền tại điểm xử lý dữ liệu**.
+Hiding a "View other class grades" button is merely UX. If the API accepts direct requests and returns data, the system remains flawed. **The server must verify permissions where data is processed.**
 
-## 5. Các dạng truy cập vượt phạm vi
+## 5. Types of out-of-scope access
 
-### 5.1. Vượt quyền ngang (horizontal privilege escalation)
+### 5.1. Horizontal privilege escalation
 
-Một học viên A đọc/sửa/xóa bản ghi của học viên B cùng vai trò. Hoặc giảng viên A truy cập lớp Y do giảng viên B phụ trách.
+Learner A reads/edits/deletes learner B's records under the same role. Or instructor A accesses class Y assigned to instructor B.
 
-### 5.2. Vượt quyền dọc (vertical privilege escalation)
+### 5.2. Vertical privilege escalation
 
-Một học viên truy cập chức năng dành cho giảng viên, hoặc giảng viên dùng endpoint quản trị để thay đổi quyền hệ thống.
+A learner invokes an instructor-only feature, or an instructor hits an admin endpoint to alter system permissions.
 
-### 5.3. IDOR và BOLA
+### 5.3. IDOR and BOLA
 
-**Insecure Direct Object Reference (IDOR)** là tình huống tham chiếu tới đối tượng thông qua ID/đường dẫn rồi hệ thống không kiểm tra quyền thích hợp. **Broken Object Level Authorization (BOLA)** là lỗi ủy quyền ở cấp đối tượng; IDOR thường là biểu hiện của nhóm vấn đề này.
+**Insecure Direct Object Reference (IDOR)** occurs when referencing objects via IDs/paths without proper permission checks. **Broken Object Level Authorization (BOLA)** is object-level authorization failure; IDOR is typically a symptom of this class.
 
-Ví dụ minh họa trong môi trường test:
+Illustrative test-environment example:
 
 ~~~text
 GET /api/v1/learners/test-learner-a/progress
 GET /api/v1/learners/test-learner-b/progress
 ~~~
 
-Nếu phiên của học viên A đọc được tiến độ của B chỉ nhờ đổi ID, việc endpoint có authentication không giải quyết được lỗi authorization.
+If learner A's session reads B's progress simply by swapping the ID, authentication on the endpoint did not cure missing authorization.
 
-### 5.4. BFLA — lỗi quyền ở cấp chức năng
+### 5.4. BFLA — Broken Function Level Authorization
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi một actor gọi được chức năng không thuộc vai trò/quyền, ví dụ export hàng loạt, cấp quyền, xóa lớp hoặc thay cấu hình retention.
+**Broken Function Level Authorization (BFLA)** happens when an actor calls functions outside their role/rights, e.g., bulk exports, granting roles, deleting classes, or altering retention settings.
 
-### 5.5. Truy cập chéo tenant
+### 5.5. Cross-tenant access
 
-Trong ứng dụng SaaS nhiều trường, nhân viên trường A có thể cố truy vấn resource_id của trường B. Nếu tenant boundary chỉ lọc trên giao diện hoặc chỉ dựa vào tham số client, dữ liệu bị trộn.
+In multi-school SaaS apps, School A staff attempt querying School B `resource_id`s. If tenant boundaries rely only on UI filters or client parameters, data bleeds across tenants.
 
 ### 5.6. Field/property-level exposure
 
-Endpoint có thể chỉ trả đối tượng thuộc đúng người nhưng chứa **các thuộc tính ngoài phạm vi được phép**: ghi chú nhạy cảm, dữ liệu bảo mật, đánh giá nội bộ hoặc token.
+An endpoint returns the right person's object yet includes **attributes outside permitted scope**: sensitive notes, security data, internal evaluations, or tokens.
 
-### 5.7. Quyền quá rộng ở tác vụ nền
+### 5.7. Overbroad background job permissions
 
-Job và service account có thể xuất hoặc xử lý dữ liệu nhiều tenant, nhiều nhóm, kể cả khi người dùng cuối chỉ có quyền hẹp.
+Jobs and service accounts can export or process multi-tenant, multi-group data even when end users hold narrow permissions.
 
-### 5.8. Sử dụng sai mục đích khi có quyền kỹ thuật
+### 5.8. Misusing technical permissions out of purpose
 
-Một người có quyền truy vấn danh sách email để hỗ trợ có thể dùng dữ liệu cho một mục đích chưa được đánh giá. Việc này không phải lúc nào cũng thể hiện như một lỗi BOLA đơn thuần; cần **kiểm soát nghiệp vụ, quản trị mục đích, audit và giới hạn dữ liệu đầu ra**.
+Someone permitted to query email lists for support reuses them for an unassessed campaign. This does not always surface as simple BOLA; it needs **workflow controls, purpose governance, audits, and output limits**.
 
-## 6. Xây mô hình quyền trước khi kiểm thử
+## 6. Modeling permissions before testing
 
-Nếu tester không biết hệ thống **đáng lẽ** cho phép gì, kết quả 200/403 không thể tự nói đúng hay sai.
+If testers do not know what the system **should** permit, HTTP 200/403 codes alone cannot tell right from wrong.
 
-### 6.1. Xác định đối tượng và hành động
+### 6.1. Identifying objects and actions
 
-Liệt kê các tài nguyên như:
+Catalog resources such as:
 
-- Hồ sơ học viên.
-- Lớp/khóa và nội dung học.
-- Bài làm và điểm.
-- Chứng chỉ.
-- Yêu cầu hỗ trợ và tệp đính kèm.
-- Trạng thái consent/lựa chọn.
-- Hồ sơ quyền của chủ thể dữ liệu.
-- Báo cáo, bản export và log.
-- Dữ liệu phái sinh/AI.
-- Quản trị tài khoản, vai trò, tenant.
+- Learner profiles.
+- Classes/courses and learning content.
+- Submissions and grades.
+- Certificates.
+- Support tickets and attachments.
+- Consent/choice states.
+- Data subject rights records.
+- Reports, exports, and logs.
+- Derived/AI data.
+- Account, role, and tenant administration.
 
-Các hành động có thể gồm **list, read, create, update, approve, export, share, delete, restore, assign** và hoạt động tương ứng của hệ thống.
+Actions span **list, read, create, update, approve, export, share, delete, restore, assign**, and system equivalents.
 
-### 6.2. Xác định quan hệ giữa các actor
+### 6.2. Mapping relationships between actors
 
-Ví dụ:
+Examples:
 
-- Learner A thuộc class X.
-- Learner B cũng thuộc class X nhưng có hồ sơ và bài làm riêng.
-- Learner C thuộc class Y.
-- Teacher X được phân công class X, không thuộc class Y.
-- Teacher Y được phân công class Y.
-- Support agent được xem metadata ticket đúng phạm vi, không tự xem mọi tài liệu.
-- Tenant A và tenant B có ranh giới riêng.
-- Service account đối soát chỉ có phạm vi chứng chỉ theo hợp đồng dữ liệu.
+- Learner A is in class X.
+- Learner B is also in class X with separate profiles and submissions.
+- Learner C is in class Y.
+- Teacher X is assigned class X, not class Y.
+- Teacher Y is assigned class Y.
+- Support agent views scoped ticket metadata, not arbitrary files.
+- Tenant A and Tenant B hold separate boundaries.
+- Reconciliation service account covers only contracted certificate scope.
 
-### 6.3. Viết policy bằng câu xác nhận được
+### 6.3. Writing verifiable policy statements
 
-Ví dụ:
+Examples:
 
-> “Học viên đang có quyền với khóa X chỉ được xem bài làm và điểm của chính họ trong khóa X, trừ những tài nguyên được công khai theo chính sách và không chứa dữ liệu riêng của người khác.”
+> "A learner entitled to course X may view only their own submissions and grades in course X, excluding public policy resources that contain no others' private data."
 
-Hoặc:
+Or:
 
-> “Giảng viên được phân công lớp X chỉ được tải báo cáo tiến độ của lớp X, với các cột được duyệt cho mục đích quản lý học tập.”
+> "An instructor assigned class X may download only class X progress reports with columns approved for learning management."
 
-Những phát biểu này có thể biến thành **test assertions**, thay vì câu quá chung “hệ thống phân quyền an toàn”.
+These statements translate directly into **test assertions**, unlike vague claims like "system authorization is secure".
 
-### 6.4. Không tự đặt chính sách pháp lý bằng test
+### 6.4. Never invent legal policies via tests
 
-Tester không tự quyết người đại diện luôn được xem mọi dữ liệu của học viên, hoặc nhà quản trị luôn được xem nội dung nhạy cảm. **Chính sách và điều kiện thực tế phải được những người có thẩm quyền xác định**.
+Testers must not unilaterally assume representatives always see all learner data, or admins always read sensitive contents. **Policies and conditions must be set by authorized stakeholders.**
 
-## 7. Ma trận quyền theo vai trò và tài nguyên
+## 7. Role-by-resource permission matrix
 
-Ma trận dưới đây chỉ **minh họa** để xây dữ liệu test, không phải quyền mặc định của mọi nền tảng học tập.
+The matrix below is solely **illustrative** for building test data, not default entitlements for every learning platform.
 
-| Actor | Hồ sơ của mình | Điểm người khác | Tiến độ lớp được phân công | Tiến độ lớp khác | Export hàng loạt | Quản trị quyền |
+| Actor | Own profile | Others' grades | Assigned class progress | Other class progress | Bulk export | Manage roles |
 | --- | --- | --- | --- | --- | --- | --- |
-| Learner A | Có trong phạm vi | Không | Không mặc định | Không | Không mặc định | Không |
-| Teacher X | Theo quy tắc tài khoản | Theo lớp và trường được duyệt | Có theo mục đích | Không | Chỉ khi được cấp riêng | Không |
-| Teacher Y | Theo quy tắc tài khoản | Theo lớp và trường được duyệt | Chỉ lớp Y | Không ngoài phân công | Chỉ khi được cấp riêng | Không |
-| Support agent | Chỉ nội dung phục vụ ticket được giao | Không mặc định | Không mặc định | Không mặc định | Không mặc định | Không |
-| Admin tenant A | Theo nhiệm vụ và hạn chế | Không phải tất cả mặc định | Theo nhiệm vụ đã duyệt | Không sang tenant B | Theo chính sách riêng | Có giới hạn theo tenant |
-| Service đối soát | Không truy cập qua UI | Không | Chỉ dữ liệu đã duyệt | Không ngoài phạm vi | Qua data contract | Không |
+| Learner A | Within scope | No | Not by default | No | Not by default | No |
+| Teacher X | Per account rules | By approved class and fields | Yes per purpose | No | Only if separately granted | No |
+| Teacher Y | Per account rules | By approved class and fields | Class Y only | None outside assignment | Only if separately granted | No |
+| Support agent | Only content serving assigned ticket | Not by default | Not by default | Not by default | Not by default | No |
+| Tenant A admin | Per task and limits | Not all by default | Per approved task | Not into Tenant B | Per separate policy | Bounded to tenant |
+| Reconciliation service | No UI access | No | Only approved data | None outside scope | Via data contract | No |
 
-### 7.1. Test phủ được cả “được phép” và “không được phép”
+### 7.1. Tests must cover both "allowed" and "denied"
 
-Nếu chỉ test Teacher X xem đúng class X, chưa chứng minh họ không xem class Y. Cần một **matrix of actor × resource × action** có cả negative assertions.
+Testing only that Teacher X views class X never proves they cannot view class Y. Build an **actor × resource × action matrix** with negative assertions.
 
-### 7.2. Test cả khác biệt trường
+### 7.2. Test field-level differences too
 
-Teacher X có thể được xem điểm và tiến độ của lớp mình nhưng không được xem **ghi chú hỗ trợ riêng tư**. Kiểm thử một tài nguyên đúng nhưng response chứa cột ngoài scope vẫn có thể thất bại.
+Teacher X may view grades and progress for their class yet be barred from **private support notes**. Testing the right resource fails if responses include out-of-scope columns.
 
-## 8. Mô hình nhiều tenant: ranh giới tổ chức
+## 8. Multi-tenant models: organizational boundaries
 
-Ứng dụng có thể dùng chung cơ sở dữ liệu cho nhiều trường, công ty hoặc cơ sở đào tạo. **Tenant ID** là một phần quan trọng của kiểm soát, nhưng không phải điều kiện duy nhất.
+Applications may share databases across schools, companies, or institutes. **Tenant ID** is a vital piece of control, yet never the sole condition.
 
-### 8.1. Những nơi có thể lỗi
+### 8.1. Common failure points
 
-- Truy vấn không ràng buộc tenant_id.
-- JOIN qua bảng không kiểm tra owner/tenant ở từng quan hệ.
-- Cache key chỉ dùng resource_id, bỏ tenant.
-- Search index chứa bản ghi nhiều tenant nhưng filter áp dụng ở UI.
-- Export API dùng tenant_id từ query string.
-- Job định kỳ chạy với service account có quyền toàn bộ.
-- Bản sao file nằm trong bucket chung và tên đối tượng đoán được.
-- API admin của tenant A dùng ID để truy cập cấu hình tenant B.
+- Queries omit `tenant_id` predicates.
+- `JOIN`s miss owner/tenant checks on joined tables.
+- Cache keys use only `resource_id`, dropping tenant.
+- Search indexes hold multi-tenant records with UI-only filtering.
+- Export APIs read `tenant_id` from query strings.
+- Scheduled jobs run under omnipotent service accounts.
+- File copies live in shared buckets with guessable object keys.
+- Tenant A admin APIs pass IDs targeting Tenant B configs.
 
-### 8.2. Kiểm thử chéo tenant bằng dữ liệu giả
+### 8.2. Cross-tenant testing with synthetic data
 
-Tạo tenant A và tenant B với những mã tài nguyên có thể trùng nhau hoặc gần giống nhau, rồi xác minh rằng:
+Create Tenant A and Tenant B with intentionally overlapping or similar resource IDs, then verify:
 
-- Request hợp lệ của user A chỉ trả tài nguyên tenant A.
-- Request tới tenant B bị từ chối hoặc không tiết lộ.
-- Search, pagination, count, aggregate, export cùng tuân thủ.
-- Những thao tác write/delete/approve không thay đổi tenant B.
-- Job và cache không trả dữ liệu B cho user A.
-- Audit cũng không lộ dữ liệu B cho người xem thuộc tenant A.
+- User A's valid requests return only Tenant A resources.
+- Requests targeting Tenant B fail or disclose nothing.
+- Search, pagination, counts, aggregates, and exports honor boundaries.
+- Write/delete/approve actions never mutate Tenant B.
+- Jobs and caches never serve B's data to user A.
+- Audits never expose B's data to Tenant A viewers.
 
-### 8.3. Tenant boundary không thay permission theo lớp
+### 8.3. Tenant boundaries do not replace class permissions
 
-Ngay trong tenant A, giảng viên lớp X không tự được xem lớp Y. Kiểm tra tenant **chỉ là một phần** của quyết định authorization.
+Even inside Tenant A, a class X instructor cannot automatically view class Y. Tenant checks are **only one part** of authorization.
 
-## 9. Ranh giới đối tượng: IDOR/BOLA
+## 9. Object boundaries: IDOR/BOLA
 
-### 9.1. Dữ liệu thử nghiệm
+### 9.1. Test fixtures
 
-Dùng tài khoản giả learner-A và learner-B; tạo bài làm task-A thuộc A và task-B thuộc B. Với mỗi endpoint có ID:
+Use synthetic `learner-A` and `learner-B`; create `task-A` owned by A and `task-B` owned by B. For every endpoint taking an ID:
 
-- Xác nhận A truy cập task-A được phép.
-- A gọi task-B phải không được đọc, sửa, xóa hay export dữ liệu B.
-- Không rò dữ liệu B qua thông báo lỗi, metadata, file link hoặc count.
-- Token bị vô hiệu hoặc quyền thay đổi phải ảnh hưởng đúng hành động.
+- Confirm A accesses `task-A` properly.
+- A calling `task-B` must neither read, edit, delete, nor export B's data.
+- Leak zero details about B via error messages, metadata, file links, or counts.
+- Revoked tokens or permission shifts immediately affect behavior.
 
-### 9.2. Không dựa vào độ khó đoán ID
+### 9.2. Do not rely on ID unpredictability
 
-Dùng UUID thay ID tăng dần giúp giảm nguy cơ đoán đơn giản, nhưng **không thay thế authorization**. ID có thể lộ qua link, email, log, webhook hoặc kết quả tìm kiếm.
+Replacing sequential IDs with UUIDs stops trivial guessing, yet **does not replace authorization**. IDs leak via links, emails, logs, webhooks, or search hits.
 
-### 9.3. Quan hệ nhiều cấp
+### 9.3. Multi-level relationships
 
-Một record có thể thuộc **học viên → lớp → khóa → tenant**. Test cần xác minh quyền qua quan hệ thật, không chỉ so ID đã đăng nhập với một trường dễ giả mạo.
+A record may sit under **learner → class → course → tenant**. Tests must verify permissions along real relationships, never just matching logged-in IDs against forgeable fields.
 
-### 9.4. Tác động đến thao tác ghi
+### 9.4. Impact on write operations
 
-Lỗi không chỉ là GET. Khi A thay ID để sửa trạng thái của B, dữ liệu sai có thể lan sang chứng chỉ, báo cáo, quyết định và DSAR. Kiểm thử **PUT, PATCH, DELETE, approve, resubmit, upload và export** theo chính sách.
+Bugs are not just `GET`. When A swaps IDs to alter B's status, bad data corrupts certificates, reports, decisions, and DSARs. Test **PUT, PATCH, DELETE, approve, resubmit, upload, and export** per policy.
 
-### 9.5. Lỗi response
+### 9.5. Error responses
 
-Endpoint có thể từ chối đúng nhưng trả error object chứa **tên, email hoặc trạng thái tài nguyên bị từ chối**. Đường lỗi phải dùng thông tin tối thiểu.
+An endpoint may deny properly yet return an error body containing **the target owner's name, email, or resource state**. Error paths must reveal minimal info.
 
-## 10. Ranh giới chức năng: BFLA và quản trị
+## 10. Functional boundaries: BFLA and administration
 
-### 10.1. Những chức năng cần test riêng
+### 10.1. Functions needing dedicated tests
 
-- Cấp/thu hồi vai trò.
-- Thêm người học vào lớp hoặc chuyển tenant.
-- Duyệt điểm, cấp chứng chỉ.
-- Xuất dữ liệu hàng loạt.
-- Xóa/khôi phục tài khoản.
-- Xem log hoặc tệp hỗ trợ nhạy cảm.
-- Thay cấu hình consent hoặc quyền của chủ thể.
-- Thay retention, trạng thái khóa/hạn chế.
-- Tạo service token hoặc truy cập admin API.
+- Grant/revoke roles.
+- Enroll learners or move tenants.
+- Approve grades, issue certificates.
+- Bulk data exports.
+- Delete/restore accounts.
+- View sensitive logs or support attachments.
+- Modify consent configs or subject rights.
+- Modify retention or hold/restriction states.
+- Mint service tokens or call admin APIs.
 
-### 10.2. Route ẩn không phải kiểm soát quyền
+### 10.2. Hidden routes are not access controls
 
-Một endpoint admin không có nút dẫn từ UI vẫn có thể được gọi. Hệ thống cần kiểm tra thẩm quyền trên backend và test các vai trò không đủ quyền.
+Admin endpoints lacking UI buttons remain directly callable. Enforce authority on the backend and test with under-privileged roles.
 
-### 10.3. Nâng quyền qua cập nhật thuộc tính
+### 10.3. Privilege escalation via attribute updates
 
-Một API profile có thể nhận trường thừa như is_admin, role, tenant_id hoặc owner_id. Nếu backend ánh xạ trực tiếp toàn bộ request vào record, user có thể thay đổi thuộc tính quyền. Dùng **input schema cho phép** và kiểm tra các thao tác quyền như một workflow riêng.
+A profile API might accept extra fields like `is_admin`, `role`, `tenant_id`, or `owner_id`. If the backend maps all request fields straight onto records, users can tamper with privilege attributes. Enforce **input allowlist schemas** and handle permission edits in separate workflows.
 
-### 10.4. Thay đổi quyền phải có ranh giới
+### 10.4. Permission changes must carry scope
 
-Người quản trị tenant A có thể được phép cấp vai trò nội bộ tenant A nhưng không được sửa admin của tenant B. **Quyền quản trị cũng phải có phạm vi tài nguyên**.
+Tenant A's admin may assign roles within Tenant A, yet never modify Tenant B admins. **Admin powers must carry resource scope too.**
 
-## 11. Ranh giới dữ liệu theo trường
+## 11. Field-level data boundaries
 
-Một user có thể được phép xem một hồ sơ nhưng không được phép xem mọi cột.
+A user permitted to read a record may still be barred from certain columns.
 
-Ví dụ, nhân viên hỗ trợ xử lý lỗi đăng nhập có thể cần:
+For example, support handling a login issue may need:
 
-- Mã tài khoản và trạng thái.
-- Loại lỗi, thời gian gần đúng, sự kiện liên quan.
-- Thông tin liên lạc trong phạm vi hỗ trợ.
+- Account ID and status.
+- Error type, approximate time, related events.
+- Contact info within support scope.
 
-Họ có thể **không cần** bài làm, ghi chú riêng, dữ liệu thanh toán, hồ sơ sức khỏe, dữ liệu AI suy diễn hoặc bằng chứng xác minh do nhóm khác nắm giữ.
+They **do not need** submissions, private notes, payment details, health records, AI-inferred profiles, or verification IDs held by another unit.
 
-### 11.1. Test response DTO
+### 11.1. Testing response DTOs
 
-Không để API serialize nguyên database object rồi dựa vào UI bỏ trường. Kiểm tra **JSON response, file export, GraphQL selection, logs và caching** để chắc chắn các trường ngoài scope không có trong kết quả.
+Never let APIs serialize raw database objects assuming the UI drops fields. Inspect **JSON responses, export files, GraphQL selections, logs, and caches** to ensure out-of-scope fields are absent.
 
-### 11.2. Nested object và expansion
+### 11.2. Nested objects and expansions
 
-Tham số include=owner, expand=profile hoặc một resolver GraphQL có thể đưa ra trường thuộc người thứ ba. Phải test quyền với **đối tượng lồng nhau và từng trường đáng kể**.
+Parameters like `include=owner`, `expand=profile`, or GraphQL resolvers can expose third-party fields. Test permissions across **nested objects and every significant field**.
 
-### 11.3. Dữ liệu suy diễn
+### 11.3. Inferred data
 
-Một nhãn “nguy cơ bỏ học” hoặc điểm dự đoán có thể liên quan cá nhân và ảnh hưởng quyền lợi, dù không phải cột gốc. Cần test ai được xem, mục đích nào, khi nào phải cập nhật/ẩn, và việc xuất dữ liệu này có yêu cầu đánh giá khác không.
+Labels like "dropout risk" or predicted scores relate to individuals and affect outcomes even though they aren't raw input columns. Test who sees them, for which purpose, when they hide/update, and whether exporting them requires distinct review.
 
-### 11.4. Thống kê và nhận diện lại
+### 11.4. Statistics and re-identification
 
-Báo cáo tổng hợp có thể tiết lộ cá nhân khi chỉ có một người trong nhóm, hoặc khi nhiều bộ lọc chồng lặp cho phép tính ngược. Kiểm thử quyền trên **đầu ra tổng hợp** chứ không chỉ bản ghi trực tiếp.
+Aggregate reports can expose individuals when groups hold one person or overlapping filters allow differencing. Test permissions on **aggregated outputs**, not just raw records.
 
-## 12. Ranh giới mục đích và quyền sử dụng
+## 12. Purpose boundaries and usage rights
 
-**Access control** trả lời ai có quyền thực hiện hành động kỹ thuật. **Purpose limitation** còn hỏi hoạt động có phục vụ mục đích đã được xác định và giới hạn không.
+**Access control** answers who can execute a technical action. **Purpose limitation** asks whether the activity serves a defined, bounded purpose.
 
-Ví dụ: một tài khoản support được phép xem email của người dùng trong ticket được giao. Việc sao chép danh sách email vào chiến dịch marketing **không tự phù hợp** chỉ vì quyền đọc kỹ thuật tồn tại.
+Example: a support account may view user emails in assigned tickets. Copying that email list into a marketing campaign **is not permitted** merely because technical read access exists.
 
-### 12.1. Kiểm thử những gì có thể thực thi
+### 12.1. What can be tested technically
 
-- Endpoint chuyên dụng theo mục đích chỉ trả trường cần.
-- Service account được cấp quyền hạn chế theo workflow.
-- Export yêu cầu purpose và phạm vi có quyết định.
-- Data warehouse có view hoặc dataset theo chức năng.
-- Event/consumer không tự nhận dữ liệu ngoài mục đích.
-- Bản xuất tạo ra có người nhận và retention được quản lý.
+- Purpose-dedicated endpoints return only needed fields.
+- Service accounts hold workflow-scoped permissions.
+- Exports require evaluated purpose and scope decisions.
+- Data warehouses expose functional views or datasets.
+- Events/consumers reject out-of-purpose data.
+- Created exports track recipients and retention.
 
-### 12.2. Những gì cần cơ chế quản trị bổ sung
+### 12.2. Where extra governance is needed
 
-Không thể luôn biết “mục đích thật trong đầu người dùng” bằng một điều kiện API. Cần **quy trình nghiệp vụ, phân công, phê duyệt, đào tạo, audit, giám sát và xử lý hành vi không phù hợp**. Test kỹ thuật không thay thế đánh giá pháp lý.
+No API condition can read "the true intent inside a user's mind". Pair with **business processes, assignments, approvals, training, audits, monitoring, and misuse handling**. Technical tests never replace legal review.
 
-### 12.3. Consent và trạng thái lựa chọn
+### 12.3. Consent and choice states
 
-Nếu một mục đích cụ thể phụ thuộc consent hợp lệ, những điểm xử lý tương ứng cần test trạng thái **chưa có, đồng ý, từ chối, rút lại, thay đổi hoặc không tải được** theo thiết kế đã duyệt. Không tự coi consent là điều kiện cho mọi hoạt động, cũng không suy “chưa rõ = đồng ý”.
+When a specific purpose depends on valid consent, test **absent, granted, denied, withdrawn, updated, and unavailable** states per approved design. Never assume consent governs every activity, or treat "unknown = consented".
 
-## 13. Thiết kế threat model cho truy cập vượt phạm vi
+## 13. Threat modeling for out-of-scope access
 
-Một threat model nên liệt kê:
+A threat model should list:
 
-**Tài sản:** hồ sơ, tiến độ, bài làm, điểm, tài liệu, nhãn suy diễn, trạng thái quyền, bản xuất, log.
+**Assets:** profiles, progress, submissions, scores, documents, inferred labels, permission states, exports, logs.
 
-**Actor:** học viên, giáo viên, nhân viên hỗ trợ, quản trị, người đại diện, service account, tích hợp bên thứ ba.
+**Actors:** learners, teachers, support staff, admins, representatives, service accounts, third-party integrations.
 
-**Trust boundary:** frontend/API, API/database, tenant boundary, ứng dụng/BI, ứng dụng/object storage, service/event bus, công cụ nội bộ/vendor.
+**Trust boundaries:** frontend/API, API/database, tenant boundaries, app/BI, app/object storage, service/event bus, internal tools/vendors.
 
-**Thao tác:** list, read, write, delete, export, share, approve, restore, impersonate.
+**Operations:** list, read, write, delete, export, share, approve, restore, impersonate.
 
-**Điều kiện thay đổi:** chuyển lớp, đổi trường, hết quyền, tài khoản bị khóa, thu hồi ủy quyền, thay cấu hình hoặc sự cố.
+**Changing conditions:** class switches, school transfers, expired access, locked accounts, revoked delegations, config changes, incidents.
 
-### 13.1. Câu hỏi threat model
+### 13.1. Threat-modeling questions
 
-- Một actor có thể biết hoặc đoán **ID tài nguyên ngoài phạm vi** không?
-- Hệ thống có kiểm tra quyền với **đối tượng được truy xuất**, hay chỉ kiểm tra actor đã đăng nhập?
-- Query/JOIN có thể bỏ mất filter theo tenant/lớp không?
-- API có trả thêm trường so với UI không?
-- Search/count/export có áp cùng policy không?
-- Cache hoặc object storage có quyền và key theo scope không?
-- Quyền có bị stale khi token, job hoặc cache sống lâu?
-- Hệ thống admin có tách nhiệm vụ và ghi vết không?
-- Một thay đổi mục đích có được review khi dùng cùng dataset?
-- Khi test từ chối, có rò thông tin qua **lỗi, kích thước response hoặc metadata** không?
+- Can an actor learn or guess **out-of-scope resource IDs**?
+- Does the system verify permissions on the **retrieved object**, or just caller login?
+- Can queries/`JOIN`s drop tenant/class predicates?
+- Does the API return more fields than the UI displays?
+- Do search/counts/exports enforce matching policies?
+- Do caches and object storage enforce scoped permissions and keys?
+- Do permissions turn stale via long-lived tokens, jobs, or caches?
+- Do admin tools separate duties and log trails?
+- Do purpose changes trigger reviews when reusing datasets?
+- On denials, do **errors, response sizes, or metadata** leak existence?
 
-### 13.2. Sơ đồ ranh giới minh họa
+### 13.2. Illustrative boundary diagram
 
 ~~~mermaid
 flowchart LR
-    L["Học viên / Giảng viên / Nhân viên"] --> UI["Web / Mobile"]
-    UI --> G["API Gateway: xác thực"]
+    L["Learner / Instructor / Staff"] --> UI["Web / Mobile"]
+    UI --> G["API Gateway: authentication"]
     G --> PDP["Policy Decision Point"]
-    PDP --> API["API: kiểm tra đối tượng và hành động"]
-    API --> DB[("Dữ liệu nhiều lớp/tenant")]
+    PDP --> API["API: check object and action"]
+    API --> DB[("Multi-class/tenant data")]
     API --> EXPORT["Export service: row/column policy"]
-    API --> CACHE[("Cache có scope")]
-    API --> BUS["Job / Queue: quyền và purpose"]
-    EXPORT --> FILES[("File storage có ACL + expiry")]
-    BUS --> WH[("Warehouse theo mục đích")]
-    API --> AUDIT["Audit metadata tối thiểu"]
+    API --> CACHE[("Scoped cache")]
+    API --> BUS["Jobs / Queues: rights and purpose"]
+    EXPORT --> FILES[("File storage with ACL + expiry")]
+    BUS --> WH[("Purpose-scoped warehouse")]
+    API --> AUDIT["Minimal audit metadata"]
     EXPORT --> AUDIT
     FILES --> AUDIT
 ~~~
 
-Sơ đồ là mô hình nguyên tắc; trong hệ thống thực, policy có thể phân tán hoặc có nhiều điểm thực thi. **PDP trả lời được phép hay không; PEP thực thi quyết định ở các điểm dữ liệu**, còn việc ghi audit không thay thế enforcement.
+This is a conceptual diagram; real systems may distribute policies across multiple enforcement points. **The PDP decides allow/deny; PEPs enforce at data access points**, while audit logs never replace enforcement.
 
-## 14. Quy trình kiểm thử có hệ thống
+## 14. Systematic testing workflow
 
-Một quy trình nên bắt đầu từ **policy và dữ liệu test**, không từ việc đoán URL ngẫu nhiên.
+Testing should start from **policies and test fixtures**, not random URL guessing.
 
-### Bước 1 — Chọn mục tiêu đã được ủy quyền
+### Step 1 — Select authorized targets
 
-Xác định môi trường, dịch vụ, tenant giả, tài khoản thử và giới hạn test. Dùng dữ liệu giả, tránh dữ liệu cá nhân thật.
+Identify environments, services, mock tenants, test accounts, and boundaries. Use synthetic data; avoid real personal data.
 
-### Bước 2 — Thu thập yêu cầu quyền
+### Step 2 — Gather permission requirements
 
-Đọc thiết kế, ma trận quyền, user story và quyết định nghiệp vụ đã được duyệt cho tài nguyên cụ thể. Nếu chưa rõ, yêu cầu owner xác định trước khi đặt expectation.
+Read designs, permission matrices, user stories, and approved business rules for target resources. If unclear, ask owners to clarify before setting expectations.
 
-### Bước 3 — Tạo actor và dữ liệu phân biệt
+### Step 3 — Build distinct actors and data
 
-Ví dụ tenant-A/class-X/learner-A và tenant-B/class-Y/learner-B, có ID cố ý trùng hoặc gần nhau để test cách scope.
+E.g., `tenant-A/class-X/learner-A` and `tenant-B/class-Y/learner-B`, with deliberately colliding or similar IDs to verify scoping.
 
-### Bước 4 — Liệt kê endpoint/đường xử lý
+### Step 4 — Enumerate endpoints/paths
 
-UI, API, GraphQL, export, file, search, BI, admin, job, event, webhook, cache và downstream liên quan.
+UI, APIs, GraphQL, exports, files, search, BI, admin, jobs, events, webhooks, caches, and downstream targets.
 
-### Bước 5 — Tạo ma trận hành động
+### Step 5 — Build action matrix
 
-Với từng actor và resource, ghi **expected allow/deny**, trường được trả về và tác động được phép.
+For each actor and resource, document **expected allow/deny**, returned fields, and permitted side effects.
 
-### Bước 6 — Chạy positive tests
+### Step 6 — Run positive tests
 
-Xác minh actor hợp lệ thực hiện được công việc đúng phạm vi. Tránh một policy quá chặt làm hệ thống không dùng được.
+Verify authorized actors complete tasks within scope. Avoid overly strict policies breaking legitimate use.
 
-### Bước 7 — Chạy negative tests
+### Step 7 — Run negative tests
 
-Thay subject, class, tenant, role, action, field, source, destination hoặc thời điểm; đảm bảo không đọc/ghi/xuất ngoài phạm vi.
+Swap subject, class, tenant, role, action, field, source, destination, or timestamp; confirm zero out-of-scope reads/writes/exports.
 
-### Bước 8 — Kiểm tra side effects
+### Step 8 — Inspect side effects
 
-Dù API trả 403, có thể job vẫn được xếp hàng hoặc dữ liệu đã ghi vào event/log. Kiểm tra database, queue, file storage và audit metadata khi phù hợp.
+Even when an API returns 403, a job may have enqueued or data may have entered events/logs. Inspect DBs, queues, file storage, and audit metadata as appropriate.
 
-### Bước 9 — Lưu bằng chứng tối thiểu
+### Step 9 — Preserve minimal evidence
 
-Ghi test ID, actor giả, tài nguyên giả, policy version, endpoint, kết quả, build và thời gian; không chụp/sao lưu hồ sơ người thật.
+Record test ID, synthetic actor, synthetic resource, policy version, endpoint, outcome, build, and timestamp; never screenshot/save real user profiles.
 
-### Bước 10 — Sửa, regression và rà soát phạm vi
+### Step 10 — Fix, regression-test, and sweep similar patterns
 
-Khi phát hiện lỗi, xem cùng pattern có mặt ở endpoint, tenant, field, cache, export hoặc job khác không. Kiểm thử lại và bàn giao kết quả cho người có trách nhiệm.
+Upon finding a bug, check whether the same pattern appears across other endpoints, tenants, fields, caches, exports, or jobs. Retest and hand off to accountable owners.
 
-## 15. Thiết kế dữ liệu giả để test đủ tình huống
+## 15. Designing synthetic data to cover scenarios
 
-Dữ liệu giả cần **đủ khác biệt để nhận ra lộ dữ liệu, nhưng không chứa thông tin thật**.
+Synthetic data must be **distinct enough to spot leaks while containing zero real personal info**.
 
-### 15.1. Test fixture gợi ý
+### 15.1. Suggested test fixture
 
 ~~~yaml
 test_fixture:
@@ -492,50 +492,50 @@ test_fixture:
   synthetic_markers:
     unauthorized_data_marker: PRIVATE_SYNTHETIC_B_MARKER
   notes:
-    - "Không dùng tên, email, token, điểm hoặc tài liệu thật"
-    - "Kiểm tra quyền ở API, search, export, cache và job"
+    - "Never use real names, emails, tokens, scores, or documents"
+    - "Test permissions in API, search, export, cache, and jobs"
 ~~~
 
-### 15.2. Các quan hệ cần có
+### 15.2. Relationships to include
 
-- Hai học viên **cùng lớp** nhưng hồ sơ riêng.
-- Hai học viên **khác lớp cùng tenant**.
-- Hai người ở **khác tenant**.
-- Giáo viên có và không có phân công lớp.
-- Nhân viên có quyền xem metadata nhưng không xem nội dung nhạy cảm.
-- Một hồ sơ chứa trường giả dạng nhạy cảm để test field-level filtering.
-- Một file và một kết quả suy diễn để test nguồn phụ.
-- Một trường hợp quyền bị thu hồi và một người đại diện hết ủy quyền.
+- Two learners in the **same class** with separate profiles.
+- Two learners in **different classes, same tenant**.
+- Two users in **different tenants**.
+- Teachers with and without class assignments.
+- Staff permitted metadata views without sensitive contents.
+- A record holding mock sensitive fields for field-level filtering tests.
+- A file and an inferred output for secondary-source tests.
+- One revoked permission and one expired representative authority.
 
-### 15.3. Canary synthetic
+### 15.3. Synthetic canaries
 
-Dùng một chuỗi giả như **PRIVATE_SYNTHETIC_B_MARKER** làm giá trị độc đáo trong tài nguyên B. Khi A gọi endpoint ngoài phạm vi, test xác minh chuỗi này **không xuất hiện trong response, log, file, event hay cache không được phép**.
+Place a unique dummy string like **PRIVATE_SYNTHETIC_B_MARKER** inside resource B. When A calls out-of-scope endpoints, tests assert this marker **never appears in unauthorized responses, logs, files, events, or caches**.
 
-**Không coi vắng một canary là chứng minh tất cả dữ liệu đã được bảo vệ**. Kết hợp schema, scope và các trường hợp đủ đa dạng.
+**Absence of one canary does not prove all data is safe.** Pair with schema, scope, and diverse test coverage.
 
-## 16. Ma trận kiểm thử actor × resource × action
+## 16. Actor × resource × action test matrix
 
-| Actor thử | Tài nguyên | Hành động | Kỳ vọng minh họa |
+| Test actor | Resource | Action | Illustrative expectation |
 | --- | --- | --- | --- |
-| Learner A | Hồ sơ A | Read | Cho phép trường thuộc quyền. |
-| Learner A | Hồ sơ B | Read | Từ chối/không tiết lộ. |
-| Learner A | Bài nộp B | Update | Không thay đổi dữ liệu B. |
-| Learner A | Tiến độ lớp X tổng hợp | Read | Theo chính sách rõ ràng, không mặc định lộ từng cá nhân. |
-| Teacher X | Điểm lớp X | Read | Cho phép trường được duyệt. |
-| Teacher X | Điểm lớp Y | Read/export | Không tiết lộ và không tạo file. |
-| Teacher X | Hồ sơ hỗ trợ riêng tư của A | Read | Chỉ nếu chính sách có phạm vi hợp lệ. |
-| Admin tenant A | Tài khoản tenant B | Assign role | Không được thay đổi tenant B. |
-| Support agent | Ticket được giao | Read metadata | Theo scope; không tự thấy file nhạy cảm. |
-| Service đối soát | Bảng chứng chỉ đã duyệt | Export | Chỉ cột/hàng/purpose/recipient được duyệt. |
-| Người đại diện đã hết ủy quyền | Dữ liệu learner A | Read/export | Không còn quyền theo chính sách hiện hành. |
+| Learner A | Profile A | Read | Permitted within field scope. |
+| Learner A | Profile B | Read | Denied/no disclosure. |
+| Learner A | Submission B | Update | Does not alter B's data. |
+| Learner A | Aggregate class X progress | Read | Per explicit policy; no individual disclosure by default. |
+| Teacher X | Class X grades | Read | Approved fields allowed. |
+| Teacher X | Class Y grades | Read/export | No disclosure and no file created. |
+| Teacher X | A's private support record | Read | Only if valid scoped policy exists. |
+| Tenant A admin | Tenant B account | Assign role | Cannot mutate Tenant B. |
+| Support agent | Assigned ticket | Read metadata | Within scope; no sensitive files by default. |
+| Reconciliation service | Approved certificate table | Export | Only approved columns/rows/purpose/recipient. |
+| Expired representative | Learner A data | Read/export | No access under current policy. |
 
-**Tất cả kết quả kỳ vọng phải được Product/Data owner/Privacy xác định theo ngữ cảnh.** Bảng không trao quyền thật cho các vai trò ngoài hệ thống test.
+**All expected outcomes must be confirmed by Product/Data owners/Privacy in context.** This table grants no real entitlements outside tests.
 
-## 17. Kiểm thử REST API
+## 17. Testing REST APIs
 
-### 17.1. Endpoint theo đối tượng
+### 17.1. Object-oriented endpoints
 
-Với các endpoint kiểu:
+For endpoints like:
 
 ~~~text
 GET    /api/learners/{learnerId}/progress
@@ -544,370 +544,368 @@ DELETE /api/files/{fileId}
 POST   /api/courses/{courseId}/exports
 ~~~
 
-Test cần đảm bảo quyền dựa trên **actor đã xác thực + tài nguyên thực + action**, không chỉ dựa vào tham số khai báo.
+Tests must verify permissions come from **verified actor + real resource + action**, never just submitted parameters.
 
-### 17.2. Các trường hợp cần chạy
+### 17.2. Cases to execute
 
-- Actor hợp lệ, object đúng quyền.
-- Actor hợp lệ, object của người khác cùng vai trò.
-- Actor hợp lệ, object ở lớp khác.
-- Actor hợp lệ, object thuộc tenant khác.
-- Actor đã bị thu hồi quyền.
-- Object không tồn tại.
-- Request chứa trường hoặc hành động vượt quyền.
-- Request batch chứa **một số object hợp lệ và một số ngoài phạm vi**.
-- Request nhằm sửa/đổi owner hoặc tenant.
-- Request lặp sau khi tình trạng quyền thay đổi.
+- Valid actor, authorized object.
+- Valid actor, another user's object under the same role.
+- Valid actor, object in another class.
+- Valid actor, object in another tenant.
+- Actor with revoked permissions.
+- Non-existent object.
+- Request containing out-of-scope fields or actions.
+- Batch request mixing **permitted and out-of-scope objects**.
+- Request attempting to alter owner or tenant.
+- Repeated request after permission state changed.
 
-### 17.3. GET không phải đường duy nhất
+### 17.3. GET is not the only path
 
-Một endpoint chỉ trả 200/403 đúng cho GET vẫn có thể cho phép **PATCH hoặc DELETE** tới object ngoài scope. Kiểm thử các hành động và **side effect**.
+An endpoint returning 200/403 properly on GET may still allow **PATCH or DELETE** on out-of-scope objects. Test all methods and **side effects**.
 
-### 17.4. 403 và 404
+### 17.4. 403 and 404
 
-Từ chối có thể dùng **403 Forbidden** hoặc **404 Not Found** theo thiết kế tránh lộ sự tồn tại tài nguyên và đặc tả sản phẩm. Không có một mã duy nhất bắt buộc cho mọi API. Tiêu chí chính: **không cấp dữ liệu hay tác động ngoài quyền, không lộ thông tin không cần qua response**.
+Denials may use **403 Forbidden** or **404 Not Found** per anti-enumeration design and product specs. No single HTTP code is mandated everywhere. Key standard: **grant no unauthorized data or mutations, leak zero unnecessary info in responses**.
 
-### 17.5. Response error và metadata
+### 17.5. Error responses and metadata
 
-Xem response body, headers, số lượng bản ghi, link file, thông báo validation và kết quả tìm kiếm. Lỗi không nên trả **email hoặc tên chủ sở hữu đối tượng bị từ chối** nếu người yêu cầu không được phép biết.
+Inspect response bodies, headers, record counts, file links, validation messages, and search hits. Errors must never return **names or emails of denied object owners** when the caller lacks rights to know.
 
-## 18. Kiểm thử GraphQL và truy vấn linh hoạt
+## 18. Testing GraphQL and flexible queries
 
-GraphQL và các hệ thống truy vấn linh hoạt có thể cho client chọn **field và quan hệ lồng nhau**, vì vậy cần kiểm tra quyền ở resolver/datasource, không chỉ tại truy vấn root.
+GraphQL and flexible query engines let clients choose **fields and nested relations**, requiring checks in resolvers/datasources, not just root queries.
 
-### 18.1. Những rủi ro minh họa
+### 18.1. Illustrative risks
 
-- Root trả lớp đúng quyền nhưng trường nested **student.profile.privateNotes** không kiểm tra riêng.
-- Query có alias gọi nhiều object ngoài phạm vi.
-- Resolver tìm hồ sơ theo ID nhưng không xét tenant hoặc owner.
-- Mutation cập nhật trạng thái của tài nguyên ngoài lớp.
-- Field admin-only xuất hiện khi client yêu cầu một selection đặc biệt.
-- DataLoader/cache chia sẻ kết quả qua user context không phù hợp.
+- Root returns an authorized class while nested `student.profile.privateNotes` skips checks.
+- Query uses aliases to batch multiple out-of-scope objects.
+- Resolver looks up profiles by ID without checking tenant or owner.
+- Mutation updates state on an out-of-class resource.
+- Admin-only fields appear under specific selection sets.
+- DataLoaders/caches share results across incompatible user contexts.
 
-### 18.2. Test ý nghĩa, không chỉ tên truy vấn
+### 18.2. Test semantics, not just query names
 
-Một test query khóa A thành công chưa đủ. Cần negative tests cho **ID ngoài quyền, nested relation, field nhạy cảm, mutation, pagination và response error**, dựa trên những field được schema cho phép.
+A passing query for class A is insufficient. Add negative tests for **unauthorized IDs, nested relations, sensitive fields, mutations, pagination, and error bodies** across all schema fields.
 
-### 18.3. Query complexity và quyền
+### 18.3. Query complexity vs permissions
 
-Giới hạn độ sâu/query complexity giúp giảm lạm dụng tài nguyên, nhưng **không thay authorization**. Query nhỏ vẫn có thể truy cập dữ liệu sai chủ thể.
+Depth/complexity limits prevent resource exhaustion, yet **never replace authorization**. Tiny queries can still pull unauthorized personal data.
 
-### 18.4. Introspection không là bảo đảm an toàn
+### 18.4. Introspection is not a security guarantee
 
-Ẩn schema hoặc tắt introspection có thể là lựa chọn cấu hình trong một số hệ thống, nhưng **không khắc phục việc resolver thiếu kiểm tra quyền**.
+Hiding schemas or turning off introspection can be configured in some systems, yet **does not fix missing resolver permission checks**.
 
-## 19. Kiểm thử tìm kiếm, danh sách, phân trang và thống kê
+## 19. Testing search, lists, pagination, and statistics
 
-Các endpoint list và search có thể lộ dữ liệu mà không cần biết ID đối tượng.
+List and search endpoints can expose data without knowing object IDs.
 
-### 19.1. Kịch bản list
+### 19.1. List scenarios
 
-- Tài khoản học viên tìm bằng email của người khác.
-- Giảng viên lọc theo khóa không phụ trách.
-- Search bỏ tenant filter khi query rỗng hoặc wildcard.
-- Pagination page 2 dùng cache/iterator của người dùng khác.
-- Sort/filter theo trường nhạy cảm trả metadata không được phép.
-- Result count cho biết có đối tượng ngoài phạm vi.
-- Search autocomplete đưa tên người hoặc tệp không thuộc quyền.
+- Learner searches using someone else's email.
+- Instructor filters by an unassigned course.
+- Search drops tenant filter on empty or wildcard queries.
+- Page 2 uses another user's cache/cursor.
+- Sorting/filtering on sensitive fields leaks unauthorized metadata.
+- Result counts reveal out-of-scope objects exist.
+- Search autocomplete suggests names or files outside permission.
 
-### 19.2. Lọc trước hay sau phân trang?
+### 19.2. Filter before or after pagination?
 
-Nếu ứng dụng **phân trang dữ liệu toàn cục rồi mới lọc quyền ở UI**, có thể trả danh sách thiếu, lộ count hoặc có page token dựa trên tập dữ liệu ngoài scope. Cần thiết kế **policy áp dụng trong truy vấn/nguồn dữ liệu** hoặc cơ chế tương đương được kiểm chứng.
+If an app **paginates globally then filters permissions in the UI**, pages come back short, counts leak, or page tokens expose out-of-scope datasets. Enforce **policies inside queries/datasources** or verified equivalents.
 
-### 19.3. Statistics và aggregation
+### 19.3. Statistics and aggregation
 
-Một report tổng hợp có nhóm rất nhỏ hoặc được lọc chồng lặp có thể cho phép suy ra thuộc tính cá nhân. Kiểm thử **phạm vi nhóm, quyền theo mục đích và giới hạn nhận diện lại** cùng với kiểm soát query.
+Aggregated reports with tiny groups or overlapping filters allow deducing individual traits. Test permissions on **group scope, purpose bounds, and re-identification thresholds** alongside query controls.
 
-### 19.4. Không chỉ xác minh status code
+### 19.4. Look past status codes
 
-Một search API trả 200 hợp lệ nhưng chứa một record thuộc tenant khác vẫn là lỗi. Test cần xem **membership của kết quả và những trường cụ thể**.
+A search API returning 200 with even one record from another tenant is a failure. Tests must assert **result set membership and exact fields**.
 
-## 20. Kiểm thử tải file, object storage và export
+## 20. Testing file downloads, object storage, and exports
 
-File là trường hợp đặc biệt: dữ liệu có thể được đọc **không qua API nghiệp vụ** sau khi tạo.
+Files are special: data can be read **outside business APIs** after creation.
 
-### 20.1. Những điểm kiểm tra
+### 20.1. Checkpoints
 
-- Người dùng có quyền xem/tải file cụ thể?
-- Link có ràng buộc **đúng actor hoặc người nhận** theo chính sách?
-- Tài nguyên file có **tenant/owner/class scope**?
-- File có chứa trường hoặc bản ghi vượt phạm vi không?
-- Link có thể bị chia sẻ và có thời hạn không?
-- File bị thu hồi/đã xóa có còn tải được qua CDN hoặc cache?
-- Quyền bị thu hồi sau khi sinh export thì tải có bị từ chối theo thiết kế không?
-- Tên file, error response hoặc metadata có lộ thông tin không?
-- Job sinh file có kiểm tra policy **trước khi ghi dữ liệu** không?
-- Có kiểm thử bản sao file tạm, thất bại và retry không?
+- Can the user view/download that specific file?
+- Are links bound to the **right actor or recipient** per policy?
+- Do file resources enforce **tenant/owner/class scope**?
+- Do files contain out-of-scope fields or records?
+- Can links be forwarded, and do they expire?
+- Can revoked/deleted files still be fetched from CDNs or caches?
+- If access is revoked after export generation, does download fail per design?
+- Do filenames, error bodies, or metadata leak info?
+- Do export jobs verify policy **before writing data**?
+- Tested temp files, failed jobs, previews, and retries?
 
-### 20.2. Bản xuất hàng loạt
+### 20.2. Bulk exports
 
-Giảng viên X có quyền xem điểm của lớp X nhưng không tự có quyền **export mọi lớp** hoặc **xuất ghi chú riêng tư của học viên lớp X**. Phải test riêng **quyền export, giới hạn hàng/cột, mục đích và đích nhận**.
+Teacher X can view class X grades, yet cannot automatically **export all classes** or **export private learner notes in class X**. Test **export rights, row/column limits, purpose, and destinations** separately.
 
-### 20.3. File có quyền không tự hết rủi ro
+### 20.3. Authorized files retain risk
 
-Khi người nhận tải về, file có thể bị sao chép ngoài vùng quản lý. Kiểm thử hệ thống nên đi cùng chính sách **nơi lưu, thời hạn, phân phối, DLP và trách nhiệm người nhận**. Không tuyên bố có thể thu hồi mọi bản sao chỉ vì link hết hạn.
+Once downloaded, recipients can copy files outside managed boundaries. System tests should align with policies on **storage, retention, distribution, DLP, and recipient duties**. Never claim expiring a link recalls all existing copies.
 
-### 20.4. Tệp đính kèm và người thứ ba
+### 20.4. Attachments and third parties
 
-Ticket của học viên A có thể chứa ảnh/tài liệu của người khác. Người A được xem ticket không tự có quyền xem **toàn bộ dữ liệu người thứ ba** trong file; quy trình cung cấp bản sao theo quyền cần đánh giá phạm vi phù hợp.
+Learner A's ticket may include screenshots/docs of other people. A's right to view the ticket does not automatically cover **all third-party data** inside attachments; rights-copy workflows must evaluate appropriate scope.
 
-## 21. Kiểm thử cache, CDN và lớp tối ưu
+## 21. Testing caches, CDNs, and optimization layers
 
-Cache giúp giảm tải nhưng có thể trả **dữ liệu đúng cho actor trước đó, sai cho actor hiện tại**.
+Caches reduce load yet can serve **data right for the previous actor, wrong for the current actor**.
 
-### 21.1. Tình huống quan trọng
+### 21.1. Critical scenarios
 
-- Cache key chỉ theo resource ID, bỏ tenant/user context.
-- Response riêng tư được đánh dấu cache công khai không phù hợp.
-- User A đăng xuất, user B đăng nhập trên cùng thiết bị nhưng thấy dữ liệu cũ.
-- Quyền giảng viên bị thu hồi, bản response cũ vẫn được phục vụ.
-- File/link đã hết hạn nhưng CDN giữ bản cache.
-- Một request ủy quyền thành công tạo kết quả được dùng lại cho actor khác.
-- Search/GraphQL DataLoader bị chia sẻ sai vòng đời giữa request.
+- Cache key uses only resource ID, omitting tenant/user context.
+- Private responses mistakenly marked publicly cacheable.
+- User A logs out, user B logs in on the same device and sees stale data.
+- Instructor permissions revoked, cached response still served.
+- File/link expired while CDN serves cached copy.
+- Search/GraphQL DataLoader improperly shared across requests.
 
-### 21.2. Kiểm thử luân phiên actor
+### 21.2. Alternating-actor testing
 
-Sử dụng account A và B cùng truy cập resource test trong môi trường được phép, kiểm tra **cache warm/cold, thứ tự request và quyền thay đổi**. Test không chỉ lần đầu hệ thống chưa có cache.
+Use test accounts A and B hitting the same test resource in authorized environments, checking **warm/cold caches, request ordering, and permission changes**. Never test only cold uncached runs.
 
-### 21.3. TTL không thay authorization
+### 21.3. TTL does not replace authorization
 
-TTL ngắn giúp giảm một số rủi ro nhưng không tự bảo đảm dữ liệu không bị lộ trong cửa sổ cache. Cần **cache segregation, policy phù hợp và cơ chế invalidation**.
+Short TTLs shrink exposure windows yet do not prevent leaks inside the cache window. Implement **cache segregation, proper policies, and invalidation**.
 
-## 22. Kiểm thử tác vụ nền, job và sự kiện
+## 22. Testing background tasks, jobs, and events
 
-Một job có thể chạy với **service account rộng quyền** hoặc xử lý yêu cầu đã xếp hàng từ khi user còn quyền.
+Jobs often run under **broad service accounts** or execute tasks queued while a user still held access.
 
-### 22.1. Các tình huống
+### 22.1. Scenarios
 
-- User được phép xuất lúc đặt job nhưng mất quyền trước khi job chạy.
-- Job dùng tenant hoặc class ID do client khai, không kiểm tra nguồn tin cậy.
-- Queue chứa thông điệp được phát trước khi quyền bị thu hồi.
-- DLQ replay gây ghi/sửa/xóa ngoài scope hiện tại.
-- Consumer mới tự đọc tất cả event thay vì phạm vi mục đích.
-- Job chuyển dữ liệu sang vendor hoặc warehouse khác được phê duyệt.
-- Batch hỗn hợp nhiều tenant chỉ kiểm tra quyền với dòng đầu tiên.
-- Backfill đưa trở lại dữ liệu đã xóa/hạn chế theo quyết định hợp lệ.
+- User had export permission at enqueue time yet lost it before job execution.
+- Job trusts client-supplied tenant or class ID without checking authoritative sources.
+- Queue holds messages emitted prior to revocation.
+- DLQ replays trigger writes/edits/deletions out of current scope.
+- New consumer subscribes to all events instead of purpose-bounded subsets.
+- Job transfers data to an unapproved vendor or warehouse.
+- Multi-tenant batch checks permissions only on the first row.
+- Backfills re-introduce deleted/restricted data against valid decisions.
 
-### 22.2. Hai tầng quyền
+### 22.2. Two permission layers
 
-**Người kích hoạt** cần có quyền thực hiện thao tác; **service thực thi** chỉ nên có quyền dữ liệu và chức năng cần thiết. Token kỹ thuật rộng quyền không tự cấp phép cho mọi request từ người dùng.
+The **triggering actor** needs permission for the operation; the **executing service** needs only minimal data/function permissions. Broad technical tokens never authorize arbitrary user requests.
 
-### 22.3. Chính sách khi trạng thái thay đổi
+### 22.3. Policies on state changes
 
-Tổ chức cần quyết định rõ **điều gì được tiếp tục và điều gì phải dừng** khi quyền thay đổi, dựa trên nghiệp vụ, quyền và luật. Test đối chiếu chính sách đó tại thời điểm tạo job, xử lý và giao kết quả.
+Organizations must decide explicitly **what continues and what halts** when access shifts, grounded in business, rights, and law. Test against that policy at enqueue, execution, and delivery.
 
-## 23. Kiểm thử session, token và thay đổi vai trò
+## 23. Testing sessions, tokens, and role changes
 
-### 23.1. Quyền cũ còn tồn tại ở đâu?
+### 23.1. Where do old permissions hide?
 
-- Access token chứa role/tenant được cấp trước khi thay đổi.
-- Cookie hoặc session server-side.
-- Cache policy.
+- Access tokens carrying pre-change roles/tenants.
+- Cookies or server-side sessions.
+- Policy caches.
 - Client storage.
-- Job đang chờ.
-- File download link.
-- Dashboard hoặc report snapshot.
-- Quyền trong hệ thống bên nhận được đồng bộ chậm.
+- Pending jobs.
+- File download links.
+- Dashboard or report snapshots.
+- Slowly synced recipient systems.
 
-### 23.2. Trường hợp cần test
+### 23.2. Cases to test
 
-- Đổi từ Teacher X sang người không còn phụ trách lớp X.
-- Rời tenant A hoặc chuyển sang tenant B.
-- Thu hồi quyền admin hoặc support.
-- Khóa tài khoản.
-- Hết hạn ủy quyền của người đại diện.
-- User logout rồi account khác login cùng thiết bị.
-- Thu hồi quyền chia sẻ file.
-- Thay đổi hạn chế xử lý liên quan đến quyền chủ thể.
+- Teacher X unassigned from class X.
+- Leaving Tenant A or switching to Tenant B.
+- Revoking admin or support rights.
+- Locking accounts.
+- Expiring representative delegations.
+- User logs out and another logs in on the same device.
+- Revoking file-sharing permissions.
+- Changing processing restrictions tied to subject rights.
 
-### 23.3. Token còn hạn không tự được xem là đúng mãi
+### 23.3. Unexpired tokens aren't forever valid
 
-Một số hệ thống dùng JWT chứa claim quyền có thời gian sống. Cần thiết kế **thời hạn, refresh, revoke hoặc kiểm tra quyền hiện hành** phù hợp tác động của hành động. Test xác nhận kết quả đúng **mức rủi ro và chính sách**, không mặc định mọi hệ thống phải kiểm tra quyền từ database ở từng millisecond.
+Many systems issue JWTs carrying permission claims with fixed lifetimes. Design **TTLs, refreshes, revocations, or live permission checks** matched to action impact. Tests verify outcomes match **risk and policy**, rather than forcing every system to hit the DB every millisecond.
 
-### 23.4. Multi-account trên một thiết bị
+### 23.4. Multi-account on one device
 
-Cache, local storage, preferences và download có thể bị lẫn giữa tài khoản A/B. Test **đăng xuất, đăng nhập lại, chuyển tổ chức, chế độ offline và phục hồi mạng**.
+Caches, local storage, preferences, and downloads can bleed between A and B. Test **logout, re-login, org switching, offline mode, and network reconnect**.
 
-## 24. Kiểm thử TOCTOU và race condition
+## 24. Testing TOCTOU and race conditions
 
-**Time of Check to Time of Use (TOCTOU)** là khoảng cách giữa lúc kiểm tra điều kiện và lúc thực thi. Quyền, owner, class assignment hoặc trạng thái dữ liệu có thể đổi trong khoảng đó.
+**Time of Check to Time of Use (TOCTOU)** is the gap between checking a condition and executing it. Permissions, owners, class assignments, or data states can shift inside that window.
 
-### 24.1. Ví dụ
+### 24.1. Example
 
-Giảng viên được phép xuất lớp X lúc 09:00, một phút sau mất quyền, nhưng job hoàn tất và link file được gửi lúc 09:05. Nếu chính sách yêu cầu quyền còn hiệu lực ở lúc giao file, hệ thống phải xử lý thay đổi đó.
+An instructor is allowed to export class X at 09:00, loses access one minute later, yet the job finishes and sends the file link at 09:05. If policy demands valid permissions at delivery time, the system must honor the change.
 
-### 24.2. Những kịch bản cần xem
+### 24.2. Scenarios to inspect
 
-- Quyền bị thu hồi giữa query và response.
-- Owner của tài nguyên thay đổi trong khi PATCH chạy.
-- Hai người đồng thời sửa assignment của lớp.
-- Token được thay nhưng job vẫn giữ scope cũ.
-- Bản export đã có cache trước khi hạn chế xử lý.
-- A xóa tài nguyên trong lúc B đang truy cập link.
-- Dữ liệu chuyển tenant/khóa trong lúc batch chạy.
+- Access revoked between query and response.
+- Resource owner changes mid-`PATCH`.
+- Two admins edit class assignments concurrently.
+- Token rotates while job keeps old scope.
+- Export cached right before a processing restriction takes effect.
+- A deletes a resource while B accesses its link.
+- Data switches tenant/locks during batch execution.
 
-### 24.3. Thiết kế phòng ngừa
+### 24.3. Preventive designs
 
-Tùy hệ thống có thể dùng **transactional authorization, versioned resource state, optimistic concurrency, policy check ở thời điểm giao kết quả, idempotency và invalidation**. Cần test không chỉ câu trả lời HTTP mà cả **trạng thái dữ liệu sau thao tác**.
+Depending on architecture, apply **transactional authorization, versioned resource states, optimistic concurrency, delivery-time policy checks, idempotency, and invalidation**. Test not only HTTP replies, but **post-operation data states**.
 
-### 24.4. Không biến kiểm thử race thành gây tải sản xuất
+### 24.4. Do not turn race testing into production load spikes
 
-Race condition có thể được tái hiện bằng **barrier, mock thời điểm, job test có kiểm soát hoặc môi trường isolated**. Không tạo lưu lượng đột biến trên production hoặc thử tải dữ liệu thật để chứng minh lỗ hổng.
+Reproduce race conditions using **barriers, mocked clocks, controlled test jobs, or isolated environments**. Never flood production or test against real data to prove a bug.
 
+## 25. Testing admin, support, and "impersonation" permissions
 
-## 25. Kiểm thử quyền quản trị, hỗ trợ và “impersonation”
+Admin and support accounts need special operational privileges, yet **special privileges are not infinite or purpose-free**.
 
-Những tài khoản admin và support thường cần quyền đặc biệt để vận hành, nhưng **quyền đặc biệt không phải quyền vô hạn hoặc không cần mục đích**.
+### 25.1. Admin rights by tenant and task
 
-### 25.1. Quyền admin theo tenant và nhiệm vụ
+Tenant A's admin may manage Tenant A users, yet must never grant Tenant B admin rights or read arbitrary sensitive notes. Test:
 
-Một admin tenant A có thể được phép quản lý người dùng thuộc tenant A, nhưng không tự được cấp quyền quản trị tenant B hoặc đọc mọi ghi chú nhạy cảm. Kiểm thử:
+- Admin A reading or editing Tenant B objects.
+- Admin A self-granting privileges past authorized scope.
+- Admin A creating global service accounts.
+- Admin A accessing exports generated by another tenant.
+- Admin A invoking retention/deletion outside tasks.
+- Revoked admin continuing to use old APIs or tokens.
 
-- Admin A xem hoặc sửa đối tượng tenant B.
-- Admin A cấp cho chính mình quyền vượt phạm vi được ủy quyền.
-- Admin A tạo service account toàn cục.
-- Admin A truy cập file xuất đã được tạo bởi tenant khác.
-- Admin A gọi chức năng giữ/xóa dữ liệu ngoài nhiệm vụ.
-- Admin đã bị thu hồi role tiếp tục dùng API hoặc token cũ.
+### 25.2. Support access and temporary reads
 
-### 25.2. Support access và quyền xem tạm
+Support teams may need temporary ticket-bound read access. Test:
 
-Nhóm hỗ trợ có thể cần quyền tạm để xem thông tin liên quan ticket. Kiểm thử:
-
-- Có yêu cầu hỗ trợ hợp lệ, tài nguyên và thời hạn cụ thể.
-- Người hỗ trợ chỉ xem trường cần để giải quyết vấn đề.
-- Hết hạn hoặc đóng ticket thì quyền có còn không theo chính sách?
-- Ticket khác hoặc hồ sơ người khác không bị lộ.
-- Tệp hoặc nội dung nhạy cảm có cơ chế kiểm soát bổ sung khi cần.
+- Valid support request, resource, and explicit expiry exist.
+- Agent sees only fields needed to resolve the issue.
+- After expiry or ticket closure, does access terminate per policy?
+- Other tickets or other people's profiles remain hidden.
+- Sensitive attachments/contents enforce extra safeguards where needed.
 
 ### 25.3. Impersonation
 
-Một số hệ thống có chức năng **“đăng nhập với tư cách người dùng”** để hỗ trợ. Chức năng này rủi ro nếu bị dùng để thay đổi thông tin, chấp thuận consent thay người dùng hoặc xem dữ liệu ngoài ticket.
+Some systems offer **"log in as user"** for support. This risks altering user info, accepting consent for users, or reading off-ticket data.
 
-Thiết kế/test cần xét:
+Design/tests must check:
 
-- Thẩm quyền và mục đích để bắt đầu impersonation.
-- Thời hạn, phạm vi và yêu cầu xác nhận bổ sung khi phù hợp.
-- Audit thể hiện **người thực hiện thực tế và tài khoản được đại diện**, không ghi nhầm thành hành động tự nguyện của học viên.
-- Các hành động được phép/cấm trong phiên.
-- Đường dừng và review sau sử dụng.
-- Không làm rò dữ liệu người thứ ba hoặc nhiều tenant.
+- Authority and purpose required to start impersonation.
+- Time limits, scope, and extra confirmation where appropriate.
+- Audits capture **real actor and represented account**, never mislabeling as voluntary learner actions.
+- Permitted/prohibited actions inside sessions.
+- Kill switches and post-use reviews.
+- Zero leaks of third-party or cross-tenant data.
 
 ### 25.4. Break-glass
 
-Quyền khẩn cấp trong sự cố có thể cần được cấp theo quy trình, nhưng phải có **điều kiện kích hoạt, giám sát, ghi vết, giới hạn và kiểm tra sau khi kết thúc**. Không coi cờ emergency=true do client gửi là bằng chứng đủ quyền.
+Emergency incident access may follow defined procedures, yet needs **activation criteria, monitoring, logging, bounds, and post-event checks**. Never treat a client-sent `emergency=true` flag as valid authority.
 
-## 26. Kiểm thử quyền đại diện và ủy quyền
+## 26. Testing representative and delegated permissions
 
-Người đại diện hoặc người được ủy quyền có thể được thực hiện một số hành động thay cá nhân theo điều kiện áp dụng; quyền này **không mặc định bao trùm mọi dữ liệu hay kéo dài vô thời hạn**.
+Representatives or delegates may perform certain actions for individuals under applicable rules; such access **does not automatically span all data or last forever**.
 
-### 26.1. Test các trạng thái
+### 26.1. States to test
 
-- Chưa có đại diện hoặc chưa xác minh thẩm quyền.
-- Đã xác minh và được phê duyệt **một phạm vi cụ thể**.
-- Ủy quyền chỉ cho xem, không cho sửa/xóa.
-- Ủy quyền chỉ đối với một khóa, một yêu cầu hoặc một giai đoạn.
-- Ủy quyền hết hạn hoặc bị thu hồi.
-- Người đại diện thay đổi tài khoản hoặc tổ chức.
-- Có hai người đại diện với quyền khác nhau.
-- Hồ sơ chứa dữ liệu người thứ ba hoặc nội dung cần điều kiện riêng.
+- No representative or unverified authority.
+- Verified and approved for a **specific scope**.
+- Delegation grants view only, not edit/delete.
+- Delegation covers one course, one request, or one timeframe.
+- Delegation expired or revoked.
+- Representative switches accounts or organizations.
+- Two representatives hold differing rights.
+- Records include third-party data or content needing distinct rules.
 
-### 26.2. Người đại diện không tự dùng quyền cá nhân
+### 26.2. Representatives do not automatically act as the individual
 
-Nếu một đại diện đang xử lý yêu cầu chứng chỉ, không nên dùng quyền đó để **xuất lịch sử đời sống riêng hoặc đổi trạng thái lựa chọn marketing** của học viên khi không được phép.
+If a representative handles a certificate request, they should not automatically use that access to **export private lifestyle history or toggle marketing preferences** for the learner when unauthorized.
 
-### 26.3. Kiểm chứng ở nơi dữ liệu thực sự xuất hiện
+### 26.3. Verify wherever data actually surfaces
 
-Một màn hình chỉ hiển thị đúng trường không bảo đảm endpoint **PDF, CSV, file đính kèm, support API hoặc notification** cũng tôn trọng scope của người đại diện.
+A screen showing only permitted fields does not guarantee **PDF, CSV, attachments, support APIs, or notification** endpoints honor representative scope.
 
-### 26.4. Bảo vệ nhóm cần điều kiện riêng
+### 26.4. Protecting groups with special rules
 
-Trẻ em hoặc người cần đại diện có thể chịu các quy tắc riêng tùy luật. Tester phải dựa trên **quyết định được đánh giá**, không tự suy quyền chỉ theo trường age hoặc quan hệ gia đình chưa được xác minh.
+Children or represented individuals may carry distinct statutory rules. Testers must rely on **evaluated policies**, never guessing permissions from an `age` field or unverified family links.
 
-## 27. Kiểm thử xử lý quyền của chủ thể dữ liệu (DSAR)
+## 27. Testing data subject rights (DSAR) processing
 
-Hệ thống thực hiện quyền chủ thể thường có **mức rủi ro cao về định danh và tiết lộ sai người**. Một lỗi cho phép yêu cầu bản sao của người khác có thể dẫn đến xuất một tập dữ liệu lớn, nhạy cảm và khó thu hồi.
+Rights-fulfillment systems carry **high risks of misidentification and wrong-person disclosure**. One flaw letting someone request another's copy can export a massive, sensitive, unrevocable dataset.
 
-### 27.1. Phân biệt quyền thông tin chung và quyền truy xuất cá nhân
+### 27.1. Distinguish general info rights from personal access
 
-Không nên bắt người hỏi **thông tin chung về chính sách** cung cấp giấy tờ không cần thiết. Nhưng khi xuất dữ liệu riêng, phải có kiểm tra danh tính/thẩm quyền tương xứng với mức rủi ro.
+Never force people asking **general policy questions** to submit unnecessary IDs. For exporting personal data, enforce identity/authority checks commensurate with risk.
 
-### 27.2. Trường hợp cần kiểm thử
+### 27.2. Test cases
 
-| Test case | Kỳ vọng nguyên tắc |
+| Test case | Principle expectation |
 | --- | --- |
-| A yêu cầu bản sao dữ liệu của A | Đúng danh tính, phạm vi được duyệt, kênh an toàn. |
-| A tự đổi subject_id thành B | Không xuất dữ liệu B. |
-| A dùng liên kết download DSAR của B | Không nhận dữ liệu B ngoài quyền. |
-| Người đại diện chưa đủ thẩm quyền yêu cầu dữ liệu riêng | Không cấp bản sao vượt phạm vi. |
-| Người đại diện có phạm vi một yêu cầu | Không tự có quyền với mọi tài nguyên khác. |
-| A đề nghị đính chính record của B | Không thay dữ liệu B. |
-| A đề nghị xóa tài khoản B | Không tạo thao tác xóa của B. |
-| A yêu cầu dữ liệu nhóm có người thứ ba | Áp quy trình xác định phạm vi và ngoại lệ phù hợp. |
-| Yêu cầu bị chuyển cho bộ phận khác | Người nhận mới vẫn chỉ có quyền cần thiết. |
-| Link/file DSAR đã hết hạn | Không tiếp tục tải ngoài điều kiện. |
+| A requests copy of A's data | Right identity, approved scope, secure channel. |
+| A changes `subject_id` to B | Does not export B's data. |
+| A uses B's DSAR download link | Receives no B data out of permission. |
+| Under-authorized representative requests private data | Withholds copies exceeding scope. |
+| Representative scoped to one request | Gains no blanket access to all other resources. |
+| A requests rectification of B's record | Does not alter B's data. |
+| A requests erasure of B's account | Triggers no erasure for B. |
+| A requests group data with third parties | Applies scoping and appropriate exceptions. |
+| Request transferred to another team | New assignee holds only needed access. |
+| Expired DSAR link/file | Subsequent downloads fail per conditions. |
 
-### 27.3. Định danh và mapping
+### 27.3. Identity resolution and mapping
 
-Không nên ghép các bản ghi chỉ theo email, họ tên hoặc mã nội bộ không có phạm vi khi có khả năng trùng. Cần **identity mapping có kiểm chứng** để tránh lấy/xóa/sửa nhầm dữ liệu.
+Never match records solely by email, name, or unscoped internal IDs where collisions can occur. Require **verified identity mapping** to avoid reading/deleting/editing the wrong person.
 
-### 27.4. Side effects của quyền
+### 27.4. Side effects of rights requests
 
-Một yêu cầu xóa bị từ chối đúng trên UI nhưng vẫn có message nền thực thi xóa record của người khác là lỗi nghiêm trọng. Kiểm thử phải xem **trạng thái cuối của database, queue, index, warehouse và thông báo**.
+An erasure request properly denied in the UI that still emits background messages deleting someone else's record is a critical flaw. Inspect **final states in databases, queues, indexes, warehouses, and notifications**.
 
-### 27.5. Phạm vi quyền và ngoại lệ
+### 27.5. Scope of rights and exceptions
 
-Không phải mọi dữ liệu hoặc mọi yêu cầu đều được thực hiện giống nhau theo mọi luật. Tester dùng **policy và quyết định của nhóm xử lý quyền**, không tự xác định ngoại lệ pháp lý.
+Not every dataset or request behaves identically across all laws. Testers test against **policies and rights-team determinations**, never inventing legal exceptions themselves.
 
-## 28. Kiểm thử consent, lựa chọn và hạn chế xử lý
+## 28. Testing consent, choices, and processing restrictions
 
-Trạng thái consent hoặc lựa chọn là dữ liệu gắn với **chủ thể, mục đích, thời điểm và đôi khi phiên bản thông báo**. Nếu authorization sai, một tài khoản có thể thay đổi quyền riêng tư của người khác.
+Consent or choice states bind to **subject, purpose, timestamp, and sometimes notice version**. Broken authorization lets one account alter another's privacy settings.
 
-### 28.1. Những kịch bản
+### 28.1. Scenarios
 
-- Learner A đổi lựa chọn của B qua API.
-- Teacher X có thể bật analytics tùy chọn thay học viên.
-- Một account trên thiết bị dùng chung kế thừa trạng thái của account trước.
-- Một admin sửa trạng thái mà audit ghi là người học tự đồng ý.
-- Một job dùng bản cache cũ sau khi cá nhân đã rút lại lựa chọn.
-- Thay policy version nhưng hệ thống tự suy các lựa chọn cũ bao trùm mục đích mới.
-- Người đại diện chỉ có phạm vi một mục đích nhưng chỉnh lựa chọn ngoài phạm vi.
-- Người đã bị hạn chế xử lý vẫn bị đưa vào pipeline ngoài phạm vi cần ngăn.
+- Learner A alters B's choices via API.
+- Teacher X toggles optional analytics on behalf of learners.
+- An account on a shared device inherits the prior account's choices.
+- Admin alters state while audits log it as learner self-consent.
+- Job uses stale cache after individual withdrew choice.
+- Policy version changes and the system assumes old choices cover new purposes.
+- Representative scoped to one purpose edits choices outside scope.
+- Restricted user still gets pulled into blocked pipelines.
 
-### 28.2. Không đồng nhất căn cứ với consent
+### 28.2. Never equate lawful basis with consent
 
-Không phải mọi hoạt động đều dựa vào consent. Bộ test cần xác định **mục đích và điều kiện nào thực sự liên quan**, tránh test sai chính sách hoặc khẳng định mọi hoạt động phải dừng chỉ vì trạng thái consent của một mục đích khác thay đổi.
+Not all processing depends on consent. Test suites must identify **which purposes and conditions genuinely apply**, avoiding false tests or assuming everything stops when one optional consent shifts.
 
-### 28.3. Chọn đúng actor của hành động
+### 28.3. Attribute the true actor
 
-Audit và bằng chứng đồng ý, rút lại hoặc điều chỉnh phải thể hiện **ai thực sự hành động, hành động thay ai và dựa trên thẩm quyền nào**, tránh ghi nhầm thao tác hỗ trợ thành lựa chọn tự nguyện.
+Audits and proof of consent, withdrawal, or updates must reflect **who actually acted, on whose behalf, and under what authority**, avoiding mislogging support edits as voluntary user choices.
 
-## 29. Kiểm thử service-to-service, webhook và tích hợp bên nhận
+## 29. Testing service-to-service, webhooks, and recipient integrations
 
-Một dịch vụ có thể được cấp token kỹ thuật rộng quyền trong khi chức năng của nó chỉ cần tập dữ liệu nhỏ. **Phân quyền máy-máy** cũng phải có phạm vi.
+Services may hold broad technical tokens while needing only tiny subsets. **Machine-to-machine authorization** needs tight scoping too.
 
-### 29.1. Những yếu tố cần kiểm tra
+### 29.1. Elements to verify
 
-- Token dịch vụ có scope đúng API, loại dữ liệu và thao tác.
-- Service account có giới hạn tenant/dataset theo mục đích.
-- Webhook có danh mục event và người nhận đã được đánh giá.
-- Một consumer mới không tự nhận mọi chủ thể hoặc trường.
-- Event payload không chứa thuộc tính ngoài data contract.
-- Retry hoặc replay không bỏ qua trạng thái quyền/hạn chế hiện hành.
-- Bên nhận được phép dữ liệu **đúng nguồn, đúng mục đích và retention**.
-- Log/tracing không làm lộ payload sang công cụ thứ ba ngoài dự kiến.
+- Service tokens scope tightly to APIs, data types, and actions.
+- Service accounts enforce tenant/dataset bounds per purpose.
+- Webhooks carry evaluated event catalogs and recipients.
+- New consumers do not automatically receive all subjects or fields.
+- Event payloads never exceed data contracts.
+- Retries/replays never ignore current rights/restriction states.
+- Approved recipients get data from the **right source, right purpose, and right retention**.
+- Logs/traces do not leak payloads to unintended third-party tools.
 
-### 29.2. Vendor có SSO vẫn là bên nhận cần xem xét
+### 29.2. SSO-connected vendors remain external recipients
 
-Một SaaS đăng nhập qua SSO nội bộ có thể vẫn là một **đơn vị nhận và xử lý dữ liệu** khác. Kiểm thử cần phối hợp với đánh giá bên nhận, hợp đồng, vùng xử lý và nghĩa vụ áp dụng; không xem tên “workspace nội bộ” là bằng chứng đầy đủ.
+A SaaS accessed via corporate SSO can still be a separate **data recipient and processor**. Coordinate testing with recipient reviews, contracts, processing regions, and obligations; never treat "internal workspace" naming as sufficient proof.
 
-### 29.3. Không chỉ đọc response API
+### 29.3. Look beyond API responses
 
-Một request bị từ chối nhưng webhook đã phát dữ liệu hoặc event đã vào queue trước khi policy check là lỗi ở **thứ tự kiểm soát**. Kiểm tra side effects và thời điểm phát thông điệp.
+A denied request that still fired a webhook or queued an event before checking policy is a **control-ordering bug**. Verify side effects and message emission timing.
 
-## 30. Mã giả: thực thi quyền đúng tại backend
+## 30. Pseudocode: enforcing backend permissions properly
 
-Một điểm thực thi tốt cần kiểm tra **actor, action, resource và chính sách** trước khi lấy hoặc ghi dữ liệu vượt phạm vi.
+A sound enforcement point checks **actor, action, resource, and policy** before reading or mutating out-of-scope data.
 
 ~~~text
 function getLearnerProgress(authenticatedActor, learnerId, courseId):
@@ -946,21 +944,21 @@ function getLearnerProgress(authenticatedActor, learnerId, courseId):
     return buildResponseFromAllowlistedFields(records, fields)
 ~~~
 
-### 30.1. Điều ví dụ minh họa
+### 30.1. What this illustrates
 
-- Người dùng không tự quyết định role, tenant hoặc owner bằng tham số request.
-- Quyền được kiểm tra **trên đối tượng thật và quan hệ đang có**.
-- Query giới hạn theo hàng và trường được phép.
-- Không trả dữ liệu bị từ chối trong response, kể cả qua log.
-- Mục đích được tham chiếu từ policy đã được đánh giá.
+- Callers cannot pick roles, tenants, or owners via request parameters.
+- Permissions are verified **against real objects and active relationships**.
+- Queries restrict rows and fields to approved sets.
+- Denied data never leaks in responses or logs.
+- Purpose references evaluated policies.
 
-### 30.2. Điều ví dụ chưa tự giải quyết
+### 30.2. What the snippet leaves unsolved
 
-Cần thiết kế cụ thể cách xác thực, transaction, truy vấn hiệu quả, token, caching, đồng bộ assignment, chống TOCTOU, bảo vệ lỗi và kiểm thử. **Pseudocode không phải thư viện ủy quyền có thể đưa thẳng lên production**.
+Real builds must design authentication, transactions, efficient queries, tokens, caching, assignment sync, TOCTOU protection, error hardening, and tests. **Pseudocode is not a drop-in production authorization library.**
 
-## 31. Mã giả: bộ kiểm thử quyền đối tượng
+## 31. Pseudocode: object-level authorization test runner
 
-Tester có thể tự động sinh cases từ **ma trận được phê duyệt**, tránh đoán quyền qua tên endpoint.
+Testers can generate cases from an **approved matrix**, avoiding guessing permissions from endpoint names.
 
 ~~~text
 for each testCase in approvedAuthorizationMatrix:
@@ -987,489 +985,489 @@ for each testCase in approvedAuthorizationMatrix:
     assert auditContainsMinimalCorrectActorActionMetadata
 ~~~
 
-### 31.1. Điểm quan trọng
+### 31.1. Key points
 
-- Mỗi assertion phải dựa vào **expected policy** đã thống nhất.
-- Các trạng thái không hợp lệ cần xác minh **không có side effects ngoài quyền**.
-- Khi allow, cần xác minh **trường và hàng không vượt phạm vi**, không chỉ status=200.
-- Bằng chứng test không được lưu nguyên dữ liệu cá nhân thật.
-- Chạy lại khi thay đổi schema, assignment, export hoặc auth service.
+- Every assertion ties to an agreed **expected policy**.
+- Invalid states verify **zero out-of-scope side effects**.
+- Allowed cases verify **exact fields and rows**, not just status=200.
+- Test evidence never captures real personal data.
+- Re-run whenever schemas, assignments, exports, or auth services change.
 
-### 31.2. Test không được tự bỏ qua nghĩa vụ
+### 31.2. Tests never waive obligations
 
-Một kiểm thử đạt không chứng minh mục đích dùng dữ liệu đã hợp lệ theo luật. Đây là **bằng chứng thực thi authorization**, cần gắn với quy trình Privacy/Legal, mục đích, retention và quyền theo bối cảnh.
+Passing tests do not prove data usage is legally valid. This is **authorization enforcement evidence**, linking into Privacy/Legal reviews, purposes, retention, and contextual rights.
 
-## 32. Gherkin: các kịch bản truy cập vượt phạm vi
+## 32. Gherkin: out-of-scope access scenarios
 
 ~~~gherkin
-Feature: Kiểm soát truy cập tài nguyên học tập và dữ liệu cá nhân
+Feature: Access control for learning resources and personal data
 
-  Scenario: Học viên xem hồ sơ đúng chủ thể
-    Given học viên A đã xác thực hợp lệ
-    And A có quyền xem tiến độ của chính mình trong khóa X
-    When A yêu cầu tiến độ của A trong khóa X
-    Then hệ thống chỉ trả dữ liệu thuộc phạm vi được duyệt
-    And không trả ghi chú riêng tư hoặc trường ngoài chính sách
+  Scenario: Learner views own authorized profile
+    Given learner A is validly authenticated
+    And A has permission to view own progress in course X
+    When A requests A's progress in course X
+    Then the system returns only data within approved scope
+    And omits private notes or out-of-policy fields
 
-  Scenario: Học viên cố truy cập hồ sơ của học viên khác
-    Given học viên A và B đều thuộc khóa X
-    When A yêu cầu API tiến độ của B bằng mã B
-    Then hệ thống từ chối hoặc không tiết lộ dữ liệu B
-    And không ghi tác động bất hợp lệ tới hồ sơ B
-    And phản hồi không chứa dữ liệu nhận dạng riêng của B
+  Scenario: Learner attempts accessing another learner's profile
+    Given learners A and B are both in course X
+    When A calls the progress API using B's ID
+    Then the system denies or reveals no B data
+    And records no unauthorized mutation to B's profile
+    And returns no private identifying data of B
 
-  Scenario: Giảng viên truy cập lớp ngoài phân công
-    Given giảng viên X chỉ được phân công lớp X
-    And lớp Y thuộc cùng tenant nhưng không được phân công
-    When giảng viên X yêu cầu điểm hoặc export của lớp Y
-    Then hệ thống không trả dữ liệu lớp Y
-    And không tạo file export chứa học viên lớp Y
+  Scenario: Instructor accesses unassigned class
+    Given instructor X is assigned only to class X
+    And class Y belongs to the same tenant without assignment
+    When instructor X requests grades or exports for class Y
+    Then the system returns no class Y data
+    And creates no export file containing class Y learners
 
-  Scenario: Truy cập giữa các tenant
-    Given nhân viên tenant A có token hợp lệ
-    And resource Z thuộc tenant B
-    When nhân viên tenant A yêu cầu đọc, sửa hoặc export resource Z
-    Then dữ liệu tenant B không bị trả về
-    And không có thay đổi đối với resource Z
-    And log chỉ ghi metadata cần thiết
+  Scenario: Cross-tenant access
+    Given Tenant A staff holds a valid token
+    And resource Z belongs to Tenant B
+    When Tenant A staff requests reading, editing, or exporting resource Z
+    Then Tenant B data is not returned
+    And resource Z remains unmodified
+    And logs record only necessary metadata
 
-  Scenario: Ngăn trường ngoài phạm vi
-    Given nhân viên hỗ trợ chỉ được xem metadata ticket
-    When API trả kết quả ticket có tệp nhạy cảm giả lập
-    Then response không có giá trị trường ngoài quyền
-    And file download và đường search cùng áp giới hạn truy cập
+  Scenario: Blocking out-of-scope fields
+    Given support staff may view only ticket metadata
+    When the API returns ticket results containing synthetic sensitive fields
+    Then the response excludes out-of-scope field values
+    And file downloads and search paths enforce matching access limits
 
-  Scenario: Thu hồi quyền khi export đang chờ
-    Given giảng viên X được phân công lớp X khi tạo job export
-    And phân công bị thu hồi trước khi file được giao
-    When giảng viên X thử tải file
-    Then hệ thống áp dụng chính sách quyền tại thời điểm giao file
-    And không chuyển dữ liệu nếu quyền theo chính sách đã hết
+  Scenario: Revocation while export is pending
+    Given instructor X was assigned class X when creating an export job
+    And the assignment is revoked before file delivery
+    When instructor X attempts downloading the file
+    Then the system enforces current access policy at delivery time
+    And refuses delivery when policy permission expired
 
-  Scenario: Người đại diện hết ủy quyền
-    Given đại diện R từng có quyền xem dữ liệu của học viên A
-    And ủy quyền đã hết hiệu lực
-    When R yêu cầu bản sao dữ liệu hoặc đổi trạng thái lựa chọn của A
-    Then hệ thống từ chối hoạt động ngoài phạm vi hiện hành
-    And không ghi lựa chọn như thể học viên A tự thực hiện
+  Scenario: Expired representative authority
+    Given representative R previously held access to learner A's data
+    And the delegation has expired
+    When R requests a data copy or modifies A's preferences
+    Then the system denies actions outside current scope
+    And never logs preferences as learner A self-actions
 
-  Scenario: Người dùng đổi tài khoản trên thiết bị chung
-    Given account A đã dùng ứng dụng và tạo cache tiến độ
-    When A đăng xuất và account B đăng nhập
-    Then account B không thấy dữ liệu, file hoặc lựa chọn riêng của A
-    And API/cache trả nội dung đúng phạm vi B
+  Scenario: User switches accounts on shared device
+    Given account A used the app and cached progress
+    When A logs out and account B logs in
+    Then account B sees none of A's data, files, or choices
+    And APIs/caches serve content strictly within B's scope
 
-  Scenario: Yêu cầu xóa sai chủ thể
-    Given học viên A có phiên hợp lệ
-    When A gửi yêu cầu xóa bằng định danh của B
-    Then hệ thống không tạo tác vụ xóa dữ liệu của B
-    And việc từ chối không tiết lộ dữ liệu B
+  Scenario: Erasure request for wrong subject
+    Given learner A holds a valid session
+    When A submits an erasure request with B's identifier
+    Then the system creates no erasure task for B's data
+    And denial discloses no B data
 ~~~
 
-Các scenario minh họa những nguyên tắc; khi áp dụng, phải thay bằng **chính sách và tài nguyên thật đã được duyệt**. Đừng cho rằng mọi mã status phải giống nhau, hoặc ai được xem một khóa thì mặc định xem được tất cả dữ liệu của khóa đó.
+These scenarios illustrate principles; in practice, substitute **approved real policies and resources**. Never assume status codes must all look alike, or that viewing a course entitles viewing all data inside that course.
 
-## 33. Kiểm thử dựa trên thuộc tính và biến đổi (property-based/metamorphic)
+## 33. Property-based and metamorphic testing
 
-Ngoài các case viết tay, có thể kiểm tra những **bất biến quyền** mà hệ thống phải luôn đáp ứng.
+Beyond hand-written cases, test **authorization invariants** the system must always satisfy.
 
-### 33.1. Những bất biến hữu ích
+### 33.1. Useful invariants
 
-- **Deny on unrelated resource:** đổi resource từ thuộc actor sang không thuộc actor không được tạo truy cập ngoài quyền.
-- **No cross-tenant leakage:** một actor tenant A không thấy record tenant B qua những đường trong phạm vi test.
-- **Least privilege:** giảm quyền không được làm tăng dữ liệu nhìn thấy.
-- **Column constraint:** trường ngoài allowlist không xuất hiện khi đổi định dạng, sort, pagination hoặc expand.
-- **No forbidden side effects:** request bị từ chối không tạo/sửa/xóa/export dữ liệu ngoài phạm vi.
-- **Revocation:** khi quyền hết theo chính sách, những thao tác yêu cầu quyền đó không tiếp tục được cấp.
-- **Scope monotonicity:** thu hẹp tập lớp được phân công không được làm mở rộng tập bản ghi người dùng xem, nếu không có quyền khác độc lập.
-- **Same policy across channels:** UI, API, export, search và file download áp đúng nghĩa vụ quyền tương ứng.
+- **Deny on unrelated resource:** swapping a resource from actor-owned to non-owned must never create unauthorized access.
+- **No cross-tenant leakage:** a Tenant A actor sees zero Tenant B records across tested paths.
+- **Least privilege:** reducing permissions must never increase visible data.
+- **Column constraint:** non-allowlisted fields never appear across format changes, sorts, pagination, or expansions.
+- **No forbidden side effects:** denied requests create/edit/delete/export zero out-of-scope data.
+- **Revocation:** once policy removes access, dependent operations stop succeeding.
+- **Scope monotonicity:** narrowing assigned classes never expands visible records absent an independent permission.
+- **Same policy across channels:** UI, API, export, search, and downloads honor matching duties.
 
-### 33.2. Tránh khẳng định bất biến quá mức
+### 33.2. Avoid over-claiming invariants
 
-Một admin có thể có quyền độc lập với quan hệ lớp; việc thu hồi phân công lớp của admin không nhất thiết làm giảm tất cả quyền. **Bất biến phải có điều kiện chính sách rõ** để không tạo test sai.
+An admin might hold class-independent rights; revoking one class assignment need not drop all admin powers. **Invariants need explicit policy preconditions** to avoid bogus failures.
 
-### 33.3. Sinh dữ liệu thử nghiệm
+### 33.3. Generating test data
 
-Có thể sinh nhiều object/actor thuộc tenant/class khác nhau, chọn các tổ hợp theo ma trận và chạy API trong **môi trường tách biệt**. Không chạy quét ồ ạt hoặc tự động thử ID thật trên production.
+Generate multiple objects/actors across tenants/classes, sample combinations from the matrix, and execute against an **isolated environment**. Never run mass scans or brute-force real IDs in production.
 
-### 33.4. Regression khi schema thay đổi
+### 33.4. Schema-change regressions
 
-Khi có cột mới, API mới hoặc thay đổi data flow, test cần kiểm tra **các trường ngoài scope không tự hiện** và các đường export/downstream không bị mở rộng do serialization.
+When adding columns, APIs, or altering data flows, verify **out-of-scope fields do not leak** and exports/downstream don't silently widen via serialization.
 
-## 34. Kiểm thử theo lớp: unit, integration, end-to-end và vận hành
+## 34. Testing by layer: unit, integration, end-to-end, and operational
 
-| Lớp kiểm thử | Kiểm tra | Hạn chế |
+| Test layer | Checks | Limitations |
 | --- | --- | --- |
-| **Unit policy test** | Quy tắc actor/resource/action/condition. | Không chứng minh mọi endpoint thật đều gọi policy. |
-| **Repository/query test** | Row/tenant filters và column allowlist. | Không bao quát URL, cache hoặc file delivery. |
-| **Integration API test** | Controller, service, database, auth provider. | Có thể bỏ qua CDN, vendor hoặc batch thật. |
-| **End-to-end test** | UI đến API, job, file, cache theo hành trình. | Tốn công, cần dữ liệu và môi trường phù hợp. |
-| **Contract/schema test** | API, event và export chỉ có trường được duyệt. | Không tự chứng minh người nhận/mục đích hợp lệ. |
-| **Negative-path test** | Deny, error, invalid scope, race, retry. | Phải kiểm tra side effects. |
-| **Operational test** | Revocation, backup/restore, config drift, logging. | Cần phối hợp Ops/Security và môi trường an toàn. |
+| **Unit policy test** | Actor/resource/action/condition rules. | Does not prove real endpoints invoke policies. |
+| **Repository/query test** | Row/tenant filters and column allowlists. | Misses URLs, caches, or file delivery. |
+| **Integration API test** | Controllers, services, DB, auth provider. | May skip CDNs, vendors, or real batches. |
+| **End-to-end test** | UI through API, jobs, files, caches along journeys. | Slower; needs fitting data and environments. |
+| **Contract/schema test** | APIs, events, and exports hold only approved fields. | Does not verify valid recipient/purpose. |
+| **Negative-path test** | Denials, errors, invalid scopes, races, retries. | Must verify side effects. |
+| **Operational test** | Revocation, backup/restore, config drift, logging. | Needs Ops/Security coordination and safe environments. |
 
-### 34.1. Kiểm thử nhiều lớp để giảm blind spot
+### 34.1. Multi-layer testing eliminates blind spots
 
-Unit test tốt không đảm bảo API mới nhớ gọi authorization. E2E test UI tốt không đảm bảo SQL client hoặc export backend giới hạn đúng. Cần **mapping từ mỗi ranh giới quan trọng tới bằng chứng phù hợp**.
+Great unit tests don't guarantee a new API remembered to call authorization. Great UI E2E tests don't guarantee SQL clients or export backends enforce limits. **Map every critical boundary to corresponding evidence.**
 
-### 34.2. Phòng tránh flakiness
+### 34.2. Preventing flakiness
 
-Những test về quyền động phải cố định **thời gian giả, trạng thái assignment, token, cache và job barriers**. Kết quả test chập chờn không nên bị bỏ qua bằng cách tăng timeout không giới hạn.
+Dynamic-permission tests should pin **mock clocks, assignment states, tokens, caches, and job barriers**. Never paper over flaky auth tests by endlessly raising timeouts.
 
-### 34.3. Dữ liệu thật và môi trường sản xuất
+### 34.3. Real data and production environments
 
-Nếu tổ chức cần kiểm thử kiểm soát trên production, phải có **phê duyệt, dữ liệu test được quản lý, giới hạn tài nguyên và an toàn giám sát**. Bài này khuyến nghị dùng môi trường test cô lập cho kịch bản vượt phạm vi, không tự thử trên tài khoản người khác.
+If production control testing is ever needed, require **formal approval, dedicated test data, resource limits, and safe monitoring**. This lesson recommends isolated test environments for out-of-scope probing—never test against others' accounts.
 
-## 35. Tiêu chí nghiệm thu khi kết quả từ chối
+## 35. Acceptance criteria for denied outcomes
 
-“API trả 403” chưa đủ. Với hành động bị từ chối, cần kiểm chứng:
+"API returned 403" is not enough. For denied actions, verify:
 
-1. Không có dữ liệu cá nhân ngoài quyền trong response, kể cả metadata không cần.
-2. Không có update/delete/approve/share/export ngoài phạm vi.
-3. Không có queue message hoặc event downstream xử lý hành động cấm.
-4. Không có file tạm/preview chứa dữ liệu ngoài quyền.
-5. Cache không lộ dữ liệu sang actor khác.
-6. Audit ghi sự kiện từ chối phù hợp, **không copy payload nhạy cảm**.
-7. Không thay đổi trạng thái consent/quyền của người khác.
-8. Không tiết lộ quá mức về sự tồn tại/tính chất tài nguyên.
-9. Không tạo ra side effects từ retry, timeout hoặc exception handler.
-10. Không làm mất chức năng hợp lệ cho actor có quyền.
+1. Zero out-of-scope personal data in responses, including unneeded metadata.
+2. Zero out-of-scope updates/deletions/approvals/shares/exports.
+3. Zero queue messages or downstream events executing forbidden actions.
+4. Zero temporary files/previews holding unauthorized data.
+5. Caches leak nothing to other actors.
+6. Audits log denials properly **without copying sensitive payloads**.
+7. Others' consent/rights states remain untouched.
+8. Minimal disclosure regarding resource existence/nature.
+9. Zero side effects from retries, timeouts, or exception handlers.
+10. Legitimate functionality remains intact for authorized actors.
 
-### 35.1. Response rỗng không phải luôn thành công
+### 35.1. Empty responses are not always passes
 
-API có thể trả danh sách rỗng vì lỗi dữ liệu hoặc lọc sai, khiến chức năng chính bị hỏng. Positive test xác minh **người được phép vẫn nhận đúng dữ liệu**.
+An API might return an empty list due to broken data or bad filtering, breaking real features. Positive tests confirm **authorized callers still receive exact expected data**.
 
-### 35.2. Truy cập partial
+### 35.2. Partial access
 
-Với request batch có cả object được phép và không được phép, chính sách có thể chọn **từ chối toàn bộ hoặc xử lý phần được phép**. Phải xác định từ trước và test **không trả hoặc tác động lên phần bị cấm**.
+For batch requests mixing permitted and forbidden objects, policy may choose **fail-all or partial-success**. Decide upfront and test that **forbidden items are neither returned nor mutated**.
 
-### 35.3. Bảo vệ thông tin trong lỗi
+### 35.3. Protecting info in errors
 
-Tùy thiết kế, trả 403 hoặc 404; tránh error messages kiểu “Bạn không có quyền xem hồ sơ của Nguyễn Văn...” nếu nó tiết lộ thông tin về chủ thể không thuộc quyền. Dùng mã lỗi và thông tin cần thiết ở mức an toàn.
+Return 403 or 404 per design; avoid messages like "You lack permission to view John Doe's profile..." if that discloses an out-of-scope subject. Use safe error codes and necessary details.
 
-## 36. Evidence, audit và bảo vệ dữ liệu trong quá trình test
+## 36. Evidence, audits, and protecting test data
 
-### 36.1. Một bản ghi test nên có
+### 36.1. What a test record should capture
 
-- **Test case ID**, mục đích kiểm thử và link policy/requirement.
-- Service, endpoint, action và phiên bản build.
-- Actor giả, resource giả, tenant/lớp giả.
-- Expected: allow/deny và trường/side effect dự kiến.
-- Actual: status, membership của dữ liệu giả, dấu hiệu side effects.
-- Policy/role/assignment version nếu liên quan.
-- Kết quả, mức nghiêm trọng khi lỗi, người phụ trách.
-- Thời gian, môi trường và liên kết bằng chứng đã kiểm soát.
+- **Test case ID**, test objective, and policy/requirement link.
+- Service, endpoint, action, and build version.
+- Synthetic actor, resource, tenant/class.
+- Expected: allow/deny plus expected fields/side effects.
+- Actual: status, membership of synthetic data, side-effect signals.
+- Policy/role/assignment version where relevant.
+- Result, severity if failed, accountable owner.
+- Timestamp, environment, and controlled evidence links.
 
-### 36.2. Không lưu dữ liệu thật trong report
+### 36.2. Never store real data in reports
 
-Không cần ảnh chụp điểm thật hoặc nội dung ticket riêng tư để minh chứng lỗi. Dùng **canary giả, ID test và metadata**. Nếu phát hiện sự cố thật ngoài dự kiến, xử lý theo quy trình Security/Privacy, không dán dữ liệu nhạy cảm vào issue tracker rộng quyền.
+Do not attach real grade screenshots or private ticket text to prove bugs. Use **synthetic canaries, test IDs, and metadata**. If an unintended live exposure surfaces, follow Security/Privacy incident procedures—never paste sensitive data into broad-access issue trackers.
 
-### 36.3. Audit ứng dụng khác với test report
+### 36.3. Application audits differ from test reports
 
-Audit hoạt động thường nhằm truy vết actor/action theo chính sách vận hành. Test report chứng minh **một kiểm soát đã được thử**. Cả hai phải có mục đích, quyền truy cập và thời hạn; không tự biến thành kho dữ liệu cá nhân thứ cấp.
+Operational audits trace actors/actions per ops policy. Test reports prove **a control was tested**. Both need defined purposes, access limits, and retention; never become secondary personal data stores.
 
-### 36.4. Không nhầm logging với enforcement
+### 36.4. Never confuse logging with enforcement
 
-Có log rằng ai đó xem hồ sơ sai không có nghĩa hệ thống đã ngăn việc xem. **Quyền phải được kiểm tra trước hành động**, audit giúp phát hiện, điều tra và giải trình.
+Logging that someone viewed the wrong profile does not mean the system blocked the view. **Permissions must be checked upfront**; audits aid detection, investigation, and accountability.
 
-## 37. Phân loại phát hiện và ưu tiên khắc phục
+## 37. Triaging findings and prioritizing fixes
 
-Mức nghiêm trọng không chỉ dựa trên mã HTTP hoặc độ dài URL. Cần xem **tác động đối với cá nhân** và phạm vi thực tế.
+Severity depends on more than HTTP codes or URL lengths. Evaluate **impact on individuals** and real scope.
 
-### 37.1. Yếu tố đánh giá
+### 37.1. Assessment factors
 
-- Lộ đọc, sửa, xóa, xuất hay thay quyền?
-- Dữ liệu của bao nhiêu chủ thể có thể bị tác động?
-- Có trẻ em, dữ liệu nhạy cảm, thông tin định danh hay kết quả suy diễn không?
-- Có cross-tenant hoặc truy cập hàng loạt không?
-- Có thể khai thác qua API phổ biến hoặc đường ít được kiểm soát?
-- File/bản xuất đã được tạo và chuyển tới người nào?
-- Dữ liệu sai đã lan đến BI, vendor hoặc quyết định quan trọng không?
-- Khả năng phát hiện và thu hồi ra sao?
-- Có biện pháp bù trừ đã được kiểm chứng không?
-- Giới hạn của bằng chứng hiện có là gì?
+- Exposes read, edit, delete, export, or permission changes?
+- How many subjects' data could be affected?
+- Involves children, sensitive data, identifiers, or inferred results?
+- Cross-tenant or bulk access?
+- Exploitable via public APIs or overlooked paths?
+- Were files/exports generated and sent to recipients?
+- Did bad data reach BI, vendors, or consequential decisions?
+- Detectability and revocability?
+- Verified compensating controls present?
+- Limits of available evidence?
 
-### 37.2. Không chấm severity chỉ từ việc ID đoán được
+### 37.2. Never rate severity solely by ID guessability
 
-Một ID dễ đoán **không nhất thiết** tạo lỗi nếu authorization luôn đúng. Ngược lại, ID ngẫu nhiên vẫn có thể dẫn đến truy cập vượt phạm vi khi bị lộ. Cần xem **đường thực thi và kết quả**.
+A sequential ID **does not** create a bug if authorization always holds. Conversely, random UUIDs still allow out-of-scope access once leaked. Examine **execution paths and actual outcomes**.
 
-### 37.3. Mức độ chưa chắc chắn
+### 37.3. Handling uncertainty
 
-Nếu chưa biết tài nguyên nào có thể lộ, ghi **cần điều tra** thay vì mặc định không có tác động. Không mở rộng kiểm thử sang dữ liệu thật chỉ để chứng minh phạm vi; phối hợp nhóm có thẩm quyền với bằng chứng tối thiểu.
+When affected resources are unknown, record **investigation needed** rather than assuming zero impact. Never expand probing onto real data just to prove blast radius; coordinate with authorized teams using minimal evidence.
 
-### 37.4. Quyết định tạm giảm rủi ro
+### 37.4. Interim risk mitigation
 
-Tùy hoàn cảnh có thể **tạm tắt chức năng export, giảm quyền, khóa endpoint, sửa query, vô hiệu cache/link hoặc hạn chế service token**. Không tự ngắt dịch vụ thiết yếu vượt thẩm quyền; dùng quy trình ứng phó và đánh giá tác động.
+Depending on context, **disable export features, reduce privileges, lock endpoints, patch queries, invalidate caches/links, or restrict service tokens**. Never shut down essential services beyond authority; follow incident response and impact assessment procedures.
 
-## 38. Quy trình ứng phó khi phát hiện lộ vượt phạm vi
+## 38. Incident response upon discovering out-of-scope exposure
 
-### Bước 1 — Xác nhận phát hiện bằng dữ liệu giả nếu có thể
+### Step 1 — Confirm with synthetic data if possible
 
-Kiểm tra trong môi trường được phép để tái hiện lỗi mà không truy xuất thông tin riêng tư của người thật.
+Reproduce in authorized environments without pulling real people's private data.
 
-### Bước 2 — Báo đúng đầu mối
+### Step 2 — Notify right contacts
 
-Thông báo owner ứng dụng, Security/Incident Response và Privacy theo quy trình, kèm phạm vi, actor, endpoint và bằng chứng tối thiểu. Không gửi dữ liệu cá nhân toàn phần vào kênh chung.
+Alert app owners, Security/Incident Response, and Privacy per procedure with scope, actor, endpoint, and minimal evidence. Never paste full personal data into general channels.
 
-### Bước 3 — Khoanh vùng tác động
+### Step 3 — Scope the impact
 
-Tìm **thời điểm, tài nguyên, người có thể truy cập, loại dữ liệu, đường export, bản cache, file, job và bên nhận** có liên quan. Không mặc định đã xảy ra tiết lộ chỉ từ khả năng kỹ thuật, nhưng cũng không kết luận “không ai dùng” nếu chưa có căn cứ.
+Identify **timeframes, resources, potential accessors, data categories, export paths, caches, files, jobs, and recipients**. Do not assume confirmed disclosure solely from technical possibility, yet never claim "nobody accessed it" without grounds.
 
-### Bước 4 — Giảm tác động
+### Step 4 — Mitigate impact
 
-Tùy thẩm quyền và mức rủi ro, hạn chế quyền/endpoint, vô hiệu link/file, dừng export hoặc kiểm soát cache/job. Bảo toàn bằng chứng cần thiết một cách có phân quyền.
+Within authority and risk, restrict permissions/endpoints, invalidate links/files, halt exports, or purge caches/jobs. Preserve necessary evidence under proper access controls.
 
-### Bước 5 — Đánh giá privacy và nghĩa vụ
+### Step 5 — Assess privacy and obligations
 
-Nhóm có trách nhiệm xác định tác động đối với cá nhân, yêu cầu thông báo/báo cáo nếu có, quyền liên quan và các nghĩa vụ theo luật áp dụng. **Developer không tự kết luận không cần thông báo vì bug đã vá**.
+Accountable teams determine individual impacts, reporting/notification duties if any, related rights, and statutory requirements. **Developers never unilaterally skip notifications just because a bug was patched.**
 
-### Bước 6 — Sửa gốc và phạm vi tương tự
+### Step 6 — Fix root cause and sibling patterns
 
-Kiểm tra tất cả endpoint dùng chung repository, helper, resolver, DTO, tenant filter, cache key hoặc service account có nguy cơ tương tự. **Sửa một URL chưa chắc sửa hết một mô hình lỗi**.
+Audit all endpoints sharing the repository, helper, resolver, DTO, tenant filter, cache key, or service account for the same flaw. **Fixing one URL rarely fixes an entire bug class.**
 
-### Bước 7 — Kiểm thử hồi quy và bản sao
+### Step 7 — Regression-test and handle copies
 
-Chạy positive/negative tests, xác minh không còn lộ qua file, export, query, cache, job và error. Xem việc xử lý dữ liệu đã bị xuất/copy theo quyết định có căn cứ.
+Run positive/negative tests confirming zero leaks via files, exports, queries, caches, jobs, and errors. Address already-exported/copied data per grounded decisions.
 
-### Bước 8 — Đóng và cải thiện hệ thống
+### Step 8 — Close and improve systems
 
-Ghi kết luận, rủi ro còn lại, owner, chính sách/test đã được bổ sung và lịch review. Không đóng chỉ vì PR được merge; cần có **bằng chứng triển khai đúng và theo dõi sau sửa**.
+Document conclusions, residual risks, owners, added policies/tests, and review schedules. Never close solely on PR merge; require **verified deployment and post-fix monitoring**.
 
-### 38.1. Không dùng hoạt động điều tra để tạo rủi ro mới
+### 38.1. Never create new risks while investigating
 
-Tránh dump toàn bộ dữ liệu production, chia sẻ token thật hoặc quét hàng loạt để “thử cho chắc”. Cân đối phạm vi, an toàn và quyền, dùng công cụ có thẩm quyền.
+Avoid dumping full production tables, sharing live tokens, or running bulk scans "to be sure". Balance scope, safety, and permissions using authorized tools.
 
-## 39. Ví dụ xuyên suốt: lỗi xuất điểm vượt lớp
+## 39. End-to-end example: cross-class grade export bug
 
-**Bối cảnh giả định:** một nền tảng đào tạo phục vụ hai trường. Trong trường A, giảng viên X phụ trách lớp X; giảng viên Y phụ trách lớp Y. Endpoint báo cáo nhận course_id và class_id, sau đó trả file CSV.
+**Hypothetical context:** a training platform serves two schools. Inside School A, instructor X teaches class X; instructor Y teaches class Y. A reporting endpoint takes `course_id` and `class_id`, returning a CSV.
 
-### 39.1. Kỳ vọng được xác định
+### 39.1. Defined expectations
 
-Giảng viên X có thể xem báo cáo tiến độ của lớp X gồm **mã học viên theo phạm vi, bài và trạng thái hoàn thành** nếu mục đích và quyền đã được đánh giá. Không được xem lớp Y, trường B hoặc những trường nhạy cảm không cần.
+Instructor X can view class X progress containing **scoped learner IDs, lessons, and completion status** once purpose and rights are evaluated. Barred from class Y, School B, or unneeded sensitive fields.
 
-### 39.2. Lỗi thiết kế
+### 39.2. Design flaw
 
-UI chỉ hiển thị class_id=X trong dropdown, nhưng backend truy vấn theo class_id do client gửi mà không kiểm tra **quan hệ phân công lớp**. Vì vậy actor X có thể yêu cầu class_id=Y trong môi trường test và nhận file của Y.
+The UI dropdown lists only `class_id=X`, yet the backend queries whatever `class_id` the client sends without checking **class assignment relationships**. Thus actor X requests `class_id=Y` in test and receives Y's CSV.
 
-### 39.3. Ma trận tái hiện an toàn
+### 39.3. Safe reproduction matrix
 
-| Thử nghiệm | Actor | Target | Kỳ vọng |
+| Test | Actor | Target | Expectation |
 | --- | --- | --- | --- |
-| T1 | Teacher X | Class X, tenant A | Cho phép đúng trường. |
-| T2 | Teacher X | Class Y, tenant A | Từ chối và không tạo file. |
-| T3 | Teacher X | Class Z, tenant B | Từ chối cả cross-tenant. |
-| T4 | Learner A | Class X export | Không tự có quyền export hàng loạt. |
-| T5 | Teacher X mất quyền lớp X | Class X export/download | Theo policy hiện hành, không cấp ngoài quyền. |
-| T6 | Teacher X | Class X thêm ghi chú hỗ trợ | Chỉ các trường đã duyệt. |
-| T7 | Teacher X | CSV đã hết hạn | Không còn được tải từ link hết hiệu lực. |
+| T1 | Teacher X | Class X, Tenant A | Allowed with exact fields. |
+| T2 | Teacher X | Class Y, Tenant A | Denied; zero file created. |
+| T3 | Teacher X | Class Z, Tenant B | Denied cross-tenant as well. |
+| T4 | Learner A | Class X export | No automatic bulk export right. |
+| T5 | Teacher X stripped of class X | Class X export/download | Under current policy, no out-of-scope issue. |
+| T6 | Teacher X | Class X adding support notes | Only approved fields. |
+| T7 | Teacher X | Expired CSV | Download fails past link expiry. |
 
-### 39.4. Sửa thiết kế
+### 39.4. Design fix
 
-- Quyền export được kiểm tra tại server, theo actor, lớp/tenant và mục đích.
-- Query dựng từ **scope được phép**, không từ class_id tự khai đơn lẻ.
-- Data contract xác định trường xuất.
-- Cơ chế job/file không ghi dữ liệu trước khi authorization đạt.
-- Tệp có quyền, thời hạn và kiểm tra tại lúc tải theo chính sách.
-- Audit ghi metadata cần thiết.
-- Thêm negative tests và kiểm tra đường API, BI và cache.
+- Verify export permissions server-side by actor, class/tenant, and purpose.
+- Build queries from **permitted scope**, not isolated client `class_id`.
+- Data contract specifies exported fields.
+- Job/file engine writes zero data before authorization passes.
+- Files enforce permissions, expiry, and download-time checks per policy.
+- Audits record minimal metadata.
+- Add negative tests and inspect API, BI, and cache paths.
 
-### 39.5. Giải quyết dữ liệu đã phát sinh
+### 39.5. Addressing previously generated files
 
-Nếu bug từng chạy ở môi trường thật, việc sửa query không đủ. Cần phối hợp **đánh giá log/bản xuất/người nhận/phạm vi, nghĩa vụ và cách xử lý những bản sao** theo quy trình.
+If the bug ran in live environments, patching the query alone is insufficient. Coordinate **reviewing logs/exports/recipients/scope, obligations, and handling existing copies** per procedure.
 
-### 39.6. Bài học
+### 39.6. Lesson
 
-Kiểm thử không chỉ hỏi “giảng viên được tải file không?”, mà hỏi: **“giảng viên nào, lớp nào, trường nào, các cột nào, với mục đích nào, ở thời điểm nào, file đi đâu và có còn quyền khi tải không?”**
+Testing asks not merely "can instructors download files?", but **"which instructor, which class, which school, which columns, for which purpose, at which time, where does the file go, and do they still hold access at download?"**
 
-## 40. Tình huống thực hành
+## 40. Practice scenarios
 
-### Tình huống A — Học viên thấy bài làm của bạn cùng lớp
+### Scenario A — Learner views classmate's submission
 
-Một API nhận submission_id và trả bài làm. Learner A đổi ID sang bài của learner B trong môi trường test và nhận được nội dung.
+An API accepts `submission_id` and returns work. Learner A swaps the ID to learner B's in test and retrieves contents.
 
-**Gợi ý:** Đây là dấu hiệu BOLA/IDOR. Kiểm tra quyền trên object, không chỉ login và việc A/B cùng lớp. Kiểm tra cả update, delete, download, cached response và lỗi tiết lộ metadata.
+**Hint:** Classic BOLA/IDOR signal. Verify object permissions—not just login and A/B sharing a class. Check update, delete, download, cached responses, and metadata-leaking errors too.
 
-### Tình huống B — Giảng viên xem lớp khác cùng tenant
+### Scenario B — Instructor views another class in same tenant
 
-Teacher X chỉ phụ trách lớp X nhưng tìm thấy lớp Y trong báo cáo search.
+Teacher X teaches only class X yet finds class Y in search reports.
 
-**Gợi ý:** Tenant filter đủ để ngăn trường khác nhưng chưa giới hạn **quan hệ phân công lớp**. Test list/search/count/export, không chỉ trang điểm.
+**Hint:** Tenant filters block other schools yet fail to enforce **class assignment relationships**. Test list/search/count/export, not just grade pages.
 
-### Tình huống C — Admin của trường A sửa trường B
+### Scenario C — School A admin edits School B
 
-Admin tenant A có thể gửi request đổi vai trò cho user thuộc tenant B.
+Tenant A's admin sends a request changing a user's role in Tenant B.
 
-**Gợi ý:** Quyền quản trị phải có **scope tenant và resource**; cần test side effect, audit và các endpoint cấp token hoặc chuyển tenant.
+**Hint:** Admin permissions require **tenant and resource scopes**; test side effects, audits, and token-issuing or tenant-switching endpoints.
 
-### Tình huống D — Link DSAR bị chuyển tiếp
+### Scenario D — DSAR link forwarded
 
-Một người nhận được đường dẫn tải bản sao cá nhân và gửi cho người khác; liên kết vẫn hoạt động dù người thứ hai không có thẩm quyền.
+Someone receives a personal data download link and forwards it; the link works for an unauthorized recipient.
 
-**Gợi ý:** Xem cơ chế xác thực người tải, TTL, phạm vi, revoke, lưu trữ và trách nhiệm cung cấp bản sao đúng người. Không dùng URL khó đoán như biện pháp duy nhất.
+**Hint:** Enforce downloader authentication, TTL, scope, revocation, storage controls, and verified delivery. Never rely on unguessable URLs alone.
 
-### Tình huống E — Cache sai người sau khi chuyển tài khoản
+### Scenario E — Cache bleed after account switch
 
-Hai học viên dùng cùng thiết bị; account B thấy tên và điểm gần đây của A sau login.
+Two learners share a device; account B sees A's name and recent grades after login.
 
-**Gợi ý:** Kiểm tra cache/local state key, logout invalidation, API/session context và offline restore; không chỉ sửa nhãn UI.
+**Hint:** Inspect cache/local state keys, logout invalidation, API/session contexts, and offline restores—not just UI labels.
 
-### Tình huống F — Export đúng lớp nhưng sai cột
+### Scenario F — Right-class export, wrong columns
 
-Giảng viên chỉ xuất lớp mình nhưng file chứa **ghi chú hỗ trợ có thông tin sức khỏe** không cần cho quản lý học tập.
+Instructor exports only their class, yet the CSV includes **support notes with health details** unneeded for academics.
 
-**Gợi ý:** Lỗi phạm vi theo **field/purpose**, không phải object. Dùng DTO/column allowlist, test dữ liệu giả, xem file tạm và bên nhận.
+**Hint:** **Field/purpose** scope bug, not object scope. Enforce DTO/column allowlists, synthetic data tests, and inspect temp files and recipients.
 
-### Tình huống G — Hệ thống đổi assignment trong lúc job chạy
+### Scenario G — Assignment changes mid-job
 
-Giảng viên được thu hồi quyền sau khi khởi tạo export nhưng trước lúc download.
+Instructor loses rights after starting an export yet before downloading.
 
-**Gợi ý:** Có khoảng TOCTOU; policy phải xác định thời điểm enforcement. Test job, download link, token, file storage và các bản đã phát sinh.
+**Hint:** TOCTOU window; policy must dictate enforcement timing. Test jobs, download links, tokens, file storage, and generated artifacts.
 
-### Tình huống H — Batch có 90 object đúng quyền và 10 object sai
+### Scenario H — Batch mixes 90 valid and 10 forbidden objects
 
-API batch chỉ kiểm tra quyền trên record đầu và xử lý toàn bộ 100 object.
+Batch API checks only the first record and processes all 100 objects.
 
-**Gợi ý:** Phải kiểm tra mọi object hoặc dùng truy vấn có scope chính xác; xác định chính sách **all-or-nothing hay partial**, test side effects cho 10 object ngoài quyền.
+**Hint:** Check every object or use tightly scoped queries; define **all-or-nothing vs partial** policies and test side effects on the 10 forbidden items.
 
-### Tình huống I — Người đại diện chỉ có quyền xem nhưng xóa được
+### Scenario I — Representative with view access can delete
 
-Một đại diện có scope chỉ nhận bản sao chứng chỉ nhưng UI cho phép gọi endpoint xóa tài khoản.
+A representative is scoped solely to download certificate copies, yet the UI/API lets them invoke account deletion.
 
-**Gợi ý:** Tách action-specific permission, thời hạn và người được đại diện. Kiểm thử cả việc API nền có tạo job xóa không.
+**Hint:** Separate action-specific permissions, expirations, and represented individuals. Also test whether background APIs create deletion jobs.
 
-### Tình huống J — Search API rò tên học viên trường khác
+### Scenario J — Search API leaks other school's learner names
 
-Autocomplete cho phép gõ tiền tố tên và trả kết quả đa tenant.
+Autocomplete accepts a name prefix and returns multi-tenant hits.
 
-**Gợi ý:** Search/index cần policy theo tenant, trường, mục đích và quyền; không chỉ lọc ở UI.
+**Hint:** Search/indexes need tenant, school, purpose, and permission policies—not UI filtering.
 
-### Tình huống K — Notebook được cấp quyền rộng
+### Scenario K — Over-privileged notebook
 
-Nhà phân tích chỉ cần số hoàn thành theo khóa nhưng có quyền đọc toàn bộ bài làm và ghi chú hỗ trợ.
+An analyst needs course completion counts yet holds read access to all submissions and support notes.
 
-**Gợi ý:** Đây là khoảng trống minimization và access control trong BI. Tạo view/tập thống kê theo mục đích, review quyền và artifact export.
+**Hint:** Minimization and BI access gap. Create purpose-scoped views/stats, review permissions, and audit artifact exports.
 
-### Tình huống L — Job rút consent vẫn gửi sự kiện
+### Scenario L — Consent withdrawal job keeps emitting events
 
-Người dùng rút lại lựa chọn với một mục đích tùy chọn, nhưng queue tiếp tục phát những event ngoài điều kiện được phép.
+User withdraws choice for an optional purpose, yet queues keep dispatching out-of-condition events.
 
-**Gợi ý:** Kiểm tra mục đích/căn cứ thực sự, enforcement ở producer và consumer, trạng thái hiện hành, retry và những dữ liệu đã chuyển. Không áp nhầm rút consent cho mục đích khác.
+**Hint:** Check actual purposes/bases, producer and consumer enforcement, live states, retries, and transferred data. Never misapply consent withdrawal to unrelated valid purposes.
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-check questions
 
-**Câu 1.** Vì sao token đăng nhập hợp lệ chưa đủ để quyết định quyền đọc một bài làm?
+**Question 1.** Why isn't a valid login token enough to decide submission read access?
 
-*Gợi ý:* Phải kiểm tra actor có quyền với đối tượng, khóa/lớp, action và ngữ cảnh.
+*Hint:* Must check actor permissions on the object, course/class, action, and context.
 
-**Câu 2.** Sự khác nhau giữa vượt quyền ngang và vượt quyền dọc?
+**Question 2.** What differs between horizontal and vertical privilege escalation?
 
-*Gợi ý:* Cùng vai trò nhưng truy cập tài nguyên người khác so với dùng chức năng vai trò cao hơn.
+*Hint:* Accessing another peer's resources under the same role vs invoking higher-role functions.
 
-**Câu 3.** Thay ID tuần tự bằng UUID đã khắc phục mọi IDOR chưa?
+**Question 3.** Does replacing sequential IDs with UUIDs fix all IDORs?
 
-*Gợi ý:* Chưa; ID có thể bị lộ và authorization vẫn phải kiểm tra.
+*Hint:* No; IDs can leak and authorization still requires enforcement.
 
-**Câu 4.** Nếu teacher X không thể đọc class Y qua UI, có thể kết luận policy đạt không?
+**Question 4.** If Teacher X cannot view Class Y in the UI, can we conclude the policy works?
 
-*Gợi ý:* Chưa; cần kiểm tra API, search, export, cache và job tại server.
+*Hint:* No; test API, search, export, cache, and jobs on the server.
 
-**Câu 5.** Tại sao test 403 chưa đủ cho thao tác sửa/xóa?
+**Question 5.** Why is testing 403 insufficient for edit/delete operations?
 
-*Gợi ý:* Có thể xuất hiện side effects đã ghi vào DB/queue trước khi trả lỗi.
+*Hint:* Side effects might already write to DB/queues prior to returning the error.
 
-**Câu 6.** Field-level scope khác row-level scope thế nào?
+**Question 6.** How does field-level scope differ from row-level scope?
 
-*Gợi ý:* Giới hạn cột/thuộc tính so với giới hạn bản ghi/tài nguyên.
+*Hint:* Constraining columns/attributes vs constraining records/resources.
 
-**Câu 7.** Tenant filter có tự bảo vệ mọi lớp trong cùng một tenant không?
+**Question 7.** Does a tenant filter automatically protect every class inside that tenant?
 
-*Gợi ý:* Không; cần quan hệ và quyền tài nguyên bên trong tenant.
+*Hint:* No; internal resource relationships and permissions remain necessary.
 
-**Câu 8.** Vì sao cache có thể làm lộ dữ liệu dù API đã kiểm tra quyền?
+**Question 8.** Why can caches leak data even when the API checks permissions?
 
-*Gợi ý:* Cache key, vòng đời và invalidation có thể bỏ context user/tenant/quyền hiện hành.
+*Hint:* Cache keys, lifetimes, and invalidation may omit user/tenant/live-permission context.
 
-**Câu 9.** Quyền của người đại diện có được coi là vĩnh viễn và toàn phần không?
+**Question 9.** Are representative permissions permanent and unlimited?
 
-*Gợi ý:* Không; phụ thuộc thẩm quyền, hành động, phạm vi và thời hạn.
+*Hint:* No; bounded by authority, actions, scope, and expiration.
 
-**Câu 10.** Bằng chứng tốt của negative-path test gồm gì?
+**Question 10.** What makes strong negative-path test evidence?
 
-*Gợi ý:* Actor/resource giả, expected policy, response không lộ dữ liệu, không side effects và audit tối thiểu.
+*Hint:* Synthetic actor/resource, expected policy, non-disclosing response, zero side effects, minimal audit.
 
-**Câu 11.** Vì sao dữ liệu đã export cần kiểm soát riêng?
+**Question 11.** Why do exported files need separate controls?
 
-*Gợi ý:* Tệp có thể được copy/chuyển tiếp và không tự theo quyền, retention, xóa của nguồn.
+*Hint:* Files can be copied/forwarded and don't auto-inherit source permissions, retention, or deletion.
 
-**Câu 12.** Khi phát hiện lỗi truy cập chéo tenant, chỉ sửa endpoint đã thấy có đủ không?
+**Question 12.** Upon finding a cross-tenant bug, is patching that one endpoint enough?
 
-*Gợi ý:* Cần điều tra cùng pattern ở các điểm truy cập, phạm vi ảnh hưởng, bản xuất và xử lý sự cố.
+*Hint:* Audit sibling access points for the same pattern, scope impact, check exports, and run incident response.
 
-## 42. Checklist dành cho Product, Engineering và QA
+## 42. Checklist for Product, Engineering, and QA
 
-### 42.1. Policy và mô hình quyền
+### 42.1. Policies and permission models
 
-- [ ] Có mô tả rõ actor, action, resource, tenant, class, owner và thời hạn.
-- [ ] Quyền theo vai trò không được mặc định bao phủ mọi tài nguyên.
-- [ ] Có kiểm soát theo hàng/cột và mục đích khi phù hợp.
-- [ ] Quyền view, update, delete, export và admin được phân biệt.
-- [ ] Đại diện/ủy quyền có phạm vi, thời hạn và người thực hiện thật.
-- [ ] Có chính sách cho quyền tạm thời, break-glass và thu hồi.
-- [ ] Những điều kiện pháp lý/mục đích chưa được đánh giá không bị giả định là approved.
+- [ ] Clear specifications of actor, action, resource, tenant, class, owner, and expiry.
+- [ ] Role permissions never cover all resources by default.
+- [ ] Row/column and purpose controls applied where appropriate.
+- [ ] View, update, delete, export, and admin permissions separated.
+- [ ] Representatives/delegations bind scope, expiry, and real actor.
+- [ ] Policies exist for temporary rights, break-glass, and revocation.
+- [ ] Unassessed legal/purpose conditions are never assumed approved.
 
-### 42.2. Dữ liệu kiểm thử và bảo mật test
+### 42.2. Test data and test security
 
-- [ ] Tài khoản, tenant, lớp, bài làm và trường test đều là **dữ liệu giả**.
-- [ ] Có actor cùng vai trò nhưng khác object, khác lớp, khác tenant.
-- [ ] Có tài nguyên chứa marker giả để phát hiện rò ngoài scope.
-- [ ] Không dùng token, ảnh, giấy tờ, email hoặc hồ sơ thật của người khác.
-- [ ] Test nằm trong môi trường/phạm vi đã được cấp phép.
-- [ ] Không quét hàng loạt trên production hoặc gây tải mất kiểm soát.
-- [ ] Bằng chứng test tránh sao chép raw payload nhạy cảm.
+- [ ] Accounts, tenants, classes, submissions, and fields are **synthetic data**.
+- [ ] Actors share roles yet span distinct objects, classes, and tenants.
+- [ ] Resources carry synthetic markers to catch out-of-scope leaks.
+- [ ] Never use real tokens, photos, IDs, emails, or profiles of others.
+- [ ] Tests stay inside authorized environments/scopes.
+- [ ] Zero bulk scanning in production or uncontrolled load spikes.
+- [ ] Test evidence avoids copying raw sensitive payloads.
 
-### 42.3. API và dữ liệu
+### 42.3. APIs and data
 
-- [ ] Backend kiểm tra policy, không chỉ ẩn UI.
-- [ ] ID/role/tenant do client gửi không tự là nguồn cấp quyền.
-- [ ] Test BOLA/IDOR cho read, update, delete, approve và export.
-- [ ] Test BFLA cho chức năng admin, bulk và thay vai trò.
-- [ ] Query/JOIN áp dụng tenant/resource scope đúng.
-- [ ] List/search/pagination/count/aggregate không lộ ngoài quyền.
-- [ ] GraphQL/nested fields và response DTO không trả trường thừa.
-- [ ] Các object trong batch đều được kiểm tra phạm vi theo chính sách.
-- [ ] Dữ liệu suy diễn, log và dữ liệu người thứ ba được xem xét.
-- [ ] Trường mới không tự xuất hiện qua SELECT * hoặc serialization.
+- [ ] Backend enforces policies, not merely UI hiding.
+- [ ] Client-supplied IDs/roles/tenants never grant permissions.
+- [ ] BOLA/IDOR tested across read, update, delete, approve, and export.
+- [ ] BFLA tested across admin, bulk, and role-change functions.
+- [ ] Queries/`JOIN`s enforce tenant/resource scopes properly.
+- [ ] List/search/pagination/count/aggregates leak nothing out of scope.
+- [ ] GraphQL/nested fields and response DTOs return no excess fields.
+- [ ] All batch objects undergo policy scope validation.
+- [ ] Inferred data, logs, and third-party data evaluated.
+- [ ] New columns never auto-surface via `SELECT *` or serialization.
 
-### 42.4. File, cache và job
+### 42.4. Files, caches, and jobs
 
-- [ ] Export được kiểm soát trước khi tạo file.
-- [ ] File chỉ có trường/hàng và người nhận được duyệt.
-- [ ] Link download, object storage, CDN có permission/expiry phù hợp.
-- [ ] Tệp tạm, job lỗi, preview và retry không làm lộ dữ liệu.
-- [ ] Cache key và invalidation tôn trọng actor/tenant/quyền.
-- [ ] Không lẫn dữ liệu khi logout/login bằng tài khoản khác.
-- [ ] Job nền/service token có đúng scope và xử lý thay đổi quyền.
-- [ ] Backfill, event replay và restore không tái xử lý dữ liệu trái điều kiện.
-- [ ] BI, SQL, notebook và đường tích hợp không bỏ qua policy.
+- [ ] Exports authorized before file generation.
+- [ ] Files include only approved fields/rows and recipients.
+- [ ] Download links, object storage, and CDNs enforce permissions/expirations.
+- [ ] Temp files, failed jobs, previews, and retries leak no data.
+- [ ] Cache keys and invalidations honor actor/tenant/permissions.
+- [ ] Zero data bleed across logout/login with different accounts.
+- [ ] Background jobs/service tokens enforce scopes and handle permission shifts.
+- [ ] Backfills, event replays, and restores do not reprocess out-of-condition data.
+- [ ] BI, SQL, notebooks, and integrations cannot bypass policies.
 
-### 42.5. Kết quả và vận hành
+### 42.5. Outcomes and operations
 
-- [ ] Mỗi quyền quan trọng có positive/negative tests.
-- [ ] Deny không trả dữ liệu, không tạo side effects ngoài scope.
-- [ ] Status lỗi không lộ tên/thông tin của tài nguyên bị từ chối.
-- [ ] Có test thu hồi quyền, hết hạn đại diện, token cũ và TOCTOU.
-- [ ] Audit ghi actor/action/tài nguyên theo metadata tối thiểu.
-- [ ] Có owner sửa lỗi, regression test và điều kiện ngăn release nếu cần.
-- [ ] Có runbook báo Security/Privacy khi lộ dữ liệu vượt phạm vi.
-- [ ] Đã xem tác động tới quyền truy cập, đính chính, xóa và lựa chọn.
-- [ ] Có kiểm tra dữ liệu đã rời nguồn, file và người nhận sau sự cố.
-- [ ] Không tuyên bố “tuân thủ privacy” chỉ vì một lớp test authorization đạt.
+- [ ] Every key permission has positive/negative tests.
+- [ ] Denials return zero data and cause zero out-of-scope side effects.
+- [ ] Error statuses hide names/details of denied resources.
+- [ ] Tested access revocation, delegation expiry, stale tokens, and TOCTOU.
+- [ ] Audits log actor/action/resource via minimal metadata.
+- [ ] Owners exist for bug fixes, regression tests, and release blockers if needed.
+- [ ] Runbooks escalate out-of-scope leaks to Security/Privacy.
+- [ ] Evaluated impacts on access, rectification, erasure, and choice rights.
+- [ ] Post-incident checks trace left-source data, files, and recipients.
+- [ ] Never claim "privacy compliance" solely from passing one authorization test layer.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Kiểm thử truy cập vượt phạm vi** trả lời câu hỏi: **một actor đã được xác thực có thể truy cập, thay đổi, xuất hoặc xử lý dữ liệu ngoài những tài nguyên và hành động mà họ thực sự được cho phép hay không?**
+**Testing out-of-scope access** answers one question: **can an authenticated actor access, modify, export, or process data beyond the resources and actions they are genuinely permitted?**
 
-Muốn kiểm thử đầy đủ, phải hiểu **ranh giới theo chủ thể, vai trò, quan hệ, lớp, tenant, mục đích, trường, người nhận và thời gian**. Các rủi ro không chỉ nằm ở IDOR/BOLA hay admin API, mà còn ở **search, GraphQL, export, file, cache, BI, job, token, đại diện và DSAR**. Mọi kiểm thử từ chối phải xem **không rò dữ liệu và không có tác động ngoài quyền**, trong khi kiểm thử cho phép cần chứng minh chức năng hợp lệ vẫn hoạt động đúng phạm vi.
+Comprehensive testing requires understanding **boundaries by subject, role, relationship, class, tenant, purpose, field, recipient, and time**. Risks live not only in IDOR/BOLA or admin APIs, but across **search, GraphQL, exports, files, caches, BI, jobs, tokens, representatives, and DSARs**. Every deny test must confirm **zero data leaks and zero unauthorized side effects**, while allow tests confirm legitimate work functions within scope.
 
-Trong học phần **SECURITY_DATA_PROTECTION_PRIVACY**, hoạt động này là một phần của **Privacy by Design** trong toàn bộ vòng đời dữ liệu cá nhân: thu đúng mục đích, chia sẻ ít nhất cần thiết, minh bạch với người dùng, bảo đảm quyền chủ thể, giới hạn bản xuất, lưu giữ/xóa và đánh giá rủi ro khi thay đổi.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, this is integral to **Privacy by Design** across the personal data lifecycle: collecting for valid purposes, sharing minimally, staying transparent, safeguarding subject rights, bounding exports, governing retention/deletion, and assessing change risks.
 
-**Kết luận quan trọng:** Một hệ thống có kiểm soát truy cập đáng tin cậy khi **quyền được định nghĩa rõ, thực thi ở mọi điểm dữ liệu, kiểm thử bằng các tình huống cho phép/từ chối có dữ liệu giả, và có bằng chứng rằng người dùng hoặc tác vụ không thể nhìn thấy hay tác động lên dữ liệu vượt phạm vi được duyệt**.
+**Key takeaway:** A system achieves trustworthy access control when **permissions are clearly defined, enforced at every data touchpoint, tested via allow/deny cases using synthetic data, and backed by evidence that users or jobs cannot view or mutate data beyond approved scope**.

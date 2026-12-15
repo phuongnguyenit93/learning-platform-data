@@ -1,234 +1,234 @@
 # Account compromise
 
-**Account compromise** xảy ra khi người không được phép giành được hoặc sử dụng quyền truy cập vào tài khoản của người khác. Trong ứng dụng xác thực bằng mật khẩu, việc này có thể bắt đầu từ mật khẩu bị đoán, credential stuffing, phishing, lộ database hash, chiếm email khôi phục, đánh cắp session cookie hoặc lạm dụng quy trình reset. Một hệ thống dùng **Argon2id, bcrypt, scrypt hoặc PBKDF2** đúng cách sẽ làm việc dò mật khẩu ngoại tuyến tốn kém hơn, nhưng password hashing chỉ bảo vệ một phần của vòng đời tài khoản.
+**Account compromise** occurs when an unauthorized party gains or uses access to someone else's account. In password-authenticated applications, this can begin with password guessing, credential stuffing, phishing, password hash database leaks, hijacked recovery emails, stolen session cookies, or abuse of reset workflows. Properly using **Argon2id, bcrypt, scrypt, or PBKDF2** makes offline password guessing expensive, yet password hashing protects only one piece of the account lifecycle.
 
-Bài **“Account compromise”** thuộc chương **Account security** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Bài học trình bày cách nhận diện các con đường chiếm tài khoản, phân biệt tấn công online và offline, hiểu giới hạn của salt/work factor, phát hiện dấu hiệu bất thường, bảo vệ MFA và session, xử lý sự cố, khôi phục tài khoản và ngăn kẻ tấn công quay lại sau khi mật khẩu đã được đổi.
+The **“Account compromise”** lesson belongs to the **Account security** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. It covers identifying account takeover paths, distinguishing online and offline attacks, understanding the limits of salts and work factors, detecting anomalies, protecting MFA and sessions, handling incidents, recovering accounts, and preventing attackers from returning after a password change.
 
-> **Nguyên tắc:** Khi nghi ngờ tài khoản bị chiếm, cần xử lý **toàn bộ quyền truy cập và cơ chế khôi phục**: mật khẩu, session, refresh token, MFA, passkey, API key, OAuth grant và email/điện thoại khôi phục. Chỉ đổi password hash hoặc tăng work factor không đủ nếu attacker vẫn giữ session đang hoạt động hoặc kiểm soát kênh recovery.
+> **Principle:** When account compromise is suspected, address **all access paths and recovery mechanisms**: passwords, sessions, refresh tokens, MFA, passkeys, API keys, OAuth grants, and recovery email/phone. Changing a password hash or raising a work factor alone is insufficient if an attacker retains an active session or controls the recovery channel.
 
-## 1. Account compromise là gì?
+## 1. What is account compromise?
 
-Một tài khoản bị compromise khi attacker có thể thực hiện hành động dưới danh tính hoặc quyền của chủ tài khoản mà không được phép. Việc chiếm quyền có thể là:
+An account is compromised when an attacker can perform actions under the owner's identity or privileges without authorization. Takeover can involve:
 
-- **Credential compromise:** attacker biết mật khẩu hoặc có credential tương đương.
-- **Session compromise:** attacker lấy cookie, bearer token, refresh token hoặc session key.
-- **Recovery-channel compromise:** attacker kiểm soát email, số điện thoại, recovery code hoặc quy trình help desk.
-- **MFA compromise:** attacker đánh lừa người dùng chấp thuận push, lấy OTP hoặc đăng ký thiết bị xác thực trái phép.
-- **Application/account-state compromise:** attacker khai thác lỗi phân quyền, liên kết account hoặc quy trình thay đổi credential.
-- **Database/secret compromise:** attacker lấy password hashes, pepper, signing keys hoặc dữ liệu hỗ trợ xác thực.
+- **Credential compromise:** attacker learns the password or possesses an equivalent credential.
+- **Session compromise:** attacker steals cookies, bearer tokens, refresh tokens, or session keys.
+- **Recovery-channel compromise:** attacker controls email, phone number, recovery codes, or help-desk workflows.
+- **MFA compromise:** attacker tricks users into approving pushes, steals OTPs, or enrolls unauthorized authenticators.
+- **Application/account-state compromise:** attacker exploits authorization bugs, account-linking flaws, or credential-change flows.
+- **Database/secret compromise:** attacker obtains password hashes, peppers, signing keys, or auth-supporting data.
 
-Không phải mọi lần đăng nhập thất bại đều là compromise. Một lần đăng nhập thành công từ vị trí mới cũng không tự chứng minh compromise. Cần xem **tín hiệu kết hợp, mức độ quyền, hành động sau đăng nhập và bằng chứng**.
+Not every failed login signals compromise. Nor does a successful login from a new location by itself prove compromise. Examine **combined signals, privilege level, post-login actions, and evidence**.
 
-### 1.1. Những gì attacker có thể đạt được
+### 1.1. What an attacker can achieve
 
-| Mức truy cập | Ví dụ | Tác động |
+| Access level | Example | Impact |
 | --- | --- | --- |
-| Thử mật khẩu online | Gửi nhiều login attempts | Có thể đoán hoặc kiểm tra credential bị lộ |
-| Có password | Đăng nhập bằng mật khẩu đúng | Truy cập theo quyền của account |
-| Có session | Dùng cookie/token đang hoạt động | Bỏ qua bước nhập mật khẩu cho tới khi session bị thu hồi |
-| Có recovery channel | Reset password hoặc chiếm email | Duy trì quyền kiểm soát dù password đã đổi |
-| Có MFA factor | Dùng OTP/push/passkey bị chiếm | Vượt lớp xác thực bổ sung |
-| Có quyền quản trị | Thêm user, API key, OAuth grant hoặc thay policy | Mở rộng và duy trì quyền truy cập |
-| Có password hash DB | Dò đoán ngoại tuyến | Khôi phục một số password yếu hoặc phổ biến |
+| Online password guessing | Sending repeated login attempts | Can guess or test leaked credentials |
+| Has password | Signing in with the valid password | Accesses account privileges |
+| Has session | Reusing active cookies/tokens | Bypasses password entry until the session is revoked |
+| Has recovery channel | Resetting password or hijacking email | Retains control even after password changes |
+| Has MFA factor | Using stolen OTP/push/passkey | Bypasses additional authentication layer |
+| Has admin privileges | Adding users, API keys, OAuth grants, or changing policies | Escalates and persists access |
+| Has password hash DB | Guessing offline | Recovers weak or common passwords |
 
-### 1.2. Phân biệt sự cố credential và sự cố session
+### 1.2. Distinguishing credential incidents from session incidents
 
-Đổi password thường không tự động thu hồi mọi session đã phát hành. Nếu attacker có cookie hợp lệ, họ có thể tiếp tục hoạt động ngay cả khi database đã lưu hash mới.
+Changing a password usually does not automatically revoke all issued sessions. If an attacker holds a valid cookie, they can continue operating even after the database stores a new hash.
 
 ```text
 Password compromise:
-  attacker biết password
+  attacker knows password
   -> reset/change password
   -> revoke sessions + tokens
-  -> kiểm tra recovery/MFA và quyền duy trì
+  -> inspect recovery/MFA and persistence rights
 
 Session compromise:
-  attacker có cookie/refresh token
+  attacker holds cookie/refresh token
   -> revoke session/token family
-  -> kiểm tra nguồn phát hành và thiết bị
-  -> re-authenticate chủ tài khoản
-  -> đổi password nếu credential cũng có thể đã lộ
+  -> inspect issuance source and device
+  -> re-authenticate account owner
+  -> change password if credential may also have leaked
 ```
 
-Phải xác định **loại quyền attacker đang có**. Nếu chỉ reset password mà không revoke session, incident response có thể chưa kết thúc.
+Identify **what access the attacker holds**. Resetting a password without revoking sessions leaves incident response unfinished.
 
-## 2. Các con đường chiếm tài khoản thường gặp
+## 2. Common account takeover paths
 
 ### 2.1. Brute force
 
-Attacker thử nhiều mật khẩu cho một tài khoản hoặc một tập tài khoản. Các biến thể gồm:
+Attackers try many passwords against one account or a set of accounts. Variants include:
 
-- Thử một danh sách mật khẩu phổ biến theo thứ tự.
-- Thử các biến thể đơn giản từ tên dịch vụ, mùa, năm hoặc mẫu bàn phím.
-- Tập trung vào account có quyền cao hoặc tài khoản không bật MFA.
+- Trying a common password list in order.
+- Trying simple mutations of service names, seasons, years, or keyboard patterns.
+- Targeting high-privilege accounts or accounts lacking MFA.
 
-**Rate limiting, backoff, MFA và phát hiện hành vi** giúp giảm tấn công online. Password KDF mạnh giúp chống dò offline khi hash bị lộ. Hai nhóm kiểm soát giải quyết hai bề mặt khác nhau.
+**Rate limiting, backoff, MFA, and behavioral detection** curb online attacks. Strong password KDFs defend against offline guessing when hashes leak. The two control sets address distinct attack surfaces.
 
 ### 2.2. Password spraying
 
-Thay vì thử hàng nghìn password trên một account, attacker thử **một vài password phổ biến trên nhiều account** để tránh lockout theo từng người dùng. Nếu limiter chỉ đếm theo account, spraying có thể không bị phát hiện.
+Instead of trying thousands of passwords on one account, attackers try **a few common passwords across many accounts** to avoid per-user lockouts. If limiters count only per account, spraying can go undetected.
 
-Nên theo dõi:
+Monitor for:
 
-- Một nguồn hoặc cụm nguồn thử cùng password pattern trên nhiều account.
-- Nhiều account có một số lần thất bại nhỏ trong cùng cửa sổ thời gian.
-- Tỷ lệ mismatch tăng theo ASN/region/device reputation.
-- Các đợt đăng nhập thành công ngay sau một cụm thất bại.
+- A source or cluster of sources testing the same password pattern across many accounts.
+- Many accounts experiencing a small number of failures in the same time window.
+- Rising mismatch rates by ASN/region/device reputation.
+- Waves of successful logins immediately following a cluster of failures.
 
-Không đưa password thử vào log hoặc metric. Tương quan theo **counter, thời gian, nguồn được phân loại và outcome** là đủ cho nhiều cảnh báo.
+Never put attempted passwords into logs or metrics. Correlating by **counters, timestamps, categorized sources, and outcomes** suffices for most alerts.
 
 ### 2.3. Credential stuffing
 
-Attacker dùng username/password đã lộ từ dịch vụ khác để đăng nhập vào dịch vụ hiện tại. Nó đặc biệt hiệu quả khi người dùng **tái sử dụng mật khẩu**.
+Attackers use usernames/passwords leaked from other services to log into your service. This succeeds particularly well when users **reuse passwords**.
 
-Password hashing mạnh không ngăn credential stuffing: attacker đã biết password bản rõ từ breach khác, không cần crack hash của ứng dụng mục tiêu. Cần:
+Strong password hashing does not stop credential stuffing: the attacker already knows the plaintext password from another breach and needs no cracking against your hashes. You need:
 
-- Chặn mật khẩu đã lộ hoặc phổ biến khi đặt mới.
-- Rate limit và phát hiện login tự động.
-- MFA/passkey và risk-based step-up.
-- Thông báo hoạt động bất thường theo cách không tiết lộ account.
-- Hỗ trợ người dùng thay mật khẩu bị tái sử dụng.
+- Block leaked or common passwords when setting new passwords.
+- Rate limits and automated-login detection.
+- MFA/passkeys and risk-based step-up.
+- Anomaly notifications that do not leak account existence.
+- Assistance helping users replace reused passwords.
 
-### 2.4. Phishing và adversary-in-the-middle
+### 2.4. Phishing and adversary-in-the-middle
 
-Trang giả mạo có thể lấy mật khẩu, OTP hoặc dụ người dùng chấp thuận push. Một số cuộc tấn công adversary-in-the-middle còn chuyển tiếp phiên đăng nhập và lấy session cookie sau khi người dùng hoàn tất xác thực.
+Spoofed pages can capture passwords, OTPs, or trick users into approving pushes. Some adversary-in-the-middle attacks also proxy the login session and steal session cookies after authentication completes.
 
-Các biện pháp quan trọng:
+Key defenses:
 
-- Ưu tiên **passkey/WebAuthn** có ràng buộc origin và khả năng chống phishing.
-- Dùng MFA chống phishing cho tài khoản có quyền cao.
-- Không yêu cầu người dùng gửi password/OTP qua email, chat hoặc ticket hỗ trợ.
-- Hiển thị domain và hướng dẫn kiểm tra nguồn đăng nhập.
-- Thu hồi session nếu nghi ngờ cookie đã bị lấy.
+- Prefer **passkeys/WebAuthn** with origin binding and phishing resistance.
+- Enforce phishing-resistant MFA on high-privilege accounts.
+- Never ask users to send passwords/OTPs via email, chat, or support tickets.
+- Clearly display domains and educate users to verify login origins.
+- Revoke sessions if cookie theft is suspected.
 
-TOTP hoặc push approval vẫn có thể bị phishing/fatigue; có MFA không đồng nghĩa mọi con đường chiếm tài khoản đã bị chặn.
+TOTP or push approvals can still be phished or fatigued; having MFA does not mean every takeover path is closed.
 
-### 2.5. Session theft và token replay
+### 2.5. Session theft and token replay
 
-Attacker có thể lấy session cookie từ thiết bị malware, extension độc hại, XSS, log, proxy hoặc máy tính dùng chung. Nếu cookie bearer còn hiệu lực, người cầm cookie có thể dùng session mà không cần password.
+Attackers can steal session cookies via malware, malicious extensions, XSS, logs, proxies, or shared computers. While a bearer cookie remains valid, anyone holding it can use the session without a password.
 
-Phòng vệ:
+Defenses:
 
-- Cookie có `Secure`, `HttpOnly` và `SameSite` phù hợp.
-- TLS toàn bộ đường truyền; HSTS theo kiến trúc.
-- Chống XSS/CSRF và không đưa token vào URL.
-- Session expiry, rotation và phát hiện reuse bất thường.
-- Revoke session/token family sau incident hoặc credential reset.
-- Kiểm tra session version/epoch khi cần thu hồi tập trung.
+- Cookies with `Secure`, `HttpOnly`, and suitable `SameSite`.
+- TLS end-to-end; HSTS per architecture.
+- XSS/CSRF defenses and never placing tokens in URLs.
+- Session expiry, rotation, and anomalous-reuse detection.
+- Revoking session/token families after incidents or credential resets.
+- Checking session version/epoch when centralized revocation is needed.
 
-### 2.6. Password reset và recovery abuse
+### 2.6. Password reset and recovery abuse
 
-Quy trình reset có thể trở thành con đường chiếm account nếu token dễ đoán, thời hạn dài, dùng nhiều lần, không ràng buộc mục đích hoặc help desk xác minh yếu.
+Reset flows become takeover paths when tokens are guessable, long-lived, multi-use, unbound in purpose, or backed by weak help-desk verification.
 
-Token reset nên:
+Reset tokens should:
 
-- Được sinh từ CSPRNG với entropy đủ cao.
-- Có scope/purpose cụ thể và TTL ngắn phù hợp.
-- Chỉ sử dụng một lần, tiêu thụ nguyên tử.
-- Lưu digest/token verifier phù hợp thay vì token bản rõ nếu kiến trúc cho phép.
-- Không xuất hiện trong log, analytics, URL referrer hoặc support ticket.
-- Bị vô hiệu hóa khi password được reset hoặc token family bị revoke.
+- Be generated via CSPRNG with high entropy.
+- Have a specific scope/purpose and appropriately short TTL.
+- Be single-use, consumed atomically.
+- Store an appropriate verifier/digest instead of plaintext when architecture permits.
+- Never appear in logs, analytics, URL referrers, or support tickets.
+- Be invalidated when passwords reset or token families are revoked.
 
-### 2.7. Database breach và offline cracking
+### 2.7. Database breaches and offline cracking
 
-Khi attacker lấy password hash database, họ có thể thử password candidates ngoại tuyến. Không có rate limiter phía ứng dụng nào chặn được quá trình này.
+Once attackers obtain a password hash database, they can test password candidates offline. No application-layer rate limiter can slow that process.
 
-| Cơ chế lưu | Tác động khi DB hash bị lộ |
+| Storage mechanism | Impact when hash DB leaks |
 | --- | --- |
-| MD5/SHA-1/raw SHA-256 | Rất dễ thử candidate vì hash tổng quát nhanh |
-| PBKDF2-HMAC | Chi phí tăng theo iterations/PRF đã lưu |
-| bcrypt | Chi phí tăng theo cost, có giới hạn byte lịch sử |
-| scrypt | Memory-hard với `N/r/p` |
-| Argon2id | Memory-hard với `m/t/p`, thường là lựa chọn ưu tiên cho hash mới khi phù hợp |
+| MD5/SHA-1/raw SHA-256 | Very easy to test candidates because general hashes are fast |
+| PBKDF2-HMAC | Cost scales with stored iterations/PRF |
+| bcrypt | Cost scales with work factor, has historical byte limit |
+| scrypt | Memory-hard with `N/r/p` |
+| Argon2id | Memory-hard with `m/t/p`, generally preferred for new hashes where suitable |
 
-Salt giúp mỗi password record có kết quả riêng và ngăn tái sử dụng bảng tính trước đơn giản; **salt không phải bí mật và không ngăn đoán password yếu**. Work factor làm mỗi phép thử tốn kém hơn, nhưng không cứu được password đã lộ hoặc dễ đoán.
+Salts give each password record a unique output and block simple precomputed tables; **salts are not secrets and do not stop guessing weak passwords**. Work factors make each attempt costlier, yet cannot rescue exposed or easily guessed passwords.
 
-## 3. Password hashing bảo vệ gì và không bảo vệ gì?
+## 3. What does password hashing protect—and what does it not?
 
-### 3.1. Mục tiêu của password KDF
+### 3.1. Goal of a password KDF
 
-Password hashing là phép dẫn xuất một chiều có chi phí được thiết kế để xác minh mật khẩu mà không cần lưu plaintext. Với mỗi credential mới:
+Password hashing is a costly one-way derivation designed to verify passwords without storing plaintext. For each new credential:
 
-1. Nhận mật khẩu qua kênh bảo vệ.
-2. Chuyển input theo profile nhất quán.
-3. Sinh salt riêng bằng CSPRNG (hoặc để thư viện tự sinh).
-4. Dùng Argon2id/bcrypt/scrypt/PBKDF2 với cost được benchmark.
-5. Lưu encoded hash và metadata cần thiết.
-6. Khi login, gọi verifier bằng password ứng viên và encoded hash đã lưu.
+1. Receive password over a protected channel.
+2. Encode input per a consistent profile.
+3. Generate a unique salt via CSPRNG (or let the library generate it).
+4. Run Argon2id/bcrypt/scrypt/PBKDF2 with benchmarked cost.
+5. Store the encoded hash and required metadata.
+6. On login, invoke the verifier with the candidate password and stored encoded hash.
 
-Không tự tạo `SHA256(password)`, không mã hóa password để giải mã lại và không so chuỗi hash mới với chuỗi cũ khi mỗi lần tạo hash sinh salt mới.
+Never roll `SHA256(password)`, never encrypt passwords to decrypt later, and never compare newly hashed strings to old ones when each hash generates a fresh salt.
 
-### 3.2. Bảng so sánh thuật toán
+### 3.2. Algorithm comparison table
 
-| Thuật toán | Tham số quan trọng | Đặc tính | Lưu ý |
+| Algorithm | Key parameters | Characteristics | Notes |
 | --- | --- | --- | --- |
-| **Argon2id** | `m`, `t`, `p`, version | Memory-hard, kết hợp đặc tính Argon2i/Argon2d | Lựa chọn mặc định tốt cho hash mới nếu thư viện/hạ tầng hỗ trợ |
-| **bcrypt** | Cost, prefix/version | Password hashing lâu đời, cost điều chỉnh | Kiểm tra behavior input dài và giới hạn 72 byte ở nhiều triển khai |
-| **scrypt** | `N`, `r`, `p` | Memory-hard KDF | Cần lưu metadata và giới hạn resource parameters |
-| **PBKDF2-HMAC** | PRF, iterations, salt, output length | KDF dựa trên vòng lặp PRF | Có vai trò trong môi trường yêu cầu tương thích/tuân thủ; iterations cần được đánh giá |
+| **Argon2id** | `m`, `t`, `p`, version | Memory-hard, combines Argon2i/Argon2d traits | Strong default for new hashes when libraries/infra support it |
+| **bcrypt** | Cost, prefix/version | Long-established password hashing, tunable cost | Check long-input behavior and 72-byte limit in many implementations |
+| **scrypt** | `N`, `r`, `p` | Memory-hard KDF | Must store metadata and bound resource parameters |
+| **PBKDF2-HMAC** | PRF, iterations, salt, output length | PRF-iteration KDF | Useful where compatibility/compliance requires it; iterations must be evaluated |
 
-### 3.3. Không thể “nâng cấp hash” để thay password đã bị lộ
+### 3.3. You cannot “upgrade a hash” to replace a leaked password
 
-Giả sử attacker đã biết mật khẩu `SummerExample!`. Hệ thống rehash nó bằng Argon2id cost cao hơn. Database mới được bảo vệ tốt hơn trước cracking, nhưng attacker **vẫn biết password** và có thể đăng nhập.
+Suppose an attacker already knows `SummerExample!`. The system rehashes it with a higher-cost Argon2id. The database is now better defended against offline cracking, yet the attacker **still knows the password** and can log in.
 
-Vì vậy:
+Therefore:
 
-- **Rehash** nâng cách lưu trữ, không thay bí mật người dùng.
-- **Password change/reset** thay bí mật.
-- **Session revocation** thu hồi quyền truy cập đã cấp.
-- **MFA/passkey recovery** xử lý yếu tố xác thực và thiết bị.
+- **Rehashing** upgrades storage, not the user's secret.
+- **Password change/reset** replaces the secret.
+- **Session revocation** terminates already-issued access.
+- **MFA/passkey recovery** addresses authentication factors and devices.
 
-Incident response phải chọn đúng thao tác theo loại compromise.
+Incident response must choose the right action for each compromise type.
 
-### 3.4. Pepper là lớp bổ sung, không phải phương án cứu mọi hash
+### 3.4. Peppers are an extra layer, not a cure-all
 
-Pepper có thể làm tăng khó khăn cho attacker chỉ có database nếu bí mật pepper được lưu tách biệt trong KMS/HSM. Nhưng nếu database và pepper cùng bị lấy, lợi ích giảm đáng kể. Pepper cần key ID/version, rotation và kế hoạch phục hồi.
+A pepper increases difficulty for an attacker holding only the database if the pepper secret is stored separately in KMS/HSM. Yet if both the database and pepper are taken, the benefit drops sharply. Peppers require key IDs/versions, rotation, and recovery plans.
 
-Không ghi pepper vào log/backup plaintext. Không tự bỏ pepper khi key service lỗi; phải fail closed hoặc đi theo quy trình recovery được phê duyệt.
+Never log peppers or put them in plaintext backups. Never skip the pepper when the key service fails; fail closed or follow an approved recovery workflow.
 
-## 4. Dấu hiệu nhận biết account compromise
+## 4. Signs of account compromise
 
-Không có một tín hiệu duy nhất đủ chứng minh compromise. Cần kết hợp **tín hiệu xác thực, thay đổi trạng thái, thiết bị, hành động và báo cáo người dùng**.
+No single signal proves compromise on its own. Combine **authentication signals, state changes, device info, post-login actions, and user reports**.
 
-### 4.1. Tín hiệu đăng nhập
+### 4.1. Login signals
 
-- Nhiều password mismatch rồi có một lần success bất thường.
-- Login thành công sau một đợt credential stuffing từ nguồn automation.
-- Nhiều account có pattern thất bại tương tự.
-- Đăng nhập từ thiết bị/browser mới cùng hành động nhạy cảm ngay sau đó.
-- Một account có nhiều session đồng thời bất thường.
-- Đăng nhập từ vị trí/ASN khác thường kết hợp với thay đổi recovery hoặc MFA.
+- Repeated password mismatches followed by an unusual success.
+- Login succeeding after a wave of automated credential stuffing.
+- Many accounts exhibiting matching failure patterns.
+- Login from a new device/browser immediately followed by sensitive actions.
+- An account showing unusually many concurrent sessions.
+- Login from an unusual location/ASN paired with recovery or MFA edits.
 
-Địa chỉ IP hoặc vị trí địa lý có thể thay đổi do VPN, mạng di động, proxy công ty hoặc travel. **Impossible travel** là tín hiệu để xem xét, không phải bằng chứng độc lập để tự động khóa account.
+IP addresses and geolocations shift due to VPNs, mobile carriers, corporate proxies, or travel. **Impossible travel** is a signal to review, not standalone proof to auto-lock an account.
 
-### 4.2. Tín hiệu thay đổi credential và recovery
+### 4.2. Credential and recovery change signals
 
-- Password reset không do chủ account yêu cầu.
-- Email/phone khôi phục bị thay đổi.
-- MFA factor mới được enroll hoặc factor cũ bị xóa.
-- Recovery code được tạo lại hoặc dùng bất thường.
-- Passkey/security key mới được thêm.
-- OAuth app/grant mới có scope nhạy cảm.
-- Password đổi xong nhưng session cũ vẫn hoạt động.
+- Password reset not requested by the account owner.
+- Recovery email/phone changed.
+- New MFA factor enrolled or old factor removed.
+- Recovery codes regenerated or used unexpectedly.
+- New passkey/security key added.
+- New OAuth app/grant with sensitive scopes.
+- Password changed while old sessions remain active.
 
-### 4.3. Tín hiệu hành vi sau đăng nhập
+### 4.3. Post-login behavioral signals
 
-- Export/download dữ liệu vượt mức thường lệ.
-- Tạo API key hoặc service credential mới.
-- Thay đổi quyền, thêm admin, tạo account phụ.
-- Thay email forwarding, mailbox rules hoặc thông tin thanh toán.
-- Xóa audit event, thay cấu hình bảo mật hoặc tắt cảnh báo.
-- Gửi lời mời hoặc thông báo hàng loạt từ account.
+- Data exports/downloads exceeding normal patterns.
+- New API keys or service credentials created.
+- Permission edits, added admins, or secondary accounts created.
+- Email forwarding, mailbox rules, or billing details altered.
+- Audit events deleted, security settings altered, or alerts disabled.
+- Mass invitations or messages sent from the account.
 
-### 4.4. Báo cáo trực tiếp từ người dùng
+### 4.4. Direct user reports
 
-Người dùng nói họ không thực hiện login, không nhận được reset email nhưng account bị đổi password, hoặc thấy thiết bị/session lạ. Đây là tín hiệu quan trọng; cần có kênh hỗ trợ an toàn để xác minh mà không yêu cầu họ gửi password hoặc OTP.
+Users reporting they did not perform a login, did not request a reset email yet lost access, or see strange devices/sessions. These are strong signals requiring a safe support verification path without asking users to send passwords or OTPs.
 
-## 5. Detection: xây dựng tín hiệu có thể hành động
+## 5. Detection: building actionable signals
 
-### 5.1. Theo dõi outcome xác thực
+### 5.1. Tracking authentication outcomes
 
-Một schema metric/audit hữu ích có thể dùng:
+A useful metric/audit schema might include:
 
 ```text
 auth.login.success
@@ -242,11 +242,11 @@ auth.mfa.factor_added
 auth.recovery_channel.changed
 ```
 
-Các event name cần được chuẩn hóa. Metric label phải có cardinality thấp; không đưa email, username, password, hash, token hoặc device fingerprint thô vào nhãn.
+Standardize event names. Metric labels must stay low-cardinality; never put emails, usernames, passwords, hashes, tokens, or raw device fingerprints in labels.
 
-### 5.2. Ví dụ phát hiện password spraying
+### 5.2. Password spraying detection example
 
-Pseudocode dưới đây mô tả ý tưởng phát hiện **nhiều account có mismatch từ một nhóm nguồn trong cửa sổ ngắn**. Nó không phải luật production hoàn chỉnh:
+The pseudocode below illustrates detecting **many accounts failing across a source cluster in a short window**. It is not a complete production rule:
 
 ```text
 window = last 10 minutes
@@ -262,123 +262,123 @@ if failed_accounts > threshold
        apply step-up / temporary rate controls
 ```
 
-`account_key` ở đây là định danh nội bộ được bảo vệ trong hệ thống detection, không phải metric label công khai. Ngưỡng phải được hiệu chỉnh từ baseline; không khóa hàng loạt account chỉ vì một IP NAT của văn phòng có nhiều người dùng.
+Here `account_key` is a protected internal identifier in the detection system, not a public metric label. Thresholds must be calibrated against baselines; never mass-lock accounts merely because an office NAT IP serves many users.
 
-### 5.3. Correlate nhiều tín hiệu
+### 5.3. Correlating multiple signals
 
-Một risk score có thể cân nhắc:
+A risk score might weigh:
 
-| Tín hiệu | Mức quan tâm |
+| Signal | Concern level |
 | --- | --- |
-| Password mismatch tăng đột ngột | Có thể brute force/spraying |
-| Login success từ thiết bị mới | Cần ngữ cảnh |
-| MFA push bị từ chối nhiều lần | Có thể MFA fatigue |
-| Recovery channel vừa thay đổi | Tín hiệu mạnh nếu không có step-up hợp lệ |
-| Session mới thực hiện export dữ liệu | Hành vi sau đăng nhập đáng chú ý |
-| API key mới được tạo | Có thể persistence |
-| User báo login không phải họ | Tín hiệu trực tiếp, cần xác minh |
+| Sudden spike in password mismatches | Possible brute force/spraying |
+| Login success from new device | Needs context |
+| Repeatedly rejected MFA pushes | Possible MFA fatigue |
+| Recently changed recovery channel | Strong signal if lacking valid step-up |
+| New session exports data | Notable post-login behavior |
+| New API key created | Possible persistence |
+| User reports unauthorized login | Direct signal requiring verification |
 
-Không dùng một điểm số tự động thay thế incident analyst. Quyết định block/step-up phải có chính sách, audit và cơ chế appeal để tránh khóa nhầm người dùng hợp pháp.
+Never let an automated score replace incident analysts. Blocking/step-up decisions need policy, audits, and appeals to avoid locking out legitimate users.
 
-### 5.4. Phản hồi công khai và log nội bộ
+### 5.4. Public responses vs. internal logs
 
-Public response nên tránh account enumeration; log nội bộ có thể phân loại mismatch, account not found, KDF error hoặc DB outage theo quyền được kiểm soát. Tuy nhiên **không log request body**, password, encoded hash, reset token hay OTP.
+Public responses must prevent account enumeration; internal logs can distinguish mismatch, account not found, KDF error, or DB outage under controlled access. Still, **never log request bodies**, passwords, encoded hashes, reset tokens, or OTPs.
 
-## 6. Rate limiting và bảo vệ đăng nhập online
+## 6. Rate limiting and defending online logins
 
-### 6.1. Không chỉ limiter theo username
+### 6.1. Do not limit by username alone
 
-Kết hợp các chiều phù hợp:
+Combine relevant dimensions:
 
-- Account/credential identifier đã được bảo vệ.
-- IP/network prefix hoặc source reputation.
-- Device/session signal.
+- Protected account/credential identifier.
+- IP/network prefix or source reputation.
+- Device/session signals.
 - Tenant/application.
 - Endpoint/operation.
-- Hành vi theo cửa sổ thời gian.
+- Time-window behavior.
 
-Mỗi chiều có thể bị lạm dụng: limiter theo IP có thể khóa cả văn phòng; limiter theo account có thể bị dùng để DoS nạn nhân; limiter theo device có thể bị né bằng automation.
+Every dimension can be abused: IP-only limits lock entire offices; account-only limits let attackers DoS victims; device limits can be evaded by automation.
 
-### 6.2. Backoff không được tạo denial-of-service dễ dàng
+### 6.2. Backoff must not enable easy denial-of-service
 
-Tránh khóa account vĩnh viễn chỉ vì nhiều mismatch. Kẻ tấn công có thể cố tình nhập sai password để ngăn chủ tài khoản đăng nhập.
+Avoid permanently locking accounts solely due to repeated mismatches. Attackers can intentionally submit wrong passwords to lock out the legitimate owner.
 
-Thay vào đó, có thể:
+Instead, consider:
 
-- Backoff tăng dần có giới hạn.
-- Rate limit kết hợp account/source/device.
-- Step-up MFA hoặc yêu cầu xác minh bổ sung.
-- Cảnh báo người dùng khi có hoạt động bất thường.
-- Khôi phục quyền truy cập qua recovery đã xác minh.
+- Bounded progressive backoff.
+- Combined account/source/device rate limits.
+- Step-up MFA or additional verification requests.
+- Notifying users on anomalous activity.
+- Restoring access through verified recovery.
 
-Backoff phải được lưu/áp dụng nhất quán trên nhiều instance, tránh mỗi node có bộ đếm riêng khiến attacker chỉ cần đổi node.
+Backoff must be stored and applied consistently across instances so attackers cannot bypass limits by hitting different nodes.
 
-### 6.3. KDF cũng là tài nguyên có thể bị DoS
+### 6.3. KDFs are also a DoS-able resource
 
-Argon2id và scrypt có thể tiêu tốn RAM lớn cho mỗi phép verify. Một lượng lớn login request có thể làm cạn memory nếu không giới hạn concurrency.
+Argon2id and scrypt can consume substantial RAM per verify. Floods of login requests can exhaust memory if concurrency is uncapped.
 
-Ví dụ giả định Argon2id dùng `memory_cost=65536 KiB`, tương đương khoảng 64 MiB. Hai mươi phép KDF đồng thời cần khoảng:
+For example, suppose Argon2id uses `memory_cost=65536 KiB`, roughly 64 MiB. Twenty concurrent KDFs require about:
 
 \[
 20 \times 64\ \text{MiB}=1280\ \text{MiB}\approx1.25\ \text{GiB}.
 \]
 
-Đây chưa gồm runtime, worker, DB connection và buffer. Vì vậy cần:
+This excludes runtime, workers, DB connections, and buffers. Therefore enforce:
 
-- Admission control/semaphore và bounded queue.
-- Rate limit trước KDF.
-- Giới hạn request/password size trước phép tính đắt.
-- Theo dõi queue wait, in-flight KDF, RAM và error rate.
-- Không fallback sang MD5/SHA-256 thuần khi server quá tải.
+- Admission control / semaphores and bounded queues.
+- Rate limiting before the KDF.
+- Request/password size bounds before expensive computation.
+- Monitoring queue wait times, in-flight KDFs, RAM, and error rates.
+- Never falling back to raw MD5/SHA-256 when overloaded.
 
-## 7. MFA, passkey và bảo vệ các yếu tố xác thực
+## 7. MFA, passkeys, and protecting authentication factors
 
-### 7.1. MFA giảm rủi ro nhưng không xóa mọi đường compromise
+### 7.1. MFA lowers risk but does not erase all compromise paths
 
-MFA bổ sung yếu tố thứ hai nhưng vẫn có thể bị phishing, push fatigue, SIM swap, malware hoặc recovery abuse. Cần chọn phương thức phù hợp với rủi ro:
+MFA adds a second factor yet remains vulnerable to phishing, push fatigue, SIM swaps, malware, or recovery abuse. Pick methods matching your risk profile:
 
-- Passkey/WebAuthn hoặc security key chống phishing cho tài khoản nhạy cảm.
-- TOTP như một lớp bổ sung khi phù hợp, nhưng không xem là phishing-resistant.
-- Push approval có number matching/context và rate limiting.
-- Recovery code dùng một lần, lưu an toàn và không gửi qua log.
+- Phishing-resistant passkeys/WebAuthn or security keys for sensitive accounts.
+- TOTP as an additional layer where suitable, without treating it as phishing-resistant.
+- Push approvals with number matching/context and rate limiting.
+- Single-use recovery codes stored safely and never logged.
 
-### 7.2. Step-up cho hành động nhạy cảm
+### 7.2. Step-up for sensitive actions
 
-Ngay cả khi session hiện tại hợp lệ, yêu cầu xác thực lại hoặc step-up trước:
+Even when the current session is valid, require re-authentication or step-up before:
 
-- Thay password hoặc recovery email/phone.
-- Thêm/xóa MFA factor hoặc passkey.
-- Tạo API key/OAuth grant.
-- Thay đổi quyền, thông tin thanh toán hoặc export dữ liệu lớn.
-- Thu hồi các cơ chế bảo vệ quan trọng.
+- Changing passwords or recovery email/phone.
+- Adding/removing MFA factors or passkeys.
+- Creating API keys/OAuth grants.
+- Modifying permissions, billing info, or running large exports.
+- Revoking critical protections.
 
-Step-up nên kiểm tra yếu tố xác thực và độ mới của lần xác minh, không chỉ hỏi lại một password vừa có thể bị phishing.
+Step-up should verify authentication factors and verification recency—not merely re-asking a password that could just have been phished.
 
-### 7.3. Quản lý thiết bị xác thực
+### 7.3. Managing authentication devices
 
-Khi thêm MFA/passkey mới, thông báo cho kênh đã đăng ký trước đó nếu phù hợp. Ghi audit event với device/factor identifier nội bộ đã giảm thiểu; không ghi private key, OTP, recovery code hoặc credential material.
+When enrolling a new MFA factor/passkey, notify previously registered channels where appropriate. Write audit events with minimized internal device/factor IDs; never log private keys, OTPs, recovery codes, or credential material.
 
-Nếu nghi ngờ account bị chiếm, kiểm kê toàn bộ factor đã đăng ký, thời điểm thêm, nguồn và các session được tạo sau đó.
+When compromise is suspected, inventory all enrolled factors, enrollment times, sources, and sessions created afterward.
 
-## 8. Session và token: thu hồi quyền truy cập đã cấp
+## 8. Sessions and tokens: revoking issued access
 
-### 8.1. Vì sao đổi password chưa đủ?
+### 8.1. Why changing passwords is not enough
 
-Một session bearer token có thể tiếp tục hợp lệ sau khi password hash được thay. Do đó response compromise phải có bước **revoke session**.
+A bearer session token can remain valid after the password hash changes. Thus compromise response must include **session revocation**.
 
-| Thành phần | Hành động khi compromise |
+| Component | Action on compromise |
 | --- | --- |
-| Server-side session | Xóa/revoke session theo account hoặc session family |
-| Refresh token | Revoke token family, không chỉ access token hiện tại |
-| Access JWT | Dùng revocation/epoch hoặc thời hạn ngắn phù hợp kiến trúc |
-| API key | Rotate/revoke key có thể bị attacker tạo hoặc lấy |
-| OAuth grant | Thu hồi grant/app authorization không được phép |
-| Remember-me token | Rotate/revoke persistent login token |
-| Recovery token | Invalidate reset/invitation/recovery token đang còn hiệu lực |
+| Server-side session | Delete/revoke sessions by account or session family |
+| Refresh token | Revoke token family, not just the current access token |
+| Access JWT | Enforce revocation/epoch or architecture-appropriate short TTL |
+| API key | Rotate/revoke keys attackers may have created or stolen |
+| OAuth grant | Revoke unauthorized grants/app authorizations |
+| Remember-me token | Rotate/revoke persistent login tokens |
+| Recovery token | Invalidate active reset/invitation/recovery tokens |
 
-### 8.2. Credential version hoặc session epoch
+### 8.2. Credential version or session epoch
 
-Một thiết kế có thể tăng `credential_version` mỗi lần password đổi/reset và gắn version/epoch vào session. Khi request đến, hệ thống kiểm tra version của session còn phù hợp với version hiện tại.
+Designs can increment `credential_version` on every password change/reset and embed the version/epoch in sessions. On incoming requests, the system checks that the session's version matches the current version.
 
 Pseudocode:
 
@@ -390,43 +390,43 @@ if session.credential_version != account.credential_version:
     reject_session_and_require_reauthentication()
 ```
 
-Với JWT stateless, kiểm tra epoch có thể cần truy vấn cache/store hoặc dùng cơ chế revocation phù hợp. Không thể tuyên bố “đã revoke tất cả JWT” chỉ bằng cách đổi password trong DB nếu resource server không kiểm tra bất kỳ trạng thái thu hồi nào.
+With stateless JWTs, epoch checks may require querying a cache/store or using an appropriate revocation mechanism. You cannot claim “all JWTs revoked” merely by updating a DB password if resource servers perform no revocation check whatsoever.
 
-### 8.3. Race và consistency
+### 8.3. Races and consistency
 
-Trong hệ thống nhiều vùng, node có thể đọc credential/session state cũ từ replica hoặc cache. Khi reset/compromise:
+In multi-region systems, nodes may read stale credential/session state from replicas or caches. On reset/compromise:
 
-- Ghi trạng thái thu hồi tại nguồn có thẩm quyền.
-- Invalidate cache theo cơ chế nhất quán.
-- Kiểm tra credential version/epoch tại bước nhạy cảm.
-- Không chấp nhận stale session trong khi revocation đang lan truyền nếu policy yêu cầu thu hồi tức thì.
-- Đối soát sau outage/restore để không hồi sinh session đã revoke.
+- Write revocation state to the authoritative source.
+- Invalidate caches consistently.
+- Check credential version/epoch on sensitive steps.
+- Do not accept stale sessions during revocation propagation if policy mandates immediate revocation.
+- Reconcile after outages/restores so revoked sessions are never resurrected.
 
-## 9. Password reset và recovery an toàn
+## 9. Secure password reset and recovery
 
-### 9.1. Reset không phải là “gửi password mới qua email”
+### 9.1. Reset does not mean “email a new password”
 
-Quy trình an toàn dùng token khôi phục ngẫu nhiên, có scope, TTL và one-time use. Người dùng tự chọn mật khẩu mới qua kênh TLS sau khi token được xác minh.
+Secure flows use random, scoped, TTL-bound, single-use recovery tokens. Users choose a new password over TLS after verifying the token.
 
-Các bước:
+Steps:
 
-1. Nhận yêu cầu reset với phản hồi public không tiết lộ account tồn tại.
-2. Gửi link/code qua kênh recovery đã được xác minh.
-3. Token được sinh bằng CSPRNG, gắn với account/purpose/generation.
-4. Lưu verifier/digest phù hợp; không lưu raw token trong log.
-5. Khi redeem, xác minh expiry, purpose, trạng thái revoke và chưa consume.
-6. Validate mật khẩu mới và breached-password policy.
-7. Hash bằng Argon2id hoặc policy KDF hiện hành với salt mới.
-8. Consume token và cập nhật credential trong cùng transaction.
-9. Tăng credential version, revoke session/refresh token theo policy.
-10. Gửi thông báo bảo mật qua kênh đã xác minh.
+1. Accept reset requests with public responses that do not disclose account existence.
+2. Send links/codes via verified recovery channels.
+3. Generate CSPRNG tokens bound to account/purpose/generation.
+4. Store an appropriate verifier/digest; never log raw tokens.
+5. On redemption, verify expiry, purpose, revocation state, and non-consumption.
+6. Validate the new password and breached-password policy.
+7. Hash with Argon2id or current KDF policy using a fresh salt.
+8. Consume the token and update the credential in the same transaction.
+9. Increment credential version and revoke sessions/refresh tokens per policy.
+10. Send security notifications via verified channels.
 
-### 9.2. Atomic one-time consume
+### 9.2. Atomic one-time consumption
 
-Hai request có thể cùng redeem một token. Phải tiêu thụ token theo transaction/conditional update để chỉ một request thành công.
+Two requests might redeem the same token concurrently. Consume tokens via transactions/conditional updates so only one succeeds.
 
 ```sql
--- Pseudocode; tên bảng/cột phụ thuộc schema thực tế.
+-- Pseudocode; table/column names depend on actual schema.
 UPDATE password_reset_tokens
 SET consumed_at = CURRENT_TIMESTAMP
 WHERE token_id = :token_id
@@ -436,204 +436,204 @@ WHERE token_id = :token_id
 RETURNING account_id, credential_generation;
 ```
 
-Trong cùng transaction, kiểm tra generation hiện tại và cập nhật password hash. Nếu không có hàng trả về, token không còn hợp lệ. Không cập nhật password trước rồi mới kiểm tra token đã được consume hay chưa.
+In the same transaction, check the current generation and update the password hash. If zero rows return, the token is invalid. Never update the password first and check token consumption afterward.
 
-### 9.3. Recovery channel cũng cần bảo vệ
+### 9.3. Recovery channels also need protection
 
-Nếu email chính đã bị attacker chiếm, gửi reset link đến email đó có thể giúp attacker giữ quyền. Khi thay email/phone recovery:
+If the primary email is hijacked, sending reset links there helps attackers keep control. When changing recovery email/phone:
 
-- Yêu cầu re-authentication hoặc step-up đủ mạnh.
-- Thông báo qua kênh cũ nếu có thể và an toàn.
-- Áp dụng thời gian chờ/risk review với thay đổi có rủi ro cao.
-- Thu hồi recovery token cũ và rà soát session.
-- Có quy trình help desk xác minh danh tính chống social engineering.
+- Require strong re-authentication or step-up.
+- Notify via the old channel where feasible and safe.
+- Apply waiting periods/risk reviews for high-risk edits.
+- Revoke old recovery tokens and review sessions.
+- Maintain help-desk identity verification resistant to social engineering.
 
-Không dùng câu hỏi bảo mật có câu trả lời dễ đoán hoặc tìm thấy trên mạng làm bằng chứng duy nhất.
+Never rely on easily guessed or publicly searchable security questions as sole proof.
 
-## 10. Quy trình ứng phó khi nghi ngờ account compromise
+## 10. Incident response workflow for suspected account compromise
 
-Một playbook nên phân biệt **containment**, **eradication**, **recovery** và **follow-up**. Không nên bắt đầu bằng việc xóa log hoặc đổi mọi password mà chưa xác định phạm vi; đồng thời không trì hoãn containment khi attacker vẫn đang hoạt động.
+A playbook should separate **containment**, **eradication**, **recovery**, and **follow-up**. Do not start by wiping logs or resetting every password without scoping; equally, do not delay containment while attackers remain active.
 
-### 10.1. Sơ đồ phản ứng
+### 10.1. Response diagram
 
 ```mermaid
 flowchart TD
-    A[Alert hoặc user report] --> B[Phân loại và xác minh tín hiệu]
-    B --> C{Có nguy cơ đang hoạt động?}
-    C -->|Có| D[Contain: khóa/step-up/revoke sessions]
-    C -->|Chưa rõ| E[Giữ bằng chứng và tăng giám sát]
+    A[Alert or user report] --> B[Triage and verify signals]
+    B --> C{Active threat present?}
+    C -->|Yes| D[Contain: lock/step-up/revoke sessions]
+    C -->|Unclear| E[Preserve evidence and increase monitoring]
     E --> D
-    D --> F[Xác định credential, session, MFA, recovery và quyền bị ảnh hưởng]
-    F --> G[Reset password / revoke token / rotate secrets phù hợp]
-    G --> H[Kiểm tra persistence và hành động sau đăng nhập]
-    H --> I[Khôi phục account qua kênh đã xác minh]
-    I --> J[Theo dõi, thông báo và hậu kiểm]
+    D --> F[Identify affected credentials, sessions, MFA, recovery, and privileges]
+    F --> G[Reset passwords / revoke tokens / rotate relevant secrets]
+    G --> H[Hunt for persistence and post-login actions]
+    H --> I[Recover account via verified channels]
+    I --> J[Monitor, notify, and post-mortem]
 ```
 
-### 10.2. Bước 1 — Xác minh và phân loại
+### 10.2. Step 1 — Verify and triage
 
-Thu thập bằng chứng tối thiểu cần thiết:
+Gather the minimum necessary evidence:
 
-- Account/tenant bị ảnh hưởng và quyền của account.
-- Thời gian login, reset, MFA enrollment và thay đổi recovery.
-- Session/device/region/source đã được phân loại.
-- Hành động nhạy cảm sau login.
-- Loại credential có thể bị lộ: password, hash DB, token, cookie, MFA factor, API key.
+- Affected account/tenant and its privileges.
+- Timestamps of logins, resets, MFA enrollments, and recovery edits.
+- Categorized session/device/region/source data.
+- Sensitive post-login actions.
+- Credential types potentially exposed: passwords, hash DB, tokens, cookies, MFA factors, API keys.
 
-Không yêu cầu người dùng gửi password, OTP, recovery code hoặc cookie để xác minh sự cố.
+Never ask users to send passwords, OTPs, recovery codes, or cookies to verify an incident.
 
-### 10.3. Bước 2 — Containment
+### 10.3. Step 2 — Containment
 
-Theo mức độ rủi ro:
+Depending on risk severity:
 
-- Revoke session và refresh token family.
-- Tạm vô hiệu hóa account hoặc yêu cầu step-up.
-- Thu hồi API key/OAuth grant/remember-me token bất thường.
-- Khóa reset/invitation token còn hiệu lực nếu có nguy cơ.
-- Dừng hành động nhạy cảm hoặc export đang chạy.
-- Bảo vệ recovery channel và MFA factor.
+- Revoke sessions and refresh token families.
+- Temporarily disable the account or enforce step-up.
+- Revoke anomalous API keys/OAuth grants/remember-me tokens.
+- Invalidate active reset/invitation tokens if at risk.
+- Halt ongoing sensitive actions or exports.
+- Lock down recovery channels and MFA factors.
 
-Containment phải được audit, có người chịu trách nhiệm và tránh làm mất bằng chứng cần thiết. Với account quản trị, có thể cần quy trình khẩn cấp/dual control.
+Containment must be audited, owned, and preserve needed evidence. Privileged accounts may require emergency/dual-control flows.
 
-### 10.4. Bước 3 — Đổi credential và xử lý hash
+### 10.4. Step 3 — Rotate credentials and handle hashes
 
-Chọn hành động đúng theo tình huống:
+Choose the exact action for the situation:
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Attacker biết password | Bắt buộc chọn password mới qua recovery an toàn; revoke session |
-| Chỉ có hash DB bị lộ | Đánh giá KDF/cost/password reuse; reset nhóm có rủi ro, theo dõi cracking/credential stuffing |
-| Hash legacy yếu bị lộ | Ưu tiên reset/migration theo risk; không chỉ rehash cùng password |
-| Pepper bị lộ | Incident response key, đánh giá record phụ thuộc, rotate theo thiết kế và yêu cầu đổi khi cần |
-| Session cookie bị lấy | Revoke session/token; password reset nếu có dấu hiệu credential cũng lộ |
-| Recovery email bị chiếm | Khôi phục kênh trước hoặc dùng quy trình xác minh thay thế; revoke reset tokens |
-| MFA factor bị chiếm | Gỡ factor trái phép sau xác minh, enroll lại factor an toàn, revoke sessions |
+| Attacker knows password | Force new password choice via secure recovery; revoke sessions |
+| Only hash DB exposed | Assess KDF/cost/password reuse; reset high-risk cohorts, monitor cracking/stuffing |
+| Weak legacy hashes exposed | Prioritize resets/migration by risk; never merely rehash the same password |
+| Pepper exposed | Key incident response, evaluate dependent records, rotate per design and force changes as needed |
+| Session cookies stolen | Revoke sessions/tokens; reset password if credential exposure is also indicated |
+| Recovery email hijacked | Recover channel first or use alternate verification; revoke reset tokens |
+| MFA factor compromised | Remove unauthorized factor post-verification, re-enroll safe factor, revoke sessions |
 
-Nếu chỉ thay cost bằng cách rehash **cùng password**, attacker biết password vẫn đăng nhập được. Nếu attacker đã có session, password change đơn thuần cũng có thể không thu hồi session.
+If you only change cost by rehashing the **same password**, an attacker who knows the password can still sign in. If the attacker already holds a session, changing the password alone may not revoke that session.
 
-### 10.5. Bước 4 — Tìm persistence
+### 10.5. Step 4 — Hunt for persistence
 
-Sau khi đổi password/revoke session, kiểm tra:
+After changing passwords/revoking sessions, check for:
 
-- MFA factor/passkey mới được thêm.
-- Email/phone recovery hoặc forwarding rule bị thay đổi.
-- API key, OAuth grant, app password hoặc service account mới.
-- Role/group/permission thay đổi.
-- Trusted device/remember-me token mới.
-- Session khác còn hoạt động ở vùng/thiết bị khác.
-- Outbox/automation hoặc tác vụ đã được lên lịch.
+- Newly added MFA factors/passkeys.
+- Altered recovery email/phone or forwarding rules.
+- New API keys, OAuth grants, app passwords, or service accounts.
+- Role/group/permission edits.
+- New trusted devices/remember-me tokens.
+- Other active sessions across regions/devices.
+- Outbox/automations or scheduled tasks.
 
-Nếu chỉ xử lý credential ban đầu mà bỏ persistence, attacker có thể quay lại qua một con đường khác.
+Fixing the initial credential while missing persistence lets attackers walk right back in through another door.
 
-### 10.6. Bước 5 — Khôi phục và xác nhận với chủ tài khoản
+### 10.6. Step 5 — Recover and confirm with account owner
 
-Chủ tài khoản cần được xác minh qua kênh an toàn, nhận hướng dẫn đặt password mới, thiết lập MFA/passkey và kiểm tra thiết bị. Thông báo không chứa chi tiết giúp attacker hiểu chính xác biện pháp phòng thủ nội bộ.
+Verify the account owner over a secure channel, guide them to set a new password, configure MFA/passkeys, and review devices. Notifications must omit details that reveal exact internal defenses to attackers.
 
-### 10.7. Bước 6 — Theo dõi sau khôi phục
+### 10.7. Step 6 — Post-recovery monitoring
 
-Theo dõi trong khoảng thời gian theo risk:
+Monitor over a risk-appropriate window:
 
-- Login success/failure và session creation mới.
+- Login successes/failures and new session creations.
 - Recovery channel/MFA changes.
-- Password reset lặp lại hoặc request bất thường.
-- API key/OAuth grant mới.
-- Hoạt động export hoặc thay đổi quyền.
-- Cảnh báo từ IdP, email provider và thiết bị nếu được tích hợp.
+- Repeated or anomalous password reset requests.
+- New API keys/OAuth grants.
+- Data exports or privilege modifications.
+- Alerts from IdP, email providers, and devices if integrated.
 
-## 11. Database hash breach: response riêng
+## 11. Database hash breach: dedicated response
 
-Nếu sự cố bắt nguồn từ credential database, cần phân biệt **database bị đọc**, **backup bị lộ**, **pepper/key bị lấy** và **ứng dụng bị xâm nhập có thể đọc password trong memory**.
+If the incident originates in the credential database, distinguish **database reads**, **backup leaks**, **pepper/key theft**, and **app compromise able to read passwords in memory**.
 
-### 11.1. Các câu hỏi đánh giá
+### 11.1. Assessment questions
 
-1. Attacker có ciphertext backup hay plaintext dump?
-2. Có encoded password hashes và metadata scheme/cost nào?
-3. Có salt riêng cho từng record hay dùng salt chung/lỗi thời?
-4. Pepper hoặc KMS key có nằm trong cùng phạm vi compromise không?
-5. Có log/request body nào chứa password bản rõ?
-6. Hash nào dùng MD5/SHA-1/raw SHA-256 hoặc cost quá thấp?
-7. Người dùng có tái sử dụng password ở dịch vụ khác không?
-8. Có bằng chứng attacker đã crack và đăng nhập hay chưa?
+1. Did attackers get an encrypted backup or a plaintext dump?
+2. Which encoded password hashes and scheme/cost metadata were included?
+3. Did every record have a unique salt, or were shared/legacy salts used?
+4. Were peppers or KMS keys inside the same compromise boundary?
+5. Did any logs/request bodies contain plaintext passwords?
+6. Which hashes used MD5/SHA-1/raw SHA-256 or overly low costs?
+7. Do users reuse passwords across other services?
+8. Is there evidence attackers already cracked hashes and logged in?
 
-### 11.2. Mức độ ảnh hưởng
+### 11.2. Impact assessment
 
-| Dữ liệu attacker có | Đánh giá |
+| Exposed data | Assessment |
 | --- | --- |
-| Hash Argon2id với cost phù hợp, salt riêng | Vẫn có thể dò offline; chi phí cao hơn nhưng không bằng không |
-| bcrypt/scrypt/PBKDF2 legacy | Đánh giá cost, format và giới hạn cụ thể |
-| Hash nhanh không salt hoặc salt chung | Rủi ro cao hơn, ưu tiên xử lý |
-| Hash + pepper | Lợi ích phụ thuộc pepper có thực sự tách biệt và còn bí mật không |
-| Plaintext request logs | Xem như password đã lộ, không dựa vào KDF để giảm nhẹ |
-| Session/refresh tokens | Thu hồi token; password reset không thay thế |
+| Argon2id hashes with proper cost and unique salts | Still guessable offline; higher cost, yet non-zero risk |
+| Legacy bcrypt/scrypt/PBKDF2 | Evaluate exact costs, formats, and bounds |
+| Fast unsalted or shared-salt hashes | Higher risk; prioritize remediation |
+| Hashes + pepper | Protection depends on whether pepper remained isolated and secret |
+| Plaintext request logs | Treat passwords as exposed; do not rely on KDFs to mitigate |
+| Session/refresh tokens | Revoke tokens; password resets do not substitute |
 
-### 11.3. Rehash-on-login sau breach
+### 11.3. Rehash-on-login after a breach
 
-Rehash-on-login có thể nâng record legacy **khi người dùng nhập đúng password**, nhưng không nên là phản ứng duy nhất khi có breach:
+Rehash-on-login can upgrade legacy records **when users enter valid passwords**, yet should not be the sole response to a breach:
 
-- Nếu password được xác định đã lộ, yêu cầu **đổi password**.
-- Nếu hash yếu bị lấy và chưa biết password nào bị crack, đánh giá reset theo phạm vi và rủi ro.
-- Nếu attacker có session, revoke session/token.
-- Nếu pepper bị lộ, xử lý key lifecycle và record phụ thuộc.
-- Nếu request body log lộ password, thay password chứ không chỉ tăng KDF cost.
+- If passwords are known exposed, require **password changes**.
+- If weak hashes leaked and cracked passwords are unknown, assess resets by scope and risk.
+- If attackers hold sessions, revoke sessions/tokens.
+- If peppers leaked, manage the key lifecycle and dependent records.
+- If request-body logs leaked passwords, change passwords rather than merely raising KDF costs.
 
-Không chạy batch rehash bằng cách băm lại hash cũ. Không lưu plaintext password trong queue để di trú nền.
+Never batch-rehash by hashing old hashes. Never queue plaintext passwords for background migration.
 
-## 12. Bảo vệ tài khoản có quyền cao
+## 12. Protecting high-privilege accounts
 
-Tài khoản admin, billing, security operator và service owner có thể gây tác động lớn nếu bị chiếm.
+Admin, billing, security operator, and service owner accounts cause outsized damage if compromised.
 
-### 12.1. Tách danh tính và quyền
+### 12.1. Separate identities and privileges
 
-- Dùng tài khoản quản trị riêng cho nhiệm vụ quản trị.
-- Áp dụng least privilege và thời hạn quyền cao.
-- Yêu cầu phishing-resistant MFA cho thao tác nhạy cảm.
-- Dùng approval/dual control cho key rotation, bulk export, account recovery và thay đổi policy.
-- Không dùng chung credential giữa người hoặc service.
+- Use dedicated admin accounts for admin tasks.
+- Enforce least privilege and time-bound elevated access.
+- Require phishing-resistant MFA for sensitive operations.
+- Enforce approval/dual control for key rotations, bulk exports, account recovery, and policy changes.
+- Never share credentials across people or services.
 
-### 12.2. Step-up và audit
+### 12.2. Step-up and auditing
 
-Mỗi hành động nhạy cảm nên có:
+Each sensitive action should record:
 
-- Người/identity thực hiện và scope quyền.
-- Thời điểm, nguồn/thiết bị đã phân loại.
-- Bằng chứng step-up đã đạt (không log OTP/private key).
-- Kết quả và resource bị thay đổi.
+- Acting person/identity and permission scope.
+- Timestamp and categorized source/device.
+- Proof that step-up succeeded (never log OTPs/private keys).
+- Outcome and modified resource.
 - Correlation/operation ID.
 
-Audit event không được chứa password, hash, token hoặc private key. Log cần chống sửa/xóa theo mô hình đe dọa.
+Audit events must never contain passwords, hashes, tokens, or private keys. Logs should be tamper-resistant per threat model.
 
-### 12.3. Service accounts và machine credentials
+### 12.3. Service accounts and machine credentials
 
-Service account có thể không dùng password tương tác nhưng vẫn có secret/API key/certificate. Khi compromise:
+Service accounts may lack interactive passwords yet hold secrets/API keys/certificates. On compromise:
 
-- Xác định service, workload và quyền của credential.
-- Rotate/revoke key/certificate theo rollout không làm outage ngoài dự kiến.
-- Kiểm tra secret trong CI logs, environment dumps và artifact.
-- Thu hồi token phát sinh từ credential cũ.
-- Rà soát lateral movement và quyền truy cập dữ liệu.
+- Identify the service, workload, and credential permissions.
+- Rotate/revoke keys/certificates via rollouts avoiding unintended outages.
+- Hunt for secrets in CI logs, environment dumps, and artifacts.
+- Revoke tokens derived from the old credential.
+- Audit lateral movement and data access.
 
-Không đưa machine secret vào password hash database chỉ vì muốn dùng chung bảng user.
+Never put machine secrets into the password hash database just to share the users table.
 
-## 13. Logging và telemetry trong điều tra compromise
+## 13. Logging and telemetry during compromise investigations
 
-Điều tra cần dữ liệu, nhưng log sai có thể tạo thêm sự cố.
+Investigations need data, yet bad logging creates new incidents.
 
-### 13.1. Không ghi các bí mật
+### 13.1. Never record secrets
 
-Tuyệt đối tránh:
+Strictly avoid:
 
-- Password hiện tại/mới, password tạm và confirmation.
-- OTP, recovery code, reset/invitation token.
-- Session cookie, bearer/refresh token, Authorization header.
-- Encoded Argon2id/bcrypt/scrypt/PBKDF2 hash, salt, raw digest.
-- Pepper, KMS plaintext key hoặc private key.
-- Toàn bộ request body của login/reset/change.
+- Current/new passwords, temporary passwords, and confirmations.
+- OTPs, recovery codes, reset/invitation tokens.
+- Session cookies, bearer/refresh tokens, `Authorization` headers.
+- Encoded Argon2id/bcrypt/scrypt/PBKDF2 hashes, salts, raw digests.
+- Peppers, plaintext KMS keys, or private keys.
+- Entire request bodies for login/reset/change endpoints.
 
-Không tạo `SHA256(password)` làm fingerprint để điều tra; digest nhanh có thể bị dò offline và liên kết người dùng.
+Never compute `SHA256(password)` as a forensic fingerprint; fast digests can be guessed offline and correlate users.
 
-### 13.2. Event schema an toàn
+### 13.2. Safe event schema
 
-Ví dụ dữ liệu giả:
+Synthetic example:
 
 ```json
 {
@@ -646,182 +646,182 @@ Ví dụ dữ liệu giả:
 }
 ```
 
-Chỉ dùng enum và label hữu hạn. Định danh account cần thiết cho audit nên nằm trong kho có quyền truy cập/retention riêng, không thành metric label công khai.
+Use only bounded enums and labels. Account identifiers needed for audits belong in access- and retention-controlled stores, never public metric labels.
 
-### 13.3. Bảo vệ audit trail
+### 13.3. Protecting the audit trail
 
-- Quyền đọc và quyền sửa/xóa tách biệt.
-- Đồng bộ thời gian và correlation ID.
-- Append-only hoặc cơ chế chống sửa phù hợp.
-- Retention theo mục đích và quy định.
-- Cảnh báo khi audit pipeline mất dữ liệu hoặc bị thay đổi.
-- Không để operator đang bị nghi ngờ compromise có thể xóa toàn bộ bằng chứng.
+- Separate read rights from edit/delete rights.
+- Synchronize clocks and correlation IDs.
+- Use append-only or suitable tamper-evident mechanisms.
+- Set retention per purpose and regulation.
+- Alert if the audit pipeline drops data or is modified.
+- Never allow an operator suspected of compromise to wipe all evidence.
 
-## 14. Phòng chống compromise trong quy trình hàng ngày
+## 14. Preventing compromise in daily operations
 
 ### 14.1. Password policy
 
-- Chấp nhận passphrase dài và password manager.
-- Chặn password phổ biến/đã lộ theo cơ chế được đánh giá.
-- Không ép thay password định kỳ một cách máy móc nếu không có căn cứ; yêu cầu đổi khi có dấu hiệu compromise hoặc chính sách rủi ro.
-- Không yêu cầu quy tắc thành phần quá phức tạp làm người dùng chọn mẫu dễ đoán.
-- Không cắt ngắn password; xác định giới hạn kỹ thuật và Unicode profile rõ ràng.
+- Accept long passphrases and password managers.
+- Block common/breached passwords via an evaluated mechanism.
+- Avoid mechanical periodic forced password rotations without cause; require changes on compromise signals or risk policy.
+- Avoid overly complex composition rules that push users into predictable patterns.
+- Never truncate passwords; define technical bounds and Unicode profiles clearly.
 
 ### 14.2. Password storage
 
-- Dùng Argon2id cho hash mới nếu phù hợp, hoặc KDF được duyệt theo môi trường.
-- Salt ngẫu nhiên riêng cho mỗi hash.
-- Benchmark work factor theo hạ tầng, đo RAM/CPU và concurrency.
-- Lưu encoded hash đầy đủ cùng metadata.
-- Verify bằng API chuyên dụng; không hash lại bằng salt mới để so chuỗi.
-- Có needs-rehash và migration có CAS sau MATCH.
-- Không tạo hash mới bằng MD5/SHA-1/SHA-256 thuần.
+- Use Argon2id for new hashes where suitable, or environment-approved KDFs.
+- Unique random salt per hash.
+- Benchmark work factors against infrastructure, measuring RAM/CPU and concurrency.
+- Store full encoded hashes with metadata.
+- Verify via dedicated APIs; never rehash with a fresh salt to compare strings.
+- Support `needs-rehash` and CAS-protected migrations after MATCH.
+- Never create new hashes with plain MD5/SHA-1/SHA-256.
 
 ### 14.3. Account recovery
 
-- Reset token khó đoán, TTL, purpose binding và one-time consume.
-- Không tiết lộ account tồn tại qua response.
-- Step-up trước thay recovery channel/MFA.
-- Notification tới kênh đã xác minh.
-- Help desk có quy trình chống social engineering.
+- Unguessable reset tokens, TTL, purpose binding, and one-time atomic consumption.
+- Do not disclose account existence in responses.
+- Step-up before changing recovery channels/MFA.
+- Notifications to verified channels.
+- Help desks trained and procedurally hardened against social engineering.
 
 ### 14.4. Session hygiene
 
-- Cookie flags đúng, TLS và CSRF/XSS controls.
-- Session lifetime và refresh rotation phù hợp.
-- Revoke session/token family sau reset/incident.
-- Kiểm tra credential version/epoch.
-- Re-authenticate cho thao tác nhạy cảm.
+- Proper cookie flags, TLS, and CSRF/XSS controls.
+- Appropriate session lifetimes and refresh rotation.
+- Revoke session/token families after resets/incidents.
+- Check credential version/epoch.
+- Re-authenticate for sensitive actions.
 
-## 15. Mẫu playbook theo loại compromise
+## 15. Sample playbooks by compromise type
 
 ### 15.1. Credential stuffing suspected
 
-1. Xác nhận pattern nhiều account/source và baseline.
-2. Bật/siết rate limit, bot controls và step-up theo risk.
-3. Không khóa hàng loạt account chỉ theo một IP chung.
-4. Xác định login success sau các đợt mismatch.
-5. Yêu cầu đổi password cho account có bằng chứng bị lộ hoặc đăng nhập trái phép.
-6. Thông báo và theo dõi session/recovery changes.
+1. Confirm multi-account/source patterns against baselines.
+2. Enable/tighten rate limits, bot controls, and risk-based step-up.
+3. Do not mass-lock accounts solely by one shared IP.
+4. Identify successful logins following mismatch waves.
+5. Require password changes for accounts with exposure or unauthorized login evidence.
+6. Notify users and monitor session/recovery edits.
 
 ### 15.2. Password/hash database exposed
 
-1. Chặn truy cập nguồn và bảo toàn bằng chứng.
-2. Xác định hash schemes, cost, salts, backup copies và pepper/key exposure.
-3. Đánh giá password reuse, known-breached passwords và tài khoản quyền cao.
-4. Buộc reset theo phạm vi rủi ro; rehash legacy sau verify chỉ là một phần migration.
-5. Revoke session/token nếu có khả năng attacker đã đăng nhập.
-6. Kiểm tra backup/log replicas và thông báo theo nghĩa vụ.
+1. Block source access and preserve evidence.
+2. Identify hash schemes, costs, salts, backup copies, and pepper/key exposure.
+3. Assess password reuse, known-breached passwords, and high-privilege accounts.
+4. Force resets by risk scope; verify-then-rehash legacy records is only part of migration.
+5. Revoke sessions/tokens if attackers may already have logged in.
+6. Inspect backup/log replicas and fulfill notification obligations.
 
 ### 15.3. Session cookie stolen
 
-1. Revoke session ID và refresh token family.
-2. Thu hồi session khác nếu risk cao hoặc không thể phân biệt.
-3. Kiểm tra hành động từ session bị chiếm và persistence.
-4. Re-authenticate chủ tài khoản qua kênh tin cậy.
-5. Đổi password nếu có dấu hiệu password/session cùng bị lấy.
-6. Kiểm tra XSS, malware, proxy/browser extension và cookie handling.
+1. Revoke the session ID and refresh token family.
+2. Revoke other sessions if risk is high or sessions cannot be distinguished.
+3. Audit actions taken from the compromised session and hunt for persistence.
+4. Re-authenticate the account owner over a trusted channel.
+5. Change the password if password+session theft is indicated.
+6. Investigate XSS, malware, proxies/browser extensions, and cookie handling.
 
 ### 15.4. MFA/recovery takeover
 
-1. Tạm chặn thay đổi factor/recovery và các hành động nhạy cảm.
-2. Xác minh chủ tài khoản bằng quy trình độc lập, không dựa vào factor nghi bị chiếm.
-3. Gỡ factor trái phép, enroll lại passkey/security key hoặc MFA.
-4. Thu hồi session và recovery token.
-5. Kiểm tra email forwarding, phone porting hoặc help desk actions.
-6. Theo dõi login sau khi khôi phục.
+1. Temporarily block factor/recovery edits and sensitive actions.
+2. Verify the account owner via an independent flow, not the suspected compromised factor.
+3. Remove unauthorized factors, re-enroll passkey/security key or MFA.
+4. Revoke sessions and recovery tokens.
+5. Check email forwarding, phone porting, or help-desk actions.
+6. Monitor logins post-recovery.
 
-## 16. Bài tập tình huống
+## 16. Case exercises
 
-### Tình huống A: database dùng Argon2id nhưng attacker vẫn login được
+### Scenario A: database uses Argon2id yet attacker still logs in
 
-Một account có password hash Argon2id mạnh. Attacker đăng nhập thành công từ một thiết bị lạ.
+An account has a strong Argon2id password hash. An attacker successfully logs in from an unfamiliar device.
 
-**Phân tích:** Có thể attacker lấy password từ phishing/credential reuse, hoặc lấy session/token. KDF mạnh chỉ làm crack hash tốn kém; nó không ngăn attacker đã biết password. Kiểm tra session, MFA, recovery và hành vi sau login.
+**Analysis:** The attacker likely got the password via phishing/credential reuse, or stole a session/token. Strong KDFs only make cracking hashes costly; they cannot stop an attacker who already knows the password. Check sessions, MFA, recovery, and post-login actions.
 
-### Tình huống B: rehash nhưng không reset password đã lộ
+### Scenario B: rehashing without resetting an exposed password
 
-Password của người dùng bị tìm thấy trong breach corpus. Hệ thống chỉ chạy rehash từ bcrypt sang Argon2id sau login.
+A user's password appears in a breach corpus. The system only rehashes from bcrypt to Argon2id after login.
 
-**Phân tích:** Attacker vẫn biết password bản rõ. Cần yêu cầu chọn password mới, revoke session và kiểm tra reuse; rehash chỉ nâng storage.
+**Analysis:** The attacker still knows the plaintext password. Require choosing a new password, revoke sessions, and check reuse; rehashing upgrades storage only.
 
-### Tình huống C: password đổi nhưng session attacker còn hiệu lực
+### Scenario C: password changed yet attacker's session stays valid
 
-Người dùng reset password thành công nhưng attacker vẫn truy cập account bằng refresh token cũ.
+A user completes a password reset, yet the attacker keeps accessing the account via an old refresh token.
 
-**Phân tích:** Reset không tự thu hồi token. Revoke session/token family, kiểm tra credential epoch và bảo đảm resource server thực thi revocation.
+**Analysis:** Resets do not automatically revoke tokens. Revoke session/token families, check credential epochs, and ensure resource servers enforce revocation.
 
-### Tình huống D: MFA push bị spam
+### Scenario D: MFA push spam
 
-Người dùng nhận nhiều push bất ngờ và cuối cùng nhấn Approve để dừng thông báo.
+A user receives repeated unexpected pushes and finally taps Approve to stop the prompts.
 
-**Phân tích:** Đây có thể là MFA fatigue. Giới hạn push, number matching/context, cảnh báo, step-up chống phishing và quy trình từ chối/report. Nếu đã approve, revoke session và đánh giá hành động sau login.
+**Analysis:** This looks like MFA fatigue. Rate-limit pushes, require number matching/context, alert, enforce phishing-resistant step-up, and provide deny/report flows. Once approved, revoke sessions and audit post-login actions.
 
-### Tình huống E: account recovery email bị đổi
+### Scenario E: account recovery email altered
 
-Một email lạ được thêm làm recovery channel, sau đó password reset được yêu cầu.
+An unfamiliar email is added as a recovery channel, followed by a password reset request.
 
-**Phân tích:** Thay recovery channel là hành động nhạy cảm, cần step-up và notification qua kênh cũ. Tạm dừng reset, xác minh chủ tài khoản, revoke token và điều tra session thực hiện thay đổi.
+**Analysis:** Changing recovery channels is sensitive and requires step-up plus old-channel notifications. Pause the reset, verify the owner, revoke tokens, and investigate the session that made the change.
 
-### Tình huống F: password spraying qua nhiều IP
+### Scenario F: password spraying across many IPs
 
-Limiter theo IP không phát hiện vì botnet dùng nhiều địa chỉ; limiter theo account cũng không đạt ngưỡng do chỉ thử một password/account.
+IP limiters miss the attack because a botnet uses thousands of addresses; per-account limiters also stay below thresholds by testing one password per account.
 
-**Phân tích:** Correlate theo account set, source cluster, device signals và thời gian. Kết hợp rate limiting nhiều chiều và risk-based step-up; tránh khóa account hàng loạt dựa trên một heuristic.
+**Analysis:** Correlate across account sets, source clusters, device signals, and time. Combine multi-dimensional rate limiting and risk-based step-up; avoid mass-locking accounts on a single heuristic.
 
-### Tình huống G: backup hash cũ bị lộ sau migration
+### Scenario G: old hash backup leaks post-migration
 
-Production đã nâng hết account lên Argon2id, nhưng snapshot cũ chứa PBKDF2 iterations thấp bị tải xuống trái phép.
+Production has upgraded all accounts to Argon2id, yet an old snapshot containing low-iteration PBKDF2 hashes is exfiltrated.
 
-**Phân tích:** Snapshot vẫn có hash cũ. Đánh giá cracking risk, xác định account/password reuse và reset khi cần. Rehash production không thu hồi bản copy đã lộ.
+**Analysis:** The snapshot still holds legacy hashes. Assess cracking risk, identify affected accounts/password reuse, and reset as needed. Production rehashing does not revoke leaked copies.
 
-### Tình huống H: reset token bị replay sau restore
+### Scenario H: reset token replayed after restore
 
-Database được restore từ snapshot trước thời điểm token được consume; token lại có vẻ chưa dùng.
+The database is restored from a snapshot taken before a token was consumed; the token appears unused again.
 
-**Phân tích:** Reconcile security event ledger/generation, invalidate token không chắc chắn và không mở traffic trước recovery gate. Token consume phải nguyên tử và one-time.
+**Analysis:** Reconcile security event ledgers/generations, invalidate uncertain tokens, and do not open traffic before the recovery gate. Token consumption must be atomic and one-time.
 
-### Tình huống I: attacker tạo API key để duy trì truy cập
+### Scenario I: attacker creates an API key for persistence
 
-Sau khi chiếm account admin, attacker tạo một API key mới. Đội ngũ chỉ reset password và revoke web session.
+After compromising an admin account, an attacker mints a new API key. The team only resets the password and revokes web sessions.
 
-**Phân tích:** Persistence qua API key vẫn tồn tại. Kiểm kê key/grant/service credentials, revoke những key không được phép và rà soát quyền đã thay đổi.
+**Analysis:** Persistence via the API key survives. Inventory keys/grants/service credentials, revoke unauthorized keys, and audit permission edits.
 
-### Tình huống J: help desk bị social engineering
+### Scenario J: help desk socially engineered
 
-Attacker giả danh người dùng, yêu cầu nhân viên support reset MFA vì “mất điện thoại”.
+An attacker impersonates a user and asks support to reset MFA due to a “lost phone.”
 
-**Phân tích:** Recovery là một phần của authentication. Cần xác minh nhiều yếu tố độc lập, approval cho account nhạy cảm, audit, thông báo kênh cũ và đào tạo chống social engineering.
+**Analysis:** Recovery is part of authentication. Enforce multi-factor independent verification, approvals for sensitive accounts, audits, old-channel notices, and anti-social-engineering training.
 
-## 17. Ma trận kiểm thử account security
+## 17. Account security test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Nhiều mismatch trên một account | Rate limit/backoff có trần, không lockout vô hạn |
-| Spraying trên nhiều account | Detection correlate, cảnh báo và step-up có kiểm soát |
-| Credential stuffing từ nguồn automation | Bot/risk controls và breached-password response |
-| Login thành công từ thiết bị mới | Risk evaluation, notification/step-up theo policy |
-| MFA push spam | Giới hạn, number matching/context, audit |
-| Reset token hết hạn/đã consume | Từ chối, không thay credential |
-| Hai request redeem cùng token | Chỉ một transaction thành công |
-| Password reset thành công | Hash mới, credential version tăng, session/token revoke theo policy |
-| Session cookie bị revoke | Request sau đó bị từ chối ở resource server |
-| Refresh token cũ bị replay | Token family revoke hoặc phát hiện reuse |
-| Recovery email thay đổi | Step-up, thông báo kênh cũ, audit |
-| MFA factor mới được thêm | Step-up và event/notification |
-| Hash DB bị lộ | Incident workflow đánh giá KDF/cost/pepper và reset scope |
-| KDF OOM | Fail closed, không fallback hash nhanh |
-| Hash malformed/unknown scheme | Không thử fallback tùy ý, recovery |
-| Rehash-on-login | Chỉ sau MATCH, salt mới, CAS |
-| Password bị biết nhưng rehash | Vẫn yêu cầu password change; rehash không được coi là containment |
-| Account disable | Session cũ không còn truy cập |
-| Backup restore rollback | Password/token/session revocation được reconcile |
-| Log/APM | Không có password/hash/OTP/token/cookie |
-| Admin action | Step-up/dual control và audit |
+| Multiple mismatches on one account | Capped rate limit/backoff, no indefinite lockout |
+| Spraying across many accounts | Detection correlates, alerts, and applies controlled step-up |
+| Credential stuffing from automation | Bot/risk controls and breached-password response |
+| Login succeeds from new device | Risk evaluation, notification/step-up per policy |
+| MFA push spam | Limits, number matching/context, audit |
+| Expired/consumed reset token | Rejected, credential unchanged |
+| Two requests redeem same token | Only one transaction succeeds |
+| Successful password reset | New hash, credential version incremented, sessions/tokens revoked per policy |
+| Revoked session cookie | Subsequent requests rejected at resource server |
+| Old refresh token replayed | Token family revoked or reuse detected |
+| Recovery email changed | Step-up, old-channel notification, audit |
+| New MFA factor added | Step-up and event/notification |
+| Hash DB exposed | Incident workflow assesses KDF/cost/pepper and reset scope |
+| KDF OOM | Fail closed, no fallback to fast hash |
+| Malformed/unknown hash scheme | No arbitrary fallback, recovery path |
+| Rehash-on-login | Only after MATCH, fresh salt, CAS |
+| Known password yet rehashed | Still requires password change; rehashing is not treated as containment |
+| Account disabled | Old sessions lose access |
+| Backup restore rollback | Password/token/session revocations reconciled |
+| Logs/APM | Zero passwords/hashes/OTPs/tokens/cookies |
+| Admin actions | Step-up/dual control and audit |
 
-### 17.1. Test nguyên tắc không log secret
+### 17.1. Testing the no-secret-logging rule
 
-Dùng canary giả:
+Use fake canaries:
 
 ```text
 TEST_ONLY_PASSWORD_DO_NOT_LOG_5e91
@@ -829,30 +829,30 @@ TEST_ONLY_RESET_TOKEN_DO_NOT_LOG_4c22
 TEST_ONLY_SESSION_DO_NOT_LOG_8a70
 ```
 
-Gửi qua login/reset/session test, rồi xác nhận chúng không xuất hiện trong application logs, proxy logs, APM, traces, error tracker hoặc collector. Không dùng secret production làm canary.
+Send them through login/reset/session tests and confirm none appear in application logs, proxy logs, APM, traces, error trackers, or collectors. Never use production secrets as canaries.
 
-## 18. Checklist bảo vệ và ứng phó account compromise
+## 18. Account compromise defense and response checklist
 
-- [ ] Phân loại credential, session, recovery, MFA, database và application compromise.
-- [ ] Dùng password KDF chuyên dụng; Argon2id cho hash mới khi phù hợp, salt riêng và cost được benchmark.
-- [ ] Không dùng MD5/SHA-1/raw SHA-256 để lưu password; không mã hóa password để giải ngược.
-- [ ] Verify bằng encoded hash đã lưu; không hash mới với salt mới rồi so chuỗi.
-- [ ] Có needs-rehash/migration với allowlist và CAS; không coi rehash là password reset.
-- [ ] Rate limit nhiều chiều, backoff có trần và KDF concurrency control.
-- [ ] Phát hiện brute force, password spraying và credential stuffing bằng tín hiệu tương quan.
-- [ ] Có MFA/passkey; ưu tiên phương thức chống phishing cho account nhạy cảm.
-- [ ] Step-up trước thay password, recovery channel, MFA factor, API key hoặc quyền.
-- [ ] Bảo vệ reset/invitation token bằng CSPRNG, TTL, purpose binding và one-time atomic consume.
-- [ ] Thu hồi session, refresh token family, remember-me token và OAuth/API credentials khi compromise.
-- [ ] Dùng credential version/session epoch nếu cần revoke tập trung; kiểm tra consistency đa vùng.
-- [ ] Kiểm tra recovery channel và persistence sau khi khôi phục account.
-- [ ] Không log password, hash, salt, pepper, OTP, reset token, cookie hoặc request body.
-- [ ] Có audit trail chống sửa/xóa và quyền truy cập theo least privilege.
-- [ ] Có incident playbook cho credential stuffing, hash breach, session theft và MFA/recovery takeover.
-- [ ] Khi password bản rõ đã lộ, yêu cầu đổi password; rehash cùng password không đủ.
-- [ ] Khi hash DB/backup bị lộ, đánh giá scheme/cost, pepper/key exposure, password reuse và backup copies.
-- [ ] Restore database phải reconcile password changes, account disable, token consume và session revocation.
-- [ ] Kiểm thử one-time token, race, CAS, session revocation, KDF resource errors và no-secret logging.
-- [ ] Theo dõi sau incident và kiểm tra persistence như API key, OAuth grant, MFA factor và recovery changes.
+- [ ] Categorize credential, session, recovery, MFA, database, and application compromises.
+- [ ] Use dedicated password KDFs; Argon2id for new hashes where suitable, unique salts, and benchmarked costs.
+- [ ] Never use MD5/SHA-1/raw SHA-256 for passwords; never encrypt passwords reversibly.
+- [ ] Verify against stored encoded hashes; never rehash with a new salt and compare strings.
+- [ ] Implement `needs-rehash`/migrations with allowlists and CAS; never treat rehashing as password reset.
+- [ ] Multi-dimensional rate limiting, capped backoff, and KDF concurrency controls.
+- [ ] Detect brute force, password spraying, and credential stuffing via correlated signals.
+- [ ] Deploy MFA/passkeys; prefer phishing-resistant methods for sensitive accounts.
+- [ ] Enforce step-up before changing passwords, recovery channels, MFA factors, API keys, or permissions.
+- [ ] Protect reset/invitation tokens with CSPRNG, TTL, purpose binding, and atomic one-time consumption.
+- [ ] Revoke sessions, refresh token families, remember-me tokens, and OAuth/API credentials on compromise.
+- [ ] Use credential version/session epoch where centralized revocation is needed; check multi-region consistency.
+- [ ] Inspect recovery channels and persistence after recovering an account.
+- [ ] Never log passwords, hashes, salts, peppers, OTPs, reset tokens, cookies, or request bodies.
+- [ ] Maintain tamper-resistant audit trails with least-privilege access.
+- [ ] Maintain incident playbooks for credential stuffing, hash breaches, session theft, and MFA/recovery takeover.
+- [ ] When plaintext passwords leak, require password changes; rehashing the same password is not enough.
+- [ ] When hash DBs/backups leak, assess scheme/cost, pepper/key exposure, password reuse, and backup copies.
+- [ ] Database restores must reconcile password changes, account disablements, token consumptions, and session revocations.
+- [ ] Test one-time tokens, races, CAS, session revocation, KDF resource errors, and zero-secret logging.
+- [ ] Monitor post-incident and hunt for persistence such as API keys, OAuth grants, MFA factors, and recovery edits.
 
-**Kết luận:** **Account compromise** không chỉ là một mật khẩu bị đoán. Attacker có thể chiếm session, MFA, recovery channel, API key hoặc lợi dụng backup/database bị lộ. Password hashing với **Argon2id, bcrypt, scrypt hoặc PBKDF2**, salt riêng và work factor phù hợp làm giảm nguy cơ dò đoán ngoại tuyến, nhưng không ngăn phishing, credential stuffing bằng password đã biết hoặc token replay. Bảo vệ tài khoản cần kết hợp **phát hiện hành vi, rate limiting, MFA/passkey, session revocation, recovery an toàn, logging không chứa bí mật và incident response có kiểm thử**. Khi xử lý compromise, hãy thay đúng bí mật đã lộ, thu hồi mọi quyền đã cấp và loại bỏ persistence để attacker không thể quay lại.
+**Conclusion:** **Account compromise** goes far beyond a guessed password. Attackers can hijack sessions, MFA, recovery channels, API keys, or exploit leaked backups and databases. Password hashing with **Argon2id, bcrypt, scrypt, or PBKDF2**, unique salts, and appropriate work factors mitigates offline guessing, yet cannot block phishing, credential stuffing with known passwords, or token replay. Protecting accounts requires combining **behavioral detection, rate limiting, MFA/passkeys, session revocation, secure recovery, secret-free logging, and tested incident response**. When responding to compromise, replace the exposed secrets, revoke all issued access, and eradicate persistence so the attacker cannot return.

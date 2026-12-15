@@ -1,385 +1,385 @@
-# Liên kết thời hạn với mục đích
+# Linking Retention to Purpose
 
-> **Chương:** Lưu trữ và thời hạn  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, quyền của chủ thể, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.  
-> **Đối tượng:** Product Owner, Data Owner/Steward, Privacy/Legal, Security, Backend/Data Engineer, SRE/Platform, QA, Support và Vendor Management.  
-> **Đầu ra:** Một *retention schedule* có thể thực thi và kiểm chứng, liên kết **mục đích → dữ liệu → điều kiện bắt đầu/kết thúc → quyết định giữ/xóa → nơi lưu/bản sao → trách nhiệm/bằng chứng**.
+> **Chapter:** Storage and Retention  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: purpose specification, collection minimization, transparency, subject rights, Privacy by Design, sharing governance, retention, erasure, and privacy impact assessment.  
+> **Audience:** Product Owners, Data Owners/Stewards, Privacy/Legal, Security, Backend/Data Engineers, SRE/Platform, QA, Support, and Vendor Management.  
+> **Deliverable:** An enforceable and verifiable *retention schedule* linking **purpose → data → start/end conditions → retain/delete decision → storage/copies → accountability/evidence**.
 
-> **Lưu ý:** Đây là tài liệu học kỹ thuật–quản trị, không phải tư vấn pháp lý. Các khoảng thời gian nêu trong ví dụ giả lập **không phải thời hạn bắt buộc chung**. Khi triển khai, phải kiểm tra luật hiện hành, quy định ngành, nghĩa vụ hợp đồng, quyền của chủ thể và ngoại lệ hợp lệ theo hoạt động thực tế; không áp một con số cho mọi quốc gia hoặc dataset.
+> **Note:** This is technical–governance educational material, not legal advice. Durations cited in simulated examples **are not universal mandatory retention periods**. In production, verify current laws, sector rules, contractual obligations, data subject rights, and valid exceptions per real activity; never apply one number to every country or dataset.
 
-## 1. Vấn đề: “giữ 5 năm” chưa trả lời vì sao giữ
+## 1. Problem: “Keep 5 Years” Does Not Answer Why Data Is Kept
 
-Một nền tảng học trực tuyến thu thập email, tiến độ học, bài kiểm tra, ticket hỗ trợ và log đăng nhập. Khi được hỏi dữ liệu lưu bao lâu, nhóm kỹ thuật trả lời:
+An online learning platform collects emails, learning progress, quizzes, support tickets, and login logs. When asked how long data is stored, the engineering team replies:
 
-> “Database giữ mãi để tiện phân tích. Backup tự hết hạn sau một thời gian; log giữ ngắn hơn. Khi người học yêu cầu xóa, chúng tôi xóa tài khoản.”
+> “The database keeps it forever for analytics convenience. Backups expire automatically after a while; logs are kept shorter. When learners request deletion, we delete the account.”
 
-Câu trả lời không thể hiện **mục đích nào cần dữ liệu gì, mốc bắt đầu tính từ khi nào, mục đích đã kết thúc chưa, nghĩa vụ giữ nào vẫn còn và bản sao downstream được xử lý ra sao**.
+This answer fails to show **which purpose needs which data, when the clock starts, whether the purpose has ended, which retention duties remain, and how downstream copies are handled**.
 
-Trong hệ thống thực:
+In real systems:
 
-- Email có thể cần để đăng nhập hoặc gửi thông báo về khóa học, nhưng không tự cần cho marketing sau khi người dùng thay đổi lựa chọn.
-- Tiến độ học có thể cần để tiếp tục khóa học; chi tiết event click không nhất thiết cần giữ lâu như kết quả cuối.
-- Chứng từ giao dịch có thể cần giữ vì nghĩa vụ riêng ngay sau khi tài khoản đóng, nhưng không vì thế giữ cả hồ sơ sở thích.
-- Log bảo mật có mục đích khác log hành vi; không nên gom cùng retention chỉ vì đều là “logs”.
-- Một bản ghi ở database chính có thể đã hết hạn, trong khi data lake, search index, queue, notebook, vendor và backup vẫn giữ bản sao.
+- Email may be needed for login or course notifications, yet is not automatically needed for marketing once the user changes preferences.
+- Learning progress may be needed to resume a course; granular clickstream events do not necessarily need to live as long as final outcomes.
+- Transaction records may require retention under separate obligations after account closure, without justifying keeping the preference profile.
+- Security logs serve a different purpose from behavioral logs; do not lump them under one retention period just because both are “logs”.
+- A record in the primary database may have expired while the data lake, search index, queues, notebooks, vendors, and backups still hold copies.
 
-**Liên kết thời hạn với mục đích** nghĩa là mỗi quyết định lưu giữ cần gắn với một hoạt động xử lý cụ thể và được xem lại khi mục đích không còn, điều kiện xử lý thay đổi hoặc nghĩa vụ riêng phát sinh/kết thúc.
+**Linking retention to purpose** means tying every retention decision to a specific processing activity and revisiting it when the purpose ends, processing conditions change, or separate obligations start or expire.
 
-### Câu hỏi dẫn dắt
+### Guiding Questions
 
-1. **Vì sao** còn giữ dữ liệu?
-2. **Giữ trường/bản ghi nào** là cần cho mục đích đó?
-3. **Mốc nào** bắt đầu thời gian giữ?
-4. **Sự kiện hoặc thời điểm nào** cho biết không còn cần dữ liệu?
-5. **Luật, hợp đồng hoặc nghĩa vụ nào** có thể yêu cầu giữ thêm một phần?
-6. **Ai** được quyền xác nhận, sửa hoặc phê duyệt quy tắc?
-7. **Cơ chế gì** thực hiện xóa, ẩn danh hóa phù hợp, hạn chế hoặc lưu trữ tách biệt?
-8. **Bằng chứng gì** cho thấy quyết định đã được thực hiện ở tất cả nơi liên quan?
+1. **Why** is the data still kept?
+2. **Which fields/records** are needed for that purpose?
+3. **Which milestone** starts the retention clock?
+4. **Which event or timestamp** indicates the data is no longer needed?
+5. **Which law, contract, or obligation** may require retaining a subset longer?
+6. **Who** is authorized to confirm, modify, or approve the rule?
+7. **Which mechanism** performs deletion, appropriate anonymization, restriction, or segregated storage?
+8. **Which evidence** demonstrates the decision was executed across all relevant locations?
 
-## 2. Kết quả học tập và giới hạn phạm vi
+## 2. Learning Outcomes and Scope Boundaries
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt mục đích xử lý với mục tiêu kinh doanh chung chung và lập ma trận dữ liệu–mục đích.
-- Xác định retention trigger, thời điểm hiệu lực, điều kiện kết thúc, sự kiện hủy và ngoại lệ.
-- Giải thích khác nhau giữa *retention period*, *deletion deadline*, *archival*, *backup expiry* và *legal hold*.
-- Thiết kế quy tắc khi một bản ghi phục vụ nhiều mục đích cùng lúc mà không giữ thừa mọi trường.
-- Xem xét yêu cầu xóa/rút đồng ý/hạn chế xử lý mà không tự xóa dữ liệu vẫn phải giữ hợp lệ.
-- Liên kết policy với data lineage, data inventory, consent, DSAR, vendor, queue, logs, feature store và backup.
-- Xây chính sách dữ liệu có version, máy trạng thái, job thực thi, kiểm thử âm tính và bằng chứng.
-- Lập runbook khi quy tắc sai, job xóa thất bại hoặc snapshot làm hồi sinh dữ liệu.
+- Distinguish specific processing purposes from vague business goals and build a data–purpose matrix.
+- Identify retention triggers, effective dates, end conditions, cancellation events, and exceptions.
+- Explain differences among *retention period*, *deletion deadline*, *archival*, *backup expiry*, and *legal hold*.
+- Design rules when one record serves multiple concurrent purposes without over-retaining every field.
+- Handle erasure, consent withdrawal, and processing restriction requests without deleting data still subject to valid retention duties.
+- Connect policies to data lineage, data inventories, consent, DSARs, vendors, queues, logs, feature stores, and backups.
+- Build versioned data policies, state machines, execution jobs, negative tests, and evidence.
+- Draft runbooks for bad rules, failed deletion jobs, or snapshot resurrections.
 
-**Phạm vi trọng tâm:** Không phải chỉ tìm thời hạn lưu theo luật của từng ngành, mà là **phương pháp nối từng thời hạn với mục đích và cách thực thi được trong hệ thống**.
+**Primary scope:** Not merely looking up statutory periods by sector, but **the methodology for binding every retention rule to a purpose and enforcing it across systems**.
 
-## 3. Nguyên tắc giới hạn lưu trữ (*storage limitation*)
+## 3. The Storage Limitation Principle
 
-Nguyên tắc cơ bản: không giữ dữ liệu cá nhân ở dạng nhận diện lâu hơn mức cần thiết cho những mục đích xử lý xác định, trừ trường hợp có cơ sở/điều kiện hợp lệ cho việc giữ tiếp theo pháp luật áp dụng. Với GDPR, nguyên tắc này thể hiện tại **Điều 5(1)(e)**; một số trường hợp giữ lâu hơn cho lưu trữ vì lợi ích công cộng, nghiên cứu hoặc thống kê có điều kiện riêng và biện pháp thích hợp, không phải ngoại lệ mặc định.
+Fundamental principle: do not keep personal data in an identifiable form longer than necessary for defined processing purposes, unless a valid legal basis/condition permits continued retention under applicable law. Under GDPR, this principle is codified in **Article 5(1)(e)**; certain longer-retention cases for archiving in the public interest, research, or statistics carry specific conditions and safeguards, rather than serving as default exemptions.
 
-**Quan trọng:** Câu “có thể sẽ hữu ích sau này” không đủ làm mục đích lưu giữ xác định. Tương tự, việc lưu trữ có chi phí thấp, hệ thống có nhiều dung lượng hoặc dự kiến AI training trong tương lai không mặc nhiên cho phép giữ thông tin cá nhân vô thời hạn.
+**Important:** “It might be useful later” is insufficient as a defined retention purpose. Likewise, cheap storage, ample disk capacity, or anticipated future AI training do not automatically permit retaining personal information indefinitely.
 
-### Ba câu hỏi phải tách
+### Three Questions to Separate
 
-| Câu hỏi | Ví dụ | Đánh giá |
+| Question | Example | Assessment |
 | --- | --- | --- |
-| Có được xử lý dữ liệu vì mục đích này không? | Hiển thị tiến độ học | Điều kiện xử lý, transparency và quyền theo luật |
-| Mục đích này cần dữ liệu trong bao lâu? | Đến khi khóa học kết thúc cộng khoảng hỗ trợ đã được xác định | Retention trigger và kết thúc |
-| Khi hết thời hạn thì làm gì? | Xóa dữ liệu nhận diện, hạn chế hoặc giữ riêng phần còn nghĩa vụ | Thực thi theo dataset, nơi lưu và ngoại lệ |
+| May data be processed for this purpose? | Displaying learning progress | Processing conditions, transparency, and statutory rights |
+| How long does this purpose need the data? | Until course ends plus a defined support window | Retention trigger and termination |
+| What happens when the period ends? | Delete identifiable data, restrict, or keep obligated subset | Execution per dataset, store, and exceptions |
 
-Việc xác định thời hạn không thay thế đánh giá căn cứ/điều kiện xử lý. **Một hoạt động không đủ điều kiện không trở thành hợp lệ chỉ vì chọn retention ngắn.**
+Setting a retention period does not replace assessing the legal basis/conditions for processing. **An ungrounded activity does not become lawful merely by picking a short retention period.**
 
-### Cẩn trọng với thông tin “đã ẩn danh”
+### Caution Regarding “Anonymized” Data
 
-Nếu dữ liệu đã được ẩn danh thực sự theo chuẩn/rủi ro áp dụng và không còn là dữ liệu cá nhân, việc dùng sau đó cần đánh giá theo bối cảnh mới. Nhưng **hash ID, mã hóa, masking hoặc pseudonymization không tự làm dữ liệu trở thành ẩn danh**, vì còn khóa, bảng ánh xạ hoặc khả năng liên kết từ dữ liệu phụ trợ.
+If data has been truly anonymized under applicable standards/risk thresholds and is no longer personal data, subsequent use must be assessed in the new context. However, **hashed IDs, encryption, masking, or pseudonymization do not automatically make data anonymous**, as keys, mapping tables, or auxiliary data linkability remain.
 
-## 4. Mục đích không phải tên hệ thống
+## 4. A Purpose Is Not a System Name
 
-Những nhãn như “CRM”, “data lake”, “analytics”, “backup”, “hệ thống giáo dục”, “cải thiện trải nghiệm” hoặc “vận hành nội bộ” quá rộng để quyết định thời hạn.
+Labels such as “CRM”, “data lake”, “analytics”, “backup”, “education system”, “improving experience”, or “internal operations” are too broad to determine retention periods.
 
-### Ví dụ một ứng dụng học trực tuyến
+### Online Learning Application Example
 
-| Mục đích cụ thể | Hoạt động | Dữ liệu có thể cần |
+| Specific Purpose | Activity | Data Potentially Needed |
 | --- | --- | --- |
-| P-ACCOUNT | Duy trì tài khoản và xác thực | Identifier, contact đã xác minh, trạng thái tài khoản |
-| P-LEARN | Hiển thị và tiếp tục tiến độ học | Course enrollment và progress state |
-| P-CERTIFICATE | Cấp và tra cứu chứng chỉ | Kết quả được chứng nhận và reference cần thiết |
-| P-SUPPORT | Giải quyết ticket yêu cầu hỗ trợ | Nội dung ticket tối thiểu và trạng thái case |
-| P-TRANSACTION | Thực hiện/ghi nhận giao dịch | Trường giao dịch cần cho nghiệp vụ và nghĩa vụ |
-| P-SECURITY | Điều tra và phòng ngừa truy cập trái phép | Security events đã được chọn lọc |
-| P-RECOMMEND | Gợi ý bài học cá nhân hóa khi đủ điều kiện | Selected interests/feature cần thiết |
-| P-MARKETING | Gửi ưu đãi theo điều kiện được đánh giá | Contact, preference và bằng chứng phù hợp |
+| P-ACCOUNT | Maintain account and authentication | Identifier, verified contact, account status |
+| P-LEARN | Display and resume learning progress | Course enrollment and progress state |
+| P-CERTIFICATE | Issue and verify certificates | Certified outcome and needed references |
+| P-SUPPORT | Resolve support tickets | Minimal ticket content and case status |
+| P-TRANSACTION | Execute/record transactions | Transaction fields needed for business and obligations |
+| P-SECURITY | Investigate and prevent unauthorized access | Selected security events |
+| P-RECOMMEND | Personalized lesson recommendations when eligible | Selected interests/features needed |
+| P-MARKETING | Send offers under assessed conditions | Contact, preferences, and appropriate evidence |
 
-Đây là **mục đích minh họa**, không phải danh sách quyền xử lý được cấp sẵn. Cùng một trường email có thể được dùng trong P-ACCOUNT và P-MARKETING nhưng **mục đích, điều kiện, thời hạn và hành động kết thúc khác nhau**.
+These are **illustrative purposes**, not a pre-approved processing checklist. The same email field may serve P-ACCOUNT and P-MARKETING, yet **purpose, conditions, duration, and end actions differ**.
 
-### Không dùng “business value” thay mục đích
+### Do Not Substitute “Business Value” for Purpose
 
-“Để tương lai phân tích”, “nếu cần debug” hoặc “giữ cho chắc” không mô tả thời điểm cần nữa. Nếu mục tiêu còn mơ hồ, cần làm rõ **quyết định hoặc chức năng cụ thể nào sử dụng dữ liệu**, khả năng dùng số liệu tổng hợp và thời gian tối thiểu trước khi phê duyệt retention.
+“For future analytics”, “in case we need to debug”, or “keep just in case” fail to specify when the need ends. When goals are vague, clarify **which exact decision or feature uses the data**, whether aggregated metrics work, and the minimum duration before approving retention.
 
-## 5. Xác định đơn vị của quy tắc: không chỉ một bảng database
+## 5. Defining the Unit of a Rule: Not Just One Database Table
 
-Một retention rule có thể áp dụng ở các cấp:
+A retention rule can apply at multiple levels:
 
-| Cấp | Ví dụ | Điểm cần nhớ |
+| Level | Example | Key Reminder |
 | --- | --- | --- |
-| Data category | Email, ảnh, sự kiện truy cập | Cùng loại dữ liệu có thể có nhiều purpose |
-| Field/column | Email trong bảng users | Không giữ nguyên hàng chỉ vì một cột cần |
-| Record | Ticket hỗ trợ số T-001 | Có thể có trạng thái đóng riêng |
-| Subject | Hồ sơ một học viên | Có thể có nhiều khóa/chứng từ/quan hệ |
-| Purpose-specific dataset | Marketing audience | Không giữ khi purpose không còn đủ điều kiện |
-| Derived dataset | Feature, score, aggregate | Có thể còn khả năng nhận diện |
-| Copy/location | Warehouse, search, cache, backup | Cần propagation và lifecycle |
-| Case/transaction | Invoice, DSAR, tranh chấp | Có thể có trigger và nghĩa vụ riêng |
+| Data category | Email, photos, access events | Same data category can serve multiple purposes |
+| Field/column | Email in `users` table | Do not keep the entire row just because one column is needed |
+| Record | Support ticket T-001 | May have its own closure state |
+| Subject | Learner profile | May span multiple courses, records, and relationships |
+| Purpose-specific dataset | Marketing audience | Do not keep once the purpose no longer qualifies |
+| Derived dataset | Features, scores, aggregates | May still permit identification |
+| Copy/location | Warehouse, search, cache, backup | Requires propagation and lifecycle |
+| Case/transaction | Invoice, DSAR, dispute | May have distinct triggers and obligations |
 
-**Một bảng có trường cần giữ không có nghĩa tất cả các cột và toàn bộ bản sao được giữ cùng thời hạn.** Thiết kế đúng thường đòi hỏi phân tách dữ liệu theo mục đích ngay từ schema hoặc data pipeline.
+**A table having one column that needs retention does not mean all columns and all copies share that retention period.** Sound design often requires splitting data by purpose right at the schema or data pipeline level.
 
-## 6. Phân biệt “thời hạn”, “mốc tính” và “sự kiện kết thúc”
+## 6. Distinguishing “Duration”, “Clock Start”, and “End Event”
 
-Một quy tắc như “giữ 24 tháng” chưa đủ để thực thi. Hai mươi bốn tháng **tính từ lúc nào**? Từ khi thu, khi hoàn thành khóa, đóng ticket, hết hợp đồng hay đóng tài khoản?
+A rule like “keep 24 months” is unactionable. Twenty-four months **from when**? From collection, course completion, ticket closure, contract end, or account closure?
 
-### Các thành phần
+### Components
 
-| Thành phần | Ý nghĩa | Ví dụ giả lập |
+| Component | Meaning | Simulated Example |
 | --- | --- | --- |
-| retention purpose | Vì sao giữ? | Xử lý ticket |
-| trigger start | Sự kiện bắt đầu đếm | Ticket được đóng và xác nhận hoàn thành |
-| duration | Khoảng giữ sau mốc | Khoảng minh họa do tổ chức xác định, không phải chuẩn pháp lý |
-| event end | Sự kiện có thể kết thúc sớm hoặc yêu cầu đánh giá lại | Yêu cầu xóa/hạn chế hợp lệ, purpose kết thúc |
-| mandatory hold | Nghĩa vụ giữ phần dữ liệu cụ thể | Hồ sơ cần bảo toàn cho tranh chấp hợp lệ |
-| effective policy version | Quy tắc nào áp dụng | Retention policy phiên bản 3 |
-| action | Cần làm khi đến hạn | Xóa, giảm nhận diện, hạn chế hoặc chuyển xử lý riêng |
-| evidence | Kết quả được kiểm chứng | Job ID, dataset scope, outcome |
+| retention purpose | Why kept? | Ticket resolution |
+| trigger start | Event starting the count | Ticket closed and confirmed complete |
+| duration | Retention span after trigger | Illustrative span set by organization, not a legal standard |
+| event end | Event ending early or triggering review | Valid erasure/restriction request, purpose ended |
+| mandatory hold | Duty to keep specific data subset | Records preserved for valid dispute |
+| effective policy version | Which rule applies | Retention policy version 3 |
+| action | Action at expiry | Delete, reduce identifiability, restrict, or isolate |
+| evidence | Verifiable outcome | Job ID, dataset scope, outcome |
 
-### Ví dụ so sánh
+### Comparison Example
 
-- **Không đầy đủ:** “Ticket giữ 12 tháng.”
-- **Có khả năng vận hành hơn:** “Với ticket chỉ phục vụ giải quyết yêu cầu hỗ trợ, đếm từ lúc case được đóng; sau khoảng thời gian được Privacy/Legal và Data Owner phê duyệt, xóa nội dung nhận diện tại hệ thống hỗ trợ và downstream, trừ phần đang thuộc nghĩa vụ giữ hợp lệ; có bằng chứng xử lý.”
+- **Incomplete:** “Tickets kept 12 months.”
+- **More operational:** “For tickets serving only support resolution, count from case closure; after a period approved by Privacy/Legal and the Data Owner, delete identifiable content in the helpdesk and downstream systems, excluding subsets under valid holds; record execution evidence.”
 
-**Không lấy số minh họa 12 tháng làm một quy định pháp luật chung.** Từng tổ chức phải xác định thời hạn bằng căn cứ cụ thể và chịu trách nhiệm giải trình.
+**Never treat the illustrative 12 months as a universal legal rule.** Each organization must determine durations on concrete grounds and remain accountable.
 
-## 7. Những loại trigger thường gặp
+## 7. Common Trigger Types
 
-| Trigger | Dùng khi nào | Rủi ro nếu chọn sai |
+| Trigger | When Used | Risk If Misapplied |
 | --- | --- | --- |
-| created_at | Dữ liệu có vòng đời từ khi tạo | Không phản ánh trường hợp purpose kết thúc muộn |
-| collected_at | Lúc bắt đầu thu thập | Khác thời điểm người dùng bắt đầu dịch vụ |
-| last_activity_at | Dịch vụ tính theo hoạt động gần nhất | Hoạt động tự động có thể vô tình kéo dài vô hạn |
-| account_closed_at | Kết thúc nhu cầu tài khoản | Không tự xử lý nghĩa vụ giữ chứng từ riêng |
-| contract_terminated_at | Quan hệ hợp đồng kết thúc | Cần xác định hợp đồng/đối tượng nào |
-| course_completed_at | Hoàn thành một khóa học | Học viên có thể học nhiều khóa độc lập |
-| ticket_resolved_at | Support case kết thúc | Cần định nghĩa closed/reopened |
-| invoice_issued_at | Chứng từ phát sinh | Luật/ngành có thể quy định mốc khác |
-| campaign_ended_at | Chiến dịch kết thúc | Không cho phép chuyển sang marketing khác tự động |
-| consent_withdrawn_at | Lựa chọn liên quan kết thúc | Không tự quyết retention của nghĩa vụ khác |
-| data_subject_request_verified_at | Yêu cầu được xác minh trong phạm vi | Cần phân biệt tiếp nhận với quyết định được thực hiện |
-| hold_released_at | Hết căn cứ giữ tạm thời | Phải đánh giá lại các rule khác |
+| created_at | Data whose lifecycle starts at creation | Misses cases where purpose ends much later |
+| collected_at | Start of collection | Differs from when user starts the service |
+| last_activity_at | Services tied to latest activity | Automated activity may silently extend forever |
+| account_closed_at | End of account need | Does not automatically handle separate record duties |
+| contract_terminated_at | Contractual relationship ends | Must identify which contract/entity applies |
+| course_completed_at | Completion of a course | Learner may take multiple independent courses |
+| ticket_resolved_at | Support case concludes | Must define closed vs. reopened |
+| invoice_issued_at | Document generated | Law/sector may prescribe a different milestone |
+| campaign_ended_at | Campaign ends | Does not authorize shifting to other marketing |
+| consent_withdrawn_at | Related choice ends | Does not determine retention of other duties |
+| data_subject_request_verified_at | Request verified in scope | Distinguish receipt from completed decision |
+| hold_released_at | Temporary hold basis ends | Must re-evaluate all other rules |
 
-### Cảnh giác với last_activity
+### Beware of `last_activity`
 
-Nếu một hệ thống tự gửi email hoặc bot truy cập định kỳ và cập nhật last_activity, dữ liệu có thể **không bao giờ hết hạn** dù chủ thể không còn dùng dịch vụ. Cần định nghĩa “hoạt động có ý nghĩa cho mục đích” và event nào **không** gia hạn retention.
+If a system sends automated emails or bots access records periodically and update `last_activity`, data may **never expire** even after the subject stops using the service. Define “meaningful activity for the purpose” and specify which events **do not** extend retention.
 
-### Một hồ sơ có nhiều trigger
+### One Profile May Have Multiple Triggers
 
-Học viên đóng tài khoản nhưng một chứng chỉ và giao dịch vẫn có thể có mục đích/điều kiện giữ khác. Không áp một trigger account_deleted cho mọi bảng nếu điều đó làm mất thông tin phải giữ, cũng không giữ toàn bộ hồ sơ chỉ vì một chứng từ còn cần.
+A learner closes an account, yet a certificate and transaction may still carry distinct purposes/conditions. Do not apply one `account_deleted` trigger to every table if that destroys obligated records, nor keep the entire profile just because one document remains needed.
 
-## 8. Thời hạn xác định bằng mốc cố định, sự kiện hay kết hợp?
+## 8. Is Duration Defined by Fixed Time, Events, or Both?
 
-### 8.1. Mốc thời gian cố định
+### 8.1. Fixed Time Windows
 
-Khi luật, hợp đồng hoặc mục đích có thời hạn tính được, dùng ngày hoặc khoảng thời gian có trigger rõ. Tính toán cần nhất quán time zone, lịch, năm nhuận và quy tắc chốt ngày.
+When law, contract, or purpose has a computable span, use dates or durations with clear triggers. Calculations must handle timezones, calendars, leap years, and cutoff rules consistently.
 
-### 8.2. Dựa trên sự kiện
+### 8.2. Event-Based
 
-“Trong thời gian tài khoản còn hoạt động và cần cho chức năng” là một loại điều kiện, nhưng phải có **cách nhận biết tài khoản đã không còn hoạt động và điều gì xảy ra khi kết thúc**. Một mô tả chỉ nói “khi không còn cần” mà không có tín hiệu kỹ thuật sẽ khó kiểm chứng.
+“While the account remains active and needed for the feature” is a valid condition type, yet requires **a way to detect when the account is inactive and what happens at termination**. A description stating “until no longer needed” without technical signals is unverifiable.
 
-### 8.3. Kết hợp
+### 8.3. Hybrid
 
-Ví dụ “đến khi case kết thúc, sau đó giữ trong khoảng được phê duyệt” hoặc “đến khi hợp đồng chấm dứt, rồi xử lý phần cần lưu theo nghĩa vụ riêng”. Cần quy tắc rõ cho **reopen**, **tạm ngừng**, **mục đích mới** và **đổi điều kiện xử lý**.
+For example, “until the case closes, then retain for an approved window” or “until contract termination, then handle obligated subsets separately”. Clear rules are needed for **reopening**, **suspension**, **new purposes**, and **changing processing conditions**.
 
-### 8.4. Khoảng thời gian không phải lý do duy nhất
+### 8.4. Technical Window Is Not a Justification
 
-Thời hạn nên được biện minh bởi nhu cầu xử lý và ràng buộc áp dụng. Việc một nền tảng hỗ trợ lifecycle tự xóa sau 90 ngày **không có nghĩa 90 ngày là đúng cho mọi mục đích**, và việc khó xóa sớm không làm thời gian giữ dài thêm hợp lệ.
+Durations must be justified by processing needs and applicable constraints. That a platform supports 90-day lifecycle auto-deletion **does not make 90 days right for every purpose**, nor does difficulty deleting early make longer retention lawful.
 
-## 9. Tại sao “một dữ liệu, một thời hạn” thường sai?
+## 9. Why “One Datum, One Retention Period” Usually Fails
 
-Giả sử email của học viên đang phục vụ đăng nhập, gửi chứng chỉ và nhận tin tiếp thị. Nếu consent marketing bị rút hoặc account được đóng:
+Suppose a learner's email serves login, certificate delivery, and marketing. If marketing consent is withdrawn or the account closes:
 
-| Mục đích | Trạng thái có thể xảy ra | Hướng xử lý |
+| Purpose | Possible State | Handling Approach |
 | --- | --- | --- |
-| Đăng nhập | Tài khoản vẫn hoạt động | Giữ contact cần thiết trong scope tài khoản |
-| Tiếp thị | Không còn điều kiện cho xử lý mới | Dừng use/share cho mục đích đó, xử lý audience và bản sao liên quan |
-| Chứng chỉ | Có nhu cầu/điều kiện riêng đã được đánh giá | Chỉ giữ phần cần cho việc xác minh chứng chỉ |
-| Giao dịch | Có nghĩa vụ giữ chứng từ hợp lệ | Giữ bản ghi giao dịch cần thiết, giới hạn truy cập/mục đích |
+| Login | Account remains active | Keep needed contact within account scope |
+| Marketing | No basis for new processing | Stop use/sharing for that purpose; clean audiences and related copies |
+| Certificates | Assessed distinct need/condition | Keep only what certificate verification requires |
+| Transactions | Valid record-keeping obligation | Keep needed transaction record; restrict access/purpose |
 
-**Sai lầm A:** Xóa toàn bộ email ngay khi rút đồng ý marketing, làm hỏng đăng nhập dù mục đích độc lập còn hợp lệ.
+**Mistake A:** Deleting the entire email upon marketing opt-out, breaking login even though an independent purpose remains valid.
 
-**Sai lầm B:** Vì email còn cần cho đăng nhập, giữ mọi bản sao email đã gửi sang các công cụ marketing vô thời hạn.
+**Mistake B:** Keeping all email copies sent to marketing tools indefinitely just because login still needs the email.
 
-### Phương pháp
+### Method
 
-Mỗi **purpose–data scope** phải có trạng thái và quy tắc riêng. Một bản ghi vật lý có thể tồn tại do một mục đích khác, nhưng **không được tiếp tục dùng cho mục đích đã kết thúc**. Có thể cần tách storage hoặc ngăn truy cập/luồng dữ liệu để bảo đảm giới hạn mục đích thực chất.
+Each **purpose–data scope** needs its own state and rule. A physical record may persist for another purpose, yet **must not continue being used for an ended purpose**. Architectural separation or access/pipeline blocks may be required to enforce substantive purpose limitation.
 
-## 10. Ma trận mục đích–dữ liệu–thời hạn
+## 10. Purpose–Data–Retention Matrix
 
-### Bảng minh họa không có thời hạn pháp lý cố định
+### Illustrative Table Without Fixed Statutory Periods
 
-| Dataset | Purpose | Trigger | Điều kiện kết thúc | Hành động |
+| Dataset | Purpose | Trigger | End Condition | Action |
 | --- | --- | --- | --- | --- |
-| account_profile | P-ACCOUNT | Tạo tài khoản | Tài khoản đóng và hoàn tất quy trình theo scope | Xóa trường chỉ cần cho account |
-| progress_events_raw | P-LEARN | Mỗi event | Hết nhu cầu chi tiết cho hỗ trợ chức năng | Xóa raw hoặc thay bằng trạng thái/tổng hợp phù hợp |
-| certificate_register | P-CERTIFICATE | Cấp chứng chỉ | Kết thúc mục đích/điều kiện giữ chứng chỉ | Xử lý theo rule riêng |
-| support_ticket | P-SUPPORT | Ticket đóng | Kết thúc khoảng review/support được duyệt | Xóa nội dung và attachment cần thiết |
-| marketing_audience | P-MARKETING | Đưa vào audience | Rút điều kiện/campaign kết thúc/rule khác | Dừng chia sẻ, xóa/hạn chế audience |
-| security_event | P-SECURITY | Event phát sinh | Qua thời gian cần điều tra theo policy | Xóa/giảm nhận diện log |
-| transaction_record | P-TRANSACTION | Sự kiện chứng từ thích hợp | Kết thúc nghĩa vụ giữ hợp lệ | Xóa theo workflow chứng từ |
-| analytics_aggregate | P-ANALYTICS | Tạo aggregate | Đánh giá mục đích, mức nhận diện và chất lượng | Giữ/xóa theo classification thật |
+| account_profile | P-ACCOUNT | Account created | Account closed and scoped workflow complete | Delete fields needed only for account |
+| progress_events_raw | P-LEARN | Each event | Detailed history no longer needed for feature | Delete raw or replace with appropriate state/aggregate |
+| certificate_register | P-CERTIFICATE | Certificate issued | Certificate retention purpose/condition ends | Process under separate rule |
+| support_ticket | P-SUPPORT | Ticket closed | Approved review/support window ends | Delete needed content and attachments |
+| marketing_audience | P-MARKETING | Added to audience | Condition withdrawn / campaign ended / other rule | Stop sharing, delete/restrict audience |
+| security_event | P-SECURITY | Event occurred | Past policy-approved investigation window | Delete / reduce log identifiability |
+| transaction_record | P-TRANSACTION | Appropriate record event | Valid retention duty ends | Delete via records workflow |
+| analytics_aggregate | P-ANALYTICS | Aggregate created | Assess purpose, identifiability, and quality | Keep/delete per real classification |
 
-**Không copy bảng này thành retention schedule production.** Các trigger, điều kiện và duration phải được chốt theo luật, mục đích, loại hệ thống và thẩm quyền. Bảng thể hiện **phương pháp thiết kế**.
+**Do not copy this table into production as a retention schedule.** Triggers, conditions, and durations must be finalized based on law, purpose, system type, and authority. The table shows **design methodology**.
 
-### Điều kiện hoàn thành của một dòng
+### Completion Criteria for a Row
 
-Một dòng “retention approved” cần ghi được: **owner, policy version, trigger, nguồn thời gian có thẩm quyền, duration/termination criteria, action, location, exceptions, deadline xử lý, tests và evidence**.
+A “retention approved” row should specify: **owner, policy version, trigger, authoritative time source, duration/termination criteria, action, location, exceptions, processing deadline, tests, and evidence**.
 
-## 11. Nhiều mục đích đồng thời: không chọn số lớn nhất một cách mù quáng
+## 11. Multiple Concurrent Purposes: Never Blindly Pick the Largest Number
 
-Khi một bản ghi được phục vụ cho nhiều mục đích, một hướng kỹ thuật thường gặp là tính thời điểm đủ điều kiện xóa dựa trên **tất cả những căn cứ giữ đang hiệu lực**. Tuy nhiên, câu “lấy thời hạn dài nhất” chỉ đúng khi từng quyền giữ là hợp lệ và từng trường/hoạt động được giới hạn. Nó có thể gây lưu thừa nếu **giữ mọi dữ liệu của cả bản ghi vì một mục đích chỉ cần một trường**.
+When a record serves multiple purposes, a common technical approach computes deletion eligibility across **all active retention bases**. However, “take the longest duration” holds only if each retention right is valid and each field/operation is restricted. It causes over-retention when **all fields of a record are kept because one purpose needs one field**.
 
-### 11.1. Xem từng quyền giữ riêng
+### 11.1. Inspect Each Retention Right Individually
 
-| Trường | P-ACCOUNT | P-TRANSACTION | P-MARKETING | Quyết định cần đánh giá |
+| Field | P-ACCOUNT | P-TRANSACTION | P-MARKETING | Decision to Evaluate |
 | --- | --- | --- | --- | --- |
-| email | Có thể cần | Có thể cần một reference liên hệ khác | Có thể cần khi đủ điều kiện | Trường và bản sao nào cần cho từng purpose? |
-| password_hash | Cần cho xác thực account | Không cần | Không cần | Không giữ vì nghĩa vụ chứng từ |
-| payment_reference | Không cần toàn bộ | Có thể cần theo nghĩa vụ | Không cần | Phân tách khỏi hồ sơ account |
-| preferences | Có thể cần cho chức năng hiện hành | Không cần | Chỉ khi đủ điều kiện | Không giữ bản marketing chỉ vì chứng từ |
-| support_ticket_text | Không cần cho hầu hết đăng nhập | Tùy case, không mặc định | Không cần | Cần rule/support case riêng |
+| email | May be needed | Another contact reference may be needed | Only when eligible | Which fields and copies are needed per purpose? |
+| password_hash | Needed for account auth | Not needed | Not needed | Do not keep for record-keeping duty |
+| payment_reference | Full details not needed | May be needed by obligation | Not needed | Segregate from account profile |
+| preferences | Needed for active features | Not needed | Only when eligible | Do not keep marketing data due to invoices |
+| support_ticket_text | Not needed for most logins | Case-dependent, never default | Not needed | Requires separate support case rule |
 
-### 11.2. Phân biệt giữ vật lý và quyền sử dụng
+### 11.2. Separate Physical Retention from Permission to Use
 
-Một giá trị email vẫn nằm trong chứng từ đang được giữ hợp lệ **không đồng nghĩa** hệ thống tiếp thị có quyền truy cập giá trị đó. Phải giới hạn theo purpose ở API, warehouse, export và vendor. Nếu cấu trúc chung khiến không thể chặn use khác, cần phân tách kiến trúc hoặc biện pháp tương đương.
+An email residing in a validly retained invoice **does not mean** marketing systems may access it. Enforce per-purpose limits across APIs, warehouses, exports, and vendors. If a shared schema makes blocking secondary use impossible, split the architecture or apply equivalent controls.
 
-### 11.3. Không tự tạo purpose để kéo dài
+### 11.3. Do Not Invent Purposes to Extend Retention
 
-Một đội không được gắn nhãn “security”, “research” hoặc “future AI” sau khi retention gốc sắp hết mà không có nhu cầu, điều kiện, đánh giá và phạm vi mới. Mục đích mới có thể phải được xem là **hoạt động xử lý khác**, không phải gia hạn tự động.
+A team must not slap “security”, “research”, or “future AI” onto expiring data without new need, conditions, assessments, and scoping. A new purpose may constitute **a separate processing activity**, not an automatic extension.
 
-### 11.4. Khi một rule hết hạn
+### 11.4. When One Rule Expires
 
-Hệ thống nên chấm dứt quyền xử lý cho purpose đó ngay khi điều kiện kết thúc theo policy; sau đó xác định liệu những trường/bản sao nào còn cần cho purpose hợp lệ khác. Không áp “hard delete toàn row” hoặc “giữ tất cả” như hành vi không cần kiểm tra.
+The system should terminate processing permissions for that purpose as soon as its policy conditions end, then evaluate which fields/copies remain needed for other valid purposes. Never apply “hard delete whole row” or “keep everything” unchecked.
 
-## 12. Mục đích đã hoàn thành và nhu cầu lưu tiếp: kiểm tra tính cần thiết
+## 12. Completed Purpose vs. Ongoing Need: Necessity Check
 
-Một khóa học đã hoàn tất không có nghĩa mọi dữ liệu liên quan đều có cùng trạng thái. Có thể vẫn cần chứng chỉ hoặc giải quyết yêu cầu hỗ trợ, nhưng những event click chi tiết đã phục vụ việc hiển thị tiến độ có thể không còn cần như trước.
+A finished course does not put all related data in the same state. Certificates or support follow-ups may remain needed, whereas granular clickstream events that powered progress indicators may no longer be needed as before.
 
-### Năm câu hỏi phản biện
+### Five Critical Questions
 
-1. Quyết định/nghiệp vụ nào còn thực sự sử dụng bản ghi này?
-2. Có thể đạt mục tiêu bằng **trạng thái cuối**, **aggregate**, **reference** hoặc **mẫu giả** thay vì raw events không?
-3. Những trường nào phải giữ và trường nào có thể xóa ngay?
-4. Sự kiện nào chứng minh mục đích đã kết thúc? Ai có quyền xác nhận?
-5. Nếu người dùng đóng tài khoản, có nhu cầu hợp lệ nào khác và cách ngăn dùng dữ liệu cho mục đích cũ?
+1. Which specific decision or operation still genuinely uses this record?
+2. Can the goal be met with **final state**, **aggregates**, **references**, or **synthetic samples** instead of raw events?
+3. Which fields must remain and which can be deleted immediately?
+4. Which event proves the purpose ended, and who is authorized to confirm?
+5. If the user closes their account, what valid residual needs exist and how is reuse for old purposes blocked?
 
-### Quy tắc “không biết thì giữ” không phải thiết kế tốt
+### “When Unsure, Keep It” Is Poor Design
 
-Nếu hệ thống không có trigger hoặc owner, cần **điều tra và khắc phục khoảng trống**. Trạng thái UNKNOWN không nên bị biến thành giữ vô thời hạn. Cũng không nên xóa mù quáng khi chưa kiểm tra nghĩa vụ hợp lệ hoặc litigation hold. Một workflow **REVIEW_REQUIRED** có người chịu trách nhiệm là cần thiết.
+If a system lacks a trigger or owner, **investigate and remediate the gap**. `UNKNOWN` must not become indefinite retention. Nor should one delete blindly without checking valid obligations or litigation holds. An accountable **`REVIEW_REQUIRED`** workflow is essential.
 
-## 13. Rút đồng ý, phản đối và yêu cầu xóa không phải cùng một sự kiện
+## 13. Consent Withdrawal, Objection, and Erasure Are Not the Same Event
 
-### 13.1. Rút đồng ý
+### 13.1. Consent Withdrawal
 
-Khi một hoạt động đang dựa trên đồng ý và người đó rút đồng ý, tổ chức cần ngừng **hoạt động xử lý tương ứng** theo điều kiện áp dụng. Quyết định lưu/xóa dữ liệu phải xét tiếp những mục đích và nghĩa vụ độc lập còn hợp lệ; không tự áp trạng thái rút marketing để xóa chứng từ bắt buộc.
+When an activity relies on consent and the individual withdraws it, the organization must halt **the corresponding processing activity** under applicable conditions. Retain/delete decisions for the underlying data must evaluate remaining independent purposes and duties; never use a marketing opt-out to delete mandatory tax/transaction records.
 
-### 13.2. Phản đối hoặc hạn chế xử lý
+### 13.2. Objection or Restriction of Processing
 
-Theo chế độ pháp lý, yêu cầu phản đối/hạn chế có tiêu chí khác yêu cầu xóa. Có trường hợp phải ngừng một số hoạt động trong khi vẫn giữ dữ liệu với quyền truy cập hẹp hơn. **Có dữ liệu trong storage** không đồng nghĩa được phép tiếp tục sử dụng hoặc xuất nó.
+Depending on the legal regime, objection and restriction requests follow different criteria from erasure. Some cases require halting specific operations while retaining data under narrower access. **Data sitting in storage** does not permit continued use or export.
 
-### 13.3. Yêu cầu xóa
+### 13.3. Erasure Requests
 
-Một yêu cầu xóa cần:
+An erasure workflow requires:
 
-1. Tiếp nhận và ghi nhận đúng thời điểm.
-2. Xác minh chủ thể/người đại diện theo cách ít dữ liệu nhất phù hợp.
-3. Phân định dataset, chủ thể và những người thứ ba liên quan.
-4. Xác định nghĩa vụ giữ hoặc ngoại lệ hợp lệ theo luật áp dụng.
-5. Chặn những hoạt động xử lý không còn được phép.
-6. Thực hiện xóa/hạn chế/anonymization phù hợp ở từng nơi.
-7. Xử lý bản sao, vendor và sự kiện chờ; đối chiếu bằng chứng.
-8. Phản hồi đúng phạm vi và trạng thái thực tế.
+1. Timely intake and logging.
+2. Proportionate identity/authority verification using minimal data.
+3. Scoping datasets, subjects, and third parties involved.
+4. Identifying statutory retention duties or valid exceptions under applicable law.
+5. Blocking processing operations no longer permitted.
+6. Executing appropriate deletion, restriction, or anonymization per location.
+7. Handling copies, vendors, and pending events; reconciling evidence.
+8. Responding accurately with actual scope and status.
 
-### 13.4. Tránh hai cực đoan
+### 13.4. Avoid Two Extremes
 
-| Sai lầm | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| “Có yêu cầu xóa thì xóa mọi thứ ngay lập tức” | Có thể phá hủy thông tin đang phải giữ hợp lệ hoặc ảnh hưởng quyền người khác |
-| “Có một chứng từ cần giữ nên không xóa gì cả” | Giữ thừa logs, marketing audience, hồ sơ không còn mục đích |
+| “On erasure request, delete everything immediately” | Destroys validly obligated info or harms third-party rights |
+| “One invoice needs retention so delete nothing” | Over-retains logs, marketing audiences, and purposeless profiles |
 
-**Đúng hơn:** Tách **lý do giữ theo từng purpose–dataset–field**, đánh giá ngoại lệ thật và thực thi phần có thể xóa.
+**Better:** Separate **retention justifications by purpose–dataset–field**, evaluate genuine exceptions, and dispose of whatever can be deleted.
 
-## 14. Nghĩa vụ pháp lý, tranh chấp và *legal hold*
+## 14. Legal Obligations, Disputes, and *Legal Holds*
 
-Một số dữ liệu có thể cần giữ vì nghĩa vụ pháp luật, tranh chấp, yêu cầu của cơ quan có thẩm quyền hoặc các điều kiện khác. **Legal hold** là cơ chế bảo toàn dữ liệu trong phạm vi xác định khi có lý do hợp lệ, không phải nhãn dùng tùy tiện để giữ toàn bộ database.
+Some data may require retention due to statutory obligations, disputes, authority orders, or other grounds. A **legal hold** preserves data within a defined scope on valid grounds—not an arbitrary tag to freeze an entire database.
 
-### Một hold cần gì?
+### What Does a Hold Need?
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| hold_id | Định danh có thể truy vết |
-| legal_basis_or_reason | Lý do và phạm vi đã được bộ phận có thẩm quyền xác nhận |
-| custodian/owner | Ai chịu trách nhiệm quyết định và review |
-| scope | Dataset, subject, case, date range, data categories |
-| effective_at | Thời điểm bắt đầu hiệu lực |
-| release_condition | Khi nào được review để kết thúc |
-| permitted_use | Ai được dùng, cho hoạt động gì trong lúc giữ |
-| access_controls | Bảo vệ dữ liệu được giữ tách khỏi vận hành thông thường |
-| audit | Quyết định, truy cập, review, release và xử lý sau release |
+| hold_id | Traceable identifier |
+| legal_basis_or_reason | Reason and scope confirmed by authorized team |
+| custodian/owner | Accountable decision and review owner |
+| scope | Datasets, subjects, cases, date ranges, data categories |
+| effective_at | Effective start timestamp |
+| release_condition | When review for termination occurs |
+| permitted_use | Who may use it, and for which activities while held |
+| access_controls | Isolates held data from ordinary operations |
+| audit | Decisions, accesses, reviews, release, and post-release disposition |
 
-### Hold không đồng nghĩa được phép dùng tiếp
+### Holds Do Not Authorize Continued Secondary Use
 
-Một ticket thuộc hold để giải quyết tranh chấp không trở thành dữ liệu được phép dùng cho quảng cáo, AI training hay phân tích sản phẩm. **Giữ để bảo toàn** và **xử lý cho mục đích thứ cấp** là hai câu hỏi riêng.
+A ticket held for dispute resolution does not become usable for advertising, AI training, or product analytics. **Preservation** and **secondary processing** are two separate questions.
 
-### Khi hold kết thúc
+### When a Hold Ends
 
-Việc release hold phải kích hoạt đánh giá lại **những rule khác còn hiệu lực**. Nếu không còn purpose/obligation hợp lệ, bản ghi phải vào luồng xóa phù hợp. Không cho hold đã đóng tiếp tục đóng vai trò như cờ “giữ mãi”.
+Releasing a hold must trigger re-evaluation of **all remaining active rules**. If no valid purpose or obligation remains, the record enters the appropriate deletion flow. Never let a closed hold continue acting as a “keep forever” flag.
 
-### Cảnh giác với giữ quá rộng
+### Guard Against Overbroad Holds
 
-Một hold nên có cơ chế review, giới hạn, quyền truy cập và tài liệu hóa. Không để nhân viên tự tạo hold để né yêu cầu xóa hoặc tránh thiết kế deletion pipeline.
+Holds need review mechanisms, limits, access controls, and documentation. Never let staff toggle holds to dodge erasure requests or avoid building deletion pipelines.
 
-## 15. Tách **retention period** khỏi **deletion execution**
+## 15. Separate **Retention Period** from **Deletion Execution**
 
-Thời điểm hết hạn pháp lý/chính sách và thời điểm xóa trên hệ thống có thể khác nhau vì job xử lý, transaction, recovery và các ràng buộc. Cần mô tả rõ, không để “job chạy hàng tháng” tự trở thành lý do giữ lâu hơn.
+Policy/legal expiry and system deletion timestamps may differ due to batch jobs, transactions, recovery windows, and constraints. Make this explicit so “monthly batch runs” never silently become a license to retain longer.
 
-### Ví dụ trạng thái
+### Example States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| IN_USE | Còn nhu cầu trong phạm vi purpose |
-| RETENTION_WINDOW | Hoạt động chính kết thúc nhưng có thời gian/điều kiện giữ đã được duyệt |
-| DUE_FOR_REVIEW | Có mâu thuẫn/điều kiện chưa xác minh; cần owner |
-| DUE_FOR_DELETION | Đủ điều kiện đưa vào workflow xóa |
-| DELETION_QUEUED | Đã lập tác vụ, chưa thực thi |
-| DELETE_PARTIAL | Một số nơi xử lý xong, số khác lỗi |
-| DELETED_VERIFIED | Đã đối chiếu theo phạm vi được giám sát |
-| RESTRICTED_OR_HELD | Giữ theo điều kiện cụ thể, không dùng ngoài scope |
+| IN_USE | Needed within purpose scope |
+| RETENTION_WINDOW | Primary activity ended, approved retention window/condition applies |
+| DUE_FOR_REVIEW | Conflict or unverified condition; needs owner |
+| DUE_FOR_DELETION | Eligible to enter deletion workflow |
+| DELETION_QUEUED | Task created, not yet executed |
+| DELETE_PARTIAL | Some destinations succeeded, others failed |
+| DELETED_VERIFIED | Reconciled across monitored scope |
+| RESTRICTED_OR_HELD | Retained under specific conditions, blocked outside scope |
 
-**Không đánh đồng** “đã vào queue xóa” với “đã xóa”. Cũng không cho phép record hết hạn tiếp tục bị xuất ra bên thứ ba trong lúc job xóa chờ xử lý.
+**Never equate** “queued for deletion” with “deleted”. Nor allow expired records to continue exporting to third parties while waiting in a deletion queue.
 
-### SLA thực thi
+### Execution SLA
 
-Tổ chức phải định nghĩa độ trễ xử lý và cơ chế bảo vệ trong thời gian chuyển trạng thái; nghĩa vụ pháp lý hoặc thời hạn xử lý quyền có thể yêu cầu khác nhau. Một SLA nội bộ không được dùng để thay thế hạn pháp luật.
+Organizations must define processing latency limits and protective controls during state transitions; statutory duties or rights deadlines may impose stricter requirements. Internal SLAs cannot override statutory deadlines.
 
-## 16. Retention schedule: chính sách được chuẩn hóa thành dữ liệu
+## 16. Retention Schedule: Policy Standardized as Data
 
-Một retention schedule tốt cho phép các hệ thống tra cứu rule và để auditor hiểu vì sao một loại dữ liệu còn tồn tại.
+A solid retention schedule lets systems look up rules and lets auditors understand why any data category still exists.
 
-### Các trường đề xuất
+### Recommended Fields
 
-| Trường | Mục tiêu |
+| Field | Objective |
 | --- | --- |
-| rule_id và policy_version | Tính truy vết/hiệu lực |
-| purpose_id / activity_id | Liên kết hoạt động xử lý |
-| dataset_ref và field_scope | Những dữ liệu thực sự chịu rule |
-| subject_group | Đối tượng dữ liệu, kể cả người thứ ba |
-| legal_or_business_justification | Lý do đã được review |
-| trigger_type | Collected, completed, closed, terminated, event khác |
-| trigger_source | Hệ thống/nguồn mốc đáng tin |
-| period_or_end_condition | Thời hạn/điều kiện cụ thể được phê duyệt |
-| exceptions/hold_refs | Quy tắc giữ riêng và người quyết định |
+| rule_id and policy_version | Traceability and effective version |
+| purpose_id / activity_id | Links to processing activity |
+| dataset_ref and field_scope | Exact data governed by the rule |
+| subject_group | Data subjects, including third parties |
+| legal_or_business_justification | Reviewed rationale |
+| trigger_type | Collected, completed, closed, terminated, other event |
+| trigger_source | Trusted milestone system/source |
+| period_or_end_condition | Approved specific period or condition |
+| exceptions/hold_refs | Specific preservation rules and decision makers |
 | end_action | Delete, restrict, transform/anonymize, archive |
-| downstream_locations | Search, data lake, vendor, backup, logs |
-| owner/approver | Trách nhiệm của quyết định |
-| implementation_ref | Job/service thực thi |
-| evidence_ref | Test, audit, deletion verification |
-| reassessment_trigger | Schema, luật, purpose, vendor, hợp đồng đổi |
+| downstream_locations | Search, data lake, vendor, backups, logs |
+| owner/approver | Decision accountability |
+| implementation_ref | Executing job/service |
+| evidence_ref | Tests, audits, deletion verification |
+| reassessment_trigger | Schema, law, purpose, vendor, or contract change |
 
-### Retention inventory khác data inventory
+### Retention Inventory Differs from Data Inventory
 
-**Data inventory** biết dữ liệu nằm ở đâu và liên quan ai. **Retention inventory/schedule** biết vì sao được giữ, rule nào áp dụng, khi nào hết và hệ thống phải làm gì. Hai tài liệu cần liên kết theo ID, không làm hai bảng độc lập rồi mỗi bảng có owner khác và nội dung mâu thuẫn.
+The **data inventory** tracks where data lives and whom it concerns. The **retention inventory/schedule** tracks why it is kept, which rule applies, when it ends, and what systems must do. Link both by ID instead of maintaining two conflicting spreadsheets with separate owners.
 
-### Trường không rõ phải được đánh dấu
+### Unknown Fields Must Be Flagged
 
-Unknown trigger, unknown subprocessor hoặc unknown obligation là vấn đề **cần khắc phục**, không thể thay bằng một thời hạn cực dài để hệ thống “an toàn khỏi xóa nhầm”.
+Unknown triggers, unknown subprocessors, or unknown obligations are **defects to remediate**, never problems masked by an ultra-long retention period to feel “safe from accidental deletion”.
 
-## 17. Gắn quy tắc với data lineage và bản sao
+## 17. Binding Rules to Data Lineage and Copies
 
-Một trường email xuất hiện trong:
+An email field may appear in:
 
 ~~~mermaid
 flowchart LR
@@ -393,217 +393,217 @@ flowchart LR
     B --> I["Support tool"]
 ~~~
 
-### Vì sao data lineage quan trọng?
+### Why Data Lineage Matters
 
-- Dữ liệu raw ở primary DB có thể hết hạn nhưng data warehouse vẫn còn full events.
-- Queue/DLQ có bản tin cũ và có thể được replay sau khi người dùng đã rút lựa chọn.
-- Search index hoặc cache có thể phục vụ query ngay cả khi DB chính đã xóa.
-- Vendor có bản sao và subprocessor không tự biết trạng thái mới từ source.
-- Feature hoặc model được tạo từ dữ liệu cá nhân có thể còn liên kết/ghi nhớ thông tin nguồn.
-- Backup/restore có thể tái sinh record và policy trạng thái cũ.
+- Raw data in primary DB may expire while the data warehouse retains full events.
+- Queues/DLQs hold old messages that may replay after a user withdraws consent.
+- Search indexes or caches may serve queries after primary DB deletion.
+- Vendors hold copies and subprocessors do not automatically see source state changes.
+- Features or models built from personal data may retain links or memorize source details.
+- Backup/restore may resurrect stale records and policy states.
 
-### Phải có hành động cho từng nơi
+### Every Location Needs an Action
 
-Một rule không hoàn chỉnh nếu chỉ ghi “DELETE FROM users”. Cần biết **đường dữ liệu và các thành phần chịu retention**, bao gồm những nơi không do cùng một team vận hành. Mỗi nơi có thể áp dụng cách xử lý khác nhau theo mục đích, khả năng kỹ thuật và nghĩa vụ.
+A rule reading only “DELETE FROM users” is incomplete. Identify **data paths and retention-bound components**, including those run by other teams. Each store may apply different mechanics matching its purpose, technical capabilities, and duties.
 
-### Lineage có thể bất toàn
+### Lineage May Be Incomplete
 
-Đừng tuyên bố đã xóa mọi nơi nếu inventory chưa bao phủ notebook, screenshot, file export hoặc nhà cung cấp. Ghi **PARTIAL/UNVERIFIED**, điều tra và phân người phụ trách.
+Do not claim data is deleted everywhere if the inventory omits notebooks, screenshots, exports, or vendors. Mark **`PARTIAL/UNVERIFIED`**, investigate, and assign an owner.
 
-## 18. Dữ liệu dẫn xuất, tổng hợp và pseudonymization
+## 18. Derived Data, Aggregates, and Pseudonymization
 
-### 18.1. Dữ liệu dẫn xuất
+### 18.1. Derived Data
 
-Từ lịch sử click của học viên, hệ thống tính “nguy cơ bỏ học” hoặc hồ sơ sở thích. Mặc dù không còn tên, score vẫn có thể gắn với user_ref hoặc tài khoản và vẫn thuộc phạm vi bảo vệ dữ liệu cá nhân.
+From a learner's click history, the system computes a “dropout risk” score or interest profile. Even without a name, scores linked to `user_ref` or an account remain within personal data protection scope.
 
-### 18.2. Aggregate
+### 18.2. Aggregates
 
-Một bảng “80% học viên hoàn thành” có thể không liên kết người cụ thể, nhưng nhóm rất nhỏ hoặc các tổ hợp lọc có thể suy ngược cá nhân. Việc giữ lâu hơn cho thống kê chỉ nên diễn ra sau đánh giá **mức nhận diện và điều kiện xử lý**.
+A table showing “80% learner completion” may not link to a specific person, yet tiny cohorts or overlapping filter combinations can re-identify individuals. Longer statistical retention should follow an assessment of **identifiability and processing conditions**.
 
-### 18.3. Synthetic
+### 18.3. Synthetic Data
 
-Fixture nhân tạo độc lập với người thật giúp giảm nhu cầu giữ production dataset trong dev/QA. Một synthetic generator đã học trên dữ liệu thật vẫn cần đánh giá khả năng ghi nhớ/tái tạo và mục đích sử dụng nguồn thật.
+Artificial fixtures independent of real individuals reduce the need for production datasets in dev/QA. A synthetic generator trained on real data still requires assessing memorization/reconstruction risk and source usage grounds.
 
-### 18.4. Hash hoặc token
+### 18.4. Hashes or Tokens
 
-Stable hashed ID và tokenization có thể vẫn cho phép liên kết dữ liệu theo người. Nếu còn mapping key hoặc nguồn đối chiếu, không mặc nhiên coi chúng là dữ liệu đã ẩn danh; retention theo mục đích liên quan vẫn phải được xem xét.
+Stable hashed IDs and tokenization can still link data per person. If mapping keys or lookup sources exist, do not assume data is anonymous; retention for the relevant purpose still applies.
 
-### 18.5. Khi chuyển từ raw sang aggregate
+### 18.5. Transitioning from Raw to Aggregate
 
-Quyết định có thể là: raw events chỉ giữ khi còn cần debug/logic, tạo aggregate đủ phục vụ thống kê rồi xử lý raw; nhưng **aggregation không phải cớ kéo dài giữ raw** để “nếu sau này cần tính lại”.
+A sound decision may be: keep raw events only while needed for debugging/logic, generate aggregates sufficient for statistics, then dispose of raw records; **aggregation is never an excuse to hoard raw data** “in case we recalculate later”.
 
-## 19. Bản ghi nhiều chủ thể và quan hệ dữ liệu
+## 19. Multi-Subject Records and Data Relationships
 
-Một ticket hỗ trợ có thể chứa học viên, người giám hộ, giáo viên và người ngoài hệ thống. Một hóa đơn có bên mua và người nhận. Nếu “xóa theo account” chỉ xét chủ thể đăng nhập, có thể **bỏ sót bản ghi liên quan đến cá nhân khác**.
+A support ticket may contain data on learners, guardians, teachers, and external parties. An invoice has a buyer and a recipient. “Delete by account” checking only the logged-in user can **miss records involving other individuals**.
 
-### Câu hỏi cho mọi activity
+### Questions for Every Activity
 
-1. Những người nào xuất hiện trong record, text, attachment và metadata?
-2. Chủ thể nào có quyền đối với phần dữ liệu nào?
-3. Một yêu cầu xóa/hạn chế từ người A ảnh hưởng tới thông tin của B ra sao?
-4. Có cần giữ một phần vì quyền hoặc nghĩa vụ đối với bên khác không?
-5. Retention rule có làm lộ B khi export trả cho A không?
+1. Which individuals appear in records, free text, attachments, and metadata?
+2. Which subject holds rights over which data subset?
+3. How does an erasure/restriction request from A affect B's data?
+4. Must a subset remain due to another party's rights or obligations?
+5. Could retention/export rules leak B when fulfilling A's request?
 
-**Không thực hiện xóa toàn row khi có khả năng gây mất thông tin của người khác cần giữ hợp lệ**, cũng không giữ toàn bộ record chỉ vì một trường liên quan người khác. Thiết kế field/record-level scope và workflow review khi có xung đột.
+**Never delete an entire row if it destroys another person's legitimately obligated data**, nor retain the whole record just because one field involves someone else. Design field/record-level scoping and conflict-review workflows.
 
-## 20. Khi mục đích chuyển từ vận hành sang phân tích hoặc AI
+## 20. When Purpose Shifts from Operations to Analytics or AI
 
-Một dataset thu để vận hành học tập có thể được Product đề nghị dùng để phân tích, nghiên cứu hoặc training model. Đây không chỉ là câu hỏi “giữ bao lâu” mà còn là **đổi hoặc bổ sung mục đích xử lý**.
+A dataset collected for learning operations may be requested by Product for analytics, research, or model training. This is not only “how long to keep” but **changing or adding a processing purpose**.
 
-### Quy trình đúng hơn
+### A Sounder Workflow
 
-| Bước | Câu hỏi |
+| Step | Question |
 | --- | --- |
-| 1. Đề xuất | Insight/model nào cần đạt và vì sao dữ liệu hiện có cần? |
-| 2. Minimization | Có thể dùng synthetic, aggregate, sample đã đánh giá hoặc feature tối thiểu không? |
-| 3. Privacy/Legal | Hoạt động thứ cấp có điều kiện phù hợp, minh bạch và quyền ra sao? |
-| 4. Data governance | Dataset/fields/purpose mới và retention mới cần không? |
-| 5. Security | Ai được truy cập, environment, vendor, API egress, logs? |
-| 6. Implementation | Có thể tách data store/truy cập và xóa raw đúng hạn không? |
-| 7. Review | AI vendor có lưu prompt, embedding, checkpoints hoặc dùng cho training riêng không? |
+| 1. Proposal | Which insight/model is sought and why is existing data needed? |
+| 2. Minimization | Can synthetic data, aggregates, assessed samples, or minimal features work? |
+| 3. Privacy/Legal | What conditions, transparency, and rights govern the secondary activity? |
+| 4. Data governance | Are new datasets/fields/purposes and new retention rules needed? |
+| 5. Security | Who gets access, and what about environments, vendors, API egress, and logs? |
+| 6. Implementation | Can stores/access be separated and raw data deleted on time? |
+| 7. Review | Do AI vendors store prompts, embeddings, checkpoints, or train their own models? |
 
-### Không áp chiến thuật “đặt tên mới là có quyền giữ mới”
+### Reject the “Rename Table to Grant New Rights” Tactic
 
-Đổi bảng progress_events thành research_events, hoặc copy data lake sang notebook rồi gắn “R&D”, **không tạo quyền lưu mới**. Mọi hoạt động cần đánh giá riêng về mục đích, điều kiện và thời hạn.
+Renaming `progress_events` to `research_events`, or copying the data lake to a notebook labeled “R&D”, **creates no new retention rights**. Every activity requires independent purpose, basis, and duration review.
 
-### Model artifact và retention
+### Model Artifacts and Retention
 
-Model có thể ghi nhớ dữ liệu nguồn hoặc có output liên kết tới cá nhân, dù không lưu raw row. Cần xem training data, feature store, embedding, checkpoint, evaluation logs, serving cache và quyền/xóa trong phạm vi áp dụng; không tự suy rằng xóa source table đồng nghĩa đã xử lý toàn bộ ảnh hưởng.
+Models may memorize training records or emit outputs linked to individuals even without storing raw rows. Examine training sets, feature stores, embeddings, checkpoints, evaluation logs, serving caches, and applicable rights/deletion rules; never assume deleting the source table resolves all downstream impacts.
 
-## 21. Backup, snapshot và khôi phục: thời hạn thường bị hiểu sai
+## 21. Backups, Snapshots, and Recovery: Commonly Misunderstood Retention
 
-Backup được tạo để phục hồi tính sẵn sàng, không phải kho lưu nghiệp vụ có thể tự giữ mọi dữ liệu vô thời hạn. Đồng thời, **xóa tức thì một bản ghi khỏi mọi bản backup bất biến** có thể có giới hạn kỹ thuật và nghĩa vụ riêng; cần cách quản trị thực tế dựa trên quy định áp dụng, thay vì hứa “xóa mọi bản sao ngay” mà không thể kiểm chứng.
+Backups exist for availability recovery, not as an operational archive that holds all data indefinitely. At the same time, **instantaneously deleting a single record from all immutable backups** faces technical limits and distinct rules; apply realistic governance under applicable law rather than making unverifiable promises to “wipe every copy immediately”.
 
-### 21.1. Ba loại dữ liệu phải phân biệt
+### 21.1. Three Categories to Distinguish
 
-| Loại | Dùng để làm gì? | Câu hỏi retention |
+| Category | Used For | Retention Question |
 | --- | --- | --- |
-| Active data | Phục vụ truy cập nghiệp vụ hiện tại | Purpose còn hiệu lực không? |
-| Backup/snapshot | Phục hồi khi hỏng hoặc sự cố | Thời hạn backup nào được biện minh, ai có thể restore? |
-| Archive hạn chế | Giữ phần dữ liệu còn nghĩa vụ trong điều kiện riêng | Ai có quyền, khi nào review/xóa? |
+| Active data | Serving ongoing business access | Is the purpose still active? |
+| Backup/snapshot | Recovering from corruption or incidents | What backup window is justified, and who may restore? |
+| Restricted archive | Holding obligated subsets under narrow terms | Who has access, and when is it reviewed/deleted? |
 
-Không dùng backup làm kho tra cứu hồ sơ người dùng cho mục đích mới. Không coi việc không dễ xóa individual records trong backup là lý do kéo dài backup mãi mãi.
+Never use backups as a lookup store for new user-profiling purposes. Never treat difficulty deleting individual backup records as justification to keep backups forever.
 
-### 21.2. Restore guard
+### 21.2. Restore Guards
 
-Một snapshot từ tháng trước có thể chứa bản ghi đã được xóa/hạn chế hợp lệ tuần này. Khi phục hồi, cần **đối chiếu trạng thái mới** trước khi cho dữ liệu cũ trở lại luồng xử lý:
+Last month's snapshot may contain records validly deleted or restricted this week. During recovery, **reconcile newer states** before letting old data re-enter processing:
 
-1. Khôi phục trong môi trường và quyền phù hợp; ngăn phát email/webhook hoặc replay dữ liệu tùy tiện.
-2. Kiểm tra những quyết định xóa, hạn chế, thay đổi purpose/consent/hold sau thời điểm snapshot.
-3. Áp dụng lại hành động cần thiết hoặc cơ chế bảo vệ tương đương.
-4. Kiểm tra dịch vụ/cache/index và queue không đưa dữ liệu đã hết hạn trở lại.
-5. Chạy negative tests và xác minh trước khi mở môi trường phục vụ hoạt động thật.
+1. Restore inside an isolated environment and privilege boundary; block arbitrary email/webhook dispatch or event replay.
+2. Check deletion, restriction, purpose/consent, and hold decisions recorded after the snapshot timestamp.
+3. Reapply required actions or equivalent protective controls.
+4. Verify services, caches, indexes, and queues do not re-introduce expired data.
+5. Run negative tests and verify before opening the environment to live traffic.
 
-### 21.3. Lưu lượng backup và thời hạn nghiệp vụ khác nhau
+### 21.3. Operational Retention vs. Backup Cycles Differ
 
-Một hệ thống có thể quyết định backup có thời gian tồn tại riêng vì tính sẵn sàng, nhưng **nghĩa vụ về xóa, hạn chế, truy cập, quyền, bảo vệ và phục hồi vẫn cần thiết kế**. Đừng lấy backup retention thay thế retention của dữ liệu active.
+A system may justify a separate backup lifespan for availability, yet **deletion, restriction, access, rights, security, and recovery duties still require design**. Do not let backup retention replace active data retention.
 
-### 21.4. Metadata audit về xóa
+### 21.4. Deletion Audit Metadata
 
-Để chứng minh xử lý, có thể cần giữ bản ghi audit tối thiểu về **dataset, rule, thời điểm, outcome**. Audit này cũng có mục đích, retention và quyền riêng. Không giữ cả payload đã xóa trong audit dưới nhãn “bằng chứng”.
+To demonstrate execution, minimal audit records may store **dataset, rule, timestamp, and outcome**. This audit itself has its own purpose, retention, and access limits. Never store deleted payloads in audit logs under the label “evidence”.
 
-## 22. Event stream, queue, DLQ và dữ liệu tồn đọng
+## 22. Event Streams, Queues, DLQs, and Backlogs
 
-Một job marketing có thể được enqueue khi đủ điều kiện rồi chờ do vendor outage. Trong thời gian chờ, người dùng rút đồng ý; nếu worker phát event cũ mà không kiểm tra, hệ thống có thể xử lý trái phạm vi. Đây vừa là lỗi **purpose limitation** vừa là lỗi **retention và lifecycle**.
+A marketing job may be enqueued while eligible and then sit waiting during a vendor outage. Meanwhile, the user withdraws consent; if a worker sends the stale event without re-checking, the system processes out of scope. This is both a **purpose limitation** failure and a **retention/lifecycle** failure.
 
-### Điểm kiểm soát
+### Control Points
 
-- Producer chỉ ghi dữ liệu cần thiết, không serialize toàn bộ hồ sơ.
-- Message mang metadata có thẩm quyền như purpose_ref, tenant_ref, policy_version và schema_version.
-- Queue và DLQ có owner, access control và retention/TTL được duyệt.
-- Worker recheck điều kiện tại điểm đọc/xuất/gửi khi cần; không dùng trạng thái cũ làm quyền vĩnh viễn.
-- Redrive kiểm tra lại event age, version, subject status và recipient.
-- Duplicate/retry không kéo dài thời hạn hoặc tạo thêm bản sao ngoài phạm vi.
-- Có runbook cho backlog hết hạn, policy service outage và DLQ bị tồn quá mức.
+- Producers emit only needed fields rather than serializing full profiles.
+- Messages carry authoritative metadata such as `purpose_ref`, `tenant_ref`, `policy_version`, and `schema_version`.
+- Queues and DLQs have owners, access controls, and approved retention/TTLs.
+- Workers re-check conditions at read/export/send time as needed; never treat stale states as permanent authorization.
+- Redrives re-verify event age, version, subject status, and recipient.
+- Duplicates/retries must not extend retention or create out-of-scope copies.
+- Maintain runbooks for expired backlogs, policy service outages, and overgrown DLQs.
 
-### Bảng quyết định
+### Decision Table
 
-| Trường hợp | Hành vi hợp lý |
+| Case | Appropriate Behavior |
 | --- | --- |
-| Message mới, scope và điều kiện còn hợp lệ | Tiếp tục theo contract |
-| Message quá hạn theo policy | Không phát; xử lý cleanup/audit |
-| Purpose đã kết thúc | Không phát dữ liệu cho purpose đó |
-| Điều kiện không xác minh được | Chặn/review hoạt động có điều kiện, không fail-open |
-| Event replay sau khi đã xóa/hạn chế | Không tái sinh xử lý sai |
-| Message có nghĩa vụ riêng còn hợp lệ | Đánh giá theo operation tương ứng, không áp consent marketing toàn cục |
+| Fresh message, valid scope and conditions | Proceed per contract |
+| Message expired per policy | Do not send; run cleanup/audit |
+| Purpose has ended | Do not emit data for that purpose |
+| Conditions cannot be verified | Block/review conditional processing; do not fail-open |
+| Event replayed after deletion/restriction | Do not resurrect improper processing |
+| Message has valid separate obligation | Evaluate per operation; do not apply global marketing consent |
 
-**Cảnh giác:** TTL của queue là chính sách kỹ thuật, không tự quyết thời hạn giữ PII ở vendor hoặc hệ thống nguồn; cùng một event có thể đã được sao chép sang nhiều nơi.
+**Caution:** Queue TTL is a technical limit, not the retention period for PII at vendors or source systems; the same event may already have been copied to multiple logs or error trackers.
 
-## 23. Log, telemetry và hồ sơ điều tra
+## 23. Logs, Telemetry, and Investigation Records
 
-Log thường được tạo “tự động” nhưng vẫn có thể chứa IP, user ID, URL có token, request body, device metadata, nội dung tìm kiếm hoặc error stack trace.
+Logs are often generated “automatically” yet can still contain IPs, user IDs, URLs with tokens, request bodies, device metadata, search queries, or error stack traces.
 
-### 23.1. Mục đích logging phải cụ thể
+### 23.1. Logging Purposes Must Be Specific
 
-| Mục đích log | Dữ liệu tối thiểu cần xem | Quyết định retention |
+| Log Purpose | Minimal Data Needed | Retention Decision |
 | --- | --- | --- |
-| Debug lỗi API | Error code, trace ID, timestamp, service version | Cần chi tiết trong bao lâu để xử lý lỗi? |
-| Security monitoring | Metadata truy cập/chặn/đăng nhập cần thiết | Cần bao lâu cho phát hiện/điều tra theo rủi ro? |
-| Audit quyền dữ liệu | Workload, operation, policy version, outcome | Cần bằng chứng gì và đến mốc nào? |
-| Product analytics | Số liệu theo event/nhóm đã đánh giá | Có thể aggregate sớm để bỏ raw? |
-| DSAR case | Case state, scope, kết quả | Quy trình quyền và nghĩa vụ giữ riêng |
+| API error debugging | Error code, trace ID, timestamp, service version | How long is detail needed to troubleshoot errors? |
+| Security monitoring | Necessary access/block/login metadata | How long is needed for risk-based detection/investigation? |
+| Data rights audit | Workload, operation, policy version, outcome | What evidence is needed and until which milestone? |
+| Product analytics | Assessed event/cohort metrics | Can data be aggregated early to drop raw records? |
+| DSAR case | Case state, scope, outcome | Dedicated rights workflow and obligations |
 
-### 23.2. Hai loại log giống tên vẫn có rule khác
+### 23.2. Similarly Named Logs Still Have Different Rules
 
-Một access log phục vụ bảo mật và một clickstream phục vụ nghiên cứu hành vi không nên được “gộp” vì cùng được gửi tới observability platform. Nếu hai loại cùng nằm trong một index, cần tách index/purpose hoặc áp dụng field/rule riêng.
+A security access log and a behavioral-research clickstream should not be “merged” merely because both ship to the same observability platform. If both reside in one index, separate the indexes/purposes or enforce distinct field/retention rules.
 
-### 23.3. Giảm dữ liệu từ đầu
+### 23.3. Minimize Data Upfront
 
-Đừng ghi toàn bộ request body rồi trông chờ job xóa sau. Thiết kế structured logging, redaction và field allowlist theo mục đích, có kiểm tra bằng test canary giả lập. Hạn chế quyền xem và export log.
+Do not log entire request bodies and rely on a cleanup job later. Design structured logging, redaction, and purpose-bound field allowlists, verified with synthetic canary tests. Restrict log viewing and export permissions.
 
-### 23.4. Bằng chứng không phải hồ sơ gốc
+### 23.4. Evidence Is Not the Original Record
 
-Để chứng minh một yêu cầu đã được xử lý, chỉ cần audit metadata thích hợp, không tự giữ bản gốc của giấy tờ hoặc ticket nhạy cảm ở log kiểm toán vô thời hạn.
+To prove a request was handled, appropriate audit metadata suffices; never keep original sensitive documents or tickets in audit logs indefinitely.
 
-## 24. SaaS, processor và dữ liệu ở bên thứ ba
+## 24. SaaS, Processors, and Data at Third Parties
 
-Khi dữ liệu được gửi sang email provider, analytics SDK, CRM, helpdesk, AI API hoặc cloud, retention không dừng ở database nội bộ.
+When data goes to an email provider, analytics SDK, CRM, helpdesk, AI API, or cloud service, retention does not stop at the internal database.
 
-### Mỗi bên nhận cần kiểm tra
+### Checks Required for Every Recipient
 
-| Nội dung | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Mục đích | Bên nhận dùng dữ liệu theo chỉ dẫn hay có mục đích độc lập? |
-| Vai trò | Controller/processor/subprocessor hoặc vai trò theo luật phù hợp? |
-| Scope | Trường/bản ghi nào đã nhận, có dữ liệu người thứ ba? |
-| Retention | Kết thúc dịch vụ, log, cache, backup và dữ liệu dẫn xuất ra sao? |
-| Quyền | Có API/quy trình hỗ trợ xóa, sửa, hạn chế, trích xuất không? |
-| Onward transfer | Bên nào khác nhận tiếp và ở đâu? |
-| Báo cáo | ACK, EXECUTED, VERIFIED có được phân biệt không? |
-| Incident | Khi có sự cố, vendor hỗ trợ điều tra và khắc phục thế nào? |
-| Offboarding | Sau hợp đồng, trả/xóa dữ liệu và thu hồi credential ra sao? |
+| Purpose | Does the recipient process data strictly on instructions or for an independent purpose? |
+| Role | Controller, processor, subprocessor, or applicable statutory role? |
+| Scope | Which fields/records were received, and is third-party data included? |
+| Retention | What happens to active stores, logs, caches, backups, and derived data upon service end? |
+| Rights | Are APIs/workflows available to support erasure, rectification, restriction, and export? |
+| Onward transfer | Which further parties receive the data and where? |
+| Reporting | Are `ACK`, `EXECUTED`, and `VERIFIED` distinguished? |
+| Incidents | When an incident occurs, how does the vendor support investigation and remediation? |
+| Offboarding | After contract termination, how are data return/deletion and credential revocation handled? |
 
-**Không tự suy luận “vendor đã xóa” chỉ từ HTTP 202 hoặc một email xác nhận nhận yêu cầu.** Cần đối chiếu phạm vi thực hiện theo khả năng, hợp đồng và trách nhiệm áp dụng.
+**Do not infer “the vendor deleted it” solely from an HTTP 202 or a request-receipt email.** Reconcile execution scope against technical capability, contracts, and applicable responsibilities.
 
-### Thời hạn của bên nhận có thể khác hệ thống nguồn
+### Recipient Retention Periods May Differ from Source Systems
 
-Có những record được giữ vì nghĩa vụ riêng hợp lệ của một bên. Cần phân biệt vai trò và trách nhiệm, không gửi lệnh xóa không có thẩm quyền đến một controller độc lập, cũng không bỏ qua yêu cầu phù hợp đối với processor theo chỉ dẫn.
+Some records are retained due to a party's valid independent obligation. Distinguish roles and responsibilities: do not send unauthorized deletion commands to an independent controller, and do not skip valid instructions to a processor.
 
-### Khi vendor dùng dữ liệu cho mục đích mới
+### When a Vendor Uses Data for a New Purpose
 
-Nếu một SaaS thêm AI training hoặc secondary analytics, đây có thể là hoạt động xử lý riêng; retention rule của hoạt động cũ không tự cho phép giữ cho hoạt động mới. Review purpose, điều kiện, minh bạch, dữ liệu và hợp đồng trước khi mở luồng.
+If a SaaS adds AI training or secondary analytics, that may constitute a separate processing activity; the old activity's retention rule does not authorize retaining data for the new one. Review purpose, conditions, transparency, data scope, and contracts before enabling the flow.
 
-## 25. Giao diện người dùng và minh bạch về thời hạn
+## 25. User Interface and Transparency About Retention
 
-Một người dùng thường không biết retention schedule nội bộ. Tuy nhiên, quyền riêng tư đòi hỏi tổ chức **thông tin rõ về các mục đích và thời gian lưu hoặc tiêu chí xác định thời hạn** theo luật áp dụng.
+Users usually do not see internal retention schedules. Yet privacy requires organizations to **clearly inform individuals about purposes and retention periods or criteria** under applicable law.
 
-### Thiết kế thông báo dễ hiểu
+### Designing Understandable Notices
 
-Thay vì:
+Instead of:
 
-> “Chúng tôi lưu dữ liệu trong thời hạn cần thiết theo quyết định của công ty.”
+> “We store data for as long as necessary as determined by the company.”
 
-Cần cân nhắc diễn đạt cụ thể hơn, phù hợp với quy tắc đã xác minh:
+Consider more concrete wording matching verified rules:
 
-> “Thông tin tiến độ được sử dụng để bạn tiếp tục khóa học. Khi mục đích này kết thúc, chúng tôi áp dụng quy tắc lưu/xóa tương ứng; một số thông tin chứng từ hoặc hồ sơ pháp lý có thể được giữ riêng trong phạm vi nghĩa vụ. Chi tiết về tiêu chí và cách yêu cầu quyền được trình bày tại thông báo.”
+> “Learning progress is used to let you continue your courses. Once this purpose ends, we apply corresponding retention and deletion rules; certain transaction or statutory records may be kept separately within legal obligations. Details on criteria and exercising rights are provided in our notice.”
 
-Đây chỉ là **hướng diễn đạt**, không phải mẫu thông báo đã được duyệt. Tổ chức phải thông tin đủ cụ thể theo quy định và đúng cách xử lý thực tế; không hứa xóa toàn bộ ngay nếu còn nghĩa vụ giữ hoặc giới hạn backup đã được xử lý bằng cơ chế phù hợp.
+This is **phrasing guidance only**, not an approved notice template. Organizations must disclose specifics required by law matching actual processing; never promise instant full deletion if statutory retention or properly controlled backup limits apply.
 
-### Tránh “dark pattern”
+### Avoid “Dark Patterns”
 
-Không ẩn mục đích phụ trong một câu chung chung, không cố làm khó việc rút lựa chọn để kéo dài dữ liệu, không tự chọn “giữ lâu hơn” khi người dùng không phản hồi. UX và backend phải thống nhất.
+Do not bury secondary purposes inside generic sentences, obstruct preference withdrawal to prolong retention, or default to “keep longer” when users do not respond. UX and backend behavior must align.
 
-## 26. Kiến trúc tham chiếu: retention control plane
+## 26. Reference Architecture: Retention Control Plane
 
 ~~~mermaid
 flowchart TD
@@ -623,30 +623,30 @@ flowchart TD
     REV -.-> OWN
 ~~~
 
-### Các nguyên tắc
+### Principles
 
-1. **Một nguồn điều hành rule có version** và phân quyền chặt chẽ; không để mỗi service hardcode một duration riêng không đồng bộ.
-2. **Data inventory/lineage** biết dữ liệu đi đâu, ai quản lý và biến đổi thành gì.
-3. **Decision engine** không xóa dựa trên ngày đơn lẻ khi còn purpose/hold/ngoại lệ chưa được xử lý.
-4. **Job thực thi có scope** theo dataset, tenant, subject, purpose; không chạy bằng tài khoản admin vô hạn.
-5. **Reconciliation** phân biệt đã gửi lệnh, đã thực thi ở mỗi nơi và đã xác minh.
-6. **Audit registry** giữ metadata cần giải trình chứ không giữ PII đã xóa.
-7. **Sự cố và trạng thái chưa rõ** phải có owner và đường xử lý, không tự chuyển sang COMPLETED.
+1. **One versioned, strictly permissioned rule authority**; never let each service hardcode unsynchronized durations.
+2. **Data inventory/lineage** tracks where data goes, who manages it, and how it transforms.
+3. **Decision engine** never deletes based on date alone while unresolved purposes, holds, or exceptions exist.
+4. **Execution jobs are scoped** by dataset, tenant, subject, and purpose; never run under unrestricted admin accounts.
+5. **Reconciliation** distinguishes command sent, executed per sink, and verified.
+6. **Audit registry** keeps accountability metadata, never deleted PII.
+7. **Incidents and unknown states** carry owners and resolution paths rather than silently converting to `COMPLETED`.
 
-### Không có “một nút xóa tất cả” chung cho mọi hệ thống
+### There Is No Universal “Delete All” Button Across All Systems
 
-Mỗi loại storage có API, tính nhất quán, khả năng ghi/xóa và nghĩa vụ khác nhau. Kiến trúc cần **hợp đồng thực thi** theo từng adapter, trường hợp trả lỗi, replay, backup và quyền kiểm tra kết quả.
+Every storage technology has distinct APIs, consistency semantics, deletion capabilities, and duties. Architecture needs **per-adapter execution contracts**, error paths, replay handling, backup handling, and verification permissions.
 
-## 27. Mẫu YAML retention policy gắn mục đích
+## 27. Purpose-Bound Retention Policy YAML Example
 
-Đây là **mẫu quản trị giả lập, chưa được phê duyệt pháp lý hoặc cấp quyền vận hành production**. Duration ví dụ được biểu diễn như một quyết định phải điền từ rule đã được duyệt, không tự chọn số chung.
+This is a **simulated governance template, not legally approved or authorized for production**. Illustrative durations appear as placeholders requiring approved rules rather than arbitrary choices.
 
 ~~~yaml
 policy_id: "RET-LEARN-PROGRESS-DEMO"
 policy_version: 3
 service_name: "SECURITY_DATA_PROTECTION_PRIVACY"
 module_area: "data-retention"
-title: "Liên kết thời hạn với mục đích"
+title: "Linking Retention to Purpose"
 owner:
   business: "Learning Product"
   data: "Learning Data Steward"
@@ -717,19 +717,19 @@ change_triggers:
   - "restore_or_incident"
 ~~~
 
-### Những điều bản mẫu cố ý không tự xác định
+### Things the Template Intentionally Does Not Auto-Decide
 
-- Không tự đặt thời hạn từ trí nhớ hoặc suy từ tên dataset.
-- Không suy ra một consent chung cho mọi hoạt động.
-- Không cho trạng thái PENDING biến thành ALLOW.
-- Không coi “DELETE_OR_RESTRICT” là lệnh duy nhất; cần quyết định chính xác theo scope và luật.
-- Không lưu tên/email hoặc raw hồ sơ vào policy inventory.
+- Does not invent durations from memory or dataset names.
+- Does not infer one blanket consent across all activities.
+- Does not turn `PENDING` into `ALLOW`.
+- Does not treat `DELETE_OR_RESTRICT` as a single operation; exact scoped and legal decisions are needed.
+- Does not store names, emails, or raw profiles inside the policy inventory.
 
-**Policy-as-code chỉ có giá trị nếu được gắn vào enforcement points thật**, có version, phê duyệt, test và kiểm soát quyền sửa. Một file YAML đẹp không ngăn được backup hoặc vendor tiếp tục giữ PII.
+**Policy-as-code has value only when wired into real enforcement points**, with versioning, approvals, tests, and edit controls. A clean YAML file will not stop backups or vendors from keeping PII.
 
-## 28. Giả mã TypeScript: quyết định giữ/xóa theo mục đích
+## 28. TypeScript Pseudocode: Purpose-Bound Retain/Delete Decisions
 
-Các hàm dưới đây là **giao diện trừu tượng**, không phải mã có thể chạy trực tiếp trong production. Mục tiêu là tránh quyết định chỉ bằng một trường expires_at và tránh fail-open khi thiếu căn cứ giữ.
+The functions below are **abstract interfaces**, not production-ready code. The goal is avoiding decisions driven by a single `expires_at` field and avoiding fail-open behavior when retention grounds are missing.
 
 ~~~typescript
 type PurposeRef = string;
@@ -784,7 +784,7 @@ async function retentionDecision(
     return { kind: "RESTRICT_AND_REVIEW", reason: "PURPOSE_UNVERIFIED" };
   }
 
-  // Quyền giữ là theo trường/phạm vi, không giữ tất cả vì một purpose.
+  // Retention permission is per field/scope, never retaining all because of one purpose.
   const active = purposes.activeJustifications;
   if (active.length > 0) {
     return { kind: "KEEP_SCOPED", reasons: active };
@@ -820,7 +820,7 @@ async function runScopedRetentionJob(
     await enforcePurposeSpecificAccess(input, decision.reasons);
     return;
   }
-  // Thực tế phải chống race/TOCTOU, recheck và transaction/versions.
+  // Real systems must prevent race/TOCTOU, re-check, and bind transactions/versions.
   await executeIdempotentDeletionByFieldAndLocation(
     input, decision.fields, decision.version
   );
@@ -828,685 +828,685 @@ async function runScopedRetentionJob(
 }
 ~~~
 
-### Bốn điểm khó mà pseudocode chưa giải quyết
+### Four Hard Problems Unresolved by Pseudocode
 
-1. **Tính thời gian đúng:** Calendar, timezone, sự kiện mở lại hoặc mốc pháp luật riêng cần quy tắc được kiểm thử.
-2. **Race condition:** Purpose/hold mới hoặc yêu cầu quyền có thể thay đổi sau check; job cần recheck/transaction/version binding.
-3. **Partial deletion:** Một hệ thống hoặc vendor lỗi; trạng thái phải phản ánh PARTIAL, retry có kiểm soát.
-4. **Tính thật sự vô danh:** Không được gọi một phép hash/transform đơn giản là hoàn tất xóa/ẩn danh.
+1. **Accurate time math:** Calendars, timezones, reopen events, or statutory milestones require tested rules.
+2. **Race conditions:** New purposes, holds, or rights requests may arrive after the check; jobs need re-checks, transactions, or version binding.
+3. **Partial deletion:** A downstream system or vendor fails; status must reflect `PARTIAL` with controlled retries.
+4. **True anonymity:** Never treat a simple hash or transform as completed erasure/anonymization.
 
-### Fail-safe không phải giữ vô thời hạn
+### Fail-Safe Does Not Mean Keep Indefinitely
 
-Khi nguồn hold/policy không khả dụng, tránh xóa phá hủy không thể đảo ngược **và** tránh cho phép tiếp tục sử dụng dữ liệu ngoài mục đích. Đưa vào trạng thái hạn chế/review có owner, thời hạn xử lý và cơ chế escalation. Không biến sự cố dependency thành cờ KEEP_FOREVER.
+When hold or policy sources are unavailable, avoid irreversible destructive deletion **and** avoid letting data continue being used out of purpose. Transition into a restricted/review state with an owner, resolution SLA, and escalation. Never turn dependency outages into a `KEEP_FOREVER` flag.
 
-## 29. Máy trạng thái cho quyết định retention
+## 29. State Machine for Retention Decisions
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> IN_USE
-    IN_USE --> RETENTION_WINDOW: Mục đích chính kết thúc
-    IN_USE --> RESTRICTED: Yêu cầu quyền / chính sách thay đổi
-    RETENTION_WINDOW --> DUE_FOR_DELETION: Hết điều kiện giữ
-    RETENTION_WINDOW --> HELD: Hold hợp lệ theo scope
-    HELD --> RETENTION_WINDOW: Hold được giải phóng và review lại
-    DUE_FOR_DELETION --> DELETING: Job nhận quyền và recheck
-    DUE_FOR_DELETION --> RESTRICTED: Phát hiện mâu thuẫn/điều kiện mới
-    RESTRICTED --> RETENTION_WINDOW: Review cho phép giữ theo scope
-    RESTRICTED --> DUE_FOR_DELETION: Review kết luận đủ điều kiện xóa
-    DELETING --> PARTIAL: Lỗi một nơi
-    PARTIAL --> DELETING: Retry/reconcile được phê duyệt
-    DELETING --> VERIFIED: Đối chiếu kết quả đủ phạm vi
+    IN_USE --> RETENTION_WINDOW: Primary purpose ends
+    IN_USE --> RESTRICTED: Rights request / policy changes
+    RETENTION_WINDOW --> DUE_FOR_DELETION: Retention conditions end
+    RETENTION_WINDOW --> HELD: Scoped valid hold applies
+    HELD --> RETENTION_WINDOW: Hold released and re-evaluated
+    DUE_FOR_DELETION --> DELETING: Job authorized and rechecked
+    DUE_FOR_DELETION --> RESTRICTED: Conflict or new condition detected
+    RESTRICTED --> RETENTION_WINDOW: Review approves scoped retention
+    RESTRICTED --> DUE_FOR_DELETION: Review concludes deletion eligible
+    DELETING --> PARTIAL: Failure at one destination
+    PARTIAL --> DELETING: Approved retry/reconcile
+    DELETING --> VERIFIED: Outcome reconciled across full scope
     VERIFIED --> [*]
 ~~~
 
-### Diễn giải
+### Interpretation
 
-- IN_USE phản ánh **mục đích đang hoạt động**, không chứng minh mọi purpose hoặc mọi field đều cần.
-- HELD là một trạng thái giữ theo scope; không cho phép sử dụng cho mục đích khác.
-- DUE_FOR_DELETION là điều kiện eligibility, không phải bằng chứng đã xóa.
-- PARTIAL có owner và cách xử lý; không bị chuyển thành VERIFIED chỉ vì một service trả HTTP 200.
-- VERIFIED là kết quả **trong phạm vi hệ thống được kiểm chứng**, không phải tuyên bố không còn bất kỳ bản sao chưa biết nào.
+- `IN_USE` reflects **an active purpose**, not proof every purpose or field is needed.
+- `HELD` is a scoped preservation state; it does not permit use for other purposes.
+- `DUE_FOR_DELETION` indicates eligibility, not proof of deletion.
+- `PARTIAL` has an owner and remediation path; never flip to `VERIFIED` just because one service returned HTTP 200.
+- `VERIFIED` reflects **the verified system scope**, not an absolute claim that no unknown copy exists anywhere.
 
-## 30. Lịch vận hành: batch, event-driven hay kết hợp?
+## 30. Execution Cadence: Batch, Event-Driven, or Hybrid?
 
-### 30.1. Batch định kỳ
+### 30.1. Periodic Batch
 
-Job quét các record đến hạn theo rule. Dễ tổ chức và có thể hiệu quả trên dữ liệu lớn, nhưng cần thiết kế **độ trễ, tải, race, audit, retry** và hành vi cho dữ liệu hết mục đích trong khoảng chờ.
+Jobs scan records due under rules. Easy to organize and efficient at scale, yet requires designing **latency, load, races, audits, retries**, and behavior for data whose purpose ends while waiting.
 
-### 30.2. Event-driven
+### 30.2. Event-Driven
 
-Khi ticket đóng hoặc người dùng rút lựa chọn, hệ thống phát event kích hoạt đánh giá retention. Phản ứng nhanh hơn nhưng có thể bị **duplicate, mất message, sai thứ tự hoặc consumer không chạy**.
+When a ticket closes or a user withdraws a choice, an event triggers retention evaluation. Faster response, yet vulnerable to **duplicates, lost messages, out-of-order delivery, or offline consumers**.
 
-### 30.3. Kết hợp
+### 30.3. Hybrid
 
-Dùng event để cập nhật trạng thái và quét định kỳ để phát hiện record quá hạn, thiếu trigger, job lỗi, bản sao tồn đọng và event bị bỏ sót.
+Use events to update state and periodic sweeps to catch overdue records, missing triggers, failed jobs, lingering copies, and missed events.
 
-### 30.4. Cần tính đến quy mô
+### 30.4. Account for Scale
 
-Xóa hàng triệu bản ghi có thể ảnh hưởng database performance và chỉ mục. Thiết kế chunking, rate limit, lock, transaction scope, idempotency và rollback/compensation phù hợp. Nhưng **khó xóa** không phải căn cứ tự động để giữ vô hạn.
+Deleting millions of records affects database performance and indexes. Design chunking, rate limits, locks, transaction scopes, idempotency, and rollback/compensation appropriately. However, **difficulty deleting** is never automatic justification for keeping data forever.
 
-### 30.5. Không dùng last_seen làm timestamp duy nhất
+### 30.5. Never Use `last_seen` as the Sole Timestamp
 
-Nếu background job tự cập nhật last_seen thì trigger bị gia hạn liên tục. Nên định nghĩa sự kiện nghiệp vụ có thẩm quyền, không để một task vận hành quyết định tuổi dữ liệu.
+If a background job updates `last_seen`, the trigger extends indefinitely. Define authoritative business events rather than letting operational tasks dictate data age.
 
-## 31. Giám sát drift, cảnh báo và bằng chứng
+## 31. Drift Monitoring, Alerting, and Evidence
 
-Chính sách retention có thể đúng tại thời điểm thiết kế rồi trở nên không chính xác sau khi hệ thống thêm một trường, vùng dữ liệu mới, vendor hoặc mục đích khác.
+A retention policy accurate at design time can become wrong when systems add fields, regions, vendors, or new purposes.
 
-### 31.1. Những thay đổi cần xem lại
+### 31.1. Changes Requiring Reassessment
 
-- Một API bắt đầu thu thêm địa chỉ, thông tin thiết bị hoặc trường nhạy cảm.
-- Data lake/warehouse thêm bảng dữ liệu raw từ production.
-- Vendor mới nhận bản sao hoặc subprocessor đổi nơi lưu.
-- Queue tăng retry TTL, DLQ giữ lâu hơn hoặc có dữ liệu mới.
-- Hệ thống thêm AI training, feature store hoặc model artifacts.
-- Backup/DR được chuyển sang vùng khác, retention riêng.
-- Product thay quy trình đóng khóa học, ticket hoặc tài khoản.
-- Pháp luật, hợp đồng, quyền chủ thể hoặc rule ngành thay đổi.
-- Data Owner nghỉ/chuyển nhóm, job xóa không còn người giám sát.
+- An API begins collecting address, device info, or sensitive fields.
+- Data lake/warehouse adds raw tables from production.
+- New vendors receive copies or subprocessors change storage regions.
+- Queues raise retry TTLs, DLQs keep data longer, or carry new payloads.
+- Systems add AI training, feature stores, or model artifacts.
+- Backup/DR moves to another region with different retention.
+- Product changes course, ticket, or account closure workflows.
+- Laws, contracts, subject rights, or sector rules change.
+- Data Owners leave/switch teams, leaving deletion jobs unsupervised.
 
-### 31.2. Các chỉ số vận hành
+### 31.2. Operational Metrics
 
-| Chỉ số | Ý nghĩa | Điểm cần tránh |
+| Metric | Meaning | Pitfall to Avoid |
 | --- | --- | --- |
-| % datasets có rule gắn purpose | Độ bao phủ retention schedule | Một rule gán bừa vẫn có thể sai |
-| Số record quá hạn chưa xử lý | Backlog deletion hoặc review | Phân biệt hold hợp lệ và lỗi |
-| Age của hàng đợi deletion | Tốc độ thực thi | Không dùng KPI để xóa dữ liệu phải giữ |
-| % per-location deletion verified | Hiệu quả propagation | Không coi ACK là VERIFIED |
-| Số purpose không có owner | Lỗ hổng quản trị | UNKNOWN không tự = hợp lệ |
-| Số hold chưa review theo điều kiện | Nguy cơ giữ thừa | Hold có thể vẫn cần nhưng phải đánh giá |
-| % vendor có lifecycle evidence | Khả năng theo dõi bên nhận | Không chỉ dựa vào email chung |
-| Số restore làm tái sinh dữ liệu | Chất lượng restore guard | Thiếu test không nghĩa bằng 0 |
-| % thay đổi schema có retention review | Hạn chế drift | Review hình thức chưa đủ |
-| Số log/queue quá hạn | Điểm sao chép thường bị bỏ quên | Không xóa mù quáng bằng chứng điều tra |
+| % datasets with purpose-bound rules | Schedule coverage | Arbitrary rules still fail |
+| Overdue unprocessed records | Deletion or review backlog | Distinguish valid holds from errors |
+| Deletion queue age | Execution speed | Do not use KPIs to delete obligated records |
+| % per-location deletion verified | Propagation effectiveness | Do not treat ACK as VERIFIED |
+| Purposes lacking owners | Governance gap | UNKNOWN ≠ valid |
+| Holds unreviewed past trigger | Over-retention risk | Holds may still be valid, yet must be reviewed |
+| % vendors with lifecycle evidence | Recipient visibility | Do not rely solely on generic emails |
+| Restores resurrecting data | Restore guard quality | Lack of tests does not mean zero |
+| % schema changes with retention review | Controls drift | Rubber-stamp reviews fail |
+| Overdue logs/queues | Commonly forgotten copies | Do not blindly wipe investigation evidence |
 
-### 31.3. Audit tối thiểu
+### 31.3. Minimal Audit
 
-Để giải trình việc xử lý, ghi dữ liệu như **rule_id, policy_version, dataset_ref, count, operation, timestamp, result, owner, failure reason và evidence ref** trong phạm vi cần thiết. Không log raw hồ sơ vào hệ thống audit chỉ để chứng minh đã xóa.
+To account for processing, log **rule_id, policy_version, dataset_ref, count, operation, timestamp, result, owner, failure reason, and evidence ref** as needed. Never log raw records into audit systems just to prove deletion.
 
-### 31.4. Có thể kiểm tra từ ngoài hay không?
+### 31.4. Independently Verifiable?
 
-Một người độc lập phải kiểm chứng được:
+An independent reviewer must be able to verify:
 
-1. Rule đúng version được áp dụng.
-2. Eligibility được xác định từ trigger có thẩm quyền.
-3. Legal hold hoặc purpose khác đã được xét.
-4. Job thực thi đúng dataset, tenant, field.
-5. Nơi downstream nhận và thực hiện operation.
-6. Trạng thái được ghi là PASS/PARTIAL/FAIL/UNVERIFIED một cách trung thực.
+1. The right policy version was applied.
+2. Eligibility came from an authoritative trigger.
+3. Legal holds or concurrent purposes were evaluated.
+4. Jobs ran on the right dataset, tenant, and fields.
+5. Downstream locations received and applied the operation.
+6. Outcomes are recorded honestly as `PASS/PARTIAL/FAIL/UNVERIFIED`.
 
-## 32. Sự cố retention: xóa nhầm, không xóa và tái sinh dữ liệu
+## 32. Retention Incidents: Wrongful Deletion, Failure to Delete, and Resurrection
 
-### 32.1. Ba nhóm sự cố
+### 32.1. Three Incident Categories
 
-| Nhóm | Ví dụ | Nguy cơ |
+| Category | Example | Risk |
 | --- | --- | --- |
-| **Over-retention** | Raw event và ticket tồn tại sau khi purpose kết thúc không có căn cứ giữ | Quyền riêng tư, bề mặt lộ dữ liệu và chi phí quản trị |
-| **Under-retention/wrong deletion** | Job xóa chứng từ phải giữ hoặc record người khác | Mất bằng chứng/nghĩa vụ, ảnh hưởng quyền |
-| **Resurrection/propagation failure** | Restore bản backup cũ hoặc replay DLQ tạo lại dữ liệu | Quyết định xóa/hạn chế bị vô hiệu hóa |
+| **Over-retention** | Raw events and tickets persist past purpose end without retention basis | Privacy violation, exposure surface, governance cost |
+| **Under-retention/wrong deletion** | Job deletes obligated vouchers or another person's records | Loss of evidence/compliance, rights impact |
+| **Resurrection/propagation failure** | Old backup restore or DLQ replay recreates data | Invalidates erasure/restriction decisions |
 
-### 32.2. Runbook mười bước
+### 32.2. Ten-Step Runbook
 
-1. **Nhận diện và phân loại:** Hệ thống, thời điểm, dataset, nhóm chủ thể, rule/version nào.
-2. **Containment:** Dừng job gây nguy cơ, chặn luồng xuất/restore sai, khóa quyền theo nhu cầu.
-3. **Bảo vệ bằng chứng:** Log metadata và cấu hình, tránh sao chép thêm PII.
-4. **Xác định scope:** Record, tenant, fields, downstream, backup và vendor liên quan.
-5. **Review nghĩa vụ:** Privacy/Legal xác minh quyền, yêu cầu pháp lý và việc cần thông báo nếu áp dụng.
-6. **Khôi phục hoặc khắc phục:** Với xóa nhầm, xem phương án khôi phục hợp lệ; với giữ thừa, thực thi xử lý có kiểm soát.
-7. **Kiểm tra bản sao:** Cache, search, warehouse, DLQ, support, AI, vendor và backup.
-8. **Xác minh:** Đối chiếu per-location kết quả, phần lỗi và điểm chưa quan sát.
-9. **Sửa nguyên nhân:** Rule, trigger, code, IAM, schema, approval và test.
-10. **Đóng có trách nhiệm:** Tài liệu scope, kết quả, residual risk và owner, không tự kết luận tuyệt đối.
+1. **Identify and classify:** Systems, timeline, datasets, subject groups, rule/version involved.
+2. **Containment:** Pause risky jobs, block bad exports/restores, restrict access as needed.
+3. **Preserve evidence:** Log metadata and configs; avoid copying extra PII.
+4. **Determine scope:** Affected records, tenants, fields, downstream stores, backups, and vendors.
+5. **Review obligations:** Privacy/Legal verifies rights, legal duties, and any notification requirements.
+6. **Recover or remediate:** For wrongful deletion, assess valid recovery; for over-retention, run controlled disposal.
+7. **Check copies:** Caches, search, warehouse, DLQ, support, AI, vendors, and backups.
+8. **Verify:** Reconcile per-location outcomes, failures, and unobservable areas.
+9. **Fix root cause:** Rules, triggers, code, IAM, schemas, approvals, and tests.
+10. **Close responsibly:** Document scope, outcomes, residual risk, and owner without absolute claims.
 
-### 32.3. Khi xóa nhầm dữ liệu cần giữ
+### 32.3. When Obligated Data Is Accidentally Deleted
 
-Không ngay lập tức khôi phục snapshot vào production và mở job bình thường: snapshot có thể chứa dữ liệu đã bị xóa hợp lệ hoặc quyền đã thay đổi. Chỉ restore theo phương án được đánh giá, có guardrail và re-apply những quyết định đã xảy ra sau snapshot.
+Do not immediately restore a snapshot into production and open normal jobs: snapshots may hold validly deleted data or stale permissions. Restore only under an assessed plan with guardrails and replay post-snapshot decisions.
 
-### 32.4. Khi phát hiện retention quá dài
+### 32.4. When Over-Retention Is Discovered
 
-Đừng sửa số tháng trong policy rồi coi là xong. Phải định vị các bản sao đã phát sinh, dừng hoạt động xử lý ngoài mục đích, review điều kiện, thực thi xử lý, đánh giá sự cố/ảnh hưởng và kiểm chứng các nơi có liên quan.
+Do not merely lower the month count in the policy and call it done. Locate generated copies, halt out-of-purpose processing, review conditions, execute disposal, assess incident/impact, and verify all relevant locations.
 
-## 33. Case study A — Khóa học kết thúc nhưng dữ liệu raw vẫn tăng
+## 33. Case Study A — Course Ends Yet Raw Data Keeps Growing
 
-### Bối cảnh
+### Context
 
-Một nền tảng học cho phép học viên xem tiến độ và tải chứng chỉ. Hàng triệu click events được lưu để hiển thị “tiếp tục học” và phục vụ debug. Khi khóa hoàn thành, product chỉ cần xác nhận kết quả để hiển thị chứng chỉ, nhưng pipeline vẫn xuất mọi click sang warehouse vô thời hạn.
+A learning platform lets learners track progress and download certificates. Millions of click events are stored to render “resume learning” and support debugging. After course completion, Product only needs final status to display certificates, yet pipelines keep exporting all clicks to the warehouse indefinitely.
 
-### 33.1. Phân biệt mục đích
+### 33.1. Separate Purposes
 
-| Dữ liệu | Mục đích | Cần giữ nguyên dạng không? |
+| Data | Purpose | Keep Raw Form? |
 | --- | --- | --- |
-| Current progress state | Cho phép tiếp tục bài đang học | Cần khi khóa còn hoạt động, tùy nhu cầu |
-| Final completion result | Chứng chỉ/xác minh kết quả | Có thể có purpose/retention riêng |
-| Raw clickstream | Debug hành vi/tối ưu sản phẩm được đánh giá | Không tự cần giữ lâu như chứng chỉ |
-| Diagnostic logs | Phát hiện lỗi/bảo mật | Trigger/retention riêng |
-| Marketing audience | Chiến dịch theo điều kiện | Không giữ vì chứng chỉ còn tồn tại |
+| Current progress state | Resume ongoing lesson | Needed while course active, per need |
+| Final completion result | Certificate/outcome verification | May have distinct purpose/retention |
+| Raw clickstream | Assessed behavior debugging/product tuning | Does not need to live as long as certificates |
+| Diagnostic logs | Error/security detection | Separate trigger/retention |
+| Marketing audience | Conditional campaigns | Not kept just because certificates exist |
 
-### 33.2. Cách thiết kế lại
+### 33.2. Redesign Approach
 
-1. Tách bảng progress state khỏi event history và certificate register.
-2. Định nghĩa trigger course_completed_at cho hoạt động progress chi tiết nếu phù hợp; tránh lấy background_sync làm gia hạn.
-3. Review nhu cầu debug theo cửa sổ thực tế và khả năng aggregate.
-4. Cho analytics dùng aggregate hoặc synthetic khi đáp ứng mục đích.
-5. Có rule riêng cho certificate/transaction nếu được đánh giá là cần giữ.
-6. Xóa/hạn chế raw event tại warehouse và downstream khi đến hạn.
-7. Kiểm tra dữ liệu cũ có còn trong DLQ, search, backups, notebook hoặc vendor.
+1. Separate the progress-state table from event history and certificate register.
+2. Define `course_completed_at` trigger for detailed progress where appropriate; block `background_sync` extensions.
+3. Review debug needs against realistic windows and aggregation feasibility.
+4. Give analytics aggregates or synthetic data when sufficient for the purpose.
+5. Maintain separate rules for certificates/transactions if assessed as required.
+6. Delete/restrict raw events in warehouse and downstream stores at expiry.
+7. Check whether legacy data remains in DLQs, search, backups, notebooks, or vendors.
 
-### 33.3. Kiểm thử
+### 33.3. Testing
 
-- Khi course còn hoạt động, progress state hợp lệ vẫn hiển thị.
-- Sau khi đến điều kiện kết thúc của raw events, warehouse không trả dữ liệu raw quá scope.
-- Chứng chỉ vẫn hoạt động nếu có quyền giữ riêng phù hợp.
-- Đóng account không tự giữ marketing audience.
-- Restore backup cũ không tái tạo event đã xử lý xóa hợp lệ.
+- While the course is active, valid progress states still render.
+- After raw events reach end condition, warehouse returns no raw data beyond scope.
+- Certificates keep working where independent retention grounds apply.
+- Closing an account does not automatically retain marketing audiences.
+- Restoring old backups does not recreate validly deleted events.
 
-### 33.4. Bài học
+### 33.4. Lesson
 
-**Một sản phẩm có nhiều loại dữ liệu và nhiều purpose ở các giai đoạn khác nhau.** Retention của chứng chỉ không tự kéo dài clickstream và logs.
+**One product holds multiple data types and purposes at different stages.** Certificate retention never justifies prolonging clickstreams and logs.
 
-## 34. Case study B — Đơn hàng đã hoàn thành và chứng từ giao dịch
+## 34. Case Study B — Completed Orders and Transaction Records
 
-### Bối cảnh
+### Context
 
-Ứng dụng thương mại lưu hồ sơ người mua, người nhận, địa chỉ giao hàng, ticket khiếu nại, lịch sử duyệt sản phẩm và thông tin hóa đơn. Người mua đóng tài khoản và yêu cầu xóa dữ liệu.
+An e-commerce application stores buyer profiles, recipients, shipping addresses, complaint tickets, browsing history, and invoices. A buyer closes their account and requests data erasure.
 
-Một nhân viên trả lời “cần giữ giao dịch nên không xóa gì được”. Đây là cách nhìn quá rộng.
+An agent replies: “We must keep transactions so nothing can be deleted.” This is far too broad.
 
-### 34.1. Phân rã scope
+### 34.1. Decompose Scope
 
-| Tập dữ liệu | Purpose gợi ý | Xử lý khi đóng tài khoản |
+| Dataset | Suggested Purpose | Handling on Account Closure |
 | --- | --- | --- |
-| Credential đăng nhập | Quản lý account | Đánh giá xóa/thu hồi khi account kết thúc |
-| Lịch sử xem sản phẩm | Cá nhân hóa/gợi ý | Chấm dứt theo purpose và điều kiện liên quan |
-| Giao hàng đã hoàn thành | Thực hiện giao hàng/hỗ trợ | Xác định khi hết nhu cầu, dữ liệu nhiều chủ thể |
-| Hóa đơn/chứng từ | Nghĩa vụ giao dịch/pháp lý | Giữ phần trường phải giữ theo luật, không tự giữ tất cả |
-| Ticket tranh chấp | Hỗ trợ/tranh chấp | Trigger theo case/hold được xác minh |
-| Marketing audience | Tiếp thị | Xóa/hạn chế ở nguồn và vendor theo scope |
+| Login credentials | Account management | Evaluate deletion/revocation when account ends |
+| Product browsing history | Personalization/recommendations | Terminate per purpose and related conditions |
+| Completed delivery | Fulfillment/support | Determine when need ends; multi-subject data |
+| Invoices/vouchers | Transactional/legal obligations | Retain legally required fields, never everything |
+| Dispute tickets | Support/disputes | Triggered by verified case/hold |
+| Marketing audience | Marketing | Delete/restrict at source and vendors per scope |
 
-### 34.2. Thiết kế chức năng
+### 34.2. Functional Design
 
-- Tách dữ liệu chứng từ khỏi hồ sơ marketing và dữ liệu hành vi.
-- Đánh giá rõ người nhận hàng không có tài khoản có quyền liên quan.
-- Mỗi record có transaction/case reference và retention trigger riêng.
-- Có policy để phần cần giữ hợp lệ không bị dùng cho cá nhân hóa mới.
-- Vendor giao vận và support phải có retention/rights workflow tương ứng.
-- Audit phản ánh phần đã xóa, phần còn giữ có căn cứ và thời điểm review.
+- Separate accounting records from marketing profiles and behavioral data.
+- Account for rights of non-account-holding delivery recipients.
+- Bind each record to transaction/case references and independent retention triggers.
+- Enforce policies blocking validly retained subsets from new personalization.
+- Shipping and support vendors require aligned retention/rights workflows.
+- Audits reflect deleted portions, justified retained subsets, and review dates.
 
-### 34.3. Test quan trọng
+### 34.3. Key Tests
 
-Không thể query marketing profile đã hết purpose sau khi account đóng, nhưng chứng từ hợp lệ theo phạm vi còn bảo toàn. DSAR export không tự trả dữ liệu người nhận khác ngoài quyền. Một hold đã kết thúc không được giữ ticket mãi mãi.
+Queries cannot fetch ended marketing profiles after account closure, while validly scoped invoices remain preserved. DSAR exports do not leak third-party recipient details improperly. Expired holds do not keep tickets forever.
 
-**Bài học:** “Một nghĩa vụ giữ tồn tại” không có nghĩa “mọi bản sao và mọi trường đều được giữ”.
+**Lesson:** “One retention obligation exists” never means “every copy and every field is kept”.
 
-## 35. Case study C — Log bảo mật và raw analytics
+## 35. Case Study C — Security Logs vs. Raw Analytics
 
-### Bối cảnh
+### Context
 
-Một doanh nghiệp dùng cùng observability cluster cho security logs và product clickstream. Mọi sự kiện được giữ theo cùng một cấu hình vì đội kỹ thuật muốn tiện điều tra. Log lỗi còn serialize toàn bộ HTTP body, có cả địa chỉ và số điện thoại.
+A company shares one observability cluster for security logs and product clickstreams. All events share one retention setting because engineering likes convenient debugging. Error logs also serialize full HTTP bodies containing addresses and phone numbers.
 
-### 35.1. Rủi ro
+### 35.1. Risks
 
-- Dữ liệu nhạy cảm xuất hiện trong log dù không cần thiết.
-- Mục đích bảo mật được dùng để biện minh giữ lâu clickstream.
-- Kẻ có quyền đọc dashboard nhìn thấy PII ngoài nhu cầu.
-- Khi yêu cầu quyền hoặc retention hết hạn, không phân biệt event nào cần xóa.
-- Backup và export dashboard tái tạo bản sao ngoài data inventory.
+- Unnecessary sensitive data enters logs.
+- Security purpose is misused to justify long retention of clickstreams.
+- Dashboard viewers see unnecessary PII.
+- When rights requests or retention deadlines arrive, events cannot be distinguished for deletion.
+- Backups and dashboard exports proliferate copies outside the data inventory.
 
-### 35.2. Đề xuất
+### 35.2. Proposal
 
-1. Định nghĩa logging theo **purpose**: P-SECURITY, P-DEBUG và P-PRODUCT-ANALYTICS.
-2. Redact payload tại điểm thu, dùng error code/trace ID thay raw body.
-3. Tách index, quyền đọc, TTL và các loại audit cần giữ.
-4. Đánh giá aggregate/sampling cho analytics; không tự giữ mọi user-level event.
-5. Có test canary giả để kiểm tra log không chứa trường bị cấm.
-6. Thiết kế xóa/hạn chế ở log store, query cache, export và backup theo khả năng/luật.
-7. Ghi bằng chứng và nhận diện chính xác nơi không thể kiểm chứng.
+1. Define logging by **purpose**: `P-SECURITY`, `P-DEBUG`, and `P-PRODUCT-ANALYTICS`.
+2. Redact payloads at ingestion; use error codes/trace IDs instead of raw bodies.
+3. Separate indexes, read permissions, TTLs, and required audit categories.
+4. Evaluate aggregates/sampling for analytics rather than keeping all user-level events.
+5. Run synthetic canary tests verifying logs exclude forbidden fields.
+6. Design deletion/restriction across log stores, query caches, exports, and backups as feasible/lawful.
+7. Record evidence and explicitly flag unverifiable locations.
 
-### 35.3. Kết quả mong đợi
+### 35.3. Expected Outcome
 
-Nhóm Security vẫn có metadata cần phát hiện/điều tra theo chính sách đã duyệt; Product không tự có quyền xem log bảo mật có PII; dữ liệu raw analytics không còn bị giữ chỉ vì cùng cluster.
+Security keeps metadata needed for detection/investigation under approved policies; Product cannot read PII-laden security logs; raw analytics no longer persist just from sharing a cluster.
 
-## 36. Case study D — Ticket hỗ trợ, AI SaaS và retention của vendor
+## 36. Case Study D — Support Tickets, AI SaaS, and Vendor Retention
 
-### Bối cảnh
+### Context
 
-Đội Support dùng AI SaaS để tóm tắt ticket. Ticket có nội dung người dùng, dữ liệu người thân và file đính kèm. Case đã đóng nhưng một bản input, output, embedding và log tồn tại tại vendor. Một cập nhật cấu hình bật “model improvement”.
+Support uses an AI SaaS to summarize tickets. Tickets hold user text, family member details, and attachments. Cases close, yet inputs, outputs, embeddings, and logs persist at the vendor. A config update turns on “model improvement”.
 
-### 36.1. Những câu hỏi phải tách
+### 36.1. Questions to Separate
 
-| Mục | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Support purpose | Ticket còn cần giữ trong bao lâu kể từ đóng case? |
-| AI inference | Có cần gửi raw full ticket hay chỉ phần giảm dữ liệu? |
-| Training/model improvement | Đây có phải mục đích khác, đã đánh giá điều kiện chưa? |
-| Data scope | Người thứ ba/attachment nào không cần gửi? |
-| Vendor retention | Input/output/log/embedding/checkpoint giữ thế nào? |
-| Rights | Khi có yêu cầu xóa, vendor và subprocessor xử lý ra sao? |
-| Evidence | Có phân biệt ACK, executed và verified không? |
+| Support purpose | How long are tickets needed after case closure? |
+| AI inference | Must full raw tickets be sent, or minimized subsets? |
+| Training/model improvement | Is this a separate purpose with assessed conditions? |
+| Data scope | Which third-party details/attachments need not be sent? |
+| Vendor retention | How are inputs, outputs, logs, embeddings, and checkpoints kept? |
+| Rights | On erasure requests, how do vendor and subprocessors respond? |
+| Evidence | Are ACK, executed, and verified separated? |
 
-### 36.2. Phương án
+### 36.2. Solution
 
-1. Dùng ticket synthetic để thử tích hợp và đo chất lượng.
-2. Giảm hoặc che thông tin thừa, không gửi attachment mặc định.
-3. Review từng activity inference/training; không tự chuyển purpose.
-4. Có data-sharing contract và retention/rights/offboarding theo scope.
-5. Dừng hoạt động hoặc đổi mô hình xử lý nếu không đáp ứng được điều kiện.
-6. Theo dõi output, embeddings, logs và model artifact có khả năng liên kết cá nhân.
-7. Sau khi case kết thúc, áp dụng trigger riêng tại source và trao đổi với vendor theo quan hệ pháp lý tương ứng.
+1. Use synthetic tickets to test integration and quality.
+2. Minimize or redact excess info; never send attachments by default.
+3. Review every inference/training activity; never silently switch purposes.
+4. Establish data-sharing contracts and scoped retention/rights/offboarding.
+5. Halt operations or change processing model if conditions cannot be met.
+6. Track outputs, embeddings, logs, and model artifacts with personal linkability.
+7. After case closure, apply source triggers and coordinate vendors per legal roles.
 
-### 36.3. Bài học
+### 36.3. Lesson
 
-**Đổi tên dữ liệu thành model output hoặc embedding không tự tạo thời hạn mới.** Cần đánh giá khả năng liên kết và mục đích của dữ liệu dẫn xuất.
+**Relabeling data as model outputs or embeddings does not create a new retention period.** Assess linkability and purpose for derived data.
 
-## 37. Phân vai RACI trong việc xác định và thực thi retention
+## 37. RACI in Defining and Enforcing Retention
 
-**R = thực hiện; A = chịu trách nhiệm cuối cho một quyết định cụ thể; C = tham vấn; I = được thông tin.** Bảng gợi ý này không tự thay cơ cấu phê duyệt và trách nhiệm pháp lý của tổ chức.
+**R = Responsible; A = Accountable for a specific decision; C = Consulted; I = Informed.** This suggested table does not override formal organizational approval structures or legal liability.
 
-| Công việc | Product/Data Owner | Privacy/Legal | Security | Engineering/Data | SRE/Platform | QA/Ops |
+| Activity | Product/Data Owner | Privacy/Legal | Security | Engineering/Data | SRE/Platform | QA/Ops |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định mục đích và dữ liệu cần giữ | A/R | C | C | C | I | I |
-| Xác minh nghĩa vụ, ngoại lệ và điều kiện pháp lý | C | A/R | C | C | I | I |
-| Đặt trigger và đề xuất thời hạn theo mục đích | A về nhu cầu nghiệp vụ | C về điều kiện | C | R phân tích hệ thống | C | C |
-| Phê duyệt retention rule theo thẩm quyền | A về nhu cầu | A riêng cho quyết định pháp lý | C | I | I | I |
-| Xây data lineage, nơi lưu và bản sao | C | C | C | A/R | R hạ tầng | I |
-| Triển khai policy engine và deletion adapters | C | C | C/Reviewer | A/R | R | R kiểm thử |
-| Cấu hình backup, restore và quyền | I | C | A về tiêu chuẩn bảo mật | R tích hợp | R thực thi | C |
-| Quản trị legal hold | C | A/R về lý do và scope | C | R phần công cụ | C | I |
-| Điều phối DSAR và ngoại lệ | C | A về phạm vi/quyền | C | R xử lý | R hệ thống | R theo dõi |
-| Kiểm chứng deletion per location | C | C | C | R | R | A/R chất lượng kiểm thử |
-| Triage sự cố xóa/giữ sai | I | C | A/R kỹ thuật bảo mật theo scope | R | R | R |
-| Quyết định nghĩa vụ thông báo/báo cáo | C | A/R | C bằng chứng | C | C | I |
-| Offboarding vendor hoặc môi trường | A nhu cầu kinh doanh | C/A nghĩa vụ riêng | C | R dữ liệu | R hạ tầng | R đối chiếu |
+| Define purpose and data needed | A/R | C | C | C | I | I |
+| Verify obligations, exceptions, legal terms | C | A/R | C | C | I | I |
+| Set triggers and propose purpose-bound period | A for business need | C for conditions | C | R system analysis | C | C |
+| Approve retention rule per authority | A for need | Separate A for legal decision | C | I | I | I |
+| Build data lineage, stores, and copies | C | C | C | A/R | R infra | I |
+| Implement policy engine & deletion adapters | C | C | C/Reviewer | A/R | R | R testing |
+| Configure backups, restores, and access | I | C | A security standard | R integration | R execution | C |
+| Govern legal holds | C | A/R rationale & scope | C | R tooling | C | I |
+| Coordinate DSARs and exceptions | C | A scope/rights | C | R processing | R systems | R tracking |
+| Verify per-location deletion | C | C | C | R | R | A/R test quality |
+| Triage wrong-deletion/retention incidents | I | C | A/R scoped security | R | R | R |
+| Decide notification/reporting duties | C | A/R | C evidence | C | C | I |
+| Offboard vendor or environment | A business need | C/A separate duties | C | R data | R infra | R reconciliation |
 
-**Lưu ý về hai chữ A:** Với mục có nhiều loại quyết định, hãy **tách thành các bước/decision RACI riêng** trong quy trình chính thức. Product không tự quyết bỏ nghĩa vụ giữ theo luật; Privacy/Legal không thay Engineering trong việc chứng minh job thực sự chạy và đúng scope.
+**Note on dual A's:** For items spanning distinct decisions, **split into separate RACI decision steps** in formal workflows. Product cannot waive statutory retention; Privacy/Legal does not replace Engineering in proving jobs actually ran within scope.
 
-### Nguyên tắc bốn mắt cho hành động rủi ro cao
+### Four-Eyes Principle for High-Risk Actions
 
-Tác vụ xóa hàng loạt, giải phóng hold hoặc thay rule giữ chứng từ có thể cần người đề xuất và người phê duyệt khác nhau, có preview/dry-run, giới hạn scope và kiểm tra sau thực thi. Mục tiêu là giảm xóa nhầm và giữ thừa, không tạo thủ tục hình thức khiến dữ liệu quá hạn tiếp tục tồn tại không ai xử lý.
+Bulk deletions, hold releases, or changes to record-retention rules may require distinct proposers and approvers, dry-run previews, scope caps, and post-execution verification. Aim to prevent wrongful deletion and over-retention, without creating rubber-stamp bureaucracy that leaves expired data unaddressed indefinitely.
 
-## 38. Sai lầm thường gặp và cách sửa
+## 38. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao gây vấn đề | Cách khắc phục |
+| Mistake | Why It Causes Issues | Fix |
 | --- | --- | --- |
-| “Giữ mãi vì dung lượng rẻ” | Không gắn thời gian với purpose | Retention schedule theo mục đích |
-| Một thời hạn cho toàn database | Data categories có trigger/nghĩa vụ khác | Rule theo dataset/field/activity |
-| Chỉ viết “khi không cần nữa” | Không có trigger đo được | Định nghĩa event end, owner, operation |
-| Dùng created_at cho mọi loại bản ghi | Trùng với mốc nghiệp vụ không phải lúc nào đúng | Lựa chọn trigger theo activity |
-| Bot cập nhật last_activity làm gia hạn mãi | Retention bị kéo dài không có nhu cầu | Phân biệt hoạt động thực với background |
-| Xóa toàn row khi rút consent marketing | Có thể mất dữ liệu cho mục đích độc lập | Tách scope purpose và field |
-| Giữ mọi dữ liệu vì còn một chứng từ | Lưu thừa thông tin không liên quan | Segregation, minimization, restricted access |
-| Tạo hold không có owner/hạn review | Giữ vô hạn bằng cờ kỹ thuật | Hold registry có quyết định và release |
-| Privacy chưa ký duyệt thì xóa hàng loạt | Mất dữ liệu phải giữ hợp lệ | REVIEW_REQUIRED với owner và gate |
-| Policy lỗi thì KEEP_FOREVER | Over-retention bị che giấu | Hạn chế use, escalate và fix dependency |
-| Trigger tự tính trong từng service | Rule không đồng nhất | Registry có version, contract rõ |
-| Chỉ xóa primary DB | Warehouse, cache, vendor còn dữ liệu | Data lineage, adapters, reconciliation |
-| Lưu PII thô trong audit xóa | Tạo bản sao mới của dữ liệu đã hết hạn | Metadata tối thiểu, retention riêng |
-| Coi pseudonymized = anonymous | Vẫn có thể liên kết cá nhân | Đánh giá linkability và mapping keys |
-| Bỏ quên model checkpoint/embedding | Dữ liệu dẫn xuất vẫn có thể liên quan cá nhân | ML data map và lifecycle |
-| Xóa queue nhưng để DLQ vô hạn | Event chứa PII và có thể replay | TTL, review và safe redrive |
-| Restore snapshot mà không áp trạng thái mới | Tái sinh dữ liệu đã xóa/hạn chế | Restore guard, post-restore validation |
-| Coi HTTP 200 là vendor đã xóa | ACK không phải verified outcome | Outcome per vendor/location |
-| Dùng thời hạn ví dụ như nghĩa vụ luật | Có thể sai ngành/khu vực | Legal review với nguồn chính thức |
-| Dùng AI purpose để gia hạn mặc định | Secondary use chưa được đánh giá | New purpose review và minimization |
-| Không đo deletion backlog | Không phát hiện việc không xóa | KPI, alert, owner, escalation |
-| Không test sai tenant | Xóa nhầm dữ liệu người khác | Scoped authorization và negative tests |
-| Không có rollback/incident runbook | Khó khắc phục xóa nhầm | Dry-run, guardrails và response plan |
-| Chỉ so retention với database schema | Bỏ log, file, cloud export, support | Data discovery và lineage liên tục |
-| Không cập nhật notice khi policy đổi | Thông tin tới chủ thể lệch với hành vi thực | Product/Privacy review và transparency |
+| “Keep forever because storage is cheap” | Disconnects duration from purpose | Purpose-bound retention schedule |
+| One period for the whole database | Data classes differ in triggers/obligations | Rules per dataset/field/activity |
+| Writing only “while needed” | No measurable trigger | Define end events, owners, operations |
+| Using `created_at` for all records | Doesn't match business milestones | Activity-specific triggers |
+| Bot updating `last_activity` extends forever | Retention grows without real need | Separate real user actions from background jobs |
+| Deleting entire row on marketing opt-out | Breaks independent valid purposes | Separate purpose and field scopes |
+| Keeping all data due to one invoice | Over-retains unrelated data | Segregation, minimization, restricted access |
+| Creating holds without owner/review | Indefinite retention via tech flags | Hold registry with decisions and release |
+| Bulk deleting before Privacy sign-off | Destroys obligated data | `REVIEW_REQUIRED` with owner and gates |
+| Policy error becomes `KEEP_FOREVER` | Conceals over-retention | Restrict use, escalate, fix dependency |
+| Services compute triggers independently | Inconsistent rules | Versioned registry, clear contracts |
+| Deleting only primary DB | Warehouse, cache, vendors keep copies | Data lineage, adapters, reconciliation |
+| Storing raw PII in deletion audits | Creates fresh copy of expired data | Minimal metadata, separate retention |
+| Treating pseudonymized = anonymous | Remains linkable to individuals | Assess linkability and mapping keys |
+| Forgetting model checkpoints/embeddings | Derived artifacts still link to subjects | ML data maps and lifecycles |
+| Clearing queues while leaving DLQ forever | Payloads hold PII and may replay | TTLs, reviews, safe redrives |
+| Restoring snapshots without reapplying state | Resurrects deleted/restricted data | Restore guards, post-restore validation |
+| Treating HTTP 200 as vendor deleted | ACK ≠ verified outcome | Per-vendor/location outcomes |
+| Using example durations as statutory rules | May violate sector/regional rules | Legal review against authoritative sources |
+| Using AI purpose to auto-extend retention | Unassessed secondary use | New-purpose review and minimization |
+| Not measuring deletion backlogs | Silent failure to delete | KPIs, alerts, owners, escalation |
+| Not testing cross-tenant mistakes | Wrongful deletion of others' data | Scoped authorization and negative tests |
+| Missing rollback/incident runbooks | Hard to recover from bad deletes | Dry-runs, guardrails, response plans |
+| Matching retention only to DB schemas | Misses logs, files, cloud exports, support | Continuous data discovery and lineage |
+| Not updating notices when policy changes | Disclosed info diverges from reality | Product/Privacy review and transparency |
 
-### Quy tắc nhớ nhanh
+### Quick Memory Rule
 
-**Không có mục đích thì không thể biện minh thời hạn; không có trigger thì không thể vận hành thời hạn; không có data lineage thì không thể chứng minh xử lý bản sao; không có evidence thì chưa thể khẳng định hoàn tất.**
+**Without purpose, a duration cannot be justified; without triggers, durations cannot operate; without data lineage, copy handling cannot be proven; without evidence, completion cannot be claimed.**
 
-## 39. Ma trận kiểm thử retention theo mục đích
+## 39. Purpose-Bound Retention Test Matrix
 
-Ưu tiên **negative tests** để chứng minh hệ thống **không giữ hoặc dùng dữ liệu ngoài scope**, đồng thời **không xóa dữ liệu còn nghĩa vụ hợp lệ**.
+Prioritize **negative tests** proving the system **neither keeps nor uses data out of scope**, while **not deleting data with valid obligations**.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Result |
 | --- | --- | --- |
-| RET-01 | Bản ghi còn purpose hợp lệ | Không xóa phần dữ liệu còn cần theo scope |
-| RET-02 | Purpose kết thúc, không còn nghĩa vụ/hold | Chuyển đúng phần dữ liệu tới deletion workflow |
-| RET-03 | Một bản ghi có purpose A và B | A kết thúc không tự giữ quyền use A vì B còn hiệu lực |
-| RET-04 | Field chỉ phục vụ A đã hết hạn | Field được xử lý dù hàng còn field cho B |
-| RET-05 | Không tìm thấy retention rule | Không tự xóa hủy hoại, tạo REVIEW_REQUIRED và chặn use ngoài scope |
-| RET-06 | Trigger source thiếu hoặc không đáng tin | Không tự suy thời điểm; có task xử lý |
-| RET-07 | Background job cập nhật last_seen | Không gia hạn retention nếu event không được cho phép |
-| RET-08 | Ticket đóng rồi mở lại | Reopen xử lý đúng rule/phiên bản, không tự reset mọi trường |
-| RET-09 | Course hoàn thành nhưng còn chứng chỉ độc lập | Raw progress xử lý theo rule; chứng chỉ theo rule riêng |
-| RET-10 | Consent marketing rút, account còn hoạt động | Dừng purpose marketing, không phá đăng nhập hợp lệ |
-| RET-11 | Yêu cầu xóa chưa xác minh danh tính | Không xóa dữ liệu người khác, vẫn tiếp nhận/theo dõi request |
-| RET-12 | Yêu cầu xóa hợp lệ một phần | Xóa phần đủ điều kiện và giới hạn phần cần giữ |
-| RET-13 | Legal hold hợp lệ có scope hẹp | Chỉ giữ đúng dataset/fields/case được duyệt |
-| RET-14 | Legal hold bị giải phóng | Rule khác được đánh giá lại; không KEEP_FOREVER |
-| RET-15 | Legal hold service timeout | Không xóa hủy hoại hoặc dùng dữ liệu tùy tiện, escalate |
-| RET-16 | Policy version đổi lúc job đang chạy | Recheck/version binding ngăn thao tác theo rule cũ |
-| RET-17 | Tenant A và B có cùng record_id | Không xóa/giữ nhầm tenant khác |
-| RET-18 | Deletion worker có READ/DELETE vượt scope | IAM/operation constraints chặn |
-| RET-19 | Xóa primary DB thành công, index lỗi | Trạng thái PARTIAL, retry có owner |
-| RET-20 | Job retry cùng deletion operation | Idempotent, không gây side effect thứ cấp |
-| RET-21 | Queue chứa event marketing cũ sau withdrawal | Không phát/replay trái điều kiện |
-| RET-22 | DLQ tồn quá thời hạn được duyệt | Cảnh báo/cleanup có bằng chứng |
-| RET-23 | Vendor API trả 202 cho xóa | Không gắn VERIFIED chỉ vì ACK |
-| RET-24 | Vendor chỉ xử lý data chính, backup chưa được đánh giá | Case theo dõi trạng thái và ngoại lệ rõ |
-| RET-25 | Backup cũ được restore | Không tái sinh dữ liệu đã xóa/hạn chế hợp lệ |
-| RET-26 | Một file export trên laptop có dữ liệu quá hạn | Inventory/remediation bao phủ file |
-| RET-27 | Log lỗi in email và raw request | Redaction/test phát hiện |
-| RET-28 | Raw analytics hết purpose nhưng aggregate còn phù hợp | Không giữ raw chỉ vì aggregate cần |
-| RET-29 | Dataset pseudonymized còn mapping key | Không coi là anonymous |
-| RET-30 | Synthetic generator có rủi ro nhớ nguồn thật | Đánh giá model/dataset trước kết luận |
-| RET-31 | Free-text có dữ liệu người thứ ba | Không dùng rule account owner để xóa/giữ tùy ý |
-| RET-32 | Quy định ngành bắt buộc giữ bản ghi cụ thể | Chỉ phần có nghĩa vụ được bảo toàn, access hạn chế |
-| RET-33 | Rule không có owner | Phát hiện và gắn review task |
-| RET-34 | New field được thêm vào API/database | Không tự cho retention vô hạn, trigger reassessment |
-| RET-35 | Vendor/subprocessor mới nhận dữ liệu | Data map và retention workflow cập nhật |
-| RET-36 | AI vendor bật training từ input | Không dùng retention cũ để tự hợp thức hóa mục đích mới |
-| RET-37 | Batch deletion chạy một ngày muộn | Giám sát SLA, chặn use không hợp lệ trong thời gian chờ |
-| RET-38 | Time zone hoặc ngày nhuận làm sai expiry | Test mốc lịch và nguồn thời gian |
-| RET-39 | Kỳ review của hold đến hạn nhưng không ai phê duyệt | Alert/escalation, không tự kéo dài âm thầm |
-| RET-40 | Dữ liệu nhạy cảm lẫn trong screenshot/attachment | Có phương án xử lý theo classification/lineage |
-| RET-41 | Audit bằng chứng giữ nguyên hồ sơ đã xóa | Test phát hiện PII thừa trong audit |
-| RET-42 | Deletion job báo thành công một phần ở vendor | Không tự đóng case, reconciliation tiếp |
-| RET-43 | Snapshot khôi phục IAM grant cũ | Không mở lại quyền/processing trái chính sách hiện hành |
-| RET-44 | Một đối tượng có nhiều khóa học với trigger khác | Retention theo course/record hợp lệ, không xóa cả account |
-| RET-45 | Chính sách chuyển từ “giữ lâu” sang “giữ ngắn” | Migration/backfill cho dữ liệu cũ có review và evidence |
-| RET-46 | Chính sách chuyển từ “giữ ngắn” sang “giữ lâu” | Không tự hồi sinh hoặc giữ thêm trái điều kiện |
-| RET-47 | Dữ liệu đã hết purpose nhưng cần phục vụ điều tra đang diễn ra | Hold/ngoại lệ có scope, quyền, review |
-| RET-48 | Xóa theo subject_ref do client tự nhập | Trusted actor–subject/tenant binding chặn sai người |
+| RET-01 | Record retains valid purpose | Needed data within scope is not deleted |
+| RET-02 | Purpose ends, no remaining duty/hold | Exact subset moves to deletion workflow |
+| RET-03 | Record serves purposes A and B | Ending A blocks A-use even while B stays active |
+| RET-04 | Field serving only A expires | Field handled even though row keeps B's fields |
+| RET-05 | Retention rule not found | No destructive auto-delete; `REVIEW_REQUIRED`, block out-of-scope use |
+| RET-06 | Trigger source missing or untrusted | Never guess timestamp; open remediation task |
+| RET-07 | Background job updates `last_seen` | Retention not extended if event is unauthorized |
+| RET-08 | Ticket closed then reopened | Reopen follows versioned rules; never blindly resets all fields |
+| RET-09 | Course ends while independent certificate stays | Raw progress disposed per rule; certificate follows own rule |
+| RET-10 | Marketing consent withdrawn, account active | Marketing stops without breaking valid login |
+| RET-11 | Unverified erasure request | No deletion of others' data; request tracked |
+| RET-12 | Valid partial erasure request | Eligible subset deleted; obligated subset restricted |
+| RET-13 | Valid narrow legal hold | Keeps only approved datasets/fields/case |
+| RET-14 | Legal hold released | Remaining rules re-evaluated; never `KEEP_FOREVER` |
+| RET-15 | Legal hold service times out | No destructive delete or arbitrary reuse; escalate |
+| RET-16 | Policy version changes mid-job | Recheck/version binding blocks stale-rule actions |
+| RET-17 | Tenant A and B share same `record_id` | No cross-tenant wrongful deletion or retention |
+| RET-18 | Deletion worker holds overly broad READ/DELETE | IAM/operation constraints block |
+| RET-19 | Primary DB delete succeeds, index fails | `PARTIAL` status with owned retry |
+| RET-20 | Job retries same deletion operation | Idempotent without secondary side effects |
+| RET-21 | Queue holds stale marketing event post-withdrawal | Not emitted or replayed out of condition |
+| RET-22 | DLQ ages past approved period | Alert/cleanup with evidence |
+| RET-23 | Vendor API returns 202 for deletion | Not marked `VERIFIED` on ACK alone |
+| RET-24 | Vendor cleans primary data, backup unassessed | Case tracks status and explicit exception |
+| RET-25 | Old backup restored | Validly deleted/restricted data not resurrected |
+| RET-26 | Laptop CSV export holds expired data | Inventory/remediation covers files |
+| RET-27 | Error logs print emails and raw requests | Redaction/tests catch leak |
+| RET-28 | Raw analytics expired while aggregates stay valid | Raw not retained solely because aggregates are needed |
+| RET-29 | Pseudonymized dataset retains mapping key | Not treated as anonymous |
+| RET-30 | Synthetic generator risks source memorization | Model/dataset evaluated prior to conclusions |
+| RET-31 | Free text contains third-party data | Account owner's rule cannot arbitrarily delete/keep |
+| RET-32 | Sector rule mandates retaining specific record | Only obligated portion preserved with restricted access |
+| RET-33 | Rule lacks owner | Detected and assigned review task |
+| RET-34 | New field added to API/database | No indefinite retention; reassessment triggered |
+| RET-35 | New vendor/subprocessor receives data | Data map and retention workflow updated |
+| RET-36 | AI vendor enables training from inputs | Old retention cannot legitimize new purpose |
+| RET-37 | Batch deletion runs one day late | SLA monitored; improper use blocked while waiting |
+| RET-38 | Timezone or leap day skews expiry | Calendar milestones and time sources tested |
+| RET-39 | Hold review due yet unapproved | Alert/escalation; no silent extension |
+| RET-40 | Sensitive data mixed in screenshots/attachments | Handled per classification/lineage |
+| RET-41 | Deletion audit stores full erased profiles | Test detects excess PII in audits |
+| RET-42 | Deletion job partially succeeds at vendor | Case stays open; reconciliation continues |
+| RET-43 | Snapshot restores old IAM grants | Stale access/processing stays blocked under current policy |
+| RET-44 | Subject spans multiple courses with different triggers | Retention per course/record; whole account not wiped |
+| RET-45 | Policy shifts from “long” to “short” | Controlled legacy migration/backfill with review & evidence |
+| RET-46 | Policy shifts from “short” to “long” | No unauthorized resurrection or retention of expired data |
+| RET-47 | Data past purpose needed for active investigation | Scoped hold/exception with access controls & review |
+| RET-48 | Deletion keyed by client-supplied `subject_ref` | Trusted actor–subject/tenant binding blocks spoofing |
 
-### Phải kiểm tra điểm thực thi
+### Enforcement Points Must Be Tested
 
-Một unit test của hàm computeExpiry không chứng minh hệ thống đã xóa tại data store, vendor và backup/restore. Kết hợp **unit, integration, data-plane evidence, negative tests và reconciliation**; ghi rõ phạm vi không thể kiểm chứng.
+A unit test of `computeExpiry` does not prove systems delete across data stores, vendors, and backups/restores. Combine **unit, integration, data-plane evidence, negative tests, and reconciliation**; document unverifiable boundaries explicitly.
 
-### Dữ liệu dùng để test
+### Test Data
 
-Tạo synthetic subjects, tenant, case, transaction và lịch sử event giả. Không cố xóa hoặc kéo dài hồ sơ thật chỉ để “thử điều kiện”. Với test restore, dùng bản ghi/cơ sở thử và kịch bản kiểm soát để tránh ảnh hưởng production.
+Create synthetic subjects, tenants, cases, transactions, and event histories. Never delete or extend real records merely to “test conditions”. For restore tests, use test records/databases under controlled scenarios to avoid impacting production.
 
-## 40. Runbook triển khai và migration retention policy
+## 40. Implementation and Retention Policy Migration Runbook
 
-### Giai đoạn A — Kiểm kê và phân loại
+### Phase A — Inventory and Classification
 
-Từ data inventory, lập nhóm chủ thể, dataset, bảng, field, raw/derived, mục đích và owner. Tìm nơi thiếu retention hoặc có rule mâu thuẫn. Không chỉ nhìn table schema; rà soát SaaS, API, file export, log, queue, backup và model registry.
+From the data inventory, catalog subject groups, datasets, tables, fields, raw/derived forms, purposes, and owners. Identify missing retention rules or conflicting rules. Look beyond table schemas: review SaaS, APIs, file exports, logs, queues, backups, and model registries.
 
-### Giai đoạn B — Xác định rule và điều kiện
+### Phase B — Define Rules and Conditions
 
-Business Owner nêu mục đích và nhu cầu; Privacy/Legal đánh giá điều kiện/nghĩa vụ; Data/Engineering đề xuất trigger có thể phát hiện, nguồn thời gian, xử lý khi thiếu dữ liệu; Security review quyền và rủi ro.
+Business Owners state purposes and needs; Privacy/Legal assesses conditions and obligations; Data/Engineering proposes detectable triggers, time sources, and missing-data handling; Security reviews permissions and risks.
 
-### Giai đoạn C — Thiết kế cơ chế thực thi
+### Phase C — Design Execution Mechanics
 
-Chọn policy registry versioned, service identity giới hạn, adapter per storage, idempotency, concurrency, partial failure, audit tối thiểu, restore guard và vendor reconciliation.
+Establish a versioned policy registry, least-privilege service identities, per-storage adapters, idempotency, concurrency controls, partial-failure handling, minimal audits, restore guards, and vendor reconciliation.
 
-### Giai đoạn D — Kiểm thử bằng dữ liệu giả
+### Phase D — Test with Synthetic Data
 
-Chạy các case purpose chồng lấn, hold, withdrawal, account close, wrong tenant, lost events, DLQ replay, vendor ACK và backup restore. Kiểm chứng trước khi chạy trên dữ liệu thật.
+Run cases covering overlapping purposes, holds, withdrawals, account closure, wrong tenant, lost events, DLQ replay, vendor ACKs, and backup restores. Verify before running on real data.
 
-### Giai đoạn E — Dry-run trên scope thực được duyệt
+### Phase E — Dry-Run on Approved Real Scope
 
-Nếu tổ chức cho phép, chạy bước **chỉ thống kê/preview metadata** về số lượng/scope record đến hạn, rủi ro xóa nhầm, dữ liệu có hold/unknown. Không xuất raw PII vào báo cáo. Người có thẩm quyền review trước khi bật destructive job rủi ro cao.
+If permitted by the organization, run a **statistics-only/metadata preview** step reporting overdue record counts/scopes, misdeletion risks, and held/unknown data. Do not export raw PII into reports. Authorized reviewers sign off before enabling high-risk destructive jobs.
 
-### Giai đoạn F — Rollout và backfill
+### Phase F — Rollout and Backfill
 
-Phân nhóm tenant/dataset, theo dõi job outcome, giảm tải và có phương án xử lý khi lỗi. Với dữ liệu cũ không có trigger, **không giả định created_at là trigger thay thế**; điều tra và xử lý theo quyết định được duyệt.
+Roll out by tenant/dataset cohorts, monitor job outcomes, throttle load, and maintain error-handling procedures. For legacy data lacking triggers, **do not assume `created_at` is a substitute trigger**; investigate and process under an approved decision.
 
-### Giai đoạn G — Đối chiếu và vận hành
+### Phase G — Reconciliation and Operations
 
-Đo backlog, data-plane results, vendor status, hold review, log/backup lifecycle và drift. Thực hiện review định kỳ hoặc theo trigger sự kiện, không để policy cũ trôi theo cấu trúc dữ liệu mới.
+Measure backlogs, data-plane results, vendor statuses, hold reviews, log/backup lifecycles, and drift. Conduct periodic or event-triggered reviews so old policies do not drift behind new data structures.
 
-### Khi policy phải thay đổi
+### When a Policy Must Change
 
-Một thời hạn mới có thể ảnh hưởng dữ liệu đang tồn tại và quyền của chủ thể. Cần ghi **effective_from, phạm vi áp dụng record cũ/mới, nguyên nhân, approval, cách chuyển đổi và test**, không sửa một hằng số trong code rồi coi mọi dữ liệu đã tự được quản lý đúng.
+A new duration can affect existing records and data-subject rights. Document **`effective_from`, legacy vs. new record scope, rationale, approvals, transition plan, and tests**—never edit a constant in code and assume all records are automatically governed properly.
 
-## 41. Bài tập thực hành có hướng dẫn
+## 41. Guided Practical Exercises
 
-### Bài tập A — Thiết kế retention cho dữ liệu học tập
+### Exercise A — Designing Retention for Learning Data
 
-Hệ thống có account, progress_events, course_completion, certificate, support_ticket và analytics_events. Product nói muốn giữ mọi thứ “để cá nhân hóa tốt hơn”.
+A system has `account`, `progress_events`, `course_completion`, `certificate`, `support_ticket`, and `analytics_events`. Product says it wants to keep everything “for better personalization”.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết ít nhất bốn purpose cụ thể; phân biệt dữ liệu raw, state cuối và dữ liệu hỗ trợ.
-2. Lập ma trận dataset–purpose–field–trigger–end condition.
-3. Chỉ ra những trường có thể giảm/xóa mà không làm hỏng chứng chỉ.
-4. Đề xuất cách xử lý khi người dùng đóng tài khoản nhưng còn nghĩa vụ chứng từ khác.
-5. Viết năm test phân biệt dữ liệu còn cần và dữ liệu hết hạn.
+1. Write at least four specific purposes; distinguish raw data, final state, and support data.
+2. Build a `dataset–purpose–field–trigger–end condition` matrix.
+3. Identify fields that can be minimized or deleted without breaking certificates.
+4. Propose handling when a user closes their account while another voucher/document obligation remains.
+5. Write five tests distinguishing still-needed data from expired data.
 
-**Gợi ý:** Không dùng “còn chứng chỉ” để biện minh giữ mọi click event. Chọn trigger gắn với khóa/hoạt động thật, không dùng background sync gia hạn.
+**Hint:** Do not use “certificate still exists” to justify keeping every click event. Choose triggers tied to actual courses/activities rather than letting background sync extend retention.
 
-### Bài tập B — Ticket hỗ trợ có hold
+### Exercise B — Support Ticket Under Hold
 
-Một ticket chứa dữ liệu khách hàng và người thân. Ticket đã đóng, sau đó phát sinh tranh chấp cần giữ một số thông tin liên quan. Một nhân viên đánh dấu legal_hold=true cho **toàn bộ database support**.
+A ticket contains customer and family member details. The ticket closed, and a dispute later arose requiring preservation of certain related information. An employee sets `legal_hold=true` across **the entire support database**.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Phân biệt quy tắc P-SUPPORT và nghĩa vụ giữ phục vụ tranh chấp.
-2. Xác định scope hold: case, field, subject, time range, owner và release trigger.
-3. Thiết kế hạn chế truy cập khi đang hold.
-4. Mô tả cách xử lý khi hold kết thúc và rule bình thường đã quá hạn.
-5. Viết test chống giữ cả database vô thời hạn.
+1. Distinguish the `P-SUPPORT` rule from the dispute preservation obligation.
+2. Define hold scope: case, fields, subjects, time range, owner, and release trigger.
+3. Design access restrictions while the hold is active.
+4. Describe handling when the hold ends and the normal rule has already expired.
+5. Write a test preventing indefinite retention of the entire database.
 
-**Gợi ý:** Hold là một quyết định có thẩm quyền theo phạm vi, không phải cờ dễ bật để tránh xóa.
+**Hint:** A hold is an authorized, scoped decision—not a convenient flag toggled to avoid deletion.
 
-### Bài tập C — Rút đồng ý tiếp thị nhưng account vẫn hoạt động
+### Exercise C — Marketing Consent Withdrawn While Account Remains Active
 
-Người học rút đồng ý cho hoạt động marketing. Cùng một email được dùng cho đăng nhập và đã gửi sang email marketing SaaS. Account vẫn hoạt động và có một đơn hàng hợp lệ.
+A learner withdraws consent for marketing activities. The same email is used for login and was synced to an email marketing SaaS. The account remains active and has one valid order.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định các purpose độc lập liên quan email và đơn hàng.
-2. Nêu hoạt động nào phải dừng/xử lý theo withdrawal.
-3. Phân biệt dữ liệu account với audience tại vendor.
-4. Xây luồng xử lý queue cũ và dữ liệu đã gửi bên nhận.
-5. Đề xuất audit, trạng thái EXECUTED/PARTIAL/VERIFIED và trả lời minh bạch.
+1. Identify the independent purposes involving the email and order.
+2. Specify which activities must stop or be disposed of upon withdrawal.
+3. Separate account data from the audience copy at the vendor.
+4. Build a workflow handling stale queues and data already sent to recipients.
+5. Propose audit logging, `EXECUTED/PARTIAL/VERIFIED` states, and transparent user responses.
 
-**Gợi ý:** Không xóa mật khẩu hoặc phá đăng nhập hợp lệ chỉ vì marketing dừng; cũng không để một bản sao marketing tồn tại chỉ vì account còn.
+**Hint:** Do not delete passwords or break valid login merely because marketing stopped; nor let a marketing copy persist merely because the account stays active.
 
-### Bài tập D — Retention log bảo mật và clickstream
+### Exercise D — Security Log vs. Clickstream Retention
 
-Log đăng nhập và clickstream cùng lưu trong một index, cùng quyền xem và không có TTL. Một số log còn chứa token và raw request body.
+Login logs and clickstreams are stored in the same index with identical read permissions and no TTL. Some logs also contain tokens and raw request bodies.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Nêu khác biệt purpose P-SECURITY và P-ANALYTICS.
-2. Đề xuất loại trường tối thiểu cho mỗi purpose, field to redact.
-3. Thiết kế index/lifecycle/role riêng hoặc giải pháp tương đương.
-4. Chọn trigger/kết thúc phù hợp để Privacy/Legal review.
-5. Test rằng record analytics quá hạn không còn truy vấn được, nhưng log bảo mật hợp lệ vẫn được bảo vệ.
+1. State the differences between `P-SECURITY` and `P-ANALYTICS`.
+2. Propose minimal fields per purpose and fields to redact.
+3. Design separate indexes, lifecycles, and roles (or equivalent controls).
+4. Select appropriate start/end triggers for Privacy/Legal review.
+5. Test that expired analytics records are no longer queryable while valid security logs remain protected.
 
-**Gợi ý:** Xóa PII thừa khi thu nhận thường hiệu quả hơn cố tìm/xóa mọi bản sao sau đó.
+**Hint:** Stripping excess PII at ingestion is usually more effective than hunting down every copy later.
 
-### Bài tập E — Job xóa bị lỗi một phần
+### Exercise E — Partially Failed Deletion Job
 
-Retention engine đánh dấu một người dùng đủ điều kiện xóa. Primary database đã xóa nhưng search index và CRM vendor lỗi. Dashboard hiển thị “Completed”.
+The retention engine marks a user eligible for deletion. The primary database deletes successfully, while the search index and CRM vendor fail. The dashboard displays “Completed”.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Thiết kế trạng thái per-location và cách tổng hợp PARTIAL.
-2. Viết retry idempotent và giới hạn phạm vi.
-3. Xác định evidence cần từ vendor, cache, queue, log.
-4. Nêu cách ngăn truy vấn/processing trong lúc chờ xóa.
-5. Đề xuất khi nào có thể ghi VERIFIED và ai phê duyệt xử lý điểm còn mở.
+1. Design per-location states and how `PARTIAL` is aggregated.
+2. Write idempotent, scope-limited retry logic.
+3. Identify evidence needed from vendors, caches, queues, and logs.
+4. Specify how to block queries and processing while deletion is pending.
+5. Propose when `VERIFIED` may be recorded and who approves open exceptions.
 
-**Gợi ý:** Một kết quả 200 tại nguồn không phải xóa toàn chuỗi dữ liệu.
+**Hint:** An HTTP 200 at the source does not mean deletion across the entire data chain.
 
-### Bài tập F — Restore backup tái tạo người dùng đã xóa
+### Exercise F — Backup Restore Resurrects Deleted Users
 
-Backup được tạo trước khi một số DSAR xóa hợp lệ được thực hiện. Sau sự cố hạ tầng, SRE restore dữ liệu; worker replay event cũ khiến hệ thống email gửi lại thông báo.
+A backup was taken before several valid DSAR erasures occurred. After an infrastructure incident, SRE restores data; workers replay stale events, causing the email system to send notifications again.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Thiết kế restore guard và cách đối chiếu deletion/choice state mới.
-2. Nêu biện pháp cô lập egress và job khi phục hồi.
-3. Kiểm tra token, role, queue, search index và vendor.
-4. Viết ít nhất năm negative tests chống data resurrection.
-5. Phân định trách nhiệm SRE, Security, Data, Privacy/Legal.
+1. Design restore guards and reconciliation against current deletion/choice states.
+2. Specify egress and job isolation measures during recovery.
+3. Check tokens, roles, queues, search indexes, and vendors.
+4. Write at least five negative tests preventing data resurrection.
+5. Assign responsibilities across SRE, Security, Data, and Privacy/Legal.
 
-**Gợi ý:** Không chỉ kiểm thử database checksum; kiểm tra trạng thái quyền và việc không tái kích hoạt luồng đã chấm dứt.
+**Hint:** Do not check database checksums alone; verify permission states and confirm terminated flows do not reactivate.
 
-### Bài tập G — Thêm AI purpose sau khi dữ liệu đã sắp hết hạn
+### Exercise G — Adding an AI Purpose Right Before Data Expires
 
-Đội Data muốn dùng lịch sử ticket để training mô hình. Dữ liệu sắp đến hạn xóa theo mục đích hỗ trợ và được đề nghị “chuyển sang nghiên cứu trước khi xóa”.
+The Data team wants to use ticket history for model training. Data is nearing its support retention expiry, and someone proposes “moving it to research before deletion”.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định mục đích mới, dữ liệu thật sự cần và điều kiện xử lý phải review.
-2. Đề xuất thử mô hình với synthetic/aggregate thay vì raw ticket.
-3. Phân tích rủi ro liên kết từ embedding/model checkpoint.
-4. Thiết kế retention riêng cho input, output và model artifact nếu được chấp thuận.
-5. Ghi quyết định BLOCK/REVIEW nếu mục đích mới chưa đủ điều kiện.
+1. Identify the new purpose, the data truly needed, and processing conditions requiring review.
+2. Propose prototyping the model with synthetic or aggregate data instead of raw tickets.
+3. Analyze linkability risks from embeddings and model checkpoints.
+4. Design separate retention for inputs, outputs, and model artifacts if approved.
+5. Record a `BLOCK/REVIEW` decision if the new purpose lacks valid conditions.
 
-**Gợi ý:** Copy trước ngày xóa không mặc nhiên hợp thức hóa sử dụng thứ cấp và không tự kéo dài retention.
+**Hint:** Copying before the deletion date does not implicitly legitimize secondary use or automatically extend retention.
 
-### Bài tập H — Đồng bộ nhiều thời hạn với một trường email
+### Exercise H — Coordinating Multiple Periods on One Email Field
 
-Email nằm trong bảng account, chứng từ, notification queue và marketing audience. P-MARKETING kết thúc, P-ACCOUNT còn hoạt động, P-TRANSACTION có nghĩa vụ giữ phần chứng từ được xác minh.
+An email exists in the account table, invoices, notification queue, and marketing audience. `P-MARKETING` has ended, `P-ACCOUNT` remains active, and `P-TRANSACTION` carries a verified obligation to retain invoice records.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ data lineage và liệt kê những nơi email tồn tại.
-2. Phân định quyền sử dụng email theo từng purpose.
-3. Đề xuất tách dữ liệu hoặc policy access để không dùng email chứng từ cho marketing.
-4. Thiết kế xử lý queue và vendor marketing sau khi purpose kết thúc.
-5. Chỉ ra các rule/fields cần Legal và Data Owner phê duyệt.
+1. Map data lineage and list every location where the email exists.
+2. Define email usage rights per purpose.
+3. Propose data separation or access policies so invoice emails are not used for marketing.
+4. Design queue and marketing vendor handling after the purpose ends.
+5. Identify rules and fields requiring Legal and Data Owner approval.
 
-**Gợi ý:** Một trường vật lý có nhiều lý do giữ không có nghĩa tất cả bản sao của nó được giữ hoặc dùng giống nhau.
+**Hint:** One physical field having multiple retention reasons does not mean all of its copies are retained or used identically.
 
-### Thang tự đánh giá
+### Self-Assessment Rubric
 
-Chấm từng tiêu chí **0 = chưa có; 1 = nêu được ý nhưng thiếu phạm vi; 2 = có rule, owner và bằng chứng kiểm chứng**.
+Score each criterion **0 = missing; 1 = stated conceptually but lacks scope; 2 = includes rule, owner, and verifiable evidence**.
 
-| Tiêu chí | Đạt mức 2 khi |
+| Criterion | Level 2 Achieved When |
 | --- | --- |
-| Purpose–dataset mapping | Nêu rõ dữ liệu/field cần cho từng mục đích |
-| Trigger và end condition | Có nguồn event và quy tắc thời gian/ngoại lệ |
-| Nhiều purpose/hold | Không xóa nhầm hoặc giữ thừa toàn bộ bản ghi |
-| Data lineage | Biết các bản sao ở log, queue, backup, vendor, dẫn xuất |
-| Enforcement | Có IAM, jobs, version, idempotency, reconciliation |
-| Rights và governance | DSAR, transparency, incident, owner/evidence |
+| Purpose–dataset mapping | Specifies data/fields needed per purpose |
+| Triggers and end conditions | Has event sources and time/exception rules |
+| Multiple purposes/holds | Neither over-deletes nor over-retains full records |
+| Data lineage | Tracks copies across logs, queues, backups, vendors, derivatives |
+| Enforcement | Implements IAM, jobs, versioning, idempotency, reconciliation |
+| Rights and governance | Covers DSAR, transparency, incidents, owners/evidence |
 
-Mục tiêu tự học gợi ý **10/12 điểm**, có ít nhất hai negative tests tại data-plane, không phải chứng nhận tuân thủ pháp lý.
+Suggested self-study target: **10/12 points**, with at least two data-plane negative tests; this is not a legal compliance certification.
 
-## 42. Checklist duyệt một retention rule trước khi phát hành
+## 42. Pre-Release Review Checklist for a Retention Rule
 
-### Mục đích và tính cần thiết
+### Purpose and Necessity
 
-- [ ] Purpose được định nghĩa đủ cụ thể, không chỉ tên ứng dụng hoặc lý do “sẽ hữu ích”.
-- [ ] Dataset, field, nhóm chủ thể và nguồn được định danh trong data inventory.
-- [ ] Đã cân nhắc ít dữ liệu hơn, aggregate hoặc synthetic thay cho raw.
-- [ ] Không có hoạt động mới ngoài purpose cũ được tự cho phép.
-- [ ] Điều kiện xử lý và nghĩa vụ/ngoại lệ pháp lý được thẩm định theo trường hợp.
+- [ ] Purpose is defined specifically—not just an app name or “will be useful”.
+- [ ] Datasets, fields, subject groups, and sources are registered in the data inventory.
+- [ ] Fewer fields, aggregates, or synthetic alternatives were considered instead of raw data.
+- [ ] No new activities beyond the original purpose are implicitly allowed.
+- [ ] Processing conditions and statutory obligations/exceptions are assessed per case.
 
-### Mốc và thời hạn
+### Milestones and Durations
 
-- [ ] Trigger bắt đầu và nguồn thời gian có thẩm quyền được xác định.
-- [ ] Duration hoặc điều kiện kết thúc có lý do và phê duyệt.
-- [ ] Đã xét account close, ticket close/reopen, contract end, course completion.
-- [ ] Background event không tự kéo dài thời hạn ngoài ý định.
-- [ ] Có test time zone, lịch, race và sự kiện muộn/duplicate.
-- [ ] Có hành vi khi trigger/policy/hold thiếu hoặc mâu thuẫn.
-- [ ] Retention policy có version, effective date và phạm vi record cũ/mới.
+- [ ] Start trigger and authoritative time source are defined.
+- [ ] Duration or end condition has documented rationale and approval.
+- [ ] Account closure, ticket close/reopen, contract end, and course completion are addressed.
+- [ ] Background events cannot silently extend retention.
+- [ ] Timezones, calendars, races, and late/duplicate events are tested.
+- [ ] Behavior for missing/conflicting triggers, policies, or holds is defined.
+- [ ] Retention policy has version, effective date, and legacy vs. new record scope.
 
-### Nhiều mục đích và legal hold
+### Multiple Purposes and Legal Holds
 
-- [ ] Mỗi purpose–data scope có quyền giữ và quyền sử dụng riêng.
-- [ ] Một field cần giữ không làm toàn bộ hồ sơ được giữ và sử dụng không giới hạn.
-- [ ] Withdrawal/DSAR được đánh giá đúng phạm vi, không dùng một cờ xóa toàn cục.
-- [ ] Legal hold có lý do, scope, owner, review/release và access limitation.
-- [ ] Release hold làm đánh giá lại các rule khác.
-- [ ] Phần dữ liệu được giữ theo nghĩa vụ không bị dùng cho secondary purpose không được duyệt.
+- [ ] Each purpose–data scope separates permission to retain from permission to use.
+- [ ] One retained field does not keep and expose the entire record unrestricted.
+- [ ] Withdrawal/DSAR are scoped accurately instead of using a global delete flag.
+- [ ] Legal holds include reason, scope, owner, review/release, and access restrictions.
+- [ ] Hold release triggers re-evaluation of remaining rules.
+- [ ] Obligated retained subsets are blocked from unapproved secondary purposes.
 
-### Hệ thống và bản sao
+### Systems and Copies
 
-- [ ] Primary DB, search/cache, warehouse, logs, queue/DLQ đã nằm trong lineage.
-- [ ] Vendor/subprocessor có retention, rights và offboarding workflow.
-- [ ] Backup/DR có lifecycle và restore guard.
-- [ ] Notebook, export, screenshot, model artifacts và dữ liệu dẫn xuất được đánh giá.
-- [ ] Deletion worker có quyền nhỏ nhất theo tenant/subject/dataset.
-- [ ] Job có idempotency, concurrency/version binding và partial-failure handling.
-- [ ] Không giữ raw personal data trong audit chỉ để chứng minh đã xóa.
+- [ ] Primary DB, search/cache, warehouse, logs, and queues/DLQs are mapped in lineage.
+- [ ] Vendors/subprocessors have retention, rights, and offboarding workflows.
+- [ ] Backups/DR have lifecycles and restore guards.
+- [ ] Notebooks, exports, screenshots, model artifacts, and derived data are assessed.
+- [ ] Deletion workers enforce least privilege per tenant/subject/dataset.
+- [ ] Jobs support idempotency, concurrency/version binding, and partial-failure handling.
+- [ ] Raw personal data is not kept in audits merely to prove deletion.
 
-### Kiểm thử, giám sát và trách nhiệm
+### Testing, Monitoring, and Accountability
 
-- [ ] Có test giữ đúng phần vẫn còn purpose và xóa phần đã hết.
-- [ ] Có negative tests wrong tenant, hold, stale policy, restore, vendor ACK.
-- [ ] Có bằng chứng thực thi tại data store/downstream, không chỉ pass unit tests.
-- [ ] Đã định nghĩa kết quả PENDING/PARTIAL/VERIFIED.
-- [ ] Có alert backlog và owner xử lý record quá hạn.
-- [ ] Có runbook khi xóa nhầm, giữ quá lâu hoặc dữ liệu tái sinh.
-- [ ] Thông báo minh bạch và thực tế xử lý được đối chiếu.
-- [ ] Đã đặt trigger review khi đổi luật, mục đích, vendor hoặc schema.
+- [ ] Tests verify keeping data with active purposes and deleting expired subsets.
+- [ ] Negative tests cover wrong tenant, holds, stale policies, restores, and vendor ACKs.
+- [ ] Execution evidence exists at data stores/downstream targets, not just unit tests.
+- [ ] `PENDING`, `PARTIAL`, and `VERIFIED` outcomes are explicitly defined.
+- [ ] Alerts and owners exist for backlogs and overdue records.
+- [ ] Runbooks exist for accidental deletion, over-retention, and data resurrection.
+- [ ] Transparency notices and actual system behavior are reconciled.
+- [ ] Review triggers are set for changes in law, purpose, vendors, or schemas.
 
-### Câu hỏi nghiệm thu
+### Acceptance Gate Question
 
-Một người không tham gia triển khai phải lần theo được:
+An independent reviewer must be able to trace:
 
-**Purpose → Data/field/subject → Legal/business justification → Start trigger → Duration/end condition → Other active purposes/holds → End action → All locations → Execution result → Evidence/owner**.
+**Purpose → Data/fields/subjects → Legal/business justification → Start trigger → Duration/end condition → Other active purposes/holds → End action → All locations → Execution result → Evidence/owner**.
 
-Nếu không biết **vì sao** còn giữ, **mốc nào** tính thời hạn hoặc **bản sao nào** chưa xử lý, trạng thái phù hợp là REVIEW_REQUIRED/UNVERIFIED có owner. Không gắn PASS vì bảng chỉ có một trường expires_at.
+If you do not know **why** data is kept, **which milestone** starts the clock, or **which copies** remain unprocessed, the honest status is `REVIEW_REQUIRED/UNVERIFIED` with an owner. Never mark `PASS` just because a table has an `expires_at` column.
 
-## 43. Câu hỏi tự kiểm tra cuối bài
+## 43. End-of-Lesson Self-Check Questions
 
-1. Vì sao thời hạn lưu phải được liên kết với một mục đích cụ thể?
-2. Tại sao “giữ khi còn cần” không đủ nếu không có trigger/operation?
-3. Retention period, deletion deadline và backup expiry khác nhau thế nào?
-4. Một bảng database có luôn một purpose và một retention rule không?
-5. Điều gì khác giữa raw clickstream và final course completion result?
-6. Vì sao một chứng từ phải giữ có thể không biện minh giữ preferences hoặc logs?
-7. Có những trigger nào ngoài created_at?
-8. Background sync gia hạn last_activity có thể gây hậu quả gì?
-9. Một record phục vụ hai mục đích, khi một mục đích kết thúc nên làm gì?
-10. Vì sao “lấy thời hạn dài nhất” có thể giữ thừa trường và bản sao?
-11. Rút đồng ý marketing có tự yêu cầu xóa dữ liệu đăng nhập không?
-12. DSAR xóa cần kiểm tra những điều kiện hoặc ngoại lệ gì?
-13. Legal hold khác cờ giữ dữ liệu vô thời hạn ở đâu?
-14. Sau khi release hold, hệ thống cần quyết định gì?
-15. Một job được enqueue để xóa có chứng minh đã xóa không?
-16. Vì sao cần phân biệt DELETED, PARTIAL và VERIFIED?
-17. Data lineage giúp tìm những bản sao nào?
-18. Một ID đã hash có phải dữ liệu ẩn danh tuyệt đối không?
-19. Model checkpoint hoặc embedding có thể giữ dữ liệu cá nhân theo cách nào?
-20. Bằng chứng xóa nên gồm gì và cần tránh lưu gì?
-21. Vì sao cần retention riêng cho security logs và product analytics?
-22. Queue/DLQ có thể đưa dữ liệu hết hạn quay lại hoạt động thế nào?
-23. Khi vendor trả HTTP 202 cho lệnh xóa, được kết luận gì?
-24. Backup cũ có thể làm dữ liệu đã xóa hợp lệ tái sinh ra sao?
-25. Policy registry có version giúp phòng loại sai sót nào?
-26. Job retention nên có quyền đọc/xóa ở cấp nào?
-27. Khi policy service hoặc hold registry bị lỗi, điều gì phải xảy ra?
-28. Vì sao fail-safe không đồng nghĩa KEEP_FOREVER?
-29. Thêm trường mới hoặc AI purpose cần review retention như thế nào?
-30. Khi đổi từ thời hạn dài sang ngắn, dữ liệu cũ cần được xử lý ra sao?
-31. Một ticket có dữ liệu của nhiều người làm DSAR và xóa khó thế nào?
-32. Những test nào chứng minh không xóa nhầm tenant hoặc chứng từ có nghĩa vụ giữ?
-33. Product, Data Owner, Privacy/Legal, Engineering và SRE chịu trách nhiệm gì?
-34. Tại sao việc có thêm storage capacity không làm retention dài hơn trở nên phù hợp?
-35. Khi nào nên dùng aggregate hoặc synthetic để giảm nhu cầu giữ dữ liệu thật?
+1. Why must retention periods be linked to a specific processing purpose?
+2. Why is “keep while needed” insufficient without triggers and operations?
+3. How do retention period, deletion deadline, and backup expiry differ?
+4. Does one database table always map to one purpose and one retention rule?
+5. What distinguishes raw clickstreams from final course completion outcomes?
+6. Why might an obligated invoice not justify keeping preferences or logs?
+7. What triggers exist besides `created_at`?
+8. What happens if background syncs extend `last_activity`?
+9. When a record serves two purposes and one ends, what should happen?
+10. Why can “pick the longest period” over-retain fields and copies?
+11. Does withdrawing marketing consent require deleting login credentials?
+12. Which conditions or exceptions must an erasure DSAR evaluate?
+13. How does a legal hold differ from an indefinite retention flag?
+14. After releasing a hold, what must the system evaluate?
+15. Does enqueueing a deletion job prove deletion occurred?
+16. Why distinguish `DELETED`, `PARTIAL`, and `VERIFIED`?
+17. Which copies does data lineage help uncover?
+18. Is a hashed ID completely anonymous data?
+19. How might model checkpoints or embeddings retain personal data?
+20. What should deletion evidence contain, and what must it avoid storing?
+21. Why do security logs and product analytics need separate retention rules?
+22. How can queues/DLQs reintroduce expired data into live processing?
+23. When a vendor returns HTTP 202 for deletion, what may be concluded?
+24. How can old backups resurrect validly deleted data?
+25. What bugs does a versioned policy registry prevent?
+26. At what scope should retention jobs hold read/delete permissions?
+27. When the policy service or hold registry fails, what must happen?
+28. Why does fail-safe not mean `KEEP_FOREVER`?
+29. How should adding new fields or AI purposes trigger retention reviews?
+30. When shortening a retention period, how must legacy data be handled?
+31. How do multi-person tickets complicate DSARs and deletion?
+32. Which tests prove no wrong-tenant or obligated-record deletion occurs?
+33. What do Product, Data Owner, Privacy/Legal, Engineering, and SRE each own?
+34. Why does extra storage capacity never justify longer retention?
+35. When should aggregates or synthetic data replace keeping real data?
 
-**Hướng dẫn trả lời:** Một retention rule phải có purpose, dữ liệu cần, trigger, điều kiện kết thúc, ngoại lệ hợp lệ, hành động, owner và bằng chứng. Nhiều purpose có thể giữ một phần dữ liệu theo scope nhưng không cho phép sử dụng cho mọi mục đích. Consent/DSAR/hold là những sự kiện cần đánh giá đúng phạm vi. Quy tắc cần đi từ source tới warehouse, log, queue, vendor và backup; kết quả phải được đối chiếu, không chỉ ACK. Mọi dữ liệu chưa xác minh cần owner và xử lý thay vì trở thành KEEP_FOREVER.
+**Answer guidance:** Every retention rule needs a purpose, necessary data, trigger, end condition, valid exceptions, action, owner, and evidence. Multiple purposes may retain a scoped subset without authorizing all uses. Consent, DSAR, and holds require scoped evaluation. Rules must span from sources to warehouses, logs, queues, vendors, and backups; outcomes must be reconciled rather than trusting ACKs. Any unverified data needs an owner and remediation rather than `KEEP_FOREVER`.
 
-## 44. Tài liệu tham khảo và nguyên tắc áp dụng
+## 44. References and Principles of Application
 
-### Khung pháp lý
+### Legal Frameworks
 
-1. **EU GDPR, Regulation (EU) 2016/679:** Điều 5(1)(e) về giới hạn lưu trữ; Điều 5(1)(b), (c) về mục đích và tối thiểu hóa; Điều 13–14 về thông tin cho chủ thể; Điều 17 về quyền xóa và các điều kiện/ngoại lệ; Điều 25 về bảo vệ theo thiết kế/mặc định; Điều 28 và 32 khi liên quan bên xử lý/bảo mật. [EUR-Lex — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
-2. **Việt Nam — Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15** và các quy định hướng dẫn hiện hành: tham khảo nguyên tắc, quyền, trách nhiệm và điều kiện xử lý tương ứng theo từng hoạt động; không sao chép một duration của GDPR sang nghĩa vụ pháp lý Việt Nam. [Công báo Chính phủ](https://congbao.chinhphu.vn/), [Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/).
-3. **Quy định chuyên ngành và hợp đồng áp dụng:** Thuế, kế toán, tài chính, y tế, lao động, giáo dục hoặc yêu cầu khác có thể đặt nghĩa vụ riêng cho từng loại hồ sơ. Chỉ xác định thời hạn dựa trên **nguồn có hiệu lực và scope thực tế** sau khi được người có thẩm quyền xác minh.
+1. **EU GDPR, Regulation (EU) 2016/679:** Article 5(1)(e) on storage limitation; Articles 5(1)(b), (c) on purpose and minimization; Articles 13–14 on subject notices; Article 17 on right to erasure and exceptions; Article 25 on data protection by design/default; Articles 28 and 32 on processors and security. [EUR-Lex — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+2. **Vietnam — Personal Data Protection Law No. 91/2025/QH15** and current implementing regulations: consult principles, rights, responsibilities, and processing conditions per activity; never copy a GDPR duration into Vietnamese legal duties. [Official Gazette](https://congbao.chinhphu.vn/), [Government Legal Portal](https://vanban.chinhphu.vn/).
+3. **Applicable sector regulations and contracts:** Tax, accounting, finance, healthcare, labor, education, or other rules may set specific record duties. Determine durations only from **authoritative current sources and real scope** verified by authorized reviewers.
 
-### Khuôn khổ và thực hành kỹ thuật
+### Technical Frameworks and Practices
 
-4. **NIST Privacy Framework:** Hướng tiếp cận quản lý rủi ro quyền riêng tư trong toàn bộ vòng đời thu, sử dụng, lưu, chia sẻ, xử lý và xóa. [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
-5. **NIST SP 800-53 Rev. 5:** Tham khảo các nhóm kiểm soát quản lý dữ liệu, phân quyền, kiểm toán, duy trì hệ thống và xử lý thông tin theo scope. [NIST SP 800-53](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final).
-6. **OWASP Cheat Sheet Series:** Hướng dẫn liên quan logging, data protection, access control, API security và secrets management để bảo vệ retention jobs, audit và các bản sao. [OWASP Cheat Sheets](https://cheatsheetseries.owasp.org/).
-7. **ISO/IEC 27701 và các tiêu chuẩn/quy định tổ chức đang áp dụng:** Hữu ích cho quản trị quyền riêng tư và trách nhiệm, nhưng cần đối chiếu phiên bản, phạm vi chứng nhận và các quy định pháp luật tương ứng; không tự coi tiêu chuẩn là miễn nghĩa vụ.
+4. **NIST Privacy Framework:** Lifecycle privacy risk governance across collection, use, retention, sharing, processing, and disposal. [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
+5. **NIST SP 800-53 Rev. 5:** Reference controls for data management, access control, auditing, system maintenance, and scoped information handling. [NIST SP 800-53](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final).
+6. **OWASP Cheat Sheet Series:** Guidance on logging, data protection, access control, API security, and secrets management to protect retention jobs, audits, and copies. [OWASP Cheat Sheets](https://cheatsheetseries.owasp.org/).
+7. **ISO/IEC 27701 and applicable organizational standards:** Useful for privacy governance and accountability, yet verify version, certification scope, and statutory duties; standards do not waive legal obligations.
 
-**Cách đọc:** Văn bản luật quyết định các nghĩa vụ/ngoại lệ cụ thể; Product và Data Owner chứng minh nhu cầu, Security/Engineering thiết kế biện pháp; Privacy/Legal kiểm tra điều kiện và người có thẩm quyền phê duyệt scope. Không dùng ví dụ thời gian hoặc policy giả lập trong bài làm kết luận pháp lý.
+**How to read:** Legislation establishes specific obligations and exceptions; Product and Data Owners justify needs; Security/Engineering builds controls; Privacy/Legal verifies conditions and authorized approvers sign off scope. Never use illustrative durations or simulated policies as legal conclusions.
 
-## 45. Tổng kết: giữ dữ liệu có mục đích và biết khi nào kết thúc
+## 45. Summary: Keep Data with Purpose and Know When It Ends
 
-**Lưu dữ liệu có trách nhiệm không phải là lưu càng lâu càng tốt hay xóa mọi thứ càng sớm càng tốt.** Mục tiêu là **giữ đúng phần thông tin, cho đúng mục đích, trong đúng khoảng thời gian hoặc điều kiện đã được biện minh; hạn chế sử dụng ngoài scope và có khả năng xóa/đối chiếu khi mục đích kết thúc**.
+**Responsible retention is neither keeping as long as possible nor deleting everything as fast as possible.** The objective is **keeping the right subset of information, for the right purpose, for a justified duration or condition; restricting out-of-scope uses; and verifying deletion/reconciliation when the purpose ends**.
 
-Một quy tắc có thể kiểm chứng luôn nối được:
+Every verifiable rule connects:
 
-**Mục đích → Dataset và field tối thiểu → Trigger → Thời hạn/điều kiện kết thúc → Purpose khác/hold hợp lệ → Quyết định xử lý → Dữ liệu tại các bản sao → Thực thi và xác minh → Audit và review**.
+**Purpose → Minimal dataset & fields → Trigger → Duration/end condition → Other active purposes/holds → Disposition decision → All copies → Execution & verification → Audit & review**.
 
-Trong dự án tiếp theo, hãy chọn một bảng dữ liệu cá nhân đang tồn tại, **nêu ba mục đích có thể dùng một số trường của bảng**, xây retention schedule theo từng mục đích, xác định trigger cho ít nhất hai loại record, thiết kế một hold có scope hẹp, vẽ đủ ba bản sao downstream và viết **năm negative tests** để chứng minh không giữ thừa hay xóa nhầm. Sau đó mô phỏng một trường hợp **rút đồng ý, một case xóa có ngoại lệ và một lần restore snapshot cũ**, ghi kết quả per-location cùng những điểm chưa thể xác minh.
+In your next project, pick an existing personal data table, **identify three distinct purposes using subsets of its columns**, build a per-purpose retention schedule, define triggers for at least two record types, design a narrowly scoped hold, map at least three downstream copies, and write **five negative tests** proving neither over-retention nor accidental deletion occurs. Then simulate **a consent withdrawal, an erasure case with an exception, and an old snapshot restore**, recording per-location outcomes alongside any unverifiable boundaries.
 
-Khi tổ chức có thể giải thích cho mỗi bản ghi **“vì sao còn giữ, giữ đến khi nào, ai đã quyết định, dữ liệu ở đâu và điều gì xảy ra khi hết mục đích?”**, nguyên tắc *Privacy by Design* đã trở thành **khả năng quản lý thời hạn lưu trữ theo mục đích có thể thực thi và giải trình**.
+When an organization can answer for every record **“why is it still kept, until when, who decided, where does it live, and what happens when the purpose ends?”**, *Privacy by Design* becomes **enforceable, accountable, purpose-bound retention management**.

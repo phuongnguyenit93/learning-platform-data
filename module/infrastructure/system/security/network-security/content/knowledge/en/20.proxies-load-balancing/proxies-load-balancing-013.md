@@ -1,64 +1,64 @@
-# Failover và tránh bypass proxy
+# Failover and Preventing Proxy Bypass
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** Proxy reverse proxy và cân bằng tải  
-> **Trọng tâm:** Thiết kế **failover** cho reverse proxy, load balancer, CDN/WAF và các tuyến đến origin sao cho dịch vụ vẫn có thể phục hồi **mà không tạo đường vòng vượt kiểm soát an ninh**. Kết nối kiến thức về phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, TLS, DNS, hạ tầng đám mây và giám sát lưu lượng.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** Proxies, Reverse Proxies, and Load Balancing  
+> **Focus:** Designing **failover** for reverse proxies, load balancers, CDN/WAFs, and origin routes so services recover smoothly **without creating bypass paths around security controls**. Connects concepts across network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, TLS, DNS, cloud infrastructure, and traffic monitoring.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **reverse proxy**, **forward proxy**, **load balancer**, **WAF**, **origin**, **upstream**, **health check**, **failover** và **failback**.
-2. Phân biệt **high availability (HA)** với tính đúng đắn của **security path**: dịch vụ còn trả HTTP 200 chưa chắc còn đi qua WAF, xác thực hoặc chính sách truy cập bắt buộc.
-3. Thiết kế đường active/standby, active/active, multi-AZ/multi-region và DNS/GSLB failover có khả năng kiểm chứng.
-4. Nhận biết **origin bypass** qua IP trực tiếp, DNS phụ, IPv6, cổng phụ, endpoint quản trị, DR site, cloud public IP, ingress/NodePort và route nội bộ.
-5. Phối hợp biện pháp **private origin, firewall/ACL, mTLS/Authenticated Origin Pull, xác thực ứng dụng và chuẩn hóa trusted proxy headers**.
-6. Áp dụng health check đa lớp, timeout, retry, circuit breaker, capacity planning và failback có kiểm soát mà không gây lặp giao dịch.
-7. Viết kiểm thử âm/dương và playbook ứng phó, lưu telemetry ở cả control plane và data plane, xác minh security invariants trong mọi trạng thái chuyển đổi.
+1. Distinguish **reverse proxy**, **forward proxy**, **load balancer**, **WAF**, **origin**, **upstream**, **health check**, **failover**, and **failback**.
+2. Separate **high availability (HA)** from **security path integrity**: returning HTTP 200 does not guarantee traffic still traverses the WAF, authentication, or mandatory access controls.
+3. Design verifiable active/standby, active/active, multi-AZ/multi-region, and DNS/GSLB failover paths.
+4. Identify **origin bypass** vectors via direct IPs, secondary DNS records, IPv6, alternate ports, management endpoints, DR sites, cloud public IPs, ingress/NodePorts, and internal routes.
+5. Combine **private origins, firewalls/ACLs, mTLS/Authenticated Origin Pull, application authentication, and trusted proxy header normalization**.
+6. Apply multi-layer health checks, timeouts, retries, circuit breakers, capacity planning, and controlled failback without duplicating transactions.
+7. Write positive/negative tests and response playbooks, capture control-plane and data-plane telemetry, and verify security invariants across every transition state.
 
-## 1. Vì sao failover có thể trở thành lỗ hổng bảo mật?
+## 1. Why Can Failover Become a Security Vulnerability?
 
-**Failover** là việc chuyển traffic hoặc trách nhiệm phục vụ từ một thành phần/đường đi không sẵn sàng sang thành phần/đường thay thế. Trong kiến trúc proxy/LB, thao tác này giúp giảm gián đoạn khi node, zone, region, network link hoặc phần mềm gặp lỗi.
+**Failover** shifts traffic or serving responsibility from an unavailable component/path to an alternate one. In proxy/LB architectures, it minimizes downtime when a node, zone, region, link, or process fails.
 
-Tuy nhiên, nếu phương án dự phòng **không áp cùng chính sách bảo vệ**, failover có thể biến thành đường **bypass**:
+However, if the fallback path **fails to enforce the same security controls**, failover turns into a **bypass path**:
 
-- Hệ thống chính: Internet → CDN/WAF → reverse proxy → ứng dụng.
-- Hệ thống dự phòng cấu hình vội: Internet → public IP origin dự phòng → ứng dụng.
-- Kết quả: trang web vẫn hoạt động, nhưng WAF, rate limiting, bot mitigation hoặc authentication ở proxy chính **không còn nằm trên đường đi**.
+- Primary path: Internet → CDN/WAF → reverse proxy → application.
+- Hastily built backup path: Internet → public backup origin IP → application.
+- Result: the site stays up, yet the primary proxy's WAF, rate limiting, bot mitigation, or authentication **is no longer in the path**.
 
-**Nguyên tắc cốt lõi:** *Không đánh đổi kiểm soát truy cập bắt buộc lấy tính sẵn sàng mà không có quyết định rủi ro, thẩm quyền, phạm vi và thời hạn rõ ràng.* Tình trạng “site up” chỉ là một phần của thành công.
+**Core principle:** *Never trade mandatory access controls for availability without an explicit risk decision, authority, scope, and time bound.* Being "site up" is only half of success.
 
-### Định nghĩa bảo mật cần giữ
+### Security Requirements to Preserve
 
-Giả sử tổ chức yêu cầu:
+Suppose the organization mandates:
 
-1. Mọi request public tới API đi qua **điểm thực thi chính sách (Policy Enforcement Point – PEP)**.
-2. Origin không được tiếp nhận traffic trực tiếp từ Internet không có xác thực.
-3. Mỗi request nhạy cảm có **identity và authorization** được xác minh ở tầng phù hợp.
-4. TLS được duy trì đúng trust boundary, kể cả edge → origin.
-5. Rate limits, logging và điều kiện chống DoS tiếp tục hoạt động hoặc có cơ chế giảm rủi ro đã được duyệt.
-6. Các đường dự phòng đáp ứng cùng các thuộc tính kiểm soát cốt lõi.
+1. Every public API request passes through a **Policy Enforcement Point (PEP)**.
+2. Origins must never accept unauthenticated direct traffic from the Internet.
+3. Sensitive requests undergo verified **identity and authorization** checks at the proper layers.
+4. TLS trust boundaries remain intact, including edge → origin.
+5. Rate limits, logging, and anti-DoS controls stay active or are backed by approved compensating measures.
+6. All backup paths satisfy these exact core security properties.
 
-Những điều kiện này gọi là **security invariants**: những thuộc tính phải còn đúng trước, trong và sau failover.
+These conditions are **security invariants**: properties that must hold true before, during, and after failover.
 
-## 2. Reverse proxy, load balancer và các vai trò liên quan
+## 2. Reverse Proxies, Load Balancers, and Related Roles
 
-| Thành phần | Vai trò thường gặp | Điều không nên mặc định |
+| Component | Typical Role | What Never to Assume Automatically |
 |---|---|---|
-| **Forward proxy** | Đại diện client ra ngoài, có thể áp egress filtering hoặc danh tính | Không đồng nghĩa reverse proxy bảo vệ origin |
-| **Reverse proxy** | Nhận request phía dịch vụ, chuyển tới upstream; có thể termination TLS, auth, header normalization | Không mặc định có WAF hoặc anti-DDoS đầy đủ |
-| **L4 load balancer** | Phân phối flow theo địa chỉ/port/transport và trạng thái backend | Không mặc định hiểu HTTP path hoặc authorization |
-| **L7 load balancer** | Phân phối dựa HTTP host/path/header theo quy tắc được phép | Không mặc định chứng thực header do client tự khai |
-| **WAF** | Áp các kiểm soát cho HTTP/application traffic nhìn thấy được | Không thể chặn request đi đường khác không qua WAF |
-| **CDN** | Cache và phân phối nội dung gần client; có thể đi kèm WAF/DoS | Không tự ngăn truy cập IP origin trực tiếp |
-| **API gateway** | Route, xác thực, quota, policy cho API khi được cấu hình | Không thay authorization của từng tài nguyên |
-| **Origin/upstream** | Dịch vụ cuối hoặc backend trả nội dung | Không nên coi mọi nguồn đến từ internal IP là đáng tin |
+| **Forward proxy** | Acts for outbound clients; can apply egress filtering or identity | Not equivalent to a reverse proxy shielding origins |
+| **Reverse proxy** | Accepts inbound service requests for upstreams; handles TLS termination, auth, header normalization | Does not inherently include a full WAF or DDoS protection |
+| **L4 load balancer** | Distributes flows by address/port/transport and backend state | Does not natively inspect HTTP paths or authorization |
+| **L7 load balancer** | Routes by HTTP host/path/headers per policy rules | Does not inherently verify client-supplied headers |
+| **WAF** | Inspects and controls visible HTTP/application traffic | Cannot block requests bypassing it via another path |
+| **CDN** | Caches and serves content near clients; often pairs with WAF/DoS | Does not automatically prevent direct access to an origin IP |
+| **API gateway** | Routes, authenticates, enforces quotas and API policies when configured | Does not replace per-resource application authorization |
+| **Origin/upstream** | Downstream service or backend returning content | Should never blindly trust every request coming from an internal IP |
 
-**Failover** có thể diễn ra ở một hoặc nhiều tầng: client DNS sang region khác, edge CDN đổi origin, load balancer bỏ node lỗi, gateway đổi upstream hoặc service mesh đổi endpoint. Mỗi tầng có **cách phát hiện lỗi, phạm vi blast radius và thời gian hội tụ** khác nhau.
+**Failover** can happen at one or multiple tiers: client DNS shifting regions, CDN switching origins, LB dropping an unhealthy node, gateway picking an alternate upstream, or service mesh rerouting endpoints. Each tier carries different **failure detection mechanisms, blast radii, and convergence times**.
 
-### Proxy chain
+### Proxy Chain
 
-Một request có thể đi qua nhiều proxy:
+A request can traverse several proxies:
 
 ```text
 Client → CDN/WAF → Public L7 LB → API Gateway → Service mesh → Application
@@ -66,9 +66,9 @@ Client → CDN/WAF → Public L7 LB → API Gateway → Service mesh → Applica
                                  AuthN/AuthZ/Quota
 ```
 
-Nếu một tầng bị bypass, các tầng còn lại **có thể** vẫn giảm tác động, nhưng không bảo đảm. Cần biết **policy nào thực thi ở tầng nào**, không chỉ số lượng proxy trong sơ đồ.
+If one layer is bypassed, remaining layers **might** mitigate impact, but there is no guarantee. Document **which layer enforces which policy**, not merely how many proxy boxes appear on a diagram.
 
-## 3. Kiến trúc chuẩn: hai đường phục vụ, cùng ranh giới an ninh
+## 3. Reference Architecture: Two Serving Paths, One Security Boundary
 
 ```mermaid
 flowchart LR
@@ -101,100 +101,100 @@ flowchart LR
     OR2 -. "Access and authorization logs" .-> MON
 ```
 
-**Mục tiêu của sơ đồ:** Chuyển route khi một edge hoặc origin lỗi **không được biến một origin thành public endpoint không kiểm soát**. Điều quan trọng là cả tuyến dự phòng vẫn áp **WAF/PEP, kiểm tra danh tính origin, TLS, segmentation và observability** đã yêu cầu.
+**Diagram goal:** Rerouting around a failed edge or origin **must never turn an origin into an uncontrolled public endpoint**. Every backup path must preserve **WAF/PEP, origin peer identity checks, TLS, segmentation, and observability**.
 
-### Những điều cần ghi trong tài liệu kiến trúc
+### Essential Elements in Architecture Docs
 
-- Đường *normal*, *degraded*, *failover*, *failback*, *maintenance* và *disaster recovery*.
-- Điều kiện node được coi là healthy, ai phê duyệt chuyển tuyến và thành phần nào đổi DNS/route.
-- Kết nối edge → origin cụ thể theo **IP/FQDN/port/identity**; không chỉ vẽ mũi tên chung chung.
-- Từng đường đi có TLS termination ở đâu, WAF ở đâu và nguồn nào xác thực user/device.
-- Quyền truy cập dữ liệu và audit **được thực thi ở đâu** nếu đường đi đổi.
-- Đường nào **cố tình không được phép** tồn tại: Internet → origin, Internet → admin, guest → data.
+- *Normal*, *degraded*, *failover*, *failback*, *maintenance*, and *disaster recovery* paths.
+- Health eligibility rules, who approves cutovers, and which system updates DNS/routes.
+- Exact edge → origin connections by **IP/FQDN/port/identity** rather than vague arrows.
+- Where TLS terminates, where WAF executes, and where user/device auth occurs on every path.
+- Where data authorization and auditing **remain enforced** when routes shift.
+- Paths **explicitly forbidden** from existing: Internet → origin, Internet → admin, guest → data.
 
-## 4. Các mô hình failover và đánh đổi bảo mật
+## 4. Failover Patterns and Security Trade-Offs
 
-| Mô hình | Cách hoạt động | Rủi ro đặc thù |
+| Pattern | How It Works | Specific Risks |
 |---|---|---|
-| **Active–passive** | Standby nhận traffic khi active lỗi | Standby lâu không chạy, policy/cert/rule bị drift |
-| **Active–active** | Nhiều node/region nhận traffic cùng lúc | Rule phiên bản khác, shared rate-limit/session state lệch |
-| **Load balancing pool** | LB loại backend unhealthy, chuyển request sang backend khác | Check nông, retry không idempotent, overload phần còn lại |
-| **VIP/anycast/route failover** | Chuyển next hop hoặc thông báo định tuyến | Bypass PEP/sensor do đường đi mới; bất đối xứng đường về |
-| **DNS/GSLB failover** | Trả hostname/IP khác theo policy và health | Cache DNS, TTL, resolver behaviour, bypass qua IP cũ |
-| **CDN origin failover** | CDN đổi upstream/secondary origin | Origin phụ thiếu mTLS, whitelist, xác thực hoặc log |
-| **Multi-region DR** | Traffic chuyển sang site/region DR | Security group, secrets, WAF rules, IAM khác production |
-| **Service mesh failover** | Proxy/sidecar đổi endpoint hoặc locality | mTLS policy, authorization, egress route hoặc circuit breaker lệch |
+| **Active–passive** | Standby takes traffic when active fails | Long-idle standby drifts in policies, certs, and rules |
+| **Active–active** | Multiple nodes/regions serve concurrently | Version drift across rules, split rate-limit/session state |
+| **Load balancing pool** | LB evicts unhealthy backends and shifts load | Shallow checks, non-idempotent retries, cascading overload |
+| **VIP/anycast/route failover** | Shifts next hop or routing advertisements | New path bypasses PEP/sensors; asymmetric return routes |
+| **DNS/GSLB failover** | Returns alternate IPs/CNAMEs based on policy and health | DNS caching, TTL lag, resolver quirks, stale-IP bypass |
+| **CDN origin failover** | CDN switches to a secondary upstream origin | Backup origin lacks mTLS, allowlists, auth, or logs |
+| **Multi-region DR** | Cuts traffic over to a DR site/region | DR security groups, secrets, WAF rules, and IAM diverge from prod |
+| **Service mesh failover** | Proxies/sidecars switch endpoints or localities | Divergent mTLS policies, AuthZ rules, egress routes, or circuit breakers |
 
-**Không có mô hình nào bảo đảm an toàn chỉ từ tên gọi.** *Active–active* không tự tốt hơn *active–passive*: nếu 2 region đều cho phép trực tiếp vào origin, có 2 đường bypass thay vì một.
+**No pattern is secure by name alone.** *Active–active* is not inherently safer than *active–passive*: if two regions both permit direct origin connections, you have two bypass surfaces instead of one.
 
-### Trường hợp stateful và stateless
+### Stateful vs. Stateless Considerations
 
-- **Stateless gateway** dễ thay thế hơn, nhưng token/cache/rate-limit có thể vẫn có state ngoài gateway.
-- **Session affinity (sticky session)** có thể giảm churn nhưng làm failover khó khi backend chứa session in-memory.
-- **Stateful firewall** cần xem connection tracking và return path khi HA đổi node.
-- **Database/quorum** có failover riêng, ảnh hưởng tính nhất quán dữ liệu; proxy up không có nghĩa transaction được commit đúng.
+- **Stateless gateways** swap cleanly, yet tokens, caches, and rate limits often maintain external state.
+- **Session affinity (sticky sessions)** reduces churn but breaks failover when sessions live in backend RAM.
+- **Stateful firewalls** require tracking connection tables and return-path symmetry across HA cutovers.
+- **Databases/quorums** follow separate failover mechanics affecting data consistency; a green proxy does not guarantee committed transactions.
 
-## 5. Định nghĩa “healthy” ở những tầng khác nhau
+## 5. Defining "Healthy" Across Different Layers
 
-Một backend trả TCP SYN-ACK **không đồng nghĩa** có thể xử lý request nghiệp vụ an toàn.
+A backend returning TCP SYN-ACK **does not mean** it can safely serve business requests.
 
-| Kiểu check | Kiểm chứng được | Không bảo đảm |
+| Check Type | What It Verifies | What It Does Not Guarantee |
 |---|---|---|
-| **TCP connect (L4)** | Port/listener nhận kết nối | TLS cert, HTTP route, auth, DB dependency |
-| **TLS handshake** | Có giao điểm protocol/cipher, có thể kiểm cert khi cấu hình | API business readiness hoặc quyền ứng dụng |
-| **HTTP liveness** | Process HTTP còn đáp một endpoint | Dependency và request thực có hoạt động không |
-| **HTTP readiness** | Backend cho biết đã sẵn sàng nhận traffic theo logic triển khai | Mọi transaction hoặc toàn bộ vùng dữ liệu đều hoạt động |
-| **Synthetic application probe** | Một luồng nghiệp vụ đại diện thành công | Không bao phủ tất cả tenant/region |
-| **Security-policy probe** | Luồng không được phép bị chặn đúng; origin chỉ chấp nhận nguồn xác thực | Không bao trùm mọi đường bypass nếu phạm vi probe hẹp |
-| **End-to-end user check** | Chuỗi DNS → edge → origin → app phục vụ luồng thử | Không tự chứng minh mọi security invariant |
+| **TCP connect (L4)** | Port/listener accepts connections | Valid TLS certs, HTTP routing, auth, DB dependencies |
+| **TLS handshake** | Protocol/cipher compatibility and optional cert checks | Business API readiness or app authorization |
+| **HTTP liveness** | HTTP process answers a lightweight probe | Working downstream dependencies or real user flows |
+| **HTTP readiness** | Backend reports ready to accept traffic per app logic | Every transaction type or all data partitions work |
+| **Synthetic application probe** | Representative workflow succeeds | Coverage of every tenant or region |
+| **Security-policy probe** | Unauthorized flows are denied; origin accepts verified peers only | Complete elimination of unlisted bypass paths if probe scope is narrow |
+| **End-to-end user check** | Full DNS → edge → origin → app serves synthetic flow | Satisfaction of all underlying security invariants |
 
-### Tách liveness và readiness
+### Separating Liveness and Readiness
 
-- **Liveness:** process có tiếp tục chạy hoặc cần restart không?
-- **Readiness:** node có nên nhận traffic mới không?
-- **Startup probe:** ở các nền tảng có hỗ trợ, cho ứng dụng đủ thời gian khởi động trước khi áp liveness.
+- **Liveness:** should the process keep running or be restarted?
+- **Readiness:** should the node receive live traffic?
+- **Startup probe:** where supported, grants startup grace time before enforcing liveness checks.
 
-Nếu readiness dùng query database đắt tiền ở tần suất cao, health checker có thể góp phần **tạo tải**. Nếu readiness luôn trả 200 bất kể DB chết, LB sẽ tiếp tục gửi traffic tới backend không phục vụ được.
+If readiness probes execute heavy DB queries frequently, health checkers themselves **amplify load**. Conversely, returning hardcoded 200 while the DB is unreachable causes the LB to dump live requests onto broken backends.
 
-### Health check an toàn
+### Safe Health Checks
 
-- Dùng endpoint chuyên biệt như `/health/ready` hoặc kiểm tra tổng hợp phù hợp.
-- **Không trả secret**, thông tin topology nhạy cảm hoặc danh sách user trên health endpoint public.
-- Có ngưỡng thành công/thất bại, hysteresis và timeout phù hợp.
-- Health endpoint không được trở thành **đường bypass authentication** tới API nghiệp vụ.
-- Kiểm tra rằng **check đúng SNI/Host/TLS/cert** khi upstream yêu cầu.
-- Synthetic check ở nhiều lớp, nhưng không dùng một lệnh “GET /” làm bằng chứng bảo mật tuyệt đối.
+- Expose dedicated endpoints such as `/health/ready` or bounded composite checks.
+- **Never expose secrets**, sensitive topology details, or user lists on public health endpoints.
+- Configure proper success/failure thresholds, hysteresis, and timeouts.
+- Health endpoints must never act as **authentication bypasses** into business APIs.
+- Validate matching **SNI/Host/TLS/certs** where upstreams enforce TLS.
+- Run multi-layer synthetic checks, without treating a plain "GET /" as security proof.
 
-## 6. Nguyên nhân failover sai và flapping
+## 6. Causes of False Failovers and Flapping
 
-Không phải mọi lỗi đều cần chuyển toàn bộ traffic.
+Not every fault warrants shifting all traffic.
 
-| Nhóm lỗi | Ví dụ | Phản ứng nên xem |
+| Failure Category | Examples | Recommended Response |
 |---|---|---|
-| Node/pod lỗi đơn lẻ | Process crash, node restart | Loại node, giữ các node khỏe |
-| Upstream quá tải | Queue, CPU, DB pool cạn | Load shedding, giới hạn concurrency, scale, không đẩy tải sang node đã quá tải |
-| Network partition | Edge–origin mất kết nối, route lỗi | Kiểm tra đường dự phòng theo policy và khả năng trở về |
-| Authentication dependency lỗi | IdP/RADIUS/PKI unavailable | Không tự cho phép user chưa xác thực chỉ để giảm lỗi |
-| Certificate expiration/mismatch | TLS upstream fail | Sửa certificate/trust hoặc dùng upstream hợp lệ, không tắt verify |
-| WAF/rule deployment lỗi | False positive tăng mạnh | Rollback rule được duyệt, không tự bỏ qua WAF trên toàn bộ traffic |
-| DDoS hoặc bot surge | Request tăng nhanh | Edge protection/rate limiting/scrubbing, không mở origin trực tiếp |
-| Data plane không đồng bộ | Route hoặc NAT sai | Khôi phục route/policy, kiểm tra flow và return path |
-| Storage/DB incident | Backend trả 503 dù process sống | Failover tới dữ liệu/replica hợp lệ, xem consistency và write policy |
-| Control plane lỗi | Controller cloud/API bị lỗi nhưng data plane còn chạy | Giữ cấu hình known-good, tránh phản ứng gây disruption |
+| Single node/pod fault | Process crash, node reboot | Evict failed node; retain healthy siblings |
+| Upstream saturation | Exhausted queues, CPU, DB pools | Load shedding, concurrency caps, scaling—do not push overload onto peer nodes |
+| Network partition | Edge–origin link loss, broken routes | Shift only along policy-compliant backup paths with clean failback |
+| Auth dependency outage | IdP/RADIUS/PKI unreachable | Never auto-permit unauthenticated users just to drop error counts |
+| Certificate expiration/mismatch | Upstream TLS failures | Fix certificates/trust bundles or route to compliant upstreams; never disable verification |
+| Faulty WAF rule deploy | Surge in false positives | Roll back via approved change; do not disable WAF globally |
+| DDoS or bot spike | Traffic surge | Edge scrubbing/rate limits; never expose origin directly |
+| Data-plane desync | Misconfigured routes or NAT | Restore routes/policies and verify flows and return paths |
+| Storage/DB outage | Live backend process returns 503 | Fail over to valid data replica honoring consistency/write rules |
+| Control-plane outage | Cloud controller/API down while data plane runs | Freeze known-good configs; avoid panic edits that break live traffic |
 
 ### Hysteresis
 
-Để tránh chuyển đi–chuyển lại khi health giao động:
+To suppress rapid oscillation (flapping) during unstable health transitions:
 
-- Chỉ coi backend down sau **n** lần check thất bại trong cửa sổ.
-- Chỉ coi backend phục hồi khi vượt ngưỡng **m** lần healthy liên tiếp.
-- Dùng **minimum dwell time/cooldown** trước khi failback.
-- Phân biệt outage rộng với lỗi mạng giữa một probe và backend.
-- Tránh dùng tần suất kiểm tra lớn đến mức tạo DoS nội bộ.
+- Mark a backend down only after **n** failures inside a defined window.
+- Mark it recovered only after **m** consecutive healthy probes.
+- Enforce a **minimum dwell time / cooldown** prior to failback.
+- Distinguish wide outages from local packet loss between one prober and a backend.
+- Avoid probe cadences aggressive enough to cause self-inflicted DoS.
 
-Các ngưỡng `n`, `m`, timeout, interval **không có giá trị chung**; phải đo theo latency và SLO của hệ thống thật.
+Thresholds `n`, `m`, timeouts, and intervals **have no universal constants**; tune them from measured latencies and system SLOs.
 
-## 7. Failover state machine và nguyên tắc giữ nguyên policy
+## 7. Failover State Machine and Policy-Preservation Principles
 
 ```mermaid
 stateDiagram-v2
@@ -211,18 +211,18 @@ stateDiagram-v2
     Restricted --> SecondaryHealthy: Approved path becomes secure
 ```
 
-Trong sơ đồ:
+In this diagram:
 
-- **PrimaryHealthy:** đường chính hoạt động và đáp ứng policy.
-- **Suspect:** chỉ có vài chỉ dấu suy giảm; chưa tự kích hoạt chuyển đổi rộng.
-- **FailingOver:** kiểm tra trước đường thay thế, năng lực nhận traffic và chính sách.
-- **SecondaryHealthy:** traffic chạy trên đường dự phòng **vẫn có PEP, identity, firewall, TLS, log**.
-- **Restricted:** đường thay thế không đáp ứng các kiểm soát bắt buộc; hệ thống có thể từ chối một phần traffic hoặc chuyển sang chế độ giới hạn thay vì mở mọi kết nối.
-- **FailbackPending:** primary hồi phục nhưng chưa chắc ổn định; yêu cầu soak/hysteresis.
+- **PrimaryHealthy:** primary route is healthy and policy-compliant.
+- **Suspect:** initial degradation signals detected; no wide failover triggered yet.
+- **FailingOver:** pre-checking backup route, capacity, and mandatory policy parity.
+- **SecondaryHealthy:** backup path serves traffic **with intact PEP, identity, firewalls, TLS, and logging**.
+- **Restricted:** backup violates mandatory controls; system limits or rejects protected traffic rather than failing open blindly.
+- **FailbackPending:** primary is healthy again, awaiting soak/hysteresis stability checks.
 
-Đây là **mô hình học tập**, không phải state machine của bất kỳ vendor nào. Trong thực tế cần quy định rõ trạng thái **data plane** và **security control** chứ không chỉ trạng thái node.
+This is a **conceptual teaching model**, not any vendor's proprietary state machine. Production systems should track both **data-plane health** and **security-control health**, never node uptime alone.
 
-### Security invariants cần máy móc kiểm tra khi chuyển tuyến
+### Security Invariants to Verify Automatically During Cutover
 
 ```text
 Invariant A: public request -> approved WAF/API PEP
@@ -234,115 +234,115 @@ Invariant F: firewall/segmentation and audit remain in effect
 Invariant G: the failover target has enough healthy capacity
 ```
 
-Không nên ghi `failover_success=true` nếu chỉ thấy HTTP 200 nhưng A–F chưa được xác minh trong phạm vi phù hợp.
+Never log `failover_success=true` solely on an HTTP 200 without verifying invariants A–F within scope.
 
-## 8. Fail-open và fail-closed: lựa chọn dựa trên chính sách
+## 8. Fail-Open vs. Fail-Closed: Policy-Driven Choices
 
-**Fail-open** ở một kiểm soát nghĩa là khi kiểm soát lỗi, traffic được cho qua; **fail-closed** nghĩa là không cho qua hoặc hạn chế theo policy. Hai khái niệm này khác với việc đưa request sang một **đường dự phòng an toàn**.
+**Fail-open** lets traffic bypass a failing control; **fail-closed** blocks or restricts traffic per policy. Both differ from routing onto a **secured backup path**.
 
-| Tình huống | Cách tiếp cận mặc định thường phù hợp | Lưu ý |
+| Scenario | Typical Default Approach | Notes |
 |---|---|---|
-| Gateway không xác minh được mTLS client | **Không cấp quyền cho client chưa xác thực** | Tránh tạo principal mặc định hoặc trust header |
-| WAF chính lỗi, WAF dự phòng cùng policy sẵn sàng | **Failover sang WAF dự phòng** | Không phải fail-open |
-| WAF không có đường an toàn thay thế | Deny/degrade những luồng bắt buộc kiểm soát; xử lý theo risk acceptance | Không mở origin vô điều kiện |
-| Rate-limit datastore unavailable | Định nghĩa fallback theo tài nguyên/độ rủi ro | Có thể cần local conservative limits, không “unlimited” |
-| Readiness backend down | Loại backend khỏi pool khi có lựa chọn khỏe | Nếu hết pool, trả 503 thay vì chọn origin lạ |
-| IdP không sẵn sàng | Duy trì hoặc từ chối theo chính sách session đã xác thực | Không chấp nhận bất kỳ token nào |
-| Dịch vụ y tế/OT an toàn tính mạng | Thiết kế quy trình an toàn vận hành chuyên biệt | Không áp khẩu hiệu chung mà bỏ đánh giá safety |
+| Gateway cannot verify client mTLS | **Do not grant access to unauthenticated client** | Avoid falling back to a default principal or untrusted headers |
+| Primary WAF fails, policy-identical standby WAF ready | **Fail over to standby WAF** | Not fail-open |
+| WAF has no secure alternate path | Deny/degrade protected flows; escalate per risk acceptance | Never open direct origin unconditionally |
+| Rate-limit datastore unreachable | Apply per-resource risk-based fallback | Conservative local caps preferred over "unlimited" |
+| Backend readiness fails | Evict backend while healthy peers remain | If pool empties, return 503 rather than routing to an unvetted origin |
+| IdP unreachable | Sustain or reject per verified session policy | Never accept arbitrary unverified tokens |
+| Safety-critical medical/OT systems | Pre-engineered operational safety procedures | Never apply blanket slogans without formal safety analysis |
 
-**Không có câu trả lời đơn giản “mọi hệ phải luôn fail-closed”.** Tính sẵn sàng, an toàn con người và nghiệp vụ có thể tạo yêu cầu đặc biệt. Nhưng nếu nới kiểm soát bắt buộc, cần **phê duyệt, bù trừ, phạm vi hẹp, giám sát và thời hạn**, không chuyển sang allow-all tự động.
+**There is no naive universal rule that "every system must always fail-closed."** Availability, human safety, and mission needs create specific constraints. Whenever relaxing a mandatory control, require **formal approval, compensating controls, narrow scope, monitoring, and expiration**—never silent automatic allow-all.
 
-## 9. Bypass proxy là gì? Những đường đi thường bị quên
+## 9. What Is Proxy Bypass? Commonly Forgotten Vectors
 
-**Proxy bypass** xảy ra khi một request tới tài nguyên được bảo vệ **không đi qua hoặc không chịu chính sách của proxy/PEP mà kiến trúc yêu cầu**. Nó không nhất thiết là một khai thác kỹ thuật phức tạp; có thể do cấu hình route, DNS, listener hoặc firewall.
+**Proxy bypass** occurs whenever traffic reaches a protected resource **without traversing or being governed by the architecturally required proxy/PEP**. It rarely needs an exotic exploit—often just misconfigured routing, DNS, listeners, or firewalls.
 
-### Taxonomy kiểm tra
+### Audit Taxonomy
 
-| Đường bypass | Cơ chế sai phổ biến | Điều cần chặn/kiểm tra |
+| Bypass Vector | Common Mistake | What to Block/Audit |
 |---|---|---|
-| **Direct origin public IP** | Origin có IP public + listener cho mọi source | Private origin, firewall egress-source allowlist + origin authentication |
-| **Origin FQDN cũ/ẩn** | DNS record phụ hoặc tên legacy trỏ tới origin | Inventory domain, route và policy tại origin |
-| **Alternate port** | 80, 8080, 8443, debug/admin port mở ra ngoài | Security group/ACL/host firewall trên toàn bộ port |
-| **IPv6** | Chỉ chặn IPv4; origin AAAA hoặc v6 listener vẫn public | Chính sách IPv6 tương đương |
-| **Backup/DR origin** | Site DR không có WAF/mTLS/segmentation | Security baseline và negative tests cho DR |
-| **Internal lateral path** | Workload/partner/guest tới backend không qua API gateway | Segmentation, service identity, authz ở backend |
-| **Cloud public endpoint** | VM/managed service public access bật ngoài kiến trúc | Disable public exposure; private endpoints khi khả thi |
-| **Kubernetes NodePort/LoadBalancer** | Service được expose song song với Ingress/WAF | NetworkPolicy, firewall, service types, cloud LB inventory |
-| **Host/header ambiguity** | Gateway route khác nhau vì Host/Forwarded fields tin từ client | Canonical host, normalized headers, strict routing |
-| **Proxy failure fallback** | Fallback trực tiếp từ client/load balancer tới app | Thiết kế alternate PEP, không bypass auth/WAF |
-| **Management/debug ingress** | SSH/admin endpoint nằm cùng LB public | Management zone, identity-aware access, MFA/PAM |
-| **CDN/DNS failover** | DNS chuyển sang public IP origin thay vì edge khác | Approved DR edge và origin firewall |
+| **Direct origin public IP** | Origin holds public IP listening to `0.0.0.0` | Private origin, firewall egress-source allowlist + origin peer authentication |
+| **Old/hidden origin FQDN** | Secondary DNS record or legacy name resolves to origin | Inventory domains, routes, and origin host policies |
+| **Alternate ports** | Ports 80, 8080, 8443, debug/admin ports exposed externally | Security groups/ACLs/host firewalls covering all ports |
+| **IPv6** | Blocked IPv4 only; origin AAAA or v6 listener stays public | Equivalent IPv6 policies |
+| **Backup/DR origin** | DR site lacks WAF/mTLS/segmentation | Security baselines and negative tests in DR |
+| **Internal lateral path** | Workloads/partners/guests reach backend around API gateway | Segmentation, service identity, backend AuthZ |
+| **Cloud public endpoints** | VM/managed service public endpoint left enabled | Disable public access; enforce private endpoints where feasible |
+| **Kubernetes NodePort/LoadBalancer** | Service exposed parallel to Ingress/WAF | NetworkPolicies, firewalls, Service admission, cloud LB inventories |
+| **Host/header ambiguity** | Gateways route differently on client-supplied Host/Forwarded fields | Canonical host, normalized headers, strict routing |
+| **Proxy failure fallback** | Client or LB falls back directly to app servers | Provision secured alternate PEPs; never bypass auth/WAF |
+| **Management/debug ingress** | SSH/admin endpoints share public LBs | Isolated management zones, identity-aware access, MFA/PAM |
+| **CDN/DNS failover** | DNS flips straight to public origin IP instead of backup edge | Approved DR edges and origin firewalls |
 
-Một địa chỉ IP có thể phục vụ nhiều virtual hosts: **không tìm thấy tên origin qua DNS công khai không đồng nghĩa origin không thể truy cập bằng IP/SNI/Host**. Bảo vệ phải nằm ở **network/transport/application boundary**, không dựa vào “bí mật tên miền”.
+A single IP can host many virtual hosts: **omitting an origin name from public DNS does not make the origin unreachable via raw IP/SNI/Host**. Enforce protection at **network, transport, and application boundaries**, never "domain secrecy."
 
-## 10. Origin isolation: lớp bảo vệ cơ bản nhất
+## 10. Origin Isolation: The Most Fundamental Defense
 
-### 10.1 Mạng riêng khi khả thi
+### 10.1 Private Networking Where Feasible
 
-Ưu tiên đặt origin trong subnet/VPC/VNet không có public ingress; chỉ cho phép kết nối từ **edge/LB/gateway hoặc private connectivity** đã được phê duyệt. Không gán public IP trực tiếp cho VM/pod app nếu không cần.
+Host origins inside subnets/VPCs/VNets with zero public ingress; allow inbound traffic solely from **approved edges/LBs/gateways or private links**. Omit public IPs from app VMs/pods unless strictly justified.
 
-### 10.2 Firewall, security group và ACL
+### 10.2 Firewalls, Security Groups, and ACLs
 
-Định nghĩa **allowlist nguồn tới origin** theo:
+Define the **origin ingress allowlist** explicitly by:
 
-- Peer/edge/subnet/ENI identity hoặc các cơ chế provider hỗ trợ;
-- port và protocol cụ thể;
-- môi trường, region, IPv4/IPv6;
-- management plane tách biệt;
-- cả đường **DR và failback**.
+- Peer/edge/subnet/ENI identity or provider-native mechanisms;
+- exact allowed ports and protocols;
+- environment, region, and IPv4/IPv6;
+- segregated management planes;
+- both **DR and failback** paths.
 
-**Chỉ dựa vào IP allowlist không luôn đủ**, nhất là khi một CDN dùng địa chỉ nguồn chia sẻ giữa nhiều tenant. Origin có thể cần **mTLS/Authenticated Origin Pull** hoặc cơ chế authentication tương đương để biết request thực đến từ **đường edge của tổ chức**, không phải một khách hàng bất kỳ cùng mạng CDN.
+**IP allowlists alone are often insufficient**, especially when a CDN uses egress IPs shared across many customers. Pair with **mTLS / Authenticated Origin Pull** or equivalent origin authentication proving the request came from **your organization's edge**, not another tenant on the same CDN.
 
-### 10.3 TLS và xác thực edge–origin
+### 10.3 Edge–Origin TLS and Authentication
 
-- Edge xác minh certificate/hostname của origin; không bật `verify=false` khi failover.
-- Origin xác minh **client credential của edge** nếu dùng mTLS và profile phù hợp.
-- Key/certificate của edge standby được cấp, lưu và rotate như edge chính.
-- Quyền origin chấp nhận phải **hẹp theo service và trust domain**.
-- Nếu dùng gateway token hoặc signed request, phải chống replay/giả mạo và bảo vệ key; một **static header bí mật** có thể hỗ trợ hạn chế nhưng thường yếu hơn chứng thực kết nối và có rủi ro lộ/forward.
+- The edge verifies the origin's certificate/hostname; never toggle `verify=false` during failover.
+- The origin validates the **edge client certificate** using mTLS with scoped profiles.
+- Standby edge keys/certificates follow the exact same issuance, storage, and rotation lifecycle as primary edges.
+- Origin acceptance rights stay **narrowly scoped to specific services and trust domains**.
+- If using gateway tokens or signed headers, enforce anti-replay/tamper protections and protect keys; a **static secret header** provides limited utility and is weaker than mutual transport authentication due to leakage/forwarding risks.
 
-### 10.4 Ứng dụng không bỏ xác thực riêng
+### 10.4 Applications Must Keep Their Own Authorization
 
-Backend cần authorization cho tài nguyên nhạy cảm. Kể cả có private subnet và mTLS, không nên biến mọi request từ “IP nội bộ” thành administrator.
+Backends still enforce authorization on sensitive operations. Even inside private subnets with mTLS, never treat every request arriving from an "internal IP" as an administrator.
 
-**Defense in depth:** Chặn direct origin ở firewall, xác thực hop ở TLS/mTLS và kiểm soát API/user authorization giúp giảm blast radius khi một lớp cấu hình sai.
+**Defense in depth:** Firewall-blocking direct origins, validating TLS/mTLS per hop, and enforcing API/user authorization shrink the blast radius if any single layer drifts.
 
-## 11. CDN/WAF failover: tránh “origin pull” bị bypass
+## 11. CDN/WAF Failover: Preventing "Origin Pull" Bypass
 
-Một luồng phổ biến:
+Common topology:
 
 ```text
 Browser → CDN/WAF edge → origin LB → application
 ```
 
-Các điểm cần bảo vệ:
+Critical safeguards:
 
-1. **Public DNS** trỏ tới edge/CDN đã được phê duyệt; khi chuyển vùng phải trỏ tới **edge khác có policy tương đương**.
-2. **Origin** không tin request từ Internet chỉ vì mang Host giống domain production.
-3. **Origin pull authentication**: edge → origin có mTLS hoặc cơ chế xác thực do provider hỗ trợ.
-4. **WAF rules/bot controls** được đồng bộ giữa edge chính và dự phòng.
-5. **Cache policy** không cache thông tin riêng tư hoặc phản hồi authenticated sai phạm vi.
-6. **Rate limits** không bị reset/mất hiệu lực khi traffic chuyển sang region khác.
-7. **Origin shielding** và request queue không làm overload app khi edge failover.
-8. **Visibility**: log xác định edge ID, WAF action và origin authentication result.
+1. **Public DNS** points strictly to approved CDN/edge endpoints; regional shifts point to **alternate edges enforcing equivalent policies**.
+2. The **origin** rejects arbitrary Internet connections even when carrying production `Host` headers.
+3. **Origin pull authentication:** edge → origin enforces mTLS or provider-supported authentication.
+4. **WAF rules and bot controls** stay synchronized across primary and secondary edges.
+5. **Caching policies** avoid storing private or cross-user authenticated content.
+6. **Rate limits** do not silently reset or disappear when traffic moves across regions.
+7. **Origin shielding** and queues protect backends from overload during edge shifts.
+8. **Visibility:** logs capture edge ID, WAF decisions, and origin authentication status.
 
-### Ví dụ đánh giá policy drift
+### Policy Drift Assessment Example
 
-| Control | Edge chính | Edge dự phòng | Rủi ro |
+| Control | Primary Edge | Secondary Edge | Risk |
 |---|---|---|---|
-| WAF rule set | v42 | v39 | Một số request bị chặn ở edge chính có thể qua edge phụ |
-| Bot control | Enforced | Monitor-only | Tải tấn công có thể tăng sau failover |
-| Client auth | Required | Optional | Request thiếu danh tính có thể đi vào app |
-| Origin mTLS | Enabled | Disabled | Origin phụ nhận traffic không được xác minh |
-| Rate limit | Shared state | Local-only | Quota hiệu dụng tăng nhiều lần |
-| Access logs | Centralized | Disabled | Mất bằng chứng ở DR |
-| IPv6 exposure | Deny direct | Not configured | Public origin v6 có thể bị truy cập trực tiếp |
+| WAF rule set | v42 | v39 | Requests blocked on primary slip through secondary |
+| Bot control | Enforced | Monitor-only | Attack traffic spikes post-failover |
+| Client auth | Required | Optional | Unauthenticated requests reach backend |
+| Origin mTLS | Enabled | Disabled | Secondary origin accepts unverified peers |
+| Rate limit | Shared state | Local-only | Effective quota multiplies across edges |
+| Access logs | Centralized | Disabled | Blind spot during DR events |
+| IPv6 exposure | Deny direct | Not configured | Public IPv6 origin directly reachable |
 
-Nếu phát hiện một hàng lệch, **failover chưa bảo đảm security invariants** dù ứng dụng vẫn phản hồi.
+If even one row diverges, **failover fails security invariants** regardless of HTTP 200 uptime.
 
-## 12. TLS termination và tái mã hóa nhiều hop
+## 12. Multi-Hop TLS Termination and Re-Encryption
 
-Một request có thể đi qua nhiều kết nối độc lập:
+A single request traverses multiple independent TLS legs:
 
 ```mermaid
 flowchart LR
@@ -358,249 +358,249 @@ flowchart LR
     A -. "Per-resource authorization" .-> I
 ```
 
-**TLS 1.3 ở client→edge không chứng minh các hop khác được mã hóa.** Khi failover, các vấn đề thường xuất hiện:
+**TLS 1.3 on client→edge proves nothing about downstream hops.** Common failover failures:
 
-- Edge phụ kết nối origin với TLS verification tắt để “tránh cert error”.
-- Origin phụ có certificate SAN không khớp hostname được LB dùng.
-- mTLS client certificate chỉ cấp cho edge chính; edge phụ không có credential hợp lệ.
-- Điểm TLS termination mới làm WAF/IDS không nhìn thấy HTTP payload như thiết kế.
-- HTTP plaintext bị đẩy qua một subnet mà trước đây được giả định chỉ chứa workload tin cậy.
+- Secondary edge connects to origin with TLS verification disabled "to dodge cert errors."
+- Secondary origin certificate SAN omits the hostname used by the LB.
+- mTLS client cert provisioned only for primary edge; secondary edge lacks valid credentials.
+- Alternate TLS termination point blinds WAF/IDS sensors to HTTP payloads.
+- Plaintext HTTP crosses a subnet previously assumed to isolate trusted workloads only.
 
-**Hướng kiểm thử:** Đối chiếu certificate chain, hostname/SAN, trust store, TLS min version/cipher và client identity **cho từng hop và từng đường chuyển**. Một connection TCP thành công không phải là bằng chứng TLS đã kiểm tra server đúng.
+**Testing rule:** Validate certificate chains, hostnames/SANs, trust stores, minimum TLS versions/ciphers, and client identities **per hop and per failover path**. A TCP connection alone never proves TLS server authentication succeeded.
 
-## 13. Trusted proxy headers và nguồn IP thật
+## 13. Trusted Proxy Headers and Real Client IP
 
-Reverse proxy thường gắn header như `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` hoặc `Forwarded` (RFC 7239) để truyền thông tin request gốc.
+Reverse proxies attach `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, or RFC 7239 `Forwarded` to relay client metadata.
 
-**Vấn đề:** Client Internet cũng có thể gửi các header đó. Nếu backend **tin mọi giá trị header** để quyết định “client là admin”, “request qua HTTPS”, “IP này nằm trong allowlist”, có thể tạo lỗ hổng định danh hoặc vượt policy.
+**The trap:** Internet clients can inject those exact headers. If backends **blindly trust headers** to decide "caller is admin," "connection used HTTPS," or "IP is allowlisted," attackers spoof identities and bypass controls.
 
-### Ranh giới tin cậy cho header
+### Header Trust Rules
 
-1. **Chỉ tin các proxy đã được xác minh** qua network boundary và identity.
-2. Ở cạnh Internet, **strip/overwrite** những header mà client không có quyền quyết định.
-3. Khi có nhiều proxy, xác định rõ parser của chain, **trusted hops** và thứ tự địa chỉ; không “lấy IP đầu tiên” trong chuỗi tùy ý.
-4. Phân biệt **IP client dùng analytics/rate limit** với **principal xác thực**; IP không thay credential.
-5. Nếu edge gửi identity metadata, gateway phải chứng thực và backend phải nhận từ kênh đáng tin.
-6. Chuẩn hóa Host, scheme và forwarded headers để tránh route confusion, URL generation sai, open redirect hoặc bypass kiểm soát.
+1. **Trust only verified proxies** proven via network boundaries and peer identity.
+2. At the Internet boundary, **strip/overwrite** headers clients have no right to assert.
+3. Across proxy chains, explicitly configure the chain parser, **trusted hops**, and ordering; never blindly grab "the first IP."
+4. Separate **analytics/rate-limit client IP** from **authenticated principal**; IPs are not credentials.
+5. When gateways forward identity claims, authenticate at the gateway and deliver over a verified channel.
+6. Normalize `Host`, scheme, and forwarded headers to stop route confusion, broken redirects, open redirects, and policy bypass.
 
-### Ví dụ không an toàn
+### Unsafe Example
 
 ```text
-Client tự gửi: X-Forwarded-For: 10.0.0.1
-Backend: nếu IP đầu trong XFF là 10.0.0.1 thì cho phép /admin
-Kết quả: Cấu hình authorization dựa header không đáng tin.
+Client supplies: X-Forwarded-For: 10.0.0.1
+Backend rule: if first XFF IP is 10.0.0.1, permit /admin
+Result: Authorization trivially bypassed via untrusted header.
 ```
 
-### Thiết kế đúng hơn
+### Safer Design
 
-- Proxy edge loại bỏ giá trị giả từ client hoặc xử lý theo danh sách trusted hops.
-- Backend chỉ nhận đường network/identity từ gateway đã xác minh.
-- Endpoint `/admin` vẫn cần **user/service authentication + authorization**.
-- Failover edge phải có cùng hành vi header normalization, không dùng một trust-proxy list bao trùm Internet.
+- Edge proxies strip client-forged values or parse strictly against trusted hop lists.
+- Backends accept network/identity paths exclusively from authenticated gateways.
+- `/admin` independently enforces **user/service authentication + authorization**.
+- Failover edges share identical header normalization; never configure an Internet-wide trust-proxy list.
 
-## 14. Host routing, virtual host và listener phụ
+## 14. Host Routing, Virtual Hosts, and Secondary Listeners
 
-L7 proxy thường chọn route theo `Host`, path, method và một số header. Sai khác về thứ tự hoặc normalization có thể khiến request đi tới backend khác hoặc bypass policy.
+L7 proxies match routes by `Host`, path, method, and headers. Ordering mismatches or inconsistent normalization can misroute requests to unintended backends or bypass rules.
 
-### Các trường hợp cần xét
+### Cases to Inspect
 
-- `Host` không nằm trong allowlist nhưng đi vào default backend.
-- SNI của TLS và HTTP Host không được ràng buộc theo routing policy khi cần.
-- App có đường `/api` được bảo vệ nhưng `/internal/api` hoặc domain phụ trỏ cùng handler với policy khác.
-- Admin/debug listener ở port khác, IPv6 hoặc một LB phụ không qua cùng PEP.
-- Proxy chain chuẩn hóa đường dẫn/encoding khác nhau dẫn đến **request smuggling/routing discrepancy** hoặc policy mismatch.
-- Traffic HTTP/2/HTTP/3 chuyển đổi qua HTTP/1.1 ở origin với xử lý framing khác.
+- Non-allowlisted `Host` falling through to a default backend.
+- TLS SNI and HTTP `Host` unconstrained relative to routing policy.
+- Protected `/api`, yet `/internal/api` or a secondary domain hits the same handler under weaker rules.
+- Admin/debug listeners on alternate ports, IPv6, or secondary LBs outside the primary PEP.
+- Proxy layers normalizing paths/encodings differently, causing **request smuggling / routing discrepancies**.
+- HTTP/2 or HTTP/3 downgraded to HTTP/1.1 at origin with inconsistent framing parsing.
 
-**Không sửa bằng “cho qua mọi Host để failover không lỗi”.** Ưu tiên **canonical host allowlist, default deny/404**, route rõ ràng và cùng parser/validation policy giữa đường chính–dự phòng.
+**Never "allow all Hosts so failover won't error."** Enforce a **canonical host allowlist, default deny/404**, explicit routes, and matching parsers/validators on primary and secondary paths.
 
-### Bảo vệ ở hai phía
+### Two-Sided Protection
 
-- Proxy có strict host/routing policy.
-- Origin có virtual host mặc định **không phục vụ ứng dụng nhạy cảm** cho Host lạ.
-- App kiểm tra authorization theo resource không phụ thuộc solely vào URL đã được rewrite.
-- Duy trì kiểm thử negative cho default vhost, alternate listener và các giao thức HTTP được hỗ trợ.
+- Proxies enforce strict host and route allowlists.
+- Origins configure default vhosts that **never serve sensitive apps** to unmatched Hosts.
+- Applications enforce per-resource authorization independent of rewritten URLs.
+- Maintain negative tests covering default vhosts, alternate listeners, and all supported HTTP versions.
 
-## 15. Health endpoint không phải đường truy cập ưu tiên
+## 15. Health Endpoints Are Not Privileged Backdoors
 
-Đường `/health/ready` hoặc `/live` cần được thiết kế để **health checker** sử dụng mà không thành lối tắt đến endpoint khác.
+`/health/ready` or `/live` paths exist for **health checkers**—never let them serve as shortcuts to other endpoints.
 
-### Các sai lầm phổ biến
+### Frequent Pitfalls
 
-- Whitelist cả `/health/*` rồi chứa endpoint quản trị dưới cùng prefix.
-- Trả toàn bộ connection strings, secret, internal topology trong body.
-- Check bằng request từ một mạng có quyền đặc biệt, khiến backend **chỉ khỏe với health checker**, còn user request thất bại.
-- Check HTTP 200 khi app không thể xác minh JWT hoặc quyền DB đang lỗi, nhưng proxy vẫn gửi traffic.
-- Health endpoint public cho phép các thao tác thay đổi trạng thái hoặc gây tải tốn kém.
+- Allowlisting `/health/*` while placing admin tools under the same prefix.
+- Returning connection strings, secrets, or internal topology inside health responses.
+- Probing from a privileged management network so backends look **healthy only to probes** while failing real users.
+- Returning HTTP 200 even when JWT verification or DB access is broken.
+- Public health endpoints triggering state mutations or heavy computational loads.
 
-### Gợi ý tách hai mục tiêu
+### Separating Two Purposes
 
-**Health for routing:** kiểm tra backend có xử lý request hay không với chi phí thấp, tránh restart/failover thừa.
+**Routing health:** lightweight check proving backends handle traffic, avoiding needless restarts/failovers.
 
-**Security readiness:** kiểm tra các thành phần cần để áp policy cốt lõi: CA/identity verifier, route policy, khả năng xác minh upstream, trạng thái rules; nếu thiếu, chọn restricted mode theo thiết kế.
+**Security readiness:** verifies mandatory control dependencies—CA/identity verifiers, routing policies, upstream verification, rule state—entering a documented restricted mode if unavailable.
 
-Một health check **không cần tự truy cập mọi tài nguyên nhạy cảm**; có thể sử dụng bằng chứng cấu hình, token canary và synthetic transaction giới hạn để tránh làm lộ dữ liệu.
+Health checks **do not need access to sensitive data**; use config attestation, canary tokens, and bounded synthetic probes without leaking state.
 
-## 16. Timeout, retry, circuit breaker và load shedding
+## 16. Timeouts, Retries, Circuit Breakers, and Load Shedding
 
-Failover thường kết hợp **retries**, nhưng retry không được kiểm soát có thể làm incident trầm trọng.
+Failover often triggers **retries**, yet uncoordinated retries worsen incidents.
 
-### Timeout và retry budget
+### Timeouts and Retry Budgets
 
-- **Connect timeout:** giới hạn thời gian thiết lập kết nối upstream.
-- **Response/read timeout:** giới hạn thời gian chờ phản hồi theo mục đích.
-- **Overall deadline:** tổng thời gian request được phép chạy; phải phân bổ giữa các hop.
-- **Retry budget:** số lần retry tối đa, có backoff/jitter khi phù hợp.
-- **Concurrency limit:** giới hạn request/connection đồng thời vào backend.
-- **Circuit breaker:** tạm ngừng gửi tới upstream liên tục lỗi, thử phục hồi có kiểm soát.
-- **Load shedding:** từ chối/tạm hoãn request ít quan trọng khi thiếu capacity, tránh đẩy hệ thống vào resource exhaustion.
+- **Connect timeout:** cap wait time for upstream TCP/TLS setup.
+- **Response/read timeout:** cap wait time for upstream response per endpoint purpose.
+- **Overall deadline:** total request budget allocated across hops.
+- **Retry budget:** maximum attempts paired with jittered backoff.
+- **Concurrency limits:** cap concurrent connections/requests hitting backends.
+- **Circuit breakers:** halt traffic to consistently failing upstreams with controlled half-open recovery probes.
+- **Load shedding:** reject or defer low-priority work under saturation to prevent resource exhaustion.
 
-### Nguy cơ retry giao dịch
+### Transaction Retry Risks
 
-Nếu client gửi `POST /payments`, backend có thể **đã commit** thanh toán rồi mất kết nối trước khi gửi response. Nếu proxy retry sang backend dự phòng, có thể tạo giao dịch **lặp** nếu backend không có idempotency semantics.
+If `POST /payments` **commits** on the backend right before the connection drops, retrying against a backup backend causes a **duplicate payment** absent idempotency protections.
 
-**Không mặc định retry mọi POST/PUT/PATCH/DELETE.** HTTP method semantics có khác nhau; hệ thống thực cần **idempotency key, transaction ID, de-duplication, retry policy theo endpoint** và hiểu rõ state commit. GET cũng có thể tốn tài nguyên hoặc không thật sự safe nếu ứng dụng thiết kế sai.
+**Never blindly retry all POST/PUT/PATCH/DELETE methods.** HTTP method semantics vary; production APIs need **idempotency keys, transaction IDs, deduplication, and per-endpoint retry policies** aligned with commit behavior. Even `GET` can be expensive or improperly non-idempotent in poorly built apps.
 
-### Retry amplification
+### Retry Amplification
 
-Ví dụ client retry 3 lần, gateway retry 2 lần và service client retry 2 lần có thể tạo nhiều request hơn dự kiến. **Giảm retry ở tầng trên khi đã có tầng dưới retry**, đặt tổng ngân sách deadline và giám sát amplification.
+Client (3x) × gateway (2x) × service client (2x) multiplies downstream load rapidly. **Suppress upper-tier retries when lower tiers already retry**, enforce end-to-end deadline budgets, and track attempt amplification.
 
-## 17. Capacity planning khi mất một node, AZ hoặc region
+## 17. Capacity Planning for Node, AZ, or Region Loss
 
-Một hệ có 2 node, mỗi node chỉ đủ phục vụ 60% peak demand, **không** bảo đảm full capacity nếu một node chết. Cần tính N+1 (hoặc chính sách redundancy tương đương) theo load thật, bao gồm TLS handshakes, WAF rules, queue và backend dependencies.
+Two nodes each sized for 60% of peak traffic **cannot survive full peak** if one dies. Size for N+1 (or target redundancy) covering real overhead: TLS handshakes, WAF inspection, queues, and backend dependencies.
 
-### Ví dụ số học
+### Numerical Example
 
-Giả định traffic peak là **10.000 request/phút**, cần dự phòng khi mất một trong hai edge. Mỗi edge xử lý **6.000 request/phút** ổn định:
+Assume peak load is **10,000 requests/min**, requiring survival when either of two edges fails. Each edge sustains **6,000 requests/min**:
 
-- Bình thường chia đều: 5.000/edge, còn dư 1.000/edge.
-- Khi một edge mất: 10.000 request/phút đổ về edge còn lại.
-- Capacity edge còn lại chỉ 6.000, thiếu **4.000 request/phút**.
+- Normal split: 5,000/edge (1,000 headroom each).
+- Single-edge loss: 10,000 requests/min shift onto the survivor.
+- Surviving capacity is 6,000, leaving a **4,000 requests/min deficit**.
 
-Để giữ peak khi mất một edge, cần **công suất còn lại ít nhất bằng tải peak**, hoặc có scale-out/traffic shedding đã thiết kế, xét overhead và headroom an toàn.
+Surviving single-edge loss at peak requires **surviving capacity ≥ peak load** (plus safety headroom) or pre-planned autoscaling and load shedding.
 
-### Little's Law và đồng thời
+### Little's Law and Concurrency
 
 \[
 L = \lambda W
 \]
 
-Trong trạng thái ổn định, số request/connection trung bình đang xử lý `L` phụ thuộc arrival rate `λ` và thời gian lưu trong hệ `W`. Khi failover, latency tăng → concurrency có thể tăng → pool/circuit breaker cạn nếu không có backpressure.
+In steady state, average concurrent requests/connections `L` equals arrival rate `λ` multiplied by time spent in system `W`. During failover, rising latency `W` spikes concurrency `L`, exhausting pools and tripping circuit breakers unless backpressure bounds load.
 
-**Không chỉ đo CPU edge.** WAF rule evaluation, TLS crypto, rate-limit datastore, DB connection pool, service quotas, downstream dependencies và network links đều có thể thành điểm nghẽn.
+**Do not size solely by edge CPU.** WAF evaluation, TLS crypto, rate-limit datastores, DB pools, service quotas, dependencies, and network links all bottleneck under failover.
 
-## 18. Session persistence và authentication trong failover
+## 18. Session Persistence and Authentication Across Failover
 
-### Sticky session
+### Sticky Sessions
 
-Load balancer có thể dùng cookie hoặc source-IP affinity để giữ client trên một backend. Nếu backend chứa session trong bộ nhớ, failover có thể khiến user đăng nhập lại hoặc mất trạng thái.
+Load balancers use cookies or source-IP affinity to pin clients to backends. If session state lives in backend memory, failover forces re-logins or drops user state.
 
-**Lựa chọn dài hạn:**
+**Long-term solutions:**
 
-- Chuyển session state vào store được quản lý hoặc dùng token/session strategy phù hợp.
-- Định nghĩa cách revoke session/credential trên mọi region.
-- Cookie có `Secure`, `HttpOnly`, `SameSite` phù hợp; scope domain/path hẹp.
-- Session key và signing/verification keys được đồng bộ an toàn, có rotation.
-- Cân nhắc idle timeout/session lifetime và replay protection khi failover.
+- Move session state into managed stores or adopt appropriate stateless/token designs.
+- Ensure cross-region session/credential revocation works cleanly.
+- Set `Secure`, `HttpOnly`, `SameSite`, and narrow `Domain`/`Path` on cookies.
+- Synchronize and rotate session signing/verification keys securely.
+- Enforce idle timeouts, session lifetimes, and replay defenses during cutovers.
 
-### Không dùng session persistence để thay authentication
+### Never Substitute Sticky Sessions for Authentication
 
-Một cookie sticky do LB phát **không phải chứng cứ user đã xác thực**. Backend phải kiểm tra session/token và permissions; nếu failover tới vùng khác, **không bypass auth do session store không kết nối được**.
+An LB-issued affinity cookie **never proves user authentication**. Backends must validate sessions/tokens and permissions independently; during regional failover, **never bypass auth because a session store is unreachable**.
 
-### Multi-region consistency
+### Multi-Region Consistency
 
-Hai region có thể dùng cache session, token revocation list và danh sách tài khoản bị khóa. Nếu dữ liệu này cập nhật chậm, region dự phòng có thể chấp nhận token đã thu hồi. Cần định nghĩa yêu cầu nhất quán, thời gian trễ tối đa và failover behavior theo mức độ nhạy cảm.
+Regions may cache sessions, token revocation lists, and disabled account states. Replication lag lets backup regions temporarily honor revoked tokens. Specify required consistency guarantees, maximum replication lag, and risk-aligned failover behavior.
 
-## 19. Rate limiting, quota và WAF state qua nhiều node
+## 19. Rate Limiting, Quotas, and WAF State Across Nodes
 
-**Rate limit** là một kiểm soát dễ mất hiệu lực sau failover.
+**Rate limits** frequently lose effectiveness post-failover.
 
-### Ví dụ quota bị nhân đôi
+### Example of Doubled Quotas
 
-Một policy giới hạn `100 request/phút/principal` được lưu **local** trên hai edge độc lập. Nếu cùng client có thể gửi qua cả hai edge, quota hiệu dụng có thể tăng gần gấp đôi ngay cả khi mỗi edge cấu hình đúng theo mình.
+A limit of `100 requests/min/principal` tracked **locally** on two independent edges allows clients splitting traffic across both edges to reach nearly **200 requests/min** despite each node working accurately on its own.
 
-### Hướng thiết kế
+### Design Practices
 
-- Dùng **shared/distributed rate-limit service** khi cần quota toàn cục và đủ độ tin cậy.
-- Hoặc partition limits theo region/edge, với tổng quyền tối đa đã tính toán.
-- Khi datastore rate limit lỗi, dùng **conservative local fallback** hoặc policy giảm chức năng theo rủi ro.
-- Định danh client dựa trên **verified principal**, token/tenant hoặc nguồn IP được xác thực qua trusted proxy chain.
-- Đồng bộ WAF rules/bot classifications, API quota và origin rate limits.
-- Bảo vệ rate-limit service khỏi bottleneck, cache poisoning và policy drift.
-- Kiểm thử **trước, trong và sau failover**, không chỉ khi hệ thống bình thường.
+- Use a **shared/distributed rate-limit store** when global accuracy and reliability require it.
+- Alternatively, partition quotas cleanly per region/edge summing to an approved aggregate ceiling.
+- If the central limit store fails, enforce **conservative local fallback caps** or risk-scoped degradation.
+- Key limits on **verified principals**, tokens/tenants, or client IPs validated through trusted proxy chains.
+- Synchronize WAF rules, bot scores, API quotas, and origin caps.
+- Harden the rate-limit backend against bottlenecks, poisoning, and policy drift.
+- Test **before, during, and after failover**, not solely in steady state.
 
-**Đừng cho unlimited access** chỉ vì Redis/limit service không phản hồi, trừ khi có quyết định rủi ro cụ thể và các lớp bù trừ thích hợp.
+**Never fail open to unlimited access** just because Redis/rate-limit storage stalls, absent an explicit risk decision with compensating controls.
 
-## 20. DNS failover và GSLB: không phải chuyển đổi tức thì
+## 20. DNS Failover and GSLB: Not Instantaneous Cutover
 
-Global Server Load Balancing (GSLB) hoặc DNS failover có thể đổi A/AAAA/CNAME/alias response để hướng request tới edge/region mới. Tuy nhiên:
+Global Server Load Balancing (GSLB) or DNS failover switches A/AAAA/CNAME/alias answers toward healthy regions. Caveats:
 
-- Resolver và client có thể **cache** theo TTL hoặc hành vi riêng.
-- Connection/TLS session cũ có thể tiếp tục dùng IP cũ.
-- Một số client giữ DNS lâu hơn hoặc có mạng/DNS path khác.
-- Failover có thể không đồng nhất giữa IPv4 và IPv6.
-- Health checker của DNS provider có vantage point, interval và policy riêng.
-- DNS vừa đổi không đảm bảo **routing/data plane** tới origin đang hoạt động.
-- Một số traffic vẫn tới endpoint cũ khi service đã đánh dấu unhealthy.
+- Resolvers and clients **cache records** per TTLs or proprietary overrides.
+- Existing persistent TCP/TLS connections stay pinned to old IPs.
+- Clients hold DNS state longer or resolve through alternate paths.
+- IPv4 and IPv6 failovers may converge unevenly.
+- DNS provider health probes reflect their own vantage points and intervals.
+- Updating DNS does not verify the downstream **origin data plane** actually works.
+- Residual traffic keeps hitting old endpoints long after marked unhealthy.
 
-### Thiết kế an toàn
+### Safe Design
 
-1. Chỉ công bố **đích failover đã được phê duyệt và áp tương đương WAF/PEP**.
-2. Duy trì policy an toàn trên **đường cũ** trong giai đoạn hội tụ, không mở origin direct.
-3. Kiểm thử IPv4/IPv6, nhiều resolver và thời gian thực tế hội tụ.
-4. Đảm bảo TLS certificate/SNI/hostname hợp lệ ở mọi destination.
-5. Không hạ TTL cực thấp như giải pháp thần kỳ; cân nhắc DNS provider load, cache và sai số.
-6. Kiểm tra đường failback và session churn.
-7. Có giám sát từ nhiều vantage point **và** log tại origin.
+1. Publish **only vetted failover targets enforcing equivalent WAF/PEP policies**.
+2. Keep security policies enforced on the **old path** throughout convergence; never open direct origin.
+3. Measure IPv4/IPv6 convergence across diverse resolvers.
+4. Ensure valid TLS certificates, SNI, and hostnames across every candidate endpoint.
+5. Avoid treating ultra-low TTLs as a silver bullet; factor in resolver clamps, DNS load, and jitter.
+6. Test failback and connection churn.
+7. Monitor externally from multiple vantage points **plus** origin logs.
 
-**Không dùng DNS ẩn như access control.** Một record private, ít người biết hoặc vừa bị xóa không ngăn kết nối IP trực tiếp nếu firewall origin vẫn mở.
+**Never use hidden DNS as access control.** Obscure or deleted records never stop direct IP connections if the origin firewall stays open.
 
-## 21. Cloud và multi-region: các lớp không đồng nghĩa nhau
+## 21. Cloud and Multi-Region: Layers Are Not Interchangeable
 
-Trong cloud, một ứng dụng có thể có public CDN, regional L7 LB, private subnets, managed services, VPC/VNet peering và route qua hub/transit gateway.
+Cloud stacks combine public CDNs, regional L7 LBs, private subnets, managed services, VPC/VNet peering, and hub/transit routing.
 
-### Những trường cần rà soát cho cả primary và DR
+### Checklist Across Both Primary and DR
 
-| Thành phần | Câu hỏi |
+| Component | Key Audit Questions |
 |---|---|
-| CDN/Global LB | Region DR có WAF/security policy như primary? |
-| Regional LB/Ingress | Có listeners phụ, default rules hoặc alternate hostnames? |
-| Security group/NACL | Inbound origin chỉ từ đúng nguồn/identity; IPv4/IPv6 khớp? |
-| VPC/VNet route table | Có route bypass firewall hoặc inspection subnet? |
-| Managed origin service | Có public endpoint bật ngoài dự kiến? |
-| PrivateLink/private endpoints | Origin có thể nhận private-only từ edge/gateway không? |
-| IAM/service account | DR identity có quyền tối thiểu và audit không? |
-| Secret/PKI manager | DR có cert/keys hợp lệ, đúng issuer, được rotate? |
-| Logging/SIEM | Region DR có streaming log, retention và alert không? |
-| DDoS protection | DR path có scrubbing/rate limiting tương đương? |
+| CDN/Global LB | Does the DR region enforce identical WAF and security policies as primary? |
+| Regional LB/Ingress | Are secondary listeners, default rules, or alternate hostnames exposed? |
+| Security groups/NACLs | Does origin inbound permit only approved peer IPs/identities across IPv4 and IPv6? |
+| VPC/VNet route tables | Do any routes bypass inspection firewalls or security subnets? |
+| Managed origin services | Are public endpoints unexpectedly enabled? |
+| PrivateLink/private endpoints | Can origins accept private-only ingress from edges/gateways? |
+| IAM/service accounts | Do DR identities adhere to least privilege and auditing? |
+| Secret/PKI managers | Does DR maintain valid, correctly issued, rotated certs and keys? |
+| Logging/SIEM | Do DR logs stream cleanly with required retention and alerts? |
+| DDoS protection | Does the DR path retain equivalent scrubbing and rate limiting? |
 
-### DR không chỉ là copy dữ liệu
+### DR Is More Than Copying Data
 
-Sao chép VM hoặc database không tự sao chép chính sách **network access, edge WAF, IAM, route filtering, private DNS, cert issuance và logging**. Cần infrastructure-as-code và policy tests cho **cả primary lẫn DR**.
+Replicating VMs or databases does not automatically replicate **network access policies, edge WAFs, IAM, route filtering, private DNS, certificate issuance, and logging**. Apply IaC and policy validation uniformly to **both primary and DR**.
 
-## 22. Kubernetes: Ingress, Gateway API, Service và NetworkPolicy
+## 22. Kubernetes: Ingress, Gateway API, Services, and NetworkPolicy
 
-Ở Kubernetes, một ứng dụng có thể được expose qua:
+Kubernetes apps can be exposed via:
 
-- Ingress controller hoặc Gateway API implementation;
-- Service loại `LoadBalancer`;
-- Service loại `NodePort`;
-- internal ingress/private gateway;
-- port-forward/admin/debug trong phạm vi được phép.
+- Ingress controllers or Gateway API implementations;
+- `LoadBalancer` Services;
+- `NodePort` Services;
+- internal ingresses / private gateways;
+- scoped port-forward/admin/debug access.
 
-**Chỉ cấu hình Ingress/WAF không bảo đảm pod không thể được truy cập qua một Service khác.**
+**Configuring an Ingress/WAF does not prevent another Service from exposing the same pods.**
 
-### Kiểm soát nên kết hợp
+### Combined Controls
 
-1. **Service exposure:** Chỉ tạo public LoadBalancer/NodePort khi có nhu cầu rõ; dùng policy/admission để chặn loại service không được phép.
-2. **NetworkPolicy:** Chặn ingress trực tiếp vào pod app, chỉ cho phép từ ingress/gateway hoặc các workload đã được duyệt. Lưu ý **phụ thuộc CNI/plugin và semantics thực tế**.
-3. **Ingress/Gateway policy:** Host/path/method routing, TLS, authentication và WAF integration đúng.
-4. **Service mesh mTLS:** Kiểm tra identity giữa gateway và workload; tránh đường ngoài mesh.
-5. **Readiness/liveness:** Phân biệt khi node cần ngừng nhận request và khi cần restart.
-6. **Namespace/tenant isolation:** Không cho namespace dev/guest đi trực tiếp vào prod sensitive service.
-7. **Cloud security group:** Chặn direct exposure ở mức VPC và node/LB, không chỉ trong K8s.
-8. **Admission/IaC review:** Rà soát thay đổi Service, Ingress/Gateway, annotations và hostNetwork.
+1. **Service exposure:** Restrict `LoadBalancer`/`NodePort` to approved needs; enforce admission controls rejecting unvetted exposures.
+2. **NetworkPolicy:** Default-deny pod ingress; permit traffic solely from approved ingress/gateways or authorized workloads, noting **CNI plugin capabilities and real semantics**.
+3. **Ingress/Gateway policies:** Accurate host/path/method routes, TLS, auth, and WAF integration.
+4. **Service mesh mTLS:** Authenticate gateway-to-workload identities and block out-of-mesh paths.
+5. **Readiness/liveness:** Distinguish stopping live traffic vs. restarting pods.
+6. **Namespace/tenant isolation:** Prevent dev/guest namespaces from calling prod sensitive services directly.
+7. **Cloud security groups:** Block public direct access at VPC and node/LB tiers, not solely inside K8s.
+8. **Admission/IaC reviews:** Gate edits to Services, Ingress/Gateways, annotations, and `hostNetwork`.
 
-### Manifest minh họa policy mục tiêu
+### Illustrative Target Policy Manifest
 
 ```yaml
 policyId: K8S-ORIGIN-ISOLATION-013
@@ -625,63 +625,63 @@ failover:
   requireNegativeBypassTests: true
 ```
 
-**Đây là YAML mang tính policy mô tả, không phải `NetworkPolicy`/Gatekeeper/Kyverno/Gateway API manifest chạy trực tiếp.** Một Kubernetes NetworkPolicy thuần không thể kiểm soát toàn bộ service types, host network, L7 authentication hoặc cloud public exposure; cần nhiều lớp và công cụ tương ứng.
+**This YAML expresses policy intent, not an executable `NetworkPolicy`/Gatekeeper/Kyverno/Gateway API resource.** Native Kubernetes `NetworkPolicy` alone cannot restrict all Service types, `hostNetwork`, L7 auth, or cloud public LBs; enforce across multiple tools and layers.
 
-## 23. Firewall, phân đoạn, VPN và network route failover
+## 23. Firewalls, Segmentation, VPNs, and Route Failover
 
-Failover có thể thay đổi **next hop, route priority, tunnel, NAT egress và đường hồi đáp**. Những thay đổi này ảnh hưởng điểm giám sát và stateful firewall.
+Failover alters **next hops, route priorities, tunnels, egress NAT, and return paths**, directly impacting sensors and stateful firewalls.
 
-### Các tình huống phải kiểm tra
+### Scenarios to Verify
 
-- Failover từ region A sang B khiến traffic không còn đi qua network firewall A.
-- VPN site-to-site dự phòng quảng bá prefix rộng hơn, mở đường tới management zone.
-- ECMP/route asymmetry làm gói request và response qua các firewall khác nhau, mất connection state.
-- NAT thay source IP làm upstream allowlist và audit ghi nhận principal sai.
-- Secondary gateway dùng `0.0.0.0/0` hoặc default route khác policy làm traffic egress đi trực tiếp.
-- IDS/IPS được đặt trước edge chính, nhưng đường DR đi trực tiếp backend không qua sensor đó.
+- Region A→B failover routes traffic around network firewall A.
+- Backup site-to-site VPN advertises broader prefixes, exposing management zones.
+- ECMP/asymmetric routing sends requests and replies through separate firewalls, breaking stateful tracking.
+- NAT changes source IPs, breaking upstream allowlists and attributing wrong actors in logs.
+- Secondary gateways push `0.0.0.0/0` differently, letting egress traffic escape directly.
+- IDS/IPS sits inline before the primary edge, while DR reaches backends without passing the sensor.
 
-### Nguyên tắc
+### Core Principle
 
-**Route quyết định reachability; firewall quyết định chính sách lưu lượng; ứng dụng quyết định quyền nghiệp vụ.** Trong failover phải đánh giá cả ba. Một route tới database xuất hiện **không tự là bằng chứng** quyền DB bị lộ, nhưng có thể tăng bề mặt rủi ro nếu kiểm soát khác thiếu.
+**Routing determines reachability; firewalls enforce traffic policy; applications enforce business authorization.** Failover audits all three. An unintended route reaching a database **does not itself prove** DB credentials were compromised, yet it expands risk wherever other controls weaken.
 
-### Egress proxy cũng có thể bị bypass
+### Egress Proxies Can Also Be Bypassed
 
-Dù trọng tâm bài là reverse proxy, nguyên tắc tương tự cho forward proxy: một ứng dụng sau khi mất egress proxy có thể tự đi Internet qua direct route nếu firewall cho phép. Để bảo đảm policy, nên **chặn direct egress** ngoài gateway được duyệt và thiết kế **egress proxy standby** thay vì fail-open ra Internet.
+Though this lesson centers on inbound reverse proxies, the mirror rule applies to forward proxies: if an egress proxy fails and firewall rules allow direct `0.0.0.0/0`, apps escape to the Internet bypassing DLP/DNS controls. Enforce **egress deny-direct** outside authorized gateways and deploy **standby egress proxies** rather than failing open.
 
-## 24. Security policy parity: đồng bộ chính sách nhưng không nhân lỗi
+## 24. Security Policy Parity: Synchronize Controls Without Copying Bugs
 
-**Policy parity** nghĩa các tuyến tương đương cần thực thi cùng mục tiêu bảo mật. Tuy nhiên copy nguyên cấu hình một cách mù quáng có thể sao chép sai sót.
+**Policy parity** means equivalent paths enforce equivalent security objectives. Blindly copying raw files, however, replicates hidden defects too.
 
-### Các thành phần cần version hóa
+### Components to Version Control
 
-- TLS minimum version, certificate/mTLS trust, hostname validation;
-- WAF rule sets, exclusions, bot rules, IP reputation, rate limits;
-- API gateway authentication, JWT issuer/audience, token lifetime;
-- Authorization mapping, tenant policy và admin protections;
-- Host/path routing và default virtual host;
-- CDN cache keys, bypass cache rules, private content controls;
-- Origin allowlist/identity, IPv4/IPv6 firewall rules;
-- Request-size/timeouts và retry/circuit-breaker policy;
-- Logging, alert routing, backup/DR configuration;
-- Secret/PKI issuance/rotation với region/cluster riêng.
+- Minimum TLS versions, cert/mTLS trust stores, hostname verification;
+- WAF rule sets, exclusions, bot policies, IP reputation, rate limits;
+- API gateway auth, JWT issuers/audiences, token lifetimes;
+- Authorization mappings, tenant rules, and admin protections;
+- Host/path routing and default virtual hosts;
+- CDN cache keys, bypass rules, private response protections;
+- Origin allowlists/identities and IPv4/IPv6 firewalls;
+- Request limits, timeouts, retries, and circuit-breaker settings;
+- Logging, alert routing, and backup/DR configs;
+- Region/cluster-scoped secrets and PKI issuance/rotation.
 
-### Policy-as-code
+### Policy-as-Code Practices
 
-1. Mô tả **bất biến và test** cùng cấu hình.
-2. Mỗi thay đổi có code review, approval và version.
-3. Deploy primary/DR qua pipeline có kiểm soát.
-4. So sánh config effective, không chỉ file nguồn.
-5. Canary/test cả **đường bị chặn** và **đường được phép**.
-6. Không cho config drift tồn tại lâu nếu ảnh hưởng security invariants.
-7. Có khả năng rollback **về cấu hình an toàn**, không rollback sang policy lỗi thời.
+1. Co-locate **invariants and tests** alongside config definitions.
+2. Require code review, approval, and versioning for every edit.
+3. Deploy both primary and DR via controlled pipelines.
+4. Compare **effective enforced configs**, not merely source files.
+5. Canary and test both **blocked** and **allowed** paths.
+6. Resolve config drift affecting security invariants swiftly.
+7. Maintain rollbacks **to verified secure configs**, never to deprecated insecure versions.
 
-Một security control có thể áp cùng **ý định** nhưng không cùng syntax giữa hai nhà cung cấp cloud/CDN. Chứng minh tương đương bằng test và telemetry, không chỉ copy field names.
+Equivalent security intent across two cloud/CDN vendors rarely uses identical syntax. Prove equivalence via live tests and telemetry, not just matching field names.
 
-## 25. Thiết kế logging để phát hiện bypass
+## 25. Designing Logging to Detect Bypass
 
-Khi traffic bypass proxy, **proxy log có thể không chứa request** — đây là điểm mù quan trọng. Vì vậy phải thu từ cả **edge và origin/network boundary**.
+When traffic bypasses proxies, **proxy logs contain zero trace of those requests**—a dangerous blind spot. Collect logs at **both the edge and origin/network boundaries**.
 
-### Sơ đồ correlation
+### Correlation Diagram
 
 ```mermaid
 flowchart TD
@@ -702,67 +702,67 @@ flowchart TD
     C --> S
 ```
 
-### Trường log gợi ý
+### Recommended Log Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `event_time` + timezone | Timeline khi failover/route thay đổi |
-| `edge_id`/`waf_policy_version` | Biết request có qua edge nào, policy nào |
-| `origin_id`/`upstream_addr` | Backend thực được chọn |
-| `client_identity` đã xác minh | Phân biệt principal với header giả |
-| `src_ip` tại mỗi boundary | Kiểm tra có direct-to-origin không |
-| `tls_peer_identity` / `origin_mtls_result` | Xác nhận hop được xác thực |
-| `request_id`/`trace_id` | Nối edge ↔ gateway ↔ app trong phạm vi có thể |
-| `route_host`/`route_id` | Xem default vhost và alternate host |
-| `policy_action` | Allow/deny, WAF, auth, firewall |
-| `response_code`/`latency_ms` | Khả dụng và chất lượng phục vụ |
-| `failover_state`/`change_id` | Nối request với đợt chuyển tuyến |
+| `event_time` + timezone | Exact timeline across failovers/route shifts |
+| `edge_id` / `waf_policy_version` | Confirms which edge and policy processed the request |
+| `origin_id` / `upstream_addr` | Identifies exact backend selected |
+| Verified `client_identity` | Separates authentic principals from forged headers |
+| `src_ip` at each boundary | Flags direct-to-origin connections |
+| `tls_peer_identity` / `origin_mtls_result` | Confirms hop authentication succeeded |
+| `request_id` / `trace_id` | Links edge ↔ gateway ↔ app across layers |
+| `route_host` / `route_id` | Detects default vhost or alternate host hits |
+| `policy_action` | Allow/deny outcomes across WAF, auth, and firewalls |
+| `response_code` / `latency_ms` | Service availability and performance |
+| `failover_state` / `change_id` | Correlates traffic with cutover events |
 
-**Không tự gán `passed_waf=true` theo một header client có thể sửa.** Kết quả policy phải đến từ hệ thống có quyền thực thi và đường log đáng tin cậy.
+**Never set `passed_waf=true` from a client-modifiable header.** Policy proof must originate from enforcing systems over trusted logging channels.
 
-### Những detection đáng có
+### High-Value Detections
 
-- Origin nhận traffic từ nguồn **không thuộc allowlist** hoặc thiếu client auth.
-- Origin có request trong khi không có edge trace tương ứng **và** topology cho thấy edge bắt buộc phải có.
-- Response từ default vhost hoặc port ngoài danh sách approved.
-- WAF version/route policy thay đổi đột ngột ở secondary.
-- Lưu lượng admin/data tăng bất thường sau DR failover.
-- Rate-limit effectiveness giảm sau chuyển region.
-- Security logs mất đồng thời với traffic tăng.
-- IPv6 được truy cập trực tiếp dù IPv4 đã bị chặn.
-- Connection to origin xuất phát từ source CDN shared pool nhưng **thiếu edge-specific authentication**.
+- Origin receives connections from **non-allowlisted sources** or lacking client authentication.
+- Origin logs traffic missing any corresponding edge trace **where topology mandates edge traversal**.
+- Responses emitted from default vhosts or unapproved ports.
+- Sudden WAF version or route policy divergence on secondary nodes.
+- Abnormal admin/data traffic surges right after DR failover.
+- Sudden drop in rate-limit blocks following regional cutover.
+- Security log drop-offs coinciding with traffic growth.
+- Direct IPv6 hits while IPv4 origin remains blocked.
+- Origin connections from a CDN's shared egress pool **lacking edge-specific authentication**.
 
-**Cẩn trọng false positive:** Edge có thể cache hit và không gọi origin; request ID giữa các hop có thể bị đổi; sampling và async logging tạo khoảng trễ. Correlation nên dùng **nhiều bằng chứng** và ghi rõ coverage, không kết luận xâm nhập từ một trace bị thiếu.
+**Guard against false positives:** CDN cache HITs skip origins; proxies may swap request IDs; sampling and async log flushing create timing offsets. Correlate across **multiple signals** with documented coverage instead of assuming intrusion from a single missing trace.
 
-## 26. Chỉ số đánh giá availability **và** security
+## 26. Metrics Measuring Both Availability **and** Security
 
-| Chỉ số | Cách dùng | Không được đánh đồng |
+| Metric | Usage | What Never to Conflate |
 |---|---|---|
-| **Failover time** | Thời gian từ phát hiện lỗi tới dịch vụ đường mới ổn định | Không tự bảo đảm policy đúng |
-| **RTO mục tiêu** | Thời gian phục hồi dịch vụ theo kế hoạch | Không phải SLA bảo mật |
-| **Error rate/latency p95-p99** | Trải nghiệm client và backend | HTTP 200 không đồng nghĩa authorization đúng |
-| **Healthy backend count** | Sức chứa pool còn lại | Health check nông có thể sai |
-| **Connection resets/retries** | Theo dõi gián đoạn và amplification | Không tự là tấn công |
-| **WAF inspected request ratio** | Phần request trong phạm vi đi qua WAF | Cần biết mẫu số và origin/edge visibility |
-| **Direct-origin denied attempts** | Kiểm tra lớp isolation đang chặn | Không tự chứng minh không có đường phụ |
-| **mTLS origin verification rate** | Kiểm soát danh tính edge→origin | TLS handshake success không phải user auth |
-| **Authentication/authorization deny rates** | Chính sách còn được thực thi và lỗi sau failover | Có thể tăng do người dùng hợp lệ bị sai session |
-| **Rate-limit utilization** | Có quota liên node/region | Không nên trộn principal/IP chưa xác thực |
-| **Log coverage / ingestion lag** | Sensor có đủ dữ liệu khi incident | Không có alert ≠ không có bypass |
-| **Config drift count** | Phát hiện policy parity bị lệch | Mọi diff không nhất thiết là security issue |
+| **Failover time** | Elapsed time from fault detection to stable service on alternate path | Does not guarantee policy compliance |
+| **Target RTO** | Planned service restoration window | Not a security SLA |
+| **Error rate / p95–p99 latency** | Client and backend experience | HTTP 200 does not prove valid authorization |
+| **Healthy backend count** | Remaining serving capacity | Shallow health checks can mislead |
+| **Connection resets / retries** | Flags disruptions and retry amplification | Not automatically an attack |
+| **WAF inspected request ratio** | Share of in-scope requests traversing the WAF | Verify denominator and origin/edge visibility |
+| **Direct-origin denied attempts** | Confirms isolation layer actively blocks probes | Does not prove zero unmonitored paths exist |
+| **mTLS origin verification rate** | Tracks edge→origin identity enforcement | Successful TLS handshakes are not user auth |
+| **AuthN/AuthZ deny rates** | Confirms access policies remain active post-failover | Spikes can also stem from broken session migration |
+| **Rate-limit utilization** | Tracks quota behavior across nodes/regions | Avoid mixing unverified IPs with verified principals |
+| **Log coverage / ingestion lag** | Confirms sensor visibility during incidents | Absence of alerts ≠ absence of bypass |
+| **Config drift count** | Catches policy parity divergence | Not every config diff implies a vulnerability |
 
-**Nên đo business transaction success** cùng kiểm soát an ninh, ví dụ “thanh toán hợp lệ hoàn tất qua secondary mà API quản trị không được cấp quyền vẫn bị chặn”.
+Pair **business transaction metrics** with security telemetry—for instance, "valid checkout succeeds via secondary while unauthenticated admin calls remain denied."
 
-## 27. Một ví dụ NGINX: primary và backup upstream
+## 27. NGINX Example: Primary and Backup Upstreams
 
-Ví dụ dưới đây minh họa **passive failover** trên một NGINX reverse proxy sử dụng module HTTP upstream phổ biến; cần kiểm tra phiên bản và khả năng build khi triển khai thật.
+This example shows **passive failover** on an NGINX reverse proxy using standard HTTP upstream directives; verify exact version/build support before production use.
 
 ```nginx
 upstream app_pool {
-    # Backend chính nằm trong subnet private.
+    # Primary backend inside a private subnet.
     server 10.20.10.11:8443 max_fails=3 fail_timeout=10s;
 
-    # Backend dự phòng, cũng phải áp chính sách origin tương đương.
+    # Backup backend, which must enforce equivalent origin policies.
     server 10.20.20.12:8443 backup;
 
     keepalive 16;
@@ -776,51 +776,51 @@ server {
     ssl_certificate_key /etc/nginx/tls/edge-private.key;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # Route không khớp phải từ chối theo policy riêng.
+    # Unmatched routes must be rejected per dedicated policy.
     location / {
         proxy_pass https://app_pool;
 
-        # Không dùng proxy_ssl_verify off để sửa lỗi failover.
+        # Never set proxy_ssl_verify off to silence failover errors.
         proxy_ssl_verify on;
         proxy_ssl_trusted_certificate /etc/nginx/tls/origin-ca.pem;
         proxy_ssl_verify_depth 3;
         proxy_ssl_server_name on;
         proxy_ssl_name app.internal.example.test;
 
-        # Ví dụ cho một backend phục vụ cùng canonical Host.
+        # Example for backends serving the same canonical Host.
         proxy_set_header Host app.internal.example.test;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # Tại edge trực tiếp: thay client-supplied XFF bằng peer IP thấy được.
-        # Nếu đứng sau CDN, phải cấu hình trusted real-IP chain riêng.
+        # At direct edge: replace client-supplied XFF with observed peer IP.
+        # If behind a CDN, configure an explicit trusted real-IP chain instead.
         proxy_set_header X-Forwarded-For $remote_addr;
 
         proxy_connect_timeout 2s;
         proxy_read_timeout 15s;
 
-        # Không retry tất cả tình huống trả lời ứng dụng;
-        # đặc biệt không tự thêm non_idempotent.
+        # Do not retry on all app responses;
+        # specifically avoid blindly adding non_idempotent.
         proxy_next_upstream error timeout http_502 http_503 http_504;
         proxy_next_upstream_tries 2;
     }
 }
 ```
 
-### Diễn giải và giới hạn của ví dụ
+### Interpretation and Limitations
 
-- `backup` cho biết backend dự phòng trong nhóm upstream; **không tự bảo đảm** nó healthy ở tầng ứng dụng.
-- `max_fails` / `fail_timeout` liên quan **passive health checks**, kết quả chỉ phản ánh lỗi được module quan sát theo semantics thực tế; không phải monitor readiness đa chiều.
-- `proxy_next_upstream` có những quy tắc cụ thể về khi nào request được retry, mức đã gửi sang upstream và loại HTTP method. **Không coi cấu hình ví dụ là bảo đảm exactly-once**; với giao dịch nhạy cảm phải có idempotency ở ứng dụng.
-- Hai backend phải được cấp chứng thư hợp lệ cho tên `app.internal.example.test` (hoặc thay cách định danh upstream phù hợp) để `proxy_ssl_verify on` hoạt động.
-- Chính sách **network firewall/mTLS** giữa NGINX và origin **không thể được chứng minh chỉ bằng cấu hình này**. `proxy_ssl_verify on` giúp NGINX xác minh origin, còn **origin xác minh NGINX** cần client credential hoặc cơ chế khác.
-- Nếu NGINX đứng sau CDN, `$remote_addr` có thể là **CDN IP**, không phải browser IP; phải định nghĩa trusted real-IP policy theo provider và bảo đảm không tin header từ Internet.
-- File cấu hình này **không bao gồm** WAF rule engine, JWT validation, client auth, host-default deny, DDoS policy hoặc HA cho chính node NGINX. Những lớp đó cần thiết kế bổ sung.
+- `backup` designates a failover backend inside the upstream block; it **does not verify** application-level readiness.
+- `max_fails` / `fail_timeout` drive **passive health checks** scoped strictly to module-observed errors per NGINX semantics, not deep multi-dimensional readiness monitoring.
+- `proxy_next_upstream` follows strict rules on when requests retry, bytes sent upstream, and HTTP methods. **This config never guarantees exactly-once execution**; critical transactions require application-layer idempotency.
+- Both backends must present valid certificates matching `app.internal.example.test` (or your chosen upstream identity) for `proxy_ssl_verify on` to succeed.
+- **Network firewall/mTLS policies** protecting NGINX ↔ origin **cannot be proven from this file alone**. `proxy_ssl_verify on` lets NGINX verify the origin, while **origin verification of NGINX** requires client certs or equivalent controls.
+- If NGINX sits behind a CDN, `$remote_addr` is the **CDN IP**, not the browser IP; define a provider-specific trusted real-IP policy rather than trusting Internet headers.
+- This snippet **omits** WAF engines, JWT validation, client auth, default-host denial, DDoS controls, and HA for the NGINX node itself.
 
-**Không copy vào production mà chưa kiểm thử** phiên bản NGINX, cert/key/trust, source ACL, performance, retries và hành vi tương thích ở DR.
+**Never deploy verbatim to production without testing** your NGINX build, certs/keys/trust stores, source ACLs, performance, retries, and DR equivalence.
 
-## 28. Cấu hình policy mục tiêu cho hai đường
+## 28. Target Policy Specification for Dual Paths
 
-Một biểu diễn **trung lập sản phẩm** có thể dùng trong design review:
+A **vendor-neutral** contract usable in design reviews:
 
 ```yaml
 policyId: SECURE-PROXY-FAILOVER-013
@@ -859,197 +859,197 @@ governance:
   preserveRollback: true
 ```
 
-**Đây là hợp đồng thiết kế**, không phải policy runtime cho NGINX, Envoy, Kubernetes hay CDN. Một hệ thật nên chuyển từng điều kiện thành test và cấu hình của sản phẩm tương ứng.
+**This is a design contract**, not an executable runtime policy for NGINX, Envoy, Kubernetes, or a CDN. Real deployments translate each invariant into concrete product tests and configurations.
 
-## 29. Quy trình triển khai: từ kiểm kê đến failover drill
+## 29. Implementation Workflow: From Inventory to Failover Drills
 
-### Bước 1 — Inventory
+### Step 1 — Inventory
 
-Ghi lại toàn bộ public/private entry points, hostname, A/AAAA/CNAME, CDN distributions, LB listeners, origin IPs, ports, firewall/security groups, Ingress/Service Kubernetes, VPN/peering, DR site, certificate và control plane.
+Document all public/private entry points, hostnames, A/AAAA/CNAME records, CDN distributions, LB listeners, origin IPs, ports, firewalls/security groups, Kubernetes Services/Ingresses, VPN/peering, DR sites, certificates, and control planes.
 
-**Phải có cả IPv6, alternate port, default vhost và các đường kết nối nội bộ.** Những điểm này dễ bị bỏ sót khi chỉ test URL public.
+**Explicitly include IPv6, alternate ports, default vhosts, and internal paths**—commonly overlooked when testing only public URLs.
 
-### Bước 2 — Xác định security invariants
+### Step 2 — Define Security Invariants
 
-- Request public hợp lệ đi qua WAF/PEP;
-- origin direct bị từ chối ở lớp phù hợp;
-- TLS/mTLS/hop validation không bị tắt;
-- authorization còn nguyên;
-- request-id/identity/rate-limit/log được xử lý an toàn;
-- admin/management traffic chỉ qua đường được phép;
-- DR policy cùng mức bảo vệ cần thiết.
+- Legitimate public traffic traverses WAF/PEP;
+- direct origin access is rejected at appropriate boundaries;
+- TLS/mTLS/hop validation stays enabled;
+- authorization remains intact;
+- request IDs, identities, rate limits, and logging operate safely;
+- admin/management traffic stays confined to approved channels;
+- DR policies preserve equivalent protections.
 
-### Bước 3 — Kiểm thử cấu hình và năng lực
+### Step 3 — Validate Configurations and Capacity
 
-- So sánh effective policies primary–secondary và route/ACL.
-- Kiểm thử certificate, SNI, origin auth, token/JWT, API authorization.
-- Load test có kiểm soát khi một node/AZ/region bị loại, không để quá tải hệ thật.
-- Kiểm thử data consistency/session/cookie/rate limit và backend dependencies.
+- Diff effective primary vs. secondary policies, routes, and ACLs.
+- Test certificates, SNI, origin peer auth, JWTs, and API authorization.
+- Run controlled capacity tests simulating node/AZ/region loss without overloading production.
+- Verify session state, cookies, rate limits, data consistency, and backend dependencies.
 
-### Bước 4 — Canary và game day
+### Step 4 — Canary and Game Days
 
-- Chuyển một lượng traffic hoặc một nhóm client thử đã cho phép.
-- Theo dõi HTTP success, latency, WAF action, auth deny, origin flow và log coverage.
-- Kiểm thử **negative**: request sai identity hoặc direct origin vẫn bị từ chối.
-- Duy trì khả năng rollback về **đường đã được xác minh an toàn**.
+- Shift a slice of live or authorized synthetic test traffic.
+- Track HTTP success, latency, WAF actions, auth denies, origin flows, and log coverage.
+- Run **negative tests**: verify forged identities and direct-origin attempts still fail.
+- Keep rapid rollback ready to a **verified-secure path**.
 
-### Bước 5 — Failback có kiểm soát
+### Step 5 — Controlled Failback
 
-- Primary chỉ trở lại sau khi qua hold-down và test security readiness.
-- Cân nhắc session draining, pending writes, queue và connection reuse.
-- So sánh effective config và certificate trước–sau.
-- Ghi nhận những thay đổi/diff cần khắc phục; không bỏ qua lỗi vì “đã trả 200”.
+- Return to primary only after hold-down stability and security readiness checks pass.
+- Account for session draining, inflight writes, queues, and persistent connection reuse.
+- Re-verify effective configs and certificates before and after failback.
+- Log and fix diffs discovered; never wave off discrepancies just because "it returned 200."
 
-## 30. Playbook điều tra nghi ngờ bypass khi failover
+## 30. Playbook for Suspected Bypass During Failover
 
-### Bước 1 — Tạo timeline và xác nhận biến cố
+### Step 1 — Build Timeline and Confirm Event
 
-Xác định thời điểm health check chuyển trạng thái, DNS/GSLB/route thay đổi, edge nào nhận request, phiên bản WAF policy và các thay đổi cloud/IaC gần nhất.
+Pinpoint when health state changed, DNS/GSLB/routes flipped, which edges served traffic, active WAF policy versions, and recent cloud/IaC changes.
 
-### Bước 2 — Xác minh đường đi thực
+### Step 2 — Verify True Traffic Paths
 
-Đối chiếu:
+Correlate:
 
-- edge/WAF request logs với origin access logs;
-- source IP/interface và mTLS result tại origin;
+- edge/WAF logs against origin access logs;
+- source IPs/interfaces and mTLS status at origins;
 - firewall/VPC flow/switch/route telemetry;
-- SNI/Host/port/IPv4/IPv6, đường DR;
-- request IDs/trace context có nguồn gốc đáng tin.
+- SNI, Host, ports, IPv4/IPv6, and DR routes;
+- request IDs and trace context from trusted origins.
 
-Đặc biệt tìm **origin traffic không có bằng chứng PEP tương ứng** trong phạm vi nơi policy yêu cầu PEP; xác minh độ phủ log trước khi kết luận.
+Specifically hunt for **origin traffic lacking matching PEP evidence** where policy mandates PEP inspection; verify log coverage before drawing conclusions.
 
-### Bước 3 — Ước lượng tác động
+### Step 3 — Assess Impact
 
-- Có request qua đường không được duyệt không?
-- Đường bypass có cho qua endpoint nhạy cảm không?
-- Có xác thực/authorization thất bại hoặc bị vô hiệu hóa không?
-- Có dấu hiệu truy cập data/control plane, export, credential lộ không?
-- Mức độ gián đoạn và số tenant/user chịu ảnh hưởng?
-- Những lớp nào vẫn ngăn được tác động?
+- Did requests enter through unapproved paths?
+- Did bypass paths expose sensitive endpoints?
+- Did authentication or authorization fail or drop off?
+- Is there evidence of data/control-plane access, exports, or credential exposure?
+- Which tenants/users and service availability were impacted?
+- Which downstream layers still constrained the blast radius?
 
-### Bước 4 — Containment theo quyền
+### Step 4 — Authorized Containment
 
-- Đóng direct-origin ingress hoặc khôi phục allowlist/mTLS đúng nguồn;
-- route traffic trở lại **approved edge** hoặc đường dự phòng bảo vệ tương đương;
-- rollback chính sách WAF/gateway sai;
-- giới hạn/chặn endpoint admin hoặc token bị lộ khi có bằng chứng;
-- tránh cắt toàn bộ dịch vụ nếu có đường an toàn thay thế.
+- Close direct-origin ingress or restore strict allowlists/mTLS;
+- route traffic back onto an **approved edge** or comparably secured standby;
+- roll back defective WAF/gateway policies;
+- restrict/revoke exposed admin endpoints or tokens when evidence confirms exposure;
+- avoid unnecessarily shutting down the entire service when a safe path remains viable.
 
-### Bước 5 — Bảo toàn bằng chứng
+### Step 5 — Preserve Evidence
 
-Lưu event timeline, effective configs, route/DNS changes, IAM changes, origin/WAF logs, policy versions và change tickets. Không xuất private keys, bearer tokens hoặc dữ liệu người dùng không cần thiết vào case.
+Archive timelines, effective configs, route/DNS diffs, IAM changes, origin/WAF logs, policy versions, and change tickets. Keep raw private keys, bearer tokens, and unnecessary user PII out of incident tickets.
 
-### Bước 6 — Phục hồi và hậu kiểm
+### Step 6 — Recovery and Postmortem
 
-Xác minh **positive tests và negative bypass tests**, thêm regression coverage cho đường lách được tìm thấy, cải thiện inventory DR/IPv6/alternate ports và đánh giá incident severity dựa trên bằng chứng, không dựa vào giả định.
+Run both **positive tests and negative bypass tests**, add regression coverage for the uncovered bypass path, update DR/IPv6/alternate-port inventories, and classify incident severity strictly from verified evidence rather than guesswork.
 
-## 31. Case study: WAF chính lỗi, DR trả 200 nhưng origin public
+## 31. Case Study: Primary WAF Fails, DR Returns 200 with Public Origin
 
-**Bối cảnh giả lập:** Một nền tảng API thanh toán dùng CDN/WAF primary. Khi edge region A gặp sự cố, DNS tự chuyển tới load balancer region B có public IP. Region B có application healthy và phản hồi 200 nhưng **không bật WAF rule set**, origin LB cho phép inbound từ Internet.
+**Simulated scenario:** A payments API relies on a primary CDN/WAF. When Edge Region A fails, DNS auto-switches to a Region B load balancer carrying a public IP. Region B apps are healthy and return HTTP 200, yet **WAF rules are disabled** and the origin LB allows unrestricted Internet inbound traffic.
 
-### Sự kiện mô phỏng
+### Simulated Events
 
-| Thời điểm | Quan sát |
+| Time | Observation |
 |---|---|
-| 09:00 | WAF edge A lỗi, health check đưa A ra khỏi pool |
-| 09:01 | GSLB chuyển một phần clients sang public LB B |
-| 09:03 | API thành công trở lại với một số clients |
-| 09:05 | Origin LB B ghi source IP đa dạng từ Internet, không có WAF action metadata |
-| 09:08 | SOC phát hiện policy parity mismatch và direct-origin ingress |
-| 09:12 | Network team đưa B sau edge B đã có WAF/mTLS và khóa direct ingress |
+| 09:00 | Edge A WAF fails; health check removes Edge A |
+| 09:01 | GSLB shifts some clients to public LB B |
+| 09:03 | API succeeds again for some clients |
+| 09:05 | Origin LB B logs varied Internet source IPs with zero WAF action metadata |
+| 09:08 | SOC detects policy parity mismatch and direct-origin ingress |
+| 09:12 | Network team puts LB B behind WAF/mTLS-enabled Edge B and closes direct ingress |
 
-Đây là **tình huống giả định**, không phải thời gian chuẩn của mọi quy trình.
+These timings are **hypothetical**, not standard recovery benchmarks.
 
-### Phân tích root cause
+### Root Cause Analysis
 
-- Failover eligibility chỉ kiểm tra **HTTP health**, không kiểm security readiness.
-- IaC/DR không sao chép WAF/edge policy theo ý định ban đầu.
-- Firewall origin chấp nhận mọi nguồn thay vì chỉ authenticated edge.
-- Monitoring chỉ dùng HTTP availability, không quan sát “WAF inspected ratio”.
+- Failover eligibility checked only **HTTP availability**, ignoring security readiness.
+- IaC/DR drifted from the intended primary WAF/edge architecture.
+- Origin firewall permitted `any` instead of authenticated edges only.
+- Dashboards monitored HTTP uptime without tracking "WAF-inspected request ratio."
 
-### Thiết kế sửa
+### Remediation Design
 
-1. Dựng **edge B** với WAF policy, auth và TLS chính sách tương đương.
-2. Đặt origin B private hoặc chỉ nhận từ authenticated edge.
-3. Bổ sung kiểm thử direct-origin từ những nguồn ngoài allowlist phải bị chặn.
-4. Kiểm tra IPv6, cổng phụ, domain DR và đường đi từ partner network.
-5. Thêm security readiness vào điều kiện cho phép failover.
-6. Tạo incident playbook khi “HTTP 200 nhưng PEP missing”.
-7. Rà soát traffic xảy ra trong khoảng sai policy, chỉ kết luận tác động theo bằng chứng ứng dụng.
+1. Provision **Edge B** with equivalent WAF, authentication, and TLS policies.
+2. Move Origin B private or require authenticated edge peers.
+3. Add automated negative tests blocking non-allowlisted direct-origin attempts.
+4. Audit IPv6, secondary ports, DR domains, and partner ingress paths.
+5. Make security readiness a hard gate for failover eligibility.
+6. Write an incident playbook for "HTTP 200 with missing PEP."
+7. Audit traffic during the bypass window and base impact findings on application evidence.
 
-**Bài học:** Availability restoration **không đủ** để kết luận failover thành công.
+**Lesson:** Restoring availability **is never enough** to declare a failover successful.
 
-## 32. Case study: retry sau failover tạo thanh toán lặp
+## 32. Case Study: Post-Failover Retry Triggers Duplicate Payment
 
-**Bối cảnh giả lập:** Proxy mất kết nối tới primary backend ngay sau khi backend đã ghi nhận giao dịch. LB retry request sang secondary; secondary không có idempotency store chia sẻ và thực hiện giao dịch lần hai.
+**Simulated scenario:** The proxy loses connectivity to the primary backend right after the backend committed a payment. The LB retries against the secondary backend, which lacks a shared idempotency store and processes the payment a second time.
 
-### Dấu hiệu
+### Indicators
 
-- Client nhận timeout hoặc 502 ở request đầu.
-- Application logs có cùng business order ID với **hai transaction IDs**.
-- HTTP retries tăng đồng thời với backend failover.
-- Cả hai backends báo healthy, nhưng **dữ liệu trùng**.
+- Client observes timeout or 502 on the initial call.
+- Application logs contain one business order ID linked to **two distinct transaction IDs**.
+- HTTP retries spike alongside backend failover.
+- Both backends look healthy while **data duplicates**.
 
-### Vì sao đây cũng là rủi ro bảo mật/độ tin cậy?
+### Why Is This Also a Security and Reliability Risk?
 
-- Failover làm sai tính toàn vẹn nghiệp vụ dù TLS/WAF vẫn đúng.
-- Replay/request duplication có thể ảnh hưởng thanh toán, đơn hàng hoặc cấp quyền.
-- Rate limiting và fraud detection có thể không nhìn thấy cùng operation nếu tách region.
+- Failover breaks business integrity even while TLS and WAF work properly.
+- Request replay/duplication corrupts payments, orders, or privilege grants.
+- Split regional rate-limiting and fraud detection fail to observe the duplicated operations together.
 
-### Cải thiện
+### Improvements
 
-- Thiết kế endpoint có **idempotency key gắn với principal + operation** và lưu trạng thái trong store phù hợp.
-- Phân biệt retry cho error **trước khi request gửi** với trường hợp backend đã nhận/commit.
-- Dùng transaction/outbox hoặc cơ chế business deduplication khi phù hợp.
-- Đặt retry budget, deadline, circuit breaker và health policy.
-- Kiểm thử failover ở thời điểm **sau commit trước response**, không chỉ mô phỏng process down.
-- Giữ application authorization và audit ở cả hai backend.
+- Require **idempotency keys bound to principal + operation** backed by a reliable shared store.
+- Distinguish retries for errors **before transmission** from post-commit connection losses.
+- Adopt transactional/outbox patterns or business deduplication where needed.
+- Enforce retry budgets, deadlines, circuit breakers, and health checks.
+- Test failover timing **post-commit / pre-response**, not just clean process crashes.
+- Enforce identical authorization and auditing across both backends.
 
-**Không có cấu hình proxy đơn lẻ bảo đảm exactly-once execution** cho mọi giao dịch phân tán. Đây là vấn đề cần phối hợp giữa transport, app và database.
+**No standalone proxy configuration guarantees exactly-once execution** across distributed transactions. Solving it requires coordinated transport, application, and database design.
 
-## 33. Case study: header trust sai trong đường secondary
+## 33. Case Study: Misplaced Header Trust on the Secondary Path
 
-**Bối cảnh giả lập:** Edge primary xóa header do client tự gửi trước khi tạo `X-Authenticated-User` từ kết quả SSO. Gateway secondary bỏ qua bước normalize và chuyển nguyên header từ Internet tới backend. Backend dùng header đó để phân quyền.
+**Simulated scenario:** Primary edge strips client-sent headers before stamping `X-Authenticated-User` from SSO results. Secondary gateway omits header normalization and forwards Internet-supplied headers straight to backends, which trust the header for authorization.
 
-### Nguyên nhân
+### Root Causes
 
-- Header được xem như **bằng chứng danh tính** thay vì metadata có nguồn xác thực.
-- Secondary có policy drift so với primary.
-- Origin không giới hạn đường đi hoặc backend không xác minh identity context.
+- Headers treated as **identity proof** rather than verified-origin metadata.
+- Secondary suffered policy drift relative to primary.
+- Origin lacked path isolation or failed to verify gateway identity context.
 
-### Phòng vệ
+### Defenses
 
-1. Không cho client Internet định nghĩa internal identity headers.
-2. Gateway secondary phải strip/overwrite cùng primary.
-3. Kết nối gateway→backend phải có bảo đảm tin cậy; backend chỉ chấp nhận từ gateway được duyệt.
-4. Dùng signed identity context hoặc token có verifier/audience phù hợp khi cần.
-5. Ứng dụng kiểm tra authorization per-resource.
-6. Test negative khi gửi header giả **qua cả primary và secondary**.
+1. Never permit Internet clients to supply internal identity headers.
+2. Configure secondary gateways to strip/overwrite identically to primary.
+3. Authenticate gateway→backend channels so backends reject unverified senders.
+4. Prefer signed identity contexts or audience-verified tokens where needed.
+5. Enforce per-resource authorization inside the app.
+6. Run negative tests injecting forged headers **through both primary and secondary**.
 
-**Bài học:** Tránh bypass không chỉ là khóa IP origin; còn là **bảo đảm ranh giới nguồn dữ liệu đáng tin** không đổi khi request đổi đường.
+**Lesson:** Preventing bypass means more than blocking origin IPs—it ensures **trusted data boundaries remain invariant** across alternate paths.
 
-## 34. Kiểm thử an toàn bằng dữ liệu tổng hợp
+## 34. Safe Testing with Synthetic Data
 
-Bài thực hành dùng **lab được cấp quyền** hoặc test runner trên topology mô phỏng. Không cần thực hiện quét origin của tổ chức khác hoặc tấn công WAF để xác minh thiết kế.
+Run labs strictly inside an **authorized lab** or simulated topology test runner. Never scan third-party origins or attack live WAFs to validate designs.
 
-### Ma trận điều kiện và kết quả
+### Conditions and Expected Outcomes Matrix
 
-| Kịch bản | Kỳ vọng availability | Kỳ vọng security |
+| Scenario | Availability Expectation | Security Expectation |
 |---|---|---|
-| Primary healthy | Request hợp lệ thành công | Đi qua WAF/PEP và auth |
-| Primary mất, secondary an toàn | Chuyển sang secondary theo SLO | Policy giữ nguyên, origin direct vẫn deny |
-| Primary mất, secondary không có mTLS origin | Có thể hạn chế hoặc từ chối | Không cho đường không xác thực tự nhận traffic |
-| HTTP readiness chính thất bại | Backend được loại theo policy | Không retry vô hạn/không mở bypass |
-| Unknown Host/default vhost | Request bị từ chối hoặc route riêng đã định | Không rơi vào API admin |
-| Direct-origin IPv4/IPv6 | Không phải đường được hỗ trợ | Bị firewall/identity boundary chặn |
-| Client giả internal identity header | Không nhận quyền nâng cao | Header bị strip và authorization deny |
-| JWT/token invalid | Không phục vụ protected API | 401/403 theo policy cả primary/secondary |
-| Rate-limit service lỗi | Có thể giảm chức năng | Áp fallback hẹp, không unlimited |
-| POST timeout sau commit | Client nhận trạng thái theo thiết kế | Không tạo giao dịch nhân đôi |
-| DNS vẫn cache primary sau failover | Một số client còn lỗi có thể xảy ra | Primary không được mở origin direct |
-| Edge B không ghi log | Không coi failover đạt security readiness | Báo coverage gap và xử lý theo policy |
+| Primary healthy | Valid requests succeed | Traverses WAF/PEP and auth |
+| Primary down, secure secondary ready | Shifts to secondary per SLO | Policies intact; direct origin still denied |
+| Primary down, secondary lacks origin mTLS | Degrades or refuses service | Untrusted secondary barred from serving |
+| Primary HTTP readiness fails | Backend evicted per policy | No infinite retries / no bypass opened |
+| Unknown Host / default vhost | Rejected or routed safely | Never reaches admin APIs |
+| Direct-origin IPv4/IPv6 | Unsupported path | Blocked at firewall/identity boundary |
+| Client spoofs internal identity header | No elevated access | Header stripped and authorization denied |
+| Invalid JWT/token | Protected API denied | 401/403 enforced on both primary and secondary |
+| Rate-limit service fails | Potential graceful degradation | Narrow fallback applied, never unlimited |
+| POST times out post-commit | Client receives designed status | Zero duplicate business transactions |
+| Stale DNS caches primary post-failover | Transient client errors possible | Primary keeps direct origin closed |
+| Edge B stops logging | Fails security readiness | Coverage gap flagged and handled per policy |
 
-### Gherkin — kiểm thử bảo toàn an ninh
+### Gherkin — Security-Invariant Failover Tests
 
 ```gherkin
 Feature: Secure proxy failover never bypasses mandatory controls
@@ -1118,7 +1118,7 @@ Feature: Secure proxy failover never bypasses mandatory controls
     And failback requires security checks before returning
 ```
 
-### Dữ liệu kiểm thử giả lập
+### Synthetic Test Dataset
 
 ```json
 {
@@ -1150,90 +1150,90 @@ Feature: Secure proxy failover never bypasses mandatory controls
 }
 ```
 
-**Mọi giá trị chỉ để minh họa.** Các khóa như `authenticated_principal` chỉ là nhãn ở bộ dữ liệu kiểm thử, không thay thế xác minh token/chứng thư thực trong hệ thống.
+**All values are illustrative.** Fields like `authenticated_principal` act solely as synthetic labels in test fixtures, never substituting for live token or certificate verification.
 
-### Threat modeling STRIDE cho failover và proxy bypass
+### STRIDE Threat Modeling for Failover and Proxy Bypass
 
-| Nhóm STRIDE | Kịch bản cụ thể | Kiểm soát phù hợp |
+| STRIDE Category | Specific Scenario | Appropriate Controls |
 |---|---|---|
-| **Spoofing** | Client giả mạo danh tính qua header hoặc gọi trực tiếp origin với Host giống production | Chứng thực edge–origin, trusted proxy headers, authn và authorization |
-| **Tampering** | Policy WAF, default route, security group hoặc cấu hình DR bị sửa sai | IaC review, version/diff effective policy, RBAC/PAM, change audit |
-| **Repudiation** | Không biết ai chuyển đường, mở cổng origin hoặc tắt WAF khi sự cố | Change ticket, immutable/auditable event log và principal mapping |
-| **Information Disclosure** | Direct-origin hoặc đường plaintext nội bộ làm lộ dữ liệu ngoài PEP | Private origin, TLS/mTLS, firewall và kiểm tra quyền dữ liệu |
-| **Denial of Service** | Node fail làm dồn tải, retry storm hoặc mất rate limit toàn cục | Capacity N+1, timeout/retry budget, backpressure, circuit breaker, DDoS protection |
-| **Elevation of Privilege** | Secondary tin header do client tự đặt hoặc cấp quyền admin vì source ở LAN | Header normalization, identity verification, per-resource authorization và segmentation |
+| **Spoofing** | Client spoofs identity headers or calls origin directly using production Host | Edge–origin authentication, trusted proxy headers, AuthN, and AuthZ |
+| **Tampering** | Misconfiguration or tampering of WAF policies, default routes, security groups, or DR config | IaC review, effective-policy diffing, RBAC/PAM, change audit |
+| **Repudiation** | Cannot attribute who shifted routes, opened origin ports, or disabled WAF during an incident | Change tickets, immutable/auditable event logs, principal tracking |
+| **Information Disclosure** | Direct-origin or internal plaintext legs expose data outside PEP enforcement | Private origins, TLS/mTLS, firewalls, data authorization checks |
+| **Denial of Service** | Node failures overload peers, trigger retry storms, or lose global rate limits | N+1 capacity, timeout/retry budgets, backpressure, circuit breakers, DDoS defense |
+| **Elevation of Privilege** | Secondary trusts client-supplied headers or grants admin based on LAN source IP | Header normalization, identity verification, per-resource AuthZ, segmentation |
 
-**Threat statement mẫu:** Một secondary load balancer có public listener và bỏ qua bước kiểm tra client identity khi primary WAF lỗi. Nếu failover tự động trỏ traffic vào secondary chỉ dựa vào HTTP readiness, request có thể tới API qua đường không có PEP bắt buộc. Giảm thiểu bằng private origin, alternate WAF đã được kiểm chứng, identity verification trên mọi đường và negative bypass tests trước khi chuyển tuyến. **Khả năng có đường bypass không tự chứng minh đã xảy ra truy cập trái phép**; tác động phải dựa trên request, auth và dữ liệu thực.
+**Sample threat statement:** A secondary load balancer exposes a public listener and omits client identity checks when the primary WAF fails. If automatic failover routes traffic to secondary based solely on HTTP readiness, requests can hit the API without traversing the mandatory PEP. Mitigate with private origins, vetted alternate WAFs, consistent identity enforcement across every path, and pre-cutover negative bypass tests. **The existence of a bypass path does not itself prove unauthorized access occurred**; actual impact depends on requests, auth enforcement, and accessed data.
 
-## 35. Những hiểu nhầm thường gặp
+## 35. Common Misconceptions
 
-**“Có hai load balancer là high availability an toàn.”** Không. Phải kiểm tra failover path, capacity, security parity, data consistency và origin isolation.
+**"Having two load balancers guarantees safe high availability."** No. You must verify failover paths, capacity, security parity, data consistency, and origin isolation.
 
-**“Site trả 200 sau failover nghĩa failover thành công.”** Chưa đủ. Cần WAF/PEP, TLS identity, authentication, authorization, logging và chống direct origin.
+**"The site returns 200 after failover, so failover succeeded."** Insufficient. Verify WAF/PEP, TLS identity, AuthN/AuthZ, logging, and direct-origin blocking.
 
-**“Giấu IP origin là ngăn bypass.”** Không. IP có thể bị lộ qua DNS cũ, log, certificate hoặc khác; security boundary phải chặn truy cập không được duyệt.
+**"Hiding the origin IP stops bypass."** No. Origin IPs surface via historical DNS, logs, certificates, and leaks; boundaries must block unauthorized callers directly.
 
-**“Chỉ cần allowlist IP CDN là mọi request đều từ edge của mình.”** Không luôn đúng khi địa chỉ CDN được chia sẻ; dùng origin authentication phù hợp.
+**"Allowlisting CDN IP ranges guarantees requests came from our edge."** Not always true when CDN egress IPs are multi-tenant; pair with explicit origin peer authentication.
 
-**“TLS edge đang mạnh thì backend cũng được bảo vệ.”** Không. Mỗi hop TLS termination/re-encryption phải được kiểm tra.
+**"Strong edge TLS protects backends too."** No. Verify every TLS termination and re-encryption hop individually.
 
-**“Header X-Forwarded-For luôn chứa IP client thật.”** Không. Nó có thể do client gửi, bị nối thêm hoặc thay đổi qua nhiều proxy; phải cấu hình trusted proxies và không dùng nó làm danh tính xác thực.
+**"`X-Forwarded-For` always holds the real client IP."** No. Clients can forge it, and proxies append/rewrite it differently; configure trusted proxy lists and never equate it with verified identity.
 
-**“WAF bảo vệ tất cả API dù backend có public endpoint.”** Không. Request đi direct-to-origin không chịu rule WAF.
+**"A WAF protects all APIs even if backends keep public endpoints."** No. Direct-to-origin traffic skips WAF rules entirely.
 
-**“Secondary chỉ hoạt động lúc sự cố nên không cần thường xuyên test.”** Sai. Standby dễ drift cert/rule/IAM; cần drill định kỳ và monitoring.
+**"Standby infrastructure only runs during outages, so regular testing isn't needed."** False. Idle standbys drift in certificates, rules, and IAM; run periodic drills and drift checks.
 
-**“DNS TTL rất thấp nghĩa failover tức thì.”** Không. Caching, existing connections, resolver behavior và đường mạng tạo trễ.
+**"Ultra-low DNS TTLs give instant failover."** No. Resolver overrides, stale persistent connections, and network paths still introduce lag.
 
-**“Health check HTTP 200 bảo đảm backend an toàn.”** Không. Nó chỉ phản ánh một phép thử cụ thể, có thể không kiểm auth/DB/readiness.
+**"HTTP 200 health checks confirm the backend is safe."** No. They test only one narrow probe, often skipping auth, DBs, or full readiness.
 
-**“Fail-open để giữ uptime luôn là lựa chọn tốt.”** Không. Nó có thể phá ranh giới bắt buộc; cần policy theo mức rủi ro và sự an toàn của hệ.
+**"Failing open to keep uptime high is always best."** No. Uncontrolled fail-open breaks security boundaries; base fallback policies on system risk and safety.
 
-**“Proxy retry luôn vô hại.”** Không. Non-idempotent operations có thể bị thực thi lặp và tạo sai dữ liệu.
+**"Proxy retries are always harmless."** No. Non-idempotent requests can execute multiple times and corrupt business state.
 
-**“Kubernetes Ingress đảm bảo không có đường vào pod khác.”** Không. Service type khác, hostNetwork, node port và cloud network rules có thể tạo bypass.
+**"Kubernetes Ingress ensures pods have no other ingress paths."** No. Alternate Service types, `hostNetwork`, node ports, and cloud firewalls create bypasses.
 
-**“Một vùng DR đáp ứng security group giống tên primary là đủ.”** Không. Phải kiểm effective policy, route, trust, IAM, IPv6, mTLS và logging.
+**"A DR security group sharing the primary name suffices."** No. Audit effective policies, routes, trust bundles, IAM, IPv6, mTLS, and logging.
 
-**“Có network route nghĩa truy cập được dữ liệu.”** Không. Route chỉ tăng reachability; application authorization vẫn phải enforce. Tuy nhiên mở route ngoài dự kiến vẫn là rủi ro cần chặn.
+**"Having a network route means data is automatically compromised."** No. Reachability is not data authorization; application AuthZ still enforces access. Even so, unintended routes remain critical exposures to close.
 
-## 36. Checklist bảo vệ failover và chống bypass proxy
+## 36. Failover and Anti-Bypass Protection Checklist
 
-- [ ] Có sơ đồ **mọi** đường client → edge → LB/gateway → origin → app, gồm primary, secondary, DR và failback.
-- [ ] Mỗi entry point có owner, hostname, IPv4/IPv6, port, WAF/PEP, TLS identity và mức độ phơi lộ rõ.
-- [ ] Security invariants được định nghĩa dưới dạng có thể kiểm thử, không chỉ mô tả “proxy có WAF”.
-- [ ] Direct-origin Internet access bị chặn ở network boundary và/hoặc origin peer authentication.
-- [ ] Origin DR/secondary không được public do cấu hình cloud/LB/NodePort ngoài ý muốn.
-- [ ] Origin allowlist tính tới CDN shared egress; cần mTLS/Authenticated Origin Pull theo kiến trúc.
-- [ ] Từng TLS hop verify peer certificate/hostname, không tắt verify để tăng uptime.
-- [ ] Proxy chuẩn hóa Host, scheme, XFF/Forwarded và identity headers theo trusted proxy chain.
-- [ ] Backend không tin spoofable headers; authorization per-resource vẫn áp dụng sau failover.
-- [ ] WAF rule sets, exceptions, bot rules, API auth, rate limits và logging có version/policy parity.
-- [ ] Readiness tách liveness; health probes đủ tin cậy, không quá nặng hoặc lộ dữ liệu.
-- [ ] Ngưỡng failover/failback có hysteresis/hold-down tránh flapping.
-- [ ] Pool secondary đủ capacity trong sự cố N+1/AZ/region theo target SLO.
-- [ ] Retry/deadline/concurrency/circuit breaker có giới hạn; non-idempotent flows có idempotency/dedup.
-- [ ] Session/cookie/auth token/Revocation state và principal mapping được kiểm soát khi chuyển region.
-- [ ] Fail-open/fail-closed/restricted behavior cho mỗi control được định nghĩa và duyệt.
-- [ ] DNS/GSLB failover không trỏ thẳng protected origin; IPv4/IPv6 và cache effects được kiểm thử.
-- [ ] Kubernetes Service exposure, NetworkPolicy, Ingress/Gateway API và cloud firewall được kiểm tra đồng thời.
-- [ ] Route/VPN/peering failover không bỏ qua firewall, DDoS scrubbing hoặc IDS/IPS sensors cần thiết.
-- [ ] Egress proxy standby tồn tại nếu policy yêu cầu bắt buộc qua egress PEP.
-- [ ] Monitor cả **origin logs và edge logs**, có phát hiện direct-origin hoặc policy drift.
-- [ ] SIEM có case khi origin traffic không khớp approved source/auth hoặc WAF coverage giảm.
-- [ ] Có regression tests cho Host lạ, direct IP, IPv6, alternate port, admin endpoint và DR path.
-- [ ] Có positive/negative tests cho authentication, mTLS, authorization và rate limiting khi failover.
-- [ ] Chạy failover drill định kỳ trong môi trường có quyền, không gây ảnh hưởng traffic không được phép.
-- [ ] Trước rollout có rollback an toàn, change ticket, owner và acceptance criteria.
-- [ ] Trong failback, drain sessions, so effective policy và test end-to-end security trước khi chuyển lại.
-- [ ] Incident response phân biệt sự cố availability với **security bypass confirmed/suspected**.
-- [ ] Certificate, secret, WAF rules, monitoring và network routes DR có lifecycle và audit.
-- [ ] Exception vì availability có phạm vi hẹp, expiry, compensating controls và phê duyệt rõ ràng.
+- [ ] Maintain end-to-end diagrams of **all** client → edge → LB/gateway → origin → app paths, covering primary, secondary, DR, and failback.
+- [ ] Document owner, hostname, IPv4/IPv6, ports, WAF/PEP, TLS identity, and exposure level for every entry point.
+- [ ] Express security invariants as concrete testable assertions, never vague claims like "proxy has a WAF."
+- [ ] Block direct-origin Internet access at network boundaries and/or via origin peer authentication.
+- [ ] Confirm DR/secondary origins are never accidentally exposed publicly via cloud/LB/NodePort config.
+- [ ] Ensure origin allowlists account for shared CDN egress via mTLS / Authenticated Origin Pull where appropriate.
+- [ ] Enforce server certificate/hostname verification on every TLS hop without disabling verification during outages.
+- [ ] Normalize `Host`, scheme, XFF/`Forwarded`, and identity headers at proxies using a trusted proxy chain.
+- [ ] Ensure backends reject spoofable headers and maintain per-resource authorization post-failover.
+- [ ] Enforce version/policy parity across WAF rules, exceptions, bots, API auth, rate limits, and logging.
+- [ ] Separate readiness from liveness; ensure probes stay reliable without overloading backends or leaking metadata.
+- [ ] Configure hysteresis/hold-down thresholds for failover and failback to prevent flapping.
+- [ ] Verify secondary pools sustain N+1/AZ/region loss loads within target SLOs.
+- [ ] Enforce bounded retries, deadlines, concurrency caps, and circuit breakers; back non-idempotent flows with idempotency keys.
+- [ ] Maintain consistent session/cookie/token revocation state and principal mappings during regional cutovers.
+- [ ] Document and approve fail-open, fail-closed, or restricted degradation behavior for every control.
+- [ ] Verify DNS/GSLB failovers never point directly to protected origins; test IPv4/IPv6 and DNS caching behavior.
+- [ ] Audit Kubernetes Service exposure, NetworkPolicies, Ingress/Gateway API, and cloud firewalls together.
+- [ ] Ensure route/VPN/peering failovers never route around firewalls, DDoS scrubbing, or IDS/IPS sensors.
+- [ ] Deploy standby egress proxies whenever policy mandates outbound traffic traverse an egress PEP.
+- [ ] Monitor both **origin logs and edge logs** for direct-origin hits or policy drift.
+- [ ] Maintain SIEM alerts for origin traffic missing approved edge provenance or dropping WAF inspection ratios.
+- [ ] Maintain regression suites for unknown Hosts, direct IPs, IPv6, alternate ports, admin endpoints, and DR paths.
+- [ ] Include positive/negative tests for AuthN, mTLS, AuthZ, and rate limits across failover states.
+- [ ] Run scheduled failover drills in authorized environments without impacting unauthorized traffic.
+- [ ] Require verified rollbacks, change tickets, owners, and acceptance criteria before rollouts.
+- [ ] During failback, drain sessions, diff effective policies, and run end-to-end security verification before shifting back.
+- [ ] Separate availability incidents from **confirmed/suspected security bypass** in incident response workflows.
+- [ ] Govern DR certificates, secrets, WAF rules, monitoring, and routes through full lifecycle auditing.
+- [ ] Bound any availability-driven exceptions by narrow scope, expiration, compensating controls, and explicit approval.
 
-## Kết luận
+## Conclusion
 
-**Failover và tránh bypass proxy** là bài toán giữ **cả tính sẵn sàng lẫn tính đúng đắn của đường thực thi bảo mật**. Một proxy hoặc load balancer dự phòng chỉ hữu ích khi nó đáp ứng health, capacity, routing và **cùng các security invariants bắt buộc** như đường chính. Đặc biệt, phải chặn **direct-to-origin** qua IP/port/IPv6/cloud ingress/DR, bảo đảm **edge→origin authentication, TLS verification, trusted headers, WAF và authorization** không bị bỏ khi hệ thống suy giảm.
+**Failover and preventing proxy bypass** means preserving **both availability and the integrity of your security enforcement path**. A standby proxy or load balancer succeeds only when it satisfies health, capacity, routing, and the **exact mandatory security invariants** of the primary path. In particular, block **direct-to-origin** paths across IPs, ports, IPv6, cloud ingresses, and DR sites, ensuring **edge→origin authentication, TLS verification, trusted headers, WAF inspection, and authorization** never silently vanish under degradation.
 
-Kiến trúc đáng tin không chỉ hỏi “request còn được phục vụ không?” mà còn hỏi **“request đã đi qua đâu, ai xác minh danh tính, ai thực thi chính sách, có bằng chứng log không và đường dự phòng có mở thêm quyền không?”**. Cùng với phân đoạn, firewall, VPN, IDS/IPS, DNS, DDoS protection và cloud IAM, việc kiểm thử failover theo cả chiều **allow hợp lệ** lẫn **deny trái phép** giúp phục hồi dịch vụ mà không đánh đổi ranh giới an toàn.
+A trustworthy architecture asks not only "is the request still served?" but also **"which path did it take, who verified identity, who enforced policy, is there audit log evidence, and did the backup path grant extra privileges?"** Integrated with segmentation, firewalls, VPNs, IDS/IPS, DNS, DDoS mitigation, and cloud IAM, testing failover from both **legitimate allow** and **unauthorized deny** angles lets services recover cleanly without compromising safety boundaries.
 
-**Tài liệu đọc thêm:** RFC 9110 (*HTTP Semantics*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 7239 (*Forwarded HTTP Extension*); RFC 8446 (*TLS 1.3*); RFC 9525 (*Service Identity in TLS*); RFC 6265 (*HTTP State Management Mechanism*); NIST SP 800-207 (*Zero Trust Architecture*); OWASP *Web Security Testing Guide*, *Transport Layer Security Cheat Sheet*, *HTTP Security Response Headers Cheat Sheet*, *API Security Top 10*; tài liệu chính thức của NGINX upstream/proxy, HAProxy health checks, Envoy retry/circuit breaking, Kubernetes NetworkPolicy/Gateway API và nhà cung cấp CDN/cloud đang vận hành. Khi áp dụng, phải xác minh hành vi thực của phiên bản proxy/LB, cloud provider, CNI, TLS library, WAF và cơ chế DNS/GSLB tại hệ thống.
+**Further reading:** RFC 9110 (*HTTP Semantics*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 7239 (*Forwarded HTTP Extension*); RFC 8446 (*TLS 1.3*); RFC 9525 (*Service Identity in TLS*); RFC 6265 (*HTTP State Management Mechanism*); NIST SP 800-207 (*Zero Trust Architecture*); OWASP *Web Security Testing Guide*, *Transport Layer Security Cheat Sheet*, *HTTP Security Response Headers Cheat Sheet*, *API Security Top 10*; official documentation for NGINX upstreams/proxies, HAProxy health checks, Envoy retries/circuit breaking, Kubernetes NetworkPolicy/Gateway API, and your deployed CDN/cloud provider. When implementing, always verify the exact behavior of your running proxy/LB versions, cloud platform, CNI, TLS libraries, WAF, and DNS/GSLB mechanisms.

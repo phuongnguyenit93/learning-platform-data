@@ -1,206 +1,206 @@
-# Key revocation (Thu hồi khóa mật mã)
+# Key Revocation
 
-## 1. Key revocation là gì?
+## 1. What Is Key Revocation?
 
-**Key revocation** là việc **rút lại quyền sử dụng hoặc mức độ tin cậy đối với một khóa mật mã** trước thời điểm lẽ ra khóa còn được chấp nhận, hoặc khi có sự kiện khiến việc tiếp tục tin dùng khóa trở nên không an toàn. Mục tiêu là ngăn khóa tiếp tục được dùng cho các thao tác không được phép và hạn chế thiệt hại từ những dữ liệu, phiên làm việc hoặc chữ ký đã gắn với khóa đó.
+**Key revocation** is the act of **withdrawing usage permissions or trust in a cryptographic key** before the time the key would otherwise remain accepted, or when an event makes continuing to trust the key unsafe. The goal is to stop the key from being used for unauthorized operations and limit damage from data, sessions, or signatures bound to that key.
 
-Một khóa có thể được thu hồi vì nhiều lý do:
+A key may be revoked for many reasons:
 
-- **Nghi ngờ hoặc xác nhận lộ khóa**: private key bị sao chép, DEK xuất hiện trong log, KEK bị truy cập trái phép.
-- **Chủ sở hữu hoặc quyền hạn thay đổi**: nhân viên rời tổ chức; dịch vụ bị ngừng hoặc mất quyền xử lý dữ liệu.
-- **Khóa không còn đáng tin**: quy trình sinh khóa sai, thuật toán/cấu hình bị coi là yếu, chứng chỉ phát hành nhầm hoặc thông tin danh tính không còn đúng.
-- **Khóa không còn thuộc phạm vi hoạt động**: kết thúc dự án, chấm dứt quan hệ đối tác hoặc thay đổi chính sách.
-- **Ứng phó sự cố**: cần ngăn ngay khả năng giải mã, ký hoặc bọc khóa bằng một phiên bản cụ thể.
+- **Suspected or confirmed key compromise**: private key copied, DEK appeared in logs, KEK accessed without authorization.
+- **Owner or permission changes**: employee leaves organization; service decommissioned or loses data processing rights.
+- **Key no longer trustworthy**: flawed key generation process, algorithm/configuration deemed weak, certificate misissued, or identity info no longer accurate.
+- **Key outside operational scope**: project ended, partnership terminated, or policy changed.
+- **Incident response**: urgent need to block decryption, signing, or key wrapping with a specific version.
 
-Trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, key revocation là một phần của vòng đời khóa: **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**. Nó liên quan trực tiếp đến mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, key revocation is part of the key lifecycle: **generation → provisioning → storage → usage → rotation → revocation → destruction**. It connects directly to symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-**Điểm quan trọng:** Thu hồi là một quyết định **về quyền sử dụng và sự tin cậy**, không phải phép toán mật mã có thể tự động làm cho những bản sao khóa đã rò rỉ biến mất. Việc thu hồi có hiệu lực đến đâu phụ thuộc vào nơi khóa tồn tại, nơi quyết định tin cậy được thực thi và khả năng cập nhật của các bên liên quan.
+**Crucial point:** Revocation is a decision **about usage permissions and trust**, not a cryptographic operation that automatically makes leaked key copies vanish. How effective revocation is depends on where the key resides, where trust decisions are enforced, and how quickly counterparties can update.
 
-## 2. Phân biệt revocation với rotation, disablement, expiration và destruction
+## 2. Distinguishing Revocation from Rotation, Disablement, Expiration, and Destruction
 
-Các thuật ngữ sau thường xuất hiện trong cùng một quy trình nhưng giải quyết vấn đề khác nhau.
+The following terms often appear in the same workflow yet solve different problems.
 
-| Thuật ngữ | Ý nghĩa | Điều cần lưu ý |
+| Term | Meaning | What to Note |
 |---|---|---|
-| **Key rotation** (xoay vòng khóa) | Sinh/chuyển sang vật liệu khóa hoặc phiên bản mới để thay khóa cũ trong hoạt động | Khóa cũ có thể còn được dùng để đọc dữ liệu lịch sử; rotation đơn lẻ chưa ngăn kẻ tấn công dùng bản sao khóa cũ |
-| **Key revocation** (thu hồi khóa) | Rút lại quyền sử dụng hoặc quyết định không còn tin khóa/chứng chỉ | Phải có cơ chế thực thi và thông báo tới các thành phần xác minh/sử dụng |
-| **Key disablement** (vô hiệu hóa khóa) | Chuyển khóa sang trạng thái không được dịch vụ quản lý cho phép thực hiện thao tác | Với KMS, đây thường là cơ chế kỹ thuật để thực thi thu hồi; không thể chặn bản sao khóa đã xuất khỏi KMS |
-| **Key expiration** (hết hạn) | Khóa hoặc chứng chỉ vượt thời hạn hiệu lực đã quy định | Có thể xảy ra theo lịch, không nhất thiết do sự cố; cần chính sách kiểm tra thời hạn |
-| **Key destruction** (hủy khóa) | Loại bỏ khả năng khôi phục/sử dụng vật liệu khóa trong phạm vi kiểm soát | Có thể khiến dữ liệu mã hóa không thể giải mã; yêu cầu xem xét backup, cache và bản sao |
-| **Access revocation** (thu hồi quyền) | Tước quyền của một danh tính đối với API/khóa | Khóa vẫn có thể hoạt động cho các danh tính còn lại; có thể là đủ khi không có dấu hiệu khóa bị lộ |
+| **Key rotation** | Generating/switching to new key material or a new version to replace an old key in operations | Old key may still be used to read historical data; rotation alone does not stop an attacker using a copy of the old key |
+| **Key revocation** | Withdrawing usage permissions or deciding to no longer trust a key/certificate | Must have enforcement mechanisms and notifications to verifying/consuming components |
+| **Key disablement** | Moving a key into a state where the management service disallows performing operations | In KMS, this is often the technical mechanism enforcing revocation; cannot block key copies already exported from KMS |
+| **Key expiration** | Key or certificate passes its defined validity deadline | Can occur on schedule, not necessarily due to an incident; requires expiration-checking policies |
+| **Key destruction** | Eliminating the ability to recover/use key material within the control scope | Can make encrypted data undecryptable; requires reviewing backups, caches, and copies |
+| **Access revocation** | Stripping an identity's permissions toward an API/key | Key can still work for remaining identities; may suffice when there is no sign of key exposure |
 
-**Ví dụ:** Nhân viên nghỉ việc nhưng private key chưa từng rời HSM, không còn quyền truy cập và không có dấu hiệu xâm phạm. Tổ chức có thể thu hồi quyền tài khoản, thu hồi chứng chỉ gắn với danh tính nếu cần và xem xét rotation theo chính sách. Ngược lại, nếu private key đã bị sao chép, chỉ tắt tài khoản là không đủ: phải ngăn các bên tiếp tục tin khóa cũ, thay khóa và xử lý hậu quả.
+**Example:** An employee leaves, yet the private key never left the HSM, access is gone, and there is no sign of breach. The organization can revoke account permissions, revoke certificates tied to the identity if needed, and consider rotation per policy. Conversely, if the private key was copied, simply disabling the account is insufficient: parties must stop trusting the old key, keys must be replaced, and consequences remediated.
 
-Cũng cần phân biệt **ngừng dùng khóa để tạo dữ liệu/chữ ký mới** với **ngừng chấp nhận khóa khi đọc hoặc xác minh dữ liệu cũ**. Hệ thống có thể phải giải mã hồ sơ lịch sử bằng phiên bản cũ trong giai đoạn chuyển đổi; khi khóa bị lộ, việc giữ quyền giải mã cho phiên bản cũ là quyết định rủi ro cần kiểm soát chặt chẽ.
+Also distinguish **stopping use of a key to create new data/signatures** from **stopping acceptance of a key when reading or verifying old data**. Systems may need to decrypt historical records with old versions during a transition phase; when a key is compromised, retaining decryption permissions for the old version is a tightly controlled risk decision.
 
-## 3. Thu hồi hoạt động khác nhau theo loại khóa
+## 3. Revocation Works Differently by Key Type
 
-### 3.1. Khóa đối xứng: AES key, DEK và KEK
+### 3.1. Symmetric Keys: AES Keys, DEKs, and KEKs
 
-Khóa đối xứng có thể dùng để mã hóa và giải mã cùng một tập dữ liệu. Nếu **Data Encryption Key (DEK)** bị lộ, người có DEK và bản mã liên quan có thể tự giải mã mà không cần gọi dịch vụ. Vì vậy:
+A symmetric key can encrypt and decrypt the same dataset. If a **Data Encryption Key (DEK)** is compromised, anyone holding the DEK and related ciphertext can decrypt locally without calling the service. Therefore:
 
-1. Dừng tạo bản mã mới bằng DEK đã lộ và chặn các thao tác sử dụng nó trong dịch vụ.
-2. Xác định những dữ liệu, bản sao lưu và hệ thống đang sử dụng DEK.
-3. Tạo DEK mới, mã hóa lại dữ liệu cần bảo vệ và chuyển các bên đọc/ghi sang phiên bản mới.
-4. Kiểm soát dữ liệu/bản rõ và bản sao cũ; ghi nhận rằng dữ liệu từng bị kẻ tấn công giải mã không thể được làm bí mật trở lại chỉ bằng thay khóa.
+1. Stop creating new ciphertexts with the exposed DEK and block operations using it in the service.
+2. Identify data, backups, and systems using the DEK.
+3. Generate a new DEK, re-encrypt data needing protection, and migrate readers/writers to the new version.
+4. Control old data/plaintext and old copies; note that data already decrypted by an attacker cannot be made secret again simply by changing keys.
 
-Với **Key Encryption Key (KEK)** dùng để bọc DEK trong envelope encryption, cần đánh giá mức độ lộ cụ thể:
+For a **Key Encryption Key (KEK)** wrapping DEKs in envelope encryption, assess specific exposure level:
 
-- **Rotation định kỳ, không nghi bị lộ**: có thể bọc lại (rewrap) DEK bằng KEK mới mà không mã hóa lại toàn bộ dữ liệu, nếu thiết kế cho phép.
-- **KEK bị lộ**: kẻ tấn công có thể có khả năng giải bọc các DEK cũ mà họ đã thu thập cùng với KEK. Rewrap giúp bảo vệ các bản sao đang phục vụ sau khi chuyển đổi, nhưng **không vô hiệu hóa được những encrypted DEK, bản mã hoặc KEK cũ mà kẻ tấn công đã lưu**. Cần điều tra phạm vi, cân nhắc sinh DEK mới và mã hóa lại dữ liệu bị ảnh hưởng.
-- **KEK chưa lộ nhưng một dịch vụ bị chiếm quyền decrypt**: tước quyền sử dụng KMS và khắc phục danh tính dịch vụ có thể là biện pháp đầu tiên; vẫn cần đánh giá có DEK/bản rõ nào đã bị lấy đi hay không.
+- **Scheduled rotation, no suspected exposure**: DEKs can be rewrapped with a new KEK without re-encrypting all data, if design permits.
+- **Compromised KEK**: an attacker may be able to unwrap old DEKs they collected alongside the KEK. Rewrapping protects active copies after cutover, yet **cannot invalidate old encrypted DEKs, ciphertexts, or old KEKs the attacker already saved**. Investigate scope and consider generating new DEKs and re-encrypting affected data.
+- **KEK unexposed but a service's decrypt permission hijacked**: revoking KMS usage permissions and remediating the service identity can be the first measure; still evaluate whether any DEKs/plaintext were extracted.
 
-Thu hồi hoặc vô hiệu hóa KEK trong KMS không tự xóa vật liệu DEK đã được ứng dụng lấy ra và giữ trong RAM, bộ nhớ đệm, log hoặc backup.
+Revoking or disabling a KEK in KMS does not delete DEK material already fetched by applications and held in RAM, caches, logs, or backups.
 
-### 3.2. Private key dùng để ký số
+### 3.2. Private Keys Used for Digital Signing
 
-Với chữ ký số, **private key** tạo chữ ký và **public key** xác minh chữ ký. Public key vốn được phép công khai. Khi private key bị lộ:
+With digital signatures, the **private key** creates signatures and the **public key** verifies signatures. Public keys are inherently publishable. When a private key is compromised:
 
-- Kẻ tấn công có thể tạo chữ ký hợp lệ về mặt toán học.
-- Thay private key và thông báo tới các bên xác minh để họ không chấp nhận khóa cũ theo chính sách.
-- Nếu sử dụng **chứng chỉ số theo PKI**, cần thu hồi chứng chỉ liên quan, công bố trạng thái qua cơ chế của CA và cập nhật cấu hình tin cậy.
-- Nếu ứng dụng tự phân phối public key, cần xóa hoặc đánh dấu không tin cậy tại **mọi verifier**, bao gồm các phiên bản ứng dụng, gateway và cache còn hoạt động.
+- An attacker can produce mathematically valid signatures.
+- Replace the private key and notify verifiers so they stop accepting the old key per policy.
+- If using **PKI digital certificates**, revoke the related certificate, publish status via CA mechanisms, and update trust configurations.
+- If applications distribute public keys directly, remove or mark untrusted at **every verifier**, including active app instances, gateways, and caches.
 
-Một chữ ký cũ **có thể vẫn xác minh đúng về toán học** sau khi private key bị thu hồi. Có chấp nhận chữ ký được tạo **trước thời điểm sự cố** hay không là câu hỏi về thời điểm ký đáng tin, chứng chỉ, timestamp và chính sách xác thực. Không được tự động coi mọi chữ ký quá khứ là giả, cũng không tự động tin mọi chữ ký chỉ vì phép kiểm tra Verify trả về thành công.
+An old signature **may still verify mathematically** after the private key is revoked. Whether to accept signatures created **before the incident timestamp** is a question of trustworthy signing time, certificates, timestamps, and validation policy. Never automatically treat all past signatures as forged, nor blindly trust every signature just because `Verify` returns success.
 
-### 3.3. Public key dùng cho mã hóa hoặc thỏa thuận khóa
+### 3.3. Public Keys Used for Encryption or Key Agreement
 
-Nếu khóa riêng dùng để giải mã bị lộ, dữ liệu từng mã hóa cho public key tương ứng có thể bị đọc nếu kẻ tấn công đã lưu bản mã. Cần thay cặp khóa, ngừng mã hóa dữ liệu mới tới public key cũ, đồng thời đánh giá khả năng phải mã hóa lại dữ liệu lưu trữ.
+If a decryption private key is exposed, data previously encrypted to the corresponding public key may be readable if an attacker saved ciphertexts. Replace the key pair, stop encrypting new data to the old public key, and evaluate re-encrypting stored data.
 
-Với giao thức trao đổi khóa, cần xác định khóa dài hạn nào xác thực danh tính và khóa phiên nào được dẫn xuất. Thu hồi chứng chỉ hoặc private key dài hạn sẽ ảnh hưởng đến **các kết nối mới khi bên kiểm tra đã cập nhật trạng thái**; nó không tự động làm mất hiệu lực mọi phiên đã thiết lập hoặc xóa bí mật phiên đã bị đánh cắp. Cách phản ứng phụ thuộc vào giao thức và tính chất forward secrecy.
+For key-exchange protocols, identify which long-lived key authenticates identity and which session keys were derived. Revoking a certificate or long-lived private key affects **new connections once the checking party updates status**; it does not automatically invalidate already-established sessions or erase stolen session secrets. Response depends on the protocol and forward secrecy properties.
 
-### 3.4. Khóa ký JWT, API token và hệ thống phân tán
+### 3.4. JWT Signing Keys, API Tokens, and Distributed Systems
 
-Khi khóa ký JWT hoặc token bị lộ:
+When a JWT or token signing key is compromised:
 
-- Kẻ tấn công có thể tạo token có chữ ký hợp lệ cho đến khi verifier từ chối khóa đó.
-- Đổi **kid** (key ID) hoặc phát hành khóa mới không tự khiến verifier từ chối token ký bằng khóa cũ.
-- Nếu verifier lấy khóa qua JWKS, cần xem **TTL của cache**, cách làm mới khóa và chính sách từ chối một key ID đã bị thu hồi.
-- Token đã phát hành có thể còn hiệu lực đến khi hết hạn, trừ khi có cơ chế thu hồi/token denylist, phiên bản phiên hoặc đổi chính sách chấp nhận chữ ký.
-- Cần thu hồi refresh token hoặc phiên đăng nhập liên quan nếu mô hình rủi ro yêu cầu.
+- Attackers can mint tokens with valid signatures until verifiers reject that key.
+- Changing **`kid`** (key ID) or issuing a new key does not automatically make verifiers reject tokens signed with the old key.
+- If verifiers fetch keys via JWKS, review **cache TTLs**, key refresh behavior, and policies to reject a revoked key ID.
+- Issued tokens may remain valid until expiry, unless there are revocation/token denylist mechanisms, session versioning, or changed signature acceptance policies.
+- Related refresh tokens or login sessions must be revoked if the risk model requires it.
 
-Đây là ví dụ điển hình cho thấy **revocation có tính phân tán**: mọi bên xác minh phải thực sự nhận và áp dụng thông tin thu hồi.
+This is a classic illustration that **revocation is distributed**: every verifier must genuinely receive and enforce revocation information.
 
-## 4. Thu hồi chứng chỉ số: CRL, OCSP và giới hạn
+## 4. Digital Certificate Revocation: CRL, OCSP, and Limitations
 
-Trong **Public Key Infrastructure (PKI)**, một **chứng chỉ số (certificate)** liên kết public key với chủ thể và được tổ chức phát hành chứng chỉ (CA) ký xác nhận. Thu hồi chứng chỉ thông báo rằng chứng chỉ không còn được tin cậy theo chính sách, dù thời hạn ghi trong chứng chỉ chưa hết.
+In **Public Key Infrastructure (PKI)**, a **digital certificate** binds a public key to a subject and is signed by a Certificate Authority (CA). Certificate revocation announces that the certificate is no longer trusted per policy, even before its stated expiration date.
 
-| Cơ chế | Cách làm việc | Giới hạn cần biết |
+| Mechanism | How It Works | Limitations to Know |
 |---|---|---|
-| **CRL (Certificate Revocation List)** | CA công bố danh sách chứng chỉ đã thu hồi; bên kiểm tra tải và kiểm tra theo chính sách | Danh sách có chu kỳ cập nhật, có thể trễ; client phải tải và thực sự kiểm tra |
-| **OCSP (Online Certificate Status Protocol)** | Bên kiểm tra hỏi responder về trạng thái một chứng chỉ | Phụ thuộc độ sẵn sàng, cache và chính sách xử lý khi không lấy được kết quả |
-| **OCSP stapling** | Server gửi kèm phản hồi trạng thái OCSP đã được ký trong quá trình bắt tay theo giao thức hỗ trợ | Vẫn phụ thuộc độ mới/hạn dùng của phản hồi và cách client xác minh |
-| **Danh sách tin cậy/denylist nội bộ** | Hệ thống chủ động từ chối fingerprint, certificate serial hoặc key ID | Phải phân phối đầy đủ và ngăn cache cũ tiếp tục chấp nhận |
+| **CRL (Certificate Revocation List)** | CA publishes a list of revoked certificates; checkers download and check per policy | List has update intervals, can lag; clients must download and actually check |
+| **OCSP (Online Certificate Status Protocol)** | Checker queries a responder for a certificate's status | Depends on availability, caches, and policy when results cannot be fetched |
+| **OCSP stapling** | Server attaches a signed OCSP status response during handshake per supported protocol | Still depends on freshness/expiry of the response and how clients verify |
+| **Internal trust list / denylist** | System actively rejects specific fingerprints, certificate serials, or key IDs | Must distribute completely and prevent stale caches from continuing to accept |
 
-Khi kiểm tra trạng thái PKI, cần xác thực nguồn và chữ ký của phản hồi, thời điểm hiệu lực và mối liên hệ với chứng chỉ/CA thích hợp. Nếu không tra cứu được trạng thái, **fail-open** (vẫn chấp nhận) và **fail-closed** (từ chối) đều có hệ quả vận hành và bảo mật; chính sách phụ thuộc loại ứng dụng và yêu cầu tin cậy. Không giả định mọi trình duyệt hoặc thư viện TLS đều xử lý revocation giống nhau.
+When checking PKI status, authenticate the origin and signature of responses, validity timestamps, and relation to the proper certificate/CA. If status lookup fails, both **fail-open** (still accept) and **fail-closed** (reject) carry operational and security consequences; policy depends on application type and trust requirements. Never assume all browsers or TLS libraries handle revocation identically.
 
-**Certificate revocation không xóa private key** khỏi thiết bị đã bị xâm phạm. Một kẻ có private key vẫn có thể tạo chữ ký; chữ ký ấy sẽ bị từ chối **chỉ tại những nơi đã áp dụng đúng quy tắc kiểm tra trạng thái/tin cậy**.
+**Certificate revocation does not delete the private key** from a compromised device. Someone holding the private key can still create signatures; those signatures will be rejected **only where status/trust checks are properly enforced**.
 
-## 5. Khi nào phải thu hồi ngay và khi nào theo kế hoạch?
+## 5. When to Revoke Immediately vs. on Schedule?
 
-| Tình huống | Định hướng hành động |
+| Situation | Action Direction |
 |---|---|
-| Private key ký giao dịch bị phát hiện trong kho công khai | Thu hồi/khóa quyền tin cậy ngay, thay cặp khóa và kiểm tra lịch sử chữ ký |
-| DEK chứa trong log sản xuất có thể truy cập ngoài phạm vi | Dừng dùng DEK, điều tra dữ liệu bị ảnh hưởng, tạo DEK mới và mã hóa lại nếu cần |
-| Tài khoản service bị chiếm quyền gọi KMS decrypt | Tước danh tính/quyền truy cập, khoanh vùng yêu cầu decrypt, đánh giá lộ DEK/bản rõ và quyết định thay khóa |
-| Chứng chỉ TLS đang dùng bị xác định sai danh tính hoặc private key lộ | Thu hồi chứng chỉ, cấp chứng chỉ/khóa mới và cập nhật máy chủ/client |
-| KEK đến hạn xoay vòng, không có dấu hiệu sự cố | Kích hoạt KEK mới, rewrap hoặc duy trì phiên bản lịch sử theo thiết kế, kiểm thử rồi ngừng KEK cũ |
-| Người dùng thông thường nghỉ việc, khóa ở trong HSM và không có dấu hiệu lộ | Thu hồi quyền và danh tính, rà soát chính sách/chứng chỉ, quyết định có thay khóa theo phạm vi trách nhiệm |
+| Transaction-signing private key discovered in a public repository | Revoke/lock trust immediately, replace key pair, and audit signature history |
+| DEK logged in production logs accessible out of scope | Stop using DEK, investigate affected data, create new DEK and re-encrypt if needed |
+| Service account hijacked to call KMS decrypt | Strip identity/access rights, scope decrypt requests, assess DEK/plaintext exposure, and decide key replacement |
+| Active TLS certificate identified with wrong identity or exposed private key | Revoke certificate, issue new certificate/key, and update servers/clients |
+| KEK due for rotation, no signs of incident | Activate new KEK, rewrap or keep historical version per design, test then retire old KEK |
+| Normal user leaves company, key inside HSM with no sign of exposure | Revoke permissions and identity, review policies/certificates, decide key replacement by responsibility scope |
 
-Không nên biến mọi sự kiện thành thao tác **hủy khóa ngay lập tức**. Hủy khi chưa kiểm kê dữ liệu phụ thuộc có thể gây mất dữ liệu vĩnh viễn. Nhưng khi có sự cố xâm phạm nghiêm trọng, kéo dài khả năng sử dụng khóa cũ vì tiện vận hành cũng có thể làm tăng thiệt hại. Quy trình cần quy định thẩm quyền, ngưỡng xử lý khẩn cấp và phương án duy trì dịch vụ.
+Not every event should turn into **immediate key destruction**. Destroying before inventorying dependent data can cause permanent data loss. Yet during a severe breach, prolonging old key usage for operational convenience can worsen damage. Procedures must define authority, emergency thresholds, and service continuity plans.
 
-## 6. Quy trình key revocation trong hệ thống thực tế
+## 6. Key Revocation Workflow in Real Systems
 
-Một quy trình tốt cần vừa **chặn sử dụng khóa không an toàn**, vừa duy trì khả năng truy cập dữ liệu hợp lệ theo mức rủi ro chấp nhận được.
+A sound workflow must both **block insecure key usage** and maintain access to valid data within acceptable risk.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện rủi ro / yêu cầu thu hồi"] --> B["Xác minh danh tính khóa, mục đích và phạm vi ảnh hưởng"]
-    B --> C{"Có nghi ngờ lộ khóa hoặc bị lạm dụng?"}
-    C -->|Có| D["Cô lập quyền, chặn thao tác và thông báo khẩn"]
-    C -->|Không| E["Lập kế hoạch chuyển phiên bản"]
-    D --> F["Sinh hoặc kích hoạt khóa thay thế"]
+    A["Detect risk / revocation request"] --> B["Verify key identity, purpose, and blast radius"]
+    B --> C{"Suspected key leak or abuse?"}
+    C -->|Yes| D["Isolate permissions, block operations, and emergency notify"]
+    C -->|No| E["Plan version transition"]
+    D --> F["Generate or activate replacement key"]
     E --> F
-    F --> G["Chuyển ứng dụng, dữ liệu, chứng chỉ và verifier"]
-    G --> H["Kiểm tra bản cũ, cache, backup và các bên phụ thuộc"]
-    H --> I{"Đã đáp ứng tiêu chí thu hồi?"}
-    I -->|Chưa| G
-    I -->|Rồi| J["Vô hiệu hóa / thu hồi chính thức"]
-    J --> K["Kiểm toán và lên lịch lưu giữ hoặc hủy có kiểm soát"]
+    F --> G["Migrate apps, data, certificates, and verifiers"]
+    G --> H["Check old records, caches, backups, and dependents"]
+    H --> I{"Revocation criteria met?"}
+    I -->|No| G
+    I -->|Yes| J["Disable / officially revoke"]
+    J --> K["Audit and schedule retention or controlled destruction"]
 ~~~
 
-### Bước 1: Nhận diện chính xác khóa và tác động
+### Step 1: Identify Exact Key and Impact
 
-Thu thập **key ID, key version, thuật toán, key usage, chủ sở hữu, tenant, ứng dụng**, môi trường và mối quan hệ khóa cha/con (KEK/DEK). Xác định khóa nằm trong HSM/KMS hay từng được export, nơi đang cache và nơi cần verifier kiểm tra tin cậy. Đừng chỉ dựa vào alias vì alias có thể trỏ sang phiên bản khác.
+Gather **key ID, key version, algorithm, key usage, owner, tenant, application**, environment, and parent/child key relationships (KEK/DEK). Determine whether the key resides in HSM/KMS or was exported, where it is cached, and where verifiers check trust. Never rely solely on an alias since an alias may point to another version.
 
-### Bước 2: Phân loại sự cố và quyết định cách cô lập
+### Step 2: Classify Incident and Decide Isolation
 
-Nếu có dấu hiệu khóa bị lộ, ưu tiên ngăn kẻ xấu tiếp tục gọi API hoặc dùng danh tính đã chiếm quyền. Các biện pháp có thể bao gồm **disable phiên bản khóa**, thu hồi IAM, chặn principal, thu hồi chứng chỉ, tắt endpoint bị lạm dụng và vô hiệu hóa phiên truy cập. Ghi nhận nguy cơ làm gián đoạn đọc dữ liệu lịch sử khi khóa bị disable.
+If signs of key exposure exist, prioritize stopping bad actors from calling APIs or using compromised identities. Measures may include **disabling key versions**, revoking IAM, blocking principals, revoking certificates, shutting down abused endpoints, and invalidating sessions. Note the risk of disrupting historical data reads when disabling keys.
 
-Trường hợp không khẩn cấp có thể duy trì một khoảng **overlap** có kiểm soát để ứng dụng chuyển đổi. Trường hợp khẩn cấp có thể phải chấp nhận giảm chức năng tạm thời vì an toàn.
+Non-emergency cases can maintain a controlled **overlap** window for applications to transition. Emergencies may require accepting temporary degraded functionality for safety.
 
-### Bước 3: Tạo khóa thay thế và chuyển đường ghi mới
+### Step 3: Create Replacement Key and Switch New Write Paths
 
-Sinh khóa bằng CSPRNG/HSM/KMS, xác nhận thuật toán và chính sách truy cập, thử nghiệm với nhóm giới hạn rồi chuyển các tác vụ **encrypt/sign/wrap** mới sang khóa mới. Đồng thời cập nhật chứng chỉ, trust store, JWKS hoặc cấu hình định tuyến theo hệ thống.
+Generate keys via CSPRNG/HSM/KMS, confirm algorithm and access policies, test with a limited group, then switch new **encrypt/sign/wrap** tasks to the new key. Simultaneously update certificates, trust stores, JWKS, or routing configs across the system.
 
-### Bước 4: Xử lý dữ liệu và hiện vật cũ
+### Step 4: Handle Old Data and Artifacts
 
-Tùy loại khóa:
+Depending on key type:
 
-- DEK lộ: tạo DEK mới và **giải mã rồi mã hóa lại** những bản ghi bị ảnh hưởng trong kênh được kiểm soát.
-- KEK xoay định kỳ: có thể **rewrap DEK**; nếu KEK lộ, phải xét thêm các bản sao encrypted DEK/bản mã cũ mà đối phương đã thu thập.
-- Khóa ký lộ: đổi cặp khóa, cập nhật verifier, xử lý token/chứng chỉ và quyết định cách tin các chữ ký lịch sử.
-- Khóa mã hóa bất đối xứng lộ: ngừng dùng public key cũ, xem xét dữ liệu đã mã hóa cho nó và thay khóa.
-- Phiên làm việc dùng khóa cũ: đánh giá có cần chấm dứt phiên, cấp lại token hoặc thiết lập lại kết nối.
+- Compromised DEK: generate a new DEK and **decrypt then re-encrypt** affected records inside a controlled channel.
+- Scheduled KEK rotation: can **rewrap DEKs**; if KEK compromised, also assess old encrypted DEK/ciphertext copies the adversary already collected.
+- Compromised signing key: swap key pairs, update verifiers, address issued tokens/certificates, and decide how to trust historical signatures.
+- Compromised asymmetric encryption key: stop using old public key, inspect data encrypted to it, and replace keys.
+- Active sessions using old keys: evaluate terminating sessions, reissuing tokens, or re-establishing connections.
 
-Một hệ thống đang chuyển đổi cần biết rõ bản mã thuộc **phiên bản nào**, nếu không dễ rơi vào tình trạng khóa mới đã hoạt động nhưng dữ liệu cũ không thể giải mã.
+A transitioning system must know clearly **which version** each ciphertext belongs to; otherwise it easily enters a state where the new key works yet old data cannot be decrypted.
 
-### Bước 5: Đồng bộ trạng thái tới mọi nơi thực thi
+### Step 5: Propagate State to All Enforcement Points
 
-Trạng thái thu hồi phải được thực thi bởi thành phần có quyền quyết định: KMS/HSM, IAM, ứng dụng xác minh chữ ký, CA, API gateway, thư viện PKI hoặc hệ thống token. Xem xét cache, instance chưa cập nhật, máy khách ngoại tuyến và bản phát hành phần mềm cũ.
+Revocation status must be enforced by authoritative components: KMS/HSM, IAM, signature-verifying apps, CAs, API gateways, PKI libraries, or token systems. Account for caches, un-updated instances, offline clients, and older software releases.
 
-### Bước 6: Xác minh và ghi bằng chứng
+### Step 6: Verify and Record Evidence
 
-Xác nhận bằng kiểm thử có chủ đích:
+Confirm via deliberate testing:
 
-- Yêu cầu **encrypt/sign/unwrap** mới với khóa bị thu hồi phải bị từ chối ở các điểm kiểm soát.
-- Luồng dùng khóa thay thế hoạt động đúng và không làm mất dữ liệu.
-- Verifier từ chối chữ ký/token mới mang khóa không còn tin cậy theo chính sách.
-- Tình huống đọc dữ liệu lịch sử cho kết quả đúng với quyết định của tổ chức.
-- Sự kiện **ai yêu cầu, ai phê duyệt, ai thực hiện, kết quả và thời điểm** được ghi vào nhật ký kiểm toán.
+- New **encrypt/sign/unwrap** requests using the revoked key are rejected at enforcement points.
+- Flows using the replacement key work properly without losing data.
+- Verifiers reject new signatures/tokens carrying keys no longer trusted per policy.
+- Historical data read scenarios match organizational decisions.
+- Events **who requested, who approved, who executed, outcome, and timestamp** are written to audit logs.
 
-Sau khi đáp ứng tiêu chí chuyển đổi, khóa có thể được đánh dấu vô hiệu hóa/thu hồi; vật liệu khóa cũ được giữ hoặc hủy theo chính sách dữ liệu, tuân thủ và khả năng khôi phục.
+Once transition criteria are met, the key can be marked disabled/revoked; old key material is retained or destroyed per data, compliance, and recoverability policies.
 
-## 7. Ví dụ: thu hồi KEK trong hệ thống envelope encryption
+## 7. Example: Revoking a KEK in an Envelope Encryption System
 
-Giả sử ứng dụng Java lưu hồ sơ khách hàng bằng AES-256-GCM. Mỗi hồ sơ có **DEK** riêng. DEK được mã hóa dưới **KEK v1** do KMS quản lý.
+Suppose a Java application stores customer records with AES-256-GCM. Each record has its own **DEK**. DEKs are encrypted under **KEK v1** managed by KMS.
 
 ~~~text
-Trước khi thay khóa:
+Before key replacement:
 
-Hồ sơ X
+Record X
   ├── ciphertext + nonce + authentication tag
-  ├── encrypted DEK (wrapped bởi KEK v1)
+  ├── encrypted DEK (wrapped by KEK v1)
   └── key reference = KEK v1
 
 KMS
   └── KEK v1: ACTIVE
 ~~~
 
-Nếu KEK v1 đến hạn rotation nhưng chưa lộ:
+If KEK v1 reaches scheduled rotation without compromise:
 
-1. KMS tạo hoặc kích hoạt **KEK v2**.
-2. Ứng dụng bắt đầu wrap DEK mới bằng KEK v2.
-3. Từng hồ sơ được **rewrap encrypted DEK** từ v1 sang v2 theo quyền truy cập được kiểm soát.
-4. Đọc lại hồ sơ được chuyển đổi bằng KEK v2 và kiểm tra AEAD tag/AAD; ghi trạng thái migration theo từng hồ sơ.
-5. Khi không còn dữ liệu cần v1 và mọi bản sao lưu được xử lý phù hợp, vô hiệu hóa v1, sau đó xem xét hủy theo chính sách.
+1. KMS creates or activates **KEK v2**.
+2. Application begins wrapping new DEKs with KEK v2.
+3. Each record has its **encrypted DEK rewrapped** from v1 to v2 under controlled access permissions.
+4. Read back migrated records using KEK v2 and verify AEAD tag/AAD; record migration status per record.
+5. When no data needs v1 and all backups are handled appropriately, disable v1, then consider destruction per policy.
 
 ~~~text
-Sau khi rewrap:
+After rewrap:
 
-Hồ sơ X
-  ├── ciphertext + nonce + authentication tag (không đổi)
-  ├── encrypted DEK (wrapped bởi KEK v2)
+Record X
+  ├── ciphertext + nonce + authentication tag (unchanged)
+  ├── encrypted DEK (wrapped by KEK v2)
   └── key reference = KEK v2
 
 KMS
@@ -208,19 +208,19 @@ KMS
   └── KEK v2: ACTIVE
 ~~~
 
-**Điều kiện an toàn:** Mô tả trên dành cho rotation thông thường. Nếu v1 đã bị đối phương lấy được cùng bản encrypted DEK cũ và bản mã, **chỉ rewrap không thể thu hồi khả năng giải mã từ bộ dữ liệu đối phương đã sao chép**. Cần điều tra phạm vi và có thể phải thay DEK, mã hóa lại các hồ sơ liên quan. Nếu dữ liệu đã bị lộ trước đó, mọi hành động sau sự cố chỉ ngăn rủi ro tương lai và giới hạn tác động thêm.
+**Security condition:** The flow above is for normal rotation. If v1 was captured by an adversary along with old encrypted DEKs and ciphertexts, **rewrapping alone cannot revoke decryption capability from the dataset the adversary already copied**. Investigate scope and potentially replace DEKs, re-encrypting affected records. If data was already exposed earlier, post-incident actions only prevent future risk and limit further impact.
 
-### Logic ứng dụng minh họa
+### Illustrative Application Logic
 
-Đoạn pseudocode theo phong cách Java sau đặt thao tác unwrap tại **KMS**. KMS chịu trách nhiệm xác thực, cấp quyền, kiểm tra trạng thái khóa và từ chối thao tác khi key version bị disable/revoke. Việc ứng dụng tự đọc một cờ trạng thái trong cơ sở dữ liệu không đủ để đảm bảo thu hồi.
+The Java-style pseudocode below places unwrapping at **KMS**. KMS is responsible for authentication, authorization, checking key state, and rejecting operations when a key version is disabled/revoked. Having the application read a status flag in a database itself is insufficient to guarantee revocation.
 
 ~~~java
 byte[] readEncryptedRecord(User user, EncryptedRecord record) {
-    // Authorizer kiểm tra quyền đọc bản ghi theo user và tenant.
+    // Authorizer checks record read permission by user and tenant.
     authorizer.requireRead(user, record.tenantId(), record.recordId());
 
-    // KMS tự xác thực danh tính workload, kiểm tra quyền và trạng thái KEK.
-    // Nếu phiên bản khóa không còn được phép dùng, unwrap sẽ thất bại.
+    // KMS authenticates workload identity, checks permissions and KEK state.
+    // If key version is no longer permitted for use, unwrap fails.
     byte[] dek = kms.unwrap(
         record.keyVersion(),
         record.encryptedDek(),
@@ -235,109 +235,109 @@ byte[] readEncryptedRecord(User user, EncryptedRecord record) {
             record.authenticatedMetadata()
         );
     } finally {
-        Arrays.fill(dek, (byte) 0); // Giảm thời gian tồn tại byte[] chứa DEK.
+        Arrays.fill(dek, (byte) 0); // Reduce lifetime of byte[] holding DEK.
     }
 }
 ~~~
 
-Đây là **pseudocode**: tên interface và method là giả định; API của từng KMS khác nhau. Xóa mảng byte là biện pháp giảm phơi lộ tốt nhất trong phạm vi kiểm soát của ứng dụng, không đảm bảo xóa mọi bản sao trong JVM/provider. Phải tránh log khóa và bản rõ, kiểm soát cache, dùng AAD/ngữ cảnh mã hóa đúng cách và xử lý ngoại lệ khi khóa bị thu hồi như một tình huống vận hành dự kiến.
+This is **pseudocode**: interface and method names are hypothetical; KMS APIs differ. Zeroing byte arrays is best-effort exposure reduction within application control, not a guarantee of wiping all copies in the JVM/provider. Avoid logging keys and plaintext, control caches, use AAD/encryption context properly, and handle revoked-key exceptions as expected operational conditions.
 
-## 8. Ví dụ: khóa ký bị thu hồi nhưng token vẫn được chấp nhận
+## 8. Example: Signing Key Revoked Yet Tokens Still Accepted
 
-Giả sử hệ thống có một gateway và ba dịch vụ xác minh JWT với public key tương ứng **K-sign-v1**:
+Suppose a system has a gateway and three services verifying JWTs with the corresponding public key **K-sign-v1**:
 
 ~~~text
-T0: Dịch vụ ký tạo JWT bằng private key v1.
-T1: Private key v1 bị lộ; hệ thống phát hiện sự cố.
-T2: Dịch vụ ký chuyển sang private key v2.
-T3: Gateway cập nhật JWKS; Service A cũng đã cập nhật.
-T4: Service B và Service C vẫn giữ cache public key v1.
-T5: Kẻ tấn công tạo JWT mới bằng private key v1.
+T0: Signing service creates JWT with private key v1.
+T1: Private key v1 is exposed; system detects incident.
+T2: Signing service switches to private key v2.
+T3: Gateway updates JWKS; Service A has also updated.
+T4: Service B and Service C still hold cached public key v1.
+T5: Attacker mints new JWT with private key v1.
 ~~~
 
-Nếu Service B/C vẫn chấp nhận khóa v1, JWT giả mạo **vẫn có thể được xác minh hợp lệ về chữ ký** tại hai dịch vụ đó. Vì vậy quy trình thu hồi khóa ký phải xử lý cả chính sách chấp nhận khóa, cache và token đã phát hành. Một số hệ thống phải tăng phiên bản phiên, chặn token theo danh tính và buộc người dùng xác thực lại.
+If Service B/C still accept key v1, forged JWTs **can still verify as valid signatures** at those two services. Therefore, signing key revocation workflows must address key acceptance policies, caches, and issued tokens. Some systems must bump session versions, block tokens by identity, and force users to re-authenticate.
 
-Không được suy rằng xóa public key v1 khỏi endpoint JWKS lập tức loại v1 khỏi mọi cache. Cũng không được đồng nhất chữ ký hợp lệ với quyền truy cập hợp lệ: verifier cần kiểm tra thuật toán cho phép, issuer, audience, thời hạn, scope và các điều kiện ứng dụng.
+Never assume removing public key v1 from the JWKS endpoint immediately purges v1 from every cache. Nor equate a valid signature with valid access: verifiers must check allowed algorithms, issuer, audience, expiry, scopes, and application conditions.
 
-## 9. Thiết kế chính sách và kiểm toán cho key revocation
+## 9. Designing Policies and Auditing for Key Revocation
 
-Một tổ chức quản lý khóa tốt nên xác định trước **ai được thu hồi**, **điều kiện kích hoạt**, **tốc độ lan truyền**, **ảnh hưởng đến dữ liệu cũ** và **bằng chứng xác nhận**.
+A sound key management organization should pre-define **who can revoke**, **trigger conditions**, **propagation speed**, **impact on old data**, and **confirmation evidence**.
 
-| Nội dung chính sách | Câu hỏi thiết kế |
+| Policy Topic | Design Questions |
 |---|---|
-| **Quyền thao tác** | Vai trò nào có thể disable/revoke key version, sửa policy, tạo khóa thay thế hoặc schedule deletion? |
-| **Phân tách nhiệm vụ** | Có cần một người phê duyệt và một người thực hiện cho hành động hủy không? Có đường xử lý khẩn cấp được kiểm toán không? |
-| **Phạm vi ảnh hưởng** | Ứng dụng, tenant, hồ sơ, chứng chỉ, token và backup nào dựa vào phiên bản khóa? |
-| **RTO của thu hồi** | Hệ thống cần chặn sử dụng khóa bị lộ trong khoảng thời gian tối đa nào? |
-| **Lan truyền trạng thái** | Cache, thiết bị ngoại tuyến, gateway và verifier cập nhật chính sách như thế nào? |
-| **Lưu giữ khóa cũ** | Cần giải mã dữ liệu lịch sử bao lâu? Khi nào được hủy? |
-| **Khôi phục** | Có phương án khôi phục dữ liệu hợp pháp mà không vô tình kích hoạt lại khóa bị xâm phạm không? |
-| **Kiểm toán** | Lưu ai/yêu cầu nào/phê duyệt nào/thao tác nào/key ID/version nào/kết quả gì, nhưng tránh ghi vật liệu khóa hoặc bản rõ? |
+| **Operation permissions** | Which roles can disable/revoke key versions, edit policies, create replacement keys, or schedule deletion? |
+| **Separation of duties** | Are one approver and one executor required for destruction? Is there an audited emergency path? |
+| **Blast radius** | Which apps, tenants, records, certificates, tokens, and backups rely on the key version? |
+| **Revocation RTO** | Within what maximum timeframe must the system block use of a compromised key? |
+| **State propagation** | How do caches, offline devices, gateways, and verifiers update policies? |
+| **Old key retention** | How long must historical data be decrypted? When is destruction allowed? |
+| **Recovery** | Is there a plan to recover legitimate data without accidentally re-enabling a compromised key? |
+| **Auditing** | Record who/which request/which approval/which action/which key ID/version/what outcome, while avoiding logging key material or plaintext? |
 
-Các sự kiện có giá trị kiểm toán gồm: phát hiện dấu hiệu lộ, yêu cầu thu hồi, phê duyệt, disable hoặc revoke, tạo và kích hoạt phiên bản mới, rewrap/re-encrypt, thay chứng chỉ, cập nhật verifier, kiểm thử phủ định, lịch hủy và xác nhận hoàn thành.
+Auditable events include: exposure indicator detection, revocation request, approval, disable or revoke, creation and activation of new version, rewrap/re-encrypt, certificate replacement, verifier updates, negative testing, deletion schedule, and completion confirmation.
 
-Không nên ghi **DEK dạng rõ, private key, access token còn hiệu lực hoặc nội dung dữ liệu nhạy cảm** vào bản ghi sự cố. Quyền đọc audit log cần được giới hạn tương xứng.
+Never write **plaintext DEKs, private keys, valid access tokens, or sensitive data contents** into incident logs. Read access to audit logs must be restricted commensurately.
 
-## 10. Các thất bại thường gặp và biện pháp phòng ngừa
+## 10. Common Failures and Preventive Measures
 
-| Lỗi thiết kế/vận hành | Hệ quả | Cách hạn chế |
+| Design/Operational Mistake | Consequence | Mitigation |
 |---|---|---|
-| Chỉ đổi alias/kid rồi cho rằng khóa cũ đã bị thu hồi | Verifier hoặc ứng dụng vẫn dùng vật liệu khóa cũ | Thực thi từ chối tại KMS và mọi verifier, kiểm tra từ nhiều điểm |
-| Tắt khóa KMS nhưng còn bản sao key material ngoài KMS | Người giữ bản sao vẫn tự giải mã/ký | Kiểm kê export, cache và backup; giảm số nơi được xuất khóa |
-| Thu hồi nhầm KEK trước khi chuyển dữ liệu | Dữ liệu hợp lệ không thể giải mã | Phân loại sự cố, chuẩn bị kế hoạch migration và chế độ khẩn cấp |
-| Chỉ rewrap DEK khi KEK bị lộ và dữ liệu cũ đã bị sao chép | Không khắc phục được khả năng giải mã bộ dữ liệu đã bị đánh cắp | Đánh giá phạm vi, thay DEK và mã hóa lại khi cần |
-| Bỏ qua CRL/OCSP/trust store và cache | Client vẫn tin chứng chỉ đã bị thu hồi | Kiểm tra trạng thái thực tế, chính sách cache và khả năng lan truyền |
-| Quên JWT, phiên đang hoạt động hoặc client ngoại tuyến | Token và kết nối không an toàn còn được chấp nhận | Chính sách invalidation, session renewal và kiểm soát độ trễ |
-| Không biết hồ sơ thuộc key version nào | Không thể chuyển đổi/khôi phục chính xác | Lưu key ID/version và metadata cần thiết cùng bản mã |
-| Không có runbook hay rehearsal | Ứng phó chậm, thao tác sai, gián đoạn dài | Diễn tập quy trình thu hồi, kiểm thử thất bại và rollback an toàn |
-| Hủy khóa khi backup vẫn cần giải mã | Mất dữ liệu không thể phục hồi | Kiểm tra phụ thuộc và retention trước khi hủy |
-| Xem chữ ký lịch sử hợp lệ là mặc nhiên đáng tin | Có thể chấp nhận hiện vật giả tạo sau khi khóa bị lộ | Áp dụng timestamp, bằng chứng và chính sách tin cậy theo thời điểm |
+| Changing only alias/kid and assuming old key is revoked | Verifiers or apps still use old key material | Enforce rejection at KMS and all verifiers; test from multiple points |
+| Turning off KMS key while copies of key material remain outside KMS | Holders of copies still decrypt/sign locally | Inventory exports, caches, and backups; minimize export locations |
+| Accidentally revoking KEK before migrating data | Valid data becomes undecryptable | Classify incidents, prepare migration plans and emergency modes |
+| Only rewrapping DEKs when KEK leaked and old data was copied | Fails to remediate decryption capability on stolen dataset | Assess scope, replace DEKs and re-encrypt when needed |
+| Ignoring CRL/OCSP/trust stores and caches | Clients still trust revoked certificates | Check real status, cache policies, and propagation capability |
+| Forgetting JWTs, active sessions, or offline clients | Insecure tokens and connections remain accepted | Invalidation policies, session renewal, and latency controls |
+| Not knowing which key version records belong to | Cannot transition/recover accurately | Store key ID/version and required metadata alongside ciphertext |
+| Having no runbook or rehearsal | Slow response, wrong actions, prolonged outages | Rehearse revocation workflows, failure testing, and safe rollbacks |
+| Destroying keys while backups still need decryption | Irrecoverable data loss | Check dependencies and retention before destruction |
+| Treating valid historical signatures as inherently trustworthy | May accept forged artifacts created after key compromise | Apply timestamps, evidence, and point-in-time trust policies |
 
-## 11. Tiêu chí kiểm thử để xác nhận thu hồi thành công
+## 11. Test Criteria to Confirm Successful Revocation
 
-Revocation cần được kiểm thử ở **điểm thực thi thật**, không chỉ trong bảng metadata. Có thể dùng ma trận sau trong môi trường thử nghiệm:
+Revocation must be tested at **real enforcement points**, not just in metadata tables. The following matrix can be used in test environments:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Gọi KMS decrypt/unwrap bằng phiên bản đang ACTIVE và đúng quyền | Được xử lý bình thường |
-| Disable phiên bản khóa; tiếp tục gọi decrypt/unwrap qua KMS | KMS từ chối theo trạng thái và chính sách |
-| Principal mất quyền KMS nhưng key version vẫn ACTIVE | Principal ấy bị từ chối; dịch vụ có quyền phù hợp vẫn hoạt động |
-| Dịch vụ ký chuyển sang v2; verifier đã thu hồi v1 | Chữ ký/token mới dựa vào v1 bị từ chối theo chính sách |
-| Verifier chưa cập nhật hoặc còn cache v1 | Phát hiện nguy cơ tiếp tục chấp nhận v1; kích hoạt cơ chế xử lý cache |
-| Hồ sơ được rewrap dưới KEK v2 | Được đọc bằng đường v2; không âm thầm phụ thuộc v1 |
-| Khóa cũ bị hủy sau migration | Không còn bản ghi/backup bắt buộc cần khóa ấy để khôi phục hợp pháp |
-| Thao tác thu hồi bị người không có quyền gọi | Bị từ chối và ghi log kiểm toán thích hợp |
+| Call KMS decrypt/unwrap with ACTIVE version and proper permissions | Processed normally |
+| Disable key version; continue calling decrypt/unwrap via KMS | KMS rejects per state and policy |
+| Principal loses KMS permission while key version remains ACTIVE | That principal is denied; properly authorized services still work |
+| Signing service switches to v2; verifier revoked v1 | New signatures/tokens relying on v1 are rejected per policy |
+| Un-updated verifier or stale v1 cache | Risk of continuing to accept v1 detected; cache remediation triggers |
+| Record rewrapped under KEK v2 | Read via v2 path; no silent dependency on v1 |
+| Old key destroyed after migration | No mandatory records/backups require that key for lawful recovery |
+| Revocation operation invoked by unauthorized user | Rejected and logged appropriately in audit logs |
 
-Kết quả kiểm thử cần ghi lại thời điểm, phiên bản, danh tính gọi, môi trường và lỗi từ chối. Một phép thử thành công trên một instance chưa chứng minh tất cả các instance, vùng triển khai hay client đã áp dụng trạng thái thu hồi.
+Test results must record timestamp, version, caller identity, environment, and rejection error. One passing test on one instance does not prove all instances, deployment regions, or clients enforce the revoked state.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Nếu KEK bị disable trong KMS, người đã có bản sao KEK dạng rõ có bị mất khả năng giải bọc DEK không?**
+**1. If a KEK is disabled in KMS, does someone holding a plaintext KEK copy lose the ability to unwrap DEKs?**
 
-**Trả lời:** Không. Việc disable chặn đường sử dụng đi qua KMS; không ngăn người đã có vật liệu khóa tự chạy thuật toán bên ngoài KMS.
+**Answer:** No. Disabling blocks the usage path through KMS; it does not stop someone who already holds the key material from running the algorithm outside KMS.
 
-**2. Rotation và revocation có thể xảy ra cùng lúc không?**
+**2. Can rotation and revocation happen at the same time?**
 
-**Trả lời:** Có. Khi thu hồi khóa cũ do bị lộ, hệ thống thường tạo/kích hoạt khóa mới và chuyển phụ thuộc sang khóa mới. Nhưng rotation không tự thay thế thao tác thu hồi quyền tin cậy đối với khóa cũ.
+**Answer:** Yes. When revoking an old key due to compromise, systems typically create/activate a new key and shift dependencies to it. Yet rotation does not automatically replace revoking trust in the old key.
 
-**3. Tại sao thu hồi private key ký JWT không tự làm tất cả token cũ mất hiệu lực?**
+**3. Why does revoking a JWT signing private key not automatically invalidate all old tokens?**
 
-**Trả lời:** Vì các verifier có thể tiếp tục chấp nhận public key cũ hoặc còn cache. Token có thể vẫn đạt điều kiện thời hạn và kiểm tra chữ ký. Cần cập nhật chính sách xác minh, cache và xử lý phiên/token theo mô hình hệ thống.
+**Answer:** Because verifiers may continue accepting the old public key or hold stale caches. Tokens may still satisfy expiry conditions and signature checks. Verification policies, caches, and session/token handling must be updated per system model.
 
-**4. Tại sao thu hồi chứng chỉ số không đồng nghĩa xóa private key?**
+**4. Why does digital certificate revocation not equal deleting the private key?**
 
-**Trả lời:** Certificate revocation là cơ chế thông báo/rút lại tin cậy. Nó không xóa một private key đã được sao chép; các client phải thực hiện kiểm tra và từ chối chứng chỉ theo chính sách.
+**Answer:** Certificate revocation is a notification/trust-withdrawal mechanism. It does not erase a copied private key; clients must perform checks and reject the certificate per policy.
 
-**5. Khi nào cần re-encrypt thay vì chỉ rewrap?**
+**5. When is re-encrypting needed instead of only rewrapping?**
 
-**Trả lời:** Thay DEK hoặc khi cần giảm khả năng khai thác dữ liệu từ DEK/KEK bị lộ có thể đòi hỏi mã hóa lại dữ liệu với DEK mới. Rewrap thông thường chỉ thay lớp bảo vệ DEK; không thay bản mã dữ liệu và không xóa những bản sao cũ đối phương đã lấy.
+**Answer:** Replacing a DEK or reducing data exposure from a compromised DEK/KEK may require re-encrypting data with a new DEK. Normal rewrapping changes only the DEK protection layer; it does not change data ciphertexts or erase old copies an adversary already took.
 
-**6. Kiểm thử nào chứng minh được việc thu hồi tốt hơn chỉ nhìn thấy cờ trạng thái REVOKED?**
+**6. What testing proves revocation better than merely seeing a `REVOKED` status flag?**
 
-**Trả lời:** Kiểm thử yêu cầu mật mã thực tế bị từ chối tại KMS/verifier, xác nhận cache và các instance đã cập nhật, dữ liệu hợp lệ vẫn được xử lý đúng và các sự kiện có chứng cứ kiểm toán.
+**Answer:** Testing actual cryptographic requests being rejected at KMS/verifiers, confirming caches and instances updated, valid data still processing properly, and audit evidence recorded for events.
 
-## 13. Ghi nhớ
+## 13. Remember
 
-**Key revocation** là quá trình rút lại **quyền sử dụng và sự tin cậy** đối với khóa trong phạm vi có thể kiểm soát. Một quy trình thu hồi an toàn phải trả lời được: **Khóa nào? Vì sao thu hồi? Ai thực thi? Bên nào còn tin hoặc giữ bản sao? Dữ liệu/chữ ký/token nào bị ảnh hưởng? Khi nào có thể vô hiệu hóa và hủy hoàn toàn?**
+**Key revocation** is the process of withdrawing **usage permissions and trust** for a key within controllable bounds. A secure revocation workflow must answer: **Which key? Why revoke? Who enforces? Who still trusts or holds copies? Which data/signatures/tokens are affected? When can full disablement and destruction occur?**
 
-Vì thế, thu hồi khóa phải được thiết kế cùng **vòng đời khóa, IAM, KMS/HSM, certificate validation, rotation, envelope encryption, quản lý phiên bản, kiểm toán và khôi phục dữ liệu**. Điều quyết định hiệu quả không chỉ là thao tác đổi trạng thái, mà là kiểm chứng rằng những thành phần còn hoạt động đã ngừng sử dụng hoặc tin khóa không an toàn đúng theo chính sách.
+Therefore, key revocation must be designed together with **key lifecycle, IAM, KMS/HSM, certificate validation, rotation, envelope encryption, version management, auditing, and data recovery**. What determines effectiveness is not merely flipping a state flag, but verifying that active components have stopped using or trusting the unsafe key according to policy.

@@ -1,150 +1,150 @@
 # Medium risk recovery
 
-## 1. Khôi phục tài khoản ở mức rủi ro trung bình là gì?
+## 1. What is medium risk account recovery?
 
-**Medium risk recovery** là nhánh khôi phục dành cho yêu cầu có dấu hiệu bất thường cần xác minh thêm, nhưng chưa có đủ căn cứ để xử lý như một vụ chiếm đoạt tài khoản. Hệ thống chỉ tiếp tục khi người yêu cầu cung cấp được bằng chứng phù hợp với thao tác cần thực hiện.
+**Medium risk recovery** is the recovery branch for requests that show abnormal signs requiring additional verification, but do not yet have sufficient basis to be treated as an account takeover. The system only proceeds when the requester provides evidence appropriate for the operation to be performed.
 
-Ví dụ, Linh mất điện thoại có ứng dụng TOTP, còn nhớ mật khẩu và giữ mã khôi phục đã cấp từ trước ở một nơi riêng. Linh bắt đầu khôi phục trên máy tính mới, từ mạng khách sạn. Thiết bị và mạng mới làm tăng sự không chắc chắn; mật khẩu cùng mã khôi phục hợp lệ có thể tạo một đường xác minh được chính sách cho phép.
+For example, Linh lost the phone with her TOTP app, still remembers her password, and keeps previously issued recovery codes in a separate place. Linh starts recovery on a new computer, from a hotel network. The new device and network increase uncertainty; the password together with a valid recovery code can form a verification path permitted by policy.
 
-Nếu Linh chỉ có địa chỉ email công khai và nói rằng mình bị mất điện thoại, hệ thống chưa có cơ sở để cho phép xóa MFA. Mức rủi ro phải được xem cùng **chất lượng bằng chứng**, **tác động của thay đổi** và **mức bảo đảm mà tài khoản cần duy trì**.
+If Linh only has a public email address and says she lost her phone, the system does not yet have a basis to allow deleting MFA. The risk level must be viewed alongside **evidence quality**, **change impact**, and **the assurance level the account must maintain**.
 
-Các nhãn low, medium, high trong bài là cách phân loại nội bộ của một sản phẩm giả định. Chúng không ánh xạ trực tiếp sang AAL1, AAL2, AAL3. NIST mô tả yêu cầu khôi phục theo mức bảo đảm và phương thức xác minh cụ thể; triển khai có yêu cầu tuân thủ phải đối chiếu những yêu cầu đó riêng. [NIST SP 800-63B-4, mục Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#sec4-2).
+The labels low, medium, and high in this lesson are an internal classification of a hypothetical product. They do not map directly to AAL1, AAL2, or AAL3. NIST describes recovery requirements by assurance level and specific verification methods; implementations with compliance requirements must cross-reference those requirements separately. [NIST SP 800-63B-4, Account Recovery section](https://pages.nist.gov/800-63-4/sp800-63b.html#sec4-2).
 
-Mục tiêu của nhánh medium là cung cấp một đường đi có kiểm soát: thu thập đủ bằng chứng, giới hạn quyền khôi phục, quan sát thay đổi rủi ro và chỉ hoàn tất đúng thao tác đã được duyệt.
+The goal of the medium branch is to provide a controlled path: collect sufficient evidence, limit recovery privileges, observe risk changes, and complete only the approved operation.
 
-## 2. Khi nào một yêu cầu có thể đi vào nhánh medium?
+## 2. When can a request enter the medium branch?
 
-Việc phân loại diễn ra trên máy chủ. Giá trị do trình duyệt gửi như `risk=medium`, `trustedDevice=true` hoặc `mfaLost=false` chỉ là dữ liệu đầu vào chưa đáng tin.
+Classification takes place on the server. Values sent by the browser such as `risk=medium`, `trustedDevice=true`, or `mfaLost=false` are merely untrusted inputs.
 
-| Tình huống | Điều cần làm rõ | Hướng xử lý có thể phù hợp |
+| Situation | What needs clarification | Potentially appropriate handling |
 | --- | --- | --- |
-| Quên mật khẩu, dùng trình duyệt mới, còn phương thức xác minh đã đăng ký | Người yêu cầu còn kiểm soát phương thức nào và phương thức đó đủ cho thao tác nào? | Xác minh theo chính sách rồi chỉ cấp quyền đặt mật khẩu |
-| Mất TOTP, còn mật khẩu và mã khôi phục đã cấp | Mã còn hiệu lực, chưa dùng và không phụ thuộc thiết bị bị mất? | Xem xét nhánh medium có xác minh bổ sung |
-| Mất một thiết bị chứa passkey, còn passkey hoạt động trên thiết bị khác | Có thể xác thực bình thường bằng passkey còn lại không? | Ưu tiên đường quản lý authenticator sau xác thực nếu đủ điều kiện |
-| Mạng thay đổi, thiết bị mới, nhiều lần nhập sai nhưng còn bằng chứng hợp lệ | Đây là khó khăn sử dụng hay chuỗi thử tự động? | Giới hạn thử, đánh giá lại trước khi tiếp tục |
-| Email khôi phục vừa thay đổi, đồng thời có cảnh báo phiên bị đánh cắp | Kênh xác minh và phiên hiện tại có bị kiểm soát không? | Chuyển quy trình điều tra hoặc rủi ro cao |
-| Không còn phương thức xác minh hay đường khôi phục đã thiết lập | Có cách xác minh danh tính phù hợp đã được sản phẩm hỗ trợ không? | Chuyển hỗ trợ có kiểm soát; không tự cấp quyền từ điểm medium |
+| Forgot password, using new browser, still has registered verification method | Which method does the requester still control, and which operation is it sufficient for? | Verify per policy then grant password-setting permission only |
+| Lost TOTP, still has password and previously issued recovery code | Is the code still valid, unused, and independent of the lost device? | Consider medium branch with additional verification |
+| Lost one device containing passkey, still has active passkey on another device | Can the user authenticate normally with the remaining passkey? | Prefer the post-authentication authenticator management path if eligible |
+| Network changed, new device, multiple wrong entries, yet valid evidence remains | Is this usability difficulty or an automated brute-force sequence? | Limit attempts, re-evaluate before proceeding |
+| Recovery email recently changed, alongside stolen-session alert | Are the verification channel and current session controlled by an attacker? | Route to investigation or high-risk workflow |
+| No verification methods or established recovery paths remain | Is there an appropriate identity verification method supported by the product? | Route to controlled support; do not auto-grant permission from a medium score |
 
-Một địa chỉ IP mới có thể xuất hiện khi người dùng đi du lịch. Một địa chỉ IP quen cũng có thể xuất hiện khi kẻ tấn công dùng cùng mạng hoặc chiếm thiết bị. Vì vậy, không dùng một tín hiệu mạng để kết luận quyền sở hữu tài khoản.
+A new IP address can appear when a user travels. A familiar IP address can also appear when an attacker uses the same network or takes over a device. Therefore, do not use a single network signal to conclude account ownership.
 
-Trong mô hình ở bài này, tài khoản quản trị hoặc tài khoản có quyền truy cập đặc biệt đi qua chính sách riêng. Một điểm số medium không tự mở đường khôi phục phổ thông cho mọi loại tài khoản.
+In the model in this lesson, administrative accounts or accounts with special access privileges go through a separate policy. A medium score does not automatically open the general recovery path for every account type.
 
-## 3. Tách bằng chứng xác minh khỏi tín hiệu bối cảnh
+## 3. Separate verification evidence from contextual signals
 
-Thiết kế nên giữ hai tập dữ liệu riêng:
+The design should keep two datasets separate:
 
-- **Bằng chứng xác minh:** kết quả xác minh một authenticator đã liên kết, mã khôi phục hợp lệ hoặc kết quả xác minh danh tính được quy trình cho phép.
-- **Tín hiệu bối cảnh:** tuổi của kênh liên hệ, thiết bị, mạng, lịch sử yêu cầu, thay đổi bảo mật gần đây, dấu hiệu tự động hóa và độ mới của dữ liệu đánh giá.
+- **Verification evidence:** the verification result of a bound authenticator, a valid recovery code, or an identity verification outcome permitted by the workflow.
+- **Contextual signals:** age of contact channel, device, network, request history, recent security changes, automation signs, and freshness of assessment data.
 
-Địa lý và tín hiệu rủi ro có thể hỗ trợ quyết định xác thực nhưng không thay thế một yếu tố xác thực. OWASP cũng nhấn mạnh rằng cơ chế đặt lại MFA phải tránh tạo đường vượt qua MFA. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+Geolocation and risk signals can support an authentication decision, but do not replace an authentication factor. OWASP also emphasizes that MFA reset mechanisms must avoid creating an MFA bypass path. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-Mỗi bằng chứng cần gắn với tài khoản, yêu cầu khôi phục, loại bằng chứng, thời điểm xác minh và phiên bản cấu hình bảo mật. Dòng dữ liệu `emailVerified=true` không đủ để biết email nào đã được kiểm tra, kiểm tra lúc nào và có thay đổi sau đó hay chưa.
+Each piece of evidence must be bound to the account, recovery request, evidence type, verification timestamp, and security configuration version. A data field `emailVerified=true` is not enough to know which email was checked, when it was checked, and whether it changed afterward.
 
-### 3.1. Kiểm tra sự phụ thuộc giữa các kênh
+### 3.1. Check dependencies between channels
 
-Hai bằng chứng có thể cùng bị phá vỡ bởi một sự cố:
+Two pieces of evidence can be compromised together by a single incident:
 
-- Email và SMS đều được truy cập từ điện thoại bị mất.
-- Mã khôi phục lưu trong cùng tài khoản đám mây đang bị chiếm.
-- Một phiên trình duyệt cũ có thể đã bị sao chép cookie.
-- Email mới được thêm bằng phiên đang bị nghi ngờ.
+- Email and SMS are both accessed from the lost phone.
+- Recovery codes are stored in the same cloud account currently being taken over.
+- An old browser session may have had its cookies copied.
+- A new email was added using a suspected session.
 
-Trong những trường hợp này, việc đếm số bước hoàn thành có thể tạo cảm giác chắc chắn sai. Chính sách cần xem nguồn gốc và khả năng bị kiểm soát chung của bằng chứng.
+In these cases, counting completed steps can create a false sense of certainty. Policy must inspect the provenance and shared-compromise potential of evidence.
 
-Một token gửi đến hộp thư chứng minh khả năng nhận thư tại thời điểm kiểm tra. Phạm vi quyền được cấp sau đó vẫn phụ thuộc vào chính sách của thao tác. Token đặt lại mật khẩu không tự có quyền gỡ MFA hoặc thay địa chỉ khôi phục.
+A token sent to a mailbox proves the ability to receive mail at the time of inspection. The privilege scope granted afterward still depends on the operation's policy. A password reset token does not automatically grant permission to remove MFA or change the recovery address.
 
-### 3.2. Dữ liệu thiếu phải được biểu diễn rõ
+### 3.2. Missing data must be represented explicitly
 
-Nếu dịch vụ rủi ro không phản hồi, hãy giữ trạng thái như `UNKNOWN` hoặc `UNAVAILABLE`. Không chuyển lỗi timeout thành `riskScore=0`.
+If the risk service does not respond, keep a state such as `UNKNOWN` or `UNAVAILABLE`. Do not convert a timeout error into `riskScore=0`.
 
-Trong thiết kế minh họa, dữ liệu rủi ro không đủ mới sẽ đưa yêu cầu về trạng thái chờ hoặc nhánh xem xét. Người dùng vẫn nhận được hướng dẫn về bước tiếp theo; hệ thống không cấp quyền thay đổi authenticator chỉ để bỏ qua sự cố hạ tầng.
+In the illustrative design, insufficiently fresh risk data puts the request into a waiting state or review branch. The user still receives instructions on next steps; the system does not grant permission to change authenticators merely to bypass an infrastructure outage.
 
-## 4. Xây chính sách theo thao tác cụ thể
+## 4. Build operation-specific policies
 
-Một yêu cầu khôi phục nên có một mục đích rõ ràng:
+A recovery request should have a single clear purpose:
 
-| Mục đích | Quyền hẹp có thể cấp sau xác minh | Những thay đổi cần quyết định riêng |
+| Purpose | Narrow privilege grantable after verification | Changes requiring a separate decision |
 | --- | --- | --- |
-| `RESET_PASSWORD` | Đặt mật khẩu mới cho đúng tài khoản | Gỡ MFA, đổi email, cấp API key |
-| `REPLACE_LOST_TOTP` | Đăng ký và xác nhận TOTP thay thế | Đổi số điện thoại hoặc thêm quyền |
-| `REPLACE_LOST_PASSKEY` | Đăng ký passkey mới và xử lý credential bị mất | Khôi phục khóa riêng của passkey cũ |
-| `RESTORE_ACCOUNT_ACCESS` | Thực hiện kế hoạch khôi phục đã được quy trình duyệt | Tự động mở toàn bộ thao tác nhạy cảm |
+| `RESET_PASSWORD` | Set a new password for the exact account | Remove MFA, change email, issue API keys |
+| `REPLACE_LOST_TOTP` | Register and confirm a replacement TOTP | Change phone number or add privileges |
+| `REPLACE_LOST_PASSKEY` | Register a new passkey and handle lost credential | Recover the private key of the old passkey |
+| `RESTORE_ACCOUNT_ACCESS` | Execute a recovery plan approved by the workflow | Automatically unlock all sensitive operations |
 
-Với passkey, quá trình đăng ký mới tạo một credential mới. Dịch vụ không tái tạo khóa riêng bị mất từ một email khôi phục. Nếu người dùng còn authenticator đủ mạnh để xác thực và quản lý thiết bị, nên dùng khả năng đó theo chính sách trước khi chọn đường khôi phục mất quyền truy cập.
+For passkeys, the new registration process creates a new credential. The service does not regenerate a lost private key from a recovery email. If the user still has an authenticator strong enough to authenticate and manage devices, that capability should be used per policy before choosing an access-loss recovery path.
 
-Một chính sách medium minh họa có thể gồm các điều kiện đồng thời:
+An illustrative medium policy can consist of concurrent conditions:
 
-1. Loại thao tác thuộc tập được hỗ trợ cho nhánh medium.
-2. Tài khoản không thuộc nhóm phải xem xét đặc biệt.
-3. Không có tín hiệu buộc chuyển sang quy trình xử lý chiếm đoạt.
-4. Bằng chứng đáp ứng đúng tổ hợp mà chính sách thao tác yêu cầu.
-5. Cấu hình bảo mật và kênh khôi phục vẫn khớp phiên bản đã xác minh.
-6. Dữ liệu rủi ro còn đủ mới ở bước hoàn tất.
-7. Các yêu cầu trì hoãn, thông báo và xác nhận lại đã hoàn thành.
+1. Operation type belongs to the set supported for the medium branch.
+2. Account does not belong to a group requiring special review.
+3. No signal forces routing to a takeover handling workflow.
+4. Evidence satisfies the exact combination required by the operation policy.
+5. Security configuration and recovery channel still match the verified version.
+6. Risk data remains sufficiently fresh at the completion step.
+7. Delay, notification, and re-confirmation requirements have been completed.
 
-Ví dụ, sản phẩm giả định có thể yêu cầu mật khẩu được xác minh mới cùng mã khôi phục đã cấp cho nhánh thay TOTP bị mất. Đây là một lựa chọn thiết kế của ví dụ; việc chấp nhận tổ hợp nào phải theo mô hình đe dọa và mức bảo đảm của hệ thống.
+For example, the hypothetical product might require a newly verified password together with a previously issued recovery code for the lost-TOTP replacement branch. This is an example design choice; which combinations are accepted must follow the system's threat model and assurance level.
 
-Điểm rủi ro có thể chọn nhánh xử lý, nhưng không được thay các điều kiện bắt buộc bằng phép cộng trừ. Một cảnh báo kênh bị chiếm không biến mất chỉ vì người dùng có lịch sử sử dụng lâu năm.
+Risk scores can select the handling branch, but must not replace mandatory conditions via addition and subtraction. A compromised-channel alert does not disappear just because the user has a long usage history.
 
-## 5. Luồng xử lý một yêu cầu medium
+## 5. Processing flow of a medium request
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu khôi phục] --> B[Kiểm tra lạm dụng và bối cảnh]
-    B --> C{Đủ điều kiện vào nhánh medium?}
-    C -->|Có| D[Xác minh bằng chứng theo thao tác]
-    C -->|Không hoặc chưa rõ| R[Nhánh phù hợp hoặc chờ xem xét]
-    D --> E{Bằng chứng hợp lệ?}
-    E -->|Chưa đủ| F[Giới hạn thử và hướng dẫn bước tiếp]
-    E -->|Đủ| G[Thông báo và thời gian chờ nếu áp dụng]
-    G --> H[Đánh giá lại và xác nhận mới]
-    H --> I{Mọi điều kiện vẫn hợp lệ?}
-    I -->|Không| R
-    I -->|Có| J[Cấp quyền hẹp và thực hiện thay đổi]
-    J --> K[Vô hiệu hóa quyền khôi phục, xử lý phiên và thông báo]
+    A[Recovery request] --> B[Check abuse and context]
+    B --> C{Eligible for medium branch?}
+    C -->|Yes| D[Verify evidence per operation]
+    C -->|No or unclear| R[Appropriate branch or hold for review]
+    D --> E{Valid evidence?}
+    E -->|Not enough| F[Limit attempts and guide next steps]
+    E -->|Enough| G[Notify and wait period if applicable]
+    G --> H[Re-evaluate and fresh confirmation]
+    H --> I{All conditions still valid?}
+    I -->|No| R
+    I -->|Yes| J[Grant narrow privilege and apply change]
+    J --> K[Invalidate recovery grant, handle sessions, and notify]
 ```
 
-### Bước 1: Tiếp nhận yêu cầu
+### Step 1: Request intake
 
-Máy chủ tạo `recoveryCaseId` khó đoán, lưu mục đích và đánh giá ban đầu. Phản hồi công khai không tiết lộ tài khoản có tồn tại hay không. OWASP khuyến nghị phản hồi nhất quán và kiểm soát việc gửi yêu cầu tự động để giảm dò tài khoản cùng làm phiền qua email hoặc SMS. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+The server generates an unpredictable `recoveryCaseId`, stores the purpose, and performs the initial assessment. Public responses do not disclose whether the account exists. OWASP recommends consistent responses and controlling automated requests to reduce account enumeration and harassment via email or SMS. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Việc nhận một yêu cầu chưa xác minh không làm thay đổi mật khẩu, gỡ MFA hoặc thu hồi toàn bộ phiên. Nếu chỉ cần biết email là có thể khóa tài khoản, kẻ tấn công có thể biến tính năng khôi phục thành công cụ gây gián đoạn.
+Receiving an unverified request does not change the password, remove MFA, or revoke all sessions. If merely knowing an email can lock an account, attackers can turn the recovery feature into a disruption tool.
 
-### Bước 2: Xác minh bằng chứng
+### Step 2: Verify evidence
 
-Máy chủ kiểm tra bằng chứng theo mục đích đã lưu. Kết quả từ một yêu cầu khác không tự được tái sử dụng.
+The server checks evidence against the stored purpose. Results from another request are not automatically reused.
 
-Nếu người yêu cầu đổi từ đặt mật khẩu sang thay MFA, máy chủ phải tính lại điều kiện. Không giữ kết quả duyệt của thao tác cũ rồi mở thêm quyền bằng cách sửa tham số.
+If the requester switches from resetting a password to replacing MFA, the server must recompute conditions. Do not keep the approval result of the old operation and grant additional privileges by editing parameters.
 
-### Bước 3: Áp dụng thời gian chờ và thông báo nếu cần
+### Step 3: Apply waiting period and notification if needed
 
-Sản phẩm giả định có thể quy định thời gian chờ 6 giờ trước khi thay MFA trong một nhóm yêu cầu medium. Con số này chỉ minh họa cấu hình; nó không phải thời gian chờ tiêu chuẩn cho mọi hệ thống.
+The hypothetical product might specify a 6-hour waiting period before replacing MFA in a subset of medium requests. This number only illustrates configuration; it is not a standard waiting period for all systems.
 
-Thời gian chờ tạo cơ hội phát hiện và phản đối yêu cầu. Nó không bổ sung bằng chứng danh tính chỉ vì đã trôi qua đủ lâu.
+A waiting period creates an opportunity to detect and contest the request. It does not add identity evidence merely because enough time has passed.
 
-Token thử thách ngắn hạn và thời gian chờ có vòng đời riêng. Token có thể hết hạn sau 15 phút trong ví dụ này, trong khi hồ sơ vẫn đang chờ. Khi đến bước cuối, hệ thống cấp thử thách mới theo chính sách; không kéo dài hiệu lực token ban đầu đến hết 6 giờ.
+Short-lived challenge tokens and waiting periods have separate lifecycles. A token might expire after 15 minutes in this example, while the case remains pending. Upon reaching the final step, the system issues a new challenge per policy; do not extend the initial token's validity across the full 6 hours.
 
-Thông báo gửi tới các điểm liên hệ đã xác minh theo chính sách thông báo của tài khoản, đặc biệt những điểm có trước yêu cầu thay đổi. NIST coi thông báo là một phần của quy trình khôi phục để hỗ trợ phát hiện gian lận. [NIST SP 800-63B-4, Account Recovery Notification](https://pages.nist.gov/800-63-4/sp800-63b.html#sec4-2).
+Notifications are sent to verified contact points per the account's notification policy, especially those existing prior to the change request. NIST considers notification part of the recovery process to help detect fraud. [NIST SP 800-63B-4, Account Recovery Notification](https://pages.nist.gov/800-63-4/sp800-63b.html#sec4-2).
 
-### Bước 4: Đánh giá lại trước thay đổi
+### Step 4: Re-evaluate before change
 
-Trước khi hoàn tất, kiểm tra ít nhất các thay đổi liên quan:
+Before completion, check at least the relevant changes:
 
-- Người dùng đã báo không nhận ra yêu cầu.
-- Kênh liên hệ hoặc danh sách authenticator đã đổi.
-- Một yêu cầu khác đã khôi phục tài khoản thành công.
-- Xuất hiện cảnh báo chiếm đoạt hoặc dữ liệu rủi ro không còn đủ mới.
-- Bằng chứng đã hết hạn hoặc không còn phù hợp với phiên bản chính sách.
+- The user reported not recognizing the request.
+- Contact channels or the authenticator list changed.
+- Another request already recovered the account successfully.
+- A takeover alert appeared or risk data is no longer sufficiently fresh.
+- Evidence expired or no longer matches the policy version.
 
-Hết thời gian chờ chỉ khiến hồ sơ đủ điều kiện được xét tiếp. Nó không tự tạo một phiên đăng nhập đầy đủ.
+Waiting period expiration only makes the case eligible for further consideration. It does not by itself create a full login session.
 
-### Bước 5: Hoàn tất đúng thay đổi đã được duyệt
+### Step 5: Complete only the approved change
 
-Máy chủ cấp quyền khôi phục hẹp, thực hiện thay đổi và vô hiệu hóa quyền đó. Sau đặt lại mật khẩu, người dùng đi qua đăng nhập bình thường theo chính sách hiện hành. Sau thay authenticator, hệ thống yêu cầu xác nhận authenticator mới trước khi coi quá trình đăng ký đã hoàn tất.
+The server issues a narrow recovery grant, executes the change, and invalidates that grant. After a password reset, the user goes through normal login per current policy. After replacing an authenticator, the system requires confirming the new authenticator before considering registration complete.
 
-## 6. Quản lý trạng thái và bằng chứng trong hồ sơ
+## 6. Manage state and evidence in the case
 
-Một hồ sơ có thể lưu những trường sau trong cơ sở dữ liệu:
+A case can store the following fields in the database:
 
 ```text
 RecoveryCase
@@ -165,148 +165,148 @@ RecoveryCase
   revision
 ```
 
-Không lưu token thô, mật khẩu, TOTP seed hoặc mã khôi phục vào hồ sơ theo dõi thông thường. Bằng chứng chi tiết được bảo vệ theo loại dữ liệu và thời hạn lưu giữ thích hợp.
+Do not store raw tokens, passwords, TOTP seeds, or recovery codes in general tracking cases. Detailed evidence is protected according to data type and appropriate retention limits.
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition condition |
 | --- | --- | --- |
-| `CHALLENGE_REQUIRED` | Chưa đủ bằng chứng | Hoàn thành tổ hợp thử thách được chính sách chấp nhận |
-| `EVIDENCE_VERIFIED` | Bằng chứng đã được chấp nhận cho một mục đích | Áp dụng thông báo và quyết định chờ |
-| `WAITING` | Đang trong thời gian chờ | Đến thời điểm xét tiếp và không có sự kiện chặn |
-| `READY_FOR_FINAL_CHECK` | Có thể thực hiện kiểm tra cuối | Đánh giá lại, xác nhận mới khi cần, kiểm phiên bản |
-| `COMPLETED` | Thay đổi được commit thành công | Trạng thái kết thúc |
-| `CANCELLED` / `EXPIRED` | Đã hủy hoặc hết hạn | Không tiếp tục hồ sơ này |
-| `REVIEW_REQUIRED` | Cần quy trình xem xét khác | Chỉ tiếp tục theo quyết định có thẩm quyền |
+| `CHALLENGE_REQUIRED` | Insufficient evidence yet | Complete challenge combination accepted by policy |
+| `EVIDENCE_VERIFIED` | Evidence accepted for a purpose | Apply notification and waiting decision |
+| `WAITING` | In waiting period | Reach next-review timestamp with no blocking events |
+| `READY_FOR_FINAL_CHECK` | Ready for final check | Re-evaluate, fresh confirmation when needed, check versions |
+| `COMPLETED` | Change committed successfully | Terminal state |
+| `CANCELLED` / `EXPIRED` | Canceled or expired | Do not continue this case |
+| `REVIEW_REQUIRED` | Requires another review workflow | Only proceed upon authorized decision |
 
-Nếu không cần chờ, hồ sơ có thể đi từ `EVIDENCE_VERIFIED` tới `READY_FOR_FINAL_CHECK`. Mọi đường vào `COMPLETED` vẫn phải đi qua kiểm tra cuối ở máy chủ.
+If no wait is needed, the case can move from `EVIDENCE_VERIFIED` to `READY_FOR_FINAL_CHECK`. Every path into `COMPLETED` must still pass final server-side checks.
 
-Không dựa vào thứ tự trang giao diện để bảo vệ trạng thái. Một người có thể gọi thẳng API hoàn tất, gửi lại request cũ hoặc mở nhiều tab. API phải kiểm trạng thái và quyền trên mỗi thao tác.
+Do not rely on UI page order to protect state. Someone can call the completion API directly, replay an old request, or open multiple tabs. APIs must check state and privileges on every operation.
 
-## 7. Token một lần và quyền khôi phục hẹp
+## 7. One-time tokens and narrow recovery grants
 
-Token khôi phục cần có mục đích, thời hạn và trạng thái sử dụng rõ ràng. Các nguyên tắc về token ngẫu nhiên, lưu trữ an toàn, dùng một lần và hết hạn được OWASP trình bày trong hướng dẫn đặt lại mật khẩu. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+Recovery tokens need an explicit purpose, expiration, and usage state. Principles regarding random tokens, secure storage, single-use, and expiration are presented by OWASP in the password reset guide. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-- Token gắn với `accountId`, `recoveryCaseId`, `purpose` và phiên bản cấu hình đã được duyệt.
-- Cơ sở dữ liệu lưu giá trị kiểm tra phù hợp thay cho token thô.
-- Quyền đặt mật khẩu không được API quản lý MFA chấp nhận.
-- Thử thách và quyền thực hiện thay đổi là hai đối tượng có thể có thời hạn khác nhau.
-- Mọi quyền được kiểm lại khi hồ sơ bị hủy, hết hạn hoặc cấu hình tài khoản thay đổi.
+- Tokens bind to `accountId`, `recoveryCaseId`, `purpose`, and approved configuration versions.
+- The database stores an appropriate verification value instead of the raw token.
+- Password-setting grants are not accepted by MFA management APIs.
+- Challenges and grants to execute changes are two objects that may have different expirations.
+- All grants are re-checked when the case is canceled, expires, or account configuration changes.
 
-Với token có entropy cao, có thể lưu giá trị băm để đối chiếu. Với OTP ngắn, chỉ băm không làm tăng không gian tìm kiếm; cần giới hạn thử trực tuyến và phương án bảo vệ dữ liệu xác minh phù hợp. Không coi một trường `hash` là giải pháp đầy đủ cho mọi loại mã.
+For high-entropy tokens, a hash value can be stored for comparison. For short OTPs, hashing alone does not increase the search space; online attempt limits and appropriate verification-data protection are required. Do not treat a `hash` field as a complete solution for every type of code.
 
-Liên kết trong email có thể bị trình quét an toàn mở trước. Vì vậy, GET hiển thị trang không nên tự tiêu thụ token và thay đổi thông tin bảo mật. Bước xác nhận có tác dụng thay đổi dùng phương thức phù hợp như POST, kiểm tra ngữ cảnh và chống CSRF khi dựa trên cookie.
+Links in emails may be opened beforehand by security scanners. Therefore, a GET that renders the page should not automatically consume the token and alter security data. The state-changing confirmation step uses an appropriate method such as POST, context checks, and CSRF protection when cookie-based.
 
-Trang xử lý token cần tránh đưa bí mật vào analytics, referrer hoặc log. Nếu trao token URL đổi lấy ngữ cảnh khôi phục phía máy chủ, việc đổi phải được kiểm soát và trang sau đó dùng URL đã loại bí mật.
+Token-handling pages must avoid putting secrets into analytics, referrers, or logs. If exchanging a URL token for a server-side recovery context, the exchange must be controlled and subsequent pages should use a secret-free URL.
 
-## 8. Ngăn hoàn tất hai lần và thay đổi dữ liệu giữa các bước
+## 8. Prevent double completion and data changes between steps
 
-Hai request đồng thời có thể cùng nhìn thấy token chưa dùng. Cách xử lý đọc `used=false`, cập nhật tài khoản rồi mới ghi `used=true` tạo ra một cửa sổ tranh chấp.
+Two concurrent requests can both see an unused token. Handling by reading `used=false`, updating the account, and only then writing `used=true` creates a race window.
 
-Một quy trình giao dịch minh họa:
+An illustrative transactional flow:
 
 ```text
 BEGIN TRANSACTION
 
-1. Khóa tài khoản, hồ sơ và quyền khôi phục theo thứ tự thống nhất.
-2. Kiểm tra token, thời hạn, mục đích, trạng thái và revision.
-3. Đối chiếu kết quả đánh giá cuối cùng:
+1. Lock account, case, and recovery grant in a consistent order.
+2. Check token, expiration, purpose, state, and revision.
+3. Cross-check final assessment result:
    account, purpose, policyVersion, authenticatorVersion,
-   recoveryChannelVersion và thời hạn quyết định.
-4. Nếu không khớp hoặc có sự kiện chặn: từ chối và không đổi credential.
-5. Đánh dấu quyền khôi phục đã dùng bằng cập nhật có điều kiện.
-6. Áp dụng đúng thay đổi credential đã được duyệt.
-7. Tăng phiên bản bảo mật liên quan; vô hiệu hóa quyền khôi phục xung đột.
-8. Áp dụng kế hoạch xử lý phiên và ghi sự kiện thông báo vào outbox.
-9. Đánh dấu hồ sơ COMPLETED.
+   recoveryChannelVersion, and decision expiration.
+4. If mismatched or blocking event exists: reject and do not change credentials.
+5. Mark recovery grant as used via conditional update.
+6. Apply only the approved credential change.
+7. Increment relevant security version; invalidate conflicting recovery grants.
+8. Apply session handling plan and write notification event to outbox.
+9. Mark case COMPLETED.
 
 COMMIT
 ```
 
-Nếu bước thay đổi credential thất bại, giao dịch rollback cả việc tiêu thụ quyền. Nếu thông báo được gửi qua hệ thống ngoài, outbox giúp tách việc commit dữ liệu khỏi việc gửi mà vẫn có thể thử lại.
+If the credential-change step fails, the transaction rolls back grant consumption as well. If notifications are sent via external systems, an outbox decouples committing data from sending while still allowing retries.
 
-Không giữ khóa cơ sở dữ liệu trong lúc chờ một dịch vụ đánh giá từ xa lâu. Có thể lấy quyết định trước, ràng buộc quyết định vào phiên bản dữ liệu rồi kiểm lại các phiên bản bên trong giao dịch ngắn. Nếu dữ liệu đã đổi, phải đánh giá lại.
+Do not hold database locks while waiting on a slow remote evaluation service. A decision can be obtained beforehand, bound to data versions, and then versions re-checked inside a short transaction. If data changed, re-evaluate.
 
-Yêu cầu hủy và yêu cầu hoàn tất phải tranh chấp trên cùng trạng thái hoặc revision. Nếu hủy đã commit, hoàn tất không được tiếp tục từ dữ liệu cache cũ.
+Cancel requests and completion requests must contend on the same state or revision. If cancellation has committed, completion must not proceed from stale cached data.
 
-Khi hỗ trợ idempotency, khóa idempotency phải gắn với đúng hồ sơ, chủ thể và nội dung thao tác. Request lặp có thể nhận lại kết quả cũ phù hợp với quyền của nó; không được phát sinh thêm credential hoặc cấp lại phiên chỉ vì client gửi lại.
+When supporting idempotency, the idempotency key must be bound to the exact case, principal, and operation payload. Repeated requests can receive the old result consistent with their privileges; they must not generate extra credentials or re-issue sessions simply because the client re-sent the request.
 
-## 9. Kiểm soát session sau khôi phục
+## 9. Post-recovery session control
 
-Một ngữ cảnh khôi phục nên chỉ truy cập các chức năng phục vụ hồ sơ, chẳng hạn xem tiến độ, nộp bằng chứng và thực hiện thao tác đã được duyệt.
+A recovery context should only access functions serving the case, such as viewing progress, submitting evidence, and executing the approved operation.
 
-| Ngữ cảnh | Quyền có thể được cấp trong ví dụ | Quyền cần xác thực hoặc quyết định riêng |
+| Context | Privileges grantable in example | Privileges requiring authentication or separate decision |
 | --- | --- | --- |
-| Chưa có bằng chứng | Bắt đầu yêu cầu, nhận phản hồi chung | Đọc dữ liệu tài khoản |
-| Hồ sơ đang chờ | Xem tiến độ của hồ sơ khi đã được phép | Xuất dữ liệu, chuyển tiền, đổi email |
-| Quyền khôi phục hẹp | Hoàn thành đúng thay đổi credential | Tạo API key, cấp quyền quản trị |
-| Đăng nhập sau khôi phục | Quyền theo mức xác thực và chính sách hiện tại | Thao tác nhạy cảm cần xác nhận bổ sung |
+| No evidence yet | Initiate request, receive generic response | Read account data |
+| Pending case | View case progress when authorized | Export data, transfer funds, change email |
+| Narrow recovery grant | Complete exact credential change | Create API key, grant admin privileges |
+| Post-recovery login | Privileges per current auth level and policy | Sensitive operations requiring extra confirmation |
 
-Kế hoạch xử lý phiên phải xác định rõ:
+The session handling plan must specify clearly:
 
-- Phiên hoặc thiết bị bị mất có bị thu hồi không.
-- Refresh token nào bị vô hiệu hóa.
-- Các phiên còn lại cần xác thực lại ở thời điểm nào.
-- Các quyền khôi phục khác có bị hủy sau thay đổi này không.
-- Hạn chế sau khôi phục kết thúc khi nào và bằng điều kiện nào.
+- Whether lost sessions or devices are revoked.
+- Which refresh tokens are invalidated.
+- When remaining sessions must re-authenticate.
+- Whether other recovery grants are canceled after this change.
+- When post-recovery restrictions end and under what conditions.
 
-Nếu dùng `securityVersion` hoặc `sessionEpoch`, các điểm xác minh cần thực sự kiểm phiên bản. Chỉ tăng một trường trong cơ sở dữ liệu sẽ không thu hồi ngay access token tự chứa nếu API vẫn chấp nhận token đó mà không đối chiếu trạng thái. Thiết kế phải tính đến cơ chế thu hồi, cache và thời gian hiệu lực của token.
+If using `securityVersion` or `sessionEpoch`, verification points must actually check the version. Merely incrementing a field in the database will not immediately revoke self-contained access tokens if APIs still accept those tokens without checking state. The design must account for revocation mechanisms, caches, and token validity durations.
 
-Việc xử lý phiên bắt đầu sau các mốc xác minh mà chính sách quy định. Một yêu cầu khôi phục vô danh không có quyền tự thu hồi mọi phiên của nạn nhân.
+Session handling begins after verification milestones specified by policy. An anonymous recovery request does not have authority to automatically revoke all of a victim's sessions.
 
-## 10. Chống lạm dụng và thiết kế hỗ trợ
+## 10. Anti-abuse and support design
 
-Giới hạn thử cần bao phủ nhiều chiều: tài khoản, hồ sơ khôi phục, nguồn truy cập và hoạt động gửi thông báo. Giới hạn chỉ theo IP có thể bỏ sót tấn công phân tán; giới hạn chỉ theo tài khoản dễ bị dùng để cản trở người thật.
+Attempt limits must cover multiple dimensions: account, recovery case, access source, and notification-sending activity. IP-only limits can miss distributed attacks; account-only limits are easily abused to obstruct real users.
 
-Thiết kế ví dụ sử dụng các biện pháp sau:
+The example design uses the following measures:
 
-- Backoff cho việc thử mã và giới hạn số lần gửi lại.
-- Gộp thông báo trùng để giảm làm phiền.
-- Giới hạn số hồ sơ đang mở theo chính sách, đồng thời tránh để yêu cầu vô danh liên tục hủy hồ sơ hợp lệ.
-- Gắn CAPTCHA hoặc thử thách chống tự động hóa vào tình huống phù hợp; kết quả này không được tính là bằng chứng danh tính.
-- Ghi nhận chuỗi yêu cầu bất thường mà không tiết lộ chi tiết luật phát hiện cho người yêu cầu.
+- Backoff for code attempts and limits on resend counts.
+- Coalescing duplicate notifications to reduce harassment.
+- Limiting open cases per policy, while avoiding letting anonymous requests repeatedly cancel legitimate cases.
+- Attaching CAPTCHA or anti-automation challenges in appropriate situations; this outcome must not count as identity evidence.
+- Logging abnormal request sequences without exposing detection rule details to the requester.
 
-Một nút “Tôi không yêu cầu khôi phục” trong email có thể tạo tín hiệu phản đối và dừng hồ sơ theo chính sách. Quyền của liên kết này cần bị giới hạn. Nó không nên tự cho người bấm quyền thay mật khẩu hoặc tùy ý khóa mọi tài khoản.
+An "I did not request recovery" button in an email can generate a contest signal and halt the case per policy. The privileges of this link need to be restricted. It should not automatically grant the clicker permission to change passwords or arbitrarily lock every account.
 
-Đường hỗ trợ phải có tiêu chí tiếp nhận bằng chứng, quyền của nhân viên và dấu vết quyết định. Việc khách hàng mô tả đúng tên, ngày sinh, giao dịch công khai hoặc tạo áp lực khẩn cấp không tự đủ để bỏ qua xác minh. Nếu không có đường xác minh được chấp nhận, nhân viên giải thích trạng thái và chuyển đúng quy trình thay vì tự mở thêm quyền.
+The support path must have evidence intake criteria, agent permissions, and a decision trail. A customer accurately stating their name, birth date, public transactions, or creating urgent pressure is not by itself sufficient to bypass verification. If no accepted verification path exists, staff explain the status and route to the proper workflow rather than unilaterally unlocking more privileges.
 
-## 11. Ví dụ: Linh mất điện thoại chứa TOTP
+## 11. Example: Linh loses her phone containing TOTP
 
-Giả sử chính sách của sản phẩm cho phép thay TOTP bằng mật khẩu mới được xác minh cùng mã khôi phục đã cấp, có thời gian chờ cho một số bối cảnh medium.
+Suppose the product's policy allows replacing TOTP using a newly verified password together with a previously issued recovery code, with a waiting period for certain medium contexts.
 
-1. Linh mở yêu cầu `REPLACE_LOST_TOTP` từ máy mới. Hệ thống nhận diện bối cảnh lạ và tạo hồ sơ medium.
-2. Linh xác minh mật khẩu và mã khôi phục còn hiệu lực. Máy chủ tiêu thụ mã theo quy trình một lần và ghi kết quả bằng chứng vào đúng hồ sơ.
-3. Hệ thống thông báo tới các kênh đã thiết lập, ghi `eligibleAfter` và hiển thị bước tiếp theo. Hồ sơ không có quyền truy cập dữ liệu tài khoản thông thường.
-4. Sau thời gian chờ, Linh thực hiện xác nhận cuối mà chính sách yêu cầu. Hệ thống kiểm lại phiên bản kênh, authenticator và đánh giá rủi ro.
-5. Linh đăng ký TOTP mới trong ngữ cảnh đã được duyệt và chứng minh khả năng sử dụng TOTP đó. Việc thay authenticator được commit theo kế hoạch đã định.
-6. Hệ thống xử lý authenticator bị mất, phiên liên quan và bộ mã khôi phục theo chính sách, rồi gửi thông báo hoàn tất.
-7. Linh đăng nhập theo luồng bình thường với cấu hình mới. Ngữ cảnh khôi phục hết quyền.
+1. Linh opens a `REPLACE_LOST_TOTP` request from a new machine. The system recognizes the unfamiliar context and creates a medium case.
+2. Linh verifies her password and a valid recovery code. The server consumes the code per one-time-use rules and records the evidence result on the exact case.
+3. The system notifies established channels, records `eligibleAfter`, and displays the next step. The case does not have access to ordinary account data.
+4. After the waiting period, Linh performs the final confirmation required by policy. The system re-checks channel version, authenticator version, and risk assessment.
+5. Linh registers a new TOTP in the approved context and proves ability to use that TOTP. The authenticator replacement is committed per the defined plan.
+6. The system handles the lost authenticator, related sessions, and recovery code set per policy, then sends a completion notification.
+7. Linh logs in through the normal flow with the new configuration. The recovery context loses its privileges.
 
-Cần phân biệt mã khôi phục được tiêu thụ ở bước 2 với quyền thực hiện thay đổi ở bước 5. Việc hoàn tất một bằng chứng không nhất thiết hoàn tất hồ sơ. Nếu hồ sơ bị hủy sau khi dùng mã, giao diện cần hướng dẫn đường tiếp theo; hệ thống không tự làm mã đã dùng có hiệu lực trở lại.
+Distinguish between the recovery code consumed in step 2 and the grant to execute the change in step 5. Completing one piece of evidence does not necessarily complete the case. If the case is canceled after using the code, the UI must guide the next path; the system does not automatically make a used code valid again.
 
-Ba diễn biến làm luồng thay đổi:
+Three developments that alter the flow:
 
-| Diễn biến | Quyết định trong ví dụ | Lý do |
+| Development | Decision in example | Reason |
 | --- | --- | --- |
-| Linh chỉ nhận được email, thiếu tổ hợp bằng chứng bắt buộc | Chưa cho thay TOTP; hướng dẫn phương thức còn lại hoặc hỗ trợ | Quyền nhận email không đáp ứng chính sách thay MFA |
-| Xuất hiện báo cáo chiếm đoạt trong lúc chờ | Dừng đường tự phục vụ và chuyển quy trình xử lý | Bối cảnh của quyết định trước đã thay đổi |
-| Hai tab gửi hoàn tất cùng lúc | Chỉ một giao dịch được thay đổi credential | Quyền thực hiện thay đổi chỉ dùng một lần |
+| Linh only receives email, missing mandatory evidence combination | Do not allow replacing TOTP yet; guide remaining methods or support | Email access does not satisfy MFA replacement policy |
+| Compromise report appears during waiting period | Stop self-service path and route to handling workflow | Context of the previous decision has changed |
+| Two tabs submit completion simultaneously | Only one transaction modifies credentials | Change-execution grant is single-use |
 
-## 12. Quan sát để điều chỉnh chính sách
+## 12. Observe to tune policy
 
-Hệ thống có thể ghi các sự kiện như `RECOVERY_REQUESTED`, `EVIDENCE_ACCEPTED`, `WAITING_STARTED`, `FINAL_CHECK_REJECTED`, `RECOVERY_COMPLETED` và `RECOVERY_CANCELLED`.
+The system can log events such as `RECOVERY_REQUESTED`, `EVIDENCE_ACCEPTED`, `WAITING_STARTED`, `FINAL_CHECK_REJECTED`, `RECOVERY_COMPLETED`, and `RECOVERY_CANCELLED`.
 
-Một sự kiện phục vụ điều tra nên có mã hồ sơ, định danh tài khoản nội bộ, mục đích, trạng thái, mã lý do, phiên bản chính sách, thời gian và correlation ID. Giới hạn người được xem dữ liệu này; không ghi token, OTP, mã khôi phục, mật khẩu hoặc nội dung giấy tờ vào log thông thường.
+An event for investigation should include case ID, internal account identifier, purpose, state, reason codes, policy version, timestamp, and correlation ID. Restrict who can view this data; do not write tokens, OTPs, recovery codes, passwords, or document contents into general logs.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ hoàn tất và thời gian hoàn tất theo loại bằng chứng.
-- Tỷ lệ chuyển từ medium sang xem xét hoặc rủi ro cao.
-- Số báo cáo khôi phục trái phép sau khi đã hoàn tất.
-- Tỷ lệ bỏ cuộc tại thời gian chờ và thử thách cuối.
-- Tần suất dịch vụ rủi ro thiếu dữ liệu.
-- Mức tăng thông báo và số lượt hỗ trợ do giới hạn thử.
+- Completion rate and completion time by evidence type.
+- Transition rate from medium to review or high risk.
+- Count of unauthorized recovery reports after completion.
+- Drop-off rate at waiting period and final challenge.
+- Frequency of risk service missing data.
+- Notification spikes and support volume caused by attempt limits.
 
-Đánh giá đồng thời khả năng người thật lấy lại quyền truy cập và khả năng ngăn khôi phục trái phép. Tỷ lệ hoàn tất cao một mình không chứng minh chính sách an toàn; tỷ lệ từ chối cao một mình cũng không chứng minh hệ thống phân biệt tốt.
+Evaluate simultaneously the ability for real users to regain access and the ability to prevent unauthorized recovery. A high completion rate alone does not prove a policy is safe; a high rejection rate alone also does not prove the system discriminates well.
 
-Một nhánh medium được thiết kế rõ sẽ trả lời được bốn câu hỏi tại bước thay đổi credential: người yêu cầu đã đưa ra bằng chứng gì, bằng chứng đó cho phép thao tác nào, bối cảnh có còn hợp lệ không và quyền đó đã bị tiêu thụ an toàn chưa.
+A well-designed medium branch will answer four questions at the credential-change step: what evidence did the requester provide, what operation does that evidence permit, is the context still valid, and was that grant consumed safely.

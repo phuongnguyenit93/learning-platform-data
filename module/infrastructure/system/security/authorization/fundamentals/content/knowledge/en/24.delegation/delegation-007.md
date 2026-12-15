@@ -1,27 +1,27 @@
-# Revoking delegation: thu hồi quyền ủy quyền an toàn
+# Revoking Delegation: Safely Revoking Delegated Authority
 
-Lan được cấp quyền duyệt hóa đơn trong tenant A và ủy quyền tạm thời cho Minh duyệt hóa đơn thuộc dự án A1 khi Lan nghỉ phép. Sau đó, Lan thu hồi ủy quyền trước thời hạn. Nếu hệ thống chỉ đổi cờ `delegation.status` thành `REVOKED` nhưng API duyệt vẫn tin token cũ, worker vẫn dùng job đã xếp hàng hoặc cache vẫn giữ quyết định `PERMIT`, Minh có thể tiếp tục duyệt hóa đơn dù quyền ủy quyền đã bị thu hồi.
+Lan holds invoice-approval permissions in tenant A and temporarily delegates approving invoices in project A1 to Minh while Lan is on leave. Later, Lan revokes the delegation early. If the system only flips `delegation.status` to `REVOKED` while the approval API still trusts old tokens, workers still run queued jobs, or caches still retain `PERMIT` decisions, Minh could keep approving invoices despite the delegation having been revoked.
 
-**Revoking delegation** là việc **chấm dứt hoặc thu hẹp hiệu lực của một grant ủy quyền** theo đúng phạm vi, chủ thể, hành động, tài nguyên và thời điểm được chính sách xác định; đồng thời bảo đảm **mọi điểm thực thi phân quyền** không tiếp tục chấp nhận grant ấy trái với cam kết thu hồi. Đây không chỉ là thao tác CRUD trên một hàng dữ liệu: nó liên quan đến identity, tenant principal, policy, session/token, cache, workflow, các tác vụ bất đồng bộ và audit.
+**Revoking delegation** means **terminating or narrowing the validity of a delegation grant** for the exact scope, principals, actions, resources, and cutoff defined by policy, while ensuring **every enforcement point** stops honoring that grant in line with the revocation commitment. This is not merely a CRUD update on a table row: it involves identity, tenant principals, policy, sessions/tokens, caches, workflows, async tasks, and auditing.
 
-Bài thuộc chương **Delegation** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung vận dụng mô hình **subject – action – resource – context**, phân biệt xác thực và quyết định cấp quyền, kết hợp RBAC/ABAC, quyền cấp object/tenant, enforcement ở server, quản lý policy và kiểm thử BOLA/BFLA, cross-tenant, confused deputy và các lỗi thu hồi quyền.
+This lesson belongs to the **Delegation** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It applies the **subject – action – resource – context** model, distinguishing authentication from authorization decisions, combining RBAC/ABAC, object/tenant permissions, server-side enforcement, policy governance, and testing BOLA/BFLA, cross-tenant flaws, confused deputy, and revocation bugs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **delegator**, **delegatee**, **actor**, **effective principal**, **delegation grant**, **delegated action**, **scope**, **revocation** và **expiry**.
-- Giải thích **thu hồi ủy quyền khác** vô hiệu hóa tài khoản, thu hồi role trực tiếp, thu hồi token, đổi owner và hoàn tác giao dịch đã thực hiện.
-- Thiết kế chính sách **ai được thu hồi**, thu hồi toàn phần/một phần, giới hạn tenant/object/action, và hiệu lực với ủy quyền nhiều cấp.
-- Định nghĩa state machine, source of truth, thời điểm commit/hiệu lực và cam kết độ trễ thu hồi.
-- Thực thi kiểm tra grant hiện hành tại PEP/PDP, không tin claim `delegated=true` hay role của người ủy quyền được client tự khai.
-- Bảo vệ việc thu hồi qua SQL transaction, khóa/version, optimistic concurrency, idempotency và audit/outbox.
-- Xử lý access token, capability link, long-lived session, cached `PERMIT`, queue, export job và worker sau revocation.
-- Thiết kế kiểm thử để xác nhận **không còn side effect hoặc dữ liệu bị phát** sau mốc thu hồi theo contract.
+- Distinguish **delegator**, **delegatee**, **actor**, **effective principal**, **delegation grant**, **delegated action**, **scope**, **revocation**, and **expiry**.
+- Explain how **revoking delegation differs** from disabling an account, revoking a direct role, revoking a token, changing ownership, and reversing committed transactions.
+- Design policies for **who may revoke**, full vs. partial revocation, tenant/object/action bounds, and cascading effects across multi-level chains.
+- Define state machines, sources of truth, commit/effective cutoffs, and revocation latency commitments.
+- Enforce live grant validation at the PEP/PDP, never trusting client-declared `delegated=true` claims or delegator roles.
+- Protect revocation with SQL transactions, locks/versions, optimistic concurrency, idempotency, and audit/outbox.
+- Handle access tokens, capability links, long-lived sessions, cached `PERMIT`s, queues, export jobs, and workers post-revocation.
+- Design tests verifying **zero unauthorized side effects or data disclosure** past the revocation boundary per contract.
 
-## 2. Tình huống xuyên suốt
+## 2. Running Scenario
 
-Giả sử:
+Assume:
 
 ```text
 Tenant: tenant-A
@@ -45,28 +45,28 @@ Resource: invoice-A-42
   state: SUBMITTED
 ```
 
-Tại `t1`, Minh có thể được Permit `invoice:approve` qua D-101 nếu **mọi điều kiện** khác thỏa: issuer/actor hợp lệ, grant đúng tenant/action/scope, người ủy quyền có thể ủy quyền action đó, Minh được phép dùng ủy quyền, quy tắc SoD không bị vi phạm và hóa đơn ở trạng thái cho phép duyệt.
+At `t1`, Minh can receive Permit for `invoice:approve` via D-101 if **all** other conditions hold: valid issuer/actor, grant matches tenant/action/scope, delegator is allowed to delegate that action, Minh is eligible to use delegation, SoD rules are not violated, and the invoice is in an approvable state.
 
-Tại `t2`, Lan thu hồi D-101. Kể từ mốc hiệu lực đã công bố, request mới của Minh **không được dựa vào D-101 để Permit**. Tuy nhiên, Minh có thể còn **một permission độc lập khác**: ví dụ role `invoice_approver` trực tiếp tại A. Việc thu hồi D-101 **không đồng nghĩa cấm Minh duyệt mọi hóa đơn**; quyết định cuối phải tính các nguồn quyền còn hợp lệ.
+At `t2`, Lan revokes D-101. From the published effective cutoff onward, new requests from Minh **must not rely on D-101 to obtain Permit**. However, Minh may still hold **another independent permission**: for example, a direct `invoice_approver` role in A. Revoking D-101 **does not automatically ban Minh from approving all invoices**; the final decision must evaluate all remaining valid authority sources.
 
-## 3. Từ vựng và ranh giới tin cậy
+## 3. Vocabulary and Trust Boundaries
 
-| Thuật ngữ | Ý nghĩa | Lưu ý bảo mật |
+| Term | Meaning | Security Note |
 | --- | --- | --- |
-| **Delegator** | Principal cấp một phần thẩm quyền cho người khác | Không được ủy quyền vượt quyền grantable |
-| **Delegatee** | Principal nhận quyền theo grant | Không đồng nhất với actor nếu có impersonation/workload |
-| **Actor** | Danh tính thực sự gọi API/khởi phát thao tác | Lấy từ authentication đáng tin |
-| **Effective subject** | Chủ thể quyền đang được đánh giá sau delegation | Có thể bao gồm actor và chuỗi ủy quyền |
-| **Delegation grant** | Bản ghi cấp quyền có phạm vi, thời hạn, điều kiện | Có ID/version/trạng thái từ source of truth |
-| **Action** | Thao tác nghiệp vụ cần làm | `invoice:approve`, `document:export` |
-| **Scope** | Tenant, project, object, resource type hoặc thuộc tính được phép | Phải là phạm vi con hợp lệ |
-| **Constraint** | Giới hạn bổ sung | Amount, MFA, SoD, classification, risk |
-| **Revoker** | Actor yêu cầu thu hồi | Có thể là delegator/admin/security operator |
-| **Revocation** | Thay đổi khiến grant không còn được áp dụng | Cần enforcement sau commit và invalidation |
-| **Delegation chain** | D1 → D2 → D3 (ủy quyền lại) | Cần xử lý hậu duệ và nguyên tắc không tăng quyền |
-| **Authorization decision** | Kết quả PDP cho subject/action/resource/context | Grant còn ACTIVE không tự là `PERMIT` |
+| **Delegator** | Principal delegating a slice of authority to another | Cannot delegate beyond grantable authority |
+| **Delegatee** | Principal receiving authority under the grant | Distinct from actor if impersonation/workload is involved |
+| **Actor** | Identity actually calling the API / initiating operation | Derived from trusted authentication |
+| **Effective subject** | Subject evaluated after delegation | May encompass actor and delegation chain |
+| **Delegation grant** | Grant record with scope, duration, conditions | Has ID/version/status from source of truth |
+| **Action** | Business operation to perform | `invoice:approve`, `document:export` |
+| **Scope** | Permitted tenant, project, object, resource type, or attributes | Must be a valid sub-scope |
+| **Constraint** | Additional restrictions | Amount, MFA, SoD, classification, risk |
+| **Revoker** | Actor requesting revocation | May be delegator/admin/security operator |
+| **Revocation** | Change rendering the grant unusable | Needs post-commit enforcement and invalidation |
+| **Delegation chain** | D1 → D2 → D3 (re-delegation) | Requires descendant handling and no-amplification |
+| **Authorization decision** | PDP output for subject/action/resource/context | An ACTIVE grant does not automatically mean `PERMIT` |
 
-### Cấu trúc quyền minh họa
+### Illustrative Authority Structure
 
 ```text
 Authenticated actor: Minh
@@ -76,49 +76,49 @@ Requested object: invoice-A-42
 Delegation evidence: D-101 (Lan → Minh)
 Context: MFA, risk, policy version, current time
 
-Final Permit cần:
-  actor/session hợp lệ;
-  D-101 tồn tại và có hiệu lực;
-  issuer/delegator grant còn được phép theo contract;
-  tenant, action, object, amount trong scope D-101;
-  SoD, classification, workflow, explicit deny, obligations thỏa.
+Final Permit requires:
+  valid actor/session;
+  D-101 exists and is effective;
+  issuer/delegator still authorized per contract;
+  tenant, action, object, amount within D-101 scope;
+  SoD, classification, workflow, explicit deny, obligations satisfied.
 ```
 
-**Authentication** trả lời “ai đang gọi?”. **Delegation** giải thích “tại sao actor có thể thực hiện một action thay mặt/nhờ quyền của bên khác?”. **Authorization** đánh giá quyền **trên đúng object** tại thời điểm thực thi. Không gộp ba câu hỏi thành `if (delegated) allow`.
+**Authentication** answers "who is calling?" **Delegation** explains "why can the actor perform an action on behalf of / using authority from another party?" **Authorization** evaluates permission **on the exact object** at execution time. Never collapse all three questions into `if (delegated) allow`.
 
-## 4. Thu hồi ủy quyền không phải những thao tác sau
+## 4. What Revoking Delegation Is Not
 
-| Thao tác | Tác động thực tế | Khác revoking delegation thế nào? |
+| Operation | Actual Effect | How It Differs from Revoking Delegation |
 | --- | --- | --- |
-| Thu hồi delegation D-101 | D-101 không còn là đường cấp quyền hợp lệ | Quyền trực tiếp/qua grant khác có thể còn |
-| Hết hạn tự nhiên | Grant hết `validUntil` | Không nhất thiết có yêu cầu thu hồi thủ công |
-| Thu hồi role của Lan | Thay entitlement của delegator | Tác động delegation tùy policy revalidation |
-| Thu hồi role trực tiếp của Minh | Giảm quyền do role của Minh | Không mặc nhiên làm D-101 hết hiệu lực nếu grant là quyền riêng |
-| Vô hiệu hóa account Minh | Không còn actor/session hợp lệ | Có thể khóa rộng hơn D-101 |
-| Thu hồi OAuth access token | Credential/token cụ thể bị từ chối theo cơ chế hỗ trợ | Grant record có thể vẫn còn và token mới có thể được cấp |
-| Xóa cache `PERMIT` | Buộc đánh giá lại quyết định | Không thay source of truth nếu grant còn |
-| Đổi owner hóa đơn/tài liệu | Thay quan hệ resource | Không tự hủy mọi delegation trừ khi policy quy định |
-| Hoàn tác approval đã commit | Một workflow nghiệp vụ bù trừ | **Không thể chỉ nhờ revocation mà xóa lịch sử** |
+| Revoke delegation D-101 | D-101 ceases to be a valid authorization path | Direct permissions or other grants may remain |
+| Natural expiration | Grant passes `validUntil` | Requires no manual revocation request |
+| Revoke Lan's role | Changes delegator's entitlements | Effect on delegation depends on revalidation policy |
+| Revoke Minh's direct role | Reduces Minh's role-based rights | Does not automatically invalidate D-101 if grant is separate authority |
+| Disable Minh's account | No valid actor/session remains | Blocks more broadly than D-101 alone |
+| Revoke OAuth access token | Specific credential/token rejected per supported mechanism | Grant record may persist and a new token could be issued |
+| Purge `PERMIT` cache | Forces decision re-evaluation | Does not alter source of truth if grant remains active |
+| Change invoice/document owner | Changes resource relationship | Does not auto-cancel every delegation unless policy states |
+| Reverse committed approval | A compensating business workflow | **History cannot be erased solely via revocation** |
 
-**Nguyên tắc:** thao tác quản trị phải xác định **đối tượng bị thu hồi** (grant ID, scope, principal, action, lineage) và những quyền hiệu lực thực sự bị ảnh hưởng. Không dùng câu “user đã mất quyền” nếu user còn một đường `Allow` độc lập.
+**Principle:** administrative operations must specify **the target being revoked** (grant ID, scope, principal, action, lineage) and which effective permissions are actually impacted. Never claim "the user lost all access" if the user still has an independent `Allow` path.
 
-## 5. Ai được phép thu hồi?
+## 5. Who Is Allowed to Revoke?
 
-Định nghĩa action riêng, ví dụ `delegation:revoke` hoặc `permission:revoke_delegation`. Không cho rằng ai có quyền đọc grant cũng có quyền hủy grant.
+Define a separate action, such as `delegation:revoke` or `permission:revoke_delegation`. Never assume anyone allowed to read a grant is allowed to cancel it.
 
-| Chủ thể | Có thể được phép thu hồi? | Điều kiện gợi ý |
+| Principal | May Be Allowed to Revoke? | Suggested Conditions |
 | --- | --- | --- |
-| **Delegator** | Thường có | Grant do mình cấp, đúng tenant, còn thuộc grantable scope |
-| **Delegatee** | Có thể có quyền từ chối/từ bỏ grant | `delegation:decline`/`relinquish` có contract riêng |
-| **Tenant admin có giới hạn** | Có nếu được giao | Đúng tenant/project, quyền revoke được định nghĩa |
-| **Security operator** | Có thể có quyền emergency revoke | Approval/step-up, audit, scope |
-| **Owner của resource** | Không mặc định | Chỉ khi policy cho phép quản lý sharing/grants |
-| **Service principal** | Cho lifecycle job cụ thể | Workload identity và phạm vi đúng |
-| **User không liên quan** | Không | Tránh đoán ID để tắt quyền người khác |
+| **Delegator** | Usually yes | Grant issued by themselves, exact tenant, within grantable scope |
+| **Delegatee** | May be allowed to decline/relinquish grant | `delegation:decline`/`relinquish` has its own contract |
+| **Scoped tenant admin** | Yes if granted | Exact tenant/project, defined revoke permission |
+| **Security operator** | May hold emergency revoke right | Approval/step-up, audit, scope |
+| **Resource owner** | Not by default | Only if policy permits managing sharing/grants |
+| **Service principal** | For specific lifecycle jobs | Valid workload identity and scope |
+| **Unrelated user** | No | Prevent guessing IDs to shut off others' access |
 
-**Thu hồi cũng là một thao tác nhạy cảm:** gây gián đoạn công việc, có thể tạo hành vi từ chối dịch vụ hoặc che giấu hoạt động. PEP phải bảo vệ action revoke theo tenant, grant, actor và policy.
+**Revocation is itself a sensitive operation:** it disrupts workflows and could cause denial of service or hide activity. The PEP must protect the revoke action by tenant, grant, actor, and policy.
 
-### Không tin `revokedBy` trong body
+### Never Trust `revokedBy` in the Request Body
 
 ```http
 POST /api/tenants/tenant-A/delegations/D-101/revoke
@@ -128,50 +128,50 @@ Content-Type: application/json
 {"revokedBy":"tenant_admin","reason":"Business need"}
 ```
 
-`revokedBy` không chứng minh caller là tenant admin. Server dùng actor từ credential đã xác minh, load delegation bằng tenant + ID, kiểm `delegation:revoke` rồi mới ghi event. `reason` có thể là metadata do user nhập nhưng cần validate/limit và không được nâng quyền.
+`revokedBy` does not prove the caller is a tenant admin. The server uses the actor from the verified credential, loads the delegation by tenant + ID, checks `delegation:revoke`, and only then records the event. `reason` may be user-supplied metadata, yet must be validated/bounded and must never elevate privileges.
 
-## 6. Thu hồi toàn bộ và thu hồi một phần
+## 6. Full Revocation vs. Partial Revocation
 
-### Full revocation
+### Full Revocation
 
-Thu hồi tất cả quyền thuộc một grant:
+Revoking all authority belonging to a grant:
 
 ```text
 D-101: invoice:approve, project-A1, maxAmount=50M
 -> status=REVOKED
--> không hành động nào được Permit dựa trên D-101.
+-> no action can receive Permit based on D-101.
 ```
 
-### Partial revocation hoặc scope narrowing
+### Partial Revocation or Scope Narrowing
 
-Nghiệp vụ có thể muốn thu hẹp D-101:
+The business may wish to narrow D-101:
 
 ```text
-Trước:
+Before:
   action=[invoice:read, invoice:approve]
   project=A1
   maxAmount=50M
 
-Sau:
+After:
   action=[invoice:read]
   project=A1
   maxAmount=10M
 ```
 
-Không nên hiểu “thu hồi một phần” là sửa grant có điều kiện rộng rồi hy vọng cache tự hiểu. Cần mô hình rõ:
+Never treat "partial revocation" as editing a broad grant in place and hoping caches figure it out. Model it cleanly:
 
-1. **Versioned update:** tăng `grant.version` và ghi trạng thái/scope mới, invalidate decision cũ.
-2. **Revoke and replace:** thu hồi grant cũ; phát grant mới với ID/version khác, scope hẹp hơn, sau khi được cấp phép.
+1. **Versioned update:** increment `grant.version`, persist the narrower state/scope, and invalidate stale decisions.
+2. **Revoke and replace:** revoke the old grant; issue a new grant with a distinct ID/version and narrower scope once authorized.
 
-Cách thứ hai dễ tách bằng chứng và ngăn token cũ trỏ grant cũ được chấp nhận, nhưng đòi giải quyết liên kết chain, audit và idempotency. Dù cách nào, **không để một phiên bản cũ cho quyền rộng hơn tiếp tục được sử dụng** sau mốc hiệu lực.
+The second option cleanly separates evidence and blocks old tokens pointing to the old grant, though it requires handling chain links, audits, and idempotency. Either way, **never let an older version granting broader permissions continue to be used** after the effective cutoff.
 
-### Scope narrowing không được tăng quyền
+### Scope Narrowing Must Never Expand Authority
 
-Một request “sửa ủy quyền” không được lén đổi `project=A1` thành `project=A1,A2` hoặc `maxAmount=10M` thành `100M`. Đó là **mở rộng quyền**, cần action/policy cấp quyền riêng, không được đi qua API revoke đơn giản.
+A "modify delegation" request must never sneak in changing `project=A1` to `project=A1,A2` or `maxAmount=10M` to `100M`. That is **privilege expansion**, requiring dedicated issuance actions/policies rather than passing through a simple revoke API.
 
-## 7. Vòng đời delegation và state machine
+## 7. Delegation Lifecycle and State Machine
 
-Một grant có thể dùng trạng thái:
+A grant may use states:
 
 ```mermaid
 flowchart LR
@@ -185,17 +185,17 @@ flowchart LR
   S --> R
 ```
 
-Đây là **state machine minh họa**, không phải chuẩn bắt buộc. `EXPIRED` có thể là **trạng thái dẫn xuất từ thời gian** thay vì được cập nhật bằng job; `SUSPENDED` có thể chỉ dùng khi nghiệp vụ cho phép tạm khóa và khôi phục.
+This is an **illustrative state machine**, not a mandatory standard. `EXPIRED` can be **a derived state from time** rather than updated by a background job; `SUSPENDED` may be used only when the business supports temporary suspension and resumption.
 
-### Quy tắc quan trọng
+### Crucial Rules
 
-- `ACTIVE` chỉ là **một điều kiện**; còn phải kiểm `validFrom <= now < validUntil`, membership, tenant, action/scope và policy.
-- `REVOKED` là trạng thái chấm dứt theo contract; **không khôi phục cùng ID/version** chỉ bằng `REVOKED → ACTIVE` nếu làm hồi sinh token/grant cũ. Cấp lại thường nên tạo grant mới.
-- `PENDING_ACCEPTANCE` không mặc nhiên cấp quyền cho delegatee.
-- Một grant đã hết hạn không được “làm mới” lặng lẽ bởi token đã phát nếu không có reauthorization đúng.
-- Một request revoke bị lặp có thể trả kết quả idempotent, nhưng phải **kiểm authorization** của caller và bảo vệ metadata trước khi trả.
+- `ACTIVE` is only **one condition**; still verify `validFrom <= now < validUntil`, memberships, tenant, action/scope, and policy.
+- `REVOKED` is a terminal state per contract; **never reactivate the same ID/version** merely via `REVOKED → ACTIVE` if that could revive stale tokens/grants. Re-granting should normally issue a new grant.
+- `PENDING_ACCEPTANCE` does not implicitly authorize the delegatee.
+- An expired grant must not be silently "refreshed" by an already-issued token without proper reauthorization.
+- Repeated revoke requests may return an idempotent outcome, yet must still **verify caller authorization** and protect metadata before responding.
 
-### Kiểm trạng thái theo thời gian
+### Time-Aware State Evaluation
 
 ```text
 EligibleDelegation(grant, now) =
@@ -207,48 +207,48 @@ EligibleDelegation(grant, now) =
   AND required chain/policy conditions hold
 ```
 
-Clock dùng để đánh giá phải từ nguồn tin cậy, không lấy `now` do client tự đặt. Khi nhiều service chạy ở các region khác nhau, cần xem xét clock skew và semantics của `effectiveAt`.
+Evaluation clocks must come from a trusted source, never from a client-supplied `now`. When multiple services run across regions, account for clock skew and `effectiveAt` semantics.
 
-## 8. “Thu hồi có hiệu lực” nghĩa là gì?
+## 8. What Does "Revocation Has Taken Effect" Mean?
 
-Đặt mốc:
+Consider the timeline:
 
 ```text
-t0: D-101 ACTIVE, Minh có thể dùng grant.
-t1: Lan gửi yêu cầu revoke.
-t2: Database commit trạng thái REVOKED.
-t3: Event invalidation đến cache/worker.
-t4: Các PDP replica/edge đã nhận version mới.
+t0: D-101 ACTIVE, Minh can use the grant.
+t1: Lan sends revoke request.
+t2: Database commits REVOKED state.
+t3: Invalidation event reaches caches/workers.
+t4: PDP replicas/edge nodes receive the new version.
 ```
 
-Nếu hệ thống tuyên bố “revocation có hiệu lực ngay”, phải định nghĩa **ngay từ mốc nào**, trên **những đường thực thi nào** và **giới hạn consistency nào**. Việc API trả HTTP `200` ở t2 **không bảo đảm** mọi PDP replica, CDN hoặc JWT tự chứa đã dừng chấp nhận grant ở t2.
+If a system claims "revocation takes effect immediately," it must define **from which milestone**, across **which execution paths**, and under **which consistency bounds**. Returning HTTP `200` at t2 **does not guarantee** that all PDP replicas, CDNs, or self-contained JWTs have stopped honoring the grant at t2.
 
-### Hai mức cam kết thường gặp
+### Two Common Commitment Levels
 
-| Mô hình | Hợp đồng minh họa | Điều cần bảo đảm |
+| Model | Illustrative Contract | What Must Be Guaranteed |
 | --- | --- | --- |
-| **Strong/strict revocation** | Không có quyết định mới dựa trên grant sau mốc commit được chọn | Online check tới nguồn có consistency đủ mạnh/version fence; kiểm ở use time |
-| **Bounded revocation delay** | Các đường thực thi không chấp nhận grant chậm nhất sau một giới hạn đã công bố | TTL, propagation monitoring, fail closed nếu không đáp ứng freshness |
+| **Strong/strict revocation** | No new decisions rely on the grant after the chosen commit point | Online check against a sufficiently consistent source / version fence; check at use time |
+| **Bounded revocation delay** | Execution paths stop honoring the grant no later than a published bound | TTL, propagation monitoring, fail closed if freshness unmet |
 
-Với giao dịch nhạy cảm (duyệt tiền, publish policy, cấp role), có thể yêu cầu kiểm grant **gần thời điểm commit** và không dùng cached Allow stale. Với chức năng ít nhạy cảm, TTL ngắn và độ trễ được đo có thể là lựa chọn nghiệp vụ; **không được mô tả mô hình eventually consistent như thu hồi tức thời**.
+For sensitive transactions (approving funds, publishing policies, granting roles), require checking the grant **near commit time** without stale cached Allows. For lower-sensitivity operations, short TTLs with measured latency may be a business choice; **never describe an eventually consistent model as instant revocation**.
 
-### In-flight request
+### In-Flight Requests
 
-Một request có thể đã được Permit **trước** mốc thu hồi nhưng commit **sau**:
+A request may receive Permit **before** revocation yet commit **after**:
 
 ```text
 t1: Minh Check(D-101) -> PERMIT.
-t2: Lan revoke D-101 thành công.
-t3: Minh commit invoice approval dựa trên PERMIT t1.
+t2: Lan revokes D-101 successfully.
+t3: Minh commits invoice approval based on t1 PERMIT.
 ```
 
-Nếu contract yêu cầu “không approval sau revoke commit”, phải đồng bộ mốc sử dụng quyền với mốc revoke bằng **khóa, revision, revalidation hoặc transactional fencing**. Chỉ kiểm ở đầu request sẽ không thỏa.
+If the contract requires "no approvals after revoke commit," synchronize authority usage with revocation using **locks, revisions, revalidation, or transactional fencing**. Checking only at the start of the request will not satisfy this.
 
-Nếu policy cho phép request đã được xác thực **trước mốc hiệu lực** hoàn tất, ngoại lệ này phải được nói rõ và áp theo giới hạn, không ngầm hiểu mọi job đã queue đều được tiếp tục.
+If policy permits requests authenticated **before the effective cutoff** to complete, document that exception explicitly with bounds rather than implicitly letting all queued jobs continue.
 
-## 9. Tenant và đối tượng chịu ảnh hưởng
+## 9. Affected Tenants and Objects
 
-Một delegation ở tenant A không được kiểm bằng permission/revocation quyền của tenant B:
+A delegation in tenant A must never be checked against permissions/revocation authority from tenant B:
 
 ```text
 Delegator: tp-A-17 (Lan)
@@ -257,22 +257,22 @@ Grant: D-101 in tenant-A
 Resource: invoice-A-42
 ```
 
-Khi revoke, server:
+When revoking, the server:
 
-1. Xác thực actor.
-2. Resolve **tenant principal của revoker** trong tenant được yêu cầu.
-3. Tải grant theo **`(tenant_id, delegation_id)`**, không chỉ theo ID.
-4. Xác định delegator/delegatee và scope thuộc tenant nào.
-5. Kiểm `delegation:revoke` trên đúng grant, không chỉ role chung.
-6. Ghi trạng thái và audit trong đúng tenant; không xóa grant trùng ID ở tenant khác.
+1. Authenticates the actor.
+2. Resolves the **revoker's tenant principal** in the requested tenant.
+3. Loads the grant by **`(tenant_id, delegation_id)`**, not ID alone.
+4. Identifies delegator/delegatee and which tenant the scope belongs to.
+5. Verifies `delegation:revoke` on that exact grant, not merely a general role.
+6. Writes state and audit in the exact tenant; never touches a colliding grant ID in another tenant.
 
-### Cross-tenant delegation
+### Cross-Tenant Delegation
 
-Nếu sản phẩm có ủy quyền cho khách mời bên ngoài, phải có mô hình **external principal, tenant sở hữu resource và grant cụ thể**. Không bỏ tenant check để “cho tất cả người ngoài được revoke”. Quyền của guest/đơn vị nhận và người sở hữu tài nguyên cần được quản lý độc lập; audit phải thể hiện actor, tenant nguồn, tenant/resource đích và phạm vi đã duyệt.
+If a product supports delegating to external guests, it needs an explicit model for **external principals, resource-owning tenant, and concrete grant**. Never drop tenant checks to "let any outsider revoke." Guest/recipient-org authority and resource-owner authority must be managed independently; audits must capture actor, source tenant, target tenant/resource, and approved scope.
 
-## 10. Ủy quyền nhiều cấp: thu hồi grant cha
+## 10. Multi-Level Delegation: Revoking a Parent Grant
 
-Giả sử policy cho phép tái ủy quyền:
+Suppose policy permits re-delegation:
 
 ```text
 Lan ->(D-101, approve project A1)-> Minh
@@ -280,133 +280,133 @@ Minh ->(D-202, subset invoices amount <= 10M)-> Hoa
 Hoa ->(D-303, subset invoice-A-42)-> An
 ```
 
-Khi Lan revoke D-101, Hoa và An **không thể tiếp tục sử dụng quyền chỉ có nguồn gốc từ D-101**, dù D-202 và D-303 vẫn đang ghi `ACTIVE`. Hai mô hình thường dùng:
+When Lan revokes D-101, Hoa and An **cannot continue using permissions derived solely from D-101**, even though D-202 and D-303 still read `ACTIVE`. Two common models:
 
-- **Derived validity:** một grant con chỉ hợp lệ khi **mọi ancestor grant** còn hợp lệ, đúng scope và thời hạn. Revoke cha làm mất hiệu lực quyền qua con ngay khi đánh giá với graph mới.
-- **Cascading revoke:** cập nhật trạng thái những grant con bị ảnh hưởng thành `REVOKED`/`INVALIDATED`, kèm event/audit; vẫn nên có kiểm tra ancestor để bảo vệ trước propagation lag.
+- **Derived validity:** a child grant is valid only while **every ancestor grant** remains valid, within scope and duration. Revoking a parent immediately invalidates child paths when evaluated against the current graph.
+- **Cascading revoke:** updates affected child grants to `REVOKED`/`INVALIDATED` with events/audits; still check ancestors to guard against propagation lag.
 
-**Không nên chỉ gửi event “revoke descendants” rồi cho grant con tiếp tục Allow tới khi background worker xử lý** nếu contract cần thu hồi tức thời.
+**Never emit a "revoke descendants" event and let child grants keep Allowing until a background worker runs** if the contract demands immediate revocation.
 
-### Nguyên tắc không tăng quyền
+### No-Amplification Principle
 
 ```text
 Actions(child) ⊆ Actions(parent)
 Objects(child) ⊆ Objects(parent)
 AmountLimit(child) <= AmountLimit(parent)
 ValidUntil(child) <= ValidUntil(parent)
-Tenant(child) == Tenant(parent) (trừ external model được duyệt)
+Tenant(child) == Tenant(parent) (except approved external model)
 ```
 
-Một grant con có thể có additional restrictions; các ví dụ trên thể hiện trực giác **subsetting**, nhưng khi scope là policy predicate/ABAC tổng quát cần phép suy hàm ý đúng, không chỉ so chuỗi ID.
+A child grant can add further restrictions; the expressions above show **subsetting** intuition, while general ABAC predicate scopes require proper logical implication checks rather than string ID comparisons.
 
-### Không nhầm các đường quyền độc lập
+### Do Not Confuse Independent Authority Paths
 
-Hoa có thể được cấp D-202 **qua Lan → Minh**, đồng thời có role `invoice_approver` trực tiếp. Revoke D-101 phải làm đường D-202 không hợp lệ, **không tự thu hồi role trực tiếp** của Hoa. Khi PDP đánh giá, phải phân biệt provenance của mỗi Allow; nếu business muốn **chặn toàn bộ quyền của Hoa** thì đó là action hạn chế riêng, không thể chỉ dựa vào hủy một delegation lineage.
+Hoa may hold D-202 **via Lan → Minh** while also holding a direct `invoice_approver` role. Revoking D-101 must invalidate the D-202 path, **without automatically revoking Hoa's direct role**. When the PDP evaluates, distinguish the provenance of each Allow; if the business wants to **block all of Hoa's permissions**, that is a separate restriction action rather than relying on canceling one delegation lineage.
 
-## 11. Thu hồi riêng một cạnh trong chuỗi
+## 11. Revoking a Single Edge in a Chain
 
-Nếu Minh revoke D-202:
+If Minh revokes D-202:
 
 ```text
-Lan --D-101--> Minh       (vẫn hiệu lực)
-Minh --D-202--> Hoa       (bị thu hồi)
-Hoa --D-303--> An         (mất hiệu lực vì ancestor bị thu hồi)
+Lan --D-101--> Minh       (remains valid)
+Minh --D-202--> Hoa       (revoked)
+Hoa --D-303--> An         (invalidated because ancestor revoked)
 ```
 
-Lan vẫn có thẩm quyền gốc và Minh vẫn có thể sử dụng D-101. Việc hủy D-202 không phải thao tác hủy D-101, trừ khi chính sách quy định sự kiện rộng hơn.
+Lan retains source authority and Minh can still use D-101. Canceling D-202 does not cancel D-101 unless policy specifies a broader trigger.
 
-### Ai có quyền revoke cấp dưới?
+### Who May Revoke Downstream Grants?
 
-Trong một chain, người cấp trực tiếp D-202 có thể được phép revoke D-202. Delegator gốc Lan hoặc tenant security admin có thể có quyền revoke **toàn bộ hậu duệ** theo policy. Nhưng actor bất kỳ ở chain không mặc nhiên có quyền revoke **tổ tiên** hoặc grants khác. Mỗi action phải dựa trên grant ID, actor, tenant và quan hệ grantable/revocable.
+In a chain, the direct issuer of D-202 may be allowed to revoke D-202. Root delegator Lan or a tenant security admin may hold authority to revoke **all descendants** per policy. However, an arbitrary actor in the chain does not automatically hold authority to revoke **ancestors** or sibling grants. Every action must check grant ID, actor, tenant, and grantable/revocable relations.
 
-### Cấm vòng lặp trong chain
+### Forbidding Cycles in Chains
 
-Một chain `A→B→A` hoặc vòng trỏ parent có thể gây recursion không kết thúc, giải thích sai provenance và tự tạo grant. Cần:
+A cycle `A→B→A` or cyclic parent pointer can cause unbounded recursion, corrupt provenance, and forge grants. Require:
 
-- Validate parent tồn tại, cùng tenant/compatible scope.
-- Giới hạn depth và kiểm chu trình khi tạo grant.
-- Duyệt với visited-set/depth budget; khi không thể chứng minh ancestor hợp lệ, **không Permit**.
-- Không chấp nhận parent reference do client tự điền mà chưa xác minh.
+- Validating parent exists, same tenant/compatible scope.
+- Depth bounds and cycle checks at grant creation.
+- Traversing with a visited set / depth budget; whenever valid ancestors cannot be proven, **never Permit**.
+- Never accepting client-supplied parent references without verification.
 
-## 12. Khi delegator mất quyền gốc
+## 12. When the Delegator Loses Source Authority
 
-Lan ủy quyền `invoice:approve` cho Minh khi Lan có role approver. Sau đó admin thu hồi role của Lan. Điều gì xảy ra với D-101?
+Lan delegates `invoice:approve` to Minh while Lan holds the approver role. Later an admin revokes Lan's role. What happens to D-101?
 
-**Không có câu trả lời mặc định cho mọi hệ thống**: cần quy định rõ tính chất delegation:
+**There is no universal default across all systems**: explicitly define the nature of delegation:
 
-| Chính sách | Hành vi khi Lan mất quyền gốc | Lưu ý |
+| Policy | Behavior When Lan Loses Source Authority | Notes |
 | --- | --- | --- |
-| **Continuous authority** | D-101 không còn được dùng khi Lan không còn quyền grantable | Cần recheck delegator entitlement hoặc dependency version |
-| **Grant remains until expiry/revoke** | D-101 có thể còn hiệu lực theo quy định đã duyệt | Chỉ phù hợp nếu grant là authority được tách hợp pháp và có guard rõ |
-| **Authority with independent approval** | D-101 được security/admin phê duyệt riêng | Tính hợp lệ phụ thuộc approval/source of authority, không chỉ role Lan |
+| **Continuous authority** | D-101 becomes unusable once Lan lacks grantable authority | Requires rechecking delegator entitlement or dependency version |
+| **Grant remains until expiry/revoke** | D-101 may remain effective per approved rules | Appropriate only when grants are legally separated authority with explicit guards |
+| **Authority with independent approval** | D-101 was separately approved by security/admin | Validity depends on approval/authority source, not solely Lan's role |
 
-Với mô hình “được ủy quyền không vượt quyền hiện có của delegator”, **continuous authority** thường là lựa chọn bảo thủ; role revoke phải ảnh hưởng chain theo freshness SLA. Nếu lựa chọn khác, cần chứng minh business semantics và không cho grant trở thành đường duy trì quyền bị thu hồi ngoài ý định.
+Under the "delegated authority cannot outlive delegator's current authority" model, **continuous authority** is the conservative choice; role revocation must affect chains within the freshness SLA. If choosing another model, prove business semantics and ensure grants cannot become unintended backdoors retaining revoked privileges.
 
-### Delegator hoặc delegatee bị vô hiệu hóa
+### Disabled Delegator or Delegatee
 
-- Delegatee suspended/revoked: actor không được dùng delegation dù grant còn `ACTIVE`.
-- Delegator suspended/revoked: hiệu lực grant phụ thuộc **chính sách continuous authority/approval**.
-- Tenant bị suspended: action thông thường phải bị chặn theo tenant policy, không dựa vào grant để vượt.
-- Resource đổi tenant, project, owner, state: grant phải được **kiểm lại scope** trên dữ liệu nguồn đáng tin.
+- Delegatee suspended/revoked: actor cannot use delegations even if grants read `ACTIVE`.
+- Delegator suspended/revoked: grant validity depends on **continuous authority / approval policy**.
+- Tenant suspended: normal actions must be blocked by tenant policy; grants never bypass it.
+- Resource changes tenant, project, owner, state: grant must be **re-checked for scope** against trusted source data.
 
-## 13. Revoke không hoàn tác những hành động đã hoàn tất
+## 13. Revoke Does Not Undo Completed Actions
 
-Nếu Minh đã duyệt invoice-A-42 hợp lệ tại `t1`, rồi Lan revoke D-101 tại `t2`:
+If Minh validly approved invoice-A-42 at `t1`, and Lan revokes D-101 at `t2`:
 
 ```text
-t1: APPROVED invoice-A-42 (decision hợp lệ khi thực thi)
+t1: APPROVED invoice-A-42 (decision valid at execution)
 t2: D-101 REVOKED
 ```
 
-**Thu hồi ủy quyền không xóa approval đã commit tại t1**. Nếu nghiệp vụ cần thu hồi approval, hoàn tác giao dịch hoặc đối soát, đó là **action/workflow riêng** (ví dụ `invoice:reopen`, `payment:cancel`, compensation) có quyền, điều kiện state và audit riêng.
+**Revoking a delegation does not erase an approval committed at t1**. If the business needs to retract an approval, reverse a transaction, or reconcile, that is a **separate action/workflow** (e.g., `invoice:reopen`, `payment:cancel`, compensation) with its own permissions, state checks, and audits.
 
-Ngược lại, nếu approval commit **sau** mốc cấm theo contract vì cached Permit stale, đó có thể là vi phạm và cần incident response; không nên hợp thức hóa bằng cách ghi “delegation lúc request bắt đầu vẫn active” nếu contract yêu cầu kiểm ở thời điểm commit.
+Conversely, if the approval committed **after** the contract's revocation cutoff due to a stale cached Permit, that is a violation requiring incident response; never rationalize it by saying "delegation was active when the request started" if the contract requires commit-time checking.
 
-## 14. Các luồng cần kiểm lại quyền sau revoke
+## 14. Flows Needing Revalidation After Revocation
 
-| Luồng | Vì sao dễ bỏ sót? | Điều kiện bảo vệ |
+| Flow | Why Easily Missed? | Protective Control |
 | --- | --- | --- |
-| **REST/GraphQL/gRPC** | Handler đã map action nhưng cache grant stale | Check grant tại PEP/PDP với freshness phù hợp |
-| **WebSocket** | Quyền chỉ được kiểm lúc mở kết nối | Re-evaluate command sau revoke |
-| **Long-running HTTP request** | Permit xảy ra trước revoke, commit sau | Recheck/version fence theo contract |
-| **Queue/worker** | Job nằm chờ với initiator/grant cũ | Check lại tại execution |
-| **Scheduled export** | File chứa dữ liệu vượt quyền sau revoke | Recheck object/field scope và quyền tải artifact |
-| **Signed URLs** | URL đã cấp có thể dùng tới TTL | Proxy/short TTL/invalidation phù hợp |
-| **Search/RAG** | Index/cached authorized IDs chưa cập nhật | Không đưa chunk ngoài quyền vào prompt/response |
-| **Analytics/reporting** | Aggregate/count có thể tiết lộ dữ liệu | Tính trên authorized set hiện hành |
-| **Shared cache/CDN** | Response được lưu cho cả tenant | Principal/tenant/grant-version key, no public cache |
-| **Privileged service** | Worker dùng credential hệ thống thay user | Xác thực executor và recheck initiator delegation |
+| **REST/GraphQL/gRPC** | Handler mapped action yet cached grant is stale | Check grant at PEP/PDP with appropriate freshness |
+| **WebSocket** | Permission checked only at connection open | Re-evaluate commands after revocation |
+| **Long-running HTTP request** | Permit occurred before revoke, commit after | Recheck/version fence per contract |
+| **Queue/worker** | Job sits waiting with old initiator/grant | Re-check at execution time |
+| **Scheduled export** | File contains out-of-scope data post-revoke | Recheck object/field scope and artifact download rights |
+| **Signed URLs** | Already-issued URL works until TTL | Proxy/short TTL/appropriate invalidation |
+| **Search/RAG** | Index/cached authorized IDs unupdated | Keep out-of-scope chunks out of prompts/responses |
+| **Analytics/reporting** | Aggregates/counts may leak data | Compute over currently authorized set |
+| **Shared cache/CDN** | Response cached tenant-wide | Principal/tenant/grant-version key, no public cache |
+| **Privileged service** | Worker uses system credential for user | Authenticate executor and recheck initiator delegation |
 
-**Tìm mọi điểm sử dụng quyền**, không chỉ endpoint `POST /delegations/:id/revoke`. Một lần kiểm tại gateway không đảm bảo các service bên trong đều biết grant vừa bị thu hồi.
+**Audit every permission consumption point**, not just `POST /delegations/:id/revoke`. A single gateway check does not guarantee internal services know a grant was just revoked.
 
-## 15. PEP/PDP sau revocation: không có Permit hợp lệ thì không thực thi
+## 15. PEP/PDP Post-Revocation: Without Valid Permit, Never Execute
 
 ```mermaid
 flowchart TD
-    A["Actor dùng action được ủy quyền"] --> B["Authentication + trusted tenant principal"]
-    B --> C["Load resource/action từ nguồn tin cậy"]
-    C --> D["Resolve delegation ID, grant chain và phiên bản"]
-    D --> E{"Grant/ancestors ACTIVE, đúng thời gian/scope?"}
-    E -- "Không" --> X["Không dựa vào delegation; đánh giá đường quyền độc lập nếu có"]
-    E -- "Không xác minh được" --> Y["Fail closed / authorization unavailable"]
-    E -- "Có" --> F["PDP: RBAC/ABAC/ACL/SoD/tenant/object context"]
-    F --> G{"PERMIT và obligations thỏa?"}
-    G -- "Không" --> Z["DENY; không side effect"]
-    G -- "Có" --> H["Conditional check tại điểm sử dụng"]
-    H --> I{"Version/scope vẫn hợp lệ?"}
-    I -- "Không" --> Z
-    I -- "Có" --> J["Thực thi + audit"]
+    A["Actor uses delegated action"] --> B["Authentication + trusted tenant principal"]
+    B --> C["Load resource/action from trusted source"]
+    C --> D["Resolve delegation ID, grant chain, and versions"]
+    D --> E{"Grant/ancestors ACTIVE, valid time/scope?"}
+    E -- "No" --> X["Do not rely on delegation; evaluate independent path if any"]
+    E -- "Unverifiable" --> Y["Fail closed / authorization unavailable"]
+    E -- "Yes" --> F["PDP: RBAC/ABAC/ACL/SoD/tenant/object context"]
+    F --> G{"PERMIT and obligations met?"}
+    G -- "No" --> Z["DENY; zero side effects"]
+    G -- "Yes" --> H["Conditional check at usage point"]
+    H --> I{"Version/scope still valid?"}
+    I -- "No" --> Z
+    I -- "Yes" --> J["Execute + audit"]
 ```
 
-**Phân biệt “không thể dùng D-101” với “actor không có bất cứ quyền nào”.** Nếu hệ thống có cơ chế kết hợp nhiều nguồn cấp quyền, PDP có thể xem xét một permission **độc lập** còn hợp lệ. Tuy nhiên, lỗi không thể xác minh các điều kiện **bắt buộc** không được biến thành Permit. Nếu chính sách yêu cầu **explicit deny**, nó có thể chặn cả quyền độc lập theo precedence được thiết kế.
+**Distinguish "cannot use D-101" from "actor holds zero permissions."** If the system combines multiple authorization sources, the PDP may still consider a valid **independent** permission. However, failure to verify **mandatory** conditions must never turn into Permit. If policy uses **explicit deny**, that can override independent permissions per defined precedence.
 
-### Kiểm tra grant và tài nguyên phải cùng phạm vi
+### Grant and Resource Must Share Scope
 
-Một grant còn `ACTIVE` nhưng chỉ cho `invoice:read` không thể dùng để `invoice:approve`. Một grant cấp tại project A1 không được áp cho invoice thuộc A2; grant ở tenant A không thể dùng cho B. Nếu invoice đổi project, phải kiểm **resource hiện hành** từ DB, không tin `projectId` client gửi.
+An `ACTIVE` grant solely for `invoice:read` cannot be used for `invoice:approve`. A grant issued for project A1 must not apply to an invoice in A2; a tenant A grant cannot be used in B. If an invoice moves projects, check the **current resource** in the DB rather than trusting a client-supplied `projectId`.
 
-## 16. Mô hình dữ liệu SQL: grant có thể thu hồi
+## 16. SQL Data Model: Revocable Grants
 
-Một schema PostgreSQL minh họa (delegator/delegatee là tenant principal, grant có một action/scope chính):
+An illustrative PostgreSQL schema (delegator/delegatee are tenant principals, grant has one primary action/scope):
 
 ```sql
 CREATE TABLE tenant_principals (
@@ -473,22 +473,22 @@ CREATE INDEX delegations_parent_idx
   ON delegations (tenant_id, parent_id);
 ```
 
-**Giới hạn của schema giáo dục:**
+**Educational schema limitations:**
 
-- Nó chưa định nghĩa `tenants`, `projects`, permission catalog, external principal, approval, multi-action grant, exclusion và source of truth phân tán. `scope_project_id` cần composite FK hoặc validation sang project cùng tenant trong production.
-- FK bảo đảm principal có bản ghi nhưng **không tự bảo đảm ACTIVE**, role grantable hay quyền delegatee.
-- `parent_id` buộc cùng tenant, **không ngăn vòng lặp**, không chứng minh scope child là subset parent.
-- `status=REVOKED` chưa được database bảo đảm đi kèm `revoked_at`. Có thể bổ sung CHECK hoặc state transition service để giữ bất biến.
-- Cần xác định chính sách lưu lịch sử, xóa dữ liệu cá nhân, event retention, immutable audit và xử lý duplicate event.
-- Nếu có revoke toàn scope cho hàng triệu grants, có thể cần **revocation epoch/version** theo tenant/principal/scope thay vì cập nhật mọi dòng; phải định nghĩa semantics và kiểm thử.
+- It does not define `tenants`, `projects`, permission catalogs, external principals, approvals, multi-action grants, exclusions, or distributed sources of truth. `scope_project_id` needs a composite FK or validation against projects in the same tenant in production.
+- FKs guarantee a principal record exists, **not that it is ACTIVE**, holds grantable roles, or is eligible as a delegatee.
+- `parent_id` enforces same-tenant, yet **does not prevent cycles** or prove child scope is a subset of parent.
+- `status=REVOKED` is not yet forced by the database to pair with `revoked_at`. Add a CHECK or state-transition service to maintain the invariant.
+- Define policies for history retention, personal data erasure, event retention, immutable audits, and duplicate events.
+- For bulk scope revocations across millions of grants, use a **revocation epoch/version** per tenant/principal/scope rather than updating every row; define semantics and test thoroughly.
 
-### Không xóa vật lý grant ngay khi revoke
+### Do Not Physically Delete Grants Immediately Upon Revocation
 
-`DELETE FROM delegations` có thể làm mất provenance, khó điều tra quyết định đã Permit trước revoke, và phá chain/history. Nhiều hệ thống ưu tiên **tombstone `REVOKED` + version + audit** và dọn dữ liệu theo retention policy. Nếu pháp lý yêu cầu xóa dữ liệu cá nhân, vẫn phải thiết kế audit bằng định danh/pseudonymization phù hợp, không tự giữ dữ liệu vô thời hạn.
+`DELETE FROM delegations` can destroy provenance, hinder investigating Permits issued before revocation, and break chains/history. Many systems prefer **`REVOKED` tombstones + versioning + audits**, purging data per retention policies. If laws require deleting personal data, still design audits with appropriate identifiers/pseudonymization rather than retaining raw PII indefinitely.
 
-## 17. Transaction thu hồi một grant
+## 17. Transaction to Revoke a Grant
 
-Mẫu SQL cập nhật có điều kiện:
+Conditional SQL update pattern:
 
 ```sql
 UPDATE delegations AS d
@@ -504,16 +504,16 @@ WHERE d.tenant_id = :effective_tenant_id
 RETURNING d.id, d.status, d.version, d.revoked_at;
 ```
 
-**Không được dùng UPDATE trên như kiểm phân quyền tự thân.** Trước đó và tại điểm commit cần xác minh:
+**Do not use the UPDATE above as standalone authorization.** Beforehand and at commit time, verify:
 
-1. Actor đã được xác thực và membership tenant có hiệu lực.
-2. Actor có action `delegation:revoke` và quan hệ revocable với **đúng D-101**.
-3. Grant tồn tại, đúng tenant, và policy cho phép revoke ở state hiện tại.
-4. Grant ID, actor, scope, reason, expected version đến từ nguồn tin cậy/đã validate.
-5. Nếu quyền revoker thay đổi đồng thời, cần khóa/revalidate hoặc policy consistency contract phù hợp.
-6. Ghi event audit/outbox trong cùng transaction với thay đổi trạng thái nếu bắt buộc.
+1. Actor is authenticated and tenant membership is active.
+2. Actor holds `delegation:revoke` and a revocable relationship to **exact D-101**.
+3. Grant exists, matches tenant, and policy allows revoking from its current state.
+4. Grant ID, actor, scope, reason, and expected version come from trusted/validated sources.
+5. If revoker's authority changes concurrently, lock/revalidate or apply an appropriate consistency contract.
+6. Write audit/outbox events in the same transaction as the state change if mandatory.
 
-Một orchestration:
+An orchestration flow:
 
 ```text
 BEGIN
@@ -527,15 +527,15 @@ COMMIT
 return authoritative result
 ```
 
-Đây là **sơ đồ logic**, không phải lệnh SQL hoàn chỉnh. Nếu PDP ở ngoài DB, không thể đơn giản giữ DB transaction mở rất lâu để gọi mạng; có thể pre-evaluate rồi **revalidate các điều kiện quan trọng tại commit** bằng version/locks hoặc protocol đã thiết kế. Nếu revocation đã commit nhưng invalidation event thất bại, cần outbox/retry/reconciliation; không đặt correctness của strict revocation phụ thuộc vào event **best effort**.
+This is a **logical diagram**, not complete SQL. If the PDP lives outside the DB, you cannot hold a DB transaction open across long network calls; pre-evaluate and then **revalidate critical conditions at commit** via versions/locks or a designed protocol. If revocation commits yet invalidation event publishing fails, use outbox/retry/reconciliation; never hinge strict revocation correctness on **best-effort** events.
 
-### Đã revoke rồi nhận request revoke lặp
+### Duplicate Revoke Requests for an Already-Revoked Grant
 
-Tùy API, có thể trả cùng kết quả `REVOKED` (idempotent) mà không tăng version lần nữa; hoặc trả `409`/`410` theo contract. **Trước khi tiết lộ grant tồn tại/trạng thái**, vẫn phải kiểm actor có quyền quan sát/thực hiện action trong tenant. Không dùng idempotency làm lý do bỏ kiểm authentication hoặc tra grant ngoài phạm vi.
+Depending on the API, you may return the same `REVOKED` state (idempotent) without bumping version again, or return `409`/`410` per contract. **Before disclosing whether a grant exists or its status**, still verify the actor is authorized to inspect/act in the tenant. Never use idempotency as an excuse to skip authentication or leak out-of-scope grants.
 
-## 18. SQL kiểm chain và invalidation
+## 18. SQL for Checking Chains and Invalidation
 
-Một graph parent-child đơn giản có thể lưu `parent_id`. Để phát hiện hậu duệ cần xử lý sau revoke:
+A simple parent-child graph can store `parent_id`. To discover descendants needing handling after revocation:
 
 ```sql
 WITH RECURSIVE descendants AS (
@@ -565,24 +565,24 @@ FROM descendants
 ORDER BY depth, id;
 ```
 
-**Chỉ là truy vấn tìm cạnh hậu duệ**, chưa chứng minh mọi quyền hậu duệ cần revoke, chưa xử lý independent grants, và không thực hiện update. Nếu graph quá sâu/bị cycle và kết quả không đầy đủ, **không được coi các grant con còn hợp lệ chỉ vì không được quét tới**. Cần validation khi tạo chain, budget, enforcement kiểm mọi ancestor hoặc một revocation epoch đáng tin.
+**This query only finds descendant edges**; it does not prove all descendant authority should vanish, handle independent grants, or perform updates. If the graph exceeds depth or hits a cycle leaving incomplete results, **never treat child grants as valid merely because traversal missed them**. Validate chains at creation, bound traversal, enforce ancestor checks, or use a trusted revocation epoch.
 
-### Kiểm ancestor khi sử dụng grant
+### Checking Ancestors When Using a Grant
 
 ```text
 CanUseGrant(D-303, now):
   D-303 ACTIVE/valid
   AND D-202 ACTIVE/valid
   AND D-101 ACTIVE/valid
-  AND mọi child scope là subset hợp lệ của parent
-  AND tenant, actor, role, action, resource/context policy thỏa
+  AND every child scope is a valid subset of its parent
+  AND tenant, actor, role, action, resource/context policies satisfied
 ```
 
-**Điểm khác biệt:** một background task cập nhật `status` các descendants hỗ trợ quản trị/hiệu năng, nhưng đường bảo mật thực sự cần biết hiệu lực parent trước khi Permit. Nếu lookup ancestor bị timeout hoặc vượt budget, phải xử lý không đủ bằng chứng, không trả `ALLOW`.
+**Key difference:** a background task updating descendant `status` aids administration/performance, whereas the actual security path must verify parent validity before returning Permit. If ancestor lookup times out or exceeds budget, treat evidence as insufficient rather than returning `ALLOW`.
 
-## 19. TypeScript: endpoint thu hồi ủy quyền
+## 19. TypeScript: Revocation Endpoint
 
-Ví dụ mã có kiểu nhưng sử dụng những interface minh họa:
+Typed example using illustrative interfaces:
 
 ```ts
 type RevocationInput = {
@@ -601,7 +601,7 @@ async function revokeDelegation(req: Request, res: Response) {
   });
   if (!revoker) throw new ForbiddenError();
 
-  // Không tra grant chỉ bằng ID; bản ghi phải ở đúng tenant.
+  // Never look up grants by ID alone; record must match tenant.
   const grant = await delegations.findOne({
     tenantId, delegationId
   });
@@ -665,15 +665,15 @@ async function revokeDelegation(req: Request, res: Response) {
 }
 ```
 
-**Mã nhằm giảng giải trust boundary, không phải API production có sẵn.** `delegationService.revokeIfAuthorized` cần recheck quyền revoker/grant status/version trong miền nhất quán tại commit, ghi audit/outbox bắt buộc, bảo vệ repeated requests và không trả success trước khi thay đổi có hiệu lực theo contract. Nếu obligation là audit, step-up MFA hay approval, không được kiểm “có danh sách obligations” rồi bỏ qua lúc thực thi.
+**Code illustrates trust boundaries, not a drop-in production API.** `delegationService.revokeIfAuthorized` must recheck revoker permission/grant status/version within the consistency boundary at commit, write mandatory audit/outbox, guard repeated requests, and never return success before the change takes effect per contract. If obligations include audit, step-up MFA, or approval, never check "obligations list present" and skip executing them.
 
-### Hành vi khi grant không tồn tại/không có quyền
+### Behavior When Grant Does Not Exist / Unauthorized
 
-Có thể chọn `403` hoặc `404` thống nhất nhằm hạn chế enumeration; error body không nên công bố delegator/delegatee/action/scope cho caller không có `delegation:inspect`. Audit nội bộ có thể ghi reason code đã kiểm soát quyền truy cập.
+You may choose consistent `403` or `404` to curb enumeration; error bodies must not reveal delegator/delegatee/action/scope to callers lacking `delegation:inspect`. Internal audits may log access-controlled reason codes.
 
-## 20. TypeScript: kiểm grant ở đường sử dụng quyền
+## 20. TypeScript: Checking the Grant on the Usage Path
 
-Đường revoke chỉ là **một nửa giải pháp**. Endpoint `invoice:approve` phải kiểm D-101 **ở nơi sử dụng** và tránh TOCTOU.
+The revoke path is only **half the solution**. The `invoice:approve` endpoint must verify D-101 **at usage time** and prevent TOCTOU.
 
 ```ts
 async function approveInvoiceUsingDelegation(
@@ -747,13 +747,13 @@ async function approveInvoiceUsingDelegation(
 }
 ```
 
-**Các interface và `proof` là mô hình giả định**. `checkCurrentChain` phải validate tất cả ancestors, action, scope, thời hạn, status và actor binding bằng nguồn đáng tin. `approveWithLiveGrantFence` **phải** thực sự kiểm việc grant chưa bị revoke khi side effect được commit; chỉ chuyền `expectedGrantVersion` như argument **chưa đủ** để đạt an toàn.
+**Interfaces and `proof` are conceptual models.** `checkCurrentChain` must validate all ancestors, action, scope, duration, status, and actor binding from trusted sources. `approveWithLiveGrantFence` **must** genuinely verify the grant remains unrevoked when side effects commit; merely passing `expectedGrantVersion` as an argument is **insufficient** for security.
 
-Nếu grant và invoice ở **hai dịch vụ khác nhau**, không thể bảo đảm tính nguyên tử chỉ bằng hai lời gọi HTTP. Có thể dùng authority/version fencing với consistency semantics, transaction coordinator hoặc một quy trình từ chối các quyết định quá cũ. Đặc biệt, không gọi `approve()` sau khi đã thấy proof version mismatch.
+If grants and invoices reside in **two separate services**, atomicity cannot be achieved by two plain HTTP calls. Use authority/version fencing with consistency semantics, a transaction coordinator, or a workflow rejecting stale decisions. Specifically, never invoke `approve()` after observing a proof version mismatch.
 
-## 21. SQL chống revoke–use race trong cùng database
+## 21. SQL Guarding Against Revoke–Use Races in the Same Database
 
-Khi grant và invoice cùng ở PostgreSQL, có thể phối hợp một protocol khóa nhất quán:
+When grants and invoices share PostgreSQL, coordinate a consistent locking protocol:
 
 ```text
 Revoke transaction:
@@ -772,9 +772,9 @@ Approve transaction:
   commit
 ```
 
-Nếu approve giữ khóa trên grant đến lúc commit, revoke cần khóa xung đột sẽ phải chờ. Khi approve bắt đầu **trước** revoke commit, thứ tự thực tế được serialize theo protocol. Nếu revoke đã commit trước, approve không thể đọc grant cũ để Permit. **Cần định nghĩa rõ thứ tự lock giữa grant, ancestor grants, invoice và membership** để giảm deadlock; chỉ ví dụ này chưa bao phủ hết role/ABAC nằm ở nguồn khác.
+If approve holds a lock on the grant until commit, a revoke needing a conflicting lock will wait. When approve begins **after** revoke commits, serialization follows the protocol. Once revoke commits first, approve cannot read the old grant to obtain Permit. **Define a clear lock ordering across grants, ancestor grants, invoices, and memberships** to reduce deadlocks; this example alone does not cover roles/ABAC residing in external stores.
 
-### Guard query không đủ một mình
+### A Guard Query Alone Is Insufficient
 
 ```sql
 SELECT d.version, d.status, d.valid_until
@@ -787,15 +787,15 @@ WHERE d.tenant_id = :tenant_id
 FOR SHARE;
 ```
 
-`FOR SHARE` là khóa hàng có thể xung đột với update trạng thái grant, **nếu được giữ trong cùng transaction**. Nhưng không được chỉ check grant rồi thả transaction để ghi invoice ở một transaction khác. Với chain, phải kiểm và bảo vệ các ancestor cũng như resource/permission context theo semantics thực. `CURRENT_TIMESTAMP` trong PostgreSQL có semantics thời điểm bắt đầu transaction; với transaction rất dài và expiry nghiêm ngặt, cần xem xét đồng hồ phù hợp (`clock_timestamp()` hoặc quy tắc expiry rõ ràng), không mặc nhiên coi thời gian transaction là thời gian commit.
+`FOR SHARE` is a row lock that conflicts with updating grant state, **if held within the same transaction**. Never check the grant, release the transaction, and update the invoice in a separate transaction. For chains, verify and guard ancestors as well as resource/permission context per actual semantics. In PostgreSQL, `CURRENT_TIMESTAMP` reflects transaction start time; in very long transactions with strict expiry, use an appropriate clock (`clock_timestamp()` or explicit expiry rules) rather than assuming transaction start equals commit time.
 
-### Khóa không thay authorization
+### Locks Do Not Replace Authorization
 
-Một revoke transaction có khóa hợp lệ vẫn phải kiểm actor có quyền thu hồi. Một approve transaction giữ khóa grant vẫn phải kiểm `invoice:approve`, state, amount, tenant, SoD và mọi điều kiện ABAC. Khóa chỉ hỗ trợ **tính nhất quán**, không phải phép cấp quyền.
+A revoke transaction holding a valid lock must still check that the actor has revoke permission. An approve transaction holding a grant lock must still check `invoice:approve`, state, amount, tenant, SoD, and all ABAC conditions. Locks ensure **consistency**, not authorization.
 
-## 22. Rego v1 minh họa điều kiện grant còn hiệu lực
+## 22. Illustrative Rego v1 for Valid Grant Conditions
 
-Ví dụ policy **Rego v1** thể hiện một phần điều kiện; đầu vào cần do PEP/PIP tin cậy tạo:
+A partial **Rego v1** policy example; inputs must be constructed by a trusted PEP/PIP:
 
 ```rego
 package delegation.approval
@@ -831,11 +831,11 @@ allow if {
 }
 ```
 
-**Đây là policy rút gọn**, không đủ dùng ở production. Nó giả định grant có `valid_until` và amount limit rõ, chưa kiểm delegator authority, explicit denies, owner/ACL, permission catalog, obligations, version freshness, multi-action grant hay token audience. `chain_verified`, `mfa_verified`, `sod_verified` phải được server xác minh; **không tin Boolean client gửi**. Nếu PIP trả dữ liệu stale, kết quả Rego có thể Permit sai dù logic policy đúng. Bảo vệ nằm ở **source of truth + consistency + PEP**.
+**This is a simplified policy**, insufficient for production. It assumes clear `valid_until` and amount limits, and omits delegator authority, explicit denies, owner/ACL, permission catalogs, obligations, version freshness, multi-action grants, and token audiences. `chain_verified`, `mfa_verified`, and `sod_verified` must be verified by the server; **never trust client-sent Booleans**. If the PIP returns stale data, Rego may wrongly Permit despite sound policy logic. Protection relies on **source of truth + consistency + PEP**.
 
-## 23. Token mang quyền ủy quyền sau khi thu hồi
+## 23. Tokens Carrying Delegated Authority After Revocation
 
-Một hệ thống có thể tạo **delegated access token** cho Minh. Token có thể chứa:
+A system may mint a **delegated access token** for Minh. The token may contain:
 
 ```json
 {
@@ -849,47 +849,47 @@ Một hệ thống có thể tạo **delegated access token** cho Minh. Token c�
 }
 ```
 
-Đây là **payload minh họa**: các claim được xác định theo contract token của hệ thống. JWT được ký hợp lệ chỉ chứng minh token không bị sửa ngoài thẩm quyền và issuer đã phát nó; **không chứng minh delegation D-101 vẫn active** tại thời điểm dùng token.
+This is an **illustrative payload**: claims follow the system's token contract. A validly signed JWT proves only that the token was not tampered with outside authority and was minted by the issuer; **it does not prove delegation D-101 remains active** when the token is used.
 
-### Vấn đề self-contained JWT
+### The Self-Contained JWT Problem
 
-Nếu API chỉ xác minh chữ ký và `exp` rồi không tra grant hiện hành, một JWT đã phát có thể tiếp tục được chấp nhận tới khi hết hạn, dù D-101 đã bị thu hồi.
+If the API verifies only signature and `exp` without checking the live grant, an issued JWT can remain accepted until expiration even after D-101 is revoked.
 
-Giải pháp tùy yêu cầu:
+Solutions depending on requirements:
 
-| Cơ chế | Cách hỗ trợ revoke | Giới hạn |
+| Mechanism | How It Supports Revocation | Limitations |
 | --- | --- | --- |
-| **Online introspection/grant check** | Kiểm `delegation_id` và version mỗi lần action nhạy cảm | Latency/dependency; cần fail closed |
-| **Opaque access token** | Tra trạng thái token/grant tại server | Store/replica consistency vẫn quan trọng |
-| **Short-lived token** | Giới hạn cửa sổ dùng token stale | Không đạt “ngay lập tức” nếu không kiểm thêm |
-| **Denylist token ID (`jti`)** | Chặn token cụ thể đã revoke | Cần đồng bộ denylist, TTL và chống fail open |
-| **Grant/tenant revocation epoch** | Token cũ hơn epoch trở thành không hợp lệ | Cần xác thực version hiện hành ở nơi sử dụng |
-| **Token exchange theo session** | Cấp token mới khi dùng delegation còn active | Token cũ vẫn cần cơ chế từ chối/bounded expiry |
+| **Online introspection / grant check** | Checks `delegation_id` and version on every sensitive action | Latency/dependency; must fail closed |
+| **Opaque access token** | Looks up token/grant status on the server | Store/replica consistency still matters |
+| **Short-lived token** | Bounds stale-token exposure window | Does not achieve "immediate" without extra checks |
+| **Denylist token ID (`jti`)** | Blocks specific revoked tokens | Requires denylist sync, TTL, and anti-fail-open |
+| **Grant/tenant revocation epoch** | Tokens older than epoch become invalid | Needs live version verification at usage point |
+| **Session-based token exchange** | Mints new tokens only while delegation is active | Existing tokens still need rejection / bounded expiry |
 
-**Phân biệt revoke token và revoke delegation:** có thể tồn tại nhiều token tham chiếu **cùng D-101**. Thu hồi một token ID không tự hủy những token khác hoặc grant; ngược lại, thu hồi grant phải chặn **mọi token phụ thuộc grant** theo contract.
+**Distinguish revoking a token from revoking a delegation:** multiple tokens may reference **the same D-101**. Revoking one token ID does not automatically cancel other tokens or the grant; conversely, revoking the grant must block **every token depending on that grant** per contract.
 
-### Revoke refresh token vẫn chưa đủ
+### Revoking Refresh Tokens Is Still Insufficient
 
-Chặn phát access token mới qua refresh token không làm **access token đang có** biến mất ngay. Nếu yêu cầu cấm hành động nhạy cảm ngay sau grant revoke, resource server phải có kiểm tra grant/token trạng thái hiện hành hoặc một cơ chế phù hợp với cam kết.
+Blocking new access token issuance via refresh tokens does not make **existing access tokens** vanish immediately. If sensitive actions must be blocked immediately upon grant revocation, the resource server needs live grant/token status checks or an equivalent mechanism meeting the commitment.
 
-### Giới hạn authority của token
+### Bounding Token Authority
 
-Token được đổi từ delegation phải ràng buộc `audience`, action/scope, tenant, expiry, chủ thể và bằng chứng delegation. Không cho token có scope `invoice:read` dùng gọi `invoice:approve`, không tin `on_behalf_of` tự khai và không cho API chấp nhận một token dành cho service khác.
+Tokens exchanged from a delegation must bind `audience`, action/scope, tenant, expiry, principal, and delegation evidence. Never let a token with scope `invoice:read` invoke `invoice:approve`, never trust self-declared `on_behalf_of`, and never accept a token intended for another service.
 
-## 24. Session, cache và revocation version
+## 24. Sessions, Caches, and Revocation Versions
 
-Một lỗi quen thuộc:
+A familiar bug:
 
 ```text
 t1: PDP Check(D-101, invoice:approve) -> PERMIT.
-t2: Authz cache giữ key "Minh:invoice:approve" = true.
-t3: Lan revoke D-101.
-t4: Minh tiếp tục dùng cached PERMIT.
+t2: Authz cache stores key "Minh:invoice:approve" = true.
+t3: Lan revokes D-101.
+t4: Minh keeps using cached PERMIT.
 ```
 
-Cache key `Minh:invoice:approve` bỏ qua tenant, resource, grant ID, version, thời gian, session và policy. Nó không đại diện cho cùng một quyết định quyền.
+Cache key `Minh:invoice:approve` omits tenant, resource, grant ID, version, time, session, and policy. It does not represent the same authorization decision.
 
-Một cached decision có thể phụ thuộc vào:
+A cached decision may depend on:
 
 ```text
 actor/account
@@ -900,25 +900,25 @@ policy version + membership/role/ACL versions
 context: authn strength, time bound, risk, device/session
 ```
 
-Đây là **các chiều cần xem xét**, không phải công thức key đầy đủ cho mọi hệ thống. Một key/version đúng nhưng cache không được invalidate đúng vẫn có thể chứa quyết định stale; một token phiên mới cũng có thể giữ cùng grant cũ đã revoke.
+These are **dimensions to consider**, not a universal key formula for every system. Even an accurate key/version can serve stale decisions if not invalidated properly; a new session token could also carry a reference to a revoked grant.
 
-### Phương án invalidation
+### Invalidation Strategy
 
-1. Sau commit revoke, outbox phát `delegation.revoked` kèm `tenantId`, `grantId`, `newVersion`.
-2. Cache/PDP replicas nhận event để purge hoặc tăng revision đã biết.
-3. Đường quyền nhạy cảm kiểm **minimum revision/freshness** trước khi sử dụng cached Permit.
-4. Nếu không thể xác minh revision đạt yêu cầu, **không fallback vào Permit cũ**.
-5. Theo dõi queue lag, cache lag và tỷ lệ stale decision.
+1. After revocation commits, outbox emits `delegation.revoked` with `tenantId`, `grantId`, `newVersion`.
+2. Caches/PDP replicas consume events to purge or advance their known revision.
+3. Sensitive paths verify **minimum revision/freshness** before honoring a cached Permit.
+4. If required revision cannot be verified, **never fall back to a stale Permit**.
+5. Monitor queue lag, cache lag, and stale decision rates.
 
-Nếu sản phẩm chấp nhận bounded delay, mỗi cache có TTL không vượt hợp đồng và đủ observability. Nếu yêu cầu strict revocation, chỉ invalidation bất đồng bộ **không phải cơ chế duy nhất** bảo đảm correctness.
+If the product accepts bounded delay, cap every cache TTL within the contract and ensure observability. If strict revocation is required, async invalidation alone **is not the sole mechanism** guaranteeing correctness.
 
-### Negative caching
+### Negative Caching
 
-Cache `DENY` quá lâu có thể khiến delegatee không dùng được grant mới dù được cấp lại hợp lệ; đây là vấn đề availability, không phải lý do cho phép stale Allow. Chính sách cấp lại nên tạo grant/version mới và xử lý cache đúng theo cả hai hướng.
+Caching `DENY` too long can block a delegatee from using a newly re-issued valid grant; that is an availability issue, never an excuse for stale Allows. Re-issuance policies should create a new grant/version and handle caches cleanly in both directions.
 
-## 25. Queue, worker, workflow và scheduled action
+## 25. Queues, Workers, Workflows, and Scheduled Actions
 
-Một job được tạo khi D-101 còn active:
+A job is created while D-101 is active:
 
 ```json
 {
@@ -934,75 +934,75 @@ Một job được tạo khi D-101 còn active:
 }
 ```
 
-**Payload chỉ là minh họa.** Queue message không trở thành bằng chứng cấp quyền chỉ vì nó được lưu trong hệ thống nội bộ. Producer phải được xác thực, message phải tham chiếu một job canonical được bảo vệ và không tin dữ liệu actor/scope do client đặt tùy ý.
+**Payload is illustrative only.** Queue messages do not become authorization proof simply by residing inside an internal system. Producers must be authenticated, messages must reference a protected canonical job record, and client-set actor/scope data must never be trusted.
 
-### Điều gì xảy ra nếu revoke khi job đang chờ?
+### What Happens If Revoked While Queued?
 
 ```text
-t1: Minh tạo job, D-101 ACTIVE.
-t2: Lan revoke D-101.
-t3: Worker nhận job.
+t1: Minh creates job, D-101 ACTIVE.
+t2: Lan revokes D-101.
+t3: Worker picks up job.
 ```
 
-Nếu contract kiểm quyền tại thời điểm thực thi, worker phải **từ chối job** ở t3, ghi lý do và không approve hóa đơn. Không dùng `delegationVersionAtEnqueue=7` như vé Permit vĩnh viễn.
+If the contract checks authority at execution time, the worker must **reject the job** at t3, record the reason, and not approve the invoice. Never treat `delegationVersionAtEnqueue=7` as a permanent Permit ticket.
 
-### Quy trình worker an toàn
+### Safe Worker Flow
 
-1. Xác thực **executor service principal** và permission xử lý loại job.
-2. Tải job theo `tenantId + jobId` từ store có thẩm quyền, xác thực producer/integrity.
-3. Phân biệt executor, initiator, delegatee, delegator và effective subject.
-4. Tải invoice hiện hành; kiểm tenant, state, version, amount và SoD.
-5. Kiểm delegation chain **đang hợp lệ**, action/scope và các permission bổ sung.
-6. Chỉ commit với transaction/version fence đáp ứng revocation SLA.
-7. Ghi audit/notification/outbox; xử lý retry/idempotency an toàn.
+1. Authenticate the **executor service principal** and permission to handle the job type.
+2. Load the job by `tenantId + jobId` from an authoritative store, verifying producer/integrity.
+3. Separate executor, initiator, delegatee, delegator, and effective subject.
+4. Load the live invoice; check tenant, state, version, amount, and SoD.
+5. Verify the delegation chain is **currently valid**, matching action/scope and supplementary permissions.
+6. Commit only with a transaction/version fence meeting the revocation SLA.
+7. Write audit/notification/outbox; handle retries/idempotency safely.
 
-### Job đã chạy trước revoke nhưng chưa trả kết quả
+### Job Already Running Before Revocation Yet Before Returning Results
 
-Phải phân biệt **đã thực sự commit** với “worker đã bắt đầu”. Nếu approval commit trước mốc thu hồi và policy cho phép thì revoke không tự hoàn tác. Nếu chưa commit, phải tuân theo in-flight semantics. Một hệ thống có thể chọn **cancellation checkpoint** trong workflow lâu, nhất là export file lớn hoặc batch job; phải xác định checkpoint nào là điểm phát dữ liệu/side effect quan trọng.
+Distinguish **actually committed** from "worker started." If the approval committed before the revocation cutoff and policy allows, revocation does not undo it automatically. If uncommitted, obey in-flight semantics. A system may define **cancellation checkpoints** in long workflows, especially large exports or batch jobs; identify which checkpoints guard critical data emissions/side effects.
 
-### Retry và dead-letter
+### Retries and Dead-Letter Queues
 
-Khi job retry sau khi grant đã revoke, không được dùng cached approval decision từ attempt đầu. Dead-letter replay tool cũng cần quyền admin và không được tùy ý sửa `tenantId`/`delegationId` để bypass. Idempotency key nên có namespace theo tenant, job, action và initiator để tránh phát lại lệnh đã hoàn tất.
+When a job retries after grant revocation, never reuse a cached approval decision from the initial attempt. Dead-letter replay tools also require admin authorization and must not arbitrarily alter `tenantId`/`delegationId` to bypass checks. Namespace idempotency keys by tenant, job, action, and initiator to avoid replaying completed commands.
 
-## 26. Export, download link, search và dữ liệu đã phát
+## 26. Exports, Download Links, Search, and Released Data
 
-Giả sử Minh được ủy quyền `document:export` của project A1. Lan thu hồi ngay sau khi Minh yêu cầu export.
+Suppose Minh was delegated `document:export` for project A1. Lan revokes right after Minh requests an export.
 
-Các checkpoint cần kiểm:
+Checkpoints to verify:
 
-| Checkpoint | Quyền cần chứng minh |
+| Checkpoint | Authority to Prove |
 | --- | --- |
-| API tạo job export | Có action export và grant đúng scope |
-| Worker truy vấn dữ liệu | Delegation/initiator còn hợp lệ theo execution contract |
-| Lọc object/field | Chỉ dữ liệu tenant/project/object được phép |
-| Lưu file tạm | Storage private, chưa tiết lộ cho caller |
-| Phát artifact/download URL | Người nhận vẫn đủ quyền theo download contract |
-| Tải file nhiều lần | Kiểm lại theo TTL/revocation policy |
+| API creating export job | Export action and properly scoped grant |
+| Worker querying data | Delegation/initiator still valid per execution contract |
+| Filtering objects/fields | Only authorized tenant/project/object data |
+| Storing temporary file | Private storage, not yet exposed to caller |
+| Issuing artifact/download URL | Recipient still authorized per download contract |
+| Repeated file downloads | Re-check per TTL/revocation policy |
 
-**Không chỉ kiểm `document:list` rồi cho export.** Export là action nhạy cảm riêng; ngay cả khi revoke không hủy file đã tạo, đường download cần xác định người nào có quyền và tới thời điểm nào.
+**Never check only `document:list` and allow export.** Export is a separate sensitive action; even when revocation does not destroy an already-created file, the download path must specify who may access it and until when.
 
-### Signed URL không thể luôn thu hồi ngay
+### Signed URLs Cannot Always Be Revoked Immediately
 
-Một signed URL đã phát có thể còn hợp lệ tới hết hạn theo cơ chế storage. Để yêu cầu revoke mạnh hơn:
+An issued signed URL may remain valid until expiry depending on storage mechanics. For stronger revocation:
 
-- Dùng TTL rất ngắn và không lộ object key thật.
-- Dùng download proxy kiểm quyền tại mỗi request.
-- Cân nhắc đổi object key hoặc invalidate credential/link nếu nền tảng hỗ trợ.
-- Quản lý quyền chia sẻ artifact độc lập với quyền tạo job nếu sản phẩm yêu cầu.
+- Use very short TTLs and never expose raw object keys.
+- Use a download proxy enforcing authorization on every request.
+- Consider rotating object keys or invalidating credentials/links if the platform supports it.
+- Govern artifact-sharing permissions independently from job-creation permissions if required.
 
-Không được tuyên bố “đã revoke delegation nên file đã tải về biến mất”. Dữ liệu đã rời khỏi biên hệ thống **không thể thu hồi bằng policy**; cần quản trị dữ liệu, watermark, DLP hoặc quy trình nghiệp vụ riêng nếu cần.
+Never claim "delegation was revoked so the downloaded file vanished." Data that has left the system boundary **cannot be revoked by policy**; use data governance, watermarking, DLP, or dedicated business procedures if needed.
 
-### Search và RAG
+### Search and RAG
 
-Một search index hoặc vector store có thể giữ ACL/authorized ID cache cũ sau revoke. Retrieval phải xét **quyền hiện hành trước khi** title, snippet, chunk hoặc thông tin tài liệu đi vào prompt mô hình, log hoặc response. Lọc UI sau khi prompt đã nhận dữ liệu bí mật là quá muộn.
+A search index or vector store may retain stale ACLs/authorized IDs after revocation. Retrieval must check **live permissions before** titles, snippets, chunks, or document details enter model prompts, logs, or responses. UI filtering after the prompt has already ingested confidential data is too late.
 
-### COUNT và facet
+### COUNT and Facets
 
-Sau revoke, `COUNT(*)`, tổng số invoice, autocomplete và facet không được dùng metadata ngoài authorized set. Một delegatee bị thu hồi quyền đọc collection không nên vẫn thấy “52 hóa đơn đang chờ duyệt” nếu con số đó tiết lộ dữ liệu ngoài phạm vi được phép.
+After revocation, `COUNT(*)`, invoice totals, autocomplete, and facets must never use metadata outside the authorized set. A delegatee whose read delegation was revoked should not still see "52 pending invoices" if that count leaks out-of-scope data.
 
-## 27. Multi-tenant, RPC và confused deputy
+## 27. Multi-Tenant, RPC, and Confused Deputy
 
-Delegated authority thường đi qua nhiều service:
+Delegated authority often traverses multiple services:
 
 ```mermaid
 flowchart TD
@@ -1019,15 +1019,15 @@ flowchart TD
   O --> C["Cache invalidation / monitoring"]
 ```
 
-Một service có quyền kỹ thuật đọc mọi tenant **không được tự đại diện rằng initiator có quyền**. Cần xác minh:
+A service with technical privileges to read across all tenants **must never assert on its own that the initiator is authorized**. Verify:
 
-- Caller service identity, audience và operation được gọi.
-- Effective tenant và actor/initiator từ nguồn đã được xác thực.
-- Delegation ID/chain thật, không chỉ header `X-Delegated-Admin=true`.
-- Resource tenant/scope/action phù hợp.
-- Quyền executor chỉ đủ chạy workflow; quyền người hưởng dữ liệu được kiểm riêng.
+- Calling service identity, audience, and invoked operation.
+- Effective tenant and actor/initiator from authenticated sources.
+- Real delegation ID/chain, not merely an `X-Delegated-Admin=true` header.
+- Matching resource tenant/scope/action.
+- Executor permissions scoped only to running the workflow; data-beneficiary permissions checked separately.
 
-### Header on-behalf-of
+### On-Behalf-Of Headers
 
 ```http
 POST /internal/invoices/approve
@@ -1036,36 +1036,36 @@ X-Tenant-ID: tenant-A
 X-On-Behalf-Of: account-17
 ```
 
-Các header này **không tự đáng tin**. Downstream phải xác thực upstream và delegation evidence có integrity/audience phù hợp hoặc tra job canonical. Proxy cần loại header spoof do client gửi. Không dùng role global của upstream để thay check permission của initiator.
+These headers **are not self-trustworthy**. Downstream services must authenticate upstream callers and integrity/audience-protected delegation evidence, or look up the canonical job. Proxies must strip client-spoofed headers. Never substitute an upstream global role for checking the initiator's permissions.
 
-## 28. Thu hồi trong tình huống emergency hoặc tenant suspension
+## 28. Revoking in Emergencies or Tenant Suspension
 
-Một sự cố lộ token hoặc employee offboarding có thể cần revoke hàng loạt:
+Token leaks or employee offboarding may require bulk revocation:
 
-| Tình huống | Action vận hành | Rủi ro cần kiểm soát |
+| Situation | Operational Action | Risk to Control |
 | --- | --- | --- |
-| Mất thiết bị của Minh | Revoke session/token + delegation có liên quan | Token khác có thể còn, grant độc lập còn |
-| Lan rời tenant | Revalidate/cascade grants phụ thuộc Lan theo policy | Không tự xóa quyền độc lập của người khác |
-| Tenant bị suspended | Chặn action thông thường toàn tenant | Không dựa vào grant để bypass trạng thái tenant |
-| Dấu hiệu account compromise | Emergency revoke theo scope, epoch/tokens | Chỉ admin được ủy quyền, audit, cảnh báo |
-| Delegation grant bị cấp sai | Revoke ngay và điều tra actions đã thực thi | Revoke không hoàn tác side effect trước đó |
-| Graph/cache inconsistency | Chặn đường dùng stale decision, reconcile | Không fallback allow khi service không sẵn sàng |
+| Minh loses a device | Revoke sessions/tokens + related delegations | Other tokens may remain; independent grants may remain |
+| Lan leaves tenant | Revalidate/cascade Lan-dependent grants per policy | Do not wipe out unrelated people's independent rights |
+| Tenant is suspended | Block normal actions tenant-wide | Grants must never bypass tenant status |
+| Signs of account compromise | Emergency revoke by scope, epoch/tokens | Authorized admins only, audit, alerts |
+| Erroneously issued delegation | Revoke immediately and investigate executed actions | Revocation does not undo prior side effects |
+| Graph/cache inconsistency | Block paths relying on stale decisions, reconcile | Never fall back to Allow when service unavailable |
 
-### Break-glass để revoke, không phải để mở quyền vô hạn
+### Break-Glass Is for Revoking, Not Opening Unbounded Access
 
-Security operator có thể cần quyền `delegation:emergency_revoke` dù delegator vắng mặt. Phải có:
+A security operator may need `delegation:emergency_revoke` even when the delegator is absent. Require:
 
-- Authentication mạnh, actor real identity, purpose/incident ID.
-- Tenant/grant scope, kiểm policy áp dụng.
-- Audit và giám sát độc lập, thời hạn credential của operator.
-- Rate limiting, dual approval hoặc post-incident review tùy risk.
-- Không cấp thêm permission khác qua API emergency revoke.
+- Strong authentication, operator's real identity, purpose/incident ID.
+- Tenant/grant scope, check applicable policy.
+- Auditing and independent monitoring, bounded operator credential lifetime.
+- Rate limiting, dual approval, or post-incident review depending on risk.
+- Never grant extra permissions through an emergency revoke API.
 
-Nếu cần tắt toàn bộ delegated approvals trong tenant, có thể dùng **tenant authorization epoch / emergency deny policy** được thực thi ở PDP, thay vì lặp update hàng triệu grant rồi tuyên bố đã thu hồi tức thời trong khi replica chưa đồng bộ.
+To disable all delegated approvals in a tenant, use a **tenant authorization epoch / emergency deny policy** enforced at the PDP, rather than looping updates over millions of grants and claiming instant revocation while replicas remain out of sync.
 
-## 29. Audit: ai thu hồi, ảnh hưởng tới đường quyền nào?
+## 29. Auditing: Who Revoked, Which Authority Paths Were Affected?
 
-Một event thu hồi nên chứa thông tin để giải thích **vì sao những quyết định sau đó phải khác trước đó**:
+A revocation event should contain information explaining **why subsequent decisions must differ from earlier ones**:
 
 ```json
 {
@@ -1088,232 +1088,232 @@ Một event thu hồi nên chứa thông tin để giải thích **vì sao nhữ
 }
 ```
 
-Đây là **event nội bộ minh họa**, không phải schema chuẩn. Không log access/refresh token, secret, toàn bộ chain hoặc PII không cần thiết. Delegator/delegatee, reason và object scope có thể nhạy cảm; giới hạn quyền đọc audit, retention và export.
+This is an **illustrative internal event**, not a standard schema. Never log access/refresh tokens, secrets, full chains, or unnecessary PII. Delegator/delegatee, reason, and object scope can be sensitive; restrict audit read access, retention, and export.
 
-### Tách ba loại bằng chứng
+### Separating Three Types of Evidence
 
-1. **Revoke authorization:** actor có quyền thực hiện `delegation:revoke` không?
-2. **Grant mutation:** state/version/`revoked_at` đã commit chưa?
-3. **Downstream enforcement:** các API/worker/PDP có dừng dùng grant theo freshness SLA chưa?
+1. **Revoke authorization:** was the actor authorized to perform `delegation:revoke`?
+2. **Grant mutation:** were state/version/`revoked_at` committed?
+3. **Downstream enforcement:** did APIs/workers/PDPs stop honoring the grant within the freshness SLA?
 
-Log `decision=DENY` không bảo đảm invoice không bị approve nếu workflow đã ghi side effect trước khi kiểm; log `REVOKED` không chứng minh token/cache/worker đã nhận thay đổi.
+A `decision=DENY` log does not guarantee an invoice wasn't approved if the workflow wrote side effects before checking; a `REVOKED` log does not prove tokens/caches/workers have received the change.
 
-### Ghi lại provenance quyền
+### Recording Authority Provenance
 
-Khi Minh duyệt invoice bằng D-101, audit nên liên kết actor, grant ID, grant/chain revision, policy version, resource version, action và enforcement outcome. Khi rà soát grant bị cấp sai, có thể tìm **những hành động đã thực sự dùng D-101**. Không chỉ log vai trò `approver` mà mất dấu grant nào tạo ra quyền.
+When Minh approves an invoice using D-101, audits should link actor, grant ID, grant/chain revision, policy version, resource version, action, and enforcement outcome. When reviewing a misissued grant, you can locate **every action that actually used D-101**. Never log only the role `approver` and lose which grant created the authority.
 
-## 30. Đo lường cam kết thu hồi
+## 30. Measuring Revocation Commitments
 
-Nếu tổ chức cam kết thu hồi trong một khoảng thời gian, cần đo:
+If an organization commits to revoking within a time bound, measure:
 
-- **Time-to-commit:** từ yêu cầu revoke được xác thực đến DB/source of truth commit.
-- **Time-to-propagate:** từ commit đến khi cache/PDP replicas nhận version mới.
-- **Time-to-enforce:** thời điểm mọi đường thực thi mục tiêu không còn Permit từ grant đã revoke.
-- **Old-version decision count:** số quyết định còn dùng grant version cũ sau commit.
-- **Worker in-flight count:** số job chưa hoàn tất tham chiếu grant vừa revoke.
+- **Time-to-commit:** from authenticated revoke request to DB/source-of-truth commit.
+- **Time-to-propagate:** from commit until caches/PDP replicas receive the new version.
+- **Time-to-enforce:** point at which all target execution paths stop returning Permit from the revoked grant.
+- **Old-version decision count:** decisions still using the old grant version after commit.
+- **Worker in-flight count:** unfinished jobs referencing the newly revoked grant.
 - **Cache invalidation failures**, queue lag, dead-letter backlog.
-- **Unauthorized side effects after revoke**, mức nghiêm trọng cao.
-- **Revoke API failure rate**, conflict/version mismatch, audit/write discrepancy.
+- **Unauthorized side effects after revoke**, high severity.
+- **Revoke API failure rate**, conflict/version mismatches, audit/write discrepancies.
 
-### Không lấy cache invalidation success làm bằng chứng cuối
+### Never Treat Cache Invalidation Success as Final Proof
 
-Một event đã được consumer ACK nhưng một replica khác vẫn chấp nhận token cũ là failure của enforcement contract. Muốn đo chính xác, cần **synthetic tests**, tracing tới decision revision và phân tích logs của các đường nhạy cảm; đồng thời bảo vệ log khỏi rò actor/resource IDs.
+An event ACKed by a consumer while another replica still accepts old tokens is a failure of the enforcement contract. To measure accurately, use **synthetic tests**, tracing tied to decision revisions, and log analysis on sensitive paths, while protecting logs from leaking actor/resource IDs.
 
-### Phản ứng khi phát hiện lag vượt cam kết
+### Responding When Lag Exceeds Commitment
 
-- Đưa authorization service vào chế độ **fail closed** đối với action phụ thuộc dữ liệu stale.
-- Tạm dừng worker/export có nguy cơ phát dữ liệu.
-- Kích hoạt revalidation/force refresh/epoch phù hợp.
-- Audit những hành động xảy ra trong khoảng rủi ro.
-- Báo sự cố theo quy trình, không âm thầm làm mới cờ `ACTIVE`.
+- Switch the authorization service to **fail-closed** mode for actions depending on stale data.
+- Pause workers/exports at risk of releasing unauthorized data.
+- Trigger appropriate revalidation/force-refresh/epoch bumps.
+- Audit actions occurring during the exposure window.
+- Escalate as an incident per process; never silently re-enable `ACTIVE`.
 
-## 31. Các sai lầm phổ biến khi revoke delegation
+## 31. Common Mistakes When Revoking Delegation
 
-**1. Chỉ đổi `status=REVOKED` trong DB.** PDP cache, JWT và worker vẫn Permit bằng grant cũ.
+**1. Only updating `status=REVOKED` in the DB.** PDP caches, JWTs, and workers continue returning Permit from the old grant.
 
-**2. Chỉ xóa token.** Grant còn hiệu lực nên delegatee nhận token mới hoặc dùng token khác.
+**2. Only deleting the token.** The grant remains active, so the delegatee obtains a new token or uses another one.
 
-**3. Đánh đồng hết hạn với revoke.** TTL đã qua nhưng query chỉ xét `status=ACTIVE`, hoặc revoke chưa phát ra mà cứ chờ job hết hạn.
+**3. Conflating expiry with revocation.** TTL passed yet queries check only `status=ACTIVE`, or revocation isn't emitted and the system waits for jobs to expire.
 
-**4. Revoke bằng grant ID không kèm tenant.** ID trùng hoặc resource khác tenant bị ảnh hưởng.
+**4. Revoking by grant ID without tenant.** Colliding IDs or cross-tenant resources get affected.
 
-**5. Không kiểm ai được revoke.** Attacker đoán ID để tắt quyền người khác.
+**5. Not checking who may revoke.** An attacker guesses IDs to shut off other users' access.
 
-**6. Tin `revokedBy=admin` trong body.** Tự khai caller là quản trị viên.
+**6. Trusting `revokedBy=admin` in the body.** Caller self-declares admin status.
 
-**7. Không kiểm quyền revoker tại commit.** Actor bị revoke role trong lúc request chờ nhưng vẫn đổi grant.
+**7. Not checking revoker authority at commit.** Actor lost revoke permission while the request waited yet still altered the grant.
 
-**8. Không tăng grant version.** Cached Permit không có cách phân biệt trước/sau revoke.
+**8. Not incrementing grant version.** Cached Permits have no way to distinguish pre- from post-revocation.
 
-**9. Phụ thuộc event invalidation bất đồng bộ cho “instant revoke”.** Event lag vẫn tạo cửa sổ quyền stale.
+**9. Relying on async invalidation events for "instant revoke."** Event lag still leaves a stale-authority window.
 
-**10. Bỏ quên grant con.** Thu hồi D-101 nhưng D-202/D-303 vẫn có tác dụng nhờ không kiểm ancestor.
+**10. Forgetting child grants.** Revoking D-101 leaves D-202/D-303 active because ancestors aren't checked.
 
-**11. Revoke grant con làm hủy mọi quyền gốc.** Không phân biệt lineage và đường grant độc lập.
+**11. Revoking a child grant cancels all source authority.** Confusing lineage with independent grant paths.
 
-**12. Không kiểm quyền delegator còn hợp lệ.** Role gốc bị thu hồi nhưng chain vẫn Permit ngoài semantics đã định.
+**12. Not checking whether the delegator still holds source authority.** Source role was revoked yet the chain keeps returning Permit outside defined semantics.
 
-**13. Không phân biệt token revoke với grant revoke.** Một refresh token bị hủy được báo là đã chặn mọi credential.
+**13. Confusing token revocation with grant revocation.** Revoking one refresh token is reported as blocking all credentials.
 
-**14. Không kiểm audience/scope.** Token delegatee được dùng gọi function nhạy cảm khác.
+**14. Skipping audience/scope checks.** Delegatee token is used to invoke another sensitive function.
 
-**15. In-flight approval dùng Permit cũ sau revoke commit.** Không có version fence/locking.
+**15. In-flight approval uses stale Permit after revoke commit.** Missing version fence/locking.
 
-**16. Worker tin job đã queue là quyền vĩnh viễn.** Job cũ xuất dữ liệu sau revoke.
+**16. Worker treats a queued job as eternal permission.** Stale job exports data post-revocation.
 
-**17. Signed URL TTL quá dài.** Artifact có thể tiếp tục được tải dù grant revoke.
+**17. Overly long signed URL TTLs.** Artifacts remain downloadable despite grant revocation.
 
-**18. RAG/search dùng ACL stale.** Chunk tài liệu bí mật đã đi vào prompt.
+**18. RAG/search uses stale ACLs.** Confidential document chunks enter prompts.
 
-**19. Bỏ object-level/SoD.** Grant đúng action nhưng hóa đơn ngoài project, vượt amount hoặc do chính delegatee tạo.
+**19. Skipping object-level/SoD checks.** Grant matches action yet invoice is outside project, exceeds amount, or was created by the delegatee.
 
-**20. Trả `200` trước commit.** Người dùng tin đã revoke, trong khi DB/outbox còn lỗi.
+**20. Returning `200` before commit.** User believes revocation succeeded while DB/outbox failed.
 
-**21. Revoke rồi khôi phục cùng ID/version.** Token cũ có thể tự “sống lại”.
+**21. Revoking and reactivating the same ID/version.** Old tokens/cached Allows can resurrect.
 
-**22. Không bảo vệ endpoint cấp lại.** Minh tái cấp grant mới qua một API ít quyền hơn.
+**22. Leaving re-issuance endpoints unprotected.** Minh re-issues a new grant through a less-restricted API.
 
-**23. Chỉ kiểm REST.** GraphQL/RPC/WebSocket/cron có đường vào không revalidate.
+**23. Checking only REST.** GraphQL/RPC/WebSocket/cron expose paths lacking revalidation.
 
-**24. Không lưu actor/grant provenance.** Không thể điều tra ai đã làm gì sau revoke.
+**24. Omitting actor/grant provenance.** Impossible to investigate who did what post-revocation.
 
-## 32. Ma trận kiểm thử bảo mật cho thu hồi ủy quyền
+## 32. Security Test Matrix for Revoking Delegation
 
-### Dữ liệu mẫu
+### Sample Fixtures
 
-- Tenant A: Lan `tp-A-17` có quyền approver ở project A1; Minh `tp-A-24` là delegatee; Hoa `tp-A-31` có thể nhận ủy quyền cấp hai; An `tp-A-40` là security operator hạn chế.
-- Tenant B: một principal khác và `invoice-B-9`; tạo grant ID/ID invoice có thể trùng phần cục bộ để kiểm isolation.
-- D-101: Lan → Minh, `invoice:approve` project A1, giới hạn 50 triệu, `ACTIVE`, version 7.
-- D-202: Minh → Hoa, `invoice:approve` project A1, giới hạn 10 triệu, parent D-101.
-- D-301: Minh có một grant `invoice:read` **độc lập** do admin hợp lệ cấp; không phụ thuộc D-101.
-- `invoice-A-42` ở A1 có amount 23 triệu, state `SUBMITTED`; `invoice-A-43` ở A2; `invoice-A-44` ở A1 nhưng do Minh tạo.
-- Mô phỏng token D-101 còn hạn, cache Permit, PDP replica trễ, worker/job đang chờ, request approve trước/sau revocation và dữ liệu membership thay đổi.
+- Tenant A: Lan `tp-A-17` holds approver rights in project A1; Minh `tp-A-24` is delegatee; Hoa `tp-A-31` may receive second-hop delegation; An `tp-A-40` is a scoped security operator.
+- Tenant B: another principal and `invoice-B-9`; create partially colliding local grant/invoice IDs to test isolation.
+- D-101: Lan → Minh, `invoice:approve` project A1, 50M limit, `ACTIVE`, version 7.
+- D-202: Minh → Hoa, `invoice:approve` project A1, 10M limit, parent D-101.
+- D-301: Minh holds an **independent** `invoice:read` grant validly issued by an admin, unrelated to D-101.
+- `invoice-A-42` in A1 has amount 23M, state `SUBMITTED`; `invoice-A-43` is in A2; `invoice-A-44` is in A1 yet created by Minh.
+- Simulate unexpired D-101 tokens, Permit caches, lagging PDP replicas, queued workers/jobs, pre/post-revocation approve requests, and changing memberships.
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expected |
 | --- | --- | --- |
-| 1 | Lan có quyền revoke D-101 của mình | Cập nhật `REVOKED`, version/audit theo contract |
-| 2 | Minh là delegatee, muốn **relinquish** D-101 | Cho phép hoặc từ chối đúng action/policy từ bỏ |
-| 3 | User không liên quan gọi revoke D-101 | Deny; grant không đổi |
-| 4 | Tenant admin hạn chế muốn revoke grant ngoài project scope | Deny theo resource scope |
-| 5 | Security operator đúng scope dùng emergency revoke | Theo policy/approval; audit bắt buộc |
-| 6 | Client tự gửi `revokedBy="admin"` | Không thay actor từ authentication |
-| 7 | Client sửa `tenantId=B` khi revoke grant A | Không truy cập/đổi grant ngoài tenant |
-| 8 | Grant không tồn tại và grant ngoài quyền | Response không làm lộ metadata ngoài contract |
-| 9 | Grant đã `REVOKED`, caller hợp lệ gửi revoke lần nữa | Idempotent hoặc conflict đúng contract, không hồi sinh |
-| 10 | Hai request revoke đồng thời cùng version | Chỉ một transition hợp lệ, version/audit không trùng |
-| 11 | Caller gửi expectedVersion cũ | Conflict/recheck; không ghi đè state mới |
-| 12 | Actor bị revoke permission lúc đang chờ revoke commit | Revalidation/fence theo consistency contract |
-| 13 | DB commit revoke thất bại | Không báo success; grant không bị ghi nửa chừng |
-| 14 | Audit/outbox là obligation bắt buộc nhưng ghi lỗi | Transaction rollback hoặc bền vững tương đương |
-| 15 | Revoke `PENDING` chưa được chấp nhận | Đúng state transition; delegatee chưa có quyền |
-| 16 | Revoke `SUSPENDED` | Không mở quyền; chuyển `REVOKED` theo contract |
-| 17 | Revoke grant đã hết hạn | Không tăng quyền, trạng thái/audit theo policy |
-| 18 | Full revoke D-101, Minh dùng `invoice:approve` dựa D-101 | Deny sau mốc hiệu lực |
-| 19 | Revoke chỉ action approve, giữ quyền read qua grant mới | Read chỉ Permit trong scope còn hợp lệ |
-| 20 | Partial narrowing giảm amount 50M xuống 10M | Hóa đơn 23M không còn Permit bằng bản cũ |
-| 21 | Partial narrowing bị biến thành mở rộng project A2 | Bị chặn; không dùng API revoke để tăng quyền |
-| 22 | D-101 bị revoke nhưng D-301 read độc lập vẫn active | Quyền read độc lập còn hợp lệ nếu policy cho |
-| 23 | Minh có role `invoice_approver` độc lập | Không mặc định Deny mọi approval chỉ vì D-101 revoke |
-| 24 | Policy có explicit deny toàn actor | Quyền độc lập vẫn bị chặn theo deny precedence |
-| 25 | Revoke D-101, D-202 còn status ACTIVE | D-202 không cấp quyền qua ancestor đã revoke |
-| 26 | Revoke riêng D-202 | D-101 của Minh vẫn hiệu lực; hậu duệ D-202 không còn |
-| 27 | Chain D-101 → D-202 → D-303 quá depth budget | Không giả định Permit khi không xác minh đủ |
-| 28 | Grant con có project rộng hơn cha | Reject khi tạo hoặc không chấp nhận lúc đánh giá |
-| 29 | Grant con hết hạn sau cha | Không được hoạt động sau giới hạn cha |
-| 30 | Client tự gắn parent grant giả | Reject/validate ancestor, tenant, scope và chain |
-| 31 | Graph có vòng lặp cha–con | Không treo hoặc Permit sai; báo lỗi an toàn |
-| 32 | Delegator Lan mất role gốc, policy continuous authority | D-101 mất hiệu lực theo hợp đồng |
-| 33 | Delegator mất role nhưng grant có approval độc lập | Quyết định đúng policy đã phê duyệt, không đoán |
-| 34 | Delegatee Minh bị suspended | Không sử dụng D-101 dù status ACTIVE |
-| 35 | Tenant A bị suspended | Action thông thường không dùng delegation để bypass |
-| 36 | Client gửi time giả trước `validUntil` | Server dùng thời gian tin cậy; grant hết hạn bị chặn |
-| 37 | Invoice chuyển A1→A2 sau khi grant được cấp | D-101 không áp ngoài project A1 |
-| 38 | Invoice thuộc tenant B, grant D-101 ở A | Deny cross-tenant |
-| 39 | Invoice amount vượt 50M | Deny theo constraint |
-| 40 | Invoice do chính Minh tạo, policy cấm self-approve | Deny theo SoD dù delegation đúng |
-| 41 | Role action `invoice:read` dùng gọi approve | Deny BFLA, không suy quyền action |
-| 42 | Token D-101 đã phát, còn hạn sau revoke | Bị từ chối theo revocation SLA |
-| 43 | Chỉ revoke refresh token, access token vẫn dùng | Test phát hiện nếu contract đòi chặn token đang có |
-| 44 | Revoke một `jti` nhưng còn token khác cùng D-101 | Grant revoke chặn tất cả đường phụ thuộc D-101 |
-| 45 | JWT audience `reports-api` dùng tại `invoice-api` | Reject dù grant còn ACTIVE |
-| 46 | Client sửa claim `delegation_id` của JWT | Invalid signature/integrity; không được tin |
-| 47 | Positive cache ở edge còn `PERMIT` sau revoke | Không vượt cam kết freshness |
-| 48 | PDP replica chậm nhận revocation event | Strict path kiểm revision hoặc fail closed |
-| 49 | Invalidation consumer ACK nhưng API vẫn Permit | Test phát hiện enforcement còn stale |
-| 50 | PDP/relationship store timeout khi kiểm grant | Không dùng cache cũ như fallback Allow |
-| 51 | Grant status field thiếu hoặc response malformed | Không Permit từ dữ liệu thiếu/không xác minh |
-| 52 | Client gửi `chainVerified=true` tới Rego | Boolean client không phải bằng chứng |
-| 53 | Approve precheck trước revoke, commit sau revoke | Chặn/fence theo in-flight contract |
-| 54 | Revoke giao dịch concurrent với approve có lock protocol | Có thứ tự nhất quán; không side effect trái contract |
-| 55 | Version invoice đổi sau PDP Permit | Abort/recheck; không duyệt bằng dữ liệu cũ |
-| 56 | Grant revoke sau khi approval đã commit hợp lệ | Approval lịch sử không tự biến mất |
-| 57 | Worker nhận job khi grant đã revoke | Không approve/export trái quyền |
-| 58 | Worker đã dequeue nhưng chưa commit khi revoke xảy ra | Áp checkpoint/consistency contract đúng |
-| 59 | Queue replay lại job cũ sau revoke | Recheck, không dùng Permit cũ |
-| 60 | Queue payload tự khai `initiator=admin` | Không tin người khởi xướng từ payload giả |
-| 61 | WebSocket đã kết nối trước revoke | Command mới không dùng D-101 sau hiệu lực |
-| 62 | GraphQL mutation gọi use case bỏ PEP | Test phát hiện bypass; deny như REST |
-| 63 | gRPC nội bộ dùng quyền service thay initiator | Không bypass delegation/tenant/SoD |
-| 64 | Export job đã tạo, grant bị revoke trước query | Không phát file ngoài quyền theo contract |
-| 65 | Signed URL dài hạn sau revoke | Hệ thống xử lý đúng TTL/proxy/revocation contract |
-| 66 | Search/COUNT/facet dựa trên grant stale | Không rò metadata ngoài authorized set |
-| 67 | RAG retrieval sau revoke | Chunk cấm không đưa vào prompt/log |
-| 68 | Grant bị revoke rồi tái sử dụng cùng ID/version | Không làm token/cached Allow cũ sống lại |
-| 69 | User tự cấp lại grant sau khi bị revoke | Phải qua action và policy grant mới |
-| 70 | Actor không có quyền `delegation:inspect` xem audit grant | Không lộ chain, recipient hoặc reason nhạy cảm |
-| 71 | Audit revoke thành công nhưng object approval bị ghi sau revoke trái contract | Báo lỗi/regression nghiêm trọng |
-| 72 | Revocation propagation chậm hơn SLO | Giám sát phát hiện, fail closed/incident response |
+| 1 | Lan has permission to revoke her own D-101 | Updates `REVOKED`, version/audit per contract |
+| 2 | Minh as delegatee tries to **relinquish** D-101 | Allowed or denied per exact relinquish action/policy |
+| 3 | Unrelated user calls revoke on D-101 | Deny; grant unchanged |
+| 4 | Scoped tenant admin tries revoking grant outside project scope | Deny per resource scope |
+| 5 | In-scope security operator uses emergency revoke | Per policy/approval; mandatory audit |
+| 6 | Client sends `revokedBy="admin"` | Does not replace authenticated actor |
+| 7 | Client swaps `tenantId=B` when revoking grant A | Cannot access/modify out-of-tenant grant |
+| 8 | Nonexistent grant vs. unauthorized grant | Response leaks no metadata outside contract |
+| 9 | Grant already `REVOKED`, authorized caller sends revoke again | Idempotent or conflict per contract, no resurrection |
+| 10 | Two concurrent revoke requests with same version | Only one valid transition, no duplicate version/audit |
+| 11 | Caller sends stale expectedVersion | Conflict/recheck; never overwrite newer state |
+| 12 | Actor loses revoke permission while awaiting commit | Revalidation/fence per consistency contract |
+| 13 | DB commit for revoke fails | Never report success; no half-written grant |
+| 14 | Audit/outbox is mandatory obligation yet write fails | Transaction rollback or equivalent durability |
+| 15 | Revoke unaccepted `PENDING` grant | Proper state transition; delegatee has no access |
+| 16 | Revoke `SUSPENDED` grant | Does not unlock access; moves to `REVOKED` per contract |
+| 17 | Revoke already-expired grant | Does not widen access; state/audit per policy |
+| 18 | Full revoke D-101, Minh uses `invoice:approve` via D-101 | Deny after effective cutoff |
+| 19 | Revoke only approve action, keep read via new grant | Read Permits only within remaining valid scope |
+| 20 | Partial narrowing lowers amount 50M to 10M | 23M invoice no longer Permits via old version |
+| 21 | Partial narrowing attempts expanding to project A2 | Blocked; revoke API cannot expand authority |
+| 22 | D-101 revoked yet independent read D-301 stays active | Independent read remains valid if policy allows |
+| 23 | Minh holds independent `invoice_approver` role | Do not blindly Deny all approvals just because D-101 revoked |
+| 24 | Policy has actor-wide explicit deny | Independent permissions also blocked per deny precedence |
+| 25 | Revoke D-101 while D-202 still reads ACTIVE | D-202 grants no authority via revoked ancestor |
+| 26 | Revoke D-202 alone | Minh's D-101 remains valid; D-202 descendants invalidated |
+| 27 | Chain D-101 → D-202 → D-303 exceeds depth budget | Never assume Permit without full verification |
+| 28 | Child grant has broader project than parent | Reject at creation or disallow at evaluation |
+| 29 | Child grant expires after parent | Cannot operate past parent's bound |
+| 30 | Client injects forged parent grant | Reject/validate ancestor, tenant, scope, and chain |
+| 31 | Graph has parent–child cycle | Never hang or Permit wrongly; safe error |
+| 32 | Delegator Lan loses source role, continuous authority policy | D-101 loses validity per contract |
+| 33 | Delegator loses role yet grant has independent approval | Decide per approved policy, never guess |
+| 34 | Delegatee Minh is suspended | Cannot use D-101 even if status ACTIVE |
+| 35 | Tenant A is suspended | Normal actions cannot bypass via delegation |
+| 36 | Client sends fake clock before `validUntil` | Server uses trusted time; expired grant blocked |
+| 37 | Invoice moves A1→A2 after grant issued | D-101 does not apply outside project A1 |
+| 38 | Invoice belongs to tenant B, grant D-101 in A | Deny cross-tenant |
+| 39 | Invoice amount exceeds 50M | Deny per constraint |
+| 40 | Invoice created by Minh himself, policy forbids self-approve | Deny per SoD despite valid delegation |
+| 41 | `invoice:read` action role used to invoke approve | Deny BFLA, never infer actions |
+| 42 | Issued D-101 token still unexpired after revoke | Rejected per revocation SLA |
+| 43 | Only refresh token revoked, access token still accepted | Test catches failure if contract requires blocking active tokens |
+| 44 | One `jti` revoked yet another token for D-101 exists | Grant revocation blocks all D-101-dependent paths |
+| 45 | JWT audience `reports-api` used at `invoice-api` | Reject despite ACTIVE grant |
+| 46 | Client alters JWT `delegation_id` claim | Invalid signature/integrity; rejected |
+| 47 | Edge positive cache still holds `PERMIT` after revoke | Must not exceed freshness commitment |
+| 48 | PDP replica lags behind revocation event | Strict path checks revision or fails closed |
+| 49 | Invalidation consumer ACKs yet API still Permits | Test detects stale enforcement |
+| 50 | PDP/relationship store times out checking grant | Never fall back to stale cache Allow |
+| 51 | Grant status field missing or malformed response | Never Permit from missing/unverified data |
+| 52 | Client sends `chainVerified=true` to Rego | Client Boolean is not evidence |
+| 53 | Approve precheck before revoke, commit after revoke | Blocked/fenced per in-flight contract |
+| 54 | Concurrent revoke and approve with lock protocol | Consistent ordering; zero unauthorized side effects |
+| 55 | Invoice version changes after PDP Permit | Abort/recheck; never approve stale data |
+| 56 | Grant revoked after approval validly committed | Historical approval does not vanish |
+| 57 | Worker picks up job after grant revoked | Do not approve/export unauthorized |
+| 58 | Worker dequeued yet uncommitted when revoke happens | Enforce exact checkpoint/consistency contract |
+| 59 | Queue replays old job after revoke | Recheck, never reuse stale Permit |
+| 60 | Queue payload declares `initiator=admin` | Never trust forged initiator from payload |
+| 61 | WebSocket connected before revoke | New commands cannot use D-101 past effective cutoff |
+| 62 | GraphQL mutation calls use case bypassing PEP | Test detects bypass; denies like REST |
+| 63 | Internal gRPC uses service authority instead of initiator | Never bypass delegation/tenant/SoD |
+| 64 | Export job created, grant revoked before query | Do not release out-of-scope file per contract |
+| 65 | Long-lived signed URL after revoke | System enforces TTL/proxy/revocation contract |
+| 66 | Search/COUNT/facets rely on stale grant | Never leak metadata outside authorized set |
+| 67 | RAG retrieval post-revoke | Forbidden chunks never enter prompt/log |
+| 68 | Grant revoked then same ID/version reused | Never resurrect old tokens/cached Allows |
+| 69 | User self-reissues grant after revocation | Must pass new grant action and policy |
+| 70 | Actor lacking `delegation:inspect` views grant audit | Never leak chain, recipient, or sensitive reason |
+| 71 | Revoke audit succeeds yet object approval commits past contract | Report serious bug/regression |
+| 72 | Revocation propagation exceeds SLO | Monitoring detects, fail closed / incident response |
 
-### Property-based invariants
+### Property-Based Invariants
 
 ```text
-Invariant 1 — Đúng grant:
-  RevokingGrant(D) không được sửa grant D' khác tenant/scope
-  trừ khi cascade được policy cho phép rõ.
+Invariant 1 — Exact grant:
+  RevokingGrant(D) must not modify grant D' of another tenant/scope
+  unless cascading is explicitly permitted by policy.
 
-Invariant 2 — Không hồi sinh:
+Invariant 2 — No resurrection:
   grant.status == REVOKED
-  => không trở lại ACTIVE cùng authority identity/version
-     chỉ nhờ token/cached decision cũ.
+  => never returns to ACTIVE with same authority identity/version
+     merely from old tokens/cached decisions.
 
 Invariant 3 — Chain:
   ChildUsesDelegatedAuthority
-  => mọi ancestor bắt buộc đều còn valid tại mốc consistency.
+  => all mandatory ancestors remain valid at consistency point.
 
-Invariant 4 — Đường cấp quyền độc lập:
-  Revoke(D) => quyền do D sinh ra chấm dứt;
-  không suy rằng mọi source of authority khác đều bị thu hồi.
+Invariant 4 — Independent authority paths:
+  Revoke(D) => authority conferred by D ends;
+  does not imply all other authority sources are revoked.
 
 Invariant 5 — Tenant/action/object:
   Grant.tenant != Resource.tenant
   OR requestedAction not covered
   OR resource not in grant scope
-  => không Permit bằng grant đó.
+  => never Permit via that grant.
 
 Invariant 6 — Revoker:
-  Actor thiếu delegation:revoke trên D
-  => D.status/version không đổi, audit không giả commit.
+  Actor lacking delegation:revoke on D
+  => D.status/version unchanged, audit never fakes commit.
 
 Invariant 7 — In-flight:
-  Sau effective-revoke cutoff được contract xác định,
-  không có protected side effect mới được commit dựa trên D.
+  Past the contract-defined effective-revoke cutoff,
+  no new protected side effect commits based on D.
 
 Invariant 8 — Freshness:
-  Không chứng minh được grant/chain revision đủ mới
-  => không dùng stale ALLOW làm chứng cứ.
+  Unable to prove grant/chain revision is sufficiently fresh
+  => never use stale ALLOW as evidence.
 
 Invariant 9 — Async:
-  Queue/cache/token/job/signed URL không được tự mở rộng
-  authority của initiator hoặc vượt SLA revocation.
+  Queues/caches/tokens/jobs/signed URLs must never widen
+  initiator authority or exceed revocation SLA.
 
 Invariant 10 — Audit:
-  Mỗi grant mutation đã commit có provenance chính xác;
-  side effect sau Deny/error không được xảy ra.
+  Every committed grant mutation has accurate provenance;
+  zero side effects occur after Deny/error.
 ```
 
-## 33. Ví dụ kiểm thử âm tính và race condition
+## 33. Negative and Race Condition Test Examples
 
-Những đoạn dưới là **test pseudocode**, phụ thuộc helper riêng của dự án:
+Below is **test pseudocode**, depending on project-specific helpers:
 
 ```ts
 it("rejects delegated approval after revocation", async () => {
@@ -1373,26 +1373,26 @@ it("blocks stale approval when revoke commits first", async () => {
 });
 ```
 
-**Điều kiện quan trọng của test race:** helper phải bảo đảm revoke **đã commit và trả thành công trước khi** request approval được cho phép commit. Nếu lock protocol khiến revoke phải chờ approval, test sẽ bị deadlock hoặc không kiểm đúng thứ tự; trong trường hợp đó cần một scenario khác có linearization order được kiểm soát. Không chỉ assert status; phải assert **DB, queue/outbox, cache, artifact và audit**.
+**Critical requirement for race tests:** the helper must ensure revoke **committed and returned success before** the approval request is allowed to commit. If a locking protocol forces revoke to wait on approval, the test would deadlock or test the wrong ordering; in that case use another scenario with a controlled linearization order. Never assert status alone; assert **DB, queue/outbox, cache, artifacts, and audit**.
 
-### Test quyền còn độc lập
+### Testing Remaining Independent Permissions
 
-Khi D-101 bị revoke, test cần bảo đảm:
+When D-101 is revoked, tests must verify:
 
 ```text
-Minh gọi approve D-101       -> DENY nếu không còn quyền khác.
-Minh gọi read bằng D-301     -> PERMIT nếu D-301 hợp lệ.
-Minh có role approver trực tiếp
-  -> evaluation theo role đó, không tự Deny mọi request.
-Minh bị explicit-deny theo security policy
-  -> role/grant độc lập cũng có thể bị chặn.
+Minh calls approve with D-101  -> DENY if no other authority remains.
+Minh calls read with D-301      -> PERMIT if D-301 is valid.
+Minh holds direct approver role
+  -> evaluated per that role, not blindly Denying every request.
+Minh has actor-wide explicit-deny per security policy
+  -> independent role/grant may also be blocked.
 ```
 
-Đây là **bài học về provenance quyền**: thu hồi một delegation path, không biến một thông tin “đã revoke D-101” thành lệnh cấm mọi thao tác của một principal trừ khi policy có quy tắc deny rộng tương ứng.
+This is a **lesson in authority provenance**: revoking one delegation path must not turn "D-101 revoked" into a blanket ban on every operation of a principal unless policy has a broad deny rule.
 
-## 34. Bài tập tình huống: revoke thành công nhưng quyền vẫn hoạt động
+## 34. Case Study: Revoke Succeeded Yet Permissions Still Work
 
-Một ứng dụng dùng:
+An application uses:
 
 ```ts
 async function revoke(req, res) {
@@ -1411,25 +1411,25 @@ async function approve(req, res) {
 }
 ```
 
-Hãy xác định ít nhất mười vấn đề:
+Identify at least ten flaws:
 
-1. **Revoke không xác thực revoker** và không kiểm `delegation:revoke`.
-2. **Revoke tra grant chỉ theo ID**, thiếu tenant binding.
-3. **Không kiểm scope hoặc quyền revoker với grant**, có thể hủy quyền người khác.
-4. **Không validate transition/version**, concurrent requests ghi đè nhau.
-5. **Không audit/`revoked_at`/outbox/invalidation**, thiếu provenance và propagation.
-6. **Trả success không gắn với commit thật**, error handling không rõ.
-7. **Approve chỉ kiểm chữ ký và expiry token**, không tra trạng thái D-101 đang bị revoke.
-8. **`scope.includes` có thể không phải phép so khớp permission chuẩn**, dễ nhận nhầm chuỗi hoặc thiếu kiểm exact action.
-9. **Approve lấy invoice ID từ client nhưng không resolve tenant/project**.
-10. **Không kiểm owner/ACL/ABAC/state/amount/SoD**, delegated scope không đủ.
-11. **Không có grant/chain version check**, con D-202 có thể vẫn được dùng.
-12. **Không chống TOCTOU**, token check xong resource/grant có thể thay đổi trước commit.
-13. **Không kiểm principal của delegatee từ authentication**, có nguy cơ confused deputy.
-14. **Không bảo vệ side effect**, có thể duyệt invoice bằng role/service privilege khác mà không có policy.
-15. **Không xử lý job/worker/cache/Search/GraphQL**, vẫn có các đường vào ngoài REST.
+1. **Revoke does not authenticate the revoker** and does not check `delegation:revoke`.
+2. **Revoke looks up the grant solely by ID**, missing tenant binding.
+3. **No scope or revoker-authority check on the grant**, allowing canceling others' rights.
+4. **No transition/version validation**, allowing concurrent requests to overwrite each other.
+5. **No audit/`revoked_at`/outbox/invalidation**, lacking provenance and propagation.
+6. **Returns success disconnected from real commit**, unclear error handling.
+7. **Approve checks only token signature and expiry**, never querying D-101's revoked state.
+8. **`scope.includes` may not be proper permission matching**, vulnerable to substring confusion or missing exact action checks.
+9. **Approve takes invoice ID from client without resolving tenant/project**.
+10. **Skips owner/ACL/ABAC/state/amount/SoD**, delegated scope is unchecked.
+11. **No grant/chain version check**, child D-202 could remain usable.
+12. **No TOCTOU defense**, resource/grant can change between token check and commit.
+13. **Does not check authenticated delegatee principal**, creating confused deputy risk.
+14. **Side effects unprotected**, invoices could be approved via another role/service privilege lacking policy.
+15. **Ignores jobs/workers/caches/Search/GraphQL**, leaving non-REST entry points open.
 
-### Hướng sửa kiến trúc
+### Architectural Fix Direction
 
 ```text
 Revoke:
@@ -1450,33 +1450,33 @@ Approve:
   -> audit actual side effect
 ```
 
-Một thay đổi thiết kế quan trọng là **không biến grant trong JWT thành authority vô thời hạn**. Token có thể cung cấp tham chiếu grant, nhưng quyết định hành động nhạy cảm cần đủ bằng chứng trạng thái/consistency ở nơi sử dụng.
+A key design shift is **never turning a grant inside a JWT into unbounded authority**. Tokens may carry a grant reference, while sensitive decisions require live state/consistency proof at usage time.
 
-## 35. Checklist triển khai Revoking delegation
+## 35. Revoking Delegation Implementation Checklist
 
-- Đã phân biệt **delegator, delegatee, actor, executor, effective subject, grant ID và chain** chưa?
-- Delegation có tenant, action, resource/object scope, giới hạn ABAC, validity window, status và version rõ ràng không?
-- Có action riêng `delegation:revoke`/`emergency_revoke`; kiểm actor được phép thu hồi **đúng grant** không?
-- Revocation khác expiry, token revoke, role revoke và compensation của giao dịch đã commit đã được tài liệu hóa chưa?
-- Có định nghĩa **thời điểm hiệu lực** và SLA thu hồi cho API, PDP replicas, cache, worker và token chưa?
-- Full revoke, partial revoke và grant replacement có giữ non-escalation và không hồi sinh grant ID/version cũ không?
-- Grant trong chain có bị vô hiệu khi ancestor revoke; có kiểm circle, depth và scope subset không?
-- Có phân biệt **đường quyền độc lập còn hiệu lực** với quyền do grant bị revoke cung cấp không?
-- Delegator mất quyền gốc, delegatee bị suspend hoặc tenant bị disable có semantics được xác định không?
-- Database có tenant-scoped composite keys, protected write, optimistic version/lock, audit và outbox không?
-- Revoke và delegated action chạy đồng thời có protocol check/fence thích hợp với in-flight contract không?
-- PDP/PEP có xác minh grant/chain/status/validity từ PIP tin cậy, không tin client Boolean/`ownerId`/`scope` không?
-- JWT, opaque tokens, refresh token, `jti` denylist và introspection có chiến lược revocation rõ không?
-- Cache key/TTL/invalidation có phản ánh grant version, tenant, principal, action, object và policy/context không?
-- Worker/queue/cron/WebSocket/GraphQL/gRPC có recheck initiator và authority ở đúng mốc thực thi không?
-- Export, file download, signed URL, search/RAG, COUNT/facets có tránh phát dữ liệu ngoài quyền sau revoke không?
-- Emergency/offboarding revoke có audit, approval/incident scope, version/epoch và giám sát delay không?
-- Error/missing PIP/PDP/stale replica có **fail closed**, không fallback cached `PERMIT` không?
-- Audit ghi decision, commit, actor thực, grant/chain version và side effect; có bảo vệ PII/secrets không?
-- Test có bao phủ cross-tenant, BOLA/BFLA, chain ancestor, quyền độc lập, token còn hạn, revoke–use race, replay, job stale và synthetic revocation latency chưa?
+- Are **delegator, delegatee, actor, executor, effective subject, grant ID, and chain** clearly distinguished?
+- Does delegation have explicit tenant, action, resource/object scope, ABAC bounds, validity window, status, and version?
+- Is there a dedicated `delegation:revoke`/`emergency_revoke` action checking whether the actor may revoke **that exact grant**?
+- Is revocation documented as distinct from expiry, token revocation, role revocation, and compensation of committed transactions?
+- Are **effective cutoffs** and revocation SLAs defined for APIs, PDP replicas, caches, workers, and tokens?
+- Do full revocation, partial revocation, and grant replacement preserve non-escalation without resurrecting old grant IDs/versions?
+- Are grants in chains invalidated when an ancestor is revoked; are cycles, depth, and scope subsets checked?
+- Are **independent remaining valid paths** distinguished from authority conferred by the revoked grant?
+- Are semantics defined for when a delegator loses source authority, a delegatee is suspended, or a tenant is disabled?
+- Does the database use tenant-scoped composite keys, guarded writes, optimistic versions/locks, audits, and outbox?
+- Do concurrent revokes and delegated actions have checking/fencing protocols aligned with the in-flight contract?
+- Do PDP/PEP verify grants/chains/status/validity from trusted PIPs without trusting client Booleans/`ownerId`/`scope`?
+- Do JWTs, opaque tokens, refresh tokens, `jti` denylists, and introspection have a clear revocation strategy?
+- Do cache keys/TTLs/invalidation reflect grant version, tenant, principal, action, object, and policy/context?
+- Do workers/queues/cron/WebSocket/GraphQL/gRPC recheck initiator and authority at execution time?
+- Do exports, file downloads, signed URLs, search/RAG, and COUNT/facets prevent leaking out-of-scope data post-revocation?
+- Do emergency/offboarding revocations include audits, approval/incident scope, versions/epochs, and lag monitoring?
+- Do PIP/PDP errors or stale replicas **fail closed** without falling back to cached `PERMIT`?
+- Do audits log decisions, commits, real actors, grant/chain versions, and side effects while protecting PII/secrets?
+- Do tests cover cross-tenant, BOLA/BFLA, chain ancestors, independent authority, unexpired tokens, revoke–use races, replay, stale jobs, and synthetic revocation latency?
 
-## Tổng kết
+## Summary
 
-**Revoking delegation** không chỉ là đổi một grant từ `ACTIVE` thành `REVOKED`. Để thu hồi **thực sự có hiệu lực**, hệ thống phải xác định actor được quyền revoke, đúng tenant/action/resource và phạm vi của grant; cập nhật source of truth có version/audit; xử lý **chuỗi ủy quyền**, token/session/cache và mọi đường thực thi dựa trên grant. **Thu hồi một grant làm mất đường quyền từ grant đó**, nhưng không tự xóa quyền độc lập khác hoặc hoàn tác hành động đã commit trước thời điểm thu hồi hợp lệ.
+**Revoking delegation** is not merely changing a grant from `ACTIVE` to `REVOKED`. For revocation to **truly take effect**, the system must verify an actor authorized to revoke, the exact tenant/action/resource and grant scope; update the source of truth with versioning/auditing; and address **delegation chains**, tokens/sessions/caches, and every execution path relying on the grant. **Revoking a grant ends the authority path from that grant**, without automatically erasing other independent permissions or undoing actions validly committed before the effective cutoff.
 
-Đối với action nhạy cảm, **kiểm grant ở đầu request chưa đủ** nếu quyền có thể bị thu hồi trước commit: cần consistency contract, re-evaluation, transaction/locking hoặc version fencing đúng nguồn dữ liệu. PEP/PDP phải kết hợp **RBAC, ABAC, owner/ACL/ReBAC, SoD, tenant principal và object-level policy**, chỉ thực thi khi có Permit hợp lệ và mọi obligation bắt buộc được xử lý. Với **fail closed, least privilege, audit có provenance, kiểm thử race và giám sát độ trễ revocation**, hệ thống mới có thể cam kết rằng quyền ủy quyền không tiếp tục bị sử dụng sau khi hết hiệu lực theo chính sách.
+For sensitive actions, **checking the grant at the start of a request is insufficient** if authority can be revoked before commit: you need a consistency contract, re-evaluation, transactions/locking, or version fencing against authoritative data. PEP/PDP must combine **RBAC, ABAC, owner/ACL/ReBAC, SoD, tenant principals, and object-level policies**, executing only upon a valid Permit with all mandatory obligations handled. Only with **fail closed, least privilege, provenance-rich audits, race testing, and revocation latency monitoring** can a system stand behind its promise that delegated authority stops being used once expired or revoked by policy.

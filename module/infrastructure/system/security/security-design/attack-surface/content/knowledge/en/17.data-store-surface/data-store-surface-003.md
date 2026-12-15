@@ -1,36 +1,36 @@
 # Database admin console
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể nhận diện các giao diện và đường truy cập dùng để quản trị database; phân biệt control plane với data plane; đánh giá rủi ro từ console công khai, tài khoản đặc quyền, query editor, export, backup và thao tác thay đổi schema; đồng thời thiết kế quyền truy cập theo nhiệm vụ, phân đoạn mạng, xác thực mạnh và phiên quản trị có kiểm soát. Bạn cũng sẽ biết cách bảo vệ console do cloud provider quản lý, ghi audit, theo dõi hành vi bất thường, quản lý break-glass và kiểm thử trong phạm vi được phê duyệt.
+After this lesson, you will be able to identify interfaces and access paths used to administer databases; distinguish the control plane from the data plane; assess risks from public consoles, privileged accounts, query editors, exports, backups, and schema modification operations; and design role-based access, network segmentation, strong authentication, and controlled administrative sessions. You will also know how to secure cloud-provider-managed consoles, record audits, monitor anomalous behavior, manage break-glass access, and test within an approved scope.
 
-## 1. Database admin console là gì?
+## 1. What is a database admin console?
 
-**Database admin console** là giao diện hoặc công cụ cho phép người vận hành, DBA, developer hoặc automation quan sát và quản trị hệ quản trị cơ sở dữ liệu. Console có thể là ứng dụng web, giao diện cloud provider, desktop client, CLI, plugin IDE hoặc API quản trị.
+A **database admin console** is an interface or tool that allows operators, DBAs, developers, or automation to inspect and administer a database management system. A console can be a web application, cloud provider UI, desktop client, CLI, IDE plugin, or management API.
 
-Các chức năng thường có:
+Typical capabilities include:
 
-- Xem database, schema, table, index, view và metadata.
-- Chạy truy vấn SQL hoặc command quản trị.
-- Tạo, sửa, xóa database object và user/role.
-- Cấu hình replication, backup, restore và maintenance.
-- Theo dõi connection, query, lock, transaction và hiệu năng.
-- Export/import dữ liệu hoặc tải snapshot.
-- Thay đổi parameter, network access, encryption và audit settings.
-- Quản lý cluster, failover, read replica và nâng cấp phiên bản.
+- Viewing databases, schemas, tables, indexes, views, and metadata.
+- Running SQL queries or administrative commands.
+- Creating, modifying, and deleting database objects and users/roles.
+- Configuring replication, backup, restore, and maintenance.
+- Monitoring connections, queries, locks, transactions, and performance.
+- Exporting/importing data or downloading snapshots.
+- Modifying parameters, network access, encryption, and audit settings.
+- Managing clusters, failover, read replicas, and version upgrades.
 
-Ví dụ có thể gồm web console của dịch vụ database, công cụ như pgAdmin hoặc Adminer, database IDE/client, shell quản trị, giao diện của cloud provider và API điều khiển cluster. Một công cụ không được gọi là “console” vẫn thuộc bề mặt quản trị nếu nó có thể thực hiện thao tác đặc quyền.
+Examples include a database service's web console, tools like pgAdmin or Adminer, database IDEs/clients, administrative shells, cloud provider consoles, and cluster control APIs. Even if a tool is not called a "console," it belongs to the administrative surface if it can perform privileged operations.
 
-Database admin console là bề mặt tấn công có tác động cao vì nó thường kết hợp quyền truy cập dữ liệu, thay đổi cấu trúc, quản lý danh tính và điều khiển vận hành. Nếu console bị lộ hoặc tài khoản quản trị bị chiếm, attacker có thể đọc/xuất dữ liệu, sửa hoặc xóa dữ liệu, tạo principal mới, thay đổi audit, tắt backup hoặc làm gián đoạn dịch vụ.
+Database admin consoles represent a high-impact attack surface because they frequently combine data access, structural changes, identity management, and operational control. If a console is exposed or an admin account is compromised, an attacker can read/export data, modify or delete data, create new principals, alter auditing, disable backups, or disrupt services.
 
-## 2. Control plane và data plane
+## 2. Control plane and data plane
 
-Khi kiểm kê database console, cần phân biệt hai lớp:
+When inventorying database consoles, distinguish two layers:
 
-- **Data plane:** nơi client và ứng dụng gửi truy vấn, đọc/ghi dữ liệu qua database protocol.
-- **Control plane:** nơi quản trị viên tạo cluster, thay đổi cấu hình, quản lý network, backup, identity, version và lifecycle của database service.
+- **Data plane:** where clients and applications send queries and read/write data over database protocols.
+- **Control plane:** where administrators create clusters, modify configurations, manage networking, backups, identities, versions, and the lifecycle of the database service.
 
-Một dịch vụ managed database có thể cung cấp control plane qua cloud console/API và data plane qua endpoint database. Hai lớp có thể dùng danh tính, mạng, audit và quyền khác nhau.
+A managed database service may expose its control plane via cloud consoles/APIs and its data plane via database endpoints. The two layers can use different identities, networks, audits, and permissions.
 
 ```mermaid
 flowchart TD
@@ -46,422 +46,422 @@ flowchart TD
     AUDIT --> SIEM
 ```
 
-Không nên coi việc database endpoint không public là đủ để bảo vệ database. Cloud control plane có thể vẫn cho phép thay đổi firewall, tạo snapshot hoặc cấp credential; ngược lại, một user có quyền SQL rộng không nhất thiết có quyền thay đổi cấu hình cloud. Cần đánh giá cả hai đường.
+Do not assume keeping the database endpoint non-public is sufficient to protect the database. The cloud control plane may still allow modifying firewalls, creating snapshots, or issuing credentials; conversely, a user with broad SQL privileges does not necessarily hold cloud configuration rights. Assess both paths.
 
-### 2.1. Bề mặt quản trị thường bị bỏ sót
+### 2.1. Frequently Overlooked Administrative Surfaces
 
-- Console web cài trong mạng nội bộ nhưng có thể truy cập qua VPN hoặc identity proxy.
-- Desktop client kết nối trực tiếp từ laptop DBA.
-- CLI và automation dùng credential lưu trong pipeline hoặc workstation.
-- API của cloud provider hoặc database service.
-- Bastion, jump host, session manager và port-forward.
-- Monitoring, query analyzer hoặc backup console có quyền đọc metadata/dữ liệu.
-- Công cụ migration, schema deployment và data export.
-- Plugin hoặc extension có thể thực thi query hay truy cập credential.
+- Web consoles installed on internal networks yet reachable via VPN or identity proxies.
+- Desktop clients connecting directly from DBA laptops.
+- CLIs and automation using credentials stored in pipelines or workstations.
+- Cloud provider or database service APIs.
+- Bastions, jump hosts, session managers, and port-forwarding.
+- Monitoring, query analyzer, or backup consoles with read access to metadata/data.
+- Migration, schema deployment, and data export tools.
+- Plugins or extensions capable of executing queries or accessing credentials.
 
-Một công cụ chỉ được dùng “thỉnh thoảng” vẫn cần được kiểm kê. Công cụ cũ có thể còn credential, listener hoặc quyền truy cập mà không có owner.
+Tools used only "occasionally" must still be inventoried. Legacy tools may retain credentials, listeners, or access rights without an owner.
 
-## 3. Lập bản đồ database admin console surface
+## 3. Mapping the database admin console surface
 
-Inventory cần bao gồm console, người dùng, đường mạng, quyền và database mà console có thể điều khiển.
+The inventory must cover consoles, users, network paths, permissions, and the databases each console can control.
 
-| Trường | Nội dung cần ghi nhận |
+| Field | Details to Record |
 |---|---|
-| Console ID | Định danh ổn định của giao diện/công cụ |
-| Console type | Web, cloud control plane, desktop client, CLI, API hoặc IDE plugin |
-| Database/service | Engine, cluster, instance, account và môi trường |
-| Endpoint | URL quản trị, hostname, IP, port hoặc API endpoint |
-| Exposure | Public, private, VPN, bastion, identity proxy hoặc local-only |
-| Identity provider | SSO, IAM, database auth, client certificate hoặc local account |
-| Privilege model | Read-only, operator, DBA, security admin, superuser hoặc automation role |
-| Network path | Source device, VPN, bastion, proxy, subnet và firewall |
-| Data access | Schema/table, tenant, classification và export permission |
-| Secret/key access | Credential, KMS key, backup key hoặc secret reference |
-| Audit source | Console audit, cloud audit, database audit và session recording |
-| Owner | Team vận hành và business/data owner |
-| Lifecycle | Version, patch, support status, last review và decommission plan |
+| Console ID | Stable identifier for the interface/tool |
+| Console type | Web, cloud control plane, desktop client, CLI, API, or IDE plugin |
+| Database/service | Engine, cluster, instance, account, and environment |
+| Endpoint | Admin URL, hostname, IP, port, or API endpoint |
+| Exposure | Public, private, VPN, bastion, identity proxy, or local-only |
+| Identity provider | SSO, IAM, database auth, client certificate, or local account |
+| Privilege model | Read-only, operator, DBA, security admin, superuser, or automation role |
+| Network path | Source device, VPN, bastion, proxy, subnet, and firewall |
+| Data access | Schema/table, tenant, classification, and export permissions |
+| Secret/key access | Credentials, KMS keys, backup keys, or secret references |
+| Audit source | Console audit, cloud audit, database audit, and session recording |
+| Owner | Operations team and business/data owner |
+| Lifecycle | Version, patches, support status, last review, and decommission plan |
 
-Nguồn khám phá có thể gồm cloud resource inventory, CMDB, DNS, firewall rule, VPN/bastion inventory, endpoint management, SSO application catalog, database connection log, pipeline configuration và repository. Đối chiếu danh sách console với các tài khoản và endpoint database thực tế để phát hiện công cụ không còn owner.
+Discovery sources include cloud resource inventories, CMDBs, DNS, firewall rules, VPN/bastion inventories, endpoint management, SSO application catalogs, database connection logs, pipeline configurations, and repositories. Reconcile the console list against actual database accounts and endpoints to detect unowned tools.
 
-## 4. Exposure và network access
+## 4. Exposure and network access
 
-Database admin console không nên được công khai rộng nếu không có yêu cầu nghiệp vụ đã đánh giá. Một giao diện quản trị public có thể trở thành mục tiêu dò quét, brute force, credential stuffing và khai thác lỗ hổng của web application hoặc dependency.
+Database admin consoles should not be broadly exposed publicly without an assessed business requirement. A public administrative interface becomes a target for scanning, brute force, credential stuffing, and exploiting web application or dependency vulnerabilities.
 
-Các mô hình truy cập thường gặp:
+Common access models:
 
-- **Private-only:** console chỉ có thể truy cập từ mạng quản trị hoặc endpoint private.
-- **VPN:** quản trị viên cần kết nối vào mạng được xác thực trước khi truy cập.
-- **Bastion/jump host:** console hoặc database chỉ nhận kết nối từ một điểm trung gian được kiểm soát.
-- **Zero-trust access proxy:** truy cập theo danh tính, thiết bị, posture và policy.
-- **Public endpoint có kiểm soát:** chỉ dùng khi thật sự cần, với identity mạnh, allowlist, WAF/proxy và giám sát phù hợp.
+- **Private-only:** the console is reachable only from a management network or private endpoint.
+- **VPN:** administrators must connect to an authenticated network before accessing the console.
+- **Bastion/jump host:** the console or database accepts connections only from a controlled intermediary.
+- **Zero-trust access proxy:** access governed by identity, device, posture, and policy.
+- **Controlled public endpoint:** used only when strictly required, with strong identity, allowlists, WAF/proxy, and appropriate monitoring.
 
-Kiểm tra cả IPv4 và IPv6, DNS record, public IP, load balancer, firewall, security group, network ACL và route. Tên miền có chữ `internal` hoặc việc console nằm trong VPC không tự chứng minh rằng nó không thể truy cập từ Internet hoặc từ mạng đối tác.
+Check both IPv4 and IPv6, DNS records, public IPs, load balancers, firewalls, security groups, network ACLs, and routes. Having `internal` in a domain name or placing a console inside a VPC does not prove it is unreachable from the Internet or partner networks.
 
-### 4.1. Phân đoạn mạng
+### 4.1. Network Segmentation
 
-Đặt console trong management subnet hoặc mạng quản trị riêng. Chỉ cho phép nguồn quản trị đã xác định truy cập cổng cần thiết. Tách đường đến console khỏi đường ứng dụng thông thường và hạn chế khả năng console kết nối sang các database không thuộc nhiệm vụ.
+Place consoles in a management subnet or dedicated administrative network. Allow only identified administrative sources on required ports. Separate paths to consoles from normal application traffic and restrict consoles from connecting to databases outside their scope.
 
-Database endpoint nên giới hạn nguồn theo application subnet, bastion hoặc workload identity phù hợp. Tránh mở port database cho toàn bộ VPC chỉ vì DBA cần truy cập; tạo đường quản trị riêng, có audit và thời hạn.
+Database endpoints should restrict sources to application subnets, bastions, or appropriate workload identities. Avoid opening database ports to an entire VPC just so DBAs can connect; establish a dedicated, audited, time-bound administrative path.
 
-### 4.2. Bastion và session manager
+### 4.2. Bastions and Session Managers
 
-Bastion giúp tập trung điểm truy cập nhưng trở thành tài sản đặc quyền cần bảo vệ. Cần harden host, cập nhật hệ điều hành, MFA, quyền tối thiểu, session logging và giới hạn outbound. Không lưu private key hoặc database password lâu dài trên jump host.
+Bastions centralize access points but become privileged assets that must be hardened. Harden the host, patch the OS, require MFA, enforce least privilege, enable session logging, and restrict outbound access. Never store long-lived private keys or database passwords on jump hosts.
 
-Session manager hoặc browser-based access có thể giảm nhu cầu mở inbound SSH/RDP, nhưng cần kiểm tra principal nào có quyền mở session, session có thể port-forward đến database nào và log có đủ để truy vết không.
+Session managers or browser-based access can reduce the need for inbound SSH/RDP, but require checking which principals can open sessions, which databases sessions can port-forward to, and whether logs provide sufficient traceability.
 
-## 5. Authentication và danh tính quản trị
+## 5. Authentication and administrative identities
 
-Console cần xác định rõ danh tính người dùng hoặc workload trước khi cấp quyền. Ưu tiên SSO với identity provider của tổ chức và MFA chống phishing cho tài khoản có quyền cao.
+Consoles must clearly establish user or workload identity before granting permissions. Prefer organizational SSO with an identity provider and phishing-resistant MFA for high-privilege accounts.
 
-Các kiểm soát:
+Controls:
 
-- Bắt buộc MFA cho DBA, cloud administrator và người có quyền export/backup.
-- Ưu tiên phishing-resistant authentication khi nền tảng hỗ trợ.
-- Tắt hoặc giới hạn local account/password mặc định và tài khoản dùng chung.
-- Dùng federated identity hoặc short-lived credential thay cho access key dài hạn.
-- Gắn tài khoản với cá nhân hoặc service identity có owner rõ ràng.
-- Tự động thu hồi quyền khi nhân sự chuyển vai trò hoặc rời tổ chức.
-- Kiểm tra session lifetime, idle timeout và re-authentication cho thao tác nhạy cảm.
-- Không dùng tài khoản superuser cho truy vấn đọc thông thường.
+- Enforce MFA for DBAs, cloud administrators, and users with export/backup privileges.
+- Prefer phishing-resistant authentication where supported by the platform.
+- Disable or restrict default local accounts/passwords and shared accounts.
+- Use federated identities or short-lived credentials instead of long-lived access keys.
+- Tie accounts to individuals or service identities with clear owners.
+- Automatically revoke access when personnel change roles or leave the organization.
+- Enforce session lifetimes, idle timeouts, and re-authentication for sensitive actions.
+- Do not use superuser accounts for routine read queries.
 
-### 5.1. Break-glass identity
+### 5.1. Break-Glass Identities
 
-Break-glass là danh tính khẩn cấp dùng khi hệ thống SSO hoặc quy trình thường không hoạt động. Tài khoản này cần được bảo vệ đặc biệt: credential được lưu trong vault phù hợp, quyền truy cập được giới hạn, có phê duyệt hoặc lý do khẩn cấp, phát cảnh báo khi sử dụng và review sau sự kiện.
+A break-glass identity is an emergency account used when SSO or normal workflows are unavailable. Protect these accounts carefully: store credentials in an appropriate vault, restrict access, require emergency justification or approval, trigger alerts on use, and review after the event.
 
-Không để break-glass trở thành tài khoản quản trị hằng ngày. Sau khi sử dụng, cần xác minh thao tác, rotate credential nếu policy yêu cầu và kiểm tra quyền đã được trả về trạng thái chuẩn.
+Never let break-glass accounts become day-to-day administrative accounts. After use, verify all actions taken, rotate credentials if required by policy, and verify privileges are restored to baseline.
 
-### 5.2. Tài khoản dịch vụ và automation
+### 5.2. Service Accounts and Automation
 
-Pipeline migration, backup agent, monitoring và operator có thể dùng service account. Mỗi principal cần scope riêng theo database, schema và nhiệm vụ. Không chia sẻ một credential superuser giữa pipeline, ứng dụng, DBA và monitoring.
+Migration pipelines, backup agents, monitoring, and operators may use service accounts. Scope each principal by database, schema, and task. Never share a single superuser credential across pipelines, applications, DBAs, and monitoring.
 
-Credential nên được lấy từ secret manager hoặc workload identity, có thời hạn phù hợp, rotation và audit. Không nhúng password vào script, Docker image, command line, notebook hoặc file cấu hình trong repository.
+Fetch credentials from a secret manager or workload identity with appropriate lifetimes, rotation, and auditing. Never embed passwords in scripts, Docker images, command lines, notebooks, or repository configuration files.
 
-## 6. Authorization và phân tách nhiệm vụ
+## 6. Authorization and separation of duties
 
-Xác thực cho biết ai đang truy cập; authorization xác định họ có thể làm gì. Console thường cung cấp nhiều quyền khác nhau và cần ánh xạ theo nhiệm vụ thực tế.
+Authentication identifies who is accessing; authorization determines what they can do. Consoles often expose varied capabilities that must map to actual job duties.
 
-| Vai trò | Quyền điển hình | Giới hạn nên áp dụng |
+| Role | Typical Permissions | Restrictions to Apply |
 |---|---|---|
-| Read-only analyst | Xem dữ liệu được phép và chạy truy vấn đọc | Chỉ schema/view cần thiết; giới hạn export |
-| Developer | Xem log hoặc dữ liệu thử nghiệm; deploy schema theo quy trình | Không có production superuser mặc định |
-| Operator | Restart, failover, maintenance và theo dõi trạng thái | Không mặc nhiên đọc toàn bộ dữ liệu nghiệp vụ |
-| DBA | Quản lý schema, index, user/role và hiệu năng | Quyền theo môi trường, có session audit |
-| Security auditor | Xem audit, policy và cấu hình bảo mật | Không có quyền sửa dữ liệu hoặc tắt audit |
-| Backup operator | Tạo/khôi phục backup theo phê duyệt | Tách quyền đọc backup khỏi quyền sử dụng key |
-| Cloud administrator | Quản lý resource và control plane | Không tự động được cấp quyền SQL trên mọi database |
+| Read-only analyst | View permitted data and run read queries | Required schemas/views only; restrict exports |
+| Developer | View logs or test data; deploy schemas via process | No default production superuser |
+| Operator | Restart, failover, maintenance, and status monitoring | No automatic read access to all business data |
+| DBA | Manage schemas, indexes, users/roles, and performance | Environment-scoped privileges with session auditing |
+| Security auditor | View audits, policies, and security configurations | No data modification or audit-disabling privileges |
+| Backup operator | Create/restore backups upon approval | Separate backup read rights from key usage rights |
+| Cloud administrator | Manage resources and control plane | Not automatically granted SQL privileges on every database |
 
-Áp dụng least privilege và separation of duties. Ví dụ, người yêu cầu restore production không nhất thiết là người phê duyệt và thực hiện restore. Người có quyền sửa audit policy không nên có thể xóa toàn bộ bằng chứng mà không có kiểm soát độc lập.
+Apply least privilege and separation of duties. For instance, the person requesting a production restore need not be the person approving and executing it. Users allowed to modify audit policies should not be able to delete all evidence without independent controls.
 
-### 6.1. Quyền ở cloud control plane và database engine
+### 6.1. Privileges Across the Cloud Control Plane and Database Engine
 
-Một người có quyền tạo snapshot hoặc sửa network rule trong cloud có thể tác động đến dữ liệu mà không cần đăng nhập SQL. Một database superuser có thể đọc dữ liệu và tạo role nhưng không nhất thiết có quyền thay đổi IAM của cloud account. Hai tập quyền phải được inventory và review riêng.
+Someone permitted to create snapshots or modify cloud network rules can affect data without ever logging into SQL. A database superuser can read data and create roles, yet may lack permissions to alter cloud IAM. Both permission sets must be inventoried and reviewed separately.
 
-Đánh giá quyền trên cả:
+Evaluate permissions across:
 
-- Cloud account/subscription/project và resource group.
-- Database cluster/instance và parameter group.
-- Database user, role, schema, table, view và stored procedure.
-- KMS key, secret store, backup vault và snapshot.
-- Network security group, private endpoint và DNS.
-- Audit configuration, log sink và monitoring destination.
+- Cloud accounts/subscriptions/projects and resource groups.
+- Database clusters/instances and parameter groups.
+- Database users, roles, schemas, tables, views, and stored procedures.
+- KMS keys, secret stores, backup vaults, and snapshots.
+- Network security groups, private endpoints, and DNS.
+- Audit configurations, log sinks, and monitoring destinations.
 
-## 7. Query editor và thao tác SQL đặc quyền
+## 7. Query editors and privileged SQL operations
 
-Query editor trong console có thể cho phép đọc, sửa, xóa dữ liệu hoặc thay đổi cấu trúc. Quyền thực thi cần tương xứng với nhiệm vụ và môi trường.
+Console query editors can allow reading, modifying, or deleting data and altering structures. Execution privileges must match job duties and environments.
 
-Các rủi ro:
+Risks:
 
-- Truy vấn đọc quá rộng hoặc bỏ qua filter theo tenant.
-- Lệnh thay đổi/xóa dữ liệu chạy nhầm production.
-- Query tốn tài nguyên gây lock, CPU, memory hoặc I/O exhaustion.
-- Tạo user/role mới hoặc cấp quyền vượt nhu cầu.
-- Thay đổi audit, replication, trigger hoặc stored procedure.
-- Chạy script từ nguồn không đáng tin.
-- Dùng console để xuất dữ liệu ra máy cá nhân hoặc dịch vụ ngoài.
+- Overly broad read queries or missing tenant filters.
+- Data modification/deletion commands run accidentally in production.
+- Resource-intensive queries causing locks or CPU, memory, or I/O exhaustion.
+- Creating new users/roles or granting excessive privileges.
+- Altering audits, replication, triggers, or stored procedures.
+- Running scripts from untrusted sources.
+- Using the console to export data to personal devices or external services.
 
-Biện pháp:
+Mitigations:
 
-- Tách read-only role khỏi role ghi và role quản trị schema.
-- Yêu cầu phê duyệt cho thao tác destructive hoặc thay đổi production quan trọng.
-- Dùng change window và migration có version cho thay đổi schema.
-- Áp dụng statement timeout, query limit, resource group hoặc workload management phù hợp.
-- Dùng transaction khi thích hợp và có kế hoạch rollback đã kiểm tra.
-- Ẩn hoặc mask dữ liệu nhạy cảm với người không cần xem.
-- Ghi query audit theo policy, đồng thời tránh log literal chứa secret hoặc dữ liệu nhạy cảm nguyên dạng.
+- Separate read-only roles from write roles and schema-administration roles.
+- Require approval for destructive actions or major production changes.
+- Use change windows and versioned migrations for schema changes.
+- Apply statement timeouts, query limits, resource groups, or workload management.
+- Use transactions where appropriate with tested rollback plans.
+- Hide or mask sensitive data for users who do not need to view it.
+- Record query audits per policy while avoiding logging literals containing secrets or raw sensitive data.
 
-Không dựa vào giao diện console để bảo đảm an toàn cho query. Quyền phải được thực thi ở database engine và được review độc lập.
+Do not rely on the console UI to keep queries safe. Privileges must be enforced in the database engine and independently reviewed.
 
-### 7.1. Production guardrails
+### 7.1. Production Guardrails
 
-Đối với thao tác production, có thể yêu cầu xác nhận môi trường, hiển thị cluster/account rõ ràng, phê duyệt hai người cho lệnh nguy hiểm và giới hạn quyền theo thời gian. Guardrail ở giao diện giúp giảm lỗi thao tác nhưng không thay thế authorization ở backend.
+For production actions, consider requiring environment confirmation, clearly displaying cluster/account context, dual approval for dangerous commands, and time-bound privileges. UI guardrails reduce operator error but do not replace backend authorization.
 
-Tránh để developer có thể chuyển sang production chỉ bằng cách đổi connection string nếu quy trình yêu cầu kiểm soát riêng. Credential và network path production cần được cấp theo vai trò và phê duyệt.
+Avoid letting developers switch to production merely by changing a connection string when policy requires separate controls. Production credentials and network paths must be granted based on role and approval.
 
-## 8. Export, import và truy cập dữ liệu hàng loạt
+## 8. Export, import, and bulk data access
 
-Export là một trong các chức năng có tác động lớn nhất của admin console. Một tài khoản có quyền đọc có thể trích xuất dữ liệu lớn mà không cần thay đổi database.
+Export is one of the highest-impact features of an admin console. A read-only account can extract large datasets without modifying the database.
 
-Kiểm soát:
+Controls:
 
-- Giới hạn ai được export và loại dữ liệu nào được export.
-- Áp dụng row/column-level policy, view hoặc masking phù hợp.
-- Giới hạn kích thước, số dòng, thời gian và tần suất export.
-- Ghi audit người yêu cầu, phạm vi dữ liệu, mục đích, nơi lưu và thời điểm.
-- Dùng vùng staging mã hóa, quyền truy cập ngắn hạn và TTL cho file export.
-- Không gửi file qua email hoặc kênh chia sẻ không được phê duyệt.
-- Quản lý URL tải xuống, token và quyền truy cập theo người nhận.
-- Có quy trình xóa/retention phù hợp cho file trung gian, cache và bản tải về.
+- Restrict who can export and which data types can be exported.
+- Apply row/column-level policies, views, or masking as appropriate.
+- Cap export size, row count, duration, and frequency.
+- Audit requester, data scope, purpose, storage destination, and timestamp.
+- Use encrypted staging areas, short-lived access, and TTLs for export files.
+- Prohibit sending files via email or unapproved sharing channels.
+- Control download URLs, tokens, and access per recipient.
+- Maintain proper deletion/retention workflows for intermediate files, caches, and downloads.
 
-Import cũng có rủi ro: dữ liệu có thể ghi đè bảng, tạo object hoặc kích hoạt parser lỗi. Kiểm tra nguồn, schema, định dạng, kích thước và quyền trước khi import; ưu tiên staging và transaction/rollback theo khả năng engine.
+Import also carries risk: data can overwrite tables, create objects, or trigger parser bugs. Validate source, schema, format, size, and permissions before importing; prefer staging and transactions/rollback per engine capabilities.
 
-## 9. Backup, snapshot và restore console
+## 9. Backup, snapshot, and restore consoles
 
-Console thường cho phép tạo, sao chép, tải hoặc khôi phục backup. Backup có thể chứa toàn bộ dữ liệu và thường có mức nhạy cảm tương đương database production.
+Consoles often permit creating, copying, downloading, or restoring backups. Backups can hold full datasets and typically carry sensitivity equivalent to the production database.
 
-Hãy kiểm tra:
+Verify:
 
-- Ai có thể tạo, liệt kê, copy, export hoặc xóa backup/snapshot?
-- Backup được mã hóa bằng key nào và ai có quyền dùng key?
-- Snapshot có thể được chia sẻ sang account/project khác không?
-- Có public access hoặc cross-region copy ngoài policy không?
-- Retention, legal hold và lifecycle policy có được áp dụng không?
-- Restore có yêu cầu phê duyệt, target isolation và kiểm tra dữ liệu không?
-- Backup log có thể bị sửa hoặc xóa bởi cùng principal thực hiện backup không?
-- Bản backup có được kiểm tra khả năng phục hồi định kỳ không?
+- Who can create, list, copy, export, or delete backups/snapshots?
+- Which key encrypts backups, and who can use that key?
+- Can snapshots be shared to other accounts/projects?
+- Is there any public access or out-of-policy cross-region copying?
+- Are retention, legal hold, and lifecycle policies applied?
+- Does restore require approval, target isolation, and data verification?
+- Can backup logs be modified or deleted by the same principal performing backups?
+- Are backups periodically tested for recoverability?
 
-### 9.1. Restore là thao tác nhạy cảm
+### 9.1. Restore is a Sensitive Operation
 
-Restore có thể ghi đè dữ liệu hiện tại, tạo database mới chứa dữ liệu cũ hoặc khôi phục credential/role đã bị thu hồi. Cần xác định source backup, timestamp, target, owner, ảnh hưởng đến replication và quyền truy cập sau restore.
+A restore can overwrite current data, create a new database with old data, or resurrect revoked credentials/roles. Identify the source backup, timestamp, target, owner, replication impact, and post-restore access privileges.
 
-Thử restore trong môi trường cô lập trước khi dùng production. Sau restore, kiểm tra role, network, secret, encryption, audit, retention và dữ liệu nhạy cảm. Không tự động đưa một bản restore ra mạng public chỉ vì source database trước đó có endpoint công khai.
+Test restores in an isolated environment before touching production. After restore, verify roles, networking, secrets, encryption, auditing, retention, and sensitive data. Never automatically expose a restored database to public networks simply because the original database previously had a public endpoint.
 
-## 10. Session quản trị và thiết bị truy cập
+## 10. Administrative sessions and access devices
 
-Phiên console có thể duy trì quyền đặc quyền trong thời gian dài. Nếu laptop, browser session hoặc token bị chiếm, attacker có thể thao tác như người quản trị.
+Console sessions can hold privileged access for extended periods. If a laptop, browser session, or token is compromised, an attacker can act as the administrator.
 
-Biện pháp:
+Measures:
 
-- Dùng thiết bị quản trị được quản lý và có endpoint protection.
-- Yêu cầu MFA và device posture phù hợp.
-- Giới hạn session lifetime, idle timeout và số phiên đồng thời.
-- Yêu cầu re-authentication cho export, role change, key operation và restore.
-- Không lưu password hoặc token trong browser profile không được bảo vệ.
-- Tắt session khi rời nhiệm vụ và thu hồi token khi nghi ngờ compromise.
-- Dùng privileged access workstation hoặc môi trường quản trị riêng khi cần.
-- Ghi nhận session start/end, principal, source device và hành động nhạy cảm.
+- Use managed administrative devices with endpoint protection.
+- Require MFA and appropriate device posture.
+- Enforce session lifetimes, idle timeouts, and concurrent session limits.
+- Require re-authentication for exports, role changes, key operations, and restores.
+- Do not save passwords or tokens in unprotected browser profiles.
+- Terminate sessions when stepping away and revoke tokens upon suspected compromise.
+- Use privileged access workstations or dedicated admin environments when required.
+- Log session start/end, principal, source device, and sensitive actions.
 
-Nếu console dùng cookie, kiểm tra Secure, HttpOnly, SameSite và CSRF protection theo kiến trúc. Với API token, giới hạn scope, audience, expiry và khả năng revoke. Không để một token của console có thể gọi mọi API quản trị chỉ vì UI cần một vài chức năng.
+If the console uses cookies, verify Secure, HttpOnly, SameSite, and CSRF protections per architecture. For API tokens, restrict scope, audience, expiry, and revocation capability. Do not let a single console token call every administrative API simply because the UI uses a subset of features.
 
-## 11. Bảo vệ chính ứng dụng admin console
+## 11. Securing the admin console application itself
 
-Web admin console cũng là một ứng dụng web thông thường, có thể có lỗi xác thực, authorization, XSS, CSRF, SSRF, upload hoặc dependency. Vì console có quyền lớn, một lỗi nhỏ có thể tạo tác động lớn.
+A web admin console is still a web application and can suffer from authentication, authorization, XSS, CSRF, SSRF, upload, or dependency flaws. Because consoles hold high privileges, a small bug can have severe impact.
 
-Các điểm cần review:
+Review areas:
 
-- SSO callback, session management và logout.
-- Authorization server-side cho từng chức năng và từng database resource.
-- CSRF protection cho thao tác thay đổi trạng thái.
-- Output encoding và DOM safety cho query result, error message và object metadata.
-- Input validation cho connection profile, hostname, port, import file và query parameter.
-- SSRF risk nếu console có chức năng test connection hoặc import từ URL.
-- Secret storage và credential masking.
-- Dependency, plugin, extension và browser integration.
-- Security headers, CSP, TLS và cache policy.
-- Error handling, debug endpoint và audit integrity.
+- SSO callbacks, session management, and logout.
+- Server-side authorization for each action and database resource.
+- CSRF protection for state-changing operations.
+- Output encoding and DOM safety for query results, error messages, and object metadata.
+- Input validation for connection profiles, hostnames, ports, import files, and query parameters.
+- SSRF risk if the console offers connection testing or URL imports.
+- Secret storage and credential masking.
+- Dependencies, plugins, extensions, and browser integrations.
+- Security headers, CSP, TLS, and cache policies.
+- Error handling, debug endpoints, and audit integrity.
 
-Không tin việc nút hoặc menu bị ẩn trên UI là kiểm soát authorization. Backend API phải kiểm tra quyền độc lập cho mỗi thao tác. Người dùng có thể gọi API trực tiếp hoặc sửa request.
+Never treat hidden UI buttons or menus as authorization controls. Backend APIs must verify permissions independently for every operation. Users can call APIs directly or modify requests.
 
-### 11.1. Connection profile và secret
+### 11.1. Connection Profiles and Secrets
 
-Console thường lưu connection profile gồm hostname, port, database name, username và đôi khi password. Credential cần được lưu trong secret manager hoặc secure credential store của nền tảng, có mã hóa và quyền truy cập hạn chế.
+Consoles often save connection profiles containing hostname, port, database name, username, and sometimes password. Store credentials in a secret manager or platform secure credential store with encryption and restricted access.
 
-Không lưu password trong plaintext local storage, file cấu hình chia sẻ, URL hoặc log. Mask credential khi hiển thị và không trả lại secret đầy đủ sau khi lưu. Nếu console hỗ trợ import/export profile, cần kiểm tra file export có chứa credential hay token không.
+Never store passwords in plaintext local storage, shared configuration files, URLs, or logs. Mask credentials on display and do not return full secrets after saving. If the console supports importing/exporting profiles, verify whether export files contain credentials or tokens.
 
-### 11.2. Plugin và extension
+### 11.2. Plugins and Extensions
 
-Plugin có thể mở rộng query, schema browsing, export hoặc cloud integration. Chỉ cho phép extension từ nguồn tin cậy, kiểm tra quyền cần thiết, version và quy trình cập nhật. Không cài plugin tùy tiện trên máy quản trị có quyền production.
+Plugins can extend querying, schema browsing, exporting, or cloud integrations. Allow extensions only from trusted sources, and inspect required permissions, versions, and update processes. Never install arbitrary plugins on administrative machines with production access.
 
-## 12. Database admin console trong cloud-managed service
+## 12. Database admin consoles in cloud-managed services
 
-Cloud provider có thể cung cấp console để quản lý database cluster, parameter group, backup, network và identity. Giao diện web thường dựa trên IAM của cloud account, trong khi database engine dùng database role riêng.
+Cloud providers may provide consoles to manage database clusters, parameter groups, backups, networking, and identities. Web UIs usually rely on cloud account IAM, while database engines use separate database roles.
 
-Kiểm tra:
+Check:
 
-- Ai có quyền xem, tạo, sửa, xóa hoặc restore database resource?
-- Ai có quyền tạo snapshot hoặc chia sẻ snapshot?
-- Ai có thể thay security group, subnet group, public accessibility hoặc private endpoint?
-- Ai có thể lấy secret, rotate credential hoặc thay KMS key policy?
-- Cloud audit log có ghi lại thao tác console/API không?
-- Control plane có MFA, conditional access và permission boundary không?
-- Cross-account role và support access được giới hạn thế nào?
-- Service-linked role có quyền đúng mục đích không?
+- Who can view, create, modify, delete, or restore database resources?
+- Who can create snapshots or share snapshots?
+- Who can change security groups, subnet groups, public accessibility, or private endpoints?
+- Who can retrieve secrets, rotate credentials, or change KMS key policies?
+- Do cloud audit logs capture console/API operations?
+- Does the control plane enforce MFA, conditional access, and permission boundaries?
+- How are cross-account roles and support access restricted?
+- Are service-linked roles scoped appropriately?
 
-Không giả định database private thì cloud control plane không thể tạo đường public. Principal có quyền sửa network hoặc endpoint setting có thể làm thay đổi exposure mà không cần quyền SQL. Cần theo dõi cả control-plane audit và database audit.
+Do not assume a private database prevents the cloud control plane from creating a public path. Principals permitted to alter network or endpoint settings can change exposure without SQL privileges. Monitor both control-plane audits and database audits.
 
-## 13. Logging, audit và giám sát hành vi quản trị
+## 13. Logging, auditing, and monitoring administrative behavior
 
-Audit cần đủ để trả lời ai đã truy cập console, từ đâu, vào database nào, thực hiện thao tác gì và kết quả ra sao.
+Audits must suffice to answer who accessed the console, from where, which database, what actions were taken, and the outcome.
 
-Các sự kiện nên ghi nhận:
+Events to log:
 
-- Login, MFA result, session creation/termination và failed login.
-- Thay đổi role, grant/revoke, user creation và credential rotation.
-- Query đặc quyền, DDL, DML nhạy cảm và bulk export theo policy.
-- Tạo/xóa database, cluster, replica và parameter change.
-- Backup, snapshot, restore, copy và share.
-- Thay network, public accessibility, firewall, endpoint và TLS setting.
-- Thay audit configuration, log destination và retention.
-- Truy cập secret, KMS key hoặc certificate liên quan.
-- Break-glass use và privileged session elevation.
+- Logins, MFA outcomes, session creation/termination, and failed logins.
+- Role changes, grants/revokes, user creation, and credential rotation.
+- Privileged queries, DDL, sensitive DML, and bulk exports per policy.
+- Database, cluster, and replica creation/deletion and parameter changes.
+- Backups, snapshots, restores, copies, and shares.
+- Network, public accessibility, firewall, endpoint, and TLS setting changes.
+- Audit configuration, log destination, and retention changes.
+- Access to related secrets, KMS keys, or certificates.
+- Break-glass usage and privileged session elevation.
 
-Log nên được gửi đến hệ thống tập trung có quyền truy cập tách biệt. Principal có quyền quản trị database không nên có thể xóa mọi log chứng minh hành động của chính họ. Bảo vệ integrity, retention và access policy của audit store.
+Send logs to a centralized system with segregated access permissions. Principals with database administration rights must not be able to erase logs proving their own actions. Protect audit store integrity, retention, and access policies.
 
-### 13.1. Query audit và dữ liệu nhạy cảm
+### 13.1. Query Audits and Sensitive Data
 
-Query log có thể chứa literal, email, token, dữ liệu cá nhân hoặc nội dung nghiệp vụ. Cần chọn mức audit phù hợp, mask hoặc redact dữ liệu nhạy cảm và giới hạn người có quyền xem. Với điều tra, ưu tiên query fingerprint, object, principal, thời gian và metadata cần thiết thay vì lưu toàn bộ payload nếu không có cơ sở.
+Query logs may contain literals, emails, tokens, personal data, or business content. Choose an appropriate audit level, mask or redact sensitive data, and restrict viewing permissions. For investigations, prefer query fingerprints, objects, principals, timestamps, and essential metadata over storing full payloads without justification.
 
-### 13.2. Phát hiện bất thường
+### 13.2. Anomaly Detection
 
-Các tín hiệu cần xem xét:
+Signals to monitor:
 
-- Login từ thiết bị, vị trí mạng hoặc thời gian khác baseline.
-- Nhiều lần thất bại đăng nhập hoặc MFA bất thường.
-- DBA sử dụng superuser cho thao tác không thường lệ.
-- Export lớn hoặc truy cập hàng loạt schema không thuộc nhiệm vụ.
-- Tạo role, grant quyền hoặc tắt audit ngoài change window.
-- Tạo snapshot hoặc chia sẻ backup sang account khác.
-- Thay đổi public accessibility hoặc security group.
-- Truy cập console sau khi user đã rời tổ chức hoặc đổi vai trò.
-- Break-glass account được dùng mà không có incident/ticket.
+- Logins from devices, network locations, or times outside baseline.
+- Multiple failed logins or unusual MFA patterns.
+- DBAs using superuser for atypical operations.
+- Large exports or bulk access across schemas outside normal duties.
+- Creating roles, granting privileges, or disabling audits outside change windows.
+- Creating snapshots or sharing backups to other accounts.
+- Changing public accessibility or security groups.
+- Console access after a user has left the organization or changed roles.
+- Break-glass accounts used without an incident/ticket.
 
-Một tín hiệu riêng lẻ không chứng minh compromise. Kết hợp identity, device, network, query audit, cloud audit và change record để xác minh.
+A single signal does not prove compromise. Correlate identity, device, network, query audit, cloud audit, and change records to verify.
 
-## 14. Quản lý thay đổi và drift
+## 14. Change and drift management
 
-Console cho phép thao tác nhanh nhưng thay đổi trực tiếp có thể không được ghi vào source of truth. Cần quản lý cấu hình database, quyền, network và audit bằng IaC hoặc change process có version.
+Consoles enable rapid changes, but direct edits may bypass the source of truth. Manage database configurations, privileges, networking, and auditing via IaC or versioned change processes.
 
-Các thay đổi nên được review:
+Changes to review:
 
-- Public/private exposure và network rule.
-- Database parameter, TLS, encryption và audit settings.
-- Role, user, grant, authentication mode và password policy.
-- Backup retention, snapshot sharing và restore configuration.
-- Database engine version, extension và plugin.
-- Console access policy, SSO integration và session control.
-- Log destination, retention và alert rule.
+- Public/private exposure and network rules.
+- Database parameters, TLS, encryption, and audit settings.
+- Roles, users, grants, authentication modes, and password policies.
+- Backup retention, snapshot sharing, and restore configurations.
+- Database engine versions, extensions, and plugins.
+- Console access policies, SSO integrations, and session controls.
+- Log destinations, retention, and alert rules.
 
-Đối chiếu trạng thái thực tế với baseline. Phân loại drift là thay đổi đã phê duyệt, emergency change, thao tác thủ công chưa ghi nhận hoặc dấu hiệu xâm nhập. Ngoại lệ cần owner, lý do và thời hạn. Không tự động hoàn nguyên thay đổi nhạy cảm khi chưa hiểu tác động đến dịch vụ và dữ liệu.
+Compare actual state against baseline. Classify drift as approved changes, emergency changes, unrecorded manual actions, or indicators of compromise. Exceptions require an owner, justification, and expiration. Never automatically revert sensitive changes before understanding service and data impact.
 
-## 15. Quy trình truy cập đặc quyền an toàn
+## 15. Secure privileged access workflow
 
-Một quy trình quản trị có thể gồm:
+An administrative workflow can include:
 
-1. Người vận hành xác định nhiệm vụ, database, môi trường và quyền cần thiết.
-2. Hệ thống xác minh danh tính qua SSO/MFA và thiết bị được phép.
-3. Privileged access workflow cấp role hoặc session tạm thời theo nhiệm vụ.
-4. Network path chỉ cho phép nguồn quản trị qua VPN, bastion hoặc access proxy.
-5. Console kết nối bằng credential ngắn hạn hoặc database identity riêng.
-6. Thao tác nhạy cảm yêu cầu xác nhận/phê duyệt bổ sung theo policy.
-7. Query, control-plane change và session metadata được audit.
-8. Khi kết thúc, quyền tạm thời và session được thu hồi.
-9. Audit được review và ngoại lệ được đóng.
+1. The operator specifies the task, database, environment, and required privileges.
+2. The system verifies identity via SSO/MFA and an authorized device.
+3. A privileged access workflow grants a temporary role or session scoped to the task.
+4. Network paths permit only administrative sources via VPN, bastion, or access proxy.
+5. The console connects using short-lived credentials or a dedicated database identity.
+6. Sensitive actions require additional confirmation/approval per policy.
+7. Queries, control-plane changes, and session metadata are audited.
+8. Upon completion, temporary privileges and sessions are revoked.
+9. Audits are reviewed and exceptions closed.
 
-Quyền tạm thời nên có thời hạn tự hết hiệu lực. Nếu phải duy trì quyền lâu dài vì vận hành, cần định kỳ review owner, mục đích và phạm vi.
+Temporary privileges should expire automatically. If long-lived access must be retained for operations, periodically review the owner, purpose, and scope.
 
-## 16. Kiểm thử database admin console có kiểm soát
+## 16. Controlled testing of database admin consoles
 
-Kiểm thử cần có scope rõ ràng: console, URL/API, database, cloud account, môi trường, role thử nghiệm, network path và loại thao tác được phép. Không chạy query phá hủy, export dữ liệu thật hoặc thử thay đổi quyền production nếu chưa có phê duyệt cụ thể.
+Testing requires clear scope: consoles, URLs/APIs, databases, cloud accounts, environments, test roles, network paths, and permitted actions. Never run destructive queries, export real data, or attempt production privilege changes without explicit approval.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** liệt kê console, database/cluster, account, region, namespace và owner.
-2. **Inventory exposure:** kiểm tra DNS, listener, public/private address, VPN, bastion và firewall.
-3. **Review identity:** xác minh SSO, MFA, local account, service account và session lifecycle.
-4. **Review authorization:** so sánh role thực tế với nhiệm vụ; kiểm tra separation of duties và quyền export/backup.
-5. **Review network:** xác minh console chỉ truy cập từ nguồn quản trị; database chỉ nhận nguồn cần thiết.
-6. **Review session:** kiểm tra timeout, re-authentication, device control và revoke behavior.
-7. **Review query controls:** xác minh read-only role, query timeout, export limit và production guardrail bằng test data.
-8. **Review backup/restore:** kiểm tra permission, encryption, sharing và phê duyệt bằng backup thử nghiệm.
-9. **Review web application:** kiểm tra authorization server-side, CSRF, output encoding, secret masking và dependency.
-10. **Review audit:** thực hiện thao tác thử nghiệm vô hại và xác minh log được ghi ở hệ thống độc lập.
-11. **Review cloud control plane:** kiểm tra IAM, network, KMS, snapshot và audit configuration.
-12. **Retest:** xác minh quyền, network, log và trạng thái sau khắc phục.
+1. **Confirm scope:** list consoles, databases/clusters, accounts, regions, namespaces, and owners.
+2. **Inventory exposure:** inspect DNS, listeners, public/private addresses, VPNs, bastions, and firewalls.
+3. **Review identity:** verify SSO, MFA, local accounts, service accounts, and session lifecycles.
+4. **Review authorization:** compare actual roles against duties; check separation of duties and export/backup rights.
+5. **Review networking:** confirm consoles are reachable only from admin sources and databases accept only required sources.
+6. **Review sessions:** test timeouts, re-authentication, device controls, and revocation behavior.
+7. **Review query controls:** verify read-only roles, query timeouts, export limits, and production guardrails using test data.
+8. **Review backup/restore:** check permissions, encryption, sharing, and approvals using test backups.
+9. **Review the web application:** test server-side authorization, CSRF, output encoding, secret masking, and dependencies.
+10. **Review auditing:** perform harmless test actions and verify logs are written to an independent system.
+11. **Review cloud control plane:** inspect IAM, networking, KMS, snapshots, and audit configurations.
+12. **Retest:** verify privileges, networking, logs, and posture after remediation.
 
-Ưu tiên đọc cấu hình, role metadata, policy export và test account. Dùng database staging với dữ liệu giả cho query/export/restore test. Không cần đọc dữ liệu nhạy cảm hoặc chạy lệnh destructive để chứng minh quyền quá rộng; có thể xác minh bằng grant, policy và test fixture.
+Prefer reading configurations, role metadata, policy exports, and using test accounts. Use staging databases with synthetic data for query/export/restore tests. You do not need to read sensitive data or run destructive commands to prove excessive permissions; grants, policies, and test fixtures suffice.
 
-## 17. Ghi nhận phát hiện và ưu tiên xử lý
+## 17. Recording findings and prioritizing remediation
 
-Một finding nên nêu console, endpoint, exposure, identity, role, database/resource, thao tác có thể thực hiện, dữ liệu bị ảnh hưởng, bằng chứng và owner. Che token, password, connection string và dữ liệu cá nhân trong báo cáo.
+Findings should state the console, endpoint, exposure, identity, role, database/resource, achievable actions, affected data, evidence, and owner. Redact tokens, passwords, connection strings, and personal data in reports.
 
-| Phát hiện | Tác động có thể có | Hướng khắc phục |
+| Finding | Potential Impact | Remediation Direction |
 |---|---|---|
-| Admin console public không có kiểm soát đủ mạnh | Dò quét, brute force và khai thác console | Private access, identity proxy, MFA và allowlist |
-| Dùng chung superuser cho DBA và automation | Khó truy vết, blast radius lớn | Principal riêng và least privilege |
-| Không có MFA cho privileged user | Credential compromise dễ dẫn đến quản trị trái phép | SSO/MFA chống phishing và conditional access |
-| Read-only analyst có quyền export toàn database | Rò rỉ dữ liệu hàng loạt | Giới hạn schema/row/column và export policy |
-| Console có thể sửa audit policy | Che giấu hoạt động quản trị | Tách quyền audit và lưu log độc lập |
-| Snapshot có thể chia sẻ public/cross-account | Rò rỉ toàn bộ database | Block public sharing, approval và audit |
-| Credential lưu trong connection profile plaintext | Lộ quyền database qua workstation/file | Secret store, masking và rotation |
-| Cloud IAM cho phép thay public endpoint | Database bị phơi lộ dù data plane trước đó private | Least privilege và change alert |
-| Restore production không cần phê duyệt | Ghi đè hoặc hồi sinh dữ liệu/credential cũ | Workflow phê duyệt, staging và post-restore review |
-| Audit không tập trung hoặc có thể bị xóa | Khó điều tra và thiếu bằng chứng | Immutable/independent log store và retention |
+| Public admin console without strong controls | Scanning, brute force, and console exploitation | Private access, identity proxy, MFA, and allowlists |
+| Shared superuser across DBAs and automation | Poor attribution, large blast radius | Separate principals and least privilege |
+| Missing MFA for privileged users | Credential compromise easily leads to unauthorized admin access | Phishing-resistant SSO/MFA and conditional access |
+| Read-only analyst permitted to export entire database | Bulk data leakage | Schema/row/column restrictions and export policies |
+| Console can modify audit policies | Hiding administrative activity | Segregate audit privileges and independent log storage |
+| Snapshots shareable publicly/cross-account | Full database leakage | Block public sharing, approvals, and auditing |
+| Credentials stored in plaintext connection profiles | DB access leakage via workstations/files | Secret stores, masking, and rotation |
+| Cloud IAM permits modifying public endpoints | Database exposed despite previously private data plane | Least privilege and change alerts |
+| Production restores require no approval | Overwriting or resurrecting stale data/credentials | Approval workflows, staging, and post-restore reviews |
+| Audits not centralized or deletable | Difficult investigation and missing evidence | Immutable/independent log store and retention |
 
-Ưu tiên theo quyền có thể thực hiện, mức nhạy cảm dữ liệu, exposure, khả năng thay đổi network/audit và số database chịu ảnh hưởng. Một console có quyền quản trị nhiều cluster có blast radius lớn hơn công cụ giới hạn một schema.
+Prioritize by achievable privileges, data sensitivity, exposure, ability to alter networking/auditing, and number of affected databases. A console administering multiple clusters has a larger blast radius than a tool scoped to one schema.
 
-## 18. Ví dụ: quản trị database production
+## 18. Example: administering a production database
 
-Một tổ chức có managed PostgreSQL cho ứng dụng SaaS. DBA dùng cloud console để quản lý cluster và một SQL client qua bastion để thực hiện query. Developer dùng role read-only trên staging; pipeline migration dùng service identity riêng để triển khai schema.
+An organization runs managed PostgreSQL for a SaaS application. DBAs use the cloud console to manage clusters and a SQL client over a bastion to run queries. Developers use read-only roles on staging; a migration pipeline uses a dedicated service identity to deploy schemas.
 
-Thiết kế được kiểm soát như sau:
+Controlled design:
 
-- Cloud console chỉ truy cập qua SSO/MFA và thiết bị quản trị được quản lý.
-- Quyền sửa network, snapshot và KMS được tách khỏi quyền query SQL.
-- Database endpoint không public; chỉ application subnet và bastion được phép kết nối.
-- DBA dùng privileged role tạm thời và session có audit.
-- Developer không có quyền production mặc định; truy cập production cần phê duyệt riêng.
-- Pipeline dùng credential ngắn hạn, quyền migration giới hạn và không dùng superuser.
-- Export dữ liệu production cần approval, vùng lưu mã hóa và TTL.
-- Backup được mã hóa, không public share và restore được thử nghiệm trong môi trường cô lập.
-- Cloud audit và database audit được gửi đến hệ thống tập trung mà DBA không thể xóa.
+- The cloud console is accessible only via SSO/MFA and managed administrative devices.
+- Permissions to modify networking, snapshots, and KMS are separated from SQL query privileges.
+- Database endpoints are non-public; only application subnets and the bastion may connect.
+- DBAs use temporary privileged roles with audited sessions.
+- Developers have no default production access; production access requires separate approval.
+- Pipelines use short-lived credentials, restricted migration privileges, and no superuser access.
+- Production data exports require approval, encrypted storage, and TTLs.
+- Backups are encrypted, not publicly shared, and restores are tested in an isolated environment.
+- Cloud audits and database audits flow to a central system that DBAs cannot delete.
 
-Trong review, nhóm phát hiện một local database account cũ còn quyền superuser và một snapshot có chính sách chia sẻ rộng hơn baseline. Họ xác định owner, kiểm tra dependency, thu hồi account sau khi chuyển workload sang identity mới và giới hạn snapshot sharing. Sau đó nhóm kiểm tra log cho thấy thao tác revoke, quyền hiện hành và policy snapshot đã được cập nhật.
+During a review, the team discovered a legacy local database account retaining superuser rights and a snapshot with broader sharing policies than baseline. They identified the owners, checked dependencies, revoked the account after migrating workloads to a new identity, and restricted snapshot sharing. They then verified logs showing the revocation, current grants, and updated snapshot policies.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common misconceptions
 
-- **“Database không public thì admin console an toàn.”** Console có thể truy cập qua VPN, cloud control plane, bastion hoặc một web endpoint riêng.
-- **“SSO đồng nghĩa mọi thao tác đều được kiểm soát.”** Cần authorization chi tiết, session control và database grants.
-- **“Read-only không có rủi ro.”** Quyền đọc và export có thể làm lộ toàn bộ dữ liệu.
-- **“Ẩn nút Delete trên UI là đủ.”** Backend API và database role phải từ chối thao tác ngoài quyền.
-- **“Cloud admin không thể đọc dữ liệu database.”** Quyền snapshot, key, network hoặc secret có thể tạo đường truy cập gián tiếp.
-- **“Backup chỉ là bản sao vận hành.”** Backup thường chứa toàn bộ dữ liệu và cần bảo vệ tương đương hoặc cao hơn database.
-- **“Query audit nên ghi mọi thứ nguyên dạng.”** Log có thể chứa dữ liệu cá nhân và secret; cần mask, phân quyền và retention.
-- **“Bastion giải quyết toàn bộ rủi ro truy cập.”** Bastion cũng là tài sản đặc quyền và cần hardening, session audit, patching.
-- **“Restore chỉ khôi phục dữ liệu.”** Restore có thể khôi phục role, credential, cấu hình hoặc dữ liệu cũ đã bị thu hồi.
-- **“Console chỉ là công cụ DBA.”** Developer, pipeline, support, monitoring và cloud admin cũng có thể có đường quản trị.
+- **"If the database isn't public, the admin console is safe."** Consoles may be reachable via VPN, cloud control planes, bastions, or separate web endpoints.
+- **"SSO means every action is controlled."** Fine-grained authorization, session controls, and database grants are still required.
+- **"Read-only carries no risk."** Read and export privileges can expose the entire dataset.
+- **"Hiding the Delete button in the UI is enough."** Backend APIs and database roles must reject unauthorized actions.
+- **"Cloud admins cannot read database data."** Snapshot, key, network, or secret permissions can create indirect access paths.
+- **"Backups are just operational copies."** Backups usually contain all data and require protection equal to or stricter than the database.
+- **"Query audits should log everything verbatim."** Logs may contain personal data and secrets; apply masking, access control, and retention.
+- **"A bastion solves all access risks."** Bastions are privileged assets requiring hardening, session auditing, and patching.
+- **"Restore only recovers data."** Restores can resurrect revoked roles, credentials, configurations, or old data.
+- **"Consoles are only DBA tools."** Developers, pipelines, support, monitoring, and cloud admins may also have administrative paths.
 
-## 20. Checklist database admin console review
+## 20. Database admin console review checklist
 
-- [ ] Đã kiểm kê web console, cloud console/API, desktop client, CLI, IDE plugin, bastion và automation chưa?
-- [ ] Đã phân biệt control plane và data plane cùng các danh tính/quyền tương ứng chưa?
-- [ ] Console có public exposure không cần thiết hoặc listener IPv4/IPv6 ngoài baseline không?
-- [ ] Đường truy cập qua VPN, bastion, identity proxy và private endpoint có owner không?
-- [ ] DBA/admin có SSO, MFA chống phishing và thiết bị quản trị phù hợp không?
-- [ ] Local/shared account và credential dài hạn đã được loại bỏ hoặc giới hạn chưa?
-- [ ] Role được tách theo nhiệm vụ; superuser không dùng cho hoạt động thường ngày chưa?
-- [ ] Quyền cloud IAM, database grants, KMS, snapshot và network được review riêng chưa?
-- [ ] Export/import có giới hạn dữ liệu, approval, encryption, TTL và audit không?
-- [ ] Backup/snapshot không public share ngoài policy; restore có workflow và kiểm tra hậu khôi phục không?
-- [ ] Session có timeout, re-authentication, revoke và privileged access workflow không?
-- [ ] Connection profile và plugin không lưu/lộ secret không cần thiết chứ?
-- [ ] Web console có server-side authorization, CSRF, output encoding và dependency review không?
-- [ ] Query timeout, resource limit và production guardrail có phù hợp không?
-- [ ] Audit bao gồm login, query, role, export, backup, restore và control-plane change không?
-- [ ] Audit store độc lập, có retention và quyền truy cập tách biệt không?
-- [ ] Break-glass có bảo vệ, cảnh báo và review sau sử dụng không?
-- [ ] IaC/change process và drift detection bao phủ network, identity, backup và audit không?
-- [ ] Kiểm thử dùng test account, staging database và dữ liệu giả trong phạm vi được phê duyệt chưa?
-- [ ] Sau remediation đã retest identity, network, quyền, audit và backup behavior chưa?
+- [ ] Inventoried web consoles, cloud consoles/APIs, desktop clients, CLIs, IDE plugins, bastions, and automation?
+- [ ] Distinguished control plane from data plane along with corresponding identities/privileges?
+- [ ] Any unnecessary public console exposure or out-of-baseline IPv4/IPv6 listeners?
+- [ ] Access paths via VPN, bastion, identity proxy, and private endpoints have owners?
+- [ ] DBAs/admins have SSO, phishing-resistant MFA, and appropriate admin devices?
+- [ ] Local/shared accounts and long-lived credentials removed or restricted?
+- [ ] Roles separated by duty; superuser excluded from day-to-day activities?
+- [ ] Cloud IAM, database grants, KMS, snapshots, and networking reviewed separately?
+- [ ] Exports/imports enforce data limits, approvals, encryption, TTLs, and auditing?
+- [ ] Backups/snapshots disallow unauthorized public sharing; restores have workflows and post-restore checks?
+- [ ] Sessions enforce timeouts, re-authentication, revocation, and privileged access workflows?
+- [ ] Connection profiles and plugins avoid storing/exposing unnecessary secrets?
+- [ ] Web consoles implement server-side authorization, CSRF, output encoding, and dependency reviews?
+- [ ] Query timeouts, resource limits, and production guardrails appropriate?
+- [ ] Audits cover logins, queries, roles, exports, backups, restores, and control-plane changes?
+- [ ] Audit store independent, with retention and segregated access permissions?
+- [ ] Break-glass protected, alerted, and reviewed after use?
+- [ ] IaC/change processes and drift detection cover networking, identity, backups, and auditing?
+- [ ] Testing performed with test accounts, staging databases, and synthetic data within approved scope?
+- [ ] Post-remediation retesting verified identities, networking, permissions, audits, and backup behavior?
 
-## Kết luận
+## Conclusion
 
-Database admin console là điểm kiểm soát đặc quyền đối với dữ liệu và hạ tầng database. Khi kiểm kê mọi công cụ và đường truy cập, tách control plane khỏi data plane, giới hạn exposure, áp dụng SSO/MFA và least privilege, kiểm soát query/export/backup/restore, bảo vệ session và credential, đồng thời ghi audit độc lập và theo dõi drift, đội ngũ có thể giảm nguy cơ truy cập trái phép, rò rỉ dữ liệu và thay đổi database ngoài quy trình.
+Database admin consoles are privileged control points over data and database infrastructure. By inventorying all tools and access paths, separating the control plane from the data plane, limiting exposure, enforcing SSO/MFA and least privilege, controlling queries/exports/backups/restores, protecting sessions and credentials, and maintaining independent audits and drift monitoring, teams can reduce the risks of unauthorized access, data leakage, and out-of-process database changes.

@@ -1,39 +1,39 @@
-# Khả năng truy cập, bàn phím và thông báo lỗi rõ ràng
+# Accessibility, keyboard navigation, and clear error messages
 
-## 1. Trang đăng nhập phải sử dụng được trong nhiều cách tương tác
+## 1. The login page must work across multiple interaction modes
 
-Người dùng có thể đăng nhập bằng bàn phím, trình đọc màn hình, trình quản lý mật khẩu, thiết bị cảm ứng hoặc trình duyệt đang phóng to. Một giao diện trông rõ trên màn hình của người thiết kế vẫn có thể không dùng được trong những ngữ cảnh này.
+Users may sign in using a keyboard, screen reader, password manager, touch device, or a zoomed browser. An interface that looks clear on a designer's monitor can still be unusable in those contexts.
 
-Với Keycloak, yêu cầu không chỉ áp dụng cho form username/password. Nó còn liên quan tới OTP, passkey, khôi phục tài khoản, required action, lựa chọn identity provider, lựa chọn ngôn ngữ và thông báo phiên hết hạn.
+With Keycloak, requirements do not stop at the username/password form. They also apply to OTP, passkeys, account recovery, required actions, identity provider selection, language selection, and session-expired notices.
 
-Một theme tốt cần giúp người dùng trả lời được:
+A good theme helps users answer:
 
 ```text
-Tôi đang ở bước nào?
-Tôi cần nhập hoặc chọn gì?
-Phần tử nào đang có focus?
-Có lỗi gì và tôi có thể làm gì tiếp theo?
-Khi nào thao tác đang xử lý, hoàn tất hoặc cần làm lại?
+What step am I on?
+What do I need to enter or choose?
+Which element currently has focus?
+What error occurred and what can I do next?
+When is an action processing, completed, or needing a retry?
 ```
 
-Khả năng truy cập không thay thế kiểm soát xác thực. Mục tiêu là giúp người dùng hoàn thành đúng policy bằng những cách tương tác phù hợp, không mở đường bỏ qua policy.
+Accessibility does not replace authentication controls. The goal is to help users satisfy the right policy through appropriate interaction methods, not to open paths around policy.
 
-## 2. Giữ cấu trúc ngữ nghĩa của form
+## 2. Preserve semantic form structure
 
-Ưu tiên phần tử HTML đúng chức năng:
+Prefer HTML elements matching their true function:
 
-| Nhu cầu | Phần tử hoặc cơ chế phù hợp |
+| Need | Appropriate element or mechanism |
 | --- | --- |
-| Nhập thông tin | Input có label liên kết |
-| Gửi form | Button submit |
-| Thực hiện hành động trong trang | Button với type phù hợp |
-| Điều hướng | Link có đích rõ ràng |
-| Chọn ngôn ngữ hoặc phương án | Control có ngữ nghĩa và cách thao tác chuẩn |
-| Tiêu đề bước | Heading theo cấu trúc hợp lý |
+| Text input | Input with an associated label |
+| Form submission | Submit button |
+| In-page action | Button with appropriate type |
+| Navigation | Link with a clear destination |
+| Language or option selection | Control with standard semantics and interaction |
+| Step title | Heading following a logical hierarchy |
 
-Không thay một button bằng `div` có sự kiện click chỉ để dễ thiết kế. Khi làm vậy, nhóm có thể phải tự tái tạo focus, keyboard interaction, trạng thái và tên truy cập vốn đã có trong control gốc.
+Do not replace a button with a `div` plus click handler just for styling convenience. Doing so forces the team to reimplement focus, keyboard interaction, states, and accessible names already built into the native control.
 
-Ví dụ cấu trúc minh họa:
+Illustrative structural example:
 
 ```html
 <label for="username">Email hoặc tên đăng nhập</label>
@@ -49,55 +49,55 @@ Ví dụ cấu trúc minh họa:
 <button type="submit">Đăng nhập</button>
 ```
 
-Đây là ví dụ về ngữ nghĩa, không phải template thay thế hoàn chỉnh. Khi áp dụng vào Keycloak, phải giữ form action động, tên field, dữ liệu giao dịch và điều kiện của template đúng phiên bản.
+This is a semantic example, not a complete drop-in template. When applying it to Keycloak, keep the dynamic form action, field names, transaction data, and version-specific template conditions.
 
-Không sao chép một đoạn HTML độc lập rồi bỏ những trường ẩn hoặc logic mà authentication flow cần.
+Do not copy a standalone HTML snippet and drop hidden fields or logic required by the authentication flow.
 
-## 3. Label không được chỉ tồn tại dưới dạng placeholder
+## 3. Labels must not exist only as placeholders
 
-Placeholder có thể biến mất khi người dùng nhập và không thay thế một label rõ ràng. Người dùng cần biết field đang chứa dữ liệu gì, kể cả sau khi đã điền.
+Placeholders can disappear as soon as the user types and do not replace a clear label. Users need to know what data a field expects even after filling it in.
 
-Label phải được liên kết với đúng control bằng cơ chế phù hợp, chẳng hạn cặp `for` và `id` duy nhất. Tên truy cập cần tương ứng với nội dung nhìn thấy để người dùng trình đọc màn hình hoặc điều khiển bằng giọng nói không nhận hai tên khác nhau cho cùng một field.
+Labels must be programmatically associated with the right control, such as via a unique `for` and `id` pair. The accessible name should match visible text so screen reader and voice control users do not receive two different names for the same field.
 
-Các hướng dẫn dài nên nằm ở phần mô tả, không nhét toàn bộ vào label. Dùng liên kết mô tả như `aria-describedby` khi cần và tránh lặp nội dung giống nhau nhiều lần.
+Long instructions belong in descriptive text rather than crammed inside the label. Use descriptive associations like `aria-describedby` when needed and avoid repeating identical text multiple times.
 
-Nếu field bắt buộc, thể hiện rõ ý nghĩa đó bằng cả giao diện và thuộc tính phù hợp với bước hiện tại. Không thêm `required` máy móc cho một field không tồn tại hoặc không cần trong luồng passwordless.
+If a field is required, convey that meaning both visually and via attributes appropriate for the current step. Do not mechanically add `required` to a field that does not exist or is unnecessary in a passwordless flow.
 
-Không dùng chỉ màu sắc, một dấu sao không giải thích hoặc một icon để truyền đạt yêu cầu quan trọng.
+Never rely solely on color, an unexplained asterisk, or an icon to convey critical requirements.
 
-## 4. Thứ tự bàn phím phải theo luồng đọc và thao tác
+## 4. Keyboard order must follow reading and interaction flow
 
-Người dùng cần đi qua trang bằng Tab và Shift+Tab một cách dự đoán được.
+Users must be able to move through the page predictably with Tab and Shift+Tab.
 
-Một thứ tự hợp lý có thể gồm:
+A reasonable order might include:
 
 ```text
-Lựa chọn ngôn ngữ nếu có
-Thông tin đăng nhập
-Mật khẩu
-Hiện hoặc ẩn mật khẩu nếu có
-Các lựa chọn liên quan
-Nút đăng nhập
-Liên kết khôi phục hoặc lựa chọn khác
+Language selector if present
+Username / identifier
+Password
+Show or hide password if present
+Related options
+Sign-in button
+Recovery links or alternative options
 ```
 
-Thứ tự thực tế cần phù hợp bố cục và nội dung của bước. Không đặt `tabindex` dương ở khắp nơi để ép một thứ tự khác với DOM; điều đó dễ hỏng khi thêm field hoặc thay locale.
+Actual order should match the layout and content of the step. Do not scatter positive `tabindex` values everywhere to force an order different from the DOM; that easily breaks when fields are added or locales change.
 
-Kiểm tra rằng:
+Verify that:
 
-- Mọi hành động cần thiết đều thao tác được bằng bàn phím.
-- Focus không đi vào phần tử trang trí hoặc vùng đã ẩn.
-- Không có bẫy khiến người dùng không thể ra khỏi dropdown, dialog hoặc vùng trợ giúp.
-- Enter và Space có hành vi phù hợp với control.
-- Việc nhấn Enter trong form không gửi hai request do cả xử lý native và script cùng chạy.
+- Every necessary action can be performed by keyboard alone.
+- Focus does not enter decorative elements or hidden regions.
+- There are no keyboard traps preventing users from exiting dropdowns, dialogs, or help panels.
+- Enter and Space behave appropriately for each control.
+- Pressing Enter inside a form does not send two requests because both native handling and a script execute.
 
-Nếu có dialog, cần quản lý focus khi mở, khi đóng và khi quay lại control đã kích hoạt. Không để focus rơi về đầu trang hoặc một phần tử không còn tồn tại mà không có lý do.
+If dialogs are used, manage focus on open, on close, and when returning to the triggering control. Do not let focus drop to the top of the page or onto a nonexistent element without reason.
 
-## 5. Focus phải nhìn thấy và không bị che
+## 5. Focus must be visible and unobstructed
 
-Không xóa focus indicator chỉ vì đường viền trông không hợp thiết kế. Người dùng bàn phím cần biết đang ở đâu trước khi nhấn Enter hoặc Space.
+Do not remove focus indicators simply because the outline does not match the aesthetic design. Keyboard users need to know where they are before pressing Enter or Space.
 
-Ví dụ CSS minh họa:
+Illustrative CSS example:
 
 ```css
 :focus-visible {
@@ -106,58 +106,58 @@ Ví dụ CSS minh họa:
 }
 ```
 
-Màu và độ dày cần được kiểm tra trên nền thật, các chế độ hiển thị được hỗ trợ và những trạng thái lỗi. Ví dụ không phải một bảo đảm độ tương phản cho mọi theme.
+Verify color and thickness against real backgrounds, supported display modes, and error states. This example is not a contrast guarantee for every theme.
 
-Đảm bảo focus không bị cắt bởi `overflow`, che bởi header cố định hoặc đẩy ra ngoài vùng nhìn thấy. Khi phóng to trang hoặc dùng màn hình nhỏ, control đang focus vẫn phải có thể được tìm và sử dụng.
+Ensure focus is not clipped by `overflow`, covered by a fixed header, or pushed outside the viewport. When the page is zoomed or on a small screen, the focused control must remain findable and usable.
 
-Không chỉ thay màu chữ rất nhẹ để biểu thị focus. Nếu dùng hover cho một hiệu ứng hỗ trợ, kiểm tra người dùng bàn phím cũng nhận được thông tin cần thiết.
+Do not use only a subtle text color shift to indicate focus. If hover triggers a helpful effect, check that keyboard users also receive the necessary information.
 
-Các đoạn script tự động focus cần có mục tiêu rõ. Không liên tục đưa focus về ô đầu tiên khi người dùng đã chủ động di chuyển.
+Scripts that auto-focus should have a clear purpose. Do not repeatedly force focus back to the first field once the user has intentionally navigated elsewhere.
 
-## 6. Password manager, autofill và nút hiện mật khẩu
+## 6. Password managers, autofill, and password visibility toggles
 
-Một trang đăng nhập nên phối hợp với trình quản lý mật khẩu thay vì cản nó.
+A login page should cooperate with password managers rather than obstruct them.
 
-Những nguyên tắc cần giữ:
+Principles to keep:
 
-- Tên field và ngữ nghĩa phù hợp với luồng của Keycloak.
-- Thuộc tính autocomplete tương ứng, như username và current password ở bước đăng nhập.
-- Luồng tạo hoặc đổi mật khẩu dùng ngữ nghĩa phù hợp với mật khẩu mới.
-- Không chặn paste chỉ để buộc người dùng gõ tay.
-- Không dùng script làm mất giá trị autofill hoặc gửi form trước khi người dùng có thể kiểm tra.
+- Field names and semantics aligned with Keycloak's flows.
+- Appropriate `autocomplete` attributes, such as username and current-password on login steps.
+- Password creation or change flows use semantics suited to a new password.
+- Never block pasting just to force manual typing.
+- Never use scripts that clear autofilled values or submit the form before the user can review it.
 
-Nếu có nút hiện mật khẩu, dùng button không tự submit form. Nó phải có tên truy cập mô tả hành động, chẳng hạn “Hiện mật khẩu” khi mật khẩu đang được che và “Ẩn mật khẩu” khi đang hiển thị.
+If a show-password toggle exists, use a button that does not automatically submit the form. It must have an accessible name describing the action, such as “Show password” when masked and “Hide password” when visible.
 
-Không đọc giá trị mật khẩu trong live region, tooltip, label hoặc log. Chỉ thông báo trạng thái cần thiết.
+Never announce the password value in a live region, tooltip, label, or log. Announce only the necessary state.
 
-Nếu chọn mô hình toggle có trạng thái như `aria-pressed`, phải giữ tên và trạng thái nhất quán theo mô hình tương tác đó. Không kết hợp các nhãn và trạng thái mâu thuẫn khiến người dùng không biết nút sẽ làm gì.
+If adopting a stateful toggle pattern like `aria-pressed`, keep the label and state consistent with that interaction model. Do not mix conflicting labels and states that leave users unsure what the button will do.
 
-Một thay đổi theme không nên phá những thuộc tính mà parent dùng để hỗ trợ autofill hoặc xác thực tích hợp với trình duyệt.
+Theme changes should not break attributes that the parent uses to support autofill or browser-integrated authentication.
 
-## 7. Phân biệt lỗi nhập liệu với lỗi xác thực
+## 7. Distinguish input errors from authentication errors
 
-Thông báo cần đủ rõ để người dùng sửa được, nhưng không tiết lộ thông tin mà policy muốn giữ kín.
+Messages must be clear enough for users to fix mistakes without revealing information that policy intends to keep private.
 
-| Tình huống | Thông điệp khái niệm phù hợp |
+| Situation | Appropriate conceptual message |
 | --- | --- |
-| Bỏ trống field bắt buộc | “Nhập email hoặc tên đăng nhập.” |
-| Địa chỉ không đúng định dạng được yêu cầu | Giải thích định dạng cần nhập |
-| Thông tin đăng nhập không hợp lệ | Thông báo chung theo chính sách, không chỉ ra tài khoản tồn tại |
-| OTP không được chấp nhận | Nêu mã không hợp lệ hoặc đã hết hạn theo luồng |
-| Phiên xác thực đã hết hạn | Giải thích cần bắt đầu lại và cung cấp hành động rõ |
-| Hạ tầng tạm lỗi | Nêu chưa thể hoàn tất, không khẳng định sai rằng người dùng nhập sai mật khẩu |
+| Required field left blank | “Enter your email or username.” |
+| Address does not match required format | Explain the required format |
+| Invalid credentials | Generic message per policy, without indicating whether the account exists |
+| OTP rejected | State code is invalid or expired according to flow |
+| Authentication session expired | Explain that restarting is required and offer a clear action |
+| Temporary infrastructure failure | State completion is currently unavailable; do not falsely claim wrong password |
 
-Không đổi một thông báo chung thành “Email có tồn tại nhưng mật khẩu sai” chỉ để câu chữ có vẻ cụ thể hơn. Theme phải giữ nguyên ý nghĩa bảo mật của lỗi.
+Never turn a generic message into “Email exists but password is wrong” just to sound more specific. Themes must preserve the security semantics of errors.
 
-Với khôi phục tài khoản, có thể cần thông báo không tiết lộ việc một địa chỉ đã đăng ký hay chưa. Cả backend và giao diện phải cùng giữ chính sách đó; chỉ sửa câu chữ không ngăn rò rỉ qua dữ liệu hoặc hành vi khác.
+For account recovery, messages may need to avoid disclosing whether an address is registered. Both backend and UI must uphold that policy together; changing copy alone will not prevent leaks through other data or behavior.
 
-Không đưa stack trace, tên hệ thống nội bộ, token hoặc dữ liệu giao dịch vào thông báo cho người dùng.
+Never expose stack traces, internal system names, tokens, or transaction data in user-facing messages.
 
-## 8. Gắn lỗi với đúng field và có tóm tắt khi cần
+## 8. Associate errors with the right fields and summarize when needed
 
-Khi một field có lỗi, cần có cả biểu hiện nhìn thấy và liên kết ngữ nghĩa.
+When a field has an error, provide both a visual indicator and a programmatic association.
 
-Ví dụ minh họa cho lỗi bỏ trống:
+Illustrative example for a blank-field error:
 
 ```html
 <label for="username">Email hoặc tên đăng nhập</label>
@@ -173,149 +173,149 @@ Ví dụ minh họa cho lỗi bỏ trống:
 <p id="username-error">Nhập email hoặc tên đăng nhập.</p>
 ```
 
-Chỉ đặt trạng thái lỗi khi có căn cứ từ bước kiểm tra; không đánh dấu mọi field là invalid ngay khi trang vừa mở.
+Set error states only when backed by a validation step; do not mark every field invalid as soon as the page opens.
 
-Với lỗi nhiều field hoặc lỗi toàn form, có thể có một vùng tóm tắt. Nó nên nêu vấn đề và cách tiếp tục, đồng thời có liên kết hoặc cơ chế đưa người dùng tới field tương ứng khi thích hợp.
+For multi-field or form-wide errors, an error summary region can be provided. It should state the issue and how to continue, and offer links or mechanisms to jump to the relevant fields when appropriate.
 
-Với lỗi credential chung, không gán một diễn giải chưa được phép như “username đúng, password sai”. Có thể giữ lỗi ở cấp form và liên kết tới nhóm thông tin đăng nhập theo cách được kiểm thử.
+For generic credential errors, do not attach an unauthorized interpretation such as “username right, password wrong.” Keep the error at form level and link it to the credential group in a tested manner.
 
-Sau khi sửa hoặc gửi lại, cập nhật trạng thái lỗi nhất quán. Không để thông báo cũ tiếp tục được đọc như lỗi hiện tại sau khi bước đã thành công.
+After fixing and resubmitting, update error states consistently. Do not leave stale messages read aloud as current errors after a step has succeeded.
 
-## 9. Thông báo cho trình đọc màn hình mà không gây lặp hoặc cướp focus
+## 9. Notify screen readers without repetition or focus hijacking
 
-Có nhiều cơ chế: heading, mô tả liên kết với field, focus vào vùng tóm tắt và live region. Không cần áp dụng tất cả cho cùng một thông báo.
+Several mechanisms exist: headings, field-associated descriptions, moving focus to an error summary, and live regions. You do not need to apply all of them simultaneously to a single message.
 
-Ví dụ:
+For example:
 
-- Trên một trang lỗi mới, có thể đưa focus hợp lý tới heading hoặc vùng tóm tắt có thể nhận focus.
-- Với cập nhật trạng thái không chuyển trang, có thể dùng live region phù hợp.
-- Với lỗi field, liên kết mô tả giúp người dùng nghe lại lỗi khi vào field.
+- On a newly rendered error page, moving focus sensibly to the heading or a focusable summary region can work well.
+- For in-page status updates without navigation, an appropriate live region can be used.
+- For field errors, descriptive associations allow users to re-hear the error when entering the field.
 
-`role=alert` hoặc mức thông báo mạnh có thể làm gián đoạn nội dung đang đọc. Không dùng cho mọi hint, mọi lần gõ hoặc mọi thay đổi màu.
+`role=alert` or assertive announcements can interrupt ongoing speech. Do not use them for every hint, every keystroke, or every color change.
 
-Nếu vừa focus vào một vùng lỗi vừa làm cùng nội dung được đọc qua nhiều live region, người dùng có thể nghe lặp lại. Cần thử với trình đọc màn hình thật, không chỉ nhìn thuộc tính ARIA trong DOM.
+If you both move focus to an error region and trigger the same content across multiple live regions, users may hear duplicates. Test with real screen readers, not merely by inspecting ARIA attributes in the DOM.
 
-Một vùng có `tabindex=-1` có thể nhận focus bằng script mà không thêm một điểm vào thứ tự Tab thường. Việc dùng nó cần gắn với một chuyển trạng thái có ý nghĩa, không phải tự động giành focus sau mỗi lần render.
+A region with `tabindex=-1` can receive programmatic focus without adding a stop to normal Tab order. Its use should tie to a meaningful state transition rather than stealing focus on every render.
 
-Giữ nội dung lỗi dễ hiểu khi nghe độc lập. Câu “Giá trị này không đúng” thường kém hữu ích hơn một câu nêu field hoặc bước liên quan mà vẫn không tiết lộ thông tin nhạy cảm.
+Keep error copy understandable when heard in isolation. “This value is invalid” is usually less helpful than a phrase naming the relevant field or step without exposing sensitive details.
 
-## 10. Loading, submit và ngăn thao tác lặp
+## 10. Loading states, submission, and preventing duplicate actions
 
-Khi form đang xử lý, người dùng cần biết request đã được gửi. Một spinner không có tên hoặc trạng thái chỉ nhìn thấy bằng chuyển động chưa đủ cho mọi cách tương tác.
+While a form is processing, users need to know their request has been sent. An unnamed spinner or animation-only state is insufficient across all interaction modes.
 
-Có thể dùng một trạng thái như “Đang xử lý đăng nhập” cùng thuộc tính ngữ nghĩa phù hợp. Nếu dùng `aria-busy`, áp dụng đúng vùng đang cập nhật và trả về trạng thái bình thường khi hoàn tất.
+Use a clear status such as “Signing in” paired with appropriate semantic attributes. If using `aria-busy`, apply it to the updating region and reset it upon completion.
 
-Việc tạm ngăn submit lặp phải giữ hành vi focus dễ hiểu. Không xóa nút đang focus khỏi DOM rồi để người dùng mất vị trí. Nếu vô hiệu hóa control, cần kiểm tra cách trạng thái được thông báo và hành động khôi phục khi lỗi.
+Temporarily preventing duplicate submissions must preserve predictable focus behavior. Do not remove a focused button from the DOM and strand the user's focus. If disabling a control, check how its state is announced and how recovery works on error.
 
-Không tự retry đăng nhập vô hạn khi server từ chối credential. Nó có thể gây tải, khóa tài khoản hoặc tạo trải nghiệm không có điểm dừng.
+Never infinitely auto-retry login when the server rejects credentials. That can cause load, lock accounts, or create an endless loop.
 
-Khi request thất bại do mạng hoặc phiên hết hạn, giải thích bước tiếp theo. Không để trang đứng ở trạng thái loading mà không có thông tin hoặc khả năng quay lại phù hợp.
+When a request fails due to network issues or session expiration, explain the next step. Do not leave the page stuck in a loading state with no information or valid way back.
 
-Nếu có chuyển động trang trí, hỗ trợ lựa chọn giảm chuyển động theo khả năng nền tảng. Thông tin tiến trình vẫn cần có cách hiểu khi animation không chạy.
+If decorative motion exists, honor platform reduced-motion preferences. Progress information must still be intelligible when animations do not run.
 
-## 11. MFA, thời hạn và bước xác thực bổ sung
+## 11. MFA, timeouts, and additional authentication steps
 
-Mỗi bước xác thực cần label, hướng dẫn và thông báo riêng theo ngữ cảnh.
+Each authentication step needs context-specific labels, instructions, and messages.
 
-Với OTP dạng số, một control văn bản có input mode phù hợp có thể tránh vấn đề của input số như spinner hoặc mất số 0 đầu. Chỉ dùng định dạng số khi phương thức thực tế yêu cầu; không áp dụng cho mọi loại mã khôi phục.
+For numeric OTPs, a text input with an appropriate `inputmode` can avoid numeric-input issues like spinners or stripped leading zeros. Use numeric hints only when the actual method requires digits; do not apply them to all recovery code types.
 
-Nếu dùng khả năng autofill mã một lần của nền tảng, giữ đúng thuộc tính và kiểm tra trên thiết bị được hỗ trợ. Không chặn paste vì cho rằng gõ tay làm MFA an toàn hơn.
+If using platform one-time-code autofill capabilities, keep proper attributes and verify on supported devices. Never block pasting on the assumption that manual typing makes MFA safer.
 
-Với WebAuthn hoặc passkey, giữ những thành phần và luồng trình duyệt mà parent cần. Không thay prompt bảo mật native bằng một hộp thoại trang trí khiến người dùng hiểu sai bước đang thực hiện.
+For WebAuthn or passkeys, preserve the components and browser flows the parent requires. Do not replace native security prompts with a decorative dialog that misleads users about the step being performed.
 
-Nếu mã hoặc phiên có thời hạn:
+When codes or sessions have expirations:
 
-- Nói rõ khi đã hết hạn và cách bắt đầu lại.
-- Không dùng màu hoặc đồng hồ chạy làm tín hiệu duy nhất.
-- Không đọc lại số giây qua live region liên tục gây nhiễu.
-- Chỉ cung cấp khả năng kéo dài hoặc phương án khác khi policy và giao thức cho phép.
+- Clearly state when expiration occurs and how to restart.
+- Do not rely on color or a running countdown timer as the sole cue.
+- Do not continuously announce remaining seconds via a live region, causing noise.
+- Offer extension or alternative options only when policy and protocol allow it.
 
-Không hứa một hành động giao diện có thể kéo dài hiệu lực OTP hoặc phiên phía server khi hệ thống không hỗ trợ điều đó.
+Do not promise that a UI action can extend server-side OTP or session lifetimes when the system does not support it.
 
-## 12. Ngôn ngữ, kích thước và độ tương phản
+## 12. Language, sizing, and contrast
 
-Một theme cần khai báo ngôn ngữ trang đúng với locale hiệu lực và giữ cấu trúc văn bản để công cụ hỗ trợ đọc phù hợp.
+A theme must declare the page language matching the effective locale and preserve text structure so assistive technologies read accurately.
 
-Với tiếng Việt, kiểm tra dấu, xuống dòng, độ dài nhãn và thông báo. Không cố định chiều cao chỉ vừa câu tiếng Anh rồi cắt phần mô tả dài hơn.
+For Vietnamese, verify diacritics, line wrapping, label lengths, and alerts. Do not fix container heights sized only for English phrases, clipping longer descriptions.
 
-Các điều kiện cần xem xét:
+Conditions to examine:
 
-| Ngữ cảnh | Điều cần giữ |
+| Context | What to preserve |
 | --- | --- |
-| Phóng to trình duyệt | Nội dung không chồng lấn hoặc mất control |
-| Màn hình nhỏ | Form và lỗi vẫn đọc, thao tác được |
-| Tăng kích thước chữ | Không cắt nhãn hoặc nút |
-| Chế độ tương phản hoặc theme tối được hỗ trợ | Text, border và focus vẫn nhận biết |
-| Locale có hướng viết khác nếu hỗ trợ | Thứ tự và bố cục còn đúng |
-| Nội dung dài | Không ẩn hướng dẫn quan trọng bằng dấu cắt thiếu cơ chế xem |
+| Browser zoom | Content does not overlap and controls are not lost |
+| Small screens | Forms and errors remain readable and operable |
+| Increased text size | Labels and buttons are not clipped |
+| High-contrast or dark modes if supported | Text, borders, and focus remain distinguishable |
+| Different writing-direction locales if supported | Ordering and layout remain intact |
+| Long content | Critical guidance is not truncated with ellipsis and no way to view it |
 
-Màu lỗi cần kết hợp văn bản hoặc biểu tượng có ý nghĩa; không chỉ đổi viền thành đỏ. Kiểm tra độ tương phản bằng công cụ phù hợp với tiêu chí mà sản phẩm áp dụng, trên màu nền và trạng thái thực tế.
+Error colors must combine with text or meaningful icons; do not merely turn a border red. Check contrast using tools suited to your product's target standard against real backgrounds and states.
 
-Vùng tương tác cần đủ dễ chọn và có khoảng cách phù hợp, đặc biệt trên thiết bị cảm ứng. Không thu nhỏ nút đổi ngôn ngữ hoặc khôi phục tài khoản tới mức người dùng không thể thao tác ổn định.
+Interactive targets must be easy to select with adequate spacing, especially on touch devices. Never shrink language switchers or account recovery buttons until users cannot operate them reliably.
 
-## 13. Lựa chọn IdP, liên kết và tài nguyên hình ảnh
+## 13. IdP selection, links, and image assets
 
-Một nút đăng nhập qua IdP cần tên dễ hiểu, chẳng hạn “Đăng nhập bằng tài khoản Acme”, thay vì chỉ có một logo không được đặt tên.
+An IdP login button needs a clear accessible name, such as “Sign in with Acme account,” rather than an unlabeled logo alone.
 
-Nếu icon chỉ trang trí và đã có text tương đương, xử lý nó để không tạo nội dung đọc lặp. Nếu hình truyền đạt thông tin chưa có ở text, cung cấp cách thay thế phù hợp.
+If an icon is purely decorative and equivalent text already exists, mark it so screen readers do not announce duplicate content. If an image conveys information absent from text, provide an appropriate alternative.
 
-Liên kết trợ giúp, điều khoản hoặc khôi phục cần tên mô tả đích hoặc hành động. Không dùng nhiều liên kết cùng tên “Bấm vào đây” mà không có ngữ cảnh.
+Help, terms, or recovery links need text describing their destination or action. Avoid multiple links all labeled “Click here” without context.
 
-Nếu mở cửa sổ hoặc tab mới, thể hiện hành vi đó theo thiết kế để người dùng không mất định hướng. URL phải là đích được kiểm soát và không bị chèn từ dữ liệu không tin cậy.
+If opening a new window or tab, convey that behavior in the design so users do not lose orientation. URLs must be controlled destinations and never injected from untrusted data.
 
-Dropdown ngôn ngữ hoặc lựa chọn IdP phải dùng được bằng bàn phím. Một menu chỉ mở khi hover sẽ loại trừ nhiều cách tương tác.
+Language dropdowns or IdP selectors must operate via keyboard. Menus that only open on hover exclude many interaction modes.
 
-## 14. Áp dụng thay đổi trong Keycloak bằng phần ghi đè nhỏ
+## 14. Apply changes in Keycloak via minimal overrides
 
-Ưu tiên giữ semantic markup và cơ chế thông báo của parent khi chúng đáp ứng yêu cầu. Chỉ thay CSS, message hoặc fragment thật sự cần thiết.
+Prefer keeping the parent's semantic markup and announcement mechanisms when they meet requirements. Modify only truly necessary CSS, messages, or fragments.
 
-Khi sửa template:
+When editing templates:
 
-1. Dùng đúng nguồn của phiên bản triển khai.
-2. Giữ hợp đồng form và dữ liệu giao dịch.
-3. Kiểm tra label, ID và liên kết mô tả không bị trùng hoặc mất.
-4. Giữ escaping và cơ chế xử lý nội dung an toàn của template.
-5. Kiểm tra các màn hình dùng chung fragment đó.
-6. Ghi nhận phần thay đổi để đối chiếu khi nâng cấp.
+1. Start from the exact source of the deployed version.
+2. Preserve the form contract and transaction data.
+3. Verify labels, IDs, and descriptive associations are neither duplicated nor lost.
+4. Preserve template escaping and safe content-handling mechanisms.
+5. Test all screens sharing that fragment.
+6. Document changes for comparison during upgrades.
 
-Không thêm ARIA để che một cấu trúc HTML sai mà chưa xem có thể dùng phần tử native đúng hay không. Không ghi đè role của một control thành một vai trò khác chỉ để công cụ tự động ngừng báo lỗi.
+Do not add ARIA to paper over broken HTML structure before checking if the right native element can be used. Do not override a control's role to another role just to silence automated scanner warnings.
 
-Một nâng cấp parent có thể cải thiện trợ năng ở template hoặc script. File đã sao chép toàn bộ sẽ không tự nhận những cải thiện đó; cần so sánh và kiểm thử lại.
+A parent upgrade may improve accessibility in templates or scripts. Fully copied files will not automatically receive those improvements; compare and retest thoroughly.
 
-## 15. Kiểm thử kết hợp công cụ và thao tác thật
+## 15. Combine automated tools with real manual testing
 
-Công cụ tự động có thể phát hiện một số lỗi như thiếu label, cấu trúc không hợp lệ hoặc vấn đề màu sắc. Nó không chứng minh toàn bộ luồng đăng nhập có thể hoàn thành bằng bàn phím hay trình đọc màn hình.
+Automated tools can catch issues such as missing labels, invalid markup, or color problems. They do not prove the entire login flow can be completed by keyboard or screen reader.
 
-Một kịch bản thủ công cơ bản:
+A basic manual script:
 
 ```text
-Mở trang không dùng chuột
-Đi qua mọi control bằng Tab và Shift+Tab
-Gửi form thiếu dữ liệu
-Tìm và hiểu thông báo lỗi
-Sửa dữ liệu và gửi lại
-Hoàn thành MFA hoặc bước tiếp theo
-Kiểm tra focus và thông báo khi thành công hoặc hết phiên
+Open the page without a mouse
+Move through every control using Tab and Shift+Tab
+Submit the form with missing input
+Locate and understand the error message
+Correct input and resubmit
+Complete MFA or the next step
+Verify focus and announcements on success or session expiration
 ```
 
-Lặp lại với trình đọc màn hình phù hợp nền tảng và các locale hỗ trợ. Kiểm tra cả ca đăng nhập bị từ chối, lỗi upstream IdP và khôi phục tài khoản.
+Repeat with platform-appropriate screen readers and supported locales. Test rejected logins, upstream IdP errors, and account recovery as well.
 
-Ma trận tiêu biểu:
+Representative matrix:
 
-| Ca thử | Kết quả mong muốn |
+| Test case | Desired outcome |
 | --- | --- |
-| Chỉ dùng bàn phím | Hoàn thành những luồng được hỗ trợ, không mắc kẹt |
-| Focus qua mọi control | Vị trí rõ và không bị che |
-| Trình đọc màn hình vào field | Nghe được tên, hướng dẫn và lỗi đúng ngữ cảnh |
-| Credential không hợp lệ | Thông báo rõ nhưng không dò tài khoản trái chính sách |
-| Nhiều lỗi input | Có cách xác định và tới field cần sửa |
-| Loading rồi lỗi mạng | Trạng thái được thông báo, không chờ vô hạn |
-| OTP hết hạn | Hiểu cách tiếp tục mà không cần nhìn đồng hồ |
-| Password manager hoặc paste | Không bị cản vô lý |
-| Phóng to, màn hình nhỏ hoặc text dài | Nội dung và nút không mất khả năng sử dụng |
-| Đổi locale hoặc IdP | Không mất focus, nhãn hoặc ngữ cảnh |
-| Nâng cấp parent | Các kiểm tra liên quan được thực hiện lại |
+| Keyboard only | Complete supported flows without getting trapped |
+| Focus across every control | Indicator is clear and unobstructed |
+| Screen reader enters field | Announces name, instructions, and contextual errors |
+| Invalid credentials | Clear notice without enabling account enumeration against policy |
+| Multiple input errors | Clear way to identify and reach fields needing fixes |
+| Loading then network error | Status announced; never spins indefinitely |
+| Expired OTP | Clear path to continue without watching a clock |
+| Password manager or paste | No artificial obstruction |
+| Zoom, small screen, or long text | Content and buttons remain usable |
+| Switch locale or IdP | Does not lose focus, labels, or context |
+| Parent upgrade | Relevant checks are re-executed |
 
-Lưu bằng chứng không chứa mật khẩu, OTP, token hoặc dữ liệu người dùng thật không cần thiết. Khi ghi lỗi, mô tả bước, thiết bị hoặc công cụ hỗ trợ, kết quả thực tế và hành vi mong muốn để nhóm có thể tái hiện.
+Save evidence without passwords, OTPs, tokens, or unnecessary real user data. When filing bugs, describe the steps, device or assistive technology, actual result, and expected behavior so the team can reproduce them.
 
-Một giao diện xác thực có khả năng truy cập giúp người dùng hiểu và hoàn thành đúng bước mà hệ thống yêu cầu. Cấu trúc ngữ nghĩa, focus ổn định và thông báo lỗi đúng ngữ cảnh cần được giữ xuyên suốt các phương thức xác thực, chứ không chỉ ở trang đăng nhập đầu tiên.
+An accessible authentication interface helps users understand and complete the exact steps the system requires. Semantic structure, stable focus, and contextual error messages must hold across all authentication methods, not just on the initial login page.

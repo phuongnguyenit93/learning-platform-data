@@ -1,36 +1,36 @@
-# Delegated authorization: Phân quyền khi một chủ thể hành động thay mặt chủ thể khác
+# Delegated Authorization: Access Control When One Principal Acts on Behalf of Another
 
-Giả sử An được phép xem báo cáo `R42` thuộc tenant `alpha` nhưng cần nhờ một dịch vụ tạo bản tóm tắt hoặc nhờ Bình thay mình xem báo cáo trong hai giờ. Nếu hệ thống cho dịch vụ hoặc Bình dùng thẳng token của An, có thể họ sẽ nhận **mọi quyền của An**, không có giới hạn tài nguyên và rất khó phân biệt ai thật sự thực hiện thao tác. Nếu chỉ tin câu `"onBehalfOf":"an"` trong request, bất kỳ ai cũng có thể tự nhận đang thay mặt An.
+Suppose An is allowed to view report `R42` belonging to tenant `alpha`, but needs a summary-generation service or needs Binh to view the report on her behalf for two hours. If the system lets the service or Binh use An's token directly, they might receive **all of An's permissions**, with no resource bounds, making it very difficult to distinguish who actually performed the operation. If it merely trusts `"onBehalfOf":"an"` in the request, anyone could claim to be acting on behalf of An.
 
-**Delegated authorization** là cơ chế cho phép một **bên thực hiện (delegate/actor)** sử dụng **một phần thẩm quyền được ủy quyền hợp lệ** từ **chủ thể gốc (principal/delegator)**, trong **phạm vi hành động, tài nguyên, tenant, thời gian và ngữ cảnh xác định**. Hệ thống vẫn phải kiểm tra danh tính của actor, nguồn thẩm quyền, tính hiệu lực của grant/token, quyền trên đối tượng thật và những giới hạn bắt buộc. Delegation không đồng nghĩa chuyển toàn bộ identity hoặc trao role admin.
+**Delegated authorization** is a mechanism that allows an **acting party (delegate/actor)** to exercise **a validly delegated subset of authority** from an **original principal (principal/delegator)**, within **a defined scope of actions, resources, tenant, time, and context**. The system must still verify the actor's identity, the source of authority, the validity of the grant/token, permissions on the real target object, and mandatory constraints. Delegation does not mean transferring an entire identity or granting an admin role.
 
-Bài thuộc chương **Delegation** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**: nắm nền tảng chủ thể–hành động–tài nguyên–ngữ cảnh, phân biệt xác thực với quyết định cấp quyền; thực hành RBAC, ABAC, quyền cấp đối tượng/tenant, thực thi ở server, quản lý policy, kiểm toán và kiểm thử lỗ hổng truy cập. Trọng tâm ở đây là **quyết định quyền trong một hành động được ủy quyền**, bao gồm cả người dùng thay người dùng và dịch vụ thay người dùng, chứ không chỉ lưu quan hệ ReBAC.
+This lesson belongs to the **Delegation** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module: mastering the subject–action–resource–context model and distinguishing authentication from authorization decisions; practicing RBAC, ABAC, object/tenant-level permissions, server-side enforcement, policy management, auditing, and access vulnerability testing. The focus here is **authorization decisions during a delegated action**, covering both user-on-behalf-of-user and service-on-behalf-of-user, rather than merely storing ReBAC relationships.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **original principal**, **delegator**, **delegatee/actor**, **issuer**, **resource owner** và dịch vụ/API nhận yêu cầu.
-2. Giải thích vì sao **đăng nhập hợp lệ**, **service identity** hay **bearer token còn hạn** chưa đủ cho một quyết định delegated authorization.
-3. Mô hình hóa grant/token với permission, resource, tenant, audience, người nhận, thời hạn, purpose, nguồn thẩm quyền và trạng thái thu hồi.
-4. Áp nguyên tắc **least privilege/attenuation**: delegation không làm quyền rộng hơn điều principal được phép và điều policy cho phép ủy quyền.
-5. Thiết kế luồng **cấp, sử dụng, đánh giá lại và thu hồi** qua PEP–PDP–PIP–PAP; phân biệt delegated grant với impersonation và OAuth/OIDC token exchange.
-6. Kiểm tra BOLA/IDOR, cross-tenant, confused deputy, token replay, chuỗi delegation, cache/TOCTOU và audit trên HTTP, job, export và API phụ.
+1. Distinguish **original principal**, **delegator**, **delegatee/actor**, **issuer**, **resource owner**, and the service/API receiving the request.
+2. Explain why a **valid login**, **service identity**, or **unexpired bearer token** is insufficient for a delegated authorization decision.
+3. Model a grant/token with permission, resource, tenant, audience, recipient, validity window, purpose, authority source, and revocation status.
+4. Apply the **least privilege/attenuation** principle: delegation must not widen authority beyond what the principal is allowed and what policy permits delegating.
+5. Design the **issuance, usage, re-evaluation, and revocation** flow through PEP–PDP–PIP–PAP; distinguish a delegated grant from impersonation and OAuth/OIDC token exchange.
+6. Test for BOLA/IDOR, cross-tenant, confused deputy, token replay, delegation chains, cache/TOCTOU, and audit across HTTP, jobs, exports, and secondary APIs.
 
-## 2. Ai đang làm gì, thay mặt ai?
+## 2. Who Is Doing What, on Behalf of Whom?
 
-Một yêu cầu có thể chứa nhiều danh tính liên quan:
+A request can involve multiple identities:
 
-| Vai trò | Ví dụ | Ý nghĩa |
+| Role | Example | Meaning |
 |---|---|---|
-| **Original principal / delegator** | An | Chủ thể có thẩm quyền gốc và được policy cho phép ủy quyền |
-| **Delegatee / actor** | Bình hoặc `svc:report-worker` | Bên **thực sự** gửi request/thực hiện hành động |
-| **Issuer / authorization service** | Dịch vụ cấp grant/token | Kiểm chứng điều kiện cấp rồi phát chứng cứ ủy quyền |
-| **Resource owner** | An, team hoặc người khác theo metadata report | Quan hệ đối tượng dùng trong policy; không nhất thiết là người phát token |
-| **PEP / protected API** | Reports API | Xác minh request và thực thi khi có quyết định hợp lệ |
-| **PDP** | Authorization service | Quyết định actor có được thực hiện action trên resource trong context hay không |
+| **Original principal / delegator** | An | Principal holding original authority and permitted by policy to delegate |
+| **Delegatee / actor** | Binh or `svc:report-worker` | Party **actually** sending the request / performing the action |
+| **Issuer / authorization service** | Grant/token issuing service | Verifies issuance conditions and issues delegation proof |
+| **Resource owner** | An, a team, or another party per report metadata | Object relationship used in policy; not necessarily the token issuer |
+| **PEP / protected API** | Reports API | Verifies the request and enforces when a valid decision exists |
+| **PDP** | Authorization service | Decides whether the actor may perform the action on the resource in context |
 
-Ví dụ:
+Example:
 
 ```text
 Principal/delegator = user:an
@@ -39,70 +39,70 @@ Action             = report:read
 Resource           = report:R42
 Tenant             = alpha
 Audience           = reports-api
-Grant              = g-802, hết hạn lúc 11:00
+Grant              = g-802, expires at 11:00
 
-Actor xác thực bằng danh tính riêng.
-API chỉ chấp nhận thao tác khi grant + policy cho phép đọc đúng R42.
+Actor authenticates with its own identity.
+API only accepts the operation when grant + policy permit reading R42 specifically.
 ```
 
-Hai định danh **actor thực tế** và **principal nguồn** không được gộp thành một biến `currentUser` mơ hồ. Audit cần cho biết **dịch vụ nào đã đọc R42** và **đang dùng thẩm quyền nào của An**. Cùng một dịch vụ có thể chạy job thay mặt nhiều người, nên danh tính dịch vụ không tự cho phép truy cập mọi report mà khách hàng của nó từng dùng.
+The two identities—**actual actor** and **source principal**—must not be collapsed into an ambiguous `currentUser` variable. Audits must show **which service read R42** and **whose authority of An it was using**. The same service may run jobs on behalf of many users, so service identity does not automatically grant access to every report its customers have ever used.
 
-### Một số hành động gần giống nhưng khác delegation
+### Mechanisms Similar to but Distinct from Delegation
 
-| Cơ chế | Đặc trưng | Điều không được suy ra |
+| Mechanism | Characteristic | What Must Not Be Inferred |
 |---|---|---|
-| **Delegation** | Grant cho actor một tập action/resource giới hạn, truy vết được principal nguồn | Actor không nhận mọi quyền hoặc toàn bộ identity của principal |
-| **Impersonation** | Một actor vận hành dưới ngữ cảnh giống người khác, thường cho hỗ trợ/kiểm thử | Không hợp lệ nếu thiếu chính sách đặc biệt, lý do, approval và audit hai danh tính |
-| **Role assignment** | Cấp role trực tiếp cho một subject trong scope | Không phải bằng chứng subject được thay mặt một principal cụ thể |
-| **ACL/ReBAC** | Gán quan hệ `viewer/editor` với object | Quan hệ có thể là căn cứ của delegation, nhưng không tự tạo token on-behalf-of |
-| **Service account** | Xác thực dịch vụ khi gọi API | Không chứng minh có người dùng ủy quyền việc truy cập tài nguyên |
-| **Application permission** | Ứng dụng có thẩm quyền riêng không phụ thuộc người dùng | Không được tự diễn giải thành quyền thay mặt mọi user |
+| **Delegation** | Grant gives an actor a bounded set of actions/resources, traceable to the source principal | The actor does not receive all permissions or the entire identity of the principal |
+| **Impersonation** | An actor operates under a context resembling another user, typically for support/testing | Invalid without special policy, justification, approval, and dual-identity audit |
+| **Role assignment** | Grants a role directly to a subject within a scope | Not proof that the subject is acting on behalf of a specific principal |
+| **ACL/ReBAC** | Assigns a `viewer/editor` relation to an object | A relation may underpin delegation, but does not automatically create an on-behalf-of token |
+| **Service account** | Authenticates a service when calling an API | Does not prove a user authorized access to the resource |
+| **Application permission** | An application has its own authority independent of a user | Must not be interpreted as permission to act on behalf of every user |
 
-Trong một số nền tảng, chữ “delegated permission” chỉ một loại quyền OAuth được cấp cho ứng dụng trong sự hiện diện/ngữ cảnh của người dùng. Vẫn phải đọc **ngữ nghĩa của hệ thống cung cấp**: quyền OAuth, token claim và object-level authorization không tự tương đương nhau.
+In some platforms, the term "delegated permission" refers to an OAuth permission granted to an application in the presence/context of a user. You must still read the **semantics of the provider system**: OAuth permissions, token claims, and object-level authorization are not automatically equivalent.
 
-## 3. Một quyết định delegated authorization cần dữ liệu nào?
+## 3. What Data Does a Delegated Authorization Decision Need?
 
-Xét API đọc báo cáo theo grant:
+Consider an API for reading a report using a grant:
 
 ```http
 GET /api/reports/R42
 Authorization: Bearer <actor-credential-or-delegated-token>
 ```
 
-PEP/PDP cần phân biệt bốn nhóm:
+The PEP/PDP needs to distinguish four groups:
 
-| Nhóm | Attribute và nguồn có thẩm quyền |
+| Group | Attributes and Authoritative Source |
 |---|---|
-| **Subject/actor** | `actor.id`, `actor.type`, identity/session hoặc client credential đã xác thực; trạng thái active |
-| **Delegation** | `grant.id`, `grant.delegatorId`, `grant.delegateeId`, `grant.allowedActions`, `grant.resourceId`, `grant.tenantId`, `grant.audience`, validity/revocation, chain nếu có |
-| **Resource/action** | Action **do API xác định** (`report:read`); report canonical ID, tenant, owner, classification, status/ACL lấy từ resource service |
-| **Context** | Active tenant/tenant-bound credential, session assurance, thời gian server, source/policy revision, mục đích đã được kiểm chứng nếu policy yêu cầu |
+| **Subject/actor** | `actor.id`, `actor.type`, authenticated identity/session or client credential; active status |
+| **Delegation** | `grant.id`, `grant.delegatorId`, `grant.delegateeId`, `grant.allowedActions`, `grant.resourceId`, `grant.tenantId`, `grant.audience`, validity/revocation, chain if any |
+| **Resource/action** | Action **determined by the API** (`report:read`); report canonical ID, tenant, owner, classification, status/ACL fetched from the resource service |
+| **Context** | Active tenant/tenant-bound credential, session assurance, server time, source/policy revision, verified purpose if required by policy |
 
-Một mô hình quyết định minh họa:
+An illustrative decision model:
 
 ```text
-Permit(actor, action, resource, context) nếu:
-  actor đã xác thực và còn hoạt động
-  AND grant đáng tin, không giả mạo, còn hiệu lực
+Permit(actor, action, resource, context) if:
+  actor is authenticated and active
+  AND grant is trusted, un-forged, and currently valid
   AND grant.delegateeId == actor.id
   AND action ⊆ grant.allowedActions
-  AND resource == grant.resourceScope (hoặc thuộc tập được mô tả hợp lệ)
+  AND resource == grant.resourceScope (or belongs to the validly described set)
   AND context.tenant == grant.tenant == resource.tenant
-  AND target audience/service đúng
-  AND principal/nguồn ủy quyền còn thẩm quyền theo chính sách
-  AND mọi điều kiện RBAC/ABAC/object/field/session của action thỏa
-  AND không có explicit Deny / lỗi đánh giá bắt buộc
+  AND target audience/service matches
+  AND principal/delegating source still holds authority per policy
+  AND all RBAC/ABAC/object/field/session conditions of the action are satisfied
+  AND no explicit Deny / mandatory evaluation error
 ```
 
-Ký hiệu `⊆` nhấn mạnh **phạm vi action không được rộng hơn grant**. Đây không phải thuật toán tiêu chuẩn duy nhất; hệ thống phải quyết định rõ policy kết hợp các nguồn quyền và **khi nào cần kiểm tra lại thẩm quyền của principal**.
+The `⊆` notation emphasizes that **action scope must not be broader than the grant**. This is not the only standard algorithm; the system must clearly define the policy combining authority sources and **when to re-check the principal's authority**.
 
-### Delegation không biến role thành quyền rộng hơn
+### Delegation Does Not Turn a Role into Broader Permissions
 
-An có role `editor` tại `alpha` nhưng chỉ là `viewer` tại `beta`. Một grant do An cấp trong `alpha` không thể được dùng để sửa tài liệu tại `beta`. Ngay cả trong `alpha`, việc An có `report:update` trên R42 **không tự cho phép** An cấp `report:update` cho Bình nếu policy chỉ cho owner cấp `report:read`. **Can use** khác **can delegate**.
+An has the `editor` role in `alpha` but is only a `viewer` in `beta`. A grant issued by An in `alpha` cannot be used to edit documents in `beta`. Even within `alpha`, An having `report:update` on R42 **does not automatically allow** An to grant `report:update` to Binh if policy only permits the owner to delegate `report:read`. **Can use** is different from **can delegate**.
 
-## 4. Nguyên tắc attenuation: Quyền được ủy quyền phải thu hẹp
+## 4. Attenuation Principle: Delegated Authority Must Narrow
 
-Nên hình dung delegation là một **sự giới hạn tiếp theo**, không phải phép hợp quyền:
+Delegation should be viewed as a **further restriction**, not a union of permissions:
 
 ```text
 effectiveDelegatedAuthority =
@@ -113,38 +113,38 @@ effectiveDelegatedAuthority =
   ∩ currentContextConstraints
 ```
 
-| Chiều giới hạn | Ví dụ hợp lệ | Ví dụ không hợp lệ |
+| Restriction Dimension | Valid Example | Invalid Example |
 |---|---|---|
-| **Action** | `report:read` | Từ read tự nâng thành delete/approve |
-| **Resource** | Chỉ `R42` | Dùng grant R42 để đọc R99 |
-| **Tenant** | `alpha` | Dùng grant alpha trong beta |
-| **Audience** | Chỉ `reports-api` | Dùng cùng chứng cứ để gọi `billing-api` |
-| **Actor** | Grant cho `svc:summary-worker` | Dịch vụ khác dùng grant dù không phải người nhận |
-| **Validity** | Từ 09:00 đến 11:00, có thể thu hồi trước | Không có expiry khi policy yêu cầu |
-| **Field/sensitivity** | Chỉ các trường title/status | Dùng quyền đọc để xuất PII, secret hoặc file đính kèm |
-| **Depth** | Một bước, không cho cấp lại | Actor được tự tạo grant có quyền rộng hơn |
-| **Context** | Session/service credential còn hiệu lực, clearance đủ | Bỏ qua MFA/risk policy do có grant |
+| **Action** | `report:read` | Escalating from read to delete/approve |
+| **Resource** | Only `R42` | Using the R42 grant to read R99 |
+| **Tenant** | `alpha` | Using an alpha grant in beta |
+| **Audience** | Only `reports-api` | Using the same proof to call `billing-api` |
+| **Actor** | Grant for `svc:summary-worker` | Another service using the grant despite not being the recipient |
+| **Validity** | From 09:00 to 11:00, revocable early | No expiry when policy requires one |
+| **Field/sensitivity** | Only title/status fields | Using read permission to export PII, secrets, or attachments |
+| **Depth** | Single hop, no re-delegation | Actor allowed to create a new grant with broader permissions |
+| **Context** | Session/service credential valid, sufficient clearance | Bypassing MFA/risk policy because a grant exists |
 
-Các điều kiện bắt buộc luôn có hiệu lực **kể cả khi grant còn hạn**. Nếu principal mất permission `report:read`, owner thay đổi, report trở thành `restricted` hoặc tenant suspend, hệ thống phải áp chính sách thu hồi/độ mới đã định nghĩa. Không coi `expiresAt` là đảm bảo quyền giữ nguyên đến hết hạn.
+Mandatory conditions always remain in effect **even while the grant has not expired**. If the principal loses `report:read`, the owner changes, the report becomes `restricted`, or the tenant is suspended, the system must apply the defined revocation/freshness policy. Do not treat `expiresAt` as a guarantee that permissions stay intact until expiration.
 
-### Không bắt buộc actor phải có role giống principal
+### An Actor Does Not Have to Hold the Same Role as the Principal
 
-Một delegated actor thường **không có role editor trực tiếp** tại tenant, vì chính grant là một đường cấp quyền hẹp được policy công nhận. Tuy nhiên actor vẫn phải qua các chốt chặn riêng, như identity được phép sử dụng delegation, tenant boundary, clearance hoặc dữ liệu được phép cho loại actor đó. Không buộc “actor phải có toàn bộ role của principal” nếu mục đích delegation là cho phép một actor **chỉ** đọc R42; cũng không bỏ mọi điều kiện chỉ vì đã có grant.
+A delegated actor typically **does not hold a direct editor role** in the tenant, because the grant itself is a narrow permission path recognized by policy. However, the actor must still pass its own gates, such as an identity permitted to use delegation, tenant boundary, clearance, or data allowed for that actor type. Do not require "the actor must hold every role of the principal" if the goal of delegation is to let an actor **only** read R42; nor skip all checks just because a grant exists.
 
-## 5. Ai có quyền cấp ủy quyền?
+## 5. Who Has the Right to Issue a Delegation?
 
-**Cấp một grant** bản thân là action bảo mật riêng, ví dụ `report:delegate_read` hoặc `delegation:create`. Một policy minh họa:
+**Issuing a grant** is itself a distinct security action, such as `report:delegate_read` or `delegation:create`. An illustrative policy:
 
-> Chỉ owner R42 còn hoạt động trong tenant alpha, có quyền `report:delegate_read` và đáp ứng assurance phù hợp, mới được cấp quyền đọc R42 cho actor trong danh sách loại được phép, không quá hai giờ. Nếu R42 restricted, chỉ cho actor có clearance phù hợp và không tự cho phép export.
+> Only an active owner of R42 in tenant alpha, holding `report:delegate_read` and meeting appropriate assurance, may delegate read access for R42 to an actor of an allowed type for at most two hours. If R42 is restricted, only allow actors with appropriate clearance and do not implicitly allow export.
 
-Điều kiện tạo grant:
+Grant creation conditions:
 
-1. Xác minh danh tính **grantor** và phiên; không dùng `grantorId` từ client.
-2. Resolve **resource thật** trong tenant đã xác minh; kiểm tra owner/ACL, trạng thái và classification.
-3. Kiểm tra quyền **delegate** cho action và phạm vi được yêu cầu, không chỉ kiểm tra quyền **use**.
-4. Xác minh **delegatee** tồn tại, không bị khóa, đúng tenant/scope, là user/service được phép nhận grant.
-5. Validate danh sách action, audience, thời hạn, phạm vi field/resource và chain depth.
-6. Ghi grant có điều kiện theo revision của resource và thẩm quyền, audit kết quả commit.
+1. Verify the **grantor**'s identity and session; do not use `grantorId` from the client.
+2. Resolve the **real resource** in the verified tenant; check owner/ACL, status, and classification.
+3. Check the **delegate** permission for the requested action and scope, not merely **use** permission.
+4. Verify the **delegatee** exists, is not locked, belongs to the right tenant/scope, and is a user/service permitted to receive grants.
+5. Validate the action list, audience, duration, field/resource scope, and chain depth.
+6. Write the grant conditionally against the resource and authority revision, and audit the commit outcome.
 
 ```json
 {
@@ -157,11 +157,11 @@ Một delegated actor thường **không có role editor trực tiếp** tại t
 }
 ```
 
-Các trường trên là **yêu cầu**. Server tự gán `grantorId`/`tenantId` từ ngữ cảnh đáng tin, áp hạn tối đa và tạo `grantId` khó đoán. Nếu client gửi `ownerId=an` hay `isAuthorized=true`, chúng không trở thành chứng cứ.
+The fields above are **requests**. The server sets `grantorId`/`tenantId` from trusted context, enforces maximum duration, and generates an unpredictable `grantId`. If the client sends `ownerId=an` or `isAuthorized=true`, those do not become evidence.
 
-## 6. Hợp đồng grant và bản ghi nguồn
+## 6. Grant Contract and Source Record
 
-Một bản ghi có thể chứa:
+A record may contain:
 
 ```json
 {
@@ -184,19 +184,19 @@ Một bản ghi có thể chứa:
 }
 ```
 
-Đây là **schema ví dụ**, không phải chuẩn bắt buộc hay bearer token hoàn chỉnh. Thông tin cần phân biệt:
+This is an **example schema**, not a mandatory standard or a complete bearer token. Information to distinguish:
 
-- **Grant ID:** tham chiếu bản ghi đã cấp. Một ID khó đoán **không phải** chứng cứ đủ để gọi API nếu chưa chứng minh actor đúng và grant hợp lệ.
-- **Principal/grantor:** nguồn quyền ủy quyền; khi principal bị vô hiệu hóa, policy phải nói rõ grant tiếp tục hay chấm dứt.
-- **Actor/delegatee:** định danh user/service cụ thể; kiểm tra actor trong request **trùng người nhận**.
-- **Scope:** action, resource type/ID, tenant, field/audience, purpose nếu liên quan; càng hẹp càng an toàn.
-- **Validity:** `validFrom` và `expiresAt` theo server time, trạng thái revoked, thời điểm tạo, phương thức cấp.
-- **Provenance:** ai đã phê duyệt, dựa trên thẩm quyền nào, policy version/revision nào; không dùng metadata từ client làm bằng chứng.
-- **Parent chain:** nếu có re-delegation, ràng buộc grant con vào grant cha với chiều sâu/expiry/permission không vượt phạm vi nguồn.
+- **Grant ID:** reference to the issued record. An unpredictable ID **is not** sufficient proof to call an API without verifying the right actor and a valid grant.
+- **Principal/grantor:** source of delegated authority; when the principal is disabled, policy must state whether the grant continues or terminates.
+- **Actor/delegatee:** specific user/service identity; verify the actor in the request **matches the recipient**.
+- **Scope:** action, resource type/ID, tenant, field/audience, purpose if relevant; narrower is safer.
+- **Validity:** `validFrom` and `expiresAt` per server time, revoked status, creation time, issuance method.
+- **Provenance:** who approved, based on what authority, which policy version/revision; do not use client-supplied metadata as proof.
+- **Parent chain:** if re-delegation exists, bind the child grant to the parent grant with depth/expiry/permissions not exceeding the source scope.
 
-Một grant có thể lưu ở authorization service và được kiểm tra qua lookup, hoặc được biểu diễn bằng token/credential không thể giả mạo. Trong cả hai trường hợp, **kiểm tra việc cấp hợp lệ tại một thời điểm** chưa đủ để chứng minh grant vẫn còn hiệu lực tại mọi thời điểm sau đó.
+A grant may be stored in an authorization service and checked via lookup, or represented by an unforgeable token/credential. In both cases, **verifying valid issuance at one point in time** is insufficient to prove the grant remains valid at all subsequent times.
 
-## 7. Luồng cấp và sử dụng delegation qua PEP – PDP – PIP – PAP
+## 7. Delegation Issuance and Usage Flow Through PEP – PDP – PIP – PAP
 
 ```mermaid
 sequenceDiagram
@@ -210,52 +210,52 @@ sequenceDiagram
     U->>E: POST /reports/R42/delegations
     E->>D: CanDelegate(An, report:read, R42, delegatee)?
     D->>I: Owner, permission, tenant, session, delegatee eligibility
-    I-->>D: Attributes từ nguồn có thẩm quyền
+    I-->>D: Attributes from authoritative sources
     D-->>E: Permit / Deny / Indeterminate
-    alt Permit và ghi có điều kiện thành công
-        E->>G: Tạo grant scope hẹp + audit
+    alt Permit and conditional write succeeds
+        E->>G: Create narrowly scoped grant + audit
         G-->>E: grantId g_802
-        E-->>U: Grant được tạo
-    else Không Permit hoặc commit thất bại
-        E-->>U: Từ chối hoặc conflict
+        E-->>U: Grant created
+    else Not Permit or commit fails
+        E-->>U: Denied or conflict
     end
-    A->>E: GET /reports/R42 kèm credential và grant reference
-    E->>E: Xác thực actor thực tế
+    A->>E: GET /reports/R42 with credential and grant reference
+    E->>E: Authenticate actual actor
     E->>D: CanUseDelegation(actor, grant, action, resource)?
     D->>I: Grant revocation, resource/tenant, principal authority
-    I-->>D: Nguồn tin cậy + phiên bản/độ mới
+    I-->>D: Authoritative source + version/freshness
     D-->>E: Permit / Deny / Indeterminate
-    alt Chỉ khi Permit
-        E-->>A: Nội dung được phép theo field policy
-    else Không Permit
-        E-->>A: Không tiết lộ resource
+    alt Only when Permit
+        E-->>A: Content permitted per field policy
+    else Not Permit
+        E-->>A: Do not disclose resource
     end
 ```
 
-**PEP** thực thi tại server; **PDP** đánh giá cả lúc cấp và lúc dùng; **PIP** cung cấp grants, owner, membership, permission, resource status và session; **PAP** quản lý chính sách delegation, giới hạn token, quyền re-delegate và phiên bản. Quy trình “An đã click đồng ý trên UI” không thay thế việc server xác minh An thật sự có quyền cấp.
+**PEP** enforces on the server; **PDP** evaluates both at issuance time and at usage time; **PIP** supplies grants, owner, membership, permissions, resource status, and session; **PAP** manages delegation policies, token limits, re-delegation rights, and versions. The step "An clicked approve in the UI" does not replace the server verifying that An actually has permission to issue.
 
-## 8. Grant nội bộ và delegated token: Các lựa chọn triển khai
+## 8. Internal Grants and Delegated Tokens: Implementation Options
 
-| Cách | Mô tả | Điểm cần kiểm soát |
+| Approach | Description | Points to Control |
 |---|---|---|
-| **Server-side grant lookup** | API nhận grant ID/opaque credential, hỏi grant store có thẩm quyền | Actor binding, DB lookup/expiry/revocation, độ mới, rate limit |
-| **Token mang scope đã ký** | Issuer phát token có subject/actor/audience/tenant/action/resource theo hợp đồng | Chữ ký, issuer, audience, expiry, thuật toán, revocation/short TTL, token confusion |
-| **Token exchange/on-behalf-of** | Thành phần được ủy quyền đổi token đầu vào sang credential phù hợp resource server đích | Xác minh actor, token nguồn, quan hệ, audience/resource/scope đầu ra |
-| **Delegation trong ReBAC** | Grant là cạnh/tuple cho actor trên object và policy kiểm tra | Quan hệ còn hiệu lực, owner/membership, chiều sâu và graph evaluation |
+| **Server-side grant lookup** | API receives a grant ID / opaque credential and queries the authoritative grant store | Actor binding, DB lookup/expiry/revocation, freshness, rate limit |
+| **Signed scoped token** | Issuer issues a token containing subject/actor/audience/tenant/action/resource per contract | Signature, issuer, audience, expiry, algorithm, revocation/short TTL, token confusion |
+| **Token exchange/on-behalf-of** | Authorized component exchanges an incoming token for a credential suited to the target resource server | Verifying actor, source token, relationship, output audience/resource/scope |
+| **Delegation in ReBAC** | Grant is an edge/tuple for the actor on an object and policy checks it | Active relation, owner/membership, depth, and graph evaluation |
 
-Trong OAuth 2.0, **Token Exchange** (ví dụ RFC 8693) cung cấp cách trao đổi token theo các tham số/hợp đồng của authorization server; **không tự bảo đảm** mọi application hoặc IdP sẽ hỗ trợ actor/delegation theo cùng một ý nghĩa. Claim `act` hoặc `sub`, audience, resource và scope phải được diễn giải đúng profile triển khai; **không** tự chấp nhận một JWT có claim `act` là bằng chứng được phép thao tác mọi record.
+In OAuth 2.0, **Token Exchange** (e.g., RFC 8693) provides a way to exchange tokens according to authorization server parameters/contracts; it **does not automatically guarantee** that every application or IdP supports actor/delegation with the same semantics. Claims such as `act` or `sub`, audience, resource, and scope must be interpreted according to the deployment profile; **do not** blindly accept a JWT with an `act` claim as proof of permission to operate on every record.
 
-### Scope của token khác quyền trên tài nguyên
+### Token Scope Differs from Resource Permission
 
-Token chứa scope `reports.read` có thể chỉ nói API được gọi loại chức năng “đọc báo cáo”. Nó **không chứng minh** actor có quyền đọc report `R42`, thuộc `alpha` hay xem trường `customerEmail`. PEP/PDP vẫn cần resolve report và kiểm tra object/field-level authorization từ nguồn tin cậy. Tương tự, một grant `R42` không được dùng trên R99 chỉ vì hai report cùng loại.
+A token containing scope `reports.read` may only indicate that the API may be called for the "read reports" functional category. It **does not prove** the actor is permitted to read report `R42`, belonging to `alpha`, or view the `customerEmail` field. The PEP/PDP must still resolve the report and check object/field-level authorization from authoritative sources. Similarly, a grant for `R42` must not be used on R99 just because both reports are of the same type.
 
-### Actor credential khác delegated authority
+### Actor Credential Differs from Delegated Authority
 
-Dịch vụ nên xác thực bằng danh tính dịch vụ riêng (ví dụ mTLS hoặc client credential phù hợp) **và** chứng minh nguồn ủy quyền đã được cấp cho đúng dịch vụ/action/resource. Không chuyển nguyên access token của người dùng cho mọi worker hoặc lưu refresh token dài hạn trong job queue chỉ để né việc xây cơ chế grant có phạm vi.
+Services should authenticate with their own service identity (e.g., mTLS or an appropriate client credential) **and** prove that delegated authority was issued for the exact service/action/resource. Do not pass a user's raw access token around to every worker or store long-lived refresh tokens in a job queue merely to avoid building a scoped grant mechanism.
 
-## 9. Ví dụ TypeScript: Cấp quyền đọc có phạm vi và dùng quyền thay mặt
+## 9. TypeScript Example: Issuing Scoped Read Access and Acting on Behalf
 
-Mô hình ví dụ sau chọn chính sách **single-hop**, chỉ cho **owner có quyền `report:delegate_read`** cấp **`report:read`** trên **một report** cho **một actor đã đăng ký**, tối đa hai giờ. Khi dùng, **principal vẫn phải là owner hiện hành và còn thẩm quyền**; actor phải được chấp nhận trong tenant, có clearance đủ và grant phải đúng audience. Đây là lựa chọn chính sách của ví dụ, không phải mọi delegation đều bắt buộc phụ thuộc owner hiện hành.
+The following example model adopts a **single-hop** policy, allowing only an **owner with `report:delegate_read`** to grant **`report:read`** on **a single report** to **a registered actor**, for up to two hours. At usage time, **the principal must still be the current owner and still hold authority**; the actor must be eligible in the tenant, have sufficient clearance, and the grant must match the audience. This is a policy choice of the example—not every delegation must depend on the current owner.
 
 ```ts
 type Permission = "report:read" | "report:delegate_read";
@@ -273,7 +273,7 @@ type VerifiedActor = {
   id: string;
   kind: "user" | "service";
   active: boolean;
-  eligibleTenantIds: string[]; // được registry/membership xác minh
+  eligibleTenantIds: string[]; // verified by registry/membership
   clearance: "internal" | "restricted";
 };
 
@@ -298,14 +298,14 @@ type ReadDelegation = {
   validFromMs: number;
   expiresAtMs: number;
   revokedAtMs: number | null;
-  parentGrantId: null; // không cho re-delegation trong policy này
+  parentGrantId: null; // re-delegation disallowed in this policy
   policyVersion: string;
 };
 
 type TrustedContext = {
-  tenantId: string; // từ job/session/token đã xác minh, không từ body tùy ý
-  audience: "reports-api"; // API này tự cấu hình
-  nowMs: number; // clock server
+  tenantId: string; // from verified job/session/token, not arbitrary body
+  audience: "reports-api"; // configured by this API itself
+  nowMs: number; // server clock
 };
 
 type Decision = {
@@ -384,7 +384,7 @@ function authorizeDelegatedRead(
       !Number.isFinite(grant.expiresAtMs))
     return deny("invalid_clock_or_grant_time");
 
-  // Actor phải được xác thực bằng danh tính RIÊNG ở PEP.
+  // Actor must be authenticated with its OWN identity at the PEP.
   if (!actor.active ||
       !actor.eligibleTenantIds.includes(ctx.tenantId))
     return deny("actor_not_eligible");
@@ -407,7 +407,7 @@ function authorizeDelegatedRead(
       grant.expiresAtMs - grant.validFromMs > MAX_DELEGATION_MS)
     return deny("delegation_not_effective");
 
-  // Ví dụ chọn kiểm tra thẩm quyền của owner hiện tại ở MỖI request.
+  // Example chooses to check current owner authority on EVERY request.
   if (!principalCanDelegateRead(principal, report))
     return deny("source_authority_revoked");
   if (!clearanceAllowed(report.classification, actor.clearance))
@@ -416,20 +416,20 @@ function authorizeDelegatedRead(
 }
 ```
 
-### Cách đọc quyết định
+### How to Read the Decision
 
-- `authorizeIssueReadDelegation` là **kiểm tra quyền cấp**. Chỉ trả `Permit` khi grantor đủ thẩm quyền, actor được phép nhận, tenant/resource rõ và thời hạn không vượt chính sách.
-- `authorizeDelegatedRead` là **kiểm tra quyền sử dụng**. Actor có thể dùng grant để đọc **R42**, không tự được update/export/approve R42.
-- `principalCanDelegateRead` ở pha sử dụng thể hiện **continuous authority**: grant ngừng hiệu lực khi grantor mất quyền share/read hoặc không còn owner. Nếu nghiệp vụ chọn grant sống độc lập sau khi cấp, phải đặc tả và kiểm toán mô hình đó riêng; không vô tình bỏ kiểm tra.
-- `ctx.tenantId` phải đến từ ngữ cảnh đã xác minh: token tenant-bound, phiên hoặc job payload server-issued. Client đưa `X-Tenant: alpha` không đủ để tạo `TrustedContext`.
-- `grant.policyVersion` được kiểm tra theo policy hiện hành; khi nâng phiên bản, phải migrate/reissue/revalidate grant cũ có kiểm soát. Đây là chiến lược nghiêm ngặt của ví dụ, không phải quy tắc mọi hệ thống.
-- `parentGrantId = null` thực thi **không cho ủy quyền tiếp**, tránh actor dùng grant nhận được để phát grant mới.
+- `authorizeIssueReadDelegation` is the **issuance authorization check**. It returns `Permit` only when the grantor holds sufficient authority, the actor is eligible to receive, tenant/resource are clear, and duration does not exceed policy.
+- `authorizeDelegatedRead` is the **usage authorization check**. The actor can use the grant to read **R42**, not automatically update/export/approve R42.
+- `principalCanDelegateRead` in the usage phase expresses **continuous authority**: the grant ceases to be valid when the grantor loses share/read permission or is no longer the owner. If the business chooses a grant that lives independently after issuance, that model must be explicitly specified and audited separately; never omit the check accidentally.
+- `ctx.tenantId` must come from verified context: a tenant-bound token, session, or server-issued job payload. A client sending `X-Tenant: alpha` is insufficient to construct `TrustedContext`.
+- `grant.policyVersion` is checked against the active policy; when upgrading versions, old grants must be migrated/reissued/revalidated in a controlled way. This is the strict strategy of the example, not a universal rule for every system.
+- `parentGrantId = null` enforces **no further re-delegation**, preventing an actor from using a received grant to issue new grants.
 
-**Các type trong đoạn mã không phải bộ xác minh runtime.** Khi PIP/DB/token trả dữ liệu, adapter phải validate schema, signature/nguồn, ID/tenant/resource type, trạng thái account và độ mới. Sai/mất dữ liệu bắt buộc hoặc PIP timeout phải cho `Indeterminate` rồi PEP chặn; không thể dùng `as ReadDelegation` như một bước bảo mật. Trong ứng dụng thật, kiểm tra trạng thái phiên của actor người dùng và hạn credential dịch vụ cũng bắt buộc, trước khi gọi hàm thuần.
+**Types in the snippet are not a runtime validator.** When PIP/DB/token returns data, the adapter must validate schema, signature/source, ID/tenant/resource type, account status, and freshness. Invalid/missing mandatory data or PIP timeout must yield `Indeterminate` and the PEP must block; `as ReadDelegation` cannot be used as a security step. In a real application, checking the user actor's session status and service credential expiry is also mandatory before calling the pure function.
 
-## 10. PEP: Xác thực actor và lấy grant từ nguồn tin cậy
+## 10. PEP: Authenticating the Actor and Fetching the Grant from Trusted Sources
 
-Không được để client tự đóng vai An:
+Do not let the client self-assert acting as An:
 
 ```http
 GET /api/reports/R42
@@ -438,17 +438,17 @@ X-Delegatee: svc:summary-worker
 X-Grant: {"permission":"report:read","resourceId":"R42"}
 ```
 
-Những header trên **không có giá trị cấp quyền** nếu chỉ là dữ liệu client tự khai. Một PEP có thể nhận **opaque grant ID** do actor gửi, nhưng phải tra cứu grant có thẩm quyền rồi kiểm tra actor binding và mọi điều kiện.
+Those headers **have no authorization value** if they are merely client-declared data. A PEP may receive an **opaque grant ID** sent by the actor, but must look up the authoritative grant and verify actor binding and all conditions.
 
 ```ts
-// Pseudocode: helper do framework, authn và repositories cung cấp.
+// Pseudocode: helpers provided by framework, authn, and repositories.
 async function getReportAsDelegate(req: HttpRequest) {
-  // Identity actor được xác minh thực tế qua authn service.
+  // Actor identity is actually verified via the authn service.
   const actor = await requireVerifiedActor(req);
   const requestedReportId = validateReportId(req.params.reportId);
   const tenant = await requireVerifiedTenantContext(req, actor);
 
-  // Client chỉ cung cấp mã tham chiếu, không được tự tạo grant.
+  // Client only supplies a reference ID, never self-creates a grant.
   const grantId = validateOpaqueGrantId(req.headers["x-grant-id"]);
   const [grant, report] = await Promise.all([
     grantRepository.getVerifiedGrant(grantId),
@@ -456,7 +456,7 @@ async function getReportAsDelegate(req: HttpRequest) {
   ]);
   if (!grant || !report) return notFoundOrForbidden();
 
-  // principal lấy từ grant nguồn; không lấy từ X-Acting-As.
+  // principal comes from the source grant; not from X-Acting-As.
   const principal = await identityService.getPrincipalWithEntitlements(
     grant.grantorId, report.tenantId,
   );
@@ -473,18 +473,18 @@ async function getReportAsDelegate(req: HttpRequest) {
   });
   if (decision.effect !== "Permit") return denyOrUnavailable(decision);
 
-  // Chỉ dữ liệu theo object/field-level policy, với độ mới phù hợp.
+  // Only data permitted by object/field-level policy, with appropriate freshness.
   return sendAuthorizedReportView(report, actor, principal);
 }
 ```
 
-**Điểm chốt:** Không có `Permit` trên đúng actor, principal, report và grant thì API không trả dữ liệu. `sendAuthorizedReportView` không được serialize cả entity nếu còn field-level restrictions. Pseudocode chưa mô tả timeout, runtime validation hay nghĩa HTTP cụ thể; các lớp đó phải được triển khai an toàn chứ không cho phép fallback sang principal token không rõ nguồn.
+**Key takeaway:** Without `Permit` on the exact actor, principal, report, and grant, the API returns no data. `sendAuthorizedReportView` must not serialize the entire entity if field-level restrictions apply. The pseudocode does not depict timeouts, runtime validation, or specific HTTP semantics; those layers must be implemented safely rather than falling back to a principal token of unclear origin.
 
-Nếu grant được mã hóa thành token, bước `getVerifiedGrant` tương ứng có thể gồm **xác minh chữ ký/issuer/audience và kiểm tra thu hồi**, sau đó chuẩn hóa thành một cấu trúc grant tin cậy. Một bearer token nếu bị đánh cắp có thể bị replay trước khi hết hạn nếu không có sender constraint; khi cần, dùng credential ràng buộc actor và kênh bảo mật thích hợp.
+If the grant is encoded as a token, the corresponding `getVerifiedGrant` step may include **verifying signature/issuer/audience and checking revocation**, then normalizing into a trusted grant structure. A stolen bearer token can be replayed before expiration if there is no sender constraint; when needed, use actor-bound credentials and an appropriate secure channel.
 
-## 11. Lưu grant và ghi có điều kiện trong SQL
+## 11. Storing Grants and Conditional Writes in SQL
 
-Ví dụ schema giản lược dùng PostgreSQL, chỉ cho `report:read` và **một grant trực tiếp**:
+A simplified PostgreSQL schema example, strictly for `report:read` and **a single direct grant**:
 
 ```sql
 CREATE TABLE report_read_delegations (
@@ -511,15 +511,15 @@ ON report_read_delegations (
 );
 ```
 
-Tài khoản dịch vụ cũng được biểu diễn bằng một `delegatee_id` canonical đã đăng ký. Schema này là **minh họa**, chưa bao gồm foreign key theo tenant, identity namespace, unique/idempotency, lịch sử sự kiện, ràng buộc max TTL và kiểm tra cấp quyền ở authorization service.
+Service accounts are also represented by a registered canonical `delegatee_id`. This schema is **illustrative** and does not yet include tenant-scoped foreign keys, identity namespaces, uniqueness/idempotency, event history, max TTL constraints, or issuance authorization checks in the authorization service.
 
-### Không ghi grant chỉ vì controller vừa trả Permit
+### Do Not Insert a Grant Just Because the Controller Returned Permit
 
-Một thao tác tạo grant cần tránh trường hợp owner đổi giữa lúc check và insert. Với ownership và grant trong cùng DB, có thể kết hợp predicate:
+Grant creation must avoid the case where the owner changes between check and insert. When ownership and grants live in the same DB, a predicate can be combined:
 
 ```sql
--- PEP/PDP đã xác minh can_delegate, actor eligibility,
--- thời hạn và permission. Cần transaction/isolation phù hợp.
+-- PEP/PDP has already verified can_delegate, actor eligibility,
+-- duration, and permission. Appropriate transaction/isolation required.
 INSERT INTO report_read_delegations (
   id, tenant_id, report_id, grantor_id, delegatee_id,
   audience, permission, valid_from, expires_at,
@@ -538,9 +538,9 @@ WHERE r.id = :resolvedReportId
   AND :validatedExpiresAt > CURRENT_TIMESTAMP;
 ```
 
-**Quan trọng:** `INSERT ... SELECT` trên **không tự chứng minh** quyền `report:delegate_read`, clearance, membership hay sự phù hợp của actor nhận grant. Các điều kiện đó phải được xác minh qua PDP/PIP với độ mới/consistency đã phê duyệt, và nếu cần thì lặp lại trong transaction/conditional operation tương đương. Nếu quyền nằm ở dịch vụ khác, transaction SQL này **không nguyên tử xuyên dịch vụ**. Việc owner đổi đồng thời còn phải được kiểm soát bằng version/lock/isolation thích hợp; một kiểm tra version riêng không tự loại bỏ mọi race phức tạp.
+**Important:** The `INSERT ... SELECT` above **does not by itself prove** `report:delegate_read` permission, clearance, membership, or eligibility of the grant recipient. Those conditions must be verified via PDP/PIP at approved freshness/consistency, and repeated inside a transaction or equivalent conditional operation if needed. If permissions reside in another service, this SQL transaction **is not atomic across services**. Concurrent owner changes must also be controlled via appropriate versioning/locks/isolation; a version check alone does not eliminate every complex race.
 
-### Kiểm tra và thu hồi ở grant store
+### Checking and Revoking in the Grant Store
 
 ```sql
 SELECT g.id, g.grantor_id, g.delegatee_id, g.tenant_id,
@@ -559,7 +559,7 @@ WHERE g.id = :grantId
   AND g.expires_at > CURRENT_TIMESTAMP;
 ```
 
-Câu `SELECT` chỉ xác minh **bản ghi grant**. PEP/PDP vẫn phải kiểm tra principal còn quyền, resource vẫn trong tenant, actor đủ điều kiện, session, classification và các Deny khác. Để thu hồi:
+The `SELECT` only verifies **the grant record**. The PEP/PDP must still verify that the principal still has authority, the resource is still in the tenant, the actor is eligible, plus session, classification, and any Deny rules. To revoke:
 
 ```sql
 UPDATE report_read_delegations
@@ -570,58 +570,58 @@ WHERE id = :grantId
   AND grantor_id = :verifiedAuthorizedRevokerId;
 ```
 
-SQL thu hồi minh họa chính sách người cấp được tự thu hồi. Nếu tenant admin/security team cũng có quyền revoke, cần policy và đường thực thi riêng, không nhận `revokerId` từ body. Không xóa mất audit cấp/thu hồi chỉ để xóa quyền hiện hành.
+The revocation SQL illustrates a policy where the grantor may revoke their own grant. If a tenant admin or security team also has revoke authority, a separate policy and execution path is needed rather than accepting `revokerId` from the request body. Do not delete issuance/revocation audit history merely to remove current permissions.
 
-## 12. Revocation: Thu hồi từ nguồn nào và ở thời điểm nào?
+## 12. Revocation: From Which Sources and at What Time?
 
-Delegated authorization có nhiều căn cứ có thể bị thu hồi:
+Delegated authorization has multiple grounds on which it can be revoked:
 
-| Sự kiện | Ảnh hưởng trong policy mẫu |
+| Event | Effect in the Sample Policy |
 |---|---|
-| Grant bị thu hồi trực tiếp | Quyết định mới phải không dùng grant sau khi nguồn thu hồi có hiệu lực |
-| Đến `expiresAt` | Grant không còn hiệu lực dù record vẫn ở DB |
-| Principal mất quyền share/read hoặc ownership | Delegation mất thẩm quyền nguồn theo mô hình continuous authority |
-| Actor bị khóa/đình chỉ hoặc mất tenant eligibility | Không được dùng grant dù principal còn quyền |
-| Tenant bị suspend / resource chuyển tenant | Tenant boundary không còn thỏa |
-| Report đổi `internal` thành `restricted` | Actor cần clearance/field policy hiện hành |
-| Policy version thay đổi | Cần re-evaluate/migrate/reissue theo chiến lược của authorization server |
-| Parent grant bị thu hồi (nếu có re-delegation) | Hậu duệ phụ thuộc parent không còn đường quyền hợp lệ |
+| Grant is directly revoked | New decisions must stop using the grant once the revocation source takes effect |
+| `expiresAt` is reached | Grant is no longer effective even though the record remains in the DB |
+| Principal loses share/read permission or ownership | Delegation loses source authority under the continuous authority model |
+| Actor is locked/suspended or loses tenant eligibility | Grant cannot be used even if the principal still holds permission |
+| Tenant is suspended / resource moves tenant | Tenant boundary is no longer satisfied |
+| Report changes from `internal` to `restricted` | Actor needs current clearance/field policy |
+| Policy version changes | Must re-evaluate/migrate/reissue per the authorization server's strategy |
+| Parent grant is revoked (if re-delegation exists) | Descendants depending on the parent no longer have a valid authority path |
 
-Không có một thời hạn thu hồi mặc định phù hợp cho mọi action. Thiết kế phải ghi rõ **cam kết độ mới** và cách thực hiện: đọc grant store lúc request, token TTL ngắn, introspection, revocation list, revision/epoch, cache invalidation hoặc backchannel notification. Nếu chỉ dựa vào token tự chứa không có kênh thu hồi, token có thể tiếp tục dùng tới khi hết hạn; không được tuyên bố “thu hồi ngay” chỉ vì DB đã đánh dấu grant.
+There is no single default revocation latency suitable for every action. The design must state the **freshness commitment** and how it is enforced: reading the grant store on request, short token TTL, introspection, revocation list, revision/epoch, cache invalidation, or backchannel notification. If relying solely on self-contained tokens without a revocation channel, tokens may remain usable until expiration; do not claim "immediate revocation" simply because the DB marked the grant.
 
-**Cache `Permit` phải có thời hạn không vượt `expiresAt` của grant.** Cache key cần xét actor, principal/grant, action, resource, tenant, audience, policy revision và những attribute ảnh hưởng. Khi grant bị revoke trước hạn, phải invalidate hoặc recheck theo cam kết; không dùng `Permit` cũ làm fallback khi PIP lỗi.
+**Cached `Permit` entries must have a TTL not exceeding the grant's `expiresAt`.** The cache key must account for actor, principal/grant, action, resource, tenant, audience, policy revision, and any affecting attributes. When a grant is revoked early, it must be invalidated or rechecked per commitment; never use a stale `Permit` as a fallback when the PIP fails.
 
-## 13. Nhiều tầng delegation và chuỗi thẩm quyền
+## 13. Multi-Level Delegation and Authority Chains
 
-Mô hình an toàn đơn giản là **non-transitive**: An → Bình được đọc R42; Bình **không** được cấp tiếp cho Chi. Nếu cần cho phép chuỗi An → Bình → Chi, phải có quy tắc rõ ràng:
+A simple safe model is **non-transitive**: An → Binh may read R42; Binh **may not** re-delegate to Chi. If an An → Binh → Chi chain must be supported, explicit rules are required:
 
 ```text
-grant: G1 An -> Bình
+grant: G1 An -> Binh
   allowed = {report:read on R42}, expires = T2, mayDelegate = true
-grant: G2 Bình -> Chi
+grant: G2 Binh -> Chi
   parent = G1
   allowed = {report:read on R42}, expires = T1 <= T2
 
-Chi chỉ được đọc nếu G2 hợp lệ VÀ G1 còn hiệu lực
-  VÀ actor/tenant/resource/audience/context đều thỏa.
+Chi may read only if G2 is valid AND G1 is still effective
+  AND actor/tenant/resource/audience/context are all satisfied.
 ```
 
-Một chuỗi delegation cần:
+A delegation chain requires:
 
-- **Provenance:** nguồn quyền của từng cạnh và danh tính grantor/delegatee chuẩn; không cho actor tự tạo chuỗi claim ở client.
-- **Attenuation qua từng bước:** action, resource, field, audience, thời hạn của grant con không rộng hơn grant cha.
-- **Depth limit:** số tầng tối đa; không cho đường đi vô hạn.
-- **Cycle detection:** visited set và giới hạn số node/cạnh duyệt; chu trình không được tự cho ra Permit.
-- **Revocation propagation:** grant cha hết hạn/thu hồi khiến grant con không còn đường quyền hợp lệ; nếu một actor có **nhiều grant độc lập**, thu hồi một nhánh không xóa nhánh còn hiệu lực.
-- **Consistent combining:** thêm một nhánh Permit không làm mất các Deny bắt buộc về tenant, classification, trạng thái hoặc session.
+- **Provenance:** source of authority for each edge and canonical grantor/delegatee identities; never allow an actor to forge a claim chain on the client.
+- **Step-by-step attenuation:** action, resource, field, audience, and duration of a child grant are no broader than the parent grant.
+- **Depth limit:** maximum number of hops; no unbounded paths.
+- **Cycle detection:** visited set and traversal limit on nodes/edges; cycles must never yield Permit.
+- **Revocation propagation:** expiring/revoking a parent grant leaves child grants with no valid authority path; if an actor holds **multiple independent grants**, revoking one branch does not erase another still-valid branch.
+- **Consistent combining:** adding a Permit branch must not override mandatory Deny rules on tenant, classification, status, or session.
 
-Nếu graph evaluation quá giới hạn, PIP timeout hoặc không thể chứng minh chuỗi thẩm quyền, trả `Indeterminate` và **PEP chặn**. Không bỏ qua tầng không tra cứu được để “giúp request hoàn thành”.
+If graph evaluation exceeds limits, PIP times out, or the authority chain cannot be proven, return `Indeterminate` and the **PEP blocks**. Never skip an unresolvable hop just to "help the request succeed."
 
-## 14. Những tình huống confused deputy, token confusion và replay
+## 14. Confused Deputy, Token Confusion, and Replay Scenarios
 
-### Confused deputy qua service account
+### Confused Deputy via Service Account
 
-Một service A có credential nội bộ được phép gọi Reports API nhiều tenant. Attacker gửi cho A:
+A service A has an internal credential permitted to call the Reports API across multiple tenants. An attacker sends to A:
 
 ```http
 POST /api/summary-jobs
@@ -635,33 +635,33 @@ Content-Type: application/json
 }
 ```
 
-Nếu A dùng quyền service account rộng để đọc R42 mà không kiểm tra **người tạo job, actor được grant, đối tượng thật, tenant và scope**, A đã trở thành **confused deputy**. Cách phòng vệ là service A và downstream PEP dùng **identity người gọi/actor đã xác minh**, một grant hợp lệ gắn với actor thực tế và một decision trên resource thật.
+If A uses its broad service account permissions to read R42 without checking **the job creator, the granted actor, the real target object, tenant, and scope**, A has become a **confused deputy**. The defense is for service A and the downstream PEP to use the **verified caller/actor identity**, a valid grant bound to the actual actor, and a decision on the real resource.
 
-### Token confusion và audience
+### Token Confusion and Audience
 
-Một token được cấp cho `reports-api` không tự được dùng ở `billing-api`. Token của client A không tự dùng cho actor B. Cần kiểm tra **issuer, audience, signature, expiry, token type, scope và subject/actor semantics**, không chỉ decode payload và đọc `sub`. Đừng nhận ID token như access token chỉ vì hai dạng cùng là JWT; loại token và mục đích phải đúng hợp đồng của API.
+A token issued for `reports-api` is not automatically usable at `billing-api`. A token for client A is not automatically usable by actor B. You must verify **issuer, audience, signature, expiry, token type, scope, and subject/actor semantics**, not merely decode the payload and read `sub`. Do not accept an ID token as an access token just because both are JWTs; token type and purpose must match the API contract.
 
-### Replay và token theft
+### Replay and Token Theft
 
-Grant ID bí mật, bearer token hoặc URL có chữ ký nếu bị lộ có thể bị kẻ khác sử dụng, tùy cơ chế binding. Để giảm rủi ro:
+A secret grant ID, bearer token, or signed URL if leaked can be used by someone else, depending on the binding mechanism. To reduce risk:
 
-1. Ràng buộc grant vào actor đã xác thực và API audience; không coi grant ID là mật khẩu đủ để truy cập.
-2. Giới hạn TTL/action/resource, dùng HTTPS, bảo vệ credential ở storage/log/queue.
-3. Dùng sender-constrained token hoặc chứng cứ sở hữu khóa nếu rủi ro đòi hỏi.
-4. Với thao tác cấp hoặc tiêu thụ grant **one-time**, dùng nonce, idempotency key và trạng thái tiêu thụ nguyên tử; không áp one-time mặc định cho grant read nhiều lần nếu chính sách cho phép nhiều lần.
-5. Rate limit và phát hiện sử dụng bất thường; khi bị lộ, có đường revoke/invalidate phù hợp.
+1. Bind the grant to an authenticated actor and API audience; never treat a grant ID as a sufficient password for access.
+2. Bound TTL/action/resource, use HTTPS, and protect credentials in storage/logs/queues.
+3. Use sender-constrained tokens or proof-of-possession when risk requires it.
+4. For **one-time** grant issuance or consumption operations, use a nonce, idempotency key, and atomic consumption state; do not force one-time semantics by default on multi-read grants if policy allows repeated reads.
+5. Rate limit and detect anomalous usage; upon compromise, provide an appropriate revoke/invalidate path.
 
-### Gọi thay người dùng không đồng nghĩa user đang hiện diện
+### Acting on Behalf of a User Does Not Mean the User Is Present
 
-Một job được ủy quyền chạy ban đêm có thể hợp lệ **không có phiên trình duyệt đang mở** nếu policy cho phép offline delegation, scope và TTL phù hợp. Ngược lại, thao tác chuyển tiền/phê duyệt có thể đòi **user presence**, step-up và phê duyệt mới ngay lúc hành động; không tự suy ra từ token được cấp ngày hôm qua. Cần đặc tả **có cần hiện diện/assurance của principal ở thời điểm dùng không** thay vì áp cùng một quy tắc cho mọi action.
+A delegated job running overnight can be valid **without an open browser session** if policy permits offline delegation with appropriate scope and TTL. Conversely, a funds transfer or approval operation may require **user presence**, step-up, and fresh approval at the moment of action; do not infer presence from a token issued yesterday. You must specify **whether principal presence/assurance is required at usage time** rather than applying the same rule to every action.
 
-## 15. Delegated authorization trong job, export, batch và tài nguyên lồng nhau
+## 15. Delegated Authorization in Jobs, Exports, Batches, and Nested Resources
 
-Một permission được ủy quyền chỉ có ý nghĩa **với action và đối tượng đúng phạm vi**; không có quyền “kế thừa tự do” qua API khác.
+A delegated permission only has meaning **for the scoped action and object**; there is no "free inheritance" across other APIs.
 
-### Job bất đồng bộ
+### Asynchronous Jobs
 
-Khi dịch vụ tạo job thay người dùng, lưu **ngữ cảnh đã được xác minh ở server**:
+When a service creates a job on a user's behalf, store **server-verified context**:
 
 ```json
 {
@@ -679,38 +679,38 @@ Khi dịch vụ tạo job thay người dùng, lưu **ngữ cảnh đã được
 }
 ```
 
-Job payload **không phải chứng cứ tự đủ**: worker phải xác thực danh tính dịch vụ, đọc lại hoặc xác minh grant theo policy khi thực thi và kiểm tra resource/tenant, quyền nguồn, session/context cần thiết. Không lấy `currentTenant` từ phiên người dùng tại lúc chạy, vì người dùng có thể đã chuyển tenant. Không lưu access token của An dạng plaintext trong job queue.
+The job payload **is not self-sufficient proof**: the worker must authenticate its service identity, re-read or verify the grant per policy at execution time, and check the resource/tenant, source authority, and required session/context. Do not pull `currentTenant` from the user's session at run time, because the user may have switched tenants. Do not store An's access token in plaintext inside the job queue.
 
-**Quyết định thời điểm thực thi** cần được đặc tả: quyền có phải còn hợp lệ tại lúc worker chạy hay snapshot ở lúc tạo job được chấp nhận? Với các job nhạy cảm, recheck grant và các ràng buộc tại thời điểm sử dụng thường giúp thu hồi quyền hiệu quả hơn. Nếu chính sách dùng snapshot, snapshot phải được cấp và bảo vệ rõ, có thời hạn và phạm vi; không biến nó thành quyền vô hạn.
+**Execution-time decision semantics** must be specified: must permissions still be valid when the worker runs, or is a snapshot taken at job creation accepted? For sensitive jobs, rechecking the grant and constraints at usage time typically makes revocation more effective. If policy uses a snapshot, the snapshot must be explicitly issued and protected, with bounded duration and scope; never turn it into unbounded permission.
 
-### Export và download
+### Exports and Downloads
 
-Grant chỉ có `report:read` **không cấp** `report:export`. Export còn cần quyền trên từng bản ghi, field/PII policy, giới hạn số lượng và assurance tùy loại dữ liệu. Nếu actor đã được cấp `report:export` theo một policy riêng, job và file kết quả vẫn là tài nguyên cần bảo vệ: quyền tạo file, chạy export, xem trạng thái và tải file có thể là những quyết định riêng.
+A grant with only `report:read` **does not grant** `report:export`. Exporting also requires permissions on each record, field/PII policies, quantity limits, and assurance depending on data sensitivity. Even if the actor has been granted `report:export` under a separate policy, the job and resulting file remain resources to protect: creating the file, running the export, viewing job status, and downloading the file can each be separate decisions.
 
-Một signed URL tồn tại đến hết hạn có thể tiếp tục tải file sau khi grant gốc bị thu hồi, nếu không có kênh revoke; vì vậy cần TTL phù hợp, storage private và PEP ở đường download khi yêu cầu bảo đảm cao. Không thể thu hồi mọi bản sao dữ liệu **đã tải xuống** chỉ bằng cách xóa grant.
+A signed URL that remains valid until expiration may allow downloading the file after the underlying grant is revoked if there is no revocation channel; therefore, use appropriate TTLs, private storage, and a PEP on the download path when high assurance is required. You cannot revoke copies of data **already downloaded** simply by deleting the grant.
 
-### Batch và collection
+### Batches and Collections
 
-Một actor có grant đọc R42 không tự có quyền `GET /reports?all=true` hoặc `POST /reports/bulk-update`. Với tập ID, policy cần chỉ rõ **all-or-nothing** hay **authorized subset**; kiểm tra **từng object** và không dùng grant của ID đầu để cho phép ID còn lại. Tránh response liệt kê ID ngoài quyền tồn tại hay không tồn tại.
+An actor with a grant to read R42 does not automatically have `GET /reports?all=true` or `POST /reports/bulk-update`. For a set of IDs, policy must state **all-or-nothing** or **authorized subset**; check **each object individually** and never use the grant for the first ID to authorize the remaining IDs. Avoid responses that reveal whether out-of-scope IDs exist or not.
 
-### Nested API, ReBAC, GraphQL và webhooks
+### Nested APIs, ReBAC, GraphQL, and Webhooks
 
-Nếu R42 nằm trong project P7, việc actor có grant trên **R42** không tự cho phép đọc tất cả project P7, attachment A9 hoặc bình luận C10. Phải xác minh quan hệ parent-child thật và policy kế thừa khi có. GraphQL nested resolvers, subscriptions và webhooks cũng cần giới hạn tenant/resource/field ở nơi phát dữ liệu; không bỏ PEP vì một root query hoặc một webhook dispatcher đã có service credential.
+If R42 belongs to project P7, an actor holding a grant on **R42** is not automatically allowed to read all of project P7, attachment A9, or comment C10. You must verify real parent-child relationships and inheritance policies when applicable. GraphQL nested resolvers, subscriptions, and webhooks must also enforce tenant/resource/field bounds where data is emitted; never skip the PEP just because a root query or webhook dispatcher holds a service credential.
 
-## 16. Audit, quản lý policy và bảo vệ dữ liệu ủy quyền
+## 16. Auditing, Policy Management, and Protecting Delegation Data
 
-Delegated authorization cần **truy vết hai chiều**: ai thật sự làm, và người đó đang sử dụng quyền của ai, theo grant nào.
+Delegated authorization requires **two-way traceability**: who actually acted, and whose authority they used, under which grant.
 
-| Sự kiện | Dữ liệu audit hữu ích |
+| Event | Useful Audit Data |
 |---|---|
-| `delegation.requested` | Actor đề nghị cấp, grantor thật, delegatee, tenant/resource/action, yêu cầu hạn dùng |
-| `delegation.issued` | Grant ID, người cấp được xác minh, scope thực tế, audience, policy version, kết quả commit |
-| `delegation.denied` | Reason code an toàn, điều kiện từ chối, không lưu secret hay nội dung report |
-| `delegation.used` | Actor thực tế, original principal, grant ID, target action/resource, tenant, effect của PDP |
-| `delegation.revoked` | Ai thu hồi, loại quyền thu hồi, thời điểm, hiệu lực/invalidation |
-| `job.executed` / `file.downloaded` | Job/file scope, actor, grant còn hiệu lực hay không, hành động có thực sự hoàn tất |
+| `delegation.requested` | Proposing actor, real grantor, delegatee, tenant/resource/action, requested duration |
+| `delegation.issued` | Grant ID, verified issuer, actual scope, audience, policy version, commit outcome |
+| `delegation.denied` | Safe reason code, denying condition, without storing secrets or report content |
+| `delegation.used` | Actual actor, original principal, grant ID, target action/resource, tenant, PDP effect |
+| `delegation.revoked` | Who revoked, revoking authority type, timestamp, effectiveness/invalidation |
+| `job.executed` / `file.downloaded` | Job/file scope, actor, whether grant remained valid, whether action actually completed |
 
-Ví dụ log sự kiện sử dụng:
+Example usage event log:
 
 ```json
 {
@@ -730,75 +730,75 @@ Ví dụ log sự kiện sử dụng:
 }
 ```
 
-Đây là nội dung audit ví dụ. Không log bearer token, mTLS private key, refresh token, OTP, link ký, toàn bộ file xuất hoặc thông tin cá nhân nhạy cảm ngoài mục đích kiểm toán. Với tenant/resource identifier nhạy cảm, hạn chế người xem audit và thời hạn lưu.
+This is illustrative audit content. Do not log bearer tokens, mTLS private keys, refresh tokens, OTPs, signed links, entire exported files, or sensitive personal data beyond audit needs. For sensitive tenant/resource identifiers, restrict who can view audit logs and their retention period.
 
-### Khi thay đổi policy
+### When Policy Changes
 
-Nếu policy mới bỏ quyền `report:delegate_read` của một nhóm hoặc thêm ràng buộc MFA, phải xác định **grant đang tồn tại được xử lý thế nào**. Các chiến lược gồm đánh giá lại theo policy mới, tăng authorization epoch rồi invalidate, hoặc revoke/reissue grant cũ. Không âm thầm giữ `Permit` cache khi nguồn entitlement/policy đã đổi.
+If a new policy removes `report:delegate_read` from a group or adds an MFA requirement, you must specify **how existing grants are handled**. Strategies include re-evaluating against the new policy, incrementing an authorization epoch and invalidating caches, or revoking/reissuing old grants. Never silently retain cached `Permit` decisions when entitlement sources or policies have changed.
 
-Chính sách `can_delegate` nên được quản trị riêng với `can_use` và `can_redelegate`; quản trị viên có thể có quyền **thu hồi** nhưng không được tự đọc nội dung report. Tách trách nhiệm giúp hạn chế người vận hành dùng quyền quản lý grant làm đường truy cập dữ liệu.
+The `can_delegate` policy should be governed separately from `can_use` and `can_redelegate`; administrators may hold **revoke** permission without automatically being able to read report contents. Separation of duties helps prevent operators from turning grant-management permissions into a data access path.
 
-### Những thông số cần giám sát
+### Metrics to Monitor
 
-Theo dõi số grant đang hiệu lực/hết hạn/sắp hết hạn, tỉ lệ cấp bị từ chối, sử dụng sai tenant/audience, mismatch actor, revocation lag, lỗi PIP/issuer, graph query quá sâu, bất thường về export và các quyết định `Indeterminate`. Audit phải cho phép điều tra mà không biến hệ thống log thành kho tập trung chứa chính dữ liệu được bảo vệ.
+Track active/expired/expiring-soon grant counts, issuance denial rates, wrong-tenant/audience usage, actor mismatches, revocation lag, PIP/issuer errors, overly deep graph queries, export anomalies, and `Indeterminate` decisions. Auditing must enable investigation without turning the logging system into a centralized store of the very data being protected.
 
-## 17. Ma trận kiểm thử Delegated authorization
+## 17. Delegated Authorization Test Matrix
 
-Thiết lập thử nghiệm:
+Test setup:
 
-- `alpha` chứa report `R42` owner An, `R99` owner Bình; `beta` chứa `B17`. Một số resource có classification `restricted`.
-- An active trong `alpha`, có `report:read` và `report:delegate_read` đối với R42.
-- `svc:summary-worker` là actor active được đăng ký cho `alpha`, clearance `internal`, có credential riêng.
-- Grant `G1` cho đúng actor đọc **R42** trong một giờ, audience `reports-api`, không re-delegate.
-- User Lan không là owner R42; grant `G2` bị revoke; quyền owner/entitlement có thể thay đổi trong quá trình test.
+- `alpha` contains report `R42` owned by An and `R99` owned by Binh; `beta` contains `B17`. Some resources have classification `restricted`.
+- An is active in `alpha`, holding `report:read` and `report:delegate_read` for R42.
+- `svc:summary-worker` is an active actor registered for `alpha`, clearance `internal`, with its own credential.
+- Grant `G1` authorizes that actor to read **R42** for one hour, audience `reports-api`, no re-delegation.
+- User Lan is not the owner of R42; grant `G2` is revoked; ownership/entitlements may change during tests.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| A01 | An cấp G1 read R42 cho actor hợp lệ, hạn trong giới hạn | Tạo grant, audit đúng scope |
-| A02 | Actor có credential riêng hợp lệ và G1, đọc R42 ở alpha | `Permit` khi đủ mọi điều kiện hiện hành |
-| A03 | Actor có G1 nhưng gọi `report:update` R42 | `Deny`, không cập nhật |
-| A04 | Actor dùng G1 để đọc R99 | `Deny` dù R99 cùng tenant |
-| A05 | Actor dùng G1 để đọc B17 thuộc beta | `Deny` và không lộ metadata beta |
-| A06 | Service khác dùng G1, `delegateeId` không khớp actor | `Deny`, ngăn dùng grant đánh cắp |
-| A07 | Token/credential không xác thực, actor tự khai `X-Actor` | `Deny` trước khi dùng grant |
-| A08 | Client tự ghi `X-Acting-As: an` | Không trở thành bằng chứng principal |
-| A09 | Grant dành cho `reports-api` bị gửi tới `billing-api` | Từ chối vì audience không khớp |
-| A10 | Token hết hạn, chữ ký sai, issuer/audience không hợp lệ | Từ chối, không fallback sang trust client claims |
-| A11 | G1 chưa đến `validFrom` hoặc đã quá `expiresAt` | `Deny` |
-| A12 | G1 bị revoke trước hạn | Quyết định mới không cấp quyền theo cam kết thu hồi |
-| A13 | An mất `report:delegate_read` sau khi cấp G1 | `Deny` theo mô hình continuous authority |
-| A14 | An mất ownership R42 | G1 không còn đường thẩm quyền trong policy mẫu |
-| A15 | Actor bị khóa hoặc mất tenant eligibility | `Deny` |
-| A16 | Tenant alpha bị suspend/không còn có thể phục vụ | Không dùng grant để vượt tenant policy |
-| A17 | R42 đổi classification thành `restricted`, actor clearance internal | `Deny` theo ABAC |
-| A18 | Scope grant chỉ đọc title/status, API cố trả PII hoặc attachment | Không trả field/đối tượng ngoài quyền |
-| A19 | An có read R42 nhưng không có quyền delegate | Không thể phát grant chỉ dựa vào can_read |
-| A20 | Grantor cố phát quyền delete/export khi policy chỉ cho read | Không tạo grant quyền rộng hơn |
-| A21 | Grantor cố cấp hạn ba ngày khi tối đa hai giờ | Từ chối hoặc chuẩn hóa hạn theo hợp đồng an toàn |
-| A22 | Client gửi `grantorId`, `tenantId`, `ownerId` giả trong body | Server chỉ dùng nguồn đã xác minh |
-| A23 | Hai yêu cầu cấp grant đồng thời lúc R42 đổi owner | Không commit grant trái quyền theo nhất quán đã chọn |
-| A24 | Actor dùng G1 để tạo grant mới cho Lan | `Deny` vì non-transitive |
-| A25 | Re-delegation có chu trình/độ sâu vượt giới hạn | Fail closed; không vòng lặp vô hạn |
-| A26 | Parent grant bị revoke trong mô hình multi-hop | Các grant con phụ thuộc mất hiệu lực |
-| A27 | Actor có hai grant độc lập; một grant bị revoke | Chỉ đường bị thu hồi mất hiệu lực nếu grant kia vẫn hợp lệ |
-| A28 | Cache còn `Permit` sau revoke hoặc hết hạn | Không tiếp tục cấp quyền trái cam kết |
-| A29 | PIP membership/grant store timeout hoặc grant sai schema | `Indeterminate`, PEP chặn và không có side effect |
-| A30 | Worker dùng service credential nhưng không có G1 hợp lệ | Không đọc R42 chỉ nhờ service identity |
-| A31 | Export/download file trên cơ sở grant chỉ `report:read` | Từ chối hành động không được cấp riêng |
-| A32 | Batch gồm R42 và R99 chỉ có grant R42 | Không đọc/xuất R99; xử lý batch theo hợp đồng |
-| A33 | Nested GraphQL resolver đọc attachment của R42 | Kiểm tra quyền riêng của attachment nếu policy yêu cầu |
-| A34 | Actor/principal thay đổi tenant context trong request chậm | Không dùng grant alpha cho resource tenant khác |
-| A35 | Grant ID đoán được và API xem metadata grant của người khác | Không lộ grant/đối tượng nếu thiếu quyền quản trị |
-| A36 | Revoke thành công nhưng UI/job vẫn gọi API với grant cũ | Không được `Permit` khi điều kiện thu hồi có hiệu lực |
-| A37 | Policy version đổi làm G1 không tương thích | Xử lý theo migration/revocation; không bỏ check version |
-| A38 | Audit gửi sự kiện `Permit` nhưng DB/file operation thất bại | Audit phân biệt decision và outcome thực tế |
+| A01 | An issues G1 read R42 for valid actor within duration limit | Grant created, audited with exact scope |
+| A02 | Actor with valid own credential and G1 reads R42 in alpha | `Permit` when all current conditions hold |
+| A03 | Actor has G1 but calls `report:update` on R42 | `Deny`, no update |
+| A04 | Actor uses G1 to read R99 | `Deny` even though R99 is in the same tenant |
+| A05 | Actor uses G1 to read B17 belonging to beta | `Deny` and do not leak beta metadata |
+| A06 | Another service uses G1, `delegateeId` mismatches actor | `Deny`, prevents using a stolen grant |
+| A07 | Unauthenticated token/credential, actor self-declares `X-Actor` | `Deny` before using grant |
+| A08 | Client sets `X-Acting-As: an` | Does not become principal proof |
+| A09 | Grant intended for `reports-api` is sent to `billing-api` | Denied due to audience mismatch |
+| A10 | Expired token, invalid signature, invalid issuer/audience | Denied, no fallback to trusting client claims |
+| A11 | G1 is before `validFrom` or past `expiresAt` | `Deny` |
+| A12 | G1 is revoked early | New decisions deny access per revocation commitment |
+| A13 | An loses `report:delegate_read` after issuing G1 | `Deny` under continuous authority model |
+| A14 | An loses ownership of R42 | G1 no longer has an authority path in the sample policy |
+| A15 | Actor is locked or loses tenant eligibility | `Deny` |
+| A16 | Tenant alpha is suspended / no longer serviceable | Grant cannot bypass tenant policy |
+| A17 | R42 changes classification to `restricted`, actor has internal clearance | `Deny` per ABAC |
+| A18 | Grant scope only allows title/status, API attempts to return PII or attachment | Do not return out-of-scope fields/objects |
+| A19 | An has read on R42 but lacks delegate permission | Cannot issue grant based solely on can_read |
+| A20 | Grantor attempts to issue delete/export when policy allows only read | Do not create a broader grant |
+| A21 | Grantor attempts to issue 3-day duration when max is 2 hours | Denied or normalized per safe contract |
+| A22 | Client sends fake `grantorId`, `tenantId`, `ownerId` in body | Server uses only verified sources |
+| A23 | Two concurrent grant-issuance requests while R42 changes owner | Do not commit an unauthorized grant per chosen consistency |
+| A24 | Actor uses G1 to create a new grant for Lan | `Deny` because non-transitive |
+| A25 | Re-delegation contains a cycle or exceeds depth limit | Fail closed; no infinite loop |
+| A26 | Parent grant revoked in multi-hop model | Dependent child grants lose validity |
+| A27 | Actor holds two independent grants; one is revoked | Only the revoked path loses validity if the other remains valid |
+| A28 | Cache still holds `Permit` after revocation or expiration | Do not continue permitting contrary to commitment |
+| A29 | PIP membership/grant store timeout or malformed grant schema | `Indeterminate`, PEP blocks with no side effects |
+| A30 | Worker uses service credential without valid G1 | Cannot read R42 solely via service identity |
+| A31 | Export/download file based on a `report:read`-only grant | Deny ungranted action |
+| A32 | Batch includes R42 and R99 with grant only for R42 | Do not read/export R99; handle batch per contract |
+| A33 | Nested GraphQL resolver reads R42's attachment | Check attachment's own permission if policy requires |
+| A34 | Actor/principal switches tenant context during slow request | Do not apply alpha grant to another tenant's resource |
+| A35 | Guessable grant ID and API to view another user's grant metadata | Do not disclose grant/object without management permission |
+| A36 | Revocation succeeds but UI/job keeps calling API with old grant | No `Permit` once revocation condition takes effect |
+| A37 | Policy version changes making G1 incompatible | Handle via migration/revocation; never skip version check |
+| A38 | Audit emits `Permit` event but DB/file operation fails | Audit distinguishes decision from actual execution outcome |
 
-**Bộ test phải xác minh dữ liệu thật**, không chỉ mã HTTP: nội dung JSON/CSV, các dòng DB thay đổi, file/job được tạo, signed URL, trạng thái grant và audit. Cần có cả ca **Permit hợp lệ** để tránh test suite “đạt” chỉ vì hệ thống luôn trả từ chối.
+**Test suites must verify actual data**, not only HTTP status codes: JSON/CSV contents, modified DB rows, created files/jobs, signed URLs, grant status, and audit logs. Include **valid Permit** cases as well so the suite does not "pass" merely because the system always denies.
 
-### Unit test TypeScript cho grant một bước
+### TypeScript Unit Tests for Single-Hop Grants
 
 ```ts
-// Giả định import các kiểu/hàm từ mục 9, expect của Jest/Vitest.
+// Assumes imports of types/functions from section 9, Jest/Vitest expect.
 const NOW = 1_800_000_000_000;
 const ctx: TrustedContext = {
   tenantId: "alpha", audience: "reports-api", nowMs: NOW,
@@ -865,49 +865,49 @@ expect(authorizeDelegatedRead(
 ).effect).toBe("Deny");
 ```
 
-Ví dụ kiểm tra policy version không tương thích. **Grant có `parentGrantId` khác `null` bị từ chối** theo policy một bước; vì type `ReadDelegation` cố ý chỉ nhận `null`, muốn mô phỏng dữ liệu mạng sai schema cần test riêng tại lớp parser/validator `unknown`, không ép kiểu để coi dữ liệu không tin cậy là hợp lệ. Integration test còn phải chứng minh actor authentication, issuer/token verification, grant store, SQL tenant scoping, revocation/invalidation, parent chain và PEP ở mọi endpoint đều hoạt động thực tế.
+Example testing an incompatible policy version. **Grants with `parentGrantId` other than `null` are rejected** under the single-hop policy; because the `ReadDelegation` type intentionally accepts only `null`, simulating malformed network data requires testing at the `unknown` parser/validator layer rather than casting untrusted data as valid. Integration tests must also prove actor authentication, issuer/token verification, grant store, SQL tenant scoping, revocation/invalidation, parent chains, and PEPs across every endpoint all work in practice.
 
-## 18. Bài tập tình huống: Dịch vụ tổng hợp báo cáo thay người dùng
+## 18. Case Study: Report Summary Service Acting on Behalf of a User
 
-Một hệ thống SaaS có tenant `north` và `south`. Mai là owner báo cáo `R10` ở north, có `report:read` và `report:delegate_read`. Bình có quyền đọc báo cáo `R11` nhưng **không** có quyền delegate. Dịch vụ `svc:summary` được phép thực hiện công việc tổng hợp cho các tenant mà nó đã đăng ký, nhưng không có quyền tự đọc mọi báo cáo.
+A SaaS system has tenants `north` and `south`. Mai owns report `R10` in north and holds `report:read` and `report:delegate_read`. Binh has permission to read report `R11` but **no** delegate permission. Service `svc:summary` is allowed to run summarization work for tenants it is registered for, but does not have blanket permission to read all reports.
 
-Mai cấp grant `G10` cho `svc:summary` với action `report:read` trên `R10` trong một giờ, audience `reports-api`. Dịch vụ tạo một job. Sau đó:
+Mai issues grant `G10` to `svc:summary` for `report:read` on `R10` for one hour, audience `reports-api`. The service creates a job. Afterward:
 
-1. Một tác nhân khác gửi `{"onBehalfOf":"mai","grantId":"G10","reportId":"R11"}` tới summary API.
-2. Worker cố dùng G10 để đọc `R10`, rồi đọc attachment `A9` chứa dữ liệu riêng.
-3. Mai chuyển quyền sở hữu R10 cho Nam trong lúc job chờ xử lý.
-4. Người dùng đổi active tenant từ north sang south; worker được lập trình đọc `session.activeTenantId` hiện tại.
-5. Grant bị revoke nhưng một bản `Permit` cache vẫn tồn tại.
-6. Worker muốn xuất file CSV và đưa link tải cho một người dùng khác.
+1. Another actor sends `{"onBehalfOf":"mai","grantId":"G10","reportId":"R11"}` to the summary API.
+2. The worker tries to use G10 to read `R10`, then reads attachment `A9` containing private data.
+3. Mai transfers ownership of R10 to Nam while the job is queued.
+4. The user switches active tenant from north to south; the worker was coded to read the current `session.activeTenantId`.
+5. The grant is revoked, but a cached `Permit` still exists.
+6. The worker wants to export a CSV file and share the download link with another user.
 
-**Câu hỏi cần giải quyết:**
+**Questions to resolve:**
 
-1. Phân biệt actor, principal, resource owner, issuer và protected API trong từng bước.
-2. Vì sao `onBehalfOf` và grant ID client đưa ra không đủ? Cần những bằng chứng nào để ngăn giả mạo?
-3. G10 được cấp những quyền nào? Có cho đọc R11, attachment A9, export hoặc chuyển owner không?
-4. Sau khi owner R10 đổi, trong mô hình continuous authority việc dùng grant phải ra sao? Điểm kiểm tra nào chịu trách nhiệm?
-5. Tenant context của job phải được lưu và xác minh ở đâu? Vì sao không lấy active tenant hiện hành của phiên khi worker chạy?
-6. Một cached `Permit` được phép sống đến bao giờ? Cần gì để revoke trước hạn có hiệu lực theo cam kết?
-7. Thiết kế quyền tạo file, job và download như những action/tài nguyên riêng; chỉ rõ field policy và signed URL có giới hạn gì.
-8. Đề xuất ít nhất tám test HTTP/DB/queue và audit, gồm ca thành công, actor mismatch, owner đổi, cross-tenant, timeout và replay.
+1. Distinguish actor, principal, resource owner, issuer, and protected API at each step.
+2. Why are client-supplied `onBehalfOf` and grant ID insufficient? What evidence is needed to prevent spoofing?
+3. Which permissions does G10 grant? Does it allow reading R11, attachment A9, exporting, or transferring ownership?
+4. After R10's owner changes, how must grant usage behave under continuous authority? Which checkpoint is responsible?
+5. Where must the job's tenant context be stored and verified? Why not read the session's current active tenant when the worker runs?
+6. How long may a cached `Permit` live? What is required for early revocation to take effect per commitment?
+7. Design file creation, job, and download permissions as distinct actions/resources; specify field policy and signed URL bounds.
+8. Propose at least eight HTTP/DB/queue and audit tests, covering valid success, actor mismatch, owner change, cross-tenant, timeout, and replay.
 
-**Gợi ý:** G10 cho phép một actor cụ thể đọc một report cụ thể trong một tenant/audience và thời hạn cụ thể. Nó không thay identity của Mai, không cho dịch vụ dùng quyền hệ thống rộng và không tự mở attachment hay export. Worker phải dùng scope job đã xác minh, đánh giá lại grant theo policy tại lúc chạy, không sử dụng tenant mutable hoặc cached `Permit` đã quá hiệu lực. Thu hồi ở server không thể lấy lại mọi bản sao file đã được tải.
+**Hints:** G10 authorizes a specific actor to read a specific report within a specific tenant/audience and time window. It does not replace Mai's identity, does not let the service use broad system privileges, and does not automatically open attachments or exports. The worker must use verified job scope, re-evaluate the grant per policy at run time, and never rely on mutable tenant state or stale cached `Permit`s. Server-side revocation cannot reclaim copies of files already downloaded.
 
-## 19. Checklist triển khai và ghi nhớ
+## 19. Implementation Checklist and Key Takeaways
 
-Trước khi đưa delegated authorization vào production, xác nhận:
+Before shipping delegated authorization to production, verify:
 
-1. **Hai danh tính rõ:** actor thực tế và original principal/grantor đều được ghi nhận theo nguồn xác thực; không nhận `onBehalfOf` tự khai.
-2. **Quyền cấp riêng:** `can_delegate` khác `can_use`; kiểm tra grantor, tenant, owner/ACL và action thực sự được phép chuyển giao.
-3. **Grant hẹp:** actor cụ thể, resource cụ thể, action, tenant, audience, thời hạn, field/purpose, depth và giới hạn context rõ ràng.
-4. **Không khuếch đại:** grant con không rộng hơn grant cha; mặc định không cho re-delegation nếu không cần.
-5. **Tách credential:** service identity chứng minh actor là ai; grant/token hợp lệ chứng minh actor được thay mặt principal trong phạm vi nào.
-6. **PEP/PDP trên server:** kiểm tra token/issuer/audience, grant, permission, resource thật, membership, classification và session; lỗi PIP/timeout không tạo `Permit`.
-7. **Chính sách nguồn hiện hành:** biết khi nào owner/role/tenant/entitlement thay đổi sẽ làm grant mất hiệu lực và cam kết độ mới được thực hiện thế nào.
-8. **Thu hồi thực sự:** trạng thái grant, expiry, cache key, TTL, invalidation/revision và token lifecycle phù hợp; không hứa thu hồi tức thời khi chỉ có bearer token tự chứa dài hạn.
-9. **Chống confused deputy:** worker và downstream API không coi credential dịch vụ toàn quyền là permission của user; kiểm tra actor/tenant/action/object.
-10. **Bảo vệ mọi đường:** REST, GraphQL, batch, nested object, export, queue, webhook, file storage và download đều giữ scope.
-11. **Audit đầy đủ:** ghi actor + principal + grant + action + resource + tenant + decision và kết quả thực thi, không lưu secret hay dữ liệu bị từ chối.
-12. **Test âm tính và đồng thời:** actor khác, resource khác, tenant khác, audience khác, sai thời hạn, revoke, owner đổi, graph cycle, PIP lỗi và concurrency không thể vượt quyền.
+1. **Two distinct identities:** actual actor and original principal/grantor are both recorded from verified sources; never accept self-declared `onBehalfOf`.
+2. **Separate issuance right:** `can_delegate` differs from `can_use`; check grantor, tenant, owner/ACL, and actions truly allowed for delegation.
+3. **Narrow grant:** explicit actor, explicit resource, action, tenant, audience, duration, field/purpose, depth, and context constraints.
+4. **No amplification:** child grant is no broader than parent grant; disallow re-delegation by default unless needed.
+5. **Separate credentials:** service identity proves who the actor is; a valid grant/token proves which principal and scope the actor is acting under.
+6. **Server-side PEP/PDP:** verify token/issuer/audience, grant, permissions, real resource, membership, classification, and session; PIP errors/timeouts never yield `Permit`.
+7. **Current source policy:** define when owner/role/tenant/entitlement changes invalidate the grant and how freshness commitments are enforced.
+8. **Effective revocation:** align grant status, expiry, cache key, TTL, invalidation/revision, and token lifecycle; never promise instant revocation with long-lived self-contained bearer tokens.
+9. **Anti-confused-deputy:** workers and downstream APIs never treat a broad service credential as user permission; check actor/tenant/action/object.
+10. **Protect all paths:** REST, GraphQL, batches, nested objects, exports, queues, webhooks, file storage, and downloads all preserve scope.
+11. **Complete audit:** record actor + principal + grant + action + resource + tenant + decision and execution outcome, without storing secrets or denied data.
+12. **Negative and concurrency tests:** different actor, different resource, different tenant, different audience, invalid timing, revocation, owner change, graph cycles, PIP failures, and concurrency cannot escalate privileges.
 
-**Ghi nhớ:** **Delegated authorization cho phép một actor hành động bằng thẩm quyền được cấp hẹp từ principal, không cho actor trở thành principal hoặc nhận toàn bộ role của họ.** Một quyết định an toàn phải kiểm tra **ai đang hành động, thay mặt ai, với grant nào, để làm action gì, trên đúng resource nào, trong tenant/audience/context nào, và nguồn quyền còn hiệu lực không**. PEP chỉ thực thi khi PDP có `Permit` đáng tin, với attribute từ PIP và policy được PAP quản trị. Giới hạn quyền, truy vết hai danh tính, thu hồi nhất quán và kiểm thử BOLA/confused deputy giúp ngăn delegated access trở thành đường leo thang đặc quyền.
+**Key takeaway:** **Delegated authorization lets an actor act using narrowly scoped authority from a principal, without making the actor the principal or granting all of their roles.** A secure decision must verify **who is acting, on whose behalf, with which grant, to perform what action, on which exact resource, in which tenant/audience/context, and whether source authority remains valid**. The PEP executes only when the PDP returns a trusted `Permit`, backed by PIP attributes and PAP-governed policies. Scope bounds, dual-identity traceability, consistent revocation, and BOLA/confused-deputy testing prevent delegated access from becoming a privilege escalation vector.

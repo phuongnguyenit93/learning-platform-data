@@ -1,101 +1,101 @@
 # NIST Privacy Framework
 
-> **Chương:** Framework và tiêu chuẩn  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Frameworks and Standards  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and data subject rights to Privacy by Design, sharing governance, retention, deletion, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích mục đích, phạm vi, tính chất tự nguyện và cấu trúc của **NIST Privacy Framework**.
-2. Mô tả năm Function trong Privacy Framework 1.0: **Identify-P, Govern-P, Control-P, Communicate-P và Protect-P**.
-3. Sử dụng **Current Profile, Target Profile và Implementation Tiers** để mô tả trạng thái hiện tại, mục tiêu và mức độ trưởng thành của hoạt động quản trị rủi ro quyền riêng tư.
-4. Ánh xạ hoạt động xử lý dữ liệu cá nhân vào Core, Categories và Subcategories, đồng thời xác định tiêu chí, owner và bằng chứng phù hợp.
-5. Kết hợp Privacy Framework với quản trị rủi ro doanh nghiệp, cybersecurity, DPIA/PIA và các yêu cầu pháp luật áp dụng mà không nhầm framework với luật hay chứng nhận.
-6. Xây dựng lộ trình áp dụng theo rủi ro, ưu tiên tác động đến cá nhân và kiểm chứng hiệu quả kiểm soát trong toàn bộ vòng đời dữ liệu.
+1. Explain the purpose, scope, voluntary nature, and structure of the **NIST Privacy Framework**.
+2. Describe the five Functions in Privacy Framework 1.0: **Identify-P, Govern-P, Control-P, Communicate-P, and Protect-P**.
+3. Use **Current Profile, Target Profile, and Implementation Tiers** to describe the current state, target state, and maturity level of privacy risk management activities.
+4. Map personal data processing activities to the Core, Categories, and Subcategories, while identifying appropriate criteria, owners, and evidence.
+5. Integrate the Privacy Framework with enterprise risk management, cybersecurity, DPIA/PIA, and applicable legal requirements without confusing a framework with law or certification.
+6. Build a risk-based adoption roadmap, prioritizing impacts on individuals and verifying control effectiveness across the entire data lifecycle.
 
-## 1. NIST Privacy Framework là gì?
+## 1. What is the NIST Privacy Framework?
 
-**NIST Privacy Framework (PF)** là một công cụ tự nguyện giúp tổ chức nhận diện và quản lý **rủi ro quyền riêng tư phát sinh từ hoạt động xử lý dữ liệu**. Framework được xây dựng theo cách tiếp cận quản trị rủi ro ở cấp doanh nghiệp để các nhóm lãnh đạo, pháp chế, quyền riêng tư, sản phẩm, dữ liệu, kỹ thuật và an ninh có thể cùng thảo luận về tác động đối với cá nhân.
+The **NIST Privacy Framework (PF)** is a voluntary tool that helps organizations identify and manage **privacy risks arising from data processing activities**. The framework is built around an enterprise-level risk management approach so that leadership, legal, privacy, product, data, engineering, and security teams can collaborate on impacts to individuals.
 
-Điểm quan trọng là Privacy Framework không chỉ hỏi hệ thống có bị tấn công hay dữ liệu có bị đánh cắp không. Nó còn giúp tổ chức xem xét việc thu thập, sử dụng, liên kết, suy luận, lưu giữ, chia sẻ và xóa dữ liệu có thể khiến một cá nhân **mất quyền kiểm soát, bị giám sát, bị đối xử bất công, mất cơ hội hoặc chịu tổn hại** như thế nào.
+Crucially, the Privacy Framework does not only ask whether systems are attacked or whether data is stolen. It also helps organizations examine how collecting, using, linking, inferring, retaining, sharing, and deleting data can cause an individual to **lose control, be surveilled, be treated unfairly, lose opportunities, or suffer harm**.
 
-Ví dụ, một ứng dụng có mã hóa mạnh và không có sự cố xâm nhập vẫn có thể tạo rủi ro quyền riêng tư nếu thu vị trí chính xác liên tục trong khi chỉ cần vị trí gần đúng để tìm cửa hàng. Privacy Framework giúp tổ chức mô tả hoạt động xử lý, hiểu nhu cầu của cá nhân, quyết định cách kiểm soát dữ liệu và truyền đạt lựa chọn phù hợp.
+For example, an application with strong encryption and zero breach incidents can still create privacy risk if it collects precise location continuously when only an approximate location is needed to find a store. The Privacy Framework helps an organization describe processing activities, understand individual needs, decide how to control data, and communicate appropriate choices.
 
-### 1.1. Phiên bản và trạng thái tài liệu
+### 1.1. Version and Document Status
 
-Tại thời điểm biên soạn bài học (**30/11/2026**), NIST đang công bố **Privacy Framework Version 1.0 (tháng 01/2020)** và trang dự án **Privacy Framework 1.1** vẫn ghi bản cuối là “Coming soon”. NIST đã phát hành **Initial Public Draft (IPD) của Version 1.1 ngày 14/04/2025**; thời hạn nhận góp ý công khai kết thúc ngày 13/06/2025. Vì vậy:
+At the time of writing this lesson (**November 30, 2026**), NIST publishes **Privacy Framework Version 1.0 (January 2020)** and the **Privacy Framework 1.1** project page still lists the final release as “Coming soon”. NIST released the **Initial Public Draft (IPD) of Version 1.1 on April 14, 2025**; the public comment period closed on June 13, 2025. Therefore:
 
-- Bài học này sử dụng **cấu trúc Version 1.0** làm nền tảng chính để giải thích Core, Profiles và Tiers.
-- Version 1.1 IPD là **bản dự thảo để tham khảo xu hướng cập nhật**, không được trình bày như một phiên bản cuối đã ban hành.
-- Khi triển khai thực tế, cần kiểm tra lại trang NIST để xác định phiên bản, tài liệu hỗ trợ và mapping mới nhất tại thời điểm áp dụng.
+- This lesson uses the **Version 1.0 structure** as the primary foundation to explain the Core, Profiles, and Tiers.
+- Version 1.1 IPD is a **draft reference for update trends**, not presented as a final published version.
+- In actual implementation, check the NIST website to confirm the latest version, supporting documentation, and mappings at the time of application.
 
-NIST mô tả Privacy Framework là công cụ tự nguyện, không có hiệu lực như một quy định pháp luật. Việc dùng framework không tự chứng minh tổ chức tuân thủ mọi luật dữ liệu cá nhân, cũng không tạo ra một chứng nhận “NIST Privacy Framework compliant” áp dụng chung.
+NIST describes the Privacy Framework as a voluntary tool without the force of a legal regulation. Using the framework does not automatically prove an organization complies with all personal data laws, nor does it create a universally applicable “NIST Privacy Framework compliant” certification.
 
-Nguồn chính thức để đối chiếu phiên bản:
+Official sources for version cross-referencing:
 
 - NIST Privacy Framework: https://www.nist.gov/privacy-framework
-- Dự án Privacy Framework 1.1: https://www.nist.gov/privacy-framework/new-projects/privacy-framework-version-11
+- Privacy Framework 1.1 Project: https://www.nist.gov/privacy-framework/new-projects/privacy-framework-version-11
 - NIST Privacy Framework Version 1.0: https://www.nist.gov/privacy-framework/privacy-framework
 - NIST Privacy Framework 1.1 Initial Public Draft (NIST CSWP 40): https://csrc.nist.gov/pubs/cswp/40/nist-privacy-framework-11/ipd
 
-### 1.2. Framework giải quyết loại vấn đề nào?
+### 1.2. What Problems Does the Framework Solve?
 
-| Vấn đề trong tổ chức | Cách Privacy Framework hỗ trợ |
+| Organizational Problem | How the Privacy Framework Helps |
 | --- | --- |
-| Không biết dữ liệu nào đang được xử lý ở đâu | Tạo inventory và mapping luồng dữ liệu, hệ thống, bên nhận và mục đích |
-| Quyền riêng tư chỉ do một nhóm phụ trách | Thiết lập governance, owner, vai trò và cơ chế ra quyết định liên chức năng |
-| Thu thập nhiều hơn nhu cầu | Đánh giá mục đích, mức cần thiết, kỳ vọng và lựa chọn của cá nhân |
-| Không kiểm soát được vendor và bên xử lý | Xác định hệ sinh thái xử lý, luồng chia sẻ và rủi ro của bên thứ ba |
-| Chính sách có nhưng không chứng minh được | Chuyển mục tiêu thành Categories/Subcategories, kiểm soát và bằng chứng |
-| Người dùng không biết dữ liệu được dùng ra sao | Thiết kế hoạt động truyền đạt, thông báo và nhận thức phù hợp |
-| Chỉ tập trung bảo vệ dữ liệu khỏi sự cố an ninh | Kết hợp kiểm soát bảo mật với quản lý rủi ro từ chính hoạt động xử lý |
-| Không biết cải tiến theo thứ tự nào | So sánh Current Profile với Target Profile và ưu tiên khoảng trống |
+| Not knowing what data is being processed where | Creates inventory and mapping of data flows, systems, recipients, and purposes |
+| Privacy handled by only one team | Establishes governance, owners, roles, and cross-functional decision-making mechanisms |
+| Collecting more than needed | Evaluates purpose, necessity, individual expectations, and choices |
+| Lack of control over vendors and processors | Identifies the processing ecosystem, sharing flows, and third-party risks |
+| Policies exist on paper without proof | Translates objectives into Categories/Subcategories, controls, and evidence |
+| Users do not know how data is used | Designs appropriate communication, notice, and awareness activities |
+| Focusing only on protecting data from security incidents | Combines security controls with risk management from processing activities themselves |
+| Not knowing in what order to improve | Compares Current Profile with Target Profile and prioritizes gaps |
 
-## 2. Tư duy cốt lõi: rủi ro quyền riêng tư phát sinh từ xử lý dữ liệu
+## 2. Core Mindset: Privacy Risk Arises from Data Processing
 
-Privacy Framework được thiết kế để hỗ trợ tổ chức quản lý rủi ro quyền riêng tư trong khi vẫn phát triển sản phẩm và dịch vụ. Nó nhấn mạnh mối quan hệ giữa **hoạt động xử lý dữ liệu** và **hậu quả có thể xảy ra đối với cá nhân**.
+The Privacy Framework is designed to help organizations manage privacy risk while continuing to develop products and services. It emphasizes the relationship between **data processing activities** and **potential consequences for individuals**.
 
-Một cách mô tả rủi ro thực hành:
+A practical way to describe risk:
 
-> **Dữ liệu và mục đích** → **hoạt động xử lý** → **điều kiện hoặc sự kiện rủi ro** → **cá nhân chịu tác động** → **hậu quả đối với quyền/lợi ích**.
+> **Data and purpose** → **processing activity** → **risk condition or event** → **affected individuals** → **consequences to rights/interests**.
 
-Ví dụ:
+Example:
 
-> Ứng dụng thu thập vị trí chính xác của người dùng theo chu kỳ liên tục, liên kết với ID thiết bị và gửi sang nhà cung cấp analytics. Người dùng không có lựa chọn phù hợp để giới hạn theo dõi. Nhà cung cấp hoặc người có quyền truy cập có thể suy ra nơi ở, nơi làm việc và lịch trình riêng, dẫn đến mất quyền kiểm soát và nguy cơ an toàn.
+> An application collects users' precise location continuously at regular intervals, links it with a device ID, and sends it to an analytics provider. Users lack appropriate choices to limit tracking. The provider or someone with access can infer home addresses, workplaces, and private schedules, leading to loss of control and safety risks.
 
-Trong ví dụ trên, rủi ro không chỉ là “dữ liệu bị hack”. Việc theo dõi vượt nhu cầu đã có thể gây tác động ngay cả khi mọi request được truyền bằng TLS và không có truy cập trái phép.
+In the example above, the risk is not only “data getting hacked”. Tracking beyond necessity can already cause impact even when every request is transmitted over TLS and there is no unauthorized access.
 
-### 2.1. Phân biệt privacy risk và cybersecurity risk
+### 2.1. Distinguishing Privacy Risk and Cybersecurity Risk
 
-Hai loại rủi ro có liên quan nhưng không đồng nhất:
+The two risk types are related but not identical:
 
-| Góc nhìn | Câu hỏi | Ví dụ |
+| Perspective | Question | Example |
 | --- | --- | --- |
-| **Cybersecurity risk** | Hệ thống, dữ liệu và dịch vụ có bị xâm phạm tính bí mật, toàn vẹn hoặc sẵn sàng không? | Kẻ tấn công lấy được database chứa hồ sơ khách hàng |
-| **Privacy risk** | Cách dữ liệu được thu, dùng, liên kết, chia sẻ hoặc giữ có thể gây hậu quả gì cho cá nhân? | Hệ thống hợp lệ thu lịch sử vị trí quá chi tiết và dùng để phân loại hành vi |
+| **Cybersecurity risk** | Are systems, data, and services compromised in confidentiality, integrity, or availability? | An attacker exfiltrates a database containing customer profiles |
+| **Privacy risk** | How can the way data is collected, used, linked, shared, or retained cause consequences for individuals? | A legitimate system collects overly detailed location history and uses it for behavioral classification |
 
-Một sự cố rò rỉ thường tạo cả hai loại rủi ro. Nhưng một hệ thống an toàn về bảo mật vẫn có thể gây tác động quyền riêng tư qua thiết kế sản phẩm, mục đích xử lý hoặc quyết định tự động. Ngược lại, biện pháp quyền riêng tư như giảm dữ liệu, giới hạn thời hạn và tách mục đích có thể làm giảm cả hậu quả của một sự cố an ninh.
+A breach incident typically creates both types of risk. However, a technically secure system can still cause privacy impacts through product design, processing purposes, or automated decisions. Conversely, privacy measures such as data minimization, retention limits, and purpose separation can also reduce the consequences of a security incident.
 
-### 2.2. Quyền riêng tư không chỉ là bí mật dữ liệu
+### 2.2. Privacy Is Not Just Data Confidentiality
 
-Khi đánh giá theo Privacy Framework, cần xem xét:
+When assessing under the Privacy Framework, consider:
 
-- **Khả năng tham gia và lựa chọn:** cá nhân có hiểu, lựa chọn và thay đổi quyết định được không?
-- **Khả năng dự đoán:** dữ liệu được dùng theo cách mà người đó có thể hiểu và dự đoán hợp lý không?
-- **Khả năng quản lý:** cá nhân và tổ chức có thể kiểm soát dữ liệu trong toàn bộ vòng đời không?
-- **Tác động của suy luận:** mô hình có tạo ra thuộc tính hoặc kết luận mới ảnh hưởng đến cá nhân không?
-- **Tính công bằng và cơ hội:** dữ liệu có dẫn đến kết quả bất lợi, kỳ thị hoặc thiếu khả năng kháng nghị không?
+- **Participation and choice:** Can individuals understand, choose, and change their decisions?
+- **Predictability:** Is data used in ways individuals can reasonably understand and expect?
+- **Manageability:** Can individuals and the organization control data across the entire lifecycle?
+- **Inference impacts:** Do models generate new attributes or conclusions that affect individuals?
+- **Fairness and opportunity:** Does data lead to adverse outcomes, discrimination, or lack of recourse?
 
-Đây là lý do chỉ kiểm tra quyền truy cập database hoặc mã hóa ổ đĩa không đủ để đánh giá toàn bộ privacy.
+This is why checking only database permissions or disk encryption is insufficient to evaluate privacy as a whole.
 
-## 3. Cấu trúc Privacy Framework 1.0
+## 3. Structure of Privacy Framework 1.0
 
-Privacy Framework 1.0 có ba thành phần liên kết:
+Privacy Framework 1.0 has three interconnected components:
 
-1. **Core:** tập hợp Functions, Categories và Subcategories để diễn đạt kết quả mong muốn về quản lý rủi ro quyền riêng tư.
-2. **Profiles:** cách chọn và ưu tiên các kết quả trong Core theo bối cảnh, mục tiêu và mức rủi ro của tổ chức.
-3. **Implementation Tiers:** mô tả mức độ chặt chẽ và nhất quán của cách tổ chức quản lý rủi ro quyền riêng tư.
+1. **Core:** a set of Functions, Categories, and Subcategories expressing desired privacy risk management outcomes.
+2. **Profiles:** a way to select and prioritize outcomes in the Core based on organizational context, goals, and risk level.
+3. **Implementation Tiers:** descriptions of the rigor and consistency of how an organization manages privacy risk.
 
 ~~~mermaid
 flowchart TD
@@ -107,380 +107,380 @@ flowchart TD
     F --> G["Subcategories"]
     C --> H["Current Profile"]
     C --> I["Target Profile"]
-    H --> J["Khoảng trống và ưu tiên"]
+    H --> J["Gaps and priorities"]
     I --> J
-    D --> K["Mức độ thực hành quản trị"]
-    J --> L["Roadmap và hành động"]
+    D --> K["Governance practice maturity"]
+    J --> L["Roadmap and actions"]
     K --> L
 ~~~
 
-**Không nên hiểu ba thành phần là ba bước tuần tự cố định.** Core cung cấp ngôn ngữ mô tả kết quả; Profile giúp chọn điều cần đạt; Tiers giúp trao đổi về cách quản lý rủi ro. Tổ chức có thể điều chỉnh chúng theo quy mô và bối cảnh, miễn là giải thích được phạm vi, lựa chọn và lý do.
+**Do not treat the three components as three fixed sequential steps.** The Core provides the language to describe outcomes; Profiles help select what needs to be achieved; Tiers help communicate about how risk is managed. An organization can tailor them to its size and context, provided it can explain its scope, selections, and rationale.
 
-## 4. Năm Function của Privacy Framework 1.0
+## 4. The Five Functions of Privacy Framework 1.0
 
-Core 1.0 có năm Function, thường được ký hiệu bằng hậu tố **-P** để phân biệt với các Function tương ứng trong Cybersecurity Framework:
+Core 1.0 has five Functions, commonly denoted with the **-P** suffix to distinguish them from corresponding Functions in the Cybersecurity Framework:
 
-| Function | Mục tiêu | Câu hỏi điều hành |
+| Function | Objective | Guiding Question |
 | --- | --- | --- |
-| **Identify-P (ID-P)** | Hiểu cách dữ liệu được xử lý và các rủi ro quyền riêng tư liên quan | Dữ liệu nào, của ai, đi đâu, được dùng để làm gì và tạo tác động gì? |
-| **Govern-P (GV-P)** | Thiết lập chính sách, vai trò, trách nhiệm và chiến lược quản lý rủi ro | Ai quyết định, giám sát và chịu trách nhiệm về privacy? |
-| **Control-P (CT-P)** | Quản lý cách dữ liệu được xử lý phù hợp với kỳ vọng và lựa chọn của cá nhân | Thu thập, sử dụng và chia sẻ dữ liệu có được kiểm soát đúng mục đích không? |
-| **Communicate-P (CM-P)** | Truyền đạt thông tin và hỗ trợ nhận thức về hoạt động xử lý | Cá nhân và các bên liên quan có được thông tin dễ hiểu, đúng lúc không? |
-| **Protect-P (PR-P)** | Bảo vệ dữ liệu khỏi truy cập, sử dụng, tiết lộ, sửa đổi hoặc mất mát không phù hợp | Các biện pháp bảo vệ dữ liệu và hệ thống có hiệu lực không? |
+| **Identify-P (ID-P)** | Understand how data is processed and the associated privacy risks | What data, whose, where does it go, what is it used for, and what impact does it create? |
+| **Govern-P (GV-P)** | Establish policies, roles, responsibilities, and risk management strategy | Who decides, oversees, and is accountable for privacy? |
+| **Control-P (CT-P)** | Manage how data is processed in alignment with individual expectations and choices | Are collection, use, and sharing controlled according to valid purposes? |
+| **Communicate-P (CM-P)** | Communicate information and support awareness about processing activities | Do individuals and stakeholders receive understandable, timely information? |
+| **Protect-P (PR-P)** | Protect data from inappropriate access, use, disclosure, modification, or loss | Are data and system safeguards effective? |
 
-Các Function hỗ trợ nhau. Ví dụ, muốn bảo vệ dữ liệu vị trí (Protect-P), tổ chức cần biết vị trí được thu ở đâu (Identify-P), có chính sách ai được dùng và vì sao (Govern-P), có cơ chế giới hạn việc sử dụng (Control-P), và giải thích lựa chọn cho người dùng (Communicate-P).
+The Functions support one another. For example, to protect location data (Protect-P), an organization needs to know where location is collected (Identify-P), have policies on who may use it and why (Govern-P), have mechanisms to limit use (Control-P), and explain choices to users (Communicate-P).
 
-### 4.1. Identify-P — hiểu dữ liệu và rủi ro
+### 4.1. Identify-P — Understand Data and Risks
 
-Identify-P tập trung xây dựng hiểu biết về hoạt động xử lý, hệ sinh thái, bối cảnh và các rủi ro quyền riêng tư. Những việc thường gặp:
+Identify-P focuses on building understanding of processing activities, the ecosystem, context, and privacy risks. Common activities include:
 
-- Lập inventory dữ liệu, hệ thống, luồng xử lý, mục đích và bên nhận.
-- Hiểu nhóm cá nhân, nhu cầu, kỳ vọng và bối cảnh sử dụng dịch vụ.
-- Nhận diện tác động có thể xảy ra khi dữ liệu được thu, kết hợp, suy luận, chia sẻ hoặc giữ.
-- Đánh giá rủi ro, mức độ ưu tiên và cách quản lý rủi ro trong chiến lược tổ chức.
+- Building inventories of data, systems, processing flows, purposes, and recipients.
+- Understanding groups of individuals, needs, expectations, and service usage contexts.
+- Identifying potential impacts when data is collected, combined, inferred, shared, or retained.
+- Assessing risks, priority levels, and risk management approaches within organizational strategy.
 
-**Ví dụ:** trước khi thêm SDK bản đồ, nhóm sản phẩm lập sơ đồ vị trí từ ứng dụng tới backend và nhà cung cấp; xác định vị trí chính xác có cần thiết không, người dùng nào bị ảnh hưởng và SDK có tự thu metadata nào khác.
+**Example:** Before adding a map SDK, the product team maps location from the app to the backend and providers; determines whether precise location is necessary, which users are affected, and what other metadata the SDK collects automatically.
 
-### 4.2. Govern-P — thiết lập trách nhiệm và cách ra quyết định
+### 4.2. Govern-P — Establish Accountability and Decision-Making
 
-Govern-P đưa privacy vào governance và quản trị rủi ro ở cấp tổ chức:
+Govern-P embeds privacy into enterprise-level governance and risk management:
 
-- Xây dựng chính sách, quy trình, tiêu chuẩn và cơ chế phê duyệt.
-- Phân định vai trò và thẩm quyền giữa Product, Engineering, Privacy, Security, Legal, Data và vendor owner.
-- Giám sát việc thực hiện và xử lý ngoại lệ.
-- Kết nối rủi ro quyền riêng tư với chiến lược, nguồn lực và khẩu vị rủi ro của tổ chức.
+- Establishing policies, processes, standards, and approval mechanisms.
+- Defining roles and authorities across Product, Engineering, Privacy, Security, Legal, Data, and vendor owners.
+- Monitoring execution and handling exceptions.
+- Connecting privacy risk to organizational strategy, resources, and risk appetite.
 
-**Ví dụ:** mọi tính năng dùng dữ liệu sức khỏe cần có owner, lý do xử lý, đánh giá tác động khi thuộc trường hợp cần thiết, danh sách bên nhận và người phê duyệt. Việc thay đổi mục đích phải kích hoạt review lại.
+**Example:** Every feature using health data requires an owner, processing rationale, an impact assessment when warranted, a recipient list, and an approver. Any change in purpose must trigger a re-review.
 
-### 4.3. Control-P — quản lý hoạt động xử lý
+### 4.3. Control-P — Manage Processing Activities
 
-Control-P tập trung vào cách dữ liệu được thu thập, sử dụng, lưu, liên kết, chia sẻ và quản lý theo lựa chọn hoặc kỳ vọng của cá nhân:
+Control-P focuses on how data is collected, used, stored, linked, shared, and managed in line with individual choices or expectations:
 
-- Xác định chính sách xử lý cho từng mục đích và loại dữ liệu.
-- Giới hạn hoặc điều chỉnh việc thu thập, sử dụng và chia sẻ.
-- Thực thi lựa chọn, thay đổi, giới hạn và yêu cầu liên quan của cá nhân khi áp dụng.
-- Quản lý dữ liệu trong toàn bộ vòng đời.
+- Defining processing policies for each purpose and data type.
+- Limiting or adjusting collection, use, and sharing.
+- Enforcing choices, changes, restrictions, and related individual requests where applicable.
+- Managing data across the entire lifecycle.
 
-**Ví dụ:** một ứng dụng chỉ thu vị trí một lần khi người dùng bấm “Tìm cửa hàng gần tôi”, không tiếp tục theo dõi nền và có phương án nhập địa chỉ thủ công.
+**Example:** An application collects location once when a user taps “Find nearby stores”, does not continue background tracking, and provides a manual address entry option.
 
-### 4.4. Communicate-P — truyền đạt minh bạch
+### 4.4. Communicate-P — Transparent Communication
 
-Communicate-P giúp cá nhân và các bên liên quan hiểu hoạt động xử lý và cách quản lý privacy:
+Communicate-P helps individuals and stakeholders understand processing activities and how privacy is managed:
 
-- Cung cấp thông tin về mục đích và cách dữ liệu được xử lý.
-- Thông báo về các lựa chọn và ảnh hưởng của lựa chọn.
-- Truyền đạt chính sách, thay đổi và trách nhiệm tới nhân viên/đối tác.
-- Thiết kế nội dung, thời điểm và kênh thông tin phù hợp người nhận.
+- Providing information about purposes and how data is processed.
+- Informing about choices and the effects of those choices.
+- Communicating policies, changes, and responsibilities to employees/partners.
+- Designing content, timing, and channels suited to the recipients.
 
-**Ví dụ:** trước khi bật analytics marketing, giao diện giải thích dữ liệu nào được dùng và cho mục đích nào; từ chối analytics marketing không vô tình tắt chức năng thiết yếu.
+**Example:** Before enabling marketing analytics, the interface explains what data is used and for what purpose; declining marketing analytics does not inadvertently disable essential functionality.
 
-### 4.5. Protect-P — bảo vệ dữ liệu và hệ thống
+### 4.5. Protect-P — Protect Data and Systems
 
-Protect-P tập trung vào biện pháp bảo vệ dữ liệu và hệ thống xử lý:
+Protect-P focuses on safeguards for data and processing systems:
 
-- Bảo vệ định danh, xác thực và quyền truy cập.
-- Bảo vệ tính bí mật, toàn vẹn và khả năng sẵn sàng của dữ liệu.
-- Giảm nguy cơ truy cập, sử dụng, tiết lộ hoặc thay đổi trái phép.
-- Tích hợp bảo mật vào lưu trữ, truyền, backup, logging và vận hành.
+- Protecting identities, authentication, and access privileges.
+- Protecting confidentiality, integrity, and availability of data.
+- Reducing risk of unauthorized access, use, disclosure, or alteration.
+- Integrating security into storage, transmission, backup, logging, and operations.
 
-**Ví dụ:** mã hóa dữ liệu khi truyền/lưu, phân quyền theo tenant, không ghi token vào log và kiểm tra quyền ở API cấp bản ghi.
+**Example:** Encrypting data in transit/at rest, tenant-based access control, keeping tokens out of logs, and enforcing record-level authorization on APIs.
 
-**Protect-P không thay thế bốn Function còn lại.** Nếu một tổ chức bảo vệ hoàn hảo một cơ sở dữ liệu nhưng thu dữ liệu không cần thiết, không thông báo mục đích và chia sẻ rộng cho vendor thì chương trình privacy vẫn chưa đầy đủ.
+**Protect-P does not replace the other four Functions.** If an organization perfectly secures a database yet collects unnecessary data, fails to disclose purposes, and shares broadly with vendors, its privacy program remains incomplete.
 
-## 5. Categories và Subcategories: biến nguyên tắc thành kết quả có thể kiểm tra
+## 5. Categories and Subcategories: Turning Principles into Verifiable Outcomes
 
-Mỗi Function được chia thành Categories, rồi tới Subcategories mô tả kết quả cụ thể. Tổ chức dùng chúng để diễn đạt điều muốn đạt và xây dựng phép kiểm tra phù hợp.
+Each Function is divided into Categories, and then into Subcategories describing specific outcomes. Organizations use them to articulate desired outcomes and design appropriate checks.
 
-Ví dụ các nhóm trong Privacy Framework 1.0:
+Examples of groupings in Privacy Framework 1.0:
 
-| Function | Một số Category trong Core 1.0 | Ví dụ đầu ra cần đạt |
+| Function | Selected Categories in Core 1.0 | Example Desired Outcomes |
 | --- | --- | --- |
-| Identify-P | Inventory and Mapping; Business Environment; Data Processing Ecosystem; Risk Assessment; Risk Management Strategy | Có bản đồ dữ liệu và luồng chia sẻ; hiểu bối cảnh, nhóm cá nhân và rủi ro |
-| Govern-P | Governance Policies, Processes, and Procedures; Oversight; Cybersecurity and Privacy Risk Management | Có chính sách, owner, giám sát và cơ chế xử lý rủi ro |
-| Control-P | Data Processing Policies, Processes, and Procedures; Data Management; Disassociated Processing | Quản lý mục đích, lựa chọn, quyền và kỹ thuật giảm khả năng liên kết khi phù hợp |
-| Communicate-P | Communication Policies, Processes, and Procedures; Data Processing Awareness | Thông tin và lựa chọn được truyền đạt phù hợp, nhân viên hiểu trách nhiệm |
-| Protect-P | Data Processing Policies, Processes, and Procedures; Identity Management, Authentication, and Access Control; Data Security | Có quyền tối thiểu, bảo vệ dữ liệu, tính toàn vẹn và kiểm soát lưu trữ/truyền |
+| Identify-P | Inventory and Mapping; Business Environment; Data Processing Ecosystem; Risk Assessment; Risk Management Strategy | Have data maps and sharing flows; understand context, affected groups, and risks |
+| Govern-P | Governance Policies, Processes, and Procedures; Oversight; Cybersecurity and Privacy Risk Management | Have policies, owners, oversight, and risk handling mechanisms |
+| Control-P | Data Processing Policies, Processes, and Procedures; Data Management; Disassociated Processing | Manage purposes, choices, rights, and disassociation techniques where appropriate |
+| Communicate-P | Communication Policies, Processes, and Procedures; Data Processing Awareness | Information and choices are communicated appropriately; personnel understand responsibilities |
+| Protect-P | Data Processing Policies, Processes, and Procedures; Identity Management, Authentication, and Access Control; Data Security | Have least privilege, data protection, integrity, and storage/transmission controls |
 
-Tên Category ở bảng trên là bản tóm tắt để học. Khi xây dựng crosswalk hoặc đánh giá chính thức, cần tham chiếu **đúng tên, mã và nội dung Subcategory trong Core Version 1.0**; không dùng bảng tóm tắt này thay tài liệu gốc.
+The Category names in the table above are summarized for learning purposes. When building formal crosswalks or conducting official assessments, reference the **exact names, identifiers, and Subcategory text in Core Version 1.0**; do not use this summary table in place of the source document.
 
-### 5.1. Ví dụ đọc một Subcategory
+### 5.1. Example of Reading a Subcategory
 
-Giả sử tổ chức cần đạt kết quả: “dữ liệu cá nhân được xử lý theo mục đích đã xác định và các trường không cần thiết được giảm bớt”.
+Suppose an organization needs to achieve the outcome: “personal data is processed according to specified purposes and unnecessary fields are minimized”.
 
-Có thể chuyển thành chuỗi kiểm soát:
+This can be translated into a control chain:
 
-1. **Kết quả mong muốn:** chỉ xử lý dữ liệu cần thiết cho mục đích đã xác định.
-2. **Quy trình:** mỗi API/event có schema allowlist, mục đích, owner và thời hạn.
-3. **Kiểm soát kỹ thuật:** loại bỏ trường không cần, hạn chế quyền, tách dữ liệu theo mục đích.
-4. **Bằng chứng:** data inventory, schema, cấu hình SDK, request canary và kết quả rà soát.
-5. **Đo hiệu lực:** test không phát trường ngoài allowlist ở client, server, log và vendor.
+1. **Desired outcome:** only process data necessary for specified purposes.
+2. **Process:** every API/event has an allowlist schema, purpose, owner, and retention period.
+3. **Technical controls:** strip unnecessary fields, restrict permissions, segregate data by purpose.
+4. **Evidence:** data inventory, schemas, SDK configuration, canary requests, and review results.
+5. **Effectiveness measurement:** tests confirm no out-of-allowlist fields appear in client, server, logs, or vendors.
 
-Không nên coi việc có policy hoặc điền một ô checklist là hoàn thành Subcategory. Cần xác định **kết quả cần đạt và bằng chứng cho thấy nó có hiệu lực** trong môi trường thực tế.
+Having a policy or checking a box on a checklist should not be treated as completing a Subcategory. Define **the required outcome and evidence proving it operates effectively** in the real environment.
 
-## 6. Profiles: Current Profile và Target Profile
+## 6. Profiles: Current Profile and Target Profile
 
-Profile mô tả những kết quả trong Core có liên quan tới tổ chức, sản phẩm hoặc hoạt động xử lý được đánh giá. Nó giúp biến Framework từ danh sách tham khảo thành **bức tranh hiện trạng và mục tiêu có ưu tiên**.
+A Profile describes which outcomes in the Core are relevant to the organization, product, or processing activity under assessment. It turns the Framework from a reference catalog into a **prioritized picture of current state and target state**.
 
 ### 6.1. Current Profile
 
-Current Profile mô tả trạng thái hiện tại dựa trên bằng chứng:
+The Current Profile describes the current state based on evidence:
 
-- Quy trình và kiểm soát đang tồn tại.
-- Mức độ thực thi và phạm vi bao phủ.
-- Những kết quả đã đạt, chưa đạt hoặc chưa có bằng chứng.
-- Rủi ro, ngoại lệ và giới hạn hiện hành.
+- Existing processes and controls.
+- Degree of execution and scope of coverage.
+- Outcomes achieved, not achieved, or lacking evidence.
+- Current risks, exceptions, and limitations.
 
-Current Profile không nên được xây dựng chỉ từ phỏng vấn hoặc câu trả lời “đã làm”. Cần kiểm tra chính sách, cấu hình, giao dịch mẫu, log, request, kết quả xử lý quyền và bằng chứng bên nhận.
+A Current Profile should not be built solely from interviews or “yes, we do that” answers. Inspect policies, configurations, sample transactions, logs, requests, rights request outcomes, and recipient evidence.
 
 ### 6.2. Target Profile
 
-Target Profile mô tả trạng thái mong muốn phù hợp mục tiêu, rủi ro, nguồn lực và yêu cầu áp dụng. Nó không nhất thiết là toàn bộ mọi Subcategory với cùng mức ưu tiên. Ví dụ:
+The Target Profile describes the desired state aligned with goals, risks, resources, and applicable requirements. It does not necessarily treat every Subcategory with equal priority. For example:
 
-- Hệ thống mobile có vị trí chính xác cần kiểm soát đặc biệt ở mục đích, lựa chọn, chạy nền và chia sẻ.
-- Nền tảng học tập cần ưu tiên dữ liệu trẻ em, người giám hộ, hồ sơ học tập và quyền xóa.
-- Nền tảng analytics cần ưu tiên danh mục event, vendor, ID bút danh, retention và quyền từ chối.
+- A mobile system with precise location needs special controls around purpose, choice, background execution, and sharing.
+- A learning platform needs to prioritize children's data, guardians, learning records, and deletion rights.
+- An analytics platform needs to prioritize event catalogs, vendors, pseudonymous IDs, retention, and opt-out controls.
 
-### 6.3. Khoảng trống giữa hiện tại và mục tiêu
+### 6.3. Gaps Between Current and Target
 
-| Kết quả | Current Profile | Target Profile | Khoảng trống/hành động |
+| Outcome | Current Profile | Target Profile | Gap / Action |
 | --- | --- | --- | --- |
-| Inventory luồng analytics | Có danh sách SDK nhưng thiếu event và trường tự thu | Có mapping event/field/vendor/region/mục đích | Kiểm tra runtime request và cập nhật inventory |
-| Lựa chọn người dùng | Banner hiển thị nhưng server-side event chưa kiểm soát | Mọi điểm gửi tuân thủ trạng thái/lựa chọn phù hợp | Đồng bộ trạng thái client/backend/queue và test từ chối |
-| Retention | DB chính có TTL, log/vendor chưa có kiểm tra | Tất cả kho và bên nhận có lịch lưu/xóa rõ | Bổ sung retention register, job và xác minh bên nhận |
-| Quyền truy cập | Role chung cho đội hỗ trợ | Phân quyền theo nhiệm vụ, tenant và hồ sơ | Tách role, audit trail và test truy cập chéo |
+| Analytics flow inventory | Has SDK list but lacks auto-collected events and fields | Has mapping of event/field/vendor/region/purpose | Inspect runtime requests and update inventory |
+| User choice | Banner displayed, but server-side events not controlled | All emission points honor appropriate state/choice | Synchronize client/backend/queue state and test opt-out |
+| Retention | Primary DB has TTL; logs/vendors lack verification | All stores and recipients have clear retention/deletion schedules | Add retention register, jobs, and recipient verification |
+| Access permissions | Shared role for support team | Role scoped by task, tenant, and record | Split roles, add audit trail, and test cross-access |
 
-**Khoảng trống phải dẫn đến hành động có owner, thời hạn và bằng chứng.** Một Target Profile không có nguồn lực hoặc quyết định triển khai chỉ là mong muốn.
+**Gaps must lead to actions with owners, deadlines, and evidence.** A Target Profile without resources or implementation decisions is merely wishful thinking.
 
 ## 7. Implementation Tiers
 
-Privacy Framework 1.0 mô tả bốn Tier, từ cách quản lý rủi ro ít chính thức tới cách thích ứng và cải tiến liên tục:
+Privacy Framework 1.0 describes four Tiers, ranging from informal risk management practices to adaptive and continuous improvement:
 
-| Tier | Mô tả tổng quát | Dấu hiệu thực hành |
+| Tier | General Description | Practice Indicators |
 | --- | --- | --- |
-| **Tier 1 — Partial** | Cách quản lý rủi ro còn thiếu tính chính thức hoặc phản ứng theo từng trường hợp | Có một số hoạt động, nhưng chưa nhất quán, phụ thuộc cá nhân và ít phối hợp |
-| **Tier 2 — Risk Informed** | Nhận thức về rủi ro đã có và một số hoạt động được định hướng theo rủi ro | Có phê duyệt và ưu tiên ở một số nhóm, nhưng chưa tích hợp đồng bộ toàn tổ chức |
-| **Tier 3 — Repeatable** | Quy trình được xác định, phê duyệt và thực hiện nhất quán hơn | Có chính sách, owner, bằng chứng định kỳ, cơ chế liên chức năng và kiểm soát thay đổi |
-| **Tier 4 — Adaptive** | Thực hành được cải tiến dựa trên đo lường, học hỏi và thay đổi bối cảnh | Rủi ro được giám sát liên tục, phản hồi nhanh, tích hợp vào quyết định và cải tiến chủ động |
+| **Tier 1 — Partial** | Risk management lacks formality or is reactive on a case-by-case basis | Some activities exist, but are inconsistent, individual-dependent, and poorly coordinated |
+| **Tier 2 — Risk Informed** | Risk awareness exists and some activities are risk-driven | Approvals and prioritization exist in some teams, but are not consistently integrated organization-wide |
+| **Tier 3 — Repeatable** | Processes are defined, approved, and executed more consistently | Policies, owners, periodic evidence, cross-functional mechanisms, and change controls exist |
+| **Tier 4 — Adaptive** | Practices improve based on measurement, learning, and changing context | Risks are monitored continuously, response is rapid, integrated into decisions, and improvement is proactive |
 
-Tiers **không phải thang chứng nhận và không mặc định Tier 4 là mục tiêu bắt buộc cho mọi tổ chức**. Mức phù hợp phụ thuộc quy mô, bối cảnh, nguồn lực, độ nhạy dữ liệu và hậu quả đối với cá nhân. Điều quan trọng là mức thực hành tương xứng với rủi ro, không chỉ đạt một nhãn cao hơn.
+Tiers are **not a certification scale, and Tier 4 is not a mandatory target for every organization by default**. The appropriate level depends on size, context, resources, data sensitivity, and consequences to individuals. What matters is that practices are commensurate with risk, not simply chasing a higher label.
 
-### 7.1. Ví dụ áp dụng Tiers cho yêu cầu xóa
+### 7.1. Example Applying Tiers to Deletion Requests
 
-- **Tier 1:** xử lý yêu cầu xóa thủ công khi có người nhắc; phụ thuộc nhân viên biết phải tìm ở đâu.
-- **Tier 2:** nhận thức được database và analytics có dữ liệu; một số nhóm có checklist, nhưng kết quả vendor chưa được theo dõi nhất quán.
-- **Tier 3:** có workflow, owner, thời hạn, inventory kho dữ liệu, kiểm soát bên nhận, audit trail và kiểm tra mẫu định kỳ.
-- **Tier 4:** theo dõi lỗi xóa, phát hiện drift, đo kết quả end-to-end, phân tích nguyên nhân và cập nhật thiết kế khi hệ thống/nhà cung cấp thay đổi.
+- **Tier 1:** Deletion requests handled manually when someone sends a reminder; relies on staff knowing where to look.
+- **Tier 2:** Awareness that the database and analytics hold data; some teams have checklists, but vendor outcomes are not tracked consistently.
+- **Tier 3:** Workflow, owner, deadlines, data store inventory, recipient controls, audit trail, and periodic sample checks exist.
+- **Tier 4:** Deletion failures are monitored, drift is detected, end-to-end outcomes are measured, root causes are analyzed, and designs are updated when systems/providers change.
 
-Một tổ chức không nên tuyên bố Tier 3 chỉ vì đã ban hành quy trình. Cần bằng chứng cho thấy các nhóm thực sự làm theo và các ngoại lệ được xử lý có kiểm soát.
+An organization should not claim Tier 3 solely because it issued a procedure. Evidence is needed showing teams actually follow it and exceptions are handled under control.
 
-## 8. Kết hợp với quản trị rủi ro doanh nghiệp và cybersecurity
+## 8. Integration with Enterprise Risk Management and Cybersecurity
 
-Privacy Framework được xây dựng để có thể phối hợp với hệ thống quản trị rủi ro và cybersecurity. Nó giúp đưa thảo luận về quyền riêng tư vào cùng ngôn ngữ quản trị với lãnh đạo, quản lý sản phẩm và kỹ thuật.
+The Privacy Framework is built to align with enterprise risk management and cybersecurity systems. It helps bring privacy discussions into a shared governance language with leadership, product management, and engineering.
 
-| Thành phần | Câu hỏi | Cách kết hợp |
+| Component | Question | How to Integrate |
 | --- | --- | --- |
-| Enterprise Risk Management (ERM) | Rủi ro quyền riêng tư nào cần được ưu tiên ở cấp tổ chức? | Liên kết kịch bản tác động cá nhân với risk register, owner và quyết định đầu tư |
-| NIST Cybersecurity Framework | Hệ thống và dữ liệu được bảo vệ về kỹ thuật ra sao? | Dùng các biện pháp bảo mật hỗ trợ Protect-P và giảm một phần privacy risk |
-| Data governance | Ai sở hữu dữ liệu, chất lượng, quyền sử dụng và retention? | Liên kết inventory, lineage, classification, access và lifecycle |
-| DPIA/PIA | Hoạt động xử lý có thể tác động đến cá nhân như thế nào? | Dùng Privacy Framework để cấu trúc quản trị; dùng DPIA/PIA để phân tích hoạt động cụ thể theo yêu cầu áp dụng |
-| Compliance/legal register | Nghĩa vụ pháp lý/hợp đồng nào có liên quan? | Map yêu cầu thành kiểm soát và bằng chứng trong Profile |
-| Product lifecycle | Khi nào đánh giá quyền riêng tư? | Đưa review vào thiết kế, phát triển, release, vendor onboarding và thay đổi mục đích |
+| Enterprise Risk Management (ERM) | Which privacy risks should be prioritized at the enterprise level? | Link individual-impact scenarios to the risk register, owners, and investment decisions |
+| NIST Cybersecurity Framework | How are systems and data technically protected? | Use security measures to support Protect-P and mitigate a portion of privacy risk |
+| Data governance | Who owns data, quality, usage rights, and retention? | Link inventory, lineage, classification, access, and lifecycle |
+| DPIA/PIA | How can processing activities impact individuals? | Use the Privacy Framework to structure governance; use DPIA/PIA to analyze specific activities per applicable requirements |
+| Compliance/legal register | Which legal/contractual obligations apply? | Map requirements into controls and evidence within the Profile |
+| Product lifecycle | When should privacy be assessed? | Embed reviews into design, development, release, vendor onboarding, and purpose changes |
 
-### 8.1. Framework không thay thế luật
+### 8.1. The Framework Does Not Replace Law
 
-Một tổ chức có thể dùng PF để quản lý rủi ro tốt hơn, nhưng vẫn phải xác định luật và nghĩa vụ áp dụng theo nơi có chủ thể dữ liệu, nơi xử lý, loại dữ liệu, vai trò các bên và lĩnh vực. Các nghĩa vụ về cơ sở xử lý, đồng ý, thông báo, chuyển dữ liệu, quyền xóa, thời hạn báo cáo sự cố hoặc DPIA không tự được xác định chỉ bằng việc chọn Subcategory.
+An organization can use the PF to manage risks better, but it must still identify applicable laws and obligations based on where data subjects are located, where processing occurs, data types, party roles, and sector. Obligations regarding lawful basis, consent, notice, data transfers, deletion rights, incident reporting deadlines, or DPIAs are not automatically determined merely by selecting a Subcategory.
 
-Khi có khác biệt giữa baseline nội bộ và yêu cầu pháp luật, cần xử lý theo **nghĩa vụ pháp lý áp dụng**, đồng thời ghi nhận cách ánh xạ vào Profile. Không dùng một kết quả “đã triển khai NIST PF” làm lý do miễn trừ tuân thủ.
+When differences exist between internal baselines and legal requirements, follow **applicable legal obligations** and document how they map into the Profile. Do not use a claim of “NIST PF implemented” as an exemption from compliance.
 
-## 9. Áp dụng Privacy Framework trong một dự án
+## 9. Applying the Privacy Framework in a Project
 
-Một cách áp dụng thực tế có thể chia thành các bước sau. Tổ chức có thể điều chỉnh thứ tự hoặc lặp lại khi bối cảnh thay đổi.
+A practical implementation can be broken into the following steps. Organizations can adjust the order or iterate as context changes.
 
-### Bước 1 — Xác định bối cảnh
+### Step 1 — Define Context
 
-Chọn phạm vi: toàn tổ chức, một sản phẩm, một hệ thống, một quy trình hoặc một hoạt động xử lý. Xác định mục tiêu, nhóm cá nhân, loại dữ liệu, bên nhận, thị trường và yêu cầu liên quan.
+Select the scope: entire organization, a product, a system, a process, or a processing activity. Identify goals, affected individual groups, data types, recipients, markets, and related requirements.
 
-### Bước 2 — Lập inventory và mapping
+### Step 2 — Build Inventory and Mapping
 
-Liệt kê dữ liệu thu, mục đích, nguồn, luồng truyền, hệ thống lưu, SDK/vendor, quyền truy cập, retention, backup và quy trình thực hiện quyền. Bao gồm cả log, cache, export, model/analytics và dữ liệu dẫn xuất khi có.
+List collected data, purposes, sources, transmission flows, storage systems, SDKs/vendors, access permissions, retention, backups, and rights fulfillment processes. Include logs, caches, exports, models/analytics, and derived data where applicable.
 
-### Bước 3 — Nhận diện tác động và rủi ro
+### Step 3 — Identify Impacts and Risks
 
-Mô tả hậu quả đối với cá nhân, ví dụ mất quyền kiểm soát, giám sát, kỳ thị, gian lận, mất cơ hội hoặc rủi ro an toàn. Đánh giá mức nghiêm trọng, khả năng, nhóm dễ bị ảnh hưởng và điểm chưa chắc chắn.
+Describe consequences to individuals, such as loss of control, surveillance, discrimination, fraud, loss of opportunity, or safety risks. Assess severity, likelihood, vulnerable groups, and uncertainties.
 
-### Bước 4 — Xây dựng Current Profile
+### Step 4 — Build the Current Profile
 
-Chọn Categories/Subcategories liên quan và đánh giá trạng thái dựa trên bằng chứng. Ghi rõ phần đã triển khai, chưa có, chưa hiệu quả hoặc không áp dụng cùng lý do.
+Select relevant Categories/Subcategories and assess status based on evidence. Document what is implemented, missing, ineffective, or not applicable along with rationale.
 
-### Bước 5 — Thiết lập Target Profile
+### Step 5 — Establish the Target Profile
 
-Xác định kết quả cần đạt để đáp ứng mục tiêu và mức rủi ro chấp nhận được. Ưu tiên theo hậu quả với cá nhân, nghĩa vụ và phụ thuộc giữa các kiểm soát.
+Define desired outcomes to meet goals and acceptable risk levels. Prioritize by consequences to individuals, obligations, and dependencies between controls.
 
-### Bước 6 — Lập roadmap
+### Step 6 — Build a Roadmap
 
-Mỗi khoảng trống có owner, nguồn lực, thời hạn, biện pháp tạm thời, chỉ số và phép kiểm thử nghiệm thu. Không dàn trải mọi Subcategory theo mức ưu tiên như nhau.
+Each gap has an owner, resources, deadline, interim measures, metrics, and acceptance tests. Do not spread effort evenly across every Subcategory at the same priority.
 
-### Bước 7 — Triển khai và kiểm chứng
+### Step 7 — Implement and Verify
 
-Kiểm tra cấu hình, API, SDK, quyền, thông báo, chia sẻ, retention, xóa và hành vi hệ thống. Thực hiện cả positive test, negative test và kịch bản thay đổi/khôi phục.
+Inspect configurations, APIs, SDKs, permissions, notices, sharing, retention, deletion, and system behavior. Run positive tests, negative tests, and change/recovery scenarios.
 
-### Bước 8 — Theo dõi và cập nhật
+### Step 8 — Monitor and Update
 
-Đánh giá lại khi thêm dữ liệu/mục đích, vendor, thị trường, mô hình AI, môi trường lưu trữ, thay đổi pháp luật hoặc xảy ra sự cố. Cập nhật Current/Target Profile và quyết định rủi ro còn lại.
+Re-assess when adding data/purposes, vendors, markets, AI models, storage environments, when laws change, or when incidents occur. Update Current/Target Profiles and residual risk decisions.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn phạm vi và bối cảnh"] --> B["Inventory và mapping dữ liệu"]
-    B --> C["Nhận diện tác động và rủi ro"]
+    A["Select scope and context"] --> B["Data inventory and mapping"]
+    B --> C["Identify impacts and risks"]
     C --> D["Current Profile"]
     D --> E["Target Profile"]
-    E --> F["Khoảng trống, owner và roadmap"]
-    F --> G["Triển khai kiểm soát"]
-    G --> H["Test và thu bằng chứng"]
-    H --> I["Theo dõi và cập nhật"]
-    I -->|"Thay đổi/sự cố"| B
+    E --> F["Gaps, owners, and roadmap"]
+    F --> G["Implement controls"]
+    G --> H["Test and collect evidence"]
+    H --> I["Monitor and update"]
+    I -->|"Changes/incidents"| B
 ~~~
 
-## 10. Tình huống thực hành: ứng dụng tìm điểm nhận hàng
+## 10. Practical Scenario: Pickup Point Locator App
 
-Một công ty triển khai ứng dụng giúp khách hàng tìm điểm nhận hàng gần nhất. Nhóm phát triển dự định:
+A company launches an app helping customers find the nearest pickup point. The development team plans to:
 
-- Thu vị trí chính xác khi app được mở và tiếp tục gửi vị trí mỗi vài phút.
-- Dùng SDK analytics để đo hành trình sử dụng.
-- Chia sẻ event với nhà cung cấp bản đồ và nhà cung cấp analytics.
-- Lưu lịch sử vị trí 12 tháng để “cải thiện mô hình gợi ý”.
-- Cho phép nhân viên hỗ trợ tìm lịch sử theo mã khách hàng.
+- Collect precise location when the app opens and continue sending location every few minutes.
+- Use an analytics SDK to measure user journeys.
+- Share events with a map provider and an analytics provider.
+- Retain location history for 12 months to “improve recommendation models”.
+- Allow support staff to look up history by customer ID.
 
-### 10.1. Identify-P: hiểu hoạt động xử lý
+### 10.1. Identify-P: Understand Processing Activities
 
-Lập bản đồ vị trí từ thiết bị tới backend và hai nhà cung cấp. Xác định vị trí chính xác, ID thiết bị, timestamp, lịch sử tìm kiếm và các event được gửi tự động. Phân biệt thao tác tìm điểm gần đây với hoạt động theo dõi hành trình.
+Map location from the device to the backend and both providers. Identify precise location, device ID, timestamps, search history, and automatically emitted events. Distinguish the single action of finding nearby points from continuous journey tracking.
 
-### 10.2. Govern-P: ai quyết định và chịu trách nhiệm?
+### 10.2. Govern-P: Who Decides and Is Accountable?
 
-Xác định owner sản phẩm, Privacy, Security, Legal, Data và vendor owner. Quy định mục đích nào được phép, ai phê duyệt SDK và trường dữ liệu, thời hạn, quyền nhân viên hỗ trợ và điều kiện review lại.
+Identify the product owner, Privacy, Security, Legal, Data, and vendor owners. Define which purposes are permitted, who approves SDKs and data fields, retention periods, support staff permissions, and re-review triggers.
 
-### 10.3. Control-P: giảm và kiểm soát việc xử lý
+### 10.3. Control-P: Minimize and Control Processing
 
-Xem có thể dùng vị trí gần đúng, vị trí một lần hoặc nhập địa chỉ thủ công không. Chỉ gửi event cần thiết, tách mục đích analytics và bản đồ, kiểm tra lựa chọn áp dụng, tắt theo dõi nền nếu không cần, giảm thời hạn lịch sử và có workflow xử lý quyền dữ liệu.
+Evaluate whether approximate location, one-time location, or manual address entry can be used. Send only necessary events, separate analytics and mapping purposes, verify applicable choices, disable background tracking if unneeded, shorten history retention, and maintain a data rights workflow.
 
-### 10.4. Communicate-P: giải thích và lựa chọn
+### 10.4. Communicate-P: Explain and Offer Choices
 
-Thông báo rõ khi nào vị trí được truy cập, cho mục đích nào, có gửi sang bên nào và lựa chọn ra sao. Tránh dùng một mô tả chung “cải thiện trải nghiệm” cho cả định vị chức năng và phân tích hành vi.
+Clearly inform users when location is accessed, for what purpose, to which parties it is sent, and what choices exist. Avoid using a generic description like “improve experience” for both functional positioning and behavioral analytics.
 
-### 10.5. Protect-P: bảo vệ dữ liệu
+### 10.5. Protect-P: Safeguard Data
 
-Dùng TLS, quyền truy cập theo tenant/role, quản lý khóa, giới hạn tìm kiếm theo khách hàng, log không chứa tọa độ bản rõ và kiểm soát export. Kiểm tra các request thực tế từ ứng dụng và SDK.
+Use TLS, tenant/role-based access control, key management, customer-scoped lookup limits, logs free of plaintext coordinates, and export controls. Inspect actual requests from the app and SDKs.
 
-### 10.6. Current Profile và Target Profile rút gọn
+### 10.6. Condensed Current Profile and Target Profile
 
-| Hạng mục | Hiện trạng giả định | Mục tiêu | Bằng chứng nghiệm thu |
+| Item | Assumed Current State | Target State | Acceptance Evidence |
 | --- | --- | --- | --- |
-| Vị trí | Thu chính xác mỗi vài phút | Thu một lần hoặc gần đúng khi người dùng yêu cầu | Test quyền OS, network và trạng thái chạy nền |
-| Analytics | Gửi ID ổn định và URL đầy đủ | Chỉ gửi event/field cần thiết theo mục đích | Canary test ở client, gateway và vendor |
-| Retention | Giữ 12 tháng mặc định | Thời hạn theo nhu cầu đã chứng minh | TTL, deletion job và kiểm tra dữ liệu hết hạn |
-| Hỗ trợ | Nhân viên có thể tra lịch sử rộng | Quyền theo nhiệm vụ, tenant và thời gian cần | Test role, log truy cập và export |
-| Minh bạch | Một thông báo chung | Thông báo theo từng mục đích và lựa chọn phù hợp | UX review và test từ chối/rút lại |
+| Location | Precise collection every few minutes | One-time or approximate when requested by user | OS permission, network, and background state tests |
+| Analytics | Sends persistent IDs and full URLs | Sends only necessary events/fields per purpose | Canary tests at client, gateway, and vendor |
+| Retention | Retained 12 months by default | Retention aligned with proven necessity | TTL, deletion jobs, and expired data checks |
+| Support | Staff can look up broad history | Permissions scoped by task, tenant, and needed timeframe | Role tests, access logs, and export checks |
+| Transparency | Single generic notice | Purpose-specific notices and appropriate choices | UX review and opt-out/withdrawal tests |
 
-**Kết quả mong muốn:** công ty vẫn giúp khách tìm điểm nhận hàng, nhưng giảm dữ liệu vị trí, giới hạn chia sẻ và lưu giữ, đồng thời có bằng chứng các biện pháp hoạt động. Việc triển khai cần tiếp tục đánh giá nghĩa vụ pháp lý và tác động quyền riêng tư theo bối cảnh thực tế.
+**Desired outcome:** the company still helps customers find pickup points, while reducing location data, limiting sharing and retention, and holding evidence that measures operate. Implementation must continue evaluating legal obligations and privacy impacts in the real context.
 
-## 11. Ánh xạ Framework với vòng đời dữ liệu cá nhân
+## 11. Mapping the Framework to the Personal Data Lifecycle
 
-Năm Function có thể cùng tham gia ở nhiều giai đoạn; không nên hiểu mỗi Function chỉ áp dụng một lần.
+The five Functions can participate together across multiple stages; do not assume each Function applies only once.
 
-| Giai đoạn dữ liệu | Identify-P | Govern-P | Control-P | Communicate-P | Protect-P |
+| Data Lifecycle Stage | Identify-P | Govern-P | Control-P | Communicate-P | Protect-P |
 | --- | --- | --- | --- | --- | --- |
-| **Xác định mục đích** | Hiểu bối cảnh và nhóm cá nhân | Phê duyệt mục đích và owner | Giới hạn phạm vi xử lý | Giải thích mục đích dự kiến | Bảo vệ tài liệu và hệ thống phân tích |
-| **Thu thập** | Inventory nguồn và trường | Quy định quyền, trách nhiệm | Minimization, lựa chọn, validation | Thông báo và lựa chọn | Bảo vệ API, form, thiết bị |
-| **Sử dụng/phân tích** | Nhận diện suy luận và rủi ro | Giám sát việc dùng đúng mục đích | Kiểm soát feature, access và reuse | Truyền đạt thay đổi liên quan | Bảo vệ dữ liệu và model |
-| **Chia sẻ** | Mapping bên nhận và dữ liệu | Quản trị hợp đồng/đối tác | Giới hạn event, payload và quyền | Thông tin phù hợp về bên nhận | TLS, key, IAM, logging |
-| **Lưu giữ** | Biết kho và bản sao | Ban hành retention policy | TTL, hạn chế sử dụng và ngoại lệ | Giải thích thời hạn/tiêu chí | Mã hóa, backup, truy cập |
-| **Thực hiện quyền** | Truy xuất dữ liệu liên quan | Quy định owner và xử lý ngoại lệ | Access, sửa, xóa, hạn chế theo luật áp dụng | Hướng dẫn và cập nhật trạng thái | Xác minh, bảo vệ kênh và chứng cứ |
-| **Kết thúc/xóa** | Theo dõi bản dẫn xuất/bên nhận | Giám sát workflow và trách nhiệm | Deletion, suppression, xử lý bản sao | Truyền đạt kết quả phù hợp | Bảo vệ dữ liệu còn phải giữ hợp lệ |
+| **Purpose definition** | Understand context and individual groups | Approve purpose and owner | Limit processing scope | Explain intended purpose | Protect analysis documents and systems |
+| **Collection** | Inventory sources and fields | Define rights, responsibilities | Minimization, choice, validation | Notice and choices | Protect APIs, forms, devices |
+| **Use/analysis** | Identify inferences and risks | Oversee use aligned with purpose | Control features, access, and reuse | Communicate relevant changes | Protect data and models |
+| **Sharing** | Map recipients and data | Govern contracts/partners | Limit events, payloads, and permissions | Appropriate info about recipients | TLS, keys, IAM, logging |
+| **Retention** | Know stores and copies | Issue retention policy | TTL, usage limits, and exceptions | Explain retention/criteria | Encryption, backup, access |
+| **Rights fulfillment** | Retrieve relevant data | Define owners and exception handling | Access, correction, deletion, restriction per applicable law | Guidance and status updates | Verification, protected channels, and evidence |
+| **End of life/deletion** | Track derived data/recipients | Oversee workflows and accountability | Deletion, suppression, handling copies | Communicate results appropriately | Protect data legitimately retained |
 
-Ví dụ cho quyền xóa: Identify-P giúp biết dữ liệu nằm trong DB, log, archive và vendor; Govern-P xác định ai quyết định và xử lý ngoại lệ; Control-P vận hành workflow xóa; Communicate-P hướng dẫn người dùng và cập nhật kết quả; Protect-P bảo vệ danh tính, yêu cầu và bằng chứng trong quá trình xử lý.
+For example, for deletion rights: Identify-P helps locate data in DBs, logs, archives, and vendors; Govern-P defines who decides and handles exceptions; Control-P operates the deletion workflow; Communicate-P guides users and updates outcomes; Protect-P secures identities, requests, and evidence during processing.
 
-## 12. Đo hiệu quả và quản lý khoảng trống
+## 12. Measuring Effectiveness and Managing Gaps
 
-Framework không bắt buộc một bộ KPI chung cho mọi tổ chức. Chỉ số nên đo kết quả thực chất và gắn với rủi ro, ví dụ:
+The Framework does not mandate a single universal KPI set for all organizations. Metrics should measure substantive outcomes tied to risk, for example:
 
-| Chỉ số gợi ý | Điều cần phản ánh | Lưu ý |
+| Suggested Metric | What It Should Reflect | Notes |
 | --- | --- | --- |
-| Tỷ lệ luồng dữ liệu có owner/mục đích được xác định | Mức hiểu biết về hoạt động xử lý | Cần kiểm tra mapping có đúng với runtime không |
-| Tỷ lệ event/API tuân thủ schema allowlist | Hiệu quả minimization | Kiểm tra cả metadata tự sinh bởi SDK/proxy |
-| Tỷ lệ yêu cầu quyền xử lý thành công end-to-end | Khả năng thực thi quyền | Đo cả vendor, backup/ngoại lệ và thời gian hợp lệ |
-| Số phát hiện chia sẻ ngoài mục đích | Mức kiểm soát vendor và egress | Phân loại theo mức tác động và nguyên nhân |
-| Tỷ lệ kiểm soát được test lại sau thay đổi | Độ bền của baseline | Không chỉ đếm số lần chạy pipeline |
-| Tỷ lệ CAPA được xác minh hiệu quả | Chất lượng khắc phục | Chỉ tính đóng khi có evidence |
-| Số thay đổi kích hoạt review privacy đúng lúc | Tích hợp framework vào vòng đời sản phẩm | Kiểm tra review diễn ra trước khi dữ liệu mới được xử lý |
+| Percentage of data flows with identified owner/purpose | Understanding of processing activities | Verify mapping matches runtime behavior |
+| Percentage of events/APIs complying with schema allowlists | Effectiveness of minimization | Check metadata auto-generated by SDKs/proxies too |
+| Percentage of rights requests completed end-to-end | Ability to execute rights | Measure across vendors, backups/exceptions, and valid timeframes |
+| Number of out-of-purpose sharing detections | Effectiveness of vendor and egress controls | Classify by impact level and root cause |
+| Percentage of controls re-tested after changes | Durability of the baseline | Do not just count pipeline runs |
+| Percentage of CAPAs verified effective | Quality of remediation | Count as closed only with evidence |
+| Number of changes triggering timely privacy review | Integration of framework into product lifecycle | Verify review happens before new data is processed |
 
-Không nên dùng “số lượng Subcategory đã đánh dấu hoàn thành” làm thước đo duy nhất. Có thể hoàn thành nhiều checklist nhưng vẫn bỏ sót tác động nghiêm trọng nếu phạm vi, nhóm người hoặc luồng dữ liệu chưa được xác định đúng.
+Do not use “number of Subcategories marked complete” as the sole metric. Many checklists can be completed while still missing serious impacts if scope, affected groups, or data flows were not properly identified.
 
-## 13. Version 1.1 IPD: điểm cần theo dõi khi Framework cập nhật
+## 13. Version 1.1 IPD: What to Watch as the Framework Updates
 
-NIST công bố dự án Version 1.1 nhằm cập nhật Privacy Framework để **căn chỉnh với Cybersecurity Framework 2.0**, đáp ứng nhu cầu quản trị rủi ro hiện tại và tăng khả năng sử dụng. Bản Initial Public Draft năm 2025 có tài liệu mapping từ Core 1.0 sang Core 1.1 IPD để người dùng theo dõi thay đổi Category/Subcategory.
+NIST announced the Version 1.1 project to update the Privacy Framework to **align with Cybersecurity Framework 2.0**, address current risk management needs, and improve usability. The 2025 Initial Public Draft includes a mapping document from Core 1.0 to Core 1.1 IPD so users can track Category/Subcategory changes.
 
-Vì bản 1.1 IPD là dự thảo, không nên thay thế nguyên trạng Core 1.0 trong một báo cáo chính thức mà không ghi rõ phiên bản. Nếu tổ chức thử áp dụng nội dung dự thảo, hãy:
+Because 1.1 IPD is a draft, do not replace Core 1.0 as-is in an official report without explicitly stating the version. If an organization pilots draft content:
 
-1. Ghi rõ **1.1 IPD**, ngày/tài liệu tham chiếu và trạng thái dự thảo.
-2. Không gọi nội dung IPD là yêu cầu cuối cùng hoặc nghĩa vụ pháp lý.
-3. Duy trì mapping giữa Profile hiện tại và các Category/Subcategory trong 1.0 để không mất khả năng truy vết.
-4. Xác định phần thử nghiệm, giả định và quyết định nội bộ dựa trên draft.
-5. Kiểm tra trang NIST trước khi cập nhật tài liệu, hợp đồng, audit criteria hoặc roadmap chính thức.
+1. Clearly state **1.1 IPD**, reference date/document, and draft status.
+2. Do not refer to IPD content as final requirements or legal obligations.
+3. Maintain mappings between existing Profiles and 1.0 Categories/Subcategories so traceability is not lost.
+4. Identify experimental parts, assumptions, and internal decisions based on the draft.
+5. Check the NIST website before updating official documentation, contracts, audit criteria, or roadmaps.
 
-Đường dẫn tham khảo:
+Reference links:
 
-- Trang dự án Version 1.1: https://www.nist.gov/privacy-framework/new-projects/privacy-framework-version-11
+- Version 1.1 Project Page: https://www.nist.gov/privacy-framework/new-projects/privacy-framework-version-11
 - NIST CSWP 40 — Privacy Framework 1.1 Initial Public Draft: https://csrc.nist.gov/pubs/cswp/40/nist-privacy-framework-11/ipd
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-| Nhận định sai | Vì sao chưa đúng | Cách hiểu phù hợp |
+| Misconception | Why It Is Incorrect | Proper Understanding |
 | --- | --- | --- |
-| “NIST Privacy Framework là luật” | Framework là công cụ tự nguyện và không có hiệu lực pháp luật riêng | Dùng để quản lý rủi ro; xác định nghĩa vụ theo luật áp dụng |
-| “Có NIST PF là được chứng nhận” | Framework không phải chương trình chứng nhận thống nhất | Báo cáo mức áp dụng phải nêu phạm vi, tiêu chí và bằng chứng |
-| “Privacy chỉ là bảo mật dữ liệu” | Tác động có thể đến từ thu thập, suy luận, profiling hoặc sử dụng sai mục đích | Xem cả hoạt động xử lý và hậu quả với cá nhân |
-| “Protect-P là Function quan trọng nhất” | Bảo vệ kỹ thuật không thay cho nhận diện, governance, control và communication | Cân bằng năm Function theo rủi ro |
-| “Current Profile hoàn thành nghĩa là đã đạt Target Profile” | Hai Profile mô tả trạng thái khác nhau | So khoảng trống, xác định hành động và kiểm chứng |
-| “Tier 4 luôn tốt hơn và bắt buộc” | Tier phản ánh cách quản lý, không phải chứng chỉ hay đích chung | Chọn mức phù hợp với bối cảnh và hậu quả |
-| “Có policy là đủ để chứng minh Subcategory” | Policy không chứng minh hiệu lực vận hành | Dùng cấu hình, giao dịch mẫu, log, test và evidence |
-| “Mọi Subcategory đều áp dụng cho mọi sản phẩm” | Mức liên quan phụ thuộc bối cảnh và phạm vi | Ghi lý do áp dụng/không áp dụng và rủi ro còn lại |
-| “1.1 IPD đã là bản cuối” | IPD là dự thảo; trang NIST ghi bản cuối đang chờ | Ghi đúng trạng thái và kiểm tra nguồn chính thức |
-| “Framework thay thế DPIA/PIA” | Framework hỗ trợ quản trị; DPIA/PIA đánh giá hoạt động cụ thể theo bối cảnh/nghĩa vụ | Kết hợp công cụ đúng mục đích |
+| “NIST Privacy Framework is law” | The Framework is a voluntary tool without independent legal force | Use it to manage risk; determine obligations under applicable laws |
+| “Using NIST PF means being certified” | The Framework is not a standardized certification program | Adoption reports must state scope, criteria, and evidence |
+| “Privacy is only data security” | Impacts can arise from collection, inference, profiling, or purpose misuse | Consider both processing activities and consequences to individuals |
+| “Protect-P is the most important Function” | Technical protection does not replace identification, governance, control, and communication | Balance all five Functions based on risk |
+| “Completing Current Profile means Target Profile is achieved” | The two Profiles describe different states | Compare gaps, define actions, and verify |
+| “Tier 4 is always better and mandatory” | Tiers reflect management practices, not a certificate or universal goal | Choose a level suited to context and consequences |
+| “Having a policy is enough to prove a Subcategory” | Policy does not prove operating effectiveness | Use configurations, sample transactions, logs, tests, and evidence |
+| “Every Subcategory applies to every product” | Relevance depends on context and scope | Document applicability/non-applicability rationale and residual risk |
+| “1.1 IPD is already final” | IPD is a draft; the NIST site notes the final version is pending | State status accurately and check official sources |
+| “The Framework replaces DPIA/PIA” | The Framework supports governance; DPIA/PIA evaluates specific activities per context/obligations | Combine tools for their intended purposes |
 
-## 15. Checklist bắt đầu áp dụng NIST Privacy Framework
+## 15. Checklist for Starting NIST Privacy Framework Adoption
 
-### Xác định phạm vi và quản trị
+### Defining Scope and Governance
 
-- [ ] Xác định tổ chức/sản phẩm/hoạt động xử lý nằm trong phạm vi.
-- [ ] Ghi rõ phiên bản framework và nguồn tài liệu chính thức được sử dụng.
-- [ ] Có sponsor, owner, nhóm liên chức năng và cơ chế ra quyết định.
-- [ ] Xác định luật, hợp đồng, chính sách và các tiêu chí bổ sung cần áp dụng.
+- [ ] Identify organizations/products/processing activities in scope.
+- [ ] Document the framework version and official source documents used.
+- [ ] Establish sponsor, owners, cross-functional teams, and decision-making mechanisms.
+- [ ] Identify applicable laws, contracts, policies, and additional criteria.
 
-### Hiểu dữ liệu và rủi ro
+### Understanding Data and Risk
 
-- [ ] Có inventory và data flow mapping cho nguồn, mục đích, người nhận, nơi lưu và bản sao.
-- [ ] Xác định nhóm cá nhân, nhu cầu, kỳ vọng và nhóm dễ chịu tác động.
-- [ ] Đánh giá hậu quả của hoạt động xử lý, không chỉ nguy cơ mất an ninh.
-- [ ] Xem xét bên thứ ba, SDK, AI/analytics, log, backup, retention và quyền dữ liệu.
+- [ ] Maintain inventory and data flow mapping for sources, purposes, recipients, storage locations, and copies.
+- [ ] Identify individual groups, needs, expectations, and vulnerable groups.
+- [ ] Assess consequences of processing activities, not just security breach threats.
+- [ ] Review third parties, SDKs, AI/analytics, logs, backups, retention, and data rights.
 
-### Profile và triển khai
+### Profiles and Implementation
 
-- [ ] Tạo Current Profile dựa trên bằng chứng.
-- [ ] Xây Target Profile có ưu tiên và căn cứ rõ.
-- [ ] So khoảng trống và lập roadmap gồm owner, hạn, nguồn lực và test.
-- [ ] Chọn Tiers phù hợp với bối cảnh; không dùng Tier như nhãn chứng nhận.
-- [ ] Đưa các kết quả cần đạt vào thiết kế, hợp đồng, quy trình, cấu hình và kiểm thử.
+- [ ] Create an evidence-based Current Profile.
+- [ ] Build a prioritized Target Profile with clear rationale.
+- [ ] Compare gaps and create a roadmap with owners, deadlines, resources, and tests.
+- [ ] Select Tiers suited to context; do not use Tiers as certification labels.
+- [ ] Embed desired outcomes into designs, contracts, processes, configurations, and testing.
 
-### Theo dõi và cải tiến
+### Monitoring and Improvement
 
-- [ ] Đo hiệu quả bằng chỉ số phản ánh kết quả với cá nhân.
-- [ ] Re-assess khi thay đổi mục đích, dữ liệu, SDK/vendor, region, mô hình hoặc quy định.
-- [ ] Kiểm chứng control ở runtime và các bên nhận, không chỉ đọc policy.
-- [ ] Theo dõi CAPA và cập nhật Profile sau khi biện pháp có bằng chứng hoạt động.
-- [ ] Ghi rõ rủi ro còn lại, giới hạn và quyết định có thẩm quyền.
+- [ ] Measure effectiveness using metrics that reflect outcomes for individuals.
+- [ ] Re-assess when purposes, data, SDKs/vendors, regions, models, or regulations change.
+- [ ] Verify controls at runtime and at recipients, not just by reading policies.
+- [ ] Track CAPAs and update Profiles after measures have operational evidence.
+- [ ] Clearly record residual risks, limitations, and authorized decisions.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**NIST Privacy Framework là công cụ quản lý rủi ro quyền riêng tư theo cách tiếp cận cấp tổ chức.** Version 1.0 tổ chức nội dung thành năm Function: Identify-P, Govern-P, Control-P, Communicate-P và Protect-P; Core cung cấp Categories/Subcategories, Profiles thể hiện hiện trạng và mục tiêu, còn Implementation Tiers mô tả cách tổ chức quản lý rủi ro.
+**The NIST Privacy Framework is a privacy risk management tool following an enterprise-level approach.** Version 1.0 organizes content into five Functions: Identify-P, Govern-P, Control-P, Communicate-P, and Protect-P; the Core provides Categories/Subcategories, Profiles represent current and target states, and Implementation Tiers describe how an organization manages risk.
 
-Áp dụng hiệu quả đòi hỏi đi từ **hoạt động xử lý và tác động đến cá nhân**, thiết lập trách nhiệm, giới hạn dữ liệu, truyền đạt minh bạch, bảo vệ hệ thống và kiểm chứng bằng bằng chứng. Framework hỗ trợ Privacy by Design và quản trị rủi ro trong toàn bộ vòng đời dữ liệu; nó không thay thế pháp luật, DPIA/PIA hay trách nhiệm của tổ chức đối với người có dữ liệu đang được xử lý.
+Effective adoption requires starting from **processing activities and impacts on individuals**, establishing accountability, minimizing data, communicating transparently, protecting systems, and verifying with evidence. The Framework supports Privacy by Design and risk governance across the entire data lifecycle; it does not replace laws, DPIAs/PIAs, or an organization's responsibilities toward individuals whose data is processed.

@@ -1,12 +1,12 @@
-# Key naming policy: Quy ước đặt tên khóa mật mã có thể quản trị và kiểm toán
+# Key naming policy: Governable and auditable naming conventions for cryptographic keys
 
-> **Chương:** Key policy  
-> **Bài học:** Key naming policy  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu và quản lý vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy; kết nối AES/HMAC, mật mã bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và audit.
+> **Chapter:** Key policy  
+> **Lesson:** Key naming policy  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understanding and managing the cryptographic key lifecycle from generation, provisioning, storage, usage, rotation, and revocation through destruction; connecting AES/HMAC, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing.
 
-## 1. Bài toán: Tên khóa không chỉ để dễ đọc
+## 1. Problem statement: Key names are not just for readability
 
-Giả sử một nền tảng có 40 microservice, ba môi trường `dev`, `stg`, `prod`, nhiều tenant, một KMS và một HSM. Danh sách tài nguyên chứa những tên:
+Suppose a platform has 40 microservices, three environments (`dev`, `stg`, `prod`), multiple tenants, one KMS, and one HSM. Its resource list contains names like:
 
 ```text
 key1
@@ -18,92 +18,92 @@ customer-john@example.com
 backup-key-active
 ```
 
-Khi cần xoay vòng khóa của `Payment Service`, đội vận hành khó biết:
+When `Payment Service` needs to rotate a key, the operations team struggles to know:
 
-- Khóa nào thuộc production và khóa nào là thử nghiệm?
-- Khóa nào phục vụ **mã hóa dữ liệu**, khóa nào phục vụ **HMAC** hoặc **chữ ký số**?
-- Tên `payments-new2` là **khóa mới**, **alias**, hay chỉ là nhãn tùy ý?
-- Khi `prod-key` được trỏ sang khóa khác, ciphertext cũ dùng phiên bản nào?
-- Ai có quyền `Sign`, `Decrypt`, `GenerateMac`, rotate hoặc disable?
-- Các tên có tiết lộ email khách hàng, dữ liệu nhạy cảm hoặc cấu trúc nội bộ không?
+- Which keys belong to production and which are experimental?
+- Which keys are for **data encryption**, which for **HMAC**, and which for **digital signatures**?
+- Is `payments-new2` a **new key**, an **alias**, or just an arbitrary label?
+- When `prod-key` is repointed to another key, which version did older ciphertexts use?
+- Who has permission to `Sign`, `Decrypt`, `GenerateMac`, rotate, or disable?
+- Do these names leak customer emails, sensitive data, or internal structure?
 
-**Key naming policy** là tập quy tắc đặt, chuẩn hóa, đăng ký, sử dụng và duy trì **định danh có ý nghĩa quản trị** cho khóa mật mã. Mục tiêu không chỉ để “tên đẹp” mà còn để:
+**Key naming policy** is a set of rules for naming, standardizing, registering, using, and maintaining **governance-meaningful identifiers** for cryptographic keys. The goal is not merely "pretty names," but also to:
 
-1. Xác định **môi trường, ranh giới sử dụng, chủ sở hữu và mục đích**.
-2. Tránh nhầm lẫn giữa các khóa hoặc các phiên bản khóa.
-3. Hỗ trợ **key inventory**, rotation, incident response, audit và IaC.
-4. Giảm nguy cơ dùng nhầm khóa của tenant, hệ thống hoặc nghiệp vụ khác.
-5. Giữ tính truy vết khi alias thay đổi hoặc khóa bị vô hiệu hóa.
-6. Tránh rò rỉ thông tin nhạy cảm qua tên, log, URL và metadata.
+1. Identify **environment, usage boundary, owner, and purpose**.
+2. Prevent confusion between keys or key versions.
+3. Support **key inventory**, rotation, incident response, auditing, and IaC.
+4. Reduce the risk of accidentally using a key belonging to another tenant, system, or business domain.
+5. Maintain traceability when aliases change or keys are disabled.
+6. Avoid leaking sensitive information through names, logs, URLs, and metadata.
 
-> **Nguyên tắc quan trọng:** Tên khóa hỗ trợ điều hướng và quản trị; **không tự tạo ra cơ chế xác thực, phân quyền hoặc bảo đảm mật mã**. Một alias đúng cú pháp không chứng minh bên gọi được quyền dùng khóa ấy.
+> **Key principle:** Key names aid navigation and governance; **they do not inherently create authentication, authorization, or cryptographic guarantees**. A syntactically valid alias does not prove the caller is authorized to use that key.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **logical name**, **alias**, **immutable key ID**, **key version**, **key handle**, **JWK `kid`**, **fingerprint** và **resource reference**.
-- Thiết kế grammar đặt tên có **scope, environment, owner và purpose** rõ ràng.
-- Phân biệt tên ổn định với metadata có thể thay đổi và phiên bản khóa.
-- Viết Java 17 để kiểm tra tên, phân tích cú pháp và phát hiện trùng.
-- Thiết kế registry và luồng provisioning/rotation có tính nguyên tử.
-- Tránh rủi ro **cross-tenant confusion**, alias hijacking, name reuse, wildcard IAM và rò rỉ thông tin.
-- Gắn naming policy với vòng đời DEK/KEK, chữ ký số, HMAC, KMS/HSM và kiểm toán.
+- Distinguish **logical name**, **alias**, **immutable key ID**, **key version**, **key handle**, **JWK `kid`**, **fingerprint**, and **resource reference**.
+- Design a naming grammar with clear **scope, environment, owner, and purpose**.
+- Separate stable names from mutable metadata and key versions.
+- Write Java 17 code to validate names, parse syntax, and detect duplicates.
+- Design a registry and atomic provisioning/rotation flows.
+- Avoid risks of **cross-tenant confusion**, alias hijacking, name reuse, wildcard IAM, and information disclosure.
+- Connect naming policy to DEK/KEK lifecycles, digital signatures, HMAC, KMS/HSM, and auditing.
 
 ---
 
-## 2. Trước hết phải phân biệt sáu loại định danh
+## 2. First, distinguish six types of identifiers
 
-Trong thực tế, từ “tên khóa” có thể chỉ nhiều thứ khác nhau.
+In practice, the term "key name" can refer to very different concepts.
 
-| Khái niệm | Ý nghĩa | Có thể thay đổi? | Có phải raw key? |
+| Concept | Meaning | Mutable? | Is it a raw key? |
 |---|---|---|---|
-| **Logical name** | Tên do tổ chức đặt để diễn đạt mục đích và phạm vi, ví dụ `k1/prod/shared/orders/enc/records`. | Thường giữ ổn định theo một ý định sử dụng; thay khi semantics thay. | Không. |
-| **Alias** | Tham chiếu gián tiếp đến một khóa hoặc key version, ví dụ alias phục vụ ký mới. | **Có thể đổi đích** nếu nền tảng và policy cho phép. | Không. |
-| **Immutable key ID** | ID cố định chỉ một khóa/vật liệu hoặc key object nhất định. | Không nên tái sử dụng cho key khác. | Không. |
-| **Key version ID** | ID của một phiên bản vật liệu trong key hierarchy. | Không nên thay đổi ý nghĩa; lịch sử phải giữ được. | Không. |
-| **Key handle / resource URI** | Tham chiếu do HSM/KMS/provider cấp cho một object. | Quy tắc phụ thuộc provider; thường là reference, không phải secret. | Không. |
-| **Fingerprint / public key thumbprint** | Giá trị dẫn xuất từ dữ liệu khóa công khai để nhận dạng/đối chiếu. | Phụ thuộc đúng public key và cách canonicalize. | Không phải bằng chứng danh tính tự thân. |
+| **Logical name** | Organization-defined name expressing purpose and scope, e.g., `k1/prod/shared/orders/enc/records`. | Usually kept stable for a usage intent; changes if semantics change. | No. |
+| **Alias** | Indirect reference to a key or key version, e.g., an alias for new signing operations. | **Target can change** if platform and policy permit. | No. |
+| **Immutable key ID** | Fixed ID identifying a specific key/material or key object. | Should not be reused for another key. | No. |
+| **Key version ID** | ID of a material version within a key hierarchy. | Meaning should not change; history must be preserved. | No. |
+| **Key handle / resource URI** | Reference issued by an HSM/KMS/provider for an object. | Rules depend on provider; usually a reference, not a secret. | No. |
+| **Fingerprint / public key thumbprint** | Value derived from public key data for identification/comparison. | Depends on exact public key and canonicalization method. | Not proof of identity by itself. |
 
-**Không dùng các khái niệm này thay thế cho nhau.**
+**Do not use these concepts interchangeably.**
 
-Ví dụ:
+For example:
 
 ```text
 logicalName : k1/prod/shared/orders/enc/order-records
 alias       : alias/orders-data-active
-keyId       : kms-key-7b3f...       (minh họa)
+keyId       : kms-key-7b3f...       (illustrative)
 keyVersion  : version-004
 algorithm   : AES-256
 purpose     : WRAP_DATA_KEYS
 ```
 
-Ở đây logical name biểu đạt mục đích sử dụng. Alias có thể được đổi sang phiên bản khóa mới. Nhưng **ciphertext cũ phải vẫn truy vết được immutable key ID/version đã thực sự bảo vệ DEK**, không chỉ alias hiện tại.
+Here, the logical name expresses intended usage. The alias can be repointed to a new key version. However, **old ciphertexts must still trace back to the immutable key ID/version that actually protected the DEK**, not merely the current alias.
 
-### 2.1. Logical name không nhất thiết là tên vật lý của KMS
+### 2.1. A logical name is not necessarily a KMS physical name
 
-Một nền tảng KMS có thể có giới hạn ký tự, độ dài, cấu trúc tài nguyên và khả năng đổi tên khác nhau. Vì vậy tổ chức nên phân biệt:
+Different KMS platforms impose different character limits, lengths, resource structures, and renaming capabilities. Organizations should therefore distinguish:
 
 ```text
-Tên chuẩn cấp tổ chức:    k1/prod/shared/orders/wrap/order-deks
-Provider-specific alias: alias/prod/orders/order-deks
-Provider key resource:   URI/ID bất biến do nhà cung cấp cấp
+Organization canonical name: k1/prod/shared/orders/wrap/order-deks
+Provider-specific alias:     alias/prod/orders/order-deks
+Provider key resource:       Immutable URI/ID issued by provider
 ```
 
-Tên chuẩn là một **biểu diễn logic nội bộ**. Đừng giả định có thể gửi nguyên chuỗi chứa dấu `/` cho mọi HSM/KMS. Cần adapter/registry ánh xạ tên chuẩn đến locator thực tế được hỗ trợ.
+The canonical name is an **internal logical representation**. Never assume a string containing `/` can be sent verbatim to every HSM/KMS. Use an adapter/registry to map the canonical name to a supported physical locator.
 
-### 2.2. Alias động và ID bất biến
+### 2.2. Dynamic aliases and immutable IDs
 
-Giả sử:
+Suppose:
 
 ```text
 T0: alias/orders-data -> immutableKeyId=key-v3
 T1: alias/orders-data -> immutableKeyId=key-v4
 ```
 
-Nếu record dữ liệu lịch sử chỉ lưu `alias/orders-data`, sau T1 hệ thống có thể cố mở ciphertext bằng `key-v4` mặc dù dữ liệu được bọc dưới `key-v3`.
+If historical data records only store `alias/orders-data`, after T1 the system might attempt to open ciphertext with `key-v4` even though it was wrapped under `key-v3`.
 
-Thiết kế tốt hơn:
+Better design:
 
 ```text
 ciphertext record:
@@ -114,11 +114,11 @@ ciphertext record:
   wrapMetadata   = ...
 ```
 
-Alias có thể dùng để **chọn khóa cho thao tác tạo mới**. Các bản dữ liệu đã ký/mã hóa nên lưu **tham chiếu thực tế bất biến** cần để kiểm tra hoặc giải mã theo định dạng và cơ chế của hệ thống.
+An alias can select **the key for new creation operations**. Signed/encrypted records should store the **actual immutable reference** needed to verify or decrypt according to the system's format and mechanism.
 
-### 2.3. JWK `kid` chỉ là bộ chọn khóa
+### 2.3. JWK `kid` is only a key selector
 
-Một header JWT/JWS có thể chứa:
+A JWT/JWS header may contain:
 
 ```json
 {
@@ -127,82 +127,82 @@ Một header JWT/JWS có thể chứa:
 }
 ```
 
-`kid` có thể giúp tìm public key để xác minh, nhưng giá trị này **do bên gửi cung cấp trong thông điệp cần kiểm tra**. Nó **không tự chứng minh** khóa ấy thuộc issuer hoặc thuộc một tenant hợp lệ.
+`kid` helps locate the public key for verification, yet this value is **supplied by the sender inside the untrusted message being verified**. It **does not prove** the key belongs to the issuer or a valid tenant.
 
-Verifier phải cố định hoặc kiểm soát **issuer, audience, thuật toán được phép, trusted key set**, rồi chỉ dùng `kid` để chọn trong tập khóa đã tin cậy. Không biến `kid` thành đường dẫn file, URL fetch tùy ý hoặc tên KMS cho phép client tự chọn mọi khóa.
+The verifier must pin or constrain **issuer, audience, permitted algorithms, and trusted key set**, and only then use `kid` to select within that trusted set. Never turn `kid` into a file path, an arbitrary fetch URL, or a KMS name that lets a client pick any key.
 
 ---
 
-## 3. Mục tiêu của một naming policy tốt
+## 3. Goals of a good naming policy
 
-### 3.1. Dễ nhận diện nhưng không tiết lộ bí mật
+### 3.1. Identifiable without leaking secrets
 
-Một tên có thể cần thể hiện:
+A name may need to express:
 
-- Môi trường (`dev`, `stg`, `prod`).
-- Ranh giới (`shared`, `tenant`).
-- Chủ thể quản lý logic (`orders`, `identity`, `billing`).
-- Mục đích (`enc`, `wrap`, `mac`, `sign`, `agree`).
-- Đối tượng hoặc miền dữ liệu (`records`, `webhooks`, `invoices`).
+- Environment (`dev`, `stg`, `prod`).
+- Boundary (`shared`, `tenant`).
+- Logical owner/domain (`orders`, `identity`, `billing`).
+- Purpose (`enc`, `wrap`, `mac`, `sign`, `agree`).
+- Target object or data domain (`records`, `webhooks`, `invoices`).
 
-Nhưng tên **không được chứa**:
+However, a name **must not contain**:
 
-- Password, passphrase, HMAC secret, raw DEK/KEK.
-- Private key, seed, recovery code.
-- Email, số điện thoại, mã căn cước, số tài khoản của khách hàng.
-- Token đăng nhập hoặc mã khôi phục.
-- Dữ liệu sức khỏe/tài chính/chi tiết bí mật khác không cần thiết.
-- Thông tin phân loại nhạy cảm làm lộ mục tiêu tấn công khi không có yêu cầu.
+- Passwords, passphrases, HMAC secrets, raw DEKs/KEKs.
+- Private keys, seeds, recovery codes.
+- Customer emails, phone numbers, national IDs, account numbers.
+- Login tokens or recovery codes.
+- Health/financial data or other unnecessary confidential details.
+- Sensitive classification labels that unnecessarily expose high-value attack targets.
 
-**Dễ đọc** không đồng nghĩa **nhét mọi metadata vào tên**.
+**Readability** does not mean **stuffing all metadata into the name**.
 
-### 3.2. Dễ phân tách trust boundary
+### 3.2. Easy trust boundary separation
 
-Các môi trường production và development không nên vô tình dùng chung khóa. Khi một tên bao gồm `prod` hoặc `dev`, đó là tín hiệu quản trị hữu ích; chính **IAM, account/project/partition và key policy** mới là lớp thực thi việc tách biệt.
+Production and development environments should never accidentally share keys. Including `prod` or `dev` in a name is a helpful governance signal; **IAM, account/project/partition isolation, and key policies** are the layers that actually enforce separation.
 
-Không chỉ dùng logic:
+Never rely solely on logic like:
 
 ```java
 if (keyName.contains("prod")) {
-    // cho phép dùng key production
+    // allow using production key
 }
 ```
 
-Một tên có thể do attacker cung cấp hoặc bị nhầm lẫn. **Danh tính được xác thực và resource policy** phải quyết định quyền.
+A name can be attacker-supplied or confused. **Authenticated identity and resource policy** must determine access.
 
-### 3.3. Ổn định qua rotation
+### 3.3. Stable across rotation
 
-Tên logic nên ổn định cho **vai trò**. Ví dụ:
+Logical names should be stable for a **role**. For example:
 
 ```text
 k1/prod/shared/orders/wrap/order-deks
 ```
 
-vẫn diễn đạt “khóa bọc DEK của dịch vụ đơn hàng” khi chuyển từ version `v3` sang `v4`.
+still expresses "key wrapping order service DEKs" when transitioning from version `v3` to `v4`.
 
-Không đặt tên ổn định là:
+Do not set a stable name to:
 
 ```text
 orders-aes256-key-v3-current-final
 ```
 
-rồi sửa theo mỗi vòng rotation. Điều này làm cấu hình trở nên phụ thuộc vào phiên bản và dễ gây downtime, đồng thời chuỗi `current` và `v3` sớm mâu thuẫn.
+and edit it on every rotation cycle. That couples configuration to versions, risks downtime, and quickly turns strings like `current` and `v3` contradictory.
 
-### 3.4. Truy vết được lịch sử
+### 3.4. Historically traceable
 
-Một key inventory cần trả lời:
+A key inventory must answer:
 
-- Tên logic nào đang active?
-- Alias trỏ tới key ID/version nào?
-- Bản mã, chữ ký hoặc thông điệp nào đang phụ thuộc bản cũ?
-- Lần đổi alias gần nhất do ai phê duyệt?
-- Tại thời điểm một sự cố, alias đang chỉ đến khóa nào?
+- Which logical names are currently active?
+- Which key ID/version does an alias point to?
+- Which ciphertexts, signatures, or messages depend on older versions?
+- Who approved the most recent alias switch?
+- At the time of an incident, which key was the alias pointing to?
 
-Tên phải gắn với **registry có lịch sử**, không phải là chuỗi được tính lại từ cấu hình hiện tại rồi áp cho mọi dữ liệu cũ.
+Names must link to a **history-aware registry**, not be recomputed from current config and retroactively applied to old data.
 
-### 3.5. Có grammar, validation và ownership rõ ràng
+### 3.5. Clear grammar, validation, and ownership
 
-Không nên để mỗi team tự nghĩ ra 10 cấu trúc khác nhau:
+Do not let every team invent 10 different structures:
 
 ```text
 prod-order-key
@@ -212,30 +212,30 @@ customer-key-2026-final
 prd_k_orders
 ```
 
-Cần có một **chuẩn cú pháp/version** và quy tắc đăng ký tên rõ ràng. Chính sách này phải áp dụng tại lúc tạo tài nguyên (provisioning), không chỉ tại lúc xuất báo cáo audit.
+Enforce a **standard syntax/version** and clear name registration rules. Apply this policy at resource provisioning time, not only when exporting audit reports.
 
 ---
 
-## 4. Đề xuất grammar tên logic
+## 4. Proposed logical name grammar
 
-Ta chọn một quy ước **mang tính minh họa** cho tổ chức:
+Consider an **illustrative** convention for an organization:
 
 ```text
 k1/<environment>/<scope>/<owner>/<purpose>/<resource>
 ```
 
-Giải thích:
+Explanation:
 
-| Phần | Ý nghĩa | Ví dụ |
+| Segment | Meaning | Example |
 |---|---|---|
-| `k1` | Phiên bản **naming schema**, không phải key material version. | `k1` |
-| `environment` | Môi trường triển khai/trust boundary. | `dev`, `stg`, `prod` |
-| `scope` | Loại phạm vi áp dụng. | `shared`, `tenant` |
-| `owner` | Workload/domain hoặc opaque tenant identifier theo scope. | `orders`, `identity`, `tnt-8f3a` |
-| `purpose` | Loại hành động mật mã được cho phép theo chính sách. | `enc`, `wrap`, `mac`, `sign`, `agree` |
-| `resource` | Phân biệt nhóm đối tượng/luồng dữ liệu theo mục đích. | `records`, `webhooks`, `invoices` |
+| `k1` | **Naming schema** version, not key material version. | `k1` |
+| `environment` | Deployment environment/trust boundary. | `dev`, `stg`, `prod` |
+| `scope` | Applicability scope type. | `shared`, `tenant` |
+| `owner` | Workload/domain or opaque tenant identifier per scope. | `orders`, `identity`, `tnt-8f3a` |
+| `purpose` | Cryptographic operation class allowed by policy. | `enc`, `wrap`, `mac`, `sign`, `agree` |
+| `resource` | Distinguishes object groups/data streams per purpose. | `records`, `webhooks`, `invoices` |
 
-Ví dụ:
+Examples:
 
 ```text
 k1/prod/shared/orders/enc/order-records
@@ -247,31 +247,31 @@ k1/stg/shared/orders/enc/order-records
 k1/prod/tenant/tnt-8f3a/enc/documents
 ```
 
-**Đây là tên logic, không phải cú pháp có hiệu lực trong mọi API KMS.** Provider-specific mapping sẽ quyết định alias/handle thực tế.
+**These are logical names, not valid syntax across every KMS API.** Provider-specific mappings determine actual aliases/handles.
 
-### 4.1. Quy tắc ký tự
+### 4.1. Character rules
 
-Để giảm nhầm lẫn giữa runtime, shell, YAML, URL, SQL, IAM và registry, ví dụ quy định:
+To minimize ambiguity across runtimes, shells, YAML, URLs, SQL, IAM, and registries, an example rule set specifies:
 
-- Chỉ dùng chữ thường ASCII `a-z`, chữ số `0-9`, dấu gạch ngang `-`.
-- Các segment cách nhau bởi dấu `/` ở cấp schema logic.
-- Segment không rỗng, bắt đầu bằng chữ hoặc số.
-- Không có khoảng trắng, dấu gạch dưới, dấu chấm, `..`, ký tự điều khiển.
-- Không Unicode để tránh chuỗi nhìn giống nhau (*homoglyph*) hoặc normalization không nhất quán.
-- Cố định độ dài tối đa mỗi segment và toàn bộ tên theo hệ thống; trong ví dụ các segment linh hoạt dài không quá 32 ký tự.
-- Phân biệt chữ hoa/chữ thường bằng **kiểm tra canonical form**, không âm thầm chuyển tên tùy ý thành chữ thường.
+- Only lowercase ASCII `a-z`, digits `0-9`, and hyphens `-`.
+- Segments separated by `/` at the logical schema level.
+- Non-empty segments starting with a letter or digit.
+- No whitespace, underscores, dots, `..`, or control characters.
+- No Unicode, avoiding look-alike (*homoglyph*) strings or inconsistent normalization.
+- Fixed maximum lengths per segment and full name; in this example, flexible segments are at most 32 characters.
+- Enforce casing via **canonical form checks**, rather than silently lowercasing arbitrary input.
 
-Một biểu thức gần đúng cho các segment tự do:
+An approximate regex for free-form segments:
 
 ```regex
 [a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?
 ```
 
-Regex chỉ kiểm tra **cú pháp**. Nó không xác nhận tên thuộc tenant đúng, mục đích đúng hoặc có chứa thông tin nhạy cảm không. Cần validation nghiệp vụ và registry.
+Regex only validates **syntax**. It cannot verify whether a name belongs to the right tenant, has the right purpose, or contains sensitive information. Business validation and a registry are required.
 
-### 4.2. `k1` là phiên bản quy ước, không phải `keyVersion`
+### 4.2. `k1` is the convention version, not `keyVersion`
 
-Giả sử:
+Suppose:
 
 ```text
 logicalName = k1/prod/shared/orders/wrap/order-deks
@@ -280,74 +280,74 @@ keyId = immutable-kms-id-27...
 materialVersion = 5
 ```
 
-Ở đây:
+Here:
 
-- `k1` mô tả **quy cách đặt tên**.
-- `materialVersion=5` mô tả **vật liệu khóa thực tế**.
-- `keyId` mô tả **đối tượng khóa cụ thể** do hệ quản lý khóa cấp.
-- `alias` có thể ánh xạ logicalName tới một key/version active.
+- `k1` describes the **naming specification**.
+- `materialVersion=5` describes the **actual key material**.
+- `keyId` describes the **specific key object** issued by the key management system.
+- `alias` can map logicalName to an active key/version.
 
-Khi policy grammar nâng lên `k2`, không có nghĩa mọi DEK cần xoay vòng ngay. Việc migrate tên và migrate vật liệu khóa là **hai việc khác nhau**, dù có thể phối hợp.
+Upgrading the policy grammar to `k2` does not mean every DEK must rotate immediately. Name migration and key material migration are **two separate activities**, even when coordinated.
 
-### 4.3. Có đưa tên thuật toán hoặc key length vào logical name không?
+### 4.3. Should algorithm name or key length appear in the logical name?
 
-**Không nhất thiết, và với alias ổn định thường nên tránh.**
+**Not necessarily, and for stable aliases it should generally be avoided.**
 
-Ví dụ:
+For example:
 
 ```text
 k1/prod/shared/orders/enc/order-records
 ```
 
-cho biết mục đích nhưng không cứng hóa `AES-256` trong tên. `algorithm`, `keyLengthBits`, `mode`, `parameterSet` nên nằm trong **metadata được kiểm chứng**.
+indicates purpose without hard-coding `AES-256` into the name. `algorithm`, `keyLengthBits`, `mode`, and `parameterSet` belong in **verifiable metadata**.
 
-Lý do:
+Reasons:
 
-1. Có thể migrate từ một cơ chế/parameter set sang cơ chế khác theo policy.
-2. Một alias có thể trỏ sang key material mới với size phù hợp hơn.
-3. Thuật toán và mode là thông tin có tính kỹ thuật cần lấy từ nguồn tin cậy.
-4. Chuỗi tên `aes256` có thể bị nhập nhằng khi khóa thực tế được thay đổi.
+1. You can migrate from one mechanism/parameter set to another under policy.
+2. An alias can point to new key material with a more appropriate size.
+3. Algorithm and mode are technical details that should come from a trusted source.
+4. A string like `aes256` becomes misleading when the underlying key changes.
 
-Nếu một **trust boundary hoặc protocol** bắt buộc tên phân biệt hai lớp thuật toán chạy song song, có thể thêm segment/label được quản trị rõ ràng. Quyết định đó cần thiết kế riêng để tránh hiểu lầm rằng alias mang tính bất biến.
+If a **trust boundary or protocol** requires names to distinguish two algorithm classes running in parallel, a governed segment/label may be added. That decision requires explicit design so nobody mistakes an alias for being immutable.
 
-### 4.4. Có đưa region/account vào tên không?
+### 4.4. Should region/account appear in the name?
 
-Có thể, nếu chúng là một phần thực sự của **namespace uniqueness**. Nhưng cần cân nhắc:
+Yes, if they are genuinely part of **namespace uniqueness**. Consider:
 
-- KMS resource URI đã có project/account/region chưa?
-- Tên có phải portable giữa vùng DR không?
-- Region có thể thay đổi mà vai trò khóa không đổi không?
-- Việc trùng tên giữa region có được phép hay không?
-- Có cần phân tách key material theo region vì residency hoặc policy?
+- Does the KMS resource URI already include project/account/region?
+- Must the name be portable across DR regions?
+- Can the region change while the key role stays the same?
+- Is name reuse across regions allowed or disallowed?
+- Must key material be separated by region for data residency or policy?
 
-Một phương án là lưu `environment`, `region`, `account/project`, `tenant` ở **registry columns riêng**, và đặt unique constraint trên namespace đầy đủ. Đừng sao chép tất cả vào chuỗi logic nếu tạo ra tên quá dài, khó migrate.
+One approach stores `environment`, `region`, `account/project`, and `tenant` in **separate registry columns**, placing a unique constraint on the full namespace. Avoid duplicating everything into the logical string if it produces overly long, hard-to-migrate names.
 
 ---
 
-## 5. Danh mục purpose phải gắn với hành vi mật mã
+## 5. Purpose catalogs must bind to cryptographic behavior
 
-Trong `purpose` có thể dùng code ngắn để ổn định cấu trúc, nhưng **mỗi code phải có định nghĩa rõ**.
+Short codes in `purpose` keep structure stable, yet **each code must have a clear definition**.
 
-| Purpose | Ý nghĩa đề xuất | Thuật toán/khóa thường dùng | Không nên nhầm với |
+| Purpose | Suggested meaning | Typical algorithm/key | Do not confuse with |
 |---|---|---|---|
-| `enc` | Mã hóa dữ liệu ứng dụng. | AES-GCM DEK hoặc key dùng mã hóa trực tiếp theo policy. | Ký số và HMAC. |
-| `wrap` | Bọc/giải bọc các DEK. | KEK trong KMS/HSM. | DEK đang mã hóa nội dung. |
-| `mac` | Tạo/xác minh MAC. | HMAC-SHA-256 key. | Chữ ký có thể verify công khai. |
-| `sign` | Ký và/hoặc xác minh chữ ký số. | Ed25519, ECDSA, RSA-PSS. | AES decrypt hoặc RSA-OAEP transport. |
-| `agree` | Thỏa thuận/thiết lập khóa với peer. | X25519/ECDH hoặc cơ chế được chọn. | Chữ ký số nếu key role khác. |
+| `enc` | Encrypting application data. | AES-GCM DEK or key used for direct encryption per policy. | Digital signing and HMAC. |
+| `wrap` | Wrapping/unwrapping DEKs. | KEK in KMS/HSM. | DEKs encrypting content directly. |
+| `mac` | Generating/verifying MACs. | HMAC-SHA-256 key. | Publicly verifiable signatures. |
+| `sign` | Creating and/or verifying digital signatures. | Ed25519, ECDSA, RSA-PSS. | AES decryption or RSA-OAEP transport. |
+| `agree` | Key agreement/establishment with peers. | X25519/ECDH or selected mechanism. | Digital signatures if key roles differ. |
 
-Trong production, cần thêm những nhóm được chính sách phê duyệt, ví dụ `transport`, `auth`, `derive`, hoặc phân loại theo **allowed operations** thay vì một từ duy nhất. Ví dụ key thuộc `sign` có thể có:
+In production, add policy-approved groups such as `transport`, `auth`, `derive`, or classify by **allowed operations** instead of a single word. For instance, a `sign` key may have:
 
 ```text
 allowedOperations = [SIGN]
 verificationPublicKeyOperations = [VERIFY]
 ```
 
-Còn một key `wrap` có thể cho phép KMS thao tác `Encrypt`, `Decrypt`, `ReEncrypt`, nhưng **chỉ đối với bọc DEK** theo chính sách ứng dụng, không phải tùy ý giải mã dữ liệu của tenant.
+Meanwhile, a `wrap` key might permit KMS operations `Encrypt`, `Decrypt`, `ReEncrypt`, yet **only for wrapping DEKs** per application policy, not arbitrarily decrypting tenant payloads.
 
-### 5.1. Tên không quyết định thuật toán
+### 5.1. Names do not determine algorithms
 
-`sign` chỉ là mục đích. Muốn biết khóa thực tế là RSA-PSS hay Ed25519, inventory phải có:
+`sign` only states purpose. To know whether the actual key is RSA-PSS or Ed25519, the inventory must record:
 
 ```text
 algorithm = Ed25519
@@ -356,18 +356,18 @@ keyPurpose = DIGITAL_SIGNATURE
 signaturePolicy = ...
 ```
 
-Tương tự, `enc` chưa chứng minh ciphertext có AEAD, nonce/AAD đúng hay không. **Naming policy không thay thế cryptographic policy.**
+Similarly, `enc` does not prove ciphertexts use AEAD or proper nonces/AAD. **Naming policy does not replace cryptographic policy.**
 
-### 5.2. Đặt tên cho DEK và KEK riêng
+### 5.2. Name DEKs and KEKs separately
 
-Ví dụ:
+For example:
 
 ```text
 k1/prod/shared/orders/enc/order-records     # logical group for DEKs
 k1/prod/shared/orders/wrap/order-deks       # KEK for wrapping DEKs
 ```
 
-Trong inventory có thể ghi:
+The inventory may record:
 
 ```text
 DEK:  keyId=dek-916, logicalName=.../enc/order-records
@@ -375,39 +375,39 @@ KEK:  keyId=kek-33, logicalName=.../wrap/order-deks
 Relation: dek-916 wrappedBy kek-33 version=5
 ```
 
-Nếu xoay vòng KEK, chỉ thay wrapper của DEK khi được phép; **không tự động thay DEK**. Nếu raw DEK bị lộ, phải xem xét sinh DEK mới và mã hóa lại dữ liệu, chứ không dùng thủ thuật đổi tên hoặc rewrap để tuyên bố đã an toàn.
+When rotating the KEK, only replace the DEK wrapper when allowed; **do not automatically assume DEKs changed**. If a raw DEK leaks, consider generating a new DEK and re-encrypting data, rather than renaming or rewrapping and claiming security is restored.
 
 ---
 
-## 6. Naming policy và key inventory phải đi cùng nhau
+## 6. Naming policy and key inventory must go together
 
-Một tên logic có nghĩa chỉ khi registry giữ được **quan hệ giữa các tên, khóa thực tế và trạng thái lịch sử**.
+A logical name is meaningful only when the registry preserves **relationships among names, actual keys, and historical states**.
 
-### 6.1. Schema metadata khuyến nghị
+### 6.1. Recommended metadata schema
 
-| Field | Ví dụ | Cần bảo đảm |
+| Field | Example | Guarantees required |
 |---|---|---|
-| `logicalName` | `k1/prod/shared/orders/enc/order-records` | Canonical, unique trong namespace được chọn. |
-| `namingSchemaVersion` | `k1` | Không nhầm với material key version. |
-| `environment` | `prod` | Được lấy từ tenant/project/workload context tin cậy. |
-| `scope` | `shared` | Ranh giới sở hữu khóa. |
-| `ownerId` | `orders-team` | Có owner và người phê duyệt. |
-| `tenantId` | Opaque identifier hoặc `null` | Không dùng email/PII; bind với tenant thật. |
-| `purpose` | `enc` | Gắn với allowed operations. |
-| `algorithm` | `AES` | Được đọc/xác minh từ KMS/HSM/source thực. |
-| `keyLengthBits` | `256` | Có đơn vị và length kind phù hợp. |
-| `keyId` | Immutable KMS/HSM ID | Không tái sử dụng để chỉ key khác. |
-| `keyVersion` | `version-5` | Ghi phiên bản vật liệu thực tế. |
-| `providerRef` | KMS resource path/handle | Không coi alias động là version bất biến. |
-| `alias` | Alias phục vụ active key | Có lịch sử thay đổi đích. |
-| `keyState` | `ACTIVE`/`DISABLED` | Không lưu trạng thái bằng cách đổi tên. |
-| `origin` | `HSM_GENERATED` | Nguồn tạo/nhập khóa. |
-| `exportPolicy` | `NON_EXPORTABLE` | Được thực thi bởi provider/IAM. |
-| `createdAt`, `rotateBy` | ISO 8601 UTC | Thông tin vòng đời riêng. |
-| `policyVersion` | `key-policy-2026-v1` | Có thể audit chính sách lúc tạo/đổi. |
-| `lastVerifiedAt` | ISO 8601 UTC | Bằng chứng đối soát metadata. |
+| `logicalName` | `k1/prod/shared/orders/enc/order-records` | Canonical, unique within the chosen namespace. |
+| `namingSchemaVersion` | `k1` | Do not confuse with material key version. |
+| `environment` | `prod` | Derived from trusted tenant/project/workload context. |
+| `scope` | `shared` | Key ownership boundary. |
+| `ownerId` | `orders-team` | Has an accountable owner and approver. |
+| `tenantId` | Opaque identifier or `null` | Never use email/PII; bind to actual tenant. |
+| `purpose` | `enc` | Tied to allowed operations. |
+| `algorithm` | `AES` | Read/verified from actual KMS/HSM/source. |
+| `keyLengthBits` | `256` | Includes unit and appropriate length kind. |
+| `keyId` | Immutable KMS/HSM ID | Never reused to point to a different key. |
+| `keyVersion` | `version-5` | Records actual material version. |
+| `providerRef` | KMS resource path/handle | Never treat a dynamic alias as an immutable version. |
+| `alias` | Active key alias | Maintains target change history. |
+| `keyState` | `ACTIVE`/`DISABLED` | Do not encode state by renaming keys. |
+| `origin` | `HSM_GENERATED` | Key creation/import source. |
+| `exportPolicy` | `NON_EXPORTABLE` | Enforced by provider/IAM. |
+| `createdAt`, `rotateBy` | ISO 8601 UTC | Dedicated lifecycle tracking info. |
+| `policyVersion` | `key-policy-2026-v1` | Enables auditing policy at creation/change time. |
+| `lastVerifiedAt` | ISO 8601 UTC | Evidence of metadata reconciliation. |
 
-### 6.2. Ví dụ bản ghi JSON
+### 6.2. Example JSON record
 
 ```json
 {
@@ -433,11 +433,11 @@ Một tên logic có nghĩa chỉ khi registry giữ được **quan hệ giữa
 }
 ```
 
-Đây chỉ là **dữ liệu minh họa**, không phải format API của một nhà cung cấp cụ thể.
+This is **illustrative data only**, not a specific vendor's API format.
 
-### 6.3. Không đặt trạng thái trong tên
+### 6.3. Do not encode state in names
 
-Các tên sau dễ gây rối:
+Names like these cause confusion:
 
 ```text
 orders-key-active
@@ -447,65 +447,65 @@ orders-key-final
 orders-key-retired
 ```
 
-Khi rotation xảy ra, “new” và “old” thay nghĩa. Một key version đang `DISABLED` có thể vẫn được giữ để verify lịch sử, và tên “old” không cho biết policy hiện tại.
+Once rotation happens, "new" and "old" flip meaning. A `DISABLED` key version may still be retained for historical verification, and the name "old" tells you nothing about current policy.
 
-**Đúng:** trạng thái ở `keyState`, `allowedOperations`, `activeFrom`, `disableAt`, `destroyAfter` hoặc event log; tên mô tả **chức năng ổn định**.
+**Right:** put state in `keyState`, `allowedOperations`, `activeFrom`, `disableAt`, `destroyAfter`, or event logs; let the name describe a **stable function**.
 
-### 6.4. Tên không phải credential
+### 6.4. Names are not credentials
 
-Đừng dùng logical name làm secret hoặc làm điều kiện duy nhất để truy cập:
+Do not use a logical name as a secret or sole condition for access:
 
 ```text
-Nếu biết "k1/prod/shared/payments/sign/receipts"
-thì không có nghĩa được phép gọi Sign.
+Knowing "k1/prod/shared/payments/sign/receipts"
+does not mean permission to call Sign.
 ```
 
-Tương tự, một tên chứa `prod` không cung cấp bảo đảm rằng request đã thực sự đến production. Authentication + authorization + môi trường của hạ tầng là nguồn sự thật.
+Likewise, a name containing `prod` provides no guarantee that the request actually came from production. Authentication + authorization + infrastructure environment are the source of truth.
 
 ---
 
-## 7. Quy tắc unique name và chống nhầm tenant
+## 7. Name uniqueness rules and preventing tenant confusion
 
-### 7.1. Phạm vi uniqueness phải được khai báo
+### 7.1. Uniqueness scope must be declared
 
-Một chuỗi tên có thể trùng giữa hai provider/account. Cần quyết định uniqueness là:
+The same name string could collide across two providers or accounts. Decide whether uniqueness is:
 
 ```text
-global toàn tổ chức?
-theo environment?
-theo cloud account/project?
-theo region?
-theo tenant?
-theo provider?
+globally across the organization?
+per environment?
+per cloud account/project?
+per region?
+per tenant?
+per provider?
 ```
 
-Ví dụ registry dùng khóa duy nhất khái niệm:
+For example, a registry conceptual unique constraint:
 
 ```sql
 UNIQUE (organization_id, environment, scope, logical_name)
 ```
 
-Nếu `logical_name` đã chứa environment và scope, cột lặp vẫn có thể hữu ích để **đối chiếu tính nhất quán**, nhưng đừng cho phép hai trường mâu thuẫn.
+Even if `logical_name` already encodes environment and scope, redundant columns can help **reconcile consistency**, provided the two fields are never allowed to conflict.
 
-### 7.2. Opaque tenant identifier
+### 7.2. Opaque tenant identifiers
 
-Không nên đặt:
+Do not name keys like:
 
 ```text
 k1/prod/tenant/nguyen.van.a@gmail.com/enc/documents
 ```
 
-Thay vào đó, dùng định danh tenant **không trực tiếp chứa PII**:
+Instead, use a tenant identifier **without direct PII**:
 
 ```text
 k1/prod/tenant/tnt-8f3a/enc/documents
 ```
 
-` tnt-8f3a ` chỉ là ví dụ chuỗi. Trong thực tế phải dùng định danh **đủ duy nhất và do registry quản lý**. Opaque ID vẫn có thể là dữ liệu liên kết được với người dùng hoặc doanh nghiệp, vì vậy nó **không tự ẩn danh tuyệt đối**; quyền đọc inventory vẫn phải được kiểm soát.
+`tnt-8f3a` is only an example string. In practice, use an identifier that is **sufficiently unique and registry-managed**. An opaque ID can still be linkable to a user or business, so it **is not absolute anonymization**; read access to the inventory must still be controlled.
 
 ### 7.3. Tenant confusion / confused deputy
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```json
 {
@@ -514,150 +514,150 @@ Giả sử client gửi:
 }
 ```
 
-Server đang xác thực principal của `tenant-a` nhưng lại dùng ngay keyName do client gửi. Khi đó dù keyName đúng cú pháp, server có thể **truy cập khóa của tenant khác** nếu IAM quá rộng.
+The server authenticates a principal of `tenant-a` yet directly uses the client-supplied keyName. Even though the keyName is syntactically valid, the server could **access another tenant's key** if IAM is overly broad.
 
-Cách xử lý:
+Remediation:
 
-1. Xác thực principal và xác định tenant được cấp quyền **từ nguồn tin cậy**.
-2. Server tự xây hoặc resolve logical name theo tenant đã được xác thực.
-3. Kiểm tra ownership/allowed operations trong registry và chính sách KMS.
-4. Chỉ sau đó mới thực hiện encrypt/decrypt/wrap/sign.
-5. Audit principal, tenant, logicalName, immutable key ID và kết quả.
+1. Authenticate the principal and determine the authorized tenant **from a trusted source**.
+2. Server constructs or resolves the logical name from the authenticated tenant.
+3. Verify ownership/allowed operations in the registry and KMS policy.
+4. Only then perform encrypt/decrypt/wrap/sign.
+5. Audit principal, tenant, logicalName, immutable key ID, and outcome.
 
-**Không để input của attacker trực tiếp chọn provider key object có quyền cao hơn phạm vi của họ.**
+**Never let attacker input directly select a provider key object with privileges beyond their scope.**
 
-### 7.4. Tái sử dụng tên cũ có nguy cơ gì?
+### 7.4. What is the risk of reusing old names?
 
-Nếu một key bị xóa và tên cũ được cấp ngay cho khóa hoàn toàn khác, các cấu hình cache, ciphertext cũ, audit hoặc backup có thể trỏ sai.
+If a key is deleted and its old name is immediately assigned to an entirely different key, cached configs, old ciphertexts, audit logs, or backups can point to the wrong key.
 
-Có thể dùng **tombstone/reservation**:
+Use a **tombstone/reservation**:
 
 ```text
 logicalName = k1/prod/shared/orders/wrap/order-deks
 state = RETIRED
-reservedUntil = theo chính sách lưu giữ
+reservedUntil = per retention policy
 ```
 
-Chỉ cho phép sử dụng lại khi có quyết định phù hợp, và không bao giờ dùng lại **immutable key ID** cho key material khác. Với các hệ thống cần bảo đảm mạnh, có thể không tái sử dụng logical name đã gắn với mục đích nhạy cảm.
+Allow reuse only with an explicit, governed decision, and never reuse an **immutable key ID** for different key material. For high-assurance systems, consider never reusing logical names tied to sensitive purposes.
 
 ---
 
-## 8. Alias và rotation: giữ tên ổn định nhưng lịch sử phải chính xác
+## 8. Aliases and rotation: keeping names stable while history stays accurate
 
-### 8.1. Sơ đồ thay alias
+### 8.1. Alias switching diagram
 
 ```mermaid
 flowchart TB
     Alias["Logical name / stable alias"] -->|"T0"| V3["Key material v3"]
     Alias -->|"T1"| V4["Key material v4"]
-    V3 --> Old["Ciphertext/chữ ký lịch sử"]
-    V4 --> New["Tác vụ tạo mới"]
-    Old --> Registry["Registry lưu immutable key reference"]
+    V3 --> Old["Historical ciphertexts/signatures"]
+    V4 --> New["New creation operations"]
+    Old --> Registry["Registry stores immutable key reference"]
     New --> Registry
 ```
 
-Sơ đồ minh họa sự chuyển đích theo thời gian, **không có nghĩa một alias đồng thời trỏ hai khóa**. Hệ thống ghi audit từng lần thay đích và giữ liên kết lịch sử.
+This diagram illustrates target switching over time; **it does not mean an alias points to two keys simultaneously**. The system audits every target change and preserves historical bindings.
 
-### 8.2. Quy trình rotation khuyến nghị
+### 8.2. Recommended rotation workflow
 
-1. Registry xác định logicalName, active key ID/version, owner và phụ thuộc.
-2. Phê duyệt rotation dựa trên policy và rủi ro.
-3. Tạo key mới bằng KMS/HSM hoặc quy trình đã được kiểm soát.
-4. Xác minh algorithm, purpose, key length, key origin và allowed operations.
-5. Thêm **bản ghi key version bất biến** cho khóa mới.
-6. Kiểm thử key operation trên môi trường/test data được phép.
-7. Chuyển alias/active pointer một cách **có điều kiện và được kiểm toán**.
-8. Bảo đảm ứng dụng dùng bản mới cho thao tác **tạo mới**.
-9. Giữ hoặc migrate những ciphertext/chữ ký lịch sử theo cơ chế thực tế.
-10. Chặn các thao tác không còn cho phép với key cũ; chỉ hủy khi dependencies và retention đã xử lý.
+1. Registry identifies logicalName, active key ID/version, owner, and dependencies.
+2. Approve rotation based on policy and risk.
+3. Create the new key in KMS/HSM or a controlled process.
+4. Verify algorithm, purpose, key length, key origin, and allowed operations.
+5. Add an **immutable key version record** for the new key.
+6. Test key operations in an authorized environment/with test data.
+7. Switch the alias/active pointer **conditionally and with auditing**.
+8. Ensure applications use the new version for **new creation** operations.
+9. Retain or migrate historical ciphertexts/signatures per actual mechanisms.
+10. Block discontinued operations on the old key; destroy only after dependencies and retention are addressed.
 
-### 8.3. Đừng coi đổi alias là re-encrypt
+### 8.3. Do not treat alias switching as re-encryption
 
-Ví dụ:
+For example:
 
 ```text
 alias/orders-wrap -> KEK-v3
 alias/orders-wrap -> KEK-v4
 ```
 
-Điều này **chưa chứng minh** các DEK đã được bọc lại dưới `KEK-v4`, và hoàn toàn **không chứng minh** dữ liệu mã hóa bằng DEK đã đổi thuật toán hoặc key size.
+This **does not prove** that DEKs have been rewrapped under `KEK-v4`, and certainly **does not prove** data encrypted with DEKs changed algorithms or key sizes.
 
-Cần phân biệt:
+Distinguish:
 
-- **Alias cutover:** chuyển tên logic sang đích mới.
-- **DEK rewrap:** mở DEK bằng KEK cũ rồi bọc dưới KEK mới.
-- **DEK rotation:** tạo DEK mới.
-- **Data re-encryption:** giải mã và mã hóa lại payload dưới DEK mới.
-- **Signing-key rotation:** phát hành public key/chứng thư mới và giữ khả năng verify chữ ký cũ.
+- **Alias cutover:** pointing a logical name to a new target.
+- **DEK rewrap:** unwrapping a DEK with the old KEK and wrapping it under the new KEK.
+- **DEK rotation:** generating a new DEK.
+- **Data re-encryption:** decrypting and re-encrypting payload under a new DEK.
+- **Signing-key rotation:** publishing a new public key/certificate while preserving verification of old signatures.
 
-Mỗi hành động phải được thể hiện bằng event và dependency metadata, không được đánh đồng với thay chuỗi tên.
+Each action must be represented by events and dependency metadata, never equated to changing a name string.
 
-### 8.4. Alias cutover cần nguyên tử
+### 8.4. Alias cutover must be atomic
 
-Nếu hai pipeline cùng tạo key cho một logicalName, cần khóa đăng ký hoặc conditional update:
+If two pipelines concurrently generate keys for one logicalName, use a registration lock or conditional update:
 
 ```text
 EXPECTED: active key = v3
 UPDATE:   active key = v4
-REJECT:   nếu active key đã là v5 hoặc registry version đổi
+REJECT:   if active key is already v5 or registry version changed
 ```
 
-Tránh trường hợp pipeline A và B cùng cho rằng mình đã activate bản mới, làm hệ thống nhiều khu vực dùng khóa khác nhau không theo kế hoạch.
+Avoid cases where pipelines A and B both think they activated the new version, leaving regions running different keys unintentionally.
 
-### 8.5. Hủy khóa cũ và chứng cứ dài hạn
+### 8.5. Retiring old keys and long-term evidence
 
-Trong chữ ký số, public key/chứng thư lịch sử vẫn có thể cần để xác minh. Trong mã hóa, private/secret key cũ có thể cần để giải mã bản backup chưa migrate.
+In digital signatures, historical public keys/certificates may still be needed for verification. In encryption, old private/secret keys may be needed to decrypt unmigrated backups.
 
-Naming policy phải cho phép các bản bất biến cùng tồn tại và có trạng thái độc lập:
+Naming policy must allow immutable versions to coexist with independent states:
 
 ```text
 logicalName -> activeVersion = v4
-v3 -> allowedOperations = [VERIFY_HISTORICAL] (nếu áp dụng)
+v3 -> allowedOperations = [VERIFY_HISTORICAL] (if applicable)
 v4 -> allowedOperations = [SIGN_NEW, VERIFY]
 ```
 
-Điều này chỉ là ví dụ. Không tự dùng một signing key cũ để decrypt, và không cấp quyền verify lịch sử thành quyền sign mới.
+This is illustrative only. Never repurpose an old signing key for decryption, and never escalate historical verification permissions into new signing permissions.
 
 ---
 
-## 9. Key naming policy không thể thay IAM
+## 9. Key naming policy cannot replace IAM
 
-### 9.1. Authorization nên dựa vào tài nguyên và danh tính đáng tin
+### 9.1. Authorization must rely on resources and trusted identities
 
-Một hệ thống có tên đẹp nhưng IAM quá rộng vẫn nguy hiểm:
+A system with clean names but overly broad IAM remains dangerous:
 
 ```text
 Allow principal "any-service" to use Sign/Decrypt for "k1/prod/*"
 ```
 
-Cần giảm quyền theo:
+Restrict permissions by:
 
-- Principal/workload identity thực tế.
-- Environment/account/project, tenant và region khi phù hợp.
-- Immutable key ID hoặc key resource đã được registry xác nhận.
+- Actual principal/workload identity.
+- Environment/account/project, tenant, and region where applicable.
+- Immutable key ID or registry-verified key resource.
 - Operation (`Sign`, `Verify`, `GenerateMac`, `Encrypt`, `Decrypt`, `ReEncrypt`, `ScheduleDeletion`).
-- Context/conditions do provider hỗ trợ và được cấu hình an toàn.
-- Approval và separation of duties cho hoạt động quản trị.
+- Provider-supported context/conditions securely configured.
+- Approvals and separation of duties for administrative actions.
 
-Không dùng wildcard trong tên như bằng chứng tự động rằng mọi tài nguyên tương ứng đều được phép truy cập.
+Never use wildcards in names as automatic proof that every matching resource should be accessible.
 
-### 9.2. Rủi ro alias hijacking
+### 9.2. Alias hijacking risk
 
-Nếu người có quyền sửa alias nhưng không có quyền ký lại có thể trỏ alias ký số tới khóa khác, họ có thể gây nhầm danh tính hoặc gián đoạn dịch vụ.
+If someone authorized to edit aliases—but lacking signing permissions—can point a signing alias to a different key, they can cause identity confusion or service disruption.
 
-Vì thế quyền **tạo alias**, **đổi alias**, **xóa alias** và **gọi thao tác mật mã** phải được phân tách theo mô hình đe dọa.
+Therefore, permissions to **create aliases**, **modify aliases**, **delete aliases**, and **invoke cryptographic operations** must be separated according to the threat model.
 
-Một khóa ký đáng tin không chỉ có tên:
+A trusted signing key does not merely have a name:
 
 ```text
 k1/prod/shared/identity/sign/tokens
 ```
 
-mà cần mapping **issuer → public key/certificate → immutable key ID**, policy ký và audit. Verifier không được tin alias động do request tự khai để xác định bên ký.
+it requires mapping **issuer -> public key/certificate -> immutable key ID**, signing policy, and audit. Verifiers must never trust a request-supplied dynamic alias to determine the signer.
 
-### 9.3. Encryption context và AAD
+### 9.3. Encryption context and AAD
 
-Với AEAD hoặc KMS encryption context, có thể ràng buộc metadata như:
+With AEAD or KMS encryption context, metadata can be bound such as:
 
 ```text
 tenantId
@@ -666,27 +666,27 @@ objectId
 algorithmVersion
 ```
 
-Các giá trị này phải được xây từ **ngữ cảnh đã được xác thực/ủy quyền**, và phải đúng quy tắc canonicalization.
+These values must be built from **authenticated/authorized context**, following canonicalization rules.
 
-**Tên khóa không tự thay thế AAD.** Việc đưa một logicalName vào AAD có thể giúp domain separation theo một giao thức, nhưng phải cân nhắc việc **rename/alias migration**: nếu AAD gắn với tên có thể đổi, một thay đổi tên không kiểm soát có thể làm bản mã không giải mã được. Các định danh bất biến và object context đáng tin thường phù hợp hơn để bảo vệ dữ liệu lịch sử.
+**Key names do not replace AAD.** Including a logicalName in AAD can support domain separation in a protocol, yet consider **rename/alias migration**: if AAD binds to a mutable name, an uncontrolled rename can render ciphertexts undecryptable. Immutable identifiers and trusted object context are usually better suited for protecting historical data.
 
-### 9.4. Không dùng alias làm nguồn xác thực danh tính
+### 9.4. Never use an alias as an identity authentication source
 
-Một header có:
+A header containing:
 
 ```text
 X-Key-Alias: k1/prod/shared/payments/sign/receipts
 ```
 
-chỉ là dữ liệu phía gửi tuyên bố. Server không thể kết luận request do `Payment Service` gửi chỉ từ header này. Phải xác minh chữ ký, public key/trust registry, freshness và authorization.
+is merely a sender-asserted claim. The server cannot conclude the request came from `Payment Service` based on this header alone. It must verify the signature, public key/trust registry, freshness, and authorization.
 
 ---
 
-## 10. Tương thích nhiều KMS/HSM và giới hạn provider
+## 10. Multi-KMS/HSM compatibility and provider constraints
 
-### 10.1. Tách canonical name khỏi provider locator
+### 10.1. Separate canonical names from provider locators
 
-Một tổ chức có thể hoạt động trên nhiều hệ:
+An organization may operate across multiple systems:
 
 ```text
 Canonical logical name:
@@ -702,69 +702,69 @@ HSM object:
     partition-id + object handle + key label
 ```
 
-Tên và locator phía trên là **minh họa khái niệm**; mỗi nhà cung cấp có cú pháp/API thật riêng.
+The names and locators above are **conceptual illustrations**; each vendor has its own real syntax and API.
 
-Adapter phải đảm bảo:
+Adapters must ensure they:
 
-- Không mất ý nghĩa owner/tenant/purpose.
-- Không truncate âm thầm khiến hai tên khác nhau thành một.
-- Không thay `/` hoặc `-` theo cách gây collision.
-- Không chuyển chữ hoa/thường bất nhất.
-- Không để kẻ tấn công đưa raw URL hoặc locator ngoài allowlist.
-- Có thể truy vấn metadata key length/algorithm từ provider mà không export private/secret key.
+- Never lose owner/tenant/purpose meaning.
+- Never silently truncate names in a way that merges two distinct names into one.
+- Never replace `/` or `-` in a way that causes collisions.
+- Never convert uppercase/lowercase inconsistently.
+- Never allow attackers to inject raw URLs or locators outside an allowlist.
+- Can query key length/algorithm metadata from the provider without exporting private/secret keys.
 
-### 10.2. Provider có thể không cho đổi tên
+### 10.2. Providers may disallow renaming
 
-Một HSM/KMS object có thể có label, alias hoặc resource name với các quy tắc khác nhau. Không phải đối tượng nào cũng rename in-place được.
+An HSM/KMS object may have labels, aliases, or resource names with different constraints. Not every object can be renamed in-place.
 
-Nếu cần đổi quy ước, có thể:
+To change conventions, you can:
 
-1. Tạo logical name mới ở registry.
-2. Liên kết đến immutable key ID đang tồn tại **khi policy cho phép**.
-3. Chuyển client/config qua logical name mới theo kế hoạch.
-4. Giữ alias cũ có thời hạn hoặc tombstone; ghi audit.
-5. Không thay đổi key material chỉ vì đổi display name.
-6. Kiểm tra ciphertext/chữ ký và dữ liệu backup trước khi xóa locator cũ.
+1. Create a new logical name in the registry.
+2. Link it to the existing immutable key ID **when policy allows**.
+3. Migrate clients/configs to the new logical name per plan.
+4. Keep the old alias temporarily or tombstone it; log audit events.
+5. Do not change key material solely because a display name changed.
+6. Verify ciphertexts/signatures and backups before removing old locators.
 
-### 10.3. Tránh phụ thuộc provider prefix không portable
+### 10.3. Avoid non-portable provider prefixes
 
-Một hệ thống có thể hỗ trợ alias bắt đầu bằng `alias/`, hệ thống khác dùng key name gắn với project/location, và HSM dùng slot/object handle.
+One system may support aliases prefixed with `alias/`, another ties key names to project/location, and an HSM uses slot/object handles.
 
-Do đó ví dụ trong tài liệu này dùng `k1/...` như **namespace logic**, không khẳng định đó là chuỗi có thể dùng trực tiếp trong bất kỳ KMS cụ thể nào.
+Accordingly, this document uses `k1/...` as a **logical namespace**, without claiming that string is usable directly in any specific KMS.
 
-### 10.4. BYOK, import và khóa ngoài hệ thống
+### 10.4. BYOK, imports, and external keys
 
-Với **BYOK (Bring Your Own Key)** hoặc imported keys, logicalName không chứng minh:
+With **BYOK (Bring Your Own Key)** or imported keys, a logicalName does not prove:
 
-- Khóa đã được sinh từ nguồn entropy phù hợp.
-- Độ dài/algorithm được xác minh.
-- Có bao nhiêu bản sao key ở hệ thống bên ngoài.
-- Raw private/secret key có bị lộ.
-- Đã hoàn tất thủ tục xác minh ownership/ủy quyền.
+- The key was generated from an adequate entropy source.
+- Key length/algorithm were verified.
+- How many key copies exist in external systems.
+- Whether raw private/secret keys were exposed.
+- Whether ownership/authorization verification completed.
 
-Registry cần lưu `origin`, `importEventId`, `algorithm`, `keySpec`, `exportPolicy` và bằng chứng đối soát từ nguồn tin cậy. Không giả định tất cả key có tên hợp lệ đều có cùng mức bảo vệ.
+The registry must store `origin`, `importEventId`, `algorithm`, `keySpec`, `exportPolicy`, and reconciliation evidence from trusted sources. Never assume all validly named keys share the same protection level.
 
 ---
 
-## 11. Java 17: Validator và parser cho logical key name
+## 11. Java 17: Validator and parser for logical key names
 
-Ví dụ sau tạo một **quy tắc đặt tên logic minh họa**:
+The following example establishes an **illustrative logical naming rule**:
 
 ```text
 k1/<env>/<scope>/<owner>/<purpose>/<resource>
 ```
 
-Hàm xử lý:
+The handler:
 
-- Chỉ chấp nhận môi trường `dev`, `stg`, `prod`.
-- Chỉ chấp nhận phạm vi `shared`, `tenant`.
-- Chỉ chấp nhận purpose `enc`, `wrap`, `mac`, `sign`, `agree`.
-- Cấm chuỗi tự do chứa dấu cách, ký tự Unicode, dấu chấm, slash nội bộ hoặc vượt độ dài.
-- Kiểm tra cấu trúc **đúng 6 segment**.
-- Giữ tên ở dạng chuẩn; không tự động sửa input không hợp lệ.
-- Sử dụng registry minh họa để minh chứng uniqueness; không lưu key material.
+- Accepts only environments `dev`, `stg`, `prod`.
+- Accepts only scopes `shared`, `tenant`.
+- Accepts only purposes `enc`, `wrap`, `mac`, `sign`, `agree`.
+- Rejects arbitrary strings containing spaces, Unicode characters, dots, internal slashes, or excessive length.
+- Validates **exactly 6 segments**.
+- Keeps names in canonical form; never silently rewrites invalid input.
+- Uses an illustrative registry to demonstrate uniqueness; stores no key material.
 
-**Code không thể tự phát hiện mọi PII hoặc xác thực tenant ownership.** Cần review dữ liệu đầu vào, policy và authorization ở cấp ứng dụng.
+**Code alone cannot detect all PII or validate tenant ownership.** Review input data, policies, and application-level authorization.
 
 ```java
 import java.util.Locale;
@@ -852,7 +852,7 @@ public final class KeyNamingPolicyDemo {
         }
     }
 
-    // Registry minh họa: key ID này là ID metadata, KHÔNG phải raw key.
+    // Illustrative registry: this key ID is metadata ID, NOT a raw key.
     public static final class KeyNameRegistry {
         private final Map<String, UUID> ids =
                 new ConcurrentHashMap<>();
@@ -907,7 +907,7 @@ public final class KeyNamingPolicyDemo {
 }
 ```
 
-### 11.1. Kết quả kỳ vọng
+### 11.1. Expected output
 
 ```text
 Valid ENC: k1/prod/shared/orders/enc/order-records
@@ -917,63 +917,63 @@ Uppercase rejected: true
 Duplicate rejected: true
 ```
 
-Kết quả trên là **kỳ vọng theo logic ví dụ**, không phải tuyên bố đã biên dịch hoặc chạy thử trên mọi JDK.
+The output above is **expected per the example logic**, not a claim of having compiled or executed it across all JDKs.
 
-### 11.2. Vì sao không tự `toLowerCase()`?
+### 11.2. Why not call `toLowerCase()` automatically?
 
-Nếu server âm thầm sửa:
+If the server silently rewrites:
 
 ```text
 K1/PROD/Shared/Orders/ENC/Records
 ```
 
-thành một tên khác, các hệ thống có thể ghi audit input và canonical ID không nhất quán. Đối với **tên định danh bảo mật**, chấp nhận duy nhất canonical form rõ ràng thường dễ audit hơn.
+into a different name, systems may log inconsistent inputs and canonical IDs. For **security identifiers**, accepting only an explicit canonical form is generally easier to audit.
 
-`Locale` được import trong ví dụ chỉ để minh họa rằng **không cần chuyển chữ hoa/thường theo locale**; khi dùng thực tế có thể bỏ import không sử dụng. Điều quan trọng là **từ chối input không đúng chuẩn**, không âm thầm “sửa” định danh khóa.
+`Locale` is imported in the example solely to highlight that **locale-dependent case folding is unnecessary**; in real code, drop unused imports. What matters is **rejecting non-conforming input** instead of silently "fixing" key identifiers.
 
-### 11.3. Vì sao `UUID.randomUUID()` ở registry không phải DEK?
+### 11.3. Why is `UUID.randomUUID()` in the registry not a DEK?
 
-`UUID` trong ví dụ chỉ được dùng như **định danh metadata** giả lập. Nó **không được dùng làm AES key, HMAC key hoặc recovery secret**. Khi sinh vật liệu khóa mật mã, phải dùng **`KeyGenerator`, `SecureRandom` được cấu hình an toàn hoặc API KMS/HSM** theo algorithm/purpose.
+`UUID` in the example is used solely as a **simulated metadata identifier**. It **must never be used as an AES key, HMAC key, or recovery secret**. When generating cryptographic key material, use **`KeyGenerator`, a securely configured `SecureRandom`, or KMS/HSM APIs** appropriate for the algorithm/purpose.
 
-Một key registry production phải lấy **immutable key ID thật của KMS/HSM**, ghi mapping đầy đủ và dùng transaction/persistence. Không thay KMS key ID bằng UUID nội bộ mà không lưu quan hệ giữa chúng.
+A production key registry must obtain the **real immutable key ID from the KMS/HSM**, record full mappings, and use transactions/persistence. Never replace a KMS key ID with an internal UUID without storing the relationship between them.
 
-### 11.4. Hạn chế của demo
+### 11.4. Demo limitations
 
-- Registry chỉ ở RAM; không có distributed uniqueness, HA, backup, migration, event sourcing hay concurrency giao dịch nhiều service.
-- Scope `tenant` được kiểm tra prefix, **chưa xác minh tenant ID thuộc người gọi**.
-- Regex không phát hiện PII gián tiếp hoặc tên tiết lộ business sensitivity.
-- Không kiểm tra provider-specific reserved words, max length hay normalize adapter.
-- Không có KMS metadata, allowed operations, lifecycle, key versions và alias pointer.
-- Không có tenant/workload authentication, authorization, approval hoặc audit.
-- Không dùng `UUID.randomUUID()` làm vật liệu khóa.
-- Chưa có kiểm soát idempotency của API `CreateKey` và tình huống retry sau timeout.
+- The registry is in-memory only; it lacks distributed uniqueness, HA, backups, migration, event sourcing, or multi-service transaction concurrency.
+- `tenant` scope only checks a prefix; **it does not verify the tenant ID belongs to the caller**.
+- Regex does not detect indirect PII or names revealing business sensitivity.
+- It does not validate provider-specific reserved words, max lengths, or adapter normalization.
+- It omits KMS metadata, allowed operations, lifecycle, key versions, and alias pointers.
+- It omits tenant/workload authentication, authorization, approvals, or auditing.
+- Do not use `UUID.randomUUID()` as key material.
+- It lacks `CreateKey` API idempotency controls and post-timeout retry handling.
 
-Đây là **bài học về naming policy**, không phải hệ thống KMS hoặc IAM hoàn chỉnh.
+This is a **lesson on naming policy**, not a complete KMS or IAM system.
 
 ---
 
-## 12. Đăng ký tên trong provisioning workflow
+## 12. Registering names in the provisioning workflow
 
-### 12.1. Lược đồ luồng chuẩn
+### 12.1. Standard flow diagram
 
 ```mermaid
 flowchart TD
-    R["Yêu cầu tạo khóa"] --> Auth["Xác thực principal + kiểm tra quyền"]
+    R["Key creation request"] --> Auth["Authenticate principal + check permissions"]
     Auth --> Parse["Validate canonical logicalName"]
-    Parse --> Policy["Kiểm tra env/scope/owner/purpose, PII và algorithm policy"]
-    Policy --> Reserve["Reserve tên duy nhất trong registry"]
-    Reserve --> Create["KMS/HSM CreateKey theo key spec"]
-    Create --> Confirm["Đọc lại provider metadata/key ID"]
-    Confirm --> Persist["Ghi immutable key version + mapping"]
-    Persist --> Alias["Thiết lập alias/cutover có điều kiện"]
+    Parse --> Policy["Check env/scope/owner/purpose, PII, and algorithm policy"]
+    Policy --> Reserve["Reserve unique name in registry"]
+    Reserve --> Create["KMS/HSM CreateKey per key spec"]
+    Create --> Confirm["Read back provider metadata/key ID"]
+    Confirm --> Persist["Persist immutable key version + mapping"]
+    Persist --> Alias["Set conditional alias/cutover"]
     Alias --> Audit["Audit, owner, rotation schedule"]
 ```
 
-Lưu ý: không có giao dịch nguyên tử mặc định **xuyên KMS và database**. Nếu quá trình tạo key thành công ở KMS nhưng ghi registry thất bại, cần một state machine có thể reconcile thay vì tạo key liên tục mỗi lần retry.
+Note: there is no default atomic transaction **spanning KMS and a database**. If key creation succeeds in KMS yet fails when writing to the registry, a state machine is needed to reconcile rather than creating keys repeatedly on every retry.
 
-### 12.2. State machine provisioning
+### 12.2. Provisioning state machine
 
-Ví dụ:
+For example:
 
 ```text
 REQUESTED
@@ -983,36 +983,36 @@ REQUESTED
   -> ACTIVE
 ```
 
-Khi có lỗi:
+On failure:
 
 ```text
 NAME_RESERVED -> FAILED_RETRYABLE
 KEY_CREATED   -> RECONCILE_REQUIRED
 ```
 
-Cần lưu provider operation ID/resource ID và dùng **idempotency token** nếu API hỗ trợ. Một tác vụ có thể tạo key mới thành công nhưng response bị mất; retry mù quáng có thể tạo thêm key ngoài inventory.
+Store provider operation IDs/resource IDs and use an **idempotency token** if the API supports it. A job may succeed in creating a new key while losing the response; blind retries can create extra keys outside inventory.
 
-### 12.3. Phê duyệt tên và mục đích
+### 12.3. Approving names and purposes
 
-Không chỉ kiểm tra regex. Người có quyền tạo key cho `dev` không đương nhiên được đăng ký:
+Checking regex is not enough. Someone authorized to create keys in `dev` is not automatically allowed to register:
 
 ```text
 k1/prod/shared/payments/sign/settlement
 ```
 
-Để tạo tên này phải có:
+Creating this name requires:
 
-- Environment được phép.
-- Owner phù hợp.
-- Mục đích ký số phù hợp với vai trò workload.
-- Thuật toán/size do policy phê duyệt.
-- Định danh người chịu trách nhiệm và thời hạn rotation.
-- Phê duyệt hoặc separation of duties khi cần.
-- Kế hoạch thu hồi và lưu chứng cứ nếu đây là signing key.
+- Permitted environment.
+- Appropriate owner.
+- Digital signing purpose matching the workload role.
+- Policy-approved algorithm/size.
+- Accountable person identifier and rotation window.
+- Approval or separation of duties when needed.
+- Revocation plan and evidence retention if it is a signing key.
 
-### 12.4. IaC và GitOps
+### 12.4. IaC and GitOps
 
-Một khai báo infrastructure-as-code có thể chứa:
+An infrastructure-as-code declaration might contain:
 
 ```yaml
 logicalName: k1/prod/shared/orders/wrap/order-deks
@@ -1023,37 +1023,37 @@ owner: orders-team
 rotationPolicyRef: key-rotation-standard
 ```
 
-**Không chứa raw key material** trong IaC. Pipeline phải xác minh metadata thực tế sau provision, kiểm tra drift và không tự replace key chỉ vì label thay đổi.
+**Never include raw key material** in IaC. The pipeline must verify actual metadata post-provisioning, check for drift, and never automatically replace a key simply because a label changed.
 
-Quản lý `imported key material`, BYOK và lifecycle delete phải có approval/runbook riêng. Việc thay key có thể ảnh hưởng ciphertext backup mà Terraform/CI không nhìn thấy.
+Managing `imported key material`, BYOK, and lifecycle deletion requires dedicated approvals/runbooks. Replacing a key can impact backup ciphertexts invisible to Terraform/CI.
 
 ---
 
-## 13. Phát hiện name collision và drift
+## 13. Detecting name collisions and drift
 
-### 13.1. Những kiểu collision hay gặp
+### 13.1. Common collision patterns
 
-- Hai team đăng ký cùng logicalName.
-- Hệ thống chuyển tên sang chữ thường và làm hai tên nhập thành một.
-- Adapter tự cắt chuỗi vì provider giới hạn độ dài.
-- Bỏ dấu `/` hoặc `-` trong quá trình normalize làm hai tên trùng.
-- Dùng tên giống nhau ở hai region nhưng registry không phân biệt region.
-- Alias `active` của staging trỏ nhầm khóa production.
-- Reuse một `keyId` cũ sau khi key material đã bị hủy.
-- Cache mapping logicalName → key ID quá lâu sau alias cutover.
+- Two teams register the same logicalName.
+- The system lowercases names and collapses two names into one.
+- An adapter truncates strings due to provider length limits.
+- Stripping `/` or `-` during normalization makes two names collide.
+- Using identical names across two regions when the registry ignores region.
+- A staging `active` alias accidentally points to a production key.
+- Reusing an old `keyId` after key material was destroyed.
+- Caching the logicalName -> key ID mapping too long after alias cutover.
 
-### 13.2. Kiểm soát
+### 13.2. Controls
 
-1. Tên logic phải có canonical grammar.
-2. Uniqueness constraint và reservation nguyên tử theo namespace.
-3. Provider adapter từ chối bất kỳ conversion gây collision.
-4. Đối soát định kỳ **logicalName → provider key ID/version**.
-5. Audit mọi thay đổi alias, scope, owner, allowed operations.
-6. Cache có version/TTL và cơ chế invalidation theo rotation.
-7. Không tái sử dụng tên/immutable ID ngoài policy.
-8. Có đối chiếu ciphertext dependency trước khi disable/delete.
+1. Logical names use a canonical grammar.
+2. Uniqueness constraints and atomic reservation per namespace.
+3. Provider adapters reject any conversion that causes collisions.
+4. Periodic reconciliation of **logicalName -> provider key ID/version**.
+5. Audit all changes to aliases, scope, owner, and allowed operations.
+6. Versioned/TTL caches with rotation-triggered invalidation.
+7. Never reuse names/immutable IDs outside policy.
+8. Check ciphertext dependencies before disabling/deleting.
 
-### 13.3. Ví dụ drift cần phát hiện
+### 13.3. Example of drift to detect
 
 ```text
 Registry:
@@ -1065,54 +1065,54 @@ Provider:
   -> immutableKeyId=key-6
 ```
 
-Đây là **drift**, không phải lý do để âm thầm cập nhật registry theo provider. Cần:
+This is **drift**, not a reason to silently update the registry to match the provider. You must:
 
-- Kiểm tra ai đổi alias và theo approval nào.
-- Đối chiếu key length, purpose, policy, account/region.
-- Xác định các thao tác đã dùng `key-6` trong khoảng drift.
-- Khôi phục hoặc phê duyệt trạng thái mới theo runbook.
-- Ghi lại timeline và bằng chứng điều tra.
+- Check who changed the alias and under which approval.
+- Verify key length, purpose, policy, account/region.
+- Identify operations that used `key-6` during the drift window.
+- Restore or approve the new state per runbook.
+- Record the timeline and investigation evidence.
 
 ---
 
-## 14. Quyền riêng tư và phòng thủ qua naming policy
+## 14. Privacy and defense via naming policy
 
-### 14.1. Tên khóa thường lộ trong nhiều bề mặt
+### 14.1. Key names often appear across many surfaces
 
-Ngay khi key material được bảo vệ trong HSM, **tên/alias** có thể xuất hiện trong:
+Even when key material is protected inside an HSM, **names/aliases** may appear in:
 
-- Cloud console và asset inventory.
+- Cloud consoles and asset inventories.
 - IAM policies.
 - API logs/traces.
 - CI/CD logs.
 - Billing/usage metadata.
-- URL/resource URI.
-- Ticket, dashboards và cảnh báo.
-- Bản export của đối tác hoặc báo cáo compliance.
+- URLs/resource URIs.
+- Tickets, dashboards, and alerts.
+- Partner exports or compliance reports.
 
-Không nên xem tên khóa là nơi cất dữ liệu nhạy cảm hoặc bí mật. Một attacker có quyền xem asset list có thể học được kiến trúc từ tên, nên **tên cần đủ ý nghĩa quản trị nhưng không phơi bày chi tiết không cần thiết**.
+Never treat key names as a place to store sensitive data or secrets. An attacker with read access to an asset list can learn architecture details from names, so **names should convey governance meaning without exposing unnecessary details**.
 
-### 14.2. Tên quá mô tả cũng có rủi ro
+### 14.2. Overly descriptive names also carry risk
 
-Ví dụ không nên:
+Avoid examples like:
 
 ```text
 k1/prod/tenant/customer-anna-ssn-.../enc/medical-records
 ```
 
-Tên này tiết lộ PII và danh mục dữ liệu đặc biệt nhạy cảm. Thay bằng opaque tenant ID và nhãn được phê duyệt, đồng thời sử dụng metadata access-controlled ở registry để lưu thông tin owner/đối tượng nghiệp vụ.
+This name leaks PII and highly sensitive data categories. Substitute an opaque tenant ID and approved label, using access-controlled registry metadata to store owner/business entity details.
 
-### 14.3. Opaque ID không phải mã hóa
+### 14.3. An opaque ID is not encryption
 
 ```text
 tnt-a82d
 ```
 
-không trực tiếp lộ email, nhưng vẫn có thể liên kết dữ liệu nếu nhiều log cùng sử dụng ID ấy. Để giảm rủi ro theo dõi và lộ thông tin, cần chính sách hạn chế quyền đọc, retention, cách pseudonymize và phân tách môi trường.
+does not directly expose an email, yet it can still correlate data if multiple logs share the same ID. To reduce tracking and disclosure risk, apply read-access restrictions, retention limits, pseudonymization practices, and environment separation.
 
-### 14.4. Tránh injection/path traversal
+### 14.4. Preventing injection/path traversal
 
-Nếu logicalName được dùng để dựng đường dẫn file, tên object hoặc URL, input như:
+If logicalName is used to build file paths, object names, or URLs, inputs such as:
 
 ```text
 ../../private-key
@@ -1120,27 +1120,27 @@ prod/../stg/...
 %2fadmin%2fkeys
 ```
 
-có thể gây path traversal hoặc nhầm lẫn canonicalization nếu ứng dụng xử lý sai. Validator nên **từ chối ký tự ngoài allowlist** và luôn chuyển logical name thành provider reference qua registry được xác thực, không nối chuỗi trực tiếp với path hoặc endpoint quan trọng.
+can cause path traversal or canonicalization confusion if handled poorly. Validators should **reject characters outside an allowlist** and always resolve logical names to provider references via a verified registry, never concatenating directly into critical paths or endpoints.
 
-Tương tự, không cho người dùng cung cấp một locator hoàn chỉnh rồi server gọi URL KMS tùy ý; có nguy cơ SSRF hoặc confused deputy tùy kiến trúc.
+Similarly, never let users supply a complete locator and have the server call arbitrary KMS URLs; depending on architecture, this risks SSRF or confused deputy attacks.
 
 ---
 
-## 15. Quản lý khóa theo vòng đời với tên ổn định
+## 15. Managing keys across the lifecycle with stable names
 
-| Giai đoạn | Naming policy cần làm gì? | Sai lầm cần tránh |
+| Phase | What naming policy must do | Mistakes to avoid |
 |---|---|---|
-| **Tạo** | Cấp tên chuẩn, reservation duy nhất, owner, purpose và metadata. | Tạo key rồi đặt `key-final` tùy ý. |
-| **Cấp phát** | Ánh xạ logicalName tới immutable key ID và quyền dùng. | Tin keyName do client tự khai là quyền truy cập. |
-| **Lưu trữ** | Liên kết DEK/KEK, ciphertext, versions và alias history. | Lưu mỗi alias hiện tại, mất lịch sử. |
-| **Sử dụng** | Resolve có kiểm soát, log key ID/version thực tế, authz. | Dùng alias động để giải mã dữ liệu lịch sử không có metadata. |
-| **Rotation** | Alias cutover có điều kiện, active pointer rõ, giữ key version cũ. | Đổi tên `"new"` thành `"old"` bằng tay. |
-| **Thu hồi** | Chuyển state/allowed ops, revoke sessions/grants liên quan. | Chỉ đổi suffix `-disabled` nhưng IAM vẫn cho phép dùng. |
-| **Hủy** | Kiểm tra phụ thuộc, retention, tombstone và audit. | Dùng lại tên/ID hoặc xóa key còn cần để decrypt/verify. |
+| **Creation** | Assign canonical name, unique reservation, owner, purpose, and metadata. | Creating keys and arbitrarily naming them `key-final`. |
+| **Provisioning** | Map logicalName to immutable key ID and usage rights. | Trusting client-supplied keyName as proof of access rights. |
+| **Storage** | Link DEK/KEK, ciphertext, versions, and alias history. | Storing only current alias, losing history. |
+| **Usage** | Controlled resolution, log actual key ID/version, enforce authz. | Using dynamic alias to decrypt historical data lacking metadata. |
+| **Rotation** | Conditional alias cutover, clear active pointer, keep old key versions. | Manually renaming `"new"` to `"old"`. |
+| **Revocation** | Update state/allowed ops, revoke related sessions/grants. | Only appending `-disabled` suffix while IAM still permits use. |
+| **Destruction** | Check dependencies, retention, tombstone, and audit. | Reusing names/IDs or deleting keys still needed to decrypt/verify. |
 
-### 15.1. Tên logic không được quyết định cryptoperiod
+### 15.1. Logical names must not dictate cryptoperiod
 
-`/v1`, `2026`, `active` trong tên không thay thế các trường:
+`/v1`, `2026`, or `active` in a name do not replace fields like:
 
 ```text
 createdAt
@@ -1151,47 +1151,47 @@ destroyAfter
 lastUsedAt
 ```
 
-Key policy phải dựa vào thời gian, mức bảo mật, lượng sử dụng, dữ liệu được bảo vệ và nguy cơ lộ khóa. Cần version hóa policy độc lập để kiểm toán.
+Key policy must rely on time, security level, usage volume, protected data, and compromise risk. Policy itself must be versioned independently for auditing.
 
-### 15.2. Tên ổn định khi đổi passphrase
+### 15.2. Keeping names stable across passphrase changes
 
-Nếu một DEK được bọc bằng KEK dẫn xuất từ passphrase, người dùng có thể đổi passphrase và **rewrap cùng DEK**. Khi đó logicalName của dữ liệu có thể giữ nguyên, trong khi `wrappedDekVersion`, KDF parameters và KEK metadata thay đổi.
+If a DEK is wrapped by a KEK derived from a passphrase, the user may change the passphrase and **rewrap the same DEK**. The data's logicalName can stay the same while `wrappedDekVersion`, KDF parameters, and KEK metadata change.
 
-Không cần tạo logicalName mới cho mọi lần người dùng đổi passphrase, trừ khi cấu trúc ứng dụng/policy có lý do rõ ràng. Nhưng cần thu hồi old wrapper ở các bản sao trong phạm vi kiểm soát.
+Do not generate a new logicalName every time a user changes a passphrase unless application/policy design explicitly requires it. However, revoke old wrappers on copies within your control.
 
-### 15.3. Không dùng naming để che đi việc lộ khóa
+### 15.3. Never use naming to disguise key compromise
 
-Nếu raw DEK bị lộ, đổi alias từ:
+If a raw DEK leaks, switching an alias from:
 
 ```text
 k1/prod/shared/orders/enc/records-old
 ```
 
-sang:
+to:
 
 ```text
 k1/prod/shared/orders/enc/records-new
 ```
 
-không cải thiện bí mật của DEK cũ. Phải thay vật liệu khóa và dữ liệu theo phạm vi rủi ro, đồng thời điều tra các bản sao/ciphertext bị ảnh hưởng.
+does nothing to restore secrecy of the old DEK. Replace the key material and affected data according to risk scope, and investigate exposed copies/ciphertexts.
 
 ---
 
-## 16. Case study: Quy ước đặt tên cho nền tảng bán hàng đa tenant
+## 16. Case study: Naming convention for a multi-tenant sales platform
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một nền tảng bán hàng cần quản lý:
+A sales platform manages:
 
-- AES DEK cho dữ liệu đơn hàng.
-- KMS KEK để wrap DEK.
-- HMAC keys xác thực webhook từ đối tác.
-- Ed25519/RSA signing keys cho hóa đơn và token.
-- TLS private keys hoặc keys dùng xác thực workload.
-- Recovery keys và dữ liệu backup.
-- Dev/staging/production cùng nhiều tenant.
+- AES DEKs for order data.
+- KMS KEKs for wrapping DEKs.
+- HMAC keys authenticating partner webhooks.
+- Ed25519/RSA signing keys for invoices and tokens.
+- TLS private keys or workload authentication keys.
+- Recovery keys and backup data.
+- Dev/staging/production across multiple tenants.
 
-Hệ thống đang có các tên:
+The system currently has names like:
 
 ```text
 prod-key
@@ -1201,20 +1201,20 @@ webhook-secret-tenant-email@example.org
 new-jwt-private-2026
 ```
 
-Điểm yếu: thiếu ý nghĩa ổn định, không có namespace tenant, lộ email trong tên, dễ nhầm key version với key purpose.
+Weaknesses: lacks stable semantics, lacks tenant namespace, leaks email in name, confuses key version with key purpose.
 
-### 16.2. Mẫu naming policy đề xuất
+### 16.2. Proposed naming policy model
 
-| Tài nguyên | Logical name minh họa | Vai trò |
+| Resource | Illustrative logical name | Role |
 |---|---|---|
-| Orders data | `k1/prod/shared/orders/enc/order-records` | Nhóm DEK bảo vệ nội dung đơn hàng |
-| Orders KEK | `k1/prod/shared/orders/wrap/order-deks` | KMS KEK bảo vệ DEK |
-| Payment webhook | `k1/prod/shared/billing/mac/partner-webhooks` | HMAC key theo đối tác/credential registry |
-| Token signing | `k1/prod/shared/identity/sign/service-tokens` | Signing key phục vụ token |
-| Invoice signing | `k1/prod/shared/billing/sign/invoices` | Khóa ký hóa đơn |
-| Tenant documents | `k1/prod/tenant/tnt-8f3a/enc/documents` | Nhóm DEK của tenant được xác thực |
+| Orders data | `k1/prod/shared/orders/enc/order-records` | DEK group protecting order content |
+| Orders KEK | `k1/prod/shared/orders/wrap/order-deks` | KMS KEK protecting DEKs |
+| Payment webhook | `k1/prod/shared/billing/mac/partner-webhooks` | HMAC key per partner/credential registry |
+| Token signing | `k1/prod/shared/identity/sign/service-tokens` | Signing key for tokens |
+| Invoice signing | `k1/prod/shared/billing/sign/invoices` | Invoice signing key |
+| Tenant documents | `k1/prod/tenant/tnt-8f3a/enc/documents` | DEK group for authenticated tenant |
 
-Trong thực tế, một nhãn `partner-webhooks` quá rộng nếu nhiều đối tác dùng **cùng một raw HMAC key**. Nên dùng một cấp registry/credential ID riêng cho mỗi đối tác:
+In practice, a `partner-webhooks` label is too broad if multiple partners share **the same raw HMAC key**. Use a per-partner registry/credential ID level:
 
 ```text
 Logical key group: k1/prod/shared/billing/mac/partner-webhooks
@@ -1222,9 +1222,9 @@ Credential ID: partner-07
 Immutable HMAC key ID: hmac-key-7v2
 ```
 
-Hoặc tạo logical name riêng cho từng credential với `resource` là opaque partner ID phù hợp giới hạn tên. Mục tiêu là **mỗi trust boundary có quyền và vật liệu khóa riêng**, không để tên nhóm làm lý do chia secret giữa mọi đối tác.
+Or create separate logical names per credential with `resource` set to an opaque partner ID fitting naming limits. The goal is **each trust boundary has distinct permissions and key material**, never letting a group name become an excuse to share secrets across partners.
 
-### 16.3. Registry và dòng chảy
+### 16.3. Registry and flow
 
 ```mermaid
 flowchart TD
@@ -1236,192 +1236,192 @@ flowchart TD
     Resolve --> Record["Data record stores actual version used"]
 ```
 
-**Không cho phép** một request từ tenant A chỉ định keyName tenant B rồi gọi KMS nếu workload có quyền KMS quá rộng. Server phải xác thực tenant và kiểm tra ràng buộc mapping.
+**Do not allow** a request from tenant A to specify tenant B's keyName and invoke KMS if the workload holds overly broad KMS permissions. The server must authenticate the tenant and enforce mapping constraints.
 
-### 16.4. Quy trình thay signing key
+### 16.4. Signing key replacement flow
 
-1. `identity/sign/service-tokens` đang trỏ tới Ed25519 key material `v3`.
-2. Tạo key `v4`, xác minh metadata và public key distribution.
-3. Ghi `v4` vào registry; nhận phê duyệt chuyển key theo policy.
-4. Alias chuyển sang `v4` cho token **mới**.
-5. Token cũ tiếp tục được verify bằng public key tương ứng của `v3` trong thời hạn cần thiết.
-6. Ngừng ký bằng `v3`; kiểm tra `kid` được resolve **chỉ trong trusted key set**.
-7. Dừng xác minh `v3` khi hết cửa sổ policy, lưu audit/chứng cứ tùy nghĩa vụ.
+1. `identity/sign/service-tokens` currently points to Ed25519 key material `v3`.
+2. Create key `v4`, verify metadata and public key distribution.
+3. Record `v4` in registry; obtain key switch approval per policy.
+4. Switch alias to `v4` for **new** tokens.
+5. Old tokens continue verifying with `v3`'s corresponding public key for the required window.
+6. Stop signing with `v3`; ensure `kid` resolves **only within the trusted key set**.
+7. Stop verifying `v3` once the policy window ends; retain audit/evidence per obligations.
 
-**Đừng để JWT `kid` do client gửi tùy ý quyết định một alias có thể trỏ sang khóa attacker.** Bên xác minh phải dùng issuer/trust config để giới hạn key selection.
+**Never let a client-sent JWT `kid` arbitrarily make an alias point to an attacker's key.** The verifier must use issuer/trust config to constrain key selection.
 
-### 16.5. Đổi KEK không làm đổi tên dữ liệu
+### 16.5. Changing a KEK does not change data names
 
-Một DEK của `orders/enc/order-records` được wrap dưới KEK `v3`. Sau khi rotate KEK sang `v4`, logical names vẫn như cũ, nhưng key version/reference trong record thay đổi theo rewrap.
+A DEK for `orders/enc/order-records` is wrapped under KEK `v3`. After rotating KEK to `v4`, the logical names remain identical, while the key version/reference inside records changes via rewrap.
 
-Cần kiểm thử:
+Test:
 
-- Giải mã dữ liệu mới.
-- Giải mã record cũ/backup.
-- Rewrap DEK an toàn và có kiểm tra tính toàn vẹn.
-- Đảm bảo không có ciphertext mất metadata về KEK cũ.
-- Khôi phục DR mà không khôi phục alias đích cũ trái phép.
+- Decrypting new data.
+- Decrypting old/backup records.
+- Safe DEK rewrap with integrity verification.
+- Ensuring no ciphertext loses metadata referencing the old KEK.
+- DR recovery without restoring stale alias targets unauthorizedly.
 
-### 16.6. Kiểm thử naming policy
+### 16.6. Naming policy tests
 
-| Kiểm thử | Kết quả kỳ vọng |
+| Test | Expected result |
 |---|---|
-| `k1/prod/shared/orders/enc/records` | Cú pháp hợp lệ; còn phải kiểm tra IAM/policy |
-| `k1/PROD/shared/orders/enc/records` | Bị từ chối vì không canonical |
-| `k1/prod/shared/orders/sign/../admin` | Bị từ chối do segment/cấu trúc sai |
-| `k1/prod/tenant/email@example.org/enc/records` | Bị từ chối theo grammar và quy tắc PII |
-| Đăng ký cùng logical name hai lần | Một đăng ký thành công, bản trùng bị từ chối |
-| Rotate active key `v3→v4` | Alias trỏ đích mới; immutable history còn |
-| Mất kết nối sau khi KMS tạo key | Registry reconcile bằng operation/resource ID, không tạo trùng mù quáng |
-| Pod stale cache còn key `v3` | Có thể phát hiện mapping version lệch và áp chính sách |
-| Khôi phục snapshot registry cũ | Phải phát hiện rollback hoặc drift |
-| Token chứa `kid` tùy ý | Không thoát khỏi trusted issuer key set |
-| Cross-tenant keyName | Authorization từ chối dù tên đúng cú pháp |
-| Xóa key version có ciphertext phụ thuộc | Bị chặn/hướng qua retention/migration |
+| `k1/prod/shared/orders/enc/records` | Valid syntax; IAM/policy still checked |
+| `k1/PROD/shared/orders/enc/records` | Rejected as non-canonical |
+| `k1/prod/shared/orders/sign/../admin` | Rejected due to invalid segment/structure |
+| `k1/prod/tenant/email@example.org/enc/records` | Rejected per grammar and PII rules |
+| Registering the same logical name twice | One registration succeeds, duplicate rejected |
+| Rotate active key `v3->v4` | Alias points to new target; immutable history preserved |
+| Connection lost after KMS creates key | Registry reconciles via operation/resource ID, avoiding blind duplicate creation |
+| Pod stale cache still holds key `v3` | Version mapping mismatch detected and policy applied |
+| Restoring old registry snapshot | Rollback or drift must be detected |
+| Token contains arbitrary `kid` | Cannot escape trusted issuer key set |
+| Cross-tenant keyName | Authorization denies even with valid syntax |
+| Deleting key version with dependent ciphertexts | Blocked/routed through retention/migration |
 
 ---
 
-## 17. Lỗi đặt tên khóa phổ biến
+## 17. Common key naming mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `key1`, `new-key`, `final-key` | Không biết owner/purpose/trạng thái thật | Grammar có env/scope/owner/purpose |
-| Nhét `active`, `old`, `final` vào tên | Lỗi thời sau rotation | State và active alias ở metadata |
-| Nhét email/tên khách hàng vào keyName | Rò PII qua console/log | Opaque IDs, kiểm soát metadata |
-| Dùng cùng tên ở dev/prod mà không tách scope | Dễ dùng nhầm môi trường | Phân tách account/IAM và namespace |
-| Đồng nhất logicalName với immutable key ID | Mất lịch sử khi alias cutover | Mapping registry có version |
-| Chỉ lưu alias khi mã hóa dữ liệu | Ciphertext lịch sử có thể trỏ sai key | Lưu immutable key ref/version |
-| Dùng keyName làm credential | Ai đoán tên có thể thử truy cập | Xác thực + authorization thực tế |
-| Dựa vào prefix tên để cho phép IAM | Alias có thể bị sửa hoặc input không đáng tin | Policy theo principal/resource/context |
-| Cho mọi tenant chỉ định keyName tùy ý | Confused deputy, cross-tenant access | Resolve từ tenant đã xác thực |
-| Tên có ký tự Unicode/homoglyph lẫn lộn | Collision, spoofing, audit khó | Canonical ASCII schema |
-| Adapter truncate tên provider | Hai tên khác có thể trùng | Từ chối/kiểm tra mapping một-một |
-| Tự chuyển uppercase về lowercase | Log và key selection không nhất quán | Từ chối tên noncanonical |
-| Tái sử dụng ID sau key deletion | Dữ liệu lịch sử có thể trỏ sai | Immutable IDs và tombstone |
-| Dùng thuật toán/size trong alias ổn định | Khó crypto migration, metadata drift | Algorithm ở metadata đáng tin |
-| Coi tên `sign` đủ để chứng minh non-repudiation | Không xác thực người ký, thời gian và quyền | PKI, key policy, signing audit |
-| Dùng một tên `webhook` để chia secret nhiều đối tác | Lộ một bên ảnh hưởng mọi bên | Credential/key riêng theo trust boundary |
-| Xem rename như key rotation | Không đổi key material hay ciphertext | Phân biệt rename, rewrap, re-encrypt |
-| Xóa key vì đổi tên | Mất khả năng decrypt/verify cũ | Kiểm tra dependencies, retention |
-| Log raw private key để tiện đối soát tên | Lộ bí mật mật mã | Chỉ lưu key ID/version/metadata |
+| Using `key1`, `new-key`, `final-key` | Unknown owner/purpose/true state | Grammar with env/scope/owner/purpose |
+| Embedding `active`, `old`, `final` in name | Becomes stale after rotation | Keep state and active alias in metadata |
+| Putting customer email/name in keyName | Leaks PII via consoles/logs | Opaque IDs, access-controlled metadata |
+| Same name in dev/prod without scope separation | Easy environment mix-up | Separate accounts/IAM and namespaces |
+| Equating logicalName with immutable key ID | History lost on alias cutover | Versioned mapping registry |
+| Storing only alias when encrypting data | Historical ciphertexts can point to wrong key | Store immutable key ref/version |
+| Treating keyName as a credential | Anyone guessing the name can attempt access | Real authentication + authorization |
+| Granting IAM based on name prefix | Aliases can change or input is untrusted | Policy by principal/resource/context |
+| Letting any tenant supply arbitrary keyName | Confused deputy, cross-tenant access | Resolve from authenticated tenant |
+| Unicode/homoglyph characters in names | Collisions, spoofing, difficult auditing | Canonical ASCII schema |
+| Provider adapter truncating names | Two distinct names collide | Reject/validate one-to-one mapping |
+| Auto-converting uppercase to lowercase | Inconsistent logs and key selection | Reject noncanonical names |
+| Reusing IDs after key deletion | Historical data points to wrong key | Immutable IDs and tombstones |
+| Embedding algorithm/size in stable alias | Hard crypto migration, metadata drift | Store algorithm in trusted metadata |
+| Assuming `sign` name proves non-repudiation | Signer identity, time, and authz unverified | PKI, key policy, signing audit |
+| One `webhook` name sharing secret across partners | One compromise hits all partners | Separate credentials/keys per trust boundary |
+| Treating rename as key rotation | Neither key material nor ciphertext changes | Distinguish rename, rewrap, re-encrypt |
+| Deleting key because of a rename | Loss of old decrypt/verify capability | Check dependencies, retention |
+| Logging raw private key to help reconcile names | Leaks cryptographic secrets | Log only key ID/version/metadata |
 
 ---
 
-## 18. Checklist áp dụng Key naming policy trong production
+## 18. Checklist for applying key naming policy in production
 
-### Chuẩn đặt tên
+### Naming standards
 
-- [ ] Có grammar và naming schema version được tài liệu hóa.
-- [ ] Tên logic có environment, scope, owner, purpose, resource theo chính sách.
-- [ ] Chỉ nhận canonical form, không âm thầm normalize khác nhau.
-- [ ] Có giới hạn ký tự, độ dài, reserved words và mapping tới provider.
-- [ ] Không có PII, secret, token, seed hay raw key material trong tên.
-- [ ] Có registry để kiểm tra uniqueness và reserved/tombstoned names.
-- [ ] Phân biệt immutable key ID, material version, alias và logical name.
+- [ ] Documented grammar and naming schema version.
+- [ ] Logical names include environment, scope, owner, purpose, and resource per policy.
+- [ ] Accept canonical form only; never silently normalize variants.
+- [ ] Character set, length, reserved words, and provider mappings constrained.
+- [ ] No PII, secrets, tokens, seeds, or raw key material in names.
+- [ ] Registry enforces uniqueness and checks reserved/tombstoned names.
+- [ ] Immutable key ID, material version, alias, and logical name clearly separated.
 
-### IAM và multi-tenant
+### IAM and multi-tenant
 
-- [ ] Xác thực principal trước khi resolve tên.
-- [ ] Tenant ID lấy từ ngữ cảnh tin cậy, không chỉ từ request.
-- [ ] Kiểm tra allowed operations theo key purpose và scope.
-- [ ] Quyền sửa alias và quyền dùng khóa được phân tách khi cần.
-- [ ] Không cho request chọn KMS locator/file/URL tùy ý.
-- [ ] Không coi prefix `prod`, `sign` hay `admin` là bằng chứng phân quyền.
-- [ ] Có audit của create, rename, alias cutover và key use.
+- [ ] Authenticate principal before resolving names.
+- [ ] Tenant ID derived from trusted context, not request input alone.
+- [ ] Allowed operations checked against key purpose and scope.
+- [ ] Alias-modification permissions separated from key-usage permissions where needed.
+- [ ] Requests cannot supply arbitrary KMS locators/files/URLs.
+- [ ] Prefixes `prod`, `sign`, or `admin` are never treated as authorization proof.
+- [ ] Auditing covers create, rename, alias cutover, and key use.
 
-### Vòng đời khóa
+### Key lifecycle
 
-- [ ] Alias/active pointer cập nhật có điều kiện và ghi lịch sử.
-- [ ] Dữ liệu đã mã hóa/ký lưu immutable key ref/version phù hợp.
-- [ ] DEK và KEK được phân loại riêng; key hierarchy có dependency mapping.
-- [ ] Không nhầm rename với rotate hoặc rewrap.
-- [ ] Có kiểm soát cache và trạng thái khi rotation/cutover.
-- [ ] Migration tên không tự xóa key cũ đang được dùng cho lịch sử.
-- [ ] Có quy trình tombstone, disable/destroy và backup/DR.
+- [ ] Alias/active pointers update conditionally and record history.
+- [ ] Encrypted/signed data stores appropriate immutable key ref/version.
+- [ ] DEKs and KEKs classified separately; key hierarchy has dependency mapping.
+- [ ] Renaming is never confused with rotating or rewrapping.
+- [ ] Caches and state are controlled during rotation/cutover.
+- [ ] Name migration does not automatically delete old keys still needed for history.
+- [ ] Tombstone, disable/destroy, and backup/DR processes exist.
 
-### Vận hành
+### Operations
 
-- [ ] Collector/provider adapter là read-only khi kiểm kê.
-- [ ] Có reconciliation giữa registry và KMS/HSM.
-- [ ] Có detection về key mapping drift, collision, stale aliases.
-- [ ] IaC pipeline validate schema và quyền trước CreateKey.
-- [ ] Có quy trình xử lý lỗi nửa chừng giữa KMS và registry.
-- [ ] Có owner/phê duyệt rõ và policy version được lưu.
-- [ ] Đã kiểm thử multi-node, concurrent create, restore và backward compatibility.
-
----
-
-## 19. Câu hỏi tự kiểm tra
-
-**Câu 1.** Vì sao `orders-key-current-v3` là tên dễ gây nhầm sau rotation?
-
-**Gợi ý:** `current` có thể thay đổi trong khi `v3` là bản cụ thể; tên logic nên ổn định, còn active key ID và version phải nằm ở metadata.
-
-**Câu 2.** Nếu `alias/orders-data` chuyển từ KEK-v3 sang KEK-v4, record ciphertext cũ cần lưu gì?
-
-**Gợi ý:** immutable wrapping key reference/version thực tế hoặc metadata đủ để tìm khóa bọc cũ, không chỉ alias hiện tại.
-
-**Câu 3.** Tên `k1/prod/shared/orders/sign/invoices` có đủ để cho request gọi KMS Sign không?
-
-**Gợi ý:** không. Cần xác thực principal, IAM/policy, quyền nghiệp vụ và key state.
-
-**Câu 4.** Nên đưa email khách hàng vào logicalName để tiện tìm kiếm không?
-
-**Gợi ý:** không. Tên có thể xuất hiện trong log/console; dùng opaque ID và registry metadata có bảo vệ.
-
-**Câu 5.** Vì sao `kid` trong JWT không chứng minh ai đã ký?
-
-**Gợi ý:** `kid` do header mang theo; verifier phải giới hạn việc chọn public key trong trusted key set của issuer được xác thực.
-
-**Câu 6.** Dùng cùng một logicalName cho dev và prod có tự làm hai môi trường dùng chung khóa không?
-
-**Gợi ý:** tùy namespace/provider mapping; nguy cơ nhầm tăng nếu không tách environment/account/IAM. Tên phải phản ánh ranh giới nhưng IAM mới thực thi quyền.
-
-**Câu 7.** Tại sao đổi KEK alias không đồng nghĩa DEK đã được rewrap?
-
-**Gợi ý:** alias chỉ chuyển đích tham chiếu; các bản wrapped DEK cũ vẫn có thể phụ thuộc KEK v3.
-
-**Câu 8.** Một HSM key có tên không hợp grammar mới nhưng đã dùng ký tài liệu 5 năm. Có nên xóa tạo lại ngay?
-
-**Gợi ý:** không; phải đánh giá identity, chứng cứ, cryptoperiod và khả năng xác minh lịch sử. Có thể chuyển logical mapping trước, giữ vật liệu cũ theo policy.
-
-**Câu 9.** Vì sao regex không đủ chống cross-tenant access?
-
-**Gợi ý:** regex chỉ xét cú pháp. Tenant ownership và permissions phải được kiểm tra từ session/registry/KMS policy đáng tin.
-
-**Câu 10.** Tại sao cần tombstone cho logicalName đã retire?
-
-**Gợi ý:** tránh reuse làm cache, backup, audit hoặc client cũ resolve sang key không liên quan.
-
-**Câu 11.** Thông tin `keyLengthBits=256` có nên nằm trong tên thay cho metadata không?
-
-**Gợi ý:** không nên phụ thuộc vào tên làm nguồn chân lý. Kích thước/thuật toán phải được xác minh bằng key spec/provider để hỗ trợ migration và audit.
-
-**Câu 12.** Khi IaC chạy CreateKey thành công nhưng mất response trước khi ghi registry, nên làm gì?
-
-**Gợi ý:** reconcile bằng resource ID/operation ID/idempotency theo provider; tránh tạo nhiều khóa do retry vô điều kiện.
+- [ ] Inventory collectors/provider adapters are read-only during reconciliation.
+- [ ] Reconciliation runs between registry and KMS/HSM.
+- [ ] Detection exists for key mapping drift, collisions, and stale aliases.
+- [ ] IaC pipelines validate schema and permissions before CreateKey.
+- [ ] Partial-failure recovery exists between KMS and registry.
+- [ ] Clear owner/approval and policy version recorded.
+- [ ] Tested for multi-node, concurrent creation, restore, and backward compatibility.
 
 ---
 
-## 20. Tổng kết
+## 19. Self-check questions
 
-**Key naming policy** là quy ước giúp hệ thống xác định và kiểm soát **vai trò, phạm vi và trách nhiệm** của khóa mật mã. Cần phân biệt:
+**Q1.** Why is `orders-key-current-v3` a confusing name after rotation?
 
-- **Logical name:** mô tả mục đích sử dụng ổn định.
-- **Alias:** tham chiếu có thể đổi đích.
-- **Immutable key ID/material version:** tham chiếu khóa thực tế đã dùng để mã hóa, ký hoặc bọc DEK.
-- **Metadata:** thuật toán, độ dài khóa, owner, state, policy, cryptoperiod, nguồn tạo và quan hệ với dữ liệu.
+**Hint:** `current` changes while `v3` is specific; logical names should remain stable, while active key ID and version belong in metadata.
 
-Một chính sách đặt tên an toàn phải có **grammar, namespace uniqueness, kiểm soát tenant/environment, hạn chế PII, registry đối soát, alias history, IAM, audit và quy trình migration**. Tên đúng không thay thế authorization; đổi tên không thay thế rotation, rewrap hay mã hóa lại dữ liệu.
+**Q2.** If `alias/orders-data` switches from KEK-v3 to KEK-v4, what must old ciphertext records store?
 
-Trong module quản lý khóa, naming policy tạo ra một **lớp quản trị và khả năng truy vết** để các bước sinh, cấp phát, sử dụng, xoay vòng, thu hồi và hủy khóa có thể được thực hiện mà không đánh mất mối quan hệ giữa **khóa thực tế, dữ liệu được bảo vệ, quyền truy cập và bằng chứng lịch sử**.
+**Hint:** The actual immutable wrapping key reference/version or metadata sufficient to locate the old wrapping key, not just the current alias.
 
-### Tài liệu nền
+**Q3.** Is the name `k1/prod/shared/orders/sign/invoices` enough to allow a request to call KMS Sign?
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key identification, usage, lifecycle và quản lý khóa.
-- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — thiết kế kiến trúc và yêu cầu hệ quản lý khóa.
-- **NIST SP 800-152**, *A Profile for U.S. Federal Cryptographic Key Management Systems* — mẫu yêu cầu và quản trị hệ thống khóa.
-- **RFC 7517**, *JSON Web Key (JWK)* — tham số và ý nghĩa của key ID (`kid`) trong JWK.
-- **RFC 7515**, *JSON Web Signature (JWS)* — lựa chọn khóa, header và xác minh chữ ký theo giao thức.
-- **OWASP Key Management Cheat Sheet** — thực hành quản lý, phân loại và bảo vệ khóa.
-- **OWASP Secrets Management Cheat Sheet** — quản trị bí mật, metadata và quyền truy cập.
+**Hint:** No. Principal authentication, IAM/policy, business authorization, and key state are required.
+
+**Q4.** Should customer email addresses be placed in logicalName for easier searching?
+
+**Hint:** No. Names can appear in logs/consoles; use opaque IDs and protected registry metadata.
+
+**Q5.** Why does `kid` in a JWT not prove who signed it?
+
+**Hint:** `kid` is carried in the header; the verifier must constrain public key selection to the trusted key set of an authenticated issuer.
+
+**Q6.** Does using the same logicalName for dev and prod automatically cause the two environments to share a key?
+
+**Hint:** Depends on namespace/provider mapping; confusion risk increases without separating environment/account/IAM. Names must reflect boundaries, yet IAM actually enforces permissions.
+
+**Q7.** Why does changing a KEK alias not mean DEKs have been rewrapped?
+
+**Hint:** An alias only repoints a reference; existing wrapped DEKs may still depend on KEK v3.
+
+**Q8.** An HSM key has a name violating the new grammar but has signed documents for 5 years. Should it be deleted and recreated immediately?
+
+**Hint:** No; assess identity, evidence, cryptoperiod, and historical verification needs. Migrate logical mapping first and retain old material per policy.
+
+**Q9.** Why is regex insufficient to prevent cross-tenant access?
+
+**Hint:** Regex only checks syntax. Tenant ownership and permissions must be verified from trusted session/registry/KMS policies.
+
+**Q10.** Why are tombstones needed for retired logicalNames?
+
+**Hint:** To prevent reuse from causing caches, backups, audits, or legacy clients to resolve to an unrelated key.
+
+**Q11.** Should `keyLengthBits=256` live in the name instead of metadata?
+
+**Hint:** Do not rely on names as the source of truth. Size/algorithm must be verified via key spec/provider to support migration and auditing.
+
+**Q12.** When IaC runs CreateKey successfully but loses the response before writing to the registry, what should happen?
+
+**Hint:** Reconcile using provider resource ID/operation ID/idempotency; avoid creating duplicate keys via unconditional retries.
+
+---
+
+## 20. Summary
+
+**Key naming policy** is a convention helping systems identify and govern the **role, scope, and accountability** of cryptographic keys. Distinguish:
+
+- **Logical name:** describes stable intended use.
+- **Alias:** mutable target reference.
+- **Immutable key ID/material version:** actual key reference used to encrypt, sign, or wrap DEKs.
+- **Metadata:** algorithm, key length, owner, state, policy, cryptoperiod, origin, and data relationships.
+
+A secure naming policy requires **grammar, namespace uniqueness, tenant/environment controls, PII restrictions, registry reconciliation, alias history, IAM, auditing, and migration processes**. Good names do not replace authorization; renaming does not replace rotation, rewrapping, or re-encrypting data.
+
+Within the key management module, naming policy forms a **governance and traceability layer** so generation, provisioning, storage, usage, rotation, revocation, and destruction can proceed without losing track of the link between **actual keys, protected data, access permissions, and historical evidence**.
+
+### Foundational references
+
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key identification, usage, lifecycle, and key management.
+- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — architectural design and requirements for key management systems.
+- **NIST SP 800-152**, *A Profile for U.S. Federal Cryptographic Key Management Systems* — sample requirements and governance for key management systems.
+- **RFC 7517**, *JSON Web Key (JWK)* — parameters and meaning of key ID (`kid`) in JWK.
+- **RFC 7515**, *JSON Web Signature (JWS)* — key selection, headers, and protocol signature verification.
+- **OWASP Key Management Cheat Sheet** — practices for managing, classifying, and protecting keys.
+- **OWASP Secrets Management Cheat Sheet** — governing secrets, metadata, and access controls.

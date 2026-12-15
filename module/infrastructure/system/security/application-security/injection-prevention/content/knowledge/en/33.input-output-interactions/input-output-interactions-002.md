@@ -1,116 +1,116 @@
-# Encoding không thay authorization: giữ tách biệt dữ liệu, cú pháp và quyền truy cập
+# Encoding Does Not Replace Authorization: Keeping Data, Syntax, and Access Rights Separate
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **encoding/escaping**, **serialization**, **parameterization**, **authentication**, **authorization** và vì sao chúng giải quyết những câu hỏi bảo mật khác nhau.
-2. Chỉ ra một giá trị được encode đúng trong HTML, JavaScript, URL, JSON hoặc SQL vẫn có thể **lộ dữ liệu hoặc thực hiện hành động vượt quyền**.
-3. Phân biệt **BOLA/IDOR**, **broken function-level authorization**, **broken object property-level authorization** và **mass assignment** với các dạng injection.
-4. Thiết kế pipeline **nhận input → parse/validate → xác thực → phân quyền → gọi sink an toàn → encode output theo ngữ cảnh**.
-5. Áp dụng **tenant/object/field/action authorization** trước khi đọc, sửa, export hoặc hiển thị dữ liệu; không coi ID hợp lệ, escaped hoặc signed là quyền truy cập.
-6. Kết hợp **SQL parameter binding** với điều kiện truy vấn theo tenant/người sở hữu và database privileges/RLS khi phù hợp.
-7. Nhận diện sai lầm khi dùng JSON encoder, HTML escaping, URL encoding, Base64, chữ ký, CSP hoặc sanitizer như một cơ chế cấp quyền.
-8. Bảo vệ các đường đi ít hiển nhiên như GraphQL nested fields, cache, background job, CSV export, object storage, WebSocket, template render và second-order processing.
-9. Xây dựng bài kiểm thử **cả tính đúng đắn của encoding lẫn quyết định authorization**, có negative cases giữa tenant A và tenant B.
-10. Review thiết kế hệ thống theo hai ranh giới độc lập: **data-versus-syntax** và **principal-versus-resource/action**.
+1. Explain **encoding/escaping**, **serialization**, **parameterization**, **authentication**, and **authorization**, and why they solve different security questions.
+2. Demonstrate how a value properly encoded in HTML, JavaScript, URL, JSON, or SQL can still **leak data or perform unauthorized actions**.
+3. Distinguish **BOLA/IDOR**, **broken function-level authorization**, **broken object property-level authorization**, and **mass assignment** from injection vulnerabilities.
+4. Design a pipeline: **receive input → parse/validate → authenticate → authorize → invoke safe sink → encode output contextually**.
+5. Enforce **tenant/object/field/action authorization** before reading, modifying, exporting, or displaying data; never treat a valid, escaped, or signed ID as access permission.
+6. Combine **SQL parameter binding** with tenant/owner query conditions and database privileges/RLS where appropriate.
+7. Identify mistakes when using JSON encoders, HTML escaping, URL encoding, Base64, signatures, CSP, or sanitizers as an access control mechanism.
+8. Protect less obvious paths such as GraphQL nested fields, caches, background jobs, CSV exports, object storage, WebSockets, template rendering, and second-order processing.
+9. Build tests for **both encoding correctness and authorization decisions**, including negative cases between tenant A and tenant B.
+10. Review system designs along two independent boundaries: **data-versus-syntax** and **principal-versus-resource/action**.
 
-## 1. Thông điệp trung tâm: hai câu hỏi, hai loại kiểm soát
+## 1. Core Message: Two Questions, Two Control Types
 
-**Output encoding** làm cho một giá trị được biểu diễn như **dữ liệu trong ngữ cảnh đích**, chẳng hạn HTML text, HTML attribute, JavaScript literal, URL component hoặc CSS value.
+**Output encoding** ensures a value is represented as **data in a target context**, such as HTML text, HTML attribute, JavaScript literal, URL component, or CSS value.
 
-**Authorization** xác định **một principal** (user, service hoặc workload) **có được phép thực hiện hành động nào trên tài nguyên nào, ở phạm vi nào**.
+**Authorization** determines **which principal** (user, service, or workload) **is allowed to perform which action on which resource, and within what scope**.
 
-Hai câu hỏi này không thay thế nhau:
+These two questions do not replace each other:
 
-- Encoding hỏi: *Giá trị này có bị trình phân tích cú pháp đích hiểu thành lệnh, markup hay biểu thức không?*
-- Authorization hỏi: *Người gọi có quyền nhìn thấy, sửa đổi, gửi đi hoặc thực thi hành động liên quan đến giá trị/tài nguyên này không?*
+- Encoding asks: *Will this value be interpreted by the target parser as a command, markup, or expression?*
+- Authorization asks: *Does the caller have permission to view, modify, send, or execute an action involving this value/resource?*
 
-Ví dụ, đoạn HTML đã escape hoàn hảo vẫn có thể chứa **số dư tài khoản của người khác**. Một SQL query có placeholders và hoàn toàn không có SQL injection vẫn có thể đọc **mọi đơn hàng của mọi tenant** nếu thiếu điều kiện phân quyền.
+For example, a perfectly escaped HTML snippet can still contain **someone else's account balance**. A SQL query with placeholders and zero SQL injection can still read **every order of every tenant** if an authorization condition is missing.
 
-Ngược lại, một principal **được cấp quyền** xem bình luận vẫn có thể gặp **XSS** nếu nội dung bình luận được đưa vào `innerHTML` mà không xử lý đúng HTML context.
+Conversely, a principal **authorized** to view a comment can still suffer **XSS** if the comment content is inserted into `innerHTML` without proper HTML context handling.
 
-> Nguyên tắc xuyên suốt: **Được phép truy cập không đồng nghĩa được phép diễn giải dữ liệu thành cú pháp; dữ liệu đã được encode an toàn không đồng nghĩa được phép truy cập.**
+> Guiding principle: **Being allowed access does not mean being allowed to interpret data as syntax; safely encoded data does not mean access is allowed.**
 
-## 2. Input/output relationship: nhìn vào toàn bộ đường dữ liệu
+## 2. Input/Output Relationship: Looking at the Entire Data Path
 
 ```mermaid
 flowchart TD
     A["Client/API/queue/file"] --> B["Parse, type & size validation"]
     B --> C["Authenticated principal"]
     C --> D{"Authorize action + tenant + object + field"}
-    D -- "Deny" --> X["Không đọc/không sửa/không trả dữ liệu"]
-    D -- "Allow" --> E["Data access với scope đã xác minh"]
+    D -- "Deny" --> X["Do not read/modify/return data"]
+    D -- "Allow" --> E["Data access with verified scope"]
     E --> F["Bounded domain result / DTO"]
     F --> G{"Output sink"}
-    G --> H["HTML text → encode hoặc textContent"]
-    G --> I["JSON → serializer và content-type"]
+    G --> H["HTML text → encode or textContent"]
+    G --> I["JSON → serializer and content-type"]
     G --> J["URL → URL policy + component encoding"]
     G --> K["SQL → parameter binding"]
     G --> L["CSV/log/queue → sink-specific protections"]
 ```
 
-Trong một hệ thống, quyền có thể phải được kiểm tra **trước hoặc tại từng data access/side effect**. Một số quyết định field-level chỉ thực hiện được sau khi biết object cụ thể, nhưng phải tránh đưa field nhạy cảm ra response/log/cache khi chưa có quyền.
+In a system, permissions may need to be checked **before or at each data access/side effect**. Some field-level decisions can only be made after the specific object is known, but sensitive fields must be kept out of responses/logs/caches when unauthorized.
 
-Pipeline trên không có nghĩa “authorization một lần là xong”. Khi dữ liệu hoặc action thay đổi, có thể cần **re-authorize** ở domain method, repository, nested resolver hoặc worker tiêu thụ job.
+The pipeline above does not mean "authorize once and be done." When data or action changes, it may be necessary to **re-authorize** in domain methods, repositories, nested resolvers, or workers consuming jobs.
 
-**Encoding càng ở gần sink càng tốt**, vì chỉ lúc đó ta biết chính xác grammar nào sẽ diễn giải giá trị. **Authorization càng gắn với resource/action càng tốt**, vì chỉ lúc đó có đủ identity, ownership và scope để quyết định quyền.
+**Keep encoding as close to the sink as possible**, because only then do you know the exact grammar that will interpret the value. **Keep authorization as close to the resource/action as possible**, because only then are identity, ownership, and scope available to decide permissions.
 
-## 3. Authentication, authorization, validation, encoding: bảng phân biệt
+## 3. Authentication, Authorization, Validation, Encoding: Comparison Table
 
-| Kiểm soát | Câu hỏi chính | Ví dụ | Nó không chứng minh điều gì? |
+| Control | Primary question | Example | What does it not prove? |
 | --- | --- | --- | --- |
-| **Authentication** | Người gọi là ai? | Session/JWT được xác minh | Có quyền đọc order khác |
-| **Authorization** | Được làm gì với resource nào? | `orders.read` trên order thuộc tenant A | Output không gây XSS |
-| **Input validation** | Dữ liệu có đúng schema/type/range? | ID có cấu trúc `ord_*`, limit 1–100 | ID thuộc sở hữu người gọi |
-| **Canonicalization** | Hai biểu diễn có cùng ý nghĩa? | Normalize URL/path/Unicode theo contract | Resource được phép truy cập |
-| **Encoding/escaping** | Dữ liệu có giữ nguyên vai trò là data ở sink? | HTML text encoding, JS-safe JSON | Data không nhạy cảm hoặc được quyền xem |
-| **Parameterization** | Values có tách khỏi query syntax? | SQL `WHERE id = $1` | Query có tenant filter |
-| **Sanitization** | Subset rich content nào được phép? | HTML sanitizer theo policy | Người xem được phép xem content |
-| **Integrity/signature** | Bytes/claims có bị sửa, do issuer nào? | HMAC/JWS | Quyền còn hiệu lực ở resource/action hiện tại |
-| **CSP/Trusted Types** | Giới hạn script/DOM sinks ở browser | CSP script policy | Server không trả PII chéo tenant |
-| **Least privilege** | Process/role có quyền tối thiểu? | DB role chỉ đọc những views được duyệt | Mọi request của role đều có quyền trên mọi record |
+| **Authentication** | Who is the caller? | Verified session/JWT | Permission to read another order |
+| **Authorization** | What can be done to which resource? | `orders.read` on an order in tenant A | Output will not cause XSS |
+| **Input validation** | Does data match schema/type/range? | ID matches `ord_*`, limit 1–100 | ID is owned by the caller |
+| **Canonicalization** | Do two representations have the same meaning? | Normalize URL/path/Unicode per contract | Resource is authorized for access |
+| **Encoding/escaping** | Does data stay data at the sink? | HTML text encoding, JS-safe JSON | Data is non-sensitive or allowed to be viewed |
+| **Parameterization** | Are values separated from query syntax? | SQL `WHERE id = $1` | Query includes a tenant filter |
+| **Sanitization** | Which subset of rich content is permitted? | Policy-based HTML sanitizer | Viewer is authorized to see content |
+| **Integrity/signature** | Were bytes/claims altered, by which issuer? | HMAC/JWS | Permission is still valid for the current resource/action |
+| **CSP/Trusted Types** | Restricts script/DOM sinks in the browser | CSP script policy | Server does not leak cross-tenant PII |
+| **Least privilege** | Does the process/role have minimal permissions? | DB role only reads approved views | Every request of the role is authorized for every record |
 
-**Tên gọi tương tự không đồng nghĩa tác dụng tương tự.** “Escape chuỗi”, “sanitize”, “validate” và “authenticate” không nên được dùng thay nhau trong code review hoặc tài liệu kiến trúc.
+**Similar-sounding names do not imply similar effects.** "Escape string," "sanitize," "validate," and "authenticate" must not be used interchangeably in code reviews or architecture documents.
 
-## 4. Hai trust boundaries cần bảo vệ độc lập
+## 4. Two Trust Boundaries to Protect Independently
 
-Có thể mô hình hóa hai trục:
+We can model two axes:
 
 ```text
-Trục A — Ngôn ngữ/cú pháp:
+Axis A — Language/syntax:
   Untrusted value
-     → parser / serializer / encoder đúng ngữ cảnh
-     → data, không trở thành HTML/JS/SQL/OS command syntax
+     → context-appropriate parser / serializer / encoder
+     → data, does not become HTML/JS/SQL/OS command syntax
 
-Trục B — Quyền truy cập:
+Axis B — Access rights:
   Authenticated principal
      → action + resource + tenant + field policy
-     → cho phép / từ chối data access hoặc side effect
+     → allow / deny data access or side effect
 ```
 
-Khi chỉ bảo vệ một trục:
+When only one axis is protected:
 
-| | Encoding đúng | Encoding sai |
+| | Correct encoding | Incorrect encoding |
 | --- | --- | --- |
-| **Authorization đúng** | Kết quả mong muốn khi còn các lớp bảo vệ cần thiết | Có thể XSS/SQLi/command injection dù người dùng có quyền xem data |
-| **Authorization sai** | Có thể lộ/sửa data ngoài quyền dù payload không thể thành lệnh | Có thể đồng thời injection và broken access control |
+| **Correct authorization** | Desired outcome when other required layers are present | Possible XSS/SQLi/command injection even if user is authorized to view data |
+| **Incorrect authorization** | Unauthorized data exposure/modification possible even if payload cannot become commands | Simultaneous injection and broken access control possible |
 
-Đối với một số sinks, authorization còn cần **kiểm soát capability**. Ví dụ, chỉ vì người dùng được phép cấu hình URL webhook không có nghĩa backend được phép gửi HTTP tới mọi host; đó là bài toán authorization/policy cho **network destination**, không chỉ là percent-encoding.
+For certain sinks, authorization also requires **capability control**. For example, just because a user is allowed to configure a webhook URL does not mean the backend is allowed to send HTTP requests to any host; that is an authorization/policy problem for **network destination**, not merely percent-encoding.
 
-## 5. Ví dụ 1: SQL query đã parameterize nhưng vẫn IDOR/BOLA
+## 5. Example 1: Parameterized SQL Query Still Vulnerable to IDOR/BOLA
 
-Một service nhận ID đơn hàng:
+A service receives an order ID:
 
 ```http
 GET /api/orders/ord_501
 Authorization: Bearer [token]
 ```
 
-Mã truy vấn:
+Query code:
 
 ```javascript
-// KHÔNG ĐỦ: SQL injection đã được ngăn nhưng object authorization chưa có.
+// INSUFFICIENT: SQL injection is prevented, but object authorization is missing.
 async function getOrder(db, orderId) {
   const result = await db.query(
     "SELECT id, tenant_id, total_cents FROM sales.orders WHERE id = $1",
@@ -120,11 +120,11 @@ async function getOrder(db, orderId) {
 }
 ```
 
-`$1` ngăn `orderId` thay đổi SQL grammar. **Tuy nhiên**, nếu tenant A biết được `ord_501` của tenant B, query vẫn trả về record vì chỉ kiểm tra ID.
+`$1` prevents `orderId` from altering SQL grammar. **However**, if tenant A learns tenant B's `ord_501`, the query still returns the record because it only checks ID.
 
-Đây là ví dụ **BOLA (Broken Object Level Authorization)**; trên các API truyền object ID, nó thường xuất hiện dưới tên **IDOR (Insecure Direct Object Reference)**.
+This is an example of **BOLA (Broken Object Level Authorization)**; on APIs passing object IDs, it commonly appears under the name **IDOR (Insecure Direct Object Reference)**.
 
-### Sửa bằng tenant scope và quyền trên object
+### Fix with tenant scope and object permissions
 
 ```javascript
 async function getAuthorizedOrder(db, principal, orderId) {
@@ -144,53 +144,53 @@ async function getAuthorizedOrder(db, principal, orderId) {
 }
 ```
 
-Đây là mẫu **tenant-scoped query** nhưng chưa phải toàn bộ policy trong mọi domain. Nếu cùng tenant có nhiều dự án/đơn hàng với owners khác nhau, vẫn cần kiểm tra **đúng object/action** theo ownership, team hoặc ACL.
+This is a **tenant-scoped query** pattern, though not the complete policy for every domain. If the same tenant has multiple projects/orders with different owners, **proper object/action checks** by ownership, team, or ACL are still needed.
 
-**Lưu ý:**
+**Notes:**
 
-- `principal.tenantId` phải đến từ identity/context đã được xác thực và authorize, **không phải `req.query.tenantId`**.
-- `orders.read` chỉ là role/scope ví dụ; service phải phân giải scope theo resource/context thực tế.
-- Trả về `null` cho đối tượng không được thấy có thể hạn chế enumeration theo thiết kế, nhưng response semantics phải nhất quán và không rò qua timings/error details.
-- Database role/RLS là defense-in-depth; không thay business policy.
+- `principal.tenantId` must come from an authenticated and authorized identity/context, **not `req.query.tenantId`**.
+- `orders.read` is just an illustrative role/scope; the service must resolve scope per actual resource/context.
+- Returning `null` for unauthorized objects can limit enumeration by design, but response semantics must be consistent and not leak via timings/error details.
+- Database roles/RLS are defense-in-depth; they do not replace business policy.
 
-## 6. Vì sao `encodeURIComponent(orderId)` không cấp quyền?
+## 6. Why Does `encodeURIComponent(orderId)` Not Grant Authorization?
 
-Một frontend có thể dựng URL an toàn về cú pháp:
+A frontend might construct a syntactically safe URL:
 
 ```javascript
 const encodedId = encodeURIComponent(orderId);
 const response = await fetch("/api/orders/" + encodedId);
 ```
 
-`encodeURIComponent` giúp biểu diễn ID trong **một URL component** mà không vô tình tạo dấu phân cách path/query. Nó không xác minh:
+`encodeURIComponent` helps represent the ID inside **a URL component** without accidentally creating path/query delimiters. It does not verify:
 
-- ID có tồn tại hay không.
-- ID thuộc tenant/người dùng nào.
-- Người gọi được phép thực hiện `GET` hay `PATCH` trên ID đó không.
-- Endpoint có trả trường nhạy cảm quá mức không.
-- Backend có scope query trên record không.
+- Whether the ID exists.
+- Which tenant/user owns the ID.
+- Whether the caller is permitted to perform `GET` or `PATCH` on that ID.
+- Whether the endpoint returns overly sensitive fields.
+- Whether the backend scopes the query on the record.
 
-Ngay cả một ID là UUID random không đoán được hoặc được Base64-encode cũng **không là thay thế tổng quát cho object-level authorization**. Khó đoán có thể giảm khả năng dò đoán, nhưng IDs vẫn có thể lộ qua logs, URLs, referrers, emails hoặc shared links.
+Even an unpredictable random UUID or a Base64-encoded ID **is not a general replacement for object-level authorization**. Unpredictability can reduce guessing, but IDs can still leak through logs, URLs, referrers, emails, or shared links.
 
-### Chỗ đặt kiểm soát
+### Where controls belong
 
 ```text
 Client:
-  encodeURIComponent(orderId) để tạo URL hợp lệ
+  encodeURIComponent(orderId) to construct a valid URL
 
 Server:
   parse/validate route parameter
   authenticate principal
-  authorize read/update/delete trên orderId
-  query theo scope quyền
-  encode output theo HTML/JSON/CSV sink
+  authorize read/update/delete on orderId
+  query within authorized scope
+  encode output for HTML/JSON/CSV sink
 ```
 
-Bảo vệ **cú pháp URL** ở client không làm một **resource** trở nên thuộc quyền của client.
+Protecting **URL syntax** on the client does not make a **resource** belong to the client.
 
-## 7. Ví dụ 2: HTML escaping đúng nhưng dữ liệu nhạy cảm vẫn bị lộ
+## 7. Example 2: Proper HTML Escaping Yet Sensitive Data Still Leaks
 
-Giả sử backend tạo bảng thông tin khách hàng:
+Suppose the backend generates a customer details panel:
 
 ```html
 <div class="customer">
@@ -198,12 +198,12 @@ Giả sử backend tạo bảng thông tin khách hàng:
 </div>
 ```
 
-Ngay cả nếu `ESCAPED_EMAIL` đã được HTML-text-encode đúng, browser vẫn hiển thị **địa chỉ email**. Nếu người xem không có quyền truy cập thông tin đó, đây là **data exposure/field-level authorization failure**, không phải XSS.
+Even if `ESCAPED_EMAIL` is properly HTML-text-encoded, the browser still displays the **email address**. If the viewer lacks permission to access that information, this is a **data exposure/field-level authorization failure**, not XSS.
 
-Mẫu server sai:
+Flawed server pattern:
 
 ```javascript
-// KHÔNG ĐỦ: formatter escape HTML an toàn nhưng field-level auth bỏ qua.
+// INSUFFICIENT: formatter escapes HTML safely, but field-level auth is skipped.
 const dto = {
   displayName: customer.displayName,
   email: customer.privateEmail,
@@ -211,7 +211,7 @@ const dto = {
 return renderEscapedHtml(dto);
 ```
 
-Mẫu đúng về data access:
+Correct data-access pattern:
 
 ```javascript
 const dto = {
@@ -224,50 +224,50 @@ const dto = {
 return renderHtmlWithContextualEscaping(dto);
 ```
 
-`authz.can` và `renderHtmlWithContextualEscaping` là các interfaces minh họa, không phải built-in APIs. Đối với nhiều trường nhạy cảm, tốt hơn **không tải field** ngay từ repository nếu người gọi không có quyền, thay vì load toàn bộ rồi xóa ở presentation layer.
+`authz.can` and `renderHtmlWithContextualEscaping` are illustrative interfaces, not built-in APIs. For many sensitive fields, it is better **not to load the field** from the repository at all if the caller lacks permission, rather than loading everything and stripping it in the presentation layer.
 
-**Hai điều đều cần đúng:**
+**Two things must both hold:**
 
-1. Người xem có quyền thấy email.
-2. Khi render, email là text/attribute đúng context, không phải HTML source.
+1. The viewer is authorized to see the email.
+2. When rendered, the email is context-appropriate text/attribute, not HTML source.
 
-Encoding chỉ giải quyết mục (2).
+Encoding only solves item (2).
 
-## 8. Authentication không suy ra authorization
+## 8. Authentication Does Not Imply Authorization
 
-Một API chỉ có middleware:
+An API with only middleware:
 
 ```javascript
 app.get("/api/customers/:id", requireLogin, handler);
 ```
 
-chỉ chứng minh request được gửi bởi **một principal đã xác thực**. Nó chưa chứng minh principal đó có quyền trên `:id` hoặc các field trả về.
+only proves the request was sent by **an authenticated principal**. It does not prove that principal has permissions on `:id` or the returned fields.
 
-Câu hỏi cần xác định:
+Questions to establish:
 
-- Principal thuộc tenant nào?
-- Với resource cụ thể, principal là owner, member, admin hay khách ngoài?
-- Action là read, update, delete, export, invite hay share?
-- Scope theo project/organization/record/field có yêu cầu riêng không?
-- Role hiện tại còn hiệu lực hay đã thu hồi?
-- Service-to-service caller có quyền rộng hơn người dùng cuối không?
+- Which tenant does the principal belong to?
+- For the specific resource, is the principal an owner, member, admin, or external guest?
+- Is the action read, update, delete, export, invite, or share?
+- Are there specific project/organization/record/field scope requirements?
+- Is the current role still active or has it been revoked?
+- Does a service-to-service caller have broader privileges than the end user?
 
-**Authorization = quyết định dựa trên principal + action + resource + context.** Một token ký đúng có thể được đưa vào requests với ID của người khác; token xác thực danh tính không tự cấp quyền trên mọi ID.
+**Authorization = decision based on principal + action + resource + context.** A properly signed token can be sent in requests with someone else's ID; an identity-authenticating token does not automatically grant permissions on every ID.
 
-Có thể dùng mô hình RBAC, ABAC hoặc ReBAC tùy domain. Bản chất bảo vệ vẫn là **kiểm tra quyền trên đối tượng và hành động thực tế**, không dựa vào encoding của identifier.
+RBAC, ABAC, or ReBAC models can be used depending on the domain. The essence of protection remains **checking permissions on the actual object and action**, not relying on the encoding of the identifier.
 
-## 9. Object-level, function-level và property-level authorization
+## 9. Object-Level, Function-Level, and Property-Level Authorization
 
-Ba loại rủi ro cần review độc lập:
+Three risk categories requiring independent review:
 
-| Loại | Tình huống | Điểm kiểm tra |
+| Type | Scenario | Checkpoint |
 | --- | --- | --- |
-| **Object-level (BOLA/IDOR)** | User A đọc order của B qua `GET /orders/:id` | Repository/domain query có object/tenant scope |
-| **Function-level (BFLA)** | User thường gọi endpoint quản trị `POST /accounts/:id/disable` | Service authorizes action `accounts.disable` |
-| **Object property-level** | User xem profile được phép nhưng API trả `salary` hoặc `privateEmail` | Field/column visibility policy |
-| **Mass assignment** | User gửi `isAdmin=true` rồi backend update toàn bộ model | Updateable-fields allowlist và action policy |
+| **Object-level (BOLA/IDOR)** | User A reads B's order via `GET /orders/:id` | Repository/domain query has object/tenant scope |
+| **Function-level (BFLA)** | Regular user calls admin endpoint `POST /accounts/:id/disable` | Service authorizes `accounts.disable` action |
+| **Object property-level** | User views an allowed profile, but API returns `salary` or `privateEmail` | Field/column visibility policy |
+| **Mass assignment** | User sends `isAdmin=true` and backend updates entire model | Updateable-fields allowlist and action policy |
 
-Ví dụ API có thể hoàn toàn chống SQL injection và XSS nhưng vẫn lỗi ở cả ba:
+For example, an API can be completely immune to SQL injection and XSS yet still fail on all three:
 
 ```text
 GET /orders/other-tenant-id       -> object-level broken
@@ -276,11 +276,11 @@ GET /customers/own-id             -> privateEmail leaked
 PATCH /profile                    -> isAdmin mass assignment
 ```
 
-**Không chỉ kiểm tra “user đã đăng nhập?” một lần ở gateway**. Quyết định quyền trên từng record/field/action phải tiếp tục ở tầng có đủ dữ liệu domain.
+**Do not merely check "is the user logged in?" once at the gateway**. Permission decisions on each record/field/action must continue at the layer with sufficient domain data.
 
-## 10. Output encoding không phải data minimization
+## 10. Output Encoding Is Not Data Minimization
 
-Một response JSON có thể là **well-formed JSON**, an toàn về cú pháp:
+A JSON response can be **well-formed JSON**, syntactically safe:
 
 ```json
 {
@@ -291,23 +291,23 @@ Một response JSON có thể là **well-formed JSON**, an toàn về cú pháp:
 }
 ```
 
-Nhưng nếu client chỉ được xem `id`/`name`, việc serialize thêm `privateEmail` và `internalRiskScore` là lỗi **excessive data exposure**.
+But if the client is only authorized to view `id`/`name`, serializing `privateEmail` and `internalRiskScore` as well is an **excessive data exposure** bug.
 
-Các bước bảo vệ:
+Protection steps:
 
-1. Chọn các trường được phép **ngay ở query/DTO mapper**.
-2. Kiểm tra quyền với nested objects; không chỉ root object.
-3. Không dùng `SELECT *` hoặc `serialize(entireEntity)` khi API chỉ cần vài fields.
-4. Review introspection/debug APIs, export, logs và error objects.
-5. Không để frontend “ẩn bằng CSS” field nhạy cảm đã được backend gửi.
-6. Đặt cache keys và response headers đúng user/tenant scope.
-7. Kiểm tra những field có thể suy ra qua count/aggregate/search filters.
+1. Select allowed fields **right at the query/DTO mapper**.
+2. Check permissions on nested objects; not just the root object.
+3. Do not use `SELECT *` or `serialize(entireEntity)` when the API only needs a few fields.
+4. Review introspection/debug APIs, exports, logs, and error objects.
+5. Do not let the frontend "hide with CSS" sensitive fields already sent by the backend.
+6. Set cache keys and response headers to the proper user/tenant scope.
+7. Check fields that could be inferred via counts/aggregates/search filters.
 
-**Một field được JSON-escape tốt vẫn là dữ liệu được gửi đến client.** Nếu quyền không cho phép, đừng gửi nó.
+**A properly JSON-escaped field is still data sent to the client.** If permissions do not allow it, do not send it.
 
-## 11. URL encoding, authorization và SSRF: ba lớp khác nhau
+## 11. URL Encoding, Authorization, and SSRF: Three Separate Layers
 
-Một user được phép tạo webhook URL có thể gửi:
+A user authorized to create a webhook URL might submit:
 
 ```json
 {
@@ -315,38 +315,38 @@ Một user được phép tạo webhook URL có thể gửi:
 }
 ```
 
-Ở đây cần ba quyết định:
+Three decisions are needed here:
 
-- **Value/schema:** URL có đúng kiểu, độ dài, scheme và canonical form?
-- **Authorization:** User có quyền quản lý webhook của project/tenant này không?
-- **Destination policy/SSRF:** Backend có được phép gửi request tới host, IP, port, DNS endpoint và redirect đích này không?
+- **Value/schema:** Does the URL have valid type, length, scheme, and canonical form?
+- **Authorization:** Does the user have permission to manage webhooks for this project/tenant?
+- **Destination policy/SSRF:** Is the backend allowed to send requests to this host, IP, port, DNS endpoint, and redirect target?
 
-Mã kiểu sau chưa đủ:
+Code like the following is insufficient:
 
 ```javascript
-// KHÔNG ĐỦ: encodeURIComponent không là SSRF hoặc authz policy.
+// INSUFFICIENT: encodeURIComponent is not an SSRF or authz policy.
 const destination = encodeURIComponent(req.body.callbackUrl);
 await sendWebhook(destination);
 ```
 
-`encodeURIComponent` tạo **URL component representation**; đưa toàn bộ URL qua hàm có thể còn làm nó không dùng được như URL hoàn chỉnh. Với server-side HTTP request, phải dùng URL parser, scheme/origin/host/IP policy, DNS/redirect handling, egress restrictions và principal/project authorization phù hợp.
+`encodeURIComponent` produces a **URL component representation**; passing an entire URL through it can even render it unusable as a complete URL. For server-side HTTP requests, use a URL parser, scheme/origin/host/IP policy, DNS/redirect handling, egress restrictions, and appropriate principal/project authorization.
 
-**Không nhầm authorization của tính năng (“được tạo webhook”) với authorization của capability mạng (“được gọi bất kỳ IP nội bộ”).** Cả hai phải được kiểm soát.
+**Do not confuse feature authorization ("allowed to create webhook") with network capability authorization ("allowed to call any internal IP").** Both must be controlled.
 
-## 12. SQL prepared statement không có nghĩa SQL query đã đúng policy
+## 12. SQL Prepared Statement Does Not Mean the SQL Query Follows Policy
 
-Một prepared statement hoàn toàn có thể sai về phạm vi:
+A prepared statement can easily have the wrong scope:
 
 ```sql
--- Đúng về cú pháp chống injection; sai nếu caller chỉ được xem một tenant.
+-- Syntactically safe against injection; wrong if caller may only view one tenant.
 SELECT id, tenant_id, total_cents
 FROM sales.orders
 WHERE status = $1;
 ```
 
-Tham số `$1` được bind an toàn nhưng câu query không giới hạn `tenant_id`. Do đó **kết quả vẫn có thể gồm nhiều tenant**.
+Parameter `$1` is safely bound, yet the query does not constrain `tenant_id`. Hence **results can still span multiple tenants**.
 
-Cách cải thiện:
+Improved approach:
 
 ```sql
 SELECT id, tenant_id, total_cents
@@ -357,15 +357,15 @@ ORDER BY id DESC
 LIMIT $3;
 ```
 
-`$2` là tenant đã được xác minh từ authenticated context; `$3` là page size đã qua server-enforced range. Đối với quyền chi tiết hơn tenant-level, bổ sung ownership/ACL predicates hoặc kiểm tra qua repository/domain access policy.
+`$2` is the verified tenant from the authenticated context; `$3` is a page size within a server-enforced range. For permissions more granular than tenant-level, add ownership/ACL predicates or enforce via repository/domain access policy.
 
-Trong môi trường có nhiều endpoints, PostgreSQL RLS hoặc database views/roles có thể là defense-in-depth, nhưng cần test semantics của **role, table owner, `BYPASSRLS`, view owner/invoker, pool session context** và SQL injection pathways.
+In multi-endpoint environments, PostgreSQL RLS or database views/roles can serve as defense-in-depth, though you must test semantics of **role, table owner, `BYPASSRLS`, view owner/invoker, pool session context**, and SQL injection pathways.
 
-**Parameterization kiểm soát ngữ pháp SQL; RLS/ACL kiểm soát tập dữ liệu; API authorization kiểm soát hành động nghiệp vụ.** Một hệ thống thường cần cả ba.
+**Parameterization controls SQL grammar; RLS/ACL controls the dataset; API authorization controls the business action.** A system often needs all three.
 
-## 13. GraphQL: query hợp lệ và JSON response an toàn vẫn có thể lộ dữ liệu
+## 13. GraphQL: Valid Queries and Safe JSON Responses Can Still Leak Data
 
-GraphQL thường cho phép lấy nested relationships:
+GraphQL often allows fetching nested relationships:
 
 ```graphql
 query OrderDetails($id: ID!) {
@@ -380,14 +380,14 @@ query OrderDetails($id: ID!) {
 }
 ```
 
-GraphQL parser có thể validate query theo schema. Resolvers có thể trả JSON đúng cú pháp và serializer escape ký tự hợp lệ. Nhưng những điều đó **không chứng minh** caller được xem:
+The GraphQL parser can validate the query against the schema. Resolvers can return syntactically valid JSON and the serializer escapes characters properly. Yet those **do not prove** the caller is allowed to see:
 
-- `order` thuộc tenant khác;
-- `customer` liên quan tới order nhưng có privacy policy riêng;
-- `privateEmail` là field nhạy cảm;
-- dữ liệu của một nested entity mà DataLoader/cache đã trả về ngoài scope.
+- an `order` belonging to another tenant;
+- a `customer` linked to the order that has a separate privacy policy;
+- `privateEmail` as a sensitive field;
+- data of a nested entity returned out of scope by DataLoader/cache.
 
-Hướng thiết kế:
+Design approach:
 
 ```typescript
 const resolvers = {
@@ -404,7 +404,7 @@ const resolvers = {
       if (!await ctx.authz.can(
         ctx.principal, "customers.email.read", customer.id
       )) {
-        // Nullability/error semantics do GraphQL schema quyết định.
+        // Nullability/error semantics are determined by the GraphQL schema.
         return null;
       }
       return customer.privateEmail;
@@ -413,13 +413,13 @@ const resolvers = {
 };
 ```
 
-`findReadableById` và `ctx.authz.can` là APIs minh họa cần xây dựng. Một resolver con không nên giả định **root đã được authorize** là đủ cho mọi field.
+`findReadableById` and `ctx.authz.can` are illustrative APIs to implement. A child resolver must not assume **an authorized root** suffices for every field.
 
-**Query complexity guard** giải quyết resource exhaustion và nên được dùng khi schema cho phép nested lists/expensive fields; nó **không giải quyết BOLA hoặc field-level data leaks**.
+**Query complexity guards** address resource exhaustion and should be used when the schema permits nested lists/expensive fields; they **do not solve BOLA or field-level data leaks**.
 
-## 14. Mass assignment: input đã encode vẫn có thể sửa nhầm thuộc tính
+## 14. Mass Assignment: Encoded Input Can Still Modify the Wrong Properties
 
-Một API nhận:
+An API receives:
 
 ```json
 {
@@ -428,25 +428,25 @@ Một API nhận:
 }
 ```
 
-Không có dấu quote breakout hoặc cú pháp SQL đặc biệt. `JSON.parse` có thể parse hoàn toàn hợp lệ. Nếu code làm:
+There is no quote breakout or special SQL syntax. `JSON.parse` parses it completely validly. If the code does:
 
 ```javascript
-// KHÔNG AN TOÀN: raw body được gán lên domain model.
+// UNSAFE: raw body is assigned onto the domain model.
 Object.assign(account, req.body);
 await account.save();
 ```
 
-thì `isAdmin` có thể bị cập nhật dù user chỉ được phép sửa tên.
+then `isAdmin` can be updated even though the user is only permitted to change their name.
 
-Đây là **mass assignment/over-posting**, không phải lỗi được giải quyết bằng HTML, JavaScript hay JSON encoding.
+This is **mass assignment/over-posting**, not a bug solved by HTML, JavaScript, or JSON encoding.
 
-Cách đúng:
+Right approach:
 
 ```javascript
 function parseProfilePatch(input) {
   if (input === null || typeof input !== "object" ||
       Array.isArray(input)) {
-    throw new TypeError("Body sai kiểu");
+    throw new TypeError("Invalid body type");
   }
 
   const keys = Object.keys(input);
@@ -454,7 +454,7 @@ function parseProfilePatch(input) {
       !Object.hasOwn(input, "displayName") ||
       typeof input.displayName !== "string" ||
       input.displayName.length > 80) {
-    throw new TypeError("Field không được phép");
+    throw new TypeError("Disallowed field");
   }
 
   return { displayName: input.displayName };
@@ -469,44 +469,44 @@ async function updateOwnProfile(repo, principal, accountId, body) {
 }
 ```
 
-Với ứng dụng thật cần thêm Unicode/length rules và xử lý empty/whitespace theo business contract. Điểm chính là **field allowlist + object/action authorization + scoped update**, thay vì dựa vào việc JSON encode/decode.
+In a real application, add Unicode/length rules and empty/whitespace handling per the business contract. The key point is **field allowlist + object/action authorization + scoped update**, rather than relying on JSON encoding/decoding.
 
-## 15. Tenant isolation: một ID đúng định dạng không phải giấy thông hành
+## 15. Tenant Isolation: A Well-Formatted ID Is Not a Pass
 
-Một API có thể validate ID:
+An API may validate an ID:
 
 ```javascript
 const ORDER_ID = /^ord_[A-Za-z0-9_-]{1,40}$/;
 
 function validateOrderId(value) {
   if (typeof value !== "string" || !ORDER_ID.test(value)) {
-    throw new TypeError("Order ID sai định dạng");
+    throw new TypeError("Invalid order ID format");
   }
   return value;
 }
 ```
 
-Đây là **validation**, không phải **authorization**. Cùng một regex chấp nhận ID của tenant A và B.
+This is **validation**, not **authorization**. The exact same regex accepts IDs from both tenant A and B.
 
-Một service nhiều tenant cần mô hình rõ:
+A multi-tenant service needs a clear model:
 
 ```text
 Authenticated principal
-  -> xác minh tenant memberships/scopes
+  -> verify tenant memberships/scopes
   -> resolve target resource
   -> authorize principal + action + resource
-  -> fetch/update trong tenant-scoped repository
+  -> fetch/update in tenant-scoped repository
   -> field-level projection
-  -> output encoding tại sink
+  -> output encoding at sink
 ```
 
-Nếu user có quyền truy cập nhiều tenant, **tenant đang hoạt động** phải được chọn/authorize theo context đáng tin, không đơn giản lấy mọi giá trị `tenantId` do client gửi.
+If a user has access to multiple tenants, the **active tenant** must be selected/authorized from a trusted context, rather than simply accepting any `tenantId` value sent by the client.
 
-Mọi đường truy cập như **detail, list, search, count, export, audit, attachments, background job** cần dùng policy nhất quán. Một endpoint chi tiết an toàn không đủ nếu endpoint export không lọc tenant.
+All access paths such as **detail, list, search, count, export, audit, attachments, and background jobs** must apply a consistent policy. A secure detail endpoint is insufficient if the export endpoint omits tenant filtering.
 
-## 16. Authorization tại service và database: lớp nào làm gì?
+## 16. Authorization at Service and Database Layers: Which Layer Does What?
 
-Một lớp service có thể giữ quyền:
+A service layer may hold permissions:
 
 ```text
 Controller:
@@ -526,20 +526,20 @@ Presenter:
   Encode/serialize for sink
 ```
 
-Lợi ích của **defense in depth**:
+Benefits of **defense in depth**:
 
-- Nếu controller quên điều kiện quyền, service/repository vẫn có thể từ chối.
-- Nếu repository method bị dùng lại ở background worker, nó vẫn có scoped contract.
-- Database RLS/roles giúp giảm phạm vi khi query thiếu predicate, nếu chính sách được cấu hình và áp đúng role.
-- DTO projection tránh accidentally serializing ORM entities với fields không được công bố.
+- If the controller forgets a permission check, the service/repository can still deny access.
+- If a repository method is reused in a background worker, it still enforces the scoped contract.
+- Database RLS/roles narrow blast radius when a query omits a predicate, provided policies are properly configured and applied to the role.
+- DTO projection avoids accidentally serializing ORM entities with undisclosed fields.
 
-**Không phải cứ thêm một RLS policy là miễn mọi authorization checks.** RLS có thể kiểm soát row scope nhưng không tự xác định mọi business action (ví dụ “duyệt thanh toán” hay “đổi owner”) hoặc policy field-level.
+**Simply adding an RLS policy does not exempt you from all authorization checks.** RLS can control row scope, but it does not automatically define every business action (such as "approve payment" or "change owner") or field-level policy.
 
-Ngược lại, chỉ authorization trong frontend **không có giá trị làm ranh giới bảo mật** nếu server chấp nhận direct API requests.
+Conversely, frontend-only authorization **has no value as a security boundary** if the server accepts direct API requests.
 
-## 17. Chữ ký, HMAC và token: integrity không tự thay quyền hiện hành
+## 17. Signatures, HMAC, and Tokens: Integrity Does Not Replace Current Permissions
 
-Một signed token có thể mang thông tin:
+A signed token may carry information:
 
 ```json
 {
@@ -550,30 +550,30 @@ Một signed token có thể mang thông tin:
 }
 ```
 
-Nếu token đã được verify đúng signature, algorithm, issuer, audience, expiry và các điều kiện liên quan, server có thể tin rằng **issuer đã xác nhận các claims tại thời điểm phát hành** trong phạm vi contract.
+If the token has been verified for valid signature, algorithm, issuer, audience, expiry, and relevant conditions, the server can trust that **the issuer attested to the claims at issuance time** within the contract scope.
 
-Nhưng vẫn phải hỏi:
+Yet you must still ask:
 
-- `orders.read` có cho phép **order cụ thể** này không?
-- Principal còn là member của tenant không?
-- Resource có bị chuyển owner/revoke/deleted không?
-- Action đang yêu cầu có đúng scope và mục đích token không?
-- Token có bị replay ở một ngữ cảnh khác không?
-- Chính sách có yêu cầu tra cứu quyền mới nhất thay vì tin claims tới expiry không?
+- Does `orders.read` permit **this specific order**?
+- Is the principal still a member of the tenant?
+- Has the resource changed owner/been revoked/been deleted?
+- Does the requested action match the token's scope and purpose?
+- Could the token be replayed in another context?
+- Does policy require looking up current permissions rather than trusting claims until expiry?
 
-**Đúng chữ ký không chứng minh một claim đủ để authorize mọi resource.** Với các policy thay đổi theo thời gian, cần TTL ngắn, revocation, permission checks hoặc policy lookup thích hợp.
+**A valid signature does not prove a claim suffices to authorize every resource.** For policies that change over time, use short TTLs, revocation, permission checks, or appropriate policy lookups.
 
-### Signed URLs là một ngoại lệ cần hiểu đúng
+### Signed URLs are an exception to understand properly
 
-**Signed URL** có thể được thiết kế có chủ đích như một **capability token**: ai giữ URL có thể thực hiện hành động rất cụ thể trong giới hạn đã ký. Trong trường hợp này, việc xác minh chữ ký **là một phần cơ chế authorization**, không phải chỉ “encoding”.
+A **signed URL** can be intentionally designed as a **capability token**: whoever holds the URL can perform a very specific action within signed constraints. In this case, verifying the signature **is part of the authorization mechanism**, not just "encoding."
 
-Nhưng signed URL phải ràng buộc phù hợp **resource, method/action, expiry, scope, audience và các hạn chế liên quan**; token cần đủ entropy, truyền qua TLS và có chính sách thu hồi/chống replay khi business cần.
+However, a signed URL must properly bind **resource, method/action, expiry, scope, audience, and relevant restrictions**; the token needs sufficient entropy, must be transmitted over TLS, and requires revocation/anti-replay policies when the business requires it.
 
-**Percent-encoding hoặc Base64 của URL tự nó không tạo capability an toàn.** Chỉ chữ ký/secret, cách verify và chính sách quyền được thiết kế rõ mới tạo ra cơ chế ủy quyền.
+**Percent-encoding or Base64 of a URL does not by itself create a secure capability.** Only the signature/secret, verification logic, and clearly designed permission policy create an authorization mechanism.
 
-## 18. Base64, hashing và encryption không tạo quyền
+## 18. Base64, Hashing, and Encryption Do Not Create Permissions
 
-Một số lỗi thường gặp:
+Common mistakes:
 
 ```text
 GET /api/reports/base64(reportId)
@@ -581,23 +581,23 @@ GET /files/hashOfFilename
 GET /download/encryptedObjectId
 ```
 
-Việc ID được Base64-encode, hash hoặc encrypt không tự chứng minh caller có quyền truy cập resource tương ứng.
+Whether an ID is Base64-encoded, hashed, or encrypted does not prove the caller has permission to access the corresponding resource.
 
-Phân biệt:
+Distinguish:
 
-- **Encoding (Base64, percent encoding):** thay biểu diễn dữ liệu để truyền/lưu.
-- **Hashing:** ánh xạ input thành digest theo thuật toán, có thể hỗ trợ integrity/lookup nếu thiết kế đúng; không tự là quyền truy cập.
-- **Encryption:** có thể bảo vệ confidentiality của bytes, phụ thuộc key/mode/protocol; không xác minh quyền sử dụng một object sau khi giải mã.
-- **Authorization:** policy về ai được phép làm gì với resource hiện tại.
+- **Encoding (Base64, percent encoding):** changes data representation for transmission/storage.
+- **Hashing:** maps input to an algorithmically derived digest, which can support integrity/lookup when properly designed; it is not access permission itself.
+- **Encryption:** can protect confidentiality of bytes depending on key/mode/protocol; it does not verify permission to use an object after decryption.
+- **Authorization:** policy regarding who is allowed to do what with the current resource.
 
-Một ID khó đoán có thể hạn chế enumeration trong một số use cases. Tuy nhiên, **không nên dựa hoàn toàn vào sự bí mật của object identifier** trừ khi hệ thống đã chủ động thiết kế nó thành **capability** với những giới hạn cần thiết như signed URL.
+An unpredictable ID can limit enumeration in some use cases. However, **you should not rely solely on the secrecy of an object identifier** unless the system has deliberately designed it as a **capability** with necessary constraints like a signed URL.
 
-## 19. Cache: output đã encode vẫn có thể phục vụ nhầm tenant
+## 19. Caching: Properly Encoded Output Can Still Serve the Wrong Tenant
 
-Giả sử ứng dụng cache response:
+Suppose the application caches responses:
 
 ```javascript
-// KHÔNG AN TOÀN nếu response phụ thuộc principal/tenant.
+// UNSAFE if response depends on principal/tenant.
 const cacheKey = "order:" + orderId;
 const cached = await cache.get(cacheKey);
 if (cached) return cached;
@@ -607,23 +607,23 @@ await cache.set(cacheKey, dto);
 return dto;
 ```
 
-Response có thể là JSON hợp lệ và mọi HTML fields đã escape đúng. Nhưng nếu cache key thiếu **authorization scope**, tenant B có thể được phục vụ entry của tenant A.
+The response may be valid JSON and all HTML fields properly escaped. Yet if the cache key lacks **authorization scope**, tenant B can be served tenant A's entry.
 
-**Khái niệm cache safety**:
+**Cache safety concepts**:
 
-1. Chỉ cache kết quả trong scope mà policy cho phép.
-2. Dùng cache key bao gồm **tenant/principal/permission scope** nếu response phụ thuộc các yếu tố đó.
-3. Kiểm tra authorization **trước khi dùng cached result**, theo kiến trúc policy.
-4. Có invalidation khi quyền/resource state thay đổi.
-5. Không reuse ORM entities/GraphQL DataLoaders cross-request nếu có scope nhạy cảm.
-6. Cân nhắc HTTP cache headers `private`/`no-store` và CDN/Vary behavior đối với nội dung riêng.
-7. Không coi “đã encode” là “an toàn để public cache”.
+1. Only cache results within the scope permitted by policy.
+2. Include **tenant/principal/permission scope** in the cache key if the response depends on those factors.
+3. Check authorization **before using a cached result**, per policy architecture.
+4. Implement invalidation when permissions/resource state change.
+5. Do not reuse ORM entities/GraphQL DataLoaders cross-request when sensitive scopes apply.
+6. Consider HTTP cache headers `private`/`no-store` and CDN/Vary behavior for private content.
+7. Do not treat "already encoded" as "safe for public caching."
 
-**Lưu ý:** Chỉ thêm tenant ID vào cache key cũng không đủ nếu trong một tenant vẫn có field-level và object-level permissions theo user.
+**Note:** Simply adding tenant ID to the cache key is also insufficient if there are per-user field-level and object-level permissions within a single tenant.
 
-## 20. Background jobs: authorization qua ranh giới thời gian
+## 20. Background Jobs: Authorization Across Time Boundaries
 
-Một user khởi tạo export:
+A user triggers an export:
 
 ```json
 {
@@ -634,24 +634,24 @@ Một user khởi tạo export:
 }
 ```
 
-Gateway có thể authenticate user ở thời điểm tạo job. Nhưng khi worker xử lý sau vài phút hoặc vài giờ:
+The gateway may authenticate the user when creating the job. Yet when the worker processes it minutes or hours later:
 
-- User có thể đã bị thu hồi quyền.
-- Job payload có thể bị chỉnh/sửa hoặc replay.
-- Worker chạy dưới **service account có quyền lớn**.
-- Dataset có thể thay owner/tenant.
-- Output có thể gửi tới email hoặc object storage ngoài phạm vi.
-- Tệp CSV có thể cần **formula injection mitigations** riêng.
+- The user's permissions may have been revoked.
+- The job payload could be tampered with or replayed.
+- The worker runs under a **highly privileged service account**.
+- The dataset may have changed owner/tenant.
+- Output could be sent to an out-of-scope email or object storage location.
+- The CSV file may require dedicated **formula injection mitigations**.
 
-Một thiết kế phù hợp lưu **requester identity, authorized tenant/resource scope, action, expiry, policy version và audit context** theo job contract. Worker phải xác minh nguồn job và **re-authorize theo policy hiện tại khi business yêu cầu**, không dùng raw `tenantId` như authority.
+An appropriate design stores **requester identity, authorized tenant/resource scope, action, expiry, policy version, and audit context** as part of the job contract. The worker must verify the job's origin and **re-authorize under current policy when required by business rules**, never treating raw `tenantId` as authority.
 
-**Điều quan trọng:** Worker phải truy vấn bằng một scoped repository hoặc một job-specific capability giới hạn, không dùng service account để xuất mọi dữ liệu chỉ vì có một hàng queue hợp lệ.
+**Crucial point:** The worker must query via a scoped repository or a bounded job-specific capability, never using a service account to export arbitrary data merely because a valid queue entry exists.
 
-Encoding CSV giúp tránh ô dữ liệu bị spreadsheet hiểu là công thức; nó **không** quyết định hàng nào được quyền export.
+CSV encoding keeps data cells from being interpreted as formulas by spreadsheets; it **does not** decide which rows are authorized for export.
 
-## 21. CSV export: hai ranh giới khác nhau
+## 21. CSV Export: Two Different Boundaries
 
-Một API export dữ liệu:
+A data export API:
 
 ```text
 GET /orders/export.csv
@@ -663,19 +663,19 @@ GET /orders/export.csv
   -> download response
 ```
 
-Có hai nhóm lỗi độc lập:
+There are two independent failure groups:
 
-**Lỗi phân quyền:** File chứa đơn hàng/PII của tenant khác hoặc trường nội bộ.
+**Authorization failure:** The file contains orders/PII of another tenant or internal fields.
 
-**Lỗi output injection:** Một ô do user kiểm soát bắt đầu bằng cú pháp mà spreadsheet có thể diễn giải thành công thức khi file được mở, tùy ứng dụng spreadsheet và import settings.
+**Output injection failure:** A user-controlled cell starts with syntax that a spreadsheet can interpret as a formula when the file is opened, depending on the spreadsheet app and import settings.
 
-`CSV quoting` đảm bảo delimiters/quotes/newlines được biểu diễn đúng cấu trúc CSV, nhưng **không bảo đảm** mọi spreadsheet hiểu cell đó là text an toàn. Khi ứng dụng phục vụ spreadsheet, cần thêm **formula-aware cell treatment** theo policy và kiểm thử trên spreadsheet clients mục tiêu.
+`CSV quoting` ensures delimiters/quotes/newlines are represented properly in CSV structure, but **does not guarantee** every spreadsheet treats the cell as safe text. When an application serves spreadsheets, add **formula-aware cell treatment** per policy and test on target spreadsheet clients.
 
-**Không đánh đồng:** Một CSV đã chống formula injection vẫn có thể lộ dữ liệu; một export chỉ gồm dữ liệu được phép vẫn có thể chứa công thức nguy hiểm.
+**Do not conflate them:** A CSV protected against formula injection can still leak data; an export containing only authorized data can still contain dangerous formulas.
 
-## 22. Logging và audit: JSON escaping không cấp quyền đọc log
+## 22. Logging and Auditing: JSON Escaping Does Not Grant Log Read Permissions
 
-Structured logging thường serialize events thành JSON:
+Structured logging commonly serializes events as JSON:
 
 ```json
 {
@@ -686,21 +686,21 @@ Structured logging thường serialize events thành JSON:
 }
 ```
 
-JSON serialization có thể giúp tránh ambiguity do quote/control characters trong log records. Nhưng:
+JSON serialization helps avoid ambiguity from quotes/control characters in log records. However:
 
-- Ai có quyền truy cập log stream, index và dashboard?
-- Log có chứa emails, tokens, headers, raw request body hay nội dung riêng không?
-- Logs có được phân vùng tenant/sensitivity không?
-- Một support role có thấy log nội bộ không được phép không?
-- Có retention, redaction và access auditing không?
+- Who has permission to access the log stream, index, and dashboard?
+- Do logs contain emails, tokens, headers, raw request bodies, or private content?
+- Are logs partitioned by tenant/sensitivity?
+- Can a support role view unauthorized internal logs?
+- Are retention, redaction, and access auditing in place?
 
-**Structured logs không tự bảo đảm quyền riêng tư.** Data minimization, log RBAC, tenant filters, access controls của monitoring platform và thời gian lưu là các chính sách độc lập.
+**Structured logs do not automatically ensure privacy.** Data minimization, log RBAC, tenant filters, monitoring platform access controls, and retention periods are independent policies.
 
-Nếu logs được export thành CSV hoặc render trong HTML dashboard, còn cần **sink-specific encoding** ở bước hiển thị.
+If logs are exported to CSV or rendered in an HTML dashboard, **sink-specific encoding** is also needed at the display step.
 
-## 23. HTML-safe SSR bootstrap không có nghĩa user được xem tất cả data
+## 23. HTML-Safe SSR Bootstrap Does Not Mean the User May See All Data
 
-Server-side rendering có thể nhúng JSON vào HTML:
+Server-side rendering may embed JSON in HTML:
 
 ```html
 <script id="bootstrap" type="application/json">
@@ -708,20 +708,20 @@ SERVER_GENERATED_HTML_SAFE_JSON_DATA
 </script>
 ```
 
-Dù server đã escape `<` thành `\u003C` để ngăn đóng `</script>` sớm, mọi dữ liệu trong bootstrap **vẫn được browser nhận** và người dùng có thể xem qua DevTools/View Source/network.
+Even if the server escapes `<` to `\u003C` to prevent premature `</script>` closing, all data in the bootstrap **is still received by the browser** and users can inspect it via DevTools/View Source/network.
 
-Ví dụ sai về quyền:
+Authorization mistake example:
 
 ```javascript
 const bootstrap = serializeJsonForHtmlScript({
   user: currentUser,
-  allTenants: await db.getAllTenantRecords(), // Không được phép.
+  allTenants: await db.getAllTenantRecords(), // Unauthorized.
 });
 ```
 
-Helper `serializeJsonForHtmlScript` chỉ bảo vệ HTML/JS parser boundary. Nó không kiểm tra query scope, không loại PII và không cô lập cache.
+The `serializeJsonForHtmlScript` helper only protects the HTML/JS parser boundary. It does not check query scope, strip PII, or isolate caches.
 
-Cách đúng:
+Right approach:
 
 ```javascript
 const visibleRecords = await repo.listReadable(
@@ -734,27 +734,27 @@ const bootstrap = serializeJsonForHtmlScript({
 });
 ```
 
-`repo.listReadable` và `toAllowedRecordDto` là service-specific functions, phải được thực thi trong trust boundary phù hợp.
+`repo.listReadable` and `toAllowedRecordDto` are service-specific functions that must be enforced within the proper trust boundary.
 
-**Đừng “render trước rồi ẩn bằng JavaScript”** đối với dữ liệu nhạy cảm. Khi data đã được đưa vào HTML/JSON response, quyền đã bị vi phạm nếu viewer không được phép nhận nó.
+**Do not "render first and hide with JavaScript"** for sensitive data. Once data is placed into the HTML/JSON response, permissions have already been violated if the viewer is unauthorized to receive it.
 
-## 24. API response content type và CORS: cấu hình đúng vẫn cần authz
+## 24. API Response Content Type and CORS: Proper Configuration Still Needs Authz
 
-Một JSON endpoint nên trả đúng `Content-Type: application/json` và cân nhắc `X-Content-Type-Options: nosniff`. CORS định nghĩa **những web origins nào được trình duyệt cho phép đọc response trong mô hình CORS**, không phải một cơ chế phân quyền đầy đủ cho API.
+A JSON endpoint should return the proper `Content-Type: application/json` and consider `X-Content-Type-Options: nosniff`. CORS defines **which web origins browsers allow to read responses under the CORS model**, not a complete API authorization mechanism.
 
-Ngay cả khi CORS chỉ cho origin tin cậy:
+Even if CORS only permits trusted origins:
 
-- Một client như `curl` hoặc mobile app không tuân theo browser CORS checks theo cách browser thực hiện.
-- API vẫn phải authenticate principal và authorize resource/action.
-- Origin nằm trong allowlist không chứng minh người dùng đã đăng nhập hay có quyền trên data.
-- Browser gửi cookies theo chính sách credential/cookie, cần CSRF mitigation cho state-changing operations khi phù hợp.
-- CORS misconfiguration có thể làm lộ responses nếu dùng credentials; nhưng cấu hình CORS đúng cũng không cứu một endpoint vốn trả dữ liệu ngoài quyền.
+- A client like `curl` or a mobile app does not enforce browser CORS checks the way a browser does.
+- The API must still authenticate the principal and authorize the resource/action.
+- An allowlisted origin does not prove the user is logged in or authorized for the data.
+- Browsers send cookies per credential/cookie policy, requiring CSRF mitigation for state-changing operations when appropriate.
+- CORS misconfiguration can expose responses when credentials are used; yet proper CORS configuration cannot rescue an endpoint that already returns unauthorized data.
 
-**CORS, Content-Type, HTML/JSON escaping và authorization ở tầng API là các lớp khác nhau.**
+**CORS, Content-Type, HTML/JSON escaping, and API-layer authorization are separate layers.**
 
-## 25. Error messages: encoding error text không ngăn information disclosure
+## 25. Error Messages: Encoding Error Text Does Not Prevent Information Disclosure
 
-Giả sử API truy vấn order theo ID không hợp quyền rồi trả:
+Suppose an API queries an order by an unauthorized ID and returns:
 
 ```json
 {
@@ -764,72 +764,72 @@ Giả sử API truy vấn order theo ID không hợp quyền rồi trả:
 }
 ```
 
-JSON được serialize hoàn toàn đúng. Nhưng việc tiết lộ `orderExists` hoặc email chủ sở hữu có thể giúp enumeration và làm lộ metadata.
+The JSON is serialized completely validly. Yet disclosing `orderExists` or the owner's email can aid enumeration and leak metadata.
 
-Với object không được phép đọc, API thường nên có một **error contract hạn chế thông tin**; việc trả 403 hay 404 tùy policy, nhưng phải nhất quán và tránh lộ details ngoài quyền.
+For unauthorized objects, the API should typically have an **information-limiting error contract**; whether to return 403 or 404 depends on policy, but it must be consistent and avoid leaking unauthorized details.
 
-Cần xem cả các kênh rò:
+Check all leak channels as well:
 
-- Error body, headers và redirect targets.
-- Timing khác biệt lớn giữa “không tồn tại” và “không có quyền” khi threat model yêu cầu chống enumeration.
-- Logs/observability được hiển thị cho role hỗ trợ không đúng quyền.
-- Cache keys phân biệt existence.
-- Batch API trả error cho từng ID.
-- Aggregate counts hoặc search suggestions.
+- Error bodies, headers, and redirect targets.
+- Significant timing differences between "does not exist" and "unauthorized" when the threat model requires anti-enumeration.
+- Logs/observability exposed to support roles without proper permissions.
+- Cache keys distinguishing existence.
+- Batch APIs returning per-ID errors.
+- Aggregate counts or search suggestions.
 
-**Error text encoding chỉ giúp tránh biến thông báo lỗi thành HTML/JS injection**, không bảo vệ thông tin mà lỗi tự tiết lộ.
+**Error text encoding only prevents turning error messages into HTML/JS injection**, not protecting the information the error itself discloses.
 
-## 26. Authorization phải bao phủ cả hành động và side effect
+## 26. Authorization Must Cover Both Actions and Side Effects
 
-Không phải mọi kết quả vượt quyền đều là **đọc dữ liệu**. Một API có thể cho phép:
+Not every unauthorized outcome is **reading data**. An API may allow:
 
-- Gửi email/SMS thông báo tới người khác.
-- Sửa webhook destination.
-- Trigger export, report, job hoặc billing operation.
-- Upload file và thay ACL.
-- Đổi quyền thành viên/role.
-- Xóa, archive hoặc transfer resource.
-- Đọc từ hệ thống nội bộ bằng một URL do user cung cấp.
-- Đưa data vào hệ thống downstream có quyền cao.
+- Sending notification emails/SMS to others.
+- Modifying a webhook destination.
+- Triggering an export, report, job, or billing operation.
+- Uploading a file and changing an ACL.
+- Changing membership/role permissions.
+- Deleting, archiving, or transferring a resource.
+- Reading from an internal system using a user-supplied URL.
+- Passing data into a higher-privileged downstream system.
 
-Một chuỗi email/header/URL được encode đúng vẫn có thể gây **unauthorized action** nếu service không kiểm tra caller được phép trigger hành động đó.
+A properly encoded email/header/URL string can still cause an **unauthorized action** if the service fails to verify the caller is permitted to trigger that action.
 
-Thay vì hỏi “input có dấu ngoặc nhọn, dấu nháy hoặc ký tự đặc biệt không?”, hãy hỏi:
+Instead of asking "does the input contain angle brackets, quotes, or special characters?", ask:
 
-1. Principal hiện là ai?
-2. Action nghiệp vụ nào sẽ xảy ra?
-3. Object/tenant/target nào chịu tác động?
-4. Tập dữ liệu nào rời khỏi boundary?
-5. Service account hay worker có những capabilities nào?
-6. Policy có authorize toàn bộ effect chain không?
-7. Output tiếp theo cần encoding gì?
+1. Who is the current principal?
+2. Which business action is about to happen?
+3. Which object/tenant/target is affected?
+4. Which dataset leaves the boundary?
+5. What capabilities does the service account or worker possess?
+6. Does policy authorize the entire effect chain?
+7. What encoding does the next output need?
 
-## 27. Một API có thể cần kiểm tra quyền ở nhiều thời điểm
+## 27. An API May Need Permission Checks at Multiple Points in Time
 
-Với một workflow đọc rồi thay đổi dữ liệu, các bước có thể là:
+For a read-then-modify workflow, steps may look like:
 
 ```text
 1. Authenticate principal
-2. Authorize action được yêu cầu
+2. Authorize requested action
 3. Load scoped resource / verify ownership
 4. Authorize property-specific access
-5. Validate/prepare dữ liệu theo contract
-6. Apply mutation trong transaction nếu cần
-7. Recheck invariant và constraints liên quan
-8. Commit với optimistic lock hoặc điều kiện đúng scope
+5. Validate/prepare data per contract
+6. Apply mutation within a transaction if needed
+7. Recheck relevant invariants and constraints
+8. Commit with optimistic lock or properly scoped condition
 9. Emit authorized event/job
-10. Serialize output đúng sink
+10. Serialize output for the sink
 ```
 
-Không có một thứ tự duy nhất cho mọi domain, nhưng cần tránh **time-of-check/time-of-use (TOCTOU)** khi dữ liệu/quyền có thể thay đổi giữa lúc check và lúc ghi.
+There is no single fixed order for every domain, but you must prevent **time-of-check/time-of-use (TOCTOU)** when data or permissions can change between check and write.
 
-Ví dụ một controller `authorize(order)` trước, sau đó update bằng `WHERE id = $1` mà không scope tenant/owner hoặc version có thể tạo race, nếu object bị chuyển owner hoặc trạng thái thay đổi. Một update có điều kiện trong transaction hoặc atomic compare-and-set có thể giúp bảo toàn invariant.
+For example, a controller calling `authorize(order)` first and then updating via `WHERE id = $1` without tenant/owner scope or version can create a race if the object changes owner or state. A conditional update inside a transaction or atomic compare-and-set helps preserve invariants.
 
-**Encoding không thể chữa TOCTOU.** Nó chỉ xác định giá trị xuất hiện như thế nào trong output/source; quyền phải bám theo resource state tại thời điểm hành động theo policy.
+**Encoding cannot fix TOCTOU.** It only determines how a value appears in output/source; permissions must track resource state at action time per policy.
 
-## 28. Phân quyền theo field khi dữ liệu được tổng hợp
+## 28. Field-Level Authorization When Data Is Aggregated
 
-Một truy vấn GraphQL có thể trả các trường tính toán:
+A GraphQL query may return computed fields:
 
 ```graphql
 query {
@@ -841,22 +841,22 @@ query {
 }
 ```
 
-Không có string XSS hoặc SQL injection nào trong truy vấn, nhưng người không được xem lương vẫn có thể suy ra số liệu cá nhân từ aggregate hoặc nhóm có ít người.
+There is no XSS or SQL injection string in the query, yet someone unauthorized to view salaries can infer individual figures from aggregates or small cohorts.
 
-**Data authorization không chỉ kiểm soát raw columns.** Nó có thể cần bao gồm:
+**Data authorization does not govern raw columns alone.** It may need to cover:
 
-- Derived fields, aggregates và search/count endpoints.
-- Small-cohort thresholds, differencing attacks.
-- Analytics/report exports và cache.
-- Cross-tenant joins hoặc data unions.
-- Dataset membership, ownership và thời gian hiệu lực quyền.
-- Policy giới hạn repeated queries khi cần chống suy luận.
+- Derived fields, aggregates, and search/count endpoints.
+- Small-cohort thresholds and differencing attacks.
+- Analytics/report exports and caches.
+- Cross-tenant joins or data unions.
+- Dataset membership, ownership, and permission validity windows.
+- Policies limiting repeated queries when anti-inference is required.
 
-Output encoding an toàn hoàn toàn **không ảnh hưởng** việc một con số aggregate có tiết lộ thông tin bị cấm hay không.
+Completely safe output encoding **has no bearing on** whether an aggregate figure discloses prohibited information.
 
-## 29. Client không được cấp quyền bằng các trường tùy chọn
+## 29. Clients Must Not Grant Permissions via Optional Fields
 
-Một request có thể chứa:
+A request may contain:
 
 ```json
 {
@@ -867,18 +867,18 @@ Một request có thể chứa:
 }
 ```
 
-Đây là JSON hợp lệ, không có meta-characters. Nhưng:
+This is valid JSON with no metacharacters. However:
 
-- `includePrivateFields` chỉ là **yêu cầu presentation**, server vẫn phải kiểm tra field permission.
-- `requestedRole` là giá trị client yêu cầu gán, không phải role hiện tại; cần kiểm tra permission `roles.assign` và role hierarchy.
-- `tenantId` có thể là resource selector cho user thuộc nhiều tenants, nhưng phải verify membership.
-- `resourceId` chỉ là reference để tra cứu, không chứng minh ownership.
+- `includePrivateFields` is merely a **presentation request**; the server must still check field permissions.
+- `requestedRole` is a role requested by the client to assign, not the current role; it requires checking `roles.assign` permission and role hierarchy.
+- `tenantId` may be a resource selector for a multi-tenant user, but membership must be verified.
+- `resourceId` is merely a lookup reference, not proof of ownership.
 
-**Không dùng logic “client đã encode đúng nên tin input”.** Encoding giải quyết representation, trong khi quyền là quyết định dựa trên nguồn tin cậy và trạng thái hiện tại.
+**Do not reason "the client encoded it properly so trust the input."** Encoding solves representation, whereas permission is a decision grounded in trusted sources and current state.
 
-## 30. TypeScript: service tách authorization và output DTO
+## 30. TypeScript: Service Separating Authorization and Output DTO
 
-Một ví dụ cấu trúc, giả định authentication middleware và repository đã được triển khai:
+A structural example, assuming authentication middleware and repository are implemented:
 
 ```typescript
 type Principal = {
@@ -933,20 +933,20 @@ async function getOrderForViewer(
 }
 ```
 
-**Các điểm có ý nghĩa:**
+**Meaningful points:**
 
-1. `Principal` do authenticated context tạo, không lấy từ raw request body.
-2. ID validation chỉ kiểm tra syntax.
-3. `findReadable` phải scoped theo tenant/ACL ngay khi query.
-4. `canReadOrder` kiểm tra business permission trên object thực tế.
-5. DTO chỉ gồm public fields; `privateNote` không bị serialized.
-6. HTTP response dùng JSON/HTML encoder theo sink, **sau** khi đã quyết định được dữ liệu nào được phép trả.
+1. `Principal` is built from authenticated context, not read from raw request body.
+2. ID validation checks syntax only.
+3. `findReadable` must be tenant/ACL-scoped right at query time.
+4. `canReadOrder` verifies business permission on the actual object.
+5. DTO includes public fields only; `privateNote` is not serialized.
+6. HTTP response uses a JSON/HTML encoder per sink **after** deciding which data is authorized to return.
 
-Với hệ thống lớn, centralize policy và repository interfaces để tránh mỗi endpoint tự suy diễn quyền khác nhau.
+In large systems, centralize policy and repository interfaces so endpoints do not invent conflicting permission logic.
 
-## 31. PostgreSQL repository: giá trị bind và scope rõ ràng
+## 31. PostgreSQL Repository: Bound Values and Explicit Scope
 
-Một repository chỉ dành cho policy **owner-only** có thể dùng:
+A repository dedicated to an **owner-only** policy can use:
 
 ```typescript
 async function findReadableOrder(
@@ -967,13 +967,13 @@ async function findReadableOrder(
 }
 ```
 
-Nếu app cho team members/support role cùng đọc record, cần một policy-to-predicate có kiểu và query đúng ACL, không chỉ bỏ `owner_id` cho mọi người.
+If the app lets team members/support roles also read the record, a typed policy-to-predicate and proper ACL query are needed, rather than simply dropping `owner_id` for everyone.
 
-Đừng ghép raw `req.body.permissions` thành `WHERE` fragment. Dùng trusted policy builder hoặc parameterized query với các clauses được thiết kế trước.
+Do not concatenate raw `req.body.permissions` into a `WHERE` fragment. Use a trusted policy builder or parameterized query with pre-designed clauses.
 
-**Chỉ SELECT những columns thực sự cần thiết**, giảm nguy cơ fields nhạy cảm bị lộ qua logs/debugging/serialization. Repository/query authorization và output field policy có thể cùng hoạt động khi quyền trên từng field khác nhau.
+**SELECT only the columns actually needed**, reducing the risk of sensitive fields leaking via logs/debugging/serialization. Repository/query authorization and output field policies can work together when permissions differ per field.
 
-## 32. Express route: encoding response không sửa lỗi quyền
+## 32. Express Route: Response Encoding Does Not Fix Permission Bugs
 
 ```javascript
 app.get("/api/orders/:id", async (req, res, next) => {
@@ -988,7 +988,7 @@ app.get("/api/orders/:id", async (req, res, next) => {
     );
 
     if (!data) {
-      // 404 cho not-found và unauthorized theo API policy.
+      // 404 for both not-found and unauthorized per API policy.
       return res.status(404).json({ error: "Not found" });
     }
 
@@ -1001,20 +1001,20 @@ app.get("/api/orders/:id", async (req, res, next) => {
 });
 ```
 
-Đây là skeleton, không phải route đầy đủ. `requireAuthenticatedPrincipal`, `repositories.orders`, `authorization` là thành phần nghiệp vụ minh họa. Error middleware cần map input errors thành 400/403/404 đúng contract; còn cần rate limits, CSRF mitigation cho state-changing cookie requests khi thích hợp.
+This is a skeleton, not a complete route. `requireAuthenticatedPrincipal`, `repositories.orders`, and `authorization` are illustrative business components. Error middleware must map input errors to 400/403/404 per contract; rate limits and CSRF mitigation for state-changing cookie requests are also needed where applicable.
 
-Không viết:
+Do not write:
 
 ```javascript
-// KHÔNG AN TOÀN: HTML escaping không quyết định quyền.
+// UNSAFE: HTML escaping does not decide permissions.
 res.send(escapeHtml(JSON.stringify(await db.getOrder(req.params.id))));
 ```
 
-Lệnh đó có thể lộ object ngoài quyền và làm sai media type. **Tính đúng quyền phải đạt trước serialization**; Content-Type/escaping chỉ giải quyết response representation.
+That statement can expose unauthorized objects and produce the wrong media type. **Permission correctness must be achieved before serialization**; Content-Type/escaping only handle response representation.
 
-## 33. Unit tests: service phải tôn trọng object-level authorization
+## 33. Unit Tests: Service Must Respect Object-Level Authorization
 
-Ví dụ `getOrderForViewer` ở mục 30 với Vitest:
+Example for `getOrderForViewer` from Section 30 using Vitest:
 
 ```typescript
 import { describe, it, expect, vi } from "vitest";
@@ -1041,7 +1041,7 @@ const orderB = {
 };
 
 describe("getOrderForViewer", () => {
-  it("trả đúng public DTO", async () => {
+  it("returns the exact public DTO", async () => {
     const repo = { findReadable: vi.fn().mockResolvedValue(orderA) };
     const authz = { canReadOrder: vi.fn().mockResolvedValue(true) };
 
@@ -1057,7 +1057,7 @@ describe("getOrderForViewer", () => {
     expect(dto).not.toHaveProperty("privateNote");
   });
 
-  it("không trả order thuộc tenant B", async () => {
+  it("does not return an order belonging to tenant B", async () => {
     const repo = { findReadable: vi.fn().mockResolvedValue(orderB) };
     const authz = { canReadOrder: vi.fn().mockResolvedValue(false) };
 
@@ -1071,7 +1071,7 @@ describe("getOrderForViewer", () => {
     );
   });
 
-  it("ID sai format bị reject trước database", async () => {
+  it("rejects malformed ID before hitting the database", async () => {
     const repo = { findReadable: vi.fn() };
     const authz = { canReadOrder: vi.fn() };
 
@@ -1084,13 +1084,13 @@ describe("getOrderForViewer", () => {
 });
 ```
 
-Mock `authz.canReadOrder` chỉ chứng minh service **tôn trọng** policy result. Nó không chứng minh logic phân quyền và repository thực sự đúng. Cần integration tests với dữ liệu tenant A/B và roles production-like, nhất là khi object ownership hoặc permissions thay đổi.
+Mocking `authz.canReadOrder` only proves the service **respects** the policy result. It does not prove the authorization logic and repository are actually correct. Integration tests with tenant A/B data and production-like roles are needed, especially when object ownership or permissions change.
 
-**Encoding tests phải được viết riêng** cho HTML/JSON/CSV/URL output. Không coi test object-level auth là bằng chứng đã chống XSS.
+**Encoding tests must be written separately** for HTML/JSON/CSV/URL output. Do not treat object-level auth tests as proof against XSS.
 
-## 34. Integration tests: dùng cùng dữ liệu để kiểm cả hai ranh giới
+## 34. Integration Tests: Use the Same Data to Test Both Boundaries
 
-Một fixture nhỏ:
+A small fixture:
 
 ```text
 Tenant A:
@@ -1104,79 +1104,79 @@ Tenant B:
   customer B-9, privateEmail=B-private@example.test
 ```
 
-Những ca cần test:
+Cases to test:
 
-1. User A đọc order A; chỉ thấy fields được phép.
-2. User A đọc order B bằng ID **hợp lệ**; không lấy được data.
-3. User A sửa/xóa order B; DB và events không thay đổi.
-4. URL-encoded ID của B vẫn không qua được authorization.
-5. SQL-looking input vẫn là bound data, không thay query syntax.
-6. HTML-looking displayName của record A chỉ render thành text.
-7. GraphQL/export không trả `privateEmail` nếu caller thiếu quyền.
-8. Cache/search/report/queue không làm user A nhìn thấy B.
-9. Patch gửi `isAdmin` không nâng quyền.
-10. Support role chỉ xem scope được cấp và có audit.
-11. Job bị xử lý sau khi quyền user bị thu hồi phải tuân theo policy hiệu lực.
-12. Object chuyển owner trước update không bị ghi nếu điều kiện quyền không còn đúng.
+1. User A reads order A; sees only allowed fields.
+2. User A reads order B with a **valid** ID; retrieves no data.
+3. User A updates/deletes order B; DB and events remain unchanged.
+4. A URL-encoded ID of B still fails authorization.
+5. SQL-looking input stays bound data and does not alter query syntax.
+6. HTML-looking `displayName` of record A renders as text only.
+7. GraphQL/export does not return `privateEmail` if the caller lacks permission.
+8. Cache/search/report/queue do not let user A view B's data.
+9. Sending `isAdmin` in a patch does not escalate privileges.
+10. Support role views only granted scope and generates an audit record.
+11. A job processed after a user's permissions are revoked obeys the active policy.
+12. An object transferred to another owner before an update is not written if the permission condition no longer holds.
 
-**HTTP 403/404 chưa đủ** nếu service đã sửa record, ghi cache, gửi email hoặc enqueue export trước khi từ chối. Kiểm tra cả side effects và tài nguyên đã truy cập.
+**HTTP 403/404 is insufficient** if the service already modified a record, wrote to cache, sent an email, or enqueued an export before denying. Verify both side effects and accessed resources.
 
-## 35. Ma trận kiểm thử: encoding và authorization là hai trục
+## 35. Test Matrix: Encoding and Authorization Are Two Axes
 
-Bộ test tốt phải có **negative authorization cases**, không chỉ các input chứa ký tự đặc biệt.
+A good test suite must include **negative authorization cases**, not just inputs containing special characters.
 
-| Trường hợp | Input/điều kiện | Phòng vệ phải kiểm chứng |
+| Case | Input/condition | Defense to verify |
 | --- | --- | --- |
-| HTML text được phép | Tên chứa dấu `<`/`>` | Render bằng text/HTML encoding đúng |
-| HTML data không được phép | Email thuộc khách khác, đã escape | Không xuất hiện trong response |
-| JavaScript SSR | Text trông như closing script tag | HTML-safe JSON serialization |
-| SSR tenant sai | Bootstrap chứa data B | Không được trả data B |
-| SQL giá trị đặc biệt | Status chứa dấu quote | Parameter binding, không đổi SQL syntax |
-| SQL query thiếu tenant filter | Query hợp lệ nhưng phạm vi rộng | Repository/RLS/ACL từ chối hoặc giới hạn |
-| ID đúng format, sai owner | ID có regex/UUID hợp lệ | Object-level authorization từ chối |
-| ID đã URL-encode | `encodeURIComponent` tạo URL hợp lệ | Không thay quyền trên resource |
-| Unknown resource | ID không tồn tại | Không lộ thông tin ngoài error policy |
-| Object property | User xem profile nhưng không có email permission | DTO/field policy loại email |
-| GraphQL nested field | Truy vấn `customer.privateEmail` | Nested resolver check quyền |
-| GraphQL aliases | Trùng field dưới nhiều alias | Không bypass authorization |
-| GraphQL complexity | Nested lists rất lớn | Work budget, tách khỏi authz |
-| Mass assignment | `isAdmin=true` trong update | Field allowlist từ chối |
-| Function authorization | User thường gọi admin endpoint | Từ chối action dù input đúng schema |
-| Signed token valid | Scope chỉ cho `orders.read` | Không thực hiện `orders.delete` |
-| Token bị revoke | Chữ ký/expiry còn hợp lệ | Theo policy vẫn bị từ chối |
-| Signed URL | Hợp lệ nhưng sai method/resource/expiry | Verify đúng capability contract |
-| Cache khác tenant | Same object ID/key | Không reuse scoped content |
-| CDN cached SSR | User A/B | Không cache công khai nội dung riêng |
-| Background export | Quyền bị thu hồi trước execution | Worker không xuất dữ liệu ngoài quyền |
-| CSV export | Cell có formula-like text | Spreadsheet-aware treatment |
-| CSV export sai scope | File gồm rows tenant B | Không tạo/trả những rows đó |
-| Log JSON | Control characters | Structured logging phù hợp |
-| Log quyền sai | Support role xem PII | Log access policy từ chối |
-| SSR HTML | Cache chứa secrets | Không serialize secrets, cache policy |
-| Webhook URL | URL được percent-encode | Host/port/IP/destination policy + action authz |
-| CSRF | Cookie session request thay state | CSRF protection khi applicable |
-| CORS | Origin hợp lệ nhưng principal không có quyền | API vẫn từ chối |
-| RLS/pool | Query A rồi B trên cùng connection | Tenant context không leak |
-| TOCTOU | Object chuyển owner giữa check và update | Atomic scoped update/transaction |
-| Unauthorized error | Request vào object B | Error không tiết lộ private metadata |
-| Output từ DB | Data do user khác nhập từ lâu | Encode theo sink lúc dùng |
-| DataLoader/cache | Nested fields cùng ID khác scope | Loader scoping đúng request |
-| API version migration | DTO mới có thêm field | Authorization regression pass |
-| Retry/fallback | Permission denied khi query | Không retry dưới elevated DB role |
-| Rate-limit bypass | Nhiều object IDs/exports | Per-principal/tenant work budgets |
-| HTML sanitizer | User có quyền xem rich text | Sanitizer đúng nhưng không cấp quyền trên object |
-| JSONP | JSONP output hợp lệ | Không tạo cross-origin data leak/callback source |
+| Permitted HTML text | Name containing `<`/`>` | Rendered via proper text/HTML encoding |
+| Unauthorized HTML data | Another customer's email, escaped | Does not appear in response |
+| JavaScript SSR | Text resembling closing script tag | HTML-safe JSON serialization |
+| SSR wrong tenant | Bootstrap containing B's data | B's data must not be returned |
+| SQL special value | Status containing quote | Parameter binding, no SQL syntax change |
+| SQL query missing tenant filter | Valid query with overly broad scope | Repository/RLS/ACL denies or restricts |
+| Valid-format ID, wrong owner | ID matching regex/UUID | Object-level authorization denies |
+| URL-encoded ID | `encodeURIComponent` produces valid URL | Does not alter resource permissions |
+| Unknown resource | Non-existent ID | Does not leak info outside error policy |
+| Object property | User views profile without email permission | DTO/field policy omits email |
+| GraphQL nested field | Querying `customer.privateEmail` | Nested resolver checks permission |
+| GraphQL aliases | Same field under multiple aliases | Does not bypass authorization |
+| GraphQL complexity | Very large nested lists | Work budget, separate from authz |
+| Mass assignment | `isAdmin=true` in update | Field allowlist rejects |
+| Function authorization | Regular user calls admin endpoint | Action denied despite valid schema |
+| Valid signed token | Scope allows only `orders.read` | Cannot perform `orders.delete` |
+| Revoked token | Signature/expiry still valid | Rejected per policy |
+| Signed URL | Valid but wrong method/resource/expiry | Properly verifies capability contract |
+| Cross-tenant cache | Same object ID/key | Scoped content is not reused |
+| CDN-cached SSR | User A/B | Private content is not publicly cached |
+| Background export | Permission revoked before execution | Worker does not export unauthorized data |
+| CSV export | Cell with formula-like text | Spreadsheet-aware treatment |
+| Wrong-scope CSV export | File includes tenant B rows | Those rows are not generated/returned |
+| JSON log | Control characters | Proper structured logging |
+| Wrong log permissions | Support role views PII | Log access policy denies |
+| SSR HTML | Cache contains secrets | Do not serialize secrets, cache policy |
+| Webhook URL | Percent-encoded URL | Host/port/IP/destination policy + action authz |
+| CSRF | State-changing cookie session request | CSRF protection when applicable |
+| CORS | Valid origin, unauthorized principal | API still denies |
+| RLS/pool | Query A then B on same connection | Tenant context does not leak |
+| TOCTOU | Object changes owner between check and update | Atomic scoped update/transaction |
+| Unauthorized error | Request to object B | Error does not disclose private metadata |
+| Output from DB | Data entered long ago by another user | Context-encoded at time of use |
+| DataLoader/cache | Nested fields same ID different scope | Request-scoped loader isolation |
+| API version migration | New DTO adds field | Authorization regression passes |
+| Retry/fallback | Permission denied on query | Does not retry under elevated DB role |
+| Rate-limit bypass | Many object IDs/exports | Per-principal/tenant work budgets |
+| HTML sanitizer | User authorized to view rich text | Sanitizer accurate, does not grant object access |
+| JSONP | Valid JSONP output | Does not create cross-origin leak/callback source |
 
-Một test chỉ thấy API trả 200 hoặc HTML không chứa markup lạ **không chứng minh authorization**. Ngược lại, chỉ thấy 403 không chứng minh các giá trị được phép sau đó render đúng ngữ cảnh. Cần đo cả **data access decisions** và **cách output được diễn giải**.
+A test showing only HTTP 200 or markup-free HTML **does not prove authorization**. Conversely, seeing only 403 does not prove permitted values render cleanly in their contexts. Both **data access decisions** and **how outputs are interpreted** must be measured.
 
-## 36. Case study: dashboard đơn hàng trong SaaS đa tenant
+## 36. Case Study: Order Dashboard in a Multi-Tenant SaaS
 
-Một SaaS có API `GET /api/orders/:id`, dashboard SSR, GraphQL endpoint và nút xuất CSV. Tenant A và tenant B dùng chung database, nhưng dữ liệu phải tách biệt.
+A SaaS platform has `GET /api/orders/:id`, an SSR dashboard, a GraphQL endpoint, and a CSV export button. Tenant A and tenant B share a database, but data must remain isolated.
 
-### 36.1. Thiết kế cũ: chỉ tập trung chống injection
+### 36.1. Old design: focused only on injection prevention
 
 ```javascript
-// KHÔNG AN TOÀN về quyền dù có parameter binding.
+// UNSAFE for permissions despite parameter binding.
 app.get("/api/orders/:id", async (req, res) => {
   const result = await db.query(
     "SELECT * FROM orders WHERE id = $1",
@@ -1186,28 +1186,28 @@ app.get("/api/orders/:id", async (req, res) => {
 });
 ```
 
-Trang SSR escape HTML text tốt; GraphQL serialize JSON theo schema; export dùng CSV quote đúng. Nhóm phát triển kết luận API “đã an toàn vì không có XSS/SQL injection”.
+The SSR page properly escapes HTML text; GraphQL serializes JSON per schema; exports use proper CSV quoting. The engineering team concluded the API was "secure because there is no XSS/SQL injection."
 
-Nhưng một user tenant A biết ID `ord_B101` của tenant B từ một link chia sẻ hoặc thông báo lỗi. Query `WHERE id=$1` vẫn trả B vì **không có object/tenant policy**.
+However, a tenant A user learns tenant B's ID `ord_B101` from a shared link or error message. The `WHERE id=$1` query still returns B because **there is no object/tenant policy**.
 
-### 36.2. Những vấn đề độc lập
+### 36.2. Independent issues
 
-1. **BOLA/IDOR:** Query đúng cú pháp nhưng chọn object ngoài quyền.
-2. **Excessive data exposure:** `SELECT *` chứa private note/email.
-3. **SSR bootstrap leak:** Dữ liệu B được HTML-safe serialize nhưng vẫn đến browser A.
-4. **GraphQL field leak:** Field `customer.privateEmail` không có field-level check.
-5. **Cache scope:** Nếu cache theo `orderId` mà không theo policy, data B có thể trả cho A.
-6. **CSV export:** File chứa rows B dù đã xử lý formula injection.
-7. **Background worker:** Service account có thể chạy export không scoped.
-8. **Mass assignment:** `PATCH /orders/:id` nhận own `isAdmin` hoặc `approvedBy`.
-9. **Role overprivilege:** DB connection role đọc mọi bảng không có guard.
-10. **Error leakage:** Response phân biệt/expose owner info cho object B.
-11. **TOCTOU:** Ownership đổi giữa check và write.
-12. **Second-order:** Saved filters/report jobs bị tái sử dụng sau khi permissions thay đổi.
+1. **BOLA/IDOR:** Syntactically valid query selects an unauthorized object.
+2. **Excessive data exposure:** `SELECT *` includes private notes/emails.
+3. **SSR bootstrap leak:** B's data is HTML-safe serialized but still reaches A's browser.
+4. **GraphQL field leak:** `customer.privateEmail` lacks a field-level check.
+5. **Cache scope:** Caching by `orderId` without policy can return B's data to A.
+6. **CSV export:** File contains B's rows despite formula-injection mitigations.
+7. **Background worker:** Service account can run an unscoped export.
+8. **Mass assignment:** `PATCH /orders/:id` accepts `isAdmin` or `approvedBy`.
+9. **Role overprivilege:** DB connection role reads all tables without guards.
+10. **Error leakage:** Response distinguishes/exposes owner info for object B.
+11. **TOCTOU:** Ownership changes between check and write.
+12. **Second-order:** Saved filters/report jobs are reused after permissions change.
 
-Tất cả có thể xảy ra **ngay khi mọi giá trị được encode hợp lệ**.
+All of these can occur **even when every value is validly encoded**.
 
-### 36.3. Thiết kế sửa
+### 36.3. Fixed design
 
 ```mermaid
 flowchart TD
@@ -1217,24 +1217,24 @@ flowchart TD
     D --> E["Scoped repository / RLS / least privilege"]
     E --> F["Object + field authorization"]
     F --> G["Minimal DTO"]
-    G --> H{"Kênh kết quả"}
+    G --> H{"Result channel"}
     H --> I["JSON serializer"]
     H --> J["HTML-safe SSR + DOM text APIs"]
     H --> K["CSV serializer + formula-aware policy"]
     H --> L["Authorized export job / storage"]
 ```
 
-Mỗi chặng có một mục đích:
+Each stage has a purpose:
 
-- **Authentication:** Không đọc role/tenant từ raw JSON như sự thật.
-- **Authorization:** Trên `orders.read`, từng order và field; tương tự `orders.export`.
-- **Data access:** Query tenant/owner scoped, không trả rows không được phép.
-- **DTO:** Không chứa notes/PII nếu không có quyền.
-- **Encoding:** JSON/HTML/CSV đúng sink tương ứng.
-- **Cache/storage:** Phân tách quyền, expiry, retention và revocation.
-- **Audit:** Ghi principal/action/outcome đã xác minh, không log raw sensitive payload.
+- **Authentication:** Do not read role/tenant from raw JSON as truth.
+- **Authorization:** On `orders.read`, each order, and each field; likewise `orders.export`.
+- **Data access:** Tenant/owner-scoped queries, never returning unauthorized rows.
+- **DTO:** Excludes notes/PII when unauthorized.
+- **Encoding:** JSON/HTML/CSV appropriate to each sink.
+- **Cache/storage:** Access isolation, expiry, retention, and revocation.
+- **Audit:** Log verified principal/action/outcome, never log raw sensitive payloads.
 
-### 36.4. Điều kiện dữ liệu và quyền
+### 36.4. Data and permission conditions
 
 ```text
 User A1:
@@ -1250,38 +1250,38 @@ User B1:
   fields = id, status, totalCents, customerEmail
 ```
 
-Một kết quả phù hợp:
+Expected behavior:
 
-- A1 gọi `GET /orders/A101`: được trả đúng ba field.
-- A1 gọi `GET /orders/B101`: không trả data.
-- A1 gọi `GET /orders/A101` và yêu cầu thêm email: không trả email nếu policy không cấp.
-- B1 gọi `GET /orders/B101`: được trả các fields được policy cấp.
-- A1 export: chỉ A101/A102 và các cột A1 được phép; file còn được bảo vệ theo CSV/spreadsheet context.
-- B1 export: không được phép nếu thiếu `orders.export` dù dữ liệu định dạng tốt.
-- User A1 không truy vấn trực tiếp base table dưới credentials của API nếu database privilege model thiết kế như vậy.
+- A1 calls `GET /orders/A101`: receives exactly those three fields.
+- A1 calls `GET /orders/B101`: returns no data.
+- A1 calls `GET /orders/A101` and requests email as well: email is omitted if policy does not grant it.
+- B1 calls `GET /orders/B101`: receives policy-granted fields.
+- A1 exports: only A101/A102 and columns permitted to A1; file is also protected for CSV/spreadsheet context.
+- B1 exports: denied if missing `orders.export` even if data is well-formed.
+- User A1 cannot query base tables directly under the API's credentials if the database privilege model is designed accordingly.
 
-### 36.5. Chỗ cần cảnh giác khi dùng RLS
+### 36.5. Where to be vigilant when using RLS
 
-Nếu sử dụng PostgreSQL RLS dựa trên `app.tenant_id` trong transaction, context phải được set từ **authenticated tenant** và role phải chịu policy. Nhưng RLS **không tự quyết định** quyền `orders.export`, quyền xem một property hay thời hạn của signed URL.
+If using PostgreSQL RLS based on `app.tenant_id` in a transaction, the context must be set from the **authenticated tenant** and the role must be subject to the policy. However, RLS **does not automatically decide** `orders.export` permissions, visibility of a property, or signed URL lifetimes.
 
-Cũng không được lấy `app.tenant_id` từ một header client không có authority. Nếu attacker có SQL injection đủ để sửa setting, một policy dựa duy nhất vào setting đó có thể bị bypass; vì vậy **parameterization + quyền DB + business authz** vẫn cần đi cùng RLS.
+Nor should `app.tenant_id` be taken from an unauthoritative client header. If an attacker has SQL injection sufficient to alter settings, a policy relying solely on that setting can be bypassed; thus **parameterization + DB privileges + business authz** must still accompany RLS.
 
 ### 36.6. Acceptance tests
 
-- IDs của tenant B vẫn bị từ chối ngay cả khi URL-encoded hoặc khớp regex.
-- SQL parameters không thể thay WHERE clause syntax.
-- Truy vấn chi tiết, danh sách, GraphQL, export, report, cache đều bảo toàn tenant scope.
-- HTML script/json encoding không tạo XSS cho data được phép.
-- SSR/data endpoint không gửi bất kỳ field B nào cho viewer A.
-- CSV không chứa rows B, đồng thời cell values được xử lý theo spreadsheet context.
-- Permission revoked khiến jobs, subscriptions và caches hoạt động theo chính sách mới.
-- Không có mutation/email/job được trigger trước khi authorization thành công.
-- Error responses không tiết lộ email, owner hoặc sự tồn tại của object ngoài policy.
-- Tests chạy với runtime DB role, không chỉ superuser/mock authz.
+- Tenant B's IDs remain rejected even when URL-encoded or matching regex.
+- SQL parameters cannot alter `WHERE` clause syntax.
+- Detail queries, lists, GraphQL, exports, reports, and caches all preserve tenant scope.
+- HTML script/JSON encoding creates no XSS for authorized data.
+- SSR/data endpoints send zero B fields to viewer A.
+- CSV contains no B rows, while cell values are handled for spreadsheet context.
+- Revoked permissions cause jobs, subscriptions, and caches to obey the new policy.
+- No mutation/email/job is triggered before authorization succeeds.
+- Error responses do not disclose email, owner, or existence of out-of-policy objects.
+- Tests run with the runtime DB role, not only superuser/mock authz.
 
-## 37. Quyết định quyền ở đâu trong kiến trúc phân tán?
+## 37. Where Are Permission Decisions Made in Distributed Architectures?
 
-Hệ thống nhiều services thường có:
+Multi-service systems often look like:
 
 ```text
 API Gateway
@@ -1291,134 +1291,134 @@ API Gateway
       -> Database/Object Storage
 ```
 
-Một gateway có thể authenticate JWT và chặn một số routes. Nhưng service downstream vẫn cần một **authorization contract** rõ:
+A gateway can authenticate JWTs and block certain routes. Yet downstream services still need a clear **authorization contract**:
 
-- Gateway đã xác thực principal nào và token nào?
-- Service B biết được **end-user identity** hay chỉ thấy caller service A?
-- Service A có quyền yêu cầu service B đọc/sửa object cụ thể không?
-- Một header `X-User-Id` có thể bị client giả mạo nếu không có trusted boundary không?
-- Service account của worker có dùng **on-behalf-of** scope hoặc job-specific capability không?
-- Ai xác minh tenant/field/action restrictions ở mỗi chặng?
+- Which principal and token did the gateway authenticate?
+- Does service B know the **end-user identity** or only see caller service A?
+- Is service A authorized to ask service B to read/modify a specific object?
+- Can a header like `X-User-Id` be spoofed by the client without a trusted boundary?
+- Does a worker's service account use an **on-behalf-of** scope or a bounded job-specific capability?
+- Who verifies tenant/field/action restrictions at each hop?
 
-Đây là bài toán **confused deputy**: một service có quyền cao có thể bị người gọi ít quyền lợi dụng để thực hiện hành động ngoài ý định.
+This is the **confused deputy** problem: a higher-privileged service can be tricked by a lower-privileged caller into performing unintended actions.
 
-Giải pháp tùy kiến trúc gồm authenticated service identities, audience-bound tokens, scoped delegation, per-service authorization, limited service credentials và audit.
+Solutions depend on architecture and include authenticated service identities, audience-bound tokens, scoped delegation, per-service authorization, limited service credentials, and auditing.
 
-**Encoding API messages không giải quyết confused deputy.** Một JSON message hợp lệ vẫn có thể yêu cầu hành động vượt quyền nếu service nhận tin sai principal/scope.
+**Encoding API messages does not solve confused deputy.** A valid JSON message can still request an unauthorized action if the receiving service trusts the wrong principal/scope.
 
-## 38. Authorization decision caching và thay đổi quyền
+## 38. Authorization Decision Caching and Permission Changes
 
-Để giảm latency, nhiều hệ thống cache kết quả `authz.can(...)`. Cần cân nhắc:
+To reduce latency, many systems cache `authz.can(...)` results. Consider:
 
-1. Cache key có đủ **principal + action + resource + tenant + policy version** không?
-2. Khi quyền bị thu hồi, cache còn dùng quyết định `allow` cũ bao lâu?
-3. Có negative caching và TTL hợp lý không?
-4. Có invalidate theo membership/ownership changes không?
-5. Có nguy cơ key trùng giữa tenants hoặc environment không?
-6. Quyền field-level có phụ thuộc classification của data vừa thay đổi không?
-7. Cache decision có bị dùng sai cho một action khác không?
-8. Nếu authz service unavailable, policy là fail-closed hay có cơ chế fallback đã đánh giá?
+1. Does the cache key include **principal + action + resource + tenant + policy version**?
+2. When permission is revoked, how long can the cache still serve an old `allow` decision?
+3. Are negative caching and reasonable TTLs in place?
+4. Is invalidation triggered on membership/ownership changes?
+5. Is there key collision risk across tenants or environments?
+6. Does field-level permission depend on a data classification that just changed?
+7. Could a cached decision be misused for a different action?
+8. If the authz service is unavailable, is policy fail-closed or is there an evaluated fallback mechanism?
 
-Cần phân biệt cache **quyết định quyền** và cache **response data**. Cả hai đều có rủi ro nếu scope/version không đúng.
+Distinguish caching **permission decisions** from caching **response data**. Both carry risks if scope/version is wrong.
 
-**Không sử dụng giá trị đã HTML-encode hoặc một signed payload như bằng chứng quyết định `allow` vẫn còn hợp lệ.** Serialization/integrity không quyết định TTL hay revocation semantics của quyền.
+**Do not use an HTML-encoded value or a signed payload as proof that an `allow` decision is still valid.** Serialization/integrity does not determine TTL or revocation semantics of permissions.
 
-## 39. Thực hành code review theo hai dòng song song
+## 39. Code Review Practice Along Two Parallel Tracks
 
-Khi review một endpoint có dữ liệu từ client và output về browser, thực hiện **hai lượt**:
+When reviewing an endpoint taking client data and outputting to a browser, perform **two passes**:
 
-### Lượt A — Trace cú pháp và injection sinks
+### Pass A — Trace syntax and injection sinks
 
-1. Dữ liệu bắt đầu từ HTTP/body/query/queue/cache/DB ở đâu?
-2. Nó có đi vào SQL, NoSQL, shell, template, HTML, JavaScript, URL, CSS, log hay CSV không?
-3. Có dùng parser, parameter binding, safe API hoặc output encoder **đúng context**?
-4. Có chuyển sang sink thứ hai sau khi được encode một lần không?
-5. Có generic interpolation/eval/dynamic SQL/unsafe HTML API không?
-6. Có decode/canonicalization ở bước sau làm thay nghĩa input không?
+1. Where does data originate in HTTP/body/query/queue/cache/DB?
+2. Does it enter SQL, NoSQL, shell, template, HTML, JavaScript, URL, CSS, log, or CSV?
+3. Are context-appropriate parsers, parameter binding, safe APIs, or output encoders used?
+4. Does it move to a second sink after being encoded once?
+5. Is there generic interpolation/eval/dynamic SQL/unsafe HTML API usage?
+6. Is there downstream decoding/canonicalization that changes input meaning?
 
-### Lượt B — Trace quyền
+### Pass B — Trace permissions
 
-1. Principal được lấy từ authentication context nào?
-2. Action đang thực hiện là read, update, delete, export, invite hay network call?
-3. Resource ID có thuộc scope được authorize không?
-4. Tenant/object/field policies có được kiểm tra **trước data access/side effect**?
-5. Có nested objects, aggregate fields, cache, retry, job và subscriptions không?
-6. Quyền có còn hiệu lực ở thời điểm thực thi không?
-7. Các kết quả lỗi, logs và caches có làm lộ metadata ngoài quyền không?
+1. Which authentication context provides the principal?
+2. Is the action read, update, delete, export, invite, or a network call?
+3. Is the resource ID within the authorized scope?
+4. Are tenant/object/field policies checked **before data access/side effects**?
+5. Are nested objects, aggregate fields, caches, retries, jobs, and subscriptions covered?
+6. Are permissions still valid at execution time?
+7. Do error outputs, logs, and caches leak unauthorized metadata?
 
-**Một diff chỉ thêm `escapeHtml(value)` không thể được xem là bản vá cho endpoint thiếu `authorize(principal, action, resource)`.** Tương tự, thêm authz middleware không chữa lệnh `eval(rawText)` hoặc `innerHTML = userText`.
+**A diff that only adds `escapeHtml(value)` cannot be accepted as a patch for an endpoint missing `authorize(principal, action, resource)`.** Similarly, adding authz middleware does not fix `eval(rawText)` or `innerHTML = userText`.
 
-## 40. Những ngộ nhận phổ biến
+## 40. Common Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Đã escape HTML nên không lộ dữ liệu” | HTML escaping chống một lớp XSS, không cấp quyền |
-| “SQL parameterized nghĩa chỉ xem được data của mình” | Cần tenant/object scope và permissions |
-| “ID đã URL encode là an toàn” | URL encoding chỉ bảo vệ cú pháp component |
-| “UUID khó đoán tương đương object authorization” | ID có thể bị lộ; cần kiểm tra quyền, trừ capability design có chủ đích |
-| “Response `res.json` tự loại field bí mật” | Serializer thường serialize mọi field được truyền vào |
-| “Đã login nên được phép xem mọi object ID” | Authentication khác object/action authorization |
-| “CORS allowlist là API authorization” | CORS là browser enforcement, không thay API policy |
-| “JWT ký đúng nên quyền không cần kiểm tra lại” | Phải xét scopes, resource, expiry, revocation và state |
-| “Signed URL không liên quan authorization” | Signed URL có thể là scoped capability khi thiết kế đúng |
-| “Base64/encryption làm object ID thành quyền” | Encoding/encryption tự nó không định nghĩa action/resource policy |
-| “GraphQL schema validation kiểm tra quyền mọi field” | Schema validity khác nested/object/field authorization |
-| “CSP ngăn lộ data ngoài quyền” | CSP không quyết định server trả PII nào |
-| “CSV đã quote nên export được bất kỳ record” | CSV syntax và data authorization độc lập |
-| “RLS thay mọi business permission” | RLS thường giải quyết row access, không phải mọi action/field |
-| “Một lần authz ở đầu request là luôn đủ” | Stateful actions, nested fields và TOCTOU có thể cần thêm checks |
-| “Output encoding khi lưu DB là đủ cho mọi kênh” | Encode tại từng sink theo context |
-| “Response đã cache nên không cần authz nữa” | Cache phải scoped theo quyền và policy freshness |
-| “Worker có service account nên tự được xuất mọi data” | Worker phải tuân delegation/job/resource scope |
-| “Trả 404 chứng minh không hề truy cập data B” | Có thể đã query/log/cache/trigger side effect trước khi trả lỗi |
-| “Client ẩn field nhạy cảm thì server có thể gửi field đó” | Browser đã nhận data, xem được qua DevTools/network |
-| “Ký dữ liệu tức ai có token cũng được phép làm mọi action” | Capability/scopes phải giới hạn; authn/integrity khác authz |
+| "HTML-escaped so no data leaks" | HTML escaping mitigates one class of XSS; it does not grant permissions |
+| "Parameterized SQL means I only see my own data" | Tenant/object scope and permissions are still required |
+| "A URL-encoded ID is safe" | URL encoding only protects component syntax |
+| "An unguessable UUID equals object authorization" | IDs can leak; permission checks are needed unless deliberately designed as capabilities |
+| "Response `res.json` strips secret fields automatically" | Serializers typically serialize every field passed to them |
+| "Logged in means allowed to view any object ID" | Authentication differs from object/action authorization |
+| "A CORS allowlist is API authorization" | CORS is browser enforcement, not a substitute for API policy |
+| "Validly signed JWT means permissions need no rechecking" | Scopes, resource, expiry, revocation, and state must be evaluated |
+| "Signed URLs are unrelated to authorization" | Signed URLs can serve as scoped capabilities when properly designed |
+| "Base64/encryption turns an object ID into permission" | Encoding/encryption itself does not define action/resource policy |
+| "GraphQL schema validation checks permissions on every field" | Schema validity differs from nested/object/field authorization |
+| "CSP prevents unauthorized data exposure" | CSP does not decide which PII the server returns |
+| "Quoted CSV means any record can be exported" | CSV syntax and data authorization are independent |
+| "RLS replaces all business permissions" | RLS generally governs row access, not every action/field |
+| "One authz check at request start is always enough" | Stateful actions, nested fields, and TOCTOU may require additional checks |
+| "Output encoding on DB write suffices for all channels" | Encode at each sink according to its context |
+| "Cached responses need no further authz" | Caches must be scoped by permission and policy freshness |
+| "Workers have a service account so they can export all data" | Workers must obey delegation/job/resource scope |
+| "Returning 404 proves B's data was never accessed" | Queries, logs, caches, or side effects may have run before returning the error |
+| "If the client hides sensitive fields, the server may send them" | The browser already received the data, viewable via DevTools/network |
+| "Signing data means anyone holding the token can perform any action" | Capabilities/scopes must be bounded; authn/integrity differs from authz |
 
-## 41. Checklist cuối bài: Encoding không thay authorization
+## 41. End-of-Lesson Checklist: Encoding Does Not Replace Authorization
 
-1. Có xác định rõ **principal, action, resource, tenant và field** cho endpoint không?
-2. Principal/tenant có đến từ trusted authentication context không?
-3. Input ID có được validate nhưng **không bị nhầm thành proof of ownership** không?
-4. Có BOLA/IDOR negative tests với IDs hợp lệ của tenant khác không?
-5. Các function như export/delete/invite/approve có policy riêng không?
-6. Có phân quyền nested GraphQL resolvers và fields nhạy cảm không?
-7. Có giới hạn updateable fields để tránh mass assignment không?
-8. SQL/NoSQL queries có dùng binding/typed query APIs, **và** tenant/ACL scope không?
-9. Runtime DB role có least privilege và RLS/role model được test không?
-10. Output DTO có chỉ chứa fields người xem được phép nhận không?
-11. HTML/JS/CSS/URL output có đúng context encoders và safe APIs không?
-12. Có tránh chuyển JS/HTML-encoded data vào sink khác mà không kiểm tra lại không?
-13. URL encoding có bị nhầm với URL scheme/origin/SSRF policy không?
-14. Signed URLs/tokens có giới hạn action/resource/expiry/audience, khi cần revocation không?
-15. Cache keys, DataLoader và CDN response có scoped theo data permission không?
-16. Background jobs có provenance, requester scope và re-authorization khi cần không?
-17. Exports có **row/field authorization** riêng và CSV/spreadsheet-aware treatment không?
-18. Logs có redaction, retention và quyền người xem không?
-19. Error messages có tránh tiết lộ existence/owner/private fields không?
-20. CORS/CSP/Content-Type có được xem là defense-in-depth, không phải authz không?
-21. Có xử lý TOCTOU khi object owner/permission thay đổi không?
-22. Có thể đo rằng **không có side effect** trước authorization denial không?
-23. Có integration tests với tenant A/B và runtime credentials thật không?
-24. Có kiểm thử invalid inputs và injection-looking text tại từng sink riêng không?
-25. Có thử paths thứ hai: search, count, export, GraphQL, cache, SSR, queue, webhook không?
-26. Authz decision caching có TTL/invalidation và action/resource keys đúng không?
-27. Các services downstream có xác minh delegated identity và scope, tránh confused deputy không?
-28. Có review PII/secret exposure trong SSR bootstrap, HTML source và JSON response không?
-29. Khi schema/API thay đổi, có regression tests cho field visibility và SQL scope không?
-30. Có owner chịu trách nhiệm về cả **data authorization policy** lẫn **encoding/sink policy** không?
+1. Are **principal, action, resource, tenant, and field** clearly defined for the endpoint?
+2. Do principal/tenant come from a trusted authentication context?
+3. Are input IDs validated without **being mistaken for proof of ownership**?
+4. Are there BOLA/IDOR negative tests using valid IDs from another tenant?
+5. Do functions like export/delete/invite/approve have dedicated policies?
+6. Are nested GraphQL resolvers and sensitive fields authorized?
+7. Are updateable fields restricted to prevent mass assignment?
+8. Do SQL/NoSQL queries use binding/typed query APIs **and** tenant/ACL scope?
+9. Does the runtime DB role have least privilege and are RLS/role models tested?
+10. Does the output DTO contain only fields the viewer is authorized to receive?
+11. Do HTML/JS/CSS/URL outputs use proper context encoders and safe APIs?
+12. Do you avoid passing JS/HTML-encoded data into another sink without re-evaluating?
+13. Is URL encoding not confused with URL scheme/origin/SSRF policy?
+14. Do signed URLs/tokens constrain action/resource/expiry/audience, and revocation where needed?
+15. Are cache keys, DataLoaders, and CDN responses scoped by data permissions?
+16. Do background jobs carry provenance, requester scope, and re-authorization when needed?
+17. Do exports have separate **row/field authorization** and CSV/spreadsheet-aware treatment?
+18. Do logs enforce redaction, retention, and viewer access permissions?
+19. Do error messages avoid disclosing existence/owner/private fields?
+20. Are CORS/CSP/Content-Type treated as defense-in-depth rather than authz?
+21. Is TOCTOU handled when object owners/permissions change?
+22. Can you verify **zero side effects** occur before authorization denial?
+23. Are there integration tests with tenant A/B and real runtime credentials?
+24. Are invalid inputs and injection-looking text tested at each separate sink?
+25. Are secondary paths tested: search, count, export, GraphQL, cache, SSR, queue, webhook?
+26. Does authz decision caching have proper TTL/invalidation and action/resource keys?
+27. Do downstream services verify delegated identity and scope to prevent confused deputy?
+28. Is PII/secret exposure reviewed in SSR bootstrap, HTML source, and JSON responses?
+29. When schemas/APIs change, do regression tests cover field visibility and SQL scope?
+30. Are there owners accountable for both **data authorization policy** and **encoding/sink policy**?
 
-## 42. Kết luận
+## 42. Conclusion
 
-**Encoding và authorization là hai ranh giới độc lập nhưng cùng bắt buộc.**
+**Encoding and authorization are two independent yet equally mandatory boundaries.**
 
-- **Encoding, escaping, serialization và parameterization** ngăn dữ liệu bị trình phân tích cú pháp đích diễn giải như HTML, JavaScript, SQL, URL hoặc ngôn ngữ thực thi khác.
-- **Authentication và authorization** xác định ai được làm gì với dữ liệu/tài nguyên nào, đến từng tenant, object, field và action.
-- **Validation** xác định input có đúng schema, không chứng minh quyền; **integrity/signature** xác nhận tính toàn vẹn/issuer trong phạm vi giao thức, không tự thay resource policy.
-- **Output minimization** bảo đảm chỉ dữ liệu được phép mới rời server; **sink-specific encoding** bảo đảm dữ liệu đó không trở thành cú pháp điều khiển ở kênh tiếp theo.
+- **Encoding, escaping, serialization, and parameterization** prevent data from being interpreted by the target parser as HTML, JavaScript, SQL, URL, or another executable language.
+- **Authentication and authorization** determine who may do what with which data/resources, down to tenant, object, field, and action.
+- **Validation** verifies whether input conforms to schema, not permissions; **integrity/signatures** confirm integrity/issuer within protocol scope, not automatically replacing resource policy.
+- **Output minimization** ensures only authorized data leaves the server; **sink-specific encoding** ensures that data does not become control syntax in the next channel.
 
-Một SQL statement có `$1` vẫn có thể lộ đơn hàng người khác. Một chuỗi đã HTML-escape vẫn có thể là email riêng tư. Một URL đã percent-encode vẫn có thể trỏ tới tài nguyên ngoài quyền. Và một principal đã được authorize vẫn có thể gặp XSS nếu nội dung được đưa vào `innerHTML` không an toàn.
+A SQL statement with `$1` can still expose another person's orders. An HTML-escaped string can still be a private email. A percent-encoded URL can still point to an unauthorized resource. And an authorized principal can still hit XSS if content is placed into an unsafe `innerHTML`.
 
-Mô hình phải giữ xuyên suốt:
+The model to uphold throughout:
 
 ```text
 Untrusted input
@@ -1427,15 +1427,8 @@ Untrusted input
   -> authorize action/resource/tenant/field
   -> scoped data access + least privilege
   -> minimal typed DTO
-  -> encode/serialize theo output sink
-  -> re-authorize/encode khi context hoặc resource đổi
+  -> encode/serialize per output sink
+  -> re-authorize/encode when context or resource changes
 ```
 
-**Dữ liệu chỉ nên trở thành dữ liệu ở sink đích; quyền chỉ nên xuất phát từ policy đã xác minh.** Đó là quan hệ cốt lõi giữa input và output trong việc ngăn injection mà không tạo ra lỗ hổng kiểm soát truy cập.
-
-
-
-
-
-
-
+**Data should only ever be data at the target sink; permissions should only ever originate from verified policy.** That is the core relationship between input and output in preventing injection without introducing access control vulnerabilities.

@@ -1,176 +1,176 @@
-# Key destroyed event: Ghi nhận và giám sát sự kiện hủy khóa
+# Key destroyed event: Recording and monitoring key destruction events
 
-**Key destroyed event** là sự kiện kiểm toán ghi nhận một khóa mật mã đã đi qua quy trình hủy và đạt trạng thái mà hệ thống quản lý khóa xác nhận là không còn có thể sử dụng theo cơ chế của nền tảng. Sự kiện này có ý nghĩa đặc biệt vì hủy khóa có thể làm dữ liệu được bảo vệ trở nên không thể giải mã, chữ ký mới không thể tạo ra, hoặc một danh tính mật mã không thể tiếp tục hoạt động.
+A **Key destroyed event** is an audit event recording that a cryptographic key has completed a destruction procedure and reached a state confirmed by the key management system as no longer usable via the platform's mechanisms. This event is especially significant because destroying a key can render protected data undecryptable, prevent new signatures from being created, or terminate a cryptographic identity.
 
-Trong quản lý khóa, yêu cầu hủy, phê duyệt hủy, đưa khóa vào trạng thái chờ hủy và xác nhận hủy hoàn tất là những mốc khác nhau. Một log ghi nhận yêu cầu destroy không chứng minh key material đã bị xóa. Hệ thống audit cần phân biệt ý định, tiến trình, kết quả và bằng chứng xác minh; hệ thống monitoring cần phát hiện thao tác bất thường, hủy nhầm khóa và khoảng trống kiểm toán.
+In key management, requesting destruction, approving destruction, placing a key into a pending-destruction state, and confirming completed destruction are separate milestones. A log recording a destroy request does not prove key material was deleted. Audit systems must distinguish intent, progress, outcome, and verification evidence; monitoring systems must detect anomalous operations, accidental key destruction, and audit gaps.
 
-Sự kiện hủy khóa cũng cần được đặt trong ngữ cảnh vòng đời dữ liệu. Hủy một KEK có thể khiến các DEK được wrap bằng KEK đó không thể mở gói; hủy một DEK có thể khiến bản mã tương ứng không thể giải mã. Tuy nhiên, nếu dữ liệu rõ, khóa đã xuất, bản sao hoặc một đường phục hồi khác vẫn tồn tại, việc hủy một đối tượng khóa chưa chắc đã xóa mọi khả năng truy cập dữ liệu.
+Key destruction events must also be placed in the context of the data lifecycle. Destroying a KEK can make DEKs wrapped by that KEK impossible to unwrap; destroying a DEK can make corresponding ciphertexts impossible to decrypt. However, if plaintext data, exported keys, copies, or alternate recovery paths still exist, destroying a single key object does not guarantee all access to the data is gone.
 
-## 1. Key destroyed event là gì?
+## 1. What is a Key destroyed event?
 
-Key destroyed event là bản ghi có cấu trúc mô tả việc hủy khóa hoặc một phiên bản khóa đã hoàn tất theo semantics của KMS, HSM, thiết bị mật mã hoặc hệ thống quản lý khóa. Sự kiện thường chứa định danh khóa, phiên bản, danh tính thực hiện, thời điểm, lý do, kết quả và tham chiếu bằng chứng.
+A key destroyed event is a structured record describing that destruction of a key or key version has completed according to the semantics of a KMS, HSM, cryptographic device, or key management system. The event typically contains key identifier, version, executing identity, timestamp, reason, outcome, and evidence reference.
 
-Sự kiện này có thể được phát ra bởi:
+This event may be emitted by:
 
-- KMS khi một key version hoặc key resource được hủy.
-- HSM khi key object bị xóa hoặc key material được zeroize theo quy trình của thiết bị.
-- Hệ thống quản lý khóa khi hoàn tất cryptographic erasure hoặc thao tác hủy theo workflow.
-- PKI/CA khi khóa riêng hoặc tài sản khóa được hủy trong quy trình kết thúc vòng đời chứng thư.
-- Ứng dụng hoặc orchestration service khi điều phối thao tác hủy và ghi nhận kết quả từ backend.
+- A KMS when a key version or key resource is destroyed.
+- An HSM when a key object is deleted or key material is zeroized per device procedures.
+- A key management system when completing cryptographic erasure or workflow-driven destruction.
+- A PKI/CA when private keys or key assets are destroyed during certificate end-of-life procedures.
+- An application or orchestration service when coordinating destruction and recording backend results.
 
-Nguồn phát phải được xác định rõ. Một sự kiện do ứng dụng tự ghi “destroy success” có độ tin cậy khác với audit event được phát trực tiếp từ KMS/HSM. Nên ưu tiên sự kiện từ hệ thống thực thi thao tác, sau đó đối chiếu với bản ghi điều phối và bằng chứng độc lập.
+The source must be clearly identified. An event self-logged as "destroy success" by an application has a different trust level than an audit event emitted directly by a KMS/HSM. Prioritize events from the executing system, then reconcile against orchestration records and independent evidence.
 
-### Vì sao phải giám sát sự kiện hủy?
+### Why monitor destruction events?
 
-- Hủy nhầm khóa có thể làm mất khả năng truy cập dữ liệu hoặc gián đoạn dịch vụ.
-- Hủy trái phép có thể là hành vi phá hoại, che giấu dấu vết hoặc gây gián đoạn có chủ đích.
-- Khóa đã đến cuối vòng đời nhưng chưa hủy có thể tiếp tục tạo rủi ro nếu vẫn được phép sử dụng.
-- Hủy không đầy đủ có thể để lại bản sao, replica, key backup hoặc key material đã xuất.
-- Thiếu audit event khiến tổ chức không thể chứng minh ai đã hủy khóa, khi nào và theo phê duyệt nào.
-- Event pipeline bị gián đoạn có thể làm mất khả năng phát hiện hành động quan trọng.
+- Accidental key destruction can cause permanent loss of data access or service outages.
+- Unauthorized destruction can be sabotage, trace erasure, or deliberate disruption.
+- Keys reaching end-of-life without being destroyed can pose ongoing risks if still usable.
+- Incomplete destruction can leave copies, replicas, key backups, or exported key material behind.
+- Missing audit events prevent organizations from proving who destroyed a key, when, and under which approval.
+- Interrupted event pipelines can blind detection of critical actions.
 
-## 2. Phân biệt destroy request, pending và destroyed
+## 2. Distinguishing destroy request, pending, and destroyed
 
-Không nên gộp mọi trạng thái liên quan đến hủy thành một sự kiện duy nhất. Tên trạng thái và semantics phụ thuộc nền tảng, nhưng quy trình thường có các mốc logic sau:
+Do not lump all destruction-related states into a single event. State names and semantics vary by platform, yet workflows typically have these logical milestones:
 
-| Mốc | Ý nghĩa | Bằng chứng cần có |
+| Milestone | Meaning | Required evidence |
 |---|---|---|
-| Destroy requested | Có người hoặc workload yêu cầu hủy khóa. | Request ID, principal, key ID, lý do và thời điểm. |
-| Approval granted | Yêu cầu đã được phê duyệt theo quy trình. | Approval ID, người phê duyệt, phạm vi và thời điểm. |
-| Destruction scheduled | Hệ thống đã lên lịch hủy hoặc bắt đầu thời gian chờ. | Trạng thái backend, thời điểm dự kiến và điều kiện hủy. |
-| Pending destruction | Khóa đang chờ đến thời điểm hủy hoặc chờ hoàn tất tác vụ. | Trạng thái hiện tại, thời hạn còn lại và khả năng hủy lịch. |
-| Destruction completed | Backend xác nhận thao tác hủy đã hoàn tất theo semantics của nó. | Event từ nguồn thực thi, trạng thái sau hủy và mã tham chiếu. |
-| Destruction failed | Backend không thể hoàn tất thao tác. | Mã lỗi, nguyên nhân, trạng thái thực tế và kế hoạch xử lý. |
-| Destruction cancelled | Lịch hủy được hủy trước khi thao tác hoàn tất. | Principal, lý do, approval và trạng thái khóa sau hủy lịch. |
+| Destroy requested | A human or workload requested key destruction. | Request ID, principal, key ID, reason, and timestamp. |
+| Approval granted | The request was approved per procedure. | Approval ID, approver, scope, and timestamp. |
+| Destruction scheduled | The system scheduled destruction or started a waiting period. | Backend state, scheduled time, and destruction conditions. |
+| Pending destruction | Key is waiting for scheduled destruction time or task completion. | Current state, remaining window, and cancelability. |
+| Destruction completed | Backend confirms destruction finished per its semantics. | Event from executing source, post-destroy state, and reference code. |
+| Destruction failed | Backend could not complete the operation. | Error code, root cause, actual state, and remediation plan. |
+| Destruction cancelled | Scheduled destruction was cancelled before completion. | Principal, reason, approval, and post-cancellation key state. |
 
-Một số nền tảng dùng thuật ngữ pending deletion, scheduled deletion, destroyed, deleted hoặc disabled. Không được suy ra rằng các từ này có cùng ý nghĩa trên mọi nhà cung cấp.
+Some platforms use terms such as pending deletion, scheduled deletion, destroyed, deleted, or disabled. Never assume these terms share identical meaning across all vendors.
 
-**Disable không phải destroy.** Disable thường ngăn thao tác mới nhưng key material vẫn còn để có thể kích hoạt lại hoặc phục hồi theo policy. **Revoke** có thể thu hồi chứng thư, quyền hoặc khả năng sử dụng theo semantics của hệ thống. **Delete metadata** có thể chỉ xóa bản ghi quản lý, trong khi key material hoặc bản sao vẫn còn. Chỉ đánh dấu destroyed khi có bằng chứng rằng thao tác hủy thực sự đã hoàn tất theo quy trình được định nghĩa.
+**Disable is not destroy.** Disabling normally prevents new operations while preserving key material so it can be re-enabled or recovered per policy. **Revoke** can revoke certificates, permissions, or usage rights per system semantics. **Delete metadata** may delete only management records while key material or copies remain. Mark a key as destroyed only when evidence confirms the destruction operation actually completed per the defined procedure.
 
-### Thời gian chờ trước khi hủy
+### Waiting period before destruction
 
-Một số KMS cung cấp khoảng thời gian chờ hoặc recovery window trước khi hủy vĩnh viễn. Trong khoảng này, khóa có thể ở trạng thái pending deletion và có thể khôi phục hoặc hủy lịch. Đây là biện pháp giảm rủi ro thao tác nhầm, nhưng cũng có nghĩa khóa chưa bị hủy hoàn toàn.
+Some KMS platforms provide a waiting period or recovery window prior to permanent destruction. During this window, the key may stay in a pending-deletion state and can be restored or have its schedule cancelled. This reduces accidental deletion risk, yet also means the key is not fully destroyed yet.
 
-Monitoring cần phân biệt:
+Monitoring must distinguish:
 
-- Yêu cầu hủy đã được tạo.
-- Thời điểm hủy dự kiến.
-- Khóa còn khả năng phục hồi hay không.
-- Thời điểm backend xác nhận hủy vĩnh viễn.
+- Destruction request created.
+- Scheduled destruction timestamp.
+- Whether the key remains recoverable.
+- Timestamp when the backend confirms permanent destruction.
 
-Không gửi cảnh báo “key material đã bị xóa” chỉ vì nhận được event scheduled deletion. Nếu cần thông báo sớm, hãy dùng tên cảnh báo như “destruction scheduled” hoặc “pending deletion”.
+Never send an alert claiming "key material has been deleted" merely upon receiving a `scheduled deletion` event. If early warning is needed, use alert names such as "destruction scheduled" or "pending deletion".
 
-## 3. Quy trình hủy khóa có kiểm soát
+## 3. Controlled key destruction procedure
 
-Một quy trình an toàn thường bao gồm các bước:
+A secure procedure typically includes:
 
-1. **Xác định khóa:** tìm đúng key ID, phiên bản, môi trường, owner, purpose và các hệ thống phụ thuộc.
-2. **Đánh giá tác động:** xác định dữ liệu, chứng thư, ứng dụng, DEK, bản sao và backup có phụ thuộc vào khóa.
-3. **Ngừng cấp phát mới:** chuyển khóa sang trạng thái không dùng cho thao tác mới nếu quy trình yêu cầu.
-4. **Phê duyệt:** xác minh người yêu cầu, người sở hữu và người phê duyệt độc lập; yêu cầu dual control với khóa quan trọng.
-5. **Lên lịch hủy:** tạo request và ghi nhận thời hạn chờ nếu backend hỗ trợ.
-6. **Kiểm tra trước thời điểm hủy:** xác nhận không còn phụ thuộc hợp lệ hoặc đã có kế hoạch di trú/phục hồi.
-7. **Thực thi hủy:** gọi KMS/HSM hoặc quy trình zeroization được phê duyệt.
-8. **Xác minh kết quả:** đọc trạng thái từ backend, nhận audit event và đối chiếu bằng chứng.
-9. **Đóng quy trình:** lưu event, approval, bằng chứng, phạm vi bản sao và kết quả rà soát.
+1. **Identify key:** locate exact key ID, version, environment, owner, purpose, and dependent systems.
+2. **Assess impact:** identify dependent data, certificates, applications, DEKs, copies, and backups.
+3. **Stop new issuance:** transition the key to a state disallowing new operations if required by procedure.
+4. **Approval:** verify requester, owner, and independent approver; require dual control for critical keys.
+5. **Schedule destruction:** submit request and record waiting window if supported by backend.
+6. **Pre-destruction check:** verify no valid dependencies remain or migration/recovery plans exist.
+7. **Execute destruction:** invoke KMS/HSM or approved zeroization procedure.
+8. **Verify result:** read state from backend, collect audit events, and reconcile evidence.
+9. **Close workflow:** preserve events, approvals, evidence, copy scopes, and review outcomes.
 
-Đối với khóa được dùng trong production, không nên cho một cá nhân vừa yêu cầu vừa phê duyệt và thực hiện hủy mà không có kiểm soát độc lập. Quy trình cần xác định ai có quyền hủy, ai có quyền dừng lịch hủy và ai xác minh kết quả.
+For keys used in production, one individual should not be permitted to request, approve, and execute destruction without independent controls. Procedures must define who may destroy, who may cancel a destruction schedule, and who verifies the outcome.
 
-## 4. Hủy khóa và cryptographic erasure
+## 4. Key destruction and cryptographic erasure
 
-**Cryptographic erasure** là phương pháp làm dữ liệu không thể giải mã bằng cách hủy hoặc làm mất vĩnh viễn khóa cần thiết để giải mã dữ liệu đó. Phương pháp này thường hữu ích khi dữ liệu được mã hóa trước khi lưu trữ và key material được quản lý tách biệt.
+**Cryptographic erasure** is the method of rendering data undecryptable by destroying or permanently making inaccessible the key required to decrypt that data. This method is often useful when data is encrypted prior to storage and key material is managed separately.
 
-Ví dụ với envelope encryption:
+Example with envelope encryption:
 
 ~~~text
 Plaintext
    |
    v
-DEK mã hóa dữ liệu
+DEK encrypts data
    |
-   +----> Ciphertext lưu trong storage
-   |
-   v
-DEK được wrap bằng KEK
+   +----> Ciphertext stored in storage
    |
    v
-Wrapped DEK lưu cùng metadata
+DEK wrapped by KEK
+   |
+   v
+Wrapped DEK stored with metadata
 
-Hủy KEK hoặc mọi bản sao có thể mở gói DEK
+Destroy KEK or all copies able to unwrap DEK
    |
    v
-Không thể lấy DEK để giải mã ciphertext
+Unable to obtain DEK to decrypt ciphertext
 ~~~
 
-Hủy KEK có thể làm cho các DEK được wrap không còn khả năng mở gói, nhưng kết luận này chỉ đúng nếu không còn bản sao KEK, bản sao DEK dạng rõ, recovery key hoặc bản backup có thể phục hồi. Nếu ứng dụng từng nhận DEK dạng rõ và lưu trong cache, heap dump, file tạm hoặc log, việc hủy KEK không xóa các bản sao đó.
+Destroying the KEK can make wrapped DEKs impossible to unwrap, but this conclusion holds only if no KEK copies, plaintext DEK copies, recovery keys, or recoverable backups remain. If an application ever received a plaintext DEK and saved it in a cache, heap dump, temporary file, or log, destroying the KEK does not delete those copies.
 
-Cryptographic erasure cần đánh giá:
+Cryptographic erasure must evaluate:
 
-- Key material có tồn tại trong KMS/HSM, replica, backup hoặc thiết bị khác không?
-- Khóa có từng được export hoặc wrap bằng một KEK khác không?
-- DEK có được cache trong ứng dụng hoặc lưu trong snapshot không?
-- Có bản backup dữ liệu và khóa phục hồi còn mở được bản backup đó không?
-- Có dữ liệu plaintext hoặc bản sao không mã hóa ở hệ thống phụ trợ không?
-- Hệ thống có bằng chứng kiểm tra toàn bộ bản sao và phiên bản khóa liên quan không?
+- Does key material exist in a KMS/HSM, replica, backup, or another device?
+- Was the key ever exported or wrapped by another KEK?
+- Were DEKs cached by applications or captured in snapshots?
+- Are there data backups, and can recovery keys still open those backups?
+- Does plaintext or unencrypted copy data exist in auxiliary systems?
+- Does the system have verification evidence covering all related copies and key versions?
 
-Hủy một key object trong KMS không tự động chứng minh toàn bộ dữ liệu trên mọi hệ thống đã được xóa. Báo cáo cryptographic erasure cần nêu rõ phạm vi, giả định, bản sao được kiểm soát và giới hạn xác minh.
+Destroying a key object in a KMS does not automatically prove all data across all systems has been erased. Cryptographic erasure reports must explicitly state scope, assumptions, verified copies, and verification limits.
 
-## 5. Zeroization trong HSM và hệ thống quản lý khóa
+## 5. Zeroization in HSMs and key management systems
 
-**Zeroization** là quá trình xóa hoặc làm mất key material trong vùng lưu trữ theo cơ chế của thiết bị hoặc hệ thống. Trong HSM, thao tác này có thể được thực hiện trong ranh giới phần cứng bảo vệ và có thể tạo audit record hoặc bằng chứng trạng thái.
+**Zeroization** is the process of erasing or rendering key material unrecoverable in storage via the device or system's mechanism. In an HSM, this operation can take place inside the protected hardware boundary and produce audit records or state evidence.
 
-Không nên khẳng định zeroization thành công chỉ dựa trên việc:
+Do not claim zeroization succeeded based solely on:
 
-- Xóa alias trong ứng dụng.
-- Xóa file chứa metadata.
-- Gọi một hàm delete nhưng không kiểm tra kết quả.
-- Xóa một bản sao mà không rà soát replica và backup.
-- Nhận HTTP 200 từ một lớp wrapper nhưng chưa xác minh backend.
+- Deleting an alias in an application.
+- Deleting a metadata file.
+- Calling a delete function without checking the result.
+- Deleting one copy without checking replicas and backups.
+- Receiving HTTP 200 from a wrapper layer without verifying the backend.
 
-Bằng chứng đáng tin cậy có thể gồm event từ HSM/KMS, trạng thái object sau hủy, log kiểm toán thiết bị, chứng từ vận hành hoặc báo cáo của nhà cung cấp theo mức đảm bảo phù hợp. Cần lưu ý rằng mức chứng minh vật lý phụ thuộc kiến trúc và chứng nhận của thiết bị; ứng dụng thường chỉ xác minh được kết quả theo giao diện quản lý và bằng chứng mà nền tảng cung cấp.
+Reliable evidence can include events from the HSM/KMS, post-destruction object state, device audit logs, operational certificates, or vendor reports at appropriate assurance levels. Note that physical proof depends on device architecture and certification; applications typically verify outcomes via management interfaces and platform-provided evidence.
 
-Nếu khóa được backup theo cơ chế HSM, phải hiểu cách hủy tác động đến backup, security domain, cluster member và thiết bị phục hồi. Một key object có thể bị xóa khỏi thiết bị chính nhưng vẫn có thể được phục hồi từ bản backup nếu quy trình chưa hủy bản sao tương ứng.
+If a key was backed up via HSM mechanisms, understand how destruction affects backups, security domains, cluster members, and recovery devices. A key object might be deleted from the primary device while still recoverable from backups if procedures did not destroy corresponding copies.
 
-## 6. Những nguồn phát Key destroyed event
+## 6. Sources emitting Key destroyed events
 
-Một hệ thống có thể nhận sự kiện từ nhiều nguồn:
+A system may receive events from multiple sources:
 
-| Nguồn | Sự kiện có thể phát | Cần đối chiếu |
+| Source | Events it may emit | What to reconcile |
 |---|---|---|
-| KMS control plane | Yêu cầu destroy, lên lịch, hủy hoàn tất hoặc thất bại. | Trạng thái key resource và key version qua API quản trị. |
-| HSM audit subsystem | Xóa key object, zeroization, thao tác quản trị hoặc lỗi thiết bị. | Thiết bị/cluster, operator, security domain và log phần cứng. |
-| Orchestration service | Workflow bắt đầu, approval, retry và kết thúc. | Event thực tế từ backend; không chỉ dựa vào trạng thái workflow. |
-| PKI/CA | Hủy khóa liên quan đến chứng thư hoặc tài khoản CA. | Trạng thái chứng thư, CRL/OCSP và việc xử lý private key. |
-| Backup/recovery system | Xóa bản backup hoặc key replica. | Xác nhận bản sao không còn khả năng phục hồi theo policy. |
-| Application audit | Ứng dụng ngừng tham chiếu hoặc hoàn tất di trú khóa. | Dữ liệu và backend; event ứng dụng không chứng minh zeroization. |
+| KMS control plane | Destroy request, scheduling, destruction completed, or failed. | Key resource and key version state via management API. |
+| HSM audit subsystem | Key object deletion, zeroization, admin operations, or device errors. | Device/cluster, operator, security domain, and hardware logs. |
+| Orchestration service | Workflow start, approval, retries, and completion. | Actual backend events; never rely solely on workflow state. |
+| PKI/CA | Destruction of keys tied to certificates or CA accounts. | Certificate status, CRL/OCSP, and private key handling. |
+| Backup/recovery system | Deletion of backups or key replicas. | Confirm copies are no longer recoverable per policy. |
+| Application audit | Application stops referencing key or finishes key migration. | Data and backend; app events do not prove zeroization. |
 
-Khi tổng hợp sự kiện, cần lưu nguồn phát và mức tin cậy của nguồn. Một event từ orchestration service có thể chứng minh workflow đã chạy đến bước cuối, nhưng chỉ backend hoặc bằng chứng được công nhận mới xác nhận trạng thái hủy khóa.
+When aggregating events, record the source and its trust level. An event from an orchestration service proves the workflow reached its final step, yet only the backend or recognized evidence confirms key destruction state.
 
-## 7. Cấu trúc một audit event về hủy khóa
+## 7. Structure of a key destruction audit event
 
-Audit event nên có schema ổn định, phiên bản hóa và không chứa key material. Một cấu trúc logic có thể gồm:
+Audit events should have a stable, versioned schema containing no key material. A logical structure may include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| event_id | Định danh duy nhất của event để chống xử lý trùng. |
-| event_type | Ví dụ key.destroy.requested, key.destroy.scheduled, key.destroy.completed, key.destroy.failed. |
-| event_version | Phiên bản schema. |
-| occurred_at | Thời điểm sự kiện xảy ra theo UTC. |
-| received_at | Thời điểm pipeline nhận được event. |
-| source | KMS, HSM, orchestration service hoặc nguồn khác. |
-| actor | Principal hoặc workload identity thực hiện thao tác. |
-| key_id | Định danh khóa, không phải key material. |
-| key_version | Phiên bản khóa bị tác động nếu nền tảng hỗ trợ version. |
-| purpose/environment | Mục đích và môi trường của khóa. |
-| action/result | Thao tác, trạng thái và kết quả. |
-| request_id/correlation_id | Liên kết các bước của cùng workflow. |
-| approval_id | Tham chiếu phê duyệt, nếu có. |
-| reason | Lý do hủy đã được ghi nhận. |
-| effective_at | Thời điểm hủy có hiệu lực hoặc dự kiến. |
-| evidence_ref | Tham chiếu đến bằng chứng từ backend/HSM. |
-| error_code | Mã lỗi nếu thao tác thất bại. |
+| event_id | Unique event identifier for deduplication. |
+| event_type | E.g., `key.destroy.requested`, `key.destroy.scheduled`, `key.destroy.completed`, `key.destroy.failed`. |
+| event_version | Schema version. |
+| occurred_at | UTC timestamp when the event occurred. |
+| received_at | Timestamp when the pipeline received the event. |
+| source | KMS, HSM, orchestration service, or other source. |
+| actor | Principal or workload identity performing the operation. |
+| key_id | Key identifier, never key material. |
+| key_version | Affected key version if platform supports versions. |
+| purpose/environment | Purpose and environment of the key. |
+| action/result | Operation, state, and outcome. |
+| request_id/correlation_id | Links steps of the same workflow. |
+| approval_id | Approval reference, if applicable. |
+| reason | Recorded destruction reason. |
+| effective_at | Effective or scheduled destruction time. |
+| evidence_ref | Reference to backend/HSM evidence. |
+| error_code | Error code if the operation failed. |
 
-Ví dụ event đã được giản lược:
+Simplified example event:
 
 ~~~json
 {
@@ -195,58 +195,58 @@ Ví dụ event đã được giản lược:
 }
 ~~~
 
-Đây là schema minh họa, không phải định dạng chuẩn của một nhà cung cấp. Không đưa password, token, private key, DEK, KEK hoặc nội dung dữ liệu vào event. Nếu cần lưu lý do chi tiết, tránh đưa dữ liệu cá nhân hoặc thông tin nhạy cảm vào trường reason; dùng mã lý do và tham chiếu hồ sơ thay đổi.
+This is an illustrative schema, not a specific vendor standard. Never place passwords, tokens, private keys, DEKs, KEKs, or data contents into events. If detailed reasons are needed, avoid placing personal data or sensitive info into the `reason` field; use reason codes and change record references.
 
-## 8. Bảo vệ tính toàn vẹn và độ tin cậy của audit event
+## 8. Protecting audit event integrity and reliability
 
-Audit event về hủy khóa phải được bảo vệ vì đây là bằng chứng cho một hành động có tác động lớn. Các kiểm soát cần cân nhắc:
+Key destruction audit events must be protected because they are evidence of a high-impact action. Controls to consider:
 
-- Gửi event từ nguồn thực thi đến hệ thống log độc lập với quyền ghi bị giới hạn.
-- Bảo vệ log khỏi sửa đổi hoặc xóa trái phép; dùng storage bất biến hoặc cơ chế chống sửa đổi phù hợp.
-- Đồng bộ thời gian và lưu timestamp UTC; theo dõi độ lệch đồng hồ giữa KMS, HSM và collector.
-- Dùng event ID, request ID và correlation ID để nối các bước.
-- Lưu source, schema version và metadata xác thực của nguồn phát.
-- Mã hóa dữ liệu audit khi truyền và khi lưu; giới hạn quyền đọc.
-- Giám sát event pipeline, subscription, queue, collector và dead-letter queue.
-- Lưu bằng chứng approval độc lập với hệ thống thực thi hủy.
+- Send events from the executing source to an independent logging system with restricted write permissions.
+- Protect logs from unauthorized modification or deletion; use immutable storage or appropriate tamper-resistance controls.
+- Synchronize time and store UTC timestamps; monitor clock skew among KMS, HSM, and collectors.
+- Use event ID, request ID, and correlation ID to connect steps.
+- Record source, schema version, and source authentication metadata.
+- Encrypt audit data in transit and at rest; restrict read permissions.
+- Monitor event pipelines, subscriptions, queues, collectors, and dead-letter queues.
+- Store approval evidence independently from the destruction execution system.
 
-Một số event stream có thể giao nhận ít nhất một lần, dẫn đến event trùng; event cũng có thể đến trễ hoặc sai thứ tự. Consumer cần xử lý idempotent bằng event ID và không suy luận thứ tự chỉ từ thời điểm nhận. Nếu có sequence number hoặc trạng thái backend, hãy dùng chúng để đối chiếu tiến trình.
+Some event streams deliver at least once, producing duplicate events; events may also arrive late or out of order. Consumers must process idempotently by event ID and avoid inferring order solely from receipt timestamps. If sequence numbers or backend state exist, use them to reconcile progress.
 
-Không nên chỉ dựa vào event do chính ứng dụng yêu cầu hủy phát ra. Để có bằng chứng độc lập, cần đối chiếu event với trạng thái KMS/HSM hoặc audit record của backend. Nếu event pipeline mất kết nối, phải có khả năng truy vấn lại lịch sử hoặc đối chiếu trạng thái để phát hiện khoảng trống.
+Do not rely solely on events emitted by the application requesting destruction. For independent evidence, reconcile events against KMS/HSM state or backend audit records. If the event pipeline disconnects, support historical queries or state reconciliation to detect gaps.
 
-## 9. Monitoring và cảnh báo
+## 9. Monitoring and alerting
 
-Monitoring nên phát hiện cả hành động hợp lệ nhưng có rủi ro cao lẫn hành động sai policy. Một số cảnh báo quan trọng:
+Monitoring should detect both legitimate high-risk actions and policy violations. Important alerts:
 
-| Điều kiện | Mức độ gợi ý | Hành động |
+| Condition | Suggested severity | Action |
 |---|---|---|
-| Khóa production bị destroy ngoài change window. | Critical | Xác minh ngay actor, approval và trạng thái backend. |
-| Destroy không có approval ID hoặc người phê duyệt độc lập. | High/Critical | Tạm dừng workflow nếu còn có thể; điều tra quyền và quy trình. |
-| Một principal hủy nhiều khóa trong thời gian ngắn. | Critical | Kiểm tra hành vi hàng loạt, credential compromise và blast radius. |
-| Khóa đang được ứng dụng tham chiếu bị lên lịch hủy. | High | Xác minh dependency, migration và owner. |
-| Pending destruction vượt quá thời hạn dự kiến. | Medium/High | Kiểm tra workflow, backend và khả năng phục hồi. |
-| Destroy thất bại liên tiếp. | High | Điều tra quyền, trạng thái thiết bị, quota hoặc backend outage. |
-| Event completed nhưng API backend vẫn báo khóa active. | Critical | Xem đây là mâu thuẫn trạng thái; không đóng ticket. |
-| Không nhận được audit event sau thao tác hủy. | High | Kiểm tra pipeline và truy vấn audit backend trực tiếp. |
-| Hủy khóa backup/replica không có lịch hoặc phê duyệt. | High/Critical | Kiểm tra khả năng phục hồi và bản sao còn lại. |
+| Production key destroyed outside change window. | Critical | Immediately verify actor, approval, and backend state. |
+| Destroy lacking approval ID or independent approver. | High/Critical | Pause workflow if still possible; investigate permissions and procedures. |
+| Single principal destroys multiple keys in short window. | Critical | Inspect bulk activity, credential compromise, and blast radius. |
+| Key still referenced by applications scheduled for destruction. | High | Verify dependencies, migration, and owner. |
+| Pending destruction exceeds expected window. | Medium/High | Inspect workflow, backend, and recoverability. |
+| Consecutive destroy failures. | High | Investigate permissions, device state, quotas, or backend outage. |
+| Completed event while backend API still reports key active. | Critical | Treat as state conflict; do not close ticket. |
+| No audit event received after destruction operation. | High | Inspect pipeline and query backend audits directly. |
+| Backup/replica key destroyed without schedule or approval. | High/Critical | Check recoverability and remaining copies. |
 
-Mức độ cảnh báo cần dựa trên phân loại khóa. Hủy khóa thử nghiệm có thể có mức rủi ro thấp hơn hủy khóa gốc CA, khóa ký phát hành, KEK production hoặc khóa bảo vệ backup. Tuy nhiên, khóa môi trường thấp vẫn cần audit để phát hiện quyền và quy trình bị lạm dụng.
+Alert severity must reflect key classification. Destroying a test key may carry lower risk than destroying a CA root key, release signing key, production KEK, or backup protection key. Nevertheless, lower-environment keys still require auditing to detect permission and process abuse.
 
-### Theo dõi chỉ số
+### Tracking metrics
 
-- Số lượng destroy request theo principal, key class và môi trường.
-- Tỷ lệ request được phê duyệt, bị từ chối, thất bại và hoàn tất.
-- Thời gian trung bình từ request đến scheduled và completed.
-- Số khóa đang pending destruction.
-- Số event bị trễ, trùng, sai thứ tự hoặc đưa vào dead-letter queue.
-- Số lần backend báo trạng thái khác với event consumer.
-- Số replica, backup hoặc key version chưa được xác nhận xử lý.
+- Number of destroy requests by principal, key class, and environment.
+- Rates of approved, denied, failed, and completed requests.
+- Average time from request to scheduled and completed.
+- Number of keys currently pending destruction.
+- Counts of delayed, duplicate, out-of-order, or dead-lettered events.
+- Count of mismatches between backend state and event consumers.
+- Count of unverified replicas, backups, or key versions.
 
-Đặt baseline theo loại khóa và lịch thay đổi. Cảnh báo dựa trên tốc độ hủy bất thường có thể phát hiện hành vi phá hoại sớm hơn chỉ kiểm tra một event riêng lẻ.
+Set baselines by key type and change schedules. Velocity-based alerts for unusual destruction rates can detect sabotage earlier than inspecting individual events alone.
 
-## 10. Xử lý event trong hệ thống giám sát
+## 10. Processing events in the monitoring system
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~text
 KMS / HSM / Key lifecycle service
@@ -277,21 +277,21 @@ KMS / HSM / Key lifecycle service
        +-------> SIEM / alert / case
 ~~~
 
-Consumer nên:
+Consumers should:
 
-1. Xác minh nguồn, schema version và các trường bắt buộc.
-2. Từ chối hoặc cách ly event thiếu key ID, event ID, source hoặc trạng thái.
-3. Chống xử lý trùng bằng event ID.
-4. Liên kết request, approval, scheduled event và completed event bằng correlation ID.
-5. Kiểm tra trạng thái hiện tại từ backend khi event có tác động lớn.
-6. Phát cảnh báo nếu không có approval, actor không hợp lệ hoặc trạng thái mâu thuẫn.
-7. Lưu event gốc và kết quả xử lý để phục vụ điều tra.
+1. Verify source, schema version, and required fields.
+2. Reject or quarantine events missing key ID, event ID, source, or state.
+3. Deduplicate using event ID.
+4. Correlate request, approval, scheduled event, and completed event using correlation ID.
+5. Verify current state from the backend for high-impact events.
+6. Emit alerts if approvals are missing, actors are invalid, or states conflict.
+7. Retain original events and processing outcomes for investigation.
 
-Không tự động đánh dấu một key là destroyed chỉ vì consumer nhận event có chuỗi completed. Cần xác minh nguồn phát, trạng thái backend và mức bằng chứng mà chính sách yêu cầu. Với event từ nguồn chưa được xác thực, có thể lưu ở trạng thái unverified và tạo cảnh báo thay vì thay đổi trạng thái tài sản.
+Do not automatically mark a key as destroyed simply because a consumer received an event containing the string `completed`. Verify the source, backend state, and level of evidence required by policy. Events from unverified sources can be stored as `unverified` and raise an alert rather than altering asset state.
 
-## 11. Ví dụ xử lý event bằng Java
+## 11. Example event processing in Java
 
-Đoạn mã dưới đây minh họa cách kiểm tra các trường cơ bản và chống xử lý event trùng. Nó không phải một consumer hoàn chỉnh và không thay thế xác minh chữ ký, quyền truy cập, schema validation hoặc truy vấn KMS/HSM.
+The code below illustrates basic field validation and duplicate suppression. It is not a complete consumer and does not replace signature verification, access controls, schema validation, or KMS/HSM queries.
 
 ~~~java
 import java.time.Instant;
@@ -307,7 +307,7 @@ public final class KeyDestroyEventHandler {
         validate(event);
 
         if (!processedEventIds.add(event.eventId())) {
-            return; // Event đã được xử lý trước đó.
+            return; // Event was already processed.
         }
 
         try {
@@ -322,10 +322,10 @@ public final class KeyDestroyEventHandler {
                     event.keyVersion(),
                     event.correlationId());
         } catch (Exception e) {
-            // Cho phép retry nếu ghi nhận hoặc xác minh chưa hoàn tất.
+            // Allow retry if recording or verification did not finish.
             processedEventIds.remove(event.eventId());
             throw new IllegalStateException(
-                    "Không xử lý được key destroy event", e);
+                    "Unable to process key destroy event", e);
         }
     }
 
@@ -341,25 +341,25 @@ public final class KeyDestroyEventHandler {
     private void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu trường bắt buộc: " + field);
+                    "Missing required field: " + field);
         }
     }
 
     private void recordLifecycleEvent(KeyDestroyEvent event)
             throws Exception {
-        // Ghi event gốc vào audit store độc lập.
+        // Write original event to independent audit store.
     }
 
     private void recordCompletionCandidate(KeyDestroyEvent event)
             throws Exception {
-        // Ghi nhận ứng viên hoàn tất, chưa tự kết luận zeroization.
+        // Record completion candidate; do not assume zeroization yet.
     }
 
     private void requestBackendStateVerification(
             String keyId,
             String keyVersion,
             String correlationId) throws Exception {
-        // Truy vấn KMS/HSM và đối chiếu bằng chứng hủy.
+        // Query KMS/HSM and reconcile destruction evidence.
     }
 
     public record KeyDestroyEvent(
@@ -375,83 +375,83 @@ public final class KeyDestroyEventHandler {
 }
 ~~~
 
-Ví dụ dùng record nên yêu cầu JDK 16 trở lên. Tập event ID chỉ tồn tại trong bộ nhớ của một tiến trình, không đủ cho hệ thống phân tán hoặc khởi động lại. Production cần kho idempotency bền vững, cơ chế claim/lease nguyên tử khi có nhiều consumer, transaction hoặc quy trình tương đương, xác thực nguồn event và chính sách retry. Các thao tác ghi audit phải idempotent theo event ID vì có thể được gọi lại sau lỗi. Nếu bước truy vấn backend thất bại, phải giữ trạng thái chờ xác minh và retry; không được đánh dấu hoàn tất chỉ vì event đã được ghi nhận.
+This example uses `record` and thus requires JDK 16 or newer. Keeping processed event IDs solely in a single process's memory is insufficient for distributed systems or restarts. Production needs a durable idempotency store, atomic claim/lease mechanisms across multiple consumers, transactions or equivalent workflows, event source authentication, and retry policies. Audit write operations must be idempotent by event ID because they may be retried after failures. If backend querying fails, keep the state pending verification and retry; never mark complete merely because the event was recorded.
 
-## 12. Điều tra khi phát hiện hủy khóa bất thường
+## 12. Investigating anomalous key destruction
 
-Khi nhận cảnh báo, người trực vận hành cần xác định nhanh phạm vi và trạng thái:
+Upon receiving an alert, on-call responders must quickly establish scope and state:
 
-1. Xác định key ID, phiên bản, owner, purpose, môi trường và mức phân loại.
-2. Kiểm tra actor, workload identity, nguồn gọi, request ID và quyền tại thời điểm thao tác.
-3. Đối chiếu approval/change ticket, lịch bảo trì và người phê duyệt.
-4. Truy vấn trạng thái trực tiếp từ KMS/HSM; xác định khóa active, disabled, pending hay destroyed.
-5. Kiểm tra event trước/sau, event trùng, event trễ và audit pipeline có bị gián đoạn không.
-6. Xác định ứng dụng, dữ liệu, chứng thư, DEK, KEK, replica và backup phụ thuộc.
-7. Nếu khóa chưa bị hủy hoàn toàn, dừng hoặc hủy lịch theo quyền khẩn cấp và quy trình được phê duyệt.
-8. Nếu đã hủy, xác định khả năng phục hồi hợp lệ; không tự tạo khóa mới rồi giả định dữ liệu cũ có thể giải mã.
-9. Thu thập log bất biến, bằng chứng backend, approval và timeline để điều tra.
-10. Cập nhật policy, quyền hoặc cảnh báo sau khi xác định nguyên nhân gốc.
+1. Identify key ID, version, owner, purpose, environment, and classification.
+2. Inspect actor, workload identity, calling origin, request ID, and permissions at operation time.
+3. Reconcile approval/change tickets, maintenance schedules, and approvers.
+4. Query current state directly from KMS/HSM; verify whether the key is active, disabled, pending, or destroyed.
+5. Check preceding/subsequent events, duplicates, delayed events, and whether the audit pipeline had disruptions.
+6. Identify dependent applications, data, certificates, DEKs, KEKs, replicas, and backups.
+7. If the key is not yet permanently destroyed, halt or cancel the schedule under emergency authority and approved procedures.
+8. If already destroyed, determine valid recovery options; never generate a new key and assume historical data can be decrypted with it.
+9. Collect immutable logs, backend evidence, approvals, and timelines for investigation.
+10. Update policies, permissions, or alerts after determining root cause.
 
-Nếu nghi ngờ tài khoản quản trị bị chiếm quyền, cần thu hồi phiên/token và chặn principal ở lớp IAM/KMS theo quy trình sự cố. Việc này không thay thế đánh giá trạng thái khóa đã bị tác động.
+If administrative account compromise is suspected, revoke sessions/tokens and block the principal at the IAM/KMS layer per incident procedures. This does not replace assessing the state of affected keys.
 
-### Hủy nhầm khóa production
+### Accidental destruction of a production key
 
-Nếu khóa vẫn trong recovery window, ưu tiên kiểm tra khả năng cancel scheduled deletion hoặc restore theo quy trình nền tảng. Sau khi khôi phục, xác minh lại quyền, trạng thái, phiên bản và khả năng thao tác trước khi mở lại dịch vụ.
+If the key is still within its recovery window, prioritize checking whether scheduled deletion can be cancelled or restored per platform procedures. After restoration, verify permissions, state, version, and operational capability before reopening service.
 
-Nếu key material đã bị hủy không thể phục hồi, cần xác định có bản backup hợp lệ và còn được phép sử dụng hay không. Với dữ liệu đã mã hóa, khả năng phục hồi phụ thuộc vào việc còn DEK hoặc KEK tương ứng trong bản backup. Nếu không còn khóa có thể mở gói, dữ liệu có thể mất khả năng giải mã vĩnh viễn. Ghi nhận rõ giới hạn thay vì khẳng định có thể khôi phục.
+If key material was irreversibly destroyed, determine whether a valid backup exists and is permitted for recovery. For encrypted data, recoverability depends on whether corresponding DEKs or KEKs remain in backups. If no key remains able to unwrap, data may be permanently undecryptable. Document limits accurately rather than asserting recoverability.
 
-## 13. Retention và bằng chứng kiểm toán
+## 13. Retention and audit evidence
 
-Audit record về hủy khóa cần được lưu theo yêu cầu pháp lý, hợp đồng, phân loại dữ liệu và chính sách nội bộ. Bản ghi nên tồn tại độc lập với key resource vì metadata khóa có thể bị xóa sau khi hủy.
+Key destruction audit records must be retained per legal, contractual, data classification, and internal policy requirements. Records must exist independently of the key resource because key metadata may be deleted after destruction.
 
-Một hồ sơ hoàn tất nên liên kết:
+A complete dossier should link:
 
-- Key ID, phiên bản, owner, purpose và phân loại.
-- Yêu cầu hủy, lý do, người yêu cầu và thời điểm.
-- Phê duyệt, người phê duyệt và điều kiện dual control.
-- Event scheduled, completed, failed hoặc cancelled.
-- Nguồn event, request/correlation ID và trạng thái backend.
-- Bằng chứng zeroization hoặc cryptographic erasure theo mức nền tảng hỗ trợ.
-- Danh sách replica, backup và bản sao đã được xử lý hoặc ngoại lệ còn tồn tại.
-- Người xác minh và kết luận cuối cùng.
+- Key ID, version, owner, purpose, and classification.
+- Destruction request, reason, requester, and timestamp.
+- Approvals, approvers, and dual-control conditions.
+- Scheduled, completed, failed, or cancelled events.
+- Event source, request/correlation IDs, and backend state.
+- Evidence of zeroization or cryptographic erasure to the level supported by the platform.
+- List of replicas, backups, and copies handled or remaining exceptions.
+- Verifier and final conclusion.
 
-Không lưu key material trong hồ sơ audit. Bằng chứng có thể là audit record có chữ ký, reference ID, báo cáo thiết bị hoặc bản xác nhận của hệ thống quản lý khóa. Bảo vệ tính toàn vẹn, quyền truy cập và khả năng truy xuất của hồ sơ theo thời hạn lưu trữ.
+Never store key material inside the audit dossier. Evidence can be signed audit records, reference IDs, device reports, or confirmations from the key management system. Protect dossier integrity, access rights, and retrievability throughout the retention period.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-**Coi destroy request là destroy completed.** Yêu cầu chỉ thể hiện ý định. Phải theo dõi trạng thái backend và event hoàn tất.
+**Treating destroy request as destroy completed.** A request expresses only intent. Track backend state and completion events.
 
-**Coi disable là destroy.** Disable thường có thể đảo ngược và key material vẫn tồn tại. Phân biệt trạng thái trong event và dashboard.
+**Treating disable as destroy.** Disabling is normally reversible and key material still exists. Distinguish states in events and dashboards.
 
-**Coi xóa metadata là zeroization.** Xóa alias hoặc record không chứng minh key material đã bị xóa khỏi HSM, replica hay backup.
+**Treating metadata deletion as zeroization.** Deleting an alias or record does not prove key material was removed from HSMs, replicas, or backups.
 
-**Không theo dõi thời gian chờ.** Khóa có thể vẫn đang pending deletion và còn khả năng phục hồi. Phải có cảnh báo trước thời điểm hủy vĩnh viễn.
+**Not tracking waiting periods.** Keys may sit pending deletion and remain recoverable. Alert before permanent destruction time.
 
-**Không kiểm tra dependency.** Hủy KEK có thể làm mất khả năng mở nhiều DEK; hủy CA key có thể ảnh hưởng chuỗi chứng thư hoặc khả năng ký.
+**Ignoring dependencies.** Destroying a KEK can break unwrapping of many DEKs; destroying a CA key can impact certificate chains or signing capability.
 
-**Bỏ qua bản sao và backup.** Bản backup còn phục hồi được có thể giữ lại key material hoặc khả năng giải mã sau khi khóa chính bị hủy.
+**Overlooking copies and backups.** Recoverable backups may retain key material or decryption capability after the primary key is destroyed.
 
-**Tin event do ứng dụng tự phát.** Event ứng dụng không đủ làm bằng chứng zeroization. Đối chiếu nguồn KMS/HSM và trạng thái backend.
+**Trusting self-emitted application events.** Application events do not prove zeroization. Reconcile KMS/HSM sources and backend state.
 
-**Không chống event trùng hoặc sai thứ tự.** Consumer có thể xử lý lặp hoặc đánh dấu sai trạng thái. Dùng event ID, correlation và xác minh trạng thái.
+**Not preventing duplicate or out-of-order events.** Consumers may process repeatedly or mis-mark state. Use event IDs, correlation, and state verification.
 
-**Không giám sát khoảng trống audit.** Không nhận event có thể là lỗi pipeline hoặc hành vi vô hiệu hóa logging. Theo dõi heartbeat, sequence và truy vấn đối chiếu.
+**Not monitoring audit gaps.** Missing events may reflect pipeline errors or logging tampering. Monitor heartbeats, sequences, and reconciliation queries.
 
-**Không lưu hồ sơ độc lập.** Nếu audit log bị xóa cùng key metadata, tổ chức mất bằng chứng về ai đã hủy và hủy theo quy trình nào.
+**Not keeping independent records.** If audit logs are deleted alongside key metadata, the organization loses evidence of who destroyed the key and under which process.
 
-## 15. Checklist giám sát Key destroyed event
+## 15. Key destroyed event monitoring checklist
 
-- [ ] Có định nghĩa riêng cho requested, approved, scheduled, pending, completed, failed và cancelled.
-- [ ] Chỉ nguồn thực thi đáng tin cậy được dùng để xác nhận destroy completed.
-- [ ] Event có event ID, source, actor, key ID/version, timestamp, result và correlation ID.
-- [ ] Event không chứa password, token hoặc key material.
-- [ ] Có phê duyệt độc lập cho khóa quan trọng và thao tác rủi ro cao.
-- [ ] Có kiểm tra dependency trước khi hủy và kiểm tra backend sau khi hủy.
-- [ ] Có rà soát replica, backup, snapshot, bản export và key version liên quan.
-- [ ] Consumer xử lý event trùng, trễ, sai thứ tự và lỗi schema.
-- [ ] Event pipeline có giám sát độ trễ, dead-letter queue và khoảng trống dữ liệu.
-- [ ] Có cảnh báo cho hủy ngoài lịch, thiếu approval, hủy hàng loạt và pending quá hạn.
-- [ ] Audit log bất biến hoặc có cơ chế phát hiện sửa đổi, được lưu độc lập.
-- [ ] Có runbook cho hủy nhầm, destroy thất bại và nghi ngờ quyền quản trị bị xâm phạm.
+- [ ] Separate definitions exist for requested, approved, scheduled, pending, completed, failed, and cancelled.
+- [ ] Only authoritative executing sources are used to confirm `destroy completed`.
+- [ ] Events include event ID, source, actor, key ID/version, timestamp, outcome, and correlation ID.
+- [ ] Events exclude passwords, tokens, and key material.
+- [ ] Independent approval exists for critical keys and high-risk operations.
+- [ ] Pre-destruction dependency checks and post-destruction backend checks exist.
+- [ ] Related replicas, backups, snapshots, exports, and key versions are reviewed.
+- [ ] Consumers handle duplicate, delayed, out-of-order events, and schema errors.
+- [ ] Event pipeline monitors latency, dead-letter queues, and data gaps.
+- [ ] Alerts exist for unscheduled destruction, missing approvals, bulk destruction, and overdue pending keys.
+- [ ] Immutable or tamper-evident audit logs stored independently.
+- [ ] Runbooks exist for accidental destruction, failed destruction, and suspected admin compromise.
 
-Key destroyed event là bằng chứng quan trọng trong vòng đời khóa, nhưng chỉ có ý nghĩa khi trạng thái và nguồn phát được hiểu đúng. Phân biệt yêu cầu hủy với hủy hoàn tất, xác minh kết quả từ KMS/HSM, rà soát bản sao và bảo vệ audit log giúp tổ chức chứng minh việc hủy được thực hiện có kiểm soát. Monitoring tốt còn phát hiện sớm hành vi bất thường và giảm nguy cơ mất dữ liệu do hủy nhầm hoặc phá hoại.
+The key destroyed event is vital evidence in the key lifecycle, meaningful only when state and emitting source are properly understood. Distinguishing destruction requests from completed destruction, verifying KMS/HSM results, reviewing copies, and protecting audit logs enable organizations to prove controlled destruction. Good monitoring also catches anomalies early and lowers the risk of data loss from accidental destruction or sabotage.

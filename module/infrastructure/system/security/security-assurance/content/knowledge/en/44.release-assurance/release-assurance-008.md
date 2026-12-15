@@ -1,157 +1,157 @@
-# Rollback readiness: chứng minh khả năng khôi phục bản phát hành về trạng thái an toàn
+# Rollback Readiness: Proving the Ability to Recover a Release to a Safe State
 
-**Rollback readiness (mức sẵn sàng quay lui bản phát hành)** là khả năng đã được chuẩn bị, kiểm thử và ghi nhận bằng chứng để đưa một dịch vụ hoặc hệ thống **từ trạng thái sau phát hành gặp lỗi về một trạng thái chấp nhận được về chức năng, dữ liệu, an toàn thông tin và khả năng vận hành**, trong phạm vi và khoảng thời gian được phê duyệt. Đây không chỉ là có lệnh deploy phiên bản cũ. Một release có thể đổi code, IAM, database schema, keys, event format, DNS, third-party integration và trạng thái dữ liệu; việc đảo ngược một thành phần có thể làm các thành phần khác mất tính tương thích hoặc tái tạo lỗ hổng bảo mật cũ.
+**Rollback readiness** is the prepared, tested, and evidence-backed capability to transition a service or system **from a faulty post-release state back to an acceptable state of functionality, data integrity, information security, and operability** within an approved scope and timeframe. It is not merely having a command to redeploy an older version. A release can change code, IAM, database schemas, keys, event formats, DNS, third-party integrations, and data states; reverting one component can break compatibility elsewhere or reintroduce an old security vulnerability.
 
-Trong chương **Release assurance** của module **SECURITY_SECURITY_ASSURANCE**, chủ đề này gắn với mục tiêu học cách **đánh giá có bằng chứng** hệ thống đáp ứng các mục tiêu bảo mật: từ risk analysis, security requirements và controls đến kiểm thử, audit, phát hiện, remediation và cải tiến liên tục trong phát triển/vận hành. Do đó, một tuyên bố “rollback ready” cần có **phạm vi, điều kiện kích hoạt, artifact tin cậy, runbook, dependency, thời hạn, chủ sở hữu, kiểm thử, bằng chứng và giới hạn** có thể được người khác xác minh.
+Within the **Release assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, this topic connects to learning how to **evaluate with evidence** that systems meet security objectives: from risk analysis, security requirements, and controls through testing, audits, detection, remediation, and continuous improvement across development and operations. Consequently, a “rollback ready” claim needs **scope, triggers, trusted artifacts, runbooks, dependencies, deadlines, owners, tests, evidence, and limitations** verifiable by others.
 
-> **Nguyên tắc cốt lõi:** rollback thành công không có nghĩa là khôi phục chính xác mọi byte của trạng thái trước đó; thành công nghĩa là đạt **trạng thái phục hồi đã được chấp thuận** với các bất biến dữ liệu, security controls và business acceptance criteria đã xác định. Nếu đảo ngược không an toàn hoặc không khả thi, cần **fail-forward, containment hoặc disaster recovery** có kiểm soát thay vì cố revert.
+> **Core principle:** a successful rollback does not mean restoring every byte of the prior state; success means reaching an **approved recovery state** satisfying defined data invariants, security controls, and business acceptance criteria. Where reverting is unsafe or infeasible, controlled **fail-forward, containment, or disaster recovery** is required instead of forcing a revert.
 
-Các tình huống, số liệu và ID trong bài là ví dụ giáo dục, không phải yêu cầu SLA chung hoặc bằng chứng của một hệ thống thật.
+Scenarios, metrics, and IDs in this lesson are educational examples, not universal SLA mandates or evidence of any real system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **rollback**, **roll-forward/fail-forward**, **feature disable**, **traffic failback**, **backup restore**, **disaster recovery**, **containment** và **re-deployment**.
-2. Phân tích thay đổi dựa trên **before/after state**, trust boundaries và những thành phần có thể hoặc không thể đảo ngược.
-3. Định nghĩa mục tiêu rollback theo **service recovery, data integrity, security invariants, RTO/RPO và business impact**, tránh chỉ đo thời gian chạy command.
-4. Liệt kê các phụ thuộc bắt buộc của rollback: artifact, container image, IAM, DNS, KMS, secrets, schema, queue, storage, third-party API, observability và capacity.
-5. Thiết kế rollback strategy cho release stateless, stateful, database migration, identity changes và key rotation.
-6. Xây **release/rollback gates** với điều kiện kích hoạt, stop conditions, go/no-go, thẩm quyền và runbook có thể vận hành khi sự cố xảy ra.
-7. Kiểm tra provenance và tính tin cậy của **artifact cũ**, bảo đảm rollback không vô tình tái đưa một vulnerability nghiêm trọng vào production.
-8. Thực hành canary, progressive delivery, blue-green, feature flags và cách đo trạng thái thực tế trên toàn bộ affected population.
-9. Phân tích rủi ro **backward compatibility, dual-write, queue replay, data deletion, session/token validity, rollback drift và partial failure**.
-10. Xây bài **rollback rehearsal** có positive/negative tests, dữ liệu đại diện, fault scenarios, security assertions và evidence.
-11. Tổ chức phối hợp release manager, SRE, security, database, identity, data owner, SOC, IR và risk owner.
-12. Theo dõi rollback readiness theo thời gian qua KPI, retest, decision records và continuous release assurance.
+1. Distinguish **rollback**, **roll-forward/fail-forward**, **feature disable**, **traffic failback**, **backup restore**, **disaster recovery**, **containment**, and **re-deployment**.
+2. Analyze changes using **before/after states**, trust boundaries, and reversible vs. irreversible components.
+3. Define rollback objectives around **service recovery, data integrity, security invariants, RTO/RPO, and business impact**, rather than merely command execution time.
+4. Inventory mandatory rollback dependencies: artifacts, container images, IAM, DNS, KMS, secrets, schemas, queues, storage, third-party APIs, observability, and capacity.
+5. Design rollback strategies for stateless, stateful, database migration, identity change, and key rotation releases.
+6. Build **release/rollback gates** with triggers, stop conditions, go/no-go rules, authority, and runbooks operable under incident pressure.
+7. Verify provenance and trustworthiness of **older artifacts** so rollback never inadvertently reintroduces a severe vulnerability into production.
+8. Apply canary, progressive delivery, blue-green, and feature flags while measuring actual state across the entire affected population.
+9. Analyze risks of **backward compatibility, dual-write, queue replay, data deletion, session/token validity, rollback drift, and partial failures**.
+10. Build a **rollback rehearsal** incorporating positive/negative tests, representative data, fault scenarios, security assertions, and evidence.
+11. Coordinate release manager, SRE, security, database, identity, data owner, SOC, IR, and risk owner roles.
+12. Track rollback readiness over time via KPIs, retests, decision records, and continuous release assurance.
 
-## 2. Rollback readiness khác “có thể redeploy phiên bản cũ”
+## 2. Rollback Readiness vs. “Can Redeploy the Previous Version”
 
-### 2.1. Định nghĩa thuật ngữ
+### 2.1. Terminology
 
-| Khái niệm | Ý nghĩa | Ví dụ | Giới hạn |
+| Concept | Meaning | Example | Limitations |
 |---|---|---|---|
-| **Application rollback** | Đưa code/config application về bản đã chọn | Deploy lại image digest trước release | Không tự đảo database, IAM, keys hay external state |
-| **Infrastructure rollback** | Khôi phục trạng thái hạ tầng hoặc chính sách trước thay đổi | Phục hồi network rule được duyệt | Có thể xóa các tài nguyên mới đã chứa dữ liệu |
-| **Feature flag disable** | Ngừng một tính năng hoặc route có nguy cơ | Tắt tính năng export dữ liệu | Code và schema mới có thể vẫn hiện diện |
-| **Traffic switch/failback** | Chuyển lưu lượng sang phiên bản/region hoạt động | Blue-green switch về blue | Dữ liệu/queue có thể đã cập nhật ở green |
-| **Roll-forward / fail-forward** | Sửa bản đang chạy bằng hotfix tương thích | Deploy schema-compatible correction | Cần kiểm patch, provenance và release gates |
-| **Data restore** | Khôi phục dữ liệu từ checkpoint/snapshot/backup | Restore DB đến recovery point phù hợp | Có thể mất dữ liệu được ghi sau checkpoint |
-| **Disaster recovery** | Khôi phục dịch vụ sau thảm họa/failure domain lớn | Phục hồi ở region/account khác | Bao gồm nhiều dependency và BIA objectives |
-| **Containment** | Hạn chế nguy cơ trước hoặc thay vì revert | Chặn route nhạy cảm, revoke credential | Chưa chắc loại bỏ nguyên nhân |
-| **Compensating control** | Kiểm soát khác làm giảm rủi ro theo objective đã xét | Hạn chế access và giám sát khi patch bị hoãn | Cần kiểm hiệu lực, scope và expiry |
-| **Safe degraded mode** | Dịch vụ hoạt động giới hạn trong điều kiện chấp thuận | Chỉ đọc, ngừng giao dịch mới | Có thể ảnh hưởng mục tiêu nghiệp vụ, hợp đồng |
+| **Application rollback** | Reverting app code/config to a chosen build | Redeploy pre-release image digest | Does not revert database, IAM, keys, or external state |
+| **Infrastructure rollback** | Restoring pre-change infra or policy state | Restore approved network rule | Can destroy new resources holding data |
+| **Feature flag disable** | Turning off a risky feature or route | Disable data export feature | New code and schema may remain present |
+| **Traffic switch/failback** | Routing traffic to a working version/region | Blue-green switch back to blue | Data/queues may have updated under green |
+| **Roll-forward / fail-forward** | Patching the running release with a compatible hotfix | Deploy schema-compatible correction | Requires patch checks, provenance, and release gates |
+| **Data restore** | Restoring data from checkpoint/snapshot/backup | Restore DB to valid recovery point | Can lose data written after the checkpoint |
+| **Disaster recovery** | Restoring service after a major failure domain event | Recover in another region/account | Spans many dependencies and BIA objectives |
+| **Containment** | Limiting danger before or instead of reverting | Block sensitive route, revoke credentials | May not remove the underlying root cause |
+| **Compensating control** | Alternate control reducing risk per objective | Restrict access and monitor while patch waits | Requires effectiveness checks, scope, and expiry |
+| **Safe degraded mode** | Operating with restricted functions under approval | Read-only, halt new transactions | Can impact business objectives or contracts |
 
-**Rollback readiness** là **mức sẵn sàng và độ tin cậy của toàn bộ đường khôi phục**: liệu có thực hiện an toàn được khi cần, dựa trên bằng chứng hiện hành hay không. Việc đã từng rollback một service stateless không chứng minh đường rollback của một release có destructive migration cũng sẵn sàng.
+**Rollback readiness** is the **readiness and reliability of the entire recovery path**: whether it can be executed safely when needed, backed by current evidence. Having rolled back a stateless service once does not prove rollback readiness for a release with a destructive migration.
 
-### 2.2. Hai chiều phải bảo toàn
+### 2.2. Two Dimensions That Must Hold
 
-**Business correctness:** dịch vụ tiếp tục đáp ứng chức năng quan trọng, không làm mất/nhân đôi giao dịch, không phá dữ liệu hoặc phạm vi phục vụ mà nghiệp vụ không chấp thuận.
+**Business correctness:** the service sustains critical functions without losing or duplicating transactions, corrupting data, or shrinking service scope unacceptably.
 
-**Security correctness:** xác thực/ủy quyền, encryption/decryption, audit logging, secrets, data isolation, image provenance, detection và recovery permissions vẫn đáp ứng các security assertions bắt buộc.
+**Security correctness:** authentication/authorization, encryption/decryption, audit logging, secrets, data isolation, image provenance, detection, and recovery permissions still satisfy mandatory security assertions.
 
-Nếu khôi phục 200 HTTP responses nhưng quyền tenant bị mở rộng, không thể coi rollback đạt security acceptance. Nếu bảo vệ được IAM nhưng các giao dịch bị phát sinh đôi không có đối soát, cũng chưa đạt yêu cầu nghiệp vụ.
+Restoring 200 HTTP responses while widening tenant permissions fails security acceptance. Protecting IAM while leaving transactions duplicated and unreconciled fails business acceptance.
 
-### 2.3. Rollback không phải khả năng quay ngược thời gian
+### 2.3. Rollback Is Not Time Travel
 
-Từ lúc release bắt đầu đến lúc rollback, hệ thống có thể tạo:
+Between release start and rollback, the system may have created:
 
-- Thanh toán, đơn hàng hoặc ledger entries.
-- Token/session/credential đã cấp cho người dùng và dịch vụ.
-- Message events đã phát sang queue hoặc third party.
-- Bản ghi thuộc schema mới; một số không còn biểu diễn được bằng schema cũ.
-- Dữ liệu đã gửi tới analytics, webhook, vendor hoặc email.
-- Backup mới, key mới, storage lifecycle và encryption metadata.
-- Network allowlists, DNS cache, signed URLs hoặc external approvals.
+- Completed payments, orders, or ledger entries.
+- Issued user and service tokens/sessions/credentials.
+- Messages/events emitted to queues or third parties.
+- Records using the new schema, some unrepresentable in the old schema.
+- Data sent to analytics, webhooks, vendors, or emails.
+- New backups, keys, storage lifecycles, and encryption metadata.
+- Network allowlists, DNS caches, signed URLs, or external approvals.
 
-Lùi code về phiên bản cũ **không thu hồi các tác động đã rời hệ thống**. Cần có chiến lược **reconciliation, idempotency, compensation business, key compatibility, message handling và xử lý residual risk**, không đơn thuần “git revert”.
+Rolling code back to an older version **does not recall effects that already left the system**. You need **reconciliation, idempotency, business compensation, key compatibility, message handling, and residual risk management**, not simply “git revert”.
 
-## 3. Security assurance objectives của rollback
+## 3. Security Assurance Objectives of Rollback
 
-### 3.1. Tại sao rollback là security control?
+### 3.1. Why Is Rollback a Security Control?
 
-Một rollback không an toàn có thể:
+An unsafe rollback can:
 
-- Tái đưa vulnerability đã sửa vào public API.
-- Làm mất enforced MFA/least privilege sau khi quay về policy cũ.
-- Cắt audit log/telemetry để tăng tốc restore.
-- Khôi phục một backup không sạch hoặc có persistence sau incident.
-- Phá authorization isolation giữa các tenant do schema/application mismatch.
-- Mở rộng quyền KMS để giải mã tạm nhưng quên thu hồi.
-- Làm mất/nhân đôi giao dịch và ảnh hưởng **integrity**.
-- Làm quá RTO/RPO, ảnh hưởng **availability**.
-- Hủy bằng chứng điều tra do ghi đè log hoặc làm mất event IDs.
-- Đưa lại artifact không được kiểm nguồn gốc hoặc không còn được ký tin cậy.
+- Reintroduce a patched vulnerability onto a public API.
+- Drop enforced MFA or least privilege by reverting to an old policy.
+- Disable audit logs/telemetry to speed up restoration.
+- Restore an unclean backup containing post-incident persistence.
+- Break tenant authorization isolation via schema/application mismatch.
+- Widen KMS permissions temporarily for decryption and forget to revoke them.
+- Lose or duplicate transactions, violating **integrity**.
+- Breach RTO/RPO, violating **availability**.
+- Destroy investigative evidence by overwriting logs or losing event IDs.
+- Reintroduce an artifact lacking verified provenance or valid trusted signatures.
 
-Do đó rollback readiness cần được coi là một **security control objective có thể kiểm chứng**, không chỉ mục trong checklist release.
+Rollback readiness must therefore be treated as a **verifiable security control objective**, not just a release checklist line item.
 
-### 3.2. Những security invariants cần giữ
+### 3.2. Security Invariants to Preserve
 
-**Security invariant** là điều kiện phải luôn đúng hoặc phải được phục hồi theo yêu cầu trước khi dịch vụ được coi là an toàn. Ví dụ:
+A **security invariant** is a condition that must hold continuously or be restored per requirements before the service is deemed safe. Examples:
 
-| Invariant | Assertion cần chứng minh | Cách kiểm |
+| Invariant | Assertion to Prove | Verification Method |
 |---|---|---|
-| **Authorization** | Principal không được phép không đọc/sửa được resource ngoài scope | Negative/positive authorization tests |
-| **Authentication** | Admin paths bắt buộc được enforce MFA; break-glass có kiểm soát | Effective policy + controlled login tests |
-| **Encryption** | Dữ liệu trước/sau rollback còn giải mã được đúng quyền | KMS/key access + restore/data reads |
-| **Secret lifecycle** | Credential bị revoke không có hiệu lực trở lại | Revoke deny test, token/session checks |
-| **Audit trail** | Security events tiếp tục tới kho tập trung với field cần thiết | Synthetic event source→SIEM→alert |
-| **Data integrity** | Không mất/nhân đôi giao dịch ngoài recovery objective | Reconciliation, idempotency, constraints |
-| **Supply chain** | Artifact rollback có provenance/trust và đáp ứng baseline tối thiểu | Digest, signing/attestation, scan/exception |
-| **Tenant/data boundaries** | Không xuất dữ liệu cross-tenant do code/schema mismatch | Multi-tenant regression tests |
-| **Recovery access** | DR/recovery identity chỉ có quyền cần thiết | Effective permission/deny tests |
-| **Observability** | Phát hiện lỗi, mất nguồn và hành động đặc quyền | Health, controlled fault/canary event |
-| **Retention & privacy** | Rollback không làm mất hoặc tiết lộ dữ liệu trái yêu cầu áp dụng | Retention/deletion/access checks |
+| **Authorization** | Unauthorized principals cannot read/modify out-of-scope resources | Negative/positive authorization tests |
+| **Authentication** | Admin paths enforce MFA; break-glass is controlled | Effective policy + controlled login tests |
+| **Encryption** | Pre-/post-rollback data remains decryptable with right permissions | KMS/key access + restore/data reads |
+| **Secret lifecycle** | Revoked credentials never regain validity | Revoke deny tests, token/session checks |
+| **Audit trail** | Security events reach central store with required fields | Synthetic event source → SIEM → alert |
+| **Data integrity** | No transaction loss or duplication beyond recovery objective | Reconciliation, idempotency, constraints |
+| **Supply chain** | Rollback artifact has valid provenance/trust and meets current baseline | Digest, signing/attestation, scan/exception |
+| **Tenant/data boundaries** | No cross-tenant leaks from code/schema mismatch | Multi-tenant regression tests |
+| **Recovery access** | DR/recovery identities hold only necessary privileges | Effective permission/deny tests |
+| **Observability** | Detects errors, lost sources, and privileged actions | Health, controlled fault/canary events |
+| **Retention & privacy** | Rollback neither loses nor discloses data illegally | Retention/deletion/access checks |
 
-Một release có thể bổ sung invariants mới. Khi rollback về phiên bản cũ, cần xác định bản cũ có thể đáp ứng yêu cầu **đang có hiệu lực** không; không mặc định trạng thái “trước release” luôn là trạng thái chấp nhận được.
+A release can introduce new invariants. When rolling back to an old version, check whether the old version satisfies **currently active** requirements; never assume the “pre-release” state automatically remains acceptable.
 
-### 3.3. Bốn tầng kết luận
+### 3.3. Four Conclusion Tiers
 
-1. **Designed:** có tài liệu rollback strategy hợp lý với phạm vi và dependencies.
-2. **Prepared:** artifacts, quyền, capacity, tools, communication, checkpoints và runbook sẵn sàng.
-3. **Rehearsed:** đã thử các bước trên môi trường/kịch bản đủ đại diện, có kết quả và failure handling.
-4. **Validated in context:** khi release thực diễn ra, đã xác minh assumptions còn đúng và điều kiện rollback/restore tương thích với trạng thái runtime hiện tại.
+1. **Designed:** documented rollback strategy aligned with scope and dependencies.
+2. **Prepared:** artifacts, permissions, capacity, tools, communications, checkpoints, and runbooks ready.
+3. **Rehearsed:** steps executed in a representative environment/scenario with recorded outcomes and failure handling.
+4. **Validated in context:** during the actual release, verified that assumptions still hold and rollback/restore fits live runtime state.
 
-Một runbook đầy đủ chưa chứng minh đã diễn tập. Một rehearsal tháng trước chưa chắc còn hợp lệ khi schema, IAM hoặc vendor API đã thay.
+A thorough runbook does not prove rehearsal. Last month's rehearsal may be invalid once schema, IAM, or vendor APIs change.
 
-## 4. Định nghĩa mục tiêu rollback và phạm vi
+## 4. Defining Rollback Objectives and Scope
 
-### 4.1. Xác định câu hỏi về nghiệp vụ trước khi chọn công cụ
+### 4.1. Business Questions Before Choosing Tooling
 
-- Release phục vụ **dịch vụ và chức năng** nào, mức criticality theo BIA ra sao?
-- Sự cố nào buộc phải rollback: outage, authz breach, dữ liệu sai, mất log, security vulnerability, regression?
-- Mục tiêu là **khôi phục version cũ**, **giữ continuity**, **loại bỏ risk** hay **cách ly incident**?
-- Có được chấp nhận **read-only/degraded mode** tạm thời không?
-- Dữ liệu mất hoặc phải bù trừ tối đa bao nhiêu, ai phê duyệt?
-- Những hoạt động ngoại hệ thống nào không thể đảo ngược?
-- Bản cũ có đáp ứng các security policies hiện hành không?
-- Có đủ con người, quyền, mạng, quota, artifact và khóa để thi hành trong sự cố không?
+- Which **services and functions** does the release serve, and what is their BIA criticality?
+- Which incidents force rollback: outage, authz breach, corrupted data, lost logs, security vulnerability, regression?
+- Is the goal **restoring the old version**, **preserving continuity**, **eliminating risk**, or **isolating an incident**?
+- Is temporary **read-only/degraded mode** acceptable?
+- What is the maximum tolerable data loss or compensation, and who approves it?
+- Which external actions are irreversible?
+- Does the old build comply with current security policies?
+- Are people, permissions, networks, quotas, artifacts, and keys available during an incident?
 
-### 4.2. RTO/RPO và chỉ số rollback
+### 4.2. RTO/RPO and Rollback Metrics
 
-**Recovery Time Objective (RTO)** và **Recovery Point Objective (RPO)** là các mục tiêu nghiệp vụ/phục hồi được xác định theo BIA và kịch bản; không phải số đo tự động do deploy tool tạo.
+**Recovery Time Objective (RTO)** and **Recovery Point Objective (RPO)** are business/recovery targets derived from BIA and scenarios—not metrics automatically emitted by deploy tools.
 
-- **RTO:** khoảng thời gian mục tiêu từ mốc disruption được định nghĩa đến khi **dịch vụ đạt acceptance criteria**.
-- **RPO:** mức lùi dữ liệu tối đa được chấp nhận giữa mốc disruption và điểm dữ liệu cuối cùng có thể khôi phục nhất quán.
+- **RTO:** target duration from a defined disruption point until the **service meets acceptance criteria**.
+- **RPO:** maximum acceptable data rollback gap between disruption and the latest consistently recoverable data point.
 
-Với rollback release không làm mất dữ liệu, RPO có thể được đặt theo yêu cầu khác với DR backup restore. Nếu phải restore snapshot cũ, cần đánh giá mất dữ liệu, khả năng replay và business compensations; **không mặc định RPO bằng 0**.
+For non-destructive release rollbacks, RPO may differ from DR backup restores. If restoring an older snapshot, assess data loss, replayability, and business compensation; **never assume RPO = 0**.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Mốc | UTC | Ý nghĩa |
+| Milestone | UTC | Meaning |
 |---|---|---|
-| T0 | 09:00 | Disruption được xác nhận theo quy tắc tổ chức |
-| Tdecision | 09:12 | Người có thẩm quyền quyết định rollback |
-| Ttraffic | 09:25 | Lưu lượng chuyển sang môi trường rollback |
-| Tdatabase | 09:31 | Đối soát dữ liệu và schema phù hợp hoàn tất |
-| Tsecurity | 09:37 | Auth, audit, secrets và required control tests PASS |
-| Tservice | 09:41 | Functional + security acceptance hoàn tất |
+| T0 | 09:00 | Disruption confirmed per organizational rules |
+| Tdecision | 09:12 | Authorized person decides to roll back |
+| Ttraffic | 09:25 | Traffic shifted to rollback environment |
+| Tdatabase | 09:31 | Data reconciliation and schema alignment finished |
+| Tsecurity | 09:37 | Auth, audit, secrets, and required control tests PASS |
+| Tservice | 09:41 | Functional + security acceptance complete |
 
-Nếu định nghĩa **service recovered** là 09:41, thời gian phục hồi thực tế từ T0 là **41 phút**. Không dùng mốc 09:25 để kết luận RTO nếu ứng dụng ở thời điểm đó chưa phục vụ dữ liệu nhất quán hoặc security gates chưa đạt.
+If **service recovered** is defined at 09:41, actual recovery time from T0 is **41 minutes**. Do not cite 09:25 for RTO if data consistency or security gates were not yet satisfied.
 
-### 4.3. Khoảng thời gian quyết định và thi hành
+### 4.3. Decision and Execution Time Breakdown
 
-Có thể phân tích:
+We can decompose:
 
 \[
 T_{\text{total recovery}}
@@ -161,106 +161,106 @@ T_{\text{total recovery}}
 + T_{\text{validate}}
 \]
 
-Với điều kiện các mốc được định nghĩa nối tiếp, không chồng lấp và cùng time base. Trong thực tế nhiều thao tác song song; nên lưu timestamp thô thay vì gán các nhãn mơ hồ.
+Provided milestones are sequential, non-overlapping, and share a time base. In reality, tasks overlap; record raw timestamps rather than vague labels.
 
-Nếu mất 30 phút vì không có quyền truy cập artifact hoặc approver không thể liên hệ, việc tối ưu tốc độ chạy command thêm 20 giây không giải quyết được bottleneck.
+If 30 minutes are lost waiting for artifact access or an unreachable approver, optimizing command execution by 20 seconds does not fix the bottleneck.
 
-### 4.4. Phạm vi kịch bản
+### 4.4. Scenario Scope
 
-Các kịch bản cần chọn phù hợp rủi ro:
+Select scenarios matching risks:
 
-- Code regression khi deploy mới.
-- Bad IAM/security policy.
-- Database migration không tương thích.
-- Loss of telemetry/detection sau update.
-- KMS key rotation khiến đọc backup thất bại.
-- Partial rollout giữa regions/clusters.
-- Load balancer/DNS route sai.
-- Vendor API change không backward-compatible.
+- Code regression in new deploy.
+- Faulty IAM/security policy.
+- Incompatible database migration.
+- Loss of telemetry/detection post-update.
+- KMS key rotation breaking backup reads.
+- Partial rollout across regions/clusters.
+- Misrouted load balancer/DNS.
+- Backward-incompatible vendor API change.
 - Known-vulnerable rollback image.
-- Security incident đòi hỏi containment và trusted recovery.
-- Recovery team thiếu privileged access khi IdP outage.
+- Security incident demanding containment and trusted recovery.
+- Recovery team locked out of privileged access during IdP outage.
 
-Không cần giả định một bài diễn tập bao phủ tất cả. Mỗi kịch bản phải có **scope, prerequisites, fault trigger, acceptance criteria, limitations và bằng chứng**.
+Do not expect one drill to cover all scenarios. Each scenario needs **scope, prerequisites, fault trigger, acceptance criteria, limitations, and evidence**.
 
-## 5. Reversibility assessment: điều gì có thể đảo ngược?
+## 5. Reversibility Assessment: What Can Be Reversed?
 
-### 5.1. Bảng phân loại
+### 5.1. Classification Table
 
-| Loại thay đổi | Đảo ngược thuận lợi hơn khi | Rủi ro khi rollback |
+| Change Type | Reverses More Cleanly When | Rollback Risks |
 |---|---|---|
-| Stateless application code | API contracts backward-compatible, artifact sẵn, config không phụ thuộc bản mới | Bản cũ có vulnerability hoặc không hiểu token/schema mới |
-| Container image | Pinned digest, rollout history, image trusted, admission cho phép | Registry xóa image, signature expired/revoked, policy mới chặn |
-| IaC config | State/plan được bảo vệ, resource có thể restore | IaC destroy/xóa resource có dữ liệu hoặc khiến keys biến mất |
-| IAM policy | Phiên bản trước được lưu, emergency access sẵn | Quay về policy cũ mở lại quyền nguy hiểm |
-| Feature flag | Flag thực sự tách tính năng khỏi data effects | Async job đã gửi thông tin hoặc ghi dữ liệu |
-| Database additive schema | Các bản app đều đọc/ghi tương thích | Dữ liệu mới không được client cũ hiểu |
-| Database destructive schema | Snapshot hợp lệ, replay/reconciliation có kế hoạch | Restore cũ làm mất giao dịch hoặc phá constraints |
-| KMS/key rotation | Old key được giữ hợp lệ, key access/metadata đúng | Restore không decrypt, thu hồi key phá dữ liệu |
-| Network/DNS | Route cũ sẵn, TTL và dependencies được hiểu | DNS/cache chậm, session cũ vẫn tới phiên bản lỗi |
-| Event schema | Producer/consumer hỗ trợ nhiều version | Message cũ/mới không tương thích, replay sai |
-| Third-party integration | Vendor hỗ trợ rollback/old API và token scopes cũ | Hành động external đã thực hiện không thể đảo |
-| Data deletion/retention | Có snapshot được phép giữ và lý do khôi phục hợp lệ | Phục hồi dữ liệu đáng lẽ phải xóa, vi phạm nghĩa vụ |
+| Stateless application code | API contracts backward-compatible, artifact ready, config independent of new version | Old version has vulnerability or cannot parse new tokens/schemas |
+| Container image | Pinned digest, rollout history, trusted image, admission permits | Registry garbage-collected image, signature expired/revoked, new policy blocks |
+| IaC config | State/plan protected, resources restorable | IaC destroy deletes stateful resources or wipes keys |
+| IAM policy | Prior version saved, emergency access ready | Reverting reopens risky privileges |
+| Feature flag | Flag truly isolates logic from data side effects | Async jobs already sent external data or mutated DB |
+| Additive DB schema | Both app versions read/write compatibly | Old clients misinterpret new data |
+| Destructive DB schema | Valid snapshot, planned replay/reconciliation | Restoring old snapshot loses transactions or breaks constraints |
+| KMS/key rotation | Old key retained validly, key access/metadata intact | Restore cannot decrypt; key revocation breaks data access |
+| Network/DNS | Old route ready, TTL and dependencies understood | Slow DNS/caching; stale sessions still hit faulty build |
+| Event schema | Producers/consumers support multiple versions | Old/new messages incompatible; replay corrupts state |
+| Third-party integration | Vendor supports rollback/old API and old token scopes | External side effects already executed cannot be undone |
+| Data deletion/retention | Permitted retained snapshot and lawful recovery basis | Restoring legally deleted data violates obligations |
 
-### 5.2. Hệ số “có thể đảo ngược” không phải một điểm số đủ dùng
+### 5.2. Reversibility Is Not Just a Single Score
 
-Có thể gắn trạng thái:
+Assign explicit statuses:
 
-- **REVERSIBLE_WITH_VERIFIED_RUNBOOK:** đã thử và có evidence trong scope.
-- **REVERSIBLE_WITH_CONDITIONS:** chỉ đảo được nếu key/schema/data volume thỏa điều kiện.
-- **PARTIALLY_REVERSIBLE:** khôi phục dịch vụ được nhưng cần reconcile/replay dữ liệu.
-- **FAIL_FORWARD_REQUIRED:** không thể trở về thiết kế cũ mà vẫn giữ bất biến.
-- **IR_RECOVERY_REQUIRED:** nếu nghi compromise, phải dựng từ nguồn tin cậy chứ không chỉ rollback.
-- **UNKNOWN:** chưa có evidence hoặc assumptions chưa được xác minh.
+- **REVERSIBLE_WITH_VERIFIED_RUNBOOK:** tested with scoped evidence.
+- **REVERSIBLE_WITH_CONDITIONS:** reversible only if key/schema/data volume conditions hold.
+- **PARTIALLY_REVERSIBLE:** service recovers, yet data reconciliation/replay is needed.
+- **FAIL_FORWARD_REQUIRED:** cannot revert to old design while preserving invariants.
+- **IR_RECOVERY_REQUIRED:** suspected compromise requires rebuilding from trusted roots rather than simple rollback.
+- **UNKNOWN:** evidence missing or assumptions unverified.
 
-**UNKNOWN không được báo là READY.** Ngược lại, không nên mặc định toàn bộ release nguy hiểm chỉ vì chưa có test scenario không liên quan; cần triage theo impact và remediation plan.
+**UNKNOWN must never be reported as READY.** Conversely, do not condemn an entire release solely for lacking an irrelevant scenario; triage by impact and remediation plan.
 
-### 5.3. State map trước/sau thay đổi
+### 5.3. Before/After State Map
 
-Một rollback assessment nên liệt kê:
+A rollback assessment should inventory:
 
-1. **Application:** commit, image digest, runtime configuration, feature flags.
-2. **Infrastructure:** networks, ingress, egress, DNS, LB, autoscaling, region/quota.
+1. **Application:** commit, image digest, runtime config, feature flags.
+2. **Infrastructure:** networks, ingress, egress, DNS, LB, autoscaling, region/quotas.
 3. **Identity:** human/workload roles, tokens, sessions, break-glass.
 4. **Crypto:** KMS keys, encryption metadata, certificate trust, secrets.
-5. **Data:** schema version, new fields, migration checkpoint, backup and transaction log.
+5. **Data:** schema version, new fields, migration checkpoints, backups, transaction logs.
 6. **Messaging:** topics, consumers, schema registry, offsets, pending jobs, deduplication.
 7. **Observability:** log sources, parser versions, alert routes, event retention.
-8. **External systems:** webhook, vendor APIs, payment processors, export jobs.
-9. **Business:** orders/payments already completed, invoices, notifications and customer-visible state.
-10. **Assurance:** control requirements hiện hành, exceptions, finding/incident và evidence.
+8. **External systems:** webhooks, vendor APIs, payment processors, export jobs.
+9. **Business:** completed orders/payments, invoices, notifications, customer-visible state.
+10. **Assurance:** active control requirements, exceptions, findings/incidents, and evidence.
 
-Mỗi hạng mục cần chỉ ra **tác động của rollback**, **test xác minh** và **owner**.
+Each item needs **rollback impact**, **verification test**, and **owner**.
 
-## 6. Rollback readiness gates trong release assurance
+## 6. Rollback Readiness Gates in Release Assurance
 
-### 6.1. Bốn câu hỏi trước phê duyệt
+### 6.1. Four Questions Before Approval
 
-1. **Có đường quay lui/đi tiếp tin cậy?** Đã chọn strategy phù hợp từng stateful dependency?
-2. **Có đủ điều kiện thi hành?** Artifact, quyền, capacity, checkpoint, key, runbook, người trực?
-3. **Có cơ chế biết khi nào phải kích hoạt?** Monitoring, threshold, decision maker, stop condition?
-4. **Có thể xác nhận trạng thái sau phục hồi?** Functional, integrity, security, data loss, observability và business acceptance?
+1. **Is there a reliable backward or forward path?** Are strategies matched to every stateful dependency?
+2. **Are execution prerequisites ready?** Artifacts, permissions, capacity, checkpoints, keys, runbooks, on-call?
+3. **Are activation triggers clear?** Monitoring, thresholds, decision-makers, stop conditions?
+4. **Can post-recovery state be verified?** Functional, integrity, security, data loss, observability, and business acceptance?
 
-Không nên ghi gate **PASS** chỉ vì trong ticket có URL đến runbook không được diễn tập.
+Never mark a gate **PASS** merely because a ticket links to an unrehearsed runbook.
 
-### 6.2. Ma trận gates tham khảo
+### 6.2. Reference Gate Matrix
 
-| Gate | Assertion | Evidence cần có | Kết quả không đạt |
+| Gate | Assertion | Required Evidence | When Unmet |
 |---|---|---|---|
-| **G1 — Scope** | Affected services/assets và dependency đã được xác định | Release diff, service map, inventory | INCONCLUSIVE/REVIEW_REQUIRED |
-| **G2 — Artifact trust** | Rollback image/config có nguồn gốc tin cậy, đúng policy hiện hành | Digest, provenance, scan, signing controls | BLOCK/ESCALATE theo risk |
-| **G3 — Compatibility** | Old/new code, schema, queues và API version phối hợp an toàn | Contract tests, migration matrix | FAIL nếu backward compatibility cần nhưng không đạt |
-| **G4 — Data recovery** | Checkpoint, backup, key và reconciliation phù hợp mục tiêu | Restore exercise, data tests, RPO plan | Không cho destructive cutover nếu thiếu |
-| **G5 — Security invariants** | IAM, authz, crypto, audit và control boundaries không suy giảm ngoài phép | Effective config/negative tests | Critical control gate fail |
-| **G6 — Observability** | Có thể phát hiện và xác minh lỗi, logging path hoạt động | Synthetic event, alert routing/latency | Không thể coi canary đủ quan sát |
-| **G7 — Operational readiness** | Người, quyền, công cụ, quota, contact, communication sẵn sàng | Rehearsal, permission/capacity checks | Không đủ điều kiện kích hoạt |
-| **G8 — Decision & timing** | Threshold, owner, go/no-go, time budget và escalation rõ | Runbook, approval, BIA link | INCOMPLETE_DECISION |
-| **G9 — Post-rollback validation** | Test xác nhận service/security/data trong scope | Test plan, pass/fail criteria | Không thể xác nhận verified rollback |
-| **G10 — Residual risk** | Rủi ro và ngoại lệ được quản lý đúng thẩm quyền | Risk register, expiry, compensating controls | Escalate; không tự hợp thức hóa |
+| **G1 — Scope** | Affected services/assets and dependencies identified | Release diff, service map, inventory | INCONCLUSIVE/REVIEW_REQUIRED |
+| **G2 — Artifact trust** | Rollback image/config from trusted origin meeting current policy | Digest, provenance, scans, signing controls | BLOCK/ESCALATE per risk |
+| **G3 — Compatibility** | Old/new code, schemas, queues, and API versions interoperate safely | Contract tests, migration matrix | FAIL if backward compatibility is needed but unmet |
+| **G4 — Data recovery** | Checkpoints, backups, keys, and reconciliation fit targets | Restore exercise, data tests, RPO plan | Block destructive cutover if missing |
+| **G5 — Security invariants** | IAM, authz, crypto, audit, and control boundaries do not degrade unapproved | Effective config/negative tests | Critical control gate fail |
+| **G6 — Observability** | Faults can be detected and verified; logging path works | Synthetic event, alert routing/latency | Cannot claim canary observability |
+| **G7 — Operational readiness** | People, permissions, tools, quotas, contacts, communications ready | Rehearsal, permission/capacity checks | Unready to execute |
+| **G8 — Decision & timing** | Thresholds, owners, go/no-go, time budget, escalation clear | Runbook, approval, BIA link | INCOMPLETE_DECISION |
+| **G9 — Post-rollback validation** | Tests confirm service/security/data in scope | Test plan, pass/fail criteria | Cannot declare verified rollback |
+| **G10 — Residual risk** | Risks and exceptions managed under proper authority | Risk register, expiry, compensating controls | Escalate; never self-legitimize |
 
-Một high-risk release có thể có **critical gates bắt buộc**, còn release stateless với các guardrails đã kiểm chứng có thể đi qua quy trình tự động giản lược. Độ sâu phải theo **risk, BIA và nghĩa vụ áp dụng**, không theo số trang tài liệu.
+High-risk releases can enforce **mandatory critical gates**, while stateless releases with verified guardrails can use a streamlined automated path. Rigor must reflect **risk, BIA, and applicable obligations**, not document page count.
 
-### 6.3. Mô hình quyết định release
+### 6.3. Release Decision Model
 
 ~~~mermaid
 flowchart TD
@@ -284,57 +284,57 @@ flowchart TD
     CONT --> CLOSE
 ~~~
 
-### 6.4. Stop conditions và time budget
+### 6.4. Stop Conditions and Time Budget
 
-Runbook cần xác định các điều kiện **không được tự tiếp tục**:
+Runbooks must specify conditions where **progression must halt**:
 
-- Backup/recovery point thiếu hoặc integrity không xác minh được.
-- Artifact rollback bị nghi compromise hoặc có known severe vulnerability bị khai thác.
-- Sơ đồ migration không còn phản ánh state dữ liệu hiện tại.
-- Key hoặc quyền decryption không đủ và không có fallback.
-- Concurrency/transaction state khiến đảo chiều có nguy cơ mất/nhân đôi giao dịch.
-- Logging/evidence path bị mất trong một sự cố cần điều tra.
-- Affected services vượt scope runbook đã được thử.
-- Thao tác có thể làm biến mất forensic evidence quan trọng.
-- Người có thẩm quyền hoặc owner bắt buộc không sẵn sàng.
-- Deadline dự kiến không còn có thể đạt, cần chuyển sang alternate strategy.
+- Backup/recovery point missing or integrity unverifiable.
+- Rollback artifact suspected compromised or carries an actively exploited severe vulnerability.
+- Migration plan no longer reflects live data state.
+- Decryption keys or permissions missing with no fallback.
+- Concurrency/transaction state risks losing or duplicating transactions on revert.
+- Logging/evidence path lost during an investigation-worthy incident.
+- Affected services exceed the rehearsed runbook scope.
+- Action could destroy vital forensic evidence.
+- Required decision-maker or owner unreachable.
+- Time budget exceeded, forcing transition to an alternate strategy.
 
-**Time budget** cần tính cả detection, decision, execution và validation, không chỉ thời gian chạy rollback tool. Khi vượt ngân sách thời gian, cần có **escalation và alternate recovery plan**, không tự phá thêm control để đạt mục tiêu thời gian.
+**Time budgets** must encompass detection, decision, execution, and validation—not just rollback tool runtime. If time runs out, invoke **escalation and alternate recovery**, never bypassing extra controls just to beat the clock.
 
-## 7. Kế hoạch rollback cho ứng dụng stateless
+## 7. Rollback Planning for Stateless Applications
 
-### 7.1. Điều kiện thuận lợi
+### 7.1. Favorable Conditions
 
-Ứng dụng stateless dễ rollback hơn khi:
+Stateless applications roll back more cleanly when:
 
-- Có image/artifact digest trước release được quản lý theo retention.
-- Build và deploy có provenance, kiểm integrity và phiên bản.
-- Config/secrets tương thích với cả phiên bản cũ và mới.
-- API contract backward-compatible đối với upstream/downstream.
-- Session/token semantics không phá authentication/authorization.
-- New state chỉ nằm trong external services có xử lý tương thích.
-- Load balancer/DNS/mesh có cách chuyển traffic nhanh và kiểm chứng được.
-- Có capacity để chạy phiên bản cũ trong thời gian failback.
-- Observability cho phép so sánh trước/sau và phát hiện lỗi.
+- Pre-release image/artifact digest is retained under policy.
+- Build and deploy retain provenance, integrity checks, and versioning.
+- Configs/secrets are compatible with both old and new versions.
+- API contracts remain backward-compatible upstream/downstream.
+- Session/token semantics preserve authentication/authorization.
+- New state resides only in external services handling compatibility.
+- Load balancer/DNS/mesh switches traffic swiftly and verifiably.
+- Capacity suffices to run the old version during failback.
+- Observability enables before/after comparison and fault detection.
 
-Ngay cả service “stateless” có thể phụ thuộc database, cache, queue và IdP stateful; vì vậy chỉ được kết luận **ứng dụng stateless**, không suy ra **toàn bộ release stateless**.
+Even a “stateless” service often relies on stateful databases, caches, queues, and IdPs; conclude only that the **application tier is stateless**, never that the **entire release is stateless**.
 
-### 7.2. Progressive delivery và rollback
+### 7.2. Progressive Delivery and Rollback
 
-| Chiến lược | Thuận lợi | Điểm cần review |
+| Strategy | Advantages | Review Focus |
 |---|---|---|
-| **Rolling update** | Không cần môi trường song song đầy đủ | Pod cũ/mới cùng chạy, schema compatibility, max unavailable |
-| **Canary** | Giới hạn blast radius và quan sát trước mở rộng | Sample tenant/traffic đại diện, guardrails và promotion criteria |
-| **Blue-green** | Có môi trường trước đó để chuyển traffic | Shared DB, writable state, DNS caches, capacity, security policies |
-| **Feature flags** | Vô hiệu logic mới nhanh | Async side effects/data migrations vẫn còn |
-| **Immutable deployments** | Giảm khác biệt runtime và hỗ trợ provenance | Artifact cũ vẫn trusted, keys/config còn hợp lệ |
-| **Shadow traffic** | Quan sát đường tính toán mới ít ảnh hưởng | Không tạo side effects, tránh rò dữ liệu nhạy cảm qua shadow |
+| **Rolling update** | Needs no full parallel environment | Old/new pods coexist; schema compatibility, max unavailable |
+| **Canary** | Bounds blast radius and observes before expansion | Representative tenant/traffic sample, guardrails, promotion criteria |
+| **Blue-green** | Prior environment ready for traffic switch | Shared DB, writable state, DNS caches, capacity, security policies |
+| **Feature flags** | Rapidly disables new logic | Async side effects/data migrations persist |
+| **Immutable deployments** | Reduces runtime drift and aids provenance | Old artifact stays trusted; keys/configs remain valid |
+| **Shadow traffic** | Evaluates new compute paths with low impact | Must avoid side effects and leaking sensitive data via shadow |
 
-**Rollback command thành công** chỉ nói controller chấp nhận thay đổi. Cần xác minh **mọi pod/instance/region** liên quan đã nhận đúng version và traffic không còn đi vào phiên bản lỗi.
+**Rollback command succeeded** means only that the controller accepted the change. Verify that **every relevant pod/instance/region** runs the right version and traffic no longer reaches the faulty build.
 
-### 7.3. Kubernetes example: evidence cần thu
+### 7.3. Kubernetes Example: Evidence to Collect
 
-Một runbook không nên chỉ ghi “kubectl rollout undo”; cần chỉ ra namespace/workload, context, target revision, image digest và các control gates.
+A runbook should not merely say “kubectl rollout undo”; specify namespace/workload, context, target revision, image digest, and control gates.
 
 ~~~yaml
 rollback_plan:
@@ -371,207 +371,207 @@ rollback_plan:
     - "Evidence recorded and findings assigned"
 ~~~
 
-YAML là **mẫu hướng dẫn**, không phải file manifest Kubernetes hoặc pipeline chạy được ngay. Một triển khai thật phải xác minh authorization, cluster context, rollout history và deployment system thực tế.
+This YAML is a **guidance template**, not an executable Kubernetes manifest or pipeline. Real execution must verify authorizations, cluster context, rollout history, and the live CD system.
 
-### 7.4. Kiểm tra rollback version trước deploy
+### 7.4. Checking the Rollback Version Before Deployment
 
-Phiên bản cũ có thể:
+An older version might:
 
-- Chứa lỗ hổng bảo mật mới được biết đến.
-- Không hỗ trợ certificate/trust chain vừa rotate.
-- Không biết cách validate token/claim mới.
-- Không parse schema/event mới.
-- Có cơ chế logging không đáp ứng requirement hiện tại.
-- Đã bị thu hồi chữ ký hoặc artifact không còn trusted.
-- Không tương thích queue messages vừa phát.
+- Contain a newly disclosed vulnerability.
+- Lack support for recently rotated certificates/trust chains.
+- Fail to validate new tokens/claims.
+- Fail to parse new schemas/events.
+- Have logging lacking current requirements.
+- Have revoked signatures or untrusted artifacts.
+- Be incompatible with recently emitted queue messages.
 
-Vì vậy **known-good không đồng nghĩa known-safe forever**. Danh sách rollback candidates phải được review khi security baseline/threat/certificate thay đổi.
+Therefore, **known-good does not mean known-safe forever**. Review rollback candidate lists whenever security baselines, threats, or certificates change.
 
-## 8. Dữ liệu và schema: nơi rollback thường khó nhất
+## 8. Data and Schema: Where Rollback Is Usually Hardest
 
-### 8.1. Vì sao schema/data migration làm mất reversibility?
+### 8.1. Why Do Schema/Data Migrations Break Reversibility?
 
-Ví dụ release V2 thêm trạng thái **PENDING_REVIEW** cho giao dịch. V1 chỉ hiểu APPROVED và REJECTED. Nếu V2 đã ghi nhiều giao dịch PENDING_REVIEW rồi rollback code về V1, ứng dụng có thể:
+Suppose release V2 adds transaction status **PENDING_REVIEW**. V1 understands only APPROVED and REJECTED. Once V2 writes PENDING_REVIEW records and code rolls back to V1, the app may:
 
-- Không đọc được trạng thái mới.
-- Đọc sai và xác nhận giao dịch chưa hoàn tất.
-- Rơi vào error retry vô hạn.
-- Ghi đè trạng thái với default không hợp lệ.
-- Xử lý lặp vì consumer semantics đổi.
+- Crash unable to parse the new status.
+- Misinterpret it and finalize an incomplete transaction.
+- Enter infinite error retries.
+- Overwrite status with an invalid default.
+- Double-process records because consumer semantics shifted.
 
-**Lùi schema để V1 chạy** có thể yêu cầu xóa/chuyển dữ liệu đã tạo, gây vi phạm tính toàn vẹn. Không thể coi schema rollback là an toàn nếu chưa kiểm các trạng thái đã phát sinh.
+**Reverting the schema so V1 runs** may force deleting or mutating created data, breaking integrity. Never assume schema rollback is safe without checking generated states.
 
-### 8.2. Expand–migrate–contract
+### 8.2. Expand–Migrate–Contract
 
-Một chiến lược khả dụng với nhiều thay đổi database:
+A viable strategy for many database changes:
 
-1. **Expand:** thêm schema/field/index mới tương thích V1 trong khi triển khai V2.
-2. **Adapt:** các phiên bản cũ/mới cùng có thể đọc/ghi trong cửa sổ được định nghĩa.
-3. **Migrate:** chuyển dữ liệu theo batch, checkpoint và idempotency, theo dõi lag.
-4. **Validate:** đối soát integrity, authorization, data classification và backup.
-5. **Cut over:** chuyển traffic/consumers khi hệ thống sẵn sàng.
-6. **Contract:** chỉ xóa đường cũ sau khi rollback window kết thúc và risk/approval cho phép.
+1. **Expand:** add V1-compatible schema/fields/indexes while deploying V2.
+2. **Adapt:** old and new versions read/write compatibly during a defined window.
+3. **Migrate:** backfill data in checkpointed, idempotent batches while watching lag.
+4. **Validate:** reconcile integrity, authorization, data classification, and backups.
+5. **Cut over:** shift traffic/consumers once ready.
+6. **Contract:** drop legacy paths only after the rollback window closes and risk/approvals permit.
 
-Ưu điểm là **giữ cửa sổ tương thích** để có thể lùi application trong khi schema còn mở rộng. Không phải mọi hệ thống đều áp dụng được; destructive changes, data law, key rotation và vendor APIs cần strategy riêng.
+This **preserves a compatibility window** allowing application rollback while the schema stays expanded. It does not fit every case; destructive changes, data laws, key rotation, and vendor APIs need tailored strategies.
 
-### 8.3. Backward/forward compatibility matrix
+### 8.3. Backward/Forward Compatibility Matrix
 
-| Ứng dụng | Database/schema v1 | Schema mở rộng v1+v2 | Schema chỉ còn v2 |
+| Application | Schema v1 | Expanded Schema v1+v2 | Schema v2-Only |
 |---|---|---|---|
-| **Application v1** | Đạt theo test cũ | Chỉ PASS nếu kiểm backward compatibility | Có thể FAIL, không cho rollback mù |
-| **Application v2** | Có thể FAIL nếu thiếu field | PASS nếu test đầy đủ | PASS nếu dữ liệu được migrate đúng |
-| **Rollback về v1 sau V2 ghi dữ liệu** | Chỉ được xem xét khi có conversion/replay | Có thể an toàn với dual-read và invariants | Thường cần fail-forward hoặc restore phù hợp |
+| **Application v1** | Passes under old tests | PASS only if backward compatibility verified | Likely FAIL; prohibit blind rollback |
+| **Application v2** | Likely FAIL if fields missing | PASS if thoroughly tested | PASS if data migrated accurately |
+| **Rollback to v1 after V2 writes** | Viable only with conversion/replay | Potentially safe with dual-read and invariants | Usually requires fail-forward or valid restore |
 
-Bảng là mô hình định tính; verdict thực tế phải dựa **contract tests trên version thật**.
+This table is a qualitative model; real verdicts require **contract tests against real versions**.
 
-### 8.4. Checkpoint, reconciliation và transactional integrity
+### 8.4. Checkpoints, Reconciliation, and Transactional Integrity
 
-Cần định nghĩa:
+Define:
 
-- Timestamp và transaction sequence cuối cùng được công nhận.
-- Snapshot/backup, WAL hoặc event log dùng để replay.
-- Khả năng đối chiếu số giao dịch, balance/ledger, foreign keys và states.
-- Cách dừng writers/consumers để tránh ghi song song không kiểm soát.
-- Idempotency keys, duplicate detection và exactly-once claims nếu có.
-- Dead-letter queues, retry offsets, ordering và poison messages.
-- Tình huống backfill vào external systems và dữ liệu đã thông báo khách hàng.
-- Audit trail cho migration/replay actions và quyền operator.
-- RPO và tập transaction cần manual reconciliation khi không thể replay.
+- Last accepted timestamp and transaction sequence.
+- Snapshots/backups, WAL, or event logs for replay.
+- Reconciliation of transaction counts, balances/ledgers, foreign keys, and states.
+- Halting writers/consumers to prevent uncontrolled concurrent writes.
+- Idempotency keys, duplicate detection, and any exactly-once claims.
+- Dead-letter queues, retry offsets, ordering, and poison messages.
+- Backfills to external systems and customer-notified data.
+- Audit trails for migration/replay actions and operator privileges.
+- RPO and transactions needing manual reconciliation when unreplayable.
 
-**Checksum của file backup** không thay cho kiểm integrity ở mức business transaction. Bản sao byte hợp lệ vẫn có thể chứa trạng thái dữ liệu không nhất quán tại application.
+**Backup file checksums** do not replace business-transaction integrity checks. A byte-valid backup can still contain application-level inconsistent state.
 
-### 8.5. Rollback data và nghĩa vụ bảo vệ thông tin
+### 8.5. Data Rollback and Information Protection Obligations
 
-Một bản restore từ thời điểm cũ có thể:
+Restoring an older snapshot can:
 
-- Khôi phục dữ liệu đã được xóa theo yêu cầu hợp lệ.
-- Phục hồi quyền/quy trình consent cũ.
-- Làm bản sao chứa dữ liệu nhạy cảm vào region không được phê duyệt.
-- Phát tán token/secret cũ đã phải hủy.
-- Giữ sai retention hoặc làm mất audit records mới.
+- Resurrect data lawfully deleted under erasure requests.
+- Reinstate outdated consent/permission states.
+- Copy sensitive data into an unapproved region.
+- Re-expose old tokens/secrets meant to be destroyed.
+- Violate retention limits or wipe newer audit records.
 
-Security reviewer cần có **data protection/privacy check** tương ứng với nghĩa vụ áp dụng trước khi restore hoặc replay lớn. “Có backup” không đồng nghĩa được phép khôi phục mọi dữ liệu vào bất kỳ nơi nào.
+Security reviewers must run a **data protection/privacy check** aligned with applicable obligations before major restores or replays. “Having a backup” does not grant carte blanche to restore data anywhere.
 
-### 8.6. Chọn fail-forward khi rollback làm sai dữ liệu
+### 8.6. Choosing Fail-Forward When Rollback Corrupts Data
 
-Fail-forward có thể là lựa chọn đúng khi:
+Fail-forward may be the right choice when:
 
-- Schema v2 đã xử lý nhiều data states không biểu diễn trong v1.
-- Vendor chỉ hỗ trợ API v2.
-- Old key đã bị thu hồi hợp lệ và không thể/không nên khôi phục.
-- Rollback image cũ chứa một vulnerability critical.
-- V1 không có tenant isolation mà requirement mới bắt buộc.
-- External side effects không thể hoàn tác.
-- Data restore khiến RPO vượt giới hạn business.
+- Schema v2 processed states unrepresentable in v1.
+- A vendor supports only API v2.
+- The old key was legitimately revoked and cannot/should not be restored.
+- The old rollback image carries a critical vulnerability.
+- V1 lacks tenant isolation mandated by current requirements.
+- External side effects cannot be reversed.
+- Data restore breaches business RPO limits.
 
-Khi đó, **giữ/đưa dịch vụ về safe degraded mode** trong lúc phát hành hotfix tương thích có thể giảm rủi ro hơn cố gắng đảo cả hệ thống.
+In such cases, **holding the service in safe degraded mode** while shipping a compatible hotfix reduces risk better than trying to roll back the entire system.
 
-## 9. IAM, secrets, encryption keys và phiên làm việc
+## 9. IAM, Secrets, Encryption Keys, and Sessions
 
-### 9.1. Đảo IAM policy không đồng nghĩa thu hồi quyền thật
+### 9.1. Reverting IAM Policies Does Not Immediately Revoke Live Access
 
-Khi release tạo role/service account hoặc đổi federation:
+When a release adds roles/service accounts or changes federation:
 
-- Policies cũ/mới có thể cùng có hiệu lực trong transitional window.
-- Existing sessions và tokens có thể chưa hết hạn dù policy đổi.
-- Resource-based policy, trust policy, inherited grants có thể khác expectation.
-- Một rollback có thể vô tình cấp lại quyền đã được thu hồi vì incident.
-- Break-glass có thể bị loại bỏ khiến đội recovery tự khóa quyền.
-- Secrets đã cấp cho external vendors không tự biến mất khi xóa application config.
+- Old and new policies can overlap during transition windows.
+- Existing sessions and tokens can remain valid until expiry despite policy reverts.
+- Resource-based policies, trust policies, and inherited grants may differ from expectations.
+- Rollback might accidentally restore privileges revoked due to an incident.
+- Break-glass paths might be removed, locking out the recovery team.
+- Secrets issued to external vendors do not vanish when application config is reverted.
 
-**Assertion cần test:** principal thuộc scope chỉ có quyền cần thiết, token cũ cần revoke đã bị từ chối, required MFA vẫn enforce, emergency access được bảo vệ và audit hoạt động.
+**Assertions to test:** in-scope principals hold only needed privileges, revoked old tokens are denied, required MFA remains enforced, emergency access is protected, and auditing functions.
 
-### 9.2. Key rotation và tính tương thích dữ liệu
+### 9.2. Key Rotation and Data Compatibility
 
-Một đường rollback liên quan encryption cần xét:
+Encryption-related rollback must examine:
 
-| Tình huống | Cần kiểm |
+| Scenario | What to Check |
 |---|---|
-| V2 mã hóa dữ liệu bằng key K2 | V1 có thể dùng/được phép dùng K2 nếu cần đọc dữ liệu mới? |
-| K1 cần giữ để decrypt backup cũ | Lifecycle/retention/rotation có đảm bảo K1 không bị hủy quá sớm? |
-| Recovery account cần decrypt bằng K2 | IAM/KMS policy đúng scope, controlled restore đã PASS? |
-| K2 bị nghi compromise | Có được phép quay về K1, hay phải dùng trusted new key/IR recovery? |
-| Secrets được rotate khi deploy | Rollback version cũ có dùng được secrets mới mà không tái kích hoạt secrets cũ? |
-| Certificate chain đổi | Client/old service có trust đúng chain, expiration và revocation semantics? |
+| V2 encrypts data using key K2 | Can/may V1 use K2 if it must read new data? |
+| K1 needed to decrypt old backups | Do lifecycle/retention/rotation ensure K1 is not destroyed prematurely? |
+| Recovery account must decrypt via K2 | Are IAM/KMS policies scoped properly and controlled restores PASSing? |
+| K2 suspected compromised | Is reverting to K1 allowed, or must a trusted new key/IR recovery be used? |
+| Secrets rotated at deploy | Can rollback version use new secrets without reactivating old secrets? |
+| Certificate chain changed | Do clients/old services trust the chain, expiration, and revocation semantics? |
 
-Không bao giờ đề nghị mở wildcard KMS key policy để rollback “cho nhanh” khi có cách cấp quyền tối thiểu phù hợp. Nếu security policy bắt buộc thu hồi key cũ, phải chọn strategy không phụ thuộc key đó.
+Never propose opening a wildcard KMS key policy to roll back “faster” when least-privilege grants suffice. If security policy mandates revoking an old key, select a strategy independent of that key.
 
-### 9.3. Test keys/privileges trong môi trường recovery
+### 9.3. Testing Keys/Privileges in a Recovery Context
 
-- Test decrypt/restore bằng **recovery identity thật trong scope được phép**, không chỉ root/admin.
-- Dùng test dataset đại diện, không để secrets/PII lộ trong logs.
-- Kiểm access-denied paths cho principal không được phép.
-- Xác nhận audit logs của KMS/key accesses.
-- Kiểm key grants, region, quota và dependencies.
-- Kiểm expired token/certificate và khả năng rotate khi IdP outage.
-- Sau khôi phục, thu hồi quyền tạm được cấp thêm cho recovery.
-- Ghi kết quả PASS/FAIL/UNKNOWN theo scope, timestamp và test ID.
+- Test decryption/restoration using the **actual scoped recovery identity**, not root/admin.
+- Use representative test datasets without leaking secrets/PII in logs.
+- Verify access-denied paths for unauthorized principals.
+- Confirm KMS/key-access audit logs.
+- Verify key grants, regions, quotas, and dependencies.
+- Test expired tokens/certificates and rotation capability during an IdP outage.
+- Post-recovery, revoke temporary privileges granted for recovery.
+- Record PASS/FAIL/UNKNOWN by scope, timestamp, and test ID.
 
-Một database restore job thành công với tài khoản superadmin không chứng minh **runbook production** với recovery service identity có thể chạy an toàn.
+A database restore job succeeding as superadmin does not prove the **production runbook** works safely under the recovery service identity.
 
-## 10. Logging, detection và forensic evidence khi rollback
+## 10. Logging, Detection, and Forensic Evidence During Rollback
 
-### 10.1. Không hy sinh auditability để phục hồi nhanh
+### 10.1. Do Not Sacrifice Auditability for Speed
 
-Rollback thường xảy ra trong khoảng nhiễu loạn, khi telemetry bị giảm, nhiều operator truy cập và thay đổi IAM/config dồn dập. Đó chính là thời điểm log và bằng chứng quan trọng nhất.
+Rollbacks happen amid chaos, reduced telemetry, heightened operator access, and rapid IAM/config edits—precisely when logs and evidence matter most.
 
-Cần giữ:
+Preserve:
 
-- Change/deploy/rollback ID, actor, approver và event timestamps.
-- Old/new image digest, config revision, migration checkpoint.
-- Before/after IAM/network/KMS state trong mức phân quyền hợp lý.
-- Failed alert hoặc control assertions làm kích hoạt rollback.
-- Trạng thái source→collector→SIEM, parser và detection rule versions.
-- Monitoring gap intervals và phương án forensic evidence thay thế.
-- Incident references nếu rollback liên quan active compromise.
-- Decision log và thông tin liên lạc với affected service owners.
+- Change/deploy/rollback IDs, actors, approvers, and event timestamps.
+- Old/new image digests, config revisions, migration checkpoints.
+- Before/after IAM/network/KMS states within appropriate access bounds.
+- Failed alerts or control assertions that triggered the rollback.
+- Source → collector → SIEM status, parser, and detection rule versions.
+- Monitoring gap intervals and alternate forensic evidence plans.
+- Incident references if rollback relates to active compromise.
+- Decision logs and communications with affected service owners.
 
-### 10.2. Logging test end-to-end
+### 10.2. End-to-End Logging Test
 
-1. Chọn một **security event** an toàn đại diện sau rollback, ví dụ controlled admin change được phê duyệt.
-2. Ghi event ID, actor test, timestamp UTC và resource giả định.
-3. Kiểm tại nguồn và routing/collector.
-4. Kiểm event xuất hiện trong central index với required fields.
-5. Kiểm detection rule/alert routing nếu thuộc security objective.
-6. Kiểm pipeline freshness, drop, retry, parser errors và last-seen.
-7. Lưu evidence, limitations và retest owner.
+1. Pick a safe representative **security event** post-rollback, such as an approved controlled admin edit.
+2. Record event ID, test actor, UTC timestamp, and synthetic resource.
+3. Verify at source and routing/collector.
+4. Confirm event arrival in the central index with required fields.
+5. Verify detection rule/alert routing if tied to security objectives.
+6. Check pipeline freshness, drops, retries, parser errors, and last-seen.
+7. Save evidence, limitations, and retest owner.
 
-**Agent healthy** không chứng minh event quan trọng đã được giữ. Một event có mặt cũng không chứng minh mọi event trong kỳ rollback đều đầy đủ; cần xem source coverage, ingestion gaps và retention.
+**Healthy agent status** does not prove critical events were preserved. One arriving event also does not prove completeness across the rollback window; check source coverage, ingestion gaps, and retention.
 
-### 10.3. Phân biệt rollback incident response với rollback release
+### 10.3. Distinguishing Incident-Response Rollback from Release Rollback
 
-Nếu phát hiện **artifact có dấu hiệu bị compromise**, quay về version trước không đủ:
+When an **artifact shows signs of compromise**, reverting to the previous version is insufficient:
 
-- Có thể attacker vẫn giữ credential/session hoặc persistence ở nơi khác.
-- Backup/image “known-good” có thể đã bị nhiễm trước mốc đã chọn.
-- Forensic evidence có thể bị ghi đè khi redeploy.
-- Active threat yêu cầu containment, eradication, trusted recovery và credential hygiene.
-- Incident commander có thể cần approval riêng cho imaging, isolation hoặc phục hồi hệ thống.
+- Attackers may hold credentials/sessions or persistence elsewhere.
+- A “known-good” backup/image may already be infected before the chosen point.
+- Redeploying can overwrite forensic evidence.
+- Active threats demand containment, eradication, trusted recovery, and credential hygiene.
+- Incident commanders may require separate approvals for imaging, isolation, or system rebuilds.
 
-**IR recovery** cần đánh giá **trustworthiness của recovery point**, không chỉ tính tương thích code. Mốc rollback “bản trước phát hành” không tự là mốc sạch.
+**IR recovery** must assess the **trustworthiness of the recovery point**, not merely code compatibility. “Pre-release build” is not automatically clean.
 
-## 11. Runbook rollback khả thi trong áp lực sự cố
+## 11. Rollback Runbooks Operable Under Incident Pressure
 
-### 11.1. Runbook phải hướng dẫn một người không phải tác giả
+### 11.1. Runbooks Must Guide Someone Other Than the Author
 
-Một runbook tốt không phụ thuộc vào kiến thức chưa viết ra hoặc máy tính cá nhân của một kỹ sư. Nó phải có:
+A good runbook never relies on tribal knowledge or an engineer's laptop. It must specify:
 
-- Mục tiêu dịch vụ và recovery criteria.
-- Trigger và người có quyền quyết định.
-- Preflight prerequisites và quyền thực thi.
-- Tên environments/accounts/regions và cách xác minh đúng scope.
-- Artifacts/revisions được phép và nguồn trust.
-- Backup/restore points, schema compatibility và keys.
-- Trình tự thao tác **có checkpoints và stop conditions**.
-- Data consistency và security acceptance tests.
-- Tiêu chí rollback tiếp/stop/escalate/fail-forward.
-- Kênh thông báo, incident/change record và owner.
-- Evidence collection/checkpoints, logging và audit.
-- Các tình huống fail partial và lối thoát.
-- Kế hoạch revocation cleanup sau khi recovery hoàn tất.
-- Liên kết test rehearsal gần nhất và limitations.
+- Service objectives and recovery criteria.
+- Triggers and decision authorities.
+- Preflight prerequisites and execution permissions.
+- Target environments/accounts/regions and how to verify exact scope.
+- Approved artifacts/revisions and trust origins.
+- Backup/restore points, schema compatibility, and keys.
+- Step-by-step sequence **with checkpoints and stop conditions**.
+- Data consistency and security acceptance tests.
+- Criteria to continue rollback / stop / escalate / fail-forward.
+- Notification channels, incident/change records, and owners.
+- Evidence collection/checkpoints, logging, and auditing.
+- Partial-failure scenarios and escape hatches.
+- Privilege-cleanup plan after recovery completes.
+- Link to latest rehearsal test and its limitations.
 
-### 11.2. Runbook mẫu
+### 11.2. Sample Runbook
 
 ~~~yaml
 runbook:
@@ -628,126 +628,126 @@ runbook:
   closure_verdict: "NOT_YET_EXECUTED"
 ~~~
 
-Đây là runbook **minh họa**, không phải lệnh đủ để vận hành production. Hệ thống thật phải có thao tác/chế độ dry-run, quyền, đường dẫn cụ thể, process control và biện pháp chống thi hành nhầm account.
+This is an **illustrative** runbook, not production-ready commands. Real systems need dry-run modes, exact permissions, explicit paths, process controls, and guardrails against executing in the wrong account.
 
-### 11.3. Những tiền điều kiện thường bị quên
+### 11.3. Commonly Forgotten Prerequisites
 
-- Registry đã garbage-collect image cũ.
-- Artifact signature/key trust bị rotate và policy không còn chấp nhận.
-- Snapshot bị xóa hoặc retention không đủ.
-- KMS key bị disabled, pending deletion hoặc region khác.
-- Cluster hết quota, không thể chạy blue và green song song.
-- DB schema đã contract, không còn backward-compatible.
-- Message consumer đã đọc/sinh event mới không lùi version được.
-- Incident xảy ra lúc IdP không sẵn, runbook giả định SSO.
-- Certificate/secret mới không tương thích client cũ.
-- Vendor deprecate API/version cũ.
-- Runbook chỉ có quyền trên staging, production khác.
-- Người duy nhất có quyền thực thi không trực hoặc đã nghỉ.
-- Alert parser bị đổi, dashboard “xanh” do missing telemetry.
-- Rollback về image cũ vi phạm policy bảo mật mới.
+- Registry garbage-collected the old image.
+- Artifact signature/key trust rotated and policy rejects the old one.
+- Snapshots deleted or retention insufficient.
+- KMS key disabled, pending deletion, or in another region.
+- Cluster lacks quota to run blue and green concurrently.
+- DB schema already contracted, losing backward compatibility.
+- Message consumers emitted/read new events incompatible with old versions.
+- Incident occurs during an IdP outage while the runbook assumes SSO.
+- New certificate/secret incompatible with older clients.
+- Vendor deprecated old API/version.
+- Runbook permissions tested only in staging, not production.
+- The lone authorized executor is off-call or left the company.
+- Alert parser changed; dashboard looks “green” due to missing telemetry.
+- Rolling back to the old image violates a new security policy.
 
-Nên chạy **preflight kiểm thật** cho các giả định quan trọng ngay trước release, không chỉ ký xác nhận.
+Run **live preflight checks** on critical assumptions immediately before release, rather than rubber-stamping them.
 
-### 11.4. Quyền rollback và least privilege
+### 11.4. Rollback Permissions and Least Privilege
 
-Quyền rollback phải đủ để ứng cứu nhưng không nên là tài khoản admin vô hạn:
+Rollback permissions must suffice for recovery without becoming unrestricted admin accounts:
 
-- Có role định danh cho release/rollback.
-- Quyền deploy, traffic switch, backup restore, KMS và IAM được tách theo chức năng.
-- Chỉ mở permission đặc biệt theo just-in-time và thời hạn.
-- Có emergency access khi IdP không sẵn, audit độc lập nếu có thể.
-- Không cất secrets dạng plain text trong runbook hoặc artifact.
-- Có approval và audit trail cho những thao tác xóa/khôi phục dữ liệu.
-- Sau phục hồi, thu hồi đặc quyền tạm và kiểm session/token.
-- Test thường kỳ hiệu lực quyền để không phát hiện thiếu access lúc sự cố xảy ra.
+- Dedicated, named release/rollback roles.
+- Separate permissions for deploy, traffic switching, backup restore, KMS, and IAM.
+- Grant elevated permissions just-in-time with expiry.
+- Emergency access available if the IdP is down, with independent auditing where feasible.
+- Never store plaintext secrets inside runbooks or artifacts.
+- Require approval and audit trails for data deletion/restoration actions.
+- Post-recovery, revoke temporary privileges and audit sessions/tokens.
+- Test permission validity periodically so missing access is not discovered mid-incident.
 
-Một runbook bị bỏ qua quyền truy cập có thể trông hoàn chỉnh nhưng **không executable khi cần**.
+A runbook with unchecked access paths can look complete yet be **unexecutable when needed**.
 
-## 12. Canary, blue-green và feature flags trong kế hoạch quay lui
+## 12. Canary, Blue-Green, and Feature Flags in Rollback Plans
 
-### 12.1. Canary giảm blast radius nhưng không tạo reversibility tự động
+### 12.1. Canary Bounds Blast Radius Without Guaranteeing Reversibility
 
-**Canary** cho phép chuyển một phần traffic/tenants sang version mới, đo health/security trước khi promotion. Cần xác định:
+**Canary** shifts a fraction of traffic/tenants to the new version, measuring health/security before promotion. Define:
 
-1. **Phạm vi mẫu:** tenants, regions, traffic types, dữ liệu và quyền có đại diện cho rủi ro quan trọng?
-2. **Thời gian quan sát:** có bao phủ batch processing, cache TTL, token lifetime và peak traffic?
-3. **Security signals:** bất thường authorization, token errors, audit gaps, secret access, tenant leakage.
+1. **Sample scope:** do tenants, regions, traffic types, data, and roles represent key risks?
+2. **Observation duration:** does it span batch jobs, cache TTLs, token lifetimes, and peak load?
+3. **Security signals:** authorization anomalies, token errors, audit gaps, secret access, tenant leakage.
 4. **Business invariants:** transaction balances, order duplication, latency, state consistency.
-5. **Stop conditions:** indicator nào vượt ngưỡng bắt buộc thì dừng promotion?
-6. **Rollback target:** bản nào được chọn và phiên bản ấy có còn trusted không?
-7. **Data compatibility:** canary đã ghi record version mới vào database chung hay chưa?
-8. **Parallel versions:** client/consumers cũ và mới có xử lý được message chung?
-9. **Capacity:** nhóm stable còn đủ tài nguyên nhận lại toàn traffic?
-10. **Evidence:** record theo release/digest/tenant để truy nguyên kết quả.
+5. **Stop conditions:** which indicators breaching thresholds halt promotion?
+6. **Rollback target:** which build is chosen, and does it remain trusted?
+7. **Data compatibility:** did the canary write new-format records into a shared database?
+8. **Parallel versions:** do old and new clients/consumers handle shared messages?
+9. **Capacity:** does the stable cohort have capacity to absorb 100% traffic back?
+10. **Evidence:** records bound to release/digest/tenant to trace results.
 
-**Không nên canary chỉ trên tenant dễ kiểm** rồi kết luận mọi user/region đã được bảo vệ. Nếu nhóm có dữ liệu nhạy cảm hoặc privileged paths cần test riêng, phải bổ sung đúng scope.
+**Never run canaries only on low-risk tenants** and assume all users/regions are safe. If sensitive data or privileged paths need separate verification, test within that exact scope.
 
-### 12.2. Blue-green dễ chuyển traffic nhưng có shared-state risk
+### 12.2. Blue-Green Switches Traffic Fast, Yet Carries Shared-State Risk
 
-Blue-green có thể chuyển route về cụm trước release rất nhanh. Tuy nhiên:
+Blue-green can quickly route back to the prior cluster. However:
 
-- Cả hai cụm có thể ghi vào chung database/schema v2.
-- Session cookies, auth claims hoặc API protocols có thể khác.
-- Public DNS caching khiến traffic còn vào cụm green sau switch.
-- Queue consumers có thể cùng xử lý message gây duplication.
-- Encryption keys/secret versions có thể khác giữa cụm.
-- Logging/detection rules có thể chỉ onboard green.
-- Artifact blue có thể quá cũ so với security policy hiện hành.
+- Both clusters may write to a shared database/schema v2.
+- Session cookies, auth claims, or API protocols may differ.
+- Public DNS caching can keep routing clients to green after switchback.
+- Queue consumers may process concurrently, causing duplication.
+- Encryption keys/secret versions may differ between clusters.
+- Logging/detection rules may be onboarded only on green.
+- The blue artifact may be outdated against current security policy.
 
-Cần test **end-to-end traffic draining, read/write compatibility, credential scope và log source coverage**, không chỉ đổi màu deployment dashboard.
+Test **end-to-end traffic draining, read/write compatibility, credential scope, and log source coverage**, not just flipping a deployment dashboard color.
 
-### 12.3. Feature flag không hoàn tác side effects
+### 12.3. Feature Flags Do Not Undo Side Effects
 
-Một feature flag là cơ chế containment tốt nếu thiết kế từ trước, nhưng:
+A feature flag is a useful containment control when designed upfront, yet:
 
-- Job background đã chạy có thể tiếp tục gửi webhook.
-- Export file đã tạo vẫn tồn tại và phải quản lý quyền/retention.
-- Data migration có thể đã biến đổi dữ liệu.
-- Một API client có thể đã cache schema/response mới.
-- Đã phát token với scope mới, flag tắt không revoke tự động.
-- Đã gửi email/notification hoặc thanh toán ngoài hệ thống.
+- Already-launched background jobs can continue sending webhooks.
+- Generated export files persist and require access/retention management.
+- Data migrations may already have transformed records.
+- API clients may have cached new schemas/responses.
+- Tokens with new scopes remain valid; disabling the flag does not revoke them.
+- Emails/notifications or external payments cannot be unsent.
 
-Một **kill switch** cần được review như một security control: ai được dùng, có audit, ưu tiên fail-safe, thời gian có hiệu lực và test xác nhận điều bị vô hiệu thực sự không còn reachable.
+Treat a **kill switch** as a security control: define who can trigger it, audit it, default fail-safe, enforce effective windows, and test that disabled paths are genuinely unreachable.
 
-### 12.4. Promotion và rollback nên cùng dùng immutable evidence
+### 12.4. Promotion and Rollback Should Share Immutable Evidence
 
-Một release controller nên liên kết:
+A release controller should link:
 
-- Release ID và change approval.
+- Release ID and change approvals.
 - Source revision, pipeline run, build provenance.
-- Image/artifact digest, config/secret version references.
-- Traffic weights per region/tenant và timestamps.
-- Các control assertions và smoke/security test results.
-- Trigger thresholds và người phê duyệt rollback.
-- Bằng chứng sau chuyển traffic.
-- Danh sách mọi workload vẫn chạy phiên bản cũ/mới.
-- Kết quả reconciliation cho stateful dependencies.
+- Image/artifact digests, config/secret version references.
+- Traffic weights per region/tenant and timestamps.
+- Control assertions and smoke/security test outcomes.
+- Trigger thresholds and rollback approver.
+- Post-traffic-switch evidence.
+- Inventory of all workloads still running old/new versions.
+- Reconciliation outcomes for stateful dependencies.
 
-Nếu “production version” chỉ được lưu dưới một mutable tag, review khó xác nhận version thực sự được rollback.
+If “production version” is tracked only by a mutable tag, reviewers cannot verify which exact version was rolled back.
 
-## 13. Điều kiện kích hoạt rollback và quyết định go/no-go
+## 13. Rollback Triggers and Go/No-Go Decisions
 
-### 13.1. Kích hoạt dựa trên mục tiêu bảo mật và nghiệp vụ
+### 13.1. Triggers Grounded in Security and Business Objectives
 
-Các trigger có thể gồm:
+Triggers can include:
 
-| Trigger | Tín hiệu/bằng chứng cần xác minh | Hành động xem xét |
+| Trigger | Signal / Evidence to Verify | Action to Consider |
 |---|---|---|
-| **Authorization regression** | Controlled test hoặc cảnh báo có bằng chứng cross-tenant/privilege | Dừng promotion, isolate, rollback hoặc hotfix |
-| **Critical secrets/identity gap** | Key/token có quyền sai, MFA bypass, revoke thất bại | Thu hồi/giảm quyền, đánh giá incident |
-| **Transaction integrity failure** | Reconciliation mismatch, duplicates, invalid state | Stop writes khi phù hợp, preserve checkpoint, xử lý data |
-| **Loss of required audit logs** | Synthetic event missing với xác minh pipeline, source silence | Dừng change/khôi phục telemetry và đánh giá blind spot |
-| **Availability breach** | Error budget, latency, critical workflow failures | Switch traffic/rollback theo SLO và risk |
-| **Data leakage indicator** | Incident/security alert có căn cứ | IR triage; rollback không thay incident containment |
-| **KMS/backup failure** | Test decrypt/restore FAIL hoặc key access incorrect | Hold stateful cutover, correct key plan, retest |
-| **Untrusted artifact** | Provenance/signature mismatch hoặc suspected compromise | Freeze rollout, isolate, trusted recovery |
-| **Region/tenant asymmetry** | Một nhóm không nhận config hoặc chạy artifact cũ | Kiểm population, partial rollback nếu an toàn |
-| **Third-party incompatibility** | Contract/API response khác, webhook retry/dupe | Disable integration, fail-forward/compensation |
+| **Authorization regression** | Controlled test or evidenced alert of cross-tenant/privilege leak | Stop promotion, isolate, roll back, or hotfix |
+| **Critical secrets/identity gap** | Over-privileged key/token, MFA bypass, failed revocation | Revoke/reduce access; assess incident |
+| **Transaction integrity failure** | Reconciliation mismatch, duplicates, invalid states | Stop writes where appropriate, preserve checkpoints, fix data |
+| **Loss of required audit logs** | Missing synthetic event verified in pipeline; source silence | Halt change, restore telemetry, assess blind spot |
+| **Availability breach** | Error budget, latency, critical workflow failures | Switch traffic / roll back per SLO and risk |
+| **Data leakage indicator** | Substantiated incident/security alert | IR triage; rollback does not replace incident containment |
+| **KMS/backup failure** | Decrypt/restore test FAIL or wrong key access | Hold stateful cutover, fix key plan, retest |
+| **Untrusted artifact** | Provenance/signature mismatch or suspected compromise | Freeze rollout, isolate, trusted recovery |
+| **Region/tenant asymmetry** | Cohort missing config or running stale artifact | Check population; partial rollback if safe |
+| **Third-party incompatibility** | Changed contract/API response, webhook retries/dupes | Disable integration; fail-forward/compensate |
 
-Không nên kích hoạt rollback tự động chỉ vì một spike số liệu chưa xác nhận nguyên nhân nếu chính rollback có thể phá dữ liệu. Nhưng với **hard security gates** đã định nghĩa và có signal đáng tin, việc chờ phê duyệt quá lâu cũng có thể làm tăng tác động. Cần có policy rõ cho auto-pause, auto-rollback và human decision.
+Never trigger automated rollback on an unverified metric spike if rollback itself could corrupt data. Yet for pre-defined **hard security gates** with reliable signals, waiting too long for approvals can worsen impact. Define clear policies for auto-pause, auto-rollback, and human decisions.
 
-### 13.2. Decision tree an toàn
+### 13.2. Safe Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -769,121 +769,121 @@ flowchart TD
     PASS -- "Yes" --> REVIEW["Closure, residual risk and follow-up"]
 ~~~
 
-### 13.3. Khi nào auto-rollback có thể phù hợp?
+### 13.3. When Is Auto-Rollback Appropriate?
 
-Auto-rollback hữu ích cho các thay đổi **stateless, không phá dữ liệu, có compatibility được kiểm thử** và các metric tương đối đáng tin. Để cho phép auto-rollback cần:
+Auto-rollback fits **stateless, non-destructive changes with tested compatibility** and reliable metrics. Requirements include:
 
-- Trigger có ít false positives và data-quality checks.
-- Version cũ được xác minh trusted và tương thích.
-- Traffic routing có khả năng drain/restore.
-- Không cần quyết định dữ liệu irreversible.
-- Có giới hạn vòng lặp auto-retry/rollback liên tục.
-- Sự kiện được ghi log, thông báo đúng owner.
-- Monitoring hậu rollback và fallback nếu rollback không đạt.
-- Control không thể bị attacker lợi dụng để ép hệ thống quay về vulnerable release.
+- Triggers with low false positives and data-quality checks.
+- Old version verified trusted and compatible.
+- Traffic routing capable of clean draining/restoration.
+- No irreversible data decisions involved.
+- Loop protection against endless auto-retry/rollback thrashing.
+- Events logged and routed to accountable owners.
+- Post-rollback monitoring and fallback if rollback fails.
+- Controls preventing attackers from abusing triggers to force downgrade to a vulnerable release.
 
-**Không bật auto-rollback** cho schema destructive/key lifecycle hoặc incident forensic-sensitive scenarios chỉ vì deployment tool hỗ trợ một cờ tự động.
+**Never enable auto-rollback** for destructive schema, key-lifecycle, or forensic-sensitive incident scenarios simply because the deployment tool offers an auto-rollback flag.
 
-### 13.4. Không đánh đồng cảnh báo và kết luận nhân quả
+### 13.4. Do Not Equate Alerts with Causal Proof
 
-Một authorization alert sau deploy có thể là test thật, parser bug hoặc hoạt động tấn công. Cần điều tra nhanh nguồn, phiên bản, data quality và context để đưa quyết định. Dù chưa xác định root cause, **một nguy cơ tác động lớn có thể cần containment ngay**. Ghi rõ “signal confirmed, root cause pending”, không tự tuyên bố release là nguyên nhân chắc chắn khi chưa có chứng cứ.
+A post-deploy authorization alert could stem from a real test, a parser bug, or an active attack. Rapidly verify source, version, data quality, and context before deciding. Even before confirming root cause, **high-impact risk may justify immediate containment**. Record “signal confirmed, root cause pending” rather than declaring the release guilty without proof.
 
-## 14. Kiểm chứng trạng thái sau rollback
+## 14. Post-Rollback State Verification
 
-### 14.1. Ba lớp validation
+### 14.1. Three Validation Layers
 
-**Lớp 1 — Deployment/runtime state:**
+**Layer 1 — Deployment/runtime state:**
 
-- Target image digest/config revision đúng scope.
-- Không còn pod/instance cũ ngoài ý muốn đang nhận traffic.
-- Required IAM, network, KMS, secrets, feature flags hiệu lực.
-- DNS/load balancer/mesh routing khớp trạng thái mong đợi.
+- Target image digest/config revision matches scope.
+- No unintended old/new pods still receiving traffic.
+- Required IAM, network, KMS, secrets, and feature flags active.
+- DNS/load balancer/mesh routing matches intended state.
 
-**Lớp 2 — Business/data state:**
+**Layer 2 — Business/data state:**
 
-- Core APIs và background workers hoạt động.
-- Transactions/ledger/data records được reconciliation.
-- Không có duplicate/missing messages vượt quy định.
-- Third-party side effects/notifications được xử lý.
-- Tồn đọng, retries, DLQ và consumer offsets an toàn.
+- Core APIs and background workers operational.
+- Transactions/ledgers/data records reconciled.
+- No duplicates/missing messages exceeding tolerance.
+- Third-party side effects/notifications handled.
+- Backlogs, retries, DLQs, and consumer offsets healthy.
 
-**Lớp 3 — Security assurance:**
+**Layer 3 — Security assurance:**
 
 - Positive/negative authn/authz tests PASS.
-- Privileged paths enforce control đang áp dụng.
-- Old artifact đáp ứng supply-chain trust và không có risk blocker mới.
-- Cryptographic keys/decrypt/restore hoạt động với least privilege.
-- Audit events và detections trong scope vẫn có bằng chứng.
-- No unapproved data boundary/region/retention changes.
-- Temporary emergency privileges được thu hồi khi thích hợp.
+- Privileged paths enforce active controls.
+- Old artifact satisfies supply-chain trust with no new blocking risks.
+- Cryptographic keys/decrypt/restore work under least privilege.
+- Audit events and in-scope detections remain evidenced.
+- No unapproved changes to data boundaries, regions, or retention.
+- Temporary emergency privileges revoked when appropriate.
 
-### 14.2. Ví dụ validation matrix
+### 14.2. Example Validation Matrix
 
-| Assertion | Test phù hợp | PASS khi | Evidence |
+| Assertion | Appropriate Test | PASS When | Evidence |
 |---|---|---|---|
-| **REL-RB-A01: Deploy scope** | Đối chiếu cluster inventory và digest | Mọi workload cần rollback đúng target artifact | Runtime export, release diff |
-| **REL-RB-A02: Access control** | Negative cross-tenant requests | Không đọc/sửa được tenant khác | Authz test results, audit events |
-| **REL-RB-A03: MFA/privilege** | Effective permissions, controlled login | Không có unapproved privileged bypass | IAM snapshot, deny tests |
-| **REL-RB-A04: Data integrity** | Transaction-level reconciliation | Các invariants đã chốt đạt, gap có quyết định | DB checks, reconciliation |
-| **REL-RB-A05: Token lifecycle** | Test revoke/expiration | Old prohibited tokens bị từ chối | Auth test, revocation logs |
-| **REL-RB-A06: Crypto/recovery** | Decrypt/restore representative data | KMS/backup hoạt động theo approved scope | Restore record, key access |
-| **REL-RB-A07: Telemetry** | Synthetic security event | Event tới SIEM đúng fields/time | Source/ingest/alert IDs |
-| **REL-RB-A08: Business service** | Core workflow + latency/error | Service acceptance đạt | Functional health test |
-| **REL-RB-A09: Incident evidence** | Kiểm forensic/evidence references | Dữ liệu điều tra không bị xóa sai | Evidence manifest, custody |
-| **REL-RB-A10: Monitoring** | Source silence/drift check | Alert khi source/critical control fail | Controlled fault test |
-| **REL-RB-A11: Third party** | Idempotency và webhook replay test | Không trùng side effects ngoài tolerance | Partner test, dedupe record |
-| **REL-RB-A12: Cleanup** | So quyền/session/flags tạm | Không còn đặc quyền tạm trái yêu cầu | IAM/change history |
+| **REL-RB-A01: Deploy scope** | Compare cluster inventory and digests | All rollback workloads match target artifact | Runtime export, release diff |
+| **REL-RB-A02: Access control** | Negative cross-tenant requests | Cannot read/modify another tenant's resources | Authz test results, audit events |
+| **REL-RB-A03: MFA/privilege** | Effective permissions, controlled logins | No unapproved privileged bypass | IAM snapshot, deny tests |
+| **REL-RB-A04: Data integrity** | Transaction-level reconciliation | Locked invariants hold; any gaps dispositioned | DB checks, reconciliation |
+| **REL-RB-A05: Token lifecycle** | Revocation/expiration tests | Prohibited old tokens rejected | Auth tests, revocation logs |
+| **REL-RB-A06: Crypto/recovery** | Decrypt/restore representative data | KMS/backups operate within approved scope | Restore record, key access |
+| **REL-RB-A07: Telemetry** | Synthetic security event | Event reaches SIEM with required fields/timing | Source/ingest/alert IDs |
+| **REL-RB-A08: Business service** | Core workflows + latency/errors | Service acceptance satisfied | Functional health tests |
+| **REL-RB-A09: Incident evidence** | Verify forensic/evidence references | Investigative data intact | Evidence manifest, custody |
+| **REL-RB-A10: Monitoring** | Source silence/drift check | Alert fires when source/critical control fails | Controlled fault test |
+| **REL-RB-A11: Third party** | Idempotency and webhook replay tests | No duplicate side effects beyond tolerance | Partner test, dedupe record |
+| **REL-RB-A12: Cleanup** | Audit temporary privileges/sessions/flags | No unauthorized leftover elevated access | IAM/change history |
 
-Nên định nghĩa **PASS/FAIL/INCONCLUSIVE/NOT_TESTED** theo assertion. Một test chưa thực hiện không được coi PASS. Nếu chỉ 8/12 assertions đạt mà 4 assertions critical chưa có evidence, không nên báo “rollback successful” không kèm giới hạn.
+Track **PASS/FAIL/INCONCLUSIVE/NOT_TESTED** per assertion. An unexecuted test must not be marked PASS. If 8/12 pass while 4 critical assertions lack evidence, never report “rollback successful” without disclosing limitations.
 
-### 14.3. Retest trên actual population
+### 14.3. Retesting Across the Actual Population
 
-Giả sử rollout ảnh hưởng 30 deployments ở ba regions. Có 20 deployment đã về bản cũ và test PASS, 5 đang chạy bản mới nhưng được cô lập, 3 chưa kiểm và 2 bị mất telemetry.
+Suppose a rollout spanned 30 deployments across three regions: 20 reverted to the old version and passed tests, 5 remain on the new version isolated, 3 are unchecked, and 2 lost telemetry.
 
-Nếu yêu cầu mọi deployment phải ở trạng thái phục hồi đã phê duyệt, **verified recovery coverage = 20/30 = 66,7%** tại thời điểm đó. Không dùng 20/20 = 100% để tuyên bố toàn bộ phạm vi đã phục hồi; những deployment chưa xác minh vẫn nằm trong mẫu số.
+If all deployments must return to an approved recovered state, **verified recovery coverage = 20/30 = 66.7%** at that moment. Never report 20/20 = 100% as full recovery; unverified deployments stay in the denominator.
 
-Nếu có **partial rollback plan được phê duyệt**, phải xác định riêng những deployment được phép giữ phiên bản mới và test các controls của chúng; không cộng bừa vào “rollback version coverage”.
+If an **approved partial rollback plan** exists, explicitly list deployments authorized to stay on the new build and verify their controls rather than blending them into “rollback version coverage”.
 
-### 14.4. Evidence của rollback thực tế khác evidence rehearsal
+### 14.4. Real Rollback Evidence Differs from Rehearsal Evidence
 
-- **Rehearsal evidence:** chứng minh quy trình có thể hoạt động trong kịch bản/điều kiện đã mô phỏng.
-- **Actual execution evidence:** xác nhận trong incident/release thật đã thi hành trên đúng versions, data, scope và acceptance.
-- **Ongoing evidence:** giám sát drift, delayed failures, long-running jobs và ngoại lệ sau phục hồi.
+- **Rehearsal evidence:** proves the procedure works under simulated scenarios and conditions.
+- **Actual execution evidence:** confirms that during a real incident/release, execution met version, data, scope, and acceptance rules.
+- **Ongoing evidence:** monitors drift, delayed faults, long-running jobs, and exceptions post-recovery.
 
-Cả ba loại hỗ trợ assurance, nhưng một loại không tự thay thế loại còn lại.
+All three support assurance, yet none replaces the others.
 
-## 15. Rehearsal, tabletop và fault simulation
+## 15. Rehearsals, Tabletops, and Fault Simulation
 
-### 15.1. Những loại thực hành
+### 15.1. Types of Exercises
 
-| Bài thực hành | Mục tiêu | Giới hạn |
+| Exercise | Objective | Limitations |
 |---|---|---|
-| **Tabletop** | Xác minh vai trò, quyết định, liên lạc, trigger, stop conditions | Không chứng minh code/data rollback chạy được |
-| **Runbook walkthrough** | Tìm bước thiếu, permissions, dependencies, ambiguity | Không xác minh thời gian hoặc hiệu lực runtime |
-| **Staging technical rehearsal** | Chạy rollback với artifact/schema đại diện | Có thể thiếu data volume, IAM/region khác production |
-| **Pre-production controlled drill** | Test gần giống đường thật, đo gates và capacity | Cần ngăn ảnh hưởng dữ liệu/traffic thật |
-| **Canary rollback test** | Xác minh trong phạm vi hạn chế với rollout thật | Không chứng minh mọi region và background workloads |
-| **DR/recovery exercise** | Kiểm khôi phục failure domain lớn | Chi phí/rủi ro cao, cần approval riêng |
-| **Authorized fault injection** | Thử monitoring, failure detection, rollback/stop behavior | Phải có blast-radius guardrails và khả năng dừng |
+| **Tabletop** | Verify roles, decisions, communications, triggers, stop conditions | Does not prove code/data rollback actually works |
+| **Runbook walkthrough** | Spot missing steps, permissions, dependencies, ambiguities | Does not verify timing or runtime enforcement |
+| **Staging technical rehearsal** | Execute rollback with representative artifacts/schemas | May lack production data volume or IAM/region parity |
+| **Pre-production controlled drill** | Near-real path test measuring gates and capacity | Must isolate from real data/traffic |
+| **Canary rollback test** | Verify within bounded live rollout scope | Does not prove all regions or background workloads |
+| **DR/recovery exercise** | Test major failure-domain recovery | High cost/risk; requires dedicated approval |
+| **Authorized fault injection** | Test monitoring, fault detection, rollback/stop behavior | Requires blast-radius guardrails and abort switches |
 
-**Không thực hành fault injection trên production nếu chưa có thẩm quyền, kế hoạch an toàn và khả năng thu hồi**. Dùng môi trường và dữ liệu thử phù hợp.
+**Never run fault injection in production without proper authorization, safety plan, and abort capability.** Use suitable test environments and synthetic data.
 
-### 15.2. Thiết kế rehearsal theo giả thuyết
+### 15.2. Hypothesis-Driven Rehearsal Design
 
-Một rehearsal tốt có cấu trúc:
+A sound rehearsal includes:
 
-1. **Hypothesis:** “Khi deploy V2 fail, có thể chuyển về V1 mà dữ liệu/keys vẫn tương thích.”
-2. **Initial state:** đúng artifact/config/schema/privilege của before/after scenario.
-3. **Fault injection:** gây fail có kiểm soát, ví dụ readiness/authorization test fail trong canary.
-4. **Detection:** đo thời gian từ failure đến alert phù hợp.
-5. **Decision:** người có thẩm quyền chọn rollback/fail-forward theo cây quyết định.
-6. **Execution:** chạy runbook, ghi commands qua logging được phép và checkpoints.
+1. **Hypothesis:** “When V2 deploy fails, we can revert to V1 while preserving data/key compatibility.”
+2. **Initial state:** exact before/after artifacts, configs, schemas, and privileges.
+3. **Fault injection:** controlled failure, e.g., readiness or authorization test failing in canary.
+4. **Detection:** measure time from failure to appropriate alert.
+5. **Decision:** authorized person chooses rollback/fail-forward via decision tree.
+6. **Execution:** run runbook, logging commands and checkpoints.
 7. **Verification:** application/data/security assertions.
-8. **Recovery outcome:** đo thời gian và độ lùi dữ liệu theo mốc.
-9. **Evidence & debrief:** failed steps, assumptions sai, findings và corrective actions.
-10. **Retest:** sửa runbook/control rồi chạy lại trường hợp lỗi quan trọng.
+8. **Recovery outcome:** measure timing and data loss against milestones.
+9. **Evidence & debrief:** failed steps, false assumptions, findings, corrective actions.
+10. **Retest:** fix runbook/controls and rerun critical failure cases.
 
-### 15.3. Mẫu rehearsal result
+### 15.3. Sample Rehearsal Result
 
 ~~~yaml
 exercise_id: "REL-RB-EX-2026-008"
@@ -926,266 +926,266 @@ limitations:
 reviewer_role: "security-assurance"
 ~~~
 
-Toàn bộ dữ liệu là **mẫu**, không phải kết quả một exercise có thật. Không suy ra production RTO sẽ đạt chỉ từ kết quả pre-production 52 phút nếu traffic, volume và dependencies khác.
+All data is **illustrative**, not a real exercise outcome. Never assume production will meet RTO solely from a 52-minute pre-production rehearsal if traffic, volume, and dependencies differ.
 
-### 15.4. Kiểm điều kiện bất lợi, không chỉ happy-path
+### 15.4. Testing Adverse Conditions, Not Only Happy Paths
 
-- Người chạy runbook vắng mặt.
-- IdP không hoạt động và cần break-glass.
-- Container registry không truy cập được hoặc image đã GC.
-- KMS key bị disabled hoặc region hạn chế quyền.
-- Queue còn message v2 không thể đọc bởi consumer v1.
-- Chỉ một region rollback thành công, một region fail.
-- Data backup hợp lệ nhưng restore bị timeout vì capacity.
-- Logging collector bị lỗi trong lúc rollback.
-- Vendor API cũ không còn được hỗ trợ.
-- Rollback image có known critical vulnerability.
-- Emergency approval channel không thể liên hệ.
+- Runbook executor absent.
+- IdP down, requiring break-glass.
+- Container registry unreachable or image garbage-collected.
+- KMS key disabled or region-restricted.
+- Queue holds V2 messages unreadable by V1 consumers.
+- One region rolls back cleanly while another fails.
+- Backup valid yet restore times out on capacity.
+- Logging collector fails mid-rollback.
+- Legacy vendor API no longer supported.
+- Rollback image has a known critical vulnerability.
+- Emergency approval channel unreachable.
 
-Bài diễn tập cần **ưu tiên các failure modes có rủi ro cao**, không phải cố gây mọi lỗi trong production.
+Rehearsals should **prioritize high-risk failure modes**, not try to break production indiscriminately.
 
-### 15.5. Tiêu chí độ đại diện
+### 15.5. Representativeness Criteria
 
-Rehearsal test có giá trị khi các điều kiện quan trọng khớp thực tế:
+Rehearsals provide stronger evidence when key conditions match reality:
 
-- Versions và image digests.
-- IAM/KMS policies và identity paths.
+- Versions and image digests.
+- IAM/KMS policies and identity paths.
 - Network segmentation/latency/regions.
-- Data schema/content/volume và traffic shape.
-- CI/CD/change workflow, secret storage và trust chain.
-- Quota, capacity, DNS và load balancer semantics.
+- Data schema/content/volume and traffic shape.
+- CI/CD/change workflows, secret stores, and trust chains.
+- Quotas, capacity, DNS, and load balancer semantics.
 - Logging/detection/alert routing.
-- Khả năng thao tác của on-call staff theo runbook.
-- Mục tiêu nghiệp vụ và security assertions áp dụng.
+- On-call staff execution capability against the runbook.
+- Applicable business goals and security assertions.
 
-Không nhất thiết giống production từng byte, nhưng **những khác biệt có thể làm thay đổi kết luận phải được ghi và có kế hoạch bù**.
+Byte-for-byte parity is not always needed, yet **differences capable of altering conclusions must be documented with compensating plans**.
 
-## 16. Tính sẵn sàng về con người và quyền quyết định
+## 16. People Readiness and Decision Authority
 
-### 16.1. Vai trò trong một rollback đáng tin
+### 16.1. Roles in a Trustworthy Rollback
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Release manager** | Điều phối change, pause promotion, artifact/rollout scope, decision record |
-| **Service/business owner** | Xác nhận mục tiêu nghiệp vụ, outage tolerance, degraded mode và customer impact |
-| **SRE/platform/on-call** | Thực hiện routing, deployment, infrastructure rollback, theo dõi health |
-| **Database/data owner** | Checkpoint, quiesce writes, restore, reconciliation, replay |
-| **Identity/KMS owner** | Quyền recovery, key compatibility, revoke access, secret lifecycle |
-| **Security assurance** | Kiểm control assertions, evidence quality, scope và verified outcome |
-| **SOC/IR** | Triage dấu hiệu security incident, bảo toàn bằng chứng, detection continuity |
-| **Privacy/legal/compliance** | Tham vấn về nghĩa vụ dữ liệu, hợp đồng, thông báo khi áp dụng |
-| **Risk owner** | Phê duyệt residual risk hoặc ngoại lệ trong thẩm quyền |
-| **Communications lead** | Điều phối thông báo kỹ thuật/nghiệp vụ theo policy |
-| **Third-party contact** | Phối hợp vendor khi API/support/DR phụ thuộc dịch vụ bên ngoài |
+| **Release manager** | Coordinates change, pauses promotion, tracks artifact/rollout scope, maintains decision record |
+| **Service/business owner** | Confirms business goals, outage tolerance, degraded mode, and customer impact |
+| **SRE/platform/on-call** | Executes routing, deployment, infrastructure rollback, health monitoring |
+| **Database/data owner** | Checkpoints, quiesces writes, restores, reconciles, replays |
+| **Identity/KMS owner** | Recovery privileges, key compatibility, revocations, secret lifecycle |
+| **Security assurance** | Verifies control assertions, evidence quality, scope, and verified outcomes |
+| **SOC/IR** | Triages incident indicators, preserves evidence, maintains detection continuity |
+| **Privacy/legal/compliance** | Advises on data, contractual, and notification obligations |
+| **Risk owner** | Approves residual risk or exceptions within delegated authority |
+| **Communications lead** | Coordinates technical/business notifications per policy |
+| **Third-party contact** | Coordinates with vendors when APIs/support/DR depend on external services |
 
-Một cá nhân có thể đảm nhiệm nhiều vai trò trong hệ thống nhỏ, nhưng trách nhiệm và phê duyệt đối với **critical data/security decisions** cần rõ, có cách liên lạc dự phòng.
+One individual may wear multiple hats in smaller teams, but ownership and sign-off for **critical data/security decisions** must be clear with backup contacts.
 
-### 16.2. RACI minh họa
+### 16.2. Illustrative RACI
 
 R = Responsible, A = Accountable, C = Consulted, I = Informed.
 
-| Hoạt động | Release | Service owner | Platform/DB | Security/IR | Risk owner |
+| Activity | Release | Service Owner | Platform/DB | Security/IR | Risk Owner |
 |---|---|---|---|---|---|
-| Định nghĩa rollback strategy | **A** | C | **R** | C | I |
-| Phê duyệt business/security gates | R | **A** cho business | C | **R** security | C |
-| Kích hoạt rollback thường | **A** theo policy | C | R | C | I |
-| Containment khi incident | C | C | R | **A/R** theo IR plan | I |
-| Data restore/destructive action | C | **A** theo governance | **R** | C | C |
-| Security validation | I | C | R | **A/R** assurance | I |
-| Chấp nhận residual risk | C | C | C | C | **A/R** |
+| Define rollback strategy | **A** | C | **R** | C | I |
+| Approve business/security gates | R | **A** (business) | C | **R** (security) | C |
+| Trigger standard rollback | **A** (per policy) | C | R | C | I |
+| Incident containment | C | C | R | **A/R** (per IR plan) | I |
+| Data restore/destructive action | C | **A** (per gov.) | **R** | C | C |
+| Security validation | I | C | R | **A/R** (assurance) | I |
+| Accept residual risk | C | C | C | C | **A/R** |
 | Record/closure | **A/R** | C | R | C | I |
 
-RACI là ví dụ; các quyền phải được xây theo hệ thống và chính sách thật. Không để một operator tự thực hiện destructive restore và tự phê duyệt kết quả trong tình huống policy yêu cầu độc lập.
+This RACI is illustrative; align permissions with actual systems and policies. Never allow a single operator to execute a destructive restore and self-approve the outcome where policy requires independence.
 
-### 16.3. Các điều kiện về người vận hành
+### 16.3. Operator Readiness Conditions
 
-- On-call rotation và backup owner có thể liên hệ.
-- Runbook đã được người không phải tác giả thực hiện thử.
-- Privileged access được kiểm trước release, không tự giả định.
-- Có đường fallback khi IdP/SSO hoặc chat tool không hoạt động.
-- Có danh sách người duyệt thay thế phù hợp thẩm quyền.
-- Các thao tác nguy hiểm có two-person check theo chính sách.
-- Có kênh thông báo incident/change độc lập.
-- Có training sau khi runbook thay đổi.
-- Không phụ thuộc secrets trên laptop cá nhân.
-- Có quy trình chuyển giao khi owner/vender thay đổi.
+- On-call rotation and backup owners reachable.
+- Runbook tested by someone other than its author.
+- Privileged access verified pre-release, not assumed.
+- Fallback path ready if IdP/SSO or chat tooling is down.
+- Alternate approvers listed with appropriate authority.
+- Two-person check enforced for dangerous operations per policy.
+- Independent incident/change notification channel available.
+- Training refreshed when runbooks change.
+- Zero reliance on secrets stored on personal laptops.
+- Handover process active when owners or vendors change.
 
-### 16.4. Communication trong và sau rollback
+### 16.4. Communication During and After Rollback
 
-Một communication plan cần phân biệt:
+A communication plan must separate:
 
-**Trong sự cố:** ai ra quyết định, ai điều phối, ai thay đổi traffic/data, update cadence, kênh liên lạc nếu hệ thống nội bộ lỗi.
+**During incident:** who decides, who coordinates, who touches traffic/data, update cadence, and out-of-band channels if internal tools fail.
 
-**Sau khôi phục:** tình trạng dịch vụ, residual data uncertainty, ảnh hưởng privacy/security, việc cần điều tra, khách hàng/đối tác cần thông báo theo nghĩa vụ nào.
+**Post-recovery:** service status, residual data uncertainty, privacy/security impact, follow-up investigation, and which customers/partners require notice under obligations.
 
-Không công bố “không mất dữ liệu” khi chưa reconciliation. Không tự kết luận có breach chỉ vì cần rollback; nếu có bằng chứng security incident phải xử lý theo IR.
+Never announce “zero data loss” before reconciliation finishes. Never jump to declaring a breach solely because a rollback occurred; if evidence indicates a security incident, follow IR procedures.
 
-## 17. Bản cũ có thể không còn an toàn: security regression risk
+## 17. The Old Version May No Longer Be Safe: Security Regression Risk
 
-### 17.1. Tái phát hành vulnerability qua rollback
+### 17.1. Reintroducing Vulnerabilities via Rollback
 
-Giả sử release V2 vá một CVE exploitable trên API production, nhưng đồng thời làm lỗi thanh toán. Rollback về V1 giúp thanh toán hoạt động lại nhưng tái mở lỗ hổng.
+Suppose release V2 patches an actively exploited CVE on a public API, yet causes a regression breaking a key payment flow. Rolling back to V1 restores payments but reopens the vulnerability.
 
-Quyết định cần so sánh:
+Decisions must compare:
 
-- **Availability/integrity impact nếu giữ V2.**
-- **Exposure và exploitation risk nếu về V1.**
-- **Khả năng hotfix V2** để sửa lỗi chức năng.
-- **Mitigation tạm** (giảm route/privilege/exposure) có test hay không.
-- **Safe degraded mode** như chỉ đọc hoặc tạm dừng endpoint bị ảnh hưởng.
-- **Thời gian, owner và điều kiện phê duyệt residual risk.**
+- **Availability/integrity impact of keeping V2.**
+- **Exposure and exploitation risk of reverting to V1.**
+- **Feasibility of hotfixing V2** to resolve the functional bug.
+- **Availability of tested temporary mitigations** (narrowing routes/privileges/exposure).
+- **Safe degraded mode** such as read-only or disabling the affected endpoint.
+- **Timeframe, owner, and residual risk approval conditions.**
 
-Không dùng chữ “known-good” cho bản cũ nếu đã biết có vulnerability chưa mitigated. Một bản từng được approve có thể không còn đủ điều kiện security policy ở thời điểm rollback.
+Never call an old version “known-good” when it carries an unmitigated vulnerability. A previously approved build may no longer satisfy current security policy at rollback time.
 
-### 17.2. Risk decision record
+### 17.2. Risk Decision Record
 
-Một decision khi bản cũ không an toàn cần:
+A decision when the old version carries risk must document:
 
-1. Version mới, version rollback và known vulnerabilities.
-2. BIA/security impact và kịch bản threat.
-3. Sự cố hiện tại và mức độ xác nhận.
-4. Alternatives: roll-forward, traffic isolation, rollback có mitigation, safe degraded mode.
-5. Control bù trừ cùng test/evidence và scope.
-6. Owner/approver đúng authority.
-7. Thời điểm bắt đầu/kết thúc risk decision, expiry.
-8. Điều kiện rút quyết định (active exploitation, mitigation failure, impact tăng).
+1. New version, rollback version, and known vulnerabilities.
+2. BIA/security impact and threat scenarios.
+3. Current incident state and confidence level.
+4. Alternatives: roll-forward, traffic isolation, mitigated rollback, safe degraded mode.
+5. Compensating controls with test evidence and scope.
+6. Properly authorized owner/approver.
+7. Decision start/end timestamps and expiry.
+8. Revocation triggers (active exploitation, mitigation failure, rising impact).
 9. Next patch/retest milestone.
-10. Evidence và audit history.
+10. Evidence and audit history.
 
-Nếu một nghĩa vụ pháp lý/hợp đồng không cho phép ngoại lệ, internal risk acceptance không tự biến vi phạm thành tuân thủ.
+Where laws or contracts prohibit exceptions, internal risk acceptance never converts non-compliance into compliance.
 
-### 17.3. Tính sạch của điểm recovery
+### 17.3. Cleanliness of the Recovery Point
 
-Trong một incident supply-chain, artifact V1/V2 đều có thể được build bằng pipeline đã compromise. Một image digest cũ không tự chứng minh nguồn tin cậy. Cần kiểm:
+During a supply-chain incident, both V1 and V2 artifacts might have been built by a compromised pipeline. An old image digest does not prove origin trustworthiness on its own. Check:
 
-- Trust root và signing key có bị lộ?
-- Pipeline run có được bảo vệ ở thời điểm build?
-- Artifact provenance còn đáng tin và được kiểm theo policy?
-- Image/package có malware/persistence, secret leak hoặc vulnerable dependency?
-- Thời điểm compromise đã được khoanh vùng?
-- Backup/data snapshot có sạch theo threat scenario được điều tra?
-- Credential/session đã được revoke và rotation chưa?
+- Were trust roots or signing keys exposed?
+- Was the pipeline run protected at build time?
+- Does artifact provenance remain trustworthy and policy-compliant?
+- Does the image/package contain malware/persistence, leaked secrets, or vulnerable dependencies?
+- Has the compromise window been bounded?
+- Are backups/data snapshots clean under the investigated threat scenario?
+- Have credentials/sessions been revoked and rotated?
 
-**Trusted recovery** thường cần cơ chế IR và forensics bổ sung; rollback thông thường không đủ chứng minh đã loại bỏ attacker.
+**Trusted recovery** typically requires additional IR and forensics; normal rollback cannot prove attackers were evicted.
 
-## 18. Change/release assurance liên kết với rollback
+## 18. Linking Change/Release Assurance to Rollback
 
-### 18.1. Những yêu cầu phải đặt từ khi thiết kế release
+### 18.1. Requirements That Must Start at Release Design
 
-Rollback readiness không nên được viết vào cuối sprint. Ngay khi một thay đổi đề xuất:
+Rollback readiness cannot be bolted on at the end of a sprint. From initial change design:
 
-- Xác định rollback horizon (cửa sổ có thể đảo).
-- Xác định schema/API/queue contract versions phải tương thích.
-- Chọn migration/feature flag/traffic strategy.
-- Xác định data checkpoint và replay/compensation.
-- Chọn artifact retention và integrity controls.
-- Lập permissions và key lifecycle.
-- Chọn monitoring/decision triggers.
-- Định nghĩa functional/security recovery acceptance.
-- Dự trù pre-release rehearsal tương xứng risk.
-- Đặt owner và budget thời gian phù hợp BIA.
+- Define the rollback horizon (window during which revert remains feasible).
+- Specify schema/API/queue contract versions that must stay compatible.
+- Select migration, feature-flag, and traffic strategies.
+- Define data checkpoints and replay/compensation.
+- Set artifact retention and integrity controls.
+- Plan permissions and key lifecycles.
+- Pick monitoring and decision triggers.
+- Define functional/security recovery acceptance criteria.
+- Schedule pre-release rehearsals proportionate to risk.
+- Assign owners and time budgets aligned with BIA.
 
-Một release có thiết kế **không thể rollback an toàn** vẫn có thể triển khai nếu fail-forward/recovery có đủ evidence và authority, nhưng không được gọi là “rollback-ready” theo nghĩa đảo ngược đầy đủ.
+A release designed **without safe backward rollback** can still deploy if fail-forward/recovery has adequate evidence and authority, yet must never be labeled “rollback-ready” in the full sense of reversion.
 
-### 18.2. Release gates trước, trong và sau
+### 18.2. Pre-, Mid-, and Post-Release Gates
 
-| Pha | Câu hỏi | Evidence |
+| Phase | Question | Evidence |
 |---|---|---|
-| **Design** | Ranh giới dữ liệu/quyền nào đổi và strategy reversal nào phù hợp? | Change impact, threat model, dependency map |
-| **Build** | Artifact rollback và release artifact có trusted provenance? | Digests, build records, security scans |
-| **Pre-deploy** | Schema/keys/migrations tương thích, backup và permissions sẵn? | Compatibility/restore tests, preflight |
-| **Canary** | Có tín hiệu phát hiện security/business regression đủ nhanh? | Synthetic events, health/SLO/security tests |
-| **Go/no-go** | Có approver và alternate strategy khi rollback không an toàn? | Decision record, runbook, risk acceptance |
-| **Post-deploy** | Đã xác minh runtime/security và rollback horizon? | Population checks, actual digests, monitoring |
-| **Closure** | Có evidence verified, exceptions/remediation tracking? | Release assurance report, retest results |
-| **Continuous** | Artifact/keys/runbook còn tương thích khi môi trường thay đổi? | Periodic rehearsal, drift trigger, audit |
+| **Design** | Which data/privilege boundaries change and what reversal strategy fits? | Change impact, threat model, dependency map |
+| **Build** | Do both rollback and release artifacts have trusted provenance? | Digests, build records, security scans |
+| **Pre-deploy** | Are schemas/keys/migrations compatible, and backups/permissions ready? | Compatibility/restore tests, preflight |
+| **Canary** | Can signals catch security/business regressions fast enough? | Synthetic events, health/SLO/security tests |
+| **Go/no-go** | Are approvers and alternate strategies ready if rollback is unsafe? | Decision record, runbooks, risk acceptance |
+| **Post-deploy** | Were runtime/security and rollback horizon verified? | Population checks, live digests, monitoring |
+| **Closure** | Are evidence verified and exceptions/remediation tracked? | Release assurance report, retest results |
+| **Continuous** | Do artifacts/keys/runbooks stay compatible as the environment evolves? | Periodic rehearsals, drift triggers, audits |
 
-### 18.3. Change assurance khác release assurance
+### 18.3. Change Assurance vs. Release Assurance
 
-**Change assurance** quan tâm tác động của một thay đổi và những controls bị ảnh hưởng. **Release assurance** kiểm chứng rằng một gói/version phối hợp nhiều changes có thể được triển khai và vận hành trong các điều kiện an toàn, kể cả đường xử lý khi release thất bại.
+**Change assurance** examines the impact of one change and its affected controls. **Release assurance** verifies that a coordinated package/version combining multiple changes can deploy and operate safely—including how failures are handled.
 
-Một release gồm 10 changes nhỏ có thể tạo **rủi ro tổng hợp** (ví dụ code V2 + schema V2 + KMS policy V2 + parser V2); dù từng ticket có approve, đường rollback của gói release vẫn có thể FAIL.
+A release of 10 small changes can create **cumulative risk** (e.g., code V2 + schema V2 + KMS policy V2 + parser V2); even with every ticket approved, the combined release's rollback path can still FAIL.
 
-### 18.4. Thay đổi ngoài pipeline
+### 18.4. Out-of-Pipeline Changes
 
-Những thay đổi manual console, vendor, emergency hoặc autoscaling có thể khiến giả định runbook bị sai:
+Manual console edits, vendor updates, emergency actions, or autoscaling can break runbook assumptions:
 
-- IAM role bị sửa ngoài IaC.
-- Key bị disable/delete schedule.
-- Vendor API cũ bị deprecate.
-- Cloud resource/region thay thế tự động.
-- Runtime image không khớp deployment manifest.
-- Log pipeline đổi parser.
+- IAM roles modified outside IaC.
+- Keys disabled or scheduled for deletion.
+- Legacy vendor APIs deprecated.
+- Cloud resources/regions automatically replaced.
+- Runtime images drifting from deployment manifests.
+- Log pipeline modifying parsers.
 
-Cần **drift detection và revalidation triggers** để rollback readiness không chỉ đúng tại lúc viết runbook.
+Require **drift detection and revalidation triggers** so rollback readiness stays valid beyond runbook authoring.
 
-## 19. Evidence contract cho rollback readiness
+## 19. Evidence Contract for Rollback Readiness
 
-### 19.1. Đặc tính của bằng chứng tốt
+### 19.1. Attributes of Sound Evidence
 
-Một evidence artifact nên trả lời:
+An evidence artifact must answer:
 
-- **Assertion:** điều kiện nào đang được chứng minh?
+- **Assertion:** which condition is being proven?
 - **Scope:** service, env, cluster, region, data class, release version?
-- **Time:** artifact được thu khi nào, kỳ test nào, còn hiệu lực không?
-- **Source:** hệ thống gốc, người thực hiện, phương pháp?
-- **Relevance:** có trực tiếp hỗ trợ điều kiện rollback/security không?
-- **Sufficiency:** có đủ kịch bản, assets và data state?
-- **Reliability:** source/method có đáng tin, role collector có quyền đúng?
-- **Integrity:** artifact được bảo vệ và có thể đối chiếu?
-- **Result:** PASS/FAIL/INCONCLUSIVE/NOT_TESTED và lý do?
-- **Limitations:** trường hợp chưa kiểm, assumptions khác production?
-- **Ownership:** ai chịu trách nhiệm và ai review?
-- **Freshness:** khi version/keys/schema đổi cần test lại không?
+- **Time:** when collected, which test period, still valid?
+- **Source:** originating system, executor, method?
+- **Relevance:** does it directly support rollback/security criteria?
+- **Sufficiency:** does it cover enough scenarios, assets, and data states?
+- **Reliability:** are source/method trustworthy and collector privileges appropriate?
+- **Integrity:** is the artifact protected and verifiable?
+- **Result:** PASS/FAIL/INCONCLUSIVE/NOT_TESTED and rationale?
+- **Limitations:** untested cases, assumptions differing from production?
+- **Ownership:** who is accountable and who reviewed?
+- **Freshness:** do version/key/schema changes trigger retesting?
 
-### 19.2. Evidence register ví dụ
+### 19.2. Example Evidence Register
 
-| Evidence ID | Artifact | Assertion | Giới hạn |
+| Evidence ID | Artifact | Assertion | Limitations |
 |---|---|---|---|
-| **REL-EV-001** | Artifact manifest, image digest, signature/provenance | Rollback image trusted theo policy | Không chứng minh business behavior |
-| **REL-EV-002** | Schema compatibility test V1↔V2 | Old app đọc được data types cần thiết | Dataset test có thể nhỏ hơn production |
-| **REL-EV-003** | DB backup/restore rehearsal | Data restore và integrity gates | Không đại diện failure region khác nếu chưa test |
-| **REL-EV-004** | Effective IAM/KMS permissions và deny test | Recovery identities đúng quyền | Snapshot chưa chứng minh không có drift sau đó |
-| **REL-EV-005** | Synthetic audit event trace | Logging/detection hoạt động sau rollback | Một event không bao phủ mọi event class |
-| **REL-EV-006** | Traffic switch exercise | Routing/proxy/DNS xử lý chuyển về bản cũ | Cache/TTL ngoài môi trường có thể khác |
-| **REL-EV-007** | Transaction reconciliation report | Không có sai lệch vượt tolerance trong scope | Không bao phủ external side effects ngoài nguồn |
-| **REL-EV-008** | Approved runbook và diễn tập | Con người, tools, authority có thể thực thi | Owner/permissions có thể đổi |
-| **REL-EV-009** | Canary rollout/rollback record | Blast radius giới hạn, trigger hoạt động | Không chứng minh full rollout đã được kiểm |
-| **REL-EV-010** | Security vulnerability review của old artifact | Không rollback vào blocker chưa xử lý | Advisories và threat exposure thay đổi theo thời gian |
+| **REL-EV-001** | Artifact manifest, image digest, signature/provenance | Rollback image trusted per policy | Does not prove business behavior |
+| **REL-EV-002** | V1↔V2 schema compatibility tests | Old app reads required data types | Test dataset smaller than production |
+| **REL-EV-003** | DB backup/restore rehearsal | Data restore and integrity gates | Does not represent another failure region if untested |
+| **REL-EV-004** | Effective IAM/KMS permissions and deny tests | Recovery identities hold right access | Point-in-time snapshot; no proof against later drift |
+| **REL-EV-005** | Synthetic audit event trace | Logging/detection operational post-rollback | One event does not cover all event classes |
+| **REL-EV-006** | Traffic switch exercise | Routing/proxy/DNS cleanly revert to old build | External cache/TTL behavior may differ |
+| **REL-EV-007** | Transaction reconciliation report | No discrepancies exceeding scope tolerance | Excludes external side effects outside source |
+| **REL-EV-008** | Approved runbook and drill | Staff, tools, and authority can execute | Owners/permissions can change |
+| **REL-EV-009** | Canary rollout/rollback record | Blast radius bounded, triggers work | Does not prove full-scale rollout |
+| **REL-EV-010** | Old artifact security vulnerability review | Rollback avoids unresolved blockers | Advisories and exposure change over time |
 
-### 19.3. Digest có ý nghĩa nhưng không phải bằng chứng đầy đủ
+### 19.3. Digests Matter, Yet Are Not Complete Evidence
 
-Hash/digest giúp đối chiếu một artifact với mốc tham chiếu đáng tin. Nhưng nếu attacker kiểm soát **cả artifact và digest record**, việc khớp giá trị không chứng minh an toàn. Signed provenance tăng giá trị nếu trust root được bảo vệ, nhưng không chứng minh code không có lỗ hổng. Một evidence store cần **ACL, retention, audit access, immutable/append-only safeguards khi phù hợp và review độc lập**.
+Hashes/digests match an artifact against a trusted reference. Yet if an attacker controls **both the artifact and digest record**, matching values do not prove safety. Signed provenance adds assurance when trust roots are protected, though it cannot prove bug-free code. Evidence stores need **ACLs, retention, access audits, immutable/append-only safeguards where suitable, and independent reviews**.
 
-### 19.4. Versioning và historical truth
+### 19.4. Versioning and Historical Truth
 
-Khi một rollback test FAIL rồi sau đó fix/retest PASS:
+When a rollback test FAILs and then PASSes after remediation:
 
-- Giữ cả lần FAIL và mốc nhận biết.
-- Lưu issue, root cause, remediation và tester.
-- Tạo evidence mới cho PASS, không ghi đè bản FAIL.
-- Ghi version của runbook, tools, artifact, keys và schema.
-- Nếu một rủi ro được accepted, lưu scope/approver/expiry riêng.
-- Không chỉnh số liệu kỳ cũ thành PASS chỉ vì kỳ này đã sửa.
+- Retain the original FAIL and timestamp.
+- Record issue, root cause, remediation, and tester.
+- Create new evidence for the PASS without overwriting the FAIL.
+- Version runbooks, tools, artifacts, keys, and schemas.
+- If risk is accepted, record scope/approver/expiry separately.
+- Never rewrite prior-period metrics to PASS just because this period fixed it.
 
-**Lịch sử trung thực** cho phép đánh giá khả năng phục hồi đã cải thiện thật hay chỉ do thay đổi cách đo.
+**Honest history** shows whether recoverability genuinely improved or merely changed measurement methods.
 
-## 20. Risk exceptions và quyết định khi rollback không sẵn sàng
+## 20. Risk Exceptions and Decisions When Rollback Is Unready
 
-### 20.1. Khi nào cần đánh giá ngoại lệ?
+### 20.1. When Must an Exception Be Evaluated?
 
-Ví dụ release cần xử lý một advisory nghiêm trọng nhưng chưa thể chứng minh rollback toàn database. Tổ chức có thể cân nhắc:
+Suppose a release must patch a severe advisory, yet full database rollback remains unproven. Options to weigh:
 
-- Dừng release và áp mitigation ở version cũ.
-- Chia release thành các bước tương thích.
-- Lập fail-forward path thay vì cố rollback destructive change.
-- Dùng read-only/degraded mode với giới hạn được phê duyệt.
-- Triển khai sau khi có backup/rehearsal và đủ on-call capacity.
-- Chấp thuận residual risk tạm thời nếu policy/obligations cho phép.
+- Halt release and apply mitigations on the older version.
+- Split the release into compatible increments.
+- Build a fail-forward path instead of forcing rollback of a destructive change.
+- Operate in read-only/degraded mode within approved limits.
+- Deploy after backup/rehearsal and confirming sufficient on-call capacity.
+- Temporarily accept residual risk if policy and obligations allow.
 
-Không được tự chọn “deploy dù chưa sẵn sàng” chỉ vì deadline kinh doanh, cũng không được dùng “chưa có rollback” để trì hoãn vô hạn một bản vá đang cần xử lý gấp. Cần **đánh giá rủi ro hai chiều**.
+Never choose “ship unready” solely for business deadlines, nor use “no rollback” to stall critical security patches indefinitely. Conduct a **two-sided risk assessment**.
 
-### 20.2. Mẫu decision record cho ngoại lệ
+### 20.2. Sample Exception Decision Record
 
 ~~~yaml
 decision_id: "REL-RISK-2026-008"
@@ -1219,193 +1219,194 @@ next_review_at: "2026-11-29T00:00:00Z"
 status: "NOT_APPROVED"
 ~~~
 
-Đây là **hồ sơ giả định đang chờ phê duyệt**, không phải một exception đã có hiệu lực. Một exception hợp lệ phải có phê duyệt, phạm vi, ngày hết hạn, controls bù trừ và điều kiện review theo chính sách.
+This is a **hypothetical pending record**, not an active exception. Valid exceptions require formal approval, scope, expiration, compensating controls, and review rules under policy.
 
-### 20.3. Ranh giới authority
+### 20.3. Authority Boundaries
 
-Một release manager có thể quyết định rollback application theo playbook thường nhưng **không nhất thiết có quyền chấp thuận mất dữ liệu ngoài RPO, bỏ logging, mở KMS wildcard hoặc không tuân thủ nghĩa vụ bảo vệ thông tin**. Những quyết định đó phải theo thẩm quyền của service/risk/data/security owner và quy định liên quan.
+A release manager may trigger standard application rollbacks per playbook, yet **does not necessarily hold authority to accept data loss beyond RPO, drop logging, open wildcard KMS access, or breach data-protection obligations**. Such decisions belong to service/risk/data/security owners and governing rules.
 
-**Risk acceptance không tự biến FAILED control thành PASS** và không tự miễn trừ hợp đồng/pháp lý.
+**Risk acceptance never turns a FAILED control into PASS** and never waives contractual or legal duties.
 
-## 21. Security incident, ransomware và trusted recovery
+## 21. Security Incidents, Ransomware, and Trusted Recovery
 
-### 21.1. Khi rollback bình thường không đủ
+### 21.1. When Normal Rollback Is Insufficient
 
-Một deployment lỗi chức năng thường có thể xử lý bằng code rollback nếu data compatible. Nhưng với dấu hiệu **compromise**, còn phải xem:
+A functional bug can often be resolved via code rollback if data is compatible. Under suspected **compromise**, also inspect:
 
-- Điểm xâm nhập, persistence và khả năng attacker đang có quyền.
-- Secrets/certificates/tokens đã bị lộ hay chưa được rotate.
-- Backups/artifacts có bị attacker tác động không?
-- Recovery point có trước thời điểm attacker có khả năng sửa dữ liệu?
-- Control-plane identities và source-of-truth IaC có còn tin cậy?
-- Forensic evidence có bị hủy nếu restore/rollback ngay?
-- Có thể dựng môi trường recovery cô lập để kiểm tra trước khi mở traffic?
-- Logging/detection có thể nhận biết re-compromise không?
+- Entry points, persistence, and potential active attacker access.
+- Exposed secrets/certificates/tokens awaiting rotation.
+- Whether backups/artifacts were touched by the attacker.
+- Whether recovery points predate the attacker's ability to alter data.
+- Whether control-plane identities and IaC sources of truth remain trustworthy.
+- Whether immediate restore/rollback destroys forensic evidence.
+- Whether an isolated recovery environment can validate cleanliness before reopening traffic.
+- Whether logging/detection can spot re-compromise.
 
-Nếu cần, kích hoạt **incident response và cyber recovery** theo thẩm quyền, không cố gọi rollback version cũ là “đã xử lý incident”.
+Invoke **incident response and cyber recovery** under proper authority rather than labeling an old-version rollback “incident resolved”.
 
-### 21.2. Clean recovery assertions
+### 21.2. Clean Recovery Assertions
 
-| Assertion | Cách kiểm có thể phù hợp |
+| Assertion | Appropriate Verification |
 |---|---|
-| Recovery artifact được tin cậy | Provenance, known compromise window, independent verification |
-| Runtime không còn persistence đã biết | Forensic triage/hunting theo scope được phép |
-| Identity boundary được khôi phục | Credential rotation/revoke tests, effective permissions |
-| Data integrity chấp nhận được | Transaction reconciliation, trusted checkpoints |
-| Recovery keys an toàn | KMS access isolation, key lifecycle checks |
-| Network isolation trước mở traffic | Egress/ingress tests, segmentation |
-| Telemetry/detection hoạt động | Synthetic events, alert routing |
-| Business functionality đạt | Core workflow acceptance |
-| Residual uncertainties được quản trị | Incident/risk owner decision và follow-up |
+| Recovery artifact trusted | Provenance, known compromise window, independent verification |
+| Runtime free of known persistence | Forensic triage/hunting within authorized scope |
+| Identity boundary restored | Credential rotation/revocation tests, effective permissions |
+| Data integrity acceptable | Transaction reconciliation, trusted checkpoints |
+| Recovery keys secure | KMS access isolation, key lifecycle checks |
+| Network isolation prior to traffic | Egress/ingress tests, segmentation |
+| Telemetry/detection active | Synthetic events, alert routing |
+| Business functionality met | Core workflow acceptance |
+| Residual uncertainties governed | Incident/risk owner decisions and follow-up |
 
-Không có phương pháp đơn lẻ có thể chứng minh tuyệt đối “hệ thống sạch”. Cần nêu threat scope, evidence, methods và limitations.
+No single check proves absolute “system cleanliness”. State threat scope, evidence, methods, and limitations.
 
-### 21.3. Bảo toàn chứng cứ khi phục hồi
+### 21.3. Preserving Evidence During Recovery
 
-- Đánh dấu mốc, actor, system, volume/resource IDs theo chính sách.
-- Tạo immutable/controlled copies khi được phép và phù hợp.
-- Ghi source of evidence, digest/reference, cách thu và custody.
-- Không đưa secrets hoặc raw customer PII vào báo cáo rộng rãi.
-- Tránh ghi đè instance/log quan trọng nếu không cần thiết cho containment.
-- Khi phải phục hồi khẩn, ghi rõ dữ liệu nào có thể mất/không còn quan sát.
-- Liên kết incident case, change/release record và forensic evidence.
+- Mark timestamps, actors, systems, and volume/resource IDs per policy.
+- Create immutable/controlled copies where permitted and appropriate.
+- Record evidence origins, digests/references, collection methods, and custody.
+- Exclude secrets and raw customer PII from broadly shared reports.
+- Avoid overwriting critical instances/logs unless required for containment.
+- When forced into emergency restoration, document which data may be lost or unobservable.
+- Link incident cases, change/release records, and forensic evidence.
 
-Một hành động khẩn để cứu availability có thể là lựa chọn đúng nhưng vẫn cần đánh giá hệ quả với evidence và legal/privacy obligations.
-## 22. Phụ thuộc bên thứ ba và tác động không thể hoàn tác
+Urgent actions to restore availability may be justified, yet still require assessing impacts on evidence and legal/privacy duties.
 
-### 22.1. Những gì release có thể đã gửi ra ngoài
+## 22. Third-Party Dependencies and Irreversible Side Effects
 
-Rollback không đảo ngược một tác động đã diễn ra ở hệ thống khác. Ví dụ:
+### 22.1. What a Release May Have Already Emitted Externally
 
-- Một khoản thanh toán/hoàn tiền đã được xử lý bởi payment processor.
-- Email, SMS hoặc push notification đã gửi đến khách hàng.
-- Webhook đã gửi tới vendor và được đối tác xử lý.
-- Dữ liệu xuất tới analytics hoặc subprocessor đã được lưu.
-- Identity federation đã tạo token hoặc session trên hệ thống ngoài.
-- Thay đổi DNS/certificate đã được cache tại clients.
-- Khóa/dữ liệu đã được replicate sang recovery region.
-- Một thông báo pháp lý/hợp đồng đã được gửi và có hiệu lực.
+Rollback cannot undo events already processed by external systems. Examples:
 
-Một runbook chỉ restore local database có thể làm **hệ thống nội bộ không còn khớp với external effects**.
+- A payment or refund already settled by a payment processor.
+- Emails, SMS, or push notifications delivered to customers.
+- Webhooks received and acted upon by partner vendors.
+- Data exported to analytics or subprocessors and persisted there.
+- Identity federation creating external tokens or sessions.
+- DNS/certificate changes cached by clients.
+- Keys/data replicated to recovery regions.
+- Legal/contractual notices sent and taking effect.
 
-### 22.2. Compensation thay vì “đảo ngược” business event
+A runbook that only restores a local database can leave **internal systems out of sync with external effects**.
 
-Nếu thanh toán đã xảy ra, không được tạo một lệnh “reverse payment” tùy tiện như thể giao dịch chưa từng tồn tại. Cần:
+### 22.2. Compensation Instead of “Reversing” Business Events
 
-1. Biết giao dịch gốc và trạng thái được đối tác xác nhận.
-2. Xác định nghiệp vụ cho phép refund/void/compensation hay không.
-3. Đánh giá idempotency, retry, settlement và audit trail.
-4. Có owner và approval cho nghiệp vụ có tiền/dữ liệu nhạy cảm.
-5. Thực hiện compensation qua API/process được hỗ trợ.
-6. Đối soát hệ thống nội bộ với đối tác sau compensation.
-7. Giữ dấu vết lịch sử, không xóa transaction để “làm đẹp” dữ liệu.
-8. Đánh giá customer notification và nghĩa vụ liên quan nếu cần.
+Once a payment clears, do not issue an ad-hoc “reverse payment” database edit as if it never happened. Instead:
 
-Đây là nguyên lý của **compensating business transaction**; không bảo đảm luôn có một hành động hủy hợp lệ cho mọi external effect.
+1. Identify the original transaction and partner-confirmed status.
+2. Confirm business rules permit refund/void/compensation.
+3. Evaluate idempotency, retries, settlement, and audit trails.
+4. Obtain owner/approval for financial or sensitive-data actions.
+5. Execute compensation via supported APIs/processes.
+6. Reconcile internal records against the partner post-compensation.
+7. Preserve historical trails; never delete transactions to “clean up” data.
+8. Evaluate customer notifications and related obligations if needed.
 
-### 22.3. Replay và idempotency
+This follows **compensating business transaction** principles; not every external side effect has a valid reversal.
 
-| Tình huống | Rủi ro | Guardrail |
+### 22.3. Replay and Idempotency
+
+| Scenario | Risk | Guardrail |
 |---|---|---|
-| Event v2 đã được consumer xử lý, rollback producer sang v1 | Consumer hiểu khác schema | Contract/schema compatibility test |
-| Replay message sau restore | Tạo đơn hàng/hoàn tiền trùng | Idempotency key và dedupe store có độ tin cậy |
-| Chuyển queue offset về trước | Consumer chạy lại công việc đã gây side effect | Checkpoint, dedupe, reconciliation |
-| Job đang chạy giữa chừng | Một phần dữ liệu đã xuất sang vendor | Quiesce, cancellation/compensation, audit |
-| Retry do timeout với provider | Provider đã xử lý nhưng client không biết | Status lookup, idempotent retry semantics |
-| DLQ có messages từ schema mới | Bản app cũ không parse được | Compatible reader, quarantine và fail-forward |
+| Consumer processed v2 event; producer rolls back to v1 | Consumer parses mismatched schema | Contract/schema compatibility tests |
+| Replaying messages after restore | Duplicate orders or refunds | Reliable idempotency keys and dedupe stores |
+| Rewinding queue offsets | Consumer reruns side-effecting work | Checkpoints, dedupe, reconciliation |
+| Job interrupted mid-flight | Partial data exported to vendor | Quiesce, cancel/compensate, audit |
+| Retry after provider timeout | Provider processed while client timed out | Status lookup, idempotent retry semantics |
+| DLQ holds new-schema messages | Old app cannot parse them | Compatible readers, quarantine, fail-forward |
 
-Không tự gán **exactly-once** chỉ vì message broker hoặc code có cờ idempotent. End-to-end effects cần kiểm với database, downstream API và failure scenarios thực.
+Never assume **exactly-once** delivery merely because a broker or flag claims idempotency. Verify end-to-end effects across databases, downstream APIs, and real failure modes.
 
-### 22.4. Shared responsibility cho rollback
+### 22.4. Shared Responsibility for Rollback
 
-Vendor có thể kiểm soát API availability hoặc retention, nhưng khách hàng có trách nhiệm version pinning, token scope, data export và reconciliations. Một rollback readiness review với third-party cần:
+Vendors control API availability and retention, while customers own version pinning, token scopes, data exports, and reconciliations. A third-party rollback readiness review covers:
 
-- SLA/response contact, business hours và emergency support.
+- SLA/support contacts, business hours, and emergency support.
 - API deprecation, backward compatibility, vendor-side flags.
-- Data retention/deletion và backup export constraints.
-- Client-side retry/idempotency và webhook replay semantics.
-- Credential revocation và access logs cho integration.
-- Testing rights và sandbox fidelity.
-- Data processing/region/subprocessor change approvals.
-- Khả năng exit/switch provider nếu vendor không còn rollback path.
+- Data retention/deletion and backup export constraints.
+- Client-side retries/idempotency and webhook replay semantics.
+- Credential revocation and integration access logs.
+- Testing rights and sandbox fidelity.
+- Approvals for data processing/region/subprocessor changes.
+- Exit/provider-switching feasibility if the vendor lacks a rollback path.
 
-Báo cáo chứng nhận chung của vendor không chứng minh **cụ thể API v1 còn hoạt động** tại thời điểm cần rollback.
+A vendor's general compliance certificate does not prove **that API v1 will still operate** when you need to roll back.
 
-## 23. KPI và leading indicators cho Rollback readiness
+## 23. KPIs and Leading Indicators for Rollback Readiness
 
-### 23.1. Chọn metric trả lời câu hỏi thực
+### 23.1. Choosing Metrics That Answer Real Questions
 
-Một KPI tốt phải có **unit, population, kỳ, nguồn, condition PASS và owner**. Không nên thưởng cho “100% runbooks đã được tạo” nếu runbook chưa được kiểm thử hoặc không có recovery access.
+A sound KPI defines **unit, population, period, source, PASS condition, and owner**. Never reward “100% of runbooks created” when runbooks remain untested or lack recovery permissions.
 
-| KPI/KCI | Công thức hoặc đơn vị | Cần chú ý |
+| KPI / KCI | Formula or Unit | Watch Out For |
 |---|---|---|
-| **Rollback strategy coverage** | Required releases có strategy được phê duyệt / tất cả required releases | Strategy tồn tại chưa chứng minh executable |
-| **Rehearsed rollback coverage** | Required release-scenario units có test PASS còn hiệu lực / tổng required units | Mẫu số lấy từ release/risk inventory, không từ tests đã chạy |
-| **Validated recovery-path coverage** | Critical recovery assertions PASS / tổng mandatory assertions | Unknown và NOT_TESTED ở mẫu số |
-| **Artifact retention readiness** | Approved rollback candidates còn sẵn, trusted và deployable / required candidates | Provenance và vulnerability state có thể đổi |
-| **Schema compatibility coverage** | Pairs of app/schema versions required đã test PASS / required pairs | Chỉ happy-path test không đủ |
-| **Recovery permission readiness** | Required IAM/KMS paths đã verified / required paths | Access có thể bị revoke/drift sau rehearsal |
-| **Time to rollback decision** | Tdecision – Ttrigger, theo scenario/cohort | Không phản ánh thời gian phục hồi dịch vụ |
-| **Time to business/security acceptance** | Taccepted – Tdisruption theo định nghĩa | Cần ghi RTO, data/security gates và open incidents |
-| **Rollback rehearsal success** | Exercises đạt acceptance / exercises đã thử hoặc required exercises theo metric | Phải phân biệt test completion và test effectiveness |
-| **Data reconciliation exceptions** | Số sai lệch giao dịch chưa giải quyết sau rollback | Count thấp không chứng minh population đầy đủ |
-| **Post-rollback control regressions** | Confirmed security failures sau rollback | Cần monitoring/telemetry đủ để phát hiện |
-| **Runbook freshness** | Required runbooks được xem/test lại sau material changes | Review văn bản không thay execution test |
-| **Emergency access readiness** | Required recovery roles/paths được test trong scope | Không cho là có quyền chỉ vì account tồn tại |
-| **Rollback-trigger detection latency** | Tsignal – Tfailure, theo khả năng xác minh | Mốc failure có thể không biết |
-| **Evidence quality gap** | Assertions thiếu evidence hợp lệ / mandatory assertions | Không tự coi missing evidence là technical FAIL |
-| **Rollback re-introduced vulnerabilities** | Số lần rollback làm tái xuất hiện unapproved critical exposures | Phải xét thực tế deployed scope và time window |
+| **Rollback strategy coverage** | Required releases with approved strategy / all required releases | Existence does not prove executability |
+| **Rehearsed rollback coverage** | Required release-scenario units with valid PASS tests / total required units | Denominator from release/risk inventory, not executed tests |
+| **Validated recovery-path coverage** | Passing critical recovery assertions / total mandatory assertions | Unknown and NOT_TESTED stay in denominator |
+| **Artifact retention readiness** | Approved rollback candidates available, trusted, and deployable / required candidates | Provenance and vulnerability state can shift |
+| **Schema compatibility coverage** | Required app/schema version pairs passing tests / required pairs | Happy-path tests alone are insufficient |
+| **Recovery permission readiness** | Required IAM/KMS paths verified / required paths | Access can be revoked or drift post-rehearsal |
+| **Time to rollback decision** | Tdecision – Ttrigger, by scenario/cohort | Does not reflect full service recovery time |
+| **Time to business/security acceptance** | Taccepted – Tdisruption per definition | Must track RTO, data/security gates, open incidents |
+| **Rollback rehearsal success** | Exercises passing acceptance / attempted or required exercises | Separate test completion from effectiveness |
+| **Data reconciliation exceptions** | Unresolved transaction discrepancies post-rollback | Low count does not prove full population checked |
+| **Post-rollback control regressions** | Confirmed post-rollback security failures | Needs adequate monitoring/telemetry to detect |
+| **Runbook freshness** | Required runbooks reviewed/retested after material changes | Paper review does not replace execution tests |
+| **Emergency access readiness** | Required recovery roles/paths tested in scope | Account existence does not prove usable permissions |
+| **Rollback-trigger detection latency** | Tsignal – Tfailure where measurable | Exact failure onset may be unknown |
+| **Evidence quality gaps** | Assertions lacking valid evidence / mandatory assertions | Never equate missing evidence with technical FAIL |
+| **Rollback re-introduced vulnerabilities** | Rollbacks re-exposing unapproved critical exposures | Assess actual deployed scope and exposure window |
 
-### 23.2. Công thức coverage
+### 23.2. Coverage Formula
 
-Chọn **unit = release × required rollback scenario** cho một quý:
+Let **unit = release × required rollback scenario** for a quarter:
 
 \[
 \text{Verified Rollback Readiness Coverage}
-=\frac{\text{Required scenario units có rehearsal PASS còn hiệu lực}}
-{\text{Tổng required scenario units}}\times 100\%
+=\frac{\text{Required scenario units with valid rehearsal PASS}}
+{\text{Total required scenario units}}\times 100\%
 \]
 
-Giả sử có 40 scenario units cần kiểm trong kỳ:
+Suppose 40 scenario units require verification in the period:
 
 - 26 PASS.
 - 5 FAIL.
 - 6 NOT_TESTED.
-- 3 INCONCLUSIVE (quyền/telemetry thiếu).
+- 3 INCONCLUSIVE (missing permissions/telemetry).
 
-**Verified coverage = 26/40 = 65%.** Không báo 26/31 = 83,9% là toàn coverage khi đã loại 9 đơn vị chưa xác minh; tỷ lệ đó, nếu dùng, chỉ phản ánh pass rate trong một tập xác định khác.
+**Verified coverage = 26/40 = 65%.** Never report 26/31 = 83.9% as overall coverage by dropping 9 unverified units; that ratio, if cited at all, measures pass rate only over a narrower subset.
 
-### 23.3. Không dùng metric để khuyến khích che rủi ro
+### 23.3. Never Use Metrics to Incentivize Hiding Risk
 
-Các anti-pattern:
+Anti-patterns:
 
-- Loại release khó khỏi risk inventory để KPI đẹp.
-- Đổi scope rehearsal sang schema đơn giản không đại diện.
-- Đánh test PASS vì runbook đã được đọc chứ chưa chạy.
-- Xóa failed rehearsal sau khi retest PASS.
-- Tính thời gian rollback đến lúc đổi traffic, không đến security acceptance.
-- Đưa accepted risk/exception vào numerator PASS.
-- Không ghi những recovery exercises đã thất bại vì “không liên quan production”.
-- Giảm số lượng required scenarios bằng cách gọi tất cả changes là stateless.
-- Bỏ qua security regression của old artifact để đạt recovery time.
-- Chỉ test khi người viết runbook có mặt.
+- Dropping hard releases from the risk inventory to inflate KPIs.
+- Simplifying rehearsal scope to unrepresentative trivial schemas.
+- Marking tests PASS because the runbook was read rather than run.
+- Deleting failed rehearsals once a retest passes.
+- Measuring rollback time until traffic switch instead of security acceptance.
+- Counting accepted risks/exceptions inside the PASS numerator.
+- Omitting failed recovery exercises as “unrelated to production”.
+- Shrinking required scenarios by mislabeling changes as stateless.
+- Ignoring old-artifact security regressions to hit recovery time.
+- Testing only when the runbook author is present.
 
-Nên báo đồng thời **coverage, quality, failures, unknowns, critical blockers và verified improvement**, không chỉ một overall readiness score.
+Report **coverage, quality, failures, unknowns, critical blockers, and verified improvements** side-by-side rather than one aggregate readiness score.
 
-### 23.4. Theo dõi tail risk và sample size
+### 23.4. Tracking Tail Risk and Sample Size
 
-Một vài rollback exercises trong năm có thể có thời gian rất khác nhau. Ví dụ: **8, 10, 12, 15 và 135 phút**:
+Rollback exercises across a year may vary widely—for example, **8, 10, 12, 15, and 135 minutes**:
 
-- Mean = **36 phút**.
-- Median = **12 phút**.
+- Mean = **36 minutes**.
+- Median = **12 minutes**.
 
-Median phản ánh ca điển hình hơn, nhưng trường hợp **135 phút** có thể vi phạm RTO của một service critical. Cần ghi **count, scope, outliers, maximum, failed cases và data loss/impact**, không dùng một trung bình chung che tail failure.
+The median reflects a typical run, yet the **135-minute** outlier can breach a critical service's RTO. Report **count, scope, outliers, maximum, failed cases, and data loss/impact**, never hiding tail failures behind an average.
 
-Với tập rất nhỏ, p95/p99 dễ gây ấn tượng thống kê không đúng; khi báo cần kèm sample size và giới hạn diễn giải.
+On tiny samples, p95/p99 create false statistical precision; always accompany percentiles with sample size and interpretation limits.
 
-## 24. Mẫu hồ sơ Rollback readiness dùng cho release gate
+## 24. Sample Rollback Readiness Record for a Release Gate
 
-### 24.1. Readiness record tổng hợp
+### 24.1. Consolidated Readiness Record
 
 ~~~yaml
 release_id: "REL-2026-01128-PAY"
@@ -1481,429 +1482,424 @@ evidence_refs:
   - "REL-EV-004"
 ~~~
 
-Bản trên là **dữ liệu mẫu**. Vì approval chưa có, trạng thái **READY_WITH_LIMITATIONS không phải quyền triển khai production**. Hệ thống thật phải xét chính sách go/no-go và bổ sung bằng chứng cho những assumptions rủi ro cao.
+This is **sample data**. Because approval is pending, **READY_WITH_LIMITATIONS does not grant production deployment authority**. Real systems must evaluate go/no-go policies and supplement evidence for high-risk assumptions.
 
-### 24.2. Phân biệt readiness state với release approval
+### 24.2. Separating Readiness State from Release Approval
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **NOT_ASSESSED** | Chưa đánh giá rollback/recovery strategy |
-| **DESIGNED_NOT_TESTED** | Có strategy/runbook nhưng chưa kiểm chứng |
-| **PREPARED_PENDING_REHEARSAL** | Prerequisites có, cần thử scenario bắt buộc |
-| **READY_WITH_SCOPE** | Các required gates đã được chứng minh trong scope |
-| **READY_WITH_LIMITATIONS** | Có evidence cho phần scope nhưng còn giới hạn đáng kể cần quyết định |
-| **NOT_READY** | Một hoặc nhiều critical assertions FAIL hoặc strategy không executable |
-| **UNKNOWN_DATA_QUALITY** | Evidence thiếu/stale hoặc không đủ coverage để kết luận |
-| **APPROVED_FOR_RELEASE** | Quyết định go-live theo thẩm quyền, có thể có điều kiện |
-| **ROLLBACK_EXECUTED_UNVERIFIED** | Đã chạy rollback nhưng chưa chứng minh acceptance |
-| **ROLLBACK_VERIFIED** | Kết quả phục hồi đạt assertions theo scope, có evidence |
-| **FAIL_FORWARD_ACTIVE** | Đang phục hồi bằng strategy khác, không ghi như rollback PASS |
+| **NOT_ASSESSED** | Rollback/recovery strategy not yet evaluated |
+| **DESIGNED_NOT_TESTED** | Strategy/runbook exists yet remains unverified |
+| **PREPARED_PENDING_REHEARSAL** | Prerequisites ready; mandatory scenario drill pending |
+| **READY_WITH_SCOPE** | Required gates proven within scope |
+| **READY_WITH_LIMITATIONS** | Scoped evidence exists, yet material limitations require decision |
+| **NOT_READY** | One or more critical assertions FAIL or strategy unexecutable |
+| **UNKNOWN_DATA_QUALITY** | Evidence missing/stale or lacks coverage to conclude |
+| **APPROVED_FOR_RELEASE** | Authorized go-live decision, potentially conditional |
+| **ROLLBACK_EXECUTED_UNVERIFIED** | Rollback ran, yet acceptance unproven |
+| **ROLLBACK_VERIFIED** | Recovery meets scoped assertions with evidence |
+| **FAIL_FORWARD_ACTIVE** | Recovering via alternate strategy; do not log as rollback PASS |
 
-Nếu tổ chức dùng taxonomy khác, cần giữ **ý nghĩa của design, tested, approved, executed và verified** tách biệt.
+Even if an organization uses a different taxonomy, keep the **meanings of designed, tested, approved, executed, and verified** distinct.
 
-### 24.3. Decision log khi đổi strategy
+### 24.3. Decision Log When Switching Strategies
 
-Khi plan từ rollback chuyển sang fail-forward, ghi:
+When pivoting from rollback to fail-forward, record:
 
-- Tại sao rollback không an toàn (schema, keys, vulnerability, data).
-- Trigger/evidence mới và thời điểm nhận biết.
-- Alternatives và risk tradeoffs.
-- Authority phê duyệt strategy.
-- Service/data exposure hiện tại và controls tạm.
-- Deadline, owner, test plan mới.
-- Ghi nhận changes/versions thực tế.
-- Retest và quyết định khôi phục hoạt động bình thường.
+- Why rollback is unsafe (schema, keys, vulnerability, data).
+- New triggers/evidence and discovery timestamp.
+- Evaluated alternatives and risk tradeoffs.
+- Authority approving the strategy pivot.
+- Current service/data exposure and temporary controls.
+- Deadlines, owners, and new test plan.
+- Actual applied changes/versions.
+- Retests and decision to resume normal operations.
 
-Không chỉnh lại runbook lịch sử để giả như ban đầu mọi thứ đã được dự liệu và PASS.
+Never edit historical runbooks retroactively to pretend everything was foreseen and passed from the start.
 
-## 25. Case study 1: release API mới tạo lỗi authorization giữa các tenant
+## 25. Case Study 1: New API Release Introduces Cross-Tenant Authorization Bug
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Dịch vụ quản lý đơn hàng triển khai **API V2** để tăng tốc tìm kiếm. Ở canary, controlled test phát hiện support role của tenant A có thể đọc metadata đơn hàng thuộc tenant B. Đây là **confirmed authorization regression trong phạm vi test**, chưa phải bằng chứng đã có khách hàng bị truy cập trái phép ngoài test.
+An order management service deploys **API V2** to speed up search. In canary, a controlled test discovers that a tenant A support role can read order metadata belonging to tenant B. This is a **confirmed authorization regression within test scope**, not yet evidence of real external customer unauthorized access.
 
-Release có:
+The release includes:
 
-- V1 được giữ ở blue environment, image digest đã có.
-- Database schema được mở rộng để support V2 và còn backward-compatible theo test trước.
-- V2 có background worker xử lý các request export mới.
-- Audit event cho tính năng mới được sinh theo schema V2.
-- V1 đã từng có một finding về rate limiting được sửa bằng mitigation tại edge.
+- V1 retained in a blue environment with a verified image digest.
+- Expanded database schema supporting V2, tested backward-compatible earlier.
+- V2 background workers handling new export requests.
+- New audit events generated under schema V2.
+- V1 previously had a rate-limiting finding mitigated at the edge.
 
-### 25.2. Trigger và quyết định
+### 25.2. Trigger and Decision
 
-**Trigger:** negative tenant isolation test FAIL. Theo giả định policy, đây là hard security gate, không tiếp tục promotion.
+**Trigger:** negative tenant-isolation test FAILS. Under hypothetical policy, this is a hard security gate; promotion halts immediately.
 
-Triage cần:
+Triage steps:
 
-1. Dừng rollout V2, bảo toàn evidence và trace IDs.
-2. Xác minh scope: tenant/resource/endpoint, có traffic thật nào bị ảnh hưởng?
-3. Xem V1 có còn đáp ứng authz/rate-limit baseline và artifact trust không.
-4. Kiểm worker/batch jobs đã tạo side effects/data ở schema mới chưa.
-5. Chọn rollback API/worker sang V1 hoặc disable export flag theo strategy.
-6. Đối soát authz của V1 với schema V2 trên synthetic tenants.
-7. Kiểm log/detection sau traffic switch.
-8. Cập nhật finding, remediation, test regression và decision record.
+1. Stop V2 rollout; preserve evidence and trace IDs.
+2. Verify scope: tenants/resources/endpoints, and whether any real traffic was affected.
+3. Confirm V1 still meets authz/rate-limit baselines and artifact trust.
+4. Check whether V2 workers/batch jobs created side effects or new-schema data.
+5. Choose V1 API/worker rollback or export-flag disable per strategy.
+6. Verify V1 authz against schema V2 using synthetic tenants.
+7. Verify logging/detection after traffic switch.
+8. Update findings, remediation, regression tests, and decision records.
 
-### 25.3. Những phép kiểm bắt buộc
+### 25.3. Mandatory Verification Checks
 
-| Test | Câu hỏi | Kết quả chấp nhận |
+| Test | Question | Acceptance Criterion |
 |---|---|---|
-| Artifact verification | V1 image/trust còn đáp ứng policy? | Đúng digest/provenance, không critical blocker chưa xử lý |
-| Schema compatibility | V1 đọc được records V2 đã ghi? | Không mất/invalidate trạng thái cần giữ |
-| Authz negative | Role A đọc resource B được không? | **DENY** |
-| Authz positive | Role A truy cập resource A được không? | **ALLOW** |
-| Export side effects | Jobs V2 đã gửi dữ liệu/links ra ngoài? | Inventory, revoke/expire/cleanup theo procedure |
-| Audit | Event post-rollback có actor/resource/outcome? | Event được ghi và truy ở central store |
-| Runtime coverage | Có pod/workers V2 còn chạy không? | Các workload affected đúng approved state |
-| Business | Order search và hỗ trợ còn hoạt động? | Accepted functional checks đạt |
-| Monitoring | Có alert khi authz bypass tái xuất hiện? | Controlled test/rule result được xác minh |
+| Artifact verification | Does V1 image/trust still meet policy? | Exact digest/provenance, zero unresolved critical blockers |
+| Schema compatibility | Can V1 read V2-written records? | No data loss or invalidation of required states |
+| Authz negative | Can role A read resource B? | **DENY** |
+| Authz positive | Can role A access resource A? | **ALLOW** |
+| Export side effects | Did V2 jobs send data/links externally? | Inventory, revoke/expire/clean up per procedure |
+| Audit | Do post-rollback events capture actor/resource/outcome? | Events logged and queryable in central store |
+| Runtime coverage | Are any V2 pods/workers still running? | Affected workloads match approved state |
+| Business | Do order search and support still work? | Accepted functional checks pass |
+| Monitoring | Do alerts fire if authz bypass recurs? | Controlled test/rule outcome verified |
 
-### 25.4. Kết luận assurance
+### 25.4. Assurance Conclusion
 
-Nếu toàn bộ critical tests đạt và affected deployment population được đối soát, có thể ghi **ROLLBACK_VERIFIED_WITH_SCOPE**. Cần giữ finding về authz V2, root cause và regression tests trước lần rollout tiếp theo.
+If all critical tests pass and the affected deployment population reconciles, record **ROLLBACK_VERIFIED_WITH_SCOPE**. Keep the V2 authz finding, root cause, and regression tests open for the next rollout attempt.
 
-Nếu V1 chỉ chạy được bằng cách mở quyền service account ngoài baseline, rollback **không đạt security acceptance** và cần thay bằng mitigation/fail-forward được phê duyệt. Không dùng availability PASS để che authz FAIL.
+If V1 can only run by widening service-account privileges beyond baseline, the rollback **fails security acceptance** and must shift to approved mitigations or fail-forward. Never mask an authz FAIL behind an availability PASS.
 
-## 26. Case study 2: database migration và KMS rotation khiến rollback không an toàn
+## 26. Case Study 2: Database Migration and KMS Rotation Make Rollback Unsafe
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Một hệ thống giao dịch có release V3 thay:
+A transaction system's V3 release changes:
 
-- Database schema thành **v3-only**, xóa cột cũ.
-- Encryption key từ K1 sang K2.
-- Message format từ format A sang B.
-- Service worker mới hỗ trợ sự kiện có trạng thái bổ sung.
-- Tạo transactions và gửi một số thông báo tới đối tác trước khi phát hiện lỗi.
+- Database schema to **v3-only**, dropping legacy columns.
+- Encryption key from K1 to K2.
+- Message format from format A to B.
+- New service workers handling additional event states.
+- Processed transactions and sent partner notifications before errors surfaced.
 
-Một giờ sau rollout, application phát sinh lỗi với một nhóm giao dịch. Team định **re-deploy V2** ngay để khôi phục availability.
+One hour post-rollout, the application fails on a subset of transactions. The team wants to **redeploy V2** immediately to restore availability.
 
-### 26.2. Reversibility assessment
+### 26.2. Reversibility Assessment
 
-| Thành phần | Câu hỏi | Kết luận sơ bộ |
+| Component | Question | Preliminary Assessment |
 |---|---|---|
-| App V2 | Có hiểu trạng thái/field mới không? | Chưa kiểm, không được giả định |
-| DB v3-only | Có thể revert schema mà không mất transactions mới không? | Có nguy cơ mất dữ liệu hoặc invalid state |
-| K2 | V2 có thể đọc dữ liệu đã encrypt bằng K2 không? | Cần test với permission đúng |
-| Queue format B | Consumer V2 parse được không? | Cần contract test/replay plan |
-| External notifications | Có thể thu hồi hoặc bù trừ không? | Có thể không đảo trực tiếp |
-| Artifact V2 | Có còn trusted và security-valid không? | Cần provenance/known vulnerabilities |
-| Backup | Recovery point/transaction replay có đáp ứng RPO? | Phải kiểm tính nhất quán |
+| App V2 | Does it understand the new states/fields? | Untested; do not assume |
+| DB v3-only | Can schema revert without losing new transactions? | High risk of data loss or invalid state |
+| K2 | Can V2 read data encrypted with K2? | Needs testing with exact permissions |
+| Queue format B | Can V2 consumers parse it? | Needs contract test / replay plan |
+| External notifications | Can they be recalled or compensated? | Likely not directly reversible |
+| Artifact V2 | Still trusted and security-valid? | Check provenance / known vulnerabilities |
+| Backups | Do recovery point / transaction replay meet RPO? | Must verify consistency |
 
-### 26.3. Quyết định đúng không phải “rollback càng nhanh càng tốt”
+### 26.3. Right Decision Is Not “Roll Back as Fast as Possible”
 
-Khi chưa chứng minh compatibility, việc đưa V2 lên production có thể phá dữ liệu. Một chiến lược có căn cứ hơn:
+Without proven compatibility, pushing V2 to production can corrupt data. A better-grounded strategy:
 
-1. Dừng hoặc giới hạn writer path rủi ro theo quy trình.
-2. Bảo toàn backups, transaction logs, queue checkpoints và evidence.
-3. Tách business impact: giao dịch nào đã xác nhận, đang pending hoặc cần replay?
-4. Xem có **fail-forward hotfix V3** sửa lỗi mà giữ schema/keys không.
-5. Nếu dùng restore, kiểm RPO và khả năng replay/compensation với đối tác.
-6. Test V2→v3-only schema và K2 decrypt trong môi trường an toàn trước mọi rollback.
-7. Tham vấn service/data/security/risk owners về data loss và downtime.
-8. Thực hiện strategy đã phê duyệt, có stop conditions.
-9. Reconcile transactions và external effects theo ID/timestamp.
-10. Xác minh authorization, crypto, audit, business và backup recovery.
-11. Giữ nguyên lịch sử test FAIL và quyết định không rollback.
+1. Halt or constrain risky writer paths per procedure.
+2. Preserve backups, transaction logs, queue checkpoints, and evidence.
+3. Isolate business impact: which transactions settled, remain pending, or need replay?
+4. Check if a **V3 fail-forward hotfix** fixes the bug while keeping schemas/keys.
+5. If restoring, check RPO and replay/partner-compensation feasibility.
+6. Test V2→v3-only schema and K2 decryption safely before any rollback.
+7. Consult service/data/security/risk owners on data loss vs. downtime.
+8. Execute the approved strategy with stop conditions.
+9. Reconcile transactions and external effects by ID/timestamp.
+10. Verify authorization, crypto, audit, business workflows, and backup recovery.
+11. Retain FAIL test history and the decision not to roll back.
 
-### 26.4. Bài học
+### 26.4. Takeaway
 
-**“Restore image cũ” không phải rollback readiness** khi trạng thái dữ liệu, khóa và external effects đã đổi. Một release có destructive migration cần strategy tích hợp ngay từ thiết kế, và có trường hợp **fail-forward là lựa chọn an toàn duy nhất** trong phạm vi rủi ro được chấp thuận.
+**“Restoring the old image” is not rollback readiness** when data states, keys, and external side effects have shifted. Releases with destructive migrations need recovery strategies integrated from design, and sometimes **fail-forward is the only safe option** within accepted risk bounds.
 
-## 27. Case study 3: rollback khôi phục availability nhưng tái đưa vulnerability
+## 27. Case Study 3: Rollback Restores Availability Yet Reintroduces a Vulnerability
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Dịch vụ API public deploy V2 chứa security fix cho một vulnerability đã có bằng chứng khai thác ngoài thực tế, nhưng gây regression làm hỏng một luồng nghiệp vụ quan trọng. V1 trước đó hoạt động ổn định; release controller đề xuất tự động rollback về V1.
+A public API deploys V2 containing a security patch for an actively exploited vulnerability, yet causes a regression breaking a critical business flow. V1 ran stably beforehand; the release controller proposes auto-rollback to V1.
 
-Mục tiêu security assurance là **không để một đường exploitable critical mở trở lại** đồng thời vẫn khôi phục dịch vụ ở mức nghiệp vụ chấp nhận được.
+The security assurance goal is **not reopening an actively exploitable critical path** while restoring acceptable business service.
 
-### 27.2. Lựa chọn cần so sánh
+### 27.2. Options to Compare
 
-| Phương án | Lợi ích | Rủi ro cần quản lý |
+| Option | Benefit | Risks to Manage |
 |---|---|---|
-| **Rollback V1 không mitigation** | Khôi phục behavior cũ nhanh | Có thể tái đưa exploitable vulnerability vào Internet |
-| **Rollback V1 với verified isolation** | Giữ một phần chức năng, giảm exposure | Bypass paths và phạm vi phải kiểm chứng |
-| **Disable broken feature trong V2** | Giữ security fix, giảm business regression | Side effects và feature flag coverage |
-| **Fail-forward V2.1** | Sửa regression, giữ security improvements | Build/test nhanh có thể tạo lỗi mới |
-| **Read-only/degraded mode** | Giữ data integrity và giảm attack surface | Availability/functionality bị giới hạn |
-| **Traffic shift sang phiên bản sạch khác** | Có thể vừa giữ security vừa đảm bảo phục vụ | Capacity, data compatibility, trust và recovery controls |
+| **Unmitigated rollback to V1** | Quickly restores old behavior | May reopen an Internet-exposed exploitable flaw |
+| **Rollback to V1 with verified isolation** | Preserves partial service, limits exposure | Must verify bypass paths and scope |
+| **Disable broken feature in V2** | Keeps security fix, curbs business regression | Side effects and feature-flag coverage |
+| **Fail-forward V2.1** | Fixes regression, preserves security improvements | Rushed build/testing can introduce new defects |
+| **Read-only/degraded mode** | Protects data integrity, shrinks attack surface | Restricted availability/functionality |
+| **Shift traffic to another clean build** | Can preserve both security and service | Capacity, data compatibility, trust, recovery controls |
 
-### 27.3. Guardrails và quyết định
+### 27.3. Guardrails and Decision
 
-- Kiểm version/security fix và vulnerability applicability cho V1.
-- Đánh giá active exploitation signals và Internet exposure.
-- Nếu chọn mitigation, test mạng/WAF/route **đúng đường khai thác**, cả đường bypass.
-- Giữ audit logs, detection, incident response và decision record.
-- Không tự trừ rủi ro chỉ vì có config mitigation chưa test.
-- Xem V2 có thể disable tính năng lỗi bằng safe flag không.
-- Chọn owner có thẩm quyền xử lý security và business tradeoff.
-- Timebox residual risk theo policy nếu cho phép; không gọi V1 “secure” khi vẫn có gap.
-- Retest patch path, authz, functionality, recovery after deployment.
-- Lưu follow-up cho root cause và kiểm không quay lại V1 sau khi security fix được triển khai.
+- Verify V1 version/security fix status and vulnerability applicability.
+- Assess active exploitation signals and Internet exposure.
+- If using mitigations, test network/WAF/routing **against the exact exploit path**, including bypasses.
+- Maintain audit logs, detection, incident response, and decision records.
+- Never deduct risk based on untested mitigation configs.
+- Check whether V2 can safely disable the faulty feature via flag.
+- Engage authorized owners for the security vs. availability tradeoff.
+- Time-box residual risk per policy if permitted; never call V1 “secure” while gaps remain.
+- Retest patch path, authz, functionality, and recovery post-deployment.
+- Track follow-up root cause and ensure V1 is never reintroduced once fixed.
 
-### 27.4. Kết luận
+### 27.4. Conclusion
 
-Một **auto-rollback mặc định** có thể xung đột với mục tiêu security nếu quay về bản không còn trusted. Release controller cần guardrail cho **security minimum version / prohibited artifacts / trusted candidate list** và đường alternate recovery. Availability là mục tiêu cần bảo vệ, nhưng không thể đánh đổi bằng một quyết định mù quáng tái tạo lỗ hổng đã xác nhận.
+A **default auto-rollback** can clash with security goals if it reverts to an untrusted build. Release controllers need guardrails for **minimum security versions / prohibited artifacts / trusted candidate lists** plus alternate recovery routes. Availability matters, yet cannot be bought by blindly reopening a confirmed vulnerability.
 
-## 28. Những sai lầm thường gặp khi đánh giá Rollback readiness
+## 28. Common Mistakes When Assessing Rollback Readiness
 
-| Nhầm lẫn | Vì sao nguy hiểm | Cách làm phù hợp |
+| Misconception | Why Dangerous | Proper Practice |
 |---|---|---|
-| “Có lệnh rollback là sẵn sàng.” | Command chưa chứng minh dữ liệu, keys, quyền và business state tương thích | Preflight, runbook rehearsal và post-rollback assertions |
-| “Revert commit sẽ đảo tất cả.” | External side effects, schema/data migration, tokens không tự đảo | Before/after state map và compensation/recovery plan |
-| “V1 từng an toàn nên luôn an toàn.” | Threat/vulnerability/key/security requirements đã đổi | Re-evaluate trusted artifact/security baseline trước rollback |
-| “Backup job PASS nghĩa restore được.” | KMS, corruption, volume, schema hoặc account permissions có thể chặn | Representative restore/decrypt/data validation |
-| “DR RTO bằng thời gian boot server.” | Service/business/security gates chưa đạt | Đo từ disruption đến accepted recovery |
-| “Canary PASS nghĩa toàn production PASS.” | Tenant/region/batch/privileged paths có thể khác | Population reconciliation và targeted risk tests |
-| “Blue-green rollback không động tới data.” | Cả hai environments có thể dùng chung DB/queue | Shared-state compatibility và traffic draining |
-| “Feature flag tắt là hoàn tác mọi thứ.” | Job, export, webhook và token có thể đã tác động | Cancel/revoke/cleanup/compensation và verification |
-| “Schema cũ đọc được dữ liệu mới.” | New enum/field/constraints có thể không tương thích | Cross-version matrix, data/state tests |
-| “Đã đổi app về version cũ nghĩa mọi pod cũ.” | Partial rollout, stale instances và traffic routing | Effective digest/version/traffic checks trên toàn scope |
-| “Một checksum khớp là artifact sạch.” | Không chứng minh nguồn dữ liệu trung thực hoặc không có malicious code | Trusted provenance, policy checks và incident context |
-| “Đã có KMS key nên decrypt ở DR được.” | Recovery identity/grants/region khác | Authorized key/restore rehearsal |
-| “Session cũ tự biến mất sau IAM rollback.” | Tokens/session grants có thể sống đến hết hạn | Revoke/expiry và negative access tests |
-| “Logging agent healthy là audit liên tục.” | Event class bị drop hoặc parser mất field | Synthetic source→SIEM→alert test |
-| “Không có alert nghĩa rollback an toàn.” | Có thể sensor bị mù hoặc business workflow chưa chạy | Test assertions, telemetry quality và monitoring window |
-| “Dùng bản cũ có CVE là chấp nhận được vì nhanh.” | Tái đưa attack surface critical | Security candidate gate, mitigation verified hoặc fail-forward |
-| “Rollback từ snapshot cũ không mất gì.” | Giao dịch mới/partner effects có thể đã xảy ra | RPO, WAL/replay, reconciliation và compensation |
-| “Rehearsal staging đại diện tất cả.” | Volume, IAM, KMS, DNS, traffic khác production | Fidelity assessment và test bổ sung theo rủi ro |
-| “Emergency bỏ qua review và record.” | Không kiểm soát quyền/dữ liệu và không audit được | Minimum guardrails, authority và hậu kiểm time-boxed |
-| “Có risk acceptance nghĩa control đạt.” | Governance decision khác technical assurance | Giữ FAIL/unknown, scope, expiry và retest |
-| “Runbook có một owner là đủ.” | Owner có thể không trực hoặc không đủ quyền | Backup owner, on-call, emergency access và rehearsal |
-| “Rollback thành công khi traffic đã chuyển.” | Dữ liệu và security tests chưa đạt | Separate traffic-recovered vs accepted-recovery time |
-| “Metric chỉ tính các exercises đã PASS.” | Bỏ FAIL/NOT_TESTED khỏi denominator | Required scenario inventory độc lập |
-| “Đổi version rồi xóa kết quả test FAIL cũ.” | Mất audit trail, không thể học root cause | Versioned evidence và lịch sử decision |
-| “Incident recovery = deploy artifact cũ.” | Attacker persistence, stolen tokens, untrusted backups | IR/cyber recovery, trusted artifacts và forensic checks |
-| “Khôi phục bản sao dữ liệu nào cũng được.” | Privacy/deletion/retention/region restrictions | Data compliance/authorization review |
-| “Một phiên bản rollback phù hợp mọi thay đổi.” | Schema, key, vendor API tiến hóa theo thời gian | Revalidate candidates sau material change |
-| “Không cần test fail-forward nếu có rollback.” | Rollback có thể không còn khả thi sau cutover | Alternate strategy và rehearsal theo risk |
+| “Having a rollback command means we're ready.” | Command proves nothing about data, keys, permissions, or business compatibility | Preflight checks, runbook rehearsals, post-rollback assertions |
+| “Reverting the commit undoes everything.” | External side effects, schema/data migrations, and tokens do not auto-revert | Before/after state map and compensation/recovery plan |
+| “V1 used to be safe, so it's always safe.” | Threats, vulnerabilities, keys, and security policies evolved | Re-evaluate trusted artifacts and baseline before rollback |
+| “Backup job PASS means restore works.” | KMS, corruption, volume, schema, or account permissions can block restores | Representative restore/decrypt/data validation |
+| “DR RTO equals server boot time.” | Service/business/security gates remain unmet | Measure from disruption to accepted recovery |
+| “Canary PASS means all production passes.” | Tenants, regions, batches, and privileged paths differ | Population reconciliation and targeted risk tests |
+| “Blue-green rollback touches no data.” | Both environments often share DBs/queues | Shared-state compatibility and traffic draining |
+| “Disabling feature flag reverts everything.” | Jobs, exports, webhooks, and tokens already acted | Cancel/revoke/clean up/compensate and verify |
+| “Old schema reads new data.” | New enums/fields/constraints can break compatibility | Cross-version matrices and data/state tests |
+| “Reverting app means all pods reverted.” | Partial rollouts, stale instances, and traffic routing linger | Effective digest/version/traffic checks across full scope |
+| “Matching checksum means clean artifact.” | Does not prove honest source or absence of malware | Trusted provenance, policy checks, incident context |
+| “KMS key exists so DR decrypt works.” | Recovery identities, grants, and regions differ | Authorized key/restore rehearsals |
+| “Old sessions vanish after IAM rollback.” | Tokens/session grants can persist until expiry | Revocation/expiry and negative access tests |
+| “Healthy logging agent means continuous audit.” | Event classes can drop or parsers lose fields | Synthetic source → SIEM → alert tests |
+| “No alerts means safe rollback.” | Sensors may be blind or workflows unexecuted | Test assertions, telemetry quality, monitoring windows |
+| “Using a CVE-affected old build is fine for speed.” | Reintroduces critical attack surface | Security candidate gates, verified mitigations, or fail-forward |
+| “Restoring an old snapshot loses nothing.” | New transactions/partner effects already occurred | RPO, WAL/replay, reconciliation, compensation |
+| “Staging rehearsal represents everything.” | Volume, IAM, KMS, DNS, and traffic differ from prod | Fidelity assessments and risk-based extra tests |
+| “Emergencies skip reviews and records.” | Uncontrolled access/data and unauditable actions | Minimum guardrails, authority, time-boxed post-checks |
+| “Risk acceptance makes the control pass.” | Governance differs from technical assurance | Keep FAIL/unknown separate; record scope, expiry, retest |
+| “One runbook owner is enough.” | Owner may be unreachable or lack permissions | Backup owners, on-call, emergency access, rehearsals |
+| “Rollback succeeds once traffic shifts.” | Data and security checks still unmet | Separate traffic-recovered from accepted-recovery time |
+| “Metrics count only passing exercises.” | Drops FAIL/NOT_TESTED from denominator | Independent required scenario inventory |
+| “Change version and delete old FAIL results.” | Destroys audit trail and root-cause learning | Versioned evidence and decision history |
+| “Incident recovery = deploy old artifact.” | Attacker persistence, stolen tokens, untrusted backups | IR/cyber recovery, trusted artifacts, forensic checks |
+| “Restoring any data copy is fine.” | Privacy/deletion/retention/region restrictions | Data compliance/authorization review |
+| “One rollback version fits every future change.” | Schemas, keys, and vendor APIs evolve | Revalidate candidates after material changes |
+| “No need to test fail-forward if rollback exists.” | Rollback may become infeasible post-cutover | Alternate strategies and risk-based rehearsals |
 
-## 29. Câu hỏi tự kiểm tra và đáp án gợi ý
+## 29. Self-Check Questions and Suggested Answers
 
-**Câu 1.** Một deployment Kubernetes có rollout history và lệnh undo. Có thể kết luận Rollback readiness PASS chưa?
+**Question 1.** A Kubernetes deployment has rollout history and an undo command. Can Rollback readiness be marked PASS?
 
-**Gợi ý:** Chưa. Cần kiểm image trust/availability, affected deployment scope, data/schema compatibility, IAM/KMS, business và security assertions, decision/permission, rehearsal và runtime verification plan.
+**Hint:** No. Check image trust/availability, affected deployment scope, data/schema compatibility, IAM/KMS, business and security assertions, decision/permissions, rehearsals, and runtime verification plans.
 
-**Câu 2.** Release V2 thêm trường database, V1 còn đọc được dữ liệu V2 trong rehearsal. Có nghĩa rollback luôn an toàn?
+**Question 2.** Release V2 adds a database column; V1 read V2 data cleanly in rehearsal. Does that mean rollback is always safe?
 
-**Gợi ý:** Không. Kiểm những data states/enum, async jobs, migrations, rollback window, traffic và keys thực tế; rehearsal có limitations và có thể hết hiệu lực khi V2 tiếp tục ghi dữ liệu.
+**Hint:** No. Verify real data states/enums, async jobs, migrations, rollback windows, traffic, and keys; rehearsals have limitations and can expire as V2 continues writing data.
 
-**Câu 3.** Feature flag của dịch vụ export bị tắt ngay sau phát hiện lỗi. Các file export đã được tạo có tự biến mất không?
+**Question 3.** An export service's feature flag is switched off right after a bug surfaces. Do already-created export files vanish automatically?
 
-**Gợi ý:** Không. Cần inventory output, revoke/expiry/cleanup theo retention, kiểm external transfer và audit history.
+**Hint:** No. Inventory outputs, revoke/expire/clean up per retention, check external transfers, and preserve audit history.
 
-**Câu 4.** Một rollback image V1 chứa CVE đang bị khai thác, còn V2 gây 5xx trên tính năng ít thiết yếu. Nên làm gì?
+**Question 4.** Rollback image V1 has an actively exploited CVE, while V2 throws 5xx on a minor feature. What should you do?
 
-**Gợi ý:** Không auto-rollback mù. Cân nhắc disable tính năng lỗi trên V2, hotfix/fail-forward, safe degraded mode, hoặc isolation đã kiểm với owner/risk decision; không đưa exploit trở lại chỉ vì nhanh.
+**Hint:** Do not blindly auto-rollback. Consider disabling the faulty feature in V2, hotfixing/failing forward, safe degraded mode, or tested isolation with owner/risk decisions; never reintroduce an exploit just for speed.
 
-**Câu 5.** Sau rollback, HTTP 200 và CPU bình thường nhưng synthetic audit event không tới SIEM. Có được VERIFIED_CLOSED không?
+**Question 5.** Post-rollback, HTTP 200 and CPU look normal, yet synthetic audit events do not reach SIEM. Can it be marked VERIFIED_CLOSED?
 
-**Gợi ý:** Nếu logging là critical security gate thì không. Cần kiểm source/collector/parser/route, remediation và retest; functional health khác security acceptance.
+**Hint:** Not if logging is a critical security gate. Inspect source/collector/parser/routing, remediate, and retest; functional health is not security acceptance.
 
-**Câu 6.** Restore database bằng admin superuser thành công, nhưng recovery service identity không có quyền KMS. Có đủ bằng chứng production restore sẵn sàng?
+**Question 6.** Database restore succeeded under a superuser account, yet the recovery service identity lacks KMS permissions. Is production restore proven ready?
 
-**Gợi ý:** Chưa. Phải thử đúng identity/quyền quy định và dữ liệu đại diện, không mở quyền wildcard chỉ để qua test.
+**Hint:** Not yet. Test with the exact designated identity/permissions and representative data without opening wildcard privileges just to pass tests.
 
-**Câu 7.** Một vùng đã rollback 8/10 pods, hai pods còn ở version mới do thiếu capacity. Verified rollback coverage là bao nhiêu nếu cả 10 phải về V1?
+**Question 7.** A region rolled back 8/10 pods; two remain on the new version due to capacity limits. What is verified rollback coverage if all 10 must revert to V1?
 
-**Gợi ý:** Tối đa 8/10 = 80%, nếu cả tám đã có acceptance tests đạt. Không thể coi region hoàn tất khi hai pods còn nhận traffic và vi phạm scope.
+**Hint:** At most 8/10 = 80%, provided all eight passed acceptance tests. Do not declare the region complete while two pods still serve traffic in violation of scope.
 
-**Câu 8.** Một dịch vụ thanh toán đã gửi yêu cầu hoàn tiền tới vendor trước rollback, sau đó restore local DB về snapshot. Điều gì phải kiểm?
+**Question 8.** A payment service sent refund requests to a vendor before rollback, then restored the local DB from a snapshot. What must be verified?
 
-**Gợi ý:** External transaction outcome, idempotency/retry, reconciliation với vendor và compensation hợp lệ; không xóa lịch sử như giao dịch chưa diễn ra.
+**Hint:** External transaction outcomes, idempotency/retries, vendor reconciliation, and proper compensation; never erase history as if transactions never occurred.
 
-**Câu 9.** Một bài tabletop được đánh PASS, liệu nó chứng minh RTO của ứng dụng sẽ đạt trong production?
+**Question 9.** A tabletop exercise passed; does it prove production application RTO will be achieved?
 
-**Gợi ý:** Không. Tabletop hỗ trợ kiểm quy trình/communication, nhưng không đo được actual restore/capacity/data path. Cần technical rehearsal hoặc bằng chứng khác phù hợp.
+**Hint:** No. Tabletops test processes/communications, not real restore speeds, capacity, or data paths. Technical rehearsals or other appropriate evidence are needed.
 
-**Câu 10.** Key K1 được thay bằng K2; ứng dụng hiện tại giải mã tốt. V1 rollback có dùng được dữ liệu mới không?
+**Question 10.** Key K1 rotated to K2; the live app decrypts cleanly. Can V1 rollback use the new data?
 
-**Gợi ý:** Phải kiểm V1 hỗ trợ crypto metadata/K2, effective key policy, recovery permissions và backup keys; không suy ra từ việc V2 đọc được.
+**Hint:** Verify V1 supports the crypto metadata/K2, effective key policies, recovery permissions, and backup keys—never infer from V2's readability.
 
-**Câu 11.** Sau rollback, data reconciliation cho thấy 12 giao dịch bị nhân đôi. SLA thời gian đã đạt. Có thể coi rollback success?
+**Question 11.** Post-rollback, data reconciliation shows 12 duplicate transactions. The time SLA was met. Was the rollback a success?
 
-**Gợi ý:** Không nếu data integrity là mandatory acceptance. Cần containment, correction/compensation, root cause và approval theo rủi ro; timeline tốt không che integrity failure.
+**Hint:** Not if data integrity is mandatory acceptance. Contain, correct/compensate, find root cause, and obtain risk-based approvals; hitting time targets never masks integrity failures.
 
-**Câu 12.** Một incident nghi compromise artifact từ build pipeline. Có thể chọn image build trước release làm recovery point tin cậy?
+**Question 12.** An incident involves suspected build-pipeline artifact compromise. Can the pre-release image serve as a trusted recovery point?
 
-**Gợi ý:** Chưa có căn cứ. Cần xác định compromise window, pipeline trust, signing keys, persistence, credentials và forensic validation; có thể phải dùng trusted cyber recovery path.
+**Hint:** Unsubstantiated. Bound the compromise window, verify pipeline trust, signing keys, persistence, credentials, and forensics; trusted cyber recovery may be required.
 
-**Câu 13.** Có 40 rollback scenario units bắt buộc; 26 PASS, 5 FAIL, 6 NOT_TESTED, 3 INCONCLUSIVE. Coverage là bao nhiêu?
+**Question 13.** There are 40 mandatory rollback scenario units: 26 PASS, 5 FAIL, 6 NOT_TESTED, 3 INCONCLUSIVE. What is coverage?
 
-**Gợi ý:** 26/40 = 65%; không được loại những scenario chưa kiểm khỏi mẫu số nếu thuộc phạm vi bắt buộc.
+**Hint:** 26/40 = 65%; never exclude untested scenarios from the denominator if they belong in mandatory scope.
 
-**Câu 14.** Một runbook đã diễn tập 6 tháng trước. Release mới đổi schema, KMS và third-party API. Có thể giữ kết luận readiness cũ?
+**Question 14.** A runbook was rehearsed 6 months ago. The new release changes schema, KMS, and third-party APIs. Can old readiness conclusions be retained?
 
-**Gợi ý:** Phải đánh giá lại các material changes; phần test cũ chỉ còn giá trị với assumptions chưa thay. Cần retest schema/key/vendor paths.
+**Hint:** Re-evaluate material changes; old tests apply only to unchanged assumptions. Schema/key/vendor paths must be retested.
 
-**Câu 15.** Rollback giúp service phục vụ request sau 20 phút, nhưng security tests hoàn tất sau 35 phút. Mốc nào dùng làm accepted recovery nếu security gates bắt buộc?
+**Question 15.** Rollback restores request serving in 20 minutes, while security tests finish at 35 minutes. Which milestone marks accepted recovery if security gates are mandatory?
 
-**Gợi ý:** 35 phút kể từ disruption theo mốc định nghĩa, giả sử business/data gates cũng đã đạt trước đó; mốc traffic 20 phút là interim operational signal.
+**Hint:** 35 minutes from disruption per definition, assuming business/data gates passed by then; the 20-minute traffic milestone is an interim operational signal.
 
-**Câu 16.** Một risk owner chấp thuận dùng bản cũ thiếu một control trong 48 giờ, nhưng nghĩa vụ hợp đồng yêu cầu control luôn có. Đã đáp ứng compliance chưa?
+**Question 16.** A risk owner approves running an older build lacking a control for 48 hours, yet a contract mandates the control continuously. Is compliance achieved?
 
-**Gợi ý:** Internal acceptance không tự miễn trừ nghĩa vụ hợp đồng. Cần review thẩm quyền/điều khoản và phương án phù hợp; tiếp tục ghi control gap và risk decision.
+**Hint:** Internal acceptance never waives contractual duties. Review authority/terms and proper alternatives; keep documenting the control gap and risk decision.
 
-## 30. Bài thực hành: đánh giá rollback readiness cho release nhiều thành phần
+## 30. Hands-On Exercise: Assessing Rollback Readiness for a Multi-Component Release
 
-### 30.1. Hệ thống giả định
+### 30.1. Hypothetical System
 
-Bạn là security assurance engineer cho một nền tảng xử lý giao dịch và hỗ trợ khách hàng. Release **R42** chuẩn bị đưa vào production có các thay đổi:
+You are the security assurance engineer for a transaction-processing and customer-support platform. Release **R42** heading to production includes:
 
-- Application API từ V1 lên V2, hỗ trợ field trạng thái giao dịch mới.
-- Database schema được mở rộng, nhưng kế hoạch xóa field cũ sau 24 giờ.
-- Encryption key K1 được rotate sang K2.
-- Queue consumer V2 phát event format mới cho downstream.
-- Một job batch export gửi dữ liệu khách hàng đã ẩn danh theo policy tới vendor.
-- Role mới cho service account có quyền đọc một nhóm dữ liệu nhạy cảm.
-- SIEM parser được đổi để ghi nhận event V2.
-- V1 được lưu trong container registry với mutable tag; chưa có record digest được chốt.
-- BIA đặt mục tiêu RTO **60 phút**, RPO **10 phút** trong kịch bản đang xét.
-- Có backup job PASS nhưng chưa có restore rehearsal với K2.
-- Canaries chạy ở 1/3 regions, chưa test batch jobs và vendor callback.
-- Incident playbook yêu cầu evidence về actor/change/decision khi phát hành khẩn.
+- Application API from V1 to V2, supporting a new transaction-status field.
+- Expanded database schema, scheduled to drop legacy fields after 24 hours.
+- Encryption key K1 rotated to K2.
+- Queue consumer V2 emitting a new event format downstream.
+- A batch export job sending pseudonymized customer data per policy to a vendor.
+- A new service-account role granting read access to a sensitive data group.
+- SIEM parser updated to ingest V2 events.
+- V1 stored in the container registry under a mutable tag without a locked digest record.
+- BIA targets RTO **60 minutes** and RPO **10 minutes** for the scenario in scope.
+- Backup jobs PASS, yet no restore rehearsal exists with K2.
+- Canaries run in 1/3 regions, skipping batch jobs and vendor callbacks.
+- Incident playbook requires evidence of actor/change/decision for emergency releases.
 
-**Tình huống phát sinh:** Sau khi R42 nhận 15% production traffic, negative authorization test phát hiện cross-tenant data access. Cùng lúc, alert về audit log không còn hiển thị actor field. Một số giao dịch/event format V2 đã được ghi và gửi sang vendor; chưa có bằng chứng mất dữ liệu thực tế.
+**Emerging incident:** After R42 takes 15% production traffic, a negative authorization test reveals cross-tenant data access. Simultaneously, alerts show audit logs missing the actor field. Some V2 transactions/events were already written and sent to the vendor; there is no evidence of real data loss yet.
 
-### 30.2. Nhiệm vụ
+### 30.2. Tasks
 
-1. Xác định **release boundary** và liệt kê ít nhất 10 stateful/security dependencies.
-2. Phân loại các thay đổi: reversible, conditional, partially reversible, fail-forward required hoặc unknown, kèm lý do.
-3. Xác định **critical security invariants** cho tenant isolation, transaction integrity, IAM/KMS, logging và artifacts.
-4. Viết **risk-based go/no-go** và các stop conditions trước khi mở thêm traffic.
-5. Đề xuất **ba lựa chọn recovery**: rollback application, feature disable/containment, fail-forward; so sánh security và business risks.
-6. Xác định liệu V1 còn có thể đọc dữ liệu trạng thái mới, event format V2 và K2 hay không; nêu test cần thiết.
-7. Lập kế hoạch quiesce/write replay và reconciliation với vendor để tránh duplicate transactions.
-8. Thiết kế một **rollback runbook** có owner, identity/permissions, bước thực hiện, checkpoints, rollback/fail-forward switch và monitoring.
-9. Lập bảng ít nhất **12 assertions** với positive/negative tests và evidence.
-10. Xác định trước khi rollback cần giữ những forensic/incident evidence gì, và cách giới hạn truy cập.
-11. Dùng giả định của BIA để xác định mốc đo RTO/RPO, không coi thời gian đổi traffic là accepted recovery.
-12. Thiết kế rehearsal cho schema/K2/queue với test data representative và failure injection an toàn.
-13. Đề xuất cách kiểm full population (regions, pods, consumers, queues) sau rollout/rollback.
-14. Đề xuất KPI readiness với required scenario denominator độc lập.
-15. Viết decision record ngắn phân biệt **confirmed gap**, **unknown**, **risk acceptance** và **not applicable**.
-16. Đề xuất hai preventive actions giúp release tương lai không tái phạm, một về artifact/version và một về cross-component compatibility.
+1. Define the **release boundary** and list at least 10 stateful/security dependencies.
+2. Classify changes as reversible, conditional, partially reversible, fail-forward required, or unknown, with rationale.
+3. Define **critical security invariants** for tenant isolation, transaction integrity, IAM/KMS, logging, and artifacts.
+4. Write **risk-based go/no-go** criteria and stop conditions before expanding traffic further.
+5. Propose **three recovery options**: application rollback, feature disable/containment, and fail-forward; compare security and business risks.
+6. Determine whether V1 can read new status data, V2 events, and K2; specify required tests.
+7. Plan write quiescing/replay and vendor reconciliation to prevent duplicate transactions.
+8. Design a **rollback runbook** with owners, identities/permissions, execution steps, checkpoints, rollback/fail-forward switch, and monitoring.
+9. Build a table of at least **12 assertions** with positive/negative tests and evidence.
+10. Identify which forensic/incident evidence must be preserved before rollback and how to restrict access.
+11. Use BIA assumptions to define RTO/RPO measurement milestones without treating traffic switch time as accepted recovery.
+12. Design a schema/K2/queue rehearsal with representative test data and safe fault injection.
+13. Propose how to verify the full population (regions, pods, consumers, queues) post-rollout/rollback.
+14. Propose readiness KPIs using an independent required-scenario denominator.
+15. Write a short decision record separating **confirmed gap**, **unknown**, **risk acceptance**, and **not applicable**.
+16. Propose two preventive actions for future releases—one on artifacts/versions and one on cross-component compatibility.
 
-### 30.3. Gợi ý hướng xử lý
+### 30.3. Suggested Approach
 
-**Điều chắc chắn:** trong phạm vi controlled test, authorization assertion FAIL; trong event test đã kiểm, actor field không xuất hiện như dự kiến. Đây là hai vấn đề security cần xử lý ngay; không tự suy ra đã có data breach.
+**What is certain:** within controlled testing, the authorization assertion FAILED; in tested events, the actor field is missing as observed. Both are immediate security issues; do not jump to declaring a real data breach.
 
-**Điều chưa rõ:** V1 có tương thích K2/schema/event format V2 không, vendor đã nhận/xử lý event nào, có thể restore trong RPO/RTO không. Do đó, **không thể tuyên bố rollback V1 an toàn khi chưa kiểm**.
+**What is unknown:** whether V1 is compatible with K2/schema/V2 event format, which events the vendor received/processed, and whether restoration meets RPO/RTO. Thus, **V1 rollback cannot be declared safe without testing**.
 
-**Phương án giảm rủi ro ngay:** dừng promotion và giới hạn chức năng gây lỗi; bảo vệ logging/evidence; cô lập export hoặc giới hạn quyền nếu phù hợp business/security approval; tiến hành incident triage khi evidence đủ.
+**Immediate risk reduction:** halt promotion and restrict the faulty function; protect logs/evidence; isolate exports or tighten privileges under business/security approval; start incident triage once evidence warrants.
 
-**Nhánh recovery:**
+**Recovery branches:**
 
-- Nếu V1 vẫn compatible và security-valid, dùng rollback có kiểm soát, rồi test đủ data/security assertions.
-- Nếu V1 không compatible, ưu tiên fix authorization/parser ở V2 hoặc fail-forward trong safe degraded mode.
-- Nếu phải restore data, đánh giá recovery point, RPO, replay, external effects và thẩm quyền; không restore tùy tiện.
-- Nếu nghi compromise, kích hoạt trusted recovery/IR path thay vì chỉ quay version.
+- If V1 proves compatible and security-valid, perform a controlled rollback and pass all data/security assertions.
+- If V1 is incompatible, prioritize fixing authorization/parser in V2 or failing forward in safe degraded mode.
+- If data must be restored, verify recovery point, RPO, replay, external effects, and authority; never restore arbitrarily.
+- If compromise is suspected, trigger trusted recovery/IR rather than merely reverting versions.
 
-### 30.4. Ví dụ tính kết quả phục hồi
+### 30.4. Recovery Timing Calculation Example
 
-Giả sử trong rehearsal có mốc:
+Suppose rehearsal milestones occur at:
 
-| Mốc | UTC |
+| Milestone | UTC |
 |---|---|
-| Disruption được xác nhận | 09:00 |
-| Quyết định recovery | 09:09 |
-| Route chuyển về stable | 09:18 |
-| Data reconciliation đạt | 09:30 |
-| Key + IAM + logging tests đạt | 09:42 |
-| Full business acceptance đạt | 09:49 |
+| Disruption confirmed | 09:00 |
+| Recovery decision | 09:09 |
+| Traffic routed to stable | 09:18 |
+| Data reconciliation passed | 09:30 |
+| Key + IAM + logging tests passed | 09:42 |
+| Full business acceptance achieved | 09:49 |
 
-Nếu các security assertions và data tests bắt buộc đều PASS, **accepted recovery duration = 49 phút**, đạt mục tiêu **RTO 60 phút** của kịch bản giả định. Việc RPO **10 phút** có đạt hay không chỉ xác định được khi biết mốc **last consistent recovery point**, không suy từ RTO 49 phút.
+Provided all mandatory security assertions and data tests PASS, **accepted recovery duration = 49 minutes**, meeting the hypothetical scenario's **60-minute RTO**. Whether the **10-minute RPO** was met can be determined only from the **last consistent recovery point** timestamp, not inferred from the 49-minute RTO.
 
-### 30.5. Thang đánh giá
+### 30.5. Evaluation Rubric
 
-| Tiêu chí | Đạt khi |
+| Criterion | Meets Expectations |
 |---|---|
-| **System scope** | Xác định runtime, data, keys, identities, queue, vendor và regions |
-| **Reversibility** | Không giả định backward compatibility khi chưa có test |
-| **Security** | Authz, least privilege, crypto, logs và artifact trust có assertions |
-| **Data integrity** | Có checkpoint, replay, dedupe, reconciliation và RPO |
-| **Decision** | Stop conditions, owner, authority, risk alternatives rõ |
-| **Recovery** | Có runbook thực thi được và fail-forward path nếu rollback không an toàn |
-| **Evidence** | Test IDs, source, timestamps, digests, limitations và custody |
-| **Verification** | Không kết luận rollback thành công trước business/security acceptance |
-| **Governance** | Exception đúng quyền, scope, expiry và history |
-| **Continuous** | Có trigger re-review khi schema/keys/vendor/security baseline đổi |
+| **System scope** | Identifies runtime, data, keys, identities, queues, vendors, and regions |
+| **Reversibility** | Never assumes backward compatibility without tests |
+| **Security** | Assertions cover authz, least privilege, crypto, logs, and artifact trust |
+| **Data integrity** | Covers checkpoints, replay, dedupe, reconciliation, and RPO |
+| **Decision** | Clear stop conditions, owners, authority, and risk alternatives |
+| **Recovery** | Executable runbook plus fail-forward path if rollback is unsafe |
+| **Evidence** | Test IDs, sources, timestamps, digests, limitations, and custody |
+| **Verification** | Never declares rollback successful prior to business/security acceptance |
+| **Governance** | Exceptions have proper authority, scope, expiry, and history |
+| **Continuous** | Defines re-review triggers when schemas/keys/vendors/baselines change |
 
-## 31. Checklist Rollback readiness trước, trong và sau release
+## 31. Rollback Readiness Checklist: Pre-, Mid-, and Post-Release
 
-### 31.1. Trước release
+### 31.1. Pre-Release
 
-- [ ] Release ID, scope, service owner, business criticality và impacted populations rõ.
-- [ ] Change impact bao gồm code/config, schema/data, IAM, keys, logging, network, queue và vendors.
-- [ ] RTO/RPO và business/security recovery criteria được định nghĩa từ bối cảnh BIA.
-- [ ] Đã phân loại fully/partially/non-reversible components bằng evidence.
-- [ ] Có rollback, containment hoặc fail-forward strategy cho từng risky dependency.
-- [ ] Old artifact/release candidate có digest/provenance, sẵn và trusted theo policy hiện hành.
-- [ ] Bản rollback không tái mở known critical vulnerability hoặc có decision phù hợp khi không thể tránh.
-- [ ] Application và database schema compatibility đã được test với dữ liệu đại diện.
-- [ ] Data checkpoints/backup/restore và replay/compensation được chuẩn bị.
-- [ ] KMS keys, certs, secrets, token/session semantics được kiểm với runtime cũ và mới.
-- [ ] IAM/DR/recovery permissions đủ thực thi nhưng least privilege, có emergency access.
-- [ ] Queues, batch jobs, third-party external effects có phương án pause/drain/reconcile.
-- [ ] Feature flags/kill switch đã được kiểm quyền, audit và side effects.
-- [ ] DNS/LB/mesh traffic switch có capacity và test draining/TTL phù hợp.
-- [ ] Canary sample, promotion criteria, security/business monitoring và rollback triggers rõ.
-- [ ] Có stop conditions, time budget, alternate strategy và escalation authority.
-- [ ] Runbook có người duyệt, version, exact scope và owner/backup owner.
-- [ ] Rehearsal đủ đại diện, có pass/fail evidence và limitations.
-- [ ] Evidence collector, SIEM/alert routes và log integrity hoạt động.
-- [ ] Data privacy/retention và regional processing conditions được review nếu ảnh hưởng.
-- [ ] Release gates có decision record, không biến UNKNOWN thành PASS.
-- [ ] Các ngoại lệ được approval, scope, expiry và remediation plan đúng governance.
+- [ ] Release ID, scope, service owner, business criticality, and impacted populations clear.
+- [ ] Change impact covers code/config, schema/data, IAM, keys, logging, network, queues, and vendors.
+- [ ] RTO/RPO and business/security recovery criteria defined from BIA context.
+- [ ] Components classified as fully/partially/non-reversible with evidence.
+- [ ] Rollback, containment, or fail-forward strategy exists per risky dependency.
+- [ ] Old artifact/release candidate has digest/provenance, remains available, and is trusted under current policy.
+- [ ] Rollback build avoids reopening known critical vulnerabilities, or holds valid decision where unavoidable.
+- [ ] App and DB schema compatibility tested with representative data.
+- [ ] Data checkpoints/backups/restores and replay/compensation prepared.
+- [ ] KMS keys, certs, secrets, and token/session semantics tested across old and new runtimes.
+- [ ] IAM/DR/recovery permissions suffice to execute yet remain least-privilege, with emergency access.
+- [ ] Queues, batch jobs, and third-party side effects have pause/drain/reconcile plans.
+- [ ] Feature flags/kill switches checked for permissions, audit, and side effects.
+- [ ] DNS/LB/mesh traffic switch has capacity and verified draining/TTL behavior.
+- [ ] Canary sample, promotion criteria, security/business monitoring, and rollback triggers clear.
+- [ ] Stop conditions, time budget, alternate strategy, and escalation authority defined.
+- [ ] Runbook approved, versioned, scoped accurately, with primary/backup owners.
+- [ ] Rehearsal sufficiently representative with pass/fail evidence and limitations.
+- [ ] Evidence collectors, SIEM/alert routes, and log integrity operational.
+- [ ] Data privacy/retention and regional processing rules reviewed if affected.
+- [ ] Release gates have decision records without turning UNKNOWN into PASS.
+- [ ] Exceptions properly approved, scoped, time-bound, with remediation plans.
 
-### 31.2. Khi kích hoạt rollback hoặc fail-forward
+### 31.2. When Triggering Rollback or Fail-Forward
 
-- [ ] Xác minh trigger, severity, scope, data quality và risk; gọi IR nếu cần.
-- [ ] Dừng promotion/freeze change phù hợp để giảm blast radius.
-- [ ] Bảo toàn logs, deployed state, data checkpoints, decision timestamps và evidence.
-- [ ] Xác nhận target artifact/config/version và security baseline hiện hành.
-- [ ] Kiểm khả năng lùi database/keys/queues mà không phá dữ liệu.
-- [ ] Kiểm operator context/permissions/region/service để tránh thao tác sai.
-- [ ] Ghi go/no-go decision, alternate plan và người phê duyệt.
-- [ ] Thực hiện traffic draining/quiesce jobs/writers theo runbook nếu cần.
-- [ ] Đo thời gian và ghi execution checkpoints có source.
-- [ ] Dừng khi stop condition xuất hiện, không cố ép rollback gây tổn thất lớn hơn.
-- [ ] Nếu backward rollback không an toàn, chuyển containment/fail-forward/recovery đã được duyệt.
-- [ ] Giữ communication/update cadence và đánh giá business/customer impact.
+- [ ] Verify trigger, severity, scope, data quality, and risk; engage IR if needed.
+- [ ] Halt promotion / freeze changes appropriately to curb blast radius.
+- [ ] Preserve logs, deployed state, data checkpoints, decision timestamps, and evidence.
+- [ ] Confirm target artifact/config/version and active security baseline.
+- [ ] Verify database/keys/queues can revert without data corruption.
+- [ ] Confirm operator context/permissions/region/service to avoid misdirected actions.
+- [ ] Log go/no-go decision, alternate plan, and approver.
+- [ ] Execute traffic draining / quiesce jobs/writers per runbook if needed.
+- [ ] Measure timing and log sourced execution checkpoints.
+- [ ] Stop if a stop condition hits; never force a rollback causing greater harm.
+- [ ] If backward rollback is unsafe, pivot to approved containment/fail-forward/recovery.
+- [ ] Maintain communications cadence and assess business/customer impact.
 
-### 31.3. Sau rollback hoặc alternate recovery
+### 31.3. Post-Rollback or Alternate Recovery
 
-- [ ] Tất cả affected assets/regions/pods/tenants có trạng thái runtime được xác minh.
-- [ ] Artifacts đang chạy đáp ứng trust, vulnerability và signing/provenance controls.
-- [ ] Positive/negative authentication và authorization tests đạt.
-- [ ] IAM/service roles, break-glass và temporary privileges có hiệu lực đúng scope.
-- [ ] Keys/secrets/certificates hợp lệ, không tái mở credential đã revoke.
-- [ ] Transaction/data reconciliation và RPO/data-loss assessment được hoàn tất.
-- [ ] Queue offsets, retry, idempotency, DLQ và external side effects được đối soát.
-- [ ] Audit events source→SIEM và alert routing được thử theo required classes.
-- [ ] Data encryption, retention, privacy và tenant boundaries vẫn phù hợp.
-- [ ] Business workflows, latency và critical functionality đã đạt acceptance.
-- [ ] Time-to-accepted-recovery được tính với mốc chính xác và công bố limitations.
-- [ ] Những test FAIL/INCONCLUSIVE vẫn được giữ riêng, không gộp vào PASS.
-- [ ] Residual risk, exception, owner và deadline được ghi nếu còn gap.
-- [ ] Logs/forensic evidence và decision history được lưu đúng quyền.
-- [ ] Điều kiện hoạt động của vendor/subprocessor đã được xác minh khi có liên quan.
-- [ ] Recovery/emergency access được thu hồi hoặc review lại.
-- [ ] Incident/finding được liên kết với remediation, root cause và preventive controls.
-- [ ] Runbook, compatibility matrix, rollback candidate và artifact retention được cập nhật.
-- [ ] Monitoring window theo business/security cycles được hoàn tất hoặc có owner theo dõi tiếp.
-- [ ] Khả năng rollback ở release sau được kiểm lại khi schema/key/vendor thay đổi.
-- [ ] Closure chỉ được duyệt khi có evidence đúng phạm vi và thẩm quyền.
+- [ ] Runtime state verified across all affected assets/regions/pods/tenants.
+- [ ] Running artifacts satisfy trust, vulnerability, and signing/provenance controls.
+- [ ] Positive/negative authentication and authorization tests pass.
+- [ ] IAM/service roles, break-glass, and temporary privileges scoped accurately.
+- [ ] Keys/secrets/certificates valid; no revoked credentials reactivated.
+- [ ] Transaction/data reconciliation and RPO/data-loss assessment finished.
+- [ ] Queue offsets, retries, idempotency, DLQs, and external side effects reconciled.
+- [ ] Source → SIEM audit events and alert routing tested across required classes.
+- [ ] Data encryption, retention, privacy, and tenant boundaries remain valid.
+- [ ] Business workflows, latency, and critical functionality accepted.
+- [ ] Time-to-accepted-recovery calculated with exact milestones and disclosed limitations.
+- [ ] FAIL/INCONCLUSIVE tests kept separate, not merged into PASS.
+- [ ] Residual risks, exceptions, owners, and deadlines logged for any remaining gaps.
+- [ ] Logs/forensic evidence and decision history stored with proper permissions.
+- [ ] Vendor/subprocessor operating conditions verified when relevant.
+- [ ] Recovery/emergency privileges revoked or re-reviewed.
+- [ ] Incidents/findings linked to remediation, root cause, and preventive controls.
+- [ ] Runbooks, compatibility matrices, rollback candidates, and artifact retention updated.
+- [ ] Monitoring window aligned with business/security cycles completed or handed to an owner.
+- [ ] Future release rollback readiness rechecked whenever schemas/keys/vendors change.
+- [ ] Closure approved only with properly scoped and authorized evidence.
 
-## Kết luận
+## Conclusion
 
-**Rollback readiness là một năng lực phục hồi có thể chứng minh, không phải nút hoàn tác.** Release có thể thay code, dữ liệu, privileges, keys, audit pipeline, queue, vendors và các ranh giới tin cậy. Muốn khôi phục an toàn phải biết thành phần nào có thể đảo, những tác động nào không thể đảo, và trường hợp nào cần fail-forward, containment hay trusted recovery. Một bản cũ từng chạy ổn định cũng có thể không còn phù hợp với security baseline hoặc dữ liệu hiện hành.
+**Rollback readiness is a demonstrable recovery capability, not an undo button.** A release can alter code, data, privileges, keys, audit pipelines, queues, vendors, and trust boundaries. Safe recovery requires knowing which components are reversible, which effects are irreversible, and when fail-forward, containment, or trusted recovery is necessary. Even an older version that once ran reliably may no longer fit current security baselines or data.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, rollback readiness được chứng minh bằng chuỗi **release scope → reversibility/security impact → rollback/fail-forward strategy → readiness gates → trusted artifacts và dependencies → rehearsal → authorized decision → controlled execution → business/data/security verification → evidence/verified closure → monitoring và cải tiến**. Khi mỗi khâu có owner, acceptance criteria, bằng chứng đáng tin, kiểm thử thực tế và giới hạn được công bố, rollback trở thành một phần hiệu quả của **release assurance liên tục**, giúp giảm tác động khi thay đổi thất bại mà không phải hy sinh tính toàn vẹn dữ liệu và các kiểm soát bảo mật quan trọng.
-
-
-
-
-
+In **SECURITY_SECURITY_ASSURANCE**, rollback readiness is substantiated through the chain: **release scope → reversibility/security impact → rollback/fail-forward strategy → readiness gates → trusted artifacts and dependencies → rehearsal → authorized decision → controlled execution → business/data/security verification → evidence/verified closure → monitoring and improvement**. When each link has an owner, acceptance criteria, trustworthy evidence, realistic testing, and disclosed limitations, rollback becomes an effective pillar of **continuous release assurance**, curbing impact when changes fail without sacrificing data integrity or critical security controls.

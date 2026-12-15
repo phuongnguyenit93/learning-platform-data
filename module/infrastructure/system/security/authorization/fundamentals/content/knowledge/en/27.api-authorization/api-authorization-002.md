@@ -1,20 +1,20 @@
-# API scope — Giới hạn phạm vi quyền truy cập API
+# API scope — Restricting API access privilege boundaries
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **API scope** là một cách biểu diễn **phạm vi quyền được cấp cho một access token hoặc một client**, khác với authentication, role và quyền trên từng object.
-2. Phân biệt **scope được yêu cầu**, **scope được cấp thực tế**, **scope nằm trong access token**, **permission của người dùng** và **quyền hiệu lực tại API resource server**.
-3. Thiết kế scope theo nguyên tắc **least privilege**, có tên gọi/action rõ ràng, audience và tenant/resource boundary được xác minh; tránh wildcard scope quá rộng.
-4. Enforce scope tại **server-side PEP**, kết hợp subject – action – resource – context, RBAC, ABAC, ownership/ReBAC, tenant, field-level và SoD; nhận diện **BFLA, BOLA/IDOR, confused deputy, token replay, scope confusion**.
-5. Viết policy TypeScript, handler và SQL tenant-scoped, xây dựng kiểm thử scope thiếu/sai audience/tenant/actor, xử lý expiry, revocation, batch, async worker, audit và TOCTOU.
+1. Explain **API scope** as a way to represent the **privilege boundary granted to an access token or a client**, distinct from authentication, roles, and per-object permissions.
+2. Distinguish **requested scope**, **actually granted scope**, **scope carried in an access token**, **user permissions**, and **effective authorization at the API resource server**.
+3. Design scopes following **least privilege**, with clear names/actions and verified audience and tenant/resource boundaries; avoid overly broad wildcard scopes.
+4. Enforce scopes at the **server-side PEP**, combining subject – action – resource – context, RBAC, ABAC, ownership/ReBAC, tenant, field-level, and SoD; recognize **BFLA, BOLA/IDOR, confused deputy, token replay, and scope confusion**.
+5. Write TypeScript policies, handlers, and tenant-scoped SQL, build tests for missing scope or wrong audience/tenant/actor, and handle expiry, revocation, batches, async workers, audits, and TOCTOU.
 
-## 1. API scope là gì?
+## 1. What is API scope?
 
-Một ứng dụng có thể cung cấp nhiều API: đọc tài liệu, sửa nội dung, duyệt tài liệu, xuất báo cáo hay quản lý thành viên. Không phải **mọi access token** được phép gọi **mọi API**.
+An application may expose many APIs: reading documents, editing content, approving documents, exporting reports, or managing members. Not **every access token** is allowed to invoke **every API**.
 
-**API scope** diễn tả tập loại thao tác/phạm vi mà một token được cấp phép yêu cầu. Trong các hệ thống dùng OAuth 2.0, `scope` thường là một hay nhiều chuỗi định danh quyền, ví dụ:
+**API scope** expresses the set of operation categories/boundaries that a token is granted to request. In systems using OAuth 2.0, `scope` is typically one or more permission identifier strings, for example:
 
 ~~~text
 documents.read
@@ -23,16 +23,16 @@ documents.approve
 reports.export
 ~~~
 
-Một access token chỉ có `documents.read` không được tự gọi endpoint `PATCH /documents/:id` vốn yêu cầu `documents.write`. Nếu muốn xét `document.approve`, cần một scope approval riêng theo thiết kế minh họa.
+An access token carrying only `documents.read` must not be allowed to call `PATCH /documents/:id` which requires `documents.write`. To perform `document.approve`, a separate approval scope is required under the illustrative design.
 
-**Nhưng scope chỉ là một phần của authorization.** Token có `documents.read` **không tự chứng minh** actor được đọc document `D-701` thuộc tenant khác, folder khác hoặc có phân loại restricted.
+**However, scope is only one part of authorization.** A token with `documents.read` **does not prove by itself** that the actor may read document `D-701` belonging to another tenant, another folder, or carrying a restricted classification.
 
-### Ví dụ trong ứng dụng đa tenant
+### Example in a multi-tenant application
 
 ~~~text
 Actor: Minh
 Client: mobile-app
-Tenant membership: editor ở T-A
+Tenant membership: editor in T-A
 Access token audience: document-api
 Access token scopes: documents.read, documents.write
 
@@ -47,28 +47,28 @@ Document D-B9:
   status = draft
 ~~~
 
-Theo policy mẫu:
+Under the sample policy:
 
-- Minh **có thể được phép** đọc `D-A1` và cập nhật nội dung nếu mọi điều kiện khác đạt.
-- Minh **không được** sửa `D-B9` dù token có `documents.write`: token không cấp membership/ownership ở `T-B`.
-- Minh **không được** duyệt `D-A1` chỉ nhờ `documents.write`: approval là action riêng, còn phải kiểm permission, trạng thái và SoD.
+- Minh **may be permitted** to read `D-A1` and update its content if all other conditions are met.
+- Minh **cannot** edit `D-B9` even though the token has `documents.write`: the token does not grant membership/ownership in `T-B`.
+- Minh **cannot** approve `D-A1` solely via `documents.write`: approval is a separate action that still requires checking permission, state, and SoD.
 
-Điều này phù hợp với module `SECURITY_AUTHORIZATION_FUNDAMENTALS`: xác định rõ **ai** (subject), **làm gì** (action), **trên tài nguyên nào** (resource), **trong điều kiện nào** (context), rồi server quyết định và thực thi.
+This aligns with the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module: explicitly determine **who** (subject), **does what** (action), **on which resource** (resource), **under what conditions** (context), and then have the server decide and enforce.
 
-## 2. Scope không phải role, permission hay object grant
+## 2. Scope is not a role, permission, or object grant
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ | Không chứng minh được |
+| Concept | Question answered | Example | What it does not prove |
 | --- | --- | --- | --- |
-| **Authentication** | Ai hoặc client nào đang gọi? | Access token hợp lệ của Minh | Minh có thể sửa `D-A1` |
-| **API scope** | Token được dùng để yêu cầu loại API/action nào? | `documents.write` | Minh có quyền với mọi document |
-| **Role / RBAC** | Actor có nhóm permission nào tại phạm vi được gán? | `editor` tại `T-A` | Token đã được cấp scope write |
-| **Object-level** | Có quyền trên đúng đối tượng? | Minh là owner `D-A1` | Được làm mọi action trên `D-A1` |
-| **Tenant isolation** | Subject/resource có cùng ranh giới khách hàng hợp lệ? | Membership active `T-A` | Được đọc mọi row ở `T-A` |
-| **ABAC/context** | Trạng thái/điều kiện có đạt? | Document `draft` | Được sửa tài liệu đã approved |
-| **Field-level** | Được đọc/sửa cột nào? | Đọc `title`, không đọc `bankAccount` | Được serialize toàn bộ ORM entity |
-| **Delegation/ACL** | Có grant quan hệ hoặc ủy quyền cụ thể? | Lan đọc `D-A1` theo grant còn hạn | Có thể truyền grant tiếp vô hạn |
+| **Authentication** | Who or which client is calling? | Valid access token for Minh | Minh can edit `D-A1` |
+| **API scope** | Which category of API/action may the token request? | `documents.write` | Minh has access to every document |
+| **Role / RBAC** | Which permission bundle does the actor hold at the assigned scope? | `editor` in `T-A` | The token was granted write scope |
+| **Object-level** | Does the actor have rights on the exact object? | Minh is owner of `D-A1` | Allowed to perform every action on `D-A1` |
+| **Tenant isolation** | Do subject/resource share a valid customer boundary? | Active membership in `T-A` | Allowed to read every row in `T-A` |
+| **ABAC/context** | Are status/conditions satisfied? | Document is `draft` | Allowed to edit approved documents |
+| **Field-level** | Which columns may be read/modified? | Read `title`, not `bankAccount` | Allowed to serialize full ORM entity |
+| **Delegation/ACL** | Is there a specific relationship or delegation grant? | Lan reads `D-A1` via unexpired grant | Can re-delegate endlessly |
 
-Một điều kiện hợp lệ thường là giao của nhiều kiểm soát:
+A valid condition is typically the intersection of multiple controls:
 
 \[
 \operatorname{Permit}
@@ -81,50 +81,50 @@ Một điều kiện hợp lệ thường là giao của nhiều kiểm soát:
 \land\operatorname{ContextAllows}
 \]
 
-**Không được thay các điều kiện bắt buộc bằng OR.** Ví dụ sai:
+**Mandatory conditions must never be replaced with OR.** Wrong example:
 
 ~~~text
 if (tokenHas("documents.write") || userIsOwner || sameTenant) Permit;
 ~~~
 
-Chỉ cần token có write scope là biểu thức trên cho phép ghi tài liệu của người khác hoặc tenant khác. Scope là **điều kiện cần** trong policy ví dụ, nhưng **không phải điều kiện đủ**.
+Merely having a write scope causes the expression above to allow writing another user's or another tenant's document. Scope is a **necessary condition** in the example policy, but **not a sufficient condition**.
 
-## 3. Scope được yêu cầu khác scope được cấp
+## 3. Requested scope differs from granted scope
 
-Trong OAuth 2.0, client có thể **đề nghị** scope ở authorization request hoặc token request. Authorization server quyết định scope thực được cấp theo client registration, người dùng, consent, policy và grant type.
+In OAuth 2.0, a client may **request** scopes in an authorization request or token request. The authorization server decides the scopes actually granted based on client registration, user, consent, policy, and grant type.
 
 ~~~text
-Client yêu cầu:
+Client requests:
   scope = "documents.read documents.write reports.export"
 
-Authorization server cấp:
+Authorization server grants:
   scope = "documents.read"
 
-Resource server nhận access token:
-  được xét như token chỉ có documents.read.
+Resource server receives access token:
+  evaluated as a token with only documents.read.
 ~~~
 
-**Không dùng tập scope client đã yêu cầu làm quyền thực tế.** Access token được cấp có thể **hẹp hơn** đề nghị; resource server phải lấy scope từ token đã xác minh hoặc introspection của authorization server.
+**Never use the scopes requested by the client as the effective privileges.** The granted access token may be **narrower** than requested; the resource server must take scopes from the verified token or authorization server introspection.
 
-### Ba thời điểm khác nhau
+### Three distinct moments
 
-| Thời điểm | Bên kiểm soát | Điều cần bảo vệ |
+| Moment | Controlling party | What must be protected |
 | --- | --- | --- |
-| **Đăng ký/định nghĩa scope** | API owner/PAP và authorization server | Ý nghĩa scope, scope nào có thể cấp cho client nào |
-| **Cấp access token** | Authorization server | Người dùng/client, consent, grant type, token audience, scopes thực cấp |
-| **Sử dụng token** | Resource server / PEP + PDP | Signature/introspection, issuer/audience, scope, actor/resource/tenant/context |
+| **Scope registration/definition** | API owner/PAP and authorization server | Scope semantics, which scopes may be granted to which clients |
+| **Access token issuance** | Authorization server | User/client, consent, grant type, token audience, actually granted scopes |
+| **Token usage** | Resource server / PEP + PDP | Signature/introspection, issuer/audience, scope, actor/resource/tenant/context |
 
-Từ “scope” trong OAuth **không buộc mọi API phải dùng cùng quy ước tên**. `documents.read` và `documents:read` đều có thể là tên scope do hệ thống định nghĩa. Ý nghĩa và cách ánh xạ action phải được ghi trong contract và permission catalog, không được tự suy chỉ bằng dấu chấm hoặc dấu hai chấm.
+The word "scope" in OAuth **does not force every API to use the same naming convention**. Both `documents.read` and `documents:read` can be system-defined scope names. Semantics and action mappings must be documented in the contract and permission catalog, never guessed merely from dots or colons.
 
-### Consent không tự cấp mọi quyền nghiệp vụ
+### Consent does not automatically grant all business permissions
 
-Người dùng bấm “Cho phép ứng dụng đọc tài liệu” có thể chấp thuận client yêu cầu scope, nhưng không vì thế được đọc tài liệu của người khác hoặc tenant khác. Consent là một phần của cấp quyền cho client, **không thay thế** authorization trên tài nguyên đích.
+A user clicking "Allow application to read documents" may approve the client requesting the scope, yet that does not permit reading another user's or another tenant's documents. Consent is part of authorizing the client, **not a substitute** for authorization on the target resource.
 
-## 4. Scope được mang qua access token ra sao?
+## 4. How is scope carried in an access token?
 
-### Token chứa scope ở dạng chuỗi
+### Tokens carrying scopes as a string
 
-Nhiều hệ thống biểu diễn scope trong một claim chuỗi phân tách bằng khoảng trắng:
+Many systems represent scopes in a space-delimited string claim:
 
 ~~~json
 {
@@ -137,23 +137,23 @@ Nhiều hệ thống biểu diễn scope trong một claim chuỗi phân tách b
 }
 ~~~
 
-**Đây là payload JSON minh họa, không phải access token thật hoặc bằng chứng đã được ký.** JWT cần được xác minh bằng thư viện chuẩn với issuer, audience, signature, thuật toán, expiry và các điều kiện phù hợp. Không parse JSON từ một bearer string rồi tin các claim.
+**This is an illustrative JSON payload, not a real access token or signed proof.** JWTs must be verified using a standard library for issuer, audience, signature, algorithm, expiry, and relevant constraints. Never parse JSON from a bearer string and trust its claims directly.
 
-Một số nhà cung cấp có thể dùng `scp`, claim chứa danh sách hoặc quyền dạng ứng dụng riêng. **Cách ánh xạ tùy nhà cung cấp**: adapter authentication phải chuẩn hóa về tập scope hợp lệ **sau khi xác minh token** và phân biệt nguồn/loại quyền. Không tự gộp mọi claim có tên giống “permissions” thành OAuth scopes.
+Some providers use `scp`, an array claim, or dedicated application permission claims. **Mapping varies by provider**: the authentication adapter must normalize into a valid set of scopes **after verifying the token** and distinguish claim sources/types. Never blindly merge any claim named like "permissions" into OAuth scopes.
 
-### Token không bắt buộc là JWT
+### Tokens do not have to be JWTs
 
-Access token có thể là **opaque token**, không thể giải nghĩa trong resource server. Khi đó API có thể sử dụng **token introspection** hoặc cơ chế xác thực tin cậy tương đương để xác minh tính active, audience, scope, expiry và các thuộc tính cần thiết.
+An access token can be an **opaque token** that cannot be parsed inside the resource server. In that case, the API can use **token introspection** or an equivalent trusted verification mechanism to verify active status, audience, scope, expiry, and required attributes.
 
-**Không có quy tắc “mọi access token đều phải giải mã JWT”.** Chiến lược xác minh tùy kiến trúc của authorization server/resource server.
+**There is no rule saying "every access token must be decoded as a JWT."** Verification strategy depends on the authorization server/resource server architecture.
 
-### Access token khác ID token
+### Access token vs. ID token
 
-Trong hệ thống dùng OpenID Connect, **ID token** chủ yếu là bằng chứng thông tin đăng nhập dành cho client và có audience/semantics riêng. **Không dùng ID token thay access token để gọi API** trừ khi có một giao thức được thiết kế rõ cho trường hợp đó. Resource server cần xác minh token đúng loại và audience của chính API.
+In systems using OpenID Connect, an **ID token** primarily proves login information for the client and has its own audience/semantics. **Do not use an ID token in place of an access token to call an API** unless a specific protocol is explicitly designed for that case. The resource server must verify the right token type and its own API audience.
 
-### Scope không thể “nối thêm” bởi client
+### Scopes cannot be "appended" by the client
 
-Không an toàn:
+Unsafe:
 
 ~~~http
 PATCH /documents/D-A1 HTTP/1.1
@@ -161,14 +161,14 @@ Authorization: Bearer <read-only-access-token>
 X-OAuth-Scopes: documents.write
 Content-Type: application/json
 
-{"title":"Thay đổi"}
+{"title":"Modified"}
 ~~~
 
-Header `X-OAuth-Scopes` do client tự gửi **không thêm quyền vào token**. Server chỉ dùng token/introspection đã được xác minh cùng các policy liên quan.
+An `X-OAuth-Scopes` header sent by the client **does not add privileges to the token**. The server only uses the verified token/introspection along with related policies.
 
-## 5. Kiểm issuer, audience và token type trước khi xét scope
+## 5. Check issuer, audience, and token type before evaluating scope
 
-**Scope có cùng tên nhưng cấp cho API khác không nhất thiết có ý nghĩa tại API hiện tại.**
+**A scope with the same name issued for another API does not necessarily hold meaning at the current API.**
 
 ~~~text
 Token A:
@@ -180,80 +180,80 @@ Token B:
   scope = documents.write
 ~~~
 
-Document API phải chấp nhận **Token A** nếu mọi điều kiện khác đạt; **không chấp nhận Token B chỉ vì có chuỗi `documents.write`**. Nếu audience không đúng, token không phải căn cứ quyền ở resource server này.
+The Document API should accept **Token A** if all other conditions pass; **never accept Token B merely because it contains the string `documents.write`**. If the audience does not match, the token is not an authorization basis at this resource server.
 
-### Các kiểm tra tối thiểu ở lớp xác thực
+### Minimum checks at the authentication layer
 
-- Token do **issuer đáng tin** phát hành; issuer phải được cấu hình cụ thể.
-- Chữ ký/JWK/thuật toán được xác minh an toàn khi áp dụng JWT.
-- `aud` chứa đúng resource server/API được thiết kế; không dùng nhầm token của service khác.
-- Token còn hạn `exp` và đáp ứng `nbf` nếu có.
-- Token type và các binding liên quan đúng với endpoint.
-- Token không bị vô hiệu hóa theo cơ chế revocation/introspection/freshness của hệ thống.
-- Client/token binding được xác minh nếu giải pháp có sender-constrained token.
-- Chỉ sau đó **chuẩn hóa và xét scope được cấp thực tế**.
+- Token issued by a **trusted issuer**; the issuer must be explicitly configured.
+- Signature/JWK/algorithm securely verified when using JWTs.
+- `aud` contains the exact intended resource server/API; do not misuse tokens meant for other services.
+- Token is within `exp` and satisfies `nbf` if present.
+- Token type and related bindings match the endpoint.
+- Token has not been invalidated under the system's revocation/introspection/freshness mechanisms.
+- Client/token binding is verified if the solution uses sender-constrained tokens.
+- Only then **normalize and evaluate the actually granted scopes**.
 
-**Scope check không được đứng trước xác minh token** như một “đường tắt” xử lý JSON chưa được chứng thực.
+**Scope checks must not precede token verification** as a "shortcut" processing unauthenticated JSON.
 
-### Audience confusion và replay
+### Audience confusion and replay
 
-Nếu hai API dùng chung JWT key và cùng tin mọi audience, attacker có thể đưa token cấp cho API ít đặc quyền sang API nhạy cảm. Cần xác minh `aud` tại **mỗi resource server**, không coi việc token “đúng chữ ký” là đủ.
+If two APIs share a JWT key and both trust any audience, an attacker can take a token issued for a lower-privileged API and send it to a sensitive API. `aud` must be verified at **each resource server**, rather than assuming a "valid signature" is enough.
 
-Bearer token bị lộ có thể bị dùng lại bởi bên thứ ba trong thời gian còn hiệu lực. TLS, lưu token an toàn, TTL ngắn, revocation và các mô hình sender-constrained (khi cần) hỗ trợ giảm rủi ro; nhưng không thay kiểm resource scope.
+A leaked bearer token can be replayed by third parties while still valid. TLS, secure token storage, short TTLs, revocation, and sender-constrained models (when needed) help mitigate risks, yet do not replace resource-scope checks.
 
-## 6. Thiết kế tên scope và ý nghĩa nghiệp vụ
+## 6. Designing scope names and business meaning
 
-Một catalog scope mẫu:
+A sample scope catalog:
 
-| Scope | Ý nghĩa chính | Action API tương ứng | Điều không được suy ra |
+| Scope | Primary meaning | Corresponding API action | What must not be inferred |
 | --- | --- | --- | --- |
-| `documents.read` | Cho phép token yêu cầu đọc tài liệu | `document.read` | Không mở document ngoài tenant/owner/ACL |
-| `documents.write` | Cho phép token yêu cầu sửa nội dung thông thường | `document.updateContent` | Không tự cấp approve/delete/transfer |
-| `documents.approve` | Cho phép token yêu cầu duyệt | `document.approve` | Không bỏ qua SoD, trạng thái, approval workflow |
-| `documents.export` | Cho phép token yêu cầu xuất | `document.export` | Không tự xuất mọi field/tenant |
-| `attachments.download` | Cho phép yêu cầu tải file | `attachment.download` | Không bỏ qua parent object và classification |
-| `memberships.read` | Cho phép đọc danh sách thành viên đúng scope | `membership.read` | Không đọc mọi tenant |
-| `memberships.manage` | Cho phép đề nghị thao tác thành viên | `membership.invite` | Không cấp role nhạy cảm tùy ý |
-| `audit.events.read` | Cho phép token yêu cầu đọc audit | `audit.events.read` | Không bỏ qua audit case, field masking |
+| `documents.read` | Allows token to request reading documents | `document.read` | Does not open documents outside tenant/owner/ACL |
+| `documents.write` | Allows token to request ordinary content edits | `document.updateContent` | Does not auto-grant approve/delete/transfer |
+| `documents.approve` | Allows token to request approval | `document.approve` | Does not bypass SoD, state, or approval workflow |
+| `documents.export` | Allows token to request exports | `document.export` | Does not export all fields/tenants |
+| `attachments.download` | Allows requesting file downloads | `attachment.download` | Does not bypass parent object and classification |
+| `memberships.read` | Allows reading member list within scope | `membership.read` | Cannot read all tenants |
+| `memberships.manage` | Allows proposing membership operations | `membership.invite` | Cannot arbitrarily grant sensitive roles |
+| `audit.events.read` | Allows token to request reading audits | `audit.events.read` | Does not bypass audit case or field masking |
 
-Những tên scope này là **quy ước minh họa trong bài**; không phải scope chuẩn được mọi authorization server hỗ trợ. Chúng cần được đăng ký, tài liệu hóa và mapping nhất quán.
+These scope names are **illustrative conventions for this lesson**; they are not standard scopes supported by every authorization server. They must be registered, documented, and mapped consistently.
 
-### Scope quá rộng dễ dẫn đến lỗi gì?
+### What flaws do overly broad scopes cause?
 
-Ví dụ một scope duy nhất `admin` cho mọi API:
+For example, a single `admin` scope for all APIs:
 
 ~~~text
 admin
-  -> đọc mọi document?
-  -> đổi IAM?
-  -> xóa audit?
-  -> tạo export?
-  -> duyệt mọi expense?
+  -> read every document?
+  -> change IAM?
+  -> delete audits?
+  -> generate exports?
+  -> approve every expense?
 ~~~
 
-Một chuỗi rộng với ngữ nghĩa mơ hồ khiến authorization khó review. Nếu client chỉ cần `documents.read`, không nên cấp wildcard `*` hoặc `admin`. Ngay cả khi scope rộng được cấp hợp pháp, domain policy vẫn phải giới hạn tenant, object, action và context.
+One broad string with vague semantics makes authorization hard to review. If a client only needs `documents.read`, do not issue a wildcard `*` or `admin`. Even when a broad scope is legitimately issued, domain policy must still restrict tenant, object, action, and context.
 
-### Scope đặt theo capability, không chỉ theo URL
+### Name scopes by capability, not just by URL
 
-Một API có thể dùng:
+An API may use:
 
 ~~~text
-GET  /documents/:id            -> documents.read
-GET  /documents/:id/attachments -> attachments.download (hoặc read metadata riêng)
-PATCH /documents/:id/content   -> documents.write
-POST /documents/:id/approve    -> documents.approve
-POST /documents/:id/export     -> documents.export
+GET  /documents/:id             -> documents.read
+GET  /documents/:id/attachments -> attachments.download (or separate metadata read)
+PATCH /documents/:id/content    -> documents.write
+POST /documents/:id/approve     -> documents.approve
+POST /documents/:id/export      -> documents.export
 ~~~
 
-**Không suy toàn bộ permission chỉ bằng method GET/POST.** Một GET có thể xuất dữ liệu nhạy cảm; một POST có thể là search chỉ đọc; một PATCH có thể thực thi approve. Scope phải gắn **canonical business action** mà server thực hiện.
+**Do not infer full permissions solely from GET/POST methods.** A GET may export sensitive data; a POST may be a read-only search; a PATCH may execute approval. Scopes must bind to the **canonical business action** executed by the server.
 
-## 7. Token scope và RBAC là hai lớp giao nhau
+## 7. Token scope and RBAC are two intersecting layers
 
-Giả sử:
+Suppose:
 
 ~~~text
 Actor Minh:
-  editor tại tenant T-A
+  editor in tenant T-A
   permissions: document.read, document.updateContent
 
 Client web-app:
@@ -263,11 +263,11 @@ Request:
   PATCH /documents/D-A1/content
 ~~~
 
-Mặc dù Minh có role editor, token chỉ có `documents.read` nên **Deny** khi cập nhật. Ngược lại:
+Even though Minh has the editor role, the token only carries `documents.read`, resulting in **Deny** on update. Conversely:
 
 ~~~text
 Actor Hoa:
-  viewer tại T-A
+  viewer in T-A
   permissions: document.read
 
 Client desktop:
@@ -277,27 +277,27 @@ Request:
   PATCH /documents/D-A1/content
 ~~~
 
-Dù token có write scope, Hoa không có permission update từ role, nên **Deny**.
+Even though the token has the write scope, Hoa lacks update permission from her role, resulting in **Deny**.
 
-### Ma trận căn cứ Permit
+### Permit basis matrix
 
-| Scope của token | Role permission của actor | Quan hệ object/context | Kết quả cập nhật |
+| Token scope | Actor role permission | Object/context relationship | Update outcome |
 | --- | --- | --- | --- |
-| `documents.write` | `document.updateContent` | Đúng owner/tenant/draft | Có thể Permit |
-| Thiếu write | Có update | Đúng owner/tenant/draft | Deny vì scope |
-| Có write | Thiếu update | Đúng owner/tenant/draft | Deny vì role |
-| Có write | Có update | Không phải owner | Deny vì object |
-| Có write | Có update | Resource khác tenant | Deny vì tenant |
-| Có write | Có update | Status approved | Deny vì context |
-| Có write | Có update | PDP/PIP lỗi | Không thực thi |
+| `documents.write` | `document.updateContent` | Valid owner/tenant/draft | May Permit |
+| Missing write | Has update | Valid owner/tenant/draft | Deny due to scope |
+| Has write | Missing update | Valid owner/tenant/draft | Deny due to role |
+| Has write | Has update | Not owner | Deny due to object |
+| Has write | Has update | Resource in another tenant | Deny due to tenant |
+| Has write | Has update | Status approved | Deny due to context |
+| Has write | Has update | PDP/PIP failure | Do not execute |
 
-### Vì sao “có scope” chưa phải user consent cho mọi action?
+### Why "having a scope" is not user consent for every action
 
-OAuth scope giới hạn **quyền client có thể yêu cầu** theo grant được cấp. Hệ thống authorization vẫn phải quyết định actor có đủ quyền trên resource cụ thể không. Không dùng scope như lối đi tắt để bỏ kiểm membership, SoD hoặc classification.
+OAuth scope limits **what the client may request** under an issued grant. The authorization system must still decide whether the actor has sufficient rights on the specific resource. Do not treat scope as a shortcut to skip membership, SoD, or classification checks.
 
-## 8. Scope với người dùng và service account khác nhau
+## 8. Scopes differ for users versus service accounts
 
-Một ứng dụng có thể dùng nhiều cách lấy access token. Hai tình huống thường gặp:
+An application may obtain access tokens in multiple ways. Two common situations:
 
 ### Delegated/user-context access token
 
@@ -308,7 +308,7 @@ token scopes = documents.read
 resource = D-A1
 ~~~
 
-API cần xét **scope token, quyền của Minh, tenant, resource** và context. Với OAuth authorization code, client nhận token được cấp trong ngữ cảnh user và chính sách consent/authorization server.
+The API must evaluate **token scope, Minh's permissions, tenant, resource**, and context. With OAuth authorization code, the client receives a token issued in the user's context under consent and authorization server policies.
 
 ### Application/client-credentials access token
 
@@ -319,101 +319,101 @@ token scopes/permissions = documents.index
 resource = document D-A1
 ~~~
 
-Trong client credentials, có thể **không có end-user**. Quyền phải gắn với **client/service principal và service authorization policy**. Không tự đặt `userId=admin` để biến app-only token thành quyền user.
+In client credentials, there may be **no end-user**. Privileges must attach to the **client/service principal and service authorization policy**. Do not inject `userId=admin` to convert an app-only token into user privileges.
 
-Một số nhà cung cấp phân biệt **delegated scopes** với **application permissions/app roles** bằng claim hoặc grant type khác nhau. Resource server phải xác định loại token/claim theo hợp đồng issuer. **Không lấy claim scope của app-only token rồi suy ra nó có role user nào đó**.
+Some providers distinguish **delegated scopes** from **application permissions/app roles** using different claims or grant types. The resource server must identify token/claim kinds per the issuer contract. **Never take a scope claim from an app-only token and infer it carries some user role.**
 
-### Bảng so sánh
+### Comparison table
 
-| Tiêu chí | User-delegated token | App-only/service token |
+| Criterion | User-delegated token | App-only/service token |
 | --- | --- | --- |
-| Danh tính quan trọng | User + client + effective subject | Service/client principal |
-| Scope/permission | Grant cho client trong context user | Grant cho workload/service theo policy |
-| Object authorization | Thường theo user role/owner/relation | Theo resource scope của service và task |
-| Tenant | Tenant membership/context của user | Tenant/service grant cụ thể, không wildcard |
-| SoD/impersonation | Actor thực và effective subject | Không giả làm user nếu không có delegation |
-| Audit | User, client, token/grant provenance | Service principal, job/actor nguồn nếu acting-on-behalf |
+| Key identity | User + client + effective subject | Service/client principal |
+| Scope/permission | Granted to client in user context | Granted to workload/service by policy |
+| Object authorization | Usually by user role/owner/relation | By service resource scope and task |
+| Tenant | User's tenant membership/context | Specific tenant/service grant, no wildcard |
+| SoD/impersonation | Actual actor and effective subject | Must not impersonate a user without delegation |
+| Audit | User, client, token/grant provenance | Service principal, source job/actor if acting-on-behalf |
 
-**Scope cùng tên nhưng grant type khác nhau có thể mang ý nghĩa khác nhau**. Bảo đảm authorization service phân biệt principal type và action semantics để tránh confused deputy.
+**Scopes with the same name under different grant types can carry different meanings.** Ensure the authorization service distinguishes principal types and action semantics to prevent confused deputy issues.
 
-## 9. Tenant, object và field: ba lớp scope cần rõ
+## 9. Tenant, object, and field: three distinct scope layers
 
-Chữ “scope” có thể dùng cho nhiều khái niệm:
+The word "scope" can refer to multiple concepts:
 
-1. **OAuth API scope:** `documents.read` — loại API/action token được dùng.
-2. **Tenant scope:** `T-A` — tổ chức/khách hàng mà principal được phép làm việc.
-3. **Resource/field scope:** `D-A1`, `title` — đúng object và dữ liệu được phép đọc.
+1. **OAuth API scope:** `documents.read` — category of API/action the token may invoke.
+2. **Tenant scope:** `T-A` — organization/customer within which the principal is allowed to operate.
+3. **Resource/field scope:** `D-A1`, `title` — exact object and data allowed to be read.
 
-Chúng không tự thay thế nhau.
+They do not substitute for one another.
 
 ~~~text
 Access token: documents.read
-Membership:  Minh là viewer active tại T-A
-Resource:    D-B9, thuộc T-B
+Membership:  Minh is active viewer in T-A
+Resource:    D-B9, belongs to T-B
 
-Token scope đúng cho read, nhưng tenant sai -> Deny.
+Token scope is valid for read, but wrong tenant -> Deny.
 ~~~
 
 ~~~text
 Access token: documents.read
-Membership:  Minh là viewer active tại T-A
-Resource:    D-A1, thuộc T-A, classification restricted
+Membership:  Minh is active viewer in T-A
+Resource:    D-A1, belongs to T-A, classification restricted
 Field:       bankAccount
 
-Token scope đúng, tenant đúng, nhưng field chưa được cấp -> Deny field.
+Token scope is valid, tenant is valid, but field is not granted -> Deny field.
 ~~~
 
-### Scope trong JWT không tự xác định tenant resource
+### Scope in a JWT does not establish resource tenancy
 
-Một claim `tenantId=T-A` có thể biểu thị ngữ cảnh token được phát. Server phải xác minh **resource.tenantId** từ database/PIP và membership/đối tượng tương ứng. Với user có nhiều tenant, client chuyển tenant phải qua cơ chế verified tenant context, không tự sửa header rồi gọi API khác.
+A `tenantId=T-A` claim may denote the context in which the token was issued. The server must verify **resource.tenantId** from the database/PIP and the corresponding membership/object. For multi-tenant users, switching tenants on the client must go through a verified tenant-context mechanism, never editing a header to call another API.
 
-### Scope toàn cục cũng không tự cho quyền tenant toàn cục
+### A global scope does not automatically grant global tenant access
 
-Nếu có scope `documents.read.all`, phải mô tả rõ “all” là toàn bộ object **trong tenant được cấp**, tập project được cấp hay platform. Tên “all” không có ngữ nghĩa bắt buộc trong mọi hệ thống; policy vẫn phải enforce giới hạn chính xác.
+If a scope `documents.read.all` exists, documentation must specify whether "all" means all objects **within the granted tenant**, a set of granted projects, or the platform. The word "all" carries no mandatory universal semantics; policies must still enforce exact boundaries.
 
-## 10. Threat model: scope có thể bị dùng sai thế nào?
+## 10. Threat model: how can scope be misused?
 
-| Sai lầm | Kịch bản | Hậu quả |
+| Mistake | Scenario | Consequence |
 | --- | --- | --- |
-| Tin `scope` từ request body/header | Client gửi `documents.write` giả | Privilege escalation |
-| Bỏ xác minh audience | Token analytics-api gọi document-api | Token confusion/lateral movement |
-| Dùng ID token thay access token | API chỉ decode token rồi xem `sub` | Sai token type/binding |
-| Chỉ kiểm role, bỏ scope | Viewer app token gọi endpoint viết qua user editor | Vượt giới hạn cấp cho client |
-| Chỉ kiểm scope, bỏ role/object | `documents.read` đọc mọi document ID | BOLA/IDOR |
-| Scope wildcard quá rộng | Một integration bị chiếm và gọi mọi action | Blast radius lớn |
-| Scope theo method, không theo command | `POST /approve` bị xem là write thông thường | BFLA/workflow bypass |
-| Scope theo string prefix | `documents.read.anything` bị coi là `documents.read` | False Permit |
-| Gộp scope của nhiều token | Scope read từ token A + write từ token B | Gộp quyền trái thiết kế |
-| Gộp scope của nhiều tenant | Client được write ở T-A dùng sang T-B | Cross-tenant access |
-| Không phân biệt user/app token | Service token thành quyền user | Confused deputy |
-| Không xét revoke/expiry | Token cũ còn được dùng | Stale authorization |
-| Trả ORM entity raw | Scope read lộ secret fields | Excessive data exposure |
-| Bỏ kiểm scope ở worker | Export chạy app DB superuser | Bypass qua async |
+| Trusting `scope` from request body/header | Client sends fake `documents.write` | Privilege escalation |
+| Skipping audience verification | Token for analytics-api calls document-api | Token confusion/lateral movement |
+| Using ID token instead of access token | API just decodes token and reads `sub` | Wrong token type/binding |
+| Checking role only, skipping scope | Viewer app token calls write endpoint via editor user | Exceeds privileges granted to client |
+| Checking scope only, skipping role/object | `documents.read` reads any document ID | BOLA/IDOR |
+| Overly broad wildcard scope | Compromised integration calls any action | Large blast radius |
+| Scoping by method instead of command | `POST /approve` treated as ordinary write | BFLA/workflow bypass |
+| String-prefix scope matching | `documents.read.anything` treated as `documents.read` | False Permit |
+| Merging scopes across tokens | Read scope from token A + write from token B | Unauthorized privilege aggregation |
+| Merging scopes across tenants | Client allowed write in T-A uses it in T-B | Cross-tenant access |
+| Failing to distinguish user/app tokens | Service token turns into user privileges | Confused deputy |
+| Ignoring revocation/expiry | Old token remains usable | Stale authorization |
+| Returning raw ORM entity | Read scope exposes secret fields | Excessive data exposure |
+| Skipping scope checks in workers | Export runs as app DB superuser | Async bypass |
 
-### Scope string phải so khớp chính xác
+### Scope strings must match exactly
 
-Không an toàn:
+Unsafe:
 
 ~~~ts
 if (rawScopes.includes("documents.write")) {
-  // rawScopes có thể là chuỗi "documents.writeAll"
+  // rawScopes could be the string "documents.writeAll"
 }
 ~~~
 
-Đúng hơn, **sau khi token đã được xác minh**, normalize theo định dạng mà issuer hỗ trợ và dùng tập scope có token boundary:
+Better, **after verifying the token**, normalize according to the issuer-supported format and use a scope set with token boundaries:
 
 ~~~ts
 const granted = new Set(["documents.read", "documents.write"]);
 const permitted = granted.has("documents.write"); // exact match
 ~~~
 
-Một token có `documents.write.all` **không tự bao hàm** `documents.write`. Nếu hệ thống muốn hierarchy/wildcard, phải định nghĩa quy tắc và test rõ, không dùng prefix/substring tùy tiện.
+A token with `documents.write.all` **does not implicitly include** `documents.write`. If a system wants hierarchy/wildcards, rules must be explicitly defined and tested rather than using arbitrary prefix/substring matching.
 
-## 11. Mapping endpoint thành action và required scope
+## 11. Mapping endpoints to actions and required scopes
 
-Thiết kế API nên có **catalog nhất quán**:
+API design should maintain a **consistent catalog**:
 
-| Endpoint/operation | Canonical action | Required scope | Bổ sung domain policy |
+| Endpoint/operation | Canonical action | Required scope | Additional domain policy |
 | --- | --- | --- | --- |
 | `GET /documents/:id` | `document.read` | `documents.read` | Tenant/owner/ACL/field |
 | `PATCH /documents/:id/content` | `document.updateContent` | `documents.write` | Editor/owner/draft/allowlist |
@@ -424,37 +424,37 @@ Thiết kế API nên có **catalog nhất quán**:
 | `POST /tenants/:id/invites` | `membership.invite` | `memberships.manage` | Grantable role, SoD, tenant |
 | `GET /audit/events` | `audit.events.read` | `audit.events.read` | Audit case, tenant, field |
 
-### Khi một endpoint hỗ trợ nhiều action
+### When one endpoint supports multiple actions
 
-Nếu `POST /documents/:id/actions` nhận `{"action":"approve"}`, server phải:
+If `POST /documents/:id/actions` receives `{"action":"approve"}`, the server must:
 
-1. Parse và validate enum action ở server.
-2. Ánh xạ tới **canonical action** `document.approve` (không tin scope do body tự ghi).
-3. Kiểm `documents.approve` và domain policy.
-4. Không fallback sang `documents.write` khi action không nhận diện được.
+1. Parse and validate the action enum on the server.
+2. Map it to the **canonical action** `document.approve` (never trust a scope written in the body).
+3. Check `documents.approve` and domain policy.
+4. Never fall back to `documents.write` when an action is unrecognized.
 
-**Nên ưu tiên endpoint/command rõ nghĩa** cho hành động nhạy cảm. Càng nhiều hành vi gộp chung một route, nguy cơ scope mapping sai càng lớn.
+**Prefer explicit endpoints/commands** for sensitive actions. The more behaviors packed into one route, the greater the risk of scope mapping mistakes.
 
-### Multi-scope policy: AND hay OR?
+### Multi-scope policy: AND or OR?
 
-Một operation có thể yêu cầu hai scope:
+One operation may require two scopes:
 
 ~~~text
 report.downloadSensitive:
   required ALL = { reports.export, sensitive.read }
 ~~~
 
-Operation khác có thể chấp nhận một trong hai cơ chế:
+Another operation may accept either of two mechanisms:
 
 ~~~text
 document.read:
   required ANY = { documents.read, documents.read.restricted }
-  + field/context policy riêng
+  + separate field/context policy
 ~~~
 
-**Không tự mặc định “có một scope bất kỳ là đủ”.** Trong catalog phải chỉ rõ `ALL` / `ANY`, ngữ nghĩa, fallback và test; chỉ chấp nhận scope đã được issuer cấp đúng audience.
+**Never assume "any single scope is enough."** The catalog must specify `ALL` / `ANY`, semantics, fallbacks, and tests; accept only scopes issued by the issuer for the right audience.
 
-## 12. Sơ đồ luồng cấp token và kiểm API scope
+## 12. Token issuance and API scope check flow diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -464,10 +464,10 @@ sequenceDiagram
     participant RS as Document API / PEP
     participant PIP as Membership/Resource PIP
     participant PDP as Policy Decision Point
-    U->>C: Muốn đọc tài liệu D-A1
+    U->>C: Wants to read document D-A1
     C->>AS: Authorization request: documents.read
     AS->>AS: Authenticate/consent/client policy
-    AS-->>C: Access token đã cấp scopes thực
+    AS-->>C: Access token with actually granted scopes
     C->>RS: GET /documents/D-A1 + access token
     RS->>RS: Verify token type, issuer, audience, expiry
     RS->>RS: Check required scope documents.read
@@ -475,18 +475,18 @@ sequenceDiagram
     PIP-->>RS: Trusted attributes
     RS->>PDP: Actor + action + resource + context
     PDP-->>RS: Permit/Deny/Indeterminate
-    alt Final Permit và obligations đạt
+    alt Final Permit and obligations satisfied
         RS-->>C: Authorized document DTO
-    else Không có Permit
-        RS-->>C: Không tiết lộ dữ liệu
+    else No Permit
+        RS-->>C: Do not disclose data
     end
 ~~~
 
-Sơ đồ là **mô hình khái niệm**: authorization server có nhiều giao thức/grant khác nhau; không phải mọi resource request đều chạy consent hoặc gọi AS trực tiếp. Với opaque token, introspection có thể bổ sung bước truy vấn AS; với JWT, xác minh có thể dùng khóa công khai được cache.
+This diagram is a **conceptual model**: authorization servers support various protocols/grants; not every resource request runs consent or calls the AS directly. For opaque tokens, introspection may add a step querying the AS; for JWTs, verification may use cached public keys.
 
-### Điểm quyết định phải ở server
+### Decision point must reside on the server
 
-Không cho client gửi:
+Do not let the client send:
 
 ~~~json
 {
@@ -495,34 +495,34 @@ Không cho client gửi:
 }
 ~~~
 
-để thay scope được cấp. UI có thể hiển thị capabilities sau khi nhận dữ liệu từ server, nhưng khi thực sự gọi API, resource server **tự xác minh access token và đánh giá request hiện tại**.
+to substitute for granted scopes. The UI may display capabilities after receiving data from the server, yet when actually calling the API, the resource server **verifies the access token itself and evaluates the current request**.
 
-## 13. PEP, PDP, PIP, PAP trong scope authorization
+## 13. PEP, PDP, PIP, PAP in scope authorization
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **PAP** | Định nghĩa scope catalog, action mapping, chính sách cấp token/client registration |
-| **Authorization Server** | Xác thực/ủy quyền và cấp access token với scopes được phép |
-| **API PEP** | Kiểm token, required scope, điều kiện Permit và thực thi/không thực thi |
-| **PDP** | Đánh giá RBAC/ABAC/ReBAC/ownership/SoD/tenant/context cho action/resource |
-| **PIP** | Cung cấp membership, role, resource owner, tenant, grants, workflow status |
-| **Business service** | Thực hiện command sau Permit, bảo vệ transaction/TOCTOU |
-| **Audit service** | Lưu actor, client, action, scope, resource, quyết định và execution outcome |
+| **PAP** | Defines scope catalog, action mapping, token issuance/client registration policies |
+| **Authorization Server** | Authenticates/authorizes and issues access tokens with permitted scopes |
+| **API PEP** | Verifies token, required scope, Permit conditions, and executes/blocks |
+| **PDP** | Evaluates RBAC/ABAC/ReBAC/ownership/SoD/tenant/context for action/resource |
+| **PIP** | Supplies membership, role, resource owner, tenant, grants, workflow status |
+| **Business service** | Executes command after Permit, guards transactions/TOCTOU |
+| **Audit service** | Records actor, client, action, scope, resource, decision, and execution outcome |
 
-### Vì sao scope check ở gateway chưa đủ?
+### Why scope checks at the gateway are not enough
 
-Gateway có thể thấy `PATCH /documents/D-A1` và kiểm `documents.write`. Nó có thể **không biết**:
+A gateway may see `PATCH /documents/D-A1` and check `documents.write`. It likely **does not know**:
 
-- Document thuộc tenant nào.
-- Actor có còn owner hoặc role editor không.
-- Status đã approved hay chưa.
-- Step-up/SoD có đạt không.
+- Which tenant the document belongs to.
+- Whether the actor is still owner or holds the editor role.
+- Whether the status is already approved.
+- Whether step-up/SoD conditions pass.
 
-Vì vậy, scope check có thể là **lớp coarse-grained** ở gateway, còn domain service cần **fine-grained authorization**. Nếu worker/gRPC gọi service trực tiếp, không được bỏ qua domain policy vì giả định “đã qua gateway”.
+Therefore, scope checking can serve as a **coarse-grained layer** at the gateway, while the domain service enforces **fine-grained authorization**. If workers/gRPC call the service directly, domain policy must not be skipped under the assumption it "passed the gateway".
 
-## 14. Khi token scope là danh sách — normalize an toàn
+## 14. When token scope is a list — safe normalization
 
-Một access token có thể biểu diễn scope dưới dạng chuỗi. Hàm dưới đây chỉ xử lý **giá trị đã được xác minh từ token hoặc introspection**, không xử lý chuỗi tự khai từ client.
+An access token may represent scopes as a string. The function below processes only **verified values from the token or introspection**, never self-declared strings from the client.
 
 ~~~ts
 type ApiScope =
@@ -543,8 +543,8 @@ const ALLOWED_SCOPES: ReadonlySet<string> = new Set<ApiScope>([
 function parseVerifiedScopeClaim(
   rawClaim: unknown
 ): ReadonlySet<ApiScope> | null {
-  // Ứng dụng minh họa sử dụng chuỗi theo contract issuer.
-  // Sai định dạng => null, không fallback sang read/write.
+  // Sample app uses a string per the issuer contract.
+  // Invalid format => null, never fall back to read/write.
   if (typeof rawClaim !== "string") return null;
   if (rawClaim.length > 2048) return null;
   if (rawClaim.trim() === "") return new Set<ApiScope>();
@@ -554,8 +554,8 @@ function parseVerifiedScopeClaim(
 
   const normalized = new Set<ApiScope>();
   for (const part of parts) {
-    // Scope không thuộc catalog của API thì bỏ qua; KHÔNG
-    // tự ánh xạ một scope lạ thành scope nhạy cảm.
+    // Scopes outside the API catalog are ignored; NEVER
+    // map an unknown scope to a sensitive scope.
     if (ALLOWED_SCOPES.has(part)) {
       normalized.add(part as ApiScope);
     }
@@ -564,26 +564,26 @@ function parseVerifiedScopeClaim(
 }
 ~~~
 
-Lược đồ này dùng **allowlist** và exact matching. Trong production, tùy issuer có thể dùng `scope` hoặc `scp` với định dạng khác; phải có adapter **cho từng issuer đáng tin**, không tự ép mọi kiểu dữ liệu về chuỗi rồi coi có quyền.
+This scheme uses an **allowlist** and exact matching. In production, depending on the issuer, `scope` or `scp` may use other formats; there must be a dedicated adapter **per trusted issuer**, rather than coercing arbitrary types to strings and treating them as grants.
 
-**Scope lạ** bị bỏ qua nghĩa là không cấp Permit cho scope lạ, nhưng có thể là lỗi cấu hình nên cần telemetry/alert. **Không biến scope không biết thành wildcard.**
+Ignoring an **unknown scope** means not granting Permit for that unknown scope, yet it may indicate misconfiguration and warrants telemetry/alerts. **Never turn an unknown scope into a wildcard.**
 
-### Quyền nhiều token không được tự gộp
+### Privileges from multiple tokens must not be merged automatically
 
-Nếu request gửi token A có `documents.read` và token B có `documents.write`, API phải xử lý token/credential được chọn theo giao thức, không tự hợp nhất tập scope của hai token để tạo authority lớn hơn. Chỉ nên có token exchange/aggregation khi có **giao thức và policy ủy quyền tường minh**.
+If a request sends token A with `documents.read` and token B with `documents.write`, the API must evaluate the protocol-selected token/credential, never unioning the scope sets of two tokens to fabricate greater authority. Token exchange/aggregation should exist only under an **explicit delegation protocol and policy**.
 
-## 15. TypeScript: đánh giá scope **và** quyền object/tenant
+## 15. TypeScript: evaluating scope **and** object/tenant permissions
 
-Ví dụ domain có bốn action:
+Suppose the domain has four actions:
 
-- `document.read` yêu cầu `documents.read`.
-- `document.updateContent` yêu cầu `documents.write`.
-- `document.approve` yêu cầu `documents.approve`.
-- `document.export` yêu cầu `documents.export`.
+- `document.read` requires `documents.read`.
+- `document.updateContent` requires `documents.write`.
+- `document.approve` requires `documents.approve`.
+- `document.export` requires `documents.export`.
 
-Token **được xác minh** là user-delegated token dành cho `document-api`. Ví dụ về application/service token sẽ có policy khác ở mục sau; không tự coi service principal là user.
+The token is **verified** as a user-delegated token for `document-api`. Application/service tokens follow a different policy in the next section; never treat a service principal as a human user.
 
-### Các kiểu dữ liệu và mapping
+### Types and mappings
 
 ~~~ts
 type DocumentAction =
@@ -594,7 +594,7 @@ type DocumentAction =
 
 type Role = "viewer" | "editor" | "approver" | "exporter";
 
-// Chỉ Auth middleware đã xác minh token mới tạo kiểu này.
+// Only Auth middleware that verified the token may construct this type.
 type VerifiedUserPrincipal = {
   kind: "user";
   subjectId: string;
@@ -651,7 +651,7 @@ const ROLE_PERMISSIONS:
   };
 ~~~
 
-### Hàm policy deny-by-default
+### Deny-by-default policy function
 
 ~~~ts
 function decideDocumentAction(input: {
@@ -667,8 +667,8 @@ function decideDocumentAction(input: {
     reasonCode
   });
 
-  // Defense in depth: middleware PHẢI xác minh chữ ký,
-  // type, issuer, audience, thời hạn trước khi tạo principal.
+  // Defense in depth: middleware MUST verify signature,
+  // type, issuer, audience, and validity window before creating principal.
   if (principal.kind !== "user" ||
       principal.issuer !== "https://identity.example.test/" ||
       principal.audience !== "document-api" ||
@@ -745,37 +745,37 @@ function decideDocumentAction(input: {
 }
 ~~~
 
-**Giải thích các lớp kiểm soát:**
+**Explanation of control layers:**
 
-1. `issuer`, `audience`, `exp` là **rào chắn token** sau khi auth middleware đã xác minh cryptography. Hàm này không được gọi với principal tự dựng từ body.
-2. `REQUIRED_SCOPE` ánh xạ action → scope từ catalog server, không dựa vào `scopeName` tùy ý do client gửi.
-3. `membership.roles` là quyền hiệu lực **theo tenant của document**, nạp từ nguồn tin cậy.
-4. `ownerId`, `createdBy`, `status` và `classification` đến từ document thật.
-5. `stepUpVerified`, `exportCaseValid` và `auditObligationReady` đến từ service đáng tin, không từ client toggle.
-6. **Permit chỉ áp dụng cho đúng action/document/context này**, không phải một quyền ghi bất kỳ.
+1. `issuer`, `audience`, and `exp` are **token guardrails** after auth middleware has verified cryptography. This function must never be called with a principal constructed from the body.
+2. `REQUIRED_SCOPE` maps action → scope from the server catalog, rather than relying on an arbitrary `scopeName` sent by the client.
+3. `membership.roles` are effective permissions **for the document's tenant**, loaded from a trusted source.
+4. `ownerId`, `createdBy`, `status`, and `classification` come from the authoritative document.
+5. `stepUpVerified`, `exportCaseValid`, and `auditObligationReady` come from trusted services, not client toggles.
+6. **Permit applies only to this exact action/document/context**, not an arbitrary write right.
 
-### Phân biệt “scope đủ” với “decision đủ”
+### Distinguishing "sufficient scope" from "sufficient decision"
 
 ~~~text
-Token Minh: documents.write
-Membership Minh: editor tại T-A
+Minh's token: documents.write
+Minh's membership: editor in T-A
 Document D-A1: tenant T-A, owner Hoa, draft
 
 Token scope: PASS
 Role:        PASS
 Tenant:      PASS
-Object:      FAIL — Minh không phải owner
+Object:      FAIL — Minh is not the owner
 
 => Deny.
 ~~~
 
-Ví dụ policy này chỉ minh họa ownership đơn giản. Trong hệ thống có project editor/ACL hoặc ReBAC, điều kiện object có thể mở rộng, nhưng **phải giữ tất cả ràng buộc tenant, token scope, role/action và context**.
+This example policy illustrates simple ownership. In systems with project editors/ACLs or ReBAC, object conditions can be extended, yet **all tenant, token scope, role/action, and context constraints must remain intact**.
 
-## 16. User-delegated token và application token không nên dùng chung policy mù quáng
+## 16. User-delegated tokens and application tokens must not share a policy blindly
 
-Ở mục 15, `VerifiedUserPrincipal.kind` luôn là `"user"`: token app-only phải bị **authentication middleware phân loại và chặn** khỏi route chỉ dành cho người dùng.
+In Section 15, `VerifiedUserPrincipal.kind` is always `"user"`: app-only tokens must be **classified and blocked by authentication middleware** from user-only routes.
 
-### Một policy riêng cho service read
+### A separate policy for service read
 
 ~~~ts
 type VerifiedServicePrincipal = {
@@ -831,32 +831,32 @@ function decideServiceDocumentRead(input: {
 }
 ~~~
 
-**Mã chỉ là ví dụ:** `grantedServicePermissions` phải được chuẩn hóa theo claim/authorization server dành cho application token; không nhất thiết là OAuth `scope` theo đúng cùng dạng user token. Service grant phải có provenance, tenant, resource, status/expiry/purpose theo policy, và **không được nạp từ body request**.
+**Code is illustrative only:** `grantedServicePermissions` must be normalized per the authorization server's claim contract for application tokens; it is not necessarily an OAuth `scope` in the exact same form as user tokens. Service grants must carry provenance, tenant, resource, status/expiry/purpose per policy, and **must not be loaded from the request body**.
 
-### Nếu service hành động thay mặt user
+### If a service acts on behalf of a user
 
-Trường hợp worker gọi API để xuất tài liệu cho Lan:
+Case where a worker calls the API to export a document for Lan:
 
 ~~~text
 Service principal: reporting-worker
 Effective user:    Lan
 User request:      export D-A1
-Service credential: cho phép worker chạy workflow export
+Service credential: allows worker to run export workflows
 ~~~
 
-Resource server cần bảo vệ cả **authority kỹ thuật của service** lẫn **authority nghiệp vụ của Lan**, theo giao thức delegation/on-behalf-of đáng tin. Không gán `subjectId=admin` hoặc coi scope service rộng là đủ để xuất mọi document. Audit cần lưu **actor thực / service principal / effective subject / client / tenant / action**.
+The resource server must enforce both the **service's technical authority** and **Lan's business authority** under a trusted delegation/on-behalf-of protocol. Never set `subjectId=admin` or treat broad service scope as enough to export any document. Audits must record **actual actor / service principal / effective subject / client / tenant / action**.
 
-## 17. PEP tại server: kiểm access token và scope rồi mới gọi domain policy
+## 17. Server-side PEP: verify access token and scope before calling domain policy
 
-Ví dụ handler `PATCH /documents/:id/content`:
+Example handler `PATCH /documents/:id/content`:
 
 ~~~ts
 async function patchDocumentContent(
   request: Request,
   documentId: string
 ) {
-  // requireVerifiedUserAccessToken phải kiểm token signature/
-  // introspection, issuer, audience, type, expiry và revocation.
+  // requireVerifiedUserAccessToken must verify token signature/
+  // introspection, issuer, audience, type, expiry, and revocation.
   const principal: VerifiedUserPrincipal =
     await requireVerifiedUserAccessToken(request, "document-api");
   const tenantId = await resolveVerifiedTenantContext({
@@ -873,13 +873,13 @@ async function patchDocumentContent(
       tenantId
     });
   } catch {
-    // Không có dữ liệu đáng tin thì không thực thi action.
+    // Without trusted data, do not execute the action.
     return serviceUnavailable();
   }
 
   const decision = decideDocumentAction({
     principal,
-    action: "document.updateContent", // Canonical action tại server.
+    action: "document.updateContent", // Canonical action on the server.
     document: doc,
     membership,
     context: {
@@ -901,7 +901,7 @@ async function patchDocumentContent(
     return forbiddenOrNotFound();
   }
 
-  // Chỉ cho sửa field nội dung được định nghĩa cho command này.
+  // Only allow editing content fields defined for this command.
   const body = await request.json();
   const patch = validateDocumentContentPatch(body);
 
@@ -930,22 +930,22 @@ async function patchDocumentContent(
 }
 ~~~
 
-Đây là **pseudocode TypeScript**, các API `auth`, `db`, `pip`, `audit`, `response` là abstraction minh họa, không phải SDK được cài sẵn.
+This is **TypeScript pseudocode**; `auth`, `db`, `pip`, `audit`, and `response` APIs are illustrative abstractions, not installed SDKs.
 
-### Điều gì quan trọng nhất?
+### What matters most?
 
-- Middleware không được chỉ `decode` JWT; phải **verify** token theo hợp đồng issuer/resource.
-- `requireVerifiedUserAccessToken` không được chấp nhận application token như user token.
-- `tenantId` là context đã được kiểm membership, và `db.findDocumentInTenant` phải thật sự lọc tenant.
-- `membership` đến từ IAM/PIP và có version/freshness phù hợp.
-- `validateDocumentContentPatch` dùng **server-side allowlist**, không spread raw JSON vào ORM.
-- `updateOwnedDraftConditionally` phải kiểm owner, tenant, status, version, permission còn hiệu lực theo consistency đã chọn.
-- Nếu audit là nghĩa vụ bắt buộc, cần đảm bảo durable audit/outbox theo thiết kế; `auditObligationReady=true` **không tự chứng minh** đã ghi audit.
-- Khi transaction rollback, không ghi execution outcome `Succeeded`.
+- Middleware must not merely `decode` the JWT; it must **verify** the token per the issuer/resource contract.
+- `requireVerifiedUserAccessToken` must not accept application tokens as user tokens.
+- `tenantId` is a membership-verified context, and `db.findDocumentInTenant` must genuinely filter by tenant.
+- `membership` comes from IAM/PIP with appropriate version/freshness.
+- `validateDocumentContentPatch` uses a **server-side allowlist**, never spreading raw JSON into an ORM.
+- `updateOwnedDraftConditionally` must check owner, tenant, status, version, and still-valid permissions per chosen consistency.
+- If audit is a mandatory obligation, durable audit/outbox must be ensured by design; `auditObligationReady=true` **does not prove by itself** that audit was written.
+- When a transaction rolls back, never record execution outcome `Succeeded`.
 
-### Handler không được nhận `requiredScope` tùy ý từ client
+### Handlers must not take an arbitrary `requiredScope` from the client
 
-Không an toàn:
+Unsafe:
 
 ~~~ts
 const requiredScope = req.body.requiredScope ?? "documents.read";
@@ -954,13 +954,13 @@ if (principal.grantedScopes.has(requiredScope)) {
 }
 ~~~
 
-Một attacker có thể đặt `requiredScope="documents.read"` rồi chạy update. **Canonical action và required scope phải đến từ route/domain command trên server**.
+An attacker can set `requiredScope="documents.read"` and run an update. **Canonical action and required scope must come from the route/domain command on the server**.
 
-## 18. SQL: scope ở API, quyền object ở dữ liệu
+## 18. SQL: scope at the API, object permissions at the data layer
 
-Token scope được xác minh ở API PEP; database có thể thêm lớp phòng vệ về **tenant, owner, role, trạng thái, version**. Hai lớp không thay nhau.
+Token scope is verified at the API PEP; the database can add defense layers for **tenant, owner, role, status, and version**. The two layers do not replace each other.
 
-### Schema PostgreSQL minh họa
+### Illustrative PostgreSQL schema
 
 ~~~sql
 CREATE TABLE tenant_memberships (
@@ -1008,9 +1008,9 @@ CREATE TABLE documents (
 );
 ~~~
 
-`(tenant_id,id)` là khóa ghép để ID có thể chỉ duy nhất **bên trong một tenant**. Một query chỉ dùng `WHERE id=?` có thể đọc nhầm hoặc cập nhật nhiều row của các tenant khác.
+`(tenant_id,id)` is a composite key so IDs can be unique **only within a single tenant**. A query using only `WHERE id=?` may read the wrong row or update rows across other tenants.
 
-### Conditional UPDATE nội dung
+### Conditional content UPDATE
 
 ~~~sql
 UPDATE documents AS d
@@ -1038,78 +1038,78 @@ WHERE d.tenant_id = :verified_tenant_id
 RETURNING d.tenant_id, d.id, d.version;
 ~~~
 
-**Điều kiện access-token scope `documents.write` không nằm trong SQL** vì đã được PEP kiểm từ token đáng tin. SQL **không thể tự biết token claim thực** nếu ứng dụng chỉ truyền principal ID; do đó DB-side guard **không thay thế** scope check ở API.
+**The access-token scope condition `documents.write` is not in SQL** because it was already checked by the PEP from the trusted token. SQL **cannot know the real token claims on its own** if the app only passes a principal ID; therefore DB-side guards **do not replace** API scope checks.
 
-### Những giới hạn còn lại
+### Remaining limitations
 
-- SQL chưa xét project relationship, object share, step-up hoặc policy external.
-- Role permission mapping có thể thay đổi đồng thời; isolation/locking/version cần thiết kế rõ.
-- Nếu UPDATE trả **0 row**, không báo đã cập nhật thành công.
-- Không cập nhật `tenantId`, `ownerId` hay `status` qua endpoint content; các action đó cần policy riêng.
-- Query parameter phải bind qua driver, không nối chuỗi SQL từ request.
-- Audit/outbox cần nhất quán với transaction và execution outcome.
+- The SQL does not account for project relationships, object shares, step-up, or external policies.
+- Role-permission mappings can change concurrently; isolation/locking/versioning must be designed explicitly.
+- If UPDATE returns **0 rows**, never report a successful update.
+- Never update `tenantId`, `ownerId`, or `status` via the content endpoint; those actions require separate policies.
+- Query parameters must be bound through the driver, never string-concatenating SQL from requests.
+- Audit/outbox must stay consistent with the transaction and execution outcome.
 
-## 19. Scope và TOCTOU: token hợp lệ lúc kiểm chưa chắc đủ ở commit
+## 19. Scope and TOCTOU: a token valid at check time may not suffice at commit
 
-**Time-of-check/time-of-use** xảy ra khi quyền hoặc resource đổi sau thời điểm đánh giá.
+**Time-of-check/time-of-use** occurs when permissions or resources change after evaluation time.
 
 ~~~text
-T1: Token Minh có documents.write, còn hạn.
-T2: Role editor của Minh active ở T-A -> PDP Permit update D-A1.
-T3: Admin thu hồi role editor hoặc document chuyển owner.
-T4: Handler UPDATE chỉ theo id vì đã được Permit tại T2.
+T1: Minh's token has documents.write, unexpired.
+T2: Minh's editor role is active in T-A -> PDP Permits updating D-A1.
+T3: Admin revokes editor role or transfers document ownership.
+T4: Handler executes UPDATE by id alone because it received Permit at T2.
 
-=> Có thể commit trái quyền nếu không bảo vệ điểm ghi.
+=> May commit unauthorized changes if the write point is unguarded.
 ~~~
 
-### Các yếu tố có thể thay đổi
+### Factors that can change
 
-| Yếu tố | Cách kiểm soát phù hợp |
+| Factor | Appropriate control |
 | --- | --- |
-| Token hết hạn/revoked | Middleware verify/introspection, TTL/freshness; với action dài cần chốt thời điểm |
-| Role/membership bị thu hồi | Conditional transaction, role version, lock hoặc cơ chế thu hồi được định nghĩa |
-| Document chuyển owner/tenant | Tenant/owner/expected version ở WHERE |
-| Status draft → approved | Check status và optimistic version |
-| Grant delegation hết hạn | Revalidate grant/issuer theo chính sách |
-| Policy thay đổi | Policy version, invalidate decision cache hoặc tái đánh giá |
-| Approval/SoD thay đổi | Revalidate approval, actor và transaction |
+| Token expired/revoked | Middleware verify/introspection, TTL/freshness; long actions need a cutoff point |
+| Role/membership revoked | Conditional transaction, role version, lock, or defined revocation mechanism |
+| Document changed owner/tenant | Tenant/owner/expected version in WHERE |
+| Status draft → approved | Check status and optimistic version |
+| Delegation grant expired | Revalidate grant/issuer per policy |
+| Policy changed | Policy version, invalidate decision cache or re-evaluate |
+| Approval/SoD changed | Revalidate approval, actor, and transaction |
 
-**Không có một câu lệnh WHERE duy nhất loại bỏ được mọi race** giữa database và external IAM. Cần xác định consistency model và mục tiêu hiệu lực revoke. Với action nhạy cảm, không nên dùng một Permit cũ không TTL để chạy job sau nhiều giờ.
+**No single WHERE clause eliminates every race** between a database and external IAM. You must define the consistency model and revocation latency targets. For sensitive actions, never use an old TTL-less Permit to execute a job hours later.
 
-### Token scope không phải “vé miễn xét lại”
+### Token scope is not a "free pass skipping re-evaluation"
 
-Một scope token thường là snapshot của việc authorization server cấp tại một thời điểm. Resource server vẫn phải áp **quyền hiện tại** theo domain policy. Với client credentials, service grant cũng có thể bị thu hồi hoặc xuống scope.
+A token scope is typically a snapshot of what the authorization server issued at one moment. The resource server must still enforce **current permissions** under domain policy. With client credentials, service grants can also be revoked or narrowed.
 
-### Nếu access token hết hạn trong lúc request đang chạy?
+### What if an access token expires while a request is in flight?
 
-Hệ thống phải định nghĩa thời điểm xác thực được coi là có hiệu lực cho request, yêu cầu revalidation cho action kéo dài và chính sách xử lý long-running jobs. Không khẳng định mọi request hợp lệ ở T1 phải bị hủy ngay tại đúng millisecond hết hạn T2 nếu kiến trúc không thiết kế như vậy; nhưng **không được cho job dùng token cũ vô hạn mà không có cơ chế authorization thích hợp**.
+The system must define the point at which authentication is considered valid for the request, require revalidation for prolonged actions, and specify policies for long-running jobs. One should not claim that every request valid at T1 must abort at the exact millisecond of expiry T2 unless the architecture is designed that way; yet **jobs must never run indefinitely on an old token without proper authorization mechanisms**.
 
-## 20. Scope không tự bảo vệ các field nhạy cảm
+## 20. Scope alone does not protect sensitive fields
 
-Một token `documents.read` có thể cho phép đọc:
+A `documents.read` token may allow reading:
 
 ~~~json
 {
   "id": "D-A1",
-  "title": "Kế hoạch",
+  "title": "Plan",
   "status": "draft"
 }
 ~~~
 
-Nhưng resource đầy đủ có thể chứa:
+Yet the full resource may contain:
 
 ~~~json
 {
   "id": "D-A1",
-  "title": "Kế hoạch",
+  "title": "Plan",
   "status": "draft",
-  "riskNote": "Thông tin điều tra nội bộ",
-  "bankAccount": "Thông tin ngân hàng",
-  "internalOwnerToken": "không được trả ra"
+  "riskNote": "Internal investigation details",
+  "bankAccount": "Bank account details",
+  "internalOwnerToken": "must not be returned"
 }
 ~~~
 
-Nếu backend serialize raw ORM entity, dữ liệu bị lộ **dù UI ẩn field**. Một scope read rộng không tự cấp tất cả cột.
+If the backend serializes the raw ORM entity, data leaks **even if the UI hides fields**. A broad read scope does not automatically grant every column.
 
 ~~~ts
 function toAuthorizedDocumentView(document: {
@@ -1124,42 +1124,42 @@ function toAuthorizedDocumentView(document: {
 }
 ~~~
 
-Nếu ứng dụng có field-level policy, projection phải được xây theo **permission của actor, classification, purpose, tenant và obligations**, chứ không chỉ dựa scope.
+If an application has field-level policies, projections must be built according to **actor permissions, classification, purpose, tenant, and obligations**, not solely from scope.
 
-### Export cần scope và permission riêng
+### Exports require dedicated scope and permissions
 
-`documents.read` không đồng nghĩa `documents.export`. Một API xuất hàng nghìn record hoặc file CSV cần:
+`documents.read` is not synonymous with `documents.export`. An API exporting thousands of records or CSV files needs:
 
-- Scope export riêng (trong ví dụ `documents.export`).
-- Domain permission `document.export` hoặc `report.export`.
-- Tập resource/tenant đúng scope và field allowlist.
-- Hạn mức số hàng, thời gian, mục đích/case, TTL/download.
-- Audit create job, execution và download.
-- Không dùng quyền DB superuser của worker để bỏ qua phạm vi được cấp.
+- A dedicated export scope (`documents.export` in this example).
+- Domain permission `document.export` or `report.export`.
+- Scoped resource/tenant sets and field allowlists.
+- Row limits, time limits, purpose/case, and TTL/download constraints.
+- Audits for job creation, execution, and download.
+- Never using a worker's DB superuser privileges to bypass granted boundaries.
 
-## 21. Scope trên REST, GraphQL, gRPC và WebSocket
+## 21. Scopes across REST, GraphQL, gRPC, and WebSockets
 
-Một backend có thể expose nhiều entry point cho cùng một domain action. **Không để cách transport quyết định độ mạnh authorization.**
+A backend may expose multiple entry points for the same domain action. **Never let the transport dictate the strength of authorization.**
 
-| Kênh | Tình huống | Scope và policy cần áp |
+| Channel | Scenario | Scope and policy to apply |
 | --- | --- | --- |
 | REST | `PATCH /documents/:id/content` | `documents.write` + owner/tenant/draft |
-| GraphQL mutation | `updateDocumentContent(id,title)` | Cùng action/scope như REST |
-| GraphQL nested field | `document.riskNote` | Field-level permission riêng ngoài read |
+| GraphQL mutation | `updateDocumentContent(id,title)` | Same action/scope as REST |
+| GraphQL nested field | `document.riskNote` | Separate field-level permission beyond read |
 | gRPC | `DocumentService.UpdateContent` | Verify service/user token, action/scope |
-| WebSocket | Message `approveDocument` | Kiểm **từng command**, không chỉ handshake |
+| WebSocket | Message `approveDocument` | Check **each command**, not only handshake |
 | SSE/subscription | Stream document changes | Read scope, resource/tenant, revalidation |
-| Bulk API | Update nhiều document IDs | Scope đúng và object authorization **từng ID** |
-| Internal API | Service A gọi service B | Audience/scope dành cho B và domain policy |
-| File endpoint | Signed URL download | Scope download + parent/attachment/tenant |
+| Bulk API | Update multiple document IDs | Valid scope and object authorization **per ID** |
+| Internal API | Service A calls service B | Audience/scope intended for B and domain policy |
+| File endpoint | Signed URL download | Download scope + parent/attachment/tenant |
 
-### GraphQL không được kiểm scope chỉ ở root
+### GraphQL must not check scope only at the root
 
 ~~~graphql
 mutation {
   updateDocumentContent(
     id: "D-A1",
-    title: "Nội dung mới"
+    title: "New content"
   ) {
     id
     title
@@ -1167,10 +1167,10 @@ mutation {
 }
 ~~~
 
-Mutation trên phải ánh xạ tới `document.updateContent` và scope `documents.write`. Một GraphQL resolver chưa kiểm PEP có thể trở thành đường vòng dù route REST tương ứng đã bảo vệ.
+The mutation above must map to `document.updateContent` and scope `documents.write`. A GraphQL resolver lacking a PEP check can become a bypass even when the corresponding REST route is protected.
 
 ~~~ts
-// Pseudocode: dùng cùng domain command có PEP chung.
+// Pseudocode: use the same domain command with a shared PEP.
 async function graphqlUpdateDocument(
   _: unknown,
   args: { id: string; title: string },
@@ -1184,11 +1184,11 @@ async function graphqlUpdateDocument(
 }
 ~~~
 
-`ctx.principal` phải do server tạo sau khi token được xác minh; domain command cần enforce **required scope và object policy** ngay cả khi được gọi từ GraphQL, không chỉ middleware REST.
+`ctx.principal` must be constructed by the server after token verification; the domain command must enforce **required scope and object policy** even when called from GraphQL, not only in REST middleware.
 
-### WebSocket và subscription
+### WebSockets and subscriptions
 
-Handshake hợp lệ có thể diễn ra ở T1 nhưng scope/role bị thu hồi ở T2. Một kết nối dài không được dùng `authorizedAtHandshake=true` để thực hiện mọi command vô hạn.
+A valid handshake can occur at T1 while scope/role is revoked at T2. A long-lived connection must not rely on `authorizedAtHandshake=true` to execute any command forever.
 
 ~~~text
 WS handshake -> verify token/audience.
@@ -1197,13 +1197,13 @@ WS message "updateDoc D-A1" -> check documents.write scope + role/owner.
 WS message "approveDoc D-A1" -> check documents.approve + SoD/step-up.
 ~~~
 
-Cần có chính sách **reauthorization, token refresh, token expiry và subscription cancellation** theo độ nhạy. Không suy `documents.read` thành `documents.write` vì cùng kết nối.
+Policies are needed for **reauthorization, token refresh, token expiry, and subscription cancellation** based on sensitivity. Never infer `documents.write` from `documents.read` over the same connection.
 
-## 22. Bulk, list, search và pagination
+## 22. Bulk, list, search, and pagination
 
-### Scope được kiểm ở request, object permission ở từng phần tử
+### Scope checked at request, object permission per element
 
-Nếu client gửi:
+If the client sends:
 
 ~~~json
 {
@@ -1212,54 +1212,54 @@ Nếu client gửi:
 }
 ~~~
 
-Ngay cả khi token có một scope ghi phù hợp, **không thể** áp Permit của `D-A1` lên `D-A2` và `D-B9`. Hệ thống phải có:
+Even if the token carries an appropriate write scope, you **cannot** apply Permit from `D-A1` to `D-A2` and `D-B9`. The system must have:
 
-- **Canonical action** cho archive (ví dụ `document.archive` và scope riêng nếu cần).
-- Tenant/object policy cho **từng ID**.
-- Chống duplicate, giới hạn batch size, rate/quotas và transaction semantics.
-- Phản hồi an toàn khi một ID ngoài quyền xuất hiện.
+- A **canonical action** for archive (e.g., `document.archive` and a dedicated scope if needed).
+- Tenant/object policy for **each ID**.
+- Duplicate prevention, batch size limits, rate/quotas, and transaction semantics.
+- Safe responses when an unauthorized ID appears.
 
-### Hai lựa chọn về tính nguyên tử
+### Two options for atomicity
 
-| Mô hình | Cách thực thi | Rủi ro cần giải quyết |
+| Model | Execution | Risks to address |
 | --- | --- | --- |
-| **All-or-nothing** | Chỉ commit khi mọi item được Permit và điều kiện giữ nguyên | Phải kiểm/lock toàn bộ tập phù hợp |
-| **Partial success** | Chỉ xử lý item hợp lệ, báo kết quả riêng có kiểm soát | Không lộ tài nguyên ngoài tenant qua status/detail |
+| **All-or-nothing** | Commit only when every item receives Permit and conditions hold | Must validate/lock the entire applicable set |
+| **Partial success** | Process only valid items, report individual results in a controlled way | Do not leak out-of-tenant resources via status/details |
 
-**Dù chọn mô hình nào, scope đúng vẫn không là Permit cho toàn bộ danh sách.**
+**Regardless of the model chosen, a valid scope is still not Permit for the entire list.**
 
-### Search và aggregate
+### Search and aggregates
 
-`GET /documents?query=...` có `documents.read` không có nghĩa caller được xem mọi kết quả:
-
-~~~text
-Sai:
-  SELECT * FROM documents; 
-  gửi lên browser;
-  dùng JS lọc theo tenant/owner.
-
-Đúng:
-  xác minh token + scope + tenant;
-  query object set có quyền;
-  lọc trước count, facet, sort, paginate;
-  trả DTO theo field policy.
-~~~
-
-Response count, autocomplete, thumbnail, snippet và faceted search cũng có thể làm lộ sự tồn tại hoặc metadata của document ngoài quyền. Scope read phải kết hợp row-level và field-level filtering **trước** những phép tính đó.
-
-## 23. Background job và token scope trong xử lý bất đồng bộ
-
-Một export được yêu cầu ở T1 nhưng worker thực hiện ở T2:
+`GET /documents?query=...` having `documents.read` does not mean the caller can see all results:
 
 ~~~text
-T1: Lan có token scopes = documents.export, tạo job export D-A1.
-T2: Token hết hạn hoặc role exporter bị thu hồi.
-T3: Worker dùng service credential toàn database để chạy job.
+Wrong:
+  SELECT * FROM documents;
+  send to browser;
+  filter in JS by tenant/owner.
+
+Right:
+  verify token + scope + tenant;
+  query authorized object set;
+  filter before count, facet, sort, paginate;
+  return DTO per field policy.
 ~~~
 
-Nếu worker chỉ tin `{"canExport":true}` trong payload do client gửi hoặc một Permit cached không thời hạn, dữ liệu có thể bị xuất trái quyền.
+Response counts, autocomplete, thumbnails, snippets, and faceted search can also reveal the existence or metadata of unauthorized documents. Read scope must combine row-level and field-level filtering **before** those computations.
 
-### Job metadata minh họa
+## 23. Background jobs and token scopes in async processing
+
+An export is requested at T1, yet a worker executes it at T2:
+
+~~~text
+T1: Lan has token scopes = documents.export, creates export job for D-A1.
+T2: Token expires or exporter role is revoked.
+T3: Worker uses a database-wide service credential to run the job.
+~~~
+
+If the worker blindly trusts `{"canExport":true}` in a client-supplied payload or an unexpired cached Permit, data can be exported without authorization.
+
+### Illustrative job metadata
 
 ~~~json
 {
@@ -1276,20 +1276,20 @@ Nếu worker chỉ tin `{"canExport":true}` trong payload do client gửi hoặc
 }
 ~~~
 
-**Các field này phải được tạo/ghi bởi API tin cậy và bảo vệ integrity của queue**, không do client tự đặt tên “verified”. Worker cần:
+**These fields must be created/written by a trusted API with queue integrity protected**, never client-supplied fields labeled "verified". Workers need to:
 
-1. Xác thực nguồn job và principal/tenant tương ứng.
-2. Xác minh action, scope/ủy quyền đã được chốt theo một chính sách hợp lệ, **hoặc** tái đánh giá khi worker chạy.
-3. Giới hạn resource set, field, project/tenant, expiry và classification.
-4. Không dùng DB service principal để bỏ qua permission nghiệp vụ của người yêu cầu.
-5. Kiểm quyền khi user tải file đã tạo, nếu policy yêu cầu.
-6. Audit issue, run, download, failure và revoke.
+1. Authenticate the job source and corresponding principal/tenant.
+2. Verify the action and locked scope/delegation under a valid policy, **or** re-evaluate when the worker runs.
+3. Restrict resource set, fields, project/tenant, expiry, and classification.
+4. Never use a DB service principal to bypass the requester's business permissions.
+5. Check permissions when the user downloads the generated file if policy requires.
+6. Audit issue, run, download, failure, and revocation.
 
-**Token end-user hết hạn không nên được giữ plaintext trong queue/log để worker tái sử dụng tùy ý.** Có thể dùng delegated credential/token exchange với scope hẹp và TTL ngắn hoặc mô hình workflow authorization tin cậy khác.
+**Expired end-user tokens should not be kept in plaintext in queues/logs for arbitrary worker reuse.** You can use a delegated credential/token exchange with narrow scope and short TTL or another trusted workflow authorization model.
 
-### Token exchange và downscoping
+### Token exchange and downscoping
 
-Khi service A gọi service B thay user, có thể cần token mới:
+When service A calls service B on behalf of a user, a new token may be needed:
 
 ~~~text
 User token -> Service A:
@@ -1299,50 +1299,50 @@ User token -> Service A:
 Downscoped token -> Service B:
   aud = document-api
   scope = documents.read
-  resource scope = tập tài liệu đã được phép
+  resource scope = permitted document set
 ~~~
 
-**Không gửi thẳng user token dành cho report-api sang document-api và bỏ kiểm audience.** Token exchange/delegation phải được authorization server và policy hỗ trợ; service B không tự chấp nhận header `X-Effective-User` không có integrity.
+**Never forward a user token intended for report-api straight to document-api and skip audience checks.** Token exchange/delegation must be supported by the authorization server and policy; service B must not accept unauthenticated `X-Effective-User` headers lacking integrity protection.
 
-### Scope của service không phải quyền sở hữu dữ liệu
+### Service scope is not data ownership
 
-Worker có `documents.read` ở cấp service có thể cần chỉ mục tài liệu thuộc một tập tenant được duyệt, không phải tất cả tenant. Cần **service resource grant, workload identity, task scope và retention/audit** rõ. Một scope kỹ thuật rộng không phải lý do bỏ row-level isolation.
+A worker with service-level `documents.read` may need to index documents belonging to an approved set of tenants, not every tenant. Clear **service resource grants, workload identity, task scope, and retention/audit** are required. A broad technical scope is never a reason to drop row-level isolation.
 
-## 24. Tối thiểu hóa quyền và vòng đời scope
+## 24. Minimizing privileges and scope lifecycle
 
-Scope không chỉ được thiết kế một lần; còn được **cấp, sử dụng, thay đổi, thu hồi và audit**.
+Scopes are not designed once; they are **issued, used, modified, revoked, and audited**.
 
-### Least-privilege khi phát token
+### Least privilege at token issuance
 
-- Mobile viewer chỉ cần `documents.read`, không xin `documents.write` “để sau này”.
-- Integration xuất báo cáo chỉ nhận `documents.export` trong phạm vi công việc được cấp, không nhận wildcard admin.
-- Service indexer chỉ nhận quyền index/read nội bộ cần thiết; không có `memberships.manage`.
-- Client dùng quyền nhạy cảm có thể cần consent, step-up hoặc approval theo chính sách.
-- Token có TTL phù hợp; refresh token và khả năng xin scope tăng thêm phải được kiểm riêng.
+- A mobile viewer only needs `documents.read`, not requesting `documents.write` "for later".
+- A reporting integration receives only `documents.export` within its granted job scope, never wildcard admin.
+- An indexer service receives only necessary internal index/read permissions, not `memberships.manage`.
+- Clients using sensitive privileges may require consent, step-up, or approval per policy.
+- Tokens have appropriate TTLs; refresh tokens and requests for expanded scopes must be checked separately.
 
 ### Incremental authorization
 
-Ứng dụng có thể ban đầu chỉ xin `documents.read`. Khi user thực sự chọn “Xuất báo cáo”, client mới kích hoạt luồng xin scope `documents.export` nếu hệ thống hỗ trợ. **Không được coi việc user bấm Export là đồng ý tự cấp scope**, vì chỉ authorization server mới quyết định scope được cấp sau kiểm policy.
+An application may initially request only `documents.read`. When the user actually selects "Export report", the client initiates a flow requesting `documents.export` if supported. **Never treat clicking Export as automatic scope approval**, since only the authorization server decides granted scopes after policy evaluation.
 
-### Refresh và revoke
+### Refresh and revocation
 
-- Refresh token có thể cho phép xin token mới trong **phạm vi grant hiện có** theo policy; không tự là quyền nâng scope.
-- Thu hồi token/grant cần có cơ chế introspection/denylist/TTL/session invalidation phù hợp.
-- JWT offline verification có thể chấp nhận token tới expiry nếu không có kênh revoke; phải cân nhắc rủi ro.
-- Nếu scope catalog thay đổi, cần quản lý token phiên bản cũ và giới hạn compatibility.
-- Log issuance/usage nên ghi **scope names và client ID cần thiết**, không ghi access token/refresh token plaintext.
+- Refresh tokens may permit obtaining new tokens within the **existing grant boundary** per policy; they are not an automatic right to elevate scopes.
+- Token/grant revocation needs appropriate introspection/denylist/TTL/session invalidation mechanisms.
+- Offline JWT verification may accept tokens until expiry if no revocation channel exists; risk must be weighed.
+- When the scope catalog changes, older token versions must be managed with bounded compatibility.
+- Issuance/usage logs should record **needed scope names and client ID**, never plaintext access tokens or refresh tokens.
 
-### Scope “đã bị bỏ” không được fallback rộng hơn
+### Deprecated scopes must not fall back to broader access
 
-Khi thay `documents.all` bằng `documents.read` và `documents.write`, không nên mặc định các token cũ thiếu scope mới sẽ nhận quyền tổng hợp. Có thể có giai đoạn chuyển đổi với mapping được review và có hạn sử dụng; phải test các client legacy và cảnh báo token còn sử dụng scope deprecated.
+When replacing `documents.all` with `documents.read` and `documents.write`, do not assume old tokens lacking new scopes receive combined permissions. A transition window with reviewed, time-bounded mappings may exist; legacy clients must be tested and alerts raised on tokens still using deprecated scopes.
 
-## 25. Quản trị scope catalog và tránh scope explosion
+## 25. Governing the scope catalog and avoiding scope explosion
 
-Nếu mỗi endpoint/field mới lại tạo một scope, hệ thống có thể có hàng nghìn scope khó cấp và kiểm soát. Ngược lại, một scope `*` quá rộng không thể hạn chế blast radius.
+If every new endpoint/field creates a new scope, the system can end up with thousands of scopes that are hard to grant and control. Conversely, an overly broad `*` scope cannot contain the blast radius.
 
-### Phân cấp hợp lý
+### Reasonable layering
 
-Ví dụ:
+For example:
 
 ~~~text
 API scope:
@@ -1359,49 +1359,49 @@ Domain policy:
   SoD/approval/step-up
 ~~~
 
-**Scope thích hợp cho coarse-grained API capability**, còn policy engine thực hiện chi tiết theo object/context. Không nhất thiết tạo `documents.read.D-A1` cho từng document; làm vậy có thể tạo token quá lớn và khó thu hồi. Nếu cần token bị giới hạn một resource, cân nhắc **resource-bound grant, token exchange/attenuation, audience/resource indicators hoặc policy binding** có contract rõ.
+**Scopes suit coarse-grained API capabilities**, while the policy engine handles fine-grained object/context logic. Creating `documents.read.D-A1` per document is usually unnecessary and produces oversized, hard-to-revoke tokens. If a token must be restricted to one resource, consider **resource-bound grants, token exchange/attenuation, audience/resource indicators, or policy bindings** with clear contracts.
 
-### Mỗi scope nên có metadata quản trị
+### Every scope should carry governance metadata
 
-| Metadata | Câu hỏi |
+| Metadata | Question |
 | --- | --- |
-| Name | Tên canonical, namespace tránh trùng |
-| Description | Cho phép client yêu cầu hành động nào? |
-| Resource server | Scope có hiệu lực ở API/audience nào? |
-| Required actions | Endpoint/command nào cần scope này? |
-| Sensitive/risk tier | Có cần consent/step-up/approval không? |
-| Eligible clients | Client/service nào được phép yêu cầu? |
-| Grant types | User-delegated, app-only hay loại nào hỗ trợ? |
-| Scope inheritance | Có alias/hierarchy/ANY/ALL không? |
-| Token version/deprecation | Từ khi nào có hiệu lực; khi nào ngừng cấp? |
-| Audit owner | Ai chịu trách nhiệm review quyền? |
+| Name | Canonical name, namespaced to avoid collisions |
+| Description | Which actions may the client request? |
+| Resource server | At which APIs/audiences is the scope valid? |
+| Required actions | Which endpoints/commands require this scope? |
+| Sensitive/risk tier | Does it require consent/step-up/approval? |
+| Eligible clients | Which clients/services are permitted to request it? |
+| Grant types | User-delegated, app-only, or which types are supported? |
+| Scope inheritance | Are there aliases/hierarchies/ANY/ALL? |
+| Token version/deprecation | Effective from when; deprecated when? |
+| Audit owner | Who is responsible for reviewing this permission? |
 
-### Câu hỏi review trước khi tạo scope mới
+### Review questions before creating a new scope
 
-1. Nếu scope này bị lộ qua token, blast radius là gì?
-2. Scope cần truy cập dữ liệu nhạy cảm, tiền, IAM, audit hay quyền cấp role không?
-3. Action có thể tách khỏi read/write thông thường không?
-4. Scope hiện tại có trùng ngữ nghĩa hoặc quá rộng không?
-5. Scope có thể cấp cho client credentials hay chỉ user-delegated token?
-6. Mapping endpoint/command có thể được test tự động không?
-7. Khi thu hồi, nguồn nào cập nhật token/grant và resource server sẽ biết khi nào?
-8. Có bộ test đảm bảo client thiếu scope không thể bypass qua transport khác không?
+1. If this scope leaks via a token, what is the blast radius?
+2. Does the scope touch sensitive data, money, IAM, audits, or role-granting privileges?
+3. Can the action be separated from ordinary read/write?
+4. Do existing scopes overlap in meaning or run too broad?
+5. May the scope be granted to client credentials or only user-delegated tokens?
+6. Can endpoint/command mappings be tested automatically?
+7. Upon revocation, which source updates the token/grant and when will the resource server know?
+8. Is there a test suite ensuring clients lacking the scope cannot bypass via another transport?
 
-## 26. Response khi token thiếu hoặc sai scope
+## 26. Responses when a token lacks or has the wrong scope
 
-Một số quy ước HTTP/OAuth Bearer thường gặp:
+Common HTTP/OAuth Bearer conventions:
 
-| Tình huống | HTTP thường dùng | Cách xử lý |
+| Scenario | Common HTTP | Handling |
 | --- | --- | --- |
-| Thiếu token khi endpoint bắt buộc | `401 Unauthorized` | Không tiếp tục operation |
-| Access token không hợp lệ/hết hạn | `401 Unauthorized` | Challenge/refresh theo hợp đồng |
-| Token hợp lệ nhưng thiếu required scope | Thường `403 Forbidden` | `insufficient_scope` nếu dùng Bearer convention phù hợp |
-| Scope đúng nhưng user thiếu role | `403` hoặc `404` theo privacy policy | Không dùng scope thay role |
-| Scope/role đúng nhưng resource ngoài tenant | `403` hoặc `404` | Không lộ sự tồn tại resource |
-| PDP/PIP/introspection unavailable | Có thể `503`/lỗi phù hợp | **Fail closed**, không biến thành Permit |
-| Permit nhưng record/status đổi trước commit | `409` hoặc kết quả an toàn | Không báo đã cập nhật |
+| Missing token on required endpoint | `401 Unauthorized` | Do not proceed with operation |
+| Invalid/expired access token | `401 Unauthorized` | Challenge/refresh per contract |
+| Valid token lacking required scope | Typically `403 Forbidden` | `insufficient_scope` if using standard Bearer conventions |
+| Valid scope but user lacks role | `403` or `404` per privacy policy | Never let scope replace role |
+| Valid scope/role but out-of-tenant resource | `403` or `404` | Do not disclose resource existence |
+| PDP/PIP/introspection unavailable | Potentially `503`/appropriate error | **Fail closed**, never turn into Permit |
+| Permit yet record/status changed before commit | `409` or safe outcome | Never report updated |
 
-### Ví dụ Bearer challenge cho thiếu scope
+### Example Bearer challenge for missing scope
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -1413,21 +1413,21 @@ Content-Type: application/json
 {"error":"insufficient_scope"}
 ~~~
 
-Đây là ví dụ trình bày, dòng `WWW-Authenticate` cần được xuất theo cú pháp HTTP header thực tế (có thể trên một dòng) và theo hợp đồng Bearer được hệ thống hỗ trợ.
+This is an illustrative formatting example; the `WWW-Authenticate` line must be emitted per real HTTP header syntax (typically on a single line) and the Bearer contract supported by the system.
 
-**Không bắt buộc tiết lộ mọi thông tin permission trong response.** Với resource ngoài tenant, việc trả chính xác owner, tenant và permission bị thiếu có thể làm lộ dữ liệu. Có thể dùng mã lỗi ít chi tiết hơn với telemetry nội bộ giàu thông tin.
+**Never feel compelled to reveal all permission details in responses.** For out-of-tenant resources, returning the exact owner, tenant, and missing permission can leak data. Less detailed error codes can be returned alongside rich internal telemetry.
 
-### Phân biệt “invalid token” và “insufficient scope”
+### Distinguish "invalid token" from "insufficient scope"
 
-- Token sai chữ ký/audience/expiry không phải một quyền đáng tin: **không được tiếp tục xét scope từ nó**.
-- Token đúng nhưng thiếu scope cho action hiện tại: request không được phép.
-- Token đúng, scope đủ nhưng resource/role/tenant không đạt: vẫn Deny vì domain policy.
+- A token with invalid signature/audience/expiry is not a trusted credential: **never proceed to evaluate scopes from it**.
+- A valid token missing the scope for the current action: request is unauthorized.
+- A valid token with sufficient scope whose resource/role/tenant fails: still Deny due to domain policy.
 
-**Không tự động thử một endpoint ít bảo mật hơn** hoặc dùng `documents.read` như fallback để thực thi update khi thiếu write scope.
+**Never automatically try a less-protected endpoint** or fall back to `documents.read` to execute an update when write scope is missing.
 
-## 27. Audit một quyết định API scope
+## 27. Auditing an API scope decision
 
-Một event kiểm quyền có thể chứa:
+An authorization check event may contain:
 
 ~~~json
 {
@@ -1450,80 +1450,80 @@ Một event kiểm quyền có thể chứa:
 }
 ~~~
 
-**Không ghi access token, refresh token, client secret, private key hoặc payload nhạy cảm**. Các scope có thể tiết lộ loại tích hợp và quyền của client; log phải có quyền xem, retention và masking phù hợp.
+**Do not record access tokens, refresh tokens, client secrets, private keys, or sensitive payloads.** Scopes themselves can reveal integration types and client permissions; logs require proper access controls, retention, and masking.
 
-### Tách effect khỏi execution outcome
+### Separate effect from execution outcome
 
 ~~~text
 Token scope: documents.write
 Domain authorization: Permit
-DB update: 0 row vì version conflict
+DB update: 0 rows due to version conflict
 
 Audit:
   decision = Permit
   executionOutcome = Conflict/NotExecuted
 ~~~
 
-Không ghi “Succeeded” chỉ vì PDP Permit. Với endpoint export bất đồng bộ, cần audit **job queued, job executed, file downloaded** tách biệt.
+Never record "Succeeded" merely because the PDP returned Permit. For async export endpoints, audit **job queued, job executed, file downloaded** separately.
 
-### Tín hiệu giám sát hữu ích
+### Useful monitoring signals
 
-- Tỷ lệ `insufficient_scope` theo client/action/audience.
-- Token bị từ chối vì audience/issuer/type sai.
-- Tình trạng client xin scope rộng hơn cần thiết hoặc scope deprecated.
-- Số request token có scope hợp lệ nhưng domain policy Deny.
-- Số lỗi introspection/PIP/PDP và hành vi fail closed.
-- Số worker/GraphQL route không gọi scope check/canonical action PEP.
-- Số token/service grant bị revoke nhưng còn dùng thành công ngoài thời hạn đã định.
-- **Số side effect khi thiếu scope hoặc không có Permit cuối cùng phải bằng 0.**
+- `insufficient_scope` rate by client/action/audience.
+- Tokens rejected for wrong audience/issuer/type.
+- Clients requesting broader scopes than needed or deprecated scopes.
+- Volume of requests with valid token scope denied by domain policy.
+- Introspection/PIP/PDP errors and fail-closed behaviors.
+- Worker/GraphQL routes bypassing scope checks or canonical action PEPs.
+- Revoked tokens/service grants still succeeding past the target revocation window.
+- **Side effects when scope is missing or final Permit is absent must equal 0.**
 
-## 28. Ma trận quyết định API scope
+## 28. API scope decision matrix
 
-**Dữ liệu mẫu:**
+**Sample data:**
 
-- Tenant `T-A`: Minh là editor, Lan là viewer, Hà là approver, An là exporter.
-- Tenant `T-B`: Hoa là editor; Minh không có membership.
+- Tenant `T-A`: Minh is editor, Lan is viewer, Ha is approver, An is exporter.
+- Tenant `T-B`: Hoa is editor; Minh has no membership.
 - `D-A1`: tenant `T-A`, owner Minh, creator Minh, `draft`, `normal`.
 - `D-A2`: tenant `T-A`, owner Lan, creator Lan, `pending`, `normal`.
 - `D-A3`: tenant `T-A`, owner Minh, `restricted`.
 - `D-B1`: tenant `T-B`, owner Hoa, `draft`, `normal`.
-- Mobile token Minh: scope `documents.read`, audience `document-api`.
-- Web token Minh: scopes `documents.read documents.write`, audience `document-api`.
-- Token Hà: scopes `documents.read documents.approve`, audience `document-api`.
-- Token An: scope `documents.export`, audience `document-api`.
+- Minh's mobile token: scope `documents.read`, audience `document-api`.
+- Minh's web token: scopes `documents.read documents.write`, audience `document-api`.
+- Ha's token: scopes `documents.read documents.approve`, audience `document-api`.
+- An's token: scope `documents.export`, audience `document-api`.
 
-| Request / hoàn cảnh | Kết quả mong đợi | Giải thích |
+| Request / circumstance | Expected result | Explanation |
 | --- | --- | --- |
-| Minh đọc `D-A1` bằng mobile token | **Permit** | Read scope + role + tenant/resource |
-| Minh sửa `D-A1` bằng mobile token | **Deny** | Thiếu `documents.write` |
-| Minh sửa `D-A1` bằng web token | **Permit** nếu current authority hợp lệ | Scope/role/owner/draft đạt |
-| Minh sửa `D-A2` bằng web token | **Deny** | Không phải owner; pending |
-| Minh sửa `D-B1` bằng web token | **Deny** | Khác tenant, dù scope write |
-| Lan có viewer role nhưng token xin/có write | **Deny update** | Scope không thay RBAC |
-| Hà approve `D-A2` khi step-up và audit đạt | **Permit** | Scope approve, role, status, khác creator |
-| Hà approve tài liệu do chính Hà tạo | **Deny** | Separation of duties |
-| Minh dùng write scope để approve `D-A2` | **Deny** | Thiếu scope/role approve |
-| Minh dùng scope read để export | **Deny** | Export là action riêng |
-| An có export scope nhưng export case không hợp lệ | **Deny** | ABAC/obligation |
-| An export document restricted không được policy cho phép | **Deny** | Field/classification |
-| Minh đọc `D-A3` khi không step-up | **Deny** | Restricted read policy |
-| Token audience `analytics-api` gọi Document API | **Deny trước scope** | Audience sai |
-| Token hết hạn hoặc chưa đến `nbf` | **Không xác thực** | Token lifecycle |
-| Body thêm `{"scope":"documents.write"}` | **Không tăng quyền** | Client không cấp token scope |
-| Token `documents.write.all` nhưng thiếu `documents.write` | **Deny update** | Không suy prefix |
-| `document.approve` gọi từ GraphQL mutation không có scope | **Deny** | Cùng policy ở mọi transport |
-| Worker dùng service credential nhưng không có resource grant | **Deny** | App scope không tự mở mọi document |
-| Role bị thu hồi giữa check và commit | **Không commit trái quyền** | Transaction/consistency |
-| PDP/PIP hoặc introspection lỗi | **Không thực thi** | Fail closed |
-| Bulk export có một ID ngoài tenant | **Không xuất dữ liệu ngoài quyền** | Item-level + tenant |
+| Minh reads `D-A1` with mobile token | **Permit** | Read scope + role + tenant/resource |
+| Minh edits `D-A1` with mobile token | **Deny** | Missing `documents.write` |
+| Minh edits `D-A1` with web token | **Permit** if current authority valid | Scope/role/owner/draft satisfied |
+| Minh edits `D-A2` with web token | **Deny** | Not owner; pending |
+| Minh edits `D-B1` with web token | **Deny** | Different tenant despite write scope |
+| Lan has viewer role while token requests/carries write | **Deny update** | Scope does not replace RBAC |
+| Ha approves `D-A2` when step-up and audit pass | **Permit** | Approve scope, role, status, different creator |
+| Ha approves self-created document | **Deny** | Separation of duties |
+| Minh uses write scope to approve `D-A2` | **Deny** | Missing approve scope/role |
+| Minh uses read scope to export | **Deny** | Export is a separate action |
+| An has export scope but invalid export case | **Deny** | ABAC/obligation |
+| An exports restricted document disallowed by policy | **Deny** | Field/classification |
+| Minh reads `D-A3` without step-up | **Deny** | Restricted read policy |
+| Token with audience `analytics-api` calls Document API | **Deny before scope** | Wrong audience |
+| Expired token or before `nbf` | **Unauthenticated** | Token lifecycle |
+| Body adds `{"scope":"documents.write"}` | **No privilege increase** | Client cannot grant token scopes |
+| Token has `documents.write.all` but lacks `documents.write` | **Deny update** | No prefix inference |
+| `document.approve` called via GraphQL mutation lacking scope | **Deny** | Same policy across all transports |
+| Worker uses service credential without resource grant | **Deny** | App scope does not open all documents |
+| Role revoked between check and commit | **No unauthorized commit** | Transaction/consistency |
+| PDP/PIP or introspection error | **Do not execute** | Fail closed |
+| Bulk export contains an out-of-tenant ID | **Do not export unauthorized data** | Item-level + tenant |
 
-### Lưu ý khi đọc bảng
+### Note on reading the matrix
 
-Một ô **Permit** trong bảng là kết quả **theo dữ liệu và policy mẫu**. Bất cứ điều kiện bắt buộc nào còn thiếu, như grant ở project, approval, case, device trust hoặc audit, vẫn có thể khiến kết quả cuối cùng là Deny. Khi policy yêu cầu tất cả điều kiện, **không được biến “scope đúng” thành Permit mặc định**.
+A **Permit** cell in the table reflects the outcome **for the sample data and policy**. Any missing mandatory condition—such as project grant, approval, case, device trust, or audit—can still turn the final outcome into Deny. When policy requires all conditions, **never turn "valid scope" into a default Permit**.
 
-## 29. Unit test TypeScript với `node:test`
+## 29. TypeScript unit tests with `node:test`
 
-Giả định các kiểu/hàm `ApiScope`, `VerifiedUserPrincipal`, `Membership`, `Document`, `VerifiedContext`, `decideDocumentAction`, `parseVerifiedScopeClaim` và `decideServiceDocumentRead` ở trên được đặt trong module có export phù hợp. Test sử dụng **verified principal giả lập**, không thay thế test xác thực token thật.
+Assume the types/functions `ApiScope`, `VerifiedUserPrincipal`, `Membership`, `Document`, `VerifiedContext`, `decideDocumentAction`, `parseVerifiedScopeClaim`, and `decideServiceDocumentRead` above are exported from an appropriate module. Tests use a **mocked verified principal**, which does not replace real token-authentication tests.
 
 ~~~ts
 import test from "node:test";
@@ -1587,11 +1587,11 @@ function effect(overrides: {
   }).effect;
 }
 
-test("token write, editor, owner, draft đúng tenant mới được update", () => {
+test("token write, editor, owner, draft in valid tenant allows update", () => {
   assert.equal(effect(), "Permit");
 });
 
-test("scope read-only không được dùng để update", () => {
+test("read-only scope cannot be used to update", () => {
   const readOnly = {
     ...principal,
     grantedScopes: scopeSet("documents.read")
@@ -1603,7 +1603,7 @@ test("scope read-only không được dùng để update", () => {
   }), "Permit");
 });
 
-test("scope approve không tự thay scope write", () => {
+test("approve scope does not substitute for write scope", () => {
   assert.equal(effect({
     principal: {
       ...principal,
@@ -1612,13 +1612,13 @@ test("scope approve không tự thay scope write", () => {
   }), "Deny");
 });
 
-test("scope write nhưng role viewer không được sửa", () => {
+test("write scope with viewer role cannot edit", () => {
   assert.equal(effect({
     membership: { ...editor, roles: ["viewer"] }
   }), "Deny");
 });
 
-test("cùng role và scope nhưng khác owner/status vẫn Deny", () => {
+test("same role and scope with different owner/status still Denies", () => {
   assert.equal(effect({
     document: { ...document, ownerId: "lan" }
   }), "Deny");
@@ -1627,7 +1627,7 @@ test("cùng role và scope nhưng khác owner/status vẫn Deny", () => {
   }), "Deny");
 });
 
-test("khác tenant hoặc membership bị suspended thì Deny", () => {
+test("different tenant or suspended membership Denies", () => {
   assert.equal(effect({
     document: { ...document, tenantId: "T-B" }
   }), "Deny");
@@ -1639,7 +1639,7 @@ test("khác tenant hoặc membership bị suspended thì Deny", () => {
   }), "Deny");
 });
 
-test("token sai audience hoặc issuer không dùng được scope", () => {
+test("token with wrong audience or issuer cannot use scope", () => {
   assert.equal(effect({
     principal: { ...principal, audience: "analytics-api" }
   }), "Deny");
@@ -1648,7 +1648,7 @@ test("token sai audience hoặc issuer không dùng được scope", () => {
   }), "Deny");
 });
 
-test("token hết hạn hoặc chưa hợp lệ bị Deny", () => {
+test("expired or not-yet-valid token is Denied", () => {
   assert.equal(effect({
     principal: { ...principal, expiresAtMs: now }
   }), "Deny");
@@ -1657,12 +1657,12 @@ test("token hết hạn hoặc chưa hợp lệ bị Deny", () => {
   }), "Deny");
 });
 
-test("action lạ/prototype property không được ánh xạ scope", () => {
+test("unknown action or prototype property never maps to a scope", () => {
   assert.equal(effect({ action: "document.delete" }), "Deny");
   assert.equal(effect({ action: "toString" }), "Deny");
 });
 
-test("approver có scope riêng nhưng không được tự duyệt", () => {
+test("approver with dedicated scope cannot self-approve", () => {
   const approverPrincipal = {
     ...principal,
     subjectId: "ha",
@@ -1693,7 +1693,7 @@ test("approver có scope riêng nhưng không được tự duyệt", () => {
   }), "Deny");
 });
 
-test("approve thiếu step-up hoặc audit obligation => Deny", () => {
+test("approve without step-up or audit obligation => Deny", () => {
   const approverPrincipal = {
     ...principal,
     grantedScopes: scopeSet("documents.approve")
@@ -1723,7 +1723,7 @@ test("approve thiếu step-up hoặc audit obligation => Deny", () => {
   }), "Deny");
 });
 
-test("export cần scope, role, case và classification phù hợp", () => {
+test("export requires matching scope, role, case, and classification", () => {
   const exporterPrincipal = {
     ...principal,
     grantedScopes: scopeSet("documents.export")
@@ -1751,7 +1751,7 @@ test("export cần scope, role, case và classification phù hợp", () => {
   }), "Deny");
 });
 
-test("scope claim phải exact-match, không chấp nhận body sai kiểu", () => {
+test("scope claim must exact-match and reject wrong body types", () => {
   const normalized = parseVerifiedScopeClaim(
     "documents.read documents.write.all documents.export"
   );
@@ -1764,7 +1764,7 @@ test("scope claim phải exact-match, không chấp nhận body sai kiểu", () 
   assert.equal(parseVerifiedScopeClaim({ scope: "documents.write" }), null);
 });
 
-test("app-only service phải có grant đúng tenant/resource", () => {
+test("app-only service must hold matching tenant/resource grant", () => {
   const service: VerifiedServicePrincipal = {
     kind: "service",
     serviceId: "indexer",
@@ -1797,96 +1797,96 @@ test("app-only service phải có grant đúng tenant/resource", () => {
 });
 ~~~
 
-**Lưu ý về giới hạn kiểm thử:** Test policy không chứng minh JWT signature, JWKS, issuer discovery, introspection, token type, CORS/CSRF hoặc HTTP middleware được triển khai đúng. `principal` được giả lập như **đã xác thực** để kiểm logic domain. Tầng authentication/PEP thực phải có integration test riêng với token hợp lệ, token sai chữ ký, token sai audience và lỗi từ authorization server.
+**Note on test limitations:** policy tests do not prove JWT signatures, JWKS, issuer discovery, introspection, token type, CORS/CSRF, or HTTP middleware are implemented correctly. `principal` is mocked as **already authenticated** to test domain logic. The real authentication/PEP layer requires separate integration tests with valid tokens, invalid-signature tokens, wrong-audience tokens, and authorization server errors.
 
-## 30. Integration test và fault injection
+## 30. Integration tests and fault injection
 
-### Kiểm trên API thật, không chỉ trên UI
+### Test against the real API, not only the UI
 
-Mô phỏng môi trường thử nghiệm được phép, gửi request trực tiếp tới resource server:
+Simulating an authorized test environment, send requests directly to the resource server:
 
 ~~~http
 PATCH /api/documents/D-A1/content HTTP/1.1
 Authorization: Bearer <test-read-only-token>
 Content-Type: application/json
 
-{"title":"Thử sửa"}
+{"title":"Attempted edit"}
 ~~~
 
-Kỳ vọng: token chỉ có `documents.read` không được update. Test phải xác minh **database row và version không đổi**, không phát event/export/file và audit ghi từ chối đúng.
+Expectation: a token holding only `documents.read` cannot update. Tests must verify that **database row and version remain unchanged**, no events/exports/files are emitted, and audits record the denial properly.
 
-### Những negative test quan trọng
+### Key negative tests
 
-1. **Thiếu token:** endpoint bắt buộc authentication trả lỗi, không query/update trái quyền.
-2. **Token giả chữ ký/không tin issuer:** reject trước khi parse scope thành authority.
-3. **Sai audience:** token `aud=analytics-api` không được dùng tại Document API.
-4. **Token sai loại:** ID token hoặc app-only token không được coi như user-delegated token.
-5. **Token hết hạn/`nbf` tương lai:** reject theo quy tắc validation và clock skew được cấu hình.
-6. **Missing scope:** token read gọi update/approve/export.
-7. **Scope name gần giống:** `documents.write.all` không tự coi là `documents.write`.
-8. **Forged header/body:** client tự khai `scope=documents.write` hoặc `isAdmin=true`.
-9. **Role thiếu quyền:** token write của viewer bị Deny khi update.
-10. **Object/tenant khác:** editor token write không sửa document của user khác/tenant khác.
-11. **Status/SoD:** approve khi draft/approved hoặc approver là creator.
-12. **Field bypass:** write scope không sửa `ownerId`, `tenantId`, `status` qua content PATCH.
-13. **GraphQL/gRPC bypass:** cùng domain command không bị thiếu scope check ở transport khác.
-14. **Bulk:** một item trái quyền không được xử lý nhờ scope của item khác.
-15. **Search/export:** scope read không trả aggregate/field ngoài quyền; export đòi scope riêng.
-16. **Service principal:** app-only token không dùng được route user-only; service grant sai resource bị Deny.
-17. **Token exchange:** token dành cho report-api không dùng lại ở document-api khi không có exchange hợp lệ.
-18. **Cache:** Permit/response từ user/scope/tenant khác không bị tái sử dụng.
-19. **Policy/role revoked:** token có scope nhưng quyền domain đã hết hiệu lực không tạo update.
-20. **PDP/PIP/introspection timeout:** không tự fallback Permit.
-21. **Audit obligation lỗi:** action nhạy cảm không commit khi thiếu nghĩa vụ bắt buộc.
-22. **Queue/job:** metadata giả hoặc token cũ không cho worker xuất ngoài scope.
+1. **Missing token:** endpoint requiring authentication returns an error, performing no unauthorized query/update.
+2. **Forged signature/untrusted issuer:** rejected before parsing scope into authority.
+3. **Wrong audience:** `aud=analytics-api` token cannot be used at Document API.
+4. **Wrong token type:** ID token or app-only token must not be treated as a user-delegated token.
+5. **Expired token / future `nbf`:** rejected per validation rules and configured clock skew.
+6. **Missing scope:** read token calling update/approve/export.
+7. **Look-alike scope name:** `documents.write.all` is not treated as `documents.write`.
+8. **Forged header/body:** client claiming `scope=documents.write` or `isAdmin=true`.
+9. **Role lacking permission:** viewer's write token is Denied on update.
+10. **Other object/tenant:** editor's write token cannot edit another user's or tenant's document.
+11. **Status/SoD:** approving while draft/approved or when approver is creator.
+12. **Field bypass:** write scope cannot modify `ownerId`, `tenantId`, or `status` via content PATCH.
+13. **GraphQL/gRPC bypass:** same domain command cannot lack scope checks on other transports.
+14. **Bulk:** an unauthorized item must not be processed via another item's scope.
+15. **Search/export:** read scope must not return unauthorized aggregates/fields; export requires its own scope.
+16. **Service principal:** app-only token cannot call user-only routes; service grant for wrong resource is Denied.
+17. **Token exchange:** token issued for report-api cannot be reused at document-api without valid exchange.
+18. **Cache:** Permit/response from another user/scope/tenant is not reused.
+19. **Policy/role revoked:** token has scope yet expired domain privileges produce no update.
+20. **PDP/PIP/introspection timeout:** never falls back to Permit.
+21. **Audit obligation failure:** sensitive actions do not commit when mandatory obligations fail.
+22. **Queue/job:** forged metadata or stale tokens cannot let workers export out of scope.
 
-### Assertions sau một request Deny
+### Assertions after a Denied request
 
 ~~~text
 Response:
-  Không có success sai.
-  Không tiết lộ tenant/owner/field trái quyền.
+  No false success.
+  No leakage of unauthorized tenant/owner/fields.
 
 Database:
-  0 row trái quyền bị update/delete.
-  Version/status/owner không đổi.
+  0 unauthorized rows updated/deleted.
+  Version/status/owner unchanged.
 
 Queue/Storage:
-  Không có webhook, email, file/export vượt quyền.
+  No unauthorized webhooks, emails, files/exports.
 
 Cache:
-  Không lưu hoặc phát lại response/Permit sai actor/scope.
+  No storing or replaying response/Permit for wrong actor/scope.
 
 Audit:
-  Có effect, reason, actor/client, action, tenant, outcome.
-  Không chứa token hoặc secret.
+  Contains effect, reason, actor/client, action, tenant, outcome.
+  Contains no tokens or secrets.
 ~~~
 
-**HTTP 403 không đủ chứng minh an toàn** nếu handler đã ghi database rồi mới phát hiện thiếu scope hoặc đã gửi event trước khi rollback.
+**HTTP 403 alone does not prove safety** if the handler already wrote to the database before discovering the missing scope or emitted an event prior to rollback.
 
-### Test race condition bằng barrier
+### Testing race conditions with a barrier
 
 ~~~text
-1. Minh có documents.write, editor T-A, owner D-A1, version 7.
-2. Request R1 đánh giá scope + domain policy -> Permit.
-3. Dừng R1 tại barrier ngay trước UPDATE.
-4. Request R2 revoke role editor hoặc chuyển owner, commit.
-5. Cho R1 tiếp tục.
-6. Xác minh R1 không commit trái quyền theo consistency model.
-7. Đối chiếu audit: authorization-at-check vs execution outcome.
+1. Minh has documents.write, editor T-A, owner D-A1, version 7.
+2. Request R1 evaluates scope + domain policy -> Permit.
+3. Pause R1 at a barrier right before UPDATE.
+4. Request R2 revokes editor role or transfers ownership, commits.
+5. Resume R1.
+6. Verify R1 does not commit unauthorized changes per consistency model.
+7. Reconcile audit: authorization-at-check vs. execution outcome.
 ~~~
 
-Nếu hệ thống chấp nhận một cửa sổ stale ngắn theo kiến trúc, cần xác định SLA revocation và đánh giá rủi ro; **không bỏ hẳn kiểm freshness mà không có chủ đích**.
+If a system accepts a short stale window by architecture, it must define a revocation SLA and evaluate risk; **never drop freshness checks unintentionally**.
 
-## 31. Bài tập tình huống: tích hợp API với công cụ báo cáo
+## 31. Scenario exercise: integrating an API with a reporting tool
 
-Một công ty có:
+A company has:
 
 ~~~text
 Tenant T-A:
   Minh: editor
   Lan: viewer
-  Hà: approver
+  Ha: approver
   An: exporter
 
 Tenant T-B:
@@ -1898,13 +1898,13 @@ Documents:
   D-B1 — T-B, owner Hoa, draft, normal
 
 Clients:
-  mobile-app -> xin documents.read
-  web-editor -> xin documents.read documents.write
-  reporting-app -> xin documents.read documents.export
-  nightly-worker -> application token để chạy job nội bộ
+  mobile-app -> requests documents.read
+  web-editor -> requests documents.read documents.write
+  reporting-app -> requests documents.read documents.export
+  nightly-worker -> application token to run internal jobs
 ~~~
 
-Các API:
+APIs:
 
 ~~~text
 GET  /documents/:id
@@ -1914,39 +1914,39 @@ POST /documents/:id/export
 GET /exports/:jobId/download
 ~~~
 
-### Câu hỏi
+### Questions
 
-1. Minh dùng mobile token có `documents.read` để sửa `D-A1` được không?
-2. Web-editor token Minh có `documents.write`, nhưng Minh thử sửa `D-B1` — scope có đủ không? Vì sao vẫn phải Deny?
-3. Lan có viewer role tại `T-A` nhưng client được cấp `documents.write`. Lan có quyền update `D-A1` không?
-4. Hà có role approver, nhưng token chỉ có `documents.write`. Có thể approve bằng endpoint content không?
-5. Khi `reports.export` cần chạy lâu, có nên đưa access token người dùng vào queue rồi cho worker dùng vô hạn không?
-6. Nếu authorization server chỉ cấp `documents.read` dù reporting-app xin thêm `documents.export`, API cần tin scope nào?
-7. Khi Document API nhận token có `aud=analytics-api` và `scope=documents.read`, phải xử lý thế nào?
-8. Nếu JWT có claim `scp` thay vì `scope`, API nên làm gì để chuẩn hóa an toàn?
-9. Một service app-only có `documents.read` nhưng không có resource grant `D-A1`, có được đọc không?
-10. Một user có scope `documents.export` nhưng export case hết hạn, phải trả kết quả gì?
-11. Nếu PATCH content nhận `{"status":"approved"}`, vì sao cần field allowlist và action riêng?
-12. Viết ít nhất 12 negative tests cho REST, GraphQL, multi-tenant, token type, audience, cache, job và TOCTOU.
+1. Can Minh use the mobile token carrying `documents.read` to edit `D-A1`?
+2. Minh's web-editor token has `documents.write`, yet Minh tries to edit `D-B1` — is the scope enough? Why must it still be Denied?
+3. Lan has the viewer role in `T-A`, yet the client was granted `documents.write`. Does Lan have permission to update `D-A1`?
+4. Ha has the approver role, yet the token only carries `documents.write`. Can she approve through the content endpoint?
+5. When `reports.export` takes a long time, should the user's access token be placed into the queue for the worker to reuse indefinitely?
+6. If the authorization server only grants `documents.read` even though reporting-app requested `documents.export` as well, which scope must the API trust?
+7. When Document API receives a token with `aud=analytics-api` and `scope=documents.read`, how must it handle it?
+8. If a JWT carries claim `scp` instead of `scope`, what should the API do to normalize safely?
+9. An app-only service holds `documents.read` without a resource grant for `D-A1`; may it read it?
+10. A user holds scope `documents.export` yet the export case is expired; what result must be returned?
+11. If content PATCH receives `{"status":"approved"}`, why are a field allowlist and separate action needed?
+12. Write at least 12 negative tests covering REST, GraphQL, multi-tenant, token type, audience, cache, jobs, and TOCTOU.
 
-### Gợi ý giải
+### Suggested solutions
 
-1. **Không**, vì token thiếu `documents.write`.
-2. Token đủ scope write, nhưng **thiếu quyền tại tenant và object đích**; scope chỉ là một gate.
-3. **Không**, vì scope không tự cấp role permission hoặc ownership.
-4. **Không**, approval yêu cầu action/scope riêng, status/SoD và step-up nếu policy có.
-5. **Không**, cần job context/tín nhiệm có scope hẹp, TTL, revalidation hoặc mô hình chốt quyền rõ.
-6. Phải tin **scope đã được cấp thực tế trong access token/introspection**, không tin tập xin ban đầu.
-7. **Reject token sai audience**, không dùng scope để bypass.
-8. Dùng adapter cho issuer đã xác minh với schema/claim mapping đã được cấu hình; unknown claim không tạo Allow.
-9. **Không**, application token cũng cần đúng tenant/resource grant và action policy.
-10. **Deny hoặc không thực thi** vì context export chưa đạt, kể cả scope đúng.
-11. Một PATCH nội dung không có permission approve; không để mass assignment bypass workflow.
-12. Bao gồm scope thiếu, role sai, owner sai, tenant sai, audience sai, issuer sai, token expired, app-only misuse, GraphQL mutation bypass, export không có case, cache stale, PIP timeout, worker scope giả và role revoked trước commit.
+1. **No**, because the token lacks `documents.write`.
+2. The token has sufficient write scope, yet **lacks permission at the target tenant and object**; scope is only one gate.
+3. **No**, because scope does not grant role permissions or ownership.
+4. **No**, approval requires a separate action/scope, status/SoD, and step-up if policy requires.
+5. **No**, it requires a narrow-scoped, TTL-bound job context/trust credential with revalidation or an explicit privilege-locking model.
+6. Must trust **the scopes actually granted in the access token/introspection**, not the originally requested set.
+7. **Reject the wrong-audience token**, never using scope to bypass.
+8. Use an adapter for the verified issuer with configured schema/claim mappings; unknown claims must not produce Allow.
+9. **No**, application tokens also require matching tenant/resource grants and action policies.
+10. **Deny or do not execute** because the export context is not met, even with the right scope.
+11. Content PATCH lacks approve permission; mass assignment must not bypass workflow.
+12. Include missing scope, wrong role, wrong owner, wrong tenant, wrong audience, wrong issuer, expired token, app-only misuse, GraphQL mutation bypass, export without case, stale cache, PIP timeout, forged worker scope, and role revoked before commit.
 
-### Bài thực hành
+### Hands-on task
 
-Hãy tạo một permission catalog:
+Create a permission catalog:
 
 ~~~yaml
 actions:
@@ -1960,49 +1960,46 @@ actions:
     requiredScope: documents.export
 ~~~
 
-Sau đó thiết kế hai lớp:
+Then design two layers:
 
-1. **API/PEP:** xác thực đúng token, kiểm issuer/audience/expiry/token type, xác định canonical action và required scope.
-2. **Domain PDP + repository:** nạp membership, owner/tenant/status, quyết định Permit, enforce allowlist và conditional update.
+1. **API/PEP:** authenticate valid token, check issuer/audience/expiry/token type, determine canonical action and required scope.
+2. **Domain PDP + repository:** load membership, owner/tenant/status, decide Permit, enforce allowlist and conditional update.
 
-Viết test gửi trực tiếp request **không qua UI** với token chỉ có read scope và một token service sai audience. **Tiêu chí đạt:** không có dữ liệu/side effect trái quyền ở database, queue, object storage hoặc response.
+Write a test sending a request directly **bypassing the UI** with a read-only scope token and a wrong-audience service token. **Acceptance criteria:** zero unauthorized data or side effects in database, queue, object storage, or response.
 
-## 32. Checklist triển khai API scope an toàn
+## 32. Secure API scope implementation checklist
 
-- [ ] Scope có định nghĩa rõ action/API/resource server, không dùng một tên mơ hồ cho mọi quyền.
-- [ ] Phân biệt scope client **yêu cầu** với scope authorization server **thực cấp**.
-- [ ] API xác minh đúng access token: issuer, signature/introspection, audience, type, expiry và các binding liên quan.
-- [ ] Không dùng ID token thay access token hoặc claim chưa xác minh làm authority.
-- [ ] Scope được normalize theo **contract issuer**, exact-match với catalog được cho phép.
-- [ ] Scope lạ, sai định dạng hoặc thiếu không tự map sang wildcard/permission khác.
-- [ ] Canonical action và required scope do server xác định từ route/domain command.
-- [ ] Mỗi action nhạy cảm như approve, role grant, export có scope và domain policy rõ.
-- [ ] Không coi scope đúng là Permit: vẫn cần RBAC, tenant, owner/ACL/ReBAC, ABAC và SoD.
-- [ ] Scope của token không tự xác định tenant/resource/field; target thật từ database/PIP.
-- [ ] User-delegated token được phân biệt với app-only/service principal và application permission.
-- [ ] Service account có task/resource/tenant scope riêng; không giả user admin.
-- [ ] Nếu service acting-on-behalf, dùng cơ chế delegation/token exchange tin cậy và ghi cả service/actor.
-- [ ] Không gửi token của audience A đến API B mà bỏ kiểm audience.
-- [ ] Token có TTL, revocation và policy freshness phù hợp với rủi ro action.
-- [ ] Scope rộng/wildcard được hạn chế; client chỉ được cấp quyền tối thiểu cần thiết.
-- [ ] Không suy hierarchy/wildcard bằng substring/prefix thiếu quy tắc.
-- [ ] Nếu operation yêu cầu nhiều scope, contract ghi rõ `ALL` hoặc `ANY`.
-- [ ] API gateway kiểm scope thô; domain service enforce object/context trên mọi entry point.
-- [ ] REST, GraphQL, gRPC, WebSocket, worker, bulk, file và export đều dùng policy thống nhất.
-- [ ] Field-level masking/DTO allowlist diễn ra ở server, không để UI tự che dữ liệu raw.
-- [ ] Database query có tenant/object guard, conditional update và version/transaction phù hợp.
-- [ ] Không có Permit khi PDP/PIP/introspection lỗi, missing scope, sai audience hoặc wrong principal type.
-- [ ] Obligations như audit, step-up, approval được thực hiện, không chỉ hiển thị một cờ.
-- [ ] Response 401/403/404/409/503 theo hợp đồng nhưng không lộ resource ngoài quyền.
-- [ ] Audit ghi actor, client, audience, action, required/granted scope đã tối thiểu hóa, decision và execution outcome.
-- [ ] Không ghi access token, refresh token, client secret hoặc sensitive payload vào log.
-- [ ] Có negative tests cho missing scope, invalid token, stale role, cross-tenant, BOLA/BFLA, mass assignment và TOCTOU.
-- [ ] Kiểm **database/file/queue/cache side effects**, không chỉ status HTTP.
-- [ ] Scope catalog có chủ sở hữu, review định kỳ, policy version và migration/deprecation an toàn.
+- [ ] Scopes clearly define actions/APIs/resource servers, avoiding a single vague name for all privileges.
+- [ ] Distinguish scopes **requested** by the client from scopes **actually granted** by the authorization server.
+- [ ] API properly verifies access tokens: issuer, signature/introspection, audience, type, expiry, and relevant bindings.
+- [ ] Do not use ID tokens in place of access tokens or unverified claims as authority.
+- [ ] Scopes are normalized per the **issuer contract**, exact-matching against the allowed catalog.
+- [ ] Unknown, malformed, or missing scopes never auto-map to wildcards/other permissions.
+- [ ] Canonical action and required scope are determined on the server from route/domain command.
+- [ ] Sensitive actions such as approve, role grant, and export have explicit scopes and domain policies.
+- [ ] Never equate valid scope with Permit: still require RBAC, tenant, owner/ACL/ReBAC, ABAC, and SoD.
+- [ ] Token scope does not determine tenant/resource/fields; real targets come from database/PIP.
+- [ ] User-delegated tokens are distinguished from app-only/service principals and application permissions.
+- [ ] Service accounts have dedicated task/resource/tenant scopes; never impersonate user admins.
+- [ ] When a service acts on behalf of a user, use trusted delegation/token exchange and log both service and actor.
+- [ ] Never send tokens with audience A to API B while skipping audience verification.
+- [ ] Tokens have TTL, revocation, and policy freshness aligned with action risk.
+- [ ] Broad/wildcard scopes are restricted; clients receive only minimum necessary privileges.
+- [ ] Never infer hierarchies/wildcards via unruled substring/prefix checks.
+- [ ] When an operation requires multiple scopes, the contract explicitly states `ALL` or `ANY`.
+- [ ] API gateway checks coarse scopes; domain service enforces object/context across every entry point.
+- [ ] REST, GraphQL, gRPC, WebSocket, workers, bulk, files, and exports apply unified policies.
+- [ ] Field-level masking/DTO allowlists run on the server, never relying on the UI to hide raw data.
+- [ ] Database queries include tenant/object guards, conditional updates, and appropriate versioning/transactions.
+- [ ] Never Permit on PDP/PIP/introspection errors, missing scope, wrong audience, or wrong principal type.
+- [ ] Obligations such as audit, step-up, and approval are actually enforced, not merely flagged.
+- [ ] Responses 401/403/404/409/503 follow contract without leaking unauthorized resources.
+- [ ] Audits log actor, client, audience, action, minimized required/granted scopes, decision, and execution outcome.
+- [ ] Never log access tokens, refresh tokens, client secrets, or sensitive payloads.
+- [ ] Negative tests cover missing scope, invalid tokens, stale roles, cross-tenant, BOLA/BFLA, mass assignment, and TOCTOU.
+- [ ] Verify **database/file/queue/cache side effects**, not only HTTP status.
+- [ ] Scope catalog has owners, periodic reviews, policy versions, and safe migration/deprecation.
 
-## 33. Ghi nhớ
+## 33. Key takeaways
 
-**API scope là một giới hạn quyền được cấp cho access token hoặc client, không phải “quyền trên mọi dữ liệu của API”.** Client có thể xin nhiều scope nhưng resource server chỉ tin **những scope authorization server đã thực cấp trong token được xác minh**, đúng issuer, audience, token type, thời hạn và binding. Scope phải được ánh xạ tới **canonical action** bởi server; role, membership, tenant, object ownership/ACL, ABAC, field-level và separation of duties vẫn được kiểm **độc lập và kết hợp** để đi tới Permit. User-delegated token khác với app-only/service token; worker và service phải dùng resource/task scope rõ ràng, không mượn đặc quyền kỹ thuật làm quyền user. Khi scope thiếu/sai, policy lỗi hoặc quyền nguồn đã thay đổi, **PEP phải deny by default / fail closed**, chống TOCTOU và chỉ ghi/đưa ra dữ liệu khi có Permit cuối cùng đúng action–subject–resource–context. **Một token có scope hợp lệ chưa bao giờ là lý do bỏ kiểm quyền đối tượng hoặc tenant.**
-
-
-
+**API scope is a boundary of privileges granted to an access token or client, not "permission over all API data."** Clients may request many scopes, yet the resource server trusts only **the scopes actually granted by the authorization server in a verified token** with the right issuer, audience, token type, lifetime, and bindings. Scopes must be mapped to **canonical actions** by the server; roles, memberships, tenants, object ownership/ACLs, ABAC, field-level rules, and separation of duties must still be checked **independently and jointly** to reach Permit. User-delegated tokens differ from app-only/service tokens; workers and services must use explicit resource/task scopes rather than borrowing technical privileges as user permissions. When scopes are missing/wrong, policies fail, or source permissions change, **the PEP must deny by default / fail closed**, prevent TOCTOU, and write/release data only on a final Permit matching action–subject–resource–context. **A token with a valid scope is never a reason to skip object or tenant authorization checks.**

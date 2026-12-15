@@ -1,25 +1,25 @@
-# Policy condition trong ABAC: điều kiện quyết định quyền truy cập theo ngữ cảnh và vòng đời danh tính
+# Policy Conditions in ABAC: Context- and Lifecycle-Driven Access Rules
 
-Trong **Attribute-Based Access Control (ABAC)**, **policy condition** là một biểu thức hoặc tập biểu thức quy định **khi nào một quy tắc truy cập được áp dụng hoặc cho phép một hành động** dựa trên các thuộc tính đáng tin cậy. Thay vì chỉ hỏi “người dùng giữ role nào?”, điều kiện có thể hỏi: **người dùng thuộc đơn vị nào, tài nguyên thuộc đơn vị nào, hành động gì đang được yêu cầu, mức độ nhạy cảm ra sao, tài khoản có hiệu lực không và phiên xác thực có đủ mạnh không?**
+In **Attribute-Based Access Control (ABAC)**, a **policy condition** is an expression or set of expressions specifying **when an access rule applies or permits an action** based on trusted attributes. Instead of asking only “which role does the user hold?”, a condition can ask: **which unit does the user belong to, which unit does the resource belong to, what action is requested, how sensitive is the resource, is the account active, and is the authentication session strong enough?**
 
-Ví dụ, một nhân viên có role `ReportReader` được phép đọc báo cáo tài chính **chỉ khi** nhân viên đang active, thuộc cùng đơn vị dữ liệu với báo cáo và báo cáo không vượt mức phân loại mà họ được ủy quyền xem. Nhân viên đó vẫn có role nhưng nếu đổi phòng ban, điều kiện có thể chuyển từ **đúng** sang **sai** mà không nhất thiết phải thay toàn bộ hệ thống role. Ngược lại, nếu nguồn thuộc tính cũ không được cập nhật, policy có thể tiếp tục cho phép truy cập trái ý định.
+For example, an employee with the `ReportReader` role is allowed to read financial reports **only when** the employee is active, belongs to the same data unit as the report, and the report does not exceed the classification level they are authorized to view. The employee still holds the role, yet if they change departments, the condition can flip from **true** to **false** without necessarily overhauling the entire role system. Conversely, if a stale attribute source is not updated, the policy may continue allowing unintended access.
 
-Bài thuộc chương **ABAC** của module **quản lý vòng đời danh tính IAM (Identity and Access Management)** theo **Joiner–Mover–Leaver (JML)**. Nội dung gắn policy condition với **HRIS, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**. Mục tiêu là biết viết điều kiện chính xác, đánh giá dữ liệu đầu vào có thẩm quyền, xử lý giá trị thiếu/lỗi, kiểm thử chính sách và xác minh rằng quyết định truy cập được thực thi tại đúng tài nguyên.
+This lesson belongs to the **ABAC** chapter of the **IAM (Identity and Access Management) Identity Lifecycle** module under **Joiner–Mover–Leaver (JML)**. It connects policy conditions with **HRIS, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**. The goal is to write accurate conditions, evaluate authoritative input data, handle missing/failing values, test policies, and verify that access decisions are enforced at the actual resource.
 
-> **Nguyên tắc xuyên suốt:** Một policy condition **không phải chỉ là câu lệnh `if` có thể tùy tiện tin dữ liệu người dùng cung cấp**. Nó là một phần của quyết định authorization cần xác định **nguồn thuộc tính, kiểu dữ liệu, thời điểm hiệu lực, thứ tự phối hợp chính sách và nơi thực thi**. Đăng nhập SSO thành công không tự làm mọi condition trở thành đúng.
+> **Core Principle:** A policy condition **is not merely an `if` statement that can arbitrarily trust user-supplied data**. It is part of an authorization decision that must define **attribute sources, data types, effective times, policy combining order, and enforcement points**. A successful SSO login does not automatically make all conditions true.
 
-## 1. Policy condition là gì và đứng ở đâu?
+## 1. What Is a Policy Condition and Where Does It Fit?
 
-Một yêu cầu truy cập có thể được mô hình hóa bằng bốn nhóm thông tin:
+An access request can be modeled with four groups of information:
 
-| Nhóm | Ký hiệu khái niệm | Ví dụ |
+| Group | Conceptual Symbol | Examples |
 | --- | --- | --- |
 | **Subject attributes** | `S` | `identityId`, `employmentStatus`, `department`, `roles`, `clearance`, `managerId`. |
 | **Resource attributes** | `R` | `resource.ownerId`, `department`, `classification`, `tenantId`, `state`. |
 | **Action attributes** | `A` | `read`, `update`, `approve`, `delete`, `export`. |
-| **Environment/context attributes** | `E` | Thời điểm yêu cầu, trạng thái thiết bị đã kiểm chứng, mức rủi ro, mức bảo đảm MFA, network zone. |
+| **Environment/context attributes** | `E` | Request timestamp, verified device state, risk level, MFA assurance level, network zone. |
 
-Một policy condition thường kiểm tra một hoặc nhiều mối quan hệ giữa `S`, `R`, `A` và `E`.
+A policy condition typically tests one or more relationships among `S`, `R`, `A`, and `E`.
 
 ~~~text
 allow(subject, action, resource, environment)
@@ -30,37 +30,37 @@ allow(subject, action, resource, environment)
     AND environment.authAssurance >= "REQUIRED_ASSURANCE"
 ~~~
 
-Đây là **pseudocode khái niệm**, không phải cú pháp của một ABAC engine chuẩn. Trong triển khai thật, việc so sánh `clearance` và `classification` phải dựa trên **thứ bậc phân loại được định nghĩa rõ**, không được so sánh chuỗi bằng thứ tự chữ cái. Mức `authAssurance` cũng phải có nguồn đáng tin, giá trị có ngữ nghĩa đã thống nhất và tiêu chí theo chính sách.
+This is **conceptual pseudocode**, not the syntax of a standard ABAC engine. In real implementations, comparing `clearance` and `classification` must rely on an **explicitly defined classification hierarchy**, never alphabetical string ordering. `authAssurance` must also come from a trusted source, carry agreed semantics, and match policy criteria.
 
-### 1.1. Condition khác policy, rule và authorization decision
+### 1.1. Condition vs. Policy, Rule, and Authorization Decision
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Policy** | Tập quy tắc/điều kiện quản trị việc truy cập. | “Chỉ nhân viên Finance đang làm việc được xem báo cáo của đơn vị mình”. |
-| **Rule / statement** | Một phần chính sách có hiệu lực áp dụng và điều kiện cụ thể. | Quy tắc cho `report:read`. |
-| **Target / applicability** | Xác định rule/policy có áp dụng cho yêu cầu hay không. | Chỉ xét tài nguyên loại `FinancialReport`. |
-| **Condition** | Biểu thức đánh giá dữ liệu để quyết định yêu cầu có thỏa một điều kiện. | `subject.department == resource.department`. |
-| **Effect / decision** | Kết quả rule/policy theo semantics engine. | `Permit`, `Deny` hoặc trạng thái khác tùy engine. |
-| **Enforcement** | Ứng dụng/gateway/API thực sự cho phép hoặc chặn hành động. | API từ chối `GET /reports/123` bằng 403 khi không có quyền. |
+| **Policy** | Set of rules/conditions governing access. | “Only active Finance employees may view reports of their own unit.” |
+| **Rule / statement** | A portion of a policy with an applicability effect and specific conditions. | Rule for `report:read`. |
+| **Target / applicability** | Determines whether the rule/policy applies to the request. | Considers only resources of type `FinancialReport`. |
+| **Condition** | Expression evaluating data to decide whether the request meets a requirement. | `subject.department == resource.department`. |
+| **Effect / decision** | Rule/policy outcome per engine semantics. | `Permit`, `Deny`, or another engine-specific state. |
+| **Enforcement** | Application/gateway/API actually allowing or blocking the action. | API rejects `GET /reports/123` with 403 when unauthorized. |
 
-Trong một số ngôn ngữ chính sách, **target** và **condition** được tách riêng; trong hệ thống khác, chúng có thể cùng nằm trong một biểu thức boolean. **Không tự coi một ví dụ `allow if ...` là định nghĩa cú pháp bắt buộc cho mọi sản phẩm ABAC**.
+In some policy languages, **target** and **condition** are separated; in others, both sit inside one boolean expression. **Never treat an `allow if ...` example as mandatory syntax across all ABAC products.**
 
-### 1.2. Policy condition không thay thế identity proofing
+### 1.2. Policy Conditions Do Not Replace Identity Proofing
 
-Biểu thức `subject.department == "Finance"` chỉ có ý nghĩa khi `subject` đã được **liên kết đúng account với identity**, và `department` đến từ **HRIS/nguồn quản trị được phê duyệt**. Nếu client tự gửi HTTP header `X-Department: Finance` và ứng dụng tin trực tiếp, một người có thể giả mạo thuộc tính để vượt kiểm soát.
+The expression `subject.department == "Finance"` is meaningful only when `subject` has been **properly linked from account to identity** and `department` comes from an **HRIS/approved governance source**. If the client sends an HTTP header `X-Department: Finance` and the app trusts it directly, someone can spoof the attribute to bypass controls.
 
-**Điều kiện đúng về mặt cú pháp nhưng dùng dữ liệu không đáng tin vẫn là một lỗi bảo mật.**
+**A syntactically valid condition using untrusted data is still a security vulnerability.**
 
-## 2. Kiến trúc đánh giá policy condition
+## 2. Architecture for Evaluating Policy Conditions
 
-Trong mô hình phân tách trách nhiệm thường gặp, có thể phân biệt:
+In a common separation of responsibilities, we distinguish:
 
-| Thành phần | Tên viết tắt | Trách nhiệm |
+| Component | Acronym | Responsibility |
 | --- | --- | --- |
-| **Policy Administration Point** | PAP | Quản lý và phê duyệt policy, version, owner. |
-| **Policy Decision Point** | PDP | Đánh giá policy/condition để đưa ra authorization decision. |
-| **Policy Information Point** | PIP | Cung cấp/tra cứu thuộc tính phục vụ đánh giá. |
-| **Policy Enforcement Point** | PEP | Chặn yêu cầu hoặc cho hành động dựa trên quyết định được tin cậy. |
+| **Policy Administration Point** | PAP | Manages and approves policies, versions, owners. |
+| **Policy Decision Point** | PDP | Evaluates policies/conditions to produce an authorization decision. |
+| **Policy Information Point** | PIP | Supplies/queries attributes for evaluation. |
+| **Policy Enforcement Point** | PEP | Blocks requests or permits actions based on trusted decisions. |
 
 ~~~mermaid
 sequenceDiagram
@@ -71,80 +71,80 @@ sequenceDiagram
     participant PIP as Trusted Attribute Sources / PIP
     participant DB as Resource/Data Store
     U->>PEP: GET /reports/123 + credential
-    PEP->>PEP: Xác thực request và xác định subject
-    PEP->>DB: Lấy metadata bảo vệ của report 123
+    PEP->>PEP: Authenticate request and identify subject
+    PEP->>DB: Fetch protected metadata of report 123
     DB-->>PEP: tenant, department, classification
     PEP->>PDP: Subject, resource, action, environment
-    PDP->>PIP: Tra nguồn thuộc tính cần thiết, policy version
+    PDP->>PIP: Query needed attribute sources, policy version
     PIP-->>PDP: Employment, roles, assurance, freshness
-    PDP->>PDP: Đánh giá condition và combining policy
+    PDP->>PDP: Evaluate condition and combine policies
     PDP-->>PEP: Permit / Deny / NotApplicable / Indeterminate*
-    alt Quyết định được phép và đủ nghĩa vụ
-        PEP->>DB: Truy vấn dữ liệu trong scope đã cho phép
-        DB-->>PEP: Report được phép
-        PEP-->>U: Nội dung báo cáo
-    else Không được phép hoặc không thể quyết định an toàn
-        PEP-->>U: 403 hoặc phản hồi an toàn thích hợp
+    alt Decision permitted and obligations met
+        PEP->>DB: Query data within allowed scope
+        DB-->>PEP: Permitted report
+        PEP-->>U: Report contents
+    else Not permitted or unable to decide safely
+        PEP-->>U: 403 or appropriate safe response
     end
 ~~~
 
-Dấu `*` lưu ý **NotApplicable/Indeterminate** là kiểu kết quả trong các mô hình như XACML; **không phải mọi ABAC engine đều dùng đúng bốn giá trị đó**. PEP phải có **quy tắc fail-safe** cho trường hợp không thể quyết định, nhất là đối với tài nguyên nhạy cảm.
+The asterisk `*` notes that **NotApplicable/Indeterminate** are result types in models like XACML; **not every ABAC engine uses those exact four values**. The PEP must have **fail-safe rules** when a decision cannot be reached, especially for sensitive resources.
 
-### 2.1. PDP không nhất thiết là một dịch vụ từ xa
+### 2.1. The PDP Is Not Necessarily a Remote Service
 
-PDP có thể là:
-- Thư viện policy chạy trong ứng dụng.
-- Dịch vụ authorization tập trung.
-- Engine phía API gateway hoặc service mesh.
-- Hệ thống kiểm soát dữ liệu áp dụng ở lớp truy vấn/resource.
-- Logic kết hợp nhiều lớp trong một kiến trúc lớn.
+A PDP can be:
+- A policy library running inside the application.
+- A centralized authorization service.
+- An engine at an API gateway or service mesh.
+- A data control system enforced at the query/resource layer.
+- Multi-layer logic in a large architecture.
 
-Điều quan trọng là **đơn vị nào có quyền quyết định, nó dựa trên thuộc tính nào và PEP nào bắt buộc thực thi**. Một kết quả “Permit” trong công cụ mô phỏng không có giá trị nếu endpoint thực tế bỏ qua nó.
+What matters is **which component holds decision authority, which attributes it relies on, and which PEP enforces it**. A “Permit” result in a simulation tool is worthless if the real endpoint bypasses it.
 
-### 2.2. Nguyên tắc default deny
+### 2.2. Default Deny Principle
 
-Nếu không tìm thấy rule nào cho phép, hoặc hệ thống không lấy được dữ liệu thiết yếu một cách đáng tin, nhiều kiến trúc áp dụng **mặc định từ chối**. Tuy nhiên, semantics cụ thể của `Deny`, `NotApplicable` và `Indeterminate` tùy policy engine và thuật toán kết hợp.
+If no allowing rule is found, or the system cannot reliably fetch essential data, many architectures apply **deny by default**. However, exact semantics of `Deny`, `NotApplicable`, and `Indeterminate` depend on the policy engine and combining algorithm.
 
-**Không viết logic**: “nếu PDP không phản hồi thì cho phép để ứng dụng vẫn chạy”. Với quyền đặc quyền hoặc dữ liệu nhạy cảm, đây là lỗi **fail-open** nghiêm trọng. Các trường hợp cần duy trì vận hành khẩn cấp phải dùng đường **break-glass** đã được phê duyệt, có phạm vi giới hạn và kiểm toán.
+**Never write logic** saying: “if the PDP does not respond, allow so the app keeps running.” For privileged access or sensitive data, that is a severe **fail-open** bug. Emergency operational continuity must use an approved, scope-bounded, audited **break-glass** path.
 
-## 3. Viết condition từ các thuộc tính chủ thể
+## 3. Writing Conditions from Subject Attributes
 
-Subject attributes mô tả chủ thể đang yêu cầu truy cập. Trong IAM lifecycle, những thuộc tính thường có ảnh hưởng trực tiếp gồm:
+Subject attributes describe the subject requesting access. In the IAM lifecycle, those with direct impact typically include:
 
-| Thuộc tính | Nguồn thẩm quyền thường gặp | Điều kiện tham khảo | Rủi ro khi cũ/sai |
+| Attribute | Common Authoritative Source | Reference Condition | Risk When Stale/Wrong |
 | --- | --- | --- | --- |
-| `identityId` | IAM identity registry | Liên kết đúng subject với account. | Nhầm hai người trùng email/username. |
-| `employmentStatus` | HRIS hoặc contractor source được đồng bộ tin cậy. | `employmentStatus == ACTIVE`. | Leaver vẫn dùng được app nếu trạng thái chậm cập nhật. |
-| `department` | HRIS/nguồn tổ chức. | `subject.department == resource.department`. | Mover vẫn được xem dữ liệu bộ phận cũ. |
-| `businessUnit` | HRIS, hệ thống cơ cấu. | Giới hạn truy cập theo đơn vị. | Khác pháp nhân/tenant bị trộn scope. |
-| `jobAssignment` | HRIS/IGA từ các assignment hiệu lực. | Kiểm tra nhiệm vụ đang có. | Bỏ sót assignment đồng thời hoặc đã hết hạn. |
-| `managerId` | HRIS/nguồn quản lý. | Quan hệ quản lý theo policy. | Manager cũ còn duyệt đơn của nhân viên đã chuyển nhóm. |
-| `roles` | IAM/IGA/app entitlement source. | Kiểm tra role nền tảng. | Role trực tiếp và role kế thừa không đồng bộ. |
-| `clearance` | Hệ thống phân loại/ủy quyền có owner. | `clearanceLevel >= classificationLevel`. | Cấp vượt mức nhạy cảm. |
-| `accountState` | IdP và ứng dụng. | Account phải active và không bị chặn. | Đăng nhập qua session cũ dù IdP disable. |
-| `authAssurance` | IdP/SSO hoặc session authority. | MFA/step-up đủ mức. | Client tự khai MFA đã hoàn tất. |
+| `identityId` | IAM identity registry | Binds the right subject to the account. | Confusing two people sharing email/username. |
+| `employmentStatus` | HRIS or reliably synced contractor source. | `employmentStatus == ACTIVE`. | Leaver still uses apps if status updates slowly. |
+| `department` | HRIS/organizational source. | `subject.department == resource.department`. | Mover still views old department's data. |
+| `businessUnit` | HRIS, org structure system. | Restricts access by unit. | Different legal entities/tenants mixed in scope. |
+| `jobAssignment` | HRIS/IGA from active assignments. | Checks current duties. | Missing concurrent or expired assignments. |
+| `managerId` | HRIS/management source. | Policy-based manager relationship. | Former manager still approves requests for transferred staff. |
+| `roles` | IAM/IGA/app entitlement source. | Checks baseline roles. | Direct roles and inherited roles out of sync. |
+| `clearance` | Classification/authorization system with owner. | `clearanceLevel >= classificationLevel`. | Granting above sensitivity limit. |
+| `accountState` | IdP and applications. | Account must be active and unlocked. | Signing in via old session despite IdP disable. |
+| `authAssurance` | IdP/SSO or session authority. | Sufficient MFA/step-up level. | Client self-asserts MFA completed. |
 
-### 3.1. Chức danh không phải quyền
+### 3.1. Job Titles Are Not Permissions
 
-Một condition kiểu `jobTitle == "Manager"` thường quá rộng. Chức danh có thể trùng giữa nhiều đơn vị, không biểu thị đúng phạm vi phê duyệt và có thể bị thay đổi trong HRIS không cùng thời điểm cấp quyền.
+A condition like `jobTitle == "Manager"` is usually too broad. Job titles can overlap across units, fail to capture actual approval scope, and change in HRIS out of sync with access grants.
 
-Thay vào đó, hãy xác định:
-1. **Business role/assignment** nào có thẩm quyền.
-2. **Đơn vị và phạm vi** nào được quản lý.
-3. **Hành động** nào cần cho phép.
-4. **SoD và phê duyệt** nào áp dụng.
-5. **Ngày hiệu lực** nào cho phép dùng quyền.
-6. **Điều kiện AuthN** nào cần có, ví dụ step-up.
+Instead, specify:
+1. Which **business role/assignment** holds authority.
+2. Which **unit and scope** are managed.
+3. Which **actions** should be permitted.
+4. Which **SoD and approvals** apply.
+5. Which **effective dates** permit usage.
+6. Which **AuthN conditions** are required, e.g., step-up.
 
-### 3.2. Người có nhiều assignment
+### 3.2. People with Multiple Assignments
 
-Một nhân viên có thể đồng thời làm việc cho hai dự án đã được phê duyệt. Condition đơn giản:
+An employee may work simultaneously on two approved projects. The simple condition:
 
 ~~~text
 subject.department == resource.department
 ~~~
 
-có thể làm mất một quyền hợp lệ nếu `subject.department` chỉ ghi đơn vị chính. Trong trường hợp đó, policy có thể cần:
+can block legitimate access if `subject.department` records only the primary unit. In that case, policy may need:
 
 ~~~text
 exists assignment in subject.activeAssignments:
@@ -154,80 +154,80 @@ exists assignment in subject.activeAssignments:
     AND assignment.approved == true
 ~~~
 
-Dữ liệu assignment phải đến từ nguồn có thẩm quyền. Không thêm “projectId hợp lệ” bằng cách tin một request parameter của client.
+Assignment data must come from an authoritative source. Never add an “approved projectId” by trusting a client request parameter.
 
-## 4. Viết condition từ thuộc tính tài nguyên
+## 4. Writing Conditions from Resource Attributes
 
-**Resource attributes** phải được lấy từ dữ liệu tài nguyên hoặc registry đáng tin, không chỉ từ đường dẫn mà người dùng yêu cầu.
+**Resource attributes** must be fetched from resource data or a trusted registry, not solely from the path requested by the user.
 
-| Thuộc tính tài nguyên | Ví dụ | Điều kiện tham khảo |
+| Resource Attribute | Example | Reference Condition |
 | --- | --- | --- |
-| `tenantId` | `tenant-vn` | Subject và tài nguyên phải nằm trong tenant được phép. |
-| `department` | `Finance` | Chỉ người cùng đơn vị/được ủy quyền mới xem. |
-| `classification` | `CONFIDENTIAL` | Cần clearance phù hợp. |
-| `ownerId` | `person-2048` | Cho owner thực hiện những thao tác đã phê duyệt. |
-| `projectId` | `project-alpha` | User phải có assignment dự án hợp lệ. |
-| `state` | `DRAFT`, `APPROVED` | Chỉ sửa tài nguyên ở trạng thái cho phép. |
-| `createdBy` | ID người tạo | Dùng để kiểm tra maker–checker/SoD. |
-| `legalHold` | `true` | Ngăn xóa khi có yêu cầu lưu giữ pháp lý. |
-| `region` | `VN` | Giới hạn phạm vi theo chính sách lưu trữ/xử lý dữ liệu. |
+| `tenantId` | `tenant-vn` | Subject and resource must be in an allowed tenant. |
+| `department` | `Finance` | Only same-unit/authorized users may view. |
+| `classification` | `CONFIDENTIAL` | Requires appropriate clearance. |
+| `ownerId` | `person-2048` | Allows owner to perform approved operations. |
+| `projectId` | `project-alpha` | User must have a valid project assignment. |
+| `state` | `DRAFT`, `APPROVED` | Modify resource only in allowed states. |
+| `createdBy` | Creator ID | Used to check maker–checker/SoD. |
+| `legalHold` | `true` | Blocks deletion when legal preservation applies. |
+| `region` | `VN` | Constrains scope per data storage/processing policy. |
 
-### 4.1. IDOR/BOLA: condition phải ràng buộc đúng resource
+### 4.1. IDOR/BOLA: Conditions Must Bind to the Right Resource
 
-Giả sử API:
+Suppose the API is:
 
 ~~~http
 GET /api/reports/123 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Một lỗi nghiêm trọng là chỉ kiểm tra `role == ReportReader` rồi trả bất kỳ report ID nào người dùng đưa vào. **Object-level authorization** cần đọc metadata của **report 123 thực tế** và đánh giá tenant/owner/scope tương ứng. Nếu client đổi `123` thành `124` của đơn vị khác, policy phải tiếp tục chặn.
+A critical bug is checking only `role == ReportReader` and returning whichever report ID the user passes in. **Object-level authorization** must read the metadata of the **actual report 123** and evaluate the corresponding tenant/owner/scope. If the client changes `123` to `124` from another unit, policy must still block it.
 
-Không được chỉ dựa vào dữ liệu `resource.department` do client gửi trong JSON body. PEP cần truy xuất/kiểm tra thuộc tính từ nguồn bảo vệ thật của đối tượng.
+Never rely solely on `resource.department` sent by the client in a JSON body. The PEP must fetch/verify attributes from the object's true protected source.
 
-### 4.2. Kiểm tra cả tập dữ liệu, không chỉ màn hình
+### 4.2. Check Entire Datasets, Not Just Single Screens
 
-Nếu API trả một danh sách:
+If an API returns a list:
 
 ~~~text
 GET /api/reports?sort=latest
 ~~~
 
-chính sách phải áp dụng cho **từng resource hoặc phạm vi truy vấn**. Chỉ kiểm tra một điều kiện chung “user có role Reader” mà không giới hạn rows có thể làm lộ báo cáo ngoài tenant/department.
+policy must apply to **each resource or query scope**. Checking only a general condition “user has Reader role” without restricting rows can leak reports outside the tenant/department.
 
-Có thể thực thi bằng **query-time predicate**, row-level security hoặc lọc phía server, nhưng phải kiểm tra:
-- Filter thực sự được áp dụng trước khi dữ liệu rời hệ thống.
-- Phân trang, tìm kiếm, export và count/aggregate không làm lộ dữ liệu.
-- Cache và background job giữ đúng scope người yêu cầu.
-- Mọi endpoint tương đương áp dụng cùng một chính sách.
+This can be enforced via **query-time predicates**, row-level security, or server-side filtering, provided you verify:
+- Filters are actually applied before data leaves the system.
+- Pagination, search, export, and counts/aggregates do not leak data.
+- Caches and background jobs preserve the requester's scope.
+- Every equivalent endpoint enforces the exact same policy.
 
-## 5. Condition dựa trên hành động và môi trường
+## 5. Conditions Based on Action and Environment
 
-### 5.1. Action không chỉ là GET/POST
+### 5.1. Actions Are More Than GET/POST
 
-HTTP method thường là tín hiệu kỹ thuật, nhưng **business action** mới là ngữ nghĩa của quyền:
+HTTP methods are usually technical signals, whereas **business actions** carry permission semantics:
 
-| Hành động nghiệp vụ | HTTP có thể dùng | Condition đặc thù |
+| Business Action | Possible HTTP Used | Specific Condition |
 | --- | --- | --- |
-| `report:read` | `GET` | Subject được xem tài nguyên/scope này. |
-| `report:update` | `PATCH` hoặc `PUT` | Resource còn ở trạng thái được sửa. |
-| `payment:create` | `POST` | Người tạo có nhiệm vụ và đơn vị hợp lệ. |
-| `payment:approve` | `POST` | Người duyệt được ủy quyền, khác người tạo nếu SoD yêu cầu. |
-| `data:export` | `POST`/job | Phân loại dữ liệu, mục đích và khối lượng xuất hợp lệ. |
-| `identity:disable` | `PATCH`/workflow | Actor có quyền quản trị và có căn cứ IAM/JML. |
+| `report:read` | `GET` | Subject allowed to view this resource/scope. |
+| `report:update` | `PATCH` or `PUT` | Resource still in an editable state. |
+| `payment:create` | `POST` | Creator has valid duty and unit. |
+| `payment:approve` | `POST` | Authorized approver, distinct from creator if SoD requires. |
+| `data:export` | `POST`/job | Data classification, purpose, and export volume valid. |
+| `identity:disable` | `PATCH`/workflow | Actor has admin rights and IAM/JML basis. |
 
-Đừng mặc định `GET` luôn chỉ đọc vô hại hoặc `POST` luôn tạo mới. Định nghĩa và enforcement action nên dựa trên **hợp đồng API và thao tác nghiệp vụ**.
+Never assume `GET` is always harmless read-only or `POST` always creates. Action definitions and enforcement should follow **API contracts and business operations**.
 
-### 5.2. Environment attributes
+### 5.2. Environment Attributes
 
-Một số điều kiện phụ thuộc:
-- **Thời điểm thực tế** và lịch công việc.
-- **Thiết bị** có quản lý/attestation phù hợp.
-- **Network zone** theo tín hiệu hạ tầng được tin cậy.
-- **Authentication assurance** từ IdP/SSO.
-- **Risk level** đã được tính và chứng thực bởi hệ thống đánh giá.
-- **Transaction amount** và tình trạng nghiệp vụ.
-- **Emergency mode** với thủ tục riêng.
+Some conditions depend on:
+- **Actual timestamp** and work schedules.
+- **Device** with appropriate management/attestation.
+- **Network zone** per trusted infrastructure signals.
+- **Authentication assurance** from IdP/SSO.
+- **Risk level** computed and attested by an assessment system.
+- **Transaction amount** and business status.
+- **Emergency mode** under dedicated procedures.
 
 ~~~text
 allowExport =
@@ -240,18 +240,18 @@ allowExport =
     AND request.exportPurpose in approvedPurposes
 ~~~
 
-Các tên trường là minh họa. `request.exportPurpose` chỉ được tin sau khi đã được **phê duyệt hoặc xác thực theo workflow**; một chuỗi do người dùng tự khai “audit” chưa đủ để nâng quyền.
+Field names are illustrative. `request.exportPurpose` is trustworthy only after being **approved or verified by workflow**; a user-typed `"audit"` string is not enough to elevate privileges.
 
-### 5.3. Thời gian, múi giờ và hiệu lực
+### 5.3. Time, Timezones, and Effective Windows
 
-Một condition thời gian cần xác định rõ:
-- `effectiveFrom` bắt đầu có hiệu lực bao gồm hay không.
-- `effectiveUntil` là hạn chót loại trừ hay bao gồm.
-- Đồng hồ hệ thống nào được tin cậy.
-- Chuyển đổi múi giờ, DST và định dạng thời gian.
-- Bản ghi chấm dứt đã đến mốc hiệu lực hay chưa.
+A temporal condition must specify clearly:
+- Whether `effectiveFrom` is inclusive.
+- Whether `effectiveUntil` is an exclusive or inclusive cutoff.
+- Which system clock is trusted.
+- Timezone conversion, DST, and time formats.
+- Whether a termination record has reached its effective timestamp.
 
-Quy ước tham khảo phổ biến là **khoảng nửa mở**:
+A common reference convention is the **half-open interval**:
 
 ~~~text
 isActiveAt(now) =
@@ -259,50 +259,50 @@ isActiveAt(now) =
     AND (effectiveUntil is absent OR now < effectiveUntil)
 ~~~
 
-Nên so sánh các **instant đã chuẩn hóa**; không dùng so sánh chuỗi ngày giờ tùy ý khi múi giờ khác nhau. Quy tắc nghiệp vụ như “hết quyền vào cuối ngày địa phương” phải được chuyển thành thời điểm cụ thể theo lịch/múi giờ được định nghĩa và kiểm thử.
+Compare **normalized instants**; never perform arbitrary datetime string comparisons across timezones. Business rules like “access ends at end of local day” must be converted to an explicit timestamp per defined calendar/timezone and tested.
 
-## 6. Toán tử và cấu trúc biểu thức điều kiện
+## 6. Operators and Condition Expression Structures
 
-Trong nhiều policy engine, condition được tạo từ phép so sánh và logic. Cú pháp cụ thể phụ thuộc ngôn ngữ chính sách, nhưng nguyên tắc mô hình hóa khá giống nhau.
+In many policy engines, conditions are built from comparisons and logic. Specific syntax varies by policy language, yet modeling principles remain similar.
 
-| Loại | Biểu thức minh họa | Cảnh báo |
+| Type | Illustrative Expression | Warning |
 | --- | --- | --- |
-| **Equals** | `subject.tenantId == resource.tenantId` | Bảo đảm cùng namespace/kiểu dữ liệu. |
-| **Membership** | `"FinanceReader" in subject.roles` | Role có thể được gán trực tiếp hoặc hiệu lực qua hierarchy. |
-| **Conjunction** | `condA AND condB` | Cả hai cần đúng. |
-| **Disjunction** | `condA OR condB` | Một nhánh yếu có thể mở rộng quyền ngoài dự kiến. |
-| **Negation** | `NOT condA` | Nếu thuộc tính thiếu/unknown, không được tự coi là `false` rồi đảo thành `true`. |
-| **Ordered comparison** | `amount <= approvedLimit` | Cùng kiểu số/đơn vị tiền tệ và nguồn hạn mức. |
-| **Set overlap** | `intersects(user.projects, resource.allowedProjects)` | Cần điều kiện membership có hiệu lực/được phê duyệt. |
-| **Existential** | `exists activeAssignment matching resource.projectId` | Giải quyết danh sách nhiều assignment. |
-| **Temporal** | `start <= now < end` | So sánh instant, xử lý hết hạn đúng. |
-| **Relationship** | `subject.id == resource.createdBy` | Tài nguyên phải có owner/creator đáng tin, đã xác minh. |
+| **Equals** | `subject.tenantId == resource.tenantId` | Ensure matching namespace/data type. |
+| **Membership** | `"FinanceReader" in subject.roles` | Roles may be directly assigned or effective via hierarchy. |
+| **Conjunction** | `condA AND condB` | Both must hold. |
+| **Disjunction** | `condA OR condB` | One weak branch can broaden permissions unexpectedly. |
+| **Negation** | `NOT condA` | If attribute is missing/unknown, do not treat as `false` and invert to `true`. |
+| **Ordered comparison** | `amount <= approvedLimit` | Matching numeric type/currency unit and limit source. |
+| **Set overlap** | `intersects(user.projects, resource.allowedProjects)` | Requires active/approved membership conditions. |
+| **Existential** | `exists activeAssignment matching resource.projectId` | Handles lists of multiple assignments. |
+| **Temporal** | `start <= now < end` | Compare instants, handle expiration accurately. |
+| **Relationship** | `subject.id == resource.createdBy` | Resource must have a trusted, verified owner/creator. |
 
-### 6.1. `AND` và `OR` có thể tạo lỗ hổng nếu thiếu ngoặc
+### 6.1. `AND` and `OR` Can Create Vulnerabilities Without Parentheses
 
-Mục tiêu: chỉ cho người dùng **active** đọc báo cáo khi họ là owner **hoặc** thuộc đơn vị được duyệt.
+Goal: allow only **active** users to read reports when they are the owner **or** belong to an approved unit.
 
 ~~~text
-# Có thể sai nếu AND/OR áp dụng ưu tiên không như người viết nghĩ:
+# Potentially wrong if AND/OR precedence differs from author's assumption:
 active AND isOwner OR sameDepartment
 
-# Ý định an toàn và rõ ràng hơn:
+# Safer and clearer intent:
 active AND (isOwner OR sameDepartment)
 ~~~
 
-Nếu diễn giải biểu thức đầu thành `(active AND isOwner) OR sameDepartment`, một người đã nghỉ việc vẫn có thể được phép vì `sameDepartment` đúng từ dữ liệu cũ.
+If the first expression is parsed as `(active AND isOwner) OR sameDepartment`, a departed employee might still be permitted because `sameDepartment` evaluates true from stale data.
 
-**Không phó mặc vào thứ tự ưu tiên toán tử** nếu điều kiện có nhiều loại. Viết ngoặc rõ, có test phủ các nhánh và hiểu semantics của engine.
+**Never rely on implicit operator precedence** across mixed operators. Write explicit parentheses, test all branches, and understand engine semantics.
 
-### 6.2. `NOT` và giá trị thiếu: tránh mở quyền ngoài ý muốn
+### 6.2. `NOT` and Missing Values: Avoid Unintended Permission Grants
 
-Condition như:
+A condition like:
 
 ~~~text
 NOT subject.suspended
 ~~~
 
-có thể nguy hiểm nếu nguồn không trả `suspended`, thư viện biến giá trị thiếu thành `false` và `NOT false` thành `true`. Với yêu cầu cần trạng thái tin cậy, nên xác định nghĩa rõ:
+can be dangerous if the source omits `suspended`, the library converts missing into `false`, and `NOT false` becomes `true`. For requirements needing a trusted state, define semantics explicitly:
 
 ~~~text
 subject.suspended == false
@@ -310,17 +310,17 @@ AND subject.statusSource == trustedIdentityRegistry
 AND subject.statusFreshEnough == true
 ~~~
 
-Đây là pseudocode mang tính khái niệm; cách xử lý thiếu/unknown phải tuân theo contract engine. **Unknown, missing và false không tự đồng nghĩa**.
+This is conceptual pseudocode; missing/unknown handling must follow the engine contract. **Unknown, missing, and false are not automatically equivalent.**
 
-### 6.3. So sánh thứ bậc phân loại dữ liệu
+### 6.3. Comparing Data Classification Hierarchies
 
-Không viết:
+Do not write:
 
 ~~~text
 "SECRET" >= "CONFIDENTIAL"
 ~~~
 
-theo so sánh chữ cái để đánh giá clearance. Thay vào đó cần **taxonomy có thẩm quyền**:
+using alphabetical ordering to evaluate clearance. Instead, use an **authoritative taxonomy**:
 
 ~~~text
 CLASSIFICATION_RANK = {
@@ -333,27 +333,27 @@ CLASSIFICATION_RANK = {
 subject.clearanceRank >= resource.classificationRank
 ~~~
 
-Đây là **taxonomy minh họa**; mỗi tổ chức phải định nghĩa mức, phạm vi và yêu cầu đào tạo/ủy quyền riêng. Một số nhãn phân loại còn có **ngăn thông tin (compartments)** hoặc điều kiện mục đích truy cập, không thể giản lược thành một số nguyên duy nhất.
+This is an **illustrative taxonomy**; each organization must define its own levels, scopes, and training/authorization requirements. Some classification labels also carry **compartments** or access-purpose conditions that cannot be reduced to a single integer.
 
-## 7. Nguồn thuộc tính: điều kiện tốt không thể dựa vào dữ liệu giả
+## 7. Attribute Sources: Sound Conditions Cannot Rely on Spoofed Data
 
-Đối với mỗi trường trong condition, cần xác định **source of truth**, quy trình đồng bộ, quyền chỉnh sửa và mốc hiệu lực.
+For every field in a condition, define the **source of truth**, sync workflow, edit permissions, and effective timestamp.
 
-| Thuộc tính | Nguồn tốt thường gặp | Nguồn không nên tự tin |
+| Attribute | Typical Good Source | Source Never to Trust Blindly |
 | --- | --- | --- |
-| Tình trạng lao động | HRIS/contractor master đã được IAM xác nhận. | Cookie do browser tự sửa. |
-| Tenant và identity mapping | IAM identity registry và account bindings. | Email domain do người dùng tự nhập. |
-| Department, cost center | HRIS/nguồn tổ chức được chỉ định. | Profile text không có owner. |
-| Role, entitlement | IGA/application permission registry. | Danh sách roles trong body request. |
-| Mức assurance/MFA | IdP session context được ứng dụng kiểm chứng. | HTTP header `X-MFA: true` chưa tin cậy. |
-| Resource owner/tenant | Database/resource catalog có kiểm soát. | `ownerId` client gửi khi GET resource. |
-| Device posture | Nguồn device management/risk engine đã kiểm chứng. | Chuỗi `compliant=true` tự khai. |
-| Time | Đồng hồ tin cậy của backend. | Giờ trên máy người dùng. |
-| Approval | Workflow có actor, hiệu lực, scope, audit. | Một comment “đã được duyệt” trong request. |
+| Employment status | HRIS/contractor master verified by IAM. | Browser-editable cookies. |
+| Tenant and identity mapping | IAM identity registry and account bindings. | Self-entered email domain. |
+| Department, cost center | HRIS/designated organizational source. | Ownerless freeform profile text. |
+| Role, entitlement | IGA/application permission registry. | Role list inside request body. |
+| Assurance/MFA level | App-verified IdP session context. | Untrusted `X-MFA: true` HTTP header. |
+| Resource owner/tenant | Controlled database/resource catalog. | Client-sent `ownerId` on GET resource. |
+| Device posture | Verified device management/risk engine. | Self-asserted `compliant=true` string. |
+| Time | Trusted backend clock. | User's local device clock. |
+| Approval | Workflow with actor, validity, scope, audit. | A request comment saying “approved.” |
 
-### 7.1. Attribute lineage
+### 7.1. Attribute Lineage
 
-Một condition `department == resource.department` có thể “đúng” nhưng sai nếu department ở IdP là bản sao HRIS chưa cập nhật. Cần truy vết:
+A condition `department == resource.department` can look “true” yet be wrong if the department in the IdP is an out-of-date HRIS copy. Trace the lineage:
 
 ~~~text
 HRIS employment/assignment
@@ -365,60 +365,60 @@ HRIS employment/assignment
   -> Application readback / audit
 ~~~
 
-Mỗi bước cần có **owner, cơ chế xác thực nguồn, version/thời gian cập nhật, mapping và hành vi khi đồng bộ lỗi**. Một SSO claim được ký hợp lệ chứng minh IdP đã phát hành claim theo nội dung lúc đó; nó **không tự chứng minh thuộc tính vẫn mới nhất** theo HRIS.
+Each step needs an **owner, source authentication mechanism, version/update timestamp, mapping, and sync-failure behavior**. A validly signed SSO claim proves the IdP issued the claim as of then; it **does not prove the attribute is still the latest** per HRIS.
 
-### 7.2. Cặp `(iss, sub)` và tài khoản đích
+### 7.2. `(iss, sub)` Pair and Target Accounts
 
-Trong OIDC, subject `sub` nằm trong phạm vi issuer `iss`. Đối với ứng dụng liên kết nhiều IdP/tenant, nên xác minh đúng cặp **`(iss, sub)`** hoặc account binding có ngữ nghĩa tương đương, không quyết định chỉ dựa vào email.
+In OIDC, subject `sub` is scoped within issuer `iss`. For applications federated with multiple IdPs/tenants, verify the **`(iss, sub)`** pair or equivalent account binding, rather than deciding solely by email.
 
-Ví dụ:
+Example:
 - IAM identity: `person-2048`.
 - IdP issuer/subject: `(https://login.example.invalid/workforce, idp-sub-991)`.
-- SCIM User.id tại ERP: `erp-user-88`.
+- SCIM User.id at ERP: `erp-user-88`.
 - Target resource tenant: `tenant-vn`.
 
-Policy condition `subject.tenantId == resource.tenantId` chỉ có giá trị sau khi **subject identity được liên kết đúng tenant và account của ERP**.
+The policy condition `subject.tenantId == resource.tenantId` is valid only after the **subject identity is bound to the right tenant and ERP account**.
 
-## 8. Kết quả đánh giá: Permit, Deny, NotApplicable, Indeterminate
+## 8. Evaluation Outcomes: Permit, Deny, NotApplicable, Indeterminate
 
-Một số engine/phương pháp ABAC, nổi bật là **XACML**, biểu diễn các loại kết quả như:
+Some ABAC engines/approaches, notably **XACML**, represent outcome types such as:
 
-| Kết quả | Diễn giải | Ví dụ |
+| Outcome | Interpretation | Example |
 | --- | --- | --- |
-| **Permit** | Một chính sách hoặc tập quy tắc theo thuật toán kết hợp cho phép. | Đủ role, department và MFA. |
-| **Deny** | Có rule/policy từ chối theo ngữ nghĩa engine. | Account disabled hoặc sai tenant. |
-| **NotApplicable** | Policy/rule không áp dụng cho request. | Rule cho báo cáo không áp dụng tài nguyên payroll. |
-| **Indeterminate** | Lỗi hoặc thiếu thông tin khiến không thể đánh giá hợp lệ. | Không tải được trạng thái nhân sự thiết yếu. |
+| **Permit** | A policy or rule set under the combining algorithm allows. | Sufficient role, department, and MFA. |
+| **Deny** | A rule/policy denies per engine semantics. | Account disabled or wrong tenant. |
+| **NotApplicable** | Policy/rule does not apply to the request. | Reporting rule does not apply to payroll resources. |
+| **Indeterminate** | Error or missing info prevents valid evaluation. | Unable to load essential HR status. |
 
-**Bốn tên này là ví dụ mô hình XACML**, không phải giao diện bắt buộc của Cedar, OPA/Rego hay mọi thư viện authorization. Engine cụ thể có thể trả boolean hoặc một cấu trúc lỗi khác.
+**These four names are XACML model examples**, not a mandatory interface for Cedar, OPA/Rego, or every authorization library. A specific engine may return a boolean or another error structure.
 
-### 8.1. Từ `NotApplicable` đến default deny
+### 8.1. From `NotApplicable` to Default Deny
 
-Nếu tất cả rule đều không áp dụng, một hệ thống thiết kế theo default deny có thể **không cấp quyền**. Nhưng policy engine với thuật toán kết hợp khác có thể xử lý `NotApplicable` khác nhau. Cần xác định:
-- Rule nào được đưa vào quyết định?
-- Có rule mặc định nào áp dụng không?
-- Combining algorithm là gì?
-- PEP nhận những trạng thái nào?
-- Có ngoại lệ/break-glass hợp lệ không?
+If all rules are not applicable, a system designed with default deny **does not grant access**. Yet policy engines with different combining algorithms may handle `NotApplicable` differently. Clarify:
+- Which rules are included in the decision?
+- Is there a default rule that applies?
+- What is the combining algorithm?
+- Which statuses does the PEP accept?
+- Are valid exceptions/break-glass paths defined?
 
-Không viết PEP kiểu “chỉ từ chối khi nhận literal `Deny`; còn mọi giá trị khác coi là `Allow`”. `Indeterminate` phải được xử lý an toàn, không vô tình mở quyền.
+Never write a PEP that “denies only when receiving literal `Deny`, and treats everything else as `Allow`.” `Indeterminate` must be handled safely without accidentally opening access.
 
-### 8.2. Deny-overrides và permit-overrides
+### 8.2. Deny-Overrides and Permit-Overrides
 
-Một số engine có **policy combining algorithms** như deny-overrides hoặc permit-overrides. Ví dụ hai rule:
+Some engines provide **policy combining algorithms** like deny-overrides or permit-overrides. Example of two rules:
 
 ~~~text
 Rule A: role FinanceReader -> Permit
 Rule B: employmentStatus != ACTIVE -> Deny
 ~~~
 
-Nếu cả hai áp dụng cho Leaver, deny-overrides có thể cho kết quả Deny; permit-overrides có thể có ngữ nghĩa khác. Không thể chỉ đọc từng rule để biết kết quả cuối.
+If both apply to a Leaver, deny-overrides can yield Deny; permit-overrides may have different semantics. You cannot determine the final result by reading each rule in isolation.
 
-**Tổ chức phải chọn và kiểm thử cách phối hợp** sao cho một rule “có role” không vượt qua kiểm soát bắt buộc “account phải active, đúng tenant, tài nguyên trong scope”. Với policy phức tạp, điều kiện bắt buộc nên được bảo đảm ở lớp không thể bị một permit rộng hơn vô tình bỏ qua.
+**The organization must choose and test combining rules** so a “has role” rule never overrides mandatory guards like “account must be active, right tenant, resource in scope.” In complex policies, mandatory conditions should sit at a layer that broader permits cannot accidentally bypass.
 
-## 9. Kết hợp RBAC và ABAC trong cùng quyết định
+## 9. Combining RBAC and ABAC in the Same Decision
 
-**RBAC** giúp gom quyền theo role; **ABAC** tinh chỉnh quyết định bằng dữ liệu chủ thể, tài nguyên và ngữ cảnh. Hai mô hình có thể cùng tồn tại:
+**RBAC** groups permissions by role; **ABAC** refines decisions with subject, resource, and context data. Both can coexist:
 
 ~~~text
 ALLOW only when:
@@ -429,41 +429,41 @@ ALLOW only when:
   AND authentication.assurance >= report.requiredAssurance
 ~~~
 
-### 9.1. Role hierarchy không tự bỏ qua ABAC scope
+### 9.1. Role Hierarchy Does Not Bypass ABAC Scope
 
-Giả sử:
+Suppose:
 - `FinanceEditor >= FinanceReader`.
-- `FinanceReader` có permission `report:read`.
-- Lan được gán `FinanceEditor`.
-- Lan thuộc `Finance-VN`, báo cáo thuộc `Finance-SG`.
+- `FinanceReader` holds permission `report:read`.
+- Lan is assigned `FinanceEditor`.
+- Lan belongs to `Finance-VN`, while the report belongs to `Finance-SG`.
 
-Lan kế thừa `report:read`, nhưng **policy condition theo department** vẫn có thể từ chối báo cáo SG. Không được hiểu senior role là được truy cập mọi tài nguyên có cùng permission.
+Lan inherits `report:read`, yet the **department policy condition** can still deny the SG report. A senior role must never be interpreted as access to all resources sharing that permission.
 
-### 9.2. Conditional role assignment và runtime condition khác nhau
+### 9.2. Conditional Role Assignment vs. Runtime Conditions
 
-Hai cách thường gặp:
+Two common approaches:
 
-1. **Provisioning-time condition:** IAM chỉ cấp role khi người dùng có assignment hợp lệ tại thời điểm xét.
-2. **Request-time condition:** ứng dụng/PDP kiểm tra điều kiện trên **mỗi yêu cầu hoặc mỗi phiên được quy định**, ngay cả khi role đã được cấp.
+1. **Provisioning-time condition:** IAM grants a role only when the user holds a valid assignment at grant time.
+2. **Request-time condition:** the application/PDP checks conditions on **each request or specified session**, even when the role is already granted.
 
-| Khía cạnh | Provisioning-time | Request-time |
+| Aspect | Provisioning-Time | Request-Time |
 | --- | --- | --- |
-| Dữ liệu quyết định | HR/IGA state vào thời điểm cấp. | Subject/resource/context lúc truy cập. |
-| Hiệu quả | Giảm số lần kiểm tra lúc runtime. | Giới hạn chính xác theo ngữ cảnh hiện tại. |
-| Rủi ro | Quyền có thể còn khi HR/role đã đổi mà connector chưa xử lý. | PDP/PIP/caching có thể lỗi hoặc chậm. |
-| Ví dụ | Nhân viên Finance được gán `ReportReader`. | Chỉ đọc báo cáo của đúng department và tenant. |
+| Decision data | HR/IGA state at grant time. | Subject/resource/context at access time. |
+| Efficiency | Reduces runtime checks. | Constrains accurately by current context. |
+| Risk | Permissions may linger if HR/role changes before connectors run. | PDP/PIP/caching can fail or add latency. |
+| Example | Finance employee assigned `ReportReader`. | Reads only reports of matching department and tenant. |
 
-**Kết hợp cả hai** thường cần thiết: cấp quyền tối thiểu ở IAM, rồi enforce ngữ cảnh tại tài nguyên. Một runtime condition không làm cho việc giữ những role không còn căn cứ trở thành chấp nhận được.
+**Combining both** is often necessary: grant minimal permissions in IAM, then enforce context at the resource. A runtime condition does not make keeping unjustified roles acceptable.
 
-### 9.3. Policy của API phải thực thi tại đường truy cập thật
+### 9.3. API Policies Must Be Enforced on Real Access Paths
 
-Một “policy” chỉ dùng để ẩn nút trên frontend không đủ. Người dùng vẫn có thể gọi API trực tiếp. PEP phải áp dụng ở server/gateway/resource layer đáng tin cậy, bao gồm **batch, export, scheduled jobs và API phụ** tạo cùng tác động nghiệp vụ.
+A “policy” that merely hides buttons in the frontend is not enough. Users can still invoke APIs directly. PEPs must run at trusted server/gateway/resource layers, covering **batch, export, scheduled jobs, and secondary APIs** that produce the same business effect.
 
-## 10. SoD, quan hệ nghiệp vụ và policy condition
+## 10. SoD, Business Relationships, and Policy Conditions
 
-**Segregation of Duties (SoD)** yêu cầu phân tách các trách nhiệm có thể xung đột. ABAC condition có thể kiểm tra quan hệ **ai đã tạo** và **ai đang duyệt** một giao dịch.
+**Segregation of Duties (SoD)** requires separating conflicting responsibilities. ABAC conditions can examine **who created** vs. **who is approving** a transaction.
 
-### 10.1. Maker–checker trên từng giao dịch
+### 10.1. Per-Transaction Maker–Checker
 
 ~~~text
 allowApprovePayment =
@@ -476,19 +476,19 @@ allowApprovePayment =
     AND environment.authentication.recentAndStrong
 ~~~
 
-Điều kiện `createdByIdentityId != subject.identityId` nhằm ngăn **tự duyệt**. Giá trị createdBy cần được hệ thống ghi nhận khi giao dịch được tạo, không phải trường client có thể tùy ý sửa. Approval limit cần có kiểu tiền tệ/đơn vị và phạm vi rõ.
+`createdByIdentityId != subject.identityId` prevents **self-approval**. `createdBy` must be recorded by the system at transaction creation, not an editable client field. Approval limits need explicit currency/units and scopes.
 
-**Đây không thay thế static SoD hoặc dynamic SoD** nếu chính sách còn yêu cầu cấm nắm đồng thời những role, hoặc cấm kích hoạt chúng trong cùng phiên. Có thể cần cả **role governance** lẫn **transaction-level condition**.
+**This does not replace static SoD or dynamic SoD** if policy also prohibits holding conflicting roles simultaneously or activating them in the same session. Both **role governance** and **transaction-level conditions** may be needed.
 
-### 10.2. Manager access phải có quan hệ thực tế
+### 10.2. Manager Access Requires an Actual Relationship
 
-Condition sơ sài:
+A naive condition:
 
 ~~~text
 subject.role == "Manager"
 ~~~
 
-có thể cho xem hồ sơ của mọi nhân viên. Một condition phù hợp hơn có thể yêu cầu:
+could allow viewing every employee's file. A more appropriate condition may require:
 
 ~~~text
 subject.hasPermission("employee:review")
@@ -497,17 +497,17 @@ AND resource.tenantId == subject.tenantId
 AND delegation.isActiveAt(now)
 ~~~
 
-Trong thực tế, chính sách cần phân biệt cấp quản lý, quan hệ trực tiếp/gián tiếp, ủy quyền có thời hạn, dữ liệu nhạy cảm và employee status. **Không dùng cây quản lý nhân sự làm quyền truy cập mặc định toàn bộ dữ liệu cấp dưới.**
+In practice, policy must distinguish management tiers, direct/indirect reporting lines, time-bound delegations, sensitive data, and employee status. **Do not turn the HR org chart into blanket default access to all subordinates' data.**
 
-## 11. Vòng đời Joiner: điều kiện khi danh tính mới được kích hoạt
+## 11. Joiner Lifecycle: Conditions When a New Identity Activates
 
-Trong **Joiner**, việc có identity HRIS không có nghĩa một tài khoản đã đủ điều kiện vào mọi ứng dụng. Một số điều kiện thường cần:
-- Identity đã được xác minh/bind đúng account.
-- Quan hệ làm việc hoặc sponsor đã có hiệu lực.
-- Account IdP/target đã được tạo và đúng trạng thái.
-- MFA/authenticator enrollment đáp ứng policy.
-- Role/assignment được phê duyệt, không xung đột SoD.
-- Tài nguyên/tenant/scope chính xác.
+In **Joiner**, having an HRIS identity does not mean an account is eligible for every application. Typical conditions include:
+- Identity verified/bound to the right account.
+- Employment or sponsor relationship has taken effect.
+- IdP/target account created and in the right state.
+- MFA/authenticator enrollment meets policy.
+- Role/assignment approved, free of SoD conflicts.
+- Accurate resource/tenant/scope.
 
 ~~~mermaid
 flowchart TD
@@ -522,9 +522,9 @@ flowchart TD
     PEP --> AUD["Readback + audit"]
 ~~~
 
-### 11.1. Ví dụ điều kiện trước ngày bắt đầu
+### 11.1. Pre-Start Date Condition Example
 
-Nhân viên có `effectiveFrom = 2026-12-01T00:00:00+07:00`. Nếu truy cập ngày 25/11, condition:
+An employee has `effectiveFrom = 2026-12-01T00:00:00+07:00`. If they access on 25/11, the condition:
 
 ~~~text
 now >= effectiveFrom
@@ -532,25 +532,25 @@ AND subject.accountActive
 AND subject.onboardingComplete
 ~~~
 
-có thể chưa thỏa. Đây là **từ chối đúng chính sách**, không phải lỗi cần khắc phục bằng cách bỏ `effectiveFrom`. Nếu doanh nghiệp cần onboarding trước ngày làm việc, hãy định nghĩa **quyền pre-start hẹp** cho các tài nguyên cần thiết và thời hạn cụ thể, không mở toàn bộ production.
+may not yet be satisfied. That is a **correct policy denial**, not a bug to fix by removing `effectiveFrom`. If the business needs pre-start onboarding, define **narrow pre-start permissions** for needed resources and specific windows rather than opening all of production.
 
-### 11.2. SCIM không tự truyền mọi attribute cần cho ABAC
+### 11.2. SCIM Does Not Automatically Convey All ABAC Attributes
 
-**SCIM** chuẩn hóa User/Group và một số schema/extension, nhưng không bảo đảm mọi ứng dụng hỗ trợ cùng thuộc tính như clearance, device posture, risk, resource owner hay approval. Một ứng dụng cần PIP/API riêng hoặc mapping bổ sung cho condition.
+**SCIM** standardizes Users/Groups and certain schemas/extensions, yet does not guarantee all applications support attributes such as clearance, device posture, risk, resource owner, or approval. Applications may need a separate PIP/API or additional mappings for conditions.
 
-Nếu `department` được đồng bộ từ HRIS qua IAM → SCIM, cần kiểm tra **target field, owner, tính cập nhật và hành vi khi đồng bộ lỗi**. Không tự mặc định một User được tạo thành công nghĩa là condition đã có đủ dữ liệu tin cậy.
+If `department` syncs from HRIS via IAM → SCIM, check the **target field, owner, freshness, and sync-failure behavior**. Never assume a successfully created User means conditions already have sufficient trusted data.
 
-## 12. Mover: policy condition giúp giảm quyền cũ nhưng không thay deprovisioning
+## 12. Mover: Policy Conditions Help Curb Old Rights Without Replacing Deprovisioning
 
-**Mover** là chuyển bộ phận, nhiệm vụ, vị trí hoặc scope mà identity/account có thể giữ nguyên. Condition có thể điều chỉnh quyền ngay khi thuộc tính mới có hiệu lực — **nếu nguồn dữ liệu mới đến được PDP/PEP đúng lúc**.
+**Mover** changes department, duties, position, or scope while identity/account may stay the same. Conditions can adjust permissions as soon as new attributes take effect—**if fresh data reaches the PDP/PEP in time**.
 
-Ví dụ:
-- Lan chuyển từ `Operations` sang `Finance`.
-- Trước đó được đọc dashboard Operations qua `department == resource.department`.
-- Sau effectiveAt, `subject.department` đổi thành Finance.
-- PDP cần từ chối dashboard Operations dù Lan còn session SSO.
+Example:
+- Lan moves from `Operations` to `Finance`.
+- Previously allowed to read Operations dashboards via `department == resource.department`.
+- After effectiveAt, `subject.department` changes to Finance.
+- PDP must deny Operations dashboards even if Lan still holds an SSO session.
 
-### 12.1. Nguy cơ stale attributes
+### 12.1. Stale Attribute Risks
 
 ~~~mermaid
 sequenceDiagram
@@ -560,34 +560,34 @@ sequenceDiagram
     participant IDP as IdP / Claim
     participant APP as Application / PDP
     HR->>IAM: Mover: Operations -> Finance, effectiveAt
-    IAM->>IDP: Cập nhật thuộc tính/nhóm có thẩm quyền
-    Note over IDP,APP: Session/token cũ có thể vẫn chứa department=Operations
-    APP->>APP: Nếu tin claim cũ -> có thể ALLOW sai
-    IAM->>APP: Đồng bộ / invalidation / policy update
-    APP->>APP: Re-evaluate với attributes hiện hành
-    APP-->>HR: Đối soát quyền cũ đã bị chặn (qua audit/workflow)
+    IAM->>IDP: Update authoritative attributes/groups
+    Note over IDP,APP: Old sessions/tokens may still hold department=Operations
+    APP->>APP: If trusting stale claims -> may ALLOW incorrectly
+    IAM->>APP: Sync / invalidation / policy update
+    APP->>APP: Re-evaluate with current attributes
+    APP-->>HR: Reconcile old permissions blocked (via audit/workflow)
 ~~~
 
-Sơ đồ chỉ diễn đạt khái niệm. Không phải mọi ứng dụng đồng bộ trực tiếp thuộc tính qua IdP; có thể dùng PIP runtime, SCIM hoặc cache. Điều quan trọng là **xác định thời gian tối đa thuộc tính cũ còn hiệu lực**, cơ chế invalidation và tiêu chí hoàn tất.
+The diagram is conceptual. Not every application syncs attributes directly through the IdP; runtime PIPs, SCIM, or caches may be used. What matters is **defining maximum lifetime for old attributes**, invalidation mechanisms, and completion criteria.
 
-### 12.2. Desired state và quyền tồn dư
+### 12.2. Desired State and Residual Access
 
-Một Mover phải tính:
-- **KEEP:** quyền vẫn cần theo assignment khác đang có hiệu lực.
-- **REMOVE:** nhóm, role, entitlement và điều kiện không còn hợp lệ.
-- **GRANT:** quyền mới đã đủ policy, approval và SoD.
+A Mover must compute:
+- **KEEP:** permissions still needed by another active assignment.
+- **REMOVE:** groups, roles, entitlements, and conditions no longer valid.
+- **GRANT:** new permissions passing policy, approval, and SoD.
 
-**Condition từ chối sau khi department đổi là một lớp bảo vệ**, nhưng **không nên để role/SCIM group cũ tồn tại vô hạn**. Khi nhóm/role cũ còn cấp quyền qua ứng dụng không dùng cùng PDP, người dùng vẫn có thể truy cập nơi khác.
+**A condition denying after department change is a useful safeguard**, yet **old roles/SCIM groups should not remain indefinitely**. If legacy groups/roles still grant rights in apps not sharing the same PDP, the user can still access elsewhere.
 
-### 12.3. Multi-assignment và handover
+### 12.3. Multi-Assignment and Handover
 
-Nếu Lan tiếp tục làm nhiệm vụ Operations có thời hạn được duyệt, condition nên kiểm tra **assignment cụ thể, scope và expiration**, thay vì gán cố định `department=Operations` lại trên hồ sơ chính. Điều này tránh làm sai HR source và giảm khả năng cấp quá nhiều quyền.
+If Lan continues time-bound approved Operations duties, conditions should check the **specific assignment, scope, and expiration** instead of keeping `department=Operations` pinned on the main profile. This avoids corrupting HR source data and lowers over-provisioning risk.
 
-Handover cần owner, thời gian, phạm vi, SoD review và kiểm tra sau khi hết hạn. Với quyền nhạy cảm, chỉ chấp nhận overlap nếu chính sách cho phép.
+Handovers need an owner, duration, scope, SoD review, and post-expiration checks. For sensitive access, permit overlap only when policy allows.
 
-## 13. Leaver: điều kiện trạng thái nhân sự và thu hồi truy cập
+## 13. Leaver: Employment Status Conditions and Access Revocation
 
-Khi HRIS xác nhận **Leaver** có hiệu lực, ABAC có thể có một điều kiện bắt buộc:
+When HRIS confirms a **Leaver** is effective, ABAC can enforce a mandatory condition:
 
 ~~~text
 subject.lifecycleStatus == "ACTIVE"
@@ -595,62 +595,62 @@ AND subject.accountEnabled == true
 AND now < subject.authorizedAccessEnd
 ~~~
 
-Đây là **một kiểm soát cần thiết nếu được áp dụng đúng**, nhưng **chưa đủ** để hoàn tất offboarding. Ứng dụng có thể không gọi PDP khi session đã có; token cũ có thể mang claim `ACTIVE`; local account/API key có thể độc lập IdP.
+This is a **necessary control when properly enforced**, yet **insufficient** to complete offboarding. Applications might not invoke the PDP once a session exists; old tokens may carry an `ACTIVE` claim; local accounts/API keys may operate independently of the IdP.
 
-### 13.1. Những đường truy cập phải xét
+### 13.1. Access Paths That Must Be Checked
 
-| Đường truy cập | Rủi ro | Kiểm soát và bằng chứng |
+| Access Path | Risk | Control and Evidence |
 | --- | --- | --- |
-| **Login mới qua IdP** | Account chưa disable. | Kiểm tra IdP state, authentication denial đúng policy. |
-| **Application session cũ** | Ứng dụng không re-evaluate trạng thái account. | Session revocation/re-auth và thử chặn truy cập theo khả năng. |
-| **Access/refresh token** | Token hoặc refresh còn hiệu lực. | TTL, revocation/introspection/denylist khi có và resource server validation. |
-| **Local account/password** | Bỏ qua SSO. | Disable/revoke ở target theo policy. |
-| **Direct role/group grant** | Một số hệ thống không dùng cùng ABAC condition. | Deprovision SCIM/API/manual và readback. |
-| **Privileged account** | Account phụ, admin hoặc PAM session chưa thu hồi. | Inventory/binding và quy trình privileged access riêng. |
-| **API key/secret** | Đường máy–máy hoặc personal token vẫn hoạt động. | Credential inventory và revocation phù hợp. |
+| **New login via IdP** | Account not disabled. | Verify IdP state, policy-compliant auth denial. |
+| **Existing application session** | App does not re-evaluate account status. | Session revocation/re-auth and access-block verification where supported. |
+| **Access/refresh token** | Token or refresh remains valid. | TTL, revocation/introspection/denylist where available, and resource server validation. |
+| **Local account/password** | Bypasses SSO. | Disable/revoke at target per policy. |
+| **Direct role/group grant** | Some systems do not share the same ABAC condition. | SCIM/API/manual deprovisioning and readback. |
+| **Privileged account** | Secondary accounts, admin, or PAM sessions unrevoked. | Inventory/binding and dedicated privileged-access workflow. |
+| **API key/secret** | Machine-to-machine paths or personal tokens still work. | Credential inventory and appropriate revocation. |
 
-**Sai lầm thường gặp:** một query `GET /Users?filter=active eq false` thấy account inactive, rồi đóng ticket dù API token còn gọi được. **Trạng thái User, policy evaluation và actual access là ba bằng chứng khác nhau**.
+**Common mistake:** querying `GET /Users?filter=active eq false`, seeing the account inactive, and closing the ticket while API tokens still work. **User status, policy evaluation, and actual access are three distinct pieces of evidence.**
 
-### 13.2. Không biến sự cố dữ liệu thành cho phép truy cập
+### 13.2. Do Not Turn Data Incidents into Access Grants
 
-Nếu Leaver event có hiệu lực nhưng PIP không lấy được `employmentStatus`, có thể xuất hiện kết quả Indeterminate/unknown. Không để PEP suy luận “không thấy bị disabled tức là active”. Với đường quyền nhạy cảm, thiết kế phải bảo đảm **default-deny/fail-safe** khi không xác thực được điều kiện bắt buộc.
+If a Leaver event is effective yet the PIP cannot fetch `employmentStatus`, an Indeterminate/unknown result can occur. Never let the PEP infer “not visibly disabled means active.” For sensitive paths, designs must guarantee **default-deny/fail-safe** whenever mandatory conditions cannot be verified.
 
-## 14. Session, IdP/SSO và độ mới của thuộc tính
+## 14. Sessions, IdP/SSO, and Attribute Freshness
 
-**SSO** (SAML/OIDC) xác thực người dùng và có thể chuyển claim. **ABAC** dùng thuộc tính đó trong authorization, nhưng cần xem **độ mới và ngữ nghĩa claim**.
+**SSO** (SAML/OIDC) authenticates users and can pass claims. **ABAC** uses those attributes in authorization, yet must examine **claim freshness and semantics**.
 
-### 14.1. Token claim là một snapshot
+### 14.1. Token Claims Are a Snapshot
 
-Một OIDC ID token có thể chứa thông tin do OP phát hành cho RP tại một thời điểm. Điều đó **không đồng nghĩa claim được cập nhật sau mỗi thay đổi HRIS**. Một access token cũng có thể mang nhóm/scope snapshot cho API. Nếu resource server chấp nhận JWT tự kiểm chứng đến `exp` mà không có kiểm tra quyền runtime bổ sung, thay đổi Mover/Leaver có thể **không có hiệu lực ngay**.
+An OIDC ID token may contain information issued by the OP to the RP at a point in time. That **does not mean claims update after every HRIS change**. An access token may also carry snapshot groups/scopes for an API. If a resource server accepts self-validated JWTs until `exp` without runtime permission rechecks, Mover/Leaver changes may **not take effect immediately**.
 
-Tổ chức cần xác định:
+Organizations must define:
 - Token/session lifetime.
-- Khi nào authorization kiểm tra lại thuộc tính từ nguồn mới.
-- Có introspection, revocation, cache invalidation hoặc back-channel notification không.
-- Claim nào được tin cho quyết định nhạy cảm.
-- Các hành động nào yêu cầu step-up hoặc kiểm tra trạng thái mới.
+- When authorization re-checks attributes from fresh sources.
+- Whether introspection, revocation, cache invalidation, or back-channel notifications exist.
+- Which claims are trusted for sensitive decisions.
+- Which actions require step-up or fresh state checks.
 
-### 14.2. Authentication condition và authorization condition
+### 14.2. Authentication Conditions vs. Authorization Conditions
 
-Một IdP có thể áp **conditional access** để quyết định có cho phép login/MFA dựa trên thiết bị hoặc risk. Ứng dụng lại có **ABAC policy condition** để quyết định có cho xem báo cáo hay phê duyệt thanh toán. Hai lớp liên quan nhưng không thay thế nhau.
+An IdP may apply **conditional access** to decide whether to permit login/MFA based on device or risk. The application has **ABAC policy conditions** to decide whether to allow viewing reports or approving payments. Both layers relate, yet do not replace each other.
 
-Ví dụ:
-- IdP đã xác thực thành công bằng phishing-resistant MFA.
-- User thuộc Finance-VN.
-- Report thuộc Finance-SG.
-- Ứng dụng vẫn **Deny** do sai data scope.
+Example:
+- IdP authenticated successfully with phishing-resistant MFA.
+- User belongs to Finance-VN.
+- Report belongs to Finance-SG.
+- Application still **Denies** due to data scope mismatch.
 
-**Đăng nhập an toàn không chứng minh mọi tài nguyên được phép truy cập.** Ngược lại, người có role hợp lệ nhưng chưa hoàn tất MFA bắt buộc cũng có thể bị từ chối thực hiện thao tác nhạy cảm.
+**Secure login does not prove all resources are accessible.** Conversely, someone with a valid role who has not completed mandatory MFA may still be denied sensitive operations.
 
-### 14.3. Claim mapping và source precedence
+### 14.3. Claim Mapping and Source Precedence
 
-Nếu IdP claim `department=Finance` nhưng PIP ứng dụng có dữ liệu `department=Operations`, policy phải có **quy tắc ưu tiên nguồn** hoặc dừng đánh giá an toàn. Không tùy ý lấy giá trị “cho phép hơn” để người dùng tiếp tục thao tác. Các nguồn đồng bộ cần có owner, version, effectiveAt và reconciliation.
+If an IdP claim says `department=Finance` while the app PIP holds `department=Operations`, policies need a **source precedence rule** or safe evaluation halt. Never arbitrarily pick the “more permissive” value just so the user can proceed. Synchronized sources require owners, versions, effectiveAt, and reconciliation.
 
-## 15. Service account, workload identity và policy condition
+## 15. Service Accounts, Workload Identities, and Policy Conditions
 
-**Non-human identity** như service account, job, ứng dụng và workload có vòng đời khác nhân viên. Chúng có thể dùng credential OAuth client, certificate, workload federation hoặc managed identity để gọi API.
+**Non-human identities** such as service accounts, jobs, apps, and workloads have different lifecycles from employees. They can use OAuth client credentials, certificates, workload federation, or managed identities to call APIs.
 
-Ví dụ một job `billing-etl` được phép đọc dữ liệu báo cáo khi:
+Example of a `billing-etl` job allowed to read report data when:
 
 ~~~text
 subject.kind == "WORKLOAD"
@@ -663,30 +663,30 @@ AND environment.runtimeIdentityVerified
 AND environment.environment == "production"
 ~~~
 
-Trong ví dụ, `runtimeIdentityVerified` phải đến từ cơ chế tin cậy thực sự (ví dụ workload identity federation và token được resource server kiểm tra), không phải cờ client tự gửi. `approvedDatasets` phải lấy từ quyền đã phê duyệt.
+In the example, `runtimeIdentityVerified` must come from an actual trusted mechanism (such as workload identity federation and a token verified by the resource server), not a client-sent flag. `approvedDatasets` must come from approved permissions.
 
-### 15.1. Owner thay đổi không tự nghĩa workload phải bị khóa
+### 15.1. Owner Change Does Not Automatically Mean Workload Lockout
 
-Khi engineer phụ trách dịch vụ Mover/Leaver:
-1. Cập nhật/bàn giao owner có thẩm quyền.
-2. Thu hồi quyền quản trị cá nhân cũ.
-3. Đánh giá credential mà người cũ biết/có thể truy cập; rotate/revoke nếu cần.
-4. Giữ role và policy condition của workload nếu dịch vụ vẫn cần, nhưng rà soát least privilege.
-5. Khi workload ngừng hoạt động, deprovision identity, credential, nhóm và quyền; readback.
+When an engineer owning a service undergoes Mover/Leaver:
+1. Update/hand over authoritative ownership.
+2. Revoke old personal administrative rights.
+3. Assess credentials the departed person knew/could access; rotate/revoke as needed.
+4. Retain the workload's roles and policy conditions if the service is still needed, while reviewing least privilege.
+5. When the workload retires, deprovision identity, credentials, groups, and permissions; read back.
 
-Không viết condition `ownerEmployee.active == true` cho phép vô hiệu hóa toàn bộ job khi một người nghỉ việc **nếu policy nghiệp vụ không yêu cầu điều đó**. Tốt hơn là owner team/sponsor có trách nhiệm được quản lý, có quy trình chuyển giao và cảnh báo orphaned service identities.
+Do not write a condition `ownerEmployee.active == true` that disables an entire job when one person leaves **unless business policy requires it**. Better to manage an accountable owner team/sponsor, maintain handover workflows, and alert on orphaned service identities.
 
-### 15.2. Human MFA không áp dụng máy móc cho workload
+### 15.2. Do Not Mechanically Apply Human MFA to Workloads
 
-Một workload chứng minh sở hữu khóa riêng có thể xác thực rất mạnh, nhưng **không đồng nghĩa đã hoàn tất MFA như người dùng**. Policy condition cần sử dụng tín hiệu phù hợp loại chủ thể: `humanAuthAssurance` cho người; `workloadAttestation/trustBinding` cho workload khi được hỗ trợ.
+A workload proving possession of a private key can authenticate strongly, yet **does not equate to human MFA**. Policy conditions should use subject-appropriate signals: `humanAuthAssurance` for humans; `workloadAttestation/trustBinding` for workloads where supported.
 
-## 16. Thiết kế policy condition có thể kiểm thử
+## 16. Designing Testable Policy Conditions
 
-Một policy condition phải được **kiểm thử như logic bảo mật**, không chỉ chạy được với một tài khoản thử nghiệm. Bộ test cần bao phủ positive, negative, missing, stale, boundary, conflict và JML transitions.
+A policy condition must be **tested like security logic**, not just run against one test account. Test suites should cover positive, negative, missing, stale, boundary, conflict, and JML transitions.
 
-### 16.1. Chính sách ví dụ: đọc báo cáo nội bộ
+### 16.1. Sample Policy: Reading Internal Reports
 
-Giả sử policy tham khảo:
+Suppose a reference policy:
 
 ~~~text
 PERMIT report:read IF
@@ -704,42 +704,42 @@ PERMIT report:read IF
 OTHERWISE DENY or UNRESOLVED according to the chosen policy model
 ~~~
 
-Những helper là **hàm logic minh họa**, không phải API chuẩn của XACML, OPA/Rego hoặc Cedar. Trong thực tế, cần xác định rõ output decision, thứ tự kết hợp và PEP behavior.
+The helpers are **illustrative logical functions**, not standard APIs of XACML, OPA/Rego, or Cedar. In practice, explicitly define output decisions, combining order, and PEP behavior.
 
-### 16.2. Ma trận kiểm thử
+### 16.2. Test Matrix
 
-| Test | Input khác biệt | Kết quả mong đợi | Vì sao quan trọng |
+| Test | Distinguishing Input | Expected Result | Why It Matters |
 | --- | --- | --- | --- |
-| **T1 — hợp lệ** | User active, cùng tenant/department, role đủ, MFA đủ. | Permit. | Luồng bình thường. |
-| **T2 — sai tenant** | Role đủ, tenant khác. | Deny. | Chống cross-tenant access. |
-| **T3 — thiếu role** | Cùng department nhưng role không đủ. | Deny. | ABAC không tự bỏ qua RBAC. |
-| **T4 — Mover** | Department đổi, report thuộc đơn vị cũ. | Deny, trừ delegation hợp lệ. | Ngăn quyền tồn dư. |
-| **T5 — Leaver** | Employment status đã chấm dứt. | Deny. | Kiểm soát offboarding. |
-| **T6 — thiếu trạng thái** | PIP không trả employment status. | Không Permit; xử lý lỗi an toàn. | Không suy unknown thành active. |
-| **T7 — MFA yếu** | Assurance không đáp ứng resource. | Deny/step-up theo policy. | Kiểm soát AuthN. |
-| **T8 — hết hạn delegation** | `now == effectiveUntil` với khoảng nửa mở. | Deny. | Ranh giới thời gian. |
-| **T9 — hai assignment** | Một assignment hợp lệ đúng report, một assignment đã hết hạn. | Chỉ phạm vi hợp lệ được Permit. | Tránh cấp rộng/thu hồi sai. |
-| **T10 — data classification** | Clearance thấp hơn tài nguyên. | Deny. | Bảo vệ dữ liệu nhạy cảm. |
-| **T11 — stale token** | Claim cũ mâu thuẫn HRIS/PIP mới. | Không tiếp tục Permit sai; xử lý theo freshness policy. | Tránh quyền sau Mover/Leaver. |
-| **T12 — API trực tiếp** | Gọi endpoint ngoài frontend/portal. | Cùng quyết định như UI. | PEP phải ở server. |
-| **T13 — batch/export** | Request gom nhiều resource khác scope. | Chỉ dữ liệu trong scope hoặc từ chối theo design. | Chặn dữ liệu rò qua bulk. |
-| **T14 — service identity** | Workload không có human MFA nhưng có trust binding. | Theo policy workload riêng. | Không gộp nhầm loại subject. |
+| **T1 — valid** | Active user, matching tenant/department, sufficient role and MFA. | Permit. | Normal flow. |
+| **T2 — wrong tenant** | Sufficient role, different tenant. | Deny. | Prevents cross-tenant access. |
+| **T3 — missing role** | Same department, lacks role. | Deny. | ABAC does not silently bypass RBAC. |
+| **T4 — Mover** | Department changed, report belongs to old unit. | Deny, barring valid delegation. | Prevents residual access. |
+| **T5 — Leaver** | Employment status terminated. | Deny. | Offboarding control. |
+| **T6 — missing status** | PIP returns no employment status. | Do not Permit; handle error safely. | Never treat unknown as active. |
+| **T7 — weak MFA** | Assurance does not meet resource requirement. | Deny/step-up per policy. | AuthN control. |
+| **T8 — expired delegation** | `now == effectiveUntil` with half-open interval. | Deny. | Time boundary. |
+| **T9 — two assignments** | One valid assignment matching report, one expired. | Only valid scope Permitted. | Prevents over-granting/wrong revocation. |
+| **T10 — data classification** | Clearance lower than resource. | Deny. | Protects sensitive data. |
+| **T11 — stale token** | Old claim conflicts with new HRIS/PIP. | Do not continue false Permit; handle per freshness policy. | Prevents post-Mover/Leaver access. |
+| **T12 — direct API** | Endpoint called outside frontend/portal. | Same decision as UI. | PEP must be server-side. |
+| **T13 — batch/export** | Request aggregates multiple resources across scopes. | Only in-scope data or deny per design. | Blocks bulk data leakage. |
+| **T14 — service identity** | Workload lacks human MFA yet has trust binding. | Follows separate workload policy. | Avoids conflating subject types. |
 
-### 16.3. Property tests và regression
+### 16.3. Property Tests and Regressions
 
-Ngoài test đầu vào cụ thể, có thể áp dụng những **tính chất an toàn**:
-- Thêm một điều kiện giới hạn truy cập bắt buộc không được làm **tăng** tập yêu cầu được phép, trừ khi chính sách kết hợp có thay đổi được phê duyệt.
-- Đổi `employmentStatus` từ ACTIVE sang TERMINATED không được tạo một đường Permit mới ngoài ngoại lệ đã được định nghĩa.
-- Một user không được truy cập tài nguyên **tenant khác** chỉ bằng cách đổi resource ID.
-- Nếu clearance subject giảm, quyền đọc tài nguyên phân loại cao không được tăng.
-- Điều kiện thời gian hết hạn phải thay đổi kết quả đúng tại ranh giới.
-- Khi thêm resource attribute mới, thiếu schema hoặc null không được tự tạo Permit.
+Beyond concrete input tests, enforce **safety properties**:
+- Adding a mandatory access-restricting condition must not **increase** the permitted request set unless combining policy intentionally changed with approval.
+- Changing `employmentStatus` from ACTIVE to TERMINATED must not create a new Permit path outside defined exceptions.
+- A user must not access another **tenant's** resource merely by changing a resource ID.
+- If subject clearance decreases, access to high-classification resources must not increase.
+- Expiration time conditions must flip outcomes accurately at the boundary.
+- When adding a new resource attribute, missing schema or null must not automatically produce Permit.
 
-**Regression test** phải chạy khi thay policy, role mapping, data schema, IdP claim, HRIS synchronization hoặc authorization library, vì một thay đổi ở nguồn thuộc tính có thể thay đổi kết quả condition ngay cả khi code policy không đổi.
+**Regression tests** must run whenever policies, role mappings, data schemas, IdP claims, HRIS synchronization, or authorization libraries change, because an attribute-source change can alter condition results even when policy code stays unchanged.
 
-## 17. Chính sách dưới dạng dữ liệu: ví dụ JSON và pseudocode
+## 17. Policies as Data: JSON and Pseudocode Examples
 
-Nhiều engine lưu policy dưới dạng code, DSL hoặc JSON cấu trúc. Ví dụ dưới đây là **schema nội bộ minh họa**, không phải định dạng chuẩn của một sản phẩm:
+Many engines store policies as code, DSL, or structured JSON. The example below is an **illustrative internal schema**, not a specific product's standard format:
 
 ~~~json
 {
@@ -765,9 +765,9 @@ Nhiều engine lưu policy dưới dạng code, DSL hoặc JSON cấu trúc. Ví
 }
 ~~~
 
-### 17.1. Ví dụ policy dạng Rego để học ý tưởng
+### 17.1. Rego Policy Example for Conceptual Learning
 
-Một ví dụ nhỏ theo **cách viết Rego tham khảo**, nhằm minh họa điều kiện cho một request đã được chuẩn hóa:
+A small example using **reference Rego style** to illustrate conditions for a normalized request:
 
 ~~~rego
 package example.finance
@@ -784,9 +784,9 @@ allow if {
 }
 ~~~
 
-**Giới hạn của ví dụ:** chỉ mô tả policy boolean, chưa gồm policy ownership, input validation, attribute freshness, JML effective dates, SoD, time, step-up, audit và các đường thực thi ở API. Nó không kiểm chứng identity hay token; ứng dụng phải tạo `input` từ nguồn đã tin và enforce kết quả. Cú pháp cụ thể phụ thuộc phiên bản Rego/OPA và conventions triển khai.
+**Limitations of the example:** it describes only boolean policy logic and omits policy ownership, input validation, attribute freshness, JML effective dates, SoD, time, step-up, audit, and API enforcement paths. It does not verify identity or tokens; the app must construct `input` from trusted sources and enforce results. Exact syntax depends on Rego/OPA version and deployment conventions.
 
-### 17.2. Pseudocode luồng đánh giá an toàn
+### 17.2. Safe Evaluation Flow Pseudocode
 
 ~~~text
 function authorize(request):
@@ -825,28 +825,28 @@ function authorize(request):
     return ALLOW
 ~~~
 
-**Cảnh báo:** pseudocode không thay thế authorization framework. Trong thực tế phải quản lý race condition giữa đọc thuộc tính–ra quyết định–ghi tài nguyên (**TOCTOU**), cache, transaction boundary, PDP outages, audit failures, obligations và độ nhất quán theo mức rủi ro. Đặc biệt với thao tác thay đổi giao dịch, có thể cần kiểm tra state/policy ngay trong transaction.
+**Warning:** pseudocode does not replace an authorization framework. Real systems must manage race conditions between attribute reads, decisions, and resource writes (**TOCTOU**), caching, transaction boundaries, PDP outages, audit failures, obligations, and risk-appropriate consistency. Especially for transactional mutations, state/policy checks may be needed inside the transaction itself.
 
-## 18. Governance, audit và giải thích quyết định
+## 18. Governance, Auditing, and Explaining Decisions
 
-Một policy condition khó kiểm toán nếu không biết ai sở hữu nó, dữ liệu đến từ đâu và request nào đã dùng phiên bản nào.
+A policy condition is hard to audit if nobody knows who owns it, where data came from, and which version each request used.
 
-### 18.1. Metadata cần có cho policy
+### 18.1. Required Policy Metadata
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `policyId`, `version` | Định danh ổn định và phiên bản. |
-| Owner/approver | Người hoặc nhóm có thẩm quyền xác nhận business rule. |
-| Purpose / protected resources | Loại dữ liệu/hành động chính sách bảo vệ. |
-| Trusted attribute sources | HRIS, IAM, resource catalog, IdP hoặc PIP cụ thể. |
-| Required attribute schema | Kiểu dữ liệu, tính bắt buộc, namespace, null behavior. |
-| Freshness/TTL | Thời gian thuộc tính được phép dùng trước khi refresh. |
-| Combining behavior | Deny/permit/not applicable/error xử lý thế nào. |
-| Effective time | Thời điểm policy có hiệu lực, rollback theo quy trình. |
+| `policyId`, `version` | Stable identifier and version. |
+| Owner/approver | Person or group authorized to confirm the business rule. |
+| Purpose / protected resources | Types of data/actions protected by the policy. |
+| Trusted attribute sources | Specific HRIS, IAM, resource catalog, IdP, or PIP. |
+| Required attribute schema | Data types, mandatory flags, namespaces, null behavior. |
+| Freshness/TTL | Duration attributes may be reused before refresh. |
+| Combining behavior | How deny/permit/not applicable/errors are handled. |
+| Effective time | Policy activation time, workflow-governed rollback. |
 | Test cases / coverage | Positive, negative, stale, missing, lifecycle boundary. |
-| Deployment/verification evidence | PEP nào đang áp version đó và kết quả test/readback. |
+| Deployment/verification evidence | Which PEPs enforce which version, plus test/readback results. |
 
-### 18.2. Audit event minh họa
+### 18.2. Illustrative Audit Event
 
 ~~~json
 {
@@ -876,156 +876,155 @@ Một policy condition khó kiểm toán nếu không biết ai sở hữu nó, 
 }
 ~~~
 
-Đây là **JSON minh họa nội bộ**, không phải schema của XACML/SCIM/OIDC. Nó tách **quyết định policy** và **kết quả enforcement**. Không nên log password, OTP, private key, access/refresh token đầy đủ, full personal profile hay dữ liệu tài chính nhạy cảm không cần thiết. Quyền xem log, retention, tính toàn vẹn và mức chi tiết phải tuân theo chính sách.
+This is **illustrative internal JSON**, not an XACML/SCIM/OIDC schema. It separates **policy decision** from **enforcement outcome**. Do not log passwords, OTPs, private keys, full access/refresh tokens, full personal profiles, or unnecessary sensitive financial data. Log read access, retention, integrity, and detail levels must follow policy.
 
-### 18.3. Giải thích “vì sao Deny” mà không lộ quy tắc nhạy cảm
+### 18.3. Explaining “Why Deny” Without Exposing Sensitive Rules
 
-Người dùng có thể nhận thông báo chung: “Bạn không có quyền thực hiện thao tác này”. Đội hỗ trợ có quyền có thể thấy reason code nội bộ và policy version. Không nên để một API công khai phản hồi mọi thuộc tính HRIS, clearance hoặc đánh giá rủi ro chỉ vì client yêu cầu giải thích.
+End users can receive a generic message: “You do not have permission to perform this operation.” Authorized support staff can view internal reason codes and policy versions. Public APIs should not dump all HRIS attributes, clearances, or risk assessments simply because a client asks for an explanation.
 
-**Giải thích quyết định cho audit** khác **trả toàn bộ policy và profile trong phản hồi HTTP**.
+**Explaining decisions for audit** differs from **returning entire policies and profiles in HTTP responses**.
 
-## 19. Lỗi thiết kế phổ biến và cách khắc phục
+## 19. Common Design Flaws and Fixes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Flaw | Consequence | Fix |
 | --- | --- | --- |
-| Tin `department` do client gửi. | User tự tăng phạm vi dữ liệu. | Thuộc tính từ HRIS/IdP/PIP đã xác minh. |
-| So sánh clearance như chuỗi alphabet. | Cấp quyền sai thứ bậc phân loại. | Taxonomy và so sánh có kiểu rõ. |
-| Dùng `NOT suspended` khi thuộc tính thiếu. | Missing dễ trở thành Permit. | Missing/unknown rõ semantics, fail-safe. |
-| Viết `active AND isOwner OR sameDepartment` không có ngoặc. | Leaver có thể vẫn được cho phép bởi một nhánh. | Nhóm điều kiện và test từng nhánh. |
-| Chỉ kiểm tra role, không kiểm tra resource tenant. | IDOR/BOLA, cross-tenant leak. | Object-level authorization ở PEP. |
-| Chỉ áp điều kiện trên UI. | API vẫn cho truy cập. | Server-side enforcement ở mọi endpoint. |
-| Coi IdP login success là được phép xem mọi dữ liệu. | Nhầm AuthN với AuthZ. | RBAC/ABAC tại ứng dụng và tài nguyên. |
-| Tin claim SSO cũ sau Mover. | Truy cập dữ liệu bộ phận cũ. | Freshness, cache invalidation, reconciliation. |
-| Disable IdP nhưng không quản lý session/token tại target. | Leaver còn đường truy cập. | Deprovision và kiểm chứng actual access. |
-| Cho phép khi PDP/PIP timeout. | Fail-open. | Default deny/handling được phê duyệt, break-glass riêng. |
-| Kết hợp permit/deny không có semantics rõ. | Quyền bị cấp ngoài ý định. | Policy combining và test xung đột. |
-| Quên transaction-level SoD. | Người tạo tự duyệt giao dịch. | Check creator/approver và workflow state. |
-| Không xét multi-assignment và expiration. | Gỡ sai quyền còn hợp lệ hoặc giữ quyền quá hạn. | Assignment sources, effective window, owner. |
-| Coi SCIM User/Group đủ toàn bộ thuộc tính ABAC. | Điều kiện thiếu dữ liệu/không có owner. | Schema mapping, PIP và attribute governance. |
-| Chặn workload chỉ vì owner nhân sự nghỉ. | Gián đoạn dịch vụ hợp lệ. | Handover owner và service lifecycle riêng. |
-| Chỉ log “Policy Permit”, không log enforcement. | Không chứng minh quyền thực tế đã được áp dụng đúng. | Decision+PEP outcome, policy version, correlation. |
-| Chỉ test trường hợp đủ dữ liệu. | Unknown/missing/stale tạo lỗ hổng. | Negative/boundary/regression test. |
+| Trusting client-sent `department`. | User self-expands data scope. | Attributes from verified HRIS/IdP/PIP. |
+| Comparing clearance as alphabetical strings. | Wrong classification tier access. | Explicit taxonomy and typed comparison. |
+| Using `NOT suspended` when attribute missing. | Missing easily becomes Permit. | Explicit missing/unknown semantics, fail-safe. |
+| Writing `active AND isOwner OR sameDepartment` unparenthesized. | Leavers can still be permitted via one branch. | Group conditions and test every branch. |
+| Checking only role, ignoring resource tenant. | IDOR/BOLA, cross-tenant leaks. | Object-level authorization at PEP. |
+| Enforcing conditions only in UI. | APIs remain open. | Server-side enforcement on all endpoints. |
+| Treating IdP login success as permission to view all data. | Confusing AuthN with AuthZ. | RBAC/ABAC at applications and resources. |
+| Trusting stale SSO claims after Mover. | Accessing old department's data. | Freshness, cache invalidation, reconciliation. |
+| Disabling IdP without managing target sessions/tokens. | Leavers keep access paths. | Deprovision and verify actual access. |
+| Permitting on PDP/PIP timeout. | Fail-open. | Approved default deny/handling, separate break-glass. |
+| Combining permit/deny without clear semantics. | Unintended permission grants. | Policy combining and conflict tests. |
+| Omitting transaction-level SoD. | Creator self-approves transactions. | Check creator/approver and workflow state. |
+| Ignoring multi-assignment and expiration. | Wrongly revoking active rights or retaining expired ones. | Assignment sources, effective windows, owners. |
+| Treating SCIM User/Group as sufficient for all ABAC attributes. | Conditions lack data/owners. | Schema mapping, PIP, and attribute governance. |
+| Blocking workloads just because human owner left. | Disrupts legitimate services. | Owner handover and separate service lifecycle. |
+| Logging only “Policy Permit” without enforcement. | Does not prove actual access was enforced properly. | Decision + PEP outcome, policy version, correlation. |
+| Testing only complete-data cases. | Unknown/missing/stale creates holes. | Negative/boundary/regression tests. |
 
-## 20. Tình huống xuyên suốt: báo cáo tài chính và chuyển vai trò
+## 20. End-to-End Scenario: Financial Reports and Role Transfer
 
-**Bối cảnh:** Doanh nghiệp có IdP SSO, IAM/IGA, HRIS và ứng dụng **Finance Reports**. Người dùng Lan có IAM identity `person-2048`, application account `finance-user-882`, role `ReportReader` và phòng ban hiện tại `Operations`. Báo cáo `report-123` thuộc `Operations`, phân loại `INTERNAL`.
+**Context:** An enterprise has IdP SSO, IAM/IGA, HRIS, and the **Finance Reports** app. User Lan has IAM identity `person-2048`, application account `finance-user-882`, role `ReportReader`, and current department `Operations`. Report `report-123` belongs to `Operations`, classification `INTERNAL`.
 
-### 20.1. Trước Mover
+### 20.1. Before Mover
 
-Dữ liệu:
+Data:
 - `subject.employmentStatus = ACTIVE`.
 - `subject.department = Operations`.
 - `resource.department = Operations`.
-- `subject.roles` chứa `ReportReader`.
+- `subject.roles` includes `ReportReader`.
 - `subject.tenantId == resource.tenantId`.
-- MFA/session đáp ứng chính sách.
+- MFA/session satisfies policy.
 
-Kết quả tham khảo: **Permit**, nếu tất cả yêu cầu khác cũng đạt và PEP thực thi tại API.
+Reference outcome: **Permit**, provided all other requirements pass and PEP enforces at the API.
 
-### 20.2. Tại thời điểm Mover
+### 20.2. At Mover Time
 
-HRIS xác nhận Lan chuyển sang Finance vào `2026-12-01T00:00:00+07:00`. IAM cập nhật desired access; SCIM/group provisioning thay vai trò liên quan; PIP cập nhật department.
+HRIS confirms Lan transfers to Finance at `2026-12-01T00:00:00+07:00`. IAM updates desired access; SCIM/group provisioning updates related roles; PIP updates department.
 
-Sau khi thay đổi:
+After the change:
 - `subject.department = Finance`.
 - `resource.department = Operations`.
-- `subject.roles` vẫn có thể chứa một role `ReportReader` phù hợp cho Finance.
-- Condition `subject.department == resource.department` trở thành **false** với `report-123`.
+- `subject.roles` may still contain a `ReportReader` role appropriate for Finance.
+- Condition `subject.department == resource.department` becomes **false** for `report-123`.
 
-Ứng dụng phải **Deny** yêu cầu đọc báo cáo Operations, dù Lan còn đăng nhập qua SSO. IAM đồng thời phải rà soát entitlement cũ và session/token để các đường khác không còn quyền Operations.
+The application must **Deny** requests to read Operations reports even though Lan remains signed in via SSO. IAM must also review old entitlements and sessions/tokens so other paths lose Operations access.
 
-### 20.3. Failure mode: claim SSO còn cũ
+### 20.3. Failure Mode: Stale SSO Claim
 
-Nếu token phát hành từ trước Mover vẫn chứa `department=Operations` và ứng dụng dùng claim đó không kiểm tra freshness, policy có thể trả **Permit sai**. Giải pháp cần phù hợp kiến trúc:
-- Rút ngắn thời gian chấp nhận token hoặc áp revalidation.
-- Tra thuộc tính mới ở PIP đáng tin cho yêu cầu nhạy cảm.
-- Dùng session/policy invalidation hoặc cơ chế revocation hỗ trợ.
-- Theo dõi effective time, độ trễ đồng bộ và remediation.
-- Kiểm chứng bằng request vào report cũ rằng access đã bị chặn.
+If a token issued pre-Mover still holds `department=Operations` and the app trusts that claim without checking freshness, policy can return a **false Permit**. Solutions must fit the architecture:
+- Shorten token acceptance lifetime or require revalidation.
+- Query fresh attributes from a trusted PIP for sensitive requests.
+- Use supported session/policy invalidation or revocation mechanisms.
+- Track effective times, sync latency, and remediation.
+- Verify via requests to old reports that access is blocked.
 
-Không thể khẳng định mọi IdP/ứng dụng hỗ trợ revocation tức thì; cần thiết kế thời hạn và biện pháp theo khả năng thật.
+One cannot claim every IdP/application supports instant revocation; design lifetimes and controls around real capabilities.
 
-### 20.4. Leaver sau đó
+### 20.4. Subsequent Leaver
 
-Khi Lan nghỉ việc, nguồn HRIS đặt trạng thái không còn active. Điều kiện bắt buộc phải Deny, IdP cũng chặn đăng nhập mới. Tuy nhiên IAM vẫn cần kiểm tra application session, local account, API token và quyền ở target trước khi kết luận **không còn residual access**.
+When Lan leaves, HRIS marks her status no longer active. Mandatory conditions must Deny, and IdP blocks new logins. Yet IAM must still verify application sessions, local accounts, API tokens, and target permissions before concluding **no residual access remains**.
 
-### 20.5. Service owner thay đổi
+### 20.5. Service Owner Change
 
-Finance Reports còn có workload `report-scheduler` được một nhân viên quản lý. Khi owner nghỉ việc, workload có thể tiếp tục truy cập đúng dataset nếu có owner mới và policy hợp lệ, nhưng quyền quản trị/credential người cũ phải được thu hồi. **Không trộn điều kiện employmentStatus của con người với điều kiện service identity**.
+Finance Reports also runs a `report-scheduler` workload managed by an employee. When that owner leaves, the workload can keep accessing its authorized dataset if a new owner and valid policy exist, while the departed person's admin permissions/credentials are revoked. **Never mix human `employmentStatus` conditions with service identity conditions.**
 
-## 21. Chỉ số vận hành và checklist
+## 21. Operational Metrics and Checklist
 
-### 21.1. Chỉ số nên theo dõi
+### 21.1. Metrics to Track
 
-| Chỉ số | Cách đo tham khảo | Điều dễ đo sai |
+| Metric | Reference Measurement | Common Measurement Pitfall |
 | --- | --- | --- |
-| **Policy condition coverage** | Tỷ lệ hành động/tài nguyên nhạy cảm có PEP kiểm tra policy được duyệt. | Chỉ nhìn UI hoặc API chính, bỏ qua export/batch. |
-| **Trusted attribute coverage** | Tỷ lệ điều kiện trọng yếu dùng thuộc tính có nguồn, owner và schema rõ. | Coi mọi claim SSO đều đang mới và đúng HRIS. |
-| **Attribute freshness violation** | Số decision có thuộc tính quá TTL hoặc mâu thuẫn nguồn có thẩm quyền. | Không phân biệt cache hợp lệ và stale trái policy. |
-| **Deny-on-unknown compliance** | Tỷ lệ lỗi dữ liệu thiết yếu được xử lý không Permit. | Bỏ qua trường hợp PDP/PIP timeout. |
-| **Cross-tenant authorization tests** | Kịch bản thay resource ID/tenant bị chặn đúng. | Chỉ test một URL/một user. |
-| **Mover revocation latency** | Thời gian từ mốc phải hết quyền cũ đến lúc actual access bị chặn. | Đếm chỉ thời điểm HRIS update/connector HTTP 200. |
-| **Leaver access closure** | Tỷ lệ các access path bắt buộc được xác minh đã chặn. | Coi disable IdP là đủ. |
-| **Policy regression pass rate** | Test dương/âm/boundary đạt trên version mới. | Chỉ chạy test cho trường hợp Permit. |
-| **Decision–enforcement mismatch** | Tình huống PDP Deny nhưng request vẫn được xử lý, hoặc scope sai. | Chỉ ghi decision không đo kết quả tại PEP. |
-| **SoD violations detected** | Xung đột role/transaction phát hiện được trong scope. | Chỉ xét role trực tiếp, bỏ qua quan hệ giao dịch. |
+| **Policy condition coverage** | Percentage of sensitive actions/resources with PEP checking approved policies. | Checking only UI or main API, skipping export/batch. |
+| **Trusted attribute coverage** | Percentage of critical conditions using attributes with clear sources, owners, schemas. | Assuming every SSO claim is fresh and matches HRIS. |
+| **Attribute freshness violation** | Decisions using attributes past TTL or conflicting with authoritative source. | Failing to distinguish valid caches from policy-violating staleness. |
+| **Deny-on-unknown compliance** | Percentage of critical-data errors handled with non-Permit. | Skipping PDP/PIP timeout cases. |
+| **Cross-tenant authorization tests** | Cases changing resource ID/tenant blocked properly. | Testing only one URL or one user. |
+| **Mover revocation latency** | Time from when old rights must end until actual access is blocked. | Counting only HRIS update or connector HTTP 200. |
+| **Leaver access closure** | Percentage of mandatory access paths verified blocked. | Treating IdP disable as enough. |
+| **Policy regression pass rate** | Positive/negative/boundary tests passing on new version. | Running tests only for Permit cases. |
+| **Decision–enforcement mismatch** | Cases where PDP Denied yet request succeeded, or wrong scope applied. | Logging decisions without measuring PEP outcomes. |
+| **SoD violations detected** | Role/transaction conflicts detected in scope. | Checking only direct roles, missing transaction relations. |
 
-Không có **một ngưỡng chung** phù hợp mọi tổ chức. Đặt thời hạn thu hồi và mức giám sát theo **độ nhạy tài nguyên, quyền đặc quyền, yêu cầu tuân thủ và rủi ro kinh doanh**.
+There is **no single threshold** suited to all organizations. Set revocation deadlines and monitoring intensity according to **resource sensitivity, privilege level, compliance requirements, and business risk**.
 
-### 21.2. Checklist thiết kế và vận hành policy condition
+### 21.2. Policy Condition Design and Operations Checklist
 
-- [ ] Xác định rõ subject, resource, action và environment; không lẫn AuthN với AuthZ.
-- [ ] Mỗi thuộc tính thiết yếu có source of truth, owner, kiểu dữ liệu, namespace và quy tắc freshness.
-- [ ] Identity/account binding đúng người và tenant; không chỉ dựa vào email hoặc employee number.
-- [ ] Resource attributes lấy từ hệ thống đáng tin; chặn IDOR/BOLA và cross-tenant access.
-- [ ] Biểu thức logic rõ ngoặc, `AND/OR/NOT` không tạo nhánh cho phép thiếu trạng thái active.
-- [ ] Missing/null/unknown/Indeterminate không bị biến thành Permit do lỗi mã hoặc cấu hình.
-- [ ] Phân loại/clearance có thứ bậc/compartment hợp lệ, không so sánh chuỗi tùy tiện.
-- [ ] Thời gian, effectiveFrom/effectiveUntil, timezone và expiration có test ranh giới.
-- [ ] Có định nghĩa combining behavior, default deny và xử lý PDP/PIP unavailable.
-- [ ] RBAC role/permission và ABAC scope đều phải thỏa; SoD được kiểm tra ở cấp phù hợp.
-- [ ] Policy được enforcement ở server/PEP trên UI, API, export, batch và resource thực tế.
-- [ ] IdP/SSO claim được kiểm chứng và có cách xử lý khi thuộc tính/phiên đã cũ.
-- [ ] SCIM provisioning, quyền ở target và readback tách khỏi kết quả policy condition.
-- [ ] Joiner chỉ có quyền đúng mốc; Mover loại quyền cũ nhưng xét assignment khác; Leaver chặn mọi đường bắt buộc.
-- [ ] Service/workload identity có owner, trust binding, policy và vòng đời riêng.
-- [ ] Test đủ Permit/Deny, wrong tenant, stale/missing, time boundary, mixed assignment, override, SoD và API bypass.
-- [ ] Policy có version, approval, owner, audit; log không lộ credential hoặc PII không cần thiết.
-- [ ] Reconciliation kiểm tra **actual effective access**, không đóng ticket chỉ vì policy đã lưu hoặc IdP disabled.
+- [ ] Clearly define subject, resource, action, and environment; never conflate AuthN with AuthZ.
+- [ ] Every essential attribute has a source of truth, owner, data type, namespace, and freshness rule.
+- [ ] Identity/account binding maps to the right person and tenant; never rely solely on email or employee number.
+- [ ] Resource attributes come from trusted systems; block IDOR/BOLA and cross-tenant access.
+- [ ] Boolean logic uses clear parentheses so `AND/OR/NOT` never creates an allow branch lacking active status.
+- [ ] Missing/null/unknown/Indeterminate never turns into Permit due to code or config bugs.
+- [ ] Classification/clearance has a valid hierarchy/compartments, avoiding arbitrary string comparisons.
+- [ ] Time, effectiveFrom/effectiveUntil, timezones, and expirations have boundary tests.
+- [ ] Combining behavior, default deny, and PDP/PIP unavailable handling are defined.
+- [ ] Both RBAC roles/permissions and ABAC scopes must hold; SoD checked at appropriate levels.
+- [ ] Policies are enforced server-side/PEP across UI, API, export, batch, and real resources.
+- [ ] IdP/SSO claims are verified and stale attribute/session cases are handled.
+- [ ] SCIM provisioning, target permissions, and readback are kept distinct from policy condition results.
+- [ ] Joiner gains access at the right milestone; Mover drops old rights while honoring other assignments; Leaver blocks all mandatory paths.
+- [ ] Service/workload identities have separate owners, trust bindings, policies, and lifecycles.
+- [ ] Tests cover Permit/Deny, wrong tenant, stale/missing, time boundaries, mixed assignments, overrides, SoD, and API bypass.
+- [ ] Policies have versions, approvals, owners, and audits; logs omit credentials and unnecessary PII.
+- [ ] Reconciliation verifies **actual effective access**, not closing tickets solely because a policy was saved or IdP disabled.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### 22.1. Tình huống A — Sai ưu tiên toán tử
+### 22.1. Scenario A — Wrong Operator Precedence
 
-Một developer viết `active AND isOwner OR sameDepartment`. Employee vừa Leaver nhưng `sameDepartment=true` vì dữ liệu phòng ban chưa đổi. Hãy giải thích vì sao condition có thể Permit và viết lại biểu thức với dấu ngoặc để **active luôn bắt buộc**.
+A developer writes `active AND isOwner OR sameDepartment`. An employee just Leavered, yet `sameDepartment=true` because department data has not updated. Explain why the condition could Permit and rewrite the expression with parentheses so **`active` is always mandatory**.
 
-### 22.2. Tình huống B — Thiếu thuộc tính
+### 22.2. Scenario B — Missing Attribute
 
-PIP timeout và không trả `employmentStatus`. Ứng dụng dùng `NOT suspended` và tự coi missing là `false`. Hãy xác định lỗi fail-open, phân biệt **unknown, false, NotApplicable, Indeterminate** và đề xuất quyết định an toàn.
+The PIP times out and does not return `employmentStatus`. The app uses `NOT suspended` and treats missing as `false`. Identify the fail-open bug, distinguish **unknown, false, NotApplicable, Indeterminate**, and propose a safe decision.
 
-### 22.3. Tình huống C — Report thuộc tenant khác
+### 22.3. Scenario C — Report Belonging to Another Tenant
 
-User có `ReportReader` và MFA đầy đủ. Người đó đổi path từ `/reports/123` sang `/reports/124` (báo cáo tenant khác). Những thuộc tính nào phải được lấy từ resource store? PEP cần chặn ở bước nào để ngăn IDOR/BOLA?
+A user has `ReportReader` and full MFA. They change the path from `/reports/123` to `/reports/124` (another tenant's report). Which attributes must come from the resource store? At which step must the PEP block to prevent IDOR/BOLA?
 
-### 22.4. Tình huống D — Mover có hai assignment
+### 22.4. Scenario D — Mover with Two Assignments
 
-Lan chuyển sang Finance nhưng được phê duyệt hỗ trợ dự án Operations trong 14 ngày. Hãy thiết kế condition kiểm tra **active assignment + resource project + scope + expiration** mà không ghi đè department chính hoặc cho phép toàn bộ Operations.
+Lan transfers to Finance yet is approved to support an Operations project for 14 days. Design a condition checking **active assignment + resource project + scope + expiration** without overwriting her primary department or opening all of Operations.
 
-### 22.5. Tình huống E — Tự duyệt thanh toán
+### 22.5. Scenario E — Self-Approving Payments
 
-Một Manager có role `PaymentApprover` và trước đó tự tạo giao dịch. Hãy viết condition dùng `resource.createdByIdentityId != subject.identityId`, approval limit, trạng thái giao dịch và tenant; nêu kiểm tra SoD nào vẫn cần ngoài condition.
+A Manager holds the `PaymentApprover` role and previously created a transaction themselves. Write a condition using `resource.createdByIdentityId != subject.identityId`, approval limit, transaction state, and tenant; list what SoD checks are still needed outside the condition.
 
-### 22.6. Tình huống F — Stale SSO token
+### 22.6. Scenario F — Stale SSO Token
 
-IdP đã nhận Mover từ HRIS nhưng token còn mang `department=Operations`. Hãy giải thích vì sao chữ ký token đúng không bảo đảm dữ liệu đang mới, và đề xuất kiểm soát PIP freshness/token/session để chặn quyền tồn dư.
+The IdP received the Mover from HRIS, yet a token still carries `department=Operations`. Explain why a valid token signature does not guarantee fresh data, and propose PIP freshness/token/session controls to stop residual access.
 
-### 22.7. Tình huống G — Workload owner Leaver
+### 22.7. Scenario G — Workload Owner Leaver
 
-Owner của `billing-etl` nghỉ việc. Condition dùng `ownerEmployee.active` để chặn mọi request từ workload. Hãy đánh giá ảnh hưởng vận hành, phân biệt quyền cá nhân và quyền workload, rồi đề xuất owner handover/credential rotation và policy phù hợp.
+The owner of `billing-etl` leaves the company. A condition uses `ownerEmployee.active` to block all workload requests. Assess the operational impact, separate personal permissions from workload permissions, and propose owner handover/credential rotation and a suitable policy.
 
-### 22.8. Tình huống H — PDP trả Permit nhưng dữ liệu vẫn rò
+### 22.8. Scenario H — PDP Permits Yet Data Still Leaks
 
-PDP trả Permit cho `report:read` của người thuộc Finance-VN, nhưng API query không giới hạn department và trả cả báo cáo Finance-SG. Hãy chỉ ra lỗi ở **PEP/resource query enforcement** và cách kiểm thử kết quả thực tế, bao gồm export và pagination.
+The PDP returns Permit for `report:read` for someone in Finance-VN, yet the API query does not filter by department and returns Finance-SG reports too. Point out the flaw in **PEP/resource query enforcement** and how to test real outcomes, including exports and pagination.
 
-**Điểm cần ghi nhớ:** **Policy condition là phần biểu diễn ràng buộc của một quyết định ABAC**, sử dụng thuộc tính **subject, resource, action và environment** từ nguồn có thẩm quyền. Chính sách an toàn phải xử lý **missing/unknown, thứ tự logic, thời gian, trạng thái JML, SoD, phạm vi dữ liệu và độ mới của thuộc tính**, đồng thời có **PDP quyết định và PEP thực thi**. Trong hệ thống IAM, condition phối hợp với **RBAC, IdP/SSO và SCIM** nhưng không thay thế việc **provisioning/deprovisioning, kiểm soát session/token, đối soát quyền tại ứng dụng đích và bằng chứng kiểm toán**.
-
+**Key takeaway:** **Policy conditions express the constraints of an ABAC decision**, using **subject, resource, action, and environment** attributes from authoritative sources. Safe policies handle **missing/unknown, logical precedence, time, JML state, SoD, data scope, and attribute freshness**, with a **PDP deciding and a PEP enforcing**. Within IAM, conditions cooperate with **RBAC, IdP/SSO, and SCIM**, yet never replace **provisioning/deprovisioning, session/token controls, target-application reconciliation, and audit evidence**.

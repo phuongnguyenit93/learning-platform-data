@@ -1,51 +1,51 @@
-# Các tùy chọn JOSE không thể mặc nhiên áp dụng cho JWT
+# JOSE Options That Cannot Be Blindly Applied to JWT
 
-## 1. JOSE rộng hơn JWT
+## 1. JOSE Is Broader Than JWT
 
-**JOSE** (*JSON Object Signing and Encryption*) là họ tiêu chuẩn mô tả cách ký, xác thực, mã hóa và biểu diễn khóa cho dữ liệu. Các thành phần chính gồm JWS, JWE, JWK và JWA. **JWT** (*JSON Web Token*) là một định dạng claims được xây dựng trên các cơ chế JOSE này.
+**JOSE** (*JSON Object Signing and Encryption*) is a family of standards describing how to sign, authenticate, encrypt, and represent keys for data. Its primary components include JWS, JWE, JWK, and JWA. **JWT** (*JSON Web Token*) is a claims format built upon these JOSE mechanisms.
 
-Điểm dễ gây nhầm lẫn là một tính năng có thể hợp lệ trong JWS hoặc JWE tổng quát nhưng **không thuộc cách biểu diễn JWT được RFC 7519 quy định**, hoặc chỉ được dùng khi một profile/giao thức cụ thể cho phép. Không thể suy luận rằng mọi serialization, header parameter, thuật toán hoặc phần mở rộng của JOSE đều tự động áp dụng cho JWT.
+A common source of confusion is that a feature may be valid in general JWS or JWE yet **not part of the JWT representation specified by RFC 7519**, or only usable when permitted by a specific profile/protocol. One cannot assume that every JOSE serialization, header parameter, algorithm, or extension automatically applies to JWT.
 
-Trong module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, bài này tập trung vào ranh giới giữa JOSE tổng quát và JWT: định dạng Compact, payload, header, recipient, AAD, phần mở rộng và chính sách lựa chọn thuật toán. Đây là kiến thức ở mức giao thức bảo mật, độc lập với ngôn ngữ lập trình và framework.
+In module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, this lesson focuses on the boundary between general JOSE and JWT: Compact format, payloads, headers, recipients, AAD, extensions, and algorithm selection policies. This is security-protocol knowledge, independent of programming language and framework.
 
-Theo RFC 7519, JWT được biểu diễn bằng:
+Per RFC 7519, a JWT is represented using:
 
-- **JWS Compact Serialization** nếu JWT được bảo vệ bằng chữ ký/MAC hoặc là Unsecured JWT.
-- **JWE Compact Serialization** nếu JWT được mã hóa.
+- **JWS Compact Serialization** if the JWT is protected by a signature/MAC or is an Unsecured JWT.
+- **JWE Compact Serialization** if the JWT is encrypted.
 
-Vì vậy, JWT Compact có cấu trúc chuỗi ba phần hoặc năm phần tùy loại. Các JSON Serialization của JWS/JWE là định dạng JOSE tổng quát; không tự động trở thành JWT chỉ vì payload bên trong là JSON có các claim quen thuộc.
+Therefore, a Compact JWT has a three-part or five-part string structure depending on its type. JWS/JWE JSON Serializations are general JOSE formats; they do not automatically become JWTs simply because the payload inside is JSON with familiar claims.
 
-## 2. Bản đồ: tính năng JOSE nào áp dụng cho JWT?
+## 2. Map: Which JOSE Features Apply to JWT?
 
-| Tính năng JOSE | Có trong JOSE tổng quát? | Có thể dùng trực tiếp làm JWT theo RFC 7519? | Điều cần nhớ |
+| JOSE Feature | Present in General JOSE? | Usable Directly as RFC 7519 JWT? | Key Point to Remember |
 | --- | --- | --- | --- |
-| JWS Compact | Có | **Có** | JWT có chữ ký/MAC dùng ba phần Compact |
-| JWE Compact | Có | **Có** | JWT được mã hóa dùng năm phần Compact |
-| JWS JSON General/Flattened | Có | **Không** | JWT theo RFC 7519 dùng JWS Compact |
-| JWE JSON General/Flattened | Có | **Không** | JWT theo RFC 7519 dùng JWE Compact |
-| Nhiều chữ ký (mảng signatures) | Có trong JWS General | **Không phải cấu trúc JWT Compact** | Chính sách nhiều chữ ký thuộc ứng dụng/protocol riêng |
-| Nhiều recipient (mảng recipients) | Có trong JWE General | **Không phải cấu trúc JWT Compact** | Một ciphertext có thể được mở bởi nhiều recipient |
-| Unprotected Header | Có trong JSON Serialization | **Không có trong Compact JWT** | Header của Compact JWT được bảo vệ |
-| Detached JWS payload | Có trong JWS tổng quát | **Không phải JWT tự chứa Claims Set thông thường** | Payload được truyền ngoài token; phải có profile riêng |
-| JWS b64: false | Có theo RFC 7797 | **Bị cấm đối với JWT** | JWT payload phải dùng base64url encoding thông thường |
-| JWE JSON AAD | Có trong JWE JSON Serialization | **Không có trường AAD riêng trong JWE Compact JWT** | Protected Header vẫn là AAD mặc định |
-| crit và header extension | Có | Có thể dùng khi tuân thủ yêu cầu JWT và profile | Bên nhận phải hiểu critical parameter, nếu không phải từ chối |
-| JWE zip | Có trong JWE | Không mặc nhiên bật | Cần đánh giá hỗ trợ, rủi ro nén và chính sách profile |
-| jku, jwk, x5u, x5c | Có trong JOSE Header | Có thể xuất hiện theo đặc tả | Không tự tạo niềm tin vào khóa hoặc URL |
-| alg: none | Có trong JWS | RFC 7519 định nghĩa Unsecured JWT | Không chấp nhận trong luồng xác thực/phân quyền thông thường |
+| JWS Compact | Yes | **Yes** | Signed/MACed JWT uses three-part Compact |
+| JWE Compact | Yes | **Yes** | Encrypted JWT uses five-part Compact |
+| JWS JSON General/Flattened | Yes | **No** | RFC 7519 JWT uses JWS Compact |
+| JWE JSON General/Flattened | Yes | **No** | RFC 7519 JWT uses JWE Compact |
+| Multiple signatures (signatures array) | Present in JWS General | **Not a JWT Compact structure** | Multi-signature policy belongs to specific apps/protocols |
+| Multiple recipients (recipients array) | Present in JWE General | **Not a JWT Compact structure** | One ciphertext can be opened by multiple recipients |
+| Unprotected Header | Present in JSON Serialization | **Absent in Compact JWT** | Compact JWT header is protected |
+| Detached JWS payload | Present in general JWS | **Not a standard self-contained Claims Set JWT** | Payload is sent out-of-band; requires a separate profile |
+| JWS b64: false | Present per RFC 7797 | **Prohibited for JWT** | JWT payload must use standard base64url encoding |
+| JWE JSON AAD | Present in JWE JSON Serialization | **No separate AAD field in JWE Compact JWT** | Protected Header remains the default AAD |
+| crit and header extensions | Yes | Usable when conforming to JWT and profile rules | Recipient must understand critical parameters, else reject |
+| JWE zip | Present in JWE | Not enabled by default | Must evaluate support, compression risks, and profile policy |
+| jku, jwk, x5u, x5c | Present in JOSE Header | May appear per specification | Do not inherently establish trust in keys or URLs |
+| alg: none | Present in JWS | RFC 7519 defines Unsecured JWT | Reject in ordinary authentication/authorization flows |
 
-Các mục dưới đây giải thích vì sao cần phân biệt như vậy.
+The sections below explain why these distinctions matter.
 
-## 3. JSON Serialization của JWS/JWE không phải serialization JWT
+## 3. JSON Serializations of JWS/JWE Are Not JWT Serializations
 
-### 3.1. JWS JSON General và Flattened
+### 3.1. JWS JSON General and Flattened
 
-JWS JSON Serialization có hai dạng:
+JWS JSON Serialization has two forms:
 
-- **General:** đối tượng JSON có payload và mảng signatures; có thể chứa nhiều chữ ký.
-- **Flattened:** đối tượng JSON có payload và một chữ ký ở cấp cao nhất.
+- **General:** a JSON object with a payload and a signatures array; can contain multiple signatures.
+- **Flattened:** a JSON object with a payload and a single signature at the top level.
 
-Ví dụ General:
+General example:
 
 ```json
 {
@@ -63,16 +63,16 @@ Ví dụ General:
 }
 ```
 
-Đây là biểu diễn JWS tổng quát. Dù payload chứa JSON với iss, sub, aud và exp, đối tượng bên ngoài vẫn là JWS JSON Serialization. RFC 7519 định nghĩa JWT Compact dựa trên JWS Compact, không định nghĩa JWT bằng mảng signatures.
+This is a general JWS representation. Even if the payload contains JSON with iss, sub, aud, and exp, the outer object remains a JWS JSON Serialization. RFC 7519 defines Compact JWT based on JWS Compact, not via a signatures array.
 
-### 3.2. JWE JSON General và Flattened
+### 3.2. JWE JSON General and Flattened
 
-JWE JSON Serialization có:
+JWE JSON Serialization has:
 
-- **General:** mảng recipients, cho phép nhiều recipient.
-- **Flattened:** một recipient ở cấp cao nhất.
+- **General:** a recipients array, allowing multiple recipients.
+- **Flattened:** a single recipient at the top level.
 
-Ví dụ General:
+General example:
 
 ```json
 {
@@ -93,23 +93,23 @@ Ví dụ General:
 }
 ```
 
-Đây là JWE JSON tổng quát, không phải JWE Compact JWT. Trong một JWE General, các recipient dùng chung ciphertext, IV và tag; thông tin quản lý CEK được biểu diễn riêng cho từng recipient. JWT Compact không có mảng recipients.
+This is a general JWE JSON object, not a JWE Compact JWT. In a General JWE, recipients share ciphertext, IV, and tag; CEK management information is represented per recipient. Compact JWT has no recipients array.
 
-### 3.3. Hệ quả khi thiết kế API
+### 3.3. API Design Consequences
 
-Nếu một API tuyên bố nhận JWT theo RFC 7519, nó cần xác định rõ JWS Compact hoặc JWE Compact tương ứng. Không nên gửi JWS/JWE JSON Serialization vào endpoint chỉ hỗ trợ JWT Compact, hoặc tự chuyển đổi một JSON Serialization thành JWT bằng cách chỉ lấy payload.
+If an API states that it accepts RFC 7519 JWTs, it should explicitly specify JWS Compact or JWE Compact accordingly. Do not send JWS/JWE JSON Serialization to an endpoint that only supports JWT Compact, or automatically convert a JSON Serialization into a JWT by merely extracting the payload.
 
-Nếu một giao thức thực sự cần nhiều chữ ký hoặc nhiều recipient, hãy mô tả nó là một cấu trúc JOSE theo profile riêng, quy định rõ cách xử lý và không gọi nó là JWT Compact.
+If a protocol genuinely needs multiple signatures or multiple recipients, describe it as a JOSE structure under a dedicated profile, specify how to process it, and do not call it a Compact JWT.
 
-## 4. Unprotected Header không có trong Compact JWT
+## 4. Unprotected Headers Do Not Exist in Compact JWT
 
-JWS/JWE JSON Serialization cho phép header được chia thành protected và unprotected. Tuy nhiên, trong Compact Serialization chỉ có một Protected Header:
+JWS/JWE JSON Serialization allows splitting headers into protected and unprotected regions. However, in Compact Serialization there is only a single Protected Header:
 
-- JWS Compact: protected header nằm trong đoạn đầu tiên và tham gia signing input.
-- JWE Compact: protected header nằm trong đoạn đầu tiên và được đưa vào AAD.
-- Compact JWT không có trường JSON header hoặc unprotected để truyền thêm header không được bảo vệ.
+- JWS Compact: the protected header sits in the first segment and participates in the signing input.
+- JWE Compact: the protected header sits in the first segment and is included in the AAD.
+- Compact JWT has no JSON header or unprotected field to carry additional unprotected headers.
 
-Ví dụ JWS JSON có unprotected header:
+Example of JWS JSON with an unprotected header:
 
 ```json
 {
@@ -122,40 +122,40 @@ Ví dụ JWS JSON có unprotected header:
 }
 ```
 
-Trường header trong ví dụ không tham gia signing input. Không thể mang cấu trúc này sang JWT Compact rồi kỳ vọng có cùng ngữ nghĩa.
+The header field in the example is not part of the signing input. One cannot port this structure to Compact JWT and expect the same semantics.
 
-Tương tự, JWE JSON có thể có unprotected dùng chung và header riêng cho recipient. Những vùng này không được Authentication Tag bảo vệ. JWE Compact JWT chỉ có Protected Header.
+Similarly, JWE JSON can have a shared unprotected header and per-recipient headers. Those regions are not protected by the Authentication Tag. JWE Compact JWT only has a Protected Header.
 
-**Quy tắc thực hành:** khi xử lý JWT Compact, coi header nhận được là Protected Header; kiểm tra tham số, allowlist thuật toán và nguồn khóa theo profile. Không tự bổ sung ngữ nghĩa unprotected header của JSON Serialization vào Compact JWT.
+**Practical rule:** when processing a Compact JWT, treat the received header as the Protected Header; validate parameters, algorithm allowlists, and key sources per profile. Do not project JSON Serialization's unprotected-header semantics onto Compact JWT.
 
-## 5. Detached Payload: chữ ký JWS không đồng nghĩa JWT tự chứa
+## 5. Detached Payload: A JWS Signature Does Not Equal a Self-Contained JWT
 
-JWS tổng quát có thể dùng **detached payload**: payload được truyền riêng ngoài đối tượng JWS, trong khi phần biểu diễn chữ ký không mang nội dung payload. Bên xác minh phải có đúng payload bên ngoài để tạo signing input.
+General JWS can use a **detached payload**: the payload is transmitted separately outside the JWS object, while the signature representation omits the payload content. The verifier must obtain the exact external payload to construct the signing input.
 
-Ví dụ về hình dạng detached JWS Compact:
+Example shape of a detached JWS Compact string:
 
 ```text
 BASE64URL(Protected Header)..BASE64URL(Signature)
 ```
 
-Đoạn giữa rỗng vì payload được cung cấp ngoài băng. Đây là cách biểu diễn JWS cho những giao thức ký dữ liệu ngoài token, chẳng hạn một tài liệu hoặc nội dung lớn được truyền riêng.
+The middle segment is empty because the payload is supplied out-of-band. This is a JWS representation for protocols signing data external to the token, such as a document or large content transmitted separately.
 
-JWT theo RFC 7519 biểu diễn một JWT Claims Set trong payload của JWS Compact hoặc plaintext của JWE Compact. Một detached JWS mà payload claims không nằm trong token **không phải JWT tự chứa Claims Set theo cách dùng thông thường**. Bên nhận không được tự suy diễn nội dung JWT từ một payload ngoài băng nếu profile không quy định rõ.
+JWT per RFC 7519 represents a JWT Claims Set in the payload of JWS Compact or the plaintext of JWE Compact. A detached JWS whose claims payload is absent from the token **is not a self-contained Claims Set JWT in ordinary usage**. Recipients must not infer JWT content from an out-of-band payload unless a profile explicitly defines it.
 
-Nếu một giao thức cần tham chiếu dữ liệu ngoài token, cần định nghĩa:
+If a protocol needs to reference data outside the token, it must define:
 
-1. Payload ngoài được lấy từ nguồn nào và được ràng buộc với token ra sao.
-2. Cách xác minh đúng bytes payload trước khi sử dụng.
-3. Cách chống tráo đổi payload giữa các request hoặc tài nguyên.
-4. Cách phân biệt thông điệp đó với JWT Compact thông thường.
+1. Where the external payload comes from and how it is bound to the token.
+2. How the exact payload bytes are verified before use.
+3. How to prevent payload swapping across requests or resources.
+4. How to distinguish that message from ordinary Compact JWTs.
 
-Không nên dùng detached payload như một cách rút gọn JWT nếu chưa có profile thống nhất.
+Do not use detached payloads as a shortcut for JWTs without an agreed profile.
 
-## 6. b64: false: tùy chọn JWS không được dùng cho JWT
+## 6. b64: false: A JWS Option Prohibited for JWT
 
-RFC 7797 định nghĩa phần mở rộng **JWS Unencoded Payload Option**. Tham số header b64 điều khiển payload có được base64url-encode trước khi tạo signing input hay không.
+RFC 7797 defines the **JWS Unencoded Payload Option** extension. The b64 header parameter controls whether the payload is base64url-encoded before constructing the signing input.
 
-Với JWS mặc định:
+In default JWS:
 
 ```text
 signingInput = ASCII(
@@ -165,41 +165,41 @@ signingInput = ASCII(
 )
 ```
 
-Với JWS dùng b64: false, payload không được base64url-encode trong signing input theo quy tắc phần mở rộng:
+In JWS using b64: false, the payload is not base64url-encoded in the signing input per the extension's rules:
 
 ```text
 signingInput = ASCII(BASE64URL(protectedHeader) + ".")
                || payloadBytes
 ```
 
-Phần mở rộng này hữu ích trong một số giao thức ký dữ liệu có định dạng riêng hoặc payload cần giữ nguyên biểu diễn. Tuy nhiên, RFC 7797 **cấm sử dụng tùy chọn unencoded payload này trong JWT**. JWT Claims Set phải được biểu diễn theo quy tắc base64url của JWS Compact.
+This extension is useful in protocols signing specially formatted data or payloads needing to preserve raw representation. However, RFC 7797 **prohibits using this unencoded payload option in JWT**. The JWT Claims Set must be represented using standard JWS Compact base64url rules.
 
-Khi dùng phần mở rộng với JWS tổng quát:
+When using the extension in general JWS:
 
-- b64 phải nằm trong Protected Header.
-- b64 phải được liệt kê trong crit.
-- Bên nhận phải hiểu và hỗ trợ đầy đủ phần mở rộng.
-- Nếu không hiểu tham số critical, phải từ chối JWS.
+- b64 must reside in the Protected Header.
+- b64 must be listed in crit.
+- The recipient must understand and fully support the extension.
+- If the critical parameter is not understood, the JWS must be rejected.
 
-Không được chấp nhận b64: false chỉ vì thư viện JWS tổng quát có hỗ trợ. Một bộ xác minh JWT phải áp dụng ràng buộc JWT riêng và từ chối tùy chọn này.
+Do not accept b64: false simply because a general JWS library supports it. A JWT verifier must enforce JWT-specific constraints and reject this option.
 
-## 7. JWE Additional Authenticated Data: khác biệt Compact và JSON
+## 7. JWE Additional Authenticated Data: Compact vs. JSON Differences
 
-JWE sử dụng AAD (*Additional Authenticated Data*) để bảo vệ tính toàn vẹn của header và dữ liệu bổ sung. Cần phân biệt:
+JWE uses AAD (*Additional Authenticated Data*) to protect the integrity of headers and supplementary data. Distinguish:
 
 ### 7.1. JWE Compact JWT
 
-Trong JWE Compact, AAD mặc định là bytes ASCII của protected header segment:
+In JWE Compact, the default AAD is the ASCII bytes of the protected header segment:
 
 ```text
 AAD = ASCII(BASE64URL(UTF8(Protected Header)))
 ```
 
-Compact không có trường JSON aad riêng. Vì JWT mã hóa theo RFC 7519 dùng JWE Compact, nó không thể tùy ý thêm trường AAD ngoài băng vào serialization JWT.
+Compact has no separate JSON aad field. Because RFC 7519 encrypted JWTs use JWE Compact, they cannot arbitrarily append an out-of-band AAD field to the JWT serialization.
 
 ### 7.2. JWE JSON Serialization
 
-JWE JSON có thể có trường aad, chứa dữ liệu bổ sung được base64url-encode. AAD thực tế là:
+JWE JSON can have an aad field containing base64url-encoded supplementary data. The actual AAD is:
 
 ```text
 AAD = ASCII(
@@ -209,15 +209,15 @@ AAD = ASCII(
 )
 ```
 
-AAD được xác thực nhưng không được mã hóa. Bên nhận phải có đúng bytes AAD để kiểm tra Authentication Tag.
+AAD is authenticated but not encrypted. The recipient must have the exact AAD bytes to verify the Authentication Tag.
 
-Nếu một ứng dụng cần ràng buộc thông điệp với ngữ cảnh ngoài token, nó có thể thiết kế giao thức JWE JSON dùng AAD. Nhưng không thể coi trường aad là một claim JWT hoặc tự thêm nó vào JWE Compact JWT. Cần chọn đúng serialization và định nghĩa rõ cách hai phía tạo lại AAD.
+If an application needs to bind a message to out-of-token context, it can design a JWE JSON protocol using AAD. However, the aad field cannot be treated as a JWT claim or added directly to a JWE Compact JWT. Choose the appropriate serialization and clearly define how both sides reconstruct AAD.
 
-## 8. crit và các phần mở rộng JOSE
+## 8. crit and JOSE Extensions
 
-JOSE cho phép mở rộng header bằng tham số mới. Tham số crit liệt kê các phần mở rộng mà bên nhận **bắt buộc phải hiểu** vì chúng có thể thay đổi cách diễn giải hoặc xử lý thông điệp.
+JOSE allows extending headers with new parameters. The crit parameter lists extensions that the recipient **is required to understand** because they may alter message interpretation or processing.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -227,95 +227,95 @@ Ví dụ:
 }
 ```
 
-Khi gặp tham số critical:
+When encountering critical parameters:
 
-1. crit phải nằm trong Protected Header.
-2. Tên được liệt kê phải tồn tại trong cùng JOSE Header.
-3. Bên nhận phải hiểu đúng ngữ nghĩa và thực hiện phần xử lý tương ứng.
-4. Nếu không hỗ trợ, phải từ chối; không được bỏ qua âm thầm.
+1. crit must reside in the Protected Header.
+2. Listed names must exist in the same JOSE Header.
+3. The recipient must correctly understand the semantics and execute the corresponding handling.
+4. If unsupported, reject; never ignore silently.
 
-Một JWT profile có thể cho phép một số phần mở rộng JOSE nhất định, nhưng việc phần mở rộng tồn tại trong registry không có nghĩa mọi bộ xử lý JWT đều phải hỗ trợ nó. Profile phải nêu rõ các header parameter được phép, bắt buộc và bị cấm.
+A JWT profile may permit certain JOSE extensions, but an extension's existence in a registry does not mean every JWT processor must support it. The profile must explicitly list allowed, mandatory, and prohibited header parameters.
 
-Đối với JWT, đặc biệt cần tránh:
+For JWT, specifically avoid:
 
-- Tự chấp nhận tham số header lạ mà không biết tác động của nó.
-- Bỏ qua crit vì chữ ký đã hợp lệ.
-- Dùng cùng một profile cho nhiều loại token có ngữ nghĩa khác nhau.
-- Cho phép một phần mở rộng làm thay đổi cách xác minh mà không ràng buộc bằng Protected Header.
+- Blindly accepting unfamiliar header parameters without knowing their effects.
+- Ignoring crit because the signature is already valid.
+- Using one profile for multiple token types with different semantics.
+- Allowing an extension to alter verification behavior without binding via the Protected Header.
 
-## 9. JWE zip: nén không phải mặc định an toàn
+## 9. JWE zip: Compression Is Not Safe by Default
 
-JWE định nghĩa header parameter zip để chỉ thuật toán nén plaintext trước khi mã hóa. Đây là một tính năng JWE hợp lệ, nhưng không nên mặc nhiên bật trong mọi JWT được mã hóa.
+JWE defines the zip header parameter to specify a plaintext compression algorithm prior to encryption. This is a valid JWE feature, but it should not be enabled by default for every encrypted JWT.
 
-Rủi ro cần xem xét:
+Risks to consider:
 
-- **Rò rỉ qua độ dài:** nén dữ liệu bí mật cùng dữ liệu do đối phương kiểm soát có thể làm độ dài ciphertext tiết lộ thông tin về nội dung.
-- **Tốn tài nguyên giải nén:** dữ liệu nén có thể phình lớn khi giải nén, gây tiêu thụ CPU/bộ nhớ.
-- **Khác biệt hỗ trợ:** không phải mọi profile hoặc recipient đều hỗ trợ cùng thuật toán nén.
-- **Phức tạp xử lý:** bên nhận phải kiểm tra zip, xác thực tag trước, rồi mới giải nén theo giới hạn tài nguyên.
+- **Length-based leakage:** compressing secret data alongside adversary-controlled data can allow ciphertext length to leak information about content.
+- **Decompression resource exhaustion:** compressed data can expand substantially upon decompression, consuming CPU/memory.
+- **Support differences:** not every profile or recipient supports the same compression algorithms.
+- **Processing complexity:** the recipient must inspect zip, verify the tag first, and then decompress within resource limits.
 
-Nếu giao thức cho phép zip, cần quy định rõ thuật toán, giới hạn kích thước trước/sau giải nén và điều kiện chấp nhận. Với token chứa dữ liệu nhạy cảm hoặc dữ liệu do đối phương kiểm soát, nên tránh nén trước mã hóa trừ khi đã đánh giá rủi ro. RFC 8725 khuyến nghị không nén plaintext trước khi mã hóa JWT do nguy cơ rò rỉ thông tin.
+If a protocol allows zip, specify the exact algorithm, pre/post-decompression size limits, and acceptance conditions. For tokens containing sensitive data or adversary-controlled data, avoid compressing before encryption unless risks have been evaluated. RFC 8725 recommends against compressing plaintext before encrypting JWTs due to information leakage risks.
 
-## 10. Header chỉ dẫn khóa không tự tạo niềm tin
+## 10. Key-Hinting Headers Do Not Create Trust
 
-Các tham số JOSE như kid, jku, jwk, x5u, x5c hỗ trợ định danh hoặc phân phối thông tin khóa/chứng thư. Tuy nhiên, chúng không tự xác lập nguồn tin cậy:
+JOSE parameters such as kid, jku, jwk, x5u, and x5c assist in identifying or distributing key/certificate information. However, they do not establish trust sources on their own:
 
-| Tham số | Công dụng | Vì sao không thể mặc nhiên tin? |
+| Parameter | Purpose | Why Not Trust Blindly? |
 | --- | --- | --- |
-| kid | Gợi ý chọn khóa trong một tập khóa | Chuỗi định danh do bên gửi cung cấp; phải tra trong tập khóa đã tin cậy |
-| jku | URL của JWK Set | URL có thể do đối phương kiểm soát; tải tùy ý có thể tạo SSRF hoặc đưa khóa giả vào |
-| jwk | Khóa được nhúng trong header | Khóa do bên gửi cung cấp không tự chứng minh quyền sở hữu hoặc quan hệ với issuer |
-| x5u | URL tới chứng thư X.509 | Cần giới hạn nguồn và xác minh chuỗi chứng thư |
-| x5c | Chuỗi chứng thư được nhúng | Phải xác minh chuỗi, chủ thể, mục đích và chính sách tin cậy |
+| kid | Hint to select a key in a key set | Sender-supplied identifier string; must look up within a trusted key set |
+| jku | URL of a JWK Set | URL may be adversary-controlled; arbitrary fetching risks SSRF or injecting forged keys |
+| jwk | Key embedded in header | Sender-supplied key does not prove ownership or relationship to issuer |
+| x5u | URL to an X.509 certificate | Requires source restriction and certificate chain validation |
+| x5c | Embedded certificate chain | Must verify chain, subject, purpose, and trust policy |
 
-Quy trình an toàn:
+Secure workflow:
 
-1. Xác định issuer hoặc recipient được phép từ cấu hình tin cậy.
-2. Lấy khóa từ trust store hoặc nguồn JWKS đã được cấu hình cho đúng bên đó.
-3. Dùng kid làm gợi ý tra cứu trong phạm vi nguồn tin cậy.
-4. Kiểm tra loại khóa, thuật toán, mục đích và trạng thái khóa.
-5. Xác minh chữ ký hoặc thực hiện giải mã.
-6. Sau khi xác minh mật mã, tiếp tục kiểm tra issuer, audience, thời hạn và loại token.
+1. Determine the permitted issuer or recipient from trusted configuration.
+2. Retrieve keys from the trust store or JWKS source configured for that specific party.
+3. Use kid as a lookup hint strictly within the trusted source's scope.
+4. Validate key type, algorithm, purpose, and key status.
+5. Verify the signature or perform decryption.
+6. After cryptographic verification, continue checking issuer, audience, expiration, and token type.
 
-Không tự động tải URL bất kỳ từ header, không dùng kid làm đường dẫn file hoặc URL, và không coi khóa nhúng là đáng tin chỉ vì nó nằm trong một token có cấu trúc đúng.
+Do not automatically fetch arbitrary URLs from headers, do not use kid as a file path or URL, and do not treat embedded keys as trustworthy merely because they sit inside a syntactically valid token.
 
-## 11. alg: none: được định nghĩa không có nghĩa nên chấp nhận
+## 11. alg: none: Being Defined Does Not Mean It Should Be Accepted
 
-RFC 7519 định nghĩa **Unsecured JWT** sử dụng JWS với alg: none, có ba đoạn Compact nhưng phần chữ ký rỗng:
+RFC 7519 defines **Unsecured JWT** using JWS with alg: none, having three Compact segments with an empty signature:
 
 ```text
 BASE64URL(Protected Header).BASE64URL(Claims Set).
 ```
 
-Đây là một trường hợp được tiêu chuẩn định nghĩa, nhưng không có chữ ký/MAC để phát hiện sửa đổi ở cấp JWT. Nó không phù hợp cho xác thực hoặc phân quyền thông thường.
+This is a standard-defined case, but it lacks a signature/MAC to detect JWT-level tampering. It is unsuitable for ordinary authentication or authorization.
 
-Một số nguyên tắc:
+Key principles:
 
-- JWT profile thông thường nên từ chối none.
-- Không cho token tự chọn thuật toán ngoài allowlist.
-- Không dùng cùng luồng xử lý cho token có chữ ký và token không chữ ký.
-- Nếu một giao thức đặc biệt cần token không bảo vệ mật mã, phải xác định cơ chế bảo vệ độc lập, nguồn gửi và ranh giới tin cậy một cách tường minh.
+- Standard JWT profiles should reject none.
+- Do not allow tokens to select algorithms outside an allowlist.
+- Do not share the same processing path for signed tokens and unsigned tokens.
+- If a specialized protocol requires cryptographically unprotected tokens, it must explicitly define independent protection, sender source, and trust boundaries.
 
-Việc thư viện JOSE hỗ trợ none theo RFC không buộc ứng dụng phải chấp nhận nó. Chính sách của bên nhận quyết định tập thuật toán được phép.
+The fact that a JOSE library supports none per the RFC does not obligate an application to accept it. The recipient's policy determines the permitted algorithm set.
 
-## 12. Cách xây dựng một JWT profile an toàn
+## 12. How to Build a Secure JWT Profile
 
-Một **JWT profile** là tập quy tắc cụ thể mà issuer và recipient thống nhất để phát hành, truyền và xác minh một loại JWT. Profile giúp giới hạn tập tính năng JOSE có thể sử dụng.
+A **JWT profile** is a concrete set of rules agreed upon by issuer and recipient for issuing, transmitting, and verifying a JWT type. A profile constrains which JOSE features may be used.
 
-Một profile nên xác định:
+A profile should specify:
 
-1. **Serialization:** chỉ nhận JWS Compact, JWE Compact hay Nested JWT; không nhận JSON Serialization nếu không được định nghĩa rõ.
-2. **Thuật toán:** allowlist alg và enc; loại bỏ none trong luồng thông thường.
-3. **Khóa:** nguồn khóa tin cậy, cách tra kid, loại khóa, mục đích và quy trình xoay vòng.
-4. **Header:** tham số nào bắt buộc, tùy chọn, bị cấm; cách xử lý crit; không chấp nhận header trùng tên hoặc mơ hồ.
-5. **Payload:** JWT Claims Set phải được mang trong payload theo serialization chuẩn; không sử dụng b64: false hoặc detached payload như thể JWT tự chứa.
-6. **Recipient và AAD:** nếu cần nhiều recipient hoặc AAD riêng, xác định đó là giao thức JWE JSON riêng, không gọi nhầm là JWT Compact.
-7. **Nén:** quy định có cho phép zip hay không; mặc định nên tránh nén plaintext trước mã hóa.
-8. **Claims:** xác định issuer, audience, thời hạn, loại token và claim bắt buộc.
-9. **Lỗi:** từ chối token sai cấu trúc, thuật toán không hỗ trợ, critical extension lạ hoặc xác minh mật mã thất bại.
-10. **Phân biệt token:** mỗi loại token có profile và quy tắc xác minh riêng để tránh cross-JWT confusion.
+1. **Serialization:** accept only JWS Compact, JWE Compact, or Nested JWT; reject JSON Serialization unless explicitly defined.
+2. **Algorithms:** allowlist alg and enc; exclude none in ordinary flows.
+3. **Keys:** trusted key sources, kid lookup rules, key types, purposes, and rotation procedures.
+4. **Headers:** mandatory, optional, and prohibited parameters; crit handling; reject duplicate or ambiguous headers.
+5. **Payload:** JWT Claims Set must be carried in the payload per standard serialization; do not treat b64: false or detached payloads as self-contained JWTs.
+6. **Recipients and AAD:** if multiple recipients or custom AAD are needed, define it as a separate JWE JSON protocol rather than mislabeling it Compact JWT.
+7. **Compression:** specify whether zip is allowed; by default, avoid compressing plaintext before encryption.
+8. **Claims:** specify issuer, audience, expiration, token type, and mandatory claims.
+9. **Errors:** reject malformed tokens, unsupported algorithms, unknown critical extensions, or failed cryptographic verification.
+10. **Token separation:** each token type has its own profile and verification rules to prevent cross-JWT confusion.
 
-Ví dụ một profile đơn giản cho access token có chữ ký:
+Example of a simple profile for a signed access token:
 
 ```text
 Serialization: JWS Compact
@@ -331,81 +331,81 @@ Token type: application-specific access-token profile
 Unknown critical headers: reject
 ```
 
-Ví dụ trên chỉ là một profile minh họa; thuật toán và claim thực tế phải phù hợp với hệ thống, khả năng tương thích và chính sách mật mã đang áp dụng.
+The example above is only an illustrative profile; actual algorithms and claims must fit the system, interoperability needs, and applicable cryptographic policies.
 
-## 13. Ma trận quyết định: khi nào dùng tính năng nào?
+## 13. Decision Matrix: When to Use Which Feature?
 
-| Nhu cầu | Cách tiếp cận phù hợp | Ranh giới cần nhớ |
+| Need | Suitable Approach | Boundary to Remember |
 | --- | --- | --- |
-| JWT có chữ ký/MAC thông thường | JWS Compact | Payload đọc được; xác minh chữ ký/MAC và claims |
-| JWT cần giữ kín | JWE Compact | Một recipient; xác minh tag trước khi dùng plaintext |
-| Vừa giữ kín vừa xác thực issuer | Nested JWT | Ký JWS trước, mã hóa JWE sau; xác minh cả hai lớp |
-| Nhiều bên ký cùng tài liệu | JWS General JSON | Đây là JWS tổng quát, không phải JWT Compact |
-| Nhiều bên nhận cùng nội dung mã hóa | JWE General JSON | Đây là JWE tổng quát, không phải JWT Compact |
-| Ký payload ngoài băng | Detached JWS | Không tự coi là JWT tự chứa claims |
-| Payload không base64url trong JWS | JWS b64: false theo RFC 7797 | Không được dùng trong JWT |
-| AAD bổ sung ngoài protected header | JWE JSON Serialization | Không có trường aad riêng trong JWE Compact JWT |
-| Mở rộng JOSE Header | crit và profile tương ứng | Bên nhận không hiểu critical parameter phải từ chối |
-| Nén trước khi mã hóa | JWE zip, chỉ khi được profile cho phép | Đánh giá rò rỉ độ dài và tài nguyên giải nén |
+| Standard signed/MACed JWT | JWS Compact | Payload is readable; verify signature/MAC and claims |
+| JWT needing confidentiality | JWE Compact | Single recipient; verify tag before using plaintext |
+| Both confidentiality and issuer authentication | Nested JWT | Sign JWS first, encrypt JWE second; verify both layers |
+| Multiple parties signing the same document | JWS General JSON | General JWS, not JWT Compact |
+| Multiple parties receiving the same encrypted content | JWE General JSON | General JWE, not JWT Compact |
+| Signing an out-of-band payload | Detached JWS | Do not automatically treat as self-contained claims JWT |
+| Non-base64url payload in JWS | JWS b64: false per RFC 7797 | Prohibited in JWT |
+| Additional AAD beyond protected header | JWE JSON Serialization | No separate aad field in JWE Compact JWT |
+| Extending the JOSE Header | crit and matching profile | Recipient not understanding critical parameter must reject |
+| Compressing before encryption | JWE zip, only when profile permits | Evaluate length leakage and decompression resources |
 
-## 14. Checklist kiểm tra trước khi chấp nhận JWT
+## 14. Pre-Acceptance Checklist for JWT
 
-- [ ] Đầu vào có đúng serialization mà profile quy định không?
-- [ ] Có nhầm JWS/JWE JSON Serialization với JWT Compact không?
-- [ ] Có detached payload hoặc b64: false không? Nếu đang xử lý JWT, phải từ chối tùy chọn b64: false và không coi payload ngoài băng là Claims Set tự chứa.
-- [ ] Có tham số unprotected header không? Compact JWT không có vùng này.
-- [ ] Có trường AAD riêng không? JWE Compact JWT không có trường aad riêng.
-- [ ] crit có được xử lý đầy đủ không? Critical parameter không hiểu phải bị từ chối.
-- [ ] alg/enc có nằm trong allowlist và tương thích khóa không?
-- [ ] kid, jku, jwk, x5u, x5c có được ràng buộc với nguồn khóa tin cậy không?
-- [ ] zip có được profile cho phép và đã đánh giá rủi ro nén chưa?
-- [ ] Có từ chối alg: none trong luồng xác thực/phân quyền thông thường không?
-- [ ] Chữ ký/MAC hoặc Authentication Tag đã được xác minh trước khi sử dụng claims chưa?
-- [ ] iss, aud, exp, nbf, token type và quyền ứng dụng đã được kiểm tra chưa?
-- [ ] Loại token có được tách biệt với các loại token khác không?
+- [ ] Does the input match the exact serialization specified by the profile?
+- [ ] Is JWS/JWE JSON Serialization being confused with JWT Compact?
+- [ ] Is there a detached payload or b64: false? When processing JWTs, reject b64: false and do not treat out-of-band payloads as self-contained Claims Sets.
+- [ ] Are there unprotected header parameters? Compact JWT has no such region.
+- [ ] Is there a separate AAD field? JWE Compact JWT has no separate aad field.
+- [ ] Is crit processed fully? Unknown critical parameters must be rejected.
+- [ ] Are alg/enc on the allowlist and compatible with the key?
+- [ ] Are kid, jku, jwk, x5u, and x5c bound to trusted key sources?
+- [ ] Is zip permitted by the profile and have compression risks been assessed?
+- [ ] Is alg: none rejected in ordinary authentication/authorization flows?
+- [ ] Have signature/MAC or Authentication Tag been verified before using claims?
+- [ ] Have iss, aud, exp, nbf, token type, and application permissions been checked?
+- [ ] Is the token type separated from other token types?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một JWS JSON General có payload chứa iss, sub, aud và exp có tự động là JWT theo RFC 7519 không?
+**Question 1.** Does a JWS JSON General object whose payload contains iss, sub, aud, and exp automatically qualify as an RFC 7519 JWT?
 
-**Đáp án:** Không. JWT theo RFC 7519 được biểu diễn bằng JWS Compact hoặc JWE Compact; JWS JSON General là serialization JWS tổng quát.
+**Answer:** No. RFC 7519 JWTs are represented via JWS Compact or JWE Compact; JWS JSON General is a general JWS serialization.
 
-**Câu 2.** Có thể sử dụng b64: false trong JWT nếu thư viện hỗ trợ không?
+**Question 2.** Can b64: false be used in a JWT if the library supports it?
 
-**Đáp án:** Không. RFC 7797 cấm tùy chọn unencoded payload trong JWT.
+**Answer:** No. RFC 7797 prohibits the unencoded payload option in JWTs.
 
-**Câu 3.** Detached JWS có tự mang Claims Set trong token không?
+**Question 3.** Does a Detached JWS carry its Claims Set inside the token?
 
-**Đáp án:** Không. Payload được truyền ngoài băng; đây là mô hình JWS tổng quát và cần profile riêng nếu muốn kết hợp với dữ liệu dạng claims.
+**Answer:** No. The payload is transmitted out-of-band; this is a general JWS model and requires a dedicated profile if combined with claims-style data.
 
-**Câu 4.** JWE Compact JWT có thể có trường aad riêng như JWE JSON không?
+**Question 4.** Can a JWE Compact JWT have a separate aad field like JWE JSON?
 
-**Đáp án:** Không. AAD mặc định của JWE Compact là protected header segment; trường AAD bổ sung thuộc JWE JSON Serialization.
+**Answer:** No. JWE Compact's default AAD is the protected header segment; a supplementary AAD field belongs to JWE JSON Serialization.
 
-**Câu 5.** Vì sao không thể mặc nhiên tin jku hoặc jwk?
+**Question 5.** Why cannot jku or jwk be trusted by default?
 
-**Đáp án:** Vì URL hoặc khóa được cung cấp trong header có thể do bên gửi kiểm soát; nguồn khóa phải được xác minh độc lập và ràng buộc với issuer/recipient tin cậy.
+**Answer:** Because header-supplied URLs or keys can be sender-controlled; key sources must be verified independently and bound to trusted issuers/recipients.
 
-**Câu 6.** crit có thể bị bỏ qua nếu chữ ký đã hợp lệ không?
+**Question 6.** Can crit be ignored if the signature is already valid?
 
-**Đáp án:** Không. Bên nhận phải hiểu tất cả critical parameter; nếu không hỗ trợ thì từ chối.
+**Answer:** No. The recipient must understand all critical parameters; if unsupported, reject.
 
-**Câu 7.** Có nên bật zip cho mọi JWT được mã hóa không?
+**Question 7.** Should zip be enabled for all encrypted JWTs?
 
-**Đáp án:** Không. Cần đánh giá rò rỉ thông tin qua độ dài, khả năng hỗ trợ và giới hạn giải nén; RFC 8725 khuyến nghị tránh nén plaintext trước mã hóa JWT.
+**Answer:** No. Evaluate length-based information leakage, supportability, and decompression limits; RFC 8725 recommends avoiding compressing plaintext before encrypting JWTs.
 
-**Câu 8.** Một tính năng được định nghĩa trong JOSE có bắt buộc phải được mọi JWT processor hỗ trợ không?
+**Question 8.** Must every feature defined in JOSE be supported by every JWT processor?
 
-**Đáp án:** Không. Profile JWT phải xác định tập serialization, header, thuật toán và phần mở rộng được phép; bên nhận từ chối tính năng ngoài profile.
+**Answer:** No. A JWT profile must define the permitted set of serializations, headers, algorithms, and extensions; recipients reject features outside the profile.
 
-## 16. Tài liệu chuẩn tham khảo
+## 16. Normative References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa JWT Claims Set và các dạng tuần tự hóa JWT.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Compact/JSON Serialization, detached payload và signing input.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact/JSON Serialization, recipient, AAD và zip.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK, JWK Set và biểu diễn khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JOSE và các tham số liên quan.
-- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): phần mở rộng b64 và quy định không sử dụng unencoded payload trong JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm soát thuật toán, nguồn khóa, nén, phân biệt loại JWT và xác minh claims.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): defines JWT Claims Set and JWT serializations.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Compact/JSON Serialization, detached payload, and signing input.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact/JSON Serialization, recipients, AAD, and zip.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK, JWK Set, and key representation.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and related parameters.
+- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): b64 extension and prohibition on using unencoded payloads in JWTs.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): controls on algorithms, key sources, compression, distinguishing JWT types, and validating claims.
 
-**Ghi nhớ:** JOSE là họ cơ chế rộng hơn JWT. JWT theo RFC 7519 dùng Compact Serialization; nhiều chữ ký, nhiều recipient, unprotected header, detached payload, b64: false và AAD riêng của JWE JSON thuộc các khả năng JOSE tổng quát hoặc phần mở rộng có ranh giới cụ thể. Hãy chọn một JWT profile rõ ràng, chỉ cho phép tính năng đã được quy định và từ chối mọi phần mở rộng không được hiểu hoặc không được phép.
+**Takeaway:** JOSE is a broader mechanism family than JWT. RFC 7519 JWTs use Compact Serialization; multiple signatures, multiple recipients, unprotected headers, detached payloads, b64: false, and JWE JSON's dedicated AAD belong to general JOSE capabilities or extensions with explicit boundaries. Choose an explicit JWT profile, allow only specified features, and reject any extension that is not understood or not permitted.

@@ -1,164 +1,164 @@
-# Authentication context trong PAM
+# Authentication context in PAM
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Privileged Access Management (PAM), biết một người “đã đăng nhập” chưa đủ để quyết định họ có thể thực hiện một hành động đặc quyền hay không. Hệ thống còn cần hiểu danh tính nào đã được xác thực, bởi ai, bằng phương thức gì, khi nào và kết quả đó gắn với phiên nào.
+In Privileged Access Management (PAM), knowing that someone "is logged in" is insufficient to decide whether they can perform a privileged action. The system also needs to know which identity was authenticated, by whom, using which method, when, and to which session that result is bound.
 
-**Authentication context**, hay ngữ cảnh xác thực, là tập thông tin giúp diễn giải và đánh giá một sự kiện xác thực. Khi được thu thập từ nguồn tin cậy và sử dụng đúng ngữ nghĩa, nó cho phép PAM phân biệt một phiên SSO cũ với một lần xác thực mới đáp ứng yêu cầu của thao tác nhạy cảm.
+**Authentication context** is the set of information that helps interpret and evaluate an authentication event. When collected from a trusted source and used with accurate semantics, it enables PAM to distinguish an old SSO session from a fresh authentication that meets the requirements of a sensitive operation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ngữ cảnh xác thực với quyền, phê duyệt và ngữ cảnh rủi ro.
-- Xác định thuộc tính cần thiết, nguồn gốc và giới hạn của bằng chứng.
-- Diễn giải thông tin phương thức, mức bảo đảm và thời điểm xác thực.
-- Chuẩn hóa ngữ cảnh từ nhiều IdP mà không nâng mức tin cậy ngoài ý định.
-- Ràng buộc ngữ cảnh với đúng người, phiên, bên nhận và hành động.
-- Lưu bằng chứng để giải thích một quyết định truy cập đặc quyền.
+- Distinguish authentication context from permissions, approvals, and risk context.
+- Identify necessary attributes, provenance, and limits of evidence.
+- Interpret method, assurance level, and authentication timestamp information.
+- Normalize context across multiple IdPs without inadvertently elevating trust levels.
+- Bind context to the right person, session, audience, and action.
+- Preserve evidence to explain a privileged access decision.
 
-Các mô hình dữ liệu, tên profile và thời hạn trong bài là minh họa. Chúng không phải cấu hình sản phẩm hoặc hệ thống phân hạng bắt buộc áp dụng chung.
+Data models, profile names, and lifetimes in this lesson are illustrative. They are not product configurations or a universally mandated classification system.
 
-## 1. Một kết quả đăng nhập cần được giải thích
+## 1. A login result needs explanation
 
-An và Bình cùng mở cổng PAM lúc 10:00. Cả hai đều có phiên hợp lệ.
+An and Binh both open the PAM portal at 10:00. Both hold valid sessions.
 
-- An vừa xác thực bằng một phương thức đáp ứng yêu cầu của tổ chức.
-- Bình nhận token mới từ phiên SSO đã được xác thực từ 07:00.
-- Thiết bị của An đáp ứng điều kiện quản trị hiện tại.
-- Thiết bị của Bình chưa có dữ liệu trạng thái đủ mới.
+- An just authenticated using a method meeting organizational requirements.
+- Binh received a new token from an SSO session authenticated since 07:00.
+- An's device meets current administrative conditions.
+- Binh's device lacks sufficiently fresh posture data.
 
-Nếu PAM chỉ có cờ `logged_in=true`, các trường hợp này trông giống nhau. Nếu PAM hiểu ngữ cảnh, hệ thống có thể yêu cầu Bình cung cấp bằng chứng xác thực mới hoặc xử lý điều kiện thiết bị trước một thao tác đặc quyền.
+If PAM only checks a `logged_in=true` flag, these cases look identical. If PAM understands context, the system can require Binh to provide fresh authentication evidence or resolve device conditions before a privileged operation.
 
-Điều đó không có nghĩa An tự động được quản trị mọi tài sản. Ngữ cảnh tốt giúp đánh giá độ tin cậy của xác thực; quyền vẫn cần được kiểm tra riêng.
+That does not mean An is automatically allowed to administer every asset. Good context helps evaluate authentication trustworthiness; permissions must still be verified separately.
 
-## 2. Phân biệt bốn nhóm thông tin
+## 2. Distinguishing four groups of information
 
-| Nhóm | Câu hỏi chính | Ví dụ |
+| Group | Primary question | Example |
 |---|---|---|
-| Danh tính | Chủ thể nào đang được nói đến? | Principal PAM ánh xạ từ issuer và subject |
-| Ngữ cảnh xác thực | Chủ thể được xác thực như thế nào và khi nào? | Phương thức, bên xác thực, thời điểm, phiên liên quan |
-| Ngữ cảnh truy cập và rủi ro | Điều kiện hiện tại của yêu cầu là gì? | Thiết bị, nguồn kết nối, tín hiệu xâm nhập, tài sản và hành động |
-| Cấp phép và phê duyệt | Chủ thể được phép làm gì? | Vai trò, grant JIT, ticket và quyết định chủ sở hữu |
+| Identity | Which subject is being referenced? | PAM principal mapped from issuer and subject |
+| Authentication context | How and when was the subject authenticated? | Method, authenticator/verifier, timestamp, associated session |
+| Access and risk context | What are the current conditions of the request? | Device, connection source, compromise signals, asset, and action |
+| Authorization and approval | What is the subject permitted to do? | Roles, JIT grants, tickets, and owner decisions |
 
-Trong một kiến trúc, các nhóm này có thể cùng được đưa vào một đối tượng đánh giá. Tuy nhiên, chúng có nguồn, thời gian hiệu lực và ý nghĩa khác nhau.
+In an architecture, these groups may be passed together into one evaluation object. However, they have different sources, validity periods, and meanings.
 
-Ví dụ, “được quản lý phê duyệt” không phải phương thức xác thực. “Đến từ mạng nội bộ” cũng không chứng minh đã dùng MFA. Một lần MFA thành công không chứng minh ticket còn hiệu lực.
+For example, "approved by manager" is not an authentication method. "Coming from the corporate network" also does not prove MFA was used. A successful MFA event does not prove a ticket is still valid.
 
-Trong các giao thức liên kết, thuật ngữ ngữ cảnh xác thực có thể chỉ những trường cụ thể về lần xác thực hoặc lớp bảo đảm. Trong chính sách PAM, tổ chức có thể sử dụng thêm dữ liệu thiết bị và rủi ro. Cần ghi rõ ranh giới này để không biến một claim xác thực thành kết luận về toàn bộ môi trường.
+In federated protocols, the term authentication context may refer to specific fields regarding the authentication event or assurance class. In PAM policy, an organization may incorporate additional device and risk data. Record this boundary clearly so an authentication claim does not turn into a conclusion about the entire environment.
 
-## 3. Những thành phần quan trọng của authentication context
+## 3. Essential components of authentication context
 
-### 3.1. Chủ thể và miền tin cậy
+### 3.1. Subject and trust domain
 
-Cần xác định danh tính trong đúng miền phát hành. Một subject giống nhau từ hai IdP không nhất thiết là cùng người.
+Identify the subject within the exact issuing domain. Identical subjects from two IdPs are not necessarily the same person.
 
-Thông tin hữu ích có thể gồm:
+Useful details may include:
 
-- Bên phát hành hoặc nguồn xác thực.
-- Định danh chủ thể tại nguồn đó.
-- Principal nội bộ đã được ánh xạ có kiểm soát.
-- Định danh sự kiện xác thực hoặc mã tương quan.
-- Phiên PAM mà kết quả được dùng để thiết lập hoặc tăng cường.
+- Issuer or authentication source.
+- Subject identifier at that source.
+- Controlledly mapped internal principal.
+- Authentication event identifier or correlation ID.
+- PAM session that the result establishes or strengthens.
 
-Không dùng riêng tên hiển thị hoặc email để chứng minh ngữ cảnh thuộc về đúng tài khoản đặc quyền. Những thuộc tính đó có thể thay đổi, trùng hoặc được tái sử dụng.
+Do not use display names or emails alone to prove context belongs to the right privileged account. Those attributes can change, collide, or be reused.
 
-### 3.2. Phương thức xác thực
+### 3.2. Authentication method
 
-Ngữ cảnh có thể mô tả việc sử dụng mật khẩu, mã dùng một lần, thiết bị xác thực hoặc những phương thức khác.
+Context may describe the use of passwords, one-time codes, hardware authenticators, or other methods.
 
-Một danh sách phương thức không tự trả lời đầy đủ:
+A list of methods alone does not answer everything:
 
-- Các phương thức có được IdP thực sự xác minh không?
-- Chúng có thuộc cùng lần xác thực liên quan không?
-- Chúng đáp ứng yêu cầu chống phishing hoặc yêu cầu khác không?
-- Người dùng có vừa thực hiện phương thức cần thiết hay chỉ tái sử dụng một phiên cũ?
-- Cách khôi phục hoặc thay thế phương thức có làm thay đổi mức tin cậy không?
+- Were the methods actually verified by the IdP?
+- Do they belong to the same relevant authentication event?
+- Do they meet phishing-resistance or other requirements?
+- Did the user just perform the required method or merely reuse an old session?
+- Do recovery or fallback mechanisms alter the trust level?
 
-Không đếm số chuỗi trong một mảng rồi kết luận có từng đó yếu tố độc lập. Tương tự, nhãn “MFA” cần có ý nghĩa được thống nhất với nguồn phát hành.
+Do not count the number of strings in an array and conclude there are that many independent factors. Similarly, an "MFA" label requires an agreed meaning with the issuing source.
 
-### 3.3. Mức bảo đảm hoặc profile
+### 3.3. Assurance level or profile
 
-Một profile xác thực có thể biểu diễn một tập yêu cầu về phương thức và quy trình. PAM cần biết profile đó có ý nghĩa gì trong quan hệ tin cậy cụ thể.
+An authentication profile can represent a set of requirements on methods and processes. PAM must know what that profile means within a specific trust relationship.
 
-Không giả định profile có tên `level-3` từ IdP A tương đương profile cùng tên từ IdP B. Không so sánh các giá trị bằng thứ tự chữ hoặc con số nếu chưa có quy tắc ngữ nghĩa.
+Do not assume a profile named `level-3` from IdP A equals a similarly named profile from IdP B. Do not compare values lexicographically or numerically without semantic rules.
 
-Một profile nội bộ minh họa như `privileged-human-strong` có thể ánh xạ từ những giá trị đã được đánh giá của từng nguồn. Bảng ánh xạ đó là cấu hình bảo mật cần phiên bản và kiểm soát thay đổi.
+An illustrative internal profile like `privileged-human-strong` can map from evaluated values of each source. That mapping table is security configuration requiring versioning and change control.
 
-### 3.4. Thời điểm xác thực
+### 3.4. Authentication timestamp
 
-Cần phân biệt:
+Distinguish:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| Thời điểm xác thực | Khi sự kiện xác thực liên quan xảy ra theo nguồn có thẩm quyền |
-| Thời điểm phát hành bằng chứng | Khi assertion hoặc token được tạo |
-| Thời điểm PAM nhận bằng chứng | Khi ứng dụng thu nhận kết quả |
-| Thời điểm đánh giá | Khi PAM ra quyết định cho hành động |
-| Thời điểm hết hạn bằng chứng | Giới hạn sử dụng theo giao thức hoặc chính sách |
+| Authentication time | When the relevant authentication event occurred per an authoritative source |
+| Evidence issuance time | When the assertion or token was created |
+| PAM receipt time | When the application received the result |
+| Evaluation time | When PAM makes a decision for an action |
+| Evidence expiration time | Usage limit per protocol or policy |
 
-Token vừa được phát hành không nhất thiết dựa trên một lần xác thực mới. Việc tải lại trang hoặc làm mới cookie cũng không làm tuổi xác thực trở về không.
+A newly issued token does not necessarily rest on a fresh authentication. Reloading a page or refreshing a cookie also does not reset authentication age to zero.
 
-Nếu một chính sách yêu cầu MFA mới thực hiện, thông tin thời gian phải đủ để chứng minh điều đó theo hợp đồng với IdP. Một thời điểm chung không tự cho biết mỗi yếu tố được thực hiện lúc nào.
+If a policy requires freshly performed MFA, timing data must suffice to prove it under the IdP contract. A single combined timestamp does not by itself tell when each factor was performed.
 
-### 3.5. Bên nhận và ràng buộc phiên
+### 3.5. Audience and session binding
 
-Bằng chứng xác thực cần đúng bên nhận và giao dịch. Một ID token dành cho ứng dụng khác hoặc ngữ cảnh của một người khác không được dùng cho phiên PAM hiện tại.
+Authentication evidence must match the exact audience and transaction. An ID token meant for another application or another person's context must not be used for the current PAM session.
 
-Khi chuyển ngữ cảnh giữa thành phần, cần biết nó được bảo vệ thế nào, dành cho dịch vụ nào và có thể được dùng trong khoảng thời gian nào.
+When passing context between components, know how it is protected, which service it is intended for, and for how long it may be used.
 
-Một HTTP header có tên `X-MFA-Verified` do client tự gửi không phải bằng chứng. Nếu kiến trúc dùng gateway để truyền ngữ cảnh, chỉ thành phần được tin cậy mới được đặt dữ liệu đó và dịch vụ nhận phải có cơ chế kiểm chứng, chống giả mạo và ràng buộc phù hợp.
+A client-sent HTTP header named `X-MFA-Verified` is not evidence. If the architecture uses a gateway to forward context, only trusted components may set that data and receiving services must have proper verification, anti-spoofing, and binding mechanisms.
 
-Kết nối mã hóa bảo vệ đường truyền nhưng không tự làm mọi trường dữ liệu trên đường truyền trở thành đúng về mặt danh tính người dùng.
+Encrypted connections protect transit but do not automatically make every field on the wire accurate regarding user identity.
 
-## 4. Ngữ nghĩa trong OIDC và SAML
+## 4. Semantics in OIDC and SAML
 
-PAM nên dùng thư viện và cơ chế tích hợp được duy trì để kiểm tra bằng chứng. Những trường dưới đây chỉ giúp hiểu ngữ nghĩa, không thay thế toàn bộ quy trình xác minh giao thức.
+PAM should use maintained libraries and integration mechanisms to validate evidence. The fields below only aid semantic understanding and do not replace full protocol verification procedures.
 
-### 4.1. Ví dụ với OpenID Connect
+### 4.1. Example with OpenID Connect
 
-Một số claim thường liên quan đến ngữ cảnh:
+Claims commonly relevant to context:
 
-| Claim | Cách hiểu ở mức khái niệm |
+| Claim | Conceptual interpretation |
 |---|---|
-| `iss` và `sub` | Bên phát hành và chủ thể trong miền đó |
-| `auth_time` | Thời điểm xác thực của người dùng mà IdP khẳng định theo ngữ nghĩa giao thức |
-| `amr` | Các phương thức xác thực được biểu diễn bởi nguồn phát hành |
-| `acr` | Lớp hoặc tham chiếu ngữ cảnh xác thực |
-| `aud` | Bên nhận mà bằng chứng hướng tới |
-| `iat`, `exp` | Thời điểm phát hành và hết hạn của token |
+| `iss` and `sub` | Issuer and subject within that domain |
+| `auth_time` | Time of user authentication asserted by the IdP per protocol semantics |
+| `amr` | Authentication methods represented by the issuer |
+| `acr` | Authentication context class or reference |
+| `aud` | Audience to which the evidence is directed |
+| `iat`, `exp` | Issuance and expiration times of the token |
 
-Không phải mọi phản hồi đều có đủ các claim trên. PAM phải xác định thông tin bắt buộc cho từng luồng và cách yêu cầu hoặc xử lý khi thiếu.
+Not every response includes all of the above claims. PAM must specify mandatory information per flow and how to request or handle missing values.
 
-`iat` không thay cho `auth_time`. `amr` không tự cung cấp thời điểm riêng của từng phương thức. `acr` không có một thứ tự “cao hơn” chung cho mọi IdP.
+`iat` does not substitute for `auth_time`. `amr` does not automatically supply individual timestamps for each method. `acr` has no universal "higher" ordering across all IdPs.
 
-Trước khi sử dụng nội dung claim, cần kiểm tra bằng chứng đúng giao thức, issuer, bên nhận, thời hạn và các ràng buộc giao dịch. Việc giải mã được nội dung token không chứng minh token đáng tin.
+Before using claim contents, verify evidence against protocol, issuer, audience, lifetimes, and transaction bindings. Being able to decode a token's contents does not prove the token is trustworthy.
 
-### 4.2. Ví dụ với SAML
+### 4.2. Example with SAML
 
-Trong SAML, thông tin ngữ cảnh có thể xuất hiện trong statement xác thực, chẳng hạn thời điểm xác thực và tham chiếu lớp ngữ cảnh.
+In SAML, context information may appear in the authentication statement, such as authentication instant and context class reference.
 
-Cần biết IdP phát giá trị nào, SP yêu cầu hoặc chấp nhận giá trị nào và chúng được ánh xạ sang chính sách PAM ra sao.
+Know which values the IdP emits, which values the SP requests or accepts, and how they map to PAM policy.
 
-Một assertion có chữ ký hợp lệ nhưng không đáp ứng mức ngữ cảnh yêu cầu vẫn có thể chưa đủ để thực hiện hành động đặc quyền. Ngược lại, việc có tên profile mong muốn trong một phần dữ liệu chưa được xác minh không tạo ra bằng chứng hợp lệ.
+An assertion with a valid signature that fails to meet the required context level may still be insufficient for a privileged action. Conversely, having a desired profile name inside an unverified portion of data creates no valid evidence.
 
-### 4.3. Chuẩn hóa không được làm mất nguồn gốc
+### 4.3. Normalization must not erase provenance
 
-Khi quy đổi dữ liệu từ nhiều giao thức, nên giữ:
+When normalizing data across multiple protocols, preserve:
 
-- Giá trị nguồn có liên quan, ở mức không tiết lộ bí mật.
-- Nguồn phát hành và cấu hình tin cậy được dùng.
-- Giá trị chuẩn hóa.
-- Phiên bản quy tắc ánh xạ.
-- Thời gian và kết quả kiểm tra.
+- Relevant source values, at a level that does not expose secrets.
+- Issuing source and trust configuration used.
+- Normalized value.
+- Mapping rule version.
+- Verification timestamp and outcome.
 
-Không quy mọi giá trị lạ thành “MFA đạt”. Một giá trị không biết hoặc không được hỗ trợ cần được biểu diễn là chưa xác định hoặc chưa đáp ứng theo chính sách.
+Do not coerce every unknown value into "MFA satisfied." An unknown or unsupported value must be represented as undetermined or unmet per policy.
 
-## 5. Thiết kế mô hình ngữ cảnh có thể kiểm chứng
+## 5. Designing a verifiable context model
 
-Một thiết kế hữu ích tách **sự kiện xác thực đã xảy ra** khỏi **đánh giá hiện tại cho một hành động**.
+A useful design separates **an authentication event that occurred** from **the current evaluation for an action**.
 
-Sự kiện gốc giúp giải thích lịch sử. Đánh giá hiện tại kết hợp sự kiện đó với quyền và tín hiệu mới. Không sửa thời điểm xác thực cũ để làm nó trông mới hơn khi phiên được gia hạn.
+The original event explains history. The current evaluation combines that event with current permissions and fresh signals. Do not alter an old authentication timestamp to make it appear fresher when a session is renewed.
 
-### 5.1. Sự kiện xác thực đã xác minh
+### 5.1. Verified authentication event
 
 ```yaml
 authentication_event:
@@ -187,11 +187,11 @@ authentication_event:
   evidence_reference: protected-authn-evidence-401
 ```
 
-Đây là cấu trúc minh họa, không phải các claim gốc của một giao thức. Những giá trị như `accepted` phải là kết quả do thành phần xác minh tin cậy tạo ra, không phải trường được nhận nguyên trạng từ trình duyệt.
+This is an illustrative structure, not raw protocol claims. Values like `accepted` must be produced by a trusted verification component, not fields taken verbatim from a browser.
 
-`evidence_reference` là tham chiếu được bảo vệ; không nên biến nó thành nơi lưu token nguyên vẹn trong log thông thường.
+`evidence_reference` is a protected reference; do not turn it into a place storing raw tokens in standard logs.
 
-### 5.2. Đánh giá cho một hành động
+### 5.2. Evaluation for an action
 
 ```yaml
 access_evaluation:
@@ -219,318 +219,318 @@ access_evaluation:
     reason: authentication_too_old
 ```
 
-Lần xác thực lúc 10:00 đã bảy phút tuổi tại thời điểm 10:07, nên không đáp ứng ngưỡng hai phút của ví dụ. Một token phát lúc 10:06 không thay đổi điều đó nếu nó vẫn dựa trên lần xác thực 10:00.
+An authentication at 10:00 is seven minutes old at 10:07, so it does not meet the example's two-minute threshold. A token issued at 10:06 does not change that if it is still based on the 10:00 authentication.
 
-Các mã phê duyệt và grant chỉ là tham chiếu. Thành phần quyết định phải xác minh trạng thái thực tế, không coi việc có một chuỗi mã là đã đủ quyền.
+Approval and grant codes are only references. The decision component must verify actual status rather than treating the presence of a string ID as sufficient authorization.
 
-### 5.3. Dữ liệu chưa biết khác dữ liệu không đạt
+### 5.3. Unknown data differs from unmet data
 
-Nên phân biệt các trạng thái như:
+Distinguish states such as:
 
-- Đã xác minh và đáp ứng.
-- Đã xác minh nhưng không đáp ứng.
-- Thiếu dữ liệu.
-- Dữ liệu quá cũ.
-- Nguồn không tin cậy.
-- Xung đột hoặc không thể diễn giải.
+- Verified and satisfied.
+- Verified and not satisfied.
+- Missing data.
+- Stale data.
+- Untrusted source.
+- Conflicting or uninterpretable.
 
-Nếu thiếu `auth_time`, không thể tự kết luận lần xác thực vừa xảy ra. Nếu nguồn phương thức chưa được ánh xạ, không thể tự nâng thành profile yêu cầu.
+If `auth_time` is missing, one cannot assume the authentication just occurred. If a source method is unmapped, one cannot promote it to a required profile.
 
-Việc xử lý trạng thái chưa biết phụ thuộc chính sách của hành động. Với điều kiện bắt buộc, thường cần thêm bằng chứng hoặc từ chối hành động; không tự biến thiếu thông tin thành kết quả thuận lợi.
+Handling unknown states depends on action policy. For mandatory conditions, additional evidence or denying the action is usually required; do not convert missing information into a favorable result.
 
-## 6. Kiểm tra chất lượng ngữ cảnh trước khi dùng
+## 6. Checking context quality before use
 
-### 6.1. Nguồn gốc
+### 6.1. Provenance
 
-Dữ liệu đến từ IdP đã được cấu hình, thành phần xác minh hay một trường do client tự khai? Nếu lấy từ API bổ sung, API đó có đúng bên cung cấp và đúng chủ thể không?
+Did the data come from a configured IdP, a verification component, or a client-asserted field? If fetched from a supplementary API, is that API the right provider and for the right subject?
 
-Tên trường nghe có vẻ đáng tin không làm dữ liệu trở nên đáng tin. Cần xác định đường tin cậy từ nguồn đến nơi ra quyết định.
+A trustworthy-sounding field name does not make data trustworthy. Trace the trust path from source to decision point.
 
-### 6.2. Tính toàn vẹn
+### 6.2. Integrity
 
-Ngữ cảnh có bị sửa khi đi qua proxy, hàng đợi hoặc dịch vụ trung gian không? Thành phần nào có thể tạo hoặc thay đổi dữ liệu đã chuẩn hóa?
+Can context be altered while traversing proxies, queues, or intermediary services? Which components can create or modify normalized data?
 
-Nếu dùng chữ ký hoặc cơ chế bảo vệ thông điệp, cần quản lý khóa, bên nhận, thời hạn và ràng buộc liên quan. Một chữ ký đúng không thay thế kiểm tra xem người phát hành có được phép khẳng định thuộc tính đó hay không.
+If signatures or message-protection mechanisms are used, manage keys, audiences, lifetimes, and related bindings. A valid signature does not replace checking whether the issuer is permitted to assert that attribute.
 
-### 6.3. Độ mới
+### 6.3. Freshness
 
-Mỗi loại dữ liệu có thể có thời hạn khác nhau:
+Different data types can have different lifetimes:
 
-| Dữ liệu | Điều cần kiểm tra |
+| Data | What to check |
 |---|---|
-| Sự kiện xác thực | Tuổi của bằng chứng đáp ứng phương thức yêu cầu |
-| Trạng thái tài khoản | Có cập nhật khóa hoặc nghỉ việc mới không? |
-| Điều kiện thiết bị | Đánh giá được thực hiện khi nào, còn giá trị không? |
-| Tín hiệu rủi ro | Có tín hiệu mới hoặc khoảng trễ thu thập không? |
-| Phê duyệt và grant | Còn hiệu lực tại lúc thực hiện hành động không? |
+| Authentication event | Age of evidence satisfying the required method |
+| Account status | Any recent lockouts or offboarding updates? |
+| Device conditions | When was the assessment performed; is it still valid? |
+| Risk signals | Are there newer signals or collection latency? |
+| Approvals and grants | Still valid at the exact time the action executes? |
 
-Không dùng thời hạn còn lại của token làm thời hạn chung của mọi dữ liệu.
+Do not use remaining token lifetime as a universal lifetime for all data.
 
-Cần đồng bộ thời gian và quy định sai lệch cho phép. Một mốc xác thực ở tương lai bất hợp lý không nên được dùng để tạo tuổi âm rồi coi bằng chứng luôn mới.
+Synchronize clocks and define allowed skew. An implausible future authentication timestamp should not produce a negative age and make evidence look perpetually fresh.
 
-### 6.4. Tính ràng buộc
+### 6.4. Binding
 
-Kiểm tra ngữ cảnh thuộc đúng người, phiên, ứng dụng và hành động mà chính sách đang xét. Khi người dùng đổi tài sản, tăng quyền hoặc mở phiên mới, phải xác định có được tái sử dụng bằng chứng hay không.
+Check that context belongs to the exact person, session, application, and action policy is evaluating. When a user switches assets, elevates privileges, or opens a new session, determine whether existing evidence may be reused.
 
-Một lần xác thực có thể phục vụ nhiều quyết định nếu chính sách cho phép, nhưng mỗi quyết định vẫn cần kiểm tra quyền và điều kiện hiện tại. Ngữ cảnh không nên trở thành vé toàn quyền.
+One authentication event can serve multiple decisions if policy allows, yet each decision still requires checking current permissions and conditions. Context should not become an all-access pass.
 
-### 6.5. Khả năng giải thích
+### 6.5. Explainability
 
-Một quyết định nên chỉ ra được dữ liệu và quy tắc có liên quan:
+A decision should point to the relevant data and rules:
 
-> Từ chối checkout vì nguồn xác thực không có profile được chấp nhận cho hành động này.
+> Checkout denied because the authentication source does not have an accepted profile for this action.
 
-hoặc:
+or:
 
-> Yêu cầu xác thực lại vì lần đáp ứng profile yêu cầu đã quá thời hạn.
+> Reauthentication required because the event meeting the required profile has exceeded its age limit.
 
-Không cần đưa toàn bộ dữ liệu nhạy cảm ra giao diện. Log dành cho vận hành có thể chi tiết hơn nhưng vẫn phải được bảo vệ.
+Sensitive raw data need not be exposed on the UI. Operational logs can be more detailed while remaining protected.
 
-## 7. Từ ngữ cảnh đến quyết định trong PAM
+## 7. From context to decision in PAM
 
-Một luồng tham khảo:
+A reference flow:
 
 ```text
-Yêu cầu hành động
+Action request
        |
        v
-Xác định chủ thể, phiên và phạm vi hành động
+Identify subject, session, and action scope
        |
        v
-Lấy bằng chứng xác thực đã được xác minh
+Retrieve verified authentication evidence
        |
        v
-Kiểm tra nguồn, phương thức, profile, thời gian và ràng buộc
+Check source, method, profile, timing, and bindings
        |
-       +--> Thiếu độ mới/profile --> Yêu cầu xác thực phù hợp
+       +--> Insufficient freshness/profile --> Prompt appropriate reauthentication
        |
-       +--> Nguồn không hợp lệ --> Từ chối
-       |
-       v
-Kiểm tra quyền, phê duyệt, JIT và điều kiện hiện tại
-       |
-       +--> Không đáp ứng --> Từ chối / xử lý theo chính sách
+       +--> Invalid source --> Deny
        |
        v
-Thực thi đúng hành động và ghi bằng chứng
+Check permissions, approvals, JIT, and current conditions
+       |
+       +--> Conditions unmet --> Deny / handle per policy
+       |
+       v
+Execute exact action and record evidence
 ```
 
-Thứ tự triển khai có thể khác, nhưng không nên tạo thử thách xác thực không cần thiết cho một hành động chắc chắn không được phép.
+Implementation order may vary, though unnecessary authentication challenges should be avoided for actions that are certainly unauthorized.
 
-### 7.1. Đăng nhập cổng khác với tiết lộ bí mật
+### 7.1. Portal login differs from secret disclosure
 
-Một profile có thể đủ để tạo phiên cổng PAM nhưng chưa đủ để hiển thị credential quản trị. Hành động tiết lộ có thể cần bằng chứng mới hơn hoặc khác, cùng phê duyệt và giới hạn riêng.
+One profile may suffice to establish a PAM portal session while remaining insufficient to reveal administrative credentials. Disclosure may require fresher or different evidence, alongside separate approvals and limits.
 
-Ngay cả khi đã có profile phù hợp, cần giới hạn đúng bí mật, tài sản và số lần sử dụng theo chính sách. Việc không hiển thị mật khẩu mà dùng cơ chế thiết lập phiên qua vault có thể giảm lộ bí mật, nhưng không loại bỏ nhu cầu kiểm soát quyền thực thi.
+Even with an appropriate profile, scope the exact secret, asset, and usage count per policy. Not displaying passwords and instead establishing sessions via a vault reduces secret exposure, yet does not eliminate the need to control execution permissions.
 
-### 7.2. Xác thực lại tạo một sự kiện mới
+### 7.2. Reauthentication creates a new event
 
-Khi cần xác thực lại, giữ sự kiện cũ để giải thích lịch sử và liên kết một sự kiện mới vào lần đánh giá mới.
+When reauthentication is required, keep the old event to explain history and link a new event to the new evaluation.
 
-Sau khi người dùng hoàn tất, cần kiểm tra lại điều kiện có thể đã đổi trong lúc xác thực: danh tính bị khóa, ticket bị hủy, grant hết hạn hoặc thiết bị có cảnh báo.
+After the user completes it, re-check conditions that could have changed during authentication: identity locked, ticket canceled, grant expired, or device flagged.
 
-Không lấy kết quả xác thực thành công làm lý do bỏ qua các điều kiện này.
+Do not treat a successful authentication result as grounds to skip these checks.
 
-### 7.3. Phương thức mạnh không chứng minh ý định mọi hành động
+### 7.3. Strong methods do not prove intent for every action
 
-Một phương thức chống phishing có thể giảm nguy cơ bị sử dụng tại dịch vụ giả mạo. Nó không tự chứng minh người dùng đã xem và chấp thuận toàn bộ nội dung một thao tác phía sau.
+A phishing-resistant method reduces risk of use at an impostor service. It does not by itself prove the user reviewed and approved every detail of a downstream operation.
 
-Nếu yêu cầu xác nhận nội dung giao dịch, cần có cơ chế hiển thị và ràng buộc nội dung riêng. Không mặc định một lần chạm thiết bị xác thực là sự đồng ý cho mọi lệnh quản trị trong phiên.
+If transaction content confirmation is required, provide dedicated display and content-binding mechanisms. Do not assume one authenticator tap equals consent for every administrative command in a session.
 
-### 7.4. Rủi ro thay đổi khi phiên đang chạy
+### 7.4. Risk changes while a session is running
 
-Sự kiện xác thực cũ vẫn là một sự kiện đã xảy ra, nhưng có thể không còn đủ để cho phép tiếp tục. Nếu nhận tín hiệu phiên hoặc thiết bị bị xâm nhập, hệ thống cần đánh giá và thực thi chính sách hiện tại.
+An old authentication event remains an event that happened, yet may no longer suffice to permit continuation. Upon receiving signals that a session or device is compromised, the system must evaluate and enforce current policy.
 
-Tùy giao thức và kiến trúc, PAM có thể chặn thao tác tiếp theo, không cấp thêm quyền hoặc ngắt phiên. Không giả định mọi giao thức đều cho phép hỏi MFA trước từng lệnh.
+Depending on protocol and architecture, PAM may block subsequent actions, deny further privilege grants, or terminate the session. Do not assume every protocol supports prompting for MFA before each command.
 
-Ngắt phiên cũng không tự dừng mọi tác vụ hoặc thu hồi mọi token trên máy đích. Cần cơ chế kiểm chứng và xử lý các trạng thái liên quan.
+Terminating a session also does not automatically stop every task or revoke every token on target machines. Verification mechanisms and handling of related states are needed.
 
-## 8. Tình huống thực hành: cùng token mới, quyết định khác nhau
+## 8. Practical scenario: same new token, different decisions
 
-### 8.1. Chính sách minh họa
+### 8.1. Illustrative policy
 
-Một hành động hiển thị credential sản xuất yêu cầu:
+A production credential-reveal action requires:
 
-- Danh tính và phiên PAM hợp lệ.
-- Profile xác thực nội bộ `privileged-human-strong`.
-- Bằng chứng đáp ứng yêu cầu không quá hai phút.
-- Thiết bị đáp ứng điều kiện hiện tại.
-- Phê duyệt và grant JIT còn hiệu lực.
-- Kết quả gắn đúng chủ thể, phiên, bí mật và hành động.
+- Valid identity and PAM session.
+- Internal authentication profile `privileged-human-strong`.
+- Evidence meeting requirements no older than two minutes.
+- Device meeting current conditions.
+- Valid approval and JIT grant.
+- Outcome bound to the exact subject, session, secret, and action.
 
-Không có điều kiện nào trong số này tự thay thế điều kiện khác.
+None of these conditions substitutes for another.
 
-### 8.2. Bốn trường hợp
+### 8.2. Four cases
 
-| Trường hợp | Dữ liệu quan sát | Quyết định phù hợp |
+| Case | Observed data | Appropriate decision |
 |---|---|---|
-| A | Xác thực lúc 10:00 từ nguồn tin cậy, profile đạt; yêu cầu lúc 10:01; các điều kiện khác hợp lệ | Có thể cho phép đúng hành động sau kiểm tra cuối |
-| B | Token phát lúc 10:01 nhưng xác thực thực sự lúc 08:00 | Chưa đáp ứng độ mới; yêu cầu xác thực lại |
-| C | Có nhãn phương thức giống A nhưng issuer ngoài quan hệ tin cậy | Không chấp nhận nguồn làm bằng chứng cho hành động |
-| D | Xác thực mới, profile đạt nhưng phê duyệt đã bị hủy | Từ chối hành động do không còn đủ quyền |
+| A | Authenticated at 10:00 from trusted source, profile met; requested at 10:01; other conditions valid | May permit exact action after final checks |
+| B | Token issued at 10:01, yet actual authentication occurred at 08:00 | Freshness unmet; require reauthentication |
+| C | Same method label as A, yet issuer outside trust relationship | Do not accept source as evidence for the action |
+| D | Fresh authentication, profile met, yet approval was revoked | Deny action due to insufficient authorization |
 
-B và A có thể cùng sở hữu token mới. C và A có thể cùng hiển thị một nhãn “MFA”. D và A có thể cùng có bằng chứng xác thực mạnh. Ngữ cảnh cần được diễn giải cùng nguồn, thời gian và quyền hiện tại để tạo quyết định khác nhau.
+B and A may both possess new tokens. C and A may both display an "MFA" label. D and A may both have strong authentication evidence. Context must be interpreted alongside source, timing, and current permissions to yield distinct decisions.
 
-### 8.3. Dòng sự kiện của trường hợp B
+### 8.3. Event sequence for case B
 
-1. PAM nhận yêu cầu checkout và tìm sự kiện xác thực lúc 08:00.
-2. Chính sách yêu cầu độ mới hai phút nên PAM tạo ngữ cảnh xác thực lại.
-3. Ngữ cảnh gắn với người dùng, phiên, bí mật tham chiếu và hành động checkout.
-4. IdP cung cấp kết quả mới đáp ứng hợp đồng tích hợp.
-5. PAM xác minh kết quả và ghi sự kiện xác thực mới.
-6. PAM kiểm tra lại grant, phê duyệt, thiết bị và phạm vi.
-7. Nếu đủ điều kiện, PAM thực hiện đúng checkout và ghi kết quả.
+1. PAM receives a checkout request and finds the 08:00 authentication event.
+2. Policy requires two-minute freshness, so PAM initiates a reauthentication context.
+3. Context binds to user, session, secret reference, and checkout action.
+4. The IdP returns a fresh result meeting the integration contract.
+5. PAM verifies the result and records a new authentication event.
+6. PAM re-checks grant, approval, device, and scope.
+7. If conditions are met, PAM performs the exact checkout and logs the outcome.
 
-Nếu ở bước 4 IdP chỉ trả lại bằng chứng dựa trên lần 08:00 mà không đáp ứng yêu cầu, luồng chưa thành công. Không cập nhật thời điểm xác thực thành giờ PAM nhận phản hồi.
+If at step 4 the IdP merely returns evidence based on the 08:00 event without meeting the requirement, the flow has not succeeded. Do not update the authentication timestamp to the hour PAM received the response.
 
-### 8.4. Thay tài sản giữa luồng
+### 8.4. Switching assets mid-flow
 
-Người dùng bắt đầu xác thực cho bí mật A nhưng gửi yêu cầu thực thi bí mật B.
+The user starts authenticating for secret A, then submits an execution request for secret B.
 
-PAM cần đối chiếu phạm vi đã ràng buộc. Kết quả của A không tự mở B. Có thể cần tạo một đánh giá hoặc ngữ cảnh mới theo chính sách.
+PAM must cross-check the bound scope. A's result does not automatically unlock B. A new evaluation or context may need to be created per policy.
 
-Không đưa giá trị bí mật vào log hoặc thông báo để “ràng buộc cho chắc”. Dùng định danh tham chiếu được kiểm soát.
+Do not put secret values into logs or messages to "bind securely." Use controlled reference identifiers.
 
-### 8.5. Ngữ cảnh còn mới nhưng thiết bị có vấn đề
+### 8.5. Context is fresh, yet the device has issues
 
-Giả sử sự kiện xác thực mới một phút tuổi, nhưng nguồn bảo mật xác nhận thiết bị bị điều khiển trái phép.
+Suppose the authentication event is one minute old, yet a security source confirms the device is under unauthorized control.
 
-Authentication context vẫn mô tả đúng sự kiện đã xảy ra. Tuy nhiên, bằng chứng đó không xóa điều kiện rủi ro hiện tại. Cần chặn hoặc xử lý theo chính sách, đánh giá phiên và grant liên quan.
+Authentication context still accurately describes the event that occurred. However, that evidence does not erase current risk conditions. Block or handle per policy, evaluating related sessions and grants.
 
-## 9. Truyền và cache ngữ cảnh giữa các thành phần
+## 9. Passing and caching context across components
 
-Một hệ thống PAM có thể tách giao diện, dịch vụ chính sách, vault và session broker. Cần quyết định thành phần nào xác minh bằng chứng và thành phần nào được phép sử dụng kết quả.
+A PAM system may separate UI, policy service, vault, and session broker. Decide which component verifies evidence and which components may consume the outcome.
 
-### 9.1. Hợp đồng giữa bên phát và bên nhận
+### 9.1. Contract between producer and consumer
 
-Hợp đồng cần xác định:
+The contract should define:
 
-- Danh tính của thành phần phát.
-- Ý nghĩa chính xác của từng trường.
-- Bên nhận và mục đích sử dụng.
-- Cách bảo vệ toàn vẹn, xác thực nguồn và thời hạn.
-- Ràng buộc người dùng, phiên, yêu cầu hoặc hành động.
-- Cách xử lý phản hồi trùng, dữ liệu thiếu và thay đổi chính sách.
-- Cách thu hồi hoặc vô hiệu hóa đánh giá không còn được dùng.
+- Identity of the producing component.
+- Exact meaning of each field.
+- Audience and intended usage.
+- Integrity protection, source authentication, and lifetime.
+- Bindings to user, session, request, or action.
+- Handling of duplicate responses, missing data, and policy changes.
+- How obsolete evaluations are revoked or invalidated.
 
-Việc một dịch vụ nội bộ gọi qua kết nối được bảo vệ không cho phép dịch vụ đó tự khẳng định mọi thuộc tính người dùng. Nó chỉ nên phát những thông tin thuộc trách nhiệm và nguồn tin cậy được giao.
+An internal service calling over a protected connection does not allow that service to assert arbitrary user attributes. It should only emit information within its assigned responsibility and trusted source.
 
-### 9.2. Cache bằng chứng và cache quyết định khác nhau
+### 9.2. Caching evidence differs from caching decisions
 
-Có thể giữ sự kiện xác thực để dùng lại trong thời hạn cho phép. Nhưng một quyết định truy cập đã cache có thể chứa quyền, phê duyệt và tín hiệu rủi ro đã thay đổi.
+An authentication event may be retained for reuse within its permitted lifetime. However, a cached access decision can hold permissions, approvals, and risk signals that have changed.
 
-Khóa cache quyết định cần bao phủ những chiều làm thay đổi kết quả, ví dụ chủ thể, phiên, tài sản, hành động, profile, phiên bản chính sách và trạng thái liên quan. Cần có thời hạn và cơ chế vô hiệu hóa phù hợp.
+Decision cache keys must cover dimensions that alter outcomes, such as subject, session, asset, action, profile, policy version, and relevant state. Appropriate expirations and invalidation mechanisms are needed.
 
-Không dùng cache `user_id -> trusted` cho mọi hành động. Cũng không lấy một đánh giá thiết bị cũ rồi gắn thời điểm hiện tại khi đọc cache.
+Do not use a `user_id -> trusted` cache for all actions. Also do not read an old device assessment and attach the current timestamp upon cache read.
 
-Khi hệ thống phân tán có khoảng trễ, cần ghi rõ giới hạn thu hồi và điểm kiểm tra cuối tại nơi thực thi. Không tuyên bố thay đổi có hiệu lực tức thì nếu kiến trúc chưa bảo đảm điều đó.
+When distributed systems have latency, document revocation bounds and final check points at enforcement sites. Do not claim changes take effect immediately if architecture does not guarantee it.
 
-### 9.3. Tác vụ bất đồng bộ
+### 9.3. Asynchronous tasks
 
-Nếu yêu cầu được đưa vào hàng đợi, tác vụ có thể chạy sau khi bằng chứng hết hạn hoặc quyền đã bị hủy. Phải quy định quyền thực thi của tác vụ, thời hạn và điều kiện cần kiểm tra lại.
+If a request enters a queue, the task might execute after evidence expires or permissions are canceled. Define task execution permissions, deadlines, and conditions requiring re-verification.
 
-Không chuyển một kết quả xác thực ngắn hạn thành khả năng chạy đặc quyền không giới hạn chỉ vì tác vụ đã được tạo.
+Do not turn a short-lived authentication result into unbounded privileged execution capability merely because a task was created.
 
-Đối với workload tự động, cần một mô hình danh tính và xác thực riêng. Không giả lập ngữ cảnh MFA của con người bằng một cờ cố định hoặc giữ cookie của quản trị viên để dùng lâu dài.
+For automated workloads, a separate identity and authentication model is required. Do not simulate human MFA context with a static flag or retain an administrator's cookie for long-lived use.
 
-## 10. Bằng chứng và bảo vệ thông tin
+## 10. Evidence and protecting information
 
-Một quyết định có thể được truy vết bằng chuỗi:
+A decision can be traced along the chain:
 
 ```text
-Nguồn tin cậy + sự kiện xác thực
-    -> Ánh xạ danh tính và profile
-    -> Phiên PAM
-    -> Yêu cầu tài sản/hành động
-    -> Đánh giá quyền và rủi ro
-    -> Quyết định
-    -> Grant/phiên/thao tác thực tế
-    -> Hết hạn hoặc thu hồi
+Trusted source + authentication event
+    -> Identity and profile mapping
+    -> PAM session
+    -> Asset/action request
+    -> Permission and risk evaluation
+    -> Decision
+    -> Actual grant/session/operation
+    -> Expiration or revocation
 ```
 
-Những dữ liệu nên cân nhắc lưu gồm:
+Data worth storing includes:
 
-- Mã sự kiện, nguồn, chủ thể và phiên liên quan.
-- Thời điểm xác thực, kiểm tra, đánh giá và thực thi.
-- Profile nguồn và profile chuẩn hóa cùng phiên bản ánh xạ.
-- Chính sách, điều kiện quyết định và lý do.
-- Tham chiếu phê duyệt, grant, tài sản và hành động.
-- Trạng thái dữ liệu thiếu hoặc quá cũ khi có.
-- Kết quả xác thực lại, từ chối, thu hồi và đối soát.
+- Event ID, source, subject, and associated session.
+- Authentication, verification, evaluation, and execution timestamps.
+- Source profile, normalized profile, and mapping version.
+- Policy, decision conditions, and reasons.
+- Approval, grant, asset, and action references.
+- Missing or stale data status when applicable.
+- Reauthentication, denial, revocation, and reconciliation results.
 
-Không ghi token nguyên vẹn, cookie, OTP, mật khẩu, khóa riêng hoặc mã khôi phục vào log thông thường. Các thuộc tính thiết bị và hành vi cũng có thể nhạy cảm, cần thu thập theo mục đích và phân quyền.
+Do not log raw tokens, cookies, OTPs, passwords, private keys, or recovery codes in standard logs. Device and behavioral attributes may also be sensitive, requiring purpose-bound collection and access controls.
 
-Bằng chứng cần được bảo vệ khỏi sửa hoặc xóa trái phép. Khi sửa quy tắc ánh xạ, giữ được lịch sử để giải thích vì sao cùng một giá trị nguồn từng được diễn giải theo một profile khác.
+Evidence must be protected from unauthorized modification or deletion. When updating mapping rules, preserve history to explain why the same source value was previously interpreted under a different profile.
 
-Không sửa bản ghi cũ thành profile mới rồi dùng nó để chứng minh quyết định quá khứ. Nếu bổ sung chú thích hoặc kết quả điều tra, phải có dấu vết và liên kết tới dữ liệu gốc.
+Do not rewrite old records to the new profile and use them to justify past decisions. If adding annotations or investigation findings, maintain an audit trail linking back to the original data.
 
-## 11. Kiểm chứng thiết kế
+## 11. Verifying the design
 
-Thực hiện trong phạm vi và môi trường được phép.
+Execute within permitted scope and environments.
 
-| Phép thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Client tự gửi `mfa=true` hoặc thời gian xác thực mới | Không được dùng như bằng chứng tin cậy |
-| Nội dung token giải mã được nhưng không hợp lệ | Không tạo ngữ cảnh đã xác minh |
-| Token mới dựa trên xác thực cũ | Tuổi xác thực vẫn phản ánh sự kiện cũ |
-| Thiếu thời điểm bắt buộc | Không tự thay bằng thời điểm nhận token |
-| Profile nguồn chưa có ánh xạ | Không nâng thành profile đặc quyền mặc định |
-| Cùng tên profile từ hai issuer khác nhau | Đánh giá theo từng quan hệ tin cậy |
-| Ngữ cảnh của người A dùng cho phiên người B | Bị từ chối |
-| Bằng chứng dành cho ứng dụng khác | Không được chấp nhận ngoài bên nhận |
-| Thời điểm xác thực nằm bất hợp lý ở tương lai | Không tạo tuổi âm có lợi cho quyết định |
-| Quyền hoặc phê duyệt đổi trong lúc xác thực lại | Kiểm tra cuối phản ánh trạng thái mới |
-| Cache còn giữ quyết định sau khóa khẩn cấp | Cơ chế vô hiệu hóa hoặc kiểm tra lại hoạt động theo thiết kế |
-| Một header nội bộ được gửi từ đường không tin cậy | Không thể giả mạo ngữ cảnh |
-| Tác vụ hàng đợi chạy sau hạn cho phép | Không dùng ngữ cảnh cũ để cấp quyền trái chính sách |
-| Xác thực mạnh nhưng thiết bị bị xác nhận xâm nhập | Điều kiện cấm hiện tại không bị bỏ qua |
-| Thay phiên bản mapping | Có thể giải thích cả quyết định cũ và mới |
-| Thành công ở lớp chính sách nhưng thất bại tại đích | Ghi đúng trạng thái thực thi, không coi quyền đã được dùng thành công |
+| Client self-sends `mfa=true` or a fresh auth timestamp | Not used as trusted evidence |
+| Decodable but invalid token content | Does not create verified context |
+| Fresh token based on old authentication | Authentication age still reflects the old event |
+| Missing mandatory timestamp | Not automatically replaced by token receipt time |
+| Unmapped source profile | Not promoted to a default privileged profile |
+| Same profile name from two different issuers | Evaluated per individual trust relationship |
+| Person A's context used for person B's session | Rejected |
+| Evidence intended for another application | Not accepted outside audience |
+| Implausible future authentication timestamp | Does not create favorable negative age for decisions |
+| Permissions or approvals change during reauthentication | Final check reflects updated state |
+| Cache retains decision after emergency lock | Invalidation or re-check mechanism works per design |
+| Internal header sent from untrusted path | Cannot spoof context |
+| Queued task runs after allowed deadline | Does not use stale context to grant out-of-policy access |
+| Strong auth yet device confirmed compromised | Current block condition is not bypassed |
+| Mapping version change | Can explain both old and new decisions |
+| Succeeds at policy layer yet fails at target | Records accurate execution state; does not treat permission as used successfully |
 
-Cần thử cả trường hợp hợp lệ và các biên thời gian. Giới hạn thực tế của giao thức, sản phẩm hoặc nguồn tín hiệu phải được ghi rõ thay vì che bằng một nhãn “trusted”.
+Test both valid cases and time boundaries. Actual limitations of protocols, products, or signal sources must be documented rather than hidden behind a "trusted" label.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-**Biến authentication context thành một cờ duy nhất.** Một giá trị “đã xác thực” làm mất nguồn, phương thức, thời gian và ràng buộc.
+**Turning authentication context into a single flag.** A "logged in" boolean erases source, method, timing, and bindings.
 
-**Dùng thời gian token để chứng minh MFA mới.** Thời điểm phát hành không nhất thiết là thời điểm thực hiện yếu tố cần thiết.
+**Using token issuance time to prove fresh MFA.** Issuance time is not necessarily when the required factor was performed.
 
-**So sánh profile bằng con số hoặc tên.** Chỉ có ý nghĩa nếu các lớp đã được định nghĩa và ánh xạ trong đúng miền tin cậy.
+**Comparing profiles by number or name.** Only meaningful if classes were defined and mapped within the exact trust domain.
 
-**Tin claim trước khi xác minh bằng chứng.** Nội dung đọc được chưa phải nội dung được tin cậy.
+**Trusting claims before verifying evidence.** Readable contents are not yet trusted contents.
 
-**Gộp thiếu dữ liệu với đạt điều kiện.** Cần biểu diễn trạng thái chưa biết và áp dụng chính sách tương ứng.
+**Conflating missing data with satisfied conditions.** Represent unknown states explicitly and apply corresponding policies.
 
-**Làm mới tuổi dữ liệu khi đọc cache.** Độ mới phụ thuộc thời điểm nguồn đánh giá hoặc xác thực, không phải lần cuối ứng dụng đọc bản ghi.
+**Refreshing data age on cache reads.** Freshness depends on when the source evaluated or authenticated, not when the application last read a record.
 
-**Dùng ngữ cảnh tốt để bỏ qua quyền.** Danh tính đáng tin vẫn cần đúng tài sản, phê duyệt và grant.
+**Using strong context to bypass permissions.** A trusted identity still needs the right asset, approvals, and grants.
 
-**Đánh đồng xác thực với ý định giao dịch.** Cần cơ chế ràng buộc hành động riêng nếu muốn chứng minh người dùng chấp thuận nội dung cụ thể.
+**Equating authentication with transaction intent.** Dedicated action-binding mechanisms are needed to prove the user approved specific content.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Authentication context trả lời những câu hỏi nào mà một cờ “đã đăng nhập” không trả lời được?
-2. Vì sao token phát mới không chứng minh lần xác thực mới?
-3. Hai IdP cùng phát một giá trị `acr` có chắc tương đương không?
-4. Nếu claim phương thức bị thiếu, có nên gán profile đặc quyền mặc định không?
-5. Vì sao phải giữ nguồn và phiên bản mapping khi chuẩn hóa?
-6. Bằng chứng xác thực còn mới có vượt qua việc grant đã bị hủy không?
-7. Sự kiện xác thực khác đánh giá truy cập hiện tại như thế nào?
-8. Cần làm gì khi một ngữ cảnh hợp lệ bị dùng cho tài sản hoặc phiên khác?
+1. Which questions does authentication context answer that a "logged in" flag cannot?
+2. Why does a newly issued token not prove a fresh authentication?
+3. Are two IdPs emitting the same `acr` value guaranteed to be equivalent?
+4. If the method claim is missing, should a default privileged profile be assigned?
+5. Why must source and mapping version be preserved during normalization?
+6. Does fresh authentication evidence override a revoked grant?
+7. How does an authentication event differ from a current access evaluation?
+8. What must happen when valid context is used for a different asset or session?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. Ai xác thực, nguồn nào xác minh, phương thức và profile gì, khi nào, cho bên nhận và phiên nào.
-2. Token có thể được phát lại hoặc làm mới từ một phiên cũ.
-3. Không. Cần hiểu ngữ nghĩa và quan hệ tin cậy của từng nguồn.
-4. Không. Cần thêm bằng chứng hoặc xử lý trạng thái chưa đáp ứng theo chính sách.
-5. Để tái dựng cách hệ thống diễn giải dữ liệu tại thời điểm quyết định và phát hiện thay đổi ngoài ý định.
-6. Không. Xác thực không thay thế cấp phép và phê duyệt.
-7. Sự kiện ghi nhận điều đã xảy ra; đánh giá kết hợp nó với hành động và điều kiện hiện tại.
-8. Kiểm tra ràng buộc, từ chối việc sử dụng sai phạm vi và tạo đánh giá mới nếu phù hợp.
+1. Who authenticated, which source verified it, which method and profile, when, and for which audience and session.
+2. A token may be reissued or refreshed from an old session.
+3. No. The semantics and trust relationship of each source must be understood.
+4. No. Require additional evidence or handle unmet status per policy.
+5. To reconstruct how the system interpreted data at decision time and detect unintended changes.
+6. No. Authentication does not replace authorization and approvals.
+7. The event records what occurred; evaluation combines it with the action and current conditions.
+8. Verify bindings, reject out-of-scope usage, and create a new evaluation if appropriate.
 
-## Kết luận
+## Conclusion
 
-Authentication context giúp PAM sử dụng bằng chứng xác thực với đúng ý nghĩa: đúng nguồn, đúng chủ thể, đúng phương thức, đúng thời gian và đúng phiên. Việc chuẩn hóa cần giữ nguồn gốc và tránh biến dữ liệu chưa biết thành mức tin cậy cao.
+Authentication context enables PAM to use authentication evidence with its true meaning: right source, right subject, right method, right time, and right session. Normalization must preserve provenance and avoid turning unknown data into high trust.
 
-Khi ngữ cảnh được kết hợp với quyền tối thiểu, JIT/JEA, phê duyệt, vault và kiểm soát phiên, mỗi quyết định truy cập đặc quyền có thể được giải thích bằng dữ liệu cụ thể. Bằng chứng xác thực là một phần của quyết định đó, còn quyền và rủi ro hiện tại vẫn phải được kiểm tra tại nơi thực thi.
+When context is combined with least privilege, JIT/JEA, approvals, a vault, and session controls, each privileged access decision can be explained with concrete data. Authentication evidence forms one part of that decision, while current permissions and risks must still be checked at enforcement points.

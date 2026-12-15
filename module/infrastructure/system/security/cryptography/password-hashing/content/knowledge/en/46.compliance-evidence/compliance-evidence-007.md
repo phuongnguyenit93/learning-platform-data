@@ -1,188 +1,188 @@
-# Retention của audit cho password hashing
+# Audit Retention for Password Hashing
 
-Retention của audit là chính sách xác định audit log và bằng chứng bảo mật được lưu trong bao lâu, ai được truy cập, cách bảo vệ chúng trong thời gian lưu và cách hủy khi hết hạn. Với hệ thống password hashing, các bản ghi này giúp điều tra thay đổi cấu hình KDF, truy cập kho credential, thao tác với pepper, sự kiện xác thực, nâng cấp hash và xử lý sự cố. Nếu lưu quá ngắn, đội ngũ có thể mất dữ liệu cần cho điều tra hoặc kiểm toán. Nếu lưu quá lâu và không kiểm soát, log có thể trở thành một kho dữ liệu nhạy cảm mới.
+Audit retention is the policy defining how long audit logs and security evidence are retained, who can access them, how they are protected during retention, and how they are destroyed upon expiration. For password hashing systems, these records help investigate KDF configuration changes, credential store access, pepper operations, authentication events, hash upgrades, and incident response. If retained too briefly, teams may lose data needed for investigations or audits. If retained too long without controls, logs can turn into a new repository of sensitive data.
 
-Không có một thời hạn duy nhất phù hợp với mọi tổ chức hoặc mọi loại log. Thời hạn phải được xác định theo mục đích sử dụng, yêu cầu pháp lý và hợp đồng áp dụng, thời gian phát hiện sự cố, nhu cầu điều tra, mức độ nhạy cảm và chi phí lưu trữ. Bằng chứng cần thể hiện rõ quyết định này và được rà soát khi hệ thống hoặc yêu cầu thay đổi.
+There is no single retention period suitable for every organization or every log type. Retention must be determined based on intended purpose, applicable legal and contractual requirements, incident detection dwell time, investigative needs, data sensitivity, and storage cost. Evidence must clearly document these decisions and be reviewed whenever systems or requirements change.
 
-## 1. Phân biệt audit log, operational log và evidence
+## 1. Distinguishing Audit Logs, Operational Logs, and Evidence
 
-Ba loại dữ liệu thường bị gom chung nhưng có mục đích và vòng đời khác nhau:
+Three categories of data are frequently grouped together yet serve different purposes and lifecycles:
 
-| Loại dữ liệu | Nội dung điển hình | Mục đích chính |
+| Data Category | Typical Contents | Primary Purpose |
 |---|---|---|
-| Audit log | Ai thực hiện hành động gì, trên đối tượng nào, khi nào, kết quả ra sao; thay đổi cấu hình và quyền truy cập | Truy nguyên hành động, phát hiện thay đổi trái phép và chứng minh trách nhiệm |
-| Operational/security log | Lỗi xác minh, timeout, rate limit, trạng thái KDF worker, lỗi kho hash và dependency | Giám sát vận hành, phát hiện bất thường và khắc phục sự cố |
-| Compliance evidence | Chính sách, cấu hình runtime đã làm sạch, phê duyệt, test report, benchmark, manifest và bản trích xuất log | Chứng minh một kiểm soát hoạt động trong phạm vi và thời gian được đánh giá |
+| Audit log | Who performed what action, on which object, when, with what outcome; configuration and permission changes | Attribute actions, detect unauthorized changes, and demonstrate accountability |
+| Operational / security log | Verification errors, timeouts, rate limits, KDF worker status, hash store and dependency errors | Operational monitoring, anomaly detection, and troubleshooting |
+| Compliance evidence | Policies, sanitized runtime configs, approvals, test reports, benchmarks, manifests, and log extracts | Prove a control operated within the assessed scope and period |
 
-Audit log thường là bản ghi sự kiện liên tục. Evidence có thể là bản trích xuất hoặc gói tài liệu được tạo từ nhiều nguồn tại một thời điểm đánh giá. Không nên chỉ lưu ảnh chụp dashboard rồi xóa log gốc nếu log gốc là nguồn duy nhất có thể xác minh sự kiện. Ngược lại, không cần giữ toàn bộ log vận hành thô trong gói evidence nếu bản tổng hợp đã đủ cho mục đích kiểm toán.
+Audit logs are typically continuous event streams. Evidence may be an extract or document bundle assembled from multiple sources at an assessment point. Do not save only dashboard screenshots and delete underlying logs if raw logs are the only authoritative source capable of verifying events. Conversely, there is no need to retain entire raw operational logs inside an evidence package if summaries suffice for audit purposes.
 
-Trong hệ thống password hashing, ví dụ audit event gồm: thay đổi thuật toán hoặc tham số KDF, thay đổi quyền truy cập secret manager, xoay vòng pepper, thay đổi chính sách rehash, triển khai phiên bản xác thực mới và thay đổi retention rule. Operational event có thể gồm kết quả verify, độ trễ, lỗi thư viện hoặc hàng đợi KDF. Các sự kiện này cần được phân loại trước khi quyết định thời hạn lưu.
+In a password hashing system, examples of audit events include: changing KDF algorithms or parameters, changing secret manager permissions, rotating a pepper, updating rehash policies, deploying new authentication versions, and modifying retention rules. Operational events may include verification outcomes, latencies, library errors, or KDF queue depths. These events must be classified before determining retention durations.
 
-## 2. Xác định phạm vi bản ghi cần lưu
+## 2. Defining Scope of Records to Retain
 
-Hãy lập danh mục nguồn dữ liệu trước khi đặt retention. Danh mục nên ghi chủ sở hữu, hệ thống tạo dữ liệu, loại sự kiện, phân loại dữ liệu, nơi lưu, người có quyền truy cập và thời điểm bắt đầu tính thời hạn.
+Build an inventory of data sources before setting retention rules. The inventory should capture the owner, generating system, event type, data classification, storage location, authorized readers, and retention start trigger.
 
-| Nguồn | Sự kiện nên lưu | Điều cần tránh |
+| Source | Events to Retain | What to Avoid |
 |---|---|---|
-| Dịch vụ xác thực | Đăng nhập thành công/thất bại ở mức sự kiện, lỗi nội bộ, rate limit, kết quả thu hồi session | Mật khẩu, password hash, cookie, access/refresh token hoặc OTP |
-| Kho credential | Thay đổi bản ghi hash, migration, truy cập quản trị và lỗi đọc/ghi | Dump bản ghi người dùng hoặc giá trị hash thật trong audit log |
-| Cấu hình KDF | Thay đổi thuật toán, tham số, phiên bản thư viện, định dạng hash và chính sách rehash | Secret hoặc biến môi trường có chứa thông tin xác thực |
-| KMS/HSM/secret manager | Thao tác tạo, sử dụng, xoay vòng, vô hiệu hóa khóa; principal và kết quả truy cập | Key material, pepper hoặc giá trị secret |
-| CI/CD và nền tảng triển khai | Commit, phê duyệt, artifact, phiên bản triển khai và người thực hiện | Token pipeline, credential deploy hoặc log có secret |
-| Hệ thống giám sát | Thay đổi alert, dashboard, quyền và cấu hình lưu metric | Nhãn metric có email, account ID, token hoặc giá trị cardinality cao |
-| Kho evidence | Manifest, checksum, phê duyệt, báo cáo test và bản xuất đã làm sạch | Bản sao dữ liệu nhạy cảm không cần thiết cho mục đích chứng minh |
+| Authentication service | Event-level login successes/failures, internal errors, rate limits, session revocation outcomes | Passwords, password hashes, cookies, access/refresh tokens, or OTPs |
+| Credential store | Hash record updates, migrations, administrative access, and read/write errors | Dumping user records or real hash values into audit logs |
+| KDF configuration | Changes to algorithm, parameters, library version, hash format, and rehash policy | Secrets or environment variables containing credentials |
+| KMS/HSM/secret manager | Key creation, usage, rotation, deactivation; principal and access outcome | Key material, peppers, or secret values |
+| CI/CD and deployment platforms | Commits, approvals, artifacts, deployed versions, and executors | Pipeline tokens, deployment credentials, or logs containing secrets |
+| Monitoring systems | Changes to alerts, dashboards, permissions, and metric retention settings | Metric labels containing emails, account IDs, tokens, or high-cardinality values |
+| Evidence repository | Manifests, checksums, approvals, test reports, and sanitized exports | Unnecessary copies of sensitive data beyond evidentiary need |
 
-Không bật ghi log chi tiết cho mọi thao tác chỉ vì hệ thống có thể ghi nhận chúng. Trước tiên hãy xác định câu hỏi điều tra mà log cần trả lời. Nếu không có mục đích rõ ràng, dữ liệu đó có thể làm tăng chi phí và rủi ro riêng tư mà không cải thiện khả năng kiểm soát.
+Do not enable verbose logging for every operation merely because the system can capture it. First identify the investigative questions the logs must answer. Without a clear purpose, excess data increases cost and privacy risk without improving control assurance.
 
-## 3. Chọn thời hạn lưu theo mục đích và rủi ro
+## 3. Selecting Retention Periods by Purpose and Risk
 
-Thời hạn lưu nên được phê duyệt cho từng nhóm bản ghi, không áp dụng máy móc một con số cho toàn bộ dữ liệu. Khi lựa chọn, cân nhắc:
+Retention periods must be approved per record group rather than mechanically applying one number across all data. When choosing durations, consider:
 
-- **Yêu cầu áp dụng:** luật, quy định ngành, hợp đồng khách hàng, chính sách nội bộ và yêu cầu kiểm toán có thể quy định thời hạn hoặc khả năng cung cấp bằng chứng.
-- **Thời gian phát hiện sự cố:** một sự cố credential có thể chỉ được phát hiện sau nhiều tuần hoặc nhiều tháng; log cần bao phủ đủ khoảng thời gian để điều tra.
-- **Mức độ nhạy cảm:** log chứa định danh hoặc thông tin truy cập cần được giữ tối thiểu và có kiểm soát chặt hơn.
-- **Mục đích sử dụng:** dữ liệu phục vụ phát hiện tức thời, điều tra sự cố, kiểm toán định kỳ hoặc hồ sơ thay đổi có nhu cầu lưu khác nhau.
-- **Khả năng tìm kiếm và phục hồi:** dữ liệu lưu lâu trong kho lạnh vẫn cần có cách truy xuất, giải mã và xác minh tính toàn vẹn khi được yêu cầu.
-- **Chi phí và rủi ro tích lũy:** lưu giữ lâu làm tăng chi phí, phạm vi ảnh hưởng nếu kho log bị lộ và nghĩa vụ quản lý dữ liệu.
+- **Applicable requirements:** laws, industry regulations, customer contracts, internal policies, and audit mandates may specify retention durations or evidence availability.
+- **Incident detection dwell time:** a credential incident may only be discovered weeks or months later; logs must cover enough history to support investigation.
+- **Sensitivity level:** logs holding identifiers or access details require minimization and tighter controls.
+- **Intended use:** data supporting real-time detection, incident investigation, periodic audits, or change history have distinct retention needs.
+- **Searchability and recovery:** data archived long-term in cold storage must remain retrievable, decryptable, and integrity-verifiable when requested.
+- **Accumulated cost and risk:** long retention increases storage cost, blast radius if logs are breached, and data governance obligations.
 
-Ví dụ minh họa cho cách chia tầng, không phải thời hạn bắt buộc hoặc khuyến nghị pháp lý:
+Illustrative example of tiering, not a mandatory duration or legal recommendation:
 
-| Tầng lưu | Ví dụ dữ liệu | Cách sử dụng |
+| Storage Tier | Example Data | Usage |
 |---|---|---|
-| Trực tuyến | Log xác thực và cảnh báo gần đây | Truy vấn nhanh khi trực vận hành và xử lý cảnh báo |
-| Lưu trữ trung hạn | Audit event, thay đổi cấu hình, log bảo mật đã lọc | Điều tra sự cố được phát hiện trễ và rà soát định kỳ |
-| Lưu trữ dài hạn | Evidence đã phê duyệt, manifest, hồ sơ thay đổi quan trọng | Kiểm toán, chứng minh lịch sử kiểm soát và yêu cầu lưu hồ sơ |
-| Hết hạn/chờ xử lý | Bản ghi đến ngày hủy hoặc đang bị legal hold | Được rà soát để hủy, gia hạn có lý do hoặc giữ theo lệnh bảo toàn |
+| Hot / Online | Recent authentication logs and alerts | Fast querying during on-call operations and alert triage |
+| Warm / Medium-term archive | Audit events, configuration changes, filtered security logs | Investigating delayed-detection incidents and periodic reviews |
+| Long-term archive | Approved evidence, manifests, major change records | Audits, historical control proof, and records retention obligations |
+| Expired / Pending disposition | Records past destruction date or under legal hold | Reviewed for destruction, justified extension, or preservation hold |
 
-Một lịch lưu nội bộ có thể đặt thời hạn khác nhau cho log vận hành thô, audit event quản trị, bằng chứng phê duyệt và hồ sơ sự cố. Mọi con số trong lịch phải có căn cứ, chủ sở hữu và ngày rà soát. Không suy ra thời hạn từ ví dụ trong tài liệu này.
+An internal schedule may assign different durations to raw operational logs, administrative audit events, approval evidence, and incident case files. Every number in the schedule must have a rationale, an owner, and a review date. Do not infer mandatory retention lengths from illustrative examples in this document.
 
-## 4. Định nghĩa vòng đời và mốc tính thời hạn
+## 4. Defining Lifecycles and Retention Start Triggers
 
-Chính sách cần ghi rõ khi nào đồng hồ retention bắt đầu. Một số mốc thường dùng:
+Policy must specify when the retention clock starts ticking. Common triggers include:
 
-- **Event time:** thời điểm sự kiện thực sự xảy ra; phù hợp với log vận hành và audit event.
-- **Collection time:** thời điểm hệ thống tập trung nhận bản ghi; hữu ích khi dữ liệu được chuyển từ thiết bị ngoại tuyến hoặc nguồn có độ trễ.
-- **Case closure:** thời điểm sự cố được đóng; có thể dùng cho hồ sơ sự cố nếu chính sách yêu cầu lưu một khoảng thời gian sau khi đóng.
-- **Approval/effective date:** ngày chính sách hoặc cấu hình được phê duyệt/có hiệu lực; phù hợp với hồ sơ thay đổi và quyết định kiểm soát.
+- **Event time:** when the event actually occurred; appropriate for operational logs and audit events.
+- **Collection time:** when the central system received the record; helpful when data arrives from offline devices or delayed sources.
+- **Case closure:** when an incident closed; useful for incident files if policy requires keeping records for a period post-closure.
+- **Approval / effective date:** when a policy or configuration was approved or took effect; appropriate for change records and control decisions.
 
-Không thay thế event time bằng collection time mà không lưu cả hai. Đồng hồ nguồn có thể lệch hoặc log đến trễ; ghi timestamp UTC, múi giờ gốc nếu cần, thời gian nhận, nguồn phát và độ tin cậy đồng hồ. Đồng bộ thời gian giữa ứng dụng, cơ sở dữ liệu, KMS/HSM, hệ thống CI/CD và nền tảng log để có thể dựng lại trình tự sự kiện.
+Do not replace event time with collection time without preserving both. Source clocks may drift or logs may arrive late; store UTC timestamps, original timezone if needed, ingestion time, emitting source, and clock reliability. Synchronize time across applications, databases, KMS/HSM, CI/CD systems, and logging platforms so event sequences can be accurately reconstructed.
 
-Một record retention nên xác định ít nhất: loại dữ liệu, mục đích, chủ sở hữu, hệ thống lưu, thời hạn, sự kiện bắt đầu tính, yêu cầu pháp lý/hợp đồng liên quan, quyền truy cập, biện pháp bảo vệ, cách hủy và ngoại lệ. Nếu dữ liệu phục vụ nhiều mục đích, hãy ghi rõ mục đích nào cần thời hạn dài hơn và có thể tách bản ghi hay không.
+A retention record should specify at minimum: data type, purpose, owner, storage system, duration, start trigger, applicable legal/contractual requirements, access permissions, safeguards, destruction method, and exceptions. If data serves multiple purposes, document which purpose dictates the longer retention and whether records can be separated.
 
-## 5. Bảo vệ audit log trong thời gian lưu
+## 5. Protecting Audit Logs During Retention
 
-Audit log chỉ có giá trị nếu người không có thẩm quyền không thể đọc, sửa hoặc xóa mà không để lại dấu vết. Cần kết hợp nhiều biện pháp:
+Audit logs have value only if unauthorized parties cannot read, modify, or delete them without leaving a trace. Combine multiple safeguards:
 
-### Kiểm soát quyền truy cập
+### Access Controls
 
-- Chỉ cấp quyền theo vai trò và nhiệm vụ; tách người quản trị hệ thống tạo log khỏi người có quyền xóa hoặc thay đổi kho lưu.
-- Dùng tài khoản dịch vụ riêng, xác thực mạnh và quyền tối thiểu cho pipeline thu thập.
-- Ghi audit cả hoạt động đọc, xuất, thay đổi retention, tạo legal hold và hủy dữ liệu.
-- Rà soát quyền định kỳ và thu hồi quyền khi nhân sự chuyển vai trò hoặc rời tổ chức.
-- Hạn chế tải xuống hàng loạt; mọi bản xuất cần có người chịu trách nhiệm và mục đích rõ ràng.
+- Grant permissions strictly by role and duty; separate administrators of log-producing systems from individuals authorized to delete or modify the archive.
+- Use dedicated service accounts with strong authentication and least privilege for collection pipelines.
+- Audit reads, exports, retention modifications, legal hold placements, and data destruction.
+- Review permissions periodically and revoke access when personnel change roles or leave the organization.
+- Restrict bulk downloads; every export must have an accountable owner and clear purpose.
 
-### Tính toàn vẹn và chống sửa đổi
+### Integrity and Tamper Resistance
 
-Có thể dùng kho lưu trữ append-only hoặc immutable/WORM, versioning, chính sách retention lock và kiểm soát quyền xóa. Với tệp evidence, tạo manifest và checksum SHA-256; với luồng sự kiện, có thể gom bản ghi theo lô và ký manifest hoặc dùng hash chain để phát hiện sửa đổi hay thiếu đoạn dữ liệu.
+Use append-only or immutable/WORM storage, versioning, retention locks, and deletion controls. For evidence files, generate manifests and SHA-256 checksums; for event streams, batch records and sign manifests or use hash chains to detect alterations or missing segments.
 
-Checksum đơn lẻ chỉ cho biết nội dung hiện tại có khớp với giá trị checksum đã lưu hay không. Nếu kẻ tấn công sửa được cả tệp lẫn checksum, nó không chứng minh được tính toàn vẹn. Vì vậy, lưu checksum ở miền bảo vệ độc lập, ký manifest bằng khóa được quản lý riêng hoặc dùng kho immutable có audit trail.
+A standalone checksum only indicates whether current contents match the stored digest. If an attacker can alter both the file and the checksum, integrity is not proven. Therefore, store checksums in an independent protection domain, sign manifests using separately managed keys, or use immutable storage with an audit trail.
 
-### Mã hóa và quản lý khóa lưu trữ
+### Encryption and Archive Key Management
 
-Mã hóa log khi truyền và khi lưu. Khóa mã hóa archive phải được quản lý độc lập với kho dữ liệu, có phân quyền, audit, xoay vòng và kế hoạch phục hồi. Xoay vòng khóa cần bảo đảm bản ghi cũ vẫn có thể giải mã trong toàn bộ thời hạn lưu; khi hủy dữ liệu bằng crypto-erasure, cần xác minh không còn bản sao khóa hoặc bản sao plaintext ngoài phạm vi.
+Encrypt logs in transit and at rest. Archive encryption keys must be managed independently from the data store, with authorization controls, auditing, rotation, and recovery plans. Key rotation must ensure older records remain decryptable throughout their retention period; when destroying data via crypto-erasure, verify no out-of-scope copies of keys or plaintext remain.
 
-Không mã hóa log theo cách khiến chỉ một cá nhân có thể giải mã hoặc khôi phục. Quy trình break-glass phải có phê duyệt, ghi nhận và rà soát sau sử dụng. Kiểm thử định kỳ khả năng phục hồi archive, vì bản sao được mã hóa nhưng mất khóa giải mã cũng đồng nghĩa mất evidence.
+Do not encrypt logs in a way that only a single individual can decrypt or recover them. Break-glass procedures require approval, logging, and post-use review. Periodically test archive recovery, because encrypted backups whose decryption keys are lost equate to lost evidence.
 
-## 6. Giảm dữ liệu nhạy cảm trong audit
+## 6. Minimizing Sensitive Data in Audits
 
-Đừng ghi bí mật rồi trông chờ retention xử lý rủi ro. Thiết kế sự kiện để không chứa bí mật ngay từ đầu.
+Do not log secrets and hope retention limits will fix the risk. Design events to exclude secrets from the start.
 
-| Dữ liệu | Quy tắc ghi log |
+| Data | Logging Rule |
 |---|---|
-| Mật khẩu đầu vào | Không ghi dưới bất kỳ hình thức nào |
-| Password hash và salt của người dùng thật | Không ghi vào application/audit log; chỉ lưu trong kho credential được bảo vệ |
-| Pepper, private key, secret và key material | Không ghi giá trị; chỉ ghi loại thao tác, key reference an toàn, principal và kết quả |
-| Cookie, access token, refresh token, OTP, recovery code | Không ghi giá trị; nếu cần tương quan, dùng mã sự kiện hoặc định danh đã được thiết kế an toàn |
-| Email, username, account ID, IP | Chỉ ghi khi có mục đích rõ; cân nhắc pseudonymization, masking, phân vùng quyền truy cập và thời hạn ngắn hơn |
-| Tham số KDF và phiên bản chính sách | Có thể ghi nếu không chứa secret; giữ đủ ngữ cảnh để tái dựng cấu hình tại thời điểm sự kiện |
+| Input passwords | Never log in any form |
+| Real user password hashes and salts | Never log to application/audit logs; keep solely in protected credential stores |
+| Peppers, private keys, secrets, and key material | Never log values; log only operation type, safe key reference, principal, and outcome |
+| Cookies, access tokens, refresh tokens, OTPs, recovery codes | Never log values; use event IDs or safely designed identifiers if correlation is needed |
+| Emails, usernames, account IDs, IPs | Log only with clear purpose; consider pseudonymization, masking, access partitioning, and shorter retention |
+| KDF parameters and policy versions | Safe to log if containing no secrets; retain enough context to reconstruct config at event time |
 
-Với sự kiện xác thực, trường hữu ích có thể gồm timestamp, service/version, event type, kết quả đã chuẩn hóa, policy version, correlation ID và lý do lỗi không nhạy cảm. Nếu cần liên kết nhiều sự kiện của cùng tài khoản, dùng mã giả danh có khóa HMAC riêng cho mục đích audit, xoay khóa theo kế hoạch và hạn chế quyền truy cập mapping. Không dùng hash đơn giản của email làm mã giả danh vì email có thể bị đoán từ không gian giá trị nhỏ.
+For authentication events, useful fields include timestamp, service/version, event type, standardized outcome, policy version, correlation ID, and non-sensitive failure reason. If events for the same account must be correlated, use a pseudonym generated with a dedicated audit HMAC key, rotate that key on schedule, and restrict access to the mapping. Do not use a plain hash of an email as a pseudonym because emails can be guessed from a small value space.
 
-Việc giảm dữ liệu phải giữ đủ thông tin để điều tra. Ví dụ, ghi `password_verify_result=mismatch` hoặc `error=credential_store_timeout` hữu ích hơn ghi toàn bộ request chứa thông tin đăng nhập. Phân biệt mật khẩu không khớp với lỗi nội bộ để không biến log vận hành thành danh sách mật khẩu thử.
+Data minimization must retain enough information for investigation. For example, logging `password_verify_result=mismatch` or `error=credential_store_timeout` is more useful than logging entire requests containing credentials. Distinguish password mismatches from internal errors so operational logs do not turn into lists of attempted passwords.
 
-## 7. Hủy dữ liệu hết hạn và xử lý legal hold
+## 7. Destroying Expired Data and Handling Legal Holds
 
-Khi hết thời hạn, dữ liệu phải được hủy theo quy trình có kiểm soát. Xóa khỏi dashboard hoặc khỏi chỉ mục tìm kiếm không có nghĩa dữ liệu đã biến mất khỏi kho lưu, bản sao lưu, snapshot hoặc bản xuất của người dùng.
+Once expired, data must be destroyed through a controlled workflow. Deleting from dashboards or search indexes does not mean data disappeared from archives, backups, snapshots, or user exports.
 
-Quy trình hủy nên gồm:
+A destruction workflow should include:
 
-1. Xác định tập dữ liệu hết hạn theo loại, phạm vi, thời điểm bắt đầu và phiên bản retention policy.
-2. Kiểm tra legal hold, yêu cầu điều tra, tranh chấp, kiểm toán đang diễn ra hoặc nghĩa vụ lưu khác.
-3. Xin phê duyệt theo chính sách; tách dữ liệu được giữ lại hợp pháp khỏi tập dữ liệu sẽ hủy.
-4. Hủy bản chính, bản sao, replica, index, cache và bản xuất do tổ chức kiểm soát theo lịch vòng đời.
-5. Ghi lại kết quả hủy, thời gian, phương thức, phạm vi, người thực hiện và ngoại lệ.
-6. Xác minh rằng dữ liệu không còn truy cập được qua các đường truy xuất thông thường và sẽ hết khỏi backup theo lịch đã công bố.
+1. Identify the expired dataset by type, scope, start trigger, and retention policy version.
+2. Check for legal holds, active investigations, disputes, ongoing audits, or other preservation obligations.
+3. Obtain approval per policy; separate legally preserved data from the dataset slated for destruction.
+4. Destroy primary copies, replicas, indexes, caches, and organization-controlled exports per lifecycle schedule.
+5. Record the destruction outcome, timestamp, method, scope, executor, and exceptions.
+6. Verify data is no longer accessible via normal retrieval paths and will age out of backups on the published schedule.
 
-Nếu có legal hold, tạm dừng hủy đúng phạm vi dữ liệu liên quan và ghi nhận người ra lệnh, căn cứ, ngày bắt đầu, chủ sở hữu và điều kiện gỡ hold. Không mở rộng hold sang mọi log nếu không cần thiết. Khi hold được gỡ, tính lại thời hạn còn lại theo chính sách và lưu bằng chứng phê duyệt.
+When a legal hold applies, suspend destruction strictly for the relevant data scope and document the issuer, legal basis, start date, owner, and release conditions. Do not unnecessarily broaden holds across all logs. Once a hold is lifted, recalculate remaining retention per policy and store approval evidence.
 
-Với backup bất biến hoặc bản sao lưu ngoại tuyến, có thể không hỗ trợ xóa từng record ngay lập tức. Khi đó, chính sách phải mô tả rõ thời gian dữ liệu còn tồn tại trong backup, biện pháp ngăn phục hồi trái phép và cách bảo đảm dữ liệu hết hạn không quay trở lại hệ thống sau restore. Sau khi phục hồi backup, cần áp dụng lại danh sách xóa hoặc tombstone để thực hiện các yêu cầu hủy đã ghi nhận.
+Immutable backups or offline copies may not support immediate per-record deletion. In those cases, policy must state how long data persists in backups, safeguards against unauthorized recovery, and how to ensure expired data does not re-enter systems upon restore. After restoring a backup, reapply deletion lists or tombstones to enforce recorded destruction requests.
 
-Crypto-erasure có thể là một phương thức khi dữ liệu được mã hóa bằng khóa riêng cho phạm vi cần hủy, nhưng chỉ được xem là hiệu quả khi mọi bản sao khóa và bản rõ đã được kiểm soát. Không dùng việc xóa một key reference hoặc xóa key khỏi giao diện quản trị làm bằng chứng duy nhất rằng dữ liệu đã bị hủy.
+Crypto-erasure can be an option when data is encrypted with a dedicated key for the deletion scope, yet it is effective only when all key copies and plaintext copies are accounted for. Do not treat deleting a key reference or removing a key from a UI console as sole proof that data was destroyed.
 
-## 8. Áp dụng retention cho các loại dữ liệu password hashing
+## 8. Applying Retention Across Password Hashing Data Types
 
-Một bảng lịch lưu là điểm bắt đầu để chủ sở hữu dữ liệu và bộ phận pháp chế/bảo mật phê duyệt. Các nhóm dưới đây cần thời hạn riêng:
+A retention schedule table serves as a starting point for data owners and legal/security teams to approve. The categories below require distinct durations:
 
-| Nhóm dữ liệu | Ví dụ | Điểm cần quyết định |
+| Data Category | Examples | Decisions Required |
 |---|---|---|
-| Auth/security events | Đăng nhập, verify mismatch/error, rate limit, thu hồi session | Cần bao phủ thời gian phát hiện sự cố và điều tra; giảm định danh trực tiếp |
-| Privileged audit | Thay đổi KDF policy, quyền DB, secret access, cấu hình MFA và logging | Lưu theo yêu cầu trách nhiệm quản trị và kiểm toán; bảo vệ chống sửa đổi |
-| KMS/HSM audit | Sử dụng, xoay vòng, vô hiệu hóa khóa và thay đổi quyền | Phối hợp với chính sách khóa và điều tra; tuyệt đối không lưu key material |
-| Change/deployment record | Commit, phê duyệt, CI run, image và release | Giữ liên kết giữa cấu hình được duyệt và cấu hình thực tế |
-| Benchmark/test evidence | Test salt/verify/rehash, benchmark KDF và kiểm thử rate limit | Lưu theo chu kỳ đánh giá và vòng đời phiên bản; ghi điều kiện chạy |
-| Incident case file | Timeline, quyết định, phạm vi, bản trích xuất log và kết quả khắc phục | Xem xét thời hạn sau khi đóng sự cố, legal hold và yêu cầu điều tra |
-| Compliance evidence bundle | Manifest, checksum, policy, runtime report và phê duyệt | Lưu theo chu kỳ kiểm toán/hợp đồng và chính sách hồ sơ |
+| Auth / security events | Logins, verify mismatches/errors, rate limits, session revocations | Must cover incident dwell time and investigations; minimize direct identifiers |
+| Privileged audit | KDF policy changes, DB permissions, secret access, MFA and logging config | Retain per administrative accountability and audit mandates; protect against tampering |
+| KMS / HSM audit | Key usage, rotation, deactivation, and permission changes | Align with key policy and investigations; never store key material |
+| Change / deployment records | Commits, approvals, CI runs, images, and releases | Maintain link between approved config and live config |
+| Benchmark / test evidence | Salt/verify/rehash tests, KDF benchmarks, and rate-limit tests | Retain per assessment cycle and version lifecycle; record execution conditions |
+| Incident case files | Timelines, decisions, scope, log extracts, and remediation results | Consider post-closure retention, legal holds, and investigative needs |
+| Compliance evidence bundles | Manifests, checksums, policies, runtime reports, and approvals | Retain per audit/contractual cycles and records policy |
 
-Không dùng cùng một retention cho toàn bộ nhóm chỉ để đơn giản hóa vận hành. Ví dụ, log chi tiết có định danh có thể cần thời hạn ngắn hơn hồ sơ phê duyệt cấu hình đã làm sạch. Một hồ sơ thay đổi có thể được giữ lâu hơn log request thô vì nó chứng minh quyết định quản trị mà không cần lưu toàn bộ hoạt động người dùng.
+Do not apply a single retention period across every category merely to simplify operations. For example, detailed logs with identifiers may require shorter retention than sanitized configuration approvals. A change record may be kept longer than raw request logs because it proves governance decisions without storing full user activity.
 
-## 9. Kiểm thử chính sách retention
+## 9. Testing Retention Policies
 
-Retention policy cần được kiểm thử như một kiểm soát vận hành. Có thể thực hiện trên môi trường thử nghiệm với dữ liệu giả:
+Retention policies must be tested like any operational control. Testing can run in staging/test environments using synthetic data:
 
-1. Tạo audit event có timestamp đã biết và xác nhận event được chuyển tới đúng kho, đúng phân loại và đúng mốc bắt đầu tính retention.
-2. Kiểm tra quyền đọc, xuất, sửa, xóa và thay đổi retention; xác nhận người không có quyền bị từ chối và thao tác quản trị được ghi audit.
-3. Thử sửa hoặc xóa bản ghi trong kho immutable; xác nhận thao tác bị chặn hoặc có cảnh báo và dấu vết.
-4. Xác minh checksum/chữ ký của evidence bundle; thử trên một bản sao đã thay đổi để xác nhận cơ chế phát hiện sai khác.
-5. Mô phỏng dữ liệu đến trễ và đồng hồ lệch; xác nhận event time và collection time được giữ riêng.
-6. Tạo bản ghi đã hết hạn và một bản ghi đang legal hold; xác nhận chỉ bản ghi đủ điều kiện được đưa vào quy trình hủy.
-7. Kiểm tra bản sao lưu, replica, index và quy trình restore để bảo đảm dữ liệu đã xóa không tự xuất hiện lại ngoài chính sách.
-8. Thử phục hồi archive đã mã hóa bằng quy trình break-glass được phê duyệt; xác nhận khóa và quyền khôi phục vẫn hoạt động.
-9. Rà soát báo cáo hủy để xác nhận có phạm vi, thời gian, người thực hiện, phương thức và ngoại lệ.
+1. Generate an audit event with a known timestamp and confirm it routes to the proper store, classification, and retention start trigger.
+2. Test read, export, edit, delete, and retention-change permissions; confirm unauthorized users are denied and admin actions are audited.
+3. Attempt to modify or delete a record in immutable storage; confirm the action is blocked or generates an alert and audit trail.
+4. Verify checksums/signatures on an evidence bundle; test against an altered copy to confirm tampering is detected.
+5. Simulate delayed arrivals and clock skew; confirm event time and collection time are preserved separately.
+6. Create an expired record and a record under legal hold; confirm only eligible records enter the destruction workflow.
+7. Check backups, replicas, indexes, and restore workflows to ensure deleted data does not reappear outside policy.
+8. Test recovering an encrypted archive using the approved break-glass procedure; confirm keys and recovery permissions still work.
+9. Review destruction reports to verify scope, timestamp, executor, method, and exceptions are documented.
 
-Không thử xóa dữ liệu production để kiểm tra retention. Dùng bản sao hoặc dữ liệu thử nghiệm trong môi trường được kiểm soát, và xác minh các tác vụ tự động trước khi bật cho dữ liệu thật.
+Never test deletion against live production data to validate retention. Use copies or synthetic test data in a controlled environment, and verify automated jobs before enabling them on real data.
 
-## 10. Theo dõi hiệu quả retention
+## 10. Monitoring Retention Effectiveness
 
-Các chỉ số giúp phát hiện log bị thiếu, lưu quá hạn hoặc hủy không đúng quy trình:
+Metrics help detect missing logs, overdue retention, or faulty destruction workflows:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `audit_events_ingested_total` | Số audit event được tiếp nhận theo nguồn và kết quả |
-| `audit_ingestion_lag_seconds` | Độ trễ từ event time tới collection time |
-| `audit_archive_bytes` | Dung lượng archive theo loại dữ liệu và môi trường |
-| `audit_retention_expired_records` | Số record đã đến hạn xử lý |
-| `audit_deletion_failures_total` | Số lần hủy thất bại hoặc chưa hoàn tất |
-| `audit_legal_hold_records` | Số record đang chịu legal hold theo phạm vi được phép báo cáo |
-| `audit_integrity_check_failures_total` | Lỗi xác minh checksum, chữ ký hoặc chuỗi hash |
-| `audit_restore_test_last_success_timestamp` | Thời điểm kiểm thử phục hồi archive thành công gần nhất |
+| `audit_events_ingested_total` | Count of ingested audit events by source and outcome |
+| `audit_ingestion_lag_seconds` | Delay from event time to collection time |
+| `audit_archive_bytes` | Archive volume by data category and environment |
+| `audit_retention_expired_records` | Number of records reaching disposition deadline |
+| `audit_deletion_failures_total` | Count of failed or incomplete deletions |
+| `audit_legal_hold_records` | Count of records under legal hold within reportable scope |
+| `audit_integrity_check_failures_total` | Failures verifying checksums, signatures, or hash chains |
+| `audit_restore_test_last_success_timestamp` | Timestamp of last successful archive recovery test |
 
-Metric không nên chứa account ID, email, session ID hoặc token. Dùng nhãn có tập giá trị nhỏ như `source`, `record_type`, `environment` và `result`. Cảnh báo khi pipeline mất dữ liệu, độ trễ ingest vượt ngưỡng, bản ghi hết hạn không được xử lý, integrity check thất bại hoặc kiểm thử restore quá hạn.
+Metrics must not contain account IDs, emails, session IDs, or tokens. Use low-cardinality labels such as `source`, `record_type`, `environment`, and `result`. Alert when pipelines drop data, ingestion lag crosses thresholds, expired records go unprocessed, integrity checks fail, or restore tests are overdue.
 
-Báo cáo định kỳ nên cho biết dữ liệu nào đang được lưu, tỷ lệ bản ghi có metadata đầy đủ, số ngoại lệ/legal hold, kết quả hủy, lỗi integrity và chi phí lưu trữ. Chủ sở hữu cần xem xét cả nguy cơ lưu quá hạn lẫn nguy cơ hủy quá sớm.
+Periodic reports should show what data is stored, the percentage of records with complete metadata, exception/legal hold counts, destruction outcomes, integrity errors, and storage costs. Owners must watch for both over-retention risks and premature deletion risks.
 
-## 11. Ví dụ một mục retention trong hồ sơ kiểm soát
+## 11. Example Retention Entry in Control Records
 
-Ví dụ minh họa về một mục trong danh mục retention:
+Illustrative example of an entry in a retention catalog:
 
 ```yaml
 record_class: privileged-password-config-audit
@@ -216,34 +216,34 @@ review:
   owner_review_frequency: "[approved review interval]"
 ```
 
-Các giá trị trong ngoặc vuông phải được thay bằng thời hạn và chu kỳ rà soát đã được phê duyệt. Đây là ví dụ cấu trúc, không phải chính sách đã được tổ chức thông qua. Một mục thực tế nên tham chiếu quyết định phê duyệt, yêu cầu áp dụng và runbook hủy dữ liệu.
+Values in square brackets must be replaced with approved durations and review intervals. This is a structural example, not an organizationally ratified policy. A live entry should reference the approval decision, applicable requirements, and data destruction runbook.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Dùng một thời hạn cho mọi log:** không phản ánh khác biệt về mục đích, độ nhạy cảm và yêu cầu lưu hồ sơ.
-- **Lưu vô thời hạn vì “có thể cần”:** làm tăng chi phí, rủi ro riêng tư và phạm vi thiệt hại nếu kho log bị lộ.
-- **Không lưu đủ lâu để phát hiện sự cố trễ:** khiến nhóm điều tra thiếu dữ liệu để dựng timeline.
-- **Chỉ xóa khỏi giao diện hoặc chỉ mục:** dữ liệu vẫn có thể tồn tại trong archive, backup, replica hoặc bản xuất.
-- **Không áp dụng legal hold có kiểm soát:** có thể hủy dữ liệu cần bảo toàn hoặc giữ quá rộng ngoài phạm vi.
-- **Cho cùng một quản trị viên quyền tạo và xóa log:** làm giảm khả năng phát hiện hành vi sửa đổi trái phép.
-- **Tin checksum đặt cạnh tệp là đủ:** kẻ có quyền sửa cả hai có thể thay đổi bằng chứng mà không bị phát hiện.
-- **Không kiểm tra khóa archive:** dữ liệu có thể tồn tại nhưng không thể giải mã khi cần kiểm toán.
-- **Ghi password hash hoặc token vào log:** tạo thêm kho credential và mở rộng phạm vi rủi ro.
-- **Không kiểm tra backup sau restore:** dữ liệu đã hết hạn hoặc đã xóa có thể quay lại hệ thống.
+- **Applying one retention period to all logs:** fails to reflect differences in purpose, sensitivity, and recordkeeping obligations.
+- **Retaining indefinitely "just in case":** increases costs, privacy exposure, and breach blast radius.
+- **Not retaining long enough to investigate delayed discoveries:** leaves incident responders lacking timeline data.
+- **Deleting only from the UI or search index:** data may persist in archives, backups, replicas, or exports.
+- **Lacking controlled legal holds:** risks destroying preserved evidence or over-retaining data beyond scope.
+- **Granting the same admin permission to create and delete logs:** undermines detection of unauthorized tampering.
+- **Trusting a checksum stored next to the file:** an attacker able to edit both can alter evidence undetected.
+- **Not testing archive keys:** data may exist yet be undecryptable when audited.
+- **Logging password hashes or tokens:** creates a secondary credential store and expands risk scope.
+- **Not checking backups after restore:** expired or deleted data can silently return to production.
 
-## 13. Tiêu chí hoàn tất
+## 13. Readiness Criteria
 
-Một chương trình retention audit cho password hashing có thể xem là sẵn sàng khi:
+An audit retention program for password hashing can be considered ready when:
 
-- Danh mục dữ liệu xác định rõ audit log, operational log và compliance evidence cùng chủ sở hữu.
-- Mỗi nhóm dữ liệu có mục đích, phân loại, thời hạn, mốc bắt đầu tính và căn cứ phê duyệt.
-- Thời hạn lưu đã được đối chiếu với yêu cầu pháp lý, hợp đồng và chính sách nội bộ có liên quan.
-- Audit log được bảo vệ bằng phân quyền, audit truy cập, mã hóa và biện pháp chống sửa đổi phù hợp.
-- Log không chứa mật khẩu, hash người dùng thật, pepper, token, OTP hoặc secret.
-- Có quy trình legal hold, hủy dữ liệu, xử lý backup/replica và ghi nhận kết quả hủy.
-- Có thể xác minh nguồn gốc, checksum/chữ ký, timestamp và chain of custody của evidence.
-- Có kiểm thử định kỳ cho ingest, truy cập, integrity, restore và deletion.
-- Có metric/cảnh báo phát hiện mất log, lưu quá hạn, lỗi hủy và lỗi toàn vẹn.
-- Chủ sở hữu rà soát retention khi thay đổi hệ thống, yêu cầu, rủi ro hoặc mục đích sử dụng.
+- The data catalog clearly identifies audit logs, operational logs, and compliance evidence along with owners.
+- Each data category has a purpose, classification, duration, start trigger, and approval basis.
+- Retention durations have been reconciled against applicable laws, contracts, and internal policies.
+- Audit logs are protected with authorization, access auditing, encryption, and appropriate tamper resistance.
+- Logs contain no passwords, real user hashes, peppers, tokens, OTPs, or secrets.
+- Procedures exist for legal holds, data destruction, backup/replica handling, and logging destruction results.
+- Evidence provenance, checksums/signatures, timestamps, and chain of custody are verifiable.
+- Periodic tests cover ingestion, access, integrity, recovery, and deletion.
+- Metrics/alerts detect log loss, over-retention, deletion errors, and integrity failures.
+- Owners review retention whenever systems, requirements, risks, or purposes change.
 
-Retention audit tốt giữ lại đủ bằng chứng để điều tra và chứng minh kiểm soát, đồng thời giới hạn thời gian tồn tại của dữ liệu nhạy cảm. Khi danh mục, thời hạn, quyền truy cập và quy trình hủy được xác định rõ, tổ chức có thể truy nguyên thay đổi liên quan password hashing mà không biến hệ thống log thành một kho credential thứ hai.
+Sound audit retention keeps enough evidence to investigate and substantiate controls while limiting how long sensitive data persists. When inventories, durations, access controls, and destruction workflows are well defined, organizations can trace password hashing changes without turning their logging infrastructure into a second credential store.

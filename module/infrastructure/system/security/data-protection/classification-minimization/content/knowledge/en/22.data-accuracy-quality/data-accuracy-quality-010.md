@@ -1,341 +1,341 @@
-# Xóa dữ liệu sai: Bảo đảm tính chính xác, xử lý sai lệch và kiểm soát xóa xuyên vòng đời
+# Deleting inaccurate data: Ensuring accuracy, handling discrepancies, and controlling deletion across the lifecycle
 
-> **Chương:** Accuracy và chất lượng  
-> **Chủ đề:** Xóa dữ liệu sai  
-> **Bối cảnh:** Hệ thống phân loại và tối thiểu hóa dữ liệu phải bảo đảm thông tin được dùng đúng người, đúng mục đích, đúng thời điểm. Khi dữ liệu sai, việc sửa, hạn chế sử dụng hoặc xóa phải phối hợp với nhãn nhạy cảm, masking, phân quyền, retention, bản sao, log, backup và dữ liệu kiểm thử.
+> **Chapter:** Accuracy and quality  
+> **Topic:** Deleting inaccurate data  
+> **Context:** Data classification and minimization systems must ensure information is used for the right person, right purpose, and right time. When data is wrong, fixing, restricting use, or deleting it must coordinate with sensitivity labels, masking, access control, retention, copies, logs, backups, and test data.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **dữ liệu sai**, **dữ liệu cũ**, **dữ liệu không còn cần**, **dữ liệu gắn nhầm chủ thể**, **bản ghi trùng** và **dữ liệu đang bị tranh chấp**.
-2. Chọn biện pháp thích hợp giữa **sửa (rectify)**, **bổ sung**, **đánh dấu nghi vấn**, **hạn chế sử dụng**, **xóa khỏi luồng hoạt động**, **xóa vật lý** và **giữ bằng chứng riêng có kiểm soát**.
-3. Thiết kế quy trình phát hiện, xác minh, phê duyệt, thực thi, thông báo và kiểm chứng việc xử lý dữ liệu sai, không phá hủy bằng chứng hoặc làm giảm an toàn hệ thống.
-4. Xác định **source of truth**, nguồn phát sinh lỗi, quan hệ người–bản ghi, các dẫn xuất và bản sao cần được khắc phục.
-5. Áp dụng cơ chế **versioning, optimistic locking, outbox/tombstone, idempotency, reconcile và chống tái tạo dữ liệu sai**.
-6. Phân biệt **xóa logic**, **xóa vật lý**, **ẩn khỏi kết quả**, **thu hồi quyền**, **ngừng chia sẻ** và **hết hạn retention**; hiểu giới hạn của từng cơ chế.
-7. Xử lý sai lệch ở database, API, cache, search index, event, warehouse, file export, log, backup, môi trường test và đối tác.
-8. Viết policy-as-code, giả mã luồng xử lý, bộ test Given–When–Then và metric để chứng minh dữ liệu sai không còn ảnh hưởng tới tác vụ được phép.
+1. Distinguish **inaccurate data**, **stale data**, **data no longer needed**, **misattributed data**, **duplicate records**, and **disputed data**.
+2. Choose appropriately among **rectify**, **supplement**, **flag disputed**, **restrict use**, **remove from active flows**, **physical deletion**, and **controlled separate evidence retention**.
+3. Design workflows to detect, verify, approve, execute, notify, and verify handling of inaccurate data without destroying evidence or weakening system security.
+4. Identify **source of truth**, error origin, subject–record links, derived assets, and copies needing remediation.
+5. Apply **versioning, optimistic locking, outbox/tombstones, idempotency, reconciliation, and preventing resurrection of inaccurate data**.
+6. Distinguish **logical deletion**, **physical deletion**, **hiding from results**, **revoking access**, **stopping sharing**, and **retention expiration**, understanding each mechanism's limits.
+7. Handle discrepancies across databases, APIs, caches, search indexes, events, warehouses, file exports, logs, backups, test environments, and partners.
+8. Write policy-as-code, handling pseudocode, Given–When–Then tests, and metrics proving inaccurate data no longer affects authorized tasks.
 
-## 1. Vì sao phải quan tâm đến dữ liệu sai?
+## 1. Why care about inaccurate data?
 
-**Dữ liệu sai** là thông tin không phản ánh đúng thực tế, sai nguồn/đối tượng, sai ngữ cảnh hoặc không còn đủ tin cậy cho **mục đích xử lý đã xác định**. Tính chính xác không chỉ là lỗi chính tả: một số điện thoại đúng định dạng nhưng thuộc người khác vẫn sai; một địa chỉ từng đúng có thể đã lỗi thời; một kết quả OCR trích đúng ký tự nhưng bị gán sang hồ sơ khác vẫn là sai lệch nghiêm trọng.
+**Inaccurate data** is information that fails to reflect reality, has the wrong source/subject, wrong context, or lacks sufficient reliability for a **defined processing purpose**. Accuracy goes beyond typos: a validly formatted phone number belonging to someone else is still wrong; a formerly right address may now be stale; an OCR extraction reading exact characters yet attached to the wrong profile is a serious discrepancy.
 
-Ví dụ nền tảng giao hàng ghi nhầm số điện thoại của người A vào đơn của người B. Nếu hệ thống chỉ sửa số trên màn hình mà không cập nhật export, event, cache và ứng dụng đối tác, người A vẫn có thể nhận liên hệ không mong muốn, còn B không nhận được hàng. Nếu xóa mọi dấu vết mà không xem xét nghĩa vụ hoặc bằng chứng xử lý sự cố, hệ thống có thể mất khả năng giải thích sự kiện đã xảy ra.
+For example, a delivery platform mistakenly saves Person A's phone number on Person B's order. If the system fixes only the screen display without updating exports, events, caches, and partner apps, Person A still gets unwanted calls while Person B misses delivery. If all traces are deleted without reviewing obligations or incident evidence, the system loses its ability to explain what happened.
 
-**Xóa dữ liệu sai** là một lựa chọn quan trọng để ngăn dữ liệu không đúng tiếp tục được sử dụng. Tuy nhiên, **không phải dữ liệu sai nào cũng nên xóa ngay hoặc xóa hoàn toàn**. Đôi khi cần sửa tại nguồn, giữ bản gốc như chứng cứ trong kho hạn chế truy cập, hoặc đánh dấu chưa xác minh trước khi quyết định.
+**Deleting inaccurate data** is an important option to stop bad info from continuing to be used. However, **not all inaccurate data should be deleted immediately or completely**. Sometimes you must fix the source, retain originals as restricted-access evidence, or flag as unverified before deciding.
 
-### 1.1. Ba nguyên tắc định hướng
+### 1.1. Three guiding principles
 
-- **Đúng cho mục đích:** đánh giá dữ liệu theo thực tế và tác vụ đang dùng; một bản ghi lịch sử phản ánh “giá trị từng được khai” không giống dữ liệu hiện tại.
-- **Giảm tác hại trước:** dữ liệu sai có thể gây sai quyết định, lộ thông tin hoặc tác động an toàn. Hạn chế sử dụng/chia sẻ khi cần trong thời gian điều tra.
-- **Xử lý có kiểm chứng:** phải biết bản nào đã sửa/xóa, bản nào còn ở backup/đối tác và khả năng tái xuất hiện của giá trị sai.
+- **Fit for purpose:** assess data against reality and active tasks; a historical record showing "value declared at the time" differs from current data.
+- **Contain harm first:** bad data causes bad decisions, exposure, or safety risks. Restrict use/sharing when needed during investigation.
+- **Verifiable handling:** know which copies were fixed/deleted, which remain in backups/partners, and whether wrong values can resurface.
 
-## 2. Phân biệt accuracy, completeness, consistency và timeliness
+## 2. Distinguishing accuracy, completeness, consistency, and timeliness
 
-Một hệ thống có chất lượng dữ liệu tốt cần nhiều chiều:
+High-quality data systems require multiple dimensions:
 
-| Chiều chất lượng | Câu hỏi | Ví dụ sai lệch |
+| Quality dimension | Question | Discrepancy example |
 | --- | --- | --- |
-| **Accuracy** | Giá trị phản ánh đúng sự việc/chủ thể theo mục đích không? | Số điện thoại được gán nhầm người |
-| **Completeness** | Đủ dữ liệu thiết yếu cho tác vụ không? | Thiếu điểm giao tại đơn phải giao tận nơi |
-| **Consistency** | Các hệ thống có biểu diễn đồng nhất một thông tin không? | Profile đã sửa nhưng event cũ vẫn cập nhật lại |
-| **Timeliness/Freshness** | Thông tin còn đủ mới cho quyết định không? | Địa chỉ giao đã đổi trước khi bắt đầu giao |
-| **Validity** | Đúng kiểu, miền giá trị, format, constraint không? | Ngày không hợp lệ hoặc mã vùng không tồn tại |
-| **Uniqueness** | Có trùng đối tượng/bản ghi không? | Hai profile cho cùng một tài khoản |
-| **Integrity/Lineage** | Liên kết và nguồn dữ liệu có đúng không? | Hồ sơ người A nối với chứng từ của B |
-| **Fitness for purpose** | Độ chính xác/chi tiết có đủ cho nhiệm vụ không? | Báo cáo cần mã vùng nhưng giữ vị trí GPS chính xác |
+| **Accuracy** | Does the value reflect the true event/subject per purpose? | Phone number assigned to wrong person |
+| **Completeness** | Is essential data present for the task? | Drop location missing on home-delivery order |
+| **Consistency** | Do systems represent one fact uniformly? | Profile updated yet stale events revert it |
+| **Timeliness/Freshness** | Is info fresh enough for the decision? | Delivery address changed before dispatch |
+| **Validity** | Valid type, domain, format, constraints? | Invalid date or non-existent area code |
+| **Uniqueness** | Duplicate objects/records? | Two profiles for one account |
+| **Integrity/Lineage** | Are links and sources right? | Person A's profile linked to Person B's documents |
+| **Fitness for purpose** | Is accuracy/precision suitable for the task? | Report needs only area code yet keeps exact GPS coordinates |
 
-**Dữ liệu có định dạng hợp lệ chưa chắc chính xác**. Một số có đủ chữ số chưa chứng minh thuộc đúng người. **Dữ liệu không đầy đủ chưa chắc cần thu thêm**: nếu một field không cần cho nhiệm vụ, việc bỏ trống có thể hoàn toàn đúng nguyên tắc tối thiểu hóa.
+**Validly formatted data is not automatically accurate.** Enough digits do not prove right ownership. **Incomplete data does not always require collecting more**: if a field is unneeded for the task, leaving it blank aligns cleanly with minimization.
 
-### 2.1. Xóa sai khác với sửa lỗi nhập liệu đơn giản
+### 2.1. Deleting wrong data differs from simple typo fixes
 
-Một giá trị sai có thể đã được đưa vào **phân quyền, đánh giá rủi ro, quyết định tự động, báo cáo, file tải và đối tác**. Vì thế xóa hoặc sửa ở cột nguồn là **điểm bắt đầu**, không phải luôn là kết thúc.
+An inaccurate value may already have fed **access decisions, risk scoring, automated decisions, reports, downloads, and partners**. Fixing or deleting at the source column is the **starting point**, rarely the finish line.
 
-## 3. Phân loại tình huống dữ liệu sai
+## 3. Classifying inaccurate-data scenarios
 
-Các tình huống thường gặp:
+Common cases:
 
-| Loại | Ví dụ | Hướng đánh giá đầu tiên |
+| Type | Example | Initial evaluation direction |
 | --- | --- | --- |
-| **Sai giá trị** | Ngày giao bị nhập nhầm | Sửa đúng, đối soát bản sao |
-| **Sai chủ thể/quan hệ** | Giấy tờ của A gắn vào profile B | Cô lập ngay đường truy cập, xác minh quan hệ, sửa/xóa liên kết |
-| **Sai nguồn** | Nhận cập nhật từ webhook chưa tin cậy | Đánh giá nguồn và quyền, không dùng cập nhật đó |
-| **Đã lỗi thời** | Địa chỉ liên hệ cũ | Chấm dứt dùng như giá trị hiện hành; giữ lịch sử chỉ khi cần |
-| **Trùng lặp** | Hai record cùng người với dữ liệu khác nhau | Phân giải danh tính và merge cẩn thận |
-| **Dẫn xuất sai** | OCR nhầm ký tự hoặc mô hình dự đoán sai | Sửa/thu hồi kết quả dẫn xuất, xem có cần giữ nguồn |
-| **Sai vì ngữ cảnh** | Một địa chỉ đúng cho thanh toán nhưng được dùng làm địa chỉ giao | Sửa mục đích/quan hệ, không mặc nhiên xóa địa chỉ |
-| **Thu thập ngoài mục đích** | Lưu ngày sinh chỉ để “dùng sau” | Review necessity; có thể chấm dứt thu/xử lý và xóa theo policy |
-| **Bị tranh chấp** | Hai bên đưa thông tin mâu thuẫn, chưa thể xác minh | Đánh dấu, giới hạn sử dụng và chuyển review |
-| **Dữ liệu bị can thiệp** | Kẻ tấn công sửa tài khoản nhận tiền | Điều tra toàn vẹn, bảo toàn chứng cứ, khóa đường sử dụng |
+| **Wrong value** | Delivery date mistyped | Correct properly, reconcile copies |
+| **Wrong subject/link** | A's document attached to B's profile | Isolate read paths immediately, verify link, fix/remove link |
+| **Untrusted source** | Update from unauthenticated webhook | Assess source and permissions; reject update |
+| **Outdated** | Old contact address | Stop active use; retain history only if needed |
+| **Duplicate** | Two records for one person with differing details | Resolve identity and merge carefully |
+| **Wrong derived output** | OCR misreads character or model mispredicts | Fix/retract derived result; assess keeping source |
+| **Wrong by context** | Valid billing address used as delivery address | Fix purpose/link; do not delete address blindly |
+| **Out-of-purpose collection** | Storing birth date just "for later" | Review necessity; stop processing and delete per policy |
+| **Disputed** | Contradictory claims not yet verified | Flag, restrict usage, route to review |
+| **Tampered data** | Attacker alters payout account | Investigate integrity, preserve evidence, lock usage paths |
 
-### 3.1. Không suy ra “sai” từ bất đồng đơn thuần
+### 3.1. Do not infer "wrong" from simple disagreement
 
-Hai nguồn có thể đưa hai giá trị khác nhau vì được ghi ở **thời điểm hoặc mục đích khác nhau**. Ví dụ địa chỉ cư trú và địa chỉ giao không giống nhau không tự tạo lỗi. Cần kiểm tra **field semantics, thời gian hiệu lực và nguồn có thẩm quyền** trước khi xóa một trong hai.
+Two sources can give differing values because they recorded at **different times or for different purposes**. Residential and delivery addresses differing is not automatically a bug. Check **field semantics, effective times, and authoritative sources** before deleting either.
 
-### 3.2. Trường hợp quan trọng: Sai gắn nhầm người
+### 3.2. Critical case: misattribution to the wrong person
 
-Gắn dữ liệu người A vào B vừa là **lỗi chất lượng**, vừa có thể tạo **tiết lộ dữ liệu của A cho người xem hồ sơ B**. Ưu tiên chặn đường xem/chia sẻ sai, đánh giá tác động, rồi xử lý mapping và bản sao. Không chỉ thay tên hiển thị mà giữ attachment của A trong profile B.
+Attaching Person A's data to Person B is both a **quality bug** and a potential **disclosure of A's info to viewers of B's profile**. Prioritize blocking wrongful viewing/sharing, assess impact, then fix mappings and copies. Never just swap display names while leaving A's attachments inside B's profile.
 
-## 4. Xóa, sửa, bổ sung, hạn chế và lưu lịch sử: Không thay thế nhau
+## 4. Delete, fix, supplement, restrict, and preserve history: non-interchangeable actions
 
-| Hành động | Mục tiêu | Điều chưa giải quyết |
+| Action | Goal | What remains unresolved |
 | --- | --- | --- |
-| **Rectification / sửa** | Thay giá trị sai bằng giá trị đã xác minh | Bản sao cũ có thể vẫn tồn tại |
-| **Supplement / bổ sung** | Thêm ngữ cảnh thiếu để tránh hiểu sai | Dữ liệu cũ vẫn có thể bị dùng ngoài ngữ cảnh |
-| **Mark disputed** | Đánh dấu cần review khi chưa đủ chứng cứ | Không tự xác định giá trị nào đúng |
-| **Restrict / quarantine** | Tạm ngừng dùng, công bố hoặc ra quyết định | Không đồng nghĩa xóa nội dung |
-| **Unlink** | Xóa liên kết sai giữa chủ thể và tài sản | Bản gốc có thể cần giữ cho chủ thể đúng |
-| **Logical delete / tombstone** | Ngăn bản ghi được dùng như dữ liệu đang hoạt động | Giá trị có thể vẫn tồn tại trong storage |
-| **Physical delete** | Loại dữ liệu khỏi nơi lưu cụ thể | Backup, cache, file, log và bên nhận chưa chắc được xử lý |
-| **Revoke access** | Ngăn truy cập mới qua một kênh | Không thu hồi file đã tải |
-| **Expire/retire** | Kết thúc vòng đời theo policy | Phải xem bản nào chịu ngoại lệ giữ |
-| **Retain restricted evidence** | Bảo toàn chứng cứ tối thiểu có kiểm soát | Cần quyền, mục đích và thời hạn riêng |
+| **Rectification / edit** | Replace wrong value with verified value | Stale copies may persist |
+| **Supplement** | Add missing context to avoid misreading | Old data may still be misused out of context |
+| **Mark disputed** | Flag for review when evidence lacks | Does not determine which value is right |
+| **Restrict / quarantine** | Pause usage, release, or decisions | Not synonymous with deleting content |
+| **Unlink** | Remove wrong link between subject and asset | Source asset may still belong to the right subject |
+| **Logical delete / tombstone** | Prevent record from serving as active data | Values may persist in storage |
+| **Physical delete** | Remove data from specific storage | Backups, caches, files, logs, recipients may stay untouched |
+| **Revoke access** | Block new access via a channel | Does not recall already downloaded files |
+| **Expire/retire** | End lifecycle per policy | Must check which copies hold retention exceptions |
+| **Retain restricted evidence** | Preserve controlled minimal proof | Requires separate permissions, purpose, and expiry |
 
-Một yêu cầu “xóa dữ liệu sai” phải được chuyển thành **quyết định có phạm vi**: xóa **giá trị**, xóa **liên kết**, xóa **bản sao**, ngừng **dùng trong tác vụ**, hay sửa **trường gốc**.
+A request to "delete inaccurate data" must become a **scoped decision**: delete **values**, **links**, **copies**, stop **task usage**, or fix **source fields**.
 
-### 4.1. Phân biệt ẩn khỏi UI và xóa thật
+### 4.1. Distinguish hiding in UI from true deletion
 
-Gắn cờ hidden=true hoặc không render một field chỉ chặn một số đường hiển thị. Database, search index, API khác, export, log, provider hoặc backup vẫn có thể giữ và phục vụ dữ liệu. **Không tuyên bố đã xóa toàn bộ chỉ vì màn hình không còn hiện giá trị**.
+Setting `hidden=true` or skipping UI rendering blocks only certain display paths. Databases, search indexes, other APIs, exports, logs, providers, or backups may still hold and serve the data. **Never claim complete deletion just because a screen no longer displays a value.**
 
-## 5. Tác động bảo mật và an toàn của dữ liệu sai
+## 5. Security and safety impacts of inaccurate data
 
-Dữ liệu sai có thể ảnh hưởng đồng thời ba thuộc tính bảo mật:
+Inaccurate data affects all three security properties simultaneously:
 
-- **Confidentiality:** dữ liệu A gắn nhầm sang B làm lộ thông tin khi B truy cập.
-- **Integrity:** dữ liệu không đúng dẫn tới sai thanh toán, sai danh tính hoặc sai quyết định.
-- **Availability:** xóa nhầm dữ liệu cần cho điều trị, an toàn hoặc khôi phục làm mất khả năng thực hiện tác vụ.
+- **Confidentiality:** A's data mislinked to B leaks info when B accesses it.
+- **Integrity:** wrong data causes bad payments, wrong identities, or flawed decisions.
+- **Availability:** mistakenly deleting data needed for care, safety, or recovery blocks operations.
 
-Một số tình huống có thể gây hại **trực tiếp tới con người**: thông tin dị ứng sai, người liên hệ khẩn cấp gán nhầm, vị trí cần được giữ kín bị chia sẻ, lịch đón trẻ sai hoặc hồ sơ xác minh sai dẫn tới từ chối dịch vụ thiết yếu.
+Some errors directly endanger **human safety**: wrong allergy records, misassigned emergency contacts, leaking protected locations, wrong school pickup schedules, or bad verification records blocking essential services.
 
-| Cấp ảnh hưởng minh họa | Ví dụ | Phản ứng tham khảo |
+| Illustrative impact tier | Example | Reference response |
 | --- | --- | --- |
-| Thấp | Mô tả hiển thị sai không ảnh hưởng quyết định | Sửa có ghi nhận nguồn |
-| Trung bình | Địa chỉ liên hệ lỗi thời gây giao dịch thất bại | Chặn dùng giá trị cũ, sửa và cập nhật downstream |
-| Cao | Tài liệu người A xuất hiện trong hồ sơ B | Hạn chế truy cập, xử lý khẩn, rà soát nơi đã chia sẻ |
-| Rất cao | Dữ liệu sai ảnh hưởng quy trình an toàn hoặc quyền thiết yếu | Kích hoạt tuyến sự cố có thẩm quyền, bảo vệ người liên quan, giữ evidence cần thiết |
+| Low | Wrong display description affecting no decisions | Fix with source logging |
+| Medium | Stale contact address fails transaction | Block stale use, fix and sync downstream |
+| High | Person A's document appears in B's profile | Restrict access, urgent handling, audit sharing paths |
+| Very high | Wrong data affects safety workflows or vital rights | Trigger authorized incident track, protect individuals, preserve evidence |
 
-Các mức trên là **mô hình tham khảo**, không phải chuẩn phân loại bắt buộc. Phải xét **khả năng xảy ra, phạm vi tác động, người dễ bị ảnh hưởng, khả năng đảo ngược và thời gian tới khi có tác hại**.
+These tiers are a **reference model**, not a mandatory standard. Consider **likelihood, blast radius, vulnerable individuals, reversibility, and time-to-harm**.
 
-## 6. Nguồn sự thật và nguồn chứng cứ: Ai có quyền xác nhận đúng/sai?
+## 6. Sources of truth and evidence: who decides right from wrong?
 
-**System of record / source of truth** là nguồn được giao trách nhiệm quản lý trạng thái hợp lệ của một thuộc tính trong ngữ cảnh nhất định. Không phải tất cả thông tin về một người đều có cùng một nguồn.
+A **System of record / source of truth** is designated accountable for valid state of an attribute in a given context. Not all info about a person shares one single source.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Nguồn tham khảo có thể có | Lưu ý |
+| Attribute | Possible reference source | Notes |
 | --- | --- | --- |
-| Trạng thái giao hàng | Hệ thống thực thi chuyến giao | Có thể khác trạng thái khách nhìn do độ trễ |
-| Email liên hệ | Giá trị hiện hành được chủ thể xác minh | Không suy từ email trong một bản export cũ |
-| Địa chỉ giao cho đơn X | Checkout hoặc cập nhật hợp lệ của đơn X | Không tự dùng địa chỉ thường trú của profile |
-| Trạng thái xác minh tài liệu | Quy trình xác minh có thẩm quyền | Kết quả OCR thô không tự là sự thật |
-| Nhãn classification | Catalog/owner được phê duyệt | Scanner proposal không thay quyết định cuối |
-| Thời điểm chứng từ được phát | Hệ thống ghi nhận sự kiện/chứng từ | Một bản ghi lịch sử có thể cần giữ nguyên |
+| Delivery status | Delivery execution system | May differ from customer-facing status due to lag |
+| Contact email | Current subject-verified value | Do not infer from emails in old exports |
+| Delivery address for Order X | Checkout or valid update for Order X | Do not automatically pull general profile address |
+| Document verification status | Authorized verification workflow | Raw OCR output is not automatic truth |
+| Classification label | Catalog/owner approved | Scanner proposals do not replace final decisions |
+| Document issuance timestamp | Event/document recording system | Historical records may need preservation |
 
-### 6.1. Provenance phải trả lời được
+### 6.1. Provenance must answer
 
-- Giá trị đến từ actor/source nào?
-- Được ghi khi nào, hiệu lực từ lúc nào?
-- Được xác minh bằng quy trình nào?
-- Có version hoặc bản ghi thay thế không?
-- Có các phép biến đổi nào: normalize, OCR, merge, inference?
-- Được dùng trong quyết định và chia sẻ nào?
-- Owner nào chịu trách nhiệm chấp thuận sửa/xóa?
+- Which actor/source supplied the value?
+- When was it recorded, and from when is it effective?
+- Which workflow verified it?
+- Are there versions or superseding records?
+- Which transforms ran: normalization, OCR, merge, inference?
+- Which decisions and transfers used it?
+- Which owner approves edits/deletions?
 
-**Không sao chép giấy tờ nhạy cảm vào ticket hoặc audit rộng quyền chỉ để làm bằng chứng**. Dùng tham chiếu có quyền, trạng thái xác minh và hồ sơ review phù hợp.
+**Never copy sensitive documents into broad-access tickets or audits just as proof.** Use role-restricted references, verification statuses, and review records.
 
-## 7. Tín hiệu phát hiện dữ liệu sai
+## 7. Signals detecting inaccurate data
 
-Nguồn phát hiện gồm:
+Detection origins include:
 
-1. Người liên quan yêu cầu sửa/xóa một thông tin không đúng.
-2. Nhân viên phát hiện mâu thuẫn khi thực hiện một nhiệm vụ.
-3. Validation, uniqueness hoặc referential integrity thất bại.
-4. So sánh dữ liệu giữa hệ thống nguồn và consumer.
-5. OCR confidence thấp hoặc kết quả trích xuất không khớp.
-6. Event tới không đúng thứ tự hoặc cập nhật từ snapshot quá cũ.
-7. Audit phát hiện actor/service sửa field ngoài quyền.
-8. Khiếu nại rằng người khác nhận thông báo, tài liệu hoặc truy cập nhầm.
-9. Incident response phát hiện dữ liệu bị can thiệp.
-10. Data quality monitoring phát hiện tăng đột biến số record thiếu/mismatch.
+1. Subject requests editing/deleting wrong info.
+2. Staff spot contradictions during tasks.
+3. Validation, uniqueness, or referential integrity fails.
+4. Source–consumer cross-checks diverge.
+5. Low OCR confidence or mismatched extractions.
+6. Out-of-order events or overly stale snapshot updates.
+7. Audits detect actors/services editing fields out of bounds.
+8. Complaints that someone else received wrong alerts, docs, or access.
+9. Incident response discovers data tampering.
+10. Data quality monitors detect spikes in missing/mismatched records.
 
-### 7.1. Mismatch không tự xác nhận lỗi
+### 7.1. Mismatch alone does not confirm error
 
-Ví dụ consumer lưu trạng thái PENDING còn nguồn đã DELIVERED vì event chưa tới. Đây có thể là **độ trễ đồng bộ**, không phải record bị giả mạo. Cần xem thời điểm, version, thứ tự event, TTL và đặc tính consistency trước khi ra lệnh delete.
+A consumer holding `PENDING` while source says `DELIVERED` may reflect **sync lag**, not forged records. Inspect timestamps, versions, event ordering, TTLs, and consistency before ordering deletion.
 
-### 7.2. Không dùng heuristic xóa tự động khi rủi ro cao
+### 7.2. Never run high-risk auto-deletion heuristics
 
-Phát hiện hai người có cùng tên hoặc địa chỉ **không đủ để merge/xóa một người**. Quy tắc matching có false positive và false negative; các hành động không thể đảo ngược cần mức chứng cứ tương xứng.
+Finding two people sharing a name or address **does not justify merging/deleting a person**. Matching rules have false positives and false negatives; irreversible actions need proportionate evidence.
 
-## 8. Quy trình xử lý chuẩn
+## 8. Standard remediation workflow
 
-Một vòng đời từ phát hiện đến xác minh:
+Lifecycle from detection to verification:
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện hoặc nhận yêu cầu dữ liệu sai] --> B[Định danh asset, người, purpose, nơi đã dùng]
-    B --> C{Có nguy cơ tác hại tức thời?}
-    C -->|Có| D[Hạn chế truy cập/sử dụng/chia sẻ phù hợp]
-    C -->|Không| E[Thu thập chứng cứ tối thiểu]
+    A[Detect or receive inaccurate-data report] --> B[Identify asset, person, purpose, usage locations]
+    B --> C{Immediate harm risk?}
+    C -->|Yes| D[Restrict access/use/sharing appropriately]
+    C -->|No| E[Gather minimal evidence]
     D --> E
-    E --> F[Xác minh nguồn, version, thẩm quyền và tranh chấp]
-    F --> G{Quyết định được phép}
-    G -->|Rectify| H[Sửa giá trị/quan hệ ở nguồn]
-    G -->|Delete| I[Xóa dữ liệu hoặc phạm vi xác định]
-    G -->|Retain restricted| J[Giữ evidence tối thiểu có mục đích riêng]
-    G -->|Disputed| K[Chờ review, không dùng cho quyết định rủi ro]
-    H --> L[Thông báo downstream và cập nhật bản sao]
+    E --> F[Verify source, version, authority, disputes]
+    F --> G{Permitted decision}
+    G -->|Rectify| H[Fix value/link at source]
+    G -->|Delete| I[Delete data or defined scope]
+    G -->|Retain restricted| J[Keep minimal evidence for separate purpose]
+    G -->|Disputed| K[Pending review, bar from risky decisions]
+    H --> L[Notify downstream and update copies]
     I --> L
     J --> L
-    K --> M[Recheck và đóng/mở lại khi có chứng cứ]
-    L --> N[Verify API, DB, event, cache, file, provider]
-    N --> O[Reconcile backup/restore và audit trạng thái]
-    O --> P[Đóng case có bằng chứng và giới hạn rõ]
+    K --> M[Recheck and close/reopen on new evidence]
+    L --> N[Verify API, DB, events, cache, files, providers]
+    N --> O[Reconcile backup/restore and audit state]
+    O --> P[Close case with evidence and explicit boundaries]
 ~~~
 
-### 8.1. Những câu hỏi trước khi xử lý
+### 8.1. Questions before acting
 
-- Đây có phải **đúng hồ sơ và đúng chủ thể** không?
-- Lỗi đã được chứng minh hay dữ liệu đang bị tranh chấp?
-- Mục đích nào đang dùng giá trị sai?
-- Có quyết định tự động/quyền truy cập dựa trên giá trị đó không?
-- Nơi nào đã nhận dữ liệu?
-- Có tài liệu/chứng từ cần giữ nguyên vì tính toàn vẹn hoặc nghĩa vụ riêng?
-- Xóa liên kết sai có ảnh hưởng hồ sơ của người khác không?
-- Sau sửa/xóa, giá trị cũ có thể quay lại từ event, import hoặc backup không?
-- Ai được phép phê duyệt và khi nào kiểm chứng xong?
+- Is this the **right record and right subject**?
+- Is the bug proven, or is the data disputed?
+- Which purposes rely on the wrong value?
+- Do automated decisions/access rights depend on it?
+- Where did the data spread?
+- Must documents/records remain intact for integrity or independent duties?
+- Will removing wrong links affect someone else's profile?
+- Post-edit/delete, could old values return from events, imports, or backups?
+- Who holds approval authority and when is verification complete?
 
-## 9. Xác thực yêu cầu sửa hoặc xóa dữ liệu sai
+## 9. Authenticating correction or deletion requests
 
-Một request từ người dùng có thể đúng hoặc có thể bị giả mạo. Không cho một người chưa được xác thực xóa tài liệu thuộc hồ sơ người khác chỉ bằng cách biết số điện thoại hoặc mã đơn.
+User requests can be genuine or forged. Never let an unauthenticated caller delete documents on someone else's profile merely by knowing a phone number or order code.
 
-Các bước:
+Steps:
 
-1. Xác minh actor và session từ nguồn đáng tin.
-2. Đối chiếu quyền/quan hệ với record, tenant, asset và field.
-3. Xác định request là yêu cầu cập nhật thông tin hiện hành, sửa lỗi lịch sử hay xóa một phần.
-4. Thu thập **bằng chứng ít dữ liệu nhất đủ xác minh**; không mặc định yêu cầu ảnh giấy tờ cho mọi lỗi nhỏ.
-5. Phân biệt actor tự sửa thông tin của mình với người xử lý thay mặt có thẩm quyền.
-6. Với yêu cầu ảnh hưởng người khác, xác minh phạm vi và tránh tiết lộ việc hồ sơ tồn tại qua error response.
-7. Thông báo trạng thái qua kênh phù hợp mà không gửi lại giá trị nhạy cảm.
-8. Đưa tình huống cần chuyên môn/ngoại lệ sang review có kiểm soát.
+1. Verify actor and session from trusted sources.
+2. Check permissions/links across record, tenant, asset, and field.
+3. Determine whether the request updates current info, fixes historical errors, or deletes part of a record.
+4. Collect the **least-data evidence sufficient to verify**; avoid requiring ID photos for minor errors by default.
+5. Separate subjects editing their own info from authorized representatives acting on someone's behalf.
+6. For requests impacting others, verify scope and avoid leaking record existence via error responses.
+7. Notify status via safe channels without echoing sensitive values.
+8. Route specialist/exception cases to controlled review.
 
-### 9.1. Giao diện cho người yêu cầu
+### 9.1. Requester interface
 
-Một form có thể hỏi **fieldRef, loại sai lệch, giá trị đề nghị thay thế nếu thực sự cần và mô tả tối thiểu**. Không buộc người dùng tải toàn bộ tài liệu không cần thiết; không ghi nội dung tranh chấp vào analytics hoặc crash logs.
+Forms may ask for **`fieldRef`, discrepancy type, replacement value if truly needed, and minimal description**. Never force users to upload unneeded full packets; never log dispute text into analytics or crash logs.
 
-### 9.2. Yêu cầu xóa và quyền riêng tư
+### 9.2. Deletion requests and privacy
 
-Các quyền và nghĩa vụ về sửa, hạn chế hoặc xóa dữ liệu **phụ thuộc khuôn khổ áp dụng, tư cách các bên, loại hồ sơ và điều kiện cụ thể**. Không thể suy một yêu cầu xóa luôn phải chấp nhận hoàn toàn, cũng không thể từ chối mọi yêu cầu chỉ vì hệ thống có backup. Cần đánh giá theo chính sách và nguồn nghĩa vụ được xác minh.
+Rights and duties around editing, restricting, or deleting data **depend on applicable frameworks, party roles, record types, and concrete conditions**. Never assume every deletion request must be granted completely, nor refuse all requests merely because backups exist. Assess against policies and verified obligations.
 
-## 10. Ma trận quyết định: Khi nào xóa, khi nào sửa?
+## 10. Decision matrix: when to delete vs. fix?
 
-| Tình huống | Hành động ở nguồn đang hoạt động | Bản cần giữ/điều kiện |
+| Scenario | Action at active source | Retained copies/conditions |
 | --- | --- | --- |
-| Địa chỉ liên hệ hiện tại sai, đã xác minh địa chỉ mới | Thay giá trị hiện hành, ngừng dùng bản cũ | Lịch sử chỉ nếu có nhu cầu/nguồn nghĩa vụ riêng |
-| Tài liệu A bị gắn vào hồ sơ B | Ngăn truy cập, unlink khỏi B; liên kết đúng nếu có thẩm quyền | Evidence điều tra tối thiểu được kiểm soát |
-| Dữ liệu OCR sai, bản gốc đúng | Sửa dẫn xuất, đánh dấu version cũ không hiệu lực | Ảnh gốc theo lifecycle độc lập |
-| Hai record là trùng thật | Merge theo rule có kiểm tra, retire một record | Giữ mapping tối thiểu để chống trùng và giải thích |
-| Hai record có vẻ trùng nhưng chưa chắc | Mark disputed, không auto-delete | Review bằng nguồn tin cậy |
-| Event cũ ghi đè giá trị mới | Khôi phục version mới, chặn replay cũ | Event historical theo retention/event policy |
-| Ghi chú không còn mục đích | Dừng thu, xử lý/xóa khỏi active stores | Kiểm tra retention/ngoại lệ từng bản sao |
-| Chứng từ bất biến chứa thông tin từng được khai sai | Không sửa nội dung gốc một cách âm thầm | Có thể thêm đính chính/revision và hạn chế quyền |
-| Log chứa raw dữ liệu sai | Ngừng thu thập, đánh giá xử lý bản log đã có | Audit an ninh/điều tra có thể có yêu cầu riêng |
-| Backup chứa bản ghi cũ | Không phục vụ giá trị cũ sau restore | Lifecycle backup và deletion manifest/reconciliation |
+| Current contact address wrong, new address verified | Replace active value, stop using old | History only if separate need/obligation exists |
+| Person A's doc attached to B's profile | Block access, unlink from B; re-link rightly if authorized | Minimal controlled investigation evidence |
+| OCR output wrong, source photo right | Fix derived output, invalidate old version | Source photo follows independent lifecycle |
+| Two records are true duplicates | Merge per checked rules, retire one record | Keep minimal mapping to prevent duplicates and explain |
+| Two records look duplicate yet uncertain | Mark disputed, do not auto-delete | Review via trusted sources |
+| Stale event overwrote newer value | Restore newer version, block stale replay | Historical events per retention/event policy |
+| Notes lack remaining purpose | Stop collecting, remove/delete from active stores | Check retention/exceptions per copy |
+| Immutable document holds historically entered error | Do not silently edit original content | Add erratum/revision and restrict access |
+| Logs hold raw inaccurate data | Stop logging, evaluate handling existing logs | Security/investigation audits may carry separate duties |
+| Backups hold old record | Do not serve old values post-restore | Backup lifecycles and deletion manifests/reconciliation |
 
-**Không nên chọn xóa vật lý chỉ vì một trường có cờ “invalid”**. Trước tiên xác định đúng mục đích, bản ghi, nguồn chứng cứ và tác động của hành động.
+**Never choose physical deletion solely because a field is flagged "invalid."** First verify purpose, record, evidence sources, and action impact.
 
-## 11. Bảo vệ tính toàn vẹn của lịch sử và chứng từ
+## 11. Protecting integrity of history and records
 
-Một số hệ thống cần ghi lại **điều gì đã xảy ra**, kể cả khi dữ liệu từng sai. Ví dụ:
+Systems sometimes must record **what happened**, even when data was once wrong:
 
-- Chứng từ giao dịch đã phát có thể cần giữ nội dung lịch sử, kèm phiên bản đính chính.
-- Một sự kiện an ninh cần evidence để xác định nguồn can thiệp.
-- Lịch sử quyết định có thể cần thông tin về phiên bản policy hoặc dữ liệu đã được dùng.
-- Các cơ chế append-only có thể không cho sửa record gốc mà phải tạo correction event.
+- Issued transaction receipts may need historical content preserved alongside amended versions.
+- Security events need evidence to trace tampering.
+- Decision histories may require knowing which policy version or data was used.
+- Append-only mechanisms may disallow mutating originals, requiring correction events instead.
 
-### 11.1. “Không dùng dữ liệu sai như dữ liệu hiện hành” khác “xóa mọi chứng cứ”
+### 11.1. "Stop using wrong data as current" differs from "erase all evidence"
 
-Có thể giữ một bản ghi **historical/voided/replaced** trong kho hạn chế quyền với mục đích và retention rõ, trong khi loại giá trị đó khỏi API active, notification, báo cáo và mô hình ra quyết định. Cách làm này tránh hai cực đoan:
+You can retain **historical/voided/replaced** records in restricted-access vaults with clear purpose and retention while removing those values from active APIs, notifications, reports, and decision models. This avoids two extremes:
 
-- Giữ dữ liệu sai vô hạn và tiếp tục sử dụng như đúng.
-- Xóa mù quáng chứng từ cần cho tính toàn vẹn, điều tra hoặc nghĩa vụ được duyệt.
+- Keeping inaccurate data forever and acting on it as truth.
+- Blindly deleting records needed for integrity, investigations, or approved obligations.
 
-### 11.2. Tính chính xác theo thời điểm
+### 11.2. Point-in-time accuracy
 
-Ví dụ số điện thoại hiện tại là B nhưng ngày trước là A. Một chứng từ lịch sử ghi A ở thời điểm lập **có thể chính xác về mặt lịch sử** dù A không còn là contact hiện hành. Data model nên phân biệt **valid_at**, **recorded_at**, **effective_from/to** và **current status** khi phù hợp.
+Suppose current phone is B while yesterday's was A. A historical receipt recording A when issued **can be historically accurate** even though A is no longer active contact. Data models should separate `valid_at`, `recorded_at`, `effective_from/to`, and current status where appropriate.
 
-Không sửa tất cả lịch sử thành B chỉ để mọi giá trị trông đồng nhất.
+Never rewrite all history to B just so everything looks uniform.
 
-## 12. Xác định phạm vi xóa: Không chỉ một cột trong DB
+## 12. Defining deletion scope: more than one DB column
 
-Một field có thể đi qua chuỗi:
+A field can traverse a chain:
 
 ~~~mermaid
 flowchart LR
-    A[Người dùng / nguồn nhập] --> B[(Primary DB)]
+    A[User / input source] --> B[(Primary DB)]
     B --> C[Cache / search index]
     B --> D[Event broker / DLQ]
     B --> E[Data warehouse]
     B --> F[File export / PDF]
-    D --> G[Consumer / đối tác]
-    F --> H[Email / thiết bị]
+    D --> G[Consumers / partners]
+    F --> H[Email / devices]
     B --> I[Backup / restore]
     C --> J[API / UI]
     E --> K[Analytics / AI]
 ~~~
 
-Một **deletion scope** nên mô tả:
+A **deletion scope** should describe:
 
-| Dimension | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| Subject | Hồ sơ thuộc ai, có bị gắn sai người không? |
-| Asset/field | Xóa field, bản ghi, quan hệ hay toàn tài sản? |
-| Purpose | Ngừng dùng cho hoạt động nào? |
-| Version | Phiên bản sai nào, version mới nào thay thế? |
-| Data category/classification | Có dữ liệu nhạy cảm, attachment hoặc dẫn xuất không? |
-| Lineage | Những hệ thống, cache, event, file, model feature nào đã nhận? |
-| Recipient | Bên nào đã được chia sẻ và cần thông báo? |
-| Retention | Bản nào phải xóa, bản nào còn nghĩa vụ giữ có kiểm soát? |
-| Operational state | Có job/queue/import/replay nào có thể tạo lại giá trị không? |
-| Verification | Bằng chứng nào chứng minh đã sửa/xóa trong từng phạm vi? |
+| Subject | Who owns the record; was it attached to the wrong person? |
+| Asset/field | Deleting a field, record, link, or whole asset? |
+| Purpose | Which activities must stop using it? |
+| Version | Which wrong version, and which new version supersedes? |
+| Data category/classification | Sensitive data, attachments, or derived assets involved? |
+| Lineage | Which systems, caches, events, files, or model features received it? |
+| Recipients | Which parties received it and need notification? |
+| Retention | Which copies must delete vs. stay under controlled obligations? |
+| Operational state | Could jobs/queues/imports/replays recreate the value? |
+| Verification | What evidence proves remediation/deletion within each scope? |
 
-**Không xóa hồ sơ người A vì nó bị gắn nhầm vào người B**. Trong tình huống đó, mục tiêu ban đầu có thể là **unlink khỏi B** và khôi phục quan hệ đúng, không xóa tài sản hợp lệ của A.
+**Never delete Person A's record merely because it was misattached to Person B.** In that case, the primary goal may be **unlinking from B** and restoring proper ownership rather than deleting A's valid asset.
 
-## 13. Chống lỗi gán nhầm danh tính và tenant
+## 13. Preventing identity and tenant misattribution
 
-Một số lỗi khó phát hiện vì khóa và format đều hợp lệ:
+Some bugs evade key and format checks:
 
-- API cho phép client tự gửi tenantId rồi query theo giá trị đó.
-- Một job import dùng email thay ID ổn định để join.
-- Hai người cùng tên bị merge.
-- OCR gán tài liệu theo thứ tự file thay vì documentRef.
-- Event consumer dùng orderRef không có namespace tenant.
-- Một mapping từ CRM tới warehouse đổi khóa do schema migration.
+- API lets clients supply `tenantId` unchecked for queries.
+- Import job joins on email instead of stable IDs.
+- Two people with identical names get merged.
+- OCR binds documents by file order instead of `documentRef`.
+- Event consumer uses `orderRef` without tenant namespace.
+- CRM-to-warehouse mapping shifts keys during schema migration.
 
-### 13.1. Ràng buộc kỹ thuật
+### 13.1. Technical controls
 
-- Xác minh định danh/tenant từ nguồn server-side đáng tin.
-- Dùng khóa ổn định và composite constraints khi phù hợp.
-- Kiểm tra quan hệ **actor–record–tenant** ở mọi đường đọc và sửa.
-- Rà soát thuật toán entity resolution, không merge tự động theo một field yếu.
-- Giữ provenance của liên kết và version của từng mapping.
-- Thử cross-tenant, same-name, stale mapping, duplicate external IDs.
-- Khi phát hiện misattribution, ưu tiên chặn disclosure và sửa graph liên kết.
+- Verify identities/tenants from trusted server-side sources.
+- Use stable keys and composite constraints where fitting.
+- Check **actor–record–tenant** links on every read and edit path.
+- Review entity-resolution algorithms; never auto-merge on a weak field.
+- Track link provenance and version every mapping.
+- Test cross-tenant, identical names, stale mappings, and duplicate external IDs.
+- On detecting misattribution, prioritize blocking disclosure and fixing the link graph.
 
-### 13.2. Referential integrity hỗ trợ nhưng không đủ
+### 13.2. Referential integrity helps yet is insufficient
 
-Foreign key bảo đảm khóa tham chiếu tồn tại; nó **không bảo đảm người A thật sự là chủ thể của tài liệu X**. Cần business validation, evidence về quan hệ và audit.
+Foreign keys verify referenced keys exist; they **do not guarantee Person A truly owns Document X**. Business validation, link evidence, and audits are required.
 
-## 14. Database: Sửa và xóa nhất quán trong một transaction
+## 14. Database: consistent edits and deletions in one transaction
 
-Một phương án xử lý có thể gồm **đánh dấu case**, cập nhật record hiện hành và tạo outbox event trong **cùng giao dịch**, để consumer sau đó nhận lệnh invalidation/correction. Tuy nhiên, xóa ở hệ thống phân tán cần các bước bổ sung ngoài transaction của database nguồn.
+A pattern marks the case, updates the active record, and writes an outbox event in the **same transaction** so consumers later receive invalidation/correction commands. Still, distributed deletion requires steps beyond the source DB transaction.
 
-### 14.1. Ví dụ optimistic locking
+### 14.1. Optimistic locking example
 
 ~~~sql
--- Ví dụ SQL mô tả ý tưởng, không phải migration sản xuất.
--- Quyền trên record, tenant và field đã được xác minh trước đó.
+-- Illustrative SQL showing concept, not a production migration.
+-- Record, tenant, and field permissions verified beforehand.
 
 UPDATE customer_contacts
 SET contact_value = :verified_new_value,
@@ -346,29 +346,29 @@ WHERE contact_ref = :approved_contact_ref
   AND version = :expected_version
   AND review_state = 'CORRECTION_APPROVED';
 
--- 0 rows updated: version đã đổi, record không còn đúng scope
--- hoặc điều kiện review không đạt; cần đọc lại và xử lý conflict.
+-- 0 rows updated: version changed, record out of scope,
+-- or review conditions failed; re-read and handle conflict.
 ~~~
 
-**Optimistic locking** giúp tránh người xử lý dùng dữ liệu cũ ghi đè sửa đổi mới. Không được coi **0 rows updated** là thành công rồi phát sự kiện xóa; phải xác minh nguyên nhân trước khi tiếp tục.
+**Optimistic locking** stops handlers using stale data from overwriting fresh fixes. Never treat **0 rows updated** as success and emit deletion events; inspect the cause first.
 
 ### 14.2. Transactional outbox
 
-Một transaction có thể:
+One transaction can:
 
-1. Xác minh trạng thái hồ sơ và permission.
-2. Sửa hoặc đánh dấu loại bỏ giá trị hiện hành.
-3. Thay đổi các bảng cùng transaction theo ràng buộc.
-4. Tạo **outbox record** chỉ mang assetRef, version, action và scope cần thiết.
-5. Commit; worker riêng phát event từ outbox, có retry và audit.
+1. Verify record state and permissions.
+2. Update or mark active values invalidated.
+3. Update related tables within transaction constraints.
+4. Insert an **outbox record** carrying only `assetRef`, version, action, and needed scope.
+5. Commit; a separate worker emits events from outbox with retries and audits.
 
-Nếu sửa DB rồi publish event độc lập ngoài transaction, một sự cố ở giữa có thể khiến nguồn đã sửa nhưng consumer tiếp tục dùng dữ liệu cũ. Outbox giảm khoảng trống này nhưng **không bảo đảm tất cả consumer đã áp dụng**; vẫn cần idempotency và reconcile.
+Updating the DB then publishing events outside the transaction risks mid-crash divergence where consumers keep serving stale data. Outbox closes that gap yet **never guarantees all consumers applied it**; idempotency and reconciliation remain required.
 
-## 15. Logical delete, hard delete, tombstone và unlink
+## 15. Logical delete, hard delete, tombstones, and unlinking
 
 ### 15.1. Logical delete
 
-Một record có thể được đánh dấu:
+A record can be flagged:
 
 ~~~text
 record_id = C-DEMO-001
@@ -377,26 +377,26 @@ invalidated_at = timestamp
 replacement_ref = C-DEMO-002
 ~~~
 
-Đây là dữ liệu minh họa. **Logical delete** không tự loại giá trị khỏi ổ đĩa; các ứng dụng đọc trực tiếp bảng hoặc dùng bản export có thể vẫn thấy. Nó đòi kiểm tra ở mọi đường truy vấn và lifecycle cuối cùng.
+Illustrative data. **Logical delete** leaves values on disk; direct table reads or exports may still see them. Every query path and eventual lifecycle disposal must enforce checks.
 
 ### 15.2. Hard delete
 
-**Physical/hard delete** là loại bản ghi hoặc field khỏi storage cụ thể. Cần xem:
+**Physical/hard delete** removes records or fields from specific storage. Account for:
 
-- khóa ngoại và dữ liệu phụ thuộc;
-- index, materialized views, search snapshots;
-- transaction và rollback phù hợp;
-- replication, transaction logs và backup;
-- nghĩa vụ giữ bản chứng cứ;
-- hoạt động của consumer dùng ID cũ.
+- Foreign keys and dependent data;
+- Indexes, materialized views, search snapshots;
+- Proper transactions and rollbacks;
+- Replication, transaction logs, and backups;
+- Obligations to keep evidential records;
+- Consumer behavior referencing old IDs.
 
-**Hard delete ở primary DB không có nghĩa đã loại mọi bản copy**.
+**Hard deleting from primary DB does not remove all copies.**
 
 ### 15.3. Tombstone
 
-Một **tombstone** là tín hiệu “giá trị/đối tượng này đã bị loại hoặc không còn hiệu lực”, thường dùng trong hệ thống phân tán để ngăn consumer tiếp tục phục vụ hoặc tái tạo dữ liệu cũ.
+A **tombstone** signals "this value/object was removed or invalidated", used in distributed systems to stop consumers from serving or resurrecting stale data.
 
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -409,28 +409,28 @@ Ví dụ event:
 }
 ~~~
 
-Event ví dụ dùng mã tham chiếu, **không mang giá trị liên hệ gốc**. Tombstone có thể vẫn là metadata liên kết được với cá nhân, cần quyền và thời hạn phù hợp.
+The example event uses reference codes, **omitting original contact values**. Tombstones can still link to individuals and require proper permissions and retention.
 
-### 15.4. Unlink là thao tác riêng
+### 15.4. Unlinking is a distinct operation
 
-Nếu attachment của A bị nối sai vào B, **xóa liên kết B–attachment** chứ không mặc nhiên xóa chính attachment (vốn có thể là tài sản hợp lệ của A). Khi xóa quan hệ, phải loại đường hiển thị sai và cập nhật search index, permission cache, export và consumer liên quan.
+If A's attachment was mislinked to B, **delete the B–attachment link** rather than blindly deleting the attachment itself (which may validly belong to A). Removing the link must cut wrongful display paths and update search indexes, permission caches, exports, and related consumers.
 
-## 16. Event ordering và chống tái tạo dữ liệu sai
+## 16. Event ordering and preventing resurrection of wrong data
 
-Trong hệ thống bất đồng bộ, một event cũ có thể đến **sau** event sửa/xóa. Nếu consumer áp dụng theo thứ tự nhận, dữ liệu sai có thể sống lại.
+In asynchronous systems, an old event can arrive **after** a correction/deletion event. Applying by arrival order resurrects bad data.
 
 ~~~text
-T1: ContactUpdated(version=5, value=sai)
-T2: ContactCorrected(version=6, value=đúng)
+T1: ContactUpdated(version=5, value=wrong)
+T2: ContactCorrected(version=6, value=right)
 T3: ContactInvalidated(version=7)
 
-Delivery order ở consumer có thể là:
+Consumer delivery order may be:
   version=6 -> version=7 -> version=5
 
-Consumer không được áp version=5 sau khi đã thấy version=7.
+Consumer must not apply version=5 after seeing version=7.
 ~~~
 
-### 16.1. Quy tắc consumer cơ bản
+### 16.1. Basic consumer rule
 
 ~~~text
 function applyContactEvent(event):
@@ -452,21 +452,21 @@ function applyContactEvent(event):
 
     markNeedsReview(event)
 
-# Cần xử lý gaps, mất event, out-of-order, partition key,
-# source-of-truth và policy của mỗi loại read model.
+# Must handle gaps, dropped events, out-of-order, partition keys,
+# source-of-truth, and policies of each read model type.
 ~~~
 
-Không mặc định **version lớn hơn** hợp lệ nếu actor hoặc source phát event không có thẩm quyền. Version chỉ giúp order sau khi đã xác minh event.
+Never treat a **higher version** as valid if the emitting actor or source lacks authority. Versions only order events after authenticating the source.
 
 ### 16.2. Replay/backfill
 
-Khi rebuild read model từ event lịch sử, cần **loại hoặc áp các correction/tombstone theo thứ tự logic và version**, tránh tái xuất bản ghi đã bị xóa. Nếu stream có retention khiến tombstone bị xóa trước snapshot cũ, cơ chế rebuild phải có registry trạng thái hiện hành hoặc cách reconcile khác phù hợp.
+When rebuilding read models from historical events, **filter or apply corrections/tombstones in logical version order**, preventing resurrection of deleted records. If stream retention purges tombstones before old snapshots expire, rebuilds must consult a current-state registry or equivalent reconciler.
 
-## 17. Saga xóa xuyên nhiều dịch vụ
+## 17. Multi-service deletion sagas
 
-Một yêu cầu xóa/sửa có thể đi qua database nguồn, cache, search, reporting, file export, partner và backup. Không thể có một ACID transaction bao toàn bộ những hệ thống đó.
+A deletion/correction request spans source DBs, caches, search, reporting, exports, partners, and backups. One global ACID transaction cannot span them all.
 
-### 17.1. Các trạng thái minh họa
+### 17.1. Illustrative states
 
 ~~~text
 RECEIVED
@@ -478,34 +478,34 @@ RECEIVED
  -> RECONCILING
  -> VERIFIED_COMPLETE
 
-Nhánh khác:
+Alternate branches:
 RECEIVED -> DISPUTED -> PENDING_REVIEW
 RECEIVED -> DENIED_WITH_REASON
 DOWNSTREAM_PENDING -> PARTIAL_FAILURE -> RETRY_OR_ESCALATE
 ~~~
 
-**VERIFIED_COMPLETE** phải được hiểu theo **phạm vi được kiểm chứng**. Nếu đối tác chưa phản hồi hoặc backup chưa đến cuối vòng đời, báo cáo phải thể hiện trạng thái còn mở, thay vì kết luận toàn bộ dữ liệu đã biến mất.
+**VERIFIED_COMPLETE** must reflect **verified scope**. If partners have not replied or backups await lifecycle expiry, reports must show open states rather than claiming all data vanished.
 
 ### 17.2. Idempotency
 
-Retry cùng một yêu cầu không được tạo nhiều bản ghi lỗi hoặc xóa nhầm tài sản mới:
+Retries of the same request must not create error duplicates or wrongly delete new assets:
 
-- Dùng **caseRef/requestRef** và asset/version đã được xác minh.
-- Phân biệt retry của cùng lệnh với yêu cầu mới.
-- Cập nhật trạng thái dựa trên precondition thay vì chỉ “xóa nếu tồn tại”.
-- Xử lý sự kiện trùng ở consumer theo eventRef/version.
-- Lưu kết quả có đủ metadata mà không giữ raw giá trị sai.
-- Kiểm tra trước khi xóa để không áp lệnh cũ lên record đã được liên kết hợp lệ lại.
+- Use verified **`caseRef`/`requestRef`** and asset/version.
+- Distinguish retries of one command from fresh requests.
+- Update state via preconditions rather than blind "delete if exists."
+- Deduplicate events at consumers by `eventRef`/version.
+- Store outcomes with sufficient metadata without keeping wrong raw values.
+- Recheck before deleting so old commands do not delete freshly re-linked valid records.
 
-### 17.3. Compensation không phải lúc nào cũng có
+### 17.3. Compensation is not always possible
 
-Có thể rollback một cập nhật DB, nhưng **không thể thu hồi hoàn toàn** một email/file đã được recipient tải. Vì vậy **giảm tác động, hạn chế chia sẻ sớm và đánh giá an toàn trước khi phát** là một phần thiết yếu của thiết kế.
+You can roll back a DB write, yet **cannot fully recall** an email/file downloaded by recipients. Thus **impact reduction, limiting early sharing, and pre-release safety checks** are essential design elements.
 
-## 18. Cô lập dữ liệu sai trong khi điều tra
+## 18. Isolating inaccurate data during investigation
 
-Khi chưa biết giá trị nào đúng nhưng việc tiếp tục sử dụng có thể gây hại, có thể áp dụng **quarantine hoặc restriction**.
+When right values are unknown yet continued use causes harm, apply **quarantine or restriction**.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -517,23 +517,23 @@ Ví dụ:
 }
 ~~~
 
-Không cần đưa thông tin liên hệ gốc vào event/trạng thái audit. Những consumer có thể chỉ cần biết **không được dùng thông tin này cho quyết định hiện tại**.
+Do not include original contact info in audit events/statuses. Consumers often only need to know **do not use this info for current decisions**.
 
-### 18.1. Restriction cần nghĩa vụ cho từng consumer
+### 18.1. Restrictions require consumer obligations
 
-- API trả lỗi hoặc trạng thái “đang xác minh” phù hợp, không phát raw value.
-- Notification không gửi tới contact đang bị nghi gắn nhầm.
-- Data warehouse gắn quality flag hoặc loại khỏi tập số liệu quyết định khi cần.
-- Search index và cache không tiếp tục trả giá trị active.
-- Workflow an toàn có đường xử lý thay thế được duyệt nếu thiếu giá trị.
+- APIs return fitting errors or "verifying" statuses without emitting raw values.
+- Notifications stop sending to contacts suspected of misattribution.
+- Data warehouses attach quality flags or exclude from decision metrics as needed.
+- Search indexes and caches stop serving active copies.
+- Safe workflows provide approved fallback paths when values are unavailable.
 
-**Không biến quarantine thành trạng thái giữ dữ liệu vô thời hạn**. Cần owner, mốc review, cách kết thúc và retention.
+**Never turn quarantine into indefinite data storage.** Assign owners, review milestones, closure rules, and retention.
 
-## 19. API correction/delete: Hợp đồng rõ và an toàn
+## 19. Correction/deletion APIs: clear and safe contracts
 
-Một API không nên nhận request mơ hồ kiểu **DELETE /users/{id}** rồi xóa toàn bộ hồ sơ khi người dùng chỉ báo một email gắn nhầm.
+APIs should not accept vague **`DELETE /users/{id}`** calls deleting whole profiles when a user merely reports a misattached email.
 
-Mô hình minh họa:
+Illustrative request:
 
 ~~~json
 {
@@ -546,7 +546,7 @@ Mô hình minh họa:
 }
 ~~~
 
-Response khởi tạo case:
+Case-creation response:
 
 ~~~json
 {
@@ -556,53 +556,53 @@ Response khởi tạo case:
 }
 ~~~
 
-Không cần gửi **raw số điện thoại sai** trong response. Tài sản, quyền, actor và evidence được xác minh ở server; không tin client tự khai `approved=true` hoặc `tenantId`.
+No need to echo the **raw wrong phone number** in the response. Assets, permissions, actors, and evidence are verified server-side; never trust client-supplied `approved=true` or `tenantId`.
 
-### 19.1. Bảo vệ trước IDOR và lộ tồn tại
+### 19.1. Defending against IDOR and existence disclosure
 
-Một requester không nên thay assetRef để xóa thông tin của người khác. API phải xác minh actor–tenant–record–field relationship và chỉ trả trạng thái phù hợp, tránh thông báo chi tiết làm lộ một hồ sơ nhạy cảm có tồn tại.
+Requesters must not swap `assetRef` to delete someone else's data. APIs must verify actor–tenant–record–field links and return safe statuses avoiding error messages that reveal sensitive records exist.
 
-### 19.2. Không dùng lỗi 200/204 làm bằng chứng hoàn tất downstream
+### 19.2. Never use 200/204 responses as proof of downstream completion
 
-Một HTTP response có thể chỉ báo lệnh đã **được nhận hoặc xóa tại nguồn**. Trạng thái xử lý cache, warehouse, provider, export và backup là **các bước khác**, có thể chưa hoàn tất. Contract nên định nghĩa trạng thái rõ.
+An HTTP response may mean only that the command was **accepted or deleted at source**. Handling caches, warehouses, providers, exports, and backups are **separate steps** that may remain unfinished. Contracts should reflect explicit statuses.
 
-## 20. Cache, search index và materialized view
+## 20. Caches, search indexes, and materialized views
 
-Sửa dữ liệu ở primary DB mà không làm mới cache có thể khiến người dùng tiếp tục thấy thông tin sai.
+Fixing the primary DB without refreshing caches lets users keep seeing inaccurate info.
 
-| Thành phần | Rủi ro | Biện pháp |
+| Component | Risk | Mitigation |
 | --- | --- | --- |
-| Redis/application cache | Giá trị sai còn tới khi TTL | Invalidate theo asset/version, cân nhắc TTL |
-| CDN/page cache | Response đã render còn được phục vụ | Purge theo phạm vi/URL đúng, không lộ qua cache key |
-| Search index | Bản dẫn xuất chưa được reindex | Delete/update document và kiểm chứng query |
-| Materialized view | Snapshot chưa refresh | Refresh hoặc corrective update theo policy |
-| Client local/offline cache | Thiết bị dùng bản cũ khi offline | TTL, version, sync/invalidation sau kết nối |
-| Browser cache | Người dùng xem giá trị cũ | Chính sách cache phù hợp loại dữ liệu |
-| Feature store | Model sử dụng field lỗi | Correction/rebuild theo lineage và purpose |
+| Redis/application cache | Wrong value persists until TTL | Invalidate by asset/version, tune TTL |
+| CDN/page cache | Rendered responses keep serving | Purge by exact scope/URL without leaking via cache keys |
+| Search index | Derived entries un-reindexed | Delete/update documents and verify queries |
+| Materialized views | Unrefreshed snapshots | Refresh or apply corrective updates per policy |
+| Client local/offline cache | Devices use stale offline data | TTL, versioning, sync/invalidation upon reconnect |
+| Browser cache | Users view old values | Data-appropriate caching headers |
+| Feature store | Models consume defective fields | Correction/rebuild per lineage and purpose |
 
-### 20.1. Đừng chỉ chờ TTL khi có tác hại ngay
+### 20.1. Do not rely on TTL alone when harm is immediate
 
-Với email gắn nhầm hoặc thông tin an toàn sai, chờ cache hết hạn có thể không phù hợp. Cần đánh giá **cơ chế invalidation chủ động**, đường fallback và khả năng thực thi ở từng consumer.
+For misattributed emails or wrong safety info, waiting out cache TTLs is unsuitable. Evaluate **proactive invalidation**, fallbacks, and enforcement capability at each consumer.
 
-### 20.2. Kiểm chứng ở đường đọc thực tế
+### 20.2. Verify on actual read paths
 
-Không chỉ kiểm tra database đã thay. Hãy gọi API, search, UI và những read model được phê duyệt bằng dữ liệu giả/fixture để xác nhận **giá trị sai không còn được phục vụ như dữ liệu hiện hành**.
+Checking the database updated is not enough. Query APIs, search, UI, and approved read models using synthetic/fixture data to confirm **wrong values no longer serve as current data**.
 
-## 21. Data warehouse, analytics và dữ liệu dẫn xuất
+## 21. Data warehouses, analytics, and derived data
 
-Một giá trị sai có thể đã đi vào báo cáo, bảng tổng hợp, mô hình phân tích hoặc profile được xây từ nhiều nguồn.
+A bad value can flow into reports, summary tables, analytical models, or multi-source profiles.
 
-Ví dụ địa chỉ người A gắn nhầm B làm:
+For example, misattributing A's address to B causes:
 
-- số đơn theo vùng bị tính sai;
-- báo cáo đối soát ghi nhận sai tenant;
-- một risk score được tính từ lịch sử bị gán nhầm;
-- dashboard chứa các bản snapshot chưa sửa;
-- một file CSV đã gửi ra ngoài.
+- Regional order counts to miscalculate;
+- Reconciliation reports to credit wrong tenants;
+- Risk scores built from mislinked history;
+- Dashboards holding unfixed snapshots;
+- CSV files already exported externally.
 
-### 21.1. Không chỉ xóa một row warehouse
+### 21.1. More than deleting one warehouse row
 
-Cần xác định **data lineage**:
+Trace **data lineage**:
 
 ~~~text
 Source field -> ETL mapping -> Warehouse column
@@ -610,45 +610,45 @@ Source field -> ETL mapping -> Warehouse column
              -> Export snapshot -> Recipient
 ~~~
 
-Sau correction, có thể phải **recompute aggregate, invalidate feature, sửa mapping và phát thông báo về báo cáo đã sai**. Không mặc định mọi chỉ số lịch sử phải bị thay: báo cáo ghi nhận “dữ liệu đã biết tại thời điểm đó” có thể cần version/ghi chú thay vì lặng lẽ sửa quá khứ.
+Post-correction, you may need to **recompute aggregates, invalidate features, fix mappings, and issue notices on flawed reports**. Never assume all historical metrics must change: reports capturing "data as known at that time" may need versioning/annotations rather than silently rewriting history.
 
-### 21.2. Không tạo thêm dữ liệu thừa khi đối soát
+### 21.2. Do not create superfluous data during reconciliation
 
-Quy trình reconcile có thể dùng **assetRef, row count, version, checksum phù hợp và metadata**. Nếu cần xem giá trị gốc để phân giải, dùng viewer có quyền hạn chế; không dump toàn bộ raw table vào ticket, log hoặc bảng đối soát công khai.
+Reconciliation can use **`assetRef`, row counts, versions, fitting checksums, and metadata**. If raw values are needed to arbitrate, use restricted viewers—never dump full raw tables into tickets, logs, or broad-access reconciliation tables.
 
-### 21.3. Dữ liệu dẫn xuất có thể vẫn nhạy cảm
+### 21.3. Derived data can remain sensitive
 
-Hash, token, embedding, feature vector hoặc aggregate có thể liên kết đến cá nhân. Xóa/sửa ở nguồn không tự khiến dẫn xuất hết rủi ro. Xác định liệu dẫn xuất có còn **chứa/suy ra giá trị sai** và cơ chế cập nhật phù hợp.
+Hashes, tokens, embeddings, feature vectors, or aggregates can link back to individuals. Deleting/fixing sources does not automatically eliminate derived risks. Check whether derivatives still **carry/imply wrong values** and apply proper updates.
 
-## 22. Event, export, PDF, ảnh và file đã phát
+## 22. Events, exports, PDFs, images, and released files
 
-Một file hoặc ảnh có thể còn ở:
+Files or images may persist in:
 
-- object storage, file server;
-- email attachment, helpdesk ticket;
-- signed URL hoặc download cache;
-- laptop, thiết bị đối tác;
-- bản PDF có text layer, annotations;
-- ảnh gốc, thumbnail, bản crop và OCR text;
-- message broker, DLQ, replay topic.
+- Object storage, file servers;
+- Email attachments, helpdesk tickets;
+- Signed URLs or download caches;
+- Laptops, partner devices;
+- PDFs with text layers, annotations;
+- Source images, thumbnails, crops, and OCR text;
+- Message brokers, DLQs, replay topics.
 
-### 22.1. File export không tự cập nhật khi nguồn thay đổi
+### 22.1. Exported files do not auto-update when sources change
 
-Sửa số điện thoại trong database không sửa các CSV/XLSX đã tải. Nếu một bản export cũ được phân phối vì mục đích còn hiệu lực, cần **đánh giá cách thông báo đính chính hoặc thay thế file** cho những recipient phù hợp. Không hứa thu hồi mọi file đã tải nếu không có khả năng kỹ thuật/quy trình.
+Editing a phone number in the DB does not update downloaded CSV/XLSX files. If an old export remains under an active purpose, **assess correction notices or replacement files** for appropriate recipients. Never promise recalling every downloaded file when technical/workflow controls cannot enforce it.
 
-### 22.2. PDF và chứng từ
+### 22.2. PDFs and formal documents
 
-Nếu lỗi nằm trong một chứng từ đã phát, có thể cần quy trình **đính chính, thu hồi phiên bản, phát lại bản mới và đánh dấu bản cũ không còn dùng**, tùy đặc tính tài liệu. Không dùng thao tác redaction đơn giản để sửa một chứng từ lịch sử mà không có dấu vết phù hợp. Khi loại nội dung nhạy cảm khỏi PDF phát hành, phải kiểm chứng **text layer, file nhúng, annotation và metadata**.
+When bugs appear in issued documents, workflows may require **errata, version revocation, reissuance, and marking old copies superseded** depending on document nature. Never use simple redaction to alter historical records without proper trails. When stripping sensitive content from released PDFs, verify **text layers, embedded files, annotations, and metadata**.
 
-### 22.3. Signed URL và quyền tải
+### 22.3. Signed URLs and download rights
 
-Thu hồi quyền tải hoặc để link hết hạn có thể ngăn truy cập mới, nhưng không xóa các file đã được recipient lưu. Xem **lifecycle của bản gốc và bản phát hành** là hai vấn đề riêng.
+Revoking download grants or expiring links prevents new fetches, yet does not delete files already saved by recipients. Treat **lifecycles of originals and released copies** as distinct concerns.
 
-## 23. Log, audit và bằng chứng: Tránh giữ lại giá trị sai
+## 23. Logs, audits, and evidence: avoid retaining inaccurate values
 
-Một lỗi phổ biến là xóa field sai khỏi DB nhưng **logger đã ghi full request/response**, khiến giá trị sai tiếp tục tồn tại ở APM, search logs hoặc ticket hỗ trợ.
+A common pitfall is deleting a wrong field from the DB while **loggers captured full request/response bodies**, leaving bad values inside APM, search logs, or support tickets.
 
-### 23.1. Mẫu audit metadata
+### 23.1. Audit metadata sample
 
 ~~~json
 {
@@ -665,89 +665,89 @@ Một lỗi phổ biến là xóa field sai khỏi DB nhưng **logger đã ghi f
 }
 ~~~
 
-Không chép số điện thoại sai vào audit, nhất là nếu nó thuộc người khác. **AssetRef và caseRef cũng có khả năng liên kết dữ liệu cá nhân**, nên cần quyền, retention và mục đích riêng.
+Never copy wrong phone numbers into audits—especially when belonging to someone else. **`assetRef` and `caseRef` remain linkable to personal data**, requiring their own permissions, retention, and purpose.
 
-### 23.2. Nếu log đã chứa dữ liệu sai?
+### 23.2. What if logs already hold inaccurate data?
 
-- Ngừng ghi raw payload ở logger/gateway/APM.
-- Xác định nơi lưu và những hệ thống đã index/replicate.
-- Đánh giá xử lý theo chính sách retention, yêu cầu điều tra và khả năng xóa/giảm dữ liệu.
-- Tách evidence cần giữ khỏi log vận hành thông thường nếu cần.
-- Đảm bảo ticket, alert, dashboard và bản export log không còn mở rộng phạm vi.
-- Ghi **phạm vi đã xử lý và phần chưa thể xóa tức thời**.
+- Stop logging raw payloads at loggers/gateways/APM.
+- Identify storage locations and systems that indexed/replicated them.
+- Evaluate handling per retention policies, investigation needs, and deletion/minimization feasibility.
+- Separate needed evidential records from routine operational logs where required.
+- Ensure tickets, alerts, dashboards, and log exports stop expanding exposure.
+- Document **handled scope and parts unable to be purged immediately**.
 
-Không xóa mù quáng bằng chứng phục vụ điều tra đang diễn ra; cũng không lấy “cần audit” làm lý do giữ mọi raw value vô thời hạn.
+Never blindly destroy evidence needed for active investigations; equally, never cite "audit needs" to retain all raw values forever.
 
-## 24. Backup, restore và dữ liệu đã xóa
+## 24. Backups, restores, and deleted data
 
-Backup tồn tại để khôi phục hệ thống. Một giá trị sai có thể được ghi trong snapshot cũ ngay cả sau khi primary DB đã được sửa/xóa.
+Backups exist for system recovery. Old snapshots can preserve bad values even after primary DBs were corrected/deleted.
 
-### 24.1. Không đồng nhất “đã xóa active” và “đã xóa backup”
+### 24.1. Do not equate "deleted in active" with "deleted in backups"
 
-- **Active source:** không phục vụ sai lệch, có cập nhật chính xác.
-- **Backup:** có thể là bản bất biến được bảo vệ tới khi hết vòng đời.
-- **Restore:** có thể hồi sinh giá trị sai vào môi trường đang hoạt động nếu không reconcile.
-- **Deletion registry/manifest:** cung cấp danh sách tham chiếu/version và hành động phải áp sau phục hồi, nếu cần trong kiến trúc.
-- **Operational evidence:** ghi rõ những bản sao nào đã được xử lý, bản nào có lịch riêng và biện pháp bảo vệ tạm.
+- **Active source:** serves no discrepancies, carries current fixes.
+- **Backups:** may be immutable archives protected until lifecycle expiry.
+- **Restore:** can resurrect wrong values into active systems unless reconciled.
+- **Deletion registry/manifest:** supplies references/versions and post-recovery actions if architecture needs them.
+- **Operational evidence:** records which copies were handled, which keep separate schedules, and interim safeguards.
 
-### 24.2. Quy trình restore an toàn
+### 24.2. Safe restore process
 
 ~~~text
-restore backup -> đặt trong vùng kiểm soát
-               -> áp các correction/deletion/tombstone còn hiệu lực
-               -> cập nhật nhãn và policy phiên bản mới
-               -> tái dựng index/cache/read model
-               -> xác minh bản ghi sai không còn được phục vụ
-               -> chỉ sau đó mới mở lưu lượng theo kế hoạch
+restore backup -> place in controlled zone
+               -> apply active corrections/deletions/tombstones
+               -> update labels and newer policy versions
+               -> rebuild indexes/caches/read models
+               -> verify defective records are no longer served
+               -> only then open traffic per plan
 ~~~
 
-Không dùng backup như một đường lách để khôi phục hồ sơ đã hết quyền xử lý. Nhưng cũng không tự xóa dữ liệu sao lưu cần cho nhiệm vụ khôi phục mà không đánh giá nghĩa vụ và an toàn vận hành.
+Never use backups as a loophole to recover records past processing authority. Equally, never destroy backups needed for resilience without reviewing obligations and operational safety.
 
-## 25. Dữ liệu kiểm thử và môi trường phi sản xuất
+## 25. Test data and non-production environments
 
-Một lỗi dữ liệu có thể lan sang staging hoặc CI nếu QA copy production để tái hiện vấn đề. Điều này nhân bản thông tin sai và có thể lộ dữ liệu cá nhân trong môi trường ít kiểm soát.
+A data bug can spread to staging or CI if QA copies production to reproduce it. This duplicates wrong info and can expose personal data in weaker environments.
 
-Thực hành:
+Practices:
 
-1. Mặc định tạo **synthetic fixtures** mô phỏng lỗi.
-2. Dùng mã tham chiếu và giá trị giả có mẫu nhận diện rõ.
-3. Nếu tình huống ngoại lệ phải dùng dữ liệu thật, cần review purpose, scope, masking, quyền, thời hạn và cleanup.
-4. Không đính kèm database dump production vào bug report rộng quyền.
-5. Đảm bảo test data không bị đẩy sang analytics provider, APM hoặc snapshot dài hạn.
-6. Khi sửa sai, kiểm tra ETL/export job không tự dùng lại sample lỗi làm dữ liệu sản xuất.
-7. Sử dụng test cho tính đúng của xóa/sửa ở API, event, cache, report và restore.
+1. Generate **synthetic fixtures** simulating defects by default.
+2. Use reference codes and dummy values with clear recognizable patterns.
+3. If exceptional cases require real data, review purpose, scope, masking, permissions, expiry, and cleanup.
+4. Never attach production database dumps to broad-access bug reports.
+5. Ensure test data never flows into analytics providers, APM, or long-term snapshots.
+6. When fixing bugs, verify ETL/export jobs never reuse defective samples as production data.
+7. Test deletion/correction correctness across APIs, events, caches, reports, and restores.
 
-**Một nhãn test_only không khiến dữ liệu thật trở thành dữ liệu giả.** Đánh giá từ nguồn, nội dung và khả năng liên kết.
+**A `test_only` label never turns real data into fake data.** Judge by origin, content, and linkability.
 
-## 26. AI/OCR và dữ liệu sai do trích xuất/suy luận
+## 26. AI/OCR and inaccurate data from extraction/inference
 
-AI hoặc OCR có thể tạo thông tin sai mà format hoàn toàn hợp lệ:
+AI or OCR can produce wrong information in completely valid formats:
 
-- OCR đọc nhầm một ký tự của mã định danh.
-- Mô hình gán thông tin của người A cho người B.
-- Trích xuất sai trường từ hai trang tài liệu.
-- Tóm tắt bỏ ngữ cảnh, biến nhận định chưa xác minh thành sự thật.
-- Embedding/feature store còn chứa biểu diễn cũ sau correction.
+- OCR misreads one character in an ID number.
+- Model attributes Person A's details to Person B.
+- Wrong field extracted across two document pages.
+- Summary drops context, turning unverified opinion into fact.
+- Embeddings/feature stores retain old representations post-correction.
 
-### 26.1. Phân biệt nguồn và kết quả dẫn xuất
+### 26.1. Separate source from derived output
 
-Khi OCR sai nhưng ảnh nguồn đúng, thường cần **sửa/invalidating bản OCR**, không xóa ảnh gốc chỉ vì text bị nhầm. Tuy nhiên, nếu ảnh vốn được thu thập vượt nhu cầu, cũng phải xem xét retention và quyền của ảnh riêng.
+When OCR errs while the source image is right, typically **fix/invalidate the OCR copy** rather than deleting the source image just because text failed. Still, if the image was over-collected beyond need, review its separate retention and permissions.
 
-### 26.2. Không để giá trị chưa kiểm chứng làm nguồn sự thật
+### 26.2. Never let unverified values become the source of truth
 
-Một kết quả từ mô hình nên có provenance, confidence nếu phù hợp, version và trạng thái review. Với quyết định có tác động cao, cần kiểm soát thích hợp để **không tự hành động trên dữ liệu chưa xác minh**. Confidence cao không chứng minh độ chính xác tuyệt đối.
+Model outputs need provenance, confidence where fitting, versions, and review states. High-impact decisions need controls preventing **autonomous action on unverified data**. High confidence never proves absolute accuracy.
 
-### 26.3. Cập nhật dẫn xuất và giới hạn của machine learning
+### 26.3. Updating derivatives and machine learning limits
 
-Nếu dữ liệu sai đã được dùng để tạo feature, embedding hoặc huấn luyện mô hình, việc xóa một row nguồn **không tự bảo đảm ảnh hưởng của nó biến mất khỏi mọi artifact**. Cần đánh giá lineage, khả năng rebuild/retrain hoặc các biện pháp phù hợp với loại mô hình, quyền, tác động và yêu cầu áp dụng; **không hứa “unlearning hoàn toàn” nếu chưa có bằng chứng kỹ thuật**.
+If bad data fed features, embeddings, or model training, deleting one source row **does not automatically purge its influence from every artifact**. Assess lineage, rebuild/retrain feasibility, or measures matching model type, permissions, impact, and obligations; **never promise "complete unlearning" without technical proof**.
 
-## 27. Dữ liệu sai đã chia sẻ tới đối tác
+## 27. Inaccurate data already shared with partners
 
-Sau khi dữ liệu rời tổ chức, việc sửa/xóa phụ thuộc **danh sách recipient, quyền, hợp đồng/điều kiện chia sẻ, kênh kỹ thuật và phản hồi thực tế**.
+Once data leaves the organization, fixing/deleting depends on **recipient lists, permissions, contracts/sharing terms, technical channels, and real responses**.
 
-### 27.1. Notification tối thiểu
+### 27.1. Minimal notification
 
-Một thông điệp correction/deletion có thể chứa:
+A correction/deletion notice can carry:
 
 ~~~json
 {
@@ -761,28 +761,28 @@ Một thông điệp correction/deletion có thể chứa:
 }
 ~~~
 
-Không cần đính kèm giá trị sai trong thông báo. Nếu recipient cần giá trị đúng, họ có thể tra cứu lại **qua đường được phân quyền và mục đích xác định**, tránh phát raw contact đến mọi người nhận.
+No need to include the bad value in the notice. If recipients need the accurate value, they can query it **through an authorized, purpose-scoped path**, avoiding broadcasting raw contacts to all recipients.
 
-### 27.2. Theo dõi xác nhận
+### 27.2. Tracking acknowledgments
 
-| Trạng thái recipient | Ý nghĩa |
+| Recipient state | Meaning |
 | --- | --- |
-| NOTIFIED | Đã phát yêu cầu xử lý |
-| ACKNOWLEDGED | Đối tác ghi nhận yêu cầu |
-| APPLIED | Đối tác báo đã xử lý |
-| VERIFIED | Có bằng chứng ở phạm vi phù hợp |
-| REJECTED_WITH_REASON | Đối tác nêu điều kiện/ngoại lệ chưa thể xử lý |
-| UNREACHABLE/PENDING | Chưa xác minh, phải tiếp tục theo dõi |
+| NOTIFIED | Remediation request sent |
+| ACKNOWLEDGED | Partner logged receipt of request |
+| APPLIED | Partner reports remediation applied |
+| VERIFIED | Evidence exists within fitting scope |
+| REJECTED_WITH_REASON | Partner cites conditions/exceptions blocking immediate processing |
+| UNREACHABLE/PENDING | Unverified, must keep tracking |
 
-**ACKNOWLEDGED khác VERIFIED.** Một HTTP 200 từ webhook chỉ chứng minh endpoint trả phản hồi, không xác nhận mọi bản sao downstream đã được cập nhật hoặc xóa.
+**ACKNOWLEDGED differs from VERIFIED.** A webhook HTTP 200 proves only the endpoint answered, not that every downstream copy updated or deleted.
 
-### 27.3. Tránh gửi bản sửa tới recipient không còn quyền
+### 27.3. Avoid sending fixes to recipients no longer authorized
 
-Không tự gửi dữ liệu đúng nguyên bản cho mọi recipient từng thấy dữ liệu sai. Có thể một partner đã kết thúc nhiệm vụ hoặc không còn quyền nhận trường đó. Notification về invalidation có thể đủ; dữ liệu mới cần đánh giá quyền riêng.
+Never automatically send verbatim corrected data to every recipient who saw bad data. A partner may have finished its task or lost permission for that field. An invalidation notice may suffice; sending new data requires separate permission checks.
 
-## 28. Policy-as-code cho xử lý dữ liệu sai
+## 28. Policy-as-code for handling inaccurate data
 
-Pseudo YAML dưới đây mô tả nguyên tắc, **không phải một policy engine chạy trực tiếp**:
+The pseudo-YAML below illustrates principles, **not a runnable policy engine**:
 
 ~~~yaml
 policy_id: inaccurate_data_remediation
@@ -849,13 +849,13 @@ audit:
   do_not_duplicate_inaccurate_raw_values: true
 ~~~
 
-Các policy tham chiếu phải kết nối với **owner, source-of-truth, data classification, recipient, retention và evidence**. Không cho client tự đặt `verified=true` rồi vượt bước review.
+Referenced policies must link to **owners, sources of truth, data classifications, recipients, retention, and evidence**. Never let clients self-assert `verified=true` to bypass review.
 
-### 28.1. Không dùng một quyết định DELETE cho mọi loại sai
+### 28.1. Do not apply a single DELETE decision to all error types
 
-Một enum **WRONG_VALUE** và **WRONG_SUBJECT_ASSOCIATION** cần action khác nhau. Policy phải phản ánh tác động của hành động đối với **người thực sự sở hữu dữ liệu** và đối với khả năng phục hồi/chứng cứ.
+`WRONG_VALUE` and `WRONG_SUBJECT_ASSOCIATION` require distinct actions. Policies must reflect action impact on **the true data owner** and on recoverability/evidence.
 
-## 29. Giả mã orchestration an toàn
+## 29. Safe orchestration pseudocode
 
 ~~~text
 function processInaccurateDataCase(actorToken, request):
@@ -910,187 +910,187 @@ function processInaccurateDataCase(actorToken, request):
 
     return caseStatusWithoutRawSensitiveValues(case)
 
-# Thiết kế minh họa. Cần chuẩn hóa transaction,
-# concurrency, nguồn chứng cứ, retry, timeout,
-# tác vụ an toàn, xử lý lỗi và quyền cho từng target.
+# Illustrative design. Must standardize transactions,
+# concurrency, evidence sources, retries, timeouts,
+# safe operations, error handling, and per-target permissions.
 ~~~
 
-### 29.1. Tách yêu cầu, kế hoạch và execution
+### 29.1. Separate request, plan, and execution
 
-- **Request**: người dùng báo lỗi, không tự là lệnh DELETE có toàn quyền.
-- **Decision**: owner/quy trình đáng tin chọn xử lý sau xác minh.
-- **Plan**: chỉ rõ asset/field/version, nguồn, bản sao, exception, người nhận.
-- **Execution**: worker thực thi, có idempotency và quan sát trạng thái.
-- **Verification**: kiểm tra hành vi thực tế, không chỉ job báo SUCCESS.
+- **Request:** user reports bug; never an unrestricted DELETE command.
+- **Decision:** trusted owner/workflow selects action post-verification.
+- **Plan:** specifies asset/field/version, source, copies, exceptions, recipients.
+- **Execution:** workers execute with idempotency and state tracking.
+- **Verification:** test real runtime behavior, not merely job `SUCCESS`.
 
-### 29.2. Failure mode phải dự đoán trước
+### 29.2. Failure modes to anticipate
 
-- Worker crash sau khi cập nhật nguồn nhưng trước thông báo downstream.
-- Event trùng hoặc out-of-order.
-- Cập nhật đồng thời làm source version thay đổi.
-- Cache invalidation thành công nhưng search index thất bại.
-- Provider nhận request rồi timeout không biết đã áp hay chưa.
-- File export đã rời hệ thống nên không thể xóa từ xa.
-- Backup phục hồi phiên bản cũ.
-- Chứng cứ mới khiến kết luận ban đầu phải thay đổi.
+- Worker crashes after updating source yet before notifying downstream.
+- Duplicate or out-of-order events.
+- Concurrent edits shift source version.
+- Cache invalidation succeeds yet search indexing fails.
+- Provider receives request and times out leaving uncertainty whether applied.
+- Exported file already left system and cannot be deleted remotely.
+- Backup restores older version.
+- New evidence invalidates initial conclusions.
 
-Kết quả đúng là **trạng thái có thể reconcile và kiểm chứng**, không phải cố biến mọi hệ thống thành một transaction toàn cục.
+The right goal is **reconcilable, verifiable state**, rather than forcing every system into one global distributed transaction.
 
-## 30. Kiểm thử end-to-end cho xóa dữ liệu sai
+## 30. End-to-end testing for deleting inaccurate data
 
-| Test case | Kết quả kỳ vọng |
+| Test case | Expected outcome |
 | --- | --- |
-| Email hiện hành sai, đã xác minh giá trị mới | Nguồn hiện hành sửa đúng, old value không được dùng tiếp |
-| Email sai thuộc người khác | Không làm lộ/đưa email sai vào audit hoặc notification |
-| Attachment của A gắn nhầm B | Gỡ liên kết và quyền xem từ B; không xóa nhầm tài sản A |
-| Hai người cùng tên | Không auto-merge/xóa dựa một thuộc tính yếu |
-| Chỉ có nghi vấn chưa xác minh | Mark disputed/restrict theo policy, không sửa mù |
-| Event version 5 tới sau tombstone version 7 | Consumer không tái áp giá trị cũ |
-| Sửa đồng thời trên cùng field | Optimistic lock phát hiện conflict |
-| API user khác gửi assetRef | Authorization từ chối, tránh lộ tồn tại |
-| Correction case gửi lặp | Idempotent, không tạo nhiều lần xử lý sai |
-| Worker thất bại giữa chừng | Reconcile pending targets, không báo hoàn tất |
-| Search và cache còn giá trị cũ | Invalidation/reindex, test API thực tế |
-| Warehouse có aggregate sai | Recompute/annotation theo mục đích và lineage |
-| Raw request trong log lỗi | Không ghi thêm, xử lý bản log đã phát theo policy |
-| Export CSV cũ chứa sai | Có kế hoạch thông báo/thay file trong phạm vi có thể |
-| Signed URL đã bị revoke | Không tải mới, không tuyên bố xóa file đã tải |
-| Backup restore từ trước correction | Không phục vụ dữ liệu sai sau reconcile |
-| Ảnh/OCR sai | Sửa bản dẫn xuất, không tự xóa ảnh gốc hợp lệ |
-| Provider trả 200 cho webhook delete | Chưa coi VERIFIED nếu chỉ ACK |
-| Consumer mới replay stream cũ | Không tái tạo giá trị invalidated |
-| Sự kiện tác động an toàn | Có đường phản ứng ưu tiên, giảm tác hại và giữ evidence |
-| Yêu cầu thuộc ngoại lệ giữ hồ sơ | Không xóa mù, hạn chế dùng và ghi nguồn quyết định |
-| Unit test tạo hồ sơ giả | Không phải dùng dữ liệu production |
-| Hệ thống không xác định được owner | Dừng hành động phá hủy, chuyển review |
-| Correction cần thay nhãn dữ liệu | Giữ version/provenance và kiểm soát phân quyền |
+| Current email wrong, new value verified | Active source fixed properly, old value barred from further use |
+| Wrong email belongs to someone else | Wrong email neither leaked nor logged into audits/notifications |
+| A's attachment mislinked to B | Unlink and revoke viewing from B; A's asset not wrongly deleted |
+| Two people sharing a name | No auto-merge/deletion on one weak attribute |
+| Unverified suspicion only | Mark disputed/restrict per policy, no blind edits |
+| Version 5 event arrives after version 7 tombstone | Consumer never reapplies old value |
+| Concurrent edits to same field | Optimistic lock detects conflict |
+| Another user's API sends `assetRef` | Authorization denies without disclosing existence |
+| Repeated correction case submission | Idempotent, no duplicate bad processing |
+| Worker fails mid-way | Reconciles pending targets, never reports complete |
+| Search and cache hold stale values | Invalidation/reindex verified via real API reads |
+| Warehouse holds wrong aggregates | Recomputed/annotated per purpose and lineage |
+| Raw requests in error logs | Stop further logging; handle emitted logs per policy |
+| Old CSV export carries defects | Notification/replacement plan within feasible scope |
+| Signed URL revoked | Blocks new downloads, never claims deleting saved copies |
+| Backup restored from pre-correction | Wrong data not served post-reconciliation |
+| Wrong OCR/photo output | Fix derived asset, never auto-delete valid original photos |
+| Provider returns 200 to delete webhook | Not marked VERIFIED from ACK alone |
+| New consumer replays old stream | Never recreates invalidated values |
+| Safety-impacting incident | Priority response track, harm containment, evidence preservation |
+| Record under retention exception | No blind deletion; restrict use and log decision source |
+| Unit tests build fake profiles | Zero production data needed |
+| System lacks identifiable owner | Halt destructive action, route to review |
+| Correction requires relabeling | Preserve versions/provenance and enforce access controls |
 
 ### 30.1. Given–When–Then
 
 ~~~text
 Given:
-  - tài liệu thuộc chủ thể A
-  - do lỗi mapping tài liệu hiển thị ở hồ sơ B
-  - B không có quyền xem tài liệu của A
+  - document belongs to Subject A
+  - mapping bug displays document under Profile B
+  - B lacks permission to view A's document
 When:
-  - hệ thống xác nhận WRONG_SUBJECT_ASSOCIATION
+  - system confirms WRONG_SUBJECT_ASSOCIATION
 Then:
-  - đường đọc từ hồ sơ B bị chặn trước
-  - liên kết sai bị loại hoặc sửa trong giao dịch phù hợp
-  - search, cache, export và consumer được rà soát
-  - tài liệu hợp lệ của A không bị xóa nhầm
-  - audit chỉ ghi metadata tối thiểu
+  - read path from Profile B is blocked first
+  - wrong link is removed or fixed in proper transaction
+  - search, caches, exports, and consumers are audited
+  - A's valid document is not wrongly deleted
+  - audit records minimal metadata only
 
 Given:
-  - contact version 7 đã bị invalidated
-  - một event ContactUpdated version 5 bị replay
+  - contact version 7 was invalidated
+  - a ContactUpdated version 5 event is replayed
 When:
-  - consumer xử lý event cũ
+  - consumer processes stale event
 Then:
-  - consumer không phục hồi raw value
-  - version/tombstone hiện hành vẫn được giữ
-  - theo dõi replay nếu có dấu hiệu bất thường
+  - consumer does not restore raw value
+  - current version/tombstone stays intact
+  - replay monitored if anomalous
 
 Given:
-  - nguồn đã xóa thông tin sai
-  - backup chứa snapshot trước ngày sửa
+  - source deleted inaccurate info
+  - backup snapshot predates fix
 When:
-  - operator phục hồi hệ thống
+  - operator restores system
 Then:
-  - apply deletion/correction registry trước khi mở read model
-  - stale index/cache được tái dựng đúng
-  - record sai không xuất hiện ở API có quyền
+  - deletion/correction registry applies before opening read models
+  - stale indexes/caches rebuild properly
+  - wrong record never surfaces on authorized APIs
 ~~~
 
-Kiểm thử phải gồm **nguồn, event broker, database, API, search/cache, warehouse, file, đối tác và restore**, cả đường lỗi, retry, timeout, race condition. Unit test cho hàm xóa một row chưa đủ.
+Testing must span **source, event broker, database, API, search/cache, warehouse, files, partners, and restores**, including error paths, retries, timeouts, and race conditions. Unit tests on a single-row delete helper are insufficient.
 
-## 31. Chỉ số đo chất lượng và hiệu lực xóa
+## 31. Metrics measuring quality and deletion effectiveness
 
-| Chỉ số | Câu hỏi quản trị | Giới hạn diễn giải |
+| Metric | Governance question | Interpretation limits |
 | --- | --- | --- |
-| Số case dữ liệu sai theo loại | Loại lỗi nào thường xảy ra? | Có thể tăng vì phát hiện tốt hơn |
-| Tỷ lệ case có owner/source-of-truth | Quyết định được quản trị không? | Có owner chưa chứng minh dữ liệu đúng |
-| Thời gian tới khi chặn sử dụng sai | Có giảm tác hại kịp thời không? | Phải phân theo tác động |
-| Thời gian xác minh nguồn/chủ thể | Chậm ở evidence hay workflow? | Không nên tối ưu bằng cắt bước kiểm chứng |
-| Tỷ lệ sửa/xóa đúng version | Có tránh overwrite/race không? | Phải kiểm tra logic nghiệp vụ |
-| Số copy downstream còn pending | Đã xử lý đủ các bản sao được biết chưa? | Không thể bao quát mọi bản sao ngoài tổ chức |
-| Tỷ lệ event replay tái tạo lỗi | Có kiểm soát tombstone/version không? | Cần test điều kiện rebuild |
-| Số hồ sơ xóa nhầm hoặc unlink sai | Có gây hại trong remediation không? | Những lỗi hiếm vẫn rất nghiêm trọng |
-| Tỷ lệ báo cáo/aggregate đã reconcile | Dữ liệu dẫn xuất có được cập nhật? | Không đồng nghĩa model AI đã được xử lý |
-| Số exception retention có owner | Có lý do giữ và mốc review không? | Không cho phép giữ raw vô thời hạn |
-| Số raw values trong log/test phát hiện | Có kiểm soát secondary copy không? | Độ bao phủ scanner có thể thiếu |
-| Tỷ lệ case VERIFIED theo phạm vi | Có evidence runtime không? | Không được coi ACK như VERIFIED |
-| Số lần xóa/sửa bị đảo lại từ backup | Quy trình restore có bảo vệ lifecycle không? | Cần diễn tập restore định kỳ theo kế hoạch |
+| Inaccurate-data cases by type | Which bug types occur most? | May rise due to better detection |
+| Share of cases with owner/source-of-truth | Are decisions governed? | Having an owner does not prove data is right |
+| Time to block wrongful usage | Is harm contained promptly? | Must segment by impact |
+| Time to verify source/subject | Bottleneck in evidence or workflow? | Never optimize by skipping verification |
+| Version-accurate fix/delete rate | Avoiding overwrites/races? | Must check business logic |
+| Pending downstream copy count | Were known copies handled? | Cannot cover all external copies |
+| Replay bug-recurrence rate | Controlling tombstones/versions? | Test rebuild scenarios |
+| Wrongful deletions or unlinks | Causing harm during remediation? | Rare errors remain severe |
+| Reconciled reports/aggregates ratio | Are derived assets updated? | Does not mean AI models updated |
+| Retention exceptions with owners | Clear retention reason and review milestone? | Never allow indefinite raw storage |
+| Raw values spotted in logs/tests | Controlling secondary copies? | Scanners may miss items |
+| Scoped VERIFIED case rate | Runtime evidence present? | Never treat ACK as VERIFIED |
+| Fixes/deletions reverted by backups | Do restores protect lifecycles? | Run periodic restore drills |
 
-Một dashboard có **0 case sai** có thể chỉ là hệ thống không phát hiện hoặc người dùng không có kênh báo lỗi. Đo cả **coverage, false positives/negatives, khiếu nại, tác động và độ tin cậy của chứng cứ**.
+A dashboard showing **0 defect cases** may just mean the system detects nothing or users lack reporting paths. Track **coverage, false positives/negatives, complaints, impacts, and evidence reliability**.
 
-### 31.1. Metric phải tuân cùng chính sách bảo vệ dữ liệu
+### 31.1. Metrics must follow the same data protection policies
 
-Không đưa raw số điện thoại sai, tài liệu nhạy cảm hoặc tên người vào nhãn metrics. Dùng caseRef và số liệu tổng hợp có phạm vi phù hợp; các tham chiếu vẫn cần quyền và retention.
+Never embed wrong phone numbers, sensitive docs, or person names in metric labels. Use `caseRef` and properly scoped aggregates; references still need permissions and retention.
 
-## 32. Quy trình ứng phó khi dữ liệu sai đã gây sự cố
+## 32. Incident response when inaccurate data causes harm
 
-Nếu dữ liệu sai làm lộ thông tin hoặc gây tác hại an toàn, không chỉ mở ticket data quality thông thường. Một luồng xử lý có thể:
+If inaccurate data leaks info or harms safety, do not merely open a routine DQ ticket. Workflow:
 
-1. **Ngăn tác hại tiếp tục**: khóa đường chia sẻ sai, hạn chế truy cập hoặc dùng fallback được duyệt.
-2. **Xác định phạm vi**: ai bị ảnh hưởng, dữ liệu nào, từ khi nào, recipient nào đã nhận.
-3. **Bảo vệ bằng chứng tối thiểu**: đủ cho điều tra, tách khỏi log công khai.
-4. **Xác minh nguồn và quyền**: tránh sửa/xóa khiến mất dấu hoặc xóa nhầm người.
-5. **Thực thi correction/delete/unlink** theo kế hoạch có người chịu trách nhiệm.
-6. **Thông báo người/bên liên quan** theo quy trình và điều kiện áp dụng.
-7. **Xử lý bản sao**: event, log, file, cache, đối tác, backup/restore.
-8. **Rà soát nguyên nhân gốc**: mapping, ownership, concurrency, schema, OCR, authorization.
-9. **Kiểm thử phòng tái diễn**: replay, import, change schema, race conditions.
-10. **Đóng incident có phạm vi xác minh rõ** và ghi follow-up cho mục chưa xử lý được.
+1. **Stop ongoing harm:** block wrongful sharing paths, restrict access, or switch to approved fallbacks.
+2. **Scope impact:** who is affected, which data, since when, which recipients received it.
+3. **Preserve minimal evidence:** sufficient for investigation, isolated from public logs.
+4. **Verify sources and permissions:** avoid edits/deletions that erase trails or hit wrong people.
+5. **Execute correction/deletion/unlink** under an accountable plan.
+6. **Notify affected individuals/parties** per workflows and applicable conditions.
+7. **Remediate copies:** events, logs, files, caches, partners, backups/restores.
+8. **Root-cause review:** mappings, ownership, concurrency, schemas, OCR, authorization.
+9. **Regression tests:** replays, imports, schema changes, race conditions.
+10. **Close incident with clear verified scope** and follow-ups for unresolved items.
 
-### 32.1. Phân tách data quality và security incident
+### 32.1. Separating data quality from security incidents
 
-Một sai lệch chưa chắc là sự cố an ninh. Nhưng **gán nhầm hồ sơ người A sang B**, dữ liệu bị sửa bởi actor không có quyền hoặc sai lệch ảnh hưởng an toàn có thể cần xử lý theo cả quy trình security/privacy/safety. Chủ trách nhiệm phải đánh giá theo tác động, không chỉ theo tên lỗi trong hệ thống.
+Not every discrepancy is a security incident. Yet **attaching Person A's dossier to B**, unauthorized edits, or safety-impacting defects may require security/privacy/safety incident tracks. Owners must evaluate by impact, not just error codes.
 
-## 33. Sai lầm thường gặp
+## 33. Common pitfalls
 
-**Sai lầm 1 — “Sai thì DELETE ngay.”**  
-Có thể mất chứng cứ, xóa nhầm dữ liệu người khác, hoặc làm hỏng tính toàn vẹn lịch sử.
+**Pitfall 1 — "Wrong means DELETE right away."**  
+Can lose evidence, delete someone else's data, or break historical integrity.
 
-**Sai lầm 2 — “Sửa DB chính là đủ.”**  
-API cache, index, event, warehouse, file, log và đối tác có thể còn dữ liệu cũ.
+**Pitfall 2 — "Fixing the primary DB is enough."**  
+API caches, indexes, events, warehouses, files, logs, and partners keep old data.
 
-**Sai lầm 3 — “Trùng tên nghĩa là trùng người.”**  
-Merge sai có thể làm lộ và gắn nhầm nhiều dữ liệu hơn trước.
+**Pitfall 3 — "Same name means same person."**  
+Bad merges expose and misattribute even more data.
 
-**Sai lầm 4 — “Không hiển thị nữa nghĩa là đã xóa.”**  
-Hide/soft delete không loại khỏi storage hoặc mọi đường đọc.
+**Pitfall 4 — "No longer shown means deleted."**  
+Hiding/soft-deletes do not remove data from storage or all read paths.
 
-**Sai lầm 5 — “Tombstone có rồi, replay an toàn.”**  
-Consumer vẫn có thể áp stale event nếu không kiểm soát version, ordering và rebuild.
+**Pitfall 5 — "Tombstones exist so replays are safe."**  
+Consumers can still apply stale events without version, ordering, and rebuild controls.
 
-**Sai lầm 6 — “HTTP 200 từ đối tác chứng minh đã xóa.”**  
-ACK không đồng nghĩa đã áp lệnh lên mọi kho/bản sao downstream.
+**Pitfall 6 — "HTTP 200 from partner proves deletion."**  
+ACK does not mean downstream stores/copies executed the command.
 
-**Sai lầm 7 — “Giữ toàn bộ raw values để audit.”**  
-Audit bản thân có thể trở thành bản sao nhạy cảm mới, cần tối thiểu hóa.
+**Pitfall 7 — "Keep all raw values for audit."**  
+Audits become new sensitive copies needing minimization.
 
-**Sai lầm 8 — “Backup giữ dữ liệu cũ không ảnh hưởng.”**  
-Restore có thể tái tạo giá trị sai nếu không reconcile trước khi phục vụ.
+**Pitfall 8 — "Backups holding old data don't matter."**  
+Restores resurrect wrong values unless reconciled before serving.
 
-**Sai lầm 9 — “OCR đúng định dạng nghĩa là thông tin đúng.”**  
-Kết quả có thể sai ký tự, sai trang hoặc gắn sai hồ sơ.
+**Pitfall 9 — "Valid-format OCR means accurate info."**  
+Outputs can misread characters, swap pages, or attach to wrong dossiers.
 
-**Sai lầm 10 — “Một TTL chung giải quyết mọi bản sao.”**  
-Nguồn, chứng từ, cache, log, export, provider và backup có mục đích khác nhau.
+**Pitfall 10 — "One universal TTL handles all copies."**  
+Sources, documents, caches, logs, exports, providers, and backups serve different purposes.
 
-**Sai lầm 11 — “Version lớn nhất luôn đáng tin.”**  
-Một event không có thẩm quyền vẫn có thể mang version lớn; phải xác minh nguồn.
+**Pitfall 11 — "Highest version is always trustworthy."**  
+Unauthorized events can carry high versions; verify sources first.
 
-**Sai lầm 12 — “Chỉ cần xóa dữ liệu thô, các dẫn xuất chắc vô hại.”**  
-Feature, token, aggregate hoặc model artifact có thể vẫn phản ánh giá trị sai.
+**Pitfall 12 — "Just delete raw data; derived artifacts are harmless."**  
+Features, tokens, aggregates, or model artifacts may still reflect wrong values.
 
-**Sai lầm 13 — “Càng nhiều xóa càng chứng tỏ chất lượng.”**  
-Mục tiêu là dữ liệu **đúng, đủ, cần thiết và được dùng hợp lệ**, không xóa nhiều nhất.
+**Pitfall 13 — "More deletions prove better quality."**  
+The goal is data that is **accurate, sufficient, necessary, and validly used**, not maximum deletions.
 
-## 34. Tình huống xuyên suốt: Sai contact và attachment trong hệ thống giao vận
+## 34. End-to-end scenario: wrong contacts and attachments in a delivery system
 
-Một nền tảng giao vận lưu:
+A delivery platform stores:
 
 ~~~text
 orders(
@@ -1114,114 +1114,113 @@ order_documents(
 )
 ~~~
 
-Một job đồng bộ CRM dùng **externalCustomerCode** không có namespace tenant để ghép hồ sơ. Hai khách hàng ở hai tenant có cùng mã ngoài. Kết quả:
+A CRM sync job matches profiles using **`externalCustomerCode`** without tenant namespacing. Two customers in two tenants share the same external code. Result:
 
-- Đơn của khách A bị gán số điện thoại khách B.
-- Một attachment giấy tờ của B xuất hiện trên hồ sơ A.
-- Notification Service gửi trạng thái tới số B.
-- Search index và shipping cache giữ phone sai.
-- Một event cũ tiếp tục được replay sau khi đội hỗ trợ sửa phone.
-- Warehouse đã xuất báo cáo theo vùng từ địa chỉ nhầm.
-- File CSV đối soát và log lỗi chứa giá trị cũ.
-- QA copy snapshot production trước khi lỗi được phát hiện.
-- Backup chứa trạng thái cũ; một đối tác đã tải chứng từ.
+- Customer A's order gets Customer B's phone number.
+- An ID attachment of B appears on A's profile.
+- Notification Service sends status updates to B's number.
+- Search index and shipping cache retain the wrong phone.
+- An old event keeps replaying after support fixes the phone.
+- Warehouse already generated regional reports from the wrong address.
+- Reconciliation CSVs and error logs hold old values.
+- QA copied a production snapshot before the bug surfaced.
+- Backups hold the old state; a partner downloaded the document.
 
-### 34.1. Phân tích nguyên nhân và tác động
+### 34.1. Root-cause and impact breakdown
 
-| Thành phần | Vấn đề | Ưu tiên |
+| Component | Issue | Priority |
 | --- | --- | --- |
-| CRM mapping | Khóa ngoài không phân biệt tenant | Sửa thuật toán ghép và dữ liệu tham chiếu |
-| Order source | Phone sai chủ thể | Ngừng dùng, xác minh contact đúng, sửa đúng version |
-| Document link | Attachment của B nhìn thấy từ A | Chặn disclosure, unlink và khôi phục quyền |
-| Notification | Người B nhận nhầm thông báo | Dừng gửi sai, đánh giá các thông báo đã phát |
-| Search/shipping cache | Tiếp tục phục vụ phone cũ | Invalidate/reindex và kiểm tra đường đọc |
-| Event consumer | Replay dữ liệu sai | Versioning và tombstone/invalidation |
-| Warehouse | Báo cáo có số liệu sai | Recompute hoặc ghi phiên bản đính chính |
-| CSV/export | File đã được phát | Thông báo phạm vi phù hợp, xử lý file do hệ thống kiểm soát |
-| Logs | Có raw phone | Ngừng logging, xử lý theo chính sách và yêu cầu điều tra |
-| QA snapshot | Dữ liệu thật sang nonproduction | Kiểm kê, áp xử lý, thay bằng synthetic |
-| Backup | Có snapshot trước correction | Reconcile khi restore, lifecycle backup |
-| External partner | Đã nhận tài liệu | Thông báo xử lý và theo dõi ACK/APPLIED/VERIFIED |
+| CRM mapping | External key lacks tenant distinction | Fix matching logic and reference data |
+| Order source | Wrong-subject phone | Stop using, verify true contact, versioned fix |
+| Document link | B's attachment visible under A | Block disclosure, unlink, restore permissions |
+| Notification | B receives wrong alerts | Halt wrong sends, review issued messages |
+| Search/shipping cache | Keeps serving old phone | Invalidate/reindex and test read paths |
+| Event consumer | Replays wrong data | Versioning and tombstones/invalidation |
+| Warehouse | Reports carry wrong numbers | Recompute or issue amended version |
+| CSV/exports | Issued files | Notify within fitting scope, handle system-controlled files |
+| Logs | Hold raw phone | Stop logging, handle per policy and investigation needs |
+| QA snapshot | Real data in non-production | Inventory, apply handling, replace with synthetic |
+| Backups | Pre-correction snapshots | Reconcile on restore, backup lifecycle |
+| External partner | Received document | Notify remediation and track ACK/APPLIED/VERIFIED |
 
-### 34.2. Kế hoạch xử lý theo thứ tự an toàn
+### 34.2. Safe remediation sequence
 
-1. Xác minh vụ việc, actor và các tenant bị ảnh hưởng, không tự gửi dữ liệu nhạy cảm vào ticket chung.
-2. Chặn hoặc hạn chế đường hiện đang hiển thị attachment của B ở hồ sơ A.
-3. Dừng dùng phone nghi vấn để gửi notification cho tới khi xác minh xong.
-4. Kiểm tra source-of-truth của số liên hệ và attachment, tránh xác minh chỉ bằng một mã CRM không duy nhất.
-5. Sửa khóa mapping tenant + externalCustomerCode và bổ sung kiểm thử chống collision.
-6. Unlink attachment B khỏi hồ sơ A, giữ asset đúng owner nếu hợp lệ.
-7. Sửa contact source theo version; tạo outbox correction event không mang raw phone sai.
-8. Xác minh các consumer không nhận stale version sau tombstone/correction.
-9. Invalidate cache, reindex search và kiểm tra ứng dụng shipping.
-10. Đánh giá export, file, email và provider; thông báo recipient liên quan trong phạm vi được phê duyệt.
-11. Recompute hoặc annotation báo cáo warehouse bị sai, giữ version cần thiết có giới hạn.
-12. Xử lý log, QA snapshot, object versions, backup/restore theo chính sách và nghĩa vụ đã xác minh.
-13. Kiểm thử API/error/log/event/restore bằng dữ liệu giả có collision tương tự.
-14. Ghi rõ target VERIFIED và target còn PENDING, không coi ACK là hoàn tất.
+1. Confirm incident, actors, and affected tenants without dumping sensitive info into general tickets.
+2. Block or restrict paths displaying B's attachment on A's profile.
+3. Pause sending notifications to suspected phone until verified.
+4. Check contact and attachment sources of truth—never verify solely from a non-unique CRM code.
+5. Fix mapping keys to `tenant + externalCustomerCode` and add collision tests.
+6. Unlink B's attachment from A's profile, preserving the asset under its rightful owner if valid.
+7. Fix contact source with versioning; emit outbox correction events without raw wrong phones.
+8. Verify consumers block stale versions after tombstones/corrections.
+9. Invalidate caches, reindex search, and verify shipping apps.
+10. Assess exports, files, emails, and providers; notify relevant recipients within approved scope.
+11. Recompute or annotate flawed warehouse reports, keeping bounded versions as needed.
+12. Handle logs, QA snapshots, object versions, and backups/restores per policy and verified obligations.
+13. Test APIs/errors/logs/events/restores with synthetic colliding data.
+14. Document VERIFIED vs. still PENDING targets, never treating ACK as completion.
 
-### 34.3. Bộ acceptance criteria
+### 34.3. Acceptance criteria
 
-- Khách A không thể xem attachment hoặc dữ liệu contact của khách B qua bất kỳ API/UI nào đã kiểm tra.
-- Tài liệu đúng của B vẫn tồn tại và thuộc đúng hồ sơ, không bị xóa nhầm.
-- Dữ liệu hiện hành đã được sửa và version kiểm soát update cạnh tranh.
-- Notification không tiếp tục gửi tới phone sai.
-- Replay event cũ không khôi phục contact đã invalidated.
-- Cache/search/warehouse được xử lý đúng phạm vi.
-- File và recipient đã nhận dữ liệu sai có trạng thái xử lý thực tế và phương án còn mở.
-- Log/audit không tạo thêm bản sao raw phone để chứng minh remediation.
-- Backup restore không làm sống lại mapping sai trước khi mở hệ thống.
-- Tenant collision không tái diễn trong test cùng mã external.
-- Dữ liệu giả ở staging đủ tái hiện lỗi, không cần copy hồ sơ khách hàng.
-- Kết luận của case ghi **đã xác minh ở đâu và chưa thể kiểm chứng ở đâu**.
+- Customer A cannot view Customer B's attachments or contacts across any tested API/UI.
+- B's legitimate document remains intact under the right profile, not wrongly deleted.
+- Current data is corrected with versions guarding concurrent edits.
+- Notifications stop sending to wrong phones.
+- Old event replays never restore invalidated contacts.
+- Caches/search/warehouse are handled within scope.
+- Files and recipients holding wrong data reflect realistic statuses and open steps.
+- Logs/audits create no extra raw phone copies to prove remediation.
+- Backup restores never revive bad mappings before traffic opens.
+- Tenant collisions never recur in tests sharing external codes.
+- Synthetic staging data reproduces the bug without copying customer records.
+- Case closure states **what was verified and what could not be confirmed**.
 
-### 34.4. Câu hỏi thực hành
+### 34.4. Practice questions
 
-1. Vì sao sửa số điện thoại mà chưa xử lý attachment vẫn là sự cố?
-2. Tại sao trường **externalCustomerCode** không có tenant namespace gây sai?
-3. Vì sao không xóa luôn ảnh giấy tờ của B?
-4. Khi nào cần chặn sử dụng contact trước khi xác minh?
-5. Tại sao một event cũ có thể làm contact sai tái xuất hiện?
-6. Một HTTP 200 từ đối tác có đủ cho trạng thái VERIFIED không?
-7. Data warehouse nên xử lý aggregate lịch sử sai như thế nào?
-8. Vì sao log có raw phone cần vòng xử lý riêng?
-9. Cách kiểm soát dữ liệu sau restore backup?
-10. Điều kiện nào cho phép đóng case, và điểm nào phải ghi PENDING?
+1. Why does fixing the phone number without handling the attachment remain an incident?
+2. Why did `externalCustomerCode` without tenant namespacing cause errors?
+3. Why not just delete B's document photo altogether?
+4. When must contact usage be blocked prior to verification?
+5. Why can an old event make the wrong contact reappear?
+6. Is an HTTP 200 from a partner enough for VERIFIED status?
+7. How should the data warehouse handle inaccurate historical aggregates?
+8. Why do logs holding raw phones need a dedicated handling track?
+9. How do you control data after restoring backups?
+10. What criteria allow closing the case, and what must stay PENDING?
 
-## 35. Checklist triển khai xử lý dữ liệu sai
+## 35. Checklist for handling inaccurate data
 
-Trước khi đánh dấu một case **đã xử lý**, kiểm tra:
+Before marking a case **resolved**, verify:
 
-- **Issue:** Loại sai lệch đã xác định, không đồng nhất missing/old/incorrect/mislinked.
-- **Identity:** Actor, tenant, subject và asset được xác minh.
-- **Evidence:** Có nguồn và version đủ tin cậy, dữ liệu chứng minh được giảm tối thiểu.
-- **Impact:** Đã đánh giá tính toàn vẹn, bí mật, tính sẵn sàng và an toàn con người.
-- **Immediate containment:** Có biện pháp hạn chế dùng/chia sẻ sai khi cần.
-- **Decision:** Sửa, unlink, invalidate, delete hay giữ evidence được chọn rõ.
-- **Authorization:** Người thực thi có quyền đối với action và đúng trường/tài sản.
-- **History:** Chứng từ bất biến và phiên bản lịch sử được xử lý đúng.
-- **Source update:** Có transaction/version precondition, kiểm tra row count/kết quả.
-- **Outbox:** Có sự kiện correction/deletion đúng scope, không raw value thừa.
-- **Ordering:** Consumer chặn stale/replayed events.
-- **Idempotency:** Retry an toàn và không xóa nhầm dữ liệu mới.
-- **Database:** Row/field, quan hệ, index và constraints nhất quán.
-- **Cache/search:** Không còn phục vụ giá trị sai.
-- **Analytics:** Dữ liệu dẫn xuất và báo cáo đã được xem xét.
-- **Recipient:** Các bên đã nhận dữ liệu có trạng thái xử lý rõ.
-- **Files:** Export/PDF/ảnh/thumbnails/OCR có plan riêng.
-- **Logs:** Không chép lại giá trị sai vào error/audit/ticket.
-- **Backup:** Có quy trình không tái phát dữ liệu sai khi restore.
-- **Nonproduction:** Dữ liệu test/CI dùng synthetic hoặc ngoại lệ được duyệt.
-- **Retention:** Những bản cần giữ có lý do, quyền và lịch riêng.
-- **Verification:** Test thật ở runtime và target-level status; không chỉ job success.
-- **Prevention:** Đã sửa nguyên nhân gốc, thêm test regression.
-- **Transparency:** Báo cáo nêu chính xác phạm vi hoàn tất và giới hạn chưa thể xác minh.
+- **Issue:** Discrepancy type identified; missing/old/wrong/mislinked not conflated.
+- **Identity:** Actor, tenant, subject, and asset verified.
+- **Evidence:** Trusted source and version used; supporting data minimized.
+- **Impact:** Integrity, confidentiality, availability, and human safety evaluated.
+- **Immediate containment:** Measures stopping wrongful use/sharing active when needed.
+- **Decision:** Edit, unlink, invalidate, delete, or retain evidence chosen explicitly.
+- **Authorization:** Executor holds permissions for action, exact field, and asset.
+- **History:** Immutable documents and historical versions handled properly.
+- **Source update:** Transaction/version preconditions checked via row count/result.
+- **Outbox:** Scoped correction/deletion events without superfluous raw values.
+- **Ordering:** Consumers block stale/replayed events.
+- **Idempotency:** Safe retries never wrongly delete new data.
+- **Database:** Rows/fields, links, indexes, and constraints consistent.
+- **Cache/search:** No longer serving wrong values.
+- **Analytics:** Derived data and reports reviewed.
+- **Recipients:** Parties who received data have clear handling statuses.
+- **Files:** Exports/PDFs/images/thumbnails/OCR have dedicated plans.
+- **Logs:** Wrong values not duplicated into error/audit/tickets.
+- **Backups:** Controls prevent resurrecting wrong data on restore.
+- **Non-production:** Test/CI data uses synthetic fixtures or approved exceptions.
+- **Retention:** Retained copies carry rationale, permissions, and schedules.
+- **Verification:** Real runtime checks and target-level statuses, not job success alone.
+- **Prevention:** Root cause fixed with regression tests added.
+- **Transparency:** Reports state exact verified scope and unverifiable boundaries.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Xóa dữ liệu sai** không phải một lệnh DELETE đơn lẻ. Đó là quá trình **xác minh sai lệch, ngăn tiếp tục sử dụng thông tin không đúng, lựa chọn sửa/xóa/unlink/hạn chế phù hợp, giữ bằng chứng tối thiểu khi cần và khắc phục xuyên các bản sao**.
+**Deleting inaccurate data** is not a lone DELETE statement. It is a process of **verifying discrepancies, stopping continued use of bad info, choosing appropriate edit/delete/unlink/restriction actions, retaining minimal evidence when needed, and remediating across copies**.
 
-Chuỗi thực hành là **phát hiện → xác minh chủ thể, nguồn và mục đích → đánh giá tác động → hạn chế sử dụng khi cần → chọn hành động theo từng loại dữ liệu → áp dụng tại source có version và quyền → thông báo bằng outbox/tombstone → reconcile cache/index/event/warehouse/file/partner → kiểm tra log, backup, test và retention → xác minh, ngăn tái diễn**.
+The practice chain is: **detect → verify subject, source, and purpose → assess impact → restrict use if needed → choose per-data-type action → apply at versioned, authorized source → notify via outbox/tombstones → reconcile caches/indexes/events/warehouses/files/partners → inspect logs, backups, tests, and retention → verify and prevent recurrence**.
 
-Một hệ thống đạt yêu cầu khi **dữ liệu sai không còn được đối xử như thông tin hiện hành trong các tác vụ được phép, dữ liệu đúng của người khác không bị xóa nhầm, chứng cứ cần thiết được bảo vệ theo phạm vi, và kết quả xử lý ở từng bản sao được báo cáo trung thực, có thể kiểm chứng**.
-
+A system succeeds when **inaccurate data is no longer treated as current truth in authorized tasks, other people's valid data is not wrongly deleted, necessary evidence stays scoped and protected, and copy-level outcomes are reported honestly and verifiably**.

@@ -1,44 +1,44 @@
 # Signature verification
 
-> **Chương:** Chữ ký số  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Digital signatures  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. Signature verification là gì?
+## 1. What is signature verification?
 
-**Signature verification (xác minh chữ ký số)** là quá trình kiểm tra một **chữ ký số** có hợp lệ đối với **đúng thông điệp và đúng public key** theo thuật toán, tham số đã quy định hay không. Trong mật mã bất đối xứng, bên ký tạo chữ ký bằng **private key**, còn bên xác minh dùng **public key** tương ứng.
+**Signature verification** is the process of checking whether a **digital signature** is valid for the **exact message and the right public key** under specified algorithms and parameters. In asymmetric cryptography, the signer generates the signature using a **private key**, while the verifier uses the corresponding **public key**.
 
-Ví dụ, một hệ thống nhận hóa đơn điện tử kèm chữ ký RSA-PSS. Hệ thống cần kiểm tra: nội dung hóa đơn có còn đúng byte đã ký không, chữ ký có hợp lệ dưới public key tương ứng không, public key đó có thực sự thuộc đơn vị phát hành được chấp nhận không, và đơn vị đó có quyền phát hành loại hóa đơn này không.
+For example, a system receives an electronic invoice with an RSA-PSS signature. The system must verify: do the invoice contents match the exact signed bytes, is the signature valid under the matching public key, does that public key actually belong to an accepted issuer, and is that issuer authorized to issue this invoice type?
 
-Điều quan trọng nhất: **chữ ký hợp lệ về mặt toán học không tự chứng minh danh tính, quyền nghiệp vụ, thời điểm ký hay tính bí mật của dữ liệu**. Signature verification trong hệ thống thực phải là **chuỗi kiểm tra nhiều lớp**, không chỉ một lời gọi `verify(signature)`.
+Crucially: **a mathematically valid signature does not automatically prove identity, business authorization, signing time, or data confidentiality**. Signature verification in real systems must be a **multi-layered verification chain**, not a single `verify(signature)` call.
 
 ~~~text
-                         Thông điệp gốc
-                              |
-                              v
-   Public key đúng ----> Verify(algorithm, params, message, signature)
-                              |
-                   true / false về mặt mật mã
-                              |
-             Kiểm tra binding key -> danh tính
-                              |
-           Kiểm tra thời hạn, thu hồi, chính sách
-                              |
-             Kiểm tra quyền nghiệp vụ, ngữ cảnh
-                              |
-                 Chấp nhận hoặc từ chối
+                         Original message
+                               |
+                               v
+    Right public key ----> Verify(algorithm, params, message, signature)
+                               |
+                    true / false cryptographically
+                               |
+              Check key -> identity binding
+                               |
+            Check expiration, revocation, policy
+                               |
+              Check business authorization, context
+                               |
+                     Accept or reject
 ~~~
 
-### Mục tiêu học tập
+### Learning objectives
 
-- Hiểu chính xác đầu vào/đầu ra của phép xác minh chữ ký.
-- Phân biệt **tính hợp lệ mật mã**, **niềm tin vào khóa/danh tính** và **quyền nghiệp vụ**.
-- Biết cách xác minh chữ ký RSA-PSS, ECDSA và Ed25519 bằng thư viện phù hợp.
-- Tránh các lỗi định dạng dữ liệu, chọn thuật toán, chọn khóa và kiểm tra chứng thư.
-- Kết nối signature verification với KMS/HSM, phân phối public key, cryptoperiod, rotation, thu hồi và kiểm toán.
+- Accurately understand inputs/outputs of signature verification.
+- Distinguish **cryptographic validity**, **key/identity trust**, and **business authorization**.
+- Know how to verify RSA-PSS, ECDSA, and Ed25519 signatures using appropriate libraries.
+- Avoid errors in data formatting, algorithm selection, key selection, and certificate checks.
+- Connect signature verification to KMS/HSM, public key distribution, cryptoperiod, rotation, revocation, and auditing.
 
-## 2. Chữ ký số chứng minh được điều gì?
+## 2. What can a digital signature prove?
 
-Một lược đồ chữ ký số chuẩn thường có ba thao tác: sinh khóa, ký và xác minh.
+A standard digital signature scheme typically has three operations: key generation, signing, and verification.
 
 ~~~text
 (publicKey, privateKey) = KeyGen()
@@ -46,26 +46,26 @@ signature = Sign(privateKey, message)
 valid = Verify(publicKey, message, signature)
 ~~~
 
-Nếu `valid = true`, kết luận trực tiếp là: **chữ ký tương ứng với thông điệp và public key đã cung cấp, theo lược đồ và tham số đã thực thi**. Để đi xa hơn, ứng dụng phải có bằng chứng về nguồn gốc public key.
+If `valid = true`, the direct conclusion is: **the signature corresponds to the supplied message and public key, under the executed scheme and parameters**. To go further, the application must have evidence of the public key's origin.
 
-| Khẳng định | `Verify = true` có đủ không? | Điều kiện bổ sung |
+| Claim | Is `Verify = true` enough? | Additional conditions |
 | --- | --- | --- |
-| Thông điệp khớp chữ ký dưới public key đã chọn | **Có, theo giả định an toàn của lược đồ** | Thuật toán được phép, thông số đúng, triển khai an toàn |
-| Thông điệp không bị sửa so với nội dung đã ký | Có đối với **đúng byte/phạm vi đã ký** | Không bỏ sót trường và không thay đổi cách mã hóa byte |
-| Người ký đúng là tổ chức A | **Không** | Xác thực ràng buộc giữa public key và tổ chức A |
-| Tổ chức A có quyền thực hiện giao dịch | **Không** | Kiểm tra chính sách nghiệp vụ và ủy quyền |
-| Chữ ký được tạo đúng vào ngày được khai báo | **Không** | Bằng chứng thời gian đáng tin cậy nếu cần |
-| Thông điệp không bị đọc trộm | **Không** | Mã hóa riêng (TLS, AES-GCM, ChaCha20-Poly1305...) |
-| Thông điệp không bị gửi lại | **Không** | Nonce, sequence number, transaction ID và chống replay |
-| Chữ ký chắc chắn có hiệu lực pháp lý | **Không** | Chính sách, quy định áp dụng, quy trình danh tính và bằng chứng |
+| Message matches signature under chosen public key | **Yes, under scheme's security assumptions** | Permitted algorithm, right parameters, secure implementation |
+| Message was not modified since signing | Yes for the **exact signed bytes/scope** | No omitted fields and no altered byte encoding |
+| Signer is organization A | **No** | Authenticate binding between public key and organization A |
+| Organization A is authorized for the transaction | **No** | Check business policies and authorization |
+| Signature was created on the declared date | **No** | Trusted time evidence if required |
+| Message was not eavesdropped | **No** | Separate encryption (TLS, AES-GCM, ChaCha20-Poly1305...) |
+| Message was not replayed | **No** | Nonce, sequence number, transaction ID, and anti-replay |
+| Signature certainly has legal effect | **No** | Policies, applicable regulations, identity workflows, and evidence |
 
-**Phân biệt với HMAC:** HMAC dùng một secret key chung cho các bên tạo và kiểm tra MAC. Chữ ký số dùng private key để ký và public key để xác minh, nên có thể phân phối khả năng xác minh rộng hơn mà không trao quyền ký. Tuy nhiên, giá trị chứng cứ hay tính không thể chối bỏ trên thực tế vẫn phụ thuộc kiểm soát private key, định danh và hệ thống chứng cứ.
+**Comparison with HMAC:** HMAC uses a shared secret key for parties creating and checking MACs. Digital signatures use a private key to sign and a public key to verify, allowing verification capability to be distributed broadly without granting signing authority. However, practical evidentiary value or non-repudiation still depends on private key custody, identity binding, and evidence systems.
 
-## 3. Các bước của một quy trình xác minh an toàn
+## 3. Steps of a secure verification workflow
 
-### 3.1. Xác định đúng nội dung được ký
+### 3.1. Identify the exact signed content
 
-Thông điệp đi vào hàm xác minh là **một chuỗi byte cụ thể**, không phải khái niệm nội dung “tương đương”. Ví dụ, hai JSON có cùng dữ liệu nhưng khác thứ tự trường hoặc khoảng trắng có thể tạo chữ ký khác:
+The message entering the verification function is **a specific byte sequence**, not an abstract concept of "equivalent" content. For instance, two JSON documents with identical data yet different field order or whitespace can produce different signatures:
 
 ~~~json
 {"orderId":"O-42","amount":500}
@@ -75,117 +75,117 @@ Thông điệp đi vào hàm xác minh là **một chuỗi byte cụ thể**, kh
 {"amount":500,"orderId":"O-42"}
 ~~~
 
-Nếu ký trên JSON, hệ thống phải thống nhất **quy tắc canonicalization/serialization** (cách encode Unicode, số, thứ tự trường, escape, loại trường, schema/version), hoặc ký trực tiếp **đúng byte payload** mà hai bên lưu và truyền.
+If signing JSON, the system must agree on **canonicalization/serialization rules** (Unicode encoding, numbers, field order, escaping, field types, schema/version), or directly sign the **exact payload bytes** stored and transmitted by both sides.
 
-Đối với tài liệu PDF, XML, JSON Web Signature (JWS) hay các định dạng đóng gói khác, cần tuân thủ **quy tắc xác định phạm vi dữ liệu được ký của chính định dạng đó**. Không tự chuẩn hóa thông điệp tùy ý sau khi nhận vì có thể làm mất tương thích hoặc bỏ qua phần dữ liệu đáng lẽ phải được ký.
+For PDF, XML, JSON Web Signature (JWS), or other container formats, follow **that format's rules for determining the signed data range**. Never arbitrarily normalize a message upon receipt, as this can break interoperability or skip data that ought to be signed.
 
-### 3.2. Xác định thuật toán và tham số được phép
+### 3.2. Determine allowed algorithms and parameters
 
-Một bản tin có thể kèm tên thuật toán để bên nhận biết cách xác minh, nhưng **giá trị do bên ngoài gửi không được phép tự quyết định chính sách bảo mật**. Phải có danh sách thuật toán được phê duyệt theo loại đối tượng, issuer và phiên bản giao thức.
+A message may carry an algorithm name so the recipient knows how to verify, yet **values sent externally must never dictate security policy**. Maintain an approved algorithm allowlist per object type, issuer, and protocol version.
 
-Ví dụ:
+For example:
 
-- **Ed25519:** dùng lược đồ Ed25519 nguyên bản, không tự băm SHA-256 trước rồi gọi Ed25519 như thể cùng một thông điệp.
-- **RSA-PSS:** thống nhất hash, MGF1 hash, salt length và các tham số phù hợp.
-- **ECDSA:** thống nhất đường cong, hàm băm và định dạng chữ ký (ASN.1 DER hoặc dạng `r || s` cố định theo giao thức).
-- **JWS/JWT:** phải phân biệt `RS256`, `PS256`, `ES256` và `EdDSA`; không coi chúng là tên gọi hoán đổi.
+- **Ed25519:** use the standard Ed25519 scheme; do not pre-hash with SHA-256 and pass it to Ed25519 as if it were the same message.
+- **RSA-PSS:** agree on hash, MGF1 hash, salt length, and matching parameters.
+- **ECDSA:** agree on curve, hash function, and signature format (ASN.1 DER or fixed `r || s` per protocol).
+- **JWS/JWT:** distinguish `RS256`, `PS256`, `ES256`, and `EdDSA`; do not treat them as interchangeable names.
 
-Tránh **algorithm confusion** (đánh tráo thuật toán), **downgrade** (hạ cấp sang chế độ yếu) và việc chấp nhận `alg=none` ở chỗ bắt buộc có chữ ký.
+Prevent **algorithm confusion**, **downgrades** (falling back to weak modes), and accepting `alg=none` where signatures are mandatory.
 
-### 3.3. Chọn public key từ nguồn tin cậy
+### 3.3. Select the public key from a trusted source
 
-Khóa được chọn phải thuộc **đúng issuer, subject, tenant, mục đích và phiên bản**. Key ID như `kid` chỉ là **bộ chọn**, không phải bằng chứng tin cậy. Nếu ứng dụng nhận `kid` từ một token rồi tải khóa từ bất kỳ URL nào do token chỉ định, attacker có thể chuyển hệ thống sang khóa của chính họ.
+The chosen key must belong to the **right issuer, subject, tenant, purpose, and version**. A key ID like `kid` is only a **selector**, not proof of trust. If an application takes `kid` from a token and fetches keys from any URL specified by the token, an attacker can redirect the system to their own key.
 
-Một số nguồn public key hợp lệ khi đã xác thực:
+Valid public key sources when authenticated:
 
-| Nguồn | Cách hình thành niềm tin |
+| Source | How trust is established |
 | --- | --- |
-| **Chứng thư X.509 / PKI** | Xác minh chain tới trust anchor được phê duyệt, danh tính và chính sách |
-| **JWKS của issuer** | Issuer/JWKS URL được cấu hình trước, tải qua kênh HTTPS đã xác thực và có chính sách cache |
-| **Key registry nội bộ** | Kiểm soát người đăng ký/thay khóa, ràng buộc service/tenant và lịch sử audit |
-| **Fingerprint/pinning** | Fingerprint hoặc SPKI pin được cấp qua kênh tin cậy độc lập |
-| **SSH host key/host certificate** | Tin theo chính sách TOFU có xác minh bổ sung, hoặc CA SSH đã tin cậy |
+| **X.509 certificates / PKI** | Verify chain to an approved trust anchor, identity, and policy |
+| **Issuer's JWKS** | Pre-configured issuer/JWKS URL, fetched over authenticated HTTPS with cache policy |
+| **Internal key registry** | Controls over who registers/rotates keys, service/tenant bindings, and audit history |
+| **Fingerprint/pinning** | Fingerprint or SPKI pin provisioned via an independent trusted channel |
+| **SSH host key/host certificate** | Trusted via TOFU policy with extra verification, or a trusted SSH CA |
 
-**Public key không cần giữ bí mật; ràng buộc public key với danh tính phải được xác thực.** Chỉ vì khóa xuất hiện trong cùng request với chữ ký không có nghĩa được phép dùng khóa đó để tin danh tính được tuyên bố.
+**Public keys need not be secret; binding the public key to an identity must be authenticated.** Just because a key arrives in the same request as the signature does not mean it may be used to trust the claimed identity.
 
-### 3.4. Thực hiện phép xác minh mật mã
+### 3.4. Execute cryptographic verification
 
-Thư viện nhận đúng public key, thông điệp, chữ ký và tham số rồi trả kết quả. Nếu sai, **từ chối** thay vì thử nhiều thuật toán/khóa không được phép hoặc bỏ qua ngoại lệ.
+The library takes the exact public key, message, signature, and parameters and returns a result. On failure, **reject** rather than trying multiple disallowed algorithms/keys or swallowing exceptions.
 
-Với đa số API, **ký trước rồi xác minh bằng cùng một cặp khóa tự tạo** chỉ là kiểm tra thuật toán hoạt động, **không kiểm tra độ tin cậy của khóa**. Bài toán trust cần được giải quyết riêng.
+For most APIs, **signing and then verifying with a self-generated key pair** only tests that the algorithm runs—**it does not test key trust**. Trust must be solved separately.
 
-### 3.5. Kiểm tra niềm tin, chính sách và quyền nghiệp vụ
+### 3.5. Check trust, policy, and business authorization
 
-Ngay cả khi chữ ký hợp lệ, cần kiểm tra:
+Even when the signature is valid, verify:
 
-1. Public key có thuộc về **đúng chủ thể** và đúng trust domain không?
-2. Khóa/chứng thư có được phép dùng cho **mục đích ký** tại thời điểm và ngữ cảnh liên quan không?
-3. Chứng thư có hợp lệ theo chính sách về **đường dẫn tin cậy, thời hạn, key usage, EKU, trạng thái thu hồi** không?
-4. Nội dung đã ký có bao phủ **ID giao dịch, tenant, số tiền, đối tượng, phiên bản định dạng và mục đích** cần ràng buộc không?
-5. Người ký có **quyền nghiệp vụ** thực hiện hành động đó không?
-6. Bản tin có bị **phát lại, hết hạn, sai thứ tự hoặc xử lý hai lần** không?
+1. Does the public key belong to the **right subject** and right trust domain?
+2. Is the key/certificate permitted for this **signing purpose** at the relevant time and context?
+3. Is the certificate valid under policies for **trust path, validity period, key usage, EKU, and revocation status**?
+4. Does the signed content cover **transaction ID, tenant, amount, object, format version, and purpose** needing binding?
+5. Does the signer hold **business authorization** to perform that action?
+6. Is the message **replayed, expired, out of order, or processed twice**?
 
-**Chỉ chấp nhận sau khi tất cả kiểm tra bắt buộc đều đạt.**
+**Accept only after all mandatory checks pass.**
 
 ~~~mermaid
 flowchart TD
-    A[Nhận message + signature + key ID] --> B[Kiểm tra định dạng và giới hạn kích thước]
-    B --> C[Xác định thuật toán trong allowlist]
-    C --> D[Chọn public key từ trust domain được cấu hình]
-    D --> E{Binding danh tính/khóa hợp lệ?}
-    E -->|Không| X[Từ chối và ghi audit]
-    E -->|Có| F[Verify trên đúng byte nội dung]
-    F --> G{Chữ ký hợp lệ?}
-    G -->|Không| X
-    G -->|Có| H[Kiểm tra PKI, hiệu lực, thu hồi, thời điểm]
-    H --> I{Đạt chính sách tin cậy?}
-    I -->|Không| X
-    I -->|Có| J[Kiểm tra quyền, ngữ cảnh, replay]
-    J --> K{Được phép thực hiện?}
-    K -->|Không| X
-    K -->|Có| Y[Chấp nhận và ghi audit]
+    A[Receive message + signature + key ID] --> B[Validate format and size limits]
+    B --> C[Identify algorithm in allowlist]
+    C --> D[Select public key from configured trust domain]
+    D --> E{Identity/key binding valid?}
+    E -->|No| X[Reject and audit]
+    E -->|Yes| F[Verify over exact content bytes]
+    F --> G{Signature valid?}
+    G -->|No| X
+    G -->|Yes| H[Check PKI, validity, revocation, timestamp]
+    H --> I{Meets trust policy?}
+    I -->|No| X
+    I -->|Yes| J[Check permissions, context, replay]
+    J --> K{Authorized to execute?}
+    K -->|No| X
+    K -->|Yes| Y[Accept and audit]
 ~~~
 
-Sơ đồ phân tách logic để dễ học; trong triển khai thực, những kiểm tra tin cậy có thể diễn ra trước phép toán chữ ký. Điều quan trọng là không bỏ lớp nào và không thực hiện hành động nghiệp vụ trước khi chuỗi kiểm tra hoàn tất.
+The diagram separates logic for clarity; in actual implementations, trust checks may run prior to the cryptographic signature operation. What matters is skipping no layer and performing no business action before the verification chain completes.
 
-## 4. Các thuật toán thường dùng trong signature verification
+## 4. Algorithms commonly used in signature verification
 
-| Lược đồ | Khóa và đặc điểm | Kiểm tra triển khai quan trọng |
+| Scheme | Key and characteristics | Important implementation checks |
 | --- | --- | --- |
-| **Ed25519** | Thuộc họ EdDSA, hiệu quả, chữ ký cố định 64 byte trong dạng chuẩn | Dùng đúng lược đồ và byte thông điệp; không tự thêm tiền xử lý không tương thích |
-| **ECDSA** | Dựa trên đường cong elliptic (ví dụ P-256); chữ ký có hai số `r`, `s` | Đúng curve/hash, đúng định dạng DER hoặc P1363, quy tắc encoding của giao thức |
-| **RSA-PSS** | Lược đồ RSA với encoding xác suất, thường dùng hash SHA-256 trở lên theo chính sách | Đúng hash, MGF1, salt length; đúng RSA public key |
-| **RSA PKCS#1 v1.5 signature** | Lược đồ RSA ký truyền thống, còn gặp trong hệ thống cũ | Chỉ cho phép khi chính sách/giao thức hỗ trợ, không nhầm với RSA PKCS#1 v1.5 encryption |
+| **Ed25519** | EdDSA family, efficient, fixed 64-byte signature in standard form | Use right scheme and message bytes; do not add incompatible preprocessing |
+| **ECDSA** | Elliptic curve based (e.g., P-256); signature has two numbers `r`, `s` | Right curve/hash, right DER or P1363 format, protocol encoding rules |
+| **RSA-PSS** | RSA scheme with probabilistic encoding, typically SHA-256 or higher per policy | Right hash, MGF1, salt length; right RSA public key |
+| **RSA PKCS#1 v1.5 signature** | Traditional RSA signing scheme, still found in legacy systems | Allow only when policy/protocol supports it; do not confuse with RSA PKCS#1 v1.5 encryption |
 
-Lựa chọn thuật toán cần dựa trên **tiêu chuẩn của hệ thống, yêu cầu tương thích, mức an toàn, chính sách sử dụng khóa và tuổi thọ dữ liệu**. Không so sánh chỉ bằng số bit của public key; RSA và đường cong elliptic có mức an toàn khác nhau ở cùng kích thước byte.
+Algorithm choice should rely on **system standards, compatibility needs, security level, key usage policies, and data longevity**. Never compare merely by public key bit count; RSA and elliptic curves offer different security levels at the same byte size.
 
 ### 4.1. RSA-PSS
 
-Với RSA-PSS, bên ký và bên nhận cần thống nhất **thuật toán băm, MGF1 hash, độ dài salt và trailer field** theo giao thức. Ví dụ `SHA-256 / MGF1-SHA-256 / saltLength=32` có thể là cấu hình xác định, nhưng không được mặc định mọi thư viện chọn đúng cấu hình khi chỉ gọi tên chung `RSASSA-PSS`.
+With RSA-PSS, signer and recipient must agree on **hash algorithm, MGF1 hash, salt length, and trailer field** per protocol. For instance, `SHA-256 / MGF1-SHA-256 / saltLength=32` can be an explicit configuration, yet never assume every library selects the right defaults when merely invoking the generic name `RSASSA-PSS`.
 
-**RSA-PSS dùng để ký và xác minh, không dùng để mã hóa.** RSA-OAEP phục vụ mã hóa/bọc khóa nhỏ; trộn hai mục đích hoặc cố “giải mã chữ ký để lấy hash” là cách thiết kế sai.
+**RSA-PSS is for signing and verifying, not encryption.** RSA-OAEP serves encryption/wrapping small keys; mixing the two purposes or trying to "decrypt a signature to get the hash" is a flawed design.
 
 ### 4.2. ECDSA
 
-ECDSA yêu cầu một public key trên đường cong phù hợp và chữ ký gồm hai giá trị toán học `r`, `s`. Các thư viện JCA thường nhận chữ ký ECDSA theo **ASN.1 DER** đối với `SHA256withECDSA`; còn JWS `ES256` biểu diễn `r || s` ở dạng cố định, vì vậy **không được lấy Base64url của JWS rồi truyền thẳng cho API DER mà không chuyển đổi đúng định dạng**.
+ECDSA requires a public key on the proper curve and a signature containing two mathematical values `r`, `s`. JCA libraries commonly accept ECDSA signatures in **ASN.1 DER** for `SHA256withECDSA`; whereas JWS `ES256` represents `r || s` in fixed width, so **never pass Base64url from a JWS straight to a DER API without proper format conversion**.
 
-Một số hệ sinh thái còn quy định chuẩn hóa **low-S** để giảm biểu diễn tương đương hoặc khả năng malleability của chữ ký ECDSA. Điều đó là yêu cầu **theo giao thức**, không thể áp đặt tùy tiện lên mọi chữ ký lịch sử.
+Some ecosystems also mandate **low-S** normalization to reduce equivalent representations or ECDSA signature malleability. That is a **protocol-specific** requirement and cannot be arbitrarily imposed on every historical signature.
 
 ### 4.3. Ed25519
 
-Ed25519 có API ký/xác minh đơn giản, chữ ký chuẩn **64 byte**, public key chuẩn **32 byte**. Trong Java, `Signature.getInstance("Ed25519")` thực hiện lược đồ chuẩn trên byte được cung cấp. **Ed25519 và Ed25519ph** là biến thể khác nhau; không tự băm thông điệp ở ứng dụng rồi giả định tương đương Ed25519ph.
+Ed25519 offers a straightforward sign/verify API, standard **64-byte** signatures, and standard **32-byte** public keys. In Java, `Signature.getInstance("Ed25519")` executes the standard scheme over the supplied bytes. **Ed25519 and Ed25519ph** are distinct variants; do not hash the message in the application and assume it equates to Ed25519ph.
 
-Nếu hệ thống dùng chứng thư X.509 chứa khóa Ed25519, cần đảm bảo **khả năng xử lý thuật toán của trust stack/PKI**, chứ không chỉ kiểm tra được chữ ký trên dữ liệu.
+If the system uses X.509 certificates carrying Ed25519 keys, ensure the **trust stack/PKI supports the algorithm**, rather than only verifying raw data signatures.
 
-## 5. Định dạng dữ liệu đã ký: lỗi khó phát hiện nhất
+## 5. Signed data formatting: the hardest error to spot
 
-Để xác minh, bên nhận phải tái tạo chính xác **byte input** mà bên ký dùng. Có ba cách thực tế:
+To verify, the recipient must recreate the exact **byte input** used by the signer. There are three practical ways:
 
-1. **Ký trực tiếp payload đã serialize** và truyền/lưu đúng nguyên vẹn byte payload đó.
-2. **Canonicalize trước khi ký** theo một chuẩn được cả hai bên hiểu rõ.
-3. **Dùng giao thức chữ ký đóng gói** (JWS, XMLDSig, CMS/PKCS#7, COSE...) và thư viện chuyên dụng tuân thủ quy tắc của giao thức.
+1. **Directly sign the serialized payload** and transmit/store those exact intact payload bytes.
+2. **Canonicalize before signing** following a standard clearly understood by both sides.
+3. **Use an encapsulating signature protocol** (JWS, XMLDSig, CMS/PKCS#7, COSE...) and dedicated libraries compliant with that protocol's rules.
 
-Không chỉ ký một phần thông điệp tùy tiện. Ví dụ API thanh toán có dữ liệu:
+Do not sign only an arbitrary subset of a message. For example, a payment API payload:
 
 ~~~json
 {
@@ -197,65 +197,65 @@ Không chỉ ký một phần thông điệp tùy tiện. Ví dụ API thanh to�
 }
 ~~~
 
-Nếu chỉ ký `orderId` và `amountMinor` mà không ràng buộc `tenantId`, `currency`, `schemaVersion` theo yêu cầu nghiệp vụ, kẻ tấn công có thể thử tái sử dụng chữ ký trong **ngữ cảnh khác** dù các byte được ký không đổi.
+If only `orderId` and `amountMinor` are signed without binding `tenantId`, `currency`, and `schemaVersion` as business requires, an attacker can try reusing the signature in **another context** even though the signed bytes remain unchanged.
 
-Nên dùng:
+Use:
 
-- **Domain separation:** gắn tên giao thức/mục đích (ví dụ `PAYMENT_APPROVAL_V2`) vào dữ liệu được ký bằng encoding không mơ hồ.
-- **Canonical serialization:** rõ kiểu dữ liệu, độ dài, byte order, Unicode, cách biểu diễn số, thứ tự trường và phiên bản.
-- **Binding giao dịch:** bao phủ tenant, đối tượng, hành động, số tiền, thời điểm/hạn hiệu lực hoặc nonce nếu cần.
-- **Chống replay:** kiểm tra ID duy nhất đã xử lý, hạn thời gian và tính đúng thứ tự ở tầng ứng dụng.
+- **Domain separation:** include protocol/purpose name (e.g., `PAYMENT_APPROVAL_V2`) in the signed data with unambiguous encoding.
+- **Canonical serialization:** explicit data types, lengths, byte order, Unicode, number formatting, field ordering, and version.
+- **Transaction binding:** cover tenant, object, action, amount, timestamp/expiration, or nonce if needed.
+- **Anti-replay:** check unique processed IDs, time bounds, and ordering at the application layer.
 
-**Không dùng một chữ ký hợp lệ cho hai ý nghĩa khác nhau** chỉ vì hai nơi cùng dùng một public key.
+**Never reuse one valid signature for two different meanings** merely because two places share the same public key.
 
-## 6. PKI: xác minh chữ ký khác xác minh chứng thư
+## 6. PKI: verifying a signature differs from verifying a certificate
 
-Khi sử dụng chứng thư X.509, **xác minh chữ ký trên tài liệu** và **xác minh chứng thư** là hai việc khác nhau:
+When using X.509 certificates, **document signature verification** and **certificate verification** are two separate tasks:
 
-- **Document signature verification:** kiểm tra thông điệp có chữ ký hợp lệ theo public key của người ký không.
-- **Certificate/path validation:** kiểm tra chứng thư có thuộc chuỗi tin cậy đến một CA/trust anchor được phê duyệt, danh tính đúng, thời hạn và mục đích đúng, cùng các kiểm tra trạng thái thu hồi được yêu cầu không.
+- **Document signature verification:** checks whether the message carries a valid signature under the signer's public key.
+- **Certificate/path validation:** checks whether the certificate chains up to an approved CA/trust anchor, has matching identity, valid dates and purpose, and satisfies required revocation checks.
 
 ~~~mermaid
 flowchart LR
-    Root[Trust anchor đã cấu hình] --> Intermediate[CA trung gian]
-    Intermediate --> Leaf[Chứng thư người ký]
-    Leaf --> Pub[Public key của người ký]
-    Pub --> Verify[Verify chữ ký trên đúng byte dữ liệu]
-    Rules[Chain, identity, KU/EKU, validity, revocation, policy] --> Trust[Quyết định tin cậy]
+    Root[Configured trust anchor] --> Intermediate[Intermediate CA]
+    Intermediate --> Leaf[Signer certificate]
+    Leaf --> Pub[Signer public key]
+    Pub --> Verify[Verify signature over exact data bytes]
+    Rules[Chain, identity, KU/EKU, validity, revocation, policy] --> Trust[Trust decision]
     Leaf --> Trust
-    Verify --> Result{Chấp nhận?}
+    Verify --> Result{Accept?}
     Trust --> Result
-    Result -->|Đạt cả hai| OK[Tiếp tục kiểm tra nghiệp vụ]
-    Result -->|Bất kỳ lỗi nào| Reject[Từ chối]
+    Result -->|Both pass| OK[Proceed to business checks]
+    Result -->|Any failure| Reject[Reject]
 ~~~
 
-**Chứng thư tự ký** chỉ đáng tin khi public key/trust anchor đã được cài đặt và xác minh bằng quy trình an toàn. Chứng thư do bất kỳ người nào tạo ra rồi tự ký không đủ chứng minh danh tính.
+**Self-signed certificates** are trusted only when the public key/trust anchor was installed and verified through a secure process. A certificate generated and self-signed by just anyone is insufficient proof of identity.
 
-### 6.1. Key Usage và Extended Key Usage
+### 6.1. Key Usage and Extended Key Usage
 
-Một chứng thư có thể mang ràng buộc về **key usage** (ví dụ digitalSignature) hoặc **Extended Key Usage** cho những mục đích cụ thể. Hệ thống không nên dùng public key chỉ vì phép toán chữ ký hợp lệ nếu chứng thư không được phát hành cho mục đích đó theo chính sách.
+A certificate may carry constraints on **key usage** (e.g., `digitalSignature`) or **Extended Key Usage** for specific purposes. The system must not use a public key merely because the signature math checks out if the certificate was not issued for that purpose under policy.
 
-### 6.2. Thu hồi chứng thư và trạng thái hiện hành
+### 6.2. Certificate revocation and current status
 
-**CRL** và **OCSP** là những cơ chế phổ biến để kiểm tra chứng thư bị thu hồi; khả năng, chính sách xử lý lỗi mạng và chế độ fail-open/fail-closed tùy môi trường. Trong hệ thống nhạy cảm, phải xác định rõ **khi không kiểm tra được revocation thì có chấp nhận không**; không tự cho rằng thư viện TLS hay JCA đã bật đầy đủ kiểm tra thu hồi cho mọi trường hợp.
+**CRL** and **OCSP** are common mechanisms to check revoked certificates; availability, network error handling, and fail-open/fail-closed behavior vary by environment. In sensitive systems, explicitly specify **whether to accept when revocation cannot be checked**; do not assume TLS or JCA libraries enable full revocation checking everywhere by default.
 
-**Key compromise** có thể khiến chữ ký được tạo bởi người không được phép. Việc chỉ làm phép toán Verify với public key cũ không phát hiện được ai đang nắm private key.
+**Key compromise** can allow signatures to be created by unauthorized parties. Simply running `Verify` against the old public key will not reveal who holds the private key.
 
-### 6.3. Chữ ký lịch sử và dấu thời gian đáng tin
+### 6.3. Historical signatures and trusted timestamps
 
-Ngày hết hạn chứng thư hôm nay **không mặc nhiên làm mọi chữ ký tạo trước đó vô hiệu**. Để kiểm tra hồ sơ được lưu nhiều năm, cần đánh giá:
+Today's certificate expiration date **does not automatically invalidate every signature created earlier**. Inspecting multi-year records requires evaluating:
 
-- Chữ ký có hợp lệ theo khóa và thuật toán tại thời điểm liên quan không?
-- Có **dấu thời gian từ nguồn đáng tin cậy** hoặc bằng chứng thời gian phù hợp không? Một trường `signedAt` do chính người ký khai báo **không đủ**.
-- Tình trạng chứng thư và việc thu hồi tại thời điểm cần kiểm tra được xác định bằng bằng chứng nào?
-- Có cần lưu **chuỗi chứng thư, thông tin OCSP/CRL, timestamp token và chính sách xác minh lịch sử** hay không?
-- Thuật toán đã suy yếu theo thời gian và có cần gia hạn bằng chứng/lưu trữ theo tiêu chuẩn áp dụng không?
+- Was the signature valid under the key and algorithm at the relevant time?
+- Is there a **timestamp from a trusted source** or suitable time evidence? A self-declared `signedAt` field from the signer is **insufficient**.
+- What evidence establishes the certificate and revocation status at the evaluation point?
+- Is it necessary to preserve **certificate chains, OCSP/CRL info, timestamp tokens, and historical validation policies**?
+- Have algorithms weakened over time, requiring evidence/archive renewal per applicable standards?
 
-Việc xác minh dài hạn cần một **quy trình lưu bằng chứng (long-term validation)** phù hợp định dạng và chính sách, không chỉ gọi Verify rồi lưu một cờ `true` vĩnh viễn.
+Long-term verification requires a **long-term validation preservation workflow** appropriate to the format and policy, not merely calling `Verify` once and saving a permanent `true` flag.
 
-## 7. Ví dụ Java 17: xác minh Ed25519
+## 7. Java 17 example: verifying Ed25519
 
-Java 17 hỗ trợ Ed25519 thông qua JCA với provider phù hợp. Ví dụ dưới đây **tạo cặp khóa và chữ ký trong cùng chương trình để dễ học**, sau đó kiểm tra chữ ký đúng, thông điệp đã sửa và public key sai.
+Java 17 supports Ed25519 via JCA with a suitable provider. The example below **generates key pairs and signatures within the same program for ease of learning**, then tests a valid signature, a modified message, and a wrong public key.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -283,8 +283,8 @@ public class SignatureVerificationDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ là cặp khóa thử nghiệm; production phải lấy public key
-        // qua PKI/registry/trust store được phê duyệt.
+        // Test key pairs only; production must obtain public keys
+        // via approved PKI/registry/trust store.
         KeyPairGenerator generator =
                 KeyPairGenerator.getInstance("Ed25519");
         KeyPair signerKeyPair = generator.generateKeyPair();
@@ -317,11 +317,11 @@ public class SignatureVerificationDemo {
 }
 ~~~
 
-**Giới hạn quan trọng:** việc sinh cặp khóa ngay trong chương trình **không phải cách tạo niềm tin ở production**. Nếu ứng dụng nhận cả message, signature và public key từ cùng một request không đáng tin rồi chỉ kiểm tra `verify = true`, kẻ tấn công có thể tự tạo tất cả ba thành phần. Public key phải được **ràng buộc với issuer/danh tính được tin cậy trước khi chấp nhận chữ ký**.
+**Important limitation:** generating a key pair inside the program is **not how trust is established in production**. If an application accepts message, signature, and public key from the same untrusted request and checks only `verify = true`, an attacker can generate all three components. The public key must be **bound to a trusted issuer/identity before accepting the signature**.
 
-### 7.1. Biến thể với RSA-PSS
+### 7.1. Variant with RSA-PSS
 
-Khi hệ thống yêu cầu RSA-PSS, hãy cấu hình tham số xác minh rõ ràng theo giao thức. Ví dụ đoạn hàm sau minh họa **SHA-256 với MGF1-SHA-256 và salt 32 byte**:
+When the system requires RSA-PSS, configure verification parameters explicitly per protocol. The snippet below demonstrates **SHA-256 with MGF1-SHA-256 and a 32-byte salt**:
 
 ~~~java
 import java.security.PublicKey;
@@ -346,172 +346,172 @@ public class RsaPssVerification {
 }
 ~~~
 
-Đây là cấu hình **minh họa**; phía ký và phía xác minh phải thống nhất chính xác những tham số đã được chuẩn giao thức hoặc hồ sơ hệ thống quy định. Không dùng RSA-OAEP để xác minh chữ ký và không tự thực hiện phép lũy thừa RSA nguyên thủy.
+This is an **illustrative** configuration; signer and verifier must agree precisely on the parameters defined by the protocol standard or system profile. Do not use RSA-OAEP to verify signatures and do not implement raw RSA modular exponentiation manually.
 
-### 7.2. Kiểm tra thêm ngoài Java `Signature.verify`
+### 7.2. Additional checks beyond Java `Signature.verify`
 
-Lớp `java.security.Signature` **chỉ xác minh mật mã**. Để chấp nhận giao dịch thực tế, cần kết hợp các thành phần như `CertPathValidator`/PKIX với trust anchor đã chọn, thư viện JWS/CMS/XMLDSig phù hợp định dạng, kho public key tin cậy, xác minh claims và chính sách nghiệp vụ. Không tự viết toàn bộ PKI validator chỉ từ `X509Certificate.verify`, bởi lời gọi đó **chưa đủ** cho path validation, hostname/identity, key usage và revocation.
+`java.security.Signature` **only verifies cryptography**. Accepting real transactions requires combining components such as `CertPathValidator`/PKIX with chosen trust anchors, format-appropriate JWS/CMS/XMLDSig libraries, trusted public key stores, claims validation, and business policies. Do not build a full PKI validator from `X509Certificate.verify` alone, because that call **is insufficient** for path validation, hostname/identity, key usage, and revocation.
 
-## 8. Signature verification với JWT/JWS và hệ thống phân tán
+## 8. Signature verification with JWT/JWS and distributed systems
 
-Với **JSON Web Signature (JWS)**, dữ liệu được ký theo quy tắc encoding của JWS. JWT có thể mang chữ ký JWS. Đối với JWS dạng compact phổ biến:
+With **JSON Web Signature (JWS)**, data is signed according to JWS encoding rules. JWTs can carry JWS signatures. For common compact JWS:
 
 ~~~text
 BASE64URL(protectedHeader) . BASE64URL(payload) . BASE64URL(signature)
 
-Signing input thường là:
+Signing input is typically:
 BASE64URL(protectedHeader) + "." + BASE64URL(payload)
 ~~~
 
-Không được mặc định rằng verifier chỉ cần lấy JSON payload đã parse rồi serialize lại để xác minh: chữ ký thường bao phủ **các segment đã encode chính xác** theo đặc tả. Các biến thể JWS khác có quy tắc encoding riêng; hãy dùng thư viện JOSE được duy trì.
+Never assume a verifier can simply parse the JSON payload and re-serialize it to verify: the signature typically covers **the exact encoded segments** per spec. Other JWS serializations have their own encoding rules; use a maintained JOSE library.
 
-### Các lớp kiểm tra với JWT
+### Verification layers for JWT
 
-1. **Chỉ cho phép thuật toán cần thiết:** ví dụ issuer A chỉ ký bằng `RS256` hoặc `PS256` theo cấu hình; không nhận tùy ý mọi `alg`.
-2. **Chọn khóa trong đúng tập khóa của issuer A:** `kid` chỉ là selector. Không tải khóa từ URL do token tự cung cấp nếu URL không nằm trong cấu hình tin cậy.
-3. **Kiểm tra chữ ký:** qua thư viện JWS/JWT phù hợp với thuật toán và định dạng chữ ký.
-4. **Kiểm tra claim:** `iss`, `aud`, `exp`, `nbf` và `sub`/scope/tenant theo chính sách.
-5. **Kiểm tra quyền nghiệp vụ:** token được xác minh không có nghĩa chủ thể được phép truy cập mọi bản ghi.
-6. **Giới hạn cache/refresh JWKS:** đảm bảo luồng rotation và lỗi mạng không tạo bypass hoặc DoS qua các `kid` giả.
+1. **Permit only required algorithms:** e.g., issuer A signs only with `RS256` or `PS256` per config; never accept arbitrary `alg` values.
+2. **Pick key within issuer A's key set:** `kid` is strictly a selector. Never load keys from a URL self-supplied by the token if that URL is outside trusted config.
+3. **Verify signature:** via a JWS/JWT library matching the algorithm and signature format.
+4. **Validate claims:** `iss`, `aud`, `exp`, `nbf`, and `sub`/scope/tenant per policy.
+5. **Check business authorization:** a verified token does not mean the subject can access every record.
+6. **Constrain JWKS caching/refresh:** ensure rotation flows and network errors do not create bypasses or DoS via fake `kid` values.
 
 ~~~mermaid
 sequenceDiagram
     participant Iss as Issuer
-    participant Key as KMS/HSM hoặc keystore ký
-    participant Registry as JWKS / registry tin cậy
+    participant Key as KMS/HSM or signing keystore
+    participant Registry as Trusted JWKS / registry
     participant API as API verifier
-    Iss->>Key: Sign(token claims đã encode)
+    Iss->>Key: Sign(encoded token claims)
     Key-->>Iss: Signature + key ID
     Iss-->>API: JWT/JWS
-    API->>Registry: Lấy public key đúng issuer/kid
-    Registry-->>API: Tập khóa và trạng thái
-    API->>API: Verify JWS + kiểm tra iss/aud/exp
-    API->>API: Kiểm tra scope, tenant, replay nếu cần
-    API-->>Iss: Chấp nhận hoặc từ chối
+    API->>Registry: Fetch public key for right issuer/kid
+    Registry-->>API: Key set and status
+    API->>API: Verify JWS + check iss/aud/exp
+    API->>API: Check scope, tenant, replay if needed
+    API-->>Iss: Accept or reject
 ~~~
 
-Trong mô hình này, **KMS/HSM quản lý private key dùng để ký**, còn phía xác minh có thể dùng **public key công khai** lấy từ registry đã được xác thực. Không cần cấp quyền `Sign` hoặc xuất private key cho verifier.
+In this model, **KMS/HSM manages the private key used for signing**, while verification uses **the public key** retrieved from an authenticated registry. There is no need to grant `Sign` permissions or export private keys to verifiers.
 
-## 9. Key management cho quá trình xác minh
+## 9. Key management for the verification process
 
-Việc xác minh chữ ký tưởng như “chỉ dùng khóa công khai” nhưng vẫn phụ thuộc toàn bộ vòng đời key management:
+Signature verification may look like "using only public keys," yet it still depends on the full key management lifecycle:
 
-| Giai đoạn | Tác động đến bên xác minh |
+| Stage | Impact on verifying side |
 | --- | --- |
-| **Generation** | Cặp khóa phải được sinh an toàn, thuật toán và độ dài đúng chính sách |
-| **Provisioning** | Public key/chain phải được phân phối qua nguồn có danh tính và quyền publish rõ ràng |
-| **Storage** | Verifier lưu/cache public key, trust anchor và policy chống sửa trái phép; signer bảo vệ private key |
-| **Use** | Kiểm tra đúng mục đích ký, thuật toán, thông điệp và quyền nghiệp vụ |
-| **Rotation** | Nhận public key mới trước hoặc cùng lúc signer chuyển khóa; không gây đứt gãy xác minh |
-| **Retire/revoke** | Ngừng tin khóa bị lộ hoặc không còn được phép theo chính sách; xử lý cache và token đã phát hành |
-| **Destruction/retention** | Private key ký có thể được hủy khi không còn cần ký; public key và bằng chứng lịch sử có thể cần giữ lâu hơn |
-| **Audit** | Lưu key ID, issuer, thuật toán, kết quả, lý do từ chối và request ID, không log bí mật |
+| **Generation** | Key pair must be generated securely with policy-compliant algorithm and length |
+| **Provisioning** | Public key/chain must be distributed via a source with clear identity and publish rights |
+| **Storage** | Verifier stores/caches public keys, trust anchors, and policies against tampering; signer protects private key |
+| **Use** | Validate right signing purpose, algorithm, message, and business authorization |
+| **Rotation** | Receive new public key before or as signer switches keys; avoid breaking verification |
+| **Retire/revoke** | Stop trusting compromised or disallowed keys per policy; handle caches and issued tokens |
+| **Destruction/retention** | Signing private key can be destroyed when no longer needed to sign; public keys and historical evidence may need longer retention |
+| **Audit** | Record key ID, issuer, algorithm, result, rejection reason, and request ID without logging secrets |
 
-### 9.1. Cryptoperiod của chữ ký
+### 9.1. Signature cryptoperiod
 
-Private key có thể chỉ được phép **tạo chữ ký mới** trong một khoảng xác định, trong khi public key vẫn được dùng **xác minh các chữ ký lịch sử** sau đó. Hai khoảng không đồng nhất; phải xét việc chứng minh **thời điểm ký** và **trạng thái khóa tại thời điểm liên quan** theo chính sách.
+A private key may be permitted to **create new signatures** only for a defined window, while the public key remains used to **verify historical signatures** afterward. The two windows are not identical; you must account for proving **signing time** and **key status at the relevant time** per policy.
 
-Việc giữ public key để xác minh hồ sơ cũ **không đồng nghĩa tiếp tục chấp nhận chữ ký mới được tạo bằng private key đã nghỉ hưu**. Nếu không có bằng chứng thời gian đáng tin, phân biệt chữ ký cũ hợp lệ với chữ ký giả mạo mới có thể khó hoặc không thể chỉ dựa trên chữ ký toán học.
+Retaining a public key to check old records **does not mean continuing to accept new signatures created with a retired private key**. Without trusted time evidence, distinguishing a valid old signature from a newly forged one can be difficult or impossible using signature math alone.
 
-### 9.2. Rotation và xử lý sự cố private key
+### 9.2. Rotation and private key incident handling
 
-Quy trình bình thường:
+Normal workflow:
 
-1. Sinh khóa mới và thiết lập mục đích/quyền trong KMS/HSM.
-2. Công bố public key mới qua PKI/JWKS/key registry đã được xác thực.
-3. Cho verifier cập nhật tập khóa tin cậy theo lịch và chính sách cache.
-4. Chuyển signer sang private key mới; đính kèm key ID/version tương ứng.
-5. Giữ hoặc lưu bằng chứng public key cũ để kiểm tra dữ liệu lịch sử trong phạm vi được phép; rút khỏi tập xác minh giao dịch mới khi hết hạn.
+1. Generate new key and configure purpose/permissions in KMS/HSM.
+2. Publish new public key via authenticated PKI/JWKS/key registry.
+3. Let verifiers update trusted key sets per schedule and cache policy.
+4. Switch signer to new private key; attach matching key ID/version.
+5. Retain or archive old public key evidence to check historical data within permitted scope; retire from new-transaction verification upon expiration.
 
-Nếu **private key bị lộ**, không đợi lịch: phải đánh giá chữ ký có nguy cơ giả mạo, vô hiệu hóa quyền ký, thu hồi binding/chứng thư phù hợp, chuyển khóa và xử lý các giao dịch liên quan. **Thay key ID hoặc xóa khóa khỏi JWKS không đảm bảo mọi verifier cache đã ngừng tin ngay lập tức.** Cần thông báo, làm mới cache bắt buộc hoặc rút ngắn thời hạn token theo kiến trúc.
+If a **private key leaks**, do not wait for schedule: assess signatures at risk of forgery, disable signing permissions, revoke appropriate bindings/certificates, rotate keys, and handle affected transactions. **Changing a key ID or removing a key from JWKS does not guarantee every caching verifier stops trusting it immediately.** Notifications, forced cache refreshes, or shortened token lifetimes are needed depending on architecture.
 
-### 9.3. Audit và quyền truy cập
+### 9.3. Auditing and access control
 
-Phía signer cần ghi được **ai/cái gì gọi `Sign`**, trên loại dữ liệu nào, bằng khóa nào, kết quả và chính sách cấp quyền. Phía verifier nên ghi **issuer, key ID, thuật toán, policy version, request ID, verdict và mã lỗi tổng quát**. Tránh đưa toàn bộ thông điệp nhạy cảm, access token, private key hay DEK vào log. Không để một chữ ký hợp lệ lấn át kiểm tra quyền thực hiện nghiệp vụ.
+The signer side must log **who/what called `Sign`**, on what data type, with which key, outcome, and granting policy. The verifier side should log **issuer, key ID, algorithm, policy version, request ID, verdict, and generalized error code**. Avoid putting full sensitive messages, access tokens, private keys, or DEKs in logs. Never let a valid signature override business authorization checks.
 
-## 10. Tình huống thực tế: xác minh hóa đơn điện tử
+## 10. Real-world scenario: verifying electronic invoices
 
-Một nền tảng thương mại nhận hóa đơn từ nhiều đối tác. Mỗi đối tác có private key ký được bảo vệ bằng KMS/HSM hoặc thiết bị/keystore phù hợp, còn nền tảng nhận lưu public key và chính sách tin cậy theo từng đối tác.
+A commerce platform receives invoices from multiple partners. Each partner holds a private signing key protected by KMS/HSM or an appropriate device/keystore, while the receiving platform stores public keys and trust policies per partner.
 
-**Luồng nhận và xác minh:**
+**Receipt and verification flow:**
 
-1. Tầng tiếp nhận xác định đối tác dự kiến từ kênh và metadata đã được xác thực, **không chỉ từ tên người ký trong payload**.
-2. Hệ thống đọc tài liệu ở đúng định dạng đã ký; xác định chính xác phần byte được bao phủ bởi chữ ký.
-3. Hệ thống chọn public key/chứng thư từ registry tin cậy theo đối tác, key ID và mục đích ký.
-4. Thư viện xác minh chữ ký bằng RSA-PSS, ECDSA hoặc Ed25519 theo lược đồ đã phê duyệt.
-5. Nếu dùng PKI, hệ thống kiểm tra chứng thư/chain, thời hạn, key usage và thông tin thu hồi theo chính sách; nếu là hồ sơ lịch sử, xét bằng chứng thời gian đáng tin.
-6. Tầng nghiệp vụ xác nhận đối tác có quyền phát hành hóa đơn, mã đơn hàng và số tiền phù hợp, hóa đơn chưa được xử lý trước đó.
-7. Hệ thống lưu kết quả, version policy, public key/cert reference và chứng cứ phục vụ truy vết.
+1. The ingestion layer determines the expected partner from the authenticated channel and metadata, **not solely from a signer name inside the payload**.
+2. The system reads the document in its exact signed format and identifies the exact byte range covered by the signature.
+3. The system selects the public key/certificate from the trusted registry by partner, key ID, and signing purpose.
+4. The library verifies the signature using RSA-PSS, ECDSA, or Ed25519 under the approved scheme.
+5. If using PKI, the system validates certificate/chain, expiration, key usage, and revocation info per policy; for historical records, it evaluates trusted time evidence.
+6. The business layer confirms the partner is authorized to issue invoices, order ID and amount match, and the invoice has not been processed before.
+7. The system saves the result, policy version, public key/cert reference, and evidence for traceability.
 
-**Nếu chữ ký hợp lệ nhưng số tiền khác hợp đồng:** vẫn **từ chối nghiệp vụ**. Chữ ký chỉ chứng minh bản tin được ký bằng khóa tương ứng, không làm giao dịch trái chính sách trở nên hợp lệ.
+**If the signature is valid yet the amount differs from the contract:** still **reject at the business layer**. The signature only proves the message was signed by the matching key; it does not make a policy-violating transaction valid.
 
-**Nếu chữ ký sai do bên gửi đổi cách serialize JSON:** phải sửa quy ước định dạng/ký của hai bên, **không bỏ qua Verify** để xử lý tiếp.
+**If the signature fails because the sender changed JSON serialization:** fix the formatting/signing agreement on both sides—**never bypass `Verify`** to keep processing.
 
-**Nếu đối tác vừa rotation:** verifier cần dùng đúng public key phiên bản mới và tiếp tục xử lý hóa đơn cũ theo chính sách đã định; không tùy tiện tin public key do một hóa đơn lạ đính kèm.
+**If the partner just rotated keys:** the verifier must use the new version's public key and continue handling older invoices per defined policy; never trust a public key attached arbitrarily by an unfamiliar invoice.
 
-**Nếu private key đối tác bị lộ:** tổ chức phải đánh giá thời gian ảnh hưởng, xử lý thu hồi và thông báo thay đổi tin cậy, rà soát hóa đơn bất thường và quyết định cách xử lý lịch sử dựa trên bằng chứng thời gian. Một cờ `signatureValid = true` được tính lại sau sự cố không đủ để chứng minh hóa đơn có thực sự được đối tác phát hành trước thời điểm lộ khóa.
+**If a partner's private key leaks:** the organization must assess the affected time window, process revocation and trust-change notifications, review anomalous invoices, and decide historical handling based on time evidence. Recomputing `signatureValid = true` after the incident is insufficient to prove an invoice was genuinely issued by the partner before key compromise.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Error | Consequence | Prevention |
 | --- | --- | --- |
-| Chấp nhận public key gửi kèm thông điệp để xác minh chính nó | Kẻ tấn công tự tạo khóa và chữ ký hợp lệ giả danh | Chọn khóa từ PKI/JWKS/registry đã tin cậy |
-| Kiểm tra Verify thành công rồi bỏ qua quyền nghiệp vụ | Chấp nhận hành động được ký nhưng không được phép | Tách kiểm tra chữ ký, danh tính và authorization |
-| Ký JSON một kiểu, xác minh JSON serialize lại kiểu khác | Lỗi chữ ký hoặc bỏ sót trường | Dùng byte nguyên gốc, canonicalization hoặc JWS/CMS chuẩn |
-| Cho header/token tự chọn bất kỳ thuật toán nào | Algorithm confusion hoặc chấp nhận thuật toán yếu | Allowlist theo issuer và mục đích |
-| Nhầm định dạng ECDSA DER và JWS P1363 | Chữ ký đúng nhưng xác minh thất bại; lỗi xử lý format | Chuyển đổi đúng chuẩn qua thư viện giao thức |
-| Dùng SHA-256 digest làm thông điệp đưa vào API đã tự hash | Double hashing hoặc xác minh khác nội dung đã ký | Hiểu rõ hợp đồng API ký/xác minh và encoding |
-| Chỉ kiểm tra X.509Certificate.verify mà bỏ PKIX | Không xác minh đầy đủ trust chain, danh tính, thời hạn, thu hồi | Dùng path validation/policy phù hợp |
-| Không lưu bằng chứng thời gian cho chữ ký cần xác minh lâu dài | Khó chứng minh chữ ký có trước lúc khóa bị lộ/thu hồi | Lưu trusted timestamp và chứng cứ theo chính sách |
-| Tin trường signedAt do người gửi tự ghi | Có thể giả mạo ngày ký | Dùng bằng chứng thời gian độc lập khi cần |
-| Coi chữ ký hợp lệ là chống replay | Giao dịch hợp lệ có thể được gửi lại | Kiểm tra transaction ID, nonce, sequence/expiry |
-| Rotation nhưng verifier cache chỉ biết khóa cũ | Từ chối giao dịch mới; gián đoạn hệ thống | Công bố trước, refresh JWKS/registry, kiểm thử |
-| Private key bị lộ nhưng vẫn tin chữ ký mới vô hạn | Có thể chấp nhận chữ ký do attacker tạo | Thu hồi/đổi binding, xử lý token/cache, điều tra |
-| Ghi toàn bộ payload nhạy cảm hoặc token vào audit | Mở rộng phạm vi lộ dữ liệu | Chỉ log metadata cần thiết, kiểm soát truy cập audit |
+| Accepting a public key sent alongside the message to verify itself | Attacker self-generates key and valid forged signature | Select keys from trusted PKI/JWKS/registry |
+| Passing `Verify` and skipping business permissions | Accepts signed yet unauthorized actions | Separate signature, identity, and authorization checks |
+| Signing JSON one way, verifying re-serialized JSON another way | Signature errors or omitted fields | Use original bytes, canonicalization, or standard JWS/CMS |
+| Letting header/token choose any algorithm | Algorithm confusion or accepting weak algorithms | Allowlist by issuer and purpose |
+| Confusing ECDSA DER and JWS P1363 formats | Valid signature fails verification; format handling bugs | Convert cleanly using protocol libraries |
+| Passing SHA-256 digest into an API that already hashes internally | Double hashing or verifying different content than signed | Understand signing/verifying API contract and encoding |
+| Calling only `X509Certificate.verify` while skipping PKIX | Incomplete checks for trust chain, identity, expiration, revocation | Use appropriate path validation/policy |
+| Not preserving time evidence for long-lived signatures | Hard to prove signature predated key compromise/revocation | Store trusted timestamps and evidence per policy |
+| Trusting self-declared `signedAt` fields | Signing date can be forged | Use independent time evidence when needed |
+| Treating valid signatures as anti-replay | Valid transactions can be replayed | Check transaction ID, nonce, sequence/expiry |
+| Rotating while verifier caches know only old key | Rejects new transactions; system outage | Pre-publish, refresh JWKS/registry, test |
+| Compromised private key trusted indefinitely for new signatures | May accept attacker-forged signatures | Revoke/change binding, handle tokens/caches, investigate |
+| Logging full sensitive payloads or tokens to audit | Expands data exposure scope | Log only needed metadata, control audit access |
 
-## 12. Checklist triển khai an toàn
+## 12. Secure implementation checklist
 
-- [ ] Đã xác định **đúng thông điệp và phạm vi byte** được ký, kể cả version và ngữ cảnh?
-- [ ] Có danh sách thuật toán/lược đồ và tham số được phép theo issuer/mục đích?
-- [ ] Public key lấy từ **trust domain đã xác thực**, không tin khóa do dữ liệu chưa kiểm chứng tự chỉ định?
-- [ ] Key ID/`kid` được dùng như selector trong đúng issuer/tenant, không làm bằng chứng danh tính?
-- [ ] Dùng thư viện chữ ký được duy trì, không tự cài đặt RSA/ECDSA/EdDSA?
-- [ ] Có kiểm tra đường dẫn chứng thư, danh tính, key usage/EKU, hiệu lực và thu hồi theo chính sách khi dùng PKI?
-- [ ] Đã phân biệt kiểm tra chữ ký trên tài liệu với xác minh chứng thư và kiểm tra quyền nghiệp vụ?
-- [ ] Có chống phát lại, trùng giao dịch hoặc thông điệp hết hạn khi ứng dụng cần?
-- [ ] Nếu cần xác minh lâu dài, có timestamp đáng tin, chuỗi chứng thư và bằng chứng trạng thái phù hợp?
-- [ ] Có kế hoạch rotation signer key, công bố public key mới và cập nhật cache verifier?
-- [ ] Có quy trình xử lý private key bị lộ và phân biệt chữ ký mới với chứng cứ lịch sử?
-- [ ] KMS/HSM cấp quyền ký tối thiểu; verifier không được cấp private key hoặc quyền `Sign` không cần thiết?
-- [ ] Audit ghi được key ID, thuật toán, verdict, policy version, request ID nhưng không làm lộ bí mật?
-- [ ] Đã thử các trường hợp sửa message, sửa chữ ký, khóa sai, thuật toán sai, cert hết hạn/thu hồi và replay?
+- [ ] Are the **exact message and byte scope** signed clearly defined, including version and context?
+- [ ] Is there an allowlist of permitted algorithms/schemes and parameters by issuer/purpose?
+- [ ] Is the public key fetched from an **authenticated trust domain**, never trusting keys self-designated by unverified data?
+- [ ] Is Key ID/`kid` used as a selector within the right issuer/tenant rather than proof of identity?
+- [ ] Are maintained signature libraries used instead of custom RSA/ECDSA/EdDSA implementations?
+- [ ] Are certificate paths, identity, key usage/EKU, validity, and revocation checked per policy when using PKI?
+- [ ] Is document signature checking distinguished from certificate validation and business authorization checks?
+- [ ] Is replay, duplicate transaction, or expired-message protection present when required by the application?
+- [ ] For long-term verification, are trusted timestamps, certificate chains, and appropriate status evidence retained?
+- [ ] Is there a plan for signer key rotation, publishing new public keys, and updating verifier caches?
+- [ ] Is there an incident process for compromised private keys distinguishing new signatures from historical evidence?
+- [ ] Does KMS/HSM enforce least-privilege signing rights; are verifiers denied private keys or unneeded `Sign` permissions?
+- [ ] Do audit logs capture key ID, algorithm, verdict, policy version, and request ID without leaking secrets?
+- [ ] Have modified messages, modified signatures, wrong keys, wrong algorithms, expired/revoked certs, and replay cases been tested?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**1. Khi `Signature.verify` trả true, có thể kết luận người ký đúng là công ty A không?**  
-Không. Điều đó chỉ nói chữ ký hợp lệ đối với public key đã cung cấp theo thuật toán/byte dữ liệu. Phải xác thực public key thuộc về công ty A và có mục đích dùng phù hợp.
+**1. When `Signature.verify` returns true, can we conclude the signer is company A?**  
+No. That only states the signature is valid for the provided public key under the algorithm/data bytes. You must verify that the public key belongs to company A and has an appropriate usage purpose.
 
-**2. Vì sao hai JSON có cùng dữ liệu nhưng khác thứ tự trường có thể làm chữ ký không khớp?**  
-Vì chữ ký thường áp dụng trên **byte cụ thể**, không tự hiểu hai biểu diễn JSON là cùng ngữ nghĩa. Cần thống nhất serialization/canonicalization hoặc ký đúng byte được truyền.
+**2. Why can two JSON documents with identical data yet different field order cause signature mismatch?**  
+Because signatures normally operate on **specific bytes**, without automatically treating two JSON representations as semantically equivalent. Agree on serialization/canonicalization or sign exact transmitted bytes.
 
-**3. RSA-PSS và RSA-OAEP có cùng mục đích không?**  
-Không. RSA-PSS dùng ký/xác minh, RSA-OAEP dùng mã hóa/giải mã dữ liệu nhỏ hoặc bọc khóa.
+**3. Do RSA-PSS and RSA-OAEP serve the same purpose?**  
+No. RSA-PSS is for signing/verifying; RSA-OAEP is for encrypting/decrypting small data or wrapping keys.
 
-**4. Vì sao không được chọn public key theo một URL do JWT tự chỉ định?**  
-Vì kẻ tấn công có thể điều khiển URL để verifier lấy khóa giả. Public key phải đến từ tập khóa của issuer đã được cấu hình và xác thực.
+**4. Why must a public key not be picked from a URL self-specified by a JWT?**  
+Because an attacker can control the URL to feed the verifier a fake key. Public keys must come from the issuer's configured and authenticated key set.
 
-**5. Chữ ký số có chống replay không?**  
-Không tự động. Chữ ký hợp lệ trên cùng một thông điệp vẫn hợp lệ khi bị phát lại; ứng dụng phải kiểm tra ID, thời gian, nonce hoặc trạng thái giao dịch.
+**5. Do digital signatures prevent replay?**  
+Not automatically. A valid signature over the same message remains valid when replayed; the application must check IDs, time, nonces, or transaction states.
 
-**6. Chứng thư hết hạn hôm nay có nghĩa mọi chữ ký tạo năm trước đều không hợp lệ?**  
-Không mặc nhiên. Việc xác minh lịch sử tùy thuộc bằng chứng thời điểm ký, trạng thái chứng thư tại thời điểm liên quan và chính sách chấp nhận.
+**6. Does a certificate expiring today mean all signatures created last year are invalid?**  
+Not by default. Historical verification depends on signing-time evidence, certificate status at the relevant time, and acceptance policies.
 
-**7. Vì sao bên xác minh thường không cần quyền `Sign` trong KMS?**  
-Vì xác minh sử dụng public key, còn `Sign` sử dụng private key. Tách quyền giúp hạn chế khả năng giả mạo chữ ký nếu verifier bị chiếm.
+**7. Why don't verifiers normally need `Sign` permission in KMS?**  
+Because verification uses the public key, whereas `Sign` uses the private key. Separating permissions limits signature forgery if a verifier is compromised.
 
-**8. Có thể coi một hóa đơn có chữ ký hợp lệ là đã được duyệt thanh toán không?**  
-Không. Chữ ký chỉ là một bằng chứng về toàn vẹn/nguồn ký. Quyền ký, giá trị giao dịch, đối tác và quy trình duyệt vẫn phải kiểm tra độc lập.
+**8. Can a validly signed invoice be considered approved for payment?**  
+No. A signature is only evidence of integrity/signing origin. Signing authority, transaction value, partner status, and approval workflows still must be checked independently.
 
-## Ghi nhớ
+## Key takeaway
 
-**Signature verification là xác minh chữ ký số đối với đúng byte thông điệp bằng public key, thuật toán và tham số phù hợp; đó mới là lớp kiểm tra mật mã.** Để chấp nhận một giao dịch, hệ thống còn phải **xác thực nguồn gốc public key, kiểm tra chứng thư/trạng thái khóa, xác minh ngữ cảnh và quyền nghiệp vụ, chống replay** và quản lý bằng chứng lịch sử khi cần. Thiết kế vững chắc kết nối **mật mã bất đối xứng, chữ ký số, KMS/HSM, vòng đời private key, public key distribution, cryptoperiod, rotation, thu hồi, kiểm soát truy cập và audit**. Không thuật toán ký mạnh nào có thể bù cho một public key bị tin sai chủ thể hoặc một quy trình phê duyệt bị bỏ qua.
+**Signature verification checks a digital signature against exact message bytes using the right public key, algorithm, and parameters; that is only the cryptographic check layer.** To accept a transaction, the system also must **authenticate the public key origin, validate certificate/key status, verify context and business authorization, prevent replay**, and manage historical evidence when needed. Solid designs link **asymmetric cryptography, digital signatures, KMS/HSM, private key lifecycles, public key distribution, cryptoperiod, rotation, revocation, access control, and auditing**. No strong signature algorithm can compensate for trusting a public key under the wrong identity or skipping an approval workflow.

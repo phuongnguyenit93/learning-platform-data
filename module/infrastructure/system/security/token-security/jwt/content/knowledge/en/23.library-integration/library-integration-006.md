@@ -1,53 +1,53 @@
-# Chuẩn hóa kết quả xác minh và kiểu lỗi trong ứng dụng
+# Standardizing Verification Results and Error Types in Applications
 
-## 1. Vì sao cần chuẩn hóa kết quả từ thư viện JWT?
+## 1. Why Standardize Results from JWT Libraries?
 
-Các thư viện JOSE/JWT có API và cách biểu diễn lỗi khác nhau. Một thư viện có thể trả boolean; thư viện khác trả object chứa claims; thư viện khác ném exception khi token sai, không tìm thấy khóa, JWKS timeout hoặc cấu hình verifier lỗi.
+JOSE/JWT libraries have different APIs and error representations. One library may return a boolean; another returns a claims object; another throws exceptions when a token is malformed, a key is missing, JWKS times out, or verifier configuration is invalid.
 
-Nếu ứng dụng phụ thuộc trực tiếp vào exception của từng thư viện, cùng một tình huống có thể được xử lý khác nhau giữa các service. Lỗi vận hành có thể bị báo nhầm là token không hợp lệ, lỗi thiếu quyền có thể bị gộp với lỗi chữ ký, còn exception kỹ thuật có thể vô tình tiết lộ token hoặc cấu hình nội bộ.
+If the application depends directly on each library's exceptions, the same scenario may be handled inconsistently across services. Operational outages can be misreported as invalid tokens, insufficient permissions can be conflated with signature failures, and technical exceptions can accidentally leak tokens or internal configuration.
 
-**Chuẩn hóa kết quả xác minh** là tạo một hợp đồng nội bộ ổn định. Adapter chịu trách nhiệm chuyển kết quả và lỗi riêng của thư viện sang hợp đồng đó; tầng ứng dụng chỉ làm việc với các kết quả đã chuẩn hóa.
+**Standardizing verification results** establishes a stable internal contract. An adapter translates library-specific results and exceptions into that contract; the application layer works exclusively with the normalized outcomes.
 
-Nên tách ba lớp:
+Separate three layers:
 
-1. **Thư viện JOSE/JWT:** parse, xác minh mật mã, giải mã và kiểm tra claims.
-2. **Verification adapter:** ánh xạ kết quả/exception của thư viện sang kiểu kết quả chuẩn.
-3. **Application/API layer:** tạo principal, kiểm tra quyền nghiệp vụ, trả response và ghi log an toàn.
+1. **JOSE/JWT library:** parsing, cryptographic verification, decryption, and claim checking.
+2. **Verification adapter:** mapping library results/exceptions to standardized result types.
+3. **Application/API layer:** creating principals, evaluating business permissions, returning responses, and logging safely.
 
-Đây là thiết kế dùng chung cho mọi ngôn ngữ và nền tảng; không phụ thuộc class hay exception cụ thể của một thư viện.
+This design is universal across languages and platforms, independent of any specific library's classes or exceptions.
 
-## 2. Phân biệt kết quả xác minh và quyết định phân quyền
+## 2. Distinguishing Verification Outcomes from Authorization Decisions
 
-Không nên gom mọi trường hợp vào một boolean valid/invalid. Ít nhất cần phân biệt các outcome sau:
+Do not collapse every case into a single `valid`/`invalid` boolean. At minimum, distinguish the following outcomes:
 
-| Outcome | Ý nghĩa | Hành vi |
+| Outcome | Meaning | Behavior |
 | --- | --- | --- |
-| **Valid** | Credential đã được xác minh và đáp ứng token profile | Tạo security context rồi tiếp tục authorization |
-| **Rejected** | Credential hoặc cách gửi credential không đáp ứng điều kiện | Từ chối credential |
-| **Unavailable** | Không thể hoàn thành xác minh do dependency cần thiết tạm thời không khả dụng | Không chấp nhận credential; báo lỗi dịch vụ phù hợp |
-| **InternalFailure** | Lỗi cấu hình, runtime hoặc lỗi bất ngờ trong verifier | Không chấp nhận credential; cảnh báo vận hành |
+| **Valid** | Credential has been verified and satisfies the token profile | Create security context and proceed to authorization |
+| **Rejected** | Credential or credential presentation failed requirements | Reject the credential |
+| **Unavailable** | Verification could not complete because a required dependency is temporarily unavailable | Do not accept the credential; report appropriate service error |
+| **InternalFailure** | Configuration, runtime, or unexpected error inside the verifier | Do not accept the credential; trigger operational alert |
 
-Sau khi có Valid, tầng ứng dụng còn có thể đưa ra quyết định **Allowed** hoặc **Forbidden**. Forbidden là kết quả authorization: token hợp lệ nhưng chủ thể không có quyền trên hành động hoặc tài nguyên cụ thể. Nó không phải lỗi xác minh JWT.
+Once `Valid` is obtained, the application layer may still produce **Allowed** or **Forbidden**. `Forbidden` is an authorization outcome: the token is valid, yet the principal lacks permission for the specific action or resource. It is not a JWT verification error.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận credential"] --> B["Parse và xác minh JWT"]
+    A["Receive credential"] --> B["Parse and verify JWT"]
     B --> C{"Verification outcome"}
-    C -->|"Valid"| D["Tạo principal/security context"]
-    C -->|"Rejected"| E["Từ chối credential"]
-    C -->|"Unavailable"| F["Lỗi dịch vụ tạm thời"]
-    C -->|"InternalFailure"| G["Lỗi nội bộ và cảnh báo"]
-    D --> H["Authorization theo action/resource"]
-    H --> I{"Được phép?"}
-    I -->|"Có"| J["Tiếp tục xử lý"]
-    I -->|"Không"| K["Forbidden"]
+    C -->|"Valid"| D["Create principal/security context"]
+    C -->|"Rejected"| E["Reject credential"]
+    C -->|"Unavailable"| F["Temporary service error"]
+    C -->|"InternalFailure"| G["Internal error and alert"]
+    D --> H["Authorization by action/resource"]
+    H --> I{"Allowed?"}
+    I -->|"Yes"| J["Continue processing"]
+    I -->|"No"| K["Forbidden"]
 ~~~
 
-Ví dụ: token có chữ ký hợp lệ, đúng issuer/audience và còn hạn, nhưng chỉ có scope `orders:read`. Request xóa đơn hàng phải bị từ chối do thiếu quyền. Không nên ghi nhận đây là lỗi chữ ký hoặc token invalid.
+Example: a token has a valid signature, correct issuer/audience, and is unexpired, yet carries only the `orders:read` scope. A request to delete an order must be denied for insufficient permissions. It must not be recorded as a signature error or invalid token.
 
-## 3. Hợp đồng kết quả chuẩn ở ranh giới adapter
+## 3. Standardized Result Contract at the Adapter Boundary
 
-Một mô hình trung lập ngôn ngữ có thể dùng tagged union hoặc discriminated result:
+A language-neutral model can use a tagged union or discriminated result:
 
 ~~~text
 VerificationResult =
@@ -77,17 +77,17 @@ VerificationResult =
     }
 ~~~
 
-Tên trường có thể thay đổi, nhưng ý nghĩa cần ổn định.
+Field names can vary, but their semantics must remain stable.
 
 ### Valid
 
-Chỉ tạo Valid sau khi mọi bước bắt buộc của profile đã hoàn tất: parse, kiểm tra JOSE header, xác minh chữ ký/MAC hoặc giải mã JWE có xác thực, kiểm tra issuer, audience, thời hạn và claims theo profile.
+Construct `Valid` only after all mandatory profile steps succeed: parsing, JOSE header validation, signature/MAC verification or authenticated JWE decryption, issuer, audience, lifetime, and profile-specific claim checks.
 
-Principal/security context chỉ chứa dữ liệu đã xác minh hoặc dữ liệu tin cậy được liên kết sau xác minh. Chỉ giữ claims cần cho quyết định tiếp theo; không chuyển toàn bộ payload nhạy cảm qua mọi tầng một cách mặc định.
+The principal/security context contains only verified data or trusted data linked after verification. Retain only claims needed for downstream decisions; never pass the entire sensitive payload through every layer by default.
 
 ### Rejected
 
-Kết quả này cho biết credential hoặc request credential không được chấp nhận. Các reason code nội bộ có thể gồm:
+This outcome indicates the credential or credential presentation is unacceptable. Internal reason codes may include:
 
 - `CREDENTIAL_MISSING`
 - `CREDENTIAL_MALFORMED`
@@ -103,11 +103,11 @@ Kết quả này cho biết credential hoặc request credential không được
 - `CLAIM_VALIDATION_FAILED`
 - `TOKEN_REVOKED`
 
-Đây là mã nội bộ của ứng dụng, không bắt buộc trùng tên exception của thư viện hoặc error code công khai của giao thức.
+These are internal application codes; they do not have to match library exception names or public protocol error codes.
 
 ### Unavailable
 
-Dùng khi không thể đưa ra quyết định do dependency hoặc trạng thái cần thiết tạm thời không khả dụng:
+Used when a decision cannot be reached because a required dependency or state source is temporarily unreachable:
 
 - `JWKS_ENDPOINT_UNAVAILABLE`
 - `KEY_STORE_UNAVAILABLE`
@@ -116,24 +116,24 @@ Dùng khi không thể đưa ra quyết định do dependency hoặc trạng th�
 - `REPLAY_STORE_UNAVAILABLE`
 - `DEPENDENCY_TIMEOUT`
 
-Không được coi JWKS timeout là chữ ký sai. Nếu không lấy được khóa và không có cache đủ tin cậy, verifier chưa có bằng chứng để kết luận chữ ký hợp lệ hay không.
+Never treat a JWKS timeout as an invalid signature. If keys cannot be fetched and no sufficiently trusted cache exists, the verifier lacks evidence to conclude whether the signature is valid or invalid.
 
-Trường `retryable` phải phản ánh việc thử lại có an toàn hay không. Ví dụ, một assertion dùng một lần có thể đã ghi `jti` trước khi request timeout; gửi lại nguyên assertion có thể bị từ chối như replay. Không retry mọi lỗi theo cùng một quy tắc.
+The `retryable` flag must reflect whether retrying is safe. For example, a single-use assertion might have recorded its `jti` before the request timed out; resending the exact assertion could be rejected as a replay. Never retry all errors under the same rule.
 
 ### InternalFailure
 
-Dùng cho lỗi cấu hình, runtime hoặc lỗi bất ngờ khiến verifier không thể thực hiện đúng hợp đồng:
+Used for configuration, runtime, or unexpected errors preventing the verifier from fulfilling its contract:
 
 - `VERIFIER_MISCONFIGURED`
 - `TRUST_CONFIGURATION_INVALID`
 - `CRYPTO_PROVIDER_FAILURE`
 - `UNEXPECTED_VERIFIER_ERROR`
 
-Không đưa raw token, secret, private key path hoặc stack trace vào đối tượng kết quả có thể đi qua nhiều tầng. Gắn incident/correlation ID để tra cứu chi tiết trong log nội bộ có kiểm soát.
+Never place raw tokens, secrets, private key paths, or stack traces into result objects that cross layers. Attach an incident/correlation ID to look up specifics in access-controlled internal logs.
 
-## 4. Chuẩn hóa lỗi theo từng giai đoạn xác minh
+## 4. Standardizing Errors by Verification Stage
 
-Adapter nên phân loại theo giai đoạn, bởi vì lỗi ở mỗi giai đoạn có ý nghĩa và cách xử lý khác nhau.
+The adapter should categorize errors by stage, because failures at different stages carry distinct meanings and handling requirements.
 
 ~~~mermaid
 flowchart TD
@@ -152,100 +152,100 @@ flowchart TD
     F -. "Claim violation" .-> R
 ~~~
 
-### Giai đoạn 1 — Nhận credential
+### Stage 1 — Credential Extraction
 
-Đây là bước xử lý giao thức trước khi gọi thư viện:
+This is protocol handling before invoking the library:
 
-- Không có credential: `CREDENTIAL_MISSING`.
-- Bearer scheme sai cú pháp hoặc có nhiều nguồn credential xung đột: `CREDENTIAL_MALFORMED` hoặc lỗi request theo hợp đồng API.
-- Token vượt giới hạn kích thước: từ chối request trước khi parse.
-- Endpoint nhận credential qua nguồn không được hỗ trợ: từ chối request.
+- Missing credential: `CREDENTIAL_MISSING`.
+- Malformed Bearer syntax or conflicting credential sources: `CREDENTIAL_MALFORMED` or request error per API contract.
+- Token exceeds size limit: reject request before parsing.
+- Endpoint receives credential via unsupported mechanism: reject request.
 
-Cần phân biệt lỗi cú pháp HTTP Authorization với lỗi cấu trúc JWT. Không ghi giá trị credential khi chẩn đoán.
+Distinguish HTTP Authorization syntax errors from JWT structural errors. Never log credential values during diagnostics.
 
-### Giai đoạn 2 — Parse Compact Serialization
+### Stage 2 — Parse Compact Serialization
 
-Base64url sai, số segment không đúng, JSON không hợp lệ hoặc cấu trúc JOSE sai có thể được ánh xạ thành `TOKEN_MALFORMED`.
+Invalid Base64url, wrong segment count, invalid JSON, or broken JOSE structure maps to `TOKEN_MALFORMED`.
 
-Không parse một phần rồi sử dụng claims trước khi xác minh hoàn tất. Không fallback sang định dạng khác ngoài profile đã định nghĩa.
+Never perform partial parsing and use claims before verification completes. Never fall back to another format outside the defined profile.
 
-### Giai đoạn 3 — Kiểm tra JOSE header và profile
+### Stage 3 — Check JOSE Header and Profile
 
-Thuật toán không nằm trong allowlist, `alg: none`, `crit` không được hỗ trợ, loại token sai hoặc cấu trúc JWE không được phép có thể ánh xạ thành:
+Out-of-allowlist algorithms, `alg: none`, unsupported `crit`, wrong token type, or disallowed JWE structure maps to:
 
 - `ALGORITHM_NOT_ALLOWED`
 - `TOKEN_PROFILE_UNSUPPORTED`
 - `JOSE_HEADER_INVALID`
 
-Các giá trị `alg`, `kid`, `typ`, `jku` và `x5u` do token cung cấp phải được xử lý theo trust configuration. Không để token tự chọn thuật toán hoặc nguồn khóa tùy ý.
+Token-supplied `alg`, `kid`, `typ`, `jku`, and `x5u` values must be processed per trust configuration. Never let the token pick algorithms or key sources arbitrarily.
 
-### Giai đoạn 4 — Tìm khóa tin cậy
+### Stage 4 — Trusted Key Resolution
 
-Cần phân biệt:
+Distinguish:
 
-- Không có khóa phù hợp sau khi refresh thành công từ nguồn tin cậy: `KEY_NOT_FOUND` hoặc `UNKNOWN_KEY_ID`.
-- Không truy cập được JWKS/key store và không có cache đủ để xác minh: `JWKS_ENDPOINT_UNAVAILABLE` hoặc `KEY_STORE_UNAVAILABLE`.
-- JWKS sai định dạng hoặc vi phạm trust configuration: `TRUST_CONFIGURATION_INVALID` hoặc lỗi phụ thuộc phù hợp.
+- No matching key found after a successful refresh from a trusted source: `KEY_NOT_FOUND` or `UNKNOWN_KEY_ID`.
+- Unable to reach JWKS/key store and no usable cache to verify: `JWKS_ENDPOINT_UNAVAILABLE` or `KEY_STORE_UNAVAILABLE`.
+- Malformed JWKS or trust configuration violation: `TRUST_CONFIGURATION_INVALID` or appropriate dependency error.
 
-Không được coi “không tải được khóa” là “chữ ký sai”.
+Never treat "unable to load key" as "invalid signature."
 
-### Giai đoạn 5 — Xác minh mật mã
+### Stage 5 — Cryptographic Verification
 
-- Chữ ký không khớp với signing input và khóa tin cậy: `SIGNATURE_INVALID`.
-- MAC không khớp: `SIGNATURE_INVALID` hoặc mã riêng `MAC_INVALID`.
-- JWE authentication tag không hợp lệ: `DECRYPTION_AUTHENTICATION_FAILED`.
-- Crypto provider gặp lỗi runtime/cấu hình: `CRYPTO_PROVIDER_FAILURE`.
+- Signature mismatch against signing input and trusted key: `SIGNATURE_INVALID`.
+- MAC mismatch: `SIGNATURE_INVALID` or a dedicated code `MAC_INVALID`.
+- Invalid JWE authentication tag: `DECRYPTION_AUTHENTICATION_FAILED`.
+- Runtime/configuration error in crypto provider: `CRYPTO_PROVIDER_FAILURE`.
 
-Không tiết lộ chi tiết các lỗi này cho caller không tin cậy. API có thể gộp nhiều lỗi credential thành response tổng quát để giảm khả năng dò cấu hình.
+Never expose specifics of these failures to untrusted callers. APIs may consolidate credential failures into generic responses to reduce configuration-probing surface.
 
-### Giai đoạn 6 — Kiểm tra claims và token profile
+### Stage 6 — Validate Claims and Token Profile
 
-Sau khi xác minh mật mã, kiểm tra:
+After cryptographic verification, check:
 
-- `iss`: issuer có nằm trong trust configuration không?
-- `aud`: token có dành cho resource/service hiện tại không?
-- `exp` và `nbf`: token có nằm trong khoảng hiệu lực không?
-- `iat`: có nằm trong giới hạn tuổi token nếu profile đặt ra không?
-- `sub`: subject có đúng kiểu và có mặt khi profile yêu cầu không?
-- `jti`: có bị thu hồi hoặc đã dùng nếu token yêu cầu one-time use không?
-- `typ` và các claim profile: token có đúng loại access token/assertion/ID token không?
-- Tenant, client hoặc delegation claims có đáp ứng policy không?
+- `iss`: is the issuer in trust configuration?
+- `aud`: is the token intended for the current resource/service?
+- `exp` and `nbf`: is the token within its validity window?
+- `iat`: is it within maximum token age if imposed by the profile?
+- `sub`: is subject properly typed and present when required by profile?
+- `jti`: is it revoked or already used if the token requires one-time use?
+- `typ` and profile claims: is the token the expected access token/assertion/ID token?
+- Do tenant, client, or delegation claims satisfy policy?
 
-Claim thiếu hoặc sai kiểu là lỗi profile/claim, không phải lỗi chữ ký.
+A missing or mistyped claim is a profile/claim failure, not a signature failure.
 
-## 5. Bảng ánh xạ lỗi chuẩn
+## 5. Standardized Error Mapping Table
 
-Bảng sau là gợi ý cho hợp đồng nội bộ. Ứng dụng có thể dùng mã chi tiết hơn, nhưng cần giữ nhất quán giữa các adapter và service.
+The table below suggests an internal contract. Applications may define finer-grained codes, but consistency must hold across adapters and services.
 
-| Giai đoạn | Tình huống | Kết quả chuẩn | Có thể thử lại? |
+| Stage | Condition | Standard Result | Retryable? |
 | --- | --- | --- | --- |
-| Credential extraction | Không có token | `CREDENTIAL_MISSING` | Không; client cần gửi credential |
-| Credential extraction | Bearer syntax sai | `CREDENTIAL_MALFORMED` | Không; sửa request |
-| Parse | Compact token sai cấu trúc | `TOKEN_MALFORMED` | Không |
-| JOSE header | Thuật toán không cho phép | `ALGORITHM_NOT_ALLOWED` | Không |
-| JOSE header | Token profile không hỗ trợ | `TOKEN_PROFILE_UNSUPPORTED` | Không |
-| Key resolution | Không tìm thấy KID sau refresh thành công | `KEY_NOT_FOUND` | Thường không; kiểm tra rollout/configuration |
-| Key resolution | JWKS/key store timeout | `JWKS_ENDPOINT_UNAVAILABLE` | Có điều kiện, theo retry policy |
-| Signature | Chữ ký không hợp lệ | `SIGNATURE_INVALID` | Không |
-| JWE | Authentication tag/decryption không hợp lệ | `DECRYPTION_AUTHENTICATION_FAILED` | Không |
-| Claims | Issuer sai | `ISSUER_MISMATCH` | Không |
-| Claims | Audience sai | `AUDIENCE_MISMATCH` | Không |
-| Claims | Token hết hạn | `TOKEN_EXPIRED` | Không; cần credential mới |
-| Claims | Token chưa có hiệu lực | `TOKEN_NOT_YET_VALID` | Chờ đến thời điểm hợp lệ, không retry liên tục |
-| Claims | Token bị thu hồi | `TOKEN_REVOKED` | Không; cần credential/phiên mới |
-| Revocation | Kho thu hồi không khả dụng | `REVOCATION_STORE_UNAVAILABLE` | Có điều kiện; không bỏ qua kiểm tra |
-| Replay | Replay store không khả dụng | `REPLAY_STORE_UNAVAILABLE` | Không chấp nhận one-time assertion khi chưa kiểm tra |
-| Crypto runtime | Provider/cấu hình crypto lỗi | `CRYPTO_PROVIDER_FAILURE` | Xử lý lỗi vận hành trước |
-| Authorization | Thiếu scope/permission | `INSUFFICIENT_PERMISSION` | Không, trừ khi quyền được cấp lại |
-| Authorization | Không sở hữu tài nguyên | `RESOURCE_ACCESS_DENIED` | Không |
+| Credential extraction | Missing token | `CREDENTIAL_MISSING` | No; client must send credential |
+| Credential extraction | Malformed Bearer syntax | `CREDENTIAL_MALFORMED` | No; fix request |
+| Parse | Malformed compact token | `TOKEN_MALFORMED` | No |
+| JOSE header | Disallowed algorithm | `ALGORITHM_NOT_ALLOWED` | No |
+| JOSE header | Unsupported token profile | `TOKEN_PROFILE_UNSUPPORTED` | No |
+| Key resolution | KID not found after successful refresh | `KEY_NOT_FOUND` | Usually no; check rollout/configuration |
+| Key resolution | JWKS/key store timeout | `JWKS_ENDPOINT_UNAVAILABLE` | Conditionally, per retry policy |
+| Signature | Invalid signature | `SIGNATURE_INVALID` | No |
+| JWE | Invalid authentication tag/decryption | `DECRYPTION_AUTHENTICATION_FAILED` | No |
+| Claims | Wrong issuer | `ISSUER_MISMATCH` | No |
+| Claims | Wrong audience | `AUDIENCE_MISMATCH` | No |
+| Claims | Token expired | `TOKEN_EXPIRED` | No; requires new credential |
+| Claims | Token not yet valid | `TOKEN_NOT_YET_VALID` | Wait until valid time, do not spin-retry |
+| Claims | Token revoked | `TOKEN_REVOKED` | No; requires new credential/session |
+| Revocation | Revocation store unavailable | `REVOCATION_STORE_UNAVAILABLE` | Conditionally; never skip check |
+| Replay | Replay store unavailable | `REPLAY_STORE_UNAVAILABLE` | Never accept one-time assertion unchecked |
+| Crypto runtime | Provider/crypto config failure | `CRYPTO_PROVIDER_FAILURE` | Fix operational issue first |
+| Authorization | Missing scope/permission | `INSUFFICIENT_PERMISSION` | No, unless permissions are granted |
+| Authorization | Not resource owner | `RESOURCE_ACCESS_DENIED` | No |
 
-Một số lỗi thuộc tầng request hoặc authorization, không phải verifier. Giữ ranh giới này giúp telemetry và response mapping phản ánh đúng nguyên nhân.
+Some failures belong to the request or authorization layer rather than the verifier. Preserving this boundary ensures telemetry and response mapping reflect root causes accurately.
 
-## 6. Tách verification khỏi authorization
+## 6. Separating Verification from Authorization
 
-Sau khi verifier trả Valid, ứng dụng mới có security context đáng tin cậy để kiểm tra quyền.
+Once the verifier returns `Valid`, the application holds a trustworthy security context for checking permissions.
 
-Ví dụ token:
+Example token:
 
 ~~~json
 {
@@ -257,9 +257,9 @@ Ví dụ token:
 }
 ~~~
 
-Request đọc đơn hàng có thể được cho phép. Request xóa đơn hàng phải bị từ chối nếu policy yêu cầu `orders:delete`.
+A request to read an order may be allowed. A request to delete an order must be denied if policy requires `orders:delete`.
 
-Không biến `INSUFFICIENT_PERMISSION` thành `SIGNATURE_INVALID` hoặc `TOKEN_INVALID`. Việc đó làm metrics xác minh sai lệch, khiến client refresh token dù quyền chưa được cấp và làm mất ý nghĩa audit.
+Never turn `INSUFFICIENT_PERMISSION` into `SIGNATURE_INVALID` or `TOKEN_INVALID`. Doing so skews verification metrics, tricks clients into refreshing tokens when permissions were never granted, and destroys audit clarity.
 
 ~~~text
 verification = verifyCredential(request.credential)
@@ -279,27 +279,27 @@ if decision is Denied:
 return executeBusinessOperation()
 ~~~
 
-Kết quả Valid không nên tự mang cờ `isAdmin` do ứng dụng suy diễn mà không có policy. Quyền cần được đánh giá theo claims đã xác minh và dữ liệu tài nguyên hiện tại.
+The `Valid` result should not carry an application-inferred `isAdmin` flag without policy evaluation. Permissions must be evaluated from verified claims and current resource data.
 
-## 7. Ánh xạ kết quả nội bộ sang HTTP response
+## 7. Mapping Internal Results to HTTP Responses
 
-Kết quả nội bộ không nên được trả nguyên vẹn cho client. API layer ánh xạ theo giao thức và hợp đồng công khai.
+Internal results must not be returned verbatim to clients. The API layer maps them according to the protocol and public contract.
 
-Với protected resource dùng Bearer token, RFC 6750 định nghĩa các error code `invalid_request`, `invalid_token` và `insufficient_scope`. Mapping phổ biến:
+For protected resources using Bearer tokens, RFC 6750 defines error codes `invalid_request`, `invalid_token`, and `insufficient_scope`. Common mappings:
 
-| Kết quả nội bộ | HTTP thường dùng | Response công khai |
+| Internal Result | Common HTTP Status | Public Response |
 | --- | ---: | --- |
-| Không có credential khi endpoint yêu cầu | 401 | `WWW-Authenticate: Bearer` |
-| Credential sai cú pháp | 400 hoặc 401 theo loại lỗi/hợp đồng | `invalid_request` nếu request sai định dạng |
-| Token sai, hết hạn, sai issuer/audience hoặc chữ ký | 401 | `invalid_token` |
-| Token hợp lệ nhưng thiếu scope | 403 | `insufficient_scope` |
-| Token hợp lệ nhưng không được phép truy cập tài nguyên | 403 | Thông báo authorization tổng quát |
-| JWKS/introspection/revocation dependency không khả dụng | 503 hoặc 5xx phù hợp | Lỗi dịch vụ tạm thời |
-| Verifier cấu hình sai hoặc crypto provider lỗi | 500/503 theo phân loại vận hành | Lỗi máy chủ tổng quát |
+| Missing credential on protected endpoint | 401 | `WWW-Authenticate: Bearer` |
+| Malformed credential syntax | 400 or 401 per error type/contract | `invalid_request` if request is malformed |
+| Invalid, expired, wrong-issuer/audience, or bad-signature token | 401 | `invalid_token` |
+| Valid token lacking scope | 403 | `insufficient_scope` |
+| Valid token unauthorized for resource | 403 | Generic authorization message |
+| JWKS/introspection/revocation dependency unavailable | 503 or appropriate 5xx | Temporary service error |
+| Misconfigured verifier or crypto provider failure | 500/503 per operational classification | Generic server error |
 
-Không nên dùng 401 cho mọi lỗi. Nếu hệ thống không thể xác minh vì dependency lỗi, 503 thường phản ánh đúng hơn trạng thái dịch vụ. Mã cụ thể vẫn cần theo hợp đồng API và semantics của giao thức.
+Do not return `401` for every error. If the system cannot verify because a dependency failed, `503` usually reflects service state more accurately. Specific status codes must follow the API contract and protocol semantics.
 
-Ví dụ token invalid:
+Example invalid token:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -313,7 +313,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ thiếu scope:
+Example missing scope:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -327,7 +327,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ dependency không khả dụng:
+Example dependency unavailable:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -341,11 +341,11 @@ Content-Type: application/json
 }
 ~~~
 
-Không trả KID nội bộ, JWKS URI, stack trace, exception class, raw token, decoded claims hoặc tên key store cho caller không tin cậy.
+Never return internal KIDs, JWKS URIs, stack traces, exception classes, raw tokens, decoded claims, or key store names to untrusted callers.
 
-## 8. Adapter xử lý exception từ thư viện
+## 8. Adapter Handling of Library Exceptions
 
-Adapter là nơi duy nhất nên biết exception cụ thể của thư viện. Các tầng nghiệp vụ không nên phụ thuộc trực tiếp vào tên exception của vendor.
+The adapter should be the only component aware of library-specific exceptions. Business layers must not depend directly on vendor exception names.
 
 ~~~mermaid
 flowchart LR
@@ -356,17 +356,17 @@ flowchart LR
     E --> F["HTTP / Message / Job Response"]
 ~~~
 
-Quy tắc triển khai:
+Implementation rules:
 
-- Bắt các loại lỗi đã biết và ánh xạ có chủ đích.
-- Giữ nguyên nguyên nhân kỹ thuật trong log nội bộ có kiểm soát, nhưng không chuyển exception ra ngoài.
-- Không dùng catch-all để đổi mọi exception thành `TOKEN_INVALID`.
-- Exception không nhận diện phải trở thành `InternalFailure` và phát cảnh báo.
-- Nếu thư viện cung cấp structured error code, ưu tiên code đó thay vì parse message.
-- Không phụ thuộc exception message vì nội dung có thể đổi theo version, locale hoặc provider.
-- Không để exception chứa raw token đi vào logger mặc định.
+- Catch known error types and map them intentionally.
+- Preserve technical root causes in access-controlled internal logs without leaking exceptions outward.
+- Never use catch-all blocks to turn every exception into `TOKEN_INVALID`.
+- Unrecognized exceptions must become `InternalFailure` and trigger alerts.
+- When the library provides structured error codes, prefer them over parsing error messages.
+- Do not depend on exception message text, which may vary across versions, locales, or providers.
+- Prevent exceptions carrying raw tokens from reaching default loggers.
 
-Ví dụ pseudocode trung lập ngôn ngữ:
+Language-neutral pseudocode example:
 
 ~~~text
 function verifyWithAdapter(rawToken, profile):
@@ -398,63 +398,63 @@ function verifyWithAdapter(rawToken, profile):
         return InternalFailure("UNEXPECTED_VERIFIER_ERROR")
 ~~~
 
-Đây là pseudocode mô tả ranh giới kiến trúc, không phải API của một thư viện cụ thể. Adapter thực tế phải dựa trên taxonomy exception/result mà thư viện đang dùng cung cấp.
+This pseudocode illustrates architectural boundaries, not a specific library API. Actual adapters must rely on the exception/result taxonomy exposed by the chosen library.
 
-## 9. Retry, timeout và fail-closed
+## 9. Retries, Timeouts, and Fail-Closed Behavior
 
-Không phải mọi lỗi đều có thể thử lại. Retry sai có thể làm tăng tải, tạo request storm hoặc thay đổi semantics của token dùng một lần.
+Not every error is retryable. Improper retries can amplify load, cause request storms, or alter the semantics of single-use tokens.
 
-| Lỗi | Retry policy gợi ý |
+| Error | Suggested Retry Policy |
 | --- | --- |
-| Token malformed/signature invalid | Không retry; credential không thay đổi |
-| Issuer/audience mismatch | Không retry; cần token đúng profile |
-| Unknown KID sau refresh thành công | Không retry liên tục; kiểm tra issuer/JWKS rollout |
-| JWKS timeout | Retry có giới hạn với backoff và jitter |
-| Introspection timeout | Retry có giới hạn; không chấp nhận token khi chưa có quyết định |
-| Replay store unavailable | Không bỏ qua replay check cho one-time token |
-| Crypto provider misconfigured | Xử lý cấu hình/runtime, không retry request liên tục |
-| Token expired | Cần credential mới hoặc refresh theo giao thức |
+| Malformed token / invalid signature | Do not retry; credential is unchanged |
+| Issuer/audience mismatch | Do not retry; requires a token matching profile |
+| Unknown KID after successful refresh | Do not continuously retry; check issuer/JWKS rollout |
+| JWKS timeout | Bounded retry with backoff and jitter |
+| Introspection timeout | Bounded retry; never accept token without a decision |
+| Replay store unavailable | Never skip replay checks for one-time tokens |
+| Crypto provider misconfigured | Fix configuration/runtime, do not keep retrying requests |
+| Token expired | Requires new credential or protocol refresh |
 
-Fail-closed nghĩa là không cho request tiếp tục khi chưa có bằng chứng xác minh đủ tin cậy. Nó không có nghĩa mọi lỗi đều phải trả 401:
+Fail-closed means never allowing a request to proceed without sufficiently trustworthy verification evidence. It does not mean every error must return `401`:
 
-- Credential sai: 401.
-- Credential hợp lệ nhưng thiếu quyền: 403.
-- Dependency xác minh không khả dụng: 503/5xx.
-- Lỗi cấu hình nội bộ: 500/503 và cảnh báo vận hành.
+- Invalid credential: `401`.
+- Valid credential lacking permission: `403`.
+- Verification dependency unavailable: `503`/5xx.
+- Internal configuration error: `500`/`503` and operational alert.
 
-Không fallback sang decode-only, bỏ qua audience, chấp nhận `alg: none`, tin claims chưa xác minh hoặc bỏ qua revocation vì JWKS/authorization service đang lỗi.
+Never fall back to decode-only, skip audience checks, accept `alg: none`, trust unverified claims, or bypass revocation because JWKS/authorization services are down.
 
-Nếu verifier phụ thuộc JWKS, introspection hoặc revocation store:
+When the verifier depends on JWKS, introspection, or a revocation store:
 
-- Đặt timeout rõ ràng cho từng dependency.
-- Dùng bounded retry, backoff và jitter.
-- Gộp request refresh JWKS khi nhiều request gặp unknown KID cùng lúc.
-- Dùng circuit breaker để tránh làm quá tải dependency đang lỗi.
-- Chỉ dùng cache trong thời gian freshness đã quy định.
-- Không để circuit breaker mở khiến token được chấp nhận mà không xác minh.
+- Configure explicit timeouts for each dependency.
+- Use bounded retries, backoff, and jitter.
+- Coalesce JWKS refresh requests when concurrent requests hit an unknown KID.
+- Use circuit breakers to avoid overloading failing dependencies.
+- Use caches strictly within configured freshness bounds.
+- Never allow an open circuit breaker to accept unverified tokens.
 
-Khi circuit breaker mở, kết quả nên là Unavailable hoặc lỗi dịch vụ, trừ khi có policy cache/offline được thiết kế và phê duyệt trước.
+When a circuit breaker is open, the outcome should be `Unavailable` or a service error unless a pre-designed and approved cache/offline policy applies.
 
-## 10. Chỉ dùng claims sau khi xác minh hoàn tất
+## 10. Use Claims Only After Complete Verification
 
-Một lỗi nghiêm trọng là parse payload, lấy `sub`, `role` hoặc `tenant` rồi dùng chúng cho authorization trước khi chữ ký được xác minh.
+A critical flaw is parsing the payload, extracting `sub`, `role`, or `tenant`, and using them for authorization before the signature is verified.
 
-Luồng an toàn:
+Safe flow:
 
-1. Parse cấu trúc token để xác định cách xử lý, nhưng chưa tin claims.
-2. Chọn profile và khóa từ trust configuration.
-3. Xác minh chữ ký/MAC hoặc giải mã JWE có xác thực.
-4. Kiểm tra issuer, audience, thời hạn và claims profile.
-5. Chỉ sau đó mới tạo principal/security context.
-6. Thực hiện authorization theo action/resource.
+1. Parse token structure to determine processing, without trusting claims.
+2. Select profile and keys from trust configuration.
+3. Verify signature/MAC or perform authenticated JWE decryption.
+4. Check issuer, audience, lifetime, and profile claims.
+5. Only then build the principal/security context.
+6. Perform authorization by action/resource.
 
-Không log hoặc đưa claims chưa xác minh vào audit như danh tính đã xác thực. Nếu cần ghi nhận KID hoặc issuer để chẩn đoán trước verify, phải đánh dấu rõ là dữ liệu chưa tin cậy và giới hạn nội dung được ghi.
+Never log or record unverified claims into audit trails as authenticated identities. If logging KID or issuer for pre-verification diagnostics is necessary, explicitly mark it as untrusted data and limit what is recorded.
 
-## 11. Observability: log reason code, không log credential
+## 11. Observability: Log Reason Codes, Not Credentials
 
-Chuẩn hóa kết quả cho phép metrics và audit nhất quán mà không tiết lộ token.
+Standardizing outcomes enables consistent metrics and auditing without exposing tokens.
 
-Ví dụ structured log:
+Structured log example:
 
 ~~~json
 {
@@ -471,114 +471,114 @@ Ví dụ structured log:
 }
 ~~~
 
-Issuer alias, KID, subject pseudonym hoặc tenant chỉ nên được ghi khi policy dữ liệu cho phép. Không ghi raw JWT, Authorization header, Cookie, refresh token, client assertion, private key hoặc toàn bộ payload.
+Issuer aliases, KIDs, subject pseudonyms, or tenants should be logged only when permitted by data policy. Never log raw JWTs, Authorization headers, Cookies, refresh tokens, client assertions, private keys, or full payloads.
 
-Metrics nên theo dõi:
+Metrics to track:
 
-- Tỷ lệ `Valid`, `Rejected`, `Unavailable` và `InternalFailure`.
-- Tỷ lệ lỗi theo reason code, issuer alias, token profile và service.
-- Tỷ lệ `KEY_NOT_FOUND`, signature failure và audience mismatch.
-- JWKS refresh latency, timeout và cache age.
+- Rates of `Valid`, `Rejected`, `Unavailable`, and `InternalFailure`.
+- Error rates by reason code, issuer alias, token profile, and service.
+- Rates of `KEY_NOT_FOUND`, signature failures, and audience mismatches.
+- JWKS refresh latency, timeouts, and cache age.
 - Introspection/revocation dependency availability.
-- Thời gian xác minh p50/p95/p99.
-- Tỷ lệ authorization denied do thiếu scope hoặc resource policy.
-- Số lỗi bất ngờ từ adapter sau khi nâng cấp thư viện.
+- Verification latency p50/p95/p99.
+- Authorization denial rates due to missing scopes or resource policy.
+- Unexpected adapter errors following library upgrades.
 
-Không dùng `sub`, token ID hoặc giá trị credential làm metric label có cardinality cao. Dùng label giới hạn hoặc pseudonymous correlation nếu cần.
+Never use `sub`, token IDs, or credential values as high-cardinality metric labels. Use bounded labels or pseudonymous correlation if needed.
 
-## 12. Kiểm thử hợp đồng chuẩn
+## 12. Standard Contract Testing
 
-Khi thay thư viện JWT hoặc nâng phiên bản, cần kiểm tra adapter vẫn ánh xạ cùng một tình huống sang cùng kết quả chuẩn.
+When switching JWT libraries or upgrading versions, verify that the adapter still maps identical scenarios to the same normalized results.
 
-| Test case | Kết quả chuẩn mong đợi |
+| Test Case | Expected Normalized Result |
 | --- | --- |
-| JWT hợp lệ, đúng issuer/audience/profile | `Valid` |
-| Không có credential | `CREDENTIAL_MISSING` |
-| Compact serialization sai | `TOKEN_MALFORMED` |
-| Thuật toán không nằm trong allowlist | `ALGORITHM_NOT_ALLOWED` |
-| Chữ ký sai | `SIGNATURE_INVALID` |
-| Không tìm thấy KID sau refresh thành công | `KEY_NOT_FOUND` |
+| Valid JWT matching issuer/audience/profile | `Valid` |
+| Missing credential | `CREDENTIAL_MISSING` |
+| Invalid compact serialization | `TOKEN_MALFORMED` |
+| Algorithm outside allowlist | `ALGORITHM_NOT_ALLOWED` |
+| Invalid signature | `SIGNATURE_INVALID` |
+| KID not found after successful refresh | `KEY_NOT_FOUND` |
 | JWKS endpoint timeout | `Unavailable(JWKS_ENDPOINT_UNAVAILABLE)` |
-| Issuer sai | `ISSUER_MISMATCH` |
-| Audience sai | `AUDIENCE_MISMATCH` |
-| Token hết hạn | `TOKEN_EXPIRED` |
-| Token chưa tới nbf | `TOKEN_NOT_YET_VALID` |
-| Token bị thu hồi | `TOKEN_REVOKED` |
-| Replay store lỗi với one-time assertion | `Unavailable(REPLAY_STORE_UNAVAILABLE)` |
-| Token hợp lệ nhưng thiếu scope | `Valid` rồi authorization `Forbidden` |
-| Token hợp lệ nhưng không sở hữu resource | `Valid` rồi `RESOURCE_ACCESS_DENIED` |
-| Crypto provider lỗi cấu hình | `InternalFailure(CRYPTO_PROVIDER_FAILURE)` |
-| Exception không nhận diện | `InternalFailure(UNEXPECTED_VERIFIER_ERROR)` |
+| Wrong issuer | `ISSUER_MISMATCH` |
+| Wrong audience | `AUDIENCE_MISMATCH` |
+| Expired token | `TOKEN_EXPIRED` |
+| Token before `nbf` | `TOKEN_NOT_YET_VALID` |
+| Revoked token | `TOKEN_REVOKED` |
+| Replay store failure for one-time assertion | `Unavailable(REPLAY_STORE_UNAVAILABLE)` |
+| Valid token missing scope | `Valid` then authorization `Forbidden` |
+| Valid token lacking resource ownership | `Valid` then `RESOURCE_ACCESS_DENIED` |
+| Misconfigured crypto provider | `InternalFailure(CRYPTO_PROVIDER_FAILURE)` |
+| Unrecognized exception | `InternalFailure(UNEXPECTED_VERIFIER_ERROR)` |
 
-### Contract test giữa các adapter
+### Cross-Adapter Contract Tests
 
-Nếu ứng dụng hỗ trợ nhiều thư viện hoặc runtime, dùng cùng bộ test vector và kỳ vọng:
+If the application supports multiple libraries or runtimes, run the same test vectors and assert:
 
-- Mỗi adapter trả cùng outcome cho cùng input.
-- Reason code nội bộ không phụ thuộc tên exception vendor.
-- Không adapter nào chấp nhận token mà profile cấm.
-- Không adapter nào sử dụng claims trước khi xác minh xong.
-- Lỗi dependency được phân biệt với credential rejection.
-- Response công khai không để lộ raw token hoặc chi tiết nội bộ.
-- Upgrade thư viện không âm thầm thay đổi semantics của lỗi.
+- Every adapter returns the same outcome for the same input.
+- Internal reason codes do not depend on vendor exception names.
+- No adapter accepts tokens forbidden by the profile.
+- No adapter consumes claims before verification finishes.
+- Dependency outages are distinguished from credential rejections.
+- Public responses never leak raw tokens or internal details.
+- Library upgrades do not silently alter error semantics.
 
-Cần có test cho lỗi đồng thời, timeout, key rotation, unknown KID và cache stale; các trường hợp này thường tạo ra khác biệt giữa thư viện hoặc môi trường.
+Test concurrency failures, timeouts, key rotation, unknown KIDs, and stale caches; these cases commonly expose differences across libraries or environments.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ trả boolean valid/invalid | Mất phân biệt token sai và dependency lỗi | Dùng kiểu kết quả có outcome và reason code |
-| Catch mọi exception rồi trả 401 | Lỗi JWKS/configuration bị báo nhầm thành token sai | Phân loại Rejected, Unavailable và InternalFailure |
-| Dùng exception message làm API response | Lộ token, claims, key path hoặc cấu hình | Map sang error code công khai ổn định |
-| Dùng exception class trực tiếp trong business logic | Khóa chặt ứng dụng vào một thư viện | Chuẩn hóa tại adapter |
-| Parse claims rồi authorize trước khi verify | Token giả có thể tự khai subject/role | Chỉ tạo principal sau khi xác minh hoàn tất |
-| Gộp thiếu scope với invalid token | Metrics và hành vi client sai | Tách verification khỏi authorization |
-| Coi JWKS timeout là signature invalid | Chẩn đoán sai và có thể gây refresh credential không cần thiết | Dùng Unavailable |
-| Retry mọi exception | Request storm và replay side effects | Retry có điều kiện, bounded backoff |
-| Trả reason code nội bộ ra public | Tạo oracle dò token/key/policy | Dùng response tổng quát theo giao thức |
-| Log toàn bộ token để điều tra | Bearer credential bị lưu ở nhiều hệ thống | Log metadata tối thiểu, redact trước khi ghi |
-| Cache kết quả xác minh vô thời hạn | Token hoặc key đã hết hạn/thu hồi vẫn được tin | TTL theo exp, key state và policy |
-| Không contract-test khi đổi thư viện | Hành vi lỗi thay đổi âm thầm | Dùng bộ test vector chung cho adapter |
+| Returning only a valid/invalid boolean | Loses distinction between invalid tokens and dependency outages | Use a result type with outcome and reason code |
+| Catching all exceptions and returning `401` | JWKS/configuration outages misreported as bad tokens | Classify `Rejected`, `Unavailable`, and `InternalFailure` |
+| Using exception messages as API responses | Leaks tokens, claims, key paths, or configuration | Map to stable public error codes |
+| Using library exception classes directly in business logic | Tightly couples the application to one library | Normalize at the adapter |
+| Parsing claims and authorizing before verification | Forged tokens can self-assert subjects/roles | Create principals only after verification completes |
+| Conflating missing scope with invalid token | Corrupts metrics and client behavior | Separate verification from authorization |
+| Treating JWKS timeout as `signature invalid` | Misdiagnosis and unnecessary credential refreshes | Use `Unavailable` |
+| Retrying every exception | Request storms and replay side effects | Conditional retries with bounded backoff |
+| Returning internal reason codes publicly | Creates an oracle probing tokens/keys/policies | Use generic protocol-compliant responses |
+| Logging full tokens for debugging | Bearer credentials stored across multiple systems | Log minimal metadata, redact before writing |
+| Caching verification results indefinitely | Expired/revoked tokens or keys remain trusted | Bound TTL by `exp`, key state, and policy |
+| Skipping contract tests when changing libraries | Error semantics change silently | Run shared adapter test vectors |
 
-## 14. Checklist triển khai chuẩn hóa
+## 14. Standardization Implementation Checklist
 
-**Thiết kế hợp đồng**
+**Contract Design**
 
-- Định nghĩa rõ `Valid`, `Rejected`, `Unavailable` và `InternalFailure`.
-- Tách verification result khỏi authorization decision.
-- Chuẩn hóa reason code nội bộ, không phụ thuộc vendor exception.
-- Xác định trường nào được đưa vào principal/security context.
-- Chỉ tạo context sau khi toàn bộ token profile validation hoàn tất.
+- Explicitly define `Valid`, `Rejected`, `Unavailable`, and `InternalFailure`.
+- Separate verification result from authorization decision.
+- Standardize internal reason codes independent of vendor exceptions.
+- Specify which fields populate the principal/security context.
+- Construct the context only after all token profile validation passes.
 
-**Adapter thư viện**
+**Library Adapter**
 
-- Bắt và ánh xạ các lỗi đã biết theo từng giai đoạn.
-- Dùng structured error code nếu thư viện hỗ trợ.
-- Không parse exception message để quyết định logic nếu có lựa chọn tốt hơn.
-- Không catch-all thành invalid token.
-- Che raw token và claims khỏi exception/log mặc định.
-- Kiểm thử adapter với test vector chung.
+- Catch and map known errors per stage.
+- Use structured error codes when supported by the library.
+- Avoid parsing exception messages for logic when better options exist.
+- Never catch-all to `invalid token`.
+- Redact raw tokens and claims from default exceptions/logs.
+- Test the adapter with shared test vectors.
 
-**API và vận hành**
+**API and Operations**
 
-- Map invalid credential, insufficient permission và dependency failure thành phản hồi phù hợp.
-- Dùng 401 cho credential không hợp lệ, 403 cho thiếu quyền và 503/5xx cho dependency/service failure theo hợp đồng.
-- Không tiết lộ stack trace, JWKS URI, key path hoặc token.
-- Áp dụng timeout, bounded retry, backoff, jitter và circuit breaker.
-- Fail closed khi chưa thể xác minh; không bỏ qua kiểm tra.
-- Log reason code và correlation ID, không log credential.
-- Theo dõi tỷ lệ outcome, reason code và dependency latency.
-- Kiểm tra lại semantics sau mỗi lần nâng cấp hoặc thay thư viện.
+- Map invalid credentials, insufficient permissions, and dependency failures to appropriate responses.
+- Use `401` for invalid credentials, `403` for insufficient permissions, and `503`/5xx for dependency/service failures per contract.
+- Never expose stack traces, JWKS URIs, key paths, or tokens.
+- Apply timeouts, bounded retries, backoff, jitter, and circuit breakers.
+- Fail closed when unable to verify; never bypass checks.
+- Log reason codes and correlation IDs, never credentials.
+- Monitor outcome rates, reason codes, and dependency latency.
+- Re-verify error semantics after every library upgrade or replacement.
 
-**Ghi nhớ:** Chuẩn hóa kết quả giúp ứng dụng phân biệt credential hợp lệ, credential bị từ chối, thiếu quyền và lỗi vận hành. Adapter chuyển exception/result riêng của thư viện thành hợp đồng nội bộ ổn định; tầng ứng dụng chỉ dùng principal sau khi xác minh hoàn tất. Không biến mọi exception thành 401, không dùng claims chưa xác minh và không trả chi tiết nội bộ cho client. Fail closed là không chấp nhận khi chưa xác minh được; response vẫn cần phân biệt token sai với dịch vụ xác minh đang không khả dụng.
+**Key takeaway:** Standardizing results helps applications separate valid credentials, rejected credentials, insufficient permissions, and operational outages. The adapter translates library-specific exceptions/results into a stable internal contract; the application layer uses principals only after verification completes. Never turn every exception into `401`, never use unverified claims, and never return internal details to clients. Failing closed means refusing to accept when verification cannot be established; responses must still distinguish invalid tokens from unavailable verification services.
 
-### Tài liệu chuẩn để tra cứu
+### Reference Standards
 
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** error response invalid_request, invalid_token, insufficient_scope và HTTP status liên quan.
-- **RFC 7515 — JSON Web Signature (JWS):** xác minh chữ ký và xử lý protected header.
-- **RFC 7516 — JSON Web Encryption (JWE):** giải mã và xác thực nội dung JWE.
-- **RFC 7519 — JSON Web Token (JWT):** registered claims và cách diễn giải token.
-- **RFC 8725 — JSON Web Token Best Current Practices:** kiểm tra issuer, audience, algorithm và phân biệt token profile.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** các yêu cầu validation cho JWT access token.
-- **RFC 9110 — HTTP Semantics:** semantics của HTTP status code và response.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `invalid_request`, `invalid_token`, `insufficient_scope` error responses and related HTTP statuses.
+- **RFC 7515 — JSON Web Signature (JWS):** signature verification and protected header handling.
+- **RFC 7516 — JSON Web Encryption (JWE):** JWE content decryption and authentication.
+- **RFC 7519 — JSON Web Token (JWT):** registered claims and token interpretation.
+- **RFC 8725 — JSON Web Token Best Current Practices:** issuer, audience, and algorithm validation, and distinguishing token profiles.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** validation requirements for JWT access tokens.
+- **RFC 9110 — HTTP Semantics:** semantics of HTTP status codes and responses.

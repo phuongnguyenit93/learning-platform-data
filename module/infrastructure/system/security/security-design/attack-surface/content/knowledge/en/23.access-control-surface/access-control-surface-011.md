@@ -1,14 +1,14 @@
-# Batch authorization: kiểm soát quyền cho thao tác trên nhiều đối tượng
+# Batch authorization: controlling permissions for operations across multiple objects
 
-**Batch authorization** là việc xác định một actor có được phép thực hiện một hành động trên một tập hợp nhiều đối tượng trong cùng request hoặc job hay không. Batch operation xuất hiện trong API hàng loạt, công cụ quản trị, import/export, xử lý giao dịch, cập nhật trạng thái, xóa dữ liệu, đồng bộ và tác vụ nền. Một request có thể chứa hàng chục hoặc hàng nghìn ID; một thao tác tưởng như đơn giản có thể chạm đến nhiều tenant, nhiều chủ sở hữu hoặc nhiều mức độ nhạy cảm.
+**Batch authorization** is the determination of whether an actor is permitted to perform an action across a set of multiple objects within the same request or job. Batch operations appear in bulk APIs, administrative tools, imports/exports, transaction processing, status updates, data deletions, synchronization, and background jobs. A single request may carry dozens or thousands of IDs; a seemingly simple operation can span multiple tenants, multiple owners, or multiple sensitivity levels.
 
-Rủi ro chính là hệ thống chỉ kiểm tra quyền ở cấp endpoint hoặc batch mà không kiểm tra từng resource. Ví dụ, nhân viên có quyền cập nhật các ticket được phân công gửi danh sách ticket ID, trong đó có ticket của nhóm khác. Nếu backend chỉ xác minh role Support Agent rồi cập nhật toàn bộ danh sách, quyền hợp lệ trên một số ticket đã vô tình mở rộng sang những ticket còn lại. Tương tự, API export có thể kiểm tra người gọi có quyền export nhưng không xác minh từng bản ghi thuộc tenant nào.
+The primary risk is when a system checks permissions only at the endpoint or batch level without checking each individual resource. For example, an employee authorized to update assigned tickets submits a list of ticket IDs that includes another team's ticket. If the backend verifies only the Support Agent role and then updates the entire list, valid permission on some tickets inadvertently expands to the rest. Similarly, an export API might check that the caller has export permission without verifying which tenant each record belongs to.
 
-Trong quản lý access-control attack surface, batch authorization cần bảo đảm mỗi đối tượng và mỗi hành động đều nằm trong phạm vi được cấp, kết quả không làm lộ sự tồn tại của tài nguyên ngoài quyền, và việc thực thi có semantics rõ ràng khi một phần tử bị từ chối. Cần thiết kế authorization cùng với tenant isolation, transaction, concurrency, idempotency, pagination, background worker, audit và giới hạn tài nguyên. Mục tiêu là để thao tác hàng loạt có hiệu năng tốt nhưng không biến một request thành đường vượt quyền trên diện rộng.
+In managing the access-control attack surface, batch authorization must ensure every object and every action lies within granted scope, results do not disclose the existence of unauthorized resources, and execution has clear semantics when an item is denied. Authorization must be designed alongside tenant isolation, transactions, concurrency, idempotency, pagination, background workers, auditing, and resource limits. The goal is for bulk operations to perform efficiently without turning a single request into a broad privilege-bypass path.
 
-## Batch authorization nằm ở đâu trong kiến trúc?
+## Where does batch authorization sit in the architecture?
 
-Batch request thường đi qua API gateway, service authorization, truy vấn dữ liệu, worker và hệ thống lưu trữ. Quyền có thể được kiểm tra ở nhiều lớp, nhưng backend chịu trách nhiệm cuối cùng trước khi đọc hoặc thay đổi từng resource.
+Batch requests typically pass through API gateways, service authorization, data queries, workers, and storage systems. Permissions may be checked across multiple layers, yet the backend holds final accountability before reading or modifying each resource.
 
 ~~~mermaid
 flowchart TD
@@ -29,93 +29,93 @@ flowchart TD
     DENY --> AUDIT
 ~~~
 
-Sơ đồ là mô hình khái quát. Một số hệ thống dùng policy engine tập trung, một số kiểm tra quyền ngay trong truy vấn database hoặc service domain. Dù triển khai ở đâu, quyết định cuối cùng phải dựa trên actor đã xác thực, action cụ thể và resource thực tế ở thời điểm thực thi.
+The diagram is a generalized model. Some systems use a centralized policy engine, while others verify permissions directly in database queries or domain services. Regardless of implementation, the final decision must rely on the authenticated actor, specific action, and actual resource at execution time.
 
-### Những lớp quyền cần phân biệt
+### Permission layers to distinguish
 
-- **Endpoint authorization:** actor có được gọi chức năng batch hay không.
-- **Batch-level authorization:** actor có được thực hiện loại thao tác này trên phạm vi tổng thể hay không, ví dụ export dữ liệu của tenant được phân công.
-- **Object-level authorization:** actor có quyền trên từng resource trong tập yêu cầu hay không.
-- **Field-level authorization:** actor có được đọc hoặc sửa từng trường nhạy cảm hay không.
-- **Tenant/ownership authorization:** resource có thuộc tenant, tổ chức, project hoặc chủ sở hữu mà actor được phép truy cập không.
-- **Action authorization:** quyền read, update, delete, approve, refund, export hoặc impersonate có được tách riêng không.
-- **Workflow/state authorization:** trạng thái hiện tại có cho phép hành động không, ví dụ chỉ approver mới được approve và người tạo không thể tự duyệt.
+- **Endpoint authorization:** whether the actor is allowed to call the batch function.
+- **Batch-level authorization:** whether the actor is permitted to perform this operation type over the overall scope, e.g., exporting data for an assigned tenant.
+- **Object-level authorization:** whether the actor has permission on each individual resource in the requested set.
+- **Field-level authorization:** whether the actor is allowed to read or modify individual sensitive fields.
+- **Tenant/ownership authorization:** whether the resource belongs to the tenant, organization, project, or owner the actor is permitted to access.
+- **Action authorization:** whether read, update, delete, approve, refund, export, or impersonate permissions are separated.
+- **Workflow/state authorization:** whether the current state permits the action, e.g., only approvers may approve and creators cannot self-approve.
 
-Một role ở cấp endpoint không thể thay thế object-level authorization. Quyền trên một resource cũng không mặc nhiên cấp quyền trên các resource khác cùng xuất hiện trong request.
+An endpoint-level role cannot substitute for object-level authorization. Permission on one resource also does not implicitly grant permission on other resources appearing in the same request.
 
-## Vì sao batch operation làm tăng attack surface?
+## Why do batch operations expand the attack surface?
 
-Batch operation nhân rộng tác động của một lỗi kiểm tra quyền. Nếu một request xử lý 500 resource và chỉ một phần tử vượt ranh giới tenant, hệ thống có thể làm lộ hoặc sửa dữ liệu ngoài phạm vi trên diện rộng.
+Batch operations multiply the impact of a single permission-check flaw. If one request processes 500 resources and even one item crosses a tenant boundary, the system can leak or alter out-of-scope data at scale.
 
-Các đường tấn công thường gặp:
+Common attack paths:
 
-- **Broken object-level authorization (BOLA/IDOR):** actor thay ID trong danh sách để truy cập resource của người khác.
-- **Cross-tenant batch:** request chứa resource thuộc nhiều tenant nhưng service chỉ kiểm tra tenant ở cấp request.
-- **Authorization by count:** hệ thống kiểm tra số lượng hoặc role chung rồi tin toàn bộ phần tử.
-- **Mixed permission set:** một số resource được phép, một số không; code xử lý tất cả như cùng mức quyền.
-- **Mass assignment:** batch update cho phép client sửa field nội bộ như owner, tenant, role, approval state hoặc billing status.
-- **Enumeration:** response khác nhau giúp attacker suy ra resource tồn tại nhưng không được phép xem.
-- **Race/TOCTOU:** quyền hoặc ownership thay đổi sau khi kiểm tra nhưng trước khi cập nhật.
-- **Partial side effects:** một phần thao tác đã thành công trước khi phát hiện phần tử không được phép.
-- **Async authorization gap:** API kiểm tra lúc enqueue nhưng worker thực thi sau khi quyền đã bị thu hồi hoặc resource đã đổi owner.
-- **Bulk export leakage:** actor được phép export một số bản ghi nhưng query không áp dụng filter cho từng row.
-- **Abuse through retries:** retry batch gây lặp side effect hoặc bỏ qua trạng thái authorization mới.
-- **Resource exhaustion:** danh sách rất lớn làm tăng tải policy engine, database hoặc worker.
+- **Broken object-level authorization (BOLA/IDOR):** actor swaps IDs in a list to access others' resources.
+- **Cross-tenant batch:** request contains resources from multiple tenants while the service checks tenant only at the request level.
+- **Authorization by count:** system checks item count or generic role and trusts all elements.
+- **Mixed permission set:** some resources are permitted and others are not; code treats all as having equal privilege.
+- **Mass assignment:** batch updates allow clients to edit internal fields such as owner, tenant, role, approval state, or billing status.
+- **Enumeration:** differing responses allow attackers to infer that a resource exists even when unauthorized.
+- **Race/TOCTOU:** permissions or ownership change after checking but before updating.
+- **Partial side effects:** some operations succeed before discovering an unauthorized item.
+- **Async authorization gap:** API checks at enqueue time while worker executes after permissions were revoked or resource ownership changed.
+- **Bulk export leakage:** actor is permitted to export certain records, yet query fails to filter per row.
+- **Abuse through retries:** batch retries duplicate side effects or skip updated authorization state.
+- **Resource exhaustion:** very large lists overload policy engines, databases, or workers.
 
-Batch API thường có nhiều tham số như IDs, filters, tenant, action, fields, sort, cursor và options. Mọi tham số do client cung cấp đều cần được xác thực và không được dùng thay cho ngữ cảnh tin cậy từ session hoặc server.
+Batch APIs often accept many parameters such as IDs, filters, tenant, action, fields, sort, cursor, and options. All client-supplied parameters must be validated and must never replace trusted context from the session or server.
 
-## Xác thực actor và dựng authorization context
+## Authenticating the actor and building authorization context
 
-Authorization phải bắt đầu từ danh tính đã được xác thực. Không tin actor ID, role, tenant ID, owner ID hoặc permission list do client gửi trong body.
+Authorization must begin from a verified identity. Never trust actor ID, role, tenant ID, owner ID, or permission lists sent by the client in the request body.
 
-Context nên được dựng từ:
+Context should be constructed from:
 
-- Subject/employee/service identity đã xác minh.
-- Organization, tenant hoặc project từ session/identity mapping tin cậy.
-- Role và permission hiện tại từ nguồn có thẩm quyền.
-- Resource assignment hoặc ownership đã được backend xác minh.
-- Purpose, ticket/case hoặc approval reference khi hành động cần lý do.
-- Environment và policy version áp dụng.
-- Thời hạn, delegation và trạng thái thu hồi của grant.
+- Verified subject/employee/service identity.
+- Organization, tenant, or project from trusted session/identity mappings.
+- Current roles and permissions from an authoritative source.
+- Resource assignment or ownership verified by the backend.
+- Purpose, ticket/case, or approval reference when actions require justification.
+- Applicable environment and policy version.
+- Expiration, delegation, and revocation state of grants.
 
-Ví dụ, request có thể chứa tenant ID để chọn tenant trong giao diện, nhưng backend phải kiểm tra actor có quyền trong tenant đó. Nếu actor được phép làm việc ở nhiều tenant, phải xác minh quyền trên từng tenant/resource; không lấy tenant đầu tiên trong request rồi áp dụng cho cả batch.
+For example, a request may include a tenant ID to choose a tenant in the UI, yet the backend must verify the actor holds permissions in that tenant. If an actor may work across multiple tenants, verify permissions per tenant/resource; never take the first tenant in the request and apply it to the entire batch.
 
-### Phân biệt role với phạm vi resource
+### Distinguishing roles from resource scope
 
-Role mô tả loại hành động actor có thể thực hiện trong một ngữ cảnh. Nó không nhất thiết mô tả đối tượng cụ thể. Một nhân viên có role billing specialist có thể được xem giao dịch trong tenant được phân công nhưng không được truy cập giao dịch của mọi khách hàng.
+A role describes the types of actions an actor can perform in a context. It does not necessarily identify specific objects. An employee with a `billing specialist` role may view transactions within assigned tenants without being allowed to access every customer's transactions.
 
-Một quyết định quyền nên xét tối thiểu:
+A permission decision should evaluate at a minimum:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Actor | Ai đang yêu cầu? |
-| Action | Muốn đọc, sửa, xóa, export hay approve? |
-| Resource | Từng đối tượng cụ thể là gì? |
-| Scope | Resource thuộc tenant/project/owner nào? |
-| Context | Ticket, purpose, environment và trạng thái ra sao? |
-| Policy | Quy tắc nào cho phép hoặc từ chối? |
-| Time | Quyền còn hiệu lực ở thời điểm thực thi không? |
+| Actor | Who is requesting? |
+| Action | Read, modify, delete, export, or approve? |
+| Resource | What is each specific object? |
+| Scope | Which tenant/project/owner does the resource belong to? |
+| Context | What are the ticket, purpose, environment, and state? |
+| Policy | Which rules allow or deny? |
+| Time | Is the permission still valid at execution time? |
 
-## Kiểm tra quyền trên từng resource
+## Checking permissions on each individual resource
 
-Nguyên tắc quan trọng nhất là không suy rộng quyền từ một phần tử sang toàn bộ batch. Mỗi resource phải được phân giải từ nguồn dữ liệu tin cậy và được kiểm tra trong ngữ cảnh actor/action.
+The most important rule is never extrapolating permission from one element to the entire batch. Every resource must be resolved from a trusted data source and checked within the actor/action context.
 
-### Trình tự xử lý an toàn
+### Safe processing sequence
 
-1. Xác thực actor và dựng context ở server.
-2. Xác thực schema, action, field và giới hạn batch size.
-3. Chuẩn hóa ID, loại bỏ định dạng không hợp lệ và phát hiện duplicate.
-4. Tải resource theo phạm vi mà actor được phép truy vấn.
-5. Kiểm tra quyền trên từng resource và từng action.
-6. Áp dụng field-level authorization cho dữ liệu đọc/ghi.
-7. Chọn semantics all-or-nothing hoặc partial success theo hợp đồng API.
-8. Thực thi trong transaction hoặc workflow có idempotency phù hợp.
-9. Ghi audit theo batch và từng resource.
-10. Trả kết quả có giới hạn, không tiết lộ dữ liệu ngoài quyền.
+1. Authenticate the actor and build context on the server.
+2. Validate schema, action, fields, and batch size limits.
+3. Normalize IDs, reject invalid formats, and detect duplicates.
+4. Load resources within the scope the actor is permitted to query.
+5. Check permissions on each individual resource and action.
+6. Apply field-level authorization to read/write data.
+7. Apply all-or-nothing or partial-success semantics per API contract.
+8. Execute within an appropriate transaction or idempotent workflow.
+9. Audit per batch and per resource.
+10. Return bounded results without disclosing out-of-scope data.
 
-Không nên lấy toàn bộ resource bằng truy vấn không giới hạn rồi chỉ lọc ở frontend. Nếu có thể, đưa tenant/ownership scope vào truy vấn database để giảm nguy cơ dữ liệu ngoài phạm vi đi vào bộ nhớ, log hoặc response.
+Avoid fetching all resources with an unscoped query and filtering only in the frontend. Where possible, push tenant/ownership scoping into the database query to reduce the risk of out-of-scope data entering memory, logs, or responses.
 
-### Ví dụ truy vấn có tenant scope
+### Example tenant-scoped query
 
 ~~~sql
 SELECT id, status, updated_at
@@ -124,96 +124,96 @@ WHERE tenant_id = :trusted_tenant_id
   AND id = ANY(:requested_ids);
 ~~~
 
-Trong ví dụ, trusted_tenant_id phải đến từ authorization context đã được backend xác minh. Không lấy giá trị đó trực tiếp từ request body. Nếu batch có thể chứa nhiều tenant, phải phân nhóm theo tenant được xác minh hoặc dùng policy kiểm tra từng resource; không thay bằng một tenant do client tự khai báo.
+In this example, `trusted_tenant_id` must come from an authorization context verified by the backend. Never take that value directly from the request body. If a batch can span multiple tenants, group by verified tenant or use a policy checking each resource; never substitute a single client-declared tenant.
 
-Truy vấn có scope giúp giới hạn tập resource được tải. Backend vẫn cần xác minh action, assignment, state và field permission theo policy. Một resource thuộc tenant đúng vẫn có thể không được actor truy cập vì ticket assignment hoặc trạng thái nghiệp vụ.
+Scoped queries restrict the set of loaded resources. The backend must still verify action, assignment, state, and field permissions per policy. A resource belonging to the right tenant may still be inaccessible to the actor due to ticket assignment or business state.
 
-## All-or-nothing và partial success
+## All-or-nothing and partial success
 
-API batch phải công bố rõ điều gì xảy ra khi một hoặc nhiều phần tử không hợp lệ hoặc không được phép. Hai mô hình phổ biến có trade-off khác nhau.
+Batch APIs must state clearly what happens when one or more items are invalid or unauthorized. The two common models involve different trade-offs.
 
 ### All-or-nothing
 
-Toàn bộ batch chỉ được thực hiện khi mọi phần tử đều hợp lệ và được phép. Nếu một phần tử bị từ chối, không có side effect nào được commit.
+The entire batch executes only if every item is valid and authorized. If any item is denied, no side effects are committed.
 
-Phù hợp khi:
+Appropriate when:
 
-- Các thao tác có quan hệ phụ thuộc hoặc cần tính nhất quán toàn bộ.
-- Hành động có tác động tài chính, quyền truy cập hoặc workflow phê duyệt.
-- Client cần biết toàn bộ tập được xử lý như một đơn vị.
-- Có thể dùng transaction hoặc cơ chế prepare/commit phù hợp.
+- Operations are interdependent or require whole-set consistency.
+- Actions carry financial impact, access-permission changes, or approval workflows.
+- Clients need the entire set processed as a single unit.
+- Transactions or appropriate prepare/commit mechanisms can be used.
 
-Yêu cầu:
+Requirements:
 
-- Validate toàn bộ phần tử trước khi commit.
-- Không gửi side effect đến hệ thống ngoài trước khi biết batch được phép.
-- Dùng transaction hoặc outbox/saga nếu có nhiều hệ thống.
-- Trả lỗi chung hoặc kết quả an toàn, không tiết lộ resource ngoài quyền.
-- Đảm bảo lỗi giữa chừng không để lại một phần thay đổi không thể nhận diện.
+- Validate all items before committing.
+- Do not emit side effects to external systems before confirming the batch is authorized.
+- Use transactions or outbox/saga patterns when spanning multiple systems.
+- Return generic errors or safe results without disclosing unauthorized resources.
+- Ensure mid-flight failures do not leave unrecognizable partial mutations.
 
 ### Partial success
 
-Mỗi phần tử được xử lý độc lập; phần được phép có thể thành công trong khi phần khác bị từ chối hoặc lỗi.
+Each item is processed independently; authorized items can succeed while others are denied or fail.
 
-Phù hợp khi:
+Appropriate when:
 
-- Các phần tử độc lập và client cần tiếp tục xử lý phần hợp lệ.
-- Batch là import/update có thể sửa lỗi theo từng dòng.
-- Hệ thống có thể trả kết quả theo item mà không tiết lộ tài nguyên ngoài quyền.
+- Items are independent and clients need valid items to proceed.
+- Batches are imports/updates fixable row by row.
+- The system can return per-item statuses without leaking unauthorized resources.
 
-Yêu cầu:
+Requirements:
 
-- Kiểm tra authorization riêng cho từng item.
-- Trả trạng thái theo item hoặc nhóm kết quả với schema rõ.
-- Không trả dữ liệu nhạy cảm của item bị từ chối.
-- Có idempotency và retry semantics rõ.
-- Ghi audit theo từng item.
-- Giới hạn số item và tổng side effect.
+- Enforce authorization individually for every item.
+- Return status per item or result group with a clear schema.
+- Never return sensitive data for denied items.
+- Define explicit idempotency and retry semantics.
+- Audit on a per-item basis.
+- Limit item count and total side effects.
 
-### So sánh hai mô hình
+### Comparing the two models
 
-| Tiêu chí | All-or-nothing | Partial success |
+| Criterion | All-or-nothing | Partial success |
 |---|---|---|
-| Tính nhất quán | Toàn bộ hoặc không có thay đổi nếu transaction bao phủ đúng | Mỗi item có thể có kết quả riêng |
-| Khả năng retry | Đơn giản hơn nếu idempotency theo batch | Cần idempotency theo item |
-| Trải nghiệm client | Dễ hiểu khi batch là một đơn vị | Dễ phục hồi từng item |
-| Độ phức tạp | Transaction và side effect nhiều hệ thống khó hơn | Result mapping và audit phức tạp hơn |
-| Rủi ro rò rỉ | Lỗi tổng thể có thể tiết lộ item không được phép | Response item-by-item có thể hỗ trợ enumeration |
-| Trường hợp dùng | Giao dịch liên kết, đổi quyền, phê duyệt | Import độc lập, cập nhật trạng thái không liên kết |
+| Consistency | All or no changes if transactions cover properly | Each item can have its own outcome |
+| Retryability | Simpler with batch-level idempotency | Requires per-item idempotency |
+| Client experience | Easy to reason about when the batch is one unit | Easy to recover individual items |
+| Complexity | Cross-system transactions and side effects are harder | Result mapping and auditing are more complex |
+| Leakage risk | Overall failure may leak unauthorized item presence | Item-by-item responses can aid enumeration |
+| Use cases | Linked transactions, permission changes, approvals | Independent imports, unlinked status updates |
 
-Không có lựa chọn mặc định đúng cho mọi batch. API contract phải nói rõ tính nguyên tử, retry, kết quả từng item và cách xử lý authorization failure. Không được để implementation ngầm chuyển từ all-or-nothing sang partial success khi có lỗi.
+Neither option fits every batch by default. The API contract must specify atomicity, retries, per-item results, and authorization failure handling. Never allow an implementation to silently degrade from all-or-nothing to partial success on error.
 
-## Không để response trở thành kênh enumeration
+## Preventing responses from becoming an enumeration channel
 
-Nếu attacker gửi ID ngẫu nhiên và nhận được các kết quả như "không tồn tại", "tồn tại nhưng không có quyền", "thuộc tenant khác", họ có thể suy ra tài nguyên nào tồn tại.
+If an attacker submits arbitrary IDs and receives distinct responses such as "does not exist," "exists but unauthorized," or "belongs to another tenant," they can infer which resources exist.
 
-Các lựa chọn:
+Options:
 
-- Với API không cần phân biệt, trả cùng một phản hồi cho resource không tồn tại và resource ngoài phạm vi.
-- Không đưa tên, owner, tenant, trạng thái hoặc metadata của resource bị từ chối vào response.
-- Không trả số lượng resource ngoài quyền đã được tìm thấy.
-- Giới hạn chi tiết lỗi theo caller và use case.
-- Ghi lý do cụ thể vào audit nội bộ thay vì public response.
-- Dùng rate limit, anomaly detection và giới hạn kích thước batch để giảm enumeration.
+- For APIs not needing distinction, return the same response for non-existent resources and out-of-scope resources.
+- Never include names, owners, tenants, states, or metadata of denied resources in responses.
+- Do not return counts of unauthorized resources found.
+- Bound error detail by caller and use case.
+- Record specific reasons in internal audit logs rather than public responses.
+- Use rate limiting, anomaly detection, and batch size limits to curb enumeration.
 
-Không phải lúc nào cũng cần che mọi lỗi. Với một công cụ quản trị được kiểm soát, có thể cần kết quả chi tiết cho resource mà actor được phép quản lý. Policy cần cân bằng khả năng vận hành với nguy cơ lộ sự tồn tại của tài nguyên ngoài quyền.
+Not every error needs to be hidden in all scenarios. A controlled administrative tool may need detailed results for resources the actor is permitted to manage. Policies must balance operability against the risk of leaking out-of-scope resource existence.
 
-## Tenant isolation và cross-tenant batch
+## Tenant isolation and cross-tenant batches
 
-Multi-tenant batch có rủi ro cao vì một request có thể chứa resource từ nhiều khách hàng. Tenant ID trong request không phải bằng chứng quyền. Backend phải xác định tenant của resource từ dữ liệu có thẩm quyền và kiểm tra actor có quyền trên tenant đó.
+Multi-tenant batches carry high risk because one request can contain resources from multiple customers. A tenant ID in a request is not proof of permission. The backend must determine each resource's tenant from authoritative data and verify the actor has permission in that tenant.
 
-Nguyên tắc:
+Principles:
 
-- Lấy tenant context từ identity/session hoặc mapping server-side đã xác minh.
-- Nếu actor có quyền trên nhiều tenant, kiểm tra từng resource theo tenant tương ứng.
-- Không trộn dữ liệu giữa tenant trong cùng response nếu policy không cho phép.
-- Dùng tenant-scoped query và database constraint/RLS như lớp bảo vệ bổ sung.
-- Không để cache key hoặc batch deduplication bỏ qua tenant dimension.
-- Ràng buộc idempotency key với actor, tenant, action và payload digest.
-- Kiểm tra tenant khi enqueue job và khi worker thực thi.
-- Ghi audit theo tenant/resource nhưng tránh log dữ liệu nhạy cảm.
+- Derive tenant context from verified identity/session or server-side mappings.
+- If an actor holds permissions in multiple tenants, verify each resource against its respective tenant.
+- Never mix data across tenants in the same response unless explicitly permitted by policy.
+- Use tenant-scoped queries and database constraints/RLS as an additional layer.
+- Never let cache keys or batch deduplication omit the tenant dimension.
+- Bind idempotency keys to actor, tenant, action, and payload digest.
+- Verify tenant both when enqueuing jobs and when workers execute.
+- Audit by tenant/resource while avoiding logging sensitive data.
 
-### Ví dụ lỗi cross-tenant
+### Cross-tenant flaw example
 
 ~~~json
 {
@@ -222,32 +222,32 @@ Nguyên tắc:
 }
 ~~~
 
-Nếu case-101 thuộc tenant-a nhưng case-202 thuộc tenant-b, backend không được dựa vào tenant_id trong body để cập nhật cả hai. Nó cần truy vấn resource theo tenant context tin cậy và xác minh ownership của từng ID. Nếu contract chỉ hỗ trợ một tenant mỗi request, case-202 phải bị từ chối mà không lộ tenant thực tế hoặc thông tin của case đó.
+If `case-101` belongs to `tenant-a` while `case-202` belongs to `tenant-b`, the backend must not rely on `tenant_id` in the body to update both. It must query resources under the trusted tenant context and verify ownership of each ID. If the contract supports only one tenant per request, `case-202` must be rejected without revealing its actual tenant or details.
 
-## Field-level authorization và mass assignment
+## Field-level authorization and mass assignment
 
-Batch update thường cho phép gửi một object dùng chung cho nhiều resource. Nếu server bind trực tiếp object đó vào model/database, client có thể sửa field nội bộ không được phép.
+Batch updates often accept a single object applied across multiple resources. If the server binds that object directly to models/databases, clients can edit disallowed internal fields.
 
-Ví dụ field nhạy cảm:
+Sensitive field examples:
 
-- tenant_id, owner_id, organization_id.
-- role, permission, is_admin, privilege level.
-- status nội bộ, approval_state, reviewed_by.
-- billing_account, balance, refund_state.
-- created_at, audit metadata hoặc security flag.
-- data_classification, retention và access policy.
+- `tenant_id`, `owner_id`, `organization_id`.
+- `role`, `permission`, `is_admin`, privilege level.
+- Internal `status`, `approval_state`, `reviewed_by`.
+- `billing_account`, `balance`, `refund_state`.
+- `created_at`, audit metadata, or security flags.
+- `data_classification`, retention, and access policies.
 
-Kiểm soát:
+Controls:
 
-- Dùng DTO riêng cho từng operation, chỉ gồm field được phép.
-- Allowlist field thay vì denylist field.
-- Kiểm tra quyền trên từng field khi resource có dữ liệu nhạy cảm.
-- Tách endpoint/action đặc quyền khỏi batch update thông thường.
-- Không để client tự gán tenant/owner/actor.
-- Validate state transition và domain invariant ở service layer.
-- Audit giá trị thay đổi theo policy, không ghi secret.
+- Use dedicated DTOs per operation containing only allowed fields.
+- Allowlist fields instead of denylisting fields.
+- Check permissions per field when resources contain sensitive data.
+- Separate privileged endpoints/actions from ordinary batch updates.
+- Never let clients assign tenant/owner/actor.
+- Validate state transitions and domain invariants at the service layer.
+- Audit modified values per policy without logging secrets.
 
-### Ví dụ DTO an toàn
+### Safe DTO example
 
 ~~~typescript
 type UpdateCaseInput = {
@@ -264,32 +264,32 @@ function toUpdateCommand(input: UpdateCaseInput) {
 }
 ~~~
 
-DTO minh họa chỉ cho phép hai field nghiệp vụ. Service vẫn phải kiểm tra actor có quyền sửa case, trạng thái hiện tại có cho phép transition không và internalNote có thể được ghi bởi role nào. Không bind trực tiếp payload tùy ý vào entity.
+This illustrative DTO permits only two business fields. The service must still verify that the actor holds permission to edit the case, that the current state allows the transition, and which roles may write `internalNote`. Never bind arbitrary payloads directly into entities.
 
-## Race condition và TOCTOU
+## Race conditions and TOCTOU
 
-TOCTOU (time-of-check to time-of-use) xảy ra khi quyền hoặc trạng thái resource thay đổi giữa lúc kiểm tra và lúc thực hiện. Ví dụ, agent được phân công một case khi batch authorization chạy; ngay sau đó case được chuyển sang nhóm khác nhưng worker vẫn cập nhật theo kết quả kiểm tra cũ.
+TOCTOU (time-of-check to time-of-use) occurs when permissions or resource state change between check time and execution time. For instance, an agent is assigned a case when batch authorization runs; immediately afterward, the case is reassigned to another team, yet a worker still updates it based on the stale check.
 
-Các tình huống:
+Scenarios:
 
-- Ownership/tenant đổi sau khi query nhưng trước update.
-- Role bị thu hồi sau khi job được enqueue.
-- Resource chuyển trạng thái và không còn cho phép action.
-- Approval hết hạn giữa kiểm tra và commit.
-- Hai batch đồng thời sửa cùng resource.
-- Policy hoặc group membership được cập nhật trong lúc xử lý.
+- Ownership/tenant changes after query but before update.
+- Role is revoked after job is enqueued.
+- Resource changes state and no longer permits the action.
+- Approval expires between check and commit.
+- Two concurrent batches modify the same resource.
+- Policies or group memberships update mid-processing.
 
-Kiểm soát:
+Controls:
 
-- Thực hiện authorization và update trong cùng transaction khi có thể.
-- Dùng conditional update gắn tenant, owner, version hoặc state.
-- Dùng optimistic concurrency/version check.
-- Với quyền có thời hạn, xác minh expiry tại thời điểm thực thi.
-- Với job kéo dài, re-authorize trước side effect nhạy cảm.
-- Không cache quyết định quyền lâu hơn thời hạn hoặc policy version cho phép.
-- Dùng lock/serialization khi nghiệp vụ cần tránh cập nhật cạnh tranh.
+- Perform authorization and updates within the same transaction where possible.
+- Use conditional updates bound to tenant, owner, version, or state.
+- Use optimistic concurrency/version checks.
+- For time-bound permissions, verify expiration at execution time.
+- For long-running jobs, re-authorize before sensitive side effects.
+- Do not cache permission decisions longer than allowed by expirations or policy versions.
+- Use locking/serialization when business logic must prevent concurrent updates.
 
-Ví dụ conditional update:
+Conditional update example:
 
 ~~~sql
 UPDATE support_cases
@@ -302,228 +302,228 @@ WHERE id = :case_id
   AND status = :expected_status;
 ~~~
 
-Backend phải kiểm tra số hàng bị cập nhật. Nếu bằng 0, có thể do resource không tồn tại trong scope, assignment đã đổi, version đã cũ hoặc trạng thái không còn phù hợp. Response bên ngoài cần theo policy chống enumeration; audit nội bộ có thể ghi mã nguyên nhân an toàn. Câu lệnh minh họa không thay thế authorization đầy đủ hoặc transaction cho các side effect khác.
+The backend must inspect the updated row count. If zero, the resource may not exist in scope, the assignment changed, the version is stale, or the state is no longer eligible. External responses must follow anti-enumeration policies; internal audit logs can record safe reason codes. This illustrative query does not replace complete authorization or transactions for other side effects.
 
-## Transaction, side effect và tính nguyên tử
+## Transactions, side effects, and atomicity
 
-Database transaction có thể bảo đảm các thay đổi trong một database cùng commit hoặc rollback. Nó không tự bao phủ email, webhook, payment gateway, queue hoặc hệ thống bên ngoài.
+Database transactions ensure changes within one database commit or roll back together. They do not automatically cover emails, webhooks, payment gateways, queues, or external systems.
 
-Với all-or-nothing:
+For all-or-nothing:
 
-- Xác minh tất cả item trước khi thực hiện side effect.
-- Dùng transaction cho thay đổi database liên quan.
-- Dùng transactional outbox để phát event sau commit.
-- Dùng saga/compensation nếu workflow liên quan nhiều service.
-- Không gọi external API trong transaction lâu nếu có thể tránh.
-- Ghi nhận trạng thái batch và item để phục hồi sau lỗi.
+- Verify all items before executing side effects.
+- Use transactions for related database changes.
+- Use a transactional outbox to emit events after commit.
+- Use sagas/compensation when workflows span multiple services.
+- Avoid calling external APIs inside long transactions when possible.
+- Track batch and item states for failure recovery.
 
-Với partial success:
+For partial success:
 
-- Xử lý từng item trong transaction nhỏ hoặc đơn vị độc lập.
-- Ghi trạng thái item và idempotency record cùng transaction.
-- Chỉ acknowledge item đã commit.
-- Retry item lỗi theo policy và không lặp side effect đã hoàn tất.
-- Tổng hợp kết quả mà không lộ thông tin resource ngoài quyền.
+- Process each item in a small transaction or independent unit.
+- Record item state and idempotency records in the same transaction.
+- Acknowledge only committed items.
+- Retry failed items per policy without duplicating completed side effects.
+- Aggregate results without leaking unauthorized resource details.
 
-Không trả HTTP 200 cho toàn batch rồi bỏ qua các lỗi item nếu contract không định nghĩa điều đó. Cần có trạng thái tổng thể và trạng thái từng item nhất quán.
+Do not return HTTP 200 for an entire batch while silently ignoring item failures unless defined in the contract. Maintain consistent overall and per-item states.
 
-## Async batch jobs và quyền tại thời điểm thực thi
+## Async batch jobs and execution-time permissions
 
-Batch lớn thường được đưa vào queue để worker xử lý nền. Đây là ranh giới mới: actor gửi request không nhất thiết còn quyền khi worker chạy; job có thể tồn tại lâu, retry hoặc được chuyển qua nhiều worker.
+Large batches are commonly queued for background workers. This introduces a new boundary: the requesting actor may no longer hold permissions when the worker runs, and jobs may stay queued long, retry, or move across workers.
 
-### Khi enqueue
+### At enqueue time
 
-- Xác thực actor, action, scope và batch size.
-- Tạo job ID ngẫu nhiên, gắn actor/tenant/purpose và policy context cần thiết.
-- Lưu danh sách resource hoặc query filter theo cách có integrity protection.
-- Không lưu bearer token dài hạn trong payload queue.
-- Ghi approval/consent reference và thời hạn nếu cần.
-- Trả job ID chỉ cho actor được phép theo dõi.
+- Verify actor, action, scope, and batch size.
+- Generate a random job ID bound to actor/tenant/purpose and required policy context.
+- Store resource lists or query filters with integrity protection.
+- Never store long-lived bearer tokens in queue payloads.
+- Record approval/consent references and expiration if needed.
+- Return job ID only to actors authorized to track it.
 
-### Khi worker thực thi
+### At worker execution time
 
-- Xác minh job record và nguồn phát hành.
-- Xác định service identity của worker và actor đã khởi tạo job.
-- Kiểm tra job chưa bị hủy/hết hạn.
-- Re-authorize resource/action theo policy hiện hành khi nghiệp vụ yêu cầu.
-- Xác minh approval, assignment, tenant và resource state.
-- Dùng idempotency theo item và giới hạn retry.
-- Ghi audit actor, worker, job ID và từng resource.
-- Không tin queue payload nếu nó chứa tenant/role/permission do client tự khai báo.
+- Verify the job record and issuing source.
+- Identify the worker's service identity and the job's initiating actor.
+- Confirm the job has not been cancelled/expired.
+- Re-authorize resources/actions against current policies when required by business rules.
+- Verify approval, assignment, tenant, and resource state.
+- Enforce per-item idempotency and retry limits.
+- Audit actor, worker, job ID, and each resource.
+- Never trust queue payloads carrying client-declared tenant/role/permissions.
 
-### Thu hồi quyền và hủy job
+### Permission revocation and job cancellation
 
-Nếu nhân viên nghỉ việc, chuyển nhóm hoặc grant bị thu hồi, job đang chờ cần có chính sách rõ. Có thể hủy job, re-authorize khi chạy hoặc yêu cầu phê duyệt lại. Không nên mặc định một authorization decision tại thời điểm enqueue có hiệu lực vô thời hạn.
+If an employee leaves, changes teams, or loses a grant, queued jobs need clear policies. Jobs may be cancelled, re-authorized at runtime, or require re-approval. Never assume an enqueue-time authorization decision remains valid indefinitely.
 
-## Bulk export và dữ liệu nhạy cảm
+## Bulk exports and sensitive data
 
-Export là batch read có nguy cơ rò rỉ lớn. Người gọi có thể được phép xem một số hồ sơ nhưng không được phép tải toàn bộ dữ liệu hoặc các trường nhạy cảm.
+Exports are batch reads with high leakage risk. A caller may be authorized to view individual records yet prohibited from downloading entire datasets or sensitive fields.
 
-Kiểm soát:
+Controls:
 
-- Tách quyền search, view, export và bulk export.
-- Giới hạn tenant, row count, date range, field và classification.
-- Kiểm tra quyền trên từng row hoặc áp dụng row-level policy trong query.
-- Kiểm tra field-level permission trước khi serialize.
-- Che hoặc loại bỏ secret, token, payment data và trường không cần thiết.
-- Yêu cầu ticket/purpose/approval cho export nhạy cảm hoặc số lượng lớn.
-- Tạo file trong storage riêng có encryption và ACL hẹp.
-- Link tải có thời hạn, xác thực lại và giới hạn lượt tải.
-- Audit số lượng record, field class, tenant, actor và destination.
-- Áp dụng retention và xóa file theo policy.
+- Separate search, view, export, and bulk export permissions.
+- Constrain tenant, row count, date range, fields, and classification.
+- Verify row permissions or enforce row-level policies in queries.
+- Check field-level permissions before serialization.
+- Mask or strip secrets, tokens, payment data, and unneeded fields.
+- Require tickets/purposes/approvals for sensitive or large exports.
+- Write files to private storage with encryption and narrow ACLs.
+- Download links require expirations, re-authentication, and download count limits.
+- Audit record count, field classes, tenant, actor, and destination.
+- Enforce retention and delete files per policy.
 
-Pagination không tự tạo authorization. Mỗi page và cursor phải gắn với actor, tenant, filter, policy context và quyền hiện hành. Không để cursor có thể bị sửa để truy vấn tenant khác.
+Pagination does not create authorization by itself. Every page and cursor must bind to the actor, tenant, filters, policy context, and current permissions. Never allow cursors to be altered to query another tenant.
 
-## Batch permission changes và separation of duties
+## Batch permission changes and separation of duties
 
-Batch grant/revoke quyền có thể ảnh hưởng nhiều người dùng, nhóm hoặc service account. Đây là hành động có tác động lớn và cần kiểm soát chặt hơn batch update thông thường.
+Batch permission grants/revocations can affect many users, groups, or service accounts. These are high-impact actions requiring tighter controls than routine batch updates.
 
-Nguyên tắc:
+Principles:
 
-- Phân biệt quyền tạo request với quyền phê duyệt và thực thi.
-- Xác minh người nhận, resource, role, scope và thời hạn cho từng grant.
-- Không cho phép self-approval hoặc tự cấp quyền cao hơn quyền hiện tại.
-- Kiểm tra privilege escalation: actor không thể cấp quyền mà chính họ không được phép delegate.
-- Yêu cầu dual control cho admin role, production access hoặc số lượng lớn.
-- Có giới hạn số principal/resource trong một batch.
-- Dùng JIT grant và expiry thay vì quyền vĩnh viễn khi phù hợp.
-- Revoke theo từng grant và ghi actor/approver/reason.
-- Kiểm tra tác động nếu một phần revoke thất bại.
-- Có quy trình break-glass riêng với audit và review.
+- Separate request creation permissions from approval and execution permissions.
+- Verify recipient, resource, role, scope, and duration for each grant.
+- Disallow self-approval or self-granting privileges above one's own level.
+- Check for privilege escalation: actors cannot grant permissions they are not authorized to delegate.
+- Require dual control for admin roles, production access, or large batches.
+- Cap the number of principals/resources per batch.
+- Use JIT grants and expirations instead of standing privileges where suitable.
+- Revoke per individual grant and record actor/approver/reason.
+- Assess impact if partial revocations fail.
+- Maintain separate break-glass procedures with auditing and review.
 
-Với batch role assignment, không chỉ kiểm tra actor có quyền quản lý user; cần kiểm tra từng role được cấp, từng target user, scope và khả năng người nhận sử dụng role đó để mở rộng quyền tiếp.
+For batch role assignments, do not verify only that the actor can manage users; check each granted role, each target user, scope, and whether recipients can use that role to escalate further.
 
-## Giới hạn kích thước, pagination và chống lạm dụng
+## Size limits, pagination, and anti-abuse
 
-Batch authorization có chi phí CPU, database và policy evaluation tăng theo số phần tử. Attacker có thể gửi danh sách rất lớn, ID trùng, filter rộng hoặc nhiều request đồng thời để làm cạn tài nguyên.
+Batch authorization incurs CPU, database, and policy evaluation costs scaling with item count. Attackers can submit massive lists, duplicate IDs, broad filters, or many concurrent requests to exhaust resources.
 
-Kiểm soát:
+Controls:
 
-- Giới hạn số ID, kích thước body, độ sâu và số field.
-- Giới hạn concurrency, request rate và tổng số job theo actor/tenant.
-- Loại bỏ hoặc từ chối duplicate ID theo contract.
-- Dùng pagination/cursor có integrity protection.
-- Giới hạn thời gian query và policy evaluation.
-- Dùng bulkhead/queue quota để một tenant không chiếm hết worker.
-- Áp dụng backpressure và retry có jitter.
-- Giới hạn export bytes và thời gian lưu file.
-- Theo dõi batch size, authorization denial rate và latency.
+- Cap ID count, body size, depth, and field count.
+- Cap concurrency, request rate, and total jobs per actor/tenant.
+- Deduplicate or reject duplicate IDs per contract.
+- Use integrity-protected pagination/cursors.
+- Bound query and policy evaluation timeouts.
+- Apply bulkheads/queue quotas so one tenant cannot starve all workers.
+- Apply backpressure and jittered retries.
+- Cap export bytes and file retention durations.
+- Monitor batch sizes, authorization denial rates, and latency.
 
-Không nên âm thầm cắt bớt danh sách nếu client nghĩ toàn bộ batch đã được xử lý. Nếu phải giới hạn, trả lỗi rõ ràng hoặc chia job theo chunk có ID và trạng thái riêng.
+Do not silently truncate lists if the client assumes the full batch was processed. If limits apply, return explicit errors or split jobs into chunks with distinct IDs and statuses.
 
-## Cache và quyết định authorization
+## Caching and authorization decisions
 
-Cache giúp tăng tốc batch nhưng có thể làm quyền cũ tiếp tục được sử dụng sau khi bị thu hồi. Cache key phải phản ánh đủ actor, action, resource, tenant và policy context.
+Caching speeds up batches but can let stale permissions persist after revocation. Cache keys must reflect actor, action, resource, tenant, and policy context.
 
-Nguyên tắc:
+Principles:
 
-- Không cache kết quả allow chỉ theo resource ID.
-- Bao gồm actor/role/scope và policy version trong cache key khi phù hợp.
-- Đặt TTL ngắn theo mức nhạy cảm và khả năng revoke.
-- Invalidate khi role, assignment, tenant membership hoặc resource ownership thay đổi.
-- Không dùng cache để bỏ qua kiểm tra trạng thái/approval cần thời gian thực.
-- Với batch, không dùng quyết định allow của item này cho item khác.
-- Đảm bảo cache không chia sẻ dữ liệu giữa tenant.
+- Never cache allow decisions solely by resource ID.
+- Include actor/role/scope and policy version in cache keys where appropriate.
+- Set short TTLs matching sensitivity and revocation needs.
+- Invalidate when roles, assignments, tenant memberships, or resource ownership change.
+- Never use caches to skip real-time state/approval checks.
+- Within a batch, never reuse one item's allow decision for another item.
+- Ensure caches never share data across tenants.
 
-Đối với quyền đặc quyền hoặc hành động tài chính, nên kiểm tra lại ở thời điểm thực thi thay vì dựa vào cache dài hạn.
+For privileged rights or financial actions, re-check at execution time instead of relying on long-lived caches.
 
-## Audit và khả năng điều tra
+## Auditing and investigability
 
-Batch audit cần cho biết ai đã yêu cầu batch, yêu cầu hành động gì, tập resource nào được xử lý và kết quả từng phần tử. Chỉ ghi một event "batch completed" là không đủ khi một phần tử bị truy cập trái phép hoặc một side effect lặp.
+Batch audits must establish who requested the batch, which action was requested, which resources were touched, and the outcome for each item. Logging only a single "batch completed" event is insufficient when one item was accessed without authorization or a side effect duplicated.
 
-Trường nên ghi:
+Fields to log:
 
-- Batch ID và request/correlation ID.
-- Actor identity, role và tenant context đã xác minh.
-- Action, purpose, ticket/approval reference.
-- Thời gian bắt đầu/kết thúc và worker identity nếu async.
-- Resource ID hoặc reference được phép lưu; tenant scope.
-- Authorization decision và policy version.
-- Result per item: allowed, denied, failed, skipped hoặc retried.
-- Số lượng requested, authorized, processed và failed.
-- Idempotency key reference và retry count.
-- Export destination/reference và data classification khi có.
-- Reason code nội bộ cho denial/failure.
+- Batch ID and request/correlation ID.
+- Verified actor identity, role, and tenant context.
+- Action, purpose, and ticket/approval reference.
+- Start/end timestamps and worker identity if asynchronous.
+- Permitted resource IDs or references; tenant scope.
+- Authorization decision and policy version.
+- Per-item result: allowed, denied, failed, skipped, or retried.
+- Counts of requested, authorized, processed, and failed items.
+- Idempotency key reference and retry count.
+- Export destination/reference and data classification, if applicable.
+- Internal reason codes for denials/failures.
 
-Không ghi access token, secret, password hoặc toàn bộ payload nhạy cảm. Audit log cần có quyền ghi/đọc tách biệt, retention và integrity protection. Response có thể che lý do chi tiết để chống enumeration, trong khi audit nội bộ vẫn lưu policy code cần thiết.
+Never log access tokens, secrets, passwords, or full sensitive payloads. Audit logs need separated write/read permissions, retention, and integrity protection. Responses can mask detailed reasons to prevent enumeration while internal audits retain required policy codes.
 
-### Tín hiệu lạm dụng
+### Abuse indicators
 
-- Batch có nhiều ID ngoài tenant hoặc assignment của actor.
-- Tỷ lệ denied item tăng bất thường.
-- Actor gửi batch tăng đột biến về số lượng hoặc tần suất.
-- Nhiều request dò tuần tự hoặc ngẫu nhiên resource ID.
-- Batch export có số lượng/field vượt baseline công việc.
-- Một actor thực hiện hàng loạt role grant, MFA reset hoặc refund.
-- Worker xử lý job sau khi actor/grant đã bị thu hồi.
-- Retry làm lặp side effect hoặc trạng thái item không nhất quán.
-- Một tenant sử dụng bất thường quota chung.
+- Batches containing many IDs outside the actor's tenant or assignments.
+- Unusual spikes in denied item rates.
+- Sudden spikes in batch size or frequency from an actor.
+- Repeated requests probing sequential or random resource IDs.
+- Batch exports exceeding job-role volume/field baselines.
+- One actor issuing bulk role grants, MFA resets, or refunds.
+- Workers processing jobs after actor/grant revocation.
+- Retries duplicating side effects or producing inconsistent item states.
+- One tenant consuming abnormal shared quota.
 
-Alert nên kết hợp role, ticket, tenant, lịch làm việc, approval và loại hành động để tránh coi hoạt động batch hợp lệ là tấn công.
+Alerts should incorporate role, tickets, tenant, work schedules, approvals, and action types to avoid flagging legitimate batch workflows as attacks.
 
-## Thiết kế Batch authorization inventory
+## Designing a batch authorization inventory
 
-Mỗi endpoint, job hoặc workflow batch cần bản ghi để mô tả actor, action, resource scope và semantics.
+Every batch endpoint, job, or workflow needs a record describing actor, action, resource scope, and semantics.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Batch operation ID | Định danh endpoint/job/workflow |
-| Owner | Team chịu trách nhiệm |
-| Entry point | API route, admin console, queue hoặc scheduled job |
-| Actor types | User, employee, service identity hoặc delegated actor |
+| Batch operation ID | Endpoint/job/workflow identifier |
+| Owner | Accountable team |
+| Entry point | API route, admin console, queue, or scheduled job |
+| Actor types | User, employee, service identity, or delegated actor |
 | Actions | Read, update, delete, export, approve, grant/revoke |
-| Resource types | Case, order, invoice, account, role, file hoặc record |
-| Tenant/ownership scope | Cách xác định tenant, owner, assignment và project |
-| Policy | RBAC/ABAC, object-level và field-level rules |
-| Execution semantics | All-or-nothing hoặc partial success |
-| Transaction model | DB transaction, outbox, saga hoặc per-item commit |
-| Async behavior | Queue, worker identity, expiry, cancellation và re-authorization |
-| Idempotency | Batch/item key, deduplication scope và retention |
-| Limits | Max items, payload, concurrency, rate và export size |
-| Response policy | Error granularity, enumeration protection và result schema |
-| Audit | Per-batch/per-item fields, retention và monitoring |
-| Approval/consent | Threshold, approver, ticket và expiry |
-| Evidence/lifecycle | Test cases, owner, status và review date |
+| Resource types | Case, order, invoice, account, role, file, or record |
+| Tenant/ownership scope | How tenant, owner, assignment, and project are resolved |
+| Policy | RBAC/ABAC, object-level, and field-level rules |
+| Execution semantics | All-or-nothing or partial success |
+| Transaction model | DB transaction, outbox, saga, or per-item commit |
+| Async behavior | Queue, worker identity, expiry, cancellation, and re-authorization |
+| Idempotency | Batch/item key, deduplication scope, and retention |
+| Limits | Max items, payload, concurrency, rate, and export size |
+| Response policy | Error granularity, enumeration protection, and result schema |
+| Audit | Per-batch/per-item fields, retention, and monitoring |
+| Approval/consent | Threshold, approver, ticket, and expiry |
+| Evidence/lifecycle | Test cases, owner, status, and review date |
 
-Không lưu token hoặc dữ liệu nhạy cảm nguyên văn trong inventory. Dùng reference đến policy, API spec và audit schema. Ghi rõ batch có hỗ trợ cross-tenant không; nếu có, mô tả cách xác minh từng tenant và quyền tương ứng.
+Never store raw tokens or sensitive data in the inventory. Reference policies, API specs, and audit schemas instead. Note explicitly whether the batch supports cross-tenant operations; if so, document how each tenant and its corresponding permissions are verified.
 
-## Quy trình khám phá và đánh giá Batch authorization
+## Batch authorization discovery and assessment process
 
-### 1. Liệt kê batch entry points
+### 1. List batch entry points
 
-Tìm API nhận nhiều ID, bulk update/delete, export, import, admin operation, role assignment, scheduled job và consumer queue. Xác định owner, actor type, resource type và environment.
+Locate APIs accepting multiple IDs, bulk updates/deletes, exports, imports, admin operations, role assignments, scheduled jobs, and queue consumers. Identify owners, actor types, resource types, and environments.
 
-### 2. Truy vết authorization context
+### 2. Trace authorization context
 
-Xác định actor, tenant, role, assignment, purpose và approval đến từ đâu. Kiểm tra context có được dựng server-side hay lấy từ body/header/query do client kiểm soát.
+Determine where actor, tenant, role, assignment, purpose, and approval originate. Check whether context is built server-side or taken from client-controlled bodies/headers/queries.
 
-### 3. Xác minh object và field authorization
+### 3. Verify object and field authorization
 
-Theo dõi từng resource ID qua query, policy decision và mutation. Kiểm tra tenant/owner, action, state transition và field allowlist. Tìm code chỉ kiểm tra role ở endpoint hoặc dùng một tenant ID cho toàn batch.
+Trace every resource ID through queries, policy decisions, and mutations. Check tenant/owner, action, state transitions, and field allowlists. Look for code checking only endpoint roles or applying one tenant ID across the whole batch.
 
-### 4. Xác định execution semantics
+### 4. Determine execution semantics
 
-Đọc API contract để biết all-or-nothing hay partial success. Kiểm tra transaction, side effect ngoài database, retry, duplicate và trạng thái khi lỗi giữa chừng.
+Read API contracts to see whether all-or-nothing or partial success applies. Inspect transactions, external side effects, retries, duplicates, and mid-flight failure states.
 
-### 5. Kiểm tra async, cache và concurrency
+### 5. Check async, cache, and concurrency
 
-Xác minh worker có re-authorize khi chạy, job có expiry/cancel, cache có invalidate, version check có bảo vệ TOCTOU và idempotency được scope theo actor/tenant/action.
+Verify workers re-authorize at runtime, jobs support expiry/cancellation, caches invalidate properly, version checks prevent TOCTOU, and idempotency scopes by actor/tenant/action.
 
-### 6. Đánh giá response, limits và data protection
+### 6. Evaluate responses, limits, and data protection
 
-Kiểm tra enumeration, error granularity, pagination cursor, export fields, row-level filter, batch size, rate limit, concurrency, audit và log redaction.
+Inspect enumeration resistance, error granularity, pagination cursors, export fields, row-level filters, batch size, rate limits, concurrency, auditing, and log redaction.
 
-### 7. Kiểm thử có phạm vi
+### 7. Conduct scoped testing
 
-Dùng actor thử nghiệm, tenant giả lập và resource tổng hợp. Kiểm tra ID hợp lệ/không hợp lệ, resource khác tenant, mixed permission, duplicate, stale grant, concurrent update, partial failure, replay và export. Không dùng tài khoản hoặc dữ liệu khách hàng thật ngoài phạm vi.
+Use test actors, simulated tenants, and synthetic resources. Test valid/invalid IDs, cross-tenant resources, mixed permissions, duplicates, stale grants, concurrent updates, partial failures, replays, and exports. Never use real customer accounts or data out of scope.
 
-### 8. Ghi nhận, ưu tiên và cập nhật inventory
+### 8. Document, prioritize, and update inventory
 
-Ghi endpoint/job, actor, action, resource scope, policy, semantics, transaction, async behavior, limit, audit, owner và evidence. Theo dõi remediation và cập nhật khi thêm action, field, resource hoặc worker.
+Record endpoint/job, actor, action, resource scope, policy, semantics, transactions, async behavior, limits, auditing, owner, and evidence. Track remediation and update when adding actions, fields, resources, or workers.
 
-## Ví dụ: batch cập nhật trạng thái ticket
+## Example: batch ticket status update
 
-Một support API cho phép agent cập nhật tối đa 50 ticket được phân công. Agent gửi danh sách ID và trạng thái mới. Hợp đồng API chọn all-or-nothing: nếu bất kỳ ticket nào không thuộc phạm vi hoặc không cho phép transition, toàn bộ batch bị từ chối và không có ticket nào đổi trạng thái.
+A support API allows agents to update up to 50 assigned tickets. The agent submits a list of IDs and a new status. The API contract selects all-or-nothing: if any ticket is out of scope or disallows the transition, the entire batch is rejected and no tickets change status.
 
 ~~~typescript
 type BatchUpdateRequest = {
@@ -580,132 +580,132 @@ async function batchUpdateTickets(ctx, request: BatchUpdateRequest) {
 }
 ~~~
 
-Đây là pseudocode, không phải API của một thư viện cụ thể. Cần bảo đảm findForUpdate khóa hoặc xác minh version phù hợp, tenant scope được dựng từ server-side context và update kiểm tra số hàng/version. Policy engine phải đánh giá actor trên từng ticket. Nếu một update thất bại, transaction rollback toàn bộ database changes; audit outbox được commit cùng transaction để không ghi nhận thành công giả. Các side effect bên ngoài nên được phát sau commit qua outbox. Nếu batch bị từ chối và transaction rollback, ghi security audit denial qua audit sink hoặc transaction riêng sau rollback; không đặt duy nhất sự kiện từ chối bên trong transaction sẽ bị hủy.
+This is pseudocode, not a library-specific API. Ensure `findForUpdate` locks or checks versions appropriately, tenant scope comes from server-side context, and updates check affected row counts/versions. The policy engine must evaluate the actor on each ticket. If any update fails, the transaction rolls back all database changes; the audit outbox commits in the same transaction so false successes are never recorded. External side effects should emit post-commit via the outbox. If the batch is denied and the transaction rolls back, record security denial audits via an external audit sink or separate transaction post-rollback; never place denial events solely inside a transaction about to abort.
 
-### Những điều cần xác minh trong ví dụ
+### Points to verify in the example
 
-- authorizedTenantIds đến từ membership đã xác minh, không phải request body.
-- Query chỉ tải ticket trong tenant scope mà actor có thể truy cập.
-- Số lượng ID bị giới hạn và duplicate được xử lý theo contract.
-- Từng ticket được kiểm tra assignment, action và state transition.
-- Không trả thông tin về ticket không tồn tại hoặc ngoài phạm vi.
-- Transaction/row lock/version check giảm TOCTOU.
-- Audit outbox chỉ ghi kết quả thành công khi transaction commit.
-- Retry cần idempotency key gắn actor, tenant, action và danh sách ID.
+- `authorizedTenantIds` comes from verified memberships, not the request body.
+- Queries load only tickets within tenant scopes the actor can access.
+- ID counts are capped and duplicates handled per contract.
+- Each ticket is checked for assignment, action, and state transitions.
+- No information is returned about non-existent or out-of-scope tickets.
+- Transactions/row locks/version checks mitigate TOCTOU.
+- Audit outbox records success only when the transaction commits.
+- Retries need idempotency keys bound to actor, tenant, action, and ID list.
 
-## Ví dụ: bulk export với partial success
+## Example: bulk export with partial success
 
-Một công cụ báo cáo cho phép analyst export tối đa 500 invoice trong tenant được phân công. Mỗi invoice được kiểm tra row-level permission và field-level permission. Invoice ngoài phạm vi bị loại khỏi kết quả theo contract mà không trả tên hoặc trạng thái của nó. File chỉ chứa các trường được phép, được lưu vào private storage và có link tải hết hạn.
+A reporting tool lets analysts export up to 500 invoices within their assigned tenant. Each invoice is checked for row-level and field-level permissions. Out-of-scope invoices are excluded per contract without revealing their names or states. Files contain only permitted fields, reside in private storage, and carry expiring download links.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Invoice thuộc tenant và actor có quyền export | Được đưa vào file theo field allowlist |
-| Invoice thuộc tenant khác | Không đưa vào file; response không tiết lộ tenant/owner |
-| Actor có quyền view nhưng không có bulk export | Từ chối chức năng export |
-| Một field nhạy cảm không được phép | Che hoặc loại bỏ field |
-| Batch vượt 500 item | Từ chối hoặc yêu cầu chia job theo contract |
-| Job chạy sau khi grant bị thu hồi | Worker re-authorize và dừng/loại item theo policy |
-| Link tải hết hạn | Không thể tải lại nếu chưa xác thực và cấp link mới |
-| Job retry sau khi file đã tạo | Idempotency ngăn tạo file/side effect trùng ngoài policy |
+| Invoice belongs to tenant and actor holds export permission | Included in file per field allowlist |
+| Invoice belongs to another tenant | Excluded from file; response discloses neither tenant nor owner |
+| Actor has view permission but lacks bulk export | Export function denied |
+| A sensitive field is disallowed | Masked or omitted |
+| Batch exceeds 500 items | Rejected or requires chunked jobs per contract |
+| Job runs after grant is revoked | Worker re-authorizes and stops/excludes items per policy |
+| Download link expires | Cannot redownload without re-authenticating and issuing a new link |
+| Job retried after file already created | Idempotency prevents duplicate files/side effects beyond policy |
 
-Partial success phù hợp khi từng invoice độc lập. Nếu export cần bảo đảm snapshot nhất quán, phải xác định thời điểm dữ liệu, version và quyền được đánh giá; không để một phần file được tạo từ snapshot khác mà client không biết.
+Partial success works well when invoices are independent. If an export must guarantee a consistent snapshot, define when data, versions, and permissions are evaluated; never assemble a single file from inconsistent snapshots without notifying the client.
 
-## Ưu tiên rủi ro Batch authorization
+## Batch authorization risk prioritization
 
-Các yếu tố nên xem xét:
+Factors to evaluate:
 
-- Batch có thể chạm đến nhiều tenant hoặc nhiều chủ sở hữu không?
-- Object-level authorization có chạy cho từng resource không?
-- Actor có thể tự gửi tenant/owner/role/action trong payload không?
-- Endpoint có mass assignment hoặc field nội bộ không?
-- Response có tiết lộ ID tồn tại, tenant hoặc trạng thái ngoài quyền không?
-- Partial success có thể tạo side effect không nhất quán không?
-- Async worker có re-authorize sau khi quyền thay đổi không?
-- Cache/cursor/idempotency có bỏ qua actor hoặc tenant không?
-- Batch size, rate và concurrency có giới hạn không?
-- Export có row/field authorization và bảo vệ file không?
-- Audit có đủ per-item evidence để điều tra không?
+- Can the batch touch multiple tenants or multiple owners?
+- Does object-level authorization run for every single resource?
+- Can the actor supply tenant/owner/role/action in the payload?
+- Does the endpoint suffer from mass assignment or expose internal fields?
+- Do responses leak ID existence, tenant, or state for unauthorized items?
+- Can partial success produce inconsistent side effects?
+- Do async workers re-authorize after permission changes?
+- Do caches/cursors/idempotency ignore actor or tenant?
+- Are batch size, rate, and concurrency bounded?
+- Do exports enforce row/field authorization and file protection?
+- Do audits provide sufficient per-item evidence for investigation?
 
-| Mức ưu tiên | Dấu hiệu gợi ý | Hành động |
+| Priority | Indicative signs | Action |
 |---|---|---|
-| Khẩn cấp | Batch có thể đọc/sửa/xóa dữ liệu cross-tenant hoặc cấp quyền admin trái phép | Chặn chức năng hoặc giới hạn phạm vi theo incident process, điều tra side effect và thu hồi quyền |
-| Cao | Chỉ kiểm tra role ở endpoint, worker không re-authorize, export thiếu row filter hoặc response hỗ trợ enumeration | Bổ sung object/field authorization, tenant scope, worker check và response policy |
-| Trung bình | Semantics partial success, idempotency, audit hoặc concurrency chưa rõ | Chuẩn hóa contract, thêm per-item result và test lỗi |
-| Thấp | Có scope rõ, policy per-item, giới hạn và audit đầy đủ | Duy trì review theo thay đổi |
+| Urgent | Batch can read/modify/delete cross-tenant data or grant unauthorized admin rights | Block function or narrow scope per incident process, investigate side effects, and revoke permissions |
+| High | Checks only endpoint role, workers skip re-authorization, exports lack row filters, or responses enable enumeration | Add object/field authorization, tenant scoping, worker checks, and response policies |
+| Medium | Unclear partial-success semantics, idempotency, auditing, or concurrency | Standardize contract, add per-item results, and test failures |
+| Low | Clear scope, per-item policy, limits, and complete auditing | Maintain change-driven reviews |
 
-Mức ưu tiên thực tế phụ thuộc loại dữ liệu, hành động, số lượng resource, quyền actor và khả năng phục hồi. Một lỗi batch role assignment có thể có blast radius lớn hơn lỗi batch read dù số phần tử bằng nhau.
+Actual priority depends on data types, actions, resource volume, actor privileges, and recoverability. A batch role-assignment bug can carry a far larger blast radius than a batch read bug of equal item count.
 
-## Kiểm thử và xác minh sau khắc phục
+## Testing and post-remediation verification
 
-Kiểm thử cần chứng minh từng resource chỉ được xử lý trong phạm vi hợp lệ:
+Testing must prove each resource is processed strictly within valid scope:
 
-- Actor không có quyền endpoint bị từ chối.
-- Actor có quyền endpoint nhưng không có quyền trên một resource bị từ chối đúng policy.
-- Batch chứa resource từ tenant khác không gây đọc hoặc mutation ngoài phạm vi.
-- Mixed permission tuân theo all-or-nothing hoặc partial success đã công bố.
-- Thay tenant/owner/role/action trong payload không mở rộng quyền.
-- Field không được phép không thể bị mass-assignment.
-- Response không tiết lộ resource ngoài quyền qua message, count hoặc timing không cần thiết.
-- Duplicate ID và request replay không tạo side effect lặp.
-- Ownership/role thay đổi giữa check và use được phát hiện.
-- Job worker kiểm tra quyền tại thời điểm thực thi theo policy.
-- Grant hết hạn hoặc bị thu hồi không còn hiệu lực cho job chờ.
-- Cursor/pagination không thể sửa để đổi tenant hoặc filter.
-- Export áp dụng row-level và field-level authorization.
-- Batch size, concurrency, rate và export bytes bị giới hạn.
-- Audit có batch ID và kết quả per-item, không chứa secret.
-- Transaction rollback hoặc partial result phản ánh đúng trạng thái đã commit.
+- Actors lacking endpoint permission are denied.
+- Actors holding endpoint permission without permission on a specific resource are denied per policy.
+- Batches containing items from another tenant cause no out-of-scope reads or mutations.
+- Mixed permissions follow documented all-or-nothing or partial-success behavior.
+- Altering tenant/owner/role/action in payloads does not expand privileges.
+- Disallowed fields cannot be mass-assigned.
+- Responses do not leak out-of-scope resources via messages, counts, or unnecessary timing differences.
+- Duplicate IDs and request replays cause no duplicate side effects.
+- Ownership/role changes between check and use are caught.
+- Job workers check execution-time permissions per policy.
+- Expired or revoked grants lose validity for queued jobs.
+- Cursors/pagination cannot be tampered with to swap tenants or filters.
+- Exports enforce row-level and field-level authorization.
+- Batch size, concurrency, rate, and export bytes are bounded.
+- Audits record batch IDs and per-item outcomes without secrets.
+- Transaction rollbacks or partial results accurately reflect committed state.
 
-Dùng dữ liệu tổng hợp, tenant test và actor thử nghiệm. Kiểm thử cross-tenant bằng tài khoản giả lập trong môi trường được phê duyệt; không thử IDOR trên dữ liệu khách hàng thật hoặc gửi batch destructive ngoài phạm vi.
+Use synthetic data, test tenants, and test actors. Test cross-tenant behavior with simulated accounts in an approved environment; never test IDOR on real customer data or submit destructive batches out of scope.
 
-## Duy trì Batch authorization inventory theo vòng đời
+## Maintaining the batch authorization inventory across the lifecycle
 
-Batch authorization thay đổi khi thêm endpoint, resource, field, worker hoặc quyền mới. Cần review lại khi:
+Batch authorization evolves when adding endpoints, resources, fields, workers, or permissions. Re-review when:
 
-- Thêm bulk read/update/delete/export/import hoặc admin action.
-- Thêm resource type, tenant dimension hoặc ownership rule.
-- Thay RBAC/ABAC policy, role mapping hoặc delegation.
-- Thay all-or-nothing/partial success semantics.
-- Chuyển xử lý từ synchronous sang queue/worker.
-- Thay transaction, retry, idempotency hoặc concurrency model.
-- Thêm field vào batch DTO hoặc response.
-- Thay pagination/cursor, filter hoặc sort.
-- Thay cache key, TTL hoặc invalidation.
-- Thay approval, ticket, consent hoặc audit requirement.
-- Phát hiện BOLA, cross-tenant access, enumeration hoặc side effect lặp.
+- Adding bulk read/update/delete/export/import or admin actions.
+- Adding resource types, tenant dimensions, or ownership rules.
+- Changing RBAC/ABAC policies, role mappings, or delegations.
+- Changing all-or-nothing/partial-success semantics.
+- Moving processing from synchronous to queue/worker flows.
+- Changing transactions, retries, idempotency, or concurrency models.
+- Adding fields to batch DTOs or responses.
+- Changing pagination/cursors, filters, or sorting.
+- Changing cache keys, TTLs, or invalidation.
+- Changing approval, ticket, consent, or audit requirements.
+- Discovering BOLA, cross-tenant access, enumeration, or duplicate side effects.
 
-Đưa object-level authorization test, tenant isolation test và contract test vào CI. Rà soát batch endpoint khi API version thay đổi; bảo đảm tài liệu mô tả giới hạn, result semantics và retry. Khi ngừng endpoint, thu hồi route/service permission, worker subscription, token và scheduled job liên quan.
+Include object-level authorization tests, tenant isolation tests, and contract tests in CI. Review batch endpoints when API versions change; ensure docs state limits, result semantics, and retries. When retiring endpoints, revoke related route/service permissions, worker subscriptions, tokens, and scheduled jobs.
 
-Các chỉ số hữu ích gồm tỷ lệ batch endpoint có owner, tỷ lệ có per-item authorization, số finding cross-tenant, tỷ lệ denied item, số batch vượt quota, tỷ lệ async job re-authorize, số duplicate side effect, số export không có field policy và tỷ lệ audit per-item đầy đủ.
+Useful metrics include percentage of batch endpoints with owners, percentage with per-item authorization, cross-tenant finding count, denied item rate, batches exceeding quotas, percentage of async jobs re-authorizing, duplicate side-effect count, exports missing field policies, and completeness rate of per-item audits.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Có quyền gọi endpoint nghĩa là có quyền trên mọi ID.** Endpoint permission không thay thế object-level authorization.
-- **Kiểm tra tenant một lần là đủ.** Batch có thể chứa resource thuộc tenant khác; cần xác minh scope của từng resource.
-- **Client gửi tenant ID nên backend có thể tin.** Tenant context phải được xác định hoặc xác minh server-side.
-- **Chỉ cần lọc kết quả ở frontend.** Backend và truy vấn dữ liệu phải áp dụng authorization.
-- **Partial success chỉ là cách trả response.** Nó ảnh hưởng transaction, side effect, retry và audit theo từng item.
-- **HTTP 200 nghĩa là toàn batch thành công.** Contract cần trạng thái tổng thể và trạng thái item rõ ràng.
-- **Job đã được authorize khi enqueue thì worker có thể chạy mãi.** Quyền, assignment, approval và resource state có thể thay đổi trước khi thực thi.
-- **Cache allow có thể dùng chung cho mọi item.** Quyết định phải gắn actor, action, resource, tenant và policy context.
-- **ID ngẫu nhiên khó đoán nên không cần authorization.** ID không phải cơ chế kiểm soát truy cập.
-- **Export chỉ là batch read thông thường.** Export tạo bản sao dữ liệu và cần quyền, masking, storage, expiry và audit riêng.
-- **Transaction database bảo đảm toàn bộ side effect.** Email, webhook, payment và queue cần outbox/saga/idempotency.
-- **Audit một event tổng là đủ.** Điều tra batch cần biết kết quả theo item và actor/resource scope.
+- **Permission to call an endpoint means permission on all IDs.** Endpoint permission does not replace object-level authorization.
+- **Checking tenant once is enough.** Batches may contain resources from other tenants; verify each resource's scope.
+- **The client sent a tenant ID so the backend can trust it.** Tenant context must be resolved or verified server-side.
+- **Filtering results in the frontend is sufficient.** The backend and data queries must enforce authorization.
+- **Partial success is merely a response format.** It impacts transactions, side effects, retries, and per-item auditing.
+- **HTTP 200 means the whole batch succeeded.** Contracts need explicit overall and per-item statuses.
+- **Once a job is authorized at enqueue time, the worker can run forever.** Permissions, assignments, approvals, and resource states can change before execution.
+- **Cached allow decisions can be shared across all items.** Decisions must bind actor, action, resource, tenant, and policy context.
+- **Random IDs are hard to guess so authorization isn't needed.** IDs are not access control mechanisms.
+- **Exports are just ordinary batch reads.** Exports create data copies requiring dedicated permissions, masking, storage, expiry, and auditing.
+- **Database transactions guarantee all side effects.** Emails, webhooks, payments, and queues require outbox/saga/idempotency patterns.
+- **Auditing one summary event is enough.** Batch investigations require per-item outcomes and actor/resource scopes.
 
-## Tự kiểm tra
+## Self-check
 
-1. Batch authorization khác endpoint authorization như thế nào?
-2. Vì sao phải kiểm tra quyền trên từng resource và action?
-3. Phân biệt all-or-nothing và partial success; mỗi mô hình phù hợp với trường hợp nào?
-4. Cross-tenant batch có thể gây rò rỉ dữ liệu theo cách nào?
-5. Response item-by-item có thể trở thành kênh enumeration ra sao?
-6. TOCTOU xuất hiện ở batch synchronous và async như thế nào?
-7. Vì sao worker cần kiểm tra lại quyền khi thực thi job?
-8. Field-level authorization ngăn mass assignment như thế nào?
-9. Export cần những kiểm soát row, field, file và link nào?
-10. Audit per-item cần lưu gì để điều tra mà không làm lộ secret?
+1. How does batch authorization differ from endpoint authorization?
+2. Why must permissions be verified on every individual resource and action?
+3. Distinguish all-or-nothing from partial success; when is each appropriate?
+4. How can cross-tenant batches cause data leakage?
+5. How can item-by-item responses become an enumeration channel?
+6. How does TOCTOU arise in synchronous and asynchronous batches?
+7. Why must workers re-check permissions when executing jobs?
+8. How does field-level authorization prevent mass assignment?
+9. Which row, field, file, and link controls do exports require?
+10. What must per-item audits store for investigation without leaking secrets?
 
-## Kết luận
+## Conclusion
 
-Batch authorization là kiểm soát quyền trên một tập resource, trong đó mỗi item có thể khác nhau về tenant, owner, trạng thái và quyền hành động. Thiết kế an toàn cần xác minh actor ở server, kiểm tra object/field/action cho từng resource, chọn semantics all-or-nothing hoặc partial success rõ ràng, bảo vệ tenant boundary và xử lý TOCTOU, transaction, retry, cache cùng async worker. Giới hạn batch size, bảo vệ response khỏi enumeration, kiểm soát bulk export và ghi audit per-item giúp ngăn một request hàng loạt trở thành đường vượt quyền có blast radius lớn.
+Batch authorization controls permissions over a set of resources where each item may differ in tenant, owner, state, and allowed actions. Secure design requires server-side actor verification, per-resource object/field/action checks, explicit all-or-nothing or partial-success semantics, tenant boundary protection, and handling of TOCTOU, transactions, retries, caches, and async workers. Bounding batch sizes, protecting responses from enumeration, governing bulk exports, and recording per-item audits prevent a bulk request from becoming a high-blast-radius privilege bypass.

@@ -1,220 +1,220 @@
-# Quyền truy cập trên thiết bị
+# Device Permissions
 
-> **Chương:** Ứng dụng di động và thiết bị  
-> **Phạm vi:** Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, giới hạn chia sẻ, lưu giữ, xóa dữ liệu, thực hiện quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Mobile Applications and Devices  
+> **Scope:** Privacy protection across the entire personal data lifecycle: purpose specification, data minimization, transparent notice, Privacy by Design, sharing limitation, retention, deletion, exercising data subject rights, and privacy impact assessment.
 
-## 1. Vì sao quyền truy cập trên thiết bị là vấn đề privacy?
+## 1. Why Are Device Permissions a Privacy Issue?
 
-Ứng dụng di động thường cần sử dụng các tài nguyên do hệ điều hành quản lý: vị trí, camera, micro, thư viện ảnh, danh bạ, lịch, kết nối Bluetooth hoặc thiết bị lân cận. Những tài nguyên này có thể chứa thông tin riêng tư của người dùng và cả **người thứ ba**: ảnh chụp bạn bè, số điện thoại trong danh bạ, giọng nói của người xung quanh hoặc địa điểm mà người dùng đã đi qua.
+Mobile applications often need to use resources managed by the operating system: location, camera, microphone, photo library, contacts, calendar, Bluetooth connections, or nearby devices. These resources may contain private information about the user as well as **third parties**: photos of friends, phone numbers in contacts, voices of people nearby, or places the user has visited.
 
-Ví dụ, ứng dụng giao hàng cần vị trí để gợi ý địa chỉ nhận hàng. Nếu ứng dụng xin quyền vị trí chính xác liên tục ở chế độ nền ngay khi vừa mở, người dùng có thể hiểu lầm rằng theo dõi mọi nơi là điều bắt buộc để đặt một đơn hàng. Trong khi đó, tính năng chọn địa chỉ bằng tay có thể đáp ứng cùng mục đích mà không cần đọc GPS.
+For example, a delivery app needs location to suggest a delivery address. If the app requests continuous background precise location as soon as it opens, users may mistakenly think tracking everywhere is mandatory to place an order. Meanwhile, a manual address entry feature can fulfill the same purpose without reading GPS.
 
-**Quyền truy cập trên thiết bị (device permission)** là một lớp bảo vệ ở ranh giới giữa ứng dụng và tài nguyên thiết bị. Người dùng có thể cho phép, từ chối hoặc thay đổi phạm vi truy cập theo cơ chế mà hệ điều hành cung cấp. Tuy nhiên, **được hệ điều hành cấp quyền không đồng nghĩa ứng dụng được phép dùng dữ liệu cho mọi mục đích**. Việc xử lý, chia sẻ, lưu giữ và sử dụng dữ liệu còn phải phù hợp với thông báo, lựa chọn của người dùng và các nghĩa vụ pháp lý áp dụng.
+**Device permission** is a protection layer at the boundary between the application and device resources. Users can allow, deny, or modify the access scope according to the mechanisms provided by the operating system. However, **being granted a permission by the OS does not mean the application is allowed to use the data for any purpose**. Processing, sharing, retaining, and using data must still comply with privacy notices, user choices, and applicable legal obligations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích sự khác biệt giữa quyền hệ điều hành, phân quyền nghiệp vụ và cơ sở xử lý dữ liệu cá nhân.
-2. Nhận diện rủi ro quyền riêng tư của các tài nguyên thiết bị phổ biến.
-3. Áp dụng nguyên tắc **least privilege**, yêu cầu đúng ngữ cảnh và giới hạn thời gian truy cập.
-4. Thiết kế luồng xin quyền, từ chối, giới hạn một phần, thay đổi và thu hồi quyền.
-5. Đề xuất biện pháp kỹ thuật ngăn ứng dụng hoặc SDK thu thập dữ liệu ngoài mục đích.
-6. Kiểm thử khả năng đáp ứng Privacy by Design, xóa dữ liệu và quyền của chủ thể dữ liệu.
+1. Explain the difference between OS permissions, business authorization, and personal data processing bases.
+2. Identify privacy risks of common device resources.
+3. Apply the **least privilege** principle, contextual requests, and access time limits.
+4. Design flows for requesting permissions, denial, partial limits, modification, and revocation.
+5. Propose technical measures to prevent applications or SDKs from collecting data beyond stated purposes.
+6. Test compliance with Privacy by Design, data deletion, and data subject rights.
 
-## 2. Phân biệt ba lớp quyết định thường bị nhầm lẫn
+## 2. Distinguishing Three Commonly Confused Decision Layers
 
-| Lớp | Quyết định điều gì? | Ví dụ | Điểm cần nhớ |
+| Layer | What Does It Decide? | Example | Key Takeaway |
 | --- | --- | --- | --- |
-| **Quyền hệ điều hành** | Ứng dụng có được truy cập tài nguyên thiết bị ở mức hệ điều hành cho phép không? | Cho ứng dụng dùng camera hoặc vị trí khi đang sử dụng. | Phạm vi và trạng thái phụ thuộc phiên bản, nền tảng và lựa chọn của người dùng. |
-| **Phân quyền trong ứng dụng** | Người dùng/tài khoản nào được thao tác với dữ liệu hoặc tính năng nghiệp vụ? | Nhân viên hỗ trợ chỉ xem trạng thái đơn, không xem ảnh giấy tờ đã tải lên. | Dù có quyền camera, ứng dụng vẫn phải kiểm tra quyền đọc/ghi dữ liệu tại máy chủ. |
-| **Cơ sở, mục đích và lựa chọn xử lý dữ liệu** | Tổ chức được phép thu thập, sử dụng, chia sẻ, lưu giữ dữ liệu với mục đích nào? | Vị trí chỉ để gợi ý điểm giao; không dùng để phân tích hành trình quảng cáo ngoài phạm vi được phép. | Hộp thoại “Allow location” không thay thế thông báo quyền riêng tư và các yêu cầu pháp lý liên quan. |
+| **OS Permission** | Is the app allowed to access the device resource at the operating system level? | Allowing the app to use the camera or location while in use. | Scope and state depend on OS version, platform, and user choice. |
+| **In-App Authorization** | Which user/account can act on business data or features? | Support staff can only view order status, not uploaded ID document photos. | Even with camera permission, the app must still check data read/write authorization on the server. |
+| **Basis, Purpose, and Data Processing Choices** | For what purposes is the organization permitted to collect, use, share, and retain data? | Location is only for suggesting delivery points; not used for advertising journey analytics outside permitted scope. | An "Allow location" dialog does not replace privacy notices and related legal requirements. |
 
-Ví dụ: người dùng bấm “Cho phép dùng ảnh” để đính kèm biên nhận vào yêu cầu hỗ trợ. Hành động này không tự cho phép ứng dụng quét toàn bộ ảnh có sẵn, phân tích khuôn mặt, giữ ảnh vô thời hạn hoặc gửi ảnh cho mạng quảng cáo. **Phạm vi kỹ thuật và phạm vi mục đích xử lý phải được kiểm soát đồng thời.**
+For example: a user taps "Allow access to photos" to attach a receipt to a support request. This action does not automatically allow the app to scan all existing photos, run facial analysis, keep photos indefinitely, or send photos to an ad network. **Technical scope and processing purpose scope must be controlled simultaneously.**
 
-### 2.1. “Không xin permission” không có nghĩa là “không xử lý dữ liệu cá nhân”
+### 2.1. "Not Requesting Permission" Does Not Mean "Not Processing Personal Data"
 
-Một ứng dụng có thể nhận dữ liệu qua API, bộ chọn tệp của hệ điều hành, clipboard do người dùng chủ động dán, thông báo đẩy hoặc SDK có sẵn. Một số luồng không cần hộp thoại quyền rộng nhưng vẫn có thể thu thập dữ liệu cá nhân. Ngược lại, một quyền hệ điều hành có thể được cấp mà ứng dụng chưa thực sự sử dụng tài nguyên.
+An application can receive data via APIs, OS file pickers, clipboard content actively pasted by the user, push notifications, or embedded SDKs. Some flows do not require broad permission dialogs yet can still collect personal data. Conversely, an OS permission may be granted while the app has not actually used the resource.
 
-Do đó, đánh giá privacy phải dựa trên **dữ liệu thực sự được truy cập và luồng xử lý thực tế**, không chỉ danh sách permission trong cấu hình ứng dụng.
+Therefore, privacy assessments must be based on **data actually accessed and actual processing flows**, not solely the permission list in the app configuration.
 
-## 3. Những loại tài nguyên thiết bị cần quản lý cẩn trọng
+## 3. Device Resources That Require Careful Management
 
-| Tài nguyên | Dữ liệu/rủi ro có thể phát sinh | Thiết kế giảm thu thập và kiểm soát |
+| Resource | Potential Data / Risks | Data Minimization and Control Design |
 | --- | --- | --- |
-| **Vị trí** | Tọa độ, lịch sử di chuyển, nơi ở/làm việc, thói quen, địa điểm nhạy cảm | Ưu tiên nhập địa chỉ, vị trí gần đúng, khi dùng tính năng; chỉ yêu cầu nền/chính xác nếu thực sự cần. |
-| **Camera** | Ảnh tài liệu, gương mặt, không gian riêng tư, người xung quanh | Mở khi người dùng bắt đầu chụp; xem trước và cho xóa ảnh, không tự tải lên ngoài mục đích. |
-| **Microphone** | Giọng nói, cuộc trò chuyện, âm thanh nền | Chỉ ghi khi người dùng yêu cầu, chỉ báo rõ trạng thái, dừng và giải phóng micro khi kết thúc. |
-| **Ảnh/video** | Hình ảnh riêng tư, metadata địa điểm/thời gian, nội dung của người khác | Dùng bộ chọn ảnh/tệp cho từng mục được chọn thay vì truy cập toàn bộ thư viện. |
-| **Danh bạ** | Tên, số, email và quan hệ xã hội của người dùng cùng người thứ ba | Cho nhập/sử dụng một liên hệ được chọn; tránh đồng bộ toàn bộ danh bạ nếu không thiết yếu. |
-| **Lịch** | Thời gian, địa điểm, người tham dự, mô tả sự kiện | Ưu tiên thêm sự kiện cụ thể theo hành động của người dùng thay vì đọc toàn bộ lịch. |
-| **Bluetooth/thiết bị lân cận** | Danh sách thiết bị, tín hiệu gần, tương tác có thể suy ra vị trí hay hành vi | Chỉ quét trong khoảng cần kết nối; lọc thiết bị phục vụ tính năng và dừng quét sau đó. |
-| **Cảm biến và dữ liệu vận động** | Bước chân, hướng di chuyển, hoạt động thể chất, mẫu hành vi | Chỉ lấy chỉ số tối thiểu với tần suất phù hợp; không suy rộng thành hồ sơ cá nhân không cần thiết. |
-| **Tệp/bộ nhớ** | Tài liệu, bản ghi âm, dữ liệu kinh doanh, ảnh và nội dung riêng tư | Dùng bộ chọn tệp, URI/phạm vi truy cập giới hạn; tránh quyền đọc toàn bộ bộ nhớ nếu không có lý do. |
-| **Thông báo** | Nội dung thông báo trên màn hình khóa, tương tác và token nhận push | Cho người dùng chọn loại thông báo, giảm nội dung nhạy cảm và quản lý token an toàn. |
-| **Dữ liệu sức khỏe/sinh trắc** | Sức khỏe, vận động, thông tin cực kỳ nhạy cảm; kết quả xác thực sinh trắc | Dùng API và quyền chuyên biệt của nền tảng, xử lý theo phạm vi và nghĩa vụ riêng; không thu dữ liệu gốc khi chỉ cần kết quả xác thực. |
+| **Location** | Coordinates, movement history, home/workplace, routines, sensitive locations | Prioritize manual address entry, approximate location, when using the feature; request background/precise only if truly needed. |
+| **Camera** | Document photos, faces, private spaces, people nearby | Open when the user initiates capture; preview and allow deletion, do not auto-upload beyond purpose. |
+| **Microphone** | Voice, conversations, background audio | Record only when requested by user, clearly indicate status, stop and release mic when finished. |
+| **Photos / Video** | Private images, location/time metadata, content of others | Use photo/file picker for individually selected items instead of full library access. |
+| **Contacts** | Names, numbers, emails, and social relationships of user and third parties | Allow entering/using a single selected contact; avoid syncing the entire address book unless essential. |
+| **Calendar** | Times, locations, attendees, event descriptions | Prefer adding a specific event upon user action rather than reading the entire calendar. |
+| **Bluetooth / Nearby Devices** | Device lists, proximity signals, interactions that may infer location or behavior | Scan only during connection window; filter devices needed for the feature and stop scanning afterward. |
+| **Sensors and Motion Data** | Steps, movement direction, physical activity, behavioral patterns | Collect only minimal metrics at appropriate frequency; do not extrapolate into unnecessary personal profiles. |
+| **Files / Storage** | Documents, audio recordings, business data, photos, and private content | Use file pickers, limited URI/scoped access; avoid requesting full storage read permission without justification. |
+| **Notifications** | Notification content on lock screen, interactions, and push tokens | Let users choose notification categories, minimize sensitive content, and manage tokens securely. |
+| **Health / Biometric Data** | Health, activity, highly sensitive information; biometric authentication results | Use dedicated platform APIs and permissions, process within specific scope and obligations; do not collect raw data when only auth results are needed. |
 
-**Cảnh báo về khả năng suy luận:** Dữ liệu không phải tên hay số điện thoại vẫn có thể tiết lộ danh tính và đời sống cá nhân. Ví dụ chuỗi tọa độ theo thời gian có thể cho thấy nơi ở, cơ sở khám chữa bệnh hoặc lịch làm việc; danh sách thiết bị Bluetooth gần người dùng có thể phản ánh nơi họ thường xuất hiện.
+**Warning on inference capability:** Data other than names or phone numbers can still reveal identity and personal life. For instance, a time-series of coordinates can reveal a home address, medical clinic, or work schedule; a list of nearby Bluetooth devices can reflect places a user frequently visits.
 
-### 3.1. Dữ liệu về người khác cũng nằm trong phạm vi bảo vệ
+### 3.1. Data About Other People Is Also Within Scope of Protection
 
-Khi một người cho phép truy cập danh bạ, những người có thông tin trong danh bạ thường chưa trực tiếp tương tác với ứng dụng. Khi người dùng ghi âm cuộc họp hoặc tải ảnh nhóm lên, dữ liệu cũng có thể liên quan đến nhiều người. Quyết định thu thập phải cân nhắc quyền riêng tư của **chủ thể dữ liệu khác**, không mặc định người cầm điện thoại có quyền đồng ý thay cho tất cả.
+When someone grants access to contacts, people listed in those contacts usually have not directly interacted with the app. When a user records a meeting or uploads a group photo, the data may also involve multiple people. Collection decisions must consider the privacy of **other data subjects**, rather than assuming the phone holder has the right to consent on behalf of everyone.
 
-## 4. Nguyên tắc Privacy by Design khi xin quyền
+## 4. Privacy by Design Principles When Requesting Permissions
 
-### 4.1. Chỉ xin khi chức năng thực sự cần: least privilege
+### 4.1. Request Only When the Feature Truly Needs It: Least Privilege
 
-Nguyên tắc **quyền tối thiểu** yêu cầu ứng dụng chỉ xin loại quyền, phạm vi và thời lượng cần cho chức năng đã được người dùng chủ động yêu cầu. Nếu có giải pháp ít xâm lấn hơn vẫn đạt mục tiêu, nên ưu tiên giải pháp đó.
+The **least privilege** principle requires the app to request only the permission type, scope, and duration needed for a feature actively requested by the user. If a less intrusive solution achieves the goal, prioritize that solution.
 
-| Nhu cầu | Cách xin quyền quá rộng | Thiết kế giảm quyền |
+| Need | Overly Broad Permission Request | Minimized Permission Design |
 | --- | --- | --- |
-| Người dùng chọn một ảnh đại diện | Yêu cầu đọc toàn bộ thư viện ảnh | Mở bộ chọn ảnh của hệ điều hành để chọn một ảnh. |
-| Gợi ý địa chỉ giao hàng | Xin vị trí chính xác luôn bật ở nền | Cho nhập địa chỉ; nếu chọn định vị thì ưu tiên truy cập khi dùng tính năng và độ chính xác cần thiết. |
-| Gửi mã QR đã lưu | Xin camera ngay khi mở ứng dụng | Cho chọn ảnh mã QR hoặc chỉ xin camera khi người dùng chọn “Quét QR”. |
-| Tạo nhắc lịch | Đọc/ghi toàn bộ lịch | Dùng thao tác thêm sự kiện cụ thể hoặc màn hình chọn sự kiện theo API phù hợp. |
-| Kết nối một thiết bị ngoại vi | Quét Bluetooth liên tục kể cả khi ứng dụng không dùng | Quét khi người dùng bấm “Kết nối”, giới hạn thời gian và dừng sau khi chọn. |
-| Mời một người bạn | Tải toàn bộ danh bạ lên máy chủ | Cho chia sẻ liên kết mời hoặc chọn một liên hệ qua giao diện hệ điều hành. |
+| User selects a profile photo | Request full photo library read access | Open OS photo picker to select a single photo. |
+| Suggest delivery address | Request always-on precise background location | Allow address entry; if locating, prioritize while-in-use access and required accuracy. |
+| Submit a saved QR code | Request camera immediately on app launch | Allow selecting a QR image or request camera only when user taps "Scan QR". |
+| Create a calendar reminder | Read/write entire calendar | Use specific add-event action or event picker via appropriate API. |
+| Connect a peripheral device | Continuous Bluetooth scanning even when app is idle | Scan when user taps "Connect", limit duration, and stop after selection. |
+| Invite a friend | Upload entire address book to server | Allow sharing an invite link or selecting one contact via OS UI. |
 
-**Không thể thay tính năng bằng giải pháp ít quyền trong mọi trường hợp.** Ví dụ ứng dụng dẫn đường đang hoạt động cần cập nhật vị trí thường xuyên; thiết bị hỗ trợ an toàn có thể có nhu cầu nền cụ thể. Nhưng trường hợp ngoại lệ phải được giải thích và đánh giá riêng về mục đích, mức độ chính xác, thời lượng và rủi ro.
+**It is not possible to replace features with lower-permission alternatives in every case.** For example, active turn-by-turn navigation needs frequent location updates; safety-assist devices may have specific background needs. However, exceptions must be justified and assessed separately regarding purpose, accuracy level, duration, and risk.
 
-### 4.2. Xin quyền đúng thời điểm (just-in-time)
+### 4.2. Just-in-Time Permission Requests
 
-Không nên mở ứng dụng lần đầu rồi đồng loạt xin camera, micro, vị trí, danh bạ và thông báo dù người dùng chưa biết mình sẽ dùng chức năng nào. Một luồng hợp lý:
+An app should not launch for the first time and immediately prompt for camera, microphone, location, contacts, and notifications before the user knows which features they will use. A sound flow:
 
-1. Người dùng chủ động chọn tính năng, ví dụ **“Quét mã QR”**.
-2. Ứng dụng giải thích ngắn gọn: “Cho phép camera để quét mã. Chúng tôi không tự tải hình ảnh quét lên máy chủ.”
-3. Ứng dụng kiểm tra trạng thái quyền hiện tại.
-4. Nếu chưa được cấp và hệ điều hành cho phép hỏi, ứng dụng hiển thị yêu cầu quyền hệ điều hành.
-5. Nếu được cấp, ứng dụng mở camera phục vụ thao tác; nếu từ chối, hiển thị cách nhập mã thủ công hoặc chọn hình ảnh.
-6. Khi tác vụ kết thúc, ứng dụng dừng phiên camera và giải phóng tài nguyên.
+1. User actively selects a feature, e.g., **"Scan QR Code"**.
+2. App explains briefly: "Allow camera access to scan the code. We do not automatically upload scanned images to the server."
+3. App checks current permission state.
+4. If not yet granted and the OS allows prompting, app displays the OS permission request.
+5. If granted, app opens the camera for the action; if denied, display manual code entry or image selection.
+6. When the task completes, app stops the camera session and releases resources.
 
-Cách này kết nối yêu cầu quyền với **mục đích dễ hiểu**, giúp người dùng đánh giá lựa chọn dựa trên nhu cầu thực tế thay vì bấm chấp thuận để thoát khỏi màn hình.
+This approach ties the permission request to an **understandable purpose**, helping users evaluate their choice based on real need instead of tapping allow just to dismiss a screen.
 
-### 4.3. Cung cấp thông tin minh bạch mà không gây áp lực
+### 4.3. Provide Transparent Information Without Pressure
 
-Thông điệp trước khi xin quyền nên trả lời đủ ngắn:
+Pre-permission messaging should concisely answer:
 
-- Quyền nào cần dùng?
-- Dùng để làm gì và vào thời điểm nào?
-- Dữ liệu có rời khỏi thiết bị không; nếu có, gửi đến đâu và vì sao?
-- Nếu từ chối, tính năng nào không khả dụng và có phương án thay thế không?
-- Người dùng có thể thay đổi lựa chọn ở đâu?
+- Which permission is needed?
+- What is it used for and when?
+- Does the data leave the device; if so, where is it sent and why?
+- If denied, which features are unavailable and are there alternatives?
+- Where can the user change their choice?
 
-Không nên dùng thông báo gây hiểu lầm như “Phải cho phép vị trí để an toàn” nếu chức năng chỉ dùng cho quảng cáo. Cũng không nên che nút từ chối, lặp yêu cầu liên tục hoặc làm chức năng không liên quan bị khóa nhằm ép người dùng chấp thuận.
+Avoid misleading prompts such as "Must allow location for security" if the feature is only used for advertising. Also avoid hiding the deny button, repeatedly looping prompts, or locking unrelated features to coerce user consent.
 
-## 5. Vòng đời và trạng thái của quyền thiết bị
+## 5. Lifecycle and States of Device Permissions
 
-Trạng thái quyền có thể khác nhau giữa Android, iOS, phiên bản hệ điều hành, loại tài nguyên và chính sách của thiết bị. Thiết kế ứng dụng cần hỗ trợ những trạng thái khái niệm sau:
+Permission states vary across Android, iOS, OS versions, resource types, and device policies. App design must support the following conceptual states:
 
-| Trạng thái | Ý nghĩa | Hành vi ứng dụng nên có |
+| State | Meaning | Expected App Behavior |
 | --- | --- | --- |
-| **Chưa yêu cầu (not determined)** | Người dùng chưa quyết định đối với yêu cầu liên quan | Chỉ xin khi chức năng được kích hoạt; giải thích ngữ cảnh. |
-| **Được cấp đầy đủ** | Có thể truy cập trong phạm vi hệ điều hành cho phép | Chỉ sử dụng đúng mục đích và thời gian, vẫn áp dụng giới hạn nội bộ. |
-| **Được cấp một phần** | Ví dụ chỉ ảnh được chọn, vị trí gần đúng hoặc chỉ khi đang dùng | Tôn trọng phạm vi; không tự coi đây là quyền toàn bộ. |
-| **Được cấp tạm thời** | Quyền một lần hoặc theo phiên khi nền tảng hỗ trợ | Xử lý khi quyền hết hiệu lực; không phụ thuộc vào trạng thái được lưu trước đó. |
-| **Từ chối** | Người dùng không cấp quyền | Giải thích ảnh hưởng và đưa phương án thay thế; tránh hỏi lặp vô hạn. |
-| **Bị hạn chế/chặn ở cấp hệ thống** | Quyền không thể cấp do chính sách thiết bị, kiểm soát của phụ huynh hoặc cài đặt | Thông báo trung thực, hướng dẫn hợp lý nếu cần và tiếp tục phần chức năng không phụ thuộc quyền. |
-| **Bị thu hồi sau khi cấp** | Người dùng đổi cài đặt hoặc hệ điều hành tự điều chỉnh | Ngừng truy cập, xử lý lỗi an toàn, làm mới UI và trạng thái tính năng. |
+| **Not determined** | User has not decided on the relevant request | Request only when the feature is triggered; explain context. |
+| **Fully granted** | Accessible within the scope allowed by the OS | Use only for the stated purpose and duration; still enforce internal limits. |
+| **Partially granted (Limited)** | E.g., only selected photos, approximate location, or only while in use | Respect the scope; do not treat it as full permission. |
+| **Temporarily granted** | One-time or session-based permission where supported by platform | Handle expiration; do not rely on previously cached state. |
+| **Denied** | User did not grant permission | Explain impact and offer alternatives; avoid infinite re-prompting. |
+| **System-restricted / blocked** | Permission cannot be granted due to device policy, parental controls, or settings | Inform honestly, provide reasonable guidance if needed, and keep non-dependent features working. |
+| **Revoked after grant** | User changed settings or OS automatically adjusted it | Stop access, handle errors safely, refresh UI and feature state. |
 
-### 5.1. Mô hình trạng thái khái niệm
+### 5.1. Conceptual State Model
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ChuaYeuCau
-    ChuaYeuCau --> DangHoi: Người dùng bật chức năng
-    DangHoi --> DayDu: Hệ điều hành cấp đầy đủ
-    DangHoi --> GioiHan: Hệ điều hành cấp giới hạn
-    DangHoi --> TuChoi: Người dùng từ chối
-    DangHoi --> BiHanChe: Chính sách hệ thống hạn chế
-    DayDu --> DaThuHoi: Người dùng/OS thu hồi
-    GioiHan --> DaThuHoi: Người dùng/OS thu hồi
-    DaThuHoi --> TuChoi: Không được truy cập tiếp
-    TuChoi --> DangHoi: Xin lại khi còn được phép và có ngữ cảnh
-    GioiHan --> DayDu: Người dùng mở rộng phạm vi
+    [*] --> NotDetermined
+    NotDetermined --> Requesting: User enables feature
+    Requesting --> FullyGranted: OS grants full access
+    Requesting --> Limited: OS grants limited access
+    Requesting --> Denied: User denies
+    Requesting --> Restricted: System policy restricts
+    FullyGranted --> Revoked: User/OS revokes
+    Limited --> Revoked: User/OS revokes
+    Revoked --> Denied: Further access not permitted
+    Denied --> Requesting: Re-request if still permitted and contextual
+    Limited --> FullyGranted: User expands scope
 ```
 
-Đây là sơ đồ khái niệm; API thực tế có thể trả về trạng thái khác, không bảo đảm mọi chuyển trạng thái đều có hộp thoại hệ thống. **Không suy rằng vì lần trước đã được cấp nên lần này vẫn còn quyền**.
+This is a conceptual diagram; actual APIs may return different states, and not every state transition guarantees a system dialog. **Never assume that because permission was granted last time, it is still granted this time.**
 
-### 5.2. Quyền giới hạn cũng có thể đáp ứng yêu cầu
+### 5.2. Limited Permissions Can Also Meet Requirements
 
-Người dùng có thể chọn chia sẻ một vài ảnh thay vì toàn bộ thư viện; chỉ chia sẻ vị trí gần đúng thay vì tọa độ chính xác; hoặc chỉ cho phép truy cập vị trí trong lúc ứng dụng đang sử dụng. Ứng dụng nên thiết kế được luồng phù hợp với phạm vi này.
+Users may choose to share only a few photos instead of the entire library; share only approximate location instead of precise coordinates; or allow location access only while using the app. The app should be designed to support flows compatible with this scope.
 
-Ví dụ app dự báo thời tiết có thể dự báo theo khu vực với vị trí gần đúng. Nếu người dùng chưa cấp vị trí, họ vẫn có thể tìm và chọn thành phố. Không có lý do tự động yêu cầu quyền chính xác và liên tục chỉ vì khả năng kỹ thuật cho phép.
+For example, a weather forecast app can show regional forecasts using approximate location. If the user has not granted location, they can still search and select a city. There is no reason to automatically request precise and continuous permission merely because it is technically possible.
 
-### 5.3. Khi người dùng thu hồi quyền
+### 5.3. When Users Revoke Permissions
 
-Khi ứng dụng quay lại foreground hoặc bắt đầu thao tác mới, cần kiểm tra lại trạng thái. Nếu quyền đã bị thu hồi:
+When the app returns to the foreground or starts a new operation, it must re-check permission status. If permission has been revoked:
 
-- Dừng truy cập tài nguyên và không gọi API như thể quyền vẫn còn.
-- Vô hiệu hóa thao tác liên quan, giữ các phần ứng dụng khác hoạt động.
-- Không tự bật lại SDK hoặc chuỗi xử lý cần quyền.
-- Hiển thị lý do tính năng bị giới hạn và cách thay đổi qua cài đặt hệ điều hành khi phù hợp.
-- Xử lý các yêu cầu đang chờ, bộ đệm, bản sao dữ liệu đã thu thập theo chính sách và quyền của chủ thể dữ liệu.
+- Stop accessing the resource and do not call APIs as if permission were still present.
+- Disable the related action while keeping other parts of the app functional.
+- Do not automatically re-enable SDKs or processing pipelines requiring that permission.
+- Show why the feature is limited and how to change it via OS settings when appropriate.
+- Handle pending requests, caches, and collected data copies according to policy and data subject rights.
 
-**Thu hồi quyền thiết bị thường ngăn truy cập tương lai; không tự xóa dữ liệu đã tải lên máy chủ.** Vì thế phải có cơ chế quản lý retention và yêu cầu xóa dữ liệu riêng.
+**Revoking a device permission generally prevents future access; it does not automatically delete data already uploaded to the server.** Therefore, separate retention management and data deletion request mechanisms must exist.
 
-## 6. Android và iOS: khác biệt cần tính đến khi thiết kế
+## 6. Android and iOS: Differences to Account For in Design
 
-Các nền tảng cung cấp bộ quyền, API và cơ chế trải nghiệm khác nhau, và các tính năng có thể thay đổi theo phiên bản. Nên dựa vào tài liệu nền tảng và thử trên các phiên bản hệ điều hành thực tế mà ứng dụng hỗ trợ.
+Platforms provide different permission sets, APIs, and UX mechanisms, and capabilities may change across versions. Rely on platform documentation and test on the actual OS versions supported by the app.
 
 ### 6.1. Android
 
-- Một số quyền nhạy cảm được yêu cầu **tại runtime**; ứng dụng cần khai báo quyền tương ứng khi API yêu cầu và kiểm tra trạng thái trước truy cập.
-- Đối với vị trí, hệ điều hành có cơ chế về **gần đúng/chính xác**, **khi dùng ứng dụng/nền** và quyền **một lần** trên những phiên bản hỗ trợ. Quy trình xin quyền vị trí nền có thể được xử lý khác quyền khi sử dụng.
-- Với ảnh và video, **system photo picker** là lựa chọn tốt khi người dùng chỉ chọn một hoặc vài tệp, thay vì xin quyền đọc toàn bộ media.
-- Những phiên bản Android khác nhau có thể tách quyền theo loại media, Bluetooth/thiết bị lân cận hoặc thông báo. Không xây luồng chỉ dựa vào một permission duy nhất cho mọi phiên bản.
-- Quyền có thể bị thu hồi qua Settings hoặc do cơ chế tự quản lý của nền tảng. Ứng dụng phải xử lý việc quyền biến mất trong lúc không chạy.
+- Certain sensitive permissions are requested **at runtime**; the app must declare corresponding permissions when required by APIs and check status before access.
+- For location, the OS provides mechanisms for **approximate/precise**, **while-in-use/background**, and **one-time** permissions on supported versions. Background location request flows may be handled differently from while-in-use location.
+- For photos and videos, the **system photo picker** is a good choice when the user only selects one or a few files, instead of requesting permission to read all media.
+- Different Android versions may split permissions by media type, Bluetooth/nearby devices, or notifications. Do not build flows relying on a single permission across all versions.
+- Permissions can be revoked via Settings or OS auto-management mechanisms. The app must handle permissions disappearing while not running.
 
 ### 6.2. iOS/iPadOS
 
-- Nhiều tài nguyên nhạy cảm yêu cầu ứng dụng khai báo **lý do sử dụng** bằng chuỗi mô tả dễ hiểu và dùng API xin quyền thích hợp. Mô tả không khớp hành vi sẽ làm người dùng khó hiểu và giảm tính minh bạch.
-- Với vị trí, có các lựa chọn liên quan đến **thời điểm được truy cập** và **độ chính xác**; yêu cầu vị trí nền đòi hỏi giải thích và cấu hình theo đúng nhu cầu tính năng.
-- Với ảnh, **Photos Picker/PHPicker** cho phép người dùng chọn nội dung cụ thể mà nhiều luồng không cần trao quyền đọc toàn bộ thư viện. Mức độ truy cập của thư viện ảnh có thể được giới hạn theo lựa chọn người dùng.
-- Quyền camera, microphone, danh bạ, lịch hoặc dữ liệu sức khỏe có cơ chế riêng. Việc hiển thị thông tin lý do và xử lý trạng thái bị hạn chế phải phù hợp từng API.
-- Một số cơ chế như yêu cầu liên quan đến **tracking qua ứng dụng và website** là quyết định riêng so với quyền camera, micro hay vị trí; không thay thế việc xác định mục đích và cơ sở xử lý dữ liệu.
+- Many sensitive resources require the app to declare a **purpose string** in clear language and use the appropriate permission request API. Descriptions that do not match behavior confuse users and undermine transparency.
+- For location, there are choices related to **when access is allowed** and **precision**; requesting background location requires justification and configuration aligned with feature needs.
+- For photos, **Photos Picker/PHPicker** lets users choose specific items without many flows needing full library read access. Photo library access levels can be limited based on user selection.
+- Camera, microphone, contacts, calendar, or health data permissions have distinct mechanisms. Displaying purpose info and handling restricted states must fit each API.
+- Mechanisms such as requests regarding **tracking across apps and websites** are separate decisions from camera, mic, or location permissions; they do not replace defining processing purposes and legal bases.
 
-### 6.3. Hai nguyên tắc chung
+### 6.3. Two General Principles
 
-1. **Không đồng nhất API permission với logic nghiệp vụ.** Lớp nghiệp vụ nên diễn đạt “cần chọn một ảnh”, “cần vị trí gần đúng để gợi ý cửa hàng” thay vì luôn gọi “xin quyền toàn bộ thư viện” hoặc “xin vị trí chính xác”.
-2. **Không đoán trạng thái từ hệ điều hành khác.** Cần adapter riêng theo nền tảng để kiểm tra, xin quyền, nhận thay đổi và hỗ trợ phương án thay thế. Một trạng thái “limited” trên một hệ có thể không tương ứng trực tiếp với trạng thái trên hệ còn lại.
+1. **Do not equate permission APIs with business logic.** The business layer should express "need to select one photo" or "need approximate location to suggest stores" rather than always calling "request full library access" or "request precise location".
+2. **Do not infer state from the other OS.** Platform-specific adapters are needed to check, request, receive changes, and support fallbacks. A "limited" state on one OS may not map directly to a state on the other.
 
-## 7. Thiết kế luồng xin quyền theo hành động của người dùng
+## 7. Designing Permission Flows Around User Actions
 
-### 7.1. Ví dụ: chọn ảnh biên nhận
+### 7.1. Example: Selecting a Receipt Photo
 
-Một ứng dụng hoàn tiền yêu cầu người dùng đính kèm ảnh biên nhận. Các bước phù hợp:
+A refund app asks the user to attach a receipt photo. Appropriate steps:
 
-1. Người dùng bấm **“Đính kèm biên nhận”**.
-2. Ứng dụng hiển thị tùy chọn **“Chọn ảnh có sẵn”** hoặc **“Chụp ảnh mới”**.
-3. Nếu chọn ảnh có sẵn, mở **bộ chọn ảnh hệ thống** và chỉ nhận ảnh người dùng chọn.
-4. Nếu chụp mới, chỉ xin quyền camera vào lúc cần mở camera.
-5. Hiển thị bản xem trước; cho người dùng xác nhận hoặc loại bỏ trước khi tải lên.
-6. Xử lý metadata ảnh theo mục đích: nếu không cần tọa độ EXIF thì loại bỏ trước khi chia sẻ hoặc lưu dài hạn.
-7. Lưu ảnh theo thời hạn hồ sơ yêu cầu; giới hạn quyền xem và có quy trình xóa khi phù hợp.
+1. User taps **"Attach Receipt"**.
+2. App displays options **"Choose Existing Photo"** or **"Take New Photo"**.
+3. If choosing existing, open the **system photo picker** and receive only the photo selected by the user.
+4. If taking a new photo, request camera permission only when opening the camera.
+5. Show a preview; let the user confirm or discard before uploading.
+6. Handle image metadata according to purpose: if EXIF coordinates are not needed, strip them before sharing or long-term storage.
+7. Retain the image according to case retention requirements; restrict viewing permissions and provide deletion workflows where applicable.
 
-Luồng này không cần xem toàn bộ thư viện, quét ảnh khác hay tải album lên hệ thống. Nếu người dùng từ chối camera, thao tác **chọn ảnh có sẵn** vẫn hoạt động nếu nền tảng cho phép.
+This flow does not need to browse the entire library, scan other photos, or upload albums to the backend. If the user denies camera access, **"Choose Existing Photo"** still works if supported by the platform.
 
-### 7.2. Ví dụ: gợi ý địa chỉ nhận hàng
+### 7.2. Example: Suggesting a Delivery Address
 
-| Trường hợp | Hành vi được khuyến nghị |
+| Case | Recommended Behavior |
 | --- | --- |
-| Người dùng nhập địa chỉ thủ công | Không cần xin quyền vị trí. |
-| Người dùng chọn “Dùng vị trí hiện tại” | Giải thích và chỉ yêu cầu vị trí ở phạm vi đáp ứng việc gợi ý địa chỉ. |
-| Người dùng chỉ cấp vị trí gần đúng | Hiển thị vùng gợi ý; cho phép chỉnh địa chỉ. |
-| Người dùng từ chối vị trí | Giữ chức năng nhập địa chỉ, mã bưu chính hoặc chọn điểm trên bản đồ. |
-| Đang giao hàng và ứng dụng của tài xế cần định vị | Đánh giá riêng quyền foreground/background theo nhiệm vụ cụ thể, minh bạch và giới hạn thời gian. |
-| Kết thúc tác vụ | Ngừng lấy vị trí liên tục; áp dụng thời hạn lưu đã công bố cho tọa độ được ghi nhận. |
+| User enters address manually | No need to request location permission. |
+| User selects "Use Current Location" | Explain and request location only at the scope needed to suggest an address. |
+| User grants only approximate location | Display suggested area; allow editing the address. |
+| User denies location | Keep manual address entry, postal code, or map pin selection available. |
+| Active delivery where driver app needs positioning | Separately assess foreground/background permission for the specific task, transparently and time-bounded. |
+| Task completed | Stop continuous location reading; apply published retention period to recorded coordinates. |
 
-**Không tự biến quyền vị trí thành cơ sở tạo hồ sơ hành vi.** Tần suất, độ chính xác, thời điểm đọc và phạm vi chia sẻ vị trí phải phù hợp với chức năng.
+**Do not turn location permission into a basis for behavioral profiling.** Frequency, precision, reading times, and location sharing scope must match the feature.
 
-## 8. Ví dụ pseudocode: quản lý quyền theo mục đích
+## 8. Pseudocode Example: Purpose-Based Permission Management
 
-Thay vì gắn logic xử lý trực tiếp với một giá trị `permissionGranted` toàn cục, có thể thiết kế bộ điều phối theo **tính năng, phạm vi yêu cầu và mục đích xử lý**.
+Instead of tying processing logic directly to a global `permissionGranted` boolean, design a coordinator based on **feature, requested scope, and processing purpose**.
 
-### 8.1. Kiểm tra và chỉ yêu cầu khi cần
+### 8.1. Checking and Requesting Only When Needed
 
 ```ts
-// Pseudocode TypeScript, không phụ thuộc API Android/iOS cụ thể.
+// TypeScript pseudocode, independent of specific Android/iOS APIs.
 type DeviceCapability = "camera" | "microphone" | "location" | "photos";
 type AccessStatus =
   | "not_determined"
@@ -225,8 +225,8 @@ type AccessStatus =
 
 interface AccessRequest {
   capability: DeviceCapability;
-  purpose: string;             // Mục đích nghiệp vụ được phê duyệt
-  requestedScope: string;      // Ví dụ: camera-once, approximate-foreground
+  purpose: string;             // Approved business purpose
+  requestedScope: string;      // e.g., camera-once, approximate-foreground
 }
 
 interface PermissionPlatform {
@@ -250,7 +250,7 @@ async function withDeviceAccess(
   }
 
   if (status === "granted") {
-    // Mọi thao tác đọc phải vẫn tuân thủ mục đích và phạm vi đã định.
+    // All read operations must still adhere to the defined purpose and scope.
     await execute();
     return true;
   }
@@ -269,16 +269,16 @@ declare function canFulfillWithLimitedAccess(
 ): boolean;
 ```
 
-Điểm quan trọng: logic xử lý phải đảm bảo `execute()` chỉ sử dụng khả năng thật sự được cấp. API hệ điều hành quyết định chính xác trạng thái; không thể tự gán `requestedScope` để tạo quyền. Với các quyền không còn hiển thị hộp thoại xin lại, ứng dụng chỉ hướng dẫn cách sửa trong Settings khi cần, không liên tục gọi API hoặc tự mở luồng gây phiền.
+Key point: processing logic must ensure `execute()` uses only the capability actually granted. OS APIs determine the exact status; one cannot simply assign `requestedScope` to fabricate a permission. For permissions that no longer display a re-prompt dialog, the app should only guide users to Settings when needed, without repeatedly calling APIs or triggering annoying loops.
 
-### 8.2. Phân tách quyền truy cập khỏi quyền chia sẻ dữ liệu
+### 8.2. Separating Access Permission From Data Sharing Permission
 
-Ví dụ, việc chụp ảnh để gửi biên nhận có thể cần camera, nhưng chia sẻ cho bộ phận kiểm duyệt và thời gian giữ ảnh là quyết định xử lý riêng:
+For example, taking a photo to submit a receipt may require the camera, but sharing it with a moderation team and deciding retention duration are separate processing decisions:
 
 ```text
-request.cameraPermission()             # Hỏi OS tại thời điểm chụp
-capturedImage = camera.capture()        # Xử lý cục bộ
-preview(capturedImage)                  # Người dùng xem trước
+request.cameraPermission()             # Ask OS at capture time
+capturedImage = camera.capture()        # Process locally
+preview(capturedImage)                  # User previews
 
 if userConfirmsUpload():
     minimized = removeUnneededMetadata(capturedImage)
@@ -288,9 +288,9 @@ else:
     deleteTemporaryLocalImage(capturedImage)
 ```
 
-Đây là mã giả mô tả luồng, **không phải triển khai bảo mật hoàn chỉnh**. Khi thực hiện thật cần xử lý ảnh tạm, bộ nhớ, truyền dữ liệu, lỗi mạng, người nhận và quyền xóa theo chính sách ứng dụng.
+This is pseudocode illustrating the flow, **not a complete security implementation**. Real implementations must handle temporary images, memory, data transmission, network errors, recipients, and deletion rights per application policy.
 
-### 8.3. Nhật ký nên ghi gì?
+### 8.3. What Should Logs Record?
 
 ```json
 {
@@ -303,243 +303,243 @@ else:
 }
 ```
 
-Mẫu trên chỉ minh họa. Tránh ghi hình ảnh, nội dung ghi âm, vị trí chính xác hoặc danh sách liên hệ vào log “để debug”. Ngay cả trạng thái quyền theo tài khoản cũng có thể tiết lộ hành vi sử dụng, nên chỉ ghi khi cần, giới hạn quyền truy cập và lưu giữ phù hợp. Không tự gắn các định danh trực tiếp như email, số điện thoại vào log.
+The sample above is illustrative only. Avoid logging images, audio recordings, precise locations, or contact lists "for debugging". Even permission states tied to an account can reveal usage behavior, so log only when necessary, restrict access, and retain appropriately. Do not attach direct identifiers such as email or phone number to logs.
 
-## 9. Kiểm soát dữ liệu sau khi quyền đã được cấp
+## 9. Data Controls After Permission Is Granted
 
-Quyền hệ điều hành chỉ quyết định liệu API cho phép truy cập; bên trong ứng dụng vẫn cần **data minimization và purpose limitation**. Các lớp kiểm soát nên bao gồm:
+OS permissions only decide whether the API allows access; inside the app, **data minimization and purpose limitation** are still required. Control layers should include:
 
-| Lớp | Kiểm soát đề xuất | Rủi ro nếu thiếu |
+| Layer | Recommended Control | Risk If Missing |
 | --- | --- | --- |
-| **Điểm gọi API tài nguyên** | Chỉ khởi tạo sau hành động người dùng, đọc phạm vi tối thiểu, dừng khi kết thúc | Thu thập thừa hoặc theo dõi nền. |
-| **Xử lý trong bộ nhớ** | Tránh giữ bản sao không cần, giải phóng camera/micro, hạn chế cache | Bị lộ nội dung từ bộ đệm/ảnh tạm. |
-| **Bộ nhớ cục bộ** | Lưu có thời hạn, phân quyền, dùng cơ chế bảo vệ dữ liệu phù hợp của thiết bị | Dữ liệu bị đọc khi thiết bị bị mất hoặc qua bản sao lưu. |
-| **Giao tiếp mạng** | Chỉ gửi khi có mục đích và quyền xử lý; truyền qua kênh an toàn | Ảnh, tọa độ hoặc danh bạ đi đến máy chủ không cần thiết. |
-| **Backend và dịch vụ thứ ba** | Kiểm soát người nhận, trường được chia sẻ, retention, quyền truy cập | Nhà cung cấp SDK hoặc đối tác nhận dữ liệu ngoài phạm vi. |
-| **Logging và analytics** | Chỉ ghi metadata cần thiết; không log payload thiết bị | Dữ liệu nhạy cảm tồn tại ở hệ thống giám sát rộng quyền. |
-| **Xóa và quyền chủ thể** | Có quy trình xóa bản lưu, cache, bản sao, luồng xử lý tại bên nhận | Thu hồi quyền trên thiết bị nhưng dữ liệu cũ vẫn tồn tại vô thời hạn. |
+| **Resource API Call Sites** | Initialize only after user action, read minimal scope, stop when finished | Excessive collection or background tracking. |
+| **In-Memory Processing** | Avoid unnecessary copies, release camera/mic, limit caches | Content exposure from buffers/temporary images. |
+| **Local Storage** | Time-limited retention, access control, use appropriate device data protection | Data read upon device loss or via backups. |
+| **Network Communication** | Send only when justified by purpose and processing basis; transmit over secure channels | Photos, coordinates, or contacts sent to servers unnecessarily. |
+| **Backend and Third-Party Services** | Control recipients, shared fields, retention, access rights | SDK vendors or partners receiving out-of-scope data. |
+| **Logging and Analytics** | Record only necessary metadata; do not log device payloads | Sensitive data persisting in broad-access monitoring systems. |
+| **Deletion and Subject Rights** | Processes to delete stored records, caches, copies, and recipient pipelines | Device permission revoked while old data persists indefinitely. |
 
-### 9.1. Kiến trúc xử lý có kiểm soát
+### 9.1. Controlled Processing Architecture
 
 ```mermaid
 flowchart LR
-    A[Người dùng chọn tính năng] --> B[Giải thích mục đích và phạm vi]
-    B --> C[Kiểm tra / yêu cầu quyền OS]
-    C -->|Được cấp phù hợp| D[Đọc tài nguyên tối thiểu]
-    C -->|Từ chối / hạn chế| E[Phương án thay thế]
-    D --> F[Kiểm tra mục đích và chọn dữ liệu cần thiết]
-    F --> G[Xử lý cục bộ khi có thể]
-    F --> H[Gửi dữ liệu cần thiết bằng kênh bảo vệ]
-    H --> I[Lưu giữ theo thời hạn và quyền truy cập]
-    I --> J[Thực hiện quyền, xóa / hạn chế khi áp dụng]
+    A[User selects feature] --> B[Explain purpose and scope]
+    B --> C[Check / request OS permission]
+    C -->|Appropriately granted| D[Read minimal resource]
+    C -->|Denied / limited| E[Alternative path]
+    D --> F[Verify purpose and select needed data]
+    F --> G[Process locally when possible]
+    F --> H[Send necessary data via protected channel]
+    H --> I[Retain by duration and access controls]
+    I --> J[Fulfill rights, delete / restrict when applicable]
 ```
 
-Một ứng dụng có thể xử lý ảnh OCR trực tiếp trên thiết bị mà không tải ảnh gốc lên máy chủ. Nếu mục đích chỉ cần số hóa tổng tiền trên biên nhận, có thể chỉ gửi trường đã trích xuất sau khi người dùng kiểm tra, thay vì toàn bộ ảnh. Đây là ví dụ **giảm thu thập ngay trong kiến trúc**.
+An app can perform OCR directly on the device without uploading the original image to the server. If the purpose only requires digitizing the total amount on a receipt, it can send only the extracted field after user verification instead of the entire image. This is an example of **architectural data minimization**.
 
-### 9.2. Đối với SDK của bên thứ ba
+### 9.2. For Third-Party SDKs
 
-SDK phân tích, quảng cáo, crash reporting hoặc thiết bị kết nối có thể sử dụng dữ liệu mà nhóm phát triển không trực tiếp gọi API. Trước khi tích hợp cần kiểm tra:
+Analytics, advertising, crash reporting, or connected-device SDKs may use data without the development team directly calling APIs. Before integrating, verify:
 
-- SDK có tự khởi tạo, quét tài nguyên hoặc gửi metadata ngay khi ứng dụng mở không?
-- Dữ liệu nào được thu, bởi ai, qua endpoint nào và cho mục đích gì?
-- Có thể tắt chức năng không cần thiết, vô hiệu hóa nền và tách mục đích không?
-- SDK có nhận permission chỉ vì ứng dụng được cấp một quyền rộng không?
-- Có bản ghi trạng thái lựa chọn và cơ chế thực thi đến backend/nhà cung cấp không?
+- Does the SDK auto-initialize, scan resources, or send metadata on app launch?
+- What data is collected, by whom, via which endpoints, and for what purpose?
+- Can unnecessary features be turned off, background activity disabled, and purposes separated?
+- Does the SDK inherit permissions simply because the app was granted a broad permission?
+- Is there a record of choice status and enforcement mechanisms reaching backends/vendors?
 
-**Không mặc định hệ điều hành đã thay ứng dụng kiểm soát toàn bộ SDK.** Nếu một SDK dùng thông tin thiết bị hoặc telemetry không yêu cầu hộp thoại hệ điều hành, việc thu thập vẫn phải được đánh giá privacy. Nếu SDK sử dụng camera/vị trí thông qua quyền của ứng dụng, ứng dụng phải kiểm tra khả năng giới hạn mục đích và đường truyền thực tế.
+**Do not assume the OS controls all SDKs on the app's behalf.** If an SDK uses device information or telemetry that does not require a system dialog, that collection must still undergo privacy assessment. If an SDK uses camera/location through the app's permissions, the app must verify its ability to limit purpose and actual transmission paths.
 
-## 10. Truy cập nền, vị trí và ghi âm: nhóm rủi ro cao
+## 10. Background Access, Location, and Audio Recording: High-Risk Group
 
-### 10.1. Foreground và background
+### 10.1. Foreground and Background
 
-**Foreground access** thường gắn với một tác vụ người dùng đang sử dụng. **Background access** có thể tiếp diễn khi ứng dụng không còn hiển thị, khiến người dùng khó nhận biết hành vi thu thập. Thiết kế background phải trả lời:
+**Foreground access** is typically tied to an active user task. **Background access** can continue when the app is no longer visible, making it hard for users to notice collection behavior. Background design must answer:
 
-1. Có tác vụ người dùng kỳ vọng tiếp tục chạy ở nền không?
-2. Cần loại dữ liệu nào, tần suất bao nhiêu, trong bao lâu?
-3. Làm sao để người dùng thấy hoạt động, tạm dừng và kết thúc?
-4. Có thể thay bằng cơ chế ít xâm lấn hơn như xử lý theo phiên hoặc theo sự kiện không?
-5. Dữ liệu phát sinh nền được lưu và chia sẻ đến đâu?
+1. Is there a task the user expects to continue running in the background?
+2. What type of data is needed, at what frequency, and for how long?
+3. How can the user see active status, pause, and stop?
+4. Can it be replaced with a less intrusive mechanism such as session-based or event-based processing?
+5. Where is background-generated data stored and shared?
 
-Ví dụ, ứng dụng ghi lại lộ trình chạy bộ có thể cần vị trí khi người dùng bấm “Bắt đầu buổi chạy” và ứng dụng chuyển nền. Nhưng nên có thao tác “Kết thúc”, trạng thái đang ghi nhận dễ thấy và cơ chế dừng thu thập sau khi buổi chạy kết thúc.
+For instance, a running-route tracker app may need location when the user taps "Start Run" and moves the app to the background. However, it should provide a "Finish" action, a visible active recording status, and a mechanism to stop collection once the run ends.
 
-### 10.2. Chính xác và gần đúng
+### 10.2. Precise and Approximate
 
-Vị trí chính xác có thể tiết lộ địa chỉ hoặc hành trình rất cụ thể. Với tình huống hiển thị thời tiết theo khu vực hoặc cửa hàng gần nhất, vị trí gần đúng có thể đủ. Nếu cần xác định điểm đón chính xác, người dùng có thể chủ động đặt ghim trên bản đồ thay vì cho phép truy cập chính xác liên tục.
+Precise location can reveal specific addresses or exact routes. For showing regional weather or nearest stores, approximate location may suffice. If an exact pickup point is needed, the user can actively drop a pin on the map instead of granting continuous precise access.
 
-Một lựa chọn “chỉ vị trí gần đúng” không nên dẫn đến việc ứng dụng tìm cách tái dựng tọa độ chính xác bằng Wi-Fi, Bluetooth, địa chỉ IP hoặc fingerprinting để né phạm vi người dùng đã chọn. Các nguồn định vị gián tiếp vẫn phải chịu nguyên tắc mục đích và kiểm soát phù hợp.
+An "approximate location only" choice should not lead the app to reconstruct precise coordinates using Wi-Fi, Bluetooth, IP addresses, or fingerprinting to bypass the user's chosen scope. Indirect positioning sources remain subject to purpose principles and appropriate controls.
 
-### 10.3. Camera và micro
+### 10.3. Camera and Microphone
 
-Với các tác vụ camera/micro, ứng dụng nên có tín hiệu UI rõ ràng khi bắt đầu và kết thúc, giải phóng tài nguyên ngay khi kết thúc và bảo vệ bản ghi tạm. Hệ điều hành có thể hiển thị chỉ báo sử dụng cảm biến, nhưng chỉ báo hệ thống **không thay thế** giải thích mục đích và kiểm soát upload trong ứng dụng.
+For camera/microphone tasks, the app should provide clear UI indicators when starting and stopping, release resources immediately upon completion, and protect temporary recordings. The OS may show sensor-usage indicators, but system indicators **do not replace** in-app purpose explanations and upload controls.
 
-Nếu ghi âm có thể thu tiếng của người xung quanh hoặc phiên họp, cần xem xét trách nhiệm đối với những người liên quan, quy định ghi âm áp dụng và cách người dùng được thông báo trước khi ghi.
+If audio recording can capture voices of bystanders or meetings, responsibilities toward affected individuals, applicable recording regulations, and how users are notified prior to recording must be considered.
 
-## 11. Thông báo, tracking và các quyền dễ bị nhầm
+## 11. Notifications, Tracking, and Commonly Confused Permissions
 
-### 11.1. Quyền thông báo không phải quyền dùng dữ liệu cho marketing
+### 11.1. Notification Permission Is Not Permission to Use Data for Marketing
 
-Một ứng dụng có thể xin quyền hiển thị push notification để báo trạng thái đơn hàng. Điều đó không tự cho phép gửi thông báo quảng cáo bất kỳ lúc nào. Nội dung, tần suất và loại thông báo phải tuân theo mục đích đã giải thích, lựa chọn người dùng và các quy định áp dụng.
+An app may request permission to show push notifications for order status updates. That does not automatically permit sending promotional notifications at any time. Content, frequency, and notification types must adhere to the explained purpose, user choices, and applicable regulations.
 
-Màn hình khóa có thể làm lộ nội dung nhạy cảm, ví dụ tiêu đề kết quả xét nghiệm hoặc thông điệp riêng tư. Với thông báo nhạy cảm, có thể hiển thị lời nhắc chung như “Bạn có thông tin mới trong ứng dụng”, rồi yêu cầu xác thực trước khi xem nội dung.
+The lock screen can expose sensitive content, such as test result titles or private messages. For sensitive notifications, show a generic prompt such as "You have a new update in the app", then require authentication before viewing details.
 
-### 11.2. Quyền tracking là một vấn đề riêng
+### 11.2. Tracking Permission Is a Separate Issue
 
-Theo dõi người dùng qua ứng dụng, website, định danh quảng cáo hoặc các kỹ thuật fingerprinting có rủi ro riêng. Một app được phép đọc vị trí để tìm cửa hàng không tự được quyền kết hợp lịch sử vị trí với mạng quảng cáo.
+Tracking users across apps, websites, advertising identifiers, or fingerprinting techniques carries distinct risks. An app permitted to read location to find a store does not automatically gain the right to combine location history with ad networks.
 
-Do đó cần tách:
+Therefore, separate:
 
-- **Quyền tài nguyên của hệ điều hành:** có thể đọc vị trí, camera, ảnh hay không.
-- **Lựa chọn xử lý/track:** có được sử dụng hoặc chia sẻ dữ liệu cho analytics, quảng cáo, cá nhân hóa hay không.
-- **Chính sách của nền tảng:** các hạn chế và thông báo bổ sung với hoạt động tracking.
+- **OS resource permission:** whether location, camera, or photos can be read.
+- **Processing/tracking choice:** whether data may be used or shared for analytics, advertising, or personalization.
+- **Platform policies:** additional restrictions and notices for tracking activities.
 
-Việc chọn “Không cho phép theo dõi quảng cáo” không đồng nghĩa mọi tính năng kỹ thuật của app đều phải ngừng; và việc chọn “Cho phép camera” cũng không có nghĩa người dùng đồng ý theo dõi quảng cáo.
+Choosing "Ask App Not to Track" does not mean all technical features of the app must stop; and choosing "Allow Camera" does not mean the user consented to ad tracking.
 
-## 12. Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu thiết bị
+## 12. Protecting Privacy Across the Entire Device Data Lifecycle
 
-Quản lý permission có hiệu quả khi được nối với các giai đoạn dữ liệu đi qua.
+Permission management is effective when connected to the stages data passes through.
 
-| Giai đoạn | Câu hỏi phải trả lời | Kiểm soát thiết thực |
+| Stage | Questions to Answer | Practical Controls |
 | --- | --- | --- |
-| **Xác định mục đích** | Tính năng nào thật sự cần tài nguyên thiết bị? | Bỏ quyền không cần; ghi rõ mục đích và cách dùng. |
-| **Thông báo và lựa chọn** | Người dùng hiểu quyền nào được xin và có phương án thay thế không? | Giải thích đúng ngữ cảnh, yêu cầu runtime, không gây áp lực. |
-| **Thu thập** | Có cần toàn bộ danh bạ/album/lộ trình không? | Picker, phạm vi giới hạn, độ chính xác/tần suất tối thiểu. |
-| **Xử lý** | Có thể xử lý cục bộ thay vì gửi lên server không? | Giảm dữ liệu truyền, phân quyền nội bộ và bảo vệ bộ nhớ/cache. |
-| **Chia sẻ** | SDK, nhà cung cấp và nhân viên nào nhận dữ liệu? | Giới hạn trường, hợp đồng và chính sách sử dụng; cơ chế tắt luồng không cần. |
-| **Lưu giữ** | Dữ liệu thiết bị được giữ bao lâu? | Retention theo mục đích, hạn chế backup và bản xuất. |
-| **Thay đổi/thu hồi** | Người dùng tắt quyền rồi điều gì xảy ra? | Dừng thu mới, xử lý tiến trình đang chạy, điều chỉnh UI và lựa chọn chia sẻ. |
-| **Quyền chủ thể dữ liệu** | Có thể tìm, truy xuất, sửa hoặc xóa dữ liệu đã thu theo điều kiện áp dụng không? | Liên kết dữ liệu với yêu cầu phù hợp, phối hợp nơi lưu và bên nhận. |
-| **Kết thúc xử lý** | Bản sao tạm, cache, log, backup và nhà cung cấp được xử lý ra sao? | Xóa/ẩn danh hóa có kiểm soát và xác minh theo chính sách áp dụng. |
+| **Purpose Specification** | Which feature truly needs the device resource? | Remove unneeded permissions; clearly document purpose and usage. |
+| **Notice and Choice** | Do users understand which permission is requested and are alternatives available? | Contextual explanation, runtime requests, no coercion. |
+| **Collection** | Is the entire contact list/album/route needed? | Pickers, limited scope, minimal accuracy/frequency. |
+| **Processing** | Can it be processed locally instead of sent to servers? | Minimize transmitted data, internal authorization, and protect memory/caches. |
+| **Sharing** | Which SDKs, vendors, and staff receive data? | Limit fields, contracts and usage policies; ability to disable unneeded flows. |
+| **Retention** | How long is device data kept? | Purpose-based retention, restrict backups and exports. |
+| **Modification / Revocation** | What happens after the user turns off a permission? | Stop new collection, handle running processes, adjust UI and sharing choices. |
+| **Data Subject Rights** | Can collected data be located, accessed, corrected, or deleted under applicable conditions? | Link data to appropriate requests, coordinate storage locations and recipients. |
+| **End of Processing** | How are temporary copies, caches, logs, backups, and vendors handled? | Controlled deletion/anonymization and verification per applicable policy. |
 
-### 12.1. Thu hồi quyền khác với rút lại đồng ý và yêu cầu xóa
+### 12.1. Revoking Permission Differs From Withdrawing Consent and Requesting Deletion
 
-Ba hành động có liên quan nhưng tác dụng khác nhau:
+Three related actions have different effects:
 
-- **Thu hồi quyền thiết bị:** hệ điều hành ngăn app đọc tiếp tài nguyên trong phạm vi liên quan.
-- **Rút lại sự đồng ý/đổi lựa chọn xử lý:** tổ chức phải áp dụng thay đổi cho những hoạt động dựa trên lựa chọn đó theo yêu cầu và nghĩa vụ phù hợp.
-- **Yêu cầu xóa dữ liệu:** xử lý dữ liệu đã lưu tại thiết bị, máy chủ, bản sao và bên nhận theo quyền và điều kiện áp dụng.
+- **Revoking device permission:** the OS blocks the app from further reading the resource within the relevant scope.
+- **Withdrawing consent / changing processing choices:** the organization must apply the change to activities relying on that choice per applicable requirements and obligations.
+- **Deletion request:** handles data stored on the device, servers, copies, and recipients per applicable rights and conditions.
 
-Ví dụ, người dùng tắt quyền vị trí sau chuyến đi. Ứng dụng phải dừng đọc GPS, nhưng tọa độ đã được upload cho chức năng theo dõi giao hàng có thể vẫn cần quy trình retention hoặc xóa riêng. Không hứa rằng “Tắt GPS là dữ liệu vị trí đã xóa hết” khi hệ thống chưa thực thi việc đó.
+For example, a user disables location permission after a trip. The app must stop reading GPS, but coordinates already uploaded for delivery tracking may still require a separate retention or deletion workflow. Do not promise "Turning off GPS deletes all location data" when the system does not enforce that.
 
-### 12.2. Bảo vệ dữ liệu cục bộ
+### 12.2. Protecting Local Data
 
-Ảnh chụp và bản ghi âm tạm có thể tồn tại ở cache, thư mục tạm, bản export hoặc cơ chế sao lưu. Nên hạn chế lưu plaintext khi không cần, sử dụng cơ chế bảo vệ dữ liệu phù hợp của hệ điều hành và xóa dữ liệu tạm sau khi hoàn tất tác vụ. Cân nhắc thông tin riêng tư trong thumbnail, file log, crash dump và bản sao đồng bộ.
+Temporary photos and audio recordings can exist in caches, temp folders, exports, or backup mechanisms. Avoid plaintext storage when unnecessary, use appropriate OS data protection mechanisms, and delete temporary data upon task completion. Consider private info in thumbnails, log files, crash dumps, and synced copies.
 
-## 13. Đánh giá tác động quyền riêng tư (Privacy Impact Assessment)
+## 13. Privacy Impact Assessment (PIA)
 
-Khi tính năng cần dữ liệu nhạy cảm, theo dõi thường xuyên, thu thập ở nền hoặc truy cập thông tin người thứ ba, tổ chức nên đánh giá tác động quyền riêng tư trước triển khai theo quy trình và nghĩa vụ áp dụng.
+When a feature requires sensitive data, frequent tracking, background collection, or access to third-party info, the organization should conduct a privacy impact assessment before deployment according to applicable procedures and obligations.
 
-### 13.1. Bảng câu hỏi đánh giá
+### 13.1. Assessment Questionnaire
 
-| Câu hỏi | Bằng chứng hoặc quyết định cần có |
+| Question | Required Evidence or Decision |
 | --- | --- |
-| Mục đích nào cần tài nguyên? | Mô tả tính năng, nhu cầu dữ liệu và lý do không thể dùng phương án ít quyền hơn. |
-| Loại quyền nào, phạm vi nào là tối thiểu? | Permission matrix theo nền tảng, foreground/background, độ chính xác, tần suất. |
-| Đã thông báo rõ chưa? | Nội dung giải thích ngữ cảnh, mô tả permission trên OS, chính sách quyền riêng tư. |
-| Người dùng có thể từ chối/thu hồi không? | Màn hình fallback, hành vi khi từ chối, luồng Settings và kết quả kiểm thử. |
-| Có dữ liệu người thứ ba không? | Đánh giá danh bạ, ảnh nhóm, ghi âm, lịch và các quyền liên quan. |
-| Dữ liệu xử lý ở đâu? | Sơ đồ luồng dữ liệu từ thiết bị qua backend, SDK, storage, bên nhận. |
-| Có đọc hoặc truyền ở nền không? | Thời lượng, cơ chế hiển thị, dừng và giới hạn tần suất. |
-| Dữ liệu được giữ và xóa thế nào? | Retention, cache, backup, export, log và quy trình xóa. |
-| Nguy cơ nếu thiết bị/SDK hoặc quyền ứng dụng bị lạm dụng? | Kịch bản rủi ro, mức độ tác động và kiểm soát bổ sung. |
-| Ai rà soát và chấp thuận? | Chủ sở hữu tính năng, kỹ thuật, an toàn thông tin và phụ trách privacy. |
+| Which purpose requires the resource? | Feature description, data need, and why a lower-permission alternative cannot be used. |
+| Which permission type and scope are minimal? | Platform permission matrix, foreground/background, accuracy, frequency. |
+| Has it been clearly disclosed? | Contextual explanation copy, OS permission strings, privacy policy. |
+| Can users deny or revoke? | Fallback screens, behavior on denial, Settings flow, and test results. |
+| Is third-party data involved? | Assessment of contacts, group photos, audio recordings, calendar, and related permissions. |
+| Where is data processed? | Data flow diagram from device through backend, SDKs, storage, recipients. |
+| Is there background reading or transmission? | Duration, visibility indicator, stop mechanism, and frequency limits. |
+| How is data retained and deleted? | Retention, cache, backup, export, logs, and deletion workflows. |
+| What if the device, SDK, or app permissions are abused? | Risk scenarios, impact severity, and additional controls. |
+| Who reviews and approves? | Feature owner, engineering, information security, and privacy lead. |
 
-**Đánh giá rủi ro còn lại** phải cụ thể. Ví dụ: cho phép vị trí gần đúng giảm mức chi tiết nhưng chuỗi vị trí qua nhiều ngày vẫn có thể tiết lộ thói quen di chuyển; mã hóa upload giảm nguy cơ nghe lén nhưng không kiểm soát được việc SDK bên nhận khai thác dữ liệu.
+**Residual risk assessment** must be specific. For example: allowing approximate location reduces granularity, yet multi-day location sequences can still reveal travel habits; encrypting uploads reduces eavesdropping risk, yet does not control how a receiving SDK exploits the data.
 
-### 13.2. Ma trận mức độ rủi ro minh họa
+### 13.2. Illustrative Risk Level Matrix
 
-| Tình huống | Khả năng ảnh hưởng quyền riêng tư | Hướng xử lý |
+| Scenario | Potential Privacy Impact | Handling Approach |
 | --- | --- | --- |
-| Chọn một ảnh bằng picker, chỉ tải khi bấm xác nhận | Thường thấp hơn quyền đọc toàn bộ thư viện | Kiểm tra metadata, quyền xem và retention ảnh đã tải. |
-| Xin toàn bộ danh bạ để gợi ý một người bạn | Cao do thu dữ liệu người thứ ba không cần thiết | Chuyển sang chọn liên hệ hoặc gửi liên kết mời. |
-| Lấy vị trí gần đúng để dự báo thời tiết theo khu vực | Có thể giảm mức nhạy cảm so với GPS chính xác | Chỉ khi dùng, cho chọn thành phố thủ công, không giữ lịch sử. |
-| Theo dõi GPS chính xác cả ngày ở nền để quảng cáo | Rủi ro cao do hành vi, vị trí và mục đích | Đánh giá lại sự cần thiết và cơ sở xử lý; ưu tiên loại bỏ hoạt động. |
-| Ghi âm cuộc gọi/tác vụ mà không làm rõ thời điểm bắt đầu | Rủi ro cao đối với người dùng và người xung quanh | Thiết kế thông báo, trạng thái ghi và kiểm soát pháp lý phù hợp. |
+| Select one photo via picker, upload only upon confirmation | Generally lower than full library read permission | Check metadata, viewing access, and retention of uploaded image. |
+| Request full contacts to suggest one friend | High due to unnecessary third-party data collection | Switch to contact picker or sending an invite link. |
+| Read approximate location for regional weather forecast | Can reduce sensitivity compared to precise GPS | While-in-use only, allow manual city selection, do not keep history. |
+| Track precise GPS all day in background for ads | High risk due to behavior, location, and purpose | Re-evaluate necessity and processing basis; prioritize eliminating the activity. |
+| Record calls/tasks without making start time clear | High risk for users and bystanders | Design notices, recording indicators, and appropriate legal controls. |
 
-Đánh giá thực tế còn phụ thuộc quy mô, số người bị ảnh hưởng, thời lượng, tính nhạy cảm của dữ liệu, đối tượng nhận và ngữ cảnh.
+Actual assessments also depend on scale, number of affected individuals, duration, data sensitivity, recipients, and context.
 
-## 14. Kiểm thử quyền thiết bị và việc sử dụng dữ liệu
+## 14. Testing Device Permissions and Data Usage
 
-Kiểm thử cần xác minh cả **hành vi OS permission** lẫn **dòng dữ liệu sau khi có quyền**. Việc nút “Từ chối” không làm ứng dụng crash là cần thiết nhưng chưa đủ.
+Testing must verify both **OS permission behavior** and **data flow after permission is granted**. Ensuring the "Deny" button does not crash the app is necessary but insufficient.
 
-### 14.1. Ma trận tình huống kiểm thử
+### 14.1. Test Case Matrix
 
-| Kịch bản | Thao tác thử | Kết quả kỳ vọng |
+| Scenario | Test Action | Expected Result |
 | --- | --- | --- |
-| Cài ứng dụng mới | Mở ứng dụng, chưa dùng chức năng nhạy cảm | Không xin hàng loạt quyền không liên quan; không tự thu dữ liệu thiết bị ngoài mục đích. |
-| Bắt đầu dùng camera | Chọn “Quét QR” lần đầu | Có giải thích đúng ngữ cảnh; chỉ xin camera khi cần. |
-| Từ chối camera | Từ chối ở hộp thoại OS | Không crash/treo; cung cấp nhập mã hoặc giải thích giới hạn. |
-| Giới hạn ảnh được chọn | Chỉ cho ứng dụng xem ảnh đã chọn | Không yêu cầu toàn bộ album nếu một ảnh đủ; không truy xuất ảnh khác. |
-| Cấp vị trí gần đúng | Chọn quyền gần đúng trên OS hỗ trợ | Hoạt động ở phạm vi phù hợp; không tự bắt buộc độ chính xác cao nếu không thiết yếu. |
-| Vị trí khi dùng ứng dụng | Chọn “When in use”/tùy chọn tương đương | Không tự theo dõi nền ngoài quyền và mục đích cho phép. |
-| Thu hồi quyền trong Settings | Cấp quyền, đưa app nền, thu hồi và quay lại | App phát hiện, dừng API liên quan, cập nhật UI và không tự xử lý dữ liệu mới. |
-| Quyền bị hệ thống hạn chế | Thiết bị có chính sách hạn chế | Thông báo trung thực và duy trì chức năng không phụ thuộc quyền. |
-| Ngắt/chuyển tác vụ | Đang ghi âm rồi người dùng dừng, đổi màn hình hoặc có sự kiện gián đoạn | Dừng/giải phóng micro theo thiết kế, không lưu hoặc tải lên bản tạm không cần. |
-| Mạng không khả dụng | Cho phép camera nhưng upload thất bại | Không log ảnh; xử lý cache tạm và retry theo chính sách, tránh tải lại ngoài ý muốn. |
-| SDK bên thứ ba | Tắt lựa chọn tracking, dùng tính năng có camera/vị trí | SDK không nhận dữ liệu ngoài mục đích và lựa chọn cho phép. |
-| Xóa dữ liệu | Người dùng yêu cầu xóa ảnh/ghi âm đã tải lên khi đủ điều kiện | Hệ thống xử lý dữ liệu online, bản sao, retention và thông báo kết quả phù hợp. |
+| Fresh app install | Open app without using sensitive features | No bulk prompting for unrelated permissions; no unauthorized background device collection. |
+| Start using camera | Select "Scan QR" for the first time | Contextual explanation shown; camera requested only when needed. |
+| Deny camera | Deny at OS dialog | No crash/freeze; provides manual code entry or explains limitation. |
+| Limit selected photos | Allow app to view only chosen photo | Does not request entire album if one photo suffices; does not access other photos. |
+| Grant approximate location | Select approximate option on supported OS | Works within appropriate scope; does not force high precision unless essential. |
+| Location while using app | Choose "When in use" / equivalent option | No unauthorized background tracking beyond permitted scope and purpose. |
+| Revoke permission in Settings | Grant permission, background app, revoke, and return | App detects change, stops related APIs, updates UI, and does not process new data. |
+| System-restricted permission | Device has restrictive policy | Honest notification and preserves features not dependent on permission. |
+| Interrupt/switch task | Recording audio when user stops, switches screens, or receives interruption | Stops/releases mic per design, does not save or upload unnecessary temporary files. |
+| Network unavailable | Camera allowed but upload fails | Does not log photo; handles temporary cache and retries per policy, avoiding unintended re-uploads. |
+| Third-party SDK | Disable tracking choice, use feature with camera/location | SDK does not receive data beyond permitted purpose and choices. |
+| Delete data | User requests deletion of uploaded photo/audio when eligible | System processes online data, copies, retention, and reports appropriate outcome. |
 
-### 14.2. Quy trình xác minh
+### 14.2. Verification Process
 
-1. **Kiểm kê quyền khai báo và API gọi thực tế** cho từng phiên bản Android/iOS được hỗ trợ.
-2. **Dùng thiết bị hoặc giả lập với tài khoản giả**; kiểm thử cả trạng thái chưa hỏi, từ chối, giới hạn, cấp đầy đủ, cấp tạm và thu hồi.
-3. **Quan sát hành vi mạng và lưu trữ**: request có chứa tọa độ, ảnh, metadata, danh bạ hay device ID không; gửi đến đúng endpoint/đối tác không?
-4. **Kiểm tra nền và vòng đời màn hình**: ứng dụng dừng, chuyển màn hình, khởi động lại, mất mạng, đổi thiết bị và cập nhật hệ điều hành.
-5. **Kiểm tra thư viện/SDK và log**: liệu crash report, analytics hoặc log có nhận nội dung tài nguyên không?
-6. **Đối chiếu với bản mô tả mục đích, chính sách quyền riêng tư và retention**; ghi nhận rủi ro chưa xử lý.
+1. **Inventory declared permissions and actual API calls** for each supported Android/iOS version.
+2. **Use real devices or emulators with test accounts**; test not-determined, denied, limited, fully granted, temporary, and revoked states.
+3. **Observe network and storage behavior**: do requests contain coordinates, photos, metadata, contacts, or device IDs; are they sent to the right endpoints/partners?
+4. **Check background and screen lifecycle**: app stop, screen transitions, restarts, offline mode, device switch, and OS updates.
+5. **Inspect libraries/SDKs and logs**: do crash reports, analytics, or logs receive resource contents?
+6. **Cross-check against purpose descriptions, privacy policy, and retention**; document unresolved risks.
 
-Với tính năng đặc thù nền tảng, nên ưu tiên kiểm tra trên thiết bị thực tế và các phiên bản OS trong phạm vi hỗ trợ. Mô phỏng quyền trên một giả lập đơn lẻ có thể không cho thấy đầy đủ hành vi phần cứng hoặc chính sách thiết bị.
+For platform-specific features, prioritize testing on physical devices across supported OS versions. Simulating permissions on a single emulator may not reveal full hardware behavior or device policies.
 
-## 15. Sai lầm phổ biến và cách khắc phục
+## 15. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xin camera/micro/vị trí ngay màn hình onboarding cho mọi người dùng | Người dùng thiếu ngữ cảnh, cảm thấy bị ép; quyền thừa | Chỉ yêu cầu khi khởi động chức năng cần quyền. |
-| Cấp quyền OS nghĩa là có thể dùng dữ liệu cho quảng cáo | Vượt mục đích và lựa chọn của người dùng | Tách logic permission khỏi cơ sở xử lý và tracking. |
-| Xin quyền đọc toàn bộ ảnh để người dùng gửi một ảnh | Tiếp cận quá nhiều nội dung riêng tư | Dùng photo picker hoặc scoped access khi phù hợp. |
-| Từ chối quyền khiến app bị khóa hoàn toàn | Gây áp lực không cần thiết, giảm khả năng sử dụng | Thiết kế fallback cho phần tính năng không phụ thuộc quyền. |
-| Chỉ kiểm tra quyền một lần trong onboarding | Quyền có thể bị thu hồi hoặc giới hạn sau này | Kiểm tra lại trước khi truy cập và khi trạng thái ứng dụng đổi. |
-| Yêu cầu vị trí nền trong khi chỉ cần địa chỉ một lần | Thu thập lộ trình/thời gian không cần thiết | Ưu tiên vị trí khi dùng hoặc nhập địa chỉ; dừng đọc sau tác vụ. |
-| Tắt quyền mà tưởng dữ liệu trên server đã bị xóa | Dữ liệu cũ vẫn tồn tại | Xây quy trình retention, truy xuất và xóa riêng. |
-| Log toàn bộ dữ liệu cảm biến để debug | Tạo bản sao dữ liệu nhạy cảm trong hệ giám sát | Log mã sự kiện/trạng thái; không lưu payload thiết bị. |
-| Gửi danh bạ cho SDK để “gợi ý bạn bè” khi chưa đánh giá | Ảnh hưởng người thứ ba, chia sẻ vượt mục đích | Chọn một liên hệ, gửi liên kết mời hoặc bỏ tính năng. |
-| Không thử trạng thái limited/restricted | Ứng dụng lỗi trên OS/thiết bị cụ thể | Test ma trận trạng thái và phiên bản hỗ trợ. |
+| Requesting camera/mic/location on onboarding screen for all users | Users lack context, feel coerced; excess permissions | Request only when launching the feature needing the permission. |
+| Assuming OS grant allows using data for ads | Exceeds user purpose and choices | Decouple permission logic from processing basis and tracking. |
+| Requesting full photo read permission so user can send one photo | Accesses excessive private content | Use photo picker or scoped access where appropriate. |
+| Denying a permission locks the entire app | Unnecessary coercion, reduced usability | Design fallbacks for features not dependent on the permission. |
+| Checking permission only once during onboarding | Permission may be revoked or limited later | Re-check before access and when app state changes. |
+| Requesting background location when only a one-time address is needed | Unnecessary route/time collection | Prefer while-in-use location or address input; stop reading after task. |
+| Assuming disabling permission deletes server data | Old data persists | Build separate retention, access, and deletion workflows. |
+| Logging full sensor data for debugging | Creates sensitive data copies in monitoring systems | Log event/status codes; do not store device payloads. |
+| Sending contacts to an SDK to "suggest friends" without review | Impacts third parties, out-of-purpose sharing | Pick a single contact, send an invite link, or drop the feature. |
+| Failing to test limited/restricted states | App breaks on specific OS/devices | Test full state matrix and supported OS versions. |
 
-## 16. Checklist cho đội sản phẩm, kỹ thuật và quyền riêng tư
+## 16. Checklist for Product, Engineering, and Privacy Teams
 
-- [ ] Đã xác định mục đích nghiệp vụ thật sự cần từng quyền thiết bị.
-- [ ] Đã kiểm kê permission khai báo, API truy cập, SDK và dữ liệu thực sự thu thập.
-- [ ] Đã so sánh phương án ít quyền hơn: picker, nhập thủ công, xử lý trên thiết bị, vị trí gần đúng.
-- [ ] Chỉ xin quyền khi người dùng kích hoạt chức năng; có giải thích dễ hiểu trước thời điểm cần.
-- [ ] Mô tả permission ở hệ điều hành, giao diện sản phẩm và chính sách quyền riêng tư nhất quán.
-- [ ] Không ép chấp thuận; có fallback cho tính năng không cần tài nguyên bị từ chối.
-- [ ] Xử lý quyền giới hạn, tạm thời, bị từ chối, bị hạn chế và bị thu hồi khi đang vận hành.
-- [ ] Không tự truy cập nền, liên tục hoặc độ chính xác cao hơn nhu cầu được đánh giá.
-- [ ] Chỉ đọc trường/dữ liệu tối thiểu; không tự thu nội dung của người thứ ba khi không cần.
-- [ ] Dữ liệu thiết bị được bảo vệ trong bộ nhớ, cache, lưu trữ cục bộ, truyền tải và backend.
-- [ ] SDK và bên thứ ba chỉ nhận dữ liệu theo mục đích, lựa chọn, hợp đồng và giới hạn đã xác định.
-- [ ] Không ghi tọa độ chính xác, nội dung ảnh/ghi âm, danh bạ vào log hoặc telemetry ngoài mục đích phù hợp.
-- [ ] Có chính sách retention, xóa bản tạm, backup và xử lý yêu cầu của chủ thể dữ liệu.
-- [ ] Có kiểm thử permission theo nền tảng, trạng thái, phiên bản OS, mạng và lifecycle ứng dụng.
-- [ ] Có đánh giá tác động quyền riêng tư đối với chức năng rủi ro cao hoặc dữ liệu nhạy cảm.
+- [ ] Defined the genuine business purpose requiring each device permission.
+- [ ] Inventoried declared permissions, accessed APIs, SDKs, and actually collected data.
+- [ ] Evaluated lower-permission alternatives: pickers, manual entry, on-device processing, approximate location.
+- [ ] Request permissions only when user triggers feature; provide clear explanation beforehand.
+- [ ] OS permission descriptions, product UI, and privacy policy are consistent.
+- [ ] No forced consent; fallbacks exist for features not requiring the denied resource.
+- [ ] Handles limited, temporary, denied, restricted, and runtime-revoked permissions.
+- [ ] No background, continuous, or higher-precision access beyond assessed need.
+- [ ] Reads only minimal fields/data; avoids collecting third-party content unnecessarily.
+- [ ] Device data is protected in memory, cache, local storage, transit, and backend.
+- [ ] SDKs and third parties receive data only per approved purpose, choices, contracts, and limits.
+- [ ] Precise coordinates, photo/audio contents, or contacts are not logged or sent to telemetry inappropriately.
+- [ ] Policies exist for retention, temporary file cleanup, backups, and handling data subject requests.
+- [ ] Tested permissions across platforms, states, OS versions, network conditions, and app lifecycle.
+- [ ] Privacy impact assessment conducted for high-risk features or sensitive data.
 
-## 17. Bài tập tình huống
+## 17. Case Study Exercise
 
-Một ứng dụng chăm sóc sức khỏe cung cấp lịch đặt hẹn, nhắc uống thuốc và tính năng tải ảnh đơn thuốc. Khi mở lần đầu, app xin quyền vị trí chính xác luôn bật, camera, truy cập tất cả ảnh, danh bạ và thông báo. Người dùng từ chối một quyền thì không vào được trang lịch hẹn. SDK analytics tự gửi tọa độ cùng ID thiết bị lên máy chủ bên thứ ba; ảnh đơn thuốc sau khi tải lên vẫn có bản sao trong thư mục cache và crash report có thể chứa nội dung đường dẫn/metadata của ảnh.
+A healthcare app provides appointment scheduling, medication reminders, and prescription photo upload. Upon first launch, the app requests always-on precise location, camera, full photo access, contacts, and notifications. If the user denies any permission, they cannot enter the appointment page. An analytics SDK automatically sends coordinates and device IDs to a third-party server; uploaded prescription photos remain cached, and crash reports may include image file paths/metadata.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định ít nhất năm rủi ro riêng tư hoặc thiết kế quyền quá rộng.
-2. Xây dựng lại luồng quyền cho tính năng “Tải ảnh đơn thuốc”.
-3. Đề xuất phương án nhắc uống thuốc mà không bắt người dùng cho phép mọi loại tracking.
-4. Nêu cách kiểm tra ứng dụng khi quyền bị thu hồi và cách xử lý dữ liệu đã tải lên.
+1. Identify at least five privacy risks or overly broad permission designs.
+2. Redesign the permission flow for the "Upload Prescription Photo" feature.
+3. Propose a medication reminder design that does not force users to allow all tracking.
+4. Explain how to test the app when permissions are revoked and how to handle already-uploaded data.
 
-**Gợi ý giải:**
+**Suggested Solution:**
 
-1. Hỏi nhiều quyền ngay onboarding thiếu ngữ cảnh; vị trí chính xác nền không phục vụ rõ mục đích đặt hẹn; quyền đọc toàn thư viện và danh bạ không cần cho tải một ảnh; khóa trang lịch khi từ chối quyền không liên quan; SDK analytics chia sẻ tọa độ và ID ngoài mục đích; cache và crash report có thể lộ dữ liệu sức khỏe.
-2. Đưa người dùng vào lịch đặt hẹn mà không cần những quyền không liên quan. Khi chọn “Tải đơn thuốc”, mở photo picker để chọn một ảnh hoặc xin camera nếu người dùng muốn chụp mới; cho xem trước, xác nhận upload, hạn chế metadata, bảo vệ nơi lưu và quy định thời gian giữ.
-3. Giải thích và xin quyền thông báo khi người dùng bật nhắc thuốc nếu hệ điều hành yêu cầu; thông báo trên màn hình khóa có nội dung tối thiểu. Không mặc định chia sẻ lịch uống thuốc với SDK quảng cáo hay đòi GPS.
-4. Thử trạng thái denied, limited, restricted, revoked và mạng gián đoạn; đối chiếu request thực tế với mục đích. Khi người dùng thu hồi quyền, ngừng đọc tài nguyên; đối với dữ liệu đã lưu, thực hiện quy trình retention, yêu cầu truy xuất hoặc xóa khi áp dụng, bao gồm cache, log, backup và bên thứ ba.
+1. Prompting multiple permissions at onboarding without context; background precise location serves no clear appointment purpose; full photo library and contacts access are unnecessary for uploading one image; locking the calendar page when an unrelated permission is denied; analytics SDK sharing coordinates and IDs out of purpose; cache and crash reports risking exposure of health data.
+2. Let users enter appointment scheduling without unrelated permissions. When selecting "Upload Prescription", open the photo picker to choose one image or request the camera only if the user wants to take a new photo; show preview, confirm upload, strip metadata, secure storage, and enforce retention duration.
+3. Explain and request notification permission when the user enables medication reminders if required by the OS; lock screen notifications use minimal content. Never share medication schedules with ad SDKs or demand GPS by default.
+4. Test denied, limited, restricted, revoked, and interrupted-network states; compare actual network requests against stated purpose. When the user revokes permission, stop reading the resource; for stored data, execute retention, access, or deletion workflows where applicable, covering cache, logs, backups, and third parties.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Quyền thiết bị quyết định khả năng truy cập kỹ thuật; Privacy by Design quyết định việc truy cập và sử dụng đó có cần thiết, minh bạch và được giới hạn hay không.** Ứng dụng nên xin quyền đúng thời điểm, đúng phạm vi, ưu tiên phương án ít xâm lấn, tôn trọng khi người dùng từ chối hoặc thu hồi và không sử dụng dữ liệu cho mục đích mới chỉ vì hệ điều hành đã cấp quyền. Sau khi truy cập, dữ liệu vẫn cần được bảo vệ xuyên suốt quá trình xử lý, chia sẻ, lưu giữ và xóa, đồng thời hỗ trợ quyền của chủ thể dữ liệu. Thiết kế tốt được chứng minh bằng hành vi thực tế của ứng dụng và SDK trên thiết bị, không chỉ bằng một hộp thoại permission.
+**Device permissions govern technical access capability; Privacy by Design governs whether that access and usage are necessary, transparent, and bounded.** Apps should request permissions just in time, with proper scope, prioritize less intrusive options, respect user denial or revocation, and never repurpose data merely because the OS granted access. After access, data must remain protected throughout processing, sharing, retention, and deletion while supporting data subject rights. Good design is proven by actual app and SDK behavior on the device, not merely by a permission dialog.

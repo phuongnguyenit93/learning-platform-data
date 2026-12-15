@@ -1,60 +1,60 @@
-# Device binding — Liên kết thiết bị với tài khoản và phiên xác thực
+# Device binding — Linking devices to accounts and authentication sessions
 
-## 1. Device binding là gì?
+## 1. What is device binding?
 
-**Device binding** (liên kết thiết bị) là quá trình gắn một thiết bị hoặc một khóa mật mã được tạo trên thiết bị với một tài khoản, ứng dụng hoặc phiên xác thực. Sau khi liên kết, server có thể yêu cầu thiết bị chứng minh quyền kiểm soát khóa riêng tương ứng trước khi cho phép một số thao tác. Mục tiêu là nhận biết một thiết bị đã được đăng ký và giảm nguy cơ kẻ khác chỉ sao chép mật khẩu hoặc token rồi sử dụng từ một thiết bị khác.
+**Device binding** is the process of associating a device or a cryptographic key generated on a device with an account, application, or authentication session. Once bound, the server can require the device to prove control over the corresponding private key before permitting certain operations. The goal is to recognize a registered device and reduce the risk of an adversary merely copying a password or token and using it from another device.
 
-Ví dụ: người dùng đăng nhập ứng dụng ngân hàng bằng passkey. Ứng dụng tạo một cặp khóa riêng/public key trong vùng lưu trữ an toàn của hệ điều hành. Server lưu public key cùng tài khoản và định danh binding. Ở những lần truy cập sau, server gửi challenge; ứng dụng yêu cầu thiết bị ký challenge bằng private key. Server xác minh chữ ký và trạng thái binding trước khi tiếp tục.
+For example, a user logs into a banking app using a passkey. The app generates a private/public key pair inside the operating system's secure storage. The server stores the public key alongside the account and a binding identifier. On subsequent visits, the server sends a challenge; the app asks the device to sign the challenge using the private key. The server verifies the signature and binding status before proceeding.
 
-Trong chương **Authentication trong mobile** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, device binding kết nối credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần hiểu ranh giới tin cậy giữa app, hệ điều hành, phần cứng bảo vệ khóa, server và người dùng; phòng chống phishing, replay, giả mạo thiết bị và lạm dụng đăng nhập.
+Within the **Mobile authentication** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, device binding connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners need to understand the trust boundaries across the app, OS, key-protection hardware, server, and user, while defending against phishing, replay, device spoofing, and login abuse.
 
-**Device binding không tự chứng minh người đang cầm thiết bị là chủ tài khoản.** Nó chứng minh một bên đang kiểm soát khóa hoặc authenticator đã liên kết, trong phạm vi mà hệ thống có thể tin cậy. Người dùng vẫn cần authentication phù hợp; ứng dụng vẫn cần authorization cho từng hành động.
+**Device binding does not by itself prove that the person holding the device is the account owner.** It proves that a party controls the bound key or authenticator, within the limits of what the system can trust. Users still require appropriate authentication, and applications still require per-action authorization.
 
-## 2. Device binding khác device fingerprinting như thế nào?
+## 2. How does device binding differ from device fingerprinting?
 
-Hai khái niệm thường bị nhầm:
+These two concepts are frequently confused:
 
-| Khái niệm | Cách hoạt động | Giá trị bảo mật và giới hạn |
+| Concept | How it works | Security value and limitations |
 | --- | --- | --- |
-| **Device binding** | Liên kết tài khoản với credential/khóa mật mã trên thiết bị; thiết bị chứng minh quyền kiểm soát private key. | Có bằng chứng mật mã có thể xác minh; phụ thuộc bảo vệ khóa, enrollment và trạng thái thu hồi. |
-| **Device fingerprinting** | Kết hợp tín hiệu như model, OS, browser, IP, font hoặc thuộc tính môi trường để tạo dấu hiệu nhận diện. | Chỉ là tín hiệu xác suất; có thể thay đổi, giả mạo, trùng lặp và gây rủi ro quyền riêng tư. |
-| **Device attestation** | Nền tảng cung cấp bằng chứng về app/device/key theo một cơ chế attestation. | Có thể tăng độ tin cậy về môi trường hoặc nguồn gốc khóa; không chứng minh tuyệt đối người dùng hay thiết bị không bị xâm nhập. |
-| **Device posture** | Đánh giá trạng thái quản lý và bảo vệ thiết bị, ví dụ OS version hoặc chính sách MDM. | Hữu ích cho risk policy nếu nguồn posture được xác minh; không thay thế user authentication. |
+| **Device binding** | Associates an account with a cryptographic key/credential on the device; the device proves possession of the private key. | Provides verifiable cryptographic proof; depends on key protection, enrollment, and revocation state. |
+| **Device fingerprinting** | Combines signals such as model, OS, browser, IP, fonts, or environment attributes to form a recognition marker. | Probabilistic signal only; mutable, spoofable, non-unique, and carries privacy risks. |
+| **Device attestation** | Platform provides evidence about the app/device/key under an attestation mechanism. | Can increase confidence in the environment or key provenance; does not conclusively prove user identity or absence of compromise. |
+| **Device posture** | Evaluates device management and security state, such as OS version or MDM policy. | Useful for risk policies if the posture source is verified; does not replace user authentication. |
 
-Không dùng fingerprint làm khóa định danh bảo mật duy nhất. IP, user agent, model, kích thước màn hình hoặc advertising ID có thể thay đổi và không chứng minh quyền kiểm soát một bí mật. Device binding dựa trên khóa mật mã mạnh hơn, nhưng vẫn cần kiểm tra credential status, account status và policy.
+Do not use fingerprints as a sole security identity key. IP, user agent, model, screen size, or advertising ID can change and do not prove control of a secret. Cryptographic key-based device binding is stronger, but still requires checking credential status, account status, and policy.
 
-## 3. Device binding giải quyết vấn đề nào?
+## 3. What problems does device binding solve?
 
-Một binding được thiết kế đúng có thể hỗ trợ:
+A properly designed binding can help:
 
-- Chứng minh một request đến từ bên giữ private key đã đăng ký.
-- Giảm nguy cơ token bearer bị sao chép rồi dùng trên thiết bị khác, nếu token hoặc request được ràng buộc với khóa.
-- Nhận biết thiết bị đã đăng ký để áp dụng policy hoặc giảm ma sát đăng nhập.
-- Hỗ trợ xác minh lại trước hành động nhạy cảm.
-- Quản lý danh sách thiết bị và thu hồi khóa khi mất thiết bị.
-- Phân biệt thiết bị cá nhân, thiết bị doanh nghiệp và workload theo policy.
+- Prove a request originates from the party holding the registered private key.
+- Reduce the risk of a copied bearer token being used on another device, if the token or request is bound to the key.
+- Recognize registered devices to enforce policies or reduce sign-in friction.
+- Support re-verification prior to sensitive actions.
+- Manage a device inventory and revoke keys when a device is lost.
+- Distinguish personal devices, corporate devices, and workloads per policy.
 
-Device binding không tự giải quyết:
+Device binding does not by itself solve:
 
-- Mật khẩu bị phishing trước khi thiết bị được liên kết.
-- Malware điều khiển app hoặc thiết bị hợp lệ để ký request thay attacker.
-- Người dùng bị lừa phê duyệt thao tác trên thiết bị đã đăng ký.
-- Recovery yếu cho phép attacker liên kết thiết bị của họ.
-- Session/token cũ vẫn còn hiệu lực sau khi binding bị thu hồi.
-- Lạm dụng quyền trong ứng dụng sau khi xác thực thành công.
+- Passwords phished before the device was bound.
+- Malware controlling a legitimate app or device to sign requests on an attacker's behalf.
+- Users tricked into approving operations on a registered device.
+- Weak recovery allowing an attacker to bind their own device.
+- Old sessions/tokens remaining valid after a binding is revoked.
+- Privilege abuse inside the app after successful authentication.
 
-Vì vậy, binding là một thành phần của authentication architecture, không phải một cơ chế thay thế MFA, authorization, session management hoặc incident response.
+Therefore, binding is one component of authentication architecture, not a replacement for MFA, authorization, session management, or incident response.
 
-## 4. Mô hình ranh giới tin cậy
+## 4. Trust boundary model
 
-Một luồng device binding thường gồm người dùng, mobile app, hệ điều hành, phần cứng bảo vệ khóa và server:
+A device binding flow typically involves the user, mobile app, OS, key-protection hardware, and server:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"]
+    U["User"]
     APP["Mobile app"]
     OS["OS keystore<br/>Keychain / Keystore"]
-    HW["Secure hardware<br/>nếu có"]
+    HW["Secure hardware<br/>if available"]
     API["Binding API / Identity server"]
     DB[("Credential registry<br/>public key + status")]
     RP["Resource server"]
@@ -67,125 +67,125 @@ flowchart LR
     RP <--> DB
 ~~~
 
-Mobile app điều phối thao tác nhưng không nên đọc hoặc xuất private key. Hệ điều hành cung cấp API quản lý khóa; phần cứng bảo mật có thể thực hiện ký bên trong vùng bảo vệ. Server tạo challenge, xác minh proof và lưu trạng thái binding.
+The mobile app orchestrates operations but should not read or export the private key. The OS provides key management APIs; secure hardware can execute signing inside a protected boundary. The server generates challenges, verifies proofs, and stores binding state.
 
-Các ranh giới cần xem xét:
+Boundaries to evaluate:
 
-- **App process:** có thể bị instrument, debug, hook hoặc điều khiển trên thiết bị đã compromise.
-- **OS keystore:** bảo vệ key theo khả năng nền tảng và cấu hình; không phải mọi key đều hardware-backed.
-- **Secure hardware:** giảm khả năng trích xuất key, nhưng không ngăn malware yêu cầu ký khi thiết bị đang hoạt động.
-- **Network:** request và response phải được bảo vệ bằng TLS; proof cần ràng buộc đúng request.
-- **Server registry:** là nguồn authoritative cho public key, trạng thái, owner và policy.
-- **User interaction:** người dùng cần hiểu lúc nào đang đăng ký thiết bị hoặc phê duyệt thao tác nhạy cảm.
+- **App process:** can be instrumented, debugged, hooked, or controlled on a compromised device.
+- **OS keystore:** protects keys according to platform capability and configuration; not every key is hardware-backed.
+- **Secure hardware:** raises the difficulty of key extraction, but does not stop malware from requesting signatures while the device is active.
+- **Network:** requests and responses must be protected by TLS; proofs must bind to the exact request.
+- **Server registry:** is the authoritative source for public keys, status, owners, and policy.
+- **User interaction:** users must understand when they are enrolling a device or approving a sensitive action.
 
-Không tin trạng thái binding do app tự khai như trusted_device=true. Server phải tự xác minh proof và tra trạng thái credential.
+Never trust a self-asserted binding flag like `trusted_device=true` sent by the app. The server must independently verify the proof and look up credential status.
 
-## 5. Các thành phần của một device binding
+## 5. Components of a device binding
 
-Một bản ghi binding có thể chứa:
+A binding record may contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Binding ID | Định danh bản ghi liên kết duy nhất ở server. |
-| Principal/subject | Tài khoản hoặc danh tính sở hữu binding. |
-| Tenant | Phạm vi tổ chức nếu hệ thống multi-tenant. |
-| Credential/key ID | Chọn public key hoặc credential đã đăng ký. |
-| Public key | Xác minh chữ ký proof-of-possession. |
-| Key algorithm/parameters | Xác định thuật toán và loại khóa được phép. |
-| Platform/app metadata | OS, app version, app identifier ở mức cần thiết. |
-| Attestation reference | Kết quả hoặc metadata attestation nếu policy sử dụng. |
-| Created/last-used time | Hỗ trợ quản lý vòng đời và điều tra. |
-| Status/version | Pending, active, suspended, revoked hoặc replaced. |
-| Risk/policy labels | Phân loại theo policy, không phải khẳng định tuyệt đối về thiết bị. |
+| Binding ID | Unique binding record identifier on the server. |
+| Principal/subject | Account or identity owning the binding. |
+| Tenant | Organizational scope in multi-tenant systems. |
+| Credential/key ID | Selects the registered public key or credential. |
+| Public key | Verifies proof-of-possession signatures. |
+| Key algorithm/parameters | Specifies permitted algorithms and key types. |
+| Platform/app metadata | Minimal necessary OS, app version, and app identifier. |
+| Attestation reference | Attestation results or metadata if used by policy. |
+| Created/last-used time | Supports lifecycle management and investigation. |
+| Status/version | Pending, active, suspended, revoked, or replaced. |
+| Risk/policy labels | Policy classifications, not absolute claims about the device. |
 
-Không lưu private key ở server. Không lưu dữ liệu sinh trắc học thô. Metadata thiết bị cần được giảm thiểu để tránh tạo kho theo dõi người dùng quá mức.
+Never store private keys on the server. Never store raw biometric data. Minimize device metadata to avoid building an excessive user-tracking store.
 
-## 6. Tạo khóa trên thiết bị mobile
+## 6. Key generation on mobile devices
 
-Ứng dụng nên tạo key pair bằng API mật mã và kho khóa của nền tảng, thay vì tự sinh private key rồi lưu vào file, preferences hoặc database ứng dụng.
+Apps should generate key pairs using platform cryptographic APIs and key stores rather than generating private keys manually and storing them in app files, preferences, or databases.
 
 ### Android
 
-Android Keystore cho phép ứng dụng tạo và sử dụng khóa mà private key có thể không xuất được khỏi môi trường quản lý khóa. Tùy thiết bị và cấu hình, khóa có thể được bảo vệ bằng software-backed keystore, Trusted Execution Environment (TEE) hoặc StrongBox. Ứng dụng cần kiểm tra security level thực tế và không giả định mọi thiết bị đều có phần cứng bảo mật.
+Android Keystore enables apps to generate and use keys whose private key material may not be exportable from the key management environment. Depending on device and configuration, keys may be protected by a software-backed keystore, Trusted Execution Environment (TEE), or StrongBox. Apps must inspect the actual security level rather than assuming every device has secure hardware.
 
-Các điểm cần xem xét:
+Points to consider:
 
-- Chọn thuật toán/key size được nền tảng và server hỗ trợ.
-- Đặt key purpose, digest và padding allowlist rõ ràng.
-- Cấu hình yêu cầu user authentication nếu policy cần người dùng mở khóa thao tác ký.
-- Xử lý key invalidation khi thay đổi sinh trắc/PIN theo chính sách của key.
-- Nếu cần attestation, kiểm tra chain và security properties ở server theo policy.
-- Không xuất private key hoặc đưa key material vào log/crash report.
+- Choose algorithms and key sizes supported by both platform and server.
+- Explicitly set key purpose, digest, and padding allowlists.
+- Configure user authentication requirements if policy requires user unlock for signing.
+- Handle key invalidation on biometric/PIN changes according to the key policy.
+- If attestation is needed, verify the certificate chain and security properties on the server per policy.
+- Never export private keys or log key material in logs or crash reports.
 
 ### iOS
 
-Ứng dụng có thể dùng Keychain và Secure Enclave cho các loại khóa được nền tảng hỗ trợ. Secure Enclave có thể tạo và sử dụng private key mà ứng dụng không đọc được trực tiếp. Keychain access control có thể yêu cầu passcode hoặc user presence/biometric theo policy.
+Apps can use Keychain and Secure Enclave for platform-supported key types. Secure Enclave can generate and use private keys that the app cannot read directly. Keychain access control can require a passcode or user presence/biometrics per policy.
 
-Các điểm cần xem xét:
+Points to consider:
 
-- Chọn key type và access control phù hợp.
-- Cân nhắc ThisDeviceOnly khi credential không nên di chuyển qua backup/restore.
-- Xử lý trường hợp key không còn khả dụng sau khi đổi passcode, sinh trắc hoặc thay đổi thiết bị.
-- Phân biệt key dùng cho device binding với passkey/WebAuthn do hệ sinh thái quản lý.
-- Không coi Face ID/Touch ID là dữ liệu được gửi tới server; xác minh sinh trắc diễn ra cục bộ và chỉ kết quả mở khóa thao tác được thể hiện qua hành vi của authenticator.
+- Select an appropriate key type and access control.
+- Consider `ThisDeviceOnly` when credentials should not migrate across backups/restores.
+- Handle cases where keys become unavailable after passcode changes, biometric changes, or device changes.
+- Distinguish keys used for device binding from ecosystem-managed passkeys/WebAuthn credentials.
+- Do not treat Face ID/Touch ID as data sent to the server; biometric verification occurs locally, and only operation authorization is reflected via authenticator behavior.
 
-### Không phải mọi khóa đều hardware-backed
+### Not all keys are hardware-backed
 
-Thiết bị cũ, emulator, cấu hình OS hoặc API khác nhau có thể cung cấp mức bảo vệ khác nhau. Server cần nhận và đánh giá attestation/security level nếu policy yêu cầu; nếu không có bằng chứng, áp dụng mức assurance thấp hơn hoặc từ chối các hành động cần thiết bị bảo vệ phần cứng.
+Older devices, emulators, OS configurations, or differing APIs can provide different levels of protection. The server must receive and evaluate attestation/security levels if required by policy; absent proof, apply lower assurance or reject actions requiring hardware-protected devices.
 
-Không tự suy luận hardware-backed chỉ từ model thiết bị, OS version hoặc một cờ do app gửi.
+Do not infer hardware backing solely from device model, OS version, or a client-reported flag.
 
-## 7. Quy trình đăng ký device binding
+## 7. Device binding enrollment process
 
-Một luồng enrollment tham khảo:
+A reference enrollment flow:
 
-1. Người dùng đăng nhập bằng phương thức hiện có và hoàn tất step-up nếu policy yêu cầu.
-2. App yêu cầu server tạo enrollment transaction gắn với principal, tenant, session, purpose và expiry.
-3. Server trả challenge ngẫu nhiên cùng thông tin transaction.
-4. App yêu cầu OS keystore tạo key pair; private key được giữ trong vùng lưu trữ phù hợp.
-5. App gửi public key, key metadata và attestation nếu policy yêu cầu.
-6. Server kiểm tra transaction, challenge, app/platform evidence và quyền đăng ký.
-7. Server lưu public key ở trạng thái pending.
-8. App ký challenge hoặc một nonce xác nhận possession bằng private key.
-9. Server xác minh proof, consume challenge và kích hoạt binding nguyên tử.
-10. Server thông báo thiết bị mới đã được liên kết.
+1. The user signs in with an existing method and completes step-up if required by policy.
+2. The app asks the server to create an enrollment transaction bound to principal, tenant, session, purpose, and expiry.
+3. The server returns a random challenge along with transaction details.
+4. The app asks the OS keystore to generate a key pair; the private key stays in appropriate storage.
+5. The app submits the public key, key metadata, and attestation if policy requires.
+6. The server validates the transaction, challenge, app/platform evidence, and enrollment permissions.
+7. The server stores the public key in a `pending` state.
+8. The app signs the challenge or a possession-confirmation nonce using the private key.
+9. The server verifies the proof, consumes the challenge, and activates the binding atomically.
+10. The server notifies that a new device has been linked.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Mobile app
     participant K as OS keystore
     participant S as Binding server
-    U->>A: Chọn liên kết thiết bị
-    A->>S: Bắt đầu enrollment sau step-up
+    U->>A: Select link device
+    A->>S: Start enrollment after step-up
     S-->>A: Transaction ID + challenge
-    A->>K: Tạo key pair
+    A->>K: Generate key pair
     K-->>A: Public key + key reference
     A->>S: Public key + metadata/attestation
-    S->>S: Kiểm tra transaction và policy
-    S-->>A: Challenge xác nhận possession
-    A->>K: Ký challenge
+    S->>S: Validate transaction and policy
+    S-->>A: Possession-confirmation challenge
+    A->>K: Sign challenge
     K-->>A: Signature
     A->>S: Proof-of-possession
-    S->>S: Verify và consume challenge
+    S->>S: Verify and consume challenge
     S->>S: Activate binding
     S-->>A: Binding active
 ~~~
 
-Không kích hoạt chỉ vì app đã gửi public key. Server phải xác minh người gửi có quyền kiểm soát private key tương ứng và transaction vẫn hợp lệ.
+Do not activate simply because the app submitted a public key. The server must verify that the sender controls the corresponding private key and that the transaction remains valid.
 
-## 8. Challenge và proof-of-possession
+## 8. Challenges and proof-of-possession
 
-Challenge phải được tạo bằng CSPRNG, khó đoán, có thời hạn ngắn và dùng một lần. Nó cần được ràng buộc với:
+Challenges must be generated via a CSPRNG, unpredictable, short-lived, and single-use. They should be bound to:
 
-- Binding enrollment hoặc request cụ thể.
-- Principal và tenant.
-- Session đã xác minh.
-- Purpose: enroll, authenticate, approve action hoặc recover.
-- Audience/server dự kiến.
-- Thời hạn và transaction state.
+- Specific binding enrollment or request.
+- Principal and tenant.
+- Verified session.
+- Purpose: enroll, authenticate, approve action, or recover.
+- Intended audience/server.
+- Expiration and transaction state.
 
-Proof nên bao phủ challenge cùng ngữ cảnh quan trọng. Ví dụ:
+Proof should cover the challenge alongside critical context. For example:
 
 ~~~text
 proof_payload =
@@ -201,20 +201,20 @@ proof_payload =
 signature = Sign(device_private_key, proof_payload)
 ~~~
 
-Server kiểm tra chữ ký bằng public key đã đăng ký hoặc public key đang chờ enrollment, sau đó consume challenge nguyên tử. Không chấp nhận cùng một challenge lần thứ hai. Không cho client đổi purpose hoặc audience sau khi server đã tạo transaction.
+The server verifies the signature using the registered or pending-enrollment public key, then consumes the challenge atomically. Never accept the same challenge twice. Never allow the client to alter `purpose` or `audience` after the server has created the transaction.
 
-Trong request thực tế, cần canonicalization rõ ràng và tránh đưa dữ liệu cá nhân không cần thiết vào payload ký. Challenge không cần bí mật sau khi phát hành; giá trị của nó nằm ở tính không đoán được, one-time use và ràng buộc giao dịch.
+In real requests, use explicit canonicalization and avoid placing unnecessary personal data inside signed payloads. Challenges need not remain secret once issued; their value lies in unpredictability, single-use semantics, and transaction binding.
 
-## 9. Xác thực request bằng khóa đã liên kết
+## 9. Authenticating requests with a bound key
 
-Sau enrollment, server có thể yêu cầu app ký request hoặc challenge mới để chứng minh possession. Proof-of-possession có thể bao phủ:
+After enrollment, the server can require the app to sign requests or fresh challenges to prove possession. Proof-of-possession can cover:
 
-- Key ID và binding ID.
-- Session hoặc token reference.
-- HTTP method và canonical path.
+- Key ID and binding ID.
+- Session or token reference.
+- HTTP method and canonical path.
 - Body hash.
 - Audience/resource.
-- Sequence number hoặc nonce.
+- Sequence number or nonce.
 - Timestamp.
 - Purpose/action.
 
@@ -233,180 +233,180 @@ canonical_request =
 proof = Sign(device_private_key, canonical_request)
 ~~~
 
-Server xác minh signature, credential status, timestamp/nonce/sequence và authorization trước khi xử lý. Nếu dùng sequence number, replay state phải được lưu và cập nhật nguyên tử. Nếu dùng nonce, nonce phải được consume một lần. Không chỉ kiểm tra chữ ký rồi chấp nhận cùng một request vô hạn.
+The server verifies the signature, credential status, timestamp/nonce/sequence, and authorization before processing. If sequence numbers are used, replay state must be persisted and updated atomically. If nonces are used, each nonce must be consumed once. Do not merely check the signature and accept the same request indefinitely.
 
-## 10. Device binding và token/session binding
+## 10. Device binding and token/session binding
 
-Access token kiểu bearer có thể được sử dụng bởi bất kỳ bên nào nắm giữ token, nếu resource server chấp nhận nó. Device binding có thể bổ sung proof-of-possession để giảm rủi ro token bị sao chép đơn thuần.
+Bearer access tokens can be used by any party holding the token if the resource server accepts them. Device binding can add proof-of-possession to reduce the risk of plain token copying.
 
-Các cách triển khai có thể gồm:
+Implementation approaches include:
 
-- **DPoP:** client tạo proof JWT bằng private key cho request/token theo profile DPoP; server kiểm tra proof, method, URI, thời gian, jti và ràng buộc token.
-- **mTLS-bound token:** token gắn với client certificate; phù hợp hơn với một số workload hoặc môi trường có TLS client certificate.
-- **Application-specific request signing:** app ký request bằng key đã đăng ký, với protocol canonicalization và replay defense được thiết kế rõ.
+- **DPoP:** the client creates a proof JWT with its private key for requests/tokens per the DPoP profile; the server verifies the proof, method, URI, time, `jti`, and token binding.
+- **mTLS-bound tokens:** tokens bound to a client certificate; better suited to certain workloads or environments with TLS client certificates.
+- **Application-specific request signing:** the app signs requests with a registered key, using well-defined protocol canonicalization and replay defense.
 
-Không tự gọi một token là device-bound chỉ vì app lưu token trong Keychain/Keystore. Token vẫn có thể là bearer token nếu resource server không yêu cầu proof tương ứng.
+Do not call a token device-bound merely because the app stores it in Keychain/Keystore. A token remains a bearer token if the resource server does not enforce the corresponding proof.
 
-### Bảo vệ session
+### Protecting the session
 
-Ứng dụng có thể giữ refresh token trong kho an toàn của OS và yêu cầu proof bằng khóa thiết bị khi refresh hoặc gọi API. Server cần ràng buộc token family với binding/key ID và thu hồi khi thiết bị bị mất. Chỉ lưu token trong secure storage không ngăn malware điều khiển app hợp lệ sử dụng token.
+The app can keep the refresh token in OS secure storage and require a device-key proof when refreshing or calling APIs. The server must bind the token family to the binding/key ID and revoke it if the device is lost. Storing a token in secure storage alone does not stop malware from controlling the legitimate app to use the token.
 
-## 11. Attestation: bằng chứng về app và thiết bị
+## 11. Attestation: evidence about the app and device
 
-Attestation là một dạng bằng chứng do nền tảng hoặc phần cứng tạo ra để giúp server đánh giá nguồn gốc khóa, app instance hoặc trạng thái môi trường. Attestation không đồng nghĩa với device binding và cũng không chứng minh tuyệt đối thiết bị không bị compromise.
+Attestation is evidence generated by the platform or hardware to help the server assess key provenance, app instance, or environment state. Attestation is not synonymous with device binding, nor does it conclusively prove a device is uncompromised.
 
 ### Android
 
-Android Key Attestation có thể cung cấp chứng thư attestation mô tả thuộc tính của khóa và môi trường tạo khóa. Server cần xác minh certificate chain, challenge, application identity và security level theo hướng dẫn nền tảng, đồng thời xử lý root of trust, patch level và chính sách thiết bị.
+Android Key Attestation can supply an attestation certificate describing key properties and the key-generation environment. The server must verify the certificate chain, challenge, application identity, and security level per platform guidance, while handling root of trust, patch level, and device policies.
 
-Google Play Integrity có thể cung cấp verdict về app/device integrity theo điều kiện dịch vụ. Verdict cần được xác minh ở backend và diễn giải theo policy; không tin payload do client tự khai hoặc cache vô thời hạn.
+Google Play Integrity can provide verdicts on app/device integrity under its terms of service. Verdicts must be verified on the backend and interpreted under policy; never trust client-asserted payloads or cache verdicts indefinitely.
 
 ### Apple
 
-App Attest cho phép server xác minh một app instance thông qua key và attestation/assertion theo cơ chế của Apple. DeviceCheck cung cấp tín hiệu thiết bị theo một mục đích khác. Cần dùng đúng API, xác minh challenge và assertion ở server, quản lý counter/anti-replay theo đặc tả.
+App Attest allows the server to verify an app instance via keys and Apple's attestation/assertion mechanisms. DeviceCheck provides device-level signals for a different purpose. Use the proper APIs, verify challenges and assertions server-side, and manage counters/anti-replay per specification.
 
-App Attest không phải một chứng chỉ phổ quát chứng minh mọi thuộc tính phần cứng của thiết bị. Nó hỗ trợ đánh giá app instance và tính toàn vẹn trong phạm vi dịch vụ cung cấp.
+App Attest is not a universal certificate proving every hardware property of the device. It assists in evaluating app instances and integrity within the scope of the service provided.
 
-### Cách sử dụng an toàn
+### Safe usage
 
-- Xác minh attestation ở backend, không chỉ ở client.
-- Kiểm tra challenge freshness và chống replay.
-- Pin trust roots/metadata theo hướng dẫn nền tảng và có quy trình rotation.
-- Xử lý trường hợp không hỗ trợ attestation theo policy, không tự nâng assurance.
-- Không thu thập metadata quá mức cần thiết.
-- Có chiến lược cho emulator, thiết bị cũ, thiết bị doanh nghiệp và môi trường accessibility.
-- Định kỳ cập nhật verifier khi nền tảng thay đổi chain, API hoặc semantics.
+- Verify attestation on the backend, not only on the client.
+- Check challenge freshness and prevent replay.
+- Pin trust roots/metadata per platform guidance with a rotation process.
+- Handle unsupported attestation per policy without self-promoting assurance.
+- Avoid collecting more metadata than necessary.
+- Define strategies for emulators, older devices, enterprise devices, and accessibility environments.
+- Periodically update verifiers when platforms change chains, APIs, or semantics.
 
-## 12. Device binding không thay thế user authentication
+## 12. Device binding does not replace user authentication
 
-Thiết bị đã liên kết có thể được mượn, bị đánh cắp hoặc bị điều khiển từ xa. Việc app ký thành công chứng minh private key có thể được sử dụng, nhưng không nhất thiết chứng minh người dùng đang hiện diện hoặc có ý định thực hiện thao tác.
+A bound device can be borrowed, stolen, or remotely controlled. Successful signing by the app proves the private key could be used, but does not necessarily prove the user is present or intends the operation.
 
-Có thể kết hợp:
+Combine with:
 
-- Local user verification bằng PIN/biometric để mở khóa thao tác ký.
-- Passkey/WebAuthn với user verification theo policy.
-- Reauthentication/step-up cho hành động nhạy cảm.
-- Transaction confirmation hiển thị rõ dữ liệu người dùng sắp phê duyệt.
-- Risk-based authentication và session freshness.
+- Local user verification via PIN/biometrics to unlock signing operations.
+- Passkey/WebAuthn with user verification per policy.
+- Re-authentication/step-up for sensitive actions.
+- Transaction confirmation clearly displaying data the user is about to approve.
+- Risk-based authentication and session freshness.
 
-Sinh trắc học thường được xác minh cục bộ bởi OS/authenticator. Server không cần và không nên nhận ảnh vân tay hoặc dữ liệu khuôn mặt thô. Server nhận kết quả của giao thức xác thực hoặc proof được tạo sau khi thao tác cục bộ được cho phép.
+Biometrics are typically verified locally by the OS/authenticator. The server does not need and should not receive raw fingerprint images or facial data. The server receives the authentication protocol output or a proof produced after local authorization succeeded.
 
-Không coi một lần mở khóa điện thoại từ nhiều giờ trước là bằng chứng đủ cho mọi giao dịch. Policy có thể yêu cầu user verification mới hoặc xác thực lại.
+Do not treat a phone unlock from hours ago as sufficient proof for every transaction. Policy may require fresh user verification or re-authentication.
 
-## 13. Mobile OAuth/OIDC và device binding
+## 13. Mobile OAuth/OIDC and device binding
 
-Ứng dụng mobile thường là **public client**: binary được cài trên thiết bị người dùng nên không thể giữ client secret tĩnh như confidential server. Với OAuth/OIDC:
+Mobile apps are typically **public clients**: binaries installed on user devices cannot hold static client secrets like confidential servers. For OAuth/OIDC:
 
-- Dùng Authorization Code Flow với PKCE.
-- Thực hiện đăng nhập qua external user-agent theo hướng dẫn cho native apps.
-- Dùng redirect URI đã đăng ký và xác minh state/nonce.
-- Không nhúng client secret vào app.
-- Bảo vệ token trong OS secure storage và giảm thời gian lưu khi phù hợp.
-- Dùng sender-constrained token hoặc request signing nếu server và SDK hỗ trợ.
-- Ràng buộc binding với đúng issuer, client, audience và account.
+- Use Authorization Code Flow with PKCE.
+- Perform sign-in through an external user-agent per native app guidance.
+- Use registered redirect URIs and verify `state`/`nonce`.
+- Do not embed a client secret in the app.
+- Protect tokens in OS secure storage and minimize retention when appropriate.
+- Use sender-constrained tokens or request signing if supported by server and SDK.
+- Bind the binding to the exact issuer, client, audience, and account.
 
-Device binding không thay thế PKCE. PKCE bảo vệ authorization code trong luồng OAuth; device binding chứng minh quyền kiểm soát khóa đã đăng ký cho các request hoặc session cụ thể. Hai cơ chế giải quyết các rủi ro khác nhau.
+Device binding does not replace PKCE. PKCE protects the authorization code during the OAuth flow; device binding proves control over a registered key for specific requests or sessions. The two mechanisms address different risks.
 
-Không đặt access token hoặc refresh token trong URL, clipboard, analytics hoặc log. Không dùng custom embedded webview để thu mật khẩu IdP. Nếu app dùng BFF hoặc backend trung gian, phải xác định rõ binding ở phía mobile, backend và resource server.
+Do not place access tokens or refresh tokens in URLs, clipboards, analytics, or logs. Do not use custom embedded WebViews to collect IdP passwords. If the app uses a BFF or intermediary backend, clearly define bindings across mobile, backend, and resource servers.
 
-## 14. Device binding trong multi-device và multi-tenant
+## 14. Device binding in multi-device and multi-tenant setups
 
-Một tài khoản có thể liên kết nhiều thiết bị. Mỗi thiết bị nên có binding/key riêng để có thể thu hồi độc lập:
+An account may link multiple devices. Each device should have its own binding/key so it can be revoked independently:
 
-| Thiết kế | Ưu điểm | Rủi ro/đánh đổi |
+| Design | Pros | Risks/trade-offs |
 | --- | --- | --- |
-| Một key cho mỗi thiết bị/app installation | Thu hồi và audit từng thiết bị. | Cần quản lý inventory và lifecycle. |
-| Một key dùng chung trên nhiều thiết bị | Triển khai đơn giản hơn trong một số hệ thống. | Khó xác định thiết bị nào bị lộ; blast radius lớn. |
-| Một binding cho mỗi tenant/client | Tách phạm vi tổ chức và ứng dụng. | Cần kiểm tra tenant membership và audience chặt chẽ. |
+| One key per device/app installation | Per-device revocation and auditing. | Requires inventory and lifecycle management. |
+| One shared key across devices | Simpler rollout in some systems. | Hard to pinpoint compromised device; large blast radius. |
+| One binding per tenant/client | Separates organizational and app scopes. | Requires strict tenant membership and audience checks. |
 
-Không dùng chung key giữa người dùng, tenant hoặc môi trường production/staging. Key ID không phải bí mật, nhưng phải được ràng buộc với đúng owner và scope ở server.
+Never share keys across users, tenants, or production/staging environments. A Key ID is not a secret, but must be bound to the right owner and scope on the server.
 
 ### Device inventory
 
-Giao diện quản lý thiết bị có thể hiển thị:
+Device management interfaces may display:
 
-- Tên thiết bị do người dùng đặt.
-- Nền tảng và phiên bản app ở mức cần thiết.
-- Thời điểm liên kết và lần sử dụng gần nhất.
-- Trạng thái active/suspended/revoked.
-- Các session hoặc credential liên quan nếu policy cho phép.
+- User-assigned device name.
+- Platform and app version at a minimal necessary level.
+- Time linked and last used.
+- Active/suspended/revoked status.
+- Associated sessions or credentials if permitted by policy.
 
-Không hiển thị public key đầy đủ, attestation certificate chain hoặc metadata nhạy cảm cho người dùng phổ thông nếu không cần. Cho phép người dùng thu hồi thiết bị bị mất qua một phương thức xác minh độc lập.
+Do not expose full public keys, attestation certificate chains, or sensitive metadata to regular users unnecessarily. Allow users to revoke lost devices via an independent verification method.
 
-## 15. Mất thiết bị, thay máy và reinstall
+## 15. Lost devices, device replacement, and reinstalls
 
-Device binding cần một lifecycle rõ:
+Device binding requires a clear lifecycle:
 
-### Mất thiết bị
+### Lost device
 
-1. Người dùng báo mất qua session hoặc recovery channel còn tin cậy.
-2. Server xác minh yêu cầu và suspend/revoke binding cụ thể.
-3. Invalidate cache hoặc phát sự kiện tới mọi verifier.
-4. Đánh giá session, refresh token và access token được tạo từ binding.
-5. Thông báo qua kênh đã xác minh trước đó.
-6. Người dùng đăng ký thiết bị mới bằng recovery flow đủ assurance.
+1. User reports the loss via a still-trusted session or recovery channel.
+2. Server verifies the request and suspends/revokes the specific binding.
+3. Invalidate caches or broadcast events to all verifiers.
+4. Evaluate sessions, refresh tokens, and access tokens issued from that binding.
+5. Notify via a previously verified channel.
+6. User enrolls a new device via a recovery flow with sufficient assurance.
 
-Nếu private key có khả năng bị lộ, revoke và tạo key mới. Không resume key cũ chỉ vì người dùng tìm lại điện thoại.
+If the private key might have been exposed, revoke and generate a new key. Do not resume the old key just because the user found the phone.
 
-### Thay thiết bị
+### Device replacement
 
-Thiết bị mới tạo key pair mới và thực hiện enrollment riêng. Không sao chép private key từ thiết bị cũ qua backup hoặc QR nếu kiến trúc không được thiết kế để di chuyển khóa. Sau khi thiết bị mới active, người dùng có thể thu hồi binding cũ.
+The new device generates a new key pair and performs a separate enrollment. Do not copy private keys from the old device via backup or QR if the architecture is not designed for key migration. Once the new device is active, the user can revoke the old binding.
 
-### Reinstall ứng dụng
+### App reinstall
 
-Sau khi gỡ và cài lại app, key có thể còn hoặc mất tùy nền tảng, loại storage và backup policy. App phải kiểm tra key reference còn dùng được; nếu không, bắt đầu re-enrollment. Không coi installation ID mới là bằng chứng cùng thiết bị.
+After uninstalling and reinstalling the app, keys may persist or disappear depending on platform, storage type, and backup policy. The app must check whether the key reference remains usable; if not, initiate re-enrollment. Do not treat a new installation ID as proof of the same device.
 
-### Backup và migration
+### Backup and migration
 
-Nếu key được backup hoặc đồng bộ, cần hiểu semantics và threat model của nền tảng. Với device-bound credential, cân nhắc loại trừ backup hoặc dùng key không di chuyển. Với passkey đồng bộ, đó là mô hình credential khác và cần policy phù hợp; không mô tả nó như một private key chỉ tồn tại trên một thiết bị.
+If keys are backed up or synced, platform semantics and threat models must be understood. For device-bound credentials, consider excluding backups or using non-migratable keys. For synced passkeys, that is a different credential model requiring appropriate policy; do not describe it as a private key existing solely on one device.
 
-## 16. Suspend, revoke và thay thế binding
+## 16. Suspending, revoking, and replacing bindings
 
-Các trạng thái thường dùng:
+Common states:
 
-| Trạng thái | Hành vi verifier |
+| Status | Verifier behavior |
 | --- | --- |
-| Pending | Chưa chấp nhận xác thực. |
-| Active | Có thể chấp nhận proof nếu các kiểm tra khác đạt. |
-| Suspended | Tạm từ chối proof; có thể resume sau review. |
-| Revoked | Từ chối vĩnh viễn; cần enrollment mới. |
-| Replaced | Binding cũ đã được thay thế; không tự active lại. |
-| Expired | Không chấp nhận theo thời hạn hoặc policy. |
+| Pending | Authentication not yet accepted. |
+| Active | Proof can be accepted if other checks pass. |
+| Suspended | Temporarily reject proof; can resume after review. |
+| Revoked | Permanently reject; requires new enrollment. |
+| Replaced | Old binding superseded; do not reactivate automatically. |
+| Expired | Rejected per expiration or policy. |
 
-Suspension có thể phù hợp khi người dùng vừa báo mất thiết bị và tổ chức cần xác minh thêm. Nếu private key bị compromise, revoke là lựa chọn phù hợp hơn. Resume cần bằng chứng và approval theo risk; không cho client tự bật lại trạng thái.
+Suspension can be appropriate when a user reports a missing device and the organization needs further verification. If the private key is compromised, revocation is the right choice. Resumption requires evidence and risk-based approval; never let the client reactivate its own status.
 
-Khi binding bị thu hồi, cần xem xét:
+When a binding is revoked, review:
 
-- Challenge/authentication transaction đang chờ.
-- Session và refresh token gắn với binding.
-- Access token sender-constrained hoặc token family.
-- API key/certificate hoặc credential được tạo từ thiết bị.
-- Liên kết tài khoản/tenant được thiết lập trong cùng giai đoạn.
+- Pending challenges/authentication transactions.
+- Sessions and refresh tokens tied to the binding.
+- Sender-constrained access tokens or token families.
+- API keys/certificates or credentials issued from the device.
+- Account/tenant links established during the same timeframe.
 
-Thu hồi binding không tự động vô hiệu hóa mọi token bearer đã phát hành nếu resource server không kiểm tra trạng thái. Cần TTL, introspection, denylist hoặc security epoch phù hợp.
+Revoking a binding does not automatically invalidate already-issued bearer tokens if resource servers do not check status. Appropriate TTLs, introspection, denylists, or security epochs are required.
 
-## 17. Tấn công nhắm vào device binding
+## 17. Attacks targeting device binding
 
-| Rủi ro | Kịch bản | Biện pháp |
+| Risk | Scenario | Mitigation |
 | --- | --- | --- |
-| **Binding hijack** | Attacker dùng session yếu để đăng ký public key của họ vào tài khoản nạn nhân. | Step-up, transaction binding, notification và kiểm tra quyền. |
-| **Private key extraction** | Malware/root exploit lấy key nếu key có thể xuất. | OS keystore, hardware-backed key khi cần và kiểm tra attestation. |
-| **Authorized signing abuse** | Malware điều khiển app hợp lệ yêu cầu key ký request. | User verification, transaction confirmation, risk checks và giới hạn hành động. |
-| **Proof replay** | Attacker phát lại chữ ký/challenge đã quan sát. | Challenge/nonce/sequence one-time, request binding và atomic consume. |
-| **Device cloning** | Sao chép app data hoặc key material sang thiết bị khác. | Non-exportable key, attestation theo policy và key riêng mỗi installation. |
-| **Root/jailbreak/instrumentation** | Runtime bị hook hoặc kiểm soát. | Integrity signals, risk policy, hạn chế hành động và step-up; không coi detector là tuyệt đối. |
-| **Attestation replay** | Gửi lại attestation object cũ. | Challenge mới, xác minh backend và kiểm tra freshness/counter theo đặc tả. |
-| **Token theft** | Bearer token bị trích xuất khỏi storage hoặc log. | Secure storage, redaction, sender-constrained token và revoke. |
-| **SIM swap/recovery abuse** | Attacker chiếm kênh recovery để bind thiết bị mới. | Recovery assurance độc lập, cooldown và thông báo kênh cũ. |
-| **Stale binding cache** | Node tiếp tục tin key đã revoke. | Status version, invalidation, TTL và propagation SLA. |
-| **Device sharing** | Người khác dùng thiết bị đã bind và được mở khóa. | Local user verification, session policy và transaction confirmation. |
-| **Privacy overcollection** | Thu thập fingerprint/attestation quá mức. | Data minimization, retention, purpose limitation và access control. |
+| **Binding hijack** | Attacker uses a weak session to register their public key on the victim's account. | Step-up, transaction binding, notification, and authorization checks. |
+| **Private key extraction** | Malware/root exploit extracts key if exportable. | OS keystore, hardware-backed keys where needed, attestation checks. |
+| **Authorized signing abuse** | Malware controls legitimate app to sign requests. | User verification, transaction confirmation, risk checks, action limits. |
+| **Proof replay** | Attacker replays observed signature/challenge. | Single-use challenge/nonce/sequence, request binding, atomic consume. |
+| **Device cloning** | Copying app data or key material to another device. | Non-exportable keys, policy attestation, per-installation keys. |
+| **Root/jailbreak/instrumentation** | Runtime is hooked or controlled. | Integrity signals, risk policy, action limits, step-up; never treat detectors as infallible. |
+| **Attestation replay** | Resubmitting an old attestation object. | Fresh challenges, backend verification, freshness/counter checks per spec. |
+| **Token theft** | Bearer token extracted from storage or logs. | Secure storage, redaction, sender-constrained tokens, revocation. |
+| **SIM swap/recovery abuse** | Attacker hijacks recovery channel to bind a new device. | Independent recovery assurance, cooldowns, notifications to old channels. |
+| **Stale binding cache** | Node keeps trusting a revoked key. | Status versions, invalidation, TTLs, and propagation SLAs. |
+| **Device sharing** | Another person uses an unlocked bound device. | Local user verification, session policies, and transaction confirmation. |
+| **Privacy overcollection** | Collecting excessive fingerprints/attestation data. | Data minimization, retention limits, purpose limitation, access control. |
 
-Root/jailbreak detection chỉ là tín hiệu rủi ro. Nó có thể bị bypass và cũng có thể đánh dấu nhầm thiết bị hợp lệ. Không dựa duy nhất vào một cờ integrity do client gửi.
+Root/jailbreak detection is only a risk signal. It can be bypassed and can also falsely flag legitimate devices. Never rely solely on a client-sent integrity flag.
 
-## 18. Mã giả: enrollment và xác minh proof
+## 18. Pseudocode: enrollment and proof verification
 
-Mã giả sau minh họa thứ tự kiểm tra ở mức khái niệm, không thay thế API keystore, attestation hoặc thư viện chữ ký đã được kiểm thử:
+The following pseudocode illustrates conceptual check ordering and does not replace vetted keystore, attestation, or signature libraries:
 
 ~~~text
 beginDeviceBinding(session):
@@ -460,127 +460,127 @@ authorizeBoundRequest(request):
     return executeWithIdempotencyPolicy(request)
 ~~~
 
-Trong triển khai thật:
+In real implementations:
 
-- Không gửi private key tới server hoặc lưu trong app preferences.
-- Challenge và proof phải gắn đúng transaction, principal, tenant, purpose và audience.
-- Attestation được xác minh ở backend theo trust configuration; không tin verdict do client tự khai.
-- State transition và challenge consumption phải nguyên tử.
-- Kiểm tra trạng thái binding gần thời điểm tạo session/token hoặc commit hành động.
-- Nếu key không còn hợp lệ sau reinstall/OS update, yêu cầu re-enrollment theo recovery policy.
+- Never send private keys to the server or store them in app preferences.
+- Challenges and proofs must bind the exact transaction, principal, tenant, purpose, and audience.
+- Attestation is verified on the backend per trust configuration; never trust client-asserted verdicts.
+- State transitions and challenge consumption must be atomic.
+- Check binding status close to session/token creation or action commit.
+- If a key becomes invalid after reinstall/OS update, require re-enrollment per recovery policy.
 
-## 19. Tình huống thực tế: liên kết thiết bị mới sau khi mất điện thoại
+## 19. Practical scenario: binding a new device after losing a phone
 
-Một người dùng có ứng dụng mobile đã liên kết với điện thoại cũ. Điện thoại bị thất lạc khi đi công tác. Người dùng có passkey dự phòng trên khóa bảo mật vật lý và muốn liên kết điện thoại mới.
+A user has a mobile app bound to an old phone. The phone is lost during a business trip. The user has a backup passkey on a physical security key and wants to bind a new phone.
 
-### Đánh giá
+### Assessment
 
-| Thành phần | Trạng thái | Quyết định |
+| Component | Status | Decision |
 | --- | --- | --- |
-| Điện thoại cũ | Đã báo mất | Suspend binding và đánh giá compromise. |
-| Private key cũ | Không còn kiểm soát vật lý | Revoke nếu có khả năng bị lộ; không resume tùy tiện. |
-| Passkey dự phòng | Active | Dùng để xác minh recovery và đăng nhập. |
-| Session cũ | Có thể còn active | Kiểm tra và thu hồi theo binding/session policy. |
-| Refresh token | Lưu trên điện thoại cũ | Thu hồi token family nếu nghi bị chiếm. |
-| Điện thoại mới | Chưa đăng ký | Tạo key pair mới và enrollment riêng. |
+| Old phone | Reported lost | Suspend binding and assess compromise. |
+| Old private key | No longer under physical control | Revoke if exposure is possible; do not resume casually. |
+| Backup passkey | Active | Use to verify recovery and sign in. |
+| Old session | May still be active | Inspect and revoke per binding/session policy. |
+| Refresh token | Stored on old phone | Revoke token family if takeover is suspected. |
+| New phone | Unregistered | Generate a new key pair and run a separate enrollment. |
 
-### Luồng xử lý
+### Handling flow
 
-1. Người dùng đăng nhập bằng passkey dự phòng và hoàn tất step-up.
-2. Server tạo enrollment transaction mới, ràng buộc với principal, tenant và session.
-3. App trên điện thoại mới tạo key pair trong OS keystore.
-4. Server xác minh challenge, proof-of-possession và attestation nếu policy yêu cầu.
-5. Binding mới được lưu active sau khi consume challenge nguyên tử.
-6. Binding cũ được revoke; cache và verifier nhận trạng thái mới.
-7. Session/refresh token liên quan được thu hồi theo incident policy.
-8. Người dùng nhận thông báo qua kênh đã xác minh trước đó.
+1. User signs in with the backup passkey and completes step-up.
+2. Server creates a new enrollment transaction bound to principal, tenant, and session.
+3. App on the new phone generates a key pair in the OS keystore.
+4. Server verifies the challenge, proof-of-possession, and attestation if policy requires.
+5. The new binding is stored as `active` after atomically consuming the challenge.
+6. The old binding is revoked; caches and verifiers receive the updated status.
+7. Associated sessions/refresh tokens are revoked per incident policy.
+8. User receives notification via a previously verified channel.
 
-Nếu người dùng không còn passkey dự phòng, phải sử dụng account recovery có assurance phù hợp. Không cho phép chỉ cài app mới rồi tự bind bằng email hoặc SMS yếu.
+If the user has no backup passkey, account recovery with suitable assurance must be used. Do not allow simply installing the app on a new device and binding via weak email or SMS.
 
-## 20. Kiểm thử device binding
+## 20. Testing device binding
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Enrollment có session/step-up hợp lệ | Có thể tạo transaction pending. |
-| Challenge hết hạn hoặc đã dùng | Từ chối proof. |
-| Public key gửi lên nhưng không có proof-of-possession | Không activate binding. |
-| Signature sai hoặc payload bị sửa | Từ chối. |
-| Proof thuộc principal/tenant khác | Từ chối do transaction binding không khớp. |
-| Attestation sai challenge hoặc chain không tin cậy | Từ chối hoặc áp dụng mức assurance thấp theo policy. |
-| Client gửi cờ trusted=true | Bỏ qua; chỉ dùng trạng thái server đã xác minh. |
-| Binding suspended/revoked | Từ chối proof dù chữ ký đúng. |
-| Hai request cùng consume challenge | Chỉ một request thành công. |
-| Request proof bị replay | Từ chối qua nonce/sequence state. |
-| Device key không hardware-backed | Áp dụng policy đã định; không tự gán mức bảo đảm cao. |
-| App reinstall làm mất key | Yêu cầu re-enrollment; không tự tạo binding mới bằng installation ID. |
-| Device backup/migration | Xử lý theo semantics key portability; không giả định private key luôn device-bound. |
-| Root/jailbreak signal | Risk policy đánh giá; không dựa vào một cờ đơn lẻ. |
-| Binding bị revoke nhưng cache còn active | Invalidation/version/TTL giới hạn khoảng chấp nhận stale. |
-| Token bearer bị lấy từ storage | Revoke/rotation hoặc sender-constrained policy giảm khả năng sử dụng lại. |
-| User biometric thay đổi | Xử lý key invalidation theo access-control policy; yêu cầu recovery/re-enrollment nếu cần. |
-| Notification service lỗi | Ghi nhận và retry; không làm binding chuyển trạng thái sai. |
+| Enrollment with valid session/step-up | Pending transaction can be created. |
+| Expired or already used challenge | Reject proof. |
+| Public key submitted without proof-of-possession | Do not activate binding. |
+| Invalid signature or tampered payload | Reject. |
+| Proof belongs to different principal/tenant | Reject due to transaction binding mismatch. |
+| Attestation wrong challenge or untrusted chain | Reject or assign lower assurance per policy. |
+| Client sends `trusted=true` flag | Ignore; use only server-verified status. |
+| Suspended/revoked binding | Reject proof even if signature is valid. |
+| Two requests try to consume the same challenge | Only one request succeeds. |
+| Replayed request proof | Reject via nonce/sequence state. |
+| Device key not hardware-backed | Apply defined policy; do not assume high assurance. |
+| App reinstall loses key | Require re-enrollment; do not auto-bind using installation ID. |
+| Device backup/migration | Handle per key portability semantics; do not assume private keys are always device-bound. |
+| Root/jailbreak signal | Risk policy evaluates; never rely on a single flag. |
+| Binding revoked while cache still active | Invalidation/version/TTL limits stale acceptance window. |
+| Bearer token stolen from storage | Revocation/rotation or sender-constrained policy limits reuse. |
+| User biometrics change | Handle key invalidation per access-control policy; require recovery/re-enrollment if needed. |
+| Notification service fails | Log and retry; do not transition binding to an incorrect state. |
 
-### Kiểm thử vận hành và quyền riêng tư
+### Operational and privacy testing
 
-- Đo thời gian propagation từ revoke tới mọi verifier.
-- Kiểm tra attestation chain/key rotation và thay đổi API nền tảng.
-- Kiểm tra khóa không xuất hiện trong backup/log/crash report ngoài policy.
-- Kiểm tra thiết bị cũ, emulator, thiết bị accessibility và thiết bị doanh nghiệp.
-- Đánh giá tỷ lệ false positive của root/jailbreak và integrity signals.
-- Giới hạn metadata thiết bị, retention và quyền truy cập inventory.
-- Kiểm tra người dùng có thể xem và thu hồi binding của thiết bị đã mất.
+- Measure propagation delay from revocation to all verifiers.
+- Test attestation chain/key rotation and platform API changes.
+- Verify keys do not appear in backups/logs/crash reports outside policy.
+- Test older devices, emulators, accessibility devices, and enterprise devices.
+- Evaluate false-positive rates of root/jailbreak and integrity signals.
+- Limit device metadata, retention, and inventory access permissions.
+- Verify users can view and revoke bindings for lost devices.
 
-## 21. Checklist thiết kế device binding
+## 21. Device binding design checklist
 
-- [ ] Phân biệt device binding, fingerprinting, attestation và device posture.
-- [ ] Xác định threat model và hành động cần proof-of-possession.
-- [ ] Tạo key pair trên thiết bị bằng OS keystore/Keychain phù hợp.
-- [ ] Không xuất private key hoặc lưu key trong preferences/file thông thường.
-- [ ] Đánh giá hardware-backed security theo bằng chứng thực tế, không suy đoán từ model.
-- [ ] Enrollment cần session/step-up và transaction gắn principal, tenant, purpose, challenge, expiry.
-- [ ] Xác minh proof-of-possession trước khi activate binding.
-- [ ] Attestation được xác minh ở backend và có policy cho thiết bị không hỗ trợ.
-- [ ] Proof bao phủ audience, purpose, session và request context cần thiết.
-- [ ] Chống replay bằng nonce/sequence và atomic state update.
-- [ ] Tách binding/key theo thiết bị, tenant, client và môi trường.
-- [ ] Không coi device binding là user authentication hoặc authorization.
-- [ ] Nếu ràng buộc token, resource server phải thực sự yêu cầu sender proof.
-- [ ] Quản lý mất máy, reinstall, migration, backup, suspend, revoke và replacement.
-- [ ] Thu hồi session/token liên quan theo policy khi binding bị compromise.
-- [ ] Có cache invalidation, status version và propagation SLA.
-- [ ] Giảm thiểu metadata và bảo vệ quyền riêng tư thiết bị.
-- [ ] Kiểm thử root/jailbreak, key invalidation, replay, race, stale cache và recovery.
+- [ ] Distinguish device binding, fingerprinting, attestation, and device posture.
+- [ ] Define the threat model and actions requiring proof-of-possession.
+- [ ] Generate device key pairs using the appropriate OS keystore/Keychain.
+- [ ] Never export private keys or store keys in standard preferences/files.
+- [ ] Evaluate hardware-backed security from actual evidence, not model assumptions.
+- [ ] Enrollment requires session/step-up and a transaction bound to principal, tenant, purpose, challenge, and expiry.
+- [ ] Verify proof-of-possession before activating the binding.
+- [ ] Verify attestation on the backend with a policy for unsupported devices.
+- [ ] Proof covers audience, purpose, session, and required request context.
+- [ ] Prevent replay using nonces/sequences and atomic state updates.
+- [ ] Isolate bindings/keys by device, tenant, client, and environment.
+- [ ] Do not treat device binding as user authentication or authorization.
+- [ ] If binding tokens, resource servers must actually enforce sender proofs.
+- [ ] Manage device loss, reinstalls, migration, backups, suspension, revocation, and replacement.
+- [ ] Revoke associated sessions/tokens per policy when a binding is compromised.
+- [ ] Maintain cache invalidation, status versioning, and a propagation SLA.
+- [ ] Minimize metadata and protect device privacy.
+- [ ] Test root/jailbreak, key invalidation, replay, races, stale caches, and recovery.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Câu 1.** Device binding khác device fingerprinting như thế nào?
+**Q1.** How does device binding differ from device fingerprinting?
 
-**Gợi ý:** Binding dùng khóa mật mã và proof-of-possession; fingerprinting dùng tín hiệu xác suất có thể thay đổi hoặc giả mạo.
+**Hint:** Binding uses cryptographic keys and proof-of-possession; fingerprinting uses probabilistic signals that can change or be spoofed.
 
-**Câu 2.** Vì sao device binding không tự chứng minh người đang cầm điện thoại là chủ tài khoản?
+**Q2.** Why does device binding not by itself prove the person holding the phone is the account owner?
 
-**Gợi ý:** Thiết bị có thể bị mượn, mất hoặc điều khiển bởi malware; cần user authentication/verification và authorization riêng.
+**Hint:** Devices can be borrowed, lost, or controlled by malware; separate user authentication/verification and authorization are required.
 
-**Câu 3.** Vì sao server phải xác minh proof-of-possession sau khi nhận public key?
+**Q3.** Why must the server verify proof-of-possession after receiving a public key?
 
-**Gợi ý:** Public key có thể được gửi bởi bất kỳ ai. Proof chứng minh bên đăng ký đang kiểm soát private key tương ứng.
+**Hint:** Anyone can submit a public key. Proof demonstrates that the registering party controls the matching private key.
 
-**Câu 4.** Hardware-backed key có ngăn malware yêu cầu ký request không?
+**Q4.** Do hardware-backed keys prevent malware from requesting signed requests?
 
-**Gợi ý:** Không tuyệt đối. Private key khó trích xuất hơn, nhưng malware có thể điều khiển app hợp lệ yêu cầu thiết bị ký khi key được phép sử dụng.
+**Hint:** Not completely. Private keys are harder to extract, but malware can still hijack the legitimate app to ask the device to sign while the key is unlocked.
 
-**Câu 5.** Attestation có chứng minh thiết bị hoàn toàn an toàn không?
+**Q5.** Does attestation prove a device is completely secure?
 
-**Gợi ý:** Không. Attestation cung cấp bằng chứng trong phạm vi nền tảng; server cần kiểm tra freshness, trust chain và policy, đồng thời đánh giá rủi ro còn lại.
+**Hint:** No. Attestation provides evidence within the platform's scope; the server must verify freshness, trust chains, and policy while evaluating residual risk.
 
-**Câu 6.** Thu hồi device binding có tự động vô hiệu hóa bearer token đã phát hành không?
+**Q6.** Does revoking a device binding automatically invalidate already-issued bearer tokens?
 
-**Gợi ý:** Không. Cần token/session revocation policy hoặc sender-constrained validation ở resource server.
+**Hint:** No. Token/session revocation policies or sender-constrained validation at the resource server are required.
 
-**Câu 7.** Vì sao app reinstall không nên tự động được coi là cùng một thiết bị?
+**Q7.** Why should an app reinstall not automatically be treated as the same device?
 
-**Gợi ý:** Key có thể bị xóa hoặc thay đổi; installation ID không phải bằng chứng mật mã. Cần kiểm tra key còn dùng được hoặc re-enrollment.
+**Hint:** Keys may be deleted or rotated; an installation ID is not cryptographic proof. Key usability checks or re-enrollment are needed.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-**Device binding liên kết tài khoản hoặc phiên với một khóa mật mã được quản lý trên thiết bị để server có thể yêu cầu proof-of-possession.** Thiết kế an toàn cần tạo khóa trong OS keystore/Keychain phù hợp, giữ private key ngoài tầm đọc của app, xác minh challenge và proof ở server, gắn binding với đúng principal/tenant/session và chống replay bằng nonce/sequence state nguyên tử. Attestation có thể bổ sung bằng chứng về app hoặc môi trường nhưng không chứng minh tuyệt đối thiết bị an toàn hay người dùng đang hiện diện. Device binding không thay thế user authentication, authorization hoặc PKCE; hệ thống còn phải quản lý mất máy, reinstall, migration, suspend/revoke, session/token và quyền riêng tư trong toàn bộ vòng đời.
+**Device binding links an account or session to a device-managed cryptographic key so the server can require proof-of-possession.** Secure design requires generating keys inside an appropriate OS keystore/Keychain, keeping private keys unreadable to the app, verifying challenges and proofs server-side, binding enrollments to the exact principal/tenant/session, and preventing replay via atomic nonce/sequence state. Attestation can supply supplemental evidence about the app or environment, but does not conclusively prove device safety or user presence. Device binding does not replace user authentication, authorization, or PKCE; the system must also manage device loss, reinstalls, migration, suspension/revocation, sessions/tokens, and privacy across the entire lifecycle.

@@ -1,22 +1,22 @@
-# Khóa realm, chính sách thời gian và các cấu hình dùng chung
+# Realm Keys, Lifespan Policies, and Shared Configurations
 
-Một realm không chỉ chứa user và client. Nó còn giữ các cấu hình mà nhiều ứng dụng cùng phụ thuộc: khóa dùng trong giao thức, tuổi thọ token, giới hạn phiên, thời hạn hành động tài khoản và các chính sách đăng nhập. Một thay đổi ở đây có thể tác động đồng thời đến nhiều luồng dù chỉ được thực hiện tại một màn hình quản trị.
+A realm contains more than just users and clients. It also holds configurations that many applications rely on together: protocol keys, token lifespans, session limits, account action timeouts, and login policies. A change here can simultaneously impact many flows even though it is made on a single admin screen.
 
-Bài học tập trung vào khóa mật mã của realm và các nhóm thời hạn cần phân biệt. Đồng thời, bài giải thích cách quản lý cấu hình chung có kiểm soát để ứng dụng web, di động, API và hệ thống liên kết danh tính sử dụng Keycloak nhất quán.
+This lesson focuses on realm cryptographic keys and the lifespan categories that must be distinguished. It also explains how to manage shared settings safely so web apps, mobile apps, APIs, and federated identity systems consume Keycloak consistently.
 
-## 1. Realm là nơi tập trung một hợp đồng danh tính
+## 1. A Realm Centralizes an Identity Contract
 
-Các client trong cùng realm có thể cùng tin một issuer, dùng chung chính sách SSO và nhận token theo cấu hình của realm. Resource server lại dựa vào những thuộc tính như khóa công khai, issuer, audience và thời hạn để quyết định chấp nhận token.
+Clients in the same realm can trust the same issuer, share SSO policies, and receive tokens under realm settings. Resource servers, in turn, rely on properties such as public keys, issuer, audience, and expirations to decide whether to accept tokens.
 
 ```mermaid
 flowchart TB
-    Realm[Realm workforce]
-    Keys[Khóa và thuật toán giao thức]
-    Time[Thời hạn token, phiên và hành động]
-    Shared[Đăng nhập, SMTP, sự kiện và cấu hình chung]
-    Web[Ứng dụng web]
-    Mobile[Ứng dụng di động]
-    API[API tài nguyên]
+    Realm[workforce Realm]
+    Keys[Keys and protocol algorithms]
+    Time[Token, session, and action lifespans]
+    Shared[Login, SMTP, events, and shared settings]
+    Web[Web Application]
+    Mobile[Mobile Application]
+    API[Resource API]
     Realm --> Keys
     Realm --> Time
     Realm --> Shared
@@ -30,73 +30,73 @@ flowchart TB
     Shared --> Mobile
 ```
 
-Không phải mọi client bắt buộc có tất cả giá trị giống nhau. Một số khả năng có cấu hình hoặc override theo client và theo luồng. Tuy nhiên, mỗi ngoại lệ cần được xác định rõ; không nên giả định tùy chọn cục bộ đã ghi đè toàn bộ chính sách realm.
+Not every client must share identical values. Some capabilities support per-client or per-flow overrides. However, every exception must be explicitly defined; do not assume a local option overrides the entire realm policy.
 
-## 2. “Khóa realm” là khóa mật mã, khác với tắt realm
+## 2. "Realm Keys" Are Cryptographic Keys, Distinct from Disabling a Realm
 
-Trong ngữ cảnh quản lý khóa, khóa realm là vật liệu mật mã và cấu hình provider phục vụ các chức năng như ký, xác minh hoặc những hoạt động khác được giao thức hỗ trợ.
+In key management context, realm keys are cryptographic material and provider configurations supporting operations such as signing, verification, or other protocol-supported functions.
 
-Nó khác với:
+They differ from:
 
-- Mật khẩu của user.
-- Client secret dùng để xác thực một client.
-- Credential kết nối database.
-- Secret gửi thư.
-- Việc bật hoặc tắt khả năng hoạt động của realm.
+- User passwords.
+- Client secrets used to authenticate a client.
+- Database connection credentials.
+- Email sending secrets.
+- Enabling or disabling a realm's operational status.
 
-Các loại bí mật này có vòng đời và phạm vi sử dụng riêng. Đổi client secret không tự xoay khóa ký token của realm; đổi khóa ký cũng không tự đổi mật khẩu người dùng.
+These secret types have separate lifecycles and usage scopes. Rotating a client secret does not rotate the realm's token-signing key; rotating signing keys does not change user passwords.
 
-Nếu mục tiêu là ngừng hoạt động một realm, đó là thao tác vận hành khác và cần đánh giá riêng. Đặc biệt, tắt realm không bảo đảm mọi API xác minh JWT cục bộ lập tức từ chối những token còn hiệu lực đã được phát hành trước đó.
+If the goal is to suspend a realm, that is a separate operational action requiring its own assessment. In particular, disabling a realm does not guarantee all APIs performing local JWT validation immediately reject previously issued, unexpired tokens.
 
-## 3. Vai trò của khóa ký và khóa công khai
+## 3. Role of Signing Keys and Public Keys
 
-Với token dùng chữ ký bất đối xứng, Keycloak giữ khóa riêng để ký, còn bên nhận dùng khóa công khai tương ứng để xác minh.
+For asymmetrically signed tokens, Keycloak holds the private key to sign, while relying parties use the corresponding public key to verify.
 
 ```text
-Khóa riêng:
-    Tạo chữ ký trong phạm vi máy chủ cấp token
+Private key:
+    Generates signatures within the token-issuing server scope
 
-Khóa công khai:
-    Giúp client hoặc API xác minh chữ ký
+Public key:
+    Enables clients or APIs to verify signatures
 
-Chữ ký hợp lệ:
-    Chứng minh nội dung chưa bị sửa theo khóa được tin cậy
-    nhưng vẫn cần kiểm tra issuer, audience, thời hạn và quyền
+Valid signature:
+    Proves content has not been altered under a trusted key
+    yet still requires validating issuer, audience, timestamps, and permissions
 ```
 
-Khóa công khai không phải client secret. Resource server không cần nhận khóa riêng của realm để xác minh access token.
+Public keys are not client secrets. Resource servers do not need a realm's private key to verify access tokens.
 
-Keycloak có thể có nhiều loại key provider và thuật toán theo phiên bản, giao thức và cấu hình. Không phải mọi key đều dùng cùng một mục đích, và không phải mọi vật liệu khóa đều được công bố trong JWKS. Các khóa bí mật dùng cho cơ chế đối xứng phải được giữ bí mật theo phạm vi sử dụng.
+Keycloak can support multiple key providers and algorithms depending on version, protocol, and configuration. Not every key serves the same purpose, and not every key material is published in JWKS. Secret keys used for symmetric mechanisms must remain confidential within their usage scope.
 
-### 3.1. Không mặc định token đã được mã hóa
+### 3.1. Do Not Assume Tokens Are Encrypted
 
-Chữ ký và mã hóa có mục tiêu khác nhau. JWT có chữ ký thường vẫn có payload đọc được bởi bên đang giữ token. Không đặt dữ liệu nhạy cảm vào claim với giả định rằng chữ ký làm nội dung trở nên bí mật.
+Signing and encryption serve different purposes. A signed JWT typically still has a payload readable by whoever holds the token. Never put sensitive data in claims assuming a signature makes the content confidential.
 
-Nếu hệ thống cần mã hóa một loại thông điệp hoặc token, phải thiết kế riêng theo khả năng giao thức và cấu hình được hỗ trợ.
+If the system needs to encrypt a message or token type, design that explicitly per protocol capabilities and supported configurations.
 
-### 3.2. Realm khác nhau và cấu hình khóa
+### 3.2. Different Realms and Key Configuration
 
-Các realm có cấu hình khóa trong phạm vi riêng. Tuy nhiên, không suy rằng mọi triển khai luôn tạo vật liệu khóa độc lập chỉ từ việc có hai realm; quản trị viên có thể cấu hình provider hoặc nguồn khóa theo những cách khác nhau.
+Realms maintain key configurations within their own scopes. However, do not infer that every deployment automatically generates wholly independent key material solely from having two realms; administrators can configure providers or key sources in different ways.
 
-Trong thiết kế cách ly, cần kiểm kê nguồn khóa thực tế, quyền truy cập và khả năng tác động chéo, thay vì chỉ dựa vào tên realm.
+In isolation designs, inventory actual key sources, access permissions, and cross-impact potential rather than relying solely on realm names.
 
-## 4. JWKS và `kid` nối máy chủ cấp token với API
+## 4. JWKS and `kid` Connect the Token Issuer to APIs
 
-OIDC discovery của realm cho biết `jwks_uri`. Endpoint này công bố các khóa công khai phù hợp để bên nhận xác minh.
+The realm's OIDC discovery exposes `jwks_uri`. This endpoint publishes public keys suitable for verification by relying parties.
 
-Ví dụ issuer:
+Example issuer:
 
 ```text
 https://identity.example.com/realms/workforce
 ```
 
-Discovery URL tương ứng:
+Corresponding discovery URL:
 
 ```text
 https://identity.example.com/realms/workforce/.well-known/openid-configuration
 ```
 
-Một JWT có thể chứa header minh họa:
+A JWT might contain an illustrative header:
 
 ```json
 {
@@ -106,255 +106,255 @@ Một JWT có thể chứa header minh họa:
 }
 ```
 
-Đây là ví dụ cấu trúc. Thuật toán thực tế phải theo cấu hình đã được chọn và danh sách thuật toán mà bên nhận cho phép.
+This is a structural example. Actual algorithms must follow chosen settings and the algorithm allowlist accepted by the verifier.
 
-- `kid` giúp chọn khóa phù hợp trong tập khóa tin cậy.
-- `alg` không được dùng để cho phép token tự quyết định thuật toán bất kỳ.
-- Tập khóa phải lấy từ issuer đã được cấu hình tin cậy.
-- Không lấy URL khóa tùy ý từ một token chưa xác minh rồi coi khóa ở đó là đáng tin.
+- `kid` helps select the right key from the trusted key set.
+- `alg` must never allow a token to arbitrarily dictate an unexpected algorithm.
+- The key set must be retrieved from the configured trusted issuer.
+- Never fetch a key URL arbitrarily from an unverified token and treat keys there as trustworthy.
 
-API thường cache JWKS. Vì vậy, xoay khóa liên quan cả Keycloak lẫn hành vi tải lại khóa của các bên nhận.
+APIs typically cache JWKS. Therefore, key rotation involves both Keycloak and the key-refresh behavior of relying parties.
 
-## 5. Hiểu trạng thái và ưu tiên của key provider
+## 5. Understanding Key Provider Status and Priority
 
-Trong phần quản lý key provider của realm, có thể có các thuộc tính như enabled, active và priority tùy loại provider và phiên bản.
+Under realm key provider management, properties such as enabled, active, and priority may exist depending on provider type and version.
 
-Về ý nghĩa kiến trúc:
+Architecturally:
 
-| Thuộc tính hoặc trạng thái | Câu hỏi cần trả lời |
-| --- | --- |
-| Enabled | Vật liệu khóa của provider có còn được hệ thống sử dụng theo chức năng hỗ trợ không? |
-| Active | Provider có được phép tham gia phát hành bằng khóa tương ứng không? |
-| Priority | Khi có nhiều provider phù hợp, hệ thống ưu tiên nguồn nào? |
-| Passive hoặc trạng thái tương đương | Khóa có thể còn phục vụ xác minh nhưng không được chọn để phát hành mới không? |
+| Property or Status | Question to Answer |
+|---|---|
+| Enabled | Can the provider's key material still be used by supported functions? |
+| Active | Is the provider allowed to participate in issuing with that key? |
+| Priority | When multiple suitable providers exist, which source does the system prefer? |
+| Passive or equivalent state | Can the key still serve verification without being chosen for new issuance? |
 
-Cần đọc hành vi thực tế của provider đang dùng. Khi có nhiều thuật toán hoặc nhiều mục đích khóa, không nên nói rằng realm chỉ có đúng một khóa active cho tất cả hoạt động.
+Verify the actual behavior of the provider in use. When multiple algorithms or key uses exist, do not state that a realm has strictly one active key for all operations.
 
-Điều quan trọng khi xoay khóa là tách hai quyết định:
-
-```text
-Ngừng ký thông điệp mới bằng khóa cũ
-    khác với
-Ngừng chấp nhận mọi thông điệp còn dùng khóa cũ
-```
-
-Hai quyết định có thể cần xảy ra ở thời điểm khác nhau.
-
-## 6. Xoay khóa có giai đoạn chồng lấn
-
-Xét một cuộc xoay khóa định kỳ không phải do lộ khóa. Nếu xóa khóa cũ ngay khi có khóa mới, các token hợp lệ đã phát hành bằng khóa cũ có thể không còn được xác minh ở những nơi cần tải khóa.
-
-Một quy trình có thể gồm:
-
-1. Kiểm kê các loại thông điệp hoặc token thực sự dùng khóa cũ.
-2. Xác định thời hạn dài nhất còn có ý nghĩa và cách bên nhận cache khóa.
-3. Tạo hoặc cung cấp khóa mới bằng provider được hỗ trợ.
-4. Chọn khóa mới cho phát hành theo thuật toán và ưu tiên đã thiết kế.
-5. Phát hành một token mới, kiểm tra `kid` và xác minh từ phía ứng dụng hoặc API.
-6. Giữ khóa cũ ở trạng thái còn phục vụ xác minh phù hợp trong giai đoạn chồng lấn.
-7. Kiểm tra token cũ và token mới đều có hành vi đúng chính sách.
-8. Chỉ loại bỏ khóa cũ khi các phụ thuộc liên quan đã được xử lý.
-
-Một cách ước lượng ban đầu cho thời gian giữ khả năng xác minh khóa cũ là:
+When rotating keys, it is critical to separate two decisions:
 
 ```text
-Từ lần phát hành cuối bằng khóa cũ
-+ Thời hạn dài nhất của các đối tượng còn cần xác minh bằng khóa đó
-+ Dung sai thời gian và thời gian chuyển tiếp cần thiết
+Stop signing new messages with the old key
+    differs from
+Stop accepting any messages still using the old key
 ```
 
-Đây là mô hình lập kế hoạch, không phải một công thức đủ cho mọi provider và giao thức. Cần xét các loại token, action token hoặc thông điệp được ký bằng chính khóa đó, cùng hành vi của hệ thống liên kết.
+These two decisions may need to occur at different times.
 
-### 6.1. Phía API phải chịu được xoay khóa
+## 6. Key Rotation with an Overlap Period
 
-Kiểm tra các bên nhận có:
+Consider a routine scheduled rotation not caused by key compromise. Deleting the old key immediately upon creating a new one can prevent valid tokens already issued with the old key from verifying where key lookups are needed.
 
-- Cache khóa theo đúng issuer.
-- Tải lại JWKS khi gặp khóa mới theo cơ chế có giới hạn.
-- Không tải lại vô hạn khi gặp `kid` do kẻ tấn công tạo.
-- Không bỏ qua xác minh khi endpoint khóa tạm thời lỗi.
-- Có timeout và quan sát được lỗi cập nhật khóa.
+A rotation workflow may include:
 
-Một lần đổi key provider thành công trong Admin Console chưa chứng minh mọi API đã nhận khóa mới.
+1. Inventory which message or token types actually use the old key.
+2. Determine the longest remaining meaningful lifespan and how verifiers cache keys.
+3. Create or provision the new key via a supported provider.
+4. Select the new key for issuance according to designed algorithm and priority.
+5. Issue a new token, inspect `kid`, and verify from the application or API side.
+6. Keep the old key in a verification-capable state during the overlap window.
+7. Verify both old and new tokens behave according to policy.
+8. Remove the old key only after relevant dependencies have cleared.
 
-### 6.2. Xử lý lộ khóa khác với xoay khóa định kỳ
-
-Nếu khóa riêng bị lộ, tiếp tục tin khóa cũ chỉ để tránh gián đoạn có thể cho phép đối tượng tấn công tạo bằng chứng giả. Quy trình xử lý phải xét thu hồi tin cậy ở các bên nhận, cập nhật cache, ảnh hưởng token hiện có và phục hồi credential liên quan.
-
-Xóa khóa khỏi JWKS không bảo đảm API đang giữ bản sao khóa lập tức ngừng tin nó. Một kế hoạch ứng phó cần phối hợp cả phía phát hành lẫn phía xác minh.
-
-Khi khôi phục backup, cũng phải tránh đưa một khóa đã bị loại bỏ do sự cố quay lại làm khóa phát hành mà không có đánh giá.
-
-## 7. Các lớp thời gian cần phân biệt
-
-Một hệ thống có nhiều đồng hồ logic. Chúng không phải những tên khác nhau của cùng một tuổi thọ.
-
-| Lớp | Vai trò | Khi hết hạn thường cần gì? |
-| --- | --- | --- |
-| Access token | Giới hạn thời gian token được dùng tại API | Lấy token mới theo luồng được phép |
-| SSO user session | Giữ ngữ cảnh đăng nhập của người dùng ở Keycloak | Có thể phải xác thực lại |
-| Client session | Giới hạn quan hệ phiên với client theo chính sách | Xử lý lại quan hệ với client theo luồng |
-| Refresh token và chính sách phiên liên quan | Cho phép xin token mới trong điều kiện còn hợp lệ | Không thể refresh theo cùng quyền khi điều kiện hết hiệu lực |
-| Authentication session | Giữ trạng thái luồng đăng nhập chưa hoàn tất | Bắt đầu lại hoặc xử lý theo flow |
-| Authorization code | Bằng chứng tạm để đổi token | Tạo authorization request mới |
-| Action token | Cho phép một hành động như xác minh email theo chính sách | Khởi tạo lại hành động nếu được phép |
-| Offline session / offline token | Hỗ trợ một loại truy cập có vòng đời riêng | Theo giới hạn và quy trình offline tương ứng |
-
-Không nên kéo dài mọi thời hạn chỉ vì người dùng phàn nàn phải đăng nhập lại. Trước tiên xác định chính lớp nào đã hết hiệu lực.
-
-## 8. Idle timeout và maximum lifespan
-
-**Idle timeout** là giới hạn về khoảng thời gian không có hoạt động mà hệ thống tính là duy trì phiên. **Maximum lifespan** là trần vòng đời của phiên theo chính sách.
-
-Ví dụ giả định:
+An initial planning estimate for keeping old-key verification active is:
 
 ```text
-SSO idle: 30 phút
-SSO max: 8 giờ
+Time of last issuance with old key
++ Longest lifespan of objects still needing verification with that key
++ Clock skew tolerance and required transition margin
 ```
 
-Một người dùng bỏ không đủ lâu có thể mất phiên trước mốc 8 giờ. Ngược lại, hoạt động liên tục không mặc nhiên kéo phiên vượt qua trần 8 giờ.
+This is a planning model, not an exhaustive formula for every provider and protocol. Account for all token types, action tokens, or messages signed by that key, plus federated system behavior.
 
-Cần kiểm soát các hoạt động nền của ứng dụng khi đo idle. Nếu client vẫn refresh token định kỳ, “người dùng không bấm gì” có thể không tương đương với phiên không có hoạt động được hệ thống tính đến.
+### 6.1. APIs Must Tolerate Key Rotation
 
-### 8.1. Thời hạn của client có thể chặt hơn
+Verify that relying parties:
 
-Một client nhạy cảm có thể cần thời hạn hoặc yêu cầu xác thực riêng trong phạm vi khả năng được hỗ trợ. Không giả định thời hạn client có thể kéo dài vô hạn qua mọi giới hạn SSO của realm.
+- Cache keys strictly per issuer.
+- Refresh JWKS when encountering a new key via bounded mechanisms.
+- Do not refresh endlessly upon encountering attacker-crafted `kid` values.
+- Do not bypass verification if the key endpoint is temporarily unavailable.
+- Have timeouts and observable key-refresh failure logging.
 
-Khi tài liệu cấu hình có giá trị để trống, bằng không hoặc một giá trị đặc biệt, phải xác nhận ý nghĩa kế thừa hoặc vô hiệu hóa theo đúng trường và phiên bản. Không suy rằng mọi trường dùng số không đều có cùng nghĩa.
+A successful key provider change in the Admin Console does not prove every API has picked up the new key.
 
-### 8.2. Remember Me có chính sách riêng
+### 6.2. Handling Key Compromise Differs from Routine Rotation
 
-Nếu bật Remember Me, kiểm tra các thời hạn idle và max liên quan. Cookie được ghi nhớ không tự thay thế trạng thái phiên ở server, và không làm access token trở thành token không hết hạn.
+If a private key is compromised, continuing to trust the old key just to avoid disruption could allow attackers to forge credentials. Incident response must evaluate revoking trust at relying parties, clearing caches, impact on existing tokens, and credential recovery.
 
-Tương tự, offline access không phải một cách khác để bật Remember Me. Nó phục vụ nhu cầu và phạm vi quyền riêng.
+Removing a key from JWKS does not guarantee APIs holding cached copies immediately stop trusting it. A response plan must coordinate both issuing and verifying sides.
 
-## 9. Access token, refresh và thu hồi quyền
+When restoring backups, also prevent an incident-retired key from returning as an active signing key without evaluation.
 
-Access token có thời hạn hữu hạn để hạn chế khoảng thời gian bằng chứng được sử dụng. Nhưng API xác minh JWT cục bộ thường không hỏi Keycloak trên mỗi request.
+## 7. Time Layers That Must Be Distinguished
 
-Do đó:
+A system has multiple logical clocks. They are not different names for a single lifespan.
 
-- Đổi role không tự sửa claim trong access token đã phát hành.
-- Kết thúc phiên không tự bảo đảm mọi API biết thay đổi ngay lập tức.
-- Tắt realm không tự làm chữ ký của token cũ mất hợp lệ.
-- Đổi khóa không nên được dùng như công cụ thường xuyên để giải quyết một yêu cầu thu hồi quyền của một user.
+| Layer | Role | What Is Typically Needed Upon Expiration? |
+|---|---|---|
+| Access token | Limits how long a token can be used at APIs | Obtain a new token via an allowed flow |
+| SSO user session | Maintains user login context in Keycloak | May require re-authentication |
+| Client session | Bounds session association with a client per policy | Re-establish client association per flow |
+| Refresh token and session policy | Allows requesting new tokens while valid | Cannot refresh under same grant once conditions expire |
+| Authentication session | Holds in-progress login flow state | Restart or proceed per flow |
+| Authorization code | Temporary proof for token exchange | Initiate a new authorization request |
+| Action token | Permits an action like email verification per policy | Re-initiate action if allowed |
+| Offline session / offline token | Supports long-lived background access lifecycle | Governed by corresponding offline limits and workflows |
 
-Yêu cầu thu hồi phải được chuyển thành thiết kế cụ thể: thời hạn token, introspection nếu sử dụng, cache trạng thái, kiểm tra nghiệp vụ và cách hệ thống xử lý phiên.
+Do not extend every timeout simply because users complain about having to log in again. First identify which exact layer expired.
 
-### 9.1. Not Before và trạng thái thu hồi
+## 8. Idle Timeout and Maximum Lifespan
 
-Keycloak có thể có cơ chế đặt mốc hiệu lực hoặc trạng thái thu hồi theo phạm vi được hỗ trợ. Các cơ chế đó chỉ có tác dụng ở nơi thực sự kiểm tra và thực thi chúng.
+**Idle timeout** limits the period of inactivity tolerated before a session expires. **Maximum lifespan** sets an overall ceiling on the session per policy.
 
-Một API chỉ kiểm tra chữ ký, issuer, audience và thời gian có trong token sẽ không tự biết một mốc mới được đặt ở máy chủ nếu không có cách nhận hoặc truy vấn chính sách đó.
+Hypothetical example:
 
-Vì vậy, cần kiểm chứng hành vi của toàn bộ đường xác minh. Không coi việc đặt một giá trị ở giao diện quản trị là bằng chứng mọi access token đã bị chặn ở mọi tài nguyên.
+```text
+SSO idle: 30 minutes
+SSO max: 8 hours
+```
 
-### 9.2. Refresh có các điều kiện riêng
+A user idle long enough can lose their session before the 8-hour mark. Conversely, continuous activity does not automatically extend a session past the 8-hour ceiling.
 
-Khả năng refresh phụ thuộc loại token, client, phiên và các chính sách như xoay hoặc giới hạn tái sử dụng khi được cấu hình. Không dùng một token refresh cũ để kiểm tra lặp lại vô hạn nếu chính sách chỉ cho phép transaction phù hợp.
+Control background application activity when measuring idle timeouts. If a client periodically refreshes tokens, "the user didn't click anything" may not equate to an inactive session from the server's perspective.
 
-Ứng dụng cần phối hợp các lần refresh đồng thời và xử lý trường hợp phiên không còn hợp lệ. Access token hết hạn không có nghĩa mọi trường hợp đều refresh được.
+### 8.1. Client Lifespans Can Be Stricter
 
-## 10. Authorization code và action token cần ngắn gọn theo mục đích
+A sensitive client may need stricter lifespans or authentication requirements within supported capabilities. Do not assume a client lifespan can extend indefinitely beyond all realm SSO limits.
 
-Authorization code là bằng chứng tạm trong một transaction, không phải credential dài hạn. Nó được đổi theo các ràng buộc như client, redirect URI và PKCE khi áp dụng.
+When documentation describes blank, zero, or special values, confirm whether that means inherit or disable for that exact field and version. Do not assume zero means the same thing across every numeric field.
 
-Nếu code hết hạn, bắt đầu transaction mới. Không kéo tuổi thọ code lên nhiều giờ để khắc phục một callback bị lỗi hoặc một bước đổi token đang dùng sai verifier.
+### 8.2. Remember Me Has Its Own Policy
 
-Action token, chẳng hạn link xác minh email, có mục đích và thời hạn khác. Cần đủ thời gian cho người dùng nhận thư nhưng không kéo dài tùy tiện.
+If Remember Me is enabled, check its corresponding idle and max lifespans. A remembered cookie does not replace server-side session state, nor does it turn access tokens into non-expiring tokens.
 
-Các thời hạn của luồng đăng nhập, bước tương tác và link email có thể được cấu hình ở những trường khác nhau. Đọc đúng ý nghĩa của trường đang sửa; đừng nhầm thời gian người dùng hoàn tất màn hình đăng nhập với hiệu lực mọi link khôi phục tài khoản.
+Similarly, offline access is not an alternate way to enable Remember Me. It serves separate needs and permission scopes.
 
-## 11. Một bộ thời hạn minh họa để thảo luận
+## 9. Access Tokens, Refresh, and Revocation
 
-Giả sử một hệ thống nội bộ dùng JWT xác minh cục bộ và cần giới hạn khoảng tác động của token bị lộ. Một bộ giá trị giả định có thể là:
+Access tokens have finite lifespans to bound how long leaked proof remains usable. However, APIs verifying JWTs locally generally do not query Keycloak on every request.
 
-| Thành phần | Giá trị minh họa | Điều cần đánh giá |
-| --- | --- | --- |
-| Access token | 5 phút | Tải refresh và khoảng hiệu lực của token cũ |
-| SSO idle | 30 phút | Hoạt động nền và trải nghiệm quay lại ứng dụng |
-| SSO max | 8 giờ | Chính sách xác thực lại trong ngày làm việc |
-| Client session idle của ứng dụng nhạy cảm | 15 phút | Tương tác với SSO và hành vi ứng dụng |
-| Authorization code | Khoảng ngắn đủ cho việc đổi code | Độ trễ thực tế và kiểm tra transaction |
-| Link hành động qua email | Theo tác vụ và đường nhận thư | Độ trễ thư, rủi ro link bị lộ và khả năng gửi lại |
+Therefore:
 
-Các con số không phải khuyến nghị cố định cho mọi hệ thống. Chúng là đầu vào để kiểm thử và trao đổi với yêu cầu nghiệp vụ.
+- Changing roles does not rewrite claims inside already-issued access tokens.
+- Ending a session does not guarantee all APIs learn of the change instantaneously.
+- Disabling a realm does not invalidate signatures on old tokens.
+- Rotating keys should not be used as a routine tool to revoke a single user's access.
 
-Cần đo tải đăng nhập và refresh ở quy mô dự kiến. Giảm access token lifespan có thể giảm thời gian token cũ được API chấp nhận, nhưng cũng có thể tăng số lần tương tác với Keycloak. Không điều chỉnh chỉ dựa vào một tài khoản trong lab.
+Revocation requirements must translate into concrete design: token lifespans, introspection if used, state caching, business-layer checks, and how sessions are handled.
 
-## 12. Những cấu hình dùng chung cần có chủ sở hữu
+### 9.1. Not Before and Revocation State
 
-Ngoài khóa và thời hạn, realm còn có các nhóm cấu hình tác động rộng:
+Keycloak may offer mechanisms to set validity cutoffs or revocation state within supported scopes. These mechanisms take effect only where actually checked and enforced.
 
-| Nhóm | Tác động cần kiểm soát |
-| --- | --- |
-| Đăng nhập và đăng ký | Định danh chấp nhận, đường tạo hoặc khôi phục tài khoản |
-| Authentication flow và MFA | Những bước cần hoàn tất và điều kiện thay đổi |
-| SMTP và action email | Khả năng gửi thông báo và đường phục hồi tài khoản |
-| Identity provider và federation | Nguồn danh tính và mức tin cậy dữ liệu nhập vào |
-| Role mặc định, composite role và group | Quyền có thể được cấp gián tiếp cho nhiều user |
-| Client scope và mapper dùng chung | Claim nào được đưa vào token của nhiều client |
-| Locale và theme | Giao diện và thông điệp ở nhiều luồng |
-| Sự kiện và bảo vệ đăng nhập | Khả năng phát hiện lỗi, điều tra và chống lạm dụng |
+An API verifying only signature, issuer, audience, and embedded token timestamps will not automatically know about a new server-side cutoff unless it receives or queries that policy.
 
-Một thay đổi mapper dùng chung có thể làm token của nhiều client thay đổi kích thước hoặc nội dung. Một thay đổi authentication flow có thể tác động người dùng không liên quan đến ứng dụng đang được nhóm kiểm tra.
+Therefore, verify behavior across the full verification path. Do not treat setting a value in the admin UI as proof that all access tokens are blocked at every resource.
 
-Chủ sở hữu cấu hình cần biết các client phụ thuộc và có cách thông báo hoặc kiểm chứng phù hợp trong quy trình thay đổi của tổ chức.
+### 9.2. Refresh Has Its Own Conditions
 
-## 13. Quy trình thay đổi an toàn và có thể đánh giá
+Refresh capability depends on token type, client, session, and configured policies such as token rotation or reuse limits. Do not reuse an old refresh token repeatedly in tests if policy allows only appropriate single-use transactions.
 
-Với một thay đổi cấp realm:
+Applications must coordinate concurrent refreshes and handle invalid sessions gracefully. An expired access token does not mean every case can be refreshed.
 
-1. Xác định mục tiêu hành vi, chẳng hạn giảm thời gian token cũ còn dùng được.
-2. Liệt kê các client, user và giao thức chịu tác động.
-3. Ghi lại cấu hình trước thay đổi mà không làm lộ secret.
-4. Kiểm tra trên môi trường đại diện với phiên mới và phiên đã tồn tại.
-5. Quan sát từ phía client và resource server, không chỉ giao diện Keycloak.
-6. Áp dụng theo quy trình vận hành được cho phép.
-7. Theo dõi lỗi, độ trễ, refresh và hỗ trợ người dùng.
-8. Có phương án phục hồi phù hợp với tính chất của thay đổi.
+## 10. Authorization Codes and Action Tokens Should Be Purposefully Short
 
-Không phải thay đổi nào cũng đảo ngược chỉ bằng đặt lại một ô. Khóa đã bị lộ không nên được tin lại để giảm lỗi, và dữ liệu hoặc phiên đã bị xóa có thể cần quy trình khác để khôi phục.
+An authorization code is temporary proof within one transaction, not a long-lived credential. It is exchanged under constraints such as client, redirect URI, and PKCE where applicable.
 
-### 13.1. Bài tập xoay khóa trong lab
+If a code expires, start a new transaction. Never extend code lifespans to hours just to work around a broken callback or a token exchange step sending the wrong verifier.
 
-Trên realm chỉ dùng thử nghiệm:
+Action tokens, such as email verification links, have different purposes and lifespans. Allow enough time for users to receive mail without extending lifespans arbitrarily.
 
-- Lấy một token bằng khóa hiện tại và ghi nhận `kid` theo cách không công bố token.
-- Thêm khóa mới theo provider và thuật toán được hỗ trợ.
-- Chuyển phát hành mới sang khóa mới nhưng giữ khả năng xác minh khóa cũ theo kế hoạch.
-- Lấy token mới và kiểm tra API chấp nhận đúng cả hai nhóm trong giai đoạn hợp lệ.
-- Quan sát tải lại JWKS và các lỗi unknown key nếu có.
-- Kết thúc giai đoạn chồng lấn theo thời hạn đã thiết kế.
+Lifespans for login flows, interactive steps, and email links may be configured in separate fields. Read the exact meaning of the field being edited; do not confuse time allowed to finish a login screen with validity of all account recovery links.
 
-Thử nghiệm này giúp thấy khóa phát hành và tập khóa xác minh là hai trạng thái cần phối hợp.
+## 11. An Illustrative Lifespan Set for Discussion
 
-### 13.2. Bài tập thời hạn phiên
+Suppose an internal system uses locally verified JWTs and needs to limit the blast radius of a leaked token. A hypothetical set of values could be:
 
-Dùng các giá trị ngắn nhưng đủ quan sát trong lab, sau đó kiểm tra:
+| Component | Illustrative Value | What to Evaluate |
+|---|---|---|
+| Access token | 5 minutes | Refresh load and validity window of old tokens |
+| SSO idle | 30 minutes | Background activity and return-to-app experience |
+| SSO max | 8 hours | Re-authentication policy within a workday |
+| Client session idle for sensitive app | 15 minutes | Interaction with SSO and application behavior |
+| Authorization code | Short window sufficient for code exchange | Actual latency and transaction checks |
+| Email action link | Based on task and mail delivery path | Mail delay, link exposure risk, and resend capability |
 
-- Access token hết hạn trong khi phiên vẫn còn.
-- Client lấy được token mới khi còn đủ điều kiện.
-- Phiên hết idle khi không có hoạt động duy trì.
-- Phiên đạt max dù vẫn có tương tác.
-- API xử lý token cũ theo mô hình xác minh đã chọn.
+These numbers are not fixed recommendations for every system. They serve as inputs for testing and discussion against business requirements.
 
-Khôi phục bộ giá trị lab có chủ đích sau bài tập. Không để các thời hạn vài chục giây từ thử nghiệm trở thành cấu hình vô tình của cả nhóm.
+Measure login and refresh load at expected scale. Shortening access token lifespan reduces how long old tokens remain accepted by APIs, yet can increase interaction frequency with Keycloak. Do not tune values based solely on a single lab account.
 
-## 14. Ma trận kiểm chứng cuối cùng
+## 12. Shared Configurations Need Owners
 
-| Kiểm tra | Kết quả cần có |
-| --- | --- |
-| Token mới sau xoay khóa | Dùng khóa phát hành dự kiến |
-| Token cũ còn hợp lệ trong giai đoạn chồng lấn | Được xử lý đúng chính sách và khả năng xác minh |
-| API gặp `kid` không biết | Tải lại có giới hạn hoặc từ chối; không bỏ qua chữ ký |
-| Token quá hạn | Không được chấp nhận ngoài dung sai được phép |
-| Refresh sau khi phiên không còn hợp lệ | Không vượt qua giới hạn phiên theo chính sách |
-| Client có override thời hạn | Áp dụng đúng phạm vi và quan hệ với giới hạn realm |
-| Link hành động hết hạn | Không tiếp tục như link còn hiệu lực |
-| Tắt realm hoặc thay đổi trạng thái thu hồi | API có hành vi đúng cơ chế thực thi đã thiết kế |
-| Thay mapper hoặc flow dùng chung | Những client liên quan đã được kiểm tra |
-| Phục hồi backup sau thay đổi khóa | Không vô tình dùng lại trạng thái khóa không còn được tin cậy |
+Beyond keys and lifespans, a realm holds wide-impact configuration groups:
 
-Quản lý realm đòi hỏi nhìn khóa, thời gian và chính sách như một hợp đồng có nhiều bên tham gia. Khi hiểu ai phát hành, ai xác minh, trạng thái nào còn tồn tại và cấu hình nào được dùng chung, người vận hành có thể thay đổi hệ thống với phạm vi tác động rõ ràng và bằng chứng kiểm chứng cụ thể.
+| Group | Impacts to Control |
+|---|---|
+| Login and registration | Accepted identifiers, account creation or recovery paths |
+| Authentication flows and MFA | Required steps and conditions for change |
+| SMTP and action emails | Notification delivery and account recovery paths |
+| Identity providers and federation | Identity sources and trust level of imported data |
+| Default roles, composite roles, and groups | Permissions indirectly granted to many users |
+| Shared client scopes and mappers | Which claims enter tokens across many clients |
+| Locales and themes | UI and messages across multiple flows |
+| Events and login defenses | Error detection, investigation, and abuse prevention |
+
+Changing a shared mapper can alter token size or content across many clients. Changing an authentication flow can impact users unrelated to the application a team is currently testing.
+
+Configuration owners must know dependent clients and follow appropriate notification or verification steps within the organization's change process.
+
+## 13. Safe and Auditable Change Procedure
+
+For a realm-level change:
+
+1. Define the behavioral goal, such as reducing how long old tokens remain usable.
+2. List affected clients, users, and protocols.
+3. Record pre-change settings without exposing secrets.
+4. Test in a representative environment with both new and existing sessions.
+5. Observe from the client and resource server sides, not just Keycloak's UI.
+6. Apply via approved operational procedures.
+7. Monitor errors, latency, refreshes, and user support signals.
+8. Prepare rollback matching the nature of the change.
+
+Not every change is reversible by unchecking a box. Compromised keys should not be re-trusted just to reduce errors, and deleted data or sessions may require different recovery steps.
+
+### 13.1. Lab Key Rotation Exercise
+
+On a test-only realm:
+
+- Obtain a token under the current key and note `kid` without publishing the token.
+- Add a new key via a supported provider and algorithm.
+- Switch new issuance to the new key while keeping verification for the old key as planned.
+- Obtain a new token and verify the API accepts both sets properly during the valid window.
+- Observe JWKS refreshes and any unknown-key errors.
+- End the overlap period according to the designed schedule.
+
+This test demonstrates that the signing key and verification key set are two states that must be coordinated.
+
+### 13.2. Session Lifespan Exercise
+
+Use short yet observable values in the lab, then verify:
+
+- Access token expires while the session remains alive.
+- Client obtains a new token while conditions remain valid.
+- Session hits idle timeout when no keepalive activity occurs.
+- Session hits max lifespan despite ongoing interaction.
+- API handles old tokens according to the chosen verification model.
+
+Restore intentional lab values after the exercise. Do not leave few-second test timeouts as an accidental group-wide configuration.
+
+## 14. Final Verification Matrix
+
+| Check | Expected Result |
+|---|---|
+| New token after key rotation | Uses intended signing key |
+| Old still-valid token during overlap | Handled properly per policy and verification setup |
+| API encounters unknown `kid` | Bounded refresh or rejection; never skips signature check |
+| Expired token | Rejected outside allowed clock skew |
+| Refresh after session becomes invalid | Cannot bypass session limits per policy |
+| Client with lifespan override | Applies within proper scope and relation to realm limits |
+| Expired action link | Cannot continue as an active link |
+| Realm disabled or revocation state changed | API behaves per designed enforcement mechanism |
+| Shared mapper or flow changed | Dependent clients have been tested |
+| Backup restored after key change | Does not accidentally re-enable untrusted key state |
+
+Realm management requires viewing keys, lifespans, and policies as a multi-party contract. Knowing who issues, who verifies, what state persists, and what settings are shared enables operators to modify systems with clear impact boundaries and concrete verification evidence.

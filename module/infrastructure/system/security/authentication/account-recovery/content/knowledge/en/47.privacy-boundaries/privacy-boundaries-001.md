@@ -1,72 +1,72 @@
 # Account existence privacy
 
-## 1. Vì sao sự tồn tại của tài khoản cần được bảo vệ?
+## 1. Why does account existence need protection?
 
-**Account existence privacy** là việc hạn chế khả năng một người chưa được xác minh suy ra rằng một email, số điện thoại hoặc định danh có tài khoản trong hệ thống. Trong recovery, người yêu cầu thường chưa đăng nhập và có thể tự nhập định danh của người khác. Vì vậy, đây là một ranh giới riêng tư cần được thiết kế ngay từ bước tiếp nhận.
+**Account existence privacy** is restricting the ability of an unverified party to infer whether an email address, phone number, or identifier has an account in the system. In recovery, the requester is typically not signed in and can enter someone else's identifier. Therefore, this is a privacy boundary that must be designed starting from the intake step.
 
-Ví dụ, một người gửi yêu cầu khôi phục cho hai địa chỉ:
+For example, someone submits recovery requests for two addresses:
 
 ```text
-Email A → “Đã gửi liên kết đặt lại mật khẩu”
-Email B → “Không tìm thấy tài khoản”
+Email A → "Password reset link sent"
+Email B → "Account not found"
 ```
 
-Dù chưa lấy được mật khẩu, họ đã biết địa chỉ nào gắn với dịch vụ. Thông tin đó có thể hỗ trợ nhắm mục tiêu lừa đảo, dò danh sách người dùng hoặc suy ra việc một người sử dụng một dịch vụ nhạy cảm.
+Even without obtaining the password, they already know which address is associated with the service. That information can facilitate targeted phishing, user enumeration, or inferring that a person uses a sensitive service.
 
-Bảo vệ ranh giới này không chỉ là thay câu thông báo. Người ngoài còn có thể quan sát mã HTTP, thời gian phản hồi, hướng chuyển trang, cookie, yêu cầu CAPTCHA hoặc kết quả gửi lại code.
+Protecting this boundary is not just about changing the message text. An outsider can also observe HTTP status codes, response times, page redirects, cookies, CAPTCHA challenges, or code resend results.
 
-OWASP khuyến nghị phản hồi nhất quán cho yêu cầu quên mật khẩu với cả tài khoản tồn tại và không tồn tại, đồng thời chú ý thời gian xử lý. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
+OWASP recommends returning consistent responses for forgot-password requests for both existing and non-existing accounts, while also paying attention to processing time. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
 
-Các API, trạng thái và luồng bên dưới là ví dụ thiết kế để giải thích nguyên tắc, không phải một giao thức recovery hoàn chỉnh.
+The APIs, states, and flows below are design examples to explain the principles, not a complete recovery protocol.
 
-## 2. Phân biệt định danh được khai báo với bằng chứng đã xác minh
+## 2. Distinguishing declared identifiers from verified evidence
 
-Một email được nhập vào biểu mẫu chỉ là **lời khai về tài khoản cần tìm**. Nó chưa chứng minh người gửi kiểm soát email đó, có quyền dùng tài khoản hoặc được phép biết các phương thức recovery của tài khoản.
+An email entered into a form is only a **claim about the account being sought**. It does not prove that the sender controls that email, has the right to use the account, or is permitted to know the account's recovery methods.
 
-Một ranh giới quyền truy cập có thể chia thành:
+An access boundary can be divided into:
 
-| Giai đoạn | Người yêu cầu đã chứng minh gì? | Thông tin phù hợp để cung cấp |
+| Stage | What has the requester proven? | Information appropriate to provide |
 | --- | --- | --- |
-| Chỉ nhập định danh | Chưa có bằng chứng sở hữu | Hướng dẫn chung và xác nhận tiếp nhận phù hợp |
-| Được cấp mã yêu cầu công khai | Chỉ biết mã của lần gửi yêu cầu | Thông tin tiếp nhận không tiết lộ việc tra cứu tài khoản |
-| Đã xác minh bằng chứng recovery | Có bằng chứng với phạm vi cụ thể | Bước tiếp theo trong phạm vi đã xác minh |
-| Hoàn tất recovery và xác thực theo chính sách | Đủ điều kiện tương ứng với phiên hoặc thao tác | Dữ liệu tài khoản theo quyền được cấp |
+| Identifier entry only | No proof of ownership | General instructions and appropriate intake acknowledgment |
+| Issued a public request reference | Only knows the reference of the request submission | Intake information that does not disclose account lookup results |
+| Verified recovery evidence | Has evidence with a specific scope | Next step within the verified scope |
+| Completed recovery and authenticated per policy | Meets conditions corresponding to the session or action | Account data according to granted permissions |
 
-Mã theo dõi ngẫu nhiên không tự nâng người yêu cầu lên giai đoạn đã xác minh. Nếu người ngoài có thể tự tạo yêu cầu rồi dùng mã đó để xem “tài khoản tồn tại”, ranh giới riêng tư vẫn bị phá vỡ.
+A random tracking code does not automatically elevate the requester to the verified stage. If an outsider can create a request themselves and then use that code to see "account exists", the privacy boundary is still broken.
 
-Tương tự, kiểm soát hộp thư là một loại bằng chứng về kênh; không tự suy ra rằng bằng chứng đó đủ để gỡ MFA hoặc thay passkey. Phạm vi được tiết lộ và quyền được cấp cần đi theo điều thực sự đã xác minh.
+Similarly, controlling a mailbox is a type of channel evidence; it does not automatically imply that this evidence is sufficient to remove MFA or replace a passkey. The disclosed scope and granted permissions need to follow what was actually verified.
 
-## 3. Mô hình quan sát của người ngoài
+## 3. The outsider observation model
 
-Giả sử người tấn công có thể:
+Assume an attacker can:
 
-- Gửi yêu cầu recovery cho nhiều định danh.
-- Lặp lại yêu cầu và đo thời gian.
-- Đọc phản hồi API trực tiếp, kể cả trường mà giao diện không hiển thị.
-- Thử nút gửi lại, chọn phương thức khác hoặc xem trạng thái yêu cầu.
-- Đổi trình duyệt, địa chỉ nguồn và tenant trong phạm vi giao diện công khai.
-- Gọi bộ phận hỗ trợ với định danh của người khác.
+- Submit recovery requests for many identifiers.
+- Repeat requests and measure timing.
+- Read API responses directly, including fields the UI does not display.
+- Try the resend button, choose another method, or view request status.
+- Change browsers, source addresses, and tenants within the public interface's scope.
+- Call support with someone else's identifier.
 
-Mục tiêu thiết kế là tránh để **trạng thái tồn tại của tài khoản** quyết định một khác biệt công khai mà người này có thể khai thác.
+The design goal is to avoid letting **account existence status** determine a public difference that this party can exploit.
 
-Có thể mô tả tính chất mong muốn:
+The desired property can be described as:
 
 ```text
-Với hai đầu vào đều hợp lệ về cú pháp,
-trong điều kiện tiếp nhận và giới hạn công khai tương đương:
+For two syntactically valid inputs,
+under equivalent intake and public limit conditions:
 
-quan_sát_công_khai(tài_khoản_tồn_tại)
+public_observation(existing_account)
     ≈
-quan_sát_công_khai(tài_khoản_không_tồn_tại)
+public_observation(non_existing_account)
 ```
 
-Dấu gần bằng thể hiện một mục tiêu về hành vi có thể quan sát, không phải lời hứa rằng mọi gói mạng hoặc thời gian phản hồi đều giống hệt nhau.
+The approximately-equal sign represents a goal regarding observable behavior, not a promise that every network packet or response time is identical.
 
-Định danh sai cú pháp có thể nhận thông báo kiểm tra đầu vào. Điều cần tránh là dùng “sai định dạng” để che một phép tra cứu tồn tại: một email có cú pháp hợp lệ không được bị báo sai chỉ vì không có trong cơ sở dữ liệu.
+A syntactically invalid identifier can receive an input validation message. What must be avoided is using "invalid format" to disguise an existence lookup: a syntactically valid email must not be reported as invalid just because it is not in the database.
 
-## 4. Giữ nhất quán toàn bộ phản hồi công khai
+## 4. Keeping the entire public response consistent
 
-Một phản hồi minh họa cho yêu cầu đã được hệ thống tiếp nhận:
+An illustrative response for a request accepted by the system:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -74,122 +74,122 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu thông tin phù hợp với tài khoản và phương thức khôi phục được hỗ trợ, bạn sẽ nhận được hướng dẫn tiếp theo."
+  "message": "If the information matches an account and a supported recovery method, you will receive next instructions."
 }
 ```
 
-Ở ví dụ này, `202` biểu thị đã tiếp nhận để xử lý; nó không khẳng định tài khoản tồn tại hoặc email đã gửi thành công. Chọn mã khác có thể phù hợp với hợp đồng API khác, miễn không phân nhánh theo sự tồn tại của tài khoản.
+In this example, `202` indicates it has been accepted for processing; it does not assert that the account exists or that an email was successfully sent. Choosing a different status code may fit a different API contract, provided it does not branch based on account existence.
 
-Những thành phần cần giữ cùng ý nghĩa đối với các trạng thái tài khoản:
+Components that need to preserve the same semantics across account states:
 
-| Thành phần | Ví dụ làm lộ thông tin |
+| Component | Example of information leakage |
 | --- | --- |
-| Mã HTTP | Tài khoản có thật nhận `200`, không có nhận `404` |
-| Nội dung JSON | Cùng thông báo nhưng có thêm `accountFound: true` |
-| Trường tùy chọn | Chỉ tài khoản có thật nhận `deliveryChannel` |
-| Header | `Location` chỉ xuất hiện khi tìm thấy tài khoản |
-| Cookie | Chỉ nhánh tồn tại được cấp cookie có cấu trúc riêng |
-| Chuyển trang | Một nhánh sang trang nhập OTP, nhánh kia ở lại biểu mẫu |
-| Trang HTML | Cùng chữ nhưng có dữ liệu tài khoản trong HTML hoặc script |
-| Lỗi kỹ thuật | Chỉ nhánh có thật trả lỗi nhà cung cấp email |
+| HTTP status code | Real account receives `200`, non-existing receives `404` |
+| JSON body | Same message but with `accountFound: true` added |
+| Optional fields | Only real account receives `deliveryChannel` |
+| Headers | `Location` appears only when an account is found |
+| Cookies | Only the existing branch is issued a uniquely structured cookie |
+| Page redirects | One branch goes to the OTP entry page, the other stays on the form |
+| HTML page | Same text, but account data is present in HTML or scripts |
+| Technical errors | Only the existing branch returns an email provider error |
 
-Không cần làm phản hồi HTTP giống nhau cho mọi loại lỗi của toàn hệ thống. Ví dụ, đầu vào quá lớn hoặc hàng đợi tiếp nhận toàn cục đang lỗi có thể có phản hồi riêng. Sự khác biệt đó phải phản ánh điều kiện kỹ thuật hoặc kiểm soát công khai, thay vì bí mật “có tài khoản hay không”.
+HTTP responses do not need to be identical for every type of error across the entire system. For example, an oversized input or a failing global intake queue can have its own response. That difference must reflect technical conditions or public controls, rather than the secret of "whether an account exists".
 
-OWASP lưu ý rằng mã lỗi, URL và thời gian có thể tạo khác biệt cho việc dò tài khoản ngay cả khi thông báo đã được làm chung. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
+OWASP notes that error codes, URLs, and timing can create differences for account enumeration even when messages have been made generic. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
 
-## 5. Không tiết lộ phương thức trước khi xác minh
+## 5. Do not disclose methods before verification
 
-Một giao diện có thể vô tình trả lời câu hỏi tồn tại bằng cách liệt kê:
-
-```text
-Chọn cách khôi phục:
-- Gửi email đến l***@example.com
-- Gửi SMS đến số kết thúc bằng 82
-- Dùng passkey đã đăng ký
-```
-
-Dù đã che một phần, các dữ liệu trên vẫn xác nhận có một tài khoản và tiết lộ cấu hình bảo mật. Người biết thêm thông tin bên ngoài có thể ghép những mảnh bị che để suy ra địa chỉ hoặc số điện thoại đầy đủ.
-
-Một cách thiết kế là cung cấp hướng dẫn chung về các phương thức hệ thống hỗ trợ, rồi chỉ hiển thị cấu hình cụ thể khi có bằng chứng và phạm vi truy cập phù hợp.
-
-Nếu một sản phẩm cần bước khám phá tài khoản hoặc tổ chức trước đăng nhập, cần xác định rõ thông tin nào được coi là công khai. Việc một miền email hỗ trợ SSO không tự đồng nghĩa một cá nhân cụ thể có tài khoản trong tenant đó.
-
-Quyết định cho phép tiết lộ một phần thông tin phải được thể hiện rõ trong thiết kế sản phẩm. Không để một nhánh recovery riêng tự làm lộ cấu hình chỉ vì muốn rút ngắn vài thao tác.
-
-## 6. Thời gian phản hồi là một kênh riêng
-
-Hai phản hồi có cùng nội dung vẫn có thể khác nhau vì xử lý bên trong:
+An interface can accidentally answer the existence question by listing:
 
 ```text
-Tài khoản không tồn tại:
-    tra cứu → trả về
-
-Tài khoản tồn tại:
-    tra cứu → tạo token → gọi nhà cung cấp email → trả về
+Choose a recovery method:
+- Send email to l***@example.com
+- Send SMS to number ending in 82
+- Use a registered passkey
 ```
 
-Nếu nhánh thứ hai thường chậm hơn, người ngoài có thể lặp lại nhiều lần để suy ra khác biệt thống kê.
+Even when partially masked, the data above still confirms that an account exists and discloses security configuration. Someone with additional external information can piece together the masked fragments to deduce the full address or phone number.
 
-### 6.1. Tách tiếp nhận khỏi xử lý recovery
+One design approach is to provide general guidance on the methods the system supports, and only display specific configurations once appropriate evidence and access scope are present.
 
-Một thiết kế minh họa:
+If a product needs an account or organization discovery step before sign-in, it must clearly define what information is considered public. The fact that an email domain supports SSO does not automatically mean a specific individual has an account in that tenant.
+
+Any decision to allow partial information disclosure must be explicitly reflected in the product design. Do not let a separate recovery branch leak configuration on its own just to save a few clicks.
+
+## 6. Response timing is a separate channel
+
+Two responses with the same content can still differ due to internal processing:
+
+```text
+Account does not exist:
+    lookup → return
+
+Account exists:
+    lookup → create token → call email provider → return
+```
+
+If the second branch is consistently slower, an outsider can repeat the request many times to infer a statistical difference.
+
+### 6.1. Decoupling intake from recovery processing
+
+An illustrative design:
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu công khai] --> B[Kiểm tra đầu vào và kiểm soát tiếp nhận]
-    B --> C[Ghi yêu cầu vào hàng đợi]
-    C --> D[Phản hồi chung]
-    C --> E[Xử lý nội bộ]
-    E --> F[Tra cứu tài khoản]
-    F --> G[Áp dụng chính sách và gửi khi phù hợp]
+    A[Public request] --> B[Input validation and intake controls]
+    B --> C[Enqueue request]
+    C --> D[Generic response]
+    C --> E[Internal processing]
+    E --> F[Account lookup]
+    F --> G[Apply policy and send when appropriate]
 ```
 
-Ở thiết kế này, bước phản hồi không chờ kết quả tra cứu hay kết quả gửi email. Đầu vào hợp lệ được đưa qua cùng cơ chế tiếp nhận, kể cả khi sau đó không tìm thấy tài khoản.
+In this design, the response step does not wait for the lookup result or email delivery result. Valid inputs go through the same intake mechanism, even when no account is later found.
 
-Cần giữ hàng đợi có giới hạn dung lượng, hạn mức tài nguyên và kiểm soát lạm dụng. Đưa mọi đầu vào hợp lệ vào hàng đợi không có nghĩa là chấp nhận lưu vô hạn hoặc gửi vô hạn.
+The queue must maintain bounded capacity, resource quotas, and abuse controls. Enqueuing every valid input does not mean accepting unbounded storage or unbounded sending.
 
-### 6.2. Bất đồng bộ chưa tự giải quyết mọi rò rỉ
+### 6.2. Asynchronous processing alone does not solve every leak
 
-Một hàng đợi có ưu tiên, nhánh chống lạm dụng hoặc bộ nhớ đệm vẫn có thể tạo khác biệt ở đường công khai. Nếu API chờ một bước nội bộ phân nhánh theo tài khoản trước khi ghi hàng đợi, thời gian có thể tiếp tục lộ.
+A priority queue, anti-abuse branch, or cache can still create differences on the public path. If the API waits for an internal step that branches on the account before enqueuing, timing can continue to leak.
 
-Cần xem toàn bộ đường phản hồi từ gateway đến ứng dụng, thay vì chỉ thấy có một worker xử lý nền rồi kết luận đã kín.
+The entire response path from the gateway to the application needs to be examined, rather than seeing a background worker and concluding it is sealed.
 
-### 6.3. Trì hoãn ngẫu nhiên không xóa được khác biệt gốc
+### 6.3. Random delays do not eliminate the underlying difference
 
-Thêm một khoảng chờ ngẫu nhiên có thể làm từng phép đo khó đọc hơn, nhưng không bảo đảm loại bỏ chênh lệch có hệ thống qua nhiều lần đo. Chờ lâu cũng làm tốn tài nguyên và tăng độ trễ cho người thật.
+Adding a random wait can make individual measurements harder to read, but it does not guarantee eliminating systematic differences across many measurements. Long waits also consume resources and increase latency for legitimate users.
 
-Mục tiêu là giảm sự phụ thuộc của đường phản hồi vào dữ liệu tồn tại, đồng thời giới hạn khả năng quan sát hàng loạt. Không nên gọi một API mạng có độ trễ thay đổi là “constant-time” chỉ vì đã thêm lệnh ngủ.
+The goal is to reduce the response path's dependence on existence data while limiting bulk observation capabilities. A network API with variable latency should not be called "constant-time" simply because a sleep command was added.
 
-## 7. Rate limit và CAPTCHA cũng có thể làm lộ tài khoản
+## 7. Rate limits and CAPTCHAs can also leak accounts
 
-Giả sử hệ thống chỉ tạo bộ đếm gửi lại cho tài khoản có thật:
+Suppose the system only creates a resend counter for real accounts:
 
 ```text
-Định danh có tài khoản:
-    lần thứ 4 → “Hãy chờ 60 giây”
+Identifier with an account:
+    4th attempt → "Please wait 60 seconds"
 
-Định danh không có tài khoản:
-    lần thứ 4 → thông báo tiếp nhận bình thường
+Identifier without an account:
+    4th attempt → normal intake message
 ```
 
-Người ngoài không cần biết email có được gửi hay không; khác biệt ở lần thử thứ tư đã đủ làm tín hiệu.
+An outsider does not need to know whether an email was sent; the difference on the fourth attempt is enough to serve as a signal.
 
-Một cách thiết kế là tách hai lớp:
+One design approach is to separate two layers:
 
-| Lớp | Dữ liệu dùng để quyết định | Hành vi |
+| Layer | Data used for decision | Behavior |
 | --- | --- | --- |
-| Kiểm soát tiếp nhận công khai | Nguồn yêu cầu, lưu lượng, định danh được khai báo, trạng thái thử thách công khai | Không cần biết tài khoản có tồn tại |
-| Kiểm soát gửi và bảo vệ tài khoản nội bộ | Lịch sử tài khoản, trạng thái kênh, số lần gửi, rủi ro | Quyết định có gửi hay giữ lại, không xuất chi tiết ra API công khai |
+| Public intake control | Request source, traffic volume, declared identifier, public challenge state | Does not need to know whether the account exists |
+| Internal delivery control and account protection | Account history, channel state, send count, risk | Decides whether to send or hold, without exposing details to the public API |
 
-Bộ đếm theo định danh được khai báo có thể áp dụng cho cả định danh tồn tại và không tồn tại. Cần giới hạn số lượng khóa bộ đếm để tránh bị tạo dữ liệu vô hạn.
+Counters keyed by the declared identifier can be applied to both existing and non-existing identifiers. The number of counter keys must be bounded to avoid unbounded data creation.
 
-Nếu API trả `429` hoặc yêu cầu CAPTCHA, nguyên nhân công khai không nên là một cờ bí mật như “tài khoản này có thật và đã nhận ba email”. Các header về hạn mức và `Retry-After` cũng cần tuân theo cùng ranh giới.
+If the API returns `429` or requires a CAPTCHA, the public reason should not be a hidden flag like "this account is real and has already received three emails". Rate limit headers and `Retry-After` also need to follow the same boundary.
 
-Không khóa tài khoản chỉ vì có người ngoài khởi tạo nhiều yêu cầu recovery. Hãy ưu tiên kiểm soát yêu cầu và việc gửi thông báo, để người tấn công không dễ gây gián đoạn cho chủ tài khoản.
+Do not lock an account solely because an outsider initiated many recovery requests. Prioritize controlling requests and notification delivery so an attacker cannot easily cause disruption for the account owner.
 
-## 8. Mã giả cho bước tiếp nhận
+## 8. Pseudocode for the intake step
 
-Mã giả sau mô tả sự tách biệt giữa hợp đồng công khai và xử lý riêng tư:
+The following pseudocode illustrates the separation between the public contract and private processing:
 
 ```text
 function requestRecovery(input, requestContext):
@@ -229,61 +229,61 @@ function processRecovery(job):
     recordRestrictedOutcome(job.receipt, DISPATCH_REQUESTED)
 ```
 
-Một số ranh giới của ví dụ:
+Some boundaries in this example:
 
-- `receipt` không phải token xác minh và không được mở quyền đọc cấu hình tài khoản.
-- Trang xem receipt, nếu có, không được lộ kết quả tra cứu hoặc trạng thái gửi riêng tư.
-- Kênh gửi lấy từ chính sách và dữ liệu đã thiết lập của tài khoản, không tùy ý đổi sang một địa chỉ do người chưa xác minh cung cấp.
-- Dữ liệu hàng đợi có thể chứa định danh nhạy cảm, nên cần bảo vệ và thời gian lưu phù hợp.
-- Quy tắc chuẩn hóa phải khớp hệ thống định danh. Không tự bỏ dấu chấm, phần sau dấu cộng hoặc thay đổi email theo quy tắc của một nhà cung cấp cho mọi miền.
+- `receipt` is not a verification token and must not grant permission to read account configuration.
+- A receipt viewing page, if present, must not expose lookup results or private delivery status.
+- The delivery channel comes from policy and configured account data, not arbitrarily switched to an address provided by an unverified party.
+- Queue data may contain sensitive identifiers, so it requires appropriate protection and retention periods.
+- Normalization rules must match the identity system. Do not arbitrarily strip dots, plus-addressing suffixes, or alter emails according to one provider's rules across all domains.
 
-Đoạn mã chưa mô tả đầy đủ độ bền hàng đợi, giao dịch dữ liệu, khử trùng lặp hoặc xử lý token. Nó minh họa ranh giới tiết lộ; các cơ chế còn lại cần được thiết kế riêng.
+The code snippet does not fully describe queue durability, data transactions, deduplication, or token handling. It illustrates the disclosure boundary; the remaining mechanisms need to be designed separately.
 
-## 9. Bảo vệ các bước tiếp theo
+## 9. Protecting subsequent steps
 
-Bước đầu kín nhưng bước thứ hai hở vẫn cho phép dò tài khoản.
+A sealed first step with a leaky second step still allows account enumeration.
 
-### 9.1. Gửi lại hướng dẫn
+### 9.1. Resending instructions
 
-Nút gửi lại cần giữ cùng nguyên tắc với lần đầu: không trả lý do như “không có email đăng ký”, “đã bật passkey nên không gửi” hoặc “địa chỉ đã bị khóa” cho người chưa xác minh.
+The resend button needs to follow the same principle as the initial request: do not return reasons such as "no registered email", "passkey is enabled so not sending", or "address is locked" to an unverified party.
 
-### 9.2. Đổi phương thức recovery
+### 9.2. Switching recovery methods
 
-Một endpoint như `GET /recovery/methods?email=...` có thể làm vô hiệu mọi bảo vệ của endpoint tiếp nhận. Việc chọn phương thức phải được đặt trong giai đoạn và phạm vi chứng minh phù hợp.
+An endpoint like `GET /recovery/methods?email=...` can nullify all protections of the intake endpoint. Method selection must be placed at the appropriate verification stage and scope.
 
-### 9.3. Xác minh code hoặc token
+### 9.3. Verifying codes or tokens
 
-Đầu vào sai, hết hạn hoặc không dùng được không nên trả về dữ liệu tài khoản chưa được phép biết. Có thể dùng thông báo chung rằng bằng chứng không hợp lệ hoặc không còn hiệu lực, kèm hướng dẫn bắt đầu lại.
+Invalid, expired, or unusable inputs should not return account data that is not yet permitted to be known. A generic message can be used stating that the evidence is invalid or no longer valid, along with instructions to start over.
 
-Khi một token hợp lệ được trình bày, hệ thống có thể cho phép bước tiếp theo trong phạm vi token đã chứng minh. Không tự biến việc biết token recovery thành quyền liệt kê toàn bộ session, thông tin liên hệ hoặc phương thức MFA.
+When a valid token is presented, the system can allow the next step within the scope proven by the token. Do not automatically turn knowledge of a recovery token into permission to enumerate all sessions, contact details, or MFA methods.
 
-### 9.4. Trạng thái tài khoản đặc biệt
+### 9.4. Special account states
 
-Tài khoản bị vô hiệu hóa, đã xóa theo quy trình, dùng đăng nhập liên kết hoặc không hỗ trợ phương thức được chọn đều cần chính sách nội bộ. Không trả từng trạng thái chi tiết qua một API công khai chỉ nhận email.
+Accounts that are disabled, deleted per workflow, using federated login, or not supporting the selected method all require internal policies. Do not return each detailed state through a public API that only accepts an email address.
 
-Đồng bộ tenant cũng là một ranh giới: yêu cầu trong tenant A không được dùng để xác nhận một cá nhân có tài khoản ở tenant B.
+Tenant isolation is also a boundary: a request in tenant A must not be usable to confirm whether an individual has an account in tenant B.
 
-## 10. Email, SMS và bên gửi thông báo
+## 10. Email, SMS, and notification senders
 
-Phản hồi chung cho người khởi tạo không có nghĩa hệ thống phải gửi tin nhắn giả đến mọi định danh không tồn tại. Việc đó vừa gây quấy rối vừa tạo chi phí không cần thiết.
+A generic response to the initiator does not mean the system must send fake messages to every non-existing identifier. Doing so causes harassment and creates unnecessary cost.
 
-Với tài khoản đủ điều kiện, gửi hướng dẫn qua kênh được phép. Với định danh không có tài khoản, xử lý nội bộ theo chính sách và vẫn giữ hợp đồng phản hồi công khai.
+For eligible accounts, send instructions through an approved channel. For identifiers without an account, handle internally according to policy while maintaining the public response contract.
 
-Các kênh phụ cần lưu ý:
+Side channels to watch out for:
 
-- API công khai không xuất lỗi “mailbox không tồn tại” của nhà cung cấp.
-- Webhook trạng thái gửi phải được xác thực và giới hạn cho hệ thống có quyền.
-- Không cung cấp trang theo dõi công khai cho biết email recovery đã được gửi cho tài khoản nào.
-- Mẫu tin nhắn hạn chế dữ liệu cá nhân không cần thiết.
-- Token hoặc URL chứa bí mật không được đưa vào hệ thống phân tích tùy ý.
+- The public API does not surface provider errors like "mailbox does not exist".
+- Delivery status webhooks must be authenticated and restricted to authorized systems.
+- Do not provide a public tracking page indicating which accounts had recovery emails sent.
+- Message templates minimize unnecessary personal data.
+- Tokens or URLs containing secrets must not be sent to arbitrary analytics systems.
 
-Người thật kiểm soát hộp thư nhận hướng dẫn có thể biết rằng hệ thống đã gửi recovery đến họ. Đây là một ranh giới khác với việc cho bất kỳ người ngoài nào hỏi qua API. Thiết kế cần nêu rõ đối tượng được bảo vệ và thông tin tất yếu phải cung cấp để người dùng khôi phục.
+A legitimate user who controls the mailbox receiving instructions can know that the system sent recovery to them. This is a different boundary from allowing any outsider to query via an API. The design needs to clearly state who is being protected and what information is strictly necessary to provide so the user can recover.
 
-## 11. Nhật ký và hỗ trợ không được trở thành cổng dò khác
+## 11. Logs and support must not become another enumeration port
 
-Một hệ thống có thể cần phân biệt kết quả nội bộ để điều tra. Điều đó không có nghĩa mọi người hỗ trợ hoặc mọi công cụ theo dõi đều được xem toàn bộ dữ liệu tài khoản.
+A system may need to distinguish internal outcomes for investigation. That does not mean every support agent or every monitoring tool gets to view all account data.
 
-Một bản ghi hạn chế có thể chứa:
+A restricted log record might contain:
 
 ```json
 {
@@ -295,51 +295,51 @@ Một bản ghi hạn chế có thể chứa:
 }
 ```
 
-Không đặt `internalOutcome` vào phản hồi công khai hoặc hệ thống phân tích ở trình duyệt. Nếu cần thêm lý do chi tiết, giới hạn quyền đọc và giữ dữ liệu đúng mục đích.
+Do not place `internalOutcome` in public responses or browser-side analytics. If more detailed reasons are needed, restrict read permissions and retain data only for its intended purpose.
 
-OWASP khuyến nghị tránh ghi trực tiếp access token, giá trị session và các bí mật hoặc dữ liệu nhạy cảm không phù hợp vào log. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+OWASP recommends avoiding logging access tokens, session values, and inappropriate secrets or sensitive data directly. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Email hoặc số điện thoại có ít khả năng hơn một bí mật ngẫu nhiên dài; băm thông thường không tự ngăn được việc dò lại từ danh sách ứng viên. Khi cần liên kết sự kiện mà không lưu định danh rõ, có thể cân nhắc định danh dẫn xuất bằng khóa bí mật với phạm vi, thời gian lưu và quản lý khóa phù hợp. Dữ liệu đó vẫn có khả năng liên kết và cần được bảo vệ.
+An email address or phone number has lower entropy than a long random secret; plain hashing alone does not prevent re-identification against a candidate list. When event correlation is needed without storing plaintext identifiers, a keyed derived identifier with appropriate scope, retention, and key management can be considered. That data remains linkable and must be protected.
 
-Bộ phận hỗ trợ không nên xác nhận “đúng, email đó có tài khoản” chỉ vì người gọi đọc được địa chỉ. Hướng dẫn ban đầu có thể là hướng dẫn chung; dữ liệu cụ thể chỉ xuất hiện sau quy trình xác minh và trong phạm vi công việc được phép.
+Support agents should not confirm "yes, that email has an account" just because a caller reads the address aloud. Initial guidance can be general; specific data should only appear after the verification workflow and within the authorized job scope.
 
-## 12. Giữ trải nghiệm rõ ràng mà không tiết lộ
+## 12. Keeping the experience clear without leaking
 
-Một thông báo chung quá ngắn như “Đã xử lý” có thể khiến người thật không biết làm gì. Có thể hướng dẫn thêm mà không dựa trên dữ liệu tài khoản:
+An overly terse generic message like "Processed" can leave legitimate users unsure what to do. Additional guidance can be provided without relying on account data:
 
 ```text
-Nếu thông tin phù hợp với tài khoản và phương thức được hỗ trợ,
-bạn sẽ nhận được hướng dẫn tiếp theo.
+If the information matches an account and a supported method,
+you will receive next instructions.
 
-Hãy kiểm tra địa chỉ đã nhập và thư mục thư rác.
-Nếu bạn thường đăng nhập qua tổ chức hoặc nhà cung cấp liên kết,
-hãy sử dụng luồng đăng nhập tương ứng.
-Nếu không còn giữ phương thức khôi phục, hãy xem hướng dẫn hỗ trợ.
+Check the address you entered and your spam folder.
+If you normally sign in through an organization or federated provider,
+use the corresponding sign-in flow.
+If you no longer have access to your recovery methods, see the support guide.
 ```
 
-Đây là hướng dẫn chung cho mọi người, không phải kết luận rằng tài khoản cụ thể có SSO, có email hoặc còn hoạt động.
+This is general guidance for everyone, not a conclusion that a specific account has SSO, has an email, or is still active.
 
-Thông báo lỗi cú pháp cần giúp sửa đầu vào mà không thực hiện tra cứu tồn tại. Trang hỗ trợ cũng cần tránh phân nhánh công khai kiểu “không tìm thấy tài khoản nên không thể mở yêu cầu”.
+Syntax error messages should help correct input without performing an existence lookup. Support pages also need to avoid public branching like "account not found so a request cannot be opened".
 
-Nếu sản phẩm chủ ý chấp nhận một mức tiết lộ để phục vụ mục tiêu khác, cần ghi rõ phạm vi và hậu quả trong thiết kế. Không nên gọi luồng đó là bảo vệ đầy đủ sự tồn tại tài khoản rồi dựa vào một câu thông báo chung để biện minh.
+If a product intentionally accepts a certain level of disclosure to serve another goal, the scope and consequences must be clearly documented in the design. Do not call such a flow full account existence protection and rely on a generic message text to justify it.
 
-## 13. Những khác biệt nhỏ có thể phá vỡ ranh giới
+## 13. Subtle differences that can break the boundary
 
-| Thiết kế tưởng đã kín | Thông tin còn bị lộ | Cách sửa về kiến trúc |
+| Design thought to be sealed | Information still leaked | Architectural fix |
 | --- | --- | --- |
-| Cùng thông báo ở giao diện | JSON có `userId` trong một nhánh | Giới hạn schema công khai |
-| Cùng mã HTTP và nội dung | Nhánh gửi email chậm rõ rệt | Tách tiếp nhận khỏi xử lý nhạy cảm |
-| API đầu tiên phản hồi chung | API gửi lại trả “không có tài khoản” | Giữ ranh giới xuyên suốt giao dịch |
-| Email và số điện thoại được che | Vẫn lộ cấu hình recovery | Chỉ tiết lộ sau bằng chứng phù hợp |
-| Có CAPTCHA cho tài khoản có thật | Thử thách xác nhận sự tồn tại | Dùng tiêu chí công khai không cần tra cứu tài khoản |
-| Không công khai trạng thái email | Endpoint theo dõi receipt trả `DELIVERED` | Tách kết quả riêng tư khỏi receipt công khai |
-| Không ghi mật khẩu trong log | Log còn token recovery và email rõ | Giảm dữ liệu và bảo vệ bí mật |
-| Recovery không làm lộ | Đăng ký hoặc hỗ trợ vẫn xác nhận email | Giữ chính sách nhất quán giữa các luồng |
+| Same message in the UI | JSON has `userId` in one branch | Restrict the public schema |
+| Same HTTP code and body | Email-sending branch is noticeably slower | Decouple intake from sensitive processing |
+| First API responds generically | Resend API returns "account does not exist" | Maintain the boundary across the entire transaction |
+| Email and phone are masked | Still leaks recovery configuration | Disclose only after appropriate evidence |
+| CAPTCHA shown for real accounts | Challenge confirms account existence | Use public criteria without account lookup |
+| Email status is not public | Receipt tracking endpoint returns `DELIVERED` | Separate private outcomes from the public receipt |
+| Passwords are not logged | Logs still contain recovery tokens and plaintext emails | Minimize data and protect secrets |
+| Recovery does not leak | Registration or support still confirms email | Keep policies consistent across flows |
 
-Một endpoint kín không đủ nếu luồng đăng ký, đăng nhập, khám phá SSO hoặc hỗ trợ công khai cùng một thông tin. Mục tiêu cần được áp dụng ở phạm vi sản phẩm phù hợp, dù trách nhiệm triển khai của từng endpoint khác nhau.
+One sealed endpoint is not enough if registration, sign-in, SSO discovery, or support publicly exposes the same information. The goal needs to be applied at the appropriate product scope, even though implementation responsibilities differ per endpoint.
 
-## 14. Nguyên tắc áp dụng
+## 14. Guiding principles
 
-Trước khi xác minh, định danh người dùng nhập không cấp cho họ quyền biết tài khoản có tồn tại, đang ở trạng thái nào hoặc dùng phương thức bảo mật nào. Hãy thiết kế phản hồi công khai dựa trên việc tiếp nhận yêu cầu và các điều kiện được phép công khai.
+Before verification, an identifier entered by a user does not grant them the right to know whether an account exists, what state it is in, or what security methods it uses. Design public responses based on request intake and publicly permissible conditions.
 
-Giữ kết quả tra cứu, lựa chọn kênh gửi và quyết định nội bộ ở phía có quyền; chỉ mở thêm thông tin khi bằng chứng và phạm vi truy cập cho phép. Nhờ đó, recovery có thể hướng dẫn người dùng thật mà không trở thành một dịch vụ tra cứu danh sách tài khoản.
+Keep lookup results, delivery channel selection, and internal decisions on the authorized side; only reveal additional information when evidence and access scope permit. In doing so, recovery can guide legitimate users without becoming an account directory lookup service.

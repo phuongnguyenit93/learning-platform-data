@@ -1,34 +1,34 @@
-# Phạm vi chấp nhận biểu diễn theo hợp đồng của từng ứng dụng
+# Acceptance Scope of Representations Under Each Application's Contract
 
-## 1. Vì sao phải quy định rõ biểu diễn JOSE được chấp nhận?
+## 1. Why Must Accepted JOSE Representations Be Explicitly Specified?
 
-**JOSE (JSON Object Signing and Encryption)** là nhóm đặc tả dùng để biểu diễn và bảo vệ dữ liệu bằng chữ ký, MAC hoặc mã hóa. Trong nhóm này có JWS (JSON Web Signature), JWE (JSON Web Encryption), JWK (JSON Web Key) và JWA (JSON Web Algorithms). JWT (JSON Web Token) là định dạng mang claims, thường được bảo vệ bằng JWS hoặc JWE.
+**JOSE (JSON Object Signing and Encryption)** is a suite of specifications for representing and protecting data using signatures, MACs, or encryption. It includes JWS (JSON Web Signature), JWE (JSON Web Encryption), JWK (JSON Web Key), and JWA (JSON Web Algorithms). JWT (JSON Web Token) is a claims format typically protected by JWS or JWE.
 
-Một chuỗi có hình thức giống JWT chưa đủ để xác định ứng dụng phải chấp nhận nó. Các chuẩn JOSE định nghĩa nhiều cách biểu diễn và nhiều cơ chế bảo vệ. Mỗi ứng dụng cần có **hợp đồng token** quy định chính xác:
+A string resembling a JWT is not enough to determine that an application should accept it. JOSE standards define many representations and protection mechanisms. Each application needs a **token contract** that specifies exactly:
 
-- Ứng dụng nhận loại token nào: JWT ký bằng JWS, JWT mã hóa bằng JWE, JWT lồng nhau hay một loại JOSE object khác.
-- Dạng serialization nào được phép.
-- Thuật toán, loại khóa, issuer và audience nào được tin cậy.
-- Header nào được phép, header nào bắt buộc và extension nào được hỗ trợ.
-- Claims nào bắt buộc, kiểu dữ liệu và miền giá trị ra sao.
-- Quy trình xác minh, giải mã, kiểm tra thời hạn và phân quyền.
+- Which token type the application accepts: JWS-signed JWT, JWE-encrypted JWT, nested JWT, or another JOSE object type.
+- Which serialization forms are permitted.
+- Which algorithms, key types, issuers, and audiences are trusted.
+- Which headers are allowed, which are required, and which extensions are supported.
+- Which claims are mandatory, along with their data types and value domains.
+- The workflow for verification, decryption, expiration checks, and authorization.
 
-Nếu không xác định hợp đồng, các thành phần có thể diễn giải cùng một thông điệp theo cách khác nhau. Điều này tạo ra lỗi tương thích, xác minh sai hoặc lỗ hổng do chấp nhận một biểu diễn mà ứng dụng không được thiết kế để xử lý.
+Without a defined contract, components may interpret the same message differently. This causes interoperability failures, misverification, or vulnerabilities from accepting a representation the application was never designed to handle.
 
-**Nguyên tắc:** chọn một profile token rõ ràng cho từng điểm nhận. Bộ xử lý chỉ chấp nhận các dạng đã được profile đó cho phép.
+**Principle:** choose an explicit token profile for each receiving endpoint. The processor must accept only formats allowed by that profile.
 
-## 2. JOSE Serialization và JWT không phải cùng một khái niệm
+## 2. JOSE Serialization and JWT Are Not the Same Concept
 
-JOSE định nghĩa cách tuần tự hóa JWS và JWE. Các dạng phổ biến gồm:
+JOSE defines how JWS and JWE are serialized. Common forms include:
 
-| Đối tượng | Dạng Compact | Dạng JSON Serialization |
+| Object | Compact Form | JSON Serialization Form |
 | --- | --- | --- |
-| **JWS** | JWS Compact Serialization: ba phần | JWS JSON Serialization: Flattened hoặc General |
-| **JWE** | JWE Compact Serialization: năm phần | JWE JSON Serialization: Flattened hoặc General |
+| **JWS** | JWS Compact Serialization: three parts | JWS JSON Serialization: Flattened or General |
+| **JWE** | JWE Compact Serialization: five parts | JWE JSON Serialization: Flattened or General |
 
-Dạng JSON Serialization của JOSE hỗ trợ những khả năng như nhiều chữ ký, nhiều người nhận hoặc metadata tách thành các trường JSON. Dạng Compact biểu diễn các thành phần thành một chuỗi phân cách bằng dấu chấm.
+JOSE JSON Serialization supports features such as multiple signatures, multiple recipients, or metadata split across JSON fields. Compact form represents components as a single dot-delimited string.
 
-Tuy nhiên, **JWT theo RFC 7519 được biểu diễn bằng JWS Compact Serialization hoặc JWE Compact Serialization**. Một JWS JSON Serialization hay JWE JSON Serialization có thể là JOSE object hợp lệ, nhưng không vì thế mà trở thành cách biểu diễn JWT theo định dạng Compact được RFC 7519 chỉ định. Nếu một ứng dụng muốn nhận JSON Serialization, hợp đồng phải nói rõ ứng dụng đang xử lý JOSE object nào và có profile mở rộng nào áp dụng; không được âm thầm coi mọi JOSE JSON object là JWT.
+However, **JWT per RFC 7519 is represented using JWS Compact Serialization or JWE Compact Serialization**. A JWS JSON Serialization or JWE JSON Serialization may be a valid JOSE object, but that does not make it the Compact JWT representation specified by RFC 7519. If an application intends to accept JSON Serialization, its contract must clearly state which JOSE object it handles and which extended profile applies; it must never silently treat every JOSE JSON object as a JWT.
 
 ### JWS Compact
 
@@ -36,7 +36,7 @@ Tuy nhiên, **JWT theo RFC 7519 được biểu diễn bằng JWS Compact Serial
 protectedHeader.payload.signature
 ~~~
 
-Ba segment lần lượt là protected header, payload và signature/MAC. Trong JWT thông thường, payload là JWT Claims Set được biểu diễn bằng JSON UTF-8 rồi Base64url.
+The three segments are protected header, payload, and signature/MAC respectively. In a standard JWT, the payload is a JWT Claims Set represented as UTF-8 JSON and then Base64url-encoded.
 
 ### JWE Compact
 
@@ -44,15 +44,15 @@ Ba segment lần lượt là protected header, payload và signature/MAC. Trong 
 protectedHeader.encryptedKey.iv.ciphertext.authenticationTag
 ~~~
 
-Năm segment lần lượt là protected header, encrypted key, IV, ciphertext và authentication tag. Một số thuật toán quản lý khóa cho phép segment encrypted key rỗng; bộ phân tích phải giữ nguyên segment rỗng theo cấu trúc.
+The five segments are protected header, encrypted key, IV, ciphertext, and authentication tag respectively. Certain key management algorithms permit an empty encrypted key segment; parsers must preserve empty segments structurally.
 
-## 3. JWS JSON Serialization: Flattened và General
+## 3. JWS JSON Serialization: Flattened and General
 
-JWS JSON Serialization biểu diễn một JWS dưới dạng JSON object. Nó có hai dạng chính.
+JWS JSON Serialization represents a JWS as a JSON object. It has two main forms.
 
 ### Flattened JSON Serialization
 
-Dạng Flattened biểu diễn một chữ ký:
+Flattened form represents a single signature:
 
 ~~~json
 {
@@ -62,16 +62,16 @@ Dạng Flattened biểu diễn một chữ ký:
 }
 ~~~
 
-Các trường thường gặp:
+Common fields:
 
-- **payload:** payload được biểu diễn theo quy tắc JWS.
-- **protected:** protected header đã Base64url encode.
-- **header:** unprotected header, nếu có.
-- **signature:** chữ ký Base64url.
+- **payload:** payload represented per JWS rules.
+- **protected:** Base64url-encoded protected header.
+- **header:** unprotected header, if present.
+- **signature:** Base64url signature.
 
 ### General JSON Serialization
 
-Dạng General hỗ trợ một hoặc nhiều chữ ký trong mảng **signatures**:
+General form supports one or more signatures in a **signatures** array:
 
 ~~~json
 {
@@ -89,17 +89,17 @@ Dạng General hỗ trợ một hoặc nhiều chữ ký trong mảng **signatur
 }
 ~~~
 
-Ứng dụng generic JWS có thể cần chính sách về số lượng chữ ký, chữ ký nào bắt buộc, thuật toán cho từng chữ ký và cách kết hợp kết quả. Ví dụ, profile có thể yêu cầu tất cả chữ ký hợp lệ hoặc chỉ cần một chữ ký từ một nhóm issuer được phép. Không nên tự chọn một cách hiểu khi hợp đồng chưa quy định.
+A generic JWS application may require policies on signature count, mandatory signatures, per-signature algorithms, and result combination. For example, a profile may require all signatures to be valid or require only one signature from an authorized issuer group. Never pick an arbitrary interpretation when the contract does not specify one.
 
-**Lưu ý:** JWS JSON Serialization là dạng JOSE hợp lệ nhưng không phải một trong hai dạng Compact mà RFC 7519 chỉ định để biểu diễn JWT. Endpoint JWT thông thường nên từ chối dạng JSON này nếu hợp đồng không quy định rõ một giao thức JOSE khác.
+**Note:** JWS JSON Serialization is a valid JOSE form, but not one of the two Compact forms designated by RFC 7519 to represent a JWT. Standard JWT endpoints should reject this JSON form unless the contract explicitly specifies a different JOSE protocol.
 
-## 4. JWE JSON Serialization: Flattened và General
+## 4. JWE JSON Serialization: Flattened and General
 
-JWE JSON Serialization cũng có hai dạng.
+JWE JSON Serialization also has two forms.
 
 ### Flattened JSON Serialization
 
-Dạng Flattened biểu diễn một người nhận:
+Flattened form represents a single recipient:
 
 ~~~json
 {
@@ -111,11 +111,11 @@ Dạng Flattened biểu diễn một người nhận:
 }
 ~~~
 
-Có thể có thêm các trường như **unprotected**, **header** và **aad** tùy dạng JWE JSON Serialization.
+Additional fields such as **unprotected**, **header**, and **aad** may be present depending on the JWE JSON Serialization variant.
 
 ### General JSON Serialization
 
-Dạng General hỗ trợ nhiều người nhận thông qua mảng **recipients**:
+General form supports multiple recipients via a **recipients** array:
 
 ~~~json
 {
@@ -136,30 +136,30 @@ Dạng General hỗ trợ nhiều người nhận thông qua mảng **recipients
 }
 ~~~
 
-JWE JSON Serialization có khả năng biểu diễn header được bảo vệ, header không được bảo vệ và thông tin người nhận. Ứng dụng generic JWE cần quy định rõ người nhận nào được phép, khóa nào có thể giải mã, thuật toán nào được dùng và metadata nào được tin cậy.
+JWE JSON Serialization can represent protected headers, unprotected headers, and recipient metadata. A generic JWE application must explicitly specify authorized recipients, decryptable keys, permitted algorithms, and trusted metadata.
 
-Tương tự JWS, dạng JSON Serialization là một biểu diễn JOSE hợp lệ nhưng không phải dạng Compact của JWT theo RFC 7519. Không nên để một endpoint JWT tự động chuyển qua lại giữa JWE Compact và JWE JSON Serialization nếu hợp đồng chỉ cho phép một dạng.
+Like JWS, JSON Serialization is a valid JOSE representation but not an RFC 7519 Compact JWT form. A JWT endpoint must not automatically switch back and forth between JWE Compact and JWE JSON Serialization if the contract allows only one form.
 
-## 5. Hợp đồng ứng dụng cần chỉ định dạng nào?
+## 5. What Should an Application Contract Specify?
 
-Một hợp đồng token tốt phải mô tả đủ chi tiết để hai bên phát hành và nhận token có cùng cách hiểu. Có thể tổ chức hợp đồng theo các nhóm sau:
+A solid token contract must describe enough detail so that issuer and receiver share the exact same interpretation. Contracts can be organized into the following components:
 
-| Thành phần hợp đồng | Câu hỏi cần trả lời | Ví dụ quy định |
+| Contract Component | Question to Answer | Example Specification |
 | --- | --- | --- |
-| **Token purpose** | Token dùng làm gì? | Access token cho API đơn hàng |
-| **Token format** | JWS hay JWE? Compact hay JSON Serialization? | JWT dạng JWS Compact |
-| **Header profile** | Header nào bắt buộc/được phép? | typ theo profile, alg trong allowlist, kid tra cứu khóa |
-| **Algorithm policy** | Thuật toán và loại khóa nào được chấp nhận? | Chỉ RS256 với khóa RSA công khai phù hợp |
-| **Key trust** | Khóa đến từ đâu và gắn với issuer nào? | JWKS URL cấu hình sẵn theo issuer |
-| **Claims schema** | Claim nào bắt buộc và kiểu gì? | iss, sub, aud, exp |
-| **Validation policy** | Kiểm tra thời gian, audience, issuer thế nào? | aud phải chứa định danh API |
-| **Extension policy** | Có cho phép crit, b64, zip hoặc extension nào? | Từ chối extension không được khai báo |
-| **Nesting policy** | Có chấp nhận JWT lồng nhau không? | Không chấp nhận nested JWT tại endpoint này |
-| **Failure policy** | Xử lý token sai định dạng hoặc xác minh thất bại ra sao? | Từ chối toàn bộ request xác thực |
+| **Token purpose** | What is the token used for? | Access token for orders API |
+| **Token format** | JWS or JWE? Compact or JSON Serialization? | JWT using JWS Compact |
+| **Header profile** | Which headers are required/allowed? | Profile-specific typ, allowlisted alg, kid key lookup |
+| **Algorithm policy** | Which algorithms and key types are accepted? | Only RS256 with matching RSA public key |
+| **Key trust** | Where do keys come from and which issuer do they bind to? | Preconfigured JWKS URL per issuer |
+| **Claims schema** | Which claims are required and what are their types? | iss, sub, aud, exp |
+| **Validation policy** | How are timestamps, audience, and issuer checked? | aud must contain the API identifier |
+| **Extension policy** | Are crit, b64, zip, or any extensions permitted? | Reject undeclared extensions |
+| **Nesting policy** | Are nested JWTs accepted? | Reject nested JWTs at this endpoint |
+| **Failure policy** | How are malformed tokens or verification failures handled? | Reject the entire authenticated request |
 
-### Ví dụ hợp đồng cho một API
+### Example Contract for an API
 
-Giả sử API đơn hàng chỉ nhận access token ký bởi dịch vụ danh tính:
+Suppose an orders API accepts only access tokens signed by the identity service:
 
 ~~~text
 Token purpose: Access token for orders API
@@ -177,163 +177,163 @@ Unsecured JWT (alg=none): Not accepted
 Unknown critical extensions: Rejected
 ~~~
 
-Đây là profile minh họa. Một ứng dụng khác có thể chọn JWE Compact hoặc profile khác, nhưng phải xác định rõ thay vì chấp nhận tất cả dạng có thể parse.
+This is an illustrative profile. Another application might choose JWE Compact or another profile, but it must specify explicitly rather than accepting every parseable form.
 
-## 6. Không suy đoán loại token chỉ từ hình thức bên ngoài
+## 6. Do Not Infer Token Type Solely from External Shape
 
-Một parser có thể nhìn số segment để nhận biết một chuỗi có hình thức JWS Compact ba phần hoặc JWE Compact năm phần. Tuy nhiên, số segment chỉ là **bước kiểm tra cấu trúc ban đầu**, không phải căn cứ duy nhất để quyết định token được phép dùng.
+A parser can inspect the segment count to recognize a string formatted like a three-part JWS Compact or five-part JWE Compact. However, segment count is only an **initial structural check**, never the sole basis for deciding a token is acceptable.
 
-Một ứng dụng nên biết trước loại token mà endpoint chờ nhận:
+An application should know upfront which token type an endpoint expects:
 
-- Endpoint access token có thể chỉ chấp nhận JWS Compact theo profile.
-- Endpoint nhận thông điệp bí mật có thể chỉ chấp nhận JWE Compact.
-- Endpoint xử lý JWT lồng nhau phải quy định thứ tự bảo vệ và cách xác minh từng lớp.
-- Endpoint xử lý generic JOSE object phải khai báo riêng dạng JSON Serialization và chính sách của nó.
+- Access token endpoints might accept only profile-conformant JWS Compact.
+- Endpoints receiving confidential messages might accept only JWE Compact.
+- Endpoints handling nested JWTs must define protection order and how each layer is verified.
+- Endpoints handling generic JOSE objects must explicitly declare JSON Serialization and its policy.
 
-Không nên tự động thử nhiều parser/thuật toán cho đến khi một cách nào đó thành công. Cách xử lý này có thể tạo ra algorithm confusion, token substitution hoặc khác biệt giữa các thành phần trong hệ thống.
+Never automatically try multiple parsers/algorithms until one succeeds. Doing so can lead to algorithm confusion, token substitution, or inconsistencies across system components.
 
-## 7. Header và extension cũng thuộc hợp đồng
+## 7. Headers and Extensions Also Belong to the Contract
 
-Protected Header không phải một vùng tự do để người gửi yêu cầu bên nhận thực hiện bất kỳ thuật toán nào. Hợp đồng phải xác định tham số được chấp nhận.
+The Protected Header is not a free-form area for the sender to instruct the recipient to execute arbitrary algorithms. The contract must define accepted parameters.
 
-| Header parameter | Vai trò | Cách quy định trong hợp đồng |
+| Header parameter | Role | How to Specify in Contract |
 | --- | --- | --- |
-| **alg** | Thuật toán bảo vệ JWS hoặc quản lý khóa JWE | Allowlist cụ thể, gắn với loại khóa phù hợp |
-| **enc** | Thuật toán mã hóa nội dung JWE | Chỉ chấp nhận thuật toán được cấu hình |
-| **typ** | Gợi ý loại đối tượng | Dùng để phân biệt token profile khi cần |
-| **cty** | Loại nội dung bên trong, thường dùng với nested JWT | Chỉ chấp nhận giá trị theo nesting profile |
-| **kid** | Gợi ý chọn khóa | Chỉ tra cứu trong tập khóa tin cậy |
-| **crit** | Khai báo tham số mở rộng bắt buộc phải hiểu | Từ chối nếu có phần tử không được hỗ trợ |
-| **b64** | Extension điều khiển việc Base64url encode payload JWS | Không chấp nhận cho JWT theo profile thông thường; JWT không dùng unencoded payload option |
-| **zip** | Nén plaintext trước khi mã hóa JWE | Chỉ cho phép nếu profile hỗ trợ và đánh giá rủi ro |
+| **alg** | JWS protection or JWE key management algorithm | Specific allowlist, bound to appropriate key types |
+| **enc** | JWE content encryption algorithm | Accept only configured algorithms |
+| **typ** | Object-type hint | Used to distinguish token profiles when needed |
+| **cty** | Inner content type, commonly used with nested JWTs | Accept only values matching the nesting profile |
+| **kid** | Key selection hint | Look up strictly within trusted key set |
+| **crit** | Declares extension parameters that must be understood | Reject if any element is unsupported |
+| **b64** | Extension controlling Base64url encoding of JWS payload | Reject for standard JWT profiles; JWT does not use unencoded payload option |
+| **zip** | Plaintext compression before JWE encryption | Allow only if profile supports and risk-assessed |
 
 ### Unknown critical parameters
 
-Nếu protected header có **crit**, mỗi tham số được liệt kê phải được bên nhận hiểu và xử lý theo đặc tả tương ứng. Không được bỏ qua tham số critical không biết. Nếu không hỗ trợ, từ chối token.
+If the protected header contains **crit**, every listed parameter must be understood and processed by the recipient per its specification. Unknown critical parameters must never be ignored. If unsupported, reject the token.
 
 ### Unencoded JWS payload
 
-RFC 7797 định nghĩa extension **b64** để biểu diễn JWS payload không Base64url trong một số trường hợp. Đây là extension cho JWS; **JWT không được dùng unencoded payload option**. Endpoint JWT theo RFC 7519 phải từ chối dạng này. Không nên tự bật hỗ trợ chỉ vì thư viện JOSE có khả năng xử lý extension.
+RFC 7797 defines the **b64** extension to represent non-Base64url JWS payloads in certain cases. This is an extension for JWS; **JWT must not use the unencoded payload option**. RFC 7519 JWT endpoints must reject this form. Do not enable support merely because the underlying JOSE library can handle the extension.
 
-## 8. JWT lồng nhau phải được quy định rõ
+## 8. Nested JWTs Must Be Explicitly Specified
 
-Một JWT có thể chứa một JWT khác, ví dụ ký trước rồi mã hóa:
+A JWT can contain another JWT, such as signing first and then encrypting:
 
 ~~~text
 JWT Claims Set
       |
       v
-JWS Compact (ký)
+JWS Compact (signed)
       |
       v
-JWE Compact (mã hóa JWS)
+JWE Compact (encrypts JWS)
       |
       v
-Bên nhận giải mã JWE
+Recipient decrypts JWE
       |
       v
-Xác minh JWS bên trong
+Verify inner JWS
       |
       v
-Kiểm tra claims
+Validate claims
 ~~~
 
-Trong profile nested JWT, header ngoài thường dùng **cty: "JWT"** để chỉ nội dung bên trong là JWT. Hợp đồng cần xác định:
+In a nested JWT profile, the outer header commonly uses **cty: "JWT"** to indicate the inner content is a JWT. The contract must specify:
 
-- Lớp ngoài là JWS hay JWE.
-- Lớp trong là JWS hay JWE.
-- Thứ tự ký và mã hóa.
-- Issuer và khóa được tin cậy ở từng lớp.
-- Audience và claim nào được kiểm tra ở lớp nào.
-- Có giới hạn độ sâu nesting hay không.
+- Whether the outer layer is JWS or JWE.
+- Whether the inner layer is JWS or JWE.
+- Order of signing and encryption.
+- Trusted issuers and keys at each layer.
+- Which audience and claims are checked at which layer.
+- Whether there is a nesting depth limit.
 
-Nếu một endpoint không cần nested JWT, hãy từ chối thay vì tự động giải mã/parse nhiều lớp. Nếu cần cả bí mật nội dung và xác thực nhà phát hành, mô hình ký trước rồi mã hóa thường phù hợp; bên nhận giải mã lớp ngoài rồi xác minh chữ ký bên trong.
+If an endpoint does not require nested JWTs, reject them rather than automatically decrypting/parsing multiple layers. When both content confidentiality and issuer authentication are needed, sign-then-encrypt is typically appropriate; the recipient decrypts the outer layer and then verifies the inner signature.
 
-## 9. Chấp nhận biểu diễn không đồng nghĩa chấp nhận thuật toán
+## 9. Accepting a Representation Does Not Mean Accepting Any Algorithm
 
-Hai token có thể dùng cùng dạng Compact nhưng khác thuật toán, khóa hoặc profile. Việc chấp nhận một serialization không có nghĩa chấp nhận mọi thuật toán mà header đề xuất.
+Two tokens can use the same Compact form while differing in algorithm, key, or profile. Accepting a serialization does not mean accepting every algorithm proposed by the header.
 
-Ví dụ, endpoint chỉ cho phép JWS Compact và RS256 vẫn phải từ chối:
+For example, an endpoint allowing only JWS Compact and RS256 must still reject:
 
-- Token khai báo HS256.
-- Token dùng khóa không thuộc issuer tin cậy.
-- Token có kid không tìm được trong tập khóa hợp lệ.
-- Token dùng alg: none.
-- Token có critical extension không hỗ trợ.
-- Token có claims không đúng schema hoặc audience không phù hợp.
+- Tokens declaring HS256.
+- Tokens using keys not belonging to a trusted issuer.
+- Tokens whose kid is not found in the valid key set.
+- Tokens using alg: none.
+- Tokens with unsupported critical extensions.
+- Tokens whose claims fail schema or audience checks.
 
-Ngược lại, một JWS có signature hợp lệ nhưng được đóng gói thành JWS JSON Serialization vẫn có thể bị endpoint từ chối nếu hợp đồng chỉ chấp nhận JWT Compact. **Tính hợp lệ theo một đặc tả JOSE không tự động đồng nghĩa được chấp nhận bởi mọi ứng dụng.**
+Conversely, a JWS with a valid signature packaged as JWS JSON Serialization may still be rejected by an endpoint if the contract accepts only JWT Compact. **Validity under a JOSE specification does not automatically mean acceptance by every application.**
 
-## 10. Quy trình kiểm tra biểu diễn theo hợp đồng
+## 10. Contract-Driven Representation Verification Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận token hoặc JOSE object"] --> B["Xác định profile của endpoint"]
-    B --> C{"Dạng serialization có được phép?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D["Kiểm tra cấu trúc và giới hạn kích thước"]
-    D --> E["Đối chiếu header và extension với allowlist"]
-    E --> F{"Thuật toán, khóa và loại token phù hợp?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Xác minh JWS hoặc giải mã có xác thực JWE"]
-    G --> H{"Bảo vệ mật mã hợp lệ?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Xử lý nesting nếu profile cho phép"]
-    I --> J["Kiểm tra claims, issuer, audience và thời gian"]
-    J --> K{"Claims đáp ứng hợp đồng?"}
-    K -- "Không" --> X
-    K -- "Có" --> L["Áp dụng authorization"]
+    A["Receive token or JOSE object"] --> B["Determine endpoint profile"]
+    B --> C{"Serialization permitted?"}
+    C -- "No" --> X["Reject"]
+    C -- "Yes" --> D["Check structure and size limits"]
+    D --> E["Match headers and extensions against allowlist"]
+    E --> F{"Algorithm, key, and token type match?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Verify JWS or authenticated-decrypt JWE"]
+    G --> H{"Cryptographic protection valid?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Process nesting if profile allows"]
+    I --> J["Validate claims, issuer, audience, and timestamps"]
+    J --> K{"Claims satisfy contract?"}
+    K -- "No" --> X
+    K -- "Yes" --> L["Apply authorization"]
 ~~~
 
-Quy trình nên theo thứ tự:
+The flow should proceed in order:
 
-1. **Chọn profile theo endpoint:** xác định endpoint chờ loại token và dạng biểu diễn nào.
-2. **Kiểm tra serialization:** đúng số segment và định dạng Compact, hoặc đúng schema JOSE JSON nếu endpoint được thiết kế để nhận JSON Serialization.
-3. **Kiểm tra header:** chỉ chấp nhận tham số, extension và thuật toán được khai báo.
-4. **Chọn khóa:** lấy khóa từ nguồn tin cậy gắn với issuer và đúng mục đích sử dụng.
-5. **Xác minh/giải mã:** xác minh JWS hoặc giải mã có xác thực JWE; không dùng claims trước khi hoàn tất.
-6. **Xử lý nesting:** chỉ thực hiện nếu hợp đồng cho phép, theo đúng thứ tự và giới hạn đã quy định.
-7. **Validate claims:** kiểm tra issuer, audience, thời hạn, kiểu dữ liệu và các claim bắt buộc.
-8. **Authorize:** kiểm tra quyền trên hành động và tài nguyên cụ thể.
+1. **Select profile per endpoint:** determine which token type and representation the endpoint expects.
+2. **Validate serialization:** correct segment count and Compact format, or correct JOSE JSON schema if the endpoint is designed for JSON Serialization.
+3. **Validate headers:** accept only declared parameters, extensions, and algorithms.
+4. **Select key:** retrieve key from trusted source bound to the issuer and proper usage purpose.
+5. **Verify/decrypt:** verify JWS or authenticated-decrypt JWE; do not use claims before completion.
+6. **Handle nesting:** execute only if permitted by the contract, in the specified order and depth limits.
+7. **Validate claims:** verify issuer, audience, timestamps, data types, and mandatory claims.
+8. **Authorize:** check permissions for the specific action and resource.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Chấp nhận mọi dạng JOSE vì parser đọc được | Mở rộng phạm vi token vượt thiết kế ứng dụng | Chỉ chấp nhận serialization được profile khai báo |
-| Nhầm JWS JSON Serialization với JWT Compact | Endpoint có thể xử lý sai loại đối tượng | Phân biệt JOSE object và JWT representation |
-| Tự động thử JWS rồi JWE rồi JSON Serialization | Tạo nhiều đường xử lý và rủi ro nhầm lẫn | Chọn profile từ endpoint/cấu hình tin cậy |
-| Chấp nhận thuật toán theo header | Có thể dẫn đến algorithm confusion | Allowlist thuật toán và loại khóa |
-| Bỏ qua crit không hỗ trợ | Bỏ qua yêu cầu xử lý extension bắt buộc | Từ chối unknown critical parameters |
-| Bật b64:false cho JWT | Chấp nhận dạng payload không phù hợp profile JWT | Từ chối unencoded payload option |
-| Cho phép nesting không giới hạn | Parser có thể xử lý sai lớp hoặc tiêu tốn tài nguyên | Quy định nesting và giới hạn độ sâu |
-| Cho rằng signature hợp lệ là đủ | Bỏ qua issuer, audience, thời gian và quyền | Validate đầy đủ sau verify |
-| Dùng cùng profile cho mọi loại token | Access token, ID token hoặc token mục đích khác bị thay thế lẫn nhau | Tách profile theo loại token và endpoint |
+| Accepting all JOSE forms because the parser can read them | Expands accepted token scope beyond application design | Accept only serializations declared by the profile |
+| Confusing JWS JSON Serialization with JWT Compact | Endpoint may mishandle object types | Distinguish JOSE objects from JWT representations |
+| Automatically trying JWS, then JWE, then JSON Serialization | Creates multiple processing paths and confusion risks | Select profile from endpoint/trusted configuration |
+| Accepting algorithms from the header | Can lead to algorithm confusion | Allowlist algorithms and key types |
+| Ignoring unsupported crit | Skips mandatory extension handling | Reject unknown critical parameters |
+| Enabling b64:false for JWT | Accepts payload format incompatible with JWT profile | Reject unencoded payload option |
+| Allowing unbounded nesting | Parser may mishandle layers or exhaust resources | Specify nesting and enforce depth limits |
+| Treating a valid signature as sufficient | Skips issuer, audience, time, and permission checks | Validate completely after verification |
+| Sharing one profile across all token types | Access tokens, ID tokens, or other tokens get substituted | Separate profiles by token type and endpoint |
 
-## 12. Checklist thiết kế hợp đồng token
+## 12. Token Contract Design Checklist
 
-Trước khi triển khai một endpoint nhận JWT/JOSE, hãy trả lời:
+Before implementing a JWT/JOSE-receiving endpoint, answer:
 
-- Endpoint nhận JWT hay generic JOSE object?
-- Token là JWS, JWE hay nested JWT?
-- Chỉ nhận Compact Serialization hay có hỗ trợ JOSE JSON Serialization?
-- Nếu có JSON Serialization, dùng Flattened hay General? Có hỗ trợ nhiều chữ ký/người nhận không?
-- Header nào bắt buộc, header nào tùy chọn?
-- Thuật toán và loại khóa nào được phép?
-- Khóa lấy từ nguồn nào và gắn với issuer nào?
-- Extension nào được hỗ trợ? Xử lý crit, b64, zip ra sao?
-- Có cho phép alg: none không? Với bearer access token thông thường, câu trả lời nên là không.
-- Claims nào bắt buộc, kiểu dữ liệu và null policy ra sao?
-- Issuer, audience, thời hạn và loại token được kiểm tra thế nào?
-- Có cho phép nesting không và giới hạn bao nhiêu lớp?
-- Token sai cấu trúc hoặc xác minh thất bại sẽ bị từ chối như thế nào?
+- Does the endpoint accept JWT or generic JOSE objects?
+- Is the token JWS, JWE, or nested JWT?
+- Does it accept only Compact Serialization, or also JOSE JSON Serialization?
+- If JSON Serialization is supported, Flattened or General? Are multiple signatures/recipients supported?
+- Which headers are mandatory, and which are optional?
+- Which algorithms and key types are allowed?
+- Where are keys sourced from and which issuers are they bound to?
+- Which extensions are supported? How are crit, b64, and zip handled?
+- Is alg: none allowed? For standard bearer access tokens, the answer should be no.
+- Which claims are mandatory, what are their data types, and what is the null policy?
+- How are issuer, audience, expiration, and token type verified?
+- Is nesting permitted, and up to what depth?
+- How will malformed tokens or verification failures be rejected?
 
-**Ghi nhớ:** JOSE cung cấp nhiều dạng serialization và cơ chế bảo vệ, nhưng mỗi ứng dụng chỉ nên chấp nhận phạm vi mà hợp đồng của nó định nghĩa. JWT theo RFC 7519 dùng JWS Compact hoặc JWE Compact. JWS/JWE JSON Serialization là các dạng JOSE khác và cần profile riêng nếu ứng dụng muốn xử lý. Hợp đồng phải quy định token purpose, serialization, header, thuật toán, khóa, extension, nesting, claims và quy trình xác minh trước khi ứng dụng sử dụng dữ liệu.
+**Takeaway:** JOSE provides multiple serializations and protection mechanisms, but each application should accept only the scope defined by its contract. JWT per RFC 7519 uses JWS Compact or JWE Compact. JWS/JWE JSON Serialization are distinct JOSE forms requiring a separate profile if an application intends to process them. The contract must specify token purpose, serialization, headers, algorithms, keys, extensions, nesting, claims, and verification workflow before the application uses any data.
 
-### Tài liệu chuẩn để tra cứu
+### Normative References
 
-- **RFC 7515 — JSON Web Signature (JWS):** Compact, Flattened và General JSON Serialization.
-- **RFC 7516 — JSON Web Encryption (JWE):** Compact, Flattened và General JSON Serialization.
-- **RFC 7519 — JSON Web Token (JWT):** cách biểu diễn JWT bằng JWS Compact hoặc JWE Compact, claims và nested JWT.
-- **RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option:** extension b64 và giới hạn áp dụng cho JWT.
-- **RFC 8725 — JSON Web Token Best Current Practices:** kiểm tra thuật toán, issuer, audience, loại token và nesting an toàn.
+- **RFC 7515 — JSON Web Signature (JWS):** Compact, Flattened, and General JSON Serialization.
+- **RFC 7516 — JSON Web Encryption (JWE):** Compact, Flattened, and General JSON Serialization.
+- **RFC 7519 — JSON Web Token (JWT):** JWT representation via JWS Compact or JWE Compact, claims, and nested JWT.
+- **RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option:** b64 extension and restrictions for JWT.
+- **RFC 8725 — JSON Web Token Best Current Practices:** validating algorithms, issuers, audiences, token types, and safe nesting.

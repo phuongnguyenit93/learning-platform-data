@@ -1,159 +1,159 @@
-# Dùng user token vô thời hạn cho service
+# Using User Tokens Indefinitely for Services
 
-## 1. Vấn đề và bối cảnh
+## 1. Problem and Context
 
-Một anti-pattern thường gặp trong hệ thống nhiều service là lấy access token hoặc refresh token của người dùng rồi lưu lại để một service tiếp tục sử dụng trong thời gian dài. Ban đầu, cách làm này có vẻ tiện: người dùng đăng nhập một lần, backend nhận token và các worker có thể gọi API thay người dùng mà không cần yêu cầu đăng nhập lại. Theo thời gian, token được đưa vào database, queue, biến môi trường, file cấu hình hoặc cache dùng chung; service tiếp tục gọi API ngay cả khi người dùng đã đăng xuất, đổi quyền hoặc không còn làm việc đó nữa.
+A common anti-pattern in multi-service systems is capturing a user's access token or refresh token and storing it so a service can keep using it long-term. At first, this looks convenient: the user logs in once, the backend saves the token, and background workers can call APIs on the user's behalf without prompting for login again. Over time, tokens end up in databases, queues, environment variables, configuration files, or shared caches; services keep calling APIs even after the user has logged out, had permissions changed, or stopped performing that workflow.
 
-**User token không phải credential vô thời hạn của service.** Access token đại diện cho một authorization context có subject, audience, scope và thời hạn. Refresh token có thể duy trì grant theo policy, nhưng nó vẫn là credential nhạy cảm gắn với client/session và phải có vòng đời, binding, lưu trữ, rotation và revocation rõ ràng. Giữ token của user để service sử dụng mãi làm mờ ranh giới giữa quyền của người dùng và danh tính của workload.
+**User tokens are not perpetual service credentials.** An access token represents an authorization context with a subject, audience, scope, and expiration. A refresh token can sustain a grant under policy, yet it remains a sensitive credential bound to a client/session and requires an explicit lifecycle, binding, storage, rotation, and revocation. Keeping a user's token for a service to use indefinitely blurs the boundary between user permissions and workload identity.
 
-Bài học thuộc chương **Lỗi thường gặp** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung gắn với mô hình tin cậy và vòng đời token bảo mật, phân biệt JWT/opaque token, access/refresh token, xác thực và phân quyền OAuth 2.0/OIDC, issuer, claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Common Errors** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects to trust models and secure token lifecycles, distinguishing JWTs/opaque tokens, access/refresh tokens, OAuth 2.0/OIDC authentication and authorization, issuers, claims, scopes, audiences, storage, revocation, and preventing token theft or replay.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện việc dùng user token lâu dài như một lỗi thiết kế identity và authorization.
-2. Phân biệt quyền của user, actor/service và workload identity.
-3. Giải thích rủi ro khi kéo dài access token hoặc giữ refresh token vô thời hạn.
-4. Chọn client credentials/workload identity, token exchange hoặc delegated job authorization phù hợp.
-5. Thiết kế TTL, audience, scope, tenant, revocation, audit và secret storage cho service.
-6. Di chuyển khỏi mô hình cũ và kiểm thử để chứng minh token không bị dùng sai ngữ cảnh.
+1. Recognize long-lived use of user tokens by services as an identity and authorization design flaw.
+2. Distinguish user permissions, actor/service identities, and workload identities.
+3. Explain the risks of extending access tokens or holding refresh tokens indefinitely.
+4. Select appropriate client credentials/workload identity, token exchange, or delegated job authorization.
+5. Design TTLs, audiences, scopes, tenants, revocation, auditing, and secret storage for services.
+6. Migrate away from the legacy pattern and test to prove tokens are not used out of context.
 
-## 2. Anti-pattern: biến token của user thành credential thường trực của service
+## 2. Anti-Pattern: Turning a User's Token Into a Permanent Service Credential
 
-Ví dụ: người dùng Alice đăng nhập Portal, backend nhận user access token và lưu token đó vào bảng `user_tokens`. Một worker chạy mỗi đêm đọc token này để gọi Billing API, Export API hoặc CRM API. Nếu token hết hạn, worker dùng refresh token đã lưu để xin access token mới rồi tiếp tục chạy.
+Example: user Alice logs into the Portal, the backend receives her user access token and stores it in a `user_tokens` table. A nightly worker reads this token to call the Billing API, Export API, or CRM API. If the token expires, the worker uses the stored refresh token to obtain a new access token and keeps running.
 
 ~~~mermaid
 flowchart TD
-    U[User Alice đăng nhập] --> P[Portal nhận access token và refresh token]
-    P --> DB[(Database lưu token của Alice)]
-    DB --> W[Background worker chạy theo lịch]
+    U[User Alice logs in] --> P[Portal receives access token and refresh token]
+    P --> DB[(Database stores Alice's tokens)]
+    DB --> W[Scheduled background worker]
     W --> AS[Authorization Server]
-    AS -->|Refresh token của Alice| W
+    AS -->|Alice's refresh token| W
     W --> API[Billing / Export / CRM API]
-    API --> D[Hành động dưới quyền Alice]
+    API --> D[Actions performed under Alice's permissions]
 ~~~
 
-Mô hình này tạo ra nhiều câu hỏi khó trả lời:
+This model creates several hard-to-answer questions:
 
-- Alice đã đăng xuất hoặc bị khóa tài khoản, worker có tiếp tục chạy không?
-- Alice đã bị thu hồi consent hoặc mất quyền vào tenant, token cache có được cập nhật không?
-- Worker có cần toàn bộ quyền của Alice hay chỉ cần một quyền hẹp để hoàn thành job?
-- Nếu database hoặc log bị lộ, kẻ tấn công có thể lấy token để hoạt động như Alice trong bao lâu?
-- Audit ghi Alice là người thực hiện, nhưng workload thực tế là worker nào?
-- Khi Alice rời tổ chức, ai tìm và thu hồi mọi token đã được lưu ở các service?
+- If Alice logs out or her account is disabled, does the worker keep running?
+- If Alice's consent is revoked or she loses tenant access, are token caches updated?
+- Does the worker need all of Alice's permissions, or just a narrow permission to complete the job?
+- If the database or logs leak, how long can an attacker act as Alice with those stolen tokens?
+- Audits show Alice as the performer, yet which actual worker workload ran?
+- When Alice leaves the organization, who tracks down and revokes every token saved across services?
 
-Nếu không có câu trả lời rõ ràng, hệ thống đang dùng danh tính người dùng làm credential lâu dài cho một workload.
+Without clear answers, the system is using a human user's identity as a long-lived credential for a workload.
 
-### 2.1. Các dạng anti-pattern
+### 2.1. Forms of the Anti-Pattern
 
-| Biểu hiện | Vì sao nguy hiểm |
+| Symptom | Why It Is Dangerous |
 | --- | --- |
-| Đặt access token có TTL rất dài để worker ít phải refresh | Mở rộng cửa sổ replay nếu token bị đánh cắp; khó phản ánh thay đổi quyền. |
-| Lưu refresh token của user trong database dùng chung | Refresh token có thể tiếp tục duy trì grant và cấp access token mới. |
-| Dùng một user token cho nhiều service | Mọi service chia sẻ quyền và khó phân biệt actor thực tế. |
-| Dùng token của admin/service owner cho cron job | Một credential cá nhân có thể cấp quyền quá rộng và phụ thuộc vào vòng đời nhân sự. |
-| Copy token vào queue, dead-letter queue hoặc file backup | Credential tồn tại ngoài nơi kiểm soát và có thể bị replay. |
-| Không revoke token khi user logout hoặc đổi quyền | Service có thể tiếp tục hành động theo authorization context cũ. |
-| Dùng refresh token để tự động gia hạn mãi mãi | Không có giới hạn rõ ràng cho phiên ủy quyền và không kiểm tra lại nhu cầu nghiệp vụ. |
-| Ghi token vào log để debug worker | Log/APM trở thành nơi chứa bearer credential. |
+| Setting a very long access token TTL so workers rarely refresh | Expands the replay window if stolen; slow to reflect permission changes. |
+| Storing user refresh tokens in a shared database | Refresh tokens can continue sustaining grants and minting new access tokens. |
+| Sharing one user token across multiple services | Every service shares the permissions and makes identifying the actual actor difficult. |
+| Using an admin/service owner's token for cron jobs | A personal credential can grant overly broad access and depends on staff lifecycle. |
+| Copying tokens into queues, dead-letter queues, or backups | Credentials persist outside controlled boundaries and can be replayed. |
+| Not revoking tokens when users log out or change permissions | Services continue operating under stale authorization contexts. |
+| Using refresh tokens to auto-renew endlessly | No clear limit on delegation lifetime and no re-evaluation of business need. |
+| Logging tokens to debug workers | Logs/APM become repositories of bearer credentials. |
 
-## 3. Phân biệt subject, actor và workload identity
+## 3. Distinguishing Subject, Actor, and Workload Identity
 
-Để sửa anti-pattern, trước hết phải xác định ai đang được đại diện và ai thực sự thực hiện công việc.
+To fix this anti-pattern, first clarify who is being represented and who is actually performing the work.
 
-- **Subject:** người dùng hoặc chủ thể mà quyền đang được đại diện, ví dụ `alice`.
-- **Actor:** service/workload thực hiện hành động, ví dụ `monthly-export-worker`.
-- **OAuth client:** client đã xác thực với authorization server để xin token.
-- **Resource server:** API nhận access token và quyết định có cho phép hành động hay không.
-- **Workload identity:** danh tính của ứng dụng đang chạy trong môi trường tin cậy, ví dụ service account, managed identity hoặc SPIFFE identity.
+- **Subject:** the user or principal whose permissions are being represented, e.g., `alice`.
+- **Actor:** the service/workload performing the action, e.g., `monthly-export-worker`.
+- **OAuth client:** the client authenticated with the authorization server to request tokens.
+- **Resource server:** the API receiving access tokens and deciding whether to allow actions.
+- **Workload identity:** the identity of an application running in a trusted environment, such as a service account, managed identity, or SPIFFE identity.
 
-Trong một request đồng bộ, service có thể cần hành động thay người dùng. Khi đó token ngắn hạn có thể giữ subject của user và thể hiện actor theo policy. Trong một job chạy độc lập vào ban đêm, subject có thể là hệ thống hoặc một authorization grant riêng đã được cấp cho job. Hai trường hợp này không nên dùng chung một cơ chế chỉ vì đều cần gọi API.
+In a synchronous request, a service may need to act on behalf of a user. In that case, a short-lived token can retain the user's subject while expressing the actor per policy. In an independent nightly job, the subject may be the system itself or a dedicated authorization grant issued for the job. These two scenarios should not share the same mechanism simply because both call an API.
 
-| Nhu cầu | Danh tính phù hợp | Token/flow thường dùng |
+| Need | Appropriate Identity | Common Token / Flow |
 | --- | --- | --- |
-| Service đọc dữ liệu vận hành của chính nó | Workload/service identity | OAuth client credentials hoặc workload federation |
-| Service xử lý request đang được user thực hiện | User subject + service actor | Token exchange/OBO hoặc delegation token ngắn hạn |
-| Job được user lên lịch và chạy sau đó | Job identity/grant có giới hạn; lưu người yêu cầu như metadata | Job authorization riêng, workload identity và policy kiểm tra lại |
-| Tác vụ quản trị hệ thống | Privileged workload identity có approval và scope riêng | Client credentials/workload identity với quyền đặc biệt được kiểm soát |
-| Service gọi API công khai theo quyền của tenant | Workload identity gắn tenant authorization | Client credentials kết hợp policy tenant, hoặc token exchange theo profile |
+| Service reads its own operational data | Workload/service identity | OAuth client credentials or workload federation |
+| Service handles an active user request | User subject + service actor | Short-lived token exchange/OBO or delegation token |
+| Job scheduled by a user to run later | Bounded job identity/grant; store requester as metadata | Dedicated job authorization, workload identity, and policy re-check |
+| System administration tasks | Privileged workload identity with approval and dedicated scope | Client credentials/workload identity with controlled privileged permissions |
+| Service calling public/internal APIs per tenant rights | Workload identity bound to tenant authorization | Client credentials with tenant policy, or token exchange per profile |
 
-Không suy ra actor từ header do caller tự gửi như `X-User`, `X-Service-Name` hoặc từ IP. Danh tính workload phải được xác thực bằng client authentication, mTLS, platform identity hoặc cơ chế tin cậy tương đương.
+Never infer the actor from caller-supplied headers like `X-User` or `X-Service-Name`, or from IP addresses. Workload identity must be authenticated via client authentication, mTLS, platform identity, or an equivalent trusted mechanism.
 
-## 4. Vì sao dùng user token vô thời hạn là sai?
+## 4. Why Is Using User Tokens Indefinitely Wrong?
 
-### 4.1. Vi phạm ranh giới vòng đời token
+### 4.1. Violating Token Lifecycle Boundaries
 
-Access token được cấp cho một mục đích, audience, scope và thời hạn cụ thể. Khi service giữ token lâu hơn request/session ban đầu, token được dùng ngoài ngữ cảnh dự kiến. Token còn hạn không tự động có nghĩa user vẫn muốn hoặc vẫn được phép thực hiện hành động đó.
+An access token is issued for a specific purpose, audience, scope, and duration. When a service holds a token beyond the original request/session, the token is used outside its intended context. An unexpired token does not automatically mean the user still wants or is still allowed to perform that action.
 
-Refresh token thường có thời hạn dài hơn access token, nhưng không có nghĩa là vô hạn. Authorization server có thể áp dụng absolute lifetime, idle timeout, rotation, reuse detection, client binding, consent revocation và session policy. Dùng refresh token như một chìa khóa vĩnh viễn sẽ làm mất tác dụng của các giới hạn đó.
+Refresh tokens normally outlive access tokens, but that does not mean infinite life. Authorization servers may enforce absolute lifetimes, idle timeouts, rotation, reuse detection, client bindings, consent revocation, and session policies. Treating a refresh token as a permanent key defeats all of those controls.
 
-### 4.2. Mất khả năng phản ánh thay đổi quyền
+### 4.2. Losing Visibility Into Permission Changes
 
-Quyền user có thể thay đổi:
+User permissions can change:
 
-- User bị khóa hoặc rời tổ chức.
-- User mất membership trong tenant/project.
-- Admin thu hồi role hoặc consent.
-- Quyền truy cập dữ liệu bị giảm.
-- Session bị logout hoặc revoke sau sự cố.
-- Chính sách bảo mật thay đổi, yêu cầu MFA hoặc xác thực lại.
+- The user is locked or leaves the organization.
+- The user loses membership in a tenant/project.
+- An admin revokes a role or consent.
+- Data access rights are reduced.
+- The session is logged out or revoked after an incident.
+- Security policies change, requiring MFA or re-authentication.
 
-Nếu service tiếp tục dùng token cũ, hành động có thể vẫn được chấp nhận cho tới khi token hết hạn hoặc hệ thống có cơ chế thu hồi hiệu lực. Với JWT được xác minh offline, resource server có thể không biết trạng thái revoke ngay lập tức.
+If a service keeps using old tokens, actions may keep succeeding until tokens expire or revocation mechanisms take effect. For offline-verified JWTs, resource servers may not know revocation status immediately.
 
-### 4.3. Mở rộng blast radius khi token bị đánh cắp
+### 4.3. Expanding Blast Radius When Stolen
 
-Bearer token là credential: ai sở hữu token và đáp ứng điều kiện sử dụng có thể gửi request trong phạm vi token. Khi token của user được lưu trong database, backup, queue hoặc log, mỗi bản sao làm tăng nơi có thể bị lấy cắp. Một token có TTL dài hoặc refresh token có thể tiếp tục tạo access token mới, khiến thời gian lạm dụng kéo dài.
+Bearer tokens are credentials: anyone possessing the token and meeting usage requirements can make requests within the token's scope. When user tokens sit in databases, backups, queues, or logs, every copy multiplies theft surfaces. Long-TTL tokens or refresh tokens can keep generating fresh access tokens, prolonging abuse windows.
 
-Nếu một user token được dùng bởi nhiều service, việc điều tra khó xác định service nào đã thực hiện request. Kẻ tấn công có thể tận dụng token để gọi API trực tiếp từ môi trường khác nếu token không được sender-constrain và resource server không kiểm actor/workload.
+If a single user token is shared across services, investigations struggle to pinpoint which service issued a request. Attackers can also use the token to call APIs directly from another environment if tokens are not sender-constrained and resource servers do not check actor/workload claims.
 
-### 4.4. Audit sai chủ thể thực hiện
+### 4.4. Inaccurate Audit Attribution
 
-Nếu audit chỉ ghi `sub=alice`, báo cáo có thể khiến người đọc nghĩ Alice trực tiếp thao tác. Trên thực tế, một cron job hoặc worker đã thực hiện request. Khi xảy ra sự cố, tổ chức cần phân biệt:
+If audits record only `sub=alice`, reports can mislead readers into thinking Alice acted directly. In reality, a cron job or worker made the call. During an incident, organizations must distinguish:
 
-- User đã yêu cầu hoặc phê duyệt hành động nào?
-- Service/workload nào thực hiện?
-- Job nào, lần chạy nào và phiên bản code nào?
-- Authorization policy nào cho phép hành động?
-- Hành động được thực hiện vào thời điểm nào?
+- Which user requested or approved the action?
+- Which service/workload executed it?
+- Which job, run, and code version ran?
+- Which authorization policy permitted the action?
+- When was the action performed?
 
-Một audit record tốt giữ được subject reference, actor/workload identity, job/correlation ID và quyết định policy.
+A solid audit record captures the subject reference, actor/workload identity, job/correlation ID, and policy decision.
 
-### 4.5. Tạo phụ thuộc availability không cần thiết
+### 4.5. Creating Unnecessary Availability Dependencies
 
-Service có thể ngừng hoạt động nếu user bị khóa, refresh token hết hạn, consent bị thu hồi hoặc client session thay đổi, dù công việc của service vẫn cần chạy theo hợp đồng nghiệp vụ. Ngược lại, nếu giữ token cũ để tránh gián đoạn, service có thể tiếp tục truy cập sau khi quyền user đã bị thu hồi.
+A service might fail if a user is disabled, a refresh token expires, consent is revoked, or a client session changes—even when the service's work should continue under business contracts. Conversely, clinging to old tokens to prevent outages lets services continue accessing resources after user rights were revoked.
 
-Đây là dấu hiệu thiết kế lẫn lộn giữa **ủy quyền của user** và **quyền vận hành của workload**.
+This indicates a design conflating **user delegation** with **workload operational authority**.
 
-## 5. Access token dài hạn và refresh token vô hạn không phải giải pháp
+## 5. Long-Lived Access Tokens and Endless Refresh Tokens Are Not the Fix
 
-### 5.1. Tăng TTL access token
+### 5.1. Increasing Access Token TTL
 
-Tăng `exp` để worker chạy lâu hơn chỉ kéo dài thời gian credential có thể bị sử dụng. Với JWT offline, việc thu hồi sớm cần thêm denylist, grant/session state hoặc cơ chế khác. Với opaque token, introspection có thể phản ánh trạng thái active, nhưng cache vẫn tạo độ trễ.
+Increasing `exp` so workers run longer merely extends the window a stolen credential can be exploited. With offline JWTs, early revocation requires adding denylists, grant/session state, or other mechanisms. With opaque tokens, introspection reflects active status, though caches still introduce lag.
 
-Access token nên có thời hạn phù hợp với độ nhạy của resource, khả năng refresh, latency và yêu cầu revocation. Không chọn TTL dài chỉ vì worker không muốn xử lý lỗi refresh.
+Access tokens should have lifetimes matched to resource sensitivity, refresh capability, latency, and revocation requirements. Never pick long TTLs simply so workers avoid handling refresh errors.
 
-### 5.2. Refresh token kéo dài mãi
+### 5.2. Keeping Refresh Tokens Forever
 
-Refresh token không phải credential dành cho resource server. Nó chỉ được gửi tới authorization server/token endpoint theo grant và client binding. Việc lưu refresh token trong service cần một quyết định authorization rõ ràng, client được phép, secure storage, rotation/reuse detection, expiry và revocation.
+A refresh token is not a credential for resource servers. It is sent strictly to the authorization server/token endpoint under a grant and client binding. Storing refresh tokens inside a service demands an explicit authorization decision, a permitted client, secure storage, rotation/reuse detection, expiry, and revocation.
 
-Nếu ứng dụng có một delegated refresh token theo thiết kế được phê duyệt, điều đó vẫn không biến nó thành credential của workload vô thời hạn. Phải xác định user consent, session lifetime, tenant, scope, client, nơi lưu và hành vi khi user bị disable hoặc revoke grant.
+Even if an application holds an approved delegated refresh token by design, that does not make it a perpetual workload credential. You must define user consent, session lifetime, tenant, scope, client, storage location, and behavior when the user is disabled or revokes the grant.
 
-### 5.3. So sánh hành vi
+### 5.3. Behavior Comparison
 
-| Thiết kế | Sau khi user logout/consent bị revoke | Rủi ro chính |
+| Design | After User Logout / Consent Revocation | Primary Risk |
 | --- | --- | --- |
-| Access token ngắn hạn, không refresh | Token cũ hết hiệu lực theo exp hoặc cơ chế revoke | Cần xử lý job hết quyền và retry/reauthorization. |
-| Access token rất dài | Có thể còn dùng được lâu, nhất là JWT offline | Cửa sổ replay lớn và thay đổi quyền chậm phản ánh. |
-| Refresh token lưu lâu, refresh liên tục | Có thể tiếp tục xin access token nếu grant còn active | Rò refresh token cho phép duy trì truy cập; khó kiểm soát phiên. |
-| Workload identity + scope hẹp | Không phụ thuộc session user cho tác vụ của service | Cần policy riêng và audit workload. |
-| Delegation token ngắn hạn theo từng job/request | Giữ được subject/actor và giới hạn thời gian/quyền | Cần STS/policy hỗ trợ và kiểm tra lại authorization. |
+| Short-lived access token, no refresh | Old token expires at `exp` or per revocation mechanism | Must handle expired job authorization and retries/re-authorization. |
+| Very long access token | Can remain usable for a long time, especially offline JWTs | Large replay window and slow reflection of permission changes. |
+| Long-stored refresh token, continuous refresh | Can keep requesting access tokens while the grant stays active | Refresh token leak grants persistent access; hard to bound sessions. |
+| Workload identity + narrow scope | Independent of user sessions for service tasks | Requires dedicated policy and workload auditing. |
+| Short-lived delegation token per job/request | Preserves subject/actor and limits duration/permissions | Requires STS/policy support and re-validating authorization. |
 
-## 6. Chọn mô hình thay thế
+## 6. Choosing the Right Alternative Model
 
-Không có một flow duy nhất cho mọi service. Chọn theo câu hỏi: **công việc đang thực hiện vì quyền của ai và ai chịu trách nhiệm thực hiện?**
+No single flow fits every service. Choose based on the question: **under whose authority is the work being done, and who is accountable for executing it?**
 
-### 6.1. Client credentials hoặc workload identity cho service-owned work
+### 6.1. Client Credentials or Workload Identity for Service-Owned Work
 
-Nếu service thực hiện công việc của chính nó, dùng workload identity. OAuth 2.0 client credentials là lựa chọn phù hợp cho confidential client được phép dùng grant này. Platform có thể cấp identity ngắn hạn hoặc federated credential để giảm phụ thuộc vào static client secret.
+If a service performs work it owns, use workload identity. OAuth 2.0 client credentials fit confidential clients permitted to use that grant. Platforms can issue short-lived identities or federated credentials to reduce reliance on static client secrets.
 
 ~~~mermaid
 sequenceDiagram
@@ -162,27 +162,27 @@ sequenceDiagram
     participant AS as Authorization Server
     participant API as Resource Server
 
-    W->>AS: Xác thực workload/client
-    AS->>AS: Kiểm tra client policy, scope và resource
-    AS-->>W: Service access token ngắn hạn
+    W->>AS: Authenticate workload/client
+    AS->>AS: Validate client policy, scope, and resource
+    AS-->>W: Short-lived service access token
     W->>API: Request + service access token
-    API->>API: Kiểm issuer, audience, scope và workload policy
+    API->>API: Validate issuer, audience, scope, and workload policy
     API-->>W: Response
 ~~~
 
-Ví dụ scope có thể là `reports:generate` hoặc `inventory:read`, audience là API đích. Token đại diện service, không giả làm một user cụ thể. Resource server vẫn phải kiểm tra tenant/resource-level authorization theo ngữ cảnh công việc.
+Example scopes might be `reports:generate` or `inventory:read`, with the target API as audience. The token represents the service rather than impersonating a specific user. The resource server must still check tenant/resource-level authorization for the job context.
 
-### 6.2. Token exchange/OBO cho công việc thực sự thay mặt user
+### 6.2. Token Exchange/OBO for Synchronous Work on Behalf of a User
 
-Nếu service xử lý request của user và cần gọi downstream trong cùng ngữ cảnh, có thể dùng token exchange hoặc On-Behalf-Of (OBO) theo nền tảng hỗ trợ:
+If a service handles a user request and must call downstream APIs in the same context, use token exchange or On-Behalf-Of (OBO) as supported by the platform:
 
-1. Resource server xác minh user access token đầu vào.
-2. Service xác thực workload của chính nó với authorization server/STS.
-3. Service yêu cầu token mới cho audience downstream và scope tối thiểu.
-4. STS kiểm subject, actor/client, grant và policy.
-5. Downstream xác minh token mới và kiểm tra quyền nghiệp vụ.
+1. The resource server verifies the incoming user access token.
+2. The service authenticates its own workload with the authorization server/STS.
+3. The service requests a new token for the downstream audience with minimal scopes.
+4. The STS verifies subject, actor/client, grant, and policy.
+5. Downstream verifies the new token and checks business permissions.
 
-Token mới có thể giữ subject của user và biểu diễn actor/service theo profile. Token này nên có TTL ngắn, audience cụ thể và chỉ được dùng trong luồng đã được cấp. Không chuyển tiếp user token nguyên vẹn tới mọi downstream nếu audience không phù hợp.
+The new token can retain the user's subject and express the actor/service per profile. It should have a short TTL, a specific audience, and be used strictly within the issued flow. Do not forward the raw user token unchanged to every downstream service if the audience does not match.
 
 ~~~mermaid
 sequenceDiagram
@@ -198,45 +198,45 @@ sequenceDiagram
     STS->>STS: Evaluate delegation policy
     STS-->>O: Short-lived token for Inventory
     O->>I: Request + exchanged token
-    I->>I: Verify subject, actor, audience and scope
+    I->>I: Verify subject, actor, audience, and scope
     I-->>O: Result
     O-->>U: Response
 ~~~
 
-OBO là thuật ngữ được một số nền tảng sử dụng; cần tuân thủ profile và contract của authorization server cụ thể. RFC 8693 định nghĩa OAuth 2.0 Token Exchange, nhưng không tự cấp quyền delegation cho mọi client.
+OBO is a term used by some platforms; follow the specific authorization server's profile and contract. RFC 8693 defines OAuth 2.0 Token Exchange, though it does not automatically grant delegation rights to every client.
 
-### 6.3. Job chạy sau khi user rời phiên
+### 6.3. Jobs Running After the User Leaves the Session
 
-Đây là tình huống dễ thiết kế sai nhất. Ví dụ user yêu cầu xuất báo cáo, job được đưa vào queue và chạy sau 30 phút. Không nên giả định user access token ban đầu sẽ còn hợp lệ hoặc giữ refresh token vô thời hạn chỉ để job hoàn thành.
+This is the easiest case to misdesign. Suppose a user requests a report export, and the job is queued to run 30 minutes later. Never assume the initial user access token will still be valid or hold a refresh token indefinitely just so the job finishes.
 
-Hãy tách **yêu cầu nghiệp vụ** khỏi **credential thực thi**:
+Separate the **business request** from the **execution credential**:
 
-- Khi tạo job, lưu `requested_by`/subject reference, tenant, resource target, action, scope nghiệp vụ, thời điểm, correlation ID và trạng thái phê duyệt.
-- Xác định policy cho phép job chạy sau khi user logout hay không.
-- Khi worker thực thi, dùng workload identity để xác thực.
-- Authorization service hoặc domain policy kiểm tra job grant còn hiệu lực, tenant còn hợp lệ, user/approver còn đủ quyền theo policy và action chưa bị hủy.
-- Cấp service token hoặc delegation token ngắn hạn đúng audience/scope cho lần chạy.
-- Audit cả người yêu cầu và workload thực thi.
+- When creating the job, store `requested_by`/subject reference, tenant, target resource, action, business scope, timestamp, correlation ID, and approval status.
+- Define policy on whether jobs may run after the user logs out.
+- When the worker executes, authenticate using workload identity.
+- An authorization service or domain policy checks whether the job grant is still valid, the tenant is still active, the user/approver still has sufficient rights per policy, and the action has not been canceled.
+- Issue a short-lived service token or delegation token with the right audience/scope for that run.
+- Audit both the requester and the executing workload.
 
-Nếu nghiệp vụ yêu cầu quyền user phải còn hiệu lực tại thời điểm job chạy, worker cần kiểm tra lại authorization. Nếu nghiệp vụ ghi nhận một approval có hiệu lực tại thời điểm submit, hãy lưu approval record có thời hạn/phạm vi và để policy quyết định job còn được thực thi không. Không dùng một bearer token tồn tại lâu để thay thế quyết định nghiệp vụ đó.
+If business rules require user permissions to remain valid at execution time, the worker must re-verify authorization. If business rules record an approval valid at submission time, store a bounded approval record with expiry/scope and let policy decide whether the job may proceed. Never use a long-lived bearer token as a substitute for that business decision.
 
-### 6.4. Scheduled job định kỳ
+### 6.4. Periodic Scheduled Jobs
 
-Job chạy định kỳ như đồng bộ tồn kho, tổng hợp báo cáo hệ thống hoặc dọn dữ liệu thường là hoạt động do service sở hữu. Dùng workload identity với scope riêng. Nếu cần hành động theo tenant, gắn tenant context vào job và kiểm tra quyền tenant ở domain/API; không cần mượn token của một admin user làm credential.
+Recurring jobs such as inventory synchronization, system report aggregation, or data cleanup are usually service-owned operations. Use workload identity with dedicated scopes. If operating per tenant, attach tenant context to the job and enforce tenant authorization in the domain/API; there is no need to borrow an admin user's token as a credential.
 
-## 7. Thiết kế quyền cho service token
+## 7. Designing Permissions for Service Tokens
 
-Dù dùng client credentials hay token exchange, token phải có giới hạn rõ ràng:
+Whether using client credentials or token exchange, tokens must have clear boundaries:
 
-1. **Issuer:** chỉ chấp nhận authorization server được tin cậy.
-2. **Audience/resource:** chỉ API đích nhận token.
-3. **Scope:** chỉ hành động cần cho job/request.
-4. **Actor/client:** đúng workload được xác thực.
-5. **Tenant/resource context:** chỉ dữ liệu trong phạm vi được phép.
-6. **Lifetime:** đủ ngắn cho request/job hoặc lần chạy có giới hạn.
-7. **Sender constraint:** cân nhắc mTLS/DPoP khi threat model yêu cầu.
+1. **Issuer:** accept only trusted authorization servers.
+2. **Audience/resource:** only the target API receiving the token.
+3. **Scope:** only actions needed for the job/request.
+4. **Actor/client:** the exact authenticated workload.
+5. **Tenant/resource context:** only data within permitted scope.
+6. **Lifetime:** short enough for the request/job or bounded run.
+7. **Sender constraint:** consider mTLS/DPoP when dictated by threat model.
 
-Ví dụ token dành cho Inventory có thể chứa:
+For example, a token for Inventory might contain:
 
 ~~~json
 {
@@ -249,15 +249,15 @@ Ví dụ token dành cho Inventory có thể chứa:
 }
 ~~~
 
-Payload trên chỉ minh họa service identity. Với delegation token, sub có thể là user còn act thể hiện service; không tự giả định sub luôn là user hoặc luôn là workload. Cần tuân thủ token profile của issuer. Resource server phải xác minh chữ ký/introspection, issuer, audience, thời gian, scope và quyền dữ liệu.
+The payload above illustrates a service identity. For delegation tokens, `sub` may be the user while `act` represents the service; never assume `sub` is always a user or always a workload. Follow the issuer's token profile. The resource server must verify signature/introspection, issuer, audience, timestamps, scope, and data permissions.
 
-Không cấp `aud=*`, `scope=admin` hoặc quyền truy cập mọi tenant để đơn giản hóa worker. Nếu một job cần nhiều API, ưu tiên token riêng theo từng audience hoặc exchange riêng cho từng downstream.
+Never grant `aud=*`, `scope=admin`, or cross-all-tenant access just to simplify workers. If a job needs multiple APIs, prefer separate tokens per audience or separate exchanges per downstream service.
 
-## 8. Lưu trữ token và dữ liệu job an toàn
+## 8. Securing Token Storage and Job Data
 
-### 8.1. Không đưa token vào queue hoặc business database
+### 8.1. Do Not Put Tokens in Queues or Business Databases
 
-Queue nên mang dữ liệu nghiệp vụ tối thiểu:
+Queues should carry minimal business metadata:
 
 ~~~json
 {
@@ -272,43 +272,43 @@ Queue nên mang dữ liệu nghiệp vụ tối thiểu:
 }
 ~~~
 
-Thông điệp không cần chứa access_token, refresh_token, Authorization header hoặc client secret. Worker dùng workload identity để lấy token mới khi cần. Các trường subject/tenant vẫn phải được xác minh và ràng buộc với job record; không tin payload queue chỉ vì nó đến từ broker nội bộ.
+Messages do not need `access_token`, `refresh_token`, `Authorization` headers, or client secrets. Workers use workload identity to obtain fresh tokens when needed. Subject/tenant fields must still be validated and bound to job records; never trust queue payloads solely because they arrive from an internal broker.
 
-### 8.2. Nếu buộc phải lưu delegated credential
+### 8.2. If Storing Delegated Credentials Is Unavoidable
 
-Một số sản phẩm thực sự cần duy trì kết nối tới dịch vụ bên thứ ba theo user consent. Khi đó cần một thiết kế riêng:
+Some products genuinely need to maintain connections to third-party services under user consent. That requires a dedicated design:
 
-- Lưu credential trong secret vault/encrypted token store, tách khỏi dữ liệu nghiệp vụ.
-- Mã hóa bằng key được quản lý qua KMS/HSM; phân quyền truy cập theo workload.
-- Ràng buộc với user, client, tenant, provider, scope và consent record.
-- Dùng refresh token rotation/reuse detection nếu provider hỗ trợ.
-- Đặt idle/absolute expiry và cơ chế re-consent.
-- Revoke khi user disconnect, consent bị rút, account bị khóa hoặc incident xảy ra.
-- Không chia sẻ credential giữa tenant/user.
-- Audit việc đọc, refresh, revoke và lỗi; không ghi raw token.
-- Có quy trình xóa credential và bản sao theo retention policy.
+- Store credentials in a secret vault/encrypted token store separated from business data.
+- Encrypt using keys managed via KMS/HSM; restrict access permissions per workload.
+- Bind to user, client, tenant, provider, scope, and consent record.
+- Use refresh token rotation/reuse detection if supported by the provider.
+- Enforce idle/absolute expiry and re-consent mechanisms.
+- Revoke when users disconnect, revoke consent, accounts lock, or incidents occur.
+- Never share credentials across tenants/users.
+- Audit reads, refreshes, revocations, and errors; never log raw tokens.
+- Maintain deletion procedures for credentials and copies per retention policy.
 
-Đây là delegated integration credential được user cho phép theo một sản phẩm cụ thể, không phải cách biến user token thành danh tính mặc định cho mọi service.
+This is a user-authorized delegated integration credential for a specific product feature, not a way to make user tokens the default identity for services.
 
-## 9. Thu hồi, đăng xuất và thay đổi quyền
+## 9. Revocation, Logout, and Permission Changes
 
-Thiết kế phải quy định điều gì xảy ra khi:
+The design must specify what happens when:
 
-| Sự kiện | Hành vi mong muốn |
+| Event | Expected Behavior |
 | --- | --- |
-| User logout | Session/token theo policy được revoke; job đang chạy được xử lý theo semantics đã công bố. |
-| User bị disable | Không cấp delegation token mới; job cần kiểm tra lại policy và dừng nếu không còn được phép. |
-| User rời tenant | Từ chối thao tác trên tenant đó; không dựa vào claim cũ mà bỏ qua domain membership. |
-| Consent bị revoke | Ngừng refresh/delegated access cho provider/resource liên quan. |
-| Job bị cancel | Worker kiểm tra cancellation state trước các bước không thể đảo ngược. |
-| Service bị compromise | Revoke workload credential, token/grant liên quan và điều tra hành động đã thực hiện. |
-| Scope bị giảm | Token mới chỉ nhận scope còn được cấp; resource server áp dụng policy mới theo thiết kế. |
+| User logout | Sessions/tokens revoked per policy; running jobs handled per published semantics. |
+| User disabled | No new delegation tokens issued; jobs re-check policy and stop if no longer authorized. |
+| User leaves tenant | Deny operations on that tenant; never rely on stale claims to bypass domain membership. |
+| Consent revoked | Stop refreshes/delegated access for the affected provider/resource. |
+| Job canceled | Workers check cancellation state before irreversible steps. |
+| Service compromised | Revoke workload credentials, related tokens/grants, and investigate executed actions. |
+| Scope narrowed | New tokens receive only remaining granted scopes; resource servers enforce new policy per design. |
 
-JWT được xác minh offline có thể còn hợp lệ đến exp nếu không có denylist, session/grant check hoặc cơ chế thu hồi khác. Opaque token qua introspection có thể phản ánh active=false, nhưng cache TTL và propagation cần được tính đến. Vì vậy, access token ngắn hạn và policy kiểm tra lại khi job chạy là biện pháp quan trọng.
+Offline-verified JWTs can remain valid until `exp` unless a denylist, session/grant check, or other revocation mechanism exists. Opaque tokens via introspection can reflect `active=false`, though cache TTL and propagation must be accounted for. Hence, short-lived access tokens and re-checking policies at job execution time are essential controls.
 
-## 10. Ví dụ Java/Spring: worker lấy service token
+## 10. Java/Spring Example: Worker Obtaining a Service Token
 
-Ví dụ dưới đây là pseudocode theo phong cách Spring. Worker xác thực bằng workload identity/client authentication được cấu hình bên ngoài, nhận access token ngắn hạn và gọi API bằng token có scope riêng.
+The example below is Spring-style pseudocode. The worker authenticates using externally configured workload identity/client authentication, obtains a short-lived access token, and calls the API with a dedicated scope.
 
 ~~~java
 public class InventoryWorker {
@@ -334,18 +334,18 @@ public class InventoryWorker {
 }
 ~~~
 
-`OAuthServiceTokenProvider` cần xác thực workload với authorization server bằng cơ chế được hỗ trợ (ví dụ client credentials, private_key_jwt, mTLS hoặc federation), cache token theo client/audience/scope/binding context và không log token. `JobAuthorizationService` là policy nghiệp vụ: nó xác minh job, tenant, approval và trạng thái thực thi. Đây là helper minh họa, không phải API có sẵn của Spring.
+`OAuthServiceTokenProvider` must authenticate the workload with the authorization server using a supported mechanism (e.g., client credentials, `private_key_jwt`, mTLS, or federation), cache tokens keyed by client/audience/scope/binding context, and never log tokens. `JobAuthorizationService` represents domain policy: it validates the job, tenant, approval, and execution status. These are illustrative helpers, not built-in Spring APIs.
 
-### 10.1. Ví dụ gọi downstream theo user delegation
+### 10.1. Example Calling Downstream via User Delegation
 
-Với request đồng bộ đang xử lý user, service có thể exchange token sau khi xác minh token đầu vào:
+For synchronous requests currently serving a user, a service can exchange tokens after verifying the inbound token:
 
 ~~~java
 public Mono<OrderInventory> getInventory(
         JwtAuthenticationToken authentication,
         String sku) {
 
-    Jwt userJwt = authentication.getToken(); // Resource Server đã validate
+    Jwt userJwt = authentication.getToken(); // Already validated by Resource Server
 
     return delegationTokenClient.exchange(
             userJwt.getTokenValue(),
@@ -359,136 +359,136 @@ public Mono<OrderInventory> getInventory(
 }
 ~~~
 
-Ví dụ này giả định STS hỗ trợ token exchange/OBO và policy cho phép actor. Phải kiểm audience/scope của user token đầu vào, quyền user trên order, client authentication của service, target audience, scope được cấp và actor context. Không lưu `userJwt.getTokenValue()` để dùng cho các job tương lai.
+This example assumes the STS supports token exchange/OBO and policy permits the actor. Validate audience/scope of the inbound user token, user permissions on the order, service client authentication, target audience, granted scope, and actor context. Never persist `userJwt.getTokenValue()` for future background jobs.
 
-## 11. Migration khỏi mô hình user token lâu dài
+## 11. Migrating Away From Long-Lived User Tokens
 
-Không nên chỉ xóa token khỏi database rồi hy vọng worker tiếp tục hoạt động. Hãy di chuyển theo từng bước có thể kiểm chứng:
+Do not just delete tokens from the database and hope workers keep running. Migrate in verifiable stages:
 
-### Bước 1: Inventory nơi đang lưu và sử dụng token
+### Step 1: Inventory Where Tokens Are Stored and Used
 
-Tìm access token/refresh token trong:
+Search for access tokens/refresh tokens in:
 
-- Database, cache, object storage, file cấu hình và secret vault.
-- Queue, retry topic, dead-letter queue và event snapshot.
-- Environment variable, container image, deployment manifest và backup.
-- Log, trace, APM, crash dump và CI artifact.
-- Code path dùng token trong cron, scheduled task, worker và service-to-service call.
+- Databases, caches, object storage, configuration files, and secret vaults.
+- Queues, retry topics, dead-letter queues, and event snapshots.
+- Environment variables, container images, deployment manifests, and backups.
+- Logs, traces, APM, crash dumps, and CI artifacts.
+- Code paths using tokens in crons, scheduled tasks, workers, and service-to-service calls.
 
-Không in giá trị token ra kết quả tìm kiếm hoặc ticket. Ghi nhận vị trí, owner, loại token, subject/client/tenant reference, scope, expiry và consumer.
+Never print raw token values in search outputs or tickets. Record locations, owners, token types, subject/client/tenant references, scopes, expirations, and consumers.
 
-### Bước 2: Phân loại công việc
+### Step 2: Classify Workflows
 
-Với từng luồng, xác định:
+For each flow, determine:
 
-- Công việc thuộc về service hay đang thực hiện thay mặt user?
-- Có cần user consent không?
-- Có cần quyền user tại thời điểm chạy hay chỉ cần approval tại thời điểm submit?
-- Job chạy đồng bộ hay bất đồng bộ?
-- API downstream cần audience/scope nào?
-- Khi user bị disable/cancel job thì expected behavior là gì?
+- Is the work owned by the service or performed on behalf of a user?
+- Is user consent required?
+- Are user permissions needed at runtime or only approval at submission time?
+- Does the job run synchronously or asynchronously?
+- Which downstream audiences/scopes are required?
+- What is the expected behavior if the user is disabled or the job is canceled?
 
-### Bước 3: Chọn identity model
+### Step 3: Select the Identity Model
 
 - Service-owned operation: workload identity/client credentials.
-- Synchronous user delegation: token exchange/OBO ngắn hạn.
-- Delayed job: job authorization record + workload identity, hoặc delegated job grant có TTL/consent/policy rõ.
-- Third-party user integration: secure delegated credential store, rotation/revocation và re-consent.
+- Synchronous user delegation: short-lived token exchange/OBO.
+- Delayed job: job authorization record + workload identity, or a delegated job grant with explicit TTL/consent/policy.
+- Third-party user integration: secure delegated credential store, rotation/revocation, and re-consent.
 
-### Bước 4: Triển khai và kiểm thử song song
+### Step 4: Roll Out and Test in Parallel
 
-Đưa identity model mới vào staging/canary. So sánh scope, audience, tenant, actor, latency và kết quả nghiệp vụ. Không chạy song song hai credential nếu chưa có cách tránh thao tác nghiệp vụ bị thực hiện hai lần; dùng idempotency key hoặc chế độ shadow chỉ đọc khi phù hợp.
+Introduce the new identity model in staging/canary. Compare scopes, audiences, tenants, actors, latency, and business results. Never run two credentials in parallel without safeguarding against duplicate business mutations; use idempotency keys or read-only shadow mode where appropriate.
 
-### Bước 5: Ngừng cấp quyền cho mô hình cũ
+### Step 5: Decommission the Old Model
 
-Khi tất cả consumer đã chuyển:
+Once all consumers have migrated:
 
-- Ngừng lưu token mới theo cách cũ.
-- Revoke refresh token/grant cũ theo policy.
-- Xóa bản sao token khỏi queue, cache, database và backup theo retention/incident policy.
-- Xử lý log/artifact có token bị lộ theo quy trình bảo mật.
-- Thu hồi quyền client/service account cũ nếu không còn cần.
-- Chạy negative test chứng minh token cũ không được dùng lại.
+- Stop persisting new tokens under the old pattern.
+- Revoke old refresh tokens/grants per policy.
+- Purge token copies from queues, caches, databases, and backups per retention/incident policy.
+- Handle logs/artifacts containing exposed tokens under security procedures.
+- Revoke old client/service account permissions if no longer needed.
+- Run negative tests proving old tokens cannot be reused.
 
-### Bước 6: Theo dõi sau migration
+### Step 6: Post-Migration Monitoring
 
-Theo dõi lỗi invalid_grant, invalid_client, 401/403, job bị từ chối do policy, token exchange failure và workload token issuance. Kiểm tra audit cho thấy actor đúng, subject/tenant đúng và scope không bị mở rộng.
+Monitor `invalid_grant`, `invalid_client`, 401/403 errors, policy-rejected jobs, token exchange failures, and workload token issuance. Verify audits reflect accurate actors, subjects/tenants, and non-expanded scopes.
 
-## 12. Test matrix
+## 12. Test Matrix
 
-| ID | Tình huống | Kiểm tra | Kết quả mong đợi |
+| ID | Scenario | Check | Expected Result |
 | --- | --- | --- | --- |
-| UT-001 | User token dùng cho request đồng bộ | Token có issuer/audience/scope hợp lệ | Request được xử lý trong ngữ cảnh user đã xác minh. |
-| UT-002 | User token hết hạn | Gửi token đã hết hạn | Service từ chối; không dùng token cũ hoặc tự refresh ngoài policy. |
-| UT-003 | User logout | Revoke session/grant rồi thử tạo delegation token | Không cấp delegation token mới theo policy. |
-| UT-004 | User bị disable | Worker chạy job của user đã disable | Job bị chặn nếu policy yêu cầu user còn active. |
-| UT-005 | Tenant membership bị thu hồi | Job dùng tenant cũ | Domain authorization từ chối. |
-| UT-006 | Workload identity hợp lệ | Worker lấy service token | Token có đúng workload identity, audience và scope. |
-| UT-007 | Workload identity sai | Dùng credential của service khác | Authorization server từ chối. |
-| UT-008 | Service token sai audience | Token cho Orders gửi tới Inventory | Inventory từ chối. |
-| UT-009 | Scope vượt quyền | Worker xin scope admin | STS từ chối hoặc chỉ cấp phần policy cho phép. |
-| UT-010 | Delegation actor không được phép | Service exchange token thay user nhưng actor không được policy cho phép | STS từ chối. |
-| UT-011 | Token exchange đúng | Subject token hợp lệ, actor được phép, target đúng | Token ngắn hạn có subject/actor context theo profile. |
-| UT-012 | Forward user token nguyên vẹn | Gửi token có audience khác tới downstream | Downstream từ chối; service phải exchange theo policy. |
-| UT-013 | Queue message chứa credential | Kiểm tra schema job/event | Không có access/refresh token hoặc Authorization header. |
-| UT-014 | Job chạy sau logout | Kiểm tra policy đã công bố | Job tiếp tục hoặc bị hủy đúng theo job authorization, không phụ thuộc token user bị giữ lại. |
-| UT-015 | Job bị cancel | Worker nhận cancellation trước bước ghi dữ liệu | Không thực hiện bước không thể đảo ngược sau khi cancel được xác nhận. |
-| UT-016 | Refresh token reuse | Dùng lại refresh token đã rotation | Bị từ chối/reuse detection theo policy. |
-| UT-017 | Consent bị revoke | Worker thử delegated refresh | Không cấp token mới; dừng integration theo policy. |
-| UT-018 | Token bị lộ trong log | Scan log/APM/trace/test artifact | Không có raw token hoặc credential. |
-| UT-019 | Cache key sai | Cùng subject nhưng khác actor/tenant/audience | Không dùng chung token từ context khác. |
-| UT-020 | JWT revoke propagation | Revoke grant rồi gửi JWT cũ | Kết quả phù hợp cơ chế offline/denylist/session check đã thiết kế. |
-| UT-021 | Opaque introspection inactive | Token bị revoke | Resource server từ chối khi introspection trả inactive, xét cache TTL. |
-| UT-022 | Worker scale-out | Replica mới khởi động | Lấy workload identity/token mới theo policy; không đọc user token dùng chung. |
-| UT-023 | Audit attribution | Worker thực hiện job thay mặt Alice | Audit ghi cả requester/subject và actor/job identity. |
-| UT-024 | Secret rotation | Workload credential được rotate | Replica mới dùng credential mới; credential cũ bị từ chối sau revoke. |
-| UT-025 | Job retry | Worker retry cùng job | Idempotency và authorization được kiểm tra; không tạo hành động trùng ngoài ý muốn. |
-| UT-026 | Token provider unavailable | Authorization server tạm thời không truy cập được | Fail theo policy, retry giới hạn; không fallback sang user token cũ vô thời hạn. |
+| UT-001 | User token used for synchronous request | Token has valid issuer/audience/scope | Request processed in verified user context. |
+| UT-002 | Expired user token | Send expired token | Service rejects; does not use old token or refresh outside policy. |
+| UT-003 | User logout | Revoke session/grant and try creating delegation token | No new delegation token issued per policy. |
+| UT-004 | User disabled | Worker runs job for disabled user | Job blocked if policy requires active user. |
+| UT-005 | Tenant membership revoked | Job uses old tenant | Domain authorization rejects. |
+| UT-006 | Valid workload identity | Worker obtains service token | Token has exact workload identity, audience, and scope. |
+| UT-007 | Wrong workload identity | Use another service's credentials | Authorization server rejects. |
+| UT-008 | Service token with wrong audience | Token for Orders sent to Inventory | Inventory rejects. |
+| UT-009 | Excessive scope | Worker requests `admin` scope | STS rejects or grants only policy-permitted subset. |
+| UT-010 | Disallowed delegation actor | Service exchanges user token when actor lacks policy permission | STS rejects. |
+| UT-011 | Proper token exchange | Valid subject token, permitted actor, valid target | Short-lived token has subject/actor context per profile. |
+| UT-012 | Forwarding raw user token | Send token with different audience downstream | Downstream rejects; service must exchange per policy. |
+| UT-013 | Queue message containing credentials | Inspect job/event schema | No access/refresh tokens or Authorization headers present. |
+| UT-014 | Job runs after logout | Verify published policy | Job continues or aborts per job authorization, independent of retained user tokens. |
+| UT-015 | Canceled job | Worker receives cancellation before data-write step | No irreversible steps executed after confirmed cancellation. |
+| UT-016 | Refresh token reuse | Resubmit rotated refresh token | Rejected / reuse detection triggers per policy. |
+| UT-017 | Consent revoked | Worker attempts delegated refresh | No new token issued; integration stops per policy. |
+| UT-018 | Token leaked in logs | Scan logs/APM/traces/test artifacts | No raw tokens or credentials appear. |
+| UT-019 | Wrong cache key | Same subject with different actor/tenant/audience | Never reuses token from another context. |
+| UT-020 | JWT revocation propagation | Revoke grant then send old JWT | Behavior matches designed offline/denylist/session check mechanism. |
+| UT-021 | Opaque introspection inactive | Token revoked | Resource server rejects once introspection returns inactive, accounting for cache TTL. |
+| UT-022 | Worker scale-out | New replica starts | Obtains fresh workload identity/token per policy; does not read shared user token. |
+| UT-023 | Audit attribution | Worker runs job on Alice's behalf | Audit records both requester/subject and actor/job identity. |
+| UT-024 | Secret rotation | Workload credential rotated | New replica uses new credential; old credential rejected after revocation. |
+| UT-025 | Job retry | Worker retries same job | Idempotency and authorization verified; no unintended duplicate actions. |
+| UT-026 | Token provider unavailable | Authorization server temporarily unreachable | Fails per policy with bounded retries; never falls back to indefinite old user tokens. |
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng token của admin làm service credential | Quyền quá rộng, audit sai chủ thể | Cấp workload identity riêng và scope tối thiểu. |
-| Giữ refresh token của user trong database | Duy trì quyền user ngoài phiên dự kiến | Chuyển sang workload identity hoặc delegated grant có TTL/consent rõ. |
-| Tăng access token TTL để worker không phải refresh | Tăng cửa sổ replay và độ trễ revocation | Dùng access token ngắn hạn, refresh theo policy của workload. |
-| Dùng cùng user token cho nhiều downstream | Sai audience và khó truy actor | Exchange token theo từng resource server. |
-| Dùng client credentials cho hành động cần quyền user mà không kiểm domain policy | Service có thể truy cập dữ liệu vượt quyền user | Kết hợp tenant/resource authorization hoặc delegation phù hợp. |
-| Hủy token nhưng quên job đã queue | Job có thể tiếp tục bằng credential lưu sẵn | Job authorization và cancellation state phải độc lập token. |
-| Lưu token trong queue/DLQ | Token bị sao chép và tồn tại lâu | Chỉ gửi job reference; worker tự lấy token lúc chạy. |
-| Audit chỉ ghi subject | Không xác định service thực hiện | Ghi subject, actor, workload, job ID và correlation ID. |
-| Cache token chỉ theo user ID | Lẫn tenant, actor, scope và audience | Cache key theo đầy đủ authorization context hoặc không cache. |
-| Revoke refresh token nhưng giả định JWT cũ lập tức mất hiệu lực | Resource server offline có thể còn chấp nhận tới exp | Kiểm tra cơ chế revoke access token và propagation riêng. |
+| Using an admin token as a service credential | Overly broad permissions, inaccurate audit attribution | Provision dedicated workload identity and minimal scopes. |
+| Keeping user refresh tokens in a database | Sustains user permissions beyond intended session | Switch to workload identity or bounded delegated grants with explicit TTL/consent. |
+| Increasing access token TTL so workers skip refreshing | Expands replay window and revocation latency | Use short-lived access tokens and refresh under workload policy. |
+| Using the same user token across multiple downstreams | Wrong audience and hard-to-trace actors | Exchange tokens per resource server. |
+| Using client credentials for user-scoped actions without domain checks | Service can access data exceeding user permissions | Combine tenant/resource authorization or proper delegation. |
+| Revoking tokens but forgetting queued jobs | Jobs may continue using stored credentials | Job authorization and cancellation state must be independent of tokens. |
+| Storing tokens in queues/DLQs | Tokens are copied and persist long-term | Pass only job references; workers acquire tokens at runtime. |
+| Auditing only subject | Cannot identify which service executed | Record subject, actor, workload, job ID, and correlation ID. |
+| Caching tokens keyed only by user ID | Mixes up tenant, actor, scope, and audience | Key caches by full authorization context or avoid caching. |
+| Revoking refresh tokens and assuming old JWTs immediately die | Offline resource servers may still accept until `exp` | Check access token revocation mechanisms and propagation separately. |
 
-## 14. Checklist thiết kế đúng
+## 14. Checklist for Proper Design
 
-- [ ] Xác định rõ công việc thuộc về service hay đang thực hiện thay mặt user.
-- [ ] Tách subject, actor, OAuth client và workload identity.
-- [ ] Không dùng access token hoặc refresh token của user làm credential thường trực cho service.
-- [ ] Dùng workload identity/client credentials cho service-owned operation.
-- [ ] Dùng token exchange/OBO ngắn hạn cho request thực sự cần user delegation.
-- [ ] Với job bất đồng bộ, lưu job authorization/approval reference thay vì bearer token.
-- [ ] Xác minh tenant, resource, scope và trạng thái quyền tại thời điểm chạy theo policy.
-- [ ] Giới hạn audience, scope, TTL và actor cho từng downstream.
-- [ ] Bảo vệ delegated credential nếu sản phẩm thật sự cần lưu; có rotation, revocation, re-consent và retention.
-- [ ] Không đưa token vào queue, log, trace, database nghiệp vụ hoặc image.
-- [ ] Audit được cả requester/subject và actor/workload/job.
-- [ ] Kiểm thử logout, user disable, tenant change, consent revoke, replay và token leakage.
-- [ ] Có migration plan, cleanup và negative test cho token cũ.
+- [ ] Clearly distinguish service-owned work from work performed on behalf of a user.
+- [ ] Separate subject, actor, OAuth client, and workload identity.
+- [ ] Never use user access tokens or refresh tokens as permanent service credentials.
+- [ ] Use workload identity/client credentials for service-owned operations.
+- [ ] Use short-lived token exchange/OBO for requests genuinely requiring user delegation.
+- [ ] For asynchronous jobs, store job authorization/approval references instead of bearer tokens.
+- [ ] Verify tenant, resource, scope, and permission state at execution time per policy.
+- [ ] Bound audience, scope, TTL, and actor for each downstream service.
+- [ ] Protect delegated credentials if the product truly requires storing them; enforce rotation, revocation, re-consent, and retention.
+- [ ] Never put tokens in queues, logs, traces, business databases, or container images.
+- [ ] Audit both requester/subject and actor/workload/job.
+- [ ] Test logout, user disable, tenant change, consent revocation, replay, and token leakage.
+- [ ] Maintain a migration plan, cleanup steps, and negative tests for old tokens.
 
-## 15. Kết luận và tài liệu tham khảo
+## 15. Conclusion and References
 
-Dùng user token vô thời hạn cho service là lỗi thiết kế vì nó biến quyền của một người dùng thành credential vận hành lâu dài của workload. Access token có audience, scope và expiry; refresh token có client binding, rotation, expiry và revocation. Giữ chúng lâu hơn ngữ cảnh ban đầu làm tăng nguy cơ replay, giữ quyền cũ sau khi user thay đổi trạng thái và khiến audit không xác định được actor thực sự.
+Using user tokens indefinitely for services is a design flaw because it turns an individual user's permissions into a long-lived operational credential for a workload. Access tokens have audiences, scopes, and expirations; refresh tokens have client bindings, rotation, expirations, and revocation. Retaining them beyond their original context increases replay risk, preserves stale permissions after user state changes, and prevents audits from identifying the true actor.
 
-Hãy chọn identity theo loại công việc: workload identity/client credentials cho hoạt động của service; token exchange/OBO ngắn hạn cho request cần hành động thay user; job authorization riêng cho tác vụ bất đồng bộ. Khi đó, user vẫn có thể là requester hoặc subject được đại diện, còn workload được xác thực và audit như actor thực hiện công việc.
+Select identity according to the type of work: workload identity/client credentials for service operations; short-lived token exchange/OBO for requests acting on behalf of a user; dedicated job authorization for asynchronous tasks. That way, the user remains the requester or represented subject while the workload is authenticated and audited as the executing actor.
 
-Tài liệu tiêu chuẩn liên quan:
+Relevant standards:
 
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** access token, refresh token, client authentication và client credentials grant.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sử dụng bearer access token và rủi ro khi token bị lộ.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token và giới hạn của hành vi revocation.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái opaque token.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** trao đổi token, subject và actor trong delegation.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** xác thực workload bằng mTLS và token binding.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** khuyến nghị bảo vệ access token, refresh token và authorization flow.
-- **OpenID Connect Core:** ID token, session và ngữ cảnh xác thực người dùng.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** access tokens, refresh tokens, client authentication, and client credentials grant.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer access token usage and token leakage risks.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token revocation and limitations of revocation behavior.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** checking opaque token status.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** token exchange, subject, and actor in delegation.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** workload authentication via mTLS and token binding.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** recommendations for securing access tokens, refresh tokens, and authorization flows.
+- **OpenID Connect Core:** ID tokens, sessions, and user authentication context.

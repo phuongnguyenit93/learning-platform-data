@@ -1,145 +1,145 @@
-# Interactive login đối với Non-human account: khi nào phải chặn và khi nào cần ngoại lệ?
+# Interactive Login for Non-human Accounts: When to Block and When Exceptions Are Needed
 
-**Interactive login** (*đăng nhập tương tác*) là quá trình một chủ thể tạo **phiên đăng nhập để tương tác trực tiếp với hệ điều hành, giao diện ứng dụng hoặc môi trường quản trị** — ví dụ đăng nhập desktop, RDP, SSH shell, trang SSO hay console bằng một account. Trong chủ đề **Non-human account**, câu hỏi quan trọng là: **tài khoản dành cho dịch vụ, workload hoặc tác vụ tự động có được sử dụng để mở phiên tương tác như tài khoản của người hay không?**
+**Interactive login** is the process by which a subject establishes a **sign-in session to interact directly with an operating system, application interface, or administrative environment**—for example, logging into a desktop, RDP, SSH shell, SSO portal, or console using an account. In the topic of **Non-human accounts**, the critical question is: **may an account dedicated to a service, workload, or automated task be used to open interactive sessions like a human account?**
 
-**Nguyên tắc mặc định:** **Non-human account (NHA/NHI)** phục vụ tác vụ máy–máy hoặc automation nên được **thiết kế để không đăng nhập tương tác bằng người**, ngoại trừ tình huống đã được đánh giá, phê duyệt và kiểm soát riêng. Việc người quản trị có thể đăng nhập qua một account dịch vụ không làm account đó trở thành danh tính người; ngược lại nó có thể tạo **shared access**, làm mất **attribution**, lộ credential và mở đường leo thang quyền. Tuy nhiên, một số **robot process automation (RPA)** hoặc ứng dụng legacy buộc phải thao tác GUI; một số đường **break-glass** dành cho khôi phục khẩn cấp lại cần phiên tương tác. Cần **phân loại đúng chủ thể và use case**, không áp một quy tắc kỹ thuật sai cho mọi loại account.
+**Default principle:** **Non-human accounts (NHAs/NHIs)** serving machine-to-machine tasks or automation should be **designed to disallow interactive human login**, except in scenarios that are explicitly evaluated, approved, and controlled separately. The fact that an administrator can sign in through a service account does not make that account a human identity; on the contrary, it creates **shared access**, destroys **attribution**, exposes credentials, and opens privilege-escalation paths. However, certain **robotic process automation (RPA)** bots or legacy applications force GUI interaction, and certain **break-glass** emergency recovery paths require interactive sessions. You must **classify the exact subject and use case**, rather than forcing one rigid technical rule onto every account type.
 
-Bài học thuộc chương **Non-human account** trong module **Security — Identity and Access Management (IAM) — Identity Lifecycle**. Mục tiêu của module là quản lý danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp quyền, rà soát, thay đổi và thu hồi khi vai trò thay đổi. Chúng ta sẽ nối interactive login với **IdP/SSO, OAuth/OIDC, SCIM, RBAC/ABAC, PAM/JIT, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**.
+This lesson belongs to the **Non-human account** chapter of the **Security — Identity and Access Management (IAM) — Identity Lifecycle** module. The module's goal is managing identities under **Joiner–Mover–Leaver (JML)**: verification, account creation, permission assignment, review, changes, and revocation when roles change. Here we connect interactive login with **IdP/SSO, OAuth/OIDC, SCIM, RBAC/ABAC, PAM/JIT, service accounts, auditing, and reducing residual access**.
 
-> **Ba điều không được đánh đồng:** **(1)** Tài khoản có thể xác thực bằng API không đồng nghĩa được phép mở desktop/browser session. **(2)** Một tiến trình tự động điều khiển GUI có thể tạo phiên giống interactive, nhưng chủ thể vẫn là automation, không phải một human identity. **(3)** Chặn interactive login không tự động thu hồi API keys, service logon rights, role grants hoặc token đã phát hành.
+> **Three things never to conflate:** **(1)** An account able to authenticate via API does not automatically gain permission to open desktop/browser sessions. **(2)** An automated GUI-driving process may create a session resembling interactive login, yet the subject remains automation, not a human identity. **(3)** Blocking interactive login does not automatically revoke API keys, service logon rights, role grants, or issued tokens.
 
-## 1. Interactive login chính xác là gì?
+## 1. What Exactly Is Interactive Login?
 
-Interactive login được hiểu theo **ngữ nghĩa của từng nền tảng**, chứ không phải chỉ vì request xuất phát từ bàn phím hay sử dụng giao thức HTTP.
+Interactive login is defined by **each platform's semantics**, not solely by whether requests originate from a keyboard or use HTTP.
 
-Một số ví dụ:
-- **Windows console logon**: người sử dụng một account để mở desktop trực tiếp.
-- **Remote Desktop Services (RDP)**: tạo phiên Windows từ xa; thường được phân loại RemoteInteractive.
-- **Linux/Unix shell login** qua console hoặc SSH: chủ thể có shell/terminal để chạy lệnh.
-- **SSO qua trình duyệt**: người nhập/xác nhận thông tin đăng nhập tại Identity Provider (IdP), nhận phiên ứng dụng.
-- **Ứng dụng có UI**: account được sử dụng để thao tác trực tiếp trên giao diện sau khi xác thực.
-- **RPA bot**: phần mềm tự điều khiển browser/desktop, đôi khi bắt buộc tạo một phiên hệ điều hành có đặc tính interactive.
+Examples:
+- **Windows console logon**: a human uses an account to open a desktop directly.
+- **Remote Desktop Services (RDP)**: opens a remote Windows session; typically classified RemoteInteractive.
+- **Linux/Unix shell login** via console or SSH: subject receives a shell/terminal to run commands.
+- **Browser SSO**: a human enters/confirms credentials at the Identity Provider (IdP) and receives an app session.
+- **UI-based application**: account is used directly via the UI post-authentication.
+- **RPA bot**: software driving a browser/desktop, sometimes forced to spawn an OS session with interactive characteristics.
 
-Các cơ chế **không nhất thiết** là interactive login:
-- Một service chạy dưới account qua hệ thống quản lý dịch vụ.
-- Scheduled job chạy bằng batch/service logon rights.
-- OAuth 2.0 **client credentials** gọi API máy–máy.
-- Một Kubernetes Pod dùng ServiceAccount token để nói chuyện với API server.
-- Workload sử dụng managed identity, certificate hoặc mTLS để gọi resource server.
-- CI/CD pipeline dùng workload identity federation nhận short-lived token.
+Mechanisms that are **not necessarily** interactive login:
+- A service running under an account via the service manager.
+- A scheduled job executing with batch/service logon rights.
+- OAuth 2.0 **client credentials** calling machine-to-machine APIs.
+- A Kubernetes Pod using a ServiceAccount token to talk to the API server.
+- A workload using managed identity, certificates, or mTLS to call a resource server.
+- A CI/CD pipeline using workload identity federation to receive short-lived tokens.
 
-### 1.1. Phân biệt mục đích nghiệp vụ và loại logon kỹ thuật
+### 1.1. Distinguishing Business Purpose from Technical Logon Type
 
-Một phiên RDP được tạo bởi bot RPA có thể mang **logon type kỹ thuật giống đăng nhập người dùng**, nhưng mục đích là automation. Ngược lại, một nhân viên dùng tài khoản dịch vụ và gọi API bằng script không tạo desktop session, nhưng vẫn là **human misuse of machine credentials** nếu chính sách cấm.
+An RDP session launched by an RPA bot may carry a **technical logon type resembling human sign-in**, yet its purpose is automation. Conversely, an employee using a service account to call APIs via a script creates no desktop session, yet remains **human misuse of machine credentials** if forbidden by policy.
 
-Bởi vậy, kiểm soát hiệu quả phải xét cả:
+Effective control therefore examines:
 1. **Account identity/type**: human, service, workload, robot, emergency.
-2. **Authentication mechanism và session type**.
-3. **Actor thực sự khởi tạo** (người hay job, đã được ủy quyền không).
-4. **Mục đích/target/action** và phạm vi quyền.
-5. **Risk, owner và policy exception**.
-6. **Thời điểm và vòng đời danh tính**.
+2. **Authentication mechanism and session type**.
+3. **Actual initiating actor** (human or job, whether authorized).
+4. **Purpose/target/action** and permission scope.
+5. **Risk, owner, and policy exceptions**.
+6. **Timing and identity lifecycle**.
 
-### 1.2. Một sơ đồ so sánh
+### 1.2. Comparison Diagram
 
 ~~~mermaid
 flowchart TD
-    I["Tác vụ cần quyền truy cập"] --> Q{"Có cần người/bot tương tác UI?"}
-    Q -->|Không| N["Machine-to-machine auth: managed identity, mTLS, OAuth client credentials"]
-    Q -->|Người| H["Named human identity -> SSO/MFA -> scoped role"]
-    Q -->|Bot/RPA bắt buộc GUI| R["Dedicated robot identity + approved interactive exception"]
-    Q -->|Khôi phục khi IdP/PAM lỗi| E["Pre-designed break-glass human access path"]
+    I["Task needing access"] --> Q{"Need human/bot UI interaction?"}
+    Q -->|No| N["Machine-to-machine auth: managed identity, mTLS, OAuth client credentials"]
+    Q -->|Human| H["Named human identity -> SSO/MFA -> scoped role"]
+    Q -->|Bot/RPA requiring GUI| R["Dedicated robot identity + approved interactive exception"]
+    Q -->|Recovery when IdP/PAM fails| E["Pre-designed break-glass human access path"]
     N --> A["Resource-side RBAC/ABAC + audit"]
     H --> A
     R --> A
     E --> A
 ~~~
 
-Sơ đồ là cách phân loại, **không áp một giao thức duy nhất cho tất cả ứng dụng**. RPA vẫn nên ưu tiên API/platform-native automation nếu khả thi.
+This diagram is a classification aid, **not imposing one protocol on every application**. RPA should still prefer API/platform-native automation when feasible.
 
-## 2. Vì sao non-human account thường bị cấm interactive login?
+## 2. Why Are Non-human Accounts Usually Blocked from Interactive Login?
 
-Non-human account thường có một hoặc nhiều đặc điểm:
-- Được cấp quyền liên tục để chạy dịch vụ.
-- Có credential lưu trong secret manager/configuration hoặc được platform tự cấp.
-- Không gắn trực tiếp với một nhân sự duy nhất.
-- Được nhiều job/instance sử dụng nếu thiết kế chưa tách bạch.
-- Có quyền vượt một người dùng thông thường, ví dụ đọc dữ liệu hàng loạt hoặc sửa cấu hình.
-- Không tham gia quy trình passwordless/MFA của người theo cách tương đương.
+Non-human accounts often exhibit one or more traits:
+- Hold standing privileges to keep services running.
+- Have credentials stored in secret managers/configs or issued by platforms.
+- Are not tied to a single individual.
+- Are used across multiple jobs/instances if not separated.
+- Hold privileges exceeding ordinary users, such as bulk data reads or config edits.
+- Do not participate in human passwordless/MFA workflows equivalently.
 
-Nếu ai đó dùng account này để mở shell/RDP/SSO session, những rủi ro xuất hiện:
+If someone uses such an account to open a shell/RDP/SSO session, risks emerge:
 
-| Rủi ro | Cơ chế | Tác động |
+| Risk | Mechanism | Impact |
 | --- | --- | --- |
-| **Mất attribution** | Nhiều người đăng nhập dưới cùng `svc-billing`. | Log không phân biệt ai đã thao tác. |
-| **Credential exposure** | Mật khẩu/secret được tiết lộ để người đăng nhập. | Secret có thể bị copy rồi sử dụng ngoài workload. |
-| **Privilege escalation** | Service principal quyền DB/cloud cao được dùng bằng shell. | Thao tác admin ngoài nhiệm vụ của service. |
-| **Lateral movement** | Account có quyền đến nhiều máy hoặc tài nguyên. | Kẻ tấn công di chuyển sang hệ thống khác. |
-| **Bypass human controls** | Account không chịu MFA/conditional access như nhân viên. | Không có step-up, device posture, SoD cần thiết. |
-| **Orphaned access** | Người quản lý account đã Mover/Leaver. | Vẫn có người biết password hoặc PAT. |
-| **Persistence** | Tạo session/token/direct grant khó phát hiện. | Quyền còn sau khi job hoặc incident kết thúc. |
-| **Incident complexity** | Không thể disable account vì dịch vụ sản xuất đang dùng. | Khó cô lập attacker mà không gián đoạn. |
+| **Lost attribution** | Multiple people sign in as `svc-billing`. | Logs cannot tell who acted. |
+| **Credential exposure** | Password/secret disclosed so people can log in. | Secrets get copied and reused outside the workload. |
+| **Privilege escalation** | High-privilege DB/cloud service principal accessed via shell. | Admin actions outside the service's task. |
+| **Lateral movement** | Account accesses multiple hosts or resources. | Attackers pivot to other systems. |
+| **Bypassing human controls** | Account lacks human MFA/conditional access. | Missing step-up, device posture, and needed SoD. |
+| **Orphaned access** | Caretaker becomes Mover/Leaver. | Someone still knows the password or PAT. |
+| **Persistence** | Hard-to-detect sessions/tokens/direct grants created. | Access survives after the job or incident ends. |
+| **Incident complexity** | Cannot disable account because production depends on it. | Hard to isolate attackers without outages. |
 
-**Cấm interactive login là một control giảm bề mặt tấn công**, không phải một lời bảo đảm toàn bộ account an toàn: quyền network logon, service rights, API authentication và credentials vẫn cần kiểm soát riêng.
+**Blocking interactive login is an attack-surface-reduction control**, not a guarantee the entire account is safe: network logons, service rights, API authentication, and credentials still need separate controls.
 
-## 3. Identity, account, credential và session: bốn đối tượng khác nhau
+## 3. Identity, Account, Credential, and Session: Four Distinct Objects
 
-Ví dụ hệ thống `billing-etl` có:
+For example, the `billing-etl` system has:
 
 ~~~text
 Logical machine identity: billing-etl-prod
 Owner team: finance-data-platform
-OS account (nếu có): svc-billing-etl
+OS account (if any): svc-billing-etl
 Cloud principal: app-billing-etl-042
 Database user: billing_writer
 Credential: projected token / private-key JWT / secret
 Entitlement: SELECT view-vn, INSERT summary-vn
-Session: DB connection hoặc API token session
+Session: DB connection or API token session
 ~~~
 
-**Identity** trả lời “workload nào”, **account/principal** là đại diện tại hệ thống cụ thể, **credential** chứng minh claim, **session** là trạng thái truy cập đã thiết lập. Việc chặn **console login** của `svc-billing-etl` không đồng nghĩa:
-- Cloud principal bị gỡ role.
-- OAuth client secret đã bị revoke.
-- Database sessions đang mở bị ngắt.
-- Target không còn chấp nhận PAT/API key.
-- Service principal không còn quyền impersonation.
+**Identity** answers "which workload," **account/principal** is the representation in a specific system, **credential** proves the claim, and **session** is the established access state. Blocking **console login** on `svc-billing-etl` does not mean:
+- The cloud principal lost its roles.
+- The OAuth client secret was revoked.
+- Open database sessions were closed.
+- Targets stopped accepting PATs/API keys.
+- Service principal impersonation rights were removed.
 
-### 3.1. Owner con người không phải account dùng để chạy service
+### 3.1. Human Owner Is Not the Service Runtime Account
 
-Owner `person-2048` có trách nhiệm phê duyệt và vận hành, nhưng service nên dùng `billing-etl-prod` để gọi API. Khi owner rời công ty, xử lý **human access và credential exposure** mà **không xóa nhầm workload đang chạy**.
+Owner `person-2048` holds approval and operational responsibility, while the service uses `billing-etl-prod` to call APIs. When the owner leaves, remediate **human access and credential exposure** without **accidentally deleting the running workload**.
 
-### 3.2. Account có cùng tên nhưng bản chất khác nhau
+### 3.2. Accounts Sharing Labels Differ in Nature
 
-Một số ứng dụng gọi mọi đối tượng là “User”, kể cả bot. Một cloud có “service principal”; Kubernetes có “ServiceAccount”; Windows có domain service account/gMSA; DB có technical user. **Không suy login type chỉ từ label**. Phải xem cách account được xác thực, thực thi, quyền và policy thực tế.
+Some apps call every object a "User," including bots. Clouds have "service principals"; Kubernetes has "ServiceAccounts"; Windows has domain service accounts/gMSAs; DBs have technical users. **Never infer login type from a label alone.** Inspect how the account authenticates, runs, and is authorized by actual policies.
 
-## 4. Phân loại account và lựa chọn interactive login
+## 4. Account Classification and Interactive Login Choices
 
-| Loại identity/account | Mục đích | Interactive login mặc định | Giải pháp ưu tiên |
+| Identity/Account Type | Purpose | Default Interactive Login | Preferred Solution |
 | --- | --- | --- | --- |
-| **Human named account** | Nhân viên đăng nhập để làm việc. | Được phép theo role/policy. | IdP/SSO, phishing-resistant MFA khi phù hợp, RBAC/ABAC. |
-| **Service account** | Chạy service/daemon/batch. | **Deny**, trừ exception được quản trị. | Service/batch logon, managed identity, noninteractive tokens. |
-| **Workload identity** | Pod, function, CI/CD, job. | **Không phải human login**. | Attestation/federation, mTLS, short-lived tokens. |
-| **OAuth app/service principal** | API machine-to-machine. | Không dùng browser user-login thay client authentication. | Client credentials/federation được hỗ trợ. |
-| **RPA/unattended bot account** | Tự động thao tác UI. | Có thể **cần phiên tương tác** theo thiết kế. | Bot account riêng, vault/PAM, scoped session, owner và log. |
-| **Attended RPA** | Bot hỗ trợ người đang thao tác UI. | Thường nên dùng named user context theo nền tảng/policy. | Delegated user context, controls theo người. |
-| **Shared emergency/break-glass account** | Khôi phục khi đường chính lỗi. | Có thể cần login tương tác. | Đường khẩn riêng, custody/attribution/post-use review. |
-| **Device identity** | Thiết bị xác thực với control plane. | Không đồng nghĩa human desktop login. | Hardware-backed key/certificate và enrollment. |
+| **Human named account** | Employees logging in to work. | Permitted per role/policy. | IdP/SSO, phishing-resistant MFA where appropriate, RBAC/ABAC. |
+| **Service account** | Runs services/daemons/batches. | **Deny**, except governed exceptions. | Service/batch logon, managed identity, non-interactive tokens. |
+| **Workload identity** | Pods, functions, CI/CD, jobs. | **No human login**. | Attestation/federation, mTLS, short-lived tokens. |
+| **OAuth app/service principal** | Machine-to-machine APIs. | Never use browser user login for client auth. | Supported client credentials/federation. |
+| **RPA/unattended bot account** | Automates UI actions. | May **require interactive session** by design. | Dedicated bot account, vault/PAM, scoped session, owner, and logs. |
+| **Attended RPA** | Bot assisting active human UI user. | Should normally use named user context per platform/policy. | Delegated user context, human-aligned controls. |
+| **Shared emergency/break-glass** | Recovers when primary paths fail. | May require interactive login. | Separate emergency path, custody/attribution/post-use review. |
+| **Device identity** | Device authenticating to control plane. | Not human desktop login. | Hardware-backed key/certificate and enrollment. |
 
-**Deny by default không phải deny mọi access.** Một service cần được phép **chạy đúng tác vụ** bằng credential thích hợp; điều bị cấm là mở phiên tương tác không có business basis.
+**Deny by default does not mean deny all access.** A service must be allowed to **run its exact task** with proper credentials; what is forbidden is opening interactive sessions without business basis.
 
-## 5. Các hình thức đăng nhập không tương tác phổ biến
+## 5. Common Non-Interactive Sign-In Patterns
 
-### 5.1. Service execution
+### 5.1. Service Execution
 
-Hệ điều hành/service manager khởi chạy daemon bằng account đã cấu hình. Chủ thể không đăng nhập qua desktop; vẫn có **process token/identity**, quyền file/network và các credential cần thiết.
+The OS/service manager launches a daemon under a configured account. No desktop session opens; it still holds a **process token/identity**, file/network permissions, and needed credentials.
 
-### 5.2. Batch và scheduled task
+### 5.2. Batch and Scheduled Tasks
 
-Job chạy theo lịch hoặc được orchestrator khởi động, có thể sử dụng service/batch logon semantics tùy hệ điều hành. **Tắt quyền interactive không nên phá nhầm khả năng chạy job**; phải kiểm tra quyền nào phục vụ tiến trình và quyền nào không cần.
+Scheduled or orchestrator-launched jobs may use service/batch logon semantics depending on OS. **Disabling interactive rights must not break legitimate job execution**; verify which rights serve the process and which are unneeded.
 
 ### 5.3. OAuth 2.0 Client Credentials
 
-Workload lấy access token cho **chính client**, không thay mặt một người đang tương tác.
+Workloads obtain access tokens for **the client itself**, not on behalf of an interactive human.
 
 ~~~mermaid
 sequenceDiagram
@@ -155,63 +155,63 @@ sequenceDiagram
     RS-->>W: Permit/Deny
 ~~~
 
-**OAuth client credentials** không yêu cầu human browser login hoặc user consent trong mỗi request. Tùy server, client có thể xác thực bằng client secret, mTLS hoặc private-key JWT. **Client ID là identifier, không phải secret.**
+**OAuth client credentials** require neither human browser login nor user consent per request. Depending on the server, clients authenticate via client secrets, mTLS, or private-key JWTs. **Client ID is an identifier, not a secret.**
 
-### 5.4. Workload identity federation
+### 5.4. Workload Identity Federation
 
-Một cloud/kubernetes/CI platform phát workload assertion, hệ thống đích xác minh **issuer, subject, audience, environment và trust binding**, rồi cấp credential ngắn hạn scoped. Phương án này thường tránh static key có tuổi thọ dài.
+A cloud/Kubernetes/CI platform emits a workload assertion; the target verifies **issuer, subject, audience, environment, and trust binding**, issuing scoped short-lived credentials. This usually avoids long-lived static keys.
 
-### 5.5. mTLS, certificate và managed identity
+### 5.5. mTLS, Certificates, and Managed Identities
 
-Workload có thể chứng minh identity bằng key/certificate hoặc cơ chế managed identity. **Xác thực thành công không thay thế authorization**: API vẫn phải xét role, resource, action, tenant và lifecycle status.
+Workloads prove identity via keys/certificates or managed identity mechanisms. **Authentication success does not replace authorization**: APIs must still evaluate roles, resources, actions, tenants, and lifecycle states.
 
-## 6. Windows: interactive, remote interactive, batch và service logon
+## 6. Windows: Interactive, Remote Interactive, Batch, and Service Logon
 
-Windows có khái niệm **logon type** trong security events, giúp phân biệt **phương thức logon kỹ thuật**.
+Windows security events record **logon types** that distinguish **technical authentication methods**.
 
-| Logon type thường gặp | Ý nghĩa | Liên hệ non-human account |
+| Common Logon Type | Meaning | Relevance to Non-human Accounts |
 | --- | --- | --- |
-| **2 — Interactive** | Local console/desktop logon. | Service account thường không nên xuất hiện. |
-| **10 — RemoteInteractive** | Remote Desktop/Terminal Services logon. | RDP bằng service account là tín hiệu cần điều tra. |
-| **4 — Batch** | Batch processing/scheduled task. | Có thể hợp lệ nếu account được dùng cho job. |
-| **5 — Service** | Service Control Manager khởi động service. | Có thể hợp lệ với dedicated service identity. |
-| **3 — Network** | Xác thực qua network. | Có thể hợp lệ hoặc lạm dụng; phải xét target/protocol/action. |
-| **7 — Unlock** | Mở khóa session đã có. | Cần đối chiếu nguồn session. |
-| **11 — CachedInteractive** | Interactive logon từ cached credentials trong tình huống tương ứng. | Không nên bỏ sót khi đánh giá workstation access. |
+| **2 — Interactive** | Local console/desktop logon. | Service accounts should generally not appear here. |
+| **10 — RemoteInteractive** | Remote Desktop/Terminal Services logon. | RDP by a service account is a signal to investigate. |
+| **4 — Batch** | Batch processing/scheduled tasks. | May be valid if the account runs jobs. |
+| **5 — Service** | Service Control Manager starting a service. | Valid for dedicated service identities. |
+| **3 — Network** | Network authentication. | Can be valid or abused; check target/protocol/action. |
+| **7 — Unlock** | Unlocking an existing session. | Correlate with session origin. |
+| **11 — CachedInteractive** | Interactive logon via cached credentials where applicable. | Do not overlook when assessing workstation access. |
 
-Các loại/ID này phục vụ **phân tích Windows security events**, không phải định nghĩa chung của mọi Unix/cloud/SSO. Windows còn các biến thể khác; việc xác định hành vi cần đối chiếu **event ID, account SID, source host, workstation, logon process và target**.
+These types/IDs apply to **analyzing Windows security events**, not universal Unix/cloud/SSO definitions. Windows has additional variants; identifying behavior requires correlating **event ID, account SID, source host, workstation, logon process, and target**.
 
-### 6.1. Kiểm soát bằng logon rights
+### 6.1. Controlling via Logon Rights
 
-Với service account có thể cần thiết lập:
-- **Deny log on locally**: chặn console interactive trên máy áp dụng policy.
-- **Deny log on through Remote Desktop Services**: chặn RemoteInteractive.
-- **Log on as a service** hoặc **Log on as a batch job**: chỉ cấp khi workload tương ứng cần.
-- Đánh giá các quyền network, delegation và local administrator riêng.
+Service accounts may need:
+- **Deny log on locally**: blocks console interactive logons on policy-targeted hosts.
+- **Deny log on through Remote Desktop Services**: blocks RemoteInteractive.
+- **Log on as a service** or **Log on as a batch job**: granted only when the workload needs them.
+- Separate review of network rights, delegation, and local administrator membership.
 
-**Không gỡ bừa mọi logon rights** khỏi một account đang vận hành service; điều đó có thể làm dịch vụ dừng. Tương tự, Deny interactive không chặn mọi network logon, Kerberos delegation hay service-to-service authentication.
+**Do not blindly strip all logon rights** from an active service account, as that can stop the service. Similarly, denying interactive logon does not block network logons, Kerberos delegation, or service-to-service authentication.
 
-### 6.2. GPO áp tới phạm vi nào?
+### 6.2. Where Do GPOs Apply?
 
-Một deny policy chỉ có tác dụng trên **những host/OU hoặc phạm vi đã nhận policy**. Nếu service account có interactive rights trên workstation khác, người dùng có thể vẫn đăng nhập ở đó. Cần:
-1. Inventory các host được phép chạy service.
-2. Xác định account/groups có policy.
-3. Đánh giá GPO precedence, exception và hiệu lực thực tế.
-4. Kiểm thử trên máy đích để không chặn service/batch job hợp lệ.
-5. Theo dõi Windows logon events để phát hiện account dịch vụ đăng nhập kiểu 2/10.
+A deny policy takes effect only on **hosts/OUs receiving that policy**. If a service account retains interactive rights on another workstation, users can still sign in there. Required steps:
+1. Inventory hosts allowed to run the service.
+2. Identify accounts/groups under policy.
+3. Evaluate GPO precedence, exceptions, and effective enforcement.
+4. Test on target machines to avoid breaking valid services/batches.
+5. Monitor Windows logon events for type 2/10 sign-ins by service accounts.
 
 ### 6.3. Group Managed Service Account (gMSA)
 
-Với Windows/Active Directory, **gMSA** là một lựa chọn phù hợp cho nhiều dịch vụ vì hệ thống quản lý credential theo cơ chế nền tảng và hạn chế cách dùng account so với user/password tự quản. Dù vậy vẫn phải kiểm soát:
-- Những host được phép sử dụng gMSA.
-- Service/logon rights và local privileges.
-- SPN/delegation theo yêu cầu thực.
-- Quyền target/resource và audit.
-- Owner, inventory và decommission.
+In Windows/Active Directory, **gMSA** fits many services because the platform manages credentials and restricts account usage compared to self-managed user/password accounts. Still govern:
+- Which hosts are authorized to retrieve the gMSA.
+- Service/logon rights and local privileges.
+- SPNs/delegation per actual need.
+- Target/resource permissions and auditing.
+- Ownership, inventory, and decommissioning.
 
-**gMSA không có nghĩa mọi loại đăng nhập/ủy quyền tự an toàn**, cũng không thay permission review.
+**gMSA does not automatically secure every logon/delegation type**, nor replace permission reviews.
 
-### 6.4. Tình huống thường gặp
+### 6.4. Common Scenario
 
 ~~~text
 Expected:
@@ -224,31 +224,31 @@ Unexpected:
   host: admin-workstation-17
   logonType: RemoteInteractive (10)
 
-Điều tra:
-  ai dùng credential?
-  host có được phép?
-  có thay đổi role/secret?
-  có credential leak hoặc lateral movement?
+Investigate:
+  who used the credential?
+  is the host authorized?
+  were roles/secrets changed?
+  was there credential leakage or lateral movement?
 ~~~
 
-Không tự kết luận mọi event 10 là tấn công; một RPA/legacy exception có thể hợp lệ, nhưng phải có **approved scope, actor attribution và expiration**.
+Never automatically assume every type 10 event is an attack; an approved RPA/legacy exception may be valid, provided it has **approved scope, actor attribution, and expiration**.
 
-## 7. Linux/Unix: shell, SSH, sudo và system services
+## 7. Linux/Unix: Shells, SSH, Sudo, and System Services
 
-Linux service identity có thể là OS user chuyên chạy daemon, với **shell không cho interactive login** (ví dụ cấu hình `/usr/sbin/nologin` trên hệ thống phù hợp). Tuy nhiên đây chỉ là **một lớp control**, không phải bảo đảm mọi API, SSH/key path, sudo hoặc service privilege đều bị chặn.
+A Linux service identity can be a dedicated daemon OS user configured with a **non-interactive login shell** (such as `/usr/sbin/nologin` where appropriate). However, this is only **one control layer**, not a guarantee that all APIs, SSH/key paths, sudo, or service privileges are blocked.
 
-### 7.1. Phân biệt shell login và tiến trình dịch vụ
+### 7.1. Distinguishing Shell Login from Service Processes
 
-| Đường truy cập | Điều cần kiểm tra |
+| Access Path | What to Check |
 | --- | --- |
-| **Console/SSH shell** | Login shell, sshd config, PAM, authorized keys, access restrictions. |
+| **Console/SSH shell** | Login shell, `sshd` config, PAM, `authorized_keys`, access restrictions. |
 | **systemd/daemon** | `User=`, filesystem permissions, capabilities, sandboxing, network grants. |
-| **Scheduled cron/batch** | Owner, user context, task restrictions, credential location. |
-| **sudo/su** | Ai được chuyển thành service user/root và trên host nào. |
-| **SSH forced command/subsystem** | Thao tác nào được phép dù không có shell thông thường. |
-| **API/DB auth** | Tokens, keys và application authorization, không phụ thuộc shell. |
+| **Scheduled cron/batch** | Owner, user context, task restrictions, credential locations. |
+| **sudo/su** | Who can switch to the service user/root and on which hosts. |
+| **SSH forced command/subsystem** | Which actions remain allowed even without a normal shell. |
+| **API/DB auth** | Tokens, keys, and app authorization, independent of shell. |
 
-### 7.2. Ví dụ nguyên tắc cấu hình
+### 7.2. Illustrative Design Principles
 
 ~~~text
 OS service user: svc-ingest
@@ -260,109 +260,109 @@ sudo to root: not granted
 Credential rotation and audit: configured
 ~~~
 
-Đây là **mô tả thiết kế**, không phải lệnh cấu hình triển khai. Một control shell riêng lẻ có thể không chặn mọi đường **remote command, authorized key, API hoặc direct privilege**; phải test đúng giao thức.
+This is a **design description**, not deployment commands. A shell control alone may fail to block **remote commands, authorized keys, APIs, or direct privileges**; test each protocol directly.
 
-### 7.3. Không dùng shared root password thay workflow
+### 7.3. Never Share Root Passwords Instead of Workflows
 
-Nếu nhân viên cần debug một service, nên đăng nhập bằng **named human account** và dùng cơ chế elevation/PAM với audit. Không chia mật khẩu `svc-ingest` hoặc root để nhân viên SSH trực tiếp. Nếu ứng dụng legacy thực sự buộc login bằng technical account, xử lý như **exception** với thời hạn, người chịu trách nhiệm và kiểm soát.
+When staff need to debug a service, they should sign in using a **named human account** and elevate via PAM with auditing. Never share `svc-ingest` or root passwords for direct SSH. If a legacy app truly forces login via a technical account, govern it as an **exception** with expiration, owner, and controls.
 
-## 8. Kubernetes và cloud: không gán human login semantics sai
+## 8. Kubernetes and Cloud: Never Misapply Human Login Semantics
 
 ### 8.1. Kubernetes ServiceAccount
 
-Kubernetes ServiceAccount dùng để gắn danh tính cho Pod và tương tác với Kubernetes API hoặc federation. Nó **không phải một người dùng có password để đăng nhập dashboard**, dù có thể bị lạm dụng thông qua API token.
+A Kubernetes ServiceAccount gives Pods an identity to interact with the Kubernetes API or federation. It is **not a password-based user logging into a dashboard**, though it can be abused via API tokens.
 
-Rủi ro liên quan:
-- Token bị đọc từ Pod hoặc metadata/trust path.
-- RBAC cho ServiceAccount quá rộng.
-- Người dùng được `exec` vào Pod và sử dụng credential của workload.
-- Tạo token qua quyền tạo TokenRequest/ServiceAccount impersonation không kiểm soát.
-- Mapped cloud role rộng hơn mục đích service.
+Related risks:
+- Tokens extracted from Pods or metadata/trust paths.
+- Overbroad RBAC on the ServiceAccount.
+- Users allowed to `exec` into Pods and use workload credentials.
+- Uncontrolled token creation via `TokenRequest`/ServiceAccount impersonation permissions.
+- Mapped cloud roles broader than the service's purpose.
 
-**Chặn interactive login của một account Linux không bảo vệ được Kubernetes service-account token** nếu Pod/token bị truy cập trái phép. Cần cluster RBAC, admission controls, token audience/binding, trust policy, runtime hardening.
+**Blocking interactive login on a Linux account does not protect Kubernetes service-account tokens** if Pods/tokens are improperly accessible. Enforce cluster RBAC, admission controls, token audience/binding, trust policies, and runtime hardening.
 
-### 8.2. Cloud service principals, managed identities và human users
+### 8.2. Cloud Service Principals, Managed Identities, and Human Users
 
-Nhiều cloud phân biệt:
-- **Human/workforce identity** phục vụ console/browser login.
-- **Application/service principal** phục vụ API hoặc delegated integrations.
-- **Managed/workload identity** được nền tảng xác thực và phát credentials.
+Many clouds distinguish:
+- **Human/workforce identities** for console/browser sign-in.
+- **Application/service principals** for APIs or delegated integrations.
+- **Managed/workload identities** authenticated and credentialed by the platform.
 
-Không phải mỗi cloud service principal đều có khái niệm “interactive login” giống OS user. Thay vì tìm một checkbox chung, kiểm tra:
-1. Principal có bị expose credential ra người dùng không?
-2. Role assignments và trust policies có hợp lệ?
-3. Có đường portal/console login qua linked human account hoặc service user không?
-4. Token có đúng issuer/audience/scope và expiration?
-5. Có quyền impersonate, create key hoặc assign roles không?
-6. Có dấu vết con người dùng service credential ngoài runtime hợp lệ không?
+Not every cloud service principal has an OS-style "interactive login" toggle. Instead of hunting for one universal checkbox, verify:
+1. Are credentials exposed to humans?
+2. Are role assignments and trust policies valid?
+3. Is there any portal/console login path via linked human accounts or service users?
+4. Do tokens match issuer/audience/scope and expiration?
+5. Does it hold rights to impersonate, create keys, or assign roles?
+6. Is there evidence of humans using service credentials outside valid runtimes?
 
-### 8.3. CI/CD pipeline không nên dùng shared console account
+### 8.3. CI/CD Pipelines Must Not Use Shared Console Accounts
 
-Pipeline nên dùng workload federation/short-lived scoped identity khi provider hỗ trợ. Một named human login vào cloud portal rồi copy token admin vào pipeline có thể tạo:
-- Phụ thuộc người và MFA session của họ.
-- Khó thu hồi khi Leaver.
-- Grant quá rộng cho job.
-- Credential lưu trong runner/artifact.
-- Thiếu SoD giữa code author, approver và deployer.
+Pipelines should use workload federation/short-lived scoped identities where supported. A named human signing into a cloud portal and pasting an admin token into a pipeline creates:
+- Dependence on the person and their MFA session.
+- Difficult revocation on Leaver.
+- Overbroad job grants.
+- Credentials leaked in runners/artifacts.
+- Broken SoD between code author, approver, and deployer.
 
-## 9. IdP, SSO và OAuth/OIDC: phân biệt giao thức phù hợp
+## 9. IdP, SSO, and OAuth/OIDC: Choosing the Right Protocol
 
-Một tổ chức có thể dùng cùng IdP để quản trị cả người và ứng dụng, nhưng **authentication flow** có ý nghĩa khác nhau.
+An organization may govern both humans and apps in the same IdP, yet **authentication flows** carry different meanings.
 
-| Trường hợp | Flow/context thường gặp | Điều cần lưu ý |
+| Case | Typical Flow/Context | Key Considerations |
 | --- | --- | --- |
-| Nhân viên đăng nhập web app | OIDC Authorization Code hoặc SAML SSO. | Human session, MFA, Conditional Access và user permissions. |
-| Backend gọi API tự động | OAuth 2.0 Client Credentials / workload federation. | App-only context, issuer, audience, scope, client authentication. |
-| Service gọi thay người dùng | Delegated/on-behalf-of flow nếu nền tảng hỗ trợ. | Kiểm tra cả caller workload và end-user context theo policy. |
-| RPA GUI không có API | Robot session theo chính sách nền tảng. | Có thể cần browser/desktop auth; không bypass MFA mặc định. |
-| Recovery account khi IdP lỗi | Break-glass path riêng. | Cần độc lập khỏi dependency bị lỗi, có audit/custody. |
+| Employee logs into web app | OIDC Authorization Code or SAML SSO. | Human sessions, MFA, Conditional Access, and user permissions. |
+| Backend calls API automatically | OAuth 2.0 Client Credentials / workload federation. | App-only context, issuer, audience, scope, client auth. |
+| Service calls on user's behalf | Delegated/on-behalf-of flow if supported. | Validate both caller workload and end-user context per policy. |
+| UI-only RPA with no API | Robot session per platform policy. | May need browser/desktop auth; never disable MFA by default. |
+| Recovery account when IdP fails | Dedicated break-glass path. | Must be independent of the failed dependency, with audit/custody. |
 
-### 9.1. Interactive OIDC và app-only token không đồng nhất
+### 9.1. Interactive OIDC vs. App-Only Tokens
 
-Trong OIDC Authorization Code, **end user** thường xác thực tại IdP qua browser; relying party nhận ID token/session. Trong OAuth Client Credentials, client xác thực **như ứng dụng** để nhận access token.
+In OIDC Authorization Code, the **end user** typically authenticates at the IdP via browser; the relying party receives an ID token/session. In OAuth Client Credentials, the client authenticates **as an application** to receive an access token.
 
-Không dùng **ID token** thay access token để gọi API. Cũng không dùng `client_id` như một bí mật. Resource server cần kiểm issuer, audience, expiration, token binding khi áp dụng, scopes/roles và authorization theo đối tượng tài nguyên.
+Never use an **ID token** in place of an access token to call APIs. Never treat `client_id` as a secret. Resource servers must validate issuer, audience, expiration, token binding where applicable, scopes/roles, and resource-level authorization.
 
-### 9.2. Tránh dựng automation bằng user password grant
+### 9.2. Avoid Building Automation on User Password Grants
 
-Những flow trực tiếp dùng username/password (thường gọi `password grant`/ROPC) làm tăng rủi ro lộ human credentials và thường không phù hợp với MFA hiện đại. Đừng chọn nó chỉ để “headless hóa” một tài khoản người hoặc service user. Ưu tiên **protocol machine-to-machine phù hợp** hoặc cơ chế RPA được quản trị.
+Flows sending raw username/password (commonly `password grant`/ROPC) heighten human credential exposure and clash with modern MFA. Never choose it merely to "headless-ify" a human or service user. Prefer **appropriate machine-to-machine protocols** or governed RPA mechanisms.
 
-### 9.3. Device authorization flow không phải mẹo bỏ MFA cho bot
+### 9.3. Device Authorization Flow Is Not a Bot MFA Trick
 
-OAuth Device Authorization Grant được thiết kế cho thiết bị/client có khả năng input hạn chế, với **một người sử dụng thực hiện authorization ở thiết bị khác**. Dùng flow này để robot âm thầm giả lập người dùng hoặc xin token mà không có human authority là sai mục đích và có thể tạo nguy cơ phishing. Workload nên dùng flow/app-only identity phù hợp.
+OAuth Device Authorization Grant is built for input-constrained devices where **a human performs authorization on a second device**. Using it for a robot to silently simulate a human or harvest tokens without human authority misuses the flow and introduces phishing risk. Workloads should use appropriate app-only flows/identities.
 
-### 9.4. SSO portal có bot tile không chứng minh account an toàn
+### 9.4. An SSO Portal Bot Tile Does Not Prove Safety
 
-Một portal có thể cho khởi chạy ứng dụng theo assignment. Việc bot/account nhìn thấy tile hay đăng nhập thành công qua browser **không chứng minh quyền đang đúng business need**, và chưa chắc session được chặn khi account dịch vụ thay đổi. Cần kiểm **target permissions và session lifecycle**.
+A portal may expose app tiles per assignment. Seeing a tile or logging in through a browser **does not prove permissions match business need**, nor guarantee sessions terminate when the service account changes. Inspect **target permissions and session lifecycles**.
 
-## 10. RPA: khi bot bắt buộc thao tác giao diện
+## 10. RPA: When Bots Must Drive User Interfaces
 
-**Robotic Process Automation (RPA)** có hai hình thức thường gặp:
-- **Attended automation**: bot hỗ trợ người đang làm việc, thường chạy theo human session.
-- **Unattended automation**: bot tự vận hành trong môi trường được chỉ định, có thể tạo một desktop/browser session và dùng robot account.
+**Robotic Process Automation (RPA)** commonly appears in two forms:
+- **Attended automation**: bot assists an active human, usually running under the human's session.
+- **Unattended automation**: bot runs autonomously in a designated environment, potentially opening a desktop/browser session under a robot account.
 
-Không phải mọi RPA đều cần một shared service account có interactive login. Nếu hệ thống cung cấp **API ổn định, webhook, scheduled job hoặc machine-to-machine integration**, các đường đó thường dễ phân quyền và audit hơn.
+Not every RPA process needs a shared service account with interactive login. Whenever a system offers **stable APIs, webhooks, scheduled jobs, or machine-to-machine integrations**, those paths are far easier to scope and audit.
 
-### 10.1. Khi không có API
+### 10.1. When No API Exists
 
-Một ứng dụng legacy chỉ có GUI có thể cần unattended robot account. Thay vì cho `svc-admin` truy cập mọi thứ, thiết kế:
-- **Dedicated robot identity** cho use case, environment và app.
-- Service owner/business sponsor và technical owner rõ.
-- **Interactive exception** được phê duyệt riêng, có review định kỳ.
-- Robot host/VDI/broker **được phép duy nhất**.
-- Credential do vault hoặc RPA credential manager bảo vệ.
-- Chỉ cấp **role/action trong UI cần thiết**.
-- Không cho người tự dùng robot account ngoài workflow.
-- Có session/activity logs, job ID, queue ID và incident correlation.
-- Timeout, concurrent session limits và session termination.
-- Cơ chế MFA/authentication tương thích đã được đánh giá thay vì tắt MFA toàn cục.
-- Kế hoạch thay thế bằng API/tích hợp chuẩn khi ứng dụng nâng cấp.
+A legacy GUI-only app may require an unattended robot account. Instead of giving `svc-admin` access everywhere, design:
+- **Dedicated robot identity** per use case, environment, and app.
+- Clear service owner/business sponsor and technical owner.
+- Separately approved **interactive exception**, reviewed periodically.
+- **Exclusive authorized** robot host/VDI/broker.
+- Credentials protected by a vault or RPA credential manager.
+- Only **required UI roles/actions** assigned.
+- Humans prohibited from using the robot account outside workflows.
+- Session/activity logs, job ID, queue ID, and incident correlation.
+- Timeouts, concurrent session limits, and session termination.
+- Evaluated compatible MFA/auth mechanisms rather than disabling MFA globally.
+- A roadmap to migrate to APIs/standard integrations when the app upgrades.
 
-### 10.2. Phân biệt người phê duyệt với robot thực thi
+### 10.2. Separating Approver from Executing Robot
 
-Nếu RPA bot tạo thanh toán và cũng có thể duyệt thanh toán, SoD có thể bị phá dù không có người ngồi trước UI. Phê duyệt giao dịch cần actor độc lập khi policy yêu cầu. Một technical account được chia sẻ cho nhiều workflows là không đủ attribution.
+If an RPA bot creates and also approves payments, SoD breaks even with nobody sitting at the UI. Transaction approvals require an independent actor when policy dictates. One technical account shared across workflows lacks proper attribution.
 
-### 10.3. Cách giữ attribution
+### 10.3. Preserving Attribution
 
 ~~~text
 Robot identity: rpa-invoice-processor-prod
@@ -376,69 +376,69 @@ Session: brokered/recorded as supported
 Transaction maker/checker: independent human identity
 ~~~
 
-Target có thể chỉ thấy robot account. Hệ thống RPA/IGA phải nối **job ID, robot identity, human approver và target transaction ID** để truy nguyên, không tạo giả một human login event.
+The target may see only the robot account. The RPA/IGA platform must link **job ID, robot identity, human approver, and target transaction ID** for traceability without fabricating human login events.
 
-### 10.4. RPA account là ngoại lệ có điều kiện, không phải cách làm mặc định
+### 10.4. RPA Accounts Are Conditional Exceptions, Not the Default
 
-Nếu robot account cần password dài hạn do app legacy, phải định nghĩa **rotation, retrieval, expiry/review, offboarding, session controls và compromised-credential response**. Càng ít dùng interactive login thì bề mặt rủi ro càng nhỏ.
+If a robot account requires a long-lived password due to a legacy app, define **rotation, retrieval, expiry/review, offboarding, session controls, and compromised-credential response**. The fewer interactive logins exist, the smaller the attack surface.
 
-## 11. Legacy service account: xử lý ngoại lệ interactive login
+## 11. Legacy Service Accounts: Handling Interactive Login Exceptions
 
-Ứng dụng cũ đôi khi:
-- Buộc một Windows user đăng nhập desktop trước khi process chạy.
-- Cần desktop session để in/export báo cáo.
-- Không hỗ trợ OAuth app-only hoặc managed identity.
-- Dùng technical user để chạy tác vụ quản trị bằng UI.
-- Có script vận hành dựa trên shell của service user.
+Older applications sometimes:
+- Require a Windows user signed into a desktop before starting processes.
+- Require a desktop session to print/export reports.
+- Lack OAuth app-only or managed identity support.
+- Use a technical user for UI-based administrative tasks.
+- Have operational scripts relying on a service user's shell.
 
-Đây là **design constraint** cần quản trị, không phải lý do bỏ hết kiểm soát.
+These are **design constraints** to govern, not excuses to drop all controls.
 
-### 11.1. Các bước đánh giá ngoại lệ
+### 11.1. Exception Evaluation Steps
 
-1. **Xác minh hạn chế sản phẩm**: thực sự không có API/service execution tương đương?
-2. **Xác định tác vụ**: action/resource và mức privilege nhỏ nhất?
-3. **Tách account**: có thể tạo robot/maintenance account riêng, không dùng account chạy service chính?
-4. **Ràng buộc host/network**: chỉ máy/jump host được phép.
-5. **MFA/credential controls**: đánh giá cách xác thực hợp lệ mà automation sử dụng được.
-6. **Actor attribution**: ai/phần mềm nào mở phiên, trong ticket nào?
-7. **SoD/approval**: có hành động nhạy cảm cần reviewer độc lập?
-8. **Time limit**: JIT/PAM session hoặc thời hạn exception.
-9. **Monitoring/audit**: log hệ điều hành, app transaction và privileged commands.
-10. **Retirement plan**: ai chịu trách nhiệm thay thế legacy mechanism?
+1. **Verify product limitation**: is there genuinely no API/service execution equivalent?
+2. **Define the task**: exact action/resource and minimum privilege?
+3. **Separate accounts**: can a dedicated robot/maintenance account be created separate from the core service account?
+4. **Constrain host/network**: allowed machines/jump hosts only.
+5. **MFA/credential controls**: evaluate valid auth methods usable by automation.
+6. **Actor attribution**: who/what opened the session, and under which ticket?
+7. **SoD/approval**: are there sensitive actions needing an independent reviewer?
+8. **Time limit**: JIT/PAM session or exception expiration date.
+9. **Monitoring/audit**: OS logs, app transactions, and privileged commands.
+10. **Retirement plan**: who is accountable for replacing the legacy mechanism?
 
-### 11.2. Đừng mở interactive cho account service có quyền toàn domain
+### 11.2. Never Enable Interactive Login on Domain-Wide Service Accounts
 
-Nếu không thể tránh GUI, cần **tách chức năng/credential**: một robot account hẹp cho UI khác với account dịch vụ chạy backend. Tránh account vừa có khả năng RDP, vừa có local administrator/domain-wide rights, vừa giữ database credentials mà nhiều người biết.
+If GUI access is unavoidable, **split functions/credentials**: keep a narrow robot account for UI separate from the backend service account. Avoid accounts combining RDP access, local admin/domain-wide rights, and database credentials known to multiple people.
 
-### 11.3. Exception có hạn và review
+### 11.3. Exceptions Must Expire and Be Reviewed
 
-Một exception nên có `exceptionId`, business reason, owner, allowed account/host/action, start/end/review date, approvers, compensating controls, target tests và remediation roadmap. **Không biến exception thành quyền vô thời hạn** vì ticket từng được approved một lần.
+Each exception needs `exceptionId`, business rationale, owner, allowed account/host/actions, start/end/review dates, approvers, compensating controls, target tests, and a remediation roadmap. **Never turn an exception into a permanent right** simply because a ticket was once approved.
 
-## 12. Break-glass khác tài khoản dịch vụ dùng để login
+## 12. Break-Glass Accounts vs. Service Accounts Used for Login
 
-**Break-glass** là đường truy cập khẩn cấp, thường cho **người vận hành được ủy quyền** khi IdP/SSO/PAM hoặc control plane gặp sự cố. Đây là **một use case khác** với service account chạy batch.
+**Break-glass** is an emergency access path, usually for **authorized human operators** during IdP/SSO/PAM or control-plane outages. This is a **different use case** from batch service accounts.
 
-Một break-glass account có thể cần hỗ trợ **interactive console/portal login**. Tuy nhiên nó phải:
-- Được chuẩn bị và kiểm thử trước outage.
-- Có owner, custody và những người được phép truy xuất.
-- Có authentication mechanism phù hợp failure mode.
-- Có alert/session logging hoặc evidence dự phòng.
-- Chỉ dùng trong điều kiện khẩn cấp được chính sách cho phép.
-- Hạn chế scope/time khi khả thi; có post-use review.
-- Rotate/reseal credential sau sử dụng khi policy yêu cầu.
-- Không để đường recovery phụ thuộc hoàn toàn vào IdP đang bị lỗi.
+A break-glass account may need **interactive console/portal login**. However, it must be:
+- Prepared and tested prior to outages.
+- Assigned an owner, custody controls, and authorized retrievers.
+- Configured with an authentication mechanism resilient to the failure mode.
+- Equipped with alerting/session logging or fallback evidence.
+- Used strictly under policy-permitted emergencies.
+- Scoped/time-bounded where feasible, with post-use review.
+- Rotated/resealed after use per policy.
+- Not wholly dependent on the very IdP that failed.
 
-### 12.1. Không lấy service account làm break-glass tùy tiện
+### 12.1. Never Casually Treat a Service Account as Break-Glass
 
-Một account `svc-database` có password đã chia sẻ cho nhiều job không nên trở thành “emergency admin login” không kiểm soát. Điều đó trộn lẫn **availability dependency, attribution và quyền**. Dùng một recovery path riêng, giới hạn và quản trị phù hợp.
+An account `svc-database` whose password is shared across multiple jobs must not become an uncontrolled "emergency admin login." That mixes **availability dependencies, attribution, and permissions**. Maintain a separate, bounded, properly governed recovery path.
 
-### 12.2. Hạn cuối chưa phải đã mất quyền
+### 12.2. Ticket Expiry Does Not Mean Access Ended
 
-Nếu emergency session hết hạn trên ticket nhưng RDP/SSH hoặc OAuth token vẫn còn usable, **actual privileged access có thể tồn dư**. Cần revoke/rotate/session termination và target readback; không coi `EXPIRED` là `VERIFIED_CLOSED`.
+If an emergency ticket expires while an RDP/SSH session or OAuth token remains usable, **actual privileged access may linger**. Enforce revocation/rotation/session termination and target readback; never equate `EXPIRED` with `VERIFIED_CLOSED`.
 
-## 13. PAM/JIT: debug dịch vụ mà không chia sẻ password
+## 13. PAM/JIT: Debugging Services Without Sharing Passwords
 
-Một mô hình vận hành an toàn hơn:
+A safer operational model:
 
 ~~~mermaid
 sequenceDiagram
@@ -462,85 +462,85 @@ sequenceDiagram
     PAM-->>AUD: Revocation + verification
 ~~~
 
-### 13.1. Named operator trước, privilege sau
+### 13.1. Named Operator First, Privilege Second
 
-Người bảo trì **đăng nhập bằng personal identity**, không dùng account `svc-app` như danh tính của chính mình. PAM có thể broker/proxy đến target bằng privileged credential hoặc cấp JIT entitlement, tùy sản phẩm. Điều quan trọng là **định danh người thật và kiểm soát phạm vi**.
+Maintainers **sign in with personal identities**, never using `svc-app` as their own identity. PAM can broker/proxy target access using privileged credentials or grant JIT entitlements depending on the product. What matters is **identifying the real human and bounding scope**.
 
-### 13.2. Không đồng nhất PAM recording với prevention
+### 13.2. Never Equate PAM Recording with Prevention
 
-Session recording có thể hỗ trợ audit, nhưng nếu PAM vẫn cho operator dùng account service toàn quyền ngoài phạm vi hoặc không terminate session lúc hết hạn, nó chưa thực thi least privilege. Cần **command/resource restrictions, approval, expiry và readback**.
+Session recording aids auditing, yet if PAM lets an operator wield an overprivileged service account out of scope or fails to kill sessions upon expiry, least privilege is not enforced. Require **command/resource restrictions, approvals, expiration, and readback**.
 
-### 13.3. Tách quyền sửa job và quyền sửa IAM policy
+### 13.3. Separate Job Editing from IAM Policy Editing
 
-Người có thể tạo/rotate credential của service cũng có thể tự tạo đường login. Các thao tác sửa policy, reset password, bật interactive login, cấp RDP rights hoặc thêm admin group membership cần **privileged change governance** và phê duyệt độc lập khi rủi ro yêu cầu.
+Anyone able to create/rotate service credentials can often build a login path for themselves. Changing policies, resetting passwords, enabling interactive login, granting RDP rights, or adding admin groups require **privileged change governance** and independent approvals when risk warrants.
 
-## 14. MFA và conditional access cho non-human account
+## 14. MFA and Conditional Access for Non-human Accounts
 
-### 14.1. Vì sao không thể ép MFA người lên mỗi machine request?
+### 14.1. Why Human MFA Cannot Be Forced on Every Machine Request
 
-Một daemon chạy 24/7 không thể bấm push notification hoặc dùng FIDO2 như một người mỗi phút. Workload cần **machine authentication** phù hợp:
+A daemon running 24/7 cannot tap a push notification or touch FIDO2 every minute. Workloads need appropriate **machine authentication**:
 - mTLS/key possession.
 - Short-lived workload tokens.
-- Trusted issuer + audience/subject binding.
+- Trusted issuer + audience/subject bindings.
 - Managed identity/federation.
-- Hardware-backed key hoặc platform attestation khi cần.
-- Vault/PAM và credential rotation.
+- Hardware-backed keys or platform attestation where needed.
+- Vault/PAM and credential rotation.
 
-**Không có interactive MFA không đồng nghĩa bỏ xác thực.** Security của workload được chứng minh bằng trust và credential control phù hợp, không bằng cách tắt kiểm tra chữ ký/scope.
+**Lacking interactive MFA does not mean skipping authentication.** Workload security is established via appropriate trust and credential controls, not by disabling signature/scope validation.
 
-### 14.2. Khi người điều hành dùng account kỹ thuật
+### 14.2. When Operators Administer Technical Accounts
 
-Người xin quyền quản trị máy phải qua **human MFA/step-up** theo risk. Với robot GUI exception, cần giải pháp xác thực được nền tảng hỗ trợ và policy phê duyệt; không đặt “MFA excluded” cho toàn bộ nhóm service accounts chỉ vì một legacy bot không xử lý được push MFA.
+Humans requesting machine admin privileges must pass **human MFA/step-up** per risk. For GUI robot exceptions, use platform-supported auth and policy approval; never add "MFA excluded" to an entire service-account group just because one legacy bot cannot handle push MFA.
 
-### 14.3. Conditional access có phạm vi áp dụng khác nhau
+### 14.3. Conditional Access Varies in Scope
 
-IdP có thể hỗ trợ chính sách riêng cho **users**, **workload identities/service principals** hoặc **sign-in risk**, tùy sản phẩm và license/configuration. Không giả định một rule “Block interactive login for service accounts” áp được **mọi IdP và mọi app**.
+IdPs may offer distinct policies for **users**, **workload identities/service principals**, or **sign-in risk**, depending on product and licensing/configuration. Never assume one rule labeled "Block interactive login for service accounts" covers **every IdP and every app**.
 
-Kiểm tra riêng:
-- Human browser/console sign-in.
-- Service principal sign-in.
+Check separately:
+- Human browser/console sign-ins.
+- Service principal sign-ins.
 - OAuth client credentials.
-- Legacy/basic auth protocol.
-- Direct application/local login bypassing IdP.
-- RPA/automation exception.
+- Legacy/basic auth protocols.
+- Direct application/local logins bypassing the IdP.
+- RPA/automation exceptions.
 
-### 14.4. Không cấu hình blanket exceptions
+### 14.4. Never Configure Blanket Exceptions
 
-Một ngoại lệ MFA/conditional access quá rộng có thể khiến attacker dùng password service user qua browser từ bất kỳ thiết bị nào. Nếu exception phải tồn tại, giới hạn **account, app, protocol, trusted execution location, resource, duration và monitoring** theo khả năng hệ thống.
+An overly broad MFA/conditional access exception lets attackers use a service user's password in a browser from any device. When an exception must exist, constrain **account, app, protocol, trusted execution location, resource, duration, and monitoring** per system capability.
 
-## 15. SCIM và trạng thái account: active không đồng nghĩa interactive
+## 15. SCIM and Account Status: Active Does Not Mean Interactive
 
-**SCIM 2.0** chuẩn hóa provisioning phổ biến qua User/Group và khả năng extension theo provider, nhưng **không định nghĩa thuộc tính User chuẩn phổ quát tên `interactiveLoginAllowed`** để chặn login tương tác trên mọi hệ thống.
+**SCIM 2.0** standardizes common User/Group provisioning and provider extensions, yet **does not define a universal `interactiveLoginAllowed` User attribute** to block interactive logins across all systems.
 
-Một tài khoản được biểu diễn là `User` trong SCIM có thể phục vụ:
-- Human user.
-- Robot/service account trong sản phẩm cụ thể.
-- Shared technical account (không lý tưởng).
-- Local/app-only principal được connector ánh xạ.
+An account modeled as a SCIM `User` may serve:
+- A human user.
+- A robot/service account in a specific product.
+- A shared technical account (suboptimal).
+- A local/app-only principal mapped by a connector.
 
-### 15.1. Cẩn trọng với `active=false`
+### 15.1. Caution with `active=false`
 
-SCIM User `active=false` thường được provider hiểu là deactivate account theo semantics của ứng dụng; nó có thể **chặn cả workload/API operation hợp lệ**, không chỉ desktop login. Nếu mục tiêu là cấm interactive nhưng giữ batch/service hoạt động, không dùng `active=false` như một “công tắc universal non-interactive” mà chưa biết provider behavior.
+SCIM User `active=false` is commonly interpreted by providers to deactivate the account per app semantics; it may **block legitimate workload/API operations**, not just desktop login. If your goal is blocking interactive login while keeping batches/services running, never use `active=false` as a "universal non-interactive switch" without checking provider behavior.
 
-### 15.2. Dùng source-of-authority đúng
+### 15.2. Use the Right Source of Authority
 
-Ví dụ IdP quản lý app assignment; target SaaS có local login policy riêng. Chỉ gỡ group tại IdP chưa chắc chặn login bằng local password nếu target còn cho phép. Ngược lại, chặn local interactive UI mà không quản lý OAuth client grants chưa đủ kiểm soát NHI.
+For example, the IdP manages app assignment while the target SaaS enforces local login policies. Removing an IdP group may not block local password sign-in if the target still permits it. Conversely, blocking local UI logins without governing OAuth client grants leaves NHIs unguarded.
 
-### 15.3. Deprovision khi retire
+### 15.3. Deprovisioning on Retirement
 
-Khi service account thật sự ngừng dùng, phải xử lý:
-- IdP/directory account và application assignments.
-- SCIM User/Group hoặc target-specific roles.
-- API keys, OAuth client registrations, secret/certificates.
-- Local account và sessions.
-- Dynamic membership/direct grants.
-- Reconciliation xem có được re-provision hay không.
+When a service account genuinely retires, address:
+- IdP/directory account and app assignments.
+- SCIM Users/Groups or target-specific roles.
+- API keys, OAuth client registrations, secrets/certificates.
+- Local accounts and sessions.
+- Dynamic memberships/direct grants.
+- Reconciliation to verify no re-provisioning occurs.
 
-**SCIM response thành công không đồng nghĩa mọi credential đã hết hiệu lực.**
+**A successful SCIM response does not prove all credentials lost access.**
 
-## 16. RBAC/ABAC: chặn quyền theo actor, channel và context
+## 16. RBAC/ABAC: Blocking Access by Actor, Channel, and Context
 
-Chính sách tốt kiểm **identity type và cách dùng quyền**, nhưng không chỉ tin một claim được client tự gửi.
+Good policies evaluate **identity type and access channel**, never trusting client-asserted claims.
 
 ~~~text
 function allowInteractiveSession(subject, loginContext, resource):
@@ -567,158 +567,158 @@ function allowInteractiveSession(subject, loginContext, resource):
     return evaluateResourceRBACAndABAC()
 ~~~
 
-Đây là **pseudocode khái niệm**: trong môi trường thật, các nền tảng khác nhau có logon rights, protocol restrictions và PEP riêng. Một “human/service” flag từ request header không phải bằng chứng đáng tin.
+This is **conceptual pseudocode**: in real environments, different platforms enforce logon rights, protocol restrictions, and PEPs differently. A "human/service" flag from a request header is never trustworthy evidence.
 
-### 16.1. Không chỉ chặn UI, phải giảm role
+### 16.1. Blocking UI Alone Is Not Enough; Reduce Roles
 
-Một service account bị chặn RDP nhưng vẫn có `DomainAdmin` hoặc `DatabaseSuperuser` sẽ tiếp tục tạo rủi ro qua network/API. **Deny interactive** và **least privilege** là hai lớp kiểm soát khác nhau.
+A service account blocked from RDP yet holding `DomainAdmin` or `DatabaseSuperuser` still poses severe risk over the network/APIs. **Deny interactive** and **least privilege** are two distinct control layers.
 
-### 16.2. Scope theo môi trường
+### 16.2. Scope by Environment
 
-Một robot account production không nên dùng trong staging hoặc ngược lại nếu trust boundary khác:
-- Identity riêng cho environment.
-- Resource scope chính xác.
+A production robot account must not run in staging, or vice versa, when trust boundaries differ:
+- Environment-specific identities.
+- Exact resource scopes.
 - Allowed execution hosts/runners.
-- Network controls và egress constraints phù hợp.
-- Secret vault và credential rotation riêng.
-- Audit theo tenant, action, app và job.
+- Appropriate network controls and egress constraints.
+- Dedicated secret vaults and credential rotation.
+- Auditing by tenant, action, app, and job.
 
-### 16.3. Phân tách nhiệm vụ trong quản trị
+### 16.3. Separation of Duties in Administration
 
-Người xin bật interactive login cho service account không nên đồng thời là người phê duyệt ngoại lệ và xóa log của mình nếu policy yêu cầu độc lập. Cần **SoD approval** và kiểm soát quyền sửa account policy.
+The person requesting interactive login for a service account should not simultaneously approve the exception and delete their own logs when policy requires independence. Enforce **SoD approvals** and protect account policy configuration rights.
 
-## 17. Source of truth và inventory các non-human accounts
+## 17. Source of Truth and Inventory of Non-human Accounts
 
-Một policy không thể được kiểm chứng nếu tổ chức không biết **NHI nào đang tồn tại**.
+No policy can be verified if the organization does not know **which NHIs exist**.
 
-### 17.1. Những trường cần quản lý
+### 17.1. Fields to Manage
 
-| Trường | Vì sao quan trọng? |
+| Field | Why It Matters |
 | --- | --- |
-| `machineIdentityId` | Định danh ổn định cho workload/service. |
-| `accountId`, `system`, `tenant` | Account thực tế tại OS/IdP/SaaS/cloud/DB. |
-| `accountClass` | SERVICE, WORKLOAD, RPA, EMERGENCY hoặc loại phù hợp. |
-| `businessPurpose` | Tại sao tồn tại và tác vụ được phép. |
-| `ownerTeam` / `sponsor` | Ai chịu trách nhiệm và xử lý cảnh báo. |
-| `environment`, `allowedHosts` | Ràng buộc nơi được chạy/đăng nhập. |
-| `interactivePolicy` | DENY_BY_DEFAULT hoặc EXCEPTION_APPROVED có điều kiện. |
-| `allowedProtocols` | RDP, SSH, GUI web, API, service/batch theo policy. |
-| `credentialRefs` | Loại credential, nơi quản lý, hạn/rotation, không lưu plaintext. |
-| `entitlementRefs` | Role/group/direct grants và permission effective. |
-| `reviewDueAt`, `exceptionExpiresAt` | Ngày kiểm tra và thời hạn ngoại lệ. |
+| `machineIdentityId` | Stable identifier for workload/service. |
+| `accountId`, `system`, `tenant` | Concrete account in OS/IdP/SaaS/cloud/DB. |
+| `accountClass` | `SERVICE`, `WORKLOAD`, `RPA`, `EMERGENCY`, or matching type. |
+| `businessPurpose` | Why it exists and permitted tasks. |
+| `ownerTeam` / `sponsor` | Who is accountable and handles alerts. |
+| `environment`, `allowedHosts` | Bounds where it may run/sign in. |
+| `interactivePolicy` | `DENY_BY_DEFAULT` or conditional `EXCEPTION_APPROVED`. |
+| `allowedProtocols` | RDP, SSH, web GUI, API, service/batch per policy. |
+| `credentialRefs` | Credential type, management location, expiry/rotation, no plaintext. |
+| `entitlementRefs` | Roles/groups/direct grants and effective permissions. |
+| `reviewDueAt`, `exceptionExpiresAt` | Review date and exception expiration. |
 | `lifecycleState` | Active, Suspended, Retired, VerifiedClosed. |
-| `targetEvidence` | Trạng thái thực thi và readback. |
+| `targetEvidence` | Enforcement state and readback. |
 
-### 17.2. Các nguồn phát hiện
+### 17.2. Discovery Sources
 
-- Active Directory/directory service accounts và gMSA.
+- Active Directory/directory service accounts and gMSAs.
 - Windows services, scheduled tasks, host logon events.
 - Linux OS users, systemd units, cron/SSH configs.
 - Cloud service principals/managed identities, role assignments.
-- Kubernetes ServiceAccounts, RoleBindings và tokens.
+- Kubernetes ServiceAccounts, RoleBindings, and tokens.
 - OAuth clients, API gateway keys, SaaS technical users.
 - RPA/VDI orchestration platforms, robot credential vaults.
-- Database technical accounts và secret managers.
-- IAM/IGA certification/approval records, CMDB/service catalog.
+- Database technical accounts and secret managers.
+- IAM/IGA certification/approval records, CMDB/service catalogs.
 
-Một organization chỉ kiểm “mọi account tên bắt đầu bằng `svc_`” sẽ bỏ sót robot/service users được đặt tên giống người. Cần **phân loại từ nhiều nguồn** và owner attestations.
+An organization checking only "accounts starting with `svc_`" will miss human-named bots/service users. Use **multi-source classification** and owner attestations.
 
-### 17.3. Không suy ra account vô dụng từ login count thấp
+### 17.3. Never Infer an Account Is Useless from Low Login Counts
 
-Một DR/recovery identity có thể không sử dụng trong nhiều tháng nhưng vẫn quan trọng. Không tự disable chỉ vì `lastInteractiveLoginAt=null`. Phải xác minh **service purpose, dependency, owner, scheduled usage và emergency readiness**.
+A DR/recovery identity may go unused for months yet remain critical. Never auto-disable solely because `lastInteractiveLoginAt=null`. Verify **service purpose, dependencies, owner, scheduled usage, and emergency readiness**.
 
-## 18. JML: Joiner của nhân sự không nên tạo shared service login
+## 18. JML: Staff Joiner Should Never Spawn Shared Service Logins
 
-Trong **Joiner**, HRIS/contractor registry xác minh person identity, manager và assignment. Employee nhận account IdP/human SSO theo policy.
+During **Joiner**, HRIS/contractor registries verify person identity, manager, and assignment. Employees receive IdP/human SSO accounts per policy.
 
-Một lỗi thiết kế là: để employee mới chạy hỗ trợ, admin chia password của `svc-finance` vì user chưa được cấp quyền. Điều này:
-- Bỏ qua identity proofing/authorization cá nhân.
-- Làm mất attribution.
-- Tạo credential exposure kéo dài.
-- Không tạo access review theo employee.
-- Khó thu hồi khi employee rời tổ chức.
+A common design mistake is: to let a new employee troubleshoot, an admin shares the `svc-finance` password before the user receives proper permissions. This:
+- Bypasses personal identity proofing/authorization.
+- Destroys attribution.
+- Creates prolonged credential exposure.
+- Omits employee-linked access reviews.
+- Makes revocation hard when the employee leaves.
 
-### 18.1. Cách đúng
+### 18.1. The Right Way
 
-- Xác minh danh tính Joiner qua HRIS.
-- Tạo named human account/SSO và MFA phù hợp.
-- Gán role support/operator tối thiểu qua RBAC/ABAC và approval.
-- Cho privileged action qua PAM/JIT khi cần.
-- Không cho human đăng nhập trực tiếp bằng service identity.
-- Giữ service identity riêng cho workload.
+- Verify Joiner identity via HRIS.
+- Provision a named human account/SSO and appropriate MFA.
+- Assign minimal support/operator roles via RBAC/ABAC and approval.
+- Provide privileged access via PAM/JIT when needed.
+- Never let humans sign in directly using service identities.
+- Keep service identities dedicated to workloads.
 
-### 18.2. Joiner của workload
+### 18.2. Workload Joiner
 
-Khi service mới được triển khai:
-- Owner đăng ký workload/service.
-- IAM cấp identity/credential theo trust.
-- Chỉ cho machine-to-machine role cần thiết.
-- Cấu hình deny interactive login mặc định ở những nền tảng có khái niệm này.
-- Test service/batch vẫn hoạt động.
-- Ghi inventory và review lịch rotation.
+When a new service deploys:
+- Owner registers workload/service.
+- IAM issues identity/credentials per trust.
+- Grant only needed machine-to-machine roles.
+- Configure default deny-interactive where the platform supports the concept.
+- Test that services/batches keep working.
+- Record inventory and rotation schedules.
 
-**Không nhầm JML của người với lifecycle của dịch vụ**; chúng có thể liên kết qua ownership.
+**Never confuse human JML with service lifecycles**; they connect via ownership.
 
-## 19. Mover: owner đổi vai trò nhưng workload vẫn chạy
+## 19. Mover: Owner Changes Roles While Workload Keeps Running
 
-Ví dụ Lan quản lý `billing-etl` rồi chuyển từ Finance Data sang Security.
+For example, Lan manages `billing-etl` and transfers from Finance Data to Security.
 
-### 19.1. Phân tách hai hướng xử lý
+### 19.1. Separating Two Handling Tracks
 
 **Human Mover track:**
-- Thu hồi Lan khỏi secret manager admin, CI/CD deploy, database owner và NHI management roles nếu hết căn cứ.
+- Remove Lan from secret-manager admin, CI/CD deploy, database owner, and NHI management roles no longer justified.
 - Re-evaluate PAM eligibility/SSO app assignments.
-- Chặn Lan mở interactive session dùng robot/service account.
-- Xử lý PAT, SSH keys hoặc credential Lan từng kiểm soát.
+- Block Lan from opening interactive sessions via robot/service accounts.
+- Address PATs, SSH keys, or credentials Lan previously controlled.
 
 **Workload continuity track:**
-- Cập nhật ownerTeam/sponsor của `billing-etl`.
-- Giữ workload chạy với least privilege còn hợp lệ.
-- Kiểm tra credential có cần rotate không.
-- Rà soát exception interactive/RPA, nếu có, với approver mới.
-- Không xóa account dịch vụ chỉ vì owner nhân sự chuyển bộ phận.
+- Update `ownerTeam`/`sponsor` of `billing-etl`.
+- Keep the workload running with valid least privilege.
+- Check whether credentials need rotation.
+- Review interactive/RPA exceptions, if any, with the new approver.
+- Never delete the service account just because the human owner moved.
 
-### 19.2. Rủi ro khi quyền mới và cũ chồng lắp
+### 19.2. Risk When Old and New Permissions Overlap
 
-Một engineer chuyển sang audit nhưng còn quyền mở interactive login bằng `svc-payments-admin` sẽ có khả năng thao tác ngoài vai trò mới. Phải thu hồi đường quản trị **theo effectiveAt**, không chờ manager mới approve các quyền khác.
+An engineer moving to audit who retains permission to open interactive logins as `svc-payments-admin` can act outside their new role. Revoke management paths **at `effectiveAt`**, without waiting for the new manager to approve unrelated rights.
 
-### 19.3. Không dùng exception cũ cho vai trò mới
+### 19.3. Never Reuse Old Exceptions for New Roles
 
-Interactive exception gắn với nhiệm vụ hỗ trợ Operations không được tự gia hạn khi người đó chuyển Finance. Cần re-evaluate **purpose, scope, approver, allowed hosts, effective dates**.
+An interactive exception tied to Operations support duties must not carry over when the person transfers to Finance. Re-evaluate **purpose, scope, approvers, allowed hosts, and effective dates**.
 
-## 20. Leaver: người nghỉ không đồng nghĩa dừng service
+## 20. Leaver: Departure Does Not Mean Stopping Services
 
-Khi HRIS/contractor source xác nhận Leaver có hiệu lực:
-1. Disable human IdP/SSO account và privileged identities theo policy.
-2. Gỡ quyền quản trị workload, vault, CI/CD, cloud IAM, RPA orchestrator.
-3. Revoke personal PAT/API tokens và SSH keys.
-4. Xử lý shared service secret mà người đó đã thấy/có thể lấy, **rotate theo risk**.
-5. Chấm dứt interactive service-account sessions không còn được phép.
-6. Chuyển owner/sponsor và on-call responsibility.
-7. Kiểm tra approvals/delegations/exception còn ghi tên người đã nghỉ.
-8. Reconcile target accounts, group memberships, direct grants và session/token access.
-9. Tiếp tục workload nếu service còn business purpose và owner hợp lệ.
+Once HRIS/contractor sources confirm an effective Leaver:
+1. Disable human IdP/SSO accounts and privileged identities per policy.
+2. Remove management rights across workloads, vaults, CI/CD, cloud IAM, and RPA orchestrators.
+3. Revoke personal PATs/API tokens and SSH keys.
+4. Address shared service secrets the person saw/could retrieve; **rotate per risk**.
+5. Terminate any no-longer-authorized interactive service-account sessions.
+6. Transfer owner/sponsor and on-call responsibilities.
+7. Check approvals/delegations/exceptions still naming the departed person.
+8. Reconcile target accounts, group memberships, direct grants, and session/token access.
+9. Keep workloads running if business purpose and valid owners remain.
 
-### 20.1. Account service không tự trở thành Leaver
+### 20.1. Service Accounts Do Not Automatically Become Leavers
 
-Một dịch vụ thanh toán chạy `svc-payments` vẫn có thể cần hoạt động sau khi người tạo account nghỉ việc. **Tắt service account bằng `active=false` chỉ để xử lý human Leaver** có thể làm mất hệ thống thanh toán. Thu hồi **quyền của người**, đánh giá shared credential exposure, rồi thực hiện **service lifecycle review** độc lập.
+A payment service running under `svc-payments` may still need to run after its creator departs. **Disabling the service account via `active=false` solely to process a human Leaver** can take down payments. Revoke **human permissions**, assess shared credential exposure, and run an independent **service lifecycle review**.
 
-### 20.2. Trường hợp password của service đã được chia sẻ
+### 20.2. When a Service Password Was Shared
 
-Nếu Leaver từng biết password service có thể mở RDP/SSH, chỉ disable human SSO **không bảo đảm** họ mất khả năng truy cập. Cần:
-- Rotate/disable credential liên quan và các phiên đang mở.
-- Chặn interactive logon của service account theo policy.
-- Rà soát host/network paths.
-- Kiểm tra logs cho hành vi sử dụng credential sau cutoff.
-- Giữ service vận hành qua managed credential/rollover nếu cần.
+If a Leaver knew a service password capable of RDP/SSH, disabling human SSO **does not guarantee** they lost access. Must:
+- Rotate/disable affected credentials and open sessions.
+- Enforce interactive logon denial on the service account per policy.
+- Inspect host/network paths.
+- Check logs for post-cutoff credential use.
+- Maintain service availability via managed credentials/rollover if needed.
 
 ### 20.3. Rehire
 
-Nhân viên quay lại không tự nhận quyền dùng service account đã được họ biết từ lần làm trước. Cần identity revalidation, fresh approval và least privilege theo assignment hiện tại.
+Returning employees must not automatically regain access to service accounts they knew previously. Require identity revalidation, fresh approvals, and least privilege for their current assignment.
 
-## 21. Decommission non-human account và quyền truy cập tồn dư
+## 21. Decommissioning Non-human Accounts and Residual Access
 
-Một service/job thật sự retired thì account kỹ thuật liên quan cần được **deprovision** theo phạm vi phù hợp.
+When a service/job genuinely retires, its technical accounts must be **deprovisioned** across the appropriate scope.
 
 ~~~mermaid
 flowchart TD
@@ -727,77 +727,77 @@ flowchart TD
     D --> R["Revoke source-of-authority grants"]
     R --> T["Rotate/revoke keys, clients, tokens, sessions"]
     T --> V["Target readback + effective-access verification"]
-    V --> Q{"Quyền còn dùng được không?"}
-    Q -->|Không| C["VERIFIED_CLOSED + audit"]
-    Q -->|Có| M["REMEDIATION_REQUIRED + owner/SLA"]
+    V --> Q{"Access still usable?"}
+    Q -->|No| C["VERIFIED_CLOSED + audit"]
+    Q -->|Yes| M["REMEDIATION_REQUIRED + owner/SLA"]
     M --> R
 ~~~
 
-### 21.1. Những đường phải xét
+### 21.1. Paths to Inspect
 
-- OS local/domain account và interactive/service/batch rights.
-- SCIM User/Group, IdP group/application assignment.
-- Cloud service principal và resource-based IAM policy.
-- Kubernetes ServiceAccount, bindings/tokens.
-- OAuth client secret/certificate và token grants.
-- Database user, direct SQL GRANT, SSH keys.
-- RPA credential vault, scheduled robot jobs, desktop sessions.
-- API keys/PATs và long-lived application sessions.
-- PAM eligibility, active sessions và emergency paths.
+- OS local/domain accounts and interactive/service/batch rights.
+- SCIM Users/Groups, IdP group/app assignments.
+- Cloud service principals and resource-based IAM policies.
+- Kubernetes ServiceAccounts, bindings/tokens.
+- OAuth client secrets/certificates and token grants.
+- Database users, direct SQL GRANTs, SSH keys.
+- RPA credential vaults, scheduled robot jobs, desktop sessions.
+- API keys/PATs and long-lived application sessions.
+- PAM eligibility, active sessions, and emergency paths.
 
-### 21.2. Thu hồi quyền interactive không phải xóa sạch mọi thứ
+### 21.2. Revoking Interactive Rights Is Not Wiping Everything
 
-Nếu use case chỉ yêu cầu **chặn đăng nhập UI** nhưng service vẫn chạy, cần giữ service/batch capabilities và các grants còn có căn cứ. Nếu service retired hoàn toàn, mới tính **full deprovision**. Cả hai cần readback, negative test và audit.
+If the use case only requires **blocking UI logins** while the service keeps running, retain service/batch capabilities and justified grants. Only when the service retires completely should **full deprovisioning** apply. Both require readback, negative tests, and audits.
 
-### 21.3. Không đóng ticket chỉ vì connector trả 200
+### 21.3. Never Close Tickets Just Because a Connector Returned 200
 
-Một PATCH/group removal trả thành công nhưng:
-- Password vẫn đăng nhập được trực tiếp tại app.
-- Local account còn active.
-- Token/cookie session chưa bị invalidated.
-- Role direct còn trong DB.
-- Dynamic group tự cấp lại.
+A PATCH/group removal may succeed while:
+- Password still logs into the app directly.
+- Local account stays active.
+- Token/cookie sessions remain uninvalidated.
+- Direct DB roles survive.
+- Dynamic groups re-provision membership.
 
-Đó là **residual access** cần remediation; `APPROVED`/`EXECUTED` chưa đồng nghĩa `VERIFIED_CLOSED`.
+Those are **residual access** requiring remediation; `APPROVED`/`EXECUTED` does not equal `VERIFIED_CLOSED`.
 
-## 22. Phát hiện interactive login bất thường qua audit
+## 22. Detecting Anomalous Interactive Logins via Audit
 
-### 22.1. Những tín hiệu gợi ý
+### 22.1. Indicative Signals
 
-| Signal | Ý nghĩa có thể | Cách kiểm chứng |
+| Signal | Possible Meaning | How to Verify |
 | --- | --- | --- |
-| Service account có Windows logon type **2/10**. | Local/RDP interactive use. | Có approved robot/PAM exception không? |
-| Service user có SSH shell trên host lạ. | Human/debug hoặc misuse. | Source IP, command audit, owner và incident. |
-| NHI xuất hiện trong **interactive IdP sign-in**. | Technical user dùng browser flow. | Authentication flow, account classification. |
-| OAuth client liên tục dùng user/password flow. | Automation dùng sai giao thức. | Client app, owner, IdP configuration. |
-| Service credential được dùng từ workstation. | Credential bị copy hoặc chia sẻ. | Expected runners/hosts, PAM checkouts. |
-| Robot account login ngoài khung lịch. | Misuse/compromise hoặc task bất thường. | Job schedule, exception, incident. |
-| Interactive session tiếp tục sau expiry. | Privileged residual access. | Session/token state và target enforcement. |
-| Service account tạo role/credential mới. | Escalation hoặc task admin được phép? | Authorized workflow, IAM logs, SoD. |
-| Nhiều địa lý/host khác nhau dùng cùng service key. | Shared/copy hoặc distributed workload. | Trust environment và deployment inventory. |
-| Exception approver đã Leaver. | Approval authority không còn hợp lệ. | JML current status và delegation. |
+| Service account logs Windows logon type **2/10**. | Local/RDP interactive use. | Is there an approved robot/PAM exception? |
+| Service user opens SSH shell from strange host. | Human/debug or misuse. | Source IP, command audit, owner, and incident. |
+| NHI appears in **interactive IdP sign-in**. | Technical user used browser flow. | Auth flow, account classification. |
+| OAuth client repeatedly uses user/password flow. | Automation using wrong protocol. | Client app, owner, IdP config. |
+| Service credential used from a workstation. | Credential copied or shared. | Expected runners/hosts, PAM checkouts. |
+| Robot account logs in outside schedule window. | Misuse/compromise or unusual task. | Job schedule, exceptions, incident. |
+| Interactive session persists past expiry. | Privileged residual access. | Session/token state and target enforcement. |
+| Service account creates new roles/credentials. | Escalation or permitted admin task? | Authorized workflow, IAM logs, SoD. |
+| Multiple regions/hosts use the same service key. | Shared/copied or distributed workload. | Trust environment and deployment inventory. |
+| Exception approver became Leaver. | Approval authority no longer valid. | Current JML status and delegation. |
 
-**Cảnh báo không phải kết luận chắc chắn về tấn công**. Một logon type 3 có thể là network authentication bình thường của service; không nên coi mọi network logon là interactive human access.
+**Alerts are not definitive proof of attack.** A logon type 3 may be normal service network authentication; never treat every network logon as interactive human access.
 
-### 22.2. Dữ liệu audit cần liên kết
+### 22.2. Audit Fields to Correlate
 
 - `eventTime`, normalized timestamp/timezone.
 - `accountId`, `machineIdentityId`, tenant/resource.
-- `accountClass` và ownerTeam.
-- `logonType`, protocol/flow nếu có.
-- `sourceHost`, network/device, targetHost.
-- `actorPersonIdentityId` nếu phiên được brokered qua PAM hoặc RPA job có người điều hành.
+- `accountClass` and `ownerTeam`.
+- `logonType`, protocol/flow if applicable.
+- `sourceHost`, network/device, `targetHost`.
+- `actorPersonIdentityId` if session was brokered via PAM or human-operated RPA job.
 - `sessionId`, `jobId`, `ticketId`, `exceptionId`.
-- `credentialRef` (tham chiếu, **không lưu secret**).
-- `policyDecision`, `reasonCode`, `result` và target evidence.
+- `credentialRef` (reference, **never store secrets**).
+- `policyDecision`, `reasonCode`, `result`, and target evidence.
 
-### 22.3. Tránh lộ credential trong logging
+### 22.3. Prevent Credential Exposure in Logging
 
-Không ghi password, OTP, private key, full access token, session cookie, RDP file chứa secret. Logs cần được **phân quyền, hạn chế retention đúng chính sách và bảo vệ tính toàn vẹn**, nhất là khi principal có quyền sửa monitoring.
+Never log passwords, OTPs, private keys, full access tokens, session cookies, or RDP files holding secrets. Logs must be **access-controlled, retained per policy, and integrity-protected**, especially if monitored principals hold rights to alter monitoring.
 
-## 23. Mô hình policy: không interactive theo mặc định, exception được ràng buộc
+## 23. Policy Model: Non-Interactive by Default, Constrained Exceptions
 
-Một policy có thể tổ chức như sau:
+A policy may be structured as follows:
 
 ~~~text
 POLICY NHI-INTERACTIVE-01
@@ -827,30 +827,30 @@ Prohibited:
   indefinite unrestricted interactive admin
 ~~~
 
-Đây là **mẫu chính sách nội bộ minh họa**, không phải cấu hình triển khai cho Windows/IdP/cloud nào. Một số machine identities không hỗ trợ interactive login về mặt sản phẩm; không nên tạo “exception UI” cho những loại đó.
+This is an **illustrative internal policy template**, not a deployment config for any specific Windows/IdP/cloud product. Some machine identities do not support interactive login at the product level; do not create "UI exceptions" for those types.
 
-### 23.1. Quyết định theo tình huống
+### 23.1. Scenario Decision Flow
 
 ~~~mermaid
 flowchart TD
     Q["Login attempt + identity/account classification"] --> I{"Human named identity?"}
-    I -->|Có| H["Human SSO/MFA/role policy"]
-    I -->|Không| T{"Non-human account?"}
-    T -->|Không rõ| U["Investigate classification; no unverified exception"]
-    T -->|Có| C{"Channel interactive?"}
-    C -->|Không| N["Noninteractive service/workload AuthN + AuthZ"]
-    C -->|Có| E{"Approved scoped exception active?"}
-    E -->|Không| D["DENY + alert/audit"]
-    E -->|Có| V["Check owner, source, host, time, MFA/PAM, SoD"]
+    I -->|Yes| H["Human SSO/MFA/role policy"]
+    I -->|No| T{"Non-human account?"}
+    T -->|Unknown| U["Investigate classification; no unverified exception"]
+    T -->|Yes| C{"Interactive channel?"}
+    C -->|No| N["Noninteractive service/workload AuthN + AuthZ"]
+    C -->|Yes| E{"Approved scoped exception active?"}
+    E -->|No| D["DENY + alert/audit"]
+    E -->|Yes| V["Check owner, source, host, time, MFA/PAM, SoD"]
     V -->|Pass| P["PERMIT narrow session + monitoring"]
     V -->|Fail| D
 ~~~
 
-### 23.2. No-self-approval và ủy quyền
+### 23.2. No-Self-Approval and Delegation
 
-Một service owner có thể yêu cầu exception, nhưng quyền đặc biệt có thể cần **Security, resource owner hoặc risk owner độc lập**. Không dùng hai tài khoản của cùng người để tạo hai approval khi policy đòi hai người khác nhau. Delegation phải có scope/time và không vượt authority.
+A service owner may request an exception, yet elevated rights may require **independent Security, resource owner, or risk owner** approval. Never use two accounts belonging to the same person to fake two approvals when policy mandates two distinct humans. Delegations must be scoped/time-bounded and never exceed authority.
 
-## 24. JSON hồ sơ exception minh họa
+## 24. Illustrative Exception Record JSON
 
 ~~~json
 {
@@ -891,9 +891,9 @@ Một service owner có thể yêu cầu exception, nhưng quyền đặc biệt
 }
 ~~~
 
-Đây là **schema nội bộ minh họa**, không phải SCIM extension/OIDC claim chuẩn. `approved=true` ở registry **không tự làm Windows, SaaS hoặc RPA broker thực thi đúng exception**. Target phải kiểm policy hoặc được cấu hình phù hợp, sau đó readback/test.
+This is an **illustrative internal schema**, not a standard SCIM extension or OIDC claim. `approved=true` in a registry **does not automatically cause Windows, SaaS, or an RPA broker to enforce the exception**. Targets must evaluate policy or be configured accordingly, followed by readback/testing.
 
-### 24.1. Bản ghi phiên gắn người hoặc job
+### 24.1. Session Record Bound to Human or Job
 
 ~~~json
 {
@@ -911,9 +911,9 @@ Một service owner có thể yêu cầu exception, nhưng quyền đặc biệt
 }
 ~~~
 
-Log không nên chứa plaintext secret hay full token. Nếu account do người điều khiển thông qua PAM, cần thêm **actor person ID** theo bằng chứng có thẩm quyền.
+Logs should never hold plaintext secrets or full tokens. If the account is human-operated via PAM, add **actor person ID** from authoritative evidence.
 
-## 25. Pseudocode: kiểm tra interactive session cho account kỹ thuật
+## 25. Pseudocode: Checking Interactive Sessions for Technical Accounts
 
 ~~~text
 function decideInteractiveLogin(accountId, context, now):
@@ -958,19 +958,19 @@ function decideInteractiveLogin(accountId, context, now):
     return evaluateScopedTargetAuthorization(account, context)
 ~~~
 
-Đây là **pseudocode khái niệm**, không phải một hàm sẵn có của IAM. Trong thực tế cần tránh time-of-check/time-of-use, stale directory data, race conditions, forged client context và bypass qua đường local/app-specific login.
+This is **conceptual pseudocode**, not a ready-made IAM function. Real deployments must prevent time-of-check/time-of-use bugs, stale directory reads, race conditions, forged client contexts, and bypasses via local/app-specific logins.
 
-### 25.1. Không dùng account type do client tự gửi
+### 25.1. Never Use Client-Submitted Account Types
 
-Một request từ browser có thể gửi `accountClass=HUMAN`, nhưng hệ thống phải lấy classification từ **identity registry/target policy đáng tin**. Tương tự, source IP hoặc user agent tự khai không phải bằng chứng đủ về actor. Cần platform logs, session broker và verified device/network identity khi áp dụng.
+A browser request might send `accountClass=HUMAN`, yet the system must retrieve classification from a **trusted identity registry/target policy**. Likewise, self-reported source IPs or user agents are insufficient proof of actor. Use platform logs, session brokers, and verified device/network identities where applicable.
 
-### 25.2. Expiry phải có hiệu lực ở target
+### 25.2. Expiry Must Take Effect at the Target
 
-Nếu exception hết hạn 17:00 nhưng SaaS session còn hoạt động tới 20:00, quy trình chưa **thực thi giới hạn thời gian**. Cần session termination, claim/credential revocation, runtime checks hoặc giảm session TTL theo khả năng target. Đừng chỉ sửa một ô `expired=true` tại IAM.
+If an exception expires at 17:00 while a SaaS session stays alive until 20:00, the process fails to **enforce the time limit**. Use session termination, claim/credential revocation, runtime checks, or shortened session TTLs per target capabilities—never merely flip an `expired=true` flag in IAM.
 
-## 26. Thiết kế audit và detection rule mẫu
+## 26. Sample Audit and Detection Rule Design
 
-### 26.1. Dạng sự kiện chuẩn hóa
+### 26.1. Normalized Event Format
 
 ~~~json
 {
@@ -989,9 +989,9 @@ Nếu exception hết hạn 17:00 nhưng SaaS session còn hoạt động tới 
 }
 ~~~
 
-Ví dụ sự kiện đã chuẩn hóa từ Windows log; **`logonType=10` không phải JSON field chung do Windows phát ra đúng schema này**. Một SIEM thường phải ingest/normalize các logs khác nhau.
+Example event normalized from Windows logs; **`logonType=10` is not a universal JSON field emitted natively by Windows in this exact schema**. SIEMs typically ingest and normalize heterogeneous logs.
 
-### 26.2. Logic giám sát
+### 26.2. Monitoring Logic
 
 ~~~text
 if event.accountClass in {SERVICE, WORKLOAD, RPA_ROBOT}
@@ -1003,282 +1003,281 @@ if event.accountClass in {SERVICE, WORKLOAD, RPA_ROBOT}
         consider containment according to policy
 ~~~
 
-Cần đánh giá false positives:
-- RPA GUI hợp lệ.
-- Scheduled task không phải interactive.
-- Windows type 3 network auth của service.
-- Maintenance đã được brokered qua PAM.
-- Emergency recovery theo break-glass policy.
+Account for false positives:
+- Legitimate GUI RPA.
+- Scheduled tasks that are non-interactive.
+- Windows type 3 service network authentication.
+- PAM-brokered maintenance.
+- Policy-compliant break-glass emergency recovery.
 
-### 26.3. Response khi phát hiện lạm dụng
+### 26.3. Response When Misuse Is Detected
 
-- Xác định account, source host, target, timestamp và owner.
-- Xác minh exception/ticket và danh tính người hoặc job thực sự dùng account.
-- Bảo toàn logs, session metadata và event correlation.
-- Nếu không được phép: chặn interactive path, khóa session, cô lập host hoặc credential khi phù hợp.
-- Rà soát quyền admin/direct grants, token và secret exposure.
-- Rotate/revoke credential nếu có nguy cơ bị lộ; tránh làm dừng service mà không có kế hoạch.
-- Đối soát các thao tác thực hiện và phát hiện privilege escalation.
-- Ghi incident/remediation, nguyên nhân, corrective controls và validation.
+- Identify account, source host, target, timestamp, and owner.
+- Verify exceptions/tickets and which human or job truly used the account.
+- Preserve logs, session metadata, and event correlation.
+- If unauthorized: block interactive path, lock sessions, isolate host or credential as appropriate.
+- Inspect admin rights/direct grants, tokens, and secret exposure.
+- Rotate/revoke credentials if leak risk exists; avoid uncoordinated service outages.
+- Reconcile performed actions and check for privilege escalation.
+- Document incident/remediation, root cause, corrective controls, and validation.
 
-Không tự động disable toàn bộ service account production theo một cảnh báo chưa xác minh nếu hậu quả availability nghiêm trọng; cần playbook phân tầng risk và containment, nhưng **không trì hoãn** ngăn chặn hành vi đang gây hại.
+Never blindly disable a critical production service account on an unverified alert if availability impact is severe; use tiered risk containment playbooks, yet **never delay** stopping active harmful behavior.
 
-## 27. Tình huống xuyên suốt: service account dùng để RDP kiểm tra production
+## 27. End-to-End Scenario: Service Account Used for Production RDP Debugging
 
-**Bối cảnh:** Ứng dụng báo cáo chạy trên Windows server bằng domain account `svc-reports`. Account có quyền đọc một số secrets và kết nối database. Một kỹ sư mới không có quyền vào server nên người quản lý chia sẻ password `svc-reports` để RDP kiểm tra lỗi.
+**Context:** A reporting app runs on a Windows server under domain account `svc-reports`. The account can read certain secrets and connect to the database. A new engineer lacks server access, so a manager shares the `svc-reports` password to RDP in and debug an error.
 
-### 27.1. Điều sai
+### 27.1. What Is Wrong
 
-1. Kỹ sư sử dụng danh tính của service, không phải danh tính nhân viên.
-2. Log Windows ghi `svc-reports`, thiếu attribution ai là người thực hiện.
-3. Password service đã bị tiết lộ cho người dùng, có thể dùng lại ngoài nhiệm vụ.
-4. RDP tạo đường mới ngoài service execution.
-5. Khi kỹ sư Mover/Leaver, disable personal SSO không chặn password service đã biết.
-6. Nếu account có quyền DB/network rộng, kẻ tấn công có thể lạm dụng.
-7. Khi rotate ngay password, service có thể không khởi động nếu không có rollout.
+1. The engineer uses the service's identity instead of an employee identity.
+2. Windows logs show `svc-reports`, lacking human attribution.
+3. The service password is disclosed to a human and can be reused off-task.
+4. RDP opens a new access path beyond service execution.
+5. When the engineer becomes a Mover/Leaver, disabling personal SSO will not block the known service password.
+6. If the account holds broad DB/network rights, attackers can abuse it.
+7. Rotating the password abruptly can stop the service from starting without rollout coordination.
 
-### 27.2. Phương án xử lý
+### 27.2. Remediation
 
-- Kỹ sư dùng **named human account** để login vào jump host/target theo policy.
-- Cấp quyền troubleshooting tối thiểu hoặc PAM/JIT scoped elevation, kèm ticket.
-- Chặn local/RDP interactive login của `svc-reports` trên host áp dụng, **sau khi kiểm thử service vẫn chạy**.
-- Cân nhắc chuyển sang gMSA hoặc platform-managed service credentials khi phù hợp.
-- Rotate password đã chia sẻ theo quy trình an toàn và kiểm tra mọi dependent services.
-- Kiểm tra Windows logon events, source hosts, credential usage và target actions.
-- Rà soát database/direct role, giảm privilege không cần.
-- Ghi owner, access review, session/token validation và remediation.
+- Engineer logs into jump hosts/targets using a **named human account** per policy.
+- Grant minimal troubleshooting rights or scoped PAM/JIT elevation tied to a ticket.
+- Block local/RDP interactive login for `svc-reports` on applicable hosts **after testing the service still runs**.
+- Consider migrating to gMSA or platform-managed service credentials where appropriate.
+- Safely rotate the shared password and check all dependent services.
+- Inspect Windows logon events, source hosts, credential usage, and target actions.
+- Review database/direct roles and reduce unneeded privileges.
+- Document owner, access review, session/token validation, and remediation.
 
-### 27.3. Kết quả cần chứng minh
+### 27.3. Results to Prove
 
-| Kiểm thử | Kết quả kỳ vọng |
+| Test | Expected Result |
 | --- | --- |
-| Service chạy lại sau deployment/restart. | Hoạt động bằng account/credential được phép. |
-| Nhân viên dùng personal account qua PAM để debug. | Được vào đúng host và action đã duyệt. |
-| Ai đó thử RDP bằng `svc-reports`. | Deny theo policy tại host áp dụng. |
-| Từ máy không được phép gọi DB bằng key cũ. | Credential cũ bị thu hồi hoặc bị chặn. |
-| Log thao tác sửa cấu hình. | Có attribution người/jump host/ticket. |
-| Người cũ Leaver. | Không còn secret hoặc quyền quản trị workload ngoài căn cứ. |
+| Service restarts post-deployment/reboot. | Operates with authorized account/credential. |
+| Employee debugs via personal account through PAM. | Reaches only approved hosts and actions. |
+| Someone attempts RDP as `svc-reports`. | Denied by policy on target hosts. |
+| Unauthorized host calls DB with old key. | Old credential revoked or blocked. |
+| Configuration edit logs. | Attributes human, jump host, and ticket. |
+| Former staff becomes Leaver. | Retains no unjustified secrets or workload admin rights. |
 
-**Không kết luận đã xử lý chỉ vì bật Deny RDP**: nếu password đã lộ, kiểm tra **service credential rotation, network logon và direct API/DB access** vẫn bắt buộc.
+**Never conclude remediation is done just by enabling Deny RDP**: if the password leaked, **service credential rotation, network logons, and direct API/DB access checks** remain mandatory.
 
-## 28. Tình huống: unattended RPA trong hệ thống ERP legacy
+## 28. Scenario: Unattended RPA in a Legacy ERP System
 
-Một robot xử lý hóa đơn đăng nhập ứng dụng ERP chỉ hỗ trợ GUI, không có API được phép dùng.
+An invoice-processing robot logs into an ERP app that only supports GUI, with no authorized API.
 
-### 28.1. Thiết kế nên có
+### 28.1. Desired Design
 
-- Robot account riêng: `rpa-invoice-prod`.
-- Được phân loại **RPA_ROBOT**, không nhầm human identity.
-- Chỉ có role UI phục vụ xử lý hóa đơn đã được owner duyệt.
-- Tương tác từ những runner/VDI được đăng ký.
-- Credential vault có rotation/custody và secret masking.
-- Một **interactive exception** được phê duyệt, có owner/risk review/expiry.
-- Bot không được duyệt thanh toán do chính nó tạo nếu transaction SoD yêu cầu người khác.
-- RPA job audit gắn transaction ID, phiên, business approver và artifact.
-- Detection cho login từ nguồn khác, giờ khác, role khác.
-- Kế hoạch chuyển sang API khi ERP được nâng cấp.
+- Dedicated robot account: `rpa-invoice-prod`.
+- Classified **RPA_ROBOT**, not mistaken for human identity.
+- Holds only owner-approved UI roles for invoice handling.
+- Interacts strictly from registered runners/VDIs.
+- Vault-protected credentials with rotation/custody and secret masking.
+- An approved **interactive exception** with owner/risk review/expiry.
+- Bot cannot approve payments it created when transaction SoD requires a separate human.
+- RPA job audits link transaction ID, session, business approver, and artifact.
+- Detection for logins from unfamiliar sources, off-hours, or altered roles.
+- Plan to migrate to APIs once ERP upgrades.
 
-### 28.2. Khi owner của bot nghỉ việc
+### 28.2. When the Bot Owner Leaves
 
-Không xóa bot account ngay nếu job vẫn chạy. Chuyển owner, revoke quyền người cũ ở RPA/vault/ERP, rotate credential có rủi ro, revalidate interactive exception và kiểm tra transaction audit.
+Do not delete the bot account immediately if the job still runs. Transfer ownership, revoke the former person's rights in RPA/vault/ERP, rotate risky credentials, revalidate the interactive exception, and audit transactions.
 
-### 28.3. Khi bot không còn cần
+### 28.3. When the Bot Is No Longer Needed
 
-Disable schedule/runner, gỡ ERP role/account và interactive exception, revoke secret/session, readback target access, tránh job tự re-enable sau khi connector chạy lại.
+Disable schedules/runners, remove ERP roles/accounts and interactive exceptions, revoke secrets/sessions, read back target access, and ensure connector reruns do not re-enable jobs.
 
-## 29. Tình huống: CI/CD pipeline dùng tài khoản người để deploy
+## 29. Scenario: CI/CD Pipeline Using a Human Account to Deploy
 
-Một pipeline dùng username/password của một nhân viên để login cloud console và copy session token cho deploy. Hệ quả:
-- Pipeline phụ thuộc người/mật khẩu/MFA và có thể dừng khi Leaver.
-- Token và password có thể nằm trong runner/log.
-- Cloud audit có thể ghi người đó thay vì workload/job.
-- Quyền thường rộng hơn cần thiết và không ràng buộc artifact.
-- SoD giữa commit và production deploy dễ bị bỏ qua.
+A pipeline uses an employee's username/password to log into a cloud console and copy a session token for deployment. Consequences:
+- Pipeline depends on a person/password/MFA and breaks on Leaver.
+- Tokens and passwords can leak in runners/logs.
+- Cloud audits attribute deployments to that human rather than the workload/job.
+- Permissions are typically overbroad and unbound to artifacts.
+- SoD between commits and production deploys is easily bypassed.
 
-### 29.1. Cách thiết kế lại
+### 29.1. Redesign
 
-1. Đăng ký logical workload identity cho pipeline.
-2. Dùng federation/managed identity hoặc client authentication phù hợp.
-3. Ràng buộc subject/audience/issuer và repository/environment/workflow theo trust policy.
-4. Cấp short-lived token với role/resource scope tối thiểu.
-5. Yêu cầu independent approval trước prod deploy nếu SoD policy cần.
-6. Log job ID, code revision/artifact, actor approver và target.
-7. Revoke human password grant/old tokens và kiểm chứng pipeline vẫn hoạt động.
-8. Khi owner Mover/Leaver, chuyển ownership và gỡ **quyền con người**, không phá pipeline.
+1. Register a logical workload identity for the pipeline.
+2. Use federation/managed identity or appropriate client authentication.
+3. Bind subject/audience/issuer and repository/environment/workflow in trust policies.
+4. Issue short-lived tokens with minimal role/resource scope.
+5. Require independent approval before prod deploy if SoD policy demands.
+6. Log job ID, code revision/artifact, approver actor, and target.
+7. Revoke human password grants/old tokens and verify the pipeline still runs.
+8. On owner Mover/Leaver, transfer ownership and revoke **human permissions** without breaking the pipeline.
 
-Không cho pipeline `iam:assign-role` hoặc quyền tự sửa approval policy nếu không được kiểm soát, vì đây là đường **tự nâng quyền** dù pipeline không có interactive login.
+Never grant pipelines `iam:assign-role` or ability to alter approval policies uncontrolled, as that creates a **self-escalation path** even without interactive login.
 
-## 30. Ma trận kiểm thử interactive login
+## 30. Interactive Login Testing Matrix
 
-| Test | Tình huống | Kết quả kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| **T1** | Windows service account thử console logon. | Deny trên host theo policy. |
-| **T2** | Windows service account thử RDP. | Deny nếu không có exception hợp lệ. |
-| **T3** | Cùng account khởi chạy service đã được đăng ký. | Service chạy bình thường với rights cần thiết. |
-| **T4** | Batch job được phép chạy theo schedule. | Không bị block do nhầm batch=interactive. |
-| **T5** | Service account network authentication hợp lệ. | Được đánh giá đúng AuthZ, không báo sai mọi type 3. |
-| **T6** | SSH shell bằng Linux service user. | Deny nếu policy cấm, không ảnh hưởng daemon. |
-| **T7** | Sử dụng service private key từ workstation lạ. | Deny/alert theo trust/policy; điều tra exposure. |
-| **T8** | OAuth client credentials được dùng đúng app-only. | API Permit đúng scope, không cần browser user session. |
-| **T9** | Browser interactive login bằng account service không có exception. | Deny/audit. |
-| **T10** | IdP conditional access chỉ áp human nhưng service principal còn quyền rộng. | Kiểm riêng service-principal policy/target AuthZ. |
-| **T11** | Robot GUI login từ runner hợp lệ trong cửa sổ duyệt. | Permit action hẹp và ghi attribution/job ID. |
-| **T12** | Robot GUI login từ host lạ. | Deny và alert. |
-| **T13** | Robot session còn sau exception expiry. | Terminate/restrict, không coi Verified. |
-| **T14** | Robot tạo và tự duyệt cùng thanh toán. | Chặn nếu transaction SoD bắt buộc. |
-| **T15** | Owner Mover, interactive exception còn active. | Re-evaluate và revoke nếu không còn căn cứ. |
-| **T16** | Human owner Leaver, service vẫn cần. | Human rights revoked; workload có owner mới. |
-| **T17** | Leaver từng biết service password. | Rotate/revoke exposed credential và sessions, giữ service ổn định. |
-| **T18** | SCIM `active=false` với account chạy service. | Không dùng để chặn interactive nếu sẽ gây downtime sai mục tiêu. |
-| **T19** | Account retire, OAuth key còn dùng được. | Closure failed; remediation. |
-| **T20** | Kubernetes ServiceAccount token từ pod sai. | Chặn theo issuer/subject/audience/trust policy. |
-| **T21** | PAM operator login bằng personal identity. | Attribution và least privilege đúng. |
-| **T22** | Người dùng hai account để tự approve exception. | SoD check chặn nếu policy yêu cầu độc lập. |
-| **T23** | Dynamic group re-add service principal sau revoke. | Regrant detected, sửa authoritative source. |
-| **T24** | SIEM alert NHI logon type 10 có approved RPA exception. | Nhận diện hợp lệ nhưng vẫn kiểm host/time/actions. |
+| **T1** | Windows service account attempts console logon. | Denied on host per policy. |
+| **T2** | Windows service account attempts RDP. | Denied unless valid exception exists. |
+| **T3** | Same account starts registered service. | Service runs normally with needed rights. |
+| **T4** | Authorized batch job runs on schedule. | Not blocked by confusing batch=interactive. |
+| **T5** | Valid service network authentication. | Evaluated by proper AuthZ; not false-flagged across all type 3. |
+| **T6** | SSH shell as Linux service user. | Denied if forbidden by policy, without breaking daemon. |
+| **T7** | Service private key used from unfamiliar workstation. | Denied/alerted per trust/policy; investigate exposure. |
+| **T8** | OAuth client credentials used properly app-only. | API Permits scoped calls without browser user session. |
+| **T9** | Browser interactive login with unexempt service account. | Denied/audited. |
+| **T10** | IdP conditional access covers only humans while service principal stays overbroad. | Enforce separate service-principal policy/target AuthZ. |
+| **T11** | Robot GUI login from valid runner inside approved window. | Permits narrow action and logs attribution/job ID. |
+| **T12** | Robot GUI login from unfamiliar host. | Denied and alerted. |
+| **T13** | Robot session persists past exception expiry. | Terminated/restricted; not marked Verified. |
+| **T14** | Robot creates and self-approves same payment. | Blocked if transaction SoD required. |
+| **T15** | Owner Mover while interactive exception stays active. | Re-evaluated and revoked if unjustified. |
+| **T16** | Human owner Leaver while service still needed. | Human rights revoked; workload gets new owner. |
+| **T17** | Leaver knew service password. | Rotate/revoke exposed credentials and sessions; keep service stable. |
+| **T18** | SCIM `active=false` on active service account. | Avoid using to block interactive if it causes unintended downtime. |
+| **T19** | Account retired yet OAuth key still works. | Closure fails; remediation required. |
+| **T20** | Kubernetes ServiceAccount token from wrong pod. | Blocked by issuer/subject/audience/trust policy. |
+| **T21** | PAM operator logs in with personal identity. | Proper attribution and least privilege. |
+| **T22** | One person uses two accounts to self-approve exception. | SoD check blocks if independence required. |
+| **T23** | Dynamic group re-adds service principal post-revoke. | Regrant detected; fix authoritative source. |
+| **T24** | SIEM alert on NHI logon type 10 with approved RPA exception. | Recognized as valid yet still verifies host/time/actions. |
 
-### 30.1. Test tích cực và tiêu cực
+### 30.1. Positive and Negative Tests
 
-- **Positive:** workload vẫn gọi API/khởi chạy service/batch đúng nhiệm vụ sau khi interactive bị chặn.
-- **Negative:** không thể mở desktop/browser/shell session trái policy.
-- **Exception:** approved robot/emergency path hoạt động đúng host, thời hạn và scope.
-- **Closure:** sau expiry/Leaver/retire, tài khoản hoặc credential không còn tạo access path trái căn cứ.
-- **Audit:** phân biệt human actor, robot job, machine identity và target action.
+- **Positive:** workloads continue calling APIs/starting services/running batches properly after interactive login is blocked.
+- **Negative:** cannot open desktop/browser/shell sessions against policy.
+- **Exception:** approved robot/emergency paths work within exact host, window, and scope.
+- **Closure:** post-expiry/Leaver/retirement, accounts or credentials yield no unjustified access paths.
+- **Audit:** distinguishes human actors, robot jobs, machine identities, and target actions.
 
-Không thực hiện thử truy cập trái phép vào môi trường production; dùng **tài khoản/hệ thống được ủy quyền, test target có kiểm soát hoặc policy simulation**.
+Never run unauthorized access tests in production; use **authorized test accounts/systems, controlled test targets, or policy simulation**.
 
-## 31. KPI và cách đo hiệu quả
+## 31. KPIs and Measuring Effectiveness
 
-| KPI | Ý nghĩa | Cẩn trọng |
+| KPI | Meaning | Caution |
 | --- | --- | --- |
-| **NHI inventory coverage** | Machine/service/robot accounts có trong inventory. | Không chỉ đếm tên bắt đầu `svc_`. |
-| **Owner coverage** | NHI có ownerTeam/business purpose hiện hành. | Owner Leaver không tính hợp lệ. |
-| **Interactive-deny coverage** | Tỷ lệ NHI phù hợp có policy chặn UI/shell/RDP. | Phải đo trên hosts/targets thực tế, không chỉ policy registry. |
-| **Interactive NHI sign-ins** | Số phiên interactive theo account, host, exception. | RPA exception hợp lệ khác unauthorized login. |
-| **Unapproved interactive incidents** | Phát hiện phiên không có policy/exception. | Không suy 100% từ log type duy nhất. |
-| **Exception expiry compliance** | Ngoại lệ chấm dứt đúng hạn, session bị chặn. | `EXPIRED` ở ticket chưa là target verified. |
-| **Shared credential count** | Secret/service account dùng cho nhiều workloads/người. | Cần phân biệt legitimate replicas với cross-service sharing. |
-| **Secret exposure response latency** | Thời gian chặn credential dùng trái phép. | Chỉ rotate key chưa chắc dừng attacker còn chiếm workload. |
-| **Human-owner Leaver handover SLA** | Thời gian chuyển owner/gỡ quyền người cũ. | Không xóa service còn hợp lệ. |
-| **API-first migration progress** | Bot GUI legacy được thay bằng integration chuẩn. | Không hy sinh business controls/SoD. |
-| **Residual interactive access** | Session/token/login còn hợp lệ sau revoke deadline. | Cần evidence tại target. |
-| **SoD exceptions reviewed** | Ngoại lệ có independent owner/risk approval. | Số click approval không phải quality. |
-| **Target verification rate** | Kiểm chứng deny interactive và service continuity. | Log 200/403 đơn lẻ không đủ đầy đủ. |
+| **NHI inventory coverage** | Machine/service/robot accounts in inventory. | Do not count only `svc_` prefixes. |
+| **Owner coverage** | NHIs with current `ownerTeam`/business purpose. | Leaver owners do not count as valid. |
+| **Interactive-deny coverage** | Share of eligible NHIs enforcing UI/shell/RDP blocks. | Measure on actual hosts/targets, not just policy registries. |
+| **Interactive NHI sign-ins** | Interactive sessions by account, host, exception. | Valid RPA exceptions differ from unauthorized logins. |
+| **Unapproved interactive incidents** | Sessions lacking policy/exception. | Never infer 100% from a single log type. |
+| **Exception expiry compliance** | Exceptions end on time and sessions terminate. | `EXPIRED` in a ticket is not target-verified. |
+| **Shared credential count** | Secrets/service accounts shared across workloads/humans. | Separate legitimate replicas from cross-service sharing. |
+| **Secret exposure response latency** | Time to block unauthorized credential use. | Rotating keys alone may not stop an attacker inside the workload. |
+| **Human-owner Leaver handover SLA** | Time to transfer owners/revoke departed staff access. | Never delete still-valid services. |
+| **API-first migration progress** | Legacy GUI bots replaced by standard integrations. | Never sacrifice business controls/SoD. |
+| **Residual interactive access** | Sessions/tokens/logins remaining valid past revoke deadline. | Require target-side evidence. |
+| **SoD exceptions reviewed** | Exceptions holding independent owner/risk approvals. | Approval click counts do not measure quality. |
+| **Target verification rate** | Verifying both interactive denial and service continuity. | Isolated 200/403 logs are insufficient. |
 
-**Không có ngưỡng tỷ lệ universal** cho mọi hệ thống; phân nhóm theo sensitivity, privilege, môi trường, loại automation và khả năng giám sát.
+**There is no universal target percentage** across all systems; segment by sensitivity, privilege, environment, automation type, and observability.
 
-## 32. Những sai lầm thường gặp
+## 32. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi service account là user tiện để RDP debug. | Mất attribution và lộ password. | Named human account + PAM/JIT. |
-| Đặt `Deny log on locally` rồi kết luận service hoàn toàn an toàn. | Network/API privileges vẫn rộng. | Least privilege và grant-path review. |
-| Gỡ mọi service/batch logon rights để “chặn login”. | Dịch vụ/jobs dừng. | Chặn đúng loại interactive, test continuity. |
-| Cho mọi NHI miễn MFA/Conditional Access toàn cục. | Human có thể dùng service password qua browser. | Machine-specific AuthN + scoped GUI exceptions. |
-| Bắt bot API gọi MFA push mỗi lần. | Automation không hoạt động, khuyến khích workaround. | Client credentials/federation/mTLS. |
-| Dùng OIDC browser session của nhân viên làm CI/CD credential. | Phụ thuộc human Leaver và token leak. | Workload identity và protected deployment approvals. |
-| Dùng một account/secret cho RPA và backend service. | Blast radius, khó revoke. | Split identity by purpose/trust boundary. |
-| Coi Kubernetes ServiceAccount là Windows/Linux interactive user. | Policy áp sai điểm. | Token/issuer/RBAC/runtime controls. |
-| Chỉ dựa vào prefix `svc_` để inventory. | Bỏ sót bot/account kỹ thuật tên người. | Multi-source discovery và ownership. |
-| Chỉ xem Windows logon type 3 như bằng chứng human misuse. | False positives. | Correlate protocol/host/job/use case. |
-| Phê duyệt ngoại lệ vô thời hạn. | Interactive privilege trở thành thường trực. | Scope, expiry, reapproval, target verification. |
-| Robot có quyền tự tạo và tự duyệt giao dịch. | SoD bị bỏ qua. | Independent transaction control. |
-| SCIM `active=false` để chặn GUI nhưng service vẫn cần hoạt động. | Service outage. | Provider-specific interactive policy. |
-| Không rotate password khi employee biết secret nghỉ việc. | Leaver vẫn có đường truy cập. | Credential exposure review, rotation. |
-| Xóa machine identity khi human owner Leaver. | Gián đoạn workload. | Owner handover + human permission revoke. |
-| Chỉ đóng ticket khi IdP group đã gỡ. | Local account/token/session còn. | Target readback và effective-access tests. |
-| Quên shared emergency account trong inventory. | Recovery misuse không có attribution. | Break-glass governance riêng. |
-| Đưa password/full token vào SIEM. | Log trở thành kho credential. | Redaction và secret references. |
+| Treating service accounts as handy RDP debug users. | Lost attribution and leaked passwords. | Named human accounts + PAM/JIT. |
+| Setting `Deny log on locally` and assuming service is fully safe. | Network/API privileges stay broad. | Least privilege and grant-path reviews. |
+| Stripping all service/batch logon rights to "block login." | Services/jobs halt. | Block interactive types selectively; test continuity. |
+| Exempting all NHIs from MFA/Conditional Access globally. | Humans can use service passwords via browser. | Machine-specific AuthN + scoped GUI exceptions. |
+| Requiring API bots to answer MFA push every call. | Automation breaks, incentivizing workarounds. | Client credentials/federation/mTLS. |
+| Using an employee's OIDC browser session as CI/CD credential. | Depends on human Leaver and leaks tokens. | Workload identities and protected deployment approvals. |
+| Sharing one account/secret across RPA and backend services. | Wide blast radius, hard revocation. | Split identities by purpose/trust boundary. |
+| Treating Kubernetes ServiceAccounts as Windows/Linux interactive users. | Controls applied in the wrong place. | Token/issuer/RBAC/runtime controls. |
+| Relying solely on `svc_` prefixes for inventory. | Misses human-named bots/technical accounts. | Multi-source discovery and ownership. |
+| Treating Windows logon type 3 alone as human misuse. | False positives. | Correlate protocol/host/job/use case. |
+| Approving indefinite exceptions. | Interactive privilege becomes permanent. | Scope, expiry, re-approval, target verification. |
+| Letting robots create and self-approve transactions. | SoD bypassed. | Independent transaction controls. |
+| Using SCIM `active=false` to block GUI on an active service. | Service outage. | Provider-specific interactive policies. |
+| Not rotating passwords when a knowledgeable employee leaves. | Leaver keeps an access path. | Credential exposure review and rotation. |
+| Deleting machine identities when human owners become Leavers. | Workload outage. | Owner handover + human permission revocation. |
+| Closing tickets once IdP groups are removed. | Local accounts/tokens/sessions persist. | Target readback and effective-access tests. |
+| Forgetting shared emergency accounts in inventory. | Unattributed recovery misuse. | Dedicated break-glass governance. |
+| Sending passwords/full tokens to SIEM. | Logs become a credential store. | Redaction and secret references. |
 
-## 33. Checklist thiết kế và vận hành
+## 33. Design and Operations Checklist
 
-### 33.1. Trước khi tạo NHI
+### 33.1. Before Creating an NHI
 
-- [ ] Phân loại đúng SERVICE/WORKLOAD/RPA/DEVICE/EMERGENCY/HUMAN.
-- [ ] Có owner team, service purpose, environment, target account mapping.
-- [ ] Xác định rõ tác vụ cần machine-to-machine hay GUI.
-- [ ] Ưu tiên API/federation/mTLS/managed identity nếu khả thi.
-- [ ] Không dùng human password cho daemon/job.
-- [ ] Không dùng chung secret/admin account giữa trust boundaries không cần thiết.
-- [ ] Chỉ cấp RBAC/ABAC permission tối thiểu.
-- [ ] Cấu hình deny interactive ở tầng có khả năng enforce, trừ exception hợp lệ.
-- [ ] Test account vẫn có service/batch rights cần thiết.
-- [ ] Có secret storage, rotation/expiry, audit và owner review.
+- [ ] Accurately classify SERVICE/WORKLOAD/RPA/DEVICE/EMERGENCY/HUMAN.
+- [ ] Assign owner team, service purpose, environment, and target account mapping.
+- [ ] Determine whether the task truly needs machine-to-machine or GUI.
+- [ ] Prefer API/federation/mTLS/managed identity where feasible.
+- [ ] Never use human passwords for daemons/jobs.
+- [ ] Never share secrets/admin accounts unnecessarily across trust boundaries.
+- [ ] Grant minimal RBAC/ABAC permissions only.
+- [ ] Enforce deny-interactive at enforceable layers, barring valid exceptions.
+- [ ] Test that the account retains needed service/batch rights.
+- [ ] Establish secret storage, rotation/expiry, auditing, and owner reviews.
 
-### 33.2. Với RPA hoặc legacy exception
+### 33.2. For RPA or Legacy Exceptions
 
-- [ ] Có lý do vì sao API/noninteractive không đáp ứng.
-- [ ] Robot/maintenance account riêng, không dùng service backend identity toàn quyền.
-- [ ] Exception có scope, host, protocol, thời hạn, owner và approvals.
-- [ ] MFA/authentication mechanism phù hợp sản phẩm, không bypass blanket.
-- [ ] PAM/RPA broker và secret vault bảo vệ credential.
-- [ ] User action/transaction có independent SoD khi cần.
-- [ ] Logs liên kết session/job, target và người yêu cầu/phê duyệt.
-- [ ] Có session termination và revocation/readback ở expiry.
-- [ ] Có kế hoạch cải tiến/migration khỏi GUI dependency.
+- [ ] Document why API/non-interactive options cannot meet the need.
+- [ ] Use a dedicated robot/maintenance account separate from full-privilege backend identities.
+- [ ] Exception specifies scope, host, protocol, duration, owner, and approvals.
+- [ ] Product-compatible MFA/auth mechanism selected, avoiding blanket bypasses.
+- [ ] PAM/RPA broker and secret vault protect credentials.
+- [ ] Sensitive user actions/transactions enforce independent SoD where needed.
+- [ ] Logs link sessions/jobs, targets, and requesters/approvers.
+- [ ] Session termination and revocation/readback occur at expiration.
+- [ ] Roadmap exists to migrate away from GUI dependencies.
 
-### 33.3. Trong JML và khi ngừng dùng
+### 33.3. During JML and Retirement
 
-- [ ] Human Joiner dùng named SSO identity, không chia service password.
-- [ ] Human Mover gỡ quyền cũ vào vault, CI/CD, PAM, robot, target.
-- [ ] Human Leaver disable person account, xử lý secret exposure và owner handover.
-- [ ] Không xóa workload vẫn có business purpose chỉ vì owner nghỉ.
-- [ ] Khi service retired, revoke OS/cloud/DB/SCIM/OAuth keys/tokens/sessions.
-- [ ] Xử lý direct grants, dynamic groups và scheduled re-provisioning.
-- [ ] Readback đúng target và kiểm tra negative interactive access.
-- [ ] Kiểm tra positive business task vẫn hoạt động khi chỉ chặn GUI.
-- [ ] Audit có decision, actor/job, owner, policy, target, timestamp.
-- [ ] Chỉ đánh dấu `VERIFIED_CLOSED` khi không còn đường truy cập trái căn cứ.
+- [ ] Human Joiners use named SSO identities, never shared service passwords.
+- [ ] Human Movers lose stale access to vaults, CI/CD, PAM, robots, and targets.
+- [ ] Human Leavers have personal accounts disabled, secret exposures assessed, and ownership transferred.
+- [ ] Never delete workloads retaining business purpose just because an owner left.
+- [ ] When services retire, revoke OS/cloud/DB/SCIM/OAuth keys/tokens/sessions.
+- [ ] Clean up direct grants, dynamic groups, and scheduled re-provisioning.
+- [ ] Read back targets and verify negative interactive access.
+- [ ] Test positive business tasks still run when only GUI login is blocked.
+- [ ] Audits capture decision, actor/job, owner, policy, target, and timestamp.
+- [ ] Mark `VERIFIED_CLOSED` only when no unjustified access paths remain.
 
-## 34. Bài tập tự kiểm tra
+## 34. Self-Check Exercises
 
-### 34.1. Bài A — Type 5 hay type 10?
+### 34.1. Exercise A — Type 5 or Type 10?
 
-Windows service dùng `svc-report` tạo logon type 5 trên app server, rồi cùng account xuất hiện logon type 10 từ workstation lạ. Hai event khác nhau ở đâu? Điều tra theo host/actor/exception và cách giữ service hoạt động khi chặn RDP.
+A Windows service using `svc-report` generates logon type 5 on an app server, then the same account appears as logon type 10 from an unfamiliar workstation. How do the two events differ? Investigate by host/actor/exception and explain how to keep the service running while blocking RDP.
 
-### 34.2. Bài B — Linux shell và API
+### 34.2. Exercise B — Linux Shell and APIs
 
-Một Linux service account có shell `nologin` nhưng API key của nó vẫn có quyền tạo admin trong hệ thống khác. Vì sao “không login shell được” chưa đạt least privilege? Thiết kế grant inventory và credential controls.
+A Linux service account has a `nologin` shell yet its API key still holds admin-creation permissions in another system. Why is "cannot log into a shell" short of least privilege? Design grant inventory and credential controls.
 
-### 34.3. Bài C — IdP và OAuth
+### 34.3. Exercise C — IdP and OAuth
 
-Một developer muốn để batch job đăng nhập web SSO bằng human username/password vì chưa biết OAuth client credentials. Hãy phân biệt interactive user flow, app-only token và MFA, rồi đề xuất kiến trúc đúng.
+A developer wants a batch job to sign into web SSO using human username/password because they are unfamiliar with OAuth client credentials. Distinguish interactive user flows, app-only tokens, and MFA, then propose the right architecture.
 
-### 34.4. Bài D — Unattended RPA
+### 34.4. Exercise D — Unattended RPA
 
-Bot phải xử lý invoice trong ERP chỉ có GUI. Nêu lý do ngoại lệ có thể hợp lệ, các controls cần có, cách tách maker/checker và cách truy vết job tới target transaction.
+A bot must process invoices in a GUI-only ERP. Explain when an exception can be valid, required controls, how to separate maker/checker, and how to trace jobs to target transactions.
 
-### 34.5. Bài E — Break-glass không phải service account
+### 34.5. Exercise E — Break-Glass Is Not a Service Account
 
-IdP đang offline. Người vận hành đề nghị dùng password của `svc-database-admin` vốn do ba jobs cùng dùng. Hãy đề xuất recovery path riêng có custody/audit, giải thích vì sao không chia credential service làm human login.
+The IdP is offline. An operator suggests using the password of `svc-database-admin`, shared by three jobs. Propose a separate recovery path with custody/audits and explain why service credentials should never become human logins.
 
-### 34.6. Bài F — Human Mover/Leaver
+### 34.6. Exercise F — Human Mover/Leaver
 
-Engineer sở hữu `billing-etl` chuyển nhóm rồi nghỉ, account workload vẫn được DB cho INSERT. Phải giữ/thu hồi những quyền nào? Khi nào rotate key và vì sao không tự xóa workload?
+The engineer owning `billing-etl` transfers teams and later leaves, while the workload account still holds DB INSERT rights. Which permissions must be kept vs. revoked? When should keys rotate and why not blindly delete the workload?
 
-### 34.7. Bài G — SCIM inactive
+### 34.7. Exercise G — SCIM Inactive
 
-Một connector gửi `active=false` cho User đại diện service account nhằm “chặn interactive login”. Service API lập tức lỗi. Sai lầm thiết kế ở đâu? Những policy nào mới chặn riêng GUI nhưng giữ service operation?
+A connector sends `active=false` for a User representing a service account to "block interactive login." The service API fails immediately. Where is the design flaw? Which policies block GUI selectively while preserving service operations?
 
-### 34.8. Bài H — Kubernetes token
+### 34.8. Exercise H — Kubernetes Tokens
 
-Pod dùng ServiceAccount `default` có cluster-admin; kẻ tấn công lấy token từ Pod. Vì sao Windows Deny RDP không giúp? Những kiểm soát issuer, audience, K8s RBAC, token projection, namespace và runtime nào cần có?
+A Pod uses the `default` ServiceAccount holding `cluster-admin`; an attacker extracts the token from the Pod. Why doesn't Windows Deny RDP help? Which issuer, audience, K8s RBAC, token projection, namespace, and runtime controls are needed?
 
-### 34.9. Bài I — Token còn sau hạn
+### 34.9. Exercise I — Tokens Outliving Expiry
 
-Interactive exception của robot hết lúc 17:00, nhưng browser session vẫn xử lý invoice lúc 18:00. Tại sao ticket EXPIRED chưa là VERIFIED_CLOSED? Đề xuất session termination và target negative test.
+A robot's interactive exception expires at 17:00, yet the browser session keeps processing invoices at 18:00. Why is an EXPIRED ticket not `VERIFIED_CLOSED`? Propose session termination and target negative tests.
 
-### 34.10. Bài J — SIEM detection
+### 34.10. Exercise J — SIEM Detection
 
-Security lập rule “mọi logon type 3 của svc_* đều là tấn công”, tạo hàng nghìn cảnh báo. Hãy giải thích khác biệt network/service/interactive logon và đề xuất rule sử dụng account classification, logon type 2/10, host, exception, owner và baseline.
+Security creates a rule "every logon type 3 of `svc_*` is an attack," flooding thousands of alerts. Explain network/service/interactive logon differences and design a rule using account classification, logon types 2/10, hosts, exceptions, owners, and baselines.
 
-### 34.11. Bài K — Shared credential
+### 34.11. Exercise K — Shared Credentials
 
-Ba workloads và hai nhân viên dùng cùng `svc-finance-admin` password. Một workload retired, một nhân viên Leaver. Hãy thiết kế tách principal, chuyển từng workload, rotate/revoke key và giữ business continuity.
+Three workloads and two employees share the `svc-finance-admin` password. One workload retires and one employee leaves. Design separating principals, migrating each workload, rotating/revoking keys, and preserving business continuity.
 
-### 34.12. Bài L — Đo hiệu quả
+### 34.12. Exercise L — Measuring Effectiveness
 
-Tổ chức báo đã chặn interactive cho 100% NHI trong IdP, nhưng local Windows accounts, RPA bots và SaaS local login không được inventory. Đây có phải coverage 100%? Hãy xây chỉ số dựa trên **multi-source NHI inventory và target-enforced verification**.
+An organization reports blocking interactive login for 100% of NHIs in its IdP, yet local Windows accounts, RPA bots, and SaaS local logins were never inventoried. Is this 100% coverage? Build metrics anchored in **multi-source NHI inventory and target-enforced verification**.
 
-**Điểm cần ghi nhớ:** **Interactive login của non-human account phải được xem là một khả năng rủi ro cần kiểm soát riêng**, không phải thuộc tính mặc định của mọi service identity. Phân biệt **interactive session** với **service/batch/network/API authentication**, bảo vệ **human attribution**, và **deny interactive by default** tại những điểm có thể enforce, nhưng giữ hoạt động machine-to-machine hợp lệ. Nếu legacy GUI/RPA hoặc break-glass thực sự cần login, dùng **account/đường truy cập riêng, approval, PAM/credential vault, scope, time limit, SoD và audit**. Trong vòng đời IAM **Joiner–Mover–Leaver**, phải thu hồi quyền của **người quản trị** khi không còn căn cứ, quản lý **workload owner** độc lập và đối soát IdP/SSO, SCIM, RBAC/ABAC, sessions/tokens/credentials tới khi **quyền thực tế ở target** đúng chính sách, tránh **shared access và residual privilege**.
-
+**Key point to remember:** **Interactive login on a non-human account must be treated as a risky capability requiring explicit control**, not a default property of every service identity. Distinguish **interactive sessions** from **service/batch/network/API authentication**, protect **human attribution**, and **deny interactive by default** wherever enforceable, while keeping legitimate machine-to-machine workflows running. When legacy GUI/RPA or break-glass genuinely needs login, use **dedicated accounts/paths, approvals, PAM/credential vaults, scopes, time limits, SoD, and auditing**. Across the **Joiner–Mover–Leaver** IAM lifecycle, revoke **human admin** rights when unjustified, manage **workload owners** independently, and reconcile IdP/SSO, SCIM, RBAC/ABAC, and sessions/tokens/credentials until **actual target access** matches policy, eliminating **shared access and residual privilege**.

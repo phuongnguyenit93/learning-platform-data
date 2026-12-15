@@ -1,141 +1,141 @@
-# Theo dõi quá hạn trong Security Remediation
+# Overdue Tracking in Security Remediation
 
-## 1. Theo dõi quá hạn là gì và vì sao cần thiết?
+## 1. What Is Overdue Tracking and Why Is It Essential?
 
-Trong chương trình **Security Assurance**, finding (phát hiện) có thể đến từ đánh giá rủi ro, kiểm thử bảo mật, rà soát cấu hình, quét lỗ hổng, pentest hoặc audit. Tạo ticket khắc phục mới chỉ là bước đầu: tổ chức cần biết **phát hiện nào đã vượt hạn cam kết, rủi ro còn tồn tại ở đâu, ai chịu trách nhiệm và quyết định tiếp theo là gì**.
+In a **Security Assurance** program, findings can originate from risk assessments, security testing, configuration reviews, vulnerability scans, penetration tests, or audits. Opening a remediation ticket is only the first step: the organization must know **which findings have exceeded committed deadlines, where risks persist, who is accountable, and what the next decision is**.
 
-**Theo dõi quá hạn (overdue tracking)** là quá trình xác định, ghi nhận, cảnh báo và leo thang các hành động khắc phục chưa hoàn thành đúng hạn. Kết quả phải có bằng chứng, có thể tái lập tại một thời điểm báo cáo và phục vụ cả vận hành lẫn kiểm toán.
+**Overdue tracking** is the process of identifying, recording, alerting on, and escalating remediation actions not completed on time. Results must be evidence-backed, reproducible at a reporting point in time, and useful for both operations and audits.
 
-Ví dụ: một ứng dụng công khai có lỗ hổng cho phép truy cập dữ liệu ngoài thẩm quyền. Nhóm phụ trách cam kết hoàn thành trước 17:00 ngày 24/11. Đến 12:00 ngày 28/11, bản vá chưa được kiểm chứng. Finding này đã quá hạn và rủi ro vẫn đang hiện hữu. Hệ thống cần nhận diện tình trạng ấy, gắn người chịu trách nhiệm, thông báo cấp có thẩm quyền và theo dõi biện pháp giảm thiểu tạm thời.
+For example: a public-facing application has a vulnerability permitting unauthorized data access. The responsible team commits to finishing before 17:00 on 24/11. By 12:00 on 28/11, the patch remains unverified. This finding is overdue and the risk remains live. The system must identify that status, bind the accountable owner, notify authorized tiers, and track interim risk-reduction measures.
 
-Trong chủ đề **Remediation**, theo dõi quá hạn là mắt xích nối *finding → cam kết xử lý → kết quả kiểm chứng → bằng chứng assurance*. Chỉ đếm số ticket đã đóng không cho thấy việc kiểm soát rủi ro có đúng thời hạn hay không.
+Within **Remediation**, overdue tracking links *finding → treatment commitment → verification result → assurance evidence*. Counting closed tickets alone fails to show whether risk controls occur on schedule.
 
-### Phân biệt các khái niệm
+### Distinguishing Concepts
 
-| Khái niệm | Ý nghĩa | Hệ quả khi báo cáo |
+| Concept | Meaning | Reporting Consequence |
 | --- | --- | --- |
-| `Due date` / hạn xử lý | Thời điểm cuối cùng phải hoàn tất theo cam kết hoặc chính sách | Cơ sở so sánh với thời điểm hiện tại |
-| `SLA` / thời hạn theo mức độ rủi ro | Quy tắc quy định khoảng thời gian xử lý được phép, ví dụ theo severity | Dùng để tính hoặc kiểm tra due date |
-| `Due soon` / sắp đến hạn | Chưa vượt hạn nhưng nằm trong cửa sổ cảnh báo | Cần nhắc việc trước khi phát sinh vi phạm |
-| `Overdue` / quá hạn | Đã qua due date, chưa có kết quả hoàn thành được công nhận | Phải theo dõi tồn đọng và leo thang |
-| `Historical SLA breach` / từng vi phạm hạn | Đã hoàn thành, nhưng thời điểm hoàn thành muộn hơn hạn cam kết | Vẫn phải hiện trong báo cáo tuân thủ lịch sử |
-| `Approved exception` / ngoại lệ được phê duyệt | Quyết định chấp nhận hoặc xử lý rủi ro theo cách khác trong phạm vi và thời gian rõ ràng | Báo cáo riêng; không đồng nghĩa đã vá xong |
-| `Aging` / tuổi tồn đọng | Thời gian finding đã tồn tại hoặc thời gian vượt hạn | Giúp ưu tiên backlog theo rủi ro và độ trễ |
+| `Due date` / remediation deadline | Final timestamp for completion per commitment or policy | Baseline compared against current time |
+| `SLA` / risk-tiered timeframe | Rule defining allowed remediation window, e.g., by severity | Used to calculate or verify due dates |
+| `Due soon` | Not yet past deadline, but inside the warning window | Prompts action before a breach occurs |
+| `Overdue` | Past due date without an accepted completion outcome | Must track backlog and escalate |
+| `Historical SLA breach` | Completed, yet verified completion timestamp exceeded committed deadline | Must still appear in historical compliance reports |
+| `Approved exception` | Decision to accept or handle risk differently within clear scope and duration | Report separately; does not mean patched |
+| `Aging` | Duration a finding has existed or elapsed past deadline | Helps prioritize backlog by risk and delay |
 
-## 2. Dữ liệu tối thiểu cho mỗi finding
+## 2. Minimum Data for Each Finding
 
-Một finding phải được quản lý như đối tượng có định danh ổn định, lịch sử và quan hệ với tài sản chịu ảnh hưởng.
+Every finding must be managed as an object with stable identity, history, and links to affected assets.
 
-| Nhóm dữ liệu | Trường gợi ý | Mục đích |
+| Data Group | Suggested Fields | Purpose |
 | --- | --- | --- |
-| Định danh | `finding_id`, nguồn phát hiện, liên kết ticket | Tránh đếm trùng khi đồng bộ nhiều công cụ |
-| Bối cảnh rủi ro | Tài sản/dịch vụ, mức độ nghiêm trọng, mức phơi nhiễm, ảnh hưởng kinh doanh | Xác định thứ tự xử lý |
-| Trách nhiệm | `remediation_owner`, `risk_owner`, nhóm vận hành, người phê duyệt | Đảm bảo có người chịu trách nhiệm hành động và quyết định rủi ro |
-| Mốc thời gian | `discovered_at`, `created_at`, `original_due_at`, `effective_due_at`, `verified_at` | Tính hạn, theo dõi thay đổi và báo cáo đúng |
-| Tiến độ | Trạng thái, hành động kế tiếp, ETA, nguyên nhân chậm, phụ thuộc | Phát hiện bế tắc và chuẩn bị leo thang |
-| Bằng chứng | Kết quả quét lại, pull request, bản ghi triển khai, kết quả kiểm thử, người xác nhận | Chứng minh rủi ro đã được xử lý |
-| Ngoại lệ | Loại ngoại lệ, người phê duyệt, lý do, biện pháp bù trừ, hạn hết hiệu lực | Kiểm soát rủi ro khi chưa thể khắc phục |
-| Truy vết | Mốc đổi owner/due date/status, người thực hiện, thời điểm, lý do | Cho phép audit tái dựng quyết định |
+| Identity | `finding_id`, detection source, ticket link | Avoid double counting when syncing multiple tools |
+| Risk context | Asset/service, severity, exposure, business impact | Determine treatment ordering |
+| Accountability | `remediation_owner`, `risk_owner`, ops team, approver | Ensure clear ownership of action and risk decisions |
+| Timestamps | `discovered_at`, `created_at`, `original_due_at`, `effective_due_at`, `verified_at` | Compute deadlines, track edits, and report accurately |
+| Progress | Status, next action, ETA, delay cause, dependencies | Spot bottlenecks and prepare escalations |
+| Evidence | Rescan results, pull requests, deployment records, test outcomes, verifier | Prove risk was addressed |
+| Exceptions | Exception type, approver, rationale, compensating control, expiry | Control risk when immediate fix is impossible |
+| Auditability | Owner/due-date/status change events, actor, timestamp, rationale | Let audits reconstruct decisions |
 
-Nên chuẩn hóa múi giờ khi lưu và so sánh thời gian (chẳng hạn lưu UTC, hiển thị theo múi giờ người dùng). Đừng chỉ lưu ngày mà không xác định thời điểm kết thúc của ngày: “hạn 28/11” có thể được hiểu khác nhau ở các hệ thống.
+Standardize timezones when storing and comparing timestamps (such as storing UTC and displaying local user timezones). Never store only a date without defining end-of-day semantics: "due 28/11" can be interpreted differently across systems.
 
-`original_due_at` là mốc gốc cần được **giữ bất biến**. `effective_due_at` là mốc tác nghiệp đang có hiệu lực sau khi một thay đổi hợp lệ được phê duyệt. Báo cáo nên hiển thị cả hai để không làm mất dấu trễ hạn bằng cách lùi ngày trong ticket.
+`original_due_at` is the baseline timestamp that must stay **immutable**. `effective_due_at` is the active operational deadline after a valid change is approved. Reports should display both so pushing ticket dates cannot hide lateness.
 
-## 3. Quy tắc xác định và phân loại quá hạn
+## 3. Rules for Identifying and Classifying Overdue Items
 
-### 3.1. Thiết lập hạn theo rủi ro
+### 3.1. Setting Risk-Based Deadlines
 
-Thời hạn có thể đến từ chính sách nội bộ hoặc cam kết trong kế hoạch khắc phục. Bảng sau **chỉ minh họa**, không phải SLA bắt buộc của mọi tổ chức:
+Deadlines may derive from internal policy or commitments in a remediation plan. The table below is **illustrative only**, not a mandatory SLA for every organization:
 
-| Mức độ finding | SLA minh họa từ thời điểm xác nhận | Cách giám sát |
+| Finding Level | Illustrative SLA from Confirmation | Monitoring Approach |
 | --- | --- | --- |
-| Critical | 7 ngày lịch | Cảnh báo ngay khi phát hiện, theo dõi mỗi ngày và leo thang nhanh |
-| High | 30 ngày lịch | Theo dõi thường xuyên, cảnh báo trước hạn |
-| Medium | 60 ngày lịch | Theo dõi theo chu kỳ và kiểm soát backlog |
-| Low | 90 ngày lịch | Rà soát định kỳ, gộp vào kế hoạch bảo trì phù hợp |
+| Critical | 7 calendar days | Alert upon discovery, track daily, and escalate rapidly |
+| High | 30 calendar days | Regular tracking, pre-deadline warnings |
+| Medium | 60 calendar days | Periodic tracking and backlog control |
+| Low | 90 calendar days | Periodic review, fold into suitable maintenance plans |
 
-Chính sách thực tế phải quy định rõ điểm bắt đầu tính SLA (phát hiện hay xác nhận), ngày lịch hay ngày làm việc, giờ kết thúc, kỳ nghỉ, phạm vi áp dụng, ngoại lệ và cách xử lý tài sản không thể vá ngay. Mức độ nghiêm trọng kỹ thuật chỉ là một đầu vào; tài sản quan trọng, khả năng khai thác thực tế, mức phơi nhiễm Internet và tác động kinh doanh cũng có thể yêu cầu hạn ngắn hơn.
+Real policies must specify SLA start trigger (detection vs. confirmation), calendar vs. business days, end-of-day cutoff, holidays, applicability scope, exceptions, and handling for unpatchable assets. Technical severity is only one input; critical assets, real exploitability, internet exposure, and business impact may demand shorter deadlines.
 
-### 3.2. Quy tắc xác định trạng thái tại thời điểm báo cáo
+### 3.2. Status Classification Rules at Report Time
 
-Gọi `as_of` là thời điểm chốt báo cáo và `due_at` là hạn có hiệu lực:
+Let `as_of` be the reporting cutoff timestamp and `due_at` the effective deadline:
 
-- **Chưa quá hạn:** finding còn mở và `as_of <= due_at`.
-- **Quá hạn hiện tại:** finding chưa được xác minh hoàn thành, `as_of > due_at` và không nằm trong ngoại lệ hợp lệ theo chính sách đã công bố.
-- **Hoàn thành trễ:** finding đã được xác minh hoàn thành, nhưng `verified_at > due_at` tại kỳ SLA tương ứng.
-- **Ngoại lệ còn hiệu lực:** được phê duyệt trước hoặc theo đúng quy trình, có phạm vi, người chịu trách nhiệm và thời hạn hết hiệu lực. Cần theo dõi ở hàng đợi ngoại lệ riêng.
-- **Thiếu hạn xử lý:** không đủ dữ liệu để kết luận quá hạn; phải đưa vào hàng đợi lỗi chất lượng dữ liệu, không mặc nhiên coi là đạt SLA.
+- **Not overdue:** finding is open and `as_of <= due_at`.
+- **Currently overdue:** finding lacks verified completion, `as_of > due_at`, and falls outside valid approved exceptions per published policy.
+- **Completed late:** finding achieved verified completion, yet `verified_at > due_at` for the applicable SLA term.
+- **Active exception:** approved upfront or per workflow, with scope, accountable owner, and expiration date. Track in a dedicated exception queue.
+- **Missing deadline:** insufficient data to determine overdue status; route to a data-quality error queue, never default to SLA compliant.
 
-Quy tắc nên quy định rõ hoàn thành có nghĩa gì. Đối với finding cần kiểm chứng kỹ thuật, việc developer đẩy code hoặc đánh dấu “đã sửa” thường **chưa đủ**. Mốc hoàn thành dùng cho SLA có thể là thời điểm kiểm tra lại thành công và được chấp nhận; phải áp dụng thống nhất theo loại finding.
+Rules should define what completion means. For findings requiring technical verification, developer code pushes or marking "fixed" are usually **insufficient**. The SLA completion milestone may be when retesting passes and is accepted; apply consistently by finding class.
 
-Có thể đo độ trễ theo giờ chính xác và hiển thị số ngày quy đổi:
+Lateness can be measured precisely in hours and displayed as converted days:
 
 ```text
-overdue_hours = max(0, (as_of - due_at) / 1 giờ)
+overdue_hours = max(0, (as_of - due_at) / 1 hour)
 overdue_days  = ceil(overdue_hours / 24)
 ```
 
-Công thức trên dùng **ngày lịch 24 giờ**; nếu chính sách sử dụng ngày làm việc thì cần hàm lịch làm việc riêng. Đối với ticket đóng trễ, thay `as_of` bằng `verified_at` để tính số giờ vi phạm trong lịch sử. Cần công bố quy tắc làm tròn vì một phút quá hạn sẽ thành một ngày nếu dùng `ceil`.
+This formula uses **24-hour calendar days**; if policy uses business days, apply a dedicated business-calendar function. For late closures, replace `as_of` with `verified_at` to calculate historical breach hours. Publish rounding rules explicitly, since one minute overdue becomes one day under `ceil`.
 
-### 3.3. Không đánh đồng trạng thái ticket với kết quả assurance
+### 3.3. Never Equate Ticket Status with Assurance Outcomes
 
-Ví dụ một vòng đời thường gặp:
+Example of a common lifecycle:
 
 ```mermaid
 flowchart TD
-    A["Finding được xác nhận"] --> B["Gán owner, đánh giá rủi ro và đặt hạn"]
-    B --> C["Khắc phục và cập nhật tiến độ"]
-    C --> D["Kiểm chứng hiệu quả"]
-    D -->|"Đạt"| E["Đóng finding cùng bằng chứng"]
-    D -->|"Chưa đạt"| C
-    B --> F{"Còn mở và đã qua hạn?"}
-    F -->|"Có"| G["Ghi nhận quá hạn và leo thang"]
-    F -->|"Chưa"| H["Nhắc trước hạn và theo dõi"]
+    A["Finding confirmed"] --> B["Assign owner, assess risk, and set deadline"]
+    B --> C["Remediate and update progress"]
+    C --> D["Verify effectiveness"]
+    D -->|"Passed"| E["Close finding with evidence"]
+    D -->|"Failed"| C
+    B --> F{"Open and past due?"}
+    F -->|"Yes"| G["Record overdue and escalate"]
+    F -->|"No"| H["Pre-deadline reminder and track"]
     G --> C
-    B --> I{"Có ngoại lệ được phê duyệt?"}
-    I -->|"Có"| J["Theo dõi biện pháp bù trừ và hạn ngoại lệ"]
-    J -->|"Hết hiệu lực, chưa xử lý"| G
+    B --> I{"Approved exception exists?"}
+    I -->|"Yes"| J["Monitor compensating controls and expiry"]
+    J -->|"Expired, unresolved"| G
 ```
 
-Các trạng thái nên có ý nghĩa rõ:
+Statuses need crisp meanings:
 
-- `OPEN`: finding được xác nhận, chưa bắt đầu xử lý.
-- `IN_PROGRESS`: đang thực hiện kế hoạch khắc phục.
-- `PENDING_VERIFICATION`: đã triển khai, đang chờ kiểm tra độc lập hoặc bước xác minh theo quy trình.
-- `CLOSED_VERIFIED`: kiểm chứng đạt và bằng chứng được gắn vào hồ sơ.
-- `EXCEPTION_APPROVED`: ngoại lệ/rủi ro đã được cấp thẩm quyền phê duyệt, đang được giám sát riêng; không thể hiện rằng lỗ hổng đã hết.
-- `INVALIDATED`: phát hiện bị bác bỏ có căn cứ (chẳng hạn false positive), có bằng chứng và phê duyệt phù hợp.
+- `OPEN`: finding confirmed, remediation not yet started.
+- `IN_PROGRESS`: actively executing the remediation plan.
+- `PENDING_VERIFICATION`: deployed, awaiting independent check or workflow verification.
+- `CLOSED_VERIFIED`: verification passed and evidence attached to record.
+- `EXCEPTION_APPROVED`: exception/risk approved by authority and tracked separately; does not indicate the vulnerability is gone.
+- `INVALIDATED`: finding validly refuted (e.g., false positive) with evidence and proper approval.
 
-Một ticket `PENDING_VERIFICATION` vẫn có thể quá hạn. Nếu finding được mở lại vì cách sửa không hiệu quả, phải ghi nhận sự kiện reopen và quy tắc tính SLA cho chu kỳ mới; không xóa lịch sử đã đóng hay vi phạm trước đó.
+A `PENDING_VERIFICATION` ticket can still go overdue. If a finding reopens because the fix was ineffective, log the reopen event and SLA calculation rule for the new cycle—never erase prior closure or breach history.
 
-## 4. Cảnh báo, leo thang và xử lý khi quá hạn
+## 4. Alerts, Escalation, and Action on Overdue Items
 
-Theo dõi chỉ có giá trị khi dẫn đến hành động cụ thể. Quy trình vận hành có thể tổ chức theo nhịp:
+Tracking has value only when driving concrete action. Operational cadence can follow these stages:
 
-1. **Trước hạn:** gửi thông báo cho remediation owner với số ngày còn lại, mức rủi ro, hành động kế tiếp và các blocker; yêu cầu cập nhật ETA có căn cứ.
-2. **Vừa quá hạn:** ghi nhận sự kiện `SLA_BREACHED`, lưu snapshot và thông báo chủ finding, quản lý trực tiếp, đầu mối security assurance.
-3. **Quá hạn kéo dài:** leo thang theo mức rủi ro và thời gian; yêu cầu kế hoạch phục hồi có owner, mốc, biện pháp giảm thiểu và quyết định xử lý phụ thuộc.
-4. **Nguy cơ cao tức thời:** nếu có khả năng bị khai thác hoặc ảnh hưởng nghiêm trọng, cân nhắc biện pháp giảm phơi nhiễm (chặn truy cập, vô hiệu hóa tính năng, tăng giám sát, cô lập dịch vụ) theo quy trình incident/change phù hợp.
-5. **Sau khi hoàn thành:** kiểm tra độc lập, đóng bằng bằng chứng và vẫn giữ sự kiện vi phạm SLA trong báo cáo lịch sử.
+1. **Before due:** notify remediation owner with days left, risk tier, next action, and blockers; require a justified ETA update.
+2. **Newly overdue:** log `SLA_BREACHED` event, save snapshot, and notify finding owner, direct manager, and security assurance lead.
+3. **Prolonged overdue:** escalate by risk level and duration; demand a recovery plan with owner, milestones, interim mitigations, and dependency decisions.
+4. **Immediate high risk:** if exploitability or severe impact threatens, consider exposure-reduction actions (blocking access, disabling features, increasing monitoring, isolating services) under appropriate incident/change flows.
+5. **Post-completion:** independent check, close with evidence, and preserve the SLA breach event in historical reports.
 
-Ví dụ ma trận leo thang nội bộ (cần điều chỉnh theo chính sách và mức độ criticality):
+Example internal escalation matrix (adjust to policy and criticality):
 
-| Mốc | Người nhận/đầu mối | Hành động cần có |
+| Milestone | Recipient / Focal Point | Required Action |
 | --- | --- | --- |
-| Trước hạn 7 ngày | Remediation owner | Xác nhận tiến độ, rủi ro và khả năng đạt hạn |
-| Ngày đầu quá hạn | Owner + trưởng nhóm | Lý do trễ, ETA mới, tác động, kế hoạch khắc phục |
-| Quá hạn từ 3 ngày | Quản lý dịch vụ + Security Assurance | Xác nhận ưu tiên, tháo gỡ blocker, quyết định biện pháp tạm thời |
-| Quá hạn từ 7 ngày | Risk owner + cấp quản trị được chỉ định | Xem xét rủi ro tồn dư, nguồn lực, quyết định và thời hạn xử lý |
+| 7 days before due | Remediation owner | Confirm progress, risks, and ability to hit deadline |
+| Day 1 overdue | Owner + team lead | Delay rationale, new ETA, impact, recovery plan |
+| 3+ days overdue | Service manager + Security Assurance | Confirm priority, clear blockers, decide interim measures |
+| 7+ days overdue | Risk owner + designated governance tier | Review residual risk, resourcing, decision, and fix date |
 
-Với finding Critical, ngưỡng leo thang có thể nhanh hơn đáng kể. Không nên để một ma trận cứng khiến finding rủi ro cao phải chờ đủ 7 ngày mới được chú ý.
+For Critical findings, escalation thresholds should fire far faster. Never let a rigid matrix leave high-risk findings waiting 7 days for attention.
 
-Mỗi cảnh báo cần chứa `finding_id`, tài sản, severity, chủ sở hữu, due date, số giờ/ngày quá hạn, hành động bắt buộc, hạn phản hồi và liên kết bằng chứng. Thiết lập chống gửi trùng, nhưng đừng làm mất cảnh báo cấp cao khi rủi ro tăng hoặc khi ngoại lệ hết hiệu lực.
+Every alert should include `finding_id`, asset, severity, owner, due date, overdue hours/days, required action, response deadline, and evidence link. Deduplicate noisy repeats without suppressing high-priority alerts when risk rises or exceptions expire.
 
-## 5. Gia hạn và chấp nhận rủi ro có kiểm soát
+## 5. Controlled Extensions and Risk Acceptance
 
-Đổi ngày đến hạn trực tiếp trong ticket có thể làm chỉ số trông đẹp hơn dù thời gian phơi nhiễm tăng. Việc gia hạn phải có **yêu cầu, lý do, đánh giá ảnh hưởng, người phê duyệt có thẩm quyền, hạn mới và nhật ký thay đổi**.
+Directly editing due dates inside tickets makes metrics look prettier even as exposure grows. Extensions require **request, rationale, impact evaluation, authorized approver, new deadline, and change log**.
 
-Ví dụ sự kiện thay đổi được lưu trong hệ thống (dữ liệu minh họa):
+Example change event stored in the system (illustrative data):
 
 ```json
 {
@@ -145,37 +145,37 @@ Ví dụ sự kiện thay đổi được lưu trong hệ thống (dữ liệu m
   "new_due_at": "2026-11-30T17:00:00+07:00",
   "approved_at": "2026-11-24T09:30:00+07:00",
   "approved_by_role": "Risk Owner",
-  "reason": "Phụ thuộc lịch bảo trì hệ thống lõi",
-  "compensating_control": "Hạn chế truy cập từ Internet và tăng cảnh báo",
+  "reason": "Depends on core system maintenance window",
+  "compensating_control": "Restrict internet access and heighten alerting",
   "evidence_ref": "CHANGE-205"
 }
 ```
 
-Trong báo cáo có thể hiển thị đồng thời: **hạn gốc**, **hạn đang được phê duyệt**, **số lần đổi hạn**, **thời gian phơi nhiễm kéo dài** và **tình trạng đạt/trễ so với hạn gốc**. Việc gia hạn không được âm thầm xóa vi phạm đã phát sinh.
+Reports can simultaneously show: **original deadline**, **current approved deadline**, **extension count**, **extended exposure duration**, and **on-time/late status against original deadline**. Extending never silently erases prior breaches.
 
-Nếu tổ chức chấp nhận rủi ro hoặc phê duyệt ngoại lệ:
+If accepting risk or approving an exception:
 
-- Phải ghi rõ phạm vi, tài sản, tác động, người có thẩm quyền, ngày phê duyệt, ngày hết hiệu lực, lý do và biện pháp kiểm soát bù trừ.
-- Ngoại lệ có hiệu lực có thể được loại khỏi **hàng đợi quá hạn tác nghiệp** theo chính sách, nhưng vẫn phải nằm trong **báo cáo rủi ro còn mở/ngoại lệ**. Không được tính là finding đã khắc phục thành công.
-- Khi ngoại lệ hết hiệu lực, phải cảnh báo và đánh giá lại ngay. Nếu finding chưa được xử lý và hạn vẫn đã qua, nó quay vào hàng đợi quá hạn theo quy tắc đã công bố.
-- Không tự động “dừng đồng hồ SLA” vì ticket chuyển sang `BLOCKED` hoặc đang đợi vendor. Cơ chế tạm dừng, nếu có, phải được chính sách quy định và ghi bằng chứng.
+- Clearly record scope, assets, impact, authorized approver, approval date, expiry date, rationale, and compensating controls.
+- Active exceptions may exit the **operational overdue queue** per policy, yet must remain in **open risk/exception reports**. Never count as successfully remediated.
+- Upon expiration, alert and re-evaluate immediately. If still unfixed and past deadline, return it to the overdue queue per published rules.
+- Never auto-"pause the SLA clock" simply because a ticket moves to `BLOCKED` or awaits a vendor. Clock pauses, if allowed, must be policy-defined and evidence-backed.
 
-## 6. Ví dụ phân loại tại một thời điểm cụ thể
+## 6. Classification Example at a Point in Time
 
-Chốt dữ liệu lúc **12:00 ngày 28/11/2026 (UTC+07:00)**; các mốc đều theo cùng múi giờ. Giả sử chính sách sử dụng ngày lịch và chỉ công nhận hoàn thành sau bước kiểm chứng.
+Cutoff timestamp **12:00 on 28/11/2026 (UTC+07:00)**; all timestamps share the same timezone. Assume policy uses calendar days and recognizes completion only after verification.
 
-| Finding | Hạn xử lý | Tình trạng tại thời điểm chốt | Kết luận |
+| Finding | Due Date | Status at Cutoff | Conclusion |
 | --- | --- | --- | --- |
-| `R-101`, Critical, ứng dụng công khai | 24/11, 17:00 | Đang xử lý, chưa có bằng chứng kiểm chứng | **Quá hạn 3 ngày 19 giờ**; hiển thị 4 ngày nếu làm tròn lên |
-| `R-102`, High, cấu hình IAM | 28/11, 17:00 | Đang xử lý, còn 5 giờ tới hạn | **Chưa quá hạn**; cần cảnh báo sát hạn |
-| `R-103`, Medium, thiếu kiểm soát truy cập | 20/11, 17:00 | Ngoại lệ được phê duyệt, hết hiệu lực 05/12, 17:00 | **Rủi ro còn mở trong danh sách ngoại lệ**; theo chính sách ví dụ, chưa đưa vào queue quá hạn tác nghiệp |
-| `R-104`, High, cấu hình lưu trữ | 22/11, 17:00 | Đã xác minh khắc phục lúc 23/11, 08:00 | **Đã đóng nhưng vi phạm hạn 15 giờ**; vẫn ghi nhận SLA breach lịch sử |
+| `R-101`, Critical, public application | 24/11, 17:00 | In progress, no verification evidence | **Overdue 3 days 19 hours**; displays 4 days if rounded up |
+| `R-102`, High, IAM configuration | 28/11, 17:00 | In progress, 5 hours remaining | **Not overdue**; trigger due-soon alert |
+| `R-103`, Medium, missing access control | 20/11, 17:00 | Approved exception, expires 05/12, 17:00 | **Open risk in exception list**; per example policy, excluded from operational overdue queue |
+| `R-104`, High, storage configuration | 22/11, 17:00 | Remediation verified at 23/11, 08:00 | **Closed, yet breached deadline by 15 hours**; preserve historical SLA breach |
 
-Trong ví dụ này có **1 finding quá hạn hiện tại / 2 finding còn mở chịu SLA thông thường = 50%**. `R-103` được báo cáo riêng là ngoại lệ còn hiệu lực; `R-104` thuộc thống kê đóng trễ trong quá khứ. Chỉ số 50% phải đi cùng định nghĩa mẫu số; nếu trộn ngoại lệ, ticket đã đóng và ticket đang hoạt động vào một mẫu số, người đọc có thể hiểu sai mức độ kiểm soát.
+Here there is **1 currently overdue finding / 2 open findings under standard SLA = 50%**. `R-103` reports separately as an active exception; `R-104` belongs to historical late-closure stats. The 50% figure must accompany its denominator definition; mixing exceptions, closed tickets, and active tickets into one denominator misleads readers on control posture.
 
-## 7. Tự động hóa truy vấn và phát hiện sai lệch
+## 7. Automating Queries and Detecting Discrepancies
 
-Một hệ thống có thể tính danh sách quá hạn từ snapshot bất biến hoặc truy vấn cơ sở dữ liệu. Ví dụ **PostgreSQL**, giả sử đã có bảng `remediation_findings` chứa các trường như mô tả (tên bảng, trạng thái chỉ là mẫu):
+A system can compute overdue lists from immutable snapshots or database queries. **PostgreSQL** example assuming table `remediation_findings` holds the described fields (table and status names are samples):
 
 ```sql
 WITH params AS (
@@ -203,79 +203,79 @@ WHERE f.due_at IS NOT NULL
 ORDER BY f.due_at ASC, f.severity ASC;
 ```
 
-**Giới hạn của truy vấn:** Đây là logic minh họa cho danh sách quá hạn hiện tại. Trong triển khai thật cần làm rõ trạng thái `NULL`, quyền thay đổi hạn, ngoại lệ được phê duyệt hợp lệ, mức severity và các trạng thái tái mở. Kết quả ở `as_of` quá khứ phải dựa trên **lịch sử sự kiện/snapshot tương ứng**, không thể chỉ truy vấn trạng thái hiện tại rồi suy ngược thời gian.
+**Query limitations:** This illustrates current overdue listing logic. Real deployments must handle `NULL` states, due-date edit permissions, valid approved exceptions, severity tiers, and reopen states. Querying a past `as_of` must read **corresponding event histories/snapshots**, not merely query current state backward.
 
-Nên chạy thêm các quy tắc chất lượng dữ liệu để phát hiện:
+Run additional data-quality checks to catch:
 
-- Finding chưa đóng nhưng thiếu `due_at` hoặc `remediation_owner`.
-- `verified_at` có giá trị nhưng thiếu bằng chứng kiểm chứng hoặc người xác nhận.
-- `effective_due_at` thay đổi mà thiếu sự kiện/phê duyệt.
-- Ngoại lệ còn được tính là hợp lệ dù đã hết hạn hoặc thiếu ngày hết hiệu lực.
-- Hai hệ thống cùng ghi nhận một finding nhưng sai lệch trạng thái hoặc tài sản.
-- Finding Critical tồn tại lâu mà không có cập nhật tiến độ và biện pháp giảm thiểu.
+- Open findings missing `due_at` or `remediation_owner`.
+- Populated `verified_at` lacking verification evidence or verifier.
+- Changed `effective_due_at` lacking an approval event.
+- Exceptions still treated as valid after expiring or lacking expiration dates.
+- Two systems recording the same finding with conflicting statuses or assets.
+- Critical findings lingering without progress updates or interim mitigations.
 
-Tự động hóa nên đối chiếu ticket với nguồn kỹ thuật (scanner, test report, cấu hình thực tế) và nguồn tài sản (CMDB/asset inventory). Một bản vá được merge nhưng chưa triển khai lên sản xuất không nên tự động được xem là đã xử lý rủi ro của hệ thống đang vận hành.
+Automation should cross-check tickets against technical sources (scanners, test reports, live configs) and asset sources (CMDB/asset inventory). A patch merged in code yet undeployed to production must never auto-mark production risk as resolved.
 
-## 8. Dashboard và các chỉ số theo dõi
+## 8. Dashboards and Tracking Metrics
 
-Các chỉ số hữu ích cho Security Assurance gồm:
+Useful metrics for Security Assurance include:
 
-| Chỉ số | Cách tính/đọc | Lưu ý |
+| Metric | How to Compute / Read | Notes |
 | --- | --- | --- |
-| `Overdue count` | Số finding còn mở và quá hạn tại `as_of` | Nên phân nhóm severity, tài sản và đơn vị |
-| `Overdue rate` | Số finding quá hạn / số finding còn mở thuộc tập SLA áp dụng | Công bố rõ cách xử lý ngoại lệ và dữ liệu thiếu |
-| `Overdue aging` | Trung vị, P95 hoặc phân nhóm 1–7, 8–30, >30 ngày quá hạn | Giúp tìm tồn đọng kéo dài |
-| `High/Critical overdue` | Số và thời gian quá hạn của finding rủi ro cao | Ưu tiên theo phơi nhiễm và tác động thực tế |
-| `SLA breach on closure` | Số finding xác minh hoàn thành sau due date / số finding đóng trong kỳ | Tránh “xóa lịch sử” khi backlog giảm |
-| `Extension/exception exposure` | Số lần gia hạn, số ngoại lệ đang hoạt động và sắp hết hiệu lực | Theo dõi rủi ro được trì hoãn |
-| `Reopen rate` | Tỷ lệ finding đã đóng bị mở lại trong kỳ | Phát hiện chất lượng khắc phục thấp |
-| `Evidence completeness` | Tỷ lệ finding đóng có bằng chứng kiểm chứng đạt yêu cầu | Đo khả năng chứng minh hiệu quả kiểm soát |
+| `Overdue count` | Open overdue findings at `as_of` | Group by severity, asset, and unit |
+| `Overdue rate` | Overdue findings / open findings under applicable SLA | Disclose handling of exceptions and missing data |
+| `Overdue aging` | Median, P95, or buckets 1–7, 8–30, >30 days overdue | Exposes long-lingering backlogs |
+| `High/Critical overdue` | Count and overdue duration of high-risk findings | Prioritize by real exposure and impact |
+| `SLA breach on closure` | Findings verified post-due-date / findings closed in period | Avoids "erasing history" as backlog shrinks |
+| `Extension/exception exposure` | Extension counts, active exceptions, and expiring soon | Tracks deferred risk |
+| `Reopen rate` | Share of closed findings reopened in period | Catches poor remediation quality |
+| `Evidence completeness` | Share of closed findings meeting verification evidence rules | Measures ability to prove control effectiveness |
 
-Với độ trễ lớn, trung vị có thể che giấu một nhóm finding rất lâu chưa xử lý; do đó cần xem cả P95 hoặc bucket tuổi. Chỉ số tổng cộng cũng dễ che mức rủi ro của vài tài sản trọng yếu: nên lọc theo dịch vụ công khai, dữ liệu nhạy cảm, môi trường production và mức criticality.
+With heavy skew, medians can hide a cluster of very old unresolved items; inspect P95 or age buckets too. Aggregate numbers also hide risk on a few critical assets: filter by public-facing services, sensitive data, production, and criticality.
 
-Dashboard hiệu quả thường có ba góc nhìn: **vận hành** (ai cần làm gì hôm nay), **quản lý rủi ro** (đâu là phơi nhiễm tồn dư và các quyết định ngoại lệ), **kiểm toán** (bằng chứng, thời gian, người phê duyệt, vi phạm lịch sử). Số liệu nên ghi thời điểm chốt và phiên bản quy tắc tính.
+Effective dashboards serve three views: **operations** (who acts today), **risk management** (residual exposure and exception decisions), and **audit** (evidence, timestamps, approvers, historical breaches). Metrics should show cutoff timestamps and rule versions.
 
-## 9. Quy trình kiểm soát định kỳ và bằng chứng
+## 9. Periodic Control Workflow and Evidence
 
-Một nhịp vận hành tham khảo:
+A reference operational cadence:
 
-1. **Hằng ngày:** đồng bộ nguồn finding, chuẩn hóa owner/due date, tính tập sắp hạn và quá hạn, gửi thông báo đúng người, ghi snapshot.
-2. **Trong buổi triage:** xem từng finding rủi ro cao, xác nhận lý do trễ, phụ thuộc, ảnh hưởng, ETA và biện pháp giảm thiểu; tạo hành động có người chịu trách nhiệm.
-3. **Hằng tuần:** Security Assurance cùng service owner rà soát backlog, các ngoại lệ sắp hết hiệu lực, ticket bị mở lại và sai lệch dữ liệu.
-4. **Hằng tháng hoặc theo kỳ quản trị:** báo cáo xu hướng, các vi phạm kéo dài, thời gian phơi nhiễm, tỷ lệ hoàn thành đúng hạn, điểm nghẽn và quyết định phân bổ nguồn lực.
-5. **Khi hoàn thành:** thu thập bằng chứng kỹ thuật, kiểm chứng lại, ghi thời điểm xác nhận, cập nhật trạng thái, giữ lịch sử SLA và xuất báo cáo có thể truy vết.
+1. **Daily:** sync finding sources, normalize owners/due dates, compute due-soon and overdue cohorts, notify right owners, capture snapshot.
+2. **During triage:** inspect high-risk findings, confirm delay reasons, dependencies, impacts, ETAs, and mitigations; assign owned actions.
+3. **Weekly:** Security Assurance and service owners review backlogs, expiring exceptions, reopened tickets, and data discrepancies.
+4. **Monthly or per governance cycle:** report trends, prolonged breaches, exposure durations, on-time rates, bottlenecks, and resourcing decisions.
+5. **At completion:** collect technical evidence, retest, log verification timestamp, update status, preserve SLA history, and export traceable reports.
 
-Bộ bằng chứng cho một finding quá hạn nên trả lời được: **ai phát hiện, tại sao có hạn này, đến thời điểm nào chưa xử lý, ai nhận cảnh báo, quyết định gì đã được đưa ra, biện pháp tạm thời nào có hiệu lực và cuối cùng việc sửa được xác minh ra sao**.
+The evidence pack for an overdue finding should answer: **who found it, why this deadline, through when was it unresolved, who got alerted, what decisions were made, which interim measures worked, and how the final fix was verified**.
 
-Có thể lưu các sự kiện `FINDING_CONFIRMED`, `OWNER_ASSIGNED`, `DUE_DATE_APPROVED`, `SLA_BREACHED`, `ESCALATED`, `EXCEPTION_APPROVED`, `EXCEPTION_EXPIRED`, `VERIFICATION_PASSED` và `CLOSED`. Mỗi sự kiện có thời điểm, tác nhân và tham chiếu bằng chứng. Quyền sửa và xóa nhật ký cần được kiểm soát để giữ tính tin cậy cho audit.
+Event logs can track `FINDING_CONFIRMED`, `OWNER_ASSIGNED`, `DUE_DATE_APPROVED`, `SLA_BREACHED`, `ESCALATED`, `EXCEPTION_APPROVED`, `EXCEPTION_EXPIRED`, `VERIFICATION_PASSED`, and `CLOSED`. Each event stores timestamp, actor, and evidence ref. Control edit/delete permissions on logs to preserve audit trust.
 
-## 10. Những sai lầm thường gặp và cách phòng tránh
+## 10. Common Mistakes and How to Prevent Them
 
-**Đổi due date để hết đỏ dashboard.** Việc thay đổi ngày trực tiếp khiến thống kê quá hạn giảm giả tạo. Giải pháp: lưu hạn gốc, chỉ cho thay hạn có phê duyệt, báo cáo đồng thời cả hạn gốc và hạn được duyệt.
+**Editing due dates to clear red dashboards.** Directly altering dates artificially drops overdue counts. Fix: preserve original deadlines, permit edits only with approval, report original and approved deadlines side by side.
 
-**Đóng ticket ngay khi code được merge.** Cách sửa có thể chưa chạy trong môi trường mục tiêu hoặc chưa xử lý hết các đường tấn công. Giải pháp: xác định tiêu chí kiểm chứng, ghi bằng chứng triển khai và quét/kiểm thử lại phù hợp.
+**Closing tickets on code merge.** The fix may not run in the target environment or cover all attack paths. Fix: set verification criteria, record deployment proof, and re-scan/retest appropriately.
 
-**Ngoại lệ vô thời hạn.** Chấp nhận rủi ro lâu dài nhưng thiếu ngày hết hạn làm mất động lực xử lý. Giải pháp: mọi ngoại lệ phải có scope, owner, người phê duyệt, biện pháp kiểm soát và lịch đánh giá lại.
+**Indefinite exceptions.** Accepting risk long-term without expiry kills motivation to fix. Fix: every exception needs scope, owner, approver, controls, and reassessment dates.
 
-**Gửi nhiều cảnh báo nhưng không có hành động.** Owner có thể bỏ qua thông báo trùng lặp. Giải pháp: thông báo có mức ưu tiên, yêu cầu hành động cụ thể, hạn phản hồi và kênh leo thang.
+**Sending noisy alerts without action.** Owners tune out duplicate notifications. Fix: prioritize alerts with explicit required actions, response deadlines, and escalation paths.
 
-**Chỉ xem số lượng quá hạn.** Mười finding Low trong môi trường thử nghiệm có thể không nguy hiểm bằng một finding Critical trên hệ thống công khai. Giải pháp: phân lớp mức rủi ro, tài sản và thời gian phơi nhiễm.
+**Looking only at overdue counts.** Ten Low findings in test may pose less danger than one Critical finding on a public system. Fix: stratify by risk tier, asset, and exposure duration.
 
-**Sai múi giờ hoặc cách làm tròn.** Một finding bị đánh dấu trễ sớm hoặc muộn do sai cách tính. Giải pháp: lưu timestamp có múi giờ, định nghĩa ngày lịch/ngày làm việc và kiểm thử các mốc sát hạn.
+**Timezone or rounding bugs.** Findings trigger late early or late due to miscalculation. Fix: store timezone-aware timestamps, define calendar vs. business days, and test boundary timestamps.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Giả sử một finding High có `due_at` là **17:00 ngày 30/11/2026**, vẫn ở `PENDING_VERIFICATION` lúc **09:00 ngày 01/12/2026** và không có ngoại lệ được phê duyệt. Người triển khai nói rằng bản vá đã được đưa lên production từ 29/11 nhưng chưa có kết quả quét lại.
+Suppose a High finding has `due_at` of **17:00 on 30/11/2026**, stays in `PENDING_VERIFICATION` at **09:00 on 01/12/2026**, and lacks an approved exception. The implementer says the patch deployed to production on 29/11, yet no rescan result exists.
 
-Để xử lý đúng, người phụ trách nên:
+To handle properly, the accountable owner should:
 
-1. Đánh dấu finding **quá hạn 16 giờ** theo quy tắc lấy mốc hoàn thành là thời điểm xác minh; số ngày quy đổi làm tròn lên là **1 ngày**.
-2. Yêu cầu kiểm chứng và liên kết bằng chứng triển khai, kiểm tra lại rủi ro còn tồn tại, xác nhận ETA và người chịu trách nhiệm.
-3. Thực hiện cảnh báo/leo thang theo chính sách đang áp dụng, ghi sự kiện `SLA_BREACHED`.
-4. Nếu kiểm chứng đạt vào 10:00 ngày 01/12, đóng finding với `verified_at` này và vẫn ghi nhận **vi phạm hạn 17 giờ** trong lịch sử.
+1. Mark the finding **16 hours overdue** under the rule setting completion at verification time; rounded-up days equals **1 day**.
+2. Request verification and link deployment evidence, re-check remaining risk, confirm ETA and accountable owner.
+3. Alert/escalate per current policy and record the `SLA_BREACHED` event.
+4. If verification passes at 10:00 on 01/12, close the finding with that `verified_at` while preserving the **17-hour deadline breach** in history.
 
-Câu hỏi then chốt không chỉ là “ticket có màu đỏ hay không”, mà là **tại thời điểm báo cáo, rủi ro nào còn mở, quyết định nào đã được phê duyệt và tổ chức có bằng chứng nào chứng minh kiểm soát của mình hoạt động**.
+The key question is not merely "is the ticket red?", but **at reporting time, which risks remain open, which decisions were approved, and what evidence proves the organization's controls work**.
 
 ---
 
-**Ghi nhớ:** Theo dõi quá hạn đáng tin cậy cần một thời hạn rõ ràng, trạng thái có thể kiểm chứng, ngoại lệ có thời hạn và lịch sử không bị ghi đè. Khi kết nối các dữ liệu ấy với owner, cơ chế leo thang và bằng chứng kiểm thử, tổ chức mới có thể chứng minh quá trình remediation đang giảm rủi ro một cách có kiểm soát.
+**Remember:** Credible overdue tracking requires clear deadlines, verifiable statuses, time-bound exceptions, and un-overwritten history. Only by linking that data with owners, escalation paths, and test evidence can an organization prove its remediation process reduces risk under control.

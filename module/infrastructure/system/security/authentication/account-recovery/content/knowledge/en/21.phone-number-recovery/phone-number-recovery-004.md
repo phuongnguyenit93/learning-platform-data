@@ -1,103 +1,103 @@
-# Phone number change delay — Khoảng chờ khi thay đổi số điện thoại
+# Phone number change delay
 
-Trong chương **Phone Number Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **phone number change delay** là cơ chế trì hoãn việc trao quyền xác thực hoặc khôi phục tài khoản cho một số điện thoại mới. Khoảng chờ tạo cơ hội phát hiện, phản đối và xử lý thay đổi trái phép trước khi kẻ tấn công dùng số của họ để chiếm quyền.
+In the **Phone Number Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, **phone number change delay** is a mechanism that delays granting authentication or account recovery privileges to a new phone number. The waiting period creates an opportunity to detect, dispute, and handle unauthorized changes before an attacker can use their number to take over the account.
 
-Cơ chế này đặc biệt quan trọng khi số điện thoại nhận mã đăng nhập, SMS MFA hoặc token reset mật khẩu. Tuy vậy, thời gian trôi qua không chứng minh danh tính. Thiết kế an toàn phải kết hợp xác minh người yêu cầu, xác nhận quyền kiểm soát số mới, thông báo qua kênh đã thiết lập, kiểm tra rủi ro và quản lý session.
+This mechanism is especially important when a phone number receives sign-in codes, SMS MFA, or password reset tokens. Even so, the passage of time does not prove identity. A secure design must combine requester verification, confirmation of control over the new number, notifications over established channels, risk checks, and session management.
 
-Bài học xây dựng một mô hình tham khảo: số mới ở trạng thái chờ, chưa có quyền recovery; sau khoảng chờ, người dùng phải chủ động hoàn tất và cung cấp bằng chứng còn hiệu lực. Thời lượng và điều kiện cụ thể là chính sách của sản phẩm, không phải một con số bắt buộc cho mọi ứng dụng.
+This lesson builds a reference model: the new number remains in a pending state without recovery privileges; after the waiting period, the user must actively complete the process and provide still-valid evidence. Specific durations and conditions are product policies, not a single mandatory number for every application.
 
-## 1. Khoảng chờ đang bảo vệ thao tác nào?
+## 1. Which operation is the waiting period protecting?
 
-### 1.1. Phân biệt ba loại thời gian
+### 1.1. Distinguishing three types of timing controls
 
-| Cơ chế | Mục tiêu | Trong khoảng đó, số mới được làm gì? |
+| Mechanism | Goal | During that period, what can the new number do? |
 |---|---|---|
-| Trì hoãn kích hoạt số mới | Ngăn thay kênh xác thực hoặc recovery quá nhanh | Chỉ nhận challenge để chứng minh quyền kiểm soát, chưa nhận quyền đăng nhập/reset |
-| Hạn chế sau khi đã đổi số | Giảm rủi ro ở một số thao tác nhạy cảm sau thay đổi | Quyền tùy thiết kế; phải xác định rõ từng thao tác bị hạn chế |
-| Cooldown gửi lại SMS | Chống spam, chi phí và lạm dụng OTP | Không tự quyết định thời điểm số mới có quyền |
+| Delayed activation of new number | Prevent changing authentication or recovery channels too quickly | Receive challenges only to prove control; no sign-in or reset privileges |
+| Post-change restrictions | Reduce risk on certain sensitive actions after a change | Privileges depend on design; each restricted action must be explicitly defined |
+| SMS resend cooldown | Prevent spam, cost abuse, and OTP abuse | Does not independently determine when the new number gains authority |
 
-Nếu sản phẩm lưu số mới làm `ACTIVE` ngay rồi chỉ cấm rút tiền 24 giờ, đó không phải mô hình trì hoãn kích hoạt. Kẻ tấn công vẫn có thể reset mật khẩu hoặc nhận mã đăng nhập trong thời gian ấy nếu các endpoint khác không bị chặn.
+If a product saves the new number as `ACTIVE` immediately and merely blocks withdrawals for 24 hours, that is not a delayed-activation model. An attacker could still reset the password or receive login codes during that time if other endpoints are not blocked.
 
-Mô hình trong bài chọn:
+The model chosen in this lesson:
 
 ~~~text
-Số mới đã nhận đúng OTP
-  -> bằng chứng kiểm soát số trong một giao dịch cụ thể
+New number received correct OTP
+  -> proof of number control in a specific transaction
 
-Đủ thời gian chờ
-  -> được xem xét bước hoàn tất
+Waiting period elapsed
+  -> eligible to be evaluated for completion step
 
-Đủ thời gian + đủ bằng chứng hiện tại + chính sách còn hợp lệ
-  -> có thể commit binding mới
+Elapsed time + valid current evidence + policy still satisfied
+  -> new binding can be committed
 ~~~
 
-Không có bước nào tự suy ra “đã đăng nhập”, “đã đủ MFA” hoặc “được xóa passkey” chỉ từ việc chờ đủ lâu.
+No step automatically implies "signed in," "MFA satisfied," or "allowed to delete passkeys" merely from waiting long enough.
 
-### 1.2. Thay số trong ứng dụng khác với SIM swap
+### 1.2. In-app number change differs from SIM swap
 
-Hai sự kiện cần phân biệt:
+Two events must be distinguished:
 
-- **Thay số trong ứng dụng:** tài khoản chuyển từ số A sang số B qua một quy trình của sản phẩm.
-- **SIM swap hoặc chuyển quyền điều khiển số:** số A vẫn giữ nguyên trong database, nhưng người nhận SMS đã thay đổi ở phía mạng viễn thông.
+- **In-app number change:** the account transitions from number A to number B through a product workflow.
+- **SIM swap or number control transfer:** number A remains unchanged in the database, but the SMS recipient changed on the telecom network side.
 
-Khoảng chờ cho A -> B không phát hiện được mọi trường hợp số A bị chiếm mà không có request đổi số. Những rủi ro đó cần được đánh giá tại cả bước gửi mã, xác thực và recovery.
+A waiting period for A -> B cannot detect every case where number A is hijacked without a number change request. Those risks must be evaluated during code sending, authentication, and recovery steps as well.
 
-NIST SP 800-63B-4 coi việc thiết lập hoặc đổi số đăng ký cho xác thực ngoài băng qua PSTN là gắn một authenticator mới. Tài liệu cũng yêu cầu quản lý việc dùng PSTN như một phương thức bị hạn chế và khuyến nghị xem xét các tín hiệu như thay SIM, đổi thiết bị hoặc chuyển mạng giữ số. Phạm vi này nói về số dùng cho xác thực, không tự áp dụng cho mọi trường điện thoại liên hệ trong hồ sơ. [NIST SP 800-63B-4 — Authentication Using the Public Switched Telephone Network](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#authentication-using-the-public-switched-telephone-network).
+NIST SP 800-63B-4 treats setting or changing a registered number for out-of-band authentication over the PSTN as binding a new authenticator. The document also requires managing PSTN use as a restricted method and recommends considering signals such as SIM change, device change, or number porting. This scope applies to numbers used for authentication, not automatically to every contact phone field in a profile. [NIST SP 800-63B-4 — Authentication Using the Public Switched Telephone Network](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#authentication-using-the-public-switched-telephone-network).
 
-## 2. Các bất biến phải giữ trong thời gian chờ
+## 2. Invariants to preserve during the waiting period
 
-Thiết kế nên ghi rõ các điều không được vi phạm:
+The design should explicitly document rules that must not be violated:
 
-1. Số `PENDING` không được dùng ở endpoint đăng nhập, reset mật khẩu, bỏ MFA hoặc khôi phục passkey.
-2. Một mã gửi để xác nhận số đang chờ không dùng được làm mã đăng nhập.
-3. Mỗi tài khoản và mục đích có giới hạn số yêu cầu đang mở theo chính sách.
-4. Người chưa được xác minh không được tạo thay đổi, hủy yêu cầu hợp lệ hoặc khóa tài khoản của người khác.
-5. Sửa số đích không được giữ lại thời gian đã chờ cho số trước.
-6. Hết khoảng chờ không biến bằng chứng cũ thành bằng chứng còn hiệu lực.
-7. Quyết định kích hoạt phải kiểm tra trạng thái hiện tại ở phía server trong giao dịch.
-8. Số cũ bị xác định mất an toàn phải được vô hiệu theo quy trình thích hợp, không bắt buộc giữ hoạt động tới hết khoảng chờ.
-9. Không endpoint, nhân viên hỗ trợ hoặc công cụ quản trị nào được vô tình bỏ qua cùng chính sách.
-10. Sau khi kích hoạt, quyền gắn với binding cũ phải bị xử lý theo phiên bản và trạng thái đã định nghĩa.
+1. A `PENDING` number must not be usable on sign-in, password reset, MFA removal, or passkey recovery endpoints.
+2. A code sent to confirm a pending number must not work as a sign-in code.
+3. Each account and purpose has a policy-defined limit on open requests.
+4. Unverified callers must not create changes, cancel legitimate requests, or lock someone else's account.
+5. Editing the target number must not preserve waiting time accumulated for the previous number.
+6. Expiration of the waiting period does not turn stale evidence into valid evidence.
+7. Activation decisions must verify current state server-side inside the transaction.
+8. An old number determined to be unsafe must be invalidated under appropriate procedures, without forcing it to stay active until the delay ends.
+9. No endpoint, support agent, or admin tool may accidentally bypass the same policy.
+10. After activation, privileges bound to the old binding must be handled according to the defined revision and state.
 
-Không dùng một cột `phone_number` vừa chứa số hiện hành vừa chứa số đang chờ. Cách đó dễ khiến một service chọn nhầm số mới vì nó chỉ biết đọc trường quen thuộc.
+Do not use a single `phone_number` column to store both the current number and the pending number. That pattern easily causes a service to pick the wrong new number because it only knows how to read the familiar field.
 
-Cũng không dùng quy tắc fallback:
+Also never use the fallback rule:
 
 ~~~text
-Không gửi được OTP tới số hiện hành
-  -> thử gửi sang pending_phone_number.
+Failed to send OTP to current number
+  -> try sending to pending_phone_number.
 ~~~
 
-Fallback này trao quyền cho số mới trước khi khoảng chờ kết thúc và có thể trở thành đường chiếm đoạt tài khoản.
+This fallback grants authority to the new number before the waiting period ends and can become an account takeover path.
 
-## 3. Mối đe dọa và lợi ích thực tế của khoảng chờ
+## 3. Threats and realistic benefits of a waiting period
 
-| Tình huống | Khoảng chờ giúp gì? | Điều vẫn phải có |
+| Situation | How does the waiting period help? | What is still required? |
 |---|---|---|
-| Kẻ tấn công lấy được session | Tạo thời gian để chủ tài khoản thấy cảnh báo và phản đối | Xác thực lại, giới hạn session và kiểm tra quyền |
-| Người dùng bị phishing để đổi số | Giảm khả năng hoàn tất chiếm đoạt ngay trong một phiên | Nội dung xác nhận rõ mục đích và bằng chứng phù hợp |
-| Số mới có dấu hiệu vừa thay SIM | Có thời gian bổ sung đánh giá rủi ro | Không coi chờ đủ là tín hiệu chắc chắn hết nguy cơ |
-| Chủ tài khoản mất số cũ | Cho phép đường thay thế có kiểm soát | Bằng chứng độc lập, không buộc OTP tới số đã mất |
-| Kẻ tấn công giữ được quyền lâu hơn khoảng chờ | Có thể không ngăn được hoàn toàn | Kiểm tra lại trước kích hoạt và xử lý dấu hiệu xâm phạm |
-| Người dùng không nhận hoặc không đọc cảnh báo | Lợi ích phát hiện suy giảm | Kênh thông báo độc lập, xử lý lỗi gửi và giao diện rõ |
+| Attacker hijacks a session | Creates time for the account owner to see alerts and dispute | Re-authentication, session limits, and authorization checks |
+| User phished into changing number | Reduces ability to complete takeover in a single session | Clear purpose in confirmation content and appropriate evidence |
+| New number shows signs of recent SIM swap | Gives additional time for risk evaluation | Do not treat waiting long enough as proof the risk vanished |
+| Account owner lost old number | Allows a controlled alternative path | Independent evidence; never force OTP to the lost number |
+| Attacker retains access longer than the delay | Delay alone may not fully prevent it | Re-check before activation and handle compromise indicators |
+| User fails to receive or read alerts | Detection benefit decreases | Independent notification channels, send-failure handling, and clear UI |
 
-Khoảng chờ là một lớp phòng vệ, không phải một yếu tố xác thực. Việc người dùng không phản đối cũng không đồng nghĩa họ đã đồng ý: họ có thể đang mất thiết bị, không có mạng hoặc bị kẻ tấn công che thông báo.
+A waiting period is a defense layer, not an authentication factor. The absence of a user objection does not imply consent: they may have lost their device, lack connectivity, or have had alerts hidden by an attacker.
 
-OWASP khuyến nghị coi thay yếu tố MFA là thao tác rủi ro cao, xác thực lại bằng phương tiện đã đăng ký, không dựa riêng vào session đang mở và thông báo qua kênh ngoài giao dịch. OWASP cũng nêu việc cân nhắc trì hoãn hoặc xác minh tăng cường cho tài khoản có giá trị cao. Bài này cụ thể hóa một mô hình trì hoãn; không suy ra có thời lượng chuẩn được OWASP ấn định. [OWASP Multifactor Authentication — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP recommends treating MFA factor changes as high-risk operations, re-authenticating with a registered method rather than relying solely on an active session, and notifying via out-of-band channels. OWASP also mentions considering delays or stepped-up verification for high-value accounts. This lesson concretizes one delay model; do not infer a standard duration mandated by OWASP. [OWASP Multifactor Authentication — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-## 4. Chọn thời điểm bắt đầu và thời lượng chờ
+## 4. Choosing start time and waiting duration
 
-### 4.1. Không cho tích lũy thời gian từ một yêu cầu chưa đủ điều kiện
+### 4.1. Do not let an unqualified request accumulate time
 
-Nếu bắt đầu đếm ngay khi tạo bản nháp, kẻ tấn công có thể tạo yêu cầu trước, chờ đủ lâu, rồi mới chiếm session và xác minh số đích để kích hoạt ngay.
+If the clock starts immediately when creating a draft, an attacker could open a request beforehand, wait long enough, and only then hijack a session and verify the target number for instant activation.
 
-Trong mô hình tham khảo, thời điểm bắt đầu là:
+In the reference model, the start time is:
 
 ~~~text
 t0 = max(
-  thời điểm chấp nhận quyền yêu cầu đổi số,
-  thời điểm xác minh ban đầu số mới,
-  thời điểm hoàn tất điều kiện phát cảnh báo bắt buộc
+  timestamp when number-change request authority is accepted,
+  timestamp of initial verification of the new number,
+  timestamp when mandatory alert issuance conditions are met
 )
 
 ready_at = t0 + delay_duration
@@ -106,68 +106,68 @@ expires_at = t0 + completion_window
 completion_window > delay_duration
 ~~~
 
-Tất cả mốc là thời gian do server ghi từ sự kiện có thẩm quyền. Client không gửi một `t0` do họ tự chọn.
+All timestamps are server-recorded times from authoritative events. Clients never supply a `t0` of their choosing.
 
-“Hoàn tất điều kiện phát cảnh báo” cần được định nghĩa vận hành. Ví dụ, dịch vụ đã xác thực và lưu bền vững việc nhà cung cấp chấp nhận thông báo tới tập kênh độc lập được chính sách yêu cầu. Nhà cung cấp chấp nhận không chứng minh người nhận đã đọc, thậm chí không luôn chứng minh thông báo đã được giao.
+"Mandatory alert issuance conditions met" must be operationally defined. For example, the service has verified and durably recorded that the provider accepted notifications across the policy-required independent channel set. Provider acceptance does not prove the recipient read it, nor even always prove the message was delivered.
 
-Nếu chỉ ghi một hàng outbox nhưng worker đang ngừng hoạt động, không nên hiển thị rằng người dùng đã được cảnh báo. Sản phẩm cần quyết định rõ ngưỡng nào đủ để bắt đầu khoảng chờ, và xử lý rủi ro của ngưỡng đó.
+If only an outbox row is written while the worker is down, the UI should not claim the user was alerted. The product must explicitly decide what threshold suffices to start the clock and handle the risks of that threshold.
 
-Nếu không có kênh nào đủ điều kiện hoặc phát cảnh báo thất bại, yêu cầu ở trạng thái chờ xử lý thông báo hoặc chuyển đường recovery phù hợp. Không âm thầm coi thất bại gửi là đồng ý.
+If no eligible channel exists or alert issuance fails, the request remains awaiting notification handling or routes to an appropriate recovery path. Never silently treat send failure as consent.
 
-### 4.2. Thời lượng theo rủi ro, không theo một hằng số tùy ý
+### 4.2. Duration driven by risk, not an arbitrary constant
 
-| Bối cảnh | Hướng chính sách có thể phù hợp |
+| Context | Potentially suitable policy direction |
 |---|---|
-| Còn passkey đáng tin, thiết bị quen thuộc, kênh độc lập hoạt động | Khoảng chờ cơ sở và xác minh hoàn tất phù hợp |
-| Thay số cùng lúc reset mật khẩu hoặc thay MFA | Kéo dài, thêm bằng chứng hoặc chuyển xem xét |
-| Có tín hiệu SIM swap, chuyển mạng hoặc hành vi bất thường | Tạm giữ và đánh giá lại thay vì chỉ cho đồng hồ chạy |
-| Tài khoản có quyền quản trị hoặc dữ liệu nhạy cảm | Chính sách chặt hơn, có thể cần người duyệt độc lập |
-| Mất mọi phương tiện xác thực | Quy trình recovery riêng với bằng chứng và thời gian đã định nghĩa |
+| Trusted passkey remains, familiar device, working independent channel | Baseline delay and appropriate completion verification |
+| Changing number alongside password reset or MFA change | Extend delay, require extra evidence, or route for review |
+| Signals of SIM swap, porting, or anomalous behavior | Place on hold and re-evaluate rather than merely letting the clock run |
+| Account with admin privileges or sensitive data | Stricter policy, potentially requiring an independent approver |
+| Lost all authentication methods | Separate recovery process with defined evidence and timing |
 
-Ví dụ minh họa có thể chọn khoảng chờ 24 giờ và cửa sổ hoàn tất 72 giờ tính từ `t0`. Đây là tham số giảng giải, không phải cam kết rằng 24 giờ đủ chống SIM swap hoặc là yêu cầu của NIST.
+An illustrative example might choose a 24-hour delay and a 72-hour completion window from `t0`. These are explanatory parameters, not a guarantee that 24 hours defeats SIM swaps or is a NIST requirement.
 
-Nếu phải tăng thời gian chờ do rủi ro mới:
+If the waiting period must be extended due to new risk:
 
 ~~~text
-ready_at_mới = max(ready_at_hiện_tại, mốc_do_chính_sách_mới_yêu_cầu)
+new_ready_at = max(current_ready_at, timestamp_required_by_new_policy)
 ~~~
 
-Không tự rút ngắn hạn chỉ vì điểm rủi ro giảm ở một lần tính sau. Nếu có cơ chế cho phép rút ngắn, nó phải là một quyết định riêng có bằng chứng, phân quyền và audit.
+Never automatically shorten the deadline merely because a risk score drops in a later evaluation. If an acceleration mechanism exists, it must be a separate decision with evidence, authorization, and auditing.
 
-Mỗi yêu cầu lưu phiên bản chính sách và thời lượng đã chấp nhận. Tuy nhiên, chính sách bị thu hồi hoặc một lệnh giữ an toàn hiện tại vẫn có thể ngăn kích hoạt; lưu phiên bản cũ không cấp quyền bỏ qua quyết định an ninh mới.
+Each request stores the accepted policy version and duration. However, a revoked policy or an active security hold can still block activation; storing an old version does not grant authority to bypass new security decisions.
 
-### 4.3. Mỗi thời hạn có một chức năng
+### 4.3. Each deadline serves one function
 
-| Mốc thời gian | Chức năng |
+| Timestamp | Function |
 |---|---|
-| `challenge_expires_at` | Hạn dùng OTP hoặc challenge xác nhận số |
-| `ready_at` | Thời điểm sớm nhất có thể xét kích hoạt |
-| `expires_at` | Hạn cuối hoàn tất yêu cầu |
-| `evidence_valid_until` | Thời hạn một bằng chứng được phép sử dụng |
-| `risk_observed_at` | Độ mới của thông tin rủi ro |
-| `resend_after` | Thời điểm được yêu cầu gửi lại SMS |
+| `challenge_expires_at` | Expiration of OTP or number confirmation challenge |
+| `ready_at` | Earliest time activation may be considered |
+| `expires_at` | Final deadline to complete the request |
+| `evidence_valid_until` | Validity window for a piece of evidence |
+| `risk_observed_at` | Freshness of risk information |
+| `resend_after` | Earliest time an SMS resend may be requested |
 
-Không kéo OTP sống suốt 24 giờ chỉ vì khoảng chờ kéo dài 24 giờ. Mã ngắn hạn và hồ sơ thay đổi là hai thực thể có vòng đời khác nhau.
+Do not keep an OTP alive for 24 hours simply because the waiting period is 24 hours. Short-lived codes and change cases are two entities with distinct lifecycles.
 
-Xác minh lại cùng số sau khi chờ có thể làm mới bằng chứng kiểm soát số mà không khởi động lại toàn bộ thời gian. Điều này chỉ áp dụng nếu số đích, generation và điều kiện chính sách không thay đổi. Đổi sang một số khác phải tạo phạm vi xác minh và khoảng chờ mới.
+Re-verifying the same number after waiting can refresh number-control proof without restarting the entire clock. This applies only if the target number, generation, and policy conditions have not changed. Switching to a different number must create a new verification scope and waiting period.
 
-## 5. Mô hình trạng thái và quyền sử dụng từng số
+## 5. State model and per-number usage rights
 
-### 5.1. Vòng đời yêu cầu
+### 5.1. Request lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PROOF_PENDING: Yêu cầu đã được phép khởi tạo
-    PROOF_PENDING --> ALERT_PENDING: Xác nhận số mới
-    ALERT_PENDING --> WAITING: Đủ điều kiện cảnh báo, ấn định t0
-    WAITING --> APPLIED: Đủ thời gian và đủ điều kiện hiện tại
-    WAITING --> HELD: Phản đối hợp lệ hoặc rủi ro mới
-    HELD --> WAITING: Được giải quyết theo chính sách
+    [*] --> PROOF_PENDING: Request authorized to initiate
+    PROOF_PENDING --> ALERT_PENDING: New number confirmed
+    ALERT_PENDING --> WAITING: Alert conditions met, t0 set
+    WAITING --> APPLIED: Elapsed time and current conditions met
+    WAITING --> HELD: Valid dispute or new risk
+    HELD --> WAITING: Resolved per policy
     PROOF_PENDING --> CANCELLED
     ALERT_PENDING --> CANCELLED
     WAITING --> CANCELLED
     HELD --> CANCELLED
-    WAITING --> SUPERSEDED: Thay bằng yêu cầu mới có quyền
+    WAITING --> SUPERSEDED: Replaced by authorized new request
     PROOF_PENDING --> EXPIRED
     ALERT_PENDING --> EXPIRED
     WAITING --> EXPIRED
@@ -178,9 +178,9 @@ stateDiagram-v2
     EXPIRED --> [*]
 ~~~
 
-Các trạng thái trước `WAITING` cũng cần hạn tối đa riêng để không giữ dữ liệu, chiếm suất hoặc gửi thông báo vô hạn.
+States prior to `WAITING` also need their own maximum deadlines so they do not retain data, occupy request slots, or send notifications indefinitely.
 
-Không nhất thiết lưu một trạng thái `READY` trong database. Có thể tính việc “đã hết khoảng chờ” bằng thời gian server:
+Storing a `READY` state in the database is not strictly necessary. "Delay elapsed" can be computed using server time:
 
 ~~~text
 delay_elapsed =
@@ -189,48 +189,48 @@ delay_elapsed =
   AND server_now < expires_at
 ~~~
 
-Đây chỉ là điều kiện thời gian. Nó không khẳng định người dùng đã đủ quyền kích hoạt.
+This is strictly a time condition. It does not assert that the user has met activation authority requirements.
 
-Ở `HELD`, không cho job đến hạn tự bỏ giữ. Khi giải quyết, quyết định rõ khoảng giữ có được tính vào thời gian chờ hay cần một khoảng mới. Trong ví dụ thận trọng, lần mở lại phải bảo đảm đủ cửa sổ thông báo và không đưa `ready_at` về sớm hơn giá trị đã có.
+In `HELD`, do not allow due-date jobs to automatically lift the hold. Upon resolution, explicitly decide whether the hold duration counts toward the waiting period or requires a fresh interval. In a conservative example, reopening ensures a sufficient notification window and never moves `ready_at` earlier than its existing value.
 
-### 5.2. Số cũ, số mới và số bị thu hồi
+### 5.2. Old number, new number, and revoked number
 
-| Đối tượng | Có thể nhận gì trong lúc chờ? | Không được tự có quyền gì? |
+| Subject | What can it receive during the wait? | What must it not automatically have access to? |
 |---|---|---|
-| Số hiện hành còn đáng tin | Mã cho chức năng vốn được phép và cảnh báo phù hợp | Không tự đủ để duyệt mọi thay đổi nếu có dấu hiệu bị chiếm |
-| Số hiện hành đã bị thu hồi | Chỉ thông báo không mang quyền nếu chính sách cho phép | OTP đăng nhập, reset hoặc recovery |
-| Số mới đang chờ | Challenge `VERIFY_PENDING_PHONE` và thông tin tối thiểu | Đăng nhập, reset, xóa MFA, khôi phục passkey |
-| Kênh độc lập đã thiết lập | Cảnh báo và cơ chế phản đối giới hạn | Không tự trở thành quyền đăng nhập nếu chỉ là kênh thông báo |
+| Current trusted number | Codes for already-permitted functions and appropriate alerts | Not sufficient alone to approve every change if compromise signals exist |
+| Current revoked number | Non-privileged notices only if policy allows | Sign-in, reset, or recovery OTPs |
+| Pending new number | `VERIFY_PENDING_PHONE` challenges and minimal info | Sign-in, reset, MFA removal, passkey recovery |
+| Established independent channel | Alerts and bounded dispute mechanisms | Does not become sign-in authority if solely a notification channel |
 
-Một số mất an toàn cần được thu hồi theo quy trình có bằng chứng, ngay cả khi số thay thế chưa hoạt động. Nếu không còn phương tiện dùng được, tài khoản đi qua recovery có kiểm soát; không duy trì một authenticator bị chiếm chỉ để tránh bất tiện.
+A compromised number must be revoked under an evidence-backed procedure, even when the replacement number is not yet active. If no usable method remains, the account goes through controlled recovery; never keep a hijacked authenticator active merely to avoid inconvenience.
 
-NIST mô tả việc vô hiệu authenticator khi bị xâm phạm và đánh giá tính xác thực của yêu cầu vô hiệu. Điều đó cần được phân biệt với việc chờ gắn số thay thế. [NIST SP 800-63B-4 — Invalidation](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation).
+NIST describes invalidating an authenticator upon compromise and evaluating the authenticity of invalidation requests. That must be separated from waiting to bind a replacement number. [NIST SP 800-63B-4 — Invalidation](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation).
 
-## 6. Khởi tạo và xác minh số mới
+## 6. Initiating and verifying the new number
 
-### 6.1. Xác thực quyền yêu cầu
+### 6.1. Authenticating request authority
 
-Một session đang mở chỉ cho biết phiên trước đó đã được tạo. Nó có thể đã bị đánh cắp. Thay kênh recovery thường cần xác thực lại bằng phương tiện đã đăng ký và đánh giá mức bảo đảm phù hợp với tài khoản.
+An open session only shows that a session was previously created. It may have been stolen. Changing a recovery channel typically requires re-authentication via a registered method and assurance evaluation appropriate to the account.
 
-Nếu còn số cũ và nó đáng tin, một bằng chứng qua số cũ có thể tham gia chính sách. Không xem đó là lựa chọn duy nhất cho mọi trường hợp.
+If the old number remains and is trusted, proof via the old number can participate in policy. Do not treat it as the sole option for every case.
 
-Nếu người dùng mất số cũ nhưng còn passkey, TOTP hoặc recovery code đã thiết lập, dùng luồng phù hợp để chứng minh quyền yêu cầu. Nếu mất cả mật khẩu, MFA và thiết bị, chuyển sang quy trình xác minh khác; không tự bỏ kiểm tra vì “đã chọn chờ lâu”.
+If the user lost the old number yet still has an established passkey, TOTP, or recovery code, use the appropriate flow to prove request authority. If password, MFA, and devices are all lost, route to another verification procedure; never skip checks just because "a long wait was chosen."
 
-Thông tin tên thật, ngày sinh hoặc địa chỉ biết được không tự chứng minh người yêu cầu là chủ tài khoản. Một số mới nhận được OTP cũng chỉ chứng minh quyền kiểm soát số mới trong phạm vi challenge.
+Knowing real name, date of birth, or address does not by itself prove the requester owns the account. A new number receiving an OTP also proves only control over the new number within the challenge scope.
 
-### 6.2. Chuẩn hóa và giới hạn số đích
+### 6.2. Normalization and target number limits
 
-Dùng bộ phân tích số điện thoại phù hợp, có vùng/quốc gia rõ ràng và cùng chính sách với đăng ký. Duy trì biểu diễn chuẩn của sản phẩm, chẳng hạn dạng quốc tế E.164 khi áp dụng.
+Use an appropriate phone number parser with explicit region/country and the same policy as registration. Maintain the product's canonical representation, such as international E.164 format where applicable.
 
-Không lưu số như kiểu số nguyên làm mất ký tự hoặc quy tắc biểu diễn. Chuẩn hóa đúng không chứng minh số đã được cấp, nhận SMS được hay thuộc về người dùng.
+Do not store numbers as integer types that drop characters or formatting rules. Proper normalization does not prove the number is assigned, can receive SMS, or belongs to the user.
 
-Nếu hỗ trợ một số dùng chung cho gia đình hoặc nhiều tài khoản, liên kết phải gắn với từng tài khoản và tenant. Không mặc định một OTP cho số đó được phép liệt kê hoặc thay đổi mọi tài khoản liên quan.
+If supporting shared numbers for families or multiple accounts, bindings must attach to each specific account and tenant. Never assume a single OTP to that number authorizes listing or modifying all associated accounts.
 
-Nếu sản phẩm yêu cầu số duy nhất trong một phạm vi, thực thi bằng ràng buộc kho dữ liệu tại lúc áp dụng. Không tự gộp tài khoản hoặc chuyển số khỏi tài khoản khác để giải quyết xung đột.
+If the product requires unique numbers within a scope, enforce it via data-store constraints at application time. Never automatically merge accounts or transfer a number away from another account to resolve a conflict.
 
-### 6.3. Ràng buộc challenge
+### 6.3. Challenge bindings
 
-Challenge xác nhận số mới cần gắn với:
+The new-number confirmation challenge must bind to:
 
 ~~~text
 purpose = VERIFY_PENDING_PHONE
@@ -239,58 +239,58 @@ change_id, generation
 normalized_new_phone
 context_binding
 expires_at, attempt_budget
-base_security_epoch hoặc phạm vi thu hồi tương đương
+base_security_epoch or equivalent revocation scope
 ~~~
 
-Không chỉ dùng `verifyOtp(phone, code)` rồi chia sẻ kết quả cho mọi endpoint. Không cho đổi `change_id` hoặc số đích trong request verify để tái sử dụng một mã.
+Do not merely use `verifyOtp(phone, code)` and share the outcome across all endpoints. Do not allow changing `change_id` or the target number in the verify request to reuse a code.
 
-Mã phải ngẫu nhiên, ngắn hạn, dùng một lần và có ngân sách đoán. Với OTP ngắn, cần bảo vệ verifier phía server và giới hạn thử theo nhiều chiều; chỉ lưu hash không khóa không ngăn dò toàn bộ không gian mã khi kho dữ liệu bị lộ.
+Codes must be random, short-lived, single-use, and have a guessing budget. For short OTPs, protect the verifier server-side and limit attempts across multiple dimensions; storing an unkeyed hash alone does not prevent brute-forcing the entire code space if the database leaks.
 
-Resend thay generation theo hợp đồng, không đặt lại ngân sách thất bại chung và không làm mất `ready_at` của một yêu cầu đang hợp lệ chỉ vì tin nhắn đến chậm. Worker không được gửi mã cũ như thể nó còn hiện hành.
+Resending advances generation per contract, does not reset the overall failure budget, and does not lose `ready_at` of an otherwise valid request merely because a message arrived slowly. Workers must never send an old code as though it were still current.
 
-## 7. Thông báo và phản đối trong cửa sổ chờ
+## 7. Notifications and disputes during the waiting window
 
-### 7.1. Kênh phải độc lập với số đang thay
+### 7.1. Channels must be independent of the number being changed
 
-Thông báo chỉ gửi tới số mới không tạo cơ hội bảo vệ cho chủ tài khoản nếu đó là số của kẻ tấn công.
+Notifications sent only to the new number give the account owner zero protection if that number belongs to an attacker.
 
-Dùng các kênh đã thiết lập như email bảo mật, thiết bị nhận push được tin cậy hoặc số cũ còn phù hợp. Không tự chọn một email vừa được thêm từ cùng session đáng ngờ làm kênh độc lập duy nhất.
+Use established channels such as a security email, trusted push-receiving device, or a still-appropriate old number. Never pick an email just added from the same suspicious session as the sole independent channel.
 
-Tập kênh cảnh báo cần có nguồn gốc và phiên bản. Nếu người dùng thay kênh cảnh báo trong lúc chờ, đánh giá xem có làm mất cửa sổ phát hiện hay không; không để kẻ tấn công xóa kênh cũ rồi viện lý do “không còn nơi gửi”.
+The alert channel set must have provenance and versioning. If a user changes alert channels during the wait, assess whether it eliminates the detection window; never let an attacker delete old channels and then claim "nowhere left to send."
 
-Nội dung nên nêu:
+Content should state:
 
-- Có yêu cầu thay số điện thoại bảo mật.
-- Thời điểm yêu cầu và thời điểm sớm nhất có thể hoàn tất.
-- Số đích được che phù hợp.
-- Những quyền chưa được chuyển cho số mới.
-- Cách phản đối nếu người nhận không thực hiện yêu cầu.
+- That a security phone number change was requested.
+- The request timestamp and earliest possible completion time.
+- Appropriately masked target number.
+- Which privileges have not yet been transferred to the new number.
+- How to dispute if the recipient did not make the request.
 
-NIST yêu cầu thông báo độc lập cho các sự kiện tài khoản liên quan theo mô hình của họ và hướng dẫn rõ khi người nhận phản đối. Bài này dùng nguyên tắc thông báo đó để thiết kế cửa sổ chờ, không coi trạng thái giao SMS là bằng chứng người dùng chấp thuận. [NIST SP 800-63B-4 — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
+NIST requires independent notifications for relevant account events under its model and clear instructions when a recipient objects. This lesson applies that notification principle to designing a waiting window, without treating SMS delivery status as proof of user consent. [NIST SP 800-63B-4 — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
 
-### 7.2. Phản đối không được trở thành đường chiếm đoạt hoặc gây gián đoạn
+### 7.2. Disputes must not become a takeover or disruption path
 
-Một liên kết cảnh báo có thể mang token `REPORT_PHONE_CHANGE`, gắn với sự kiện và tài khoản. Quyền của token phải hẹp: báo sự cố hoặc áp dụng giới hạn an toàn đã định nghĩa, không cho sửa số đích hoặc đăng nhập.
+An alert link can carry a `REPORT_PHONE_CHANGE` token bound to the event and account. The token's authority must be narrow: report an incident or apply defined safety restrictions, without allowing target edits or sign-in.
 
-Một lựa chọn khác là yêu cầu người nhận xác thực bằng phương tiện đủ mạnh để hủy. Khi người dùng không thể xác thực bình thường, cần context recovery riêng để tiếp nhận bằng chứng thay vì bỏ hẳn bước xác minh.
+Another option is requiring the recipient to authenticate with a sufficiently strong method to cancel. When users cannot authenticate normally, a separate recovery context is needed to receive evidence rather than skipping verification altogether.
 
-GET từ email scanner chỉ hiển thị hướng dẫn, không hủy yêu cầu, tiêu thụ token hoặc khóa tài khoản. Hành động thay đổi trạng thái cần bước chủ đích và kiểm soát thích hợp; đổi sang POST chưa tự bảo đảm người thao tác có quyền.
+A GET from an email scanner must only render instructions—never cancel the request, consume tokens, or lock the account. State-changing actions need an intentional step and proper controls; switching to POST does not by itself ensure the actor is authorized.
 
-Nếu chỉ có báo cáo công khai chưa xác minh, không hủy yêu cầu hợp lệ của chủ tài khoản. Ngược lại, nếu đã có phản đối đủ điều kiện và commit trạng thái `HELD`, không cho job lịch trình tự tiếp tục.
+If there is only an unverified public report, do not cancel a legitimate request from the account owner. Conversely, if a qualified dispute has committed `HELD` state, scheduled jobs must not automatically proceed.
 
-### 7.3. Lỗi gửi cảnh báo không được biến thành lối tắt
+### 7.3. Alert delivery failures must not become a shortcut
 
-Lưu riêng các trạng thái như `QUEUED`, `PROVIDER_ACCEPTED`, `DELIVERY_REPORTED`, `FAILED`. Không dùng một cờ `notified=true` để biểu diễn tất cả.
+Store distinct states such as `QUEUED`, `PROVIDER_ACCEPTED`, `DELIVERY_REPORTED`, and `FAILED`. Do not use a single `notified=true` flag to represent all of them.
 
-Webhook giao nhận phải được xác thực, chống phát lại và gắn đúng thông báo/generation. Một callback trùng không được đặt lại `t0` hoặc rút ngắn `ready_at`.
+Delivery webhooks must be authenticated, replay-protected, and bound to the exact notification/generation. A duplicate callback must not reset `t0` or shorten `ready_at`.
 
-Khi nhà cung cấp ngừng dịch vụ, retry có giới hạn và dùng kênh thay thế đã được chính sách cho phép. Không chuyển sang số mới để giả lập rằng đã cảnh báo được chủ tài khoản.
+When a provider has an outage, retry within bounds and use policy-permitted alternative channels. Never switch to the new number to pretend the account owner was alerted.
 
-## 8. Thời gian phải được thực thi ở server
+## 8. Timing must be enforced on the server
 
-### 8.1. Đồng hồ trên giao diện chỉ dùng để hướng dẫn
+### 8.1. UI clocks are strictly informational
 
-Response cho người đã được phép quản lý yêu cầu có thể gồm:
+A response for someone authorized to manage the request might look like:
 
 ~~~json
 {
@@ -304,17 +304,17 @@ Response cho người đã được phép quản lý yêu cầu có thể gồm:
 }
 ~~~
 
-Các giá trị chỉ minh họa khoảng chờ 24 giờ và cửa sổ hoàn tất 72 giờ. Chúng được trả sau kiểm tra quyền, không phải endpoint tra cứu tài khoản qua số điện thoại.
+Values merely illustrate a 24-hour delay and 72-hour completion window. They are returned after authorization checks, not via an endpoint that looks up accounts by phone number.
 
-Client có thể tính đồng hồ đếm ngược để hiển thị. Thay giờ máy, sửa JavaScript hoặc gửi `delayElapsed=true` không làm thay đổi quyết định của backend.
+Clients can compute a countdown for display. Changing the device clock, modifying JavaScript, or sending `delayElapsed=true` must not change backend decisions.
 
-Dùng mốc thời gian tuyệt đối thống nhất, thường lưu UTC. Phân biệt khoảng thời gian 24 giờ với “đến ngày mai theo múi giờ người dùng”; đây không luôn là cùng một quy tắc. Giao diện có thể đổi cách hiển thị nhưng không tự đổi điều kiện server.
+Use a consistent absolute timestamp reference, typically stored in UTC. Distinguish a 24-hour duration from "until tomorrow in the user's timezone"; these are not always the same rule. The UI may format display differently without altering server conditions.
 
-### 8.2. Job chỉ đánh thức luồng, không cấp quyền
+### 8.2. Jobs only wake up flows; they do not grant authority
 
-Không giữ một thread Java bằng `Thread.sleep` trong suốt khoảng chờ. Lưu trạng thái và mốc thời gian bền vững để ứng dụng có thể khởi động lại hoặc chuyển instance.
+Never hold a Java thread with `Thread.sleep` for the entire waiting period. Persist state and timestamps durably so the application can restart or migrate across instances.
 
-Scheduler có thể tìm yêu cầu đến hạn để gửi nhắc nhở. Một message như:
+A scheduler can find due requests to send reminders. A message like:
 
 ~~~json
 {
@@ -324,17 +324,17 @@ Scheduler có thể tìm yêu cầu đến hạn để gửi nhắc nhở. Một
 }
 ~~~
 
-chỉ là tín hiệu xử lý. Worker vẫn phải đọc lại trạng thái hiện tại. Message cũ, gửi sớm, trùng hoặc đến sau lúc hủy không có quyền kích hoạt số.
+is strictly a processing signal. The worker must still re-read current state. Stale, premature, duplicate, or post-cancellation messages have no authority to activate the number.
 
-Trong mô hình của bài, worker không tự kích hoạt. Người dùng phải mở bước hoàn tất, xác minh lại theo chính sách và gửi lệnh thực thi.
+In this lesson's model, the worker does not auto-activate. The user must open the completion step, re-verify per policy, and submit the execution command.
 
-Worker trễ có thể khiến thông báo nhắc hoàn tất đến muộn; nó không được làm cho thay đổi có hiệu lực sớm hơn. Không phụ thuộc vào một lần job chạy duy nhất để bảo đảm đúng nghiệp vụ.
+A delayed worker might cause reminder notifications to arrive late; it must never make the change take effect early. Do not depend on a single job execution for business correctness.
 
-### 8.3. Kiểm tra thời gian sau khi chờ khóa
+### 8.3. Check time after acquiring locks
 
-Nếu transaction bắt đầu lúc 10:00 nhưng chờ khóa đến 10:05, cần thời gian phù hợp tại điểm quyết định, không dùng một timestamp bị đóng băng từ đầu request.
+If a transaction starts at 10:00 yet waits for a lock until 10:05, use the current time at the decision point rather than a timestamp frozen at request start.
 
-Điều kiện thời gian trong ví dụ:
+Time conditions in the example:
 
 ~~~text
 current_time >= ready_at
@@ -343,60 +343,60 @@ AND current_time < final_phone_evidence.valid_until
 AND current_time < final_account_evidence.valid_until
 ~~~
 
-Phải kiểm tra sau khi giữ được các khóa cần thiết. Nếu database có hàm thời gian trả về mốc bắt đầu transaction, cần chọn cơ chế phù hợp với yêu cầu này; không giả định mọi hàm “now” đều có cùng ngữ nghĩa.
+Check after holding the required locks. If the database's time function returns transaction start time, select a mechanism suited to this requirement; do not assume every "now" function has identical semantics.
 
-Giám sát lệch đồng hồ và thay đổi thời gian lớn. Một bước nhảy đồng hồ về trước không được tự trở thành lý do bỏ qua hàng giờ chờ mà không được phát hiện. Khi không thể tin cậy thời gian, giữ thao tác nhạy cảm và xử lý sự cố theo cơ chế vận hành, thay vì dùng đồng hồ do client gửi.
+Monitor clock skew and large time jumps. A forward clock jump must not silently become a reason to skip hours of waiting undetected. When time cannot be trusted, hold sensitive operations and handle the incident operationally rather than falling back to client-sent clocks.
 
-## 9. Mô hình dữ liệu và giao dịch kích hoạt
+## 9. Data model and activation transaction
 
-### 9.1. Dữ liệu có thẩm quyền
+### 9.1. Authoritative data
 
-| Thực thể | Dữ liệu tiêu biểu | Trách nhiệm |
+| Entity | Representative data | Responsibility |
 |---|---|---|
-| `account_security` | account, tenant, security epoch, recovery version, trạng thái giữ | Quyết định quyền truy cập hiện tại |
-| `phone_binding` | binding ID, tài khoản, số chuẩn hóa, vai trò, trạng thái, version | Liên kết số thực sự có quyền |
-| `phone_change` | change ID, generation, binding gốc/version, số đích, state, t0, ready/expires, policy version | Yêu cầu thay đổi và thời gian chờ |
-| `phone_challenge` | purpose, change/generation, verifier, hạn dùng, ngân sách thử | Xác nhận quyền kiểm soát số |
-| `recovery_evidence` | loại, nguồn, phạm vi, thời gian, epoch, trạng thái dùng | Bằng chứng đã được hệ thống xác minh |
-| `risk_assessment` | tài khoản/số/sự kiện, nguồn tín hiệu, thời điểm, kết quả, hạn dùng | Đầu vào rủi ro có độ mới xác định |
-| `notification_attempt` | kênh snapshot, thế hệ, trạng thái gửi, provider reference | Điều kiện phát cảnh báo và khả năng truy vết |
-| `change_receipt` | thao tác, context, kết quả đã commit | Retry không thực hiện lại |
-| `security_event`, `notification_outbox` | ID, phiên bản, payload tối thiểu | Audit và giao thông báo sau commit |
+| `account_security` | account, tenant, security epoch, recovery version, hold state | Governs current access authority |
+| `phone_binding` | binding ID, account, normalized number, role, status, version | Currently privileged phone binding |
+| `phone_change` | change ID, generation, base binding/version, target number, state, t0, ready/expires, policy version | Change request and waiting period |
+| `phone_challenge` | purpose, change/generation, verifier, expiration, attempt budget | Proves control over the number |
+| `recovery_evidence` | type, source, scope, timestamp, epoch, usage status | System-verified evidence |
+| `risk_assessment` | account/number/event, signal source, timestamp, outcome, expiration | Risk input with defined freshness |
+| `notification_attempt` | channel snapshot, generation, send status, provider reference | Alert issuance condition and traceability |
+| `change_receipt` | operation, context, committed outcome | Ensures retries do not re-execute |
+| `security_event`, `notification_outbox` | ID, version, minimal payload | Auditing and post-commit notification delivery |
 
-Đây là mô hình trách nhiệm, không phải schema hoàn chỉnh. Cần khóa ngoại, kiểm tra tenant, ràng buộc trạng thái và quy tắc duy nhất tương ứng với sản phẩm.
+This is a responsibility model, not a complete schema. Foreign keys, tenant checks, state constraints, and uniqueness rules appropriate to the product are required.
 
-Số điện thoại là dữ liệu cá nhân. Chỉ những thành phần cần gửi hoặc xác minh mới được đọc đầy đủ. Khóa HMAC phục vụ giới hạn theo số có thể giảm việc ghi số rõ, nhưng không tự làm dữ liệu trở thành vô danh.
+Phone numbers are personal data. Only components that need to send or verify should read full values. Keyed HMACs used for per-number rate limiting reduce plaintext logging, yet do not automatically render data anonymous.
 
-### 9.2. Chụp trạng thái gốc để phát hiện thay đổi xen giữa
+### 9.2. Snapshotting base state to detect intervening changes
 
-Yêu cầu lưu `base_binding_id`, `base_binding_version`, `base_security_epoch` và phiên bản recovery phù hợp. Khi áp dụng, đối chiếu với dữ liệu hiện tại.
+The request records `base_binding_id`, `base_binding_version`, `base_security_epoch`, and the appropriate recovery version. At application time, compare against current data.
 
-Nếu tài khoản đã đổi số qua một luồng khác, bị thu hồi credential hoặc có sự cố làm epoch đổi, không dùng snapshot cũ để ghi đè. Yêu cầu cần được đánh giá lại hoặc tạo lại với quyền thích hợp.
+If the account already changed numbers via another flow, had credentials revoked, or experienced an epoch-changing incident, do not overwrite using the old snapshot. The request must be re-evaluated or recreated with appropriate authority.
 
-Không sửa các trường gốc của yêu cầu đang chờ để nó “khớp lại” mà không có quyết định xác minh mới. Việc số hiện tại vẫn có cùng chuỗi ký tự không chứng minh binding, chủ thể kiểm soát và phiên bản vẫn như trước.
+Never edit the base fields of a pending request so it "matches again" without a fresh verification decision. Having the same character string on the current number does not prove the binding, controlling party, and version remained unchanged.
 
-Nếu số cũ đã được thu hồi trước khi khởi tạo recovery, có thể tạo yêu cầu dựa trên trạng thái đã thu hồi đó bằng bằng chứng độc lập. Điều này khác với việc tự bỏ qua một lần thu hồi xảy ra sau khi yêu cầu đã được cấp quyền.
+If the old number was already revoked before recovery began, a request can be created based on that revoked state using independent evidence. That differs from silently ignoring a revocation that occurred after the request was already authorized.
 
-### 9.3. Kiểm tra rủi ro ở thời điểm hoàn tất
+### 9.3. Risk checks at completion time
 
-Có thể thu thập tín hiệu nhà mạng hoặc quyết định rủi ro trước transaction rồi lưu kết quả có phạm vi và TTL. Không nên giữ khóa database trong khi chờ một cuộc gọi mạng dài.
+Carrier signals or risk decisions can be gathered before the transaction and saved with scope and TTL. Avoid holding database locks while waiting on long network calls.
 
-Tuy vậy, kết quả phải gắn đúng tài khoản, số đích, generation và sự kiện. Một kết quả từ số khác hoặc đã hết hạn không được coi là đánh giá hiện tại.
+Even so, the outcome must bind to the exact account, target number, generation, and event. A result from another number or an expired result must not count as a current assessment.
 
-Phân biệt `LOW_RISK`, `HIGH_RISK` và `UNKNOWN`. Không có dữ liệu SIM swap không đồng nghĩa “không có SIM swap”. Khi chính sách bắt buộc đánh giá mà dịch vụ lỗi, không tự hạ thành kết quả an toàn; chuyển giữ hoặc đường xử lý được phép.
+Distinguish `LOW_RISK`, `HIGH_RISK`, and `UNKNOWN`. Absence of SIM swap data does not mean "no SIM swap." When policy mandates assessment and the service fails, never downgrade to a safe result; transition to hold or a permitted handling path.
 
-Ngay cả một kết quả mới cũng không thể bảo đảm không có sự kiện xảy ra sau thời điểm quan sát. Chính sách cần quy định độ mới chấp nhận được và phản ứng khi nhận tín hiệu mới.
+Even a fresh result cannot guarantee nothing happened right after the observation timestamp. Policy must define acceptable freshness and responses when new signals arrive.
 
-### 9.4. Mã giả cho bước hoàn tất
+### 9.4. Pseudocode for completion step
 
-Đoạn sau minh họa ranh giới nghiệp vụ; các phương thức là thành phần giả định, không phải API thư viện hay ứng dụng chạy nguyên trạng:
+The following snippet illustrates transaction boundaries; methods are hypothetical components, not an as-is runnable library or application API:
 
 ~~~java
 CompletionResult complete(CompletePhoneChange command) {
     inputLimits.check(command);
     recoveryLimiter.check(command.requestContext());
 
-    // Route lấy từ context được server xác minh và change được phép truy cập.
+    // Route resolved from server-verified context and authorized change.
     ChangeRoute route = access.resolveAuthorizedChange(
             command.requestContext(), command.changeRef());
 
@@ -412,7 +412,7 @@ CompletionResult complete(CompletePhoneChange command) {
         policy.requireWaitingAndNotHeld(state);
         policy.requireUnchangedBaseBindingAndSecurityVersions(state);
 
-        // Dùng thời gian hiện tại sau khi đã chờ khóa.
+        // Use current time after waiting for locks.
         Instant now = tx.currentWallClockTime();
 
         policy.requireDelayElapsedAndNotExpired(state, now);
@@ -438,202 +438,202 @@ CompletionResult complete(CompletePhoneChange command) {
         return CompletionResult.appliedReauthenticationRequired();
     });
 
-    // Thành công chỉ được trả khi transaction đã commit.
+    // Success is returned only once the transaction has committed.
     return result;
 }
 ~~~
 
-Hai bằng chứng cuối có trách nhiệm khác nhau: một chứng minh quyền thay kênh của tài khoản, một chứng minh quyền kiểm soát số đích. Không dùng cùng OTP tới số mới để tự đáp ứng cả hai.
+The final two proofs have distinct responsibilities: one proves account channel-change authority, and one proves control over the target number. Never use the same OTP to the new number to satisfy both.
 
-Bằng chứng ở thời điểm khởi tạo có thể đã hết hạn sau 24 giờ. Nó cho phép bắt đầu khoảng chờ, không tự cho phép hoàn tất. Bước cuối cần xác thực lại hoặc một cơ chế ủy quyền recovery còn hiệu lực đúng theo chính sách.
+Evidence from initiation may have expired after 24 hours. It authorized starting the waiting period, not automatically completing it. The final step requires re-authentication or a recovery authorization mechanism still valid per policy.
 
-`activateNewAndRevokeReplacedBinding` phải tạo binding mới và tăng version; không đổi cờ trên một số mới rồi để binding cũ tiếp tục nhận reset ngầm.
+`activateNewAndRevokeReplacedBinding` must create a new binding and increment the version; do not flip a flag on a new number while leaving the old binding secretly able to receive resets.
 
-Các thay đổi dữ liệu, tiêu thụ bằng chứng, ghi kết quả và outbox phải cùng commit. Nếu xung đột số hoặc một kiểm tra thất bại, rollback phần áp dụng; không trả thành công hoặc phát token đăng nhập trước commit.
+Data updates, proof consumption, receipt recording, and outbox writes must commit together. If a number collision or check fails, roll back the application updates; never return success or issue login tokens before commit.
 
-Kiểm tra OTP sai và giới hạn thử vẫn cần được ghi bền vững trong luồng xác minh tương ứng. Không để exception rollback bộ đếm thất bại khiến kẻ tấn công có ngân sách thử vô hạn.
+Failed OTP checks and attempt limits still need durable persistence in their respective verification flow. Never let an exception roll back the failure counter and hand an attacker an unlimited guessing budget.
 
-### 9.5. Kích hoạt cạnh tranh với hủy
+### 9.5. Activation racing with cancellation
 
-Đường hoàn tất và đường hủy phải giữ khóa hoặc cập nhật có điều kiện cùng một trạng thái có thẩm quyền.
+The completion path and cancellation path must lock or conditionally update the same authoritative state.
 
 ~~~text
-Nếu hủy commit trước:
+If cancel commits first:
   WAITING -> CANCELLED
-  hoàn tất phải từ chối.
+  completion must reject.
 
-Nếu hoàn tất commit trước:
+If completion commits first:
   WAITING -> APPLIED
-  hủy yêu cầu đang chờ không được ghi đè kết quả đã áp dụng.
+  cancelling a pending request must not overwrite the applied outcome.
 ~~~
 
-Trường hợp thứ hai trở thành xử lý thay đổi đã xảy ra hoặc sự cố bảo mật, không phải lệnh hủy `PENDING`. Không âm thầm khôi phục số cũ, vì số cũ có thể đã mất an toàn.
+The second case becomes handling an already-occurred change or security incident, not cancelling `PENDING`. Never silently restore the old number, as the old number may already be unsafe.
 
-Một khóa trong JVM hoặc nút bị vô hiệu trên giao diện không bảo đảm thứ tự này giữa nhiều instance.
+An in-JVM lock or a disabled UI button does not guarantee this ordering across multiple instances.
 
-## 10. Kiểm soát session, OTP và quyền recovery sau áp dụng
+## 10. Controlling sessions, OTPs, and recovery privileges after application
 
-### 10.1. Quyền cũ phải mất hiệu lực thực tế
+### 10.1. Old privileges must truly lose effect
 
-Khi kích hoạt số mới, hệ thống cần xử lý:
+Upon activating the new number, the system must address:
 
-- OTP đang mở gửi tới binding cũ.
-- Token reset hoặc grant recovery được cấp theo phiên bản cũ.
-- Session, remember-me và quyền bỏ qua xác minh không còn phù hợp.
-- Cache hoặc projection định tuyến tin nhắn.
-- Alias đăng nhập bằng số điện thoại, nếu có.
-- Quyền truy cập đã phát sinh trong một sự cố liên quan.
+- Open OTPs sent to the old binding.
+- Reset tokens or recovery grants issued under the old version.
+- Sessions, remember-me tokens, and verification-bypass privileges no longer appropriate.
+- Caches or message-routing projections.
+- Phone-number sign-in aliases, if present.
+- Access privileges issued during a related incident.
 
-Tăng `security_epoch` hoặc `recovery_version` chỉ hữu ích nếu nơi nhận thực sự đối chiếu phiên bản. JWT tự chứa không tự mất hiệu lực vì có một hàng database vừa đổi.
+Incrementing `security_epoch` or `recovery_version` helps only if consumers actually verify the version. Self-contained JWTs do not automatically lose validity just because a database row changed.
 
-Nếu một request reset đã kiểm tra OTP cũ trước khi kích hoạt nhưng ghi mật khẩu sau đó, bước ghi phải kiểm tra lại trạng thái hoặc dùng cập nhật có điều kiện trong cơ chế phối hợp chung. Không chỉ chặn việc gửi OTP mới; cần xử lý cả quyền đã phát hành.
+If a reset request verified an old OTP before activation yet writes the password afterward, the write step must re-check state or use conditional updates within shared coordination. Do not stop at blocking new OTP sends; handle already-issued grants as well.
 
-Projection nhận sự kiện muộn không được tiếp tục cấp quyền nhạy cảm theo binding cũ. Nơi ra quyết định cần dùng dữ liệu có thẩm quyền hoặc cơ chế bảo đảm mức nhất quán tương ứng. Nếu còn cửa sổ chậm lan truyền, phải nhận diện giới hạn đó.
+A projection receiving late events must not continue granting sensitive privileges based on the old binding. Decision points must use authoritative data or mechanisms ensuring corresponding consistency. If a propagation lag window remains, recognize that limitation.
 
-### 10.2. Không tự tạo session đầy đủ từ bước đổi số
+### 10.2. Do not auto-issue a full session from the number-change step
 
-Hoàn tất thay số không mặc nhiên chứng minh người dùng đã đáp ứng mọi yêu cầu đăng nhập. Đặc biệt, context recovery có thể chỉ được phép thay phương tiện liên hệ.
+Completing a number change does not inherently prove the user met all sign-in requirements. In particular, a recovery context may only be permitted to swap contact details.
 
-Sau thay đổi, yêu cầu đăng nhập hoặc xác thực lại theo chính sách; nếu cấp session mới thì xoay secret và gắn với phiên bản mới qua đúng cơ chế xác thực. Không đổi `mfaSatisfied=true` chỉ vì số mới nhận OTP.
+After the change, require sign-in or re-authentication per policy; if issuing a new session, rotate secrets and bind to the new version through the proper authentication mechanism. Never flip `mfaSatisfied=true` merely because the new number received an OTP.
 
-MFA và passkey khác vẫn chịu vòng đời riêng. Không xóa chúng chỉ để làm bước thay số dễ hoàn tất hơn. Nếu nghi ngờ credential bị thêm trái phép, mở quy trình xử lý sự cố với quyền và bằng chứng phù hợp.
+Other MFA factors and passkeys retain their own lifecycles. Never delete them just to make the number replacement easier to finish. If unauthorized credential addition is suspected, open an incident-handling workflow with appropriate authority and evidence.
 
-## 11. Chống lạm dụng và các đường bỏ qua khoảng chờ
+## 11. Anti-abuse and preventing delay bypass paths
 
-### 11.1. Không cho gửi lại hoặc đổi kênh làm mất chính sách
+### 11.1. Do not let resends or channel switches nullify policy
 
-Các biến thể cần cùng kiểm soát:
+Variants requiring uniform control:
 
-| Đường đi | Lỗi có thể xảy ra |
+| Path | Potential flaw |
 |---|---|
-| Ứng dụng web, mobile hoặc API phiên bản cũ | Một đường ghi số trực tiếp thành ACTIVE |
-| SMS chuyển sang cuộc gọi thoại | Endpoint dự phòng không kiểm tra trạng thái pending |
-| Đổi số qua trang hồ sơ | Cập nhật trường contact đồng thời làm đổi nơi gửi reset |
-| Nhân viên hỗ trợ | Thực hiện lệnh “đã xác minh” rồi bỏ qua delay |
-| Import hoặc đồng bộ danh bạ | Ghi đè số xác thực bằng dữ liệu liên hệ |
-| Tạo mới tài khoản cùng số | Gộp hoặc di chuyển quyền dựa riêng vào số mới |
-| Reset MFA | Cho chọn pending phone như phương tiện đã đăng ký |
-| Kích hoạt bằng job nội bộ | Tin message đến hạn thay vì đọc lại policy và trạng thái |
+| Web app, mobile app, or legacy API versions | One path writes a number directly as ACTIVE |
+| SMS falls back to voice call | Backup endpoint fails to check pending status |
+| Changing number via profile page | Updating contact field simultaneously changes reset destination |
+| Support staff | Runs a "verified" command and skips the delay |
+| Contact import or sync | Overwrites authentication number with contact data |
+| Creating a new account with same number | Merges or migrates privileges based solely on new number |
+| MFA reset | Allows selecting pending phone as a registered method |
+| Activation via internal job | Trusts due-date message instead of re-reading policy and state |
 
-Mọi đường ghi binding có quyền cần đi qua một quyết định nghiệp vụ tương đương. Không dùng một boolean từ client hoặc hệ thống tích hợp như `skipDelay=true`.
+Every path writing privileged bindings must pass through an equivalent business decision. Never accept a boolean from a client or integrated system such as `skipDelay=true`.
 
-Nếu sản phẩm có ngoại lệ khẩn cấp, phải định nghĩa cụ thể ai được phép, bằng chứng nào đủ, phạm vi, lý do và audit. Ngoại lệ là một quyết định có kiểm soát, không phải fallback tự động khi SMS hoặc risk engine lỗi.
+If the product has an emergency exception, explicitly define who is authorized, what evidence suffices, scope, reason, and auditing. An exception is a controlled decision, never an automatic fallback when SMS or the risk engine fails.
 
-### 11.2. Giới hạn tạo, sửa, gửi và hủy yêu cầu
+### 11.2. Limiting creation, modification, sending, and cancellation
 
-Áp dụng ngân sách cho khởi tạo, gửi SMS, thử OTP, thay số đích, hoàn tất, phản đối và hỗ trợ. Các giới hạn cần phối hợp theo tài khoản, số, tenant, context, nguồn truy cập và tổng ngân sách nhà cung cấp.
+Apply budgets across initiation, SMS sending, OTP attempts, target changes, completion, disputes, and support actions. Limits must coordinate across account, number, tenant, context, access source, and total provider budget.
 
-Không đặt lại toàn bộ ngân sách khi đổi IP, resend hoặc tạo `change_id` mới. Đồng thời, đừng cho một request công khai chiếm suất thay số của tài khoản để người dùng thật không thể tiếp tục.
+Do not reset all budgets when switching IPs, resending, or creating a new `change_id`. At the same time, do not let a public request occupy an account's number-change slot so the real user cannot proceed.
 
-Tạo yêu cầu thay thế phải cần quyền đủ mạnh và ghi rõ `SUPERSEDED` cho yêu cầu cũ. Không cho thời gian chờ đã tích lũy của số B chuyển sang số C.
+Creating a replacement request requires sufficiently strong authority and must explicitly mark the old request `SUPERSEDED`. Never transfer waiting time accumulated for number B over to number C.
 
-Một người giữ số cũ không được liên tục phá quy trình chỉ vì họ nhận cảnh báo. Quyền phản đối, mức bằng chứng và cách giải quyết tranh chấp phải được xác định, nhất là khi số cũ đã được cấp lại.
+An old-number holder must not be able to continuously disrupt the process simply because they receive alerts. Dispute rights, evidence thresholds, and conflict resolution must be defined, especially when the old number has been reassigned.
 
-### 11.3. Bảo vệ endpoint và dữ liệu nhạy cảm
+### 11.3. Protecting endpoints and sensitive data
 
-Các endpoint quản lý yêu cầu cần kiểm tra tài khoản/tenant/context, chống CSRF nếu dùng cookie và xử lý đầu vào có giới hạn. ID ngẫu nhiên không thay thế phân quyền.
+Management endpoints must verify account/tenant/context, enforce CSRF protection when using cookies, and process bounded inputs. Random IDs do not replace authorization.
 
-Thông tin trạng thái chỉ trả cho người được phép. Không cho tra số bất kỳ để biết đang thuộc tài khoản nào, đã đổi bao nhiêu lần hoặc còn mấy giờ chờ.
+Status information is returned only to authorized parties. Never allow querying arbitrary numbers to learn which account they belong to, how many times they changed, or how many waiting hours remain.
 
-Không ghi OTP, token phản đối, cookie, verifier hoặc số đầy đủ vào log chung. Trang có bí mật cần hạn chế cache, referrer và thành phần thu thập dữ liệu không cần thiết.
+Never log OTPs, dispute tokens, cookies, verifiers, or full numbers to general logs. Pages handling secrets must restrict caching, referrers, and unnecessary data-collection components.
 
-Outbox dùng ID sự kiện và version để chịu được retry. Không gửi mã rõ qua event audit được nhiều dịch vụ lưu dài hạn; nếu cần giao bí mật cho worker gửi SMS, dùng cơ chế riêng có bảo vệ và TTL phù hợp.
+The outbox uses event IDs and versions to tolerate retries. Never send plaintext codes through long-lived audit events stored by many services; if delivering secrets to an SMS worker, use a separate protected mechanism with an appropriate TTL.
 
-## 12. Trải nghiệm cho người dùng hợp lệ
+## 12. Experience for legitimate users
 
-Một khoảng chờ có ích về an ninh nhưng cũng có thể làm người dùng bị kẹt khi mất điện thoại. Giao diện cần giải thích rõ điều gì đang chờ và đường nào còn sử dụng được.
+A waiting period helps security, yet can trap users who lost their phones. The UI should clearly explain what is waiting and which paths remain usable.
 
-Trong thời gian chờ, nên cho người đã được phép:
+During the wait, authorized users should be able to:
 
-1. Xem trạng thái và mốc sớm nhất có thể hoàn tất theo giờ địa phương.
-2. Biết số mới chưa dùng được cho đăng nhập hoặc reset.
-3. Dùng phương tiện xác thực khác còn đáng tin.
-4. Hủy hoặc sửa yêu cầu qua quy trình có quyền thích hợp.
-5. Báo mất số cũ hoặc nghi ngờ tài khoản bị xâm phạm.
-6. Hiểu rằng sửa số đích có thể khởi động lại khoảng chờ.
-7. Nhận hướng dẫn rõ khi hết hạn, bị giữ hoặc cần hỗ trợ.
+1. View status and earliest completion time in local time.
+2. Know the new number cannot yet be used for sign-in or resets.
+3. Use other still-trusted authentication methods.
+4. Cancel or edit the request through an appropriately authorized flow.
+5. Report a lost old number or suspected account compromise.
+6. Understand that editing the target number may restart the waiting period.
+7. Receive clear guidance when expired, held, or needing support.
 
-Một thông báo có thể là:
+An example message could be:
 
-> Số mới đang chờ kích hoạt và chưa nhận mã đăng nhập hoặc đặt lại mật khẩu. Bạn có thể tiếp tục bước xác minh từ 10:00 ngày 24/11 theo giờ hiển thị. Nếu bạn không yêu cầu thay đổi này, hãy mở mục bảo mật hoặc làm theo hướng dẫn báo sự cố.
+> Your new number is pending activation and cannot receive login or password reset codes yet. You can continue the verification step starting at 10:00 on Nov 24 in your displayed timezone. If you did not request this change, open Security or follow the incident reporting instructions.
 
-Không hứa “số sẽ tự đổi lúc 10:00” khi thiết kế yêu cầu người dùng chủ động hoàn tất. Không hiển thị “đã an toàn” chỉ vì countdown bằng 0.
+Do not promise "your number will automatically change at 10:00" when the design requires the user to actively complete it. Never display "now safe" simply because the countdown reached 0.
 
-Người không thể nhận SMS ở số cũ cần đường recovery khả dụng. Nếu không có đủ bằng chứng ở bất kỳ đường nào, giải thích giới hạn và quy trình hỗ trợ; không buộc họ cung cấp giấy tờ không liên quan rồi mặc định rằng đã chứng minh chủ sở hữu tài khoản.
+Users unable to receive SMS at the old number need a viable recovery path. If sufficient evidence is missing on every path, explain the limits and support process; never force them to submit unrelated documents and then assume account ownership has been proved.
 
-## 13. Ví dụ xuyên suốt
+## 13. End-to-end examples
 
-### 13.1. Người dùng mất số cũ nhưng còn passkey
+### 13.1. User lost old number but retains a passkey
 
-An mất quyền dùng số A nhưng còn passkey đã đăng ký và một email bảo mật độc lập.
+An lost access to number A, yet still has a registered passkey and an independent security email.
 
-1. An xác thực bằng passkey và đi qua quy trình báo số A không còn sử dụng được. Hệ thống đánh giá yêu cầu thu hồi theo chính sách; không giữ A hoạt động chỉ để chờ số B.
-2. An yêu cầu số B làm phương tiện thay thế. Backend tạo yêu cầu gắn với trạng thái tài khoản có thẩm quyền và chưa cho B quyền recovery.
-3. An nhập đúng challenge gửi tới B. Backend ghi nhận bằng chứng ban đầu, đúng change và generation.
-4. Cảnh báo được xử lý qua email bảo mật đã thiết lập. Khi đủ điều kiện bắt đầu, backend ghi `t0`, `ready_at=t0+24 giờ` và `expires_at=t0+72 giờ`.
-5. Trong 24 giờ, B chỉ nhận challenge cho quy trình thay số. Nếu An cần đăng nhập, dùng passkey hoặc phương án còn được phép.
-6. Sau `ready_at`, An quay lại, xác thực lại bằng passkey và xác nhận mới quyền kiểm soát B theo chính sách. Các OTP cũ không được kéo dài hiệu lực.
-7. Transaction kiểm tra state, thời gian, binding gốc, epoch, bằng chứng và rủi ro. Nếu đủ điều kiện, kích hoạt B, vô hiệu quyền bị thay thế và ghi audit/outbox.
-8. An tiếp tục xác thực theo chính sách của tài khoản. Việc hoàn tất không tự xóa MFA hoặc tạo quyền truy cập vượt context đã có.
+1. An authenticates with her passkey and goes through the flow reporting number A unusable. The system evaluates the request to revoke A per policy; it does not keep A active just to wait for B.
+2. An requests number B as a replacement method. The backend creates a request bound to authoritative account state without yet granting B recovery privileges.
+3. An enters the exact challenge sent to B. The backend records initial proof for the exact change and generation.
+4. Alerts are handled via the established security email. When start conditions are met, the backend records `t0`, `ready_at=t0+24h`, and `expires_at=t0+72h`.
+5. For 24 hours, B only receives challenges for the number-change workflow. When An needs to sign in, she uses her passkey or another permitted option.
+6. After `ready_at`, An returns, re-authenticates with her passkey, and freshly confirms control of B per policy. Old OTPs do not have their validity extended.
+7. The transaction verifies state, time, base binding, epoch, proofs, and risk. If eligible, it activates B, invalidates superseded privileges, and writes audit/outbox records.
+8. An continues authenticating per account policy. Completion does not automatically delete MFA or grant access beyond the existing context.
 
-Nếu An đổi số đích từ B sang C ở bước 5, C không được hưởng 20 giờ An đã chờ cho B. Cần quyền sửa, challenge mới và lịch chờ phù hợp với yêu cầu mới.
+If An changes the target number from B to C at step 5, C does not inherit the 20 hours An waited for B. Edit authority, a new challenge, and a waiting schedule matching the new request are required.
 
-### 13.2. Chủ tài khoản phản đối ngay trước hạn
+### 13.2. Account owner disputes right before the deadline
 
-Một kẻ lấy được session tạo yêu cầu thay số. Chủ tài khoản thấy cảnh báo và hoàn tất bước phản đối đủ điều kiện ngay trước thời điểm sớm nhất có thể kích hoạt.
+An attacker hijacked a session and created a number-change request. The account owner sees the alert and completes a qualified dispute step right before the earliest possible activation time.
 
-- Nếu phản đối commit `HELD` trước, request hoàn tất dù đến sau `ready_at` vẫn bị chặn.
-- Nếu hoàn tất đã commit trước phản đối, backend không giả vờ yêu cầu còn `WAITING`. Nó mở xử lý thay đổi đã xảy ra, thu hồi và bảo vệ quyền truy cập theo chính sách sự cố.
-- Nếu chủ tài khoản chỉ bấm GET từ email, thao tác đó chưa phải quyết định hủy. Trang cần hướng dẫn hành động chủ đích phù hợp.
+- If the dispute commits `HELD` first, a completion request arriving even after `ready_at` is still blocked.
+- If completion already committed before the dispute, the backend does not pretend the request is still `WAITING`. It opens handling for a change that already occurred, revoking and protecting access per incident policy.
+- If the owner only clicked GET from an email, that action is not yet a cancellation decision. The page must guide an appropriate intentional action.
 
-Ranh giới quan trọng là thứ tự commit và trạng thái có thẩm quyền, không phải thứ tự người dùng nhìn thấy thông báo trên màn hình.
+The critical boundary is commit ordering and authoritative state, not the order in which a user saw notifications on screen.
 
-### 13.3. Không có thay số trong ứng dụng nhưng có SIM swap
+### 13.3. No in-app number change, yet SIM swap occurs
 
-Số A vẫn là binding hiện hành. Hệ thống nhận được tín hiệu A vừa chuyển SIM trong bối cảnh request reset mật khẩu bất thường.
+Number A remains the current binding. The system receives a signal that A recently underwent a SIM swap in the context of an anomalous password reset request.
 
-Không có yêu cầu A -> B nên cơ chế delay của bài không tự chạy. Endpoint reset vẫn phải đánh giá kênh A, bằng chứng khác và chính sách rủi ro. Đây là lý do không được coi “tài khoản không có yêu cầu đổi số đang chờ” là kết luận rằng SMS hiện tại an toàn.
+There is no A -> B request, so this lesson's delay mechanism does not run on its own. The reset endpoint must still evaluate channel A, other evidence, and risk policy. This is why "account has no pending number-change request" must never be treated as a conclusion that the current SMS channel is safe.
 
-## 14. Các tình huống cần kiểm chứng khi triển khai
+## 14. Verification scenarios for implementation
 
-Bảng này nêu yêu cầu đối chiếu, không phải kết quả kiểm thử đã chạy trên ứng dụng.
+This table states comparison requirements, not test results already run on an application.
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proved |
 |---|---|
-| Đúng OTP số mới nhưng chưa hết khoảng chờ | Không tạo binding có quyền đăng nhập/reset |
-| Người gọi sửa đồng hồ client hoặc `readyAt` | Backend giữ mốc do server quyết định |
-| Request tạo từ trước nhưng chưa đủ bằng chứng | Không được tích lũy thời gian để kích hoạt ngay khi mới xác minh |
-| Gửi lại SMS hoặc callback giao nhận bị trùng | Không rút ngắn delay hoặc đặt lại ngân sách thử |
-| Đổi số đích sau khi đã chờ | Challenge và thời gian cũ không chuyển sang số mới |
-| Bằng chứng ban đầu hết hạn trước khi hoàn tất | Cần bằng chứng cuối còn hiệu lực theo chính sách |
-| Job đến hạn chạy sớm, trùng hoặc sau hủy | Không tự kích hoạt trái trạng thái |
-| Transaction chờ khóa lâu | Kiểm tra thời gian và hạn bằng chứng ở điểm quyết định phù hợp |
-| Hủy hoặc phản đối cạnh tranh với hoàn tất | Chỉ kết quả đúng theo thứ tự commit được áp dụng |
-| Hai instance hoàn tất cùng yêu cầu | Tối đa một binding mới và một kết quả áp dụng |
-| Số cũ bị thu hồi trong khi chờ | Không bỏ qua thay đổi version; không tự giữ authenticator mất an toàn |
-| Cùng số bị dùng ở tài khoản khác | Xử lý đúng chính sách chia sẻ hoặc xung đột, không tự gộp |
-| Thay số qua web, mobile, support hoặc import | Cùng thực thi ràng buộc nghiệp vụ cần thiết |
-| Gửi OTP qua voice thay SMS | Không biến kênh dự phòng thành đường bỏ qua delay |
-| Tín hiệu risk thiếu, cũ hoặc sai số | Không được coi là kết quả an toàn hiện tại |
-| Token reset cũ được dùng sau kích hoạt | Không vượt qua binding/version đã thu hồi |
-| Commit xong nhưng mất response | Retry đọc kết quả có quyền, không áp dụng lần hai |
-| Cảnh báo thất bại hoặc provider ngừng dịch vụ | Có trạng thái xử lý rõ, không giả lập đã thông báo |
-| Restore database về trước lần áp dụng | Không làm quyền đã thu hồi tự sống lại |
-| Số không đổi nhưng bị SIM swap | Có kiểm soát ở luồng xác thực/recovery ngoài cơ chế đổi số |
-| Log, metric, trace và trang recovery | Không làm lộ bí mật hoặc thông tin tài khoản ngoài phạm vi |
+| Correct new-number OTP before delay ends | Does not create a binding with sign-in/reset privileges |
+| Caller alters client clock or `readyAt` | Backend enforces server-determined timestamps |
+| Request created beforehand without sufficient evidence | Cannot accumulate waiting time to activate immediately upon late verification |
+| SMS resent or duplicate delivery callback | Does not shorten delay or reset attempt budgets |
+| Target number edited after waiting | Old challenges and waiting time do not transfer to new number |
+| Initial evidence expires before completion | Fresh final evidence required per policy |
+| Due-date job runs early, twice, or post-cancellation | Never auto-activates against state |
+| Transaction waits long on locks | Checks time and evidence expiration at the appropriate decision point |
+| Cancel or dispute races with completion | Only the outcome matching commit order applies |
+| Two instances finalize the same request | At most one new binding and one applied result |
+| Old number revoked during wait | Does not ignore version changes; does not keep unsafe authenticator active |
+| Same number used on another account | Handled per sharing or collision policy; never auto-merged |
+| Number changed via web, mobile, support, or import | All enforce required business invariants |
+| OTP sent via voice instead of SMS | Fallback channel never bypasses delay |
+| Risk signal missing, stale, or wrong number | Never treated as a current safe outcome |
+| Old reset token used after activation | Cannot bypass revoked binding/version |
+| Committed yet response lost | Authorized retry reads result; never applies twice |
+| Alert fails or provider outage | Clear handling status; never pretends alert was sent |
+| Database restored to before application | Does not resurrect revoked privileges |
+| Number unchanged yet SIM swapped | Controlled in auth/recovery flows outside the number-change mechanism |
+| Logs, metrics, traces, and recovery pages | Never leak secrets or out-of-scope account info |
 
-Các kiểm chứng nên quan sát quyền thực tế: số nào nhận token, token nào được chấp nhận, session nào còn hiệu lực và thay đổi nào đã commit. Chỉ kiểm tra response `WAITING` là chưa đủ nếu một service khác vẫn đọc số mới để gửi reset.
+Verifications should observe actual privileges: which number receives tokens, which tokens are accepted, which sessions stay valid, and what changes committed. Checking only for a `WAITING` response is insufficient if another service still reads the new number to send resets.
 
-Về vận hành, theo dõi thời gian ở từng trạng thái, lỗi cảnh báo, số lần giữ/hủy, xung đột khi áp dụng và các lần bị từ chối do binding/version thay đổi. Dùng nhãn metric có cardinality phù hợp, không đưa số điện thoại hoặc token làm nhãn.
+Operationally, monitor time spent in each state, alert failures, hold/cancel counts, application-time collisions, and rejections due to binding/version changes. Use metric labels with appropriate cardinality; never put phone numbers or tokens in labels.
 
-Tỷ lệ hoàn tất cao không tự chứng minh thiết kế an toàn. Tỷ lệ bỏ cuộc cao cũng không tự là lý do bỏ khoảng chờ; cần biết người dùng đang kẹt ở bằng chứng, giao SMS, thông báo hay việc không còn phương tiện xác thực.
+A high completion rate does not by itself prove the design is safe. A high drop-off rate is also not automatically a reason to remove the waiting period; determine whether users are stuck on evidence, SMS delivery, notifications, or having no remaining authentication methods.
 
-## 15. Tài liệu đối chiếu và phạm vi ví dụ
+## 15. Reference materials and example scope
 
-- [NIST SP 800-63B-4 — Authentication Using the Public Switched Telephone Network](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#authentication-using-the-public-switched-telephone-network): phạm vi dùng PSTN và các tín hiệu rủi ro cần xem xét.
-- [NIST SP 800-63B-4 — Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enroll-bind): gắn phương tiện xác thực sau đăng ký.
-- [NIST SP 800-63B-4 — Invalidation](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation): xử lý thu hồi authenticator.
-- [NIST SP 800-63B-4 — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications): thông báo sự kiện tài khoản và hướng dẫn phản đối.
-- [OWASP Multifactor Authentication — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors): bảo vệ việc thay yếu tố xác thực.
+- [NIST SP 800-63B-4 — Authentication Using the Public Switched Telephone Network](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#authentication-using-the-public-switched-telephone-network): scope of PSTN use and risk signals to consider.
+- [NIST SP 800-63B-4 — Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enroll-bind): binding authentication methods post-enrollment.
+- [NIST SP 800-63B-4 — Invalidation](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation): handling authenticator invalidation.
+- [NIST SP 800-63B-4 — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications): account event notifications and dispute guidance.
+- [OWASP Multifactor Authentication — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors): protecting authentication factor replacement.
 
-Khoảng chờ 24 giờ, cửa sổ 72 giờ, công thức xác định `t0`, các trạng thái, lựa chọn hoàn tất chủ động và mô hình epoch trong bài là thiết kế tham khảo. Không có kết luận rằng chờ đủ thời gian tự bảo đảm chủ tài khoản, chống được mọi SIM swap hoặc đáp ứng một mức bảo đảm NIST. Khi triển khai, cần đối chiếu chính sách bằng chứng, khả năng thông báo, nguồn thời gian và cơ chế thu hồi quyền thực tế.
+The 24-hour delay, 72-hour window, `t0` formula, states, active completion choice, and epoch model in this lesson are reference designs. Do not conclude that waiting long enough automatically guarantees the account owner, defeats every SIM swap, or satisfies a NIST assurance level. When implementing, verify against evidence policy, notification capability, time sources, and actual privilege revocation mechanisms.

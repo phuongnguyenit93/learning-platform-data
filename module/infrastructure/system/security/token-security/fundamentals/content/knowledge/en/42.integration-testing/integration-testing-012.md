@@ -1,167 +1,167 @@
-# Dọn token và key sau test
+# Cleaning Up Tokens and Keys After Tests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao token, signing key, encryption key và test credential còn sót lại sau integration test tạo ra rủi ro bảo mật.
-- Thiết kế vòng đời tài nguyên test theo nguyên tắc tạo riêng, giới hạn phạm vi, thu hồi và xác minh đã dọn.
-- Phân biệt cách dọn JWT, opaque token, refresh token, JWK/JWKS, khóa trong KMS/HSM, chứng thư và dữ liệu test.
-- Viết teardown an toàn, có thể chạy lặp lại khi test thành công hoặc thất bại.
-- Kiểm thử rằng token cũ không còn dùng được, khóa test không còn được công bố và artifact nhạy cảm không bị lưu lại.
+- Explain why leftover tokens, signing keys, encryption keys, and test credentials after integration tests create security risks.
+- Design a test resource lifecycle based on dedicated creation, scope limitation, revocation, and cleanup verification.
+- Distinguish cleanup strategies for JWTs, opaque tokens, refresh tokens, JWK/JWKS, KMS/HSM keys, certificates, and test data.
+- Write safe, repeatable teardown routines that run reliably whether tests pass or fail.
+- Verify that old tokens can no longer be used, test keys are no longer published, and sensitive artifacts are not retained.
 
-## 1. Vì sao cleanup là một phần của kiểm thử bảo mật?
+## 1. Why Is Cleanup Part of Security Testing?
 
-Integration test thường cần một authorization server, resource server, database, cache, message broker và bộ khóa ký token. Test có thể tạo access token, refresh token, opaque token, client secret, private key, certificate hoặc dữ liệu chứa thông tin xác thực. Nếu chỉ kiểm tra assertion mà không dọn những tài nguyên này, môi trường test có thể giữ lại credential còn hiệu lực sau khi pipeline kết thúc.
+Integration tests often require an authorization server, resource server, database, cache, message broker, and token-signing keys. Tests may create access tokens, refresh tokens, opaque tokens, client secrets, private keys, certificates, or data containing credentials. If you only check assertions without cleaning up these resources, the test environment can retain valid credentials after the pipeline finishes.
 
-Các tình huống có thể xảy ra:
+Scenarios that can occur:
 
-- Một refresh token test còn hiệu lực trong token store và có thể tiếp tục xin access token.
-- Một opaque access token chưa bị thu hồi vẫn được introspection trả về trạng thái active.
-- Một JWT đã phát hành vẫn xác minh được vì resource server tiếp tục tin signing key test.
-- Private key, client secret hoặc file keystore bị lưu trong thư mục build, log, test report hay artifact CI.
-- JWKS cache còn giữ public key cũ, khiến test không phản ánh trạng thái key rotation hoặc key removal.
-- Dữ liệu tenant, session, revocation record hoặc message test bị dùng nhầm trong lượt chạy kế tiếp.
+- A test refresh token remains valid in the token store and can continue requesting access tokens.
+- An unrevoked opaque access token still returns active from introspection.
+- An issued JWT remains accepted because the resource server continues trusting the test signing key.
+- Private keys, client secrets, or keystore files are left behind in build directories, logs, test reports, or CI artifacts.
+- JWKS caches retain old public keys, causing tests not to reflect key rotation or key removal state.
+- Test tenants, sessions, revocation records, or messages are accidentally reused in the next run.
 
-Cleanup không chỉ là xóa file. Nó phải kết thúc khả năng sử dụng credential, loại bỏ trạng thái tin cậy liên quan, thu hồi hoặc xóa tài nguyên test và xác minh kết quả. **Một test chỉ được xem là hoàn tất khi cả kiểm tra nghiệp vụ lẫn teardown bắt buộc đều thành công.**
+Cleanup is not merely deleting files. It must end credential usability, remove associated trust state, revoke or delete test resources, and verify the outcome. **A test is considered complete only when both functional assertions and mandatory teardown succeed.**
 
-## 2. Phân loại tài nguyên cần dọn
+## 2. Classifying Resources to Clean Up
 
-| Tài nguyên | Ví dụ | Hành động cleanup |
+| Resource | Examples | Cleanup Action |
 | --- | --- | --- |
-| Access token | JWT hoặc opaque token | Thu hồi, xóa token record hoặc làm token không còn được chấp nhận theo cơ chế của hệ thống |
-| Refresh token | Token trong token family | Thu hồi token và toàn bộ family/session liên quan nếu policy yêu cầu |
-| Authorization code | Code dùng một lần | Đánh dấu đã dùng/hết hiệu lực và xóa record test |
-| Client credential | Client secret, test password | Vô hiệu hóa/xóa client test, không ghi secret vào log |
-| Signing key | RSA, EC, HMAC key dùng ký JWT | Xóa key test hoặc key version trong KMS/HSM; gỡ khỏi cấu hình/JWKS test |
-| Encryption key | DEK/KEK hoặc wrapping key test | Xóa key test theo policy; xử lý ciphertext và wrapped key liên quan |
-| Certificate | Test certificate và private key | Xóa file/key, thu hồi hoặc gỡ trust entry theo mô hình PKI test |
-| Cache/session | Access decision, session, JWKS cache | Xóa theo namespace của lượt chạy; xác minh không còn entry |
-| Dữ liệu test | User, tenant, order, audit record | Xóa theo test run ID hoặc reset database test |
-| Artifact | Keystore, token dump, report, temp file | Xóa hoặc bảo đảm không upload/publish artifact nhạy cảm |
+| Access token | JWT or opaque token | Revoke, delete token record, or render token unaccepted per system mechanism |
+| Refresh token | Token in a token family | Revoke token and entire related family/session if required by policy |
+| Authorization code | Single-use code | Mark used/expired and delete test record |
+| Client credential | Client secret, test password | Disable/delete test client; never log secrets |
+| Signing key | RSA, EC, HMAC key for JWT signing | Delete test key or key version in KMS/HSM; remove from test config/JWKS |
+| Encryption key | Test DEK/KEK or wrapping key | Delete test key per policy; handle related ciphertext and wrapped keys |
+| Certificate | Test certificate and private key | Delete files/keys, revoke, or remove trust entry per test PKI model |
+| Cache/session | Access decisions, sessions, JWKS cache | Clear by run namespace; confirm no entries remain |
+| Test data | Users, tenants, orders, audit records | Delete by test run ID or reset test database |
+| Artifacts | Keystores, token dumps, reports, temp files | Delete or ensure sensitive artifacts are never uploaded/published |
 
-Không phải tài nguyên nào cũng có cùng cách dọn. Ví dụ, xóa một JWT khỏi bộ nhớ test không làm chữ ký của nó mất hiệu lực. Nếu resource server vẫn tin issuer và signing key, JWT có thể tiếp tục được chấp nhận cho đến khi hết hạn hoặc có một cơ chế kiểm tra trạng thái/revocation bổ sung.
+Not every resource is cleaned up the same way. For example, deleting a JWT string from test memory does not invalidate its signature. If the resource server still trusts the issuer and signing key, the JWT may remain accepted until it expires or an additional state/revocation check intervenes.
 
-## 3. Nguyên tắc thiết kế cleanup an toàn
+## 3. Principles of Safe Cleanup Design
 
-### 3.1 Mỗi lượt test sở hữu tài nguyên riêng
+### 3.1 Each Test Run Owns Dedicated Resources
 
-Tạo namespace duy nhất cho mỗi lượt chạy, chẳng hạn ID có tiền tố it- và run ID, rồi gắn namespace đó vào:
+Generate a unique namespace per run, such as an ID prefixed with `it-` and a run ID, and attach that namespace to:
 
-- Client ID và test subject.
-- Token family, session, authorization grant.
-- KMS key alias hoặc key label.
-- Database schema/tenant test.
-- Cache prefix, queue/topic và object storage prefix.
-- Thư mục tạm và tên artifact.
+- Client IDs and test subjects.
+- Token families, sessions, and authorization grants.
+- KMS key aliases or key labels.
+- Test database schemas/tenants.
+- Cache prefixes, queues/topics, and object storage prefixes.
+- Temporary directories and artifact names.
 
-Cleanup chỉ được xóa tài nguyên thuộc namespace mà test tạo ra. Không dùng chung signing key production, client thật, tenant thật hoặc key test dùng chung với các test đang chạy song song.
+Cleanup must delete only resources within the namespace created by the test. Never share production signing keys, real clients, real tenants, or shared test keys across parallel tests.
 
-### 3.2 Dọn theo thứ tự phụ thuộc
+### 3.2 Clean Up in Dependency Order
 
-Một thứ tự tham khảo:
+Reference order:
 
-1. Ngừng phát sinh request/job mới từ test client.
-2. Thu hồi refresh token, access token opaque, session và grant liên quan.
-3. Vô hiệu hóa client test hoặc credential đã tạo.
-4. Xóa key test khỏi KMS/HSM hoặc key registry và gỡ key khỏi JWKS/configuration test.
-5. Xóa JWKS/introspection/authorization cache và các cache entry theo namespace.
-6. Xóa dữ liệu, file, message và artifact test.
-7. Đọc lại trạng thái để xác minh token không còn active, key không còn được tin cậy và dữ liệu đã được dọn.
+1. Stop generating new requests/jobs from the test client.
+2. Revoke refresh tokens, opaque access tokens, sessions, and related grants.
+3. Disable created test clients or credentials.
+4. Delete test keys from KMS/HSM or the key registry and remove them from test JWKS/configuration.
+5. Clear JWKS/introspection/authorization caches and namespaced cache entries.
+6. Delete test data, files, messages, and artifacts.
+7. Read back state to verify tokens are no longer active, keys are no longer trusted, and data is cleared.
 
-Thứ tự thực tế phụ thuộc hệ thống. Ví dụ, có thể cần giữ public key trong một khoảng thời gian ngắn để test cache/rotation hoàn tất trước khi xóa key version. Điều quan trọng là xác định rõ trạng thái cuối cùng và không để pipeline kết thúc khi credential ngoài ý muốn vẫn hoạt động.
+Exact ordering depends on the system. For instance, you may need to keep a public key briefly so cache/rotation tests complete before deleting the key version. What matters is defining the final state clearly and never letting a pipeline exit with stray active credentials.
 
-### 3.3 Cleanup phải idempotent
+### 3.3 Cleanup Must Be Idempotent
 
-Teardown có thể được gọi sau khi một bước đã xóa tài nguyên, sau khi test fail hoặc sau khi CI retry. Gọi cleanup nhiều lần không được gây lỗi giả hoặc xóa nhầm tài nguyên khác.
+Teardown may be invoked after a prior step already deleted a resource, after a test failure, or during a CI retry. Calling cleanup multiple times must not raise false errors or delete unrelated resources.
 
-Một thao tác cleanup nên:
+A cleanup operation should:
 
-- Nhận chính xác ID/namespace do test tạo.
-- Chấp nhận tài nguyên đã không còn tồn tại.
-- Không dùng wildcard rộng có thể chạm dữ liệu test khác.
-- Ghi nhận trạng thái thành công/thất bại mà không ghi secret.
-- Có thể xác minh bằng truy vấn trạng thái độc lập sau khi xóa.
+- Accept the exact ID/namespace created by the test.
+- Treat an already-absent resource as success.
+- Avoid broad wildcards that could touch other tests' data.
+- Record success/failure status without logging secrets.
+- Support verification via an independent state query after deletion.
 
-### 3.4 Có TTL dự phòng nhưng không dựa vào TTL làm cleanup duy nhất
+### 3.4 Keep Fallback TTLs, Without Relying on TTL as the Sole Cleanup
 
-Token test nên có lifetime ngắn và key test có vòng đời giới hạn. TTL giúp giảm tác động nếu teardown bị bỏ lỡ. Tuy nhiên, chờ token tự hết hạn không thay thế thu hồi token, xóa key hoặc dọn dữ liệu. Với opaque token và refresh token, cần cập nhật trạng thái phía authorization server/token store.
+Test tokens should have short lifetimes and test keys should have bounded lifecycles. TTLs reduce blast radius if teardown is missed. However, waiting for tokens to expire naturally does not replace token revocation, key deletion, or data cleanup. For opaque tokens and refresh tokens, update state at the authorization server/token store.
 
-## 4. Dọn từng loại token
+## 4. Cleaning Up Each Token Type
 
-### 4.1 JWT access token
+### 4.1 JWT Access Tokens
 
-JWT thường là token tự chứa. Resource server xác minh chữ ký và claims như iss, aud, exp; nó không nhất thiết hỏi authorization server mỗi lần dùng. Vì vậy:
+JWTs are typically self-contained tokens. The resource server checks signatures and claims such as `iss`, `aud`, and `exp` without necessarily querying the authorization server on every use. Therefore:
 
-- Xóa chuỗi JWT khỏi biến test không thu hồi token đã phát hành.
-- Xóa private key không nhất thiết làm token mất hiệu lực nếu verifier vẫn có public key tương ứng.
-- Gỡ public key khỏi JWKS không có tác dụng ngay nếu resource server đang cache JWKS.
-- Nếu hệ thống có denylist/revocation check theo jti, cần xóa hoặc cập nhật record theo policy và xác minh verifier thật sự kiểm tra nó.
+- Clearing the JWT string from a test variable does not revoke the issued token.
+- Deleting the private key does not automatically invalidate tokens if verifiers still hold the corresponding public key.
+- Removing the public key from JWKS does not take effect immediately if the resource server caches JWKS.
+- If the system uses a `jti`-based denylist/revocation check, delete or update records per policy and verify that the verifier actually checks it.
 
-Các lựa chọn cleanup:
+Cleanup options:
 
-1. Dùng signing key riêng cho từng test run; sau test, gỡ key khỏi trust set và làm mới JWKS cache trong môi trường test.
-2. Dùng token TTL rất ngắn như một lớp giảm thiểu rủi ro.
-3. Nếu ứng dụng hỗ trợ revocation/introspection cho JWT, thu hồi theo cơ chế đó và xác minh resource server từ chối token.
+1. Use a dedicated signing key per test run; after the test, remove the key from the trust set and refresh the JWKS cache in the test environment.
+2. Use a very short token TTL as a risk-mitigation layer.
+3. If the application supports revocation/introspection for JWTs, revoke via that mechanism and verify the resource server rejects the token.
 
-Không dùng chung key giữa test suite song song nếu teardown một test có thể khiến test khác mất khả năng xác minh token.
+Never share keys across parallel test suites if one test's teardown could break another test's token verification.
 
-### 4.2 Opaque access token
+### 4.2 Opaque Access Tokens
 
-Opaque token thường có record hoặc trạng thái phía authorization server. Cleanup nên gọi revoke endpoint/API quản trị được hệ thống hỗ trợ hoặc xóa record test qua fixture quản lý. Sau đó:
+Opaque tokens typically have server-side records or state at the authorization server. Cleanup should call the system-supported revocation endpoint/admin API or delete test records via a management fixture. Then:
 
-- Gọi introspection và xác minh token không còn active.
-- Xác minh resource server từ chối token.
-- Xóa cache introspection theo token hoặc namespace.
+- Call introspection and verify the token is no longer active.
+- Verify the resource server rejects the token.
+- Clear introspection caches by token or namespace.
 
-Chỉ xóa bản sao token trong test client không đủ vì token store vẫn có thể giữ token active.
+Deleting only the token copy in the test client is insufficient because the token store can still hold the token active.
 
-### 4.3 Refresh token và token family
+### 4.3 Refresh Tokens and Token Families
 
-Refresh token có thể cấp access token mới. Nếu test tạo refresh token rotation, phải dọn toàn bộ token family và session/grant được tạo trong lượt chạy. Kiểm tra refresh token cũ và token hiện tại đều không thể tiếp tục cấp access token sau cleanup.
+Refresh tokens can mint new access tokens. If tests exercise refresh token rotation, clean up the entire token family and session/grant created in the run. Verify that neither old refresh tokens nor the current token can obtain new access tokens after cleanup.
 
-Nếu hệ thống có phát hiện reuse, không dùng lại family test đã bị thu hồi cho test khác. Mỗi scenario cần family riêng để kết quả không phụ thuộc thứ tự chạy.
+If the system uses reuse detection, do not reuse an already-revoked test family in another test. Give each scenario its own family so results do not depend on execution order.
 
-### 4.4 Authorization code và session
+### 4.4 Authorization Codes and Sessions
 
-Authorization code là credential ngắn hạn và dùng một lần. Test cần xác minh code đã dùng không thể dùng lại; sau scenario, xóa authorization transaction, browser session, consent/grant và cookie test theo namespace. Không lưu cookie hoặc session ID trong artifact CI.
+Authorization codes are short-lived, single-use credentials. Tests must verify a used code cannot be reused; after the scenario, delete authorization transactions, browser sessions, consents/grants, and test cookies by namespace. Never store cookies or session IDs in CI artifacts.
 
-## 5. Dọn signing key, encryption key và JWKS
+## 5. Cleaning Up Signing Keys, Encryption Keys, and JWKS
 
-### 5.1 Signing key dùng trong test
+### 5.1 Test Signing Keys
 
-Ưu tiên sinh key pair tạm thời bằng API mật mã hoặc KMS test. Public key có thể được công bố trong JWKS của test issuer; private key chỉ được giữ trong phạm vi test. Sau test:
+Prefer generating ephemeral key pairs via cryptographic APIs or a test KMS. Public keys can be published in the test issuer's JWKS; private keys stay strictly within test scope. After tests:
 
-- Xóa private key/key version trong provider test nếu có API hỗ trợ.
-- Gỡ JWK khỏi JWKS test endpoint và cấu hình issuer.
-- Xóa cache JWKS ở resource server hoặc chờ cơ chế refresh được kiểm soát.
-- Xác minh token được ký bằng key đã loại bỏ bị từ chối sau khi verifier cập nhật trust set.
+- Delete private keys/key versions in the test provider if supported by the API.
+- Remove the JWK from the test JWKS endpoint and issuer configuration.
+- Clear the resource server's JWKS cache or run a controlled refresh.
+- Verify tokens signed by the removed key are rejected after the verifier updates its trust set.
 
-Nếu nhiều test cùng dùng một issuer/key, không được xóa key ở teardown của một test khi test khác còn phụ thuộc. Dùng key theo run hoặc quản lý lifecycle ở cấp suite.
+If multiple tests share one issuer/key, do not delete the key in one test's teardown while other tests still depend on it. Scope keys per run or manage lifecycles at the suite level.
 
-### 5.2 HMAC secret
+### 5.2 HMAC Secrets
 
-HMAC secret là bí mật dùng chung để ký và xác minh. Không đưa secret vào source code, fixture commit, command line hoặc log. Dùng secret riêng cho test, lấy từ secret store của môi trường test hoặc sinh ngẫu nhiên khi chạy. Sau test, xóa secret khỏi store và cấu hình test theo cơ chế của provider.
+An HMAC secret is a shared secret for both signing and verifying. Never put secrets in source code, committed fixtures, command lines, or logs. Use dedicated test secrets fetched from the test environment's secret store or generated randomly at runtime. After tests, remove secrets from stores and test configurations per provider mechanisms.
 
-### 5.3 Encryption key và dữ liệu đã mã hóa
+### 5.3 Encryption Keys and Encrypted Data
 
-Nếu test tạo DEK/KEK hoặc wrapped key, cần dọn cả key reference, wrapping metadata và ciphertext test theo policy. Xóa ciphertext nhưng để lại key có thể không tạo rủi ro tương tự việc để lại key có thể giải mã dữ liệu nhạy cảm; ngược lại, xóa key quá sớm có thể khiến teardown hoặc kiểm thử phục hồi thất bại. Xác định rõ thứ tự theo mục tiêu test.
+If tests create DEKs/KEKs or wrapped keys, clean up key references, wrapping metadata, and test ciphertexts per policy. Deleting ciphertext while leaving keys behind may carry different risk than leaving keys capable of decrypting sensitive data; conversely, deleting keys too early can break teardown or recovery tests. Define exact ordering per test objective.
 
-### 5.4 Không hứa hẹn xóa sạch byte trong JVM
+### 5.4 Do Not Promise Complete Byte Erasure in the JVM
 
-Trong Java, một đối tượng PrivateKey có thể được quản lý bởi provider và runtime. Gọi clear() trên biến tham chiếu hoặc đặt biến thành null không chứng minh byte bí mật đã bị ghi đè trong bộ nhớ. Một số provider hỗ trợ javax.security.auth.Destroyable, nhưng khả năng và hiệu quả phụ thuộc implementation.
+In Java, a `PrivateKey` object may be managed by providers and the runtime. Calling `clear()` on a reference or setting it to `null` does not prove secret bytes were overwritten in memory. Some providers implement `javax.security.auth.Destroyable`, yet capability and effectiveness depend on the implementation.
 
-Vì vậy:
+Therefore:
 
-- Giảm thời gian và phạm vi tồn tại của secret trong bộ nhớ.
-- Ưu tiên KMS/HSM để private key không phải xuất ra ứng dụng.
-- Nếu cần nạp key bytes vào test, giữ trong buffer có thể kiểm soát và xóa buffer sau khi import.
-- Không ghi key, token hoặc password vào exception, dump hay log.
-- Xem xóa key tại KMS/HSM và loại bỏ quyền truy cập là kiểm soát chính; không tuyên bố đã zeroize hoàn toàn mọi bản sao trong heap nếu runtime/provider không bảo đảm điều đó.
+- Minimize how long and how broadly secrets live in memory.
+- Prefer KMS/HSM so private keys never leave into application memory.
+- If test key bytes must be loaded, hold them in controllable buffers and zero buffers after import.
+- Never write keys, tokens, or passwords into exceptions, dumps, or logs.
+- Treat key deletion in KMS/HSM and access revocation as primary controls; do not claim complete heap zeroization if the runtime/provider does not guarantee it.
 
-## 6. Ví dụ Java: quản lý fixture và teardown
+## 6. Java Example: Fixture and Teardown Management
 
-Ví dụ dưới đây mô tả cấu trúc fixture. Các interface là adapter do ứng dụng/test harness cung cấp; tên method không phải API chuẩn của OAuth hoặc JCA.
+The example below illustrates fixture structure. The interfaces are adapters supplied by the application/test harness; method names are not standard OAuth or JCA APIs.
 
 ~~~java
 import java.util.UUID;
@@ -288,9 +288,9 @@ final class TokenSecurityFixture implements AutoCloseable {
 }
 ~~~
 
-Fixture thực tế cần bổ sung adapter cho session, client, opaque token, cache và dữ liệu. Ví dụ trên cho thấy ba nguyên tắc: chỉ dọn tài nguyên đã đăng ký thuộc run hiện tại, tiếp tục thử các bước cleanup độc lập ngay cả khi một bước lỗi, và xác minh trạng thái sau xóa. Các adapter phải coi kết quả "đã không tồn tại" là thành công để thao tác có thể chạy lặp lại; lỗi quyền hoặc lỗi kết nối vẫn phải được báo.
+Real fixtures must also add adapters for sessions, clients, opaque tokens, caches, and data. The example demonstrates three principles: clean up only registered resources belonging to the current run, keep attempting independent cleanup steps even if one step fails, and verify state after deletion. Adapters must treat "already absent" as success for repeatability, while permission or connection errors must still be reported.
 
-### Sử dụng với JUnit 5
+### Usage with JUnit 5
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -311,118 +311,118 @@ class TokenExchangeIntegrationTest {
         }
     }
 
-    // Test methods tạo token/key và đăng ký ID vào fixture.
+    // Test methods create tokens/keys and register IDs with the fixture.
 }
 ~~~
 
-Trong test thật, hàm tạo fixture phải tạo tài nguyên trong namespace riêng và trả về adapter đã kết nối tới test authorization server/KMS. Không tạo fixture dùng chung giữa các test song song nếu lifecycle của chúng không được điều phối an toàn.
+In real tests, the fixture factory must create resources in an isolated namespace and return adapters connected to the test authorization server/KMS. Do not share fixtures across parallel tests unless their lifecycles are safely coordinated.
 
-Với resource có thể tạo từng phần rồi lỗi giữa chừng, đăng ký cleanup ngay sau khi tạo thành công. Không đợi đến cuối setup mới đăng ký tất cả, vì setup fail giữa chừng sẽ để lại tài nguyên chưa được teardown quản lý.
+For resources created incrementally where setup might fail mid-way, register cleanup immediately after each resource is created. Do not wait until the end of setup to register everything, as a mid-setup failure would leave resources unmanaged by teardown.
 
-## 7. Xác minh cleanup đã thực sự hoàn tất
+## 7. Verifying Cleanup Actually Completed
 
-Đừng chỉ kiểm tra rằng hàm delete trả về không lỗi. Cần đọc lại trạng thái bằng API hoặc kho dữ liệu phù hợp:
+Do not merely assert that the delete call returned without error. Read back state using the appropriate API or data store:
 
-| Đối tượng | Xác minh sau cleanup |
+| Target | Post-Cleanup Verification |
 | --- | --- |
-| Opaque access token | Introspection trả active=false hoặc token không còn tồn tại |
-| Refresh token | Refresh thất bại; family/session test không còn active |
-| JWT test | Verifier từ chối sau khi key test bị gỡ khỏi trust set/cache theo thiết kế |
-| Signing key | Key version không còn tồn tại/không còn quyền sử dụng trong KMS test |
-| JWKS | kid test không còn được công bố; verifier đã làm mới cache |
-| Client secret | Client test bị disable/xóa và credential không còn xác thực được |
-| Cache/session | Không còn entry mang run ID |
-| Database | Không còn fixture record thuộc run ID |
-| File/artifact | Không còn keystore, token dump hoặc file nhạy cảm trong output được giữ lại |
+| Opaque access token | Introspection returns `active=false` or token no longer exists |
+| Refresh token | Refresh fails; test family/session is no longer active |
+| Test JWT | Verifier rejects after test key is removed from trust set/cache per design |
+| Signing key | Key version no longer exists or is no longer usable in test KMS |
+| JWKS | Test `kid` is no longer published; verifier refreshed cache |
+| Client secret | Test client is disabled/deleted and credentials no longer authenticate |
+| Cache/session | No entries remain bearing the run ID |
+| Database | No fixture records remain belonging to the run ID |
+| Files/artifacts | No keystores, token dumps, or sensitive files remain in retained output |
 
-JWT cần được kiểm tra cẩn thận: nếu key test đã bị gỡ khỏi issuer nhưng verifier vẫn giữ public key trong cache, token có thể vẫn hợp lệ trong khoảng cache. Bài test cleanup nên chờ/ép refresh cache theo contract rồi xác minh token bị từ chối. Nếu hệ thống chủ ý cho phép overlap key khi rotation, kết quả kỳ vọng phải tính đến khoảng overlap đó.
+JWTs require careful verification: if the test key was removed from the issuer yet the verifier keeps the public key cached, the token may remain valid during the cache window. Cleanup tests should wait for or trigger a cache refresh per contract and then verify token rejection. If the system intentionally allows key overlap during rotation, expected results must account for that overlap window.
 
-### Test chính cleanup
+### Primary Cleanup Test
 
-Một integration test cleanup có thể thực hiện:
+A cleanup integration test can perform:
 
-1. Tạo issuer/key pair test và công bố public key.
-2. Phát hành JWT và opaque token; tạo refresh token family.
-3. Xác minh các token được chấp nhận trước cleanup.
-4. Chạy teardown.
-5. Xác minh opaque token inactive, refresh token không cấp được access token, key không còn trong KMS/JWKS và JWT bị verifier từ chối sau cache refresh.
-6. Xác minh namespace database/cache/storage của run không còn dữ liệu.
-7. Chạy teardown lần thứ hai và xác minh thao tác vẫn thành công.
+1. Create a test issuer/key pair and publish the public key.
+2. Issue a JWT and opaque token; create a refresh token family.
+3. Verify the tokens are accepted before cleanup.
+4. Run teardown.
+5. Verify the opaque token is inactive, the refresh token cannot issue access tokens, the key is gone from KMS/JWKS, and the JWT is rejected by the verifier after cache refresh.
+6. Verify the run's database/cache/storage namespace has no remaining data.
+7. Run teardown a second time and verify the operation still succeeds.
 
-Test này kiểm tra cả khả năng cleanup và tính idempotent. Có thể bổ sung scenario teardown khi test assertion fail hoặc khi một trong các thao tác xóa trả lỗi.
+This test checks both cleanup effectiveness and idempotency. You can also add scenarios for teardown when test assertions fail or when one deletion step returns an error.
 
-## 8. Xử lý cleanup khi test thất bại
+## 8. Handling Cleanup When Tests Fail
 
-### Cleanup lỗi phải được nhìn thấy
+### Cleanup Failures Must Be Visible
 
-Nếu assertion chính fail và teardown cũng fail, báo cáo test cần giữ được cả hai nguyên nhân. Không bắt exception cleanup rồi chỉ log ở mức debug; như vậy pipeline có thể báo xanh trong khi token hoặc key còn sống. Teardown failure phải làm job thất bại hoặc tạo trạng thái failure riêng được CI gate xử lý.
+If both the main assertion and teardown fail, test reports must preserve both causes. Never catch cleanup exceptions and log them only at debug level; doing so can turn a pipeline green while live tokens or keys remain. Teardown failures must fail the job or produce a distinct failure state handled by a CI gate.
 
-### Dùng try/finally cho tài nguyên ngoài lifecycle của framework
+### Use try/finally for Resources Outside Framework Lifecycles
 
-Với file, server, process hoặc client được tạo thủ công, dùng try/finally hoặc AutoCloseable/try-with-resources. JUnit AfterEach và AfterAll là hook hữu ích nhưng không thay thế quản lý tài nguyên đã tạo một phần trong setup.
+For manually created files, servers, processes, or clients, use `try/finally` or `AutoCloseable`/try-with-resources. JUnit `@AfterEach` and `@AfterAll` are useful hooks, but do not replace managing resources partially created during setup.
 
-### Có cơ chế dọn rác cho test run bị kill
+### Maintain a Sweeper for Killed Test Runs
 
-CI runner có thể bị hủy đột ngột, mất kết nối hoặc bị terminate trước khi teardown chạy. Một sweeper riêng trong môi trường test có thể tìm tài nguyên theo prefix và thời gian tạo, rồi xóa sau TTL an toàn. Sweeper chỉ được phép tác động namespace test; cần audit và dry-run khi triển khai lần đầu.
+CI runners may be canceled abruptly, lose connectivity, or be terminated before teardown runs. A dedicated sweeper in the test environment can locate resources by prefix and creation timestamp, then delete them after a safe TTL. The sweeper must act only on test namespaces and require auditing and dry-run verification on initial rollout.
 
-### Không dùng production cleanup API tùy tiện
+### Never Use Arbitrary Production Cleanup APIs
 
-Test nên chạy trên issuer, database, KMS project/account và tenant riêng. Không để fixture có quyền xóa signing key hoặc token của môi trường dùng chung. Nếu cần test tích hợp với dịch vụ dùng chung, cấp credential giới hạn namespace và quyền cleanup đúng tài nguyên đã tạo.
+Tests should run against dedicated issuers, databases, KMS projects/accounts, and tenants. Never grant fixtures permission to delete signing keys or tokens in shared environments. If integration testing against a shared service is unavoidable, issue namespace-scoped credentials permitted to clean up only the resources they created.
 
-## 9. Artifact, log và secret hygiene
+## 9. Artifacts, Logs, and Secret Hygiene
 
-Kiểm tra các vị trí thường vô tình lưu credential:
+Check locations that commonly retain credentials accidentally:
 
-- target/, build/, thư mục test report và thư mục tạm.
-- Log của authorization server, resource server, mock server và CI runner.
-- Screenshot, HTTP trace, HAR, heap dump và crash dump.
-- Environment variable capture, debug output và command history.
-- Test fixture JSON/YAML, keystore, PEM, PKCS#12 và file cấu hình tạm.
-- Artifact được upload để debug hoặc lưu giữa các pipeline stage.
+- `target/`, `build/`, test report directories, and temporary directories.
+- Logs of the authorization server, resource server, mock server, and CI runner.
+- Screenshots, HTTP traces, HAR files, heap dumps, and crash dumps.
+- Environment variable captures, debug output, and command history.
+- Test fixture JSON/YAML, keystores, PEM, PKCS#12, and temporary config files.
+- Artifacts uploaded for debugging or passed between pipeline stages.
 
-Không ghi raw access token, refresh token, private key, HMAC secret, password hoặc authorization header vào test report. Nếu cần đối chiếu, dùng ID giả lập hoặc fingerprint không thể dùng để xác thực. Việc mask log là lớp hỗ trợ; tốt nhất là không phát sinh log chứa secret ngay từ đầu.
+Never write raw access tokens, refresh tokens, private keys, HMAC secrets, passwords, or authorization headers into test reports. When correlation is needed, use synthetic IDs or non-authenticating fingerprints. Log masking is a helpful backup; avoiding emitting secrets in logs from the start is best.
 
-Đối với file keystore tạm, tạo trong thư mục riêng có quyền truy cập giới hạn, dùng tên gắn với run ID và xóa trong teardown. Kiểm tra pipeline không upload thư mục đó như artifact chung. Nếu test cần giữ bằng chứng, chỉ giữ report đã loại bỏ secret và dữ liệu nhạy cảm.
+For temporary keystore files, create them in a restricted-permission directory, name them with the run ID, and delete them in teardown. Verify the pipeline does not upload that directory as a generic artifact. If tests must preserve evidence, retain only reports scrubbed of secrets and sensitive data.
 
-## 10. Ma trận kiểm thử cleanup
+## 10. Cleanup Test Matrix
 
-| Tình huống | Hành động | Kỳ vọng |
+| Scenario | Action | Expectation |
 | --- | --- | --- |
-| Test thành công | Chạy teardown bình thường | Mọi token/key/data test được dọn và xác minh |
-| Assertion fail | Cố ý làm test fail | Teardown vẫn chạy và cleanup failure vẫn được báo |
-| Setup fail giữa chừng | Tạo một phần tài nguyên rồi ném lỗi | Tài nguyên đã tạo được dọn |
-| Cleanup chạy hai lần | Gọi close/teardown lần nữa | Thành công, không xóa tài nguyên ngoài namespace |
-| Token opaque | Thu hồi rồi introspect | active là false |
-| Refresh token | Thu hồi family rồi refresh | Không cấp access token mới |
-| JWT với key riêng | Gỡ key, refresh JWKS cache | Verifier từ chối JWT test |
-| JWKS cache cũ | Gỡ key nhưng giữ cache mô phỏng | Test phát hiện token còn được chấp nhận cho đến khi cache refresh |
-| Test chạy song song | Cleanup run A khi run B đang hoạt động | Tài nguyên B không bị ảnh hưởng |
-| CI bị terminate | Bỏ qua teardown mô phỏng | Sweeper tìm và dọn đúng run đã quá TTL |
-| Secret trong report | Quét report/artifact | Không có raw token, key hoặc credential |
+| Test passes | Run normal teardown | All test tokens/keys/data cleaned up and verified |
+| Assertion fails | Intentionally fail test | Teardown still runs and cleanup failures are still reported |
+| Setup fails mid-way | Create partial resources then throw | Already-created resources are cleaned up |
+| Cleanup runs twice | Call close/teardown again | Succeeds without touching resources outside namespace |
+| Opaque token | Revoke then introspect | `active` is false |
+| Refresh token | Revoke family then refresh | No new access token issued |
+| JWT with dedicated key | Remove key, refresh JWKS cache | Verifier rejects test JWT |
+| Stale JWKS cache | Remove key while keeping simulated cache | Test detects token stays accepted until cache refreshes |
+| Parallel tests | Clean up run A while run B is active | Run B's resources are unaffected |
+| CI terminated | Simulate skipped teardown | Sweeper finds and deletes expired runs beyond TTL |
+| Secrets in reports | Scan reports/artifacts | Zero raw tokens, keys, or credentials present |
 
-## 11. Checklist trước khi phát hành test suite
+## 11. Pre-Release Test Suite Checklist
 
-- [ ] Test dùng issuer, client, tenant và key riêng trong môi trường test.
-- [ ] Mỗi lượt chạy có namespace/ID riêng để cleanup chính xác.
-- [ ] Access token, opaque token, refresh family, session và authorization grant đều có kế hoạch thu hồi.
-- [ ] JWT test dùng key riêng; đã kiểm tra JWKS và verifier cache sau khi gỡ key.
-- [ ] KMS/HSM key version, certificate và client credential test được xóa hoặc vô hiệu hóa theo policy.
-- [ ] Cleanup được đăng ký ngay sau khi từng tài nguyên tạo thành công.
-- [ ] Teardown chạy khi assertion fail và khi setup fail giữa chừng.
-- [ ] Cleanup idempotent, có readback và báo lỗi rõ ràng.
-- [ ] Teardown failure làm CI job thất bại hoặc kích hoạt gate tương đương.
-- [ ] Cache, database, queue, object storage và file tạm không còn dữ liệu thuộc run.
-- [ ] Test report, log và artifact không chứa raw token hoặc key.
-- [ ] Có sweeper giới hạn namespace để xử lý run bị terminate đột ngột.
+- [ ] Tests use dedicated issuers, clients, tenants, and keys in the test environment.
+- [ ] Each run has a unique namespace/ID for precise cleanup.
+- [ ] Access tokens, opaque tokens, refresh families, sessions, and authorization grants all have revocation plans.
+- [ ] Test JWTs use dedicated keys; JWKS and verifier caches are verified after key removal.
+- [ ] Test KMS/HSM key versions, certificates, and client credentials are deleted or disabled per policy.
+- [ ] Cleanup is registered immediately after each resource is created successfully.
+- [ ] Teardown executes on assertion failures and mid-setup failures.
+- [ ] Cleanup is idempotent, performs readback verification, and reports errors clearly.
+- [ ] Teardown failures fail the CI job or trigger an equivalent gate.
+- [ ] Caches, databases, queues, object storage, and temp files hold no leftover run data.
+- [ ] Test reports, logs, and artifacts contain no raw tokens or keys.
+- [ ] A namespace-scoped sweeper handles abruptly terminated runs.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dọn token và key là một phần của kết quả integration test.** Xóa biến chứa JWT không thu hồi JWT; xóa private key không tự động khiến verifier quên public key; xóa bản sao refresh token không làm token store vô hiệu hóa nó. Hãy thu hồi token ở nơi quản lý trạng thái, gỡ key khỏi trust set/KMS, làm mới cache, xóa artifact và đọc lại trạng thái. Mỗi test run cần sở hữu tài nguyên riêng, teardown phải idempotent và mọi lỗi cleanup phải được phản ánh trong kết quả CI.
+**Cleaning up tokens and keys is part of the integration test outcome.** Clearing a variable holding a JWT does not revoke the JWT; deleting a private key does not automatically make verifiers forget the public key; deleting a client's copy of a refresh token does not make the token store invalidate it. Revoke tokens where state is managed, remove keys from trust sets/KMS, refresh caches, delete artifacts, and read back state. Every test run must own isolated resources, teardown must be idempotent, and any cleanup failure must surface in CI results.
 
-### Tài liệu tham khảo
+### References
 
-- IETF RFC 7517 — JSON Web Key (JWK), định dạng khóa và JWKS: https://www.rfc-editor.org/rfc/rfc7517
-- IETF RFC 7519 — JSON Web Token (JWT), claims và expiration: https://www.rfc-editor.org/rfc/rfc7519
+- IETF RFC 7517 — JSON Web Key (JWK), key formats and JWKS: https://www.rfc-editor.org/rfc/rfc7517
+- IETF RFC 7519 — JSON Web Token (JWT), claims and expiration: https://www.rfc-editor.org/rfc/rfc7519
 - IETF RFC 7009 — OAuth 2.0 Token Revocation: https://www.rfc-editor.org/rfc/rfc7009
 - IETF RFC 7662 — OAuth 2.0 Token Introspection: https://www.rfc-editor.org/rfc/rfc7662
 - NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final

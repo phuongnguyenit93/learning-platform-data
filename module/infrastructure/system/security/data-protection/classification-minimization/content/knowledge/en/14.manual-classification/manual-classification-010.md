@@ -1,199 +1,199 @@
-# Audit thao tác label
+# Auditing label operations
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **audit thao tác label** là gì, vì sao việc gắn, sửa, nâng, hạ hoặc xóa nhãn thủ công cần có lịch sử kiểm chứng được, và phân biệt **audit trail** với nhãn hiện tại, log kỹ thuật hoặc hệ thống lưu phiên bản file.
-- Nhận diện đầy đủ các sự kiện cần ghi: đề nghị gắn nhãn, phê duyệt, từ chối, áp dụng, thay đổi phạm vi, override đề xuất tự động, bulk update, lỗi áp dụng và thay đổi do khắc phục sự cố.
-- Thiết kế event schema có **actor, asset/field, nhãn cũ–mới, lý do, mục đích, chính sách, quyền, phê duyệt, thời gian, kết quả và correlation ID** mà không sao chép nội dung nhạy cảm vào audit.
-- Xây dựng workflow **phân tách người đề xuất–người duyệt**, kiểm tra đồng thời (optimistic concurrency), ghi sự kiện nhất quán và phát hiện hành vi hạ nhãn bất thường.
-- Áp dụng data lineage để xem một lần đổi nhãn ảnh hưởng thế nào đến **API, bản export, log, backup, dữ liệu thử nghiệm, processor và AI/RAG**.
-- Lập chính sách truy cập, lưu giữ, bất biến/tamper-evidence, giám sát và kiểm thử cho audit trail, đồng thời nhận biết giới hạn của từng biện pháp.
-- Thiết kế quy trình xử lý sai nhãn hoặc thay đổi nhãn không có thẩm quyền trong khuôn khổ quản trị dữ liệu và quyền riêng tư.
+- Explain what **auditing label operations** is, why manually applying, modifying, upgrading, downgrading, or removing labels requires a verifiable history, and distinguish an **audit trail** from current labels, technical logs, or file-versioning systems.
+- Identify the full set of events to record: label proposals, approvals, rejections, applications, scope changes, overrides of automated suggestions, bulk updates, application failures, and incident remediation changes.
+- Design event schemas containing **actor, asset/field, old–new label, rationale, purpose, policy, permissions, approval, timestamp, outcome, and correlation ID** without copying sensitive content into audits.
+- Build workflows enforcing **separation between proposer and approver**, optimistic concurrency checks, consistent event recording, and detection of anomalous downgrade behavior.
+- Apply data lineage to examine how one label change affects **APIs, exports, logs, backups, test data, processors, and AI/RAG**.
+- Establish access, retention, immutability/tamper-evidence, monitoring, and testing policies for audit trails while recognizing the limits of each measure.
+- Design workflows for handling mislabeling or unauthorized label changes within data governance and privacy frameworks.
 
-Bài thuộc chương **Phân loại thủ công** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Trong mô-đun này, tổ chức kiểm kê và phân loại dữ liệu để giới hạn mục đích sử dụng, phạm vi chia sẻ, áp dụng masking, tối thiểu hóa, retention, xóa và bảo vệ mọi bản sao. **Audit thao tác label** là lớp trách nhiệm giải trình cho quyết định của con người trong toàn bộ quy trình đó.
+This lesson belongs to the **Manual classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. In this module, organizations inventory and classify data to limit processing purpose and sharing scope, and apply masking, minimization, retention, deletion, and copy protection. **Auditing label operations** is the accountability layer for human decisions throughout that entire process.
 
-## 1. Audit thao tác label là gì?
+## 1. What is auditing label operations?
 
-**Label** là nhãn mô tả thuộc tính quản trị của dữ liệu, ví dụ mức bí mật `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` theo **một chính sách phân loại giả định của tổ chức**. Trong quản trị thủ công, data owner hoặc người được ủy quyền có thể gắn, xác nhận, sửa hoặc đề nghị hạ/nâng nhãn sau khi xem xét nội dung và mục đích.
+A **label** describes governance attributes of data—for example, confidentiality tiers `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` under **a hypothetical organizational classification policy**. In manual governance, data owners or authorized personnel can apply, confirm, fix, or propose downgrading/upgrading labels after examining content and purpose.
 
-**Audit thao tác label** là chuỗi bản ghi có kiểm soát cho biết **đã có hành động nào đối với nhãn, ai thực hiện, vào lúc nào, trên phạm vi nào, dựa theo lý do và quyền nào, kết quả ra sao**, đủ để rà soát trách nhiệm, phát hiện đổi nhãn trái phép và xác định các hệ thống chịu ảnh hưởng.
+**Auditing label operations** is a controlled sequence of records showing **which action occurred on a label, who performed it, when, on what scope, under which rationale and permissions, and with what outcome**—sufficient to review accountability, detect unauthorized label changes, and identify affected systems.
 
-Ví dụ: một báo cáo hỗ trợ chứa thông tin khách hàng đang được gắn `CONFIDENTIAL`. Một nhân viên muốn hạ thành `INTERNAL` để đưa vào dashboard rộng hơn. Audit cần cho biết ai đề nghị, nội dung thay đổi, bằng chứng đã redaction/tổng hợp, ai phê duyệt, nhãn nào thực sự được áp dụng và bản xuất nào chịu tác động. Nếu không có lịch sử, người kiểm toán chỉ thấy `INTERNAL` và khó biết liệu việc hạ nhãn đã hợp lệ.
+For example, a support report holding customer info is labeled `CONFIDENTIAL`. An employee wants to downgrade it to `INTERNAL` to place it on a broader dashboard. The audit must show who proposed it, what content changed, evidence of redaction/aggregation, who approved it, which label was actually applied, and which exports were affected. Without history, auditors see only `INTERNAL` and struggle to know whether the downgrade was valid.
 
-**Điểm mấu chốt:** audit không tự động làm một quyết định đúng. Nó tạo khả năng **truy vết, đối chiếu và kiểm tra** quyết định; quyền thực thi, kiểm soát mục đích và giảm dữ liệu vẫn cần được triển khai độc lập.
+**Key point:** auditing does not automatically make a decision right. It provides **traceability, reconciliation, and verifiability** of decisions; runtime permission enforcement, purpose controls, and data reduction still require independent implementation.
 
-### Phân biệt bốn loại thông tin
+### Distinguishing four types of information
 
-| Thông tin | Câu hỏi chính | Ví dụ |
+| Information | Core question | Example |
 | --- | --- | --- |
-| **Current classification state** | Nhãn hiện tại của tài sản là gì? | `RESTRICTED`, policy version 4 |
-| **Label-change audit trail** | Nhãn đã bị đề xuất/duyệt/đổi khi nào, vì sao, bởi ai? | `CONFIDENTIAL → RESTRICTED` qua review |
-| **Access audit log** | Ai đọc, xuất, sửa hoặc xóa dữ liệu? | API export bị chặn do không có quyền |
-| **Content/data version history** | Nội dung dữ liệu đã đổi thế nào? | Bản PDF đã được redaction trong version 3 |
+| **Current classification state** | What is the asset's current label? | `RESTRICTED`, policy version 4 |
+| **Label-change audit trail** | When, why, and by whom was the label proposed/approved/changed? | `CONFIDENTIAL → RESTRICTED` via review |
+| **Access audit log** | Who read, exported, edited, or deleted data? | Export API blocked for lacking permission |
+| **Content/data version history** | How did the data content change? | PDF redacted in version 3 |
 
-Bốn nguồn có liên quan nhưng không tương đương. Một bản ghi access audit không thay thế quyết định phê duyệt hạ nhãn; một lịch sử commit cũng không tự chứng minh người thay đổi có thẩm quyền theo chính sách. Nên liên kết chúng bằng **asset ID, version, policy version, request ID và correlation ID**, không sao chép raw dữ liệu giữa các nơi.
+These four sources are related yet non-equivalent. An access audit record does not replace a downgrade approval decision; a commit history does not prove the modifier held policy authority. Link them via **asset ID, version, policy version, request ID, and correlation ID** without copying raw data between locations.
 
-## 2. Vì sao thay đổi nhãn thủ công cần audit?
+## 2. Why do manual label changes need auditing?
 
-Nhãn thường tham gia vào nhiều quyết định:
+Labels commonly participate in multiple decisions:
 
-- **Access control:** ai được xem bản gốc, bản che, sửa hoặc export.
-- **Data minimization:** API và job có phải loại trường hoặc tạo bản redaction trước khi chia sẻ không.
-- **Data sharing:** bên nhận, compartment, tenant, processor/subprocessor nào được phép tiếp cận.
-- **Purpose limitation:** dữ liệu có được sử dụng trong một hoạt động xử lý cụ thể không.
-- **Dữ liệu dẫn xuất:** OCR text, summary, search index và embedding có cần được giữ nhãn/bảo vệ tương ứng không.
-- **Data lifecycle:** quyền giữ, xóa, quản lý bản sao, audit và backup theo chính sách liên quan.
+- **Access control:** who may view originals, masked views, edit, or export.
+- **Data minimization:** whether APIs and jobs must omit fields or build redacted copies before sharing.
+- **Data sharing:** which recipients, compartments, tenants, or processors/subprocessors may access.
+- **Purpose limitation:** whether data may be used in a specific processing activity.
+- **Derived data:** whether OCR text, summaries, search indexes, and embeddings must retain corresponding labels/protection.
+- **Data lifecycle:** rules for retention, deletion, managing copies, audits, and backups under relevant policies.
 
-Khi một nhãn được hạ sai, quyền đọc hoặc đường export có thể được nới ngoài ý định. Khi một nhãn được nâng nhưng downstream không cập nhật, các bản sao vẫn có thể bị lộ. Khi tài sản mất nhãn, hệ thống có thể rơi vào trạng thái không đủ metadata để quyết định quyền.
+When a label is downgraded wrongly, read permissions or export paths can unintentionally widen. When a label is upgraded yet downstream fails to update, copies can remain exposed. When an asset loses its label, systems may enter a state lacking enough metadata to decide permissions.
 
-Audit cần giúp trả lời:
+Audits must help answer:
 
-1. Ai đã nhận trách nhiệm với thay đổi?
-2. Hành động được yêu cầu hay thực thi? Có khác nhau không?
-3. Bản dữ liệu và **phạm vi** nào chịu ảnh hưởng?
-4. Chính sách nào có hiệu lực tại thời điểm đó?
-5. Có chứng cứ rằng việc nâng/hạ nhãn được xem xét đúng thẩm quyền không?
-6. Các hệ thống downstream có nhận và thực thi thay đổi chưa?
-7. Có truy cập/chia sẻ dữ liệu trong khoảng giữa thay đổi và đồng bộ không?
-8. Quyết định còn hợp lệ sau khi schema, nguồn, purpose hoặc bên nhận thay đổi không?
+1. Who took accountability for the change?
+2. Was the action merely requested or actually executed? Do they differ?
+3. Which data copy and **scope** were affected?
+4. Which policy was in effect at that time?
+5. Is there evidence that the upgrade/downgrade was reviewed with proper authority?
+6. Have downstream systems received and enforced the change?
+7. Did any access/sharing occur in the window between change and sync?
+8. Does the decision remain valid after schema, source, purpose, or recipient changes?
 
-Không nên chỉ lưu “last_modified_by”. Trường đó thường bị ghi đè sau mỗi lần sửa và không thể tái dựng toàn bộ quyết định.
+Never store only `last_modified_by`. That field is overwritten on every edit and cannot reconstruct the full decision chain.
 
-## 3. Phạm vi thao tác nào phải có audit?
+## 3. Which operations must be audited?
 
-Mọi thao tác thay đổi **trạng thái có ý nghĩa bảo mật** nên được xét ghi lại. Không phải mọi lần mở form, rê chuột hoặc xem nhãn đều là sự kiện thay đổi nhãn; các thao tác xem nhạy cảm có thể thuộc **access audit** riêng.
+Every operation altering **security-relevant state** should be considered for recording. Not every form open, hover, or label view is a label-change event; sensitive viewing operations may belong to a separate **access audit**.
 
-| Sự kiện | Khi phát sinh | Điều cần lưu |
+| Event | When emitted | What to store |
 | --- | --- | --- |
-| `LABEL_PROPOSED` | Người dùng đề nghị gắn/đổi nhãn | Nhãn dự kiến, nhãn trước, lý do, người đề nghị, asset version |
-| `LABEL_ASSIGNED` | Gắn nhãn lần đầu thành công | Nhãn, scope, rule/policy, actor, kết quả |
-| `LABEL_CONFIRMED` | Reviewer xác nhận nhãn đã gắn | Quyết định, người duyệt, bằng chứng, version |
-| `LABEL_UPGRADE_REQUESTED` | Đề nghị nâng mức bảo vệ | Nhãn cũ/mới, nguyên nhân như phát hiện dữ liệu nhạy cảm |
-| `LABEL_DOWNGRADE_REQUESTED` | Đề nghị hạ mức bảo vệ | Mục đích chia sẻ, bằng chứng giảm nhạy cảm, người chịu trách nhiệm |
-| `LABEL_CHANGE_APPROVED` | Người có thẩm quyền đồng ý | Người/role phê duyệt, scope và điều kiện |
-| `LABEL_CHANGE_REJECTED` | Yêu cầu bị từ chối | Lý do từ chối hoặc mã quyết định, không chép nội dung nhạy cảm |
-| `LABEL_CHANGE_APPLIED` | Nhãn trong nguồn có thẩm quyền đã đổi | Revision mới, nhãn trước/sau, transaction/correlation ID |
-| `LABEL_CHANGE_FAILED` | Áp dụng không thành công | Nguyên nhân kỹ thuật an toàn, có/không đổi trạng thái |
-| `LABEL_SCOPE_CHANGED` | Đổi nhãn cấp file sang field/record hoặc đổi compartment | Đối tượng và granularity, scope cũ/mới |
-| `LABEL_OVERRIDE_REQUESTED` | Con người muốn sửa đề xuất của classifier | Gợi ý máy, lý do override, evidence |
-| `LABEL_OVERRIDE_APPLIED` | Override được phê duyệt và áp dụng | Quyết định và rule/model version nguồn gốc |
-| `LABEL_BULK_CHANGE_REQUESTED` | Đề nghị thay đổi hàng loạt | Phạm vi query/snapshot, số tài sản dự kiến, owner |
-| `LABEL_BULK_CHANGE_COMPLETED` | Hoàn tất tác vụ hàng loạt | Số thành công/thất bại, batch ID, liên kết từng mục |
-| `LABEL_RESTORED` | Khôi phục phân loại đúng sau sai lệch | Nguyên nhân, revision/căn cứ phê duyệt |
-| `LABEL_RETIRED` | Hủy áp dụng nhãn theo chính sách | Lý do, asset lifecycle, biện pháp bảo vệ thay thế |
+| `LABEL_PROPOSED` | User proposes applying/changing label | Intended label, prior label, rationale, proposer, asset version |
+| `LABEL_ASSIGNED` | Initial labeling succeeds | Label, scope, rule/policy, actor, outcome |
+| `LABEL_CONFIRMED` | Reviewer confirms applied label | Decision, approver, evidence, version |
+| `LABEL_UPGRADE_REQUESTED` | Request to raise protection tier | Old/new label, cause such as sensitive data found |
+| `LABEL_DOWNGRADE_REQUESTED` | Request to lower protection tier | Sharing purpose, sensitivity-reduction evidence, accountable person |
+| `LABEL_CHANGE_APPROVED` | Authorized party consents | Approving person/role, scope, and conditions |
+| `LABEL_CHANGE_REJECTED` | Request denied | Denial reason or decision code; do not copy sensitive content |
+| `LABEL_CHANGE_APPLIED` | Label in authoritative source changed | New revision, before/after label, transaction/correlation ID |
+| `LABEL_CHANGE_FAILED` | Application failed | Safe technical cause; whether state changed or not |
+| `LABEL_SCOPE_CHANGED` | File label changed to field/record or compartment changed | Object and granularity, old/new scope |
+| `LABEL_OVERRIDE_REQUESTED` | Human wants to fix classifier suggestion | Machine suggestion, override rationale, evidence |
+| `LABEL_OVERRIDE_APPLIED` | Override approved and applied | Decision and originating rule/model version |
+| `LABEL_BULK_CHANGE_REQUESTED` | Request for bulk modification | Query/snapshot scope, expected asset count, owner |
+| `LABEL_BULK_CHANGE_COMPLETED` | Bulk job finishes | Success/failure counts, batch ID, per-item links |
+| `LABEL_RESTORED` | Restore right classification after drift | Cause, revision/approval basis |
+| `LABEL_RETIRED` | Decommission label per policy | Reason, asset lifecycle, replacement protection measures |
 
-Tên event chỉ là **mẫu từ vựng quản trị**. Hệ thống có thể dùng tên khác nhưng cần phân biệt **đề nghị**, **quyết định**, **thực thi** và **kết quả**, tránh tạo một sự kiện `UPDATED` không thể giải thích.
+Event names are merely a **governance vocabulary template**. Systems may use other names yet must distinguish **proposal**, **decision**, **execution**, and **outcome**, avoiding an unexplainable generic `UPDATED` event.
 
-**Thao tác bị từ chối** (ví dụ người không đủ quyền đề nghị hạ `RESTRICTED`) cũng nên có bản ghi security decision hoặc attempted-change audit được bảo vệ. Phải đánh dấu rõ `DENIED`/`FAILED` thay vì làm như nhãn đã thay đổi.
+**Denied operations** (e.g., an unauthorized user trying to downgrade `RESTRICTED`) should also have protected security-decision or attempted-change audit records. Clearly mark `DENIED`/`FAILED` rather than making it look as if the label changed.
 
-## 4. Nội dung tối thiểu của một audit event
+## 4. Minimum contents of an audit event
 
-Một event tốt cần đủ để **giải thích và xác minh**, không phải tái lưu nội dung file hoặc giá trị các trường nhạy cảm.
+A good event must suffice to **explain and verify**, without re-storing file contents or sensitive field values.
 
-| Nhóm | Trường gợi ý | Mục đích |
+| Group | Suggested fields | Purpose |
 | --- | --- | --- |
-| Event | `event_id`, `event_type`, `schema_version` | Định danh duy nhất, diễn giải nhất quán |
-| Thời gian | `occurred_at`, `recorded_at` | Phân biệt thời điểm thao tác và thời điểm log nhận |
-| Actor | `actor_id`, `actor_role`, `actor_type`, `delegation_ref` | Biết ai/ngữ cảnh dịch vụ nào thực hiện |
-| Đối tượng | `asset_id`, `asset_type`, `resource_path_ref` | Trỏ tới tài sản mà không lưu payload |
-| Phạm vi | `field_ref`, `record_scope_ref`, `tenant_id`, `compartments` | Biết đổi nhãn toàn bảng, một trường hay một hồ sơ |
-| Thay đổi | `old_label`, `new_label`, `label_scheme_version` | Truy vết giá trị nhãn và định nghĩa có hiệu lực |
-| Phiên bản | `expected_revision`, `result_revision` | Tránh ghi đè thay đổi đồng thời |
-| Điều kiện | `activity_id`, `purpose_ref`, `reason_code` | Giải thích vì sao xử lý và phục vụ mục đích nào |
-| Phê duyệt | `review_id`, `approver_id`, `approval_state`, `conditions_ref` | Chứng minh đường quyết định hợp lệ |
-| Kiểm soát | `policy_decision`, `policy_version`, `authz_scope_ref` | Truy vết kết quả đánh giá quyền |
-| Kết quả | `outcome`, `error_code`, `applied_at` | Phân biệt hoàn tất, từ chối, lỗi |
-| Tương quan | `request_id`, `correlation_id`, `batch_id` | Nối từ UI/API/job tới event, downstream và log |
-| Chứng cứ | `evidence_ref`, `previous_event_ref`, `integrity_ref` | Liên kết review, tamper-evidence theo thiết kế |
-| Vận hành | `producer_service`, `environment`, `origin` | Biết event sinh từ đâu và vùng nào |
+| Event | `event_id`, `event_type`, `schema_version` | Unique identification, consistent interpretation |
+| Time | `occurred_at`, `recorded_at` | Distinguish action time from log ingestion time |
+| Actor | `actor_id`, `actor_role`, `actor_type`, `delegation_ref` | Know which actor/service context acted |
+| Object | `asset_id`, `asset_type`, `resource_path_ref` | Point to asset without storing payload |
+| Scope | `field_ref`, `record_scope_ref`, `tenant_id`, `compartments` | Know if relabeling whole table, one field, or one record |
+| Change | `old_label`, `new_label`, `label_scheme_version` | Trace label values and effective definitions |
+| Version | `expected_revision`, `result_revision` | Prevent overwriting concurrent changes |
+| Conditions | `activity_id`, `purpose_ref`, `reason_code` | Explain why processed and which purpose served |
+| Approval | `review_id`, `approver_id`, `approval_state`, `conditions_ref` | Prove valid decision path |
+| Control | `policy_decision`, `policy_version`, `authz_scope_ref` | Trace authorization evaluation result |
+| Outcome | `outcome`, `error_code`, `applied_at` | Distinguish completion, denial, failure |
+| Correlation | `request_id`, `correlation_id`, `batch_id` | Connect UI/API/jobs to events, downstream, and logs |
+| Evidence | `evidence_ref`, `previous_event_ref`, `integrity_ref` | Link reviews, tamper-evidence by design |
+| Operations | `producer_service`, `environment`, `origin` | Know where and which region emitted the event |
 
-**Không ghi:** số giấy tờ thật, nội dung hồ sơ, ảnh scan, mật khẩu, token truy cập, raw prompt/response, hoặc toàn bộ nội dung document vào audit chỉ để chứng minh đã đổi nhãn. Các ID, field path hoặc reason code cũng có thể là dữ liệu liên quan cá nhân; cần bảo vệ và giảm chi tiết theo mục đích.
+**Do not log:** real ID numbers, record contents, scan images, passwords, access tokens, raw prompts/responses, or full document text into audits merely to prove a label changed. IDs, field paths, or reason codes themselves can relate to individuals; protect and minimize detail per purpose.
 
-### Hai loại thời gian phải phân biệt
+### Two timestamps that must be distinguished
 
-- `occurred_at`: thời gian ứng dụng xác định thao tác đã xảy ra hoặc quyết định được đưa ra.
-- `recorded_at`: thời gian hệ thống audit nhận/ghi bền event.
+- `occurred_at`: time the application determined the operation occurred or decision was made.
+- `recorded_at`: time the audit system received/durably wrote the event.
 
-Chênh lệch có thể xảy ra do mạng, queue, retry hoặc đồng hồ lệch. Không dùng mỗi timestamp để suy thứ tự tuyệt đối; cần **revision, event ID, sequence/transaction ID** cùng quy tắc đồng bộ thời gian. Khi thay đổi từ hệ thống offline, có thể cần cả thời điểm đề xuất, chấp thuận và áp dụng.
+Skew can occur due to networks, queues, retries, or clock drift. Never rely solely on timestamps to infer absolute ordering; require **revision, event ID, sequence/transaction ID**, and clock-sync rules. For changes from offline systems, proposal, approval, and application timestamps may all be needed.
 
-## 5. Nhãn cũ–mới phải đầy đủ cả scope
+## 5. Before–after labels must capture full scope
 
-Thang mức bí mật ví dụ:
+Illustrative confidentiality scale:
 
 ```text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ```
 
-Thứ tự giúp nhận biết **tăng/giảm mức bí mật** khi cùng một hierarchy, nhưng nhãn quản trị có thể có nhiều chiều. Nhãn `(CONFIDENTIAL, {PROJECT-ALPHA})` và `(CONFIDENTIAL, {PROJECT-BETA})` không tương đương về phạm vi chia sẻ; đổi từ Alpha sang Beta là thay đổi quyền tiềm ẩn dù `level` giữ nguyên.
+Ordering helps spot **confidentiality tier increases/decreases** within one hierarchy, yet governance labels can be multi-dimensional. `(CONFIDENTIAL, {PROJECT-ALPHA})` and `(CONFIDENTIAL, {PROJECT-BETA})` are not equivalent in sharing scope; switching Alpha to Beta is a potential permission change even if `level` stays constant.
 
-Vì vậy, event có thể cần ghi:
+Thus, events may need to record:
 
-- `old_level` và `new_level` theo **cùng classification scheme/version**.
-- `old_compartments` và `new_compartments`.
-- `old_tenant_scope` và `new_tenant_scope` nếu có thay đổi hợp lệ về tài sản.
-- `field_scope` hoặc `record_scope` khi đổi granularity.
-- `old_review_status` và `new_review_status` ở chiều trạng thái quản trị riêng.
-- `policy_version` và `reason` khi đổi thang nhãn hoặc ý nghĩa của một code.
+- `old_level` and `new_level` under the **same classification scheme/version**.
+- `old_compartments` and `new_compartments`.
+- `old_tenant_scope` and `new_tenant_scope` if a valid asset transfer occurred.
+- `field_scope` or `record_scope` when granularity changes.
+- `old_review_status` and `new_review_status` on the separate governance-state axis.
+- `policy_version` and `reason` when label scales or code meanings change.
 
-**Không ghi “nâng nhãn” chỉ vì rank tăng mà bỏ qua việc một compartment bị bỏ.** Một thay đổi vừa tăng level nhưng mở rộng người nhận có thể vẫn là thay đổi nhạy cảm cần review.
+**Never log "upgrade" solely because rank increased while ignoring that a compartment was removed.** A change that raises level yet broadens recipients can still be a sensitive change needing review.
 
-### Nhãn không thay thế quyền hoặc retention
+### Labels do not replace permissions or retention
 
-Các nhãn `PUBLIC`/`RESTRICTED` mô tả mức bảo vệ theo chính sách minh họa. **Purpose, tenant, access entitlement, retention và business criticality** là những chiều độc lập. Nhân viên có clearance cao vẫn cần đúng nhiệm vụ; file đã hạ nhãn không tự cho phép marketing hoặc training AI; đổi nhãn không tự tăng hoặc giảm thời hạn lưu.
+Labels `PUBLIC`/`RESTRICTED` describe protection levels per illustrative policy. **Purpose, tenant, access entitlement, retention, and business criticality** are independent dimensions. High-clearance staff still need assigned duty; downgraded files do not auto-permit marketing or AI training; changing labels does not auto-extend or shorten retention.
 
-## 6. Chu trình review và phê duyệt thay đổi thủ công
+## 6. Review and approval cycle for manual changes
 
-Một quy trình an toàn phân biệt **đề xuất** với **áp dụng**. Tùy rủi ro, người đề xuất có thể cần phê duyệt độc lập, đặc biệt với hạ nhãn, tăng phạm vi chia sẻ, thay tenant/compartment hoặc override cảnh báo từ detector tự động.
+A safe workflow separates **proposing** from **applying**. Depending on risk, proposers may need independent approval, especially for downgrades, widening sharing scope, changing tenants/compartments, or overriding automated detector alerts.
 
 ```mermaid
 flowchart TD
-  A["Người dùng đề nghị gắn/đổi label"] --> B["Xác minh actor, quyền, mục đích, asset version"]
-  B --> C{"Đề nghị có đủ thông tin?"}
-  C -- "Không" --> D["NEEDS_INFORMATION / audit yêu cầu bổ sung"]
+  A["User proposes applying/changing label"] --> B["Verify actor, permissions, purpose, asset version"]
+  B --> C{"Proposal has sufficient info?"}
+  C -- "No" --> D["NEEDS_INFORMATION / audit info request"]
   D --> B
-  C -- "Có" --> E["Đánh giá thay đổi level, scope và hệ quả"]
-  E --> F{"Cần phê duyệt độc lập?"}
-  F -- "Có" --> G["Owner / privacy / security review"]
-  F -- "Không theo policy" --> H["Kiểm tra policy và điều kiện"]
+  C -- "Yes" --> E["Assess level, scope change, and consequences"]
+  E --> F{"Independent approval needed?"}
+  F -- "Yes" --> G["Owner / privacy / security review"]
+  F -- "No per policy" --> H["Check policy and conditions"]
   G --> H
-  H --> I{"Được chấp thuận?"}
-  I -- "Không" --> J["REJECTED / DENIED; ghi kết quả"]
-  I -- "Có" --> K["Áp nhãn theo revision hiện tại"]
-  K --> L{"Transaction thành công?"}
-  L -- "Không" --> M["FAILED / CONFLICT; giữ nhãn cũ"]
+  H --> I{"Consented?"}
+  I -- "No" --> J["REJECTED / DENIED; log outcome"]
+  I -- "Yes" --> K["Apply label at current revision"]
+  K --> L{"Transaction succeeded?"}
+  L -- "No" --> M["FAILED / CONFLICT; keep old label"]
   M --> E
-  L -- "Có" --> N["APPLIED + event nhất quán"]
-  N --> O["Thông báo lineage/downstream, kiểm chứng"]
-  O --> P["Theo dõi audit, điều kiện, retention và tái review"]
+  L -- "Yes" --> N["APPLIED + consistent event"]
+  N --> O["Notify lineage/downstream, verify"]
+  O --> P["Monitor audit, conditions, retention, and re-review"]
 ```
 
-### Phân tách nhiệm vụ
+### Separation of duties
 
-Ví dụ một nhân viên cần dùng báo cáo để trình bày cho đối tác nên yêu cầu tạo **bản redaction hoặc aggregate**, không tự sửa nhãn bản gốc từ `RESTRICTED` xuống `PUBLIC`. Người đề xuất mô tả mục đích, data owner xác nhận nội dung, privacy/security đánh giá điều kiện khi liên quan và người có thẩm quyền phê duyệt quyết định trên **bản output cụ thể**.
+For instance, an employee needing a report for a partner presentation should request creating a **redacted or aggregated copy**, rather than flipping the source label from `RESTRICTED` to `PUBLIC`. The proposer describes purpose, the data owner confirms content, privacy/security assess conditions where relevant, and an authorized person approves the decision on the **specific output copy**.
 
-Không cần áp quy tắc “hai người duyệt mọi thao tác” nếu tổ chức có thiết kế dựa trên rủi ro; nhưng **trường hợp hạ nhãn nhạy cảm và ngoại lệ quyền** cần đường phê duyệt, chứng cứ và kiểm soát xung đột lợi ích rõ. Người có vai trò kỹ thuật admin không mặc định được tự phê duyệt hạ nhãn.
+Avoid mandating "two approvers for every action" if the organization uses risk-based design; yet **sensitive downgrades and permission exceptions** need clear approval paths, evidence, and conflict-of-interest controls. Technical admin roles must not by default self-approve downgrades.
 
-### Trạng thái review so với trạng thái áp dụng
+### Review status vs. application status
 
-| Trạng thái | Ý nghĩa | Hệ quả |
+| Status | Meaning | Consequence |
 | --- | --- | --- |
-| `DRAFT` | Yêu cầu mới tạo | Nhãn hiện tại chưa đổi |
-| `SUBMITTED` | Gửi để đánh giá | Cần lưu actor và scope đề xuất |
-| `NEEDS_INFORMATION` | Thiếu bằng chứng | Không nới quyền bằng giả định |
-| `UNDER_REVIEW` | Reviewer đang xem | Hạn chế theo nhãn/policy đang có |
-| `APPROVED` | Thay đổi được cho phép theo scope | **Chưa có nghĩa** đã ghi nhãn thành công |
-| `REJECTED` | Yêu cầu bị từ chối | Không áp nhãn đề xuất |
-| `APPLIED` | State trong nguồn có thẩm quyền đã cập nhật | Ghi result revision và downstream status |
-| `FAILED` / `CONFLICT` | Không thể áp đúng phiên bản | Giữ trạng thái thực tế, xử lý lại có review khi cần |
-| `SUPERSEDED` | Yêu cầu/approval cũ bị thay thế | Không áp quyết định lỗi thời |
+| `DRAFT` | Newly created request | Current label unchanged |
+| `SUBMITTED` | Sent for evaluation | Must store actor and proposed scope |
+| `NEEDS_INFORMATION` | Missing evidence | Do not widen permissions by assumption |
+| `UNDER_REVIEW` | Reviewer inspecting | Restricted per active label/policy |
+| `APPROVED` | Change permitted within scope | **Does not mean** label write succeeded |
+| `REJECTED` | Request denied | Proposed label not applied |
+| `APPLIED` | Authoritative source state updated | Record result revision and downstream status |
+| `FAILED` / `CONFLICT` | Unable to apply at exact version | Keep actual state; retry with review if needed |
+| `SUPERSEDED` | Old request/approval replaced | Do not apply obsolete decision |
 
-Cần tránh **đồng nhất `APPROVED` với `APPLIED`**, và tránh hiển thị “đã đồng bộ tất cả” khi chỉ vừa cập nhật nhãn ở data catalog.
+Avoid **equating `APPROVED` with `APPLIED`**, and avoid displaying "all synced" when only the data catalog label updated.
 
-## 7. Ví dụ hồ sơ sự kiện audit bằng YAML
+## 7. Example audit event record in YAML
 
-Ví dụ sau là **dữ liệu giả lập** phục vụ thiết kế. Không có số định danh, token, ảnh hồ sơ hoặc thông tin cá nhân thật; các ID, role và policy không đại diện cho sản phẩm hay quy định pháp lý cụ thể.
+The example below is **synthetic data** for design illustration. There are no real ID numbers, tokens, profile photos, or personal info; IDs, roles, and policies do not represent a specific product or regulation.
 
 ```yaml
 event_id: EVT-LABEL-CHANGE-EXAMPLE-001
@@ -256,9 +256,9 @@ privacy:
   retention_policy_ref: AUDIT-RECORD-RETENTION
 ```
 
-**Quan trọng:** `approval_state: APPROVED` trong hồ sơ mẫu chỉ là thông tin minh họa; phải liên kết review và bằng chứng tồn tại thật, được xác minh. `downstream_reconciliation: PENDING` nghĩa là **chưa khẳng định toàn bộ bản dẫn xuất đã cập nhật**. Khi audit event được ghi, không tự coi log đã bất biến hoặc chống sửa thành công chỉ vì có trường `integrity_evidence_ref`.
+**Important:** `approval_state: APPROVED` in the sample record is illustrative only; it must link to a real, verified review and evidence. `downstream_reconciliation: PENDING` means **not all derived copies are confirmed updated**. Once an audit event is written, never assume logs are tamper-proof merely because an `integrity_evidence_ref` field exists.
 
-### Hồ sơ yêu cầu bị từ chối
+### Rejected request record
 
 ```yaml
 event_id: EVT-LABEL-CHANGE-DENIED-EXAMPLE
@@ -280,33 +280,33 @@ privacy:
   raw_data_payload_in_audit: false
 ```
 
-Sự kiện bị từ chối cũng cần có **actor và timestamp trong triển khai thực tế**; mẫu rút gọn chỉ minh họa cách thể hiện kết quả `DENIED`. Event denial không phải trạng thái mới của tài sản. Nhãn thực vẫn là `RESTRICTED`.
+Denied events also require **actor and timestamp in real deployments**; this trimmed sample illustrates only representing the `DENIED` outcome. A denial event is not a new asset state. The real label remains `RESTRICTED`.
 
-## 8. Audit trail phải tương thích với dữ liệu và chính sách có phiên bản
+## 8. Audit trails must stay compatible with versioned data and policies
 
-Một event không thể giải thích đầy đủ nếu không biết định nghĩa nhãn tại thời điểm xảy ra. Ví dụ thang phân loại năm trước có `SENSITIVE`, năm nay được tách thành `CONFIDENTIAL` và `RESTRICTED`. Khi đọc event cũ, không thể tự áp ý nghĩa hiện tại cho mã cũ.
+An event cannot be fully interpreted without knowing the label definition at the time it occurred. For instance, last year's scale had `SENSITIVE`, while this year split it into `CONFIDENTIAL` and `RESTRICTED`. Reading old events cannot blindly apply today's meanings to old codes.
 
-Cần lưu hoặc tham chiếu được:
+Store or reference:
 
-- `classification_scheme_id` và `scheme_version` khi nhãn là một phần của hierarchy.
-- `policy_version` quyết định người nào được gắn, sửa, hạ/nâng.
-- `resource_version` hoặc revision của tài sản/metadata trước và sau áp dụng.
-- `schema_version` của chính audit event để các chương trình đọc dữ liệu cũ.
-- `transform_version` nếu nhãn mới dựa trên OCR, redaction, model output hoặc aggregation.
-- `evidence_version` và phạm vi của review được phê duyệt.
-- `downstream_status` nếu cần phân biệt “catalog đã cập nhật” và “tất cả nơi thực thi đã đồng bộ”.
+- `classification_scheme_id` and `scheme_version` when labels belong to a hierarchy.
+- `policy_version` governing who can apply, edit, downgrade/upgrade.
+- `resource_version` or revision of asset/metadata before and after application.
+- `schema_version` of the audit event itself so readers parse old data accurately.
+- `transform_version` if new labels rest on OCR, redaction, model output, or aggregation.
+- `evidence_version` and scope of the approved review.
+- `downstream_status` when distinguishing "catalog updated" from "all enforcement points synced."
 
-Đừng diễn giải event theo một policy hiện tại duy nhất. Khi migration taxonomy, nên ghi **sự kiện riêng** để giải thích vì sao nhãn cũ được ánh xạ sang nhãn mới. Nếu thay đổi chỉ là rename mã hiển thị mà không đổi quyền, vẫn cần đảm bảo lịch sử có thể đọc đúng.
+Never interpret historical events using only a single current policy. During taxonomy migrations, record a **separate event** explaining why old labels mapped to new ones. Even if a change merely renames display codes without changing permissions, ensure history remains accurately readable.
 
-## 9. Thiết kế ghi bền và nhất quán
+## 9. Designing durable and consistent recording
 
-Audit cho label không nên chỉ dùng `logger.info("label changed")` rồi mong mọi bản ghi đến được nơi lưu. Lỗi có thể xảy ra giữa lúc cập nhật nhãn và lúc gửi event, hoặc khi request retry khiến có nhiều bản ghi khó hiểu.
+Label audits must not rely on `logger.info("label changed")` and hope every record reaches storage. Failures can happen between updating the label and emitting the event, or when request retries create confusing duplicate records.
 
-### Kiểu thiết kế cơ bản
+### Foundational design pattern
 
 ```mermaid
 sequenceDiagram
-  participant U as Người thao tác
+  participant U as Operator
   participant API as Classification API
   participant DB as Metadata DB
   participant O as Outbox
@@ -314,66 +314,66 @@ sequenceDiagram
   participant AU as Audit Store
   participant DS as Downstream
 
-  U->>API: Đề nghị đổi nhãn + expected revision
+  U->>API: Propose label change + expected revision
   API->>API: Authn/authz, purpose, approval, policy check
-  API->>DB: Transaction: kiểm tra revision + đổi nhãn
-  API->>O: Ghi event vào outbox cùng transaction
-  DB-->>API: Commit thành công hoặc conflict
+  API->>DB: Transaction: check revision + update label
+  API->>O: Write event to outbox in same transaction
+  DB-->>API: Commit success or conflict
   API-->>U: Applied / conflict / denied
-  W->>O: Đọc event chưa phát hành
-  W->>AU: Gửi event có event_id
-  AU-->>W: Xác nhận nhận bền
-  W->>DS: Thông báo phiên bản nhãn mới
-  DS-->>W: Trạng thái xử lý
+  W->>O: Read unpublished events
+  W->>AU: Send event with event_id
+  AU-->>W: Confirm durable receipt
+  W->>DS: Notify new label version
+  DS-->>W: Processing status
 ```
 
-Sơ đồ chỉ mô tả **ý tưởng transactional outbox**: lưu thay đổi metadata và event chờ phát trong một transaction ở cùng biên giao dịch. Outbox giúp giảm nguy cơ “đổi nhãn thành công nhưng không có dấu vết để phát”, song không tự bảo đảm đầu nhận chỉ nhận đúng một lần. Publisher có thể retry, nên Audit Store và downstream cần **deduplicate theo event ID** và quy tắc xử lý idempotent.
+The diagram depicts only the **transactional outbox concept**: saving metadata changes and pending events within one transaction at the same transactional boundary. An outbox reduces the risk of "label updated successfully yet no trace left to emit," though it does not guarantee exactly-once delivery at the receiver. Publishers may retry, so the Audit Store and downstream must **deduplicate by event ID** and implement idempotent handling.
 
-Nếu metadata DB và audit store nằm ở các hệ thống độc lập, **không mặc định atomicity xuyên hệ thống**. Phải thiết kế giao thức, reconciliation và theo dõi tình trạng “metadata đã đổi nhưng audit chưa nhận”, đồng thời xác định điều kiện fail-safe dựa trên mức rủi ro.
+If Metadata DB and Audit Store sit in independent systems, **never assume cross-system atomicity**. Design protocols, reconciliation, and monitoring for "metadata changed yet audit not received," alongside risk-based fail-safe conditions.
 
-### Khi nào yêu cầu ghi audit đồng bộ?
+### When is synchronous audit recording required?
 
-Với hành động rủi ro cao như **hạ nhãn dẫn tới mở quyền chia sẻ**, tổ chức có thể đặt điều kiện **không cho phép thay đổi có hiệu lực nếu không có bằng chứng audit bền** theo thiết kế của hệ thống. Cách hiện thực phụ thuộc kiến trúc, độ sẵn sàng audit store và khả năng giao dịch. Với hành động khác, có thể sử dụng outbox và kiểm tra phát event trong thời hạn vận hành đã xác định.
+For high-risk actions such as **downgrading a label that opens sharing permissions**, an organization may require **no change takes effect without durable audit evidence** per system design. Implementation depends on architecture, audit store availability, and transactional capabilities. For other actions, an outbox and delivery verification within defined operational SLAs may suffice.
 
-Không chỉ ghi “commit DB thành công” rồi báo người dùng “mọi hệ thống đã đồng bộ”. Nên thể hiện trạng thái `APPLIED_TO_SOURCE`, `AUDIT_DELIVERY_PENDING` hoặc `DOWNSTREAM_PENDING` khi phù hợp để đánh giá được rủi ro.
+Do not merely write "DB commit succeeded" and tell users "all systems synced." Expose `APPLIED_TO_SOURCE`, `AUDIT_DELIVERY_PENDING`, or `DOWNSTREAM_PENDING` where appropriate so risk can be evaluated.
 
-## 10. Xử lý đồng thời, retry và bulk update
+## 10. Concurrency, retries, and bulk updates
 
 ### Optimistic concurrency
 
-Giả sử hai reviewer mở cùng tài sản ở revision 12. Reviewer A nâng nhãn do phát hiện thông tin nhạy cảm; reviewer B từ màn hình cũ đề nghị hạ nhãn. Nếu chỉ dùng thao tác update không có điều kiện, yêu cầu của B có thể **ghi đè thay đổi A** mà không nhận ra tình huống.
+Suppose two reviewers open the same asset at revision 12. Reviewer A upgrades the label upon spotting sensitive info; reviewer B on a stale screen proposes a downgrade. Unconditional updates allow B's request to **overwrite A's change** silently.
 
-Giải pháp minh họa:
+Illustrative solution:
 
-- Mỗi tài sản có `classification_revision`.
-- Client gửi `expected_revision` lấy từ snapshot được kiểm tra.
-- Server so sánh revision hiện tại và áp **compare-and-set** trong transaction.
-- Nếu khác, trả `CONFLICT` và yêu cầu tải lại trạng thái, xem xét lại quyết định/approval.
-- Audit ghi yêu cầu xung đột và việc trạng thái **không được thay đổi**.
+- Each asset carries `classification_revision`.
+- Clients send `expected_revision` from the inspected snapshot.
+- Server compares current revision and applies **compare-and-set** inside a transaction.
+- On mismatch, return `CONFLICT` and require reloading state and revisiting decision/approval.
+- Audit records the conflicting request and that state **remained unchanged**.
 
-Không tự retry một **hành động hạ nhãn** với revision mới mà không xem lại thẩm quyền, purpose và điều kiện, vì approval có thể chỉ áp cho trạng thái cũ.
+Never auto-retry a **downgrade action** against a new revision without rechecking authority, purpose, and conditions, since the approval may apply only to the old state.
 
-### Idempotency và việc gửi lặp
+### Idempotency and duplicate submissions
 
-Nếu kết nối timeout sau khi server commit, client có thể gửi lại cùng request. Dùng `operation_id`/idempotency key do server đối chiếu với actor, asset, mục tiêu và payload để trả lại kết quả trước đó thay vì tạo thêm một thay đổi. Audit store cũng nên dùng `event_id` ổn định để chống bản ghi lặp từ queue.
+If a connection times out after server commit, clients may retry the exact request. Use a server-verified `operation_id`/idempotency key checked against actor, asset, target, and payload to return the prior result instead of creating another mutation. The Audit Store should also use a stable `event_id` to prevent duplicate records from queues.
 
-### Bulk update
+### Bulk updates
 
-Một nút “đổi nhãn 10.000 tài sản” cần:
+A "relabel 10,000 assets" button requires:
 
-1. Snapshot phạm vi đối tượng hoặc query đã được phê duyệt.
-2. Số bản ghi dự kiến, nhãn/compartment/purpose cũ và mới.
-3. Phê duyệt phù hợp với **rủi ro từng nhóm tài sản**, không lách review bằng bulk.
-4. Batch ID, người chạy, policy version và lý do.
-5. Event cho batch **và** khả năng truy vấn kết quả từng tài sản.
-6. Báo cáo thành công, thất bại, conflict, đối tượng bị bỏ qua và downstream pending.
-7. Cơ chế tạm dừng, rà soát hoặc khắc phục khi phát hiện sai phạm vi.
+1. Approved object-scope snapshot or query.
+2. Expected record count, old and new labels/compartments/purposes.
+3. Approval matching **each asset group's risk**, never bypassing review via bulk actions.
+4. Batch ID, operator, policy version, and rationale.
+5. Batch-level event **plus** ability to query per-asset outcomes.
+6. Report of successes, failures, conflicts, skipped objects, and downstream pending.
+7. Mechanism to pause, inspect, or remediate when wrong scope is detected.
 
-Chỉ ghi “bulk changed 10.000 labels” không giúp xác định chính xác tài sản nào đã thay đổi. Không cần đưa danh sách định danh cá nhân thô vào một audit event khổng lồ; nên lưu tham chiếu đến tập asset IDs đã bảo vệ và bản ghi theo lô được phân quyền.
+Writing just "bulk changed 10,000 labels" cannot pinpoint which exact assets changed. Avoid stuffing raw personal identifiers into one giant audit event; store references to protected asset ID sets and access-controlled batch logs.
 
-## 11. Pseudocode áp nhãn có audit và kiểm soát quyền
+## 11. Pseudocode for audited, permission-checked labeling
 
-Ví dụ sau là **mã giả Python**, mô tả nguyên tắc. Không có cơ sở dữ liệu hoặc hệ thống IAM thật và không được xem như mã production.
+The following **Python pseudocode** illustrates principles. There is no real database or IAM system, and it must not be treated as production code.
 
 ```python
 def apply_label_change(actor, request, repo, policy, approvals, audit_outbox):
@@ -388,7 +388,7 @@ def apply_label_change(actor, request, repo, policy, approvals, audit_outbox):
             return {"status": "NOT_FOUND"}
 
         if asset.revision != request.expected_revision:
-            # Ghi attempted/conflict event qua kênh có kiểm soát nếu policy yêu cầu.
+            # Record attempted/conflict event via controlled channel if policy requires.
             return {"status": "CONFLICT", "current_revision": asset.revision}
 
         if not policy.can_propose_and_apply(
@@ -430,7 +430,7 @@ def apply_label_change(actor, request, repo, policy, approvals, audit_outbox):
             "policy_version": policy.version,
             "operation_id": request.operation_id,
             "outcome": "APPLIED",
-            # Tuyệt đối không nhúng file/data payload hoặc token vào event.
+            # Never embed file/data payloads or tokens inside events.
         }
 
         tx.update(asset)
@@ -439,34 +439,34 @@ def apply_label_change(actor, request, repo, policy, approvals, audit_outbox):
     return {"status": "APPLIED", "revision": asset.revision}
 ```
 
-### Giới hạn và yêu cầu bổ sung khi triển khai
+### Additional implementation limits and requirements
 
-- Hàm kiểm tra quyền và approval phải xác minh **role, asset, action, tenant, compartment, purpose, scope, thời hạn và xung đột lợi ích**, không chỉ so tên role.
-- Dấu vết `DENIED`, `CONFLICT` hoặc lỗi cần thiết kế ghi riêng nếu transaction thay nhãn không được commit. Đừng ghi một event từ transaction đã rollback rồi báo đã thay đổi.
-- `ids.stable_event_id` phải dựa vào operation ID được xác thực, không cho client chiếm cùng key để làm giả tác vụ của người khác.
-- Transaction outbox không tự chứng minh Audit Store đã nhận; cần monitoring và reconciliation cho quá trình phát.
-- Phải chuẩn hóa `old/new label` theo classification scheme/version; nhãn không hợp lệ phải bị từ chối.
-- Khi thay đổi **đồng thời nội dung tài sản**, cần quyết định scope của approval có gắn với content version/hash hay không, tránh phê duyệt bản đã được redaction nhưng áp vào file mới khác nội dung.
-- Kênh khẩn cấp (*break-glass*) nếu có phải có điều kiện riêng, log đầy đủ, thời hạn và review sau sự kiện; không biến thành đường bỏ qua audit.
+- Authorization and approval checks must verify **role, asset, action, tenant, compartment, purpose, scope, expiration, and conflicts of interest**, not just role names.
+- Trails for `DENIED`, `CONFLICT`, or failures must be designed to record separately when the label-change transaction rolls back. Never emit an event from a rolled-back transaction claiming a change succeeded.
+- `ids.stable_event_id` must derive from an authenticated operation ID, preventing clients from hijacking keys to spoof another's task.
+- A transactional outbox does not itself prove the Audit Store received it; monitoring and reconciliation of publishing are needed.
+- Normalize `old/new label` against classification scheme/version; invalid labels must be rejected.
+- When **asset content changes simultaneously**, decide whether approval scope binds to content version/hash to avoid approving a redacted copy yet applying it to a different new file.
+- Emergency channels (*break-glass*), if any, need separate conditions, full logging, deadlines, and post-event review—never an audit-bypass path.
 
-## 12. Bảo vệ tính toàn vẹn của audit trail
+## 12. Protecting audit trail integrity
 
-Audit là bằng chứng vận hành quan trọng và có thể chứa metadata về con người hoặc quy trình nhạy cảm. Cần bảo vệ **bí mật, toàn vẹn và sẵn sàng** của chính audit store.
+Audits are critical operational evidence and can hold metadata about sensitive people or workflows. Protect **confidentiality, integrity, and availability** of the audit store itself.
 
-| Mục tiêu | Biện pháp tham khảo | Giới hạn cần hiểu |
+| Goal | Reference measure | Limits to understand |
 | --- | --- | --- |
-| **Hạn chế sửa/xóa** | Append-only ở tầng ứng dụng, quyền viết riêng, WORM/immutability khi phù hợp | Không tự ngăn mọi thay đổi bởi admin có quyền hạ tầng hoặc trong giai đoạn trước lưu |
-| **Phát hiện sửa** | Chuỗi hash, chữ ký/MAC, đối chiếu snapshot, chứng cứ ngoài vùng tin cậy | Hash chỉ có ý nghĩa khi bảo vệ điểm neo/khóa và tính liên tục sự kiện |
-| **Kiểm soát truy cập** | Least privilege, tách người đổi nhãn với người quản trị audit | Admin cấu hình có thể cần quyền vận hành nhưng không cần đọc payload nhạy cảm |
-| **Mã hóa** | Bảo vệ lúc lưu/truyền, quản trị khóa, rotation thích hợp | Mã hóa không chứng minh ai sửa log hay tính đầy đủ của sự kiện |
-| **Đồng bộ thời gian** | Clock sync, sequence/revision/event timestamp | Vẫn cần xử lý lệch thời gian, retry và sự kiện đến không đúng thứ tự |
-| **Độ tin cậy thu thập** | Transactional outbox, queue durability, idempotency, reconciliation | Queue có thể trễ hoặc lỗi; cần quan sát delivery lag và sự kiện mất |
-| **Bằng chứng ngoài hệ** | Bản ghi kiểm tra tính toàn vẹn định kỳ, phân quyền độc lập | Không nên tự tuyên bố “không thể sửa” khi chưa kiểm chứng mô hình tin cậy |
-| **Khôi phục** | Backup có kiểm soát, restore test, xác minh chain/event count | Restore audit store phải giữ sự kiện mới và không mở cửa ghi sửa |
+| **Restrict edits/deletes** | Application-tier append-only, separate write rights, WORM/immutability where appropriate | Does not prevent all tampering by infrastructure-privileged admins or prior to storage |
+| **Detect tampering** | Hash chains, signatures/MACs, snapshot reconciliation, off-trust-zone evidence | Hashes matter only when anchors/keys and event continuity are protected |
+| **Access control** | Least privilege; separate label editors from audit admins | Config admins may need ops rights without reading sensitive payloads |
+| **Encryption** | Protect at rest/in transit, key governance, proper rotation | Encryption does not prove who edited logs or event completeness |
+| **Time sync** | Clock sync, sequence/revision/event timestamps | Still must handle clock skew, retries, and out-of-order arrivals |
+| **Collection reliability** | Transactional outbox, queue durability, idempotency, reconciliation | Queues can lag or fail; monitor delivery lag and missing events |
+| **External evidence** | Periodic integrity check records, independent authorization | Never claim "tamper-proof" without verifying the trust model |
+| **Recovery** | Controlled backups, restore tests, verify chain/event counts | Restoring audit store must preserve newer events and avoid opening edit doors |
 
-### Hash chain minh họa
+### Illustrative hash chain
 
-Một cách hỗ trợ **tamper-evidence** là liên kết event theo thứ tự trong một stream:
+One way to support **tamper-evidence** is linking events sequentially within a stream:
 
 ```text
 event_hash_i = HASH(
@@ -478,293 +478,293 @@ event_hash_i = HASH(
 event_1 --> event_2 --> event_3 --> ...
 ```
 
-Nếu một event cũ bị sửa nhưng chuỗi hash được lưu và kiểm tra đúng, sự thay đổi có thể bị phát hiện. Tuy nhiên, một attacker có quyền thay toàn bộ chuỗi và **điểm neo (anchor)** có thể tính lại hash; vì vậy cần xem xét **khóa HMAC/chữ ký, anchor độc lập, quản trị khóa và giám sát việc thiếu event**. Hash chain **không tự đảm bảo tính đầy đủ** nếu một sự kiện chưa từng được ghi hoặc đã bị chặn trước khi tới store.
+If an older event is altered while the hash chain is properly stored and verified, tampering can be detected. However, an attacker able to alter the entire chain and **anchor** can recompute hashes; thus consider **HMAC keys/signatures, independent anchors, key governance, and missing-event monitoring**. A hash chain **does not guarantee completeness** if an event was never written or was dropped before reaching the store.
 
-Không đưa raw secret hoặc dữ liệu cá nhân vào canonical payload chỉ để tính hash. Audit có thể dùng metadata đã kiểm soát; nếu cần chứng minh nội dung của tài liệu, có thể lưu tham chiếu/digest phù hợp với chính sách và bảo vệ nguy cơ suy luận qua fingerprint.
+Do not put raw secrets or personal data into canonical payloads just to hash them. Audits can use controlled metadata; if document content proof is needed, store policy-compliant references/digests while guarding against fingerprint inference.
 
-## 13. Privacy của audit: lưu đủ nhưng không quá mức
+## 13. Audit privacy: store enough, never excessive
 
-Audit nhằm quản trị dữ liệu nhưng bản thân nó cũng **là dữ liệu cần quản trị**. Nó có thể chứa actor ID, IP, lịch sử quyết định, asset ID, tên field và liên kết đến hồ sơ cá nhân; trong một số ngữ cảnh, các trường đó có thể liên quan đến con người, hành vi công việc hoặc dữ liệu khách hàng.
+Audits exist to govern data, yet are themselves **data needing governance**. They can hold actor IDs, IPs, decision histories, asset IDs, field names, and links to personal records; in some contexts, those fields can relate to individuals, work behavior, or customer data.
 
-Nguyên tắc minimization:
+Minimization principles:
 
-- Ghi **ID có kiểm soát** thay vì họ tên, email hoặc số định danh trực tiếp khi đủ dùng.
-- Chỉ lưu `reason_code` và link tới hồ sơ review phân quyền; không sao chép ảnh, PDF, OCR, raw prompt hay toàn bộ hội thoại.
-- Ghi old/new **label**, không ghi old/new **field value**.
-- Với tài sản có tên file nhạy cảm (ví dụ chứa họ tên), dùng `asset_id` thay vì path raw khi có thể.
-- Giới hạn `IP address` hoặc device details khi không cần cho trách nhiệm giải trình và điều tra.
-- Tách **audit evidence** khỏi nội dung dữ liệu thật; liên kết bằng tham chiếu có hạn chế quyền.
-- Định nghĩa retention, điều kiện xóa hoặc hạn chế truy cập audit theo chính sách/ nghĩa vụ áp dụng, không tự giữ vĩnh viễn vì “dùng làm bằng chứng”.
-- Hạn chế việc xuất audit ra monitoring hoặc công cụ analytics; đánh giá vendor/processor khi có.
+- Record **controlled IDs** instead of full names, emails, or direct identifiers when sufficient.
+- Store only `reason_code` and links to access-controlled review records; never copy photos, PDFs, OCR, raw prompts, or full conversations.
+- Record old/new **labels**, not old/new **field values**.
+- For assets with sensitive filenames (e.g., containing names), use `asset_id` instead of raw paths where possible.
+- Limit `IP address` or device details when unnecessary for accountability and investigation.
+- Separate **audit evidence** from real data content; link via access-restricted references.
+- Define retention, deletion conditions, or access limits for audits per applicable policies/obligations; never keep forever because "used as evidence."
+- Restrict exporting audits to monitoring or analytics tools; assess vendors/processors when applicable.
 
-### Retention của audit khác retention của nguồn
+### Audit retention differs from source retention
 
-Audit có thể cần giữ để giải thích quyết định trong thời gian quy định, nhưng **không suy trực tiếp** từ nhãn `RESTRICTED` của tài sản, cũng không tự phải xóa cùng lúc với file gốc. Cần căn cứ mục đích và nghĩa vụ áp dụng, xác định mức chi tiết nào còn cần giữ, có thể giảm hoặc ẩn danh hóa trường nào, ai được quyền xem, và khi nào xử lý kết thúc.
+Audits may need retention to explain decisions over a defined period, yet **never infer directly** from the asset's `RESTRICTED` label, nor auto-delete simultaneously with the source file. Rely on purpose and applicable obligations, determining what granularity must remain, which fields can be reduced or anonymized, who may view, and when processing ends.
 
-Khi có yêu cầu xóa hoặc thay đổi quyền của chủ thể dữ liệu, cần đánh giá **mối liên hệ giữa audit, dữ liệu gốc, nghĩa vụ chứng minh và quyền cá nhân** theo quy định áp dụng. Không tùy tiện sửa/xóa lịch sử cho đẹp; cũng không dùng lý do “audit” để giữ mọi thông tin cá nhân không cần thiết.
+Upon deletion requests or data-subject rights changes, assess the **relationship among audits, source data, proof obligations, and individual rights** under applicable rules. Neither arbitrarily alter/erase history to look clean, nor use "audit" as an excuse to keep unnecessary personal info.
 
-## 14. Từ thay đổi nhãn đến lineage và các bản dẫn xuất
+## 14. From label changes to lineage and derived copies
 
-Một thao tác đổi nhãn thủ công trên file nguồn có thể ảnh hưởng những tài sản sinh ra từ file đó:
+One manual label change on a source file can affect assets generated from it:
 
 ```mermaid
 flowchart LR
-  SRC["File/tài sản nguồn"] --> LABEL["Đổi nhãn có audit"]
-  LABEL --> CATALOG["Catalog: revision mới"]
+  SRC["Source file/asset"] --> LABEL["Audited label change"]
+  LABEL --> CATALOG["Catalog: new revision"]
   CATALOG --> MAP["Data lineage / impact graph"]
   MAP --> OCR["OCR text / preview"]
-  MAP --> SEARCH["Chunk, embedding, search index"]
-  MAP --> REPORT["Báo cáo / BI / export"]
-  MAP --> CACHE["Cache, summary, AI output"]
-  MAP --> COPIES["Log, backup, processor copies"]
-  OCR --> CHECK["Đánh giá lại nhãn, quyền và purpose"]
+  MAP --> SEARCH["Chunks, embeddings, search index"]
+  MAP --> REPORT["Reports / BI / exports"]
+  MAP --> CACHE["Cache, summaries, AI output"]
+  MAP --> COPIES["Logs, backups, processor copies"]
+  OCR --> CHECK["Reassess labels, permissions, and purpose"]
   SEARCH --> CHECK
   REPORT --> CHECK
   CACHE --> CHECK
   COPIES --> CHECK
-  CHECK --> STATUS["Ghi trạng thái đồng bộ và bằng chứng"]
+  CHECK --> STATUS["Record sync status and evidence"]
 ```
 
-**Không giả định đổi nhãn nguồn có nghĩa mọi dẫn xuất sẽ luôn dùng đúng nhãn mới ngay lập tức.** Cần xác định:
+**Never assume changing a source label means all derivatives immediately use the right new label.** Determine:
 
-- Dẫn xuất nào vẫn giữ nguyên nội dung nhạy cảm (OCR, dịch, bản scan, chunk).
-- Dẫn xuất nào có **mục đích và đánh giá riêng** (ví dụ báo cáo tổng hợp đã được duyệt).
-- Những nơi nào lưu snapshot hoặc kết quả cũ (BI export, signed URL, cache, backup, vendor).
-- Ai chịu trách nhiệm cập nhật ACL/label khi nguồn được nâng, hạ, thu hồi quyền hoặc xóa.
-- Khoảng chờ nào chấp nhận được và thao tác nào phải bị chặn trong lúc downstream pending.
-- Event nào chứng minh từng hệ đã xử lý hoặc thất bại khi áp chính sách mới.
+- Which derivatives retain raw sensitive content (OCR, translations, scans, chunks).
+- Which derivatives have **separate purposes and assessments** (e.g., approved aggregate reports).
+- Where snapshots or old outputs reside (BI exports, signed URLs, caches, backups, vendors).
+- Who is responsible for updating ACLs/labels when sources are upgraded, downgraded, revoked, or deleted.
+- What wait window is acceptable and which actions must be blocked while downstream is pending.
+- Which events prove each system handled or failed applying the new policy.
 
-Một sự kiện `LABEL_CHANGE_APPLIED` có thể sinh việc `PROPAGATION_REQUESTED` tới downstream. Khi mỗi hệ xác nhận, nên lưu `PROPAGATION_ACKNOWLEDGED` hoặc trạng thái tương đương; khi lỗi hoặc quá thời hạn, cảnh báo và áp cơ chế hạn chế phù hợp. **Không biến audit chính thành kho chứa toàn bộ payload job.**
+A `LABEL_CHANGE_APPLIED` event may spawn `PROPAGATION_REQUESTED` tasks downstream. When each system confirms, store `PROPAGATION_ACKNOWLEDGED` or equivalent status; on failure or timeout, alert and apply suitable restrictions. **Never turn the main audit into a dumping ground for full job payloads.**
 
-### Khi nguồn được hạ nhãn
+### When a source is downgraded
 
-Không được tự động hạ nhãn tất cả dẫn xuất. Một báo cáo được redaction có thể ít nhạy cảm nhưng OCR text vẫn chứa dữ liệu nguồn; ngược lại, một phép JOIN hoặc AI inference có thể tạo đầu ra nhạy cảm hơn. Quyết định cấp nhãn từng output cần đánh giá nội dung, purpose, tenant và khả năng tái định danh, với lịch sử riêng.
+Never auto-downgrade all derivatives. A redacted report may be less sensitive while OCR text still holds source data; conversely, a JOIN or AI inference can produce a more sensitive output. Label decisions on each output must evaluate content, purpose, tenant, and re-identifiability, with separate history.
 
-## 15. Kết nối audit với policy engine và điểm xuất dữ liệu
+## 15. Connecting audits to policy engines and egress points
 
-Audit nhãn chỉ có ý nghĩa vận hành khi **policy enforcement** thực sự tham chiếu nhãn mới ở các điểm nhạy cảm.
+Label audits gain operational meaning only when **policy enforcement** genuinely references new labels at sensitive points.
 
-| Điểm thực thi | Rủi ro khi dùng nhãn cũ | Kiểm soát cần đánh giá |
+| Enforcement point | Risk when using stale label | Controls to assess |
 | --- | --- | --- |
-| API/GraphQL | Trả trường `RESTRICTED` theo policy `INTERNAL` | Lấy metadata có thẩm quyền, kiểm tra field/resource/action |
-| Object download | Signed URL còn hợp lệ sau nâng nhãn | TTL ngắn theo rủi ro, revocation/reauthorization khi khả thi |
-| CSV/PDF export | Bản export đã phát hành có scope quá rộng | Ghi output asset/version và người nhận, kiểm tra redaction |
-| Event/webhook | Consumer nhận field mới nhạy cảm hơn | Contract/field allowlist và destination policy |
-| Data warehouse | Bảng curated/index dùng nhãn stale | Lineage, reclassification và quyền BI |
-| Log/monitoring | Debug ghi raw dữ liệu sau nhãn mới | Sanitizer tại nguồn, kiểm tra collector |
-| Backup/restore | Snapshot phục hồi nhãn/ACL cũ | Reconcile quyết định hiện tại trước khi phục vụ |
-| Test/staging | Bản production bị hạ nhãn theo môi trường | Không tự coi staging an toàn; dùng synthetic khi phù hợp |
-| OCR/AI/RAG | Chunk/summary không còn đúng ACL | Reindex/invalidate và filter quyền trước prompt |
-| Processor/subprocessor | Bên nhận tiếp tục xử lý theo scope cũ | Rà soát hợp đồng, purpose, vùng xử lý và hạn chế/xóa khi cần |
+| API/GraphQL | Returns `RESTRICTED` field under `INTERNAL` policy | Fetch authoritative metadata; verify field/resource/action |
+| Object download | Signed URL stays valid after upgrade | Risk-based short TTL; revocation/reauthorization where feasible |
+| CSV/PDF export | Released export has overly broad scope | Record output asset/version and recipients; check redaction |
+| Event/webhook | Consumer receives newly sensitive field | Contract/field allowlists and destination policy |
+| Data warehouse | Curated tables/indexes use stale labels | Lineage, reclassification, and BI permissions |
+| Log/monitoring | Debug logs raw data under new label | Source sanitizers; inspect collectors |
+| Backup/restore | Snapshot restores old labels/ACLs | Reconcile current decisions before serving |
+| Test/staging | Production copies downgraded by environment | Do not assume staging safe; use synthetic where appropriate |
+| OCR/AI/RAG | Chunks/summaries carry stale ACLs | Reindex/invalidate and filter permissions pre-prompt |
+| Processor/subprocessor | Recipient keeps processing under old scope | Review contracts, purpose, regions, and restrict/delete as needed |
 
-**Nhãn không tự cho phép mục đích mới.** Kể cả sau khi hạ nhãn bằng thủ tục hợp lệ, bên nhận vẫn phải có quyền theo hành động, tenant, compartment, purpose và điều kiện chia sẻ. Một review hạ nhãn có thể chỉ áp cho **bản export cụ thể**, không phải tất cả cách tái sử dụng dữ liệu.
+**Labels do not auto-permit new purposes.** Even after a valid downgrade, recipients still need permission per action, tenant, compartment, purpose, and sharing conditions. A downgrade review may apply only to a **specific export**, not all data reuse.
 
-## 16. Kiểm soát hành vi bất thường bằng audit
+## 16. Controlling anomalous behavior through audits
 
-Audit trail cho phép phát hiện các mẫu đáng chú ý mà một event đơn lẻ có thể không thể hiện rủi ro.
+Audit trails allow spotting notable patterns that a single event may not reveal as risky.
 
-### Dấu hiệu nên cân nhắc giám sát
+### Signals worth considering for monitoring
 
-- Một actor **liên tục hạ nhãn** ngay trước khi xuất dữ liệu.
-- Nhiều tài sản từ `RESTRICTED` chuyển thành `PUBLIC` trong thời gian ngắn.
-- Một người tự **đề nghị và phê duyệt** cùng thay đổi dù policy yêu cầu tách nhiệm vụ.
-- Thay compartment/tenant làm tăng phạm vi người nhận nhưng không có review tương ứng.
-- Đổi nhãn trong giờ hoặc môi trường bất thường, từ tài khoản ít khi dùng.
-- Tỷ lệ `DENIED`/`CONFLICT` tăng hoặc nhiều lần thử chuyển nhãn liên tiếp.
-- Bulk job thay đổi ngoài snapshot/phạm vi đã được phê duyệt.
-- Catalog đổi nhãn nhưng **không có audit event**, hoặc audit có event `APPLIED` nhưng state không khớp.
-- Downstream không xác nhận nâng nhãn và vẫn phục vụ dữ liệu ngoài quyền.
-- Luồng `break-glass` được sử dụng lặp lại mà không có post-review.
+- An actor **repeatedly downgrading labels** right before data exports.
+- Many assets shifting from `RESTRICTED` to `PUBLIC` in a short window.
+- One person **proposing and approving** the same change despite policy requiring separation of duties.
+- Changing compartments/tenants expanding recipient scope without corresponding review.
+- Label changes during unusual hours or environments, from rarely used accounts.
+- Rising `DENIED`/`CONFLICT` rates or repeated consecutive relabel attempts.
+- Bulk jobs mutating outside approved snapshots/scopes.
+- Catalog label changes **lacking audit events**, or audits showing `APPLIED` yet states mismatch.
+- Downstream failing to acknowledge upgrades and continuing to serve out-of-privilege data.
+- Repeated `break-glass` usage without post-review.
 
-Không kết luận actor gian lận chỉ từ một dấu hiệu. Các tín hiệu cần được **đối chiếu ngữ cảnh, lịch trực, ticket thay đổi, phiên bản policy và điều kiện nghiệp vụ**, đồng thời quản lý quyền riêng tư của nhân viên trong quá trình giám sát theo chính sách và quy định áp dụng.
+Never conclude actor fraud from a single signal. Signals must be **cross-checked against context, on-call schedules, change tickets, policy versions, and business conditions**, while respecting employee privacy during monitoring per applicable policies and rules.
 
-### Ma trận cảnh báo minh họa
+### Illustrative alert matrix
 
-| Rule | Tín hiệu | Ưu tiên xử lý gợi ý |
+| Rule | Signal | Recommended response priority |
 | --- | --- | --- |
-| `DOWNGRADE_WITHOUT_REVIEW` | Hạ nhãn rủi ro cao không có approval hợp lệ | Hạn chế/điều tra ngay theo chính sách |
-| `RAPID_BULK_RELABEL` | Khối lượng lớn trong cửa sổ ngắn | Xác minh batch, owner, phạm vi |
-| `SELF_APPROVAL_CONFLICT` | Đề xuất và phê duyệt bởi cùng actor khi bị cấm | Chặn/đưa đánh giá lại |
-| `MISSING_AUDIT_EVENT` | State revision tăng nhưng audit/outbox không đối ứng | Reconcile và kiểm tra tính toàn vẹn |
-| `STALE_DOWNSTREAM_POLICY` | Nhãn đã nâng nhưng search/BI còn quyền cũ | Giới hạn điểm xuất, xử lý propagation |
-| `BREAK_GLASS_NO_REVIEW` | Dùng ngoại lệ nhưng quá hạn hậu kiểm | Chuyển cấp tới người giám sát |
-| `LABEL_TAXONOMY_DRIFT` | Dịch vụ dùng phiên bản hierarchy cũ | Migration/config review và test |
+| `DOWNGRADE_WITHOUT_REVIEW` | High-risk downgrade without valid approval | Restrict/investigate immediately per policy |
+| `RAPID_BULK_RELABEL` | Large volume in short window | Verify batch, owner, scope |
+| `SELF_APPROVAL_CONFLICT` | Proposed and approved by same actor when prohibited | Block/route for reassessment |
+| `MISSING_AUDIT_EVENT` | State revision incremented without matching audit/outbox | Reconcile and check integrity |
+| `STALE_DOWNSTREAM_POLICY` | Label upgraded yet search/BI holds old permissions | Restrict egress; remediate propagation |
+| `BREAK_GLASS_NO_REVIEW` | Exception used yet post-review overdue | Escalate to supervisor |
+| `LABEL_TAXONOMY_DRIFT` | Service using outdated hierarchy version | Migration/config review and testing |
 
-Không nên đặt số ngưỡng tùy tiện cho mọi tổ chức. Cần hiệu chỉnh theo quy mô, loại tài sản, mức rủi ro và tỷ lệ cảnh báo sai; giám sát phải đi cùng đường phản ứng thực tế.
+Do not set arbitrary numeric thresholds for every organization. Calibrate by scale, asset type, risk level, and false-positive rate; monitoring must pair with real response paths.
 
-## 17. Đối soát audit với trạng thái thực tế
+## 17. Reconciling audits with actual state
 
-Một hệ thống có thể có audit event đầy đủ nhưng metadata state bị cập nhật ngoài API. Ngược lại, state đúng nhưng event bị mất do queue lỗi. Vì vậy, cần **reconciliation** định kỳ hoặc theo sự kiện.
+A system may have complete audit events yet metadata state was altered outside the API. Conversely, state is right yet events dropped due to queue failure. Therefore, periodic or event-driven **reconciliation** is required.
 
-Các bước minh họa:
+Illustrative steps:
 
-1. Lấy danh sách asset và `classification_revision` từ nguồn metadata có thẩm quyền, trong phạm vi đọc được phép.
-2. Tìm event `LABEL_CHANGE_APPLIED` tương ứng cho từng revision; kiểm tra old/new label và scope.
-3. Đối chiếu event với decision/review/approval theo policy version tại thời điểm áp dụng.
-4. Xác minh không có lỗ hổng sequence, event duplicate chưa deduplicate hoặc event được ghi sau một lần rollback.
-5. Kiểm tra đối tượng downstream áp nhãn/policy đúng version và ghi trạng thái pending/failure.
-6. Lưu **kết quả đối soát và sai lệch** dưới dạng metadata, không cần sao chép raw dữ liệu nguồn.
-7. Chuyển bất thường đến owner/security/privacy theo mức rủi ro, ghi việc khắc phục và retest.
+1. Fetch list of assets and `classification_revision` from the authoritative metadata source within permitted read scope.
+2. Locate matching `LABEL_CHANGE_APPLIED` events for each revision; verify old/new labels and scope.
+3. Reconcile events against decisions/reviews/approvals under the policy version effective at application time.
+4. Verify no sequence gaps, un-deduplicated duplicates, or events logged after a rollback.
+5. Check downstream objects enforcing labels/policies at the right version and record pending/failure states.
+6. Store **reconciliation results and discrepancies** as metadata without copying raw source data.
+7. Route anomalies to owner/security/privacy by risk tier; log remediation and retests.
 
-### Dựng lại lịch sử
+### Reconstructing history
 
-Nếu dùng event sourcing để xác định nhãn hiện tại, cần bắt đầu từ snapshot/historical baseline đáng tin cậy rồi áp các event `APPLIED` đúng thứ tự và version. Các event `PROPOSED` hoặc `REJECTED` **không** làm đổi state. Những event cũ có schema/taxonomy khác phải được diễn giải theo version.
+If using event sourcing to determine current labels, start from a trusted snapshot/historical baseline and apply `APPLIED` events in exact order and version. `PROPOSED` or `REJECTED` events **do not** mutate state. Older events with different schemas/taxonomies must be interpreted per version.
 
-Nếu audit chỉ là hệ thống ghi bằng chứng ngoài luồng, **không mặc định** event log là nguồn chân lý chính; cần định nghĩa rõ mối quan hệ giữa catalog, event store và security logs. Dựng lại sai thứ tự hoặc áp một event denied như thay đổi thành công có thể tạo phân loại sai nghiêm trọng.
+If auditing is only an out-of-band evidence logger, **never assume** the event log is the primary source of truth; explicitly define the relationship among catalog, event store, and security logs. Replaying out of order or applying a denied event as a successful change can produce severe misclassifications.
 
-## 18. Quy trình xử lý thao tác label không hợp lệ
+## 18. Workflow for handling invalid label operations
 
-Một trường hợp: audit phát hiện nhân viên đã hạ nhãn tài liệu chứa dữ liệu định danh từ `RESTRICTED` xuống `INTERNAL` mà không có approval. Sau đó hệ thống export đã gửi bản nguyên vẹn tới một processor không được duyệt.
+Scenario: audit detects an employee downgraded a document containing identity data from `RESTRICTED` to `INTERNAL` without approval. Subsequently, the export system sent the raw copy to an unapproved processor.
 
-Hành động cần có thể gồm:
+Required actions may include:
 
-1. **Xác minh hiện trạng:** asset ID, revision, old/new scope, review/policy, quyền actor và những event liên quan.
-2. **Giới hạn rủi ro đang diễn ra:** chặn export, thu hồi link/credential khi phù hợp, tạm dừng job hoặc nâng nhãn trở lại bằng **quy trình sửa có audit riêng**; không xóa lịch sử cũ.
-3. **Xác định phạm vi phơi lộ:** truy vết access/export logs, API, queue, file, processor/subprocessor, BI, log và cache; không tạo thêm bản sao raw để điều tra.
-4. **Phối hợp đúng vai trò:** data owner, business owner, security, privacy/legal và nhà cung cấp khi cần để xác định nghĩa vụ, biện pháp xử lý và yêu cầu thông báo theo pháp luật áp dụng.
-5. **Khắc phục dữ liệu dẫn xuất:** reclassify/reindex, giới hạn người nhận, xử lý bản xuất hoặc dữ liệu đã truyền trong phạm vi có thể, xác minh retention/xóa.
-6. **Xử lý nguyên nhân:** quyền đề nghị/duyệt thiếu chặt, thiếu compare-and-set, policy mismatch, đồng bộ nhãn chậm hoặc thiếu cảnh báo.
-7. **Ghi bằng chứng và kiểm thử lại:** lưu event khắc phục, người có thẩm quyền, kết quả hạn chế đường dữ liệu và test chặn tái diễn.
-8. **Đóng với sự thật kiểm chứng:** nếu còn bản backup/processor ngoài khả năng thu hồi tức thì, ghi rõ hạn chế, quyền và kế hoạch xử lý; không khẳng định “đã xóa mọi bản”.
+1. **Verify current state:** asset ID, revision, old/new scope, review/policy, actor permissions, and related events.
+2. **Limit ongoing risk:** block exports, revoke links/credentials where suitable, pause jobs, or restore the label via an **audited remediation workflow**; never erase old history.
+3. **Determine exposure scope:** trace access/export logs, APIs, queues, files, processors/subprocessors, BI, logs, and caches; avoid creating extra raw copies during investigation.
+4. **Coordinate right roles:** data owner, business owner, security, privacy/legal, and vendors when needed to determine obligations, remediation, and notification requirements under applicable law.
+5. **Remediate derived data:** reclassify/reindex, restrict recipients, handle exports or transferred data as feasible, verify retention/deletion.
+6. **Fix root cause:** overly loose propose/approve rights, missing compare-and-set, policy mismatches, slow label sync, or missing alerts.
+7. **Record evidence and retest:** log remediation event, authorized actor, data-path restriction results, and regression tests.
+8. **Close with verifiable truth:** if backups or processors remain beyond immediate recall, explicitly record limitations, permissions, and handling plans; never assert "deleted all copies."
 
-Nếu có dấu hiệu gian lận, lạm dụng nội bộ hay sự cố dữ liệu cá nhân, áp dụng quy trình điều tra và nghĩa vụ thích hợp; bài học này **không thay thế đánh giá pháp lý** hoặc quyền quyết định của chức năng được ủy quyền.
+If signs of fraud, insider abuse, or personal data incidents appear, follow appropriate investigation workflows and obligations; this lesson **does not replace legal assessment** or decision authority of delegated functions.
 
-## 19. Kiểm thử audit thao tác label
+## 19. Testing label operation audits
 
-Cần kiểm thử cả trường hợp **thành công hợp lệ**, **bị chặn** và **sự cố một phần**, đồng thời xác minh audit không tạo rò rỉ mới.
+Test **valid successes**, **blocked attempts**, and **partial failures**, while verifying audits do not create new leaks.
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Data steward đủ quyền gắn nhãn lần đầu | Nhãn được áp, audit có actor, asset, revision, reason, result |
-| Reviewer phê duyệt hạ nhãn bản redaction đã kiểm chứng | Chỉ bản output/version được hạ; evidence và approver có trong audit |
-| Người đề nghị tự duyệt khi policy yêu cầu tách nhiệm vụ | `DENY`/`REVIEW`; không thay state, có attempted-change record |
-| Người có quyền xem masked cố hạ nhãn file nguồn | `DENY` vì không có quyền change label |
-| API client gửi `tenant_id`/`classification` giả | Server dùng metadata có thẩm quyền, từ chối bypass |
-| Hai reviewer sửa cùng revision theo hai hướng khác nhau | Chỉ thay đổi hợp lệ đầu tiên commit; bên sau nhận `CONFLICT` |
-| Request timeout rồi retry cùng operation ID | Không ghi thay đổi trùng; audit và state idempotent |
-| Review được duyệt nhưng transaction DB thất bại | Không ghi event `APPLIED` sai, audit phản ánh trạng thái thất bại |
-| Metadata commit nhưng Audit Store tạm không nhận | Event còn ở outbox, monitoring phát hiện lag, xử lý theo policy |
-| Publisher gửi cùng event nhiều lần | Audit Store deduplicate theo event ID, giữ bằng chứng delivery |
-| Batch 500 tài sản có 3 conflict | Báo batch và kết quả từng asset; không báo thành công toàn bộ |
-| Nâng nhãn nguồn nhưng RAG chunk vẫn trả theo ACL cũ | Cảnh báo propagation, chặn hoặc hạn chế retrieval sai quyền |
-| Đổi nhãn khác compartment nhưng rank bằng nhau | Trigger review quyền chia sẻ, không coi là “không đổi” |
-| File PDF đã redaction nhưng text layer còn định danh | Test hạ nhãn thất bại; không áp approval |
-| Đổi scheme version làm đổi ý nghĩa nhãn | Event migration có lý do và mapping; lịch sử đọc đúng version |
-| Actor sửa nội dung audit cũ | Kiểm soát bất biến/tamper-evidence phát hiện theo mô hình tin cậy |
-| Audit log chứa token hoặc tên file chứa PII | Sanitizer/contract test phát hiện; không ghi raw giá trị |
-| Khôi phục snapshot cũ của catalog | Reconcile version/audit, không phục vụ với quyền cũ trái chính sách |
-| Processor nhận file đã hạ nhãn cho mục đích chưa duyệt | `DENY/REVIEW` ở egress, không chỉ dựa label |
-| Hết retention của audit record | Xử lý theo chính sách riêng, giữ bằng chứng cần thiết và ghi trạng thái |
+| Authorized data steward applies initial label | Label applied; audit holds actor, asset, revision, reason, result |
+| Reviewer approves downgrade of verified redacted copy | Only output copy/version downgraded; evidence and approver in audit |
+| Proposer self-approves when policy requires SoD | `DENY`/`REVIEW`; state unchanged, attempted-change record logged |
+| User with masked view tries to downgrade source file | `DENY` for lacking change-label permission |
+| API client sends fake `tenant_id`/`classification` | Server uses authoritative metadata; denies bypass |
+| Two reviewers edit same revision in different directions | First valid change commits; second receives `CONFLICT` |
+| Request times out then retries same operation ID | No duplicate mutation; audit and state idempotent |
+| Review approved yet DB transaction fails | No false `APPLIED` event; audit reflects failed status |
+| Metadata commits yet Audit Store temporarily unreachable | Event stays in outbox; monitoring catches lag, handled per policy |
+| Publisher sends same event multiple times | Audit Store deduplicates by event ID, retains delivery evidence |
+| Batch of 500 assets has 3 conflicts | Reports batch and per-asset results; never reports total success |
+| Source upgraded yet RAG chunks still serve old ACL | Propagation alert raised; blocks or restricts out-of-privilege retrieval |
+| Label swaps compartment at equal rank | Triggers sharing-permission review; not treated as "unchanged" |
+| Redacted PDF still has identifying text layer | Downgrade test fails; approval not applied |
+| Scheme version change alters label meaning | Migration event has rationale and mapping; history reads right version |
+| Actor alters old audit content | Immutability/tamper-evidence detects per trust model |
+| Audit log holds tokens or PII filenames | Sanitizer/contract tests catch it; no raw values written |
+| Restore old catalog snapshot | Reconciles versions/audits; never serves old out-of-policy rights |
+| Processor receives downgraded file for unapproved purpose | `DENY/REVIEW` at egress; not based on label alone |
+| Audit record reaches retention expiry | Handled per separate policy; retains needed evidence and logs status |
 
-### Bộ assertion tối thiểu
+### Minimum assertion set
 
 ```text
-Khi APPROVED + APPLIED:
-  - state.revision tăng đúng một lần
-  - old_label/new_label khớp transaction
-  - event có event_id và approval_ref hợp lệ
-  - audit không chứa raw data payload
-  - downstream status được theo dõi
+When APPROVED + APPLIED:
+  - state.revision increments exactly once
+  - old_label/new_label match transaction
+  - event carries valid event_id and approval_ref
+  - audit holds no raw data payloads
+  - downstream status is tracked
 
-Khi DENIED / REJECTED / CONFLICT:
-  - state giữ nguyên
-  - kết quả không bị ghi thành LABEL_CHANGE_APPLIED
-  - attempted-change event hoặc security decision được ghi theo policy
+When DENIED / REJECTED / CONFLICT:
+  - state remains unchanged
+  - outcome is never recorded as LABEL_CHANGE_APPLIED
+  - attempted-change event or security decision recorded per policy
 
-Khi hạ nhãn:
-  - evidence áp đúng output version và scope
-  - người phê duyệt có thẩm quyền, tách nhiệm vụ khi policy yêu cầu
-  - egress/purpose/tenant vẫn được kiểm tra độc lập
+When downgrading:
+  - evidence matches exact output version and scope
+  - approver holds authority with SoD when policy requires
+  - egress/purpose/tenant still checked independently
 ```
 
-### Chỉ số kiểm soát
+### Control metrics
 
-- Tỷ lệ thay đổi nhãn **có đủ audit event**, owner, reason và policy version.
-- Tỷ lệ hạ nhãn có review/evidence theo đúng phạm vi.
-- Số lần tự duyệt, thao tác denied, conflict và bypass.
-- Số state revision không đối ứng với event `APPLIED`.
-- Độ trễ phát outbox và độ trễ áp chính sách ở downstream.
-- Tỷ lệ xử lý thành công theo batch và tỷ lệ retry/dedup.
-- Tỷ lệ audit không chứa payload nhạy cảm; số sự kiện lộ token/PII cần khắc phục.
-- Tỷ lệ tài sản dẫn xuất có thể truy vết nhãn nguồn/version.
-- Số cảnh báo hạ nhãn bất thường được xử lý, false-positive và thời gian khắc phục.
+- Percentage of label changes **with complete audit events**, owner, reason, and policy version.
+- Percentage of downgrades with scope-accurate review/evidence.
+- Counts of self-approvals, denied operations, conflicts, and bypasses.
+- Count of state revisions without matching `APPLIED` events.
+- Outbox publish latency and downstream policy enforcement latency.
+- Batch completion rate and retry/dedup rate.
+- Percentage of audits free of sensitive payloads; incidents of token/PII exposure needing remediation.
+- Percentage of derived assets traceable to source label/version.
+- Count of anomalous downgrade alerts handled, false positives, and remediation time.
 
-Các chỉ số là **tín hiệu quản trị**, không tự chứng minh mọi quyết định đúng hoặc đáp ứng mọi yêu cầu pháp lý. Cần kiểm tra mẫu sự kiện, quyền và tính đầy đủ theo phạm vi thực tế.
+Metrics are **governance signals**, never proving every decision is right or all legal requirements are met. Sample events, permissions, and completeness must be inspected against real scope.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-1. **Chỉ lưu nhãn hiện tại:** không có old/new, actor, lý do, approval và revision để truy vết.
-2. **Dùng log ứng dụng có thể mất thay cho audit bền:** ghi `logger.info` nhưng không có transaction/outbox, reconciliation hoặc chống sửa theo rủi ro.
-3. **Đồng nhất `APPROVED` với `APPLIED`:** người dùng tưởng đã cập nhật nhãn dù transaction lỗi hoặc downstream pending.
-4. **Ghi raw tài liệu vào audit:** tạo kho bản sao nhạy cảm không cần thiết.
-5. **Không lưu scheme/policy version:** lịch sử không thể diễn giải sau khi đổi tên hoặc trật tự label.
-6. **Chỉ ghi level, bỏ compartment/tenant:** phát sinh thay đổi phạm vi chia sẻ mà audit không thể phát hiện.
-7. **Cho người đề nghị tự duyệt mọi downgrade:** thiếu kiểm soát xung đột lợi ích.
-8. **Đổi nhãn từ UI mà bypass API:** cập nhật catalog trực tiếp hoặc sửa DB không có cùng chính sách và event.
-9. **Bỏ qua concurrency:** một reviewer dùng form cũ vô tình ghi đè quyết định nâng nhãn mới nhất.
-10. **Không ghi kết quả denied/conflict:** bỏ sót dấu hiệu thử thay đổi trái phép hoặc lỗi phân quyền.
-11. **Không theo dõi batch từng asset:** không xác định được phần nào đã thực sự thay đổi.
-12. **Không xác minh event delivery:** metadata đổi xong nhưng Audit Store thiếu sự kiện.
-13. **Nghĩ hash chain là bất biến tuyệt đối:** không bảo vệ anchor/khóa hoặc không phát hiện sự kiện chưa được ghi.
-14. **Không nối data lineage:** đổi nhãn nguồn nhưng OCR, RAG, BI, cache và export vẫn dùng quyền cũ.
-15. **Dùng nhãn để quyết định retention:** giữ/xóa dữ liệu theo rank thay vì mục đích và nghĩa vụ.
-16. **Không bảo vệ audit store:** quyền admin rộng, export audit ra vendor và giữ vô hạn ID nhân viên/khách hàng.
-17. **Cho phép downgrade để đáp ứng giới hạn hệ thống đích:** đúng giải pháp thường là lọc trường, redaction và phê duyệt bản xuất.
-18. **Không đánh giá lại sau restore:** snapshot phục hồi nhãn cũ gây lộ hoặc từ chối sai.
-19. **Coi nhãn là quyền chia sẻ hoàn chỉnh:** một tài sản `INTERNAL` vẫn phải xét tenant, nhiệm vụ, purpose và người nhận.
-20. **Không kiểm thử các đường lỗi:** mọi thứ có vẻ đúng ở happy path nhưng retry, timeout hoặc queue lag làm mất dấu vết.
+1. **Storing only the current label:** lacks before/after, actor, rationale, approval, and revision for traceability.
+2. **Using lossy app logs instead of durable audits:** writing `logger.info` without transactions/outbox, reconciliation, or risk-appropriate tamper resistance.
+3. **Equating `APPROVED` with `APPLIED`:** users assume labels updated despite failed transactions or pending downstream.
+4. **Writing raw documents into audits:** creates unnecessary sensitive copy stores.
+5. **Omitting scheme/policy version:** history becomes uninterpretable after label renames or re-ordering.
+6. **Logging only level, dropping compartment/tenant:** introduces sharing-scope changes invisible to audits.
+7. **Letting proposers self-approve all downgrades:** lacks conflict-of-interest controls.
+8. **Changing labels from UI while bypassing API:** direct catalog or DB edits skipping policies and events.
+9. **Ignoring concurrency:** one reviewer on an old form accidentally overwrites the latest upgrade decision.
+10. **Omitting denied/conflict outcomes:** misses signals of unauthorized change attempts or permission bugs.
+11. **Failing to track batches per asset:** unable to identify which subset actually changed.
+12. **Skipping event delivery verification:** metadata updated yet Audit Store missed the event.
+13. **Thinking hash chains are absolute immutability:** neglecting anchor/key protection or missing unrecorded events.
+14. **Disconnecting data lineage:** source relabeled yet OCR, RAG, BI, caches, and exports keep old permissions.
+15. **Using labels to dictate retention:** retaining/deleting by rank rather than purpose and obligations.
+16. **Leaving audit stores unprotected:** broad admin privileges, exporting audits to vendors, and keeping employee/customer IDs indefinitely.
+17. **Allowing downgrades to satisfy destination system limits:** right fixes are usually field filtering, redaction, and export approval.
+18. **Skipping reassessment after restores:** snapshots resurrect stale labels causing leaks or false denials.
+19. **Treating labels as complete sharing permissions:** an `INTERNAL` asset must still evaluate tenant, duty, purpose, and recipients.
+20. **Skipping failure-path tests:** happy paths look fine while retries, timeouts, or queue lag drop audit trails.
 
-## 21. Bài thực hành tổng hợp
+## 21. Comprehensive hands-on exercise
 
-Một nền tảng hỗ trợ khách hàng có các tài sản:
+A customer support platform holds these assets:
 
-- **A — Ảnh giấy tờ khách hàng:** được phân loại `RESTRICTED` phục vụ xác minh yêu cầu nhạy cảm.
-- **B — OCR text:** sinh từ A; được lưu ở dịch vụ bên xử lý bên ngoài, có thể chứa số định danh.
-- **C — `verification_status`:** kết quả xác minh dùng cho ticket.
-- **D — Báo cáo tuần:** được tạo từ dữ liệu ticket, có số lượng theo đội và bộ lọc theo khách hàng.
-- **E — RAG index:** chứa chunk/embedding từ ticket, chưa có đầy đủ ACL.
-- **F — Audit Store:** ghi đổi label nhưng hiện lưu cả tên file, email actor và đôi lúc raw JSON response.
+- **A — Customer ID photos:** classified `RESTRICTED` for sensitive request verification.
+- **B — OCR text:** generated from A; stored at an external processor service, potentially holding ID numbers.
+- **C — `verification_status`:** verification result used for tickets.
+- **D — Weekly report:** built from ticket data, containing team counts and customer-level filters.
+- **E — RAG index:** holds ticket chunks/embeddings, lacking complete ACLs.
+- **F — Audit Store:** logs label changes yet currently stores filenames, actor emails, and occasionally raw JSON responses.
 
-Một nhân viên muốn hạ nhãn A từ `RESTRICTED` xuống `INTERNAL` để chia sẻ với đối tác. Một data steward khác đề nghị tạo **bản report redaction** từ D để giảm thông tin. Trong lúc đó, người quản trị database đổi trực tiếp nhãn A mà không đi qua service, và RAG index vẫn có quyền cũ.
+An employee wants to downgrade A from `RESTRICTED` to `INTERNAL` to share with a partner. A data steward instead proposes creating a **redacted report copy** from D to reduce information. Meanwhile, a database admin edits A's label directly without going through the service, and the RAG index retains old permissions.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chỉ ra rủi ro của việc hạ nhãn A, và giải thích **vì sao quyền đọc hồ sơ hoặc clearance cao không cấp quyền tự hạ nhãn**.
-2. Thiết kế ít nhất hai quy trình riêng: **hạ nhãn bản xuất D sau kiểm chứng** và **nâng/khôi phục nhãn A bị sửa sai**.
-3. Nêu các event phải xuất hiện cho từng quy trình; phân biệt yêu cầu, quyết định, applied, denied và downstream acknowledgment.
-4. Định nghĩa event schema tối thiểu: asset/ref, actor, old/new label và scope, revision, policy version, approval/evidence, purpose, outcome, timestamp và correlation.
-5. Đề xuất cách phát hiện thay đổi A trực tiếp trong database khi thiếu audit; mô tả reconciliation và bước khắc phục.
-6. Chỉ ra tác động tới B, C, D, E, F và các backup/processor copies. Loại dữ liệu nào không nên đưa vào audit?
-7. Viết ba test dương, bốn test âm và một test sự cố delivery/restore.
+1. Identify risks of downgrading A, and explain **why permission to read records or high clearance does not grant authority to self-downgrade**.
+2. Design at least two distinct workflows: **downgrading report export D after verification** and **upgrading/restoring wrongly edited label A**.
+3. Name events that must appear in each workflow; distinguish requests, decisions, applied, denied, and downstream acknowledgments.
+4. Define a minimal event schema: asset/ref, actor, old/new label and scope, revision, policy version, approval/evidence, purpose, outcome, timestamp, and correlation.
+5. Propose how to detect direct database modification of A when audits are missing; describe reconciliation and remediation steps.
+6. Indicate impacts on B, C, D, E, F, and backups/processor copies. What data types must stay out of audits?
+7. Write three positive tests, four negative tests, and one delivery/restore incident test.
 
-### Gợi ý đáp án
+### Answer hints
 
-| Tình huống | Hướng quyết định | Audit/evidence cần có |
+| Situation | Decision direction | Required audit/evidence |
 | --- | --- | --- |
-| Hạ nhãn file gốc A để dễ chia sẻ | Không tự cho phép; cân nhắc **bản xuất tối thiểu** nếu phù hợp mục đích/bên nhận | `LABEL_DOWNGRADE_REQUESTED` và quyết định `DENIED` hoặc `REVIEW_REQUIRED`, không đổi A nếu chưa được phép |
-| Hạ nhãn bản redaction D | Có thể xem xét khi đã loại thông tin và kiểm tra khả năng suy luận | ID và version của bản D đã biến đổi, redaction test, approval, event `APPLIED` |
-| Khôi phục A sau sửa DB trái quy trình | Hạn chế điểm xuất, điều tra, áp nhãn đúng qua đường được kiểm soát | Event khắc phục, old/new state, review/incident ref, policy và actor |
-| B — OCR text | Có thể giữ dữ liệu định danh tương tự A | Reclassify/đánh giá quyền và processor, ghi propagation status |
-| C — Trạng thái | Có thể ít thông tin hơn A nhưng vẫn có purpose/quyền riêng | Đánh giá phạm vi bản output, không tự hạ/nâng theo A |
-| E — RAG index | Chunk chưa có ACL là rủi ro | Hạn chế retrieval, gắn source, tenant, label, policy và version |
-| F — Audit Store | Lưu raw JSON/email gây phơi lộ dữ liệu | Sanitization, giảm trường, phân quyền, retention và xử lý log đã tồn tại |
+| Downgrade original file A for easy sharing | Do not auto-permit; consider **minimal export** if purpose/recipients fit | `LABEL_DOWNGRADE_REQUESTED` and `DENIED` or `REVIEW_REQUIRED`; keep A unchanged unless permitted |
+| Downgrade redacted report D | May consider once info stripped and inference checked | ID and version of transformed D, redaction tests, approval, `APPLIED` event |
+| Restore A after unauthorized DB edit | Restrict egress, investigate, apply right label via controlled path | Remediation event, old/new state, review/incident ref, policy, and actor |
+| B — OCR text | May retain identifiers similar to A | Reclassify/assess permissions and processor; log propagation status |
+| C — Status | May hold less info than A yet still has separate purpose/permissions | Assess output copy scope; do not auto-downgrade/upgrade with A |
+| E — RAG index | Un-ACL'd chunks pose risk | Restrict retrieval; attach source, tenant, label, policy, and version |
+| F — Audit Store | Storing raw JSON/emails causes data exposure | Sanitization, field reduction, authorization, retention, and remediating existing logs |
 
-**Test dương:** người có thẩm quyền gắn/nâng nhãn đúng revision và có event đầy đủ; bản redaction D được duyệt đúng version, chia sẻ đúng người nhận/purpose; người hỗ trợ được phân công xem dữ liệu masked theo policy mà không tải A gốc.
+**Positive tests:** authorized steward applies/upgrades label at right revision with complete event; redacted report D approved at right version, shared to exact recipients/purpose; assigned support agent views masked data per policy without downloading raw A.
 
-**Test âm:** người có quyền xem A cố hạ nhãn; người đề nghị tự duyệt khi bị cấm; account tenant khác thay nhãn; API dùng stale revision phải trả `CONFLICT`, không ghi đè quyết định mới. **Test sự cố:** metadata đã commit nhưng Audit Store chưa nhận event, outbox và cảnh báo phải phát hiện; khôi phục snapshot cũ phải đối chiếu lại revision và quyền hiện hành.
+**Negative tests:** user with view rights on A tries to downgrade; proposer self-approves when prohibited; cross-tenant account alters label; API using stale revision returns `CONFLICT` without overwriting newer decision. **Incident tests:** metadata commits yet Audit Store misses event, outbox and alerts must detect; restoring old snapshot must reconcile current revisions and permissions.
 
-**Không đưa vào audit:** ảnh A, OCR text B, thông tin định danh trong nội dung file, token, raw JSON body, nội dung prompt hoặc bản scan. Chỉ giữ metadata audit tối thiểu và tham chiếu đến bằng chứng được phân quyền.
+**Exclude from audits:** photo A, OCR text B, identifying details inside file contents, tokens, raw JSON bodies, prompt contents, or scans. Retain only minimal audit metadata and references to access-controlled evidence.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Một quyết định `APPROVED` nhưng chưa có `APPLIED` có chứng minh nhãn hiện tại đã thay đổi không?
-- Nếu thang nhãn có compartment Alpha/Beta, hai tài sản `CONFIDENTIAL` có luôn được dùng chung không?
-- Nếu cần retention riêng cho audit, có được dùng thời hạn giữ của file A làm mặc định không?
-- Khi nhãn nguồn được nâng, phải kiểm tra những bản dẫn xuất và điểm xuất nào?
-- Nếu hash chain hợp lệ nhưng một sự kiện bị chặn trước khi ghi, có thể kết luận lịch sử đầy đủ không?
+- Does an `APPROVED` decision without `APPLIED` prove the current label changed?
+- If the label scale uses Alpha/Beta compartments, can two `CONFIDENTIAL` assets always be shared together?
+- If separate audit retention is needed, may file A's retention period serve as default?
+- When a source label is upgraded, which derivatives and egress points must be checked?
+- If a hash chain is valid yet an event was blocked before writing, can history be concluded complete?
 
-Đáp án lần lượt: **không**; **không**; **không**; cần data lineage tới tài sản/processor/cache/log/backup và quyền; **không**, vì kiểm tra hash chưa đủ để chứng minh sự kiện không bị bỏ sót trước khi ghi.
+Answers in order: **no**; **no**; **no**; require data lineage to assets/processors/caches/logs/backups and permissions; **no**, because hash verification alone cannot prove events were not dropped before recording.
 
-## Ghi nhớ
+## 22. Takeaway
 
-**Audit thao tác label là lịch sử có thể kiểm chứng của các quyết định và hành động thay đổi phân loại dữ liệu thủ công.** Mỗi event cần ghi đúng **ai làm, trên tài sản/phạm vi nào, từ nhãn nào sang nhãn nào, vì sao, theo quyền/chính sách/phê duyệt nào, ở revision và thời điểm nào, kết quả thực sự ra sao**. Audit không được lưu raw nội dung nhạy cảm và phải được bảo vệ khỏi truy cập/sửa trái phép. Nhãn hiện tại, phê duyệt, event đã áp và trạng thái downstream cần được tách rõ. Khi đổi nhãn, cần đối chiếu lineage và áp lại kiểm soát tại API, export, OCR, RAG, log, backup, môi trường test và processor; retention và xóa luôn được quyết định theo mục đích/nghĩa vụ, không chỉ dựa vào mức nhãn.
+**Auditing label operations is the verifiable history of manual data classification decisions and actions.** Each event must accurately record **who acted, on which asset/scope, from which label to which label, why, under which permissions/policy/approval, at what revision and timestamp, and what actual outcome occurred**. Audits must never store raw sensitive content and must be protected against unauthorized access/tampering. Current labels, approvals, applied events, and downstream states must remain clearly separated. When labels change, reconcile lineage and re-apply controls across APIs, exports, OCR, RAG, logs, backups, test environments, and processors; retention and deletion are always determined by purpose and obligations, never solely by label tier.

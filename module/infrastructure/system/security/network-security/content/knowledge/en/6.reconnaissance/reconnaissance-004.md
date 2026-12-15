@@ -1,257 +1,257 @@
-# Port scanning: khảo sát cổng và đánh giá bề mặt mạng
+# Port scanning: probing ports and assessing network exposure
 
-**Port scanning (quét cổng)** là kỹ thuật gửi các gói tin hoặc yêu cầu kết nối đến những cổng giao vận của một thiết bị nhằm suy luận cổng nào có dịch vụ tiếp nhận, cổng nào từ chối kết nối và cổng nào đang bị lọc hoặc không thể kết luận. Đây là một phần của **reconnaissance**: thu thập thông tin về bề mặt mạng trước khi đánh giá bảo mật, triển khai dịch vụ hoặc điều tra sự cố.
+**Port scanning** is the technique of sending packets or connection requests to transport ports on a device to infer which ports have services accepting traffic, which ports reject connections, and which ports are filtered or inconclusive. It is a part of **reconnaissance**: gathering information about the network surface before performing security assessments, deploying services, or investigating incidents.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, port scanning liên hệ trực tiếp với kiểm soát firewall, phân đoạn mạng, VPN, IDS/IPS, xác thực kết nối, DNS, Wi-Fi và môi trường cloud. Một kết quả quét có ý nghĩa khi xác định rõ **đang quan sát từ đâu, đối tượng nào, giao thức gì, tại thời điểm nào và chính sách mạng nào đang tác động**.
+In the **SECURITY_NETWORK_SECURITY** module, port scanning connects directly to firewall controls, network segmentation, VPNs, IDS/IPS, connection authentication, DNS, Wi-Fi, and cloud environments. A scan result is meaningful when it explicitly identifies **where the observation is made from, which target, which protocol, at what time, and which network policies apply**.
 
-Port scanning có hai cách sử dụng lớn: người quản trị kiểm kê dịch vụ và kiểm chứng chính sách kết nối; đối thủ khảo sát những cổng có thể tiếp cận để lựa chọn mục tiêu tiếp theo. Vì vậy mọi hoạt động quét chủ động phải nằm trong **phạm vi tài sản được sở hữu hoặc được cho phép kiểm tra**, với giới hạn số lượng cổng, tần suất và mức tác động phù hợp.
+Port scanning has two main uses: administrators inventorying services and validating connectivity policies; adversaries surveying reachable ports to select next targets. Therefore, all active scanning must stay within **owned assets or explicitly authorized testing scope**, with appropriate limits on port counts, rate, and impact.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích địa chỉ IP, giao thức, cổng và socket cùng cách một dịch vụ lắng nghe kết nối.
-2. Phân biệt các trạng thái **open**, **closed**, **filtered**, **unfiltered**, **open|filtered** và **closed|filtered** trong kết quả quét.
-3. Giải thích khác nhau giữa cách khảo sát TCP, UDP, IPv4 và IPv6, cũng như các giới hạn khi suy luận dịch vụ.
-4. Thực hiện một số ví dụ quét **localhost trong môi trường thử nghiệm được kiểm soát** và kiểm tra chéo với trạng thái dịch vụ cục bộ.
-5. Đọc kết quả từ góc nhìn của firewall, NAT, VPN, VLAN, cloud security group và IDS/IPS.
-6. Chuyển kết quả quét thành nhận định bề mặt tấn công và đề xuất giảm tiếp xúc dịch vụ, giám sát phù hợp.
+1. Explain IP addresses, protocols, ports, and sockets, along with how a service listens for connections.
+2. Distinguish **open**, **closed**, **filtered**, **unfiltered**, **open|filtered**, and **closed|filtered** states in scan output.
+3. Explain differences in probing TCP, UDP, IPv4, and IPv6, as well as limitations when inferring services.
+4. Run sample scans against **localhost in a controlled test environment** and cross-check with local service states.
+5. Interpret results from the perspectives of firewalls, NAT, VPNs, VLANs, cloud security groups, and IDS/IPS.
+6. Translate scan findings into attack-surface assessments and recommendations for reducing service exposure and improving monitoring.
 
-## 2. Port là gì và vì sao cần khảo sát?
+## 2. What is a port and why inspect it?
 
-### 2.1. Cổng giao vận khác với cổng vật lý
+### 2.1. Transport ports vs. physical ports
 
-Trong TCP/IP, **port** là số 16 bit dùng để phân biệt các điểm giao tiếp của giao thức TCP hoặc UDP trên một địa chỉ IP. Dải biểu diễn là **0–65535**; port 0 được dành riêng và không dùng như cổng dịch vụ thông thường. Trong hoạt động vận hành, các dịch vụ thường sử dụng cổng từ 1 đến 65535.
+In TCP/IP, a **port** is a 16-bit number used to distinguish communication endpoints for TCP or UDP on an IP address. The numeric range is **0–65535**; port 0 is reserved and not used as a standard service port. In operational environments, services typically use ports 1 through 65535.
 
-Một phiên giao tiếp có thể được nhận diện theo bộ năm: **IP nguồn, port nguồn, IP đích, port đích, giao thức vận chuyển**. Với TCP và UDP, số port trùng nhau nhưng thuộc hai không gian giao thức khác nhau; **TCP/53 và UDP/53 là hai đích khác nhau**.
+A communication session can be identified by a five-tuple: **source IP, source port, destination IP, destination port, transport protocol**. TCP and UDP share numeric port values, yet belong to separate protocol spaces; **TCP/53 and UDP/53 are two distinct destinations**.
 
 ~~~text
 Client 192.0.2.10:51432 -- TCP --> Server 192.0.2.20:443
-   IP nguồn       port nguồn          IP đích       port đích
+   Source IP      Source port          Target IP    Target port
 
-Cổng vật lý switch: lỗ cắm/cổng uplink trên thiết bị mạng.
-Cổng TCP/UDP: định danh logic cho quá trình giao tiếp của phần mềm.
+Physical switch port: jack/uplink port on a network device.
+TCP/UDP port: logical identifier for software communication.
 ~~~
 
-Một ứng dụng có thể **lắng nghe (listen/bind)** trên một địa chỉ cụ thể như 127.0.0.1, trên một IP của máy hoặc trên mọi địa chỉ phù hợp. Vì vậy cùng port 8080 có thể truy cập từ chính máy nhưng không truy cập được từ máy khác.
+An application can **listen/bind** on a specific address like `127.0.0.1`, on one host IP, or on all suitable addresses. Thus, the same port 8080 may be reachable from the host itself yet unreachable from another machine.
 
-Một máy có thể có nhiều IP, nhiều giao diện mạng, nhiều namespace/container và chính sách firewall khác nhau. Phát hiện port mở trên một IP **không đồng nghĩa** port đó mở trên tất cả IP của máy.
+A host can have multiple IPs, multiple network interfaces, multiple namespaces/containers, and differing firewall policies. Finding a port open on one IP **does not mean** that port is open on every IP of the host.
 
-### 2.2. Số cổng chỉ gợi ý loại dịch vụ
+### 2.2. Port numbers only hint at service type
 
-| Port thường gặp | Giao thức | Dịch vụ liên quan | Lưu ý |
+| Common port | Protocol | Associated service | Notes |
 |---|---|---|---|
-| 22 | TCP | SSH | Có thể đổi port; cần xác thực và giới hạn quản trị |
-| 53 | UDP/TCP | DNS | DNS dùng cả UDP và TCP; còn DoT/DoH trên cổng khác |
-| 80 | TCP | HTTP | Có thể redirect sang HTTPS hoặc là reverse proxy |
-| 123 | UDP | NTP | UDP không có bắt tay như TCP |
-| 443 | TCP | HTTPS | Có thể là load balancer, reverse proxy hoặc ứng dụng khác |
-| 443 | UDP | QUIC/HTTP/3 | Không suy luận kết quả UDP từ TCP/443 |
-| 445 | TCP | SMB | Thường không nên để lộ trực tiếp Internet |
-| 3389 | TCP/UDP | RDP tùy cấu hình | Cần giới hạn nguồn truy cập và bảo vệ xác thực |
-| 5432 | TCP | PostgreSQL | Port mặc định, nhưng dịch vụ có thể chạy ở port khác |
-| 6379 | TCP | Redis | Không nên coi kết quả port mở là chứng minh đã có quyền truy cập dữ liệu |
-| 8080, 8443 | TCP | Các dịch vụ web thay thế | Chỉ là quy ước phổ biến, không phải ánh xạ bắt buộc |
+| 22 | TCP | SSH | Port can be changed; requires authentication and admin restrictions |
+| 53 | UDP/TCP | DNS | DNS uses both UDP and TCP; DoT/DoH use other ports |
+| 80 | TCP | HTTP | May redirect to HTTPS or be a reverse proxy |
+| 123 | UDP | NTP | UDP has no handshake like TCP |
+| 443 | TCP | HTTPS | Could be a load balancer, reverse proxy, or another application |
+| 443 | UDP | QUIC/HTTP/3 | Do not infer UDP results from TCP/443 |
+| 445 | TCP | SMB | Generally should not be exposed directly to the Internet |
+| 3389 | TCP/UDP | RDP depending on config | Requires source restrictions and authentication protection |
+| 5432 | TCP | PostgreSQL | Default port, though the service may run on another port |
+| 6379 | TCP | Redis | Do not treat an open port result as proof of data access |
+| 8080, 8443 | TCP | Alternate web services | Common convention only, not a mandatory mapping |
 
-IANA phân biệt các nhóm **System/Well-Known Ports (0–1023)**, **User/Registered Ports (1024–49151)** và **Dynamic/Private Ports (49152–65535)**. Việc đăng ký hay quen dùng một port không bắt buộc ứng dụng thực tế phải sử dụng đúng port đó.
+IANA distinguishes **System/Well-Known Ports (0–1023)**, **User/Registered Ports (1024–49151)**, and **Dynamic/Private Ports (49152–65535)**. Registration or conventional use of a port does not force an actual application to run on that port.
 
-**Quy tắc đọc kết quả:** “TCP/443 open” có nghĩa đầu quét có bằng chứng một dịch vụ hoặc thành phần mạng đang chấp nhận kết nối TCP tại địa chỉ/port đó. Nó **chưa chứng minh** đó là HTTPS, chứng chỉ hợp lệ, nội dung website an toàn hay ứng dụng có lỗ hổng.
+**Interpretation rule:** "TCP/443 open" means the scanner has evidence that a service or network component is accepting TCP connections at that address/port. It **does not prove** that it is HTTPS, that the certificate is valid, that web content is safe, or that the application has a vulnerability.
 
-## 3. Port scanning là một phép đo từ một vị trí
+## 3. Port scanning is a measurement from a vantage point
 
-Hình dung sơ đồ sau:
+Consider the following diagram:
 
 ~~~mermaid
 flowchart LR
-    E[Máy khảo sát ngoài Internet] --> FW[Firewall biên]
+    E[External Internet scanner] --> FW[Perimeter firewall]
     FW --> RP[Reverse proxy TCP/443]
-    RP --> APP[Ứng dụng nội bộ TCP/8080]
-    APP --> DB[(CSDL TCP/5432)]
-    VPN[Máy kiểm tra qua VPN] --> VFW[Policy VPN]
+    RP --> APP[Internal app TCP/8080]
+    APP --> DB[(Database TCP/5432)]
+    VPN[Tester over VPN] --> VFW[VPN policy]
     VFW --> APP
 ~~~
 
-Một máy ngoài Internet có thể chỉ thấy **443/tcp open**, trong khi người có quyền ở mạng ứng dụng thấy **8080/tcp open**, và chỉ workload được cấp quyền mới thấy **5432/tcp open**.
+A machine on the external Internet might see only **443/tcp open**, while an authorized user in the application network sees **8080/tcp open**, and only authorized workloads see **5432/tcp open**.
 
-Port scanning đo **tính tiếp cận tại một thời điểm và một hướng đường đi**:
+Port scanning measures **reachability at a specific time and along a specific path**:
 
-- **Source/vantage point:** IP nguồn, VLAN, vị trí địa lý hoặc vùng cloud, trạng thái VPN.
-- **Destination:** IP đích, họ địa chỉ IPv4/IPv6, giao diện/hostname được phân giải.
-- **Transport:** TCP, UDP; các giao thức khác không được suy diễn từ kết quả TCP/UDP.
-- **Path:** route, ACL, security group, NAT, proxy, load balancer, host firewall.
-- **Time:** trạng thái dịch vụ, rule, scaling, ngưỡng rate limit thay đổi theo thời gian.
+- **Source/vantage point:** source IP, VLAN, geographic location or cloud region, VPN state.
+- **Destination:** target IP, IPv4/IPv6 address family, interface/resolved hostname.
+- **Transport:** TCP, UDP; other protocols cannot be inferred from TCP/UDP results.
+- **Path:** routes, ACLs, security groups, NAT, proxies, load balancers, host firewalls.
+- **Time:** service states, rules, scaling, and rate-limit thresholds change over time.
 
-Nếu hai nguồn quét nhận kết quả khác nhau, **đó có thể là hệ quả chính xác của chính sách phân đoạn**. Không vội kết luận công cụ sai hay hệ thống có lỗ hổng.
+If two scan sources receive different results, **that may be the exact intended outcome of segmentation policies**. Do not rush to conclude the tool is broken or the system is vulnerable.
 
-### 3.1. Địa chỉ IP, DNS và mục tiêu quét
+### 3.1. IP addresses, DNS, and scan targets
 
-Tên miền có thể trỏ đến nhiều IPv4/IPv6, CDN hoặc load balancer; một địa chỉ IP có thể phục vụ nhiều tên miền dựa trên SNI/Host header. Quét một IP không đại diện cho toàn bộ đường truy cập ứng dụng thông qua DNS và reverse proxy.
+A domain name can resolve to multiple IPv4/IPv6 addresses, a CDN, or a load balancer; one IP address can serve multiple domains based on SNI/Host headers. Scanning a single IP does not represent the entire application access path through DNS and reverse proxies.
 
-Trong cloud/Kubernetes, DNS record, IP ảo hoặc load balancer có thể thay đổi. Khi lập báo cáo cần ghi cả hostname được kiểm tra, địa chỉ đã phân giải, thời gian, nguồn quan sát và kiến trúc mạng liên quan.
+In cloud/Kubernetes environments, DNS records, virtual IPs, or load balancers can change. Reports must record the tested hostname, resolved address, timestamp, observation source, and relevant network architecture.
 
-## 4. Port scanning TCP hoạt động thế nào?
+## 4. How does TCP port scanning work?
 
-TCP là giao thức có trạng thái thiết lập kết nối. Phép khảo sát thường dựa trên **SYN, SYN-ACK, ACK, RST** và phản hồi lỗi mạng.
+TCP is a connection-oriented stateful protocol. Probing typically relies on **SYN, SYN-ACK, ACK, RST**, and network error responses.
 
-### 4.1. Trạng thái TCP khi cổng chấp nhận kết nối
+### 4.1. TCP state when a port accepts connections
 
 ~~~text
-Máy kiểm tra                            Dịch vụ TCP lắng nghe
+Scanner                                 Listening TCP service
      | ------- SYN ------------------------> |
      | <------ SYN + ACK ------------------- |
      | ------- ACK ------------------------> |
-     |              Kết nối TCP được thiết lập
+     |              TCP connection established
 ~~~
 
-Một phản hồi **SYN-ACK** từ đúng đích cho thấy cổng có dấu hiệu **open** đối với phép thử SYN. Một công cụ quét TCP connect thường hoàn tất bắt tay thông qua hệ điều hành và có thể đóng kết nối ngay sau đó.
+A **SYN-ACK** response from the target indicates the port shows signs of being **open** to a SYN probe. A TCP connect scanner typically completes the handshake via the operating system and may close the connection immediately afterward.
 
-### 4.2. Trạng thái TCP khi cổng từ chối
+### 4.2. TCP state when a port rejects connections
 
 ~~~text
-Máy kiểm tra                            Host có TCP stack
+Scanner                                 Host with TCP stack
      | ------- SYN ------------------------> |
-     | <------ RST (thường kèm ACK) -------- |
-     |              Kết nối bị từ chối
+     | <------ RST (often with ACK) -------- |
+     |              Connection refused
 ~~~
 
-Một phản hồi **RST** thích hợp thường khiến công cụ nhận định **closed**: host hoặc một thành phần đại diện cho đích phản hồi rằng không chấp nhận kết nối ở port này. Trạng thái có thể do host, firewall hoặc thiết bị trung gian tạo ra, nên không phải bằng chứng tuyệt đối về tiến trình trên host đích.
+An appropriate **RST** response usually leads tools to report **closed**: the host or a component acting on the target's behalf replies that it does not accept connections on this port. This response can be generated by the host, a firewall, or an intermediary device, so it is not absolute proof of processes on the target host.
 
-### 4.3. Trạng thái khi gói bị lọc hoặc không có phản hồi
+### 4.3. State when packets are filtered or no response arrives
 
 ~~~text
-Máy kiểm tra                            Firewall / đích
+Scanner                                 Firewall / target
      | ------- SYN ------------------------> |    [DROP]
      |                  ...                  |
-     | <------ không nhận phản hồi --------- |
+     | <------ no response ----------------- |
 ~~~
 
-Công cụ có thể kết luận **filtered** nếu không nhận phản hồi sau các lần thử theo chính sách hoặc nhận một số ICMP unreachable biểu thị bị chặn. Tuy nhiên **im lặng** còn có thể do mất gói, nghẽn mạng, rate limit, host down hoặc đường phản hồi không đến được nguồn kiểm tra.
+A tool may report **filtered** if no response arrives after retries per policy or if certain ICMP unreachable errors indicating blocking are received. However, **silence** can also result from packet loss, network congestion, rate limiting, a down host, or an asymmetric return path failing to reach the scanner.
 
-**Quan trọng:** không nhận SYN-ACK không đủ để khẳng định rằng không có dịch vụ đang chạy. Firewall có thể che dịch vụ phía sau.
+**Important:** not receiving a SYN-ACK does not prove no service is running. A firewall may hide services behind it.
 
-## 5. Các trạng thái trong Nmap và cách hiểu đúng
+## 5. Nmap states and how to interpret them properly
 
-Nmap thường dùng sáu nhãn trạng thái cổng. Đây là **suy luận từ các phép thử**, không phải nhãn cố định bên trong hệ điều hành đích.
+Nmap commonly uses six port state labels. These are **inferences from probes**, not fixed attributes inside the target operating system.
 
-| Trạng thái Nmap | Ý nghĩa thực dụng | Điều không thể tự kết luận |
+| Nmap state | Practical meaning | What cannot be concluded automatically |
 |---|---|---|
-| **open** | Có dấu hiệu một ứng dụng/thành phần nhận kết nối hoặc datagram ở cổng tương ứng | Dịch vụ có lỗ hổng hay người quét có quyền sử dụng |
-| **closed** | Đích có thể truy cập, nhưng cổng không chấp nhận dạng kết nối/gói được thử | Mọi dịch vụ khác đều đóng; firewall không tồn tại |
-| **filtered** | Bộ lọc hoặc đường truyền khiến công cụ không thể xác định cổng có mở không | Đích chắc chắn không có tiến trình lắng nghe |
-| **unfiltered** | Cổng có thể tiếp cận bằng phép thử nhưng chưa biết mở hay đóng, thường gặp trong ACK scan | Có ứng dụng đang lắng nghe |
-| **open|filtered** | Phản hồi không phân biệt được cổng mở với bị lọc; thường gặp khi quét UDP | Dịch vụ chắc chắn mở |
-| **closed|filtered** | Phép thử không phân biệt được cổng đóng hay bị lọc trong một số kiểu quét đặc biệt | Đã xác nhận được cấu hình dịch vụ |
+| **open** | Indication that an application/component accepts connections or datagrams on the port | That the service is vulnerable or the scanner has permission to use it |
+| **closed** | Target is reachable, but the port is not accepting the probed connection/packet type | That all other services are closed or no firewall exists |
+| **filtered** | Filtering or path behavior prevents determining whether the port is open | That no process is listening at the target |
+| **unfiltered** | Port is reachable by the probe, but open vs. closed is unknown; common in ACK scans | That an application is listening |
+| **open|filtered** | Responses cannot distinguish an open port from filtering; common in UDP scans | That the service is definitely open |
+| **closed|filtered** | Probe cannot distinguish closed from filtered in certain specialized scan types | That service configuration is confirmed |
 
-Một dòng như **8080/tcp open http-proxy** có hai lớp thông tin: **trạng thái cổng** và **nhãn dịch vụ** dựa trên cơ sở dữ liệu/cách nhận diện. Nhãn dịch vụ có thể sai khi ứng dụng chạy trên port khác thông lệ; nhận diện phiên bản cũng có độ tin cậy và điều kiện riêng.
+A line such as **8080/tcp open http-proxy** carries two layers of information: **port state** and a **service label** derived from a database/matching logic. The service label may be wrong when apps run on non-default ports; version detection also has its own reliability limits and conditions.
 
-### 5.1. Bảng tình huống TCP thông dụng
+### 5.1. Common TCP scenario table
 
-| Tín hiệu từ TCP SYN | Suy luận thường gặp | Những yếu tố phải đối chiếu |
+| Signal from TCP SYN | Common inference | Factors to cross-check |
 |---|---|---|
-| SYN-ACK hợp lệ | open | Load balancer, proxy, SYN proxy hay chính host có thể trả lời |
-| RST hợp lệ | closed | Phản hồi có thể được host hoặc firewall tạo |
-| Không phản hồi sau retry phù hợp | filtered hoặc không chắc chắn | Drop, host down, mất gói, rate limit, route |
-| ICMP loại không thể tới đích do bị chặn | filtered | Loại ICMP, bộ định tuyến/thiết bị trung gian sinh phản hồi |
-| Kết nối mở rồi đóng ngay | TCP có thể đã open | Chính sách ứng dụng, TLS, allowlist, mức tải |
+| Valid SYN-ACK | open | Load balancer, proxy, SYN proxy, or the host itself may respond |
+| Valid RST | closed | Response may come from the host or a firewall |
+| No reply after suitable retries | filtered or indeterminate | Drop, host down, packet loss, rate limit, routing |
+| ICMP administratively prohibited unreachable | filtered | ICMP type and which router/intermediary generated the reply |
+| Connection opens then closes immediately | TCP may be open | Application policy, TLS, allowlist, load conditions |
 
-**Ví dụ:** nếu 22/tcp là **filtered** từ Internet nhưng **open** qua VPN quản trị thì đó có thể là kết quả mong muốn của kiến trúc bảo mật. Cần xác minh đường VPN và phân quyền mới kết luận kiểm soát được triển khai hiệu quả.
+**Example:** if `22/tcp` is **filtered** from the Internet yet **open** over an administrative VPN, that may be the intended result of the security architecture. Verify the VPN path and access permissions before concluding controls are effectively enforced.
 
-## 6. Các cách khảo sát cổng phổ biến
+## 6. Common port probing methods
 
 ### 6.1. TCP connect scan
 
-Công cụ dùng giao diện kết nối TCP của hệ điều hành để thử thiết lập phiên. Trong Nmap, thường được gọi là **-sT**.
+The tool uses the operating system's TCP connect interface to attempt establishing a session. In Nmap, this is typically **-sT**.
 
-- **Ưu điểm:** phù hợp môi trường không có đặc quyền raw socket; cơ chế đơn giản, dễ giải thích và đối chiếu.
-- **Giới hạn:** có thể tạo kết nối hoàn chỉnh tới dịch vụ, dẫn đến log kết nối, sử dụng tài nguyên ứng dụng hoặc kích hoạt một số chính sách bảo vệ.
-- **Khi dùng:** khảo sát đã được cho phép, kiểm tra một tập cổng nhỏ trong lab hoặc kiểm tra điểm tiếp cận hợp lệ.
+- **Advantages:** works in environments without raw socket privileges; simple mechanism, easy to explain and cross-check.
+- **Limitations:** creates full connections to services, which can produce connection logs, consume application resources, or trigger protective controls.
+- **When to use:** authorized surveys, checking a small set of ports in a lab, or testing legitimate access points.
 
 ### 6.2. TCP SYN scan
 
-Công cụ phát TCP SYN và phân tích SYN-ACK, RST hoặc thiếu phản hồi mà không nhất thiết hoàn thành một phiên TCP ứng dụng. Trong Nmap thường là **-sS**.
+The tool sends TCP SYN packets and analyzes SYN-ACK, RST, or lack of reply without necessarily completing a full application TCP session. In Nmap, this is typically **-sS**.
 
-- **Ưu điểm:** cho phép đánh giá trạng thái TCP từ dấu hiệu bắt tay ban đầu.
-- **Giới hạn:** thường cần quyền gửi/nhận raw packets; hệ thống, firewall và IDS vẫn có thể ghi nhận hoặc cảnh báo; SYN proxy, packet loss và chính sách thiết bị trung gian có thể làm thay đổi kết quả.
-- **Lưu ý:** cụm từ “half-open” mô tả phương thức bắt tay; **không có nghĩa là vô hình đối với hệ thống giám sát**.
+- **Advantages:** assesses TCP state from initial handshake signals.
+- **Limitations:** usually requires privileges to send/receive raw packets; systems, firewalls, and IDS can still log or alert on it; SYN proxies, packet loss, and intermediary policies can alter results.
+- **Note:** the phrase "half-open" describes the handshake method; **it does not mean invisible to monitoring systems**.
 
 ### 6.3. UDP scan
 
-UDP không có quá trình bắt tay thiết lập phiên như TCP. Công cụ phải dựa vào phản hồi ứng dụng hoặc thông báo lỗi mạng:
+UDP has no session-establishment handshake like TCP. Tools must rely on application replies or network error messages:
 
-- Nhận phản hồi UDP hợp lệ từ dịch vụ → có cơ sở kết luận **open**.
-- Nhận ICMP Destination Unreachable, **Port Unreachable** (IPv4 Type 3 Code 3) từ đích trong điều kiện phù hợp → thường là **closed**.
-- Không có phản hồi → có thể là **open|filtered**, vì ứng dụng UDP có thể chỉ trả lời request hợp lệ, firewall có thể drop hoặc ICMP có thể bị giới hạn tốc độ.
-- Một số phản hồi lỗi cho biết lọc mạng → có thể là **filtered**, tùy mã ICMP và phép thử.
+- Valid UDP reply from the service → grounds to conclude **open**.
+- ICMP Destination Unreachable, **Port Unreachable** (IPv4 Type 3 Code 3) from the target under proper conditions → usually **closed**.
+- No response → may be **open|filtered**, because UDP apps may answer only valid requests, firewalls may drop packets, or ICMP may be rate-limited.
+- Certain error replies indicating network filtering → may be **filtered**, depending on ICMP code and probe.
 
-Chính vì cơ chế này, scan UDP có thể **chậm** và khó kết luận hơn TCP. Những dịch vụ như DNS, NTP và QUIC có thể yêu cầu đúng định dạng thông điệp để trả lời. Không nên suy luận UDP/443 đóng hay mở chỉ từ kết quả TCP/443.
+Because of this mechanism, UDP scans can be **slow** and harder to interpret than TCP. Services like DNS, NTP, and QUIC may require properly formatted messages to respond. Never infer whether UDP/443 is open or closed solely from TCP/443 results.
 
-### 6.4. ACK scan và kiểm tra bộ lọc
+### 6.4. ACK scan and filter testing
 
-Một phép khảo sát TCP ACK có thể giúp suy luận về việc gói tin có đi qua một số bộ lọc hay không, nhưng **không trực tiếp xác định port đang open**. Chẳng hạn kết quả **unfiltered** không đồng nghĩa “dịch vụ đang lắng nghe”. Một firewall stateful có thể xử lý gói ACK không thuộc kết nối đã thiết lập theo cách khác nhau, ảnh hưởng đến khả năng suy luận.
+A TCP ACK probe can help infer whether packets pass through certain filters, yet **does not directly determine whether a port is open**. For instance, **unfiltered** does not mean "a service is listening." A stateful firewall may handle ACK packets outside established connections differently, affecting inferences.
 
-Vì vậy phải phân biệt **port/service inventory scan** với **phép thử đường đi hoặc chính sách lọc gói**. Chúng trả lời các câu hỏi khác nhau.
+Therefore, distinguish **port/service inventory scans** from **path or packet-filtering policy probes**. They answer different questions.
 
-### 6.5. Service discovery và kiểm tra phiên bản
+### 6.5. Service discovery and version checking
 
-Sau khi biết cổng có thể tiếp cận, công cụ có thể gửi yêu cầu ứng dụng để cố gắng nhận diện giao thức, banner hoặc phiên bản (ví dụ chế độ **-sV** của Nmap).
+Once a port is known to be reachable, tools can send application requests to attempt identifying the protocol, banner, or version (such as Nmap's **-sV** mode).
 
-Điều này bổ sung thông tin nhưng không đảm bảo:
+This adds context but provides no guarantees:
 
-- Banner có thể bị thay đổi, bị ẩn hoặc do reverse proxy trả lời.
-- Hai ứng dụng có thể sử dụng cùng một port và một ứng dụng có thể chạy trên port không mặc định.
-- TLS khiến việc đọc trực tiếp nội dung ứng dụng cần thêm bước bắt tay phù hợp.
-- Phiên bản hiển thị có thể không phản ánh đầy đủ các bản vá đã được backport.
-- Phát hiện phiên bản **không tương đương** xác nhận lỗ hổng có thể khai thác.
+- Banners can be altered, hidden, or generated by a reverse proxy.
+- Two applications can share a port, and one application can run on a non-standard port.
+- TLS requires completing an appropriate handshake before reading inner application behavior.
+- Displayed versions may not reflect backported patches.
+- Version detection **does not equal** confirming an exploitable vulnerability.
 
-Trên môi trường sản xuất nhạy cảm, việc gửi probe nhận diện dịch vụ cần có giới hạn riêng vì có thể tạo nhiều yêu cầu hơn một lần kiểm tra kết nối cơ bản.
+In sensitive production environments, sending service-detection probes requires separate limits because it generates more requests than a basic connection check.
 
-## 7. Xác định phạm vi trước khi quét
+## 7. Defining scope before scanning
 
-Với mục đích kiểm kê hoặc kiểm chứng bảo mật, trước khi thực hiện bất kỳ lệnh chủ động nào cần chốt phạm vi bằng văn bản hoặc thỏa thuận vận hành tương đương:
+For inventory or security validation, lock down scope in writing or an equivalent operational agreement before running any active command:
 
-| Thành phần phạm vi | Câu hỏi cần xác nhận |
+| Scope element | Questions to confirm |
 |---|---|
-| **Tài sản** | IP, hostname, CIDR, endpoint, môi trường lab/staging hay production nào thuộc quyền đánh giá? |
-| **Quyền kiểm tra** | Ai sở hữu tài sản, ai cho phép và hình thức đánh giá nào được chấp thuận? |
-| **Giao thức/cổng** | TCP/UDP, tập cổng nào cần kiểm tra; có cần IPv6 không? |
-| **Nguồn quét** | IP nguồn, VLAN, VPN hoặc mạng cloud nào là điểm quan sát phù hợp? |
-| **Thời gian/tần suất** | Khi nào được phép, giới hạn tốc độ và số phiên là bao nhiêu? |
-| **Vùng tránh tác động** | Hệ thống OT/ICS, máy y tế, thiết bị cũ, dịch vụ có giới hạn kết nối hay không? |
-| **Dữ liệu và log** | Lưu kết quả ở đâu, ai được xem, cần loại bỏ địa chỉ nhạy cảm nào? |
-| **Phương án dừng/ứng phó** | Ai giám sát, ngưỡng bất thường nào buộc dừng việc kiểm tra? |
+| **Assets** | Which IPs, hostnames, CIDRs, endpoints, and lab/staging/production environments are authorized? |
+| **Authorization** | Who owns the assets, who grants approval, and which assessment methods are permitted? |
+| **Protocols/ports** | TCP/UDP, which port sets to check, and is IPv6 in scope? |
+| **Scan source** | Which source IP, VLAN, VPN, or cloud network is the appropriate observation point? |
+| **Timing/rate** | When is it permitted, and what are the rate and concurrency limits? |
+| **Avoidance zones** | Are there OT/ICS systems, medical devices, legacy hardware, or connection-limited services? |
+| **Data and logs** | Where are results stored, who has access, and which sensitive addresses must be redacted? |
+| **Stop/response plan** | Who monitors, and what anomaly thresholds mandate halting the check? |
 
-Một lần quét có thể sinh lưu lượng bị IDS/IPS coi là bất thường, làm đầy log, kích hoạt chặn tự động hoặc chiếm tài nguyên của dịch vụ cũ. Phạm vi nhỏ và cách kiểm tra có kiểm soát thường cho **kết quả hữu ích hơn** quét rộng mà không biết mình đang đo gì.
+A single scan can generate traffic flagged as anomalous by IDS/IPS, fill logs, trigger automated blocks, or exhaust legacy service resources. A small, controlled scan generally yields **more useful results** than a broad scan without knowing what is being measured.
 
-## 8. Thực hành an toàn trên localhost
+## 8. Safe practice on localhost
 
-Phần này sử dụng **127.0.0.1** (IPv4 loopback). Mọi lệnh Nmap minh họa đều nhắm chính thiết bị đang chạy lab. Không thay địa chỉ bằng tài sản của người khác nếu chưa được cho phép. Các ví dụ giả sử đã cài **Python 3** và **Nmap**; đây là hướng dẫn thực hành để người học tự chạy trong lab, không phải thao tác đã thực hiện trong bài.
+This section uses **127.0.0.1** (IPv4 loopback). All illustrative Nmap commands target the local machine running the lab. Do not substitute other parties' assets without authorization. Examples assume **Python 3** and **Nmap** are installed; these are practice instructions for learners to execute in a lab, not actions already executed in this article.
 
-### 8.1. Tạo một dịch vụ HTTP thử nghiệm
+### 8.1. Start a test HTTP service
 
-Mở terminal thứ nhất:
+Open the first terminal:
 
 ~~~bash
 python3 -m http.server 8080 --bind 127.0.0.1
 ~~~
 
-Trên Windows, lệnh tương đương có thể là:
+On Windows, the equivalent command may be:
 
 ~~~powershell
 py -3 -m http.server 8080 --bind 127.0.0.1
 ~~~
 
-Dịch vụ chỉ bind vào loopback, phục vụ qua HTTP/TCP cổng **8080**. Nên chạy trong một thư mục thử nghiệm không chứa dữ liệu bí mật, vì HTTP server đơn giản có thể cung cấp tệp trong thư mục đang đứng cho client truy cập. Dừng bằng **Ctrl+C** khi thực hành xong.
+The service binds only to loopback, serving HTTP/TCP on port **8080**. Run it inside a test directory containing no confidential data, because a simple HTTP server serves files from the working directory to connecting clients. Stop with **Ctrl+C** when finished.
 
-### 8.2. Kiểm tra cổng TCP bằng Nmap
+### 8.2. Check TCP ports with Nmap
 
-Mở terminal thứ hai:
+Open a second terminal:
 
 ~~~bash
-# Kiểm tra đúng hai cổng trên máy cục bộ
+# Check exactly two ports on the local host
 nmap -sT -p 8080,8081 127.0.0.1
 ~~~
 
-Kết quả **minh họa**, sẽ thay đổi theo dịch vụ, hệ điều hành, firewall và điều kiện lab:
+**Illustrative** output, which varies by service, OS, firewall, and lab conditions:
 
 ~~~text
 PORT     STATE  SERVICE
@@ -259,399 +259,399 @@ PORT     STATE  SERVICE
 8081/tcp closed blackice-icecap
 ~~~
 
-Những nhãn ở cột **SERVICE** trong dạng output cơ bản thường xuất phát từ cơ sở dữ liệu port→service, **không nhất thiết do xác nhận giao thức thực tế**. Ở lab này, ta biết **8080 là HTTP server** từ lệnh đã khởi chạy; cột trạng thái **open** chỉ ra cổng chấp nhận kết nối từ localhost. Nếu port 8081 đã được ứng dụng khác sử dụng, nó sẽ không còn đóng.
+Labels in the **SERVICE** column in basic output usually come from a port→service lookup table, **not necessarily from actual protocol confirmation**. In this lab, we know **8080 is an HTTP server** from the command we launched; the **open** state indicates the port accepts connections from localhost. If port 8081 is already used by another app, it will no longer appear closed.
 
-Có thể yêu cầu nhận diện dịch vụ cho cổng 8080:
+You can request service detection for port 8080:
 
 ~~~bash
-# Chỉ yêu cầu thêm nhận diện trên một cổng lab
+# Request additional detection only on a single lab port
 nmap -sT -sV -p 8080 127.0.0.1
 ~~~
 
-Nhận diện thêm có thể trả về thông tin về HTTP hoặc Python server, nhưng độ chính xác tùy phiên bản, phản hồi dịch vụ và phiên bản Nmap.
+Additional probing may return details about HTTP or the Python server, though accuracy depends on versions, service responses, and Nmap version.
 
-### 8.3. Kiểm tra chéo trạng thái lắng nghe trên máy
+### 8.3. Cross-check listening state on the host
 
-Trên Linux:
+On Linux:
 
 ~~~bash
-# Xem TCP listening sockets, kiểm tra cột Local Address
+# View TCP listening sockets, inspect the Local Address column
 ss -lnt
 
-# Lọc các dòng chứa cổng 8080 nếu cần
+# Filter lines containing port 8080 if needed
 ss -lnt | grep ':8080'
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen -LocalPort 8080 |
   Format-Table LocalAddress, LocalPort, State, OwningProcess
 ~~~
 
-**So sánh hai góc nhìn:**
+**Compare the two perspectives:**
 
-- **Local listener:** tiến trình bind địa chỉ nào, port nào.
-- **Remote scan:** từ một nguồn cụ thể có kết nối được tới địa chỉ/port đó hay không.
+- **Local listener:** which address and port the process binds to.
+- **Remote scan:** whether a specific source can connect to that address/port.
 
-Một listener bind **127.0.0.1:8080** thường không thể được truy cập từ một máy khác qua IP LAN của máy chủ. Muốn kiểm tra kiểm soát trên đường mạng thật, cần một lab nhiều máy hoặc mạng ảo riêng đã được phê duyệt, có sơ đồ đường đi và rule rõ ràng.
+A listener bound to **127.0.0.1:8080** normally cannot be reached from another machine via the server's LAN IP. To test controls along a real network path, you need a multi-host lab or an authorized isolated virtual network with clear path diagrams and rules.
 
-### 8.4. Kiểm tra UDP ở phạm vi nhỏ
+### 8.4. Small-scale UDP check
 
-UDP cần diễn giải thận trọng hơn; một ví dụ quan sát trên localhost:
+UDP requires more cautious interpretation; a localhost observation example:
 
 ~~~bash
-# Một cổng UDP cụ thể trên chính máy lab
+# A specific UDP port on the lab machine itself
 nmap -sU -p 5353 127.0.0.1
 ~~~
 
-Trạng thái có thể là **closed**, **open** hoặc **open|filtered** tùy ứng dụng và phản hồi của hệ điều hành. Nếu cổng UDP chưa có dịch vụ trả lời, đừng coi không phản hồi là bằng chứng có dịch vụ. Chỉ dùng các đầu dò chuyên biệt khi hiểu rõ giao thức và có quyền thử nghiệm.
+State may be **closed**, **open**, or **open|filtered** depending on the application and OS response. If a UDP port has no replying service, do not treat silence as proof of a service. Only use protocol-specific probes when you understand the protocol and have test authorization.
 
-### 8.5. IPv6 là không gian cần kiểm tra riêng
+### 8.5. IPv6 is a separate space to check
 
-Nếu hệ điều hành và Nmap hỗ trợ IPv6 loopback:
+If the OS and Nmap support IPv6 loopback:
 
 ~~~bash
 nmap -6 -sT -p 8080,8081 ::1
 ~~~
 
-Vì server ở bước 8.1 chỉ bind **127.0.0.1** (IPv4), nên **::1:8080** có thể không mở, dù **127.0.0.1:8080** đang open. Đây là ví dụ thực tế cho thấy **IPv4 và IPv6 không luôn có cùng listener hoặc cùng chính sách**.
+Because the server in step 8.1 bound only to **127.0.0.1** (IPv4), **::1:8080** may not be open even though **127.0.0.1:8080** is open. This is a practical example showing **IPv4 and IPv6 do not always share the same listeners or policies**.
 
-Nếu máy không hỗ trợ IPv6 hoặc thiếu route phù hợp, kết quả có thể là lỗi không kết nối thay vì trạng thái port.
+If the machine lacks IPv6 support or appropriate routes, the result may be a connection error rather than a port state.
 
-## 9. Phân tích packet và log để hiểu kết quả
+## 9. Analyzing packets and logs to understand results
 
-Có thể quan sát lưu lượng của lab bằng công cụ bắt gói được hệ điều hành hỗ trợ. Trên Linux, với quyền phù hợp và giao diện loopback là **lo**:
+Lab traffic can be observed using OS-supported packet capture tools. On Linux, with appropriate privileges and loopback interface **lo**:
 
 ~~~bash
-# Quan sát lưu lượng TCP lab trên loopback
+# Observe lab TCP traffic on loopback
 sudo tcpdump -i lo -nn 'tcp port 8080 or tcp port 8081'
 ~~~
 
-Đây là lệnh **quan sát**; công cụ có thể cần quyền quản trị mạng. Trên một số nền tảng, tên giao diện loopback hoặc khả năng capture loopback khác nhau. Mục đích là đối chiếu:
+This is an **observation** command; the tool may require network administration privileges. On some platforms, loopback interface names or capture support differ. The goal is to correlate:
 
-- **SYN → SYN-ACK → ACK:** kết nối TCP được thiết lập.
-- **SYN → RST:** cổng từ chối.
-- **SYN không có phản hồi:** kiểm tra tiếp firewall, route, điểm đo và packet loss; chưa đủ cơ sở khẳng định lỗi nằm ở server.
+- **SYN → SYN-ACK → ACK:** TCP connection established.
+- **SYN → RST:** port refused.
+- **SYN with no response:** inspect firewalls, routes, measurement points, and packet loss further; insufficient basis to claim the issue lies on the server.
 
-Bộ lọc hiển thị Wireshark thường dùng:
+Common Wireshark display filters:
 
-| Display filter | Ý nghĩa quan sát |
+| Display filter | What is observed |
 |---|---|
-| **tcp.port == 8080** | Traffic TCP có một đầu dùng port 8080 |
-| **tcp.flags.syn == 1 && tcp.flags.ack == 0** | Các gói SYN mở đầu thường gặp |
-| **tcp.flags.reset == 1** | Các gói TCP có cờ RST |
-| **udp.port == 5353** | Traffic UDP tương ứng |
-| **icmp || icmpv6** | Một số thông báo lỗi mạng/trạng thái đường đi |
-| **ip.addr == 127.0.0.1** | Lọc lưu lượng IPv4 loopback trong file capture hỗ trợ |
+| **tcp.port == 8080** | TCP traffic with either endpoint on port 8080 |
+| **tcp.flags.syn == 1 && tcp.flags.ack == 0** | Common initial SYN packets |
+| **tcp.flags.reset == 1** | TCP packets with the RST flag set |
+| **udp.port == 5353** | Corresponding UDP traffic |
+| **icmp \|\| icmpv6** | Network error/path status messages |
+| **ip.addr == 127.0.0.1** | Filter IPv4 loopback traffic in supported capture files |
 
-**Giới hạn capture:** packet có thể bị bỏ qua bởi driver/offloading, không có gói do chọn sai interface, hoặc firewall chặn ở nơi khác trước khi gói đến máy. Trên switched Ethernet, một thiết bị bình thường không tự nhìn thấy toàn bộ unicast giữa các cổng khác; cần cấu hình SPAN/mirror/tap được phép nếu muốn quan sát ở vị trí đó.
+**Capture limitations:** packets may be omitted by drivers/offloading, absent due to selecting the wrong interface, or blocked by a firewall elsewhere before reaching the machine. On switched Ethernet, a normal host does not automatically see unicast traffic between other ports; authorized SPAN/mirror/tap configuration is needed to observe at that point.
 
-## 10. Vì sao cùng một cổng cho kết quả khác nhau?
+## 10. Why does the same port yield different results?
 
-### 10.1. Host firewall so với network firewall
+### 10.1. Host firewall vs. network firewall
 
-**Host firewall** chạy trên máy nhận và **network firewall** nằm trên đường truyền có thể áp các chính sách khác nhau. Dịch vụ vẫn có thể lắng nghe khi network scan trả **filtered**.
+A **host firewall** running on the receiving machine and a **network firewall** along the path may enforce different policies. A service can still be listening when a network scan returns **filtered**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Máy quản trị qua VPN -- allow TCP/22 --> Firewall --> Server SSH:22
-Máy ngoài Internet -- deny TCP/22 --> Firewall --> Server SSH:22
+Admin machine via VPN -- allow TCP/22 --> Firewall --> SSH Server:22
+Internet host         -- deny TCP/22  --> Firewall --> SSH Server:22
 
-SSH listener trên server: hoạt động.
-Đầu quét Internet: có thể thấy filtered.
-Đầu quét VPN: có thể thấy open.
+SSH listener on server: running.
+Internet scanner: may see filtered.
+VPN scanner: may see open.
 ~~~
 
-Khi kiểm tra phải ghi cả rule mạng, rule host, trạng thái tiến trình và source IP thực tế.
+When testing, record network rules, host rules, process state, and actual source IP.
 
-### 10.2. NAT, reverse proxy và load balancer
+### 10.2. NAT, reverse proxies, and load balancers
 
-Một địa chỉ public có thể được NAT hoặc proxy sang dịch vụ khác. Port trả lời đôi khi thuộc **load balancer hoặc reverse proxy**, không phải ứng dụng cuối. Dịch vụ public ở TCP/443 có thể chuyển tiếp tới các backend TCP/8080 hoặc TCP/8443 mà nguồn Internet không thể kết nối trực tiếp.
+A public address may be NATted or proxied to another service. The responding port sometimes belongs to a **load balancer or reverse proxy**, not the final application. A public service on TCP/443 may forward to backends on TCP/8080 or TCP/8443 that Internet sources cannot reach directly.
 
-Đối với NAT có trạng thái, chiều đi, mapping và port forwarding quyết định reachability. Không được suy ra kết quả từ bên trong chỉ dựa vào quét địa chỉ public; một số thiết bị không hỗ trợ hoặc giới hạn NAT hairpin.
+With stateful NAT, direction, mappings, and port forwarding determine reachability. Do not infer internal results solely from scanning a public address; some devices do not support or restrict NAT hairpinning.
 
-### 10.3. ACL theo nguồn, thời điểm hoặc danh tính
+### 10.3. ACLs by source, time, or identity
 
-Firewall có thể lọc theo nguồn, vùng mạng, kết nối đã thiết lập, thời gian hoặc trạng thái xác thực. Một số dịch vụ chỉ mở sau khi kết nối VPN, cấp role, kiểm tra thiết bị hoặc thay đổi policy.
+Firewalls can filter by source, network zone, established connections, time schedules, or authentication state. Some services open only after VPN login, role assignment, device posture checks, or policy updates.
 
-**Kết quả từ đúng một địa chỉ nguồn không phải chứng minh quy tắc áp dụng cho mọi nguồn.**
+**Results from one source address do not prove the same rule applies to all sources.**
 
-### 10.4. Dịch vụ biến động và giới hạn tài nguyên
+### 10.4. Dynamic services and resource limits
 
-Trong auto-scaling, container, Kubernetes hoặc hệ thống có failover, backend có thể biến mất hoặc thay đổi trạng thái. Dịch vụ đang quá tải, rate-limit hoặc gặp mất gói cũng có thể làm sai lệch suy luận.
+In auto-scaling, containers, Kubernetes, or failover systems, backends can disappear or change state. Overloaded services, rate limiting, or packet loss can also skew inferences.
 
-Khi có kết quả mâu thuẫn, nên xác minh bằng **log, routing, firewall policy, địa chỉ đích và trạng thái listener tại cùng thời điểm**, thay vì tăng ngay tốc độ quét.
+When results conflict, verify via **logs, routing, firewall policies, target addresses, and listener states at the same timestamp**, rather than immediately increasing scan speed.
 
-### 10.5. IPv4 và IPv6
+### 10.5. IPv4 and IPv6
 
-Một dịch vụ có thể lắng nghe trên **0.0.0.0**, **127.0.0.1**, một IP IPv4 cụ thể, **::**, **::1** hoặc một IPv6 cụ thể. Tác động của chế độ dual-stack đối với listener IPv6 tùy hệ điều hành và cấu hình socket. Firewall và route IPv6 cũng có thể độc lập với IPv4.
+A service may listen on **0.0.0.0**, **127.0.0.1**, a specific IPv4 address, **::**, **::1**, or a specific IPv6 address. Dual-stack behavior for IPv6 listeners depends on the OS and socket configuration. IPv6 firewalls and routes can also be independent of IPv4.
 
-Khi threat modeling, việc “không thấy port từ IPv4” không đủ để kết luận host không công khai dịch vụ đó qua IPv6.
+In threat modeling, "no port seen on IPv4" is not enough to conclude the host does not expose that service over IPv6.
 
-## 11. Quy trình khảo sát cổng để kiểm chứng an ninh
+## 11. Port probing workflow for security validation
 
-Một quy trình vận hành đề xuất cho đội quản trị:
+A recommended operational workflow for administration teams:
 
-### Bước 1 — Xác định câu hỏi
+### Step 1 — Define the question
 
-Đặt câu hỏi cụ thể thay vì “scan xem có gì”:
+Ask specific questions instead of "scan to see what's there":
 
-- Dịch vụ quản trị SSH có bị lộ từ mạng khách không?
-- DNS nội bộ chỉ nhận UDP/TCP 53 từ subnet được cấp quyền không?
-- Sau khi cập nhật firewall, kết nối từ Internet đến cổng database đã bị chặn chưa?
-- Có cổng TCP/UDP mới phát sinh trên server sau một lần triển khai không?
+- Is SSH management exposed from the guest network?
+- Does internal DNS accept UDP/TCP 53 only from authorized subnets?
+- After a firewall update, are Internet connections to database ports blocked?
+- Did any new TCP/UDP ports appear on the server after a deployment?
 
-### Bước 2 — Thu thập sơ đồ và chính sách dự kiến
+### Step 2 — Gather diagrams and intended policies
 
-Ghi bảng tài sản: hostname, IP, chủ sở hữu, vai trò server, dịch vụ dự kiến, subnet/VLAN, zone, firewall/security group, VPN scope, cả IPv4/IPv6.
+Document an asset table: hostname, IP, owner, server role, expected services, subnet/VLAN, zone, firewall/security group, VPN scope, across both IPv4 and IPv6.
 
-Ví dụ một chính sách kỳ vọng cho môi trường giả định:
+Example intended policy for a hypothetical environment:
 
-| Đích | Nguồn kiểm tra | Dịch vụ dự kiến | Kết quả được kỳ vọng |
+| Target | Test source | Expected service | Expected outcome |
 |---|---|---|---|
 | Web frontend | Internet | TCP/443 | open |
-| Web frontend | Internet | TCP/22 | filtered hoặc không tiếp cận theo thiết kế |
-| Database | Subnet ứng dụng | TCP/5432 | open nếu đúng quyền |
-| Database | Mạng khách | TCP/5432 | không truy cập được |
-| Server quản trị | VPN quản trị hợp lệ | TCP/22 | open với người có quyền |
-| Server quản trị | Internet công cộng | TCP/22 | không truy cập được |
+| Web frontend | Internet | TCP/22 | filtered or unreachable by design |
+| Database | Application subnet | TCP/5432 | open if authorized |
+| Database | Guest network | TCP/5432 | unreachable |
+| Admin server | Valid admin VPN | TCP/22 | open for authorized users |
+| Admin server | Public Internet | TCP/22 | unreachable |
 
-Bảng này chỉ là **ví dụ kiến trúc**, không phải cấu hình đã được xác minh. Hãy bổ sung địa chỉ IPv6, rule đặc biệt và các luồng chiều ngược theo thực tế.
+This table is only an **architectural example**, not a verified configuration. Add IPv6 addresses, special rules, and reverse-direction flows per reality.
 
-### Bước 3 — Chọn các cổng và nguồn kiểm tra tối thiểu
+### Step 3 — Select minimal test ports and sources
 
-Trước tiên thử đúng danh sách dịch vụ cần chứng minh, từ từng vị trí cần xác nhận chính sách. Trong mạng nhạy cảm, phối hợp với vận hành để giới hạn băng thông, số kết nối và thời điểm.
+First probe only the services needing verification from each vantage point required to confirm policy. In sensitive networks, coordinate with operations to cap bandwidth, connection counts, and timing.
 
-Một bộ kết quả có phạm vi rõ ràng thường hữu ích hơn nhiều lần quét lớn: biết từ Guest VLAN **không tới được TCP/5432**, và từ subnet ứng dụng **tới được TCP/5432**, là bằng chứng trực tiếp cho một đường kiểm soát phân đoạn.
+A tightly scoped result set is often more useful than large scans: knowing that Guest VLAN **cannot reach TCP/5432**, while the app subnet **can reach TCP/5432**, is direct evidence for a segmentation control.
 
-### Bước 4 — Lưu kết quả và bối cảnh
+### Step 4 — Record results and context
 
-Với mỗi kết quả cần tối thiểu: **thời gian, máy nguồn, đích IP/hostname, giao thức, port, trạng thái, công cụ/phương pháp, thay đổi chính sách gần nhất, bằng chứng hỗ trợ**.
+Each record requires at minimum: **timestamp, source host, target IP/hostname, protocol, port, state, tool/method, recent policy changes, supporting evidence**.
 
-Nên chuẩn hóa bản ghi:
+Standardize the record:
 
 ~~~yaml
 asset_id: "database-lab"
-timestamp: "2026-01-15T10:00:00+07:00" # Thời gian minh họa
+timestamp: "2026-01-15T10:00:00+07:00" # Illustrative timestamp
 source_zone: "test-app-subnet"
-source_ip: "192.0.2.10"              # Địa chỉ tài liệu RFC 5737
-target_ip: "192.0.2.20"              # Không phải endpoint thực
+source_ip: "192.0.2.10"              # RFC 5737 documentation address
+target_ip: "192.0.2.20"              # Not a live endpoint
 protocol: "tcp"
 port: 5432
 observed_state: "open"
 expected_state: "open-for-approved-apps"
 method: "tcp-connect"
-assessment: "Cần đối chiếu rule và quyền xác thực DB"
-evidence: "Kết quả kiểm tra được cho phép và log tương ứng"
+assessment: "Needs cross-check with rules and DB auth permissions"
+evidence: "Authorized test output and corresponding logs"
 confidence: "observed-once"
 ~~~
 
-Các địa chỉ **192.0.2.0/24, 198.51.100.0/24 và 203.0.113.0/24** được dành cho tài liệu minh họa; không dùng để tìm tài sản hoạt động trên Internet.
+Ranges **192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24** are reserved for documentation; do not use them to look for live Internet assets.
 
-### Bước 5 — Xác minh các kết quả bất ngờ
+### Step 5 — Verify unexpected results
 
-Nếu một port **open** nhưng không được kỳ vọng:
+If a port is **open** unexpectedly:
 
-1. Xác nhận đúng IP, giao thức, VLAN/route và thời điểm.
-2. Kiểm tra listener tại host, binding IP, tiến trình, container hoặc load balancer tương ứng.
-3. Đối chiếu firewall, NAT, security group, ACL và log cho cùng luồng.
-4. Xem dịch vụ có được phê duyệt và đã cấu hình xác thực/mã hóa, hạn chế nguồn hay chưa.
-5. Ghi nhận chủ sở hữu, mức tác động và thay đổi cần thực hiện; kiểm chứng lại sau khi sửa.
+1. Confirm exact IP, protocol, VLAN/route, and timestamp.
+2. Check host listeners, bound IPs, processes, containers, or corresponding load balancers.
+3. Cross-check firewalls, NAT, security groups, ACLs, and logs for the same flow.
+4. Check whether the service is approved and configured with authentication/encryption and source restrictions.
+5. Record the owner, impact, and required changes; re-verify after remediation.
 
-Nếu port **filtered** khác dự kiến **open**, ưu tiên kiểm tra sự cố đường đi, trạng thái dịch vụ, DNS, routing, policy, packet loss và các điểm NAT/proxy trước khi khẳng định firewall “đang chặn đúng”.
+If a port is **filtered** when expected **open**, prioritize checking path outages, service status, DNS, routing, policies, packet loss, and NAT/proxy points before claiming the firewall is "blocking properly."
 
-### Bước 6 — Đánh giá mức rủi ro, không chỉ đếm cổng
+### Step 6 — Assess risk rather than just counting ports
 
-**Số cổng open không phải thước đo rủi ro duy nhất.** Một ứng dụng công khai TCP/443 được harden, xác thực tốt và cập nhật có thể chấp nhận được; một cổng quản trị hoặc database mở ngoài dự kiến có thể là vấn đề nghiêm trọng dù chỉ là **một** cổng.
+**The count of open ports is not the sole measure of risk.** A public TCP/443 application that is hardened, strongly authenticated, and patched may be acceptable; an unexpectedly open admin or database port can be severe even if it is just **one** port.
 
-Đánh giá theo: độ nhạy tài sản, mức độ tiếp cận, xác thực/ủy quyền, mã hóa, cấu hình, phiên bản và bản vá, mức tác động khi bị chiếm, giám sát, khả năng ứng phó và mức chắc chắn của bằng chứng.
+Assess based on: asset sensitivity, reachability, authentication/authorization, encryption, configuration, version and patches, impact of compromise, monitoring, response capability, and evidence certainty.
 
-## 12. Port scanning trong threat modeling và kiến trúc nhiều lớp
+## 12. Port scanning in threat modeling and layered architecture
 
-Đặt năng lực adversary vào đúng vị trí:
+Place adversary capabilities in their proper context:
 
-| Hồ sơ adversary | Năng lực khảo sát | Điều chưa thể suy ra |
+| Adversary profile | Survey capability | What cannot yet be inferred |
 |---|---|---|
-| Người từ Internet | Thử kết nối tới các dịch vụ public và ghi nhận phản hồi của chính mình | Thấy được các port chỉ mở trong VLAN nhân viên |
-| Thiết bị trên guest Wi-Fi | Kiểm tra những đích mạng mà guest policy cho phép tiếp cận | Có thể tự vượt VLAN hoặc đọc dữ liệu HTTPS |
-| Tài khoản VPN thông thường | Quan sát những dịch vụ được VPN ACL cho truy cập | Có quyền quản trị hoặc truy cập mọi subnet |
-| Một host ở subnet ứng dụng | Thử các cổng DB/API reachable từ host đó | Có credential DB hoặc quyền sửa dữ liệu |
-| Chủ thể có quyền đổi firewall rule/cloud policy | Có thể tác động tới reachability nếu quyền được cấp phù hợp | Có quyền độc lập đọc secret, chiếm workload hoặc giải mã mọi traffic |
+| Internet actor | Attempts connections to public services and logs own replies | Sees ports open only within employee VLANs |
+| Device on guest Wi-Fi | Probes network targets permitted by guest policy | Can bypass VLANs or read HTTPS payloads |
+| Standard VPN account | Observes services permitted by VPN ACLs | Holds admin rights or access to all subnets |
+| Host in application subnet | Probes DB/API ports reachable from that host | Holds DB credentials or data modification rights |
+| Principal with firewall/cloud policy edit rights | May alter reachability if permissions allow | Independently holds secrets, compromises workloads, or decrypts all traffic |
 
-Port scanning là một **nguồn bằng chứng về đường tấn công**: đích có thể được tiếp cận qua TCP/UDP nào? Nhưng một đường khai thác thực tế còn phụ thuộc ứng dụng, credential, cấu hình, lỗ hổng, kiểm soát bảo mật và điều kiện vận hành.
+Port scanning is a **source of evidence about attack paths**: which TCP/UDP ports can reach the target? Yet an actual exploitation path also depends on applications, credentials, configurations, vulnerabilities, security controls, and operational conditions.
 
 ~~~mermaid
 flowchart TD
-    A[Adversary ở nguồn S] --> B{Có đường IP tới đích T?}
-    B -->|Không| Z[Không thể đánh giá port theo đường này]
-    B -->|Có| C{Firewall / ACL cho phép thử port P?}
-    C -->|Không hoặc không rõ| D[Filtered / cần xác minh đường đi]
-    C -->|Có| E{TCP/UDP có phản hồi phù hợp?}
-    E -->|Có| F[Open hoặc Closed tùy giao thức & phản hồi]
-    E -->|Không| G[Filtered hoặc Open|Filtered tùy phép thử]
-    F --> H[Đánh giá xác thực, mã hóa và quyền ứng dụng]
-    G --> I[Đối chiếu log, policy, listener và packet loss]
+    A[Adversary at source S] --> B{IP path to target T?}
+    B -->|No| Z[Cannot evaluate port along this path]
+    B -->|Yes| C{Firewall / ACL allows probing port P?}
+    C -->|No or unclear| D[Filtered / verify path]
+    C -->|Yes| E{TCP/UDP gives valid response?}
+    E -->|Yes| F[Open or Closed depending on protocol & response]
+    E -->|No| G[Filtered or Open|Filtered depending on probe]
+    F --> H[Assess auth, encryption, and app permissions]
+    G --> I[Cross-check logs, policy, listener, and packet loss]
 ~~~
 
-Sơ đồ nhằm giúp **suy luận**, không phải thuật toán luôn trả trạng thái duy nhất: cách phần mềm quét xử lý timeout, retry và phản hồi khác nhau có thể cho nhãn khác nhau.
+This diagram supports **reasoning**, not an algorithm guaranteed to emit a single state: scanners differ in how they handle timeouts, retries, and responses, which can yield different labels.
 
-## 13. Phát hiện hoạt động quét bằng giám sát mạng
+## 13. Detecting scanning activity via network monitoring
 
-Quét cổng thường tạo ra mẫu truy cập khác hành vi ứng dụng bình thường. Đội phòng thủ có thể quan sát qua firewall, IDS/IPS, flow logs, hệ thống quản lý endpoint và log dịch vụ.
+Port scanning often produces access patterns distinct from normal application behavior. Defensive teams can observe via firewalls, IDS/IPS, flow logs, endpoint management, and service logs.
 
-### 13.1. Dấu hiệu có thể gặp
+### 13.1. Indicators that may appear
 
-| Dấu hiệu | Diễn giải có thể | Giới hạn |
+| Indicator | Possible interpretation | Limitations |
 |---|---|---|
-| Một nguồn thử **nhiều port trên một đích** trong thời gian ngắn | Khảo sát chiều sâu một host | Có thể là kiểm tra tài sản được phê duyệt hoặc hệ thống monitoring |
-| Một nguồn thử **cùng port trên nhiều đích** | Kiểm kê một loại dịch vụ trên nhiều host | Cũng có thể do health check hoặc ứng dụng hợp lệ |
-| Nhiều SYN không hoàn tất thành kết nối | Có thể là probe, lỗi kết nối, congestion hoặc SYN scan | Không đủ một mình để kết luận đối thủ |
-| Tỷ lệ RST/ICMP Port Unreachable tăng | Nhiều kết nối bị từ chối/cổng không có listener | Có thể do deployment hoặc cấu hình service discovery sai |
-| Nhiều firewall deny theo dải port hoặc đích | Luồng bị rule loại bỏ, có khả năng liên quan khảo sát | Các ứng dụng tự thử lại cũng có thể gây hiện tượng tương tự |
-| Service banner requests không theo hành vi người dùng | Hoạt động nhận diện dịch vụ hoặc kiểm tra sức khỏe | Cần ngữ cảnh, nhãn thời gian và nguồn được cấp phép |
+| One source probes **many ports on one target** quickly | Deep survey of one host | May be an approved asset check or monitoring system |
+| One source probes **the same port across many targets** | Surveying one service type across hosts | Could also be health checks or legitimate apps |
+| Many incomplete SYN connections | May be probes, connection errors, congestion, or SYN scan | Insufficient alone to conclude an adversary |
+| Spike in RST/ICMP Port Unreachable rates | Many refused connections / closed ports | May result from deployment or misconfigured service discovery |
+| Many firewall denies across port or host ranges | Flows dropped by rules, possibly probing | Retrying applications can cause similar patterns |
+| Service banner requests deviating from user behavior | Service detection or health checking | Requires context, timestamps, and authorized source info |
 
-Hệ thống IDS/IPS như Suricata hoặc Snort có thể có rule phát hiện tín hiệu quét; phân tích kết nối như Zeek, NetFlow/IPFIX và firewall logs giúp dựng hành vi theo thời gian. **IDS phát hiện không đồng nghĩa IPS đã chặn**, và quan sát chỉ đầy đủ tại các điểm thu thập có khả năng thấy traffic liên quan.
+IDS/IPS systems like Suricata or Snort can have rules detecting scan signals; connection analyzers like Zeek, NetFlow/IPFIX, and firewall logs reconstruct behavior over time. **IDS detection does not mean IPS blocked the traffic**, and visibility is only complete where sensors actually see the relevant traffic.
 
-### 13.2. Tương quan thay vì chỉ đếm gói
+### 13.2. Correlate instead of merely counting packets
 
-Một cảnh báo đáng tin hơn khi kết hợp:
+An alert is more reliable when combining:
 
-1. **Nguồn:** IP nào, thuộc VLAN/VPN/role nào, có phải công cụ quét được cho phép?
-2. **Đích:** có bao nhiêu host, có chạm hệ thống nhạy cảm hay vùng quản trị?
-3. **Phân bố port:** cùng một cổng trên nhiều host hay nhiều cổng trên một host?
-4. **Khoảng thời gian:** tốc độ, số lần retry, sự thay đổi theo thời điểm.
-5. **Kết quả:** mức TCP RST, connection success, ICMP error và firewall deny.
-6. **Bằng chứng khác:** log 802.1X/NAC, DNS, VPN, workload, thay đổi firewall và ticket vận hành.
+1. **Source:** which IP, which VLAN/VPN/role, is it an authorized scanner?
+2. **Targets:** how many hosts, did it touch sensitive systems or management zones?
+3. **Port distribution:** same port across many hosts or many ports on one host?
+4. **Time window:** rate, retry counts, changes over time.
+5. **Outcomes:** TCP RST rate, connection successes, ICMP errors, and firewall denies.
+6. **Other evidence:** 802.1X/NAC, DNS, VPN, workload logs, firewall changes, and ops tickets.
 
-Một địa chỉ IP nguồn có thể là NAT gateway của nhiều thiết bị, khiến hành vi nhiều client bị tổng hợp; cũng có thể là máy kiểm tra nội bộ được phân quyền. Không nên tự động quy mọi mẫu quét là tấn công khi thiếu ngữ cảnh.
+One source IP might be a NAT gateway shared by many devices, aggregating multiple clients; or it might be an authorized internal test machine. Do not automatically label every scan pattern an attack without context.
 
-### 13.3. Ví dụ quy tắc phát hiện khái niệm
+### 13.3. Conceptual detection rule example
 
-Để giảm nhiễu, quy tắc nội bộ có thể tìm **một nguồn kết nối đến số lượng port đích khác nhau vượt ngưỡng trên cùng host trong một khoảng thời gian ngắn**, đồng thời loại trừ những máy quét tài sản được quản lý và những endpoint có workload tự động đặc thù.
+To reduce noise, an internal rule might watch for **one source attempting connections to distinct destination ports exceeding a threshold on the same host within a short window**, while excluding managed asset scanners and endpoints with specific automated workloads.
 
-Ngưỡng cụ thể cần được hiệu chỉnh từ baseline của tổ chức: mạng phát triển phần mềm có hành vi khác mạng OT, máy quản lý giám sát khác máy nhân viên. Ghi rõ thời gian, ngoại lệ, người duyệt và chính sách lưu log.
+Concrete thresholds must be tuned to the organization's baseline: software dev networks behave differently from OT networks, and monitoring managers differ from employee laptops. Document timing, exceptions, approvers, and log retention policies.
 
-## 14. Biện pháp giảm bề mặt lộ diện
+## 14. Measures to reduce exposure surface
 
-Port scanning không phải vấn đề cần “vô hiệu hóa hoàn toàn”; điều quan trọng là **chỉ các dịch vụ cần thiết mới tiếp cận được từ những nguồn phù hợp**.
+Port scanning is not something to "disable completely"; what matters is that **only necessary services are reachable from appropriate sources**.
 
-### 14.1. Kiểm soát phía host
+### 14.1. Host-level controls
 
-- Gỡ hoặc tắt listener không cần thiết; quản lý service và cấu hình bind IP đúng.
-- Không xuất bản giao diện quản trị, debug, metrics hoặc database ra Internet khi không có nhu cầu.
-- Dùng host firewall theo nguyên tắc quyền tối thiểu, kiểm tra cả IPv4 và IPv6.
-- Áp xác thực mạnh, TLS/mTLS khi cần, cập nhật phần mềm và chính sách secret phù hợp.
-- Ghi log truy cập và thay đổi cấu hình; không coi việc ẩn banner hay đổi port là biện pháp xác thực.
+- Remove or disable unnecessary listeners; manage services and proper bind IPs.
+- Do not publish admin interfaces, debug endpoints, metrics, or databases to the Internet without need.
+- Use host firewalls following least privilege across both IPv4 and IPv6.
+- Enforce strong authentication, TLS/mTLS where needed, software updates, and sound secret policies.
+- Log access and configuration changes; do not treat hiding banners or changing ports as authentication.
 
-### 14.2. Kiểm soát ở mạng
+### 14.2. Network-level controls
 
-- **Firewall/ACL:** giới hạn nguồn–đích–protocol–port theo use case; không cho phép toàn bộ vì thuận tiện.
-- **Phân đoạn VLAN/subnet:** tách user, guest, server, database, quản trị; cấu hình chính sách liên vùng.
-- **VPN/ZTNA:** chỉ mở đường tới các tài nguyên cần cho vai trò đã xác thực và được phép.
-- **IDS/IPS:** quan sát/giới hạn hành vi bất thường tại các ranh giới có hiệu lực.
-- **NAT và reverse proxy:** có thể giảm lộ diện backend nhưng cần đảm bảo không có đường vòng hoặc public interface ngoài dự kiến.
-- **Quản lý cổng vật lý/Wi-Fi:** 802.1X, NAC, guest isolation để giới hạn thiết bị được tham gia các vùng có quyền cao.
-- **Quản trị DNS:** DNS không chứng minh port mở, nhưng kiểm soát record và log giúp phát hiện dịch vụ public hoặc endpoint mới.
+- **Firewall/ACL:** restrict source–destination–protocol–port by use case; do not permit everything for convenience.
+- **VLAN/subnet segmentation:** separate users, guests, servers, databases, and management; enforce inter-zone policies.
+- **VPN/ZTNA:** open paths only to resources needed by authenticated, authorized roles.
+- **IDS/IPS:** observe/restrict anomalous behavior at effective boundaries.
+- **NAT and reverse proxies:** can reduce backend exposure, provided there are no unintended bypass paths or public interfaces.
+- **Physical port/Wi-Fi management:** 802.1X, NAC, guest isolation to restrict devices joining privileged zones.
+- **DNS governance:** DNS does not prove open ports, yet record controls and logs help spot public services or new endpoints.
 
-Một rule **deny** trên firewall ngoài không giúp ngăn host trong cùng VLAN truy cập dịch vụ trực tiếp, nếu traffic đó không đi qua firewall. Vì vậy phải biết vị trí thực thi chính sách.
+A **deny** rule on an external firewall does not stop hosts in the same VLAN from accessing a service directly if traffic never crosses that firewall. Know where policy is actually enforced.
 
-### 14.3. Đối với cloud và Kubernetes
+### 14.3. For cloud and Kubernetes
 
-- Kiểm tra **security group, network ACL, route, public IP, Internet gateway, load balancer listener** và policy ở host.
-- Không mặc định “private subnet” là đủ an toàn nếu tồn tại VPN, peering, Transit Gateway, private endpoint hoặc quyền cloud control plane rộng.
-- Với container và Kubernetes, xem port do container listen, Service/Ingress/Gateway/NodePort và chính sách NetworkPolicy thực tế; việc một ứng dụng expose port nội bộ không nhất thiết đồng nghĩa public Internet.
-- Cloud firewall có thể có rule stateful hoặc stateless; cần biết cách phản hồi được cho phép trên đường tương ứng.
-- Giám sát cấu hình thay đổi, nhất là các cổng quản trị/database được tạo bởi deployment tự động.
+- Inspect **security groups, network ACLs, routes, public IPs, Internet gateways, load balancer listeners**, and host policies.
+- Do not assume "private subnet" guarantees safety if VPNs, peering, Transit Gateways, private endpoints, or broad cloud control-plane permissions exist.
+- For containers and Kubernetes, inspect container listening ports, Service/Ingress/Gateway/NodePort configs, and actual NetworkPolicies; an app exposing a port internally does not necessarily mean public Internet exposure.
+- Cloud firewalls may use stateful or stateless rules; understand how return traffic is permitted along the path.
+- Monitor configuration drift, especially admin/database ports opened by automated deployments.
 
-**Kết quả cần đạt:** danh mục dịch vụ được phê duyệt, đường kết nối hợp lệ, chính sách tối thiểu, bằng chứng kiểm thử từ các vùng quan sát và cơ chế theo dõi thay đổi.
+**Desired outcome:** an approved service catalog, valid connectivity paths, least-privilege policies, test evidence from observation zones, and change-monitoring mechanisms.
 
-## 15. Giới hạn và những sai lầm thường gặp
+## 15. Limitations and common mistakes
 
-### 15.1. “Closed” không đồng nghĩa an toàn
+### 15.1. "Closed" does not mean secure
 
-Một port **closed** thường không nhận kết nối tại thời điểm/quy mô kiểm tra. Các dịch vụ ở port khác, dịch vụ chỉ xuất hiện theo thời điểm hoặc lỗi bảo mật không liên quan mạng vẫn tồn tại. Hơn nữa, trạng thái từ một nguồn chưa thể đại diện toàn bộ mạng.
+A **closed** port simply is not accepting connections at that test time and scope. Services on other ports, intermittent services, or non-network vulnerabilities can still exist. Moreover, state from one source does not represent the entire network.
 
-### 15.2. “Open” không đồng nghĩa có lỗ hổng
+### 15.2. "Open" does not mean vulnerable
 
-Port open có thể là dịch vụ cần thiết đã được harden và được phép công khai. Đánh giá lỗ hổng đòi hỏi thông tin phiên bản, cấu hình, xác thực và bằng chứng kỹ thuật phù hợp; port scanning đơn lẻ là **thu thập thông tin**, không phải kiểm chứng khai thác.
+An open port may be a required service that is hardened and intentionally public. Vulnerability assessment requires version data, configuration, authentication, and technical evidence; standalone port scanning is **information gathering**, not exploitation validation.
 
-### 15.3. “Không có phản hồi” không đồng nghĩa filtered tuyệt đối
+### 15.3. "No response" does not strictly mean filtered
 
-Timeout có thể do mất kết nối, firewall drop, dịch vụ quá tải hoặc bản chất UDP. Nmap dùng cơ chế thử lại và quy tắc phân loại; độ tin cậy cần kết hợp telemetry tại các điểm mạng.
+Timeouts can come from lost connectivity, firewall drops, overloaded services, or UDP behavior. Nmap uses retries and classification rules; confidence requires combining telemetry at network points.
 
-### 15.4. Mở một cổng không chứng minh ứng dụng đích
+### 15.4. An open port does not prove the backend application
 
-TCP/443 có thể do reverse proxy trả SYN-ACK nhưng backend thực tế đang lỗi. Ngược lại, ứng dụng có thể chạy trên port không mặc định, dùng UNIX domain socket hoặc chỉ tiếp cận từ loopback.
+TCP/443 may receive SYN-ACK from a reverse proxy while the actual backend is down. Conversely, an app may run on a non-standard port, use a UNIX domain socket, or listen only on loopback.
 
-### 15.5. Quét ngoài Internet không phản ánh nội bộ
+### 15.5. Scanning from the Internet does not reflect internal exposure
 
-Một port filtered bên ngoài có thể open với host ở VLAN ứng dụng; mạng guest, VPN và site-to-site khác nhau có thể thấy tập dịch vụ khác nhau. Kết luận đúng phải gắn với **điểm nhìn cụ thể**.
+A port filtered externally may be open to hosts in the app VLAN; guest networks, VPNs, and site-to-site links may each see different services. Valid conclusions must tie to a **specific vantage point**.
 
-### 15.6. Chỉ quét TCP dễ bỏ sót UDP và IPv6
+### 15.6. Scanning only TCP misses UDP and IPv6
 
-DNS, NTP, QUIC và nhiều giao thức khác dùng UDP. Một chính sách IPv4 có thể không áp dụng tương ứng với IPv6. Phạm vi kiểm tra phải khớp với tài sản và luồng mạng thật.
+DNS, NTP, QUIC, and many other protocols use UDP. An IPv4 policy may not apply equivalently to IPv6. Test scope must match actual assets and network flows.
 
-### 15.7. Tăng tốc độ không luôn tăng giá trị
+### 15.7. Increasing speed does not always add value
 
-Quét dồn dập có thể làm đầy log, bị rate limit, gây cảnh báo hoặc ảnh hưởng dịch vụ. Đặc biệt với thiết bị mạng cũ, OT hoặc sản phẩm giới hạn tài nguyên, cần phối hợp để giới hạn và theo dõi tác động.
+Aggressive scanning can flood logs, hit rate limits, trigger alerts, or disrupt services. Especially for legacy network gear, OT, or resource-constrained products, coordinate to cap rates and monitor impact.
 
-## 16. Bài tập phân tích tình huống
+## 16. Scenario analysis exercises
 
-### Tình huống A — SSH từ hai điểm nhìn
+### Scenario A — SSH from two vantage points
 
-Từ Internet, quản trị viên thấy **22/tcp filtered**. Sau khi kết nối VPN được cấp quyền, cùng đích báo **22/tcp open**.
+From the Internet, an administrator sees **22/tcp filtered**. After connecting to an authorized VPN, the same target reports **22/tcp open**.
 
-**Câu hỏi:** kết quả có mâu thuẫn không; cần thêm bằng chứng gì?
+**Question:** do the results conflict, and what additional evidence is needed?
 
-**Gợi ý:** không nhất thiết mâu thuẫn. VPN và firewall có thể cho phép TCP/22 chỉ từ subnet quản trị. Cần xác nhận địa chỉ đích, quyền VPN, rule theo nguồn, log firewall, trạng thái SSH listener và cả đường IPv6 nếu dùng. Không suy luận rằng port filtered nghĩa là SSH đã tắt.
+**Hint:** not necessarily conflicting. The VPN and firewall may allow TCP/22 only from the admin subnet. Confirm target address, VPN permissions, source-based rules, firewall logs, SSH listener state, and IPv6 path if used. Do not conclude that filtered means SSH is stopped.
 
-### Tình huống B — UDP/53 im lặng
+### Scenario B — Silent UDP/53
 
-Kết quả khảo sát **53/udp open|filtered** từ một máy khách; trong khi kiểm tra dịch vụ DNS trên máy chủ cho thấy DNS server đang chạy.
+A probe reports **53/udp open|filtered** from a client; meanwhile, checking the DNS service on the server shows the DNS server is running.
 
-**Câu hỏi:** có thể kết luận DNS nhận truy vấn từ máy khách không?
+**Question:** can you conclude DNS accepts queries from that client?
 
-**Gợi ý:** chưa. Có thể công cụ gửi probe không phù hợp, thiết bị chỉ phản hồi với subnet được phép, ICMP bị rate limit hoặc firewall drop. Nên đối chiếu bằng một phép kiểm tra truy vấn DNS hợp lệ đã được cấp phép, log resolver và firewall; phân biệt listener nội bộ với tính tiếp cận từ máy khách.
+**Hint:** not yet. The scanner may have sent an unsuitable probe, the device may answer only authorized subnets, ICMP may be rate-limited, or a firewall may drop packets. Cross-check with an authorized valid DNS query, resolver logs, and firewall logs; distinguish a local listener from client reachability.
 
-### Tình huống C — Database private có port open
+### Scenario C — Private database has an open port
 
-Từ một máy ứng dụng, **5432/tcp open** trên database. Từ máy ngoài Internet, **5432/tcp filtered**.
+From an application host, **5432/tcp open** appears on the database. From an Internet host, **5432/tcp filtered**.
 
-**Câu hỏi:** có cần đóng cổng database không?
+**Question:** should the database port be closed?
 
-**Gợi ý:** có thể đây là thiết kế đúng: ứng dụng cần kết nối DB còn Internet không được truy cập. Đánh giá tiếp network policy, authentication, encryption, quyền DB của workload và các đường thay thế. Không nên đóng port phục vụ nghiệp vụ nếu không có yêu cầu thay đổi thiết kế.
+**Hint:** this may be the intended design: the app needs DB access while the Internet must be blocked. Evaluate network policies, authentication, encryption, workload DB permissions, and alternate paths next. Do not close a business-required port without a design change request.
 
-### Tình huống D — Dịch vụ HTTP ở cổng 8080
+### Scenario D — HTTP service on port 8080
 
-Máy lab chạy HTTP server trên **127.0.0.1:8080**. Local scan trả **open**, máy khác trong cùng LAN không thể truy cập **IP-LAN:8080**.
+A lab host runs an HTTP server on **127.0.0.1:8080**. A local scan returns **open**, while another machine on the same LAN cannot reach **LAN-IP:8080**.
 
-**Câu hỏi:** vì sao?
+**Question:** why?
 
-**Gợi ý:** listener bind vào IPv4 loopback; IP-LAN là địa chỉ khác. Kiểm tra địa chỉ bind, host firewall và route. Kết quả local quét loopback không dự đoán được khả năng truy cập từ máy khác.
+**Hint:** the listener is bound to IPv4 loopback; LAN-IP is a different address. Check the bind address, host firewall, and routes. A local loopback scan does not predict reachability from other hosts.
 
-### Tình huống E — IDS báo nhiều cổng bị thử
+### Scenario E — IDS reports many probed ports
 
-IDS ghi một nguồn thử 15 cổng của server quản trị trong một phút. Nguồn là máy scanner định kỳ theo lịch đã được phê duyệt.
+An IDS logs one source probing 15 ports on an admin server within one minute. The source is an approved scheduled scanner.
 
-**Câu hỏi:** nên xử lý cảnh báo thế nào?
+**Question:** how should the alert be handled?
 
-**Gợi ý:** xác nhận lịch quét, scope, danh tính máy kiểm tra, ticket thay đổi và loại lưu lượng; ghi kết luận có căn cứ. Không gắn nhãn “tấn công” chỉ vì thấy nhiều cổng; cũng không nên bỏ qua mọi sự kiện từ máy scanner nếu có bất thường về đích, tần suất hoặc credential.
+**Hint:** verify the scan schedule, scope, scanner host identity, change ticket, and traffic type; document an evidence-based conclusion. Do not label it an "attack" solely for hitting multiple ports; nor should you ignore every event from a scanner if anomalies appear in targets, rate, or credentials.
 
-## 17. Checklist kiểm kê và kiểm chứng cổng
+## 17. Port inventory and verification checklist
 
-- [ ] Đã có quyền đánh giá, phạm vi tài sản, thời gian và giới hạn tác động.
-- [ ] Đã phân biệt **port TCP**, **port UDP** và cổng vật lý.
-- [ ] Đã ghi **nguồn quan sát**, địa chỉ đích và thời điểm quét.
-- [ ] Đã xác định port cần khảo sát theo dịch vụ/nghiệp vụ.
-- [ ] Đã cân nhắc cả IPv4 và IPv6, DNS và địa chỉ sau phân giải.
-- [ ] Đã hiểu ý nghĩa các trạng thái **open, closed, filtered, unfiltered, open|filtered, closed|filtered**.
-- [ ] Đã kiểm tra chéo kết quả bất thường với listener, firewall, NAT, route, proxy và log.
-- [ ] Đã ghi nhận chính sách VLAN/VPN/cloud áp dụng cho từng luồng.
-- [ ] Đã phân biệt **tính tiếp cận của cổng** với **xác thực, quyền truy cập và lỗ hổng**.
-- [ ] Đã xem cơ chế phát hiện quét và cách xử lý false positive.
-- [ ] Đã xác định cổng bất ngờ nào cần đóng, thu hẹp nguồn hoặc bổ sung bảo vệ.
-- [ ] Đã kiểm tra lại sau thay đổi và lưu bằng chứng theo quy trình.
+- [ ] Obtained testing authorization, asset scope, timing window, and impact limits.
+- [ ] Distinguished **TCP ports**, **UDP ports**, and physical ports.
+- [ ] Recorded **observation source**, target address, and scan timestamp.
+- [ ] Identified target ports to probe based on services and business functions.
+- [ ] Considered both IPv4 and IPv6, DNS names, and resolved addresses.
+- [ ] Understood the meanings of **open, closed, filtered, unfiltered, open|filtered, closed|filtered**.
+- [ ] Cross-checked unexpected findings with listeners, firewalls, NAT, routes, proxies, and logs.
+- [ ] Documented VLAN/VPN/cloud policies applied to each flow.
+- [ ] Distinguished **port reachability** from **authentication, authorization, and vulnerabilities**.
+- [ ] Reviewed scan detection mechanisms and false-positive handling.
+- [ ] Identified unexpected ports to close, restrict by source, or protect further.
+- [ ] Re-verified after changes and archived evidence per procedure.
 
-**Kết luận học thuật:** port scanning cung cấp một lát cắt về **dịch vụ có thể tiếp cận từ một điểm mạng**. Giá trị lớn nhất của kỹ thuật không nằm ở số lượng cổng được liệt kê, mà ở việc dùng kết quả để đối chiếu thiết kế phân đoạn, firewall, VPN, cloud policy và tình trạng dịch vụ; từ đó giảm đường tấn công, phát hiện sai lệch và duy trì kiến trúc mạng an toàn.
+**Academic conclusion:** port scanning provides a slice of **services reachable from a network vantage point**. Its greatest value lies not in the number of ports listed, but in using results to validate segmentation design, firewalls, VPNs, cloud policies, and service states—thereby reducing attack paths, spotting drift, and maintaining a secure network architecture.

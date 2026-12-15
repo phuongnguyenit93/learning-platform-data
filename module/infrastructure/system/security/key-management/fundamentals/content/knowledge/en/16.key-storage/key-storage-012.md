@@ -1,204 +1,204 @@
-# Không lưu key trong log – Ngăn rò rỉ vật liệu khóa qua nhật ký và hệ thống quan sát
+# Never Log Keys – Preventing Key Material Leaks Through Logs and Observability Systems
 
-**Không lưu key trong log** là nguyên tắc **không ghi vật liệu khóa mật mã bí mật** — như **DEK, KEK, private key, HMAC key, seed, password pepper, recovery secret** — vào application log, audit log, trace, metrics, bản ghi lỗi, CI/CD output hoặc bất kỳ kênh quan sát nào không được thiết kế để bảo vệ chính vật liệu khóa đó. Thay vì in dữ liệu bí mật, hệ thống cần ghi **sự kiện đã được phân loại, định danh khóa phù hợp, hành động, kết quả, mã lỗi và request/correlation ID**.
+**Never log keys** is the principle of **never writing secret cryptographic key material**—such as **DEKs, KEKs, private keys, HMAC keys, seeds, password peppers, or recovery secrets**—into application logs, audit logs, traces, metrics, error records, CI/CD output, or any observability channel not designed to protect the key material itself. Instead of printing secret bytes, systems must log **classified events, appropriate key identifiers, actions, outcomes, error codes, and request/correlation IDs**.
 
-Trong chương **Key storage** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, quy tắc này gắn trực tiếp với toàn bộ vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy khóa**, đồng thời kết nối mật mã đối xứng, bất đối xứng, chữ ký số, **KMS/HSM**, envelope encryption, kiểm soát truy cập và kiểm toán.
+Within the **Key storage** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this rule applies directly across the entire lifecycle—**generation → provisioning → storage → usage → rotation → revocation → destruction**—connecting symmetric/asymmetric cryptography, digital signatures, **KMS/HSM**, envelope encryption, access control, and auditing.
 
-> **Điểm mấu chốt:** Một khóa được bảo vệ tốt trong KMS/HSM vẫn có thể bị lộ nếu **bản sao plaintext DEK**, private key nhập khẩu, secret dùng cho MAC hoặc token có quyền ký bị ghi vào log. **Log là nơi lưu dữ liệu có vòng đời, bản sao, quyền truy cập và nhà cung cấp riêng**; không được xem log như một vùng nhớ tạm “chỉ để debug”.
+> **Core takeaway:** Even a key well protected inside a KMS/HSM can still be exposed if **copies of plaintext DEKs**, imported private keys, MAC secrets, or signing-authorized tokens are written to logs. **Logs are data stores with their own lifecycles, replicas, access permissions, and third-party vendors**; never treat logs as temporary "debug-only" scratchpads.
 
-## 1. Vì sao ghi key vào log nguy hiểm?
+## 1. Why Is Logging Keys Dangerous?
 
-Giả sử Billing Service dùng **AES-256-GCM** với một DEK được KMS cấp. Để điều tra lỗi giải mã, developer thêm dòng:
+Suppose Billing Service uses **AES-256-GCM** with a KMS-issued DEK. To debug a decryption error, a developer adds:
 
 ~~~java
-// SAI: có nguy cơ lộ data-encryption key.
+// WRONG: risks exposing the data-encryption key.
 logger.info("Generated DEK: " + java.util.Base64.getEncoder()
         .encodeToString(plaintextDek));
 ~~~
 
-Log có thể được chuyển từ container sang log agent, tập trung tại một hệ thống quan sát, đưa vào dashboard, export sang dịch vụ thứ ba, đính kèm ticket hỗ trợ hoặc tồn tại trong backup trong thời gian dài. **Một lỗi debug trong vài phút có thể tạo nhiều bản sao của khóa**.
+Logs ship from containers to log agents, centralize in observability backends, appear in dashboards, export to third-party services, get pasted into support tickets, and sit in backups for long periods. **A few minutes of debug logging can create countless durable copies of a key.**
 
-Hậu quả không dừng ở bí mật của một request:
+The impact goes beyond one request's confidentiality:
 
-- Nếu đó là **DEK**, ai lấy được khóa và ciphertext tương ứng có thể thử giải mã dữ liệu.
-- Nếu đó là **KEK/wrapping key**, nguy cơ có thể lan sang nhiều DEK được bọc dưới KEK đó.
-- Nếu đó là **private signing key**, người có khóa có thể tạo chữ ký mật mã hợp lệ, buộc hệ thống phải đánh giá lại trust và các chữ ký trong khoảng ảnh hưởng.
-- Nếu đó là **HMAC key/PSK**, bên ngoài có thể tạo MAC hoặc giả mạo một bên biết cùng secret.
-- Nếu đó là **seed hoặc recovery material**, một giá trị có thể tái tạo nhiều khóa khác nhau.
-- Nếu đó là **workload credential/token KMS**, kẻ tấn công có thể gọi API Sign/Decrypt/Unwrap trong phạm vi quyền và thời gian còn hiệu lực, dù không lấy được raw key.
+- If it is a **DEK**, anyone obtaining both the key and corresponding ciphertext can decrypt the data.
+- If it is a **KEK/wrapping key**, exposure can compromise many DEKs wrapped under that KEK.
+- If it is a **private signing key**, holders can mint valid cryptographic signatures, forcing trust re-evaluation and audits of signatures issued in the window.
+- If it is an **HMAC key/PSK**, outsiders can forge MACs or impersonate a secret holder.
+- If it is a **seed or recovery material**, one leaked value can regenerate many keys.
+- If it is a **KMS workload credential/token**, attackers can call `Sign`/`Decrypt`/`Unwrap` APIs within granted permissions and token lifetimes even without raw keys.
 
-### 1.1. Ranh giới bảo mật bị phá vỡ như thế nào?
+### 1.1. How Security Boundaries Break
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng với DEK rõ tạm thời"] --> KMS["KMS/HSM bảo vệ KEK"]
-    APP --> GOOD["Chỉ dùng DEK để mã hóa/giải mã"]
-    APP --> BAD["LỖI: log DEK hoặc KMS response"]
+    APP["App holding temporary plaintext DEK"] --> KMS["KMS/HSM protecting KEK"]
+    APP --> GOOD["Use DEK strictly to encrypt/decrypt"]
+    APP --> BAD["BUG: log DEK or KMS response"]
     BAD --> AGENT["Log agent / stdout / collector"]
     AGENT --> STORE["Log storage, APM, SIEM"]
-    STORE --> BACKUP["Archive, export, backup"]
-    STORE --> USERS["Người xem dashboard / support"]
-    BACKUP --> ATTACKER["Nguy cơ sao chép/chiếm đoạt"]
+    STORE --> BACKUP["Archives, exports, backups"]
+    STORE --> USERS["Dashboard viewers / support"]
+    BACKUP --> ATTACKER["Copy/compromise exposure"]
     USERS --> ATTACKER
 ~~~
 
-**KMS IAM bảo vệ lệnh sử dụng key tại KMS; IAM đó không nhất thiết áp dụng cho các bản sao đã xuất hiện trong log storage.** Nếu developer in raw DEK, một người chỉ có quyền đọc log có thể nhận được bí mật mà họ vốn **không được phép lấy từ KMS**.
+**KMS IAM governs key usage at KMS; that IAM does not extend to key copies written into log storage.** If a developer prints a raw DEK, someone holding only log-read permissions gains a secret they were **never authorized to fetch from KMS**.
 
-### 1.2. Đặc biệt nguy hiểm khi log được sao lưu lâu hơn khóa
+### 1.2. Especially Dangerous Because Logs Often Outlive Keys
 
-Một phiên DEK có thể chỉ tồn tại trong RAM vài mili giây; log chứa DEK có thể lưu **90 ngày hoặc nhiều năm** theo chính sách vận hành. Việc **rotate hoặc disable KEK** sau đó không tự xóa được DEK đã bị lộ trong log.
+A DEK session may live in RAM for milliseconds; logs containing that DEK may be retained for **90 days or years** per operational policy. **Rotating or disabling the KEK** afterward does not erase the DEK already sitting in logs.
 
-**Độ dài khóa không giảm thiểu rủi ro này.** Một AES-256 key bị lộ vẫn là secret đã bị lộ, không phải một khóa an toàn hơn chỉ vì có 256 bit.
+**Key length does not mitigate this risk.** An exposed AES-256 key is a compromised secret—it is not safer because it has 256 bits.
 
-## 2. Phân loại giá trị: cái gì tuyệt đối không log, cái gì cần cân nhắc?
+## 2. Classifying Values: What Must Never Be Logged vs. What Requires Care?
 
-Không phải mọi thông tin liên quan đến khóa đều là **key material**, nhưng cũng không phải mọi metadata đều nên công khai.
+Not everything key-related is **key material**, yet not all metadata should be public either.
 
-| Giá trị | Có nên đưa vào log? | Lý do và hướng thay thế |
+| Value | Should It Be Logged? | Reason and Alternative |
 | --- | --- | --- |
-| **Raw DEK/AES secret** | **Không.** | Có thể trực tiếp giải mã dữ liệu; ghi key ID/version và operation thay thế. |
-| **Raw KEK/master/wrapping key** | **Không.** | Có thể mở nhiều DEK; không export chỉ để debug. |
-| **Private key RSA/ECDSA/Ed25519, PKCS#8 PEM/DER** | **Không.** | Có thể giả mạo chữ ký hoặc giải mã theo key usage. |
-| **HMAC/KMAC key, PSK, password pepper** | **Không.** | Bên nhận có thể giả mạo/xác thực trái phép hoặc thử tấn công vào dữ liệu liên quan. |
-| **Seed, entropy state, recovery shares** | **Không.** | Có thể tạo lại key material; recovery shares thuộc quy trình đặc quyền riêng. |
-| **KMS token, cloud credential, secret manager value** | **Không.** | Không phải key mật mã trong mọi trường hợp, nhưng có thể cấp quyền truy cập KMS/secret. |
-| **Plaintext dữ liệu, password, bearer JWT/session token** | **Không theo mặc định.** | Dữ liệu/credential nhạy cảm, đôi khi cho phép thực thi hành động như người dùng. |
-| **Wrapped DEK/ciphertext** | **Tránh log toàn bộ.** | Không phải DEK rõ, nhưng có thể nhạy cảm, rất lớn và gắn với dữ liệu cá nhân. |
-| **Nonce/IV, tag, salt** | **Không phải secret; vẫn hạn chế.** | Thường được lưu đúng chỗ cùng ciphertext/verifier; log toàn bộ không cần thiết. |
-| **Public key/chứng chỉ** | **Có thể, theo nhu cầu và policy.** | Public key không bí mật; kiểm tra provenance/identity và không log certificate chain vô tội vạ. |
-| **Public-key fingerprint** | **Thường có thể dùng trong audit được bảo vệ.** | Ví dụ SHA-256 trên SPKI DER; không tự chứng minh owner hoặc trust. |
-| **Key ID, alias, material version** | **Có điều kiện.** | Là metadata, có thể tiết lộ tenant, kiến trúc hoặc tên tài sản quan trọng; dùng reference đã phân loại. |
-| **Operation, outcome, reason code, request ID** | **Nên có.** | Hữu ích cho bảo mật/vận hành nếu schema đã được cho phép và không chứa dữ liệu tự do. |
-| **Encryption context/AAD** | **Không log nguyên khối.** | Có thể chứa tenant, object ID và PII; một số KMS cũng ghi context vào audit. |
+| **Raw DEK/AES secret** | **No.** | Directly decrypts data; log key ID/version and operation instead. |
+| **Raw KEK/master/wrapping key** | **No.** | Can unwrap many DEKs; never export merely to debug. |
+| **RSA/ECDSA/Ed25519 private keys, PKCS#8 PEM/DER** | **No.** | Can forge signatures or decrypt per key usage. |
+| **HMAC/KMAC keys, PSKs, password peppers** | **No.** | Recipients can forge/verify illicitly or attack related data. |
+| **Seeds, entropy states, recovery shares** | **No.** | Can regenerate key material; recovery shares belong in privileged workflows. |
+| **KMS tokens, cloud credentials, secret manager values** | **No.** | Even when not crypto keys, they grant access to KMS/secrets. |
+| **Plaintext data, passwords, bearer JWTs/session tokens** | **No by default.** | Sensitive data/credentials enabling user impersonation. |
+| **Wrapped DEKs/ciphertexts** | **Avoid logging whole blobs.** | Not plaintext DEKs, yet potentially sensitive, huge, and tied to personal data. |
+| **Nonces/IVs, tags, salts** | **Non-secret, yet minimize.** | Stored properly alongside ciphertexts/verifiers; unnecessary in logs. |
+| **Public keys/certificates** | **Permitted per need and policy.** | Public keys are non-secret; check provenance/identity and avoid noisy cert-chain dumps. |
+| **Public-key fingerprints** | **Typically safe in protected audits.** | E.g., SHA-256 of SPKI DER; does not prove ownership or trust alone. |
+| **Key IDs, aliases, material versions** | **Conditionally.** | Metadata that can reveal tenants, architecture, or asset names; use classified references. |
+| **Operations, outcomes, reason codes, request IDs** | **Recommended.** | Essential for security/ops under approved schemas free of free-form secrets. |
+| **Encryption context/AAD** | **Never log verbatim.** | May embed tenants, object IDs, and PII; some KMSs log context in audits too. |
 
-**Nguyên tắc phân loại:** phân biệt **bí mật mật mã**, **bí mật xác thực**, **metadata mật mã** và **dữ liệu nghiệp vụ**. Không nên chỉ dùng regex `key` để quyết định: `keyId` thường là định danh; `privateKey` là secret; `apiKey` có thể là credential cần giữ bí mật.
+**Classification principle:** distinguish **cryptographic secrets**, **authentication secrets**, **cryptographic metadata**, and **business data**. Never rely solely on a regex matching `key`: `keyId` is normally an identifier, `privateKey` is a secret, and `apiKey` can be a confidential credential.
 
-### 2.1. Hash khóa rồi log có an toàn không?
+### 2.1. Is Hashing a Key Before Logging Safe?
 
-Không nên mặc định **SHA-256(secretKey)** là phương pháp logging an toàn:
+Do not treat **`SHA-256(secretKey)`** as a safe logging technique by default:
 
-- Nếu bí mật entropy thấp, hash có thể trở thành dữ liệu để **dò ngoại tuyến**.
-- Hash ổn định có thể liên kết hoạt động giữa nhiều tenant hoặc hệ thống ngoài chủ đích.
-- Nếu hàm băm được dùng sai ngữ cảnh hoặc việc tính hash đòi hỏi **export raw key**, hành động đó tự tạo đường lộ.
-- Một fingerprint public key và hash của một **symmetric secret** là hai trường hợp khác nhau.
+- For low-entropy secrets, hashes enable **offline guessing**.
+- Deterministic hashes correlate activity across tenants or systems unintentionally.
+- If hashing requires **exporting a raw key**, the act of hashing introduces an exposure path.
+- Public-key fingerprints and hashes of **symmetric secrets** are fundamentally different cases.
 
-Thay vào đó, log **opaque key reference hoặc inventory ID được cấp sẵn** và giới hạn quyền xem. Với khóa non-exportable, **không export key chỉ để tạo fingerprint**. Khi cần tra cứu dấu vết public key, dùng fingerprint của **biểu diễn public key đã quy định**.
+Instead, log **pre-assigned opaque key references or inventory IDs** and restrict read permissions. For non-exportable keys, **never export keys just to compute fingerprints**. When public-key lookup fingerprints are needed, hash the **canonical public-key representation**.
 
-### 2.2. Vì sao wrapped DEK cũng không nên log tùy tiện?
+### 2.2. Why Wrapped DEKs Should Not Be Logged Arbitrarily Either
 
-Wrapped DEK là **ciphertext bảo vệ một khóa**, thường có thể được lưu cùng bản mã. Nó **không tự là plaintext DEK**. Tuy nhiên:
+A wrapped DEK is **ciphertext protecting a key**, normally safe beside encrypted data. It is **not a plaintext DEK**, yet:
 
-- Log wrapped DEK làm tăng số bản sao vật liệu mã hóa và có thể tiết lộ metadata.
-- Nếu KEK/KMS credential bị compromise sau đó, các bản sao mới có thể trở thành dữ liệu đầu vào để mở DEK.
-- Một số provider blob chứa key reference, context hoặc thông tin liên kết nhạy cảm.
-- Một log lớn chứa wrapped DEK có thể gây tăng chi phí và khó đáp ứng retention/xóa dữ liệu.
+- Logging wrapped DEKs multiplies copies of encrypted key material and can leak metadata.
+- If a KEK or KMS credential later compromises, logged copies become inputs to recover DEKs.
+- Provider blobs may embed key references, contexts, or sensitive bindings.
+- Large wrapped DEK blobs bloat logs and complicate data retention/erasure.
 
-**Hãy log một ID của encrypted object hoặc backup manifest**, không log nguyên wrapped key. Chỉ khi có một quy trình chẩn đoán đặc biệt đã phê duyệt mới cân nhắc thu thập blob vào **kho chứng cứ an toàn** với quyền/retention riêng, không phải log thông thường.
+**Log an identifier of the encrypted object or backup manifest**, not the raw wrapped-key blob. Only under an approved specialized diagnostic procedure should blobs go to a **protected evidence store** with dedicated permissions/retention—never normal logs.
 
-## 3. Những đường rò rỉ trực tiếp và gián tiếp
+## 3. Direct and Indirect Leak Paths
 
-Developer thường kiểm tra `logger.info(secret)` nhưng bỏ sót nhiều đường khác.
+Developers commonly watch for `logger.info(secret)` yet miss many indirect vectors.
 
-### 3.1. Application logs
+### 3.1. Application Logs
 
 ~~~java
-// SAI: println, format, debug đều có thể đi vào log collector.
+// WRONG: println, formatting, and debug logs all reach collectors.
 System.out.println("AES key = " + secretKey);
 logger.fine("KMS result = " + response);
 logger.warning("decrypt failed, dek=" + java.util.Arrays.toString(dek));
 ~~~
 
-Các biến có tên không rõ ràng như `payload`, `credentials`, `material`, `context` cũng có thể chứa secret. **Đừng kỳ vọng tên biến nói cho log framework biết dữ liệu cần che**.
+Innocuous names like `payload`, `credentials`, `material`, and `context` can also hold secrets. **Never expect variable names to tell a logging framework what to redact.**
 
-### 3.2. ToString, JSON serialization và log request/response
+### 3.2. `toString()`, JSON Serialization, and Request/Response Logging
 
 ~~~text
-KHÔNG AN TOÀN:
+UNSAFE:
   log.debug("request={}", entireRequest)
   log.debug("response={}", kmsResponse)
   log.error("failed: " + exception)
   trace.setAttribute("kms.response", serialize(response))
 
-AN TOÀN HƠN:
-  log eventType + keyRef từ registry + operation + result + reasonCode
-  liên kết requestId để điều tra ở hệ thống được phân quyền
+SAFER:
+  log eventType + registry keyRef + operation + result + reasonCode
+  correlate via requestId for authorized investigation systems
 ~~~
 
-Một record/DTO KMS có thể chứa `plaintextDek` lẫn `wrappedDek`. Nếu log object hoặc JSON serialize toàn bộ response, framework có thể xuất nhiều trường hơn developer dự kiến.
+A KMS record/DTO can hold both `plaintextDek` and `wrappedDek`. Logging objects or JSON-serializing full responses lets frameworks dump more fields than intended.
 
-**Không dựa vào `toString()` hiện tại của một thư viện** để bảo đảm an toàn: phiên bản SDK mới có thể thêm fields, thay formatter hoặc hiển thị dữ liệu khác. Quy tắc tốt hơn là **không đưa DTO chứa secret vào logging API ngay từ đầu**.
+**Never rely on a library's current `toString()` implementation** for safety: newer SDK versions can add fields, alter formatters, or expose hidden attributes. Better yet: **never pass secret-holding DTOs into logging APIs at all**.
 
-### 3.3. Exceptions và stack traces
+### 3.3. Exceptions and Stack Traces
 
-Một lỗi có thể làm lộ thông tin qua:
+Failures can leak secrets via:
 
-- `exception.getMessage()` do provider hoặc ứng dụng tạo.
-- `Throwable.toString()`, `printStackTrace()` và logger kèm đối tượng exception.
-- HTTP client exception chứa request body, header hoặc URL.
-- Wrapper exception được xây từ giá trị key hoặc `Base64(secret)`.
-- Error page trả trực tiếp stack trace cho client.
+- `exception.getMessage()` generated by providers or app code.
+- `Throwable.toString()`, `printStackTrace()`, and logger calls passed exception objects.
+- HTTP client exceptions embedding request bodies, headers, or URLs.
+- Wrapper exceptions built from key values or `Base64(secret)`.
+- Error pages returning stack traces directly to clients.
 
-**Không phải mọi stack trace đều chứa secret**; tuy nhiên không thể bảo đảm các thông báo tự do từ SDK/HTTP layer luôn được lọc. Với thao tác chứa key material, nên **ánh xạ lỗi vào reason code được phép** rồi lưu correlation ID để điều tra qua kênh bảo mật chuyên biệt.
+**Not every stack trace contains secrets**, yet you cannot guarantee free-form SDK/HTTP error strings are always sanitized. Around key material operations, **map errors to approved reason codes** and record correlation IDs for investigation via restricted secure channels.
 
-### 3.4. Distributed tracing và APM
+### 3.4. Distributed Tracing and APM
 
-Một số công cụ quan sát tự thu thập:
+Observability agents often auto-capture:
 
-- HTTP request/response body, headers, query strings.
-- Exception events và stack traces.
-- Method arguments hoặc return values do instrumentation thu thập.
-- Span attributes/baggage của giao thức tracing.
-- Thông tin database query, job queue payload hoặc workflow variables.
+- HTTP request/response bodies, headers, query strings.
+- Exception events and stack traces.
+- Method arguments or return values via instrumentation.
+- Tracing span attributes and baggage.
+- Database queries, job queue payloads, or workflow variables.
 
-**Không đặt secret vào span attribute, baggage, metric labels hoặc request tags**. Trace và metrics thường có chính sách truy cập/retention khác application log. Nếu APM tự động bắt body cho endpoint quản lý khóa, cần **cấu hình loại trừ tại nguồn**, không chỉ xóa ở dashboard.
+**Never place secrets into span attributes, baggage, metric labels, or request tags.** Traces and metrics frequently have different access controls and retention than app logs. If APM agents auto-capture bodies on key-management endpoints, **exclude them at the source**—do not rely solely on dashboard masking.
 
-### 3.5. CI/CD, debug và môi trường vận hành
+### 3.5. CI/CD, Debugging, and Operational Environments
 
-Khóa có thể lộ qua:
+Keys can leak via:
 
-- Pipeline bật `set -x`, echo biến môi trường hoặc in output secret manager.
-- Build artifact có chứa `.env`, keystore, private PEM hoặc file config.
-- IaC state/plan output chứa raw secret khi sử dụng sai công cụ.
-- Container logs khi startup dump toàn bộ config.
-- HTTP wire logging của SDK KMS/secret manager.
-- Crash dump, heap dump, debugger snapshot hoặc profiler **không phải log truyền thống nhưng có thể chứa key trong bộ nhớ**.
-- Báo cáo test lỗi in ra expected/actual chứa plaintext key.
+- Pipelines enabling `set -x`, echoing env vars, or printing secret-manager responses.
+- Build artifacts packing `.env`, keystores, private PEMs, or config files.
+- IaC state/plan output containing raw secrets when misused.
+- Container startup logs dumping full configurations.
+- HTTP wire logging inside KMS/secret-manager SDKs.
+- Crash dumps, heap dumps, debugger snapshots, or profilers—**not traditional logs, yet capable of capturing in-memory keys**.
+- Test failure reports printing expected/actual plaintext keys.
 
-**Bật debug có thời hạn không phải cơ chế bảo vệ secret.** Một request debug duy nhất có thể được sao chép đến nhiều hệ thống và tồn tại sau khi tắt debug.
+**Enabling debug logging "temporarily" does not protect secrets.** Even one debug request can replicate across pipelines and outlive the toggle.
 
-## 4. Tư duy đúng: log sự kiện, không log đối tượng bí mật
+## 4. Right Mindset: Log Events, Not Secret Objects
 
-Với KMS/HSM, nhiều câu hỏi vận hành chỉ cần biết:
+With KMS/HSM, most operational questions ask only:
 
-- Workload nào đã gọi API?
-- Key reference nào được sử dụng?
-- Phép toán là `GenerateDataKey`, `DecryptDataKey`, `Sign`, `Rotate` hay `Disable`?
-- Kết quả **thành công, bị từ chối hay lỗi hạ tầng**?
-- Policy/version và thời điểm nào?
-- Incident/request/correlation ID nào để truy tiếp nguồn dữ liệu an toàn?
-- Có dấu hiệu bất thường về tần suất, principal, môi trường hoặc loại dữ liệu không?
+- Which workload called the API?
+- Which key reference was targeted?
+- Was the action `GenerateDataKey`, `DecryptDataKey`, `Sign`, `Rotate`, or `Disable`?
+- Was the outcome **success, denied, or infrastructure failure**?
+- Which policy/version applied, and when?
+- Which incident/request/correlation ID links to authorized data sources?
+- Are there anomalies in rate, principal, environment, or data type?
 
-**Không câu hỏi nào bắt buộc phải in DEK rõ hoặc private signing key vào log.**
+**None of these questions ever requires printing plaintext DEKs or private signing keys into logs.**
 
-### 4.1. Tạo allowlist trường audit
+### 4.1. Creating an Audit Field Allowlist
 
-Một **allowlist** là danh sách trường được phép ghi, thay vì thu nhận mọi trường rồi cố tìm secret để xóa.
+An **allowlist** defines strictly permitted fields upfront, rather than ingesting everything and hunting for secrets to scrub afterward.
 
-| Trường đề xuất | Ví dụ | Yêu cầu |
+| Recommended Field | Example | Requirements |
 | --- | --- | --- |
-| `eventType` | `KEY_OPERATION` | Enum/canonical value do server định nghĩa. |
-| `operation` | `DECRYPT_DATA_KEY` | Không lấy raw operation string từ input chưa kiểm tra. |
-| `outcome` | `DENIED` | Giá trị chuẩn hóa: SUCCESS/DENIED/FAILED. |
-| `reasonCode` | `POLICY_DENIED` | Không chứa exception message tự do. |
-| `actorRef` | `billing-prod-workload` | Từ danh tính đã xác thực, được lọc theo quyền truy cập. |
-| `keyRef` | `billing-kek` | Reference được phê duyệt; có thể pseudonymize tùy phân loại. |
-| `requestId` | UUID do server cấp | Không chứa token, user input hoặc PII. |
-| `policyVersion` | `billing-key-policy-v3` | Giúp truy xuất quyết định khi sự cố. |
-| `timestamp` | ISO-8601 UTC | Dùng đồng hồ có kiểm soát và chuẩn thời gian. |
+| `eventType` | `KEY_OPERATION` | Server-defined enum/canonical value. |
+| `operation` | `DECRYPT_DATA_KEY` | Never accept unchecked raw operation strings from inputs. |
+| `outcome` | `DENIED` | Normalized values: `SUCCESS`/`DENIED`/`FAILED`. |
+| `reasonCode` | `POLICY_DENIED` | Free of arbitrary exception messages. |
+| `actorRef` | `billing-prod-workload` | Derived from authenticated identity, filtered by access level. |
+| `keyRef` | `billing-kek` | Approved reference; pseudonymize if classification requires. |
+| `requestId` | Server-issued UUID | Free of tokens, user inputs, or PII. |
+| `policyVersion` | `billing-key-policy-v3` | Enables tracing authorization decisions during incidents. |
+| `timestamp` | ISO-8601 UTC | Synchronized, governed time source. |
 
-Bản ghi nên **giữ nhất quán schema**, tránh phát sinh tên field tùy ý. Có thể dùng nguồn audit của provider cho hoạt động KMS và audit ứng dụng cho quyền trên dữ liệu, sau đó liên kết bằng **correlation ID an toàn**.
+Keep schemas **consistent** without ad hoc field names. Pair provider-side KMS audits with application-side data-authorization audits, linked via a **safe correlation ID**.
 
-### 4.2. Ví dụ sự kiện được phép
+### 4.2. Example of a Permitted Event
 
 ~~~json
 {
@@ -214,25 +214,25 @@ Bản ghi nên **giữ nhất quán schema**, tránh phát sinh tên field tùy 
 }
 ~~~
 
-**Mẫu trên là dữ liệu giả, không phải log KMS thật.** Nó đủ để xem **dịch vụ nào bị từ chối và do chính sách nào**, đồng thời không chứa key material, encrypted key blobs, request body hay plaintext.
+**The sample above uses synthetic data, not a real KMS log.** It suffices to reveal **which service was denied under which policy**, while containing zero key material, encrypted key blobs, request bodies, or plaintext.
 
-### 4.3. Một event nên có những gì để phân biệt tenant?
+### 4.3. How Should Events Distinguish Tenants?
 
-Trong hệ thống multi-tenant, không nên mặc định ghi tenant ID thật, email hoặc account number vào log. Có thể dùng **opaque tenant reference** hoặc mã phân vùng đã được tổ chức phê duyệt, lưu bản đồ giải mã định danh thật ở hệ có quyền riêng.
+In multi-tenant systems, avoid logging real tenant IDs, emails, or account numbers by default. Log an **opaque tenant reference** or organization-approved partition code, keeping the reverse mapping in an independently protected system.
 
-Nếu một trường key alias có tên chứa **tên khách hàng**, việc log alias cũng có thể làm lộ PII. Lúc đó dùng **inventory ID** hoặc resource handle đã được phân loại, không ghi trực tiếp nhãn người dùng đặt.
+If a key alias embeds a **customer name**, logging that alias leaks PII too. Log classified **inventory IDs** or resource handles rather than raw user-chosen labels.
 
-## 5. Java 17: ghi audit an toàn cho thao tác KMS
+## 5. Java 17: Safe Audit Logging for KMS Operations
 
-Ví dụ dưới đây dùng **Java 17** và thư viện chuẩn `java.util.logging`. Nó tập trung vào thiết kế **event có kiểu (typed event) và allowlist field**, tránh truyền KMS response, `byte[]` secret hay exception message vào logger.
+The following **Java 17** example uses `java.util.logging`. It focuses on **typed events and field allowlists**, never passing KMS responses, secret `byte[]` arrays, or exception messages into the logger.
 
-- `Action`, `Outcome`, `Reason`, `KeyPurpose` là enum chỉ có giá trị đã biết.
-- `requestId` do server cấp dưới dạng UUID.
-- `keyRef` trong log là **logical key purpose**, không phải raw key hay endpoint.
-- Adapter `KmsClient` là giao diện giả định: khi triển khai phải dùng SDK và workload identity được cấp quyền.
-- Hàm minh họa **không log KMS data key response**; nó chỉ ghi kết quả hoạt động và xóa mảng DEK tạm sau sử dụng.
+- `Action`, `Outcome`, `Reason`, and `KeyPurpose` are closed enums with known values.
+- `requestId` is a server-generated UUID.
+- `keyRef` logged is a **logical key purpose**, never raw keys or endpoints.
+- `KmsClient` is a placeholder adapter: real deployments use an official SDK and authorized workload identity.
+- The code **never logs KMS data key responses**; it records only operation status and clears the temporary DEK array afterward.
 
-Đây là **đoạn mã có thể biên dịch**, không phải sản phẩm giám sát/audit production: chưa có hệ phân quyền, backend audit chống sửa, persistence, retry hoặc adapter KMS thật.
+This is a **compilable snippet**, not a production monitoring/audit platform: it lacks RBAC, tamper-resistant audit sinks, persistence, retries, and a real KMS adapter.
 
 ~~~java
 import java.security.SecureRandom;
@@ -258,23 +258,23 @@ public final class SafeKmsLoggingExample {
                   INVALID_RESPONSE, CRYPTO_OPERATION_FAILED }
     enum KeyPurpose { BILLING_DATA_ENCRYPTION, PAYMENT_EVENT_SIGNING }
 
-    // Các trường đều là giá trị điều khiển hoặc reference đã phê duyệt.
-    // Không thêm raw key, plaintext, wrapped key hay exception vào đây.
+    // All fields are controlled values or approved references.
+    // Never add raw keys, plaintext, wrapped keys, or exceptions here.
     record AuditEvent(
             Instant at, UUID requestId,
             Action action, Outcome outcome,
             Reason reason, KeyPurpose keyPurpose) {}
 
-    // Provider API được tích hợp ở nơi khác; không cung cấp key bytes
-    // cho logger. IAM/workload identity phải được enforce ở KMS.
+    // Provider API integrated elsewhere; never pass key bytes
+    // to loggers. IAM/workload identity must be enforced at KMS.
     interface KmsClient {
         DataKey generateDataKey() throws Exception;
     }
 
-    // CHỨA SECRET: tuyệt đối không log/toString/serialize object này.
+    // CONTAINS SECRET: never log/toString/serialize this object.
     record DataKey(byte[] plaintextDek, byte[] wrappedDek) {}
 
-    // Adapter chỉ ném loại này khi provider thật sự từ chối quyền.
+    // Adapter throws this only when the real provider denies access.
     static final class KmsAccessDeniedException extends Exception {}
     static final class InvalidKmsResponseException extends Exception {}
 
@@ -283,8 +283,8 @@ public final class SafeKmsLoggingExample {
 
     static void log(AuditEvent event) {
         Objects.requireNonNull(event);
-        // Allowlist theo kiểu dữ liệu. Không truyền một DTO chứa secret.
-        // Các field enum/UUID/Instant không lấy từ request body tùy ý.
+        // Type-enforced allowlist. Never pass a secret-holding DTO.
+        // Enum/UUID/Instant fields never come from arbitrary request bodies.
         String line = "event=KEY_OPERATION"
                 + " timestamp=" + event.at()
                 + " requestId=" + event.requestId()
@@ -319,7 +319,7 @@ public final class SafeKmsLoggingExample {
                     || reply.wrappedDek().length == 0) {
                 throw new InvalidKmsResponseException();
             }
-            // Không log reply, dek, plaintext hoặc wrapped DEK.
+            // Never log reply, dek, plaintext, or wrapped DEK.
             audit(requestId, Action.GENERATE_DATA_KEY,
                     Outcome.SUCCESS, Reason.OK);
 
@@ -340,14 +340,14 @@ public final class SafeKmsLoggingExample {
             throw new IllegalStateException(
                     "Invalid KMS response; requestId=" + requestId);
         } catch (KmsAccessDeniedException e) {
-            // Không log e.getMessage() hoặc toàn bộ exception từ SDK.
+            // Never log e.getMessage() or full SDK exceptions.
             audit(requestId, Action.ENCRYPT_RECORD,
                     Outcome.DENIED, Reason.POLICY_DENIED);
             throw new SecurityException(
                     "Key operation denied; requestId=" + requestId);
         } catch (Exception e) {
-            // Các lỗi hạ tầng/mật mã được báo bằng mã chuẩn, không
-            // đưa raw exception hoặc KMS response vào logger.
+            // Infrastructure/crypto errors use normalized codes, never
+            // passing raw exceptions or KMS responses to loggers.
             audit(requestId, Action.ENCRYPT_RECORD,
                     Outcome.FAILED, Reason.CRYPTO_OPERATION_FAILED);
             throw new IllegalStateException(
@@ -359,71 +359,71 @@ public final class SafeKmsLoggingExample {
 
     public static void main(String[] args) {
         UUID requestId = UUID.randomUUID();
-        // Demo log sự kiện có kiểu, không có key bytes.
+        // Demo logging typed event without key bytes.
         audit(requestId, Action.GENERATE_DATA_KEY,
                 Outcome.DENIED, Reason.POLICY_DENIED);
 
-        // Không gọi encryptWithKms vì chưa có SDK/adapter KMS thật.
-        // Trong production: authorization theo tenant/object phải
-        // xảy ra trước khi ứng dụng gọi GenerateDataKey.
+        // Do not call encryptWithKms without a real KMS SDK/adapter.
+        // In production: tenant/object authorization must execute
+        // before the app invokes GenerateDataKey.
     }
 
     private SafeKmsLoggingExample() {}
 }
 ~~~
 
-### 5.1. Đọc đúng ví dụ
+### 5.1. Interpreting the Example Accurately
 
-1. **Không log dữ liệu nhạy cảm theo thiết kế:** logger chỉ nhận một `AuditEvent` có các trường enum/UUID/thời gian.
-2. **Không in `DataKey` hoặc DTO KMS:** đây là điểm quan trọng vì `DataKey` chứa raw DEK.
-3. **Không log `Exception` thô:** thay bằng mã kết quả; lỗi trả lên tầng ngoài cũng được chuẩn hóa với request ID.
-4. **Không đưa raw key vào audit**, kể cả khi thao tác thành công.
-5. **Mảng `dek` được điền số 0 trong `finally`:** điều này giảm thời gian lưu trên mảng đó, **không chứng minh mọi bản sao trong JVM/provider đã bị xóa**.
-6. **DEK vẫn có mặt trong RAM ứng dụng** vì ví dụ minh họa envelope encryption. Nếu chính sách yêu cầu key không rời HSM, kiến trúc phải dùng phép mật mã tại HSM/KMS theo khả năng provider.
-7. **KMS policy và quyền nghiệp vụ nằm ngoài logger:** log an toàn không tự ngăn người có quyền gọi Decrypt/Sign sai mục đích.
+1. **Zero sensitive data logged by design:** logger accepts only an `AuditEvent` composed of enums, UUIDs, and timestamps.
+2. **Never prints `DataKey` or KMS DTOs:** crucial since `DataKey` carries raw DEK bytes.
+3. **Never logs raw `Exception`s:** maps to normalized codes and propagates correlation via request ID.
+4. **Keeps raw keys out of audits** even on successful runs.
+5. **Zeros `dek` in `finally`:** shortens lifetime in that specific array, **without proving all JVM/provider copies were wiped**.
+6. **DEK still enters app RAM** because this models envelope encryption. If policy forbids keys from leaving an HSM, perform operations inside HSM/KMS per provider capability.
+7. **KMS policy and business authorization sit outside the logger:** safe logging alone does not stop authorized callers from misusing `Decrypt`/`Sign`.
 
-**Giới hạn cố ý:** Ví dụ tối giản **không có AAD/encryption context hoặc versioning đầy đủ**; trước khi dùng thật phải bổ sung theo format mã hóa, kiểm tra authorization, key reference/provider version, transaction lưu wrapped DEK và ciphertext, KMS audit correlation và negative tests. Không dùng đoạn mã này như một hệ thống mã hóa hoàn chỉnh.
+**Intentional simplifications:** this minimal example **omits AAD/encryption context and full versioning**; production requires adding your encryption format, authorization checks, key reference/provider versioning, atomic persistence of wrapped DEKs and ciphertexts, KMS audit correlation, and negative tests. Never deploy this snippet verbatim as a complete encryption system.
 
-### 5.2. Cải tiến xử lý exception để tránh phân loại sai
+### 5.2. Improving Exception Handling to Avoid Misclassification
 
-Trong ví dụ, adapter phải chỉ ném `KmsAccessDeniedException` khi nhà cung cấp **thực sự từ chối quyền**, còn phản hồi data key sai định dạng dùng `InvalidKmsResponseException`. **Hệ thống thật phải phân biệt lỗi IAM denied, dữ liệu sai định dạng, KMS timeout, key disabled và GCM tag sai qua các loại lỗi đáng tin do SDK/adapter định nghĩa**; không coi mọi `SecurityException` là AccessDenied.
+Here, the adapter throws `KmsAccessDeniedException` strictly on real provider access denial and `InvalidKmsResponseException` on malformed responses. **Real systems must cleanly separate IAM denials, malformed payloads, KMS timeouts, disabled keys, and invalid GCM tags using explicit SDK/adapter error classes**—never treating every `SecurityException` as `AccessDenied`.
 
-Đồng thời, **không nên mất dấu lỗi khi điều tra**: có thể lưu chẩn đoán có kiểm soát ở một kênh bảo mật chuyên dụng sau khi phân loại và lọc, hoặc tra cứu provider audit bằng correlation ID. Không tự ghi `e.toString()` vào log công khai.
+At the same time, **never lose troubleshooting visibility**: sanitized diagnostics can route to a restricted security channel after classification and filtering, or link to provider audits via correlation IDs. Never dump `e.toString()` into general logs.
 
-### 5.3. Vì sao enum/allowlist tốt hơn generic redaction?
+### 5.3. Why Enum/Allowlist Outperforms Generic Redaction
 
-Nếu logger nhận `Map<String,Object>` tùy ý và cố thay mọi trường tên chứa `secret` bằng `***`, có thể vẫn lộ qua `dataKey`, `material`, `response`, `payload` hoặc tên trường mới của SDK.
+If a logger accepts arbitrary `Map<String, Object>` and tries replacing keys matching `secret` with `***`, leaks still slip through fields named `dataKey`, `material`, `response`, `payload`, or newly added SDK attributes.
 
-**Allowlist theo kiểu dữ liệu ở điểm tạo event** giúp người review biết rõ những gì **có thể** xuất hiện trong log. Redaction ở collector là **lớp phòng vệ bổ sung**, không phải đường bảo vệ duy nhất.
+**Type-level allowlists at event creation** let reviewers verify exactly what **can** appear in logs. Pipeline redaction serves as a **secondary defense layer**, never the sole guard.
 
-## 6. Redaction, masking và kiểm soát ở nhiều lớp
+## 6. Redaction, Masking, and Multi-Layer Controls
 
-Dù ưu tiên **không tạo log chứa secret**, vẫn cần phòng vệ bổ sung vì dependency/SDK/agent có thể xuất dữ liệu ngoài ý muốn.
+Even when prioritizing **never logging secrets**, maintain layered defenses in case dependencies, SDKs, or agents emit unexpected output.
 
-### 6.1. Kiểm soát tại nguồn
+### 6.1. Controls at the Source
 
-- Tạo các helper `auditKeyOperation(...)` có **schema cố định**.
-- Không serialize **KMS request/response** hoặc `SecretKey`, `PrivateKey`, `KeyPair`, `byte[]` secret.
-- Tắt **HTTP body/wire-level logging** cho API có secret, kể cả ở mức DEBUG/TRACE.
-- Không đưa KMS decryption context nguyên khối hoặc plaintext vào event.
-- Bỏ raw secret khỏi `toString()`, `equals()` debug output, exception messages và test failure output.
-- Dùng **classification annotation/taint tracking** nếu nền tảng có hỗ trợ, nhưng không dựa vào annotation là đủ.
-- Hạn chế dump môi trường/config khi service khởi động hoặc khi xảy ra lỗi.
+- Provide `auditKeyOperation(...)` helpers with **fixed schemas**.
+- Never serialize **KMS requests/responses** or `SecretKey`, `PrivateKey`, `KeyPair`, or secret `byte[]` values.
+- Disable **HTTP body/wire-level logging** on secret-bearing APIs—even at DEBUG/TRACE levels.
+- Never dump raw KMS decryption contexts or plaintext into events.
+- Strip raw secrets from `toString()`, debug `equals()` output, exception messages, and test failure output.
+- Use **classification annotations/taint tracking** where supported, without relying on annotations alone.
+- Restrict environment/config dumps during service startup or error handling.
 
-### 6.2. Kiểm soát trong pipeline log
+### 6.2. Controls in the Log Pipeline
 
-- Redact fields nhạy cảm trước khi **xuất qua mạng** nếu có thể.
-- Dùng log forwarder/collector có chính sách **lọc body, header, query, environment**.
-- Mã hóa đường truyền đến collector, mã hóa lưu trữ và tách quyền xem.
-- Áp giới hạn export, download, chia sẻ dashboard và quyền API log storage.
-- Thiết lập retention theo độ nhạy cảm; backup, archive và bản sao ở dịch vụ thứ ba cũng thuộc phạm vi.
-- Có cơ chế kiểm tra sample log đã được phép và cảnh báo khi xuất hiện dấu hiệu key leak.
+- Redact sensitive fields **before network egress** wherever possible.
+- Configure log forwarders/collectors to **strip bodies, headers, queries, and environments**.
+- Encrypt log transport and storage, and isolate read permissions.
+- Restrict exports, downloads, dashboard sharing, and log-storage APIs.
+- Set retention per sensitivity; backups, archives, and third-party sinks stay in scope.
+- Inspect permitted sample logs and alert on signs of key leaks.
 
-**Một regex redaction không thể đảm bảo lọc mọi kiểu secret**: khóa có thể có nhiều encoding, bị cắt dòng, chia chunks, nén hoặc trộn vào stack trace. Phát hiện ở pipeline chỉ là **defense in depth**.
+**Regex redaction alone cannot catch every secret shape**: keys vary in encoding, wrap across lines, split into chunks, compress, or embed inside stack traces. Pipeline scrubbing is **defense in depth** only.
 
-### 6.3. Masking không đồng nghĩa an toàn tuyệt đối
+### 6.3. Masking Does Not Equal Absolute Safety
 
-Các kiểu log sau vẫn nên tránh:
+Avoid patterns like:
 
 ~~~text
 key=abcd****************
@@ -434,105 +434,105 @@ base64(secret)=...
 hex(secret)=...
 ~~~
 
-Một prefix/suffix của secret cũng có thể giảm không gian tìm kiếm, làm lộ cấu trúc hoặc liên kết đối tượng. **Không có lý do vận hành thông thường để in một phần raw KEK/DEK/private key**. Nếu cần phân biệt khóa, dùng **opaque key ID** do registry cấp và phân quyền truy cập metadata đó.
+Even prefixes/suffixes shrink search spaces, leak structure, or link objects. **There is no ordinary operational reason to log partial raw KEKs/DEKs/private keys.** To identify keys, log **registry-issued opaque key IDs** and restrict metadata access.
 
-## 7. KMS/HSM và các API dễ làm lộ dữ liệu trong log
+## 7. KMS/HSM and APIs Prone to Log Leakage
 
-### 7.1. GenerateDataKey hoặc giải bọc DEK
+### 7.1. `GenerateDataKey` or DEK Unwrapping
 
-Một số API KMS có thể trả về đồng thời:
+KMS APIs may return simultaneously:
 
-- **Plaintext data key** cho ứng dụng sử dụng tạm thời.
-- **Encrypted/wrapped data key** để lưu theo bản mã.
-- Metadata như key ID, thuật toán hoặc context.
+- **Plaintext data key** for temporary application use.
+- **Encrypted/wrapped data key** for storage alongside ciphertext.
+- Metadata such as key ID, algorithm, or context.
 
-**Không log toàn bộ response** chỉ vì muốn kiểm tra xem API có hoạt động. Ghi `operation=GenerateDataKey`, logical key purpose, result, request ID và thời gian là đủ cho phần lớn trường hợp.
+**Never log the entire response** just to verify the API works. Logging `operation=GenerateDataKey`, logical key purpose, outcome, request ID, and timestamp suffices in nearly all cases.
 
-Nếu cần kiểm tra độ dài DEK, log **kết quả validation** (`KEY_LENGTH_VALID`/ `INVALID_KEY_LENGTH`) thay vì bytes khóa.
+To check DEK length, log the **validation result** (`KEY_LENGTH_VALID` / `INVALID_KEY_LENGTH`), not key bytes.
 
-### 7.2. ImportKeyMaterial, BYOK và secure backup
+### 7.2. `ImportKeyMaterial`, BYOK, and Secure Backups
 
-Với **BYOK** hoặc key import, request/response có thể liên quan:
+With **BYOK** or key imports, requests/responses involve:
 
 - Wrapped key material.
-- Wrapping public key và import parameters.
-- Import token hoặc credential.
-- HSM recovery data, backup blob hoặc attestation.
+- Wrapping public keys and import parameters.
+- Import tokens or credentials.
+- HSM recovery data, backup blobs, or attestations.
 
-Không mặc định tất cả các đối tượng trên đều cùng mức bí mật; **nhưng không log raw blob hoặc token khi chưa được phân loại và phê duyệt**. Đặc biệt không xuất private/KEK từ HSM chỉ để khắc phục lỗi import.
+Not all carry identical secrecy, **yet never log raw blobs or tokens without classification and approval**. Never export private keys or KEKs from an HSM just to debug import failures.
 
-Một audit event nên ghi **import request ID, target key ref, actor, policy/approval và result**; dữ liệu gói nhập khóa phải ở kênh chuyển an toàn theo quy trình nhà cung cấp.
+Audit events should record **import request ID, target key ref, actor, policy/approval, and outcome**; key-wrapping payloads travel strictly through provider-defined secure channels.
 
-### 7.3. Sign và Verify
+### 7.3. `Sign` and `Verify`
 
-Một KMS/HSM có thể cho phép **Sign** mà không bao giờ xuất private key. Tuy nhiên:
+A KMS/HSM can execute **`Sign`** without ever exporting private keys. Still:
 
-- Không log **private key bytes** hoặc signing seed.
-- Hạn chế log **message được ký** nếu nó chứa PII, token hoặc dữ liệu giao dịch nhạy cảm.
-- Có thể log **artifact digest/reference, release ID, signer key ID, workflow ID và status** theo policy; digest của dữ liệu ít entropy/nhạy cảm cũng cần đánh giá.
-- Không log toàn bộ JWT access token: token có thể là **bearer credential**.
-- Tại verifier, lưu bằng chứng **đã xác minh chữ ký và kiểm tra issuer/audience/permission** thay vì toàn bộ payload riêng tư.
+- Never log **private key bytes** or signing seeds.
+- Avoid logging **signed messages** if they hold PII, tokens, or sensitive transaction data.
+- Log **artifact digests/references, release IDs, signer key IDs, workflow IDs, and statuses** per policy; evaluate digests of low-entropy sensitive inputs too.
+- Never log full JWT access tokens—tokens act as **bearer credentials**.
+- At verifiers, record **signature verification and issuer/audience/permission checks** rather than full private payloads.
 
-**HSM non-exportable key không loại trừ rủi ro lạm dụng quyền Sign.** Nếu log KMS chỉ có `Sign=SUCCESS` mà không gắn với workflow và actor được phép, khó điều tra một chữ ký không hợp lệ về mặt nghiệp vụ.
+**Non-exportable HSM keys do not remove `Sign` abuse risk.** If KMS logs say only `Sign=SUCCESS` without workflow and authorized actor bindings, investigating invalid business signatures becomes difficult.
 
-### 7.4. Encryption context và log tự động của provider
+### 7.4. Encryption Context and Automatic Provider Logging
 
-Một số dịch vụ KMS đưa **encryption context** vào audit hoặc metadata quan sát. Vì vậy không đặt **password, raw DEK, API token, nội dung hóa đơn, thông tin thẻ hoặc dữ liệu cá nhân không cần thiết** vào context.
+Many KMS services copy **encryption context** into audit logs or observability metadata. Never place **passwords, raw DEKs, API tokens, invoice contents, card numbers, or unnecessary personal data** into context.
 
-AAD hoặc encryption context thường phục vụ **ràng buộc ngữ cảnh**, không phải kênh bí mật. Chỉ đặt những tham số cần thiết và đủ an toàn nếu bị quan sát theo chính sách logging của provider.
+AAD and encryption context serve **context binding**, not secret transport. Include only fields needed and safe under provider logging policies.
 
-## 8. Vai trò của application authorization và tenant isolation
+## 8. Role of Application Authorization and Tenant Isolation
 
-Một hệ thống không log key vẫn có thể **dùng key sai**. Cần kết hợp:
+An application that never logs keys can still **misuse keys**. Combine:
 
 ~~~mermaid
 flowchart TD
-    REQUEST["Request từ user / workload"] --> AUTHN["Xác thực danh tính"]
-    AUTHN --> AUTHZ["Authorization tenant/object và purpose"]
-    AUTHZ --> POLICY["Chọn key reference được phê duyệt"]
-    POLICY --> KMS["KMS/HSM kiểm tra IAM và trạng thái key"]
-    KMS --> CRYPTO["AEAD Decrypt / Sign đúng giao thức"]
+    REQUEST["User / workload request"] --> AUTHN["Authenticate identity"]
+    AUTHN --> AUTHZ["Tenant/object and purpose authorization"]
+    AUTHZ --> POLICY["Select approved key reference"]
+    POLICY --> KMS["KMS/HSM checks IAM and key state"]
+    KMS --> CRYPTO["Protocol-compliant AEAD Decrypt / Sign"]
     AUTHZ --> EVENT["Audit allowlist: actorRef, keyRef, operation, outcome"]
     KMS --> EVENT
-    CRYPTO --> RESULT["Trả kết quả đã được cấp quyền"]
-    EVENT --> LOGSTORE["Audit store được bảo vệ"]
+    CRYPTO --> RESULT["Return authorized result"]
+    EVENT --> LOGSTORE["Protected audit store"]
 ~~~
 
-### 8.1. Vì sao chỉ log key ID chưa đủ để điều tra?
+### 8.1. Why Logging Key IDs Alone Cannot Support Investigations
 
-Giả sử KMS cho Billing Service quyền Decrypt trên một KEK dùng chung. Log ghi `Decrypt=SUCCESS, keyId=billing-kek`, nhưng không biết **caller của API có thực sự được đọc invoice của tenant A không**.
+Suppose KMS grants Billing Service `Decrypt` on a shared KEK. Logs show `Decrypt=SUCCESS, keyId=billing-kek`, without revealing **whether the API caller was truly permitted to read Tenant A's invoice**.
 
-Do đó cần **audit ứng dụng tại điểm authorization** và liên kết với **audit KMS**. Nhưng việc ghi thêm tenant/object phải tuân thủ **phân loại dữ liệu**; không vì muốn điều tra mà in nguyên bản ghi hóa đơn.
+Correlate **application authorization audits** with **KMS audits**. Yet respect **data classification**: never print full invoice records just for investigation convenience.
 
-### 8.2. Không lấy metadata audit từ user input chưa xác thực
+### 8.2. Never Take Audit Metadata from Unverified User Input
 
-Nếu caller truyền `keyId`, `tenant`, `reasonCode` hoặc `actor` tùy ý, log có thể bị:
+If callers freely pass `keyId`, `tenant`, `reasonCode`, or `actor`, logs suffer:
 
-- **Log injection:** chèn newline hoặc control characters để giả sự kiện.
-- **Misattribution:** giả một principal khác.
-- **High-cardinality abuse:** tạo hàng triệu labels/tags trong metrics.
-- **Metadata leakage:** nhúng secret/PII vào trường mà hệ thống cho phép log.
+- **Log injection:** injecting newlines or control characters to forge log entries.
+- **Misattribution:** impersonating another principal.
+- **High-cardinality abuse:** spawning millions of metric labels/tags.
+- **Metadata leakage:** smuggling secrets/PII into logged fields.
 
-Nên lấy **actor từ session/workload identity được xác thực**, key reference từ registry/config đáng tin và event type từ enum. Trường văn bản cần kiểm tra định dạng/độ dài và chuẩn hóa trước khi log.
+Derive **actors from verified session/workload identities**, key references from trusted registries/configs, and event types from closed enums. Validate formats/lengths and normalize any string fields before logging.
 
-## 9. Không log key trong toàn bộ vòng đời khóa
+## 9. Never Logging Keys Across the Full Lifecycle
 
-| Giai đoạn | Bẫy logging thường gặp | Cách ghi nhận an toàn |
+| Stage | Common Logging Trap | Safe Logging Practice |
 | --- | --- | --- |
-| **Generate** | In bytes khóa, seed, entropy source state, response của KMS. | Key ref, thuật toán, purpose, actor, result, creation event ID. |
-| **Register/Provision** | Ghi request bao gồm private key import hoặc credential. | Registration ID, key type, ownerRef, provenance verification result. |
-| **Store** | Dump file keystore, secret manager value, backup key blob. | Storage reference đã phân quyền, custody status, policy ID. |
-| **Use** | Log DEK rõ, plaintext, signed payload, raw MAC secret. | Operation, key ref, outcome, request ID, policy decision. |
-| **Rotate** | In cả key cũ/mới để so sánh bytes. | Old/new **key IDs/versions**, predecessor link, approval, result. |
-| **Retire/Revoke** | Ghi token/private material khi điều tra sự cố. | Affected key refs, trust decision, reason code, thời điểm. |
-| **Backup/DR** | Log HSM backup blob, escrow share, recovery credential. | Backup reference, restore test status, approvers, key version coverage. |
-| **Destroy** | Xuất key lần cuối để “chứng minh đã xóa”. | Destruction event, evidence reference, dependencies checked. |
+| **Generate** | Printing key bytes, seeds, entropy states, KMS responses. | Key ref, algorithm, purpose, actor, outcome, creation event ID. |
+| **Register/Provision** | Logging import requests holding private keys or credentials. | Registration ID, key type, ownerRef, provenance check outcome. |
+| **Store** | Dumping keystores, secret-manager values, backup key blobs. | Scoped storage reference, custody state, policy ID. |
+| **Use** | Logging plaintext DEKs, plaintext data, signed payloads, raw MAC secrets. | Operation, key ref, outcome, request ID, policy decision. |
+| **Rotate** | Printing old and new keys to compare bytes. | Old/new **key IDs/versions**, predecessor link, approval, outcome. |
+| **Retire/Revoke** | Logging tokens/private material during incident debugging. | Affected key refs, trust decision, reason code, timestamp. |
+| **Backup/DR** | Logging HSM backup blobs, escrow shares, recovery credentials. | Backup reference, restore test status, approvers, key-version coverage. |
+| **Destroy** | Exporting key one last time to "prove deletion." | Destruction event, evidence reference, verified dependencies. |
 
-**Không có giai đoạn nào đòi hỏi log raw secret để chứng minh thành công.** Việc xác minh khóa được tạo/hủy đúng cần bằng chứng từ nguồn có thẩm quyền, phép thử có kiểm soát, attestation nếu có hỗ trợ hoặc audit của provider — không phải bản sao key bytes.
+**No lifecycle stage ever requires logging raw secrets to prove success.** Verifying creation or destruction relies on authoritative provider evidence, controlled operational tests, supported attestations, or provider audits—never logged key bytes.
 
-### 9.1. Key ID, version và predecessor
+### 9.1. Key IDs, Versions, and Predecessors
 
-Một inventory tốt nên lưu:
+A solid inventory tracks:
 
 ~~~text
 keyFamily = billing-kek
@@ -544,178 +544,178 @@ ownerRef = billing-security
 dependencyIndexRef = billing-dek-catalog
 ~~~
 
-Tất cả là **metadata minh họa**, không phải vật liệu khóa. Audit có thể ghi version/predecessor theo quyền xem được phê duyệt, giúp tìm ciphertext còn phụ thuộc v3 mà **không in raw KEK**.
+All of these are **illustrative metadata**, not key material. Audits can log versions/predecessors under approved read permissions, identifying ciphertexts still tied to v3 **without printing raw KEKs**.
 
-## 10. Khả năng điều tra khi không có raw key trong log
+## 10. Troubleshooting Without Raw Keys in Logs
 
-Một câu hỏi thực tế: “Nếu không log key thì debug lỗi KMS bằng cách nào?”
+A practical question: "Without logging keys, how do we debug KMS failures?"
 
-Cách tiếp cận là **tách các phép kiểm tra có thể quan sát được** khỏi dữ liệu bí mật.
+Separate **observable checks** from secret material.
 
-| Câu hỏi debug | Không cần log | Có thể ghi/kiểm tra |
+| Debug Question | Never Log | Safe to Log / Check |
 | --- | --- | --- |
-| KMS có trả đúng loại DEK? | Plaintext DEK. | Thuật toán, key size validation result, request ID. |
-| Workload có đủ quyền? | Access token hoặc credentials. | Principal ref, key ref, action, IAM decision/error code. |
-| Lỗi do sai context? | Raw context chứa PII/secret. | Context schema version, mismatch reason code, object reference đã lọc. |
-| Lỗi AES-GCM do tag sai? | DEK, plaintext, toàn ciphertext. | Authentication failed, record ID, format version, request ID. |
-| Khóa bị disabled? | Raw key hoặc backup material. | Key ID, lifecycle state từ KMS, timestamp được xác minh. |
-| Rotation chưa đồng bộ? | Cả key bytes cũ/mới. | Old/new key versions, consumer readiness, alias history. |
-| Signing key dùng sai? | Private key hoặc toàn bộ message nhạy cảm. | Signer key ref, workflow, signed artifact reference/digest được phép. |
-| Restore không chạy? | HSM recovery shares hoặc KEK rõ. | Backup ID, restore phase, key-version coverage, error code. |
+| Did KMS return the right DEK type? | Plaintext DEK. | Algorithm, key-size validation status, request ID. |
+| Does the workload hold permissions? | Access tokens or credentials. | Principal ref, key ref, action, IAM decision/error code. |
+| Was context mismatched? | Raw context holding PII/secrets. | Context schema version, mismatch reason code, filtered object ref. |
+| Did AES-GCM fail on tag check? | DEK, plaintext, entire ciphertext. | Authentication failure, record ID, format version, request ID. |
+| Is the key disabled? | Raw keys or backup material. | Key ID, KMS lifecycle state, verified timestamp. |
+| Is rotation out of sync? | Old/new key bytes. | Old/new key versions, consumer readiness, alias history. |
+| Was the signing key misused? | Private key or full sensitive messages. | Signer key ref, workflow, approved artifact reference/digest. |
+| Did restore fail? | HSM recovery shares or raw KEKs. | Backup ID, restore phase, key-version coverage, error code. |
 
-### 10.1. Correlation ID không phải secret
+### 10.1. Correlation IDs Are Not Secrets
 
-Một **request ID ngẫu nhiên và không mang dữ liệu người dùng** có thể liên kết:
+A **random request ID free of user data** links layers:
 
 ~~~text
 Billing app audit:
   requestId=R, operation=DECRYPT_INVOICE, tenantRef=T, outcome=DENIED
 
 KMS provider audit:
-  requestId=R hoặc providerRequestId=P, keyRef=K, action=Decrypt, outcome=DENIED
+  requestId=R or providerRequestId=P, keyRef=K, action=Decrypt, outcome=DENIED
 
 Incident timeline:
   R -> P -> policyVersion -> deployment/change request
 ~~~
 
-**Correlation ID chỉ hữu ích khi được tạo và truyền theo quy ước**; một số provider tự cấp request ID riêng nên cần lưu **mapping an toàn** thay vì giả định KMS sẽ sử dụng request ID từ ứng dụng.
+**Correlation IDs work only when generated and propagated consistently**; some providers assign their own request IDs, so store **safe mappings** rather than assuming KMS reuses application request IDs.
 
-### 10.2. Test và log chuyên dụng
+### 10.2. Dedicated Tests and Test Logs
 
-Khi điều tra lỗi mã hóa, có thể tạo **test vector bằng khóa thử nghiệm riêng, không có giá trị production**, và log giá trị thử nghiệm ở môi trường test cô lập theo chính sách. **Không copy khóa production vào bài test** để tái hiện lỗi.
+When debugging crypto bugs, build **test vectors with synthetic test keys having zero production value**, logging test diagnostics strictly inside isolated test environments per policy. **Never copy production keys into tests** to reproduce failures.
 
-Nếu cần chứng minh tag sai, dùng negative tests thay đổi ciphertext/AAD của dữ liệu giả và xác minh API từ chối. Không biến production log thành một kho dữ liệu có thể dùng để tái hiện toàn bộ bí mật.
+To prove invalid-tag handling, run negative tests flipping bytes in dummy ciphertext/AAD and confirming the API rejects them. Never turn production logs into dumps capable of reconstructing secrets.
 
-## 11. Kiểm soát quyền và vòng đời của chính log
+## 11. Governing Permissions and Lifecycles of Logs Themselves
 
-Log không chỉ cần **lọc trường nhạy cảm**; bản thân hệ thống log phải được bảo vệ.
+Logs need more than **sensitive-field filtering**; the logging infrastructure itself must be secured.
 
-### 11.1. Least privilege và phân tách nhiệm vụ
+### 11.1. Least Privilege and Separation of Duties
 
-| Vai trò | Quyền thường phù hợp | Không nên mặc định có |
+| Role | Typically Suitable Access | Should Not Have by Default |
 | --- | --- | --- |
-| **Developer** | Xem log đã lọc theo ứng dụng/môi trường được phép. | Bulk export toàn bộ audit KMS production hoặc xem secret. |
-| **SRE/on-call** | Phân tích lỗi và metrics, truy cập sự kiện theo incident. | Sửa/xóa audit lịch sử hoặc lấy key material. |
-| **Security incident responder** | Tra cứu audit, đối chiếu KMS và ứng dụng theo sự cố. | Dùng quyền Decrypt/Sign ngoài quy trình. |
-| **KMS administrator** | Quản lý key policy/operation theo phạm vi. | Tự xóa log chứng minh hành động của chính họ. |
-| **Auditor** | Xem bằng chứng đã lọc và lịch sử đầy đủ được bảo vệ. | Truy cập plaintext data hoặc recovery shares. |
-| **Support/third party** | Thông tin vận hành tối thiểu theo hợp đồng. | Raw key, credential, PII hay toàn bộ key inventory. |
+| **Developer** | Read sanitized logs for permitted apps/environments. | Bulk export of all prod KMS audits or raw secret views. |
+| **SRE/on-call** | Analyze errors/metrics; access incident-scoped events. | Alter/delete historical audits or obtain key material. |
+| **Security incident responder** | Query audits, correlate KMS and apps per incident. | Invoke `Decrypt`/`Sign` outside runbooks. |
+| **KMS administrator** | Manage key policies/operations in scope. | Delete logs proving their own actions. |
+| **Auditor** | Read protected sanitized evidence and full history. | Access plaintext data or recovery shares. |
+| **Support/third party** | Minimal operational info per contract. | Raw keys, credentials, PII, or full key inventories. |
 
-**Để điều tra việc một KMS admin lạm dụng quyền, audit phải nằm ngoài khả năng tự ý sửa/xóa của người đó** theo kiến trúc được hỗ trợ. Có thể dùng write-once/immutable retention hoặc export tới môi trường quản trị độc lập, đi cùng cơ chế bảo vệ dữ liệu và kiểm soát thời gian lưu.
+**To investigate KMS admin abuse, audit logs must sit beyond that admin's ability to alter or delete** under supported architecture. Use write-once/immutable retention or export to an independently governed store alongside data protection and retention controls.
 
-### 11.2. Retention, export và backup
+### 11.2. Retention, Exports, and Backups
 
-- Xác định thời gian lưu của application log, audit KMS, tracing, SIEM và bản sao export/backup.
-- Hạn chế ai được tạo **snapshot, export hoặc chia sẻ dashboard**.
-- Khi một log bị phân loại có secret, phải xem **mọi bản sao** theo đường thu thập và retention.
-- Không chỉ đổi permission của logger trong ứng dụng: log cũ có thể đã được nhân bản.
-- Kế hoạch xóa/ẩn bản ghi phải cân bằng **bằng chứng điều tra, legal hold, tuân thủ và giảm thiểu bí mật bị lộ** dưới quy trình được phép.
+- Define retention windows across app logs, KMS audits, traces, SIEMs, and export/backup copies.
+- Restrict who can take **snapshots, exports, or share dashboards**.
+- Once a log is flagged as containing a secret, trace **every copy** across ingestion paths and retention.
+- Never merely tweak logger permissions in the app: older logs already replicated.
+- Erasure/redaction plans must balance **forensic evidence, legal holds, compliance, and secret containment** under approved procedures.
 
-**Không nên “giải quyết rò rỉ” bằng cách xóa toàn bộ audit** khi chưa bảo toàn chứng cứ cần thiết và được security/incident commander phê duyệt. Cách xử lý đúng phải vừa hạn chế truy cập bí mật vừa giữ bằng chứng có giá trị pháp lý/vận hành theo quy định.
+**Never "resolve a leak" by wiping entire audit trails** prior to preserving needed evidence under security/incident-commander approval. Proper handling simultaneously restricts secret exposure and preserves legally/operationally valid evidence.
 
-### 11.3. Metadata vẫn cần bảo mật
+### 11.3. Metadata Remains Sensitive
 
-Dù không lưu raw key, một hệ thống log có thể chứa **key names, IAM principals, trust relationships, đường dẫn backup, tenant references và lịch quay khóa**. Tập hợp metadata đó có thể cung cấp bản đồ tấn công. Cần áp dụng **RBAC/ABAC, giới hạn truy vấn, audit truy cập log, mã hóa at rest/in transit và chính sách export**.
+Even free of raw keys, logs expose **key names, IAM principals, trust relationships, backup paths, tenant references, and rotation schedules**—an attacker roadmap. Apply **RBAC/ABAC, query limits, log-access auditing, encryption at rest/in transit, and export controls**.
 
-## 12. Nếu phát hiện đã log key: quy trình ứng phó
+## 12. If Keys Are Found Logged: Response Workflow
 
-Khi key material có thể đã đi vào log, **không chỉ sửa code rồi đóng ticket**. Xử lý như một sự kiện lộ bí mật cần đánh giá.
+Once key material may have entered logs, **never merely patch code and close the ticket**. Treat it as a potential secret exposure requiring assessment.
 
 ~~~mermaid
 flowchart TD
-    DETECT["Phát hiện log có secret"] --> STOP["Ngăn tạo thêm bản sao và hạn chế truy cập"]
-    STOP --> CLASSIFY["Phân loại DEK/KEK/private key/token, tính xác thực"]
-    CLASSIFY --> SCOPE["Xác định key IDs, phiên bản, log pipelines, retention"]
-    SCOPE --> CONTAIN["Cô lập credentials/key usage theo quyết định sự cố"]
-    CONTAIN --> ROTATE["Rotation/revoke và đánh giá dữ liệu/chữ ký bị ảnh hưởng"]
-    ROTATE --> CLEAN["Xử lý log copies, backups và bằng chứng theo chính sách"]
-    CLEAN --> VERIFY["Đối soát KMS audit, inventory, consumer, negative tests"]
-    VERIFY --> REVIEW["Hậu kiểm, sửa logging/SDK/collector"]
+    DETECT["Logged secret detected"] --> STOP["Stop new copies and restrict access"]
+    STOP --> CLASSIFY["Classify DEK/KEK/private key/token and validity"]
+    CLASSIFY --> SCOPE["Identify key IDs, versions, log pipelines, retention"]
+    SCOPE --> CONTAIN["Isolate credentials/key usage per incident decision"]
+    CONTAIN --> ROTATE["Rotate/revoke and assess impacted data/signatures"]
+    ROTATE --> CLEAN["Handle log copies, backups, and evidence per policy"]
+    CLEAN --> VERIFY["Reconcile KMS audits, inventory, consumers, negative tests"]
+    VERIFY --> REVIEW["Postmortem, fix logging/SDK/collectors"]
 ~~~
 
-### 12.1. Bước 1 – Chặn đường lộ và bảo vệ chứng cứ
+### 12.1. Step 1 – Stop the Leak and Preserve Evidence
 
-1. Tắt hoặc sửa logging gây rò rỉ; **không tiếp tục in secret để xác nhận**.
-2. Hạn chế ngay quyền truy cập log chứa secret và đường xuất dữ liệu.
-3. Xác định phạm vi thời gian, ứng dụng, môi trường và các pipeline/collector/bản sao.
-4. Lưu bằng chứng đã được lọc hoặc bảo vệ theo quy trình ứng phó; không paste raw key vào issue, chat hoặc email.
-5. Phân biệt **thông tin thật đã bị lộ** với một key ID/public key hoặc test vector vô hại để đánh giá đúng mức rủi ro.
+1. Disable or fix the leaking logger; **never log the secret again to confirm**.
+2. Immediately restrict read/export access on logs holding the secret.
+3. Scope timestamps, apps, environments, and all pipelines/collectors/replicas.
+4. Preserve sanitized or protected evidence per incident workflow; never paste raw keys into tickets, chats, or emails.
+5. Distinguish **real exposed secrets** from harmless key IDs, public keys, or dummy vectors to gauge true severity.
 
-### 12.2. Bước 2 – Phân tích loại khóa và hậu quả
+### 12.2. Step 2 – Analyze Key Type and Consequences
 
-| Dữ liệu trong log | Rủi ro và hướng xử lý chính |
+| Logged Data | Risk and Primary Action |
 | --- | --- |
-| **DEK rõ** | Xác định ciphertext/dataset liên quan, đánh giá ai truy cập log; thay DEK và re-encrypt khi cần. |
-| **KEK rõ** | Xác định các DEK được wrap và phạm vi ảnh hưởng; đánh giá rotate KEK, rewrap, khả năng DEK đã lộ và re-encrypt. |
-| **Private signing key** | Ngừng Sign bằng key cũ, tạo khóa mới, cập nhật verifier trust, điều tra chữ ký trong khoảng ảnh hưởng. |
-| **HMAC/PSK secret** | Rotate và cập nhật các bên dùng chung, thu hẹp cửa sổ tin cũ, đánh giá khả năng giả mạo. |
-| **Seed hoặc recovery secret** | Đánh giá mọi key có thể được tái tạo từ secret đó; xử lý cùng recovery/backup policy. |
-| **KMS token/credential** | Thu hồi token/identity, kiểm tra KMS audit và quyền Sign/Decrypt/Unwrap đã bị lạm dụng hay chưa. |
-| **Wrapped DEK/ciphertext** | Phân loại dữ liệu và đường decrypt; đánh giá mức độ rò metadata/PII và tính nhạy cảm của blob. |
-| **Key ID/public key không bí mật** | Không tự coi là compromise của key material; đánh giá metadata leakage/trust integrity theo policy. |
+| **Plaintext DEK** | Identify related ciphertexts/datasets and who accessed logs; replace DEK and re-encrypt as needed. |
+| **Plaintext KEK** | Identify wrapped DEKs and blast radius; evaluate rotating KEK, rewrapping, potential DEK exposure, and re-encryption. |
+| **Private signing key** | Stop signing with old key, generate new key, update verifier trust, audit signatures in exposure window. |
+| **HMAC/PSK secret** | Rotate and update sharing parties, tighten old-key acceptance windows, check for forgery. |
+| **Seed or recovery secret** | Evaluate every derivable key; coordinate with recovery/backup policies. |
+| **KMS token/credential** | Revoke token/identity, inspect KMS audits for abused `Sign`/`Decrypt`/`Unwrap`. |
+| **Wrapped DEK/ciphertext** | Classify data and decrypt paths; evaluate metadata/PII leakage and blob sensitivity. |
+| **Non-secret key ID/public key** | Not a key-material compromise by itself; assess metadata leakage/trust integrity per policy. |
 
-**Quan trọng:** **Rewrap cùng DEK dưới KEK mới không bảo vệ được ciphertext cũ nếu DEK đã bị lộ**. Nếu private signing key bị lộ, việc xóa log hoặc xóa private key không tự xóa các chữ ký giả có thể đã được phát hành.
+**Important:** **Rewrapping the same DEK under a new KEK does not protect old ciphertexts if the DEK itself leaked.** If a private signing key leaked, deleting logs or destroying the key does not erase forged signatures already issued.
 
-### 12.3. Bước 3 – Xử lý lịch sử log và backup
+### 12.3. Step 3 – Address Historical Logs and Backups
 
-- Tra cứu ingestion path từ application tới agent, SIEM/APM, archive, dashboard và export.
-- Xác định người/role và bên thứ ba có khả năng tiếp cận log.
-- Hạn chế quyền, xử lý bản sao theo retention và phê duyệt pháp lý/bảo mật.
-- Không tuyên bố secret đã bị xóa hoàn toàn nếu vẫn còn bản sao không kiểm soát.
-- Cập nhật key inventory, incident timeline và audit về key status/rotation.
-- Kiểm tra rằng **key đã bị lộ không còn được dùng cho thao tác mới trái policy**.
+- Trace ingestion paths from applications to agents, SIEM/APM, archives, dashboards, and exports.
+- Identify all users/roles and third parties who could access those logs.
+- Restrict permissions and handle copies per retention and legal/security approvals.
+- Never claim secrets are completely erased while uncontrolled copies remain.
+- Update key inventory, incident timelines, and lifecycle/rotation audits.
+- Verify the **exposed key is no longer used for unauthorized new operations**.
 
-**Rotate key thường quan trọng hơn nỗ lực chỉ xóa dấu vết trong Git/log.** Các bản sao đã được tải xuống có thể không thể thu hồi. Cần đưa giả định này vào phạm vi sự cố và kế hoạch chuyển khóa.
+**Rotating keys usually matters more than scrubbing Git/log traces.** Already-downloaded copies cannot be remotely recalled; assume this in incident scoping and key rollover plans.
 
-### 12.4. Bước 4 – Ngăn lặp lại
+### 12.4. Step 4 – Prevent Recurrence
 
-- Bổ sung **unit/contract tests** bảo đảm logger không nhận secret DTO.
-- Tắt các chế độ HTTP wire/body logging nguy hiểm của KMS SDK.
-- Thêm allowlist events và redaction thứ cấp.
-- Kiểm tra các môi trường có cờ DEBUG/TRACE hoặc dump config.
-- Đào tạo review code: **không log object chứa key material**, kể cả khi `toString()` hiện trông vô hại.
-- Theo dõi sự kiện log key leak từ scanner hoặc DLP được phê duyệt mà không làm thêm bản sao bí mật.
+- Add **unit/contract tests** guaranteeing loggers never accept secret DTOs.
+- Disable hazardous KMS SDK HTTP wire/body logging.
+- Enforce allowlist events plus secondary redaction.
+- Audit environments for DEBUG/TRACE flags or startup config dumps.
+- Train code reviewers: **never log objects holding key material**, even if `toString()` looks harmless today.
+- Monitor secret-leak alerts from scanners or approved DLP without multiplying secret copies.
 
-## 13. Kiểm thử: chứng minh key material không xuất hiện trong log
+## 13. Testing: Proving Key Material Never Enters Logs
 
-Một test đúng hướng không cần lấy khóa production. Nó có thể dùng **sentinel secret giả** hoặc dữ liệu test được tạo có kiểm soát để xác định liệu đường logging có tạo bản sao ngoài ý muốn hay không.
+Proper tests never touch production keys. They inject **synthetic sentinel secrets** or controlled dummy data to detect unintended logging paths.
 
-### 13.1. Các lớp test
+### 13.1. Test Cases
 
-| Bài kiểm tra | Kết quả kỳ vọng |
+| Test | Expected Result |
 | --- | --- |
-| Log thành công `GenerateDataKey` | Có action/outcome/request ID, **không có raw DEK**. |
-| KMS trả error chứa payload nhạy cảm | Lỗi được map thành reason code, không lộ exception text. |
-| GCM tag sai | Log `INVALID_TAG` hoặc reason code tương ứng, không log plaintext/ciphertext toàn bộ. |
-| JSON serialize `KmsResponse` trong log helper | Bị chặn hoặc không có đường gọi vào logger an toàn. |
-| DEBUG/TRACE HTTP client | Không bật body/header logging cho KMS/secret manager. |
-| Request có tenant chứa newline/control chars | Không tạo log injection, trường bị loại/chuẩn hóa. |
-| Một user không có quyền tenant B yêu cầu Decrypt | Application authorization từ chối trước KMS; audit đủ thông tin đã lọc. |
-| Rotate DEK/KEK | Ghi old/new **key refs/versions**, không in bytes hai khóa. |
-| HSM backup/restore | Log status và evidenceRef, không in backup blob/recovery shares. |
-| Crash/exception production | Không đưa secret vào error page, APM hoặc log collector. |
-| CI/CD chạy test lỗi | Không echo `.env`, keystore password, private key hoặc access tokens. |
-| Export log cho support | Chỉ có các fields đã được phép, quyền và retention phù hợp. |
+| Successful `GenerateDataKey` log | Contains action/outcome/request ID, **zero raw DEKs**. |
+| KMS returns error with sensitive payload | Mapped to reason code without leaking raw exception text. |
+| Invalid GCM tag | Logs `INVALID_TAG` or normalized reason code, never full plaintext/ciphertext. |
+| JSON-serializing `KmsResponse` in log helpers | Blocked or structurally impossible via safe logger API. |
+| DEBUG/TRACE HTTP clients | Body/header logging disabled for KMS/secret managers. |
+| Request with tenant containing newlines/control chars | Prevents log injection; fields rejected/normalized. |
+| User unauthorized for Tenant B requests `Decrypt` | App authorization rejects before KMS; sanitized audit logged. |
+| Rotate DEK/KEK | Logs old/new **key refs/versions**, never bytes of either key. |
+| HSM backup/restore | Logs status and `evidenceRef`, never backup blobs/recovery shares. |
+| Production crashes/exceptions | Secrets absent from error pages, APMs, and log collectors. |
+| Failing CI/CD tests | Never echo `.env`, keystore passwords, private keys, or access tokens. |
+| Log exports for support | Contain only approved fields under proper permissions and retention. |
 
-### 13.2. Tư duy kiểm thử phù hợp
+### 13.2. Sound Testing Mindset
 
-Có thể kiểm tra rằng event audit chỉ nhận kiểu **enum/UUID/opaque ref**, đồng thời dùng test dữ liệu giả để xác nhận không phát hiện sentinel trong log capture.
+Enforce that audit events accept only **enums/UUIDs/opaque refs**, and capture test logs to confirm sentinel secrets never appear.
 
-Nhưng **“không tìm thấy secret” không chứng minh tất cả đường rò đều không tồn tại**: secret có thể bị chuyển encoding, split, nén hoặc xuất qua APM/crash dump thay vì log. Cần kết hợp **review cấu trúc code, kiểm tra cấu hình logging agent/SDK, data-flow analysis, threat model và thử tích hợp**.
+Still, **"no secret found" does not prove every leak vector is closed**: secrets can be re-encoded, split, compressed, or shipped to APMs/crash dumps instead of logs. Combine **code reviews, agent/SDK config audits, data-flow analysis, threat modeling, and integration tests**.
 
-**Không bao giờ đưa production key vào bài test chỉ để xác minh redaction**.
+**Never feed production keys into tests merely to verify redaction.**
 
-## 14. Tình huống thực tế: Billing, Payment và Ledger
+## 14. Practical Scenario: Billing, Payment, and Ledger
 
-Một nền tảng gồm:
+A platform runs:
 
-- **Billing Service** dùng AES-GCM với DEK tạm do KMS cấp, KEK trong KMS/HSM.
-- **Payment Service** dùng private key Ed25519 được bảo vệ để ký sự kiện.
-- **Ledger Service** dùng public key từ registry/JWKS/PKI đáng tin để Verify và kiểm tra replay.
+- **Billing Service:** AES-GCM with KMS-issued temporary DEKs and KEKs in KMS/HSM.
+- **Payment Service:** protected Ed25519 private key to sign events.
+- **Ledger Service:** public keys from trusted registry/JWKS/PKI to verify signatures and enforce anti-replay.
 
-### 14.1. Sự cố ở Billing Service
+### 14.1. Billing Service Incident
 
-Developer thêm:
+A developer adds:
 
 ~~~text
 DEBUG kms.generateDataKey response={
@@ -726,104 +726,104 @@ DEBUG kms.generateDataKey response={
 }
 ~~~
 
-Đây là **mẫu minh họa lỗi**, không có secret thật. KMS có thể chỉ cấp `GenerateDataKey` cho Billing workload, nhưng DEK đã được ghi vào log có thể được đọc bởi một nhóm người có quyền log rộng hơn.
+This is an **illustrative flaw** with no real secret. KMS granted `GenerateDataKey` strictly to Billing, yet the DEK landed in logs readable by a much wider audience.
 
-**Cách xử lý:** tắt log response, giới hạn quyền đọc log, đánh giá phạm vi DEK/ciphertext và backup, thay key material cần thiết, re-encrypt nếu DEK thực sự bị lộ và dữ liệu còn cần giữ bí mật, sau đó kiểm thử logging helper mới.
+**Remediation:** turn off response logging, lock down log permissions, scope affected DEKs/ciphertexts/backups, replace needed key material, re-encrypt if DEKs leaked on confidential data, and add tests for the new logging helper.
 
-**Không kết luận rằng rotate KEK là đủ**, vì DEK rõ đã xuất hiện trong log.
+**Never conclude rotating the KEK alone suffices**, since the plaintext DEK itself appeared in logs.
 
-### 14.2. Sự cố ở Payment Service
+### 14.2. Payment Service Incident
 
-Một exception debug chứa `privateKey.getEncoded()` rồi được chuyển thành Base64 và đưa vào stack trace. Nếu private key có thể xuất dạng rõ, **người đọc log có thể lấy vật liệu ký**. Nếu private key non-exportable, lỗi khác có thể xảy ra nhưng **quyền Sign qua KMS vẫn phải được giám sát**.
+A debug exception embedded `privateKey.getEncoded()` encoded as Base64 inside a stack trace. If exportable, **log readers obtain the signing material**. Even if non-exportable, other errors can leak data and **KMS `Sign` permissions still require monitoring**.
 
-**Cách xử lý:** cô lập và thu hồi quyền/key theo quyết định sự cố, phát hành S2, cập nhật Ledger trust, điều tra chữ ký lịch sử, thay logging code để không hề nhận `PrivateKey` hoặc raw `KmsSignResponse` khi không cần.
+**Remediation:** contain and revoke credentials/keys per incident decision, issue S2, update Ledger trust, audit historical signatures, and refactor logging helpers so they never accept `PrivateKey` or raw `KmsSignResponse`.
 
-### 14.3. Sự cố ở Ledger Service
+### 14.3. Ledger Service Incident
 
-Ledger ghi toàn bộ JWT/event body khi Verify thất bại. Dù public key không bí mật, **token hoặc payload có thể mang bearer credential, thông tin tài chính và dữ liệu cá nhân**.
+Ledger logs full JWT/event bodies whenever `Verify` fails. Even though public keys are non-secret, **tokens or payloads may hold bearer credentials, financial records, and personal data**.
 
-**Cách xử lý:** ghi `signatureVerification=FAILED`, issuerRef, eventRef, key ID được phân loại và reason code; không in full token/message. Ngoài Verify, Ledger vẫn cần kiểm tra **issuer, audience, authorization và replay/idempotency**.
+**Remediation:** log `signatureVerification=FAILED`, `issuerRef`, `eventRef`, classified key ID, and reason code—never full tokens/messages. Beyond `Verify`, Ledger must enforce **issuer, audience, authorization, and replay/idempotency**.
 
-### 14.4. Liên kết với key inventory và lifecycle
+### 14.4. Linking to Key Inventory and Lifecycle
 
-Khi phát hiện log chứa secret, **key inventory** cần trả lời:
+When secrets surface in logs, **key inventory** must answer:
 
-1. Key ID/phiên bản nào tương ứng với vật liệu đã bị lộ?
-2. Key được dùng cho **ENCRYPT/DECRYPT, WRAP/UNWRAP, SIGN/VERIFY hay MAC**?
-3. Những ciphertext, wrapped DEK, signed events hoặc backups nào phụ thuộc?
-4. Owner, service và tenant nào chịu trách nhiệm?
-5. Key đang **ACTIVE, RETIRED, DISABLED, REVOKED hay PENDING_DELETION**?
-6. Có thể triển khai successor và cập nhật consumer trust an toàn không?
-7. Những bản sao ở log/archive có được thu hồi hoặc kiểm soát theo mức độ sự cố không?
+1. Which key ID/version matches the exposed material?
+2. Was the key used for **`ENCRYPT`/`DECRYPT`, `WRAP`/`UNWRAP`, `SIGN`/`VERIFY`, or `MAC`**?
+3. Which ciphertexts, wrapped DEKs, signed events, or backups depend on it?
+4. Which owner, service, and tenant hold responsibility?
+5. Is the key **`ACTIVE`, `RETIRED`, `DISABLED`, `REVOKED`, or `PENDING_DELETION`**?
+6. Can a successor roll out and consumer trust update cleanly?
+7. Are copies in logs/archives restricted or cleaned up per severity?
 
-Đây là lý do một bài học về **logging** gắn trực tiếp với **key storage, rotation, revocation, destruction và audit**: log có thể làm sai phạm vi lưu trữ khóa mà KMS/HSM đã được thiết kế để bảo vệ.
+This shows why a lesson on **logging** ties directly into **key storage, rotation, revocation, destruction, and auditing**: logs can silently undo the storage boundaries KMS/HSMs were built to enforce.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Log `plaintextDek` để debug AES | Key có thể giải mã dữ liệu xuất hiện ở nơi nhiều người xem được. | Log key ref/operation/outcome, không raw DEK. |
-| Log toàn bộ `GenerateDataKeyResponse` | Có thể chứa raw DEK lẫn metadata khác. | Typed allowlist events, không serialize SDK response. |
-| Log private signing key hoặc PKCS#8 PEM | Kẻ đọc log có thể tạo chữ ký giả. | KMS/HSM custody và audit Sign theo key ID. |
-| Log HMAC key/PSK hoặc hash của secret | Lộ secret hoặc tạo dữ liệu để liên kết/dò. | Key version/opaque ID, không in bytes/fingerprint secret. |
-| Dùng Base64/hex rồi coi không còn là secret | Encoding đảo ngược được. | Không log cả bản gốc lẫn bản mã hóa. |
-| Dùng regex redact duy nhất tại collector | Bỏ sót format mới, encoding hoặc SDK output. | Ngăn tại source, allowlist, rồi defense in depth. |
-| Log exception kèm request body và header | Secret/token có thể xuất hiện trong stack trace. | Trusted reason codes, correlation ID, kênh chẩn đoán hạn chế. |
-| Bật SDK HTTP wire logging trong production | Lộ key import, credentials, data key responses. | Tắt body/header logging cho đường có secret. |
-| Đặt key material trong tracing span/metrics label | Secret lan vào APM/metrics có retention và quyền khác. | Chỉ ghi metadata đã phân loại, không arbitrary attributes. |
-| Tin rằng wrapped DEK luôn vô hại | Tăng bản sao ciphertext khóa, có thể lộ metadata. | Chỉ lưu wrapped DEK ở kho dữ liệu được thiết kế. |
-| Log nguyên encryption context có PII | Rò tenant/object/customer data. | Context schema tối thiểu, không secret/PII nhạy cảm. |
-| Ghi raw KMS key ID vào dashboard công khai | Rò kiến trúc tài nguyên hoặc tenant naming. | Opaque reference và quyền xem metadata. |
-| Người quản trị KMS có thể xóa audit của mình | Khó phát hiện lạm dụng. | Tách quyền và bảo vệ integrity/retention audit. |
-| Chỉ xóa log cục bộ sau khi lộ DEK | Bản sao có thể tồn tại ở SIEM/APM/archive. | Incident response theo toàn pipeline và rotate key. |
-| Chỉ rotate KEK khi raw DEK đã lộ | Ciphertext cũ vẫn có nguy cơ bị đọc. | Thay DEK, đánh giá re-encrypt theo phạm vi. |
-| Destroy key trước khi kiểm tra backup/dependencies | Mất khả năng phục hồi dữ liệu. | Key inventory, retention, restore drill và approval. |
-| Log test key production trong CI | Secret xuất hiện trong job logs/artifacts. | Test keys riêng và chính sách không echo. |
-| Không log gì để “an toàn tuyệt đối” | Thiếu bằng chứng audit khi có sự cố. | Structured security events không chứa secret. |
-| Tin zeroization của một byte array là đủ | JVM/SDK có thể giữ bản sao khác. | Giảm secret exposure, không log, giảm lifetime và đánh giá runtime. |
+| Logging `plaintextDek` to debug AES | Data-decrypting key exposed to broad log readers. | Log key ref/operation/outcome, never raw DEKs. |
+| Logging full `GenerateDataKeyResponse` | May hold raw DEK alongside metadata. | Typed allowlist events; never serialize SDK responses. |
+| Logging private signing keys or PKCS#8 PEMs | Log readers can forge signatures. | KMS/HSM custody and key-ID-scoped `Sign` audits. |
+| Logging HMAC keys/PSKs or hashes of secrets | Leaks secrets or enables correlation/guessing. | Log key version/opaque ID, never secret bytes/fingerprints. |
+| Thinking Base64/hex makes a secret safe to log | Trivially reversible encodings. | Log neither raw nor encoded forms. |
+| Relying solely on collector regex redaction | Misses new formats, encodings, or SDK outputs. | Prevent at source with allowlists, then defense in depth. |
+| Logging exceptions with request bodies and headers | Secrets/tokens surface in stack traces. | Normalized reason codes, correlation IDs, restricted diagnostics. |
+| Enabling SDK HTTP wire logging in production | Leaks key imports, credentials, data-key responses. | Disable body/header logging on secret paths. |
+| Putting key material into trace spans/metric labels | Spreads secrets into APMs/metrics with broader access. | Log only classified metadata, never arbitrary attributes. |
+| Assuming wrapped DEKs are always harmless to log | Multiplies key-ciphertext copies and leaks metadata. | Persist wrapped DEKs only in designated data stores. |
+| Logging full encryption contexts containing PII | Leaks tenant/object/customer info. | Minimal context schemas free of secrets/sensitive PII. |
+| Printing raw KMS key IDs onto public dashboards | Exposes resource topology or tenant names. | Use opaque references and protect metadata access. |
+| Letting KMS admins delete their own audit logs | Conceals privilege abuse. | Separate privileges and protect audit integrity/retention. |
+| Deleting only local container logs after DEK leak | Copies remain in SIEM/APM/archives. | Full-pipeline incident response and key rotation. |
+| Rotating only KEK after raw DEK logged | Old ciphertexts remain decryptable. | Replace DEKs and re-encrypt within affected scope. |
+| Destroying keys before checking backups/dependencies | Causes unrecoverable data loss. | Key inventory, retention checks, restore drills, approvals. |
+| Logging production test keys in CI | Secrets leak into job logs/artifacts. | Dedicated test keys and strict no-echo rules. |
+| Logging nothing at all "for maximum safety" | Blind during incident investigations. | Structured security events free of secrets. |
+| Assuming zeroing one byte array suffices | JVM/SDK may retain other copies. | Minimize exposure, never log, cut lifetimes, review runtime. |
 
-## 16. Checklist triển khai và câu hỏi tự kiểm tra
+## 16. Implementation Checklist and Self-Check Questions
 
-### 16.1. Checklist dành cho developer, SRE và security
+### 16.1. Checklist for Developers, SREs, and Security
 
-1. Log helper có **schema allowlist** chỉ chứa các trường vận hành được phê duyệt không?
-2. Mọi API **GenerateDataKey, Decrypt, Unwrap, Sign, ImportKeyMaterial** có tránh in full request/response không?
-3. Có đường `toString()`, JSON serialization, exception/log format nào chứa raw secret không?
-4. HTTP wire logs, DEBUG/TRACE và APM body/header capture đã được cấu hình phù hợp chưa?
-5. Có chắc **DEK, KEK, private key, seed, MAC key, PSK, token và recovery material** không thể được đưa vào log theo đường thông thường?
-6. Key ID, version, tenantRef, actorRef và encryption context có được phân loại và giới hạn quyền xem không?
-7. Có dùng **workload identity** và IAM để hạn chế thao tác KMS mà không in credential không?
-8. Ứng dụng có kiểm tra quyền **tenant/object trước khi gọi KMS** không?
-9. Cơ chế mã hóa có dùng **AEAD nonce/tag/AAD đúng**, và failure log chỉ có reason code an toàn không?
-10. Có phân biệt **wrapped DEK** với **plaintext DEK**, không log blob lớn nếu không cần?
-11. Có correlation ID nối **application authorization audit** với **KMS provider audit** không?
-12. Log collector, SIEM, APM, dashboards và export có quyền, mã hóa, retention, audit truy cập phù hợp không?
-13. Quy trình sự cố có thể xác định những bản sao secret đã xuất hiện ở log/backup nào không?
-14. Khi một DEK bị lộ, có kế hoạch **thay DEK/re-encrypt** chứ không chỉ rotate KEK không?
-15. Khi signing private key bị lộ, có kế hoạch **revoke/trust update, điều tra chữ ký và rotate** không?
-16. Trước destruction/crypto-shredding, inventory đã tính đến **key copies trong logs, archives và recovery paths** chưa?
-17. Có negative tests bảo đảm log không chứa test sentinel secret, ngay cả khi KMS lỗi không?
-18. Có owner quản trị logging policy, kiểm tra cấu hình agent/SDK và điều tra alert secret leak không?
+1. Do logging helpers enforce an **allowlist schema** restricted to approved operational fields?
+2. Do all **`GenerateDataKey`, `Decrypt`, `Unwrap`, `Sign`, and `ImportKeyMaterial`** paths avoid printing full requests/responses?
+3. Are `toString()`, JSON serialization, and exception/log formatters guaranteed free of raw secrets?
+4. Are HTTP wire logs, DEBUG/TRACE levels, and APM body/header captures configured safely?
+5. Are **DEKs, KEKs, private keys, seeds, MAC keys, PSKs, tokens, and recovery material** blocked from standard logging paths?
+6. Are key IDs, versions, `tenantRef`, `actorRef`, and encryption contexts classified and access-restricted?
+7. Do **workload identities** and IAM govern KMS access without printing credentials?
+8. Does the app enforce **tenant/object authorization before calling KMS**?
+9. Does encryption use **proper AEAD nonces/tags/AAD**, logging failures only as safe reason codes?
+10. Are **wrapped DEKs** distinguished from **plaintext DEKs**, avoiding unnecessary blob logging?
+11. Do correlation IDs connect **application authorization audits** with **KMS provider audits**?
+12. Do log collectors, SIEMs, APMs, dashboards, and exports enforce proper ACLs, encryption, retention, and access audits?
+13. Can incident workflows trace secret copies across log pipelines and backups?
+14. When a DEK leaks, is there a plan to **replace DEKs/re-encrypt** rather than only rotating KEKs?
+15. When a signing private key leaks, is there a plan for **revocation/trust updates, signature audits, and rotation**?
+16. Before destruction/crypto-shredding, does inventory cover **key copies in logs, archives, and recovery paths**?
+17. Do negative tests verify logs contain zero sentinel secrets, even when KMS throws errors?
+18. Is an owner assigned to govern logging policy, agent/SDK configs, and secret-leak alerts?
 
-### 16.2. Câu hỏi tự kiểm tra
+### 16.2. Self-Check Questions
 
-1. Vì sao một DEK chỉ nằm trong RAM ứng dụng vài mili giây có thể trở thành rủi ro dài hạn nếu bị ghi log?
-2. **Key ID** và **raw KEK/DEK** khác nhau về độ nhạy cảm như thế nào?
-3. Một public key fingerprint có thể log theo điều kiện nào? Vì sao không nên băm raw symmetric key chỉ để log?
-4. **Base64(secret)** có bảo vệ secret khỏi người đọc log không?
-5. Tại sao không nên log toàn bộ `GenerateDataKeyResponse` hoặc `ImportKeyMaterialRequest`?
-6. Nếu không log private key, một developer còn có thể debug lỗi `Sign` bằng những metadata nào?
-7. Vì sao `logger.error("failed", exception)` có thể nguy hiểm trong đường xử lý KMS?
-8. Logging allowlist khác regex redaction ở collector như thế nào?
-9. Tại sao encryption context/AAD có thể **không bí mật** nhưng vẫn không nên ghi nguyên khối vào log?
-10. Một KMS key non-exportable có bảo vệ plaintext DEK đã được ứng dụng in ra log không?
-11. Sau khi raw DEK xuất hiện trong log, chỉ rotate KEK có khiến ciphertext cũ an toàn trở lại không?
-12. Vì sao việc xóa log ở một container không đủ xử lý khi SIEM/APM đã thu nhận secret?
-13. Hệ thống còn cần audit gì nếu tuyệt đối không ghi key material?
-14. Sự kiện Verify chữ ký hợp lệ có tự chứng minh người ký được phép thao tác và event không bị replay không?
-15. Key inventory cần ghi những metadata nào để đánh giá phạm vi ảnh hưởng khi key lộ qua log?
-16. Vì sao phải giữ audit khỏi khả năng sửa/xóa của người có quyền quản trị KMS?
-17. Các bài test có thể dùng secret test như thế nào mà không chép khóa production vào môi trường CI?
-18. Vì sao retention của log có thể làm thất bại tuyên bố **crypto-shredding** nếu log còn chứa raw key?
+1. Why can a DEK living in app RAM for milliseconds become a long-term risk if logged?
+2. How do **key IDs** and **raw KEKs/DEKs** differ in sensitivity?
+3. Under what conditions can a public-key fingerprint be logged? Why avoid hashing raw symmetric keys for logs?
+4. Does **`Base64(secret)`** protect a secret from log readers?
+5. Why should full `GenerateDataKeyResponse` or `ImportKeyMaterialRequest` objects never be logged?
+6. Without logging private keys, which metadata helps developers debug `Sign` failures?
+7. Why can `logger.error("failed", exception)` be dangerous around KMS calls?
+8. How does a logging allowlist differ from collector regex redaction?
+9. Why can encryption context/AAD be **non-secret** yet still unsuitable to log verbatim?
+10. Does a non-exportable KMS key protect a plaintext DEK that the application logged?
+11. After a raw DEK appears in logs, does rotating only the KEK restore security to older ciphertexts?
+12. Why is deleting logs inside one container insufficient once SIEM/APM ingested the secret?
+13. What must systems audit when key material is strictly kept out of logs?
+14. Does a valid signature `Verify` event prove the signer was authorized and the event wasn't replayed?
+15. Which inventory metadata is needed to scope impact when a key leaks via logs?
+16. Why must audit logs remain beyond the edit/delete reach of KMS administrators?
+17. How can tests use dummy secrets without copying production keys into CI?
+18. Why can log retention defeat **crypto-shredding** claims if logs contain raw keys?
 
-**Ghi nhớ:** **Không lưu key trong log** không chỉ là xóa vài câu lệnh `println` mà là **thiết kế toàn bộ pipeline quan sát để không tiếp nhận bí mật mật mã**. Hệ thống vẫn phải có **audit rõ ràng về ai dùng khóa nào, thao tác gì, kết quả ra sao và theo chính sách nào**, nhưng không cần raw DEK, KEK, private key, seed, token hoặc recovery material. Kết hợp **allowlist events, kiểm soát KMS/HSM và quyền IAM, phân quyền dữ liệu, phân loại metadata, kiểm soát log/tracing/CI, rotation, incident response và key inventory** giúp bảo vệ khóa xuyên suốt vòng đời mà vẫn có đủ bằng chứng để điều tra sự cố.
+**Key takeaway:** **Never logging keys** is not merely removing a few `println` statements—it is **engineering the entire observability pipeline to never ingest cryptographic secrets**. Systems still need **clear audit trails of who used which key, which operation ran, the outcome, and under which policy**, without raw DEKs, KEKs, private keys, seeds, tokens, or recovery material. Pairing **event allowlists, KMS/HSM custody, IAM least privilege, data authorization, metadata classification, log/tracing/CI controls, rotation, incident response, and key inventory** protects keys end-to-end while preserving strong forensic evidence.

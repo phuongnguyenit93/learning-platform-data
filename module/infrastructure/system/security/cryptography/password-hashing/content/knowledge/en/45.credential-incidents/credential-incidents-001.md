@@ -1,101 +1,101 @@
-# Phát hiện database leak
+# Database leak detection
 
-Rò rỉ database xảy ra khi dữ liệu trong cơ sở dữ liệu hoặc một bản sao của nó bị truy cập, sao chép hay công khai trái phép. Sự cố có thể bắt đầu từ tài khoản cơ sở dữ liệu bị chiếm quyền, lỗ hổng trong ứng dụng, quyền cloud cấu hình sai, bản sao lưu đặt công khai hoặc một tác vụ xuất dữ liệu bị lạm dụng. Vì vậy, chỉ theo dõi đăng nhập vào máy chủ database là chưa đủ.
+A database leak occurs when data in a database or one of its copies is accessed, copied, or exposed without authorization. An incident can start from a compromised database account, an application vulnerability, misconfigured cloud permissions, a publicly exposed backup, or an abused data export job. Therefore, monitoring logins to the database server alone is not enough.
 
-Trong hệ thống xác thực, bảng người dùng có thể chứa tên đăng nhập, email, password hash, salt, tham số thuật toán, token đặt lại mật khẩu và thông tin phiên. Nếu password hash bị lấy đi, kẻ tấn công có thể thử đoán mật khẩu ngoại tuyến mà không cần gửi yêu cầu đến hệ thống. Salt riêng cho từng mật khẩu và thuật toán băm mật khẩu có chi phí cao như Argon2id giúp làm chậm quá trình đó, nhưng không làm cho dữ liệu đã lộ trở nên vô hại.
+In an authentication system, the users table may contain usernames, emails, password hashes, salts, algorithm parameters, password reset tokens, and session information. If password hashes are stolen, an attacker can attempt offline password guessing without sending requests to the system. Per-password unique salts and high-cost password hashing algorithms such as Argon2id help slow that process down, but they do not render exposed data harmless.
 
-Mục tiêu của phát hiện sự cố là nhận ra hành vi bất thường sớm, xác định dữ liệu và tài khoản có thể bị ảnh hưởng, tìm đường truy cập và giữ lại bằng chứng đủ tin cậy để điều tra. Cần phân biệt ba mức độ: có dấu hiệu truy cập trái phép, có bằng chứng dữ liệu đã được trích xuất, và có bằng chứng dữ liệu đã bị công khai hoặc chuyển cho bên không được phép. Một truy vấn lạ là tín hiệu cần điều tra, nhưng tự nó chưa chứng minh dữ liệu đã rời khỏi hệ thống.
+The goal of incident detection is to spot anomalous behavior early, identify potentially affected data and accounts, trace the access path, and preserve sufficiently reliable evidence for investigation. It is necessary to distinguish three levels: signs of unauthorized access, evidence that data has been exfiltrated, and evidence that data has been published or transferred to an unauthorized party. A strange query is a signal to investigate, but on its own it does not prove that data has left the system.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện các dấu hiệu truy cập và trích xuất database bất thường.
-- Kết hợp log database với log ứng dụng, danh tính, mạng và dịch vụ cloud.
-- Triage cảnh báo để phân biệt tác vụ hợp lệ với hành vi đáng ngờ.
-- Xác định phạm vi lộ lọt, ưu tiên password hash và dữ liệu phục hồi tài khoản.
-- Thực hiện các bước phát hiện, bảo toàn bằng chứng và cô lập ban đầu.
+- Recognize signs of anomalous database access and exfiltration.
+- Correlate database logs with application, identity, network, and cloud service logs.
+- Triage alerts to distinguish legitimate jobs from suspicious behavior.
+- Determine exposure scope, prioritizing password hashes and account recovery data.
+- Perform initial detection, evidence preservation, and containment steps.
 
-## 1. Xác định những nơi dữ liệu có thể bị lộ
+## 1. Identify where data can be exposed
 
-Phạm vi điều tra phải bao gồm dữ liệu chính và mọi bản sao có thể chứa cùng thông tin. Một database production được bảo vệ tốt vẫn có thể bị lộ qua bản backup, snapshot, replica hoặc file export có quyền truy cập yếu hơn.
+The investigation scope must include the primary data and every copy that may contain the same information. A well-protected production database can still be exposed through a backup, snapshot, replica, or export file with weaker access controls.
 
-| Bề mặt dữ liệu | Ví dụ | Dấu hiệu cần theo dõi |
+| Data surface | Examples | Signals to monitor |
 | --- | --- | --- |
-| Database chính | Bảng users, credentials, sessions | Kết nối từ danh tính hoặc máy chủ lạ; truy vấn đọc hàng loạt; cấp quyền mới |
-| Read replica | Replica phục vụ báo cáo hoặc phân tích | Tài khoản đọc bất thường; lưu lượng đọc tăng mạnh; replica mới được tạo |
-| Backup và snapshot | File dump, snapshot volume, bản backup tự động | Tạo snapshot ngoài lịch; thay đổi quyền chia sẻ; tải xuống số lượng lớn |
-| File export và data lake | CSV, Parquet, object storage, kho phân tích | Tác vụ export mới; ghi file vào bucket lạ; tải file từ bên ngoài |
-| Log và cache | Log truy vấn, cache ứng dụng, bản sao debug | Dữ liệu nhạy cảm xuất hiện trong log; truy cập log hoặc cache trái phép |
+| Primary database | `users`, `credentials`, `sessions` tables | Connections from unfamiliar identities or hosts; bulk read queries; new privilege grants |
+| Read replica | Replicas for reporting or analytics | Unusual reader accounts; sharp spikes in read traffic; newly created replicas |
+| Backups and snapshots | Dump files, volume snapshots, automated backups | Off-schedule snapshot creation; sharing policy changes; large-volume downloads |
+| Export files and data lakes | CSV, Parquet, object storage, analytics warehouses | New export jobs; writing files to unfamiliar buckets; external file downloads |
+| Logs and caches | Query logs, application caches, debug copies | Sensitive data appearing in logs; unauthorized access to logs or caches |
 
-Một số vụ rò rỉ không cần đăng nhập trực tiếp vào database. Ví dụ, kẻ tấn công có thể tìm thấy bucket chứa bản dump được cấp quyền công khai, lấy snapshot qua một danh tính cloud bị chiếm quyền, hoặc truy cập file export trên máy chủ báo cáo. Vì vậy, danh sách tài sản cần giám sát phải được lập từ luồng dữ liệu thực tế: database tạo bản sao ở đâu, ai có thể đọc bản sao đó và dữ liệu được chuyển đến dịch vụ nào.
+Some leaks do not require logging directly into the database. For example, an attacker might find a publicly accessible bucket containing a dump file, retrieve a snapshot through a compromised cloud identity, or access export files on a reporting server. Therefore, the asset inventory for monitoring must be built from actual data flows: where the database creates copies, who can read those copies, and which services receive the data.
 
-## 2. Các tín hiệu cho thấy database có thể đang bị xâm phạm
+## 2. Signals indicating the database may be compromised
 
-Không có một dấu hiệu đơn lẻ nào luôn chứng minh được rò rỉ. Tín hiệu có giá trị nhất thường xuất hiện khi ghép danh tính, hành động, nguồn truy cập, khối lượng dữ liệu và đích đến.
+No single indicator always proves a leak. The highest-value signals usually emerge when correlating identity, action, access source, data volume, and destination.
 
-| Nhóm tín hiệu | Ví dụ quan sát | Ý nghĩa điều tra |
+| Signal group | Observed examples | Investigative significance |
 | --- | --- | --- |
-| Xác thực database | Đăng nhập thành công từ IP, máy chủ hoặc vị trí mới; nhiều lần thất bại rồi thành công; kết nối vào giờ ít hoạt động | Có thể là thông tin đăng nhập bị lộ hoặc một workload lạ |
-| Quyền và danh tính | Tạo user mới; cấp quyền đọc rộng; thêm role; thay đổi quyền của service account | Có thể là bước chuẩn bị để đọc dữ liệu hoặc duy trì quyền truy cập |
-| Truy vấn dữ liệu | Đọc toàn bộ bảng; quét nhiều hàng; truy vấn bảng credentials; dùng lệnh dump, COPY hoặc export ngoài quy trình | Có thể là hành vi thu thập dữ liệu |
-| Lưu lượng và khối lượng | Số hàng trả về, byte truyền ra hoặc số kết nối tăng đột biến | Có thể cho thấy dữ liệu đang được lấy ra; cần đối chiếu với baseline |
-| Hoạt động cloud | Tạo snapshot; đổi chính sách bucket; gọi API liệt kê hoặc tải object; giải mã khóa KMS bất thường | Có thể cho thấy bản sao database đang bị truy cập |
-| Mạng | Database hoặc máy chủ export gửi lượng dữ liệu lớn đến đích chưa được phê duyệt | Có thể là đường truyền dữ liệu ra ngoài |
-| Ứng dụng | Tăng lỗi SQL; mẫu truy vấn thay đổi; dấu hiệu SQL injection; service account phát sinh hành vi khác thường | Có thể là điểm xâm nhập hoặc dấu hiệu ứng dụng bị lạm dụng |
-| Kiểm soát giám sát | Audit log bị tắt; cấu hình ghi log bị sửa; log ngừng đổ về hệ thống tập trung | Có thể là hành vi che giấu hoặc một khoảng trống quan sát nghiêm trọng |
-| Tín hiệu bên ngoài | Khách hàng báo tài khoản bị chiếm; dữ liệu xuất hiện trên diễn đàn hoặc dịch vụ chia sẻ | Có thể xác nhận phạm vi ảnh hưởng, nhưng thường đến muộn |
+| Database authentication | Successful login from a new IP, host, or location; multiple failures followed by success; connections during off-peak hours | May indicate compromised credentials or an unfamiliar workload |
+| Privileges and identities | Creating new users; granting broad read permissions; adding roles; modifying service account permissions | May be preparation for reading data or maintaining persistent access |
+| Data queries | Full-table reads; large row scans; querying the credentials table; using dump, `COPY`, or out-of-process export commands | May indicate data harvesting activity |
+| Traffic and volume | Spikes in rows returned, bytes transferred out, or connection counts | May indicate data is being extracted; must be compared against baseline |
+| Cloud activity | Creating snapshots; changing bucket policies; calling APIs to list or download objects; unusual KMS key decryption | May indicate copies of the database are being accessed |
+| Network | Database or export server sending large data volumes to unapproved destinations | May indicate a data exfiltration path |
+| Application | Rising SQL errors; altered query patterns; SQL injection indicators; service accounts exhibiting unusual behavior | May be the entry point or a sign of application abuse |
+| Monitoring controls | Audit logging disabled; logging configuration modified; logs stop flowing to centralized storage | May indicate tampering to cover tracks or a severe visibility gap |
+| External signals | Customers report account takeovers; data appears on forums or sharing services | May confirm impact scope, but usually arrives late |
 
-Đặc biệt chú ý các bảng và cột liên quan đến xác thực: password hash, salt, thuật toán và phiên bản hash, tham số chi phí, pepper nếu có, token đặt lại mật khẩu, session token, API key và dữ liệu MFA. Không phải tất cả các trường đều có cùng mức độ nhạy cảm. Ví dụ, salt không cần giữ bí mật để password hashing hoạt động đúng, nhưng việc lộ cả hash lẫn salt vẫn tạo điều kiện cho dò đoán ngoại tuyến.
+Pay special attention to authentication-related tables and columns: password hashes, salts, hash algorithms and versions, cost parameters, peppers if used, password reset tokens, session tokens, API keys, and MFA data. Not all fields share the same sensitivity level. For instance, salts do not need to remain secret for password hashing to work properly, yet exposing both hashes and salts still facilitates offline guessing.
 
-### Những chuỗi hành vi đáng chú ý
+### Notable behavioral sequences
 
-Một cảnh báo riêng lẻ có thể là nhiễu. Chuỗi sự kiện liên tiếp thường có độ tin cậy cao hơn:
+A single isolated alert may be noise. A consecutive chain of events usually carries much higher confidence:
 
-1. Một danh tính mới đăng nhập vào database từ máy chủ chưa từng được dùng.
-2. Danh tính đó được cấp thêm quyền đọc hoặc sử dụng role có phạm vi rộng.
-3. Nó đọc lượng lớn hàng từ bảng người dùng hoặc bảng credentials.
-4. Một tác vụ export tạo file trong object storage hoặc snapshot mới.
-5. File được tải xuống, chia sẻ công khai hoặc truyền đến một đích mạng lạ.
+1. A new identity logs into the database from a host never used before.
+2. That identity is granted additional read privileges or uses a broad-scope role.
+3. It reads a large number of rows from the users or credentials table.
+4. An export job creates a file in object storage or a new snapshot.
+5. The file is downloaded, shared publicly, or transmitted to an unfamiliar network destination.
 
-Nếu chuỗi này xuất hiện trong cùng một khoảng thời gian và có cùng danh tính, workload hoặc địa chỉ nguồn, mức độ nghi ngờ tăng đáng kể. Hãy giữ lại mối liên hệ giữa các sự kiện thay vì chỉ lưu từng cảnh báo độc lập.
+If this sequence occurs within the same time window and shares the same identity, workload, or source address, suspicion increases significantly. Preserve the relationships between events rather than storing only independent alerts.
 
-## 3. Thu thập log đủ để phát hiện và điều tra
+## 3. Collect sufficient logs for detection and investigation
 
-Phát hiện tốt phụ thuộc vào việc log trả lời được các câu hỏi: ai thực hiện, từ đâu, vào lúc nào, tác động đến dữ liệu nào, hành động có thành công không và dữ liệu đi đâu.
+Effective detection depends on logs answering: who performed the action, from where, at what time, what data was affected, whether the action succeeded, and where the data went.
 
-| Nguồn log | Trường thông tin hữu ích |
+| Log source | Useful fields |
 | --- | --- |
-| Database audit | Thời gian, user/role, database, client address, application name, session ID, loại hành động, bảng/cột, trạng thái thành công, số hàng hoặc dung lượng nếu hệ thống hỗ trợ |
-| IAM và hệ thống danh tính | Người dùng hoặc service principal, đăng nhập, MFA, token được tạo, role được cấp, thay đổi quyền và thời điểm |
-| Cloud control plane | Tạo/xóa snapshot, thay đổi bucket policy, tải object, tạo replica, thao tác KMS và thay đổi cấu hình audit |
-| Network flow và DNS | Nguồn, đích, cổng, dung lượng, thời gian kết nối, tên miền được truy vấn |
-| Ứng dụng và API | Request ID, user hoặc service gọi API, endpoint, trạng thái, lỗi, query fingerprint và workload thực thi |
-| Hệ thống export/backup | Người yêu cầu, lịch chạy, nguồn dữ liệu, số hàng, kích thước file, vị trí lưu và danh tính tải file |
+| Database audit | Timestamp, user/role, database, client address, application name, session ID, action type, table/column, success status, row count or volume if supported |
+| IAM and identity systems | User or service principal, logins, MFA, tokens issued, roles granted, permission changes, and timestamps |
+| Cloud control plane | Snapshot creation/deletion, bucket policy changes, object downloads, replica creation, KMS operations, and audit configuration changes |
+| Network flow and DNS | Source, destination, port, volume, connection time, queried domain names |
+| Application and API | Request ID, calling user or service, endpoint, status, errors, query fingerprint, and executing workload |
+| Export/backup systems | Requester, schedule, data source, row count, file size, storage location, and downloading identity |
 
-Bật audit cho các hành động nhạy cảm như xác thực, thay đổi quyền, đọc bảng credentials, tạo snapshot, export và thay đổi cấu hình ghi log. Nếu database không ghi được số hàng trả về hoặc byte truyền, hãy kết hợp query audit với metric kết nối, metric I/O, log của ứng dụng và network flow. Đừng giả định rằng log của mọi hệ quản trị cơ sở dữ liệu đều có cùng trường dữ liệu.
+Enable auditing for sensitive actions such as authentication, privilege changes, reading credentials tables, snapshot creation, exports, and logging configuration changes. If the database cannot log rows returned or bytes transferred, combine query audits with connection metrics, I/O metrics, application logs, and network flows. Do not assume that logs from all database management systems provide the same fields.
 
-Đưa log về một nơi tập trung có quyền truy cập tách biệt với database. Giới hạn người có thể sửa hoặc xóa log; bật cảnh báo khi pipeline log ngừng hoạt động; đồng bộ thời gian giữa các hệ thống để có thể dựng timeline. Với sự cố nghiêm trọng, bản log bất biến hoặc được lưu ở tài khoản quản trị độc lập giúp giảm nguy cơ bằng chứng bị sửa cùng lúc với hệ thống bị xâm nhập.
+Ship logs to a centralized location with access permissions separate from the database. Restrict who can modify or delete logs; enable alerts when the log pipeline stops; synchronize clocks across systems so timelines can be reconstructed. For severe incidents, immutable logs or logs stored in an independent administrative account help reduce the risk of evidence being altered alongside a compromised system.
 
-Log cũng có thể trở thành nơi rò rỉ dữ liệu mới. Không ghi password, password hash, token phiên, API key hoặc toàn bộ câu lệnh có tham số nhạy cảm vào log ứng dụng. Ưu tiên ghi query fingerprint, tên bảng, loại hành động, danh tính và metadata cần cho điều tra; che hoặc loại bỏ giá trị tham số. Bảo vệ log theo mức nhạy cảm tương ứng và đặt thời hạn lưu giữ phù hợp với yêu cầu điều tra.
+Logs can also become a new data leak vector. Do not log passwords, password hashes, session tokens, API keys, or full queries containing sensitive parameters in application logs. Prefer logging query fingerprints, table names, action types, identities, and metadata needed for investigation; mask or strip parameter values. Protect logs according to their sensitivity level and set retention periods aligned with investigative requirements.
 
-## 4. Xây dựng quy tắc phát hiện
+## 4. Build detection rules
 
-Trước tiên, lập baseline cho từng workload: danh tính nào thường kết nối, từ máy chủ nào, vào khung giờ nào, đọc những bảng nào và có khối lượng dữ liệu điển hình ra sao. Baseline cần được cập nhật có kiểm soát khi có thay đổi triển khai hoặc tác vụ mới. Không nên cho phép một service account đọc mọi bảng chỉ vì nó đã tồn tại lâu.
+First, establish a baseline for each workload: which identities normally connect, from which hosts, during which hours, which tables they read, and what typical data volumes look like. Baselines must be updated in a controlled manner when deployments or new jobs are introduced. A service account should not be allowed to read every table simply because it has existed for a long time.
 
-Các quy tắc khởi đầu có thể gồm:
+Starter rules may include:
 
-**Đăng nhập thành công từ nguồn mới.** Cảnh báo khi một database principal truy cập từ địa chỉ hoặc workload chưa được phê duyệt, nhất là sau một chuỗi đăng nhập thất bại, ngoài lịch hoạt động thông thường hoặc ngay sau khi thông tin xác thực bị thay đổi.
+**Successful login from a new source.** Alert when a database principal accesses the database from an unapproved address or workload, especially after a series of failed logins, outside normal operating schedules, or shortly after credentials were changed.
 
-**Đọc lượng lớn dữ liệu nhạy cảm.** Cảnh báo khi một principal đọc bảng users hoặc credentials với số hàng, dung lượng hay tần suất vượt baseline. Tăng mức ưu tiên nếu truy vấn đọc nhiều cột, dùng lệnh export hoặc principal đó không thuộc dịch vụ xác thực, báo cáo đã được duyệt.
+**Bulk reads of sensitive data.** Alert when a principal reads the `users` or `credentials` table with row counts, data volume, or frequency exceeding the baseline. Raise priority if the query reads many columns, uses an export command, or the principal does not belong to an approved authentication or reporting service.
 
-**Thay đổi quyền trước khi đọc dữ liệu.** Liên kết sự kiện tạo user, cấp role, đổi quyền hoặc tạo credential mới với các truy vấn đọc dữ liệu xuất hiện ngay sau đó.
+**Privilege changes prior to data reads.** Correlate user creation, role grants, permission changes, or new credential creation with data read queries appearing immediately afterward.
 
-**Snapshot hoặc export ngoài quy trình.** Cảnh báo khi có snapshot, bản dump hoặc file export được tạo ngoài lịch, bởi danh tính lạ, ở vùng lưu trữ mới hoặc với chính sách chia sẻ rộng hơn quy định.
+**Off-process snapshots or exports.** Alert when a snapshot, dump file, or export file is created off-schedule, by an unfamiliar identity, in a new storage location, or with a broader sharing policy than prescribed.
 
-**Truy cập dữ liệu sau khi lấy bản sao.** Kết hợp sự kiện tải object, giải mã KMS, tải snapshot và network egress để phát hiện một bản sao database đang được đưa ra khỏi vùng kiểm soát.
+**Data access after obtaining a copy.** Combine object download events, KMS decryption, snapshot downloads, and network egress to detect a database copy being moved outside the control boundary.
 
-**Mất khả năng quan sát.** Cảnh báo khi audit bị tắt, log sink bị thay đổi, quyền xóa log được cấp hoặc luồng log không gửi dữ liệu trong khoảng thời gian bất thường.
+**Loss of observability.** Alert when auditing is disabled, a log sink is modified, log deletion permissions are granted, or the log stream stops sending data for an abnormal duration.
 
-Ví dụ dưới đây là logic giả mã để diễn đạt một quy tắc đọc dữ liệu nhạy cảm. Tên sự kiện và trường cần được điều chỉnh theo hệ quản trị cơ sở dữ liệu và nền tảng SIEM đang dùng:
+The example below is pseudocode illustrating a rule for reading sensitive data. Event names and fields must be adapted to the database management system and SIEM platform in use:
 
 ~~~text
 IF action IN (SELECT, COPY, EXPORT)
@@ -112,104 +112,104 @@ THEN create_alert(
 )
 ~~~
 
-Ngưỡng phải dựa trên hành vi thực tế. Một hệ thống nhỏ có thể coi vài nghìn hàng là bất thường; một kho phân tích có thể đọc hàng triệu hàng trong một tác vụ hợp lệ. Nếu chỉ dùng một ngưỡng cố định cho mọi môi trường, cảnh báo sẽ hoặc quá nhiều hoặc bỏ sót hành vi đáng ngờ. Hãy kết hợp nhiều thuộc tính: danh tính, nguồn, bảng, thời điểm, khối lượng, đích nhận và thay đổi quyền gần thời điểm đó.
+Thresholds must be based on actual behavior. A small system might consider a few thousand rows anomalous; an analytics warehouse might legitimately read millions of rows in a single job. Using one fixed threshold across all environments will either generate excessive noise or miss suspicious activity. Combine multiple attributes: identity, source, table, timing, volume, destination, and recent privilege changes.
 
-Không cần cảnh báo ở mức cao cho mọi lần đọc bảng users. Dịch vụ đăng nhập có thể cần đọc một bản ghi để xác minh mật khẩu. Hãy phân biệt truy vấn tra cứu theo tài khoản với truy vấn quét hàng loạt; phân biệt service account của ứng dụng với tài khoản quản trị hoặc tài khoản export; và kiểm tra xem tác vụ có ticket, lịch chạy, chủ sở hữu và đích lưu được phê duyệt hay không.
+High-severity alerts are not needed for every read of the `users` table. A login service needs to read a single record to verify a password. Distinguish per-account lookup queries from bulk scans; distinguish application service accounts from administrative or export accounts; and verify whether a job has an approved ticket, schedule, owner, and destination.
 
-## 5. Triage cảnh báo và xác định mức độ sự cố
+## 5. Alert triage and incident severity classification
 
-Khi nhận cảnh báo, người trực cần dựng lại ngữ cảnh trước khi kết luận. Có thể đi theo trình tự sau:
+When an alert fires, the on-call responder must reconstruct context before drawing conclusions. Follow this sequence:
 
-1. **Xác minh danh tính:** principal thuộc người dùng, dịch vụ hay tác vụ tự động nào? Có role kế thừa hoặc quyền vừa được cấp không? Credential có vừa bị xoay vòng, tạo mới hoặc sử dụng từ nơi bất thường không?
-2. **Xác minh nguồn:** IP, máy chủ, container, runner CI/CD hoặc workload có nằm trong danh sách được phép không? Có thay đổi triển khai hoặc bảo trì đã được phê duyệt không?
-3. **Xác minh hành động:** truy vấn chỉ được gửi hay đã chạy thành công? Nó đọc bảng và cột nào? Có bao nhiêu hàng hoặc byte được trả về? Có tạo dump, snapshot hay file export không?
-4. **Tìm đích đến:** dữ liệu được ghi vào bucket, ổ đĩa, replica hay máy chủ nào? Có lượt tải xuống, chia sẻ công khai, KMS decrypt hoặc lưu lượng ra ngoài tương ứng không?
-5. **Mở rộng timeline:** trước truy vấn có đăng nhập bất thường, SQL injection, cấp quyền hoặc thay đổi secret không? Sau truy vấn có hành vi đăng nhập đáng ngờ vào tài khoản người dùng không?
-6. **Ghi lại bằng chứng:** lưu query ID, session ID, principal, nguồn, khoảng thời gian, tên tài sản, log liên quan và người xác minh. Ghi rõ điều đã xác nhận và điều vẫn chưa biết.
+1. **Verify identity:** Which user, service, or automated job does the principal belong to? Are there inherited roles or newly granted permissions? Was the credential recently rotated, created, or used from an unusual location?
+2. **Verify source:** Is the IP, host, container, CI/CD runner, or workload on the allowed list? Was there an approved deployment or maintenance change?
+3. **Verify action:** Was the query merely submitted or did it execute successfully? Which tables and columns did it read? How many rows or bytes were returned? Did it create a dump, snapshot, or export file?
+4. **Trace destination:** Which bucket, disk, replica, or host was the data written to? Are there corresponding downloads, public shares, KMS decryptions, or outbound network traffic?
+5. **Expand timeline:** Prior to the query, were there anomalous logins, SQL injection, privilege grants, or secret changes? After the query, was there suspicious login activity against user accounts?
+6. **Document evidence:** Save the query ID, session ID, principal, source, time range, asset names, related logs, and verifier. Clearly record what has been confirmed and what remains unknown.
 
-Có thể dùng cách phân loại sau để thống nhất phản ứng:
+The following classification can be used to standardize response:
 
-| Mức | Bằng chứng | Hành động |
+| Level | Evidence | Action |
 | --- | --- | --- |
-| Thông tin | Tác vụ hợp lệ có thay đổi nhỏ so với baseline và đã xác minh được chủ sở hữu, lịch chạy, nguồn, đích đến | Ghi nhận lý do, cập nhật baseline nếu thay đổi là hợp lệ |
-| Trung bình | Có đăng nhập hoặc truy vấn bất thường nhưng chưa thấy truy cập thành công vào dữ liệu nhạy cảm hay dấu hiệu trích xuất | Điều tra thêm, tăng giám sát principal và nguồn liên quan |
-| Cao | Truy cập thành công vào lượng lớn dữ liệu nhạy cảm bởi danh tính hoặc workload không được phép; có dấu hiệu tạo bản sao | Kích hoạt quy trình ứng phó, cô lập quyền truy cập và xác định phạm vi dữ liệu |
-| Nghiêm trọng | Có bằng chứng dữ liệu đã được tải ra, chia sẻ công khai hoặc xuất hiện ở nơi không được phép; có thể bao gồm hash và token xác thực | Điều phối incident response, bảo toàn bằng chứng, ngăn truy cập tiếp và đánh giá nghĩa vụ thông báo |
+| Informational | Legitimate job with minor deviation from baseline and verified owner, schedule, source, and destination | Document reason; update baseline if the change is legitimate |
+| Medium | Anomalous login or query observed, but no confirmed successful access to sensitive data or signs of exfiltration | Investigate further; increase monitoring on the related principal and source |
+| High | Successful access to large volumes of sensitive data by an unauthorized identity or workload; signs of copy creation | Activate incident response workflow, isolate access, and scope affected data |
+| Critical | Evidence that data was downloaded, publicly shared, or appeared in an unauthorized location; may include hashes and authentication tokens | Coordinate incident response, preserve evidence, block further access, and assess notification obligations |
 
-Một truy vấn đọc thành công không đồng nghĩa chắc chắn dữ liệu đã bị exfiltrate. Ngược lại, không thấy lưu lượng mạng lớn cũng không đủ để kết luận không có rò rỉ: dữ liệu có thể được lấy qua nhiều lần nhỏ, qua bản snapshot, hoặc qua một dịch vụ cloud khác. Kết luận phải dựa trên nhiều nguồn bằng chứng và nêu rõ giới hạn quan sát.
+A successful read query does not automatically mean data was exfiltrated. Conversely, the absence of large network traffic is not sufficient to conclude no leak occurred: data could be extracted in many small batches, via a snapshot, or through another cloud service. Conclusions must rely on multiple sources of evidence and explicitly state observability limitations.
 
-### Các nguyên nhân hợp lệ dễ tạo cảnh báo giả
+### Common legitimate causes of false positives
 
-Backup, báo cáo định kỳ, ETL, migration, tạo index, khôi phục sau sự cố và kiểm tra hiệu năng đều có thể tạo truy vấn hoặc lưu lượng lớn. Trước khi hạ mức cảnh báo, xác minh đủ các yếu tố: danh tính chạy tác vụ, lịch và ticket, nguồn thực thi, tập dữ liệu được phép, vị trí đầu ra và người sở hữu. Không loại trừ một IP hoặc principal khỏi mọi quy tắc chỉ vì nó từng chạy tác vụ hợp lệ; tài khoản hợp lệ vẫn có thể bị chiếm quyền.
+Backups, scheduled reports, ETL, migrations, index creation, disaster recovery, and performance testing can all generate large queries or high traffic. Before downgrading an alert, verify all factors: executing identity, schedule and ticket, execution source, authorized dataset, output location, and owner. Never exclude an IP or principal from all rules simply because it has run legitimate jobs in the past; valid accounts can still be compromised.
 
-## 6. Ví dụ điều tra một lần đọc dữ liệu bất thường
+## 6. Example investigation of an anomalous data read
 
-Giả sử hệ thống SIEM phát hiện lúc 02:14 một service account tên report-exporter kết nối vào database từ một runner CI chưa từng xuất hiện. Principal này đọc bảng users với khối lượng lớn hơn nhiều so với baseline. Vài phút sau, cloud audit ghi nhận một object mới trong bucket không thuộc quy trình báo cáo; tiếp đó có thao tác giải mã bằng KMS và lượt tải dữ liệu lớn từ một địa chỉ ngoài danh sách cho phép.
+Suppose the SIEM detects at 02:14 that a service account named `report-exporter` connected to the database from a CI runner that had never appeared before. This principal read the `users` table at a volume far above its baseline. A few minutes later, cloud audit logs recorded a new object in a bucket outside the reporting workflow, followed by a KMS decrypt operation and a large download from an address outside the allowlist.
 
-Không nên chỉ nhìn riêng truy vấn SELECT và kết luận database đã bị đánh cắp. Người điều tra cần đối chiếu:
+One should not look solely at the `SELECT` query and conclude the database has been stolen. The investigator must cross-check:
 
-- Runner CI có thuộc pipeline đã được phê duyệt không? Có thay đổi mã nguồn hoặc cấu hình pipeline trước đó không?
-- Credential của report-exporter được cấp cho ai, có được dùng ở workload khác không và gần đây có bị lộ trong log hoặc biến môi trường không?
-- Truy vấn thực tế đọc những bảng và cột nào? Có chứa password hash, token hoặc thông tin cá nhân không?
-- Object được tạo ở bucket nào, ai có quyền đọc, ai đã tải và KMS key nào được sử dụng?
-- Có ticket báo cáo tương ứng không? Tên file, kích thước, thời gian và đích tải có khớp với tác vụ hợp lệ không?
+- Does the CI runner belong to an approved pipeline? Were there recent source code or pipeline configuration changes?
+- Who was the `report-exporter` credential issued to, is it used by other workloads, and was it recently exposed in logs or environment variables?
+- Which tables and columns did the actual query read? Did it include password hashes, tokens, or personal information?
+- In which bucket was the object created, who has read access, who downloaded it, and which KMS key was used?
+- Is there a corresponding reporting ticket? Do the filename, size, timing, and download destination match a legitimate job?
 
-Nếu chủ sở hữu pipeline xác nhận không có tác vụ được duyệt, runner không thuộc hạ tầng công ty và object đã được tải ra ngoài, đây là bằng chứng mạnh về truy cập và trích xuất trái phép. Đội ứng phó cần giữ lại log và metadata của object, vô hiệu hóa hoặc thu hẹp credential bị lạm dụng, chặn đường truyền liên quan, khóa quyền truy cập object và tìm các bản sao khác. Sau đó lập danh sách bảng/cột bị đọc để xác định nhóm người dùng và loại thông tin chịu ảnh hưởng.
+If the pipeline owner confirms there is no approved job, the runner is not part of company infrastructure, and the object was downloaded externally, this constitutes strong evidence of unauthorized access and exfiltration. The response team must preserve logs and object metadata, disable or restrict the abused credential, block the related transfer path, lock down object access, and search for other copies. Then compile the list of read tables and columns to identify affected user cohorts and data types.
 
-Nếu kiểm tra cho thấy runner là một runner mới được triển khai theo ticket hợp lệ, object nằm trong bucket đã phê duyệt và lượt tải do hệ thống báo cáo thực hiện, cảnh báo có thể được đóng sau khi ghi lại bằng chứng xác minh. Baseline chỉ nên cập nhật sau khi chủ sở hữu, lịch chạy và đích lưu được xác nhận.
+If verification shows the runner is newly deployed under a valid ticket, the object resides in an approved bucket, and the download was performed by the reporting system, the alert can be closed after documenting verification evidence. The baseline should only be updated once the owner, schedule, and storage destination are confirmed.
 
-## 7. Hành động ban đầu khi nghi ngờ database leak
+## 7. Initial actions when a database leak is suspected
 
-Ứng phó cần phối hợp giữa đội database, ứng dụng, hạ tầng, bảo mật và chủ sở hữu dữ liệu. Trình tự cụ thể phụ thuộc mức độ sự cố, nhưng các việc sau thường cần được thực hiện sớm:
+Response requires coordination across database, application, infrastructure, security, and data owner teams. The exact sequence depends on incident severity, but the following actions usually need to happen early:
 
-1. **Kích hoạt quy trình sự cố và lập timeline.** Ghi nhận thời điểm phát hiện, cảnh báo gốc, người xử lý, hệ thống liên quan và quyết định đã thực hiện.
-2. **Bảo toàn bằng chứng.** Xuất log audit, IAM, cloud, network và ứng dụng; giữ query ID, snapshot metadata, object metadata và cấu hình quyền. Bảo vệ bản bằng chứng khỏi bị sửa hoặc xóa. Nếu cần cô lập khẩn cấp, ghi lại hành động và thời điểm trước hoặc ngay sau khi thực hiện.
-3. **Chặn đường truy cập bị lạm dụng.** Vô hiệu hóa principal hoặc token bị xâm phạm, thu hẹp quyền, chặn nguồn truy cập và hạn chế egress theo kế hoạch ứng phó. Tránh làm gián đoạn dịch vụ rộng hơn mức cần thiết nếu chưa hiểu quan hệ phụ thuộc.
-4. **Khóa các bản sao bị lộ.** Thu hồi quyền chia sẻ công khai, cô lập bucket hoặc file export, hạn chế truy cập snapshot và replica, đồng thời giữ lại metadata cần cho điều tra.
-5. **Xác định dữ liệu và người dùng bị ảnh hưởng.** Đối chiếu bảng/cột, thời gian truy cập, số hàng, bản sao đã tạo và đích nhận. Phân biệt dữ liệu chỉ có khả năng bị truy cập với dữ liệu có bằng chứng đã được tải ra.
-6. **Xử lý rủi ro thông tin xác thực.** Nếu password hash bị lộ, coi hash của các tài khoản liên quan là đã bị xâm phạm. Đánh giá thuật toán, tham số chi phí, tuổi của hash và việc có lộ pepper hay không; yêu cầu người dùng bị ảnh hưởng đặt mật khẩu mới theo kế hoạch ứng phó. Thu hồi session hoặc token nếu chúng nằm trong dữ liệu bị lộ hoặc có nguy cơ bị sử dụng. Xoay vòng credential dịch vụ và khóa có liên quan.
-7. **Phối hợp thông báo và khôi phục.** Đội phụ trách pháp lý, quyền riêng tư và bảo mật đánh giá nghĩa vụ thông báo theo hợp đồng và quy định áp dụng. Chỉ khôi phục quyền truy cập sau khi đã xử lý nguyên nhân, xác minh cấu hình và tăng giám sát.
+1. **Activate incident response and build a timeline.** Record detection time, original alert, responders, involved systems, and decisions made.
+2. **Preserve evidence.** Export audit, IAM, cloud, network, and application logs; retain query IDs, snapshot metadata, object metadata, and permission configurations. Protect evidence copies from modification or deletion. If emergency isolation is needed, record the action and timestamp immediately before or after executing it.
+3. **Block the abused access path.** Disable compromised principals or tokens, narrow permissions, block access sources, and restrict egress according to the response plan. Avoid causing broader service disruption than necessary before understanding dependencies.
+4. **Lock down exposed copies.** Revoke public sharing permissions, isolate buckets or export files, restrict access to snapshots and replicas, and preserve metadata needed for investigation.
+5. **Determine affected data and users.** Cross-reference tables/columns, access times, row counts, created copies, and receiving destinations. Distinguish data that was merely potentially accessible from data with evidence of exfiltration.
+6. **Address credential risks.** If password hashes were exposed, treat the hashes of the affected accounts as compromised. Assess the algorithm, cost parameters, hash age, and whether a pepper was exposed; require affected users to set new passwords per the response plan. Revoke sessions or tokens if they were part of the exposed data or are at risk of being used. Rotate relevant service credentials and keys.
+7. **Coordinate notification and recovery.** Legal, privacy, and security teams assess notification obligations under applicable contracts and regulations. Restore access only after the root cause is remediated, configurations are verified, and monitoring is heightened.
 
-Khi hash mật khẩu bị lộ, cần giải thích rõ với đội ứng phó rằng salt không phải khóa bí mật và việc có salt không ngăn được dò đoán ngoại tuyến. Hash được tạo bằng thuật toán chuyên dụng, có chi phí phù hợp sẽ làm tăng chi phí đoán mật khẩu, nhưng mật khẩu yếu vẫn có thể bị tìm ra. Nếu hệ thống dùng pepper, xác minh pepper có được lưu tách khỏi database và liệu khóa đó có bị truy cập hay không. Không gửi hash hoặc token bị lộ qua email, ticket công khai hay kênh trao đổi không được bảo vệ.
+When password hashes are exposed, make clear to the response team that salts are not secret keys and having a salt does not prevent offline guessing. Hashes generated with a dedicated password hashing algorithm at appropriate cost increase the cost of guessing passwords, but weak passwords can still be recovered. If the system uses a pepper, verify whether the pepper is stored separately from the database and whether that key was accessed. Never send exposed hashes or tokens via email, public tickets, or unprotected communication channels.
 
-Không xóa dump, snapshot hoặc log ngay khi phát hiện chỉ để làm sạch hệ thống. Trước hết phải phối hợp bảo toàn bằng chứng và kiểm soát quyền truy cập. Việc xóa bản sao sau đó cần theo quyết định của nhóm ứng phó và chính sách lưu giữ dữ liệu.
+Do not immediately delete dumps, snapshots, or logs upon discovery just to clean up the system. First coordinate evidence preservation and access containment. Subsequent deletion of copies must follow response team decisions and data retention policies.
 
-## 8. Thiết kế hệ thống để dễ phát hiện hơn
+## 8. Designing systems for better detectability
 
-Các biện pháp phòng ngừa cũng làm cho tín hiệu phát hiện rõ ràng hơn:
+Preventive controls also make detection signals clearer:
 
-- Cấp quyền tối thiểu cho từng service account. Dịch vụ đăng nhập chỉ nên đọc các trường cần thiết để xác minh tài khoản; tác vụ báo cáo không nên có quyền đọc password hash nếu không có lý do nghiệp vụ rõ ràng.
-- Tách danh tính của ứng dụng, migration, backup, phân tích và quản trị. Tránh dùng chung một tài khoản database cho nhiều workload vì sẽ khó quy trách nhiệm khi có truy vấn bất thường.
-- Giới hạn quyền tạo snapshot, dump, export, tải object và giải mã KMS. Theo dõi thay đổi chính sách truy cập của bucket và quyền chia sẻ bản sao lưu.
-- Mã hóa backup và dữ liệu lưu trữ, quản lý khóa tách biệt, đồng thời kiểm tra quyền đọc thực tế. Mã hóa at rest không ngăn người có quyền hợp lệ hoặc credential bị chiếm quyền đọc dữ liệu.
-- Bật audit cho bảng và hành động nhạy cảm; kiểm tra định kỳ rằng log vẫn được gửi, có thể tìm kiếm và không bị principal của database sửa hoặc xóa.
-- Định danh rõ từng tác vụ tự động bằng service principal riêng, gắn owner, lịch chạy và đích lưu được duyệt. Điều này giúp phân biệt hoạt động hợp lệ với hành vi lạm dụng.
-- Giảm dữ liệu lưu trữ và thời gian lưu giữ. Không đưa token, password hoặc hash vào log, cache hay file export nếu không cần thiết.
-- Duy trì password hashing an toàn. Dùng thuật toán chuyên dụng như Argon2id, bcrypt, scrypt hoặc PBKDF2 với cấu hình phù hợp; tạo salt riêng cho từng mật khẩu và lưu metadata thuật toán để có thể nâng cấp hash. Những biện pháp này giảm rủi ro khi hash bị lấy đi nhưng không thay thế kiểm soát truy cập, mã hóa bản sao lưu và giám sát.
+- Grant least-privilege permissions to each service account. The login service should only read fields needed to verify accounts; reporting jobs should not have permission to read password hashes without a clear business justification.
+- Separate identities for applications, migrations, backups, analytics, and administration. Avoid sharing one database account across multiple workloads because it hinders attribution when anomalous queries occur.
+- Restrict permissions to create snapshots, dumps, exports, download objects, and decrypt with KMS. Monitor changes to bucket access policies and backup sharing permissions.
+- Encrypt backups and stored data with separate key management, while auditing actual read permissions. Encryption at rest does not prevent a legitimate permission holder or a compromised credential from reading data.
+- Enable auditing on sensitive tables and actions; periodically verify that logs are still delivered, searchable, and cannot be altered or deleted by database principals.
+- Clearly identify each automated job with its own service principal, tagged with owner, schedule, and approved destination. This helps distinguish legitimate activity from abuse.
+- Minimize stored data and retention duration. Do not place tokens, passwords, or hashes in logs, caches, or export files unnecessarily.
+- Maintain secure password hashing. Use dedicated algorithms such as Argon2id, bcrypt, scrypt, or PBKDF2 with appropriate configurations; generate a unique salt per password and store algorithm metadata so hashes can be upgraded. These measures reduce risk if hashes are stolen, but do not replace access control, backup encryption, and monitoring.
 
-## 9. Kiểm tra khả năng phát hiện
+## 9. Testing detection capabilities
 
-Một quy tắc chỉ có ích khi log nguồn hoạt động và cảnh báo đến đúng người. Có thể kiểm tra trong môi trường staging bằng dữ liệu giả:
+A rule is only useful when source logs are active and alerts reach the right responders. Testing can be conducted in a staging environment using synthetic data:
 
-1. Dùng principal thử nghiệm kết nối từ một nguồn chưa được phê duyệt và xác minh cảnh báo đăng nhập bất thường.
-2. Đọc một lượng hàng giả lập vượt baseline từ bảng credentials thử nghiệm và xác minh cảnh báo đọc hàng loạt.
-3. Tạo snapshot hoặc file export thử nghiệm theo quy trình được duyệt, sau đó thử thay đổi quyền hoặc truy cập từ danh tính không được duyệt để kiểm tra cảnh báo cloud.
-4. Ngắt luồng log trong môi trường kiểm thử và xác minh hệ thống cảnh báo mất khả năng quan sát.
-5. Kiểm tra người trực có thể truy ngược từ alert đến principal, session, query, object và network event hay không.
+1. Use a test principal to connect from an unapproved source and verify the anomalous login alert.
+2. Read a synthetic number of rows exceeding baseline from a test credentials table and verify the bulk read alert.
+3. Create a test snapshot or export file through the approved process, then attempt a permission change or access from an unapproved identity to verify cloud alerts.
+4. Interrupt the log stream in the test environment and verify that the system alerts on loss of observability.
+5. Verify whether on-call responders can trace back from the alert to the principal, session, query, object, and network event.
 
-Không dùng dữ liệu người dùng thật hoặc thử xuất dữ liệu production để kiểm tra quy tắc. Ghi nhận các chỉ số như thời gian từ sự kiện đến cảnh báo, tỷ lệ sự kiện nhạy cảm có thể gắn với danh tính, độ trễ log, thời gian xác định phạm vi và số cảnh báo giả đã được xác minh. Khi thay đổi schema, workload hoặc pipeline dữ liệu, kiểm tra lại các quy tắc liên quan.
+Do not use real user data or attempt to export production data to test rules. Track metrics such as time from event to alert, percentage of sensitive events attributable to an identity, log ingestion latency, time to scope impact, and number of verified false positives. Whenever schemas, workloads, or data pipelines change, re-test related rules.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercise
 
-Một cảnh báo cho biết tài khoản database của dịch vụ báo cáo đăng nhập lúc 01:30 từ một máy chủ mới. Tài khoản này đọc bảng users với số hàng lớn gấp 40 lần mức thường ngày. Cùng thời điểm, cloud audit ghi nhận một snapshot mới. Chưa có log xác nhận snapshot đã được tải xuống.
+An alert reports that a reporting service database account logged in at 01:30 from a new host. This account read 40 times more rows from the `users` table than its usual daily volume. Around the same time, cloud audit logs recorded a new snapshot. There are no logs yet confirming whether the snapshot was downloaded.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những bằng chứng nào đã xác nhận được và những điểm nào vẫn chỉ là nghi vấn?
-2. Bạn cần kiểm tra log hoặc hệ thống nào để xác định snapshot có bị truy cập hay không?
-3. Những thông tin nào cần thu thập để xác định password hash hoặc token có nằm trong phạm vi ảnh hưởng?
-4. Hành động cô lập ban đầu nào có thể thực hiện trong khi vẫn bảo toàn bằng chứng?
+1. Which facts are confirmed, and which points remain only suspicions?
+2. Which logs or systems do you need to inspect to determine whether the snapshot was accessed?
+3. What information must be collected to determine whether password hashes or tokens are in scope?
+4. What initial containment actions can be taken while still preserving evidence?
 
-**Gợi ý trả lời:** Hiện đã xác nhận có đăng nhập từ nguồn mới, truy vấn đọc khối lượng lớn và snapshot được tạo. Chưa đủ bằng chứng để kết luận snapshot đã bị tải ra ngoài. Cần kiểm tra danh tính tạo snapshot, quyền chia sẻ, object/snapshot access log, thao tác KMS, network flow và ticket backup hoặc báo cáo. Đối chiếu bảng/cột được đọc với schema để xác định có password hash, token hay dữ liệu cá nhân; đồng thời xác minh query có chạy thành công và số hàng thực tế. Có thể bảo toàn log và metadata, vô hiệu hóa principal nếu đã xác định bị lạm dụng, giới hạn quyền đọc snapshot và tăng giám sát nguồn liên quan. Mọi kết luận cần ghi rõ phần đã xác minh và phần chưa thể xác định.
+**Suggested answer:** Currently confirmed are the login from a new source, the high-volume read query, and the snapshot creation. There is not yet sufficient evidence to conclude the snapshot was downloaded externally. You need to inspect the identity that created the snapshot, sharing permissions, object/snapshot access logs, KMS operations, network flows, and backup or reporting tickets. Cross-reference the read tables and columns against the schema to determine whether password hashes, tokens, or personal data were included, while verifying whether the query succeeded and the actual row count. You can preserve logs and metadata, disable the principal if abuse is confirmed, restrict snapshot read permissions, and increase monitoring on related sources. All conclusions must clearly separate verified facts from what remains undetermined.
 
-Phát hiện database leak hiệu quả đòi hỏi quan sát cả đường đi của dữ liệu: từ database, qua bản sao lưu và dịch vụ export, đến nơi lưu hoặc nơi nhận. Khi log gắn được hành động với danh tính, nguồn và đích đến, đội ứng phó có thể phát hiện sớm hơn, khoanh vùng chính xác hơn và xử lý đúng mức độ ảnh hưởng của password hash cùng các credential liên quan.
+Effective database leak detection requires observing the entire path of the data: from the database, through backups and export services, to storage locations and recipients. When logs tie actions to identities, sources, and destinations, the response team can detect incidents earlier, scope impact more accurately, and handle affected password hashes and related credentials appropriately.

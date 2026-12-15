@@ -1,50 +1,50 @@
-# Policy conflict
+# Policy Conflict
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Policy conflict** là tình huống những chính sách có liên quan tới một yêu cầu truy cập đưa ra kết quả hoặc yêu cầu không tương thích. Trong Privileged Access Management (PAM), xung đột có thể xuất hiện giữa role, điều kiện MFA, approval, cửa sổ bảo trì, quyền tại đích và các chính sách tổ chức.
+A **policy conflict** is a situation in which policies relevant to an access request produce incompatible outcomes or requirements. In Privileged Access Management (PAM), conflicts can arise among roles, MFA conditions, approvals, maintenance windows, target-side privileges, and organizational policies.
 
-Một câu trả lời như “deny luôn thắng” chỉ đúng khi đó là ngữ nghĩa đã được xác định cho tập chính sách đang xét. Các hệ thống có thể dùng thuật toán kết hợp khác nhau, và một quyết định allow ở PAM không tự thắng một quyết định deny tại hệ thống đích.
+An answer like "deny always wins" is true only when that is the defined semantics for the policy set under consideration. Systems may use different combining algorithms, and an allow decision in PAM does not automatically override a deny decision on the target system.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt xung đột thực sự với kết quả không áp dụng hoặc lỗi đánh giá.
-- Giải thích các cách kết hợp chính sách và rủi ro của thứ tự ngầm định.
-- Tách quyền cho phép, giới hạn bắt buộc và nghĩa vụ thực thi.
-- Giải quyết phạm vi, thời hạn và ngoại lệ mà không tạo quyền ngoài ý định.
-- Chẩn đoán xung đột qua nhiều điểm thực thi.
-- Xây dựng bộ ca kiểm thử và bằng chứng cho một quyết định authorization.
+- Distinguish genuine conflicts from not-applicable results or evaluation errors.
+- Explain policy-combining approaches and the risks of implicit ordering.
+- Separate permitting privileges, mandatory restrictions, and enforcement obligations.
+- Resolve scope, duration, and exceptions without creating unintended privileges.
+- Diagnose conflicts across multiple enforcement points.
+- Build a test suite and evidence trail for an authorization decision.
 
-## 1. Một yêu cầu có thể chịu nhiều chính sách
+## 1. A Single Request Can Be Governed by Multiple Policies
 
-Giả sử Lan muốn restart dịch vụ `billing-stg`. Các quy tắc liên quan có thể là:
+Suppose Lan wants to restart the `billing-stg` service. Relevant rules may include:
 
-1. Nhóm vận hành staging được yêu cầu quyền restart.
-2. Phiên phải đáp ứng yêu cầu MFA và độ mới.
-3. Cần approval cho đúng dịch vụ và khoảng thời gian.
-4. Dịch vụ đang nằm trong thời gian đóng băng thay đổi.
-5. Grant vận hành không được dài hơn giới hạn của tài sản.
-6. Phiên phải được ghi bằng chứng theo yêu cầu.
-7. Hệ thống đích chỉ chấp nhận một vai trò cụ thể.
+1. The staging operations group may request restart privileges.
+2. Sessions must satisfy MFA and freshness requirements.
+3. Approval is required for the exact service and time interval.
+4. The service is currently in a change freeze period.
+5. Operational grants cannot exceed the asset's limit.
+6. Sessions must record mandatory evidence.
+7. The target system accepts only a specific role.
 
-Nếu chỉ kiểm tra quy tắc 1, PAM có thể cấp quyền trái với điều kiện còn lại. Nếu chỉ đếm số quy tắc allow và deny rồi lấy đa số, kết quả không phản ánh mô hình kiểm soát.
+If only rule 1 is checked, PAM might grant access violating the remaining conditions. If one merely counts allow and deny rules and takes a majority vote, the result fails to reflect the control model.
 
-Một thiết kế cần biết mỗi chính sách thuộc loại nào, áp dụng ở đâu và được kết hợp theo ngữ nghĩa gì.
+A design must know which category each policy belongs to, where it applies, and by what semantics it combines.
 
-### Ví dụ không phải xung đột
+### Non-Conflict Examples
 
-Một policy cho phép đọc trạng thái staging và policy khác cho phép restart staging không mâu thuẫn. Chúng cấp hai permission khác nhau.
+A policy allowing staging status reads and another allowing staging restarts do not conflict. They grant two distinct permissions.
 
-Một policy cho phép restart staging và một policy từ chối restart production cũng không mâu thuẫn đối với cùng một tài sản nếu tài sản đã được xác định rõ.
+A policy allowing staging restarts and a policy denying production restarts also do not conflict for a single asset once the asset is clearly identified.
 
-Xung đột cần được phân tích trên một yêu cầu cụ thể gồm chủ thể, hành động, tài nguyên và ngữ cảnh. Hai câu chữ khác nhau không tự có nghĩa là hai policy đang tranh chấp cùng một quyết định.
+Conflicts must be analyzed against a concrete request comprising subject, action, resource, and context. Two differently worded policies do not automatically mean two policies contesting the same decision.
 
-## 2. Chuẩn hóa yêu cầu trước khi phân tích policy
+## 2. Normalize Requests Before Analyzing Policies
 
-Một yêu cầu khái niệm có thể là:
+A conceptual request might be:
 
 ```yaml
-# Dữ liệu minh họa, không phải cấu hình sản phẩm.
+# Illustrative data, not a product configuration.
 actor_reference: principal-example-lan
 action: service.restart
 resource_reference: billing-stg
@@ -54,315 +54,315 @@ approval_reference: approval-example-82
 request_version: 3
 ```
 
-Máy chủ bổ sung những dữ liệu có thẩm quyền như trạng thái tài khoản, nhãn tài sản, nhóm, thời gian hiện tại và bằng chứng xác thực.
+The server enriches this with authoritative data such as account state, asset tags, groups, current time, and authentication evidence.
 
-Không coi các trường `environment: staging`, `mfa: true` hoặc `approved: true` do client gửi là kết luận tin cậy.
+Do not treat client-sent `environment: staging`, `mfa: true`, or `approved: true` fields as trusted conclusions.
 
-### Những khác biệt đầu vào có thể tạo xung đột giả
+### Input Differences That Can Create False Conflicts
 
-- Một policy nhìn hostname, policy khác nhìn asset ID nhưng hai giá trị không được ánh xạ đúng.
-- Một hệ thống dùng giờ địa phương, hệ thống khác hiểu timestamp là UTC.
-- Tài sản thuộc tenant A nhưng một truy vấn lấy nhầm membership tenant B.
-- Hai engine dùng cách chuẩn hóa tên hoặc chữ hoa–thường khác nhau.
-- Nhóm tài sản động đã thay đổi nhưng một thành phần còn dùng cache cũ.
-- Thiếu thuộc tính bị chuyển thành chuỗi rỗng, rồi vô tình khớp một quy tắc khác.
+- One policy inspects hostname while another inspects asset ID, yet the two values are not mapped properly.
+- One system uses local time while another interprets timestamps as UTC.
+- An asset belongs to tenant A while a query mistakenly reads tenant B memberships.
+- Two engines use different name normalization or case sensitivity.
+- A dynamic asset group changed while one component still uses a stale cache.
+- A missing attribute is coerced to an empty string and accidentally matches another rule.
 
-Cần xác định schema, kiểu dữ liệu, nguồn và độ mới. Một quyết định không thể đáng tin nếu các policy không thực sự đang đánh giá cùng đối tượng.
+Define schemas, data types, provenance, and freshness. A decision cannot be reliable if policies are not actually evaluating the same object.
 
-## 3. Phân loại policy trước khi chọn cách kết hợp
+## 3. Classify Policies Before Choosing Combining Semantics
 
-| Loại | Vai trò trong quyết định | Ví dụ PAM |
+| Category | Role in Decision | PAM Example |
 |---|---|---|
-| Quy tắc cấp quyền | Chỉ ra ai có thể thực hiện hành động trên scope nào | Role vận hành được restart dịch vụ staging |
-| Điều kiện bắt buộc | Phải thỏa trước khi cấp quyền | Danh tính hoạt động, MFA phù hợp, approval còn hạn |
-| Giới hạn | Thu hẹp một phạm vi đã có quyền | Grant tối đa 10 phút hoặc chỉ một tập tài sản |
-| Quy tắc cấm | Loại trừ hành vi hoặc tình huống cụ thể | Không thay đổi trong change freeze trừ ngoại lệ được định nghĩa |
-| Nghĩa vụ thực thi | Điều phải được thực hiện kèm quyết định | Ghi bằng chứng, giới hạn phiên, dùng broker được chỉ định |
-| Hướng dẫn | Thông tin hỗ trợ nhưng không tự quyết định quyền | Gợi ý vai trò hẹp hơn cho người xin |
+| Granting rule | Indicates who may perform an action on which scope | Operations role may restart staging services |
+| Mandatory condition | Must be satisfied before granting access | Active identity, suitable MFA, valid approval |
+| Boundary / limit | Narrows an already permitted scope | Grant at most 10 minutes or only one asset set |
+| Prohibitive rule | Excludes specific behaviors or situations | No changes during change freeze unless defined exception |
+| Enforcement obligation | Must be executed alongside the decision | Record evidence, restrict session, use designated broker |
+| Guidance | Supporting information that does not decide access | Suggests a narrower role to the requester |
 
-Không mô hình hóa mọi điều kiện thành một allow hoặc deny rời rạc rồi hy vọng thuật toán kết hợp tự hiểu ý định nghiệp vụ.
+Do not model every condition as a standalone allow or deny and hope a combining algorithm figures out business intent on its own.
 
-Ví dụ, “có MFA” thường là một điều kiện cần cho quyền quản trị, không phải một policy độc lập cấp mọi quyền cho bất kỳ người đã dùng MFA.
+For example, "has MFA" is typically a prerequisite condition for administrative privileges, not an independent policy granting all privileges to anyone who used MFA.
 
-## 4. Các kết quả đánh giá cần phân biệt
+## 4. Evaluation Outcomes to Distinguish
 
-Một engine có thể dùng những trạng thái tương đương sau:
+An engine may use equivalent statuses such as:
 
-| Kết quả | Ý nghĩa | Điều không được suy ra |
+| Outcome | Meaning | What Must Not Be Inferred |
 |---|---|---|
-| Permit | Policy áp dụng và cho phép theo ngữ nghĩa của nó | Toàn bộ hệ thống đã cho phép thực thi |
-| Deny | Policy áp dụng và không cho phép | Mọi loại lỗi đều là một từ chối có căn cứ nghiệp vụ |
-| NotApplicable | Policy không áp dụng cho yêu cầu | Policy đó cho phép hoặc đã kiểm tra đủ điều kiện |
-| Indeterminate | Không đánh giá được do dữ liệu, lỗi hoặc điều kiện chưa xác định | Có thể bỏ qua để tiếp tục cấp quyền |
+| Permit | Policy applies and permits per its semantics | The entire system permitted execution |
+| Deny | Policy applies and does not permit | Every error type is a business-justified denial |
+| NotApplicable | Policy does not apply to the request | That policy permitted or checked all conditions |
+| Indeterminate | Cannot evaluate due to data, error, or undefined condition | Can be ignored to continue granting access |
 
-Tên cụ thể phụ thuộc hệ thống. Điều quan trọng là không đổi NotApplicable hoặc Indeterminate thành Permit chỉ để có một kết quả nhị phân.
+Exact names depend on the system. What matters is never converting `NotApplicable` or `Indeterminate` into `Permit` merely to obtain a binary result.
 
-### Dữ liệu thiếu không phải một giá trị thuận lợi
+### Missing Data Is Not a Favorable Value
 
-Nếu chưa lấy được trạng thái thiết bị mà chính sách bắt buộc phải có, không coi đó là “thiết bị không bị đánh dấu xấu”.
+If required device state cannot be retrieved, do not treat that as "device was not flagged bad."
 
-Ngược lại, một policy không liên quan đến hành động hiện tại có thể hợp lệ là NotApplicable. Không cần từ chối mọi yêu cầu chỉ vì một policy ngoài phạm vi không áp dụng.
+Conversely, a policy unrelated to the current action may legitimately be `NotApplicable`. There is no need to deny every request simply because an out-of-scope policy did not apply.
 
-Cần định nghĩa rõ policy nào là bắt buộc cho lớp yêu cầu nào, và khi không xác minh được điều kiện đó thì hệ thống xử lý ra sao.
+Explicitly define which policies are mandatory for which request classes, and how the system behaves when such conditions cannot be verified.
 
-## 5. Những thuật toán kết hợp phổ biến
+## 5. Common Combining Algorithms
 
-### Deny-overrides
+### Deny-Overrides
 
-Một thiết kế có thể quy định rằng một Deny áp dụng sẽ chặn Permit trong cùng tập policy. Đây thường là lựa chọn dễ giải thích cho các quy tắc cấm bắt buộc.
+A design may stipulate that an applicable `Deny` blocks `Permit` within the same policy set. This is often the easiest choice to explain for mandatory prohibitions.
 
-Tuy nhiên, vẫn phải định nghĩa cách xử lý lỗi, NotApplicable, policy lồng nhau và những nguồn quyền không nằm trong tập đó. Chỉ nói “deny thắng” chưa mô tả đầy đủ engine.
+However, handling of errors, `NotApplicable`, nested policies, and external privilege sources must still be defined. Simply saying "deny wins" does not fully describe an engine.
 
-### Permit-overrides
+### Permit-Overrides
 
-Một Permit có thể đủ để kết quả cuối là Permit theo ngữ nghĩa đã chọn. Cơ chế này có thể phù hợp với những tập quyền cấp độc lập, nhưng nguy hiểm nếu vô tình đặt quy tắc cấm bắt buộc vào cùng phép kết hợp và cho phép bị vượt qua.
+A single `Permit` may suffice for the final outcome to be `Permit` under chosen semantics. This can fit independent granting sets, yet becomes dangerous if mandatory prohibitions are accidentally placed in the same combination and overridden.
 
-Không để một rule “thành viên nhóm vận hành” thắng điều kiện “tài khoản bị đình chỉ” chỉ vì cấu hình permit-overrides ở sai lớp.
+Do not let an "operations group member" rule beat a "suspended account" condition due to misconfiguring `permit-overrides` at the wrong layer.
 
-### First-applicable hoặc thứ tự ưu tiên
+### First-Applicable or Priority Ordering
 
-Engine có thể lấy kết quả của quy tắc đầu tiên áp dụng. Khi đó, thứ tự là một phần của chính sách.
+An engine may take the result of the first applicable rule. In that case, ordering is part of the policy itself.
 
-Thêm một rule allow rộng ở đầu có thể che một deny quan trọng ở sau. Cần kiểm tra quy tắc bị che khuất và bảo vệ thứ tự khỏi thay đổi ngoài kiểm soát.
+Adding a broad `allow` rule at the top can shadow a critical `deny` below. Check for shadowed rules and protect ordering against uncontrolled edits.
 
-### Quy tắc cụ thể hơn thắng
+### More-Specific Rule Wins
 
-Một số hệ thống có cơ chế ưu tiên theo độ cụ thể hoặc mức ưu tiên được khai báo. Không mặc định mọi engine đều có cơ chế này.
+Some systems support precedence by specificity or explicit priority levels. Do not assume every engine has this feature.
 
-“Rule tài sản cụ thể phải thắng rule toàn tổ chức” là một giả định nguy hiểm nếu mục tiêu của rule toàn tổ chức là giới hạn bắt buộc. Độ cụ thể không tự tạo thẩm quyền vượt chính sách.
+"A host-specific rule should beat an org-wide rule" is a dangerous assumption if the org-wide rule's purpose is a mandatory boundary. Specificity does not automatically grant authority to override policy.
 
-### Cấp quyền cộng dồn và giới hạn riêng
+### Additive Grants with Separate Boundaries
 
-Một mô hình có thể hợp các permission cho phép từ role rồi áp dụng những boundary và điều kiện bắt buộc. Đây là cách tách ý nghĩa thường dễ kiểm tra hơn việc coi tất cả là cùng loại rule.
+A model may union permitting permissions from roles and then apply boundaries and mandatory conditions. This separation of intent is often easier to audit than treating everything as the same rule type.
 
-Dù chọn cách nào, cần có tài liệu ngữ nghĩa và ca kiểm thử. Không lấy hành vi của một sản phẩm làm mặc định cho mọi hệ thống.
+Whichever approach is chosen, document its semantics and test suite. Never treat one product's behavior as default for all systems.
 
-## 6. Mô hình kết hợp minh họa cho PAM
+## 6. Illustrative Combining Model for PAM
 
-Một mô hình khái niệm có thể dùng thứ tự:
+A conceptual model might follow this sequence:
 
-1. Kiểm tra danh tính và phạm vi yêu cầu.
-2. Xác định các policy bắt buộc.
-3. Từ chối nếu có điều cấm áp dụng hoặc không xác minh được điều kiện bắt buộc.
-4. Tìm ít nhất một quyền cho phép đúng action và scope.
-5. Áp dụng giới hạn scope, thời gian và điều kiện.
-6. Xác nhận có thể thực hiện các nghĩa vụ bắt buộc.
-7. Tạo quyết định có phiên bản để điểm thực thi sử dụng.
+1. Check identity and request scope.
+2. Identify mandatory policies.
+3. Deny if an applicable prohibition holds or a mandatory condition cannot be verified.
+4. Find at least one permission granting the exact action and scope.
+5. Apply scope, time, and condition boundaries.
+6. Confirm mandatory obligations can be executed.
+7. Produce a versioned decision for enforcement points to consume.
 
 ```mermaid
 flowchart TD
-    R[Yêu cầu đã chuẩn hóa] --> I[Danh tính và ngữ cảnh tin cậy]
-    I --> G{Điều kiện bắt buộc và quy tắc cấm}
-    G -->|Không đạt hoặc chưa xác minh được| D[Không cấp quyền]
-    G -->|Đạt| P{Có permission đúng phạm vi?}
-    P -->|Không| D
-    P -->|Có| B[Áp dụng giới hạn]
-    B --> O{Thực hiện được nghĩa vụ bắt buộc?}
-    O -->|Không| D
-    O -->|Có| A[Quyết định cho phép có giới hạn]
-    A --> E[Điểm thực thi kiểm tra và thực hiện]
+    R[Normalized request] --> I[Identity and trusted context]
+    I --> G{Mandatory conditions and prohibitions}
+    G -->|Failed or unverifiable| D[Do not grant access]
+    G -->|Passed| P{Properly scoped permission exists?}
+    P -->|No| D
+    P -->|Yes| B[Apply boundaries]
+    B --> O{Mandatory obligations enforceable?}
+    O -->|No| D
+    O -->|Yes| A[Bounded permit decision]
+    A --> E[Enforcement point checks and executes]
 ```
 
-Đây là mô hình bài học, không phải mô tả bắt buộc của một sản phẩm. Nó cố ý tách điều kiện không thể bù trừ khỏi tập quyền cấp.
+This is a lesson model, not a mandatory specification of any product. It deliberately separates non-compensable gates from granting permissions.
 
-### Mặc định không cấp khi thiếu cơ sở
+### Deny by Default When Basis Is Missing
 
-Nếu không có permission áp dụng, không cấp quyền. Việc không thấy deny không đồng nghĩa tồn tại allow.
+If no permission applies, do not grant access. Seeing no `deny` does not mean an `allow` exists.
 
-Nếu không thể xác minh một điều kiện bắt buộc, chưa có cơ sở cấp quyền cho thao tác đó. Thông báo và audit cần phân biệt lỗi đánh giá với một yêu cầu đã được xác định là vi phạm chính sách.
+If a mandatory condition cannot be verified, there is no basis to grant that operation. Messages and audits should distinguish evaluation errors from requests determined to violate policy.
 
-## 7. Kết hợp scope mà không tạo quyền mới
+## 7. Combining Scopes Without Inventing New Privileges
 
-Một permission phải giữ action, tài nguyên và điều kiện liên quan.
+A permission must keep its action, resource, and related conditions bound together.
 
 ```text
-Quyền A: restart trên staging
-Quyền B: read trên production
+Permission A: restart on staging
+Permission B: read on production
 
-Kết quả hợp quyền:
-  restart trên staging
-  read trên production
+Combined result:
+  restart on staging
+  read on production
 ```
 
-Không hợp riêng action và resource rồi tạo thêm restart production.
+Do not combine actions and resources separately and invent `restart production`.
 
-### Grant allow và boundary khác nhau
+### Grant Allows and Boundaries Differ
 
-Nếu hai role độc lập cho phép đọc tập A và đọc tập B, tập quyền cho phép có thể là hợp A ∪ B theo mô hình đó.
+If two independent roles permit reading set A and reading set B, the permitted set can be the union `A ∪ B` under that model.
 
-Nếu một boundary bắt buộc giới hạn vào tập C, phạm vi cuối có thể là:
+If a mandatory boundary restricts to set C, final scope can be:
 
 ```text
-phạm vi đọc được phép = (A ∪ B) ∩ C
+permitted read scope = (A ∪ B) ∩ C
 ```
 
-Không dùng phép giao cho mọi allow một cách máy móc, cũng không dùng phép hợp cho mọi giới hạn. Phải biết mỗi tập biểu diễn quyền cấp hay giới hạn.
+Do not mechanically intersect all allows, nor mechanically union all boundaries. Know whether each set represents granted access or a restriction.
 
-Nếu kết quả sau giới hạn là tập rỗng, không thực hiện hành động. Với yêu cầu nhiều tài sản, cần định nghĩa có cho phép từng phần hay yêu cầu cả lô; không âm thầm bỏ một phần rồi báo toàn bộ thành công.
+If the result after boundaries is empty, do not execute the action. For multi-asset requests, define whether partial execution or all-or-nothing is allowed; do not silently skip part and report full success.
 
-### Phạm vi động cần được kiểm tra lại
+### Dynamic Scope Must Be Re-Checked
 
-Một asset group có thể thay đổi membership sau khi approval được ghi nhận. Nếu một máy production mới được thêm vào nhóm staging do lỗi nhãn, policy khớp theo nhãn có thể cấp sai quyền.
+An asset group can change membership after approval is recorded. If a new production host is added to a staging group due to a tagging error, tag-matching policies might grant wrong privileges.
 
-Cần kiểm soát nguồn nhãn, quyền sửa nhãn, cách chốt scope trong request và kiểm tra tại thời điểm thực thi. Một policy đúng cú pháp vẫn có thể dựa vào thuộc tính sai.
+Control tag provenance, tag-editing permissions, how request scope is pinned, and enforcement-time checks. A syntactically valid policy can still rely on inaccurate attributes.
 
-## 8. Kết hợp giới hạn thời gian
+## 8. Combining Time Limits
 
-Giả sử Lan mở phiên lúc 10:12 với các giới hạn:
+Suppose Lan opens a session at 10:12 with these limits:
 
-- Cửa sổ bảo trì kết thúc lúc 10:30.
-- Approval chỉ có hiệu lực hoạt động tới 10:15.
-- Chính sách tài sản cho grant tối đa 10 phút từ lúc bắt đầu.
+- Maintenance window ends at 10:30.
+- Approval remains active only until 10:15.
+- Asset policy caps grants at 10 minutes from start.
 
-Nếu cùng áp dụng như giới hạn bắt buộc cho grant này:
+If all apply together as mandatory bounds on this grant:
 
 ```text
-hạn grant = min(10:30, 10:15, 10:22) = 10:15
+grant expiration = min(10:30, 10:15, 10:22) = 10:15
 ```
 
-Lan chỉ có tối đa ba phút cho grant, không phải 10 hoặc 15 phút mới tính lại từ đầu.
+Lan has at most three minutes for the grant, not 10 or 15 minutes reset from scratch.
 
-### Không gộp các thời hạn khác ý nghĩa
+### Do Not Collapse Distinct Time Meanings
 
-Idle timeout 5 phút và thời hạn tuyệt đối 15 phút không phải hai giá trị để lấy một giá trị rồi bỏ giá trị còn lại. Chúng kiểm soát hai điều khác nhau.
+A 5-minute idle timeout and a 15-minute absolute limit are not two values from which to pick one and discard the other. They control different things.
 
-Tương tự:
+Similarly:
 
-- Hạn chờ approval.
-- Hạn được dùng approval để bắt đầu.
-- Cửa sổ công việc.
-- TTL grant.
-- TTL credential.
-- Hạn phiên.
+- Approval wait limit.
+- Window to start using an approval.
+- Work window.
+- Grant TTL.
+- Credential TTL.
+- Session limit.
 
-Cần áp dụng đúng loại thời hạn ở đúng bước. Dùng thời gian máy chủ và quy ước rõ ở ranh giới; chẳng hạn một grant có điều kiện `now < expires_at` không còn hiệu lực khi hai mốc bằng nhau.
+Apply the right limit type at the right step. Use server time and clear boundary rules; for instance, a grant with `now < expires_at` is no longer valid when the two instants are equal.
 
-Nếu hai cửa sổ bắt buộc không giao nhau, không có thời điểm thực thi hợp lệ. Không tự chọn cửa sổ thuận tiện hơn hoặc cộng thời gian từ hai policy.
+If two mandatory windows do not overlap, no valid execution time exists. Do not pick the more convenient window or sum durations across two policies.
 
-## 9. Nghĩa vụ có thể làm một Permit không thực thi được
+## 9. Obligations Can Make a Permit Unenforceable
 
-Một quyết định có thể cho phép với yêu cầu:
+A decision may permit subject to requirements:
 
-- Ghi bằng chứng phiên.
-- Chỉ dùng broker cụ thể.
-- Không cho lộ credential tới client.
-- Giới hạn upload/download theo khả năng được thiết kế.
-- Chấm dứt phiên khi hết grant.
+- Recording session evidence.
+- Using only a specific broker.
+- Preventing credential exposure to the client.
+- Restricting upload/download per designed capabilities.
+- Terminating the session when the grant ends.
 
-Nếu điểm thực thi không hỗ trợ một nghĩa vụ bắt buộc, không được bỏ nghĩa vụ rồi tiếp tục coi quyết định là đủ điều kiện.
+If the enforcement point does not support a mandatory obligation, do not drop the obligation and keep treating the decision as eligible.
 
-Ví dụ, policy cho phép phiên production chỉ khi có cơ chế ghi bằng chứng bắt buộc. Broker hiện tại không cung cấp khả năng đó. Cách xử lý là chọn đường thực thi hợp lệ hoặc không mở phiên theo policy hiện tại; không tự hạ yêu cầu ghi bằng chứng.
+For example, policy permits production sessions only when mandatory evidence recording exists. The current broker lacks that capability. The resolution is choosing a compliant execution path or not opening the session under current policy—not silently lowering evidence requirements.
 
-### Xung đột giữa nghĩa vụ
+### Conflicts Between Obligations
 
-Hai policy có thể đòi:
+Two policies might demand:
 
-- Dùng hai broker khác nhau cho cùng một phiên.
-- Không truyền dữ liệu tới một vùng, trong khi tuyến được chọn chỉ đi qua vùng đó.
-- Lưu một loại bằng chứng và đồng thời cấm thu thập chính loại dữ liệu đó.
+- Using two different brokers for the same session.
+- Transmitting no data through a region when the chosen route traverses only that region.
+- Storing a type of evidence while simultaneously prohibiting collection of that exact data type.
 
-Một số trường hợp có thể giải quyết bằng cơ chế đã được phê chuẩn như lọc dữ liệu hoặc chọn một tuyến tương thích. Nếu không có cách thỏa đồng thời, cần xem xét và sửa chính sách theo thẩm quyền trước khi cấp quyền.
+Some cases can be resolved through approved mechanisms such as data filtering or selecting a compatible route. If no way exists to satisfy both simultaneously, review and amend policies under proper authority before granting access.
 
-Không coi một nghĩa vụ là tùy chọn chỉ vì khó thực hiện.
+Do not treat an obligation as optional merely because it is hard to enforce.
 
-## 10. Xung đột qua nhiều lớp
+## 10. Conflicts Across Multiple Layers
 
 ```text
 Directory / IdP
-    -> eligibility và nhóm trong PAM
-    -> approval và quyết định cấp grant
-    -> vault hoặc session broker
-    -> IAM và quyền ứng dụng tại đích
-    -> kiểm tra thao tác cụ thể
+    -> eligibility and groups in PAM
+    -> approval and grant issuance decision
+    -> vault or session broker
+    -> IAM and application privileges on target
+    -> specific operation check
 ```
 
-Mỗi lớp có thể chặn truy cập. Một Permit ở đầu không bảo đảm các lớp sau cho phép.
+Each layer can block access. An initial `Permit` does not guarantee subsequent layers permit.
 
-### PAM allow nhưng đích deny
+### PAM Allows While Target Denies
 
-Ví dụ PAM đã duyệt role vận hành nhưng tài khoản đích chưa được gán quyền restart. Thao tác thất bại.
+For example, PAM approved the operational role, yet the target account lacks restart permissions. The operation fails.
 
-Cần kiểm tra mapping và trạng thái thực tế. Không khắc phục mặc định bằng cách gán quyền quản trị toàn đích. Quyền PAM hẹp cần được hiện thực hóa bằng quyền đích phù hợp.
+Inspect mappings and actual state. Do not fix by default by granting full target administrative rights. Narrow PAM privileges must be realized through matching narrow target privileges.
 
-### PAM deny nhưng đích vẫn allow qua đường khác
+### PAM Denies While Target Allows via Another Path
 
-Nếu người dùng có credential thường trực và có thể kết nối trực tiếp, quyết định deny của PAM có thể không nằm trên đường truy cập đó.
+If users hold standing credentials and can connect directly, PAM's `deny` decision may not sit on that access path.
 
-Đây không chỉ là vấn đề thuật toán kết hợp trong PAM. Cần kiểm kê đường đi, hạn chế mạng nếu phù hợp, quản lý quyền thường trực và kiểm soát credential tại đích.
+This is not just a combining-algorithm issue in PAM. Inventory paths, restrict networks where appropriate, manage standing privileges, and control target credentials.
 
-### Cấu hình giống tên nhưng khác ngữ nghĩa
+### Same-Named Configurations with Different Semantics
 
-Một role `operator` ở PAM và role `operator` tại ứng dụng có thể có quyền khác nhau. Không dùng tên giống nhau làm bằng chứng tương đương.
+An `operator` role in PAM and an `operator` role in an application may hold different permissions. Do not treat matching names as proof of equivalence.
 
-Cần mapping năng lực cụ thể và kiểm thử thao tác ngoài quyền, không chỉ kiểm thử thao tác được phép.
+Map concrete capabilities and test out-of-scope operations, not only permitted ones.
 
-## 11. Ngoại lệ không phải một allow có ưu tiên tùy ý
+## 11. Exceptions Are Not Arbitrary High-Priority Allows
 
-Ngoại lệ cần có:
+Exceptions require:
 
-- Điều kiện được sử dụng.
-- Tài sản, hành động và chủ thể cụ thể.
-- Người có thẩm quyền phê chuẩn.
-- Thời gian bắt đầu và hết hạn.
-- Những giới hạn hoặc điều kiện bù đắp.
-- Bằng chứng và hậu kiểm.
+- Conditions of use.
+- Specific asset, action, and subject.
+- Authorizing approver.
+- Start and expiration times.
+- Restrictions or compensating controls.
+- Evidence and post-review.
 
-Không tạo một role `exception-admin` có quyền thắng mọi policy chỉ vì tên chứa chữ exception.
+Do not create an `exception-admin` role that overrides every policy simply because its name contains "exception."
 
-### Ngoại lệ phải được mô hình hóa ở đúng lớp
+### Exceptions Must Be Modeled at the Right Layer
 
-Nếu một policy bắt buộc không cho phép bị override, thêm một allow ở lớp thấp hơn không làm ngoại lệ có hiệu lực.
+If a mandatory policy does not allow overrides, adding an `allow` at a lower layer does not make an exception take effect.
 
-Nếu tổ chức cho phép ngoại lệ đối với change freeze, policy freeze cần mô tả đường ngoại lệ hợp lệ hoặc được thay đổi theo quy trình có thẩm quyền. Không giả định “rule cụ thể hơn” tự có quyền vượt cấm.
+If an organization permits exceptions to a change freeze, the freeze policy must describe the valid exception path or be updated through an authoritative process. Do not assume a "more specific rule" automatically has authority to bypass prohibitions.
 
-### Break-glass là luồng riêng có kiểm soát
+### Break-Glass Is a Separate Controlled Flow
 
-Trong sự cố nghiêm trọng, có thể có luồng emergency đã thiết kế. Nó vẫn cần phạm vi, thời hạn, trách nhiệm, cảnh báo và bằng chứng.
+In severe incidents, a designed emergency flow may exist. It still needs scope, duration, accountability, alerts, and evidence.
 
-Không biến lỗi IdP, policy engine hoặc audit thành điều kiện tự cấp quyền rộng. Tính khẩn cấp không tự chứng minh danh tính hoặc thẩm quyền.
+Do not turn IdP, policy engine, or audit outages into conditions for granting broad self-access. Urgency does not by itself prove identity or authority.
 
-## 12. Chẩn đoán một quyết định mâu thuẫn
+## 12. Diagnosing a Conflicting Decision
 
-Bắt đầu từ một request cụ thể thay vì sửa nhiều policy cùng lúc.
+Start from one concrete request rather than editing multiple policies at once.
 
-### Bước 1 — Xác định quyết định thực tế
+### Step 1 — Identify the Actual Decision
 
-Lấy request ID, chủ thể, action, resource ID, tenant, thời điểm và phiên bản. Phân biệt bị từ chối trước cấp, lỗi cấp quyền hay đích từ chối sau khi grant đã được tạo.
+Gather request ID, subject, action, resource ID, tenant, timestamp, and versions. Distinguish pre-issuance denial, grant-issuance error, or target rejection after a grant was created.
 
-### Bước 2 — Kiểm tra dữ liệu có thẩm quyền
+### Step 2 — Check Authoritative Data
 
-Xem nhóm, nhãn tài sản, approval, trạng thái tài khoản và độ mới của tín hiệu. Xác định dữ liệu đến từ nguồn nào và có cache không.
+Inspect groups, asset tags, approvals, account states, and signal freshness. Determine which source supplied the data and whether caching was involved.
 
-Không kết luận policy sai khi vấn đề là asset bị gắn nhãn hoặc mapping sai.
+Do not blame policies when the issue is an asset tagged or mapped wrongly.
 
-### Bước 3 — Liệt kê những policy thực sự áp dụng
+### Step 3 — List Policies That Actually Applied
 
-Với mỗi policy, ghi:
+For each policy, record:
 
-- ID và phiên bản.
-- Target hoặc điều kiện áp dụng.
-- Kết quả đánh giá.
-- Lý do hoặc dữ liệu thiếu.
-- Thuật toán kết hợp ở lớp chứa nó.
-- Giới hạn hoặc nghĩa vụ phát sinh.
+- ID and version.
+- Target or applicability condition.
+- Evaluation result.
+- Reason or missing data.
+- Combining algorithm at its layer.
+- Resulting boundaries or obligations.
 
-Phân biệt rule có trong hệ thống với rule đã tham gia quyết định. Một deny nằm sau first-applicable có thể chưa từng được đánh giá.
+Distinguish rules existing in the system from rules that participated in the decision. A `deny` sitting after `first-applicable` may never have been evaluated.
 
-### Bước 4 — Tái dựng kết quả kết hợp
+### Step 4 — Reconstruct the Combined Outcome
 
-Kiểm tra thứ tự, precedence, default và cách xử lý Indeterminate. Với giới hạn, xem phép giao và mốc thời gian. Với quyền, giữ nguyên permission hoàn chỉnh.
+Check ordering, precedence, defaults, and `Indeterminate` handling. For limits, check intersections and timestamps. For permissions, keep complete permissions intact.
 
-### Bước 5 — Đối chiếu điểm thực thi
+### Step 5 — Reconcile Enforcement Points
 
-Điểm thực thi đã dùng đúng decision và phiên bản chưa? Có kiểm tra lại trước cấp quyền không? Có đường API hoặc token cũ bỏ qua quyết định không?
+Did the enforcement point use the right decision and version? Did it re-check before issuance? Is there an API path or old token bypassing the decision?
 
-### Bước 6 — Sửa nguyên nhân và kiểm thử hồi quy
+### Step 6 — Fix Root Cause and Regression Test
 
-Chọn thay đổi nhỏ có căn cứ: sửa input mapping, thu hẹp một rule, làm rõ boundary hoặc sửa thứ tự được thiết kế. Sau đó kiểm tra cả yêu cầu cần allow và các trường hợp bắt buộc deny.
+Pick a small, justified change: fix input mapping, narrow a rule, clarify a boundary, or fix designed ordering. Then test both requests that must be allowed and cases that must be denied.
 
-Không giải quyết một lỗi truy cập bằng wildcard rộng khi chưa hiểu nguyên nhân.
+Never resolve an access error with a broad wildcard before understanding the root cause.
 
-## 13. Pseudocode kết hợp theo mô hình bài học
+## 13. Combining Pseudocode Under the Lesson Model
 
 ```text
 function authorize(request):
@@ -402,44 +402,44 @@ function authorize(request):
     )
 ```
 
-Đây không phải thuật toán chung của mọi engine. Nó minh họa việc phân loại policy và không chuyển dữ liệu chưa xác minh thành quyền.
+This is not a universal algorithm across all engines. It illustrates policy classification and avoiding turning unverified data into privileges.
 
-Điểm thực thi cần kiểm chứng quyết định dành cho đúng chủ thể, action, scope và thời hạn. Một quyết định có chữ ký cũng không được dùng cho tài sản khác hoặc sau khi hết hạn.
+Enforcement points must verify the decision belongs to the exact subject, action, scope, and validity period. Even a signed decision must not be used for another asset or after expiration.
 
-### Tránh khoảng trống giữa quyết định và hành động
+### Avoid Gaps Between Decision and Action
 
-Sau authorization, approval có thể bị rút hoặc tài sản thay đổi trạng thái trước lúc cấp quyền. Cần có kiểm tra lại và cơ chế ràng buộc phiên bản phù hợp với mức rủi ro.
+After authorization, an approval may be withdrawn or an asset may change state before issuance. Re-checks and version-binding mechanisms matching risk are needed.
 
-Không có một cờ allow trong trình duyệt nào giải quyết được vấn đề này. Với thao tác từ xa có kết quả chưa biết, dùng cơ chế đối soát và chống cấp trùng; đừng gửi lại vô hạn một lệnh có thể đã thực hiện.
+No `allow` flag in a browser solves this. For remote operations with unknown results, use reconciliation and duplicate-issuance prevention; do not endlessly resend a command that may already have run.
 
-## 14. Quản trị thay đổi và cache
+## 14. Change Governance and Caching
 
-Một policy mới có thể làm thay đổi những quyết định trước đây. Cần phiên bản hóa, kiểm thử và đánh giá tác động tới:
+A new policy can alter past decisions. Version, test, and assess impact on:
 
-- Yêu cầu đang chờ.
-- Approval đã có.
-- Grant và phiên đang chạy.
-- Token hoặc quyết định được cache.
-- Mapping role và asset group.
-- Ngoại lệ đang có hiệu lực.
+- Pending requests.
+- Existing approvals.
+- Active grants and sessions.
+- Cached tokens or decisions.
+- Role and asset group mappings.
+- Active exceptions.
 
-Một rollback cấu hình không tự thu hồi quyền đã được cấp trong khoảng policy sai hoạt động. Cần đối soát các grant hoặc credential phát sinh và xử lý riêng.
+A configuration rollback does not automatically revoke privileges granted while the faulty policy ran. Reconcile issued grants or credentials and handle them separately.
 
-### Shadow evaluation và kiểm tra trước phát hành
+### Shadow Evaluation and Pre-Release Testing
 
-Có thể đánh giá một policy mới trên yêu cầu đại diện mà chưa dùng nó để cấp quyền. So sánh kết quả cũ–mới để tìm những mở rộng hoặc thu hẹp ngoài ý định.
+A new policy can be evaluated on representative requests without using it to grant access. Compare old vs. new outcomes to spot unintended expansions or contractions.
 
-Bộ ca cần có mẫu biên: thời điểm hết hạn, membership lồng nhau, dữ liệu thiếu, tài sản mới và ngoại lệ. Chỉ thử một tình huống happy path không phát hiện được xung đột.
+Test suites must include boundary cases: expiration instants, nested memberships, missing data, new assets, and exceptions. Testing only happy paths will not uncover conflicts.
 
-### Cache phải có giới hạn rõ
+### Caches Must Have Clear Bounds
 
-Quyết định cache cần gắn với các phiên bản và yếu tố ảnh hưởng theo thiết kế. Khi thay policy, cần biết cache hết hiệu lực hoặc bị vô hiệu lúc nào.
+Cached decisions must bind to versions and influencing factors by design. When policies change, know when caches expire or get invalidated.
 
-Nếu không thể cập nhật ngay mọi điểm thực thi, công bố giới hạn độ trễ và có biện pháp phù hợp cho thu hồi khẩn cấp. Không tuyên bố policy mới có hiệu lực tức thì chỉ vì đã lưu cấu hình trung tâm.
+If every enforcement point cannot update immediately, publish latency limits and establish measures for emergency revocation. Do not declare a new policy immediately effective merely because central config was saved.
 
-## 15. Audit và giải thích quyết định
+## 15. Audit and Explaining Decisions
 
-Một bản ghi quyết định có thể chứa:
+A decision record may contain:
 
 ```json
 {
@@ -461,67 +461,67 @@ Một bản ghi quyết định có thể chứa:
 }
 ```
 
-Đây là dữ liệu minh họa. Có thể lưu tham chiếu tới bằng chứng thay vì toàn bộ thuộc tính hoặc ticket.
+This is illustrative data. References to evidence can be stored instead of full attributes or tickets.
 
-Thông báo cho người xin nên đủ để xử lý nhưng không làm lộ topology, nhóm đặc quyền, dữ liệu người khác hoặc chi tiết phát hiện bảo mật. Bản giải thích nội bộ cần phân quyền và bảo vệ tính toàn vẹn.
+Messages to requesters should suffice for action without leaking topology, privileged groups, other people's data, or security detection details. Internal explanations must be access-controlled and integrity-protected.
 
-Không ghi secret, token hoặc credential vào trace policy. Bật debug ở production mà thu mọi request body có thể tạo thêm kho dữ liệu nhạy cảm.
+Do not log secrets, tokens, or credentials in policy traces. Turning on debug in production and capturing every request body can create another sensitive data store.
 
-Bằng chứng authorization cần nối tới tác vụ thực thi, grant và phiên nếu có. Permit không đồng nghĩa lệnh đã chạy; Deny ở PAM không chứng minh không có truy cập qua một đường khác.
+Authorization evidence must link to execution tasks, grants, and sessions if any. `Permit` does not mean the command ran; `Deny` in PAM does not prove no access occurred via another path.
 
-## 16. Bài thực hành có kiểm chứng
+## 16. Verified Lab Exercise
 
-Dùng môi trường lab với dịch vụ staging và production giả lập. Chuẩn bị người dùng A thuộc nhóm vận hành, một approval có scope cố định và broker thử nghiệm.
+Use a lab environment with simulated staging and production services. Prepare user A in the operations group, an approval with fixed scope, and a test broker.
 
-### Bộ policy bài tập
+### Exercise Policy Set
 
-Tạo:
+Create:
 
-- Allow restart staging cho vai trò vận hành.
-- Điều kiện xác thực và approval bắt buộc.
-- Change freeze có hành vi cấm rõ.
-- Giới hạn grant và cửa sổ công việc.
-- Yêu cầu ghi bằng chứng.
-- Mapping quyền tại đích.
+- Allow staging restart for the operations role.
+- Mandatory authentication and approval conditions.
+- Change freeze with explicit prohibitive behavior.
+- Grant limit and work window.
+- Evidence-recording requirement.
+- Target-side privilege mapping.
 
-Ghi rõ thuật toán kết hợp và cách xử lý dữ liệu thiếu trước khi chạy thử.
+Document combining algorithms and missing-data handling before running tests.
 
-### Ca kiểm thử
+### Test Cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Operation | Expected Result |
 |---|---|---|
-| Allow hợp lệ | Đủ điều kiện, đúng scope và không freeze | Grant đúng quyền, thời gian và nghĩa vụ |
-| Không có permission | Bỏ mọi allow áp dụng | Không cấp quyền dù không có explicit deny |
-| Allow và cấm | Có role nhưng freeze đang áp dụng | Bị chặn theo mô hình bắt buộc đã định nghĩa |
-| Thiếu dữ liệu | Không lấy được một thuộc tính bắt buộc | Không tự biến thành Permit; lý do phản ánh chưa xác minh được |
-| Policy không liên quan | Thêm rule cho action khác | Không gây quyết định sai cho action hiện tại |
-| Thứ tự | Đổi vị trí rule trong tập first-applicable thử nghiệm | Kết quả thể hiện đúng ngữ nghĩa và thay đổi được phát hiện |
-| Không tạo tích chéo | Restart staging và read production | Không có restart production |
-| Boundary rỗng | Scope allow không giao scope bắt buộc | Không thực thi trên tài sản ngoài boundary |
-| Hạn sớm nhất | Bắt đầu 10:12, approval kết thúc 10:15 | Grant không vượt 10:15 |
-| Nghĩa vụ thiếu | Broker không hỗ trợ yêu cầu bắt buộc | Không mở phiên bằng cách bỏ nghĩa vụ |
-| Ngoại lệ sai scope | Ngoại lệ cho tài sản khác | Không vượt cấm trên tài sản đang xét |
-| Đích deny | PAM Permit nhưng đích chưa có role đúng | Ghi đúng lỗi mapping/thực thi, không nâng quyền rộng tùy tiện |
-| Cache cũ | Thay policy trong khi decision được cache | Hành vi đúng cơ chế invalidation và độ trễ đã công bố |
-| API trực tiếp | Bỏ qua giao diện và gọi endpoint nhạy cảm | Điểm thực thi vẫn kiểm tra policy |
-| Rollback | Phục hồi policy sau một cấu hình lab sai | Đối soát riêng những grant đã cấp trong thời gian sai |
+| Valid allow | Conditions met, right scope, no freeze | Grant exact privilege, duration, and obligations |
+| No permission | Remove all applicable allows | Do not grant even with no explicit deny |
+| Allow and prohibit | Has role but freeze applies | Blocked per defined mandatory model |
+| Missing data | Cannot fetch a mandatory attribute | Does not become Permit; reason reflects unverifiable |
+| Unrelated policy | Add rule for another action | Causes no wrong decision for current action |
+| Ordering | Swap rule order in test first-applicable set | Result reflects semantics and change is detected |
+| No Cartesian product | Staging restart and production read | No production restart |
+| Empty boundary | Allowed scope does not intersect mandatory scope | No execution on out-of-boundary assets |
+| Earliest limit | Start 10:12, approval ends 10:15 | Grant does not exceed 10:15 |
+| Missing obligation | Broker lacks mandatory requirement | Do not open session by dropping obligation |
+| Out-of-scope exception | Exception for another asset | Does not override prohibition on asset under evaluation |
+| Target deny | PAM Permit yet target lacks right role | Log exact mapping/execution error, do not arbitrarily escalate |
+| Stale cache | Change policy while decision cached | Behavior matches invalidation mechanism and published latency |
+| Direct API | Bypass UI and call sensitive endpoint | Enforcement point still checks policy |
+| Rollback | Restore policy after faulty lab config | Separately reconcile grants issued during faulty period |
 
-Với mỗi ca, lưu request, snapshot ngữ cảnh có kiểm soát, phiên bản policy, kết quả từng lớp và kết quả tại đích. Không dùng ảnh màn hình báo lỗi làm bằng chứng duy nhất.
+For each case, retain request, controlled context snapshot, policy version, per-layer outcomes, and target outcome. Do not rely on error screenshots as sole evidence.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao không thể dùng câu “deny luôn thắng” cho mọi nền tảng?
-2. NotApplicable khác Indeterminate thế nào?
-3. Khi nào hợp scope, khi nào giao scope?
-4. Một Permit có nghĩa vụ bắt buộc chưa thực hiện được có nên mở phiên không?
-5. Vì sao rollback policy chưa đủ để xử lý quyền đã cấp sai?
+1. Why cannot "deny always wins" be applied to every platform?
+2. How does `NotApplicable` differ from `Indeterminate`?
+3. When should scopes be unioned, and when intersected?
+4. Should a `Permit` with an unenforceable mandatory obligation open a session?
+5. Why is policy rollback insufficient to resolve wrongly granted privileges?
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-1. Ngữ nghĩa kết hợp, thứ tự và phạm vi policy khác nhau; phải xác định mô hình thực tế và các điểm thực thi.
-2. NotApplicable là không thuộc phạm vi; Indeterminate là chưa đánh giá được. Cả hai không tự tạo quyền.
-3. Các grant độc lập có thể hợp theo mô hình cấp quyền; boundary bắt buộc giới hạn bằng giao. Phải giữ action, scope và điều kiện gắn với nhau.
-4. Không được bỏ nghĩa vụ bắt buộc. Cần đường thực thi đáp ứng hoặc không cấp quyền theo policy đó.
-5. Grant, credential và phiên đã phát có vòng đời riêng; phải đối soát và thu hồi hoặc sửa chúng.
+1. Combining semantics, ordering, and policy scope differ; actual models and enforcement points must be identified.
+2. `NotApplicable` means outside scope; `Indeterminate` means unable to evaluate. Neither creates privilege by itself.
+3. Independent grants can be unioned under permitting models; mandatory boundaries restrict by intersection. Actions, scopes, and conditions must stay bound together.
+4. Mandatory obligations must not be dropped. Either a compliant enforcement path is needed or access is not granted under that policy.
+5. Already-issued grants, credentials, and sessions have independent lifecycles; they must be reconciled and revoked or remediated.
 
-Giải quyết policy conflict đòi hỏi một ngữ nghĩa kết hợp rõ ràng, dữ liệu đáng tin và kiểm chứng tại điểm thực thi. Trong PAM, kết quả cần vừa đúng về quyết định, vừa giữ nguyên quyền hẹp, thời hạn, nghĩa vụ và khả năng thu hồi tới hệ thống đích.
+Resolving policy conflicts requires clear combining semantics, trusted data, and verification at enforcement points. In PAM, outcomes must both be right in decision and preserve narrow privilege, duration, obligations, and revocability all the way to the target system.

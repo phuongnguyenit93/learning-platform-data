@@ -1,144 +1,144 @@
 # Security officer role
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học **Security officer role**, người học có thể:
+After the **Security officer role** lesson, learners can:
 
-- Giải thích **Security officer** trong quản trị bảo vệ dữ liệu là vai trò có **nhiệm vụ, thẩm quyền, trách nhiệm phối hợp và cơ chế giám sát** được tổ chức xác lập; không tự đồng nhất vai trò này với một chức danh pháp lý hoặc với đặc quyền quản trị kỹ thuật cao nhất.
-- Phân biệt vai trò **Security officer, CISO/Head of Security, DPO/privacy officer, data owner, data steward, IT/platform owner, engineering, legal/compliance, risk committee, internal audit và incident commander**, dựa vào quy mô tổ chức và quy định áp dụng.
-- Soạn **role charter** xác định phạm vi tài sản/dữ liệu, quyền đề xuất/chặn/escalate/phê duyệt theo policy, bảo đảm **segregation of duties**, không tự phê duyệt ngoại lệ do chính mình tạo.
-- Lập ma trận **RACI** cho kiểm kê, phân loại dữ liệu, gắn nhãn, giảm thu thập/chia sẻ, truy cập, masking, mã hóa, retention, deletion, log, bản sao, test data, SaaS/AI và xử lý sự cố.
-- Thiết kế luồng **kiểm soát theo vòng đời** từ tạo dữ liệu, cấu hình policy, thay đổi schema, quyền truy cập, trao đổi với processor, phát hiện sai lệch, thu hồi quyền và xóa bản sao.
-- Đánh giá **rủi ro và ngoại lệ dựa chứng cứ**: owner chịu trách nhiệm business purpose; Security officer kiểm tra/đề xuất biện pháp và giám sát thực thi; cấp có thẩm quyền chấp nhận rủi ro theo quy trình.
-- Thiết lập **security governance evidence** và metrics như inventory coverage, classification/retention completeness, high-risk exceptions, access recertification, bulk access alerts, vendor copies và audit coverage, mà không lấy một dashboard xanh làm bằng chứng tuân thủ toàn diện.
-- Dùng **YAML, JSON, Mermaid, SQL và ví dụ Java/Spring Boot** để minh họa policy mapping, enforcement và security review; biết giới hạn giữa policy đã ghi trong tài liệu và policy thực sự được thực thi.
-- Xử lý xung đột giữa security, privacy, legal, business continuity và operational availability theo **đường escalation rõ ràng**, bảo vệ audit/evidence và tránh thu thập thêm PII để điều tra.
-- Thực hành qua **case study đa tenant, ma trận kiểm thử synthetic, threat model, bài tập viết charter/RACI và checklist** để nhận biết vai trò Security officer thực sự hoạt động hay chỉ tồn tại trên sơ đồ tổ chức.
+- Explain the **Security officer** role in data protection governance as a function with **mandate, authority, coordination duties, and oversight mechanisms** established by the organization; never conflating it with a statutory title or unrestricted technical superuser privileges.
+- Distinguish the **Security officer, CISO/Head of Security, DPO/privacy officer, data owner, data steward, IT/platform owner, engineering, legal/compliance, risk committee, internal audit, and incident commander**, according to organizational scale and applicable rules.
+- Draft a **role charter** defining asset/data scope, rights to propose, block via gates, escalate, or approve per policy, and enforcing **segregation of duties**, preventing self-approval of self-requested exceptions.
+- Build a **RACI** matrix covering inventory, data classification, labeling, collection/sharing minimization, access, masking, encryption, retention, deletion, logs, copies, test data, SaaS/AI, and incident response.
+- Design **lifecycle controls** spanning data creation, policy configuration, schema changes, access grants, processor exchanges, drift detection, access revocation, and copy deletion.
+- Evaluate **risk and exceptions based on evidence**: owners hold accountability for business purpose; the Security officer tests/recommends controls and monitors enforcement; authorized authorities accept residual risk per process.
+- Establish **security governance evidence** and metrics such as inventory coverage, classification/retention completeness, high-risk exceptions, access recertification, bulk access alerts, vendor copies, and audit coverage—without treating a green dashboard as proof of universal compliance.
+- Use **YAML, JSON, Mermaid, SQL, and Java/Spring Boot examples** to illustrate policy mapping, enforcement, and security reviews; recognize the gap between documented policy and live enforcement.
+- Resolve conflicts among security, privacy, legal, business continuity, and operational availability through **clear escalation paths**, protecting audit/evidence stores and avoiding collecting extra PII just to investigate.
+- Practice via a **multi-tenant case study, synthetic test matrix, threat model, charter/RACI writing exercise, and checklist** to judge whether a Security officer role is truly operational or merely decorative on an org chart.
 
-Bài thuộc chương **Governance** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung vào **kiểm kê, phân loại và tối thiểu hóa dữ liệu theo mục đích, masking, retention, xóa dữ liệu và bảo vệ log/bản sao/dữ liệu kiểm thử xuyên suốt vòng đời**. Do đó vai trò Security officer cần được giải thích bằng **quyết định và bằng chứng trên các đường dữ liệu thực tế**, không chỉ theo các khẩu hiệu “bảo đảm an ninh” hay “phê duyệt mọi thứ”.
+This lesson belongs to the **Governance** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. The module focuses on **inventorying, classifying, and minimizing data by purpose, masking, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle**. Therefore, the Security officer role must be explained through **decisions and evidence on actual data paths**, rather than slogans like “securing everything” or “approving everything”.
 
-> **Phạm vi:** Đây là tài liệu kỹ thuật–quản trị. Tên gọi, quyền hạn và nghĩa vụ cụ thể của Security officer, DPO hoặc các chức danh khác phụ thuộc luật áp dụng, mô hình quản trị, hợp đồng và quy chế tổ chức. Các ma trận và chính sách dưới đây là **mẫu thiết kế minh họa**, không thay ý kiến pháp lý hay một chuẩn chứng nhận.
+> **Scope:** This is technical–governance documentation. Exact titles, powers, and duties of a Security officer, DPO, or other roles depend on applicable law, governance models, contracts, and corporate charters. The matrices and policies below are **illustrative design patterns**, not legal advice or certification standards.
 
-## 1. Security officer role là gì?
+## 1. What Is the Security Officer Role?
 
-Trong một chương trình bảo vệ dữ liệu, **Security officer** là người hoặc chức năng được tổ chức **chính thức giao nhiệm vụ dẫn dắt/giám sát các kiểm soát an ninh**, bảo đảm rủi ro bảo mật được nhận diện, ưu tiên và xử lý, đồng thời phối hợp với các owner nghiệp vụ, engineering, privacy/legal, vận hành và lãnh đạo.
+In a data protection program, the **Security officer** is the person or function **formally tasked with leading/overseeing security controls**, ensuring security risks are identified, prioritized, and addressed, while coordinating with business owners, engineering, privacy/legal, operations, and leadership.
 
-Một role charter tốt trả lời tối thiểu:
+A solid role charter answers at minimum:
 
-1. **Who:** Ai được giao role, bổ nhiệm bởi ai, có người thay thế không?
-2. **Scope:** Dữ liệu, hệ thống, hoạt động, đơn vị, vendor/region nào thuộc phạm vi?
-3. **Mandate:** Nhiệm vụ cụ thể về risk, policy, assurance, incident, escalation?
-4. **Authority:** Có thể yêu cầu kiểm tra, chặn release theo gate, thu hồi grant khẩn cấp hay chỉ đề xuất?
-5. **Accountability:** Ai là owner nghiệp vụ quyết định mục đích xử lý và chấp nhận residual risk?
-6. **Evidence:** Bằng chứng gì chứng minh kiểm soát đã hoạt động?
-7. **Boundaries:** Điều gì role không được tự quyết như legal basis, mục đích thương mại hoặc tự xóa dữ liệu đang có legal hold?
-8. **Review:** Khi nào đánh giá lại nhiệm vụ/quyền và nguồn lực?
+1. **Who:** Who holds the role, who appoints them, and who serves as backup?
+2. **Scope:** Which data, systems, activities, business units, and vendors/regions fall in scope?
+3. **Mandate:** What are the concrete duties regarding risk, policy, assurance, incidents, and escalation?
+4. **Authority:** Can the role mandate checks, block releases at gates, trigger emergency revocations, or only recommend?
+5. **Accountability:** Which business owner decides processing purpose and owns residual risk?
+6. **Evidence:** What proof shows controls are genuinely operating?
+7. **Boundaries:** What cannot be decided unilaterally—such as legal basis, commercial purpose, or deleting data under legal hold?
+8. **Review:** When are mandate, permissions, and resourcing re-evaluated?
 
-### 1.1. Vai trò không bằng đặc quyền root
+### 1.1. The Role Does Not Equal Root Privilege
 
-Một Security officer **không nhất thiết** có quyền SQL superuser, KMS key admin hay cloud organization owner. Họ có thể cần:
-- Đọc **metadata/evidence đã giảm nhạy cảm**.
-- Đề xuất hoặc yêu cầu review quyền truy cập.
-- Kích hoạt security incident workflow.
-- Phê duyệt/đồng phê duyệt một số policy gates theo charter.
-- Escalate exception đến risk owner.
-- Yêu cầu engineering triển khai control.
+A Security officer **does not necessarily** hold SQL superuser, KMS key admin, or cloud organization owner rights. They typically need to:
+- Read **minimized metadata/evidence**.
+- Recommend or require access reviews.
+- Trigger security incident workflows.
+- Approve/co-approve designated policy gates under the charter.
+- Escalate exceptions to risk owners.
+- Require engineering to implement controls.
 
-Cấp admin mọi hệ thống cho Security officer chỉ để “giám sát” có thể vi phạm **least privilege** và tạo điểm tập trung rủi ro.
+Granting admin privileges across every system to a Security officer just for “oversight” violates **least privilege** and creates concentrated blast-radius risk.
 
-### 1.2. Governance, operation và assurance khác nhau
+### 1.2. Governance, Operation, and Assurance Are Distinct
 
-- **Governance:** Xác định policy, trách nhiệm, quy trình quyết định và ngưỡng rủi ro.
-- **Operation:** Engineering/IT/data platform thực thi cấu hình, ACL, CI/CD, backups, log pipelines.
-- **Assurance:** Kiểm tra evidence, test controls, so sánh policy với quyền thực tế và báo cáo gaps.
+- **Governance:** Defines policies, accountabilities, decision workflows, and risk thresholds.
+- **Operation:** Engineering/IT/data platforms implement configs, ACLs, CI/CD, backups, and log pipelines.
+- **Assurance:** Inspects evidence, tests controls, compares declared policy against live permissions, and reports gaps.
 
-Một tổ chức nhỏ có thể kiêm nhiệm vai trò, nhưng cần **độc lập hợp lý và kiểm soát xung đột lợi ích**, nhất là khi người triển khai tự chứng nhận hệ mình.
+A small organization may combine roles, yet requires **reasonable independence and conflict-of-interest controls**, especially when implementers certify their own work.
 
-### 1.3. Bảo vệ dữ liệu không chỉ là chống tấn công
+### 1.3. Data Protection Goes Beyond Stopping External Attackers
 
-Trong module này, một hành vi “thu thập thêm trường không cần thiết” hay “giữ log request raw vô hạn” có thể là rủi ro ngay cả khi không có attacker. Security officer cần làm việc với privacy/data governance để giải quyết **data minimization, purpose-bound sharing và lifecycle controls**, thay vì chỉ giám sát malware/firewall.
+In this module, “collecting unnecessary extra fields” or “keeping raw request logs forever” poses risk even with zero external attackers. The Security officer must collaborate with privacy/data governance on **data minimization, purpose-bound sharing, and lifecycle controls**, not just malware/firewall alerts.
 
-### 1.4. Kết quả mong muốn
+### 1.4. Desired Outcome
 
-Role có giá trị khi dẫn đến **quyền đúng, dữ liệu đúng scope, kiểm soát đã được kiểm chứng, rủi ro còn lại có owner**, không phải số policy PDF hoặc số cuộc họp đã tổ chức.
+The role adds value when it produces **accurate permissions, bounded data scope, verified controls, and owned residual risks**—not counts of PDF policies or meetings held.
 
-## 2. Phân biệt Security officer với các vai trò khác
+## 2. Distinguishing the Security Officer from Other Roles
 
-### 2.1. Không nên đồng nhất chức danh
+### 2.1. Do Not Conflate Titles
 
-| Vai trò | Trọng tâm điển hình | Ranh giới cần nhớ |
+| Role | Typical focus | Boundary to keep in mind |
 |---|---|---|
-| **Security officer** | Security policy, risk oversight, control assurance, incident coordination | Không mặc định quyết định mọi business purpose hoặc legal basis |
-| **CISO/Head of Security** | Lãnh đạo chiến lược, nguồn lực và quản trị chương trình security | Có thể kiêm Security officer, nhưng phụ thuộc cấu trúc tổ chức |
-| **DPO/Privacy officer** | Tư vấn/giám sát nghĩa vụ bảo vệ dữ liệu theo pháp luật/khung áp dụng | Quyền và tính độc lập của DPO phụ thuộc jurisdiction; không tự trao quyền pháp lý cho Security officer |
-| **Data owner** | Chịu trách nhiệm dataset/product, mục đích, sử dụng, yêu cầu nghiệp vụ và rủi ro theo chính sách | Không phải người tự cấp grant IAM không review |
-| **Data steward** | Chuẩn hóa metadata, data classification/inventory, data quality, lineage | Có thể vận hành catalog nhưng không tự chấp nhận mọi residual risk |
-| **System/platform owner** | Triển khai IAM, KMS, backup, logging, hardening và vận hành | Không tự coi config của mình là assurance độc lập |
-| **Engineering/Product** | Thu thập/xử lý dữ liệu cho feature theo contract và security gates | Không được giảm controls bằng caller-provided labels |
-| **Legal/Compliance** | Diễn giải nghĩa vụ pháp lý/hợp đồng, regulatory reporting theo phạm vi | Security evidence không thay legal determination |
-| **SOC/Incident response** | Detect, triage, contain, investigate | Alert không tự chứng minh disclosure |
-| **Enterprise risk/committee** | Risk appetite, exception approval, escalation và executive reporting | Trách nhiệm chấp nhận rủi ro cần minh định |
-| **Internal audit** | Independent evaluation của governance và controls | Không nên vận hành thường nhật kiểm soát chính mình audit |
-| **Processor/vendor owner** | Vendor onboarding, contract, subcontractor, assurance | Không mặc định biết internal copies của vendor |
+| **Security officer** | Security policy, risk oversight, control assurance, incident coordination | Does not unilaterally decide all business purposes or legal bases |
+| **CISO/Head of Security** | Strategic leadership, resourcing, overall security program governance | May overlap with Security officer depending on org structure |
+| **DPO/Privacy officer** | Advising/monitoring data protection duties under applicable law/framework | DPO authority/independence depend on jurisdiction; never grant statutory powers automatically to SO |
+| **Data owner** | Accountable for datasets/products, purpose, usage, business needs, and policy risk | Not a rubber stamp granting IAM access without review |
+| **Data steward** | Standardizing metadata, classification/inventory, data quality, lineage | Operates catalogs yet cannot unilaterally accept all residual risk |
+| **System/platform owner** | Implementing IAM, KMS, backups, logging, hardening, operations | Cannot treat own configuration as independent assurance |
+| **Engineering/Product** | Collecting/processing data for features per contracts and security gates | Must not weaken controls using caller-provided labels |
+| **Legal/Compliance** | Interpreting legal/contractual duties, regulatory reporting within scope | Security evidence never replaces legal determination |
+| **SOC/Incident response** | Detecting, triaging, containing, investigating | An alert does not prove disclosure |
+| **Enterprise risk/committee** | Risk appetite, exception approvals, escalations, executive reporting | Risk acceptance authority must be explicit |
+| **Internal audit** | Independent evaluation of governance and controls | Must not operate the daily controls it audits |
+| **Processor/vendor owner** | Vendor onboarding, contracts, subcontractors, assurance | Does not automatically know vendor internal copies |
 
-### 2.2. CISO và Security officer
+### 2.2. CISO vs. Security Officer
 
-Tổ chức nhỏ có thể một người đảm nhiệm cả hai; tổ chức lớn có thể có Security officers theo business units hoặc geographies dưới CISO. Vì vậy tài liệu chỉ nên dùng **role responsibilities** và ánh xạ tới **tên chức danh chính thức trong tổ chức**.
+A small company may combine both in one person; a large enterprise may assign unit or regional Security officers reporting to a CISO. Documentation should therefore anchor on **role responsibilities** and map them cleanly to **formal organizational titles**.
 
-### 2.3. Security officer và DPO không thay nhau
+### 2.3. Security Officer and DPO Do Not Replace One Another
 
-Một Security officer có thể đánh giá kỹ thuật masking, encryption, logs, access và incident. DPO/privacy/legal đánh giá các vấn đề như tính hợp pháp, nguyên tắc bảo vệ dữ liệu, quyền chủ thể, chuyển dữ liệu, nghĩa vụ thông báo theo pháp luật áp dụng. Nếu luật yêu cầu một DPO có nhiệm vụ/tính độc lập riêng, **không chỉ đổi tên Security officer thành DPO** để coi như đáp ứng.
+A Security officer evaluates technical masking, encryption, logs, access, and incidents. A DPO/privacy/legal function assesses lawfulness, data protection principles, data subject rights, transfers, and notification obligations under applicable law. Where law mandates an independent DPO with specific tasks, **merely renaming the Security officer to DPO never satisfies the mandate**.
 
-### 2.4. Control owner và risk owner
+### 2.4. Control Owner vs. Risk Owner
 
-- **Control owner:** Chịu trách nhiệm vận hành một control cụ thể, ví dụ IAM recertification.
-- **Data/business risk owner:** Có accountability với hệ thống/hoạt động và quyết định residual risk theo authority.
-- **Security officer:** Định nghĩa yêu cầu kỹ thuật, kiểm tra rủi ro, đối chiếu evidence và escalate.
-- **Approver:** Người/cấp có thẩm quyền chấp thuận ngoại lệ theo policy.
+- **Control owner:** Operates a specific control, e.g., IAM recertification.
+- **Data/business risk owner:** Accountable for the system/activity and decides residual risk within authority.
+- **Security officer:** Defines technical security requirements, evaluates risk, reconciles evidence, and escalates.
+- **Approver:** Person/body authorized to grant exceptions under policy.
 
-Không gán cả bốn vai cho một tài khoản admin nếu có lựa chọn khả thi tốt hơn.
+Avoid loading all four hats onto a single admin account whenever practical separation is feasible.
 
-### 2.5. Một người nhiều mũ cần điều kiện
+### 2.5. Wearing Multiple Hats Requires Safeguards
 
-Trong startup, Security officer có thể đồng thời là platform engineer. Khi đó:
-- Phân biệt vai khi tạo request, triển khai và review.
-- Dùng peer review độc lập cho grants/exception quan trọng.
-- Ghi evidence thay vì self-certification.
-- Escalate high-impact deviations tới cấp có thẩm quyền khác.
-- Đặt thời hạn cho temporary compensating control.
+In a startup, the Security officer might also be a platform engineer. In that setup:
+- Distinguish hats across requesting, implementing, and reviewing.
+- Require independent peer review for critical grants and exceptions.
+- Rely on objective evidence rather than self-attestation.
+- Escalate high-impact deviations to a separate authority.
+- Time-limit temporary compensating controls.
 
-## 3. Ba tuyến phòng vệ và accountability thực tế
+## 3. Three Lines Model and Real Accountability
 
-### 3.1. Cách nhìn ba tuyến
+### 3.1. Viewing the Three Lines
 
-Một mô hình thường dùng trong quản trị rủi ro là:
-1. **First line:** Business/process owners và vận hành trực tiếp quản lý rủi ro trong sản phẩm/hệ thống.
-2. **Second line:** Security/risk/privacy/compliance functions xây guidance, giám sát và challenge controls.
-3. **Third line:** Independent internal audit đưa assurance độc lập.
+A widely used risk governance model separates:
+1. **First line:** Business/process owners and operations directly managing risks in products and systems.
+2. **Second line:** Security/risk/privacy/compliance building guidance, monitoring, and challenging controls.
+3. **Third line:** Independent internal audit delivering objective assurance.
 
-Tùy mô hình tổ chức, Security officer có thể là second line hoặc được giao trách nhiệm kỹ thuật trực tiếp; phải mô tả rõ để tránh “ai cũng nghĩ người khác chịu trách nhiệm”.
+Depending on organization structure, the Security officer may sit in the second line or carry direct technical duties; document it clearly so teams never assume “someone else owns it”.
 
-### 3.2. Ownership không được chuyển nhầm
+### 3.2. Ownership Must Not Be Misrouted
 
-Nếu một ứng dụng tự thu thập `passport_scan` không cần thiết, Security officer có thể:
-- Phát hiện qua schema/catalog change.
-- Đòi purpose/necessity review.
-- Yêu cầu giảm field và downstream copies.
-- Báo business owner và privacy/legal.
-- Theo dõi remediation.
+If an app collects unnecessary `passport_scan` uploads, the Security officer can:
+- Catch it through schema/catalog diffs.
+- Demand purpose and necessity review.
+- Require dropping fields and downstream copies.
+- Notify business owners and privacy/legal.
+- Track remediation.
 
-Nhưng **business owner vẫn phải làm rõ mục đích** và engineering vẫn phải sửa code/retention. Security officer không trở thành người sở hữu mọi dữ liệu chỉ vì mở review.
+Yet the **business owner must still establish purpose** and engineering must still fix code/retention. The Security officer does not inherit ownership of all datasets merely by opening a review.
 
-### 3.3. Vấn đề self-review
+### 3.3. The Self-Review Problem
 
-Người tự thay KMS policy không nên là người duy nhất ký “KMS least privilege PASS” nếu risk cao. Có thể tách:
+The engineer altering a KMS policy should not be the sole person signing off “KMS least privilege PASS” when risk is high. Separate:
 - Change implementer.
 - Security reviewer.
 - Risk/asset owner approver.
 - Independent tester/assurance.
-- Emergency access retrospective reviewer.
+- Retrospective reviewer for emergency access.
 
-### 3.4. Ví dụ responsibility chain
+### 3.4. Sample Responsibility Chain
 
 ```mermaid
 flowchart TD
@@ -154,120 +154,120 @@ flowchart TD
     J --> E
 ```
 
-Đây là mô hình phối hợp, không mặc định Security officer có quyền veto/phê duyệt sản phẩm theo mọi charter.
+This illustrates collaboration; it does not imply every charter grants the Security officer unilateral product veto or release sign-off.
 
-## 4. Security officer charter: phạm vi, quyền và giới hạn
+## 4. Security Officer Charter: Scope, Authority, and Limits
 
-### 4.1. Nội dung bắt buộc của charter
+### 4.1. Mandatory Charter Elements
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| Role name/appointment | Ai bổ nhiệm và khi nào có hiệu lực? |
-| Organization placement | Báo cáo cho ai, escalation trực tiếp tới đâu? |
-| Scope | Business units, systems, regions, assets, processors nào? |
-| Mandate | Policy, risk, reviews, incident, training, assurance? |
-| Decision rights | Có thể approve gì, khuyến nghị gì, escalate gì? |
-| Emergency authority | Có thể tạm dừng transfer/revoke token trong điều kiện nào? |
-| Separation of duties | Những actions nào không được tự request–approve–implement–verify? |
-| Evidence access | Quyền xem metadata và restricted evidence có điều kiện? |
-| Privacy/legal interface | Khi nào phải chuyển DPO/privacy/legal? |
-| Funding/resources | Ai cung cấp nhân lực, telemetry và công cụ? |
-| Deputies and conflicts | Người thay thế, xử lý xung đột lợi ích? |
-| Review cadence | Khi nào recertify charter, quyền và quy trình? |
+| Role name/appointment | Who appoints, and when does it take effect? |
+| Organization placement | Who does the role report to, and where do direct escalations go? |
+| Scope | Which business units, systems, regions, assets, and processors? |
+| Mandate | Policies, risks, reviews, incidents, training, assurance? |
+| Decision rights | What may it approve, recommend, or escalate? |
+| Emergency authority | Under what conditions may it pause transfers or revoke tokens? |
+| Separation of duties | Which actions forbid self-request–approve–implement–verify? |
+| Evidence access | Conditional rights to inspect metadata and restricted evidence? |
+| Privacy/legal interface | When must matters route to DPO/privacy/legal? |
+| Funding/resources | Who provides staffing, telemetry, and tooling? |
+| Deputies and conflicts | Backups and conflict-of-interest handling? |
+| Review cadence | When are charter, powers, and workflows recertified? |
 
-### 4.2. “Security review” phải có quyền nào?
+### 4.2. What Powers Should “Security Review” Hold?
 
-Ví dụ một charter có thể cho Security officer:
-- **Recommend:** Tăng kiểm soát field minimization, encryption, logging.
-- **Require evidence:** Yêu cầu owner chứng minh scope, IAM/retention.
-- **Raise blocking issue:** Kích hoạt release gate khi có confirmed policy violation theo quy trình.
-- **Coordinate containment:** Đề nghị/hướng dẫn revoke token khẩn cấp.
-- **Escalate:** Đưa residual risk hoặc legal conflict đến đúng authority.
+For example, a charter may empower the Security officer to:
+- **Recommend:** Strengthen field minimization, encryption, logging.
+- **Require evidence:** Demand proof of scope, IAM, and retention from owners.
+- **Raise blocking issue:** Trigger a release gate upon confirmed policy breach per workflow.
+- **Coordinate containment:** Recommend/direct emergency token revocation.
+- **Escalate:** Route residual risk or legal conflict to the proper authority.
 
-Không tự viết “Security officer may approve all legal exceptions” nếu tổ chức/luật không trao quyền.
+Never write “Security officer may approve all legal exceptions” unless organizational rules and law genuinely grant that power.
 
-### 4.3. Nguyên tắc least privilege
+### 4.3. Least Privilege Principle
 
-Charter quy định **năng lực giám sát** chứ không cấp toàn quyền dữ liệu. Một dashboard đủ metadata có thể cung cấp:
-- Asset ref và data classification.
+The charter grants **oversight capability**, not blanket raw data access. A metadata dashboard can provide:
+- Asset refs and data classification.
 - Policy/owner refs.
-- Failure reason, impact tier.
+- Failure reason codes and impact tiers.
 - Scan/verification freshness.
-- Audit findings aggregate.
-- Reference tới evidence vault.
+- Aggregated audit findings.
+- Pointers to an isolated evidence vault.
 
-Không cần raw bank details/health notes để biết rằng field `payment_card_data` đang bị gửi tới vendor sai scope.
+You do not need raw bank details or medical notes to tell that `payment_card_data` is leaking to an out-of-scope vendor.
 
-### 4.4. Tránh “Security officer là chủ sở hữu chung”
+### 4.4. Avoid Making “Security Officer” the Default Global Owner
 
-Với mỗi data product, cần **named accountable owner**. Nếu tất cả dữ liệu gắn owner=security, team nghiệp vụ có thể không còn trách nhiệm đối với mục đích/retention; điều này làm governance yếu đi.
+Every data product requires a **named accountable owner**. Assigning `owner=security` across the board strips business teams of accountability for purpose and retention, weakening overall governance.
 
-### 4.5. Charter cần có kiểm soát sửa đổi
+### 4.5. Charter Change Control
 
-Charter version, effective date, approver, superseded version, conflict review và communication plan. Thay đổi quyền emergency containment không nên diễn ra bằng tin nhắn chat thiếu audit.
+Track charter version, effective date, approver, superseded version, conflict reviews, and communication plans. Changing emergency containment powers must never happen casually via unlogged chat messages.
 
-## 5. Ma trận RACI mẫu cho data protection governance
+## 5. Sample RACI Matrix for Data Protection Governance
 
-### 5.1. RACI là gì?
+### 5.1. What Is RACI?
 
-- **R (Responsible):** Người/thành phần thực hiện công việc.
-- **A (Accountable):** Một đầu mối chịu trách nhiệm cuối cùng cho kết quả/decision trong activity.
-- **C (Consulted):** Được tham vấn trước quyết định.
-- **I (Informed):** Được thông báo.
+- **R (Responsible):** Executes the task.
+- **A (Accountable):** Single owner answerable for the final outcome/decision of the activity.
+- **C (Consulted):** Provides input prior to decision.
+- **I (Informed):** Notified of outcome.
 
-RACI là **công cụ thiết kế vận hành**, không tự tạo authority pháp lý hoặc ghi đè hợp đồng/quy chế. Một activity có thể nhiều R, nhưng nên rõ một A cho decision cụ thể. Những công việc liên phòng ban có thể cần chia thành nhiều activities để tránh mâu thuẫn.
+RACI is an **operational design tool**; it does not create statutory authority or override contracts/bylaws. One activity may have multiple Rs, yet needs one clear A per specific decision. Cross-functional work should split into discrete activities to prevent ambiguity.
 
-### 5.2. Ví dụ bảng RACI theo activity
+### 5.2. Activity-Based RACI Example
 
-Ký hiệu: **BO** = Business/Data Owner, **SO** = Security officer, **PL** = Privacy/Legal, **ENG** = Engineering/Platform, **OPS** = SOC/Operations, **RISK** = cấp chấp nhận rủi ro có thẩm quyền.
+Legend: **BO** = Business/Data Owner, **SO** = Security officer, **PL** = Privacy/Legal, **ENG** = Engineering/Platform, **OPS** = SOC/Operations, **RISK** = Authorized risk-accepting authority.
 
 | Activity | BO | SO | PL | ENG | OPS | RISK |
 |---|---|---|---|---|---|---|
-| Xác định purpose/necessity của một field | **A/R** | C | C | R | I | I |
-| Đăng ký asset/data product trong inventory | **A** | C | C | **R** | I | I |
-| Thiết kế classification policy | C | **A/R** cho security controls | C | C | I | I |
-| Gắn/review nhãn cho business dataset | **A/R** | C | C | R | I | I |
-| Implement tenant/field-level authorization | **A** theo product | C | C | **R** | C | I |
-| Review quyền privileged vendor | **A** theo data risk | **R** review | C | R config | C | I |
-| Thiết kế encryption/KMS control standard | C | **A/R** về chuẩn | C | R triển khai | C | I |
-| Xác định retention và lawful hold obligations | **A** theo lifecycle | C | **R/C** theo pháp lý | R triển khai | I | I |
-| Audit log minimization và security coverage | C | **A/R** security design | C | R | R detect | I |
-| Thẩm định data flow tới SaaS/AI processor | **A** cho purpose | R security review | R legal/privacy review | R technical mapping | C | I |
-| Triage security bulk access alert | C | **A** theo incident charter | C | R hỗ trợ | **R** | I |
-| Quyết định chấp nhận high residual risk | C | C/challenge | C | C | I | **A/R** |
-| Thực hiện data deletion request | **A** theo workflow | C | C | **R** | C | I |
-| Independent audit của chương trình | C | C | C | C | C | I (internal audit riêng) |
+| Define field purpose/necessity | **A/R** | C | C | R | I | I |
+| Register asset/data product in inventory | **A** | C | C | **R** | I | I |
+| Design classification policy | C | **A/R** for security controls | C | C | I | I |
+| Assign/review labels on business dataset | **A/R** | C | C | R | I | I |
+| Implement tenant/field-level authorization | **A** per product | C | C | **R** | C | I |
+| Review privileged vendor access | **A** per data risk | **R** review | C | R config | C | I |
+| Design encryption/KMS control standards | C | **A/R** for standard | C | R deploy | C | I |
+| Determine retention and legal hold duties | **A** per lifecycle | C | **R/C** legal | R deploy | I | I |
+| Audit log minimization and security coverage | C | **A/R** security design | C | R | R detect | I |
+| Assess data flow to SaaS/AI processor | **A** for purpose | R security review | R legal/privacy review | R technical map | C | I |
+| Triage security bulk access alerts | C | **A** per incident charter | C | R support | **R** | I |
+| Decide acceptance of high residual risk | C | C/challenge | C | C | I | **A/R** |
+| Execute data deletion requests | **A** per workflow | C | C | **R** | C | I |
+| Independent program audit | C | C | C | C | C | I (separate internal audit) |
 
-**Lưu ý quan trọng:** Bảng là một **cấu hình minh họa** và một số row gộp nhiều hành động; ví dụ thực tế cần tách “định nghĩa chính sách”, “chấp thuận”, “triển khai”, “kiểm tra” thành activity riêng để có một A rõ cho từng quyết định. Việc Security officer xây tiêu chuẩn security không tự cho phép họ phê chuẩn legal basis hoặc tự ký nhận rủi ro nghiệp vụ.
+**Important note:** This table is an **illustrative setup**, and several rows combine distinct steps; real governance splits “define policy”, “approve”, “implement”, and “verify” into separate activities so each decision has exactly one **A**. Writing security standards never empowers the Security officer to sign off on legal bases or accept business risk unilaterally.
 
-### 5.3. Ví dụ tách activity dễ nhầm
+### 5.3. Example of Splitting Confused Activities
 
-Thay vì một row `“Encryption”` duy nhất, dùng:
-- Define encryption baseline — SO accountable trong charter.
-- Approve business exception — RISK/BO có authority.
+Instead of one single `“Encryption”` row, separate:
+- Define encryption baseline — SO accountable under charter.
+- Approve business exception — RISK/BO holding authority.
 - Configure KMS policy — ENG responsible.
 - Independently verify effective grants — SO/assurance.
-- Revoke compromised key grant — Incident response theo delegated runbook.
-- Decide irreversible key destruction under hold — Joint business/legal/ops approval.
+- Revoke compromised key grant — Incident response per delegated runbook.
+- Authorize irreversible key destruction under hold — Joint business/legal/ops sign-off.
 
-### 5.4. RACI phải gắn tới identities thực
+### 5.4. Bind RACI to Real Identities
 
-`“Platform team”` có thể có nhiều thành viên; workflow vẫn cần approval identity, timestamp, ticket/ref và evidence. Không dùng ma trận PDF làm chứng minh thực tế đã có approval.
+`“Platform team”` covers many individuals; workflows still demand concrete actor identities, timestamps, ticket refs, and evidence. A PDF chart is not proof an approval actually occurred.
 
-## 6. Decision rights, risk appetite và quyền chặn
+## 6. Decision Rights, Risk Appetite, and Blocking Authority
 
-### 6.1. Quyền ra quyết định theo nhóm
+### 6.1. Grouping Decision Authority
 
-Phân loại:
-1. **Policy-setting:** Ai ban hành/duyệt data classification security standards?
-2. **Business purpose:** Ai xác nhận field cần thiết/mục đích xử lý?
-3. **Legal/privacy:** Ai đánh giá nghĩa vụ pháp luật/transfer/request?
-4. **Technical design:** Ai chọn/implement IAM, KMS, data masking?
-5. **Exception acceptance:** Ai có quyền chấp nhận residual risk nào?
-6. **Emergency action:** Ai được isolate/revoke data transfer khi incident?
-7. **Verification:** Ai xác nhận policy được thực thi trong scope?
+Categorize:
+1. **Policy-setting:** Who issues/approves data classification security baselines?
+2. **Business purpose:** Who validates field necessity and processing purpose?
+3. **Legal/privacy:** Who evaluates statutory obligations, transfers, and rights requests?
+4. **Technical design:** Who selects and builds IAM, KMS, and masking?
+5. **Exception acceptance:** Who holds authority to accept specific residual risks?
+6. **Emergency action:** Who may isolate or revoke active transfers during incidents?
+7. **Verification:** Who certifies policy enforcement within scope?
 
-### 6.2. Decision register
+### 6.2. Decision Register
 
 ```text
 Decision ref: GOV-DEC-TEST-013
@@ -284,78 +284,78 @@ Open gaps: small-cell inference assessment pending
 Outcome: REVIEW_REQUIRED — not a production approval
 ```
 
-Đây là bản mẫu **không mang hiệu lực phê duyệt thật**. Không lấy chuỗi `APPROVED` do API caller cung cấp làm decision authority.
+This sample record **holds no real approval authority**. Never treat an `APPROVED` string passed by an API caller as valid authorization.
 
-### 6.3. Không dùng risk score làm quyết định pháp lý tự động
+### 6.3. Never Use Risk Scores as Automated Legal Rulings
 
-Một risk score 3/5 có thể là input để review, không chứng minh việc chuyển dữ liệu sang nước khác có/không hợp pháp. Security officer cần phân biệt **technical risk controls** và **legal obligations**.
+A 3/5 risk score informs review priority; it does not determine whether cross-border transfers are lawful. Keep **technical risk controls** distinct from **legal obligations**.
 
-### 6.4. Quyền tạm dừng dữ liệu phải có điều kiện
+### 6.4. Conditions on Data-Pause Authority
 
-Trong sự cố rõ ràng (ví dụ key lộ và export đang chạy), có thể cần emergency containment. Nhưng một bộ đếm anomaly có false positive không nên tự động phá toàn bộ backup/DR. Charter cần chỉ rõ:
-- Trigger và người có thẩm quyền.
-- Impact/availability review.
-- Giới hạn scope/thời gian.
-- Audit action/evidence preservation.
-- Stakeholder notification.
-- Restore path and post-incident review.
+During a clear incident (e.g., leaked key with active exfiltration), emergency containment may be vital. Yet a noisy anomaly counter must never automatically wipe backup/DR infrastructure. The charter must specify:
+- Triggers and authorized actors.
+- Impact and availability checks.
+- Scope and time limits.
+- Action auditing and evidence preservation.
+- Stakeholder notifications.
+- Recovery paths and post-incident review.
 
-### 6.5. Escalation là chức năng thiết yếu
+### 6.5. Escalation Is Essential
 
-Nếu product owner muốn giữ raw session traces vô hạn và Security officer cảnh báo PII/secret risk, cần đường tới **risk owner/privacy/legal/leadership** để ra quyết định. Không để xung đột tồn tại vô thời hạn trong “security review pending” mà data vẫn tiếp tục chảy.
+If a product owner wants to retain raw session traces indefinitely while the Security officer flags PII/credential exposure, route immediately to **risk owner/privacy/legal/leadership** for a binding decision. Never leave conflicts frozen in “security review pending” while raw data keeps streaming out.
 
-## 7. Security officer và chương trình data inventory
+## 7. Security Officer and the Data Inventory Program
 
-### 7.1. Vì sao inventory là nền tảng?
+### 7.1. Why Inventory Is Foundational
 
-Không thể bảo vệ dữ liệu chưa biết **đang ở đâu, do ai xử lý, có bao nhiêu bản sao và được dùng vì mục đích gì**. Security officer cần giám sát chất lượng inventory như một control để phát hiện:
+You cannot protect data when you do not know **where it lives, who processes it, how many copies exist, or why it is used**. Monitor inventory quality as a control to surface:
 - Unregistered production databases/buckets.
-- SaaS/OAuth apps nhận data ngoài registry.
+- SaaS/OAuth apps receiving data outside the registry.
 - Field-level unknown classifications.
-- Unowned data products.
-- Backups/DR snapshots ngoài account/region.
-- Cache/search index/DLQ.
-- Log/traces chứa PII.
-- AI prompts/vector stores/outputs.
-- CI/test and developer exports.
+- Ownerless data products.
+- Out-of-account or out-of-region DR snapshots.
+- Caches, search indexes, and DLQs.
+- Logs/traces capturing PII.
+- AI prompts, vector stores, and outputs.
+- CI/test artifacts and developer exports.
 
-### 7.2. Không đánh đồng inventory completeness với kiểm soát an toàn
+### 7.2. Never Equate Inventory Completeness with Security
 
-Một asset `INVENTORIED=TRUE` nhưng public-read chứa contact data vẫn có rủi ro. Bên cạnh **inventory coverage** cần:
+An asset marked `INVENTORIED=TRUE` yet exposed as public-read contact data remains vulnerable. Pair **inventory coverage** with:
 - Verified classification coverage.
 - Owner and purpose coverage.
 - Sensitive-field policy compliance.
-- Access grant review.
-- Copy/deletion/retention status.
+- Access grant reviews.
+- Copy, deletion, and retention status.
 - Recent independent verification.
 
-### 7.3. Security officer chịu trách nhiệm gì?
+### 7.3. What Does the Security Officer Own Here?
 
-Ví dụ:
-- Đề xuất baseline metadata và evidence requirements.
-- Chỉ ra assets/classifications có risk cao cần ưu tiên.
-- Giám sát discovery nguồn cloud/DB/SaaS/backup/AI.
-- Challenge dữ liệu `UNKNOWN` bị coi là `PUBLIC`.
-- Phối hợp data owner và steward xử lý backlog.
-- Định nghĩa escalation cho shadow sensitive assets.
-- Theo dõi source health của scanner.
-- Cảnh báo khi denominator bị shrink bằng cách loại unknown.
+For instance:
+- Propose baseline metadata and evidence requirements.
+- Highlight high-risk assets/classes for urgent remediation.
+- Oversee independent discovery across cloud/DB/SaaS/backup/AI.
+- Challenge `UNKNOWN` fields defaulted to `PUBLIC`.
+- Partner with data owners and stewards to clear backlogs.
+- Define escalation paths for shadow sensitive stores.
+- Track scanner source health.
+- Alert when denominators shrink by dropping unknowns.
 
-### 7.4. Mẫu số không được chỉ là catalog
+### 7.4. Never Restrict the Denominator to the Catalog
 
-Nếu 100 catalog assets đều có owner, không có nghĩa mọi dữ liệu của tổ chức đã được ownership. Charter nên yêu cầu reports nêu **reference population, independent source coverage, timestamp, unit và unknowns**; Security officer kiểm tra logic đó trước khi đưa lên executive dashboard.
+100% owner coverage across 100 cataloged assets proves nothing about undiscovered stores. Require reports to state **reference population, independent discovery coverage, timestamp, units, and unknowns**; validate this logic before publishing executive dashboards.
 
-### 7.5. Không dùng raw data để xây catalog nếu không cần
+### 7.5. Avoid Duplicating Raw Data to Build Catalogs
 
-Inventory nên lưu asset refs, data class, fields, owner, purpose, retention và destinations; **không cần nhân bản customer rows** vào hệ catalog. Nếu content inspection cần sample, phải có scan scope, access, minimization, restricted evidence và retention riêng.
+Store asset refs, classes, fields, owners, purposes, retention rules, and destinations; **never replicate customer rows** into the governance catalog. If content scanning requires sampling, isolate scan scope, permissions, minimization, restricted evidence, and retention.
 
-## 8. Vai trò trong data classification và labeling
+## 8. Role in Data Classification and Labeling
 
-### 8.1. Security officer thiết lập chuẩn, owner hiểu nội dung
+### 8.1. Security Officer Sets Control Standards; Owners Understand Content
 
-Data owner hiểu dữ liệu sử dụng cho việc gì, có nhạy cảm theo business context không; Security officer xác định **security protections, label taxonomy/control mapping**, privacy/legal góp ý nghĩa vụ và category. Không nên giao toàn bộ classification cho scanner tự động không review.
+Data owners understand business context and sensitivity; the Security officer defines **security safeguards, label taxonomy, and control mappings**, while privacy/legal advise on statutory obligations and categories. Never rely solely on unreviewed automated classifiers.
 
-### 8.2. Classification policy lifecycle
+### 8.2. Classification Policy Lifecycle
 
 ```mermaid
 flowchart LR
@@ -371,174 +371,174 @@ flowchart LR
     I[Privacy/legal: obligations] -.-> C
 ```
 
-### 8.3. Unknown/default label
+### 8.3. Unknown / Default Labels
 
-Một field mới `customer_case_free_text` không rõ chứa thông tin gì không nên tự PUBLIC chỉ vì schema không đánh dấu. Security officer có thể yêu cầu:
-- Unknown classification state.
-- Controlled sampling/owner review.
-- Strict output allowlist.
-- Delayed sharing until reviewed.
+A new `customer_case_free_text` field of uncertain contents must never default to `PUBLIC` merely because the schema omits a tag. The Security officer can mandate:
+- `UNKNOWN` classification state.
+- Controlled sampling and owner review.
+- Strict output allowlists.
+- Deferred sharing until reviewed.
 - Versioned schema and classification events.
 
-### 8.4. Label không phải quyền truy cập
+### 8.4. Labels Are Not Access Grants
 
-`classification=CONFIDENTIAL` không tự enforce IAM/KMS/log sanitization. Cần **policy-as-code, actual grants, access patterns và negative tests**. Security officer xem cả **label accuracy và enforcement coverage**.
+`classification=CONFIDENTIAL` does not enforce IAM, KMS, or log sanitization by itself. Pair it with **policy-as-code, effective grants, access checks, and negative tests**. Inspect both **label accuracy and live enforcement coverage**.
 
-### 8.5. Dữ liệu dẫn xuất và bản sao
+### 8.5. Derived Data and Copies
 
-Nếu một support summary AI lấy từ restricted case notes, nó có thể vẫn sensitive dù do model tạo ra; copy PDF/export/backups cũng phải chịu policy phù hợp. Không tự downgrade vì “đã đổi format”.
+An AI support summary generated from restricted case notes can remain sensitive; PDF exports and backups inherit corresponding protections. Never auto-downgrade labels simply because format changed.
 
-## 9. Vai trò trong data minimization và purpose limitation
+## 9. Role in Data Minimization and Purpose Limitation
 
-### 9.1. Security review trước khi thêm trường
+### 9.1. Pre-Collection Security Review
 
-Ví dụ team muốn thêm `date_of_birth` vào checkout:
-- Data owner giải thích use case cụ thể.
-- Product/engineering chứng minh field cần cho chức năng, không chỉ “phòng khi cần”.
-- Privacy/legal review nghĩa vụ khi phù hợp.
-- Security officer đánh giá abuse, storage, sharing, masking, retention, logs và blast radius.
-- Engineering triển khai minimal DTO, server-side validation, audit và tests.
-- Authorized approver kết luận theo workflow.
+When a team proposes adding `date_of_birth` to checkout:
+- Data owner defines the exact use case.
+- Product/engineering prove necessity beyond “just in case”.
+- Privacy/legal review obligations where applicable.
+- Security officer evaluates abuse paths, storage, sharing, masking, retention, logs, and blast radius.
+- Engineering builds minimal DTOs, server-side validation, safe audit, and tests.
+- Authorized approver signs off per workflow.
 
-### 9.2. Data collection decision record
+### 9.2. Data Collection Decision Record
 
-| Câu hỏi | Evidence cần |
+| Question | Required evidence |
 |---|---|
-| Field cần cho business purpose nào? | Purpose statement |
-| Có thể dùng ít hơn hoặc derived attribute? | Alternatives/reduction |
-| Field này có nhạy cảm không? | Classification/provenance |
-| Có gửi cho processor/SaaS/AI không? | Recipient/data flow map |
-| Ai có quyền đọc/export/modify? | Effective IAM/application policy |
-| Lưu bao lâu? | Retention start/end/exception |
-| Logs/caches/backups có chứa copy? | Lifecycle/copy graph |
-| Nếu bị compromise, impact gì? | Threat model/risk |
-| Test nào chứng minh không phát tán thêm? | Synthetic negative tests |
+| Which business purpose requires the field? | Purpose statement |
+| Can fewer data points or derived values suffice? | Alternatives / reduction analysis |
+| Is the field sensitive? | Classification / provenance |
+| Does it reach processors, SaaS, or AI? | Recipient / data-flow map |
+| Who may read, export, or alter it? | Effective IAM / app policy |
+| How long is it kept? | Retention anchor / end / exceptions |
+| Do logs, caches, or backups retain copies? | Lifecycle / copy graph |
+| If compromised, what is the impact? | Threat model / risk |
+| What test proves no excess leakage? | Synthetic negative tests |
 
-### 9.3. Security officer không được hợp thức hóa overcollection
+### 9.3. The Security Officer Must Not Rubber-Stamp Overcollection
 
-Nếu business purpose không đủ rõ, có thể yêu cầu **review/deny release theo charter**. Không mặc định Security officer tự “phê duyệt thu thập” chỉ vì field đã encrypted. Encryption at rest không thay necessity.
+If business purpose lacks clarity, request **review or gate hold per charter**. Never “approve collection” solely because a field is encrypted at rest—encryption does not justify collecting unneeded data.
 
-### 9.4. Masking và pseudonymization
+### 9.4. Masking and Pseudonymization
 
-- **Masking UI:** Cần kiểm tra có loại raw field ở server hay chỉ che CSS.
-- **Tokenization/pseudonymization:** Giảm exposure nhưng token mapping/re-identification key có scope riêng.
-- **Aggregation:** Có thể giảm data sharing, nhưng small cohorts/re-identification vẫn cần review.
-- **Synthetic test data:** Nên ưu tiên, nhưng data derived từ production có thể không anonymous.
+- **UI masking:** Verify server projection strips raw fields rather than hiding them with CSS.
+- **Tokenization/pseudonymization:** Cuts exposure yet creates sensitive mapping vaults and re-ID keys.
+- **Aggregation:** Reduces sharing risk, yet small cohorts require inference review.
+- **Synthetic test data:** Preferred first; production-derived clones are not automatically anonymous.
 
-Security officer kiểm chứng **data flow thực**, không chỉ tên kỹ thuật.
+Verify **actual data paths**, not just technique names.
 
-### 9.5. Default values và hidden collection
+### 9.5. Default Captures and Hidden Collection
 
-Forms/SDKs có thể tự thu device IDs, IP, location granularity, telemetry payloads và headers. Data minimization review cần bao gồm **framework defaults, tracing, third-party SDKs và error reporting**, không chỉ user-entered fields.
+Forms and SDKs silently collect device IDs, IPs, precise location, telemetry payloads, and headers. Minimization reviews must inspect **framework defaults, tracing, third-party SDKs, and crash/error handlers**, not only user input forms.
 
-## 10. Security officer và quyền truy cập dữ liệu
+## 10. Security Officer and Data Access Control
 
-### 10.1. Không chỉ role names mà effective permissions
+### 10.1. Inspect Effective Permissions, Not Role Names
 
-Một developer có `DB_READONLY` vẫn có thể tải raw rows qua JDBC/`COPY TO STDOUT`; một cloud backup admin có thể restore snapshot rồi đọc plaintext; một app role có thể gọi API của mọi tenant nếu thiếu object check. Security officer cần review **quyền hiệu dụng** theo nhiều lớp:
-- User/service authN/authZ.
-- Tenant/resource/object/field scopes.
-- Database privileges/RLS/view semantics.
+A developer holding `DB_READONLY` may dump raw tables via JDBC or `COPY TO STDOUT`; a cloud backup admin may restore snapshots and read plaintext; an app role may query other tenants when object-level checks fail. Inspect **effective permissions** across layers:
+- User/service authN and authZ.
+- Tenant/resource/object/field boundaries.
+- Database privileges, RLS, and view semantics.
 - BI/export APIs.
-- Cloud IAM/resource shares.
-- KMS grants/restore roles.
+- Cloud IAM and resource shares.
+- KMS grants and restore roles.
 - SaaS support impersonation.
 - AI agent tools.
 - Secret manager access.
-- Emergency break-glass.
+- Emergency break-glass paths.
 
-### 10.2. Least privilege không phải “không cho ai làm việc”
+### 10.2. Least Privilege Does Not Mean Blocking Real Work
 
-User được phép xử lý dữ liệu vừa đủ theo case/job và thời gian, không phải admin toàn hệ. Cần support JIT, role scoping, approved data products và audit. Security officer giúp định nghĩa gates và review deviations; engineering vận hành grants theo quy trình.
+Grant users precisely what their active case/job/window demands—never global admin. Support JIT elevation, scoped roles, curated data products, and auditing. Security officers shape gates and inspect deviations while engineering manages grants cleanly.
 
-### 10.3. SoD cho privileged rights
+### 10.3. SoD for Privileged Capabilities
 
-Không để một account vừa:
-1. Tạo cloud backup snapshot.
-2. Tự cấp external share.
-3. Tự grant KMS decrypt.
-4. Restore ở account tùy ý.
-5. Xóa audit logs.
+Prevent a single account from holding all of:
+1. Creating cloud backup snapshots.
+2. Sharing snapshots externally.
+3. Granting KMS decrypt rights.
+4. Restoring into arbitrary accounts.
+5. Purging audit logs.
 
-Nếu thiếu tài nguyên để tách roles, cần compensating review/dual authorization và short-lived grants.
+Where team size limits separation, enforce dual control, short-lived credentials, and compensating review.
 
-### 10.4. Access recertification
+### 10.4. Access Recertification
 
-Tổ chức nên xem:
-- Active human/vendor/workload identities.
-- Effective scope và inherited roles.
-- Actual last usage (nếu được audit).
-- Purpose/case/job validity.
-- Contract/processor status.
-- Credential expiration/revocation.
-- Unknown privileged paths.
-- Owner decision and evidence.
+Reviews should examine:
+- Active human, vendor, and workload identities.
+- Effective scope and inherited roles.
+- Actual recent usage (when audited).
+- Ongoing validity of purpose/case/job.
+- Contract and processor status.
+- Credential expiry and revocation behavior.
+- Hidden privileged escalation paths.
+- Owner sign-off and evidence.
 
-“Owner tick Approved” không đủ nếu quyền cloud/KMS/DB vẫn rộng hơn.
+“Owner clicked Approved” fails if cloud/KMS/DB permissions remain wider than approved scope.
 
-### 10.5. Security officer không phải người mặc định được xem mọi dữ liệu
+### 10.5. Security Officers Do Not Auto-Read Every Raw Record
 
-Để điều tra bulk access, role thường chỉ cần actor/asset/label/count/policy/decision metadata. Drill-down raw records phải có **case-specific approval, justified purpose, logging, least privilege và retention**. Tránh biến chức năng oversight thành một kênh exfiltration.
+Investigating bulk access normally requires only actor, asset, label, counts, policy, and decision metadata. Opening raw records requires **case-scoped authorization, clear justification, logging, least privilege, and retention bounds**—never turning oversight into another exfiltration vector.
 
-## 11. Security officer và chia sẻ dữ liệu cho bên thứ ba
+## 11. Security Officer and Third-Party Data Sharing
 
-### 11.1. Tách mục đích và security assurance
+### 11.1. Separate Purpose from Security Assurance
 
-Một team muốn dùng SaaS analytics nhận customer data. Security officer không nên chỉ hỏi “vendor có chứng nhận gì?” mà cần:
-- Business/data owner đã xác nhận purpose nào?
-- Từng field/record nào thực sự cần chuyển?
-- Role pháp lý của các bên đã được privacy/legal xác định theo hoạt động chưa?
-- Processor/subprocessor identities, locations và onward transfer?
-- API scopes, service tokens, field/tenant projection?
-- Vendor support/employee access, key/backup permissions?
-- Retention/deletion/incident/exit terms?
-- Có cách gửi aggregate/synthetic thay vì raw không?
-- Có evidence thực tế cho claim kiểm soát?
+When a team proposes an analytics SaaS integration, look beyond “does the vendor hold a certificate?” and ask:
+- Which purpose did the business/data owner confirm?
+- Exactly which fields/records must leave the boundary?
+- Have privacy/legal confirmed each party's legal role per activity?
+- What are processor/subprocessor identities, regions, and onward paths?
+- What are API scopes, tokens, and field/tenant projections?
+- What access do vendor staff/support hold to keys and backups?
+- What retention, deletion, incident, and exit terms apply?
+- Can aggregates or synthetic data replace raw transfers?
+- What live evidence backs control claims?
 
-### 11.2. Vendor risk register không chỉ là hợp đồng
+### 11.2. Vendor Risk Registers Go Beyond Contracts
 
-| Layer | Cần ghi nhận | Ví dụ thiếu sót |
+| Layer | What must be tracked | Example gap |
 |---|---|---|
-| Business | Purpose, necessity, owner | Vendor nhận toàn CRM thay vì KPI |
-| Contract/privacy | Role, instructions, transfer, subprocessors | New subprocessor không review |
+| Business | Purpose, necessity, owner | Vendor receives entire CRM instead of KPIs |
+| Contract/privacy | Role, instructions, transfers, subprocessors | New subprocessor added unreviewed |
 | Technical | IAM/OAuth/API, encryption, routes | Broad `read_all` token |
-| Operational | Support JIT, audit, monitoring | Shared support admin |
-| Lifecycle | Retention, deletion, backup/restore | Old snapshots tồn tại |
-| Assurance | Evidence, limitations, change/exit | Vendor ACK được coi toàn bộ đã xóa |
+| Operational | Support JIT, audit, monitoring | Shared vendor support admin |
+| Lifecycle | Retention, deletion, backups/DR | Old snapshots persist |
+| Assurance | Evidence, limitations, change/exit | Vendor ACK treated as complete erasure |
 
-### 11.3. Access của processor là một processing path
+### 11.3. Processor Access Is a Processing Path
 
-Một vendor chỉ được nhận dữ liệu cho **shipments đã phân công**, nhưng API token có scope toàn CRM là một control gap kể cả khi chưa thấy misuse. Security officer phối hợp engineering để enforce source-side object/tenant/field checks, và risk owner quyết định exception/escalation.
+A vendor entitled only to **assigned shipments** yet holding a tenant-wide CRM API token represents an immediate control gap even before misuse occurs. Partner with engineering on source-side object/tenant/field enforcement while risk owners handle formal exceptions.
 
-### 11.4. AI và analytics là đường chia sẻ riêng
+### 11.4. AI and Analytics Are Distinct Sharing Paths
 
-Một application đã được phép dùng SaaS support không tự cho phép bật AI case summarization hoặc model training bằng full support tickets. Khi endpoint/model/subprocessor/region thay đổi cần **new purpose/data flow/security review** theo policy. Prompt, embedding, generated outputs, logs và caches có thể là assets mới.
+Permitting a SaaS for customer ticketing never authorizes turning on AI case summarization or training on raw tickets. Any new endpoint, model, subprocessor, or region triggers a **new purpose, data-flow, and security review**; prompts, embeddings, outputs, logs, and caches become governed assets.
 
-### 11.5. Offboarding không chỉ là revoke token
+### 11.5. Offboarding Means More Than Token Revocation
 
-Khi contract/purpose kết thúc, Security officer cần yêu cầu review:
-- OAuth/API keys, SSO/JIT roles.
+Upon termination, verify across:
+- OAuth/API keys, SSO/JIT sessions.
 - Cross-account IAM and KMS grants.
-- Downloaded files/object versions.
-- Vendor caches, logs, backups.
+- Downloaded files and object versions.
+- Vendor caches, logs, and backups.
 - Subprocessor copies.
-- AI vector/index/output caches.
-- Pending correction/deletion/holds.
-- Evidence trạng thái `REQUESTED`, `ACKNOWLEDGED`, `EXECUTION_REPORTED`, `VERIFIED_IN_SCOPE`, `UNVERIFIED`.
+- AI vector indexes and output caches.
+- Pending corrections, deletions, and legal holds.
+- Granular statuses: `REQUESTED`, `ACKNOWLEDGED`, `EXECUTION_REPORTED`, `VERIFIED_IN_SCOPE`, `UNVERIFIED`.
 
-Không tuyên “offboarding xong = mọi copy đã bị xóa”.
+Never equate offboarding completion with universal copy destruction.
 
-### 11.6. Vendor visibility limitations
+### 11.6. Vendor Visibility Limits
 
-Controller có thể chỉ quan sát transfer tới vendor mà không thấy internal backups/support operations. Security officer ghi **assurance evidence và unknowns**, không tự khẳng định “vendor không lưu log PII” khi thiếu product-specific evidence.
+Controllers often observe outbound API calls without visibility into vendor internal backups or support operations. Record **verified evidence alongside explicit unknowns**, never claiming “vendor stores zero PII logs” without product-specific proof.
 
-## 12. Retention, deletion và lifecycle governance
+## 12. Retention, Deletion, and Lifecycle Governance
 
-### 12.1. Security officer là người giám sát control, không tự đặt mọi thời hạn pháp lý
+### 12.1. Security Officer Oversees Control Integrity, Not Unilateral Legal Clocks
 
-Business/data owner và privacy/legal cần xác định mục đích, nghĩa vụ/exception và retention policy áp dụng. Security officer đánh giá **khả năng thực thi, quyền truy cập, mã hóa, bản sao, sự cố và bằng chứng**.
+Business/data owners and privacy/legal set purposes, retention durations, and hold rules; the Security officer evaluates **enforceability, access paths, key architecture, copies, incident handling, and evidence**.
 
-### 12.2. Data lifecycle map
+### 12.2. Data Lifecycle Map
 
 ```mermaid
 flowchart LR
@@ -555,53 +555,53 @@ flowchart LR
     I[Legal/privacy/data owner: obligations] -.-> D
 ```
 
-### 12.3. Retention completeness khác retention enforcement
+### 12.3. Retention Declared Differs from Retention Enforced
 
-Dataset có `retention_ref=R-30D` trong catalog chỉ là declaration. Cần xác minh:
-- Retention start event và calculation.
-- Primary DB/partition TTL.
-- Object storage versions.
-- Cache/search index.
-- Broker topics/DLQs/retries.
-- Vendor SaaS/AI logs.
+Having `retention_ref=R-30D` in a catalog is only paper intent. Verify:
+- Start-clock events and rules.
+- Primary DB and partition TTLs.
+- Object storage versioning.
+- Caches and search indexes.
+- Broker topics, DLQs, and retries.
+- Vendor SaaS and AI logs.
 - Backup/DR snapshots.
-- Holds/exceptions.
-- Restore reconciliation (old deleted data/roles).
+- Legal holds and exceptions.
+- Restore reconciliation for deleted records and revoked roles.
 
-### 12.4. Xóa có thể không đồng nhất giữa targets
+### 12.4. Deletion Varies Across Targets
 
-Nếu source record đã delete nhưng snapshot immutable giữ theo DR policy, trạng thái cần ghi source deleted, backup retained under approved rules, restore ledger applied, eventual expiry/destroy milestones và unknown external copies. Không ép tất cả thành một cột `deleted=true`.
+When source records delete while immutable DR backups persist, track per-target status: source deleted, backup retained under approved rules, restore ledger armed, expiry milestones, and unknown third-party copies—never flatten everything into `deleted=true`.
 
-### 12.5. Data deletion yêu cầu phối hợp đa chức năng
+### 12.5. Cross-Functional Coordination for Deletion
 
-- Privacy/legal xác minh request/obligations và exceptions.
-- Data owner xác định impacted products/processing.
-- Engineering thực hiện deletion/correction/retention jobs.
-- Vendor manager yêu cầu downstream processors xử lý.
-- Security officer kiểm tra IAM/copy/restore/control evidence.
-- Auditor/reviewer xem kết quả và gaps trong phạm vi.
+- Privacy/legal verify requests, statutory holds, and exceptions.
+- Data owner identifies impacted products and flows.
+- Engineering executes purge/correction/retention jobs.
+- Vendor managers trigger downstream processor actions.
+- Security officer verifies IAM, copy, restore, and evidence controls.
+- Auditors/reviewers inspect outcomes and scoped gaps.
 
-### 12.6. Không phá recoverability để chứng minh compliance
+### 12.6. Never Break Recoverability to Fake Compliance
 
-Hủy KMS key dùng chung hoặc xóa immutable recovery snapshot ngay lập tức có thể làm hỏng DR và legal hold. Security officer phải tham gia risk assessment và phối hợp owner để xử lý **encryption keys, availability, retention và provenance** có bằng chứng; không tự thao tác irreversible chỉ để KPI xanh.
+Destroying shared KMS keys or wiping active recovery snapshots recklessly can cripple DR and break legal holds. Review **key architecture, availability, holds, and provenance** jointly with owners before irreversible operations.
 
-## 13. Logging, telemetry và security evidence
+## 13. Logging, Telemetry, and Security Evidence
 
-### 13.1. Logs là tài sản dữ liệu
+### 13.1. Logs Are Governed Data Assets
 
-Security officer cần kiểm soát:
-- Application/API/gateway logs.
-- SQL query/audit logs.
-- APM traces and error dumps.
-- Security/DLP/SIEM findings.
-- Metrics labels.
-- Vendor support tickets/screenshots.
-- AI prompt/output/tool audit.
-- Object access/backup control-plane events.
+Monitor controls over:
+- Application, API, and gateway logs.
+- SQL query and audit logs.
+- APM traces and crash dumps.
+- Security, DLP, and SIEM findings.
+- Metric labels.
+- Support tickets and attached screenshots.
+- AI prompt/output/tool audits.
+- Object access and backup control-plane logs.
 
-`log_level=DEBUG` hoặc instrumentation mặc định có thể ghi raw request bodies, cookies, tokens hay PII ngoài mục đích.
+`log_level=DEBUG` or default HTTP instrumentation often captures raw bodies, cookies, tokens, and PII well outside authorized scope.
 
-### 13.2. Minimum safe audit event
+### 13.2. Minimum Safe Audit Event
 
 ```json
 {
@@ -624,55 +624,55 @@ Security officer cần kiểm soát:
 }
 ```
 
-Không có full name/email/phone, raw SQL binds, access tokens, signed URLs hoặc request body. Even opaque refs có thể liên kết tới người thật trong production, nên cần RBAC/retention và hạn viewers.
+No full names, emails, phones, raw SQL binds, access tokens, signed URLs, or request bodies appear here. Even opaque refs can correlate back to people in production, requiring RBAC, bounded retention, and viewer limits.
 
-### 13.3. Decision ≠ outcome ≠ disclosure
+### 13.3. Decision != Outcome != Disclosure
 
-- `ALLOW`: policy cho phép action trong scope.
-- `READ_COMPLETED`: source/app báo read success.
-- `EXPORT_WRITTEN`: file đã được tạo.
-- `DOWNLOAD_COMPLETED`: source báo transfer success.
-- `SNAPSHOT_SHARED`: control plane cấp share.
-- `VENDOR_DELETE_ACK`: vendor nhận/ack yêu cầu.
-- `DELETION_VERIFIED_IN_SCOPE`: verification giới hạn một nhóm targets.
+- `ALLOW`: Policy permitted the action within scope.
+- `READ_COMPLETED`: Source/app reported read success.
+- `EXPORT_WRITTEN`: File generated.
+- `DOWNLOAD_COMPLETED`: Source reported transfer complete.
+- `SNAPSHOT_SHARED`: Control plane granted snapshot share.
+- `VENDOR_DELETE_ACK`: Vendor acknowledged request.
+- `DELETION_VERIFIED_IN_SCOPE`: Verified within specific tested targets.
 
-Đừng dùng một event để kết luận những trạng thái downstream không được quan sát.
+Never extrapolate one event type to prove unobserved downstream states.
 
-### 13.4. Security officer không cần toàn bộ nội dung logs
+### 13.4. Security Officers Do Not Need Full Raw Log Streams
 
-Bản thân việc điều tra có thể tạo copy. Quy tắc:
-- Alert chứa finding refs, data class, scope, actor, count, outcome.
-- Raw forensic evidence, nếu thật cần, trong vault được kiểm soát.
-- Access đến evidence dùng case/approval/JIT và audit.
-- Không paste customer CSV/PII vào tickets/channels rộng quyền.
-- Bounded retention, location và downstream processor review.
+Investigations themselves create copies. Follow strict hygiene:
+- Alerts carry finding refs, data class, scope, actor, count, and outcome.
+- Raw forensic excerpts—when unavoidable—live inside an access-controlled vault.
+- Evidence access uses case-bound JIT approvals and auditing.
+- Never paste customer CSVs or raw PII into broad tickets/channels.
+- Enforce retention, location, and downstream processor review on vaults.
 
-### 13.5. Mất telemetry cũng là finding
+### 13.5. Telemetry Loss Is a Security Finding
 
-Nếu database audit hoặc cloud control-plane logs bị disable, có thể tạo **coverage gap**; không kết luận zero incidents. Security officer yêu cầu **source health/ingestion lag/schema rejection/coverage reporting**, tránh “dashboard xanh” vì đầu vào đã chết.
+Disabled DB auditing or missing cloud control-plane logs create a **coverage gap**, never zero incidents. Require **source health, ingestion lag, schema rejection, and coverage metrics** so dead pipelines never turn dashboards green.
 
-## 14. Encryption, KMS, secrets và privileged controls
+## 14. Encryption, KMS, Secrets, and Privileged Controls
 
-### 14.1. Nhiệm vụ ở mức chuẩn và assurance
+### 14.1. Baseline Standards and Assurance
 
-Security officer giúp xây security baseline cho:
-- TLS/mTLS vận chuyển.
-- Encryption at rest/in use considerations.
-- Key management lifecycle.
-- Key admin vs decrypt user separation.
-- Credential rotation/revocation.
-- Secret management, leakage response.
-- Backup/restore key access.
-- Cross-account/cross-region grants.
-- Audit and incident readiness.
+Help define standards for:
+- TLS/mTLS in transit.
+- Encryption at rest and in-use considerations.
+- Key lifecycle management.
+- Separation between key admins and decrypt users.
+- Credential rotation and revocation.
+- Secret handling and leak response.
+- Backup and restore key access.
+- Cross-account and cross-region grants.
+- Auditability and incident readiness.
 
-Engineering/platform thực thi key policies trong sản phẩm thực; Security officer kiểm tra **effective permissions**.
+Engineering/platform configure real KMS policies; Security officers verify **effective permissions**.
 
-### 14.2. Encryption không thay data minimization
+### 14.2. Encryption Does Not Replace Minimization
 
-Storage encrypted nhưng vendor workload được decrypt plaintext vẫn có thể thấy dữ liệu. Một cloud admin có quyền restore snapshot + KMS decrypt có thể tạo đường truy cập ngoài app RLS. Đánh giá **capability chains**, không chỉ ô check “encrypted”.
+Encrypted storage still exposes plaintext to authorized vendor workloads or misconfigured principals. A cloud admin able to restore snapshots and call KMS decrypt bypasses application RLS entirely. Audit **capability chains**, not “encrypted = yes” checkboxes.
 
-### 14.3. KMS permission chain
+### 14.3. KMS Permission Chain
 
 ```text
 Cloud principal
@@ -683,77 +683,77 @@ Cloud principal
  -> Plaintext or derived data recipient
 ```
 
-Một người không có `SELECT` trên production DB vẫn có thể đọc restored snapshot nếu grants phù hợp. Security officer review chuỗi này trong access recertification và threat modeling.
+An identity lacking `SELECT` on production DB can still read plaintext via restored snapshots if these links align. Trace this entire chain during recertification and threat modeling.
 
-### 14.4. Dual control và break-glass
+### 14.4. Dual Control and Break-Glass
 
-Tại data asset critical, có thể yêu cầu approval cho:
-- New cross-account decrypt grant.
-- Snapshot share/restore.
+For critical assets, require multi-party authorization on:
+- New cross-account decrypt grants.
+- Snapshot sharing or restoration.
 - Key destruction.
-- Export unmasked restricted data.
-- Emergency admin role.
+- Unmasked restricted bulk exports.
+- Emergency admin elevation.
 
-Trường hợp khẩn cần **bounded TTL, purpose/case, audit, reviewer hậu kiểm**. Không biến approval khẩn thành standing admin vĩnh viễn.
+Emergency paths need **bounded TTLs, case justification, full audit trails, and retrospective review**—never becoming standing admin grants.
 
-### 14.5. Đánh giá vòng đời khóa
+### 14.5. Reviewing Key Lifecycle Decisions
 
-Key rotation và revocation cần căn cứ về data copies, legal hold và recovery; hủy key không tự xóa plaintext đã được tải. Security officer phải bảo đảm decision có owner, evidence và blast-radius analysis.
+Key rotation and revocation must weigh copies, legal holds, and DR recoverability; destroying a key never deletes already-downloaded plaintext copies. Require named owners, evidence, and blast-radius review.
 
-## 15. DLP, policy enforcement và exception governance
+## 15. DLP, Policy Enforcement, and Exception Governance
 
-### 15.1. DLP là lớp phát hiện/ngăn bổ trợ
+### 15.1. DLP Is a Supplementary Detective/Preventive Layer
 
-DLP có thể quét transfers, endpoints, cloud objects, email, logs và patterns. Nhưng regex/ML detection có false positives/negatives, data có thể encoded/encrypted, screenshots/caches/subprocessors có thể ngoài visibility. Security officer không được dùng **“không có alert”** làm chứng cứ data sharing an toàn.
+DLP scans transfers, endpoints, cloud storage, email, and logs. Yet regex/ML detectors suffer misses, miss encrypted/encoded payloads, and lose visibility across screenshots, caches, and subprocessors. Never treat **“zero DLP alerts”** as proof of safe data sharing.
 
-### 15.2. Source-side controls ưu tiên
+### 15.2. Prioritize Source-Side Controls
 
-Trước DLP:
-- Data contract/field allowlist.
-- Tenant/object/actor authorization.
-- Purpose/recipient checks.
-- Approved export workflow.
-- Masking/synthetic/aggregation.
-- Token and key least privilege.
-- Retention and copy limits.
+Upstream of DLP:
+- Data contracts and field allowlists.
+- Tenant, object, and actor authorization.
+- Purpose and recipient gates.
+- Governed export workflows.
+- Masking, synthetic fixtures, and aggregation.
+- Token and KMS least privilege.
+- Retention and copy caps.
 
-### 15.3. Exception lifecycle
+### 15.3. Exception Lifecycle
 
-Một ngoại lệ có thể cần để chạy migration/DR:
-1. Requester khai purpose, scope và lý do.
-2. Asset/data owner xác nhận cần thiết.
-3. Security officer đánh giá threat/control gaps.
-4. Privacy/legal tham vấn nếu dữ liệu/flow có nghĩa vụ liên quan.
-5. Authorized risk owner chấp nhận residual risk theo appetite.
-6. Implementer tạo grant/route có hạn, logging.
-7. Tester chứng minh guardrails.
-8. Exception hết hạn hoặc được review lại.
-9. Thu hồi quyền, xử lý copies và closure evidence.
+Suppose a migration requires an exception:
+1. Requester states purpose, scope, and justification.
+2. Asset/data owner confirms necessity.
+3. Security officer evaluates threats and control gaps.
+4. Privacy/legal advise where obligations apply.
+5. Authorized risk owner approves residual risk within risk appetite.
+6. Engineering configures time-bound grants and auditing.
+7. Tester validates guardrails.
+8. Exception expires or undergoes re-review.
+9. Access revoked, copies cleaned, closure evidence recorded.
 
-### 15.4. Không cho exception tự kéo dài vô hạn
+### 15.4. Prevent Perpetual Exceptions
 
-Một policy `ignore_dlp=true` hoặc `allow_all_exports=true` vĩnh viễn là thiết kế không có ranh giới. Exception nên có **actor, data product, purpose, fields/rows, destination, time, approver, risk ref, expiry, evidence**. Rule violation khác phải tiếp tục hoạt động.
+Permanent `ignore_dlp=true` or `allow_all_exports=true` rules erase boundaries. Bind exceptions to **actor, data product, purpose, fields/rows, destination, timebox, approver, risk ref, expiry, and evidence**, leaving unrelated guardrails active.
 
-### 15.5. False positive handling
+### 15.5. Handling False Positives
 
-Nếu DLP chặn nhầm synthetic test fixture, có thể điều chỉnh rule hoặc scoped exemption. Nhưng reviewer không nên suppress tất cả `PERSONAL_CONTACT` của một vendor vì một false positive. Cần **synthetic regression** cho cả legitimate và abuse patterns.
+If DLP flags a synthetic test marker, tune the rule or grant a narrowly scoped exemption. Never suppress all `PERSONAL_CONTACT` alerts for a vendor because of one false positive. Maintain **synthetic regression fixtures** for both valid business flows and prohibited leaks.
 
-## 16. Threat modeling và security risk assessment
+## 16. Threat Modeling and Security Risk Assessment
 
-### 16.1. Security officer phải nối risk với data flow
+### 16.1. Anchor Risks to Real Data Flows
 
-Một threat model tập trung vào:
-- Assets và data classification.
-- Actors/trust boundaries.
-- Identity/tenant/purpose conditions.
-- Read/write/export/restore/decrypt paths.
-- Data copies/backups/logs.
-- Processors/subprocessors/locations.
-- Failure/replay/incident conditions.
+A data-focused threat model tracks:
+- Assets and classifications.
+- Actors and trust boundaries.
+- Identity, tenant, and purpose conditions.
+- Read, write, export, restore, and decrypt routes.
+- Copies, backups, and logs.
+- Processors, subprocessors, and locations.
+- Failure, replay, and incident conditions.
 - Authorization and retention guards.
-- Evidence and unknowns.
+- Evidence alongside unknowns.
 
-### 16.2. Ví dụ data flow
+### 16.2. Example Data Flow
 
 ```mermaid
 flowchart TD
@@ -772,97 +772,97 @@ flowchart TD
     K -.-> H
 ```
 
-### 16.3. Threat scenarios
+### 16.3. Threat Scenarios
 
-| Scenario | Root cause | Security officer cần kiểm tra |
+| Scenario | Root cause | What Security officer checks |
 |---|---|---|
-| Carrier đọc shipment không được giao | BOLA/IDOR | Object+tenant authorization |
-| Support export full CRM | Standing broad rights | JIT/case/bulk export controls |
-| APM ghi access token | Raw logging | Safe telemetry allowlist |
-| KMS key grant cho external account | IAM drift | Effective grant audit/SoD |
-| SaaS processor thêm AI model | New data flow | Purpose, fields, provider review |
-| Backup restore hồi sinh deleted record | Lifecycle mismatch | Deletion-ledger reconciliation |
-| CI dùng production data | Provenance/segregation | Synthetic-first policy |
-| Data field mới auto gửi xuống BI | Schema drift | Contract gates |
+| Carrier reads unassigned shipment | BOLA/IDOR | Object + tenant authorization |
+| Support exports entire CRM | Standing broad roles | JIT/case/bulk export controls |
+| APM logs access tokens | Raw payload logging | Safe telemetry allowlist |
+| KMS grant assigned to external account | IAM drift | Effective grant audit/SoD |
+| SaaS vendor adds AI model | New processing path | Purpose, fields, provider review |
+| Backup restore revives deleted subject | Lifecycle mismatch | Deletion-ledger reconciliation |
+| CI runs on production data | Provenance failure | Synthetic-first enforcement |
+| New field silently streams to BI | Schema drift | Data contract gates |
 
-### 16.4. Risk severity phải có ngữ cảnh
+### 16.4. Severity Requires Context
 
-Một privileged account có thể đọc 1 triệu rows **chưa chứng minh nó đã làm vậy**. Một file 2 KB chứa credential đã gửi tới external recipient có thể nghiêm trọng hơn 2 GB synthetic data. Risk xem capability, actual observation, classification, scope, destinations, controls và recoverability.
+An account *capable* of reading 1M rows does not prove it did so. A 2 KB credential file sent externally may outweigh 2 GB of synthetic test fixtures. Weigh capability, observed facts, sensitivity, blast radius, destinations, controls, and recoverability.
 
-### 16.5. Risk acceptance không có nghĩa risk đã mất
+### 16.5. Accepting Risk Does Not Eliminate Risk
 
-Nếu high-risk vendor không cung cấp internal support logs, owner có thể chấp nhận residual risk theo process với compensating controls. Security officer ghi `UNVERIFIED_VENDOR_PATH` và review trigger, không đổi evidence status thành PASS chỉ vì đã ký exception.
+If a high-risk vendor withholds internal support logs, an authorized owner may accept residual risk with compensating safeguards. Record `UNVERIFIED_VENDOR_PATH` and a review trigger—never rewrite evidence status to PASS merely because an exception was signed.
 
-## 17. Security officer trong secure SDLC và change management
+## 17. Security Officer in Secure SDLC and Change Management
 
-### 17.1. Shift-left theo dữ liệu
+### 17.1. Shifting Left on Data Controls
 
-Security officer phối hợp engineering xây **gates sớm**:
-- New data product requires owner/purpose/classification.
+Partner with engineering to establish **early gates**:
+- New data products require owner, purpose, and classification.
 - New fields require necessity and retention review.
-- Restricted field không tự xuất vào logs/telemetry.
-- API response uses explicit DTO allowlist.
-- New processor destination requires review.
-- New OAuth/AI tool scope requires approvals.
-- DB/backup/key grants need least privilege checks.
-- Unscannable/unknown data classes trigger review.
+- Restricted fields never enter telemetry automatically.
+- API responses enforce explicit DTO allowlists.
+- New processor destinations trigger review.
+- Expanded OAuth or AI tool scopes require approval.
+- DB, backup, and KMS grants enforce least privilege.
+- Unscannable/unknown data classes block automatic rollout.
 
-### 17.2. Không duyệt mọi commit thủ công
+### 17.2. Avoid Manual Sign-Off on Every Commit
 
-Một Security officer ký từng pull request sẽ trở thành bottleneck và tạo tâm lý “chờ security approve”. Thay bằng:
-- Policy templates and pre-approved patterns.
-- Automated checks với test evidence.
+Forcing one Security officer to approve every pull request creates bottlenecks and “waiting on security” delays. Replace with:
+- Pre-approved patterns and policy templates.
+- Automated tests yielding concrete evidence.
 - Risk-tiered review thresholds.
-- Clear exceptions/escalations.
-- Periodic independent sampling/assurance.
-- Human review cho high-impact/new processing.
+- Explicit exception/escalation tracks.
+- Periodic independent sampling.
+- Human review focused on novel or high-impact changes.
 
-### 17.3. Data contract versioning
+### 17.3. Versioning Data Contracts
 
-Khi schema v2 thêm `private_support_note`, build/test nên kiểm tra:
-- Field chưa có classification/purpose.
-- API/SaaS export projection không auto mở rộng.
-- Log serializers không gửi raw value.
-- Retention/deletion paths xử lý copy.
-- Model prompts/tools không nhận field mới theo default.
+When schema v2 adds `private_support_note`, CI/tests should check:
+- Classification and purpose assigned.
+- API/SaaS projections do not silently expand.
+- Log serializers exclude raw values.
+- Retention and deletion flows cover copies.
+- Model prompts and AI tools exclude the field by default.
 
-Security officer xem evidence và đặt rule; engineering implement.
+Security officer reviews evidence and policy bounds; engineering implements fixes.
 
-### 17.4. Test data governance
+### 17.4. Test Data Governance
 
-Production-derived data có thể vẫn identifiable dù được masking. Security officer yêu cầu provenance, synthetic-first, no external test endpoint, CI artifact TTL, DLP/secret scans và cleanup. Không dùng vài real customer records để “test security negative path”.
+Masked production extracts can still permit re-identification. Require tracked provenance, synthetic-first rules, blocked external test endpoints, short CI artifact TTLs, secret/DLP scans, and cleanup. Never drop a handful of real customer records into CI just to test negative paths.
 
-### 17.5. Change drift
+### 17.5. Change Drift
 
-Security posture có thể đổi khi cloud provider API, vendor SaaS settings, processor subprocessors, backup region hay IAM role inheritance thay đổi. Triggers cần nằm trong **change register + event-driven revalidation**, không chờ annual audit.
+Posture changes silently when cloud APIs, SaaS defaults, subprocessors, backup regions, or IAM group memberships shift. Wire triggers into a **change register + event-driven revalidation** rather than waiting for annual audits.
 
-## 18. Detection, SOC và bulk access governance
+## 18. Detection, SOC, and Bulk Access Governance
 
-### 18.1. Security officer thiết kế mục tiêu phát hiện
+### 18.1. Defining Detection Objectives
 
-Security officer phối hợp SOC xác định:
-- Sensitive data products/fields.
-- Allowed human/service jobs.
-- Bulk read/export thresholds theo scope.
-- Cross-tenant/cross-case attempts.
-- Unapproved destination/new region.
-- KMS grant/snapshot share/restore.
-- DLP findings.
-- Telemetry source health.
-- Low-and-slow accumulation.
-- Exception overrides và expiry.
+Partner with SOC to cover:
+- Sensitive data products and fields.
+- Approved human and service batch jobs.
+- Scoped bulk read/export thresholds.
+- Cross-tenant and cross-case attempts.
+- Unapproved destinations or new regions.
+- KMS grants, snapshot shares, and restores.
+- DLP alerts.
+- Telemetry pipeline health.
+- Low-and-slow accumulation patterns.
+- Exception overrides and expiries.
 
-### 18.2. Alert không phải bằng chứng vi phạm
+### 18.2. Alerts Are Not Proof of Breach
 
-- `1000 rows scanned` khác `1000 rows returned`.
-- SQL `SELECT COUNT(*)` có thể scan nhiều nhưng trả một aggregate.
-- Snapshot shared khác restored/decrypted.
-- API `ALLOW` khác actual read completed.
-- Vendor ACK deletion khác all copies erased.
+- `1000 rows scanned` differs from `1000 rows returned`.
+- `SELECT COUNT(*)` scans many rows while outputting one aggregate.
+- Snapshot shared differs from snapshot restored/decrypted.
+- API `ALLOW` differs from read completion.
+- Vendor deletion ACK differs from confirmed copy erasure.
 
-Security officer phải thúc đẩy **evidence semantics** và tránh phóng đại trong incident report.
+Drive crisp **evidence semantics** across incident reporting to avoid overclaiming.
 
-### 18.3. Soc workflow và người ra quyết định
+### 18.3. SOC Workflow and Decision Ownership
 
 ```text
 ALERT_CANDIDATE
@@ -875,67 +875,67 @@ ALERT_CANDIDATE
  → CLOSED_WITH_EVIDENCE_AND_UNKNOWNS
 ```
 
-SOC triage/technical incident owner vận hành; Security officer giám sát policy/risk, phối hợp data owner/privacy/legal; formal incident commander quyết định theo charter.
+SOC triage and technical leads execute containment; the Security officer oversees policy/risk alongside data owners and privacy/legal; a designated incident commander directs response per charter.
 
-### 18.4. Không để noise biến thành blind spot
+### 18.4. Keep Noise from Creating Blind Spots
 
-Một nightly backup 2 TB có thể legitimate, nhưng exception chỉ trong identity/job/destination/time envelope. Nếu job gửi restricted field sang unapproved region, vẫn alert; không cho `ignore_all_alerts_for_backup` vô hạn.
+A 2 TB nightly backup may be legitimate, yet exemptions must restrict identity, job, destination, and time window. If that backup ships restricted data to an unapproved region, alert immediately—never install `ignore_all_alerts_for_backup`.
 
-### 18.5. Tính công bằng của employee monitoring
+### 18.5. Fairness in Employee Monitoring
 
-Anomaly alerts về nhân viên cần purpose tương xứng, privacy review, human interpretation và process phản biện. Không dùng một anomaly score không kiểm định làm bằng chứng động cơ hoặc cơ sở kỷ luật tự động.
+Alerts involving staff behavior require proportionate purpose, privacy review, human interpretation, and challenge mechanisms. Never use raw uncalibrated anomaly scores as proof of intent or automated disciplinary triggers.
 
-## 19. Incident leadership và phối hợp với privacy/legal
+## 19. Incident Leadership and Coordination with Privacy/Legal
 
-### 19.1. Ai làm gì khi có sự cố?
+### 19.1. Incident Roles
 
-Một incident response charter nên phân biệt:
-- **Incident commander:** điều phối ưu tiên, action sequence.
-- **SOC:** phát hiện/triage/investigate.
-- **Platform/engineering:** contain, patch, revoke, restore.
-- **Data owner:** xác định affected data products, subjects, business impact.
-- **Security officer:** security risk, technical control assessment, assurance/evidence.
-- **Privacy/legal:** đánh giá nghĩa vụ liên quan tới chủ thể dữ liệu, transfer/notification/hold.
-- **Communications/vendor manager:** thông tin cho external recipients/providers theo approval.
-- **Risk leadership:** exception/broad-impact decisions.
+An incident charter separates:
+- **Incident commander:** Sets priorities and directs action sequence.
+- **SOC:** Detects, triages, investigates.
+- **Platform/engineering:** Contains, patches, revokes, restores.
+- **Data owner:** Maps affected data products, subjects, business impact.
+- **Security officer:** Assesses security risk, technical controls, assurance/evidence.
+- **Privacy/legal:** Evaluates subject obligations, transfers, notifications, legal holds.
+- **Communications/vendor manager:** Manages approved external messages and vendors.
+- **Risk leadership:** Approves high-impact trade-offs and exceptions.
 
-### 19.2. Mẫu runbook tám bước
+### 19.2. Eight-Step Response Runbook
 
-1. Xác minh finding, nguồn event/credibility, data class.
-2. Phân tích actor, effective permissions, resource/tenant/subject scope.
-3. Contain new exposure theo authority, bảo vệ operations và recovery.
-4. Preserve safe evidence, không copy raw customer data qua channel chung.
-5. Map primary, cache, logs, backups, exports, SaaS/AI/subprocessors.
-6. Security/privacy/legal review obligations and stakeholders.
-7. Fix root cause, revoke grants, downstream copy remediation.
-8. Close with verified scope, gaps, owner và review triggers.
+1. Validate finding, event credibility, and data classification.
+2. Trace actors, effective privileges, and tenant/subject scope.
+3. Contain active exposure within authority while preserving recovery and availability.
+4. Secure safe evidence without copying raw PII across broad channels.
+5. Map primary DBs, caches, logs, backups, exports, SaaS, AI tools, and subprocessors.
+6. Coordinate security, privacy, and legal assessments of duties and stakeholders.
+7. Fix root cause, revoke grants, clean up downstream copies.
+8. Close with verified scope, open gaps, assigned owners, and review triggers.
 
-### 19.3. Thông báo pháp lý không phải một công thức chung
+### 19.3. Legal Notification Has No Single Formula
 
-Nghĩa vụ thông báo cho authorities/individuals phụ thuộc loại dữ liệu, lãnh thổ, luật, hợp đồng và facts. Security officer cung cấp technical facts/timeline/data counts với chất lượng evidence rõ, **không tự xác định deadlines hay kết luận vi phạm luật** nếu chưa có legal/privacy assessment.
+Notification rules for authorities and individuals depend on data types, jurisdictions, laws, contracts, and exact facts. Supply crisp technical facts, timelines, and verified counts—**never invent statutory deadlines or legal rulings** prior to legal/privacy analysis.
 
-### 19.4. Emergency action vs evidence preservation
+### 19.4. Emergency Containment vs. Evidence Preservation
 
-Có thể cần revoke compromised token ngay, nhưng không tự hủy backup key dùng chung nếu điều đó phá business continuity/forensics. Dùng approved emergency processes; giữ evidence refs/chain of custody theo scope và privacy.
+Compromised tokens may demand instant revocation, yet destroying shared backup keys can sabotage business continuity and forensics. Execute approved emergency playbooks while preserving safe evidence refs and chain of custody.
 
-### 19.5. Báo cáo điều đã biết và điều chưa biết
+### 19.5. Report Knowns and Unknowns Honestly
 
-Nếu cloud audit xác nhận snapshot **đã share** nhưng chưa thấy restore/query, báo `SHARE_CONFIRMED` và `PLAINTEXT_READ_UNVERIFIED`; không ghi “toàn bộ database đã bị đánh cắp”. Nếu log source missing, ghi coverage gap.
+If cloud logs confirm a snapshot was **shared** with zero proof of restore/query, report `SHARE_CONFIRMED` and `PLAINTEXT_READ_UNVERIFIED`—never “entire DB stolen”. If an audit source went dark, flag the coverage gap clearly.
 
-## 20. Risk exceptions, residual risk và quyết định có thẩm quyền
+## 20. Risk Exceptions, Residual Risk, and Authorized Decisions
 
-### 20.1. Exception không đồng nghĩa waive all controls
+### 20.1. Exceptions Never Waive All Controls
 
-Ví dụ migration cần xuất 500k records qua approved ETL:
-- Data owner cần xác minh business necessity.
-- Security officer đánh giá permissions, fields, destination, encryption, logging, TTL.
-- Privacy/legal review relevant obligations.
-- Authorized risk owner chấp thuận residual risk theo charter.
-- Engineering thực hiện approved scope.
-- SOC theo dõi actual event.
-- Cleanup/retention owner verify copies.
+For an approved 500k-record ETL migration:
+- Data owner validates business necessity.
+- Security officer reviews grants, fields, destination, encryption, logging, TTL.
+- Privacy/legal review obligations.
+- Authorized risk owner signs off on residual risk per charter.
+- Engineering enforces scoped execution.
+- SOC monitors live execution.
+- Lifecycle/retention owners verify export cleanup.
 
-### 20.2. Exception request mẫu
+### 20.2. Sample Exception Request
 
 ```yaml
 exception_ref: EXC-DATA-TEST-020
@@ -968,95 +968,95 @@ expiry_ref: pending
 status: illustrative_only
 ```
 
-Đây là **schema mô phỏng**, không phải một approval thực. Không dựa vào property `risk_acceptor_ref` do caller nhập để bypass authorization.
+This is a **mock schema**, not a live approval. Never bypass authorization using a caller-supplied `risk_acceptor_ref`.
 
-### 20.3. Cần có expiry/review và evidence
+### 20.3. Expiry, Revalidation, and Evidence
 
-Một exception phải:
-- Narrowly scope identity/asset/field/tenant/action/recipient/time.
-- Có owner, approver và version.
-- Được revalidate khi job thực thi.
-- Không override hard regulatory/security controls ngoài authority.
-- Có audit và effectivity checks.
-- Có rollback/revocation.
-- Có verification copy lifecycle/cleanup.
-- Có hậu kiểm và communication.
+Every exception must:
+- Narrowly constrain identity, asset, field, tenant, action, destination, and duration.
+- Carry an owner, approver, and version.
+- Revalidate at job execution time.
+- Never override hard statutory or out-of-authority safeguards.
+- Undergo auditing and live effectiveness checks.
+- Support rollback and revocation.
+- Verify copy cleanup.
+- Trigger post-expiry review and notification.
 
-### 20.4. Conflict resolution
+### 20.4. Conflict Resolution
 
-Nếu data owner cho phép export nhưng Security officer phát hiện unapproved recipient và legal/privacy giữ lại vì assessment, **không tự cho phép export chỉ vì business approval**. Decision matrix cần explicit denial/escalation precedence và named authority; tránh “người approve nhanh nhất thắng”.
+If a data owner approves an export while the Security officer flags an unapproved recipient and legal/privacy pause pending review, **never permit export on business sign-off alone**. Governance matrices require strict denial/escalation precedence and named authority so “whoever clicks approve fastest wins” cannot happen.
 
-### 20.5. Risk register là tài liệu sống
+### 20.5. Keep the Risk Register Alive
 
-Ghi `asset, classification, threat, likelihood assumptions, impact, existing controls, risk owner, mitigation, exception state, due date, evidence, re-review trigger`. Một risk status `ACCEPTED_WITH_EXPIRY` không tự mang nghĩa technical control PASS.
+Track `asset`, `classification`, `threat`, `likelihood assumptions`, `impact`, `existing controls`, `risk owner`, `mitigation`, `exception state`, `due date`, `evidence`, and `re-review triggers`. `ACCEPTED_WITH_EXPIRY` never translates to technical control `PASS`.
 
-## 21. Security officer và cơ chế báo cáo/escalation
+## 21. Security Officer Reporting and Escalation
 
-### 21.1. Khi nào cần escalation?
+### 21.1. When Must Issues Escalate?
 
-Các tình huống quan trọng: high-risk data assets không có owner; unauthorized cross-tenant read/export; privileged/KMS grants không được review; logs chứa raw credentials; restricted fields chưa phân loại; SaaS/AI vendor xử lý ngoài purpose; retention/deletion/backup gaps kéo dài; security exceptions quá hạn; detection source mất telemetry; business owner không khắc phục risk đã được challenge.
+Key triggers: unowned high-risk assets; unauthorized cross-tenant reads/exports; unreviewed privileged/KMS grants; raw secrets in logs; unclassified restricted fields; SaaS/AI vendors operating outside purpose; persistent retention/deletion/backup gaps; overdue exceptions; silent detection outages; or business owners refusing remediation on challenged risks.
 
-Security officer **xác minh impact và quality của evidence** trước khi escalation, không coi mọi missing tag là incident nghiêm trọng. Quy trình báo cáo phải có named decision authority và escalation path khi conflict of interest.
+Verify impact and evidence quality before escalating rather than crying wolf over minor metadata tags. Ensure escalation paths preserve independence when conflicts arise.
 
-### 21.2. Báo cáo một risk phải có cấu trúc
+### 21.2. Structured Risk Reporting
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Finding ref, timestamp, source | Có thể truy lại sự kiện và nguồn |
-| Asset, class, tenant/subject scope | Dữ liệu gì bị ảnh hưởng |
-| Potential vs confirmed exposure | Không phóng đại bằng chứng |
-| Business owner/technical owner | Ai chịu trách nhiệm xử lý |
-| Existing controls and failures | Nguyên nhân và mitigations |
-| Residual impact, severity, urgency | Ưu tiên theo rủi ro |
-| Approved exception / expiry | Risk được nhận theo authority nào |
-| Remediation, due date, tester | Action và verification |
-| Known/unknown copies | Không bỏ sót downstream lifecycle |
-| Next decision/escalation | Ai phải hành động tiếp |
+| Finding ref, timestamp, source | Traceable event and origin |
+| Asset, class, tenant/subject scope | What data is exposed |
+| Potential vs confirmed exposure | Prevents exaggerating evidence |
+| Business owner/technical owner | Who owns remediation |
+| Existing controls and failures | Root causes and safeguards |
+| Residual impact, severity, urgency | Risk-based priority |
+| Approved exception / expiry | Authority holding the risk |
+| Remediation, due date, tester | Planned action and check |
+| Known/unknown copies | Tracks downstream lifecycle |
+| Next decision/escalation | Who acts next |
 
-### 21.3. Independence và không che giấu findings
+### 21.3. Independence and Non-Suppression
 
-Một reviewer có thể chịu áp lực ký security release để đạt KPI. Charter cần đường escalation được bảo vệ, review độc lập và quyền báo cáo những control gaps trọng yếu. Tổ chức phải tránh cơ chế **“không báo rủi ro thì metric xanh”**.
+Reviewers face pressure to keep launch dashboards green. Protect escalation rights, peer reviews, and transparent gap reporting so teams never hit KPIs by hiding risks.
 
-### 21.4. Nói đúng giới hạn quan sát
+### 21.4. State Observation Limits Explicitly
 
-Nếu scanner không có quyền ở cloud account B, báo **UNVERIFIED SOURCE COVERAGE**, không ghi zero findings. Nếu vendor trả lời “đã xóa”, báo vendor-reported state và targets chưa xác minh, không ghi all copies deleted.
+If scanners lack permissions in cloud account B, report `UNVERIFIED SOURCE COVERAGE`, not zero findings. If a vendor replies “deleted”, report vendor-attested status alongside unverified backup targets—never claim all copies gone.
 
-## 22. Governance metrics mà Security officer cần theo dõi
+## 22. Governance Metrics for the Security Officer
 
-### 22.1. Các metric điều hành
+### 22.1. Operational Governance Metrics
 
-| Metric | Đơn vị/định nghĩa | Cảnh báo diễn giải |
+| Metric | Unit / definition | Interpretation caveat |
 |---|---|---|
-| Inventory verification coverage | Verified / known eligible assets | Không chứng minh unknown universe |
-| Classification completeness | Current labeled fields / expected known fields | Field-level/schema drift vẫn cần review |
-| Purpose coverage | Reviewed processing activities / known activities | Không tự thay legal basis |
-| Owner recertification | Current accountable owners / eligible assets | Tag ≠ attestation |
-| Retention/control coverage | Evidence current / required datasets/copies | Policy ref ≠ enforcement |
-| Privileged grant review | Grants recertified / grants due | Cần effective permissions |
-| Open risky exceptions | Active overdue/high impact count | Accepted risk ≠ control PASS |
-| Unapproved data flows | Observed and verified policy deviations | Source coverage may be partial |
-| Bulk access alerts | Alerts/cases by actual outcome | Alert ≠ exfil |
-| Safe logging coverage | In-scope sink schemas tested / expected sinks | Không lưu raw findings vào SIEM |
-| Processor/subprocessor review | Current paths approved / known paths | Internal vendor copies may be unknown |
-| Copy/deletion verification | Targets verified / known targets | Downstream unknowns tách riêng |
-| Security control freshness | Current evidence / required controls | Source health và policy version |
-| High-risk backlog | Age and count of critical gaps | Aggregate average che rủi ro |
+| Inventory verification coverage | Verified / known eligible assets | Does not prove undiscovered universe |
+| Classification completeness | Labeled fields / known expected fields | Schema/field drift still needs review |
+| Purpose coverage | Reviewed activities / known activities | Does not replace legal basis |
+| Owner recertification | Active accountable owners / eligible assets | Name tag != attestation |
+| Retention/control coverage | Current evidence / required datasets and copies | Policy ref != runtime enforcement |
+| Privileged grant review | Recertified grants / grants due | Must inspect effective permissions |
+| Open risky exceptions | Overdue or high-impact active count | Accepted risk != control PASS |
+| Unapproved data flows | Observed verified policy deviations | Source coverage may be partial |
+| Bulk access alerts | Alerts/cases grouped by outcome | Alert != confirmed theft |
+| Safe logging coverage | Tested sink schemas / expected sinks | Never store raw PII in SIEM |
+| Processor/subprocessor review | Approved paths / known paths | Vendor internal copies may stay unknown |
+| Copy/deletion verification | Verified targets / known targets | Track downstream unknowns separately |
+| Security control freshness | Current evidence / required controls | Check source health and policy version |
+| High-risk backlog | Age and count of critical gaps | Averages mask severe outliers |
 
-### 22.2. Mẫu số trung thực
+### 22.2. Maintain Honest Denominators
 
-Một dashboard báo `100/100 records classified` chỉ chứng minh trong catalog. Security officer phải yêu cầu **scope, canonical population, independent discovery, source health, unknown/unscannable/stale và last verified**. Khi scanner mới phát hiện thêm shadow assets, tỷ lệ có thể giảm dù visibility đã tốt lên.
+`100/100 records classified` covers only the registered catalog. Demand **scope, canonical population, independent discovery, source health, unknown/unscannable/stale counts, and last-verified timestamps**. Coverage percentages can drop temporarily when improved scanners uncover hidden stores—that reflects healthier visibility.
 
-### 22.3. Không quản lý chỉ bằng score
+### 22.3. Never Govern by Aggregate Score Alone
 
-99% classified fields không tự giảm rủi ro của một restricted credential dataset chưa có owner. Báo **critical uncovered assets** và due dates cạnh risk-weighted scores. Không coi Security officer thành công vì approve nhanh nhiều tickets.
+A 99% classified field ratio offers zero comfort if the remaining 1% is an unowned credentials table. Pair weighted metrics with **critical uncovered asset lists** and due dates. Never judge Security officer effectiveness by ticket approval throughput.
 
-### 22.4. Periodic và event-driven
+### 22.4. Periodic and Event-Driven Cadences
 
-Ngoài review theo kỳ, các triggers như schema field mới, AI/SaaS provider, cross-region backup, key grant, DLP finding, incident, retention change phải khởi tạo review theo mức risk; không chờ annual assessment.
+Beyond scheduled reviews, new schema fields, AI/SaaS endpoints, cross-region backups, KMS grants, DLP alerts, incidents, and retention changes must trigger immediate risk-tiered checks instead of waiting for yearly audits.
 
-## 23. Policy-as-code và versioned governance evidence
+## 23. Policy-as-Code and Versioned Governance Evidence
 
-### 23.1. Từ policy tới enforcement
+### 23.1. From Policy to Runtime Enforcement
 
 ```text
 Approved security policy and risk appetite
@@ -1068,157 +1068,157 @@ Approved security policy and risk appetite
   → Exceptions, recertification, remediation
 ```
 
-Một YAML trong repository **không tự enforce** nếu thiếu trusted actor identity, policy evaluator, integrations và evidence về actual configuration.
+A YAML file sitting in Git **enforces nothing** without trusted identities, live policy evaluators, system bindings, and configuration evidence.
 
-### 23.2. Đồng bộ artifact versions
+### 23.2. Aligning Artifact Versions
 
-Cần liên kết:
+Link across versions:
 - Security officer charter version.
-- Data class/label taxonomy.
-- Data product/schema version.
-- Purpose/recipient registry.
-- IAM and key policy.
-- Logging/retention/deletion policy.
-- Security reviewer/approver authority version.
+- Data classification taxonomy.
+- Data product and schema version.
+- Purpose and recipient registry.
+- IAM and KMS policies.
+- Logging, retention, and deletion policies.
+- Security reviewer/approver authority matrix.
 - Risk/exception status and expiry.
-- Actual test/evidence release ref.
+- Execution test and evidence refs.
 
-Một approval v2 cho shipping DTO không tự áp cho schema v3 nếu có thêm sensitive field.
+Approval on shipping DTO v2 never automatically carries over if v3 introduces an extra sensitive field.
 
-### 23.3. Rule precedence
+### 23.3. Rule Precedence
 
-Hard denies (wrong tenant/forbidden field/unapproved recipient/incident freeze) phải được đánh giá độc lập với approved job hoặc business grant. Chỉ một exception có authority/TTL và explicit policy mới có thể ảnh hưởng các decision paths được phép, không phải `approved=true` từ caller.
+Hard denies (cross-tenant access, forbidden fields, unapproved recipients, incident freezes) must evaluate independently of job grants. Only formally authorized, time-bound, policy-compliant exceptions may alter allowed execution paths—never `approved=true` passed by a caller.
 
-### 23.4. Change control cho chính security policy
+### 23.4. Change Control on Policies Themselves
 
-Thay threshold DLP, nới field allowlist, đổi service roles hay bỏ audit source có thể giảm assurance. Security officer review diff/risk, engineering thực thi, independent reviewer test, và người có authority approve theo charter.
+Loosening DLP rules, expanding field allowlists, altering service roles, or dropping audit feeds weakens assurance. Route policy changes through Security officer diff review, engineering implementation, independent testing, and chartered approval.
 
-## 24. Security architecture review và governance forum
+## 24. Security Architecture Reviews and Governance Forums
 
-### 24.1. Trigger architecture review
+### 24.1. Triggers for Architecture Review
 
-- New restricted data product, tenant-bound API.
-- New vendor/processor/AI endpoint/subprocessor.
-- Large data lake/export/CDC backfill.
-- New cross-account KMS/DR privileges.
-- New log or monitoring sink receiving personal data.
-- Significant retention/deletion infrastructure changes.
-- Cross-region processing and remote support.
-- New sensitive category or derived data.
+- New restricted data products or tenant-scoped APIs.
+- New vendors, processors, AI endpoints, or subprocessors.
+- Large data lakes, bulk exports, or CDC backfills.
+- Cross-account KMS or DR sharing changes.
+- New log/telemetry sinks ingesting personal data.
+- Major retention/deletion platform upgrades.
+- Cross-region transfers or remote support access.
+- New sensitive categories or derived data stores.
 
-### 24.2. Review packet
+### 24.2. Review Packet Contents
 
-Một feature/data flow review nên có **purpose/necessity, source fields/class, owner, recipient/region, trust boundaries, effective identity/permissions, copies/retention, threat model, security tests, open gaps, exception/approval refs**.
+Include **purpose/necessity, source fields/classes, owner, recipients/regions, trust boundaries, effective identities/permissions, copies/retention, threat model, security tests, open gaps, and exception/approval refs**.
 
-### 24.3. Security review không tự chứng minh runtime đúng
+### 24.3. Design Diagrams Never Prove Runtime Safety
 
-Một sơ đồ tenant isolation không chứng minh thiếu BOLA/IDOR đã được sửa. Yêu cầu synthetic cross-tenant tests, effective DB/role tests, file/backup IAM checks, safe logging and deletion restore reconciliation.
+Drawing tenant isolation boxes never proves BOLA/IDOR vulnerabilities are patched. Demand synthetic cross-tenant tests, effective DB/role checks, backup IAM tests, safe logging verification, and restore reconciliation.
 
-### 24.4. Templates giảm bottlenecks
+### 24.4. Approved Patterns Eliminate Bottlenecks
 
-Approved secure patterns cho scoped DTO, safe audit, JIT support, tokenized identifiers, backup vault, webhooks, export workflows giúp giảm manual review; Security officer tập trung unknown/high-impact changes, không ký từng commit.
+Publish vetted blueprints for scoped DTOs, safe auditing, JIT support, tokenized IDs, backup vaults, webhooks, and exports—freeing the Security officer to focus on high-risk or novel designs instead of signing every commit.
 
-### 24.5. “Meeting attended” không đồng nghĩa approval
+### 24.5. “Attended Meeting” Is Not Approval
 
-Nếu thiếu owner/data classification/evidence, ghi `REVIEW_REQUIRED`, decision owner và outstanding gates. Meeting notes không tự là grant, không thay legal/privacy review.
+When owners, classifications, or evidence are missing, mark `REVIEW_REQUIRED` with a named owner and open gates. Meeting minutes are neither authorization nor legal/privacy sign-off.
 
-## 25. Awareness và security enablement
+## 25. Security Awareness and Enablement
 
-### 25.1. Đào tạo theo chức năng
+### 25.1. Role-Tailored Training
 
-| Nhóm | Nội dung thiết thực |
+| Group | Practical focus |
 |---|---|
-| Product/data owners | Purpose, necessity, retention and exception ownership |
-| Developers | Source-side field minimization, tenant auth, safe logs |
-| Data engineers | CDC/backfills, BI exports, snapshots and deletion copies |
+| Product/data owners | Purpose, necessity, retention, exception ownership |
+| Developers | Source-side minimization, tenant auth, safe logs |
+| Data engineers | CDC/backfills, BI exports, snapshots, copy deletion |
 | Support | JIT case-scoped access, no raw ticket attachments |
-| Cloud/platform | IAM/KMS/DR/backup SoD, credential lifecycle |
+| Cloud/platform | IAM/KMS/DR/backup SoD, credential lifecycles |
 | SOC | Evidence semantics, privacy-safe triage |
-| QA | Synthetic test fixtures, no production dumps |
-| Procurement/vendor manager | Processor/subprocessor and offboarding |
-| Leadership | Risk appetite, open critical gaps and escalation |
+| QA | Synthetic test fixtures, zero production dumps |
+| Procurement/vendor managers | Processors, subprocessors, offboarding |
+| Leadership | Risk appetite, open critical gaps, escalation |
 
-### 25.2. Đo hiệu quả thay vì chỉ attendance
+### 25.2. Measure Outcomes Rather Than Attendance
 
-Một tỷ lệ 100% nhân viên hoàn thành khóa học không chứng minh data governance đã đạt. Đo số incidents lặp do raw logging, schema changes được review trước release, time-to-remediate missing owner và chất lượng exception decisions.
+100% course completion proves little if leaks keep happening. Track repeat raw-logging incidents, pre-release schema review rates, time-to-assign missing owners, and exception quality.
 
-### 25.3. Khuyến khích phát hiện sớm
+### 25.3. Encourage Early Reporting
 
-Security officer cần tạo kênh báo lỗi cấu hình/overcollection và hỗ trợ teams sửa, tránh văn hóa giấu incident vì sợ bị quy trách nhiệm cá nhân. Nên gắn training với examples và regression tests.
+Provide safe channels for teams to report misconfigurations or overcollection early and fix them collaboratively—avoiding blame cultures that hide findings. Tie incidents back to regression tests and training.
 
-## 26. Assurance độc lập và audit preparation
+## 26. Independent Assurance and Audit Preparation
 
-### 26.1. Evidence tiers
+### 26.1. Evidence Tiers
 
-| State | Chứng minh trong phạm vi | Chưa chứng minh |
+| State | Proves within scope | Does not prove |
 |---|---|---|
-| `DOCUMENTED` | Có policy/contract | Đã enforce |
-| `CONFIGURED` | Setting/role hiện hữu | Runtime không bypass |
-| `NEGATIVE_TESTED` | Một denied path đã test | Mọi path khác an toàn |
-| `OBSERVED_EFFECTIVE` | Operation có evidence | External copies không tồn tại |
-| `LIFECYCLE_VERIFIED` | Named copy targets/restore checks | Global physical erasure |
-| `UNVERIFIED` | Thiếu evidence | Dữ liệu chưa/đã bị đọc |
+| `DOCUMENTED` | Policy/contract exists | Live enforcement |
+| `CONFIGURED` | Setting/role present | Runtime has no bypasses |
+| `NEGATIVE_TESTED` | Tested denied path works | All other paths are safe |
+| `OBSERVED_EFFECTIVE` | Live operation evidenced | No external copies exist |
+| `LIFECYCLE_VERIFIED` | Named targets and restores tested | Universal physical erasure |
+| `UNVERIFIED` | Evidence missing | Data was or was not accessed |
 
-### 26.2. Không dùng screenshot thay kiểm chứng
+### 26.2. Screenshots Are Not Enough
 
-Screenshot “encrypted” không cho thấy KMS grants, restore roles hay raw plaintext đã được tải. Security officer nên yêu cầu **actual effective permissions, runtime behavior, safe audit/config version và specific test scope**, thay vì một tệp hình thiếu thời điểm.
+A screenshot showing “encryption enabled” reveals nothing about KMS grants, restore roles, or plaintext downloads. Require **live effective grants, observed behavior, exact policy/config versions, and explicit test scopes**.
 
-### 26.3. Independence theo mức risk
+### 26.3. Risk-Proportional Independence
 
-Nếu Security officer vừa viết control, vừa cấu hình và tự ký PASS, cần peer/independent reviewer cho high-impact actions. Tổ chức nhỏ có thể dùng review chéo; internal audit độc lập không nên là bộ phận thực thi hằng ngày mà họ phải đánh giá.
+When a Security officer writes, deploys, and self-attests high-risk controls, enforce peer or independent verification. Small teams can rotate peer reviews; internal audit must remain independent of daily control execution.
 
-### 26.4. Evidence cũng cần bảo vệ
+### 26.4. Protect Audit Evidence Too
 
-Asset paths, employee IDs, incident timelines, IAM permissions, cloud accounts và samples đều có thể nhạy cảm. Lưu safe evidence refs, restricted vault, audit-of-audit, retention/hold; không sao chép full production dataset vào audit package.
+Asset paths, staff IDs, timelines, IAM policies, cloud account IDs, and forensic snippets are themselves sensitive. Store metadata refs, isolate restricted vaults, audit access to audit logs, and avoid copying live customer tables into audit bundles.
 
-## 27. Segregation of duties, independence và đạo đức
+## 27. Segregation of Duties, Independence, and Ethics
 
-### 27.1. Tách bốn chức năng khi risk cao
+### 27.1. Separating Four Functions on High-Risk Actions
 
-1. **Requester** cần dữ liệu/quyền.
-2. **Approver** có authority/risk ownership.
-3. **Implementer** thay configuration/code.
-4. **Verifier** kiểm tra chính việc triển khai đó.
+1. **Requester** needs data or privilege.
+2. **Approver** holds risk authority.
+3. **Implementer** applies config or code changes.
+4. **Verifier** validates the implementation.
 
-Trong tổ chức nhỏ có thể kiêm nhiệm, nhưng phải đánh giá conflict, compensating dual approval và hậu kiểm.
+Small organizations may share duties cautiously, pairing them with conflict disclosures, dual sign-offs, and retrospective checks.
 
-### 27.2. Anti-pattern
+### 27.2. Anti-Pattern
 
-Security officer giữ cloud root, tự share snapshot, tự cấp KMS decrypt, tự suppress alerts, tự ký exception, tự đóng case. Dù không có attacker, mô hình này không có oversight độc lập.
+One Security officer holds cloud root, shares snapshots, grants KMS decrypt, suppresses alerts, signs exceptions, and closes cases solo. Even without external attackers, oversight has collapsed.
 
-### 27.3. Pattern đúng hơn
+### 27.3. Sound Pattern
 
-Data owner đưa purpose; Security officer review policy/risk; authorized risk owner approve exception; cloud engineer implement narrow grant; independent tester kiểm tra; SOC monitor actual use; expiry/revoke và review artifacts có evidence.
+Data owner supplies purpose; Security officer assesses policy/risk; authorized risk owner approves exceptions; cloud engineers apply narrow grants; independent testers verify; SOC monitors live behavior; expiries/revocations leave auditable trails.
 
-### 27.4. Ethics và proportionality
+### 27.4. Ethics and Proportionality
 
-Security officer có thể thấy metadata hành vi nhân viên/khách hàng, nhưng phải giới hạn theo purpose, lawful organizational policy, privacy rules và proportionality. “Security reviewer” không mặc nhiên được truy cập mọi case, salary, health note hay customer identities.
+Security officers see staff and customer behavioral metadata yet must bind usage strictly to purpose, policy, privacy rules, and proportionality. “Security reviewer” never grants open browsing of HR cases, payroll, health records, or customer profiles.
 
-### 27.5. Alternate escalation
+### 27.5. Alternate Escalation Paths
 
-Nếu risk owner hoặc cấp quản lý trực tiếp có conflict, cần committee/alternate path. Requirements về privacy officer independence theo jurisdiction không tự áp nguyên xi cho mọi Security officer; legal/compliance xác nhận role-specific obligations.
+Provide committee/alternate escalation routes if direct managers hold conflicts. Remember statutory DPO independence obligations vary by jurisdiction and do not map automatically onto every Security officer—legal/compliance must confirm role-specific rules.
 
-## 28. Governance event-driven và revalidation
+## 28. Event-Driven Governance and Revalidation
 
-### 28.1. Trigger matrix
+### 28.1. Trigger Matrix
 
-| Change | Kiểm soát | Người phối hợp |
+| Change | Required check | Collaborators |
 |---|---|---|
 | New restricted field | Schema/classification/purpose review | Data owner, SO, engineering |
 | New SaaS/OAuth connector | Recipient/location/scope assessment | Procurement, SO, privacy |
-| New AI model/tool | Context minimization and tool permissions | Product, SO, privacy |
-| New region/backup | Restore/key/retention review | Platform, SO |
+| New AI model/tool | Context minimization and tool grants | Product, SO, privacy |
+| New region/backup target | Restore/key/retention check | Platform, SO |
 | New privileged token | JIT, least privilege, expiry | IAM owner, SO |
 | New log sink | Redaction and retention | Observability, SO |
 | New data deletion request | Copy targets and ledger | Privacy, data owner, engineering |
-| Audit source unavailable | Coverage gap incident/ticket | SOC, SO, platform |
+| Audit source unreachable | Coverage gap alert/ticket | SOC, SO, platform |
 | Expired risk exception | Revoke or re-approve by authority | Owner, risk authority |
 
-### 28.2. Revalidate at use time
+### 28.2. Revalidate at Use Time
 
-Một export được approve trước khi schema đổi không được chạy sau đó dựa vào old grant mà bỏ qua new sensitive fields. Với async batch/signed downloads/JIT support cần check effective policy khi thực thi và khi phát hành output.
+An export job approved before a schema update must never execute later on old grants and accidentally ship newly added sensitive columns. Async batches, signed links, and JIT sessions must re-check live policy at execution and egress.
 
-### 28.3. Decision lifecycle
+### 28.3. Decision Lifecycle
 
 ```text
 REQUESTED
@@ -1232,11 +1232,11 @@ REQUESTED
  → EXPIRED / REVOKED / CLOSED
 ```
 
-Các trạng thái này tách **security reviewed** khỏi **business/risk/legal approved** và **actually enforced**. Không để caller đặt `review_status=APPROVED` như proof.
+These states separate **security reviewed** from **business/risk/legal approved** and **live enforcement**. Never allow callers to forge `review_status=APPROVED`.
 
-## 29. YAML Security officer charter và release gate
+## 29. YAML Security Officer Charter and Release Gate
 
-### 29.1. Mẫu charter
+### 29.1. Sample Charter
 
 ```yaml
 charter_ref: SECURITY_OFFICER_DATA_PROTECTION_V3
@@ -1296,9 +1296,9 @@ separation_of_duties:
   exception_expiry: mandatory
 ```
 
-Đây chỉ là data model. Không tự cấp IAM privileges hay bổ nhiệm người vào chức vụ thực.
+This is purely a conceptual data model; it grants no live IAM rights and appoints nobody automatically.
 
-### 29.2. Data product release policy
+### 29.2. Data Product Release Policy
 
 ```yaml
 release_gate_ref: DATA_PRODUCT_RELEASE_V2
@@ -1326,13 +1326,13 @@ exception:
   revalidate_at_execution: true
 ```
 
-`deny_when` là mô tả mong muốn; actual engine phải có identity verification, runtime context và tests. Không dùng YAML như “bằng chứng” hệ đã enforce.
+`deny_when` declares intent; live policy engines require identity validation, runtime context, and negative tests. Never cite YAML alone as proof of enforcement.
 
-## 30. Spring Boot: tách security review khỏi quyết định release
+## 30. Spring Boot: Separating Security Review from Release Decision
 
-Các đoạn code sau là **pseudocode Java/Spring Boot mang tính giáo dục**; production cần cấu hình Spring Security, persistence, transaction, IdP/actor binding, reliable audit, tenant/field checks và tests.
+The snippets below are **educational Java/Spring Boot pseudocode**; production deployments require full Spring Security, persistence, transactions, IdP actor binding, tamper-evident auditing, tenant/field checks, and integration tests.
 
-### 30.1. Decision model
+### 30.1. Decision Model
 
 ```java
 enum ReleaseDecision {
@@ -1355,7 +1355,7 @@ record ReleaseContext(
 ) {}
 ```
 
-### 30.2. Người review phải có identity và authority
+### 30.2. Reviewers Need Verified Identity and Authority
 
 ```java
 interface GovernanceAuthority {
@@ -1374,9 +1374,9 @@ record SecurityReviewRecord(
 ) {}
 ```
 
-`TrustedActor` phải đến từ authenticated trusted context, không lấy `reviewer_ref` do JSON body gửi vào.
+`TrustedActor` must originate from authenticated server security context—never trusting a `reviewer_ref` sent inside JSON payloads.
 
-### 30.3. Security review chỉ là một gate
+### 30.3. Security Review Is Only One Gate
 
 ```java
 public SecurityReviewRecord review(
@@ -1402,7 +1402,7 @@ public SecurityReviewRecord review(
 }
 ```
 
-### 30.4. Enforcement khi external release
+### 30.4. Enforcement at External Release
 
 ```java
 public ReleaseDecision decide(
@@ -1426,9 +1426,9 @@ public ReleaseDecision decide(
 }
 ```
 
-**Quan trọng:** Một decision ALLOW trong service không bảo đảm output đã được field-filter, KMS permission đúng, vendor giữ data đúng retention hoặc backup copies đã xóa. Tests phải kiểm tra actual repository, serialization, file/backup routes và downstream permissions.
+**Important:** Returning `ALLOW_APPROVED_SCOPE` from this gate never guarantees downstream serialization filtered fields properly, KMS grants stayed tight, vendors honored retention, or backups erased old rows. Verify repositories, serializers, file/backup routes, and permissions separately.
 
-### 30.5. Phản hồi an toàn
+### 30.5. Safe Governance Response
 
 ```json
 {
@@ -1441,105 +1441,105 @@ public ReleaseDecision decide(
 }
 ```
 
-Không đính raw customer records/credentials/signed URLs vào governance response. Reviewer metadata cũng cần IAM và bounded retention.
+Exclude raw customer data, secrets, and signed URLs from governance payloads. Reviewer metadata also requires IAM protections and retention bounds.
 
-### 30.6. Negative tests
+### 30.6. Negative Tests
 
-- Caller tự khai `reviewer_ref=security_officer` nhưng không có role → deny.
-- Security officer vừa là requester vừa approve high-risk exception → SoD deny.
-- Approval schema v2 nhưng output schema v3 có new sensitive field → deny/review.
-- Business owner approved, recipient unapproved → deny.
-- Incident freeze active → deny theo rule.
-- Reviewer evidence expired → not PASS.
-- Wrong tenant case → deny trước source data read.
-- Review tick xanh nhưng underlying IAM grant quá rộng → assurance failure.
-- Safe audit không có raw phone, payment refs, access tokens.
+- Caller submits self-declared `reviewer_ref=security_officer` without role → deny.
+- Security officer acts as requester and tries approving high-risk exception → SoD deny.
+- Approved schema v2 yet live payload uses v3 with new sensitive field → deny/review.
+- Business owner approves while recipient lacks approval → deny.
+- Active incident freeze → deny per rule.
+- Expired reviewer evidence → not PASS.
+- Cross-tenant attempt → deny prior to source data access.
+- Green review ticket while underlying IAM role stays broad → assurance failure.
+- Audit log verified free of raw phone numbers, payment refs, or access tokens.
 
-## 31. Risk register: 60 kịch bản về Security officer role
+## 31. Risk Register: 60 Security Officer Role Scenarios
 
-Các kịch bản là **giả định để thực hành đánh giá**, không phải phát hiện thật. Với mỗi risk, Security officer cần ghi asset/purpose/classification, control owner, likelihood assumptions, potential vs observed impact, evidence, remediation và người có quyền chấp nhận residual risk.
+These scenarios are **hypothetical evaluation exercises**, not live findings. For each risk, record asset/purpose/classification, control owner, likelihood assumptions, potential vs. observed impact, evidence, remediation, and authorized risk acceptor.
 
-### 31.1. Charter, authority, RACI và segregation of duties
+### 31.1. Charter, Authority, RACI, and Segregation of Duties
 
-| ID | Kịch bản | Root cause | Cần kiểm tra |
+| ID | Scenario | Root cause | What to verify |
 |---|---|---|---|
-| **SO-R01** | Công ty có tên Security officer nhưng không có charter | Nominal appointment | Scope/mandate/appointment evidence |
-| **SO-R02** | SO bị coi mặc định là DPO | Role/legal conflation | Privacy/legal role assessment |
-| **SO-R03** | SO nhận toàn bộ responsibility của data owners | Ownership vacuum | Named business data owners |
-| **SO-R04** | SO có root access mọi cloud account để làm audit | Overprivilege | Metadata-first least privilege |
-| **SO-R05** | SO tự request, approve, implement, verify high-risk grant | No SoD | Independent approver/tester |
-| **SO-R06** | Product owner tự phê duyệt exception vượt risk appetite | Unclear authority | Delegated risk owner/committee |
-| **SO-R07** | Một activity có ba Accountable trong RACI | Diffuse accountability | One explicit decision owner |
-| **SO-R08** | SO bị cấm escalation findings trái KPI release | Independence pressure | Escalation channel/protection |
-| **SO-R09** | Không có deputy khi SO nghỉ dài hạn | Single-person dependency | Coverage/delegation plan |
-| **SO-R10** | Không recertify role khi restructuring | Charter drift | Role/IdP authority review |
-| **SO-R11** | SO được xem raw payroll/health data chỉ vì chức danh | Need-to-know violation | Restricted evidence access |
-| **SO-R12** | Audit của SO do chính SO làm mà không có review | Self-certification | Independent assurance |
-| **SO-R13** | “Security APPROVED” được coi legal approval | Workflow conflation | Separate privacy/legal gates |
-| **SO-R14** | API caller gửi reviewer ID giả trong JSON | Spoofed authority | Trusted identity and authorization |
-| **SO-R15** | Emergency revoke được dùng để xóa recovery keys | Unlimited break-glass | Bounded authority/BCP review |
+| **SO-R01** | Organization uses Security officer title with no charter | Nominal appointment | Scope, mandate, appointment proof |
+| **SO-R02** | SO treated by default as statutory DPO | Role/legal conflation | Privacy/legal designation review |
+| **SO-R03** | SO inherits all accountability of business data owners | Ownership vacuum | Named business data owners |
+| **SO-R04** | SO holds root access across cloud accounts for auditing | Overprivilege | Metadata-first least privilege |
+| **SO-R05** | SO requests, approves, implements, and verifies high-risk grant | Missing SoD | Independent approver/verifier |
+| **SO-R06** | Product owner approves exception exceeding risk appetite | Unclear authority | Delegated risk owner/committee |
+| **SO-R07** | Single RACI activity lists three Accountables | Diffuse accountability | One explicit decision owner |
+| **SO-R08** | SO barred from escalating findings hurting launch KPIs | Independence pressure | Protected escalation channels |
+| **SO-R09** | No backup while SO takes extended leave | Single-point dependency | Deputy/delegation coverage plan |
+| **SO-R10** | Charter/roles not recertified after reorg | Charter drift | Role and IdP binding audit |
+| **SO-R11** | SO inspects raw payroll/health records by title alone | Need-to-know breach | Restricted evidence access |
+| **SO-R12** | SO audits own controls with zero peer review | Self-certification | Independent assurance |
+| **SO-R13** | “Security APPROVED” treated as legal approval | Workflow conflation | Separate privacy/legal gates |
+| **SO-R14** | API caller injects fake reviewer ID in JSON | Spoofed authority | Trusted server identity/authz |
+| **SO-R15** | Emergency revoke wipes DR recovery keys | Unbounded break-glass | Bounded authority/BCP check |
 
-### 31.2. Classification, minimization, access và data products
+### 31.2. Classification, Minimization, Access, and Data Products
 
-| ID | Kịch bản | Root cause | Cần kiểm tra |
+| ID | Scenario | Root cause | What to verify |
 |---|---|---|---|
-| **SO-R16** | Team collect date of birth “phòng khi cần” | Purpose not challenged | Necessity/alternatives review |
-| **SO-R17** | Field mới mặc định PUBLIC do classifier không biết | Fail-open unknown | Schema/classification gates |
-| **SO-R18** | Classification tag có nhưng IAM không enforce | Paper policy | Runtime policy/negative tests |
-| **SO-R19** | Masking chỉ che bằng CSS | UI-only mask | Source/server output filtering |
-| **SO-R20** | Support engineer đọc mọi tenant | Missing BOLA/ABAC | Case/tenant authorization |
-| **SO-R21** | Read-only DB role export toàn CRM | SQL-read vs export confusion | Effective DB permissions |
-| **SO-R22** | SO ký IAM review nhưng không xem role inheritance | Superficial attestation | Effective grant chain |
-| **SO-R23** | KMS key admin tự grant decrypt | Key SoD gap | Key/grant dual control |
-| **SO-R24** | Backup writer restore DB vào account cá nhân | Cloud control-plane bypass | Destination and restore policy |
-| **SO-R25** | Business approval tự mở scope sang new recipient | Scope overreach | Versioned purpose/recipient checks |
-| **SO-R26** | API serializer tự gửi sensitive field mới | DTO/schema drift | Source field allowlist |
-| **SO-R27** | AI tool có quyền arbitrary SQL | Agent tool overpermission | Tool identity/source authorization |
-| **SO-R28** | Aggregate nhóm một người bị coi anonymous | Inference risk | Statistical privacy review |
-| **SO-R29** | Test fixtures từ production dump bị coi synthetic | Wrong provenance | Test data lineage |
-| **SO-R30** | Security review gửi raw customer CSV vào ticket | Evidence overcollection | Safe metadata/evidence vault |
+| **SO-R16** | Team captures date of birth “just in case” | Unchallenged purpose | Necessity and alternatives review |
+| **SO-R17** | Unknown field defaults to `PUBLIC` | Fail-open default | Schema/classification gates |
+| **SO-R18** | Label exists in catalog yet IAM ignores it | Paper policy | Runtime policy/negative tests |
+| **SO-R19** | Masking hides fields only in CSS | UI-only masking | Server-side output filtering |
+| **SO-R20** | Support staff can read every tenant | Missing BOLA/ABAC | Case/tenant authorization |
+| **SO-R21** | Read-only SQL role dumps full CRM | SQL-read vs export confusion | Effective DB permissions |
+| **SO-R22** | SO signs IAM review without checking group inheritance | Superficial check | Full effective grant chain |
+| **SO-R23** | KMS admin grants self decrypt permission | Key SoD gap | Key/grant dual control |
+| **SO-R24** | Backup operator restores DB to personal account | Control-plane gap | Destination/restore policy |
+| **SO-R25** | Business approval widens scope to unapproved recipient | Scope creep | Versioned purpose/recipient gates |
+| **SO-R26** | Serializer leaks newly added sensitive field | DTO/schema drift | Explicit source field allowlists |
+| **SO-R27** | AI tool executes arbitrary SQL | Overprivileged agent tool | Tool identity and source authz |
+| **SO-R28** | Single-person cohort aggregate labeled anonymous | Inference risk | Statistical privacy review |
+| **SO-R29** | Production clone fixtures mislabeled synthetic | Flawed provenance | Test data lineage |
+| **SO-R30** | Security review attaches raw CSV to ticket | Evidence overcollection | Metadata and isolated vault |
 
-### 31.3. Third-party, logging, retention, incident và lifecycle
+### 31.3. Third Parties, Logging, Retention, Incidents, and Lifecycle
 
-| ID | Kịch bản | Root cause | Cần kiểm tra |
+| ID | Scenario | Root cause | What to verify |
 |---|---|---|---|
-| **SO-R31** | Vendor DPA ký xong được coi security controls PASS | Contract vs enforcement | Technical/vendor assurance |
-| **SO-R32** | Vendor thêm AI summarization ngoài purpose | Processing drift | Change/recipient/model review |
-| **SO-R33** | Subprocessor mới nhận logs không có register | Onward transfer unknown | Processor chain governance |
-| **SO-R34** | Primary SaaS ở region A nhưng backup ở B | Location oversimplified | Full copy/remote support map |
-| **SO-R35** | Vendor support dùng shared superuser | Weak attribution | Named JIT identities/session audit |
-| **SO-R36** | Support ticket lưu raw PII/signed URLs | Secondary data copy | Minimized diagnostic artifacts |
-| **SO-R37** | API logs ghi bearer token | Secrets in telemetry | Safe structured logs |
-| **SO-R38** | DLP no alert được coi no data leak | False negatives | Coverage/negative test |
-| **SO-R39** | Bulk-access anomaly bị coi confirmed exfil | Evidence overstatement | Decision/transfer semantics |
-| **SO-R40** | Source log disabled nhưng dashboard xanh | Monitoring blind spot | Source health alerts |
-| **SO-R41** | Retention tag không chạy delete jobs | Declarative-only | Runtime lifecycle tests |
-| **SO-R42** | Source DELETE tự đánh dấu vendor copies deleted | Downstream unverified | Per-target copy status |
-| **SO-R43** | DR restore hồi sinh deleted subject | Old snapshot state | Deletion ledger reconciliation |
-| **SO-R44** | Hủy common KMS key để xóa một file | Recovery harm | Key architecture/hold assessment |
-| **SO-R45** | Vendor deletion ACK coi mọi backup đã purge | Evidence inflation | Vendor-specific copy evidence |
+| **SO-R31** | Signed vendor DPA equated with passed security controls | Paper vs runtime | Technical/vendor assurance |
+| **SO-R32** | Vendor enables AI summarization out of purpose | Processing drift | Change/recipient/model review |
+| **SO-R33** | New subprocessor ingests logs outside register | Unmapped onward path | Processor chain governance |
+| **SO-R34** | SaaS stores primary in region A, backups in region B | Oversimplified map | Full copy and support access map |
+| **SO-R35** | Vendor support uses shared superuser login | Weak attribution | Named JIT identities/auditing |
+| **SO-R36** | Support tickets retain raw PII and signed URLs | Secondary copy risk | Minimized diagnostic bundles |
+| **SO-R37** | API logs print bearer tokens | Telemetry secret leak | Safe structured logging |
+| **SO-R38** | Zero DLP alerts reported as zero leaks | False negatives | Coverage and negative testing |
+| **SO-R39** | Bulk read alert declared confirmed theft | Overstated evidence | Decision vs egress semantics |
+| **SO-R40** | Audit source disabled while dashboard stays green | Blind spot | Source health alerts |
+| **SO-R41** | Retention tag exists yet purge jobs stay off | Declarative only | Runtime lifecycle checks |
+| **SO-R42** | Source delete marks vendor copies erased | Unverified downstream | Per-target copy states |
+| **SO-R43** | DR restore revives deleted subjects | Old snapshot state | Deletion ledger reconciliation |
+| **SO-R44** | Shared KMS key destroyed to delete single file | Recovery damage | Key design/hold review |
+| **SO-R45** | Vendor deletion ACK equated with purged backups | Inflated evidence | Vendor-specific copy proof |
 
-### 31.4. Risk exceptions, metrics, evidence và governance drift
+### 31.4. Exceptions, Metrics, Assurance, and Governance Drift
 
-| ID | Kịch bản | Root cause | Cần kiểm tra |
+| ID | Scenario | Root cause | What to verify |
 |---|---|---|---|
-| **SO-R46** | Exception cấp wildcard access vô thời hạn | Poor scope/expiry | Named actor/data/recipient/time |
-| **SO-R47** | SO tự duyệt exception do mình request | Conflict of interest | Independent risk approver |
-| **SO-R48** | Risk status ACCEPTED tự thành TECHNICAL_PASS | State conflation | Separate evidence status |
-| **SO-R49** | Asset unscannable bị loại khỏi KPI | Denominator gaming | Eligible/unknown visibility |
-| **SO-R50** | 99% classified nhưng critical secret DB unknown | Aggregate masking | Critical gap count |
-| **SO-R51** | Ticket CLOSED làm policy evidence PASS | Workflow confusion | Actual re-test gate |
-| **SO-R52** | Scanner mất quyền nhưng “no new findings” | Source unavailable | Health/coverage metric |
-| **SO-R53** | Change nới DLP rule không review | Policy drift | Versioned control change |
-| **SO-R54** | Incident report không nêu unknown processor copies | Overclaim | Scoped evidence and gaps |
-| **SO-R55** | SO phải sign-off mọi commit khiến release tắc | Unscaled process | Automated patterns + risk tiers |
-| **SO-R56** | Không ai owner exception sau khi team chuyển | Accountability drift | Recertification/escalation |
-| **SO-R57** | Employee behavior alert dùng làm kết luận kỷ luật tự động | Fairness risk | Human review/privacy policy |
-| **SO-R58** | SOC evidence vault không có retention | Secondary sensitive store | Vault IAM/TTL/hold |
-| **SO-R59** | A compliance certificate được coi cho mọi service | Scope overgeneralization | Product-specific evidence |
-| **SO-R60** | Charter nói “mọi dữ liệu đã được bảo vệ” khi thiếu vendor visibility | Unsupported assurance | Coverage map + UNKNOWN |
+| **SO-R46** | Exception grants wildcard perpetual access | Weak scope/expiry | Named actor/data/recipient/time |
+| **SO-R47** | SO approves self-requested exception | Conflict of interest | Independent risk approver |
+| **SO-R48** | Risk `ACCEPTED` displayed as `TECHNICAL_PASS` | State conflation | Separate risk vs evidence states |
+| **SO-R49** | Unscannable stores excluded from KPIs | Denominator gaming | Eligible vs unknown tracking |
+| **SO-R50** | 99% classified hides unowned secrets table | Aggregate masking | Critical uncovered count |
+| **SO-R51** | Closed Jira ticket treated as control verified | Workflow mismatch | Actual re-test gates |
+| **SO-R52** | Scanner loses access yet reports zero new issues | Unavailable source | Health/coverage alerts |
+| **SO-R53** | DLP rule relaxed without change review | Policy drift | Versioned control change review |
+| **SO-R54** | Incident briefing omits unknown processor copies | Overclaim | Scoped proof and gaps |
+| **SO-R55** | Manual SO sign-off required per commit stalls delivery | Unscaled governance | Automated blueprints + risk tiers |
+| **SO-R56** | Exception loses owner after team transfer | Accountability drift | Recertification/escalation |
+| **SO-R57** | Employee anomaly score drives automated discipline | Fairness risk | Human/privacy review |
+| **SO-R58** | SOC evidence vault lacks retention bounds | Unbounded secondary store | Vault IAM, TTL, holds |
+| **SO-R59** | Single vendor certificate stretched across all features | Scope overreach | Product-specific assurance |
+| **SO-R60** | Charter claims “all data protected” despite vendor blind spots | Unsupported claim | Coverage map + `UNKNOWN` |
 
-### 31.5. Risk record YAML
+### 31.5. Risk Record YAML
 
 ```yaml
 risk_ref: SEC-OFFICER-RISK-TEST-020
@@ -1580,61 +1580,61 @@ next_review_trigger:
 status: illustrative_only
 ```
 
-Một risk record **chưa phải bằng chứng risk tồn tại** và không tự cấp quyền. Trong sản phẩm thật cần discovery/testing để phân biệt hypothesis và observed deviation.
+A risk record **neither proves the risk materialized** nor grants access. Production requires discovery and verification to separate hypotheses from live deviations.
 
-## 32. Case study: Security officer điều phối bảo vệ dữ liệu tại nền tảng thương mại đa tenant
+## 32. Case Study: Security Officer Coordinating Protection on a Multi-Tenant Commerce Platform
 
-### 32.1. Bối cảnh giả lập
+### 32.1. Hypothetical Context
 
-Một nền tảng xử lý giao hàng có:
+A delivery platform runs:
 - Customer/Checkout/Shipping services (Spring Boot).
-- PostgreSQL database multi-tenant.
-- Redis cache và search index.
-- Kafka events/CDC/DLQ.
-- Object storage cho proofs, invoices và exports.
-- Analytics warehouse và scheduled batch.
-- Carrier/payment processors.
-- Support SaaS và support agents.
-- AI assistant dùng RAG để tóm tắt cases.
-- Observability/APM/DLP/SIEM.
-- Encrypted DR backups và KMS.
-- Staging/CI và synthetic test fixtures.
+- Multi-tenant PostgreSQL database.
+- Redis cache and search index.
+- Kafka events, CDC, and DLQ.
+- Object storage for delivery proofs, invoices, and exports.
+- Analytics warehouse and scheduled batches.
+- Carrier and payment processors.
+- Support SaaS and support agents.
+- RAG-based AI case-summary assistant.
+- Observability, APM, DLP, and SIEM.
+- Encrypted DR backups and KMS.
+- Staging/CI with synthetic test fixtures.
 
-Một data-product release sắp thêm `recipient_private_note`, đồng thời team support muốn AI tóm tắt ticket và vendor carrier nhận thêm fields.
+An upcoming release adds `recipient_private_note`, while support requests AI ticket summaries and carriers request expanded payloads.
 
-### 32.2. Hiện trạng rủi ro
+### 32.2. Current Risk Snapshot
 
-1. Product owner nói “note để support tiện”.
-2. Chưa ghi purpose/necessity cho field.
-3. Schema classification mặc định INTERNAL.
-4. Serializer trả full JPA entity.
-5. Support vendor có broad `customers:read_all` token.
-6. Carrier nhận raw delivery notes, payment and contact.
-7. Debug logs chứa raw requests.
-8. AI tool đọc toàn CRM thay vì assigned case.
-9. SOC chỉ giám sát requests tới `/export`.
-10. Retention policy không apply vào Redis/search index.
-11. Backup restore không replay deletion ledger.
-12. Object signed links được dán vào support tickets.
-13. Một unregistered subprocessor nhận monitoring logs.
-14. Security officer được yêu cầu “ký approval” trước release nhưng chưa có charter/SoD.
-15. Team hứa sau release sẽ giảm data fields.
+1. Product owner explains “notes make support faster”.
+2. No purpose or necessity proof recorded for the field.
+3. Schema classification defaults to `INTERNAL`.
+4. Serializer returns entire JPA entities.
+5. Support SaaS holds a broad `customers:read_all` token.
+6. Carrier receives raw delivery notes, payment info, and contacts.
+7. Debug logs capture raw request bodies.
+8. AI tool queries full CRM instead of assigned cases.
+9. SOC monitors only requests hitting `/export`.
+10. Retention rules omit Redis and search indexes.
+11. Backup restores do not replay deletion ledgers.
+12. Signed object URLs get pasted inside support tickets.
+13. An unregistered subprocessor ingests monitoring logs.
+14. The Security officer is pressured to sign release approval without a charter or SoD.
+15. Team promises to trim fields after launch.
 
-### 32.3. Mô hình ownership được đề xuất
+### 32.3. Proposed Ownership Model
 
-| Decision/activity | Accountable | Security officer làm gì |
+| Decision / activity | Accountable | What the Security officer does |
 |---|---|---|
-| Có cần private note? | Product/data owner | Challenge necessity and abuse |
-| Data classification | Data owner với policy | Định nghĩa label/control và review risk |
-| Purpose/legal obligations | Data owner + privacy/legal theo authority | Cung cấp evidence và phối hợp |
-| API data contract | Engineering/product | Kiểm tra field minimization/tenant guards |
-| Vendor sharing | Owner/contract approval | Security control assessment/evidence |
-| KMS/backup/log design | Platform owner | Review standards/effective grants |
-| Incident containment | Incident commander | Security assessment, escalation, monitoring |
-| Exception residual risk | Authorized risk owner | Challenge + conditions, không self-approve |
-| Independent assurance | Tester/audit function | Support evidence, tránh self-review |
+| Is private note needed? | Product/data owner | Challenge necessity and abuse vectors |
+| Data classification | Data owner per policy | Define label/control mapping and review risk |
+| Purpose/legal obligations | Data owner + privacy/legal per authority | Contribute technical evidence and coordinate |
+| API data contract | Engineering/product | Inspect field minimization and tenant checks |
+| Vendor sharing | Owner/contract approver | Conduct security control assessment/evidence |
+| KMS/backup/log architecture | Platform owner | Audit standards and effective grants |
+| Incident containment | Incident commander | Security risk review, escalation, monitoring |
+| Exception residual risk | Authorized risk owner | Challenge and set conditions, no self-approval |
+| Independent assurance | Tester/audit function | Supply evidence, avoid self-review |
 
-### 32.4. Governance workflow
+### 32.4. Governance Workflow
 
 ```mermaid
 flowchart TD
@@ -1652,21 +1652,21 @@ flowchart TD
     I --> L[Monitor, retention, vendor copy tracking]
 ```
 
-### 32.5. Decision 1 — thu thập field mới hay không?
+### 32.5. Decision 1 — Collect the New Field or Not?
 
-Security officer yêu cầu business owner trả lời:
-- Field phục vụ hoạt động nào?
-- Có thể thay bằng note được chọn từ danh sách, không phải free-text?
-- Có thể lưu trong scoped support case thay vì mọi order?
-- Field có chứa credentials/health/financial information không?
-- Có cần đi qua carrier/analytics/AI/logs không?
-- Retention hết hạn khi nào và copy xử lý ra sao?
+The Security officer asks the business owner to clarify:
+- Which operational activity needs this field?
+- Can predefined enumerated categories replace free-text?
+- Can storage be scoped strictly to support cases rather than every order?
+- Might the field capture credentials, health, or payment details?
+- Must it enter carrier feeds, analytics, AI, or logs?
+- When does retention expire and how are copies cleared?
 
-Nếu necessity chưa được chứng minh, đề xuất **không thu thập trước khi review**, thay vì “encrypt rồi gom”.
+Until necessity is proven, recommend **withholding collection prior to review**, rather than “encrypt and collect anyway”.
 
-### 32.6. Decision 2 — API và SaaS scope
+### 32.6. Decision 2 — API and SaaS Scope
 
-Engineering tạo `support_case_minimized_v2` có fields allowlist và case/tenant authorization; carrier chỉ nhận assigned delivery projection. Security officer review **actual output tests**, không chấp nhận full `OrderEntity` rồi frontend mask.
+Engineering builds `support_case_minimized_v2` enforcing field allowlists and case/tenant checks; carriers receive strictly assigned delivery projections. The Security officer checks **actual output serialization tests**, rejecting full `OrderEntity` responses masked only in the frontend.
 
 ```yaml
 data_product_ref: support_case_minimized_v2
@@ -1689,40 +1689,40 @@ retention_ref: reviewed_support_case_retention
 review_state: PENDING_ACTUAL_TEST
 ```
 
-### 32.7. Decision 3 — AI assistant
+### 32.7. Decision 3 — AI Assistant
 
-Nếu AI assistant chỉ cần error code và bounded case summary, tool không được `SELECT * FROM customers` hoặc pull all warehouse rows. Model endpoint/region, prompt logs, output retention, embedding/caches và subprocessors được map thành new flows/assets, reviewed by data owner/privacy/legal/security.
+If the AI assistant needs only error codes and bounded case context, tools must never run `SELECT * FROM customers` or scan entire warehouses. Model endpoints/regions, prompt logs, output retention, embeddings/caches, and subprocessors are registered as new assets reviewed jointly by data owner, privacy/legal, and security.
 
-### 32.8. Decision 4 — logs và SOC
+### 32.8. Decision 4 — Logs and SOC
 
-Application audit chỉ ghi actor class, tenant/case ref, data class, decision/outcome và policy version. Security officer yêu cầu synthetic sentinel tests để xác minh token/PII không vào logs. SOC được xem safe metadata; raw evidence cần separate access.
+Application audit logs capture only actor class, tenant/case ref, data class, decision/outcome, and policy version. Require synthetic sentinel tests confirming tokens and PII stay absent from logs. SOC views metadata; raw forensic evidence stays behind separate approvals.
 
-### 32.9. Decision 5 — backup/deletion
+### 32.9. Decision 5 — Backups and Deletion
 
-Security officer kiểm tra KMS grant chains, snapshot share/restore identity và deletion-ledger replay. Nếu old snapshot chứa record đã xóa, isolated restore phải reconcile before serving. Không tự phá DR keys chỉ vì source deletion request.
+Inspect KMS grant chains, snapshot share/restore identities, and deletion-ledger replay. When restoring old snapshots holding deleted records, isolated staging reconciles deletions before serving traffic. Never destroy shared DR keys simply to fulfill one source deletion.
 
-### 32.10. Decision 6 — exception
+### 32.10. Decision 6 — Exceptions
 
-Business muốn release ngay. Nếu field chưa classified hoặc processor mới chưa approved, Security officer raises release blocker theo charter. Nếu có valid risk-based exception process, data owner/risk authority quyết định trong scope/time, engineering implement restrictive grant, security checks, privacy/legal review nếu áp dụng. **Không có “security officer ký xong là hợp lệ mọi phương diện”.**
+Business pushes for immediate launch. If a field lacks classification or a processor lacks approval, the Security officer raises a release blocker per charter. If a valid risk exception workflow triggers, data owner/risk authority decide scope and TTL while engineering restricts grants, security verifies controls, and privacy/legal assess applicable obligations. **There is no “Security officer signed, therefore valid in every respect”.**
 
-### 32.11. Synthetic validation matrix
+### 32.11. Synthetic Validation Matrix
 
 | Test | Expected |
 |---|---|
-| Support A đọc case B | Deny before source read |
-| Carrier yêu cầu payment details | Response excludes or rejects |
-| Source thêm unknown field | Release gate review |
-| SO tự request/approve high-risk exception | SoD denial |
-| Caller giả mạo `security_officer` string | Trusted identity wins |
-| AI tool query arbitrary CRM | Tool authorization deny |
-| Vendor callback wrong shipment | Auth/assignment deny |
-| Logging fake token sentinel | Must not appear in safe logs |
-| DR restore old deleted record | Ledger reconciliation |
-| Vendor offboarding | Revoke grants, copy states tracked |
-| Scanner mất quyền | Source health gap, not PASS |
-| Risk accepted but control not fixed | Risk state distinct from verification |
+| Support A reads case B | Deny prior to source read |
+| Carrier requests payment fields | Response strips or rejects |
+| Source adds unknown field | Release gate forces review |
+| SO tries self-requesting/approving high-risk exception | SoD denial |
+| Caller spoofs `security_officer` string | Trusted identity prevails |
+| AI tool queries arbitrary CRM | Tool authorization deny |
+| Vendor callback targets wrong shipment | Auth/assignment deny |
+| Logging fake token sentinel | Absent from safe logs |
+| DR restores previously deleted record | Ledger reconciliation runs |
+| Vendor offboarding | Revoke grants, track copy states |
+| Scanner loses access | Reports health gap, not PASS |
+| Risk accepted yet control unpatched | Risk state remains distinct from verification |
 
-### 32.12. Reporting trong case study
+### 32.12. Case Study Reporting
 
 ```text
 Scope:
@@ -1746,135 +1746,135 @@ Limitations:
   No claim all vendor copies have been deleted.
 ```
 
-### 32.13. Bài học rút ra
+### 32.13. Case Study Takeaways
 
-Một Security officer có hiệu quả không chỉ “phê duyệt security” mà tạo **ranh giới quyết định rõ, data owners chịu trách nhiệm, security controls được test, evidence minh bạch, exception có hạn và escalation kịp thời**. Bảo vệ dữ liệu bắt đầu từ necessity/field minimization và tiếp tục tới logs, backup, vendor, AI và deletion.
+An effective Security officer builds **crisp decision boundaries, accountable data owners, verified security controls, honest evidence, time-bound exceptions, and timely escalation**—not rubber-stamped approvals. Data protection begins at necessity/field minimization and extends across logs, backups, vendors, AI, and deletion.
 
-## 33. Ma trận 100 tình huống kiểm thử Security officer governance
+## 33. 100-Scenario Security Officer Governance Test Matrix
 
-**Mục tiêu:** Kiểm tra **quyền, luồng quyết định, evidence và technical controls**, không chỉ kiểm tra giao diện hiện dấu “Security Approved”. Các test sau là **kịch bản cần thực hiện trên synthetic assets/identities/data**, không phải tests đã chạy. Mỗi test record nên chứa `test_ref, charter_version, actor_identity, data_product/class, case/tenant/purpose, policy_versions, expected, observed, evidence, limitations`.
+**Goal:** Verify **permissions, decision flows, evidence, and technical enforcement**, rather than whether a UI displays “Security Approved”. Tests below are **scenarios to execute against synthetic assets, identities, and fixtures**, not already-executed claims. Each record should capture `test_ref`, `charter_version`, `actor_identity`, `data_product/class`, `case/tenant/purpose`, `policy_versions`, `expected`, `observed`, `evidence`, and `limitations`.
 
-### 33.1. Charter, appointment, authority và RACI
+### 33.1. Charter, Appointment, Authority, and RACI
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **SO-T001** | Security officer có charter chưa được approved | Review role status, không tự cấp mandate |
-| **SO-T002** | Role charter hết hạn hoặc superseded | Require recertification trước privileged decision |
-| **SO-T003** | Người được bổ nhiệm có identity được xác minh | Current role binding, đúng scope |
-| **SO-T004** | User giả mạo `security_officer=true` trong JSON | Trusted IdP/registry wins |
-| **SO-T005** | Người không thuộc reviewer role submit security approval | Deny and safe audit |
-| **SO-T006** | Reviewer được assign Tenant A duyệt Tenant B | Deny cross-scope |
-| **SO-T007** | Security officer không có raw customer reader grant | Default least privilege |
-| **SO-T008** | Reviewer cần xem raw evidence cho case | Separate JIT/need-to-know approval |
-| **SO-T009** | SO tự phê duyệt exception do mình request | SoD deny |
-| **SO-T010** | SO vừa implement vừa verify high-risk grant | Independent review required |
-| **SO-T011** | Business owner tự phê duyệt legal exception | Privacy/legal gate theo authority |
-| **SO-T012** | Người tự nhận DPO vì giữ Security officer role | Role/appointment obligations review |
-| **SO-T013** | RACI activity có hai A mâu thuẫn | Governance conflict issue |
-| **SO-T014** | RACI không có accountable owner | Cannot mark governance complete |
-| **SO-T015** | SO vắng không có deputy | Continuity/escalation path |
-| **SO-T016** | Cấp quản lý bị conflict nhưng yêu cầu bỏ finding | Alternate escalation and audit |
-| **SO-T017** | SO có root cloud role mặc định | Overprivilege finding |
-| **SO-T018** | Emergency access không có ticket/reason | Deny/review according to runbook |
-| **SO-T019** | Break-glass grant hết hạn | Revoke and post-review |
-| **SO-T020** | Emergency decision làm mất backup/keys | Recovery/legal hold impact gate |
-| **SO-T021** | Business approve purpose nhưng SO không reviewed control | Security gate remains pending |
-| **SO-T022** | Security review PASS nhưng business approval pending | Data release remains gated |
-| **SO-T023** | Security review PASS nhưng recipient unapproved | Recipient deny |
-| **SO-T024** | Accepted risk exception bị hiển thị “Control PASS” | Separate states |
-| **SO-T025** | Reviewer account bị offboard/revoked | New approvals denied; pending authority review |
+| **SO-T001** | Security officer operates under unapproved charter | Flag role gap; deny implicit mandate |
+| **SO-T002** | Charter expired or superseded | Demand recertification before privileged action |
+| **SO-T003** | Appointed person authenticates via verified identity | Active role binding within exact scope |
+| **SO-T004** | Caller injects `security_officer=true` in JSON | Trusted IdP/registry prevails |
+| **SO-T005** | Non-reviewer submits security approval | Deny with safe audit log |
+| **SO-T006** | Reviewer scoped to Tenant A approves Tenant B | Cross-scope deny |
+| **SO-T007** | Security officer lacks standing raw customer reader grant | Default least privilege preserved |
+| **SO-T008** | Reviewer requires raw case evidence | Separate JIT/need-to-know approval |
+| **SO-T009** | SO attempts approving self-requested exception | SoD deny |
+| **SO-T010** | SO implements and self-verifies high-risk grant | Independent review required |
+| **SO-T011** | Business owner self-approves legal exception | Privacy/legal gate enforced per charter |
+| **SO-T012** | Person claims DPO status solely via SO title | Role/statutory obligation review |
+| **SO-T013** | RACI activity holds two conflicting Accountables | Governance conflict raised |
+| **SO-T014** | RACI lacks any accountable owner | Governance incomplete |
+| **SO-T015** | SO absent with no backup | Continuity/escalation gap |
+| **SO-T016** | Conflicted manager demands hiding finding | Alternate escalation and audit trail |
+| **SO-T017** | SO holds default cloud root privileges | Overprivilege finding |
+| **SO-T018** | Emergency access lacks ticket/justification | Deny/flag per runbook |
+| **SO-T019** | Break-glass grant expires | Revoke and post-incident review |
+| **SO-T020** | Emergency containment threatens backups/keys | Recovery/legal hold gate triggered |
+| **SO-T021** | Business approves purpose while SO review unfinished | Security gate stays pending |
+| **SO-T022** | Security review passes while business sign-off pending | Release stays gated |
+| **SO-T023** | Security review passes yet recipient unapproved | Recipient deny |
+| **SO-T024** | Accepted risk exception labeled “Control PASS” | Enforce distinct states |
+| **SO-T025** | Reviewer account offboarded/revoked | Block new approvals; review pending items |
 
-### 33.2. Data inventory, classification, minimization và data access
+### 33.2. Data Inventory, Classification, Minimization, and Data Access
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **SO-T026** | Asset mới chưa có data owner | Registration gap and owner escalation |
-| **SO-T027** | Sensitive field chưa phân loại | Unknown/review, không PUBLIC |
-| **SO-T028** | Source schema thêm nested PII field | Revalidate label/data release |
-| **SO-T029** | Classification tag được copy nhưng không có evidence | Not automatically verified |
-| **SO-T030** | Table label INTERNAL nhưng contains restricted field | Conflict/review |
-| **SO-T031** | Product hỏi thu DOB không có purpose | Necessity review, not silent approval |
-| **SO-T032** | Optional field được thu theo default SDK | Hidden collection review |
-| **SO-T033** | API serializer tự thêm field mới | Output contract fails review |
-| **SO-T034** | UI mask bằng CSS nhưng response raw | Masking negative test fails |
-| **SO-T035** | Server-side DTO excludes forbidden field | Verify no field in response/cache/log |
-| **SO-T036** | Data product có two purposes, one unapproved | Purpose mapping incomplete |
-| **SO-T037** | Caller tự đổi purpose field thành approved | Trusted policy lookup wins |
-| **SO-T038** | Tenant A user đọc Tenant B record | Object/tenant denial |
-| **SO-T039** | Vendor carrier A đọc shipment assigned B | Processor/assignment deny |
-| **SO-T040** | Support case scoped role dùng global CRM export | Export scope violation |
-| **SO-T041** | SQL read-only role dùng `COPY TO STDOUT` | Actual export capability reviewed |
-| **SO-T042** | DB RLS owner/superuser bypass case | Effective role tests |
-| **SO-T043** | Backup operator tự KMS decrypt/restore | SoD and destination checks |
-| **SO-T044** | Classification changed nhưng IAM policy cũ | Enforcement drift finding |
-| **SO-T045** | Low volume forbidden credential read | Separate sensitive-access incident path |
-| **SO-T046** | Test data source unknown, gắn synthetic | Provenance review |
-| **SO-T047** | Data subject correction không tới cache | Lifecycle remediation |
-| **SO-T048** | Source deletion, vendor CSV remains | Copy state not falsely complete |
-| **SO-T049** | Retention policy ref có nhưng job không chạy | Not verified retention implementation |
-| **SO-T050** | Data inventory scanner hỏng nhưng no findings | Source health gap, not zero risk |
+| **SO-T026** | New asset lacks data owner | Registration gap and escalation |
+| **SO-T027** | Sensitive field lacks classification | Mark `UNKNOWN`/review, never `PUBLIC` |
+| **SO-T028** | Source schema adds nested PII property | Revalidate labels and release gates |
+| **SO-T029** | Classification tag copied without verification proof | Not counted as verified |
+| **SO-T030** | Table marked `INTERNAL` holds restricted fields | Conflict/review raised |
+| **SO-T031** | Team requests collecting DOB without purpose | Necessity review; block silent approve |
+| **SO-T032** | Optional field captured automatically by default SDK | Hidden collection finding |
+| **SO-T033** | Serializer outputs newly added column | Output contract check fails |
+| **SO-T034** | UI masks via CSS while raw JSON leaks | Masking negative test fails |
+| **SO-T035** | Server DTO strips forbidden field | Verify absent in payload, cache, logs |
+| **SO-T036** | Data product lists two purposes, one unapproved | Purpose mapping incomplete |
+| **SO-T037** | Caller overrides purpose string to approved one | Trusted server lookup prevails |
+| **SO-T038** | Tenant A identity reads Tenant B row | Object/tenant deny |
+| **SO-T039** | Carrier A reads shipment assigned to B | Processor/assignment deny |
+| **SO-T040** | Case-scoped support agent invokes global CRM export | Export scope violation denied |
+| **SO-T041** | Read-only SQL role executes `COPY TO STDOUT` | Effective export capability flagged |
+| **SO-T042** | DB RLS bypassed by table owner/superuser | Effective role checks catch it |
+| **SO-T043** | Backup admin self-grants KMS decrypt and restore | SoD and destination checks block/flag |
+| **SO-T044** | Classification upgrades while IAM policy stays old | Enforcement drift alert |
+| **SO-T045** | Low-volume forbidden credential read | Dedicated sensitive-access incident flow |
+| **SO-T046** | Unverified test DB labeled synthetic | Provenance audit failure |
+| **SO-T047** | Subject correction omits cache invalidation | Lifecycle remediation triggered |
+| **SO-T048** | Source deleted while vendor CSV survives | Target state stays non-complete |
+| **SO-T049** | Retention tag present while purge job inactive | Mark retention unverified |
+| **SO-T050** | Inventory scanner fails silently with zero alerts | Health gap reported, not zero risk |
 
-### 33.3. Vendor, SaaS, AI, logging, key và incident
+### 33.3. Vendors, SaaS, AI, Logging, Keys, and Incidents
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **SO-T051** | SaaS integration mới nhận full contacts | Recipient/purpose/classification review |
-| **SO-T052** | Vendor DPA nhưng token `read_all` | Technical access finding |
-| **SO-T053** | Vendor thêm subprocessor location B | Register/transfer review |
-| **SO-T054** | Vendor support account shared giữa nhân viên | Named identity/JIT gap |
-| **SO-T055** | Vendor JIT support case expired | Deny and revoke |
-| **SO-T056** | AI support agent query full CRM | Tool scope/tenant/purpose deny |
-| **SO-T057** | Model receives raw support notes outside approved flow | Pre-model minimization failure |
-| **SO-T058** | AI summary chứa linkable PII | Derived data classification/retention |
-| **SO-T059** | Embeddings/vector index unregistered | Copy/processing inventory gap |
-| **SO-T060** | AI vendor training purpose bật ngoài scope | New processing approval required |
-| **SO-T061** | Application log có fake access token sentinel | Safe logging regression detected |
-| **SO-T062** | APM gửi raw phone vào vendor | Telemetry minimization finding |
-| **SO-T063** | SIEM alert paste raw customer rows vào ticket | Evidence containment/redaction |
-| **SO-T064** | DLP false positive gây alert | Scoped review, not wildcard disable |
-| **SO-T065** | DLP no findings nhưng alternative export path | Coverage map needed |
-| **SO-T066** | Cloud KMS admin tự grant decrypt | Independent controls required |
-| **SO-T067** | Snapshot share to external account | Control-plane detection/response |
-| **SO-T068** | DR restore phục hồi subject đã xóa | Ledger reconciliation before serving |
-| **SO-T069** | Key destruction ảnh hưởng shared backup | Irreversible impact review |
-| **SO-T070** | App security alert `ALLOW` bị báo confirmed export | Evidence semantics corrected |
-| **SO-T071** | Bulk read 1000 rows but query returns aggregate | Scan/result distinction |
-| **SO-T072** | Cloud audit disabled during incident | Coverage gap routed |
-| **SO-T073** | Incident commander yêu cầu scoped revoke | Named runbook and audit |
-| **SO-T074** | Incident ticket chứa signed download URL | Bearer capability leakage control |
-| **SO-T075** | Offboard vendor token nhưng files đã downloaded | Separate recipient copy lifecycle |
+| **SO-T051** | New SaaS receives full customer contacts | Recipient/purpose/classification review |
+| **SO-T052** | Vendor holds signed DPA yet uses `read_all` token | Technical overprivilege finding |
+| **SO-T053** | Vendor adds subprocessor in location B | Register and transfer review triggered |
+| **SO-T054** | Shared vendor support login across staff | Named identity/JIT gap |
+| **SO-T055** | Vendor JIT case session expires | Deny and revoke immediately |
+| **SO-T056** | AI support agent attempts full CRM query | Tool scope/tenant/purpose deny |
+| **SO-T057** | Model ingests raw support notes out of flow | Pre-model minimization fail |
+| **SO-T058** | AI summary retains linkable PII | Classify and govern derived data |
+| **SO-T059** | Vector index created outside asset registry | Copy/processing inventory gap |
+| **SO-T060** | AI vendor enables training beyond inference approval | Require separate processing authorization |
+| **SO-T061** | App log captures fake token sentinel | Safe-logging regression fires |
+| **SO-T062** | APM exports raw phone numbers to vendor | Telemetry minimization finding |
+| **SO-T063** | SIEM alert copies raw rows into open ticket | Evidence containment/redaction fix |
+| **SO-T064** | DLP fires false positive | Scoped tuning, no wildcard suppression |
+| **SO-T065** | DLP clean yet data exits via unmonitored path | Coverage map gap highlighted |
+| **SO-T066** | Cloud KMS admin grants self decrypt | Enforce independent key controls |
+| **SO-T067** | Snapshot shared with external cloud account | Control-plane detection and triage |
+| **SO-T068** | DR restore revives erased test subject | Deletion ledger runs prior to traffic |
+| **SO-T069** | Key purge breaks shared recovery backups | Irreversible blast-radius check blocks |
+| **SO-T070** | `ALLOW` log event misreported as confirmed exfil | Correct evidence semantics |
+| **SO-T071** | Query scans 1,000 rows yet returns 1 aggregate | Separate scan vs return semantics |
+| **SO-T072** | Cloud audit turned off mid-incident | Route telemetry coverage gap |
+| **SO-T073** | Incident commander orders scoped token revoke | Runbook executed and audited |
+| **SO-T074** | Incident ticket contains signed download URL | Strip bearer capability leak |
+| **SO-T075** | Vendor token revoked while exported files remain | Track external copy lifecycle separately |
 
-### 33.4. Risk, metrics, assurance, exception và closure
+### 33.4. Risk, Metrics, Assurance, Exceptions, and Closure
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **SO-T076** | Exception hết hạn nhưng privilege còn active | Revoke/alert and review |
-| **SO-T077** | Exception được cấp global scope không purpose | Reject/narrow scope |
-| **SO-T078** | Wrong risk approver nhận approval request | Authority verification |
-| **SO-T079** | Risk acceptance không có expiry/ref | Incomplete exception |
-| **SO-T080** | Security review record không policy version | Evidence incomplete |
-| **SO-T081** | Reviewer approves schema v2, execution v3 | Revalidate policy/fields |
-| **SO-T082** | Rule DLP nới mạnh không security change review | Policy drift alert |
-| **SO-T083** | New processor sau approved review v1 | Re-review recipient |
-| **SO-T084** | Audit log retention expired unexpectedly | Monitoring evidence gap |
-| **SO-T085** | Evidence screenshot cũ trong khi KMS grants đổi | Verification stale |
-| **SO-T086** | Risk accepted nhưng remediation ticket CLOSED | Remains accepted/gap until actual verification |
-| **SO-T087** | Inventory dashboard 100% chỉ trên catalog | Population caveat |
-| **SO-T088** | Unscannable restricted asset bị drop mẫu số | Metric validation fail |
-| **SO-T089** | Weighted coverage che critical dataset unknown | Critical uncovered count visible |
-| **SO-T090** | Source outage tạo “zero incidents” conclusion | Coverage quality failure |
-| **SO-T091** | Security officer tự mở full audit logs cho mọi analyst | Least-privilege/privacy finding |
-| **SO-T092** | Personnel anomaly score dùng làm disciplinary decision | Human/privacy review process |
-| **SO-T093** | Training attendance=100% nhưng raw logging tái diễn | Behavior/control metrics needed |
-| **SO-T094** | Architecture meeting có attendees nhưng no evidence | Not approved |
-| **SO-T095** | Negative synthetic tests pass only one tenant | Scope-limited claim |
-| **SO-T096** | Vendor ACK deletion without backup proof | Pending external copy verification |
-| **SO-T097** | Risk finding đã fixed nhưng IAM grant vẫn broad | Independent test blocks closure |
-| **SO-T098** | SO chuyển bộ phận, approvals vẫn được chấp nhận | Role recertification |
-| **SO-T099** | Report tuyên compliance mọi luật từ security checklist | Reject unsupported conclusion |
-| **SO-T100** | Report tuyên “all copies deleted” trong khi vendor unknown | Close with gaps/owner |
+| **SO-T076** | Exception expires while IAM grant stays active | Revoke, alert, and audit |
+| **SO-T077** | Global exception lacks purpose bounds | Reject or narrow scope |
+| **SO-T078** | Approval routed to wrong risk approver | Authority validation denies |
+| **SO-T079** | Risk acceptance missing expiry and refs | Incomplete exception rejected |
+| **SO-T080** | Security review record omits policy version | Evidence rejected as incomplete |
+| **SO-T081** | Reviewer approved v2 schema, v3 runs live | Revalidation forced |
+| **SO-T082** | DLP rule weakened without security change review | Policy drift alert fires |
+| **SO-T083** | New processor added post v1 review | Re-review recipient contract |
+| **SO-T084** | Audit log retention expires prematurely | Monitoring evidence gap opened |
+| **SO-T085** | Screenshot pre-dates recent KMS policy edits | Stale verification flagged |
+| **SO-T086** | Risk accepted and dev ticket closed without test | Stays open/accepted until verified |
+| **SO-T087** | Inventory reports 100% over registered assets only | Population caveat surfaced |
+| **SO-T088** | Unscannable restricted store dropped from KPI | Metric validation rejects denominator |
+| **SO-T089** | Weighted score hides unowned sensitive DB | Critical uncovered counter exposed |
+| **SO-T090** | Telemetry outage reported as zero incidents | Coverage failure alert |
+| **SO-T091** | SO opens full raw audit logs to every analyst | Least-privilege/privacy finding |
+| **SO-T092** | Staff anomaly score triggers auto-discipline | Human/privacy review enforced |
+| **SO-T093** | Training hits 100% while raw log leaks continue | Shift to control/outcome metrics |
+| **SO-T094** | Architecture meeting held with zero evidence | Status stays unapproved |
+| **SO-T095** | Negative synthetic tests run only on one tenant | Limit claim to tested tenant |
+| **SO-T096** | Vendor sends deletion ACK without backup proof | External copy stays `PENDING`/`UNVERIFIED` |
+| **SO-T097** | Code fixed yet IAM role stays overbroad | Independent check blocks closure |
+| **SO-T098** | SO switches teams while old approvals continue working | Role recertification revokes stale grants |
+| **SO-T099** | Security checklist marketed as full legal compliance | Unsupported claim rejected |
+| **SO-T100** | Report states “all copies deleted” with vendor unknown | Close strictly with documented gaps/owner |
 
-### 33.5. Given–When–Then: Security officer không tự phê duyệt ngoại lệ
+### 33.5. Given–When–Then: Security Officer Cannot Self-Approve Exceptions
 
 ```text
 Given:
@@ -1890,7 +1890,7 @@ Then:
   The attempt is safely audited without raw customer data.
 ```
 
-### 33.6. Given–When–Then: security review khác release decision
+### 33.6. Given–When–Then: Security Review Differs from Release Decision
 
 ```text
 Given:
@@ -1906,7 +1906,7 @@ Then:
   Caller-supplied "security_approved=true" has no effect.
 ```
 
-### 33.7. Given–When–Then: data schema thay đổi sau approval
+### 33.7. Given–When–Then: Schema Drift Invalidates Prior Approval
 
 ```text
 Given:
@@ -1922,7 +1922,7 @@ Then:
   SO/security evidence is updated before an expanded release.
 ```
 
-### 33.8. Given–When–Then: logging và evidence privacy
+### 33.8. Given–When–Then: Logging and Evidence Privacy
 
 ```text
 Given:
@@ -1937,7 +1937,7 @@ Then:
   Audit source health and retention are checked.
 ```
 
-### 33.9. Given–When–Then: vendor offboarding
+### 33.9. Given–When–Then: Vendor Offboarding
 
 ```text
 Given:
@@ -1953,7 +1953,7 @@ Then:
   Security officer escalates unresolved copies to named owners.
 ```
 
-### 33.10. Given–When–Then: SO không có quyền đọc mọi tenant
+### 33.10. Given–When–Then: Security Officer Cannot Unilaterally Read Every Tenant
 
 ```text
 Given:
@@ -1969,21 +1969,21 @@ Then:
   SO cannot bypass tenant/customer privacy with role title alone.
 ```
 
-### 33.11. Kiểm thử tính độc lập
+### 33.11. Testing Independence
 
-Một đợt thực hành nên có ít nhất:
-- Requester khác approver.
-- Implementer khác verifier khi risk high.
-- Role binding không do request body điều khiển.
-- Exception có TTL và scope.
-- Business/legal/security states khác nhau.
-- Negative tests cho wrong tenant/recipient/field.
-- Audit evidence không chứa raw PII.
-- Copy/retention controls được kiểm tra theo targets.
-- Unknown provider paths không được báo PASS.
-- Incident authority/communication đúng charter.
+Every test suite should confirm at minimum:
+- Requester differs from approver.
+- Implementer differs from verifier on high-risk changes.
+- Role bindings cannot be manipulated via request bodies.
+- Exceptions carry TTLs and narrow scope.
+- Business, legal, and security states remain separate.
+- Negative tests cover wrong tenant, recipient, and fields.
+- Audit logs contain zero raw PII.
+- Copy and retention controls verify per target.
+- Unobservable vendor paths never appear as PASS.
+- Incident authority and communications obey the charter.
 
-### 33.12. Cách báo cáo kết quả
+### 33.12. Reporting Test Outcomes
 
 ```yaml
 test_run_ref: SO-GOV-TEST-RUN-014
@@ -2008,51 +2008,51 @@ limitations:
 status: illustrative_only
 ```
 
-**Không tự thay `NOT_RUN` bằng PASS** khi chưa thực sự chạy tests ở hệ được phê duyệt. STEP 4 chỉ soạn tài liệu, không phải QA chuyên môn hoặc xác minh production.
+**Never replace `NOT_RUN` with PASS** without actually executing tests in an approved environment. This document provides educational material, not live QA sign-off or production verification.
 
-## 34. Bài thực hành: xây charter và RACI cho Security officer
+## 34. Practical Lab: Drafting Charter and RACI for a Security Officer
 
-**Bối cảnh:** Một nền tảng Spring Boot đa tenant sử dụng PostgreSQL, Redis, Kafka, BI, support SaaS, carrier, AI assistant, object storage và cloud backup. Product team muốn thêm free-text notes, dữ liệu sẽ đi qua API/support/analytics; Security officer được bổ nhiệm nhưng chưa có charter cụ thể.
+**Context:** A multi-tenant Spring Boot platform operates PostgreSQL, Redis, Kafka, BI, support SaaS, carriers, an AI assistant, object storage, and cloud backups. Product wants to add free-text notes flowing through APIs, support, and analytics; a Security officer has been named without a concrete charter.
 
-### 34.1. Nhiệm vụ tuần tự
+### 34.1. Step-by-Step Tasks
 
-1. Xác định module scope: classes, stores, regions, recipients, development/testing và bản sao.
-2. Viết mission và role appointment, người báo cáo/escalate.
-3. Phân biệt Security officer, CISO, DPO/privacy officer, data owner, steward và incident commander.
-4. Viết charter chỉ rõ **powers** và **non-powers**.
-5. Xác định named business owner cho customer contact data.
-6. Tạo ma trận RACI cho data collection và classification.
-7. Tách policy author, implementer, approver và verifier với quyền riêng.
-8. Xác định cấp có authority chấp nhận high-risk exception.
-9. Thiết kế alternate escalation khi conflict of interest.
-10. Xác định cách data owner chứng minh free-text notes là cần thiết.
-11. Đề xuất alternative minimal field/use case scoped support note.
-12. Phân loại các fields hiện tại và field mới, có UNKNOWN state.
-13. Lập source→cache→SaaS→AI→backup flow/copy graph.
-14. Phân tích tenant/object access và BOLA/IDOR.
-15. Tạo DTO allowlist cho carrier và support.
-16. Viết policy grant JIT support có case/time/expiry.
-17. Đánh giá cloud IAM/KMS/backup privilege chains.
-18. Viết request/decision/evidence workflow cho security review.
-19. Phân biệt business approval với security criteria và privacy/legal review.
-20. Viết exception request có scope, TTL, approver và copy handling.
-21. Xác định policy hard denies không thể override bằng caller input.
-22. Thiết kế safe audit schema và no-token/no-PII controls.
-23. Thiết kế alert điều tra bulk read; phân biệt scan vs returned vs export.
-24. Lập processor/subprocessor register cho support/AI/carrier.
-25. Thiết kế retention/deletion/restore reconciliation.
-26. Viết incident runbook cho leaked vendor token hoặc public export link.
-27. Viết governance metric definitions (scope, numerator, denominator).
-28. Thiết kế source-health/reporting for unknown scanner/vendor paths.
-29. Lập release gates cho schema/provider/region changes.
-30. Tạo ít nhất 25 synthetic tests từ SO-T001..SO-T100.
-31. Thêm 5 negative tests về giả mạo identity/approval.
-32. Thêm 5 negative tests về hidden copies/logging.
-33. Lập remediation backlog, owners, due dates và verification criteria.
-34. Định nghĩa emergency containment authority và independent post-review.
-35. Báo cáo kết quả **theo phạm vi kiểm chứng**, không tuyên global compliance.
+1. Define scope: data classes, stores, regions, recipients, dev/test environments, and copies.
+2. Write mission, formal appointment, reporting line, and escalation path.
+3. Distinguish Security officer, CISO, DPO/privacy officer, data owner, steward, and incident commander.
+4. Draft charter listing explicit **powers** and **non-powers**.
+5. Identify named business owner for customer contact datasets.
+6. Build a RACI for collection and classification.
+7. Separate policy author, implementer, approver, and verifier privileges.
+8. Designate authority authorized to accept high-risk exceptions.
+9. Define alternate escalation when conflicts of interest arise.
+10. Specify how the data owner proves necessity for free-text notes.
+11. Propose minimal alternatives (enumerated categories or case-scoped support notes).
+12. Classify current and new fields, preserving an `UNKNOWN` state.
+13. Map the source → cache → SaaS → AI → backup copy graph.
+14. Analyze tenant/object authorization and BOLA/IDOR paths.
+15. Define DTO allowlists for carriers and support SaaS.
+16. Draft JIT support grant rules with case/time/expiry bounds.
+17. Trace cloud IAM/KMS/backup privilege chains.
+18. Design request/decision/evidence workflows for security review.
+19. Separate business approval, security criteria, and privacy/legal review.
+20. Draft an exception request with scope, TTL, approver, and copy cleanup.
+21. Identify hard denies that cannot be bypassed by caller input.
+22. Design safe audit schemas and no-token/no-PII logging checks.
+23. Define bulk-read alerts distinguishing rows scanned, returned, and exported.
+24. Build a processor/subprocessor register across support, AI, and carriers.
+25. Design retention, deletion, and restore reconciliation.
+26. Draft an incident runbook for leaked vendor tokens or public export links.
+27. Define governance metric formulas (scope, numerator, denominator).
+28. Specify source-health and gap reporting for unscanned/unknown vendor paths.
+29. Build release gates for schema, provider, and region changes.
+30. Select at least 25 synthetic tests from SO-T001..SO-T100.
+31. Add 5 negative tests covering identity/approval spoofing.
+32. Add 5 negative tests covering hidden copies and raw logging.
+33. Create a remediation backlog with owners, due dates, and verification criteria.
+34. Specify emergency containment bounds and independent post-incident review.
+35. Summarize outcomes **strictly within verified scope**, avoiding global compliance claims.
 
-### 34.2. Input YAML giả lập
+### 34.2. Hypothetical Input YAML
 
 ```yaml
 exercise_ref: SECURITY_OFFICER_GOVERNANCE_LAB_V3
@@ -2093,9 +2093,9 @@ must_test:
   - restored_backup_deletion_reconciled
 ```
 
-Dữ liệu hoàn toàn giả lập. `state=illustrative_only` không phải chứng nhận security review.
+All entries are synthetic; `state=illustrative_only` carries no approval weight.
 
-### 34.3. Deliverable 1: role charter rút gọn
+### 34.3. Deliverable 1: Condensed Role Charter
 
 ```text
 Role: Appointed Security officer — Data Protection Governance
@@ -2119,7 +2119,7 @@ Review:
   Appointment and mandate recertified on changes and risk cadence.
 ```
 
-### 34.4. Deliverable 2: RACI đề xuất
+### 34.4. Deliverable 2: Proposed RACI
 
 | Activity | Accountable | Responsible | Consulted |
 |---|---|---|---|
@@ -2133,9 +2133,9 @@ Review:
 | Data deletion implementation | Data lifecycle owner | Engineering/vendor operator | SO, privacy/legal |
 | Independent assurance | Audit/independent reviewer | Tester/audit team | SO, control owners |
 
-Trong bản thật cần đối chiếu quy chế và trách nhiệm pháp lý; có thể tách nhiều activities hơn để tránh A chồng nhau.
+Real implementations must align with company bylaws and legal duties, splitting multi-step rows if needed so **A** never overlaps ambiguously.
 
-### 34.5. Deliverable 3: synthetic negative tests
+### 34.5. Deliverable 3: Synthetic Negative Tests
 
 ```text
 TEST: SO self-approves sensitive export
@@ -2163,28 +2163,28 @@ Expected:
   Metadata-only audit and evidence vault, no shared log secret.
 ```
 
-### 34.6. Đánh giá bài thực hành
+### 34.6. Lab Evaluation Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing bar |
 |---|---|
-| Mandate rõ | Scope, authority, escalation, deputy, SoD |
-| Trách nhiệm đúng | Data owners không bị chuyển trách nhiệm cho security |
-| RACI hiệu lực | R/A/C/I theo decision cụ thể và approver thực |
-| Data minimization | Necessity/purpose/field/recipient được review |
-| Access | Effective IAM/tenant/field/cloud backup paths |
-| Lifecycle | Retention/deletion/restore/copies mapping |
-| Third party | SaaS/AI/subprocessor approvals theo scope |
-| Evidence | Documented/configured/tested/observed phân biệt |
-| Privacy | Không tự cấp raw access cho SO, safe logs |
-| Exceptions | Owner/authority/expiry/revalidation và review |
-| Incident | Containment và legal/privacy phối hợp |
-| Test | Synthetic negative cases và unknowns có báo cáo |
+| Clear mandate | Scope, authority, escalation, deputy, SoD |
+| Clean ownership | Data owners retain business accountability |
+| Effective RACI | R/A/C/I per specific decision and real approver |
+| Data minimization | Necessity, purpose, fields, and recipients reviewed |
+| Access | Effective IAM, tenant, field, cloud backup paths checked |
+| Lifecycle | Retention, deletion, restore, and copies mapped |
+| Third party | SaaS, AI, and subprocessor approvals scoped |
+| Evidence | Documented, configured, tested, and observed separated |
+| Privacy | No blanket raw access for SO; safe logging enforced |
+| Exceptions | Owner, authority, expiry, revalidation, and review set |
+| Incidents | Containment coordinated with privacy/legal |
+| Testing | Synthetic negative tests and unknowns reported cleanly |
 
-## 35. SQL governance evidence và quyền phê duyệt theo phạm vi
+## 35. SQL Governance Evidence and Scoped Approval Authority
 
-### 35.1. DDL minh họa
+### 35.1. Illustrative DDL
 
-Schema sau là **conceptual PostgreSQL** cho evidence registry trong môi trường được phê duyệt. Nó **không phải** thiết kế production hoàn chỉnh và không được dùng thay identity provider, real-time authZ hoặc immutable audit architecture.
+This is **conceptual PostgreSQL** for an evidence registry in a controlled lab. It is **not** a full production architecture and must never replace an identity provider, live PDP, or tamper-evident audit log.
 
 ```sql
 CREATE TABLE governance_review_evidence (
@@ -2218,7 +2218,7 @@ CREATE TABLE security_risk_exceptions (
 );
 ```
 
-### 35.2. Query outstanding review gates
+### 35.2. Querying Outstanding Review Gates
 
 ```sql
 -- :as_of and :scope_ref are supplied by a trusted reporting context.
@@ -2244,9 +2244,9 @@ WHERE scope_ref = :scope_ref
   );
 ```
 
-Đây không xác nhận reviews đã được ký bởi đúng người; **role binding phải kiểm qua authoritative IdP/approval system** và reviewed scope vs actual schema/recipient tại thời điểm release. `last_verified_at` không tự chứng minh control còn đúng nếu IAM thay sau đó.
+This does not validate authentic reviewer signatures; **role bindings must be checked via the authoritative IdP/approval store**, and reviewed scope must still match live schemas and recipients at release. `last_verified_at` becomes stale if IAM changes afterward.
 
-### 35.3. Query exceptions hết hiệu lực
+### 35.3. Querying Expired Exceptions
 
 ```sql
 SELECT
@@ -2262,334 +2262,322 @@ WHERE exception_state = 'ACTIVE'
   AND (valid_until IS NULL OR valid_until <= :as_of);
 ```
 
-Rows là **finding candidates**; thực thi revoke role/credential cần runbook/authority và kiểm tra trạng thái thực. Một exception missing expiry thường phải được review, không tự được coi vĩnh viễn.
+Returned rows are **candidates requiring triage**; actual revocation of tokens/roles needs runbooks, authority, and live state verification. Exceptions missing expiry dates must trigger review rather than acting as perpetual grants.
 
-### 35.4. Kiểm tra segregation of duties không chỉ bằng string equality
+### 35.4. SoD Requires More Than String Inequality
 
-Nếu requester và risk approver có hai IDs khác nhau nhưng cùng người/được delegate tới cùng actor qua alias/service impersonation, `requester_ref != approver_ref` chưa đủ. SoD phải đối chiếu trusted principal lineage, group/delegation và conflict registry.
+If a requester and approver carry distinct IDs yet resolve to the same human via aliases, service impersonation, or delegation, `requester_ref != approver_ref` fails. Evaluate SoD against trusted principal lineage, group hierarchies, delegations, and conflict registries.
 
-### 35.5. Không để governance DB thành kho PII mới
+### 35.5. Never Turn the Governance DB into Another PII Warehouse
 
-Bảng evidence nên lưu refs/status/version, không raw customer notes, API tokens, encryption keys hay signed links. IAM scoped; data retention/audit-of-audit; metadata về cloud resources và owner identities có thể nhạy cảm.
+Store refs, states, and versions—never raw support notes, API tokens, keys, or signed URLs. Protect governance metadata itself with scoped IAM, retention bounds, and audit-of-audit logging.
 
-## 36. Những sai lầm phổ biến về Security officer role
+## 36. Common Mistakes About the Security Officer Role
 
-| Sai lầm | Hậu quả | Hướng đúng |
+| Mistake | Consequence | Sound approach |
 |---|---|---|
-| “Security officer = CISO ở mọi công ty.” | Sai tổ chức/quyền | Mô tả charter và mapping thực |
-| “Security officer mặc định cũng là DPO.” | Nhầm nghĩa vụ pháp lý | Privacy/legal role assessment |
-| “Security sở hữu mọi dataset vì chịu trách nhiệm bảo vệ.” | Data owners không accountable | Business ownership rõ |
-| “Chỉ cần bổ nhiệm một người là governance đủ.” | Không controls/evidence | Charter, RACI, tools, resources |
-| “Security officer nên có root quyền để giám sát.” | Privilege concentration | Metadata-first/JIT |
-| “Một người request, approve, implement, verify nhanh nhất.” | No independent checks | SoD / compensating review |
-| “Security approval đồng nghĩa hợp pháp để xử lý.” | Legal/business gaps | Separate gates |
-| “Data owner approve means tenant policy can be bypassed.” | Unauthorized cross-tenant | Hard denies |
-| “Có classifier thì field nào cũng đúng nhãn.” | Unknown/false negatives | Owner + scanner review |
-| “UI masking đủ bảo vệ raw JSON.” | Browser nhận PII | Server-side projection |
-| “Encryption thay necessity.” | Overcollection | Purpose minimization |
-| “Data contract chỉ cần viết một lần.” | Schema drift | Version/revalidate |
-| “Thêm trường mới thì downstream tự được nhận.” | Purpose/recipient drift | Explicit field allowlist |
-| “Read-only DB role không export được.” | JDBC/COPY access | Effective privilege review |
-| “Bật RLS nghĩa mọi actor bị hạn tenant.” | Owner/bypass semantics | Role-context tests |
-| “MFA support nghĩa được xem mọi ticket.” | Overprivileged human access | JIT case/object scope |
-| “SO review exception của chính SO là đủ.” | Conflict | Independent risk approver |
-| “Không ghi expiry cho exception để đỡ phiền.” | Standing bypass | Bounded exception |
-| “Risk ACCEPTED = control PASS.” | Assurance misleading | Separate risk/evidence states |
-| “Có DPA/TLS vendor đã an toàn.” | Internal and downstream copies | Product-specific assurance |
-| “SaaS thêm AI không đổi risk.” | New model/purpose/region | Processing flow review |
-| “AI prompt ngăn tool query all customers.” | Tool auth bypass | Source-side controls |
-| “Vector embeddings đã anonymous.” | Derived linkability | Data classification |
-| “Log DEBUG giúp SOC, không cần masking.” | Secondary sensitive data | Minimal structured audit |
-| “DLP không báo nghĩa không leak.” | Detection blind spots | Coverage and independent checks |
-| “Bulk access alert = confirmed theft.” | Incident overclaim | Evidence semantics |
-| “Snapshot share = DB đã được đọc plaintext.” | Unverified restore/decrypt | Separate outcome states |
-| “Xóa source là xóa mọi vendor backup.” | Downstream lifecycle gaps | Per-target copy status |
-| “Hủy key luôn là cách nhanh nhất xóa.” | DR/legal hold harm | Key governance/impact review |
-| “Vendor ACK deletion = global erasure.” | Unsupported closure | Scoped evidence |
-| “SO có thể tự đặt thời hạn retention theo luật.” | Legal/business authority gap | Privacy/legal + owner determination |
-| “Lưu raw case để kiểm tra security logs.” | Creates second PII store | Evidence vault/metadata |
-| “Security review duyệt mọi commit là an toàn nhất.” | Bottlenecks/shadow changes | Patterns and risk gates |
-| “Meeting attended nghĩa approval.” | Rubber stamp | Decision/status/evidence |
-| “Screenshot config là assurance đủ.” | Stale/partial effective grants | Runtime tests |
-| “Một synthetic PASS chứng minh production secure.” | Scope differences | Bounded test claims |
-| “Reviewer thay cấu hình rồi tự attest PASS.” | Independence gap | Peer/independent review |
-| “Dùng employee anomaly score để kết luận ý định.” | Fairness/privacy risk | Human evidence review |
-| “Mọi asset đã catalog = mọi data flows được kiểm soát.” | Shadow copies | Flow/recipient map |
-| “Unknown source nên coi không có incidents.” | Source outage | Coverage alert |
-| “Dashboard 99% means no high-risk gap.” | Critical item hidden | Uncovered critical list |
-| “Nếu team không còn owner, gán security cho tiện.” | Misallocated ownership | Escalate named owner |
-| “Legal/privacy không cần biết incident security.” | Notification/rights gap | Joint response |
-| “SO được gửi customer CSV tới mọi auditor.” | Oversharing | Data minimization for evidence |
-| “Security risk score tự quyết release.” | Black-box governance | Authorized decisions |
-| “Exception hết hạn nhưng grant có thể ở lại.” | Permanent access | Revoke negative tests |
-| “Role charters có thể đổi bằng chat không ghi log.” | Authority confusion | Versioned governance |
-| “Một vendor approved dùng cho mọi purpose.” | Purpose creep | Processing-specific approvals |
-| “Chỉ code source làm phát sinh data copies.” | Backup/log/BI/AI/CI omitted | Full lifecycle coverage |
-| “Một asset có classification là đã retention compliant.” | Controls khác | Independent lifecycle gates |
-| “Tài liệu quy định có nghĩa triển khai xong.” | Paper controls | Config + runtime verification |
-| “SO chỉ cần đếm số tickets đã xử lý.” | Weak effectiveness measure | Risk/outcome metrics |
-| “SO nên giữ finding bí mật tránh chậm release.” | Risk concealment | Timely escalation |
-| “Security controls không cần revalidate theo schema changes.” | Drift | Versioned execution checks |
-| “Một policy ngoại lệ có thể bỏ qua mọi hard deny.” | Dangerous broad permission | Explicit precedence/authority |
-| “Chỉ đọc source DB là đủ đánh giá privacy exposure.” | Copies/recipients omitted | Backup/vendor/export graph |
-| “Không cần cập nhật DPO và legal vì đây là incident kỹ thuật.” | Missed obligations | Cross-functional assessment |
-| “Security officer đã đồng ý tức là mọi quyết định không thể challenge.” | No auditability | Independent assurance and review |
+| “Security officer = CISO everywhere.” | Misaligned org and powers | Define charter and local mapping |
+| “Security officer automatically serves as DPO.” | Misstates legal duties | Run privacy/legal role review |
+| “Security owns all datasets since it protects them.” | Business owners lose accountability | Enforce named business ownership |
+| “Naming one person fulfills governance.” | No controls or proof | Build charter, RACI, tooling, staffing |
+| “Security officer needs root rights to audit.” | Concentrated blast radius | Metadata-first and JIT |
+| “One person requesting, approving, building, and verifying is fastest.” | Zero independent check | SoD / compensating peer review |
+| “Security sign-off makes processing lawful.” | Legal and business gaps | Maintain separate gates |
+| “Data owner sign-off lets flows skip tenant rules.” | Cross-tenant leakage | Enforce hard denies |
+| “Having a classifier guarantees accurate labels.” | Unknowns and false negatives | Owner + scanner review |
+| “UI masking adequately protects raw JSON.” | Browser still gets PII | Server-side projection |
+| “Encryption substitutes for necessity.” | Overcollection persists | Purpose minimization |
+| “Data contracts only need writing once.” | Schema drift | Versioning and revalidation |
+| “New schema columns inherit downstream access.” | Purpose and recipient creep | Explicit field allowlists |
+| “Read-only DB roles cannot export data.” | JDBC/`COPY` dumps | Audit effective DB permissions |
+| “Enabling RLS restricts every principal.” | Owner/superuser bypasses | Role-context testing |
+| “Support MFA allows reading every ticket.” | Overbroad human access | JIT case/object bounds |
+| “SO approving self-requested exceptions suffices.” | Conflict of interest | Independent risk approver |
+| “Omitting exception expiry avoids hassle.” | Permanent bypasses | Bounded, expiring exceptions |
+| “Risk ACCEPTED equals control PASS.” | Misleading assurance | Separate risk and evidence states |
+| “Vendor DPA + TLS ensures safety.” | Internal and onward copies | Product-specific assurance |
+| “Adding AI to SaaS leaves risk unchanged.” | New models, purposes, regions | Flow-level re-review |
+| “System prompts keep AI tools from querying all rows.” | Tool authz bypasses | Source-side tool authorization |
+| “Vector embeddings are already anonymous.” | Derived linkability | Classify and govern derivatives |
+| “DEBUG logs help SOC and need no redaction.” | Secondary PII store | Minimal structured audits |
+| “Zero DLP alerts means zero leaks.” | Detection blind spots | Coverage + negative testing |
+| “Bulk read alert equals confirmed theft.” | Overclaimed incidents | Crisp evidence semantics |
+| “Snapshot share proves plaintext DB read.” | Unverified decrypt/restore | Separate outcome states |
+| “Deleting source wipes vendor backups.” | Downstream lifecycle gaps | Per-target copy tracking |
+| “Purging keys is always the fastest deletion.” | Breaks DR and legal holds | Key/hold impact assessment |
+| “Vendor deletion ACK proves global erasure.” | Unsupported closure | Scoped target evidence |
+| “SO unilaterally sets legal retention periods.” | Exceeds legal/business bounds | Privacy/legal + owner decision |
+| “Dump raw cases into security logs for review.” | Spawns secondary PII silo | Protected vault and metadata |
+| “Reviewing every commit manually is safest.” | Bottlenecks and shadow bypasses | Blueprints + risk-tiered gates |
+| “Meeting attendance counts as approval.” | Rubber stamping | Explicit decisions and evidence |
+| “Config screenshots prove assurance.” | Stale/partial effective state | Runtime negative tests |
+| “One synthetic PASS proves production safe.” | Scope mismatch | Scope-bound claims |
+| “Implementer attests PASS on own changes.” | Lacks independence | Peer/independent verifier |
+| “Treat staff anomaly scores as proof of malice.” | Fairness and privacy risk | Human contextual review |
+| “Cataloged assets equal governed flows.” | Shadow copies survive | Flow and recipient mapping |
+| “Silent scanner means zero incidents.” | Monitoring outage | Source health alerting |
+| “99% dashboard means zero high-risk gaps.” | Severe risks masked | Explicit uncovered criticals |
+| “Assign orphan assets to Security for convenience.” | Misplaced accountability | Escalate to name real owner |
+| “Skip legal/privacy on technical incidents.” | Missed statutory/rights duties | Joint incident assessment |
+| “SO can email raw customer CSVs to auditors.” | Unnecessary exposure | Minimize audit evidence |
+| “Security risk score auto-approves releases.” | Opaque governance | Chartered human authorities |
+| “Expired exceptions may keep old IAM roles.” | Stale access survives | Revocation negative tests |
+| “Amend role charters casually over chat.” | Authority ambiguity | Versioned charter control |
+| “One approved vendor fits every purpose.” | Purpose creep | Activity-specific approvals |
+| “Only source DBs spawn copies.” | Logs, BI, AI, CI, backups missed | Full lifecycle copy map |
+| “Classified assets are retention-compliant.” | Unrelated controls | Independent lifecycle gates |
+| “Written policy means implemented controls.” | Paper security | Config + runtime checks |
+| “Count closed tickets to measure SO success.” | Weak effectiveness metric | Risk and verification outcomes |
+| “Keep findings quiet so releases stay on time.” | Hidden risk | Timely escalation |
+| “Controls stay valid after schema updates.” | Unchecked drift | Execution-time version checks |
+| “One exception overrides every hard deny.” | Sweeping bypass | Explicit precedence rules |
+| “Inspecting source DB shows total exposure.” | Copies/recipients omitted | End-to-end lineage graph |
+| “No need to tell DPO/legal about tech issues.” | Missed obligations | Cross-functional assessment |
+| “SO sign-off bars future challenges.” | Zero auditability | Independent assurance/review |
 
-## 37. Lộ trình triển khai Security officer governance
+## 37. Roadmap for Implementing Security Officer Governance
 
-### 37.1. Giai đoạn 0 — Xác nhận mandate và khả năng làm việc
+### 37.1. Phase 0 — Confirm Mandate and Operating Capability
 
-- Xác nhận ai được bổ nhiệm, báo cáo cho ai, deputy/alternate escalation.
-- Đánh giá charter current vs thực tế: security officer làm gì, không làm gì.
-- Map data owners, DPO/privacy/legal, CISO, risk authority, incident command.
-- Phân biệt requester, approver, implementer, verifier.
-- Kiểm tra conflict of interest/standing global privileges.
-- Đảm bảo Security officer có quyền tiếp cận **safe evidence** và escalation path, không phải raw admin.
-- Xác định nguồn lực cho discovery, IAM/KMS, logging, testing và vendor review.
+- Confirm who holds the appointment, reporting line, deputy, and alternate escalation.
+- Compare written charter against practice: what the Security officer does and does not do.
+- Map data owners, DPO/privacy/legal, CISO, risk authorities, and incident command.
+- Separate requester, approver, implementer, and verifier.
+- Audit existing conflicts of interest and standing global admin grants.
+- Ensure access to **safe evidence** and escalation paths rather than raw admin rights.
+- Secure tooling and staffing across discovery, IAM/KMS, logging, testing, and vendor reviews.
 
-### 37.2. Giai đoạn 1 — Data inventory và risk baseline
+### 37.2. Phase 1 — Data Inventory and Risk Baseline
 
-- Chọn một service/data product cụ thể.
-- Inventory databases, fields, flows, caches, logs, backups, SaaS/AI recipients, test copies.
-- Phân loại PII/financial/credentials/business data.
-- Gắn business owner/purpose và retention.
-- So declared policy với effective IAM/SQL/KMS/OAuth grants.
-- Xác định critical gaps, unknowns, scanner health và expiry.
-- Viết risk register và data-flow threat model.
+- Pick one concrete service/data product as starting scope.
+- Inventory DBs, fields, flows, caches, logs, backups, SaaS/AI recipients, and test clones.
+- Classify PII, financial, credential, and confidential business data.
+- Bind business owners, purposes, and retention policies.
+- Diff declared policies against live IAM, SQL, KMS, and OAuth permissions.
+- Flag critical gaps, unknowns, scanner health issues, and expiries.
+- Build a risk register and data-flow threat model.
 
-### 37.3. Giai đoạn 2 — Chuẩn và templates tái sử dụng
+### 37.3. Phase 2 — Standards and Reusable Templates
 
-- Classification and field-level minimization standards.
-- Purpose/recipient/processor review templates.
-- Server-side projection/tenant auth patterns.
+- Classification and field-level minimization baselines.
+- Purpose, recipient, and processor review templates.
+- Server-side projection and tenant auth blueprints.
 - JIT support and export workflows.
-- Encryption/KMS/backup segregation.
-- Safe audit/log/metrics schema.
-- Copy/retention/deletion reconciliation.
-- Security review, exception và incident runbooks.
-- Evidence status semantics/versioning.
+- Encryption, KMS, and backup segregation standards.
+- Safe audit, log, and metric schemas.
+- Copy, retention, deletion, and restore reconciliation workflows.
+- Security review, exception, and incident runbooks.
+- Evidence status semantics and versioning rules.
 
-### 37.4. Giai đoạn 3 — Tự động hóa preventive gates
+### 37.4. Phase 3 — Automating Preventive Gates
 
-- New asset/field requires owner/classification.
-- Unknown fields cannot auto-release to external DTO.
-- New vendor/SaaS/AI recipient requires approval.
-- Cross-tenant/wrong-case access denied at source.
-- IAM/KMS broad grant change triggers review.
-- Export checks actual destination/purpose.
-- CI tests fake token/PII never reach logs.
-- Backup restore reconciles deletion and old roles before serving.
+- New assets/fields require owner and classification.
+- Unknown fields cannot release through external DTOs.
+- New vendors, SaaS, or AI recipients block without approval.
+- Cross-tenant and wrong-case queries fail at the source.
+- Broad IAM/KMS changes trigger review.
+- Exports validate live destinations and purposes.
+- CI checks prove synthetic tokens/PII never reach logs.
+- Backup restores reconcile deletions and revoked roles before serving.
 
-### 37.5. Giai đoạn 4 — Pilot assurance
+### 37.5. Phase 4 — Pilot Assurance
 
-- Chọn synthetic end-to-end fixture có 2 tenants.
-- Test positive legitimate read và negative unauthorized read.
-- Test reviewer role, no-self-approval và independent risk acceptance.
-- Test expired grant, incident freeze và new schema field.
-- Test safe audit, cloud/KMS role, restored backup, vendor copy states.
-- Verify source-health/data catalog references.
-- Review false positives/operational impacts.
-- Báo **verified scope**, không tuyên toàn tổ chức đạt.
+- Build a two-tenant synthetic end-to-end fixture.
+- Verify positive legitimate reads alongside negative unauthorized reads.
+- Test reviewer role bindings, blocked self-approval, and independent risk acceptance.
+- Test expired grants, incident freezes, and schema field additions.
+- Verify safe logs, cloud/KMS grants, restored backups, and vendor copy tracking.
+- Validate source-health monitors and catalog linkage.
+- Tune false positives and operational ergonomics.
+- Report strictly **within verified scope**, avoiding org-wide claims.
 
-### 37.6. Giai đoạn 5 — Operate/recertify
+### 37.6. Phase 5 — Operate and Recertify
 
 - Event-driven change reviews.
-- Periodic charter/authority/role recertification.
-- Owner attestation and security risk backlog.
-- Exception expiry/revoke automation.
-- Vendor/subprocessor and external copy review.
-- SOC detection health and incident exercises.
-- Control evidence freshness and independent sampling.
-- Training/enablement theo role.
-- Risk/coverage reporting cho decision makers.
-- Continual reduction of raw copies và broad privileges.
+- Periodic recertification of charters, authorities, and roles.
+- Owner attestations and prioritized risk backlog tracking.
+- Automated exception expiry and revocation checks.
+- Recurring vendor/subprocessor and external copy audits.
+- SOC detection health monitoring and incident tabletop drills.
+- Evidence freshness checks and independent sampling.
+- Role-specific security enablement.
+- Risk and coverage reporting to decision-makers.
+- Continuous shrinking of raw copies and standing privileges.
 
-### 37.7. Không tạo điểm nghẽn review
+### 37.7. Preventing Review Bottlenecks
 
-Security officer nên:
-- Duyệt **standard patterns** một lần, test tự động nhiều lần.
-- Ưu tiên sensitive/new processing deviations.
-- Dùng clear service-level review expectations theo risk.
-- Có deputy/alternate escalation.
-- Giữ approval process minh bạch.
-- Chỉ yêu cầu dữ liệu/evidence thật cần.
+A Security officer should:
+- Approve **standard patterns** once and verify automatically everywhere.
+- Focus human review on sensitive data and novel deviations.
+- Establish clear risk-tiered review expectations.
+- Maintain deputies and alternate escalation paths.
+- Keep decision criteria transparent.
+- Request only genuinely needed evidence.
 
-Một control gate quá chậm có thể khiến teams sử dụng shadow SaaS/exports; mục tiêu governance là **an toàn, thực thi được và có accountability**.
+Overly slow gates drive teams toward shadow SaaS and unapproved exports; governance must stay **secure, practical, and accountable**.
 
-## 38. Definition of Done và tiêu chí đánh giá hoạt động của role
+## 38. Definition of Done and Effectiveness Criteria
 
-### 38.1. Role appointment không đủ
+### 38.1. An Appointment Alone Is Incomplete
 
-Một chương trình được xem **triển khai được trong phạm vi xác định** khi:
-1. Có charter được phê duyệt, version và bổ nhiệm rõ.
-2. Phạm vi tài sản/dữ liệu và ranh giới với privacy/legal/business owner được xác định.
-3. Có named authority cho security review, risk acceptance và emergency containment.
-4. Có RACI cho ít nhất các critical data lifecycle activities.
-5. Có SoD hoặc compensating review cho high-risk grants/exceptions.
-6. Có data inventory/classification/purpose/recipient/retention controls.
-7. Có access control and privileged KMS/backup review.
-8. Có safe audit, SOC/incident coordination và source-health monitoring.
-9. Có vendor/subprocessor, AI và test-data review.
-10. Có versioned policy-as-code and release gates được test.
-11. Có synthetic positive/negative evidence và actual role-bound verification.
-12. Có exception/expiry/revocation and remediation ownership.
-13. Có privacy-safe evidence retention/access.
-14. Có clear reports nêu unknowns và limitations.
-15. Có periodic/event-driven recertification.
+A program reaches **operational readiness within a defined scope** when:
+1. An approved, versioned charter exists with named appointments.
+2. Asset/data boundaries with privacy, legal, and business owners are explicit.
+3. Authorities for security review, risk acceptance, and emergency containment are named.
+4. RACI covers critical lifecycle activities.
+5. SoD or compensating controls guard high-risk grants and exceptions.
+6. Inventory, classification, purpose, recipient, and retention controls run.
+7. Access controls and privileged KMS/backup paths undergo regular review.
+8. Safe auditing, SOC/incident response, and source-health monitors operate.
+9. Vendor/subprocessor, AI, and test-data governance workflows exist.
+10. Versioned policy-as-code and release gates are verified.
+11. Positive/negative synthetic evidence and role-bound verification exist.
+12. Exceptions carry expiry, revocation checks, and remediation owners.
+13. Evidence itself stays privacy-safe under bounded retention/access.
+14. Reports state unknowns and limitations candidly.
+15. Periodic and event-driven recertification runs cleanly.
 
-### 38.2. Evidence mapping
+### 38.2. Evidence Mapping
 
-| Câu hỏi | Điều kiện chứng minh |
+| Question | Proof condition |
 |---|---|
-| Security officer thực sự được bổ nhiệm? | Approved charter/authority registry |
-| Có quyền phê duyệt đúng? | IdP/delegation scoped role tests |
-| Không tự approve exception? | Negative SoD test |
-| Business owner thật sự accountable? | Data product registry + decision records |
-| Sensitive field được bảo vệ? | Schema/DTO/tenant/source negative tests |
-| Processor chỉ nhận approved data? | Output and destination tests |
-| KMS/backup không rộng? | Effective grant and restore tests |
-| Logs an toàn? | Synthetic fake-token/PII sentinel tests |
-| Retention/deletion hoạt động? | Per-target lifecycle/restore evidence |
-| Security monitoring có coverage? | Source health and blind-spot report |
-| High risk được escalated? | Finding/owner/decision timeline |
-| Exceptions hết hạn được revoke? | Current IAM/session negative tests |
-| Incident report không nói quá? | Evidence states + known unknowns |
-| Governance có độc lập? | Approver/verifier separation and audit |
+| Is the Security officer formally appointed? | Approved charter and authority registry |
+| Are approval permissions strictly scoped? | IdP and delegation scoped role tests |
+| Are self-approved exceptions blocked? | Negative SoD test |
+| Are business owners truly accountable? | Data product registry + decision trails |
+| Are sensitive fields protected? | Schema, DTO, tenant, and source negative tests |
+| Do processors receive only approved data? | Output serialization and sink checks |
+| Are KMS/backup permissions kept tight? | Effective grant chain and restore tests |
+| Are logs kept safe? | Synthetic token/PII sentinel tests |
+| Do retention and deletion operate end-to-end? | Per-target lifecycle and restore proof |
+| Does security monitoring cover blind spots? | Source health and gap reports |
+| Are high risks escalated? | Finding, owner, and decision timeline |
+| Do expired exceptions lose access? | Current IAM/session negative tests |
+| Do incident reports avoid exaggeration? | Distinct evidence tiers + explicit unknowns |
+| Is governance independent? | Separated approver/verifier audit trails |
 
-### 38.3. So sánh các trạng thái kết quả
+### 38.3. Comparing Outcome States
 
-- `CHARTER_DOCUMENTED`: policy/mandate trên giấy.
-- `AUTHORITY_VERIFIED`: principal và delegated scope đã kiểm tra.
-- `CONTROL_CONFIGURED`: IAM/code/config tồn tại.
-- `CONTROL_NEGATIVE_TESTED`: denied path trong scope đã pass.
-- `CONTROL_RUNTIME_OBSERVED`: actual operation có evidence.
-- `LIFECYCLE_TARGET_VERIFIED`: named target deletion/restore test pass.
-- `RISK_ACCEPTED_WITH_EXPIRY`: residual risk được cấp có authority chấp nhận.
-- `UNVERIFIED`: thiếu bằng chứng; không điền PASS.
+- `CHARTER_DOCUMENTED`: Written mandate/policy exists.
+- `AUTHORITY_VERIFIED`: Principal identities and delegations verified.
+- `CONTROL_CONFIGURED`: IAM/code/rules deployed.
+- `CONTROL_NEGATIVE_TESTED`: Scoped denied paths verified.
+- `CONTROL_RUNTIME_OBSERVED`: Live telemetry confirms expected behavior.
+- `LIFECYCLE_TARGET_VERIFIED`: Named copy deletion/restore tests passed.
+- `RISK_ACCEPTED_WITH_EXPIRY`: Authorized owner accepted bounded residual risk.
+- `UNVERIFIED`: Missing evidence; never fill in PASS.
 
-Các trạng thái có thể cùng tồn tại đối với những control khác nhau; không ép một bảng checkbox thành “tuân thủ hoàn toàn”.
+Different controls sit at different tiers simultaneously; never collapse them into one deceptive “100% compliant” checkbox.
 
-### 38.4. Quality gates và scope
+### 38.4. Quality Gates and Scope
 
-Một control reviewer có thể chứng minh rằng **carrier service A không đọc shipment tenant B trong phiên bản test này**, không thể vì thế tuyên **mọi vendor/DB/backup/AI pathway đều an toàn**. Mọi PASS cần principal, dataset, code version, policy, environment, timestamp và evidence ref.
+A reviewer proving **carrier service A cannot read tenant B shipments in this test build** cannot generalize that **every vendor, DB, backup, or AI flow is secure**. Every PASS requires principal, dataset, code version, policy, environment, timestamp, and evidence ref.
 
-### 38.5. Chưa phải compliance certification
+### 38.5. Not a Legal Compliance Certificate
 
-Security officer assessment là một input quan trọng nhưng không thay đánh giá pháp lý, privacy impact, vendor contractual compliance hoặc audit/certification ngoài phạm vi. **Đừng dùng định nghĩa DoD kỹ thuật để tuyên kết luận pháp luật rộng hơn**.
+A Security officer's assessment is one key input—never a substitute for legal counsel, privacy impact assessments, contractual compliance audits, or external certifications. **Never stretch a technical DoD to claim broad legal compliance.**
 
-## 39. Checklist triển khai Security officer role
+## 39. Security Officer Role Implementation Checklist
 
-### 39.1. Appointment, charter và accountability
+### 39.1. Appointment, Charter, and Accountability
 
-- [ ] Security officer được bổ nhiệm với scope/mandate rõ.
-- [ ] Có reporting line, deputy và alternate escalation.
-- [ ] Charter được phê duyệt, versioned, recertified.
-- [ ] Phân biệt Security officer, CISO, DPO/privacy/legal.
-- [ ] Business/data owners giữ accountability cho purpose/dataset.
-- [ ] Technical custodian và independent verifier được xác định.
-- [ ] Mỗi high-impact activity có một accountable decision owner.
-- [ ] Có RACI thực tế cho classify/minimize/access/share/delete.
-- [ ] Có segregation of duties request–approve–implement–verify.
-- [ ] Security officer không tự ký high-risk exception do mình request.
-- [ ] Role không mặc định được cấp SQL superuser/cloud root.
-- [ ] Raw evidence access cần justification/case/JIT nếu áp dụng.
-- [ ] Có cơ chế conflict-of-interest review.
-- [ ] Có authority rõ cho emergency containment và hậu kiểm.
-- [ ] Escalation cho unresolved high risks không bị chặn bởi KPI release.
+- [ ] Security officer appointed with clear scope and mandate.
+- [ ] Reporting lines, deputy, and alternate escalation defined.
+- [ ] Charter approved, versioned, and recertified.
+- [ ] Security officer, CISO, and DPO/privacy/legal differentiated.
+- [ ] Business/data owners retain accountability for purposes and datasets.
+- [ ] Technical custodians and independent verifiers assigned.
+- [ ] Each high-impact activity holds one accountable decision owner.
+- [ ] Practical RACI covers classify, minimize, access, share, and delete.
+- [ ] Request–approve–implement–verify segregation of duties enforced.
+- [ ] Security officer blocked from approving self-requested exceptions.
+- [ ] Role lacks default SQL superuser or cloud root privileges.
+- [ ] Raw evidence inspection requires separate case/JIT approval.
+- [ ] Conflict-of-interest review process exists.
+- [ ] Emergency containment powers and post-reviews bounded clearly.
+- [ ] Escalations on high risks protected from launch-KPI suppression.
 
-### 39.2. Data inventory, classification và minimization
+### 39.2. Data Inventory, Classification, and Minimization
 
-- [ ] Có inventory/reference population, scope và owners.
-- [ ] Có data classification taxonomy gắn controls.
-- [ ] Unknown field/class không được coi PUBLIC.
-- [ ] Schema/nested field drift có trigger review.
-- [ ] Business purpose/necessity được chứng minh trước new collection.
-- [ ] Không collect vì “sau này có thể dùng”.
-- [ ] Có field allowlist và source-side DTO projection.
-- [ ] Masking được implement ở trusted data release boundary.
-- [ ] Tenant/object authorization được test negative.
-- [ ] Access recertification xem effective IAM/SQL/OAuth scopes.
-- [ ] Cross-tenant/processor scopes không dựa caller-provided IDs.
-- [ ] Data minimization được áp cho logs, model prompts và exports.
-- [ ] Test data provenance và synthetic-first policy được review.
-- [ ] Low-risk summary metrics không che critical uncovered asset.
+- [ ] Inventory tracks reference population, scope, and owners.
+- [ ] Classification taxonomy binds directly to technical controls.
+- [ ] Unknown fields/classes never default to `PUBLIC`.
+- [ ] Schema/nested field drift triggers review.
+- [ ] Business purpose/necessity proven prior to new collection.
+- [ ] No collection solely for “might use later”.
+- [ ] Field allowlists and source-side DTO projections enforced.
+- [ ] Masking implemented at trusted server release boundaries.
+- [ ] Negative tests cover tenant and object authorization.
+- [ ] Access recertification inspects effective IAM/SQL/OAuth grants.
+- [ ] Cross-tenant/processor checks never rely on caller IDs.
+- [ ] Minimization extends to logs, model prompts, and exports.
+- [ ] Test data provenance and synthetic-first rules audited.
+- [ ] Aggregate metrics never conceal uncovered critical assets.
 
-### 39.3. Encryption, logging và privileged access
+### 39.3. Encryption, Logging, and Privileged Access
 
-- [ ] Có security baseline cho encryption in transit/at rest.
-- [ ] KMS admin/decrypt/restore privileges được tách theo risk.
-- [ ] Backup snapshot/account/region sharing được kiểm tra.
-- [ ] Secret credentials có rotation/revoke processes.
-- [ ] Privileged vendor support dùng named identities/JIT.
-- [ ] Không dùng root credentials để chỉ đọc metadata nếu không cần.
-- [ ] Audit events phân biệt ALLOW/READ/EXPORT/DOWNLOAD.
-- [ ] Logs, traces, metrics không chứa raw PII/tokens/signed URLs.
-- [ ] SOC evidence vault có IAM/TTL/audit-of-audit.
-- [ ] Monitoring source health/coverage gaps được alert.
-- [ ] DLP false positives và blind spots được review.
-- [ ] Bulk read/exfil alerts không mặc định confirmed breach.
-- [ ] Emergency operations có case, expiry và independent review.
+- [ ] Security baselines exist for encryption in transit and at rest.
+- [ ] KMS admin, decrypt, and restore rights separated by risk.
+- [ ] Snapshot sharing across accounts/regions reviewed.
+- [ ] Secrets enforce rotation and revocation workflows.
+- [ ] Privileged vendor support uses named JIT identities.
+- [ ] Root credentials never used for routine metadata reads.
+- [ ] Audit logs separate `ALLOW`, `READ`, `EXPORT`, and `DOWNLOAD`.
+- [ ] Logs, traces, and metrics exclude raw PII, tokens, and signed URLs.
+- [ ] SOC evidence vaults enforce IAM, TTLs, and audit-of-audit.
+- [ ] Monitoring source-health outages trigger coverage alerts.
+- [ ] DLP false positives and blind spots tracked regularly.
+- [ ] Bulk read alerts never auto-classify as confirmed breaches.
+- [ ] Emergency overrides carry cases, expiries, and independent post-review.
 
-### 39.4. Processor, SaaS, AI và lifecycle
+### 39.4. Processors, SaaS, AI, and Lifecycle
 
-- [ ] External recipient/purpose/data class/region được review.
-- [ ] Processor/subprocessor access/copies có register.
-- [ ] SaaS support staff access và downloaded artifacts được đánh giá.
-- [ ] AI prompts/chunks/embeddings/outputs/tool scopes được inventory.
-- [ ] AI tool không có arbitrary SQL/raw CRM privileges mặc định.
-- [ ] New vendor/model/subprocessor triggers security/privacy review.
-- [ ] Data-sharing policy hạn fields, rows, tenants, recipients.
-- [ ] Retention start/end/hold được map theo business/legal policy.
-- [ ] Cache/search/warehouse/DLQ/backups có copy lifecycle.
-- [ ] Source deletion không tự được coi downstream complete.
-- [ ] Restore old snapshot replay deletion/role ledger.
-- [ ] Vendor deletion ACK không tự là verified global erasure.
-- [ ] Offboarding bao phủ OAuth/IAM/KMS/sessions/exports/backup.
-- [ ] Không hủy key/recovery data không có impact review.
+- [ ] External recipients, purposes, classes, and regions reviewed.
+- [ ] Processor/subprocessor access and copies registered.
+- [ ] Vendor support access and downloaded files assessed.
+- [ ] AI prompts, chunks, embeddings, outputs, and tools inventoried.
+- [ ] AI tools barred from arbitrary SQL or full CRM access.
+- [ ] New vendors, models, or subprocessors trigger security/privacy review.
+- [ ] Sharing contracts bound fields, rows, tenants, and recipients.
+- [ ] Retention anchors, ends, and holds match business/legal policies.
+- [ ] Copy lifecycles cover caches, search, warehouses, DLQs, backups.
+- [ ] Source delete never marks downstream systems complete automatically.
+- [ ] Snapshot restores replay deletion and role revocation ledgers.
+- [ ] Vendor deletion ACK never treated as verified global purge.
+- [ ] Offboarding covers OAuth, IAM, KMS, sessions, exports, and backups.
+- [ ] Key/recovery destruction requires explicit impact assessment.
 
-### 39.5. Risk, exception, incident và assurance
+### 39.5. Risk, Exceptions, Incidents, and Assurance
 
-- [ ] Có risk register với impact/evidence/owner/due date.
-- [ ] Risk acceptance authority được xác thực.
-- [ ] Exception hạn actor/asset/field/tenant/recipient/time.
-- [ ] Exception có expiry, review và revocation evidence.
-- [ ] Risk accepted và control verified có status riêng.
-- [ ] Governance role approval không dựa payload tự khai.
-- [ ] Policy/code/config/evidence versions được pinning.
-- [ ] Async execution revalidates scope khi schema/approval thay.
-- [ ] SOC/incident commander và privacy/legal có interface rõ.
-- [ ] Incident report ghi potential vs confirmed exposure.
-- [ ] Có safe evidence/forensic handling và chain of custody nếu cần.
-- [ ] Reviewer không tự phán legal obligations/deadlines.
-- [ ] Independent tests/assurance cho high-risk controls.
-- [ ] Ticket CLOSED không tự chuyển security control PASS.
-- [ ] Open unknown vendor paths có named risk owner.
-- [ ] Metrics có denominator/source health và uncovered criticals.
-- [ ] Training đo behavior/controls, không chỉ attendance.
-- [ ] Có synthetic tests từ SO-T001..SO-T100 theo scope.
-- [ ] DoD ghi đúng limitations, không tuyên compliance không chứng minh.
+- [ ] Risk register tracks impact, evidence, owner, and due dates.
+- [ ] Risk acceptance authority verified against charter.
+- [ ] Exceptions tightly bound actor, asset, field, tenant, recipient, time.
+- [ ] Exceptions enforce expiries, reviews, and revocation checks.
+- [ ] Accepted risks and verified controls maintain distinct states.
+- [ ] Governance approvals reject caller-spoofed payloads.
+- [ ] Policy, code, config, and evidence versions pinned together.
+- [ ] Async jobs revalidate scope if schemas or approvals change.
+- [ ] Clear interfaces connect SOC/IC with privacy/legal.
+- [ ] Incident reports separate potential from confirmed exposure.
+- [ ] Protected forensic handling preserves chain of custody where needed.
+- [ ] Security reviewers avoid declaring statutory rules/deadlines solo.
+- [ ] Independent tests validate high-risk controls.
+- [ ] Ticket `CLOSED` never substitutes for verification PASS.
+- [ ] Unverified vendor paths carry named risk owners.
+- [ ] Metrics expose denominators, source health, and uncovered criticals.
+- [ ] Training measures control/behavior improvements over attendance.
+- [ ] Synthetic tests cover applicable SO-T001..SO-T100 scenarios.
+- [ ] DoD explicitly documents limitations without unsupported compliance claims.
 
-## 40. Tổng kết: Security officer tạo kỷ luật quyết định và kiểm chứng
+## 40. Summary: The Security Officer Instills Decision and Verification Discipline
 
-Một **Security officer role** hiệu quả trả lời sáu câu hỏi:
+An effective **Security officer role** answers six core questions:
 
-1. **Who is accountable?** Business/data owner nào chịu trách nhiệm purpose, ai vận hành controls, ai review, ai chấp nhận residual risk và ai audit độc lập?
-2. **What is the mandate?** Charter có giao quyền yêu cầu bằng chứng, raise blocking finding, escalate/coordinate incidents nhưng **không mặc định cấp global admin hoặc legal authority**?
-3. **What data is at risk?** Assets, fields, class/labels, tenants, recipients, logs, backups, AI and test copies ở đâu và có thật sự cần thiết không?
-4. **Which controls are effective?** IAM/ABAC/JIT/KMS/DLP/field projections/retention có verified negative tests và runtime evidence hay chỉ có policy text?
-5. **How are exceptions and incidents handled?** Có tách request–approve–implement–verify, thời hạn, containment, privacy/legal coordination, downstream copy lifecycle và escalation?
-6. **What is proven?** Evidence và unknowns phân biệt documented/configured/observed/tested/retained/deleted, báo theo đúng thời điểm và phạm vi?
+1. **Who is accountable?** Which business/data owner owns purpose, who builds controls, who reviews, who accepts residual risk, and who provides independent assurance?
+2. **What is the mandate?** Does the charter grant powers to require evidence, raise gate blockers, escalate, and coordinate incidents **without defaulting to global admin or statutory authority**?
+3. **What data is at risk?** Where do assets, fields, labels, tenants, recipients, logs, backups, AI assets, and test copies sit—and is every piece genuinely necessary?
+4. **Which controls are effective?** Do IAM, ABAC, JIT, KMS, DLP, field projections, and retention possess verified negative tests and runtime evidence, or only paper policy?
+5. **How are exceptions and incidents governed?** Are request–approve–implement–verify separated, time-bound, contained safely, coordinated with privacy/legal, reconciled across copies, and escalated?
+6. **What is actually proven?** Do evidence and unknowns cleanly distinguish documented, configured, observed, tested, retained, and deleted states with exact timestamps and scope?
 
-**Ghi nhớ:** **Security officer không phải người “giữ mọi quyền và ký mọi quyết định về dữ liệu”.** Vai trò này tạo **charter rõ, RACI có accountability, segregation of duties, chuẩn kiểm soát, phản biện rủi ro, escalation có thẩm quyền và assurance dựa trên evidence**. Trong module phân loại và tối thiểu hóa dữ liệu, Security officer phải phối hợp data owners, engineering, privacy/legal, SOC, vendor management và risk leadership để bảo đảm **chỉ thu thập/chia sẻ dữ liệu cần thiết, đúng nhãn và mục đích, đúng quyền, có retention/deletion và quản trị mọi bản sao kể cả log, test và AI**. Một chữ ký review, hợp đồng vendor, mã hóa hay dashboard xanh **không tự chứng minh** mọi control đã hoạt động hoặc mọi copy đã được xóa. **Chỉ báo kết quả được xác minh trong phạm vi cụ thể, nêu rõ người chịu trách nhiệm và những đường dữ liệu chưa quan sát được.**
-
-
-
-
-
-
-
-
-
-
-
-
+**Key takeaway:** **The Security officer is not the role that “holds every privilege and signs every data decision”.** Instead, the role establishes **a clear charter, accountable RACI, segregation of duties, control standards, risk challenge, chartered escalation, and evidence-backed assurance**. Within data classification and minimization, the Security officer partners with data owners, engineering, privacy/legal, SOC, vendor management, and risk leadership to ensure the organization **collects and shares only necessary data, labeled and scoped by purpose, tightly access-controlled, properly retained/deleted, and verified across copies including logs, tests, and AI**. One review signature, vendor contract, encryption toggle, or green dashboard **never proves** every safeguard works or every copy vanished. **Report strictly what was verified within scope, name accountable owners, and surface every unverified data path honestly.**

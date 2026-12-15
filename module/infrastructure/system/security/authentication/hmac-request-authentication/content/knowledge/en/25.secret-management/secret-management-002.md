@@ -1,47 +1,47 @@
-# Vault secret: quản lý shared secret HMAC an toàn bằng HashiCorp Vault
+# Vault Secret: Securely Managing HMAC Shared Secrets with HashiCorp Vault
 
-> **Chương:** Secret management  
-> **Bài học:** Vault secret  
-> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request bao gồm HTTP method, URI, signed headers và body theo hợp đồng. Tài liệu tập trung vào **lưu trữ, truy xuất, cấp quyền và luân chuyển HMAC shared secret trong HashiCorp Vault**, đồng thời kết nối cách dùng secret với xác minh chữ ký, timestamp/nonce, replay protection, proxy/gateway và phân biệt authentication với authorization.
+> **Chapter:** Secret management  
+> **Lesson:** Vault secret  
+> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — designing HTTP request authentication using HMAC with a shared secret and a canonical request including HTTP method, URI, signed headers, and body per contract. This document focuses on **storing, retrieving, authorizing, and rotating HMAC shared secrets in HashiCorp Vault**, while connecting secret usage with signature verification, timestamp/nonce, replay protection, proxy/gateway behavior, and distinguishing authentication from authorization.
 
-## 1. Vấn đề cốt lõi: HMAC mạnh đến đâu nếu shared secret bị lộ?
+## 1. The Core Problem: How Strong Is HMAC If the Shared Secret Leaks?
 
-HMAC-SHA256 dùng một **khóa bí mật chung** để tạo message authentication code (MAC). Khi client và verifier có cùng khóa, cả hai có thể tính:
+HMAC-SHA256 uses a **shared secret key** to compute a message authentication code (MAC). When both client and verifier share the same key, both can compute:
 
 \[
 \mathrm{tag}=\operatorname{HMAC\!-\!SHA256}(K,\mathrm{bytesToSign})
 \]
 
-Nếu attacker đọc được `K`, attacker có thể tạo **request mới** với timestamp và nonce mới, dựng canonical request hợp lệ rồi ký như client thật. Khi đó:
+If an attacker reads `K`, they can craft a **new request** with a fresh timestamp and nonce, build a valid canonical request, and sign it just like the legitimate client. At that point:
 
-- Thuật toán HMAC vẫn hoạt động đúng về toán học.
-- Timestamp/nonce không thể phân biệt người sở hữu credential thật với kẻ đã đánh cắp credential.
-- Replay database chỉ chặn **lặp một nonce cũ**, không chặn người biết secret tạo nonce khác.
-- TLS bảo vệ request khi truyền trên mạng, nhưng không tự bảo vệ secret nằm trong source code, CI log, container image hoặc backup.
+- The HMAC algorithm still works mathematically.
+- Timestamp/nonce cannot distinguish the true credential owner from an attacker who stole the credential.
+- The replay database only blocks **reusing an old nonce**, not someone holding the secret generating a different nonce.
+- TLS protects the request in transit, but does not protect a secret sitting in source code, CI logs, container images, or backups.
 
-**Do đó, bí mật khóa là một phần không thể tách rời của HMAC authentication.** Một Vault secret manager giải quyết bài toán nơi server lưu, truy xuất, phân phối và xoay vòng khóa; nó **không tự thay thế** HMAC verification, timestamp freshness, nonce uniqueness hoặc authorization.
+**Therefore, key secrecy is an inseparable part of HMAC authentication.** A Vault secret manager solves where the server stores, retrieves, distributes, and rotates keys; it **does not replace** HMAC verification, timestamp freshness, nonce uniqueness, or authorization.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khi nào dùng **HashiCorp Vault KV v2** để lưu một HMAC shared secret.
-2. Phân biệt Vault token, Vault secret, KV **record version** và HMAC **credential/key version**.
-3. Thiết kế sơ đồ đường dẫn, metadata, quyền đọc và danh tính workload.
-4. Tránh hardcode secret trong code, environment/CLI/logs, image hoặc test fixtures.
-5. Truy xuất đúng **byte[] secret** và dùng `javax.crypto.Mac` an toàn trong Java 17+.
-6. Chọn hành vi cache/reload khi Vault unavailable và cách fail closed.
-7. Triển khai rotation, overlap, `VERIFY_ONLY`, revoke, audit và rollback có kiểm soát.
-8. Thiết kế test cho wrong-key, stale credential, proxy/gateway, replay và quyền truy cập.
-9. Phân biệt **lấy secret từ Vault** với **xác thực request bằng HMAC** và **phân quyền nghiệp vụ**.
+1. Explain when to use **HashiCorp Vault KV v2** to store an HMAC shared secret.
+2. Distinguish a Vault token, Vault secret, KV **record version**, and HMAC **credential/key version**.
+3. Design path schemas, metadata, read permissions, and workload identities.
+4. Avoid hardcoding secrets in code, environment/CLI/logs, images, or test fixtures.
+5. Retrieve exact **`byte[]` secrets** and safely use `javax.crypto.Mac` in Java 17+.
+6. Choose cache/reload behavior when Vault is unavailable and how to fail closed.
+7. Implement rotation, overlap, `VERIFY_ONLY`, revocation, auditing, and controlled rollback.
+8. Design tests for wrong-key, stale credential, proxy/gateway, replay, and access control.
+9. Distinguish **fetching secrets from Vault** from **HMAC request authentication** and **business authorization**.
 
-## 2. Vault là gì trong mô hình HTTP HMAC?
+## 2. What Is Vault in the HTTP HMAC Model?
 
-Trong ví dụ, **HashiCorp Vault** là một hệ thống quản lý secrets với cơ chế xác thực workload, policy truy cập, audit và các secrets engines. Một cách dùng đơn giản là cất **shared key của từng client** trong **KV v2 secrets engine**.
+In this example, **HashiCorp Vault** is a secrets management system providing workload authentication, access policies, auditing, and secrets engines. One straightforward usage is storing **each client's shared key** in the **KV v2 secrets engine**.
 
 ```mermaid
 flowchart LR
-    C["Client SDK\nGiữ secret qua kênh cấp phát an toàn"] -->|HTTPS request + keyId, timestamp, nonce, HMAC tag| G["API Gateway"]
+    C["Client SDK\nHolds secret via secure provisioning channel"] -->|HTTPS request + keyId, timestamp, nonce, HMAC tag| G["API Gateway"]
     G --> V["HMAC verifier"]
     V -->|Workload identity + Vault policy| KV["Vault KV v2\nCredential secret records"]
     V -->|Atomic claim| R["Shared replay store"]
@@ -49,79 +49,79 @@ flowchart LR
     KV -.-> OPS["Secret administrators\nRotation / revoke / audit"]
 ```
 
-Luồng điển hình:
+Typical flow:
 
-1. Tổ chức tạo credential riêng cho client/principal, gồm **key ID công khai** và **secret byte[] ngẫu nhiên**.
-2. Secret phía verifier được lưu trong Vault, truy cập chỉ qua danh tính workload/service.
-3. Client nhận secret qua **quy trình cấp credential bảo mật riêng**. Vault nội bộ của server **không tự động cung cấp secret cho client bên ngoài**.
-4. Client hoàn thiện method/URI/headers/body, sinh timestamp/nonce và tính HMAC.
-5. Verifier tra key ID trong registry đáng tin; lấy đúng secret (từ Vault hoặc cache theo policy), dựng lại canonical request và so tag.
-6. Sau HMAC đúng, verifier kiểm timestamp, claim nonce nguyên tử và gán principal đã xác thực.
-7. Business handler **vẫn phải kiểm authorization** với principal/action/resource.
+1. The organization creates a dedicated credential per client/principal, consisting of a **public key ID** and **random `byte[]` secret**.
+2. The server-side secret is stored in Vault, accessible only via workload/service identity.
+3. The client receives the secret through a **separate secure credential provisioning workflow**. The server's internal Vault **does not automatically deliver secrets to external clients**.
+4. The client prepares the method/URI/headers/body, generates a timestamp/nonce, and computes the HMAC.
+5. The verifier looks up the key ID in a trusted registry; retrieves the right secret (from Vault or policy-compliant cache), reconstructs the canonical request, and compares tags.
+6. After the HMAC matches, the verifier checks the timestamp, atomically claims the nonce, and assigns the authenticated principal.
+7. The business handler **still must check authorization** for the principal/action/resource.
 
-**Phân biệt nơi lưu và giao thức:** Vault không quy định ký path hay query theo cách nào; tất cả canonicalization và wire-format nằm trong **HMAC signing contract của API**.
+**Distinguishing storage from protocol:** Vault does not dictate how paths or queries are signed; all canonicalization and wire formats live in the **API's HMAC signing contract**.
 
-## 3. Những từ khóa dễ nhầm: secret, token, key ID, version, lease
+## 3. Easily Confused Terms: Secret, Token, Key ID, Version, Lease
 
-| Thuật ngữ | Ý nghĩa | Điều không nên suy diễn |
+| Term | Meaning | What not to assume |
 | --- | --- | --- |
-| **HMAC shared secret** | Bytes bí mật `K` để client và server ký/kiểm tag. | Không phải Vault token. |
-| **Key ID / credential ID** | Ví dụ `merchant-a-k2`, dùng tra khóa và principal. | Không phải secret; biết key ID không có quyền ký. |
-| **Vault token** | Bằng chứng xác thực để **workload gọi Vault API**, mang policies và thời hạn. | Không gửi Vault token trong HTTP HMAC request của khách hàng. |
-| **Vault auth method** | Kubernetes/JWT, AppRole hoặc phương pháp khác để lấy Vault token. | Không phải cách xác minh HMAC của API thanh toán. |
-| **KV mount** | Ví dụ mount `kv/` của KV v2. | Khác `hmac/merchant-a/...` là đường dẫn secret. |
-| **KV record version** | Số phiên bản do KV v2 quản lý khi cập nhật dữ liệu trên một path. | **Không** phải key version trong `X-Key-Id`; `version=7` của KV không có nghĩa client dùng `k7`. |
-| **Credential state** | `ACTIVE`, `VERIFY_ONLY`, `REVOKED` theo registry/policy của API. | Không tự đồng nhất với KV `created_time` hoặc `deletion_time`. |
-| **Vault token TTL/lease** | Thời hạn/khả năng renewal của token hoặc dynamic lease. | KV v2 static secret **không tự hết hạn theo token TTL**. |
-| **Replay nonce TTL** | Giữ nonce đến khi signed timestamp không còn hợp lệ. | Hoàn toàn khác secret rotation và Vault token TTL. |
+| **HMAC shared secret** | Secret bytes `K` used by client and server to sign/verify tags. | Not a Vault token. |
+| **Key ID / credential ID** | E.g., `merchant-a-k2`, used to look up the key and principal. | Not a secret; knowing the key ID grants no signing capability. |
+| **Vault token** | Authentication credential for a **workload calling the Vault API**, carrying policies and TTL. | Never send a Vault token in a customer's HTTP HMAC request. |
+| **Vault auth method** | Kubernetes/JWT, AppRole, or another method to obtain a Vault token. | Not how the payment API verifies HMACs. |
+| **KV mount** | E.g., mount `kv/` of KV v2. | Distinct from `hmac/merchant-a/...`, which is the secret path. |
+| **KV record version** | Version number managed by KV v2 when updating data at a path. | **Not** the key version in `X-Key-Id`; KV `version=7` does not mean the client uses `k7`. |
+| **Credential state** | `ACTIVE`, `VERIFY_ONLY`, `REVOKED` per the API's registry/policy. | Not automatically equivalent to KV `created_time` or `deletion_time`. |
+| **Vault token TTL/lease** | Validity/renewal window of a token or dynamic lease. | KV v2 static secrets **do not automatically expire with token TTL**. |
+| **Replay nonce TTL** | Retains nonces until the signed timestamp is no longer valid. | Completely separate from secret rotation and Vault token TTL. |
 
-### Vault KV v2 có phải dynamic secret không?
+### Is Vault KV v2 a Dynamic Secret?
 
-**Không**, KV v2 là cơ chế lưu dữ liệu **được ghi sẵn và có phiên bản**. Nó không tự sinh một khóa HMAC mới cho mỗi lần read, không tự thu hồi secret đã cấp ra phía client và không cung cấp lease riêng cho mỗi lần đọc static secret theo cách nhiều dynamic secrets engines làm.
+**No.** KV v2 is a **pre-written, versioned** data store. It does not auto-generate a new HMAC key on every read, does not automatically revoke secrets already delivered to clients, and does not issue a separate lease per static secret read the way dynamic secrets engines do.
 
-Nếu cần **lifecycle HMAC credential**, ứng dụng phải có quy trình tạo, cấp phát tới client, activate, rotate, retire/revoke và đồng bộ trạng thái verifier.
+If an **HMAC credential lifecycle** is needed, the application must implement workflows to create, provision to the client, activate, rotate, retire/revoke, and synchronize verifier state.
 
-## 4. Chọn Vault KV v2 hay Transit?
+## 4. Choosing Vault KV v2 or Transit?
 
-| Phương án | Cách làm | Phù hợp khi nào | Điều cần cẩn thận |
+| Option | How it works | When suitable | What to watch out for |
 | --- | --- | --- | --- |
-| **KV v2 + HMAC trong Java** | Vault chứa shared key; verifier lấy **secret bytes** rồi dùng `Mac` trong JVM. | Cần tương thích với client bên ngoài có cùng shared secret và tự ký. | Secret đi ra khỏi Vault và hiện diện trong memory của workload; cần bảo vệ memory, file, cache và access. |
-| **Vault Transit engine** | Một số thao tác mật mã có thể được yêu cầu thực hiện bởi Transit theo key/policy tương ứng. | Tổ chức muốn giảm việc xuất key material khỏi môi trường quản lý khóa và chấp nhận thêm RPC/latency theo thiết kế. | Không mặc nhiên thay thế được giao thức HMAC shared-secret với client bên ngoài; phải kiểm loại key, tính năng HMAC/verify và cách cấp key cho client. |
-| **HSM/KMS qua giải pháp thích hợp** | Key handle hoặc ký/xác minh qua dịch vụ mật mã. | Có yêu cầu phần cứng, audit/segregation hoặc compliance đặc biệt. | Cần đảm bảo giao thức, throughput và khả năng shared-secret interoperability. |
+| **KV v2 + HMAC in Java** | Vault holds the shared key; verifier fetches **secret bytes** and uses `Mac` in the JVM. | Need interoperability with external clients holding the same shared secret and signing locally. | Secret leaves Vault and resides in workload memory; must protect memory, files, caches, and access. |
+| **Vault Transit engine** | Certain cryptographic operations can be requested from Transit under an appropriate key/policy. | Organization wants to reduce exporting key material out of the key management boundary and accepts extra RPC/latency. | Does not automatically replace a shared-secret HMAC protocol with external clients; must verify key type, HMAC/verify support, and how keys are provisioned to clients. |
+| **HSM/KMS via suitable integration** | Key handle or sign/verify through a cryptographic service. | Hardware requirements, strict audit/segregation, or specific compliance mandates. | Must ensure protocol compatibility, throughput, and shared-secret interoperability. |
 
-**Bài này chọn KV v2** vì mục tiêu là thực hành **shared secret** được client và server cùng biết. Không được kết luận rằng “đưa secret vào Vault thì secret không bao giờ ra khỏi Vault”: với mô hình KV v2 + JCA, verifier phải tải khóa về bộ nhớ để kiểm HMAC.
+**This lesson chooses KV v2** because the goal is practicing **shared secrets** known to both client and server. Never conclude that “putting a secret in Vault means it never leaves Vault”: with KV v2 + JCA, the verifier must load the key into memory to verify the HMAC.
 
-## 5. Threat model cho Vault-backed HMAC authentication
+## 5. Threat Model for Vault-Backed HMAC Authentication
 
-### Tài sản cần bảo vệ
+### Assets to Protect
 
-- HMAC secret hiện hành và secret đang trong rotation overlap.
-- Vault token/workload authentication material.
+- Active HMAC secrets and secrets in rotation overlap.
+- Vault tokens / workload authentication material.
 - Credential registry: key ID → principal, tenant, status, signing version.
-- Dữ liệu canonical request, timestamps/nonce, transaction và authorization decisions.
-- Bản sao secret trong memory, agent template files, crash dumps, backups, CI/CD và logs.
+- Canonical request data, timestamps/nonces, transactions, and authorization decisions.
+- Copies of secrets in memory, agent template files, crash dumps, backups, CI/CD, and logs.
 
-### Các đường rò rỉ thường gặp
+### Common Leak Paths
 
-| Đường lộ | Ví dụ sai | Hậu quả | Kiểm soát chính |
+| Leak path | Bad example | Consequence | Primary control |
 | --- | --- | --- | --- |
-| Source code / Git | `private static final String SECRET = "real-key";` | Secret lan tới repo/fork/PR history. | Không commit secret; pre-commit/secret scanning; revoke khi đã lộ. |
-| Container image | `ENV HMAC_SECRET=...` trong Dockerfile. | Có thể lộ qua image config/layers/registry. | Inject lúc chạy, không bake trong image. |
-| CI logs / terminal | Lệnh CLI in raw secret, `set -x`. | Operator/CI viewer đọc secret. | Tránh command-line arguments; kiểm log redaction, tránh echo. |
-| HTTP log / error page | Log HMAC key bytes hoặc Vault response JSON. | Secret có thể bị truy hồi từ log. | Không log response chứa secrets; log metadata tối thiểu. |
-| Environment variable | `HMAC_SECRET` tồn tại trong process env. | Dễ bị dump bởi debug tooling, diagnostic hoặc người có quyền host. | Ưu tiên workload identity + file/agent hoặc API; nếu buộc dùng env, giảm quyền và lifetime. |
-| Shared filesystem | Agent template chứa secret nhưng permissions mở. | Pod/container khác đọc được. | File permissions, mount riêng, volume phù hợp, UID/GID và pod isolation. |
-| Vault token quyền quá rộng | `root` token hoặc wildcard `kv/data/*`. | Đọc nhiều credentials ngoài scope. | Policy least privilege; short-lived token, namespaces/scope. |
-| Credential alias / tenant confusion | Lookup key bằng tenant do caller tự khai. | Cross-tenant signer/verification confusion. | Stable registry identity và ràng buộc key ID với principal, environment. |
-| Old secret vẫn hợp lệ vô hạn | Không revoke sau rotation. | Secret rò cũ vẫn ký request mới được. | Có thời hạn overlap, trạng thái key và emergency revoke. |
+| Source code / Git | `private static final String SECRET = "real-key";` | Secret spreads to repos/forks/PR history. | Never commit secrets; pre-commit/secret scanning; revoke if leaked. |
+| Container image | `ENV HMAC_SECRET=...` in Dockerfile. | Exposed via image config/layers/registry. | Inject at runtime, never bake into images. |
+| CI logs / terminal | CLI command prints raw secret, `set -x`. | Operators/CI viewers read the secret. | Avoid command-line arguments; verify log redaction, avoid echo. |
+| HTTP logs / error pages | Logging HMAC key bytes or Vault response JSON. | Secret recoverable from logs. | Never log responses containing secrets; log minimal metadata. |
+| Environment variables | `HMAC_SECRET` lives in process env. | Easily dumped by debug tooling, diagnostics, or host-privileged users. | Prefer workload identity + file/agent or API; if env is unavoidable, minimize privileges and lifetime. |
+| Shared filesystem | Agent template contains secret with open permissions. | Other pods/containers can read it. | Strict file permissions, dedicated mounts, appropriate volumes, UID/GID and pod isolation. |
+| Over-broad Vault token | `root` token or wildcard `kv/data/*`. | Reads out-of-scope credentials. | Least-privilege policies; short-lived tokens, namespaces/scopes. |
+| Credential alias / tenant confusion | Looking up key by caller-claimed tenant. | Cross-tenant signer/verification confusion. | Stable registry identity and binding key ID to principal and environment. |
+| Old secret valid indefinitely | Never revoking after rotation. | Old leaked secret can still sign new requests. | Bounded overlap, key states, and emergency revocation. |
 
-**Đừng nhầm:** Attacker chỉ biết `keyId`, nonce hoặc signature cũ **chưa** có shared secret. Nhưng kẻ **đọc được shared secret** có thể tạo tag hợp lệ, vì vậy scope/rotation/revoke quan trọng ngang cách tính HMAC.
+**Do not confuse:** an attacker who only knows `keyId`, a nonce, or an old signature **does not** have the shared secret. Yet someone who **reads the shared secret** can forge valid tags, making scoping, rotation, and revocation just as critical as how the HMAC is computed.
 
-## 6. Tạo HMAC secret đúng cách
+## 6. Generating HMAC Secrets Properly
 
-### 6.1. Độ ngẫu nhiên và entropy
+### 6.1. Randomness and Entropy
 
-Một lựa chọn hợp lý cho HmacSHA256 là **32 byte sinh ngẫu nhiên bằng CSPRNG**, tương đương 256 bit entropy nếu nguồn ngẫu nhiên tốt. `HmacSHA256` có thể dùng các độ dài khóa khác, nhưng một contract phải đặt policy **tối thiểu** rõ; không nên dùng mật khẩu hoặc string con người tự nghĩ ra.
+A sensible choice for HmacSHA256 is **32 random bytes generated by a CSPRNG**, equivalent to 256 bits of entropy given a sound randomness source. `HmacSHA256` can accept other key lengths, but a contract should define a clear **minimum** policy; never use passwords or human-chosen strings.
 
 Java 17:
 
@@ -133,12 +133,12 @@ SecureRandom random = new SecureRandom();
 byte[] secret = new byte[32];
 random.nextBytes(secret);
 
-// Chỉ minh họa chuyển đổi; KHÔNG print hay log secretEncoded.
-// Lưu Base64 string vào Vault qua kênh provisioning đã bảo vệ.
+// Illustrates conversion only; NEVER print or log secretEncoded.
+// Store Base64 string in Vault over a protected provisioning channel.
 String secretEncoded = Base64.getEncoder().encodeToString(secret);
 ```
 
-**Không** dùng:
+**Do not** use:
 
 ```java
 byte[] badKey = "merchant-123-secret".getBytes(StandardCharsets.UTF_8);
@@ -146,11 +146,11 @@ byte[] badKey2 = String.valueOf(System.currentTimeMillis())
         .getBytes(StandardCharsets.UTF_8);
 ```
 
-Các chuỗi như trên có entropy thấp/dễ suy đoán. Khi sinh secret trong môi trường thật, provisioning job phải có quyền rất hẹp, đường truyền mã hóa và quy trình cấp credential cho client riêng.
+Strings like these have low entropy / are predictable. When generating secrets in a real environment, the provisioning job must have tightly scoped permissions, encrypted transport, and a separate client credential delivery workflow.
 
-### 6.2. Thống nhất **bytes**, không chỉ chuỗi
+### 6.2. Agree on **Bytes**, Not Just Strings
 
-Giả sử Vault chứa:
+Suppose Vault contains:
 
 ```json
 {
@@ -158,31 +158,31 @@ Giả sử Vault chứa:
 }
 ```
 
-**Đúng:**
+**Correct:**
 
 ```java
 byte[] secretBytes = Base64.getDecoder().decode(secretBase64);
 mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"));
 ```
 
-**Sai:**
+**Wrong:**
 
 ```java
 byte[] wrong = secretBase64.getBytes(StandardCharsets.UTF_8);
 mac.init(new SecretKeySpec(wrong, "HmacSHA256"));
 ```
 
-Sai ở đây là dùng **các ký tự Base64** làm key thay vì decode về 32 byte gốc. Client và verifier sẽ tính hai HMAC khác nhau dù tưởng cùng “secret”.
+The bug here is using **the Base64 characters** as the key instead of decoding back to the original 32 bytes. The client and verifier will compute two different HMACs while thinking they share the same “secret.”
 
-### 6.3. Có nên log/print Base64 secret?
+### 6.3. Should Base64 Secrets Be Logged or Printed?
 
-**Không.** Base64 chỉ là **encoding**, không phải encryption hay hash. Ai có chuỗi Base64 có thể decode lấy secret nguyên vẹn. Trong tài liệu, mọi secret “thật” phải được thay bằng placeholder hoặc **public test key** không dùng ngoài môi trường kiểm thử.
+**No.** Base64 is only an **encoding**, not encryption or a hash. Anyone with the Base64 string can decode it to recover the exact secret. In documentation, every “real” secret must be replaced with placeholders or **public test keys** never used outside testing.
 
-## 7. Thiết kế đường dẫn KV v2 và metadata
+## 7. Designing KV v2 Paths and Metadata
 
-Giả sử mount KV v2 tên `kv` và tổ chức có môi trường `prod`, service `payments`, credential `merchant-a-k2`.
+Suppose the KV v2 mount is named `kv` and the organization has environment `prod`, service `payments`, and credential `merchant-a-k2`.
 
-Một bố cục dễ phân quyền:
+An authorization-friendly layout:
 
 ```text
 KV mount: kv/
@@ -197,11 +197,11 @@ HTTP API metadata path:
   /v1/kv/metadata/services/prod/payments/hmac/merchant-a-k2
 ```
 
-**Không nhầm `data/` với một phần tên credential.** Đây là đoạn đường dẫn API của **KV v2**. Nếu mount tên `secret` thay vì `kv`, thay đúng mount trong API/policy. KV v1 có đường dẫn/response khác; đừng copy KV v2 code vào v1.
+**Do not confuse `data/` with part of the credential name.** It is a **KV v2** API path segment. If the mount is named `secret` instead of `kv`, substitute the mount name in APIs/policies. KV v1 uses different paths/responses; never copy KV v2 code onto v1.
 
-### 7.1. Một record Vault minh họa
+### 7.1. An Illustrative Vault Record
 
-Giá trị logic được lưu ở path `services/prod/payments/hmac/merchant-a-k2`:
+The logical value stored at path `services/prod/payments/hmac/merchant-a-k2`:
 
 ```json
 {
@@ -216,18 +216,18 @@ Giá trị logic được lưu ở path `services/prod/payments/hmac/merchant-a-
 }
 ```
 
-**Không** coi `principal_id` hay `state` do client đưa lên là nguồn tin cậy; chúng phải đến từ **registry/secret record có quyền ghi được kiểm soát**.
+**Never** treat a client-supplied `principal_id` or `state` as trusted; they must come from a **write-controlled registry/secret record**.
 
-Có thể tách:
+You can split:
 
-- **Credential registry** (DB hoặc control plane): key ID → stable credential ID, principal/tenant, state, contract version, path tham chiếu.
-- **Vault KV**: key material + metadata tối thiểu để so cross-check.
+- **Credential registry** (DB or control plane): key ID → stable credential ID, principal/tenant, state, contract version, referenced path.
+- **Vault KV**: key material + minimal metadata for cross-checking.
 
-Tách này cho phép cập nhật `REVOKED` ngay tại registry mà không bắt mỗi request phải gọi Vault. Đổi lại cần xử lý **tính nhất quán** và phân phối revoke state giữa các verifier.
+This separation allows marking `REVOKED` immediately in the registry without forcing every request to call Vault. In return, you must handle **consistency** and distribute revocation state across verifiers.
 
-### 7.2. Payload của Vault KV v2 có hai lớp `data`
+### 7.2. Vault KV v2 Payload Has Two `data` Layers
 
-Một read response được giản lược:
+A simplified read response:
 
 ```json
 {
@@ -248,44 +248,44 @@ Một read response được giản lược:
 }
 ```
 
-Ứng dụng đọc secret ở **`root.data.data.secret_b64`**. KV version ở **`root.data.metadata.version`**.
+The application reads the secret at **`root.data.data.secret_b64`**. The KV version is at **`root.data.metadata.version`**.
 
-**Đặc biệt quan trọng:** KV `version=4` **không có nghĩa** HMAC client đang dùng `merchant-a-k4`. Nếu bạn ghi đè secret mới tại cùng path của k2, phiên bản KV tăng lên, nhưng client k2 có thể vẫn đang dùng secret cũ. Để rotation an toàn, cách đơn giản là **tạo path và key ID mới** cho k3, sau đó overlap và revoke k2; không thay secret âm thầm sau key ID cũ.
+**Crucial point:** KV `version=4` **does not mean** the HMAC client is using `merchant-a-k4`. If you overwrite a new secret at k2's same path, the KV version increments, while client k2 may still be using the old secret. For safe rotation, the simple rule is to **create a new path and key ID** for k3, then overlap and revoke k2; never silently swap secrets behind an old key ID.
 
-### 7.3. KV version, delete và destroy
+### 7.3. KV Versions, Delete, and Destroy
 
-KV v2 có khái niệm version của bản ghi, soft delete/undelete và destroy theo API. Một version cũ có thể tồn tại theo retention của engine, nhưng:
+KV v2 has record versions, soft delete/undelete, and destroy APIs. Old versions may persist per engine retention, but:
 
-- **“Có version trong Vault” không đồng nghĩa credential được chấp nhận để ký HMAC.**
-- Verifier không nên tự thử các KV versions cũ để tìm một tag khớp.
-- Xóa/destroy một version ảnh hưởng khả năng recovery/forensics; cần quy trình riêng, không làm tuỳ tiện.
-- Việc xóa secret khỏi Vault **không xóa bản sao** đã cấp cho client hoặc đã cache trong JVM; muốn vô hiệu hóa khả năng ký phải thực thi credential **REVOKED** trong verifier policy.
+- **“A version exists in Vault” does not mean the credential is accepted for HMAC signing.**
+- The verifier should never automatically try old KV versions looking for a matching tag.
+- Deleting/destroying a version impacts recovery/forensics; follow a formal process, never ad hoc.
+- Deleting a secret from Vault **does not delete copies** already issued to clients or cached in the JVM; to disable signing capability, enforce credential **REVOKED** in verifier policy.
 
-## 8. Vault ACL: dùng least privilege theo workload
+## 8. Vault ACLs: Enforcing Least Privilege by Workload
 
-Service verifier chỉ cần **đọc đúng secrets** thuộc service/environment của nó. Nó không cần quyền tạo, sửa, xóa hoặc liệt kê toàn mount.
+A verifier service only needs to **read the exact secrets** belonging to its service/environment. It does not need permission to create, modify, delete, or list the entire mount.
 
-Ví dụ HCL policy minh họa:
+Illustrative HCL policy:
 
 ```hcl
 # Vault KV v2 mount: kv
-# Phân quyền đọc một credential cụ thể.
+# Grants read access to one specific credential.
 path "kv/data/services/prod/payments/hmac/merchant-a-k2" {
   capabilities = ["read"]
 }
 ```
 
-Một policy có thể cho phép nhiều credentials của service, nhưng phải suy xét blast radius:
+A policy may cover multiple credentials of a service, but assess blast radius:
 
 ```hcl
-# Rộng hơn ví dụ 1-key: phù hợp CHỈ khi service
-# thực sự phải verify tất cả credentials trong path này.
+# Broader than the 1-key example: appropriate ONLY if the service
+# genuinely must verify all credentials under this path.
 path "kv/data/services/prod/payments/hmac/*" {
   capabilities = ["read"]
 }
 ```
 
-**Tránh**:
+**Avoid**:
 
 ```hcl
 path "kv/*" {
@@ -293,33 +293,33 @@ path "kv/*" {
 }
 ```
 
-Một backend verifier bị xâm nhập với wildcard toàn bộ mount có thể đọc secrets của những services/tenants khác. **Mức least privilege thực tế** phụ thuộc mô hình multi-tenant và số credentials; có thể chọn Vault namespace/mount riêng, service-specific roles hoặc cách chia secrets không để workload đọc xuyên tenant.
+A compromised verifier backend with a mount-wide wildcard can read secrets of other services/tenants. **Practical least privilege** depends on your multi-tenant model and credential count; consider separate Vault namespaces/mounts, service-specific roles, or partitioning secrets so workloads cannot read across tenants.
 
-### 8.1. `data/` và `metadata/` có policy khác nhau
+### 8.1. `data/` and `metadata/` Have Different Policies
 
-Trong KV v2:
+In KV v2:
 
-- Đọc **giá trị secret** qua path `kv/data/<logical-path>` cần `read` ở path đó.
-- List/version/metadata operations dùng path `kv/metadata/<logical-path>` và permissions khác tùy thao tác.
-- Không cấp `list` trên metadata chỉ để code đọc secret nếu không cần.
-- Quyền operator/credential provisioner để `create/update` nên được tách khỏi quyền **read-only** của verifier.
+- Reading **secret values** via `kv/data/<logical-path>` requires `read` on that path.
+- List/version/metadata operations use `kv/metadata/<logical-path>` with separate permissions per operation.
+- Do not grant `list` on metadata just for code to read a secret if unnecessary.
+- Operator/credential-provisioner `create/update` permissions should be separated from the verifier's **read-only** permissions.
 
-### 8.2. Vault token không phải một secret HMAC của khách hàng
+### 8.2. A Vault Token Is Not a Customer HMAC Secret
 
-Service có thể nhận **Vault token** thông qua workload identity. Token đó dùng để xác thực tới **Vault**. Không bao giờ:
+A service may obtain a **Vault token** via workload identity. That token is used to authenticate to **Vault**. Never:
 
-- Gửi `X-Vault-Token` hoặc token nội bộ tới client HTTP HMAC.
-- Lấy Vault token làm HMAC key cho khách hàng.
-- Lưu root token vào Docker image, `application.yml` hoặc source code.
-- Gửi token trong URL/query hoặc ghi vào access log.
+- Send `X-Vault-Token` or internal tokens to HTTP HMAC clients.
+- Use a Vault token as a customer's HMAC key.
+- Store a root token in a Docker image, `application.yml`, or source code.
+- Send tokens in URLs/queries or write them into access logs.
 
-Token phải có **policy tối thiểu, thời hạn giới hạn và cơ chế renewal/re-authentication**. Nếu token hết hạn, ứng dụng phải xử lý rõ trạng thái Vault access; không tự bypass HMAC verification.
+Tokens must carry **minimal policies, bounded lifetimes, and renewal/re-authentication**. If a token expires, the application must explicitly handle the Vault access failure; never bypass HMAC verification.
 
-## 9. Xác thực workload vào Vault: Kubernetes, AppRole và Agent
+## 9. Workload Authentication to Vault: Kubernetes, AppRole, and Agent
 
-### 9.1. Kubernetes auth: gắn policy với ServiceAccount
+### 9.1. Kubernetes Auth: Binding Policies to a ServiceAccount
 
-Trong Kubernetes, một workload có thể dùng **service account JWT phù hợp cấu hình** để thực hiện Vault Kubernetes auth, đổi lấy Vault token được bound với role/policies.
+In Kubernetes, a workload can use a **properly configured service account JWT** to perform Vault Kubernetes auth and exchange it for a Vault token bound to a role/policies.
 
 ```mermaid
 sequenceDiagram
@@ -327,76 +327,76 @@ sequenceDiagram
     participant SA as Kubernetes ServiceAccount token
     participant V as Vault Auth
     participant KV as Vault KV v2
-    P->>SA: Lấy projected service-account JWT
+    P->>SA: Read projected service-account JWT
     P->>V: Login auth/kubernetes/login + role + JWT
-    V->>V: Xác minh JWT, namespace, SA, audience, role
+    V->>V: Verify JWT, namespace, SA, audience, role
     V-->>P: Short-lived scoped Vault token
-    P->>KV: GET kv/data/... với token
+    P->>KV: GET kv/data/... with token
     KV-->>P: Secret record + KV metadata
     P->>P: Validate metadata, decode secret_b64
 ```
 
-Cấu hình role thường ràng buộc **service account name**, **namespace**, policies, audiences và TTL theo môi trường/phiên bản Vault. Không tạo role cho mọi service account toàn cluster và không dùng service account token của Pod A ở môi trường B.
+Role configuration typically binds **service account name**, **namespace**, policies, audiences, and TTL according to environment and Vault version. Never create a role for every service account cluster-wide, and never use Pod A's service account token in environment B.
 
-Vault có thể hỗ trợ những auth methods khác như JWT/OIDC, cloud IAM, cert hoặc AppRole. Chọn phương pháp tin cậy với identity platform; tránh bootstrap bằng long-lived token trong config.
+Vault supports other auth methods such as JWT/OIDC, cloud IAM, certificates, or AppRole. Choose a method grounded in your identity platform; avoid bootstrapping with long-lived tokens in config.
 
-### 9.2. AppRole: bootstrap có kiểm soát
+### 9.2. AppRole: Controlled Bootstrapping
 
-AppRole sử dụng `role_id` và `secret_id` để login. `role_id` không nên coi là toàn bộ credential; `secret_id` là thông tin nhạy cảm.
+AppRole uses `role_id` and `secret_id` to log in. `role_id` should not be treated as the entire credential; `secret_id` is sensitive.
 
-Thực hành an toàn:
+Safe practices:
 
-- Gắn quyền tạo/lấy secret ID với provisioner đáng tin, không phát tán qua source/config.
-- Cân nhắc `response wrapping` khi chuyển secret ID theo workflow phù hợp.
-- Thiết lập lifetime/usage limits, token policies và rotation/revoke.
-- Không lưu `secret_id` lâu dài vào log hoặc môi trường mở.
+- Restrict `secret_id` creation/retrieval permissions to a trusted provisioner, never distribute it in source/config.
+- Consider `response wrapping` when delivering `secret_id` in appropriate workflows.
+- Set lifetime/usage limits, token policies, and rotation/revocation.
+- Never store long-lived `secret_id`s in logs or open environments.
 
-**Không hardcode role_id + secret_id cùng trong source**: làm vậy chỉ chuyển vị trí credential từ HMAC secret sang Vault bootstrap secret.
+**Never hardcode `role_id` + `secret_id` together in source**: doing so merely shifts the credential from the HMAC secret to the Vault bootstrap secret.
 
-### 9.3. Vault Agent / Injector: giảm logic auth trong Java
+### 9.3. Vault Agent / Injector: Reducing Auth Logic in Java
 
-Một cách triển khai là Vault Agent auto-auth và render template ra file trong volume chỉ service được đọc. Verifier lấy secret từ file đó, giảm việc tự quản Vault token/renewal trong Java.
+One deployment pattern uses Vault Agent auto-auth to render a template to a file in a volume readable only by the service. The verifier reads the secret from that file, reducing custom Vault token/renewal handling in Java.
 
-Nhưng cần xem xét:
+However, consider:
 
-- File chứa plaintext secret, không có nghĩa an toàn chỉ vì do Agent tạo.
-- Dùng volume/mount phù hợp (ưu tiên ephemeral khi có thể), UID/GID/permissions và workload isolation.
-- Khi Agent cập nhật file, **JVM phải có cơ chế reload**; không giả định secret tự đổi trong một `byte[]` đã cache.
-- Đọc atomically (tránh nửa file khi template được ghi), validate dữ liệu và version trước khi publish.
-- Không log rendered template hoặc đưa file vào backup/container artifact.
-- Nếu Agent bị lỗi hoặc file stale, có policy rõ: dùng cache còn hợp lệ hay **fail closed**.
+- The file contains a plaintext secret; it is not automatically safe just because Agent wrote it.
+- Use appropriate volumes/mounts (prefer ephemeral when possible), UID/GID/permissions, and workload isolation.
+- When Agent updates the file, **the JVM must reload it**; never assume a cached `byte[]` updates automatically.
+- Read atomically (avoid half-written files during template rendering), and validate data and version before publishing.
+- Never log rendered templates or include the file in backups/container artifacts.
+- If Agent fails or the file goes stale, have a clear policy: use valid cache within bounds or **fail closed**.
 
-### 9.4. Direct Vault API hay Agent?
+### 9.4. Direct Vault API or Agent?
 
-| Tiêu chí | Java trực tiếp gọi Vault HTTPS API | Vault Agent / sidecar |
+| Criterion | Java calling Vault HTTPS API directly | Vault Agent / sidecar |
 | --- | --- | --- |
-| Bootstrap Vault auth | Code/client xử lý token hoặc tích hợp identity. | Agent thường thực hiện auto-auth/renewal. |
-| Nơi secret xuất hiện | HTTP response và JVM memory. | Rendered file/proxy và JVM memory. |
-| Network/latency | Cần cache, timeout, client pooling; không gọi remote Vault mỗi verification nếu không cần. | Agent có thể hỗ trợ local template/cache; vẫn cần reload. |
-| Token exposure | App giữ Vault token nếu direct read. | Có thể giảm token handling trong app, phụ thuộc cấu hình Agent. |
-| Rotation | App refresh/reload theo policy. | Template update + app reload/hot swap. |
-| Availability | Vault outage ảnh hưởng refresh/load. | Agent/volume/refresh cũng có failure modes. |
-| Blast radius | Scope theo service identity/policy. | Tương tự, cần protect sidecar/token/cache volume. |
+| Vault auth bootstrap | Code/client manages token or integrates identity. | Agent typically handles auto-auth/renewal. |
+| Where secret appears | HTTP response and JVM memory. | Rendered file/proxy and JVM memory. |
+| Network/latency | Requires cache, timeouts, client pooling; avoid calling remote Vault on every verify if unnecessary. | Agent can aid local templating/caching; reload still required. |
+| Token exposure | App holds Vault token on direct reads. | Can reduce token handling in app, depending on Agent config. |
+| Rotation | App refreshes/reloads per policy. | Template update + app reload/hot swap. |
+| Availability | Vault outage affects refresh/load. | Agent/volume/refresh also have failure modes. |
+| Blast radius | Scoped by service identity/policy. | Similar; must protect sidecar/token/cache volume. |
 
-Không có lựa chọn nào **miễn rotation, authz hoặc replay check**.
+Neither choice **exempts you from rotation, authorization, or replay checks**.
 
-## 10. Thiết kế credential registry và secret lookup
+## 10. Designing the Credential Registry and Secret Lookup
 
-Verifier không được lấy **bất kỳ path Vault** nào từ một HTTP header không tin cậy:
+The verifier must not take **any Vault path** from an untrusted HTTP header:
 
 ```http
 X-Key-Id: ../../other-team/prod/root
 ```
 
-Nếu code làm:
+If code does:
 
 ```text
 vaultPath = "kv/data/" + request.header("X-Key-Id")
 ```
 
-thì caller có thể thao túng đường dẫn; đồng thời path traversal, percent-encoding và lookup liên tenant trở nên khó kiểm chứng. Dù Vault ACL vẫn là lớp phòng vệ, **không để request tự chọn secret path**.
+then the caller can manipulate the path; meanwhile path traversal, percent-encoding, and cross-tenant lookups become hard to verify. Even though Vault ACLs act as a defense layer, **never let the request choose the secret path**.
 
-### Mô hình an toàn hơn
+### A Safer Model
 
 ```text
 HTTP request keyId
@@ -415,25 +415,25 @@ Validate returned record belongs to expected credential
 Decode exactly 32 bytes HMAC key
 ```
 
-Ví dụ registry:
+Example registry:
 
-| keyId do client gửi | stableCredentialId | principal | state | Vault logical path |
+| Client-sent keyId | stableCredentialId | principal | state | Vault logical path |
 | --- | --- | --- | --- | --- |
 | `merchant-a-k1` | `cred-A-1` | `merchant-A` | `VERIFY_ONLY` | `services/prod/payments/hmac/merchant-a-k1` |
 | `merchant-a-k2` | `cred-A-2` | `merchant-A` | `ACTIVE` | `services/prod/payments/hmac/merchant-a-k2` |
 | `merchant-b-k1` | `cred-B-1` | `merchant-B` | `REVOKED` | `services/prod/payments/hmac/merchant-b-k1` |
 
-**Không dựa vào `keyId` để tự khẳng định principal trước HMAC.** Registry xác định danh tính dự kiến; sau khi HMAC tag khớp với secret và credential state hợp lệ mới coi principal được xác thực.
+**Do not rely on `keyId` to assert a principal before HMAC.** The registry identifies the expected identity; only after the HMAC tag matches the secret and the credential state is valid is the principal considered authenticated.
 
-### Có cần đọc metadata mỗi request?
+### Should Metadata Be Read on Every Request?
 
-Không nhất thiết. Truy cập Vault trên mọi request có thể tăng latency, tải và phụ thuộc availability. Thiết kế thường dùng **immutable credential snapshots được nạp/cache có hạn**, nhưng phải có cơ chế đẩy/refresh trạng thái **REVOKED** đủ nhanh theo threat model.
+Not necessarily. Accessing Vault on every request increases latency, load, and availability dependency. Designs typically use **bounded loaded/cached immutable credential snapshots**, paired with a mechanism to push/refresh **`REVOKED`** state quickly enough for the threat model.
 
-**Nếu secret đã bị revoke nhưng cache vẫn cho dùng tới khi hết TTL**, đó là một khoảng rủi ro bảo mật phải được đo và chấp thuận hoặc loại bỏ bằng control plane/revocation mechanism phù hợp.
+**If a secret is revoked yet the cache keeps allowing it until TTL expires**, that is a security exposure window that must be measured and accepted or eliminated via an appropriate control-plane/revocation mechanism.
 
-## 11. Vault KV v2 HTTP API: phản hồi, version và lỗi
+## 11. Vault KV v2 HTTP API: Responses, Versions, and Errors
 
-### Đường dẫn read
+### Read Path
 
 ```text
 GET https://vault.internal.example/v1/kv/data/services/prod/payments/hmac/merchant-a-k2
@@ -441,35 +441,35 @@ X-Vault-Token: <SHORT_LIVED_WORKLOAD_TOKEN>
 Accept: application/json
 ```
 
-Ví dụ này **chỉ mô tả cấu trúc request nội bộ**, không phải gọi API ở môi trường thật; `vault.internal.example` và token là placeholders. Vault API giao tiếp qua TLS và phải xác minh certificate/hostname đúng. Không gửi token tới hostname khác hoặc qua redirect.
+This example **only describes the internal request structure**, not a real environment API call; `vault.internal.example` and the token are placeholders. The Vault API communicates over TLS and must verify certificates/hostnames properly. Never send tokens to another hostname or across redirects.
 
-Đối với KV v2:
+For KV v2:
 
-- `data.data`: payload do application lưu.
-- `data.metadata.version`: KV version metadata của payload đọc được.
-- Path `metadata/` là API riêng để quản lý/list metadata.
-- Token renew/expiry là lifecycle khác với secret rotation.
+- `data.data`: application-stored payload.
+- `data.metadata.version`: KV metadata version of the read payload.
+- Path `metadata/` is a separate API for managing/listing metadata.
+- Token renewal/expiry is a separate lifecycle from secret rotation.
 
-### Các lỗi cần phân loại
+### Errors to Classify
 
-| Kết quả truy xuất | Ý nghĩa có thể xảy ra | Hành vi an toàn |
+| Fetch result | Possible meaning | Safe behavior |
 | --- | --- | --- |
-| `200` đúng schema | Record tồn tại và đọc được. | Validate mọi field, provenance, state, decode secret. |
-| `403` | Workload token thiếu policy hoặc auth không hợp lệ. | Không fallback sang root token; alert cấu hình, fail closed nếu không có cache được phép. |
-| `404` | Path/version không tồn tại, đã delete hoặc lookup sai. | Không thử wildcard secret khác; treat credential unavailable/not found theo policy. |
-| `429` / rate limiting | Vault đang từ chối/quá tải. | Backoff/circuit-breaker; không bypass xác thực. |
-| `5xx`, connection failure, TLS failure | Vault không khả dụng hoặc kết nối không tin cậy. | Fail closed nếu không có cached credential hợp lệ được policy cho phép. |
-| JSON sai hoặc thiếu `data.data.secret_b64` | Không tương thích schema, dữ liệu hỏng. | Fail closed, không chấp nhận placeholder/empty secret. |
-| KV version bị thay ngoài quy trình | Có thể overwrite/rollback ngoài ý muốn. | Alert; không âm thầm nhận secret mới dưới key ID cũ. |
-| KV record state khác registry | Registry/cache không nhất quán hoặc thao túng record. | Reject/alert cho tới khi xác định trạng thái đáng tin. |
+| `200` valid schema | Record exists and readable. | Validate all fields, provenance, state, decode secret. |
+| `403` | Workload token lacks policy or invalid auth. | Never fall back to root token; alert on config, fail closed if no permitted cache. |
+| `404` | Path/version does not exist, deleted, or wrong lookup. | Do not try other wildcard secrets; treat credential as unavailable/not found per policy. |
+| `429` / rate limiting | Vault is throttling/overloaded. | Backoff/circuit-breaker; never bypass authentication. |
+| `5xx`, connection failure, TLS failure | Vault unavailable or untrusted connection. | Fail closed unless a policy-permitted valid cached credential exists. |
+| Malformed JSON or missing `data.data.secret_b64` | Schema incompatibility, corrupted data. | Fail closed, never accept placeholder/empty secret. |
+| KV version changed out of band | Possible accidental overwrite/rollback. | Alert; never silently accept a new secret under an old key ID. |
+| KV record state differs from registry | Registry/cache inconsistency or record tampering. | Reject/alert until trusted state is determined. |
 
-**Không** log raw Vault response body khi xử lý lỗi; response có thể chứa secret nếu code debug nhầm.
+**Never** log the raw Vault response body when handling errors; the response could contain secrets if debug code misbehaves.
 
-## 12. Ví dụ Java 17+ đọc Vault KV v2 qua HTTPS
+## 12. Java 17+ Example Reading Vault KV v2 Over HTTPS
 
-JDK 17 có `java.net.http.HttpClient` nhưng **không tích hợp JSON parser chuẩn**. Để đọc Vault response đúng, ví dụ sau dùng Jackson `com.fasterxml.jackson.databind.ObjectMapper` **(phụ thuộc ngoài JDK, được nêu rõ)**. Đoạn code này là *integration sketch*, cần thêm Jackson dependency, vault config, workload token và test với Vault thật. Phần demo runnable JDK-only ở mục 16 không phụ thuộc Jackson.
+JDK 17 includes `java.net.http.HttpClient` but **does not include a standard JSON parser**. To parse Vault responses accurately, the following example uses Jackson `com.fasterxml.jackson.databind.ObjectMapper` **(an external dependency outside the JDK, explicitly noted)**. This code is an *integration sketch*, requiring the Jackson dependency, Vault config, workload token, and testing against a real Vault. The JDK-only runnable demo in Section 16 does not depend on Jackson.
 
-### 12.1. Adapter không dựng path từ giá trị raw của client
+### 12.1. Adapter Not Constructing Paths from Raw Client Values
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -490,7 +490,7 @@ public final class VaultKvV2Reader {
     private final VaultTokenSupplier tokenSupplier;
 
     public interface VaultTokenSupplier {
-        String currentToken(); // Token do workload auth/Agent cung cấp.
+        String currentToken(); // Token supplied by workload auth/Agent.
     }
 
     public VaultKvV2Reader(
@@ -517,8 +517,8 @@ public final class VaultKvV2Reader {
                 .build();
     }
 
-    // logicalPath đến từ registry cấu hình TIN CẬY.
-    // Client keyId chỉ được dùng tra registry, KHÔNG làm URL.
+    // logicalPath comes from a TRUSTED configured registry.
+    // Client keyId is ONLY used to query the registry, NEVER as a URL.
     public byte[] readKeyBytes(
             String logicalPath, String expectedCredentialId)
             throws IOException, InterruptedException {
@@ -585,39 +585,39 @@ public final class VaultKvV2Reader {
 }
 ```
 
-**Giải thích các giới hạn an toàn của đoạn code:**
+**Security limitations of this snippet:**
 
-- Cấu hình `vaultBase` phải lấy từ nguồn được phê duyệt, không cho Internet caller kiểm soát. Không tự tắt TLS certificate/hostname checks, không follow redirect có thể mang token sang nơi khác.
-- `tokenSupplier` là abstraction; **không** thực hiện Kubernetes/AppRole login trực tiếp bằng secret hardcode. Khi chạy thật có thể sử dụng Vault Agent/client library/workload auth được cấu hình phù hợp.
-- Đường dẫn `logicalPath` đến từ **trusted registry**, regex chỉ là lớp phòng vệ. Mã cố ý khóa service path cho ví dụ, không giải quyết Vault namespaces/mount khác.
-- Jackson `ObjectMapper` nằm ngoài JDK; phải đưa dependency và quản lý cập nhật bảo mật phù hợp. Mã **không chạy chỉ với `javac` không có Jackson**.
-- `HttpResponse.BodyHandlers.ofString()` và JSON tree tạm tạo `String` chứa encoded secret: Java không bảo đảm xóa sạch nó khỏi bộ nhớ. Không nên lưu response body lâu; cân nhắc secret material handling, heap dumps và threat model.
-- `secret_b64` là **Base64 chuẩn có padding** cho đúng 32 key bytes, nên grammar ví dụ là **43 ký tự alphabet + một `=`**, tổng 44. Không tự nhận raw text, Base64URL hoặc hex nếu không có contract/version khác.
-- Snippet chưa triển khai retry/backoff, Vault namespace header, metrics, tracing redaction, circuit breaker, caching, version pinning và schema tất cả metadata. Các tính năng này cần bổ sung trong production.
-- **Không gọi Vault trên mỗi request nếu latency/availability không phù hợp.** Có thể dùng immutable cache với chính sách expiry/rotation/revoke rõ ràng như mục sau.
+- `vaultBase` configuration must come from an approved source, never controlled by Internet callers. Never disable TLS certificate/hostname checks, and never follow redirects that could leak the token elsewhere.
+- `tokenSupplier` is an abstraction; **do not** perform Kubernetes/AppRole login directly using hardcoded secrets. In production, use Vault Agent/client library/properly configured workload auth.
+- `logicalPath` comes from a **trusted registry**, and the regex is merely defense in depth. The code intentionally locks the service path for the example and does not handle Vault namespaces or other mounts.
+- Jackson `ObjectMapper` is outside the JDK; you must include the dependency and manage security updates. The code **will not compile with `javac` alone without Jackson**.
+- `HttpResponse.BodyHandlers.ofString()` and the JSON tree temporarily create `String`s containing the encoded secret: Java does not guarantee wiping them from memory. Do not retain the response body long; evaluate secret material handling, heap dumps, and the threat model.
+- `secret_b64` is **standard padded Base64** for exactly 32 key bytes, so the example grammar is **43 alphabet chars + one `=`**, 44 total. Never auto-accept raw text, Base64URL, or hex without a separate contract/version.
+- The snippet does not implement retry/backoff, Vault namespace headers, metrics, tracing redaction, circuit breakers, caching, version pinning, or full metadata schemas. These must be added in production.
+- **Do not call Vault on every request if latency/availability does not allow it.** Use an immutable cache with explicit expiry/rotation/revocation policies as discussed next.
 
-### 12.2. Vì sao không trả `String` thay vì `byte[]`?
+### 12.2. Why Return `byte[]` Instead of `String`?
 
-`javax.crypto.Mac` nhận key bytes. Chuỗi Base64 chỉ là representation khi lưu. Trả `byte[]` tách rõ byte-level contract và tránh việc caller tự lặp lại sai lầm `getBytes(UTF_8)` trên encoded secret.
+`javax.crypto.Mac` takes key bytes. The Base64 string is only the storage representation. Returning `byte[]` makes the byte-level contract explicit and prevents callers from repeating the bug of calling `getBytes(UTF_8)` on the encoded secret.
 
-Dù `byte[]` có thể overwrite, Java/JCA/JIT/GC vẫn có thể tạo bản copy tạm; **đừng hứa xóa sạch bí mật khỏi memory**. Giảm lifetime, tránh copy không cần, bảo vệ heap dumps và quyền debug.
+Although `byte[]` can be overwritten, Java/JCA/JIT/GC may still create temporary copies; **never promise complete memory erasure**. Minimize lifetime, avoid unnecessary copies, and protect heap dumps and debug permissions.
 
-## 13. Cache và reload: an toàn quan trọng hơn tiết kiệm một lần gọi Vault
+## 13. Caching and Reloading: Security Matters More Than Saving One Vault Call
 
-Nên tránh request path:
+Avoid this request path:
 
 ```text
-Mỗi HTTP request từ Internet
-    → login Vault
+Every HTTP request from the Internet
+    → login to Vault
     → GET KV secret
     → HMAC verify
 ```
 
-Cách này tăng latency, vault load và độ phụ thuộc mạng. Nhưng cache không có thiết kế cũng nguy hiểm, vì **revoke/rotation có thể không có hiệu lực ngay**.
+This increases latency, Vault load, and network dependency. Yet poorly designed caching is also dangerous, because **revocations/rotations may not take effect immediately**.
 
-### 13.1. Một immutable snapshot có lifecycle rõ
+### 13.1. An Immutable Snapshot with Clear Lifecycle
 
-Một cached entry có thể chứa:
+A cached entry might contain:
 
 ```text
 credentialId
@@ -634,99 +634,99 @@ hardExpiry
 registryRevision
 ```
 
-**Nguyên tắc:**
+**Principles:**
 
-- Snapshot vừa load phải validate schema, key length, credential binding, state và policy.
-- Khi refresh thành công, **atomic swap** một snapshot mới; không cho threads nhìn dữ liệu nửa cũ nửa mới.
-- `hardExpiry` là deadline theo policy để ngừng sử dụng credential cache stale, không tự suy từ token TTL của Vault.
-- Nếu Vault tạm unavailable, chỉ được dùng cache khi **còn trong giới hạn cache hợp lệ đã thỏa thuận**, và vẫn phải kiểm credential revocation/status từ nguồn đáng tin theo policy.
-- Nếu cache đã expired hoặc credential revoked không thể xác định an toàn, **fail closed**, không tự chấp nhận signature vì Vault lỗi.
-- Không giữ secret của key revoked như một candidate để thử HMAC ngầm.
-- Cần có cách invalidation/rollout nhanh cho **emergency revoke**; nếu invalidate không thể đảm bảo, phải giảm cửa sổ cache hoặc dừng xử lý bảo mật nhạy cảm.
+- Newly loaded snapshots must validate schema, key length, credential binding, state, and policy.
+- On successful refresh, **atomically swap** in a new snapshot; never let threads observe half-old, half-new data.
+- `hardExpiry` is a policy deadline to stop using stale cached credentials, not derived from Vault's token TTL.
+- If Vault is temporarily unavailable, cached entries may be used only **within the agreed valid cache window**, and credential revocation/status must still be verified from a trusted source per policy.
+- If the cache has expired or credential revocation status cannot be safely determined, **fail closed**; never accept signatures just because Vault failed.
+- Never keep a revoked key's secret as a silent candidate to try HMAC against.
+- Have a fast invalidation/rollout path for **emergency revocation**; if invalidation cannot be guaranteed, shrink the cache window or halt sensitive security processing.
 
-### 13.2. Mẫu hành vi khi Vault unavailable
+### 13.2. Behavior Matrix When Vault Is Unavailable
 
-| Tình huống | Được phép làm gì? | Không được làm |
+| Scenario | What is allowed? | What is forbidden |
 | --- | --- | --- |
-| Cache còn hợp lệ, credential ACTIVE và revoke state đáng tin | Có thể verify bằng cached bytes theo policy. | Không ngầm kéo dài hardExpiry vô hạn. |
-| Không có cache cho key ID | Trả lỗi xác thực/hạ tầng theo policy, **không accept**. | Không thử key khác, không ký bằng default key. |
-| Cache quá hạn và Vault mất kết nối | Fail closed. | Không “tạm bỏ xác minh” hay fallback plaintext hardcoded. |
-| Vault trả record bị đổi schema/credential ID | Reject/alert, giữ phiên bản cache nếu policy rõ cho phép và không vượt hardExpiry. | Không bỏ metadata validation. |
-| Revoke khẩn | Từ chối key ngay theo registry/control plane có thẩm quyền; invalidate cache. | Không nhận HMAC bằng secret cũ chỉ vì cache còn. |
-| JWT/token Vault hết hạn | Agent/identity refresh; bảo vệ token. | Không sử dụng root token khẩn cấp trong runtime. |
+| Cache still valid, credential ACTIVE, and revocation state trusted | May verify with cached bytes per policy. | Never silently extend `hardExpiry` indefinitely. |
+| No cache entry for key ID | Return auth/infra error per policy, **do not accept**. | Do not try other keys, do not sign with default key. |
+| Cache expired and Vault unreachable | Fail closed. | Never “temporarily skip verification” or fall back to hardcoded plaintext. |
+| Vault returns record with changed schema/credential ID | Reject/alert, keep cached version only if policy explicitly allows and within `hardExpiry`. | Do not skip metadata validation. |
+| Emergency revoke | Reject key immediately per authoritative registry/control plane; invalidate cache. | Never accept HMAC with old secret just because cache hasn't expired. |
+| Vault JWT/token expired | Agent/identity refresh; protect token. | Never use an emergency root token at runtime. |
 
-### 13.3. Throttling và chống cache stampede
+### 13.3. Throttling and Cache Stampede Prevention
 
-Khi hàng nghìn requests cùng dùng key ID có cache miss:
+When thousands of requests hit a cache miss for the same key ID:
 
-- Dùng **single-flight** refresh cho cùng key, không tạo hàng nghìn Vault reads.
-- Bounded cache theo số credentials, có rate limit cho unknown key IDs để tránh enum/path enumeration.
-- **Negative cache** unknown key ID chỉ với TTL nhỏ và lý do rõ; không cache lỗi Vault 503 như “key không tồn tại”.
-- Monitor hit/miss, stale age, loading latency, unexpected record changes và Vault 403/429/5xx.
+- Use **single-flight** refresh per key rather than triggering thousands of Vault reads.
+- Bound the cache by credential count, and rate-limit unknown key IDs to prevent enumeration/path probing.
+- **Negative-cache** unknown key IDs only with a small TTL and clear reason; never cache Vault 503 errors as “key does not exist.”
+- Monitor hit/miss, stale age, loading latency, unexpected record changes, and Vault 403/429/5xx.
 
-## 14. Rotation: cấp key mới, overlap có giới hạn, revoke key cũ
+## 14. Rotation: Issuing a New Key, Bounded Overlap, Revoking the Old Key
 
-Đổi mật khẩu trong Vault **không** phải rotation đầy đủ của một shared HMAC credential. Vì cả client và server cùng dùng secret, **hai bên phải phối hợp**.
+Changing a password in Vault **is not** complete rotation of a shared HMAC credential. Because both client and server share the secret, **both parties must coordinate**.
 
-### Ví dụ lifecycle
+### Lifecycle Example
 
 ```text
 T0: merchant-a-k1 ACTIVE
-    Client ký bằng K1; verifier chấp nhận k1.
+    Client signs with K1; verifier accepts k1.
 
-T1: provisioning tạo merchant-a-k2 với K2 ngẫu nhiên mới
-    Vault lưu k2 ở path RIÊNG; registry gán principal merchant-A.
-    Trạng thái k2 có thể PREPARED (chưa được verifier nhận).
+T1: provisioning generates merchant-a-k2 with fresh random K2
+    Vault stores k2 at a SEPARATE path; registry assigns principal merchant-A.
+    k2 state may be PREPARED (not yet accepted by verifier).
 
-T2: cấp K2 cho client qua kênh bảo mật, thử signing fixtures
-    Verifier cho phép k2 verify theo chính sách rollout.
+T2: deliver K2 to client via secure channel, test signing fixtures
+    Verifier allows k2 verification per rollout policy.
 
-T3: client bắt đầu ký request mới bằng k2
-    k2 = ACTIVE; k1 = VERIFY_ONLY (overlap giới hạn).
+T3: client begins signing new requests with k2
+    k2 = ACTIVE; k1 = VERIFY_ONLY (bounded overlap).
 
-T4: kết thúc overlap đủ để request in-flight/drain + freshness
-    k1 = REVOKED; mọi HMAC mới dùng k1 đều bị từ chối.
+T4: overlap ends after in-flight/drain + freshness window
+    k1 = REVOKED; any new HMAC using k1 is rejected.
 
-T5: dọn key material/metadata cũ theo retention/audit policy
-    Không xóa trước khi chắc chắn không phá recovery/forensics.
+T5: clean up old key material/metadata per retention/audit policy
+    Do not delete before ensuring recovery/forensics are not broken.
 ```
 
-Trong bảng sau, **`VERIFY_ONLY`** nghĩa là *server có thể verify request còn hợp lệ theo policy*, **không** nghĩa client nên tiếp tục dùng key đó để ký request mới.
+In the following table, **`VERIFY_ONLY`** means *the server may verify remaining valid requests per policy*, **not** that the client should keep using that key to sign new requests.
 
-| Trạng thái | Client nên ký mới? | Server có thể verify? | Điều kiện |
+| State | Should client sign new? | Can server verify? | Condition |
 | --- | --- | --- | --- |
-| `PREPARED` | Không | Không hoặc giới hạn canary theo policy. | Secret đã tạo, chưa activate. |
-| `ACTIVE` | Có | Có | Key chưa hết hạn, principal/tenant và HMAC hợp lệ. |
-| `VERIFY_ONLY` | Không | Có trong overlap đã định nghĩa. | Timestamp/nonce vẫn phải đúng; không bỏ replay. |
-| `REVOKED` | Không | **Không** | Kể cả HMAC toán học vẫn khớp với secret cũ. |
-| `DESTROYED` | Không | Không | Material không còn sẵn, nhưng dữ liệu đã cấp ra vẫn có thể nằm ở client/cache. |
+| `PREPARED` | No | No, or restricted to canary per policy. | Secret created, not yet activated. |
+| `ACTIVE` | Yes | Yes | Key not expired, principal/tenant and HMAC valid. |
+| `VERIFY_ONLY` | No | Yes within defined overlap. | Timestamp/nonce must still pass; never skip replay checks. |
+| `REVOKED` | No | **No** | Even if HMAC mathematically matches the old secret. |
+| `DESTROYED` | No | No | Material no longer available, though distributed copies may remain on client/cache. |
 
-### 14.1. Kịch bản rotate nhanh khi nghi secret đã lộ
+### 14.1. Fast Rotation Scenario When Secret Leak Is Suspected
 
-**Không áp dụng overlap thông thường** khi có bằng chứng K1 bị đánh cắp. Phải cân nhắc:
+**Do not use normal overlap** when there is evidence K1 was stolen. Consider:
 
-1. Vô hiệu hóa K1 tại verifier policy ngay; đảm bảo invalidation tới mọi region/instance.
-2. Tạo K2 mới bằng CSPRNG, không tái sử dụng K1.
-3. Cấp K2 cho client qua quy trình được xác thực, theo dõi rollout.
-4. Giữ logs/audit đã được phân quyền để điều tra, không in secret.
-5. Kiểm request đã ký bằng K1 nhưng còn trong timestamp window theo chính sách incident; không chấp nhận chỉ vì `T` còn tươi.
-6. Đánh giá khả năng ảnh hưởng nghiệp vụ, idempotency và replay không thể ngăn người đã biết K1 tạo request mới trước revoke.
+1. Disable K1 in verifier policy immediately; ensure invalidation reaches all regions/instances.
+2. Generate fresh K2 via CSPRNG; never reuse K1.
+3. Deliver K2 to the client via an authenticated process and monitor rollout.
+4. Preserve authorized audit logs for investigation without printing secrets.
+5. Check requests signed with K1 still inside the timestamp window per incident policy; never accept merely because `T` is fresh.
+6. Assess business impact; idempotency and replay protection cannot stop someone who knows K1 from creating new requests prior to revocation.
 
-### 14.2. Vault KV version vs HMAC key version
+### 14.2. Vault KV Version vs. HMAC Key Version
 
-**Sai:** ghi đè `merchant-a-k1.secret_b64` bằng K2 rồi kỳ vọng cả hai client key version cùng dùng được nhờ Vault KV version history.
+**Wrong:** overwriting `merchant-a-k1.secret_b64` with K2 and expecting both client key versions to work via Vault KV version history.
 
-**Đúng hơn:** tách `merchant-a-k1` và `merchant-a-k2` thành credentials/path riêng, mỗi key ID chọn một secret cụ thể, hai trạng thái được điều khiển bằng registry. KV record version dùng để audit và phát hiện update ngoài quy trình, **không được verifier tự thử version 1..N**.
+**Better:** separate `merchant-a-k1` and `merchant-a-k2` into distinct credentials/paths, each key ID selecting a specific secret, with both states controlled by the registry. KV record versions serve auditing and detecting out-of-band updates — **the verifier must never iterate through versions 1..N**.
 
-### 14.3. Dùng KV CAS để hạn chế ghi đè nhầm
+### 14.3. Using KV CAS to Prevent Accidental Overwrites
 
-KV v2 hỗ trợ ý tưởng **Check-And-Set (CAS)** cho write và tùy chọn yêu cầu CAS theo cấu hình. Provisioning/migration tool nên dùng API chính thức với điều kiện version kỳ vọng để tránh hai operator cùng overwrite một record. Đây là thao tác **quản trị**, không phải bước verify HMAC của HTTP request.
+KV v2 supports **Check-And-Set (CAS)** for writes and optional CAS enforcement per configuration. Provisioning/migration tools should use official APIs with expected version conditions to prevent two operators from overwriting the same record concurrently. This is an **administrative** operation, not part of HTTP request HMAC verification.
 
-Tránh đưa secret thật vào lệnh `vault kv put ... secret_b64=<value>` trong terminal có thể lưu history/process arguments. Dùng đường provisioning bảo mật có kiểm soát và audit.
+Avoid passing real secrets in `vault kv put ... secret_b64=<value>` commands in terminals that save history/process arguments. Use a controlled, audited, secure provisioning path.
 
-## 15. Vault và HMAC verification là hai chính sách khác nhau
+## 15. Vault and HMAC Verification Are Two Separate Policies
 
-Cần tách ít nhất **ba lớp**:
+Separate at least **three layers**:
 
 ```mermaid
 flowchart TD
@@ -746,23 +746,23 @@ flowchart TD
     I -->|Yes| J["Business + idempotency"]
 ```
 
-Vault access failure có thể ảnh hưởng việc **lấy khóa**. Nó không được chuyển thành “signature hợp lệ” hoặc một quyền business.
+A Vault access failure can block **retrieving the key**. It must never translate into “valid signature” or a business permission.
 
-- **Vault authentication:** Workload xác thực với Vault để đọc secret.
-- **Request authentication:** Client chứng minh biết shared secret bằng HMAC trên canonical request.
-- **Request authorization:** Backend kiểm principal đã xác thực có quyền làm hành động trên tài nguyên.
-- **Replay protection:** Timestamp và nonce chặn phát lại request đã ký.
-- **Idempotency:** Một ý định POST có thể được retry với nonce mới mà không tạo nghiệp vụ trùng.
+- **Vault authentication:** The workload authenticates to Vault to read secrets.
+- **Request authentication:** The client proves knowledge of the shared secret via HMAC over the canonical request.
+- **Request authorization:** The backend checks whether the authenticated principal is allowed to perform the action on the resource.
+- **Replay protection:** Timestamp and nonce block replaying a signed request.
+- **Idempotency:** A POST intent can be retried with a new nonce without duplicating business effects.
 
-**Key ID không phải authorization token**. Một request dùng K2 đúng vẫn có thể bị 403 nếu principal merchant-A cố thao tác resource của merchant-B.
+**A Key ID is not an authorization token.** A request using a valid K2 can still receive 403 if principal merchant-A attempts to act on merchant-B's resource.
 
-## 16. Java 17+ runnable demo: Vault-like credential provider và HMAC verifier
+## 16. Java 17+ Runnable Demo: Vault-Like Credential Provider and HMAC Verifier
 
-Phần này dùng **chỉ JDK 17**, không gọi Vault network thật. Nó mô phỏng một **Vault secret reader có kết quả versioned**, credential state, secret decoding, HMAC verification và replay protection. Mục đích là kiểm **hợp đồng giao tiếp giữa secret provider và verifier**; ở production thay `InMemoryVault` bằng `VaultKvV2Reader` hoặc Vault Agent integration với các bảo đảm đã bàn.
+This section uses **JDK 17 only** and makes no real Vault network calls. It simulates a **Vault secret reader with versioned results**, credential states, secret decoding, HMAC verification, and replay protection. The goal is verifying the **interface contract between secret provider and verifier**; in production replace `InMemoryVault` with `VaultKvV2Reader` or Vault Agent integration with the guarantees discussed.
 
-### 16.1. Contract minh họa `HMAC-VAULT-V1`
+### 16.1. Illustrative Contract `HMAC-VAULT-V1`
 
-Request test:
+Test request:
 
 ```text
 POST https://api.example.test/v1/payments?orderId=42
@@ -773,7 +773,7 @@ X-Nonce: 87a3d56ea72d40af89f5b68cb3e831d4
 Raw body: {"amount":100000}
 ```
 
-Canonical request cố định cho fixture:
+Fixed canonical request for the fixture:
 
 ```text
 POST
@@ -800,9 +800,9 @@ Signature transport:
 v1=<Base64URLNoPadding(32-byte HMAC-SHA256 tag)>
 ```
 
-Signed timestamp là Unix epoch seconds; freshness inclusive `P=F=300s`. Nonce 16 byte hex lowercase. **Verifier chỉ chấp nhận key ID do registry cho phép**, và sử dụng secret ở path đã được registry ánh xạ, không tự suy đường dẫn từ Internet input.
+The signed timestamp is Unix epoch seconds; inclusive freshness `P=F=300s`. Nonce is 16 bytes lowercase hex. **The verifier accepts only key IDs permitted by the registry**, and uses the secret at the registry-mapped path without deriving paths from Internet input.
 
-### 16.2. Chương trình
+### 16.2. Program
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -838,18 +838,18 @@ public final class VaultSecretHmacDemo {
         STALE, REPLAY, UNAVAILABLE, FORBIDDEN
     }
 
-    // Dữ liệu đã được control plane đáng tin quản lý.
+    // Data managed by a trusted control plane.
     record RegistryEntry(
             String keyId, String principal, String vaultPath,
             State state) {}
 
-    // Snapshot đọc từ Vault KV v2; kvVersion KHÔNG PHẢI keyId.
+    // Snapshot read from Vault KV v2; kvVersion is NOT keyId.
     record VaultRecord(
             String credentialId, String secretB64,
             String algorithm, int kvVersion) {}
 
     interface VaultReader {
-        // null: logical path không tồn tại; exception: outage.
+        // null: logical path does not exist; exception: outage.
         VaultRecord read(String trustedPath);
     }
 
@@ -875,7 +875,7 @@ public final class VaultSecretHmacDemo {
         boolean claim(String key, long expiresAt, long now);
     }
 
-    // Atomic TRONG MỘT JVM, không durable/distributed/cleanup.
+    // Atomic WITHIN ONE JVM, not durable/distributed/cleaned up.
     static final class LocalNonceStore implements NonceStore {
         private final ConcurrentHashMap<String, Long> seen =
                 new ConcurrentHashMap<>();
@@ -939,7 +939,7 @@ public final class VaultSecretHmacDemo {
         }
     }
 
-    // Chính xác 32-byte Base64 chuẩn, padding 1 ký tự '='.
+    // Exact 32-byte standard Base64, padded with 1 '=' character.
     private static byte[] decodeSecret(VaultRecord record) {
         if (!"HmacSHA256".equals(record.algorithm())
                 || !record.secretB64()
@@ -1010,9 +1010,9 @@ public final class VaultSecretHmacDemo {
         return rawTag;
     }
 
-    // Client ký qua secret đã được cấp phát OOB.
-    // Test dùng bytes fixture; client THẬT không lấy key từ
-    // Vault nội bộ của verifier một cách tùy tiện.
+    // Client signs with OOB-provisioned secret.
+    // Test uses fixture bytes; REAL clients do not arbitrarily fetch
+    // keys from the verifier's internal Vault.
     static Request sign(Request unsigned, byte[] clientSecret)
             throws GeneralSecurityException {
         return new Request(unsigned.method(), unsigned.keyId(),
@@ -1060,14 +1060,14 @@ public final class VaultSecretHmacDemo {
                 return Decision.STALE;
             }
 
-            // Replay namespace theo credential đã được verify.
+            // Replay namespace scoped to verified credential.
             String replayKey = entry.keyId() + ":" + request.nonce();
             long expiresAt = signedAt + PAST + NONCE_MARGIN;
             if (!replay.claim(replayKey, expiresAt, now)) {
                 return Decision.REPLAY;
             }
 
-            // Đã authenticated, vẫn phải kiểm authorization.
+            // Authenticated, still must check authorization.
             if (!authorized) {
                 return Decision.FORBIDDEN;
             }
@@ -1097,7 +1097,7 @@ public final class VaultSecretHmacDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ là PUBLIC TEST KEY, không dùng cho production.
+        // PUBLIC TEST KEY only, never use in production.
         byte[] key1 = HEX.parseHex(
                 "000102030405060708090a0b0c0d0e0f"
               + "101112131415161718191a1b1c1d1e1f");
@@ -1119,8 +1119,8 @@ public final class VaultSecretHmacDemo {
                 Base64.getEncoder().encodeToString(key2),
                 "HmacSHA256", 1));
 
-        // k1 KV version 7 không liên quan k1 credential version;
-        // k2 KV version 1 không liên quan k2 credential version.
+        // k1 KV version 7 is unrelated to k1 credential version;
+        // k2 KV version 1 is unrelated to k2 credential version.
         Map<String, RegistryEntry> registry = Map.of(
                 "merchant-a-k1", new RegistryEntry(
                         "merchant-a-k1", "merchant-A", path1,
@@ -1143,7 +1143,7 @@ public final class VaultSecretHmacDemo {
         expect(verify(k2Request, registry, vault,
                 sharedReplay, fixed, true), Decision.REPLAY);
 
-        // Đổi body mà giữ signature: HMAC mismatch.
+        // Alter body while keeping signature: HMAC mismatch.
         Request tamperedBody = new Request(
                 k2Request.method(), k2Request.keyId(),
                 k2Request.timestamp(), k2Request.nonce(),
@@ -1153,8 +1153,8 @@ public final class VaultSecretHmacDemo {
                 new LocalNonceStore(), fixed, true),
                 Decision.UNAUTHENTICATED);
 
-        // Dùng sai key1 để ký request tự khai keyId k2:
-        // verifier chỉ chọn secret K2 qua registry.
+        // Use wrong key1 to sign request claiming keyId k2:
+        // verifier selects secret K2 solely via registry.
         Request wrongKey = sign(
                 unsigned("merchant-a-k2", n2, "1767225600",
                         "{\"amount\":100000}"), key1);
@@ -1162,16 +1162,16 @@ public final class VaultSecretHmacDemo {
                 new LocalNonceStore(), fixed, true),
                 Decision.UNAUTHENTICATED);
 
-        // Rotation: k1 VERIFY_ONLY vẫn có thể verify
-        // request còn hạn trong overlap.
+        // Rotation: k1 VERIFY_ONLY can still verify
+        // valid requests within overlap.
         Request k1Request = sign(
                 unsigned("merchant-a-k1", n1, "1767225600",
                         "{}"), key1);
         expect(verify(k1Request, registry, vault,
                 new LocalNonceStore(), fixed, true), Decision.ACCEPT);
 
-        // K1 REVOKED: secret trong Vault vẫn còn,
-        // nhưng verifier PHẢI từ chối.
+        // K1 REVOKED: secret still exists in Vault,
+        // but verifier MUST reject.
         Map<String, RegistryEntry> afterRevoke = Map.of(
                 "merchant-a-k1", new RegistryEntry(
                         "merchant-a-k1", "merchant-A", path1,
@@ -1181,7 +1181,7 @@ public final class VaultSecretHmacDemo {
                 new LocalNonceStore(), fixed, true),
                 Decision.UNAUTHENTICATED);
 
-        // Timestamp stale với HMAC đúng.
+        // Stale timestamp with valid HMAC.
         Request stale = sign(
                 unsigned("merchant-a-k2", n2, "1767225299",
                         "{}"), key2);
@@ -1189,19 +1189,19 @@ public final class VaultSecretHmacDemo {
                 new LocalNonceStore(), fixed, true),
                 Decision.STALE);
 
-        // Credential authenticated nhưng principal thiếu quyền.
+        // Credential authenticated but principal lacks permission.
         expect(verify(k2Request, registry, vault,
                 new LocalNonceStore(), fixed, false),
                 Decision.FORBIDDEN);
 
-        // Vault unavailable: không accept request dù tag có thể đúng.
+        // Vault unavailable: never accept request even if tag might match.
         vault.unavailable = true;
         expect(verify(k2Request, registry, vault,
                 new LocalNonceStore(), fixed, true),
                 Decision.UNAVAILABLE);
         vault.unavailable = false;
 
-        // Record bị lỗi Base64/metadata: fail closed, không dùng key rỗng.
+        // Record has corrupted Base64/metadata: fail closed, no empty key.
         vault.put(path2, new VaultRecord(
                 "merchant-a-k2", "broken", "HmacSHA256", 2));
         expect(verify(k2Request, registry, vault,
@@ -1214,35 +1214,35 @@ public final class VaultSecretHmacDemo {
 }
 ```
 
-Chạy trong môi trường **JDK 17+** với file đúng tên:
+Run in a **JDK 17+** environment with matching filename:
 
 ```bash
 javac VaultSecretHmacDemo.java
 java VaultSecretHmacDemo
 ```
 
-Kết quả kỳ vọng nếu chạy thành công:
+Expected output on success:
 
 ```text
 PASS: Vault-like HMAC secret / rotation / replay
 ```
 
-**Mức kiểm chứng:** Mã trên là minh họa để người học tự biên dịch/chạy, không khẳng định đã được chạy trên Vault cluster/Java runtime của hệ thống. `InMemoryVault` chỉ là fake provider có dữ liệu giống Vault KV v2, **không thực hiện Vault authentication, TLS hay KV HTTP read**.
+**Verification note:** The code above is an illustration for learners to compile and run themselves; it does not claim to have been executed against a live Vault cluster/Java runtime. `InMemoryVault` is only a fake provider holding Vault KV v2-like data, and **performs no Vault authentication, TLS, or KV HTTP reads**.
 
-### 16.3. Các giới hạn của demo
+### 16.3. Demo Limitations
 
-1. `VaultRecord` chỉ mô phỏng một phần KV response; không parse JSON thật, không check KV metadata deletion/destroyed/revisions.
-2. `RegistryEntry.state` được giả định là dữ liệu đã được phân phối an toàn. Production cần invalidation/revoke nhanh và đồng bộ trạng thái theo trust model.
-3. `LocalNonceStore` chỉ atomic một JVM, không có cleanup; production dùng shared atomic store có TTL `T+P+margin` và đảm bảo consistency phù hợp.
-4. Endpoint/method/authority/path/query/Content-Type đều **được cố định trong canonical fixture**; production HTTP adapter phải verify đúng những giá trị thực nhận và reject duplicate signed headers trước khi gộp.
-5. `Request` không mang raw HTTP fields; ví dụ không thay thế proxy/gateway integration test, UTF-8/body streaming hoặc full canonical URI implementation.
-6. `boolean authorized` chỉ minh họa business authorization; không thay kiểm principal/action/tenant/resource.
-7. Demo không có cache, key refresh, token renewal, audit log, secret zeroization guarantee hoặc secret provisioning workflow. Không dùng nguyên class này làm production HMAC server.
-8. Test key public đã nêu **không bao giờ** được dùng cấp credential thật, và nonce/timestamp cố định chỉ để tái lập fixture.
+1. `VaultRecord` models only part of a KV response; it does not parse real JSON or check KV metadata deletion/destroyed/revisions.
+2. `RegistryEntry.state` is assumed to be securely distributed. Production requires fast invalidation/revocation and state synchronization per trust model.
+3. `LocalNonceStore` is atomic within one JVM only and performs no cleanup; production uses a shared atomic store with TTL `T+P+margin` and appropriate consistency guarantees.
+4. Endpoint/method/authority/path/query/Content-Type are **fixed in the canonical fixture**; a real HTTP adapter must verify actual received values and reject duplicate signed headers before coalescing.
+5. `Request` carries no raw HTTP wire fields; this example does not replace proxy/gateway integration tests, UTF-8/body streaming, or a full canonical URI implementation.
+6. `boolean authorized` only illustrates business authorization; it does not replace checking principal/action/tenant/resource.
+7. The demo has no caching, key refresh, token renewal, audit logging, secret zeroization guarantees, or secret provisioning workflow. Do not use this class as-is as a production HMAC server.
+8. The public test keys shown must **never** be used to issue real credentials, and fixed nonces/timestamps are only for fixture reproducibility.
 
-## 17. Vì sao `VERIFY_ONLY` và KV version history không nên bị trộn?
+## 17. Why `VERIFY_ONLY` and KV Version History Must Not Be Mixed
 
-Xét một lỗi thực tế:
+Consider a real-world bug:
 
 ```text
 KV path: services/prod/payments/hmac/merchant-a-k1
@@ -1253,21 +1253,21 @@ KV v2 versions:
 Client headers:
   X-Key-Id: merchant-a-k1
 
-Server behavior sai:
-  thử Vault version 7 trước, nếu HMAC fail thì thử version 6.
+Broken server behavior:
+  try Vault version 7 first; if HMAC fails, try version 6.
 ```
 
-Lỗi này làm **mở rộng tập secrets được chấp nhận không có chính sách**, khó revoke và có thể dẫn đến downgrade. Cũng có thể làm client tiếp tục ký với K1 vô hạn vì server âm thầm fallback.
+This bug **expands the accepted secret set without policy**, complicates revocation, and can enable downgrades. It can also let clients keep signing with K1 indefinitely because the server silently falls back.
 
-**Thiết kế đúng:** `keyId` xác định **một credential có state và một secret cụ thể**. Khi rotation, tạo key ID mới hoặc một mapping version rõ ràng, cập nhật signer/verifier theo plan. Vault record version dùng phục vụ audit/concurrency writes, không phải danh sách tất cả keys có thể thử.
+**Proper design:** `keyId` identifies **one credential with its own state and specific secret**. On rotation, create a new key ID or explicit version mapping and update signer/verifier per plan. Vault record versions are for auditing and concurrency writes, not a list of candidate keys to try.
 
-### Khi phải rollback release
+### When a Release Must Be Rolled Back
 
-Rollback application code không đồng nghĩa được khôi phục key cũ đã **REVOKED**. Nếu rollback phần mềm làm code chỉ hiểu k1, phải có phương án cấp credential tương thích hoặc tạm dừng service; **không bật lại compromised secret** vì tiện vận hành.
+Rolling back application code does not permit restoring an old key already marked **`REVOKED`**. If a software rollback leaves code understanding only k1, you must issue a compatible credential or pause the service; **never re-enable a compromised secret** for operational convenience.
 
-## 18. Kiểm thử thực tế qua gateway và môi trường phân tán
+## 18. End-to-End Testing Through Gateways and Distributed Environments
 
-Vault secret phải đúng ở mọi verifier instance, nhưng “đọc được Vault” chưa đủ để request được xác thực:
+Vault secrets must be accurate across every verifier instance, yet “being able to read Vault” is not enough to authenticate requests properly:
 
 ```mermaid
 sequenceDiagram
@@ -1292,24 +1292,24 @@ sequenceDiagram
     N-->>V2: Duplicate
 ```
 
-### Tình huống gateway có thể gây false HMAC mismatch
+### Gateway Scenarios That Cause False HMAC Mismatches
 
-| Biến đổi | Hệ quả | Cách kiểm |
+| Mutation | Consequence | How to check |
 | --- | --- | --- |
-| Gateway đổi `Host`/`:authority` hoặc route prefix | Client/server canonical request khác. | Verify ở điểm đã thỏa thuận hoặc dùng original target được bảo vệ. |
-| Proxy normalize path/query trước verifier | HMAC khác hoặc backend diễn giải khác. | Canonicalize nhất quán, reject ambiguity. |
-| Gateway đổi case header field names | HTTP names case-insensitive; value không nhất thiết vậy. | Normalize **names** theo contract, bảo toàn values. |
-| Gateway xóa/mutates signed timestamp/nonce | Tag cũ không còn hợp lệ. | Không sửa covered metadata sau ký. |
-| Proxy decompress/reserialize JSON | Body SHA-256 khác. | Ký/verify cùng representation đã quy định. |
-| Gateway dùng key registry stale | Có thể accept revoked key hoặc reject key mới. | Phân phối revocation/change policy đồng bộ. |
-| Gateway và service verify/claim cùng nonce | Double-claim làm request hợp lệ bị reject. | Một authoritative claim boundary/delegation tin cậy. |
-| HTTP/1.1 → HTTP/2 | Header framing/case khác, semantic components phải thống nhất. | End-to-end golden tests. |
+| Gateway changes `Host`/`:authority` or route prefix | Client/server canonical requests diverge. | Verify at agreed boundary or use protected original target. |
+| Proxy normalizes path/query before verifier | Different HMAC or backend interprets differently. | Canonicalize consistently, reject ambiguity. |
+| Gateway changes header field-name casing | HTTP names are case-insensitive; values not necessarily so. | Normalize **names** per contract, preserve values. |
+| Gateway strips/mutates signed timestamp/nonce | Old tag becomes invalid. | Never modify covered metadata after signing. |
+| Proxy decompresses/reserializes JSON | Different body SHA-256. | Sign/verify the exact agreed representation. |
+| Gateway uses stale key registry | May accept revoked keys or reject new keys. | Synchronize revocation/change policies. |
+| Both gateway and service verify/claim the same nonce | Double-claim causes valid request rejection. | One authoritative claim boundary / trusted delegation. |
+| HTTP/1.1 → HTTP/2 | Different header framing/casing; semantic components must align. | End-to-end golden tests. |
 
-**Vault không “sửa” canonicalization.** Nó chỉ cung cấp secret bytes. Request thực thi phải đúng request đã được HMAC bảo vệ, không tin forwarded identity/URI do client tự gắn.
+**Vault does not “fix” canonicalization.** It only supplies secret bytes. The executed request must match the HMAC-protected request, never trusting client-supplied forwarded identity/URI headers.
 
-## 19. Fail-closed là chính sách vận hành, không phải một catch-all tùy tiện
+## 19. Fail-Closed Is an Operational Policy, Not an Arbitrary Catch-All
 
-Một API thanh toán có thể gặp:
+A payments API can encounter:
 
 ```text
 Vault GET timeout
@@ -1321,338 +1321,338 @@ Clock skew exceeds freshness policy
 Key marked REVOKED
 ```
 
-Không tình huống nào ở trên cho phép:
+None of these allow:
 
 ```java
 try {
     verifyHmac(request);
 } catch (Exception ignored) {
-    return ACCEPT; // NGUY HIỂM
+    return ACCEPT; // DANGEROUS
 }
 ```
 
-Hành vi đúng phụ thuộc nguồn lỗi:
+Proper behavior depends on the error source:
 
-| Lỗi | Quyết định | HTTP response gợi ý |
+| Error | Decision | Suggested HTTP response |
 | --- | --- | --- |
-| Key ID unknown/REVOKED | Authentication denied. | 401 hoặc mã xác thực theo hợp đồng. |
-| HMAC mismatch | Authentication denied. | 401 hoặc generic invalid signature. |
-| Vault credential/token hết hạn nhưng có auth refresh thành công | Tiếp tục sau refresh an toàn. | Không có lỗi nếu hoàn thành theo budget. |
-| Vault 403/5xx, cache không hợp lệ | Verification unavailable, fail closed. | 503 hoặc lỗi dịch vụ phù hợp. |
-| Vault schema/secret Base64 sai | Configuration/credential corruption; fail closed. | 503/5xx nội bộ, không tiết lộ raw secret. |
-| Timestamp stale / nonce reused | Reject request theo freshness/replay policy. | 4xx theo hợp đồng. |
-| HMAC pass nhưng principal thiếu quyền | Authorization denied. | 403, không vì secret đúng mà mở quyền. |
-| Idempotency store unavailable sau auth | Không tạo business side effect. | 503 hoặc lỗi phụ thuộc policy. |
+| Key ID unknown/REVOKED | Authentication denied. | 401 or contract-defined auth code. |
+| HMAC mismatch | Authentication denied. | 401 or generic invalid signature. |
+| Vault credential/token expired but auth refresh succeeds | Continue after safe refresh. | No error if completed within budget. |
+| Vault 403/5xx, cache invalid | Verification unavailable, fail closed. | 503 or appropriate service error. |
+| Vault schema/secret Base64 invalid | Configuration/credential corruption; fail closed. | Internal 503/5xx, never expose raw secret. |
+| Timestamp stale / nonce reused | Reject request per freshness/replay policy. | 4xx per contract. |
+| HMAC passes but principal lacks permission | Authorization denied. | 403; never grant access just because secret is valid. |
+| Idempotency store unavailable after auth | Do not create business side effect. | 503 or error per policy. |
 
-**Không trả chi tiết secret lookup cho Internet caller.** Có thể dùng error code chung bên ngoài và metrics/logs nội bộ chi tiết có kiểm soát.
+**Do not return secret lookup details to Internet callers.** Use generic external error codes alongside controlled, detailed internal metrics/logs.
 
-## 20. Observability và audit: thấy bất thường mà không làm lộ secret
+## 20. Observability and Auditing: Spotting Anomalies Without Leaking Secrets
 
-### Metrics nên có
+### Recommended Metrics
 
-- `vault_secret_load_success_total`, `vault_secret_load_failure_total` theo service/environment (không gắn secret value).
-- `vault_secret_load_latency_seconds` và cache hit/miss/stale age.
+- `vault_secret_load_success_total`, `vault_secret_load_failure_total` by service/environment (never attach secret values).
+- `vault_secret_load_latency_seconds` and cache hit/miss/stale age.
 - `vault_token_renewal_failure_total`, auth method login failures.
-- `credential_revoke_propagation_lag_seconds` và số stale credential entries.
+- `credential_revoke_propagation_lag_seconds` and stale credential entry counts.
 - `hmac_invalid_signature_total` / `hmac_accepted_total`.
 - `replay_nonce_rejected_total`, `replay_store_unavailable_total`.
-- `vault_kv_version_unexpected_change_total` và invalid schema count.
+- `vault_kv_version_unexpected_change_total` and invalid schema counts.
 - `authorization_forbidden_total`, idempotency conflicts.
-- Alerts cho clock skew, key rotation nearing deadline và overlap kéo dài.
+- Alerts for clock skew, key rotation nearing deadline, and prolonged overlap.
 
-### Audit boundaries
+### Audit Boundaries
 
-Vault audit devices có thể ghi nhận secret access theo Vault audit model; **không mặc nhiên coi audit log không nhạy cảm**. Các field có thể được HMAC-hash hoặc xử lý riêng theo cấu hình, nhưng paths, identities, timestamps và metadata vẫn có thể có giá trị cho attacker. Bảo vệ quyền đọc, retention và integrity của audit log.
+Vault audit devices record secret access per Vault's audit model; **do not assume audit logs are insensitive**. Fields may be HMAC-hashed or handled specifically per configuration, yet paths, identities, timestamps, and metadata remain valuable to attackers. Protect read access, retention, and integrity of audit logs.
 
-**Không log:**
+**Never log:**
 
-- Raw HMAC secret hoặc Base64 encoding của secret.
-- Vault token/`secret_id`/Kubernetes JWT.
-- Toàn bộ Vault API response chứa `data.data.secret_b64`.
-- Raw request body chứa PII/thông tin thanh toán, full signature khi không cần.
-- Stack trace có URL kèm token hoặc debugging dumps chứa heap key material.
+- Raw HMAC secrets or their Base64 encoding.
+- Vault tokens/`secret_id`/Kubernetes JWTs.
+- Entire Vault API responses containing `data.data.secret_b64`.
+- Raw request bodies containing PII/payment data, or full signatures unnecessarily.
+- Stack traces containing URLs with tokens or debug dumps containing heap key material.
 
-Có thể log **correlation ID**, key ID đã được mask nếu cần, principal/tenant đã được xác thực theo privacy policy, KV version metadata, decision category và thời điểm refresh.
+You may log **correlation IDs**, masked key IDs if necessary, authenticated principals/tenants per privacy policy, KV version metadata, decision categories, and refresh timestamps.
 
-## 21. Ma trận kiểm thử Vault secret cho HMAC request authentication
+## 21. Test Matrix for Vault Secrets in HMAC Request Authentication
 
-Dùng **public fixtures** và secret manager trong môi trường test riêng. Không sử dụng production credentials hoặc in secrets ra CI output.
+Use **public fixtures** and a secret manager in a dedicated test environment. Never use production credentials or print secrets to CI output.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Sinh secret 32 byte bằng `SecureRandom`. | Phân bố theo CSPRNG, encode Base64 đúng 44 ký tự. |
-| 2 | Dùng Base64 text bytes làm HMAC key thay vì decode. | Golden vector mismatch; test phát hiện. |
-| 3 | Vault secret Base64 đúng, decode 32 byte. | Sẵn sàng init `Mac`. |
-| 4 | Vault secret thiếu/empty. | Fail closed, không dùng key rỗng/default. |
-| 5 | Base64 sai alphabet hoặc padding. | Reject schema. |
-| 6 | Base64 noncanonical nhưng decode được. | Reject re-encode mismatch. |
-| 7 | Record secret length 16 byte khi contract yêu cầu 32. | Reject credential schema. |
-| 8 | Record algorithm khác `HmacSHA256`. | Reject, không downgrade. |
-| 9 | KV version=7 với key ID k1. | Không suy HMAC version từ KV version. |
-| 10 | KV read response có hai lớp `data`. | Parser đọc đúng `data.data.secret_b64`. |
-| 11 | Truy cập KV v2 với path thiếu `data/`. | Integration test phát hiện sai path. |
-| 12 | Verifier token chỉ có `read` đúng path. | Đọc được, không có create/update/delete/list ngoài policy. |
-| 13 | Verifier thử đọc secret tenant khác. | Vault ACL deny. |
-| 14 | Verifier thử ghi secret. | Vault ACL deny. |
-| 15 | Verifier token hết hạn. | Refresh auth hợp lệ hoặc fail closed. |
-| 16 | Vault 403 do sai policy. | Fail closed, không fallback root token. |
-| 17 | Vault 404 path/version không tồn tại. | Không thử key khác, không accept. |
-| 18 | Vault 429/rate limiting. | Backoff/circuit breaker, không bypass auth. |
-| 19 | Vault 5xx/timeout. | Cache policy hoặc fail closed; không accept vô điều kiện. |
-| 20 | TLS server certificate/hostname sai. | Reject connection, không disable TLS. |
-| 21 | HTTP redirect Vault tới host khác. | Không forward Vault token; redirect disabled. |
-| 22 | Client gửi key ID chứa `../` hoặc percent-encoding. | Reject grammar, không dùng raw key ID xây Vault path. |
-| 23 | Registry path và payload `credential_id` không trùng. | Reject/alert, không verify bằng secret sai. |
-| 24 | Registry principal/tenant không trùng expected. | Không gán sai identity, reject inconsistency. |
-| 25 | Unknown key ID với high-rate probing. | Rate/negative cache policy, không tạo Vault request vô hạn. |
-| 26 | Secret manager read success, request HMAC đúng. | Qua authentication, tiếp tục freshness/replay/authz. |
-| 27 | Request HMAC tag sai dù Vault read đúng. | Reject authentication. |
-| 28 | Client ký bằng K1 nhưng khai key ID K2. | Reject, không thử mọi secret. |
-| 29 | Thay method/path/query hoặc body mà giữ tag. | HMAC mismatch nếu hợp đồng cover đầy đủ. |
-| 30 | Signed timestamp bị sửa mà giữ tag. | HMAC mismatch. |
-| 31 | Timestamp quá cũ nhưng HMAC hợp lệ. | Reject freshness. |
-| 32 | Nonce đã claim, HMAC vẫn đúng. | Reject replay. |
-| 33 | Shared nonce store lỗi. | Fail closed, không bỏ replay check. |
-| 34 | HMAC đúng, caller không có quyền tenant B. | Authorization deny, không side effect. |
-| 35 | Key k1 ACTIVE, verify request k1. | Chấp nhận nếu các điều kiện khác đạt. |
-| 36 | Key k2 PREPARED, chưa activate. | Không nhận request ký k2 ngoài canary policy. |
-| 37 | k2 ACTIVE, k1 VERIFY_ONLY trong overlap. | k2 signer mới hợp lệ, k1 verify còn hạn theo policy. |
-| 38 | k1 REVOKED, secret vẫn tồn tại trong Vault/cache. | Reject ngay theo revoke policy. |
-| 39 | KV record được overwrite âm thầm dưới cùng key ID. | Version/schema monitor phát hiện, không thử old versions. |
-| 40 | KV CAS write xung đột khi hai provisioners cùng update. | Không overwrite ngoài ý muốn; kiểm expected version. |
-| 41 | Emergency revoke không lan tới một pod. | Test phát hiện stale acceptance, sửa invalidation/fail closed. |
-| 42 | Vault Agent file bị đổi khi JVM đang đọc. | Không đọc nửa file/partial secret; atomic reload. |
-| 43 | Agent template file permissions quá rộng. | Security test/linter fail, không deploy. |
-| 44 | Secret vô tình hiện trong CI logs hoặc stdout. | Secret scanner phát hiện, incident revoke. |
-| 45 | Heap dump chứa key material trên môi trường prod. | Quyền dump hạn chế/mã hóa/quy trình forensic. |
-| 46 | Cache miss 1.000 requests cùng credential. | Single-flight load, rate limits. |
-| 47 | Cache expired trong Vault outage. | Fail closed; không gia hạn TTL ngầm. |
-| 48 | Cache còn hạn nhưng credential vừa bị revoke. | Invalidation/registry revision ngăn accept theo policy. |
-| 49 | Hai verifier nodes dùng secret versions khác nhau do refresh lag. | Golden/canary phát hiện; rollout trạng thái hợp lệ. |
-| 50 | Multi-region Vault outage trong key rotation. | Kịch bản rollback/rollforward có kiểm soát, không accept revoked key. |
-| 51 | Gateway sửa URI/query/body sau client ký. | Reject hoặc verify ở đúng trust boundary. |
-| 52 | Gateway đã claim nonce rồi backend claim lần nữa. | Chọn một authoritative claim point. |
-| 53 | Duplicate `X-Key-Id` / `Authorization` / nonce headers. | Reject tại ingress trước khi coalesce. |
-| 54 | Retry POST bằng nonce mới, giữ Idempotency-Key cũ. | Không nhân đôi business effect nếu idempotency store đúng. |
-| 55 | Retry POST sau key rotation từ k1 sang k2. | Stable principal/idempotency identity, không tạo duplicate. |
-| 56 | Gateway tin `X-Authenticated-Principal` do client gửi. | Security test phát hiện bypass, strip/overwrite. |
-| 57 | Key credential một tenant bị lộ. | Scope/ACL giảm blast radius, revoke không ảnh hưởng tenant khác. |
-| 58 | Vault token bị lộ. | Policy hạn chế quyền, thu hồi token/incident response. |
-| 59 | Secret bị leak trong VCS history. | Revoke/rotate secret, không chỉ xóa commit mới nhất. |
-| 60 | Backup restore đưa registry về trạng thái key cũ ACTIVE. | Phát hiện rollback trạng thái, không re-enable revoked key. |
+| 1 | Generate 32-byte secret with `SecureRandom`. | CSPRNG distribution, standard Base64 encodes to exact 44 chars. |
+| 2 | Use Base64 text bytes as HMAC key instead of decoding. | Golden vector mismatch; test detects bug. |
+| 3 | Valid Vault Base64 secret, decoded to 32 bytes. | Ready to init `Mac`. |
+| 4 | Missing/empty Vault secret. | Fail closed, never use empty/default key. |
+| 5 | Base64 invalid alphabet or padding. | Reject schema. |
+| 6 | Noncanonical Base64 that still decodes. | Reject on re-encode mismatch. |
+| 7 | Record secret length is 16 bytes when contract requires 32. | Reject credential schema. |
+| 8 | Record algorithm other than `HmacSHA256`. | Reject, no downgrade. |
+| 9 | KV version=7 with key ID k1. | Do not infer HMAC version from KV version. |
+| 10 | KV read response has two `data` layers. | Parser reads `data.data.secret_b64` properly. |
+| 11 | Accessing KV v2 with path missing `data/`. | Integration test catches wrong path. |
+| 12 | Verifier token has `read` only on exact path. | Reads successfully; no create/update/delete/list outside policy. |
+| 13 | Verifier attempts to read another tenant's secret. | Vault ACL denies. |
+| 14 | Verifier attempts to write secret. | Vault ACL denies. |
+| 15 | Verifier token expired. | Valid auth refresh or fail closed. |
+| 16 | Vault 403 due to misconfigured policy. | Fail closed, never fall back to root token. |
+| 17 | Vault 404 nonexistent path/version. | Do not try other keys, do not accept. |
+| 18 | Vault 429/rate limiting. | Backoff/circuit breaker, never bypass auth. |
+| 19 | Vault 5xx/timeout. | Cache policy or fail closed; never accept unconditionally. |
+| 20 | Wrong TLS server certificate/hostname. | Reject connection, never disable TLS. |
+| 21 | HTTP redirect from Vault to another host. | Never forward Vault token; redirects disabled. |
+| 22 | Client sends key ID containing `../` or percent-encoding. | Reject grammar, never build Vault path from raw key ID. |
+| 23 | Registry path and payload `credential_id` mismatch. | Reject/alert, never verify with wrong secret. |
+| 24 | Registry principal/tenant mismatches expected. | Do not assign wrong identity, reject inconsistency. |
+| 25 | High-rate probing with unknown key IDs. | Rate limit/negative cache policy, avoid unbounded Vault requests. |
+| 26 | Secret manager read succeeds, request HMAC valid. | Passes authentication, proceeds to freshness/replay/authz. |
+| 27 | Invalid request HMAC tag despite successful Vault read. | Reject authentication. |
+| 28 | Client signs with K1 while claiming key ID K2. | Reject, never try all secrets. |
+| 29 | Modify method/path/query or body while keeping tag. | HMAC mismatch if contract covers them fully. |
+| 30 | Signed timestamp modified while keeping tag. | HMAC mismatch. |
+| 31 | Timestamp too old but HMAC valid. | Reject freshness. |
+| 32 | Nonce already claimed, HMAC still valid. | Reject replay. |
+| 33 | Shared nonce store fails. | Fail closed, never skip replay check. |
+| 34 | Valid HMAC, caller lacks permission on tenant B. | Authorization denies, no side effects. |
+| 35 | Key k1 ACTIVE, verify k1 request. | Accepted if all other conditions pass. |
+| 36 | Key k2 PREPARED, not yet activated. | Do not accept k2-signed requests outside canary policy. |
+| 37 | k2 ACTIVE, k1 VERIFY_ONLY during overlap. | New k2 signer valid, k1 verifies valid requests per policy. |
+| 38 | k1 REVOKED while secret still exists in Vault/cache. | Reject immediately per revoke policy. |
+| 39 | KV record silently overwritten under same key ID. | Version/schema monitor detects, never tries old versions. |
+| 40 | KV CAS write conflict when two provisioners update concurrently. | No unintended overwrite; expected version checked. |
+| 41 | Emergency revoke fails to reach one pod. | Test detects stale acceptance, fixes invalidation/fail closed. |
+| 42 | Vault Agent file updated while JVM reads it. | Never read half-file/partial secret; atomic reload. |
+| 43 | Agent template file permissions too permissive. | Security test/linter fails, block deployment. |
+| 44 | Secret accidentally appears in CI logs or stdout. | Secret scanner detects, incident revocation triggered. |
+| 45 | Heap dump contains key material in prod. | Dump permissions restricted/encrypted/forensic workflow. |
+| 46 | Cache miss across 1,000 requests for same credential. | Single-flight load, rate limits. |
+| 47 | Cache expired during Vault outage. | Fail closed; never implicitly extend TTL. |
+| 48 | Cache within TTL but credential just revoked. | Invalidation/registry revision blocks acceptance per policy. |
+| 49 | Two verifier nodes use different secret versions due to refresh lag. | Golden/canary detects; roll out valid state. |
+| 50 | Multi-region Vault outage during key rotation. | Controlled rollback/rollforward playbook, never accept revoked key. |
+| 51 | Gateway modifies URI/query/body after client signs. | Reject or verify at the right trust boundary. |
+| 52 | Gateway claims nonce then backend claims again. | Choose one authoritative claim point. |
+| 53 | Duplicate `X-Key-Id` / `Authorization` / nonce headers. | Reject at ingress before coalescing. |
+| 54 | Retry POST with new nonce, keeping old Idempotency-Key. | Do not duplicate business effect if idempotency store works. |
+| 55 | Retry POST after key rotation from k1 to k2. | Stable principal/idempotency identity, no duplicates created. |
+| 56 | Gateway trusts client-sent `X-Authenticated-Principal`. | Security test detects bypass, strips/overwrites. |
+| 57 | One tenant's credential key leaked. | Scope/ACL limits blast radius; revocation does not affect other tenants. |
+| 58 | Vault token leaked. | Policy limits permissions; revoke token/incident response. |
+| 59 | Secret leaked in VCS history. | Revoke/rotate secret, don't merely delete latest commit. |
+| 60 | Backup restore reverts registry so old key becomes ACTIVE. | Detects state rollback, never re-enables revoked key. |
 
-### Assertions bắt buộc của một integration test an toàn
+### Mandatory Assertions for a Safe Integration Test
 
-- Secret được lấy **đúng path theo trusted registry** và đúng payload version/schema.
-- Service token **không** đọc/ghi được ngoài scope.
-- Mọi HMAC mismatch, credential revoke, stale/replay và forbidden request đều **không tạo side effect**.
-- Vault không sẵn có không dẫn đến bypass; hành vi cache phù hợp hardExpiry và revoke policy.
-- Rotation không làm client dùng K2 bị từ chối do verifier tự cố đọc K1, và không giữ K1 sau khi REVOKED.
-- Gateway và backend hiểu cùng **covered method/URI/headers/body bytes**, không có parser differential.
-- Secret không xuất hiện trong response logs, audit app logs, crash diagnostics hoặc test reports.
+- Secrets are fetched from **the exact trusted-registry path** with matching payload version/schema.
+- Service tokens **cannot** read/write outside their scope.
+- Every HMAC mismatch, revoked credential, stale/replay, and forbidden request **produces no side effects**.
+- Vault unavailability never causes an auth bypass; cache behavior respects `hardExpiry` and revocation policy.
+- Rotation never rejects clients using K2 due to the verifier trying K1, nor retains K1 once `REVOKED`.
+- Gateway and backend agree on **the same covered method/URI/headers/body bytes**, with no parser differentials.
+- Secrets never appear in response logs, app audit logs, crash diagnostics, or test reports.
 
-## 22. Troubleshooting: request HMAC lỗi sau khi đưa secret vào Vault
+## 22. Troubleshooting: HMAC Requests Failing After Moving Secrets to Vault
 
-Không dùng production secret để debug bằng in console. Hãy dùng fixture public hoặc hash metadata không tiết lộ secret.
+Never use production secrets to debug by printing to the console. Use public fixtures or non-secret metadata hashes.
 
 ```text
-01. Client đang ký theo keyId nào và signing contract version gì?
-02. Registry ánh xạ keyId → stable credential, principal, state, path đúng?
-03. Vault workload identity/login token còn hiệu lực?
-04. Vault policy read cho kv/data/<path> đúng mount KV v2?
-05. GET trả 200, JSON root.data.data và metadata hợp lệ?
-06. secret_b64 là Base64 standard, decode đúng 32 byte?
-07. Vault KV version có bị overwrite/rollback bất ngờ?
-08. Server có đang dùng raw Base64 string bytes làm key?
-09. Client và server có cùng raw shared secret bytes không
-    (kiểm bằng fixture an toàn, KHÔNG log secret production)?
-10. JCA algorithm HmacSHA256 và signature encoding đúng?
-11. Canonical method/authority/path/query/signed headers/body khớp?
-12. Timestamp UTC epoch seconds, không phải millis/local time?
-13. Nonce được ký, store atomic và TTL đúng T+P+margin?
-14. Credential state ACTIVE/VERIFY_ONLY/REVOKED có đồng bộ giữa nodes?
-15. Cache reload có bị stale, Vault Agent file có cập nhật?
-16. Gateway có rewrite covered fields hoặc chèn credential header không?
-17. Request authenticated nhưng authorization resource/tenant có bị deny?
-18. Retry POST đã giữ Idempotency-Key và thay nonce/tag chưa?
+01. Which keyId and signing contract version is the client signing with?
+02. Does the registry map keyId → stable credential, principal, state, and path accurately?
+03. Is the Vault workload identity/login token still valid?
+04. Does the Vault read policy for kv/data/<path> match the KV v2 mount?
+05. Does GET return 200, with valid JSON root.data.data and metadata?
+06. Is secret_b64 standard Base64 decoding to exact 32 bytes?
+07. Has the Vault KV version been unexpectedly overwritten or rolled back?
+08. Is the server accidentally using raw Base64 string bytes as the key?
+09. Do client and server share identical raw secret bytes
+    (verified with safe fixtures, NEVER log production secrets)?
+10. Are JCA algorithm HmacSHA256 and signature encoding correct?
+11. Do canonical method/authority/path/query/signed headers/body match?
+12. Is timestamp UTC epoch seconds, not millis or local time?
+13. Is nonce signed, stored atomically, with TTL covering T+P+margin?
+14. Is credential state ACTIVE/VERIFY_ONLY/REVOKED synced across nodes?
+15. Is cache reload stale, or did the Vault Agent file fail to update?
+16. Is the gateway rewriting covered fields or injecting credential headers?
+17. Is the request authenticated yet authorization for resource/tenant denied?
+18. Did the POST retry keep Idempotency-Key while refreshing nonce/tag?
 ```
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước kiểm |
+| Symptom | Common cause | Check step |
 | --- | --- | --- |
-| Sau đổi sang Vault tất cả HMAC đều sai. | Dùng bytes của chuỗi Base64 thay key gốc, hoặc sai Vault path. | Kiểm schema + public fixture HMAC. |
-| Chỉ một vài pods xác minh được. | Cache/Agent update không đồng bộ, registry revision khác. | So key ID/record metadata version và trạng thái ở từng pod. |
-| Sau rotation request k2 bị reject. | Vault policy chưa cho đọc k2, trạng thái chưa ACTIVE, rollout sai thứ tự. | Kiểm role/policy/registry và canary. |
-| k1 REVOKED vẫn ký request mới được. | Cache stale, code fallback to old key, revoke chưa phát tới các regions. | Emergency invalidate, audit signer selection. |
-| Vault 403 với workload A nhưng B đọc được. | SA/namespace/role/policy khác. | So identity binding và KV v2 `data/` path, không cấp root. |
-| Vault 404 với secret được nhìn thấy ở UI. | Mount/path/version sai hoặc record deleted. | Kiểm API path `kv/data/...` và metadata riêng. |
-| Qua gateway HMAC fail nhưng gọi trực tiếp pass. | Rewriting authority/URI/header/body. | Golden canonical request tại trust boundary. |
-| HMAC pass nhưng 403. | Thiếu quyền trên resource/tenant. | Kiểm authorization, không thay HMAC key. |
-| HMAC pass nhưng POST chạy hai lần. | Replay/idempotency policies sai, không phải Vault. | Kiểm nonce claim và idempotency state. |
+| After switching to Vault all HMACs fail. | Using Base64 string bytes instead of decoded key, or wrong Vault path. | Check schema + public HMAC fixture. |
+| Only some pods verify successfully. | Desynchronized cache/Agent updates, differing registry revisions. | Compare key ID/record metadata version and state on each pod. |
+| After rotation k2 requests are rejected. | Vault policy lacks k2 read access, state not ACTIVE, wrong rollout order. | Check role/policy/registry and canary. |
+| Revoked k1 can still sign new requests. | Stale cache, code falling back to old key, revoke not propagated across regions. | Emergency invalidate, audit signer selection. |
+| Vault 403 for workload A while B reads fine. | Different SA/namespace/role/policy. | Compare identity bindings and KV v2 `data/` paths, never grant root. |
+| Vault 404 for a secret visible in the UI. | Wrong mount/path/version or deleted record. | Check `kv/data/...` API path and metadata separately. |
+| Fails through gateway, passes on direct call. | Authority/URI/header/body rewriting. | Golden canonical request at trust boundary. |
+| HMAC passes but returns 403. | Missing permission on resource/tenant. | Check authorization, do not change HMAC key. |
+| HMAC passes but POST executes twice. | Broken replay/idempotency policies, not Vault. | Check nonce claim and idempotency state. |
 
-## 23. Checklist khi đưa Vault secret vào production
+## 23. Production Readiness Checklist for Vault Secrets
 
-### Thiết kế
+### Design
 
-- [ ] HMAC keys được tạo bằng CSPRNG với entropy/length policy rõ ràng.
-- [ ] Key ID, credential identity, principal/tenant và trạng thái có nguồn tin cậy.
-- [ ] Vault KV v2 mount, logical path, API `data/` và policy `read` chính xác.
-- [ ] Quyền read của verifier tách khỏi quyền write của provisioner/rotation job.
-- [ ] Không dùng Vault token/root token hay credential của khách hàng ở nơi sai mục đích.
-- [ ] Workload auth bằng Kubernetes/JWT/AppRole... có TTL, renewal và least privilege.
-- [ ] KV version, HMAC credential version và Vault token TTL được giải thích riêng.
-- [ ] Secret Base64 chỉ dùng để lưu/transport bytes, không nhầm với encryption.
-- [ ] Có rotation runbook, canary, overlap deadline và revoke khẩn.
-- [ ] Cache refresh/hardExpiry/invalidation/unknown result được định nghĩa fail closed.
+- [ ] HMAC keys generated via CSPRNG under explicit entropy/length policy.
+- [ ] Key ID, credential identity, principal/tenant, and state have a trusted source of truth.
+- [ ] Vault KV v2 mount, logical path, `data/` API, and `read` policy are exact.
+- [ ] Verifier read permissions are separated from provisioner/rotation write permissions.
+- [ ] Vault tokens/root tokens and customer credentials are never misused across roles.
+- [ ] Workload auth (Kubernetes/JWT/AppRole...) has TTL, renewal, and least privilege.
+- [ ] KV version, HMAC credential version, and Vault token TTL are documented separately.
+- [ ] Secret Base64 is only for storing/transporting bytes, never confused with encryption.
+- [ ] Rotation runbook, canary, overlap deadline, and emergency revocation exist.
+- [ ] Cache refresh/`hardExpiry`/invalidation/unknown outcomes are defined as fail closed.
 
-### Triển khai
+### Implementation
 
-- [ ] Không hardcode secret; tránh lộ qua env, CLI args, image layers và logs.
-- [ ] HTTPS/TLS verification tới Vault không bị disable; không redirect token.
-- [ ] Không dựng Vault path trực tiếp từ key ID do client nhập; tra registry.
-- [ ] Mỗi key ID ánh xạ một secret cụ thể; không thử mọi KV versions/secrets.
-- [ ] `Mac.init` nhận decoded byte[] key và key phù hợp HmacSHA256.
-- [ ] Signed timestamp/nonce/keyId/method/URI/headers/body đúng canonical contract.
-- [ ] Replay store atomic với TTL đủ; idempotency store riêng cho POST retries.
-- [ ] Authentication, replay và authorization có quyết định riêng.
-- [ ] HTTP/gateway rejects duplicate credentials/signed headers và parser ambiguity.
-- [ ] Vault Agent/file/HTTP cache reload có kiểm soát, không partial secret.
+- [ ] No hardcoded secrets; prevent leaks via env, CLI args, image layers, and logs.
+- [ ] HTTPS/TLS verification to Vault is never disabled; do not follow redirects with tokens.
+- [ ] Never construct Vault paths directly from client-supplied key IDs; look up in registry.
+- [ ] Each key ID maps to one specific secret; never try all KV versions/secrets.
+- [ ] `Mac.init` receives decoded `byte[]` key matching HmacSHA256.
+- [ ] Signed timestamp/nonce/keyId/method/URI/headers/body match canonical contract.
+- [ ] Atomic replay store with sufficient TTL; separate idempotency store for POST retries.
+- [ ] Authentication, replay, and authorization have independent decisions.
+- [ ] HTTP/gateway rejects duplicate credentials/signed headers and parser ambiguities.
+- [ ] Vault Agent/file/HTTP cache reloads are controlled, never reading partial secrets.
 
-### Vận hành
+### Operations
 
-- [ ] Alert cho Vault auth/load errors, cache stale, credential revoke lag.
-- [ ] Audit secret reads/writes và rotate events với quyền truy cập hạn chế.
-- [ ] Kiểm tra incident drill: token leak, secret leak, Vault outage, key rollback.
-- [ ] Test nhiều instances/regions, gateway transformations và failover.
-- [ ] Response và logs không tiết lộ secret/KV JSON.
-- [ ] Key rotation không reset idempotency history hoặc làm mở rộng credential rights.
-- [ ] Retention và destroy key material có quy trình, không khôi phục compromised key vô thức.
+- [ ] Alerts for Vault auth/load errors, stale caches, and credential revocation lag.
+- [ ] Audit secret reads/writes and rotation events with restricted audit access.
+- [ ] Run incident drills: token leak, secret leak, Vault outage, key rollback.
+- [ ] Test across multiple instances/regions, gateway transformations, and failover.
+- [ ] Responses and logs never expose secrets or KV JSON.
+- [ ] Key rotation does not reset idempotency history or expand credential permissions.
+- [ ] Retention and key material destruction follow policy; never blindly restore compromised keys.
 
-## 24. Bài tập thực hành
+## 24. Hands-On Exercises
 
-### Bài tập A — Thiết kế cấu trúc Vault KV v2
+### Exercise A — Designing Vault KV v2 Structure
 
-Tạo một thiết kế logical paths cho ba tenants với keys k1/k2 và hai environments `dev`/`prod`. Viết read-only policy cho verifier production của **một service**, quyền provisioning riêng.
+Create a logical path design for three tenants with keys k1/k2 across two environments `dev`/`prod`. Write a read-only policy for **one service's** production verifier and a separate provisioning policy.
 
-**Tiêu chí đạt:** Không một service ở dev/tenant A có thể đọc key production/tenant B; `data/`/`metadata/` đúng KV v2, không cần root token.
+**Success criteria:** No service in dev/tenant A can read prod/tenant B keys; `data/`/`metadata/` match KV v2 properly, with no root token needed.
 
-### Bài tập B — Secret encoding và signer Java
+### Exercise B — Secret Encoding and Java Signer
 
-Dùng 32 public test bytes, encode Base64 chuẩn, lưu vào fake KV payload rồi decode. Tính HMAC-SHA256 trên canonical request theo fixture.
+Take 32 public test bytes, standard Base64-encode them, store in a fake KV payload, then decode. Compute HMAC-SHA256 over the fixture canonical request.
 
-**Tiêu chí đạt:** Đúng full tag, decoder reject malformed/short Base64, test chứng minh `getBytes(UTF_8)` trên Base64 text tạo tag khác.
+**Success criteria:** Exact full tag, decoder rejects malformed/short Base64, test proves calling `getBytes(UTF_8)` on Base64 text yields a different tag.
 
-### Bài tập C — Rotation và revoke
+### Exercise C — Rotation and Revocation
 
-Mô phỏng `k1 ACTIVE → k2 PREPARED → k2 ACTIVE/k1 VERIFY_ONLY → k1 REVOKED`, với hai verifier pods có cache.
+Simulate `k1 ACTIVE → k2 PREPARED → k2 ACTIVE/k1 VERIFY_ONLY → k1 REVOKED` across two verifier pods with caching.
 
-**Tiêu chí đạt:** Không ngừng dịch vụ ngoài overlap dự kiến; mọi verifier từ chối k1 khi revoke; không thử fallback KV versions, Vault outage không mở lại k1.
+**Success criteria:** No service interruption beyond expected overlap; all verifiers reject k1 upon revocation; no fallback to KV versions; Vault outage does not re-open k1.
 
-### Bài tập D — Fault injection Vault
+### Exercise D — Vault Fault Injection
 
-Giả lập Vault 403, 404, 429, TLS failure, timeout và response thiếu `data.data.secret_b64`.
+Simulate Vault 403, 404, 429, TLS failure, timeout, and response missing `data.data.secret_b64`.
 
-**Tiêu chí đạt:** Không có trường hợp nào làm HMAC bypass; chỉ dùng cache trong policy và ghi metric chứ không log secret.
+**Success criteria:** None of these bypass HMAC; cache is used only within policy, and metrics are emitted without logging secrets.
 
-### Bài tập E — End-to-end gateway + replay + idempotency
+### Exercise E — End-to-End Gateway + Replay + Idempotency
 
-Client ký POST thanh toán bằng shared key từ credential đã cấp; gửi qua gateway, sau đó phát lại nguyên request và retry với nonce mới/Idempotency-Key cũ.
+A client signs a payment POST using its provisioned shared key; send through the gateway, then replay the exact request and retry with a new nonce/old Idempotency-Key.
 
-**Tiêu chí đạt:** HMAC hợp lệ lần đầu, replay nguyên nonce bị từ chối toàn cluster, retry hợp lệ không tạo payment thứ hai và caller khác tenant không thể lấy dữ liệu bằng cached result.
+**Success criteria:** First HMAC succeeds, replaying the same nonce is rejected cluster-wide, valid retry does not create a second payment, and callers from another tenant cannot fetch data via cached results.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Vault KV v2 có tự thay thế việc xác minh HMAC trên HTTP request không?
+**Question 1.** Does Vault KV v2 automatically replace HMAC verification on HTTP requests?
 
-*Đáp án:* Không. Vault lưu/cấp secret; verifier vẫn phải dựng canonical request và kiểm HMAC, timestamp, nonce rồi authorization.
+*Answer:* No. Vault stores/serves secrets; the verifier still must construct the canonical request and check HMAC, timestamp, nonce, and then authorization.
 
-**Câu 2.** Vault token có phải shared HMAC secret của client không?
+**Question 2.** Is a Vault token the client's shared HMAC secret?
 
-*Đáp án:* Không. Vault token là credential để workload gọi Vault API; HMAC shared secret dùng giữa client và server API theo hợp đồng ký.
+*Answer:* No. A Vault token is the credential for a workload calling the Vault API; the HMAC shared secret is used between client and API server per the signing contract.
 
-**Câu 3.** Một KV record có `version=7` thì client buộc phải gửi `keyId=k7` không?
+**Question 3.** If a KV record has `version=7`, must the client send `keyId=k7`?
 
-*Đáp án:* Không. KV version là phiên bản bản ghi Vault tại path; HMAC key ID và lifecycle là quyết định riêng của credential registry.
+*Answer:* No. KV version is the version of the Vault record at a path; the HMAC key ID and lifecycle are governed separately by the credential registry.
 
-**Câu 4.** Có được dùng `secret_b64.getBytes(UTF_8)` làm key cho `Mac` không?
+**Question 4.** May `secret_b64.getBytes(UTF_8)` be used as the key for `Mac`?
 
-*Đáp án:* Không nếu contract lưu Base64 của raw secret bytes. Phải `Base64.getDecoder().decode(secret_b64)` rồi validate length/format.
+*Answer:* No if the contract stores Base64 of raw secret bytes. You must call `Base64.getDecoder().decode(secret_b64)` and validate length/format.
 
-**Câu 5.** Cấp verifier quyền `kv/*` và `sudo` để tránh 403 có phù hợp không?
+**Question 5.** Is granting the verifier `kv/*` and `sudo` appropriate to avoid 403 errors?
 
-*Đáp án:* Không. Phải sửa đúng path/policy và chỉ cấp `read` cần thiết theo least privilege; root/wildcard quá rộng làm tăng blast radius.
+*Answer:* No. Fix the exact path/policy and grant only required `read` per least privilege; broad root/wildcards expand the blast radius.
 
-**Câu 6.** Vì sao không lấy raw key ID làm tên path Vault rồi nối trực tiếp vào URL?
+**Question 6.** Why shouldn't raw key IDs be used directly as Vault path names appended to URLs?
 
-*Đáp án:* Caller chưa được xác thực có thể điều khiển path lookup hoặc enum nhiều paths. Cần strict grammar và trusted registry ánh xạ credential → allowed path.
+*Answer:* Unauthenticated callers could manipulate path lookups or enumerate paths. Require strict grammar and a trusted registry mapping credentials → allowed paths.
 
-**Câu 7.** Vault KV v2 secret có tự hết hạn khi Vault token đọc nó hết hạn không?
+**Question 7.** Does a Vault KV v2 secret automatically expire when the Vault token reading it expires?
 
-*Đáp án:* Không. TTL của Vault token điều khiển quyền truy cập Vault; static secret trong KV là dữ liệu lưu sẵn có lifecycle/retention riêng.
+*Answer:* No. Vault token TTL controls access to Vault; static secrets in KV are stored data with their own lifecycle/retention.
 
-**Câu 8.** Vì sao hardcode root Vault token trong container nguy hiểm?
+**Question 8.** Why is hardcoding a root Vault token inside a container dangerous?
 
-*Đáp án:* Nó có quyền quá rộng, dễ lộ qua image/config/diagnostics và có thể cho attacker đọc hoặc sửa nhiều secrets. Dùng workload identity và token có policy giới hạn.
+*Answer:* It has overly broad permissions, easily leaks via images/configs/diagnostics, and lets attackers read or modify many secrets. Use workload identity and tightly scoped tokens.
 
-**Câu 9.** Khi Vault unavailable, có nên tự động accept request vì trước đó secret load thành công không?
+**Question 9.** When Vault is unavailable, should requests be accepted automatically because an earlier secret load succeeded?
 
-*Đáp án:* Không. Chỉ có thể dùng cache khi entry còn hợp lệ, revocation status đáp ứng policy; nếu không thì fail closed.
+*Answer:* No. Cached entries may be used only while still valid and revocation status satisfies policy; otherwise fail closed.
 
-**Câu 10.** Rotation key HMAC có thể làm bằng cách ghi đè secret ở cùng path và yêu cầu verifier thử mọi KV version không?
+**Question 10.** Can HMAC key rotation be done by overwriting the secret at the same path and having the verifier try every KV version?
 
-*Đáp án:* Không nên. Tạo credential/key ID riêng, rollout/overlap/revoke theo policy; KV version history không phải danh sách keys được quyền verify.
+*Answer:* No. Create separate credentials/key IDs and roll out/overlap/revoke per policy; KV version history is not a list of verification-authorized keys.
 
-**Câu 11.** `VERIFY_ONLY` nghĩa là gì?
+**Question 11.** What does `VERIFY_ONLY` mean?
 
-*Đáp án:* Server có thể xác minh request còn hợp lệ bằng key trong overlap, nhưng client không nên tạo signing attempts mới với key đó; sau revoke phải từ chối hoàn toàn.
+*Answer:* The server may verify remaining valid requests using the key during overlap, while the client should stop creating new signing attempts with it; once revoked it must be rejected completely.
 
-**Câu 12.** Tại sao Vault Agent template không tự xóa rủi ro rò secret?
+**Question 12.** Why doesn't a Vault Agent template eliminate secret leakage risk?
 
-*Đáp án:* File template chứa plaintext secret, có thể bị đọc từ filesystem/backup/process; cần permissions, volume isolation, atomic reload và log protections.
+*Answer:* The template file contains a plaintext secret readable from filesystem/backups/processes; you still need strict permissions, volume isolation, atomic reload, and log protection.
 
-**Câu 13.** HMAC đúng và secret vừa lấy từ Vault có chứng minh principal được quyền tạo payment cho tenant khác không?
+**Question 13.** Do a valid HMAC and a secret freshly retrieved from Vault prove the principal is allowed to create payments for another tenant?
 
-*Đáp án:* Không. HMAC xác thực credential, authorization kiểm principal/action/resource riêng.
+*Answer:* No. HMAC authenticates the credential; authorization checks principal/action/resource separately.
 
-**Câu 14.** Vì sao replay database vẫn cần khi secret lưu trong Vault?
+**Question 14.** Why is a replay database still needed when secrets are stored in Vault?
 
-*Đáp án:* Một request cũ có HMAC đúng vẫn có thể phát lại trong timestamp window. Replay store atomic theo nonce ngăn gửi lại cùng attempt.
+*Answer:* An old request with a valid HMAC can still be replayed within the timestamp window. An atomic nonce replay store blocks resending the same attempt.
 
-**Câu 15.** Nếu key k1 bị lộ, attacker có thể tạo nonce mới và ký request mới không?
+**Question 15.** If key k1 leaks, can an attacker generate new nonces and sign new requests?
 
-*Đáp án:* Có, cho tới khi verifier revoke k1 và hệ thống chặn các request dùng key đó. Vault chỉ bảo vệ cách lưu và truy xuất, không đảo ngược việc secret đã bị sao chép.
+*Answer:* Yes, until the verifier revokes k1 and the system blocks requests using that key. Vault only protects storage and retrieval; it cannot undo a copied secret.
 
-**Câu 16.** Key rotation có cần reset Idempotency-Key của một POST retry cùng business intent không?
+**Question 16.** Does key rotation require resetting the `Idempotency-Key` of a POST retry for the same business intent?
 
-*Đáp án:* Không. Retry ký bằng key mới, timestamp/nonce/tag mới nhưng giữ idempotency key và business fingerprint, để không tạo duplicate payment.
+*Answer:* No. The retry is signed with the new key, new timestamp/nonce/tag, while preserving the idempotency key and business fingerprint to prevent duplicate payments.
 
-**Câu 17.** `Clock.systemUTC()` có khiến các verifier tự đồng bộ thời gian với Vault không?
+**Question 17.** Does `Clock.systemUTC()` automatically synchronize verifier clocks with Vault?
 
-*Đáp án:* Không. Nó chọn biểu diễn thời gian chung; đồng hồ host vẫn cần đồng bộ/giám sát để timestamp freshness đúng.
+*Answer:* No. It only selects a common time representation; host clocks still must be synchronized and monitored for accurate timestamp freshness.
 
-**Câu 18.** Nếu Vault JSON schema sai nhưng tag từ cache cũ có vẻ khớp, có nên bỏ qua cảnh báo không?
+**Question 18.** If Vault JSON schema fails while an old cached tag appears to match, should the alert be ignored?
 
-*Đáp án:* Không. Có thể dùng snapshot hợp lệ chỉ khi policy cho phép, chưa qua hardExpiry và revocation status tin cậy; mọi schema/version anomaly phải được điều tra và không được fail open.
+*Answer:* No. A valid snapshot may be used only if policy allows, before `hardExpiry`, and with trusted revocation status; any schema/version anomaly must be investigated and never failed open.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [HashiCorp Vault — KV Secrets Engine v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioned static secrets, `data`/`metadata` paths và lifecycle.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): request/read/write/version semantics và các thao tác liên quan.
+- [HashiCorp Vault — KV Secrets Engine v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioned static secrets, `data`/`metadata` paths, and lifecycle.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): request/read/write/version semantics and related operations.
 - [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): ACL/capabilities/least privilege.
-- [HashiCorp Vault — Kubernetes Auth Method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): workload authentication qua service-account JWT.
-- [HashiCorp Vault — AppRole Auth Method](https://developer.hashicorp.com/vault/docs/auth/approle): bootstrap role/secret ID, token lifecycle.
-- [HashiCorp Vault — Vault Agent](https://developer.hashicorp.com/vault/docs/agent): auto-auth, template/cache và cách deploy.
-- [HashiCorp Vault — Audit](https://developer.hashicorp.com/vault/docs/audit): audit device/logging và bảo vệ dữ liệu audit.
-- [HashiCorp Vault — Transit Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/transit): alternative crypto-service model cần thẩm định theo protocol.
-- [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104): nguyên lý MAC có khóa.
-- [RFC 4231 — HMAC-SHA2 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): vectors để kiểm HMAC-SHA256 độc lập.
+- [HashiCorp Vault — Kubernetes Auth Method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): workload authentication via service-account JWT.
+- [HashiCorp Vault — AppRole Auth Method](https://developer.hashicorp.com/vault/docs/auth/approle): role/secret ID bootstrapping and token lifecycle.
+- [HashiCorp Vault — Vault Agent](https://developer.hashicorp.com/vault/docs/agent): auto-auth, templates/caching, and deployment patterns.
+- [HashiCorp Vault — Audit](https://developer.hashicorp.com/vault/docs/audit): audit devices/logging and protecting audit data.
+- [HashiCorp Vault — Transit Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/transit): alternative crypto-service model requiring protocol evaluation.
+- [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104): keyed MAC principles.
+- [RFC 4231 — HMAC-SHA2 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): independent vectors for verifying HMAC-SHA256.
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods/headers/authentication/authorization.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn ký HTTP có covered components, **khác** custom `HMAC-VAULT-V1`.
-- [RFC 4648 — Base64 Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64 standard khi lưu key và Base64URL cho tag.
-- [Oracle Java SE 17 — `SecureRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): tạo secret và nonce có entropy thích hợp.
-- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HmacSHA256 trên key bytes.
-- [Oracle Java SE 17 — `HttpClient`](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): Vault HTTPS request với timeout/redirect policy.
-- [Oracle Java SE 17 — `Base64`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Base64.html): secret representation và signature encoding.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): standard HTTP signing with covered components, **distinct** from custom `HMAC-VAULT-V1`.
+- [RFC 4648 — Base64 Encodings](https://www.rfc-editor.org/rfc/rfc4648): standard Base64 for key storage and Base64URL for tags.
+- [Oracle Java SE 17 — `SecureRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): generating secrets and nonces with proper entropy.
+- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HmacSHA256 over key bytes.
+- [Oracle Java SE 17 — `HttpClient`](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): Vault HTTPS requests with timeout/redirect policies.
+- [Oracle Java SE 17 — `Base64`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Base64.html): secret representation and signature encoding.
 
-**Ghi nhớ:** **Vault secret là một lớp quản lý khóa trong hệ thống HMAC, không phải bản thân xác thực request.** Hãy lưu từng **HMAC shared secret** ở Vault KV v2 theo credential/path rõ ràng, cấp cho verifier quyền `read` tối thiểu bằng **workload identity**, decode đúng secret bytes, cache/refresh với revoke policy và fail closed khi không có secret đáng tin. **KV version ≠ HMAC key version**, token TTL ≠ static secret expiry. Rotation cần cấp **key ID + secret mới**, overlap giới hạn và revoke nhanh; qua gateway phải ký/kiểm đúng canonical request. **HMAC chứng minh possession of secret, replay protection chặn nonce lặp, idempotency ngăn tác động POST trùng, authorization quyết định quyền** — không lớp nào thay thế lớp còn lại.
+**Takeaway:** **A Vault secret is a key-management layer in an HMAC system, not request authentication itself.** Store each **HMAC shared secret** in Vault KV v2 under an explicit credential/path, grant verifiers minimal `read` access via **workload identity**, decode exact secret bytes, cache/refresh with revocation policies, and fail closed when no trusted secret is available. **KV version ≠ HMAC key version**, token TTL ≠ static secret expiry. Rotation requires issuing a **new key ID + secret**, bounded overlap, and rapid revocation; across gateways you must sign and verify the exact canonical request. **HMAC proves possession of the secret, replay protection blocks reused nonces, idempotency prevents duplicate POST side effects, and authorization decides permissions** — no layer replaces another.

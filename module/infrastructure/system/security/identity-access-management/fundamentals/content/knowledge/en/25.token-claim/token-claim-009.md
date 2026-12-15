@@ -1,28 +1,28 @@
-# Token expiration
+# Token Expiration
 
-## 1. Hết hạn token có nghĩa gì?
+## 1. What Does Token Expiration Mean?
 
-Token expiration là giới hạn thời gian mà bên nhận còn được phép chấp nhận token. Sau giới hạn đó, token không còn là căn cứ hợp lệ để tiếp tục xác thực một request mới theo chính sách tiếp nhận.
+Token expiration is the time limit during which a recipient is still allowed to accept a token. After that limit, the token is no longer a valid basis for continuing to authenticate a new request under the acceptance policy.
 
-Ví dụ, một access token được cấp cho API đơn hàng với thời gian sống 5 phút. Người cầm token có thể gửi nhiều request trong khoảng được phép. Khi hết hạn, việc chữ ký vẫn kiểm tra thành công không khiến token tiếp tục hợp lệ.
+For example, an access token is issued for the orders API with a 5-minute lifetime. The token holder can send multiple requests within the allowed window. Once expired, the fact that its signature still verifies does not keep the token valid.
 
-Hết hạn không có nghĩa chuỗi token tự biến mất khỏi bộ nhớ, log hoặc thiết bị. Nó cũng không phải bằng chứng tài khoản đã bị khóa, phiên SSO đã kết thúc hay mọi quyền của người dùng đã thay đổi. Bên nhận phải thực thi kiểm tra thời gian thì giới hạn mới có tác dụng.
+Expiration does not mean the token string automatically vanishes from memory, logs, or devices. Nor is it proof that the account has been locked, the SSO session has ended, or all user permissions have changed. The recipient must enforce time checks for the limit to take effect.
 
-Trong IAM, thời hạn giúp giới hạn khoảng sử dụng của thông tin xác thực bị lộ và khoảng tồn tại của các claim cũ. Nó là một phần của quản lý vòng đời quyền truy cập, đi cùng cơ chế cấp lại, thu hồi, quản lý phiên và kiểm tra quyền hiện hành.
+In IAM, expiration bounds the window during which leaked credentials can be used and how long stale claims persist. It is one part of access lifecycle management, alongside re-issuance, revocation, session management, and active permission checks.
 
-## 2. Các mốc thời gian thường gặp
+## 2. Common Timestamps
 
-Với JWT, các claim liên quan gồm:
+In JWTs, the relevant claims include:
 
-| Claim | Vai trò |
+| Claim | Role |
 | --- | --- |
-| `exp` | Mốc hết hiệu lực |
-| `nbf` | Mốc bắt đầu được chấp nhận |
-| `iat` | Mốc phát hành |
+| `exp` | Expiration timestamp |
+| `nbf` | Not-before timestamp |
+| `iat` | Issued-at timestamp |
 
-`exp` là cận trên loại trừ: nếu không áp dụng dung sai, khi `now >= exp` thì token đã hết hạn. NumericDate biểu diễn thời gian tính bằng giây từ Unix epoch; không truyền nhầm giá trị mili giây. Ngữ nghĩa được định nghĩa trong [RFC 7519, mục 2 và 4.1.4–4.1.6](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4).
+`exp` is an exclusive upper bound: without skew tolerance, when `now >= exp`, the token has expired. NumericDate represents seconds since the Unix epoch; do not accidentally pass milliseconds. Semantics are defined in [RFC 7519, Sections 2 and 4.1.4–4.1.6](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4).
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -35,90 +35,90 @@ Ví dụ payload minh họa:
 }
 ```
 
-Các số trên được chọn để dễ tính, không biểu diễn thời điểm hiện tại. Theo hợp đồng trong ví dụ, thời gian từ lúc cấp tới lúc hết hạn là:
+These numbers are chosen for easy arithmetic and do not represent the current time. Under the example contract, the duration from issuance to expiration is:
 
 ```text
-1900000300 - 1900000000 = 300 giây = 5 phút
+1900000300 - 1900000000 = 300 seconds = 5 minutes
 ```
 
-Đây chỉ là phần dữ liệu claim, chưa phải token đã ký. Bên nhận không được tin payload chỉ vì đọc được JSON.
+This is only the claim data, not a signed token. The recipient must not trust the payload merely because it can parse the JSON.
 
-### Những trường hợp dễ hiểu sai
+### Commonly Misunderstood Cases
 
-`iat` không tự động là thời điểm bắt đầu chấp nhận; vai trò đó thuộc `nbf` nếu có. Muốn từ chối token có thời điểm phát hành quá xa trong tương lai hoặc tuổi quá lớn, ứng dụng cần một policy riêng.
+`iat` is not automatically the start of acceptance; that role belongs to `nbf` when present. To reject tokens issued too far in the future or older than a maximum age, the application needs a separate policy.
 
-JWT tổng quát không bắt buộc mọi claim thời gian đều xuất hiện. Profile ứng dụng có thể bắt buộc chặt hơn. Chẳng hạn, JWT access token theo [RFC 9068, mục 2 và 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4) bắt buộc `exp` và yêu cầu resource server kiểm tra thời hạn. Nếu hợp đồng API yêu cầu trường này, thiếu `exp` phải bị từ chối, không được biến thành token vô thời hạn.
+Generic JWT does not require every time claim to appear. Application profiles may impose stricter rules. For instance, JWT access tokens under [RFC 9068, Sections 2 and 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4) require `exp` and mandate that the resource server validate expiration. If an API contract requires this field, missing `exp` must be rejected rather than turned into a non-expiring token.
 
-## 3. Kiểm tra đúng tại mốc hết hạn
+## 3. Checking the Expiration Boundary Accurately
 
-Giả sử token có `exp = 1900000300` và policy không cho phép clock skew:
+Suppose a token has `exp = 1900000300` and the policy allows zero clock skew:
 
-| Thời gian server | Kết quả kiểm tra riêng về hết hạn |
+| Server time | Result of expiration check alone |
 | --- | --- |
-| `1900000299` | Chưa hết hạn |
-| `1900000300` | Đã hết hạn |
-| `1900000301` | Đã hết hạn |
+| `1900000299` | Not expired |
+| `1900000300` | Expired |
+| `1900000301` | Expired |
 
-Kết quả “chưa hết hạn” chỉ có nghĩa vượt qua một điều kiện. Token vẫn có thể bị từ chối vì chữ ký sai, issuer không tin cậy, audience không phù hợp, bị thu hồi hoặc thiếu quyền đối với tài nguyên.
+A "not expired" result only means passing one condition. The token can still be rejected for an invalid signature, untrusted issuer, wrong audience, revocation, or missing resource permissions.
 
-Một lỗi phổ biến là kiểm tra:
+A common mistake is checking:
 
 ```text
 if now > exp:
     reject
 ```
 
-Điều kiện này bỏ sót trường hợp bằng nhau. Với policy không dung sai, cách diễn tả đúng là:
+This condition misses equality at the boundary. Under a zero-tolerance policy, the accurate expression is:
 
 ```text
 if now >= exp:
     reject
 ```
 
-Không thay kiểm tra thời gian bằng việc “token đã xác thực thành công lần trước”. Mỗi lần tiếp nhận cần bảo đảm token vẫn đáp ứng điều kiện thời gian tại điểm kiểm tra của request đó.
+Do not replace time validation with "the token verified successfully last time." Every acceptance must verify that the token still meets time conditions at the point that request is checked.
 
-## 4. Clock skew và khoảng thời gian chấp nhận thực tế
+## 4. Clock Skew and the Effective Acceptance Window
 
-Đồng hồ ở máy chủ cấp token và các API có thể lệch nhau. Một dung sai nhỏ giúp tránh từ chối nhầm trong giới hạn đã được vận hành kiểm soát. RFC 7519 cho phép leeway cho tình huống này; giá trị cụ thể là lựa chọn triển khai.
+Clocks on token-issuing servers and APIs can drift apart. A small tolerance avoids false rejections within operationally controlled limits. RFC 7519 allows leeway for this situation; the specific value is an implementation choice.
 
-Một policy minh họa có thể diễn đạt:
+An illustrative policy can be expressed as:
 
 ```text
-Điều kiện chưa hết hạn:
+Not-expired condition:
     now < exp + allowedSkew
 
-Điều kiện chưa dùng quá sớm, nếu có nbf:
+Not-used-too-early condition, if nbf present:
     now + allowedSkew >= nbf
 ```
 
-Đây là cách định nghĩa biên của policy trong bài, không khẳng định mọi thư viện có cùng cách so sánh tới từng đơn vị thời gian. Khi cấu hình thật, phải hiểu quy ước và độ chính xác của thư viện đang dùng.
+This is how this lesson defines policy boundaries, without claiming every library uses identical boundary comparisons down to every time unit. In real configuration, verify the conventions and precision of the library in use.
 
-Ví dụ:
+Example:
 
 ```text
 exp:          12:05:00Z
-allowedSkew:  30 giây
-cận cuối:     12:05:30Z
+allowedSkew:  30 seconds
+cutoff:       12:05:30Z
 ```
 
-Theo policy trên, request tại `12:05:29Z` còn có thể vượt qua kiểm tra hết hạn; tại `12:05:30Z` thì không. Dung sai làm rộng cửa sổ chấp nhận thực tế, vì vậy không chọn một giá trị lớn chỉ để che lỗi đồng hồ.
+Under the policy above, a request at `12:05:29Z` can still pass expiration validation; at `12:05:30Z` it cannot. Tolerance widens the effective acceptance window, so do not pick a large value merely to hide clock bugs.
 
-Các biện pháp vận hành cần đi cùng nhau:
+Operational practices must work together:
 
-- Đồng bộ đồng hồ ở bên cấp token và các node xác thực.
-- Theo dõi sai lệch và thay đổi bất thường của thời gian hệ thống.
-- Dùng cấu hình dung sai nhất quán trong cùng miền dịch vụ.
-- Tránh cộng thêm dung sai ở nhiều tầng mà không biết tầng trước đã áp dụng.
+- Synchronize clocks on issuers and validation nodes.
+- Monitor drift and unexpected shifts in system time.
+- Use consistent tolerance settings across the same service domain.
+- Avoid stacking tolerances across multiple layers without knowing earlier layers already applied one.
 
-Thời điểm dạng epoch không phụ thuộc việc giao diện hiển thị múi giờ nào. Chuyển một timestamp sang giờ Việt Nam để hiển thị không làm thay đổi mốc hết hạn thật.
+Epoch timestamps do not depend on which time zone a UI displays. Converting a timestamp to Vietnam time for display does not change the actual expiration point.
 
-Đồng hồ chạy lùi có thể khiến một node chấp nhận token lâu hơn dự kiến; chạy nhanh có thể từ chối sớm. Dung sai không thay thế việc phát hiện các sự cố này.
+A clock running backward can cause a node to accept tokens longer than intended; running fast can reject them prematurely. Tolerance does not replace detecting those incidents.
 
-## 5. exp và expires_in phục vụ hai góc nhìn khác nhau
+## 5. `exp` and `expires_in` Serve Two Different Perspectives
 
-Trong OAuth, phản hồi cấp token có thể cung cấp `expires_in`, là thời gian sống tính bằng giây kể từ khi phản hồi được tạo. Định nghĩa nằm trong [RFC 6749, mục 5.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.1).
+In OAuth, the token response can provide `expires_in`, the lifetime in seconds from when the response was generated. Defined in [RFC 6749, Section 5.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.1).
 
-Ví dụ do bài học đặt ra:
+Example constructed for this lesson:
 
 ```json
 {
@@ -128,11 +128,11 @@ Ví dụ do bài học đặt ra:
 }
 ```
 
-`exp` trong JWT là một mốc tuyệt đối; `expires_in` là một khoảng thời gian. Client có thể dùng khoảng này để lên kế hoạch lấy token mới mà không cần tự diễn giải cấu trúc access token.
+`exp` in a JWT is an absolute timestamp; `expires_in` is a duration. Clients can use this duration to schedule fetching a new token without interpreting the access token's structure themselves.
 
-Không coi thời điểm nhận phản hồi cộng `expires_in` là hạn server chính xác. Độ trễ mạng và thời gian xử lý đã tiêu tốn một phần thời gian sống.
+Do not treat response receipt time plus `expires_in` as the exact server deadline. Network latency and processing time have already consumed part of the lifetime.
 
-Một phương án lập lịch thận trọng cho client là:
+A conservative client scheduling approach is:
 
 ```text
 refreshDeadline =
@@ -141,33 +141,33 @@ refreshDeadline =
     - safetyMargin
 ```
 
-Ví dụ request lấy token bắt đầu tại mốc đơn điệu 100 giây, `expires_in=300`, biên an toàn là 20 giây. Client đặt kế hoạch kiểm tra hoặc refresh gần mốc 380 giây. Nếu phản hồi quá chậm và mốc này đã qua, client không nên giả định còn nguyên 300 giây để sử dụng.
+For example, the token request starts at monotonic time 100 seconds, `expires_in=300`, safety margin is 20 seconds. The client schedules checking or refreshing near 380 seconds. If the response arrives so slowly that this deadline has already passed, the client should not assume a full 300 seconds remain.
 
-Công thức là lựa chọn thiết kế của bài học. Cần điều chỉnh theo độ trễ, trạng thái ứng dụng, giới hạn số request và hợp đồng của bên cấp token.
+This formula is a design choice for this lesson. Adjust it for latency, app state, request limits, and the issuer's contract.
 
-Đồng hồ đơn điệu hữu ích khi đo khoảng thời gian cục bộ. Nó không thay thế đồng hồ UTC khi API so sánh `exp`. Trình duyệt hoặc ứng dụng có thể bị tạm dừng, nên khi hoạt động lại cần kiểm tra lại deadline thay vì chỉ tin một timer đã đặt.
+Monotonic clocks are helpful for measuring local intervals. They do not replace UTC clocks when APIs compare `exp`. Browsers or apps can be suspended, so upon resuming, recheck deadlines instead of trusting only a scheduled timer.
 
-Biên an toàn phía client làm client lấy token mới sớm hơn; clock skew phía server có thể làm server chấp nhận muộn hơn. Hai giá trị có mục đích khác nhau. Client không nên cố sử dụng hết “phần gia hạn” của server.
+Client-side safety margins make clients fetch new tokens earlier; server-side clock skew can make servers accept later. The two values serve different purposes. Clients must not try to consume the server's "grace window."
 
-## 6. Thực thi kiểm tra thời gian ở phía server
+## 6. Enforcing Time Checks Server-Side
 
-Client có thể hiển thị đồng hồ đếm ngược, ẩn nút hoặc tự refresh, nhưng resource server mới là nơi bảo vệ tài nguyên. Thay đổi đồng hồ client hay sửa một biến JavaScript không được làm thay đổi quyết định của API.
+Clients may show countdown timers, hide buttons, or auto-refresh, yet the resource server is what protects the resource. Changing a client clock or modifying a JavaScript variable must never change the API's decision.
 
-Một đường xử lý minh họa:
+An illustrative processing path:
 
 ```text
-Nhận access token
-    -> Xác định profile và cấu hình tin cậy
-    -> Kiểm tra bảo vệ mật mã
-    -> Kiểm tra issuer, audience và claim bắt buộc
-    -> Kiểm tra thời gian với clock và policy đã cấu hình
-    -> Kiểm tra trạng thái bổ sung nếu hệ thống yêu cầu
-    -> Quyết định quyền trên tài nguyên
+Receive access token
+    -> Identify profile and trusted config
+    -> Check cryptographic protection
+    -> Check issuer, audience, and required claims
+    -> Check time against configured clock and policy
+    -> Check additional state if required by system
+    -> Decide permission on resource
 ```
 
-Các bước có thể được thư viện gom lại, nhưng ứng dụng phải biết điều kiện nào đã được thực thi. Không tự viết bộ xác thực JWT chỉ để thêm một câu lệnh so sánh `exp`.
+Steps can be bundled by a library, but the application must know which conditions were enforced. Do not write a custom JWT validator just to add one `exp` comparison statement.
 
-Ví dụ dưới chỉ minh họa phần so sánh thời hạn sau khi token và các claim đã được xác thực, chuyển đổi an toàn:
+The example below illustrates only the expiration comparison after the token and claims have been verified and safely converted:
 
 ```java
 import java.time.Clock;
@@ -198,9 +198,9 @@ public final class ExpirationPolicy {
 }
 ```
 
-Cách truyền `Clock` giúp điều khiển thời gian trong các tình huống kiểm tra mà không cần đợi thật. Java cung cấp `Clock.fixed` cho mục đích này; xem [tài liệu Java Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html).
+Passing `Clock` allows controlling time in test scenarios without waiting in real time. Java provides `Clock.fixed` for this purpose; see [Java Clock documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html).
 
-Ví dụ chuẩn bị dữ liệu:
+Example test data setup:
 
 ```java
 Clock atDeadline = Clock.fixed(
@@ -212,137 +212,137 @@ boolean expired = ExpirationPolicy.hasExpired(
         atDeadline,
         Duration.ZERO);
 
-// expired là true theo policy của ví dụ.
+// expired is true under the example policy.
 ```
 
-Đoạn mã không kiểm tra chữ ký, issuer, audience, `nbf`, thu hồi hay quyền nghiệp vụ. Lớp chuyển đổi claim phải từ chối kiểu dữ liệu không hợp lệ và timestamp ngoài miền hỗ trợ. Lỗi chuyển đổi hoặc tràn khi tính deadline phải dẫn tới từ chối token, không được xử lý thành “chưa hết hạn”.
+This snippet does not check signature, issuer, audience, `nbf`, revocation, or business permissions. The claim conversion layer must reject invalid data types and out-of-range timestamps. Conversion errors or overflows when computing deadlines must reject the token, never be treated as "not expired."
 
-Nếu dùng thư viện JWT đã có validator thời gian, ưu tiên cấu hình validator đó để tránh hai bộ kiểm tra với hai cách hiểu biên khác nhau.
+If using a JWT library that already includes a time validator, prefer configuring that validator to avoid two validators with conflicting boundary conventions.
 
-## 7. Khi hết hạn: lấy token mới có kiểm soát
+## 7. On Expiration: Obtaining a New Token Under Control
 
-Với Bearer token, lỗi `invalid_token` có thể bao gồm hết hạn, bị thu hồi hoặc không hợp lệ vì nguyên nhân khác. RFC 6750 sử dụng phản hồi 401 cho trường hợp này; xem [RFC 6750, mục 3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
+For Bearer tokens, `invalid_token` errors can cover expiration, revocation, or invalidity for other reasons. RFC 6750 uses a 401 response for this case; see [RFC 6750, Section 3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
 
-Ví dụ phản hồi:
+Example response:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer error="invalid_token"
 ```
 
-Không suy ra mọi 401 đều chỉ cần refresh. Token sai audience, cấu hình issuer sai hoặc thông điệp bị sửa không phải vấn đề được giải quyết bằng cách lặp refresh vô hạn.
+Do not assume every 401 simply needs a refresh. Wrong audience, wrong issuer config, or tampered messages are not solved by infinite refresh loops.
 
-Một luồng client minh họa:
+An illustrative client flow:
 
 ```mermaid
 flowchart TD
-    A[Chuẩn bị gọi API] --> B{Token sắp hết hạn?}
-    B -- Có --> C[Lấy token mới theo cơ chế được cấp]
-    B -- Không --> D[Gửi request]
-    C --> E{Thành công?}
-    E -- Có --> D
-    E -- Không --> F[Yêu cầu xác thực lại hoặc dừng theo policy]
-    D --> G{Bị từ chối vì token?}
-    G -- Không --> H[Xử lý kết quả]
-    G -- Có --> I{Được phép lấy token mới và chưa retry?}
-    I -- Có --> J[Lấy token mới và retry có giới hạn]
-    I -- Không --> F
+    A[Prepare API call] --> B{Token nearing expiration?}
+    B -- Yes --> C[Get new token via granted mechanism]
+    B -- No --> D[Send request]
+    C --> E{Succeeded?}
+    E -- Yes --> D
+    E -- No --> F[Require re-auth or stop per policy]
+    D --> G{Rejected for token?}
+    G -- No --> H[Handle result]
+    G -- Yes --> I{Allowed to renew and not yet retried?}
+    I -- Yes --> J[Get new token and bounded retry]
+    I -- No --> F
 ```
 
-Nếu nhiều request cùng phát hiện token sắp hết hạn, client có thể phối hợp để chỉ có một lượt refresh đang chạy. Những request còn lại chờ kết quả thay vì tạo một đợt gọi dồn dập.
+If multiple requests concurrently notice the token nearing expiration, the client can coordinate so only one refresh runs at a time. Other requests wait for the result instead of creating a burst of calls.
 
-Với refresh token rotation, việc nhiều luồng dùng đồng thời cùng refresh token còn có thể tạo xung đột và bị xem là tái sử dụng token cũ. RFC 9700 mô tả bảo vệ refresh token, rotation và thời hạn khi không hoạt động trong [mục 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
+With refresh token rotation, multiple threads concurrently using the same refresh token can also collide and be flagged as token reuse. RFC 9700 describes protecting refresh tokens, rotation, and inactivity timeouts in [Section 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-Retry request thay đổi dữ liệu cần xét tính idempotent. Nếu client không biết request trước đã được thực hiện hay chưa, gửi lại sau khi lấy token mới có thể lặp nghiệp vụ. Dùng cơ chế idempotency hoặc xác minh trạng thái theo hợp đồng endpoint, không chỉ dựa vào việc đã có token mới.
+Retrying mutating requests must consider idempotency. If the client does not know whether the prior request executed, resending after getting a new token can duplicate business actions. Use idempotency mechanisms or status checks per endpoint contract, not merely the fact of having a new token.
 
-Không phải client nào cũng được cấp refresh token. Nếu không có cơ chế cấp lại phù hợp, client cần bắt đầu một luồng được hỗ trợ, thay vì tự gia hạn `exp`.
+Not every client is issued a refresh token. Without an appropriate re-issuance mechanism, the client must initiate a supported flow rather than extending `exp` itself.
 
-## 8. Thời hạn access token, refresh token và phiên không đồng nhất
+## 8. Access Token, Refresh Token, and Session Lifetimes Are Distinct
 
-Một hệ thống có thể đồng thời tồn tại nhiều vòng đời:
+Multiple lifecycles can coexist in one system:
 
-| Thành phần | Câu hỏi về thời hạn |
+| Component | Lifetime question |
 | --- | --- |
-| Access token | API còn chấp nhận token này tới khi nào? |
-| Refresh token | Client còn được yêu cầu cấp access token mới không? |
-| Phiên ứng dụng | Người dùng còn phiên làm việc tại ứng dụng không? |
-| Phiên SSO | IdP còn nhận diện phiên đăng nhập không? |
-| Bằng chứng xác thực mạnh | Thao tác hiện tại có cần xác thực lại gần đây không? |
+| Access token | Until when does the API still accept this token? |
+| Refresh token | May the client still request new access tokens? |
+| App session | Does the user still have a working session in the app? |
+| SSO session | Does the IdP still recognize the sign-in session? |
+| Strong authentication proof | Does the current action require recent re-authentication? |
 
-Access token hết hạn không bắt buộc người dùng nhập mật khẩu ngay nếu hệ thống có cơ chế cấp lại còn hợp lệ. Ngược lại, việc phiên giao diện vẫn mở không cho phép API chấp nhận access token đã hết hạn.
+Access token expiration does not force the user to re-enter a password immediately if a valid renewal mechanism exists. Conversely, an open UI session does not allow an API to accept an expired access token.
 
-Refresh token không nên được hiểu là quyền gia hạn vô điều kiện. Bên cấp token vẫn cần thực thi policy về client, grant, quyền hiện hành, thu hồi và vòng đời tương ứng. Khi cần, nó từ chối cấp token mới và yêu cầu xác thực lại.
+Refresh tokens must not be treated as unconditional renewal rights. The issuer must still enforce policies on client, grant, current permissions, revocation, and corresponding lifetime. When necessary, it denies new token issuance and requires re-authentication.
 
-Gia hạn kiểu trượt cũng cần giới hạn rõ ràng. Nếu mỗi lần refresh lại bắt đầu một khoảng sống mới mà không có hạn tuyệt đối hoặc điều kiện kết thúc, một phiên có thể tồn tại lâu hơn dự kiến của người quản trị.
+Sliding expiration also requires explicit limits. If each refresh starts a fresh lifetime without an absolute cap or termination condition, a session can persist longer than administrators intended.
 
-Các quy tắc phiên cụ thể là thiết kế ứng dụng; không phải cứ thêm `exp` vào access token là đã có đầy đủ cơ chế quản lý phiên.
+Specific session rules are application design; merely adding `exp` to an access token does not provide complete session management.
 
-## 9. Hết hạn và thu hồi giải quyết hai thời điểm khác nhau
+## 9. Expiration and Revocation Address Two Different Moments
 
-Expiration kết thúc hiệu lực theo một lịch đã xác định. Revocation làm mất hiệu lực sớm hơn khi có sự kiện như lộ token, khóa tài khoản hoặc thay đổi quyền.
+Expiration ends validity on a predetermined schedule. Revocation invalidates earlier upon events like token exposure, account lock, or permission changes.
 
-Giả sử cấp token lúc 09:00, hết hạn lúc 09:05 và khóa tài khoản lúc 09:01. Nếu API chỉ kiểm tra chữ ký và thời gian cục bộ, token có thể tiếp tục được chấp nhận tới cận thời gian theo policy. API cần nguồn trạng thái khác nếu yêu cầu khóa phải có hiệu lực sớm hơn.
+Suppose a token is issued at 09:00, expires at 09:05, and the account is locked at 09:01. If APIs only verify signatures and local time, the token may remain accepted until the policy time cutoff. APIs need another state source if locks must take effect sooner.
 
-Không tuyên bố “token chỉ sống 5 phút nên khóa tài khoản có hiệu lực ngay”. Hai cam kết đó khác nhau.
+Never claim "the token only lives 5 minutes, so account lock takes effect immediately." Those two guarantees are different.
 
-Có thể kết hợp thời hạn ngắn với introspection, danh sách thu hồi hoặc kiểm tra phiên bản quyền hiện hành. Mỗi cách có bài toán truyền trạng thái và cache riêng.
+Short lifetimes can be combined with introspection, revocation lists, or current permission version checks. Each option has its own state propagation and caching challenges.
 
-Nếu dùng denylist, mục thu hồi cần được giữ tới khi token không còn có thể được chấp nhận ở bất kỳ node nào trong phạm vi bảo vệ. Dọn đúng `exp` nhưng một số node còn cho phép dung sai có thể tạo khoảng hở.
+If using a denylist, revocation entries must be retained until the token can no longer be accepted by any node in the protected scope. Purging right at `exp` while some nodes still allow skew tolerance can create a gap.
 
-Với cache kết quả introspection, không để kết quả “active” tồn tại quá hạn token và cần cân nhắc độ trễ thu hồi. [RFC 7662, mục 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4) trình bày đánh đổi khi cache và giới hạn theo `exp`.
+When caching introspection results, do not keep an "active" result past token expiration and account for revocation latency. [RFC 7662, Section 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4) describes caching trade-offs and capping by `exp`.
 
-Một quy tắc cache thận trọng trong ví dụ là:
+A conservative caching rule in the example is:
 
 ```text
 cacheTTL = min(configuredCacheTTL, exp - now)
 ```
 
-Nếu phần thời gian còn lại không dương, không tạo một cache “active” mới bằng TTL mặc định. Cache chữ ký đã hợp lệ cũng không được làm bước kiểm tra thời hạn biến mất.
+If remaining time is not positive, do not create a new "active" cache entry with the default TTL. Caching valid signatures must also never eliminate the expiration check step.
 
-## 10. Chọn tuổi thọ theo rủi ro và cách sử dụng
+## 10. Choosing Lifetimes Based on Risk and Usage
 
-Không có một con số phút phù hợp cho mọi loại token. Thời hạn cần phản ánh tài nguyên, khả năng lộ token, yêu cầu thu hồi, khả năng cấp lại và độ ổn định vận hành.
+No single minute count fits every token type. Lifetimes should reflect resource sensitivity, exposure likelihood, revocation requirements, renewal capability, and operational stability.
 
-Một số câu hỏi trước khi chọn policy:
+Questions before choosing a policy:
 
-1. Nếu token bị sao chép, hệ thống chấp nhận rủi ro sử dụng thêm trong bao lâu?
-2. Quyền hoặc trạng thái tài khoản thay đổi cần tới API nhanh đến mức nào?
-3. Client có thể lấy token mới an toàn và đáng tin cậy không?
-4. Khi dịch vụ cấp token lỗi, cần hành vi nào đối với token đã hết hạn?
-5. Các node có kiểm tra thời gian và dùng dung sai nhất quán không?
+1. If a token is copied, how long can the system tolerate additional use?
+2. How quickly must permission or account status changes reach APIs?
+3. Can the client obtain new tokens safely and reliably?
+4. When the token issuer fails, what behavior is required for expired tokens?
+5. Do all nodes check time and apply tolerances consistently?
 
-Tuổi thọ dài giảm tần suất cấp token mới nhưng kéo dài cửa sổ lạm dụng của token cũ. Tuổi thọ ngắn giảm cửa sổ đó nhưng làm tăng nhu cầu cấp lại và có thể gây nhiều lỗi hơn nếu client không phối hợp đúng.
+Long lifetimes reduce token renewal frequency but widen the abuse window for old tokens. Short lifetimes narrow that window but increase renewal traffic and can cause more errors if clients fail to coordinate properly.
 
-Khi máy chủ cấp token tạm lỗi, không tự bật chế độ bỏ qua `exp`. Nếu cần một cơ chế hoạt động khi gián đoạn, phải thiết kế riêng với giới hạn và quyền phù hợp, thay vì âm thầm kéo dài mọi token.
+When the issuing server temporarily fails, do not toggle an "ignore `exp`" mode. If continuity during outages is required, design a separate mechanism with appropriate limits and permissions rather than silently extending all tokens.
 
-Với tác vụ nền dài, đừng giải quyết bằng access token người dùng sống vô hạn. Cần quyết định rõ tác vụ được ủy quyền lúc nào, worker dùng danh tính nào và tại thời điểm thực thi có cần kiểm tra lại quyền không.
+For long-running background jobs, do not solve them with infinitely lived user access tokens. Decide explicitly when the task was authorized, which identity the worker uses, and whether permissions must be rechecked at execution time.
 
-Tương tự, kiểm tra token ở lúc bắt đầu một kết nối lâu dài không tự áp dụng thời hạn cho mọi thông điệp về sau. Kết nối, hàng đợi hoặc tác vụ nhiều bước cần policy riêng về tái xác thực và thời điểm ra quyết định. Token hết hạn cũng không mặc nhiên hủy một nghiệp vụ đã được tiếp nhận trước đó.
+Similarly, validating a token at the start of a long-lived connection does not automatically enforce expiration for all subsequent messages. Connections, queues, or multi-step tasks require separate policies on re-authentication and decision timing. Token expiration also does not automatically roll back business work already accepted beforehand.
 
-## 11. Những lỗi cần tránh và tình huống cần kiểm chứng
+## 11. Mistakes to Avoid and Scenarios to Verify
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| Dùng mili giây cho `exp` theo giây | Hiểu sai rất lớn thời gian sống |
-| So sánh chỉ với `now > exp` | Bỏ sót biên bằng nhau khi không có dung sai |
-| Thiếu `exp` thì tự cho vô thời hạn | Mở rộng quyền ngoài hợp đồng |
-| Chỉ kiểm tra ở giao diện client | API vẫn có thể bị gọi trực tiếp |
-| Mỗi request lại đặt hạn bằng `now + TTL` | Vô tình biến hạn cố định thành gia hạn trượt |
-| Cache trạng thái hợp lệ quá lâu | Chấp nhận token sau cận đã thiết kế |
-| Refresh cho mọi 401 và retry vô hạn | Che lỗi cấu hình, tạo tải và vòng lặp |
-| Xem logout là đã xóa mọi bản sao token | Bỏ sót token còn nằm ở bên khác |
-| Tăng skew để che đồng hồ lỗi | Kéo dài cửa sổ chấp nhận ngoài dự kiến |
+| Using milliseconds for `exp` defined in seconds | Vastly miscalculates lifetime |
+| Comparing only with `now > exp` | Misses equality boundary when tolerance is zero |
+| Missing `exp` treated as non-expiring | Expands permissions outside contract |
+| Checking only in the client UI | API can still be called directly |
+| Setting deadline to `now + TTL` on every request | Accidentally turns fixed expiration into sliding expiration |
+| Caching valid status too long | Accepts tokens past the designed cutoff |
+| Refreshing on every 401 and retrying infinitely | Masks config errors; causes load and loops |
+| Treating logout as deleting all token copies | Misses tokens held elsewhere |
+| Increasing skew to hide broken clocks | Widens acceptance window unexpectedly |
 
-Các tình huống sau là mục tiêu kiểm chứng khi triển khai, không phải kết quả đã chạy trên một sản phẩm:
+The following scenarios are verification goals during implementation, not test results run against a product:
 
-- Trước, đúng và sau mốc `exp`, với dung sai bằng 0.
-- Trước, đúng và sau cận `exp + allowedSkew` của policy đã chọn.
-- Token thiếu claim bắt buộc, sai kiểu hoặc timestamp ngoài miền hỗ trợ.
-- Hai node có độ lệch đồng hồ trong và ngoài mức cho phép.
-- Ứng dụng client bị tạm dừng rồi hoạt động lại sau khi token đã hết hạn.
-- Nhiều request đồng thời cùng yêu cầu refresh.
-- Token bị thu hồi trước `exp` trong khi API đang cache trạng thái.
-- Dịch vụ cấp token lỗi khi client cần token mới.
-- Request thay đổi dữ liệu phải retry mà chưa rõ kết quả lần trước.
+- Before, exactly at, and after `exp`, with zero skew tolerance.
+- Before, exactly at, and after the chosen policy's `exp + allowedSkew` cutoff.
+- Tokens missing required claims, with wrong types, or out-of-range timestamps.
+- Two nodes with clock skew inside and outside the allowed margin.
+- Client app suspended and resumed after the token has expired.
+- Multiple concurrent requests triggering refresh.
+- Token revoked before `exp` while API caches state.
+- Token issuer failing when client needs a new token.
+- Mutating request needing retry when prior outcome is unknown.
 
-Token expiration chỉ bảo vệ đúng như thiết kế khi bên cấp, client, resource server và các lớp cache cùng tuân theo một hợp đồng thời gian rõ ràng. Thời hạn cần được thực thi tại nơi bảo vệ tài nguyên và kết hợp với vòng đời quyền truy cập của hệ thống.
+Token expiration protects as designed only when the issuer, client, resource server, and cache layers adhere to one clear time contract. Expiration must be enforced where resources are protected and integrated with the system's access lifecycle.

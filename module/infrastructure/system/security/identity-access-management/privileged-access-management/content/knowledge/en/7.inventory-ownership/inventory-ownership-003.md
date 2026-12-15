@@ -1,111 +1,111 @@
-# System scope
+# System Scope
 
-Trong chương **Inventory và ownership**, system scope là phạm vi hệ thống được xác định để tổ chức kiểm kê và quản trị truy cập đặc quyền. Phạm vi này làm rõ những tài nguyên, danh tính, credential và đường quản trị nào liên quan đến một hệ thống, cùng ranh giới trách nhiệm với các hệ thống khác.
+In the **Inventory and ownership** chapter, system scope is the system boundary defined to organize privileged access inventory and governance. This scope clarifies which resources, identities, credentials, and administrative paths relate to a system, along with accountability boundaries with other systems.
 
-Đối với quản lý truy cập đặc quyền (PAM), một danh sách máy chủ chưa đủ mô tả system scope. Quyền quản trị có thể đến từ nhóm danh tính, nền tảng triển khai, tài khoản dịch vụ, kho credential, hệ thống sao lưu hoặc kênh hỗ trợ của bên thứ ba. Nếu bỏ qua các quan hệ đó, inventory có thể trông đầy đủ nhưng vẫn thiếu những đường truy cập có tác động lớn.
+For Privileged Access Management (PAM), a list of servers is not enough to describe a system scope. Administrative access can come from identity groups, deployment platforms, service accounts, credential vaults, backup systems, or third-party support channels. If those relationships are omitted, the inventory may look complete while still missing high-impact access paths.
 
-Bài học hướng đến việc xây dựng phạm vi đủ rõ để kiểm kê quyền, xác định ownership, áp dụng đặc quyền tối thiểu, JIT/JEA, vault, luân chuyển credential và lưu bằng chứng phục vụ kiểm toán hoặc ứng phó sự cố. Các mô hình dữ liệu trong bài là minh họa, không phải schema của một sản phẩm cụ thể.
+This lesson aims to build a scope clear enough to inventory privileges, establish ownership, apply least privilege, JIT/JEA, vaults, credential rotation, and retain evidence for audits or incident response. The data models in this lesson are illustrative, not schemas of any specific product.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả phạm vi hệ thống bằng mục đích, ranh giới và tập đối tượng có định danh rõ ràng.
-- Phân biệt phạm vi quản trị PAM với danh mục tài sản, phạm vi discovery và phạm vi cấp quyền.
-- Ghi nhận tài nguyên trực tiếp, phụ thuộc dùng chung, phần loại trừ và phần chưa xác minh.
-- Liên kết hệ thống với danh tính, credential, quyền và chủ thể chịu trách nhiệm.
-- Quản lý thay đổi phạm vi khi hạ tầng, ownership hoặc đường truy cập thay đổi.
-- Đo độ bao phủ mà không bỏ qua tài nguyên lỗi, dữ liệu cũ hoặc phụ thuộc chưa rõ chủ sở hữu.
+- Describe system scope using purpose, boundaries, and a set of clearly identified objects.
+- Distinguish PAM governance scope from an asset catalog, discovery scope, and grant scope.
+- Record direct resources, shared dependencies, justified exclusions, and unverified items.
+- Link systems to identities, credentials, privileges, and accountable parties.
+- Manage scope changes when infrastructure, ownership, or access paths change.
+- Measure coverage without omitting failing resources, stale data, or unowned dependencies.
 
-## 2. System scope trả lời những câu hỏi nào?
+## 2. What Questions Does System Scope Answer?
 
-Một scope hữu ích cần trả lời được:
+A useful scope must answer:
 
-1. Hệ thống phục vụ mục đích gì và có định danh quản lý nào?
-2. Những tài nguyên nào được đưa vào phạm vi quản trị trực tiếp?
-3. Những danh tính và đường quyền nào có thể tác động đến chúng?
-4. Credential được cấp phát hoặc lưu ở đâu, do ai quản lý?
-5. Hệ thống phụ thuộc vào những nền tảng hoặc bên cung cấp nào?
-6. Ai chịu trách nhiệm cho từng quyết định và thay đổi liên quan?
-7. Những phần nào đã xác minh, bị loại trừ có căn cứ hoặc còn chưa biết?
+1. What purpose does the system serve, and what management identifier does it have?
+2. Which resources are included in direct governance scope?
+3. Which identities and privilege paths can impact them?
+4. Where are credentials issued or stored, and who manages them?
+5. Which platforms or vendors does the system depend on?
+6. Who is accountable for each related decision and change?
+7. Which parts are verified, legitimately excluded, or still unknown?
 
-Có thể diễn đạt phạm vi bằng một câu khởi đầu:
+A scope can be introduced with an opening statement:
 
-> Scope `sys-orders-prod` bao gồm các tài nguyên vận hành dịch vụ xử lý đơn hàng production của Acme, danh tính quản trị và dịch vụ có quyền trên các tài nguyên đó, cùng quan hệ tới nền tảng danh tính, vault, triển khai và sao lưu liên quan. Phần nền tảng dùng chung được liên kết với scope của đội chịu trách nhiệm thay vì mặc nhiên chuyển toàn bộ trách nhiệm quản trị sang đội orders.
+> Scope `sys-orders-prod` includes the resources operating Acme's production order-processing service, administrative and service identities holding privileges on those resources, and relationships to relevant identity, vault, deployment, and backup platforms. Shared platform components are linked to the accountable team's scope rather than implicitly transferring all platform governance accountability to the orders team.
 
-Câu này cần được bổ sung bằng dữ liệu có thể đối chiếu. Những cụm như “các máy liên quan” hoặc “mọi thứ của đội orders” không đủ để quyết định một đối tượng cụ thể có thuộc phạm vi hay không.
+This statement must be backed by cross-checkable data. Phrases like "related machines" or "everything belonging to the orders team" are not enough to decide whether a specific object is in scope.
 
-### 2.1. Phân biệt các loại phạm vi
+### 2.1. Distinguishing Scope Types
 
-| Khái niệm | Mục đích | Không tự tạo ra điều gì? |
+| Concept | Purpose | What Does It Not Automatically Create? |
 |---|---|---|
-| Danh mục tài sản toàn tổ chức | Biết tổ chức có những tài sản nào | Trách nhiệm và quan hệ PAM chi tiết cho từng hệ thống |
-| System scope trong inventory PAM | Xác định đối tượng và quan hệ cần quản trị cho một hệ thống | Quyền truy cập trực tiếp cho mọi thành viên của hệ thống |
-| Phạm vi discovery được phép | Xác định nơi và dữ liệu collector được thu thập | Quyền quét hoặc đọc mọi phụ thuộc được nhắc đến trong sơ đồ |
-| Phạm vi grant JIT/JEA | Giới hạn quyền của một chủ thể trong một công việc | Quyền trên toàn bộ system scope |
-| Phạm vi đánh giá hoặc kiểm toán | Xác định đối tượng và tiêu chí được kiểm tra | Bằng chứng rằng mọi phần ngoài phạm vi đều an toàn |
+| Organization-wide asset catalog | Know which assets the organization possesses | Detailed PAM accountability and relationships for each system |
+| System scope in PAM inventory | Define objects and relationships requiring governance for a system | Direct access rights for every member of the system |
+| Authorized discovery scope | Define where and what data collectors may gather | Permission to scan or read every dependency mentioned in diagrams |
+| JIT/JEA grant scope | Constrain a principal's privileges within a single task | Privileges across the entire system scope |
+| Assessment or audit scope | Define objects and criteria under inspection | Proof that everything outside the scope is secure |
 
-Một tài nguyên thuộc scope orders không có nghĩa mọi kỹ sư orders được quản trị tài nguyên đó. Một vault được ghi là phụ thuộc cũng không cho phép collector tự đọc secret bên trong. Các quyền thực thi vẫn phải được cấp theo cơ chế riêng.
+A resource belonging to the orders scope does not mean every orders engineer may administer that resource. A vault recorded as a dependency likewise does not permit collectors to read secrets inside it. Execution privileges must still be granted through separate mechanisms.
 
-### 2.2. Ranh giới mạng chỉ là một phần dữ liệu
+### 2.2. Network Boundaries Are Only Part of the Data
 
-Một subnet có thể chứa nhiều hệ thống. Một hệ thống có thể trải qua nhiều mạng, vùng triển khai hoặc dịch vụ bên ngoài. Địa chỉ IP, hostname và đường dẫn hiển thị có thể thay đổi hoặc được tái sử dụng.
+A single subnet can host multiple systems. A single system can span multiple networks, deployment zones, or external services. IP addresses, hostnames, and display paths can change or be reused.
 
-Vì vậy, không dùng riêng dải IP hoặc tên thư mục làm định nghĩa hệ thống. Nên kết hợp định danh tài sản, miền quản lý, mục đích nghiệp vụ, môi trường, quan hệ triển khai và nguồn kiểm kê đáng tin cậy.
+Therefore, do not rely solely on IP ranges or directory names to define a system. Combine asset identifiers, management domains, business purpose, environment, deployment relationships, and authoritative inventory sources.
 
-## 3. Những lớp cần xem xét trong phạm vi PAM
+## 3. Layers to Consider in PAM Scope
 
-| Lớp | Ví dụ | Câu hỏi về phạm vi |
+| Layer | Examples | Scope Question |
 |---|---|---|
-| Tài nguyên nghiệp vụ | Ứng dụng, cơ sở dữ liệu, workload xử lý đơn hàng | Đối tượng nào trực tiếp cung cấp chức năng của hệ thống? |
-| Hạ tầng chứa hoặc vận hành | Máy chủ, cụm chạy workload, thiết bị mạng | Quyền ở lớp cha có thể tác động tới những scope nào? |
-| Danh tính | Người quản trị, nhóm, service account, workload identity | Ai nhận quyền trực tiếp hoặc qua quan hệ nhóm? |
-| Credential | Mật khẩu, API key, khóa và tham chiếu vault | Credential xác thực cho danh tính nào, ở những đích nào? |
-| Kênh quản trị | Broker, cổng quản trị, API điều khiển, kênh hỗ trợ | Có đường nào đi ngoài cơ chế PAM dự kiến? |
-| Cấp phát và triển khai | Pipeline, runner, công cụ cấu hình | Ai có thể thay workload hoặc chèn cấu hình đặc quyền? |
-| Sao lưu và khôi phục | Tài khoản backup, kho bản sao, luồng restore | Ai có thể đọc dữ liệu hoặc khôi phục hệ thống theo cách vượt kiểm soát thường ngày? |
-| Kiểm soát và bằng chứng | Nền tảng danh tính, audit log, giám sát phiên | Ai quản lý kiểm soát và liệu hệ thống có phụ thuộc vào chúng để vận hành an toàn? |
+| Business resources | Applications, databases, order-processing workloads | Which objects directly deliver the system's functionality? |
+| Hosting or runtime infrastructure | Servers, workload clusters, network devices | Which scopes can parent-layer privileges affect? |
+| Identities | Administrators, groups, service accounts, workload identities | Who receives privileges directly or through group membership? |
+| Credentials | Passwords, API keys, keys, and vault references | Which identities do credentials authenticate, and on which targets? |
+| Administrative channels | Brokers, admin portals, control APIs, support channels | Are there paths bypassing expected PAM mechanisms? |
+| Provisioning and deployment | Pipelines, runners, configuration tools | Who can replace workloads or inject privileged configurations? |
+| Backup and recovery | Backup accounts, copy repositories, restore flows | Who can read data or restore the system in ways bypassing routine controls? |
+| Controls and evidence | Identity platforms, audit logs, session monitoring | Who manages the controls, and does the system rely on them to operate safely? |
 
-Không nhất thiết mọi đối tượng đều do một đội trực tiếp quản trị. Điều quan trọng là biết quan hệ, mức ảnh hưởng và đầu mối trách nhiệm. Nếu scope chỉ chứa phần chạy ứng dụng nhưng bỏ sót pipeline có thể triển khai mã vào production, inventory chưa phản ánh đầy đủ đường quản trị.
+Every object does not have to be directly administered by one team. What matters is knowing the relationships, impact levels, and accountability contacts. If scope only includes the application runtime while omitting a pipeline capable of deploying code to production, the inventory does not fully reflect administrative paths.
 
-## 4. Phân loại quan hệ với hệ thống
+## 4. Classifying Relationships to the System
 
-Nên tách **quan hệ với scope** khỏi **trạng thái quản lý PAM** và **trạng thái thu thập dữ liệu**. Ba câu hỏi này khác nhau:
+Separate **relationship to scope** from **PAM management status** and **data collection status**. These three questions are distinct:
 
-- Đối tượng có liên quan hoặc thuộc phạm vi này không?
-- Đối tượng đã được quản lý theo yêu cầu PAM chưa?
-- Có dữ liệu mới và đầy đủ về đối tượng không?
+- Is the object related to or inside this scope?
+- Is the object already managed per PAM requirements?
+- Is fresh and complete data available for the object?
 
-Một máy có thể chắc chắn thuộc phạm vi nhưng chưa onboard vào PAM và hiện đang không truy vấn được. Không đổi nó thành ngoài phạm vi để làm báo cáo đạt tỷ lệ cao hơn.
+A machine can certainly belong in scope while not yet onboarded to PAM and currently unreachable for queries. Do not switch it to out-of-scope just to make compliance metrics look higher.
 
-### 4.1. Các nhóm cần thể hiện rõ
+### 4.1. Categories to Represent Clearly
 
-| Nhóm quan hệ | Cách xử lý trong inventory |
+| Relationship Category | Inventory Handling |
 |---|---|
-| Tài nguyên trong phạm vi quản trị trực tiếp | Liệt kê định danh, ownership, trạng thái quản lý và bằng chứng hiện tại |
-| Phụ thuộc dùng chung | Liên kết tới đối tượng hoặc scope chịu trách nhiệm; ghi đường ảnh hưởng và phần trách nhiệm giữa hai bên |
-| Đối tượng ngoài phạm vi có căn cứ | Lưu lý do, người quyết định, thời điểm và điều kiện cần xem lại |
-| Đối tượng nghi thuộc phạm vi nhưng chưa xác minh | Giữ trạng thái chờ xác minh, người xử lý và hạn xử lý theo chính sách |
+| Direct governance-scope resources | List identifiers, ownership, management state, and current evidence |
+| Shared dependencies | Link to the accountable object or scope; record impact path and shared responsibilities between parties |
+| Justified out-of-scope objects | Record rationale, decision-maker, timestamp, and conditions requiring review |
+| Suspected in-scope but unverified objects | Maintain pending-verification state, assignee, and resolution deadline per policy |
 
-Phân loại phụ thuộc dùng chung không có nghĩa loại rủi ro khỏi đánh giá. Ví dụ, nền tảng danh tính do đội khác quản lý vẫn có thể cấp quyền quản trị vào hệ thống orders.
+Classifying something as a shared dependency does not mean excluding risk from evaluation. For example, an identity platform managed by another team can still grant administrative privileges into the orders system.
 
-Một hệ thống bên ngoài tổ chức có thể chỉ được quan sát qua giao diện tích hợp và cam kết trách nhiệm. Scope cần mô tả phần có thể quản trị và bằng chứng có thể nhận, thay vì coi toàn bộ hạ tầng của nhà cung cấp là tài sản được phép quét.
+A system external to the organization may only be observable via integration interfaces and responsibility commitments. Scope should describe what can be governed and what evidence can be received, rather than treating the vendor's entire infrastructure as scannable assets.
 
-### 4.2. Căn cứ loại trừ và ngoại lệ là hai việc khác nhau
+### 4.2. Justification for Exclusion vs. Exceptions
 
-Một máy development có thể nằm ngoài scope production nếu ranh giới được xác minh rõ. Một máy production chưa đáp ứng yêu cầu PAM vẫn thuộc scope; trường hợp đó có thể cần xử lý hoặc ngoại lệ có thời hạn, không phải loại khỏi scope.
+A development machine can sit outside production scope if boundaries are clearly verified. A production machine that does not yet meet PAM requirements still belongs in scope; that case requires remediation or a time-bound exception, not removal from scope.
 
-Tương tự, không truy vấn được máy là khoảng trống quan sát. Không có chủ sở hữu là khoảng trống ownership. Cả hai đều không tự chứng minh đối tượng nằm ngoài phạm vi.
+Similarly, failing to query a machine is an observation gap. Lacking an owner is an ownership gap. Neither proves by itself that the object is out of scope.
 
-Ngoại lệ cần ghi đối tượng, yêu cầu chưa đáp ứng, rủi ro, người chịu trách nhiệm, kiểm soát bổ sung và mốc xem lại. Nhãn ngoại lệ không làm quyền rộng hoặc credential chưa được quản lý trở nên ít ảnh hưởng hơn.
+Exceptions must record the object, unmet requirement, risk, accountable person, compensating controls, and review milestone. An exception label does not make broad privileges or unmanaged credentials less impactful.
 
-## 5. Xác định membership bằng định danh đáng tin cậy
+## 5. Establishing Membership with Reliable Identifiers
 
-### 5.1. Định danh hệ thống và tài nguyên
+### 5.1. System and Resource Identifiers
 
-Nên có `system_id` ổn định và một phiên bản scope. Tài nguyên được nhận diện bằng định danh của nguồn quản lý thích hợp, kèm miền quản lý hoặc tenant để tránh trùng.
+A stable `system_id` and a scope version should exist. Resources are identified using identifiers from the appropriate authoritative source, paired with management domain or tenant to avoid collisions.
 
-Ví dụ:
+Example:
 
 ```text
 system_id: sys-orders-prod
@@ -114,63 +114,63 @@ resource_authority: compute-acme
 resource_id: vm-04c2
 ```
 
-Tên hiển thị `orders-prod-02` giúp người đọc hiểu đối tượng nhưng không phải bằng chứng duy nhất. Nếu máy bị xóa rồi tạo lại, cần xác định đó là vòng đời tài sản mới hay cùng đối tượng được thay đổi. Không tự chuyển quan hệ quyền và ownership chỉ vì tên giống nhau.
+Display name `orders-prod-02` helps human readers identify the object, but is not unique proof. If a machine is deleted and recreated, determine whether it is a new asset lifecycle or the same modified object. Do not automatically carry over privilege relationships and ownership merely because the name matches.
 
-### 5.2. Nhãn và selector
+### 5.2. Tags and Selectors
 
-Nhãn như `service=orders` hoặc `environment=production` hỗ trợ tìm ứng viên. Tuy nhiên, nhãn có thể sai, cũ hoặc bị thay đổi bởi người có quyền triển khai.
+Tags like `service=orders` or `environment=production` help find candidates. However, tags can be wrong, stale, or altered by anyone with deployment permissions.
 
-Có hai cách quản lý membership thường cần phân biệt:
+Two common ways to manage membership must be distinguished:
 
-| Cách | Điểm mạnh | Điều cần kiểm soát |
+| Approach | Strength | What Needs Control |
 |---|---|---|
-| Danh sách tài nguyên đã chốt | Dễ xác định tập đối tượng của một phiên bản scope | Quy trình bổ sung/xóa khi hạ tầng thay đổi |
-| Quy tắc chọn động | Phù hợp hạ tầng được tạo và hủy thường xuyên | Nguồn thuộc tính, quyền sửa nhãn, giới hạn miền và cơ chế đối soát |
+| Fixed resource list | Easy to determine the exact object set for a scope version | Processes for adding/removing as infrastructure changes |
+| Dynamic selection rules | Fits frequently created and destroyed infrastructure | Attribute sources, tag modification permissions, domain boundaries, and reconciliation |
 
-Với scope động, nên lưu quy tắc và kết quả phân giải tại những thời điểm cần kiểm tra. Không chỉ lưu một selector rồi mất khả năng trả lời “những tài nguyên nào thuộc scope vào lúc xảy ra sự cố?”.
+For dynamic scopes, store the rules and resolved outputs at points in time needing inspection. Do not merely save a selector and lose the ability to answer "which resources were in scope at the time of an incident?"
 
-Tài nguyên mới khớp selector có thể được đưa vào luồng kiểm kê theo chính sách đã định, nhưng điều đó không tự tạo grant quản trị hoặc cho phép collector vượt phạm vi thu thập được giao. Nếu thuộc tính mâu thuẫn, cần giữ trạng thái chưa xác minh và điều tra nguồn thay vì chọn giá trị thuận tiện nhất.
+A new resource matching a selector may enter the inventory pipeline per defined policy, though that does not automatically issue administrative grants or authorize collectors to exceed assigned collection boundaries. If attributes conflict, keep an unverified state and investigate sources rather than picking the most convenient value.
 
-### 5.3. Quan hệ cha–con
+### 5.3. Parent–Child Relationships
 
-Một cơ sở dữ liệu của orders có thể nằm trên máy chủ cơ sở dữ liệu dùng chung. Scope ứng dụng cần chỉ rõ đối tượng con và liên kết tới đối tượng cha. Quyền quản trị máy chủ cha có thể ảnh hưởng đến nhiều cơ sở dữ liệu; quyền trên một cơ sở dữ liệu không nhất thiết cho phép quản trị cả máy chủ.
+An orders database may reside on a shared database server. Application scope should specify the child object and link to the parent object. Administrative privileges on the parent server can affect multiple databases; privileges on one database do not necessarily allow administering the entire server.
 
-Khi thống kê, không cộng lẫn số máy, số cơ sở dữ liệu và số workload mà không nêu đơn vị. Một asset cha và hai đối tượng con có thể là ba bản ghi inventory nhưng không phải ba máy vật lý độc lập.
+When aggregating counts, do not sum servers, databases, and workloads together without stating units. One parent asset and two child objects may be three inventory records, not three independent physical servers.
 
-## 6. Gắn ownership theo loại trách nhiệm
+## 6. Assigning Ownership by Responsibility Type
 
-Từ “owner” có thể che giấu nhiều trách nhiệm khác nhau. Cần làm rõ ai quyết định nhu cầu, ai vận hành và ai quản lý credential.
+The word "owner" can mask multiple distinct responsibilities. Clarify who decides need, who operates, and who manages credentials.
 
-| Vai trò | Trách nhiệm có thể được giao |
+| Role | Responsibilities That May Be Assigned |
 |---|---|
-| Chủ sở hữu hệ thống | Xác nhận mục đích, phạm vi nghiệp vụ và nhu cầu quyền liên quan |
-| Chủ sở hữu kỹ thuật | Duy trì kiến trúc, tài nguyên, phụ thuộc và tác động thay đổi |
-| Chủ sở hữu danh tính/tài khoản dịch vụ | Xác nhận mục đích, vòng đời và consumer của danh tính |
-| Đơn vị quản lý credential | Bảo vệ, cấp phát, luân chuyển và xử lý sự cố credential theo thẩm quyền |
-| Chủ sở hữu nền tảng dùng chung | Quản trị lớp hạ tầng hoặc dịch vụ ảnh hưởng tới nhiều hệ thống |
-| Đơn vị quản trị PAM | Vận hành cơ chế kiểm soát, đối soát và bằng chứng theo phạm vi được giao |
+| System owner | Confirms business purpose, business scope, and related access needs |
+| Technical owner | Maintains architecture, resources, dependencies, and change impact |
+| Identity / service account owner | Confirms purpose, lifecycle, and consumers of the identity |
+| Credential custodian | Protects, issues, rotates, and handles credential incidents per authority |
+| Shared platform owner | Governs infrastructure or service layers impacting multiple systems |
+| PAM administration unit | Operates control mechanisms, reconciliation, and evidence within assigned scope |
 
-Tổ chức có thể gộp hoặc tách vai trò, nhưng mỗi quyết định phải có đầu mối chịu trách nhiệm rõ. Trong mô hình minh họa, mỗi scope có một đầu mối chịu trách nhiệm chính và các vai trò kỹ thuật được liên kết theo chức năng.
+Organizations may combine or separate roles, but each decision must have a clear accountable contact. In the illustrative model, each scope has one primary accountable contact, and technical roles are linked by function.
 
-Một đội đứng tên scope không tự được cấp quyền đọc toàn bộ secret của hệ thống. Người tạo tài khoản hoặc người chỉnh bản ghi gần nhất cũng không mặc nhiên là owner hợp lệ.
+A team listed on a scope does not automatically gain read access to all secrets of the system. Nor is the account creator or last record editor implicitly a valid owner.
 
-Nếu owner là một nhóm, cần có định danh nhóm, đầu mối đang hoạt động và cách phân công khi thay ca hoặc chuyển đội. Nếu owner rời tổ chức, quan hệ cần được rà soát và bàn giao; không chỉ đổi chuỗi tên trong inventory mà bỏ qua trách nhiệm cấp quyền và credential còn tồn tại.
+If the owner is a group, maintain the group identifier, active contact, and shift/transfer assignment rules. If an owner leaves the organization, relationships must be reviewed and handed over; do not merely overwrite a name string in inventory while ignoring remaining access and credential responsibilities.
 
-### Phụ thuộc dùng chung cần trách nhiệm hai phía
+### Shared Dependencies Require Two-Sided Accountability
 
-Ví dụ, đội nền tảng quản lý vault, còn đội orders quản lý danh tính dịch vụ và danh sách consumer. Trước luân chuyển, cần biết ai cập nhật secret, ai cập nhật consumer, ai kiểm tra kết quả và ai xử lý nếu có lỗi.
+For example, the platform team manages the vault, while the orders team manages the service identity and consumer list. Before rotation, know who updates the secret, who updates consumers, who verifies results, and who handles errors.
 
-Nếu chỉ ghi “vault thuộc đội nền tảng”, phần phụ thuộc vận hành của orders vẫn chưa được giải quyết. Ngược lại, giao mọi trách nhiệm vault cho orders chỉ vì họ dùng một secret là mô tả sai ranh giới.
+Simply recording "vault belongs to platform team" leaves the orders team's operational dependencies unresolved. Conversely, dumping all vault accountability onto orders just because they use one secret misrepresents boundaries.
 
-## 7. Mô hình inventory tham khảo
+## 7. Reference Inventory Model
 
-Bản ghi sau là **YAML minh họa**, không phải cấu hình để thực thi truy cập hoặc discovery:
+The record below is **illustrative YAML**, not a configuration for executing access or discovery:
 
 ```yaml
 system_id: sys-orders-prod
 scope_version: 4
 scope_state: active
-purpose: Van hanh dich vu xu ly don hang production
+purpose: Operating the production order-processing service
 management_domain: acme
 environment: production
 accountability:
@@ -208,185 +208,185 @@ scope_decision_ref: SCOPE-118
 review_due_at: '2026-12-10T17:00:00+07:00'
 ```
 
-`scope_state: active` chỉ biểu thị phiên bản phạm vi đang được sử dụng trong mô hình này. Nó không chứng minh mọi tài nguyên đã onboard, mọi owner còn hợp lệ hoặc mọi credential đã được luân chuyển.
+`scope_state: active` only indicates that this scope version is currently in use within this model. It does not prove every resource is onboarded, every owner remains valid, or every credential has been rotated.
 
-Các trường tham chiếu inventory cần trỏ tới dữ liệu được kiểm soát và có xuất xứ. Bản ghi không chứa mật khẩu, token hoặc private key. Mỗi tài nguyên cần có trạng thái quản lý và quan sát riêng, thay vì suy từ trạng thái chung của scope.
+Inventory reference fields must point to controlled data with provenance. The record contains no passwords, tokens, or private keys. Each resource must maintain its own management and observation state rather than inferring it from the overall scope status.
 
-### Quan hệ danh tính và quyền
+### Identity and Privilege Relationships
 
-Không nên chỉ thêm danh sách username vào scope. Một bản ghi quyền cần liên kết:
+Do not simply append a list of usernames to a scope. A privilege record should link:
 
 ```text
-Danh tính + nguồn thẩm quyền
-    → vai trò/nhóm/ủy quyền
-    → tập thao tác
-    → tài nguyên đích
-    → thời gian quan sát và bằng chứng
+Identity + source of authority
+    → role/group/delegation
+    → action set
+    → target resource
+    → observation time and evidence
 ```
 
-Một danh tính có thể có quyền ở nhiều scope. Nên giữ cùng định danh gốc và các quan hệ tới từng scope, thay vì tạo các tài khoản giả riêng trong inventory. Khi quyền của một nhóm dùng chung thay đổi, cần đánh giá mọi scope có liên quan.
+One identity may hold privileges across multiple scopes. Retain the same root identifier and links to each scope rather than creating separate pseudo-accounts in the inventory. When privileges of a shared group change, evaluate every affected scope.
 
-### Quan hệ credential
+### Credential Relationships
 
-Credential cần liên kết với danh tính, tài nguyên xác thực, consumer và đơn vị quản lý. Credential ở vault dùng chung có thể phục vụ một hoặc nhiều hệ thống. Nơi lưu secret không tự quyết định hệ thống nào chịu trách nhiệm cho nhu cầu sử dụng và phụ thuộc luân chuyển.
+Credentials must link to identities, authenticated resources, consumers, and managing units. A credential in a shared vault may serve one or multiple systems. Where a secret is stored does not by itself determine which system is accountable for usage needs and rotation dependencies.
 
-## 8. Quy trình xây dựng system scope
+## 8. Process for Building System Scope
 
-### Bước 1: Mô tả mục đích và ranh giới ban đầu
+### Step 1: Describe Initial Purpose and Boundaries
 
-Ghi chức năng nghiệp vụ, môi trường, miền quản lý và đầu mối chịu trách nhiệm. Nêu loại tài nguyên và đường quản trị dự kiến, cùng giả định cần xác minh.
+Record the business function, environment, management domain, and accountable contacts. State expected resource types and administrative paths, along with assumptions requiring verification.
 
-Không bắt đầu bằng kết luận rằng danh sách hiện có đã đầy đủ. Nó chỉ là tập ứng viên cho bước đối chiếu.
+Do not begin by concluding the existing list is complete. It is only a candidate set for reconciliation.
 
-### Bước 2: Đối chiếu nguồn tài sản và trạng thái quan sát
+### Step 2: Reconcile Asset Sources and Observation State
 
-So sánh danh mục quản lý với dữ liệu triển khai và kết quả discovery được phép. Tách tài nguyên đã xác minh, ứng viên chưa rõ và tài nguyên không thu được dữ liệu mới.
+Compare managed catalogs against deployment data and authorized discovery results. Separate verified resources, unclear candidates, and resources lacking fresh data.
 
-Nếu hai nguồn mâu thuẫn, giữ nguồn, thời điểm và lý do chọn kết luận. Không dùng bản cập nhật mới nhất làm chân lý mặc định nếu nguồn đó không có thẩm quyền đối với trường dữ liệu đang xét.
+If two sources conflict, preserve the source, timestamp, and rationale for the chosen conclusion. Do not default to the newest update as truth if that source lacks authority over the field in question.
 
-### Bước 3: Mở rộng sang đường quản trị và phụ thuộc
+### Step 3: Expand to Administrative Paths and Dependencies
 
-Xác định nhóm cấp quyền, tài khoản dịch vụ, credential, pipeline, backup và kênh hỗ trợ có thể tác động hệ thống. Với phụ thuộc dùng chung, liên kết tới scope hoặc đơn vị chịu trách nhiệm tương ứng.
+Identify permission-granting groups, service accounts, credentials, pipelines, backups, and support channels capable of affecting the system. For shared dependencies, link to the corresponding accountable scope or unit.
 
-Mở rộng bản đồ quan hệ không có nghĩa tự mở rộng quyền quét. Nếu thiếu dữ liệu ngoài phạm vi collector, tạo yêu cầu xác minh với đơn vị có thẩm quyền.
+Expanding the relationship map does not mean unilaterally expanding scanning privileges. If data is missing outside collector boundaries, file a verification request with the authorized unit.
 
-### Bước 4: Xác nhận ownership và phần loại trừ
+### Step 4: Confirm Ownership and Exclusions
 
-Yêu cầu đầu mối có trách nhiệm xác nhận các phần liên quan. Ghi phần chưa được nhận trách nhiệm, xung đột giữa các đội và căn cứ cho loại trừ. Không biến một ô owner không rỗng thành bằng chứng đã có bàn giao.
+Request accountable contacts to confirm relevant parts. Record unaccepted items, cross-team conflicts, and justification for exclusions. Do not turn a non-empty owner cell into proof that a handover occurred.
 
-### Bước 5: Chốt phiên bản và công bố trong quy trình quản trị
+### Step 5: Finalize Version and Publish in Governance Workflows
 
-Lưu quyết định scope, phiên bản, thời điểm có hiệu lực và các khoảng trống đã biết. Nếu chính sách cho phép sử dụng scope khi còn một số thiếu sót, cần giữ rõ ngoại lệ và trách nhiệm xử lý. Không đánh dấu đầy đủ chỉ vì phiên bản đã được chấp nhận.
+Save the scope decision, version, effective timestamp, and known gaps. If policy allows using a scope while minor gaps remain, maintain explicit exceptions and remediation accountability. Do not mark complete simply because a version was approved.
 
-Các luồng onboarding, rà soát quyền và kiểm toán phải dùng đúng phiên bản hoặc chỉ rõ thời điểm phân giải scope động. Nếu một công việc JIT chỉ cần một tài nguyên, grant vẫn phải thu hẹp riêng theo yêu cầu đó.
+Onboarding, access review, and audit flows must use the exact version or specify the resolution timestamp for dynamic scopes. If a JIT task only needs one resource, the grant must still be narrowed specifically to that request.
 
-### Bước 6: Duy trì bằng sự kiện và đối soát
+### Step 6: Maintain via Events and Reconciliation
 
-Cập nhật theo thay đổi triển khai, chuyển ownership, thêm quyền, đổi credential, tạo/hủy tài nguyên và phát hiện đường truy cập mới. Kết hợp đối soát định kỳ để tìm phần sự kiện bị thiếu.
+Update upon deployment changes, ownership transfers, added privileges, credential updates, resource creation/destruction, and newly discovered access paths. Combine with periodic reconciliation to catch missed events.
 
-Khi ngừng hệ thống, kiểm tra danh tính dịch vụ, credential, quyền từ xa, pipeline và tác vụ liên quan. Xóa tài sản khỏi danh mục chưa chứng minh các đường quyền đã được thu hồi.
+When retiring a system, inspect service identities, credentials, remote access, pipelines, and related jobs. Removing an asset from a catalog does not prove its privilege paths have been revoked.
 
-## 9. Tình huống: phạm vi production và runner dùng chung
+## 9. Scenario: Production Scope and Shared Runner
 
-Đội orders có hai máy ứng dụng, một cơ sở dữ liệu và một tác vụ backup trong phạm vi trực tiếp như mô hình ở trên. Runner do đội nền tảng vận hành có khả năng triển khai vào orders production và một hệ thống khác.
+The orders team has two application servers, one database, and one backup job in direct scope as modeled above. A runner operated by the platform team can deploy to orders production and another system.
 
-### Các quyết định cần ghi nhận
+### Decisions to Record
 
-| Đối tượng | Cách ghi trong scope orders | Ý nghĩa quản trị |
+| Object | How to Record in Orders Scope | Governance Meaning |
 |---|---|---|
-| Hai máy ứng dụng | Tài nguyên trực tiếp với định danh riêng | Kiểm kê quyền và đường truy cập trên từng máy |
-| Cơ sở dữ liệu orders | Tài nguyên trực tiếp ở mức database | Không mặc nhiên cấp hoặc nhận trách nhiệm toàn bộ máy chủ database dùng chung |
-| Tác vụ backup orders | Tài nguyên trực tiếp, liên kết danh tính chạy và đích backup | Không bỏ qua quyền đọc dữ liệu và khả năng khôi phục |
-| Runner dùng chung | Phụ thuộc có quyền triển khai, liên kết scope nền tảng | Đánh giá đường đặc quyền từ runner tới production và trách nhiệm hai phía |
-| Vault và nền tảng danh tính | Phụ thuộc có định danh và owner riêng | Xác định ai cấp credential hoặc quyền vào hệ thống |
-| Máy development cùng tên dịch vụ | Ngoài scope production nếu đã xác minh ranh giới | Vẫn xem xét quan hệ credential hoặc quyền xuyên môi trường nếu có |
+| Two app servers | Direct resources with separate identifiers | Inventory privileges and access paths on each server |
+| Orders database | Direct resource at the database level | Do not implicitly grant or assume accountability for the entire shared database server |
+| Orders backup job | Direct resource, linked to executing identity and backup target | Do not overlook data read rights and restore capabilities |
+| Shared runner | Dependency with deployment rights, linked to platform scope | Evaluate privileged path from runner to production and two-sided accountability |
+| Vault and identity platform | Dependencies with separate identifiers and owners | Identify who issues credentials or privileges into the system |
+| Dev machines with same service name | Out of production scope once boundaries are verified | Still inspect cross-environment credential or privilege relationships if any |
 
-Giả sử discovery tìm thấy máy mới có nhãn `service=orders`, `environment=production`, nhưng danh mục triển khai không ghi nhận máy đó. Tài nguyên này cần trạng thái chờ xác minh, không tự động bị bỏ qua và cũng không tự được nhận mọi quyền quản trị của hệ thống.
+Suppose discovery finds a new server tagged `service=orders`, `environment=production`, yet the deployment catalog does not record it. This resource requires a pending-verification status; it must neither be automatically ignored nor automatically granted all system administrative privileges.
 
-Cần kiểm tra nguồn tạo tài nguyên, định danh, chủ sở hữu, quan hệ triển khai và đường truy cập. Nếu nó thực sự phục vụ production, cập nhật scope theo quy trình. Nếu nhãn sai, lưu căn cứ sửa kết luận. Nếu chưa xác định được, giữ khoảng trống và đầu mối xử lý.
+Verify the resource creation source, identifier, owner, deployment relationships, and access paths. If it genuinely serves production, update the scope per procedure. If the tag is wrong, store the rationale for correcting the conclusion. If undetermined, keep the gap and assignee.
 
-### Khi runner bị nghi xâm nhập
+### When the Runner Is Suspected of Compromise
 
-Dựa vào quan hệ scope, đội ứng phó cần xác định các hệ thống runner có thể tác động, danh tính và credential mà runner được phép sử dụng, cùng các hoạt động triển khai liên quan. Không giới hạn điều tra ở nhãn owner của máy runner.
+Using scope relationships, the response team must identify systems the runner can impact, identities and credentials the runner is authorized to use, and related deployment activities. Do not limit investigation to the owner tag of the runner machine.
 
-Ngược lại, quan hệ “có thể triển khai” chưa chứng minh hệ thống orders đã bị sửa đổi. Cần đối chiếu log, phiên bản triển khai, quyền hiệu lực và thời điểm. System scope hỗ trợ xác định nơi cần xem xét; kết luận sự cố vẫn cần bằng chứng hoạt động.
+Conversely, a "can deploy" relationship does not prove the orders system was modified. Cross-check logs, deployed versions, effective privileges, and timestamps. System scope helps identify where to look; incident conclusions still require activity evidence.
 
-## 10. Quản lý thay đổi scope và tránh điểm mù
+## 10. Managing Scope Changes and Avoiding Blind Spots
 
-| Thay đổi | Việc cần cập nhật hoặc xác minh |
+| Change | Items to Update or Verify |
 |---|---|
-| Thêm tài nguyên | Membership, owner, nguồn định danh, quyền, credential và độ bao phủ |
-| Chuyển đội vận hành | Xác nhận trách nhiệm, nhóm duyệt, danh tính dịch vụ và nghĩa vụ luân chuyển |
-| Tạo lại máy dưới tên cũ | Vòng đời tài sản, định danh mới và quyền còn liên quan tới máy cũ |
-| Dịch vụ chuyển sang nền tảng dùng chung | Quan hệ cha–con, trách nhiệm nền tảng và đường đặc quyền mới |
-| Nhóm quản trị được thêm vào một tài nguyên | Scope bị ảnh hưởng, thành viên nhóm và mục đích cấp quyền |
-| Credential bắt đầu phục vụ thêm consumer | Quan hệ liên scope, chủ sở hữu và phụ thuộc luân chuyển |
-| Ngừng dịch vụ | Tài nguyên, quyền, tài khoản, secret, pipeline và tác vụ còn sót |
-| Nguồn dữ liệu bị lỗi | Trạng thái quan sát và độ tin cậy; không tự thu hẹp scope |
+| Adding resources | Membership, owner, identity source, privileges, credentials, and coverage |
+| Changing operations team | Accountability confirmation, approval groups, service identities, and rotation duties |
+| Recreating machine under old name | Asset lifecycle, new identifier, and privileges still tied to the old machine |
+| Service migrating to shared platform | Parent–child relationships, platform accountability, and new privileged paths |
+| Admin group added to a resource | Affected scopes, group members, and grant purpose |
+| Credential starts serving more consumers | Cross-scope relationships, owner, and rotation dependencies |
+| Retiring service | Leftover resources, privileges, accounts, secrets, pipelines, and jobs |
+| Data source failure | Observation state and reliability; do not shrink scope unilaterally |
 
-Các lỗi thường gặp gồm chỉ dùng CMDB mà không đối soát, xem mọi tài nguyên cùng subnet là một hệ thống, hoặc loại bỏ phụ thuộc do đội khác quản lý. Một lỗi khác là sao chép scope từ staging sang production rồi chỉ đổi tên, khiến danh tính hoặc credential xuyên môi trường không được kiểm tra.
+Common mistakes include relying solely on a CMDB without reconciliation, treating every resource in the same subnet as one system, or omitting dependencies managed by other teams. Another error is copying a staging scope to production and only renaming it, leaving cross-environment identities or credentials unchecked.
 
-Việc sửa scope cũng cần được kiểm soát. Nếu người có thể sửa membership dùng thao tác đó để đưa tài nguyên vào luồng cấp quyền tự động, thay đổi inventory có thể có tác động bảo mật. Vì vậy, các hệ thống sử dụng scope làm đầu vào chính sách phải kiểm tra nguồn, phiên bản và quyền chỉnh sửa phù hợp.
+Modifying scope must also be controlled. If someone who can edit membership uses that action to pull resources into automated provisioning flows, inventory changes can carry security impact. Therefore, systems using scope as policy input must validate sources, versions, and appropriate edit permissions.
 
-## 11. Đo độ bao phủ và lưu bằng chứng
+## 11. Measuring Coverage and Retaining Evidence
 
-### 11.1. Tách chỉ số theo câu hỏi
+### 11.1. Separating Metrics by Question
 
 ```text
-Độ bao phủ quan sát tài nguyên =
-    số tài nguyên trực tiếp có dữ liệu đủ mới theo tiêu chí đã định
-    / tổng số tài nguyên trực tiếp trong phiên bản scope
+Resource observation coverage =
+    direct resources with sufficiently fresh data per defined criteria
+    / total direct resources in scope version
 
-Độ xác nhận ownership tài nguyên =
-    số tài nguyên trực tiếp có ownership còn hợp lệ, đã được xác nhận
-    / tổng số tài nguyên trực tiếp trong phiên bản scope
+Resource ownership confirmation =
+    direct resources with valid, confirmed ownership
+    / total direct resources in scope version
 
-Độ rõ trách nhiệm phụ thuộc =
-    số phụ thuộc có đơn vị chịu trách nhiệm và ranh giới đã xác minh
-    / tổng số phụ thuộc cần xác minh
+Dependency accountability clarity =
+    dependencies with verified accountable unit and boundaries
+    / total dependencies requiring verification
 ```
 
-Ví dụ, scope có bốn tài nguyên trực tiếp nhưng một tài nguyên thu thập thất bại thì độ bao phủ quan sát là `3/4`, nếu ba tài nguyên còn lại đạt tiêu chí độ mới. Không loại tài nguyên lỗi khỏi mẫu số.
+For example, if a scope has four direct resources and one fails collection, observation coverage is `3/4`, provided the remaining three meet freshness criteria. Do not drop the failing resource from the denominator.
 
-Nếu có ba phụ thuộc, trong đó hai đã rõ trách nhiệm còn một đang tranh luận giữa các đội, độ rõ trách nhiệm phụ thuộc là `2/3`. Không cộng ba phụ thuộc vào mẫu số tài nguyên trực tiếp rồi trình bày thành một tỷ lệ không rõ ý nghĩa.
+If there are three dependencies, two with clear accountability and one under dispute between teams, dependency accountability clarity is `2/3`. Do not add the three dependencies into the direct resource denominator to present an ambiguous combined ratio.
 
-Số tài nguyên có trong scope không phải số tài nguyên đã được quản lý PAM đầy đủ. Có thể cần thêm chỉ số onboarding, quản lý credential, rà soát quyền, hiệu lực thu hồi và bằng chứng hoạt động. Mỗi chỉ số phải có định nghĩa và đơn vị đếm rõ ràng.
+The count of resources in scope is not the count of resources fully managed by PAM. Additional metrics may be needed for onboarding, credential management, privilege reviews, revocation effectiveness, and activity evidence. Each metric must have a clear definition and counting unit.
 
-Với scope động, lưu tập thành viên và thời điểm dùng để tính chỉ số. Khi mẫu số thay đổi, xu hướng phần trăm có thể thay đổi mà không có cải thiện kiểm soát; cần giải thích bằng số lượng và loại thay đổi.
+For dynamic scopes, retain the member set and timestamp used to calculate metrics. When the denominator changes, percentages can shift without actual control improvements; explain trends using counts and change types.
 
-### 11.2. Bằng chứng cần giữ
+### 11.2. Evidence to Retain
 
-| Nhóm bằng chứng | Nội dung |
+| Evidence Category | Content |
 |---|---|
-| Định nghĩa scope | System ID, mục đích, môi trường, phiên bản và thời điểm hiệu lực |
-| Membership | Danh sách hoặc quy tắc chọn, nguồn thuộc tính, ảnh chụp kết quả cần thiết |
-| Ownership | Vai trò, định danh người/đội, xác nhận và thời hạn xem lại |
-| Quan hệ quyền | Danh tính, nhóm/role, thao tác, đích và thời gian quan sát |
-| Phụ thuộc | Định danh, scope chịu trách nhiệm, đường ảnh hưởng và phần trách nhiệm mỗi bên |
-| Quyết định | Căn cứ đưa vào/loại trừ, thay đổi, ngoại lệ và người có thẩm quyền |
-| Chất lượng dữ liệu | Nguồn, độ mới, lỗi, mâu thuẫn và công việc khắc phục |
+| Scope definition | System ID, purpose, environment, version, and effective timestamp |
+| Membership | List or selection rules, attribute sources, and necessary result snapshots |
+| Ownership | Roles, person/team identifiers, confirmations, and review deadlines |
+| Privilege relationships | Identities, groups/roles, actions, targets, and observation timestamps |
+| Dependencies | Identifiers, accountable scope, impact path, and each party's share of responsibility |
+| Decisions | Inclusion/exclusion rationale, changes, exceptions, and authorized decision-makers |
+| Data quality | Sources, freshness, errors, conflicts, and remediation work items |
 
-Inventory về quyền và phụ thuộc có thể tiết lộ đường quản trị nhạy cảm. Cần kiểm soát người xem/sửa và thời gian lưu, đồng thời không lưu mật khẩu, token hay private key trong bản mô tả scope.
+Inventory of privileges and dependencies can expose sensitive administrative paths. Control read/write permissions and retention periods, and never store passwords, tokens, or private keys in scope descriptions.
 
-Một bản đồ kiến trúc đẹp chưa đủ thay thế bằng chứng: phải truy được tài nguyên cụ thể thuộc phiên bản nào và vì sao được phân loại như vậy.
+A polished architecture diagram is not enough to substitute for evidence: it must be possible to trace which specific resource belonged to which version and why it was classified that way.
 
-## 12. Bài tập thiết kế và kiểm thử chấp nhận
+## 12. Design Exercise and Acceptance Testing
 
-### Tình huống thực hành
+### Practice Scenario
 
-Một hệ thống production có hai máy ứng dụng, database trên nền tảng dùng chung, tác vụ backup và pipeline do đội khác vận hành. Có một nhóm quản trị miền được cấp quyền trên cả hệ thống này và một hệ thống khác. Một máy cũ không phản hồi nhưng chưa có bằng chứng đã ngừng hoạt động.
+A production system has two application servers, a database on a shared platform, a backup job, and a pipeline operated by another team. A domain administrative group is granted privileges on both this system and another system. An old server is unresponsive, yet lacks evidence of decommissioning.
 
-### Yêu cầu
+### Requirements
 
-1. Viết mục đích, ranh giới và định danh scope.
-2. Chọn mức tài nguyên trực tiếp, liên kết đối tượng cha và phụ thuộc dùng chung.
-3. Mô tả nhóm quản trị bằng cùng định danh gốc cùng các quan hệ tới từng hệ thống.
-4. Gán trách nhiệm hệ thống, danh tính dịch vụ, credential và nền tảng.
-5. Phân loại máy không phản hồi, nêu dữ liệu cần thêm để quyết định vòng đời.
-6. Thiết kế cập nhật khi có máy mới và khi một owner chuyển đội.
-7. Định nghĩa chỉ số độ bao phủ có giữ phần lỗi trong mẫu số.
+1. Write the purpose, boundaries, and scope identifier.
+2. Select the direct resource level, link parent objects, and map shared dependencies.
+3. Describe the administrative group using the same root identifier along with its links to each system.
+4. Assign accountability for the system, service identities, credentials, and platforms.
+5. Classify the unresponsive server, specifying additional data needed for lifecycle decisions.
+6. Design updates for adding a new server and when an owner transfers teams.
+7. Define coverage metrics that keep failing parts in the denominator.
 
-### Hướng giải tham khảo
+### Reference Approach
 
-Giữ máy chưa xác minh vòng đời trong phạm vi cần xử lý, gắn dữ liệu cũ hoặc lỗi quan sát. Database được mô tả ở mức đối tượng của hệ thống và liên kết tới nền tảng chứa; pipeline và nhóm quản trị dùng chung được giữ như các quan hệ có thể tác động nhiều scope. Ownership được xác nhận theo loại trách nhiệm, không suy từ người tạo tài nguyên.
+Keep the lifecycle-unverified server within scope needing action, tagged as stale data or observation failure. Describe the database at the system's object level and link to the hosting platform; retain the pipeline and shared admin group as relationships able to impact multiple scopes. Confirm ownership by responsibility type, not inferred from resource creators.
 
-Mọi thay đổi có tác động membership hoặc trách nhiệm cần lịch sử và căn cứ. Một grant JIT cho công việc cụ thể vẫn phải chọn thao tác, tài nguyên và thời hạn riêng, ngay cả khi toàn bộ các đối tượng đã có trong inventory.
+Any change affecting membership or accountability needs history and rationale. A JIT grant for a specific task must still select specific actions, resources, and duration, even when all objects are already in the inventory.
 
-### Ma trận nghiệm thu bằng dữ liệu thực hành
+### Acceptance Matrix Using Practice Data
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| Hai tài nguyên cùng tên ở hai môi trường | Không gộp sai; có định danh và miền quản lý rõ |
-| Máy mới có nhãn phù hợp nhưng chưa rõ nguồn | Có quy tắc đưa vào kiểm kê hoặc chờ xác minh; không tự cấp quyền |
-| Tài nguyên trong scope nhưng chưa onboard PAM | Giữ membership và trạng thái quản lý riêng |
-| Collector không truy vấn được một tài nguyên | Báo khoảng trống, không loại tài nguyên khỏi mẫu số |
-| Một nhóm cấp quyền tới nhiều hệ thống | Giữ cùng danh tính và quan hệ liên scope để đánh giá tác động |
-| Database thuộc hạ tầng dùng chung | Phân biệt đối tượng con, lớp cha và trách nhiệm hai bên |
-| Owner nghỉ việc hoặc chuyển đội | Phát hiện quan hệ cần bàn giao, lưu lịch sử và xác nhận mới |
-| Credential có consumer ở scope khác | Thể hiện quan hệ dùng chung và trách nhiệm luân chuyển |
-| Một tài nguyên bị loại trừ | Có căn cứ, quyết định, thời điểm và điều kiện xem lại |
-| Hệ thống ngừng hoạt động | Đối soát quyền, danh tính, credential và tác vụ còn sót |
-| Dùng scope để cấp grant cho một công việc | Quyền vẫn thu hẹp theo tài nguyên, thao tác và thời hạn được duyệt |
-| Tính lại chỉ số cho một thời điểm cũ | Xác định được phiên bản scope hoặc tập thành viên tương ứng |
+| Two resources with same name in two environments | Not merged erroneously; clear identifiers and management domains |
+| New server with matching tags but unclear source | Rule places into inventory or pending verification; no automatic privilege grant |
+| In-scope resource not yet onboarded to PAM | Maintain membership and management state separately |
+| Collector cannot query a resource | Report gap; do not exclude resource from denominator |
+| One group grants access to multiple systems | Retain shared identity and cross-scope relationships for impact analysis |
+| Database on shared infrastructure | Distinguish child object, parent layer, and two-sided accountability |
+| Owner leaves or transfers teams | Detect relationships needing handover, retain history, and require new confirmation |
+| Credential has consumers in another scope | Represent shared relationship and rotation accountability |
+| A resource is excluded | Has rationale, decision, timestamp, and review conditions |
+| System decommissioned | Reconcile remaining privileges, identities, credentials, and jobs |
+| Using scope to issue a grant for a task | Privileges still narrowed to approved resources, actions, and duration |
+| Recalculating metrics for a past timestamp | Can identify the corresponding scope version or member set |
 
-System scope có giá trị khi tạo được ranh giới có thể kiểm tra: biết phần nào cần quản trị, phần nào phụ thuộc bên khác, ai chịu trách nhiệm và dữ liệu nào còn thiếu. Ranh giới đó cần được duy trì cùng vòng đời tài sản và quyền để các bước PAM tiếp theo sử dụng đúng đối tượng và đúng bằng chứng.
+System scope provides value when it establishes auditable boundaries: knowing what needs governance, what depends on other parties, who is accountable, and what data is missing. Those boundaries must be maintained alongside asset and privilege lifecycles so downstream PAM steps operate on accurate objects and reliable evidence.

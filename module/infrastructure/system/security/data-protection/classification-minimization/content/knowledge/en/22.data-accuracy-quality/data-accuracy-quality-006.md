@@ -1,231 +1,231 @@
-# Stale data – Nhận diện và xử lý dữ liệu lỗi thời trong hệ thống
+# Stale data – Detecting and handling outdated data in systems
 
-**Stale data (dữ liệu lỗi thời)** là dữ liệu **không còn phản ánh đúng trạng thái cần dùng ở thời điểm ra quyết định** hoặc đã vượt quá độ mới được chấp nhận cho một mục đích xử lý cụ thể. Một bản ghi có thể vẫn đúng về mặt cú pháp, không bị hỏng, thậm chí từng hoàn toàn chính xác, nhưng trở nên không còn phù hợp khi người dùng thay đổi địa chỉ, một đơn hàng chuyển trạng thái, quyền truy cập bị thu hồi hoặc chính sách xử lý được cập nhật.
+**Stale data** is data that **no longer reflects the right state required at decision time** or has exceeded the acceptable freshness for a specific processing purpose. A record may remain syntactically valid, uncorrupted, and even once completely accurate, yet become unsuitable when a user changes an address, an order transitions state, access permissions are revoked, or processing policies update.
 
-Ví dụ, khách hàng sửa số điện thoại giao hàng từ số A sang số B. Hệ thống tài khoản đã ghi số B, nhưng delivery-service còn giữ số A trong cache và một file export gửi đối tác vẫn chứa số A. Nếu đối tác liên lạc dựa trên dữ liệu cũ, kết quả có thể là giao hàng sai, tiết lộ thông tin đơn cho người không còn liên quan hoặc không đáp ứng yêu cầu chỉnh sửa. **Dữ liệu cũ ở bản sao có thể gây hại dù system of record đã được cập nhật đúng.**
+For example, a customer changes their delivery phone number from A to B. The account system saves number B, yet delivery-service still keeps number A in cache and a partner export file still contains number A. If the partner reaches out using the old data, outcomes can include misdelivery, disclosing order info to someone no longer involved, or failing to honor a correction request. **Stale copies can cause harm even when the system of record was updated properly.**
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chủ đề này kết nối **kiểm kê, nhãn nhạy cảm, mục đích sử dụng và giới hạn chia sẻ** với tính chính xác, tối thiểu hóa, masking, retention/xóa và bảo vệ log, cache, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Giải quyết stale data không đơn thuần là đặt TTL thấp: cần hiểu nguồn có thẩm quyền, thời điểm hiệu lực, giới hạn độ trễ, các bản dẫn xuất, quyền sử dụng và điều kiện không được tiếp tục xử lý.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, this topic connects **inventory, sensitivity labels, processing purposes, and sharing limits** with accuracy, minimization, masking, retention/deletion, and protecting logs, caches, copies, and test data across the lifecycle. Solving stale data is not merely setting low TTLs: you must understand authoritative sources, effective times, lag bounds, derived copies, usage rights, and conditions barring continued processing.
 
-> **Nguyên tắc cốt lõi:** dữ liệu phải **đủ mới cho quyết định đang được thực hiện**, nhưng không phải mọi hồ sơ cũ đều sai hoặc phải bị ghi đè. Phân biệt **trạng thái hiện hành**, **sự kiện lịch sử**, **dữ liệu đã hết mục đích** và **dữ liệu đã đến hạn xử lý/xóa**.
+> **Core principle:** data must be **fresh enough for the decision being made**, yet not every old record is wrong or must be overwritten. Distinguish **current state**, **historical events**, **data past its purpose**, and **data due for handling/deletion**.
 
-## 1. Stale data là gì và tại sao có thể gây hại?
+## 1. What is stale data and why can it cause harm?
 
-Staleness mang tính **ngữ cảnh**. Một địa chỉ cũ có thể không được dùng cho giao hàng mới nhưng vẫn là địa chỉ đã dùng trong một giao dịch lịch sử cần được giữ theo mục đích/nghĩa vụ đã xác định. Một trạng thái đơn hàng mới cập nhật năm phút trước có thể quá cũ cho quyết định điều phối trực tiếp, nhưng đủ mới cho báo cáo xu hướng theo tháng.
+Staleness is **contextual**. An old address must not be used for a new delivery yet remains the right address used in a historical transaction retained per defined purpose/obligation. An order status updated five minutes ago may be too stale for live dispatch decisions yet fresh enough for monthly trend reports.
 
-| Dữ liệu | Trạng thái hiện hành | Bản sao cũ | Hậu quả có thể xảy ra |
+| Data | Current state | Stale copy | Potential consequence |
 | --- | --- | --- | --- |
-| Số điện thoại giao hàng | Khách thay kênh liên lạc | Delivery cache vẫn có số cũ | Liên lạc nhầm người và làm lộ chi tiết đơn. |
-| Địa chỉ giao nhận | Địa chỉ mới được xác nhận cho lần giao sau | File vận đơn nháp lưu địa chỉ cũ | Gửi sai nơi hoặc dùng thông tin không còn phù hợp. |
-| Quyền xem ticket | Nhân viên đã bị thu hồi quyền | Search index hoặc session cache chưa đồng bộ | Người không còn quyền vẫn xem nội dung hỗ trợ. |
-| Trạng thái đơn | Đã hủy | Bản sao đối tác vẫn ghi đang giao | Tiếp tục xử lý/nhắn tin ngoài mục đích. |
-| Yêu cầu hạn chế liên lạc | Sở thích hoặc yêu cầu hợp lệ đã thay đổi | Workflow cũ chưa kiểm tra lại điều kiện | Gửi thông báo ngoài phạm vi được phép. |
-| Nhãn dữ liệu | Tài liệu được nâng lên RESTRICTED | Export cũ vẫn gắn INTERNAL | Áp dụng sai quyền hoặc biện pháp bảo vệ. |
-| Retention decision | Bản ghi đã đến hạn xử lý | Data lake tiếp tục dùng snapshot cũ | Giữ và sử dụng dữ liệu không còn cần thiết. |
-| Kết quả AI | Model chạy trên thông tin trước khi người dùng sửa | Chấm điểm/gợi ý cũ còn được áp dụng | Đánh giá hoặc quyết định bất lợi không phù hợp. |
+| Delivery phone number | Customer changed contact channel | Delivery cache still holds old number | Contacting wrong person and leaking order details. |
+| Delivery address | New address confirmed for next drop | Draft shipping file keeps old address | Sending to wrong place or using unsuitable info. |
+| Ticket view permission | Staff member's access revoked | Search index or session cache unsynced | Former holder still views support content. |
+| Order status | Cancelled | Partner copy still says in transit | Continuing out-of-purpose processing/messaging. |
+| Contact restriction request | Preferences or valid request changed | Old workflow skips rechecking conditions | Sending notifications outside permitted scope. |
+| Data label | Document elevated to RESTRICTED | Old export still tagged INTERNAL | Applying weak permissions or safeguards. |
+| Retention decision | Record reached disposal milestone | Data lake keeps using old snapshot | Retaining and processing unneeded data. |
+| AI outputs | Model ran on pre-correction info | Old scoring/recommendations still applied | Unsuitable adverse assessments or decisions. |
 
-**Không phải mọi stale data là lỗi bảo mật**, nhưng trong hệ thống có dữ liệu cá nhân, nó có thể trở thành vấn đề privacy: thông tin sai được sử dụng, quyền bị mở rộng, mục đích xử lý tiếp diễn hoặc yêu cầu sửa/xóa chưa được lan truyền.
+**Not all stale data is a security bug**, yet in systems handling personal data it can become a privacy issue: wrong info gets used, permissions remain over-broad, processing outlasts purpose, or corrections/deletions fail to propagate.
 
-## 2. Phân biệt freshness, accuracy, validity và retention
+## 2. Distinguishing freshness, accuracy, validity, and retention
 
-Các thuật ngữ liên quan nhưng không đồng nghĩa:
+Related concepts that are not synonymous:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Freshness** | Dữ liệu đã được cập nhật/gửi tới bên sử dụng kịp thời chưa? | Cache nhận cập nhật gần nhất cách đây bao lâu? |
-| **Accuracy** | Giá trị có phản ánh đúng thực tế cần mô tả không? | Số điện thoại đã được người dùng xác nhận có chính xác? |
-| **Validity** | Giá trị có thỏa quy tắc và còn hiệu lực trong ngữ cảnh? | Token hoặc quyền truy cập đã hết hạn? |
-| **Consistency** | Những biểu diễn cùng một đối tượng có đồng nhất theo quy tắc không? | SoR và search index có cùng revision? |
-| **Completeness** | Có đủ dữ liệu để ra quyết định an toàn không? | Có cập nhật trạng thái xác minh từ nguồn cần thiết? |
-| **Timeliness** | Dữ liệu đến đúng lúc để phục vụ thao tác không? | Trạng thái hủy đơn có đến trước khi phát lệnh giao? |
-| **Currency** | Giá trị được xem là phiên bản hiện hành hay lịch sử? | Địa chỉ hiện tại khác địa chỉ tại thời điểm mua. |
-| **Retention** | Được giữ thông tin trong bao lâu và xử lý thế nào khi hết mục đích/nghĩa vụ? | Lưu hồ sơ giao dịch theo retention class đã duyệt. |
+| **Freshness** | Was data updated/delivered to users in time? | How long ago did the cache receive the latest update? |
+| **Accuracy** | Does the value reflect the actual reality being described? | Is the user-confirmed phone number accurate? |
+| **Validity** | Does the value satisfy rules and remain effective in context? | Have the token or access permissions expired? |
+| **Consistency** | Do representations of the same object align per rules? | Do SoR and search index hold the same revision? |
+| **Completeness** | Is enough data present for safe decisions? | Was verification status updated from the required source? |
+| **Timeliness** | Does data arrive in time to support the operation? | Did order cancellation arrive before dispatch command? |
+| **Currency** | Is the value treated as current version or historical? | Current address differs from address at purchase time. |
+| **Retention** | How long may info be kept and how handled once purpose/obligation ends? | Retain transaction records per approved retention class. |
 
-Một bản ghi **mới ghi vào database** vẫn có thể sai nếu nhập sai từ đầu. Ngược lại, bản ghi lịch sử rất lâu trước có thể hoàn toàn chính xác về một sự kiện quá khứ và cần được giữ hợp lệ.
+A **newly written database record** can still be inaccurate if entered wrongly initially. Conversely, a historical record from long ago can be completely accurate about a past event and validly require retention.
 
-**TTL không xác định tính đúng đắn.** TTL chỉ đặt giới hạn thời gian cho một bản sao hoặc kết quả. Cache TTL một giờ không bảo đảm thông tin luôn đúng trong giờ đó nếu quyền hay địa chỉ có thể thay đổi ngay sau khi cache được tạo.
+**TTL does not determine correctness.** TTL only bounds the lifetime of a copy or result. A one-hour cache TTL does not guarantee accuracy during that hour if permissions or addresses change right after the cache populates.
 
-## 3. Khi nào dữ liệu cũ vẫn là dữ liệu đúng?
+## 3. When is old data still right data?
 
-Điều quan trọng là xác định đối tượng đang mô tả:
+What matters is identifying what is being described:
 
-1. **Current-state field:** trạng thái hoặc thuộc tính được kỳ vọng phản ánh thời điểm hiện tại, ví dụ địa chỉ liên hệ đang dùng. Giá trị cũ có thể stale.
-2. **Historical fact/event:** sự kiện đã xảy ra ở một thời điểm, ví dụ địa chỉ đã dùng cho một đơn hoàn tất. Giá trị không cần bị ghi đè chỉ vì người dùng chuyển nhà.
-3. **Snapshot có mốc thời gian:** một hình ảnh trạng thái tại thời điểm xác định, ví dụ báo cáo cuối kỳ. Snapshot có thể vẫn đúng nếu được ghi nhãn thời điểm và mục đích.
-4. **Derived decision:** kết luận tạo từ đầu vào ở thời điểm trước, ví dụ priorityScore. Có thể cần tính lại khi nguồn hoặc mô hình thay đổi.
-5. **Data no longer necessary:** dữ liệu đã hết mục đích, không nên tiếp tục lưu hoặc sử dụng chỉ vì từng đúng.
+1. **Current-state field:** state or attribute expected to reflect the present, e.g., active contact address. Old values may be stale.
+2. **Historical fact/event:** event that already occurred at a point in time, e.g., address used for a completed order. It need not be overwritten merely because the user moved.
+3. **Point-in-time snapshot:** a picture of state at a defined timestamp, e.g., period-end report. Snapshots can stay valid when labeled with timestamp and purpose.
+4. **Derived decision:** conclusion generated from earlier inputs, e.g., priorityScore. May need recomputation when sources or models change.
+5. **Data no longer necessary:** data past its purpose, which should not remain stored or used just because it was once accurate.
 
-| Mẩu thông tin | Nếu mục đích là... | Cách đánh giá |
+| Piece of info | If the purpose is... | Assessment |
 | --- | --- | --- |
-| Địa chỉ tại lúc tạo vận đơn | Đối soát vận đơn đã thực hiện | Có thể là lịch sử đúng; lưu theo mục đích/nghĩa vụ. |
-| Cùng địa chỉ đó | Giao đơn mới | Phải kiểm tra trạng thái hiện hành từ nguồn có thẩm quyền. |
-| Quyền đọc hồ sơ tại tháng trước | Audit ai từng có quyền | Lịch sử đúng nếu có chứng cứ và timestamp. |
-| Cùng quyền lịch sử đó | Cho phép nhân viên đọc hôm nay | Không được sử dụng thay trạng thái quyền hiện hành. |
-| Customer score tại kỳ báo cáo | Giải thích kết quả đã phát hành | Có thể cần giữ phiên bản/nguồn tính có kiểm soát. |
-| Score cũ | Tự động quyết định yêu cầu mới | Cần đánh giá freshness và độ phù hợp trước khi sử dụng. |
+| Address at label creation | Reconciling an executed shipment | Potentially valid history; retain per purpose/obligation. |
+| That same address | Shipping a new order | Must check current state from authoritative source. |
+| Record read access last month | Auditing who held access | Valid history if backed by evidence and timestamps. |
+| That same historical permission | Letting staff read today | Must not substitute for current permission state. |
+| Customer score in reporting period | Explaining published outcomes | May need versioned/sourced retention under controls. |
+| Old score | Auto-deciding a new request | Assess freshness and suitability before use. |
 
-**Không xóa hoặc ghi đè chứng cứ lịch sử tùy tiện** để làm mọi bảng “cùng giá trị mới”. Điều cần thay đổi có thể là **quyền sử dụng theo mục đích**, dữ liệu hiện hành, hoặc cách hiển thị rõ thời điểm.
+**Do not arbitrarily delete or overwrite historical evidence** to make every table show "matching latest values." What needs adjusting may be **purpose-based usage permissions**, current data, or clearly displaying effective timestamps.
 
-## 4. Nguồn dữ liệu có thẩm quyền (System of Record)
+## 4. Authoritative data sources (System of Record)
 
-Không thể sửa stale data đáng tin cậy nếu không biết **nguồn nào quyết định giá trị hiện hành**. Nhiều service có thể giữ cùng một thuộc tính nhưng không phải mọi bản sao đều được quyền sửa.
+Stale data cannot be fixed reliably without knowing **which source decides the current value**. Multiple services may hold an attribute, yet not every copy holds write authority.
 
-### Ví dụ quyền sở hữu theo trường
+### Example field-level ownership
 
-| Trường/thông tin | Nguồn có thẩm quyền minh họa | Consumer |
+| Field/information | Illustrative authoritative source | Consumers |
 | --- | --- | --- |
-| Contact point đang sử dụng | contact-service | notification, delivery, support. |
-| Assignment của đơn | delivery/order workflow SoR | carrier portal, warehouse, app. |
-| Trạng thái xác minh | verification-service | onboarding, support. |
-| Quyền xem ticket | identity/authorization policy service | support UI, search, export. |
+| Active contact point | contact-service | notification, delivery, support. |
+| Order assignment | delivery/order workflow SoR | carrier portal, warehouse, app. |
+| Verification status | verification-service | onboarding, support. |
+| Ticket view permission | identity/authorization policy service | support UI, search, export. |
 | Retention/disposition state | data governance/retention registry + SoR | analytics, archive, backup workflows. |
-| Nhãn phân loại hiện hành | classification decision registry | API, log, export, storage policy. |
-| Nội dung ticket lịch sử | support SoR có version | archive, audit, search. |
+| Current classification label | classification decision registry | API, logs, exports, storage policy. |
+| Historical ticket content | versioned support SoR | archive, audit, search. |
 
-**Ownership có thể khác theo trường, loại bản ghi và nghiệp vụ.** Không giải quyết stale data bằng cách để service nào có timestamp mới nhất tự ghi đè lên SoR. Timestamp của thao tác đồng bộ không chứng minh giá trị đúng hơn.
+**Ownership can vary by field, record type, and business workflow.** Never resolve stale data by letting whichever service has the latest timestamp overwrite the SoR. A sync timestamp does not prove a truer value.
 
-### Một quyết định tốt cần ghi
+### A sound decision record should capture
 
-- **Asset/fieldRef:** dữ liệu nào đang được nói đến?
-- **Authoritative source:** nơi nào được quyền ghi và xác nhận thay đổi?
-- **Data owner:** ai duyệt ý nghĩa và quy tắc cập nhật?
-- **Technical owner:** ai vận hành pipeline cập nhật?
-- **Downstream lineage:** bản sao và người nhận nào tiêu thụ?
-- **Freshness requirement:** bản nào cần mới đến mức nào cho mục đích?
-- **Correction path:** ai nhận và phân phối yêu cầu sửa?
-- **Retention/disposition:** khi nào hết mục đích, xóa/giữ lịch sử ra sao?
+- **Asset/fieldRef:** which data is referenced?
+- **Authoritative source:** who can write and confirm changes?
+- **Data owner:** who approves semantics and update rules?
+- **Technical owner:** who operates the update pipeline?
+- **Downstream lineage:** which copies and recipients consume it?
+- **Freshness requirement:** how fresh must each copy be for its purpose?
+- **Correction path:** who receives and distributes corrections?
+- **Retention/disposition:** when does purpose end, and how are deletion/history handled?
 
-## 5. Những nguyên nhân điển hình của stale data
+## 5. Typical causes of stale data
 
-| Nguyên nhân | Ví dụ | Vấn đề gốc |
+| Cause | Example | Root issue |
 | --- | --- | --- |
-| **Cache TTL dài** | Profile cache 24 giờ dù số liên hệ thay đổi bất chợt | TTL không phù hợp với quyết định. |
-| **Thiếu invalidation** | Người dùng đổi địa chỉ nhưng cache không nhận sự kiện | Không có liên kết cập nhật tới bản sao. |
-| **Event đến muộn** | OrderCancelled đến consumer sau khi job giao đã chạy | Độ trễ hàng đợi/consumer. |
-| **Event sai thứ tự** | UPDATE v12 xử lý trước UPDATE v11 | Consumer ghi đè phiên bản mới bằng dữ liệu cũ. |
-| **Retry/replay** | Thông điệp cũ được xử lý lại sau sự cố | Không có kiểm tra version/idempotency. |
-| **CDC bị dừng** | Connector database thay đổi schema và ngừng streaming | Consumer không nhận thay đổi. |
-| **Batch export cố định** | CSV đầu tháng vẫn dùng để liên hệ cuối tháng | Bản xuất không có freshness contract. |
-| **Nhiều nguồn ghi** | CRM và portal cùng sửa phone không có ownership rõ | Xung đột nguồn và quy tắc merge. |
-| **Timestamp không đúng nghĩa** | updatedAt đổi khi migration, không phải khi thuộc tính sửa | Dùng sai tín hiệu freshness. |
-| **Clock skew/timezone** | Node gửi timestamp không đồng bộ | So sánh thời gian thiếu đáng tin cậy. |
-| **Dữ liệu dẫn xuất không refresh** | Embedding hoặc feature store dựa trên thông tin đã sửa | Thiếu lineage và recomputation. |
-| **Xóa chưa lan truyền** | SoR xóa nhưng index hoặc cache vẫn trả hồ sơ | Bản sao không có disposal propagation. |
-| **Restore snapshot cũ** | Backup khôi phục lại số liên hệ/permission cũ | Không tái áp dụng corrections/deletions. |
+| **Long cache TTL** | 24-hour profile cache even when contact numbers change suddenly | TTL mismatched to decision risk. |
+| **Missing invalidation** | User changes address yet cache gets no event | Lacks update link to copy. |
+| **Late event** | OrderCancelled reaches consumer after delivery job ran | Queue/consumer latency. |
+| **Out-of-order events** | UPDATE v12 processed before UPDATE v11 | Consumer overwrites newer version with old data. |
+| **Retry/replay** | Old message reprocessed after incident | Lacks version/idempotency checks. |
+| **Stalled CDC** | Database connector hits schema change and stops streaming | Consumer misses updates. |
+| **Static batch export** | Early-month CSV still used for late-month outreach | Export lacks freshness contract. |
+| **Multiple writers** | CRM and portal both edit phone without clear ownership | Source conflicts and merge rules. |
+| **Misleading timestamp** | updatedAt bumps on migration, not attribute edit | Using wrong freshness signal. |
+| **Clock skew/timezone** | Nodes emit unsynced timestamps | Unreliable time comparisons. |
+| **Unrefreshed derived data** | Embeddings or feature stores built on edited info | Missing lineage and recomputation. |
+| **Unpropagated deletion** | SoR deletes while index or cache still serves profile | Copies lack disposal propagation. |
+| **Old snapshot restore** | Backup restores old contact numbers/permissions | Fails to reapply corrections/deletions. |
 
-Thay TTL đơn lẻ hiếm khi xử lý toàn bộ chuỗi này. Cần đánh giá **đường cập nhật, quyền và cơ chế xác minh** ở từng đích.
+Changing a single TTL rarely fixes this entire chain. Evaluate **update paths, permissions, and verification mechanisms** at every sink.
 
-## 6. Các mốc thời gian cần phân biệt
+## 6. Timestamps to distinguish
 
-Khi phân tích stale data, cần biết timestamp có ý nghĩa gì. Một hệ thống không nên dùng tất cả timestamp như cùng một loại đồng hồ.
+When analyzing stale data, know what each timestamp means. Systems must not treat all timestamps as the same clock.
 
-| Trường | Ý nghĩa minh họa | Điều cần lưu ý |
+| Field | Illustrative meaning | Caveats |
 | --- | --- | --- |
-| **eventTime/occurredAt** | Thời điểm sự kiện nghiệp vụ xảy ra | Có thể do nguồn ngoài cung cấp, cần đánh giá độ tin cậy. |
-| **effectiveFrom** | Thời điểm giá trị bắt đầu có hiệu lực theo nghiệp vụ | Có thể khác lúc hệ thống tiếp nhận. |
-| **effectiveTo** | Thời điểm hiệu lực kết thúc nếu được xác định | Không tự dùng giá trị null để suy ra vô hạn. |
-| **sourceVersion** | Revision monotonic của bản ghi/field tại nguồn | Hữu ích xử lý out-of-order; phạm vi version phải rõ. |
-| **sourceCommittedAt** | Thời điểm SoR ghi commit | Không nhất thiết là thời điểm sự kiện bắt đầu có hiệu lực. |
-| **publishedAt** | Thời điểm thay đổi được publish | Giúp đo độ trễ publisher/outbox. |
-| **receivedAt/ingestedAt** | Khi consumer nhận hoặc ghi vào pipeline | Không chứng minh nguồn đang là mới nhất. |
-| **materializedAt** | Khi view/index/cache được cập nhật | Hữu ích cho trạng thái bản dẫn xuất. |
-| **lastVerifiedAt** | Khi đối chiếu SoR hoặc kiểm chứng theo quy trình | Cần lưu phương pháp/nguồn kiểm chứng. |
-| **expiresAt** | Khi bản sao/quyền/giá trị không còn được chấp nhận | Phải dựa chính sách, không để client tự nới hạn. |
+| **eventTime/occurredAt** | When business event occurred | May come from external sources; assess trustworthiness. |
+| **effectiveFrom** | When value becomes effective in business logic | May differ from system receipt time. |
+| **effectiveTo** | When effectiveness ends if defined | Do not assume null means infinite. |
+| **sourceVersion** | Monotonic revision of record/field at source | Useful for out-of-order; version scope must be clear. |
+| **sourceCommittedAt** | When SoR committed | Not necessarily when event took effect. |
+| **publishedAt** | When change was published | Helps measure publisher/outbox lag. |
+| **receivedAt/ingestedAt** | When consumer received or wrote to pipeline | Does not prove source is currently latest. |
+| **materializedAt** | When view/index/cache updated | Useful for derived-copy state. |
+| **lastVerifiedAt** | When reconciled with SoR or checked per process | Store verification method/source. |
+| **expiresAt** | When copy/permission/value ceases being accepted | Must follow policy; never let clients extend limits. |
 
-### Hai dạng độ trễ
+### Two types of latency
 
-**Propagation lag** là thời gian thay đổi từ nguồn đến khi consumer áp dụng. **Age of information** là độ tuổi của dữ liệu được dùng so với mốc cập nhật/quan sát đáng tin cậy. Một consumer có lag thấp ở sự kiện vừa nhận nhưng vẫn có thể dùng bản ghi cũ nếu connector đã bỏ sót các sự kiện trước đó.
+**Propagation lag** is the elapsed time from source change to consumer application. **Age of information** is how old the used data is relative to the last trusted update/observation. A consumer can show low lag on its most recent event yet still hold stale records if a connector skipped earlier events.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: customer-service commit contact revision 12
-T1: CDC phát sự kiện revision 12
-T2: queue nhận sự kiện
-T3: delivery-service cập nhật local projection
-T4: delivery-service bắt đầu thao tác gửi liên hệ
+T0: customer-service commits contact revision 12
+T1: CDC emits revision 12 event
+T2: queue receives event
+T3: delivery-service updates local projection
+T4: delivery-service starts contact operation
 
-Propagation lag có thể đo bằng T3 - T0 khi đồng hồ/mốc đáng tin.
-Tại T4, phải kiểm tra revision, policy và mục đích đang dùng.
+Propagation lag can be measured as T3 - T0 when clocks/anchors are trusted.
+At T4, verify active revision, policy, and purpose.
 ~~~
 
-**Không dựa hoàn toàn vào đồng hồ giữa các máy** khi clock skew hoặc event time không được bảo đảm. Có thể dùng revision từ SoR, log sequence number, offset và watermark theo thiết kế để quyết định phiên bản nào thực sự mới hơn.
+**Do not rely solely on cross-machine clocks** when clock skew or event times are unassured. Use SoR revisions, log sequence numbers, offsets, and watermarks per design to determine which version is actually newer.
 
-## 7. Freshness contract: cần mới đến mức nào?
+## 7. Freshness contracts: how fresh does data need to be?
 
-**Freshness contract** là tập quy tắc nêu **mức độ mới yêu cầu, cách xác minh, hành động khi quá hạn và bên chịu trách nhiệm** cho từng dữ liệu/mục đích.
+A **freshness contract** specifies **required freshness, verification method, expiration actions, and accountable parties** per dataset/purpose.
 
-| Use case | Rủi ro của thông tin cũ | Cách quyết định |
+| Use case | Risk of stale info | Decision approach |
 | --- | --- | --- |
-| Cấp quyền đọc dữ liệu nhạy cảm | Cựu nhân viên vẫn truy cập được | Kiểm tra authorization hiện hành tại thao tác nhạy cảm; fail-safe khi không xác minh. |
-| Liên hệ người nhận hàng | Gửi thông tin đến số cũ | Resolve contact channel từ nguồn được phép gần thời điểm liên lạc. |
-| Hiển thị badge phân loại | Gắn nhãn cũ dẫn đến chia sẻ sai | Đối chiếu policy/label version, giới hạn export khi chưa rõ. |
-| Dashboard số đơn tháng trước | Độ trễ có thể chấp nhận nếu được công bố | Snapshot có timestamp/watermark và mục đích rõ. |
-| Báo cáo tổng hợp theo tuần | Nguồn có sự kiện đến muộn | Áp dụng correction/versioning, thông báo độ mới cho người đọc. |
-| Gợi ý AI ưu tiên ticket | Dữ liệu/model có thể thay đổi | Chặn quyết định khi feature freshness kém, cho review lại. |
-| File export chuyển vendor | Bản xuất có thể tồn tại lâu sau thay đổi | Chỉ trường cần, TTL, thay đổi/thu hồi và quy trình correction. |
+| Granting read access to sensitive data | Former employee retains access | Check current authorization at sensitive action; fail-safe if unverifiable. |
+| Contacting shipment recipient | Sending info to old number | Resolve contact channel from authorized source near contact time. |
+| Displaying classification badge | Stale label leads to wrong sharing | Reconcile policy/label version, restrict export when unclear. |
+| Last month's order dashboard | Lag acceptable if disclosed | Timestamped/watermarked snapshot with clear purpose. |
+| Weekly summary report | Source has late arrivals | Apply corrections/versioning, inform readers of freshness. |
+| AI ticket prioritization hints | Data/model may have changed | Gate decisions when feature freshness is poor; allow re-review. |
+| Vendor CSV export | Export persists long past edits | Needed fields only, TTL, change/revoke and correction workflows. |
 
-Không có **một ngưỡng số phút chung** cho mọi loại dữ liệu. Ngưỡng phải do business/data owner và nhóm kiểm soát xét theo **hậu quả khi sai, khả năng xác minh, latency thực tế và các nghĩa vụ áp dụng**.
+There is no **universal minute threshold** across all data types. Thresholds must be set by business/data owners and control teams based on **error impact, verifiability, real latency, and applicable obligations**.
 
-### Trạng thái nên công khai trong contract nội bộ
+### Statuses to expose in internal contracts
 
-- **FRESH:** đủ điều kiện theo ngưỡng đã phê duyệt cho tác vụ.
-- **STALE:** đã có bằng chứng phiên bản không còn mới hoặc vượt ngưỡng.
-- **UNKNOWN:** không thể xác minh; không tự hiểu là fresh.
-- **EXPIRED:** giá trị hoặc quyền hết hiệu lực theo chính sách.
-- **CONFLICTED:** nhiều nguồn/phiên bản không thể hòa giải tự động.
-- **CORRECTION_PENDING:** có sửa đổi nhưng downstream chưa hoàn tất.
-- **RESTRICTED_PENDING_REVIEW:** tạm hạn chế sử dụng/chia sẻ vì rủi ro.
+- **FRESH:** meets approved threshold for the task.
+- **STALE:** evidence shows version is no longer current or exceeds threshold.
+- **UNKNOWN:** unverifiable; never assume fresh.
+- **EXPIRED:** value or permission lapsed per policy.
+- **CONFLICTED:** multiple sources/versions cannot auto-reconcile.
+- **CORRECTION_PENDING:** edit exists yet downstream hasn't finished.
+- **RESTRICTED_PENDING_REVIEW:** usage/sharing temporarily limited due to risk.
 
-**Trạng thái freshness không thay thế nhãn sensitivity**; dữ liệu có thể vừa RESTRICTED vừa STALE. Hai trục phục vụ hai quyết định khác nhau: mức bảo vệ và có thể dùng để ra quyết định hiện tại hay không.
+**Freshness status does not replace sensitivity labels**; data can be both RESTRICTED and STALE. Two axes serve two distinct decisions: protection level vs. suitability for current decisions.
 
-## 8. Thiết kế luồng cập nhật an toàn từ SoR đến bản sao
+## 8. Designing safe update flows from SoR to copies
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi hợp lệ tại System of Record"] --> B["Commit + version/revision"]
-    B --> C["Outbox / CDC với quyền và schema rõ"]
+    A["Valid change at System of Record"] --> B["Commit + version/revision"]
+    B --> C["Outbox / CDC with clear permissions and schema"]
     C --> D["Event bus / queue"]
     D --> E["Consumers: cache, index, projection, partner adapter"]
-    E --> F{"Event có version mới hơn và hợp scope?"}
-    F -->|Không, trùng/cũ| G["Bỏ qua an toàn + audit metadata"]
-    F -->|Có| H["Apply update / revoke / tombstone"]
+    E --> F{"Newer version and valid scope?"}
+    F -->|No, duplicate/old| G["Safely ignore + metadata audit"]
+    F -->|Yes| H["Apply update / revoke / tombstone"]
     H --> I["Ack version + update freshness state"]
-    I --> J["Reconciliation với SoR"]
-    J --> K["Metrics lag, stale, missing updates"]
-    K --> L{"Có lỗi/không xác minh được?"}
-    L -->|Có| M["Retry, review, restrict sensitive action"]
-    L -->|Không| N["Consumer usable theo policy"]
+    I --> J["Reconcile with SoR"]
+    J --> K["Metrics: lag, stale, missing updates"]
+    K --> L{"Errors or unverifiable?"}
+    L -->|Yes| M["Retry, review, restrict sensitive action"]
+    L -->|No| N["Consumer usable per policy"]
 ~~~
 
-Đây là kiến trúc minh họa, không bắt buộc mọi hệ thống phải dùng CDC. Với trạng thái bảo mật khẩn cấp như thu hồi quyền, yêu cầu **không đọc được dữ liệu trái quyền** thường không thể chỉ phụ thuộc vào eventual consistency. Nên thiết kế điểm kiểm tra quyền **tại thời điểm thao tác**, vô hiệu hóa cache/credential hoặc cơ chế có đảm bảo phù hợp với rủi ro.
+This architecture is illustrative; not every system needs CDC. For urgent security states like permission revocation, guaranteeing **no unauthorized data reads** generally cannot rely on eventual consistency alone. Design **action-time** permission checks, cache/credential invalidation, or mechanisms matching the risk.
 
-### Phân biệt đồng bộ cập nhật và đồng bộ quyền
+### Distinguish update sync from permission sync
 
-- **Data synchronization:** cập nhật giá trị nội dung tại các bản sao được phép lưu.
-- **Authorization enforcement:** quyết định ai được xem tại thời điểm hiện tại.
-- **Disposition propagation:** xóa, hạn chế hoặc biến đổi dữ liệu khi kết thúc mục đích/đến hạn theo policy.
+- **Data synchronization:** updating content values across permitted copies.
+- **Authorization enforcement:** deciding who may view right now.
+- **Disposition propagation:** deleting, restricting, or transforming data at end of purpose/retention per policy.
 
-Ba luồng có thể tương tác nhưng không được coi thay thế nhau. Cache contact được làm mới **không có nghĩa** quyền nhân viên xem contact đã được kiểm tra. Cập nhật bảng chính **không có nghĩa** token/index/export cũ đã bị xử lý.
+These three flows interact yet cannot substitute for one another. Refreshing a contact cache **does not mean** staff permission to view the contact was checked. Updating the main table **does not mean** old tokens/indexes/exports were handled.
 
-## 9. Event ordering, idempotency và chống ghi đè ngược
+## 9. Event ordering, idempotency, and preventing backward overwrites
 
-Trong message-driven systems, không nên giả định event luôn đến đúng thứ tự, đúng một lần và không bị replay.
+In message-driven systems, never assume events always arrive in order, once, and without replay.
 
-### Ví dụ lỗi out-of-order
+### Out-of-order bug example
 
 ~~~text
 10:00 - SoR revision 41: delivery address = OLD
 10:02 - SoR revision 42: delivery address = NEW
 
-Consumer nhận revision 42 trước, đã lưu NEW.
-Sau đó retry revision 41 đến trễ.
+Consumer receives revision 42 first, stores NEW.
+Later, delayed retry of revision 41 arrives.
 
-Nếu consumer ghi đè không kiểm tra version -> lại lưu OLD.
+If consumer overwrites without checking version -> reverts to OLD.
 ~~~
 
-**Quy tắc phổ biến**: mỗi bản ghi/field có một version từ nguồn có thẩm quyền; consumer chỉ áp dụng thay đổi khi version thực sự mới hơn revision đã xử lý, và xử lý lặp idempotent.
+**Common rule**: each record/field carries an authoritative source version; consumers apply updates only when the version is strictly newer than processed revision, and handle duplicates idempotently.
 
-### Ví dụ envelope của một change event
+### Example change event envelope
 
 ~~~json
 {
@@ -243,18 +243,18 @@ Nếu consumer ghi đè không kiểm tra version -> lại lưu OLD.
 }
 ~~~
 
-Ví dụ ưu tiên gửi **tham chiếu và revision** thay vì số điện thoại thật trong event. Consumer chỉ dùng reference nếu có quyền; không tin purposeRef/classificationRef do producer không được xác thực hoặc từ đầu vào client.
+The example prefers **references and revisions** over real phone numbers in events. Consumers only resolve references if authorized; never trust purposeRef/classificationRef from unauthenticated producers or client inputs.
 
-### Các ngoại lệ cần giải quyết
+### Edge cases to resolve
 
-- Version có thể tăng theo **entity**, **field**, hoặc **stream**; phải định nghĩa rõ và không so sánh hai namespace khác nhau.
-- Một event từ partition A không nhất thiết có thứ tự toàn cục với partition B.
-- Schema migration có thể đổi cách diễn giải dữ liệu, cần version và compatibility tests.
-- Deletion/tombstone phải có revision phù hợp để event cũ không hồi sinh dữ liệu đã xóa.
-- Replaying event quá khứ để dựng state phải tôn trọng quyết định retention và quyền hiện tại.
-- Nếu dùng last-write-wins dựa trên timestamp, phải đánh giá độ tin cậy đồng hồ và tính hợp lệ nghiệp vụ, không chỉ chọn timestamp lớn.
+- Versions may increment per **entity**, **field**, or **stream**; define clearly and never compare across different namespaces.
+- Events from Partition A have no automatic global order with Partition B.
+- Schema migrations can change data interpretation, requiring versioning and compatibility tests.
+- Deletions/tombstones must carry proper revisions so stale events never resurrect deleted data.
+- Replaying past events to rebuild state must respect current retention decisions and permissions.
+- If using timestamp-based last-write-wins, assess clock reliability and business validity, not just highest timestamp.
 
-## 10. Pseudocode consumer có kiểm soát freshness
+## 10. Consumer pseudocode with freshness control
 
 ~~~text
 function handleTrustedChange(event):
@@ -303,52 +303,52 @@ function handleTrustedChange(event):
     publishApplyOutcomeWithoutSensitivePayload(event.sourceAssetRef)
 ~~~
 
-Mã giả nhấn mạnh **thực thi quyền, version, gap detection và tombstone**, không phải hướng dẫn hoàn chỉnh để xử lý mọi hệ thống. Trong production cần giao dịch/concurrency, timeout, DLQ, retry, snapshot recovery, schema registry và chống dữ liệu nhạy cảm trong log.
+This pseudocode emphasizes **enforcing permissions, versioning, gap detection, and tombstones**, rather than providing a complete production guide. Production needs transactions/concurrency, timeouts, DLQs, retries, snapshot recovery, schema registries, and keeping sensitive data out of logs.
 
-**Tombstone không mặc nhiên bằng xóa mọi bản sao**, đặc biệt backup bất biến, file export đã chuyển bên thứ ba hoặc snapshot phải giữ theo nghĩa vụ. Kết quả cần được đối soát và ghi ngoại lệ rõ ràng.
+**Tombstones do not automatically delete all copies**, especially immutable backups, exported files already sent to third parties, or snapshots held under obligations. Reconcile outcomes and document exceptions explicitly.
 
-## 11. TTL, cache invalidation và chọn chính sách theo mức rủi ro
+## 11. TTL, cache invalidation, and risk-based policy selection
 
-Cache thường là nơi dữ liệu stale xuất hiện sớm nhất. Có nhiều cơ chế:
+Caches are often where stale data surfaces earliest. Multiple mechanisms exist:
 
-| Cơ chế | Giá trị chính | Điểm cần chú ý |
+| Mechanism | Primary value | Points to watch |
 | --- | --- | --- |
-| **Time-based TTL** | Hết hạn sau khoảng thời gian cấu hình | Dữ liệu vẫn có thể sai trước khi hết TTL. |
-| **Event-driven invalidation** | Xóa/cập nhật cache khi SoR phát thay đổi | Event có thể mất hoặc đến muộn; cần đối soát. |
-| **Read-through / revalidation** | Kiểm tra nguồn khi cần hoặc khi dữ liệu nghi stale | Tăng latency/tải, cần chiến lược lỗi an toàn. |
-| **Versioned cache key** | Ràng buộc bản cache với revision/policy | Phải biết revision hiện hành hoặc kiểm chứng qua nguồn. |
-| **Short-lived projection** | Chỉ lưu field cần và tự hết hạn | Tránh tạo bản sao nhạy cảm vô hạn. |
-| **No-cache / live authorization** | Kiểm tra trạng thái nhạy cảm tại thời điểm truy cập | Cần thiết kế availability và fallback phù hợp. |
+| **Time-based TTL** | Expires after configured duration | Data can still go stale before TTL expires. |
+| **Event-driven invalidation** | Purges/updates cache on SoR changes | Events can drop or lag; needs reconciliation. |
+| **Read-through / revalidation** | Checks source when needed or suspected stale | Increases latency/load; needs safe error fallback. |
+| **Versioned cache key** | Binds cache entry to revision/policy | Must know current revision or verify with source. |
+| **Short-lived projection** | Stores only needed fields and auto-expires | Avoids indefinite sensitive copies. |
+| **No-cache / live authorization** | Checks sensitive state at access time | Needs appropriate availability and fallback design. |
 
-### Không nên chỉ tăng TTL để “giảm chi phí”
+### Do not increase TTL solely to "save cost"
 
-Đối với dashboard thống kê theo tuần, cache có thể hợp lý nếu có watermark và chính sách cập nhật. Với **quyền đọc hồ sơ nhạy cảm, kênh liên lạc đã thu hồi hoặc điều kiện chia sẻ theo purpose**, cache stale có thể gây hậu quả nghiêm trọng; cần quy tắc nghiêm hơn và kiểm tra lại tại thao tác.
+For weekly summary dashboards, caching may make sense with watermarks and update policies. For **sensitive record permissions, revoked contact channels, or purpose-based sharing conditions**, stale caches carry severe impact; use stricter rules and action-time rechecks.
 
-### Stale-while-revalidate có dùng được không?
+### Can stale-while-revalidate be used?
 
-Chiến lược **trả bản cũ trong lúc tải bản mới** có thể phù hợp cho nội dung không nhạy cảm, ít tác động và được phép có độ trễ. Không áp dụng máy móc cho dữ liệu liên quan đến **quyền truy cập, thông tin liên lạc hiện hành, yêu cầu xóa, trạng thái hạn chế xử lý hoặc chính sách bảo vệ**, nơi một phản hồi cũ có thể gây lộ dữ liệu hoặc tiếp tục hành động không hợp lệ.
+Serving **stale copies while asynchronously fetching updates** can suit non-sensitive, low-impact content tolerating lag. Never apply it mechanically to **access permissions, active contact info, deletion requests, processing restrictions, or protection policies**, where a stale response can leak data or continue invalid actions.
 
-## 12. Safe fallback khi không xác minh được độ mới
+## 12. Safe fallback when freshness cannot be verified
 
-Không có một cơ chế fail-open/fail-closed áp dụng đồng loạt. Phải chọn hành vi theo **rủi ro, nhiệm vụ và khả năng gây hại do quyết định sai**.
+No single fail-open/fail-closed rule fits everything. Choose behavior by **risk, task, and harm from wrong decisions**.
 
-| Tác vụ | Khi freshness UNKNOWN | Hành vi cần xem xét |
+| Task | When freshness is UNKNOWN | Behavior to consider |
 | --- | --- | --- |
-| Trả nội dung ticket nhạy cảm | Không xác minh được quyền/label hiện tại | Hạn chế hoặc từ chối truy cập, yêu cầu revalidation. |
-| Liên hệ người nhận | Không xác minh được số/kênh đang còn đúng | Tạm hoãn gửi hoặc dùng workflow xác nhận đã duyệt. |
-| Cập nhật trạng thái đơn | Bản local không chắc là mới nhất | Đối chiếu trạng thái/version từ SoR trước thao tác có hậu quả. |
-| Hiển thị thống kê tổng hợp | Snapshot cũ nhưng có timestamp đáng tin | Có thể hiển thị với nhãn “dữ liệu cập nhật tới...” nếu nghiệp vụ cho phép. |
-| Chạy AI classification | Feature source hoặc model version không xác minh | Hạ mức tự động, đưa sang human review hoặc dừng quyết định. |
-| Xóa dữ liệu theo hạn | Không chắc asset thuộc legal hold hay policy nào | Không xóa tùy tiện; đưa review và hạn chế sử dụng thêm nếu phù hợp. |
+| Returning sensitive ticket content | Cannot verify current permissions/labels | Restrict or deny access, require revalidation. |
+| Contacting recipient | Cannot verify number/channel is still right | Pause sending or run approved confirmation workflow. |
+| Updating order status | Local copy uncertain to be latest | Verify state/version against SoR before impactful action. |
+| Displaying aggregate stats | Old snapshot with trusted timestamp | May display labeled "data updated as of..." if business permits. |
+| Running AI classification | Feature source or model version unverified | Lower automation, route to human review, or halt decision. |
+| Deleting data on schedule | Unclear if asset holds legal hold or which policy | Do not delete arbitrarily; review and restrict further use if appropriate. |
 
-Đừng biến **UNKNOWN** thành **FRESH** trong code vì service timeout. Cũng không giữ dữ liệu vô hạn bằng lý do “chưa xác minh” mà thiếu owner, SLA xử lý, quyền hạn chế và review.
+Never turn **UNKNOWN** into **FRESH** in code upon service timeouts. Equally, never retain data indefinitely citing "unverified" without an owner, remediation SLA, restricted permissions, and review.
 
-## 13. SQL phát hiện dữ liệu stale trong bản sao
+## 13. SQL to detect stale data in copies
 
-Đối với projection của hệ thống hỗ trợ, có thể lưu metadata nguồn và lần cập nhật gần nhất để kiểm tra.
+For a support system projection, store source metadata and last update timestamps to inspect.
 
 ~~~sql
--- PostgreSQL: ví dụ schema projection, không lưu contact plaintext.
+-- PostgreSQL: illustrative projection schema, storing no plaintext contacts.
 CREATE TABLE contact_projection (
     contact_ref          text PRIMARY KEY,
     contact_channel_ref  text,
@@ -360,11 +360,11 @@ CREATE TABLE contact_projection (
 );
 ~~~
 
-Một truy vấn tìm **đối tượng chưa cập nhật trong một khoảng thời gian minh họa**:
+An illustrative query finding **objects not updated within a time window**:
 
 ~~~sql
--- :allowed_age là khoảng thời gian được policy/owner phê duyệt.
--- Không dùng điều kiện này như bằng chứng duy nhất rằng SoR đã đổi.
+-- :allowed_age is an interval approved by policy/owner.
+-- Do not use this condition as sole proof the SoR changed.
 SELECT
     contact_ref,
     source_revision,
@@ -375,13 +375,13 @@ WHERE NOT is_tombstoned
   AND source_committed_at < now() - :allowed_age::interval;
 ~~~
 
-**Điểm hạn chế:** một contact không đổi trong nhiều tháng có thể vẫn đúng. Truy vấn này chỉ tìm **bản ghi có nguồn cập nhật lâu**, không chứng minh projection đang tụt revision. Để phát hiện stale thực, cần so sánh revision với SoR hoặc trạng thái watermark/CDC đáng tin.
+**Limitation:** a contact unchanged for months can still be accurate. This query only finds **records with old source update timestamps**, without proving the projection lags behind SoR revisions. To detect true staleness, compare revisions against the SoR or trusted watermark/CDC states.
 
-### Đối soát revision với manifest được phê duyệt
+### Reconciling revisions against an approved manifest
 
 ~~~sql
--- authoritative_revision_manifest là nguồn metadata đã xác thực,
--- chỉ chứa assetRef và revision cho phạm vi consumer được phép.
+-- authoritative_revision_manifest is an authenticated metadata source,
+-- holding only assetRef and revision within consumer's allowed scope.
 SELECT
     m.contact_ref,
     m.source_revision AS expected_revision,
@@ -393,104 +393,104 @@ WHERE p.contact_ref IS NULL
    OR p.source_revision < m.source_revision;
 ~~~
 
-Trong production phải có row/tenant authorization, xử lý tombstone, version namespace và các trường hợp event chưa materialize. Không tạo một manifest toàn bộ định danh cá nhân rồi cấp rộng quyền đọc chỉ để theo dõi freshness; dùng metadata tối thiểu và giới hạn phạm vi.
+Production needs row/tenant authorization, tombstone handling, version namespaces, and unmaterialized in-flight events. Never create a global manifest of all personal identifiers with wide read permissions just to monitor freshness; use minimal, scoped metadata.
 
-## 14. Bản sao nào cần đặc biệt chú ý?
+## 14. Which copies deserve special attention?
 
-| Vị trí | Dạng stale phổ biến | Phương án quản trị |
+| Location | Common staleness form | Governance approach |
 | --- | --- | --- |
-| **Operational cache** | Giá trị cũ sau khi SoR đổi | Invalidation, TTL phù hợp, revision hoặc revalidation. |
-| **Search index** | Snippet/tài liệu vẫn hiển thị sau sửa hoặc thu hồi | Update/delete propagation, kiểm tra quyền tại query time. |
-| **Analytics warehouse** | ETL batch trễ, materialized view chưa refresh | Watermark, freshness label, correction pipeline. |
-| **Event queue/DLQ** | Message cũ được retry sau khi trạng thái đổi | Recheck policy và nguồn khi thực thi, version/idempotency. |
-| **CSV/export** | File đã tải không cập nhật khi nguồn thay đổi | Giới hạn export, expiry, record nhận, correction/revoke plan. |
-| **Third-party provider** | Hồ sơ đối tác tiếp tục dùng contact/assignment cũ | Contracted update/delete workflow, trạng thái xác nhận. |
-| **Document OCR/index** | Text trích xuất cũ vẫn tìm được sau khi file sửa | Reprocess/invalidate OCR, thumbnail, full-text index. |
-| **AI feature store** | Feature, embedding hoặc score dựa trên thuộc tính cũ | Feature freshness checks, recompute, disable stale decisions. |
-| **Log/audit** | Log cũ được hiểu nhầm là trạng thái hiện hành | Gắn event time/history, tránh dùng làm current-state source. |
-| **Backup/snapshot** | Phục hồi bản cũ làm mất correction/revocation | Restore reconciliation, áp dụng lại quyết định đã có. |
-| **Test fixtures** | Bản copy production cũ có PII và quy tắc quyền lỗi thời | Synthetic data, cleanup, hạn chế nguồn thật. |
+| **Operational cache** | Old values after SoR changes | Invalidation, right TTL, revisions, or revalidation. |
+| **Search index** | Snippets/docs still appear after edit or revocation | Update/delete propagation, query-time permission checks. |
+| **Analytics warehouse** | Delayed batch ETL, unrefreshed materialized views | Watermarks, freshness labels, correction pipelines. |
+| **Event queue/DLQ** | Old messages retried after state changed | Recheck policy and source at execution, versioning/idempotency. |
+| **CSV/export** | Downloaded files stay unchanged when source updates | Limit exports, expiry, recipient records, correction/revoke plans. |
+| **Third-party provider** | Partner records keep using old contact/assignment | Contracted update/delete workflows, confirmation statuses. |
+| **Document OCR/index** | Old extracted text remains searchable after file edit | Reprocess/invalidate OCR, thumbnails, full-text indexes. |
+| **AI feature store** | Features, embeddings, or scores built on old attributes | Feature freshness checks, recompute, disable stale decisions. |
+| **Logs/audit** | Old logs mistaken for current state | Attach event time/history, avoid using as current-state source. |
+| **Backup/snapshot** | Restoring old copies loses corrections/revocations | Restore reconciliation, reapply prior decisions. |
+| **Test fixtures** | Old production copies with stale PII and access rules | Synthetic data, cleanup, limit real sources. |
 
-Từng loại bản sao có mục đích khác nhau. **Không yêu cầu mọi hệ thống ghi đè hồ sơ lịch sử**; thay vào đó xác định có được dùng nó cho thao tác hiện tại, phải cập nhật bản nào và xóa bản nào khi hết mục đích.
+Each copy type serves a different purpose. **Do not force every system to overwrite historical records**; instead decide whether it may serve current operations, which copies must update, and which must be deleted once purpose ends.
 
-## 15. Dữ liệu không chính xác, quyền chỉnh sửa và correction propagation
+## 15. Inaccurate data, rectification rights, and correction propagation
 
-Một sửa đổi hợp lệ có thể bắt đầu từ **người dùng, nhân viên được phân quyền hoặc quy trình xác minh**. Trước khi lan truyền, cần biết:
+A valid edit may originate from **a user, authorized staff, or a verification workflow**. Before propagating, determine:
 
-1. **Đối tượng nào cần sửa?** Current contact, địa chỉ cho đơn mới, thông tin hóa đơn lịch sử hay nội dung ticket?
-2. **Ai có quyền xác nhận?** Nguồn đáng tin, workflow xác minh, bằng chứng và thẩm quyền.
-3. **Đúng hay không đúng theo mốc thời gian nào?** Không làm sai lịch sử của giao dịch đã hoàn tất.
-4. **Consumer nào cần nhận?** Data map bao gồm cache, index, export, partner, AI feature và report.
-5. **Có ai bị ảnh hưởng bởi quyết định cũ?** Cần xem lại routing, điểm số, thông báo hoặc kết quả nghiệp vụ đã phát hành?
-6. **Điều gì phải giữ lại để audit?** Tham chiếu, loại sửa, thời điểm, người thực hiện; không nhất thiết là mọi giá trị plaintext cũ.
-7. **Có ngoại lệ retention/hold nào?** Tránh xóa hồ sơ phải giữ hoặc giữ dữ liệu ngoài phạm vi.
+1. **What needs correcting?** Current contact, address for a new order, historical invoice info, or ticket contents?
+2. **Who can confirm it?** Trusted sources, verification workflows, evidence, and authority.
+3. **Accurate or inaccurate as of when?** Do not falsify histories of completed transactions.
+4. **Which consumers must receive it?** Data maps spanning caches, indexes, exports, partners, AI features, and reports.
+5. **Was anyone affected by old decisions?** Re-evaluate routing, scores, notifications, or released business outcomes?
+6. **What must remain for audit?** References, change types, timestamps, actors; not necessarily all old plaintext values.
+7. **Are there retention/hold exceptions?** Avoid deleting held records or keeping out-of-scope data.
 
-### Ví dụ contact correction
+### Contact correction example
 
-Khách hàng cập nhật kênh nhận thông báo. SoR tăng contact revision và ghi decision. Notification-service không nhận số mới như raw event nếu chỉ cần tham chiếu. Các token cũ được xét revoke/rotate theo quy tắc; message queue đang chờ gửi phải kiểm tra quyền và kênh hiện hành trước khi gửi. Search/index và export đã phát được rà theo data map.
+A customer updates their notification channel. The SoR bumps contact revision and logs the decision. Notification-service does not receive raw new numbers in broad events when references suffice. Old tokens are rotated/revoked per rules; queued outbound messages recheck permissions and current channels before sending. Search/indexes and issued exports are reviewed per data map.
 
-**Correction propagation không nên làm lộ dữ liệu đã được sửa**. Gửi cả phone OLD và NEW trong mọi event có thể tạo thêm bản sao nhạy cảm không cần thiết. Nhiều consumer chỉ cần biết contactRef/revision đã thay đổi và lấy giá trị tối thiểu từ API có quyền.
+**Correction propagation must not expose the corrected data.** Broadcasting both OLD and NEW phone numbers in every event creates extra sensitive copies needlessly. Many consumers only need to know contactRef/revision changed and fetch minimal values via authorized APIs.
 
-## 16. Stale data và classification/handling policy
+## 16. Stale data and classification/handling policies
 
-Nhãn nhạy cảm cũng có **phiên bản và thời điểm áp dụng**. Một file từng gắn INTERNAL có thể được phát hiện chứa thông tin định danh hoặc secret và cần nâng nhãn lên RESTRICTED. Nếu bản sao cũ vẫn dùng nhãn thấp hơn để quyết định quyền export, stale metadata có thể biến thành lỗi bảo mật.
+Sensitivity labels also carry **versions and effective timestamps**. A file previously tagged INTERNAL may later be found to contain identifiers or secrets and require elevation to RESTRICTED. If old copies still enforce the lower label on export permissions, stale metadata becomes a security flaw.
 
-| Thành phần | Thay đổi cần đồng bộ | Rủi ro khi stale |
+| Component | Changes requiring sync | Risk when stale |
 | --- | --- | --- |
-| **Category label** | Nhận diện CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET, FREE_TEXT | Chính sách lọc trường bỏ sót loại dữ liệu. |
-| **Sensitivity label** | INTERNAL → CONFIDENTIAL/RESTRICTED theo quyết định | Export hoặc role tiếp tục dùng mức bảo vệ thấp. |
-| **Handling policy** | Hạn chế người xem và chuyển dữ liệu | Consumer dùng policy cũ để cấp quyền rộng. |
-| **Purpose scope** | Kết thúc mục đích hoặc thêm use case cần review | Service tiếp tục dùng dữ liệu ngoài phạm vi. |
-| **Retention/disposition** | Đến hạn xóa, active hold hoặc dỡ hold | Xóa nhầm hoặc giữ thừa. |
-| **Token/access grant** | Revoke hoặc đổi scope | Người cũ tiếp tục resolve dữ liệu. |
+| **Category label** | Identifying CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET, FREE_TEXT | Field-filtering policies miss sensitive categories. |
+| **Sensitivity label** | INTERNAL → CONFIDENTIAL/RESTRICTED per decision | Exports or roles keep applying weak protections. |
+| **Handling policy** | Tightening viewers and data transfers | Consumers grant broad access under old policies. |
+| **Purpose scope** | Ending a purpose or adding use cases needing review | Services continue using data out of scope. |
+| **Retention/disposition** | Reaching disposal, active hold, or releasing hold | Premature deletion or over-retention. |
+| **Token/access grant** | Revoking or narrowing scope | Former holders continue resolving data. |
 
-**Unknown label hoặc policy version phải có cách xử lý thận trọng**, không tự coi PUBLIC hay bỏ kiểm tra vì để tránh gián đoạn hệ thống. Cần quy trình tương thích version và evidence đã thực thi ở từng consumer.
+**Unknown labels or policy versions must trigger conservative handling**, never defaulting to PUBLIC or skipping checks to avoid disruption. Maintain version compatibility and execution evidence per consumer.
 
-### Propagation khác history
+### Propagation differs from history
 
-Audit có thể cần giữ bằng chứng rằng “vào thời điểm T file được gắn INTERNAL theo quyết định X”, nhưng **điều đó không cho phép hiện tại tiếp tục chia sẻ file theo mức INTERNAL** nếu quyết định mới yêu cầu RESTRICTED.
+Audits may need evidence that "at time T the file was labeled INTERNAL under decision X", yet **that never authorizes continuing to share the file as INTERNAL today** once a new decision requires RESTRICTED.
 
-## 17. Retention, xóa và nguy cơ dữ liệu cũ quay trở lại
+## 17. Retention, deletion, and the risk of old data resurfacing
 
-**Stale không đồng nghĩa đã đến hạn xóa** và **hết retention không đồng nghĩa thiếu freshness**. Hai vấn đề giao nhau nhưng có policy khác.
+**Stale does not equal due for deletion**, and **expired retention does not equal lack of freshness**. The two intersect yet follow separate policies.
 
-| Tình huống | Hành động phù hợp cần xét |
+| Scenario | Appropriate action to consider |
 | --- | --- |
-| Giá trị hiện hành sai nhưng hồ sơ vẫn cần giữ | Sửa current state, lưu lịch sử hợp lý, đồng bộ consumer. |
-| Bản copy không còn cần cho purpose | Xóa/giảm dữ liệu và xử lý các đích theo retention rule. |
-| Source bị xóa hợp lệ | Propagate delete/tombstone, chặn old event/restore làm hồi sinh. |
-| Bản ghi thuộc valid hold | Hạn chế truy cập/tiếp tục xử lý theo phạm vi; không xóa trái quyết định. |
-| Còn snapshot bất biến | Xác định lịch luân chuyển, quyền restore, đối soát sau phục hồi. |
-| File test sử dụng raw dữ liệu cũ | Đánh giá sự cần thiết, ưu tiên synthetic, cleanup và quyền hạn chế. |
-| Báo cáo tổng hợp từ raw bị chỉnh sửa | Xem lại dữ liệu dẫn xuất, mục đích và rủi ro disclosure. |
+| Current value wrong yet record must remain | Fix current state, retain sound history, sync consumers. |
+| Copy no longer needed for purpose | Delete/minimize data and process targets per retention rules. |
+| Source lawfully deleted | Propagate delete/tombstone, block old events/restores from resurrecting. |
+| Record under valid hold | Restrict access/continued processing in scope; do not delete against hold. |
+| Immutable snapshot remains | Define rotation schedule, restore permissions, post-restore reconciliation. |
+| Test files use old raw data | Assess necessity, prefer synthetic, cleanup, and restricted access. |
+| Aggregate report derived from edited raw | Revisit derived outputs, purposes, and disclosure risk. |
 
-### Chống resurrection sau delete
+### Preventing resurrection after deletion
 
-Nếu source revision 50 được xóa, một event UPDATE revision 49 hoặc snapshot cũ không được phép làm bản ghi đó xuất hiện lại như dữ liệu active. Consumer cần giữ **metadata tombstone/revision phù hợp với cơ chế đồng bộ** và có quy trình đối soát khi restore.
+If source revision 50 was deleted, an UPDATE event for revision 49 or an old snapshot must not revive that record as active data. Consumers need **tombstone/revision metadata matching sync mechanisms** and post-restore reconciliation workflows.
 
-Nhưng metadata tombstone cũng có thể liên kết người dùng. Cần giới hạn nội dung, quyền và retention của nó, không tự chọn giữ vô hạn. Trường hợp backup không hỗ trợ xóa chọn lọc phải được ghi rõ, không tuyên bố đã xóa toàn bộ khi vẫn có bản có thể phục hồi.
+Yet tombstone metadata can still link to individuals. Limit its contents, permissions, and retention rather than keeping it forever by default. Where backups cannot support selective deletion, document that explicitly rather than claiming total deletion while restorable copies exist.
 
-## 18. Stale data trong AI/ML, feature store và tìm kiếm ngữ nghĩa
+## 18. Stale data in AI/ML, feature stores, and semantic search
 
-Các hệ thống AI có thể làm lỗi thời khó phát hiện hơn, vì đầu ra có thể được dẫn xuất từ nhiều nguồn:
+AI systems can make staleness harder to spot because outputs derive from multiple sources:
 
-| Tài sản | Biểu hiện stale | Kiểm soát |
+| Asset | Stale symptom | Control |
 | --- | --- | --- |
-| **Feature store** | Feature từ thông tin khách hàng trước khi sửa | Source revision, feature freshness, re-materialization. |
-| **Embedding/vector index** | Vector của tài liệu cũ vẫn trả về sau khi tài liệu xóa | Index version, invalidation, delete propagation và kiểm thử truy xuất. |
-| **RAG retrieval** | Truy xuất policy hoặc thông tin khách hàng hết hiệu lực | Chỉ truy xuất corpus đã duyệt, kiểm tra version/ACL tại query time. |
-| **AI score/classification** | Phân loại cũ được dùng sau khi ticket hoặc model đổi | Recompute hoặc đưa human review theo risk. |
-| **Prompt cache** | Nội dung nhạy cảm cũ được tái sử dụng ngoài context | Scope cache, TTL, quyền, xóa theo source lifecycle. |
-| **Human review label** | Ground truth bị sửa nhưng tập đánh giá vẫn dùng nhãn cũ | Versioned annotation, review và đánh giá lại quality. |
-| **Training/evaluation dataset** | Snapshot production cũ chứa thông tin đã chỉnh sửa/xóa | Data lineage, purpose, retention, kiểm soát bản sao. |
+| **Feature store** | Features built from pre-edit customer data | Source revisions, feature freshness, re-materialization. |
+| **Embedding/vector index** | Vectors of deleted docs still returned | Index versioning, invalidation, delete propagation, retrieval tests. |
+| **RAG retrieval** | Retrieving expired policies or outdated customer info | Query only approved corpora, check versions/ACLs at query time. |
+| **AI score/classification** | Old classification used after ticket or model changed | Recompute or route to human review per risk. |
+| **Prompt cache** | Old sensitive content reused out of context | Scoped caches, TTLs, permissions, source-lifecycle deletion. |
+| **Human review labels** | Ground truth edited yet eval sets keep old labels | Versioned annotations, reviews, quality re-evals. |
+| **Training/evaluation dataset** | Old production snapshots holding edited/deleted data | Data lineage, purpose, retention, copy controls. |
 
-**Model drift và stale data có liên quan nhưng không giống nhau**: stale data là độ mới/sự phù hợp của thông tin được sử dụng; model drift là thay đổi làm hiệu năng mô hình giảm hoặc giả định mô hình không còn phù hợp. Một model không drift vẫn có thể đưa quyết định sai nếu feature đầu vào đã lỗi thời.
+**Model drift and stale data are related yet distinct**: stale data concerns currency/fitness of inputs used; model drift concerns shifts degrading model performance or invalidating assumptions. An undrifted model can still make wrong decisions on stale input features.
 
-Khi AI đưa ra quyết định ảnh hưởng đáng kể, nên cân nhắc **gating theo freshness**, fallback sang reviewer và lưu metadata để giải thích phiên bản nguồn/model đã dùng. Không log toàn bộ raw prompt để “theo dõi freshness” nếu chỉ cần reference, revision và trạng thái.
+When AI makes impactful decisions, consider **freshness gating**, fallback to reviewers, and storing metadata to explain which source/model versions were used. Never log full raw prompts just to "monitor freshness" when references, revisions, and statuses suffice.
 
-## 19. Ví dụ policy-as-data để quản lý freshness
+## 19. Example policy-as-data for freshness governance
 
-YAML sau là **mẫu học tập**, không phải cấu hình chuẩn tự chạy của một framework. Độ trễ, hành động fallback và quyền phải được phê duyệt theo dữ liệu và use case thực.
+The YAML below is a **learning template**, not self-executing config for a framework. Latencies, fallback actions, and permissions must be approved per real data and use cases.
 
 ~~~yaml
 dataFreshnessGovernance:
@@ -559,29 +559,29 @@ dataFreshnessGovernance:
     - model_or_feature_pipeline_change
 ~~~
 
-Mẫu intentionally dùng **policyRef** thay cho con số TTL cố định. Ví dụ việc đánh dấu DENY_SENSITIVE_READ phải đi cùng thiết kế availability và escalation phù hợp; không dùng một enum cấu hình thay cho đánh giá pháp lý/nghiệp vụ.
+The template intentionally uses **policyRef** instead of hardcoded TTL numbers. For instance, marking DENY_SENSITIVE_READ must accompany appropriate availability and escalation design; never substitute a config enum for legal/business assessment.
 
-## 20. Quan sát độ mới mà không tạo thêm bản sao nhạy cảm
+## 20. Observing freshness without creating extra sensitive copies
 
-Đo stale data đòi hỏi telemetry, nhưng telemetry không được trở thành kho dữ liệu cá nhân khác.
+Measuring stale data requires telemetry, yet telemetry must not become another personal data store.
 
-### Metrics nên theo dõi
+### Metrics to track
 
-| Metric | Ý nghĩa | Cảnh báo |
+| Metric | Meaning | Alerting |
 | --- | --- | --- |
-| **Source-to-consumer lag** | Chênh lệch giữa commit nguồn và apply ở consumer | P95/P99 tăng so với mục tiêu của use case. |
-| **Freshness contract violations** | Số request/asset sử dụng dữ liệu vượt ngưỡng | Tăng ở tác vụ nhạy cảm. |
-| **Unknown freshness rate** | Tỷ lệ dữ liệu không xác minh được revision/watermark | Nhiều trạng thái UNKNOWN bị sử dụng như FRESH. |
-| **Version divergence** | Tỷ lệ bản consumer có revision thấp hơn manifest nguồn | Consumer thiếu event hoặc bị chậm. |
-| **Event gap/replay count** | Số revision thiếu, trùng và out-of-order | Tăng do connector/queue lỗi. |
-| **Correction propagation time** | Thời gian từ correction hợp lệ đến khi các đích cần thiết cập nhật | Đối tác/index chưa có xác nhận. |
-| **Access revocation propagation** | Thời gian quyền bị thu hồi có hiệu lực ở các điểm đọc | Còn endpoint đọc trái quyền sau revoke. |
-| **Stale decision rate** | Tỷ lệ thao tác dùng source/version không đạt policy | Có tác động tới người dùng. |
-| **Delete resurrection incidents** | Bản đã xóa hợp lệ xuất hiện lại từ replay/restore | Sự cố cần ưu tiên xử lý. |
-| **Copy reconciliation coverage** | Bao nhiêu downstream có thể kiểm chứng trạng thái | Thiếu lineage, vendor chưa xác minh. |
-| **Orphan temporary data** | Staging/file test/cache không còn owner hoặc purpose | Có dữ liệu cũ giữ ngoài vòng đời. |
+| **Source-to-consumer lag** | Gap between source commit and consumer apply | P95/P99 rises above use-case target. |
+| **Freshness contract violations** | Requests/assets using data past threshold | Spikes on sensitive tasks. |
+| **Unknown freshness rate** | Share of data unable to verify revision/watermark | Many UNKNOWN states treated as FRESH. |
+| **Version divergence** | Rate of consumer copies lagging behind source manifest | Consumer missing events or stalled. |
+| **Event gap/replay count** | Missing, duplicate, and out-of-order revisions | Rising due to connector/queue faults. |
+| **Correction propagation time** | Time from valid correction to required targets updating | Partner/index lacks confirmation. |
+| **Access revocation propagation** | Time until revoked permissions take effect at read paths | Endpoints still allowing unauthorized reads post-revoke. |
+| **Stale decision rate** | Share of actions using out-of-policy source/version | Impacts users. |
+| **Delete resurrection incidents** | Lawfully deleted records reappearing from replay/restore | High-priority incident handling. |
+| **Copy reconciliation coverage** | How many downstream targets verify state | Missing lineage, unverified vendors. |
+| **Orphan temporary data** | Staging/test files/caches lacking owner or purpose | Old data retained past lifecycle. |
 
-### Ví dụ audit metadata an toàn
+### Safe audit metadata example
 
 ~~~json
 {
@@ -596,44 +596,44 @@ Mẫu intentionally dùng **policyRef** thay cho con số TTL cố định. Ví 
 }
 ~~~
 
-Không chứa số điện thoại, địa chỉ hoặc raw payload. Tuy nhiên, assetRef và các mốc sự kiện có thể liên kết tới cá nhân qua registry; cần phân quyền, retention và giảm độ chi tiết của audit khi phù hợp.
+Contains no phone numbers, addresses, or raw payloads. Still, assetRefs and event timestamps can link to individuals via registries; apply permissions, retention, and minimize audit detail where fitting.
 
-**Đừng đo “freshness” bằng thời điểm cuối cùng có log.** Một connector có thể đều đặn gửi heartbeat nhưng không xử lý một partition, hoặc consumer còn lỗi quyền và từ chối một nhóm record. Cần đối soát theo nguồn/partition/category và có chỉ số coverage.
+**Do not measure "freshness" by last-log timestamp.** A connector can emit steady heartbeats while stalled on one partition, or a consumer may hit permission errors rejecting a batch of records. Reconcile across sources/partitions/categories and track coverage metrics.
 
-## 21. Kiểm thử stale data: từ đơn vị đến end-to-end
+## 21. Testing stale data: from unit to end-to-end
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người dùng đổi contact từ revision 41 sang 42 | Consumer chỉ dùng kênh revision mới khi gửi liên hệ có quyền. |
-| Event revision 41 đến sau revision 42 | Không ghi đè ngược; ghi duplicate/out-of-order metadata. |
-| Event revision 43 đến khi chưa nhận 42 | Phát hiện gap theo mô hình version, revalidate/reconcile trước khi dùng khi cần. |
-| CDC connector dừng hoặc heartbeat không đáng tin | Alert và trạng thái UNKNOWN/STALE theo policy, không tự đánh FRESH. |
-| Cache TTL chưa hết nhưng SoR đã đổi | Invalidation hoặc kiểm tra tại thao tác nhạy cảm. |
-| Access grant bị revoke | Search index, API và export không còn cho người bị thu hồi quyền đọc. |
-| Source nâng sensitivity label | Bản sao không tiếp tục xuất theo handling policy thấp hơn. |
-| Client gửi timestamp lớn hơn hiện tại | Không tin updatedAt do client để qua freshness gate. |
-| Đối tác nhận CSV trước khi correction | Có inventory nhận, quy trình thông báo và xác minh xử lý phù hợp. |
-| Queue retry gửi thông báo sau khi đơn hủy | Kiểm tra lại purpose, assignment và contact trước khi thực hiện. |
-| Ticket được sửa nhưng embedding chưa refresh | Retrieval không hiển thị nội dung cũ ngoài quyền/hiệu lực. |
-| Model dùng feature hết freshness contract | Không tự đưa ra quyết định nhạy cảm; fallback/review theo policy. |
-| Xóa source revision 50 rồi replay UPDATE 49 | Không hồi sinh bản ghi active; xử lý tombstone hợp lệ. |
-| Restore backup chứa contact và grant cũ | Đối chiếu correction/revocation/deletion trước khi phục vụ. |
-| Snapshot báo cáo có timestamp rõ | Có thể dùng cho mục đích lịch sử được phép, không giả vờ là real-time. |
-| Retention trigger chưa rõ | Không tự xóa hoặc giữ vô hạn; đưa review, giới hạn dùng theo rủi ro. |
-| Tạo test fixture từ data production | Không mặc định dùng dữ liệu thật; ưu tiên synthetic và cleanup. |
-| Telemetry debug đang bật | Không ghi raw contact/PII trong event hoặc exception. |
+| User updates contact from revision 41 to 42 | Consumer uses only new revision channel on authorized contact sends. |
+| Revision 41 event arrives after revision 42 | No backward overwrite; log duplicate/out-of-order metadata. |
+| Revision 43 event arrives before 42 | Gap detected per version model, revalidate/reconcile before use as needed. |
+| CDC connector stops or heartbeat untrusted | Alert and mark UNKNOWN/STALE per policy, never auto-mark FRESH. |
+| Cache TTL unexpired yet SoR changed | Invalidation or live check on sensitive operations. |
+| Access grant revoked | Search index, APIs, and exports block former holder from reading. |
+| Source raises sensitivity label | Copies stop exporting under lower handling policy. |
+| Client sends future timestamp | Ignore client updatedAt for passing freshness gates. |
+| Partner received CSV before correction | Recipient inventory, notification workflow, and appropriate remediation evidence. |
+| Queue retry sends notice after order cancelled | Recheck purpose, assignment, and contact before execution. |
+| Ticket edited yet embeddings unrefreshed | Retrieval hides stale out-of-authority/expired content. |
+| Model uses feature past freshness contract | Blocks autonomous sensitive decisions; fallback/review per policy. |
+| Delete source revision 50 then replay UPDATE 49 | Does not revive active record; valid tombstone handling. |
+| Restore backup containing old contacts and grants | Reconcile corrections/revocations/deletions before serving. |
+| Report snapshot clearly timestamped | Usable for permitted historical purposes without posing as real-time. |
+| Retention trigger unclear | Neither auto-deletes nor keeps forever; route to review, restrict use by risk. |
+| Building test fixtures from production data | Avoid real data by default; prefer synthetic and cleanup. |
+| Debug telemetry enabled | Zero raw contacts/PII in events or exceptions. |
 
-### Kiểm thử điều kiện đua (race)
+### Race-condition testing
 
-Cần thử tình huống update và delete diễn ra gần nhau, hai worker cùng apply event, hoặc quyền bị revoke **giữa lúc bắt đầu và kết thúc request**. Một kiểm tra tại đầu workflow có thể không đủ nếu request kéo dài hoặc tạo export chứa dữ liệu nhạy cảm. Với tác vụ quan trọng, cần cơ chế kiểm tra lại sát hành động có hậu quả.
+Test near-simultaneous updates and deletes, two workers applying events concurrently, or permissions revoked **between request start and completion**. Checking only at workflow start can fail on long-running requests or sensitive exports. Critical actions need checks close to the consequential act.
 
-### Dữ liệu kiểm thử
+### Test data
 
-Dùng accountRef, phone, order, contactRef và token giả; tạo các event có version đảo thứ tự và clock skew được mô phỏng. Không cần dùng hồ sơ khách hàng thật để chứng minh consumer xử lý stale version đúng.
+Use fake accountRefs, phones, orders, contactRefs, and tokens; simulate out-of-order version events and clock skew. Real customer records are unnecessary to prove consumers handle stale versions properly.
 
-## 22. Bài tập tình huống: dữ liệu liên lạc cũ trên chuỗi giao hàng
+## 22. Case study: stale contact data across a delivery chain
 
-Một hệ thống thương mại điện tử có:
+An e-commerce system has:
 
 ~~~text
 contact-service (SoR):
@@ -667,81 +667,81 @@ incident:
   carrier already downloaded an older CSV
 ~~~
 
-Nhóm vận hành đề xuất giảm TTL cache từ 24 giờ xuống 1 giờ và coi sự cố đã được giải quyết. Bạn được giao thiết kế phương án đảm bảo **đúng thông tin, đúng mục đích, không nhân thêm bản sao dữ liệu nhạy cảm**.
+Operations proposes cutting cache TTL from 24 hours to 1 hour and calling the incident resolved. You are tasked with designing an approach ensuring **right info, right purpose, and no proliferation of sensitive copies**.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân biệt **stale, incorrect, historical** đối với số điện thoại, địa chỉ giao hàng của đơn cũ và contact hiện hành.
-2. Lập **data map**, xác định SoR và consumer; chỉ ra các đường dùng dữ liệu không đi qua cache.
-3. Thiết kế **source revision và event**, xử lý đảo thứ tự, retry và khoảng trống phiên bản.
-4. Xây dựng **freshness contract** cho gửi liên hệ, báo cáo analytics và quyền đọc hồ sơ.
-5. Nêu trường hợp phải **revalidate** thay vì dùng bản cache, kể cả khi TTL chưa hết.
-6. Thiết kế **third-party correction** cho CSV đã gửi và inventory các đối tác nhận.
-7. Xử lý **old message retry**, search index, feature store, backup restore và test copy.
-8. Đề xuất **metric, kiểm thử, safe fallback** và cách chứng minh không còn gửi nhầm.
+1. Distinguish **stale, incorrect, and historical** across old-order phone numbers, delivery addresses, and current contacts.
+2. Draw a **data map** identifying SoR and consumers; point out paths bypassing the cache.
+3. Design **source revisions and events**, handling out-of-order, retries, and version gaps.
+4. Build **freshness contracts** for sending contacts, analytics reports, and reading profiles.
+5. Specify when **revalidation** is mandatory instead of using cache, even within TTL.
+6. Design **third-party corrections** for issued CSVs and recipient partner inventories.
+7. Handle **old message retries**, search indexes, feature stores, backup restores, and test copies.
+8. Propose **metrics, tests, safe fallbacks**, and how to prove misdirected messages stopped.
 
-### Gợi ý lời giải
+### Solution hints
 
-**Câu 1 – Đúng ngữ cảnh.** Số cũ có thể là một giá trị lịch sử đúng ở thời điểm trước nhưng không được dùng cho thông báo mới. Bản ghi đơn cũ không nhất thiết bị ghi đè, nhưng địa chỉ/kênh của giao dịch mới cần kiểm tra theo mục đích và nguồn có thẩm quyền.
+**Q1 – Right context.** The old number can be a valid historical value at an earlier time yet must not drive new notifications. Old order records need not be overwritten, while addresses/channels on active transactions must be checked against purpose and authoritative sources.
 
-**Câu 2 – Data map.** Contact SoR, order service, cache, notification queue/DLQ, carrier CSV, search index, feature store, log, backup và test đều có liên quan. TTL cache không khắc phục CSV đã tải hoặc message đang nằm trong queue.
+**Q2 – Data map.** Contact SoR, order service, cache, notification queue/DLQ, carrier CSV, search index, feature store, logs, backups, and test all participate. Cache TTL fixes neither already-downloaded CSVs nor queued messages.
 
-**Câu 3 – Revision.** Tăng contactRevision tại SoR khi cập nhật hợp lệ, phát change event có revision. Consumer bỏ event cũ/trùng, đối soát khi thấy gap, chống replay sau correction/deletion. Tránh gửi plaintext phone trong event nếu chỉ reference đủ dùng.
+**Q3 – Revisions.** Increment contactRevision at the SoR on valid updates and emit revisioned change events. Consumers drop stale/duplicate events, reconcile on gaps, and prevent replay resurrection after corrections/deletions. Avoid plaintext phones in events when references suffice.
 
-**Câu 4 – Theo mục đích.** Gửi tin cần kênh hiện hành và quyền thực hiện; với thống kê theo kỳ có thể dùng snapshot có timestamp và correction; quyền xem hồ sơ nhạy cảm phải được kiểm tra theo authorization hiện tại. Không dùng cùng TTL cho cả ba.
+**Q4 – By purpose.** Sending messages requires current channel and execution authority; periodic statistics can use timestamped snapshots with corrections; sensitive profile reads must check current authorization. Never apply the same TTL to all three.
 
-**Câu 5 – Kiểm tra sát hành động.** Trước khi notification-service gửi tin, resolve kênh qua service được ủy quyền và kiểm tra đơn còn cần thông báo. Khi nguồn hoặc quyền UNKNOWN, không tiếp tục gửi theo số cũ chỉ vì cache còn hạn.
+**Q5 – Action-time checks.** Before notification-service sends, resolve the channel via an authorized service and verify the order still needs notification. When source or permissions are UNKNOWN, never send to the old number just because cache hasn't expired.
 
-**Câu 6 – Vendor.** Tránh gửi lại full profile. Dùng scoped update/revoke hoặc reference có quyền; đối chiếu file, đối tác và bản đã được nhận, yêu cầu bằng chứng xử lý phù hợp với hợp đồng/nghĩa vụ và ghi ngoại lệ.
+**Q6 – Vendors.** Avoid resending full profiles. Use scoped updates/revocations or authorized references; track issued files, partners, and received copies, require processing evidence aligned with contracts/obligations, and log exceptions.
 
-**Câu 7 – Dẫn xuất và restore.** Invalidating search snippets/feature nếu còn sử dụng, không tự khôi phục trạng thái cũ sau backup restore. Test dùng synthetic contact. Tách hồ sơ lịch sử và current-state view.
+**Q7 – Derived data and restores.** Invalidate stale search snippets/features where used, and block restoring stale states after backup recovery. Use synthetic contacts for tests. Separate historical records from current-state views.
 
-**Câu 8 – Bằng chứng.** Theo dõi revision divergence, stale decision rate, partner acknowledgment, propagation delay, retry blocked và incident repeat. Kiểm thử queue đảo thứ tự, cache chưa hết TTL, export cũ, model stale input, restore và xóa/hạn chế hợp lệ.
+**Q8 – Evidence.** Track revision divergence, stale decision rates, partner acknowledgments, propagation lag, blocked retries, and repeat incidents. Test out-of-order queues, unexpired cache TTLs, stale exports, stale model inputs, restores, and lawful deletions/restrictions.
 
-## 23. Sai lầm thường gặp
+## 23. Common pitfalls
 
-| Sai lầm | Vì sao chưa đúng | Cách khắc phục |
+| Pitfall | Why it falls short | Fix |
 | --- | --- | --- |
-| Dữ liệu cũ là dữ liệu sai và phải xóa hết | Hồ sơ lịch sử có thể đúng và cần giữ theo nghĩa vụ | Gắn temporal semantics và phân biệt current/history. |
-| Dữ liệu vừa được ghi là chính xác | Giá trị mới có thể nhập sai hoặc xác minh kém | Kiểm chứng nguồn, validation và correction workflow. |
-| TTL ngắn là đủ | Event mất, export cũ, index và partner vẫn có bản cũ | Revision, invalidation, lineage và reconciliation. |
-| updatedAt lớn nhất là phiên bản đúng nhất | Clock skew, migration và thao tác kỹ thuật có thể đổi timestamp | Authoritative source revision và policy nguồn. |
-| Event luôn đến đúng thứ tự | Queue, retry, partition có thể đảo hoặc lặp | Version compare, idempotency, gap detection. |
-| Chỉ đổi trường chính ở SoR | Cache, index, feature, vendor còn cũ | Propagate theo data map và xác minh từng đích. |
-| Search index trả quyền từ snapshot | Authorization có thể bị thu hồi | Kiểm tra quyền tại truy vấn/hành động. |
-| Masked value không gây rủi ro | Mã tham chiếu, hành vi và một phần số có thể liên kết | Classification và purpose restriction theo ngữ cảnh. |
-| Label cũ không ảnh hưởng bảo mật | Policy cũ có thể cho phép chia sẻ mức thấp | Versioned label/policy enforcement. |
-| Reprocess mọi raw data để sửa freshness | Tạo thêm bản sao và exposure không cần | Projection/event chỉ trường cần, reprocessing theo scope. |
-| Delete source thì replay tự an toàn | Old event/restore có thể hồi sinh dữ liệu | Tombstone, monotonic revision và restore reconciliation. |
-| Feature store chỉ là dữ liệu dẫn xuất | Có thể chứa tín hiệu cá nhân và tạo quyết định sai | Freshness checks, lineage, retention và kiểm soát output. |
-| Dùng dữ liệu lịch sử cho current decision | Không phản ánh trạng thái lúc quyết định | Revalidate hoặc hiển thị rõ snapshot time. |
-| Mọi lỗi freshness đều fail-open | Có thể tiết lộ dữ liệu hoặc hành động trái quyền | Safe fallback theo tác động và mục đích. |
-| Mọi lỗi freshness đều xóa ngay | Có thể hủy hồ sơ đang có nghĩa vụ/hold | Review có owner, hạn chế dùng và retention đúng. |
-| Log phone cũ/mới để debug | Tạo thêm bản sao dữ liệu nhạy cảm | Audit references/revision/outcome. |
-| Heartbeat xanh nghĩa là dữ liệu mới | Một partition hoặc nhóm bản ghi có thể kẹt | Coverage, watermark và version reconciliation. |
-| Chỉ đo latency trung bình | Nhóm đích có lag cao bị che bởi trung bình | P95/P99 và phân khúc theo nguồn/consumer. |
+| Old data is wrong and must all be deleted | Historical records can be true and legally required | Attach temporal semantics and separate current/history. |
+| Newly written data is accurate | New entries can still be typos or poorly verified | Source verification, validation, and correction workflows. |
+| Short TTL is enough | Dropped events, old exports, indexes, and partners keep stale copies | Revisions, invalidation, lineage, and reconciliation. |
+| Highest updatedAt is newest version | Clock skew, migrations, and technical edits alter timestamps | Authoritative source revisions and source policies. |
+| Events always arrive in order | Queues, retries, and partitions reorder or repeat | Version comparison, idempotency, gap detection. |
+| Only update primary field at SoR | Caches, indexes, features, vendors stay stale | Propagate per data map and verify every sink. |
+| Search index enforces ACLs from snapshot | Permissions may have been revoked | Check permissions at query/action time. |
+| Masked values pose no risk | References, patterns, and partial digits remain linkable | Context-aware classification and purpose limits. |
+| Old labels do not hurt security | Old policies may permit weaker sharing | Versioned label/policy enforcement. |
+| Reprocess all raw data to fix freshness | Creates extra copies and exposure | Minimal field projections/events, scoped reprocessing. |
+| Deleting source makes replays automatically safe | Old events/restores can resurrect records | Tombstones, monotonic revisions, restore reconciliation. |
+| Feature store is only derived data | Can carry personal signals and drive wrong decisions | Freshness checks, lineage, retention, output controls. |
+| Using historical data for current decisions | Fails to reflect state at decision time | Revalidate or display snapshot timestamps clearly. |
+| Every freshness error fails open | Risks leaking data or acting without authority | Impact- and purpose-based safe fallbacks. |
+| Every freshness error deletes immediately | Risks destroying records under obligations/holds | Owner review, usage limits, and proper retention. |
+| Logging old/new phone to debug | Creates extra sensitive copies | Audit references/revisions/outcomes. |
+| Green heartbeat means fresh data | A partition or subset may be stuck | Coverage, watermarks, and version reconciliation. |
+| Measuring only average latency | High-lag tail hidden by averages | P95/P99 and segment by source/consumer. |
 
-## 24. Checklist tự đánh giá
+## 24. Self-assessment checklist
 
-- Tôi giải thích được **stale data khác incorrect data, historical truth và expired retention**?
-- Tôi đã xác định **purpose, source of record, data owner và technical owner** cho dữ liệu cần mới?
-- Tôi biết khi nào cần **current state** và khi nào giữ **snapshot/history có mốc thời gian**?
-- Các consumer quan trọng có **freshness contract và safe fallback** theo tác động rủi ro?
-- Tôi phân biệt **eventTime, effectiveFrom, sourceCommittedAt, materializedAt và expiresAt**?
-- Tôi không dựa duy nhất vào updatedAt hoặc đồng hồ client để kết luận bản nào mới?
-- Event có **source revision, schema version**, xử lý idempotent và chống out-of-order?
-- Có **gap detection, reconciliation, retry và DLQ** được kiểm soát?
-- Quyền đọc dữ liệu nhạy cảm có được **kiểm tra sát hành động**, không chỉ phụ thuộc cache TTL?
-- Khi label, purpose hoặc retention policy đổi, có cập nhật enforcement ở các consumer không?
-- Có data map cho **SoR, cache, index, export, đối tác, log, backup, test và feature store**?
-- Correction có được **lan truyền đúng phạm vi** mà không phát lại plaintext không cần?
-- Có biện pháp chống **dữ liệu đã xóa xuất hiện lại sau replay hoặc restore**?
-- Báo cáo và aggregate có **snapshot time, watermark, correction/version** phù hợp?
-- Feature, embedding và AI decision có **freshness gate hoặc review fallback** khi nguồn cũ?
-- Tôi tránh dùng **TTL như bảo đảm duy nhất** cho accuracy, authorization và purpose?
-- Audit có chỉ giữ **tham chiếu, revision, policy, trạng thái** và retention phù hợp?
-- Metrics có đo **version divergence, unknown freshness, propagation lag, correction lag và stale decision rate**?
-- Test có thử **event đảo thứ tự, cache còn TTL, change giữa request, vendor export, restore và delete**?
-- Tôi đã xác định rõ **ai xử lý trạng thái UNKNOWN/CONFLICTED và khi nào escalate**?
+- Can I explain how **stale data differs from incorrect data, historical truth, and expired retention**?
+- Have I identified **purpose, source of record, data owner, and technical owner** for data needing freshness?
+- Do I know when to use **current state** versus **timestamped snapshots/history**?
+- Do critical consumers have risk- and purpose-tiered **freshness contracts and safe fallbacks**?
+- Do I distinguish **eventTime, effectiveFrom, sourceCommittedAt, materializedAt, and expiresAt**?
+- Do I avoid relying solely on updatedAt or client clocks to pick the newest copy?
+- Do events carry **source revisions, schema versions**, idempotent handling, and out-of-order protection?
+- Are **gap detection, reconciliation, retries, and DLQs** controlled?
+- Are sensitive data reads **checked close to action time**, rather than trusting cache TTL alone?
+- When labels, purposes, or retention policies change, does consumer enforcement update too?
+- Is there a data map spanning **SoR, caches, indexes, exports, partners, logs, backups, tests, and feature stores**?
+- Are corrections **propagated in scope** without broadcasting unneeded plaintext?
+- Are controls in place against **deleted data resurfacing after replays or restores**?
+- Do reports and aggregates carry appropriate **snapshot times, watermarks, and correction/versioning**?
+- Do features, embeddings, and AI decisions have **freshness gates or review fallbacks** when sources lag?
+- Do I avoid treating **TTL as the sole guarantee** for accuracy, authorization, and purpose?
+- Do audits retain only **references, revisions, policies, statuses** with proper retention?
+- Do metrics track **version divergence, unknown freshness, propagation lag, correction lag, and stale decision rates**?
+- Do tests cover **out-of-order events, active cache TTLs, mid-request changes, vendor exports, restores, and deletes**?
+- Is it clear **who resolves UNKNOWN/CONFLICTED states and when to escalate**?
 
-**Kết quả học tập mong đợi:** người học có thể phân biệt dữ liệu lỗi thời với dữ liệu sai và hồ sơ lịch sử, thiết kế freshness contract theo mức rủi ro và mục đích, xác định SoR và đường lan truyền bản sao, kiểm soát version/event ordering/cache/retry và safe fallback, xử lý correction/retention/deletion xuyên hệ thống, đồng thời kiểm chứng độ mới của dữ liệu tại API, log, export, đối tác, backup, dữ liệu kiểm thử và AI mà không tạo thêm các bản sao nhạy cảm không cần thiết.
+**Expected learning outcome:** learners can distinguish stale data from wrong data and historical records, design risk- and purpose-aligned freshness contracts, map SoRs and copy propagation paths, control versioning/event ordering/caches/retries and safe fallbacks, manage cross-system corrections/retention/deletion, and verify data freshness across APIs, logs, exports, partners, backups, test data, and AI without creating superfluous sensitive copies.

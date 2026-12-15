@@ -1,409 +1,409 @@
-# Mục tiêu Security Design Review: đánh giá thiết kế để tạo cơ sở bảo đảm bảo mật
+# Security Design Review Objectives: Evaluating Design to Establish a Basis for Security Assurance
 
-## 1. Vì sao cần review bảo mật ngay từ thiết kế?
+## 1. Why Is Security Review Needed Right at the Design Stage?
 
-Giả sử một nền tảng học tập cung cấp API xem điểm thi cho nhiều tổ chức. Nhóm phát triển đã bổ sung đăng nhập bằng OAuth 2.0/OIDC, dùng HTTPS và có kế hoạch chạy SAST trước mỗi lần phát hành. Tuy vậy, trong sơ đồ kiến trúc, dịch vụ truy vấn điểm thi lại lấy trực tiếp `resultId` do trình duyệt gửi và truy vấn cơ sở dữ liệu mà không kiểm tra tài nguyên thuộc tenant nào. Dù các cơ chế xác thực, mã hóa và kiểm tra mã nguồn hoạt động đúng, kiến trúc vẫn có thể cho phép người dùng của tổ chức A đọc kết quả của tổ chức B.
+Suppose a learning platform provides an API for viewing exam scores across multiple organizations. The development team has added OAuth 2.0/OIDC login, uses HTTPS, and plans to run SAST before every release. However, in the architecture diagram, the exam score query service directly takes the `resultId` sent by the browser and queries the database without checking which tenant the resource belongs to. Even though authentication, encryption, and source code scanning mechanisms work properly, the architecture can still allow a user from organization A to read results from organization B.
 
-Nếu sai sót này được phát hiện sau khi các service, API, cache và báo cáo đã triển khai, chi phí sửa có thể lớn: phải chỉnh mô hình phân quyền, giao diện lập trình, truy vấn, dữ liệu test và cấu hình triển khai. **Security design review** giúp phát hiện và xử lý các quyết định thiết kế không phù hợp **trước khi chúng trở thành hành vi hệ thống khó thay đổi**.
+If this flaw is discovered after services, APIs, caches, and reports have already been deployed, the cost of remediation can be high: the authorization model, programming interfaces, queries, test data, and deployment configurations must all be reworked. **Security design review** helps identify and address unsuitable design decisions **before they become hard-to-change system behaviors**.
 
-**Security design review (rà soát thiết kế bảo mật)** là hoạt động xem xét có cấu trúc một thiết kế hệ thống hoặc một thay đổi kiến trúc để xác định:
+**Security design review** is a structured examination of a system design or an architectural change to determine whether:
 
-- Mục tiêu và yêu cầu bảo mật có phù hợp với tài sản, bối cảnh và rủi ro hay không.
-- Kiến trúc có nhận diện đúng ranh giới tin cậy, tác nhân, luồng dữ liệu và các đường tấn công hay không.
-- Những security controls được đề xuất có khả năng kiểm soát các kịch bản rủi ro trọng yếu hay không.
-- Trách nhiệm thực thi, giả định, giới hạn, điểm chưa rõ và rủi ro còn lại đã được ghi nhận chưa.
-- Có đủ tiêu chí và phương pháp kiểm chứng để xác nhận thiết kế sau khi triển khai hay không.
+- Security objectives and requirements are appropriate for the assets, context, and risks.
+- The architecture accurately identifies trust boundaries, actors, data flows, and attack paths.
+- The proposed security controls are capable of controlling material risk scenarios.
+- Execution responsibilities, assumptions, limitations, open unknowns, and residual risks have been documented.
+- Sufficient criteria and verification methods exist to confirm the design after implementation.
 
-Trong chương **Security design review** của module **SECURITY_SECURITY_ASSURANCE**, review thiết kế đóng vai trò một mắt xích trong chương trình security assurance liên tục: từ rủi ro, yêu cầu và controls đến luận điểm bảo đảm, bằng chứng kiểm thử, audit, xử lý finding và đánh giá lại khi hệ thống thay đổi.
+Within the **Security design review** chapter of the **SECURITY_SECURITY_ASSURANCE** module, design review serves as one link in a continuous security assurance program: from risks, requirements, and controls to assurance arguments, test evidence, audits, finding remediation, and re-evaluation when the system changes.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phát biểu mục tiêu của security design review dưới dạng kết quả cụ thể, có thể đánh giá.
-2. Phân biệt design review với threat modeling, code review, penetration testing và audit.
-3. Xác định phạm vi, đầu vào và câu hỏi cần trả lời khi đánh giá kiến trúc.
-4. Liên kết tài sản, rủi ro, yêu cầu bảo mật, thiết kế controls và kế hoạch verification.
-5. Đánh giá thiết kế của một nền tảng Java/Spring Boot nhiều tenant bằng bằng chứng có thể truy vết.
-6. Nhận diện khi nào review đủ điều kiện kết luận, cần bổ sung thông tin hoặc phải chuyển rủi ro đến người có thẩm quyền.
+1. State the objectives of a security design review in the form of concrete, evaluable outcomes.
+2. Distinguish design review from threat modeling, code review, penetration testing, and auditing.
+3. Define the scope, inputs, and questions to answer when evaluating an architecture.
+4. Connect assets, risks, security requirements, control design, and a verification plan.
+5. Evaluate the design of a multi-tenant Java/Spring Boot platform using traceable evidence.
+6. Recognize when a review is ready for a conclusion, requires additional information, or must escalate a risk to an authorized decision-maker.
 
-## 2. Review thiết kế nhằm đạt kết quả gì?
+## 2. What Outcomes Does Design Review Aim to Achieve?
 
-Một buổi họp có nhiều bình luận kỹ thuật chưa chắc là design review hiệu quả. Kết quả cần đạt là **một kết luận có lý do và có giới hạn về mức phù hợp của thiết kế với những mục tiêu bảo mật đã xác định**, cùng danh sách hành động cần thiết trước hoặc sau khi triển khai.
+A meeting with many technical comments is not necessarily an effective design review. The required outcome is **a reasoned, bounded conclusion on how well the design meets the defined security objectives**, along with a list of actions required before or after implementation.
 
-Có thể chia mục tiêu thành bảy nhóm:
+The objectives can be divided into seven groups:
 
-| Nhóm mục tiêu | Câu hỏi trọng tâm | Kết quả mong đợi |
+| Objective Group | Core Question | Expected Outcome |
 |---|---|---|
-| **G1. Hiểu đúng bối cảnh và tài sản** | Bảo vệ tài sản nào, chống sự kiện gì, trong phạm vi nào? | Asset inventory, data classification, phạm vi, giả định |
-| **G2. Xác định risk và trust boundaries** | Những đường tấn công, tác nhân và ranh giới quan trọng đã được xét chưa? | Data flow diagram, threat scenarios, risk register |
-| **G3. Đánh giá yêu cầu bảo mật** | Requirements có đủ rõ để thiết kế và kiểm thử không? | Requirements và acceptance criteria được truy vết |
-| **G4. Đánh giá khả năng giảm rủi ro của kiến trúc** | Controls đặt đúng chỗ, có lớp bảo vệ và đường bypass nào không? | Quyết định kiến trúc, control mapping, phát hiện thiết kế |
-| **G5. Xác minh khả năng vận hành an toàn** | Khi hệ thống hỏng, thay đổi hoặc bị tấn công, có còn kiểm soát được không? | Phương án failure handling, logging, recovery và quản trị |
-| **G6. Tạo cơ sở security assurance** | Có thể chứng minh control sẽ hoạt động bằng evidence nào? | Claims, verification plan, test criteria và owner |
-| **G7. Hỗ trợ quyết định và giảm rework** | Cần sửa gì, ai làm, khi nào được chấp thuận bước tiếp theo? | Findings, lựa chọn xử lý, residual risk, review decision |
+| **G1. Understand context and assets accurately** | Which assets are protected, against what events, within what scope? | Asset inventory, data classification, scope, assumptions |
+| **G2. Identify risks and trust boundaries** | Have the critical attack paths, actors, and boundaries been examined? | Data flow diagram, threat scenarios, risk register |
+| **G3. Evaluate security requirements** | Are the requirements clear enough to design and test against? | Traceable requirements and acceptance criteria |
+| **G4. Assess the architecture's risk reduction capability** | Are controls placed at the right locations, with defense-in-depth and no bypass paths? | Architecture decisions, control mapping, design findings |
+| **G5. Verify safe operability** | When the system fails, changes, or is attacked, does it remain under control? | Failure handling, logging, recovery, and governance plans |
+| **G6. Establish a basis for security assurance** | What evidence can prove the controls will operate effectively? | Claims, verification plan, test criteria, and owners |
+| **G7. Support decisions and reduce rework** | What must be fixed, who does it, and when is the next step approved? | Findings, treatment options, residual risk, review decision |
 
-Các nhóm mục tiêu liên kết với nhau. Ví dụ, nếu không xác định được dữ liệu nhạy cảm đi qua service nào (G1), không thể vẽ đủ trust boundary (G2), chọn đúng biện pháp kiểm soát (G4) hoặc thiết kế test có ý nghĩa (G6).
+These objective groups are interconnected. For example, if you do not identify which services sensitive data passes through (G1), you cannot draw complete trust boundaries (G2), select the right controls (G4), or design meaningful tests (G6).
 
-### Đầu ra phải phục vụ quyết định
+### Outputs Must Serve Decision-Making
 
-Security design review thành công khi những người tham gia có thể trả lời:
+A security design review succeeds when participants can answer:
 
-> Đối với phiên bản thiết kế và phạm vi được đánh giá, các rủi ro trọng yếu đã được nhận diện và có yêu cầu/controls phù hợp đến đâu? Những giả định nào chưa kiểm chứng, phát hiện nào phải xử lý, bằng chứng nào cần thu thập sau triển khai, và ai có quyền quyết định bước tiếp theo?
+> For the design version and scope under evaluation, to what extent have material risks been identified and addressed with suitable requirements/controls? Which assumptions remain unverified, which findings must be resolved, what evidence must be collected after implementation, and who holds the authority to decide the next step?
 
-Kết luận review là **đánh giá thiết kế tại một thời điểm và trong phạm vi xác định**, không phải chứng nhận rằng phần mềm đã triển khai an toàn.
+A review conclusion is **an evaluation of a design at a specific point in time and within a defined scope**, not a certification that deployed software is secure.
 
-## 3. Mục tiêu G1: hiểu đúng hệ thống và các tài sản cần bảo vệ
+## 3. Objective G1: Accurately Understand the System and Assets to Protect
 
-Không thể đánh giá thiết kế bảo mật chỉ bằng tên công nghệ. Hai dịch vụ cùng dùng Spring Boot và PostgreSQL có thể có mức rủi ro khác nhau nếu một dịch vụ chứa tài liệu công khai và dịch vụ kia quản lý kết quả thi hoặc dữ liệu thanh toán.
+A security design cannot be evaluated merely by technology names. Two services both using Spring Boot and PostgreSQL can carry vastly different risk levels if one holds public documentation and the other manages exam results or payment data.
 
-Reviewer cần làm rõ:
+Reviewers must clarify:
 
-1. **Business purpose:** hệ thống phục vụ người dùng và hoạt động nào?
-2. **Assets:** dữ liệu cá nhân, điểm thi, tài khoản quản trị, secret, token, khóa mã hóa, tính liên tục dịch vụ.
-3. **Security objectives:** tính bí mật (*confidentiality*), toàn vẹn (*integrity*), sẵn sàng (*availability*), trách nhiệm giải trình, riêng tư khi liên quan.
-4. **Actors:** người học, giảng viên, quản trị viên, hỗ trợ khách hàng, workload, nhà cung cấp, đối tượng tấn công.
-5. **Data lifecycle:** thu thập, truyền, xử lý, lưu, truy xuất, chia sẻ, sao lưu và xóa.
-6. **Environment:** Internet, cloud, mạng nội bộ, CI/CD, môi trường phát triển, production và third-party services.
-7. **Scope:** dịch vụ và luồng nào được review, luồng nào chưa được xem xét và vì sao.
+1. **Business purpose:** which users and activities does the system serve?
+2. **Assets:** personal data, exam scores, administrative accounts, secrets, tokens, encryption keys, service continuity.
+3. **Security objectives:** *confidentiality*, *integrity*, *availability*, accountability, and privacy where applicable.
+4. **Actors:** learners, instructors, administrators, customer support, workloads, vendors, attackers.
+5. **Data lifecycle:** collection, transmission, processing, storage, retrieval, sharing, backup, and deletion.
+6. **Environment:** Internet, cloud, internal network, CI/CD, development environments, production, and third-party services.
+7. **Scope:** which services and flows are reviewed, which flows are excluded, and why.
 
-### Ví dụ: phân loại tài sản
+### Example: Asset Classification
 
-| Tài sản | Đặc tính cần bảo vệ | Điều gì có thể gây hại? |
+| Asset | Properties to Protect | What Could Cause Harm? |
 |---|---|---|
-| Kết quả bài thi | Bí mật, toàn vẹn, truy vết | Lộ điểm xuyên tenant; sửa điểm trái phép |
-| Tài khoản và quyền người dùng | Xác thực, phân quyền, tính toàn vẹn | Chiếm quyền giảng viên hoặc tài khoản quản trị |
-| Token và secret tích hợp | Bí mật, tính hợp lệ và giới hạn quyền | Lộ token truy cập dữ liệu hoặc API của đối tác |
-| Dịch vụ tổ chức thi | Sẵn sàng, phục hồi | Gián đoạn trong thời gian thi, mất dữ liệu nộp bài |
-| Audit events | Toàn vẹn, khả năng truy xuất, riêng tư | Không điều tra được truy cập hoặc sửa đổi trái phép |
+| Exam results | Confidentiality, integrity, traceability | Cross-tenant score leakage; unauthorized grade modification |
+| User accounts and privileges | Authentication, authorization, integrity | Compromise of instructor privileges or administrative accounts |
+| Integration tokens and secrets | Confidentiality, validity, and privilege scoping | Exposure of tokens accessing partner data or APIs |
+| Exam delivery service | Availability, recoverability | Outage during exam windows, loss of submission data |
+| Audit events | Integrity, traceability, privacy | Inability to investigate unauthorized access or tampering |
 
-**Tiêu chí đạt G1:** reviewer có đủ bối cảnh để giải thích hậu quả của một quyết định thiết kế đối với tài sản và người dùng cụ thể; các phần ngoài phạm vi được ghi minh bạch.
+**G1 success criterion:** the reviewer has sufficient context to explain the consequences of a design decision for specific assets and users; out-of-scope parts are transparently documented.
 
-## 4. Mục tiêu G2: làm rõ trust boundaries và kịch bản tấn công
+## 4. Objective G2: Clarify Trust Boundaries and Attack Scenarios
 
-**Trust boundary (ranh giới tin cậy)** xuất hiện khi thông tin, quyền hoặc yêu cầu đi từ vùng có giả định bảo mật này sang vùng khác. Đó có thể là trình duyệt đến API, API đến database, dịch vụ đến nhà cung cấp hoặc workload giữa các tenant.
+A **trust boundary** appears when information, privileges, or requests cross from a zone with one set of security assumptions to another. This can be browser to API, API to database, service to vendor, or workloads across tenants.
 
-Khi thiết kế đi qua trust boundary, reviewer phải biết:
+When a design crosses a trust boundary, reviewers must know:
 
-- Chủ thể ở phía gửi có thể được tin cậy điều gì, không được tin cậy điều gì?
-- Danh tính nào được kiểm chứng, tại đâu, và có bị giả mạo qua header/parameter không?
-- Dữ liệu đầu vào được kiểm tra định dạng, quyền và mức nhạy cảm ở đâu?
-- Có thông tin hoặc chức năng nào vượt quyền bằng đường đi khác?
-- Khi service hoặc hệ thống cấp quyền không sẵn sàng, hệ thống cho phép, từ chối hay giới hạn hành động ra sao?
-- Logs có giúp phát hiện truy cập sai mà không làm lộ dữ liệu nhạy cảm?
+- What can the sending party be trusted with, and what can it not be trusted with?
+- Which identity is verified, where, and could it be spoofed via headers/parameters?
+- Where is input data validated for format, permissions, and sensitivity?
+- Could any information or functionality bypass authorization through an alternate path?
+- When a service or authorization system is unavailable, how does the system permit, deny, or restrict actions?
+- Do logs help detect improper access without exposing sensitive data?
 
-### Sơ đồ luồng dữ liệu minh họa
+### Illustrative Data Flow Diagram
 
 ```mermaid
 flowchart LR
-    U["Người học / Giảng viên"] -->|HTTPS, token| GW["API Gateway"]
-    GW -->|Danh tính đã kiểm tra sơ bộ| API["Result Service"]
-    API -->|Query theo tenant và đối tượng| DB[("Database")]
-    API -->|Tạo báo cáo| EXP["Export Worker"]
-    EXP -->|Ghi file| OBJ[("Object Storage")]
+    U["Learner / Instructor"] -->|HTTPS, token| GW["API Gateway"]
+    GW -->|Preliminarily verified identity| API["Result Service"]
+    API -->|Query by tenant and object| DB[("Database")]
+    API -->|Generate report| EXP["Export Worker"]
+    EXP -->|Write file| OBJ[("Object Storage")]
     IDP["Identity Provider"] -->|JWKS / token metadata| GW
     IDP -->|Policy/identity signals| API
     API -->|Audit event| LOG["Audit / SIEM"]
     EXP -->|Audit event| LOG
 ```
 
-Sơ đồ này giúp đặt câu hỏi: ai có quyền gọi `Export Worker`? Worker có nhận tenant từ dữ liệu đáng tin cậy không? File trong object storage có tên đoán được không? Đường tải file có kiểm tra quyền hay chỉ dựa vào URL? API nội bộ có thể bỏ qua gateway không? Token dịch vụ có audience và scope phù hợp không?
+This diagram prompts key questions: who is allowed to invoke `Export Worker`? Does the worker receive the tenant from a trustworthy source? Are file names in object storage predictable? Does the file download path check permissions or rely solely on the URL? Can internal APIs bypass the gateway? Do service tokens have appropriate audiences and scopes?
 
-Các câu hỏi ấy là **giả thuyết cần đánh giá**, không phải kết luận hệ thống có lỗ hổng. Review nên dựa vào thiết kế, hợp đồng API, sơ đồ mạng, chính sách và giải thích của các chủ sở hữu.
+Those questions are **hypotheses to evaluate**, not conclusions that the system is vulnerable. The review should rely on the design, API contracts, network diagrams, policies, and explanations from owners.
 
-### Mối liên hệ với threat modeling
+### Relationship with Threat Modeling
 
-Threat modeling có thể là một hoạt động trọng tâm trong security design review, nhưng không đồng nghĩa toàn bộ design review. Threat modeling tập trung vào tác nhân, kịch bản tấn công và điều kiện khai thác. Design review còn xem cách kiến trúc xử lý yêu cầu, phân chia trách nhiệm, đảm bảo khả năng vận hành, kiểm chứng controls và đưa ra quyết định thiết kế.
+Threat modeling can be a central activity within security design review, but it is not synonymous with the entire design review. Threat modeling focuses on actors, attack scenarios, and exploitation conditions. Design review also examines how the architecture handles requirements, divides responsibilities, ensures operability, verifies controls, and makes design decisions.
 
-**Tiêu chí đạt G2:** có sơ đồ dữ liệu và ranh giới đủ chi tiết cho phạm vi review, các kịch bản rủi ro trọng yếu được mô tả có tác nhân, điểm yếu giả định, tài sản và hậu quả.
+**G2 success criterion:** data flow and boundary diagrams exist with sufficient detail for the review scope, and material risk scenarios are described with actors, assumed weaknesses, assets, and consequences.
 
-## 5. Mục tiêu G3: chuyển risk thành yêu cầu bảo mật có thể kiểm chứng
+## 5. Objective G3: Translate Risks into Verifiable Security Requirements
 
-Yêu cầu chung chung như “phải có bảo mật tốt” không giúp reviewer quyết định thiết kế đạt hay không. Cần xác định **chủ thể, tài nguyên, hành động, điều kiện, hành vi mong đợi và cách kiểm tra**.
+Vague requirements like "must have good security" do not help reviewers decide whether a design passes. It is necessary to specify **the subject, resource, action, conditions, expected behavior, and verification method**.
 
-| Risk scenario | Requirement thiết kế | Acceptance criteria minh họa |
+| Risk Scenario | Design Requirement | Illustrative Acceptance Criteria |
 |---|---|---|
-| Người dùng tenant A truy cập điểm thi tenant B | Mọi luồng đọc/sửa/xuất phải kiểm tra quyền tenant và đối tượng tại backend | Request xuyên tenant không trả dữ liệu, không tạo export trái phép |
-| Token bị sử dụng cho sai dịch vụ | Mọi API phải xác minh issuer, audience, signature, expiry của token | Token sai audience/issuer hoặc hết hạn bị từ chối |
-| Dữ liệu tải lên chứa input độc hại | Parser phải chạy với quyền tối thiểu, giới hạn tài nguyên và xử lý input lỗi an toàn | Input bất thường không vượt quyền hoặc gây ảnh hưởng vượt giới hạn xác định |
-| Lộ secret qua build | Secret không được hardcode; cấp quyền CI có giới hạn và có quy trình xoay vòng | Không có secret có hiệu lực trong repo/artifact; quyền build được review |
-| Hệ thống mất database trong kỳ thi | Có phương án backup, phục hồi và mục tiêu RTO/RPO được duyệt | Diễn tập phục hồi đạt tiêu chí trong điều kiện đã thử |
-| Không điều tra được sửa điểm trái phép | Ghi audit event có subject, action, object, result và correlation ID | Có thể truy vết thay đổi mà không ghi token/secret |
+| Tenant A user accesses tenant B exam scores | Every read/modify/export flow must verify tenant and object permissions in the backend | Cross-tenant requests return no data and create no unauthorized exports |
+| Token is used against the wrong service | Every API must verify token issuer, audience, signature, and expiry | Tokens with wrong audience/issuer or expired tokens are rejected |
+| Uploaded data contains malicious input | Parsers must run with least privilege, resource limits, and safe error handling for malformed input | Anomalous input cannot escalate privileges or exceed defined resource bounds |
+| Secret exposed via build | Secrets must not be hardcoded; CI permissions must be scoped and rotation procedures must exist | No valid secrets in repos/artifacts; build permissions are reviewed |
+| System loses database during exam window | Approved backup, recovery plan, and RTO/RPO targets must exist | Recovery drill meets criteria under tested conditions |
+| Unauthorized grade tampering cannot be investigated | Log audit events containing subject, action, object, result, and correlation ID | Changes are traceable without logging tokens/secrets |
 
-### Phân biệt ba mức phát biểu
+### Distinguishing Three Levels of Statements
 
-**Objective:** dữ liệu điểm thi được cô lập giữa các tenant.
+**Objective:** exam score data is isolated between tenants.
 
-**Requirement:** mỗi đường truy cập phải kiểm tra danh tính, quyền trên đối tượng và tenant trước khi đọc/sửa dữ liệu.
+**Requirement:** every access path must verify identity, object-level permission, and tenant before reading/modifying data.
 
-**Design decision:** service kiểm tra authorization bằng policy dựa trên principal đã được xác thực; repository truy vấn có điều kiện tenant; export worker nhận job đã được kiểm tra và thực thi kiểm tra quyền tại ranh giới phù hợp.
+**Design decision:** the service enforces authorization via policy based on an authenticated principal; the repository queries with a tenant predicate; the export worker receives validated jobs and enforces permission checks at the appropriate boundary.
 
-Objective diễn tả trạng thái mong muốn, requirement diễn tả điều phải đáp ứng, design decision giải thích giải pháp dự kiến. Khi review phải tránh sử dụng một quyết định công nghệ như “đã dùng API gateway” thay cho chứng minh yêu cầu phân quyền.
+An objective states a desired state, a requirement states what must be satisfied, and a design decision explains the intended solution. During review, avoid using a technology choice such as "an API gateway is used" as a substitute for proving authorization requirements.
 
-**Tiêu chí đạt G3:** những rủi ro ưu tiên có yêu cầu đủ rõ để tạo test, review hoặc bằng chứng vận hành; các yêu cầu có chủ sở hữu và liên kết đến quyết định kiến trúc.
+**G3 success criterion:** priority risks have requirements clear enough to derive tests, reviews, or operational evidence; requirements have owners and trace to architectural decisions.
 
-## 6. Mục tiêu G4: kiểm tra kiến trúc có security controls phù hợp
+## 6. Objective G4: Verify the Architecture Has Appropriate Security Controls
 
-Mục tiêu này không đơn thuần là hỏi “đã bật HTTPS/MFA hay chưa”. Reviewer cần xác định controls **được đặt ở đúng ranh giới, bao phủ đủ đường truy cập, có thể bị bypass không, và có phụ thuộc vào giả định yếu nào không**.
+This objective is not simply asking "are HTTPS/MFA enabled?". Reviewers must determine whether controls **are placed at the right boundaries, cover all access paths, cannot be bypassed, and do not rely on weak assumptions**.
 
-### 6.1. Những nhóm câu hỏi kiến trúc cần đánh giá
+### 6.1. Architectural Question Groups to Evaluate
 
-| Nhóm thiết kế | Câu hỏi review | Ví dụ control hoặc thiết kế liên quan |
+| Design Area | Review Questions | Related Control or Design Examples |
 |---|---|---|
-| **Identity & authentication** | Danh tính user/workload từ đâu, token/chứng thư được xác minh thế nào? | OIDC validation, workload identity, mTLS khi phù hợp |
-| **Authorization** | Ai được làm gì, trên đối tượng nào, điều kiện nào và kiểm tra ở đâu? | RBAC/ABAC, object-level authorization, deny by default |
-| **Tenant isolation** | Có đường dữ liệu, cache, job hoặc export nào trộn tenant không? | Tenant scope ở service/query/storage, authorization tests |
-| **Input/output security** | Dữ liệu không tin cậy đi qua parser, template, query nào? | Validation, parameterized query, encoding, sandbox |
-| **Data protection** | Dữ liệu được phân loại và mã hóa ra sao, khóa do ai quản lý? | TLS, encryption at rest, KMS, retention |
-| **Session/token lifecycle** | Token bị lộ, thu hồi, hết hạn hoặc đổi quyền thì sao? | Token TTL, revocation, step-up cho hành động nhạy cảm |
-| **Service-to-service** | Dịch vụ nội bộ có tin tưởng nhau quá mức không? | Workload identity, scoped credentials, service policy |
-| **Dependency/supply chain** | Plugin, thư viện và image có nguồn rõ và được kiểm soát không? | Version constraints, SBOM, provenance, CI isolation |
-| **Logging/monitoring** | Sự cố có được phát hiện và truy vết, log có an toàn? | Security events, SIEM, correlation ID, log access control |
-| **Availability/resilience** | Khi thành phần lỗi hoặc quá tải, hệ thống duy trì an toàn thế nào? | Timeouts, rate limits, fail-safe behavior, backup/restore |
-| **Deployment/operations** | Cấu hình production có giữ đúng security assumptions không? | IaC review, secrets management, config drift checks |
+| **Identity & authentication** | Where do user/workload identities come from, and how are tokens/certificates verified? | OIDC validation, workload identity, mTLS where appropriate |
+| **Authorization** | Who can do what, on which object, under what conditions, and where is it checked? | RBAC/ABAC, object-level authorization, deny by default |
+| **Tenant isolation** | Can any data path, cache, job, or export mix tenants? | Tenant scope in service/query/storage, authorization tests |
+| **Input/output security** | Which parsers, templates, or queries handle untrusted data? | Validation, parameterized queries, encoding, sandboxing |
+| **Data protection** | How is data classified and encrypted, and who manages keys? | TLS, encryption at rest, KMS, retention |
+| **Session/token lifecycle** | What happens if a token is exposed, revoked, expired, or permissions change? | Token TTL, revocation, step-up for sensitive actions |
+| **Service-to-service** | Do internal services trust each other excessively? | Workload identity, scoped credentials, service policy |
+| **Dependency/supply chain** | Do plugins, libraries, and images have clear provenance and controls? | Version constraints, SBOM, provenance, CI isolation |
+| **Logging/monitoring** | Are incidents detectable and traceable, and are logs protected? | Security events, SIEM, correlation ID, log access control |
+| **Availability/resilience** | When components fail or overload, how does the system maintain safety? | Timeouts, rate limits, fail-safe behavior, backup/restore |
+| **Deployment/operations** | Do production configurations preserve security assumptions? | IaC review, secrets management, config drift checks |
 
-Danh sách trên là khung gợi ý để mở câu hỏi. Tùy hệ thống, review cần tập trung vào nhóm có tác động cao; không phải mọi dự án đều cần cùng một bộ controls hoặc cùng độ sâu đánh giá.
+The list above is a prompting framework to raise questions. Depending on the system, the review should focus on high-impact areas; not every project requires the same set of controls or depth of assessment.
 
-### 6.2. Defense in depth và bypass
+### 6.2. Defense in Depth and Bypasses
 
-Ví dụ kiểm tra quyền tenant:
+Example of tenant permission checks:
 
-- Gateway xác thực token, nhưng có thể không biết chủ thể được xem `resultId` nào.
-- Service cần kiểm tra quyền với đối tượng và tenant.
-- Query hoặc dữ liệu có thể được ràng buộc thêm bằng tenant scope, hoặc cơ chế cách ly dữ liệu phù hợp.
-- Export worker, queue, batch job, cache và object storage cần duy trì quy tắc tương đương.
+- The gateway validates the token, but may not know which `resultId` the subject is allowed to view.
+- The service must check permissions for the object and tenant.
+- Queries or data stores can be further constrained by tenant scope or appropriate data isolation mechanisms.
+- Export workers, queues, batch jobs, caches, and object storage must maintain equivalent rules.
 
-Nếu mọi yêu cầu đều đi qua API gateway nhưng service hoặc background job vẫn có đường truy cập trực tiếp, một lớp kiểm tra ở gateway chưa đủ. Review phải chỉ ra các **đường thực thi ngoài luồng chính**.
+If all requests pass through the API gateway but services or background jobs still have direct access paths, a single check at the gateway is insufficient. The review must expose **execution paths outside the main flow**.
 
-### 6.3. Bản chất của trade-off
+### 6.3. The Nature of Trade-Offs
 
-Không có kiến trúc nào tối ưu tuyệt đối mọi mục tiêu. Review cần ghi lý do lựa chọn, ví dụ:
+No architecture optimizes every goal absolutely. The review must record the rationale behind choices, for example:
 
-- Token ngắn hạn giảm thời gian lạm dụng nhưng tăng tần suất refresh.
-- Policy engine tập trung giúp nhất quán nhưng cần xử lý downtime, cache và độ trễ.
-- Tách database theo tenant có thể tăng mức cô lập nhưng tăng chi phí vận hành.
-- Log chi tiết giúp điều tra nhưng có thể tạo rủi ro lộ dữ liệu hoặc vượt giới hạn lưu trữ.
-- Fail-closed bảo vệ truy cập nhạy cảm nhưng có thể ảnh hưởng tính sẵn sàng.
+- Short-lived tokens reduce the abuse window but increase refresh frequency.
+- A centralized policy engine improves consistency but requires handling downtime, caching, and latency.
+- Separate databases per tenant increase isolation but raise operational costs.
+- Detailed logs aid investigation but can introduce data exposure risks or exceed storage limits.
+- Fail-closed protects sensitive access but can impact availability.
 
-Một trade-off được chấp nhận khi lựa chọn, rủi ro còn lại, cơ sở quyết định và điều kiện vận hành được ghi rõ. Nhóm review không nên mô tả một biện pháp là “an toàn” nếu điều kiện để biện pháp hoạt động vẫn chưa được xác minh.
+A trade-off is acceptable when the choice, residual risk, decision rationale, and operating conditions are explicitly documented. The review team should not describe a control as "secure" if the conditions required for it to work remain unverified.
 
-**Tiêu chí đạt G4:** mỗi rủi ro thiết kế trọng yếu có control hoặc phương án xử lý được chỉ rõ; các điểm bypass và phụ thuộc được đánh giá; quyết định kiến trúc và trade-off được lưu.
+**G4 success criterion:** each material design risk has a specified control or treatment plan; bypass paths and dependencies are evaluated; architectural decisions and trade-offs are recorded.
 
-## 7. Mục tiêu G5: bảo đảm thiết kế vận hành an toàn khi điều kiện thay đổi
+## 7. Objective G5: Ensure the Design Operates Safely When Conditions Change
 
-Thiết kế có thể hoạt động tốt trong sơ đồ “happy path” nhưng thất bại khi identity provider mất kết nối, hàng đợi bị lặp job, token bị thu hồi, cache lỗi thời hoặc dependency thay đổi.
+A design may look fine on a "happy path" diagram yet fail when the identity provider loses connectivity, a queue delivers duplicate jobs, a token is revoked, a cache goes stale, or a dependency changes.
 
-Reviewer nên đánh giá các tình huống:
+Reviewers should assess these scenarios:
 
-1. **Failure mode:** khi một dịch vụ hoặc nguồn danh tính không sẵn sàng, thao tác nhạy cảm có bị cho phép ngoài ý muốn không?
-2. **Timeout, retry và idempotency:** retry có tạo hành động lặp gây sai lệch dữ liệu hoặc mở rộng phạm vi quyền không?
-3. **Revocation:** khi tài khoản/role bị thu hồi, quyền cũ tồn tại trong token/cache/worker bao lâu?
-4. **Configuration drift:** thay đổi policy, service mesh hoặc bucket ACL có được kiểm tra và cảnh báo không?
-5. **Recovery:** bản sao lưu và quy trình khôi phục có duy trì phân quyền, mã hóa và tính toàn vẹn không?
-6. **Secret/key rotation:** có thể thu hồi hoặc xoay vòng credential mà không làm gián đoạn nghiêm trọng?
-7. **Monitoring:** sự kiện quan trọng được ghi nhận ở đâu, ai phản ứng, bằng quy trình nào?
-8. **Change management:** điều kiện nào buộc tái review khi mở rộng hệ thống?
+1. **Failure mode:** when a service or identity source is unavailable, are sensitive operations unintentionally permitted?
+2. **Timeout, retry, and idempotency:** can retries create duplicate actions that corrupt data or expand privilege scope?
+3. **Revocation:** when an account/role is revoked, how long do old permissions persist in tokens/caches/workers?
+4. **Configuration drift:** are changes to policies, service meshes, or bucket ACLs checked and alerted on?
+5. **Recovery:** do backups and restoration procedures preserve authorization, encryption, and integrity?
+6. **Secret/key rotation:** can credentials be revoked or rotated without severe disruption?
+7. **Monitoring:** where are critical events recorded, who responds, and under what procedure?
+8. **Change management:** what conditions trigger a re-review as the system expands?
 
-### Ví dụ: export bất đồng bộ
+### Example: Asynchronous Export
 
-API có thể kiểm tra quyền lúc người dùng tạo job, nhưng worker chỉ chạy sau 30 phút. Nếu quyền giảng viên đã bị thu hồi trong khoảng thời gian đó, thiết kế phải xác định **có đánh giá lại quyền lúc chạy hoặc lúc tải kết quả không**. Không có một chính sách chung áp dụng mọi nghiệp vụ, nhưng một quyết định thiết kế cần có lý do theo risk, thời hạn hiệu lực và tiêu chí kiểm chứng.
+An API might check permissions when the user creates a job, but the worker only executes 30 minutes later. If the instructor's permissions were revoked in the meantime, the design must determine **whether permissions are re-evaluated at execution time or at download time**. No single policy fits all business workflows, but a design decision must be justified by risk, validity windows, and verification criteria.
 
-**Tiêu chí đạt G5:** phương án lỗi, phục hồi, thu hồi quyền và thay đổi trạng thái được mô tả cho các luồng trọng yếu; có owner và kế hoạch kiểm thử hoặc giám sát tương ứng.
+**G5 success criterion:** failure handling, recovery, privilege revocation, and state-change handling are described for critical flows, with corresponding owners and testing or monitoring plans.
 
-## 8. Mục tiêu G6: làm rõ sẽ chứng minh thiết kế hoạt động đúng bằng cách nào
+## 8. Objective G6: Clarify How the Design Will Be Proven to Work Properly
 
-Đây là điểm liên kết trực tiếp giữa security design review và **security assurance**. Một thiết kế có thể hợp lý trên giấy nhưng implementation sai, cấu hình production khác dự kiến hoặc test bỏ sót luồng có rủi ro cao. Vì vậy, review cần xác định **assurance claims** và phương pháp thu thập evidence ngay khi thiết kế.
+This is the direct link between security design review and **security assurance**. A design can be sound on paper while implementation is flawed, production configuration differs from expectations, or testing misses high-risk paths. Therefore, the review must define **assurance claims** and evidence-collection methods right at design time.
 
-### 8.1. Từ risk đến claim và evidence
+### 8.1. From Risk to Claim and Evidence
 
-| Thành phần | Ví dụ trong nền tảng học tập |
+| Component | Example in the Learning Platform |
 |---|---|
-| **Risk R-01** | Người dùng tenant A đọc kết quả tenant B qua API hoặc export |
-| **Security objective** | Cô lập dữ liệu học tập giữa các tenant |
-| **Requirement REQ-01** | Mọi đường truy cập kết quả kiểm tra identity, tenant và object permission |
-| **Design control CTRL-01** | Authorization ở service; tenant scope tại query; export có kiểm tra quyền |
-| **Design claim CLM-D01** | Thiết kế đã xác định đầy đủ điểm kiểm tra quyền cho các luồng đọc/xuất trong phạm vi review |
-| **Design evidence EV-D01** | DFD, access matrix, ADR, bảng mapping endpoint → control, biên bản review |
-| **Implementation claim CLM-I01** | Release R từ chối request xuyên tenant ở các đường truy cập thuộc inventory |
-| **Implementation evidence EV-I01** | Code review, integration tests, test export, build và deployment config |
-| **Residual risk/decision** | Các đường chưa bao phủ được ghi rõ, có owner và quyết định xử lý |
+| **Risk R-01** | Tenant A user reads tenant B results via API or export |
+| **Security objective** | Isolate academic data across tenants |
+| **Requirement REQ-01** | Every result access path checks identity, tenant, and object permission |
+| **Design control CTRL-01** | Service-level authorization; tenant scope in queries; permission checks in export |
+| **Design claim CLM-D01** | The design identifies all authorization check points for read/export flows within the review scope |
+| **Design evidence EV-D01** | DFD, access matrix, ADR, endpoint-to-control mapping table, review minutes |
+| **Implementation claim CLM-I01** | Release R denies cross-tenant requests across all inventoried access paths |
+| **Implementation evidence EV-I01** | Code review, integration tests, export tests, build and deployment configs |
+| **Residual risk/decision** | Uncovered paths are explicitly recorded with owners and treatment decisions |
 
-Điểm quan trọng: **design evidence chứng minh sự phù hợp của thiết kế theo phạm vi review; implementation evidence mới giúp chứng minh hành vi thực tế**. Không được dùng một thiết kế có approval để thay thế kết quả kiểm thử hoặc kiểm tra triển khai.
+Key point: **design evidence demonstrates design adequacy within the review scope; implementation evidence is what proves actual behavior**. A design approval must never be used as a substitute for testing results or deployment checks.
 
-### 8.2. Tiêu chí review phải có thể kiểm tra
+### 8.2. Review Criteria Must Be Testable
 
-**Tiêu chí chưa rõ:** “Kiến trúc đáp ứng best practices”.
+**Vague criterion:** "The architecture follows best practices."
 
-**Tiêu chí có thể kiểm tra:** “Mỗi API đọc/sửa/xuất dữ liệu thuộc inventory phải được mapping đến một điểm enforcement; principal và tenant phải đến từ nguồn được xác minh; mô hình phải chỉ rõ xử lý khi token hết hạn, service thất bại hoặc worker chạy trễ; có negative tests tương ứng cho từng kiểu đường đi”.
+**Testable criterion:** "Every data read/modify/export API in the inventory must map to an enforcement point; principal and tenant must originate from a verified source; the model must specify handling for expired tokens, service failures, or delayed workers; negative tests must exist for each path type."
 
-Kết luận review cần ghi cả điều đã xác nhận và điều chưa xác nhận. Nếu inventory thiếu một endpoint, có thể ghi trạng thái **INCOMPLETE** cho coverage thay vì mặc định một sơ đồ tổng quan đã bao phủ mọi đường truy cập.
+Review conclusions must document both what has been confirmed and what has not. If an inventory is missing an endpoint, coverage can be marked **INCOMPLETE** rather than assuming an overview diagram covers every access path.
 
-### 8.3. Chất lượng evidence
+### 8.3. Evidence Quality
 
-Một bộ evidence hữu ích cần:
+A useful evidence set must satisfy:
 
-| Tiêu chí | Cách đánh giá |
+| Criterion | How to Evaluate |
 |---|---|
-| **Relevance** | Evidence liên quan trực tiếp risk/control/claim cần chứng minh |
-| **Completeness** | Bao phủ các luồng dữ liệu, vai trò, trust boundaries và thay đổi trong scope |
-| **Correctness** | Có cơ sở và phản ánh thiết kế thực tế, không chứa giả định sai |
-| **Freshness** | Gắn version thiết kế và thay đổi gần nhất |
-| **Provenance** | Có tác giả/reviewer, thời điểm, nguồn và phiên bản |
-| **Integrity** | Có lịch sử thay đổi hoặc cơ chế đối chiếu, tránh chỉnh sửa không được kiểm soát |
-| **Reviewability** | Người khác có thể theo dõi claim, lý do và bằng chứng hỗ trợ |
-| **Independence** | Mức phản biện/kiểm tra độc lập phù hợp với mức rủi ro |
+| **Relevance** | Evidence directly supports the risk/control/claim being proven |
+| **Completeness** | Covers the data flows, roles, trust boundaries, and changes in scope |
+| **Correctness** | Well-founded and reflects the actual design without false assumptions |
+| **Freshness** | Tied to the latest design version and recent changes |
+| **Provenance** | Includes author/reviewer, timestamp, source, and version |
+| **Integrity** | Has change history or reconciliation mechanisms to prevent uncontrolled edits |
+| **Reviewability** | Others can trace the claim, rationale, and supporting evidence |
+| **Independence** | Level of independent challenge/verification commensurate with risk |
 
-**Tiêu chí đạt G6:** có claim cụ thể và kế hoạch verification cho controls trọng yếu; biết ai tạo, ai review, kiểm tra trong môi trường nào và evidence sẽ được lưu ở đâu.
+**G6 success criterion:** concrete claims and a verification plan exist for critical controls; it is clear who creates, who reviews, in which environment checks run, and where evidence will be stored.
 
-## 9. Mục tiêu G7: hỗ trợ quyết định trước khi đầu tư triển khai hoặc phát hành
+## 9. Objective G7: Support Decisions Before Committing to Implementation or Release
 
-Design review cần dẫn đến quyết định có thể thực thi. Các kết quả điển hình:
+Design review must lead to actionable decisions. Typical outcomes include:
 
-| Kết quả review | Ý nghĩa | Hành động tiếp theo |
+| Review Outcome | Meaning | Next Action |
 |---|---|---|
-| **Accepted within scope** | Thiết kế đáp ứng tiêu chí review trong phạm vi và giả định đã ghi | Triển khai và thực hiện verification plan |
-| **Accepted with actions/conditions** | Có khoảng trống được kiểm soát hoặc cần bổ sung trước mốc xác định | Giao owner, thời hạn, điều kiện phải chứng minh |
-| **Changes required** | Có rủi ro kiến trúc hoặc yêu cầu chưa được đáp ứng | Sửa thiết kế và review lại phần ảnh hưởng |
-| **Insufficient information** | Thiếu sơ đồ, risk assessment hoặc thông tin quan trọng | Bổ sung đầu vào, chưa kết luận cho phần chưa rõ |
-| **Escalated risk decision** | Rủi ro vượt quyền nhóm review hoặc risk appetite | Chuyển risk owner/cấp có thẩm quyền quyết định |
+| **Accepted within scope** | Design meets review criteria within documented scope and assumptions | Implement and execute the verification plan |
+| **Accepted with actions/conditions** | Controlled gaps exist or additions are needed before a defined milestone | Assign owner, deadline, and conditions to prove |
+| **Changes required** | Architectural risks or unmet requirements exist | Revise design and re-review affected parts |
+| **Insufficient information** | Missing diagrams, risk assessment, or critical information | Provide missing inputs; withhold conclusion on unclear areas |
+| **Escalated risk decision** | Risk exceeds review group authority or risk appetite | Escalate to risk owner or authorized authority for decision |
 
-Những trạng thái trên là ví dụ quản lý, không phải hệ thống nhãn bắt buộc. Điều quan trọng là **không dùng trạng thái “approved” để che giấu điều kiện chưa hoàn thành**.
+These statuses are management examples, not a mandatory labeling scheme. What matters is **never using an "approved" status to hide unfulfilled conditions**.
 
-### Security reviewer có tự chấp nhận rủi ro không?
+### Do Security Reviewers Accept Risk on Their Own?
 
-Reviewer có thể tư vấn, đánh giá mức độ phù hợp và nêu khuyến nghị; **quyền chấp nhận residual risk** phải được tổ chức phân định rõ cho risk owner hoặc người được ủy quyền. Quyết định chấp nhận cần ghi kịch bản, mức ảnh hưởng, controls bù đắp, lý do, thời hạn và trigger xem xét lại.
+Reviewers can advise, assess adequacy, and make recommendations; **the authority to accept residual risk** must be clearly assigned by the organization to a risk owner or delegated authority. Acceptance decisions must record the scenario, impact level, compensating controls, rationale, expiration, and re-evaluation triggers.
 
-Nếu thiết kế dựa vào control chưa có hoặc chưa được kiểm chứng, trạng thái nên phản ánh **dự kiến** và **giới hạn của bằng chứng**. Review thiết kế không thể tự động biến rủi ro còn lại thành “thấp” chỉ nhờ một phương án trên tài liệu.
+If a design relies on a control that does not yet exist or has not been verified, the status should reflect **planned** controls and **evidence limitations**. A design review cannot automatically turn residual risk into "low" solely through a documented proposal.
 
-**Tiêu chí đạt G7:** mọi finding quan trọng có owner, mức ưu tiên, hạn, hành động và điều kiện đóng; quyết định được ghi nhận bởi đúng người có thẩm quyền.
+**G7 success criterion:** every significant finding has an owner, priority, deadline, action, and closure condition; decisions are recorded by the appropriate authority.
 
-## 10. Design review khác threat modeling, code review, testing và audit như thế nào?
+## 10. How Does Design Review Differ from Threat Modeling, Code Review, Testing, and Auditing?
 
-| Hoạt động | Câu hỏi chính | Đối tượng | Kết quả |
+| Activity | Primary Question | Subject | Output |
 |---|---|---|---|
-| **Security design review** | Thiết kế có phù hợp với mục tiêu bảo mật và risk trong scope? | Kiến trúc, data flow, giao diện, policy, quyết định thiết kế | Findings, ADR, control mapping, verification plan |
-| **Threat modeling** | Tác nhân có thể gây hại bằng những kịch bản nào? | Assets, trust boundaries, attack surface, assumptions | Threat scenarios, ưu tiên risk, mitigation ideas |
-| **Code review** | Implementation có đúng yêu cầu và an toàn trong thay đổi cụ thể? | Source code, diff, test và cấu hình liên quan | Review comments, approval, defect, evidence code |
-| **Security testing** | Hành vi của system/build có đáp ứng tiêu chí đã định? | Chương trình chạy, API, pipeline, image, môi trường | Test result, scan report, finding, retest |
-| **Penetration testing** | Có đường tấn công thực tế nào trong phạm vi và điều kiện thử? | Hệ thống được triển khai hoặc môi trường kiểm thử | Kịch bản khai thác, tác động, khuyến nghị |
-| **Audit/assurance độc lập** | Quy trình và controls có thiết kế, triển khai, vận hành đúng tiêu chí? | Hồ sơ và mẫu thực hiện | Kết luận độc lập, findings, hành động cải tiến |
+| **Security design review** | Is the design suitable for the security objectives and risks in scope? | Architecture, data flows, interfaces, policies, design decisions | Findings, ADR, control mapping, verification plan |
+| **Threat modeling** | Through which scenarios can actors cause harm? | Assets, trust boundaries, attack surface, assumptions | Threat scenarios, risk prioritization, mitigation ideas |
+| **Code review** | Does the implementation match requirements and stay safe in specific changes? | Source code, diffs, tests, and related configs | Review comments, approvals, defects, code evidence |
+| **Security testing** | Does the running system/build behavior meet defined criteria? | Running program, APIs, pipelines, images, environments | Test results, scan reports, findings, retests |
+| **Penetration testing** | Are there practical attack paths within test scope and conditions? | Deployed system or test environment | Exploitation scenarios, impact, recommendations |
+| **Independent audit/assurance** | Are processes and controls designed, implemented, and operated to criteria? | Records and execution samples | Independent conclusions, findings, improvement actions |
 
-Các hoạt động bổ sung cho nhau. Threat modeling thường được tích hợp vào design review; code review và test sau đó kiểm chứng những quyết định thiết kế. Audit có thể kiểm tra bằng chứng và chất lượng của toàn bộ chuỗi.
+These activities complement one another. Threat modeling is often integrated into design review; code review and testing subsequently verify design decisions. Auditing can examine the evidence and quality of the entire chain.
 
-**Ví dụ:** design review yêu cầu export worker phải kiểm tra tenant; code review xác minh check tồn tại; integration test chứng minh yêu cầu ngoài quyền bị từ chối; audit đối chiếu evidence với policy và release đang chạy. Mỗi hoạt động trả lời một phần câu hỏi assurance khác nhau.
+**Example:** design review requires the export worker to enforce tenant checks; code review verifies the check exists; integration tests prove unauthorized requests are denied; auditing reconciles evidence against policies and the running release. Each activity answers a different part of the assurance question.
 
-## 11. Khi nào nên thực hiện security design review?
+## 11. When Should a Security Design Review Be Performed?
 
-Review có giá trị nhất khi vẫn có thể thay đổi kiến trúc với chi phí hợp lý, và cần được lặp lại khi giả định an ninh bị ảnh hưởng.
+Reviews are most valuable when the architecture can still be changed at reasonable cost, and must be repeated when security assumptions are affected.
 
-| Thời điểm/trigger | Lý do | Ví dụ |
+| Timing / Trigger | Reason | Example |
 |---|---|---|
-| Tạo hệ thống hoặc dịch vụ mới | Chưa có kiến trúc, đường dữ liệu và controls được xác nhận | Xây service quản lý kết quả học tập |
-| Thêm dữ liệu hoặc nghiệp vụ nhạy cảm | Thay đổi tài sản và impact | Bổ sung hồ sơ sức khỏe hoặc thanh toán |
-| Thay đổi identity/authorization | Ảnh hưởng trust boundary và đường truy cập | Chuyển IdP, thêm RBAC/ABAC, liên thông tenant |
-| Thêm integration/third-party | Dữ liệu và quyền vượt ranh giới tổ chức | Kết nối nhà cung cấp phân tích học tập |
-| Đổi kiến trúc triển khai | Thay đổi đường vào, network và vận hành | Monolith → microservices, thêm service mesh |
-| Thêm export/batch/background jobs | Có đường thực thi mới và dữ liệu có thể thoát khỏi kiểm soát | Export hàng loạt kết quả thi |
-| Sự cố hoặc finding kiến trúc | Giả định bảo mật bị bác bỏ | Lỗi phân quyền lặp lại trên nhiều endpoint |
-| Thay đổi risk/applicable requirements | Controls cũ có thể không còn phù hợp | Đối tượng tấn công mới hoặc yêu cầu bảo vệ dữ liệu mới |
+| Creating a new system or service | Architecture, data paths, and controls are not yet confirmed | Building an academic results management service |
+| Adding sensitive data or business workflows | Changes assets and impact | Adding health records or payments |
+| Changing identity/authorization | Affects trust boundaries and access paths | Switching IdP, adding RBAC/ABAC, cross-tenant federation |
+| Adding integrations/third parties | Data and privileges cross organizational boundaries | Connecting a learning analytics vendor |
+| Changing deployment architecture | Alters entry points, networking, and operations | Monolith → microservices, adding service mesh |
+| Adding export/batch/background jobs | Introduces new execution paths and data may escape controls | Bulk export of exam results |
+| Incident or architectural finding | Security assumptions are invalidated | Recurring authorization flaws across multiple endpoints |
+| Changing risks/applicable requirements | Legacy controls may no longer be adequate | New threat actors or new data protection requirements |
 
-Với thay đổi nhỏ và không ảnh hưởng security assumptions, review có thể gọn hơn. Với thay đổi trust boundary, dữ liệu nhạy cảm hoặc quyền đặc biệt, nên review sâu và cần phản biện độc lập phù hợp. Không cần tổ chức lại một buổi review toàn hệ thống sau mọi thay đổi nhỏ; có thể dùng **design review delta** tập trung vào phần bị tác động, cùng kiểm tra phụ thuộc xung quanh.
+For minor changes that do not affect security assumptions, reviews can be lighter. For changes to trust boundaries, sensitive data, or high privileges, deep review and appropriate independent challenge are warranted. There is no need to convene a full-system review after every small change; a **delta design review** can focus on the impacted area while checking surrounding dependencies.
 
-## 12. Đầu vào tối thiểu để thực hiện review có ý nghĩa
+## 12. Minimum Inputs for a Meaningful Review
 
-Trước buổi review, nhóm chuẩn bị:
+Before the review session, the team prepares:
 
-- **Problem statement và business context:** cần thêm tính năng gì, vì sao.
-- **Scope và version thiết kế:** bản diagram, repository/ADR liên quan, phần chưa triển khai.
-- **Asset/data inventory:** dữ liệu, mức nhạy cảm, tác nhân, quyền và nơi lưu/truyền.
+- **Problem statement and business context:** what feature is being added and why.
+- **Scope and design version:** diagram revision, relevant repo/ADR, unimplemented parts.
+- **Asset/data inventory:** data types, sensitivity levels, actors, permissions, and storage/transit locations.
 - **Architecture diagrams:** context, container/service, data flow, trust boundaries, network boundaries.
-- **API/event contracts:** yêu cầu/đáp ứng, queue/message, source of identity và authorization.
-- **Security requirements và policies:** yêu cầu bắt buộc, acceptance criteria, nghĩa vụ.
-- **Risk/threat model ban đầu:** kịch bản và biện pháp dự kiến, mức ưu tiên.
-- **Key decisions/assumptions:** những lựa chọn kiến trúc, lý do và giới hạn.
-- **Operations model:** môi trường, CI/CD, secrets, key management, logging, recovery.
-- **Owners:** kiến trúc sư, product owner, service owner, security reviewer, risk owner.
+- **API/event contracts:** request/response, queues/messages, source of identity and authorization.
+- **Security requirements and policies:** mandatory requirements, acceptance criteria, obligations.
+- **Initial risk/threat model:** scenarios, planned mitigations, priorities.
+- **Key decisions/assumptions:** architectural choices, rationale, and limitations.
+- **Operations model:** environments, CI/CD, secrets, key management, logging, recovery.
+- **Owners:** architect, product owner, service owner, security reviewer, risk owner.
 
-Không bắt buộc mọi dự án phải chuẩn bị hàng chục tài liệu riêng. Có thể dùng một tài liệu thiết kế cô đọng kèm sơ đồ và đường dẫn đến thông tin cần thiết. Tuy nhiên, những điểm quan trọng phải đủ rõ để reviewer không phải phỏng đoán cách hệ thống hoạt động.
+Not every project needs dozens of separate documents. A concise design document with diagrams and links to required details can suffice. However, critical points must be clear enough that reviewers do not have to guess how the system operates.
 
-## 13. Cách review hướng mục tiêu: một quy trình tham khảo
+## 13. Objective-Driven Review Approach: A Reference Process
 
-### Bước 1 — Khẳng định scope và security objectives
+### Step 1 — Confirm Scope and Security Objectives
 
-Đầu tiên ghi thiết kế nào đang được review, phiên bản, tài sản trọng yếu, phạm vi và kết quả mong đợi. Nêu rõ những nội dung chưa thuộc review, nhất là integration hoặc môi trường chưa triển khai.
+First record which design is being reviewed, its version, critical assets, scope, and expected outcomes. Explicitly state what is excluded, especially unimplemented integrations or environments.
 
-### Bước 2 — Lần theo data flows và trust boundaries
+### Step 2 — Trace Data Flows and Trust Boundaries
 
-Chọn những luồng quan trọng: đăng nhập, đọc dữ liệu, sửa dữ liệu, export, import, admin, service-to-service. Với mỗi luồng, nhận diện danh tính, nguồn dữ liệu, quyền, nơi kiểm tra và nơi lưu/log.
+Select critical flows: login, data read, data modification, export, import, admin, service-to-service. For each flow, identify the identity, data source, permissions, check locations, and storage/logging destinations.
 
-### Bước 3 — Đưa ra threat và risk scenarios
+### Step 3 — Formulate Threat and Risk Scenarios
 
-Dùng các cách tiếp cận như STRIDE hoặc phân tích abuse case nếu phù hợp. Không chỉ liệt kê “SQL injection, XSS”; phải gắn mối đe dọa vào tài sản, luồng và hậu quả cụ thể.
+Use approaches such as STRIDE or abuse-case analysis where appropriate. Do not simply list "SQL injection, XSS"; tie threats to concrete assets, flows, and consequences.
 
-### Bước 4 — Đánh giá requirements và controls
+### Step 4 — Evaluate Requirements and Controls
 
-Xác định yêu cầu đã có chưa, controls được đề xuất ở đâu, có đường bypass hoặc single point of failure nào không. Đánh giá cả điều kiện lỗi, dữ liệu quá hạn và vòng đời tài khoản/credential.
+Determine whether requirements exist, where proposed controls sit, and whether bypass paths or single points of failure exist. Evaluate failure conditions, stale data, and account/credential lifecycles.
 
-### Bước 5 — Tạo findings và đề xuất thiết kế
+### Step 5 — Produce Findings and Design Recommendations
 
-Ghi vấn đề, nguyên nhân, kịch bản tác động, mức ưu tiên, phương án sửa, owner, hạn và phụ thuộc. Đề xuất nên đủ cụ thể để nhóm kỹ thuật thực hiện.
+Record the issue, root cause, impact scenario, priority, remediation options, owner, deadline, and dependencies. Recommendations should be specific enough for the engineering team to implement.
 
-### Bước 6 — Xác định verification plan
+### Step 6 — Define the Verification Plan
 
-Với từng control trọng yếu, nêu claim và evidence dự kiến sau khi triển khai: test nào, code/config review nào, môi trường nào, ai chịu trách nhiệm, tiêu chí đạt.
+For each critical control, state the claim and expected post-implementation evidence: which tests, code/config reviews, which environment, who is responsible, and passing criteria.
 
-### Bước 7 — Ghi quyết định và kế hoạch review lại
+### Step 7 — Record the Decision and Re-Review Plan
 
-Phê duyệt trong phạm vi hoặc yêu cầu bổ sung, ghi nhận giả định và rủi ro còn lại. Đặt trigger tái review, chẳng hạn thêm luồng dữ liệu, thay policy, thay service boundary hoặc xuất hiện finding mới.
+Approve within scope or require additions, documenting assumptions and residual risks. Set re-review triggers, such as adding a data flow, changing policies, altering service boundaries, or discovering new findings.
 
 ```mermaid
 flowchart TD
-    A["Scope, assets và objectives"] --> B["Data flows, trust boundaries"]
-    B --> C["Threat scenarios và risk"]
+    A["Scope, assets, and objectives"] --> B["Data flows, trust boundaries"]
+    B --> C["Threat scenarios and risks"]
     C --> D["Security requirements"]
-    D --> E["Review control design và trade-offs"]
-    E --> F{"Đủ cơ sở đánh giá?"}
-    F -->|Chưa| G["Bổ sung thiết kế / giả định / thông tin"]
+    D --> E["Review control design and trade-offs"]
+    E --> F{"Sufficient basis to assess?"}
+    F -->|No| G["Supplement design / assumptions / info"]
     G --> B
-    F -->|Có| H["Findings, quyết định và owner"]
-    H --> I["Claims và verification plan"]
-    I --> J["Triển khai, test, lưu evidence"]
-    J --> K["Tái review khi đổi bối cảnh"]
+    F -->|Yes| H["Findings, decision, and owners"]
+    H --> I["Claims and verification plan"]
+    I --> J["Implement, test, store evidence"]
+    J --> K["Re-review when context changes"]
     K --> B
 ```
 
-Quy trình là cách tổ chức công việc. Mục tiêu cốt lõi vẫn là đánh giá được **risk → control → claim → evidence**, không phải hoàn thành đủ biểu mẫu để đánh dấu đã review.
+A process is a way to organize work. The core goal remains evaluating **risk → control → claim → evidence**, not filling out forms just to check off a review.
 
-## 14. Ví dụ xuyên suốt: review thiết kế dịch vụ kết quả học tập đa tenant
+## 14. End-to-End Example: Reviewing a Multi-Tenant Academic Results Service Design
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một nền tảng Java/Spring Boot có:
+A Java/Spring Boot platform has:
 
-- `result-service` lưu điểm thi và kết quả học tập trong PostgreSQL.
-- `identity-provider` xác thực người dùng và phát token.
-- `export-worker` xử lý yêu cầu xuất bảng điểm qua queue.
-- Object storage giữ file xuất tạm thời.
-- API gateway kiểm tra một phần điều kiện truy cập.
-- Người học, giảng viên và quản trị viên thuộc nhiều tenant.
+- `result-service` storing exam scores and academic results in PostgreSQL.
+- `identity-provider` authenticating users and issuing tokens.
+- `export-worker` processing grade-sheet export requests via a queue.
+- Object storage temporarily holding exported files.
+- An API gateway checking partial access conditions.
+- Learners, instructors, and administrators belonging to multiple tenants.
 
-Nhóm sản phẩm muốn bổ sung chức năng **export kết quả cả lớp**. Nhóm kiến trúc đề xuất: API xác thực người gọi, tạo job chứa `tenantId` và `classId`; worker lấy job, truy vấn database, lưu file và trả link tải.
+The product team wants to add a **class-wide results export** feature. The architecture team proposes: the API authenticates the caller and creates a job containing `tenantId` and `classId`; the worker picks up the job, queries the database, saves the file, and returns a download link.
 
-### 14.2. Review theo bảy mục tiêu
+### 14.2. Review Against the Seven Objectives
 
-| Mục tiêu | Câu hỏi review cụ thể | Ví dụ phát hiện hoặc yêu cầu |
+| Objective | Specific Review Question | Example Finding or Requirement |
 |---|---|---|
-| **G1. Context/assets** | File export chứa dữ liệu gì, có chia sẻ ra ngoài tenant không? | File chứa dữ liệu cá nhân; cần phân loại và retention |
-| **G2. Trust boundaries** | Queue job và link object storage có qua ranh giới tin cậy nào? | Client không được tự khai `tenantId` như nguồn quyền |
-| **G3. Requirements** | Ai có quyền export và điều kiện nào phải đạt? | Chỉ giảng viên được phân công lớp, trong tenant hợp lệ |
-| **G4. Control design** | Worker có kiểm tra quyền, query có tenant filter không? | Kiểm tra tại service, worker và khi tải file theo chính sách |
-| **G5. Failure handling** | Quyền giảng viên bị thu hồi sau lúc tạo job thì sao? | Xác định thời điểm/TTL đánh giá lại và cách hủy job |
-| **G6. Assurance** | Có thể chứng minh không export xuyên tenant bằng gì? | Negative tests, review queue payload/query/storage, log |
-| **G7. Decision** | Có thể triển khai thiết kế hiện tại chưa? | Yêu cầu sửa thiết kế nếu job tin `tenantId` do client gửi |
+| **G1. Context/assets** | What data does the export file contain, and is it shared outside the tenant? | File contains personal data; requires classification and retention |
+| **G2. Trust boundaries** | Which trust boundaries do the queue job and object storage link cross? | Client must not self-assert `tenantId` as an authorization source |
+| **G3. Requirements** | Who is authorized to export and what conditions must be met? | Only instructors assigned to the class, within a valid tenant |
+| **G4. Control design** | Does the worker check permissions, and do queries apply a tenant filter? | Enforce checks at service, worker, and file download per policy |
+| **G5. Failure handling** | What if the instructor's permissions are revoked after job creation? | Define re-evaluation timing/TTL and job cancellation behavior |
+| **G6. Assurance** | How can we prove there are no cross-tenant exports? | Negative tests, queue payload/query/storage review, logs |
+| **G7. Decision** | Can the current design be implemented yet? | Require design changes if the job trusts client-supplied `tenantId` |
 
-### 14.3. Thiết kế ban đầu có khoảng trống
+### 14.3. Initial Design Gaps
 
-Pseudocode minh họa luồng nguy hiểm:
+Pseudocode illustrating the risky flow:
 
 ```text
 POST /api/reports/export
@@ -418,81 +418,81 @@ Worker:
   generateFile(results)
 ```
 
-Lọc `tenant_id` trong SQL chưa đủ nếu giá trị tenant do client lựa chọn tùy ý. Thiết kế này có nguy cơ cho phép một người đã đăng nhập yêu cầu xuất dữ liệu của tenant khác. Reviewer cần xác nhận quyền ở cấp lớp, tenant và thao tác export.
+Filtering `tenant_id` in SQL is insufficient if the tenant value can be arbitrarily chosen by the client. This design risks allowing a logged-in user to request an export of another tenant's data. Reviewers must verify permissions at the class, tenant, and export-operation levels.
 
-### 14.4. Quyết định thiết kế được sửa
+### 14.4. Revised Design Decisions
 
-Một phương án an toàn hơn về mặt nguyên tắc:
+A more sound approach in principle:
 
-1. API xác minh token và lấy `principal` đáng tin cậy từ server-side security context.
-2. Service kiểm tra quyền export đối với `classId` và tenant thực tế của lớp từ nguồn dữ liệu đã xác minh.
-3. Tạo job có định danh actor, class, tenant, quyền thao tác và phiên bản/chính sách cần đối chiếu; hạn chế dữ liệu nhạy cảm trong message.
-4. Worker xác minh tính hợp lệ và nguồn gốc job, thực thi quyền/hạn theo policy đã định, không tin payload tùy ý.
-5. Truy vấn database với tenant scope được xác định phía server và quyền tối thiểu.
-6. Lưu file trong object storage có ACL chặt, TTL và đường truy cập/download được kiểm tra quyền hoặc sử dụng URL có thời hạn hợp lý theo risk.
-7. Ghi audit log cho yêu cầu, kết quả, owner của file và sự kiện tải file.
-8. Khi role/tenant assignment thay đổi, có chính sách về hủy job, vô hiệu link hoặc tái xác minh quyền.
+1. The API verifies the token and extracts a trusted `principal` from the server-side security context.
+2. The service checks export permissions for `classId` and the class's actual tenant from a verified data source.
+3. The created job contains the actor identifier, class, tenant, operation permission, and policy/version to reconcile; sensitive data in the message is minimized.
+4. The worker verifies job validity and provenance, enforcing permissions/limits per defined policy without trusting arbitrary payloads.
+5. Database queries run with server-determined tenant scope and least privilege.
+6. Files in object storage have strict ACLs, TTLs, and download/access paths that check permissions or use risk-appropriate time-bounded URLs.
+7. Audit logs record the request, outcome, file owner, and download events.
+8. When role/tenant assignments change, policies govern job cancellation, link invalidation, or permission re-verification.
 
-Thiết kế ở trên là **phương án đề xuất cần thực thi và kiểm chứng**. Dùng Spring Security, JPA hay queue không tự động chứng minh mọi điều kiện đã đúng; cần review cấu hình, code, luồng bất đồng bộ và test thực tế.
+The design above is a **proposed approach requiring implementation and verification**. Using Spring Security, JPA, or a queue does not automatically prove every condition is right; configuration, code, asynchronous flows, and actual tests must all be reviewed.
 
-### 14.5. Ma trận acceptance criteria và evidence
+### 14.5. Acceptance Criteria and Evidence Matrix
 
-| Claim thiết kế | Acceptance criteria | Evidence cần thu thập sau triển khai |
+| Design Claim | Acceptance Criteria | Post-Implementation Evidence to Collect |
 |---|---|---|
-| CLM-D01: API chỉ tạo job hợp lệ | Thiếu quyền export hoặc sai tenant bị từ chối | Policy mapping, code review, integration tests |
-| CLM-D02: Worker không thể bị bypass bằng message giả | Chỉ job từ nguồn tin cậy được xử lý, có kiểm tra phạm vi | Queue ACL/config, workload identity, negative tests |
-| CLM-D03: Truy vấn không trả dữ liệu ngoài tenant | Query và object authorization giữ tenant scope | Repository tests, query review, test nhiều tenant |
-| CLM-D04: File export không lộ ngoài quyền | Storage ACL và download kiểm tra quyền, link có TTL phù hợp | Config review, negative access tests, expiry tests |
-| CLM-D05: Sự kiện có thể truy vết | Có correlation ID, actor, action, tenant, result; không lộ secret | Audit event samples, log access review |
-| CLM-D06: Thu hồi quyền có tác dụng | Job/link không kéo dài quyền ngoài giới hạn đã duyệt | Revocation test, time-bound assertions, logs |
+| CLM-D01: API only creates valid jobs | Missing export permission or wrong tenant is denied | Policy mapping, code review, integration tests |
+| CLM-D02: Worker cannot be bypassed with forged messages | Only jobs from trusted sources are processed, with scope checks | Queue ACL/config, workload identity, negative tests |
+| CLM-D03: Queries do not return cross-tenant data | Queries and object authorization enforce tenant scope | Repository tests, query review, multi-tenant tests |
+| CLM-D04: Export files are not exposed outside permissions | Storage ACLs and downloads check permissions, links have appropriate TTL | Config review, negative access tests, expiry tests |
+| CLM-D05: Events are traceable | Correlation ID, actor, action, tenant, result present; no secrets leaked | Audit event samples, log access review |
+| CLM-D06: Permission revocation takes effect | Jobs/links do not extend privileges beyond approved bounds | Revocation test, time-bound assertions, logs |
 
-### 14.6. Ví dụ ghi finding từ design review
+### 14.6. Example Design Review Finding
 
 ```yaml
 review_id: "SDR-EXPORT-DEMO-01"
-scope: "Thiết kế export kết quả học tập đa tenant"
+scope: "Multi-tenant academic results export design"
 design_version: "proposal-v2"
 finding_id: "F-01"
-title: "Export job chấp nhận tenantId do client cung cấp"
+title: "Export job accepts client-supplied tenantId"
 risk:
-  scenario: "Người dùng tenant A tạo export job cho tenant B"
-  affected_asset: "Dữ liệu điểm và kết quả học tập"
-  current_assessment: "HIGH (minh họa, cần đánh giá theo policy tổ chức)"
+  scenario: "Tenant A user creates an export job for tenant B"
+  affected_asset: "Grade and academic result data"
+  current_assessment: "HIGH (illustrative, must be assessed per organizational policy)"
 requirement_id: "REQ-EXPORT-01"
 proposed_action:
-  - "Xác định tenant và quyền từ principal + dữ liệu server"
-  - "Kiểm tra quyền tại API và đường xử lý worker"
-  - "Thêm negative tests cho export/download xuyên tenant"
+  - "Derive tenant and permissions from principal + server data"
+  - "Enforce permission checks at API and worker processing paths"
+  - "Add negative tests for cross-tenant export/download"
 owner: "result-service engineering lead"
 status: "OPEN"
 verification_required:
-  - "Security design review của luồng đã sửa"
-  - "Integration tests trên release build"
-  - "Review cấu hình queue/storage trong môi trường đích"
+  - "Security design review of revised flow"
+  - "Integration tests on release build"
+  - "Review queue/storage configuration in target environment"
 ```
 
-Ví dụ này không phải finding có thật hoặc đánh giá đã thực hiện trên hệ thống đang chạy. Nó minh họa cách một review biến nhận định thiết kế thành hành động có thể kiểm tra và liên kết với bằng chứng.
+This example is not a real finding or an assessment performed on a live system. It illustrates how a review turns a design observation into testable actions linked to evidence.
 
-## 15. Hồ sơ review cần ghi gì để có giá trị assurance?
+## 15. What Should a Review Record Document for Assurance Value?
 
-Hồ sơ nên đủ để một người không dự họp vẫn hiểu được kết luận và giới hạn. Có thể lưu dưới dạng issue, design doc, ADR hoặc một bản ghi trong hệ thống quản lý risk.
+A record should be thorough enough that someone who did not attend the meeting still understands the conclusion and its limits. It can be stored as an issue, design doc, ADR, or record in a risk management system.
 
-| Trường thông tin | Nội dung |
+| Field | Content |
 |---|---|
-| **Review identity** | ID, ngày, service, tên thay đổi và design version |
-| **Scope/out-of-scope** | Thành phần, data flow, môi trường nào được/không được xem |
-| **Business/security context** | Tài sản, người dùng, mức nhạy cảm, mục tiêu |
-| **Reviewers/owners** | Người tham gia, vai trò, risk owner và người ra quyết định |
-| **Inputs** | Links đến DFD, architecture docs, threat model, requirements, ADR |
-| **Risk and control mapping** | Risk → requirement → control → luận điểm thiết kế |
-| **Findings** | Mô tả, tác động, bằng chứng, mức ưu tiên, owner và hạn |
-| **Design decisions** | Phương án chọn/bỏ, lý do, trade-off và assumptions |
-| **Verification plan** | Test/review/config checks cần thực hiện sau triển khai |
-| **Residual risk/exception** | Điều còn lại, điều kiện và cấp phê duyệt nếu có |
-| **Decision/status** | Accepted, conditional, changes required hoặc incomplete theo quy ước |
-| **Re-review triggers** | Các thay đổi làm mất hiệu lực kết luận |
+| **Review identity** | ID, date, service, change name, and design version |
+| **Scope/out-of-scope** | Which components, data flows, and environments are/are not examined |
+| **Business/security context** | Assets, users, sensitivity levels, objectives |
+| **Reviewers/owners** | Participants, roles, risk owner, and decision-maker |
+| **Inputs** | Links to DFDs, architecture docs, threat models, requirements, ADRs |
+| **Risk and control mapping** | Risk → requirement → control → design rationale |
+| **Findings** | Description, impact, evidence, priority, owner, and due date |
+| **Design decisions** | Chosen/rejected options, rationale, trade-offs, and assumptions |
+| **Verification plan** | Tests/reviews/config checks required after implementation |
+| **Residual risk/exception** | Remaining risk, conditions, and approval authority if applicable |
+| **Decision/status** | Accepted, conditional, changes required, or incomplete per convention |
+| **Re-review triggers** | Changes that invalidate the conclusion |
 
-### Gợi ý template ghi kết quả
+### Suggested Record Template
 
 ```markdown
 # Security Design Review Record
@@ -523,113 +523,113 @@ Hồ sơ nên đủ để một người không dự họp vẫn hiểu được
 - Date and re-review trigger:
 ```
 
-Biên bản ngắn nhưng có liên kết đúng và đầy đủ có giá trị hơn bộ checklist dài chỉ ghi “đã xem qua”. Nội dung cần được lưu với version và lịch sử thay đổi để có thể đối chiếu trong audit hoặc khi xảy ra sự cố.
+A concise record with accurate links and complete coverage is far more valuable than a long checklist merely saying "reviewed." Content should be versioned with change history so it can be reconciled during audits or incidents.
 
-## 16. Đánh giá hiệu quả review thiết kế
+## 16. Evaluating Design Review Effectiveness
 
-Số cuộc họp hoặc số checklist đã hoàn thành không trực tiếp cho biết chương trình giảm được rủi ro bao nhiêu. Nên kết hợp chỉ số về coverage, chất lượng phát hiện và hiệu lực xử lý.
+Meeting counts or completed checklists do not directly show how much risk the program reduces. Combine metrics covering coverage, finding quality, and remediation effectiveness.
 
-| Chỉ số | Ý nghĩa | Giới hạn cần chú ý |
+| Metric | Meaning | Limitations to Watch |
 |---|---|---|
-| **High-risk design change review coverage** | Tỷ lệ thay đổi thiết kế rủi ro cao được review trước triển khai | Cần định nghĩa rõ mẫu số và cách phân loại rủi ro |
-| **Risk-to-control traceability** | Tỷ lệ risk trọng yếu có requirement và control mapping | Mapping tồn tại chưa chứng minh control hiệu quả |
-| **Open design findings** | Số finding và tuổi theo severity/owner | Ít finding có thể do review thiếu chiều sâu |
-| **Pre-implementation discovery** | Tỷ lệ vấn đề kiến trúc được phát hiện trước coding/release | Cần diễn giải cùng độ thay đổi và chất lượng review |
-| **Finding closure with verification** | Tỷ lệ finding có bằng chứng thiết kế sửa và test sau triển khai | “Resolved” trong ticket chưa chắc đã xác minh |
-| **Re-review trigger compliance** | Tỷ lệ thay đổi ảnh hưởng trust boundary có review lại | Dựa trên change inventory đầy đủ |
-| **Critical claim evidence coverage** | Tỷ lệ claim quan trọng có kế hoạch/evidence còn phù hợp | Claim phải có scope và acceptance criteria rõ |
-| **Repeat architectural defects** | Loại finding kiến trúc lặp lại qua dịch vụ | Giúp điều chỉnh shared patterns, chuẩn và đào tạo |
+| **High-risk design change review coverage** | Percentage of high-risk design changes reviewed before implementation | Requires clear denominator and risk classification |
+| **Risk-to-control traceability** | Percentage of material risks with requirement and control mappings | Having a mapping does not prove control effectiveness |
+| **Open design findings** | Finding counts and aging by severity/owner | Few findings may indicate shallow reviews |
+| **Pre-implementation discovery** | Percentage of architectural issues found before coding/release | Must be interpreted alongside change rate and review quality |
+| **Finding closure with verification** | Percentage of findings with revised design and post-implementation test evidence | Ticket marked "Resolved" does not mean verified |
+| **Re-review trigger compliance** | Percentage of trust-boundary-impacting changes that trigger re-review | Relies on a complete change inventory |
+| **Critical claim evidence coverage** | Percentage of critical claims with valid plans/evidence | Claims must have clear scope and acceptance criteria |
+| **Repeat architectural defects** | Types of architectural findings recurring across services | Helps refine shared patterns, standards, and training |
 
-Mục tiêu đo lường là tìm khoảng trống và cải tiến quyết định. Không nên tạo áp lực để reviewer ghi ít finding hơn hoặc phê duyệt nhanh hơn bằng cách giảm phạm vi kiểm tra.
+Measurement aims to uncover gaps and improve decisions. Pressure should never be applied to log fewer findings or approve faster by shrinking review scope.
 
-## 17. Những sai lầm phổ biến
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao có vấn đề? | Cách khắc phục |
+| Mistake | Why Is It a Problem? | How to Fix |
 |---|---|---|
-| Review chỉ tập trung chọn công nghệ | Không nhìn thấy rủi ro nghiệp vụ và dữ liệu | Bắt đầu từ assets, threat scenarios và security objectives |
-| Dùng checklist chung cho mọi hệ thống | Bỏ sót luồng đặc thù và trust boundaries | Điều chỉnh theo bối cảnh và risk |
-| Xem gateway/VPN là nơi tin cậy tuyệt đối | Có thể bỏ qua object authorization ở backend | Kiểm tra quyền tại các lớp và đường thực thi phù hợp |
-| Chỉ review happy path | Không phát hiện lỗi thu hồi quyền, retry, downtime, cache | Thêm failure mode, exception và abuse cases |
-| Đồng nhất design approval với assurance cuối cùng | Implementation và production config có thể khác thiết kế | Gắn claims với test, code/config review và deployment evidence |
-| Không ghi giả định hoặc phần ngoài phạm vi | Người sau hiểu quá rộng kết luận | Ghi scope, limitations và re-review triggers |
-| Không có owner/hạn cho finding | Vấn đề tồn tại kéo dài | Dùng finding tracker và verification criteria |
-| Reviewer tự chấp nhận mọi rủi ro | Không bảo đảm thẩm quyền và trách nhiệm giải trình | Escalate đúng risk owner hoặc cấp được ủy quyền |
-| Chỉ review lúc bắt đầu dự án | Thiết kế thay đổi nhưng kết luận không được làm mới | Gắn trigger review với thay đổi kiến trúc quan trọng |
-| Kết luận “an toàn” không có bằng chứng | Không thể kiểm toán hoặc tái thực hiện | Ghi claim, lý do, input và evidence dự kiến |
+| Review focuses only on technology choices | Misses business and data risks | Start from assets, threat scenarios, and security objectives |
+| Using a generic checklist for every system | Misses specific flows and trust boundaries | Tailor to context and risk |
+| Treating gateway/VPN as absolute trust | Can miss backend object authorization | Enforce permissions at appropriate layers and execution paths |
+| Reviewing only the happy path | Misses permission revocation, retries, downtime, caching | Add failure modes, exceptions, and abuse cases |
+| Equating design approval with final assurance | Implementation and production configs may diverge from design | Tie claims to tests, code/config reviews, and deployment evidence |
+| Omitting assumptions or out-of-scope parts | Later readers overgeneralize the conclusion | Record scope, limitations, and re-review triggers |
+| No owner or deadline on findings | Issues linger indefinitely | Use a finding tracker and verification criteria |
+| Reviewers accept all risks themselves | Lacks proper authority and accountability | Escalate to the risk owner or delegated authority |
+| Reviewing only at project kickoff | Design evolves while conclusions go stale | Attach review triggers to material architectural changes |
+| Concluding "secure" without evidence | Cannot be audited or reproduced | Document claims, rationale, inputs, and expected evidence |
 
-## 18. Checklist mục tiêu cho một buổi security design review
+## 18. Objective Checklist for a Security Design Review Session
 
-### Hiểu hệ thống và rủi ro
+### Understanding the System and Risks
 
-- [ ] Phạm vi, phiên bản thiết kế, tài sản và mục tiêu nghiệp vụ đã rõ?
-- [ ] Dữ liệu nhạy cảm, vai trò người dùng và trách nhiệm hệ thống được nhận diện?
-- [ ] Có sơ đồ data flow và trust boundaries của các luồng trọng yếu?
-- [ ] Các threat scenarios có tác nhân, điều kiện, tài sản và hậu quả cụ thể?
-- [ ] Phần chưa xét và giả định được ghi minh bạch?
+- [ ] Are the scope, design version, assets, and business objectives clear?
+- [ ] Are sensitive data, user roles, and system responsibilities identified?
+- [ ] Are data flow and trust boundary diagrams available for critical flows?
+- [ ] Do threat scenarios specify actors, conditions, assets, and consequences?
+- [ ] Are unexamined areas and assumptions transparently documented?
 
-### Kiểm tra yêu cầu và controls
+### Checking Requirements and Controls
 
-- [ ] Mỗi risk ưu tiên có yêu cầu bảo mật và acceptance criteria?
-- [ ] Điểm thực thi authorization xác định rõ, kể cả background/export/admin?
-- [ ] Thiết kế xác thực identity/workload và quản lý token/key/secret phù hợp?
-- [ ] Data protection, input validation, logging, monitoring và resilience đã được xét?
-- [ ] Đường bypass, failure mode và phụ thuộc third-party được xem xét?
-- [ ] Các trade-off, cấu hình, rủi ro còn lại có lý do và owner?
+- [ ] Does each priority risk have security requirements and acceptance criteria?
+- [ ] Are authorization enforcement points clearly defined, including background/export/admin flows?
+- [ ] Are identity/workload authentication and token/key/secret management properly designed?
+- [ ] Have data protection, input validation, logging, monitoring, and resilience been examined?
+- [ ] Have bypass paths, failure modes, and third-party dependencies been evaluated?
+- [ ] Do trade-offs, configurations, and residual risks have rationales and owners?
 
-### Khả năng kiểm chứng và quyết định
+### Verifiability and Decisions
 
-- [ ] Mỗi control quan trọng có claim và kế hoạch verification sau triển khai?
-- [ ] Evidence dự kiến gắn với build, môi trường, phạm vi và điều kiện test?
-- [ ] Finding có owner, mức ưu tiên, hạn, đề xuất sửa và điều kiện đóng?
-- [ ] Quyết định review thuộc đúng thẩm quyền và có trạng thái rõ?
-- [ ] Có lịch hoặc trigger tái review nếu kiến trúc, quyền hay rủi ro thay đổi?
+- [ ] Does each critical control have a claim and post-implementation verification plan?
+- [ ] Is expected evidence tied to build, environment, scope, and test conditions?
+- [ ] Do findings have owners, priorities, deadlines, proposed fixes, and closure conditions?
+- [ ] Does the review decision rest with the proper authority and carry a clear status?
+- [ ] Is there a schedule or trigger for re-review if architecture, permissions, or risks change?
 
-Checklist chỉ giúp kiểm soát phạm vi. **Mục tiêu của review là đánh giá được thiết kế và các rủi ro thật**, không phải đánh dấu tất cả ô mà thiếu lập luận hoặc bằng chứng.
+Checklists only help control scope. **The goal of the review is to evaluate the design and real risks**, not to check every box while lacking rationale or evidence.
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercise
 
-Một nhóm đề xuất thêm tính năng xuất báo cáo học tập từ API sang object storage. Thiết kế dựa vào API gateway để xác thực token, cho phép người dùng truyền `tenantId` trong body, tạo job bất đồng bộ và gửi một đường dẫn tải về qua email. Nhóm cho rằng đã an toàn vì API dùng HTTPS, bucket không public và gateway xác thực JWT.
+A team proposes adding an academic report export feature from an API to object storage. The design relies on an API gateway for token validation, allows users to pass `tenantId` in the request body, creates an async job, and emails a download link. The team believes it is secure because the API uses HTTPS, the bucket is private, and the gateway validates JWTs.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Liệt kê tài sản, chủ thể và ít nhất ba trust boundaries cần review.
-2. Mô tả bốn kịch bản rủi ro, bao gồm truy cập xuyên tenant, lạm dụng link tải, tài khoản bị thu hồi quyền và worker bị gọi ngoài luồng chính.
-3. Viết tối thiểu bốn security requirements có acceptance criteria cụ thể.
-4. Đề xuất controls ở API, worker, database và object storage; giải thích vì sao chúng cần phối hợp.
-5. Viết hai **design claims** và hai **implementation claims** tương ứng; đề xuất evidence để chứng minh từng claim.
-6. Ghi một finding theo mẫu ID, impact, recommendation, owner, status và verification required.
-7. Nêu trạng thái review phù hợp khi nhóm chưa xác định được ai có quyền tải link sau khi job hoàn thành.
+1. List the assets, subjects, and at least three trust boundaries to review.
+2. Describe four risk scenarios, including cross-tenant access, download link abuse, revoked account permissions, and worker invocation outside the main path.
+3. Write at least four security requirements with concrete acceptance criteria.
+4. Propose controls at the API, worker, database, and object storage layers; explain why they must work together.
+5. Write two **design claims** and two corresponding **implementation claims**; propose evidence to prove each claim.
+6. Document one finding using the template: ID, impact, recommendation, owner, status, and verification required.
+7. State the appropriate review status when the team has not yet determined who is allowed to download the link after job completion.
 
-**Gợi ý đánh giá:** HTTPS bảo vệ một phần kênh truyền, bucket private giới hạn truy cập trực tiếp và gateway xác thực danh tính; cả ba chưa đủ chứng minh phân quyền tenant/đối tượng đúng. Phần còn thiếu cần có thiết kế và bằng chứng về authorization, vòng đời job, quyền truy cập link, dữ liệu lưu trữ và audit.
+**Evaluation guidance:** HTTPS partially protects the transport channel, a private bucket restricts direct access, and the gateway verifies identity; together, all three still fail to prove proper tenant/object authorization. The missing parts require design and evidence for authorization, job lifecycle, link access permissions, stored data, and auditing.
 
-## 20. Câu hỏi tự ôn tập
+## 20. Self-Study Questions
 
-1. Vì sao security design review cần bắt đầu từ asset và risk thay vì từ danh sách công nghệ?
-2. Design review có thể chứng minh điều gì, và điều gì cần kiểm chứng sau khi implementation hoàn tất?
-3. Trust boundary khác kết nối mạng thông thường ở điểm nào?
-4. Tại sao một yêu cầu “API phải an toàn” không đủ làm tiêu chí review?
-5. Hãy nêu ba ví dụ về đường bypass mà sơ đồ API đơn giản có thể bỏ sót.
-6. Với một export job chạy sau 30 phút, những failure mode và tình huống đổi quyền nào cần thiết kế trước?
-7. Một reviewer phát hiện thiết kế chưa có cách thu hồi quyền trên link tải nhạy cảm. Ai cần quyết định cách xử lý và evidence nào được yêu cầu?
-8. Khi nào nên thực hiện lại design review cho một dịch vụ đã được chấp thuận trước đó?
+1. Why must security design review start from assets and risks instead of a list of technologies?
+2. What can a design review prove, and what must be verified after implementation is complete?
+3. How does a trust boundary differ from an ordinary network connection?
+4. Why is a requirement like "the API must be secure" insufficient as a review criterion?
+5. Give three examples of bypass paths that a simple API diagram might miss.
+6. For an export job running 30 minutes later, what failure modes and permission-change scenarios must be designed upfront?
+7. A reviewer finds the design lacks a way to revoke access on a sensitive download link. Who must decide the treatment, and what evidence is required?
+8. When should a design review be re-executed for a previously approved service?
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Mục tiêu security design review** là đánh giá xem thiết kế có tạo nền tảng hợp lý để đáp ứng các mục tiêu và yêu cầu bảo mật đối với những rủi ro đã xác định hay không.
-- Review cần làm rõ **assets, trust boundaries, threat scenarios, requirements, controls, failure modes và quyết định thiết kế**.
-- Một kết quả tốt nối được **risk → requirement → design control → claim → verification plan → evidence → decision**.
-- **Design review** đánh giá thiết kế; code review, kiểm thử và kiểm tra cấu hình tiếp tục chứng minh implementation và vận hành.
-- Kết luận phải có **scope, version, assumptions, limitations, findings, owner và thẩm quyền**.
-- Thay đổi kiến trúc, quyền, data flow, nhà cung cấp hoặc bằng chứng mới có thể buộc review lại.
-- Bằng chứng về thiết kế là một phần của chương trình **security assurance liên tục**, giúp tổ chức giải trình và giảm rủi ro trong phát triển lẫn vận hành.
+- **The objective of security design review** is to evaluate whether a design establishes a sound foundation to meet security objectives and requirements for identified risks.
+- Reviews must clarify **assets, trust boundaries, threat scenarios, requirements, controls, failure modes, and design decisions**.
+- A solid outcome connects **risk → requirement → design control → claim → verification plan → evidence → decision**.
+- **Design review** evaluates the design; code review, testing, and configuration checks subsequently prove implementation and operations.
+- Conclusions must include **scope, version, assumptions, limitations, findings, owners, and authority**.
+- Changes to architecture, permissions, data flows, vendors, or new evidence can trigger re-review.
+- Design evidence is part of a **continuous security assurance** program, enabling accountability and risk reduction across both development and operations.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** thực hành đưa bảo mật vào quy trình phát triển, đánh giá và quản lý lỗ hổng.
-- **NIST SP 800-160 Vol. 1 — Systems Security Engineering:** nguyên tắc đưa cân nhắc an ninh vào hoạt động kỹ thuật hệ thống.
-- **OWASP Application Security Verification Standard (ASVS):** tham khảo thiết lập yêu cầu có thể kiểm chứng cho bảo mật ứng dụng.
-- **OWASP Threat Modeling:** cách nhận diện đe dọa và sử dụng mô hình hệ thống để phân tích.
-- **NIST SP 800-53 — Security and Privacy Controls:** thư viện controls để tham chiếu khi xác định biện pháp theo risk.
-- **ISO/IEC 27001 và ISO/IEC 27005:** tham chiếu cho quản lý an toàn thông tin và quản lý rủi ro.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** practices for integrating security into development workflows, evaluation, and vulnerability management.
+- **NIST SP 800-160 Vol. 1 — Systems Security Engineering:** principles for incorporating security considerations into systems engineering activities.
+- **OWASP Application Security Verification Standard (ASVS):** reference for establishing verifiable application security requirements.
+- **OWASP Threat Modeling:** methods for identifying threats and analyzing system models.
+- **NIST SP 800-53 — Security and Privacy Controls:** control catalog for reference when selecting risk-based safeguards.
+- **ISO/IEC 27001 and ISO/IEC 27005:** references for information security management and risk management.
 
-Các tài liệu trên là nguồn định hướng. Khi sử dụng trong dự án, hãy đối chiếu phiên bản và phạm vi áp dụng, xác định tiêu chí theo rủi ro thực tế và lưu bằng chứng trên thiết kế, bản build và môi trường đang được đánh giá.
+The sources above are guiding references. When applying them in projects, verify the applicable version and scope, define criteria based on actual risk, and store evidence tied to the design, build, and environment under assessment.

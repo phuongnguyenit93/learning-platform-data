@@ -1,148 +1,148 @@
-# IP Address Management (IPAM): thiết kế, cấp phát và quản trị địa chỉ mạng an toàn
+# IP Address Management (IPAM): Designing, Allocating, and Governing Network Addresses Securely
 
-## 1. IP address management là gì?
+## 1. What Is IP Address Management?
 
-**IP Address Management (IPAM)** là tập hợp quy trình, dữ liệu và công cụ dùng để **quy hoạch, phân bổ, ghi nhận, theo dõi, kiểm toán và thu hồi** không gian địa chỉ IP của một tổ chức. IPAM không chỉ là bảng tính liệt kê các địa chỉ đã dùng: nó trả lời **địa chỉ hoặc prefix nào thuộc mạng nào, ai sở hữu, dùng để làm gì, cấp theo cách nào, được định tuyến ở đâu, và có còn hợp lệ không**.
+**IP Address Management (IPAM)** is the set of processes, data, and tools used to **plan, allocate, record, track, audit, and reclaim** an organization's IP address space. IPAM is not merely a spreadsheet listing used addresses: it answers **which network an address or prefix belongs to, who owns it, what it is used for, how it is allocated, where it is routed, and whether it is still valid**.
 
-Ví dụ, một doanh nghiệp có văn phòng, hệ thống ứng dụng Production, môi trường Dev, VPN và nhiều mạng cloud. Nếu hai đội tự cấp cùng dải **10.42.20.0/24** vào hai nơi rồi kết nối bằng VPN, route có thể mơ hồ hoặc trùng; nếu DNS còn trỏ về IP đã tái sử dụng, người dùng có thể kết nối nhầm dịch vụ. IPAM giúp **phát hiện xung đột trước thay đổi**, bảo toàn lịch sử và giảm cấu hình thủ công sai.
+For example, an enterprise has offices, Production application systems, Dev environments, VPNs, and multiple cloud networks. If two teams independently assign the same **10.42.20.0/24** range in two places and later connect them via VPN, routing can become ambiguous or overlap; if DNS still points to a reused IP, users may connect to the wrong service. IPAM helps **detect conflicts before changes**, preserve history, and reduce erroneous manual configurations.
 
-Trong module **SECURITY_NETWORK_SECURITY**, IPAM là một phần của năng lực xây dựng **mạng có phân đoạn, firewall, VPN, NAC, IDS/IPS, bảo vệ DNS, Wi-Fi và kết nối cloud an toàn**. Dữ liệu IPAM tốt hỗ trợ xác định đúng phạm vi rule, nhận diện nguồn của alert, điều tra DHCP/IP spoofing và mô hình hóa những đường truy cập không nên tồn tại.
+Within the **SECURITY_NETWORK_SECURITY** module, IPAM is part of the capability to build **securely segmented networks, firewalls, VPNs, NAC, IDS/IPS, DNS protection, Wi-Fi, and cloud connectivity**. Good IPAM data supports scoping firewall rules accurately, identifying alert sources, investigating DHCP/IP spoofing, and modeling access paths that should not exist.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt IPAM với **DHCP, DNS, DDI, routing và CMDB**; hiểu ranh giới trách nhiệm từng hệ thống.
-2. Quy hoạch IPv4/IPv6 bằng CIDR, tính vùng mạng và kiểm tra chồng lấn prefix.
-3. Thiết kế **hierarchy site → environment → zone/VLAN/VRF → subnet → address** và theo dõi vòng đời cấp phát.
-4. Quản lý liên hệ **IP ↔ hostname/DNS ↔ MAC/identity ↔ thiết bị/workload ↔ owner** phù hợp với từng loại tài sản.
-5. Xây dựng chính sách IPAM hỗ trợ segmentation, zero-trust, DHCP security, logging và ứng phó sự cố.
-6. Sử dụng ví dụ Python offline để kiểm tra không gian IP và phát hiện xung đột trước khi thay đổi.
-7. Đề xuất cơ chế đối soát, tự động hóa, kiểm thử, phân quyền và audit.
+1. Distinguish IPAM from **DHCP, DNS, DDI, routing, and CMDB**, understanding each system's boundary of responsibility.
+2. Plan IPv4/IPv6 using CIDR, calculate network ranges, and check for prefix overlaps.
+3. Design a **site → environment → zone/VLAN/VRF → subnet → address hierarchy** and track the allocation lifecycle.
+4. Manage relationships across **IP ↔ hostname/DNS ↔ MAC/identity ↔ device/workload ↔ owner** appropriate to each asset type.
+5. Build IPAM policies supporting segmentation, zero-trust, DHCP security, logging, and incident response.
+6. Use an offline Python example to validate IP space and detect conflicts prior to changes.
+7. Propose reconciliation, automation, testing, access control, and audit mechanisms.
 
-## 2. Phân biệt IPAM, DHCP, DNS, DDI và quản lý cấu hình
+## 2. Distinguishing IPAM, DHCP, DNS, DDI, and Configuration Management
 
-| Thành phần | Trả lời câu hỏi | Ví dụ | Giới hạn |
+| Component | Answers the Question | Example | Limitation |
 | --- | --- | --- | --- |
-| **IPAM** | Prefix/IP này được quy hoạch, cấp phát và quản lý cho ai? | 10.42.10.0/24 thuộc Prod-App; 10.42.10.20 đang dành cho API | Bản ghi IPAM **không tự bảo đảm** IP đang chạy hoặc routing đúng |
-| **DHCP** | Client được cấp địa chỉ và thông số mạng nào trong thời hạn lease? | DHCPv4 cấp IP, mask, gateway, DNS, lease time | Lease hiện hành là trạng thái thực thi, không thay thế kế hoạch toàn bộ subnet |
-| **DNS** | Tên nào được phân giải ra địa chỉ nào, và chiều ngược nếu cấu hình? | api.example.org → 192.0.2.20; PTR cho IP tương ứng | DNS record có thể lỗi thời hoặc khác trạng thái workload |
-| **DDI** | Tích hợp **DNS, DHCP và IPAM** | Cấp địa chỉ cùng tạo DHCP reservation và DNS record | Tính đồng bộ và ràng buộc phụ thuộc sản phẩm/quy trình |
-| **Routing** | Gói đến prefix nào phải chuyển tới next hop nào? | Route 10.42.10.0/24 qua firewall nội bộ | Có route không đồng nghĩa có quyền truy cập |
-| **CMDB/Asset inventory** | Thiết bị, workload, owner, application và mối phụ thuộc là gì? | VM-API-01 thuộc team Billing, môi trường Prod | CMDB có thể thiếu IP động hoặc thay đổi trong cloud |
-| **NAC/IAM** | Ai/thiết bị nào có quyền kết nối hay thực hiện hành động? | 802.1X đưa endpoint vào đúng role/VLAN | IP không phải danh tính đáng tin một cách độc lập |
+| **IPAM** | Who is this prefix/IP planned, allocated, and managed for? | 10.42.10.0/24 belongs to Prod-App; 10.42.10.20 is reserved for API | An IPAM record **does not by itself guarantee** the IP is running or routed properly |
+| **DHCP** | Which address and network parameters was a client assigned during its lease? | DHCPv4 assigns IP, mask, gateway, DNS, lease time | Current leases are runtime state, not a substitute for full subnet planning |
+| **DNS** | Which name resolves to which address, and the reverse mapping if configured? | api.example.org → 192.0.2.20; PTR for corresponding IP | DNS records can become stale or differ from workload state |
+| **DDI** | Integrated **DNS, DHCP, and IPAM** | Allocating an address while creating a DHCP reservation and DNS record | Synchronization behavior and product/workflow coupling constraints |
+| **Routing** | Which next hop should packets for a prefix be forwarded to? | Route 10.42.10.0/24 via internal firewall | Having a route does not imply authorization to access |
+| **CMDB/Asset inventory** | What are the device, workload, owner, application, and dependencies? | VM-API-01 owned by Billing team, Prod environment | CMDB may miss dynamic IPs or rapid cloud changes |
+| **NAC/IAM** | Who/which device is authorized to connect or perform actions? | 802.1X places endpoint into the appropriate role/VLAN | An IP is not a trustworthy identity on its own |
 
-**DDI** thường được dùng khi hệ thống tự động đồng bộ kế hoạch IP, cấp phát và tên miền. Tuy nhiên, có thể triển khai IPAM độc lập kết hợp DHCP/DNS qua API. Nhiệm vụ trọng yếu là xác định **nguồn dữ liệu có thẩm quyền (source of truth)** và chiều đồng bộ, không phải bắt buộc mua một sản phẩm cụ thể.
+**DDI** is commonly used when a system automatically synchronizes IP planning, allocation, and domain names. However, a standalone IPAM can also integrate with DHCP/DNS via APIs. The core requirement is defining the **authoritative source of truth (SoT)** and synchronization direction—not mandating a specific vendor product.
 
-### Ví dụ xung đột giữa “kế hoạch” và “thực tế”
+### Example Conflict Between "Plan" and "Reality"
 
 ~~~text
-IPAM:             10.42.10.20 = RESERVED cho API mới
-DHCP lease:       10.42.10.20 = ACTIVE cho laptop nhân viên
+IPAM:             10.42.10.20 = RESERVED for new API
+DHCP lease:       10.42.10.20 = ACTIVE for employee laptop
 DNS:              api.example.org -> 10.42.10.20
-Firewall:         ALLOW đến 10.42.10.20:443 từ một nhóm tin cậy
+Firewall:         ALLOW to 10.42.10.20:443 from a trusted group
 
-Kết luận: dữ liệu đang mâu thuẫn; không được coi IPAM hoặc
-DHCP hoặc DNS đơn lẻ là bằng chứng máy nào đang giữ địa chỉ.
+Conclusion: data is contradictory; neither IPAM nor DHCP nor DNS
+alone may be treated as proof of which machine holds the address.
 ~~~
 
-Trước khi quyết định, đối chiếu lease log có thời điểm, switch/NAC, hệ điều hành, DHCP reservation, thiết bị thực và thay đổi gần nhất trong phạm vi được phép. **Không tự giải quyết bằng cách bật cùng IP trên máy khác**, vì có thể tạo duplicate IP và làm gián đoạn.
+Before making a decision, cross-check timestamped lease logs, switch/NAC records, the operating system, DHCP reservations, the physical/virtual device, and recent changes within authorized scope. **Do not resolve it by bringing up the same IP on another machine**, as that can create a duplicate IP and cause an outage.
 
-## 3. Nền tảng CIDR và tính toán địa chỉ IPv4
+## 3. CIDR Foundations and IPv4 Address Calculations
 
-### 3.1. Prefix length và subnet
+### 3.1. Prefix Length and Subnets
 
-Trong IPv4, địa chỉ có **32 bit**. CIDR viết dạng **địa chỉ/prefix length**, ví dụ **10.42.10.0/24**, nghĩa là 24 bit đầu xác định phần mạng và 8 bit còn lại dành cho địa chỉ trong prefix.
+In IPv4, addresses are **32 bits** long. CIDR notation is written as **address/prefix length**, e.g., **10.42.10.0/24**, meaning the first 24 bits identify the network portion and the remaining 8 bits are for addresses within the prefix.
 
 \[
-\text{Số địa chỉ IPv4 trong /p} = 2^{32-p}
+\text{Number of IPv4 addresses in /p} = 2^{32-p}
 \]
 
-| Prefix | Số địa chỉ trong khối | Trường hợp thường gặp |
+| Prefix | Addresses in Block | Common Use Case |
 | --- | ---: | --- |
-| /16 | 65.536 | Khối địa chỉ cấp cho site hoặc môi trường (khi phù hợp quy mô) |
-| /22 | 1.024 | Một khối cấp phát tương đối lớn |
-| /24 | 256 | Subnet ví dụ phổ biến |
-| /26 | 64 | Subnet nhỏ hơn bên trong /24 |
-| /27 | 32 | Phân đoạn có số lượng endpoint hạn chế |
-| /30 | 4 | Liên kết IPv4 truyền thống có hai địa chỉ host dùng được |
-| /31 | 2 | Có thể dùng trên **liên kết point-to-point** hỗ trợ theo RFC 3021 |
-| /32 | 1 | Một địa chỉ duy nhất, host route hoặc object policy |
+| /16 | 65,536 | Address block allocated to a site or environment (when scale warrants) |
+| /22 | 1,024 | A relatively large allocation block |
+| /24 | 256 | Common illustrative subnet |
+| /26 | 64 | Smaller subnet inside a /24 |
+| /27 | 32 | Segment with a limited number of endpoints |
+| /30 | 4 | Traditional IPv4 link with two usable host addresses |
+| /31 | 2 | Usable on **point-to-point links** supporting RFC 3021 |
+| /32 | 1 | A single address, host route, or policy object |
 
-Với subnet **/24 truyền thống**, địa chỉ đầu biểu thị network address và địa chỉ cuối là directed broadcast; thường có **254 địa chỉ host dùng được**. Tuy nhiên, không áp công thức “tổng trừ 2” cho mọi loại prefix: **/31 point-to-point** và **/32 single address** có ý nghĩa riêng; nhà cung cấp cloud còn **dành riêng thêm địa chỉ** trong từng subnet theo nền tảng.
+In a traditional **/24 subnet**, the first address represents the network address and the last is the directed broadcast; there are typically **254 usable host addresses**. However, do not apply the "total minus 2" formula to every prefix type: **/31 point-to-point** and **/32 single address** have distinct semantics, and cloud providers **reserve additional addresses** in each subnet depending on the platform.
 
-### 3.2. Ví dụ chia 10.42.10.0/24
+### 3.2. Example Splitting 10.42.10.0/24
 
 ~~~text
-Khối cha: 10.42.10.0/24  = 256 địa chỉ
+Parent block: 10.42.10.0/24  = 256 addresses
 
-10.42.10.0/26      = 10.42.10.0   - 10.42.10.63  (64 địa chỉ)
-10.42.10.64/26     = 10.42.10.64  - 10.42.10.127 (64 địa chỉ)
-10.42.10.128/27    = 10.42.10.128 - 10.42.10.159 (32 địa chỉ)
-10.42.10.160/27    = 10.42.10.160 - 10.42.10.191 (32 địa chỉ)
-10.42.10.192/26    = 10.42.10.192 - 10.42.10.255 (64 địa chỉ)
+10.42.10.0/26      = 10.42.10.0   - 10.42.10.63  (64 addresses)
+10.42.10.64/26     = 10.42.10.64  - 10.42.10.127 (64 addresses)
+10.42.10.128/27    = 10.42.10.128 - 10.42.10.159 (32 addresses)
+10.42.10.160/27    = 10.42.10.160 - 10.42.10.191 (32 addresses)
+10.42.10.192/26    = 10.42.10.192 - 10.42.10.255 (64 addresses)
 
-Tổng: 64 + 64 + 32 + 32 + 64 = 256.
+Total: 64 + 64 + 32 + 32 + 64 = 256.
 ~~~
 
-Các khối con ở đây **không chồng lấn và bao phủ đúng khối cha**. Có thể ánh xạ lần lượt tới Web, Application, Database, Management và vùng dự phòng. Việc chọn kích thước subnet phải dựa trên quy mô, HA, số IP cần dự trữ và đặc tính tầng mạng, không dựa trên ví dụ này một cách máy móc.
+These child blocks **do not overlap and cover the parent block exactly**. They can be mapped respectively to Web, Application, Database, Management, and a reserve zone. Subnet sizing must be based on scale, HA, reserved IP needs, and network-layer characteristics, rather than copying this example mechanically.
 
-### 3.3. Dải IPv4 riêng và địa chỉ đặc biệt
+### 3.3. Private IPv4 Ranges and Special-Purpose Addresses
 
-| Dải/khái niệm | Ý nghĩa quản trị | Lưu ý khi thiết kế |
+| Range / Concept | Administrative Meaning | Design Notes |
 | --- | --- | --- |
-| **10.0.0.0/8** | Địa chỉ riêng RFC 1918 | Thường dùng nội bộ, cần tránh trùng dải giữa on-prem, cloud và VPN |
-| **172.16.0.0/12** | Địa chỉ riêng RFC 1918 | Không phải toàn bộ 172.0.0.0/8 đều là private |
-| **192.168.0.0/16** | Địa chỉ riêng RFC 1918 | Hay gặp ở chi nhánh/home VPN, dễ va chạm khi kết nối |
-| **100.64.0.0/10** | Shared Address Space theo RFC 6598 | Không đồng nhất với RFC 1918; thường liên quan CGNAT, cần chính sách sử dụng rõ |
-| **169.254.0.0/16** | IPv4 link-local | Có thể xuất hiện khi tự cấu hình địa chỉ cục bộ; không nên coi là subnet doanh nghiệp thông thường |
-| **127.0.0.0/8** | Loopback | Không gán như địa chỉ host mạng |
-| **224.0.0.0/4** | Multicast IPv4 | Không cấp như địa chỉ unicast endpoint |
-| **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24** | TEST-NET cho tài liệu | Dùng trong ví dụ; không dùng làm prefix cấp phát production |
+| **10.0.0.0/8** | RFC 1918 private addresses | Commonly used internally; avoid range collisions across on-prem, cloud, and VPN |
+| **172.16.0.0/12** | RFC 1918 private addresses | Not all of 172.0.0.0/8 is private |
+| **192.168.0.0/16** | RFC 1918 private addresses | Frequent in branch offices/home VPNs; easily collides upon interconnection |
+| **100.64.0.0/10** | Shared Address Space per RFC 6598 | Not equivalent to RFC 1918; typically associated with CGNAT, requiring explicit usage policy |
+| **169.254.0.0/16** | IPv4 link-local | May appear during local address autoconfiguration; should not be treated as a normal enterprise subnet |
+| **127.0.0.0/8** | Loopback | Do not assign as a network host address |
+| **224.0.0.0/4** | IPv4 multicast | Do not assign as an endpoint unicast address |
+| **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24** | TEST-NET for documentation | Use in examples; do not use as production allocation prefixes |
 
-**Trùng private CIDR có thể tồn tại hợp lệ trong các mạng/VRF cô lập**, nhưng nếu có kết nối/route leaking, NAT, DNS hoặc observability dùng chung thì xung đột phải được xử lý có chủ đích. Không đơn giản gộp hai address group trùng dải và coi đây là một miền mạng duy nhất.
+**Duplicate private CIDRs can validly exist in isolated networks/VRFs**, but if interconnection/route leaking, NAT, DNS, or shared observability is introduced, overlaps must be handled deliberately. Do not simply merge two overlapping address groups and treat them as a single network domain.
 
-## 4. Quy hoạch IPv6 trong IPAM
+## 4. IPv6 Planning in IPAM
 
-IPv6 có **128 bit**, nên quản trị khác IPv4 về kích thước và phương pháp cấp phát. Một subnet **/64** có số địa chỉ cực lớn và thường dùng trên LAN hỗ trợ **SLAAC**, thay vì chia khối thành /120 để “tiết kiệm” địa chỉ như tư duy IPv4.
+IPv6 is **128 bits** long, so management differs from IPv4 in scale and allocation methods. A **/64** subnet contains an enormous number of addresses and is typically used on LANs supporting **SLAAC**, rather than carving blocks into /120s to "conserve" addresses with an IPv4 mindset.
 
-### 4.1. Cấu trúc ví dụ
+### 4.1. Example Structure
 
 ~~~text
-Prefix tài liệu được chỉ định: 2001:db8::/32
+Designated documentation prefix: 2001:db8::/32
 
-Ví dụ hierarchy minh họa:
-  2001:db8:1000::/48           Site-A (ví dụ)
+Illustrative hierarchy example:
+  2001:db8:1000::/48           Site-A (example)
   2001:db8:1000:10::/64        Site-A / Prod-Web
   2001:db8:1000:20::/64        Site-A / Prod-App
   2001:db8:1000:30::/64        Site-A / Prod-DB
   2001:db8:1000:40::/64        Site-A / Management
 ~~~
 
-**2001:db8::/32** được dành cho tài liệu, không sử dụng trên Internet thật. Prefix thực tế do ISP/RIR/cơ chế phân phối địa chỉ và thiết kế của tổ chức quyết định. **/48 cho site** và **/64 cho LAN** là cách tổ chức thường gặp, không phải ràng buộc mọi thiết kế IPv6; liên kết point-to-point, loopback và các mô hình hạ tầng có thể dùng prefix khác theo tiêu chuẩn và năng lực thiết bị.
+**2001:db8::/32** is reserved for documentation and is not used on the live Internet. Real prefixes are determined by ISP/RIR/address distribution mechanisms and organizational design. **/48 per site** and **/64 per LAN** are common conventions rather than universal mandates for every IPv6 design; point-to-point links, loopbacks, and infrastructure models may use other prefix lengths per standards and device capabilities.
 
-### 4.2. SLAAC, DHCPv6 và Neighbor Discovery
+### 4.2. SLAAC, DHCPv6, and Neighbor Discovery
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Router Advertisement (RA)** | Quảng bá thông tin prefix, khả năng tự cấu hình và đặc biệt là default router trong IPv6 thông thường |
-| **SLAAC** | Thiết bị tự tạo địa chỉ từ prefix được RA cho phép và interface identifier phù hợp |
-| **DHCPv6** | Có thể cấp địa chỉ (stateful), tham số khác hoặc prefix delegation tùy mô hình |
-| **NDP/Neighbor Discovery** | Tìm láng giềng, router và phát hiện trùng địa chỉ bằng các thông điệp ICMPv6 |
-| **DAD (Duplicate Address Detection)** | Kiểm tra xung đột địa chỉ IPv6 trước khi dùng theo quy tắc giao thức |
-| **Temporary/privacy addresses** | Một thiết bị có thể có nhiều địa chỉ IPv6 và thay đổi địa chỉ nguồn theo thời gian |
+| **Router Advertisement (RA)** | Advertises prefix info, autoconfiguration capabilities, and specifically the default router in typical IPv6 |
+| **SLAAC** | Devices self-generate addresses from RA-permitted prefixes and an appropriate interface identifier |
+| **DHCPv6** | Can assign addresses (stateful), other parameters, or prefix delegation depending on the model |
+| **NDP/Neighbor Discovery** | Discovers neighbors, routers, and detects duplicate addresses using ICMPv6 messages |
+| **DAD (Duplicate Address Detection)** | Checks IPv6 address conflicts prior to use according to protocol rules |
+| **Temporary/privacy addresses** | A device may hold multiple IPv6 addresses and rotate source addresses over time |
 
-**DHCPv6 không cung cấp default gateway theo cách DHCPv4 option 3 thường làm**; host IPv6 thường học router mặc định qua RA. Cờ **M/O** và các cờ prefix liên quan phải được diễn giải đúng theo hệ điều hành/client, không mặc định mọi thiết bị sẽ chạy cùng kiểu DHCPv6.
+**DHCPv6 does not supply the default gateway the way DHCPv4 option 3 typically does**; IPv6 hosts generally learn their default router via RA. The **M/O** flags and related prefix flags must be interpreted per OS/client behavior rather than assuming all devices run the same DHCPv6 mode.
 
-IPv6 không dùng broadcast theo cơ chế IPv4; các chức năng tương đương được xây dựng qua multicast và các giao thức khác. Điều này ảnh hưởng đến thiết kế kiểm soát **RA Guard, DHCPv6 Guard, NDP monitoring** và chẩn đoán.
+IPv6 does not use broadcast like IPv4; equivalent functions are built on multicast and other mechanisms. This impacts the design of **RA Guard, DHCPv6 Guard, NDP monitoring**, and diagnostics.
 
-### 4.3. IPv6 và tính chính xác của inventory
+### 4.3. IPv6 and Inventory Accuracy
 
-Một host có thể có **link-local**, **global unicast ổn định**, **temporary IPv6** và thậm chí nhiều địa chỉ từ nhiều prefix. IPAM nên phân biệt **prefix allocation** với **address observations**. Không cố duy trì danh mục mỗi địa chỉ SLAAC ngắn hạn như một “máy cố định” nếu không có dữ liệu định danh/bối cảnh; thay vào đó, lưu prefix, chủ sở hữu zone, log RA/DHCPv6 và các sự kiện xác thực phù hợp.
+A single host may have a **link-local**, a **stable global unicast**, **temporary IPv6** addresses, and even multiple addresses from multiple prefixes. IPAM should distinguish **prefix allocation** from **address observations**. Avoid trying to maintain every short-lived SLAAC address as a "fixed host" record without identity/context data; instead, record prefixes, zone owners, RA/DHCPv6 logs, and relevant authentication events.
 
-## 5. Tổ chức IPAM theo hierarchy và ranh giới tin cậy
+## 5. Organizing IPAM by Hierarchy and Trust Boundaries
 
-Một IP “10.42.10.20” đơn lẻ là thông tin chưa đủ. Một bản ghi hữu ích còn cần **tenant, VRF/routing domain, site, environment, VLAN/zone và thời gian hiệu lực**.
+An isolated IP like "10.42.10.20" provides insufficient context. A useful record also requires **tenant, VRF/routing domain, site, environment, VLAN/zone, and validity period**.
 
 ~~~mermaid
 flowchart TD
@@ -156,31 +156,31 @@ flowchart TD
     IP --> DNS["DNS / DHCP reference"]
 ~~~
 
-Đây là **mô hình quan hệ**, không phải quy định VRF luôn nằm vật lý bên trong environment. Có nơi một VRF chứa nhiều zone và site; có nơi một site chứa nhiều VRF; cloud có thể biểu diễn qua VPC/VNet và account. Điều cần giữ là **khóa duy nhất cho mỗi đối tượng cùng ý nghĩa định tuyến**.
+This is a **relational model**, not a rule that a VRF always resides physically inside an environment. In some designs one VRF spans multiple zones and sites; in others one site contains multiple VRFs; clouds may represent this via VPCs/VNets and accounts. What must be preserved is a **unique key for every object sharing routing semantics**.
 
-### 5.1. Đề xuất dữ liệu tối thiểu
+### 5.1. Minimum Recommended Data Fields
 
-| Trường | Ví dụ | Tại sao cần? |
+| Field | Example | Why Needed |
 | --- | --- | --- |
-| Prefix / IP | 10.42.10.0/24; 10.42.10.20 | Định danh không gian địa chỉ |
-| IP family | IPv4 hoặc IPv6 | Không nhầm quy tắc CIDR và cấp phát |
-| Tenant/VRF/routing domain | corp-prod | Phân biệt dải IP giống nhau nhưng nằm trong miền cô lập |
-| Site/region | dc-a, cloud-region-a | Hiểu vị trí và đường dự phòng |
-| Environment | prod, staging, dev | Tránh cấp nhầm địa chỉ và rule giữa các môi trường |
-| Security zone / VLAN | prod-app / VLAN 310 | Gắn với chính sách mạng và NAC |
-| Status | available/reserved/allocated/active/retired | Quản lý vòng đời |
-| Assignment type | static/DHCP/auto-assigned/SLAAC | Biết hệ thống nào có thẩm quyền cấp |
-| Owner/team/contact | team-platform | Có người chịu trách nhiệm xác minh hoặc thu hồi |
-| Asset/service ID | vm-api-01, lb-api | Liên kết CMDB và cloud inventory |
-| Hostname/FQDN | api.example.org | Hỗ trợ tạo/kiểm tra DNS |
-| Source of truth / observation source | IPAM/DHCP/cloud controller | Phân biệt kế hoạch và dữ liệu quan sát |
-| Created/updated/lease/validity | ISO 8601 UTC | Phân biệt dữ liệu hiện tại với lịch sử |
-| Change/ticket/reference | CHG-001 | Truy vết phê duyệt, rollback |
-| Confidentiality/access class | internal-restricted | Bảo vệ thông tin topology và danh tính |
+| Prefix / IP | 10.42.10.0/24; 10.42.10.20 | Identifies the address space |
+| IP family | IPv4 or IPv6 | Prevents mixing CIDR and allocation rules |
+| Tenant/VRF/routing domain | corp-prod | Distinguishes identical IP ranges in isolated domains |
+| Site/region | dc-a, cloud-region-a | Clarifies location and redundancy paths |
+| Environment | prod, staging, dev | Prevents cross-environment address and rule misassignment |
+| Security zone / VLAN | prod-app / VLAN 310 | Binds to network policy and NAC |
+| Status | available/reserved/allocated/active/retired | Lifecycle management |
+| Assignment type | static/DHCP/auto-assigned/SLAAC | Identifies which system has allocation authority |
+| Owner/team/contact | team-platform | Establishes accountability for verification or reclamation |
+| Asset/service ID | vm-api-01, lb-api | Links CMDB and cloud inventory |
+| Hostname/FQDN | api.example.org | Supports DNS creation/verification |
+| Source of truth / observation source | IPAM/DHCP/cloud controller | Separates planned state from observed data |
+| Created/updated/lease/validity | ISO 8601 UTC | Separates current state from historical records |
+| Change/ticket/reference | CHG-001 | Approval traceability and rollback |
+| Confidentiality/access class | internal-restricted | Protects topology and identity data |
 
-Địa chỉ gắn với danh tính người dùng, MAC, Wi-Fi, VPN và thời gian truy cập có thể là **dữ liệu nhạy cảm**. Chỉ thu thập/giữ lại trường cần thiết, phân quyền truy cập, xác định retention và tuân thủ chính sách quyền riêng tư.
+Addresses tied to user identities, MACs, Wi-Fi, VPNs, and access timestamps may constitute **sensitive data**. Collect and retain only necessary fields, enforce access controls, define retention periods, and comply with privacy policies.
 
-### 5.2. Các trạng thái cần định nghĩa thống nhất
+### 5.2. Uniformly Defined Lifecycle States
 
 ~~~text
 FREE / AVAILABLE
@@ -188,68 +188,68 @@ FREE / AVAILABLE
       ▼
 RESERVED  ──(approval + provisioning)──> ALLOCATED
       │                                     │
-      └──(hủy yêu cầu)──> FREE               ▼
+      └──(cancel request)──> FREE           ▼
                                          ACTIVE
                                            │
                               release / decommission
                                            ▼
                                      QUARANTINED
                                            │
-                               verify cleanup and cooldown
+                              verify cleanup and cooldown
                                            ▼
                                          FREE
 ~~~
 
-**Ví dụ nghĩa trạng thái:** AVAILABLE là chưa được phân bổ; RESERVED là giữ chỗ có thời hạn; ALLOCATED là đã giao cho người sở hữu/workload; ACTIVE nghĩa có bằng chứng cấp phát hay hoạt động theo định nghĩa của tổ chức; QUARANTINED ngăn tái sử dụng ngay sau thu hồi. Có thể có trạng thái **RETIRED** cho prefix hoặc tài sản đã ngừng. Không coi sơ đồ này là chuẩn bắt buộc của mọi công cụ.
+**Example state definitions:** AVAILABLE is unallocated; RESERVED is a time-bounded hold; ALLOCATED is assigned to an owner/workload; ACTIVE indicates evidence of assignment or activity per organizational definition; QUARANTINED prevents immediate reuse after reclamation. A **RETIRED** state may exist for decommissioned prefixes or assets. Do not treat this diagram as a mandatory standard for every tool.
 
-**Trạng thái ACTIVE không nhất thiết có nghĩa có host online tại thời điểm xem**; một máy tắt có thể vẫn giữ IP static hợp lệ, còn một lease đã hết hạn có thể vẫn hiện trong log cũ.
+**ACTIVE status does not necessarily mean a host is online at the moment of inspection**; a powered-off machine may still hold a valid static IP, while an expired lease may still appear in older logs.
 
-## 6. Quy trình cấp phát và thu hồi địa chỉ
+## 6. Address Allocation and Reclamation Workflows
 
-### 6.1. Cấp mới một subnet
+### 6.1. Provisioning a New Subnet
 
-1. **Tiếp nhận yêu cầu:** Môi trường, site, VRF/tenant, owner, mục đích, số lượng endpoint, IPv4/IPv6, HA và nhu cầu tăng trưởng.
-2. **Chọn khối cha hợp lệ:** Kiểm tra thuộc quyền quản lý và có route/thiết kế thích hợp; loại trừ dải cấm, pool hạ tầng, vùng đang dùng hoặc dải xung đột với đối tác/VPN.
-3. **Tìm prefix còn trống:** Kiểm tra chồng lấn với prefix đang cấp trong cùng routing domain; nhận diện aggregate/parent-child có chủ đích.
-4. **Kiểm tra biên và phụ thuộc:** VLAN/VRF, subnet gateway, DHCP relay, DNS, NAT, firewall rules, cloud quotas và route.
-5. **Phê duyệt:** Owner mạng và owner ứng dụng xác nhận mục đích, phạm vi và trách nhiệm.
-6. **Ghi IPAM:** Đăng ký subnet và người sở hữu, trạng thái và change ticket **trước khi triển khai cấu hình phụ thuộc**.
-7. **Triển khai có kiểm soát:** IaC/API/configuration management theo cơ chế của hệ thống; giám sát đổi route/policy.
-8. **Kiểm chứng:** Route, DHCP/DNS, firewall, NAC và cả luồng ALLOW/DENY; đối soát kết quả trở lại IPAM.
+1. **Intake request:** environment, site, VRF/tenant, owner, purpose, endpoint count, IPv4/IPv6, HA, and growth needs.
+2. **Select valid parent block:** verify ownership and suitable routing/design; exclude prohibited ranges, infrastructure pools, active ranges, or ranges conflicting with partners/VPNs.
+3. **Find free prefix:** check for overlaps against existing allocations in the same routing domain; identify intentional aggregate/parent-child relationships.
+4. **Check boundaries and dependencies:** VLAN/VRF, subnet gateway, DHCP relay, DNS, NAT, firewall rules, cloud quotas, and routing.
+5. **Approval:** network owner and application owner confirm purpose, scope, and responsibilities.
+6. **Record in IPAM:** register subnet, owner, status, and change ticket **before deploying dependent configurations**.
+7. **Controlled deployment:** IaC/API/configuration management per system workflow; monitor route/policy changes.
+8. **Verification:** routes, DHCP/DNS, firewalls, NAC, and both ALLOW/DENY flows; reconcile results back to IPAM.
 
-### 6.2. Cấp một địa chỉ trong subnet
+### 6.2. Allocating an Address Within a Subnet
 
-| Loại endpoint | Cách cấp phát thường gặp | Lưu ý |
+| Endpoint Type | Common Allocation Method | Notes |
 | --- | --- | --- |
-| Máy người dùng | DHCPv4, SLAAC/DHCPv6 | Lease/identity có thời hạn, thay đổi theo VLAN/Wi-Fi/VPN |
-| Server/VM | Static, DHCP reservation hoặc cloud-managed assignment | Giữ IP ổn định khi thật sự cần, gắn asset owner |
-| Container/Pod | CNI/cloud controller cấp động | Pod IP có thể thay đổi nhanh; inventory nên theo workload/service và prefix |
-| Load balancer/virtual IP | Virtual/managed IP theo nền tảng | Ghi ownership, failover model, health/routing |
-| Router point-to-point | Prefix phù hợp giao thức/topology | Đánh giá /31 IPv4 và /127 IPv6 theo thiết kế |
-| Loopback | Host route /32 IPv4 hoặc /128 IPv6 | Không nhầm với subnet LAN |
-| VPN client | Pool do VPN concentrator cấp | Xác thực người dùng, session logs, chống trùng site |
+| User devices | DHCPv4, SLAAC/DHCPv6 | Time-bounded lease/identity; changes across VLAN/Wi-Fi/VPN |
+| Servers/VMs | Static, DHCP reservation, or cloud-managed assignment | Keep IP stable only when truly needed; attach asset owner |
+| Containers/Pods | Dynamically assigned by CNI/cloud controller | Pod IPs change rapidly; inventory should track workload/service and prefix |
+| Load balancers/virtual IPs | Platform virtual/managed IP | Record ownership, failover model, health/routing |
+| Router point-to-point | Prefix suited to protocol/topology | Evaluate /31 IPv4 and /127 IPv6 per design |
+| Loopback | /32 IPv4 or /128 IPv6 host route | Do not confuse with a LAN subnet |
+| VPN clients | Pool assigned by VPN concentrator | User authentication, session logs, prevent site collisions |
 
-**Cấp phát IP không tự kích hoạt DNS, route hay firewall.** Những thành phần này phải được điều phối và xác minh theo cùng thay đổi.
+**Allocating an IP does not automatically activate DNS, routing, or firewalls.** Those components must be coordinated and verified as part of the same change.
 
-### 6.3. Thu hồi và tái sử dụng
+### 6.3. Reclamation and Reuse
 
-Một IP **không nên trở lại FREE ngay khi VM bị xóa** nếu DNS cache, static DNS record, firewall allowlist, security group, load balancer, TLS certificate, monitoring hoặc dịch vụ đối tác vẫn tham chiếu đến nó.
+An IP **should not return to FREE immediately when a VM is deleted** if DNS caches, static DNS records, firewall allowlists, security groups, load balancers, TLS certificates, monitoring, or partner services still reference it.
 
-Quy trình thu hồi nên:
+The reclamation workflow should:
 
-1. Ghi nhận owner yêu cầu và bằng chứng service đã ngừng.
-2. Thu hồi DHCP reservation/cloud attachment/NAT rule theo phạm vi.
-3. Kiểm tra các DNS A/AAAA/PTR và TTL, record liên quan, service discovery.
-4. Rà soát allowlist firewall/IPS, VPN access, IAM binding và application config.
-5. Xác minh không còn route/traffic phụ thuộc trước khi tái sử dụng.
-6. Áp dụng **quarantine/cooldown** theo nguy cơ của tổ chức, rồi mới đánh dấu AVAILABLE.
-7. Lưu lịch sử owner/assignment để phục vụ điều tra, không xóa sạch audit.
+1. Record the owner's request and evidence that the service has stopped.
+2. Revoke DHCP reservations/cloud attachments/NAT rules within scope.
+3. Inspect DNS A/AAAA/PTR records, TTLs, related records, and service discovery.
+4. Review firewall/IPS allowlists, VPN access, IAM bindings, and application configs.
+5. Verify no dependent routes/traffic remain before reuse.
+6. Apply a **quarantine/cooldown** period proportional to organizational risk before marking AVAILABLE.
+7. Retain owner/assignment history for investigations rather than purging audit trails.
 
-## 7. Kết hợp DHCP với IPAM: lease, pool và reservation
+## 7. Integrating DHCP with IPAM: Leases, Pools, and Reservations
 
-### 7.1. DHCPv4 cấp phát thế nào?
+### 7.1. How Does DHCPv4 Allocate Addresses?
 
-DHCPv4 thường theo chuỗi **Discover → Offer → Request → Acknowledge (DORA)** trong trường hợp cấp phát mới. Server chọn địa chỉ từ pool khả dụng và trả các tùy chọn mạng theo chính sách. Client giữ **lease có thời hạn** và có thể gia hạn; với các trạng thái khác của DHCP, trình tự trao đổi không nhất thiết giống DORA.
+DHCPv4 typically follows the **Discover → Offer → Request → Acknowledge (DORA)** sequence for new allocations. The server selects an address from an available pool and returns network options per policy. Clients hold a **time-limited lease** and can renew it; in other DHCP states, message exchanges do not necessarily follow DORA identically.
 
 ~~~mermaid
 sequenceDiagram
@@ -258,125 +258,125 @@ sequenceDiagram
     participant S as DHCP Server
     participant I as IPAM / Address inventory
     C->>R: DHCPDISCOVER (LAN broadcast)
-    R->>S: Chuyển tiếp qua relay (nếu khác subnet)
-    S->>S: Chọn pool và kiểm tra lease/reservation
+    R->>S: Forward via relay (if different subnet)
+    S->>S: Select pool and check lease/reservation
     S-->>R: DHCPOFFER
     R-->>C: DHCPOFFER
     C->>R: DHCPREQUEST
-    R->>S: Chuyển tiếp request
-    S-->>R: DHCPACK + option/lease
+    R->>S: Forward request
+    S-->>R: DHCPACK + options/lease
     R-->>C: DHCPACK
-    S-.->I: Đồng bộ lease/assignment theo kiến trúc
+    S-.->I: Sync lease/assignment per architecture
 ~~~
 
-Sơ đồ mô tả cách **DHCP relay** thường chuyển tiếp thông điệp; nếu DHCP server nằm cùng mạng L2, client có thể trao đổi trực tiếp. IPAM không bắt buộc tham gia **từng gói DHCP**; nó có thể quản lý pool trước khi triển khai và đối soát lease sau cấp phát.
+The diagram illustrates how a **DHCP relay** typically forwards messages; if the DHCP server is on the same L2 network, the client can communicate directly. IPAM does not have to sit inline on **every DHCP packet**; it can manage pools prior to deployment and reconcile leases post-allocation.
 
-### 7.2. Pool và phần địa chỉ không được cấp động
+### 7.2. Pools and Non-Dynamic Ranges
 
-Ví dụ một **phương án DHCP độc lập** cho subnet **10.42.10.0/24**; không triển khai đồng thời với phương án chia /24 thành các subnet nhỏ hơn ở mục 3.2:
+Example of an **independent DHCP plan** for subnet **10.42.10.0/24**; do not deploy simultaneously with the /24-splitting scheme shown in Section 3.2:
 
 ~~~text
 Subnet:             10.42.10.0/24
-Gateway (ví dụ):    10.42.10.1
+Gateway (example):  10.42.10.1
 Static/reserved:    10.42.10.2 - 10.42.10.49
 DHCP pool:          10.42.10.50 - 10.42.10.199
 Future/reserved:    10.42.10.200 - 10.42.10.254
 Broadcast:          10.42.10.255
 ~~~
 
-Không để **DHCP pool** chứa địa chỉ đã gán static; cần ghi rõ phần reserved, excluded ranges và chính sách DHCP failover. Các giá trị ví dụ là lựa chọn thiết kế, không phải quy tắc bắt buộc.
+Do not let the **DHCP pool** include statically assigned addresses; clearly document reserved ranges, excluded ranges, and DHCP failover policies. These example values are design choices, not mandatory rules.
 
-### 7.3. DHCP reservation và sự thay đổi danh tính thiết bị
+### 7.3. DHCP Reservations and Device Identity Changes
 
-DHCP reservation thường ánh xạ địa chỉ theo MAC/client identifier hoặc tiêu chí server hỗ trợ. Tuy nhiên, thiết bị Wi-Fi có thể dùng **MAC randomization**, máy ảo đổi NIC, client có nhiều interface, và client identifier có thể khác MAC. Cần dùng hệ thống định danh/NAC phù hợp thay vì xem MAC là danh tính bất biến hoặc không thể giả mạo.
+DHCP reservations usually map addresses by MAC/client identifier or server-supported criteria. However, Wi-Fi devices may use **MAC randomization**, VMs change NICs, clients have multiple interfaces, and client identifiers can differ from MACs. Use appropriate identity/NAC systems instead of treating a MAC as an immutable or unspoofable identity.
 
-### 7.4. DHCP failover và lease consistency
+### 7.4. DHCP Failover and Lease Consistency
 
-Khi có nhiều DHCP server, phải xác minh cơ chế **failover/replication** được sản phẩm hỗ trợ. Hai server cấp phát cùng một pool nhưng không có phối hợp lease đúng cách có thể làm tăng nguy cơ trùng địa chỉ. IPAM nên ghi **owner của scope, máy chủ có quyền cấp, lease policy và vùng dự phòng**; không tự xem hai bản sao DHCP là một cluster đồng bộ.
+When running multiple DHCP servers, verify the **failover/replication** mechanism supported by the product. Two servers serving the same pool without proper lease coordination increase the risk of duplicate addresses. IPAM should record the **scope owner, authoritative servers, lease policy, and redundancy zones**; do not assume two DHCP copies act as a synchronized cluster.
 
-## 8. Liên kết DNS, reverse DNS và độ tin cậy của bản ghi
+## 8. DNS Integration, Reverse DNS, and Record Trustworthiness
 
-### 8.1. Forward và reverse lookup
+### 8.1. Forward and Reverse Lookup
 
-| Bản ghi | Ví dụ minh họa | Mục đích |
+| Record | Illustrative Example | Purpose |
 | --- | --- | --- |
-| **A** | api.example.org → 192.0.2.20 | Hostname sang IPv4 |
-| **AAAA** | api.example.org → 2001:db8:1000::20 | Hostname sang IPv6 |
-| **PTR** | 20.2.0.192.in-addr.arpa → api.example.org | Reverse DNS của IPv4 |
-| **PTR IPv6** | Dưới ip6.arpa theo từng nibble | Reverse DNS IPv6 |
-| **CNAME** | service.example.org → api.example.org | Alias, phải tuân thủ quy tắc DNS về CNAME |
+| **A** | api.example.org → 192.0.2.20 | Hostname to IPv4 |
+| **AAAA** | api.example.org → 2001:db8:1000::20 | Hostname to IPv6 |
+| **PTR** | 20.2.0.192.in-addr.arpa → api.example.org | Reverse DNS for IPv4 |
+| **PTR IPv6** | Under ip6.arpa nibble-by-nibble | Reverse DNS for IPv6 |
+| **CNAME** | service.example.org → api.example.org | Alias; must obey DNS CNAME rules |
 
-Các tên, địa chỉ ở đây dùng **chỉ cho tài liệu**. **Reverse DNS/PTR không phải bằng chứng bảo mật đủ tin cậy về chủ sở hữu host**; bản ghi có thể thiếu, cũ hoặc được quản lý bởi chủ prefix khác với đơn vị vận hành service.
+Names and addresses here are **for documentation only**. **Reverse DNS/PTR is not reliable security proof of host ownership**; records may be missing, stale, or administered by a prefix owner different from the service operator.
 
-### 8.2. Quy tắc đồng bộ
+### 8.2. Synchronization Rules
 
-1. IPAM lưu **địa chỉ/prefix dự định dùng**, owner và liên hệ DNS khi cần.
-2. DHCP cấp lease và có thể kích hoạt **DNS dynamic updates** theo chính sách được phê duyệt.
-3. DNS server có dữ liệu trả lời cuối cùng cho client, subject to caching và TTL.
-4. Hệ thống reconciliation tìm bản ghi **IPAM có mà DNS không có**, **DNS trỏ IP đã nghỉ**, bản ghi PTR thiếu và dữ liệu DHCP khác kế hoạch.
-5. Thay đổi được ghi theo request/ticket và rollback; không tự ý xóa record chỉ vì không ping được IP.
+1. IPAM stores **intended addresses/prefixes**, owners, and DNS linkage where needed.
+2. DHCP grants leases and may trigger **DNS dynamic updates** per approved policy.
+3. DNS servers hold authoritative answer data for clients, subject to caching and TTLs.
+4. Reconciliation systems detect records **present in IPAM but missing in DNS**, **DNS pointing to retired IPs**, missing PTRs, and DHCP state diverging from plan.
+5. Changes are tracked by request/ticket with rollback; do not delete records merely because an IP fails to ping.
 
-**DNS TTL** ảnh hưởng thời gian client giữ record cũ. Khi tái sử dụng một IP, cần quản lý DNS và thời gian lan truyền để giảm rủi ro client kết nối tới dịch vụ mới bằng tên của dịch vụ cũ.
+**DNS TTL** determines how long clients cache old records. When reusing an IP, manage DNS and propagation windows to reduce the risk of clients connecting to a new service under the old service's name.
 
-### 8.3. DHCP/DNS và quyền cập nhật
+### 8.3. DHCP/DNS and Update Permissions
 
-DNS dynamic updates phải được xác thực, giới hạn theo zone/record và ghi audit; không cho mọi client tự ghi/sửa bản ghi tên quan trọng như **admin**, **vpn**, **payment** hoặc authoritative infrastructure. Nếu DDI tự động tạo DNS record, tài khoản tích hợp cần **quyền tối thiểu** và review các luồng sync.
+DNS dynamic updates must be authenticated, scoped by zone/record, and audited; do not allow arbitrary clients to overwrite critical names such as **admin**, **vpn**, **payment**, or authoritative infrastructure. If DDI automatically creates DNS records, the integration account needs **least privilege** and periodic sync-flow reviews.
 
-## 9. IPAM hỗ trợ phân đoạn và các chính sách bảo mật như thế nào?
+## 9. How Does IPAM Support Segmentation and Security Policies?
 
-Một firewall rule kiểu “ALLOW 10.42.0.0/16 → DB TCP/5432” có thể rộng hơn ý định thực nếu khối /16 chứa cả **Dev, Staging, User Wi-Fi và Production**. IPAM có thể cung cấp **danh mục CIDR gắn environment/zone/owner** để review phạm vi trước khi tạo ACL.
+A firewall rule like "ALLOW 10.42.0.0/16 → DB TCP/5432" can be far broader than intended if the /16 encompasses **Dev, Staging, User Wi-Fi, and Production**. IPAM provides a **CIDR catalog tagged with environment/zone/owner** to review scope before creating ACLs.
 
-| Kiểm soát | IPAM cung cấp gì? | Không nên suy diễn điều gì? |
+| Control | What IPAM Provides | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Segmentation/Firewall** | Prefix nào thuộc Dev/Prod/DMZ, security zone, owner | IP đúng subnet không có nghĩa người dùng đã được phép |
-| **VPN/Remote access** | VPN pool, ranh giới với LAN/site khác, lịch sử assignment | Một IP VPN không xác thực danh tính nếu không có session/AAA log |
-| **802.1X/NAC** | VLAN/subnet mapping, lease liên quan endpoint | MAC/IP có thể đổi hoặc giả mạo; cần identity/device posture |
-| **IDS/IPS/SIEM** | Bổ sung asset/environment vào alert theo IP và thời điểm | IP được NAT/chia sẻ/tái sử dụng; không xác định user nếu không join log |
-| **DNS security** | Resolver/server prefixes, zone owner, domain/IP relationship | IPAM không xác thực DNS response hoặc ngăn DNS poisoning |
-| **Cloud security** | VPC/VNet CIDRs, private endpoints, workload ownership | Route, SG/NSG và IAM phải được kiểm tra độc lập |
-| **DDoS response** | Prefix public cần bảo vệ, dịch vụ/owner, downstream dependencies | Không tự xác nhận prefix đã được ISP/CDN bảo vệ |
+| **Segmentation/Firewall** | Which prefixes belong to Dev/Prod/DMZ, security zones, owners | An IP in the right subnet does not mean the user is authorized |
+| **VPN/Remote access** | VPN pools, boundaries with LAN/other sites, assignment history | A VPN IP does not authenticate identity without session/AAA logs |
+| **802.1X/NAC** | VLAN/subnet mapping, endpoint-related leases | MAC/IP can change or be spoofed; identity/device posture is needed |
+| **IDS/IPS/SIEM** | Enriches alerts with asset/environment by IP and timestamp | IPs may be NATted/shared/reused; do not identify users without joining logs |
+| **DNS security** | Resolver/server prefixes, zone owners, domain/IP relationships | IPAM does not validate DNS responses or prevent DNS poisoning |
+| **Cloud security** | VPC/VNet CIDRs, private endpoints, workload ownership | Routes, SG/NSG, and IAM must be verified independently |
+| **DDoS response** | Public prefixes needing protection, services/owners, downstream dependencies | Does not confirm the prefix is protected by ISP/CDN |
 
-**Điểm mấu chốt:** IPAM là **cơ sở ngữ cảnh cho kiểm soát**, không thay việc xác thực truy cập, giám sát packet hay kiểm tra policy thực thi. Một địa chỉ có thể được nhiều thiết bị sử dụng theo thời gian; mọi tương quan cần kèm **timestamp và routing domain/NAT context**.
+**Key takeaway:** IPAM is a **context foundation for controls**; it does not replace access authentication, packet inspection, or runtime policy verification. One address may be used by multiple devices over time; every correlation requires **timestamps and routing domain/NAT context**.
 
-## 10. Các mối đe dọa khi quản lý địa chỉ
+## 10. Threats in Address Management
 
-IPAM vừa là công cụ tổ chức tài nguyên, vừa chứa thông tin **topology, địa chỉ quản trị, tên hệ thống và phân đoạn nhạy cảm**. Khi mô hình hóa mối đe dọa phải xét khả năng **lạm dụng dịch vụ cấp phát** và **rò rỉ/sửa trái phép danh mục IP**.
+IPAM is both a resource-organization tool and a repository of **topology, management addresses, system names, and sensitive segments**. Threat modeling must consider both **abuse of allocation services** and **unauthorized disclosure or modification of the IP catalog**.
 
-| Kịch bản | Điểm yếu thường gặp | Hệ quả có thể xảy ra | Phòng vệ phù hợp |
+| Scenario | Common Weakness | Possible Consequence | Appropriate Defense |
 | --- | --- | --- | --- |
-| **Rogue DHCP server** | Thiết bị lạ trả DHCP OFFER/ACK trên LAN | Client nhận gateway/DNS hoặc IP sai | DHCP snooping, port role, NAC, giám sát switch |
-| **DHCP starvation** | Pool nhỏ, không giới hạn cấp phát phù hợp | Client hợp lệ không lấy được lease | Capacity, rate limit theo khả năng, NAC, cảnh báo pool |
-| **ARP spoofing** | Không kiểm soát ARP trên miền L2 | Traffic bị chuyển sai đường, nguy cơ MITM | Dynamic ARP Inspection (DAI), DHCP snooping bindings, segmentation |
-| **IPv6 rogue RA** | Host nhận Router Advertisement trái phép | Default router/prefix sai | RA Guard, switch security, quản lý router hợp lệ |
-| **IPv6 NDP abuse** | Thiết bị giả láng giềng hoặc lạm dụng NS/NA | Chuyển hướng, gián đoạn hoặc cạn ND state | Giám sát ND và các cơ chế bảo vệ phù hợp |
-| **Duplicate IP/static conflict** | Static IP trùng DHCP, không đối soát | Mất kết nối, ARP/ND flapping | IPAM validation, reservation, kiểm tra xung đột có kiểm soát |
-| **Overlapping CIDR** | Mỗi đội tự cấp khối, VPN/peering không kiểm tra | Route leak, định tuyến mơ hồ, mất kết nối | Quản lý routing domain, kiểm tra overlap trước kết nối |
-| **IPAM unauthorized edit** | Tài khoản/automation có quyền viết quá rộng | Đổi owner, subnet, DNS/DHCP record, làm sai ACL | RBAC, MFA, audit, approval, backup |
-| **DNS stale record** | IP tái sử dụng trước khi dọn DNS | Truy cập nhầm tài nguyên | DNS/PTR reconciliation, cooldown |
-| **IPAM information disclosure** | Dashboard/API không kiểm soát quyền xem | Lộ dải quản trị, environment và topology | Phân quyền, bảo vệ export, monitoring |
-| **Automation race condition** | Hai request cùng chọn IP trống | Cấp trùng một địa chỉ | Transaction/lock/atomic allocation, unique constraints |
+| **Rogue DHCP server** | Unknown device answers DHCP OFFER/ACK on LAN | Clients receive wrong gateway/DNS or IP | DHCP snooping, port roles, NAC, switch monitoring |
+| **DHCP starvation** | Small pool, lack of appropriate allocation limits | Legitimate clients cannot obtain leases | Capacity, rate limits per capability, NAC, pool alerting |
+| **ARP spoofing** | Lack of ARP controls in L2 domain | Traffic misdirected; MITM risk | Dynamic ARP Inspection (DAI), DHCP snooping bindings, segmentation |
+| **IPv6 rogue RA** | Hosts accept unauthorized Router Advertisements | Wrong default router/prefix | RA Guard, switch security, legitimate router management |
+| **IPv6 NDP abuse** | Device spoofs neighbors or abuses NS/NA | Redirection, disruption, or ND state exhaustion | ND monitoring and appropriate protective mechanisms |
+| **Duplicate IP/static conflict** | Static IP collides with DHCP without reconciliation | Loss of connectivity, ARP/ND flapping | IPAM validation, reservations, controlled conflict checks |
+| **Overlapping CIDR** | Teams allocate blocks independently; VPN/peering unchecked | Route leaks, routing ambiguity, outages | Routing domain management, overlap checks prior to connection |
+| **IPAM unauthorized edit** | Over-privileged accounts/automation | Altered owner, subnet, DNS/DHCP records, broken ACLs | RBAC, MFA, audit, approval, backups |
+| **DNS stale record** | IP reused before DNS cleanup | Accessing the wrong resource | DNS/PTR reconciliation, cooldown |
+| **IPAM information disclosure** | Uncontrolled dashboard/API read access | Exposure of management ranges, environments, topology | Access control, export protection, monitoring |
+| **Automation race condition** | Two requests select the same free IP | Double allocation of one address | Transactions/locks/atomic allocation, unique constraints |
 
-### 10.1. DHCP snooping, DAI và IP Source Guard
+### 10.1. DHCP Snooping, DAI, and IP Source Guard
 
-**DHCP snooping** trên một số switch phân biệt cổng tin cậy (đường tới DHCP server/relay hợp lệ) với cổng không tin cậy, có thể chặn thông điệp cấp phát từ cổng sai và tạo **binding table** IP–MAC–VLAN–port–lease.
+**DHCP snooping** on supporting switches distinguishes trusted ports (paths toward legitimate DHCP servers/relays) from untrusted ports, can block server-origin messages from wrong ports, and builds an IP–MAC–VLAN–port–lease **binding table**.
 
-**Dynamic ARP Inspection (DAI)** có thể kiểm tra ARP dựa trên binding/ACL; **IP Source Guard** có thể dùng ràng buộc nguồn để hạn chế gói mang địa chỉ không được cấp cho cổng. Khả năng và cú pháp tùy thiết bị; các host dùng **static IP** phải có binding hoặc exception đúng để không bị chặn sai.
+**Dynamic ARP Inspection (DAI)** can validate ARP against bindings/ACLs; **IP Source Guard** can enforce source bindings to restrict packets carrying addresses not assigned to a port. Capabilities and syntax vary by vendor; **static IP** hosts require proper static bindings or exceptions to avoid false blocking.
 
-DHCP snooping không đủ chống mọi giả mạo trong **Wi-Fi, hypervisor trunk, overlay, NAT** hoặc nơi traffic đi vòng switch thực thi policy. Đừng coi địa chỉ nguồn là danh tính bất biến.
+DHCP snooping is insufficient against all spoofing in **Wi-Fi, hypervisor trunks, overlays, NAT**, or paths bypassing the enforcing switch. Never treat source addresses as immutable identity.
 
-### 10.2. IPv6 RA Guard không thay thế phòng vệ toàn diện
+### 10.2. IPv6 RA Guard Does Not Replace Comprehensive Defense
 
-**RA Guard** nhằm hạn chế Router Advertisement trái phép trên cổng không được tin cậy. Khi dùng phải kiểm tra hỗ trợ thiết bị, extension headers, các kiểu đóng gói và trường hợp lưu lượng phân mảnh. Cần kết hợp kiểm soát router, DHCPv6 nếu dùng, NDP monitoring và bảo vệ layer 2.
+**RA Guard** restricts unauthorized Router Advertisements on untrusted ports. When deploying, verify device support, extension-header handling, encapsulation types, and fragmented traffic cases. Combine it with router controls, DHCPv6 controls if used, NDP monitoring, and layer-2 protections.
 
-### 10.3. IPAM có phải nguồn định danh người dùng?
+### 10.3. Is IPAM a User Identity Source?
 
-**Không.** IP có thể thay theo DHCP, VPN, NAT, Wi-Fi, cloud hoặc temporary IPv6. Muốn điều tra event lúc **10:30 UTC** phải join đúng khoảng thời gian của IP/lease, NAT mapping, NAC/AAA, thiết bị và asset owner. Với CGNAT/proxy có thể cần thêm source port và session metadata hợp pháp. Không quy kết người dùng dựa vào owner **hiện tại** của một IP từng xuất hiện trong alert cũ.
+**No.** IPs change due to DHCP, VPN, NAT, Wi-Fi, cloud, or temporary IPv6 addresses. Investigating an event at **10:30 UTC** requires joining the exact timeframe of the IP/lease, NAT mapping, NAC/AAA, device, and asset owner. With CGNAT/proxies, source ports and legitimate session metadata may also be required. Never attribute a user based on the **current** owner of an IP seen in a historical alert.
 
-## 11. Thiết kế IPAM cho cloud, container và hybrid network
+## 11. Designing IPAM for Cloud, Containers, and Hybrid Networks
 
-### 11.1. Mạng cloud và tài nguyên động
+### 11.1. Cloud Networks and Dynamic Resources
 
-Các VPC/VNet thường có **điều khiển cấp phát IP riêng** từ nhà cung cấp. IPAM doanh nghiệp cần liên kết API/asset inventory để biết **VPC/VNet CIDR, subnet, network interface, instance, load balancer, private endpoint và public IP attachment**.
+VPCs/VNets typically have **provider-managed IP allocation controls**. Enterprise IPAM must integrate with APIs/asset inventories to track **VPC/VNet CIDRs, subnets, network interfaces, instances, load balancers, private endpoints, and public IP attachments**.
 
 ~~~mermaid
 flowchart LR
@@ -390,9 +390,9 @@ flowchart LR
     R --> I
 ~~~
 
-Không mặc định IPAM có quyền sửa mọi resource cloud. Có thể dùng **API read-only** để đối soát và workflow đã phê duyệt riêng cho thay đổi. Đặc biệt cần phân quyền theo tenant/account/subscription/project/environment.
+Do not assume IPAM has write permissions to modify all cloud resources. **Read-only APIs** can be used for reconciliation alongside separate approved change workflows. Access must be scoped strictly by tenant/account/subscription/project/environment.
 
-### 11.2. Thiết kế không gian IP khi kết nối hybrid
+### 11.2. Designing IP Space for Hybrid Connectivity
 
 ~~~text
 On-prem production:      10.42.0.0/16
@@ -402,48 +402,48 @@ VPN client pools:        10.45.0.0/20
 Shared services:         10.46.0.0/16
 ~~~
 
-Đây là **quy hoạch độc lập để minh họa**, không phải bắt buộc chọn các dải này. Trước khi cấu hình private peering, transit gateway, VPN hay SD-WAN, cần so với **dải nhà cung cấp, đối tác, mạng remote user, NAT và các mạng từng sáp nhập**.
+This is an **independent illustrative plan**, not a mandate to pick these exact ranges. Before configuring private peering, transit gateways, VPNs, or SD-WAN, check against **provider ranges, partners, remote user networks, NAT, and acquired networks**.
 
-Khi không thể bỏ trùng CIDR, cân nhắc **renumber, NAT có kiểm soát, route domain/VRF riêng hoặc kiến trúc truy cập dịch vụ qua gateway/proxy**. Các phương án có chi phí DNS, identity, quan sát và vận hành; không dùng NAT để che giấu việc thiếu owner/kế hoạch.
+When overlapping CIDRs cannot be eliminated immediately, consider **renumbering, controlled NAT, separate route domains/VRFs, or service access via gateways/proxies**. Each option carries DNS, identity, observability, and operational costs; do not use NAT to mask missing ownership or planning.
 
-### 11.3. Kubernetes, CNI và tuổi thọ địa chỉ
+### 11.3. Kubernetes, CNI, and Address Lifetimes
 
-Cluster Kubernetes có thể sử dụng **Pod CIDR, Service CIDR, Node subnet, load-balancer IP, egress/NAT IP** và overlay/routing riêng của CNI. Pod IP có thể thay đổi rất nhanh; NetworkPolicy thường áp dụng qua **labels, namespace và IPBlock**, theo mô hình được CNI hỗ trợ.
+Kubernetes clusters may use **Pod CIDRs, Service CIDRs, Node subnets, load-balancer IPs, egress/NAT IPs**, and CNI-specific overlays/routing. Pod IPs change very rapidly; NetworkPolicies are normally applied via **labels, namespaces, and IPBlocks** per CNI support.
 
-IPAM nên ghi **khối cấp cho cluster/node**, owner và trạng thái sử dụng. Việc lưu từng Pod IP ngắn hạn có thể là **dữ liệu quan sát có TTL**, không nên coi như bản ghi static xác định một workload mãi mãi. Khi điều tra, kết hợp audit Kubernetes, CNI flow logs, workload labels, Node/VPC và timestamp.
+IPAM should track **blocks assigned to clusters/nodes**, owners, and usage status. Storing short-lived Pod IPs should be treated as **time-bounded observation data with a TTL**, not permanent static records identifying a workload forever. During investigations, correlate Kubernetes audits, CNI flow logs, workload labels, Node/VPC data, and timestamps.
 
-### 11.4. Public IP và địa chỉ dịch vụ
+### 11.4. Public IPs and Service Addresses
 
-Public IP cần có hồ sơ:
+Public IPs require documented records covering:
 
-- **RIR/ISP/provider assignment**, prefix và quyền/thời hạn sử dụng.
-- Dịch vụ/public endpoint, DNS/PTR, TLS/ingress owner.
-- Egress NAT, load balancer, BGP advertisement, DDoS protection status.
-- Ingress/egress policy, environment, kinh phí, trách nhiệm vận hành.
-- Ngày tái đánh giá, khả năng thu hồi hoặc đổi attachment.
+- **RIR/ISP/provider assignment**, prefix, and usage rights/duration.
+- Service/public endpoint, DNS/PTR, TLS/ingress owner.
+- Egress NAT, load balancer, BGP advertisement, and DDoS protection status.
+- Ingress/egress policy, environment, cost center, and operational responsibility.
+- Review date and ability to reclaim or reassign attachments.
 
-IP public đổi chủ/attachment nhưng DNS, allowlist và đối tác chưa cập nhật có thể gây rủi ro. Không quảng bá BGP một prefix không thuộc quyền kiểm soát hoặc không được phép của tổ chức.
+Changing public IP ownership/attachment before DNS, allowlists, and partners are updated creates risk. Never advertise via BGP a prefix outside the organization's control or authorization.
 
-## 12. Nguồn dữ liệu có thẩm quyền và workflow cấp phát
+## 12. Authoritative Data Sources and Allocation Workflows
 
-### 12.1. Phân biệt source of truth và observed state
+### 12.1. Distinguishing Source of Truth from Observed State
 
-**Source of truth (SoT)** ghi điều **dự kiến/được phê duyệt**, ví dụ prefix Prod-App cấp cho account A với owner Team Platform. **Observed state** là những gì runtime thực sự ghi nhận: DHCP leases, cloud interfaces, DNS, route tables hoặc devices.
+The **Source of Truth (SoT)** records what is **intended/approved**—for example, the Prod-App prefix allocated to account A owned by Team Platform. **Observed state** is what runtime actually reports: DHCP leases, cloud interfaces, DNS, route tables, or devices.
 
-Nếu dữ liệu khác nhau, tạo **drift event** với owner để điều tra. Không tự quyết một bên đúng và xóa bên còn lại khi chưa xét thời gian/scope.
+If data diverges, generate a **drift event** with the owner to investigate. Do not arbitrarily declare one side right and delete the other without evaluating timestamps and scope.
 
-| Loại dữ liệu | Nơi có thẩm quyền thường gặp | Đối soát với |
+| Data Type | Common Authoritative Location | Reconciled Against |
 | --- | --- | --- |
-| Danh mục subnet/prefix dự kiến | IPAM có phê duyệt | Router/cloud VPC/VNet, IaC |
-| DHCP pool/reservation dự kiến | IPAM/DDI hoặc DHCP management | DHCP server config và lease logs |
-| IP gắn vào cloud NIC | Cloud control plane | IPAM, CMDB, IaC |
-| DNS zone/record thực tế | Authoritative DNS server/provider | IPAM/DDI, workload config |
-| Router/route/VRF hiện hành | Thiết bị hoặc network controller | IPAM prefix và network design |
-| Host/service identity | CMDB, platform/Kubernetes identity | IP assignment theo thời gian |
+| Intended subnet/prefix catalog | Approved IPAM | Router/cloud VPC/VNet, IaC |
+| Intended DHCP pools/reservations | IPAM/DDI or DHCP management | DHCP server config and lease logs |
+| IPs attached to cloud NICs | Cloud control plane | IPAM, CMDB, IaC |
+| Live DNS zones/records | Authoritative DNS server/provider | IPAM/DDI, workload config |
+| Active routers/routes/VRFs | Devices or network controller | IPAM prefixes and network design |
+| Host/service identity | CMDB, platform/Kubernetes identity | Time-bounded IP assignments |
 
-### 12.2. Cấp phát atomic thay vì đọc-rồi-ghi
+### 12.2. Atomic Allocation Instead of Read-Then-Write
 
-Hai request song song đều có thể thấy **10.42.10.21 AVAILABLE**. Nếu cùng ghi, xảy ra **double allocation**.
+Two concurrent requests can both see **10.42.10.21 AVAILABLE**. If both write, **double allocation** occurs.
 
 ~~~mermaid
 sequenceDiagram
@@ -454,22 +454,22 @@ sequenceDiagram
     DB->>DB: Lock/validate uniqueness + reserve IP
     DB-->>A: 10.42.10.21 RESERVED
     B->>DB: Allocate next free IP (transaction)
-    DB->>DB: Chọn IP còn trống khác
+    DB->>DB: Pick another free IP
     DB-->>B: 10.42.10.22 RESERVED
 ~~~
 
-Sơ đồ chỉ minh họa. Sản phẩm có thể dùng transaction isolation, advisory lock, optimistic concurrency hoặc allocation API. Các bất biến quan trọng:
+This diagram is illustrative. Products may use transaction isolation, advisory locks, optimistic concurrency, or allocation APIs. Key invariants:
 
-1. Một địa chỉ có tối đa **một allocation active trong cùng routing domain và khoảng hiệu lực**, trừ mô hình VIP/anycast chia sẻ IP có owner rõ.
-2. Prefix allocations không chồng lấn ngoài quan hệ parent-child/VRF đã được phê duyệt.
-3. Request có **idempotency key/workflow ID** để retry không cấp thêm IP ngoài ý định.
-4. Nếu DNS/DHCP/cloud provisioning lỗi một phần, lưu trạng thái pending/failed và điều phối retry/reconciliation/compensating action, không báo hoàn tất giả.
-5. Có audit log, quyền ghi hẹp và khả năng hủy reservation/rollback.
+1. An address has at most **one active allocation within the same routing domain and validity window**, except for VIP/anycast models sharing an IP with clear ownership.
+2. Prefix allocations must not overlap outside approved parent-child/VRF relationships.
+3. Requests include an **idempotency key/workflow ID** so retries do not allocate extra IPs unintentionally.
+4. If DNS/DHCP/cloud provisioning partially fails, store a pending/failed state and trigger retry/reconciliation/compensating actions rather than reporting false completion.
+5. Enforce audit logging, narrow write permissions, and reservation cancellation/rollback.
 
-### 12.3. Schema minh họa cho allocation
+### 12.3. Illustrative Allocation Schema
 
 ~~~yaml
-# Mô hình để học, không phải schema tiêu chuẩn của một công cụ.
+# Learning model, not a standard schema of a specific tool.
 allocation_id: alloc-001
 tenant: corp
 routing_domain: vrf-prod
@@ -487,11 +487,11 @@ created_at: "2026-01-10T09:00:00Z"
 review_at: "2026-04-10T09:00:00Z"
 ~~~
 
-Trường **routing_domain** cần định danh miền định tuyến thực; có thể phải dùng **tenant ID + VRF ID + site/region** nếu tên VRF không duy nhất toàn tổ chức. Không suy rằng hai cloud account có cùng tên “vrf-prod” thì dùng chung một miền định tuyến.
+The **routing_domain** field must identify the actual routing domain; **tenant ID + VRF ID + site/region** may be needed if VRF names are not globally unique. Never assume two cloud accounts sharing the name "vrf-prod" share a routing domain.
 
-## 13. Thực hành Python offline: phát hiện CIDR chồng lấn
+## 13. Offline Python Lab: Detecting Overlapping CIDRs
 
-Bài lab dùng **ipaddress** của Python chuẩn. Dữ liệu có sẵn ngay trong chương trình, **không kết nối mạng, không quét host, không thay cấu hình**. Mục tiêu là tìm xung đột **leaf allocations trong cùng routing domain**, phân biệt với dải trùng ở VRF độc lập.
+This lab uses Python's standard **ipaddress** module. All data is embedded directly in the script—**no network connections, no host scanning, no configuration changes**. The goal is to find conflicts among **leaf allocations within the same routing domain**, distinguishing them from identical ranges in independent VRFs.
 
 ~~~python
 from dataclasses import dataclass
@@ -508,7 +508,7 @@ class Allocation:
     prefix: str
 
     def network(self) -> IPNetwork:
-        # strict=True phát hiện địa chỉ chưa căn đúng network boundary.
+        # strict=True catches addresses not aligned to network boundaries.
         return ip_network(self.prefix, strict=True)
 
 
@@ -524,7 +524,7 @@ allocations = [
 
 
 def conflicts(items: list[Allocation]) -> list[tuple[str, str]]:
-    # Chỉ kiểm tra leaf allocations; không đưa parent prefixes vào danh sách.
+    # Check leaf allocations only; do not include parent prefixes in the list.
     found: list[tuple[str, str]] = []
     for i, left in enumerate(items):
         for right in items[i + 1:]:
@@ -542,82 +542,82 @@ for a, b in conflicts(allocations):
 assert conflicts(allocations) == [("prod-web", "prod-shadow")]
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 CONFLICT: prod-web overlaps prod-shadow
 ~~~
 
-**Giải thích:** **10.42.10.0/26** và **10.42.10.32/27** có phần chung, lại cùng **vrf-prod** nên cần điều tra cấp trùng. Dải **10.42.10.0/24** của **vrf-dev** trùng về mặt số học với Prod nhưng nằm trong routing domain độc lập giả định: chưa phải xung đột nếu hai miền không có peering/route leaking hoặc đường đi bất ngờ. Hai prefix IPv6 không chồng nhau.
+**Explanation:** **10.42.10.0/26** and **10.42.10.32/27** share addresses and belong to the same **vrf-prod**, requiring duplicate-allocation investigation. **10.42.10.0/24** in **vrf-dev** numerically overlaps Prod, but sits in a presumed independent routing domain: not yet a conflict provided the two domains have no peering, route leaking, or unexpected path. The two IPv6 prefixes do not overlap.
 
-### 13.1. Giới hạn của ví dụ
+### 13.1. Limitations of the Example
 
-- Chỉ kiểm tra **leaf allocations**. Parent chứa child có chủ đích không phải lỗi; cần metadata loại bản ghi.
-- Không xem route leaking, VPC peering, IPsec VPN, NAT, identity, thời gian hiệu lực hay quyền firewall.
-- Không đọc DHCP/DNS/cloud, không xác nhận IP thật đang hoạt động hoặc các trường hợp chia sẻ VIP/anycast có chủ đích.
-- Thuật toán so từng cặp có độ phức tạp O(n²), chỉ thích hợp lab nhỏ; production cần index/constraint/transaction.
-- **Không chạy** như công cụ tự sửa IPAM production; nó chỉ báo cáo dữ liệu mô phỏng.
+- Checks **leaf allocations** only. An intentional parent containing a child is not an error; record-type metadata is needed.
+- Does not model route leaking, VPC peering, IPsec VPN, NAT, identity, validity windows, or firewall permissions.
+- Does not query DHCP/DNS/cloud, verify live active IPs, or handle intentional VIP/anycast sharing.
+- Pairwise comparison has O(n²) complexity, suitable only for small labs; production requires indexes, constraints, and transactions.
+- **Do not run** as an automated production IPAM remediation tool; it only reports on simulated data.
 
-### 13.2. Bài tập mở rộng
+### 13.2. Extension Exercises
 
-1. Thêm một allocation **10.42.10.128/27** với owner khác vào vrf-prod và dự đoán kết quả.
-2. Thêm parent **10.42.10.0/24** và giải thích cách phân biệt parent-child hợp lệ với overlap ngang cấp.
-3. Thêm trường **tenant/site**; định nghĩa khi nào hai object cùng routing domain.
-4. Thêm trạng thái **retired** và **valid_from/valid_to** để kiểm tra tái sử dụng sau khi hết hiệu lực.
-5. Thêm IPv6 **2001:db8:1000:10::/63** rồi giải thích ý nghĩa network boundary và strict=True.
+1. Add an allocation **10.42.10.128/27** with a different owner in vrf-prod and predict the output.
+2. Add parent **10.42.10.0/24** and explain how to distinguish valid parent-child hierarchy from peer overlap.
+3. Add **tenant/site** fields; define when two objects share the same routing domain.
+4. Add **retired** status and **valid_from/valid_to** to check reuse after expiration.
+5. Add IPv6 **2001:db8:1000:10::/63** and explain network boundaries and `strict=True`.
 
-## 14. Case study: VPN nối chi nhánh làm lộ xung đột địa chỉ
+## 14. Case Study: Branch VPN Exposes Address Conflict
 
-**Bối cảnh giả định:** Data center dùng **10.42.0.0/16**; chi nhánh đã dùng **10.42.20.0/24** để cấp DHCP nhiều năm. Hai mạng cô lập hoạt động bình thường. Sau khi thiết lập **site-to-site IPsec VPN**, các đích ở dải trùng có hành vi định tuyến không mong muốn.
+**Hypothetical scenario:** the data center uses **10.42.0.0/16**; a branch office has used **10.42.20.0/24** for DHCP for years. While isolated, both networks operate normally. After establishing a **site-to-site IPsec VPN**, destinations in the overlapping range exhibit unexpected routing behavior.
 
-### 14.1. Dấu hiệu
+### 14.1. Symptoms
 
-- Một số dịch vụ ở data center không truy cập được từ chi nhánh sau khi bật VPN.
-- DHCP chi nhánh vẫn cấp lease bình thường, nên lỗi không nhất thiết ở DHCP.
-- Routes, traffic selectors hoặc địa chỉ on-link ở chi nhánh xung đột với đích cần qua tunnel.
-- DNS trả IP của data center, nhưng client xem đích thuộc subnet cục bộ.
+- Certain data center services become unreachable from the branch after bringing up the VPN.
+- Branch DHCP still issues leases normally, so the fault is not necessarily DHCP.
+- Branch routes, traffic selectors, or on-link addresses conflict with destinations meant to traverse the tunnel.
+- DNS returns the data center IP, yet the client treats the destination as belonging to its local subnet.
 
 ~~~text
 Data center:
   Prefix:       10.42.0.0/16
   Service IP:   10.42.20.50
 
-Chi nhánh:
-  Subnet DHCP:  10.42.20.0/24
+Branch:
+  DHCP subnet:  10.42.20.0/24
   Client:       10.42.20.100/24
   Gateway:      10.42.20.1
 
-Đích 10.42.20.50 nằm ngay trong subnet 10.42.20.0/24.
-Client chi nhánh có thể ARP on-link thay vì đi qua VPN.
+Destination 10.42.20.50 lies directly inside subnet 10.42.20.0/24.
+Branch client may ARP on-link instead of routing over the VPN.
 ~~~
 
-Đây là **lỗi quy hoạch địa chỉ**; chỉ mở firewall ALLOW rộng hơn không giải quyết quyết định “on-link” của client.
+This is an **address-planning flaw**; merely widening firewall ALLOW rules will not change the client's "on-link" decision.
 
-### 14.2. Phương án và đánh đổi
+### 14.2. Options and Trade-Offs
 
-| Phương án | Điểm mạnh | Đánh đổi |
+| Option | Strengths | Trade-Offs |
 | --- | --- | --- |
-| **Renumber chi nhánh** sang prefix trống | Xử lý tận gốc, routing dễ quản lý | Phải đổi DHCP, DNS, ACL, printer/IoT, static IP, VPN |
-| **Renumber một phần data center** | Phù hợp khi chỉ ít host bị ảnh hưởng | Rủi ro service/DB và phụ thuộc cũ |
-| **NAT giữa hai miền** có mapping rõ | Có thể dùng tạm trong giai đoạn chuyển đổi | Khó giám sát, DNS, ACL, chiều về, troubleshooting |
-| **Service proxy/gateway** | Thu hẹp số endpoint cần kết nối | Thêm thành phần trung gian, auth và vận hành |
-| **Giữ cô lập** nếu không thật sự cần nối trực tiếp | Tránh route leaking | Có thể không đáp ứng nghiệp vụ |
+| **Renumber branch** to a free prefix | Root-cause fix, clean routing | Must update DHCP, DNS, ACLs, printers/IoT, static IPs, VPN |
+| **Partially renumber data center** | Suitable if only a few hosts are affected | Risk to services/DBs and legacy dependencies |
+| **NAT between both domains** with clear mapping | Usable temporarily during migration | Complicates monitoring, DNS, ACLs, return paths, troubleshooting |
+| **Service proxy/gateway** | Narrows the number of endpoints needing connectivity | Adds intermediary components, auth, and operational overhead |
+| **Keep isolated** if direct connection is not truly needed | Avoids route leaking | May not meet business requirements |
 
-### 14.3. Quy trình xử lý
+### 14.3. Remediation Process
 
-1. Tạm ngừng mở rộng peering/VPN và ghi lại prefix, owner, dịch vụ liên quan.
-2. Thu thập từ IPAM, DHCP, DNS, IPsec selectors và route tables trong phạm vi được phép.
-3. Xác định dịch vụ phải liên lạc, những thiết bị khó renumber, thời điểm chuyển đổi an toàn.
-4. Chọn phương án đã được phê duyệt, ưu tiên quy hoạch lại prefix nếu khả thi.
-5. Lập ma trận kiểm thử DNS, route, tunnel, TCP, đường trả về, firewall DENY/ALLOW và logs.
-6. Chuyển theo nhóm, đo kết quả, có rollback và cập nhật IPAM.
-7. Sau thay đổi, kiểm tra không còn overlap ngoài ý định trong các miền đang nối.
+1. Pause further peering/VPN expansion and document involved prefixes, owners, and services.
+2. Gather data from IPAM, DHCP, DNS, IPsec selectors, and route tables within authorized scope.
+3. Identify required services, hard-to-renumber devices, and safe cutover windows.
+4. Choose an approved approach, prioritizing prefix renumbering where feasible.
+5. Build a test matrix covering DNS, routing, tunnel, TCP, return paths, firewall DENY/ALLOW, and logs.
+6. Migrate in batches, measure outcomes, maintain rollback readiness, and update IPAM.
+7. Post-change, verify no unintended overlaps remain across connected domains.
 
-**Bài học:** Trước khi kết nối LAN, VPN, cloud peering hoặc SD-WAN, phải kiểm tra **địa chỉ của toàn bộ miền định tuyến sẽ kết nối**, không chỉ trong một văn phòng riêng.
+**Lesson learned:** Before connecting LANs, VPNs, cloud peerings, or SD-WAN, check the **addresses of all routing domains to be interconnected**, not just a single office in isolation.
 
-## 15. Giám sát drift và điều tra sự cố IPAM
+## 15. Drift Monitoring and IPAM Incident Investigation
 
-### 15.1. Reconciliation pipeline
+### 15.1. Reconciliation Pipeline
 
 ~~~mermaid
 flowchart TB
@@ -626,210 +626,210 @@ flowchart TB
     DNS["DNS A/AAAA/PTR"] --> N
     CLOUD["Cloud NIC / VPC / subnet inventory"] --> N
     ROUTE["Router/VRF route inventory"] --> N
-    N --> C{"Có mâu thuẫn không?"}
-    C -- "Không" --> H["Cập nhật last-verified timestamp"]
-    C -- "Có" --> T["Ticket + owner + evidence"]
-    T --> R["Xác minh trước khi sửa"]
-    R --> A["Approved change và readback"]
+    N --> C{"Any contradictions?"}
+    C -- "No" --> H["Update last-verified timestamp"]
+    C -- "Yes" --> T["Ticket + owner + evidence"]
+    T --> R["Verify before fixing"]
+    R --> A["Approved change and readback"]
 ~~~
 
-Nguồn quan sát có độ trễ và phạm vi khác nhau. Một lease vừa hết hạn có thể chưa biến mất khỏi hệ thống giám sát; một cloud NIC vừa bị xóa có thể còn nằm trong queue sự kiện. Cần có **grace period và phân loại độ tin cậy** để phân biệt dữ liệu stale với xung đột đã xác nhận.
+Observation sources vary in latency and coverage. A recently expired lease may linger in monitoring; a recently deleted cloud NIC may still sit in an event queue. Apply **grace periods and confidence tiers** to separate stale telemetry from confirmed conflicts.
 
-### 15.2. Các cảnh báo nên ưu tiên
+### 15.2. High-Priority Alerts
 
-| Tín hiệu | Nguyên nhân có thể | Bước xác minh |
+| Signal | Possible Cause | Verification Step |
 | --- | --- | --- |
-| **Duplicate IPv4/IPv6** cùng routing domain | Static trùng DHCP, automation race | Lease, host, switch/NAC, timestamp và owner |
-| **DHCP pool utilization cao** | Nhiều client, lease quá dài, exhaustion/abuse | Số lease, cấp/thu hồi, endpoint hợp lệ, capacity |
-| **Rogue DHCP offer** | Server lạ hoặc switch trust sai | DHCP snooping, MAC/interface, nguồn thật |
-| **Rogue IPv6 RA/prefix** | Router/host phát RA trái phép | Switch/RA logs, source, prefix, ND history |
-| **Unknown IP active** | Endpoint chưa đăng ký, IP đổi hoặc log lệch | CMDB, DHCP/NAC, cloud NIC và discovery được phép |
-| **DNS points to retired IP** | Quên record hoặc reuse sớm | Authoritative DNS, TTL, service owner và lịch sử |
-| **Prefix overlap trước peering/VPN** | Hai site/tenant thiếu kế hoạch chung | VRF, route domain, NAT design |
-| **IPAM API write bất thường** | Automation lỗi hoặc quyền bị lạm dụng | Audit log, identity, scope và change |
-| **IPv4 pool thấp, IPv6 /64 ít sử dụng** | Sai đơn vị so capacity hoặc quy hoạch lệch | Usable pool thực tế, per-family allocation goals |
-| **Public IP attachment đổi bất ngờ** | Migration, resource delete hoặc compromise | Provider audit, DNS, ingress, asset owner |
+| **Duplicate IPv4/IPv6** in same routing domain | Static colliding with DHCP, automation race | Leases, hosts, switch/NAC, timestamps, and owners |
+| **High DHCP pool utilization** | Many clients, long leases, exhaustion/abuse | Lease counts, allocation/reclamation rates, legitimate endpoints, capacity |
+| **Rogue DHCP offer** | Unknown server or wrong switch trust | DHCP snooping, MAC/interface, true source |
+| **Rogue IPv6 RA/prefix** | Unauthorized router/host sending RAs | Switch/RA logs, source, prefix, ND history |
+| **Unknown active IP** | Unregistered endpoint, IP change, or log lag | CMDB, DHCP/NAC, cloud NIC, and authorized discovery |
+| **DNS points to retired IP** | Forgotten record or premature reuse | Authoritative DNS, TTL, service owner, and history |
+| **Prefix overlap before peering/VPN** | Two sites/tenants lacked shared planning | VRF, route domain, NAT design |
+| **Unusual IPAM API writes** | Buggy automation or abused privileges | Audit logs, identity, scope, and changes |
+| **Low IPv4 pool, sparse IPv6 /64** | Wrong unit compared to capacity or skewed planning | Actual usable pool, per-family allocation goals |
+| **Unexpected public IP attachment change** | Migration, resource deletion, or compromise | Provider audit, DNS, ingress, asset owner |
 
-### 15.3. Quy trình xử lý duplicate IP
+### 15.3. Duplicate IP Handling Procedure
 
-1. **Khoanh phạm vi cấp phát** bị nghi, nếu có quyền và ít ảnh hưởng; không tắt DHCP toàn site chỉ vì một địa chỉ trùng.
-2. Xác nhận **routing domain, VLAN, prefix, timestamp** và địa chỉ thực sự có vấn đề.
-3. Đối chiếu DHCP lease/reservation, IPAM, switch MAC table, ARP/ND, NAC, cloud NIC, host logs.
-4. Kiểm tra có **VIP/anycast hoặc HA** cố ý dùng chung một IP không; tránh xử lý cấu hình hợp lệ như duplicate.
-5. Xác định thiết bị nào có quyền dùng IP và thực hiện thay đổi theo một người điều phối; tránh hai bên đồng thời đổi.
-6. Sửa scope/reservation/static assignment, kiểm tra **hết ARP/ND flapping** và ứng dụng phục hồi.
-7. Ghi root cause, change/ticket, owner và cập nhật IPAM trước khi khép sự cố.
+1. **Contain the suspected allocation scope** if authorized and low-impact; do not disable DHCP site-wide for one duplicate address.
+2. Confirm the **routing domain, VLAN, prefix, timestamp**, and exact affected address.
+3. Cross-check DHCP leases/reservations, IPAM, switch MAC tables, ARP/ND, NAC, cloud NICs, and host logs.
+4. Check whether **VIP/anycast or HA** intentionally shares the IP; avoid treating valid configurations as duplicates.
+5. Determine which device holds the right to the IP and execute changes under one coordinator so two sides do not edit simultaneously.
+6. Fix the scope/reservation/static assignment, verify **ARP/ND flapping stops**, and confirm application recovery.
+7. Document root cause, change/ticket, owner, and update IPAM before closing the incident.
 
-### 15.4. SIEM và mapping theo thời gian
+### 15.4. SIEM and Time-Based Mapping
 
-Một alert “10.42.10.55 truy cập địa chỉ quản trị lúc 09:15 UTC” cần được bổ sung theo thời điểm:
+An alert stating "10.42.10.55 accessed a management address at 09:15 UTC" must be enriched by timestamp:
 
 ~~~text
 Event time:          2026-01-10T09:15:00Z
 Observed source:     10.42.10.55:55000
 Routing domain:      vrf-users
 Sensor location:     firewall-branch-a (pre-NAT)
-DHCP at that time:   lease/client identifier trong khoảng hiệu lực
-NAC at that time:    device/identity/port hoặc Wi-Fi attachment
-Asset mapping:       owner/workload theo timestamp
-Security policy:     zone, rule ID và decision lúc xảy ra event
-Confidence:          dựa trên chất lượng các nguồn dữ liệu
+DHCP at that time:   lease/client identifier valid during window
+NAC at that time:    device/identity/port or Wi-Fi attachment
+Asset mapping:       owner/workload at timestamp
+Security policy:     zone, rule ID, and decision at event time
+Confidence:          based on quality of underlying sources
 ~~~
 
-Không lấy owner hiện tại của IP để áp cho tất cả các sự kiện lịch sử. **NAT source port, session ID, routing domain và timestamp** có thể là những trường bắt buộc để ghép log trong mạng chia sẻ địa chỉ.
+Do not apply an IP's current owner retroactively to all historical events. **NAT source port, session ID, routing domain, and timestamp** may all be mandatory to join logs across shared-address networks.
 
-## 16. IPAM theo nguyên tắc quyền tối thiểu và change control
+## 16. IPAM Under Least Privilege and Change Control
 
-### 16.1. Phân quyền theo chức năng
+### 16.1. Role-Based Access Control
 
-| Vai trò | Quyền hợp lý | Quyền nên hạn chế |
+| Role | Appropriate Permissions | Permissions to Restrict |
 | --- | --- | --- |
-| Network architect | Đề xuất CIDR/VRF, review overlap, sơ đồ phân đoạn | Ghi trực tiếp mọi subnet Prod không có approval |
-| IPAM operator | Cấp/thu hồi address từ các pool được giao | Sửa namespace/tenant khác, xem dữ liệu người dùng không cần |
-| DHCP/DNS operator | Quản lý scope/zone thuộc trách nhiệm | Cập nhật mọi DNS zone không giới hạn |
-| Application team | Yêu cầu IP, xem subnet/tài nguyên mình sở hữu | Sửa gateway, route, VRF của team khác |
-| SOC/IR | Đọc mapping, lịch sử và audit phục vụ điều tra | Cấp/xóa IP ngoài nhiệm vụ |
-| Automation account | API scope hẹp cho hành động được phê duyệt | Full admin token tồn tại lâu và không audit |
-| Auditor | Read-only lịch sử, approval, drift, validation | Thay đổi đối tượng đang vận hành |
+| Network architect | Propose CIDRs/VRFs, review overlaps, segmentation diagrams | Direct unapproved writes to all Prod subnets |
+| IPAM operator | Allocate/reclaim addresses from assigned pools | Editing other namespaces/tenants; viewing unneeded user data |
+| DHCP/DNS operator | Manage assigned scopes/zones | Unrestricted updates across all DNS zones |
+| Application team | Request IPs, view owned subnets/resources | Modifying other teams' gateways, routes, VRFs |
+| SOC/IR | Read mappings, history, and audits for investigation | Allocating/deleting IPs outside mission |
+| Automation account | Narrowly scoped API permissions for approved actions | Long-lived full-admin tokens without auditing |
+| Auditor | Read-only history, approvals, drift, validation | Modifying live operational objects |
 
-Áp dụng **MFA, RBAC/ABAC theo môi trường, token ngắn hạn, audit log và quản lý secrets**. Backup phải được bảo vệ và kiểm thử restore, tránh export IPAM làm lộ topology hoặc danh tính.
+Enforce **MFA, environment-scoped RBAC/ABAC, short-lived tokens, audit logging, and secrets management**. Protect backups and test restores; avoid IPAM exports that leak topology or identities.
 
-### 16.2. Mẫu hồ sơ thay đổi
+### 16.2. Sample Change Record
 
 ~~~text
 REQUEST / TICKET: CHG-001
 OWNER / APPROVER: team-platform / network-review
 SCOPE: environment=prod, vrf=vrf-prod, site=dc-a
 CURRENT: 10.42.10.64/26 assigned to application-zone
-PROPOSED: [mô tả thay đổi và tác động]
-PURPOSE: [nghiệp vụ + data flow + capacity]
+PROPOSED: [describe change and impact]
+PURPOSE: [business justification + data flow + capacity]
 VALIDATION: overlap, DHCP/DNS/route/security checks
 RISKS: duplicate assignment, DNS stale, ACL scope, IP reuse
-ROLLBACK: [phương án hoàn nguyên có thẩm quyền]
-READBACK: [đối chiếu deployed state + IPAM sau triển khai]
+ROLLBACK: [authorized reversion procedure]
+READBACK: [reconcile deployed state + IPAM post-deployment]
 ~~~
 
-Không coi script trả exit code 0 là hoàn tất nếu IPAM ghi ALLOCATED nhưng DHCP, DNS hoặc cloud provisioning vẫn lỗi. Kết quả phải được **readback** ở hệ thống thực thi và được đồng bộ ngược vào IPAM.
+Do not treat a script returning exit code 0 as complete if IPAM shows ALLOCATED while DHCP, DNS, or cloud provisioning failed. Outcomes must be **read back** from enforcing systems and synchronized back into IPAM.
 
-### 16.3. Các chỉ số vận hành
+### 16.3. Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **IPv4 usable pool utilization** | Phần địa chỉ cấp được thực sự đã chiếm, trừ excluded/provider-reserved |
-| **Free capacity theo site/zone** | Số địa chỉ/prefix phù hợp còn đủ cho mở rộng |
-| **Prefix fragmentation** | Khối trống có bị chia vụn làm khó cấp subnet lớn |
-| **Duplicate/overlap incidents** | Lỗi quy hoạch hoặc runtime cần điều tra |
-| **Stale DNS / stale asset mapping** | Bản ghi không khớp tài sản và thời điểm |
-| **IP reclaim cycle time** | Thời gian decommission đến khi tái sử dụng an toàn |
-| **Allocation lead time** | Thời gian xử lý yêu cầu đúng quy trình |
-| **Reconciliation drift rate** | Desired và observed có mâu thuẫn bao nhiêu theo tiêu chí rõ |
-| **Audit coverage** | Tỷ lệ thay đổi có owner, approval, readback |
+| **IPv4 usable pool utilization** | Share of truly allocatable addresses occupied, excluding excluded/provider-reserved IPs |
+| **Free capacity by site/zone** | Remaining suitable addresses/prefixes sufficient for growth |
+| **Prefix fragmentation** | Whether free blocks are fragmented, making large subnets hard to allocate |
+| **Duplicate/overlap incidents** | Planning or runtime faults requiring investigation |
+| **Stale DNS / stale asset mapping** | Records mismatched against assets and timestamps |
+| **IP reclaim cycle time** | Time from decommission to safe reuse |
+| **Allocation lead time** | Time to fulfill requests through proper workflow |
+| **Reconciliation drift rate** | Degree of divergence between desired and observed state per clear criteria |
+| **Audit coverage** | Percentage of changes with owner, approval, and readback |
 
-**Không dùng % địa chỉ IPv6 /64 đã dùng để đánh giá capacity như IPv4.** IPv6 có không gian rất lớn và nhiều địa chỉ trên một host; nên đánh giá **prefix allocation, định tuyến, khả năng quản trị và bảo mật**.
+**Do not use the percentage of IPv6 /64 addresses consumed to measure capacity like IPv4.** IPv6 has an immense address space and multiple addresses per host; evaluate **prefix allocation, routing, manageability, and security** instead.
 
-## 17. Ma trận kiểm thử IPAM trước khi triển khai
+## 17. Pre-Deployment IPAM Test Matrix
 
-| Test ID | Kịch bản | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| IPAM-01 | Cấp hai leaf subnet không chồng lấn cùng VRF | Chấp nhận, ghi owner/status |
-| IPAM-02 | Hai request đồng thời lấy một IP trong cùng VRF | Chỉ một allocation thành công, request còn lại retry/chọn IP khác |
-| IPAM-03 | Cấp một leaf subnet trùng subnet đã có | Conflict/deny hoặc workflow xem xét |
-| IPAM-04 | Parent /24 chứa các child /26 có chủ đích | Ghi hierarchy, không coi là cấp trùng ngang cấp |
-| IPAM-05 | Cùng CIDR thuộc hai VRF cô lập | Ghi khác routing domain; cảnh báo khi chuẩn bị kết nối |
-| IPAM-06 | Địa chỉ không căn network boundary | Lỗi hoặc chuẩn hóa với cảnh báo theo policy |
-| IPAM-07 | DHCP pool bao gồm static/reserved IP | Cảnh báo/từ chối pool definition |
-| IPAM-08 | DHCP lease hợp lệ được cấp | Có lease ID/timestamp, scope/owner khớp |
-| IPAM-09 | Rogue DHCP OFFER trên cổng không trust trong lab | Snooping/NAC cảnh báo hoặc chặn đúng policy |
-| IPAM-10 | IPv6 rogue RA trong lab | RA Guard/monitor hoạt động, không chặn router hợp lệ |
-| IPAM-11 | Xóa VM nhưng A/AAAA/PTR còn tồn tại | IP quarantine hoặc reconciliation ticket |
-| IPAM-12 | Cloud NIC đổi IP sau scale | Dữ liệu IPAM cập nhật từ API runtime sau độ trễ được phép |
-| IPAM-13 | SIEM join alert với DHCP/VPN lease lịch sử | Mapping theo timestamp/VRF, không gán owner hiện tại |
-| IPAM-14 | Thay subnet Prod mở rộng firewall allow sai | Policy diff và allow/deny regression test phát hiện |
-| IPAM-15 | Hai HA node có VIP dùng chung theo thiết kế | Có model ownership rõ, không xóa nhầm như duplicate |
-| IPAM-16 | Unauthorized write đến IPAM API | Bị từ chối và có audit |
-| IPAM-17 | Ghi IPAM thành công nhưng tạo DNS lỗi | Không báo provisioning hoàn tất, có error/rollback |
-| IPAM-18 | Reuse IP trước thời hạn quarantine | Bị ngăn trừ exception được duyệt |
-| IPAM-19 | Thêm VPN tới mạng trùng prefix | Có cảnh báo overlap trước khi cấu hình route |
-| IPAM-20 | Restore IPAM từ backup | Phục hồi history/owner và đối soát lại runtime |
+| IPAM-01 | Allocate two non-overlapping leaf subnets in same VRF | Accepted; owner/status recorded |
+| IPAM-02 | Two concurrent requests claim an IP in same VRF | Only one allocation succeeds; the other retries/selects another IP |
+| IPAM-03 | Allocate leaf subnet overlapping an existing subnet | Conflict/deny or review workflow triggered |
+| IPAM-04 | Parent /24 intentionally contains child /26s | Hierarchy recorded; not flagged as peer overlap |
+| IPAM-05 | Identical CIDR in two isolated VRFs | Recorded in distinct routing domains; warned before interconnection |
+| IPAM-06 | Address not aligned to network boundary | Error or normalized with warning per policy |
+| IPAM-07 | DHCP pool includes static/reserved IP | Pool definition warned/rejected |
+| IPAM-08 | Valid DHCP lease issued | Lease ID/timestamp recorded; scope/owner match |
+| IPAM-09 | Rogue DHCP OFFER on untrusted port in lab | Snooping/NAC alerts or blocks per policy |
+| IPAM-10 | IPv6 rogue RA in lab | RA Guard/monitoring triggers without blocking legitimate routers |
+| IPAM-11 | VM deleted while A/AAAA/PTR records remain | IP quarantined or reconciliation ticket opened |
+| IPAM-12 | Cloud NIC changes IP after scaling | IPAM updated from runtime API within allowed latency |
+| IPAM-13 | SIEM joins alert with historical DHCP/VPN lease | Mapped by timestamp/VRF, not current owner |
+| IPAM-14 | Prod subnet change over-broadens firewall allow rule | Policy diff and allow/deny regression test catch it |
+| IPAM-15 | Two HA nodes intentionally share a VIP | Clear ownership model; not falsely deleted as duplicate |
+| IPAM-16 | Unauthorized write to IPAM API | Denied and audited |
+| IPAM-17 | IPAM write succeeds but DNS creation fails | Provisioning not marked complete; error/rollback triggered |
+| IPAM-18 | Reuse IP prior to quarantine expiry | Blocked unless an approved exception exists |
+| IPAM-19 | Add VPN to network with overlapping prefix | Overlap warning raised before route configuration |
+| IPAM-20 | Restore IPAM from backup | History/owners recovered and reconciled against runtime |
 
-### 17.1. Ba mức kiểm chứng
+### 17.1. Three Verification Levels
 
-1. **Static validation:** CIDR đúng, không chồng lấn ngoài ý định, đúng owner/site/VRF, pool hợp lệ, thay đổi được phê duyệt.
-2. **Runtime readback:** DHCP/DNS/cloud/route và IPAM đã đồng bộ theo mô hình.
-3. **End-to-end network tests:** Traffic hợp lệ được ALLOW, luồng trái quyền bị DENY; xác minh DNS và ứng dụng trong phạm vi kiểm thử.
+1. **Static validation:** valid CIDR, no unintended overlaps, accurate owner/site/VRF, valid pools, approved changes.
+2. **Runtime readback:** DHCP/DNS/cloud/routes and IPAM match the model.
+3. **End-to-end network tests:** legitimate traffic is ALLOWED, unauthorized flows are DENIED; DNS and applications verified within test scope.
 
-Không phải lần cấp IP nào cũng cần scan host. Với mạng lab hoặc production, mọi phép thử active phải có **ủy quyền và phạm vi**; nên bắt đầu từ API read-only và log khi đủ bằng chứng.
+Not every IP allocation requires host scanning. In lab or production networks, any active test requires **authorization and scope**; start with read-only APIs and logs whenever sufficient.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “IPAM là DHCP server.” | IPAM quản lý quy hoạch/owner/trạng thái; DHCP cấp lease theo scope và policy. |
-| “Có IP trong IPAM nghĩa là máy online.” | IPAM có reserved, allocated, retired; cần observed state và timestamp. |
-| “DNS record chứng minh IP thuộc ứng dụng hiện tại.” | Record có thể stale, TTL còn giữ IP cũ hoặc IP đã đổi chủ. |
-| “/24 IPv4 luôn có 254 IP cấp được trên mọi cloud.” | Provider có thể reserved thêm địa chỉ; /31 và /32 có ngữ nghĩa riêng. |
-| “Private IPv4 không thể trùng.” | Các mạng đối tác/chi nhánh/cloud có thể chọn cùng dải. |
-| “Hai VRF trùng CIDR chắc chắn là lỗi.” | Có thể hợp lệ khi cách ly thực sự; phải xét route leaking và NAT/peering. |
-| “IPv6 /64 nên chia thành nhiều /120 như IPv4.” | /64 phổ biến cho SLAAC; cách quản lý prefix khác IPv4. |
-| “DHCPv6 cấp default gateway giống DHCPv4.” | IPv6 thường dùng RA để học default router. |
-| “IP/MAC là định danh người dùng không thể giả.” | DHCP, NAT, MAC randomization và spoofing đòi hỏi identity/session log. |
-| “Đổi IP trong IPAM là DNS/firewall tự cập nhật.” | Chỉ đúng nếu workflow tích hợp thực sự chạy và readback PASS. |
-| “Hai node HA dùng một IP chắc chắn bị duplicate.” | VIP/anycast có thể hợp lệ với owner/role/logic phù hợp. |
-| “Không ping được nghĩa là địa chỉ trống.” | ICMP có thể bị chặn hoặc host tắt tạm, IP vẫn được cấp. |
-| “API cấp IP không thể race.” | Thiếu transaction/idempotency có thể double allocate. |
-| “Cùng dải /16 có thể gộp thành một firewall allow.” | Có thể vô tình mở quyền xuyên Dev/Prod/Management. |
-| “Xóa VM xong có thể xóa luôn history.” | Cần dọn DNS/DHCP/ACL, cooldown và lưu audit. |
+| "IPAM is a DHCP server." | IPAM manages planning/owners/states; DHCP issues leases per scope and policy. |
+| "An IP in IPAM means the machine is online." | IPAM tracks reserved, allocated, retired states; observed state and timestamps are needed. |
+| "A DNS record proves the IP belongs to the current app." | Records can be stale, TTLs can cache old IPs, or ownership may have changed. |
+| "An IPv4 /24 always yields 254 allocatable IPs on every cloud." | Providers reserve extra addresses; /31 and /32 have distinct semantics. |
+| "Private IPv4 addresses cannot overlap." | Partner, branch, and cloud networks often pick identical ranges. |
+| "Two VRFs sharing a CIDR is definitely an error." | Can be valid under true isolation; check route leaking and NAT/peering. |
+| "IPv6 /64s should be carved into /120s like IPv4." | /64 is standard for SLAAC; prefix management differs from IPv4. |
+| "DHCPv6 supplies default gateways like DHCPv4." | IPv6 typically uses RA to learn default routers. |
+| "IP/MAC is an unforgeable user identity." | DHCP, NAT, MAC randomization, and spoofing require identity/session logs. |
+| "Changing an IP in IPAM automatically updates DNS/firewalls." | True only if integrated workflows actually execute and readback PASSES. |
+| "Two HA nodes sharing an IP is definitely a duplicate." | VIP/anycast can be valid with proper owner/role/logic. |
+| "No ping response means the address is free." | ICMP may be blocked or host temporarily off while the IP remains allocated. |
+| "IP allocation APIs cannot race." | Missing transactions/idempotency can cause double allocation. |
+| "A /16 range can be grouped into one firewall allow rule." | May inadvertently open access across Dev/Prod/Management. |
+| "Deleting a VM means history can be deleted too." | Must clean DNS/DHCP/ACLs, enforce cooldown, and retain audit logs. |
 
-## 19. Câu hỏi tự kiểm tra và bài tập thiết kế
+## 19. Self-Check Questions and Design Exercises
 
-1. **IPAM quản lý những đối tượng gì?** Prefix/subnet/IP, owner, site/VRF/zone, trạng thái, lịch sử và liên kết DHCP/DNS/asset.
-2. **DDI là viết tắt của gì?** DNS, DHCP, IP Address Management.
-3. **Một /26 IPv4 có bao nhiêu địa chỉ?** 64 địa chỉ; số host dùng được phụ thuộc ngữ cảnh và quy tắc nền tảng.
-4. **Vì sao một /24 cloud không nhất thiết có 254 IP cấp được?** Provider có thể giữ thêm địa chỉ và áp hạn chế.
-5. **Vì sao routing domain cần nằm trong khóa IPAM?** Để phân biệt private CIDR giống nhau ở các VRF/tenant độc lập.
-6. **DHCP lease khác reservation?** Lease là trạng thái cấp IP có thời hạn; reservation là chính sách/dự định giữ địa chỉ cho đối tượng.
-7. **DHCPv6 có cấp default router giống DHCPv4 không?** Không; router mặc định IPv6 thường được học từ RA.
-8. **Một thiết bị có thể có nhiều IPv6 không?** Có, ví dụ link-local, global ổn định và temporary/privacy addresses.
-9. **Rủi ro reuse IP quá sớm?** DNS/ACL/client cache cũ có thể trỏ nhầm sang thiết bị mới.
-10. **IPAM giúp xử lý IDS/IPS alert như thế nào?** Enrich mapping theo timestamp, zone/VRF, owner và DHCP/NAT/NAC logs.
-11. **Parent /24 chứa child /26 khi nào bình thường?** Khi đó là quan hệ hierarchy có owner/loại đối tượng rõ.
-12. **Vì sao API trả 200 OK chưa đủ xác nhận provisioning?** DHCP/DNS/cloud có thể chưa triển khai; cần runtime readback.
+1. **What objects does IPAM manage?** Prefixes/subnets/IPs, owners, sites/VRFs/zones, statuses, history, and DHCP/DNS/asset linkages.
+2. **What does DDI stand for?** DNS, DHCP, IP Address Management.
+3. **How many addresses are in an IPv4 /26?** 64 addresses; usable host count depends on context and platform rules.
+4. **Why doesn't a cloud /24 necessarily offer 254 allocatable IPs?** Providers reserve extra addresses and impose constraints.
+5. **Why must routing domain be part of the IPAM key?** To distinguish identical private CIDRs across independent VRFs/tenants.
+6. **How does a DHCP lease differ from a reservation?** A lease is a time-bounded allocation state; a reservation is a policy/intent holding an address for an entity.
+7. **Does DHCPv6 provide a default router like DHCPv4?** No; IPv6 default routers are typically learned from RA.
+8. **Can a device hold multiple IPv6 addresses?** Yes, e.g., link-local, stable global, and temporary/privacy addresses.
+9. **What is the risk of reusing an IP too early?** Stale DNS/ACL/client caches may misdirect traffic to the new device.
+10. **How does IPAM assist IDS/IPS alert triage?** Enriches mappings by timestamp, zone/VRF, owner, and DHCP/NAT/NAC logs.
+11. **When is a parent /24 containing child /26s normal?** When it is a hierarchical relationship with clear owners and object types.
+12. **Why isn't an API 200 OK sufficient to confirm provisioning?** DHCP/DNS/cloud may not yet be applied; runtime readback is required.
 
-### Bài tập cuối chương
+### Chapter Capstone Exercise
 
-Thiết kế địa chỉ cho tổ chức có văn phòng chính 300 endpoint, hai chi nhánh mỗi nơi 80 endpoint, Dev/Staging/Prod và mạng quản trị riêng. Hai VPC cloud phải nối on-prem qua VPN. Tổ chức dùng dual-stack IPv4/IPv6, Wi-Fi 802.1X, client VPN và DNS nội bộ.
+Design addressing for an organization with a 300-endpoint headquarters, two 80-endpoint branches, Dev/Staging/Prod, and a dedicated management network. Two cloud VPCs must connect to on-prem via VPN. The organization uses dual-stack IPv4/IPv6, 802.1X Wi-Fi, client VPN, and internal DNS.
 
-Hãy:
+Tasks:
 
-1. Vẽ cây IPAM theo **tenant/site/environment/VRF/security zone**, có owner và trạng thái.
-2. Đề xuất prefix IPv4 không overlap trong các miền phải kết nối, có khoảng tăng trưởng.
-3. Quy hoạch prefix IPv6 cho site và /64 cho các LAN SLAAC, phân biệt RA/DHCPv6.
-4. Lập ma trận DHCP pool/reservation, DNS A/AAAA/PTR, VLAN/NAC và firewall policy.
-5. Nêu cách xử lý khi một chi nhánh đang dùng CIDR trùng với một cloud network.
-6. Đề xuất cấp phát atomic, rollback khi DNS tạo thất bại và cooldown khi thu hồi.
-7. Lập ít nhất tám ca kiểm thử, gồm rogue DHCP, DNS stale, overlap, cloud reconciliation và Dev → Prod DENY.
+1. Draw an IPAM tree by **tenant/site/environment/VRF/security zone**, including owners and statuses.
+2. Propose non-overlapping IPv4 prefixes across all interconnected domains, with growth headroom.
+3. Plan IPv6 prefixes per site and /64s for SLAAC LANs, distinguishing RA and DHCPv6.
+4. Create a matrix for DHCP pools/reservations, DNS A/AAAA/PTR, VLAN/NAC, and firewall policies.
+5. Describe how to handle a branch currently using a CIDR that overlaps a cloud network.
+6. Propose atomic allocation, rollback on DNS creation failure, and reclamation cooldown.
+7. Write at least eight test cases, covering rogue DHCP, stale DNS, overlap, cloud reconciliation, and Dev → Prod DENY.
 
-**Gợi ý:** Mỗi subnet cần có **owner, route/VRF, DHCP/DNS policy, phân đoạn, quyền cấp phát và bằng chứng runtime**; chỉ tính tổng số địa chỉ là chưa đủ.
+**Hint:** Every subnet needs **an owner, route/VRF, DHCP/DNS policy, segmentation, allocation permissions, and runtime evidence**; counting total addresses alone is insufficient.
 
-## 20. Checklist review IP Address Management
+## 20. IP Address Management Review Checklist
 
-- [ ] Đã lập danh mục IPv4/IPv6 prefix, site, tenant, VRF, environment và owner?
-- [ ] Đã định nghĩa source of truth cho plan, DHCP leases, DNS và cloud IP?
-- [ ] Mọi subnet child cấp từ parent hợp lệ, không trùng leaf allocations?
-- [ ] Kiểm tra overlap trước VPN, peering, SD-WAN, DR và sáp nhập mạng?
-- [ ] Phân biệt IPv4 /31-/32, cloud-reserved IP và IPv6 /64/SLAAC?
-- [ ] DHCP pool không chứa static/reserved IP, có failover phù hợp?
-- [ ] Bảo vệ rogue DHCP/ARP/IPv6 RA tại switch/network phù hợp?
-- [ ] Có DNS A/AAAA/PTR, TTL, dynamic update và reconciliation record stale?
-- [ ] IPAM lưu status, owner, ticket, lease/validity và lịch sử thay đổi?
-- [ ] Đã có RBAC, MFA, audit, API scope và phân quyền Dev/Prod?
-- [ ] Provisioning có transaction/idempotency và xử lý lỗi từng phần?
-- [ ] Runtime readback kiểm tra DHCP/DNS/cloud/route/NAC/firewall sau thay đổi?
-- [ ] Có quarantine/cooldown trước khi tái sử dụng IP?
-- [ ] IDS/IPS/SIEM liên kết địa chỉ với routing domain/NAT và timestamp?
-- [ ] Public IP có owner, DNS/TLS, DDoS protection, ISP/provider reference?
-- [ ] Có báo cáo capacity, fragmentation, stale mapping và drift định kỳ?
-- [ ] Backup/restore được kiểm thử và runbook khôi phục IPAM/DDI?
-- [ ] Có ma trận ALLOW/DENY, rollback và owner cho các thay đổi nhạy cảm?
+- [ ] Inventoried IPv4/IPv6 prefixes, sites, tenants, VRFs, environments, and owners?
+- [ ] Defined sources of truth for plans, DHCP leases, DNS, and cloud IPs?
+- [ ] All child subnets carved from valid parents without overlapping leaf allocations?
+- [ ] Overlap checks performed prior to VPN, peering, SD-WAN, DR, and network mergers?
+- [ ] Distinguished IPv4 /31–/32, cloud-reserved IPs, and IPv6 /64/SLAAC?
+- [ ] DHCP pools exclude static/reserved IPs and have appropriate failover?
+- [ ] Rogue DHCP/ARP/IPv6 RA protections enforced on switches/networks as appropriate?
+- [ ] DNS A/AAAA/PTR, TTLs, dynamic updates, and stale-record reconciliation in place?
+- [ ] IPAM tracks status, owner, ticket, lease/validity, and change history?
+- [ ] RBAC, MFA, auditing, API scopes, and Dev/Prod separation enforced?
+- [ ] Provisioning supports transactions/idempotency and partial-failure handling?
+- [ ] Runtime readback verifies DHCP/DNS/cloud/routes/NAC/firewalls after changes?
+- [ ] Quarantine/cooldown enforced prior to IP reuse?
+- [ ] IDS/IPS/SIEM correlates addresses with routing domain/NAT and timestamps?
+- [ ] Public IPs have owners, DNS/TLS, DDoS protection, and ISP/provider references?
+- [ ] Periodic reporting on capacity, fragmentation, stale mappings, and drift?
+- [ ] Backup/restore tested with IPAM/DDI recovery runbooks?
+- [ ] ALLOW/DENY matrix, rollback, and owners established for sensitive changes?
 
-**Kết luận:** Quản lý địa chỉ IP an toàn không chỉ là tránh hết IP. Một IPAM hữu ích phải duy trì **mô hình nhất quán về prefix, routing domain, environment, owner và thời gian**, điều phối DHCP/DNS/cloud đúng mức, phát hiện sai lệch giữa kế hoạch và thực tế, đồng thời hỗ trợ kiểm soát truy cập và điều tra sự cố. **Đúng địa chỉ, đúng vùng tin cậy, đúng thời điểm và đúng quyền thay đổi** là những điều kiện cốt lõi để xây dựng mạng mở rộng được mà không làm suy yếu bảo mật.
+**Conclusion:** Secure IP address management is more than avoiding IP exhaustion. An effective IPAM must maintain a **consistent model of prefixes, routing domains, environments, owners, and timestamps**, coordinate DHCP/DNS/cloud properly, detect drift between plan and reality, and support access control and incident investigation. **Right address, right trust zone, right timestamp, and right change permissions** are the core prerequisites for building a scalable network without weakening security.

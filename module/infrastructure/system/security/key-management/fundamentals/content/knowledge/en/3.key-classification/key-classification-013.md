@@ -1,189 +1,189 @@
-# Master key
+# Master Key
 
-> **Chương:** Phân loại key  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — tìm hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; liên hệ mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+> **Chapter:** Key Classification  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — exploring the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **master key** là gì và nhận ra thuật ngữ này có thể mang nghĩa khác nhau tùy hệ thống.
-2. Phân biệt **master key**, **root key**, **key-encryption key (KEK)**, **data-encryption key (DEK)**, khóa ký số và khóa khôi phục.
-3. Mô tả cách master key tham gia **phân cấp khóa** và **envelope encryption** mà không trực tiếp mã hóa toàn bộ dữ liệu nghiệp vụ.
-4. Lựa chọn phạm vi master key, cơ chế bảo vệ KMS/HSM, phân quyền và kiểm toán theo mức độ rủi ro.
-5. Phân tích vòng đời master key, đặc biệt là **rotation**, **rewrap**, khôi phục khóa cũ, thu hồi quyền và hủy khóa.
-6. Nhận diện những sự cố có ảnh hưởng lớn như lộ master key, lạm dụng API unwrap, xóa nhầm khóa gốc hoặc phụ thuộc chéo giữa tenant/môi trường.
+1. Explain what a **master key** is and recognize that the term can carry different meanings depending on the system.
+2. Distinguish **master key**, **root key**, **key-encryption key (KEK)**, **data-encryption key (DEK)**, digital signing keys, and recovery keys.
+3. Describe how a master key participates in a **key hierarchy** and **envelope encryption** without directly encrypting all business data.
+4. Select master key scope, KMS/HSM protection mechanisms, authorization, and auditing based on risk level.
+5. Analyze the master key lifecycle, especially **rotation**, **rewrapping**, legacy key recovery, permission revocation, and key destruction.
+6. Recognize high-impact incidents such as master key compromise, unwrap API abuse, accidental root deletion, or cross-tenant/cross-environment dependencies.
 
-## 2. Master key là gì?
+## 2. What Is a Master Key?
 
-**Master key** (khóa chủ) là tên thường dùng cho một khóa **ở tầng cao trong một hệ thống phân cấp khóa**, được dùng để **bảo vệ, dẫn xuất hoặc quản lý các khóa ở tầng dưới**, thay vì trực tiếp xử lý mọi bản ghi dữ liệu.
+A **master key** is a commonly used name for a key **at a high tier within a key hierarchy**, used to **protect, derive, or manage lower-tier keys**, rather than directly processing every data record.
 
-Trong một hệ thống envelope encryption, khóa được ứng dụng gọi là *master key* có thể đóng vai trò **KEK**, bảo vệ nhiều DEK. Mỗi DEK lại mã hóa một object, một file, một nhóm bản ghi hoặc một vùng dữ liệu. Khi đó, master key là điểm kiểm soát quan trọng: mất nó hoặc mất quyền sử dụng nó có thể khiến nhiều DEK không thể giải bọc; lộ nó hoặc bị lạm dụng quyền giải bọc có thể khiến nhiều đối tượng dữ liệu bị ảnh hưởng.
+In an envelope encryption system, a key the application calls a *master key* may act as a **KEK**, protecting multiple DEKs. Each DEK in turn encrypts an object, file, batch of records, or data partition. Here, the master key is a critical control point: losing it or losing permission to use it can make many DEKs impossible to unwrap; exposing it or abusing unwrap permissions can affect numerous data objects.
 
-Tuy nhiên, **master key không phải một loại thuật toán mật mã được định nghĩa thống nhất trong mọi sản phẩm**. Tên gọi thay đổi theo bối cảnh:
+However, **master key is not a uniformly defined cryptographic algorithm type across all products**. Naming varies by context:
 
-- Trong ứng dụng, *application master key* có thể là KEK cấp cao bảo vệ các DEK.
-- Trong hệ thống KMS, một tài nguyên *master key* hoặc *KMS key* có thể đại diện cho cấu hình, chính sách, vật liệu khóa và các phiên bản được quản lý bởi dịch vụ. Các thuật ngữ sản phẩm có thể thay đổi theo nhà cung cấp.
-- Trong HSM, một khóa gốc của hệ thống phân cấp có thể bảo vệ những khóa nội bộ khác; cơ chế cụ thể phụ thuộc thiết bị và kiến trúc.
-- Trong mã hóa ổ đĩa, thuật ngữ *volume master key* có thể chỉ khóa bảo vệ khóa mã hóa volume; cấu trúc chi tiết phụ thuộc nền tảng.
-- Trong trình quản lý mật khẩu, *master password* là bí mật do người dùng cung cấp, **không tự động đồng nhất** với một master key ngẫu nhiên: hệ thống có thể dẫn xuất khóa từ mật khẩu bằng KDF phù hợp.
+- In applications, an *application master key* may be a high-tier KEK protecting DEKs.
+- In KMS platforms, a *master key* or *KMS key* resource may represent configuration, policies, key material, and service-managed versions. Product terminology varies by provider.
+- In HSMs, a hierarchy root key may protect other internal keys; exact mechanics depend on device and architecture.
+- In disk encryption, *volume master key* may refer to the key protecting volume encryption keys; exact structure depends on the platform.
+- In password managers, a *master password* is a user-supplied secret, **not automatically equivalent** to a random master key: the system may derive a key from that password via an appropriate KDF.
 
-Vì thế, khi đọc tài liệu hoặc API có chữ “master key”, cần luôn hỏi:
+Consequently, whenever reading documentation or APIs containing the phrase "master key," always ask:
 
-> **Khóa này nằm ở tầng nào, bảo vệ khóa nào, được dùng cho thao tác nào, do ai quản lý và bị lộ thì ảnh hưởng đến những dữ liệu nào?**
+> **Which tier does this key sit at, which keys does it protect, which operations is it used for, who manages it, and what data is impacted if it leaks?**
 
-### 2.1. Một ví dụ trực quan
+### 2.1. An Intuitive Example
 
-Giả sử dịch vụ đặt hàng có 10.000 file hóa đơn, mỗi file có một **DEK** riêng để mã hóa nội dung. Dịch vụ sử dụng một khóa KMS được tổ chức gọi là **master key của OrderService** để bọc các DEK.
+Suppose an order service stores 10,000 invoice files, each encrypted with its own dedicated **DEK**. The service uses a KMS key termed **OrderService master key** by the organization to wrap those DEKs.
 
-- File A mã hóa bằng DEK-A.
-- File B mã hóa bằng DEK-B.
-- Cả DEK-A và DEK-B đều được lưu **dưới dạng đã bọc** bằng khóa KMS của OrderService.
-- Database hoặc object storage lưu ciphertext, wrapped DEK và metadata; không lưu master key hay plaintext DEK.
-- Workload có quyền hợp lệ gọi KMS để giải bọc DEK khi cần đọc file.
+- File A is encrypted with DEK-A.
+- File B is encrypted with DEK-B.
+- Both DEK-A and DEK-B are stored **in wrapped form** under OrderService's KMS key.
+- The database or object storage stores ciphertexts, wrapped DEKs, and metadata; it stores neither the master key nor plaintext DEKs.
+- Authorized workloads call the KMS to unwrap DEKs when files must be read.
 
-Mô hình này tạo ra lợi ích: thay đổi cách bảo vệ các DEK có thể được quản lý tập trung, còn dữ liệu lớn được mã hóa bằng khóa đối xứng hiệu quả. Mặt khác, **master key bảo vệ nhiều DEK là tài sản có ảnh hưởng lớn**, vì vậy phải kiểm soát quyền dùng khóa, log, backup và khả năng khôi phục.
+This model brings clear advantages: changes to DEK protection can be managed centrally, while large payloads are encrypted using efficient symmetric keys. On the flip side, **a master key protecting many DEKs is a high-impact asset**, requiring strict control over key permissions, logs, backups, and recoverability.
 
-## 3. Phân biệt các cấp và vai trò khóa
+## 3. Distinguishing Key Tiers and Roles
 
-Không được giả định rằng cứ gọi “master” thì đó là khóa cao nhất trong toàn bộ hạ tầng. Một hệ thống có thể có nhiều tầng khóa, mỗi tầng phục vụ mục đích và ranh giới quản trị khác nhau.
+Never assume anything named "master" is the highest key across an entire infrastructure. A system can have multiple key tiers, each serving distinct purposes and administrative boundaries.
 
-| Thuật ngữ | Vai trò điển hình | Ví dụ | Điều cần nhớ |
+| Term | Typical Role | Example | Key Point to Remember |
 | --- | --- | --- | --- |
-| **Root key / root of key hierarchy** | Khóa ở đỉnh một phân cấp cụ thể, dùng bảo vệ hoặc tạo khóa cấp dưới | Khóa nền của một HSM hoặc phân cấp nội bộ | Không phải mọi khóa ứng dụng gọi là “master” đều là root key vật lý |
-| **Master key** | Khóa cấp cao theo quy ước của sản phẩm/ứng dụng | Khóa KMS bảo vệ DEK của dịch vụ | Cần xác định chính xác scope và API cho phép |
-| **KEK (Key-Encryption Key)** | Bọc hoặc mở bọc một khóa khác | KEK bọc DEK | KEK là **vai trò sử dụng**; một master key có thể là KEK |
-| **DEK (Data-Encryption Key)** | Mã hóa và giải mã plaintext dữ liệu trực tiếp | DEK riêng cho file hóa đơn | Có thể xuất hiện dạng rõ trong bộ nhớ ứng dụng khi xử lý |
-| **Key-derivation key** | Đầu vào bí mật cho cơ chế dẫn xuất khóa | Khóa nền cho HKDF với domain separation | Chỉ sử dụng với KDF được thẩm định và ngữ cảnh tách biệt |
-| **Khóa ký riêng** | Tạo chữ ký số | Khóa ký bản phát hành ứng dụng | Không tự ý sử dụng cùng khóa cho cả ký và bọc DEK |
-| **Recovery key / recovery material** | Cho phép khôi phục quyền hoặc khả năng giải mã theo thiết kế | Thành phần khôi phục trong quy trình escrow | Không phải lúc nào cũng là bản sao plaintext master key |
+| **Root key / root of key hierarchy** | Key at the apex of a specific hierarchy, protecting or creating lower keys | Base key of an HSM or internal hierarchy | Not every key an app calls "master" is a physical root key |
+| **Master key** | High-tier key by product/application convention | KMS key protecting a service's DEKs | Identify exact scope and permitted APIs |
+| **KEK (Key-Encryption Key)** | Wraps or unwraps another key | KEK wrapping DEKs | KEK is a **usage role**; a master key may serve as a KEK |
+| **DEK (Data-Encryption Key)** | Directly encrypts and decrypts data plaintext | Dedicated DEK for an invoice file | May appear in plaintext inside application memory during processing |
+| **Key-derivation key** | Secret input to a key derivation mechanism | Base key for HKDF with domain separation | Use only with vetted KDFs and separated contexts |
+| **Private signing key** | Creates digital signatures | Software release signing key | Never arbitrarily share the same key for both signing and DEK wrapping |
+| **Recovery key / recovery material** | Restores access or decryption capability per design | Recovery component in an escrow procedure | Not always a plaintext copy of the master key |
 
-### 3.1. Master key, KEK và root key có thể trùng nhau không?
+### 3.1. Can Master Key, KEK, and Root Key Overlap?
 
-**Có thể trùng về chức năng trong một thiết kế**, nhưng không nên đồng nhất ba thuật ngữ khi chưa xem kiến trúc.
+**They can overlap functionally in a given design**, yet never conflate the three terms without reviewing the architecture.
 
-Ví dụ trong KMS do cloud quản lý, ứng dụng có thể chỉ nhìn thấy một tài nguyên khóa với tên `orders-prod-master`. Bên trong dịch vụ, nhà cung cấp có thể có các khóa nội bộ và cơ chế HSM để bảo vệ vật liệu khóa của tài nguyên đó. Vì vậy:
+For example, in a cloud-managed KMS, an application might see only a single key resource named `orders-prod-master`. Inside the service, the provider may maintain internal keys and HSM mechanisms protecting that resource's key material. Thus:
 
-- Ở **góc nhìn ứng dụng**, `orders-prod-master` có thể chính là KEK dùng để bọc DEK.
-- Ở **góc nhìn dịch vụ KMS**, tài nguyên khóa còn bao gồm policy, trạng thái, key material/version và metadata.
-- Ở **góc nhìn HSM**, khóa gốc bảo vệ các khóa nội bộ có thể là một đối tượng khác, không được ứng dụng trực tiếp quản lý.
+- From the **application's perspective**, `orders-prod-master` may simply be the KEK wrapping DEKs.
+- From the **KMS service's perspective**, the key resource also encompasses policies, status, key material/versions, and metadata.
+- From the **HSM's perspective**, the root key protecting internal keys may be an entirely separate object not directly managed by applications.
 
-Không suy luận “KMS key = root key của HSM” hoặc “master key = một byte array có thể export”. Các cơ chế này phụ thuộc kiến trúc và khả năng sản phẩm.
+Never conclude "KMS key = HSM root key" or "master key = an exportable byte array." These mechanisms depend on architecture and product capabilities.
 
-### 3.2. Master key thường **không** trực tiếp mã hóa toàn bộ dữ liệu
+### 3.2. A Master Key Typically Does **Not** Encrypt All Data Directly
 
-Về mặt toán học, một khóa đối xứng cấp cao có thể được dùng như khóa mã hóa dữ liệu nếu thuật toán cho phép. Tuy vậy, **thiết kế phân cấp khóa thường chủ động tách vai trò** để tránh dùng cùng một bí mật cho quá nhiều dữ liệu, quá nhiều thao tác và quá nhiều dịch vụ.
+Mathematically, a high-tier symmetric key could serve as a data encryption key if the algorithm allows it. Nevertheless, **key hierarchy designs intentionally separate roles** to avoid concentrating too much data, too many operations, and too many services onto one secret.
 
-Việc mã hóa file lớn bằng DEK có thể giúp:
+Encrypting large files with DEKs helps:
 
-1. Giới hạn phạm vi tác động khi chỉ một DEK bị lộ.
-2. Cho phép tạo và dùng DEK gần nơi xử lý dữ liệu, hạn chế round-trip KMS cho từng khối dữ liệu.
-3. Quản lý quyền, chủ sở hữu và lưu giữ theo đối tượng hoặc tenant.
-4. Thay lớp bảo vệ DEK khi KEK thay đổi mà không nhất thiết mã hóa lại toàn bộ file.
-5. Giữ master key trong ranh giới quản lý nghiêm ngặt, giảm nhu cầu đưa khóa cấp cao vào bộ nhớ ứng dụng.
+1. Limit blast radius when a single DEK leaks.
+2. Generate and apply DEKs close to data processing, reducing KMS round-trips per data block.
+3. Manage permissions, ownership, and retention per object or tenant.
+4. Change DEK protection when the KEK changes without necessarily re-encrypting every file.
+5. Keep the master key inside strict governance boundaries, reducing the need to load high-tier keys into application memory.
 
-Một **master key dùng để bọc DEK** và một **master key dùng để dẫn xuất khóa** là hai lựa chọn thiết kế khác nhau; không nên trộn lẫn API hoặc quy trình xoay vòng của chúng.
+A **master key used to wrap DEKs** and a **master key used to derive keys** are two distinct design choices; never mix their APIs or rotation workflows.
 
-## 4. Master key trong sơ đồ phân cấp khóa
+## 4. Master Keys in a Key Hierarchy Diagram
 
-Phân cấp khóa giúp tổ chức xác định **khóa nào bảo vệ khóa nào**, điểm nào chứa vật liệu khóa dạng rõ và khi khóa cấp trên gặp sự cố thì phần nào của hệ thống bị ảnh hưởng.
+Key hierarchies help organizations map **which key protects which key**, where plaintext key material resides, and which parts of the system are impacted if an upper-tier key suffers an incident.
 
 ```mermaid
 flowchart TD
-    ROOT["Ranh giới tin cậy của KMS/HSM<br/>khóa nội bộ và kiểm soát nền tảng"] --> KEK["Khóa KMS do ứng dụng gọi là Master Key<br/>vai trò KEK của OrderService"]
+    ROOT["KMS/HSM trust boundary<br/>internal keys and platform controls"] --> KEK["KMS key called Master Key by app<br/>KEK role for OrderService"]
     KEK --> W1["Wrapped DEK A"]
     KEK --> W2["Wrapped DEK B"]
     KEK --> W3["Wrapped DEK C"]
-    W1 -.-> DA["DEK A khi được giải bọc"]
-    W2 -.-> DB["DEK B khi được giải bọc"]
-    W3 -.-> DC["DEK C khi được giải bọc"]
-    DA --> CA["Ciphertext hóa đơn A"]
-    DB --> CB["Ciphertext hóa đơn B"]
-    DC --> CC["Ciphertext hóa đơn C"]
+    W1 -.-> DA["Unwrapped DEK A"]
+    W2 -.-> DB["Unwrapped DEK B"]
+    W3 -.-> DC["Unwrapped DEK C"]
+    DA --> CA["Invoice A ciphertext"]
+    DB --> CB["Invoice B ciphertext"]
+    DC --> CC["Invoice C ciphertext"]
 ```
 
-**Chú ý khi đọc sơ đồ:** các mũi tên thể hiện **quan hệ bảo vệ khóa và sử dụng khóa** ở mức khái niệm. Chúng không chứng minh một nhà cung cấp KMS triển khai chính xác cây vật liệu khóa vật lý như vậy. Trong thực tế, mỗi hệ thống có thể có thêm tầng wrapping, phiên bản khóa, khóa phục hồi hoặc kỹ thuật bảo vệ khác.
+**Note on reading the diagram:** arrows indicate conceptual **key-protection and key-usage relationships**. They do not prove a KMS provider implements that exact physical key-material tree. In practice, systems may incorporate additional wrapping layers, key versions, recovery keys, or other protections.
 
-### 4.1. Thiết kế master key theo phạm vi
+### 4.1. Scoping Master Keys
 
-Lựa chọn phạm vi một master key là quyết định quan trọng:
+Choosing a master key's scope is a major architectural decision:
 
-| Phạm vi master key | Ưu điểm | Rủi ro/đánh đổi |
+| Master Key Scope | Advantages | Risks / Trade-offs |
 | --- | --- | --- |
-| **Toàn tổ chức** | Ít khóa cấp cao, ít cấu hình | Một lỗi quyền/khóa ảnh hưởng rất rộng; khó tách trách nhiệm |
-| **Theo môi trường** | Tách dev/staging/prod | Nếu vẫn chung cho nhiều dịch vụ, mức ảnh hưởng còn lớn |
-| **Theo ứng dụng/hệ thống** | Dễ gắn owner, IAM và chính sách riêng | Tăng số khóa, phiên bản và lịch kiểm tra |
-| **Theo tenant** | Cô lập khách hàng và quy trình thu hồi theo tenant | Tốn tài nguyên quản lý; khó di chuyển/khôi phục hàng loạt nếu thiết kế kém |
-| **Theo mục đích/dữ liệu nhạy cảm** | Phân tách khóa thanh toán, định danh, log, backup | Cần inventory và kiểm soát phạm vi chặt chẽ |
+| **Organization-wide** | Few top-level keys, minimal configuration | One permission/key error has sweeping impact; hard to separate accountability |
+| **Per environment** | Isolates dev/staging/prod | If shared across many services, impact remains large |
+| **Per application / system** | Easy to bind owner, IAM, and dedicated policies | Increases key counts, versions, and audit schedules |
+| **Per tenant** | Customer isolation and per-tenant revocation workflows | Operational resource overhead; bulk migration/recovery harder if poorly designed |
+| **Per purpose / sensitive data class** | Separates payment, identity, log, and backup keys | Requires inventory and strict scope enforcement |
 
-Thông thường nên **tách khóa production khỏi môi trường thử nghiệm**, và tách các hệ thống có mức rủi ro khác nhau. Cần đánh giá liệu một master key chung cho nhiều tenant có làm tăng **blast radius** và rủi ro lạm dụng quyền hay không.
+Generally, **separate production keys from test environments**, and separate systems with different risk profiles. Evaluate whether sharing a master key across multiple tenants creates an unacceptable **blast radius** and privilege-abuse risk.
 
-Không có mô hình duy nhất phù hợp cho mọi hệ thống. Quyết định nên căn cứ vào mức độ nhạy cảm, yêu cầu cô lập dữ liệu, số lượng DEK, giới hạn/chi phí KMS, độ phức tạp vận hành và khả năng DR.
+No single model fits every system. Base decisions on sensitivity, data isolation requirements, DEK counts, KMS limits/costs, operational complexity, and DR readiness.
 
-### 4.2. Vì sao cần catalog các khóa cấp cao?
+### 4.2. Why Catalog High-Tier Keys?
 
-Với mỗi master key ứng dụng, một **key inventory** nên ghi:
+For each application master key, a **key inventory** should record:
 
-- Mã tham chiếu tài nguyên khóa (không chứa vật liệu bí mật), owner, ứng dụng và môi trường.
-- Mục đích sử dụng: wrap/unwrap, key derivation hoặc tác vụ khác được phê duyệt.
-- Phạm vi DEK/dữ liệu/tenant được bảo vệ, các dịch vụ được phép gọi.
-- Hệ thống KMS/HSM, vùng triển khai, loại khóa, thuộc tính export/import nếu liên quan.
-- Chính sách quyền sử dụng, phê duyệt thay đổi và giám sát.
-- Phiên bản/trạng thái khóa, lịch rotation, cách xử lý ciphertext hoặc wrapped DEK cũ.
-- Phụ thuộc backup, restore, thời gian lưu giữ và điều kiện hủy.
-- Runbook, hồ sơ phê duyệt, dấu vết kiểm toán và liên hệ khi có sự cố.
+- Key resource identifier (containing no secret material), owner, application, and environment.
+- Intended purpose: wrap/unwrap, key derivation, or other approved operations.
+- Scope of protected DEKs/data/tenants, and authorized calling services.
+- KMS/HSM platform, deployment region, key type, and export/import attributes if relevant.
+- Usage permission policies, change approvals, and monitoring.
+- Key version/status, rotation schedule, and handling of legacy ciphertexts or wrapped DEKs.
+- Backup/restore dependencies, retention periods, and destruction conditions.
+- Runbooks, approval records, audit trails, and incident contacts.
 
-**Không lưu raw master key, plaintext DEK, seed, secret hay credential trong inventory.**
+**Never store raw master keys, plaintext DEKs, seeds, secrets, or credentials inside an inventory.**
 
-## 5. Master key và envelope encryption
+## 5. Master Keys and Envelope Encryption
 
-**Envelope encryption** là cách thông dụng để dùng master key trong quản lý dữ liệu:
+**Envelope encryption** is the standard pattern for using master keys in data management:
 
-- Ứng dụng dùng một **DEK** để mã hóa dữ liệu.
-- KMS dùng master key/KEK để **bọc (wrap)** DEK.
-- Hệ thống lưu **ciphertext + wrapped DEK + metadata**.
-- Khi cần giải mã, workload hợp lệ gọi KMS để **mở bọc (unwrap)** DEK.
+- The application uses a **DEK** to encrypt data.
+- The KMS uses a master key/KEK to **wrap** the DEK.
+- The system stores **ciphertext + wrapped DEK + metadata**.
+- When decryption is needed, an authorized workload calls the KMS to **unwrap** the DEK.
 
-Một luồng điển hình:
+A typical sequence:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant APP as Workload được cấp quyền
-    participant KMS as KMS / khóa master (KEK)
-    participant DB as Data store
+    participant APP as Authorized Workload
+    participant KMS as KMS / Master Key (KEK)
+    participant DB as Data Store
 
-    APP->>KMS: Yêu cầu DEK hoặc data key (kèm ngữ cảnh)
-    KMS-->>APP: Plaintext DEK tạm thời + wrapped DEK
-    Note over APP: Dùng DEK và AEAD để mã hóa dữ liệu
-    APP->>DB: Lưu ciphertext, wrapped DEK, nonce/tag, metadata
+    APP->>KMS: Request DEK or data key (with context)
+    KMS-->>APP: Temporary plaintext DEK + wrapped DEK
+    Note over APP: Use DEK and AEAD to encrypt data
+    APP->>DB: Persist ciphertext, wrapped DEK, nonce/tag, metadata
 
-    Note over APP,DB: Khi đọc dữ liệu
-    APP->>DB: Lấy ciphertext và wrapped DEK
+    Note over APP,DB: When reading data
+    APP->>DB: Fetch ciphertext and wrapped DEK
     DB-->>APP: Ciphertext + metadata
-    APP->>KMS: Unwrap DEK theo quyền và ngữ cảnh
-    KMS-->>APP: DEK khi yêu cầu hợp lệ
-    Note over APP: Xác thực tag/AAD rồi giải mã
+    APP->>KMS: Unwrap DEK per permissions and context
+    KMS-->>APP: DEK when request is valid
+    Note over APP: Verify tag/AAD then decrypt
 ```
 
-Trong một số kiến trúc, plaintext DEK được tạo và giữ bên trong thành phần tin cậy khác, hoặc ứng dụng dùng KMS để mã hóa trực tiếp lượng dữ liệu nhỏ. Sơ đồ trên là **một lựa chọn phổ biến**, không phải giao diện bắt buộc của mọi KMS.
+In some architectures, plaintext DEKs are created and retained inside another trusted component, or the application uses KMS directly for small payloads. The diagram illustrates a **common choice**, not a mandatory interface across every KMS.
 
-### 5.1. Vì sao chỉ lưu wrapped DEK?
+### 5.1. Why Store Only Wrapped DEKs?
 
-Wrapped DEK là DEK đã được bảo vệ bằng KEK hoặc cơ chế tương đương. Việc lưu wrapped DEK cùng ciphertext thường là khả thi vì người đọc dữ liệu chưa thể giải mã nếu thiếu quyền/cơ chế mở bọc.
+A wrapped DEK is a DEK protected by a KEK or equivalent mechanism. Persisting the wrapped DEK alongside ciphertext is generally practical because someone reading data storage cannot decrypt without unwrapping permissions/mechanisms.
 
-Tuy nhiên, wrapped DEK **không có nghĩa dữ liệu an toàn trong mọi trường hợp**:
+However, a wrapped DEK **does not mean data is safe under every circumstance**:
 
-- Nếu một workload bị chiếm quyền và vẫn có quyền unwrap, kẻ tấn công có thể gọi KMS theo quyền đó.
-- Nếu chính sách khóa bị sửa để mở rộng quyền, nhiều object có thể bị giải mã.
-- Nếu ứng dụng từng ghi plaintext DEK vào log, việc lưu bản wrapped ở DB không loại bỏ rủi ro.
-- Nếu metadata định danh tenant/object bị thay mà không có kiểm tra toàn vẹn và authorization, hệ thống có thể trở thành đường giải mã chéo tenant.
+- If a workload is compromised and still holds unwrap permissions, an attacker can invoke KMS using those permissions.
+- If a key policy is altered to broaden access, many objects can be decrypted.
+- If the application previously logged plaintext DEKs, storing wrapped keys in the DB does not eliminate that exposure.
+- If tenant/object metadata can be modified without integrity verification and authorization, the system can become a cross-tenant decryption path.
 
-**Master key không xuất được** vẫn có thể bị lạm dụng như một **decryption/unwrap oracle**: attacker không cần trích xuất byte của master key nếu họ có thể yêu cầu dịch vụ dùng khóa để giải bọc DEK.
+A **non-exportable master key** can still be abused as a **decryption/unwrap oracle**: attackers need never extract master key bytes if they can trick or instruct the service into unwrapping DEKs.
 
-### 5.2. Metadata cần lưu
+### 5.2. Metadata That Must Be Stored
 
-Để hệ thống có thể đọc lại dữ liệu sau nhiều lần thay khóa, đối tượng mã hóa nên có các trường tương ứng:
+To ensure data remains readable across multiple key rotations, encrypted objects should store corresponding fields:
 
 ```json
 {
@@ -192,7 +192,7 @@ Tuy nhiên, wrapped DEK **không có nghĩa dữ liệu an toàn trong mọi tr�
   "objectId": "invoice-6028",
   "tenantId": "tenant-42",
   "kekReference": "kms://prod/billing/master-key",
-  "keyMaterialVersionRef": "<theo-kha-nang-cua-KMS>",
+  "keyMaterialVersionRef": "<per-KMS-capability>",
   "wrappedDek": "<base64-encrypted-dek>",
   "nonce": "<base64-nonce>",
   "ciphertextAndTag": "<base64-ciphertext-and-tag>",
@@ -200,345 +200,345 @@ Tuy nhiên, wrapped DEK **không có nghĩa dữ liệu an toàn trong mọi tr�
 }
 ```
 
-Các giá trị trên chỉ để minh họa; **không phải dữ liệu khóa thật**.
+These values are illustrative only; **none are real key material**.
 
-- `kekReference` phải xác định được khóa có khả năng giải bọc DEK tương ứng.
-- `keyMaterialVersionRef` chỉ cần nếu mô hình KMS yêu cầu hoặc cho phép lưu phiên bản chính xác; nhiều KMS tự quản lý phiên bản nội bộ. Không được tự đoán version từ alias.
-- `aadSchema` giúp tái tạo **chính xác byte AAD** dùng khi mã hóa dữ liệu.
-- `nonce` và `ciphertextAndTag` cần cho phép AEAD xác thực và giải mã.
-- `tenantId`, `objectId` không thay thế kiểm tra quyền; phải xác minh từ danh tính và nguồn dữ liệu tin cậy.
+- `kekReference` must resolve to a key capable of unwrapping the corresponding DEK.
+- `keyMaterialVersionRef` is required only if your KMS model mandates or supports persisting an exact version; many KMS systems manage internal versions transparently. Never guess versions from mutable aliases.
+- `aadSchema` enables reconstructing **the exact AAD bytes** used during data encryption.
+- `nonce` and `ciphertextAndTag` are required for AEAD authentication and decryption.
+- `tenantId` and `objectId` do not replace authorization checks; verify them against authenticated identity and trusted data sources.
 
-Tránh ghi tên khóa theo alias có thể chuyển trỏ rồi mặc định alias đó luôn tham chiếu cùng vật liệu khóa. Phải kiểm thử khả năng mở bọc khóa lịch sử theo đặc điểm dịch vụ KMS cụ thể.
+Avoid recording only a mutable alias and assuming that alias always points to the same key material. Test unwrapping historical keys against your specific KMS service characteristics.
 
-## 6. Master key dùng để dẫn xuất khóa: một mô hình khác
+## 6. Master Keys Used for Key Derivation: An Alternative Pattern
 
-Một số hệ thống dùng master key làm **key-derivation key** để dẫn xuất khóa cấp dưới theo các giá trị ngữ cảnh, ví dụ khóa theo tenant, dịch vụ hoặc phiên làm việc. Mô hình này **khác envelope encryption với DEK ngẫu nhiên được bọc**.
+Some systems use a master key as a **key-derivation key** to derive child keys from context values—such as per-tenant, per-service, or per-session keys. This pattern **differs from envelope encryption with wrapped random DEKs**.
 
-Một sơ đồ dẫn xuất khái niệm:
+Conceptual derivation flow:
 
 ```text
-master key ngẫu nhiên, được bảo vệ
+protected random master key
                  |
                  v
-          KDF chuẩn hóa
-    + tham số và ngữ cảnh phân tách
+         standardized KDF
+  + parameters and separated context
                  |
       +----------+----------+
       |                     |
       v                     v
- key tenant A          key tenant B
+tenant A key          tenant B key
       |                     |
       v                     v
- mục đích mã hóa      mục đích mã hóa
+encryption purpose    encryption purpose
 ```
 
-Với nguồn key material chất lượng phù hợp, một KDF được thẩm định như HKDF có thể được dùng **theo thiết kế đã đánh giá**. Các thành phần `salt` và `info`/context phải có ý nghĩa rõ ràng; cần **domain separation** để đầu ra dùng cho nhiều tenant/mục đích không vô tình trùng hoặc bị dùng chéo.
+With properly sourced high-entropy key material, a vetted KDF such as HKDF can be used **under an evaluated design**. `salt` and `info`/context components must carry clear semantics; **domain separation** is required so outputs across tenants/purposes never collide or overlap unintentionally.
 
-Các điều kiện quan trọng:
+Crucial conditions:
 
-1. Không tự “dẫn xuất” khóa bằng `hash(masterKey + tenantId)` rồi coi đó là cơ chế mật mã chuẩn.
-2. Không dùng lại cùng đầu ra dẫn xuất cho nhiều mục đích không tương thích (ví dụ vừa mã hóa vừa ký/MAC), trừ khi cấu trúc dẫn xuất có phân tách được thiết kế đúng.
-3. Không dùng một master password yếu trực tiếp làm đầu vào thay thế cho master key ngẫu nhiên. Nếu nguồn là mật khẩu, cần KDF dành cho mật khẩu và phân tích khả năng đoán ngoại tuyến.
-4. Phải lưu/khôi phục chính xác **phiên bản master key, tham số và context** cần để dẫn xuất lại khóa cũ.
-5. Nếu master key dẫn xuất bị lộ, attacker có thể tái tạo **nhiều khóa cấp dưới** theo phạm vi thuật toán cho phép; không thể khắc phục chỉ bằng thay alias hay quyền gọi KMS.
-6. Nếu master key chỉ tồn tại trong HSM có API derivation, việc dẫn xuất có thể thực hiện bên trong ranh giới HSM; không mặc định ứng dụng có quyền lấy raw master key.
+1. Never "derive" keys with `hash(masterKey + tenantId)` and treat it as a standard cryptographic scheme.
+2. Never reuse the same derived output across incompatible purposes (e.g., both encryption and signing/MAC), unless the derivation structure implements sound separation.
+3. Never substitute a weak master password directly for a random master key. If the source is a password, use a password-based KDF and analyze offline guessing resistance.
+4. Accurately persist/recover **the exact master key version, parameters, and context** needed to re-derive legacy keys.
+5. If a derivation master key leaks, an attacker can recompute **many child keys** within the algorithm's scope; changing aliases or KMS call permissions alone cannot fix that.
+6. If the master key lives inside an HSM with a derivation API, derivation can execute inside the HSM boundary; do not assume applications may retrieve the raw master key.
 
-**Khi nào nên dùng derivation?** Chỉ khi yêu cầu và giải pháp mật mã hỗ trợ rõ ràng, ví dụ phân cấp khóa theo ngữ cảnh và quy trình version hóa/rotation/khôi phục. Với ứng dụng phổ thông, mẫu **DEK ngẫu nhiên + KMS bảo vệ DEK** thường dễ lý giải, kiểm toán và giới hạn phạm vi ảnh hưởng hơn.
+**When should derivation be used?** Only when requirements and cryptographic engineering clearly support it, such as context-keyed hierarchies with defined versioning/rotation/recovery workflows. For mainstream applications, **random DEKs + KMS wrapping** are typically easier to reason about, audit, and bound in blast radius.
 
-## 7. Bảo vệ master key bằng KMS và HSM
+## 7. Protecting Master Keys with KMS and HSM
 
-Master key có giá trị cao nên cần được bảo vệ ở **cả nơi lưu giữ vật liệu** và **nơi hệ thống cho phép sử dụng chức năng của khóa**.
+Because master keys carry high value, protect both **where key material resides** and **where the system permits invoking key functions**.
 
-### 7.1. Vai trò của KMS
+### 7.1. Role of KMS
 
-KMS thường hỗ trợ tạo và quản lý tài nguyên khóa, phân quyền, vô hiệu, thay phiên bản, lịch hủy, audit và API mật mã. Một KMS có thể cung cấp khả năng:
+A KMS generally supports key creation and resource management, authorization, disabling, versioning, scheduled deletion, auditing, and cryptographic APIs. A KMS can provide:
 
-- Tạo khóa với loại, mục đích và cấu hình được phê duyệt.
-- Chỉ cho phép workload cụ thể thực hiện các thao tác như encrypt/decrypt/wrap/unwrap.
-- Ghi nhận việc tạo, dùng và thay policy qua log có thể kiểm toán.
-- Quản lý trạng thái, phiên bản, rotation và điều kiện xóa theo khả năng dịch vụ.
-- Hỗ trợ dự phòng/khôi phục theo phạm vi được mô tả trong sản phẩm.
+- Key generation with approved types, purposes, and configurations.
+- Restricting operations like encrypt/decrypt/wrap/unwrap to specific workloads.
+- Auditable logs of creation, usage, and policy changes.
+- Lifecycle state, version, rotation, and deletion controls per service features.
+- Redundancy/recovery capabilities within product-documented scopes.
 
-Cần tìm hiểu **giao diện và giới hạn thực tế**. Không phải mọi KMS đều cho phép xuất key material, mọi API đều phát log chi tiết như nhau, hoặc mọi cấu hình rotation đều tự mã hóa lại dữ liệu cũ.
+Understand **actual interfaces and constraints**. Not every KMS permits exporting key material, emits identical log detail across APIs, or automatically re-encrypts old data on rotation.
 
-### 7.2. Vai trò của HSM
+### 7.2. Role of HSM
 
-**Hardware Security Module (HSM)** là mô-đun phần cứng thiết kế để giữ và sử dụng vật liệu khóa dưới một ranh giới bảo mật cụ thể. Tùy sản phẩm, HSM có thể:
+A **Hardware Security Module (HSM)** is a hardware module built to store and use key material inside a dedicated security boundary. Depending on the product, an HSM can:
 
-- Sinh và giữ khóa trong phần cứng, hạn chế khả năng xuất plaintext key.
-- Thực hiện các thao tác mật mã mà ứng dụng chỉ nhận kết quả, không nhận byte khóa.
-- Áp dụng cơ chế xác thực, phân quyền và chống can thiệp.
-- Hỗ trợ khôi phục hoặc phân cụm theo quy trình của thiết bị.
+- Generate and keep keys in hardware, restricting plaintext key export.
+- Execute cryptographic operations where applications receive only outputs, never key bytes.
+- Enforce authentication, authorization, and tamper resistance.
+- Support recovery or clustering per device procedures.
 
-Dùng HSM **không tự động bảo đảm an toàn toàn bộ hệ thống**. IAM quá rộng, ứng dụng bị xâm nhập, API unwrap bị lạm dụng, plaintext DEK bị log hoặc thiếu cơ chế khôi phục vẫn có thể khiến dữ liệu gặp rủi ro.
+Using an HSM **does not automatically secure the whole system**. Overly broad IAM, compromised applications, unwrap API abuse, logged plaintext DEKs, or missing recovery plans still place data at risk.
 
-### 7.3. Non-exportable không đồng nghĩa “không thể bị lạm dụng”
+### 7.3. Non-Exportable Does Not Mean "Unabusable"
 
-**Non-exportable** có nghĩa hệ thống không cho phép xuất vật liệu khóa theo giao diện/chính sách liên quan. Nó không đảm bảo:
+**Non-exportable** means the system forbids exporting key material via the relevant interfaces/policies. It does not guarantee:
 
-- Không ai có thể yêu cầu hệ thống **sử dụng** khóa.
-- Một ứng dụng đã được cấp quyền không thể giải bọc DEK rồi làm lộ DEK.
-- Không có đường khôi phục được nhà cung cấp/thiết bị hỗ trợ trong phạm vi riêng.
-- Khóa không bao giờ bị lộ bởi lỗi triển khai, firmware hoặc chuỗi cung ứng.
+- That nobody can instruct the system to **use** the key.
+- That an authorized application cannot unwrap DEKs and leak those DEKs.
+- That no provider/device-supported recovery path exists within a separate scope.
+- That the key can never leak via implementation bugs, firmware flaws, or supply-chain failures.
 
-Vì vậy phải đánh giá đồng thời **khả năng xuất**, **quyền thực hiện thao tác**, **nhật ký**, **quy trình thay quyền**, **khả năng khôi phục** và **rủi ro của workload**.
+Evaluate **exportability**, **operation permissions**, **logging**, **permission-change procedures**, **recoverability**, and **workload risks** together.
 
-### 7.4. Quản lý và sử dụng khóa phải được phân quyền
+### 7.4. Key Management and Key Usage Permissions Must Be Separated
 
-| Vai trò | Quyền cần có trong phạm vi công việc | Điều nên tách biệt |
+| Role | Permissions Needed Within Job Scope | What Should Be Separated |
 | --- | --- | --- |
-| **Key owner / Data owner** | Phê duyệt mục đích, phạm vi và vòng đời khóa | Không mặc nhiên được đọc plaintext DEK |
-| **KMS/HSM administrator** | Cấu hình, lifecycle, quyền tài nguyên theo phê duyệt | Không mặc nhiên có quyền giải mã mọi dữ liệu nghiệp vụ |
-| **Application/workload identity** | API wrap/unwrap hoặc generate data key cần thiết | Không có quyền sửa key policy hoặc hủy khóa |
-| **Security approver** | Phê duyệt quyền rủi ro cao, rotation, ngoại lệ, hủy | Không tự ý vô hiệu kiểm toán |
-| **Auditor/SOC** | Đọc log, cấu hình, cảnh báo | Không cần quyền sử dụng khóa để giải mã |
-| **Incident responder** | Quyền khẩn cấp đúng phạm vi, có thời hạn | Không được có đường ẩn xóa dấu vết |
+| **Key owner / Data owner** | Approve key purpose, scope, and lifecycle | Not implicitly allowed to read plaintext DEKs |
+| **KMS/HSM administrator** | Configure settings, lifecycle, and resource permissions per approval | Not implicitly allowed to decrypt all business data |
+| **Application/workload identity** | Required wrap/unwrap or generate data key APIs | No permission to edit key policies or destroy keys |
+| **Security approver** | Approve high-risk permissions, rotations, exceptions, and destruction | Cannot unilaterally disable auditing |
+| **Auditor / SOC** | Read logs, configurations, and alerts | Needs no permission to use keys for decryption |
+| **Incident responder** | Scoped, time-bounded emergency permissions | Must have no hidden path to erase audit trails |
 
-**Least privilege** và **separation of duties** giúp giảm khả năng một tài khoản vừa cấp quyền cho chính nó, vừa giải mã dữ liệu, vừa xóa bằng chứng.
+**Least privilege** and **separation of duties** prevent a single account from granting itself access, decrypting data, and erasing evidence.
 
-Với master key cấp cao, tổ chức có thể yêu cầu **dual control** (hai chủ thể phê duyệt/tham gia thao tác) hoặc **split knowledge** (nhiều người giữ các phần bí mật để không ai nắm toàn bộ). Hai cơ chế này không đồng nghĩa nhau. Nếu HSM hỗ trợ nghi thức **M-of-N** để kích hoạt/khôi phục khóa, phải ghi rõ thành phần nào được chia, ngưỡng, quy trình chứng kiến, quy tắc cất giữ, thu hồi và diễn tập.
+For high-tier master keys, organizations may mandate **dual control** (two principals approving/participating) or **split knowledge** (multiple custodians holding secret shares so no single person holds the whole secret). These two mechanisms are distinct. If an HSM supports an **M-of-N** ceremony to activate/recover keys, document which shares are split, quorum thresholds, witness procedures, storage rules, revocation, and drills.
 
-Đường **break-glass** chỉ được dùng trong sự cố thật, giới hạn thời gian, có nhật ký độc lập và phải hậu kiểm.
+**Break-glass** paths may be used only in real emergencies, time-bounded, independently logged, and reviewed afterward.
 
-## 8. Vòng đời master key
+## 8. Master Key Lifecycle
 
-### 8.1. Tạo và cấp phát
+### 8.1. Generation and Provisioning
 
-Master key phải có chủ sở hữu rõ ràng, mục đích dùng khóa, phạm vi hệ thống/tenant và lựa chọn thuật toán hoặc cơ chế bọc/dẫn xuất được phê duyệt.
+A master key must have a clear owner, usage purpose, system/tenant scope, and approved algorithm or wrapping/derivation mechanism.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Xác định **loại master key**: KEK cho DEK, key-derivation key, khóa gốc của phân cấp hay khóa ứng dụng khác.
-2. Đánh giá dữ liệu và những khóa cấp dưới sẽ phụ thuộc vào nó.
-3. Chọn nơi tạo và lưu: KMS/HSM hoặc giải pháp mật mã được phê duyệt; đánh giá yêu cầu non-exportable/imported key.
-4. Gán key owner, quản trị viên, workload được phép sử dụng, địa bàn/vùng triển khai và mức giám sát.
-5. Sinh khóa bằng nguồn ngẫu nhiên và mô-đun mật mã phù hợp; không lấy key từ mật khẩu/thời gian/ID không qua cơ chế an toàn.
-6. Lưu tham chiếu tài nguyên và metadata trong inventory; xác minh quyền trước khi kích hoạt cho sản xuất.
-7. Ghi bằng chứng phê duyệt, cấu hình, kiểm thử use-case hợp lệ/bị từ chối và phương án khôi phục.
+1. Define the **master key type**: KEK for DEKs, key-derivation key, hierarchy root key, or another application key.
+2. Evaluate dependent data and lower-tier keys.
+3. Choose generation and storage location: KMS/HSM or approved crypto solution; check non-exportable/imported key requirements.
+4. Assign key owner, administrators, authorized workloads, deployment regions, and monitoring levels.
+5. Generate the key via an appropriate RNG and cryptographic module; never derive keys insecurely from passwords, time, or IDs.
+6. Record resource references and metadata in the inventory; validate permissions prior to production activation.
+7. Retain approval records, configs, positive/negative authorization test results, and recovery plans.
 
-Không đưa raw master key vào repository, CI variables dễ đọc, cấu hình ứng dụng hoặc cơ sở dữ liệu chỉ vì muốn dễ triển khai.
+Never place raw master keys in repositories, readable CI variables, app configs, or databases merely for deployment convenience.
 
-### 8.2. Sử dụng đúng mục đích
+### 8.2. Proper Purpose-Bound Usage
 
-Đối với master key có vai trò KEK:
+For master keys acting as KEKs:
 
-- Cho phép wrap/unwrap/generate data key theo quyền của workload và ngữ cảnh dữ liệu.
-- Hạn chế gọi API đến đúng application, environment, tenant hoặc account khi dịch vụ hỗ trợ.
-- Không cấp quyền xóa hoặc quản trị policy cho application runtime.
-- Không dùng master key trực tiếp mã hóa từng record nếu kiến trúc đã thiết kế envelope encryption bằng DEK.
-- Nếu dùng cùng KEK cho nhiều loại dữ liệu, đánh giá ảnh hưởng lan rộng và nhu cầu chia tách.
+- Permit wrap/unwrap/generate data key per workload permissions and data context.
+- Restrict API calls to the exact application, environment, tenant, or account where supported.
+- Never grant delete or policy-administration permissions to application runtimes.
+- Never use the master key to encrypt individual records directly if envelope encryption via DEKs is the chosen architecture.
+- If sharing one KEK across data types, evaluate blast radius and partitioning needs.
 
-Đối với master key được dùng để dẫn xuất:
+For master keys used for derivation:
 
-- Ghi rõ KDF chuẩn hóa và key usage.
-- Phân tách mục đích, môi trường, tenant và version trong context.
-- Hạn chế ai có thể gọi API derive hoặc tiếp cận key material.
-- Có chính sách xử lý version cũ để giải mã dữ liệu lịch sử.
+- Specify the standardized KDF and key usage.
+- Separate purpose, environment, tenant, and version in context.
+- Restrict who can invoke derive APIs or touch key material.
+- Maintain policy for handling older versions to decrypt historical data.
 
-### 8.3. Theo dõi trạng thái
+### 8.3. Tracking States
 
-Trạng thái vòng đời phổ biến có thể mô hình hóa ở mức khái niệm:
+Common lifecycle states can be modeled conceptually:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Planned: Phê duyệt tạo
-    Planned --> Enabled: Tạo và kích hoạt
-    Enabled --> Restricted: Chỉ cho phép giải bọc dữ liệu cũ
-    Enabled --> Disabled: Sự cố hoặc tạm dừng
-    Restricted --> Disabled: Hết phụ thuộc
-    Disabled --> Enabled: Phê duyệt kích hoạt lại
-    Disabled --> PendingDeletion: Phê duyệt hủy
-    Restricted --> PendingDeletion: Không còn dữ liệu cần đọc
-    PendingDeletion --> Destroyed: Hoàn tất kiểm tra và hủy
+    [*] --> Planned: Creation approved
+    Planned --> Enabled: Generated and activated
+    Enabled --> Restricted: Unwrap allowed for legacy data only
+    Enabled --> Disabled: Incident or suspension
+    Restricted --> Disabled: No remaining dependencies
+    Disabled --> Enabled: Reactivation approved
+    Disabled --> PendingDeletion: Destruction approved
+    Restricted --> PendingDeletion: No remaining data to read
+    PendingDeletion --> Destroyed: Checks and destruction complete
     Destroyed --> [*]
 ```
 
-**Đây là mô hình học thuật, không phải state machine API giống hệt mọi KMS.** Một số dịch vụ không hỗ trợ trạng thái “decrypt-only” như một thuộc tính khóa và phải thực thi bằng chính sách quyền, key version hoặc luồng ứng dụng. Cũng có hệ thống yêu cầu thời gian chờ trước khi hủy và cơ chế khôi phục lịch sử khác nhau.
+**This is a conceptual model, not an exact API state machine shared by all KMS platforms.** Some services lack a built-in "decrypt-only" key attribute and must enforce it via IAM policies, key versions, or application flows. Waiting periods prior to destruction and historical recovery rules also vary.
 
-### 8.4. Cryptoperiod và thời gian lưu giữ
+### 8.4. Cryptoperiod and Retention Duration
 
-**Cryptoperiod** là khoảng thời gian một khóa được phép dùng cho những hoạt động mật mã xác định. Không nên đánh đồng:
+A **cryptoperiod** is the time span a key is permitted for defined cryptographic operations. Never conflate:
 
-- **Thời gian dùng cho dữ liệu/DEK mới:** dùng master key để bọc các DEK mới.
-- **Thời gian duy trì khả năng giải bọc DEK cũ:** cần đọc dữ liệu đã tồn tại.
-- **Thời gian giữ lại để khôi phục:** phụ thuộc backup, lưu trữ pháp lý, DR hoặc bằng chứng lịch sử.
+- **Active window for new data/DEKs:** using the master key to wrap newly created DEKs.
+- **Window retaining legacy DEK unwrapping:** needing to read existing stored data.
+- **Retention for recovery:** governed by backups, legal holds, DR, or historical evidence.
 
-Với master key dạng KEK, có thể ngừng sử dụng cho dữ liệu mới nhưng vẫn cần **mở bọc DEK cũ**. Lịch retention của dữ liệu và backup thường quyết định thời điểm an toàn để hủy hoàn toàn khóa hoặc phiên bản cũ.
+A KEK-style master key can stop wrapping new data while still remaining needed to **unwrap legacy DEKs**. Data and backup retention schedules normally determine when an old key or version can safely be destroyed.
 
-Không có “master key phải đổi mỗi 30/90/365 ngày” áp dụng cho mọi hệ thống. Thời hạn phụ thuộc rủi ro, thuật toán, chính sách, tiêu chuẩn áp dụng, lượng dữ liệu được bảo vệ, khả năng rewrap và yêu cầu tuân thủ.
+There is no universal "master keys must change every 30/90/365 days" rule across every system. Lifetimes depend on risk, algorithms, policies, compliance standards, protected data volume, and rewrap capabilities.
 
-## 9. Rotation: thay master key khác gì thay DEK?
+## 9. Rotation: How Does Rotating a Master Key Differ from Replacing DEKs?
 
-Đây là điểm dễ nhầm và có thể gây mất dữ liệu nếu triển khai sai.
+This area is frequently misunderstood and can cause data loss if misapplied.
 
-| Hành động | Điều gì đổi? | Điều gì **không** tự đổi? | Ứng dụng thực tế |
+| Action | What Changes? | What Does **Not** Change Automatically? | Practical Use |
 | --- | --- | --- | --- |
-| **Rotation key material của một KMS key** | Dịch vụ có thể chuyển sang vật liệu/phiên bản mới cho thao tác mã hóa/bọc tiếp theo | Các ciphertext/wrapped DEK cũ **không mặc định** được ứng dụng tự mã hóa lại | Rotation theo khả năng quản lý phiên bản của KMS |
-| **Tạo master key/KEK mới** | Có một tài nguyên/khóa KEK khác | DEK cũ và ciphertext dữ liệu vẫn giữ nguyên nếu chưa di chuyển | Thay kiến trúc, tách phạm vi, đổi provider |
-| **Rewrap DEK** | Bọc cùng DEK dưới KEK mới, thay lớp bảo vệ khóa | **Plaintext DEK và dữ liệu mã hóa bằng DEK ấy vẫn như cũ** | Di chuyển KEK, tách key scope |
-| **Đổi DEK + re-encrypt** | Sinh DEK mới, mã hóa lại dữ liệu liên quan | Việc đó không tự cấp lại quyền KMS hay sửa policy yếu | Nghi plaintext DEK lộ hoặc thay thuật toán/phạm vi |
-| **Thu hồi quyền sử dụng** | Ai được gọi API wrap/unwrap/derive | Không “xóa từ xa” plaintext DEK đã bị sao chép | Credential lộ, workload bị xâm nhập |
-| **Hủy master key** | Mất khả năng dùng khóa đó theo cơ chế được hỗ trợ | Ciphertext không tự biến mất; dữ liệu có thể trở nên không thể giải mã | Hết hạn lưu giữ, hủy dữ liệu có kiểm soát |
+| **Rotate key material of a KMS key** | Service switches to new key material/version for future encrypt/wrap calls | Old ciphertexts/wrapped DEKs **are not automatically** re-encrypted by apps | Routine rotation per KMS version management |
+| **Create new master key / KEK** | Introduces a distinct KEK resource/key | Old DEKs and data ciphertexts remain unchanged until migrated | Architecture changes, scope splitting, provider migration |
+| **Rewrap DEKs** | Wraps the same DEK under the new KEK, swapping the wrapper | **Plaintext DEK and DEK-encrypted data remain unchanged** | KEK migration, splitting key scopes |
+| **Rotate DEK + re-encrypt** | Generates new DEK, re-encrypts affected data | Does not automatically fix weak KMS policies or revoke permissions | Suspected plaintext DEK leak, algorithm/scope change |
+| **Revoke usage permissions** | Controls who can call wrap/unwrap/derive APIs | Does not "remotely delete" copied plaintext DEKs | Leaked credentials, compromised workload |
+| **Destroy master key** | Removes ability to use that key via supported mechanisms | Ciphertext does not vanish; data may become undecryptable | Retention expiry, controlled data disposal |
 
-### 9.1. Rotation nội bộ không nhất thiết là migration dữ liệu
+### 9.1. Internal Rotation Is Not Automatically Data Migration
 
-Một số KMS hỗ trợ **rotation vật liệu khóa** dưới cùng tài nguyên khóa; KMS có thể giữ phiên bản cũ để giải mã các kết quả đã mã hóa trước đó. Tuy nhiên **chi tiết này khác nhau theo loại khóa và nhà cung cấp**. Không được tự giả định rằng mọi KMS đều giữ đầy đủ version, hoặc mọi ciphertext đều tự được cập nhật.
+Some KMS platforms support **rotating key material** beneath the same logical key resource, retaining older versions to decrypt previously encrypted items. However, **exact behavior varies by key type and provider**. Never assume every KMS retains all versions or updates all existing ciphertexts automatically.
 
-Nếu doanh nghiệp muốn **chuyển dữ liệu cũ sang KEK mới**, cần một quá trình rewrap rõ ràng và có kiểm thử. Nếu master key từng bị **lộ vật liệu**, phạm vi biện pháp còn phụ thuộc tình huống: rewrap DEK có thể không đủ nếu kẻ tấn công đã có DEK dạng rõ hoặc có thể lấy DEK qua bản wrapped đã bị lộ cùng KEK.
+If an organization wants to **migrate legacy data onto a new KEK**, an explicit, tested rewrap workflow is needed. If a master key suffered **material compromise**, response scope depends on circumstances: rewrapping DEKs may be insufficient if attackers already obtained plaintext DEKs or can unwrap captured wrapped DEKs with the leaked KEK.
 
-### 9.2. Quy trình chuyển master key có kiểm soát
+### 9.2. Controlled Master Key Transition Workflow
 
-Ví dụ cần chuyển wrapped DEK từ `master-v1` sang `master-v2`:
+Suppose wrapped DEKs must move from `master-v1` to `master-v2`:
 
-1. **Kiểm kê phụ thuộc:** object, tenant, wrapped DEK, metadata, backup, các hệ thống đọc dữ liệu cũ.
-2. **Tạo KEK đích:** cấu hình quyền, owner, audit và vùng lưu trữ; kiểm tra người phê duyệt và cơ chế rollback.
-3. **Thử trên dữ liệu mẫu:** được phép giải bọc DEK dưới KEK cũ; sau đó bọc lại dưới KEK mới trong ranh giới an toàn và xác nhận có thể giải mã ciphertext gốc.
-4. **Di chuyển theo lô:** cập nhật wrapped DEK và key reference nhất quán; lưu trạng thái/checkpoint để tiếp tục khi lỗi. Không log plaintext DEK.
-5. **Chuyển luồng ghi mới:** các object mới bắt đầu sử dụng `master-v2`; hạn chế phát sinh thêm wrapped DEK dưới KEK cũ.
-6. **Kiểm tra đọc lại:** dữ liệu mới, dữ liệu cũ, snapshot, backup và luồng DR; xác nhận không còn tham chiếu bắt buộc tới KEK cũ.
-7. **Ngừng dùng KEK cũ:** hạn chế quyền unwrap sau khi đã xác minh an toàn; chỉ phê duyệt hủy khi retention và mọi phụ thuộc được giải quyết.
+1. **Inventory dependencies:** objects, tenants, wrapped DEKs, metadata, backups, and systems reading legacy data.
+2. **Create target KEK:** configure permissions, owner, auditing, and storage region; verify approvers and rollback mechanisms.
+3. **Test on sample data:** unwrap DEKs under old KEK, rewrap under new KEK inside a secure boundary, and confirm original ciphertexts decrypt cleanly.
+4. **Migrate in batches:** update wrapped DEKs and key references consistently; checkpoint progress to resume safely on errors. Never log plaintext DEKs.
+5. **Switch new writes:** new objects begin using `master-v2`; halt creating new wrapped DEKs under the old KEK.
+6. **Verify readability:** test new data, old data, snapshots, backups, and DR flows; confirm no mandatory references to the old KEK remain.
+7. **Retire old KEK:** restrict unwrap permissions after verification; approve destruction only once retention and all dependencies are resolved.
 
-**Không hủy khóa nguồn ngay khi một batch rewrap kết thúc.** Các bản backup/snapshot chưa chuyển đổi có thể vẫn cần khóa cũ để giải mã.
+**Never destroy the source key immediately when a rewrap batch finishes.** Unconverted backups/snapshots may still require the old key to decrypt.
 
-### 9.3. Rotation khi nghi lộ master key
+### 9.3. Rotation After Suspected Master Key Compromise
 
-Giả sử master key bảo vệ các DEK của 50.000 object và có dấu hiệu attacker đã có **vật liệu master key**:
+Suppose a master key protects DEKs for 50,000 objects and evidence suggests an attacker acquired the **master key material**:
 
-- **Chặn ngay các đường dùng khóa và credential liên quan**, bảo toàn bằng chứng.
-- Xác định phạm vi các wrapped DEK mà attacker có thể đọc hoặc đã sao chép.
-- Đánh giá attacker có thể mở bọc các DEK đã thu thập không; việc đổi KEK không thể làm họ “quên” khóa cũ.
-- Đánh giá **re-encrypt bằng DEK mới** cho những dữ liệu bị ảnh hưởng khi cần, thay vì chỉ rewrap DEK cũ.
-- Xử lý bản sao dữ liệu, backup, cache, tài khoản có đặc quyền và hệ thống ghi log.
-- Tạo master key mới trong ranh giới tin cậy, rà soát quyền và giám sát trước khi đưa vào dùng.
-- Chỉ kết luận phạm vi rủi ro sau khi có bằng chứng; không coi “rotation success” là đồng nghĩa sự cố đã kết thúc.
+- **Immediately block key access paths and related credentials**, preserving forensic evidence.
+- Determine the scope of wrapped DEKs the attacker could read or exfiltrate.
+- Assess whether the attacker can unwrap collected DEKs; rotating the KEK cannot make them "forget" the old key.
+- Evaluate **re-encrypting affected data with fresh DEKs** where warranted, instead of only rewrapping legacy DEKs.
+- Remediate data replicas, backups, caches, privileged accounts, and logging pipelines.
+- Generate a new master key inside the trusted boundary, review permissions and monitoring before activation.
+- Conclude risk containment only with verified evidence; never treat "rotation completed" as meaning the incident is over.
 
-Nếu sự cố **chỉ là lộ workload credential được phép gọi KMS**, chưa chứng minh raw master key bị lộ, ứng phó có thể khác: thu hồi credential/quyền, kiểm tra log unwrap và dữ liệu bị truy cập, đánh giá nhu cầu thay DEK/KEK dựa trên phạm vi sự cố.
+If the incident was **only a leaked workload credential permitted to call KMS**, with no evidence raw master key material leaked, remediation differs: revoke credentials/permissions, inspect unwrap logs and accessed data, and assess DEK/KEK rotation based on scope.
 
-## 10. Backup, phục hồi và hủy master key
+## 10. Master Key Backup, Recovery, and Destruction
 
-### 10.1. Vì sao mất master key nguy hiểm?
+### 10.1. Why Losing a Master Key Is Dangerous
 
-Nếu nhiều DEK chỉ tồn tại dưới dạng được bọc bằng một KEK, **mất khả năng mở bọc KEK có thể khiến toàn bộ dữ liệu phụ thuộc không thể giải mã**, ngay cả khi backup database và ciphertext còn nguyên.
+When many DEKs exist solely wrapped under one KEK, **losing the ability to unwrap via that KEK can render all dependent data undecryptable**, even when database backups and ciphertexts remain intact.
 
-Vì vậy kế hoạch DR phải bao gồm **khả năng sử dụng khóa**, không chỉ backup dữ liệu. Đối với khóa non-exportable, khả năng khôi phục có thể phụ thuộc dịch vụ KMS/HSM, chính sách nhân bản, vùng dự phòng, chính sách tài khoản và cam kết vận hành của nhà cung cấp. **Không tự xuất plaintext key** ra ngoài chỉ để “có bản backup” nếu điều đó đi ngược mô hình bảo mật.
+Therefore, DR plans must cover **key usability**, not data backups alone. For non-exportable keys, recoverability may depend on KMS/HSM services, replication policies, fallback regions, account policies, and provider SLAs. **Never export plaintext keys** externally just to "keep a backup" if doing so violates your security model.
 
-### 10.2. Những câu hỏi cần trả lời trước sự cố
+### 10.2. Questions to Answer Before an Incident
 
-- Khi KMS/HSM hoặc toàn bộ vùng cloud ngừng hoạt động, hệ thống có đường truy cập khóa hợp lệ tại vùng khôi phục hay không?
-- Backup ciphertext có đi kèm wrapped DEK, key reference, nonce, tag và thông tin thuật toán/AAD không?
-- Khóa tại vùng dự phòng có **thực sự** giải bọc được wrapped DEK của vùng nguồn không, hay chỉ có alias cùng tên?
-- Ai phê duyệt sử dụng khóa khôi phục? Cơ chế phân tách nhiệm vụ, quorum hoặc break-glass nào áp dụng?
-- Khi tài khoản quản trị mất quyền hoặc nhân sự rời tổ chức, ai còn có thể khôi phục mà không phá vỡ least privilege?
-- Đã thử khôi phục bản ghi cũ được mã hóa bằng **key version lịch sử** chưa?
-- Nhật ký và bằng chứng phục hồi được lưu ở đâu, có chống sửa/xóa trái phép không?
+- If the KMS/HSM or an entire cloud region goes down, does the system have a valid path to access keys in the recovery region?
+- Do ciphertext backups carry wrapped DEKs, key references, nonces, tags, and algorithm/AAD metadata?
+- Can keys in the fallback region **actually** unwrap wrapped DEKs from the primary region, or do they merely share an alias?
+- Who approves recovery key usage? Which separation of duties, quorum, or break-glass rules apply?
+- If an admin loses access or staff depart, who can still execute recovery without breaking least privilege?
+- Have restores been tested on old records encrypted with **historical key versions**?
+- Where are recovery logs and evidence stored, and are they protected from tampering/deletion?
 
-### 10.3. Hủy khóa và cryptographic erasure
+### 10.3. Key Destruction and Cryptographic Erasure
 
-**Cryptographic erasure** là cách làm dữ liệu mã hóa mất khả năng giải mã bằng cách hủy khóa cần thiết, **nhưng chỉ có hiệu lực trong phạm vi đã xác minh**.
+**Cryptographic erasure** renders encrypted data undecryptable by destroying the required key, **yet is effective only within a verified scope**.
 
-Ví dụ, hủy một master key chỉ tạo ra hiệu ứng mong muốn nếu:
+For instance, destroying a master key achieves the intended effect only if:
 
-1. Các wrapped DEK liên quan không còn được giải bọc bằng bản sao master key hoặc cơ chế khôi phục nào khác.
-2. Không còn DEK plaintext bị lưu trong cache, log, snapshot hoặc nơi sao chép có thể dùng lại.
-3. Không còn ciphertext đã được giải mã và lưu thành plaintext ở nơi khác.
-4. Retention, nghĩa vụ khôi phục và yêu cầu pháp lý đã cho phép hủy.
-5. Nhà cung cấp KMS/HSM xác nhận trạng thái, điều kiện chờ và bằng chứng xóa theo khả năng thực tế.
+1. Related wrapped DEKs cannot be unwrapped by any master key replica or recovery mechanism.
+2. No plaintext DEKs remain in caches, logs, snapshots, or reusable copies.
+3. No decrypted plaintext copies of the data persist elsewhere.
+4. Retention schedules, recovery obligations, and legal rules allow disposal.
+5. The KMS/HSM provider confirms deletion state, waiting periods, and deletion evidence per actual capabilities.
 
-**Không coi thao tác “schedule deletion” là bằng chứng dữ liệu lập tức bị hủy.** Nhiều hệ thống áp dụng thời gian chờ hoặc điều kiện đặc biệt. Cần phân biệt thời điểm lên lịch, trạng thái vô hiệu và thời điểm hủy thực tế.
+**Never treat "schedule deletion" as proof data is immediately destroyed.** Many platforms enforce waiting periods or special rules. Distinguish scheduled time, disabled state, and actual physical destruction time.
 
-### 10.4. Tính sẵn sàng và tính bí mật có thể xung đột
+### 10.4. Availability and Confidentiality Can Conflict
 
-- Nếu khóa **quá dễ sao chép**, nguy cơ lộ và khó xác định số bản sao tăng lên.
-- Nếu khóa **chỉ tồn tại một nơi, không thể khôi phục**, sự cố thiết bị hoặc quyền truy cập có thể gây mất dữ liệu.
-- Nếu tài khoản khẩn cấp **quá rộng quyền**, nó có thể trở thành cửa hậu thường trực.
-- Nếu không giữ khóa cũ, dữ liệu lịch sử không thể đọc; nếu giữ không kiểm soát, bề mặt tấn công tăng lên.
+- If a key is **too easy to copy**, exposure risk and tracking unknown copies increase.
+- If a key **exists in only one place with no recovery path**, hardware failures or lost access cause permanent data loss.
+- If emergency accounts hold **overly broad permissions**, they become permanent backdoors.
+- If old keys are not retained, historical data becomes unreadable; if retained without controls, the attack surface grows.
 
-Thiết kế cần cân bằng bằng **dự phòng theo ranh giới tin cậy, kiểm soát quyền, lưu giữ có hạn, diễn tập khôi phục và bằng chứng kiểm toán**.
+Balance these tensions with **redundancy inside trusted boundaries, access controls, bounded retention, tested restore drills, and audit trails**.
 
-## 11. Master key và hệ thống dùng chữ ký số
+## 11. Master Keys and Digital Signature Systems
 
-Trong hệ thống **mã hóa dữ liệu**, master key thường bảo vệ DEK/KEK. Trong hệ thống **chữ ký số**, phân cấp tin cậy có thể dựa vào **khóa ký riêng của CA, khóa gốc PKI và chứng thư**. Không nên dùng hai mô hình này như thể chúng hoàn toàn giống nhau.
+In **data encryption** systems, a master key usually protects DEKs/KEKs. In **digital signature** systems, trust hierarchies may rely on **CA private signing keys, PKI root keys, and certificates**. Never treat these two models as identical.
 
-Ví dụ:
+Examples:
 
-- **Root CA private key** là khóa ký đặc biệt quan trọng để ký chứng thư CA cấp dưới; nó **không phải** KEK tự động giải mã các bản ghi dữ liệu.
-- **Khóa ký bản phát hành ứng dụng** dùng tạo chữ ký, có chính sách sử dụng, bảo vệ HSM và thu hồi riêng.
-- **Khóa công khai** cho phép xác minh chữ ký; không cần biết khóa ký riêng để xác minh trong sơ đồ chữ ký thông thường.
-- **Thu hồi chứng thư** hoặc ngừng sử dụng khóa ký mới không đồng nghĩa xóa ngay khả năng kiểm chứng chữ ký lịch sử; cần chính sách lưu bằng chứng, trạng thái chứng thư và thời điểm ký.
-- **Thay khóa ký riêng** không tương đương rewrap DEK. Hệ quả liên quan tới niềm tin vào chữ ký và chứng thư, không trực tiếp tới việc đổi khóa mã hóa dữ liệu.
+- A **Root CA private key** is a specialized signing key used to sign Intermediate CA certificates; it is **not** a KEK that decrypts data records.
+- A **software release signing key** creates signatures under its own usage policy, HSM protection, and revocation workflow.
+- **Public keys** enable signature verification; verifiers do not need the private signing key in standard signature schemes.
+- **Revoking a certificate** or retiring a key from new signing does not immediately delete the ability to verify historical signatures; policies must preserve evidence, certificate status, and signing timestamps.
+- **Rotating a private signing key** is not equivalent to rewrapping DEKs. Its consequences affect signature and certificate trust, not directly data encryption keys.
 
-Trong TLS, tên gọi như **master secret** trong một số phiên bản giao thức chỉ bí mật được dẫn xuất trong quá trình thiết lập phiên, **không phải master key KMS dùng bảo vệ DEK**. Không áp dụng quy trình rotation của khóa KMS máy chủ cho bí mật phiên TLS chỉ dựa trên tên giống nhau.
+In TLS, terms like **master secret** in certain protocol versions denote a secret derived during session setup, **not a KMS master key protecting DEKs**. Never apply KMS server-key rotation procedures to TLS session secrets merely because the names sound similar.
 
-## 12. Kiểm soát truy cập, audit và phản ứng sự cố
+## 12. Access Control, Auditing, and Incident Response
 
-### 12.1. Những sự kiện cần quan sát
+### 12.1. Events to Observe
 
-Bản quản lý master key nên xác định hệ thống ghi log và khả năng truy vấn cho các sự kiện:
+Master key governance must define logging and query capabilities for:
 
-- Tạo/import tài nguyên khóa, thay trạng thái, rotate hoặc lịch hủy.
-- Thay key policy, grants, IAM, vai trò dịch vụ và quyền sử dụng.
-- Yêu cầu encrypt/decrypt/wrap/unwrap/derive/generate data key khi API hỗ trợ log.
-- Hoạt động quản trị, export/import nếu giải pháp cho phép, thao tác khôi phục.
-- Gọi API từ workload/vùng bất thường, tần suất sử dụng tăng mạnh, bị từ chối nhiều lần.
-- Truy cập break-glass, thay đổi cấu hình audit và khoảng trống bất thường của log.
+- Key resource creation/import, state changes, rotations, or scheduled deletions.
+- Key policy, grant, IAM, service role, and usage permission edits.
+- Encrypt/decrypt/wrap/unwrap/derive/generate data key invocations where supported by API logging.
+- Administrative operations, export/import (if supported), and recovery actions.
+- API calls from unusual workloads/regions, usage spikes, or repeated denials.
+- Break-glass access, audit config edits, and anomalous gaps in logs.
 
-Các trường nên có khi khả dụng: **thời gian, danh tính, tài nguyên khóa, hành động, kết quả, địa chỉ/nguồn gọi, correlation ID và tham chiếu phê duyệt**.
+Available fields should include: **timestamp, identity, key resource, action, outcome, caller origin/IP, correlation ID, and approval reference**.
 
-**Không ghi raw master key, plaintext DEK, plaintext dữ liệu, credential, seed hoặc thông tin xác thực vào audit log.** Nhật ký phải được bảo vệ trước thay đổi/xóa trái phép và có retention rõ ràng.
+**Never log raw master keys, plaintext DEKs, plaintext data, credentials, seeds, or secrets in audit logs.** Protect logs against tampering/deletion and enforce clear retention.
 
-Lưu ý: nhà cung cấp KMS khác nhau về loại event có thể ghi và độ chi tiết. Nếu một lớp không quan sát được, phải mô tả **khoảng trống giám sát** và biện pháp bù trừ, không khẳng định “mọi lần sử dụng khóa đều được ghi” khi thực tế không có bằng chứng.
+Note: KMS providers differ in logged event types and granularity. If a layer lacks visibility, document the **monitoring gap** and compensating controls—never claim "every key usage is logged" without evidence.
 
-### 12.2. Các điều kiện cảnh báo có giá trị
+### 12.2. High-Value Alert Conditions
 
-| Tình huống | Nguy cơ | Phản ứng bước đầu |
+| Scenario | Risk | Initial Response |
 | --- | --- | --- |
-| Workload dev gọi khóa prod | Lẫn môi trường hoặc credential bị lộ | Chặn quyền và đối chiếu log/thay đổi IAM |
-| Tài khoản admin bất ngờ được thêm quyền decrypt | Mất phân tách nhiệm vụ | Thu hồi quyền, kiểm tra phê duyệt và các lần gọi API |
-| Số lần unwrap tăng đột biến | Lạm dụng đường giải mã | Giới hạn tác nhân, xác định object/tenant bị truy cập |
-| Đề xuất xóa master key không có kế hoạch DR | Nguy cơ mất khả năng giải mã dữ liệu | Dừng quy trình hủy, kiểm kê phụ thuộc |
-| Key policy bị mở quá rộng | Nhiều workload có thể truy cập dữ liệu | Khôi phục policy, rà soát quyền, kiểm tra lịch sử |
-| KMS không phát log như kỳ vọng | Mất khả năng điều tra | Sửa pipeline, tạo cảnh báo cho mất log, audit bù ở ứng dụng |
+| Dev workload calling prod key | Environment mix-up or leaked credentials | Block permission and correlate logs/IAM changes |
+| Admin account unexpectedly granted decrypt | Broken separation of duties | Revoke permission, inspect approvals and API calls |
+| Sudden spike in unwrap calls | Decryption path abuse | Throttle/contain actor, identify accessed objects/tenants |
+| Master key deletion proposed without DR plan | Risk of permanent data loss | Halt destruction workflow, inventory dependencies |
+| Key policy broadened excessively | Multiple workloads gain data access | Revert policy, review permissions, audit historical calls |
+| KMS stops emitting expected logs | Loss of forensic visibility | Fix pipeline, alert on log drops, add app-level compensating audits |
 
-### 12.3. Ứng phó sự cố theo phạm vi lộ khóa
+### 12.3. Incident Response by Compromise Scope
 
 ```mermaid
 flowchart TD
-    A["Phát hiện bất thường liên quan master key"] --> B["Xác định loại khóa, phạm vi DEK/dữ liệu và quyền"]
-    B --> C{"Có bằng chứng lộ vật liệu master key?"}
-    C -->|Chưa rõ / chỉ nghi lộ quyền| D["Thu hồi credential/quyền, bảo toàn log, rà soát các lệnh unwrap"]
-    C -->|Có / không loại trừ được| E["Cô lập đường sử dụng, tạo khóa thay thế và đánh giá DEK có nguy cơ"]
-    D --> F["Phân tích dữ liệu đã truy cập và nhu cầu re-encrypt"]
-    E --> G["Đổi KEK, rewrap hoặc thay DEK và mã hóa lại theo phạm vi"]
-    F --> H["Kiểm tra dữ liệu, backup, khả năng phục hồi"]
+    A["Detect anomaly involving master key"] --> B["Identify key type, affected DEK/data scope, and permissions"]
+    B --> C{"Evidence of master key material leak?"}
+    C -->|Unclear / only credential leak suspected| D["Revoke credentials/permissions, preserve logs, inspect unwrap calls"]
+    C -->|Confirmed / cannot rule out| E["Isolate usage paths, create replacement key, assess at-risk DEKs"]
+    D --> F["Analyze accessed data and re-encryption needs"]
+    E --> G["Rotate KEK, rewrap or replace DEKs and re-encrypt within scope"]
+    F --> H["Verify data, backups, and recoverability"]
     G --> H
-    H --> I["Cập nhật chính sách, runbook, cảnh báo, bằng chứng"]
+    H --> I["Update policies, runbooks, alerts, and evidence"]
 ```
 
-Trong lúc xử lý, **disable master key có thể làm ứng dụng không giải mã được dữ liệu hợp lệ**. Cần phối hợp Incident Commander, Security và owner dữ liệu để cô lập đúng mức, tránh kéo dài sự cố do không có phương án phục hồi.
+During response, **disabling a master key can prevent applications from decrypting legitimate data**. Coordinate Incident Commander, Security, and data owners to isolate proportionately without prolonging outages due to missing recovery plans.
 
-## 13. Ví dụ hệ thống OrderService: một master key bảo vệ nhiều DEK
+## 13. System Example: OrderService Using One Master Key to Protect Many DEKs
 
-Giả sử hệ thống **OrderService** lưu hóa đơn PDF và một số trường dữ liệu nhạy cảm. Mỗi file được mã hóa bằng DEK riêng; một khóa KMS của môi trường production được nhóm vận hành gọi là **OrderService master key**, có vai trò KEK.
+Suppose **OrderService** stores PDF invoices and sensitive fields. Each file is encrypted with a dedicated DEK; a production KMS key termed **OrderService master key** by operations acts as the KEK.
 
-### 13.1. Thiết kế minh họa
+### 13.1. Illustrative Design
 
-| Thành phần | Cách triển khai | Kiểm soát chính |
+| Component | Implementation | Primary Controls |
 | --- | --- | --- |
-| **Master key** | Tài nguyên KMS cho `orders-prod`; dùng để bảo vệ DEK | Owner rõ ràng; giới hạn scope theo hệ thống và môi trường |
-| **DEK** | Khóa ngẫu nhiên mới cho mỗi file | Không lưu plaintext DEK trong DB/log |
-| **Dữ liệu** | File mã hóa bằng thuật toán AEAD được phê duyệt | Nonce riêng đúng quy tắc, tag và AAD được xác thực |
-| **Metadata** | Wrapped DEK, key reference, thuật toán, nonce, tag, schema/version | Lưu nhất quán, tránh alias mơ hồ |
-| **Runtime** | Workload identity riêng cho môi trường production | Chỉ có quyền cần thiết để tạo/unwrap DEK |
-| **Quản trị KMS** | Nhóm quản trị cấu hình khóa và quyền | Quyền thay policy tách khỏi quyền ứng dụng giải mã |
-| **Khôi phục** | Backup dữ liệu kèm metadata và đường sử dụng KEK được kiểm thử | Không chỉ backup ciphertext |
-| **Kiểm toán** | Log KMS, thay quyền và truy cập dữ liệu | Phát hiện gọi unwrap bất thường |
+| **Master key** | KMS resource for `orders-prod`; protects DEKs | Clear owner; scope limited by system and environment |
+| **DEK** | Fresh random key per file | Never persist plaintext DEK in DB/logs |
+| **Data** | Files encrypted with an approved AEAD algorithm | Unique nonce per rules, verified tag and AAD |
+| **Metadata** | Wrapped DEK, key reference, algorithm, nonce, tag, schema/version | Stored consistently, avoiding ambiguous aliases |
+| **Runtime** | Dedicated workload identity for production | Minimal permissions needed to generate/unwrap DEKs |
+| **KMS governance** | Admin team configures keys and permissions | Policy modification separated from application decryption |
+| **Recovery** | Data backups plus metadata and tested KEK path | Never back up ciphertext alone |
+| **Auditing** | KMS logs, permission changes, and data access | Detect anomalous unwrap activity |
 
-### 13.2. Pseudocode minh họa
+### 13.2. Illustrative Pseudocode
 
-Đoạn sau thể hiện **ý tưởng luồng**, không phải SDK cụ thể hay chương trình có thể chạy ngay. Các API và thuộc tính phụ thuộc KMS được sử dụng:
+The following expresses **flow intent**, not a specific SDK or runnable code. Exact APIs and attributes depend on the chosen KMS:
 
 ```text
-# Ghi một file hóa đơn:
+# Write an invoice file:
 authorizeWrite(user, invoiceId)
 
 context = canonicalEncode(service="orders", env="prod", invoiceId, tenantId)
@@ -563,7 +563,7 @@ persist(
 )
 clearOwnedBufferIfPossible(keyBundle.plaintextDek)
 
-# Đọc file:
+# Read file:
 authorizeRead(user, invoiceId)
 entry = loadEncryptedInvoice(invoiceId)
 context = canonicalEncodeFromTrustedMetadata(entry)
@@ -580,111 +580,111 @@ clearOwnedBufferIfPossible(plaintextDek)
 return invoiceBytes
 ```
 
-Ở đây **không có bước mang plaintext master key vào ứng dụng**. Ứng dụng sử dụng tài nguyên KMS qua API và nhận plaintext DEK theo giao diện đã được cấp quyền. Nếu API/kiến trúc cho phép giữ DEK bên trong mô-đun tin cậy thì luồng dữ liệu dạng rõ sẽ khác.
+Here **no step brings the plaintext master key into the application**. The application uses KMS resources via API and receives plaintext DEKs through authorized interfaces. If an API/architecture keeps DEKs inside a trusted module, the plaintext data path differs.
 
-Để giảm khả năng lộ DEK cần chú ý: thời gian tồn tại của buffer, log, tracing, crash dump, kiểm soát lifecycle và quyền truy cập. Xóa một mảng byte do ứng dụng giữ có ích nhưng **không bảo đảm xóa mọi bản sao mà runtime/JVM/thư viện native đã tạo**.
+To minimize DEK exposure, pay attention to buffer lifetime, logs, tracing, crash dumps, lifecycle controls, and access permissions. Zeroing an application-held byte array helps, **yet does not guarantee erasing copies created by the runtime/JVM/native libraries**.
 
-### 13.3. Hai bài toán vận hành
+### 13.3. Two Operational Scenarios
 
-**Tình huống 1 — thay master key theo kế hoạch.** Nhóm vận hành tạo `orders-prod-master-v2` và muốn dừng `v1`. Cần chuyển luồng ghi mới sang `v2`, rewrap các DEK còn phụ thuộc `v1` nếu muốn ngừng dùng hoàn toàn, kiểm thử đọc file cũ và khôi phục từ backup. Chỉ sau khi xác nhận không còn phụ thuộc mới cân nhắc hủy `v1`.
+**Scenario 1 — Planned master key rotation.** Operations creates `orders-prod-master-v2` and wants to retire `v1`. Route new writes to `v2`, rewrap DEKs still depending on `v1` to discontinue it cleanly, and test reading legacy files and restoring backups. Consider destroying `v1` only after confirming zero remaining dependencies.
 
-**Tình huống 2 — workload prod bị lộ credential.** Master key có thuộc tính non-exportable, nhưng workload bị chiếm quyền vẫn có thể gọi KMS unwrap. Cần thu hồi credential, xem log KMS và quyền truy cập file, xác định lượng dữ liệu có khả năng bị đọc, đánh giá việc thay DEK/mã hóa lại những object bị ảnh hưởng. Chỉ đổi alias của master key sẽ không giải quyết lịch sử truy cập.
+**Scenario 2 — Prod workload credential leaked.** The master key is non-exportable, yet the compromised workload can call KMS unwrap. Revoke credentials, inspect KMS logs and file access records, determine potentially read data, and evaluate replacing DEKs/re-encrypting affected objects. Changing the master key alias alone will not address prior unauthorized access.
 
-### 13.4. Mẫu policy/inventory cấp mô tả
+### 13.4. Descriptive Policy/Inventory Template
 
-Đây là bản YAML **minh họa tài liệu thiết kế**, không phải cấu hình cloud/KMS áp dụng trực tiếp và không chứa bí mật:
+This YAML is an **illustrative design document**, not a directly deployable cloud/KMS config, and contains no secrets:
 
 ```yaml
 id: orders-prod-master
-keyRole: "KEK; được nhóm ứng dụng gọi là master key"
+keyRole: "KEK; referred to as master key by the application team"
 owner: "Security Engineering + Order Data Owner"
 environment: production
 scope:
   service: OrderService
-  purpose: "Bọc và mở bọc DEK cho file hóa đơn"
-  dataClasses: ["hóa đơn", "thông tin giao dịch"]
+  purpose: "Wrap and unwrap DEKs for invoice files"
+  dataClasses: ["invoices", "transaction information"]
   forbiddenEnvironments: [development, staging]
 access:
   allowedWorkload: "orders-prod workload identity"
   allowedOperations: ["generate-data-key", "unwrap"]
-  keyPolicyChange: "yêu cầu thay đổi được phê duyệt"
+  keyPolicyChange: "requires approved change request"
   deleteApproval: "Security + Data Owner"
 logging:
   controlPlane: enabled
-  keyUsageEvents: "theo khả năng audit của KMS"
+  keyUsageEvents: "per KMS audit capabilities"
   sensitiveValuesLogged: false
 lifecycle:
-  rotation: "theo chính sách và sự kiện rủi ro"
-  historicalData: "kiểm thử đọc dữ liệu cũ trước khi hủy khóa"
-  disasterRecovery: "phương án khôi phục được diễn tập"
-  destruction: "chỉ sau khi kiểm kê dữ liệu/backup còn phụ thuộc"
+  rotation: "per policy and risk events"
+  historicalData: "test reading old data before destroying key"
+  disasterRecovery: "rehearsed recovery procedure"
+  destruction: "only after inventorying dependent data/backups"
 ```
 
-Trong tài liệu production, cần bổ sung tham chiếu tài nguyên/phiên bản KMS cụ thể, thuật toán, hạn và người phê duyệt, bằng chứng audit, hướng dẫn rollback và biên bản diễn tập. Không để các cụm “theo chính sách” trở thành chỗ trống không có tham chiếu.
+In production documentation, fill in concrete KMS resource/version references, algorithms, limits, approvers, audit evidence, rollback instructions, and drill records. Never leave phrases like "per policy" as unlinked placeholders.
 
-## 14. Lỗi thường gặp và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| **Gọi bất kỳ khóa nào là “master key”** | Nhầm root key, KEK, DEK và khóa ký số | Ghi rõ vai trò mật mã, cấp trong hierarchy và dữ liệu phụ thuộc |
-| **Dùng một master key cho mọi ứng dụng và tenant** | Một lỗi cấu hình/khóa có ảnh hưởng rất rộng | Tách theo scope hợp lý, môi trường, mục đích và owner |
-| **Đưa raw master key vào source/config/CI** | Mở rộng khả năng đánh cắp khóa cấp cao | Dùng KMS/HSM, workload identity và API trong ranh giới được cấp quyền |
-| **Cấp cho admin cả quyền sửa policy và decrypt** | Dễ lạm dụng và khó kiểm toán | Least privilege, separation of duties, phê duyệt và audit |
-| **Tin rằng non-exportable là bảo đảm an toàn tuyệt đối** | Bỏ qua API unwrap oracle và workload bị xâm nhập | Giới hạn quyền sử dụng, context, log và detection |
-| **Cho rằng rotation tự mã hóa lại mọi dữ liệu** | DEK/ciphertext lịch sử còn phụ thuộc khóa cũ | Phân biệt rotation, rewrap và re-encrypt; kiểm thử đọc cũ |
-| **Xóa master key ngay sau khi tạo khóa mới** | Backup và wrapped DEK cũ có thể không giải mã được | Inventory, migration, restore test, approval trước khi hủy |
-| **Lưu master password thô như master key** | Nguy cơ đoán mật khẩu/đánh cắp bí mật | Áp dụng KDF dành cho mật khẩu và thiết kế khóa theo sản phẩm |
-| **Lưu key alias nhưng không lưu metadata cần giải mã** | Không tìm đúng khóa/thuật toán/phiên bản để đọc dữ liệu cũ | Lưu key reference ổn định, format, AAD schema và kiểm thử |
-| **Không có kịch bản mất KMS hoặc mất quyền IAM** | Dữ liệu vẫn còn nhưng ứng dụng không thể phục hồi | Thiết kế DR cho cả dữ liệu và khả năng dùng khóa |
-| **Không xem xét chữ ký số và mã hóa là hai miền khác nhau** | Dùng sai quyền, sai mô hình rotation/revocation | Tách key usage và lifecycle theo loại khóa |
+| **Calling any key a "master key"** | Confuses root keys, KEKs, DEKs, and signing keys | Specify cryptographic role, hierarchy tier, and dependent data |
+| **Sharing one master key across all apps and tenants** | One config/key error creates massive impact | Partition by sensible scope, environment, purpose, and owner |
+| **Putting raw master keys into source/config/CI** | Widens theft risk for high-tier keys | Use KMS/HSM, workload identities, and authorized boundary APIs |
+| **Giving admins both policy-edit and decrypt rights** | Easy abuse and weak auditability | Least privilege, separation of duties, approvals, and audits |
+| **Believing non-exportable guarantees total safety** | Ignores unwrap oracle APIs and compromised workloads | Constrain usage rights, context, logging, and detection |
+| **Assuming rotation automatically re-encrypts all data** | Legacy DEKs/ciphertexts still rely on older keys | Distinguish rotation, rewrap, and re-encryption; test legacy reads |
+| **Deleting master key immediately after creating a new one** | Backups and legacy wrapped DEKs become undecryptable | Inventory, migrate, test restores, approve before destruction |
+| **Storing raw master password as a master key** | Password guessing and secret theft risks | Apply password-based KDFs and product-appropriate key design |
+| **Storing key alias without decryption metadata** | Cannot locate exact key/algorithm/version for historical data | Store stable key reference, format, AAD schema, and test |
+| **Lacking a plan for KMS loss or IAM lockouts** | Data remains intact yet application cannot recover | Design DR for both data and key usability |
+| **Treating digital signatures and encryption as one domain** | Wrong permissions, wrong rotation/revocation model | Separate key usage and lifecycle by key type |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Một hệ thống có 100.000 DEK, tất cả đều được bọc bằng một KMS key tên `company-master`. Nếu người tấn công chỉ biết **ID** của KMS key, họ có thể giải mã mọi dữ liệu không?
+**Question 1.** A system has 100,000 DEKs, all wrapped by a KMS key named `company-master`. If an attacker knows only the **ID** of the KMS key, can they decrypt all data?
 
-**Gợi ý:** Không. ID/alias không phải vật liệu khóa hoặc quyền sử dụng. Tuy nhiên, phạm vi KEK quá rộng khiến lỗi IAM hoặc việc vật liệu khóa bị lộ có thể ảnh hưởng lớn; cần xem xét chia scope và giới hạn API unwrap.
+**Hint:** No. An ID/alias is neither key material nor usage permission. However, an overly broad KEK scope means IAM mistakes or key-material compromise can have massive impact; consider splitting scope and tightening unwrap APIs.
 
-**Câu 2.** Một kỹ sư nói: “Master key đã được đánh dấu non-exportable nên dù workload bị lộ credential, dữ liệu vẫn an toàn.” Nhận xét này đúng không?
+**Question 2.** An engineer says: "The master key is marked non-exportable, so even if workload credentials leak, the data is still safe." Is this accurate?
 
-**Gợi ý:** Không. Workload có thể gọi API decrypt/unwrap bằng quyền hiện có. Cần thu hồi credential, rà soát log và dữ liệu đã truy cập, phân tách quyền.
+**Hint:** No. The workload can still invoke decrypt/unwrap APIs using its existing permissions. Revoke credentials, inspect logs and accessed data, and separate permissions.
 
-**Câu 3.** Nhóm vận hành tạo master key mới và đã rewrap tất cả DEK, nhưng một DEK dạng rõ đã bị lộ tuần trước. Dữ liệu mã hóa bằng DEK ấy đã an toàn chưa?
+**Question 3.** Operations creates a new master key and rewraps all DEKs, yet one plaintext DEK leaked last week. Is the data encrypted by that DEK safe now?
 
-**Gợi ý:** Chưa. Rewrap không đổi DEK. Cần đánh giá và có thể phải thay DEK, mã hóa lại dữ liệu cũng như xử lý backup và bản sao liên quan.
+**Hint:** Not yet. Rewrapping does not change the DEK. You must assess and likely replace the DEK, re-encrypt data, and address related backups and copies.
 
-**Câu 4.** Ứng dụng có backup ciphertext và wrapped DEK đầy đủ, nhưng tài khoản KMS đã bị xóa và không có đường khôi phục master key. Điều gì có thể xảy ra?
+**Question 4.** An application has complete backups of ciphertexts and wrapped DEKs, yet the KMS account was deleted with no master key recovery path. What can happen?
 
-**Gợi ý:** Dữ liệu có thể không thể giải mã, dù file backup còn nguyên. Phải thử khôi phục **dữ liệu cùng khả năng mở bọc DEK** trước khi tin vào chiến lược backup.
+**Hint:** Data may be permanently undecryptable even though backup files remain intact. Always test restoring **both data and DEK unwrapping capability** before trusting a backup strategy.
 
-**Câu 5.** Tổ chức dùng một “master key” để dẫn xuất khóa theo tenant bằng `SHA256(masterKey || tenantId)` và cho rằng như vậy an toàn vì có hash. Có nên chấp nhận ngay không?
+**Question 5.** An organization uses a "master key" to derive per-tenant keys via `SHA256(masterKey || tenantId)`, claiming it is safe because of hashing. Should this be accepted as-is?
 
-**Gợi ý:** Không. Phải dùng KDF được thẩm định, context/domain separation phù hợp, quản lý version, nguồn khóa và đánh giá phạm vi ảnh hưởng khi khóa nguồn lộ. Không tự ghép hash thay KDF.
+**Hint:** No. Use a vetted KDF, proper context/domain separation, version management, secure key sourcing, and blast-radius assessment if the source key leaks. Never stitch raw hashes together in place of a KDF.
 
-**Câu 6.** Một đội muốn xóa master key cũ ngay sau khi kích hoạt auto rotation; backup vẫn chứa wrapped DEK từ hai năm trước. Bạn sẽ yêu cầu kiểm tra gì?
+**Question 6.** A team wants to delete an old master key right after enabling auto-rotation; backups still contain wrapped DEKs from two years ago. What would you ask them to verify?
 
-**Gợi ý:** Cơ chế version/key material của KMS, khả năng mở bọc DEK lịch sử, retention backup, thử restore và phê duyệt hủy. Auto rotation không đồng nghĩa mọi wrapped DEK cũ đã được thay lớp bảo vệ.
+**Hint:** KMS version/key-material behavior, ability to unwrap historical DEKs, backup retention, restore testing, and destruction approvals. Auto-rotation does not automatically rewrap all legacy wrapped DEKs.
 
-**Câu 7.** Một root CA private key trong PKI có nên được dùng làm KEK bọc DEK của ứng dụng thương mại điện tử chỉ vì tên gọi “root” quan trọng hơn “master” không?
+**Question 7.** Should a PKI Root CA private key serve as the KEK wrapping e-commerce application DEKs just because "root" sounds higher than "master"?
 
-**Gợi ý:** Không. Khóa ký CA và KEK có mục đích mật mã, chính sách, rủi ro và vòng đời khác nhau. Không dùng chéo key usage chỉ vì vị trí trong hệ thống phân cấp.
+**Hint:** No. CA signing keys and KEKs have different cryptographic purposes, policies, risks, and lifecycles. Never mix key usage merely because of hierarchical naming.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-1. **Master key là tên gọi theo bối cảnh cho khóa ở tầng cao**, không phải thuật toán hay một loại khóa thống nhất. Cần xác định rõ quan hệ giữa root key, KEK, DEK và các tầng vật liệu khóa của KMS/HSM.
-2. **Master key làm KEK thường bảo vệ DEK, còn DEK mã hóa dữ liệu**. Envelope encryption giảm nhu cầu đưa khóa cấp cao vào ứng dụng và hỗ trợ quản lý tập trung.
-3. **Phạm vi master key quyết định phạm vi rủi ro**. Cần giới hạn theo môi trường, hệ thống, tenant và mục đích phù hợp với quy mô, yêu cầu cô lập và khả năng quản trị.
-4. **Non-exportable không vô hiệu hóa khả năng lạm dụng API**. Cần IAM tối thiểu, workload identity, phân tách nhiệm vụ, audit và giám sát hành vi bất thường.
-5. **Rotation master key, rewrap DEK và re-encrypt bằng DEK mới là các thao tác khác nhau**. Khóa bị lộ cần xử lý theo phạm vi DEK và dữ liệu có nguy cơ, không chỉ cập nhật alias.
-6. **Không có khả năng khôi phục khóa thì backup ciphertext có thể trở nên vô dụng**. Kiểm kê dữ liệu lịch sử và backup, diễn tập restore trước khi hủy master key.
-7. **Master key cho chữ ký số, bí mật phiên TLS hay master password không thể dùng chung một cách hiểu máy móc**. Luôn đặt thuật ngữ trong thuật toán, API, ranh giới tin cậy và vòng đời cụ thể.
+1. **Master key is a contextual name for a high-tier key**, not a uniform algorithm or single key type. Clarify exact relationships among root keys, KEKs, DEKs, and KMS/HSM key material tiers.
+2. **A master key acting as a KEK typically protects DEKs, while DEKs encrypt data.** Envelope encryption reduces pushing high-tier keys into apps and supports centralized governance.
+3. **Master key scope dictates risk scope.** Partition by environment, system, tenant, and purpose aligned with scale, isolation needs, and manageability.
+4. **Non-exportable does not prevent API abuse.** Enforce least-privilege IAM, workload identities, separation of duties, auditing, and anomaly alerting.
+5. **Master key rotation, DEK rewrapping, and re-encrypting with fresh DEKs are distinct actions.** Compromised keys must be remediated across affected DEKs and data, not just alias updates.
+6. **Without key recoverability, ciphertext backups can become useless.** Inventory historical data and backups and rehearse restores before destroying a master key.
+7. **Master keys for signatures, TLS session secrets, or master passwords cannot be conflated mechanically.** Always anchor terms in concrete algorithms, APIs, trust boundaries, and lifecycles.
 
-### Tài liệu tham khảo để đào sâu
+### References for Further Study
 
-- **NIST SP 800-57 Part 1:** vai trò khóa, key management, cryptoperiod và nguyên tắc vòng đời.
-- **NIST SP 800-57 Part 2:** chính sách và thực hành quản lý khóa trong tổ chức.
-- **NIST SP 800-130:** khung thiết kế một hệ thống quản lý khóa mật mã.
-- **NIST SP 800-56C:** cơ chế dẫn xuất khóa dựa trên shared secret trong phạm vi áp dụng của tài liệu.
-- **RFC 5869:** HKDF (HMAC-based Extract-and-Expand Key Derivation Function) và ngữ cảnh sử dụng.
-- **OWASP Cryptographic Storage Cheat Sheet:** cách mã hóa dữ liệu và quản lý khóa an toàn trong ứng dụng.
+- **NIST SP 800-57 Part 1:** key roles, key management, cryptoperiods, and lifecycle principles.
+- **NIST SP 800-57 Part 2:** organizational key management policies and practices.
+- **NIST SP 800-130:** framework for designing a cryptographic key management system.
+- **NIST SP 800-56C:** key derivation mechanisms based on shared secrets within its applicable scope.
+- **RFC 5869:** HKDF (HMAC-based Extract-and-Expand Key Derivation Function) and usage context.
+- **OWASP Cryptographic Storage Cheat Sheet:** practical data encryption and key management guidance in applications.
 
-Các tài liệu này là nguồn tham khảo nguyên tắc. Khi triển khai thật, cần kiểm tra thêm tài liệu KMS/HSM cụ thể, yêu cầu tuân thủ, mô hình đe dọa và chính sách quản lý khóa của tổ chức.
+These documents are foundational reference sources. In actual implementations, also review specific KMS/HSM documentation, compliance obligations, threat models, and organizational key management policies.

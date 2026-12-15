@@ -1,91 +1,91 @@
-# Sự kiện nghỉ việc trong Leaver lifecycle
+# Departure Events in the Leaver Lifecycle
 
-## 1. Sự kiện nghỉ việc là gì?
+## 1. What Is a Departure Event?
 
-Trong **Identity and Access Management (IAM)**, **sự kiện nghỉ việc** (*leaver event*) là tín hiệu nghiệp vụ có thẩm quyền cho biết quan hệ giữa một chủ thể và tổ chức sẽ kết thúc hoặc đã kết thúc. Khi được xác minh, sự kiện này kích hoạt quy trình xem xét và **thu hồi quyền truy cập đúng thời điểm**, gồm tài khoản, phiên đăng nhập, nhóm, quyền ứng dụng, credential và những đường truy cập không phụ thuộc đăng nhập SSO.
+In **Identity and Access Management (IAM)**, a **departure event** (*leaver event*) is an authoritative business signal indicating that the relationship between a subject and the organization will end or has ended. Once verified, this event triggers the workflow to review and **revoke access rights at the right time**, including accounts, login sessions, groups, application permissions, credentials, and access paths that do not depend on SSO login.
 
-Ví dụ: nhân viên A kết thúc hợp đồng lúc 17:00 ngày 30/11. Hệ thống nhân sự gửi một sự kiện có mã nhân sự, loại thay đổi và thời điểm có hiệu lực. Bộ điều phối IAM tiếp nhận, xác minh nguồn, xác định tài khoản và quyền liên kết, đặt lịch hoặc thực hiện cắt truy cập, rồi đối soát kết quả tại các hệ thống đích.
+For example: Employee A's contract ends at 17:00 on November 30. The HR system emits an event containing the worker ID, change type, and effective timestamp. The IAM orchestrator receives it, verifies the source, identifies linked accounts and permissions, schedules or executes access cutoff, and reconciles the results across target systems.
 
-Sự kiện nghỉ việc **không đồng nghĩa** với lệnh xóa người dùng. Đây là một **sự kiện nghiệp vụ**; IAM dùng nó để quyết định các hành động kỹ thuật theo chính sách và loại quan hệ. Không phải dữ liệu nào cũng cần xóa; hồ sơ, chứng cứ kiểm toán, dữ liệu nghiệp vụ và tài nguyên cần bàn giao có thể phải được lưu giữ hợp lệ.
+A departure event **is not synonymous** with a user deletion command. It is a **business event**; IAM uses it to determine technical actions according to policy and relationship type. Not all data should be deleted; records, audit evidence, business data, and handover resources may need to be legitimately retained.
 
-Chủ đề này thuộc chương **Leaver lifecycle** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Trong mô hình **Joiner–Mover–Leaver (JML)**, Joiner tạo và cấp danh tính, Mover đổi quyền theo vai trò mới, còn Leaver chấm dứt khả năng truy cập không còn được ủy quyền. Luồng này liên quan chặt chẽ đến **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và kiểm soát quyền truy cập tồn dư**.
+This topic belongs to the **Leaver lifecycle** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. In the **Joiner–Mover–Leaver (JML)** model, Joiner creates and provisions identities, Mover updates permissions for new roles, and Leaver terminates access that is no longer authorized. This flow is closely tied to **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and residual access control**.
 
-### Phân biệt ba thời điểm quan trọng
+### Distinguishing Three Critical Timestamps
 
-- **Sự kiện được ghi nhận:** HRIS hoặc nguồn hợp lệ biết quyết định nghỉ việc.
-- **Sự kiện có hiệu lực:** thời điểm tổ chức yêu cầu chấm dứt hoặc hạn chế quyền truy cập theo chính sách.
-- **Thu hồi thực tế hoàn tất:** các hệ thống liên quan xác nhận đã khóa, thu hồi hoặc xử lý đủ những đường truy cập thuộc phạm vi.
+- **Event recorded:** HRIS or a valid source records the departure decision.
+- **Event effective:** the timestamp at which the organization requires access to be terminated or restricted per policy.
+- **Actual revocation completed:** relevant systems confirm they have locked, revoked, or adequately handled all in-scope access paths.
 
-Ba mốc có thể khác nhau. Cần đo độ trễ từ **thời điểm đáng lẽ phải cắt quyền** đến khi **quyền thật sự bị cắt**, thay vì tính từ lúc một hệ thống gửi thông báo.
+These three timestamps can differ. Latency should be measured from the **time access should have been cut off** to the time **access was actually cut off**, rather than from when a system happened to send a notification.
 
-## 2. Vì sao Leaver phải bắt đầu từ sự kiện đáng tin cậy?
+## 2. Why Must Leaver Start from a Trusted Event?
 
-Không có tín hiệu Leaver chính xác, tài khoản có thể tồn tại rất lâu sau khi người dùng không còn làm việc. Ngược lại, tín hiệu sai có thể khiến người đang làm việc bị chặn đột ngột, gây gián đoạn hoạt động.
+Without an accurate Leaver signal, accounts can persist long after a user stops working. Conversely, an inaccurate signal can abruptly block an active worker, causing operational disruption.
 
-Các mục tiêu kiểm soát chính gồm:
+Key control objectives include:
 
-| Mục tiêu | Nếu sự kiện bị thiếu hoặc sai | Kiểm soát cần thiết |
-|---|---|---|
-| **Đúng chủ thể** | Vô hiệu hóa nhầm người trùng họ tên, email cũ hoặc tài khoản tái sử dụng | Dùng định danh nội bộ bền vững và liên kết tài khoản đáng tin cậy |
-| **Đúng quan hệ** | Nghỉ một hợp đồng nhưng bị cắt cả quan hệ hợp lệ khác | Phân biệt mã quan hệ, loại hợp đồng và phạm vi pháp nhân |
-| **Đúng thời điểm** | Cắt quá sớm hoặc để quyền tiếp tục quá hạn | Có mốc hiệu lực rõ, múi giờ và chính sách khẩn cấp |
-| **Đúng mức độ** | Chỉ khóa SSO nhưng vẫn còn tài khoản local, API token, VPN | Kiểm kê và kiểm tra từng đường truy cập |
-| **Đúng trình tự** | Sự kiện cũ đến sau và tự kích hoạt lại người đã nghỉ | Version, idempotency, đối chiếu trạng thái nguồn hiện hành |
-| **Có thể chứng minh** | Không biết hệ thống nào đã thu hồi hay còn lỗi | Log, kết quả từng connector, đối soát và chủ sở hữu ngoại lệ |
-| **Đúng bảo mật dữ liệu** | Lộ lý do nghỉ việc hoặc dữ liệu nhạy cảm tới ứng dụng không cần biết | Tối thiểu hóa payload và phân quyền truy cập |
+| Objective | If the event is missing or wrong | Required control |
+| --- | --- | --- |
+| **Right subject** | Wrongfully disables someone with a matching name, old email, or reused account | Use durable internal identifiers and trusted account links |
+| **Right relationship** | Ending one contract cuts off another valid affiliation | Distinguish relationship IDs, contract types, and legal-entity scope |
+| **Right timing** | Cuts off too early or leaves access active past deadline | Clear effective timestamps, timezones, and emergency policies |
+| **Right depth** | Locks SSO only while local accounts, API tokens, and VPN remain | Inventory and check every access path |
+| **Right ordering** | Older event arrives later and reactivates a departed user | Versioning, idempotency, and checking current authoritative state |
+| **Provable** | Unknown which systems revoked access or still have errors | Logs, per-connector results, reconciliation, and exception owners |
+| **Data security** | Leaks termination reason or sensitive data to apps that do not need it | Payload minimization and access control |
 
-**Nguồn sự kiện phải được xác thực và có thẩm quyền.** Một email từ quản lý, một thay đổi lịch làm việc hay một ticket không xác minh không nên tự trở thành lệnh xóa danh tính trên toàn doanh nghiệp.
+**The event source must be authenticated and authoritative.** An unverified email from a manager, a schedule change, or an unverified ticket should not automatically become an enterprise-wide identity deletion command.
 
-## 3. Nguồn phát sự kiện và phạm vi thẩm quyền
+## 3. Event Sources and Scope of Authority
 
-Nguồn có thẩm quyền (*authoritative source*) phụ thuộc loại chủ thể.
+The *authoritative source* depends on the subject type.
 
-| Chủ thể | Nguồn có thể có thẩm quyền | Ví dụ sự kiện |
-|---|---|---|
-| Nhân viên chính thức | HRIS/hệ thống nhân sự được tổ chức công nhận | Chấm dứt hợp đồng lao động |
-| Nhà thầu | Hệ thống hợp đồng hoặc quản lý nhà thầu | Hết hạn hợp đồng/đơn hàng |
-| Đối tác | Hệ thống quản lý đối tác hoặc người bảo trợ được ủy quyền | Kết thúc hợp tác hoặc quyền bảo trợ |
-| Nhân sự thời vụ | Hệ thống quản lý phân công và quan hệ làm việc | Kết thúc ca/đợt làm việc theo chính sách |
-| Người dùng bên ngoài | Nguồn quản trị vòng đời khách hàng hoặc đối tượng truy cập | Chấm dứt tư cách tham gia dịch vụ |
-| Service account/workload | Danh mục ứng dụng, vòng đời tài nguyên và owner kỹ thuật | Ngừng dịch vụ, thay owner, xóa môi trường |
+| Subject | Potential authoritative source | Example event |
+| --- | --- | --- |
+| Regular employee | Organization-recognized HRIS/HR system | Termination of employment contract |
+| Contractor | Contract or vendor/contractor management system | Contract or work order expiration |
+| Partner | Partner management system or authorized sponsor | End of collaboration or sponsorship |
+| Seasonal / contingent staff | Assignment and work-relationship management system | End of shift/engagement per policy |
+| External user | Customer or access-subject lifecycle governance source | Termination of service membership |
+| Service account / workload | Application catalog, resource lifecycle, and technical owner | Service retirement, owner change, environment deletion |
 
-Tổ chức cần xác định rõ **nguồn nào được phép phát tín hiệu chấm dứt cho từng loại quan hệ**. Có thể một người đồng thời là nhân viên và người dùng một dịch vụ khách hàng riêng: sự kiện nghỉ việc ở hệ thống HR **không mặc nhiên xóa mọi danh tính không cùng phạm vi**. Quyết định phụ thuộc quan hệ pháp lý, chính sách sử dụng dịch vụ và liên kết danh tính đã xác nhận.
+The organization must clearly define **which source is permitted to emit termination signals for each relationship type**. One person may simultaneously be an employee and a user of a separate customer service: a departure event in HR **does not automatically delete all identities outside that scope**. Decisions depend on legal relationships, service usage policies, and verified identity links.
 
-### Kiểm tra trước khi chấp nhận
+### Pre-Acceptance Checks
 
-1. Nguồn phát có được xác thực qua API, chữ ký sự kiện, kênh nội bộ đáng tin hoặc phương thức tương đương không?
-2. Nguồn có thẩm quyền đối với chủ thể và **quan hệ đang chấm dứt** không?
-3. Định danh chủ thể có khớp bản ghi IAM gốc và quan hệ hiện hành không?
-4. Có thể nhận biết sự kiện trùng, phiên bản cũ, sự kiện bị sửa hoặc bị hủy không?
-5. Thời điểm hiệu lực và loại tình huống có đủ rõ để áp chính sách cắt quyền không?
-6. Payload có tối thiểu hóa dữ liệu nhân sự nhạy cảm không?
+1. Is the source authenticated via API, event signature, trusted internal channel, or equivalent mechanism?
+2. Does the source have authority over the subject and the **relationship being terminated**?
+3. Does the subject identifier match the canonical IAM record and active relationship?
+4. Can duplicate events, stale versions, modified events, or canceled events be detected?
+5. Are the effective timestamp and scenario type clear enough to apply the revocation policy?
+6. Does the payload minimize sensitive HR data?
 
-Không dùng tên hiển thị hoặc email làm khóa liên kết duy nhất. Các thuộc tính này có thể thay đổi, bị trùng hoặc tái sử dụng, đặc biệt khi một người tái gia nhập.
+Do not use display name or email as the sole correlation key. These attributes can change, collide, or be reused, especially when someone rejoins.
 
-## 4. Các loại sự kiện trong vòng đời nghỉ việc
+## 4. Event Types in the Departure Lifecycle
 
-Một quy trình Leaver hoàn chỉnh có thể cần nhiều sự kiện liên quan, không nên gom mọi thứ vào một nhãn “terminated”.
+A complete Leaver workflow may require multiple related events rather than lumping everything under a single "terminated" label.
 
-| Sự kiện nghiệp vụ | Ý nghĩa | Xử lý điển hình |
-|---|---|---|
-| **Termination scheduled** | Đã biết người sẽ rời đi ở thời điểm tương lai | Kiểm tra dữ liệu, lập lịch cắt quyền và bàn giao |
-| **Termination effective** | Mốc chấm dứt theo chính sách đã đến | Thực thi chặn đăng nhập, thu hồi phiên/quyền |
-| **Immediate termination** | Yêu cầu chấm dứt truy cập khẩn cấp | Ưu tiên cắt quyền ngay, sau đó xử lý các bước còn lại |
-| **Contract expired** | Hợp đồng/ủy quyền hết hạn | Áp chính sách tự chấm dứt nếu không có gia hạn hợp lệ |
-| **Termination date changed** | Ngày hoặc giờ nghỉ bị sửa | Hủy lịch cũ, cập nhật lịch mới; kiểm tra quyền đã thay đổi |
-| **Termination canceled** | Quyết định nghỉ bị hủy trước khi có hiệu lực | Hủy tác vụ cắt quyền chưa thực thi; kiểm tra trạng thái nguồn |
-| **Suspension** | Tạm đình chỉ truy cập, chưa kết thúc quan hệ | Tạm khóa theo chính sách, giữ thông tin cần phục hồi |
-| **Rehire / new relationship** | Người cũ có quan hệ mới với tổ chức | Kiểm tra lại điều kiện Joiner; cấp quyền theo trạng thái mới |
+| Business event | Meaning | Typical handling |
+| --- | --- | --- |
+| **Termination scheduled** | Known that the person will leave at a future time | Validate data, schedule revocation and handover |
+| **Termination effective** | Policy-defined termination timestamp has arrived | Execute login block, revoke sessions/permissions |
+| **Immediate termination** | Urgent access termination request | Prioritize immediate revocation, then handle remaining steps |
+| **Contract expired** | Contract/authorization reached expiration | Apply automatic termination policy if no valid extension exists |
+| **Termination date changed** | Departure date or time was modified | Cancel old schedule, apply new schedule; check altered permissions |
+| **Termination canceled** | Departure decision canceled before taking effect | Cancel unexecuted revocation tasks; verify source state |
+| **Suspension** | Temporary access suspension without ending relationship | Temporarily lock per policy, retain data needed for restoration |
+| **Rehire / new relationship** | Former member establishes a new relationship with the organization | Re-evaluate Joiner eligibility; provision permissions per new status |
 
-**Suspension** cần được phân biệt với **Leaver**: nghỉ phép, khóa tạm do sự cố hoặc đình chỉ có thể cần ngăn truy cập nhưng không nhất thiết chấm dứt hoàn toàn danh tính. Việc *termination canceled* cũng không phải một lệnh tự động cấp lại mọi quyền đã mất; nếu cắt quyền đã thực thi, quá trình phục hồi phải được kiểm soát theo chính sách.
+**Suspension** must be distinguished from **Leaver**: extended leave, incident-driven temporary lock, or suspension may require blocking access without permanently terminating the identity. Likewise, *termination canceled* is not a command to automatically restore every lost permission; if revocation already executed, restoration must be controlled per policy.
 
-### Trường hợp thông báo sớm và cắt quyền sau
+### Advance Notice and Deferred Cutover
 
-Sự kiện nghỉ trong tương lai có thể đến nhiều ngày trước ngày cuối cùng. IAM có thể dùng thời gian đó để kiểm kê quyền, xác định tài nguyên cần bàn giao, lên lịch và kiểm tra connector. **Không nên vô hiệu hóa ngay** nếu chính sách cho phép nhân sự tiếp tục làm việc đến mốc đã định. Ngược lại, nếu có yêu cầu chấm dứt khẩn cấp, không được chờ lịch cũ.
+A future departure event may arrive days before the final day. IAM can use that time to inventory permissions, identify resources needing handover, schedule tasks, and check connectors. **Do not disable immediately** if policy allows the worker to continue working until the scheduled cutoff. Conversely, if an emergency termination request arrives, do not wait for the old schedule.
 
-## 5. Dữ liệu tối thiểu của một Leaver event
+## 5. Minimum Data for a Leaver Event
 
-Một sự kiện chất lượng tốt cần trả lời **ai, quan hệ nào, thay đổi gì, từ nguồn nào, hiệu lực lúc nào, và đây là phiên bản thứ mấy**. Ví dụ nội bộ sau **không phải schema chuẩn SCIM hoặc HRIS**:
+A well-formed event should answer **who, which relationship, what changed, from which source, effective when, and which version this is**. The following internal example **is not a standard SCIM or HRIS schema**:
 
 ~~~json
 {
@@ -107,99 +107,99 @@ Một sự kiện chất lượng tốt cần trả lời **ai, quan hệ nào, 
 }
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-- **eventId:** nhận diện sự kiện để chống xử lý lặp, theo dõi khi replay và tương quan log.
-- **subjectId:** khóa bền vững liên kết danh tính gốc trong IAM; không dùng tên/email thay thế.
-- **relationshipId:** xác định **quan hệ cụ thể** đang chấm dứt; hữu ích khi một chủ thể có nhiều hợp đồng hoặc tư cách truy cập.
-- **source:** hệ thống chịu trách nhiệm công bố trạng thái quan hệ.
-- **sourceRecordVersion:** phiên bản đơn điệu trong phạm vi bản ghi nguồn, giúp tránh sự kiện cũ ghi đè sự kiện mới.
-- **occurredAt:** thời gian nguồn ghi nhận sự kiện; khác thời gian có hiệu lực.
-- **effectiveAt:** thời điểm chính sách yêu cầu cắt quyền.
-- **receivedAt:** thời điểm IAM nhận được; hữu ích đo độ trễ truyền và xử lý.
-- **terminationMode:** loại xử lý nghiệp vụ được phép, ví dụ theo lịch hay khẩn cấp. Không nên chứa lý do nhân sự bí mật.
-- **scope:** phạm vi tổ chức/quan hệ; cần thống nhất với cách cấp quyền.
-- **correlationId:** nối lệnh thu hồi, ticket, sự kiện IdP và kết quả ở ứng dụng đích.
+- **eventId:** identifies the event to prevent duplicate processing, track replays, and correlate logs.
+- **subjectId:** durable key linking the canonical identity in IAM; do not substitute name/email.
+- **relationshipId:** identifies the **specific relationship** ending; useful when a subject holds multiple contracts or access capacities.
+- **source:** system responsible for publishing the relationship status.
+- **sourceRecordVersion:** monotonic version within the source record scope, preventing stale events from overwriting newer ones.
+- **occurredAt:** time the source recorded the event; distinct from effective time.
+- **effectiveAt:** time policy requires access cutover.
+- **receivedAt:** time IAM received it; useful for measuring transit and processing latency.
+- **terminationMode:** permitted business handling mode, e.g., scheduled vs. urgent. Should not contain confidential HR reasons.
+- **scope:** organization/relationship scope; must align with how permissions were granted.
+- **correlationId:** links revocation commands, tickets, IdP events, and target application outcomes.
 
-**Không nên phát tán lý do nghỉ việc, thông tin kỷ luật, dữ liệu hợp đồng hoặc tài liệu cá nhân** tới mọi connector. Phần lớn hệ thống đích chỉ cần biết định danh tài khoản, hành động và thời điểm được phép.
+**Do not broadcast termination reasons, disciplinary details, contract terms, or personal documents** to every connector. Most target systems only need the account identifier, action, and permitted timing.
 
-### Ba mốc thời gian không thể thay thế nhau
+### Three Non-Interchangeable Timestamps
 
-Giả sử hợp đồng kết thúc lúc **17:00**, HRIS tạo sự kiện lúc **15:00**, IAM nhận lúc **15:01** và ứng dụng legacy xác nhận khóa lúc **17:08**. Nếu đánh giá SLA thu hồi, cần xác định **mốc phải cắt là 17:00** và có chậm **8 phút** tại ứng dụng legacy; không lấy 15:01 làm mốc bắt buộc hoàn thành trừ khi chính sách quy định khác.
+Suppose a contract ends at **17:00**, HRIS creates the event at **15:00**, IAM receives it at **15:01**, and a legacy application confirms lockout at **17:08**. When evaluating revocation SLA, the **required cutoff is 17:00**, meaning an **8-minute delay** at the legacy app; do not use 15:01 as the mandatory completion deadline unless policy specifies otherwise.
 
-Thời gian nên được lưu với **múi giờ hoặc dưới dạng instant chuẩn hóa**. “Ngày cuối cùng làm việc” không đủ rõ nếu không biết quyền dừng đầu ngày, cuối ngày hay một giờ cụ thể.
+Times should be stored with **timezone information or as normalized instants**. A "last working day" is insufficiently precise without knowing whether access ends at start of day, end of day, or a specific hour.
 
-## 6. Từ sự kiện đến quyết định thu hồi
+## 6. From Event to Revocation Decision
 
-Leaver event là **đầu vào**, không phải toàn bộ quy trình. IAM hoặc hệ thống điều phối (*orchestrator*) cần đánh giá trạng thái nguồn và chính sách, sau đó phát hành **các lệnh kỹ thuật**.
+A Leaver event is an **input**, not the entire workflow. IAM or the *orchestrator* must evaluate source state and policy, then issue **technical commands**.
 
 ~~~mermaid
 flowchart TD
-    H[HRIS / hợp đồng: Leaver event] --> V[Kiểm tra nguồn, định danh, quan hệ, phiên bản]
-    V --> D{Sự kiện hợp lệ?}
-    D -->|Không| E[Cách ly sự kiện, cảnh báo hoặc xác minh]
-    D -->|Có| T{Đã đến thời điểm hiệu lực?}
-    T -->|Chưa| S[Lập lịch, theo dõi thay đổi và chuẩn bị bàn giao]
+    H[HRIS / contract: Leaver event] --> V[Verify source, identity, relationship, version]
+    V --> D{Valid event?}
+    D -->|No| E[Quarantine event, alert, or verify]
+    D -->|Yes| T{Effective time reached?}
+    T -->|Not yet| S[Schedule, monitor changes, and prepare handover]
     S --> T
-    T -->|Rồi| O[IAM / IGA: chặn truy cập và điều phối]
-    O --> I[IdP / Directory: vô hiệu hóa đăng nhập]
-    O --> A[SCIM / API / thủ công: thu hồi account và quyền]
-    O --> C[Phiên, refresh token, API key, SSH key, VPN, quyền đặc biệt]
-    I --> R[Đối soát thực tế]
+    T -->|Yes| O[IAM / IGA: block access and orchestrate]
+    O --> I[IdP / Directory: disable login]
+    O --> A[SCIM / API / manual: revoke account and permissions]
+    O --> C[Sessions, refresh tokens, API keys, SSH keys, VPN, privileges]
+    I --> R[Reconcile actual state]
     A --> R
     C --> R
-    R --> X{Đã đóng đủ phạm vi?}
-    X -->|Chưa| F[Cảnh báo quyền tồn dư, ticket, retry và cô lập]
+    R --> X{Full scope closed?}
+    X -->|No| F[Alert residual access, ticket, retry, and isolate]
     F --> R
-    X -->|Đạt| L[Chốt trạng thái, bằng chứng kiểm toán]
+    X -->|Met| L[Finalize state, audit evidence]
 ~~~
 
-Quy trình có thể bất đồng bộ; một ứng dụng đích phản hồi muộn hoặc không có API cần xử lý thủ công. IAM nên theo dõi **trạng thái riêng của từng hệ thống**, không đánh dấu Leaver thành công toàn bộ chỉ vì một lệnh khóa IdP đã trả HTTP 200.
+The workflow can be asynchronous; a target application that responds slowly or lacks an API requires manual handling. IAM should track **each system's status individually**, rather than marking the entire Leaver successful just because a single IdP lock command returned HTTP 200.
 
-## 7. Sự kiện nghỉ việc theo lịch và nghỉ việc khẩn cấp
+## 7. Scheduled and Emergency Departure Events
 
-### 7.1. Theo lịch
+### 7.1. Scheduled
 
-Với một sự kiện có ngày hiệu lực trong tương lai, có thể chuẩn bị trước:
+For an event with a future effective date, advance preparation is possible:
 
-1. Xác minh nguồn, mã chủ thể, ngày hiệu lực và quan hệ cần kết thúc.
-2. Kiểm kê danh mục tài khoản và quyền liên quan: IdP, thư mục, SSO, SaaS, cloud, VPN, PAM, Git, cơ sở dữ liệu, ứng dụng cũ, token và secret.
-3. Liên hệ chủ dữ liệu/tài nguyên để bàn giao hợp lệ, xác định chuyển owner hay ngừng dịch vụ.
-4. Đặt lịch thu hồi và cảnh báo thay đổi ngày nghỉ hoặc hủy quyết định.
-5. Đến thời điểm hiệu lực, chặn các kênh truy cập theo chính sách và đối soát kết quả.
-6. Thực hiện lưu giữ/xóa dữ liệu, kiểm toán và khóa các tài khoản phụ còn sót lại theo quy định.
+1. Verify source, subject ID, effective date, and relationship to terminate.
+2. Inventory related accounts and permissions: IdP, directory, SSO, SaaS, cloud, VPN, PAM, Git, databases, legacy apps, tokens, and secrets.
+3. Contact data/resource owners for proper handover, deciding whether to transfer ownership or decommission services.
+4. Schedule revocation and set alerts for date changes or cancellations.
+5. At the effective time, block access channels per policy and reconcile results.
+6. Execute data retention/deletion, auditing, and closure of leftover secondary accounts per regulations.
 
-Không nên dùng “đã có sự kiện nghỉ trong HRIS” để suy ra có thể tắt tài khoản ngay nếu người đó vẫn được phép làm việc trước mốc hiệu lực.
+Do not use "a termination event exists in HRIS" to justify shutting down the account immediately if the person is still authorized to work until the effective timestamp.
 
-### 7.2. Khẩn cấp hoặc rủi ro cao
+### 7.2. Emergency or High-Risk
 
-Với yêu cầu cắt quyền ngay do người có thẩm quyền kích hoạt, ưu tiên **đóng các đường truy cập rủi ro cao**: IdP, SSO mới, phiên, token, VPN, quyền PAM/admin, truy cập cloud và kết nối từ xa. Sau đó xử lý chi tiết bàn giao, dữ liệu, quyền thấp hơn, ticket legacy và lưu hồ sơ.
+For an immediate revocation request triggered by an authorized party, prioritize **closing high-risk access paths**: IdP, new SSO, sessions, tokens, VPN, PAM/admin privileges, cloud access, and remote connectivity. Afterward, handle handover details, data, lower-risk permissions, legacy tickets, and recordkeeping.
 
-Trường hợp khẩn cấp cần đường xử lý có thẩm quyền rõ, xác thực yêu cầu, kiểm toán và cơ chế escalation. Một email giả mạo “sa thải nhân viên” không được tự kích hoạt quy trình khóa toàn tổ chức. Tuy nhiên, yêu cầu hợp lệ cần được thực hiện với tốc độ tương xứng rủi ro.
+Emergency cases require a clear authorized channel, request authentication, auditing, and escalation mechanisms. A spoofed "fire this employee" email must never automatically trigger an org-wide lockout workflow. However, a valid request must execute at a speed commensurate with the risk.
 
-### 7.3. Chấm dứt và tạm đình chỉ
+### 7.3. Termination vs. Suspension
 
-**Tạm đình chỉ** có thể là hành động bảo vệ trước khi có quyết định nghỉ việc. Trong mô hình dữ liệu, nên có trạng thái riêng để không làm mất khả năng khôi phục hợp lệ. Khi chuyển từ suspension sang Leaver, cần thu hồi các đường truy cập chưa bị khóa và chốt hồ sơ theo chính sách; không coi “đã suspended” là đủ bằng chứng Leaver hoàn tất.
+**Suspension** can serve as a protective action prior to a termination decision. In the data model, it should have a distinct status so valid restoration capability is not lost. When transitioning from suspension to Leaver, any access paths not previously locked must be revoked and the case finalized per policy; do not treat "already suspended" as sufficient evidence that Leaver is complete.
 
-## 8. Chống xử lý trùng, sai thứ tự và sự kiện đến muộn
+## 8. Preventing Duplicate, Out-of-Order, and Late-Arriving Events
 
-Sự kiện từ HRIS, hàng đợi, webhook hoặc API thường được truyền theo kiểu **at-least-once**: một sự kiện có thể xuất hiện nhiều lần. Sự kiện cũng có thể đến trễ hoặc không đúng thứ tự.
+Events from HRIS, queues, webhooks, or APIs are often delivered with **at-least-once** semantics: the same event can appear multiple times. Events can also arrive late or out of order.
 
-### Các tình huống cần xử lý
+### Scenarios to Handle
 
-| Tình huống | Cách tránh sai |
-|---|---|
-| Cùng eventId đến hai lần | Idempotency theo ID và trạng thái xử lý đã lưu |
-| Scheduled event được sửa ngày | So sánh version và hủy/thay lịch cũ |
-| Mover đến sau Leaver nhưng được tạo trước | Đối chiếu phiên bản và trạng thái nguồn hiện hành; không mở lại quyền |
-| Leaver bị hủy trước effectiveAt | Thu hồi tác vụ scheduled và ghi nhận quyết định mới |
-| Leaver bị hủy sau khi đã khóa | Cần quy trình phục hồi có xác minh; không tự cấp lại tất cả quyền |
-| Event đến sau effectiveAt | Ưu tiên cắt ngay theo chính sách, ghi thời gian trễ và điều tra nếu cần |
-| Sự kiện không rõ chủ thể | Cách ly để đối chiếu; không đoán bằng tên/email |
-| Sự kiện có version thấp hơn trạng thái đã áp dụng | Không ghi đè trạng thái mới hơn, vẫn log để kiểm tra |
-| Sự kiện tái gia nhập mới sau Leaver | Xác lập quan hệ mới, áp chính sách Joiner thay vì phục hồi quyền cũ |
+| Scenario | How to avoid errors |
+| --- | --- |
+| Same eventId arrives twice | Idempotency by ID and stored processing state |
+| Scheduled event date is modified | Compare versions and cancel/replace the old schedule |
+| Mover arrives after Leaver despite earlier creation | Check version and current authoritative state; do not reopen access |
+| Leaver canceled before effectiveAt | Cancel scheduled tasks and record the new decision |
+| Leaver canceled after lock already ran | Require a verified restoration workflow; do not auto-restore all permissions |
+| Event arrives after effectiveAt | Prioritize immediate cutoff per policy, log delay, and investigate if needed |
+| Event has ambiguous subject | Quarantine for reconciliation; do not guess by name/email |
+| Event has lower version than applied state | Do not overwrite newer state; still log for audit |
+| Rehire event after Leaver | Establish a new relationship, apply Joiner policy instead of restoring old permissions |
 
-### Giả mã xử lý một sự kiện
+### Pseudocode for Processing an Event
 
 ~~~text
 function handleLeaverEvent(event):
@@ -237,216 +237,216 @@ function handleLeaverEvent(event):
     return ACCEPTED
 ~~~
 
-Đây là **giả mã mô tả ý tưởng**; không đủ để triển khai như code bảo mật thực tế. Hệ thống thật cần giao dịch/khóa đồng thời, kiểm soát quyền, retry, nhật ký bất biến theo chính sách và quyết định rõ khi nguồn không khả dụng. Với sự kiện khẩn cấp đáng tin cậy, chính sách có thể yêu cầu **chặn trước rồi xác minh trạng thái sâu hơn**, không để mọi lần truy vấn HRIS lỗi làm trì hoãn chặn rủi ro cao.
+This is **conceptual pseudocode**; it is not sufficient for implementation as production security code. A real system requires concurrency locks/transactions, authorization checks, retries, immutable logs per policy, and explicit handling when the source is unavailable. For trusted emergency events, policy may require **blocking first and verifying deeper state afterward**, ensuring HRIS query failures do not delay blocking high risk.
 
-**Idempotency** không chỉ là bỏ qua lần xử lý trùng ở đầu workflow. Mỗi hành động tại connector cũng cần an toàn khi được chạy lại, tránh cấp lại quyền hoặc xử lý nhầm đối tượng nếu job retry sau mất kết nối.
+**Idempotency** is not merely deduplicating at the start of the workflow. Every connector action must also be safe to rerun, avoiding re-granting permissions or acting on the wrong target if a job retries after a connection drop.
 
-## 9. Event time, processing time và các mốc SLA
+## 9. Event Time, Processing Time, and SLA Milestones
 
-Trong hệ thống phân tán, cần tách:
+In distributed systems, separate:
 
-- **Effective time:** thời điểm nghiệp vụ quy định quyền phải thay đổi.
-- **Event creation time:** thời điểm nguồn phát biểu thay đổi.
-- **Ingestion time:** thời điểm bộ điều phối nhận.
-- **Dispatch time:** thời điểm yêu cầu thu hồi được phát sang IdP/connector.
-- **Acknowledgment time:** thời điểm hệ thống đích xác nhận nhận lệnh.
-- **Verification time:** thời điểm đối soát xác nhận quyền thực tế đã bị thu hồi.
+- **Effective time:** business timestamp when access must change.
+- **Event creation time:** timestamp when the source declared the change.
+- **Ingestion time:** timestamp when the orchestrator received it.
+- **Dispatch time:** timestamp when revocation commands were sent to the IdP/connectors.
+- **Acknowledgment time:** timestamp when the target system acknowledged the command.
+- **Verification time:** timestamp when reconciliation confirmed actual access was revoked.
 
-Bảng minh họa:
+Illustrative table:
 
-| Mốc | Thời gian giả định | Ý nghĩa |
-|---|---|---|
-| HR xác nhận | 15:30 | Quyết định được nhập vào nguồn |
-| IAM nhận | 15:30:05 | Hệ thống đã nhận event |
-| EffectiveAt | 17:00 | Mốc quyền cần bị cắt |
-| IdP disabled | 17:00:04 | Đăng nhập trung tâm bị khóa |
-| SaaS SCIM acknowledged | 17:00:06 | Lệnh đã được ứng dụng chấp nhận |
-| SaaS actual status confirmed | 17:01:20 | Đã xác minh account ở SaaS bị vô hiệu |
-| Legacy app confirmed | 17:12 | App cũ được kiểm tra thủ công |
+| Milestone | Assumed time | Meaning |
+| --- | --- | --- |
+| HR confirmed | 15:30 | Decision entered at source |
+| IAM received | 15:30:05 | System received event |
+| EffectiveAt | 17:00 | Cutoff time when access must end |
+| IdP disabled | 17:00:04 | Central login locked |
+| SaaS SCIM acknowledged | 17:00:06 | Command accepted by application |
+| SaaS actual status confirmed | 17:01:20 | Verified SaaS account is disabled |
+| Legacy app confirmed | 17:12 | Legacy app verified manually |
 
-Thời gian hoàn tất theo scope phụ thuộc mốc **đã xác minh** của hệ thống cuối cùng; không nên tính chỉ dựa trên lúc dispatcher gửi lệnh. Những ngưỡng SLA/SLO cụ thể phải được tổ chức xác lập dựa theo rủi ro và yêu cầu vận hành.
+Scoped completion time depends on the **verified** timestamp of the last system; do not measure solely from when the dispatcher sent commands. Specific SLA/SLO thresholds must be established by the organization based on risk and operational requirements.
 
-### Khi HR cập nhật quá muộn
+### When HR Updates Too Late
 
-Giả sử nguồn nhân sự báo Leaver lúc 10:00 nhưng effectiveAt là 09:00. Không thể quay ngược thời gian để “thu hồi đúng 09:00”; cần khóa ngay các đường truy cập còn hiệu lực theo chính sách, ghi lại **thời gian chậm 60 phút hoặc hơn** và điều tra nguyên nhân đến muộn. Dữ liệu kiểm toán phải giữ nguyên mốc thực tế, không sửa mốc cắt quyền cho đẹp số liệu.
+Suppose HR reports a Leaver at 10:00 with an effectiveAt of 09:00. You cannot turn back time to "revoke at 09:00"; active access paths must be locked immediately per policy, the **60-minute or greater delay** recorded, and the cause of late notice investigated. Audit data must preserve actual timestamps rather than backdating cutover times to make metrics look better.
 
-## 10. Leaver event đi qua IdP, SSO và SCIM như thế nào?
+## 10. How a Leaver Event Flows Through IdP, SSO, and SCIM
 
-### IdP và SSO
+### IdP and SSO
 
-**Identity Provider (IdP)** thường quản lý trạng thái đăng nhập trung tâm và các phương thức xác thực. Khi Leaver có hiệu lực, IAM có thể vô hiệu hóa đối tượng đăng nhập trong IdP, hạn chế phiên mới và kích hoạt thao tác thu hồi phiên/token theo năng lực của nền tảng.
+The **Identity Provider (IdP)** typically manages central login status and authentication methods. When a Leaver takes effect, IAM can disable the login principal in the IdP, restrict new sessions, and trigger session/token revocation operations supported by the platform.
 
-Tuy nhiên, **Single Sign-On (SSO)** không đồng nghĩa mọi ứng dụng đã bị chặn. Một ứng dụng có thể còn:
+However, **Single Sign-On (SSO)** does not mean all applications are blocked. An application may still hold:
 
-- Phiên đăng nhập local đã được tạo trước đó.
-- Refresh token hoặc API token riêng.
-- Tài khoản độc lập không dùng SSO.
-- Credential thiết bị, SSH key, khóa cloud hoặc certificate.
-- Quyền đặc quyền qua nhóm, vai trò hoặc tài khoản chia sẻ.
+- A previously created local login session.
+- Its own refresh token or API token.
+- An independent account that does not use SSO.
+- Device credentials, SSH keys, cloud keys, or certificates.
+- Privileged permissions via groups, roles, or shared accounts.
 
-Vì thế, kết quả **IdP disabled = true** chỉ là **một bằng chứng**, không phải kết luận Leaver hoàn tất.
+Therefore, **IdP disabled = true** is only **one piece of evidence**, not a conclusion that the Leaver is complete.
 
-### SCIM và connector
+### SCIM and Connectors
 
-**SCIM** hỗ trợ đồng bộ người dùng/nhóm tới dịch vụ đích theo khả năng tích hợp. Một hành động phổ biến là cập nhật trạng thái người dùng, ví dụ đánh dấu inactive nếu dịch vụ hỗ trợ đúng thuộc tính. Các connector khác dùng API riêng, directory sync, ticket hoặc quy trình thủ công.
+**SCIM** helps synchronize users/groups to target services depending on integration support. A common action is updating user status, such as marking inactive if the service supports the attribute. Other connectors use proprietary APIs, directory sync, tickets, or manual procedures.
 
-Trước khi ghi trạng thái hoàn tất, phải xác nhận **ngữ nghĩa của hệ thống đích**: lệnh vô hiệu hóa có cắt phiên ngay không, có còn API key không, các quyền trực tiếp có bị thu hồi không và cơ chế xóa tài khoản có ảnh hưởng dữ liệu cần giữ không.
+Before recording completion, confirm the **target system's semantics**: does the disable command immediately terminate sessions, do API keys remain, are direct permissions revoked, and does account deletion affect data that must be retained?
 
-Không tự động xóa tài khoản/nhóm trên mọi dịch vụ chỉ vì một sự kiện Leaver. Quy trình phù hợp có thể là **vô hiệu hóa trước, chuyển giao dữ liệu, lưu giữ theo chính sách và xóa khi đến hạn**.
+Do not automatically delete accounts/groups across every service simply because a Leaver event occurred. An appropriate flow may be **disable first, transfer data, retain per policy, and delete when due**.
 
-### RBAC/ABAC và quyền tồn dư
+### RBAC/ABAC and Residual Access
 
-- **RBAC:** xóa thành viên nhóm/role gắn với quan hệ chấm dứt; rà soát quyền cấp trực tiếp và quyền ngoại lệ.
-- **ABAC:** thuộc tính lifecycle như trạng thái employment/contract phải được cập nhật từ nguồn có thẩm quyền và được policy engine dùng đúng lúc.
-- **PAM:** thu hồi phiên đặc quyền, quyền nâng cao theo thời hạn, chứng thực quản trị và đường truy cập khẩn cấp có liên quan.
-- **Tài khoản dịch vụ:** cần tách chủ thể máy khỏi owner nhân sự; chuyển owner, rà soát quyền và thay bí mật mà người rời đi có thể biết.
+- **RBAC:** remove group/role memberships tied to the terminated relationship; review direct grants and exception permissions.
+- **ABAC:** lifecycle attributes such as employment/contract status must be updated from the authoritative source and evaluated in time by the policy engine.
+- **PAM:** revoke privileged sessions, time-bound elevated permissions, administrative credentials, and related emergency access paths.
+- **Service accounts:** separate machine principals from human owners; transfer ownership, review permissions, and rotate secrets the departing person may have known.
 
-## 11. Điều gì phải được thu hồi khi sự kiện có hiệu lực?
+## 11. What Must Be Revoked When the Event Takes Effect?
 
-Danh mục kiểm soát cần theo dõi phạm vi thực tế, không chỉ số lượng tài khoản:
+Control checklists should track actual scope, not merely account counts:
 
-| Lớp truy cập | Hành động phù hợp | Bằng chứng cần kiểm tra |
-|---|---|---|
-| IdP/directory | Vô hiệu hóa đăng nhập, nhóm/role, cơ chế khôi phục không còn hợp lệ | Trạng thái tài khoản và chính sách tại IdP |
-| Ứng dụng SSO | Ngăn đăng nhập mới; xử lý session local nếu được hỗ trợ | Trạng thái phiên/account ở ứng dụng |
-| SaaS qua SCIM/API | Deactivate account, thu hồi nhóm/quyền/credential riêng | Readback đối tượng và quyền thực tế |
-| VPN, Wi-Fi, NAC | Thu hồi tài khoản, thiết bị, chứng chỉ hoặc chính sách kết nối liên quan | Kết nối đang hoạt động và khả năng xác thực lại |
-| Cloud và quyền quản trị | Thu hồi IAM roles, access keys, phiên đặc quyền | Quyền và credential tại cloud/PAM |
-| Git/DevOps | Thu hồi PAT, SSH keys, deploy credentials cá nhân | Danh sách token/keys và quyền dự án |
-| Cơ sở dữ liệu/ứng dụng legacy | Khóa local user, direct grants, service access không hợp lệ | Tài khoản và grants tại đích |
-| Bí mật chia sẻ | Luân chuyển secret mà người rời đi có thể biết | Version mới và hệ thống dùng đã cập nhật |
-| Thiết bị đầu cuối | Thu hồi thiết bị, xóa token/phiên local, bàn giao đúng chính sách | Biên bản tài sản, tình trạng MDM/EDR |
-| Dữ liệu và tài nguyên sở hữu | Chuyển owner của repo, mailbox, tác vụ, lịch, hệ thống tích hợp | Người sở hữu hợp lệ sau bàn giao |
+| Access layer | Appropriate action | Evidence to verify |
+| --- | --- | --- |
+| IdP/directory | Disable login, groups/roles, and invalid recovery mechanisms | Account status and policies at IdP |
+| SSO applications | Prevent new logins; handle local sessions where supported | Session/account status at application |
+| SaaS via SCIM/API | Deactivate account, revoke groups/permissions/local credentials | Readback of object and actual permissions |
+| VPN, Wi-Fi, NAC | Revoke accounts, devices, certificates, or related connection policies | Active connections and re-authentication ability |
+| Cloud and admin access | Revoke IAM roles, access keys, privileged sessions | Permissions and credentials in cloud/PAM |
+| Git/DevOps | Revoke PATs, SSH keys, personal deploy credentials | Token/key lists and project permissions |
+| Databases / legacy apps | Lock local users, direct grants, invalid service access | Accounts and grants at target |
+| Shared secrets | Rotate secrets the departing person may know | New version and updated consuming systems |
+| Endpoints | Reclaim devices, clear local tokens/sessions, hand over per policy | Asset receipts, MDM/EDR status |
+| Owned data and resources | Transfer ownership of repos, mailboxes, jobs, schedules, integrations | Valid successor owner after handover |
 
-Nếu một credential không thể thu hồi ngay, hệ thống cần đánh giá **biện pháp bù trừ**: cô lập mạng, chặn tại gateway, thay secret, vô hiệu hóa API endpoint hoặc giám sát tăng cường. Các biện pháp này phải được ghi nhận là kiểm soát tạm thời theo thẩm quyền, không coi là thu hồi hoàn tất khi chưa xác minh.
+If a credential cannot be revoked immediately, evaluate **compensating controls**: network isolation, gateway blocking, secret rotation, disabling API endpoints, or heightened monitoring. These measures must be recorded as authorized interim controls, not treated as verified complete revocation.
 
-## 12. Xử lý các quan hệ đặc biệt và tình huống biên
+## 12. Handling Special Relationships and Edge Cases
 
-### 12.1. Nhà thầu hết hạn nhưng không có HR termination
+### 12.1. Contractor Expiration Without HR Termination
 
-Đối tượng nhà thầu có thể không nằm trong quy trình nhân viên chính thức. Contract management cần phát sự kiện **expiration** hoặc hệ thống IAM tự áp thời hạn được chấp thuận. Nếu cần gia hạn, phải có một trạng thái/phiên bản hợp lệ trước hạn; không kéo dài quyền vô thời hạn chỉ vì không nhận được sự kiện mới.
+Contractors may sit outside the regular employee workflow. Contract management must emit an **expiration** event, or IAM must enforce an approved end date. If an extension is needed, a valid updated state/version must arrive before expiration; never extend access indefinitely just because no new event arrived.
 
-### 12.2. Một người có hai quan hệ hợp lệ
+### 12.2. One Person Holding Two Valid Relationships
 
-Một chuyên gia có thể đồng thời là nhà thầu ở dự án A và cố vấn ở dự án B. Khi hợp đồng A kết thúc, IAM cần thu hồi quyền gắn với quan hệ A, đánh giá liệu danh tính đăng nhập chung còn được phép sử dụng cho B và không phá hỏng công việc hợp lệ. **relationshipId** và dấu vết nguồn cấp quyền là cơ sở phân định phạm vi.
+A specialist may simultaneously be a contractor on Project A and an advisor on Project B. When Contract A ends, IAM must revoke permissions tied to Relationship A, evaluate whether the shared login identity remains permitted for B, and avoid disrupting valid work. **relationshipId** and grant provenance are the basis for scoping.
 
-### 12.3. Đang nghỉ tạm thời
+### 12.3. Temporary Leave
 
-Nghỉ phép dài ngày, đình chỉ hoặc tạm ngừng tham gia dự án không tự đồng nghĩa Leaver. Có thể cần trạng thái **suspended** và chính sách đăng nhập hạn chế. Nếu về sau có quyết định nghỉ thực sự, luồng Leaver phải chấm dứt những quyền và credential chưa được xử lý.
+Extended leave, suspension, or temporary pause on a project does not automatically equal Leaver. A **suspended** status and restricted login policy may be needed. If a true termination decision follows later, the Leaver workflow must terminate any unaddressed access and credentials per policy.
 
-### 12.4. Sửa hoặc hủy quyết định nghỉ
+### 12.4. Modified or Canceled Departure Decision
 
-Nếu nguồn HR sửa thời điểm **trước khi sự kiện có hiệu lực**, bộ điều phối cập nhật lịch và giải quyết các thông báo đã gửi. Nếu quyết định được hủy **sau khi đã chặn tài khoản**, không nên tự cấp lại mọi nhóm/role. Cần xác minh nguồn, quyết định khôi phục, so sánh quyền hiện hành và phê duyệt khi cần.
+If HR modifies the timestamp **before the event takes effect**, the orchestrator updates schedules and resolves any notices already sent. If the decision is canceled **after the account was locked**, do not automatically re-grant all groups/roles. Verify the source, restoration decision, compare current permissions, and obtain approvals as needed.
 
-### 12.5. Rehire sau Leaver
+### 12.5. Rehire After Leaver
 
-Tái gia nhập là **một quan hệ mới cần đánh giá theo quy trình Joiner**, kể cả khi có thể tái sử dụng khóa danh tính gốc để giữ lịch sử. Các quyền từ công việc cũ, access token cũ và invitation cũ không được tự động hồi sinh.
+Rejoining is **a new relationship requiring evaluation under the Joiner workflow**, even if the original identity key is reused to preserve history. Permissions from the previous job, old access tokens, and old invitations must never be automatically resurrected.
 
-### 12.6. Service account do người nghỉ sở hữu
+### 12.6. Service Accounts Owned by Departing Personnel
 
-Một người nghỉ việc có thể là chủ kỹ thuật của bot hoặc service account được nhiều hệ thống dùng. Xóa trực tiếp tất cả service account có owner là người nghỉ có thể gây sự cố. Cần **chuyển owner, rà soát phạm vi, luân chuyển secret, xử lý personal token** và chỉ chấm dứt workload nếu không còn nhu cầu.
+A departing worker may be the technical owner of bots or service accounts used by multiple systems. Directly deleting all service accounts owned by the departing user can cause outages. You must **transfer ownership, review scope, rotate secrets, handle personal tokens**, and decommission the workload only if it is no longer needed.
 
-### 12.7. Người dùng bị mất tích hoặc nguồn nhân sự thiếu thông tin
+### 12.7. Unresponsive Users or Incomplete HR Data
 
-Khi tổ chức chưa có xác nhận Leaver, IAM có thể sử dụng cơ chế hạn sử dụng, access review, không hoạt động kéo dài hoặc cảnh báo để phát hiện rủi ro; **không tự biến mọi tín hiệu inactivity thành termination**. Cần chuyển tới nguồn có thẩm quyền để làm rõ.
+When the organization lacks Leaver confirmation, IAM can use expiration mechanisms, access reviews, prolonged inactivity checks, or alerts to detect risk; **do not automatically turn every inactivity signal into a termination**. Escalate to the authoritative source for clarification.
 
-## 13. Trạng thái của quy trình Leaver và tiêu chí hoàn tất
+## 13. Leaver Workflow States and Completion Criteria
 
-Nên tách trạng thái *sự kiện được chấp nhận* khỏi *workflow thu hồi*.
+Separate the *event accepted* state from the *revocation workflow* state.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Scheduled: Sự kiện nghỉ hợp lệ trong tương lai
-    Scheduled --> Scheduled: Sửa ngày / cập nhật nguồn
-    Scheduled --> Canceled: Quyết định bị hủy trước hiệu lực
-    Scheduled --> Terminating: Đến effectiveAt
-    [*] --> Terminating: Leaver khẩn cấp có thẩm quyền
-    Terminating --> PartiallyClosed: Có hệ thống chưa xác minh xong
-    PartiallyClosed --> Terminating: Retry / xử lý ngoại lệ
-    Terminating --> VerifiedClosed: Tất cả đường truy cập trong scope đã xác minh
-    PartiallyClosed --> VerifiedClosed: Đóng các sai lệch còn lại
+    [*] --> Scheduled: Valid future departure event
+    Scheduled --> Scheduled: Date modified / source updated
+    Scheduled --> Canceled: Decision canceled before effective time
+    Scheduled --> Terminating: effectiveAt reached
+    [*] --> Terminating: Authorized emergency Leaver
+    Terminating --> PartiallyClosed: Some targets not yet verified
+    PartiallyClosed --> Terminating: Retry / exception handling
+    Terminating --> VerifiedClosed: All in-scope access paths verified
+    PartiallyClosed --> VerifiedClosed: Remaining discrepancies closed
     Canceled --> [*]
     VerifiedClosed --> [*]
 ~~~
 
-**Một Leaver “đã thực thi” và “đã được xác minh hoàn tất” là hai trạng thái khác nhau.** Ví dụ khóa IdP thành công nhưng ứng dụng CRM legacy chưa có bằng chứng thu hồi thì workflow còn **PartiallyClosed** và phải có owner, deadline, escalation.
+**An "executed" Leaver and a "verified complete" Leaver are two different states.** For example, if IdP lock succeeded but a legacy CRM application lacks revocation evidence, the workflow remains **PartiallyClosed** and must have an owner, deadline, and escalation.
 
-### Quy tắc xác nhận hoàn tất
+### Completion Confirmation Rules
 
-Có thể xem xét đóng workflow khi:
+Workflow closure may be considered when:
 
-1. Đúng chủ thể và quan hệ đã được xác nhận theo nguồn có thẩm quyền.
-2. Thời điểm thu hồi và phạm vi hệ thống đích được ghi rõ.
-3. Các đường truy cập thuộc phạm vi đã được vô hiệu hóa/thu hồi đúng chính sách hoặc có quyết định ngoại lệ được phê duyệt với trạng thái riêng, không ngụy tạo PASS.
-4. Đã đối soát tài khoản, nhóm, phiên/token, quyền trực tiếp, credential máy và tài sản liên quan theo rủi ro.
-5. Các ticket và bằng chứng kiểm toán có trạng thái rõ ràng; các phần chưa hoàn tất vẫn hiển thị và được theo dõi.
+1. The right subject and relationship are confirmed against the authoritative source.
+2. Revocation timestamps and target system scope are clearly recorded.
+3. In-scope access paths are disabled/revoked per policy, or approved exceptions carry a distinct status without falsifying PASS.
+4. Accounts, groups, sessions/tokens, direct grants, machine credentials, and related assets are reconciled according to risk.
+5. Tickets and audit evidence have clear statuses; incomplete items remain visible and tracked.
 
-Một tổ chức có thể phân biệt **“đã khóa các đường truy cập trọng yếu”** với **“đã hoàn tất toàn bộ offboarding”**. Hai mốc này đều hữu ích nhưng không nên gộp thành một nhãn mơ hồ.
+An organization may distinguish **"critical access paths locked"** from **"full offboarding completed"**. Both milestones are useful, but they should not be collapsed into one vague label.
 
-## 14. Kiểm toán sự kiện nghỉ việc
+## 14. Auditing Departure Events
 
-Nhật ký cần cho phép trả lời: **Ai phát quyết định? IAM nhận và tin quyết định đó vì sao? Khi nào quyền phải bị cắt? Hệ thống nào đã cắt lúc nào? Còn đường truy cập nào chưa đóng?**
+Logs must allow answering: **Who issued the decision? Why did IAM receive and trust it? When was access required to stop? Which system cut off when? Which access paths remain open?**
 
-| Nhóm bằng chứng | Thông tin nên có |
-|---|---|
-| **Nguồn sự kiện** | source, eventId, subjectId, relationshipId, version, loại và thời điểm hiệu lực |
-| **Kiểm tra thẩm quyền** | Quy tắc xác minh nguồn, kết quả kiểm tra, phiên bản chính sách |
-| **Điều phối** | Workflow ID, trạng thái và quyết định lịch/khẩn cấp/hủy |
-| **Lệnh thực thi** | Connector, tài khoản đích, hành động, timestamp, kết quả API/ticket |
-| **Đối soát** | Quyền trước/sau, trạng thái thực tế, timestamp xác minh, sai lệch |
-| **Ngoại lệ** | Lý do kỹ thuật, rủi ro, chủ xử lý, biện pháp bù trừ, hạn giải quyết |
-| **Bàn giao** | Quyền sở hữu tài nguyên, tài khoản dịch vụ, dữ liệu và thiết bị liên quan |
+| Evidence category | Information to include |
+| --- | --- |
+| **Event source** | source, eventId, subjectId, relationshipId, version, type, and effective timestamp |
+| **Authority check** | Source verification rules, check results, policy version |
+| **Orchestration** | Workflow ID, status, and scheduled/emergency/cancel decisions |
+| **Execution commands** | Connector, target account, action, timestamp, API/ticket result |
+| **Reconciliation** | Before/after permissions, actual state, verification timestamp, discrepancies |
+| **Exceptions** | Technical reason, risk, owner, compensating controls, resolution deadline |
+| **Handover** | Ownership of resources, service accounts, related data and devices |
 
-Tránh đưa lý do nghỉ việc nhạy cảm hoặc dữ liệu nhân sự vượt nhu cầu vào log/SIEM. Dữ liệu nghiệp vụ cần được bảo vệ theo quyền truy cập và thời hạn lưu giữ hợp lệ. Nếu có yêu cầu lưu giữ phục vụ kiểm toán hoặc tố tụng, xử lý riêng theo chính sách; **vô hiệu hóa quyền truy cập không đồng nghĩa xóa toàn bộ dữ liệu**.
+Avoid sending sensitive termination reasons or unnecessary HR data into logs/SIEM. Business data must be protected according to access controls and valid retention periods. If retention is required for audits or litigation, handle separately per policy; **disabling access does not mean deleting all data**.
 
-## 15. Chỉ số vận hành cần theo dõi
+## 15. Operational Metrics to Track
 
-| Chỉ số | Định nghĩa | Ý nghĩa |
-|---|---|---|
-| **Event-to-ingestion latency** | Thời gian từ lúc nguồn phát đến khi IAM nhận | Đánh giá kênh truyền sự kiện |
-| **Effective-to-block latency** | Thời gian từ mốc phải cắt quyền đến khi đường truy cập trọng yếu được chặn | Đo rủi ro cắt quyền chậm |
-| **End-to-end closure time** | Thời gian từ effectiveAt đến đối soát xong các hệ thống thuộc scope | Đánh giá hoàn tất thu hồi |
-| **Stale event rate** | Số sự kiện phiên bản cũ, trễ hoặc sai trình tự | Phát hiện lỗi đồng bộ |
-| **Duplicate event count** | Số sự kiện lặp được xử lý an toàn | Kiểm chứng idempotency |
-| **Orphan account count** | Số tài khoản không còn liên kết quan hệ/owner hợp lệ | Phát hiện tài khoản mồ côi |
-| **Residual entitlements** | Số quyền thực tế không còn được phép sau Leaver | Đo rủi ro quyền tồn dư |
-| **Unresolved deprovision failures** | Số connector/ticket chưa thu hồi thành công | Ưu tiên xử lý lỗi và escalation |
+| Metric | Definition | Meaning |
+| --- | --- | --- |
+| **Event-to-ingestion latency** | Time from source emission to IAM receipt | Evaluates event delivery pipeline |
+| **Effective-to-block latency** | Time from cutoff deadline to blocking critical access paths | Measures delayed-revocation risk |
+| **End-to-end closure time** | Time from effectiveAt to completed reconciliation across in-scope systems | Evaluates revocation completion |
+| **Stale event rate** | Number of outdated-version, late, or out-of-order events | Detects synchronization bugs |
+| **Duplicate event count** | Number of duplicate events safely handled | Verifies idempotency |
+| **Orphan account count** | Number of accounts lacking a valid relationship/owner | Detects orphaned accounts |
+| **Residual entitlements** | Number of actual permissions still allowed after Leaver | Measures residual-access risk |
+| **Unresolved deprovision failures** | Number of connectors/tickets not yet successfully revoked | Prioritizes error handling and escalation |
 
-Không đánh đồng **đã gửi yêu cầu** với **đã thực thi** hoặc **đã kiểm chứng**. Nếu ứng dụng chỉ trả acknowledgment mà không có readback, báo cáo cần nêu rõ mức bằng chứng và phương pháp bổ sung để xác nhận.
+Do not equate **request sent** with **executed** or **verified**. If an application only returns an acknowledgment without readback, reports must state the evidence level and supplementary verification methods clearly.
 
-## 16. Tình huống minh họa xuyên suốt
+## 16. End-to-End Illustrative Scenario
 
-Giả sử **Minh**, mã danh tính **person-1042**, là nhân viên trong tổ chức; Minh sử dụng IdP chung, CRM, Git, cloud và VPN. HRIS ghi nhận nghỉ theo lịch.
+Suppose **Minh**, identity ID **person-1042**, is an employee in the organization; Minh uses the central IdP, CRM, Git, cloud, and VPN. HRIS records a scheduled departure.
 
-**Bước 1 — Ngày 25/11:** HRIS phát sự kiện **Termination scheduled** với effectiveAt là **30/11 lúc 17:00 (GMT+7)**. IAM xác minh nguồn và relationshipId, phát hiện không có quan hệ khác cần giữ đăng nhập công việc, tạo lịch và liệt kê hệ thống. Chủ dự án được thông báo cần bàn giao repository; người quản lý account tích hợp được yêu cầu chuyển owner trước ngày kết thúc.
+**Step 1 — November 25:** HRIS emits a **Termination scheduled** event with effectiveAt **November 30 at 17:00 (GMT+7)**. IAM verifies the source and relationshipId, finds no other relationship requiring active work login, creates a schedule, and lists target systems. Project owners are notified to hand over repositories; integration account managers are asked to transfer ownership before the end date.
 
-**Bước 2 — Ngày 29/11:** HRIS sửa ngày nghỉ thành **01/12 lúc 17:00** với version mới. IAM đối chiếu bản ghi nguồn, hủy lịch cũ và lập lịch mới. Một queue chứa sự kiện cũ không được phép vô hiệu hóa tài khoản lúc 30/11 do hệ thống kiểm tra version/trạng thái hiện hành khi xử lý.
+**Step 2 — November 29:** HRIS changes the departure date to **December 1 at 17:00** with a new version. IAM checks the source record, cancels the old schedule, and creates a new schedule. A queue holding the old event is not allowed to disable the account on November 30 because the system checks current version/state during processing.
 
-**Bước 3 — Ngày 01/12 lúc 17:00:** IAM bắt đầu Leaver: IdP bị vô hiệu hóa, quyền VPN và PAM được chặn, connector SCIM gửi lệnh deactivation đến CRM, ứng dụng Git thu hồi các token cá nhân. IAM đồng thời xử lý phiên đang tồn tại theo khả năng nền tảng và thu hồi secret mà Minh có thể đã biết.
+**Step 3 — December 1 at 17:00:** IAM starts Leaver: IdP is disabled, VPN and PAM access are blocked, the SCIM connector sends a deactivation command to CRM, and the Git application revokes personal tokens. IAM simultaneously handles existing sessions per platform capabilities and revokes secrets Minh may have known.
 
-**Bước 4 — Ngày 01/12 lúc 17:03:** IdP, VPN và Git xác nhận trạng thái thực tế, nhưng ứng dụng CRM legacy báo lỗi. Workflow ở trạng thái **PartiallyClosed**; một ticket được gán owner, có biện pháp hạn chế truy cập và theo dõi xử lý. Không gửi báo cáo “Leaver hoàn tất toàn bộ” chỉ vì đăng nhập IdP đã bị chặn.
+**Step 4 — December 1 at 17:03:** IdP, VPN, and Git confirm actual state, but the legacy CRM app returns an error. The workflow stays in **PartiallyClosed**; a ticket is assigned an owner, access-limiting measures are applied, and progress is tracked. No "Full Leaver complete" report is sent merely because IdP login was blocked.
 
-**Bước 5 — Ngày 01/12 lúc 17:14:** Quản trị CRM xác minh tài khoản bị khóa và quyền trực tiếp đã được thu hồi. IAM đối soát lần cuối toàn bộ scope, ghi timestamp thật của mỗi hệ thống và đóng workflow theo chính sách. Dữ liệu của Minh được xử lý theo quy định lưu giữ, không tự xóa tất cả trong lúc cắt quyền.
+**Step 5 — December 1 at 17:14:** The CRM administrator verifies the account is locked and direct permissions are revoked. IAM performs final reconciliation across the entire scope, records actual timestamps per system, and closes the workflow per policy. Minh's data is handled under retention rules rather than deleting everything during access cutoff.
 
-**Bước 6 — Ba tháng sau:** Minh được tuyển lại. HRIS phát một quan hệ Joiner mới. IAM dùng danh tính gốc để giữ lịch sử nhưng **không phục hồi quyền CRM/Git cũ**; quyền mới được tính theo vai trò hiện tại và phê duyệt mới.
+**Step 6 — Three months later:** Minh is rehired. HRIS emits a new Joiner relationship. IAM reuses the canonical identity to preserve history but **does not restore old CRM/Git permissions**; new access is computed from current roles and new approvals.
 
-Tình huống này cho thấy **sự kiện nghỉ việc đáng tin cậy** chỉ là điểm bắt đầu. Chất lượng Leaver được đo bằng **thời điểm cắt quyền, trạng thái thực tế và khả năng phát hiện quyền tồn dư**.
+This scenario shows that a **trusted departure event** is only the starting point. Leaver quality is measured by **cutover timing, actual state, and the ability to detect residual access**.
 
-## 17. Checklist thiết kế luồng sự kiện nghỉ việc
+## 17. Departure Event Flow Design Checklist
 
-1. **Nguồn:** đã xác định nguồn có thẩm quyền cho nhân viên, nhà thầu, đối tác và chủ thể phi con người chưa?
-2. **Danh tính:** có subjectId bền vững và relationshipId để tránh chặn nhầm người hoặc sai quan hệ không?
-3. **Ngữ nghĩa:** có phân biệt nghỉ theo lịch, khẩn cấp, hết hạn, sửa ngày, hủy nghỉ và tạm đình chỉ không?
-4. **Thời gian:** effectiveAt có đủ giờ/múi giờ và chính sách chặn tương ứng không? Có đo độ trễ thực tế không?
-5. **Độ tin cậy:** hệ thống xử lý lặp, sự kiện cũ, trễ, đảo thứ tự, retry và bất đồng bộ an toàn không?
-6. **Phạm vi:** có kiểm kê IdP/SSO, SCIM, ứng dụng local, cloud, VPN, PAM, Git, credential và token không?
-7. **Quyết định quyền:** RBAC/ABAC và thuộc tính quan hệ đã được cập nhật đúng thời điểm chưa?
-8. **Phi con người:** bot/service account liên quan có chủ sở hữu mới, phạm vi đúng và secret được xoay vòng khi cần không?
-9. **Bằng chứng:** mỗi connector có kết quả xác nhận/trạng thái thực tế, thay vì chỉ lệnh gửi thành công không?
-10. **Ngoại lệ:** lỗi thu hồi có owner, deadline, biện pháp bù trừ và cơ chế escalation không?
-11. **Bảo mật dữ liệu:** payload và log có tối thiểu hóa thông tin nhân sự, bảo đảm lưu giữ và phân quyền không?
-12. **Đóng vòng đời:** có tiêu chí rõ để phân biệt chặn truy cập trọng yếu và offboarding hoàn tất không?
+1. **Sources:** Have authoritative sources been defined for employees, contractors, partners, and non-human principals?
+2. **Identity:** Are durable subjectId and relationshipId used to avoid locking the wrong person or relationship?
+3. **Semantics:** Are scheduled, urgent, expiration, date-change, cancellation, and suspension distinguished?
+4. **Timing:** Does effectiveAt include time/timezone and matching blocking policy? Is actual latency measured?
+5. **Reliability:** Does the system safely handle duplicates, stale events, late events, reordering, retries, and asynchronous execution?
+6. **Scope:** Are IdP/SSO, SCIM, local apps, cloud, VPN, PAM, Git, credentials, and tokens inventoried?
+7. **Authorization decisions:** Are RBAC/ABAC and relationship attributes updated at the right time?
+8. **Non-human:** Do related bots/service accounts have new owners, proper scope, and rotated secrets where needed?
+9. **Evidence:** Does each connector report verified/actual state rather than merely request-sent success?
+10. **Exceptions:** Do revocation failures have an owner, deadline, compensating controls, and escalation?
+11. **Data security:** Do payloads and logs minimize HR data and enforce retention and access controls?
+12. **Lifecycle closure:** Are there clear criteria distinguishing critical access blocking from full offboarding completion?
 
-### Ghi nhớ
+### Key Takeaways
 
-**Sự kiện nghỉ việc là tín hiệu nghiệp vụ có thẩm quyền kích hoạt việc thay đổi quyền trong Leaver lifecycle.** Thiết kế đúng phải xác định chính xác chủ thể, quan hệ, thời điểm có hiệu lực, loại sự kiện và phiên bản nguồn; xử lý sự kiện trùng/trễ/đảo thứ tự; điều phối thu hồi ở IdP, SSO, SCIM và mọi hệ thống liên quan; cuối cùng **đối soát trạng thái quyền thực tế**. Đó là nền tảng để giảm quyền truy cập tồn dư, xử lý an toàn thay đổi trong JML và chứng minh việc chấm dứt quyền theo chính sách.
+**A departure event is an authoritative business signal triggering access changes in the Leaver lifecycle.** A sound design must accurately identify the subject, relationship, effective timestamp, event type, and source version; safely handle duplicate/late/out-of-order events; orchestrate revocation across IdP, SSO, SCIM, and all related systems; and finally **reconcile actual access state**. That is the foundation for reducing residual access, safely handling changes in JML, and proving access termination under policy.

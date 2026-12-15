@@ -1,140 +1,140 @@
-# Dynamic client registration và quyền đăng ký
+# Dynamic Client Registration and Registration Permissions
 
-## Mục tiêu và bối cảnh
+## Goal and Context
 
-Khi có nhiều ứng dụng hoặc nhiều instance triển khai, tạo client bằng tay trên Admin Console có thể trở thành một bước vận hành tốn công. Dynamic Client Registration – DCR cho phép phần mềm gửi metadata tới dịch vụ đăng ký và nhận client ID cùng thông tin cấu hình được chấp nhận.
+When managing many applications or deployment instances, manually creating clients in the Admin Console can become a heavy operational step. Dynamic Client Registration (DCR) allows software to submit metadata to a registration service and receive a client ID along with accepted configuration details.
 
-Tự động hóa không có nghĩa mọi người được tạo client tùy ý. Một client có redirect URI, scope, phương thức xác thực và cấu hình ảnh hưởng đến token; quyền đăng ký vì vậy là một quyền cần quản trị.
+Automation does not mean anyone may create arbitrary clients. A client carries redirect URIs, scopes, authentication methods, and configurations that affect tokens; registration rights are therefore permissions requiring governance.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt DCR với đăng ký người dùng và với Admin REST API.
-- Chọn credential cho tạo client và quản lý client sau đăng ký.
-- Hiểu metadata được đề nghị khác metadata được server chấp nhận.
-- Giới hạn URI, scope, mapper, số lượng và vòng đời client.
-- Thiết kế một quy trình DCR có audit, xử lý rotation và kiểm chứng quyền.
+- Distinguish DCR from user registration and from the Admin REST API.
+- Choose credentials for client creation and post-registration client management.
+- Understand how proposed metadata differs from server-accepted metadata.
+- Constrain URIs, scopes, mappers, client counts, and client lifecycles.
+- Design an audited DCR workflow with token rotation handling and permission verification.
 
-Các ví dụ sử dụng HTTP/JSON và pseudocode, không phụ thuộc ngôn ngữ hay framework. Bài không thực hiện đăng ký client trên một hệ thống thật.
+Examples use HTTP/JSON and pseudocode, independent of language or framework. This lesson does not register clients against a live system.
 
-## 1. DCR đăng ký phần mềm, không tự cấp quyền người dùng
+## 1. DCR Registers Software, Not User Permissions
 
-Client là ứng dụng hoặc instance phần mềm tham gia OAuth/OIDC. DCR tạo hoặc quản lý thông tin client để phần mềm đó tương tác với authorization server.
+A client is an application or software instance participating in OAuth/OIDC. DCR creates or manages client details so that software can interact with the authorization server.
 
-Quy trình cơ bản:
+Basic flow:
 
 ```text
-Được phép dùng endpoint đăng ký
-→ Gửi metadata client
-→ Server kiểm tra quyền và policy
-→ Nhận client ID, metadata được chấp nhận và credential nếu phù hợp
-→ Dùng client trong luồng OAuth/OIDC đã được cho phép
+Authorized to use registration endpoint
+→ Submit client metadata
+→ Server validates permissions and policies
+→ Receive client ID, accepted metadata, and credentials if applicable
+→ Use client in permitted OAuth/OIDC flows
 ```
 
-RFC 7591 mô tả đăng ký metadata và trả thông tin client; quyền sử dụng registration endpoint không đồng nghĩa được truy cập mọi protected resource. Xem [OAuth 2.0 Dynamic Client Registration](https://www.rfc-editor.org/rfc/rfc7591.html).
+RFC 7591 describes registering metadata and returning client details; permission to use a registration endpoint does not equate to access to every protected resource. See [OAuth 2.0 Dynamic Client Registration](https://www.rfc-editor.org/rfc/rfc7591.html).
 
-Ba việc cần tách:
+Three concerns to separate:
 
-| Việc | Kết quả |
+| Concern | Result |
 |---|---|
-| Đăng ký client | Server biết ứng dụng và metadata của nó |
-| Cấp quyền đăng ký/quản lý client | Một principal hoặc token được phép thực hiện thao tác quản trị tương ứng |
-| Cấp quyền truy cập cho client/người dùng | Scope, role, consent, audience và policy quyết định quyền dùng tài nguyên |
+| Client registration | Server knows the application and its metadata |
+| Granting client registration/management rights | A principal or token is permitted to perform corresponding admin operations |
+| Granting access rights to client/user | Scopes, roles, consent, audiences, and policies govern resource access |
 
-Client mới được tạo không tự trở thành thành viên organization, quản trị viên realm hoặc chủ sở hữu dữ liệu tenant. Nếu hệ thống cần liên kết client với tenant, phải có quy trình và mapping được quản trị riêng.
+A newly created client does not automatically become an organization member, realm administrator, or tenant data owner. If the system must bind clients to tenants, a separately governed process and mapping are required.
 
-## 2. Chọn đúng endpoint và định dạng metadata
+## 2. Choose the Right Endpoint and Metadata Format
 
-Endpoint OIDC DCR của Keycloak có dạng:
+Keycloak's OIDC DCR endpoint has the form:
 
 ```text
 https://id.example.test/realms/workforce/clients-registrations/openid-connect
 ```
 
-Có thể lấy thông tin registration endpoint từ discovery của issuer tin cậy. Đối chiếu trong [Using the client registration service](https://www.keycloak.org/securing-apps/client-registration).
+The registration endpoint can be obtained from the trusted issuer's discovery document. Check [Using the client registration service](https://www.keycloak.org/securing-apps/client-registration).
 
-Keycloak từng cung cấp nhiều registration provider với định dạng khác nhau. Từ mốc 26.8, các provider `default`, `install` và SAML Entity Descriptor được đánh dấu deprecated trong tài liệu; tích hợp mới nên chọn OIDC DCR chuẩn hoặc Admin REST API đúng nhu cầu.
+Keycloak historically provided multiple registration providers with different formats. As of 26.8, the `default`, `install`, and SAML Entity Descriptor providers are marked deprecated in documentation; new integrations should choose standard OIDC DCR or the Admin REST API depending on requirements.
 
-Không trộn hai kiểu representation:
+Do not mix two representation styles:
 
 ```text
 OIDC metadata: redirect_uris, client_name, token_endpoint_auth_method
 Keycloak representation: clientId, redirectUris, publicClient, ...
 ```
 
-Gửi một body đúng với Admin REST API sang provider OIDC không có nghĩa các field sẽ được diễn giải giống nhau. Hãy đọc schema và khả năng hỗ trợ của đúng endpoint/phiên bản.
+Sending an Admin REST API body to the OIDC provider does not mean fields will be interpreted identically. Consult the schema and support level of the exact endpoint and version.
 
-Nếu cần quản lý đầy đủ cấu hình đặc thù Keycloak, Admin REST API có thể phù hợp hơn. Nhưng thay đường tạo client cũng làm thay đổi lớp quyền và policy được áp dụng; phải kiểm chứng cả đường quản trị đó.
+If full Keycloak-specific configuration management is required, the Admin REST API may be better suited. However, changing the client-creation path also changes which permission layer and policies apply; verify that administrative path as well.
 
-## 3. Bốn credential thường bị nhầm
+## 3. Four Credentials Commonly Confused
 
-| Credential | Mục đích chính | Không nên dùng như |
+| Credential | Primary purpose | Should not be used as |
 |---|---|---|
-| Initial Access Token – IAT | Cho phép tạo client mới trong hạn dùng và số lượng đã cấu hình | Token sửa mọi client hoặc token gọi API nghiệp vụ |
-| Registration Access Token – RAT | Quản lý registration của client cụ thể theo khả năng dịch vụ | Quyền quản trị toàn realm |
-| Access token của user/service account có quyền phù hợp | Thực hiện các thao tác registration được cấp | Bằng chứng mọi user cùng realm đều được đăng ký |
-| Client secret hoặc credential client | Xác thực client tại token endpoint theo cấu hình | Credential quản lý registration có thể thay thế RAT một cách mặc định |
+| Initial Access Token (IAT) | Allows creating new clients within configured lifetime and count limits | A token to edit arbitrary clients or call business APIs |
+| Registration Access Token (RAT) | Manages registration of a specific client per service capabilities | Realm-wide administrative permission |
+| Access token of user/service account with appropriate rights | Performs granted registration operations | Proof every user in the realm may register clients |
+| Client secret or client credential | Authenticates the client at the token endpoint per config | A registration management credential substituting for RAT by default |
 
-ID token cũng không phải credential đăng ký hay quản trị client.
+An ID token is also neither a client registration nor a client administration credential.
 
-### 3.1. Initial Access Token giới hạn quyền khởi tạo
+### 3.1. Initial Access Tokens Constrain Creation Rights
 
-Keycloak hỗ trợ IAT có thời hạn và giới hạn số client được tạo. Giá trị token cần được lưu an toàn khi phát hành; không nên phân phối một IAT dài hạn, quota lớn làm credential dùng chung cho nhiều đối tác.
+Keycloak supports IATs with expiration and limits on how many clients can be created. The token value must be stored securely upon issuance; never distribute a long-lived, high-quota IAT as a shared credential across multiple partners.
 
-Ví dụ một quyết định thiết kế có thể cấp IAT cho một yêu cầu đăng ký cụ thể, thời hạn ngắn và quota nhỏ. Các con số phải theo vận hành thực tế, không phải mặc định chung của Keycloak.
+For example, a design decision might issue an IAT for one specific registration request with a short lifetime and small quota. Exact numbers must reflect operational reality, not generic Keycloak defaults.
 
-Hạn dùng/quota không thay kiểm tra metadata. Một bên có IAT hợp lệ vẫn không nên được đăng ký redirect URI, scope hoặc cấu hình token ngoài phạm vi được cho phép.
+Expiration and quotas do not replace metadata validation. A party holding a valid IAT must still be prevented from registering out-of-scope redirect URIs, scopes, or token configurations.
 
-### 3.2. Registration Access Token là quyền quản lý một registration
+### 3.2. Registration Access Token Is Authority to Manage One Registration
 
-Sau khi đăng ký, dịch vụ có thể trả RAT và URI quản lý client. RAT cho phép đọc/cập nhật/xóa cấu hình client đó theo giao thức và policy được áp dụng.
+After registration, the service may return a RAT and a client management URI. The RAT allows reading/updating/deleting that client configuration per applied protocol and policies.
 
-RFC 7592 mô tả registration management với `registration_client_uri` và `registration_access_token`. Xem [Dynamic Client Registration Management](https://www.rfc-editor.org/rfc/rfc7592.html).
+RFC 7592 describes registration management with `registration_client_uri` and `registration_access_token`. See [Dynamic Client Registration Management](https://www.rfc-editor.org/rfc/rfc7592.html).
 
-RAT có khả năng thay đổi những cấu hình nhạy cảm, nên phải được bảo vệ như credential quản trị có phạm vi. Đừng lưu nó cạnh file cấu hình công khai chỉ vì client ID là dữ liệu công khai.
+RAT can modify sensitive settings, so protect it like a scoped administrative credential. Never store it alongside public configuration files merely because the client ID is public data.
 
-### 3.3. Bearer access token cần có quyền registration phù hợp
+### 3.3. Bearer Access Tokens Need Matching Registration Permissions
 
-Dịch vụ đăng ký còn có thể chấp nhận access token của user hoặc service account có quyền tương ứng. Quyền tạo, xem và cập nhật/xóa là những quyền khác nhau.
+The registration service may also accept an access token from a user or service account with corresponding permissions. Creation, viewing, and updating/deleting are distinct permissions.
 
-Nếu chỉ cần tạo client, chọn một principal có quyền tạo phù hợp thay vì cấp toàn quyền realm. Không giả định điều kiện audience/scope của Admin REST API áp dụng giống hệt mọi endpoint Client Registration Service; chúng là các bề mặt cần được kiểm chứng riêng theo phiên bản.
+If only client creation is needed, select a principal with appropriate create rights rather than granting full realm privileges. Do not assume Admin REST API audience/scope requirements apply identically to every Client Registration Service endpoint; these are separate surfaces requiring version-specific verification.
 
-## 4. Quy trình đăng ký có kiểm soát
+## 4. Controlled Registration Workflow
 
-Một mô hình quản trị có thể là:
+A governance model might be:
 
 ```mermaid
 sequenceDiagram
-    participant Team as Đội hoặc hệ thống triển khai
-    participant Owner as Bộ phận quản trị nền tảng
+    participant Team as Deploying team or system
+    participant Owner as Platform governance team
     participant DCR as Keycloak DCR
-    participant Store as Kho credential được bảo vệ
-    Team->>Owner: Đề nghị ứng dụng, URI và scope cần dùng
-    Owner->>Owner: Xác minh chủ sở hữu và phạm vi đăng ký
-    Owner-->>Team: IAT giới hạn hoặc cơ chế đăng ký được duyệt
-    Team->>DCR: POST metadata + credential đăng ký
-    DCR->>DCR: Kiểm tra token, quota và policy metadata
-    DCR-->>Team: Client metadata được chấp nhận + thông tin quản lý
-    Team->>Store: Lưu credential và liên kết ownership
-    Team->>Team: Kiểm chứng login, callback, scope và vận hành
+    participant Store as Protected credential store
+    Team->>Owner: Propose application, URIs, and needed scopes
+    Owner->>Owner: Verify owner and registration scope
+    Owner-->>Team: Scoped IAT or approved registration mechanism
+    Team->>DCR: POST metadata + registration credential
+    DCR->>DCR: Validate token, quota, and metadata policies
+    DCR-->>Team: Accepted client metadata + management info
+    Team->>Store: Store credentials and ownership linkage
+    Team->>Team: Verify login, callbacks, scopes, and operations
 ```
 
-Sơ đồ là quy trình mẫu, không yêu cầu mọi deployment phải có cùng một portal phê duyệt. Điểm cần giữ là biết ai được đăng ký phần mềm nào và chịu trách nhiệm vòng đời của client đó.
+This diagram is a sample flow, not a requirement that every deployment use the same approval portal. What matters is knowing who is allowed to register which software and who owns that client's lifecycle.
 
-Trước khi đăng ký, xác định:
+Before registration, determine:
 
-- Realm/issuer đích được phép.
-- Chủ sở hữu ứng dụng và môi trường triển khai.
-- Client công khai hay confidential, dựa trên khả năng giữ credential.
-- Redirect/logout URI, grant và scope cần thiết.
-- Chính sách cấp/giữ RAT và client credential.
-- Cách xử lý khi đăng ký xong nhưng triển khai thất bại.
-- Mốc rà soát hoặc cleanup client không còn dùng.
+- Permitted target realm/issuer.
+- Application owner and deployment environment.
+- Public vs. confidential client, based on ability to safeguard credentials.
+- Required redirect/logout URIs, grants, and scopes.
+- Policy for issuing/storing RATs and client credentials.
+- How to handle cases where registration succeeds yet deployment fails.
+- Review milestones or cleanup for unused clients.
 
-Không đưa IAT có quyền tạo nhiều client hoặc RAT quản trị vào bundle frontend để mọi instance tự sử dụng. Nếu có đăng ký từ user-agent, phải thiết kế rõ quyền và giới hạn dữ liệu mà user-agent được nhận.
+Never bundle a multi-client IAT or administrative RAT into a frontend bundle for arbitrary instances to use. If registration happens from a user-agent, explicitly design permissions and limit what data the user-agent receives.
 
-## 5. Ví dụ OIDC registration request và response
+## 5. Example OIDC Registration Request and Response
 
-Giả định một server-side web app đã được duyệt, với IAT hợp lệ:
+Assuming an approved server-side web app with a valid IAT:
 
 ```http
 POST /realms/workforce/clients-registrations/openid-connect HTTP/1.1
@@ -155,15 +155,15 @@ Accept: application/json
 }
 ```
 
-Các URL và metadata là ví dụ; server chỉ chấp nhận giá trị đáp ứng khả năng và policy của realm. Không thêm grant hoặc scope chỉ vì field cho phép gửi một mảng/chuỗi.
+URLs and metadata are illustrative; the server accepts only values meeting realm capabilities and policies. Do not add grants or scopes merely because the field allows sending an array or string.
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
   "client_id": "generated-client-id",
   "client_name": "Partner Billing Portal",
-  "client_secret": "<secret-neu-duoc-cap>",
+  "client_secret": "<secret-if-issued>",
   "registration_client_uri": "https://id.example.test/realms/workforce/clients-registrations/openid-connect/generated-client-id",
   "registration_access_token": "<registration-access-token>",
   "redirect_uris": [
@@ -175,77 +175,77 @@ Response minh họa:
 }
 ```
 
-Không phải mọi loại client đều được cấp client secret; public client không thể bảo mật một secret được phân phối cho người dùng. Hãy đối chiếu metadata server trả về và client type thật, không chỉ giữ nguyên body đã gửi.
+Not every client type receives a client secret; public clients cannot keep a secret distributed to end users confidential. Verify server-returned metadata and actual client type rather than retaining only the submitted request body.
 
-Ví dụ không chỉ định một field OIDC chuẩn tên `require_pkce`. Nếu cần bắt buộc PKCE hoặc chính sách bảo mật khác, phải dùng cơ chế được Keycloak/phiên bản hỗ trợ, chẳng hạn Client Policies phù hợp, rồi kiểm chứng luồng thực tế.
+This example does not specify a standard OIDC field named `require_pkce`. To enforce PKCE or other security policies, use mechanisms supported by Keycloak and your version—such as appropriate Client Policies—then verify the live flow.
 
-Registration thành công mới chứng minh cấu hình đã được tạo. Cần kiểm tra thêm callback đúng, token endpoint authentication, scope/audience và logout theo yêu cầu ứng dụng.
+Successful registration only proves the configuration was created. Verify accurate callbacks, token endpoint authentication, scopes/audiences, and logout behavior per application requirements.
 
-## 6. Quyền đăng ký không được cho phép metadata tùy ý
+## 6. Registration Rights Must Not Allow Arbitrary Metadata
 
-Metadata có thể làm thay đổi đường đi credential và dữ liệu:
+Metadata can alter credential and data paths:
 
-| Metadata/khả năng | Rủi ro cần giới hạn |
+| Metadata/capability | Risk to constrain |
 |---|---|
-| Redirect URI | Code hoặc kết quả đăng nhập bị đưa tới đích ngoài quyền |
-| Post-logout/logout endpoint | Điều hướng sai hoặc gọi ra đích không được quản trị |
-| JWKS URI, request URI hoặc URL liên quan | Server có thể truy cập địa chỉ mạng ngoài dự kiến |
-| Grant types và authentication method | Ứng dụng được bật luồng không phù hợp |
-| Client scope | Kéo theo quyền, mapper hoặc dữ liệu ngoài nhu cầu |
-| Protocol mapper đặc thù | Khả năng định hình claim/token nhạy cảm |
-| Web origin | Cho script ở origin khác tham gia luồng browser |
-| Client logo/name | Nhận diện ứng dụng gây hiểu nhầm hoặc nguồn nội dung không tin cậy |
+| Redirect URI | Authorization codes or login results sent to unauthorized destinations |
+| Post-logout/logout endpoint | Misdirection or outbound calls to ungoverned destinations |
+| JWKS URI, request URI, or related URLs | Server may reach unexpected network addresses |
+| Grant types and authentication method | Application enabled for unsuitable flows |
+| Client scopes | Pulls in unintended permissions, mappers, or data |
+| Custom protocol mappers | Ability to shape sensitive claims/tokens |
+| Web origins | Allows scripts on other origins into browser flows |
+| Client logo/name | Misleading application identity or untrusted content sources |
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- Xác minh quyền sử dụng domain/URI theo quy trình tổ chức, không chỉ kiểm tra chuỗi có dạng URL.
-- Dùng danh sách origin/host/pattern phù hợp và kiểm tra ranh giới host chính xác.
-- Không coi wildcard rộng là cách giải quyết thay đổi môi trường triển khai.
-- Giới hạn các URL có thể được server truy cập, kèm kiểm soát outbound theo kiến trúc.
-- Chỉ cho phép scope và mapper thực sự cần thiết; kiểm tra cấu hình nằm bên trong client scope đó.
-- Tách cấu hình cho development, staging và production.
+- Verify domain/URI ownership via organizational process, not merely URL syntax checks.
+- Use explicit origin/host/pattern allowlists and check exact host boundaries.
+- Never treat broad wildcards as a workaround for deployment environment differences.
+- Restrict server-fetched URLs alongside architectural outbound controls.
+- Allow only genuinely required scopes and mappers; inspect configurations inside those client scopes.
+- Separate configurations across development, staging, and production.
 
-Một scope có tên vô hại vẫn có thể chứa role scope mapping hoặc mapper rộng. Việc cho phép gắn scope là quyết định cấp một gói cấu hình, không chỉ chấp nhận một nhãn.
+An innocuously named scope can still contain role scope mappings or broad mappers. Permitting a scope attachment is granting a configuration bundle, not merely accepting a label.
 
-Cũng không coi consent của người dùng là thay thế việc quản trị metadata. Người dùng chấp nhận consent không tự chứng minh redirect URI hay URL do server truy cập là an toàn.
+Also never treat end-user consent as a substitute for governing metadata. User consent acceptance does not make an unsafe redirect URI or server-fetched URL safe.
 
-## 7. Client Registration Policies và Client Policies cần được phân biệt
+## 7. Client Registration Policies and Client Policies Must Be Distinguished
 
-Keycloak có các policy registration như kiểm soát trusted hosts, consent, mapper, client scope, full scope, số lượng client hoặc trạng thái disabled sau tạo. Các tên và mặc định phải đối chiếu bản triển khai.
+Keycloak provides registration policies covering trusted hosts, consent, mappers, client scopes, full scope, client count limits, or disabled-after-creation states. Verify names and defaults against your deployed version.
 
-Một cấu hình chính sách cần trả lời:
+A policy configuration must answer:
 
 ```text
-Authenticated registration được phép làm gì?
-Anonymous registration được phép làm gì?
-Tạo mới và cập nhật có cùng giới hạn URI/scope không?
-Policy áp dụng qua endpoint nào?
-Client mới có được kích hoạt ngay hay cần phê duyệt?
+What is authenticated registration permitted to do?
+What is anonymous registration permitted to do?
+Do creation and updates share identical URI/scope limits?
+Through which endpoints do policies apply?
+Are new clients active immediately or pending approval?
 ```
 
-Theo tài liệu hiện hành, Trusted Hosts mặc định không có danh sách host được cho phép nên anonymous registration bị hạn chế theo policy đó. Không nên xem mặc định là thay cho kiểm chứng endpoint từ nguồn ngoài dự kiến.
+Per current documentation, Trusted Hosts defaults to an empty allowed-host list, so anonymous registration is constrained under that policy. Do not rely on defaults as a substitute for testing the endpoint from unexpected sources.
 
-Một điểm quan trọng: Client Registration Policies áp dụng cho Client Registration Service, không tự chạy trên mọi request Admin REST API. Nếu cùng hệ thống cho tạo/cập nhật client qua cả hai đường, phải đảm bảo yêu cầu bảo mật được thực thi trên từng đường.
+An important point: Client Registration Policies apply to the Client Registration Service; they do not automatically run on every Admin REST API request. If a system allows creating/updating clients through both paths, ensure security requirements are enforced on each path.
 
-Client Policies là cơ chế khác, có thể phục vụ các yêu cầu rộng hơn theo điều kiện/executor và phiên bản. Không chỉ dựa vào tên gọi gần giống để suy rằng hai tập policy có cùng phạm vi.
+Client Policies are a separate mechanism capable of enforcing broader requirements via conditions/executors depending on version. Do not assume similar names imply identical scope across the two policy sets.
 
-Các mô tả và giới hạn của registration policy nằm trong [tài liệu nguồn Client Registration của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/guides/securing-apps/client-registration.adoc). Đặc biệt, khả năng thêm mapper có thể bị giới hạn đồng thời ở policy đăng ký và cấu hình realm; không giải quyết bằng cách cho phép tất cả mapper.
+Descriptions and limits of registration policies appear in [Keycloak Client Registration source documentation](https://github.com/keycloak/keycloak/blob/main/docs/guides/securing-apps/client-registration.adoc). Specifically, adding mappers may be constrained by both registration policies and realm settings; do not resolve that by allowing all mappers.
 
-## 8. Anonymous registration không đồng nghĩa anonymous management
+## 8. Anonymous Registration Does Not Mean Anonymous Management
 
-Chuẩn và Keycloak có thể hỗ trợ đăng ký không kèm token nếu chính sách cho phép. Đây là lựa chọn kiến trúc cần chủ đích, quota và metadata controls phù hợp.
+Standards and Keycloak may support unauthenticated registration if policy permits. That is an architectural choice requiring deliberate intent, quotas, and strict metadata controls.
 
-Ngay cả khi tạo mới được phép ẩn danh, thao tác đọc/cập nhật/xóa client đã tạo vẫn cần credential quản lý theo giao thức. RAT của client là một credential có phạm vi, không phải bằng chứng có thể bỏ các policy còn lại.
+Even when creation is allowed anonymously, reading/updating/deleting the created client still requires a management credential per protocol. A client's RAT is a scoped credential, not proof that remaining policies can be bypassed.
 
-Theo mô hình Keycloak, registration có nguồn gốc anonymous có thể tiếp tục chịu anonymous policies khi quản lý bằng RAT. Vì vậy, tạo thành công rồi cập nhật từ host khác hoặc cố tắt consent có thể vẫn bị từ chối theo cấu hình.
+Under Keycloak's model, anonymously originated registrations can remain subject to anonymous policies when managed via RAT. Consequently, creating successfully then updating from another host or attempting to disable consent may still be rejected per configuration.
 
-CORS cũng cần được cấu hình nếu registration đi từ browser. Origin được phép không thay thế quyền đăng ký; client ngoài browser không bị cơ chế CORS giới hạn giống JavaScript. Đừng mở mọi web origin để sửa một lỗi token hoặc policy metadata.
+CORS must also be configured if registration originates from a browser. Allowed origins do not replace registration authorization; non-browser clients are not restricted by CORS the way JavaScript is. Never open all web origins to work around a token or metadata policy error.
 
-Với nhiều đối tác/tenant, cần quota và khả năng truy vết theo chủ sở hữu. Một giới hạn tổng client trong realm không tự trả lời đối tác nào được tạo bao nhiêu client.
+Across multiple partners/tenants, enforce quotas and owner-based tracking. A realm-wide total client limit does not answer how many clients each partner may create.
 
-## 9. Quản lý registration và rotation token
+## 9. Managing Registrations and Token Rotation
 
-Khi có `registration_client_uri`, dùng nó trong phạm vi issuer/endpoint tin cậy đã cấu hình:
+When `registration_client_uri` is provided, use it strictly within configured trusted issuers/endpoints:
 
 ```http
 GET /realms/workforce/clients-registrations/openid-connect/generated-client-id HTTP/1.1
@@ -254,30 +254,30 @@ Authorization: Bearer <registration-access-token>
 Accept: application/json
 ```
 
-Đối với update/delete, dùng operation và body mà provider hỗ trợ, không chuyển nguyên JSON Keycloak representation từ Admin API sang OIDC endpoint.
+For updates/deletes, use operations and payloads supported by the provider; do not send Admin API Keycloak-representation JSON directly to the OIDC endpoint.
 
-Một số deployment bật RAT rotation. Khi operation trả RAT mới, công cụ phải lưu credential mới nhất cùng trạng thái registration theo cách nhất quán. Hành vi rotation có thể khác theo provider, operation và policy; không suy rằng mọi GET của mọi provider đều tiêu thụ token giống một lần update.
+Some deployments enable RAT rotation. When an operation returns a new RAT, the tool must persist the latest credential alongside registration state consistently. Rotation behavior can vary by provider, operation, and policy; do not assume every GET across every provider consumes the token identically to an update.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```text
-Khóa hoặc điều phối thao tác quản lý trên một client.
-Đọc registration URI và RAT hiện hành từ kho credential.
-Gửi operation đã được duyệt.
-Kiểm tra status cùng metadata server trả về.
-Nếu có RAT mới: lưu cùng phiên bản trạng thái mới một cách nguyên tử.
-Nếu kết quả chưa rõ: đối chiếu trạng thái trước khi retry.
+Lock or coordinate management operations on a single client.
+Read registration URI and current RAT from credential store.
+Send approved operation.
+Check returned status and server metadata.
+If a new RAT is returned: persist atomically with new state version.
+If outcome is unclear: reconcile state before retrying.
 ```
 
-Đây là quy trình khái niệm, không phải API thư viện. Hai worker cùng dùng RAT cũ có thể tạo lỗi hoặc mất khả năng quản lý sau rotation nếu ghi đè credential của nhau.
+This is a conceptual flow, not a library API. Two workers using the old RAT concurrently can cause errors or lose management access after rotation if they overwrite each other's credentials.
 
-RAT bị mất hoặc bị lộ cần quy trình phục hồi/thu hồi bằng quản trị được phép, theo khả năng phiên bản. Đừng phát hành lại IAT rồi tạo thêm một client chỉ để tránh xử lý registration cũ.
+Lost or exposed RATs require an authorized administrative recovery/revocation workflow per version capability. Do not issue another IAT and create a duplicate client just to avoid handling the old registration.
 
-## 10. Retry, ownership và cleanup cần đi cùng đăng ký
+## 10. Retries, Ownership, and Cleanup Must Accompany Registration
 
-Một POST bị timeout có thể đã tạo client ở server. Retry mù có thể tạo nhiều client, tiêu hao quota và để lại credential không được quản lý.
+A timed-out POST may already have created the client on the server. Blind retries can create multiple clients, exhaust quotas, and leave unmanaged credentials behind.
 
-Nên lưu hồ sơ yêu cầu đăng ký với các trường khái niệm:
+Record registration requests with conceptual fields such as:
 
 ```yaml
 requestId: partner-billing-staging-0042
@@ -287,40 +287,40 @@ environment: staging
 approvedRedirects:
   - https://billing.partner.example.test/oidc/callback
 registrationStatus: planned
-clientReference: CHUA_DUOC_CAP
-credentialReference: CHUA_DUOC_LUU
-reviewAt: THEO_CHINH_SACH_TO_CHUC
+clientReference: NOT_YET_ISSUED
+credentialReference: NOT_YET_STORED
+reviewAt: PER_ORGANIZATION_POLICY
 ```
 
-Đây là schema ứng dụng minh họa, không phải file cấu hình Keycloak. Các giá trị token/secret phải nằm trong kho được bảo vệ, không nằm trong hồ sơ công khai này.
+This is an illustrative application schema, not a Keycloak config file. Actual token/secret values belong in a protected vault, never in this public tracking record.
 
-Sau lỗi không rõ kết quả, dùng thông tin ownership và kênh quản trị phù hợp để đối chiếu. Không nhận một client bất kỳ có tên giống nhau làm kết quả của request đã mất response.
+After an uncertain failure, use ownership metadata and appropriate administrative channels to reconcile. Never adopt an arbitrary client with a matching name as the outcome of a response-lost request.
 
-Khi ứng dụng ngừng hoạt động, xác định quy trình vô hiệu/xóa client, thu hồi credential, xử lý RAT và kiểm tra các tác động tới phiên/token theo chính sách. Xóa client cũng cần đúng phạm vi; không dùng một script cleanup lấy tên gần giống rồi xóa hàng loạt.
+When an application retires, define procedures to disable/delete the client, revoke credentials, handle the RAT, and evaluate session/token impacts per policy. Client deletion also requires strict scoping; never run a cleanup script matching fuzzy names for bulk deletion.
 
-## 11. Audit và kiểm chứng quyền đăng ký
+## 11. Auditing and Verifying Registration Permissions
 
-Audit nên biết ai hoặc cơ chế nào được cấp IAT, request đăng ký thuộc chủ sở hữu nào, client được tạo có ID nào, metadata nào thay đổi, operation nào bị từ chối và credential nào đã được xoay/thu hồi bằng tham chiếu an toàn.
+Audits should track who or what mechanism received an IAT, which owner owns a registration request, which client ID was created, what metadata changed, which operations were denied, and which credentials were rotated/revoked via safe references.
 
-Không ghi toàn bộ IAT, RAT, client secret hoặc Authorization header. Bản thân client metadata cũng có thể chứa URL nội bộ và thông tin nhạy cảm cần giới hạn chia sẻ.
+Never log full IATs, RATs, client secrets, or `Authorization` headers. Client metadata itself can contain internal URLs and sensitive details requiring restricted sharing.
 
-Bộ kiểm chứng đề xuất:
+Recommended verification suite:
 
-| Ca | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| IAT hợp lệ, metadata đúng policy | Tạo được client đúng phạm vi |
-| IAT hết hạn hoặc hết quota | Không tạo thêm client |
-| IAT dùng sửa client hiện có | Không coi quyền tạo là quyền sửa |
-| RAT client A dùng quản lý client B | Bị từ chối |
-| Update trả RAT mới | Công cụ lưu đúng, xử lý token cũ theo policy |
-| Hai worker dùng cùng RAT | Không làm mất trạng thái quản lý hoặc ghi đè token mới |
-| Redirect/JWKS URI ngoài phạm vi được duyệt | Bị chặn theo policy được thiết kế |
-| Yêu cầu scope/mapper ngoài danh sách | Không nhận thêm quyền/cấu hình ngoài mục tiêu |
-| Anonymous request từ nguồn không được phép | Bị từ chối theo policy |
-| Tạo được nhưng update cố mở metadata | Update vẫn chịu kiểm soát tương ứng |
-| Đi qua Admin API thay vì DCR | Yêu cầu bảo mật vẫn được kiểm chứng trên đường đó |
-| Timeout sau POST | Retry/đối chiếu không để lại client trùng không có chủ sở hữu |
+| Valid IAT, policy-compliant metadata | Client created within exact scope |
+| Expired or quota-exhausted IAT | No additional client created |
+| IAT used to edit an existing client | Creation right not treated as edit right |
+| Client A's RAT used to manage client B | Denied |
+| Update returns new RAT | Tool stores correctly; old token handled per policy |
+| Two workers use same RAT | Does not lose management state or overwrite new token |
+| Redirect/JWKS URI outside approved scope | Blocked by designed policy |
+| Request for out-of-list scope/mapper | Gains no unintended permissions or config |
+| Anonymous request from disallowed source | Denied per policy |
+| Creation succeeds but update attempts broadening metadata | Update remains subject to corresponding controls |
+| Go via Admin API instead of DCR | Security requirements verified along that path too |
+| Timeout after POST | Retry/reconciliation leaves no unowned duplicate client |
 
-Các ca trên là tiêu chí triển khai, chưa phải kết quả chạy thử trong bài học.
+These cases are implementation criteria, not test runs executed in this lesson.
 
-DCR có giá trị khi việc tạo client được tự động hóa cùng với quyền, metadata và vòng đời có chủ sở hữu rõ ràng. IAT giới hạn bước khởi tạo, RAT giới hạn quản lý registration cụ thể, còn policy quyết định cấu hình nào được chấp nhận. Những lớp đó phải phối hợp để việc đăng ký thuận tiện không trở thành đường mở rộng đặc quyền ngoài kiểm soát.
+DCR delivers value when automated client creation is paired with clear permissions, metadata governance, and owned lifecycles. IAT bounds initial creation, RAT bounds management of a specific registration, and policies govern acceptable configurations. These layers must work together so convenient registration never becomes an uncontrolled privilege expansion path.

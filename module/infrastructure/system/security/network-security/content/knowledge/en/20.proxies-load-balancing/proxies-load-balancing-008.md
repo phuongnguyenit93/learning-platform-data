@@ -1,21 +1,21 @@
-# Timeout, connection limit và chống resource exhaustion tại proxy, reverse proxy và load balancer
+# Timeouts, Connection Limits, and Preventing Resource Exhaustion at Proxies, Reverse Proxies, and Load Balancers
 
-Trong chương **Proxy reverse proxy và cân bằng tải** của module **SECURITY_NETWORK_SECURITY**, thiết kế **timeout**, **connection limit** và biện pháp chống **resource exhaustion** (cạn kiệt tài nguyên) quyết định khả năng một hệ thống tiếp tục phục vụ người dùng hợp lệ khi traffic tăng đột biến, client gửi chậm, backend suy giảm hoặc có hành vi lạm dụng. Những control này không chỉ phục vụ hiệu năng: chúng giúp giới hạn tài nguyên mà một kết nối, một request, một tenant hoặc một upstream có thể chiếm giữ, tạo điều kiện cho firewall, WAF, IDS/IPS và các lớp phòng vệ mạng khác làm việc có hiệu quả.
+Within the **Proxies, Reverse Proxies, and Load Balancing** chapter of **SECURITY_NETWORK_SECURITY**, designing **timeouts**, **connection limits**, and **resource exhaustion** defenses determines whether a system continues serving legitimate users during traffic spikes, slow clients, backend degradation, or abuse. These controls go beyond raw performance: they cap how much state a single connection, request, tenant, or upstream can hold, enabling firewalls, WAFs, IDS/IPS, and layered network defenses to remain effective.
 
-Điểm khó là **không có một timeout hoặc số lượng kết nối tối đa đúng cho mọi dịch vụ**. Giới hạn quá cao có thể làm proxy hết file descriptor, bộ nhớ, CPU hoặc kết nối backend; quá thấp lại cắt đứt upload, gRPC streaming, WebSocket và những thao tác hợp lệ. Cần đo **đặc tính tải, độ trễ, số request đang xử lý, khả năng backend, thời gian phục vụ và hành vi retry** trước khi triển khai policy.
+The challenge is that **no single timeout or connection limit fits every service**. Setting caps too high lets proxies exhaust file descriptors, memory, CPU, or backend pools; setting them too low severs legitimate uploads, gRPC streams, WebSockets, and slow mobile transactions. Measure **load profiles, latency distributions, in-flight concurrency, backend capacity, service times, and retry behavior** before enforcing policies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt timeout theo **client–proxy**, **proxy–backend**, **kết nối idle**, **tổng request deadline** và **health check**.
-- Phân biệt **TCP connections**, **HTTP requests**, **HTTP/2/HTTP/3 streams**, **active upstream connections**, **queue depth** và **request rate**.
-- Giải thích nguyên nhân tài nguyên bị cạn: slow clients, large bodies, request fan-out, retry storms, TLS handshake load, connection leaks và upstream chậm.
-- Xây dựng biện pháp phòng vệ theo lớp: **connection limits, rate limits, concurrency budgets, backpressure, bounded queues, circuit breakers, resource quotas và capacity planning**.
-- Cấu hình và đọc một ví dụ **NGINX reverse proxy** có timeout, giới hạn và upstream pool, nhận biết giới hạn/ngữ nghĩa phụ thuộc phiên bản.
-- Chẩn đoán bằng log, HTTP status, metrics, packet/flow evidence và kiểm thử tải có quyền mà không tạo sự cố cho production.
+- Distinguish timeouts across **client–proxy**, **proxy–backend**, **idle connections**, **overall request deadlines**, and **health checks**.
+- Separate **TCP connections**, **HTTP requests**, **HTTP/2/HTTP/3 streams**, **active upstream connections**, **queue depth**, and **request rate**.
+- Explain root causes of resource exhaustion: slow clients, oversized bodies, request fan-out, retry storms, TLS handshake load, connection leaks, and slow upstreams.
+- Build layered defenses: **connection limits, rate limits, concurrency budgets, backpressure, bounded queues, circuit breakers, resource quotas, and capacity planning**.
+- Read and reason about an illustrative **NGINX reverse proxy** config with timeouts, limits, and upstream pools, noting version-specific caveats.
+- Diagnose issues using logs, HTTP statuses, metrics, packet/flow evidence, and authorized load testing without risking production outages.
 
-## 1. Đặt vấn đề: một request nhỏ có thể chiếm tài nguyên trong bao lâu?
+## 1. Problem Statement: How Long Can One Small Request Tie Up Resources?
 
-Giả sử client truy cập một API qua reverse proxy:
+Consider a client calling an API through a reverse proxy:
 
 ~~~mermaid
 flowchart LR
@@ -24,76 +24,76 @@ flowchart LR
     P -->|Upstream connection| A["Application service"]
     A -->|Query| D["Database / cache / dependency"]
     L -. "Ingress metrics" .-> S["Monitoring / SOC"]
-    P -. "Timeout, pool, limits, errors" .-> S
-    A -. "Queue, latency, saturation" .-> S
+    P -. "Timeouts, pools, limits, errors" .-> S
+    A -. "Queues, latency, saturation" .-> S
 ~~~
 
-Một request có thể sử dụng hoặc tác động đến nhiều tài nguyên:
+A single request touches resources across multiple tiers:
 
-| Tầng | Tài nguyên có thể bị giữ | Triệu chứng khi quá tải |
+| Layer | Resources that can be held | Overload symptoms |
 | --- | --- | --- |
-| **Client ↔ edge** | Socket, TLS state, connection-tracking entry, HTTP stream, receive/send buffer | Nhiều socket mở, handshake chậm, tỷ lệ timeout cao |
-| **Load balancer / reverse proxy** | File descriptor, worker event state, header/body buffers, temporary disk files, request metadata | FD/memory/cpu cao, pending connections, 4xx/5xx tăng |
-| **Proxy ↔ upstream** | TCP connection, keepalive pool, ephemeral port, SNAT/conntrack state | Connect timeout, upstream connection errors, pool bão hòa |
-| **Application** | Worker/thread/event-loop task, memory, DB client, per-request state | p95/p99 latency tăng, queue dài, reject, OOM hoặc crash |
-| **Dependency** | DB connections, locks, cache operations, remote API quota | Wait time tăng, timeout lan truyền sang API |
+| **Client ↔ edge** | Sockets, TLS state, conntrack entries, HTTP streams, send/receive buffers | High open-socket counts, slow handshakes, rising timeouts |
+| **Load balancer / reverse proxy** | File descriptors, worker event state, header/body buffers, temp disk files, metadata | High FD/RAM/CPU, pending connections, 4xx/5xx spikes |
+| **Proxy ↔ upstream** | TCP connections, keepalive pools, ephemeral ports, SNAT/conntrack state | Connect timeouts, upstream connection errors, pool saturation |
+| **Application** | Workers/threads/event-loop tasks, heap, DB clients, per-request state | Rising p95/p99 latency, growing queues, rejections, OOMs/crashes |
+| **Dependency** | DB connections, locks, cache ops, external API quotas | Long wait times cascading into API timeouts |
 
-**Connection không bằng request.** Một TCP connection có thể mang nhiều request HTTP/1.1 theo thời gian; HTTP/2 và HTTP/3 còn cho phép nhiều **streams** đồng thời. Vì vậy, số socket “không quá lớn” không bảo đảm số request đang chạy thấp.
+**Connections do not equal requests.** One HTTP/1.1 TCP connection carries many sequential requests; HTTP/2 and HTTP/3 multiplex **concurrent streams** on a single transport connection. A modest socket count therefore does not guarantee low active request concurrency.
 
-### 1.1. Resource exhaustion khác volumetric DDoS
+### 1.1. Resource Exhaustion Differs from Volumetric DDoS
 
-**Volumetric DDoS** có thể làm nghẽn băng thông hoặc thiết bị upstream trước khi reverse proxy nhận request. **Resource exhaustion ở lớp ứng dụng** có thể xuất hiện với lưu lượng thấp hơn nhiều nhưng giữ tài nguyên lâu hoặc yêu cầu xử lý tốn kém. Cả hai có thể xảy ra cùng lúc.
+**Volumetric DDoS** saturates network uplinks or upstream appliances before traffic ever reaches the reverse proxy. **Application-layer resource exhaustion** can occur at far lower bandwidth by holding resources open slowly or triggering costly work. Both can happen together.
 
-Một số tình huống:
+Common triggers:
 
-1. Client gửi header/body rất chậm và giữ kết nối lâu.
-2. Backend xử lý một API mất hàng chục giây, nhiều request cùng chờ.
-3. Frontend tự động retry khi gặp timeout, làm tải vào backend tăng mạnh.
-4. Request upload lớn tiêu thụ RAM, disk temporary storage hoặc network bandwidth.
-5. Một endpoint tạo nhiều lệnh gọi DB/dịch vụ phụ thuộc (*fan-out*), khuếch đại tài nguyên mỗi request.
-6. Load balancer vẫn chuyển request tới backend đã yếu vì health check không đủ đại diện.
+1. Clients send headers or bodies extremely slowly while keeping sockets open.
+2. Backends stall for tens of seconds on an API, piling up waiting requests.
+3. Frontends retry aggressively upon timeouts, multiplying load on struggling backends.
+4. Large uploads saturate RAM, temp disk, or network links.
+5. An endpoint triggers heavy DB/service *fan-out*, amplifying work per request.
+6. Load balancers keep routing to degraded backends because shallow health checks still pass.
 
-Những tình huống này **không nhất thiết là tấn công**; có thể do thay đổi ứng dụng, dependency lỗi hoặc lượng người dùng hợp lệ tăng.
+These scenarios are **not always malicious**; code regressions, dependency stalls, or legitimate user surges can trigger them just as easily.
 
-## 2. Phân biệt các loại timeout
+## 2. Distinguishing Different Timeout Types
 
-Từ “timeout” có thể chỉ nhiều đồng hồ khác nhau. Điều tra phải luôn hỏi **đồng hồ nào, bắt đầu tính khi nào, ngừng tính khi nào và bên nào quyết định đóng kết nối?**
+The word "timeout" spans many independent timers. Investigations must always ask: **which timer, when does it start, when does it reset/stop, and which peer closes the connection?**
 
-| Timeout | Áp dụng tại đâu | Bảo vệ khỏi điều gì | Hiểu nhầm phổ biến |
+| Timeout | Where applied | Protects against | Common misconception |
 | --- | --- | --- | --- |
-| **TCP connect timeout** | Proxy khi thiết lập kết nối tới upstream | Next hop/backend không phản hồi thiết lập kết nối | Không phải tổng thời gian xử lý HTTP |
-| **TLS handshake timeout** | TLS listener hoặc outbound TLS tới upstream | Bắt tay TLS không hoàn tất, giữ tài nguyên | Không thay thế request timeout sau handshake |
-| **Client header read timeout** | Proxy nhận request headers | Header gửi quá chậm hoặc không hoàn chỉnh | Không phải hạn của response backend |
-| **Client body read timeout** | Proxy nhận body/upload | Body bị treo hoặc gửi quá chậm | Cần xét upload thật từ mạng yếu |
-| **Upstream send/write timeout** | Proxy gửi request cho backend | Backend không tiêu thụ dữ liệu đủ nhanh | Không có nghĩa mọi upload phải xong trước mốc này |
-| **Upstream read timeout** | Proxy chờ hoặc đọc bytes từ backend | Backend không gửi dữ liệu trong thời gian chờ | Nhiều implementation đo khoảng **giữa các lần đọc**, không phải tổng request |
-| **Client response send timeout** | Proxy ghi response tới client | Client không tiếp nhận dữ liệu, giữ send buffer/socket | Có thể cắt client chậm hợp lệ |
-| **Idle keepalive timeout** | Kết nối chưa có request/stream tích cực | Kết nối rảnh giữ socket/bộ nhớ quá lâu | Không phải deadline của request đang xử lý |
-| **Total request deadline** | Gateway, service hoặc ứng dụng nếu được hỗ trợ | Giới hạn thời gian **end-to-end** của một operation | Không giống chỉ đặt inactivity timeout |
-| **Health check timeout** | LB kiểm tra backend | Tránh chọn endpoint không đạt điều kiện health | Health check xanh không chắc API thật khỏe |
-| **Stream/connection lifetime** | WebSocket, gRPC, HTTP/2, QUIC | Kết nối kéo dài vô hạn ngoài nhu cầu | Không được dùng cùng số với API request ngắn mà không xét sản phẩm |
+| **TCP connect timeout** | Proxy establishing upstream connection | Unresponsive next hop/backend on connect | Not total HTTP processing time |
+| **TLS handshake timeout** | TLS listener or outbound upstream TLS | Stalled TLS handshakes tying up sockets | Does not replace post-handshake request timeouts |
+| **Client header read timeout** | Proxy reading request headers | Slow or incomplete headers | Not the backend response limit |
+| **Client body read timeout** | Proxy reading body/uploads | Hung or trickle bodies | Must accommodate legitimate slow mobile uploads |
+| **Upstream send/write timeout** | Proxy writing request to backend | Backends not draining writes fast enough | Does not mean every upload must finish inside this gap |
+| **Upstream read timeout** | Proxy waiting/reading bytes from backend | Unresponsive backends | Many proxies reset this **between consecutive reads**, not total request duration |
+| **Client response send timeout** | Proxy writing response to client | Clients failing to read responses, holding buffers | Can drop legitimate ultra-slow clients |
+| **Idle keepalive timeout** | Connections with no active request/stream | Idle sockets consuming memory/FDs | Not an active request processing deadline |
+| **Total request deadline** | Gateway, service, or app (where supported) | Bounding **end-to-end** operation duration | Distinct from inactivity timeouts |
+| **Health check timeout** | LB probing backends | Selecting unresponsive endpoints | Passing probe does not guarantee full API health |
+| **Stream/connection lifetime** | WebSocket, gRPC, HTTP/2, QUIC | Unbounded long-lived sessions | Never share blind values with short REST calls without checking |
 
-### 2.1. Inactivity timeout khác deadline
+### 2.1. Inactivity Timeout vs. Deadline
 
-Ví dụ backend gửi một chunk dữ liệu mỗi 10 giây. Nếu **upstream read timeout = 30 giây** và được tính theo **khoảng giữa hai lần đọc thành công**, stream có thể chạy nhiều phút mà không timeout, vì chưa từng có khoảng im lặng quá 30 giây.
+Suppose a backend streams one chunk every 10 seconds. If **upstream read timeout = 30 seconds** measured **between consecutive successful reads**, the stream runs for many minutes without timing out because no silent gap ever exceeds 30 seconds.
 
 ~~~text
-t=0s     Proxy gửi request lên backend
-t=10s    Backend gửi chunk 1
-t=20s    Backend gửi chunk 2
-t=30s    Backend gửi chunk 3
-t=40s    Backend gửi chunk 4
+t=0s     Proxy sends request to backend
+t=10s    Backend sends chunk 1
+t=20s    Backend sends chunk 2
+t=30s    Backend sends chunk 3
+t=40s    Backend sends chunk 4
 ...
 
 Upstream read inactivity timeout: 30s
-Total request deadline:            chưa được thiết lập trong ví dụ
+Total request deadline:            not configured in this example
 ~~~
 
-Do đó, để giới hạn một operation không được kéo dài vượt mức SLO, đôi khi cần **request deadline riêng** tại gateway hoặc ứng dụng. Ngược lại, với SSE/gRPC streaming hợp lệ, một deadline tuyệt đối quá ngắn có thể là cấu hình sai.
+Therefore, capping total operation duration within SLOs sometimes requires an explicit **total request deadline** at the gateway or application. Conversely, for valid SSE or gRPC streams, a tight absolute deadline can break legitimate streams.
 
-### 2.2. Timeout nối tiếp nhau cần nhất quán
+### 2.2. Chained Timeouts Must Align
 
-Giả sử:
+Consider:
 
 ~~~text
 Client deadline:          5s
@@ -102,251 +102,251 @@ Reverse proxy timeout:   15s
 App DB timeout:          30s
 ~~~
 
-Đây là một **ngân sách thiếu nhất quán**: client có thể bỏ cuộc sau 5 giây, trong khi app tiếp tục chờ DB tới 30 giây và tiêu thụ tài nguyên. Proxy chưa chắc tự hủy tác vụ downstream khi client đóng kết nối.
+This is an **inverted budget**: the client gives up at 5s while the app keeps waiting on the DB for 30s, wasting resources. Proxies do not always cancel downstream tasks automatically when clients disconnect.
 
-Thiết kế tốt hơn cần quyết định **end-to-end SLO**, phân bổ thời gian cho từng dependency và truyền/cưỡng chế **deadline hoặc cancellation** qua các chặng có hỗ trợ, cộng thời gian mạng và cleanup:
+A sound design defines an **end-to-end SLO**, partitions time across dependencies, and propagates/enforces **deadlines or cancellation** where supported, leaving network and cleanup margin:
 
 ~~~text
-Operation budget minh họa:   4.0s
-Edge/network overhead:       0.3s
-App processing:              0.7s
-DB/dependency budget:        2.5s
-Safety/cleanup margin:       0.5s
+Illustrative operation budget: 4.0s
+Edge/network overhead:         0.3s
+App processing:                0.7s
+DB/dependency budget:          2.5s
+Safety/cleanup margin:         0.5s
 ~~~
 
-Các giá trị chỉ để học; không tự đặt theo bảng này trên production. Một phần mềm proxy có thể chỉ có **inactivity timers** chứ không có request deadline theo kiểu này. Trong trường hợp đó cần cơ chế bổ sung ở ứng dụng/gateway và kiểm chứng cancellation thực tế.
+These numbers are for study only, never production defaults. Some proxies offer only **inactivity timers** rather than total request deadlines; enforce deadlines in the gateway/app and test cancellation end-to-end.
 
-### 2.3. Timeout không phải cơ chế diệt tất cả request
+### 2.3. Timeouts Do Not Automatically Abort In-Flight Work
 
-Khi proxy hết thời gian chờ, kết nối client có thể nhận lỗi nhưng backend **vẫn tiếp tục xử lý** tùy giao thức/cách ứng dụng phát hiện client disconnect. Tác vụ DB, queue hoặc external API có thể tiếp tục chạy.
+When a proxy times out, the client gets an error while the backend **may keep executing** depending on protocol and disconnect detection. DB writes, queues, or external API calls can still complete.
 
-Đối với các thao tác **ghi, thanh toán, tạo đơn hàng**, timeout **không chứng minh thao tác thất bại**. Nếu client retry mù quáng, có thể thực hiện trùng. Cần **idempotency key, request ID, reconciliation** và chính sách retry an toàn.
+For **writes, payments, or order creation**, a timeout **never proves failure**. Blind client retries risk duplicate execution; pair APIs with **idempotency keys, request IDs, reconciliation**, and safe retry rules.
 
-## 3. Connection limit đang giới hạn đơn vị nào?
+## 3. What Unit Does a Connection Limit Actually Bound?
 
-**Connection limit** có thể có nhiều ý nghĩa:
+"Connection limit" can mean very different things:
 
-- **Socket/TCP session concurrency:** số kết nối vật lý mở tại một listener hoặc proxy.
-- **HTTP/1.1 active requests:** số request đang được xử lý, có thể không bằng số keepalive sockets idle.
-- **HTTP/2/HTTP/3 concurrent streams:** nhiều request đồng thời trên một kết nối transport.
-- **Upstream active connections:** số kết nối proxy dùng để trao đổi request với backend.
-- **Per-source / per-identity limit:** số kết nối hoặc requests mà một IP, user, API key đã được xác thực hoặc tenant được phép có.
-- **Global/instance/worker limit:** tổng tài nguyên một node, một process, một worker, một upstream pool hoặc cả cluster được phép sử dụng.
+- **Socket/TCP session concurrency:** physical sockets open at a listener or proxy.
+- **HTTP/1.1 active requests:** executing requests, independent of idle keepalive sockets.
+- **HTTP/2/HTTP/3 concurrent streams:** simultaneous requests multiplexed over one transport connection.
+- **Upstream active connections:** sockets used by the proxy toward backends.
+- **Per-source / per-identity limit:** connections or requests allowed per IP, verified user, API key, or tenant.
+- **Global/instance/worker limit:** total resource cap per node, process, worker, upstream pool, or cluster.
 
-| Control | Đơn vị thường xét | Mục tiêu |
+| Control | Typical unit | Objective |
 | --- | --- | --- |
-| **Listener max connections** | TCP/QUIC sessions tại node hoặc listener | Không cho số socket vượt nguồn lực |
-| **Per-client connection limit** | Connections hoặc concurrent requests theo key | Hạn chế một nguồn chiếm quá nhiều slot |
-| **Max concurrent streams** | Streams trên mỗi HTTP/2/3 connection | Giới hạn multiplexing trên một kết nối |
-| **Max active upstream connections** | Connections tới backend | Bảo vệ backend khỏi quá nhiều kết nối song song |
-| **Request concurrency limit** | In-flight operations theo route/tenant | Giới hạn công việc tốn tài nguyên |
-| **Rate limit** | Requests hoặc bytes mỗi đơn vị thời gian | Chặn tốc độ lạm dụng/burst theo chính sách |
-| **Queue bound** | Số request đang chờ hoặc thời gian chờ | Ngăn backlog vô hạn và độ trễ tăng dây chuyền |
-| **Bandwidth/body/header limit** | Bytes, kích thước/tốc độ dữ liệu | Hạn chế RAM, disk, network và parser workload |
+| **Listener max connections** | TCP/QUIC sessions per node/listener | Keep sockets within host capacity |
+| **Per-client connection limit** | Connections or concurrent requests per key | Stop one caller from monopolizing slots |
+| **Max concurrent streams** | Streams per HTTP/2 or HTTP/3 connection | Bound per-connection multiplexing |
+| **Max active upstream connections** | Connections to a backend | Protect backend connection limits |
+| **Request concurrency limit** | In-flight ops per route/tenant | Cap expensive operations |
+| **Rate limit** | Requests or bytes per unit time | Throttle request bursts/abuse |
+| **Queue bound** | Waiting requests or wait duration | Prevent unbounded backlogs and cascading latency |
+| **Bandwidth/body/header limit** | Bytes, payload sizes, transfer rates | Protect RAM, disk, network, and parsers |
 
-**Rate limiting không giống connection limiting.** Một client có thể mở ít kết nối nhưng tạo hàng nghìn requests/giây qua HTTP/2; một client khác có thể mở nhiều kết nối mà không gửi nhiều request. Chỉ một trong hai control không đủ cho mọi hình thức cạn kiệt.
+**Rate limiting is not connection limiting.** A client can open a single HTTP/2 connection and fire thousands of RPS, or open thousands of idle sockets while sending barely any requests. Relying on only one leaves gaps.
 
-### 3.1. HTTP/2 và HTTP/3 làm thay đổi cách đếm
+### 3.1. HTTP/2 and HTTP/3 Change the Math
 
-HTTP/2 ghép nhiều request đồng thời vào **streams trên cùng một TCP connection**. HTTP/3 thực hiện multiplexing qua **QUIC trên UDP**. Vì vậy:
+HTTP/2 multiplexes concurrent requests as **streams over one TCP connection**; HTTP/3 multiplexes via **QUIC over UDP**. Consequently:
 
-- Đếm **TCP sockets** không đủ để giới hạn số HTTP requests đồng thời.
-- Cần kiểm tra khả năng **max concurrent streams**, **max requests/in-flight**, **header limits** và flow-control của proxy được dùng.
-- Một kết nối transport nhiều streams có thể giữ CPU/RAM và upstream requests đáng kể.
-- HTTP/3 còn liên quan **QUIC connection state, stream limits, UDP path, idle timers** và khả năng thiết bị firewall/WAF quan sát lưu lượng.
+- Counting **TCP sockets** undercounts concurrent HTTP requests.
+- Configure **max concurrent streams**, **in-flight request caps**, **header limits**, and flow control per proxy capabilities.
+- One highly multiplexed transport connection can consume major CPU/RAM and upstream slots.
+- HTTP/3 also involves **QUIC connection state, stream limits, UDP paths, idle timers**, and firewall/WAF visibility.
 
-Một số module connection limiting của reverse proxy có quy tắc riêng về HTTP/2/3. Ví dụ, ở NGINX, **mỗi concurrent HTTP/2 hoặc HTTP/3 request có thể được tính như một connection** đối với module `limit_conn` theo tài liệu/phiên bản tương ứng. Không suy luận ý nghĩa “connection” từ TCP packet count nếu chưa hiểu tính năng của sản phẩm.
+Proxy modules apply specific accounting rules to HTTP/2 and HTTP/3. In NGINX, for example, **each concurrent HTTP/2 or HTTP/3 request may count as a connection** in `limit_conn` per docs/version. Never infer "connection" limits from raw TCP packet counts without verifying exact product behavior.
 
-### 3.2. Kết nối client và kết nối upstream có thể không 1:1
+### 3.2. Client Connections and Upstream Connections Need Not Be 1:1
 
-Proxy có thể:
+Proxies routinely:
 
-- Duy trì client-side keepalive lâu hơn request.
-- Dùng upstream keepalive pool chia sẻ qua nhiều request nối tiếp.
-- Chuyển HTTP/2 từ client sang HTTP/1.1 tới backend.
-- Buffer request/response và giải phóng backend connection trước khi gửi hết response tới client.
-- Mở nhiều kết nối tới nhiều upstream khi request routing/fan-out có yêu cầu.
+- Hold client-side keepalives longer than individual requests.
+- Share an upstream keepalive pool across sequential client requests.
+- Translate client HTTP/2 into backend HTTP/1.1.
+- Buffer responses and release backend connections before slow clients finish downloading.
+- Open multiple upstream calls per request under routing/fan-out.
 
-Vì vậy, cần theo dõi **client connections, active requests, upstream connections và backend workers** độc lập. Việc “proxy còn 5.000 socket” chưa đủ xác định backend có đang chịu 5.000 concurrent operations hay không.
+Track **client connections, active requests, upstream connections, and backend workers** separately. Knowing a proxy holds "5,000 sockets" does not tell you whether the backend is handling 5,000 concurrent operations.
 
-## 4. Vì sao hệ thống bị resource exhaustion?
+## 4. Why Does Resource Exhaustion Happen?
 
-### 4.1. Nguồn lực cạn kiệt
+### 4.1. Exhaustible Resources
 
-| Tài nguyên | Nguyên nhân điển hình | Evidence |
+| Resource | Typical causes | Evidence |
 | --- | --- | --- |
-| **File descriptors / sockets** | Quá nhiều kết nối mở, keepalive/idle lâu, rò rỉ socket | Open FD, active/idle connections, accept errors |
-| **RAM và proxy buffers** | Nhiều request/response lớn, TLS/session state, HTTP/2 streams | RSS/heap, buffer usage, OOM logs |
-| **CPU** | TLS handshake, request parsing, nén, WAF rules, JSON/XML processing | CPU/worker saturation, handshake/inspection latency |
-| **Temporary disk** | Request body/response buffering, upload lớn, spill-to-disk | Disk free, tmp file count, I/O wait, 507/5xx tùy hệ thống |
-| **Conntrack/NAT entries** | Nhiều flows, idle timers quá dài, DDoS | Conntrack usage/drops, firewall session table |
-| **Ephemeral ports/SNAT capacity** | Nhiều outbound connections đến cùng đích, keepalive thấp, churn | Upstream connect failures, port exhaustion metrics |
-| **Application threads/tasks** | Slow DB, blocking I/O, lock contention | Busy workers, queue wait, thread pool saturation |
-| **Database pool** | In-flight requests quá nhiều, query chậm hoặc giữ connection lâu | Pool active/waiters, query timeouts, lock metrics |
-| **Network bandwidth** | Upload/download lớn, amplification, traffic cao | Bytes/sec, drops, retransmissions, upstream utilization |
+| **File descriptors / sockets** | Too many open connections, long keepalives, socket leaks | Open FDs, active/idle connections, accept errors |
+| **RAM and proxy buffers** | Large payloads, TLS/session state, HTTP/2 streams | RSS/heap, buffer usage, OOM logs |
+| **CPU** | TLS handshakes, parsing, compression, WAF rules, JSON/XML | CPU/worker saturation, handshake/inspection latency |
+| **Temporary disk** | Body/response buffering, large uploads, disk spills | Free disk, temp file counts, I/O wait, 507/5xx |
+| **Conntrack/NAT entries** | High flow counts, long idle timers, DDoS | Conntrack usage/drops, firewall session tables |
+| **Ephemeral ports / SNAT** | Heavy outbound churn to one target, low keepalive reuse | Upstream connect failures, port exhaustion metrics |
+| **App threads/tasks** | Slow DBs, blocking I/O, lock contention | Busy workers, queue wait, thread-pool saturation |
+| **Database pools** | Excess in-flight requests, slow queries, long locks | Active/waiting pool gauges, query timeouts, locks |
+| **Network bandwidth** | Large uploads/downloads, amplification, traffic surges | Bytes/sec, packet drops, retransmits, link utilization |
 
-Trong cấu hình proxy, tăng `worker_connections` hoặc `ulimit -n` mà không xét RAM, conntrack, backend và băng thông có thể chỉ **dời nút nghẽn** sang tầng khác.
+Raising `worker_connections` or `ulimit -n` without sizing RAM, conntrack, backends, and bandwidth often just **pushes the bottleneck down one tier**.
 
-### 4.2. Slow client và slow upstream là hai vấn đề khác nhau
+### 4.2. Slow Clients and Slow Upstreams Are Separate Problems
 
-**Slow client:** trình duyệt, thiết bị IoT, mạng di động yếu hoặc client không gửi/nhận bytes đều. Proxy có thể bị giữ socket và buffers nếu không có client-side timeouts, kích thước body/header và buffering policy phù hợp.
+**Slow clients:** browsers, IoT devices, weak cellular links, or callers trickling bytes. Proxies risk tied-up sockets and buffers without client-side header/body timeouts, size caps, and buffering policies.
 
-**Slow upstream:** backend chậm vì xử lý, DB, deadlock hoặc phụ thuộc lỗi. Proxy chờ upstream khiến **in-flight requests** tăng; nếu không giới hạn, quá tải có thể lan sang nhiều instance.
+**Slow upstreams:** backends stalled by compute, DB locks, deadlocks, or failing dependencies. Proxies waiting on upstreams accumulate **in-flight requests**, spreading saturation across instances if uncapped.
 
-Nguy cơ **Slowloris-style resource exhaustion** liên quan giữ rất nhiều kết nối HTTP chưa hoàn chỉnh bằng tốc độ gửi chậm. Phòng vệ chính là **header/body timeout, connection quotas, request limits, công nghệ proxy event-driven và điều kiện mạng phù hợp**. Không cần phát thử tấn công đó trên production để xác minh control.
+**Slowloris-style exhaustion** holds many incomplete HTTP connections open via tiny slow writes. Defend with **header/body timeouts, connection quotas, request caps, event-driven proxies, and network controls**—never test attack tools against production to verify settings.
 
-### 4.3. Throttling cần đặt trước nơi tốn tài nguyên
+### 4.3. Place Throttling Ahead of Expensive Work
 
-Nếu request đã qua TLS handshake, WAF inspection, tải body lớn và gọi DB rồi **mới** bị rate limit, tài nguyên đã tiêu hao đáng kể. Nên áp các control phù hợp **càng sớm càng tốt**:
+If a request completes TLS handshakes, WAF inspection, large body uploads, and DB queries **before** hitting a rate limit, expensive work is already wasted. Enforce limits **as early as feasible**:
 
-1. **Edge/DDoS provider, network ACL và firewall** để giảm traffic không mong muốn ở các lớp có thể quan sát.
-2. **TLS listener/proxy** để giới hạn handshake, header/body và kết nối không hoàn chỉnh.
-3. **WAF/API gateway** để kiểm tra request, rate/identity quotas và chính sách endpoint.
-4. **Application** để giới hạn concurrency, chi phí truy vấn, deadline và cancellation.
-5. **Database/dependency** để có pool/quota/timeout riêng, không phụ thuộc duy nhất vào reverse proxy.
+1. **Edge/DDoS providers, network ACLs, and firewalls** drop unwanted traffic at outer layers.
+2. **TLS listeners/proxies** cap handshakes, headers/bodies, and incomplete connections.
+3. **WAF/API gateways** validate requests, enforce rate/identity quotas, and apply per-endpoint rules.
+4. **Applications** bound concurrency, query cost, deadlines, and cancellation.
+5. **Databases/dependencies** maintain independent pools, quotas, and timeouts rather than trusting proxies alone.
 
-Chặn sớm giúp tiết kiệm tài nguyên nhưng phải hiểu tác động lên các client dùng **NAT, CDN, mobile carrier hoặc proxy doanh nghiệp**.
+Early blocking saves resources yet requires evaluating collateral impact on **NAT, CDNs, mobile carriers, and corporate proxies**.
 
-## 5. Định lượng bằng Little's Law và ngân sách concurrency
+## 5. Quantifying Concurrency with Little's Law
 
-Một cách ước lượng trong trạng thái ổn định là **Little's Law**:
+In steady state, **Little's Law** estimates concurrency:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- **L:** số request trung bình đang hiện diện/đang xử lý trong hệ thống.
-- **λ (lambda):** tốc độ request hoàn tất/đi qua hệ thống trong trạng thái ổn định (requests/giây).
-- **W:** thời gian trung bình một request ở trong hệ thống (giây).
+- **L:** average requests present/executing in the system.
+- **λ (lambda):** steady-state arrival/completion throughput (requests/second).
+- **W:** average residence time per request (seconds).
 
-Ví dụ cùng tốc độ **600 request/giây**:
+Example at **600 requests/second**:
 
-| Thời gian trung bình W | In-flight trung bình L ≈ λ × W |
+| Mean latency W | Mean in-flight requests L ≈ λ × W |
 | --- | ---: |
-| **0,2 giây** | **120 requests** |
-| **1 giây** | **600 requests** |
-| **2 giây** | **1.200 requests** |
-| **5 giây** | **3.000 requests** |
+| **0.2 seconds** | **120 requests** |
+| **1 second** | **600 requests** |
+| **2 seconds** | **1,200 requests** |
+| **5 seconds** | **3,000 requests** |
 
-Khi backend chậm từ 0,2 lên 2 giây, số in-flight cần chứa **tăng khoảng 10 lần** nếu hệ thống còn nhận được lượng request như cũ. Đây là lý do một sự cố DB có thể trở thành **socket/worker exhaustion** dù traffic đầu vào không tăng.
+When backend latency rises from 0.2s to 2s, required in-flight slots jump **10x** even with zero increase in incoming RPS. That explains how a DB slowdown turns into **socket/worker exhaustion** under constant traffic.
 
-**Giới hạn của phép tính:** Little's Law dựa trên hệ thống ổn định và số trung bình, không tự dự đoán p99, queue burst, retry fan-out hoặc số kết nối TCP. Nếu hệ thống bắt đầu reject/throttle hoặc throughput giảm, phải đo lại λ và W theo thực tế.
+**Limits of the formula:** Little's Law models steady-state averages, ignoring p99 tail latency, queue bursts, retry fan-out, and TCP socket reuse. Once the system starts throttling or dropping requests, re-measure live λ and W.
 
-### 5.1. Sizing một backend pool
+### 5.1. Sizing a Backend Pool
 
-Giả sử có **hai application instances** và mỗi instance được thử nghiệm chịu an toàn **tối đa 300 in-flight requests** với workload cụ thể, thì tổng ngân sách lý thuyết khoảng **600** trước khi tính headroom, skew phân phối và trường hợp một node hỏng.
+Suppose **two application instances** each handle at most **300 safe in-flight requests** for a given workload—a theoretical total of **600** before subtracting headroom, load skew, and single-node failure margin.
 
-Để thiết kế an toàn:
+Safe sizing requires:
 
-- Đo **capacity theo loại endpoint** (API đọc nhẹ khác upload và báo cáo dài).
-- Trừ phần dung lượng cho **health checks, quản trị, background jobs, retry và failover**.
-- Xác định chính sách khi còn **một replica**: giảm admission hoặc chấp nhận SLO giảm có kiểm soát.
-- Đặt **queue bound** và thời gian chờ, không tích lũy request vô hạn trong RAM.
-- Bảo đảm rate limit và queue không khiến retry lặp lại và làm traffic vượt năng lực backend.
+- Measuring **capacity per endpoint class** (lightweight reads vs. uploads vs. heavy reports).
+- Reserving headroom for **health checks, admin traffic, background jobs, retries, and failover**.
+- Defining **single-replica degraded behavior**: tighten admission or degrade SLOs cleanly.
+- Setting **bounded queues** and queue wait limits instead of accumulating requests endlessly in RAM.
+- Ensuring rate limits and queues do not trigger client retries that multiply total load past backend limits.
 
-Không lấy một con số từ ví dụ này làm mặc định cho mọi API.
+Never treat illustrative figures here as defaults for any live API.
 
-## 6. Bounded queue, load shedding và backpressure
+## 6. Bounded Queues, Load Shedding, and Backpressure
 
-Khi lượng yêu cầu tới vượt tốc độ xử lý, hệ thống có hai lựa chọn lớn:
+When arrival rate exceeds processing rate, systems have two options:
 
-1. **Đưa vào hàng đợi** để chờ capacity, nếu chờ còn giá trị với người dùng.
-2. **Từ chối/giảm tải sớm** để bảo vệ tài nguyên và latency của những request được chấp nhận.
+1. **Queue briefly** to absorb short bursts while waiting still helps users.
+2. **Shed/reject early** to preserve resources and latency for accepted requests.
 
-Nếu hàng đợi **không giới hạn**, request có thể chờ tới khi client đã timeout, khiến CPU/RAM vẫn bị tiêu thụ và làm tình hình xấu hơn. Một **bounded queue** giúp đặt trần số việc tồn đọng.
+An **unbounded queue** lets requests wait past client timeouts, burning CPU/RAM on work nobody wants anymore. A **bounded queue** caps queued backlog.
 
 ~~~mermaid
 flowchart LR
     I["Incoming requests"] --> L["WAF / Rate & connection policy"]
-    L --> A{"Còn concurrency budget?"}
-    A -->|Có| U["Backend / worker pool"]
-    A -->|Hết| Q{"Queue còn chỗ và deadline còn đủ?"}
-    Q -->|Có| B["Bounded queue"]
+    L --> A{"Concurrency budget available?"}
+    A -->|Yes| U["Backend / worker pool"]
+    A -->|Full| Q{"Queue slot & deadline valid?"}
+    Q -->|Yes| B["Bounded queue"]
     B --> U
-    Q -->|Không| R["Load shed: 429/503 theo policy"]
+    Q -->|No| R["Load shed: 429/503 per policy"]
     U --> O["Response + telemetry"]
     R --> O
 ~~~
 
-### 6.1. Hạn chế chờ quá lâu
+### 6.1. Avoiding Useless Queueing
 
-Nếu **total deadline của client** còn 1 giây nhưng **queue wait dự kiến** 3 giây, nhận thêm request vào queue thường không có ích. Có thể dùng admission policy theo **deadline còn lại, route priority, tenant quota và khả năng backend**, nếu nền tảng hỗ trợ.
+If a client's **remaining deadline** is 1 second while **estimated queue wait** is 3 seconds, admitting the request into the queue wastes resources. Enforce admission by **remaining deadline, route priority, tenant quotas, and backend capacity** where supported.
 
-Đặc biệt, các request có **thao tác ghi** cần phân biệt rõ:
+For **state-changing writes**, clearly distinguish:
 
-- **Accepted/queued:** request đã nhận nhưng chưa hoàn tất.
-- **Timed out:** bên gọi không nhận kết quả đúng hạn, kết quả backend chưa chắc đã thất bại.
-- **Rejected before execution:** proxy/gateway từ chối trước khi có tác dụng phụ.
+- **Accepted/queued:** accepted, not yet finished.
+- **Timed out:** caller missed the response; backend outcome unknown.
+- **Rejected pre-execution:** proxy/gateway dropped before side effects occurred.
 
-Đừng trả một mã phản hồi khiến client suy luận “an toàn retry” nếu backend có thể đã xử lý một phần. API cần **idempotency semantics** hoặc cơ chế kiểm tra trạng thái.
+Never return a status encouraging blind retries if the backend may already have partially processed the write. Enforce **idempotency semantics** or status-lookup endpoints.
 
-### 6.2. Circuit breaker
+### 6.2. Circuit Breakers
 
-**Circuit breaker** giới hạn việc tiếp tục gọi một dependency đang thất bại hoặc quá chậm, nhằm bảo vệ worker và upstream:
+A **circuit breaker** stops hammering failing or sluggish dependencies to shield workers and upstreams:
 
 ~~~text
-CLOSED    -> Request đi qua, hệ thống theo dõi error/latency
-OPEN      -> Tạm thời từ chối hoặc fallback theo policy
-HALF-OPEN -> Cho phép số probe giới hạn để kiểm tra phục hồi
+CLOSED    -> Requests pass; system tracks errors/latency
+OPEN      -> Fast-fail or fallback per policy
+HALF-OPEN -> Allows limited probes to test recovery
 ~~~
 
-Trạng thái/ngưỡng là mô hình khái niệm; các proxy/service mesh khác nhau có implementation khác nhau. Circuit breaker phải phối hợp **outlier detection, health checks, concurrency limits và retry budgets** để tránh mọi instance cùng chuyển trạng thái theo cách gây dao động.
+Exact thresholds vary by proxy/mesh implementation. Coordinate circuit breakers with **outlier detection, health checks, concurrency caps, and retry budgets** so instances do not oscillate in lockstep.
 
-### 6.3. Retry storms làm tăng tải
+### 6.3. Retry Storms Amplify Load
 
-Giả sử frontend gửi **1 request** nhưng proxy tự retry tối đa 3 lần tới các backend và client cũng retry 3 lần. Tải tới downstream có thể lớn hơn rất nhiều so với số thao tác người dùng ban đầu.
+If a frontend retries **1 request** 3 times while the proxy also retries 3 times per attempt, downstream load multiplies far beyond original user actions.
 
-Phòng vệ:
+Defenses:
 
-- Chỉ retry lỗi **phù hợp và request idempotent**, hoặc có idempotency key/thiết kế an toàn.
-- Giới hạn **tổng attempt và thời gian** trong end-to-end deadline.
-- Sử dụng **exponential backoff với jitter** và retry budget.
-- Không retry ngay hàng loạt khi đang **503/429**; tôn trọng `Retry-After` nếu hệ thống dùng đúng semantics và client hỗ trợ.
-- Cân nhắc giảm/khóa retries khi backend đã quá tải; retry có thể khuếch đại resource exhaustion.
+- Retry only **appropriate errors on idempotent requests** (or with idempotency keys/contracts).
+- Bound **total attempts and elapsed time** inside the end-to-end deadline.
+- Use **exponential backoff with jitter** and retry budgets.
+- Never burst-retry immediately on **503/429**; honor `Retry-After` where semantics and clients align.
+- Cut or disable retries when backends are saturated; retries fuel resource exhaustion.
 
-## 7. HTTP response status và sự thật phía sau lỗi
+## 7. HTTP Response Statuses and What Lies Behind Errors
 
-| Status / tín hiệu | Ý nghĩa thường gặp | Điều không nên kết luận vội |
+| Status / signal | Common meaning | What NOT to conclude prematurely |
 | --- | --- | --- |
-| **408 Request Timeout** | Server không nhận được request đầy đủ trong thời gian mong đợi, tùy implementation | Không chứng minh backend bị lỗi |
-| **413 Content Too Large** | Request body vượt giới hạn cho phép | Không mặc nhiên là payload tấn công |
-| **429 Too Many Requests** | Rate/quota policy từ chối thêm request | Không đồng nghĩa client đã mở quá nhiều TCP connections |
-| **502 Bad Gateway** | Gateway nhận response không hợp lệ hoặc lỗi ở giao tiếp upstream | Không tự nói nguyên nhân là timeout |
-| **503 Service Unavailable** | Service tạm không thể xử lý, có thể do quá tải, maintenance hoặc limit | Cần xem policy/server logs để phân biệt |
-| **504 Gateway Timeout** | Gateway không nhận được phản hồi upstream đúng hạn | Có thể request vẫn xử lý ở backend |
-| **499 trong NGINX logs** | Mã **không chuẩn** NGINX dùng khi client đóng kết nối trước khi server trả response | Không tự chứng minh client ác ý hoặc proxy timeout |
-| **TCP reset/FIN hoặc QUIC close** | Kết nối bị đóng theo một đường nào đó | Không đồng nghĩa đã có HTTP response, cần đối chiếu flow/session |
+| **408 Request Timeout** | Server did not receive full request within expected time (implementation-dependent) | Does not prove backend failed |
+| **413 Content Too Large** | Request body exceeded allowed limit | Not automatically a malicious payload |
+| **429 Too Many Requests** | Rate/quota policy rejected request | Does not mean client opened too many TCP connections |
+| **502 Bad Gateway** | Gateway got invalid upstream response or upstream comm error | Does not automatically mean timeout |
+| **503 Service Unavailable** | Temporarily unable to serve (overload, maintenance, or limit) | Check policy/server logs to distinguish causes |
+| **504 Gateway Timeout** | Gateway timed out waiting for upstream response | Backend may still be executing the request |
+| **499 in NGINX logs** | **Non-standard** NGINX log code when client closes connection before response | Does not prove malicious client or proxy timeout |
+| **TCP reset/FIN or QUIC close** | Transport connection closed mid-flight | No HTTP response guaranteed; correlate flow/session logs |
 
-**Mã lỗi thực tế do cấu hình và sản phẩm quyết định**. Chẳng hạn một số module connection/rate limit của NGINX mặc định có thể trả **503** nếu không đặt status khác; không được khẳng định mọi limit violation đều là HTTP 429.
+**Actual emitted codes depend on product and configuration.** For instance, NGINX's connection/rate-limit modules default to **503** unless overridden; never assume every limit violation emits HTTP 429.
 
-### 7.1. Phân biệt 504 và 499
+### 7.1. Separating 504 from 499
 
-- **504** thường do proxy/gateway kết thúc việc chờ upstream theo timeout và tạo phản hồi lỗi nếu có thể.
-- **499 trong NGINX access log** thường ghi client đã đóng kết nối trước khi proxy kết thúc xử lý hoặc trả response.
-- Hai loại event có thể xuất hiện trong chuỗi request của cùng một nghiệp vụ qua nhiều proxy hoặc trong các retry khác nhau.
+- **504** occurs when the proxy/gateway gives up waiting on upstream per its timeout and generates an error response if possible.
+- **499 in NGINX access logs** records that the client closed the connection before the proxy finished sending a response.
+- Both can appear across hops or retry attempts within a single user transaction.
 
-Phải ghép **request ID, trace ID, timestamps, upstream timing và status ở từng hop**. Chỉ đếm các mã status tổng hợp không đủ để xác định timeout nào cần sửa.
+Correlate **request IDs, trace IDs, timestamps, upstream timings, and per-hop statuses**. Aggregated status counts alone cannot pinpoint which timeout needs tuning.
 
-## 8. Cấu hình minh họa NGINX reverse proxy có giới hạn
+## 8. Illustrative NGINX Reverse Proxy Config with Limits
 
-Đoạn sau là **mẫu học tập**, không phải cấu hình production hoàn chỉnh. Giả định reverse proxy trực tiếp nhận client và có **hai backend private**, certificate phù hợp và tài nguyên đã sizing. Trước triển khai cần kiểm tra cú pháp, module và **ngữ nghĩa chính xác của phiên bản NGINX**.
+Below is a **learning template**, not a production-ready config. It assumes a direct Internet-facing reverse proxy fronting **two private backends**, valid certs, and sized host capacity. Verify syntax, modules, and **exact NGINX-version semantics** before deploying.
 
 ~~~nginx
-# Mẫu minh họa; không copy nguyên xi vào production.
+# Illustrative template; never copy verbatim to production.
 events {
     worker_connections 4096;
 }
 
 http {
-    # Key là IP peer mà NGINX đang thấy.
-    # Nếu đặt sau CDN/LB, phải xử lý real IP trên trust boundary đúng.
+    # Keys on NGINX-observed peer IP.
+    # Behind a CDN/LB, configure real-IP trust boundaries first.
     limit_conn_zone $binary_remote_addr zone=per_client_conn:10m;
     limit_req_zone  $binary_remote_addr zone=per_client_req:10m rate=15r/s;
 
     upstream app_pool {
-        # Shared upstream state hỗ trợ giới hạn giữa các worker theo tính năng.
+        # Shared state across workers for upstream limits where supported.
         zone app_pool 64k;
         least_conn;
 
@@ -368,7 +368,7 @@ http {
         keepalive_timeout     15s;
         send_timeout          30s;
 
-        # Policy minh họa: vi phạm giới hạn trả lỗi theo lựa chọn ở đây.
+        # Illustrative policy: return 429 on limit violations here.
         limit_conn_status 429;
         limit_req_status  429;
 
@@ -391,95 +391,95 @@ http {
 }
 ~~~
 
-Tên miền **app.example.test** dành cho ví dụ. Địa chỉ 10.20.30.11/12 là private-address minh họa; certificate path, upstream ports, mức tải, TLS policy, header và log phải được thay bằng cấu hình được phê duyệt. Đây cũng **không phải mẫu WAF, DDoS protection hoặc TLS hardening đầy đủ**.
+`app.example.test` is illustrative; `10.20.30.11/12` are example private IPs; replace certs, upstream ports, thresholds, TLS hardening, headers, and logs with approved configs. This is **not a complete WAF, DDoS protection, or TLS hardening setup**.
 
-### 8.1. Ý nghĩa các giới hạn trong mẫu
+### 8.1. Meaning of Directives in the Sample
 
-| Directive | Vai trò khái niệm | Điểm cần kiểm chứng |
+| Directive | Conceptual role | Verification points |
 | --- | --- | --- |
-| `worker_connections` | Giới hạn số kết nối mà một worker có thể mở theo cơ chế NGINX | Gồm cả client/upstream; còn phụ thuộc file-descriptor limit, worker count và hạ tầng |
-| `limit_conn_zone` | Định nghĩa shared zone lưu trạng thái limit theo key | Kích thước zone, số lượng keys và trust của source IP |
-| `limit_conn` | Giới hạn concurrent connections/requests theo ngữ nghĩa module | H2/H3, chỉ request đã đọc đầy đủ header mới được tính theo policy của module |
-| `limit_req_zone` | Định nghĩa tốc độ request theo key | NAT/shared IP, fair usage, burst và tính hiệu lực giữa workers |
-| `limit_req` | Giới hạn tốc độ/burst request | `nodelay` làm các request nằm trong burst được xử lý mà không chờ theo ngữ nghĩa module; vẫn cần concurrency budget |
-| `max_conns` trên upstream server | Giới hạn active connections tới backend | Với upstream zone/keepalive/multiple workers, tổng socket và active count có các caveat theo phiên bản |
-| `client_header_timeout` | Giới hạn thời gian nhận request header | Chống client giữ header lâu; không thay giới hạn header size |
-| `client_body_timeout` | Timeout khi đọc body từ client | Phải thử mạng di động/upload hợp lệ |
-| `keepalive_timeout` | Thời gian idle của client keepalive connection | Không phải upstream read deadline |
-| `proxy_connect_timeout` | Timeout thiết lập kết nối tới backend | Khác TLS handshake hoặc xử lý request toàn phần |
-| `proxy_send_timeout` | Timeout giữa các hoạt động ghi request đến upstream | Không phải tổng thời gian upload/request |
-| `proxy_read_timeout` | Timeout giữa các lần đọc từ upstream | Backend gửi chunk đều có thể giữ response lâu hơn giá trị đặt |
-| `send_timeout` | Timeout giữa các hoạt động ghi response tới client | Client cực chậm có thể bị đóng để giải phóng tài nguyên |
+| `worker_connections` | Max simultaneous connections per worker per NGINX rules | Covers both client and upstream sockets; bounded by OS FDs and workers |
+| `limit_conn_zone` | Shared memory zone tracking connection states by key | Zone size, key cardinality, source IP provenance |
+| `limit_conn` | Caps concurrent connections/requests per module rules | H2/H3 behavior; counts only requests after reading full headers |
+| `limit_req_zone` | Defines request-rate zone by key | NAT/shared IPs, fairness, bursts, cross-worker enforcement |
+| `limit_req` | Caps request rate and burst | `nodelay` runs burst requests immediately; still requires concurrency headroom |
+| `max_conns` on upstream server | Caps active connections to backend | Interactions with upstream zones, keepalive pools, and workers vary by version |
+| `client_header_timeout` | Max time to read client request headers | Mitigates slow headers; does not replace header-size limits |
+| `client_body_timeout` | Timeout between client body reads | Test slow mobile networks and valid uploads |
+| `keepalive_timeout` | Idle timeout for client keepalive connections | Not an upstream response deadline |
+| `proxy_connect_timeout` | Timeout establishing TCP connection to backend | Separate from TLS handshakes or full request time |
+| `proxy_send_timeout` | Timeout between successive writes to upstream | Not total upload duration |
+| `proxy_read_timeout` | Timeout between successive reads from upstream | Periodic chunks keep responses alive past this value |
+| `send_timeout` | Timeout between successive writes to client | Closes stalled clients to reclaim sockets |
 
-Một proxy có thể xử lý **nhiều lớp timeout đồng thời**. Khi một timer kích hoạt, log nào được ghi và client nhận lỗi gì phụ thuộc trạng thái đã gửi header/body, giao thức và khả năng xử lý của proxy.
+Multiple timers run concurrently. Which log entry appears and what error the client sees depend on whether headers/body already started transmitting, protocol version, and proxy state.
 
-### 8.2. Cẩn trọng với IP nguồn và X-Forwarded-For
+### 8.2. Be Careful with Source IP and `X-Forwarded-For`
 
-Ví dụ dùng `$binary_remote_addr` làm key. Nếu NGINX nằm **sau CDN hoặc load balancer**, `remote_addr` có thể là IP của node upstream, dẫn đến **gộp nhiều người dùng vào một quota** và chặn nhầm.
+The sample keys on `$binary_remote_addr`. Behind a **CDN or load balancer**, `remote_addr` becomes the upstream node's IP, **lumping all users into one bucket** and causing false blocks.
 
-Mặt khác, không được tin trực tiếp giá trị `X-Forwarded-For` do client Internet tự khai để phân bổ quota: kẻ gửi request có thể thay header và giả nguồn.
+Conversely, never blindly key quotas on client-sent `X-Forwarded-For`, since callers can spoof arbitrary values.
 
-Đúng cách là:
+Proper approach:
 
-1. Xác định **proxy hops** thực sự được tin, mạng/certificate kiểm soát đường truyền và quy tắc ghi header tại edge.
-2. Chỉ cấu hình **real-IP trust** cho **địa chỉ CIDR của proxy được phép**, không dùng `0.0.0.0/0` chỉ để “sửa IP”.
-3. Kiểm tra liệu edge đã **xóa/ghi đè các client-supplied forwarding headers** trước khi gửi downstream chưa.
-4. Dùng **verified identity/tenant key** cho quota nhạy cảm khi có thể; header chưa được xác thực không phải identity.
-5. Kiểm thử trường hợp **CGNAT, VPN concentrator, Wi-Fi guest hoặc corporate proxy** có nhiều người dùng chung IP.
+1. Identify **trusted proxy hops**, network/certificate controls, and edge header rules.
+2. Enable **real-IP trust** strictly for **authorized proxy CIDRs**, never `0.0.0.0/0`.
+3. Verify the edge **strips/overwrites client-supplied forwarding headers** before forwarding.
+4. Key sensitive quotas by **verified identity/tenant** where possible.
+5. Test **CGNAT, VPN concentrators, guest Wi-Fi, and corporate proxies** sharing public IPs.
 
-### 8.3. Những giới hạn còn thiếu trong mẫu
+### 8.3. Limits Omitted from the Sample
 
-Mẫu NGINX trên không có: limit request header fields/size, TLS handshake controls, OS FD limits, `proxy_buffering` sizing, request deadlines tuyệt đối, application concurrency, global multi-node rate limiting, gRPC/WebSocket policy, abuse scoring, WAF rules hoặc per-user fair scheduling. **Không được xem một cấu hình minh họa là cấu hình chống DDoS toàn diện**.
+This NGINX template omits request header field/size caps, TLS handshake bounds, OS FD limits, `proxy_buffering` tuning, absolute request deadlines, app concurrency, distributed multi-node rate limiting, gRPC/WebSocket policies, abuse scoring, WAF rules, and per-user fair queuing. **Never treat an illustrative config as complete DDoS protection.**
 
-Thêm nữa, `max_conns` và upstream keepalive có caveat: **kết nối idle được giữ ở worker khác hoặc kết nối trong lúc cân bằng tải** có thể khiến tổng TCP sockets tới backend lớn hơn số active connections được cấu hình. Phải đo thực tế cả hai phía.
+Furthermore, `max_conns` interacts subtly with upstream keepalive: **idle keepalive sockets across workers or rebalancing** can push total backend TCP sockets higher than `max_conns`. Measure both active and total sockets live.
 
-## 9. Timeout cho WebSocket, SSE, gRPC và upload/download
+## 9. Timeouts for WebSocket, SSE, gRPC, and Large Uploads/Downloads
 
 ### 9.1. WebSocket
 
-WebSocket có thể nâng cấp từ HTTP rồi duy trì **kết nối hai chiều lâu dài**. Nếu proxy đặt `proxy_read_timeout` thấp nhưng ứng dụng không có traffic/ping ở khoảng đó, socket có thể bị đóng dù use case hợp lệ.
+WebSockets upgrade from HTTP into **long-lived bidirectional connections**. If `proxy_read_timeout` is short and the app sends no frames/pings inside that window, the proxy drops valid idle sessions.
 
-Cần:
+Controls:
 
-- Chính sách **idle timeout** phù hợp và **ping/pong/heartbeat** được thiết kế giữa client, proxy và backend.
-- **Max connection lifetime** hoặc session revalidation nếu có nhu cầu, nhưng không dùng ngưỡng quá nhỏ gây reconnect storm.
-- Hạn mức **concurrent WebSockets** riêng theo tenant/user khi có khả năng.
-- Kiểm soát **message/frame size**, outbound send buffers và backpressure cho client đọc chậm.
-- Xử lý reconnect với **jitter** và authentication refresh, không để hàng nghìn clients cùng reconnect ngay khi deploy.
+- Tune **idle timeouts** alongside coordinated **ping/pong/heartbeats** across client, proxy, and backend.
+- Consider **max connection lifetimes** or session revalidation without making intervals so short they trigger reconnect storms.
+- Enforce per-tenant/user **concurrent WebSocket caps**.
+- Bound **message/frame sizes**, outbound buffers, and slow-consumer backpressure.
+- Implement reconnect **jitter** and token refresh so deploys never trigger synchronized thundering herds.
 
 ### 9.2. Server-Sent Events (SSE)
 
-SSE thường giữ HTTP response mở để server đẩy event. Một upstream inactivity timer có thể được thiết kế đủ để hỗ trợ **SSE heartbeat** và chu kỳ event thực tế. Không nên tăng mọi timeout toàn site chỉ để giải quyết một SSE route; ưu tiên **policy theo đường dẫn** có được kiểm thử.
+SSE holds HTTP responses open for server push. Align upstream inactivity timers with **SSE heartbeats** and actual event intervals. Prefer **per-route timeout policies** rather than inflating timeouts site-wide for one SSE endpoint.
 
-### 9.3. gRPC streaming
+### 9.3. gRPC Streaming
 
-gRPC thường chạy trên HTTP/2 và có **deadlines/cancellation** ở tầng RPC. Cần phân biệt:
+gRPC runs over HTTP/2 with RPC-layer **deadlines and cancellation**. Distinguish:
 
-- **Unary RPC:** thích hợp với thời hạn xử lý hữu hạn.
-- **Client/server/bidirectional streaming:** có thể kéo dài và cần liveness/idle settings riêng.
-- **HTTP/2 stream concurrency:** một TCP connection có thể mang nhiều RPC đồng thời; giới hạn sockets không đủ.
-- **Transport keepalive:** ping quá dày có thể bị gateway/server giới hạn hoặc từ chối; phải phối hợp chính sách.
+- **Unary RPCs:** suit bounded request deadlines.
+- **Client/server/bidirectional streaming:** long-lived; require tuned liveness and idle policies.
+- **HTTP/2 stream concurrency:** one TCP connection carries many concurrent RPCs; socket limits alone miss stream load.
+- **Transport keepalives:** overly frequent pings can trigger gateway/server `ENHANCE_YOUR_CALM` drops; align settings.
 
-Nếu proxy không hiểu chính xác **gRPC/HTTP2 trailers, status codes và cancellation**, một HTTP 200 ở edge có thể không đồng nghĩa RPC thành công. Giám sát thêm **gRPC status, deadlines exceeded và stream resets**.
+If a proxy mishandles **gRPC/HTTP/2 trailers, statuses, and cancellation**, HTTP 200 at the edge may mask failed RPCs. Monitor **`grpc-status`, `DEADLINE_EXCEEDED`, and stream resets**.
 
-### 9.4. Upload và download lớn
+### 9.4. Large Uploads and Downloads
 
-Một upload có thể cần thời gian gửi body dài, nhất là trên mạng di động. Những control thích hợp có thể gồm:
+Large transfers take longer, especially on mobile networks. Relevant controls:
 
-| Control | Ý nghĩa |
+| Control | Purpose |
 | --- | --- |
-| **Max body size** | Giới hạn bytes tối đa một request hợp lệ có thể đưa vào hệ thống |
-| **Client body timeout** | Không để client giữ socket vô hạn mà không gửi đủ dữ liệu |
-| **Streaming vs buffering** | Chọn trade-off giữa an toàn backend, latency, memory và temporary storage |
-| **Upload authentication/quota** | Không để anonymous client tải tùy ý lên disk/object store |
-| **Chunked/resumable upload** | Giảm tác động khi mất kết nối, cần validate chunk và authorization |
-| **Virus/malware scanning** | Kiểm soát payload sau upload theo threat model, không thay limit |
+| **Max body size** | Caps maximum valid request bytes entering the system |
+| **Client body timeout** | Stops stalled clients from holding sockets indefinitely |
+| **Streaming vs. buffering** | Balances backend shielding, latency, RAM, and temp disk |
+| **Upload auth/quotas** | Prevents unauthenticated storage/disk abuse |
+| **Chunked/resumable uploads** | Handles disconnects cleanly; requires chunk validation and auth |
+| **Malware scanning** | Inspects uploaded payloads per threat model; does not replace size caps |
 
-**`proxy_request_buffering` và `proxy_buffering`** có thể giảm hoặc tăng việc giữ tài nguyên ở các chặng khác nhau. Tắt buffering để tiết kiệm disk không mặc nhiên tốt hơn: có thể giữ backend connection lâu hơn khi client chậm. Bật buffering cũng cần **disk quota, filesystem monitoring và bảo vệ temporary files**.
+**`proxy_request_buffering` and `proxy_buffering`** trade resources across tiers. Disabling buffering saves disk yet ties up backend connections longer on slow clients; enabling it requires **disk quotas, filesystem alerts, and temp-file protections**.
 
-## 10. Các lớp phòng vệ bổ trợ: WAF, CDN, firewall, IDS/IPS
+## 10. Complementary Defense Layers: WAF, CDN, Firewalls, IDS/IPS
 
-Timeout/connection limit không thể tự mình xử lý mọi nguy cơ. Đặt chúng trong kiến trúc nhiều lớp:
+Timeouts and connection limits cannot stop every threat alone. Embed them in defense in depth:
 
 ~~~mermaid
 flowchart LR
@@ -495,54 +495,54 @@ flowchart LR
     A -. "Latency / pool / 5xx" .-> S
 ~~~
 
-### 10.1. Khi nào áp control ở đâu?
+### 10.1. Where Each Control Works Best
 
-| Control | Vị trí thường hiệu quả | Giới hạn |
+| Control | Most effective placement | Limitations |
 | --- | --- | --- |
-| **Volumetric DDoS mitigation** | Upstream ISP/CDN/edge có dung lượng phù hợp | Không thay thế giới hạn ứng dụng và backend |
-| **L3/L4 firewall + conntrack quotas** | Network boundary/host | Không hiểu hết HTTP request semantics nếu không có L7 visibility |
-| **WAF / API rate policy** | HTTP-aware edge sau TLS termination phù hợp | Có thể tốn CPU và tạo false positive; quota key phải đáng tin |
-| **Connection/stream limits** | Listener/reverse proxy/gateway | Không giải quyết chi phí DB của request ít nhưng đắt |
-| **Application concurrency** | Backend/service framework | Cần phối hợp queue, timeout và reject semantics |
-| **DB pool/query timeout** | Application và database | Không bảo vệ băng thông L3/L4 |
-| **IDS/IPS/NDR** | Các điểm quan sát lưu lượng được lựa chọn | Một alert không chứng minh prevention hoặc kết quả end-to-end |
-| **Identity quota / tenant fairness** | API gateway + application | Cần xác thực identity trước khi tính quota |
+| **Volumetric DDoS mitigation** | High-capacity upstream ISP/CDN/edge | Does not replace app and backend limits |
+| **L3/L4 firewall + conntrack quotas** | Network/host boundaries | Blind to HTTP semantics without L7 visibility |
+| **WAF / API rate policies** | HTTP-aware edge post-TLS termination | Consumes CPU; risks false positives; needs verified keys |
+| **Connection/stream limits** | Listeners/reverse proxies/gateways | Does not bound DB cost of few expensive requests |
+| **Application concurrency** | Backend/service frameworks | Must coordinate queues, timeouts, and rejections |
+| **DB pool/query timeouts** | Application and database | Cannot shield L3/L4 bandwidth |
+| **IDS/IPS/NDR** | Strategic traffic observation points | Alerts do not guarantee prevention or end-to-end state |
+| **Identity quotas / tenant fairness** | API gateway + application | Requires authenticated identity prior to accounting |
 
-### 10.2. Tránh mở rộng quyền để “sửa 504”
+### 10.2. Never Open Broad Rules to "Fix 504"
 
-Một số lỗi timeout do route, firewall hoặc DNS, nhưng **nới firewall thành Any–Any** thường không giải quyết đúng nguyên nhân. Hãy kiểm tra:
+Timeouts can stem from routing, firewalls, or DNS, yet **opening `Any–Any` firewall rules** rarely solves the right issue. Check:
 
-- DNS và hostname upstream có trỏ tới backend đúng không?
-- Route/NAT/VRF có đưa traffic qua đúng security boundary không?
-- TCP connect hoặc TLS handshake có hoàn tất không?
-- Firewall có **deny event** cho đúng 5-tuple/session không?
-- Backend có trả byte nào trước read timeout không?
+- Do DNS and upstream hostnames resolve to the right backend?
+- Do routes, NAT, and VRFs keep traffic inside expected security boundaries?
+- Do TCP connects and TLS handshakes succeed?
+- Do firewall logs show **deny events** for the exact 5-tuple?
+- Does the backend send any bytes before read timeout?
 
-Chỉ thay policy khi có bằng chứng, có scope hẹp và rollback được kiểm thử.
+Make only evidence-backed, tightly scoped changes with verified rollbacks.
 
-## 11. Metrics cần đo trước khi chọn timeout và connection limit
+## 11. Metrics to Measure Before Choosing Timeouts and Connection Limits
 
-Một bộ dashboard nên nhìn thấy **nhiều tầng** và phân biệt success/rejection/timeout.
+Dashboards need **multi-layer visibility**, separating successes, policy rejections, and timeouts.
 
-| Metric / nhóm | Vai trò chẩn đoán | Nguy cơ khi thiếu |
+| Metric / Group | Diagnostic value | Risk if missing |
 | --- | --- | --- |
-| **Request rate (RPS/QPS)** theo endpoint/tenant | Đo tải và burst | Khó phân biệt traffic tăng với backend chậm |
-| **Active/idle client connections** | Đo socket pressure | Chỉ nhìn active requests sẽ bỏ sót idle socket |
-| **Concurrent requests/streams** | Đo thực sự có bao nhiêu công việc đang chạy | H2/H3 giấu tải khi chỉ đếm TCP |
-| **Upstream active/idle connections** | Đánh giá áp lực/backend pool | Không biết nghẽn upstream hay frontend |
-| **Queue depth và queue wait** | Nhận biết backpressure và rủi ro timeout trước xử lý | Queue dài có thể che capacity saturation |
-| **p50/p95/p99 total latency** | Đo trải nghiệm người dùng và tail | Average che mất nhóm slow requests |
-| **DNS/connect/TLS/TTFB/upstream response timing** | Tách đoạn gây trễ | “504” không chỉ ra nơi nghẽn |
-| **408/413/429/499/502/503/504** | Tách từ chối chính sách, client abort và lỗi upstream | Dễ gộp sai mọi mã lỗi thành “WAF chặn” |
-| **Timeout causes và limit triggers** | Xác định control nào đã kích hoạt | Không biết nên sửa policy hay capacity |
-| **CPU/RSS/FD/worker utilization** | Đo nguồn lực proxy/host | Tăng limit có thể gây OOM/FD exhaustion |
-| **Conntrack/SNAT port usage** | Nhìn giới hạn mạng/hệ điều hành | Nhầm connect timeout thành ứng dụng chậm |
-| **Backend thread/DB pool** | Tìm bottleneck thực | Tuning proxy không giải quyết DB bão hòa |
-| **Health/retry/circuit breaker** | Đánh giá failover và amplification | Retry storm có thể duy trì outage |
+| **Request rate (RPS/QPS)** per endpoint/tenant | Measures load and bursts | Cannot separate traffic surges from backend slowdowns |
+| **Active/idle client connections** | Measures socket pressure | Tracking only active requests misses idle socket hoarding |
+| **Concurrent requests/streams** | Measures real executing work | H2/H3 hides concurrency behind low TCP counts |
+| **Upstream active/idle connections** | Gauges backend pool pressure | Cannot tell frontend vs. upstream bottlenecks apart |
+| **Queue depth and queue wait** | Shows backpressure and pre-execution wait | Long queues mask capacity saturation |
+| **p50/p95/p99 total latency** | Measures user experience and tail | Averages hide slow-request clusters |
+| **DNS/connect/TLS/TTFB/upstream timing** | Isolates slow phase | "504" alone fails to locate bottlenecks |
+| **408/413/429/499/502/503/504** | Separates policy rejects, client aborts, upstream faults | Lumping errors into "WAF blocked" |
+| **Timeout causes and limit triggers** | Identifies which timer/limit tripped | Unknown whether to adjust policy or capacity |
+| **CPU/RSS/FD/worker utilization** | Tracks proxy/host headroom | Raising limits blindly risks OOM/FD exhaustion |
+| **Conntrack / SNAT port usage** | Reveals OS/network ceilings | Mistaking port exhaustion for slow apps |
+| **Backend thread/DB pools** | Exposes downstream bottlenecks | Proxy tuning never fixes saturated DBs |
+| **Health/retries/circuit breakers** | Tracks failover and amplification | Retry storms perpetuate outages |
 
-### 11.1. Log request nên có gì?
+### 11.1. What Should Request Logs Contain?
 
-Một bản ghi normalized có thể gồm:
+A normalized record might look like:
 
 ~~~json
 {
@@ -564,11 +564,11 @@ Một bản ghi normalized có thể gồm:
 }
 ~~~
 
-Đây là **schema học tập do nhóm tự chuẩn hóa**, không phải các field sẵn có ở mọi proxy. Các trường `timeout_type`, `tenant_id`, `retry_attempts` cần được triển khai thực tế trước khi log. Không lưu session token, password, raw auth header hoặc payload nhạy cảm chỉ để điều tra timeout.
+This is an **illustrative learning schema**, not universal out-of-the-box proxy fields. Fields like `timeout_type`, `tenant_id`, and `retry_attempts` must be instrumented explicitly. Never store session tokens, passwords, raw auth headers, or sensitive payloads just to debug timeouts.
 
-Địa chỉ **198.51.100.24** thuộc dải dành cho tài liệu. Khi báo cáo production, nên áp bảo vệ dữ liệu cá nhân, thời hạn lưu và quyền truy cập log theo chính sách.
+**198.51.100.24** belongs to a documentation range. Production logs require PII governance, retention bounds, and access control.
 
-### 11.2. Đối chiếu log khi có nhiều proxy
+### 11.2. Correlating Logs Across Multiple Proxies
 
 ~~~text
 Client -> CDN -> WAF -> Reverse Proxy -> App -> DB
@@ -581,271 +581,271 @@ App:         DB pool wait > budget, work still in progress
 DB:          slow query / connection pool saturation
 ~~~
 
-Không có **request/trace ID** liên thông thì dễ nhầm lỗi ở WAF hoặc proxy là nguyên nhân, trong khi nó chỉ là nơi timeout được **phát hiện**. Cần phân biệt **nơi báo lỗi**, **nơi gây chậm** và **bước đầu tiên trong chuỗi khiến load vượt capacity**.
+Without linked **request/trace IDs**, operators blame the WAF or proxy where the timeout **surfaced**, missing the downstream root cause. Separate **where errors are detected**, **where latency originates**, and **the first bottleneck pushing concurrency past capacity**.
 
-## 12. Phương pháp xác lập threshold và SLO
+## 12. Method for Establishing Thresholds and SLOs
 
-Các con số timeout/limit phải dựa trên workload:
+Base timeouts and limits on real workloads:
 
-1. **Phân loại routes:** health check, API đọc nhanh, thao tác ghi, báo cáo dài, file upload, WebSocket/SSE, gRPC stream.
-2. **Thu baseline:** RPS, p50/p95/p99 latency, error budget, request size, concurrency, peak-to-average ratio, DB pool và số replica.
-3. **Chọn SLO:** ví dụ 99% request API ngắn hoàn tất trong giới hạn do sản phẩm cam kết; không áp chung cho mọi loại.
-4. **Phân bổ deadline:** client, edge, app, dependency; chừa overhead mạng/cancellation margin.
-5. **Chọn connection/concurrency/rate limit:** dựa trên thử nghiệm capacity và ngân sách tài nguyên, không chỉ theo số concurrent users.
-6. **Thiết kế overload behavior:** queue bound, shed priority, status, Retry-After, retry budget, fallback và scale khi phù hợp.
-7. **Pilot có quan sát:** phát hiện false positives, NAT group impact, timeout tại mạng di động và ứng dụng streaming.
-8. **Kiểm thử failover:** một backend lỗi thì pool còn phục vụ được bao nhiêu request? Admission có tự giảm tương ứng không?
-9. **Gắn owner:** ai thay chính sách, điều kiện rollback và cảnh báo khi threshold gây tác động người dùng.
+1. **Classify routes:** health checks, fast reads, writes, long reports, uploads, WebSocket/SSE, gRPC streams.
+2. **Capture baselines:** RPS, p50/p95/p99 latency, error budgets, payload sizes, concurrency, peak-to-average ratios, DB pools, replica counts.
+3. **Define SLOs:** e.g., 99% of short API calls finish within product targets—never one blanket timeout for all endpoints.
+4. **Allocate deadline budgets:** client, edge, app, dependencies, plus network/cancellation margins.
+5. **Size connection/concurrency/rate caps:** derive from capacity tests and resource budgets, not raw concurrent user counts.
+6. **Design overload behavior:** bounded queues, priority shedding, status codes, `Retry-After`, retry budgets, fallbacks, autoscaling.
+7. **Pilot with telemetry:** catch false positives, NAT group impact, mobile timeouts, and streaming breaks.
+8. **Test failover:** how much load can the surviving pool handle when one backend drops? Does admission tighten proportionally?
+9. **Assign owners:** who alters policies, rollback triggers, and alerts for user impact.
 
-### 12.1. Ví dụ bảng mục tiêu theo route
+### 12.1. Illustrative Per-Route Target Matrix
 
-| Lớp request | Mục tiêu khái niệm | Chính sách cần cân nhắc |
+| Request class | Conceptual goal | Policies to consider |
 | --- | --- | --- |
-| **GET nhỏ, cacheable** | Latency thấp, dễ retry khi đúng semantics | Deadline ngắn, rate/quota, cache, concurrency theo route |
-| **POST tạo tài nguyên** | Không ghi trùng khi timeout | Idempotency key, deadline phù hợp, tránh retry mù |
-| **Báo cáo dài** | Có thể cần thời gian lớn | Async job + job ID/status thay vì giữ HTTP worker quá lâu |
-| **Large upload** | Client có thể gửi chậm | Max body, streaming/resumable, quota/disk, read timeout phù hợp |
-| **WebSocket/SSE** | Kết nối dài hợp lệ | Heartbeat/idle/lifetime, per-user connection quota, backpressure |
-| **gRPC streaming** | Duy trì stream và cancellation đúng | Stream concurrency, keepalive, deadline theo RPC type |
-| **Health check** | Phát hiện backend sẵn sàng | Timeout rất rõ, không gọi dependency tốn kém vô hạn |
+| **Small cacheable GET** | Low latency; safe retries if idempotent | Short deadline, rate/quotas, caching, per-route concurrency |
+| **State-changing POST** | Prevent duplicate writes on timeout | Idempotency keys, aligned deadlines, avoid blind retries |
+| **Long reports** | High execution time | Async jobs + job ID/status polling instead of holding HTTP workers |
+| **Large uploads** | Slow client transfers | Max body, streaming/resumable, storage quotas, tailored read timeouts |
+| **WebSocket/SSE** | Valid long-lived connections | Heartbeats/idle/max lifetime, per-user conn caps, backpressure |
+| **gRPC streaming** | Stream continuity and clean cancellation | Stream concurrency, keepalives, per-RPC deadlines |
+| **Health checks** | Detect backend readiness | Strict short timeouts; never make unbounded expensive dependency calls |
 
-Giá trị cụ thể cần do kiểm thử và SLO của hệ thống quyết định, không được lấy trực tiếp từ một tài liệu học làm production baseline.
+Actual thresholds must come from testing and your system's SLOs, never copied verbatim from study materials.
 
-## 13. Case study: API trả 504 rồi hệ thống sụp do retry storm
+## 13. Case Study: API 504s Snowballing into Outage via Retry Storm
 
-### 13.1. Bối cảnh giả định
+### 13.1. Hypothetical Context
 
-Ứng dụng đặt hàng có reverse proxy trước ba application instances. Sau một thay đổi truy vấn DB, p99 latency tăng mạnh. Client mobile bắt đầu nhận nhiều 504 và retry liên tục; proxy cũng thử lại upstream. Tài nguyên application pool và database tiếp tục bị chiếm, dù số người dùng mới không tăng tương ứng.
+An ordering app runs a reverse proxy ahead of three app instances. After a DB query change, p99 latency spikes. Mobile clients start seeing 504s and retry aggressively; the proxy also retries upstreams. App pools and the DB stay saturated even though new user arrivals haven't grown.
 
-### 13.2. Diễn biến từ log/metrics tổng hợp
+### 13.2. Timeline from Aggregated Logs/Metrics
 
-| Mốc | Quan sát | Câu hỏi cần kiểm tra |
-| --- | --- | --- |
-| **T0** | RPS 500, p95 latency 200 ms, in-flight ổn định | Baseline khỏe là gì? |
-| **T1** | DB query latency tăng; p99 vượt SLO | Có release, lock hoặc dependency incident nào? |
-| **T2** | Proxy bắt đầu tăng `upstream_read_timeout` events | Timeout proxy do backend chậm hay route/network? |
-| **T3** | Retry attempts/request tăng; tổng backend RPS vượt edge RPS | Có retry amplification không? |
-| **T4** | DB pool waiters tăng, app queue bão hòa, 503/504 nhiều hơn | Backend đang cạn slot nào? |
-| **T5** | Giới hạn retries, admission và DB fix được áp theo quy trình | Lỗi/latency và in-flight có trở về mức an toàn không? |
+| Milestone | Observation | Questions to check |
+|---|---|---|
+| **T0** | 500 RPS, p95 200 ms, steady in-flight | What is the healthy baseline? |
+| **T1** | DB query latency climbs; p99 breaches SLO | Recent release, lock, or dependency issue? |
+| **T2** | Proxy `upstream_read_timeout` events spike | Slow backend or network/routing fault? |
+| **T3** | Retries/request jump; backend RPS exceeds edge RPS | Is retry amplification active? |
+| **T4** | DB pool waiters surge, app queues saturate, 503/504s escalate | Which slot pool is exhausted first? |
+| **T5** | Retries capped, admission tightened, DB fix deployed | Do latency/errors/in-flight return to safe bounds? |
 
-Đây là **case giả định**, không phải dữ liệu từ production. Không nên suy từ 504 rằng có DDoS đang diễn ra; cần kiểm tra **công việc chậm**, retries, lỗi upstream và lịch thay đổi.
+This is a **synthetic scenario**, not live production data. Never infer a DDoS solely from 504s; check **slow work**, retries, upstream errors, and change logs.
 
-### 13.3. Phân tích nguyên nhân theo tầng
+### 13.3. Layered Root-Cause Flow
 
 ~~~mermaid
 flowchart TD
-    Q["DB query chậm"] --> L["App latency tăng"]
-    L --> C["In-flight requests tăng"]
-    C --> P["Proxy/upstream pool bão hòa"]
-    P --> T["Client nhận 503/504"]
-    T --> R["Client/proxy retry tăng"]
+    Q["Slow DB query"] --> L["App latency rises"]
+    L --> C["In-flight requests climb"]
+    C --> P["Proxy/upstream pools saturate"]
+    P --> T["Clients receive 503/504"]
+    T --> R["Client/proxy retries surge"]
     R --> C
-    P -. "Mitigation" .-> M["Bounded queue, concurrency cap, retry budget, DB fix"]
+    P -. "Mitigation" .-> M["Bounded queues, concurrency caps, retry budgets, DB fix"]
 ~~~
 
-**Containment phù hợp** có thể bao gồm: giảm retries không an toàn, bật giới hạn concurrency/queue đã kiểm thử, ngừng tính năng đắt đỏ tạm thời, sửa truy vấn DB, tăng capacity có kiểm soát và theo dõi sức khỏe user traffic.
+**Effective containment** combines curbing unsafe retries, enforcing tested concurrency/queue caps, shedding expensive optional features, fixing the DB query, scaling carefully, and tracking live user health.
 
-**Hành động không đủ:** chỉ tăng `proxy_read_timeout` lên nhiều phút. Điều này có thể giảm số 504 tạm thời nhưng **giữ slot lâu hơn**, làm queue/DB pool tồi tệ hơn và khiến client đợi lâu. Trước khi tăng timeout phải chứng minh backend có thể hoàn tất công việc và capacity đáp ứng.
+**Ineffective fix:** cranking `proxy_read_timeout` up to several minutes. That hides 504s briefly while **holding worker/DB slots open longer**, worsening saturation and forcing users to hang. Never extend timeouts without verifying backends can actually finish the work within capacity.
 
-### 13.4. Cách chứng minh đã phục hồi
+### 13.4. Proving Recovery
 
-- In-flight/concurrent requests giảm về vùng capacity cho phép.
-- Queue wait và DB pool waiters giảm.
-- p95/p99 và error rate được cải thiện ở route chịu ảnh hưởng.
-- Retry attempts/request trở lại ngưỡng được phê duyệt.
-- Mã 429/503 do load shedding không tăng mất kiểm soát và người dùng hợp lệ phục hồi.
-- Positive/negative tests về thao tác ghi không bị thực hiện trùng khi timeout/retry.
-- Alert và owner sửa sự cố gốc đã được ghi trong incident record.
+- In-flight/concurrent requests drop back within capacity budgets.
+- Queue waits and DB pool waiters fall.
+- Affected route p95/p99 and error rates normalize.
+- Retries/request return to approved thresholds.
+- Load-shedding 429/503s subside as legitimate traffic recovers.
+- Positive/negative checks confirm timeouts/retries caused no duplicate writes.
+- Alerts and root-cause remediation owners are documented in the incident record.
 
-## 14. Case study: NAT chung khiến per-IP connection limit chặn nhầm
+## 14. Case Study: Shared NAT Causes Per-IP Connection Limit False Positives
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một doanh nghiệp có vài trăm nhân viên truy cập ứng dụng qua cùng corporate proxy hoặc CGNAT. Reverse proxy đặt `limit_conn` theo IP nguồn với trần thấp. Khi nhiều người đồng thời họp hoặc mở dashboard, các request bị reject dù từng người sử dụng ở mức hợp lý.
+Several hundred office employees connect to an app through a shared corporate proxy or CGNAT. The reverse proxy enforces a tight per-IP `limit_conn`. During morning meetings or dashboard use, users get rejected despite normal individual behavior.
 
-### 14.2. Dấu hiệu
+### 14.2. Indicators
 
-| Evidence | Quan sát | Ý nghĩa |
-| --- | --- | --- |
-| **Client IP distribution** | Nhiều người dùng cùng một public IP | Per-IP quota không tương đương per-user quota |
-| **Proxy limit logs** | `limit_conn` triggered trong các giờ cao điểm | Control từ chối theo key đã chọn |
-| **Identity/session logs** | Các request thuộc nhiều user/tenant đã xác thực | Không có một actor đơn lẻ chiếm toàn bộ slot |
-| **Backend metrics** | Backend còn capacity tại thời điểm reject | Giới hạn có thể chặt hơn nhu cầu |
-| **WAF events** | Không có bằng chứng abuse độc lập | Cần điều chỉnh rule chứ không quy kết tấn công |
+| Evidence | Observation | Meaning |
+|---|---|---|
+| **Client IP distribution** | Many users share one public IP | Per-IP quota does not equal per-user quota |
+| **Proxy limit logs** | `limit_conn` trips during business peaks | Control rejects by chosen key |
+| **Identity/session logs** | Requests span many authenticated users/tenants | No single actor is hoarding all slots |
+| **Backend metrics** | Backend still has spare capacity at rejection time | Limit is tighter than real workload needs |
+| **WAF events** | No independent signs of abuse | Tune policy rather than labeling as an attack |
 
-### 14.3. Cách khắc phục
+### 14.3. Remediation
 
-1. Xác định **source IP thực sự** và proxy hops đã được tin, không dùng header có thể bị client giả.
-2. Chọn **quota key phù hợp**: authenticated user/tenant, route hoặc kết hợp với IP ở edge, tùy mô hình.
-3. Điều chỉnh **bursts, session limits và fairness** dựa trên baseline, tránh chuyển sang unlimited.
-4. Giữ **global capacity caps** để một lượng lớn users không vượt khả năng backend.
-5. Kiểm thử cả **corporate NAT**, user đơn lẻ tải nặng, client mobile thay IP và traffic chưa authenticated.
+1. Verify **real source IPs** and trusted proxy hops without trusting caller-forged headers.
+2. Pick **appropriate quota keys**: authenticated user/tenant, route, plus IP at the edge depending on auth state.
+3. Tune **bursts, session caps, and fairness** from baselines instead of turning limits off completely.
+4. Keep **global capacity caps** so large groups cannot overwhelm backends.
+5. Test **corporate NAT**, heavy single users, roaming mobile clients, and unauthenticated routes.
 
-Một limit policy tốt không chỉ chặn được hành vi lạm dụng mà còn **ít chặn nhầm traffic hợp lệ** khi nhiều người dùng chia sẻ địa chỉ.
+A strong limiting policy stops abuse **without collaterally blocking legitimate shared-NAT users**.
 
-## 15. Quy trình điều tra timeout và resource exhaustion
+## 15. Investigation Workflow for Timeouts and Resource Exhaustion
 
-### Bước 1 — Xác định chính xác symptom
+### Step 1 — Pinpoint Exact Symptoms
 
-Ghi **timestamp + timezone, host/route, client group, request ID, HTTP/transport status, error message và tầng phát hiện**. Phân biệt 429 do policy, 503 do overload, 504 do upstream timeout, 499 do client đóng, TCP reset và TLS failure.
+Record **timestamp + timezone, host/route, client group, request ID, HTTP/transport status, error message, and detecting layer**. Separate 429 policy rejects, 503 overload, 504 upstream timeouts, 499 client disconnects, TCP resets, and TLS failures.
 
-### Bước 2 — Kiểm tra health/capacity tại từng chặng
+### Step 2 — Check Health and Capacity at Every Hop
 
-Đối chiếu **CDN/WAF → proxy → upstream → DB/dependency**. Hỏi: RPS có tăng không, hay chỉ latency tăng? Active/idle connections, queues, CPU/RAM/FD, backend pool, conntrack và ephemeral ports ra sao?
+Inspect **CDN/WAF → proxy → upstream → DB/dependencies**. Ask: did RPS rise, or only latency? Check active/idle connections, queues, CPU/RAM/FDs, backend pools, conntrack, and ephemeral ports.
 
-### Bước 3 — Xem các timer và retry được thiết lập
+### Step 3 — Inspect Configured Timers and Retries
 
-Lấy **client deadline, WAF/LB timeout, proxy connect/read/send timeout, app/DB timeout, retry policy và cancellation behavior**. Không chỉ nhìn số lớn nhất; cần biết timer đo **inactivity** hay **elapsed time** và thời điểm bắt đầu.
+Collect **client deadlines, WAF/LB timeouts, proxy connect/read/send timeouts, app/DB timeouts, retry policies, and cancellation behavior**. Note whether each timer measures **inactivity** or **total elapsed time**, and when it starts.
 
-### Bước 4 — Chứng minh điểm nghẽn bằng evidence
+### Step 4 — Prove the Bottleneck with Evidence
 
-Sử dụng **request ID/trace ID**, error log có `upstream` và timing, metrics của backend/DB cùng network flow. Nếu connect timeout, kiểm tra **DNS, route, firewall, TCP handshake, TLS**; nếu read timeout, kiểm tra **TTFB, ứng dụng và dependency**.
+Use **request/trace IDs**, upstream error logs with timings, backend/DB metrics, and network flows. On connect timeouts, inspect **DNS, routing, firewalls, TCP handshakes, and TLS**; on read timeouts, inspect **TTFB, app execution, and dependencies**.
 
-### Bước 5 — Chọn containment ít rủi ro nhất
+### Step 5 — Apply Least-Risk Containment
 
-Ưu tiên sửa lỗi gốc nếu rõ. Khi không thể sửa ngay, dùng **bounded concurrency, queue, rate policy, giảm retries, traffic shifting hoặc scale capacity** theo kế hoạch đã kiểm thử. Không mở firewall Any–Any, không tắt WAF/IDS/IPS diện rộng, không nâng tất cả timeouts lên vô hạn.
+Fix root causes when clear. Otherwise deploy tested **bounded concurrency, queues, rate policies, retry reductions, traffic shifting, or controlled scaling**. Never open `Any–Any` firewall rules, disable WAF/IDS globally, or raise timeouts indefinitely.
 
-### Bước 6 — Xác minh user journey và bảo mật
+### Step 6 — Verify User Journeys and Security
 
-Kiểm thử **API nhanh, upload, WebSocket/gRPC nếu có, user sau NAT, mobile client, VPN, health check, failover**; đối chiếu latency, error, rejected counts và backend saturation. Bảo đảm traffic hợp lệ tiếp tục đi qua điểm enforcement mong muốn.
+Test **fast APIs, uploads, WebSockets/gRPC, NATed users, mobile clients, VPNs, health checks, and failover**—checking latency, errors, rejections, and backend load while confirming traffic still traverses security enforcement points.
 
-### Bước 7 — Bảo quản chứng cứ và hậu kiểm
+### Step 7 — Preserve Evidence and Post-Incident Review
 
-Lưu config revision, change ticket, source of metrics, time window, sample request IDs và giới hạn quan sát. Ghi nguyên nhân, biện pháp giảm thiểu, residual risk, owner và điều kiện rollback; không coi tạm tăng capacity là giải pháp cho một **retry storm hoặc endpoint quá đắt** chưa được sửa.
+Archive config revisions, change tickets, metric sources, time windows, sample request IDs, and visibility gaps. Document root cause, mitigations, residual risk, owners, and rollback triggers; never treat temporary capacity bumps as a cure for an unfixed **retry storm or expensive query**.
 
-## 16. Bộ kiểm thử an toàn trước khi đưa limit vào production
+## 16. Safe Pre-Production Test Suite for Limits
 
-Chỉ chạy benchmark/load test trên **lab, staging hoặc hạ tầng mà đội vận hành đã cấp phép**. Kiểm thử cần giới hạn **RPS/concurrency/duration**, có người theo dõi, giới hạn tác động, stop condition và rollback. Tránh thử traffic làm cạn kiệt tài nguyên trên dịch vụ công cộng hoặc mạng không thuộc quyền.
+Run benchmarks/load tests only against **labs, staging, or explicitly authorized infrastructure**. Bound **RPS, concurrency, and duration** with live monitoring, stop conditions, and rollback plans. Never run exhaustion tests against public third-party services or unauthorized networks.
 
-| Test | Cách kiểm chứng | Kết quả mong đợi |
-| --- | --- | --- |
-| **P1 – traffic bình thường** | Replay có kiểm soát mẫu request hợp lệ | Latency/SLO đạt, không bị limit sai |
-| **P2 – keepalive reuse** | Client hợp lệ dùng HTTP keepalive theo workload | Idle/active sockets được xử lý đúng, không rò rỉ |
-| **P3 – HTTP/2 concurrency** | Staging H2 clients với streams đồng thời có giới hạn | Policy đo đúng streams/requests, backend không quá tải |
-| **P4 – API theo route** | API nhẹ và endpoint dài chạy theo budgets riêng | Không cắt endpoint hợp lệ chỉ vì cấu hình global quá ngắn |
-| **N1 – concurrent cap** | Tăng concurrency trong test window được phê duyệt tới ngưỡng | Bounded/reject theo policy, không OOM/crash |
-| **N2 – rate/burst** | Tạo burst kiểm soát theo test user/tenant | Limit action đúng, log có key/policy, không ảnh hưởng user khác |
-| **N3 – slow client fixture** | Dùng test harness mô phỏng client gửi chậm có giới hạn | Header/body timeout giải phóng tài nguyên theo policy |
-| **N4 – upstream hang** | Backend lab cố tình trì hoãn một request | Connect/read/deadline và cancellation hoạt động đúng |
-| **N5 – large body** | Upload test vượt và dưới max body | 413 khi vượt, upload hợp lệ dưới ngưỡng vẫn chạy |
-| **N6 – retry storm prevention** | Dựng dependency test trả lỗi có kiểm soát | Retry budget/backoff/circuit breaker không khuếch đại tải |
-| **N7 – NAT fairness** | Nhiều test identities sau cùng source IP | Không chặn nhầm nhóm hợp lệ; global quota vẫn bảo vệ |
-| **F1 – backend failure** | Tắt một replica trong staging theo quy trình | Load shedding/failover phù hợp, không đẩy quá capacity node còn lại |
-| **F2 – slow recovery** | Cho replica trở lại, thử traffic tăng dần | Không flap, không tạo retry surge hoặc queue vô hạn |
-| **P5 – streaming** | WebSocket/SSE/gRPC test trong lab | Heartbeat, idle, lifetime và cancellation đúng nhu cầu |
-| **O1 – observability** | Gây một timeout và một limit event có kiểm soát | Log/metrics phân biệt đúng timeout, upstream và policy |
+| Test | Verification method | Expected outcome |
+|---|---|---|
+| **P1 – normal traffic** | Controlled replay of valid request sample | Latency/SLO met; zero false throttling |
+| **P2 – keepalive reuse** | Valid HTTP keepalive workload | Idle/active sockets managed cleanly without leaks |
+| **P3 – HTTP/2 concurrency** | Bounded staging H2 clients sending concurrent streams | Policy accurately counts streams/requests; backend protected |
+| **P4 – route-specific profiles** | Light APIs and long endpoints under separate budgets | Long valid calls aren't killed by short global timers |
+| **N1 – concurrency cap** | Ramp concurrency in approved test window to threshold | Bounded/rejected cleanly per policy; zero OOM/crash |
+| **N2 – rate/burst** | Controlled bursts per test user/tenant | Rate policy trips with key/rule logged; other users unaffected |
+| **N3 – slow client fixture** | Test harness simulating slow sender within limits | Header/body timeouts reclaim sockets per policy |
+| **N4 – upstream hang** | Lab backend deliberately stalls one request | Connect/read/deadlines and cancellation behave as designed |
+| **N5 – large body** | Test uploads just above and below max body | 413 when exceeded; valid under-limit uploads succeed |
+| **N6 – retry storm prevention** | Controlled failing test dependency | Retry budgets/backoff/circuit breakers prevent load amplification |
+| **N7 – NAT fairness** | Multiple test identities behind one source IP | Legitimate group isn't unfairly blocked; global cap holds |
+| **F1 – backend failure** | Stop one staging replica per procedure | Clean load shedding/failover without overloading survivors |
+| **F2 – slow recovery** | Restore replica and ramp traffic gradually | No flapping, retry surges, or unbounded queuing |
+| **P5 – streaming** | Lab WebSocket/SSE/gRPC tests | Heartbeats, idle timers, lifetimes, and cancellation match design |
+| **O1 – observability** | Trigger controlled timeout and limit rejection | Logs/metrics distinguish timeout type, upstream, and policy |
 
-### 16.1. Những tiêu chí chấp nhận tối thiểu
+### 16.1. Minimum Acceptance Criteria
 
-Một rollout được xem là đạt khi:
+A rollout passes when:
 
-- Trong **normal load**, p95/p99 latency và error rate không suy giảm quá SLO đã phê duyệt.
-- Với **overload đã kiểm soát**, proxy từ chối sớm và không làm mất ổn định backend/DB.
-- **Request rate, active connections, concurrent streams, queues và reject metrics** được quan sát độc lập.
-- Logs chỉ rõ **request ID, route, upstream, timing, limit key đã được xác thực hoặc scope, policy và action**.
-- Người dùng **qua NAT/VPN/CDN** không bị chặn nhầm hàng loạt.
-- Các đường **WebSocket/SSE/gRPC/upload** có chính sách riêng nếu workload cần.
-- **Failover và retry** không tạo amplification vượt capacity dự kiến.
-- Có **runbook rollback** và owner thay đổi configuration.
+- Under **normal load**, p95/p99 latency and error rates stay within approved SLOs.
+- Under **controlled overload**, the proxy sheds excess early while backends/DBs stay stable.
+- **Request rate, active connections, concurrent streams, queues, and rejections** are independently observable.
+- Logs record **request ID, route, upstream, timings, verified limit key/scope, policy, and action**.
+- Users behind **NAT/VPN/CDN** avoid collateral lockouts.
+- **WebSocket/SSE/gRPC/upload** routes run under dedicated tested profiles where used.
+- **Failover and retries** never amplify load beyond planned capacity.
+- Verified **rollback runbooks** and config owners are assigned.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-1. **“Timeout càng lớn thì hệ thống càng ổn định.”** Timeout quá dài có thể giữ sockets/workers lâu và che backend đang yếu.
-2. **“Giảm timeout thật thấp sẽ tự chống mọi DDoS.”** Có thể gây false positives cho mạng di động, upload và streaming.
-3. **“Read timeout 30 giây có nghĩa response không bao giờ dài hơn 30 giây.”** Nhiều proxy đo khoảng **không có bytes** giữa các lần đọc.
-4. **“Giới hạn 100 TCP connections là tối đa 100 HTTP requests đồng thời.”** HTTP/2/3 multiplex nhiều streams trên một transport connection.
-5. **“Connection limit và rate limit là một.”** Một cái xét concurrency/socket hoặc request đồng thời; cái kia xét tốc độ trên thời gian.
-6. **“Thấy 504 là firewall chặn.”** 504 thường chỉ proxy hết thời gian chờ upstream; phải xem logs/timing.
-7. **“Mọi 429 đều do WAF.”** Rate/connection limits có thể ở CDN, API gateway, proxy hoặc ứng dụng.
-8. **“Status 499 là lỗi HTTP chuẩn do server trả.”** Đây là mã log phi chuẩn của NGINX khi client đóng kết nối.
-9. **“Cứ tăng worker_connections là hết exhaustion.”** Có thể đụng FD, RAM, conntrack, SNAT ports hoặc DB pool.
-10. **“Proxy đã trả timeout nên backend chắc chắn chưa ghi dữ liệu.”** Backend có thể vẫn xử lý; cần idempotency/reconciliation.
-11. **“Retry mọi 503/504 giúp tăng reliability.”** Retry không giới hạn có thể gây storm, làm sự cố nặng thêm.
-12. **“Một IP luôn là một người dùng.”** NAT/CGNAT, corporate proxy và VPN khiến nhiều người chung IP.
-13. **“X-Forwarded-For luôn đáng tin.”** Client có thể tự tạo header; chỉ tin khi hạ tầng proxy chain được kiểm soát.
-14. **“Upstream max_conns bằng số socket tới backend trong mọi trường hợp.”** Keepalive/worker/sharing có thể tạo khác biệt với active connection limit.
-15. **“Thêm hàng đợi vô hạn bảo vệ backend.”** Queue vô hạn tiêu thụ RAM, tăng latency và chứa request đã hết deadline.
-16. **“Health check xanh nghĩa API nặng vẫn đáp ứng.”** Health endpoint có thể không chạm DB hoặc workload đang quá tải.
-17. **“Bật response buffering luôn tiết kiệm tài nguyên.”** Có thể tăng RAM/disk và cần quota temporary storage.
-18. **“Chỉ nhìn average latency là đủ.”** p95/p99, queue wait và timeout rates phát hiện tail latency.
-19. **“Một proxy có thể tự giải quyết resource exhaustion của mọi backend.”** Cần giới hạn và telemetry từ application, DB, cloud/network.
-20. **“Một cấu hình thử nghiệm có thể copy lên mọi SSID, VLAN, route và dịch vụ.”** Chính sách phải theo request type, trust boundary, client behavior và SLO.
+1. **"Bigger timeouts make systems more stable."** Oversized timeouts tie up sockets/workers and hide degrading backends.
+2. **"Ultra-short timeouts stop all DDoS."** They cause false positives on cellular networks, uploads, and streams.
+3. **"A 30s read timeout means responses never exceed 30s."** Many proxies reset read timers on each chunk received.
+4. **"Capping TCP at 100 connections caps concurrent HTTP requests at 100."** HTTP/2 and HTTP/3 multiplex many streams per connection.
+5. **"Connection limits and rate limits are the same."** One bounds simultaneous concurrency/sockets; the other bounds request velocity over time.
+6. **"504 means a firewall blocked it."** 504 usually means the proxy timed out waiting on upstream; verify logs/timings.
+7. **"Every 429 comes from the WAF."** Rate/connection limits also live in CDNs, API gateways, proxies, and apps.
+8. **"Status 499 is a standard HTTP server error."** It is NGINX's non-standard log status for client-initiated disconnects.
+9. **"Raising `worker_connections` fixes exhaustion."** You may simply hit FD, RAM, conntrack, SNAT port, or DB pool ceilings instead.
+10. **"If the proxy timed out, the backend definitely didn't write data."** Backends often finish processing anyway; enforce idempotency and reconciliation.
+11. **"Retrying all 503/504s boosts reliability."** Unbounded retries trigger storms that worsen outages.
+12. **"One IP always equals one user."** NAT/CGNAT, corporate proxies, and VPNs aggregate many users behind one IP.
+13. **"X-Forwarded-For is always trustworthy."** Clients can forge headers; trust only verified proxy chains.
+14. **"Upstream `max_conns` strictly equals backend socket count."** Keepalives and multi-worker sharing can create differences.
+15. **"Unbounded queues protect backends."** Unbounded queues burn RAM, spike latency, and retain expired requests.
+16. **"Green health checks mean heavy APIs are fine."** Health endpoints may bypass saturated DBs or workloads.
+17. **"Enabling response buffering always saves resources."** It raises RAM/temp-disk demand and requires storage quotas.
+18. **"Average latency is enough."** p95/p99, queue waits, and timeout rates reveal tail degradation.
+19. **"A proxy alone prevents backend exhaustion."** Apps, DBs, and cloud/network layers still need native limits and telemetry.
+20. **"One tuned config works for every SSID, VLAN, route, and service."** Policies must fit request class, trust boundaries, client profiles, and SLOs.
 
-## 18. Bài tập vận dụng
+## 18. Applied Exercises
 
-### Bài 1 — In-flight concurrency thay đổi ra sao?
+### Exercise 1 — How In-Flight Concurrency Scales
 
-Hệ thống xử lý trung bình **400 requests/giây** với thời gian 0,25 giây. Sau khi DB chậm, thời gian trung bình tăng lên 2 giây trong khi tốc độ vẫn giữ được. Ước lượng in-flight trung bình?
+A system handles **400 requests/second** at 0.25s average latency. When the DB slows, average latency rises to 2s while throughput stays steady. Estimate average in-flight requests.
 
-**Gợi ý:** theo Little's Law, trước đó **400 × 0,25 = 100**, sau đó **400 × 2 = 800** in-flight requests. Số trung bình không thay thế việc kiểm thử p99 và queue burst.
+**Hint:** by Little's Law, originally **400 × 0.25 = 100**, rising to **400 × 2 = 800** in-flight requests. Averages still do not replace p99 and burst testing.
 
-### Bài 2 — Có phải read timeout là tổng request limit?
+### Exercise 2 — Is Read Timeout a Total Request Cap?
 
-SSE endpoint gửi heartbeat mỗi 15 giây, proxy đặt upstream read inactivity timeout 30 giây. Stream chạy 10 phút. Điều này có tự động chứng minh timeout không hoạt động?
+An SSE endpoint sends heartbeats every 15 seconds while the proxy sets a 30-second upstream read inactivity timeout. The stream stays up for 10 minutes. Does this prove the timeout is broken?
 
-**Gợi ý:** không. Nếu timer đo khoảng giữa các reads, stream có thể sống lâu hơn 30 giây miễn không có khoảng im lặng vượt ngưỡng. Muốn giới hạn tổng thời gian phải có deadline/lifetime policy thích hợp.
+**Hint:** no. If the timer resets on every read, heartbeats keep resetting the 30s clock indefinitely. Capping total session duration requires an explicit deadline or connection lifetime limit.
 
-### Bài 3 — Rate limit theo IP gây false positive
+### Exercise 3 — Per-IP Rate Limit False Positives
 
-Hàng trăm nhân viên dùng cùng CGNAT IP và ứng dụng bị reject khi họ truy cập dashboard trong giờ làm. Cần kiểm chứng gì trước khi tăng limit?
+Hundreds of employees share one CGNAT IP and get blocked on dashboards during office hours. What must you verify before raising limits?
 
-**Gợi ý:** xem source IP trust chain, user/tenant identity, per-IP bucket usage, backend capacity, route mix, limit logs và CDN/proxy forwarding policy. Cân nhắc identity quota + global cap thay vì bỏ giới hạn.
+**Hint:** verify source IP trust chain, user/tenant identity, per-IP bucket counts, backend headroom, route mix, limit logs, and CDN/proxy headers. Prefer identity quotas plus global caps over removing limits.
 
-### Bài 4 — 504 và retry không an toàn
+### Exercise 4 — 504 and Unsafe Retries
 
-Client POST tạo đơn hàng nhận 504 sau 30 giây. Người dùng gửi lại ngay một request y hệt. Điều gì có thể xảy ra và nên thiết kế API thế nào?
+A client `POST` creating an order gets 504 after 30 seconds, and the user immediately resubmits the identical request. What can happen, and how should the API be designed?
 
-**Gợi ý:** backend có thể đã tạo đơn dù response đến trễ; retry có thể tạo hai đơn. Sử dụng **idempotency key, trạng thái giao dịch, reconciliation** và retry budget phù hợp.
+**Hint:** the backend may have committed the first order despite the slow/lost response; retrying creates two orders. Use **idempotency keys, transaction state tracking, reconciliation**, and bounded retry budgets.
 
-### Bài 5 — Chọn control theo tài nguyên
+### Exercise 5 — Matching Controls to Exhausted Resources
 
-Một reverse proxy có **FD usage cao, upstream DB pool bão hòa và disk temporary file tăng**. Hãy gắn mỗi symptom với metrics/controls cần xem.
+A reverse proxy exhibits **high FD usage, a saturated upstream DB pool, and growing temp disk files**. Match each symptom to metrics and controls.
 
-**Gợi ý:** FD → active/idle connections, keepalive/header timeout; DB pool → application concurrency/queue/query timeout; tmp disk → buffering, max body size, quota và cleanup. Không giải quyết cả ba chỉ bằng tăng `worker_connections`.
+**Hint:** FDs → active/idle connection counts, keepalive/header timeouts; DB pool → app concurrency/queue/query timeouts; temp disk → buffering settings, max body caps, quotas, cleanup. Raising `worker_connections` alone solves none of the three.
 
-### Bài 6 — NGINX sau CDN
+### Exercise 6 — NGINX Behind a CDN
 
-NGINX đứng sau CDN và dùng `$binary_remote_addr` làm key cho `limit_conn`. Tất cả người dùng một vùng thường bị limit cùng lúc. Có nên thay bằng `$http_x_forwarded_for` do request gửi tới không?
+NGINX sits behind a CDN and keys `limit_conn` on `$binary_remote_addr`, causing all users in one region to hit limits together. Should you switch the key directly to incoming `$http_x_forwarded_for`?
 
-**Gợi ý:** không tin header client tự khai. Xác minh CDN source IP/trust chain, cấu hình real IP chỉ cho proxy được phép và kiểm tra cách CDN overwrite header; nếu có thể dùng verified identity/tenant, giữ global capacity cap.
+**Hint:** never trust raw client-controllable headers. Verify CDN source IPs/trust chains, configure `real_ip` strictly for approved proxies, confirm how the CDN overwrites headers, and prefer verified identity/tenant keys paired with global capacity caps.
 
-### Bài 7 — Thiết kế threat → control → evidence
+### Exercise 7 — Threat → Control → Evidence Design
 
-Một hệ thống gồm **CDN + WAF + NGINX + 3 ứng dụng + DB**, phục vụ REST API, WebSocket và upload. Hãy lập ma trận:
+A system combines **CDN + WAF + NGINX + 3 app servers + DB**, serving REST APIs, WebSockets, and uploads. Build a matrix answering:
 
-- Loại request nào cần **deadline hữu hạn**, loại nào cần **idle/heartbeat policy**?
-- Giới hạn **connections, HTTP/2 streams, in-flight requests, rate và queue** nằm ở lớp nào?
-- Khi một backend lỗi, **failover/retry/circuit breaker** hoạt động ra sao mà không làm backend còn lại kiệt quệ?
-- Làm thế nào phân biệt **429/503/504/499**, lỗi mạng, DNS, TLS và ứng dụng?
-- Những **positive/negative tests** nào chứng minh traffic hợp lệ vẫn được phục vụ và hệ thống từ chối đúng khi vượt ngân sách?
+- Which request classes require **finite deadlines** vs. **idle/heartbeat policies**?
+- Which layers enforce **connections, HTTP/2 streams, in-flight requests, rates, and queues**?
+- On backend failure, how do **failover, retries, and circuit breakers** protect surviving nodes from exhaustion?
+- How do logs distinguish **429/503/504/499**, network faults, DNS, TLS, and app errors?
+- Which **positive/negative tests** prove valid traffic succeeds while over-budget requests reject cleanly?
 
-**Gợi ý:** bắt đầu từ **SLO và đường đi thực của request**, đo capacity từng lớp, xác định nơi enforce và chứng cứ sau mỗi lần từ chối; tránh giới hạn không rõ đơn vị hoặc key không đáng tin.
+**Hint:** start from **SLOs and actual request paths**, measure per-layer capacity, pin down exact enforcement points and rejection evidence, and avoid untyped limits or untrusted keys.
 
-## 19. Checklist vận hành và thiết kế
+## 19. Design and Operations Checklist
 
-| Câu hỏi | Bằng chứng cần có |
-| --- | --- |
-| Đường client → proxy → upstream → dependency được vẽ đầy đủ chưa? | Diagram, ingress/egress network boundary và owner |
-| Những timeout nào đang được cấu hình? | Client header/body, connect, send/read, idle, request deadline, health |
-| Timer đo **inactivity** hay **total duration**? | Tài liệu/config thực tế và test có kiểm soát |
-| Số connection đang đếm gì? | TCP, active requests, H2/H3 streams, upstream active/idle |
-| Có global và per-identity/tenant caps không? | Config + telemetry về key/bucket/capacity |
-| Đã xử lý NAT/CDN forwarding headers an toàn chưa? | Danh sách trusted proxy, real-IP policy và abuse tests |
-| Backend có bounded concurrency/queue không? | Worker/DB pool metrics, reject behavior |
-| Có kiểm soát retries và circuit breaker không? | Retry attempts/request, backoff, threshold và recovery logs |
-| WebSocket/SSE/gRPC/upload có profile timeout riêng không? | Route config, heartbeat/lifetime/body quota tests |
-| Có thể phân biệt rate reject, timeout và client abort không? | 408/413/429/499/502/503/504 logs + request/trace ID |
-| Có headroom khi failover một replica/zone không? | Capacity tests và SLO khi degraded |
-| Temporary disk, FD, conntrack, ephemeral ports đã được giám sát chưa? | Host/system metrics và alert thresholds |
-| Timeout có làm tác vụ downstream tiếp tục chạy không? | Cancellation/idempotency tests |
-| Chặn request có đúng nơi và giữ tuyến qua WAF/firewall/IDS không? | Flow, policy ID, positive/negative tests |
-| Có kế hoạch rollout và rollback không? | Canary, versioned config, owner, maintenance window |
-| Có cơ chế bảo vệ dữ liệu trong log không? | Log retention, access control, token/header redaction |
+| Question | Required evidence |
+|---|---|
+| Is client → proxy → upstream → dependency fully diagrammed? | Diagram, ingress/egress network boundaries, owners |
+| Which timeouts are configured? | Client header/body, connect, send/read, idle, request deadline, health |
+| Does each timer measure **inactivity** or **total duration**? | Live docs/configs and controlled validation tests |
+| What unit do connection limits count? | TCP sockets, active requests, H2/H3 streams, upstream active/idle |
+| Are both global and per-identity/tenant caps enforced? | Configs plus bucket/key/capacity telemetry |
+| Are NAT/CDN forwarding headers handled safely? | Trusted proxy list, real-IP policy, spoofing tests |
+| Do backends enforce bounded concurrency/queues? | Worker/DB pool metrics and rejection behavior |
+| Are retries and circuit breakers bounded? | Retries/request, backoff, thresholds, recovery logs |
+| Do WebSocket/SSE/gRPC/uploads have dedicated timeout profiles? | Route configs, heartbeat/lifetime/body quota tests |
+| Can telemetry separate rate rejects, timeouts, and client aborts? | 408/413/429/499/502/503/504 logs + request/trace IDs |
+| Does capacity headroom survive losing a replica/zone? | Capacity tests and degraded-mode SLO checks |
+| Are temp disk, FDs, conntrack, and ephemeral ports monitored? | Host/system metrics and alert thresholds |
+| Do timeouts leave downstream tasks running unchecked? | Cancellation and idempotency test results |
+| Do rejections enforce at the right tier without bypassing WAF/FW/IDS? | Flow records, policy IDs, positive/negative tests |
+| Are rollout and rollback plans documented? | Canary process, versioned configs, owners, maintenance windows |
+| Are sensitive tokens/headers kept out of logs? | Retention, access controls, token/header redaction rules |
 
-## 20. Tổng kết
+## 20. Summary
 
-**Timeout** giúp giới hạn thời gian một bên có thể giữ tài nguyên mà không tiến triển đúng kỳ vọng, nhưng phải phân biệt **kết nối, inactivity và deadline toàn tác vụ**. **Connection limit** chỉ hữu ích khi xác định rõ đơn vị đang giới hạn: socket, request, stream, upstream pool hay tenant. Khi backend chậm, **concurrency tăng theo thời gian giữ request**; hàng đợi, retry và buffer nếu không có ngân sách riêng có thể tạo vòng quá tải.
+**Timeouts** bound how long a peer can tie up resources without making expected progress, provided you separate **connect, inactivity, and total operation deadlines**. **Connection limits** work only when you know the exact unit counted: sockets, requests, streams, upstream pools, or tenants. When backends slow down, **concurrency climbs proportionally with residence time**; unbounded queues, retries, and buffers quickly turn slowdowns into cascading overload.
 
-Trong kiến trúc **SECURITY_NETWORK_SECURITY**, phòng vệ hiệu quả là **giới hạn sớm ở edge/WAF, giới hạn chính xác tại proxy, backpressure ở ứng dụng, bảo vệ DB/OS/network resources và có observability xuyên các chặng**. Chính sách cần xét **HTTP/2/HTTP/3, TLS, NAT/CDN identity, VPN, WebSocket/SSE/gRPC, upload, failover và các trường hợp client chậm hợp lệ**. Không thể thay mọi biện pháp bằng một timeout dài hoặc một con số max connections lớn.
+In **SECURITY_NETWORK_SECURITY**, effective resilience combines **early edge/WAF limits, precise proxy bounds, application backpressure, DB/OS/network protections, and end-to-end observability**. Policies must explicitly address **HTTP/2/HTTP/3, TLS, NAT/CDN identity, VPNs, WebSocket/SSE/gRPC, uploads, failover, and legitimate slow clients**—never relying on oversized timeouts or massive connection limits as substitutes.
 
-Một thiết kế đáng tin cậy phải chứng minh được ba kết quả: **request hợp lệ hoàn tất theo SLO; request vượt giới hạn bị từ chối theo chính sách trước khi làm hệ thống kiệt quệ; và khi lỗi xảy ra, log/metrics đủ chỉ rõ điểm nghẽn cùng hành động phục hồi có kiểm soát**.
+A reliable design proves three outcomes: **valid requests meet SLOs; over-budget traffic is rejected cleanly before exhausting resources; and when faults occur, logs and metrics immediately isolate the bottleneck for controlled recovery**.

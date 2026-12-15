@@ -1,27 +1,27 @@
-# Decision reason — Lý do của quyết định phân quyền
+# Decision Reason — The Reason Behind an Authorization Decision
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **decision reason** là gì và phân biệt **quyết định cấp quyền**, **lý do của quyết định**, **mã lỗi HTTP** và **kết quả thực thi nghiệp vụ**.
-2. Thiết kế mã lý do ổn định, có thể kiểm thử, giúp giải thích các quyết định **Permit**, **Deny**, **NotApplicable** và **Indeterminate** mà không lộ dữ liệu nhạy cảm.
-3. Truy nguyên nguyên nhân từ chính sách RBAC, ABAC, quyền cấp đối tượng và tenant trên cơ sở **subject – action – resource – context**.
-4. Tách thông tin giải thích nội bộ phục vụ audit và điều tra khỏi thông điệp an toàn trả về cho người gọi API.
-5. Triển khai luồng đánh giá và ghi nhận reason tại server; kiểm thử độ chính xác, tính nhất quán và khả năng chống lộ thông tin.
+1. Explain what a **decision reason** is and distinguish **authorization decision**, **decision reason**, **HTTP status code**, and **business execution outcome**.
+2. Design stable, testable reason codes that explain **Permit**, **Deny**, **NotApplicable**, and **Indeterminate** decisions without leaking sensitive data.
+3. Trace root causes across RBAC, ABAC, object-level, and tenant policies based on **subject – action – resource – context**.
+4. Separate internal explanatory details for auditing and investigation from safe messages returned to API callers.
+5. Implement server-side evaluation and reason logging; test accuracy, consistency, and resistance to information disclosure.
 
-## 1. Decision reason là gì?
+## 1. What Is a Decision Reason?
 
-Trong **authorization (phân quyền)**, **decision reason** là thông tin mô tả **vì sao** một chính sách hoặc bộ máy ra quyết định (Policy Decision Point, **PDP**) đưa ra kết quả đối với một yêu cầu cụ thể. Yêu cầu đó có bốn thành phần:
+In **authorization**, a **decision reason** is information describing **why** a policy or Policy Decision Point (**PDP**) produced an outcome for a specific request. That request has four components:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| **Subject** | Ai đang yêu cầu? | Minh, `user-17`, thành viên tenant `T-A` |
-| **Action** | Muốn làm gì? | `document.update` |
-| **Resource** | Muốn thao tác trên đối tượng nào? | `D-42`, một tài liệu thuộc `T-A` |
-| **Context** | Điều kiện nào đang áp dụng? | Membership active, tài liệu draft, phiên hợp lệ |
+| **Subject** | Who is requesting? | Minh, `user-17`, member of tenant `T-A` |
+| **Action** | What do they want to do? | `document.update` |
+| **Resource** | Which object do they want to act on? | `D-42`, a document belonging to `T-A` |
+| **Context** | Which conditions apply? | Active membership, draft document, valid session |
 
-Giả sử chính sách yêu cầu **editor active phải là chủ sở hữu tài liệu draft thuộc tenant mình tham gia** mới được sửa. Minh là editor nhưng `D-42` thuộc Lan. PDP trả:
+Suppose policy requires **an active editor to be the owner of a draft document in a tenant they belong to** in order to edit it. Minh is an editor, yet `D-42` belongs to Lan. The PDP returns:
 
 ~~~json
 {
@@ -31,154 +31,154 @@ Giả sử chính sách yêu cầu **editor active phải là chủ sở hữu t
 }
 ~~~
 
-Trong ví dụ này, **`Deny` là quyết định**, còn **`NOT_RESOURCE_OWNER` là lý do**. Mã lý do hữu ích cho nhà phát triển, kiểm thử viên và người quản trị policy vì chỉ ra điều kiện nào không được đáp ứng. Nhưng bản thân mã lý do **không phải quyền**, không được dùng thay cho chính quyết định.
+In this example, **`Deny` is the decision**, while **`NOT_RESOURCE_OWNER` is the reason**. Reason codes help developers, testers, and policy administrators pinpoint which condition was unmet. However, a reason code itself **is not a permission** and must never substitute for the decision itself.
 
-Một request có token hợp lệ vẫn có thể nhận `Deny` vì sai tenant, sai role hoặc tài nguyên ở trạng thái không cho phép. **Authentication** chỉ chứng minh danh tính đã đăng nhập; **authorization** quyết định danh tính đó có quyền thực hiện action trên resource trong ngữ cảnh hiện tại hay không.
+A request with a valid token can still receive `Deny` due to wrong tenant, wrong role, or disallowed resource state. **Authentication** only proves logged-in identity; **authorization** decides whether that identity has permission to perform the action on the resource in the current context.
 
-### Phân biệt bốn thông tin khác nhau
+### Distinguishing Four Different Pieces of Information
 
-| Thông tin | Ví dụ | Ý nghĩa |
+| Information | Example | Meaning |
 | --- | --- | --- |
-| **Authorization decision** | `Deny` | Có được phép thao tác hay không |
-| **Decision reason** | `NOT_RESOURCE_OWNER` | Tại sao PDP/PEP đi đến kết quả này |
-| **HTTP response** | `404 Not Found` hoặc `403 Forbidden` | Cách API phản hồi cho bên gọi; có thể chủ ý che sự tồn tại resource |
-| **Execution outcome** | `NotExecuted`, `Conflict`, `Succeeded` | Hành động thực tế có chạy và thành công không |
+| **Authorization decision** | `Deny` | Whether the operation is permitted |
+| **Decision reason** | `NOT_RESOURCE_OWNER` | Why the PDP/PEP reached this outcome |
+| **HTTP response** | `404 Not Found` or `403 Forbidden` | How the API responds to the caller; may intentionally conceal resource existence |
+| **Execution outcome** | `NotExecuted`, `Conflict`, `Succeeded` | Whether the actual action ran and succeeded |
 
-Chẳng hạn một action nhận **Permit** nhưng lệnh cập nhật gặp xung đột phiên bản: lý do của **quyết định quyền** vẫn là cho phép; **kết quả thực thi** là conflict. Đừng ghi audit `Deny` chỉ vì câu SQL cập nhật không có hàng nào.
+For instance, an action receives **Permit** yet the update command encounters a version conflict: the **authorization decision** reason remains allow; the **execution outcome** is conflict. Do not log an audit `Deny` merely because the SQL update matched zero rows.
 
-## 2. Decision reason giúp giải quyết vấn đề gì?
+## 2. What Problems Does a Decision Reason Solve?
 
-Một hệ thống chỉ trả boolean `true`/`false` có thể đáp ứng nhu cầu chặn truy cập đơn giản. Tuy nhiên, với nhiều tenant, vai trò, chính sách theo thuộc tính và quan hệ sở hữu, việc không biết nguyên nhân từ chối gây khó khăn:
+A system returning only boolean `true`/`false` may satisfy simple access blocking. However, with multiple tenants, roles, attribute-based policies, and ownership relationships, not knowing why a request was denied creates friction:
 
-- **Gỡ lỗi chính sách:** phân biệt thiếu role, membership đã bị khóa, sai tenant và đối tượng không còn ở trạng thái cho phép.
-- **Giải trình và kiểm toán:** biết quyết định được đưa ra theo chính sách nào, phiên bản nào, vào thời điểm nào.
-- **Kiểm thử hồi quy:** khẳng định không chỉ `Deny` mà còn đúng lý do theo thiết kế, nhất là khi điều kiện policy thay đổi.
-- **Hỗ trợ vận hành:** hướng dẫn khắc phục sự cố theo kênh an toàn mà không phơi bày dữ liệu của người khác.
-- **Phân tích xu hướng:** phát hiện số lượt bị từ chối tăng đột biến do thay đổi role, đồng bộ membership hoặc cập nhật policy.
+- **Policy debugging:** separate missing role, locked membership, wrong tenant, and resource no longer in an editable state.
+- **Accountability and auditing:** know which policy, which version, and at what time a decision was made.
+- **Regression testing:** assert not only `Deny`, but also the exact designed reason, especially as policy conditions evolve.
+- **Operations support:** guide troubleshooting through safe channels without exposing someone else's data.
+- **Trend analysis:** spot spikes in denials caused by role changes, membership sync issues, or policy updates.
 
-Tuy nhiên, reason phải được thiết kế cho **đúng đối tượng nhận thông tin**. Mã nội bộ quá chi tiết có thể làm lộ sự tồn tại của tài liệu, tên chủ sở hữu, tenant, trạng thái tài khoản hoặc logic của hệ thống.
+However, reasons must be designed for **the right audience**. Overly detailed internal codes can leak document existence, owner names, tenants, account state, or internal system logic.
 
-### Một reason tốt có những đặc tính nào?
+### What Properties Make a Good Reason?
 
-1. **Có nghĩa rõ:** `MEMBERSHIP_INACTIVE` chỉ một nhóm điều kiện được xác định, không thay đổi ý nghĩa tùy endpoint.
-2. **Ổn định cho máy đọc:** dùng mã ngắn, có quy ước tên và phiên bản khi thay đổi tương thích.
-3. **Dựa trên dữ liệu đã xác minh:** không lấy `reasonCode` từ request body hoặc header của client.
-4. **Tách mức công khai:** chi tiết an ninh nằm trong audit nội bộ; phản hồi công khai dùng lý do tổng quát khi cần.
-5. **Theo đúng quyết định cuối cùng:** không thông báo “cho phép” nếu một policy khác đã Deny hoặc đánh giá thất bại.
-6. **Có thể truy vết:** gắn policy/rule, request hoặc trace ID và thời điểm; không cần lưu dữ liệu nhạy cảm thô.
+1. **Clear meaning:** `MEMBERSHIP_INACTIVE` denotes a defined condition group rather than shifting meaning across endpoints.
+2. **Machine-readable stability:** use short codes, naming conventions, and versions for compatibility changes.
+3. **Based on verified data:** never take `reasonCode` from a client request body or header.
+4. **Separated visibility tiers:** security details live in internal audits; public responses use generic reasons when appropriate.
+5. **Aligned with the final decision:** never report "allowed" if another policy Denied or evaluation failed.
+6. **Traceable:** linked to policy/rule, request or trace ID, and timestamp; no need to store raw sensitive data.
 
-## 3. Decision reason theo từng loại kết quả
+## 3. Decision Reasons by Outcome Type
 
-Một số bộ máy chính sách, chẳng hạn hệ sinh thái có mô hình tương tự XACML, có các kết quả sau:
+Some policy engines, such as ecosystems modeled similarly to XACML, have these outcomes:
 
-| Effect | Ý nghĩa | Reason điển hình | Hành vi an toàn của PEP |
+| Effect | Meaning | Typical Reason | Safe PEP Behavior |
 | --- | --- | --- | --- |
-| **Permit** | Policy có hiệu lực cho phép yêu cầu | `OWNER_CAN_UPDATE_DRAFT` hoặc `ROLE_ALLOWED` | Có thể thực thi khi đáp ứng nghĩa vụ bắt buộc |
-| **Deny** | Có chính sách/điều kiện từ chối | `MISSING_REQUIRED_ROLE`, `CROSS_TENANT` | Không thực thi |
-| **NotApplicable** | Không có policy phù hợp với yêu cầu đang xét | `NO_APPLICABLE_POLICY` | Không tự chuyển thành Permit |
-| **Indeterminate** | Không đánh giá được do thiếu dữ liệu bắt buộc, lỗi policy hoặc dependency | `POLICY_EVALUATION_ERROR`, `ATTRIBUTE_UNAVAILABLE` | Từ chối theo hướng *fail closed*, ghi nhận sự cố |
+| **Permit** | Effective policy allows the request | `OWNER_CAN_UPDATE_DRAFT` or `ROLE_ALLOWED` | May execute when mandatory obligations are met |
+| **Deny** | A policy/condition refuses | `MISSING_REQUIRED_ROLE`, `CROSS_TENANT` | Do not execute |
+| **NotApplicable** | No policy applies to the request under evaluation | `NO_APPLICABLE_POLICY` | Do not automatically turn into Permit |
+| **Indeterminate** | Cannot evaluate due to missing mandatory data, policy error, or dependency error | `POLICY_EVALUATION_ERROR`, `ATTRIBUTE_UNAVAILABLE` | Deny via *fail closed*, record incident |
 
-Tên và số lượng effect tùy policy engine. Một ứng dụng có thể chỉ dùng `Permit`/`Deny` với mã lý do phân biệt trường hợp không có rule hoặc lỗi hạ tầng. Dù mô hình nào được chọn, **không có Permit cuối cùng rõ ràng thì không thực thi action**.
+Outcome names and counts depend on the policy engine. An application may use only `Permit`/`Deny` with reason codes distinguishing missing rules or infrastructure failures. Regardless of the chosen model, **without an explicit final Permit, do not execute the action**.
 
-**NotApplicable khác Indeterminate:**
+**NotApplicable differs from Indeterminate:**
 
-- `NotApplicable`: không có rule nào áp dụng cho cặp subject/action/resource/context sau khi đánh giá các điều kiện cần thiết.
-- `Indeterminate`: không đủ khả năng quyết định đáng tin cậy, ví dụ PIP không tải được membership hoặc policy expression phát sinh lỗi.
+- `NotApplicable`: no rule applies for the subject/action/resource/context tuple after evaluating required conditions.
+- `Indeterminate`: unable to decide reliably—for instance, the PIP failed to load membership or a policy expression threw an error.
 
-Trong nhiều hệ thống, không tìm thấy resource thật sẽ được xử lý theo chính sách API thành `Deny` hoặc phản hồi `404` mà không cần đưa ra effect `NotApplicable`. Không dùng `NotApplicable` như từ đồng nghĩa mặc định cho mọi tài nguyên không tìm thấy.
+In many systems, failing to find a real resource is handled by API policy as `Deny` or a `404` response without emitting a `NotApplicable` effect. Do not use `NotApplicable` as a default synonym for every nonexistent resource.
 
-### Decision reason và obligations
+### Decision Reason and Obligations
 
-Một kết quả Permit có thể đi kèm **obligation bắt buộc**: che một trường nhạy cảm, yêu cầu step-up authentication, chỉ trả các dòng nằm trong scope hoặc ghi audit bắt buộc theo quy định. Reason có thể giải thích vì sao Permit, nhưng **không thay thế việc thực thi obligation**.
+A Permit outcome may carry **mandatory obligations**: mask a sensitive field, require step-up authentication, return only in-scope rows, or write a legally mandated audit log. A reason can explain why Permit occurred, yet **does not replace enforcing obligations**.
 
-Nếu PEP không thể hoàn thành nghĩa vụ bắt buộc, không được tiếp tục trả dữ liệu nhạy cảm chỉ vì `effect = Permit`. Trường hợp này cần được ghi nhận riêng là lỗi thực thi nghĩa vụ hoặc không đủ điều kiện hoàn tất hành động, tùy hợp đồng giữa PDP và PEP.
+If the PEP cannot fulfill a mandatory obligation, it must not continue returning sensitive data just because `effect = Permit`. That case should be recorded separately as an obligation enforcement failure or unmet prerequisite to complete the action, per the PDP–PEP contract.
 
-## 4. Thiết kế danh mục mã reason có cấu trúc
+## 4. Designing a Structured Reason Code Catalog
 
-Mã lý do nên phản ánh **nhóm nguyên nhân** hơn là câu thông báo tự do. Ví dụ trong ứng dụng tài liệu:
+Reason codes should reflect **cause categories** rather than free-form sentences. Example in a document application:
 
-| Reason code nội bộ | Điều kiện tương ứng | Effect gợi ý |
+| Internal Reason Code | Corresponding Condition | Suggested Effect |
 | --- | --- | --- |
-| `SUBJECT_UNAUTHENTICATED` | Chưa xác định được danh tính đã xác thực | Deny |
-| `MEMBERSHIP_MISSING` | Chủ thể không có membership phù hợp với tenant thực của resource | Deny |
-| `MEMBERSHIP_INACTIVE` | Membership bị suspended/disabled | Deny |
-| `CROSS_TENANT` | Phạm vi tenant của subject không phù hợp resource | Deny |
-| `ROLE_INSUFFICIENT` | Không có role cần thiết cho action | Deny |
-| `NOT_RESOURCE_OWNER` | Action đòi owner nhưng chủ thể không phải owner | Deny |
-| `RESOURCE_STATE_BLOCKED` | Trạng thái bản ghi không cho action này | Deny |
-| `STEP_UP_REQUIRED` | Chưa đáp ứng xác thực bổ sung đã được policy quy định | Deny |
-| `ACTION_NOT_SUPPORTED` | Action không thuộc tập quyền được định nghĩa cho endpoint | Deny hoặc NotApplicable theo thiết kế |
-| `NO_APPLICABLE_POLICY` | Không rule nào áp dụng trong mô hình có NotApplicable | NotApplicable |
-| `REQUIRED_ATTRIBUTE_UNAVAILABLE` | Thiếu thuộc tính đáng tin cậy bắt buộc để đánh giá | Indeterminate |
-| `POLICY_DEPENDENCY_ERROR` | Lỗi tải policy/membership hoặc dịch vụ đánh giá | Indeterminate |
-| `OWNER_EDITOR_DRAFT_PERMIT` | Đáp ứng điều kiện owner/editor/draft | Permit |
+| `SUBJECT_UNAUTHENTICATED` | Authenticated identity not established | Deny |
+| `MEMBERSHIP_MISSING` | Subject lacks matching membership in the resource's real tenant | Deny |
+| `MEMBERSHIP_INACTIVE` | Membership is suspended/disabled | Deny |
+| `CROSS_TENANT` | Subject's tenant scope does not match resource | Deny |
+| `ROLE_INSUFFICIENT` | Missing required role for the action | Deny |
+| `NOT_RESOURCE_OWNER` | Action requires owner, yet subject is not owner | Deny |
+| `RESOURCE_STATE_BLOCKED` | Record state disallows this action | Deny |
+| `STEP_UP_REQUIRED` | Policy-required additional authentication not yet satisfied | Deny |
+| `ACTION_NOT_SUPPORTED` | Action is not in the endpoint's defined permission set | Deny or NotApplicable by design |
+| `NO_APPLICABLE_POLICY` | No rule applies in a model supporting NotApplicable | NotApplicable |
+| `REQUIRED_ATTRIBUTE_UNAVAILABLE` | Missing mandatory trusted attribute needed for evaluation | Indeterminate |
+| `POLICY_DEPENDENCY_ERROR` | Error loading policy/membership or evaluation service | Indeterminate |
+| `OWNER_EDITOR_DRAFT_PERMIT` | Owner/editor/draft conditions satisfied | Permit |
 
-Đây là **ví dụ danh mục**, không phải mã chuẩn bắt buộc cho mọi hệ thống. Có thể dùng tiền tố như `AUTHZ_`, mã số, nhóm `actor/resource/policy` hay enum có phiên bản. Quan trọng là quy định rõ **ý nghĩa và ranh giới công khai** cho mỗi mã.
+This is an **example catalog**, not a mandatory standard across all systems. Prefixes like `AUTHZ_`, numeric codes, `actor/resource/policy` groups, or versioned enums can be used. What matters is clearly defining **the meaning and disclosure boundary** for each code.
 
-### Mã cho máy, thông điệp cho người
+### Codes for Machines, Messages for Humans
 
-Không nên nhúng nguyên câu tiếng Việt hoặc tiếng Anh vào logic chính sách:
+Do not embed full Vietnamese or English sentences into policy logic:
 
 ~~~ts
-// Dễ vỡ: dùng một câu thông báo làm khóa điều khiển chương trình.
-if (decision.reason === "Bạn không phải chủ tài liệu") {
+// Brittle: using a display sentence as a program control key.
+if (decision.reason === "You are not the document owner") {
   // ...
 }
 ~~~
 
-Sử dụng mã ổn định trong audit/metrics/test; ánh xạ thông điệp theo ngôn ngữ ở lớp hiển thị. Ví dụ `STEP_UP_REQUIRED` có thể được hiển thị thành “Vui lòng xác thực thêm để tiếp tục” **chỉ nếu đó là thông tin an toàn cho người gọi đã được xác thực và có quyền biết quy trình này**.
+Use stable codes in audits/metrics/tests; map messages by locale at the presentation layer. For example, `STEP_UP_REQUIRED` can be displayed as "Please complete additional verification to continue" **only if that is safe information for an authenticated caller authorized to know this workflow**.
 
-Việc đổi câu dịch không nên làm hỏng logic hoặc biểu đồ theo dõi. Không để thông điệp UI trở thành nguồn xác định Permit/Deny.
+Changing UI wording should not break logic or monitoring dashboards. Never let UI messages become the source determining Permit/Deny.
 
-## 5. Lý do chính của quyết định và nhiều điều kiện đồng thời
+## 5. Primary Decision Reason and Simultaneous Conditions
 
-Một yêu cầu có thể vi phạm **nhiều điều kiện cùng lúc**: Minh vừa thiếu role editor, vừa không sở hữu tài liệu và membership đã bị khóa. Hệ thống cần quyết định:
+A request can violate **multiple conditions at once**: Minh lacks the editor role, does not own the document, and has a locked membership. The system must decide:
 
-- Có ghi **một reason chính** hay **danh sách nguyên nhân** trong audit?
-- Nếu nhiều rule kết hợp, reason nào phản ánh **effect cuối cùng**, không chỉ rule chạy đầu tiên?
-- Lỗi dependency có che mất kết quả Deny chắc chắn từ policy khác không?
-- Quy trình hỗ trợ nào được phép xem các reason chi tiết?
+- Should audits record **one primary reason** or a **list of causes**?
+- When multiple rules combine, which reason reflects the **final effect**, rather than just the first rule evaluated?
+- Does a dependency error hide a definite Deny outcome from another policy?
+- Which support workflows are permitted to view detailed reasons?
 
-Có hai cách phổ biến:
+Two common approaches exist:
 
-1. **Short-circuit:** đánh giá theo thứ tự điều kiện, trả mã cho điều kiện thất bại đầu tiên. Ưu điểm: đơn giản, ít thu thập thông tin; giới hạn: không liệt kê hết lý do.
-2. **Aggregate reasons:** đánh giá các quy tắc thích hợp và thu thập nhiều mã, sau đó áp dụng thuật toán kết hợp để chọn effect cuối cùng và reason tóm tắt. Ưu điểm: thuận tiện chẩn đoán; giới hạn: phức tạp và dễ lộ thuộc tính không được phép biết.
+1. **Short-circuit:** evaluate conditions in order, returning the code for the first failing condition. Pros: simple, minimal data gathering; limitation: does not list every cause.
+2. **Aggregate reasons:** evaluate relevant rules and collect multiple codes, then apply a combining algorithm to select the final effect and summary reason. Pros: convenient diagnostics; limitation: complex and risks leaking attributes the caller should not know.
 
-Không có quy tắc chung rằng tất cả lý do đều phải xuất hiện trong response. Với đối tượng nhạy cảm, **một mã tổng quát an toàn** thường phù hợp hơn cả danh sách.
+There is no universal rule that every reason must appear in the response. For sensitive objects, **a single safe generic code** is usually better than a full list.
 
-### Khi nhiều policy cùng đánh giá
+### When Multiple Policies Evaluate Together
 
-Ví dụ:
+Example:
 
-- `R1`: editor active trong tenant có quyền yêu cầu sửa tài liệu → Permit.
-- `R2`: tài liệu ở trạng thái `approved` bị cấm sửa → Deny.
-- `R3`: chủ thể thuộc tenant khác bị cấm truy cập → Deny.
+- `R1`: active editor in tenant is allowed to request document edits → Permit.
+- `R2`: documents in `approved` state are prohibited from editing → Deny.
+- `R3`: subjects from another tenant are prohibited from accessing → Deny.
 
-Nếu hệ thống dùng thuật toán **deny-overrides** và các rule trên có kết quả như mô tả, decision cuối cùng là `Deny`. Reason trong audit cần phản ánh rule **đã có ảnh hưởng đến quyết định cuối cùng** như `RESOURCE_STATE_BLOCKED` hoặc `CROSS_TENANT`; không được ghi `ROLE_ALLOWED` như lời giải thích duy nhất cho một quyết định Deny.
+If the system uses **deny-overrides** and the rules yield those results, the final decision is `Deny`. The audit reason should reflect a rule that **actually determined the final decision**, such as `RESOURCE_STATE_BLOCKED` or `CROSS_TENANT`; never log `ROLE_ALLOWED` as the sole explanation for a Deny decision.
 
-Các thuật toán `permit-overrides`, `first-applicable`, `only-one-applicable` có ngữ nghĩa riêng; cách xử lý `Indeterminate` có thể phức tạp tùy engine. Khi nhiều nguyên nhân cạnh tranh, hãy dùng quy ước **ưu tiên reason ổn định, tài liệu hóa và có kiểm thử**. Không suy diễn công thức kết hợp từ tên thuật toán nếu engine dùng phiên bản ngữ nghĩa cụ thể.
+`permit-overrides`, `first-applicable`, and `only-one-applicable` each have distinct semantics; handling `Indeterminate` can vary in complexity by engine. When multiple causes compete, establish a **stable, documented, and tested reason precedence convention**. Do not guess combining formulas from an algorithm's name if the engine implements a specific semantic variant.
 
-**Reason không phải bằng chứng kiểm soát quyền.** Mọi đường thực thi vẫn phải dựa vào effect cuối cùng cùng các nghĩa vụ bắt buộc, tuyệt đối tránh dạng `if (reasonCode !== "CROSS_TENANT") allow()`.
+**Reasons are not proof of access control.** Every execution path must still rely on the final effect together with mandatory obligations; strictly avoid patterns like `if (reasonCode !== "CROSS_TENANT") allow()`.
 
-## 6. Tách ba lớp thông tin: quyết định, audit và phản hồi API
+## 6. Separating Three Information Layers: Decision, Audit, and API Response
 
-Một thiết kế hữu ích có ba lớp:
+A clean design has three layers:
 
 ~~~mermaid
 flowchart TD
-    A["Request đã xác thực"] --> B["Server resolve action và resource thật"]
-    B --> C["PIP nạp membership, owner, tenant, context"]
-    C --> D["PDP đánh giá policy và kết hợp rule"]
+    A["Authenticated request"] --> B["Server resolves action and real resource"]
+    B --> C["PIP loads membership, owner, tenant, context"]
+    C --> D["PDP evaluates policies and combines rules"]
     D --> E["Effect + internal reason + policyId"]
-    E --> F["PEP quyết định thực thi hay chặn"]
-    F --> G["Audit nội bộ: effect, reason, actor, resource"]
-    F --> H["Ánh xạ phản hồi công khai an toàn"]
-    H --> I["HTTP + message tổng quát + requestId"]
+    E --> F["PEP decides execute or block"]
+    F --> G["Internal audit: effect, reason, actor, resource"]
+    F --> H["Map to safe public response"]
+    H --> I["HTTP + generic message + requestId"]
 ~~~
 
-**Lớp quyết định** do PDP trả về: effect, reason code, policy/rule/version và có thể là obligations. **Lớp audit** ghi bằng chứng cần thiết để điều tra. **Lớp response** chỉ đưa ra những thông tin người gọi có quyền biết.
+The **decision layer** returned by the PDP contains effect, reason code, policy/rule/version, and optionally obligations. The **audit layer** records evidence needed for investigations. The **response layer** exposes only information the caller is entitled to know.
 
-Ví dụ đánh giá nội bộ:
+Internal evaluation example:
 
 ~~~json
 {
@@ -189,7 +189,7 @@ Ví dụ đánh giá nội bộ:
 }
 ~~~
 
-Phản hồi công khai cho resource bị ẩn có thể là:
+Public response for a hidden resource could be:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -198,35 +198,35 @@ Content-Type: application/json
 {"error":"RESOURCE_NOT_FOUND","requestId":"req-7a3"}
 ~~~
 
-Tại sao phản hồi không nói “Tài liệu thuộc Lan”? Vì thông báo đó tiết lộ **sự tồn tại và quan hệ sở hữu** của đối tượng mà Minh không được xem. Lựa chọn `403` hay `404` cần theo quy ước API và yêu cầu chống liệt kê tài nguyên; không phải tất cả Deny đều bắt buộc trả `404`.
+Why does the response not say "Document belongs to Lan"? Because that message reveals the **existence and ownership** of an object Minh is not permitted to see. Choosing `403` vs. `404` should follow API conventions and resource-enumeration defenses; not all Denies must return `404`.
 
-### Bảng ánh xạ công khai có kiểm soát
+### Controlled Public Mapping Table
 
-| Tình huống nội bộ | Phản hồi có thể dùng | Lưu ý |
+| Internal Situation | Possible Response | Notes |
 | --- | --- | --- |
-| Chưa xác thực hợp lệ | `401 Unauthorized` | Không công bố thông tin tài khoản/token nhạy cảm |
-| Thiếu quyền nhưng tài nguyên có thể được biết đến | `403 Forbidden`, message tổng quát | Không liệt kê role/owner/tenant nếu không được phép |
-| Tài nguyên không tồn tại hoặc không được biết | `404 Not Found`, message giống nhau | Tránh enumeration qua mã lỗi, nội dung hoặc metadata |
-| Chưa đạt step-up trong luồng được phép biết | Response yêu cầu xác thực bổ sung theo hợp đồng API | Không lộ chi tiết policy nhạy cảm |
-| Lỗi tải thuộc tính/policy | Phản hồi lỗi tạm thời phù hợp, không thực thi | Lưu internal reason riêng, **fail closed** |
-| Permit nhưng trạng thái thay đổi khi ghi | `409 Conflict` hoặc mã nghiệp vụ phù hợp | Ghi execution outcome riêng với authorization effect |
+| Not validly authenticated | `401 Unauthorized` | Do not disclose sensitive account/token info |
+| Lacks permission, yet resource existence may be known | `403 Forbidden`, generic message | Do not list role/owner/tenant unless allowed |
+| Resource does not exist or must remain unknown | `404 Not Found`, identical message | Avoid enumeration via error codes, body, or metadata |
+| Step-up not met in an allowed-to-know flow | Response requesting additional auth per API contract | Do not leak sensitive policy details |
+| Error loading attributes/policy | Appropriate transient error response, do not execute | Store internal reason separately, **fail closed** |
+| Permit yet state changed on write | `409 Conflict` or appropriate business code | Log execution outcome separately from authorization effect |
 
-**Không đưa toàn bộ policy evaluation trace, câu SQL, dữ liệu membership, token, thông tin tenant khác hoặc danh sách rule bí mật vào body trả về.** Client cũng không được truyền một `debug=true` đơn giản để mở phần giải thích nội bộ. Nếu có kênh debug cho người vận hành, phải được xác thực, phân quyền, giám sát và giới hạn thông tin riêng.
+**Never include full policy evaluation traces, SQL queries, membership records, tokens, other tenants' data, or confidential rule lists in the response body.** Clients must also never be able to pass a simple `debug=true` parameter to unlock internal explanations. If an operator debug channel exists, it must be independently authenticated, authorized, monitored, and information-scoped.
 
-## 7. Ví dụ thực hành với RBAC, ABAC, owner và tenant
+## 7. Practical Example with RBAC, ABAC, Owner, and Tenant
 
-Giả sử ứng dụng tài liệu có chính sách `document.update`:
+Suppose a document app has the `document.update` policy:
 
-1. Subject được xác thực.
-2. Membership tại tenant **thực của tài liệu** tồn tại và đang `active`.
-3. Subject có role `editor` tại tenant này (RBAC).
-4. Subject là **owner hiện tại** của tài liệu (quyền cấp đối tượng).
-5. Tài liệu đang ở trạng thái `draft` (ABAC).
-6. Phiên đáp ứng yêu cầu step-up được quy định cho thao tác sửa (context).
+1. Subject is authenticated.
+2. Membership in the **document's real tenant** exists and is `active`.
+3. Subject has role `editor` in that tenant (RBAC).
+4. Subject is the **current owner** of the document (object-level permission).
+5. Document is in `draft` state (ABAC).
+6. Session satisfies the step-up requirement defined for editing (context).
 
-### TypeScript: decision chứa effect và reason
+### TypeScript: Decision Containing Effect and Reason
 
-Ví dụ sau là một policy **minh họa**. Nó đánh giá trên thuộc tính đã được server xác minh; không dùng role, tenant hay owner do client tự khai.
+The example below is an **illustrative** policy. It evaluates server-verified attributes; it never uses client-declared role, tenant, or owner.
 
 ~~~ts
 type Action = "document.update";
@@ -318,15 +318,15 @@ function decideUpdate(
 }
 ~~~
 
-Hàm trên có thứ tự **short-circuit cố định**: ví dụ nếu một user vừa thiếu role vừa không phải owner, reason chính là `ROLE_INSUFFICIENT`. Đây là lựa chọn thiết kế để có kết quả nhất quán, **không có nghĩa** mọi nguyên nhân khác đều không tồn tại. Trường `REQUIRED_ATTRIBUTE_UNAVAILABLE` được dành cho lỗi không thể lấy thuộc tính bắt buộc ở lớp nạp dữ liệu; hàm thuần túy trên chỉ nhận dữ liệu đã đủ.
+The function above uses a **fixed short-circuit order**: for example, if a user both lacks the role and is not the owner, the primary reason is `ROLE_INSUFFICIENT`. This is a design choice for consistent results and **does not mean** other causes are absent. `REQUIRED_ATTRIBUTE_UNAVAILABLE` is reserved for failures to fetch mandatory attributes at the data-loading layer; the pure function above expects complete data.
 
-Không cần tiết lộ reason này cho client. Handler chỉ sử dụng `decision.effect === "Permit"` để quyết định tiếp tục.
+These reasons do not need to be exposed to the client. The handler uses only `decision.effect === "Permit"` to decide whether to proceed.
 
-### Handler: không biến reason thành quyền
+### Handler: Do Not Turn Reason into Permission
 
 ~~~ts
 async function updateDocument(request: Request, documentId: string) {
-  // Các hàm repository, response và audit là mã minh họa.
+  // Repository, response, and audit functions are illustrative code.
   const actor = await requireAuthenticatedSubject(request);
   const requestId = getTrustedRequestId(request);
 
@@ -335,7 +335,7 @@ async function updateDocument(request: Request, documentId: string) {
   try {
     document = await repository.findDocumentById(documentId);
     if (!document) {
-      // Không cho người gọi biết có tài liệu khác gần ID này không.
+      // Do not let caller infer whether nearby document IDs exist.
       await auditInternal({
         requestId, actorId: actor.id, action: "document.update",
         resourceId: documentId, effect: "Deny",
@@ -344,12 +344,12 @@ async function updateDocument(request: Request, documentId: string) {
       return notFound({ requestId });
     }
 
-    // Dùng tenant thật của resource, không dùng tenant do client tự khai.
+    // Use the resource's real tenant, not a client-declared tenant.
     membership = await repository.findMembership(
       actor.id, document.tenantId
     );
   } catch (error) {
-    // Lỗi PIP/DB => fail closed. Ghi cảnh báo nội bộ đã lọc thông tin.
+    // PIP/DB failure => fail closed. Write sanitized internal alert.
     await auditDependencyFailure(requestId, actor.id, "document.update");
     return serviceUnavailable({ requestId });
   }
@@ -374,7 +374,7 @@ async function updateDocument(request: Request, documentId: string) {
   });
 
   if (decision.effect !== "Permit") {
-    // Không phản hồi ownerId, role, tenant hoặc policy chi tiết.
+    // Do not disclose ownerId, role, tenant, or detailed policy.
     return notFound({ requestId });
   }
 
@@ -390,11 +390,11 @@ async function updateDocument(request: Request, documentId: string) {
 }
 ~~~
 
-Các hàm response, `auditInternal` và repository là **giao diện minh họa**, không phải thư viện sẵn có. Trong code production, lỗi của `trustedStepUpContext` cũng phải được xử lý theo hướng **fail closed**; audit bắt buộc thất bại không được cho phép thao tác nhạy cảm tiếp tục. Nếu handler dùng `404` cho mọi Deny, cần bảo đảm chính sách này đồng nhất với API và có ngoại lệ được xem xét cho trải nghiệm người dùng hợp lệ.
+The response helpers, `auditInternal`, and repository are **illustrative interfaces**, not ready-made libraries. In production code, failures in `trustedStepUpContext` must also **fail closed**; mandatory audit failure must never allow sensitive operations to continue. If a handler returns `404` for all Denies, ensure this policy aligns with API expectations and carefully consider legitimate user UX exceptions.
 
-Tại lớp database, `updateOwnedDraftConditionally` cần ràng buộc owner/tenant/trạng thái và sử dụng transaction, version hoặc cơ chế phù hợp để giảm rủi ro **time-of-check/time-of-use (TOCTOU)**. Một Permit có lý do chính xác vẫn không đủ nếu trạng thái tài liệu đổi trước thao tác ghi.
+At the database layer, `updateOwnedDraftConditionally` must constrain owner/tenant/state and use transactions, versioning, or an appropriate mechanism to mitigate **time-of-check/time-of-use (TOCTOU)** risks. A Permit with a valid reason is still insufficient if document state changes before the write executes.
 
-### Ví dụ lệnh ghi có điều kiện
+### Conditional Write Statement Example
 
 ~~~sql
 UPDATE documents
@@ -408,11 +408,11 @@ WHERE id = :document_id
 RETURNING id, version;
 ~~~
 
-Truy vấn này kiểm soát bất biến owner/tenant/status tại lúc ghi. Quyền role, membership active và step-up vẫn cần được xử lý trong quy trình nhất quán; chỉ một câu SQL trên không phải toàn bộ policy. Nếu cập nhật không có hàng, kết quả thực thi là `Conflict` hoặc không còn đủ điều kiện; không được ghi sai thành “Permit và đã thành công”.
+This query enforces owner/tenant/status invariants at write time. Role permissions, active membership, and step-up checks must still be handled consistently in the workflow; a single SQL query alone is not the entire policy. If the update affects zero rows, the execution outcome is `Conflict` or condition no longer satisfied; never misrecord it as "Permit and succeeded".
 
-## 8. Reason trong audit và điều tra sự cố
+## 8. Reasons in Auditing and Incident Investigation
 
-Một bản ghi quyết định hữu ích có thể chứa:
+A useful decision record can include:
 
 ~~~json
 {
@@ -431,129 +431,129 @@ Một bản ghi quyết định hữu ích có thể chứa:
 }
 ~~~
 
-ID và thời điểm chỉ là ví dụ. Với impersonation hoặc delegation, lưu riêng **actor thực** và **effective subject**; reason phải liên kết với quyết định đánh giá cả quyền đại diện lẫn quyền của subject hiệu lực.
+IDs and timestamps are examples only. For impersonation or delegation, record the **actual actor** and **effective subject** separately; the reason should link to evaluations of both delegation rights and the effective subject's permissions.
 
-Một audit trail phục vụ chẩn đoán nên cho phép trả lời: **ai yêu cầu action gì, trên tài nguyên nào, thuộc tenant nào, policy phiên bản nào trả effect gì và vì sao**. Không cần đưa password, access token, cookie, nội dung tài liệu, secret hoặc thông tin thẻ vào log.
+A diagnostic audit trail should answer: **who requested which action, on which resource, belonging to which tenant, which policy version returned which effect, and why**. Never log passwords, access tokens, cookies, document contents, secrets, or card details.
 
-### Thu thập đủ, tránh thu thập quá mức
+### Collect Enough, Avoid Over-Collection
 
-- **Ghi mã chuẩn:** `effect`, `reasonCode`, `policyId`, `requestId`, actor, action, resource, thời điểm.
-- **Ghi chi tiết có chọn lọc:** rule ID hoặc phiên bản chính sách để tái hiện quyết định; mã trạng thái thuộc tính được phân loại phù hợp.
-- **Giới hạn truy cập:** reason nội bộ có thể tiết lộ cấu trúc tenant hoặc chính sách, nên chỉ người được phân quyền mới xem được.
-- **Tôn trọng thời hạn lưu:** bảo vệ log khỏi sửa/xóa trái phép và có quy định vòng đời dữ liệu.
-- **Liên kết với kết quả thực thi:** ghi `authorizationEffect` riêng với `executionOutcome` để biết một Permit có thực sự tạo thay đổi không.
+- **Log standard codes:** `effect`, `reasonCode`, `policyId`, `requestId`, actor, action, resource, timestamp.
+- **Log selective details:** rule ID or policy version to reproduce the decision; appropriately categorized attribute state codes.
+- **Restrict access:** internal reasons can reveal tenant structures or policies, so only authorized personnel may view them.
+- **Respect retention periods:** protect logs from unauthorized tampering/deletion and define data lifecycle rules.
+- **Link to execution outcome:** log `authorizationEffect` separately from `executionOutcome` to know whether a Permit actually caused a change.
 
-Khi triển khai thống kê, nhóm theo mã và policy/version để phát hiện thay đổi. Tránh dùng reason code làm thước đo duy nhất của sự cố: một đợt `MEMBERSHIP_MISSING` có thể do người dùng thật chưa được cấp quyền hoặc do lỗi đồng bộ dữ liệu; cần đối chiếu với ngữ cảnh vận hành.
+When building analytics, group by code and policy/version to detect shifts. Avoid treating reason codes as the sole indicator of incidents: a spike in `MEMBERSHIP_MISSING` might stem from legitimate users not yet granted access or from a data-sync bug; correlate with operational context.
 
-## 9. Ranh giới bảo mật khi giải thích lý do
+## 9. Security Boundaries When Explaining Reasons
 
-### 9.1. Không tiết lộ resource mà người gọi không được biết
+### 9.1. Do Not Reveal Resources the Caller Is Not Permitted to Know
 
-Giả sử An đoán ID một tài liệu của tenant khác. Nếu API trả:
+Suppose An guesses a document ID belonging to another tenant. If the API returns:
 
 ~~~json
 {
   "error": "CROSS_TENANT",
-  "details": "D-987 thuộc tenant T-B và owner là Hoa"
+  "details": "D-987 belongs to tenant T-B and owner is Hoa"
 }
 ~~~
 
-thì phản hồi đã rò rỉ tenant và owner. API có thể dùng message chung như `Không tìm thấy tài nguyên`, trong khi audit vẫn lưu reason `CROSS_TENANT` ở mức nội bộ nếu thông tin đó đã được xác định từ nguồn tin cậy. Cần xem xét cả khác biệt ở status code, thời gian phản hồi, số lượng kết quả và thông báo xác thực để tránh lộ dữ liệu qua kênh phụ.
+then the response has leaked the tenant and owner. The API can use a generic message such as `Resource not found`, while internal audits still record `CROSS_TENANT` if that fact was verified from trusted sources. Also examine differences in status codes, response timing, result counts, and validation messages to avoid side-channel data leakage.
 
-### 9.2. Không tin reason do client tự gửi
+### 9.2. Do Not Trust Client-Sent Reasons
 
-Client có thể cung cấp mã correlation đã được lọc/xác minh, nhưng **không được quyết định** `reasonCode` hoặc `policyId`. Mã như `{"reasonCode":"ADMIN_OVERRIDE"}` gửi trong body tuyệt đối không phải bằng chứng được phép. Lý do phải được sinh từ đánh giá policy ở server trên subject/action/resource/context đáng tin cậy.
+The client may supply a sanitized/validated correlation ID, yet **must never dictate** `reasonCode` or `policyId`. Values such as `{"reasonCode":"ADMIN_OVERRIDE"}` sent in the body are never valid authorization proof. Reasons must be generated by server-side policy evaluation on trusted subject/action/resource/context.
 
-### 9.3. Không dùng reason để bỏ qua việc kiểm tra
+### 9.3. Do Not Use Reasons to Bypass Checks
 
-Không viết:
+Never write:
 
 ~~~ts
-// Sai: thiếu một mã Deny không có nghĩa là Permit.
+// Wrong: lacking one Deny code does not mean Permit.
 if (decision.reasonCode !== "CROSS_TENANT") {
   executeSensitiveAction();
 }
 
-// Đúng về điều kiện: effect đã được đánh giá và kết hợp cuối cùng.
+// Right condition: final evaluated and combined effect.
 if (decision.effect === "Permit" && obligationsSatisfied) {
   executeSensitiveAction();
 }
 ~~~
 
-Nếu policy evaluation timeout, thiếu thuộc tính bắt buộc, hoặc tất cả rule đều `NotApplicable` thì PEP vẫn phải từ chối. Không nên trả Permit do “không tìm thấy lý do cấm”.
+If policy evaluation times out, a mandatory attribute is missing, or all rules return `NotApplicable`, the PEP must still deny. Never grant Permit because "no prohibit reason was found".
 
-### 9.4. Không cho reason trở thành đường vòng leo thang đặc quyền
+### 9.4. Do Not Let Reasons Become a Privilege Escalation Bypass
 
-Một số ứng dụng dùng mã lý do để đưa ra hướng dẫn khắc phục, ví dụ “xin role editor”, “đổi owner”, “xác minh lại phiên”. Lời gợi ý chỉ nên xuất hiện ở kênh người dùng được phép và **không tự thực hiện cấp quyền**. Người dùng xem được lỗi `ROLE_INSUFFICIENT` không có nghĩa họ được phép gọi `role.grant` hoặc chọn tenant khác.
+Some applications use reason codes to display remediation guidance, such as "request editor role", "change owner", or "re-verify session". Suggestions should appear only in channels the user is allowed to see and **must never perform permission grants automatically**. Seeing a `ROLE_INSUFFICIENT` error does not mean the user is allowed to call `role.grant` or switch to another tenant.
 
-### 9.5. Khi lỗi đánh giá, fail closed
+### 9.5. On Evaluation Failure, Fail Closed
 
-Nếu PIP hoặc policy service không khả dụng, ghi `Indeterminate`/`POLICY_DEPENDENCY_ERROR` trong nội bộ, từ chối action và có thể trả mã lỗi tạm thời phù hợp. Không suy đoán membership hay gán role mặc định để “giúp yêu cầu chạy tiếp”.
+If the PIP or policy service is unavailable, log `Indeterminate`/`POLICY_DEPENDENCY_ERROR` internally, refuse the action, and return an appropriate transient error code. Never guess memberships or assign default roles to "help the request keep running".
 
-## 10. Ma trận tình huống và kiểm thử
+## 10. Scenario and Testing Matrix
 
-Giả sử policy `document.update` yêu cầu editor active ở tenant chứa tài liệu, là owner, tài liệu draft và phiên đã step-up.
+Suppose the `document.update` policy requires an active editor in the document's tenant, being the owner, a draft document, and a step-up verified session.
 
-**Dữ liệu:**
+**Data:**
 
-- Minh là `editor` active tại `T-A`, đã step-up.
-- Lan là `viewer` active tại `T-A`, là owner của `D-2`.
-- Hoa là `editor` active tại `T-B`.
+- Minh is an active `editor` in `T-A`, step-up verified.
+- Lan is an active `viewer` in `T-A`, owner of `D-2`.
+- Hoa is an active `editor` in `T-B`.
 - `D-1`: tenant `T-A`, owner Minh, draft.
 - `D-2`: tenant `T-A`, owner Lan, draft.
 - `D-3`: tenant `T-A`, owner Minh, approved.
 - `D-4`: tenant `T-B`, owner Hoa, draft.
 
-| Yêu cầu | Effect mong đợi | Reason nội bộ có thể chọn |
+| Request | Expected Effect | Selectable Internal Reason |
 | --- | --- | --- |
-| Minh sửa `D-1` | Permit | `OWNER_EDITOR_DRAFT_PERMIT` |
-| Minh sửa `D-2` | Deny | `NOT_RESOURCE_OWNER` |
-| Lan sửa `D-2` | Deny | `ROLE_INSUFFICIENT` |
-| Minh sửa `D-3` | Deny | `RESOURCE_STATE_BLOCKED` |
-| Hoa sửa `D-1` | Deny | `MEMBERSHIP_MISSING` (không có membership tại `T-A`) |
-| Minh sửa `D-4` | Deny | `MEMBERSHIP_MISSING` (không có membership tại `T-B`) |
-| Minh sửa `D-1` khi membership bị suspended | Deny | `MEMBERSHIP_INACTIVE` |
-| Minh sửa `D-1` khi step-up không hợp lệ | Deny | `STEP_UP_REQUIRED` |
-| Không tải được membership từ PIP | Indeterminate | `POLICY_DEPENDENCY_ERROR` |
-| Action không khớp policy nào trong engine hỗ trợ NotApplicable | NotApplicable | `NO_APPLICABLE_POLICY` |
+| Minh updates `D-1` | Permit | `OWNER_EDITOR_DRAFT_PERMIT` |
+| Minh updates `D-2` | Deny | `NOT_RESOURCE_OWNER` |
+| Lan updates `D-2` | Deny | `ROLE_INSUFFICIENT` |
+| Minh updates `D-3` | Deny | `RESOURCE_STATE_BLOCKED` |
+| Hoa updates `D-1` | Deny | `MEMBERSHIP_MISSING` (no membership in `T-A`) |
+| Minh updates `D-4` | Deny | `MEMBERSHIP_MISSING` (no membership in `T-B`) |
+| Minh updates `D-1` when membership is suspended | Deny | `MEMBERSHIP_INACTIVE` |
+| Minh updates `D-1` when step-up is invalid | Deny | `STEP_UP_REQUIRED` |
+| Failed to load membership from PIP | Indeterminate | `POLICY_DEPENDENCY_ERROR` |
+| Action matches no policy in engine supporting NotApplicable | NotApplicable | `NO_APPLICABLE_POLICY` |
 
-Lưu ý: reason cụ thể phụ thuộc **thứ tự kiểm tra và policy combining**. Ví dụ trong code mẫu, khi membership không tồn tại sẽ trả `MEMBERSHIP_MISSING`, không có đủ thông tin để khẳng định chính xác `CROSS_TENANT`. Không cố “đoán” tenant khác của người dùng chỉ để sinh reason chi tiết hơn.
+Note: specific reasons depend on **check order and policy combining**. For instance, in the sample code, when no membership exists it returns `MEMBERSHIP_MISSING`, lacking sufficient information to assert `CROSS_TENANT` definitively. Do not attempt to "guess" another user tenant just to produce a more detailed reason.
 
-### Bài tập áp dụng
+### Practice Exercises
 
-1. Minh gửi yêu cầu sửa `D-2`. Tại sao `NOT_RESOURCE_OWNER` có thể phù hợp trong audit nhưng phản hồi API công khai nên dùng mã tổng quát?
-2. Một policy role cho Permit và một policy trạng thái trả Deny. Với deny-overrides, reason cuối cùng nên đại diện cho kết quả nào?
-3. Một API trả `403` do không đủ quyền, nhưng audit ghi `Permit` vì một rule RBAC được áp dụng. Lỗi ở điểm nào?
-4. Nếu truy vấn membership lỗi do database timeout, có thể dùng `NO_APPLICABLE_POLICY` và tiếp tục thực thi không?
-5. User đã được Permit sửa `D-1`, nhưng lệnh SQL cập nhật 0 hàng vì version đổi. Ghi `Deny` hay `Permit + Conflict`?
-6. Nếu endpoint danh sách đã lọc tài liệu đúng quyền, nhưng trả `reasonCode=CROSS_TENANT` cho từng ID bị loại, có thể gây rò rỉ gì?
+1. Minh requests to update `D-2`. Why might `NOT_RESOURCE_OWNER` be suitable in audit logs while public API responses should use a generic code?
+2. A role policy yields Permit and a state policy returns Deny. Under deny-overrides, which outcome should the final reason represent?
+3. An API returns `403` due to insufficient permissions, yet the audit logs `Permit` because an RBAC rule matched. Where is the bug?
+4. If a membership query fails due to a database timeout, may the system use `NO_APPLICABLE_POLICY` and continue execution?
+5. A user received Permit to update `D-1`, yet the SQL command updated 0 rows because the version changed. Record `Deny` or `Permit + Conflict`?
+6. If a list endpoint properly filters documents by permission, yet returns `reasonCode=CROSS_TENANT` for each excluded ID, what leakage can occur?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Mã nội bộ xác định nguyên nhân theo chính sách; client không nhất thiết được biết tài liệu thuộc ai hoặc có tồn tại.
-2. Reason phải bám theo **quyết định cuối cùng** `Deny` và rule gây cấm, không theo Permit trung gian.
-3. Audit lấy kết quả từ rule trước khi PDP kết hợp hoặc từ nhánh không phải quyết định cuối; cần ghi effect sau combining.
-4. Không. Đây là lỗi đánh giá (`Indeterminate` hoặc mã lỗi tương đương), phải **fail closed**.
-5. Ghi riêng **authorization = Permit** và **execution = Conflict**; không suy diễn quyền bị từ chối.
-6. Người gọi có thể suy ra sự tồn tại resource và phạm vi tenant ngay cả khi API không trả nội dung tài liệu.
+1. Internal codes pinpoint policy causes; the client should not necessarily learn who owns the document or whether it exists.
+2. The reason must follow the **final decision** `Deny` and the blocking rule, not the intermediate Permit.
+3. Auditing read the outcome from a rule before PDP combining or from a non-final branch; it must record the effect after combining.
+4. No. That is an evaluation error (`Indeterminate` or equivalent error code) and must **fail closed**.
+5. Record **authorization = Permit** and **execution = Conflict** separately; do not misinterpret it as denied permission.
+6. The caller can infer resource existence and tenant scope even though the API did not return document content.
 
-### Checklist kiểm thử triển khai
+### Implementation Testing Checklist
 
-| Nhóm kiểm thử | Điều cần khẳng định |
+| Test Group | What to Assert |
 | --- | --- |
-| **Effect và reason** | Mỗi case có effect đúng; reason thuộc danh mục và khớp nguyên nhân thực |
-| **RBAC / ABAC** | Thiếu role, status không cho phép, step-up chưa đạt đưa ra reason nhất quán |
-| **Object-level / tenant** | Đổi ID/tenant không cấp quyền; reason công khai không rò owner hoặc tenant |
-| **Combining** | Permit trung gian không lấn át Deny theo thuật toán cấu hình |
-| **NotApplicable / Indeterminate** | Policy không áp dụng, thiếu thuộc tính và lỗi dependency đều không thực thi |
-| **Execution outcome** | Permit nhưng conflict/timeout được ghi riêng; Deny không tạo side effect |
-| **Audit** | Có request ID, actor/effective subject khi cần, action, resource, tenant, policy, effect, reason |
-| **API response** | `401`/`403`/`404`/`409` phù hợp hợp đồng; thông tin nhạy cảm không lộ |
-| **List/export/job** | Không lộ resource bị lọc hoặc reason chi tiết của dữ liệu ngoài phạm vi |
-| **Thay đổi policy** | Reason code có hợp đồng/version; test cập nhật khi thêm rule và thay combining |
+| **Effect and reason** | Every case has the right effect; reason belongs to the catalog and matches real cause |
+| **RBAC / ABAC** | Missing role, disallowed status, unmet step-up produce consistent reasons |
+| **Object-level / tenant** | Swapping ID/tenant grants no permission; public reasons do not leak owner or tenant |
+| **Combining** | Intermediate Permit never overrides Deny per configured algorithm |
+| **NotApplicable / Indeterminate** | Non-applicable policies, missing attributes, and dependency failures never execute |
+| **Execution outcome** | Permit with conflict/timeout is logged separately; Deny causes no side effects |
+| **Audit** | Contains request ID, actor/effective subject if needed, action, resource, tenant, policy, effect, reason |
+| **API response** | `401`/`403`/`404`/`409` align with contract; no sensitive info leaked |
+| **List/export/job** | Does not leak filtered resources or detailed reasons for out-of-scope data |
+| **Policy changes** | Reason codes follow contract/versioning; tests updated when adding rules or changing combining |
 
-Với kiểm thử tự động, nên kiểm tra cả **quyết định, audit đã được phân quyền truy cập và kết quả thực thi**. Ví dụ `Deny` không được sửa database, không tạo job export và không gửi sự kiện đã hoàn tất. Một mã reason đúng nhưng dữ liệu đã bị ghi sai vẫn là lỗi authorization nghiêm trọng.
+With automated testing, verify **decision, access-controlled audit logs, and execution outcomes**. For example, `Deny` must not modify the database, create an export job, or emit a completion event. An accurate reason code while data is still written erroneously remains a severe authorization bug.
 
-## 11. Ghi nhớ
+## 11. Key Takeaway
 
-**Decision reason giải thích một quyết định phân quyền, nhưng không phải bản thân quyền được cấp.** Một yêu cầu cần được đánh giá từ **subject, action, resource và context**, kết hợp đúng các chính sách RBAC, ABAC, quyền đối tượng và tenant. Hãy dùng **effect cuối cùng** để cho phép hoặc từ chối, dùng **reason code ổn định** để kiểm thử và audit, rồi ánh xạ sang **thông điệp công khai an toàn**. Không tiết lộ owner, tenant, thuộc tính nhạy cảm hay chi tiết policy cho người không có quyền; khi thiếu dữ liệu hoặc đánh giá lỗi, **deny by default** và ghi nhận sự cố. Tách **lý do quyết định** khỏi **kết quả thực thi** để kiểm toán được cả hệ thống phân quyền lẫn hành động nghiệp vụ.
+**A decision reason explains an authorization decision, yet is not the granted permission itself.** A request must be evaluated from **subject, action, resource, and context**, properly combining RBAC, ABAC, object-level, and tenant policies. Use the **final effect** to allow or deny, use **stable reason codes** for testing and auditing, and map to **safe public messages**. Never expose owners, tenants, sensitive attributes, or policy internals to unauthorized callers; when data is missing or evaluation fails, **deny by default** and log the incident. Separate **decision reasons** from **execution outcomes** so both the authorization system and business actions remain auditable.

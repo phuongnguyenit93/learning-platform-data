@@ -1,113 +1,113 @@
 # Background function
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện **background function** (hàm/tác vụ nền) là một **hành động có quyền** dù không được gọi trực tiếp qua HTTP từ trình duyệt.
-2. Giải thích ranh giới **function-level authorization** tại cả lúc **tạo/đưa job vào hàng đợi** và lúc **worker thực thi**, phân biệt với authentication và object-level authorization.
-3. Phân biệt **người yêu cầu (requester/delegated actor)** với **service principal** đang chạy worker, tránh lỗi **confused deputy** và sử dụng nhầm đặc quyền hệ thống.
-4. Áp dụng RBAC, ABAC, phạm vi tenant, quyền cấp đối tượng, thời hạn ủy quyền và quy tắc thu hồi khi xử lý queue, cron, batch và retry.
-5. Thiết kế PDP/PEP, bản ghi job an toàn, ví dụ TypeScript, kiểm toán, xử lý lỗi và kiểm thử những đường bỏ qua phân quyền chức năng (**BFLA**).
+1. Recognize a **background function** (background job/task) as a **privileged action** even when not invoked directly over HTTP from a browser.
+2. Explain **function-level authorization** boundaries both when **creating/enqueuing a job** and when a **worker executes**, distinguishing them from authentication and object-level authorization.
+3. Distinguish the **requester (delegated actor)** from the **service principal** running the worker, avoiding **confused deputy** vulnerabilities and misuse of system privileges.
+4. Apply RBAC, ABAC, tenant scope, object-level permissions, delegation expirations, and revocation rules to queues, crons, batches, and retries.
+5. Design PDPs/PEPs, authoritative job records, TypeScript examples, auditing, error handling, and tests for paths bypassing function-level authorization (**BFLA**).
 
-## 1. Background function là gì trong authorization?
+## 1. What is a background function in authorization?
 
-**Background function** là chức năng nghiệp vụ hoặc vận hành chạy **ngoài vòng đời request đồng bộ** của người dùng. Nó có thể được kích hoạt bởi queue, scheduler, webhook đã xác minh, sự kiện nội bộ hoặc yêu cầu được tiếp nhận trước đó.
+A **background function** is a business or operational capability running **outside the synchronous user request lifecycle**. It may be triggered by a queue, scheduler, verified webhook, internal event, or previously accepted request.
 
-Ví dụ:
+Examples:
 
-- Người dùng nhấn **Xuất báo cáo**; API tạo một export job, worker đọc dữ liệu và tạo file sau đó.
-- Hệ thống chạy **tổng hợp hóa đơn cuối ngày** theo lịch.
-- Admin yêu cầu **tính lại quyền** hoặc xuất dữ liệu phục vụ kiểm toán.
-- Event processor xử lý **tạo thông báo, chuyển trạng thái hay đồng bộ với bên thứ ba**.
-- Một service gọi worker để **xử lý hàng loạt tài liệu**.
+- A user clicks **Export report**; the API creates an export job, and a worker later reads data and generates the file.
+- The system runs scheduled **end-of-day invoice reconciliation**.
+- An admin requests **permission recomputation** or an audit data export.
+- An event processor handles **notifications, state transitions, or third-party syncing**.
+- A service calls a worker to **bulk-process documents**.
 
-Điểm chung: những chức năng này vẫn thực hiện hành động trên tài nguyên, và có thể có **side effect** như tạo file, ghi database, gửi email hoặc gọi API khác. Việc không có route public như `POST /admin/...` **không làm hàm trở nên tự động an toàn**.
+Common thread: these functions still act on resources and can cause **side effects** such as creating files, writing to databases, sending emails, or calling external APIs. Having no public route like `POST /admin/...` **does not make the function automatically safe**.
 
 ```text
 Client -> API -> Queue -> Worker -> Database / Storage / External API
             |                 |
             v                 v
-       Check quyền        Check quyền
-       khi nhận lệnh     lúc thực thi
+       Permission check   Permission check
+       at intake          at execution time
 ```
 
-**Quy tắc trung tâm:** “Chỉ service nội bộ gọi hàm” không chứng minh người khởi tạo có quyền. Worker có thông tin xác thực hợp lệ cũng không đồng nghĩa nó có quyền thực hiện **mọi action**, **mọi tenant** hoặc **mọi object**.
+**Central rule:** "Only an internal service calls this function" does not prove the initiator has permission. A worker holding valid credentials likewise does not imply permission for **every action**, **every tenant**, or **every object**.
 
-## 2. Authentication, function-level và object-level khác nhau
+## 2. Authentication, function-level, and object-level differ
 
-Giả sử An là `report_viewer` tại tenant North. An đăng nhập hợp lệ và thử tạo job `report:export` cho báo cáo R17.
+Suppose An is a `report_viewer` in tenant North. An logs in legitimately and attempts to enqueue a `report:export` job for report R17.
 
-| Kiểm tra | Câu hỏi | Kết quả cần hiểu |
+| Check | Question | Key takeaway |
 | --- | --- | --- |
-| **Authentication** | Token/session có thật là của An không? | Xác định principal, **không** tự cấp quyền export |
-| **Function-level authorization** | An được dùng **chức năng export** hay chỉ xem báo cáo? | Có thể từ chối chức năng `report:export` |
-| **Object-level authorization** | An có được truy cập **R17 cụ thể** không? | Role export không cho phép xuất báo cáo của tenant/người khác |
-| **Context-aware access** | MFA, thiết bị, thời điểm, loại job có hợp lệ? | Policy có thể yêu cầu tăng xác thực |
-| **Execution authorization** | Tại lúc worker chạy, job/actor/service còn đủ quyền và phạm vi không? | Quyết định ban đầu có thể đã lỗi thời |
+| **Authentication** | Does the token/session really belong to An? | Identifies the principal; **does not** grant export rights |
+| **Function-level authorization** | May An use the **export function** or only view reports? | Can deny the `report:export` function |
+| **Object-level authorization** | May An access **specific report R17**? | Export role does not allow exporting another tenant's/user's report |
+| **Context-aware access** | Are MFA, device, time, and job type valid? | Policy may require step-up authentication |
+| **Execution authorization** | When the worker runs, do job/actor/service still hold valid permissions and scope? | The initial decision may have become stale |
 
-**Broken Function Level Authorization (BFLA)** là lỗi để một actor gọi chức năng vốn bị cấm, ví dụ viewer gọi `admin:rebuild-index` hay `report:export`. **BOLA/IDOR** là lỗi truy cập sai đối tượng, ví dụ editor được export R17 nhưng có thể sửa `reportId` để export R99 của người khác.
+**Broken Function Level Authorization (BFLA)** lets an actor invoke a forbidden function—for example, a viewer invoking `admin:rebuild-index` or `report:export`. **BOLA/IDOR** is accessing the wrong object—for example, an editor permitted to export R17 swapping `reportId` to export someone else's R99.
 
-Một hệ thống có thể mắc **cả hai**: chỉ bảo vệ route tạo job, rồi worker dùng quyền database rộng để xử lý mọi `functionName` và `objectId` trong message. Vì vậy cần bảo vệ **action** và **resource** tại các đường vào, không chỉ ẩn nút UI.
+A system can suffer from **both**: guarding only the job-creation route while the worker uses broad database privileges to process any `functionName` and `objectId` in the message. Therefore, guard **action** and **resource** across all entry points, not just by hiding UI buttons.
 
-## 3. Hai thời điểm cấp quyền: enqueue và execute
+## 3. Two authorization moments: enqueue and execute
 
-Một yêu cầu bất đồng bộ tạo ra ít nhất **hai quyết định khác nhau**:
+An asynchronous request yields at least **two distinct decisions**:
 
-### 3.1. Lúc tiếp nhận lệnh và tạo job
+### 3.1. At command intake and job creation
 
-API/command handler phải:
+The API/command handler must:
 
-1. Xác thực chủ thể thực, xác định tenant và chức năng muốn gọi từ **route/handler đã định nghĩa**.
-2. Validate input theo allowlist; không cho client gửi quyền, role, `requestedBy` hoặc `runAsAdmin`.
-3. Nạp resource thật, RBAC/ACL và các thuộc tính ABAC bắt buộc.
-4. Đánh giá `PERMIT` cuối cùng trước khi tạo job.
-5. Tạo **job record có thẩm quyền** với requester, tenant, action, resource ID, version, thời hạn và chính sách thực thi; ghi audit/outbox trong transaction khi cần.
-6. Trả ID job hoặc trạng thái nhận việc; **`202 Accepted` không có nghĩa tác vụ đã thành công**.
+1. Authenticate the real subject, and determine tenant and target function from the **defined route/handler**.
+2. Validate inputs via an allowlist; disallow client-supplied permissions, roles, `requestedBy`, or `runAsAdmin`.
+3. Load the real resource, RBAC/ACL, and mandatory ABAC attributes.
+4. Evaluate a final `PERMIT` before creating the job.
+5. Persist an **authoritative job record** with requester, tenant, action, resource ID, version, expiration, and execution policy; write audit/outbox in the transaction when needed.
+6. Return the job ID or accepted status; **`202 Accepted` does not mean the task succeeded**.
 
-### 3.2. Lúc worker thực thi
+### 3.2. When the worker executes
 
-Worker phải:
+The worker must:
 
-1. Xác thực **workload/service principal** của chính nó và quyền gọi chức năng nội bộ tương ứng.
-2. Nạp job record **do server tạo**, không tin message thô để quyết định `tenantId`, `actorId`, `functionName`.
-3. Kiểm tra job tồn tại, chưa bị hủy/hết hạn, chưa xử lý trùng và có trạng thái cho phép chạy.
-4. Nạp lại subject/membership/resource/ACL hoặc kiểm tra delegation theo **hợp đồng thời điểm hiệu lực**.
-5. Đánh giá policy cho **đúng function và object**, chỉ thực thi nếu quyết định cuối `PERMIT`.
-6. Bảo vệ điều kiện khi đọc/ghi, ghi kết quả và audit; thực hiện retry/idempotency nếu lỗi.
+1. Authenticate its own **workload/service principal** and permission to invoke the corresponding internal function.
+2. Load the **server-created job record**; never trust raw queue messages to dictate `tenantId`, `actorId`, or `functionName`.
+3. Verify the job exists, is not cancelled/expired/already processed, and is in an executable state.
+4. Reload subject/membership/resource/ACL or verify delegation per the **effective-time contract**.
+5. Evaluate policy for **the exact function and object**, executing only on a final `PERMIT`.
+6. Guard reads/writes conditionally, record outcomes and audits, and handle retries/idempotency on failures.
 
 ```mermaid
 flowchart TD
-    A[Client yêu cầu export R17] --> B[API PEP xác thực + xác định action]
-    B --> C[PDP đánh giá quyền enqueue]
+    A[Client requests export R17] --> B[API PEP authenticates + determines action]
+    B --> C[PDP evaluates enqueue permission]
     C --> D{PERMIT?}
-    D -->|Không| E[Không tạo job; audit deny]
-    D -->|Có| F[Transaction: job record + outbox]
-    F --> G[Queue thông báo jobId]
-    G --> H[Worker PEP xác thực workload]
-    H --> I[Load job từ DB, kiểm tra allowlist, trạng thái, TTL]
+    D -->|No| E[Create no job; audit deny]
+    D -->|Yes| F[Transaction: job record + outbox]
+    F --> G[Queue notifies jobId]
+    G --> H[Worker PEP authenticates workload]
+    H --> I[Load job from DB, check allowlist, state, TTL]
     I --> J[Revalidate requester + membership + resource]
-    J --> K[PDP đánh giá quyền execute]
-    K --> L{PERMIT và guard còn đúng?}
-    L -->|Không| M[Không xuất; đánh dấu denied/cancelled; audit]
-    L -->|Có| N[Đọc/xử lý đúng tài nguyên; ghi kết quả an toàn]
+    J --> K[PDP evaluates execute permission]
+    K --> L{PERMIT and guards still hold?}
+    L -->|No| M[Do not export; mark denied/cancelled; audit]
+    L -->|Yes| N[Read/process exact resource; write safe outcome]
 ```
 
-Không có một lựa chọn duy nhất cho mọi nghiệp vụ: một số hệ thống cho job hoàn thành dựa trên quyền hợp lệ **lúc tạo**, một số yêu cầu quyền còn hiệu lực **lúc chạy**, hoặc cả hai. Phải **định nghĩa rõ** quy tắc này. Với export dữ liệu nhạy cảm, ví dụ trong bài chọn **tái kiểm tra tại thời điểm thực thi** để không dùng quyền đã bị thu hồi.
+There is no single rule for every business case: some systems let a job complete based on permissions valid **at creation**, some require permissions still valid **at execution**, or both. You must **specify this rule explicitly**. For sensitive data exports, this lesson chooses **execution-time re-checking** so revoked privileges cannot be used.
 
-## 4. Ba danh tính và phạm vi phải được phân biệt
+## 4. Three identities and scopes that must be separated
 
-Một background workflow có thể liên quan:
+A background workflow can involve:
 
-| Thực thể | Định danh ví dụ | Trách nhiệm |
+| Entity | Example identity | Responsibility |
 | --- | --- | --- |
-| **Requester** | `user:an` | Người yêu cầu tạo export job |
-| **Executor/workload** | `service:report-export-worker` | Service thực thi tác vụ nền |
-| **Target resource** | `report:R17@North` | Đối tượng mà lệnh tác động |
+| **Requester** | `user:an` | User requesting the export job |
+| **Executor/workload** | `service:report-export-worker` | Service executing the background task |
+| **Target resource** | `report:R17@North` | Object acted upon by the command |
 
-Nếu worker dùng quyền `service:report-export-worker` để đọc database, quyền kỹ thuật đó chỉ nên đáp ứng **nhu cầu tối thiểu để thực hiện job hợp lệ**. Nó **không cho phép** bỏ qua quyền của An trên R17.
+If the worker uses `service:report-export-worker` to read the database, those technical privileges should cover only **the minimum needed to run valid jobs**. They **never allow** bypassing An's permissions on R17.
 
-Lỗi **confused deputy** xảy ra khi một thành phần có quyền mạnh bị bên khác khiến thực hiện hành động vượt quyền của bên yêu cầu. Ví dụ message chứa:
+A **confused deputy** vulnerability happens when a privileged component is tricked by another party into acting beyond the requester's authority. Example message:
 
 ```json
 {
@@ -118,55 +118,55 @@ Lỗi **confused deputy** xảy ra khi một thành phần có quyền mạnh b�
 }
 ```
 
-Nếu worker tin nguyên các trường này và chạy bằng database admin, caller có thể mượn đặc quyền worker để vượt quyền của mình. Ngay cả khi queue nằm trong mạng nội bộ, message **không phải chứng nhận quyền**.
+If the worker trusts these fields directly and executes as database admin, a caller can borrow worker privileges to exceed their own rights. Even on an internal queue, a message **is not proof of authorization**.
 
-**Phòng vệ:** Xác thực producer/workload, chỉ dùng message như con trỏ tới **job record do server phát hành**; record liên kết requester, action, tenant, resource và thời hạn. Worker đối chiếu quyền tại thời điểm có hiệu lực theo policy, chứ không tự “đăng nhập thành admin” theo payload.
+**Defense:** Authenticate producers/workloads, using messages solely as pointers to a **server-issued job record** binding requester, action, tenant, resource, and expiration. The worker evaluates permissions at effective time per policy rather than "impersonating admin" from the payload.
 
-## 5. Các loại background function và quyền cần xét
+## 5. Types of background functions and required permissions
 
-| Loại hàm nền | Ví dụ | Quyền/điều kiện cốt lõi |
+| Background function type | Example | Core permissions/conditions |
 | --- | --- | --- |
-| **On-behalf-of job** | User export tài liệu | Quyền requester + quyền service + đúng object/tenant + thời hạn |
-| **Scheduled system job** | Dọn bản ghi hết hạn | Service permission riêng cho chức năng và phạm vi xử lý; không có user giả |
-| **Admin-requested job** | Reindex tenant, bulk archive | Admin role theo tenant, policy chức năng, phê duyệt/SoD nếu cần |
-| **Event-driven job** | Đổi trạng thái theo sự kiện đã xác thực | Xác minh event source, loại event, version và trạng thái nghiệp vụ |
-| **Partner-initiated function** | Nhập dữ liệu từ webhook | Principal/secret của đối tác, tenant mapping, action scope và replay protection |
-| **Bulk processing** | Export nhiều báo cáo | Kiểm tra quyền trên **từng đối tượng** hoặc truy vấn theo policy có thẩm quyền |
-| **Notification** | Gửi email sau commit | Chỉ gửi theo sự kiện hợp lệ; hạn chế dữ liệu người nhận được thấy |
+| **On-behalf-of job** | User exports documents | Requester permission + service permission + exact object/tenant + TTL |
+| **Scheduled system job** | Purge expired records | Dedicated service permission for function and scope; no fake user |
+| **Admin-requested job** | Tenant reindex, bulk archive | Tenant-scoped admin role, function policy, approval/SoD if needed |
+| **Event-driven job** | State transition from verified event | Verify event source, event type, version, and business state |
+| **Partner-initiated function** | Import data from webhook | Partner principal/secret, tenant mapping, action scope, replay defense |
+| **Bulk processing** | Export multiple reports | Check permissions on **each object** or authoritative policy-filtered query |
+| **Notification** | Send post-commit email | Send only for valid events; restrict data visible to recipient |
 
-**Không ép cron có `userId=admin` giả.** Service chạy định kỳ là một principal riêng, phải có **policy riêng** cho tác vụ hệ thống, phạm vi tenant được phép và các tài nguyên có thể tác động. Nếu cần chạy thay một người dùng, dùng **delegation có giới hạn**, không biến mọi job thành admin.
+**Do not force crons to carry a fake `userId=admin`.** A scheduled service is its own principal and needs a **dedicated policy** defining system tasks, allowed tenant scope, and touchable resources. When acting on behalf of a user, use **scoped delegation**, rather than turning every job into admin.
 
-## 6. Định danh function phải do server định nghĩa
+## 6. Function identifiers must be server-defined
 
-Một lỗi chức năng phổ biến là cho client hoặc queue message chọn tự do tên hàm:
+A common function-level bug is letting clients or queue messages freely pick function names:
 
 ```ts
-// SAI: caller có thể truyền chức năng nội bộ không được phép.
+// WRONG: caller can pass unauthorized internal functions.
 const fn = handlers[request.body.functionName];
 await fn(request.body.args);
 ```
 
-Nếu registry chứa `exportReport`, `rebuildAcl`, `disableUser` và `deleteTenant`, một viewer có thể thử gọi hàm quản trị qua API tổng quát.
+If the registry contains `exportReport`, `rebuildAcl`, `disableUser`, and `deleteTenant`, a viewer could try calling admin functions via a generic API.
 
-Thiết kế tốt hơn:
+Better design:
 
-- Mỗi endpoint/command có **action cố định** do server ánh xạ, chẳng hạn `POST /reports/:id/exports` → `report:export`.
-- Chỉ dispatch **allowlist** các function/job type được công bố; không dùng reflection, tên method hoặc arbitrary code từ body.
-- Tách permission `jobs:create` (chung) với permission chức năng thật `report:export`, `tenant:reindex`, `policy:publish`. Có `jobs:create` **không** cấp quyền thực hiện mọi job type.
-- Tại worker, đối chiếu **job.functionName** với registry nội bộ, action và principal được phép; không chạy một handler chỉ vì message có tên khớp.
-- Nội bộ vẫn cần PEP ở **service/command boundary** để cron, gRPC hay test harness không gọi tắt hàm quan trọng mà bỏ qua policy.
+- Every endpoint/command maps to a **server-fixed action**, e.g., `POST /reports/:id/exports` → `report:export`.
+- Dispatch only an **allowlist** of published function/job types; never use reflection, arbitrary method names, or dynamic code from request bodies.
+- Separate generic `jobs:create` permission from real functional permissions like `report:export`, `tenant:reindex`, and `policy:publish`. Holding `jobs:create` **does not** grant running every job type.
+- At the worker, match **job.functionName** against an internal registry, action, and permitted principal; never run a handler merely because a message name matches.
+- Internal code still needs PEPs at **service/command boundaries** so crons, gRPC, or test harnesses cannot shortcut critical functions past policies.
 
-| Function | Action cần kiểm tra | Principal/thẩm quyền minh họa |
+| Function | Action to check | Illustrative principal/authority |
 | --- | --- | --- |
-| `exportReport` | `report:export` | Editor đúng tenant và quyền trên R17 |
-| `archiveInvoice` | `invoice:archive` | Role và trạng thái invoice đủ điều kiện |
-| `reindexTenant` | `tenant:reindex` | Admin vận hành đúng tenant hoặc service được cấp |
-| `publishPolicy` | `policy:publish` | PAP/admin với phê duyệt, audit |
-| `reconcilePayments` | `payments:reconcile` | Service principal có scope task, không mở toàn bộ chức năng |
+| `exportReport` | `report:export` | Editor in matching tenant with access to R17 |
+| `archiveInvoice` | `invoice:archive` | Eligible role and invoice state |
+| `reindexTenant` | `tenant:reindex` | Ops admin in matching tenant or granted service |
+| `publishPolicy` | `policy:publish` | PAP/admin with approval and audit |
+| `reconcilePayments` | `payments:reconcile` | Task-scoped service principal, not all functions |
 
-## 7. Thiết kế job record có thẩm quyền
+## 7. Designing an authoritative job record
 
-Queue message nên tối thiểu chỉ có `jobId` và metadata routing không dùng để cấp quyền:
+Queue messages should minimally contain only `jobId` and non-authoritative routing metadata:
 
 ```json
 {
@@ -174,54 +174,54 @@ Queue message nên tối thiểu chỉ có `jobId` và metadata routing không d
 }
 ```
 
-Trong database, **job record** do server kiểm soát mới lưu dữ liệu được dùng để xác minh:
+In the database, the server-controlled **job record** stores the data used for verification:
 
-| Trường | Ví dụ | Vì sao cần |
+| Field | Example | Why needed |
 | --- | --- | --- |
-| `jobId` | `J7` | Định danh job; không phải bearer permission |
-| `requesterId` | `user:an` | Principal thực khởi tạo lệnh |
-| `executorType` | `report-export-worker` | Giới hạn workload được xử lý |
-| `tenantId` | `North` | Không để job chạy lệch tenant |
-| `functionName` / `action` | `exportReport` / `report:export` | Binding chức năng với permission |
-| `resourceId`, `resourceVersion` | `R17`, `4` | Đối tượng và snapshot cần dùng |
-| `createdAtMs`, `expiresAtMs` | Thời gian server | Chặn job cũ/replay quá hạn |
-| `verifiedMfaAtMs` | Thời điểm MFA do IdP chứng thực | Giữ ngữ cảnh bảo mật theo hợp đồng thời hạn |
-| `status`, `attempt`, `version` | `queued`, `0`, `1` | Chống xử lý đồng thời/trùng |
-| `policyVersion`, `authzEpoch` nếu có | Version ở thời điểm tạo | Audit, phát hiện quyền/policy thay đổi |
-| `idempotencyKey`, `requestFingerprint` | Ràng buộc ý định | Retry không tạo hai job khác nhau |
+| `jobId` | `J7` | Job identifier; not a bearer permission |
+| `requesterId` | `user:an` | Real principal initiating the command |
+| `executorType` | `report-export-worker` | Constrains eligible workload |
+| `tenantId` | `North` | Prevents job from crossing tenants |
+| `functionName` / `action` | `exportReport` / `report:export` | Binds function to permission |
+| `resourceId`, `resourceVersion` | `R17`, `4` | Target object and required snapshot |
+| `createdAtMs`, `expiresAtMs` | Server timestamps | Blocks stale/expired job replay |
+| `verifiedMfaAtMs` | IdP-attested MFA timestamp | Preserves security context per age policy |
+| `status`, `attempt`, `version` | `queued`, `0`, `1` | Prevents concurrent/duplicate runs |
+| `policyVersion`, `authzEpoch` if present | Version at creation | Auditing; detects permission/policy changes |
+| `idempotencyKey`, `requestFingerprint` | Intent binding | Retries do not spawn distinct jobs |
 
-Client không được tự chỉ định `requesterId`, `status=approved`, `runAs`, `expiresAtMs` hoặc service principal. Các trường khác từ request như filter, format, recipient cũng phải được parse/validate và lưu theo schema allowlist.
+Clients must never set `requesterId`, `status=approved`, `runAs`, `expiresAtMs`, or service principal. Other request fields like filters, formats, and recipients must also be parsed/validated and stored against an allowlist schema.
 
-**Job ID không phải permission:** Ai biết `J7` không mặc định được xem kết quả hoặc tải file. Endpoint `GET /jobs/J7`, `GET /jobs/J7/download` và `POST /jobs/J7/cancel` đều phải kiểm tra action tương ứng, tenant và owner/delegation.
+**Job ID is not a permission:** Knowing `J7` does not grant viewing results or downloading files. `GET /jobs/J7`, `GET /jobs/J7/download`, and `POST /jobs/J7/cancel` must each check the corresponding action, tenant, and owner/delegation.
 
-## 8. Ví dụ chính sách: export report bất đồng bộ
+## 8. Policy example: asynchronous report export
 
-Ứng dụng nhiều tenant chọn chính sách minh họa:
+A multi-tenant app adopts an illustrative policy:
 
-**Khi enqueue:**
+**At enqueue:**
 
-- Requester là user active, đã xác thực, có membership `editor` còn hiệu lực tại tenant báo cáo.
-- Báo cáo đúng tenant, `active`; requester là owner hoặc nằm trong ACL `export`.
-- Action đúng `report:export` (không dùng `jobs:create` làm quyền thay thế).
-- MFA được xác minh từ session/IdP trong **5 phút**, và điều kiện khác của policy được thỏa.
-- Job được server gắn actor/tenant/resource, snapshot version và thời hạn tối đa **15 phút**.
+- Requester is an active, authenticated user with a valid `editor` membership in the report's tenant.
+- Report belongs to that tenant and is `active`; requester is the owner or on the `export` ACL.
+- Action is `report:export` (never substituting `jobs:create`).
+- MFA was verified by the session/IdP within **5 minutes**, and other policy rules pass.
+- Server binds the job to actor/tenant/resource, snapshot version, and a max lifetime of **15 minutes**.
 
-Nếu hệ thống dùng **role activation**, điều kiện editor phải áp trên **role đang active trong session/ngữ cảnh hợp lệ**, không chỉ trên role đã được gán. Ví dụ tối giản bên dưới coi membership editor là permission hiệu lực sau khi bước này đã được PIP/PEP kiểm chứng.
+If the system uses **role activation**, the editor condition must check the **active role in the valid session/context**, not merely an assigned role. The minimal example below treats editor membership as effective permission after the PIP/PEP verifies that step.
 
-**Khi execute:** ngoài các điều kiện trên, worker phải có service permission `report-export-worker:execute`, job chưa hết hạn/bị hủy/đã xử lý, báo cáo không đổi phiên bản so với record, requester chưa mất membership/ACL hoặc bị disable, MFA vẫn đủ mới theo chính sách ví dụ. Nếu queue chậm quá thời hạn đó, job bị từ chối và user có thể tạo yêu cầu mới; **không tự gia hạn đặc quyền**.
+**At execute:** in addition to the above, the worker must hold service permission `report-export-worker:execute`, the job must be unexpired/uncancelled/unprocessed, the report version must match the record, the requester must not have lost membership/ACL or been disabled, and MFA must remain fresh per the example policy. If the queue delays past that window, the job is denied and the user may create a new request; **never auto-extend privileges**.
 
-MFA tại thời điểm thực thi là lựa chọn **nghiêm ngặt để minh họa**. Hệ thống khác có thể định nghĩa credential ủy quyền tác vụ có thời hạn riêng đã được cấp hợp lệ lúc enqueue; khi đó policy phải nêu rõ chấp nhận điều gì sau khi MFA/session ban đầu hết hạn và cách thu hồi. Không dùng một boolean `mfaVerified=true` trong message thay thế hợp đồng này.
+Execution-time MFA is a **strict choice for illustration**. Other systems may define a separate time-limited task-delegation credential issued validly at enqueue; the policy must then state explicitly what remains acceptable after the initial MFA/session expires and how revocation works. Never use an `mfaVerified=true` boolean inside a message to replace that contract.
 
-| Tình huống | Enqueue | Execute |
+| Scenario | Enqueue | Execute |
 | --- | --- | --- |
-| Editor North, owner R17, MFA mới | Có thể `PERMIT` | Chỉ `PERMIT` nếu job/resource/worker/actor còn hợp lệ |
-| Viewer North có quyền đọc R17 | `DENY` | Không được có job hợp lệ |
-| Editor South yêu cầu R17 North | `DENY` | Không dùng role khác tenant |
-| Editor mất role sau khi enqueue | Có thể đã enqueue hợp lệ | `DENY` ở lần revalidation |
-| Worker dùng service token hợp lệ nhưng nhận job `deleteTenant` | Không liên quan | `DENY` do sai function/scope |
-| Job quá hạn hoặc bị hủy | Không phát sinh mới | `DENY`, không xuất dữ liệu |
+| North editor, R17 owner, fresh MFA | May `PERMIT` | `PERMIT` only if job/resource/worker/actor remain valid |
+| North viewer with read access to R17 | `DENY` | No valid job created |
+| South editor requests North's R17 | `DENY` | Never reuse cross-tenant roles |
+| Editor loses role after enqueue | May have enqueued validly | `DENY` on revalidation |
+| Worker with valid service token receives `deleteTenant` job | N/A | `DENY` due to wrong function/scope |
+| Expired or cancelled job | No new job | `DENY`, no data exported |
 
-## 9. Sơ đồ chuỗi: đường tạo job và worker
+## 9. Sequence diagram: job creation and worker path
 
 ```mermaid
 sequenceDiagram
@@ -233,37 +233,37 @@ sequenceDiagram
     participant Q as Queue
     participant W as Worker PEP
     U->>API: POST /tenants/North/reports/R17/exports
-    API->>PIP: Xác minh requester/membership/MFA
-    API->>DB: Load R17 có tenant scope
-    API->>PDP: Check report:export cho R17 lúc enqueue
-    PDP-->>API: PERMIT hoặc DENY
-    alt PERMIT lúc enqueue
+    API->>PIP: Verify requester/membership/MFA
+    API->>DB: Load R17 with tenant scope
+    API->>PDP: Check report:export for R17 at enqueue
+    PDP-->>API: PERMIT or DENY
+    alt PERMIT at enqueue
         API->>DB: Transaction: insert job + outbox
         API-->>U: 202 + jobId
-        DB-->>Q: Relay event jobId
-        Q->>W: jobId (có thể giao lặp)
+        DB-->>Q: Relay jobId event
+        Q->>W: jobId (may redeliver)
         W->>DB: Lock/claim job, load binding
         W->>PIP: Revalidate An, membership, MFA
         W->>DB: Load R17, ACL, version
-        W->>PDP: Check service + report:export lúc execute
-        PDP-->>W: PERMIT hoặc DENY
-        alt PERMIT lúc execute
-            W->>DB: Đọc và xuất dữ liệu theo scope, ghi outcome
-        else Không PERMIT
-            W->>DB: Record denied/expired, không xuất
+        W->>PDP: Check service + report:export at execute
+        PDP-->>W: PERMIT or DENY
+        alt PERMIT at execute
+            W->>DB: Read and export scoped data, record outcome
+        else Non-PERMIT
+            W->>DB: Record denied/expired, do not export
         end
-    else Không PERMIT lúc enqueue
-        API-->>U: 403/404, không tạo job
+    else Non-PERMIT at enqueue
+        API-->>U: 403/404, create no job
     end
 ```
 
-**Cần phân biệt:** `202 Accepted` nghĩa job được nhận để xử lý, **không** nghĩa export đã hoàn thành; `PERMIT` tại enqueue cũng không chứng minh worker được `PERMIT` nhiều phút sau.
+**Distinguish clearly:** `202 Accepted` means the job was accepted for processing, **not** that export completed; nor does an enqueue-time `PERMIT` guarantee the worker gets `PERMIT` minutes later.
 
-## 10. TypeScript: hợp đồng facts cho hai lần đánh giá
+## 10. TypeScript: facts contract for two-phase evaluation
 
-Mã minh họa sau giả định PEP đã xác minh principal và nạp dữ kiện từ hệ thống có thẩm quyền. Đây là **pseudocode TypeScript**, không phải chương trình có thể chạy độc lập: helper truy vấn, lock, transaction, HTTP và audit cần hiện thực phù hợp.
+The illustrative code below assumes the PEP already verified principals and loaded facts from authoritative systems. This is **TypeScript pseudocode**, not a standalone runnable program: query helpers, locks, transactions, HTTP, and auditing require proper implementation.
 
-### 10.1. Types và helper
+### 10.1. Types and helpers
 
 ```ts
 type Phase = "enqueue" | "execute";
@@ -304,7 +304,7 @@ type ExportJob = {
   action: "report:export";
   createdAtMs: number;
   expiresAtMs: number;
-  verifiedMfaAtMs: number; // Server lưu lại chứng cứ đã xác minh.
+  verifiedMfaAtMs: number; // Server stores verified evidence.
   status: JobStatus;
 };
 
@@ -353,7 +353,7 @@ function isRecent(
 }
 ```
 
-### 10.2. PDP cho enqueue và execute
+### 10.2. PDP for enqueue and execute
 
 ```ts
 function authorizeExport(f: ExportFacts): Decision {
@@ -399,7 +399,7 @@ function authorizeExport(f: ExportFacts): Decision {
     return decide("DENY", "RECENT_MFA_REQUIRED");
   }
 
-  // Tại enqueue chưa có job đã lưu và không cần worker principal.
+  // At enqueue there is no persisted job yet and no worker principal needed.
   if (phase === "enqueue") {
     return decide("PERMIT", "MAY_ENQUEUE_EXPORT");
   }
@@ -432,14 +432,14 @@ function authorizeExport(f: ExportFacts): Decision {
 }
 ```
 
-**Cách hiểu:** PDP buộc **role editor + tenant + quyền object + MFA** cho cả hai giai đoạn. Khi execute, PDP kiểm tra thêm **service principal và job record**. Nó không dùng `jobId` hay `functionName` làm một “vé có quyền” tự thân. `worker.allowedFunctions` phải đến từ chính sách/định danh workload đã xác minh, **không phải trường trong message**.
+**How to read this:** The PDP enforces **editor role + tenant + object permission + MFA** in both phases. At execute, the PDP additionally verifies **service principal and job record**. It never treats `jobId` or `functionName` as a self-sufficient "permission ticket." `worker.allowedFunctions` must come from verified workload policy/identity, **never from message fields**.
 
-Đây là policy minh họa **yêu cầu MFA còn mới khi thực thi**. Nếu job chờ quá lâu, `DENY` là kết quả đúng theo chính sách này. Trong thực tế phải runtime-validate các thuộc tính và nguồn facts trước khi gọi PDP; một object TypeScript không tự chứng minh tính toàn vẹn của dữ liệu.
+This example policy **requires MFA to remain fresh at execution time**. If a job waits too long, `DENY` is the intended outcome under this policy. In production, runtime-validate attributes and fact sources before calling the PDP; a TypeScript type does not prove data integrity.
 
-## 11. PEP tạo job: chỉ sau quyết định PERMIT
+## 11. Enqueue PEP: only after a PERMIT decision
 
 ```ts
-// PSEUDOCODE: transaction, ID, audit, HTTP và DB là API minh họa.
+// PSEUDOCODE: transaction, ID, audit, HTTP, and DB are illustrative APIs.
 async function createReportExportJob(request) {
   const identity = await verifyUserSession(request);
   if (!identity) return http(401);
@@ -449,7 +449,7 @@ async function createReportExportJob(request) {
   if (!path.ok || !input.ok) return http(422);
 
   const { tenantId, reportId } = path.value;
-  // Action do handler quyết định, không từ body.
+  // Handler determines action, never read from body.
   const action = "report:export";
 
   let requester: User | null;
@@ -490,8 +490,8 @@ async function createReportExportJob(request) {
     return http(403);
   }
 
-  // Ghi job + outbox trong một transaction; helper phải tái kiểm tra
-  // quyền/resource theo policy khi commit để chống TOCTOU.
+  // Write job + outbox in one transaction; helper must re-verify
+  // permissions/resource per policy at commit to prevent TOCTOU.
   try {
     const jobId = await createJobTransactionallyWithGuards({
       requesterId: identity.subjectId,
@@ -500,27 +500,27 @@ async function createReportExportJob(request) {
       expectedReportVersion: report.version,
       verifiedMfaAtMs: identity.verifiedMfaAtMs,
       expiresAtMs: nowMs + JOB_MAX_AGE_MS,
-      options: input.value, // Chỉ fields được phép export.
+      options: input.value, // Only allowed export fields.
       requestId: trustedRequestId(request),
     });
     return http(202, { jobId, status: "queued" });
   } catch (error) {
     auditEnqueueFailureSafely(error);
-    return safeHttpError(error); // Không trả 202 khi chưa commit.
+    return safeHttpError(error); // Never return 202 unless committed.
   }
 }
 ```
 
-**Điểm bắt buộc:** `createJobTransactionallyWithGuards` phải thực sự bảo vệ các bất biến khi commit: đúng actor, role/membership/ACL, version resource, action và tenant. Nếu quyền thuộc hệ thống khác transaction, cần hợp đồng về độ mới/phiên bản quyền, không chỉ khóa một hàng job. Với retry, dùng **idempotency key gắn actor + tenant + action + resource + request fingerprint** và unique constraint để không tạo lệnh khác khi client gửi trùng.
+**Mandatory requirement:** `createJobTransactionallyWithGuards` must actually enforce invariants at commit time: exact actor, role/membership/ACL, resource version, action, and tenant. When permissions come from an external system outside the transaction, define freshness/permission-version contracts rather than locking only a job row. For retries, bind an **idempotency key to actor + tenant + action + resource + request fingerprint** with a unique constraint so duplicate submissions do not create extra commands.
 
-**Không bao giờ** để client gửi `createdBy`/`requesterId` rồi chép nguyên vào job record. Chỉ nên để client chọn input nghiệp vụ hợp lệ, chẳng hạn định dạng CSV/PDF trong allowlist; ngay cả `recipientEmail`, phạm vi filter và file destination cũng có thể cần policy riêng.
+**Never** let clients send `createdBy`/`requesterId` and copy it into the job record. Only allow clients to choose valid business inputs, such as CSV/PDF format from an allowlist; even `recipientEmail`, filter scope, and file destination may require separate policies.
 
-## 12. Worker PEP: thực thi theo job record, không theo message
+## 12. Worker PEP: executing from the job record, not the message
 
-Ví dụ worker chỉ nhận `jobId` từ queue và phải nạp record gốc. Nó không được thực thi một `functionName` tùy ý, cũng không được đổi actor sang service account có quyền rộng để bỏ qua policy của requester.
+For example, the worker receives only `jobId` from the queue and must load the authoritative record. It must never run an arbitrary `functionName` or switch actors to a broad service account to bypass the requester's policy.
 
 ```ts
-// PSEUDOCODE: các helper atomic claim/recheck là hợp đồng minh họa.
+// PSEUDOCODE: atomic claim/recheck helpers are illustrative contracts.
 async function handleExportJobMessage(message, workloadCredentials) {
   const worker = await verifyWorkerIdentity(workloadCredentials);
   if (!worker) return rejectUnauthenticatedDelivery();
@@ -528,8 +528,8 @@ async function handleExportJobMessage(message, workloadCredentials) {
   const jobId = parseOpaqueJobId(message.jobId);
   if (!jobId) return rejectMalformedDelivery();
 
-  // Đọc snapshot job SERVER-SIDE, không đọc action/tenant từ message.
-  // Claim độc quyền chỉ được thực hiện sau khi recheck.
+  // Read SERVER-SIDE job snapshot; never take action/tenant from message.
+  // Exclusive claim runs only after recheck.
   const job = await jobStore.loadQueuedJobSnapshot(jobId);
   if (!job) return acknowledgeAlreadyHandledOrInvalid(jobId);
 
@@ -571,8 +571,8 @@ async function handleExportJobMessage(message, workloadCredentials) {
     return acknowledgeDenied(jobId);
   }
 
-  // Atomic claim lại kiểm tra trạng thái, version, lease và các
-  // bất biến bắt buộc. Phải tính đến revoke sau PDP check.
+  // Atomic claim rechecks status, version, lease, and mandatory
+  // invariants. Must account for revocations after the PDP check.
   const lease = await jobStore.claimIfAuthorizedAndQueued({
     jobId,
     expectedReportVersion: report.version,
@@ -580,9 +580,9 @@ async function handleExportJobMessage(message, workloadCredentials) {
   });
   if (!lease) return acknowledgeOrRetryConflict(jobId);
 
-  // Trước mỗi lần đọc dữ liệu nhạy cảm, service phải giữ đúng
-  // resource/tenant/ACL và hợp đồng thu hồi quyền lúc thực thi.
-  // Ghi artifact vào vùng private; chưa cung cấp link download.
+  // Before each sensitive data read, service must preserve exact
+  // resource/tenant/ACL and execution-time revocation contract.
+  // Write artifact to private storage; do not expose download link yet.
   try {
     const artifact = await exportExactReportWithGuards({
       job, lease, requesterId: job.requesterId,
@@ -599,37 +599,37 @@ async function handleExportJobMessage(message, workloadCredentials) {
 }
 ```
 
-**Lưu ý triển khai:** Pseudocode dùng `loadQueuedJobSnapshot` trước, `claimIfAuthorizedAndQueued` sau, nhằm tách giai đoạn nạp facts và claim. **Không đủ** chỉ có hai lời gọi độc lập: helper claim phải bảo vệ phiên bản job, TTL, trạng thái, quyền/authorization epoch nếu cần và bảo đảm chỉ một worker có lease hợp lệ; trước khi thực sự đọc dữ liệu phải revalidate theo hợp đồng. Nếu không bảo đảm được, worker có thể dùng quyết định đã cũ.
+**Implementation note:** The pseudocode calls `loadQueuedJobSnapshot` first and `claimIfAuthorizedAndQueued` afterward to separate fact loading from claiming. Two independent calls alone **are not enough**: the claim helper must guard job version, TTL, status, permissions/authorization epoch if needed, and ensure only one worker holds a valid lease; before actually reading data, revalidate per contract. Without those guarantees, a worker could act on a stale decision.
 
-Trong một implementation khác có thể **claim trước rồi đánh giá quyền**, sau đó đánh dấu denied hoặc release lease trong trạng thái có thể phục hồi. Hai cách đều cần xử lý cạnh tranh, crash và hạn dùng. Không nhất thiết giữ DB transaction mở trong suốt quá trình tạo file lớn; nên dùng **lease/fencing, revalidation, staging và bước publish artifact có kiểm soát**.
+In an alternative implementation, a worker may **claim first and then evaluate permissions**, marking the job denied or releasing the lease in a recoverable state. Both approaches must handle concurrency, crashes, and expirations. You need not keep a DB transaction open while generating large files; use **leases/fencing, revalidation, staging, and a controlled artifact-publishing step**.
 
-Một file export hoàn tất vẫn phải được bảo vệ tại **download endpoint**. `artifactId` hay đường dẫn storage không thay thế quyền `job:read-result`/`report:download`, thời hạn URL ký và scope dữ liệu.
+A completed export file must still be guarded at the **download endpoint**. Neither `artifactId` nor storage path replaces `job:read-result`/`report:download` permissions, signed URL expirations, and data scope.
 
-## 13. Cron và job hệ thống: không có user giả
+## 13. Crons and system jobs: no fake users
 
-Job tự chạy theo lịch thường **không có một user đang ngồi trước màn hình**. Chính sách cần thiết kế cho service principal:
+Scheduled jobs usually **have no human user sitting at a screen**. Policies must be designed around a service principal:
 
 ```text
 subject = service:invoice-reconciler
 action = invoice:reconcile
-resource = invoices thuộc tenant được allowlist
+resource = invoices belonging to allowlisted tenants
 context = scheduleId + environment + server time
 ```
 
-Các biện pháp:
+Safeguards:
 
-- Dùng **workload identity** riêng cho từng nhóm tác vụ; không dùng thông tin xác thực của superadmin.
-- Chỉ cấp quyền vào đúng queue/topic, bảng, tenant và action cần thiết; ví dụ `invoice:reconcile` không ngầm cho `tenant:delete`.
-- Xác minh cấu hình lịch/scope từ nguồn quản trị server, không nhận danh sách tenant tùy ý từ message bên ngoài.
-- Nếu cron chạy nhiều tenant, **xét và ghi rõ từng tenant**; không dùng `tenantId=*` trừ khi policy cấp scope đặc biệt và có kiểm soát.
-- Kiểm tra khi scheduler cấu hình công việc **và** khi worker thực thi nếu cấu hình có thể thay đổi; audit các lần chạy và kết quả.
-- Không lấy IP private hoặc “container nội bộ” làm bằng chứng service được phép chạy action.
+- Use a dedicated **workload identity** per task group; never use superadmin credentials.
+- Grant permissions only to the exact queues/topics, tables, tenants, and actions required; e.g., `invoice:reconcile` never implicitly grants `tenant:delete`.
+- Load schedules/scopes from server administration sources, never accepting arbitrary tenant lists from external messages.
+- If a cron spans multiple tenants, **evaluate and log each tenant explicitly**; avoid `tenantId=*` unless policy grants an explicit, controlled special scope.
+- Check both when the scheduler configures the job **and** when the worker runs if config can change; audit runs and outcomes.
+- Never use private IPs or "internal container" status as proof a service is permitted to run an action.
 
-Ví dụ, `service:invoice-reconciler` có thể cập nhật trạng thái đối soát theo nguồn thanh toán, nhưng không được phát lệnh **refund** trừ khi được cấp permission riêng và có quy trình phê duyệt tương ứng.
+For example, `service:invoice-reconciler` may update reconciliation status from payment sources, yet must never issue a **refund** unless granted a dedicated permission and matching approval workflow.
 
-## 14. Thu hồi quyền, TTL và tính nhất quán theo thời gian
+## 14. Permission revocation, TTL, and consistency over time
 
-Thách thức của background function là khoảng cách thời gian giữa **request** và **execution**.
+The challenge with background functions is the time gap between **request** and **execution**.
 
 ```mermaid
 sequenceDiagram
@@ -638,43 +638,43 @@ sequenceDiagram
     participant Admin as Admin
     participant DB as Job + Membership DB
     participant W as Worker/PDP
-    A->>API: Yêu cầu export R17
-    API->>DB: PERMIT và enqueue job
+    A->>API: Request export R17
+    API->>DB: PERMIT and enqueue job
     DB-->>A: 202 + J7
-    Admin->>DB: Thu hồi role editor của An
+    Admin->>DB: Revoke An's editor role
     DB-->>Admin: Revoke committed
-    W->>DB: Load J7 + membership mới
-    DB-->>W: Role không còn hợp lệ
-    W-->>DB: Mark denied, không export
+    W->>DB: Load J7 + fresh membership
+    DB-->>W: Role no longer valid
+    W-->>DB: Mark denied, do not export
 ```
 
-| Thay đổi khi job đang chờ | Điều phải cân nhắc | Chính sách ví dụ |
+| Change while job is queued | Question to address | Example policy |
 | --- | --- | --- |
-| Account requester bị khóa | Chủ thể còn được truy cập dữ liệu không? | Từ chối execute |
-| Role `editor` bị thu hồi | Quyết định enqueue còn hiệu lực không? | Tái kiểm tra, từ chối |
-| Tenant membership bị xóa | Có còn scope đúng không? | Từ chối |
-| ACL/owner của R17 đổi | Quyền cấp đối tượng còn đúng không? | Tái kiểm tra |
-| Report đổi phiên bản/classification | Snapshot export còn hợp lệ không? | Job thất bại có kiểm soát, tạo lại sau khi đánh giá |
-| MFA đã quá 5 phút | Authorization context còn đáp ứng policy không? | Từ chối theo policy minh họa |
-| Job quá hạn hoặc bị cancel | Có còn được chạy không? | Từ chối, không tạo file |
-| Policy `report:export` thay đổi | Dùng version policy nào? | Theo hợp đồng hiệu lực; ví dụ dùng policy hiện hành khi execute |
+| Requester account locked | May the subject still access data? | Deny execute |
+| `editor` role revoked | Does enqueue decision remain valid? | Re-check, deny |
+| Tenant membership removed | Is scope still valid? | Deny |
+| R17 ACL/owner changed | Is object-level permission still valid? | Re-check |
+| Report version/classification changed | Is export snapshot still valid? | Controlled failure; recreate after re-evaluation |
+| MFA older than 5 minutes | Does context still meet policy? | Deny per illustrative policy |
+| Job expired or cancelled | Should it still run? | Deny, generate no file |
+| `report:export` policy changed | Which policy version applies? | Per effective-time contract; e.g., active policy at execution |
 
-**Cảnh báo:** Một số hệ thống chấp nhận “quyền tại thời điểm enqueue” cho công việc không thể thu hồi, ví dụ log gửi chứng từ đã được chốt. Đây là **quyết định nghiệp vụ cần ghi rõ và kiểm thử**, không phải lý do cho mọi worker bỏ qua reauthorization.
+**Warning:** Some systems accept "permissions at enqueue time" for non-revocable commitments, such as logs of finalized document dispatches. That is a **business decision that must be documented and tested**, not an excuse for every worker to skip reauthorization.
 
-Nếu yêu cầu thu hồi tức thời, một cache role/ACL sống 15 phút **không bảo đảm** ngăn thao tác ngay sau revoke. Cần invalidation/epoch hoặc giao thức đồng bộ đủ mạnh; transaction chỉ khóa được các dữ liệu nó thực sự kiểm soát.
+If immediate revocation is required, a 15-minute role/ACL cache **cannot guarantee** blocking operations right after revoke. Use invalidation/epochs or sufficiently strong synchronization protocols; transactions lock only the data they actually control.
 
-## 15. Retry, idempotency, transaction và outbox
+## 15. Retries, idempotency, transactions, and outbox
 
-Queue thường có đặc tính **at-least-once delivery** trong nhiều thiết kế: một message có thể đến lại sau crash, timeout hoặc mất acknowledgement. Không thể giả định “message chỉ chạy đúng một lần”.
+Queues provide **at-least-once delivery** in many designs: a message can be redelivered after crashes, timeouts, or lost acknowledgements. Never assume "a message runs exactly once."
 
-**Các yêu cầu bảo vệ:**
+**Protective requirements:**
 
-1. **Idempotency khi enqueue:** Cùng ý định của cùng requester, tenant, action, resource và payload không tạo nhiều job độc lập do retry.
-2. **Atomic job record + outbox:** Nếu API trả `202` sau commit, ý định publish sự kiện phải được ghi trong cùng transaction, tránh “job có trong DB nhưng queue không bao giờ biết”.
-3. **Claim/lease an toàn:** Nhiều worker nhận cùng job chỉ một worker có quyền xử lý tại một thời điểm; lease có **fencing token/version** để worker cũ không ghi kết quả sau khi mất lease.
-4. **Phân biệt lỗi tạm thời và `DENY`:** Timeout của PIP/PDP không được hiểu thành `PERMIT`; retry chỉ khi có thể đánh giá lại an toàn. Thiếu quyền không được retry vô hạn như lỗi mạng.
-5. **Idempotent side effects:** File export, event và notification cần key duy nhất và cơ chế dedupe; không phát link truy cập trước khi artifact được xác nhận đã tạo đúng scope.
-6. **Cleanup và reconciliation:** Nếu worker crash sau khi tạo file staging nhưng trước khi đánh dấu job completed, phải dọn hoặc tái sử dụng an toàn; không để file private thành public.
+1. **Idempotency at enqueue:** Identical intent from the same requester, tenant, action, resource, and payload must not spawn multiple independent jobs on retry.
+2. **Atomic job record + outbox:** If the API returns `202` after commit, persist the event-publishing intent in the same transaction so you never end up with "a job in the DB that the queue never hears about."
+3. **Safe claim/lease:** When multiple workers receive the same job, only one may hold processing rights at a time; leases use **fencing tokens/versions** so stale workers cannot write outcomes after losing a lease.
+4. **Distinguish transient failures from `DENY`:** PIP/PDP timeouts must never become `PERMIT`; retry only when safe to re-evaluate. Permission denials must not retry endlessly like network errors.
+5. **Idempotent side effects:** Export files, events, and notifications need unique keys and deduplication; never expose access links until artifacts are confirmed created within scope.
+6. **Cleanup and reconciliation:** If a worker crashes after writing a staging file but before marking the job completed, clean up or safely resume; never expose private files publicly.
 
 ```text
 DB transaction:
@@ -682,134 +682,134 @@ DB transaction:
   INSERT outbox(eventType="job.queued", jobId)
 COMMIT
 
-Outbox relay -> queue(jobId)   // Có thể phát lại
+Outbox relay -> queue(jobId)   // May redeliver
 Worker -> validate/claim/recheck -> execute -> finish
 ```
 
-**Transactional outbox không bảo đảm exactly-once trên toàn hệ thống.** Nó làm ghi job và ý định gửi event thành một thao tác nguyên tử trong DB; relay/consumer vẫn cần xử lý duplicate. Email, storage và API bên ngoài không thể rollback chỉ bằng transaction database.
+**Transactional outbox does not guarantee system-wide exactly-once execution.** It makes writing the job and the event intent atomic inside the DB; relays and consumers must still handle duplicates. Emails, object storage, and external APIs cannot be rolled back by a database transaction alone.
 
-Với thao tác **thanh toán** hoặc **xóa dữ liệu**, cần thiết kế state machine và bù trừ (saga/compensation) riêng; không dùng `retry` mù để gửi lệnh thêm lần nữa.
+For **payments** or **data deletion**, design dedicated state machines and compensations (sagas); never blindly `retry` to send the command again.
 
-## 16. Các đường bypass và anti-pattern phổ biến
+## 16. Common bypass paths and anti-patterns
 
-| Anti-pattern | Vấn đề | Cách phòng vệ |
+| Anti-pattern | Issue | Defense |
 | --- | --- | --- |
-| Ẩn nút export trên UI | API/queue vẫn có thể bị gọi trực tiếp | Authorize tại API và worker PEP |
-| Chỉ kiểm tra `isAuthenticated` khi tạo job | Viewer có thể gọi chức năng export/admin | Check permission **action thật** |
-| Gửi `functionName` trong body và dispatch tùy ý | BFLA/RCE tùy triển khai | Registry allowlist và action mapping cố định |
-| Worker tin `requestedBy=admin` trong message | Confused deputy | Nạp job record từ nguồn server có thẩm quyền |
-| Service account có quyền DB rộng là “đủ” | Mượn đặc quyền để export sai actor/tenant | Workload permission **và** requester/object policy |
-| Chỉ xác minh `jobId` tồn tại | Job bị hủy/hết hạn/đã chạy vẫn có thể xử lý | Validate status, TTL, version, lease |
-| Check quyền enqueue, execute không revalidate | Dùng role/ACL cũ sau revoke | Hợp đồng hiệu lực rõ; recheck khi yêu cầu |
-| Dùng role tenant North cho job South | Truy cập xuyên tenant | Binding requester + role + tenant + report |
-| Job A kiểm tra R17, worker xuất R99 từ payload | BOLA/IDOR | Object ID bất biến từ record đến thao tác |
-| Kiểm tra quyền mỗi batch ở phần tử đầu | Lộ/sửa các đối tượng còn lại | Authorize từng ID hoặc policy-filtered query |
-| Retry mọi lỗi không dedupe | Xuất file/gửi event nhiều lần | Idempotency + lease + side-effect dedupe |
-| Job completed là cho ai biết ID cũng tải được | Lộ dữ liệu kết quả | Bảo vệ `job:read-result` và URL ký ngắn hạn |
-| Cron chạy bằng superadmin token lâu dài | Quyền hệ thống quá rộng | Service principal riêng và least privilege |
+| Hiding export button in UI | API/queue can still be called directly | Authorize at API and worker PEP |
+| Checking only `isAuthenticated` on job creation | Viewer invokes export/admin functions | Check **real action** permission |
+| Sending `functionName` in body and dispatching freely | BFLA or RCE depending on implementation | Allowlist registry and fixed action mapping |
+| Worker trusting `requestedBy=admin` in message | Confused deputy | Load job record from authoritative server store |
+| Treating broad DB service accounts as "enough" | Borrows privileges to export wrong actor/tenant | Workload permission **and** requester/object policy |
+| Verifying only that `jobId` exists | Cancelled/expired/completed jobs may run again | Validate status, TTL, version, lease |
+| Checking at enqueue without execute revalidation | Stale role/ACL used after revocation | Explicit effective-time contract; recheck as required |
+| Using North tenant role for South job | Cross-tenant access | Bind requester + role + tenant + report |
+| Job A checks R17, worker exports R99 from payload | BOLA/IDOR | Immutable object ID from record through execution |
+| Checking only the first item of a batch | Leaks/modifies remaining objects | Authorize every ID or use policy-filtered queries |
+| Retrying all errors without dedupe | Multiple file exports or events | Idempotency + lease + side-effect dedupe |
+| Letting anyone who knows a completed job ID download | Data leak | Guard `job:read-result` and short-lived signed URLs |
+| Cron running with a long-lived superadmin token | Overly broad system rights | Dedicated service principal and least privilege |
 
-Đặc biệt, không xem mọi lệnh trong một queue là **đã được authorize** chỉ vì producer thông thường là service nội bộ. Một bug ở producer, một service bị chiếm quyền hoặc một luồng import mới có thể đẩy job không có binding hợp lệ.
+In particular, never treat every message in a queue as **already authorized** merely because producers are normally internal services. A producer bug, compromised service, or new import pipeline can push jobs lacking valid bindings.
 
-## 17. Audit, quan sát và xử lý sự cố
+## 17. Auditing, observability, and incident response
 
-Vì quyết định và side effect cách nhau về thời gian, audit cần phân biệt **enqueue decision**, **execution decision** và **actual outcome**.
+Because decisions and side effects are separated in time, audits must distinguish **enqueue decision**, **execution decision**, and **actual outcome**.
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `requestId`, `jobId`, `traceId` | Request A, J7 | Theo dõi xuyên API/queue/worker |
-| `requesterId`, `executorId` | `user:an`, `service:report-export-worker` | Không lẫn người yêu cầu với service |
-| `tenantId`, `action`, `functionName` | North, `report:export`, `exportReport` | Biết chính xác chức năng/scope |
-| `resourceId`, `resourceVersion` | R17, `4` | Gắn quyết định với object cụ thể |
-| `phase`, `decision`, `reason` | `execute`, `DENY`, `NO_EDITOR_PERMISSION` | Phân biệt hai lần đánh giá |
-| `policyVersion`, `authzEpoch` | v1, epoch hiện hành | Điều tra thu hồi/policy thay đổi |
-| `jobStatus`, `attempt`, `leaseVersion` | queued/running/denied | Theo dõi retry và đồng thời |
-| `executionOutcome`, `artifactId` | completed, file ID | Kết quả cuối, không suy từ `PERMIT` |
+| `requestId`, `jobId`, `traceId` | Request A, J7 | End-to-end tracing across API/queue/worker |
+| `requesterId`, `executorId` | `user:an`, `service:report-export-worker` | Separate requester from service |
+| `tenantId`, `action`, `functionName` | North, `report:export`, `exportReport` | Exact function and scope |
+| `resourceId`, `resourceVersion` | R17, `4` | Binds decision to specific object |
+| `phase`, `decision`, `reason` | `execute`, `DENY`, `NO_EDITOR_PERMISSION` | Distinguishes the two evaluations |
+| `policyVersion`, `authzEpoch` | v1, current epoch | Investigates revocations/policy updates |
+| `jobStatus`, `attempt`, `leaseVersion` | queued/running/denied | Tracks retries and concurrency |
+| `executionOutcome`, `artifactId` | completed, file ID | Final outcome, never inferred from `PERMIT` |
 
-**Giám sát nên có:** số `DENY` lúc enqueue/execute, job bị từ chối sau revoke, queue lag, job quá hạn, retry vượt ngưỡng, duplicate detection, worker gọi function ngoài allowlist, output artifact không có job completed hợp lệ, tỷ lệ lỗi PIP/PDP.
+**Recommended monitoring:** `DENY` counts at enqueue/execute, jobs denied post-revocation, queue lag, expired jobs, excessive retries, duplicate detections, workers calling non-allowlisted functions, output artifacts lacking a completed job, and PIP/PDP error rates.
 
-Không log raw token, session cookie, MFA secret, nội dung báo cáo hoặc URL download có quyền truy cập. Log nguồn/đích quyền và lý do nội bộ phải được bảo vệ vì có thể tiết lộ cấu trúc tenant và ACL.
+Never log raw tokens, session cookies, MFA secrets, report contents, or privileged download URLs. Logs containing permission origins/targets and internal reasons must be access-controlled because they reveal tenant structure and ACLs.
 
-Một giao diện trạng thái job có thể hiển thị “Đã từ chối vì không còn quyền” thay vì tiết lộ tên role hoặc đối tượng thuộc tenant khác. Endpoint đọc trạng thái cũng phải kiểm tra `job:read-status` trong đúng scope.
+A job status UI may display "Denied because permission is no longer valid" rather than exposing role names or objects in another tenant. The status endpoint itself must also check `job:read-status` within the exact scope.
 
-## 18. Ma trận kiểm thử background function
+## 18. Background function test matrix
 
-**Fixture:** An là user active, `editor` ở tenant North và có quyền export R17 thuộc North; R17 `active`, `version=4`. MFA đã được xác minh 2 phút trước. Worker `service:report-export-worker` có quyền `exportReport`. Job J7 do API tạo, đúng requester/tenant/report/action, còn trong TTL 15 phút và đang `queued`. Job `report:export` cần MFA trong 5 phút tại cả enqueue và execute theo policy ví dụ.
+**Fixture:** An is an active user, `editor` in tenant North, permitted to export R17 in North; R17 is `active`, `version=4`. MFA was verified 2 minutes ago. Worker `service:report-export-worker` holds `exportReport` permission. Job J7 was created by the API, matches requester/tenant/report/action, is within the 15-minute TTL, and is `queued`. Under the example policy, `report:export` requires MFA within 5 minutes at both enqueue and execute.
 
-| Ca | Kịch bản | Kết quả mong đợi |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | An enqueue export R17 với facts đúng | `PERMIT`; transaction tạo job + outbox |
-| 2 | Worker đúng workload, J7 còn hạn, facts không đổi | `PERMIT`; chỉ xuất R17 thuộc North |
-| 3 | Viewer North thử enqueue export R17 | `DENY`; không tạo job |
-| 4 | Editor South thử export R17 của North | `DENY` do tenant |
-| 5 | An editor North nhưng không có ACL với R99 private | `DENY` với R99 |
-| 6 | Client gửi `functionName=deleteTenant` trong body export | Handler bỏ qua/từ chối field cấm; không gọi delete |
-| 7 | Client gửi `requestedBy=user:admin` | Job vẫn gắn actor An đã xác thực |
-| 8 | Client gửi `action=jobs:create` để qua quyền export | Server đánh giá `report:export` |
-| 9 | Queue message thêm `tenantId=South`, `reportId=R99` | Worker chỉ tin job record; không đổi scope |
-| 10 | Worker token hợp lệ nhưng không có `exportReport` | `DENY` execute |
-| 11 | Job function là `rebuildAcl` nhưng worker export handler | Không dispatch sai function |
-| 12 | Job bị cancel trước lúc claim | Không xuất, không tạo artifact |
-| 13 | Job đã completed nhưng message giao lại | Không xuất thêm lần nữa |
-| 14 | Job hết hạn 15 phút | `DENY` execute |
-| 15 | MFA của An đã 10 phút tại execute | `DENY` theo policy ví dụ; không gia hạn bằng retry |
-| 16 | Role editor bị revoke sau enqueue | Không được export sau thời điểm revoke có hiệu lực |
-| 17 | Account An bị khóa trước execute | `DENY` |
-| 18 | ACL export của R17 bị thu hồi trước execute | `DENY` |
-| 19 | R17 chuyển `archived` trước execute | `DENY` |
-| 20 | R17 version đổi từ 4 sang 5 | Không dùng job cũ để xuất snapshot sai |
-| 21 | Job ID được copy sang user khác để đọc kết quả | Endpoint status/download kiểm tra job owner, tenant, action |
-| 22 | PIP/PDP timeout lúc enqueue | Không tạo job, fail closed |
-| 23 | PIP/PDP timeout lúc execute | Không xuất; retry/đánh dấu lỗi an toàn |
-| 24 | Hai worker nhận J7 đồng thời | Một lease hợp lệ, không tạo hai side effect |
-| 25 | Worker A hết lease, worker B claim rồi A hoàn tất trễ | Fencing ngăn A publish result sai |
-| 26 | DB commit job nhưng API mất response | Retry idempotent không tạo job khác |
-| 27 | DB transaction rollback trước outbox commit | Không có job/outbox “thành công” nửa vời |
-| 28 | Relay crash sau publish, trước ack | Consumer xử lý duplicate an toàn |
-| 29 | File staging tạo rồi worker crash | Không lộ file; cleanup hoặc resume an toàn |
-| 30 | Cron job tự chạy bằng superadmin token | Thiết kế không đạt; dùng service principal/scoped permission |
-| 31 | Worker trong VPC nhận job `runAs=admin` | Không tự cấp admin theo mạng nội bộ |
-| 32 | Batch export `[R17,R99]` với An chỉ được R17 | Không xuất R99; dùng semantics all-or-nothing hoặc partial đã định nghĩa |
+| 1 | An enqueues R17 export with valid facts | `PERMIT`; transaction creates job + outbox |
+| 2 | Correct worker, J7 unexpired, facts unchanged | `PERMIT`; exports only North's R17 |
+| 3 | North viewer tries enqueueing R17 export | `DENY`; no job created |
+| 4 | South editor tries exporting North's R17 | `DENY` due to tenant |
+| 5 | An (North editor) lacks ACL on private R99 | `DENY` for R99 |
+| 6 | Client sends `functionName=deleteTenant` in export body | Handler ignores/rejects forbidden field; never calls delete |
+| 7 | Client sends `requestedBy=user:admin` | Job still binds to authenticated actor An |
+| 8 | Client sends `action=jobs:create` to bypass export checks | Server evaluates `report:export` |
+| 9 | Queue message adds `tenantId=South`, `reportId=R99` | Worker trusts only job record; scope unchanged |
+| 10 | Valid worker token lacking `exportReport` | `DENY` execute |
+| 11 | Job function is `rebuildAcl` sent to export worker handler | Does not dispatch wrong function |
+| 12 | Job cancelled before claim | No export, no artifact created |
+| 13 | Completed job message redelivered | Does not export a second time |
+| 14 | Job past 15-minute expiration | `DENY` execute |
+| 15 | An's MFA is 10 minutes old at execute | `DENY` per example policy; retries never extend it |
+| 16 | Editor role revoked after enqueue | Cannot export after revocation takes effect |
+| 17 | An's account locked before execute | `DENY` |
+| 18 | R17 export ACL revoked before execute | `DENY` |
+| 19 | R17 transitions to `archived` before execute | `DENY` |
+| 20 | R17 version changes from 4 to 5 | Does not use old job to export stale snapshot |
+| 21 | Job ID copied to another user to read output | Status/download endpoints check job owner, tenant, action |
+| 22 | PIP/PDP times out at enqueue | Creates no job, fail closed |
+| 23 | PIP/PDP times out at execute | Does not export; safely retries/marks error |
+| 24 | Two workers receive J7 concurrently | Single valid lease, no duplicate side effects |
+| 25 | Worker A's lease expires, Worker B claims, A finishes late | Fencing blocks A from publishing stale result |
+| 26 | DB commits job, API loses response | Idempotent retry creates no extra job |
+| 27 | DB transaction rolls back before outbox commit | No half-committed job/outbox |
+| 28 | Relay crashes after publish, before ack | Consumer handles duplicate safely |
+| 29 | Staging file written then worker crashes | File stays private; cleaned up or resumed safely |
+| 30 | Cron job runs with superadmin token | Design fails; use service principal/scoped permission |
+| 31 | Worker inside VPC receives `runAs=admin` job | Never auto-grants admin based on internal network |
+| 32 | Batch export `[R17,R99]` where An only has R17 | Never exports R99; follows defined all-or-nothing or partial semantics |
 
-**Các mức kiểm thử cần có:**
+**Required test levels:**
 
-1. **Unit PDP:** kiểm tra role, principal, tenant, resource, ACL, MFA, TTL, function allowlist, thiếu facts và sai kiểu.
-2. **API integration:** gửi body giả `functionName`/`actorId`, đổi report ID, thử role thấp; assert **không có job record/outbox** trái phép.
-3. **Worker integration:** queue message chỉ chứa jobId, DB record đúng/sai, service token sai, trạng thái cancelled/completed; assert **không đọc dữ liệu** khi bị từ chối.
-4. **Concurrency/failure injection:** claim trùng, crash trước/sau commit, lost acknowledgement, lease expiry, retry; kiểm tra outcome và artifact.
-5. **Revocation test:** thu hồi membership, ACL, khóa account, đổi report version giữa enqueue/execute; xác minh đúng hợp đồng hiệu lực.
-6. **Đường vào khác:** REST, GraphQL, gRPC, cron, webhook, admin console và queue đều không có đường bỏ qua PEP của function.
-7. **Download/status test:** user biết `jobId` của người khác vẫn không xem status nhạy cảm hoặc tải artifact được.
+1. **PDP unit:** test role, principal, tenant, resource, ACL, MFA, TTL, function allowlist, missing facts, and wrong types.
+2. **API integration:** send forged `functionName`/`actorId` bodies, swap report IDs, try lower roles; assert **zero unauthorized job records/outboxes**.
+3. **Worker integration:** queue messages with only `jobId`, valid/invalid DB records, wrong service tokens, cancelled/completed states; assert **no data read** when denied.
+4. **Concurrency/failure injection:** duplicate claims, crashes pre/post commit, lost acks, lease expiry, retries; verify outcomes and artifacts.
+5. **Revocation tests:** revoke memberships, ACLs, lock accounts, change report versions between enqueue/execute; verify exact effective-time contract.
+6. **Alternate entry points:** REST, GraphQL, gRPC, crons, webhooks, admin consoles, and queues have zero PEP bypasses.
+7. **Download/status tests:** another user knowing `jobId` still cannot view sensitive status or download artifacts.
 
-Đừng chỉ assert `HTTP 202` hoặc “queue nhận message”. Hãy kiểm tra **job record, audit của cả hai giai đoạn, lease, resource ID được đọc, file kết quả, số lần side effect và ranh giới tenant** sau khi thao tác chạy hoặc bị từ chối.
+Never assert merely `HTTP 202` or "queue received message." Inspect **job records, audits from both phases, leases, read resource IDs, output files, side-effect counts, and tenant boundaries** after execution or denial.
 
-## 19. Bài tập tình huống
+## 19. Case study exercise
 
-Hệ thống xử lý nền có hai tenant North và South. Lan là `report_editor` ở North, sở hữu báo cáo R1; Bình chỉ có `report_viewer` tại North; Hòa là admin South. Worker export chạy bằng service identity có quyền kỹ thuật đọc storage của cả hai tenant. Policy yêu cầu requester còn có quyền tại thời điểm execute.
+A background-processing system has two tenants, North and South. Lan is `report_editor` in North and owns report R1; Binh is only `report_viewer` in North; Hoa is South admin. The export worker runs under a service identity with technical rights to read storage across both tenants. Policy requires the requester to still hold permissions at execution time.
 
-Hãy trả lời:
+Answer the following:
 
-1. Bình gọi `POST /reports/R1/exports` dù UI đã ẩn nút export. Chỉ có kiểm tra đăng nhập ở API có đủ không?
-2. Lan được enqueue J1 để export R1, sau đó admin thu hồi role editor của Lan trước khi worker chạy.
-3. Một message ghi `requestedBy=Hoa`, `tenantId=South`, `reportId=R99`, nhưng job record J1 gắn Lan/North/R1.
-4. Worker có service credential đọc mọi storage, vậy có thể bỏ qua ACL của requester không?
-5. Hai worker cùng nhận J1 do queue redelivery, đồng thời export dữ liệu.
-6. Một scheduled function cập nhật trạng thái invoice không có requester người dùng. Có nên tự đặt `requestedBy=superadmin`?
-7. Client đoán được `jobId=J1`. Có được dùng ID đó để tải báo cáo đã xuất không?
-8. Quy trình export thất bại sau khi lưu file vào staging nhưng trước khi cập nhật job thành completed.
+1. Binh calls `POST /reports/R1/exports` even though the UI hid the export button. Is login verification on the API enough?
+2. Lan enqueues J1 to export R1, then an admin revokes Lan's editor role before the worker runs.
+3. A message states `requestedBy=Hoa`, `tenantId=South`, `reportId=R99`, while job record J1 binds to Lan/North/R1.
+4. The worker has service credentials to read all storage; can it skip the requester's ACL?
+5. Two workers pick up J1 due to queue redelivery and export simultaneously.
+6. A scheduled function updates invoice statuses with no human requester. Should it set `requestedBy=superadmin`?
+7. A client guesses `jobId=J1`. May they use that ID to download the exported report?
+8. The export process fails after writing the staging file but before marking the job completed.
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Kết luận | Lý do |
+| Question | Conclusion | Reason |
 | --- | --- | --- |
-| 1 | **Không đủ**; `DENY` cho viewer và không tạo job | Authentication khác function-level authorization |
-| 2 | Worker không được export nếu role đã revoke có hiệu lực | Cần revalidation tại execute theo policy |
-| 3 | Không dùng các trường tự khai của message; chỉ xử lý binding J1 | Job record server là nguồn có thẩm quyền, chống confused deputy |
-| 4 | **Không** | Quyền workload và quyền của người yêu cầu là hai điều kiện khác nhau |
-| 5 | Chỉ một worker được claim lease hợp lệ; dedupe output | Retry/concurrency không được nhân đôi side effect |
-| 6 | **Không**; dùng principal service được cấp `invoice:reconcile` | Không giả mạo user/admin và không mở quyền vô hạn |
-| 7 | **Không mặc nhiên**; kiểm tra `job:read-result` và owner/tenant, URL ký nếu dùng | Job ID không phải capability được ủy quyền |
-| 8 | Giữ file private, cleanup/retry theo lease; không publish artifact khi chưa completed | Phải quản lý trạng thái và side effect qua crash |
+| 1 | **Insufficient**; `DENY` viewer and create no job | Authentication differs from function-level authorization |
+| 2 | Worker must not export once role revocation takes effect | Execution-time revalidation required per policy |
+| 3 | Ignore self-asserted message fields; process only J1 bindings | Server job record is authoritative; prevents confused deputy |
+| 4 | **No** | Workload permission and requester permission are distinct requirements |
+| 5 | Only one worker acquires a valid lease; dedupe output | Retries/concurrency must never duplicate side effects |
+| 6 | **No**; use a service principal granted `invoice:reconcile` | Never spoof user/admin or open unrestricted rights |
+| 7 | **Not by default**; verify `job:read-result`, owner/tenant, and signed URLs | Job ID is not an authorized capability |
+| 8 | Keep file private, clean up/retry per lease; never publish until completed | Must manage state and side effects across crashes |
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**Background function vẫn là một chức năng phải được phân quyền.** Không có HTTP route trực tiếp hoặc chạy trong VPC/queue không làm hàm được phép tự động. Cần **PEP/PDP tại lúc enqueue và lúc execute** theo hợp đồng hiệu lực, phân biệt **requester** với **service principal**, xác định action/function bằng allowlist phía server, nạp job record đáng tin và áp **RBAC, ABAC, quyền cấp đối tượng, tenant và context**. Worker không được mượn quyền hệ thống để vượt quyền requester, tin `functionName`/`tenantId`/`actorId` tự khai hay dùng `PERMIT` cũ vô hạn. Thiết kế đầy đủ cần deny by default, revalidation sau thu hồi, idempotency, outbox, lease/fencing, audit và kiểm thử cả chức năng lẫn đối tượng ở mọi đường thực thi.
+**Background functions are still functions requiring authorization.** Having no direct HTTP route or running inside a VPC/queue never makes a function automatically permitted. You need **PEP/PDP checks at both enqueue and execute** per your effective-time contract, separating the **requester** from the **service principal**, specifying actions/functions via a server-side allowlist, loading trusted job records, and enforcing **RBAC, ABAC, object-level permissions, tenant isolation, and context**. Workers must never borrow system privileges to exceed requester rights, trust self-asserted `functionName`/`tenantId`/`actorId`, or reuse stale `PERMIT`s indefinitely. A complete design requires deny by default, post-revocation revalidation, idempotency, outboxes, leases/fencing, auditing, and testing both function-level and object-level rules across all execution paths.

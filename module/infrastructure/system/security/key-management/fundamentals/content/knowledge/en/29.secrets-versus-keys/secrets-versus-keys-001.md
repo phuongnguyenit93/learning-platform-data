@@ -1,135 +1,135 @@
-# Secret là gì
+# What Is a Secret?
 
-Trong hệ thống công nghệ thông tin, **secret** là thông tin cần được giữ bí mật vì người biết hoặc sử dụng được nó có thể truy cập tài nguyên, mạo danh một chủ thể, thực hiện thao tác được bảo vệ hoặc làm suy yếu một cơ chế an toàn. Secret có thể là mật khẩu, token truy cập, thông tin xác thực cơ sở dữ liệu, khóa API, khóa ký, khóa mã hóa hoặc bí mật dùng để xác minh webhook.
+In information technology systems, a **secret** is information that must be kept confidential because anyone who knows or can use it can access resources, impersonate a principal, perform a protected operation, or undermine a security mechanism. A secret can be a password, an access token, database credentials, an API key, a signing key, an encryption key, or a secret used to verify a webhook.
 
-Secret là một khái niệm rộng hơn **cryptographic key**. Khóa mật mã là một loại secret khi nó cần giữ bí mật, nhưng không phải secret nào cũng là khóa mật mã. Mật khẩu và access token có thể cấp quyền truy cập mà không trực tiếp tham gia phép toán mã hóa. Ngược lại, một public key hoặc chứng chỉ số thường được công khai và không phải secret, dù chúng vẫn cần được xác thực để tránh bị thay thế.
+Secret is a broader concept than **cryptographic key**. A cryptographic key is a type of secret when it needs to be kept confidential, but not every secret is a cryptographic key. Passwords and access tokens can grant access without directly participating in an encryption operation. Conversely, a public key or digital certificate is typically public and is not a secret, even though it still needs to be authenticated to prevent substitution.
 
-Quản lý secret vì vậy bao gồm việc nhận diện, phân loại, tạo hoặc cấp phát, lưu trữ, phân phối, sử dụng, xoay vòng, thu hồi và hủy. Mục tiêu là chỉ cho đúng thành phần sử dụng đúng secret trong đúng phạm vi và khoảng thời gian cần thiết.
+Secret management therefore encompasses identifying, classifying, generating or provisioning, storing, distributing, using, rotating, revoking, and destroying secrets. The goal is to allow only the right component to use the right secret within the right scope and for the required duration.
 
-## 1. Secret trong hệ thống là gì?
+## 1. What Is a Secret in a System?
 
-Một giá trị được xem là secret khi việc tiết lộ nó có thể làm mất một ranh giới bảo mật. Câu hỏi thực tế để nhận diện là: **Nếu người không được phép biết giá trị này, họ có thể làm gì?**
+A value is considered a secret when its disclosure can compromise a security boundary. The practical question for identifying one is: **If an unauthorized party learns this value, what can they do?**
 
-Ví dụ:
+For example:
 
-- Biết mật khẩu cơ sở dữ liệu có thể cho phép đăng nhập trực tiếp vào database.
-- Biết bearer access token có thể cho phép gọi API dưới danh tính của người hoặc dịch vụ được cấp token.
-- Biết private key ký số có thể cho phép tạo chữ ký giả mạo chủ thể sở hữu khóa.
-- Biết khóa AES có thể cho phép giải mã dữ liệu đã được bảo vệ bằng khóa đó.
-- Biết webhook signing secret có thể cho phép tạo thông điệp giả mạo từ hệ thống gửi webhook.
-- Biết refresh token có thể cho phép lấy access token mới trong thời gian token còn hiệu lực.
+- Knowing a database password may allow direct login to the database.
+- Knowing a bearer access token may allow calling APIs under the identity of the user or service to which the token was issued.
+- Knowing a signing private key may allow forging signatures to impersonate the key owner.
+- Knowing an AES key may allow decrypting data protected by that key.
+- Knowing a webhook signing secret may allow forging messages from the webhook-sending system.
+- Knowing a refresh token may allow obtaining new access tokens while the token remains valid.
 
-Secret có thể nằm trong tệp cấu hình, biến môi trường, cơ sở dữ liệu, pipeline CI/CD, container image, log, bản sao lưu hoặc bộ nhớ tiến trình. Vị trí lưu không làm thay đổi bản chất của secret; một giá trị vẫn nhạy cảm dù nó xuất hiện trong file YAML, manifest triển khai hay một biến trong mã nguồn.
+Secrets can reside in configuration files, environment variables, databases, CI/CD pipelines, container images, logs, backups, or process memory. Storage location does not change the nature of a secret; a value remains sensitive whether it appears in a YAML file, a deployment manifest, or a variable in source code.
 
-Không phải mọi dữ liệu nhạy cảm đều là secret. Thông tin cá nhân, dữ liệu tài chính hoặc hồ sơ khách hàng cần được bảo vệ theo chính sách dữ liệu, nhưng việc biết một trường dữ liệu không nhất thiết cấp quyền truy cập hay khả năng giả mạo. Secret là nhóm thông tin có vai trò trực tiếp trong việc duy trì quyền truy cập hoặc một thuộc tính bảo mật.
+Not all sensitive data is a secret. Personal information, financial data, or customer records must be protected under data policies, but knowing a data field does not necessarily grant access or the ability to forge identity. Secrets are the subset of information that plays a direct role in maintaining access or a security property.
 
-## 2. Các nhóm secret thường gặp
+## 2. Common Categories of Secrets
 
-| Nhóm | Ví dụ | Rủi ro khi bị lộ |
+| Category | Examples | Risk If Exposed |
 |---|---|---|
-| Mật khẩu | Mật khẩu database, tài khoản quản trị, mật khẩu dịch vụ | Đăng nhập trái phép |
-| Token | OAuth access token, refresh token, bearer token | Gọi API dưới quyền của chủ thể được cấp token |
-| API credential | API key có quyền truy cập, client secret | Mạo danh ứng dụng hoặc vượt giới hạn dịch vụ |
-| Khóa mật mã bí mật | AES key, HMAC key, private key | Giải mã, giả mạo chữ ký hoặc tạo MAC hợp lệ |
-| Bí mật giao thức | Webhook signing secret, shared secret | Giả mạo thông điệp hoặc bên gửi |
-| Thông tin xác thực kết nối | Username/password, connection credential, private key SSH | Truy cập database, máy chủ hoặc dịch vụ khác |
-| Bí mật nền tảng | Cloud access key, deployment token, CI/CD credential | Chiếm quyền tài nguyên hoặc pipeline |
+| Passwords | Database passwords, administrative accounts, service passwords | Unauthorized login |
+| Tokens | OAuth access tokens, refresh tokens, bearer tokens | Calling APIs with the privileges of the token-holding principal |
+| API credentials | Privileged API keys, client secrets | Impersonating an application or bypassing service limits |
+| Secret cryptographic keys | AES keys, HMAC keys, private keys | Decryption, signature forgery, or generating valid MACs |
+| Protocol secrets | Webhook signing secrets, shared secrets | Forging messages or impersonating the sender |
+| Connection credentials | Username/password, connection credentials, SSH private keys | Accessing databases, servers, or other services |
+| Platform secrets | Cloud access keys, deployment tokens, CI/CD credentials | Taking over resources or pipelines |
 
-Một số tên gọi dễ gây nhầm lẫn. API key có thể chỉ là định danh công khai trong một số thiết kế, nhưng nếu hệ thống dùng nó như bearer credential để cấp quyền thì phải bảo vệ như secret. Client ID thường là định danh và có thể công khai; client secret mới là thông tin xác thực cần giữ bí mật. Cần đánh giá quyền thực tế mà giá trị mang lại thay vì chỉ dựa vào tên trường.
+Some names can be misleading. An API key may serve only as a public identifier in certain designs, but if the system uses it as a bearer credential to grant access, it must be protected as a secret. A client ID is typically an identifier and can be public; a client secret is the credential that must be kept confidential. You should evaluate the actual privileges a value confers rather than relying solely on field names.
 
-## 3. Secret và cryptographic key khác nhau thế nào?
+## 3. How Do Secrets and Cryptographic Keys Differ?
 
-**Secret** mô tả yêu cầu bảo mật của một giá trị: nó phải được giữ bí mật. **Cryptographic key** mô tả vai trò toán học của vật liệu được thuật toán mật mã sử dụng.
+**Secret** describes the security requirement of a value: it must be kept confidential. **Cryptographic key** describes the mathematical role of the material used by a cryptographic algorithm.
 
-| Tiêu chí | Secret nói chung | Cryptographic key |
+| Criterion | Secrets in General | Cryptographic Keys |
 |---|---|---|
-| Bản chất | Thông tin bí mật có thể cấp quyền hoặc khả năng xác thực | Vật liệu khóa có cấu trúc và mục đích theo thuật toán |
-| Ví dụ | Password, API token, database credential, webhook secret | AES key, HMAC key, RSA private key, EC private key |
-| Cách sử dụng | Xác thực, cấp quyền, kết nối, ký yêu cầu hoặc cấu hình dịch vụ | Mã hóa, giải mã, ký, xác minh, MAC hoặc thỏa thuận khóa |
-| Sinh giá trị | Có thể do hệ thống cấp, người dùng đặt hoặc dịch vụ phát hành | Nên sinh bằng bộ sinh khóa mật mã hoặc KMS/HSM |
-| Lưu trữ | Secret manager, vault, kho cấu hình được bảo vệ | KeyStore, KMS, HSM hoặc provider quản lý khóa |
-| Vòng đời | Cấp phát, phân phối, xoay vòng, thu hồi, hủy | Tương tự, nhưng còn gắn với thuật toán, key usage, tham số và dữ liệu phụ thuộc |
+| Nature | Confidential information that can grant privileges or authentication capability | Key material with structure and purpose defined by an algorithm |
+| Examples | Passwords, API tokens, database credentials, webhook secrets | AES keys, HMAC keys, RSA private keys, EC private keys |
+| Usage | Authentication, authorization, connection, request signing, or service configuration | Encryption, decryption, signing, verification, MAC, or key agreement |
+| Generation | Can be system-issued, user-set, or service-issued | Should be generated by a cryptographic key generator or KMS/HSM |
+| Storage | Secret manager, vault, protected configuration store | KeyStore, KMS, HSM, or key management provider |
+| Lifecycle | Provisioning, distribution, rotation, revocation, destruction | Similar, but also tied to algorithms, key usage, parameters, and dependent data |
 
-Một cryptographic key bí mật thường đồng thời là secret. Tuy nhiên, public key không cần giữ bí mật. Chứng chỉ X.509 thường chứa public key và thông tin danh tính; bản thân chứng chỉ có thể được công bố. Private key tương ứng mới là vật liệu phải bảo vệ. IV, nonce và salt cũng thường được lưu công khai, dù phải tuân thủ quy tắc tạo và sử dụng riêng của từng thuật toán.
+A secret cryptographic key is usually also a secret. However, a public key does not need to be kept confidential. An X.509 certificate typically contains a public key and identity information; the certificate itself can be published. The corresponding private key is the material that must be protected. IVs, nonces, and salts are also commonly stored publicly, although they must adhere to the generation and usage rules of each algorithm.
 
-Vì vậy, không nên gom tất cả dữ liệu nhạy cảm vào một khái niệm “key”. Mỗi loại cần cơ chế phù hợp: mật khẩu cần password hashing, token cần kiểm soát thời hạn và quyền, private key cần kiểm soát thao tác mật mã, còn chứng chỉ cần xác minh chuỗi tin cậy và trạng thái.
+Therefore, you should not lump all sensitive data into a single concept of "key". Each type requires an appropriate mechanism: passwords require password hashing, tokens require expiration and privilege controls, private keys require controls on cryptographic operations, and certificates require verification of trust chains and status.
 
-## 4. Secret, credential và định danh
+## 4. Secrets, Credentials, and Identities
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng không đồng nghĩa:
+These three concepts often appear together but are not synonymous:
 
-- **Identity:** chủ thể được nhận diện, ví dụ một người dùng, service account, workload hoặc ứng dụng.
-- **Credential:** bằng chứng được dùng để chứng minh hoặc thiết lập danh tính, ví dụ password, certificate, token hoặc khóa riêng.
-- **Secret:** phần thông tin cần được giữ bí mật để credential hoặc một thao tác được bảo vệ hoạt động an toàn.
+- **Identity:** the identified principal, such as a user, service account, workload, or application.
+- **Credential:** evidence used to prove or establish an identity, such as a password, certificate, token, or private key.
+- **Secret:** the piece of information that must be kept confidential so that a credential or protected operation functions securely.
 
-Ví dụ, một dịch vụ có thể có identity là orders-service. Nó dùng client ID để nhận diện ứng dụng và client secret để chứng minh quyền sở hữu credential khi lấy token. Sau khi xác thực, dịch vụ nhận access token có phạm vi quyền và thời hạn cụ thể. Client secret và access token đều là secret, nhưng có vòng đời và quyền khác nhau.
+For example, a service may have the identity `orders-service`. It uses a client ID to identify the application and a client secret to prove credential ownership when obtaining a token. After authentication, the service receives an access token with a specific scope and lifetime. Both the client secret and the access token are secrets, but they have different lifecycles and privileges.
 
-Một certificate có thể là credential nhưng không phải toàn bộ certificate đều bí mật. Chứng chỉ thường được gửi cho đối tác; private key dùng để chứng minh quyền sở hữu chứng chỉ mới phải được bảo vệ. Khi đánh giá một credential, hãy xác định phần nào công khai, phần nào bí mật, ai có thể sử dụng và quyền mà nó cấp.
+A certificate can be a credential, but not the entire certificate is secret. Certificates are commonly sent to peers; the private key used to prove ownership of the certificate is what must be protected. When evaluating a credential, determine which part is public, which part is secret, who can use it, and what privileges it grants.
 
-## 5. Phân loại theo quyền và mức độ ảnh hưởng
+## 5. Classification by Privilege and Impact Level
 
-Không phải secret nào cũng có mức rủi ro như nhau. Có thể phân loại theo quyền mà secret cấp và phạm vi hệ thống bị ảnh hưởng nếu secret bị lộ.
+Not every secret carries the same level of risk. They can be classified by the privileges a secret grants and the scope of systems affected if the secret is exposed.
 
-| Mức ảnh hưởng | Ví dụ | Kiểm soát phù hợp |
+| Impact Level | Examples | Appropriate Controls |
 |---|---|---|
-| Thấp, phạm vi hẹp | Token chỉ đọc một tài nguyên thử nghiệm | Thời hạn ngắn, quyền tối thiểu, giới hạn môi trường |
-| Trung bình | Credential của một dịch vụ nội bộ | Secret manager, giới hạn workload, audit và rotation |
-| Cao | Cloud credential có quyền triển khai hoặc quản trị | Quyền hẹp, cấp phát ngắn hạn, MFA/approval theo chính sách, giám sát |
-| Rất cao | Root key, private signing key cấp tổ chức, khóa mã hóa dữ liệu trọng yếu | HSM/KMS, kiểm soát nhiều lớp, phân tách nhiệm vụ, audit chuyên biệt và quy trình khôi phục |
+| Low, narrow scope | Read-only token for a test resource | Short lifetime, least privilege, environment isolation |
+| Medium | Credential for an internal service | Secret manager, workload restriction, audit, and rotation |
+| High | Cloud credential with deployment or administrative privileges | Narrow permissions, short-lived issuance, policy-based MFA/approval, monitoring |
+| Very high | Root keys, organization-level private signing keys, encryption keys for critical data | HSM/KMS, multi-layered controls, separation of duties, dedicated audit, and recovery procedures |
 
-Phân loại phải xét cả quyền trực tiếp và khả năng leo thang. Một token chỉ đọc có thể vẫn nguy hiểm nếu dữ liệu nó đọc chứa credential khác. Một secret có thời hạn dài hoặc được dùng ở nhiều môi trường cũng có thể có blast radius lớn hơn giá trị quyền ghi trên tài liệu.
+Classification must consider both direct privileges and escalation potential. A read-only token can still be dangerous if the data it reads contains other credentials. A long-lived secret or one shared across multiple environments can also have a larger blast radius than the privileges stated on paper.
 
-Mỗi secret nên có chủ sở hữu, mục đích, hệ thống sử dụng, mức ảnh hưởng, thời hạn hoặc điều kiện xoay vòng và quy trình xử lý khi bị lộ.
+Each secret should have an owner, purpose, consuming systems, impact level, expiration or rotation conditions, and an incident response procedure upon exposure.
 
-## 6. Secret management và key management
+## 6. Secret Management and Key Management
 
-**Secret management** quản lý nhiều loại bí mật của ứng dụng và hạ tầng, ví dụ password, token, API credential, certificate material và một số khóa. **Key management** tập trung vào vòng đời vật liệu khóa mật mã, gồm sinh khóa, thuật toán, mục đích sử dụng, lưu trữ, phân phối, xoay vòng, thu hồi, sao lưu và hủy.
+**Secret management** manages various types of application and infrastructure secrets, such as passwords, tokens, API credentials, certificate material, and certain keys. **Key management** focuses on the lifecycle of cryptographic key material, including key generation, algorithms, intended usage, storage, distribution, rotation, revocation, backup, and destruction.
 
-Hai lĩnh vực giao nhau ở chỗ private key hoặc symmetric key thường cũng là secret. Tuy vậy, key management có thêm các yêu cầu riêng như:
+The two domains overlap because private keys or symmetric keys are typically also secrets. However, key management imposes additional specific requirements such as:
 
-- Thuật toán và độ dài khóa được phép.
-- Key usage và giới hạn mục đích.
-- Sinh khóa bằng nguồn ngẫu nhiên mật mã.
-- Không xuất khóa khi có thể giữ khóa trong HSM.
-- Quan hệ giữa khóa và dữ liệu đã mã hóa hoặc chữ ký đã tạo.
-- Khả năng khôi phục, chuyển đổi và hủy khóa mà không làm mất dữ liệu cần thiết.
+- Permitted algorithms and key lengths.
+- Key usage and purpose restrictions.
+- Key generation using cryptographic randomness sources.
+- Non-exportability when keys can be kept inside an HSM.
+- Relationships between keys and encrypted data or generated signatures.
+- Ability to recover, transition, and destroy keys without losing required data.
 
-Một secret manager có thể lưu chuỗi credential và cung cấp cơ chế truy cập có kiểm soát. KMS thường cung cấp quản lý khóa và thao tác mật mã qua API. HSM là ranh giới phần cứng bảo vệ khóa và thực hiện thao tác mật mã bên trong thiết bị. Một nền tảng có thể tích hợp cả ba, nhưng chức năng và bảo đảm của chúng không giống nhau.
+A secret manager can store credential strings and provide controlled access mechanisms. A KMS typically provides key management and cryptographic operations via API. An HSM is a hardware boundary that protects keys and performs cryptographic operations inside the device. A platform may integrate all three, but their functions and guarantees are not identical.
 
-## 7. Vòng đời quản lý secret
+## 7. Secret Management Lifecycle
 
-Một quy trình quản lý secret thường gồm các giai đoạn sau:
+A secret management process typically consists of the following stages:
 
-1. **Khám phá và phân loại:** tìm secret trong ứng dụng, cấu hình, pipeline, kho mã nguồn và môi trường chạy. Gắn chủ sở hữu, mục đích, phạm vi và mức ảnh hưởng.
-2. **Tạo hoặc cấp phát:** sinh secret bằng nguồn phù hợp hoặc nhận credential từ nhà cung cấp. Ưu tiên credential ngẫu nhiên và có thể thu hồi; tránh giá trị cố định dùng chung.
-3. **Lưu trữ:** đặt secret trong secret manager, vault hoặc vùng lưu trữ được bảo vệ. Không commit vào Git, đóng gói vào image hoặc ghi vào log.
-4. **Phân phối:** cấp secret cho đúng workload thông qua cơ chế xác thực đáng tin cậy. Hạn chế việc truyền qua file tạm, command line hoặc kênh không bảo vệ.
-5. **Sử dụng:** chỉ đọc khi cần, giới hạn phạm vi và thời gian tồn tại trong bộ nhớ. Không hiển thị secret trong exception, trace hoặc telemetry.
-6. **Xoay vòng:** tạo hoặc yêu cầu credential mới, chuyển consumer sang giá trị mới, xác minh hoạt động rồi vô hiệu hóa giá trị cũ.
-7. **Thu hồi:** chặn ngay quyền sử dụng khi secret bị lộ, không còn cần thiết hoặc chủ thể không còn được phép truy cập.
-8. **Hủy:** xóa secret khỏi kho hoạt động và xử lý bản sao, cache, snapshot, backup hoặc hệ thống phụ thuộc theo chính sách lưu giữ.
+1. **Discovery and classification:** locate secrets in applications, configurations, pipelines, source repositories, and runtime environments. Assign owner, purpose, scope, and impact level.
+2. **Generation or provisioning:** generate secrets using an appropriate source or obtain credentials from a provider. Prefer random, revocable credentials; avoid shared hardcoded values.
+3. **Storage:** place secrets in a secret manager, vault, or protected storage. Do not commit to Git, package into images, or write to logs.
+4. **Distribution:** deliver secrets to the right workloads through a trusted authentication mechanism. Limit passing via temporary files, command lines, or unprotected channels.
+5. **Usage:** read only when needed, limiting scope and lifetime in memory. Do not expose secrets in exceptions, traces, or telemetry.
+6. **Rotation:** create or request new credentials, transition consumers to the new value, verify operation, and invalidate the old value.
+7. **Revocation:** immediately block usage when a secret is exposed, no longer needed, or the principal is no longer authorized.
+8. **Destruction:** remove secrets from active stores and handle copies, caches, snapshots, backups, or dependent systems according to retention policies.
 
-Xoay vòng không chỉ là thay giá trị trong secret manager. Consumer có thể cache secret, giữ kết nối cũ hoặc chạy trên nhiều instance. Cần một kế hoạch chuyển đổi có thể quan sát được: phát hành giá trị mới, cho phép giai đoạn chuyển tiếp nếu phù hợp, xác nhận consumer đã cập nhật rồi thu hồi giá trị cũ.
+Rotation is not merely replacing a value in a secret manager. Consumers may cache secrets, hold existing connections, or run across multiple instances. An observable transition plan is needed: issue the new value, allow a grace period if appropriate, confirm consumers have updated, and then revoke the old value.
 
-## 8. Lưu trữ secret an toàn
+## 8. Secure Secret Storage
 
-Secret cần được lưu trong hệ thống có kiểm soát truy cập, mã hóa khi lưu và khi truyền, audit và khả năng xoay vòng. Một số lựa chọn phổ biến:
+Secrets should be stored in a system with access control, encryption at rest and in transit, auditing, and rotation capabilities. Common options include:
 
-- **Secret manager hoặc vault:** lưu credential, token, chuỗi kết nối và secret cấu hình; thường hỗ trợ policy, version, audit và tích hợp workload identity.
-- **KeyStore:** lưu khóa và chứng chỉ theo API Java; hỗ trợ các loại entry khác nhau tùy provider.
-- **KMS:** quản lý khóa và thực hiện thao tác mã hóa, giải mã, ký hoặc MAC theo dịch vụ được cung cấp.
-- **HSM:** bảo vệ khóa trong phần cứng, hỗ trợ kiểm soát thao tác và hạn chế xuất vật liệu khóa.
-- **Secret injection của nền tảng:** đưa secret vào workload khi chạy, với quyền truy cập và vòng đời do nền tảng quản lý.
+- **Secret manager or vault:** stores credentials, tokens, connection strings, and configuration secrets; typically supports policies, versioning, auditing, and workload identity integration.
+- **KeyStore:** stores keys and certificates via Java APIs; supports different entry types depending on the provider.
+- **KMS:** manages keys and performs encryption, decryption, signing, or MAC operations as a service.
+- **HSM:** protects keys in hardware, supports operation controls, and restricts export of key material.
+- **Platform secret injection:** injects secrets into workloads at runtime, with access rights and lifecycle managed by the platform.
 
-Các lựa chọn này không thay thế hoàn toàn nhau. Secret manager phù hợp với nhiều loại secret dạng dữ liệu; KMS cung cấp thao tác và quản lý khóa mật mã; HSM tăng cường bảo vệ khóa bằng ranh giới phần cứng. Khi thiết kế, hãy xác định liệu ứng dụng cần đọc giá trị secret hay chỉ cần yêu cầu dịch vụ thực hiện thao tác bằng khóa mà không nhận khóa thô.
+These options do not completely replace one another. A secret manager is suited for various data-form secrets; a KMS provides management and cryptographic operations; an HSM strengthens key protection with a hardware boundary. When designing, determine whether the application needs to read the secret value or only needs to request a service to perform an operation using the key without receiving the raw key.
 
-Không lưu secret trong mã nguồn, Docker image, file cấu hình được commit hoặc tham số dòng lệnh dễ bị ghi lại. Biến môi trường có thể hữu ích cho một số môi trường triển khai nhưng không phải kho bí mật hoàn hảo: giá trị có thể xuất hiện trong dump tiến trình, công cụ chẩn đoán hoặc cấu hình vận hành. Cần đánh giá đường truyền secret tới tiến trình và quyền của người có thể quan sát môi trường.
+Do not store secrets in source code, Docker images, committed configuration files, or command-line arguments that can easily be logged. Environment variables can be useful in certain deployment environments but are not an ideal secret vault: values can appear in process dumps, diagnostic tools, or operational configurations. Evaluate the delivery path of secrets to processes and who has privileges to observe the environment.
 
-## 9. Sử dụng secret trong ứng dụng Java
+## 9. Using Secrets in Java Applications
 
-Ứng dụng Java nên lấy secret từ một abstraction hoặc integration đã được cấu hình với secret manager của nền tảng. Không đặt credential thật trong source code hoặc tệp properties được quản lý cùng mã nguồn.
+Java applications should retrieve secrets from an abstraction or integration configured with the platform's secret manager. Do not place real credentials in source code or properties files managed alongside source code.
 
-Ví dụ sau minh họa một giao diện trừu tượng để lấy mật khẩu dưới dạng mảng ký tự. Phần triển khai SecretProvider sẽ kết nối với secret manager hoặc cơ chế cấp phát của môi trường:
+The following example illustrates an abstract interface for retrieving a password as a character array. The `SecretProvider` implementation connects to the environment's secret manager or provisioning mechanism:
 
 ~~~java
 import java.util.Arrays;
@@ -146,7 +146,7 @@ public final class DatabaseCredentialUse {
         char[] password = secrets.readSecret("prod/orders/database-password");
 
         try {
-            // Truyền credential tới thành phần kết nối được kiểm soát.
+            // Pass the credential to the controlled connection component.
             openDatabaseConnection(password);
         } finally {
             Arrays.fill(password, (char) 0);
@@ -154,70 +154,70 @@ public final class DatabaseCredentialUse {
     }
 
     private static void openDatabaseConnection(char[] password) {
-        // Phần tích hợp JDBC/connection pool phụ thuộc thư viện triển khai.
-        // Không ghi password vào log hoặc exception.
+        // JDBC/connection pool integration depends on the implementation library.
+        // Do not write the password to logs or exceptions.
     }
 }
 ~~~
 
-Đây là ví dụ về ranh giới tích hợp, không phải một triển khai secret manager cụ thể. Nếu thư viện JDBC hoặc connection pool chỉ nhận password dưới dạng String, việc chuyển char[] thành String tạo ra một đối tượng bất biến mà ứng dụng không thể chủ động xóa nội dung. Khi đó, hãy giới hạn phạm vi và thời gian sống của String, không log cấu hình kết nối và dùng cơ chế credential provider của nền tảng nếu có.
+This is an example of an integration boundary, not a specific secret manager implementation. If a JDBC library or connection pool only accepts passwords as a `String`, converting `char[]` to `String` creates an immutable object whose contents the application cannot actively zero out. In such cases, limit the scope and lifetime of the `String`, do not log connection configurations, and use the platform's credential provider mechanism if available.
 
-Với khóa mật mã, nên nhận đối tượng Key hoặc tham chiếu khóa do provider cung cấp thay vì lấy byte khóa thô. Ví dụ, một SecretKey có thể được lấy từ KeyStore bằng SecretKeyEntry rồi truyền trực tiếp cho Mac hoặc Cipher. Với HSM/KMS, ứng dụng có thể yêu cầu thao tác bằng key ID mà không cần xuất khóa.
+For cryptographic keys, obtain a `Key` object or key reference provided by the provider rather than retrieving raw key bytes. For example, a `SecretKey` can be retrieved from a `KeyStore` using `SecretKeyEntry` and passed directly to `Mac` or `Cipher`. With an HSM/KMS, the application can request operations by key ID without exporting the key.
 
-## 10. Quyền truy cập và nguyên tắc least privilege
+## 10. Access Privileges and the Principle of Least Privilege
 
-Secret chỉ nên được cấp cho workload hoặc người dùng thực sự cần nó. Các nguyên tắc chính:
+Secrets should only be granted to workloads or users that genuinely need them. Core principles:
 
-- **Least privilege:** chỉ cấp quyền tối thiểu, ví dụ chỉ đọc một secret cụ thể thay vì quyền đọc toàn bộ vault.
-- **Workload identity:** ưu tiên xác thực workload bằng danh tính nền tảng hoặc cơ chế ngắn hạn thay vì credential tĩnh dùng chung.
-- **Tách môi trường:** không dùng chung secret giữa development, staging và production.
-- **Tách nhiệm vụ:** người phát hành secret, người phê duyệt quyền và workload sử dụng secret có thể là các vai trò khác nhau.
-- **Giới hạn thời gian:** dùng credential ngắn hạn hoặc dynamic secret khi hệ thống hỗ trợ.
-- **Audit:** ghi lại ai hoặc workload nào đã truy cập secret, thời điểm, mục đích và kết quả; không ghi giá trị secret.
+- **Least privilege:** grant only minimal permissions, such as reading a specific secret rather than reading the entire vault.
+- **Workload identity:** prefer authenticating workloads via platform identity or short-lived mechanisms over shared static credentials.
+- **Environment separation:** do not share secrets across development, staging, and production.
+- **Separation of duties:** the secret issuer, permission approver, and secret-consuming workload can be distinct roles.
+- **Time bounding:** use short-lived credentials or dynamic secrets when supported by the system.
+- **Auditing:** record which user or workload accessed a secret, when, for what purpose, and the outcome; do not log the secret value.
 
-Không nên cấp quyền dựa trên việc một thành phần biết tên secret hoặc alias. Tên chỉ là định danh; quyền truy cập phải được quyết định bởi policy, danh tính và ngữ cảnh.
+Do not grant access merely because a component knows a secret name or alias. A name is only an identifier; access must be determined by policy, identity, and context.
 
-## 11. Phát hiện rò rỉ và xử lý sự cố
+## 11. Leak Detection and Incident Response
 
-Secret có thể bị lộ qua commit Git, log, ticket, ảnh chụp màn hình, artifact CI/CD, crash dump, bản sao lưu hoặc máy cá nhân của nhà phát triển. Quy trình xử lý cần có khả năng phản ứng nhanh:
+Secrets can be exposed via Git commits, logs, tickets, screenshots, CI/CD artifacts, crash dumps, backups, or developer workstations. Response procedures must enable rapid action:
 
-1. Xác định secret nào bị lộ, chủ sở hữu, quyền, thời gian hiệu lực và các hệ thống phụ thuộc.
-2. Thu hồi hoặc vô hiệu hóa secret bị lộ. Nếu không thể thu hồi ngay, giảm quyền hoặc chặn đường truy cập.
-3. Phát hành secret mới và cập nhật các consumer.
-4. Kiểm tra log truy cập, hành vi bất thường và tài nguyên có thể đã bị truy cập.
-5. Xử lý bản sao bị lộ trong Git history, artifact, log hoặc backup theo quy trình; xóa file ở nhánh hiện tại không làm secret cũ mất hiệu lực.
-6. Đánh giá nguyên nhân và bổ sung secret scanning, policy hoặc kiểm soát phát hành để ngăn tái diễn.
+1. Identify which secret was exposed, its owner, privileges, validity period, and dependent systems.
+2. Revoke or invalidate the exposed secret. If immediate revocation is not possible, reduce privileges or block access paths.
+3. Issue a new secret and update consumers.
+4. Inspect access logs, anomalous behavior, and resources that may have been accessed.
+5. Handle exposed copies in Git history, artifacts, logs, or backups according to procedure; deleting a file in the current branch does not invalidate the old secret.
+6. Assess the root cause and add secret scanning, policies, or issuance controls to prevent recurrence.
 
-Nếu private key ký số bị lộ, có thể cần thu hồi chứng chỉ và đánh giá các chữ ký được tạo trong khoảng thời gian rủi ro. Nếu khóa mã hóa bị lộ, cần đánh giá dữ liệu đã được bảo vệ bằng khóa đó, khả năng giải mã bản sao lưu và nhu cầu mã hóa lại. Nếu token bị lộ, thu hồi token và các refresh token hoặc session liên quan theo chính sách nhà cung cấp.
+If a signing private key is exposed, it may be necessary to revoke the certificate and evaluate signatures generated during the exposure window. If an encryption key is exposed, assess data protected by that key, backup decryption capabilities, and re-encryption requirements. If a token is exposed, revoke the token and associated refresh tokens or sessions according to provider policy.
 
-Không nên chỉ xóa secret khỏi nơi phát hiện rồi tiếp tục sử dụng. Khi giá trị đã bị tiết lộ, cần coi nó là không còn đáng tin cậy và thực hiện rotation hoặc revocation phù hợp.
+Do not simply delete a secret from where it was discovered and continue using it. Once a value has been disclosed, treat it as untrusted and perform appropriate rotation or revocation.
 
-## 12. Lỗi thường gặp và cách phòng tránh
+## 12. Common Mistakes and How to Prevent Them
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Coi mọi secret là cryptographic key | Dùng sai cơ chế lưu trữ hoặc API | Phân loại theo bản chất và cách sử dụng |
-| Coi public key hoặc certificate là secret | Tạo quy trình phân phối không cần thiết hoặc hiểu sai rủi ro | Phân biệt dữ liệu công khai với private key và trust validation |
-| Commit credential vào Git | Secret có thể tồn tại lâu dài trong history và clone | Secret scanning, loại khỏi source và rotation ngay khi lộ |
-| Đưa secret vào image hoặc artifact | Mọi nơi lấy artifact đều có thể nhận được secret | Inject secret lúc runtime |
-| Dùng một credential ở nhiều môi trường | Rò rỉ một môi trường ảnh hưởng các môi trường khác | Tách secret theo môi trường và workload |
-| Cấp quyền đọc toàn bộ vault | Một workload bị chiếm có thể lấy nhiều secret khác | Policy theo secret, identity và mục đích |
-| Không xoay vòng hoặc thu hồi | Secret cũ tiếp tục có hiệu lực sau khi không còn an toàn | Lịch rotation, thời hạn và quy trình incident |
-| Ghi secret vào log hoặc exception | Hệ thống quan sát trở thành nơi rò rỉ | Redaction và kiểm soát telemetry |
-| Xem xóa file là thu hồi secret | Giá trị đã lộ vẫn có thể được sử dụng | Revoke/rotate ở hệ thống phát hành |
-| Dùng biến môi trường như kho bí mật tuyệt đối | Secret có thể lộ qua dump hoặc công cụ chẩn đoán | Đánh giá kênh injection và quyền quan sát tiến trình |
+| Treating every secret as a cryptographic key | Wrong storage mechanism or API used | Classify by nature and usage |
+| Treating a public key or certificate as a secret | Unnecessary distribution workflows or misunderstood risk | Distinguish public data from private keys and trust validation |
+| Committing credentials to Git | Secrets can persist long-term in history and clones | Secret scanning, removal from source, and immediate rotation upon exposure |
+| Embedding secrets in images or artifacts | Anywhere the artifact is pulled can receive the secret | Inject secrets at runtime |
+| Reusing one credential across multiple environments | Compromise in one environment affects others | Separate secrets per environment and workload |
+| Granting read access to the entire vault | A compromised workload can retrieve many other secrets | Policies per secret, identity, and purpose |
+| Not rotating or revoking | Old secrets remain valid after they are no longer secure | Rotation schedules, expiration, and incident procedures |
+| Writing secrets into logs or exceptions | Observability systems become leak vectors | Redaction and telemetry controls |
+| Treating file deletion as secret revocation | Exposed values can still be used | Revoke/rotate at the issuing system |
+| Treating environment variables as an absolute secret vault | Secrets can leak via dumps or diagnostic tools | Evaluate injection channels and process observation privileges |
 
-## 13. Nguyên tắc triển khai an toàn
+## 13. Secure Implementation Principles
 
-- Lập danh mục secret có chủ sở hữu, mục đích, mức ảnh hưởng, consumer và thời hạn.
-- Dùng secret manager hoặc dịch vụ nền tảng để lưu và phân phối credential; dùng KMS/HSM khi cần quản lý thao tác bằng khóa mật mã.
-- Tạo secret bằng nguồn ngẫu nhiên phù hợp hoặc yêu cầu nhà cung cấp cấp credential có thể thu hồi.
-- Ưu tiên workload identity và credential ngắn hạn thay cho secret tĩnh dùng chung.
-- Cấp quyền tối thiểu theo từng secret, dịch vụ và môi trường.
-- Không đưa secret vào source code, image, log, command line hoặc tài liệu chia sẻ.
-- Thiết kế rotation và revocation cùng với consumer, cache, bản sao lưu và dependency.
-- Dùng secret scanning, audit log, cảnh báo truy cập bất thường và quy trình ứng phó khi rò rỉ.
-- Phân biệt secret, credential, public key, certificate và cryptographic key để áp dụng đúng cơ chế bảo vệ.
-- Kiểm thử khôi phục và thay thế secret để bảo đảm rotation không làm gián đoạn dịch vụ.
+- Maintain a secret inventory with owner, purpose, impact level, consumers, and expiration.
+- Use a secret manager or platform service to store and distribute credentials; use KMS/HSM when managing operations with cryptographic keys.
+- Generate secrets using an appropriate randomness source or request revocable credentials from providers.
+- Prefer workload identities and short-lived credentials over shared static secrets.
+- Grant least privilege per secret, service, and environment.
+- Do not place secrets in source code, images, logs, command lines, or shared documents.
+- Design rotation and revocation alongside consumers, caches, backups, and dependencies.
+- Use secret scanning, audit logs, anomaly alerts, and leak response procedures.
+- Distinguish secrets, credentials, public keys, certificates, and cryptographic keys to apply appropriate protection mechanisms.
+- Test secret recovery and replacement to ensure rotation does not disrupt services.
 
-Secret là thông tin mà việc tiết lộ có thể làm mất quyền kiểm soát hoặc một bảo đảm an toàn của hệ thống. Cryptographic key là một loại vật liệu có vai trò chuyên biệt trong thuật toán mật mã; một số khóa phải giữ bí mật, trong khi public key có thể công khai. Khi phân loại đúng và quản lý secret theo danh tính, quyền, phạm vi cùng vòng đời, hệ thống giảm được nguy cơ lộ credential và hạn chế ảnh hưởng khi một secret bị xâm phạm.
+A secret is information whose disclosure can compromise access control or a security guarantee of a system. A cryptographic key is material with a specialized role in a cryptographic algorithm; some keys must be kept secret, whereas public keys can be public. By properly classifying and managing secrets according to identity, privileges, scope, and lifecycle, systems reduce the risk of credential exposure and limit the impact when a secret is compromised.

@@ -1,284 +1,284 @@
-# Key compromise và signature validity
+# Key compromise and signature validity
 
-## 1. Khi khóa ký bị lộ, chữ ký số còn hợp lệ không?
+## 1. When a signing key is leaked, is a digital signature still valid?
 
-**Key compromise (khóa bị xâm phạm)** là tình huống khả năng giữ bí mật hoặc kiểm soát một khóa mật mã không còn được bảo đảm. Đối với **chữ ký số**, điều đặc biệt nguy hiểm là **private signing key (khóa riêng dùng ký)** có thể bị đánh cắp, sao chép, suy ra hoặc bị sử dụng trái phép thông qua một dịch vụ ký. Khi đó, một đối tượng không được ủy quyền có thể tạo chữ ký trông giống chữ ký của chủ sở hữu hợp pháp.
+**Key compromise** is a situation in which the confidentiality or control of a cryptographic key is no longer assured. For **digital signatures**, what is especially dangerous is that the **private signing key** can be stolen, copied, derived, or illegitimately used through a signing service. When that happens, an unauthorized party can create signatures that look indistinguishable from those of the rightful owner.
 
-**Signature validity (tính hợp lệ của chữ ký)** cần được đánh giá ở **nhiều tầng**. Sau khi private key bị lộ, một chữ ký cũ vẫn có thể **xác minh đúng về mặt toán học**, nhưng điều đó **không tự chứng minh** chữ ký được tạo bởi chủ thể hợp pháp hoặc được tạo trước khi xảy ra xâm phạm. Việc có tiếp tục tin tưởng và chấp nhận chữ ký hay không còn phụ thuộc thời điểm, bằng chứng độc lập, trạng thái chứng chỉ/khóa, chính sách và mục đích sử dụng.
+**Signature validity** must be evaluated across **multiple layers**. After a private key leaks, an old signature may still **verify mathematically**, yet that **does not prove by itself** that the signature was created by the legitimate entity or before the compromise occurred. Whether to continue trusting and accepting a signature also depends on timing, independent evidence, certificate/key status, policy, and intended use.
 
-Ví dụ: hệ thống ký hợp đồng sử dụng private key `signing-v1`. Ngày 10/08, tổ chức phát hiện một tài khoản có quyền ký đã bị chiếm từ ngày 06/08. Khi dùng public key `verification-v1`, chữ ký của hợp đồng lập ngày 02/08 vẫn có thể trả về `Verify = true`. Nhưng một hợp đồng giả được kẻ tấn công ký ngày 08/08 cũng có thể trả về `Verify = true`. Bộ xác minh không thể chỉ nhìn hai kết quả này để khẳng định hợp đồng nào do chủ thể hợp pháp phát hành.
+Example: a contract-signing system uses private key `signing-v1`. On 10/08, the organization discovers an account with signing rights was compromised on 06/08. Using public key `verification-v1`, a contract signed on 02/08 may still return `Verify = true`. Yet a forged contract signed by the attacker on 08/08 may also return `Verify = true`. A verifier cannot look only at those two results to determine which contract was issued by the legitimate entity.
 
-Bài học thuộc chương **Chữ ký số** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Nội dung kết nối mật mã bất đối xứng, quản lý vòng đời khóa (tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi, hủy), KMS/HSM, kiểm soát truy cập, kiểm toán; đồng thời giải thích vai trò của mật mã đối xứng, MAC và envelope encryption trong việc bảo vệ hệ thống có chữ ký số.
+This lesson belongs to the **Digital signatures** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module. Its content connects asymmetric cryptography, key lifecycle management (generation, provisioning, storage, usage, rotation, revocation, destruction), KMS/HSM, access control, and auditing; while explaining the roles of symmetric cryptography, MACs, and envelope encryption in protecting digital signature systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **chữ ký hợp lệ về mặt mật mã** với **chữ ký được tin cậy/chấp nhận**.
-- Phân tích ảnh hưởng của private key bị xâm phạm đến chữ ký **trước, trong và sau** thời điểm nghi bị lộ.
-- Giải thích vai trò của **trusted timestamp**, chứng chỉ X.509, PKI, CRL/OCSP, key registry và bằng chứng lưu trữ dài hạn.
-- Thiết kế **key rotation, revocation, re-issuance** và quá trình ứng cứu khi nghi ngờ khóa ký bị lộ.
-- Áp dụng chính sách xác minh phù hợp với **JWT/JWS, tài liệu ký số, artifact phần mềm** và giao dịch nghiệp vụ.
-- Hiểu ví dụ Java phân tách bước **xác minh chữ ký Ed25519** và bước **đánh giá lòng tin**.
+- Distinguish a **cryptographically valid signature** from a **trusted/accepted signature**.
+- Analyze the impact of a compromised private key on signatures **before, during, and after** the suspected leak time.
+- Explain the roles of **trusted timestamps**, X.509 certificates, PKI, CRL/OCSP, key registries, and long-term archival evidence.
+- Design **key rotation, revocation, re-issuance**, and incident response workflows when a signing key is suspected compromised.
+- Apply verification policies suited for **JWT/JWS, digitally signed documents, software artifacts**, and business transactions.
+- Understand a Java example separating **Ed25519 signature verification** from **trust evaluation**.
 
-## 2. Ba lớp cần kiểm tra khi đánh giá một chữ ký
+## 2. Three layers to check when evaluating a signature
 
-Một kết quả `verify(signature) = true` là bước cần thiết nhưng thường chưa đủ để kết luận chữ ký có thể được chấp nhận.
+A result of `verify(signature) = true` is a necessary step, yet normally insufficient to conclude a signature can be accepted.
 
-| Lớp đánh giá | Câu hỏi cần trả lời | Ví dụ |
+| Evaluation layer | Question to answer | Example |
 | --- | --- | --- |
-| **1. Cryptographic validity — hợp lệ mật mã** | Chữ ký có khớp với **đúng bytes thông điệp**, thuật toán và public key đang xét không? | Ed25519 verification trả về `true`. |
-| **2. Trust validity — hợp lệ theo nguồn tin cậy** | Public key thuộc chủ thể nào; chứng chỉ/issuer có được tin cậy; khóa có bị thu hồi, xâm phạm hoặc ngoài phạm vi sử dụng không? | Public key của nhà phát hành lấy từ key registry hoặc chuỗi chứng chỉ tin cậy. |
-| **3. Application/business validity — hợp lệ theo chính sách** | Người ký có được phép phát hành loại hiện vật này, dữ liệu còn hạn, quyền và ngữ cảnh có đúng, hiện vật có bị thu hồi/phát lại không? | JWT có `aud` phù hợp, chưa hết hạn và không nằm trong danh sách thu hồi. |
+| **1. Cryptographic validity** | Does the signature match the **exact message bytes**, algorithm, and public key under consideration? | Ed25519 verification returns `true`. |
+| **2. Trust validity** | Whom does the public key belong to; is the certificate/issuer trusted; is the key revoked, compromised, or outside its usage scope? | Publisher public key fetched from a key registry or trusted certificate chain. |
+| **3. Application/business validity** | Is the signer permitted to issue this artifact type, is data unexpired, are rights and context right, is the artifact revoked/replayed? | JWT has matching `aud`, is unexpired, and is not on a revocation list. |
 
-Nếu chữ ký không vượt lớp 1 thì phải từ chối ở bước mật mã. Nếu vượt lớp 1 nhưng thiếu bằng chứng ở lớp 2 hoặc lớp 3, hệ thống **không được tự động suy ra “đáng tin cậy”**.
+If a signature fails layer 1, reject at the cryptographic step. If it passes layer 1 yet lacks evidence at layer 2 or layer 3, the system **must not automatically infer "trusted."**
 
 ```mermaid
 flowchart TD
-    A["Nhận thông điệp + chữ ký + metadata"] --> B["Chọn verification key từ nguồn tin cậy"]
-    B --> C["Verify đúng bytes và thuật toán"]
+    A["Receive message + signature + metadata"] --> B["Select verification key from trusted source"]
+    B --> C["Verify exact bytes and algorithm"]
     C --> D{"Cryptographic validity?"}
-    D -- "Không" --> X["Từ chối"]
-    D -- "Có" --> E["Kiểm tra trạng thái khóa, PKI, thời điểm, bằng chứng"]
-    E --> F{"Đủ trust evidence?"}
-    F -- "Không" --> U["Chưa đủ bằng chứng / đánh giá thủ công"]
-    F -- "Có" --> G["Kiểm tra mục đích, quyền, hạn, replay, chính sách"]
-    G --> H{"Đáp ứng yêu cầu ứng dụng?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Chấp nhận theo chính sách"]
+    D -- "No" --> X["Reject"]
+    D -- "Yes" --> E["Check key status, PKI, timing, evidence"]
+    E --> F{"Sufficient trust evidence?"}
+    F -- "No" --> U["Insufficient evidence / manual review"]
+    F -- "Yes" --> G["Check purpose, permissions, expiry, replay, policy"]
+    G --> H{"Meets application requirements?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Accept per policy"]
 ```
 
-**Lưu ý về thuật ngữ:** trong một số sản phẩm, từ `valid` chỉ nói về phép toán chữ ký; trong sản phẩm khác nó gộp cả chuỗi chứng chỉ, trạng thái thu hồi và các yêu cầu khác. Khi đọc log hoặc API, phải xác định rõ `valid` có ý nghĩa **ở tầng nào**, tránh coi một cờ Boolean là kết luận cuối cùng cho mọi trường hợp.
+**Note on terminology:** in some products, `valid` refers strictly to the signature math; in others, it combines the certificate chain, revocation status, and other checks. When reading logs or APIs, explicitly determine **at which layer** `valid` applies, avoiding treating a Boolean flag as the final word for all cases.
 
-### 2.1. Chữ ký số không phải mã hóa hay HMAC
+### 2.1. Digital signatures are neither encryption nor HMAC
 
-- **Chữ ký số bất đối xứng**: private key tạo chữ ký; public key tương ứng xác minh. Public key thường không bí mật nhưng phải lấy từ nguồn đáng tin cậy.
-- **Mã hóa đối xứng**: cùng DEK có thể dùng AES-GCM để mã hóa/giải mã dữ liệu; KEK trong KMS/HSM bảo vệ DEK. Chúng **không phải** khóa ký/chứng chỉ của chữ ký số.
-- **HMAC/MAC**: các bên biết shared secret có thể cùng tạo và kiểm tra MAC; mô hình quy thuộc người ký khác chữ ký bất đối xứng.
-- **AEAD authentication tag**: bảo vệ ciphertext và AAD theo khóa mã hóa; không thay thế chữ ký số khi cần nhiều bên xác minh mà không được phép ký.
+- **Asymmetric digital signatures:** private key generates signature; corresponding public key verifies. Public keys are usually non-secret yet must come from a trusted source.
+- **Symmetric encryption:** the same DEK can use AES-GCM to encrypt/decrypt data; KEK in KMS/HSM protects the DEK. They are **not** digital signature signing keys/certificates.
+- **HMAC/MAC:** parties sharing a secret can both create and verify MACs; signer attribution differs from asymmetric signatures.
+- **AEAD authentication tag:** protects ciphertext and AAD under an encryption key; does not replace digital signatures when multiple parties must verify without being permitted to sign.
 
-Một hệ thống có thể đồng thời dùng **AES-GCM + envelope encryption** để giữ bí mật tài liệu và **Ed25519/RSA-PSS/ECDSA** để ký bản manifest hoặc tài liệu đã mã hóa. Nếu private signing key bị lộ, việc **xoay KEK** của tầng mã hóa không tự giải quyết mất tin cậy của chữ ký; phải xử lý đúng loại khóa đang bị xâm phạm.
+A system may simultaneously use **AES-GCM + envelope encryption** to keep documents confidential and **Ed25519/RSA-PSS/ECDSA** to sign manifests or encrypted documents. If the private signing key leaks, **rotating the KEK** of the encryption layer does not resolve the loss of signature trust; handle the exact key type that was compromised.
 
-## 3. Các dạng key compromise và đường tấn công
+## 3. Forms of key compromise and attack paths
 
-“Khóa bị lộ” không chỉ là tệp private key xuất hiện trên Git. Cần phân biệt **vật liệu khóa bị chiếm** và **quyền sử dụng khóa bị chiếm**:
+"Key compromise" is more than a private key file appearing in Git. Distinguish **compromised key material** from **compromised key usage permissions**:
 
-| Tình huống | Khả năng của kẻ tấn công | Biện pháp ưu tiên |
+| Scenario | Attacker's capability | Priority measure |
 | --- | --- | --- |
-| **Private key bytes/seed bị sao chép** | Có thể ký bên ngoài hệ thống, kể cả sau khi đã thu hồi quyền API; có thể ký giả với khóa cũ nếu verifier còn tin khóa đó. | Dừng tin hoặc thu hồi khóa theo chính sách, thay cặp khóa, phân tích thời điểm và hiện vật. |
-| **Service account có quyền `Sign` bị chiếm** | Có thể gọi KMS/HSM tạo chữ ký trong phạm vi quyền dù private key non-exportable. | Chặn danh tính/phiên truy cập, điều tra log gọi `Sign`, hạn chế luồng phê duyệt. |
-| **Key policy/IAM bị sửa trái phép** | Có thể cấp quyền ký cho danh tính khác, ngắt kiểm toán hoặc thao túng vòng đời. | Thu hồi grant, bảo vệ quản trị đặc quyền, phục hồi policy và rà soát lịch sử. |
-| **Trusted public-key registry/JWKS bị sửa** | Có thể làm verifier chấp nhận chữ ký ký bằng một cặp khóa khác do kẻ tấn công quản lý. | Phục hồi registry từ nguồn tin cậy, kiểm toán thay đổi trust anchor và phạm vi token. |
-| **CA hoặc trust anchor bị xâm phạm** | Có thể ảnh hưởng rộng đến độ tin cậy của nhiều chứng chỉ/issuer, không chỉ một khóa ứng dụng. | Theo quy trình xử lý sự cố PKI, phân tích chuỗi tin cậy và phân phối anchor thay thế. |
-| **Hệ thống ký bị can thiệp đầu vào** | Có thể khiến private key hợp lệ ký nội dung không được chủ thể mong muốn, dù khóa không bị xuất. | Xác thực nội dung/ý định trước khi ký, xác minh phê duyệt và lưu chứng cứ giao dịch. |
+| **Private key bytes/seed copied** | Can sign outside the system even after API permissions are revoked; can forge signatures with old key while verifiers still trust it. | Stop trusting or revoke key per policy, replace key pair, analyze timelines and artifacts. |
+| **Service account with `Sign` access compromised** | Can invoke KMS/HSM to create signatures within permission scope even though private key is non-exportable. | Block identity/session, inspect `Sign` logs, restrict approval flows. |
+| **Key policy/IAM modified illegitimately** | Can grant signing rights to another identity, disable auditing, or manipulate lifecycle. | Revoke grants, protect privileged admin access, restore policy, and audit history. |
+| **Trusted public-key registry/JWKS altered** | Can make verifiers accept signatures signed with another key pair controlled by the attacker. | Restore registry from trusted source, audit trust anchor changes and token scope. |
+| **CA or trust anchor compromised** | Can broadly undermine trust across many certificates/issuers, not just one application key. | Follow PKI incident response, analyze trust chains, and distribute replacement anchors. |
+| **Signing system input tampered with** | Can cause the legitimate private key to sign content unintended by the subject without exporting the key. | Authenticate content/intent before signing, verify approvals, and retain transaction evidence. |
 
-**HSM và non-exportable private key** giảm nguy cơ sao chép key material, nhưng không ngăn được mọi hành vi **ký trái phép qua API**. Chính sách cần bảo vệ khóa, danh tính sử dụng khóa, đường phê duyệt nội dung ký và quyền cập nhật public key được tin cậy.
+**HSMs and non-exportable private keys** lower the risk of copying key material, yet cannot stop all **unauthorized API signing**. Policies must protect keys, key-using identities, signed-content approval paths, and permissions to update trusted public keys.
 
-Các dấu hiệu đáng chú ý: lưu lượng `Sign` tăng bất thường, request ngoài giờ/nguồn mạng quen thuộc, quyền `Sign` mới không có phê duyệt, xuất khóa ngoài quy trình, key registry bị đổi, firmware ký từ pipeline lạ hoặc chữ ký cho nội dung không có đơn hàng/giao dịch hợp lệ.
+Warning signs to monitor: anomalous spikes in `Sign` volume, requests outside normal hours or network origins, unapproved new `Sign` grants, out-of-process key exports, modified key registries, firmware signed from unfamiliar pipelines, or signatures for content lacking valid orders/transactions.
 
-### 3.1. Suspected compromise và confirmed compromise
+### 3.1. Suspected compromise vs. confirmed compromise
 
-- **Suspected compromise — nghi ngờ bị xâm phạm:** có tín hiệu đáng ngờ nhưng chưa đủ bằng chứng xác nhận vật liệu hoặc quyền ký đã bị chiếm. Cần áp dụng biện pháp cô lập theo mức rủi ro, đồng thời bảo toàn bằng chứng.
-- **Confirmed compromise — xác nhận xâm phạm:** đã có bằng chứng đáng tin cậy rằng key material bị lộ hoặc quyền ký bị lạm dụng. Cần đánh giá lại phạm vi tin cậy và thực thi kế hoạch thu hồi/thay thế tương ứng.
-- **Unknown compromise time — không rõ mốc bắt đầu:** phải đánh giá theo **khoảng thời gian khả dĩ** và mức độ tin cậy của từng nguồn chứng cứ, không tự lấy ngày phát hiện làm ngày bắt đầu bị lộ.
+- **Suspected compromise:** suspicious indicators exist, yet insufficient proof confirms key material or signing rights were hijacked. Apply risk-appropriate isolation while preserving evidence.
+- **Confirmed compromise:** credible evidence confirms key material leaked or signing rights were abused. Re-evaluate trust scope and execute the corresponding revocation/replacement plan.
+- **Unknown compromise time:** evaluate across a **plausible time range** and each evidence source's reliability, never treating discovery date as the start of exposure by default.
 
-Một sự kiện có thể chỉ liên quan đến tài khoản gọi ký chứ chưa chứng minh private key đã bị sao chép. Tuy nhiên, các chữ ký được tạo trong khoảng tài khoản bị chiếm vẫn có thể không đáng tin cậy về mặt **ủy quyền**, dù HSM bảo vệ vật liệu bí mật thành công.
+An event might involve only a signing caller account without proving the private key was copied. Still, signatures produced while that account was compromised may be untrustworthy in terms of **authorization**, even if the HSM successfully protected the secret material.
 
-## 4. Mốc thời gian xâm phạm ảnh hưởng thế nào đến chữ ký?
+## 4. How does the compromise timeline affect signatures?
 
-Xét một tình huống minh họa:
+Consider an illustrative scenario:
 
 ```text
-01/08  Private key v1 được sử dụng bình thường.
-03/08  Tài liệu A được ký; có trusted timestamp độc lập ngay lúc ký.
-06/08  Mốc sớm nhất có bằng chứng cho thấy quyền ký có thể bị chiếm.
-08/08  Tài liệu B xuất hiện, tự khai báo "ký ngày 02/08".
-10/08  Tổ chức phát hiện sự cố, chặn quyền và bắt đầu điều tra.
-11/08  Khóa v1 bị thu hồi/đánh dấu không tin cậy; bắt đầu dùng v2.
+01/08  Private key v1 is used normally.
+03/08  Document A is signed; carries an independent trusted timestamp at signing.
+06/08  Earliest evidence suggesting signing permissions may have been compromised.
+08/08  Document B appears, self-declaring "signed on 02/08".
+10/08  Organization detects the incident, blocks permissions, and starts investigating.
+11/08  Key v1 is revoked/marked untrusted; v2 begins being used.
 ```
 
 ```mermaid
 flowchart LR
-    A["03/08: chữ ký A + mốc thời gian tin cậy"] --> B["06/08: nghi bắt đầu xâm phạm"]
-    B --> C["08/08: chữ ký B không có bằng chứng thời gian độc lập"]
-    C --> D["10/08: phát hiện, cô lập"]
-    D --> E["11/08: thu hồi v1, chuyển v2"]
+    A["03/08: signature A + trusted timestamp"] --> B["06/08: suspected start of compromise"]
+    B --> C["08/08: signature B without independent time evidence"]
+    C --> D["10/08: detection, isolation"]
+    D --> E["11/08: revoke v1, switch to v2"]
 ```
 
-Các chữ ký A và B có thể **cùng xác minh toán học thành công** với public key v1. Nhưng:
+Signatures A and B may **both verify mathematically** with public key v1. However:
 
-- **Tài liệu A** có bằng chứng thời gian độc lập, đáng tin cậy trước mốc nghi xâm phạm; có **cơ sở để đánh giá** chữ ký lịch sử theo chính sách nếu những điều kiện về thuật toán, chuỗi tin cậy, tình trạng chứng chỉ và bằng chứng liên quan đều đạt.
-- **Tài liệu B** chỉ có trường ngày do chính tài liệu khai báo. Kẻ tấn công có private key v1 có thể ghi ngày cũ rồi ký sau khi đã chiếm khóa. **Ngày tự khai báo không chứng minh** chữ ký được tạo trước ngày 06/08.
-- **Chữ ký sau khi thu hồi** có thể vẫn `Verify = true`, nhưng thường phải bị từ chối trong các luồng tin cậy mới, trừ khi có cơ chế/policy đặc biệt được đánh giá và cho phép.
+- **Document A** has independent, trusted time evidence prior to the suspected compromise point; there is a **basis to evaluate** the historical signature per policy if conditions on algorithm, trust chain, certificate status, and related evidence all pass.
+- **Document B** has only a date field declared by the document itself. An attacker holding private key v1 can backdate it and sign after stealing the key. **Self-declared dates do not prove** the signature was created before 06/08.
+- **Signatures after revocation** may still yield `Verify = true`, yet generally must be rejected in new trust flows unless a specially evaluated policy exception allows them.
 
-Không thể suy ra “mọi chữ ký trước ngày phát hiện đều hợp lệ” hoặc “mọi chữ ký lịch sử bị vô hiệu ngay khi CA phát hành trạng thái thu hồi”. Hai kết luận cực đoan này đều bỏ qua **thời gian, bằng chứng và chính sách**.
+Never conclude "all signatures before discovery date are valid" or "all historical signatures become invalid the instant the CA publishes revocation." Both extremes ignore **timing, evidence, and policy**.
 
-### 4.1. Cryptographic validity không đổi chỉ vì revoke
+### 4.1. Cryptographic validity does not change merely due to revocation
 
-Một phép xác minh Ed25519 có thể được mô tả:
+An Ed25519 verification can be written:
 
 \[
 \operatorname{Verify}(pk, M, S) = \text{true}
 \]
 
-Nếu public key `pk`, bytes thông điệp `M` và chữ ký `S` không đổi, việc cập nhật một danh sách thu hồi hoặc trạng thái IAM **không làm phép toán đó tự đổi thành false**.
+If public key `pk`, message bytes `M`, and signature `S` stay unchanged, updating a revocation list or IAM state **does not automatically flip that mathematical check to false**.
 
-Điều thay đổi là **quyết định tin cậy** đối với `pk` và việc có chấp nhận chữ ký `S` trong ngữ cảnh cụ thể hay không. Tách bạch hai tầng này giúp kiểm toán chính xác và tránh thiết kế hệ thống xác minh chỉ có một cờ `signatureValid` mang nghĩa mơ hồ.
+What changes is the **trust decision** on `pk` and whether to accept signature `S` in the given context. Separating these two layers enables accurate auditing and avoids designing verification systems around a single ambiguous `signatureValid` flag.
 
-### 4.2. Mốc ký được tự khai báo không phải bằng chứng thời gian độc lập
+### 4.2. Self-declared signing times are not independent time evidence
 
-Trường `signedAt`, `iat`, một ngày trong PDF, giờ của máy ký hoặc timestamp do ứng dụng signer tự tạo đều có thể bị kiểm soát bởi thực thể đã chiếm private key hoặc tài khoản ký.
+`signedAt`, `iat`, a date inside a PDF, the signing machine's clock, or a signer-app-generated timestamp can all be controlled by whoever hijacked the private key or signing account.
 
-Ngay cả khi trường `signedAt` được **bao gồm trong dữ liệu đã ký**, kẻ tấn công có khóa vẫn có thể ký một trường ngày tháng giả. Vì vậy, khi đánh giá chữ ký bị ảnh hưởng bởi compromise, **cần bằng chứng thời gian từ nguồn độc lập và đáng tin cậy**, chứ không chỉ một chuỗi thời gian được private key bị lộ xác nhận.
+Even when `signedAt` is **included in the signed data**, an attacker holding the key can sign a forged date field. Thus, when assessing signatures affected by compromise, **time evidence from an independent, trusted source is required**, not merely a timestamp attested by the compromised private key.
 
-## 5. Trusted timestamp và bằng chứng chữ ký tồn tại trước sự cố
+## 5. Trusted timestamps and evidence a signature existed before an incident
 
-**Trusted timestamp (dấu thời gian tin cậy)** là bằng chứng do một bên/cơ chế thời gian được tin cậy cung cấp, ràng buộc một digest hoặc hiện vật với một mốc thời gian theo giao thức xác định. Ví dụ, mô hình **Time-Stamp Authority (TSA)** trong RFC 3161 có thể phát hành một token được ký để xác nhận một dấu vết dữ liệu đã tồn tại vào thời điểm liên quan.
+A **trusted timestamp** is evidence supplied by a trusted time authority/mechanism binding a digest or artifact to a point in time under a defined protocol. For instance, the **Time-Stamp Authority (TSA)** model in RFC 3161 issues a signed token certifying that a data footprint existed at the relevant time.
 
-Một quy trình khái niệm:
+A conceptual workflow:
 
 ```mermaid
 sequenceDiagram
     participant S as Signing service
-    participant T as TSA tin cậy
-    participant A as Kho lưu trữ bằng chứng
-    participant V as Verifier tương lai
-    S->>S: Tạo chữ ký số trên tài liệu
-    S->>T: Gửi message imprint / digest phù hợp
-    T-->>S: Timestamp token được TSA ký
-    S->>A: Lưu tài liệu, chữ ký, token, chứng chỉ và bằng chứng thu hồi
-    V->>A: Lấy bằng chứng lịch sử
-    V->>V: Xác minh chữ ký, token TSA và trạng thái tin cậy theo policy
+    participant T as Trusted TSA
+    participant A as Evidence archive
+    participant V as Future verifier
+    S->>S: Generate digital signature on document
+    S->>T: Send appropriate message imprint / digest
+    T-->>S: TSA-signed timestamp token
+    S->>A: Store document, signature, token, certs, and revocation evidence
+    V->>A: Retrieve historical evidence
+    V->>V: Verify signature, TSA token, and trust status per policy
 ```
 
-**Trusted timestamp không “chữa” một private key đã bị lộ.** Nếu timestamp độc lập được tạo **sau khi** kẻ tấn công đã có quyền ký, kẻ tấn công vẫn có thể tạo chữ ký giả rồi xin dấu thời gian hợp lệ cho chính chữ ký giả đó. Giá trị của timestamp nằm ở khả năng **giới hạn thời điểm hiện vật đã tồn tại** và đối chiếu với chứng cứ về khoảng xâm phạm.
+**A trusted timestamp does not "cure" a compromised private key.** If an independent timestamp is obtained **after** an attacker already gained signing access, the attacker can still forge a signature and request a valid timestamp for that very forgery. A timestamp's value lies in **upper-bounding when an artifact existed** and cross-checking against evidence of the compromise window.
 
-Muốn sử dụng bằng chứng thời gian, verifier cần kiểm tra tối thiểu:
+To use time evidence, the verifier must check at minimum:
 
-1. Token timestamp có được tạo đúng cho **chữ ký/hiện vật cần đánh giá** hay không.
-2. Chữ ký và thuật toán của TSA có hợp lệ; chứng chỉ/nguồn TSA có thuộc tập tin cậy theo chính sách không.
-3. Token có thời gian, cấu trúc và chuỗi tin cậy phù hợp với giao thức và thời điểm đánh giá không.
-4. Mốc thời gian có **trước khoảng bắt đầu xâm phạm đáng tin cậy** hay không.
-5. Không có bằng chứng TSA, khóa của TSA, dữ liệu nguồn hoặc kho lưu trữ bằng chứng cũng đã bị can thiệp.
+1. Was the timestamp token created for the **exact signature/artifact being evaluated**?
+2. Are the TSA's signature and algorithm valid; is the TSA certificate/source in the policy-trusted set?
+3. Do the token's time, structure, and trust chain align with the protocol and evaluation point?
+4. Is the timestamp **prior to the credibly established start of compromise**?
+5. Is there any evidence the TSA, the TSA's key, source data, or evidence archive was tampered with?
 
-Có trường hợp dấu thời gian được gắn vào **chữ ký**, có trường hợp đóng dấu lên **tài liệu** hoặc một cấu trúc bằng chứng khác. Việc đánh giá phụ thuộc chính xác **đối tượng được timestamp bảo vệ**; không mặc định mọi kiểu dấu thời gian có ý nghĩa như nhau.
+Sometimes a timestamp binds to the **signature**, other times to the **document** or another evidence structure. Evaluation depends precisely on **what object the timestamp protects**; never assume all timestamp types mean the same thing.
 
-### 5.1. Không phải log timestamp nào cũng đáng tin cậy
+### 5.1. Not every log timestamp is trustworthy
 
-Log ứng dụng kiểu `signed_at=...` hữu ích để điều tra, nhưng nếu một tài khoản bị chiếm có thể sửa log, nó khó trở thành bằng chứng độc lập. Các yếu tố nâng độ tin cậy gồm đồng bộ thời gian, ghi log tập trung ít quyền sửa, lưu giữ chống chỉnh sửa, chữ ký/chứng thực log, nhật ký được sao chép sang miền tin cậy khác và đối chiếu với biên nhận giao dịch.
+Application logs like `signed_at=...` help investigations, yet if a compromised account can alter logs, they fail as independent evidence. Factors raising trustworthiness include time synchronization, centralized logging with minimal edit rights, tamper-resistant retention, log signing/attestation, log replication to another trust domain, and cross-checking against transaction receipts.
 
-Tuy vậy, **không có một nguồn bằng chứng duy nhất luôn đủ**. Cần đánh giá sự độc lập, khả năng sửa đổi, thời gian tạo, tính toàn vẹn và chính sách chấp nhận của từng loại bằng chứng.
+Still, **no single evidence source is always enough**. Evaluate the independence, modifiability, creation time, integrity, and acceptance policy of each evidence type.
 
-### 5.2. Lưu trữ chữ ký dài hạn (Long-Term Validation — LTV)
+### 5.2. Long-Term Validation (LTV)
 
-Tài liệu ký số có thể cần kiểm chứng sau nhiều năm, khi chứng chỉ ký đã hết hạn hoặc đường truy cập OCSP/CRL ban đầu không còn hoạt động. Để phục vụ đánh giá lịch sử, một số hồ sơ chữ ký dài hạn lưu:
+Digitally signed documents may need verification years later when the signing certificate has expired or original OCSP/CRL endpoints are gone. To support historical evaluation, long-term signature archives preserve:
 
-- Chữ ký, tài liệu/bytes đã ký và **định dạng chữ ký**.
-- Chứng chỉ của người ký và **chuỗi chứng chỉ liên quan**, tùy tiêu chuẩn.
-- Bằng chứng trạng thái chứng chỉ tại thời điểm cần đánh giá: **CRL, OCSP** hoặc cơ chế khác theo giao thức.
-- Trusted timestamp và bằng chứng xác minh timestamp.
-- Thông tin thuật toán, key ID/version, policy, lần gia hạn bằng chứng và nguồn tin cậy.
+- The signature, signed document/bytes, and **signature format**.
+- Signer's certificate and **related certificate chain**, per standard.
+- Certificate status evidence at the evaluation time: **CRL, OCSP**, or another protocol-specified mechanism.
+- Trusted timestamp and timestamp verification evidence.
+- Algorithm info, key ID/version, policy, evidence renewals, and trust origin.
 
-Với các định dạng như PAdES, XAdES hoặc CAdES, cách đóng gói bằng chứng và quy tắc xác minh dài hạn phụ thuộc profile cụ thể. **LTV không chỉ là giữ một file PDF có chữ ký.** Nếu thuật toán hoặc hàm băm suy yếu theo thời gian, có thể cần phương án gia hạn bằng chứng hoặc lưu trữ có chứng thực theo tiêu chuẩn áp dụng.
+In formats like PAdES, XAdES, or CAdES, evidence packaging and long-term validation rules depend on the specific profile. **LTV is not merely keeping a signed PDF file.** If algorithms or hash functions weaken over time, evidence renewal or attested archival under applicable standards may be required.
 
-## 6. Chứng chỉ X.509, revocation và ảnh hưởng của key compromise
+## 6. X.509 certificates, revocation, and impact of key compromise
 
-Trong hệ thống PKI, chứng chỉ X.509 liên kết **public key** với một danh tính/thuộc tính dưới chữ ký của CA. Kiểm tra chữ ký tài liệu có chứng chỉ thường đòi hỏi đánh giá cả **chuỗi tin cậy**, thời hạn, mục đích sử dụng và trạng thái thu hồi.
+In PKI systems, an X.509 certificate binds a **public key** to an identity/attributes under a CA signature. Checking a certificate-backed document signature usually requires evaluating the entire **trust chain**, validity period, usage purpose, and revocation status.
 
-### 6.1. Revocation nghĩa là gì?
+### 6.1. What does revocation mean?
 
-**Certificate revocation (thu hồi chứng chỉ)** là việc CA hoặc hệ thống có thẩm quyền công bố một chứng chỉ **không nên tiếp tục được tin cậy** theo các điều kiện của chính sách. Một lý do thu hồi có thể liên quan đến **key compromise**; các lý do khác có thể là chấm dứt hoạt động, thay thế hoặc thay đổi quyền.
+**Certificate revocation** is an announcement by a CA or authoritative system that a certificate **should no longer be trusted** under policy conditions. One revocation reason may involve **key compromise**; others include cessation of operation, supersession, or privilege changes.
 
-Các kênh thông dụng để lấy trạng thái gồm:
+Common channels for status retrieval include:
 
-- **CRL (Certificate Revocation List):** danh sách chứng chỉ bị thu hồi do CA công bố và ký.
-- **OCSP (Online Certificate Status Protocol):** cơ chế truy vấn/trả lời trạng thái chứng chỉ; phản hồi cần được xác thực và đánh giá hạn dùng của dữ liệu trạng thái.
-- **Key registry/JWKS status:** đối với hệ thống không dùng chứng chỉ, tổ chức có thể quản lý trạng thái khóa ký trong nguồn tin cậy nội bộ; cách thể hiện và tác dụng khác PKI truyền thống.
+- **CRL (Certificate Revocation List):** list of revoked certificates published and signed by a CA.
+- **OCSP (Online Certificate Status Protocol):** query/response mechanism for certificate status; responses must be authenticated and evaluated for status freshness.
+- **Key registry/JWKS status:** for non-certificate systems, organizations can manage signing key status in an internal trust source; representation and effect differ from traditional PKI.
 
-Một phản hồi `good` trong OCSP không phải bằng chứng tuyệt đối private key chưa từng bị lộ, và trạng thái `revoked` cần được diễn giải theo **chính sách thời điểm xác minh**. Cũng không được đồng nhất ngày công bố thu hồi với ngày chính xác khóa đã bắt đầu bị lộ.
+An OCSP `good` response is not absolute proof a private key has never leaked, and a `revoked` status must be interpreted under **verification-time policies**. Never equate the revocation publication date with the exact date the key first leaked.
 
-### 6.2. Revocation time, compromise time và signing time
+### 6.2. Revocation time, compromise time, and signing time
 
-| Thời điểm | Ý nghĩa | Giới hạn |
+| Timestamp | Meaning | Limitations |
 | --- | --- | --- |
-| **Signing time** | Thời điểm chữ ký được tạo theo bằng chứng hiện có | Giá trị tự khai báo có thể bị giả mạo; cần phân biệt với trusted timestamp. |
-| **Compromise time** | Thời điểm bắt đầu nghi ngờ hoặc xác định khóa/quyền ký bị chiếm | Thường **không biết chính xác**; có thể chỉ xác định khoảng thời gian. |
-| **Detection time** | Thời điểm tổ chức nhận biết sự cố | Có thể muộn hơn thời điểm thực tế bị lộ nhiều ngày. |
-| **Revocation time** | Mốc trạng thái thu hồi được CA/issuer công bố hoặc có hiệu lực theo giao thức | Không nhất thiết trùng thời điểm bắt đầu compromise. |
-| **Verification time** | Thời điểm một verifier hiện tại thực hiện phép xác minh | Cần xác định đang đánh giá **tại hiện tại** hay **tại thời điểm lịch sử**. |
+| **Signing time** | When the signature was created per available evidence | Self-declared values can be forged; distinguish from trusted timestamps. |
+| **Compromise time** | When key/signing-access hijacking is suspected or confirmed to have started | Often **unknown precisely**; may only narrow to a time window. |
+| **Detection time** | When the organization became aware of the incident | Can trail actual exposure by days. |
+| **Revocation time** | When revocation status was published by CA/issuer or took effect per protocol | Need not coincide with start of compromise. |
+| **Verification time** | When a current verifier executes verification | Must specify whether evaluating **as of now** or **at a historical time**. |
 
-Một số hệ sinh thái cung cấp thông tin bổ sung về mốc khóa trở nên không còn hợp lệ, chẳng hạn trường thể hiện ngày nghi bị xâm phạm trong thông báo thu hồi. Việc có sử dụng được hay không phụ thuộc CA, profile, độ tin cậy dữ liệu và quy tắc xác minh. Không giả định toàn bộ thư viện PKI sẽ tự đưa ra kết luận chính xác về chữ ký lịch sử từ một CRL đơn lẻ.
+Some ecosystems supply extra metadata on when a key became invalid, such as a suspected compromise date field in revocation notices. Whether it is usable depends on the CA, profile, data trustworthiness, and verification rules. Never assume every PKI library automatically draws accurate historical signature conclusions from a single CRL alone.
 
-### 6.3. Khi nào chữ ký trước compromise có thể được chấp nhận?
+### 6.3. When can a pre-compromise signature be accepted?
 
-Một chữ ký có thể tiếp tục được **đánh giá là đáng tin cậy cho mục đích lịch sử** nếu, theo chính sách áp dụng:
+A signature may continue to be **evaluated as trustworthy for historical purposes** if, under applicable policy:
 
-1. Chữ ký hợp lệ về mật mã trên đúng bytes và thuật toán.
-2. Public key/chứng chỉ được gắn với đúng chủ thể và mục đích.
-3. Có bằng chứng tin cậy cho thấy chữ ký đã tồn tại **trước thời điểm xâm phạm có cơ sở đáng tin cậy**.
-4. Trạng thái chứng chỉ, chuỗi tin cậy, thời hạn và các điều kiện tại mốc lịch sử liên quan đều thỏa.
-5. Không có bằng chứng khác cho thấy người ký bị ép buộc, hệ thống ký bị sử dụng trái phép hoặc tài liệu bị thao túng.
-6. Chính sách pháp lý, ngành nghề, tổ chức hoặc giao thức cho phép chấp nhận chữ ký lịch sử đó.
+1. The signature is cryptographically valid over exact bytes and algorithm.
+2. Public key/certificate binds to the right subject and purpose.
+3. Trusted evidence shows the signature existed **before a credibly established compromise point**.
+4. Certificate status, trust chain, validity period, and conditions at the relevant historical point all pass.
+5. No other evidence indicates signer coercion, unauthorized signing-system use, or document manipulation.
+6. Legal, industry, organizational, or protocol policies permit accepting that historical signature.
 
-Đây là **điều kiện đánh giá**, không phải cam kết rằng mọi chữ ký có timestamp trước mốc nghi compromise đều tự động hợp lệ. Tùy loại chữ ký, tiêu chuẩn và quy định áp dụng, hệ thống có thể phải từ chối hoặc yêu cầu điều tra bổ sung.
+These are **evaluation conditions**, not a guarantee that every signature timestamped before suspected compromise is automatically valid. Depending on signature type, standards, and regulations, the system may need to reject or require extra investigation.
 
-### 6.4. Xác minh khi nguồn CRL/OCSP không sẵn có
+### 6.4. Verifying when CRL/OCSP sources are unavailable
 
-Verifer cần có chính sách **xử lý thiếu dữ liệu trạng thái**: từ chối, tạm hoãn đánh giá, sử dụng bằng chứng lưu trữ phù hợp hoặc áp dụng phương thức được tiêu chuẩn cho phép. Không mặc định việc OCSP timeout có nghĩa chứng chỉ `good` hoặc tự quyết định `valid` để tránh lỗi vận hành.
+Verifiers need an explicit policy for **missing status data**: reject, defer evaluation, use suitable archived evidence, or apply standard-permitted methods. Never default an OCSP timeout to `good` or silently decide `valid` just to avoid operational errors.
 
-Cần theo dõi thời gian hiệu lực của CRL/OCSP, nguồn phát hành, chữ ký xác thực, tình trạng cache, khả năng khôi phục dữ liệu và quyết định đối với sự cố mất kết nối. Những điều này phải phù hợp **giao thức và mức rủi ro**, không nên tự tạo quy tắc chung cho mọi chữ ký số.
+Monitor CRL/OCSP validity windows, issuing sources, authenticating signatures, cache states, data recoverability, and outage decisions. Align these with **protocol and risk level**, avoiding a single blanket rule for all digital signatures.
 
-## 7. Ma trận quyết định sau khi phát hiện private key compromise
+## 7. Decision matrix after detecting private key compromise
 
-Ma trận dưới đây là **hướng xử lý kỹ thuật minh họa**; hệ thống thực phải áp dụng tiêu chuẩn tin cậy và chính sách cụ thể.
+The matrix below is an **illustrative technical guide**; real systems must apply specific trust standards and policies.
 
-| Trường hợp | Verify toán học | Bằng chứng thời gian/tin cậy | Hướng xử lý |
+| Case | Math `Verify` | Time/trust evidence | Handling guidance |
 | --- | --- | --- | --- |
-| Chữ ký bị sửa payload | **Fail** | Không thể cứu phép verify bằng timestamp | **Từ chối** chữ ký. |
-| Chữ ký trước mốc nghi compromise, có trusted timestamp độc lập và đủ trạng thái lịch sử | Có thể **Pass** | Có cơ sở đánh giá chữ ký đã tồn tại trước sự cố | **Đánh giá theo policy lịch sử**, có thể chấp nhận nếu mọi điều kiện khác đạt. |
-| Chữ ký ghi ngày trước compromise nhưng chỉ có `signedAt` tự khai báo | Có thể **Pass** | Không chứng minh ngày tạo thực tế | **Chưa đủ bằng chứng**; điều tra hoặc từ chối theo policy. |
-| Chữ ký trong khoảng nghi compromise | Có thể **Pass** | Có rủi ro được ký trái phép | **Cách ly/đánh giá riêng**; không mặc định đáng tin cậy. |
-| Chữ ký sau mốc khóa bị tuyên bố không còn tin cậy | Có thể **Pass** | Trust policy đã thay đổi | **Từ chối trong luồng mới** theo policy, trừ xử lý ngoại lệ được phép. |
-| Chữ ký trước compromise nhưng issuer/chain không được tin cậy | Có thể **Pass** | Không gắn được với chủ thể được phép | **Từ chối hoặc chưa đủ bằng chứng**. |
-| Chữ ký đúng và được timestamp trước compromise, nhưng chứng cứ TSA bị xâm phạm | Có thể **Pass** | Mốc thời gian mất độ tin cậy | **Đánh giá lại** bằng bằng chứng độc lập. |
+| Signature has altered payload | **Fail** | No timestamp can rescue verification | **Reject** signature. |
+| Signature predates suspected compromise, has independent trusted timestamp and full historical status | May **Pass** | Grounds exist that signature predated incident | **Evaluate under historical policy**; may accept if all other conditions pass. |
+| Signature dated before compromise yet only has self-declared `signedAt` | May **Pass** | Does not prove actual creation date | **Insufficient evidence**; investigate or reject per policy. |
+| Signature within suspected compromise window | May **Pass** | Risk of unauthorized signing | **Quarantine/evaluate separately**; never trust by default. |
+| Signature after key was declared distrusted | May **Pass** | Trust policy has changed | **Reject in new flows** per policy, barring approved exceptions. |
+| Signature predates compromise yet issuer/chain untrusted | May **Pass** | Cannot bind to authorized subject | **Reject or insufficient evidence**. |
+| Valid signature timestamped before compromise, yet TSA evidence compromised | May **Pass** | Timestamp anchor lost trustworthiness | **Re-evaluate** with independent evidence. |
 
-**Điểm cần nhớ:** `CRYPTO_VALID`, `TRUSTED_AT_SIGNING_TIME`, `AUTHORIZED`, `REVOKED`, `UNKNOWN` là các trạng thái có ý nghĩa khác nhau. Nếu một API chỉ trả Boolean, ứng dụng vẫn cần lớp kiểm tra policy và metadata riêng.
+**Key point:** `CRYPTO_VALID`, `TRUSTED_AT_SIGNING_TIME`, `AUTHORIZED`, `REVOKED`, and `UNKNOWN` carry distinct meanings. If an API returns only a Boolean, the application still needs separate policy and metadata checking layers.
 
-## 8. KMS/HSM có ngăn được chữ ký giả sau khi khóa bị lộ không?
+## 8. Can KMS/HSM prevent forged signatures after a key compromise?
 
-KMS/HSM giúp bảo vệ private signing key và thực thi quyền sử dụng, nhưng phạm vi bảo vệ phụ thuộc kiến trúc:
+KMS/HSM protect private signing keys and enforce usage rights, yet protection scope depends on architecture:
 
 ```mermaid
 flowchart LR
-    A["Signing service identity"] -->|"Được phép Sign"| H["KMS/HSM: private key không xuất"]
+    A["Signing service identity"] -->|"Permitted to Sign"| H["KMS/HSM: non-exportable private key"]
     H -->|"Signature"| A
     A -->|"Artifact + signature"| V["Verifier"]
     R["Trusted public key + policy"] --> V
-    V --> Z["Verify + kiểm tra tin cậy"]
-    I["Kẻ tấn công chiếm identity A"] -.->|"Lạm dụng Sign API"| H
+    V --> Z["Verify + trust checks"]
+    I["Attacker hijacks identity A"] -.->|"Abuses Sign API"| H
 ```
 
-Có ba ranh giới khác nhau cần kiểm soát:
+Three separate boundaries require control:
 
-1. **Bảo vệ vật liệu khóa:** private key được tạo/lưu trong module được bảo vệ; hạn chế xuất, sao chép, backup không kiểm soát.
-2. **Bảo vệ quyền sử dụng:** IAM/key policy chỉ cho phép `Sign` theo đúng danh tính, khóa, mục đích, môi trường, thời gian và luồng phê duyệt.
-3. **Bảo vệ nội dung được ký:** ngay cả một yêu cầu `Sign` từ danh tính hợp lệ cũng phải đáp ứng chính sách phát hành: số tiền, loại hợp đồng, phiên bản phần mềm, chữ ký phê duyệt bổ sung hoặc giới hạn giao dịch nếu cần.
+1. **Key material protection:** private key generated/stored inside a protected module; restrict export, copying, and uncontrolled backups.
+2. **Usage permission protection:** IAM/key policies allow `Sign` strictly by right identity, key, purpose, environment, timing, and approval flow.
+3. **Signed content protection:** even a `Sign` request from a valid identity must meet issuance policies: amounts, contract types, software versions, additional approval signatures, or transaction limits if needed.
 
-Nếu kẻ tấn công chỉ chiếm quyền API ký, việc thu hồi danh tính có thể chặn **ký mới qua dịch vụ** mà chưa nhất thiết phải kết luận key material đã bị xuất. Tuy nhiên, chữ ký được tạo trong khoảng bị chiếm vẫn có thể trái phép. Cần xác minh audit, log request, chủ thể gọi và bằng chứng phê duyệt để quyết định có tiếp tục tin những chữ ký đó hay không.
+If an attacker merely hijacked signing API rights, revoking the identity can halt **new signing via the service** without necessarily concluding key material was exported. Still, signatures made during the hijacked window may be unauthorized. Inspect audits, request logs, caller identities, and approval evidence to decide whether to continue trusting those signatures.
 
-### 8.1. Khác biệt giữa key rotation và key revocation
+### 8.1. Differences between key rotation and key revocation
 
-| Thao tác | Mục đích | Hạn chế |
+| Operation | Purpose | Limitations |
 | --- | --- | --- |
-| **Rotation** | Chuyển ký mới sang cặp khóa/phiên bản mới. | Không khiến chữ ký giả đã tạo bằng khóa cũ tự biến mất hoặc hết hợp lệ toán học. |
-| **Disable signing** | Ngừng cho private key cũ thực hiện `Sign` qua KMS/HSM. | Không chặn kẻ tấn công đã sao chép private key ra ngoài. |
-| **Revoke/distrust key hoặc certificate** | Thay đổi chính sách tin cậy ở verifier, PKI/registry hoặc hệ thống token. | Cần phân phối và thực thi trạng thái thu hồi nhất quán; chữ ký lịch sử cần đánh giá riêng. |
-| **Reissue/re-sign** | Phát hành lại hiện vật bằng khóa mới và quy trình tin cậy mới. | Cần quy định liên hệ phiên bản, thời gian, danh tính và tránh hiểu là xác thực hồi tố cho chữ ký cũ. |
-| **Destroy private key** | Loại bỏ khả năng tiếp tục dùng vật liệu bí mật trong phạm vi quản lý. | Không lấy lại bản sao đã bị đánh cắp; cần giữ public key/bằng chứng để xác minh lịch sử khi cần. |
+| **Rotation** | Switches new signing to a new key pair/version. | Does not make forged signatures already created with the old key vanish or fail mathematically. |
+| **Disable signing** | Stops the old private key from running `Sign` via KMS/HSM. | Does not block an attacker who already copied the private key externally. |
+| **Revoke/distrust key or certificate** | Updates trust policies at verifiers, PKI/registries, or token systems. | Requires consistent propagation and enforcement of revocation status; historical signatures need separate evaluation. |
+| **Reissue/re-sign** | Re-issues artifacts using a new key and trusted process. | Requires linking versions, timing, and identity, avoiding treating it as retroactive validation of the old signature. |
+| **Destroy private key** | Eliminates ability to continue using secret material within managed scope. | Does not retrieve stolen copies; retain public key/evidence for historical checks when needed. |
 
-Khóa ký bất đối xứng và **KEK/DEK** của envelope encryption có mục đích khác nhau. Nếu private key dùng **ký** bị compromise, phải đánh giá trust của chữ ký; nếu DEK dùng **mã hóa** bị compromise, phải đánh giá **tính bí mật dữ liệu** và có thể tái mã hóa. Cùng là “key rotation”, nhưng **mục tiêu khắc phục** khác nhau.
+Asymmetric signing keys and **KEK/DEKs** in envelope encryption serve different purposes. If a **signing** private key is compromised, evaluate signature trust; if an **encryption** DEK is compromised, evaluate **data confidentiality** and potentially re-encrypt. Both are called "key rotation," yet their **remediation targets** differ.
 
-## 9. JWT/JWS: key compromise ảnh hưởng signature validity ra sao?
+## 9. JWT/JWS: how does key compromise affect signature validity?
 
-Với JWT ký theo JWS, server phát hành token bằng private signing key; resource server xác minh qua public key được lấy từ **JWKS hoặc registry đáng tin cậy**. Token có thể mang `kid` để chọn key:
+With JWS-signed JWTs, an issuing server signs tokens with its private signing key; resource servers verify via public keys fetched from a **JWKS or trusted registry**. Tokens may carry `kid` to select the key:
 
 ```json
 {
@@ -288,139 +288,139 @@ Với JWT ký theo JWS, server phát hành token bằng private signing key; res
 }
 ```
 
-Ngay cả khi `Verify = true`, ứng dụng vẫn phải kiểm tra `iss`, `aud`, `exp`, `nbf`, loại token, scope/role, tenant và trạng thái thu hồi khi áp dụng.
+Even when `Verify = true`, applications must still check `iss`, `aud`, `exp`, `nbf`, token type, scope/role, tenant, and revocation status where applicable.
 
-### 9.1. Khi private key phát hành JWT bị lộ
+### 9.1. When a JWT-issuing private key leaks
 
-Kẻ tấn công có private key có thể tạo token giả với chữ ký hợp lệ, bao gồm token khai báo thời gian `iat` cũ hoặc quyền cao. Việc xác minh public key không tự biết token đó do bên phát hành thật hay kẻ tấn công tạo.
+An attacker holding the private key can mint forged tokens with valid signatures, including tokens claiming old `iat` timestamps or elevated privileges. Public-key verification alone cannot tell whether a token was minted by the real issuer or the attacker.
 
-Ứng cứu thường cần:
+Response typically requires:
 
-- Ngừng phát hành bằng private key bị ảnh hưởng và chuyển sang key version mới từ nguồn sạch.
-- Công bố public key mới từ **issuer/JWKS tin cậy** trước hoặc đồng thời với cutover phù hợp.
-- **Không còn chấp nhận** token từ key bị lộ ở verifier theo quyết định sự cố, kể cả token chưa hết `exp`, nếu không thể bảo đảm lòng tin.
-- Điều phối cập nhật JWKS cache, resource server, gateway và đối tác để trạng thái distrust được áp dụng đồng nhất.
-- Rà soát sự kiện đăng nhập, quyền truy cập và hành động nhạy cảm trong khoảng có thể bị giả mạo.
-- Nếu giao thức hỗ trợ, kết hợp phiên/refresh-token revocation, token introspection hoặc denylist; đánh giá hậu quả đến người dùng hợp lệ.
+- Stopping issuance with the affected private key and switching to a clean new key version.
+- Publishing the new public key from the **trusted issuer/JWKS** prior to or coordinated with cutover.
+- **Rejecting** tokens from the compromised key at verifiers per incident decision—even unexpired tokens (`exp` not yet reached)—if trust cannot be guaranteed.
+- Coordinating JWKS cache, resource server, gateway, and partner updates so distrust takes effect uniformly.
+- Reviewing login events, access grants, and sensitive actions during the potential forgery window.
+- If supported by protocol, combining session/refresh-token revocation, token introspection, or denylists; assess impact on legitimate users.
 
-**Chỉ xoay khóa phát hành token mới không đủ** nếu verifier vẫn tin public key cũ và token giả vẫn được chấp nhận. Ngược lại, gỡ public key cũ khỏi JWKS có thể gây gián đoạn token hợp lệ; khi có compromise nghiêm trọng, gián đoạn đó có thể là quyết định bảo mật có chủ đích cần được truyền thông và xử lý.
+**Rotating only the signing key for new tokens is insufficient** if verifiers keep trusting the old public key and accepting forged tokens. Conversely, removing the old public key from JWKS can disrupt valid tokens; during severe compromises, that disruption may be an intentional security decision requiring communication and handling.
 
-### 9.2. JWT khác tài liệu ký số lưu trữ dài hạn
+### 9.2. JWTs differ from long-term archived signed documents
 
-JWT access token thường **ngắn hạn** và mục tiêu xác minh là **quyền truy cập tại thời điểm yêu cầu**. Khi signing key bị lộ, việc thu hồi tin cậy đối với token cũ có thể là biện pháp cần thiết.
+JWT access tokens are typically **short-lived**, and verification targets **access rights at request time**. Upon signing-key compromise, revoking trust in older tokens may be necessary.
 
-Tài liệu hợp đồng đã ký có thể cần **được kiểm tra nhiều năm sau**. Một chữ ký lịch sử có trusted timestamp độc lập và bằng chứng PKI phù hợp có thể được xem xét khác một token dùng cho truy cập tức thời. **Không sao chép nguyên quy tắc chấp nhận chữ ký lịch sử của tài liệu sang JWT** hoặc ngược lại.
+Signed contracts may require **verification years later**. A historical signature with an independent trusted timestamp and proper PKI evidence may be treated differently from an immediate-access token. **Do not copy document historical-signature acceptance rules verbatim to JWTs** or vice versa.
 
-### 9.3. Tránh algorithm confusion và key substitution
+### 9.3. Preventing algorithm confusion and key substitution
 
-Trong JWS, header token trước xác minh là **dữ liệu chưa được tin cậy**. Không để `alg`, `kid`, `jku` hoặc `x5u` từ token tự quyết định tập khóa, nguồn URL hoặc thuật toán nằm ngoài chính sách.
+In JWS, token headers prior to verification are **untrusted data**. Never let `alg`, `kid`, `jku`, or `x5u` from a token dictate key sets, URL sources, or out-of-policy algorithms.
 
-- Ràng buộc **issuer → thuật toán cho phép → public key/curve phù hợp**.
-- Chỉ chọn `kid` bên trong registry/JWKS thuộc issuer được cấu hình.
-- Không chấp nhận `alg=none` hoặc chuyển từ RSA/EdDSA sang HMAC theo yêu cầu của người gửi.
-- Giới hạn JWKS refresh và kiểm thử tình huống cache không đồng bộ khi thu hồi.
+- Bind **issuer → permitted algorithms → matching public key/curve**.
+- Select `kid` strictly within the configured issuer's registry/JWKS.
+- Reject `alg=none` or switching from RSA/EdDSA to HMAC at the sender's request.
+- Constrain JWKS refreshes and test unsynchronized cache scenarios during revocation.
 
-Một verifier có thể vẫn gặp lỗi tin cậy ngay cả khi phép xác minh Ed25519/RSA-PSS được thư viện thực hiện hoàn toàn đúng.
+A verifier can still suffer trust failures even when the library executes Ed25519/RSA-PSS math flawlessly.
 
-## 10. Tài liệu ký số, phần mềm đã ký và các mức độ rủi ro khác nhau
+## 10. Signed documents, signed software, and differing risk profiles
 
-### 10.1. Tài liệu hợp đồng/hóa đơn điện tử
+### 10.1. Electronic contracts/invoices
 
-Giả sử một hợp đồng ký bởi khóa trong HSM. Sau vài ngày, tổ chức phát hiện có nhân sự đã lạm dụng tài khoản được cấp quyền ký.
+Suppose a contract was signed by a key in an HSM. Days later, the organization discovers an employee abused an account granted signing rights.
 
-Cần phân biệt:
+Distinguish:
 
-- Hợp đồng được ký qua **quy trình phê duyệt hợp lệ**, có biên bản và dấu thời gian độc lập trước sự cố.
-- Hợp đồng có chữ ký đúng nhưng **không có bằng chứng người có thẩm quyền đã duyệt**.
-- Hợp đồng khai báo ngày cũ nhưng được đưa vào hệ thống trong khoảng có dấu hiệu bị chiếm quyền.
-- Hợp đồng có chứng chỉ bị thu hồi do key compromise và chính sách yêu cầu đánh giá lại.
+- Contracts signed through a **valid approval workflow**, with independent minutes and timestamps before the incident.
+- Contracts with valid signatures yet **lacking evidence an authorized person approved**.
+- Contracts claiming old dates yet ingested during the window showing signs of hijacking.
+- Contracts whose certificates were revoked due to key compromise and policy mandates re-evaluation.
 
-Việc giữ **audit trail, yêu cầu phê duyệt, danh tính gọi Sign API, timestamp, CRL/OCSP lịch sử** có thể mang ý nghĩa quyết định để phân biệt các trường hợp này. Tính hợp lệ pháp lý của hợp đồng/chữ ký phụ thuộc quy định và tiêu chuẩn áp dụng; một kết quả `Verify=true` **không phải ý kiến pháp lý**.
+Retaining **audit trails, approval requests, `Sign` API caller identities, timestamps, and historical CRL/OCSP** can be decisive in telling these apart. Legal validity of a contract/signature depends on regulations and standards; `Verify=true` **is not a legal opinion**.
 
-### 10.2. Phát hành phần mềm/firmware
+### 10.2. Software/firmware releases
 
-Với artifact phần mềm, chữ ký số thường được dùng để xác minh **nguồn phát hành và tính toàn vẹn**. Nếu signing key bị lộ, kẻ tấn công có thể tạo gói cập nhật độc hại vẫn xác minh đúng bằng public key cũ.
+For software artifacts, digital signatures typically verify **release origin and integrity**. If the signing key leaks, an attacker can build a malicious update package that still verifies cleanly under the old public key.
 
-Một bản cập nhật an toàn cần kiểm tra thêm:
+A secure update must verify further:
 
-1. Public key thuộc **root of trust** hoặc publisher tin cậy.
-2. Chữ ký bảo vệ đúng manifest/digest của artifact.
-3. Version và product/channel đúng; **không rollback** sang bản có lỗ hổng.
-4. Trạng thái khóa chưa bị distrust tại thời điểm cài đặt theo chính sách.
-5. Mốc phát hành và evidence/provenance phù hợp với quy trình release.
+1. Public key belongs to a **root of trust** or trusted publisher.
+2. Signature protects the exact artifact manifest/digest.
+3. Version and product/channel match; **no rollback** to vulnerable versions.
+4. Key status has not been distrusted at install time per policy.
+5. Release timing and evidence/provenance match the release workflow.
 
-Khi khóa bị lộ, cần cơ chế phân phối **khóa mới và trạng thái thu hồi** qua kênh vẫn còn được tin cậy. Nếu hệ thống chỉ có một root signing key duy nhất và không có đường phục hồi trust anchor, sự cố có thể rất khó khắc phục. Vì vậy, thiết kế key rollover và root recovery cần có từ trước.
+When a key leaks, you need a mechanism to distribute the **new key and revocation status** over a still-trusted channel. If a system relies on a single root signing key with no root-recovery path, recovery can be extremely difficult. Key rollover and root recovery must therefore be designed upfront.
 
-### 10.3. MAC/HMAC không dùng cùng quy tắc public verification
+### 10.3. MAC/HMAC does not follow public-verification rules
 
-Nếu một hệ thống dùng **HMAC** thay chữ ký bất đối xứng, cả producer và verifier có thể biết shared secret nên không thể áp dụng trực tiếp lập luận “public key chỉ verify, không sign”. Nếu shared secret bị lộ, mọi bên có nó đều có thể tạo MAC giả. Khi đánh giá sự cố, cần thu hồi secret, phiên bản và tập bên sử dụng; không giả vờ rằng việc HMAC hợp lệ chứng minh một người ký duy nhất.
+If a system uses **HMAC** instead of asymmetric signatures, both producer and verifier may hold the shared secret, so "public keys only verify, never sign" does not apply. If the shared secret leaks, anyone holding it can forge MACs. During incident evaluation, rotate the secret, its version, and the set of parties using it; never pretend a valid HMAC proves a single unique signer.
 
-## 11. Quy trình ứng cứu key compromise từ phát hiện đến khôi phục
+## 11. Key compromise incident response workflow from detection to recovery
 
-Một quy trình thực tế cần phân biệt xử lý **sự cố đang diễn ra** và đánh giá **tính tin cậy của chữ ký lịch sử**.
+A practical workflow must separate handling the **ongoing incident** from evaluating **trustworthiness of historical signatures**.
 
 ```mermaid
 flowchart TD
-    A["Phát hiện dấu hiệu compromise"] --> B["Cô lập quyền ký / bảo toàn chứng cứ"]
-    B --> C["Xác định key ID, version, hệ thống, khoảng nghi lộ"]
-    C --> D["Tạo khóa mới từ nguồn sạch và thay signing path"]
-    D --> E["Công bố public key, trạng thái distrust/revoke"]
-    E --> F["Đồng bộ verifier, token services và partner"]
-    F --> G["Kiểm kê chữ ký, phân loại theo thời điểm và bằng chứng"]
-    G --> H["Đánh giá: chấp nhận lịch sử, cách ly, thu hồi, phát hành lại"]
-    H --> I["Kiểm thử phục hồi, log và cập nhật chính sách"]
+    A["Detect signs of compromise"] --> B["Isolate signing rights / preserve evidence"]
+    B --> C["Identify key ID, version, systems, suspected window"]
+    C --> D["Create new key from clean source and switch signing path"]
+    D --> E["Publish public key, distrust/revoke status"]
+    E --> F["Synchronize verifiers, token services, and partners"]
+    F --> G["Inventory signatures, classify by time and evidence"]
+    G --> H["Assess: accept historically, quarantine, revoke, reissue"]
+    H --> I["Test recovery, log, and update policies"]
 ```
 
-### 11.1. Bước 1 — Cô lập và bảo toàn bằng chứng
+### 11.1. Step 1 — Isolate and preserve evidence
 
-- Khóa hoặc thu hồi tài khoản, access token, service account, key grant hay policy bị nghi dùng trái phép, theo phạm vi rủi ro.
-- Nếu cần, disable key/phiên bản để chặn **ký mới qua KMS/HSM**; đánh giá ảnh hưởng hoạt động trước khi áp dụng rộng.
-- Bảo toàn audit log, bản ghi request `Sign`, phê duyệt, metadata chứng chỉ, sự kiện IAM, dữ liệu registry/JWKS, lịch sử CI/CD và mốc thời gian độc lập.
-- Ghi rõ **thời điểm quan sát, thời điểm nghi bị lộ, thời điểm vô hiệu hóa**; không đồng nhất chúng.
+- Lock or revoke suspected compromised accounts, access tokens, service accounts, key grants, or policies commensurate with risk.
+- When needed, disable the key/version to block **new signing via KMS/HSM**; evaluate operational impact before broad action.
+- Preserve audit logs, `Sign` request records, approvals, certificate metadata, IAM events, registry/JWKS snapshots, CI/CD history, and independent timestamps.
+- Clearly record **observation time, suspected compromise start time, and disablement time**; never conflate them.
 
-Không nên xóa toàn bộ khóa, log hoặc container bị xâm phạm ngay lập tức nếu hành động đó làm mất chứng cứ quan trọng. Cần tuân thủ quy trình ứng cứu và lưu trữ bằng chứng phù hợp.
+Do not immediately wipe all compromised keys, logs, or containers if doing so destroys vital evidence. Follow incident response procedures and proper evidence preservation.
 
-### 11.2. Bước 2 — Đánh giá phạm vi và mức độ
+### 11.2. Step 2 — Assess scope and severity
 
-Kiểm kê:
+Inventory:
 
-- Private key bytes có từng được **export** hay sao chép không?
-- Có dấu hiệu lạm dụng **quyền Sign** dù khóa non-exportable không?
-- Những danh tính, tenant, service, CI/CD pipeline và môi trường nào có quyền sử dụng khóa?
-- Có public key registry, chứng chỉ hoặc trust anchor nào bị thay đổi trái phép?
-- Có bao nhiêu tài liệu, JWT, firmware/package hoặc giao dịch được ký trong khoảng nghi ngờ?
-- Có timestamp, CRL/OCSP, log bất biến, approval hoặc bằng chứng độc lập nào chứng minh chữ ký được tạo trước sự cố?
-- Các verifier hiện tại đang cache key/issuer nào? Có hệ thống ngoại tuyến phải cập nhật riêng không?
+- Were private key bytes ever **exported** or copied?
+- Are there signs of **`Sign` permission** abuse despite a non-exportable key?
+- Which identities, tenants, services, CI/CD pipelines, and environments could use the key?
+- Were any public key registries, certificates, or trust anchors modified illegitimately?
+- How many documents, JWTs, firmware/packages, or transactions were signed in the suspected window?
+- What timestamps, CRL/OCSP records, immutable logs, approvals, or independent evidence show signatures predated the incident?
+- Which keys/issuers are verifiers currently caching? Are there offline systems needing separate updates?
 
-Từ đó chia hiện vật thành **không bị ảnh hưởng đã có bằng chứng**, **cần điều tra**, **có khả năng giả mạo**, **đã bị thu hồi** và **đã phát hành lại** theo chính sách, tránh kết luận đồng loạt thiếu căn cứ.
+From this, classify artifacts per policy into **evidenced unaffected**, **needs investigation**, **potentially forged**, **revoked**, and **reissued**, avoiding sweeping ungrounded assumptions.
 
-### 11.3. Bước 3 — Thay khóa và thu hồi sự tin cậy
+### 11.3. Step 3 — Replace keys and revoke trust
 
-- Sinh cặp khóa ký mới từ nguồn sạch, chọn thuật toán và môi trường bảo vệ phù hợp.
-- Cấp quyền `Sign` tối thiểu; tách quyền quản trị khỏi quyền ký.
-- Phân phối public key/chứng chỉ mới qua nguồn được tin cậy.
-- Thu hồi chứng chỉ cũ hoặc đánh dấu `distrusted` trong registry/JWKS theo quyết định của tổ chức và quy tắc giao thức.
-- Kiểm tra các verifier đã thực thi cập nhật; test cả phiên bản online, cache, đối tác và thiết bị ngoại tuyến.
-- Quyết định reissue/re-sign/từ chối hiện vật bị ảnh hưởng; không chỉ thay `kid` trong header của chữ ký cũ.
+- Generate a new signing key pair from a clean source, selecting appropriate algorithm and protected environment.
+- Grant minimal `Sign` permissions; separate admin rights from signing rights.
+- Distribute the new public key/certificate via a trusted source.
+- Revoke old certificates or mark `distrusted` in registries/JWKS per organizational decision and protocol rules.
+- Verify verifiers enforce the update; test online, cached, partner, and offline device paths.
+- Decide to reissue/re-sign/reject affected artifacts; never merely swap `kid` in an old signature's header.
 
-**Không thể làm “chữ ký cũ thành chữ ký của key mới” bằng cách đổi metadata.** Muốn phát hành chữ ký mới, phải có quy trình ký lại nội dung/hiện vật hợp lệ, giữ liên kết phiên bản và bằng chứng phù hợp. Việc ký lại **không tự chứng minh** tính hợp lệ hồi tố của chữ ký cũ.
+**You cannot turn "an old signature into a new key's signature" by editing metadata.** Issuing a new signature requires a valid re-signing workflow over the content/artifact, preserving version links and proper evidence. Re-signing **does not retroactively prove** the old signature was valid.
 
-### 11.4. Bước 4 — Hậu kiểm và phòng ngừa tái diễn
+### 11.4. Step 4 — Post-mortem and recurrence prevention
 
-- Kiểm tra root cause: rò rỉ private key, cấp quyền IAM rộng, secret trong CI, giả mạo phê duyệt, lỗi cập nhật registry hay thiếu kiểm soát log.
-- Thực hiện least privilege, tách nhiệm vụ, xác thực mạnh, quản lý phiên đặc quyền, giám sát ký bất thường.
-- Diễn tập key rollover và trust revocation; kiểm tra khả năng ngăn tiếp tục chấp nhận key cũ.
-- Đánh giá retention của private key, public key, chứng chỉ, timestamp, log và các bản sao lưu.
-- Cập nhật runbook, ngưỡng cảnh báo và quy trình thông báo sự cố cho đối tác/người dùng khi áp dụng.
+- Identify root cause: leaked private key, broad IAM grants, secret in CI, forged approvals, registry update flaw, or missing log controls.
+- Enforce least privilege, separation of duties, strong auth, privileged session governance, and anomalous-signing monitoring.
+- Rehearse key rollover and trust revocation; verify old keys can actually be stopped from being accepted.
+- Review retention for private keys, public keys, certificates, timestamps, logs, and backups.
+- Update runbooks, alert thresholds, and partner/user incident notification processes where applicable.
 
-## 12. Ví dụ Java: verify toán học đúng nhưng quyết định tin cậy chưa đủ
+## 12. Java example: mathematically valid verification yet insufficient trust decision
 
-Ví dụ Java 17+ dưới đây cố ý **tách riêng** hai kết quả:
+The Java 17+ example below intentionally **separates** two outcomes:
 
-1. Phép toán Ed25519 trả về đúng/sai dựa trên **bytes, signature và public key**.
-2. Hệ thống trả một trạng thái trung gian `CRYPTO_VALID_NEEDS_TRUST_REVIEW` khi chữ ký đúng; logic PKI, timestamp, compromise window và nghiệp vụ cần đánh giá ở tầng khác.
+1. Ed25519 math returns true/false based on **bytes, signature, and public key**.
+2. The system returns an intermediate state `CRYPTO_VALID_NEEDS_TRUST_REVIEW` when the signature matches; PKI, timestamp, compromise window, and business logic must evaluate in another layer.
 
-Đây là ví dụ học tập. Nó sử dụng một cặp khóa tạm trong cùng tiến trình để thể hiện nguyên lý; **không** mô phỏng một hệ thống CA hay timestamp tin cậy.
+This is an educational example. It uses an ephemeral key pair in one process to illustrate the principle; it **does not** simulate a CA or trusted timestamp system.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -438,7 +438,7 @@ public class CompromisedSigningKeyDemo {
         CRYPTO_VALID_NEEDS_TRUST_REVIEW
     }
 
-    // Chỉ công bố public key đã được kiểm soát; không tin khóa từ request.
+    // Publish only controlled public keys; never trust keys from requests.
     record TrustedKey(PublicKey publicKey, String purpose) {}
 
     private static byte[] sign(
@@ -470,8 +470,8 @@ public class CompromisedSigningKeyDemo {
             return Assessment.INVALID_SIGNATURE;
         }
 
-        // Đúng toán học, nhưng chưa kiểm tra compromise, timestamp,
-        // chứng chỉ, revocation, quyền ký hoặc business policy.
+        // Mathematically valid, yet compromise, timestamp,
+        // certificate, revocation, signing rights, or business policy remain unchecked.
         return Assessment.CRYPTO_VALID_NEEDS_TRUST_REVIEW;
     }
 
@@ -493,8 +493,8 @@ public class CompromisedSigningKeyDemo {
                 keyId, document, signature, registry));
         // CRYPTO_VALID_NEEDS_TRUST_REVIEW
 
-        // Mô phỏng khác biệt giữa chữ ký cũ và chữ ký được tạo
-        // sau khi quyền dùng cùng private key bị chiếm:
+        // Simulate difference between an old signature and one created
+        // after permission to use the same private key was hijacked:
         byte[] unauthorizedDocument = "contract:forged"
                 .getBytes(StandardCharsets.UTF_8);
         byte[] unauthorizedSignature = sign(
@@ -502,7 +502,7 @@ public class CompromisedSigningKeyDemo {
 
         System.out.println(assessCryptography(
                 keyId, unauthorizedDocument, unauthorizedSignature, registry));
-        // Vẫn CRYPTO_VALID_NEEDS_TRUST_REVIEW!
+        // Still CRYPTO_VALID_NEEDS_TRUST_REVIEW!
 
         byte[] changedDocument = "contract:tampered"
                 .getBytes(StandardCharsets.UTF_8);
@@ -513,15 +513,15 @@ public class CompromisedSigningKeyDemo {
 }
 ```
 
-**Bài học từ đoạn mã:** cả hai chữ ký được tạo từ cùng một private key đều xác minh toán học thành công. Máy tính **không thể nhìn vào chữ ký để biết ý định hoặc quyền của người đã thao tác**. Vì vậy, không viết logic kiểu:
+**Lesson from the code:** both signatures created from the same private key verify mathematically. A computer **cannot look at a signature to know the operator's intent or authority**. Therefore, never write logic like:
 
 ```java
 if (verifySignature(publicKey, document, signature)) {
-    approveContract(); // SAI: còn thiếu kiểm tra tin cậy và nghiệp vụ!
+    approveContract(); // WRONG: missing trust and business checks!
 }
 ```
 
-Thay vào đó, một API thực cần kết hợp nhiều bước; **pseudocode** sau chỉ mô tả cấu trúc quyết định:
+Instead, a real API must combine steps; the **pseudocode** below illustrates only the decision structure:
 
 ```text
 verification = verifyCryptographicSignature(artifact, trustedKeyRegistry)
@@ -544,17 +544,17 @@ if not currentBusinessRulesSatisfied(artifact):
 acceptAccordingToPolicy
 ```
 
-### 12.1. Những điểm cần có khi triển khai thực tế
+### 12.1. Practical implementation essentials
 
-- Key registry/chứng chỉ phải được cấu hình từ **nguồn tin cậy**, có mapping issuer, key ID, thuật toán, purpose, version và trạng thái.
-- Đối với JWT/JWS, dùng thư viện xác minh chuẩn **JWS signing input**, đừng tự parse JSON rồi ký lại tùy ý.
-- Đối với chứng chỉ X.509, sử dụng engine xác minh PKI phù hợp với policy; ví dụ `Signature.verify()` **không triển khai kiểm tra chuỗi chứng chỉ, CRL/OCSP, timestamp**.
-- Tách **thời điểm tin cậy có chứng cứ** khỏi trường `signedAt` do signer tự khai báo.
-- Không trả `TRUSTED` khi OCSP/CRL timeout hoặc bằng chứng lịch sử chưa đủ, trừ khi chính sách đánh giá rủi ro quy định rõ và cho phép.
-- Kiểm tra quyền và hiện vật nghiệp vụ sau bước xác minh mật mã. Đánh dấu trạng thái có thể audit, thay vì chỉ lưu một Boolean.
-- Đặt giới hạn kích thước payload, xử lý lỗi định dạng, timeout/rate limit, cache key và giám sát các tín hiệu bất thường.
+- Key registries/certificates must be configured from a **trusted source**, mapping issuer, key ID, algorithm, purpose, version, and status.
+- For JWT/JWS, use a standard library verifying **JWS signing input**; never parse JSON and re-sign/re-serialize arbitrarily.
+- For X.509 certificates, use a policy-compliant PKI validation engine; e.g., `Signature.verify()` **does not perform certificate chain, CRL/OCSP, or timestamp checks**.
+- Separate **evidenced trusted time** from a signer-declared `signedAt` field.
+- Never return `TRUSTED` on OCSP/CRL timeout or insufficient historical evidence unless a documented risk-assessment policy explicitly allows it.
+- Check permissions and business objects after cryptographic verification. Record auditable states rather than storing only a Boolean.
+- Enforce payload size limits, format-error handling, timeouts/rate limits, key caching, and anomaly monitoring.
 
-### 12.2. Ví dụ metadata nên lưu cùng kết quả xác minh
+### 12.2. Example metadata to store alongside verification results
 
 ```json
 {
@@ -572,107 +572,107 @@ acceptAccordingToPolicy
 }
 ```
 
-Đây là **ví dụ schema**, không phải kết quả xác minh thực tế. Các giá trị như `BEFORE_KNOWN_RISK_WINDOW` chỉ được đặt khi có **bằng chứng độc lập và quy trình đánh giá phù hợp**. Không lưu private key hoặc thông tin nhạy cảm trong bản ghi đánh giá.
+This is an **example schema**, not an actual verification output. Values like `BEFORE_KNOWN_RISK_WINDOW` may be set only with **independent evidence and an appropriate review process**. Never store private keys or sensitive data in assessment records.
 
-## 13. Kiểm toán và đo lường mức độ an toàn của hệ thống chữ ký số
+## 13. Auditing and measuring digital signature system security
 
-Một hệ thống quản lý khóa đúng phải có thể trả lời **ai được ký, đã ký gì, dùng khóa nào, được phê duyệt lúc nào và các verifier đã cập nhật trạng thái khóa đến đâu**.
+A proper key management system must answer **who was allowed to sign, what was signed, with which key, when it was approved, and how far verifiers have updated key statuses**.
 
-| Nhóm bằng chứng | Thông tin cần lưu | Giá trị khi điều tra compromise |
+| Evidence group | Data to retain | Value during compromise investigation |
 | --- | --- | --- |
-| **Key inventory** | Key ID, version, loại khóa, thuật toán, owner, mục đích, môi trường, trạng thái, ngày tạo | Xác định phạm vi và các hiện vật phụ thuộc khóa bị lộ. |
-| **IAM/key policy** | Các danh tính có quyền `Sign`, quyền quản trị, thay đổi grant và phê duyệt | Phát hiện con đường lạm dụng dịch vụ ký. |
-| **Signing audit** | Actor, key ID/version, operation, timestamp, request ID, kết quả; tham chiếu hiện vật | Đối chiếu những lần ký được ủy quyền hay bất thường. |
-| **Trust registry/PKI** | Lịch sử keyset, chain, chứng chỉ, revocation, JWKS publish, trust anchor | Xem verifier đã tin khóa nào và khi nào. |
-| **Timestamp & evidence archive** | Token TSA, bằng chứng trạng thái chứng chỉ, hash/định danh hiện vật, lưu trữ bảo vệ tính toàn vẹn | Kiểm tra chữ ký đã tồn tại vào thời điểm nào. |
-| **Verifier decision log** | Crypto result, trust result, policy version, final decision, correlation ID | Giải thích vì sao hiện vật được chấp nhận/từ chối. |
-| **Incident response** | Timeline, biện pháp cô lập, rotation, revoke, thông báo, phê duyệt ngoại lệ | Chứng minh sự cố đã được xử lý và hệ thống đã phục hồi. |
+| **Key inventory** | Key ID, version, key type, algorithm, owner, purpose, environment, status, creation date | Scopes blast radius and artifacts depending on the compromised key. |
+| **IAM/key policy** | Identities with `Sign` access, admin rights, grant edits, and approvals | Reveals abuse paths against the signing service. |
+| **Signing audit** | Actor, key ID/version, operation, timestamp, request ID, outcome; artifact reference | Reconciles authorized vs. anomalous signing calls. |
+| **Trust registry/PKI** | Keyset history, chains, certificates, revocations, JWKS publishes, trust anchors | Shows which keys verifiers trusted and when. |
+| **Timestamp & evidence archive** | TSA tokens, certificate status evidence, artifact hashes/IDs, integrity-protected storage | Verifies when a signature existed. |
+| **Verifier decision log** | Crypto result, trust result, policy version, final decision, correlation ID | Explains why an artifact was accepted or rejected. |
+| **Incident response** | Timeline, containment steps, rotation, revocation, notifications, exception approvals | Proves the incident was handled and the system recovered. |
 
-Nên hạn chế log toàn bộ tài liệu mật, private key, seed, access token hoặc thông tin cá nhân. Với những hệ thống ký nội dung nhạy cảm, chỉ ghi **hash/định danh hiện vật và metadata tối thiểu** khi phù hợp, kiểm soát truy cập log và retention riêng.
+Limit logging full confidential documents, private keys, seeds, access tokens, or personal data. For systems signing sensitive content, log **artifact hashes/identifiers and minimal metadata** where appropriate, with separate log access controls and retention.
 
-Các tín hiệu đáng giám sát:
+Signals worth monitoring:
 
-- Số yêu cầu `Sign` tăng bất thường theo key ID/danh tính/nguồn.
-- Private key hoặc chứng chỉ sắp hết hạn, key vượt cryptoperiod.
-- Grant quyền ký rộng, đặc biệt trên production hoặc nhiều tenant.
-- JWKS/trust anchor đổi ngoài quy trình.
-- Số verifier chưa nhận trạng thái thu hồi hoặc keyset mới.
-- Số artifact trong khoảng nghi compromise chưa được phân loại.
-- Kết quả kiểm tra restore bằng chứng lịch sử; tỷ lệ thiếu CRL/OCSP/timestamp khi cần.
+- Anomalous surge in `Sign` requests by key ID/identity/origin.
+- Private keys or certificates nearing expiration, or keys past cryptoperiod.
+- Broad signing-permission grants, especially in production or multi-tenant scopes.
+- Out-of-process JWKS/trust anchor changes.
+- Count of verifiers that have not yet received revocation status or new keysets.
+- Count of artifacts in the suspected compromise window remaining unclassified.
+- Historical evidence restore test results; rate of missing CRL/OCSP/timestamps when needed.
 
-Đếm “đã xoay khóa bao nhiêu lần” **không đủ** để đo mức an toàn. Một hệ thống xoay khóa nhưng để token giả vẫn hợp lệ hoặc không còn khả năng kiểm chứng tài liệu lịch sử có thể vẫn thất bại.
+Counting "how many times keys were rotated" **is insufficient** to measure security. A system that rotates keys yet leaves forged tokens valid or loses the ability to verify historical documents still fails.
 
-## 14. Case study: lộ khóa ký hợp đồng điện tử
+## 14. Case study: electronic contract signing key compromise
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Hệ thống `contract-sign-prod` dùng private key `contract-v2` trong KMS/HSM để ký hợp đồng. Người nhận kiểm tra chữ ký bằng public key/chứng chỉ tương ứng. Dịch vụ lưu hồ sơ có các bằng chứng timestamp và phê duyệt giao dịch.
+System `contract-sign-prod` uses private key `contract-v2` in KMS/HSM to sign contracts. Recipients verify signatures via the matching public key/certificate. The record service keeps timestamps and transaction approvals.
 
-Ngày 20/09, đội bảo mật phát hiện một service account có quyền `Sign` bị chiếm. Nhật ký cho thấy có request bất thường từ ngày 16/09; chưa có bằng chứng private key được xuất khỏi HSM.
+On 20/09, the security team detects that a service account holding `Sign` access was compromised. Logs show anomalous requests starting 16/09; there is no evidence the private key was exported from the HSM.
 
-Có ba hợp đồng:
+Three contracts exist:
 
-- **Hợp đồng A:** đã ký ngày 12/09, có trusted timestamp được xác minh và log phê duyệt độc lập.
-- **Hợp đồng B:** tự khai báo ký ngày 14/09 nhưng chỉ xuất hiện trong hệ thống ngày 18/09; thiếu bằng chứng thời gian độc lập.
-- **Hợp đồng C:** được tạo qua API `Sign` trong ngày 18/09 bởi phiên làm việc đáng ngờ và không có phê duyệt nghiệp vụ.
+- **Contract A:** signed on 12/09, with a verified trusted timestamp and independent approval log.
+- **Contract B:** self-declared signed on 14/09 yet first appeared in the system on 18/09; lacks independent time evidence.
+- **Contract C:** created via the `Sign` API on 18/09 by the suspicious session with no business approval.
 
-### 14.2. Hướng đánh giá
+### 14.2. Evaluation approach
 
-| Hợp đồng | Crypto verify với public key v2 | Bằng chứng | Quyết định kỹ thuật khuyến nghị |
+| Contract | Crypto verify with public key v2 | Evidence | Recommended technical decision |
 | --- | --- | --- | --- |
-| **A** | Có thể `true` | Trusted timestamp và phê duyệt trước khoảng nghi xâm phạm | Đánh giá theo policy lịch sử; có thể tiếp tục chấp nhận nếu PKI và điều kiện khác đạt. |
-| **B** | Có thể `true` | Ngày tự khai báo, không có timestamp độc lập | Đưa vào diện **cần điều tra**, chưa đủ cơ sở kết luận được ký trước sự cố. |
-| **C** | Có thể `true` | Log chỉ ra sử dụng API bất thường và thiếu ủy quyền | Đánh dấu **nghi giả mạo/trái phép**, không chấp nhận theo nghiệp vụ cho đến khi xử lý. |
+| **A** | May be `true` | Trusted timestamp and approval before suspected compromise window | Evaluate under historical policy; may keep accepting if PKI and other checks pass. |
+| **B** | May be `true` | Self-declared date, no independent timestamp | Place **under investigation**; insufficient basis to conclude signed before incident. |
+| **C** | May be `true` | Logs indicate anomalous API usage and missing authorization | Flag **suspected forgery/unauthorized**; reject at business level until resolved. |
 
-Điểm quan trọng: HSM có thể đã hoàn thành nhiệm vụ **giữ bí mật private key** trong cả ba trường hợp. Nhưng tài khoản bị chiếm đã sử dụng **khả năng ký** mà hệ thống trao. Vì thế, việc chỉ hỏi “private key có export được không?” chưa đủ để đánh giá hiệu lực/chữ ký.
+Key takeaway: the HSM may have succeeded in **keeping the private key secret** in all three cases. Yet the compromised account wielded the **signing capability** granted by the system. Thus, asking only "is the private key exportable?" is insufficient to judge validity/signatures.
 
-### 14.3. Hành động khắc phục
+### 14.3. Remediation actions
 
-1. Thu hồi service account, điều tra toàn bộ request `Sign` và bảo toàn log.
-2. Tạo cặp khóa `contract-v3` từ nguồn sạch; giới hạn IAM, áp dụng phê duyệt hai bước cho lệnh ký rủi ro cao.
-3. Phối hợp xử lý trạng thái chứng chỉ/key registry của v2 và công bố v3 qua kênh tin cậy.
-4. Đánh dấu các hợp đồng thuộc khoảng nghi ảnh hưởng; đối chiếu với timestamp, approval và bằng chứng từ đối tác.
-5. Xử lý B và C theo chính sách: điều tra, xác minh lại với các bên, hủy/thu hồi nghiệp vụ hoặc phát hành lại khi có căn cứ.
-6. Kiểm tra verifier không còn tự động tin mọi chữ ký của v2 ở luồng hiện hành, đồng thời hỗ trợ đánh giá bằng chứng lịch sử đúng chuẩn.
-7. Cập nhật runbook, log và cảnh báo quyền ký.
+1. Revoke the service account, inspect all `Sign` requests, and preserve logs.
+2. Generate key pair `contract-v3` from a clean source; tighten IAM and enforce two-step approvals for high-risk signing commands.
+3. Coordinate certificate/key registry status updates for v2 and publish v3 via a trusted channel.
+4. Flag contracts within the suspected impact window; cross-check timestamps, approvals, and partner evidence.
+5. Handle B and C per policy: investigate, re-verify with counterparties, void/revoke in business terms, or reissue when justified.
+6. Verify verifiers no longer blindly trust all v2 signatures in live flows while supporting proper historical evidence evaluation.
+7. Update runbooks, logging, and signing-permission alerts.
 
-**Không nên** đơn giản gắn `contract-v3` vào chữ ký của B/C hoặc ký lại không có quy trình, vì hành động đó không chứng minh việc người có thẩm quyền đã chấp thuận hợp đồng trước sự cố.
+**Do not** simply attach `contract-v3` to B/C's signatures or re-sign without workflow, because doing so does not prove an authorized person approved the contract prior to the incident.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common misconceptions
 
-| Hiểu nhầm | Điều đúng cần nhớ |
+| Misconception | Truth to remember |
 | --- | --- |
-| “Khóa bị lộ thì `Signature.verify()` tự trả `false`.” | Phép verify chỉ phụ thuộc bytes, signature, public key và thuật toán; revocation là kiểm tra **tin cậy riêng**. |
-| “Chữ ký toán học đúng thì chắc chắn do chủ sở hữu hợp pháp tạo.” | Người có private key hoặc quyền `Sign` bị chiếm cũng có thể tạo chữ ký hợp lệ. |
-| “Chứng chỉ bị revoke nghĩa là mọi chữ ký trong quá khứ đều không bao giờ hợp lệ.” | Chữ ký lịch sử cần đánh giá theo **thời điểm, bằng chứng, tiêu chuẩn và chính sách**; không kết luận tự động. |
-| “Ngày `signedAt` được ký bằng khóa là bằng chứng không thể sửa.” | Kẻ tấn công có khóa vẫn có thể ký một giá trị ngày giả; cần nguồn thời gian độc lập. |
-| “Trusted timestamp luôn bảo đảm signer thật ký.” | Timestamp hỗ trợ chứng minh hiện vật tồn tại tại thời điểm nhất định; không tự chứng minh ủy quyền hay an toàn khóa lúc đó. |
-| “Ngày phát hiện compromise chính là ngày key bắt đầu bị lộ.” | Thời điểm thực tế có thể sớm hơn; nên dùng **khoảng nguy cơ**. |
-| “Dùng HSM thì không thể xuất hiện chữ ký giả.” | Danh tính được cấp phép `Sign` vẫn có thể bị chiếm và lạm dụng API ký. |
-| “Rotation là đủ để thu hồi toàn bộ chữ ký giả.” | Rotation chỉ chuyển thao tác ký mới; cần distrust/revoke và đánh giá hiện vật cũ. |
-| “Xóa public key cũ sẽ vô hiệu khóa mọi chữ ký lịch sử.” | Dữ liệu lịch sử có thể cần public key và bằng chứng để tiếp tục đánh giá; cần chính sách retention. |
-| “CRL/OCSP timeout thì xem như chứng chỉ tốt.” | Phải xử lý trạng thái không xác định theo chính sách/giao thức, không tự fail-open. |
-| “Bản JWT có `iat` trước sự cố là token hợp lệ.” | Kẻ tấn công có signing private key có thể tự tạo token và khai báo `iat` cũ. |
-| “Xoay KEK/DEK sẽ sửa vấn đề private signing key bị lộ.” | Khóa mã hóa và khóa ký có mục đích khác nhau; phải xử lý đúng loại khóa và loại rủi ro. |
+| "Once a key is compromised, `Signature.verify()` automatically returns `false`." | `Verify` depends solely on bytes, signature, public key, and algorithm; revocation is a **separate trust check**. |
+| "A mathematically valid signature was definitely created by the rightful owner." | Anyone holding the private key or hijacked `Sign` rights can also produce valid signatures. |
+| "A revoked certificate means every past signature is permanently invalid." | Historical signatures must be evaluated by **time, evidence, standards, and policy**; never conclude automatically. |
+| "A key-signed `signedAt` date is tamper-proof proof of time." | An attacker with the key can sign a forged date value; an independent time source is needed. |
+| "A trusted timestamp always guarantees the real signer signed." | A timestamp helps prove an artifact existed at a given time; it does not prove authorization or key safety then. |
+| "The date compromise was discovered is when the key first leaked." | Actual exposure could be earlier; use a **risk window**. |
+| "Using an HSM makes forged signatures impossible." | An identity granted `Sign` access can still be hijacked to abuse the signing API. |
+| "Rotation alone revokes all forged signatures." | Rotation only shifts new signing; you need distrust/revocation and assessment of old artifacts. |
+| "Deleting the old public key invalidates all historical signatures." | Historical data may need the public key and evidence for ongoing evaluation; follow retention policies. |
+| "CRL/OCSP timeout means treat the certificate as good." | Handle unknown status per policy/protocol; never fail open automatically. |
+| "A JWT with `iat` before the incident is a valid token." | An attacker with the signing private key can mint a token claiming an old `iat`. |
+| "Rotating KEK/DEK fixes a compromised private signing key." | Encryption keys and signing keys serve different purposes; remediate the right key type and risk type. |
 
-## 16. Checklist thiết kế và vận hành signature validity khi key compromise
+## 16. Checklist for designing and operating signature validity during key compromise
 
-Trước khi đưa chức năng ký/xác minh vào production, hãy trả lời được:
+Before releasing signing/verification features to production, answer:
 
-1. **Danh tính và mục đích:** Ai được quyền ký, với private key/algorithm nào, cho loại dữ liệu nào? Public key được ràng buộc với issuer/tenant bằng nguồn tin cậy nào?
-2. **Phân quyền:** Có tách key administrator, signing service, verifier, auditor và người phê duyệt nội dung ký không?
-3. **Bảo vệ khóa:** Private key được sinh, lưu, sử dụng trong KMS/HSM/secret custody phù hợp; có kiểm soát export, backup và quyền API không?
-4. **Thuật toán và định dạng:** Có xác minh đúng bytes, đúng thuật toán/curve, key ID/version và encoding của chữ ký không?
-5. **Trust chain:** Nếu dùng X.509, có kiểm tra đường chứng chỉ, mục đích, thời hạn và trạng thái thu hồi theo profile không?
-6. **Thời gian:** Có phân biệt `signedAt` tự khai báo với timestamp độc lập, tin cậy; có lưu bằng chứng để đánh giá lịch sử không?
-7. **Compromise timeline:** Khi có sự cố, có thể xác định **mốc phát hiện**, **mốc nghi bắt đầu** và khoảng ảnh hưởng không?
-8. **Verifier policy:** Có trạng thái riêng cho `CRYPTO_VALID`, `TRUST_UNKNOWN`, `REVOKED`, `AUTHORIZED` và `FINAL_DECISION` không?
-9. **Rotation:** Có quy trình tạo cặp khóa mới, phân phối public key, cutover, cache và kiểm tra các verifier không?
-10. **Revocation:** Có cách thu hồi chứng chỉ hoặc đánh dấu public key không còn tin cậy; các hệ thống ngoại tuyến sẽ cập nhật thế nào?
-11. **Ứng cứu hiện vật:** Có thể liệt kê những JWT, hợp đồng, artifact hoặc giao dịch được ký trong khoảng nguy cơ và quyết định thu hồi/điều tra/phát hành lại không?
-12. **Chữ ký dài hạn:** Có kế hoạch giữ public key, timestamp, CRL/OCSP, chain và bằng chứng phù hợp khi thuật toán hoặc dịch vụ thay đổi không?
-13. **Kiểm toán:** Có log `Sign`, grant, key rotation, registry change và decision log đầy đủ, chống sửa và hạn chế dữ liệu nhạy cảm không?
-14. **Kiểm thử:** Đã thử chữ ký sai bytes, key sai, compromised key vẫn verify đúng về toán học, timestamp tự khai báo, revoked certificate, OCSP unavailable, JWKS stale và token replay chưa?
-15. **Khôi phục:** Khi root signer/CA/trust anchor bị xâm phạm, có đường phục hồi lòng tin đã diễn tập không?
+1. **Identity and purpose:** Who is authorized to sign, with which private key/algorithm, for which data types? Which trusted source binds the public key to issuer/tenant?
+2. **Authorization:** Are key administrator, signing service, verifier, auditor, and content approver separated?
+3. **Key protection:** Is the private key generated, stored, and used in an appropriate KMS/HSM/secret custody; are exports, backups, and API permissions controlled?
+4. **Algorithm and format:** Do you verify exact bytes, right algorithm/curve, key ID/version, and signature encoding?
+5. **Trust chain:** If using X.509, are certificate chain, purpose, validity, and revocation status checked per profile?
+6. **Time:** Do you distinguish self-declared `signedAt` from independent trusted timestamps; is evidence retained for historical evaluation?
+7. **Compromise timeline:** During an incident, can you determine **detection time**, **suspected start time**, and impact window?
+8. **Verifier policy:** Do you have distinct states for `CRYPTO_VALID`, `TRUST_UNKNOWN`, `REVOKED`, `AUTHORIZED`, and `FINAL_DECISION`?
+9. **Rotation:** Do you have workflows for generating new key pairs, distributing public keys, cutover, caches, and checking verifiers?
+10. **Revocation:** Can certificates be revoked or public keys marked distrusted; how will offline systems update?
+11. **Artifact response:** Can you enumerate JWTs, contracts, artifacts, or transactions signed in the risk window and decide revocation/investigation/reissuance?
+12. **Long-lived signatures:** Is there a plan to retain public keys, timestamps, CRL/OCSP, chains, and evidence as algorithms or services change?
+13. **Auditing:** Are `Sign`, grants, key rotations, registry changes, and decision logs complete, tamper-resistant, and free of sensitive data leaks?
+14. **Testing:** Have you tested wrong-byte signatures, wrong keys, compromised keys still passing math `Verify`, self-declared timestamps, revoked certificates, OCSP unavailable, stale JWKS, and token replay?
+15. **Recovery:** When a root signer/CA/trust anchor is compromised, is there a rehearsed path to restore trust?
 
-**Ghi nhớ:** **Key compromise không nhất thiết làm chữ ký sai về mặt toán học; nó làm suy giảm hoặc mất cơ sở tin cậy vào người đã tạo chữ ký.** Để đánh giá **signature validity** đúng, phải kết hợp phép xác minh mật mã với **danh tính khóa, bằng chứng thời gian độc lập, trạng thái thu hồi, chính sách nghiệp vụ và hồ sơ kiểm toán**. Quản lý cặp khóa qua toàn bộ vòng đời, hạn chế quyền `Sign` trong KMS/HSM, chuẩn bị rotation và ứng cứu trước khi có sự cố là điều kiện để hệ thống chữ ký số tiếp tục đáng tin cậy.
+**Key takeaway:** **Key compromise does not necessarily break a signature mathematically; it weakens or destroys the basis for trusting who created it.** To evaluate **signature validity** properly, combine cryptographic verification with **key identity, independent time evidence, revocation status, business policies, and audit records**. Managing key pairs across their full lifecycle, restricting `Sign` rights in KMS/HSM, and preparing rotation and incident response upfront are essential for keeping digital signature systems trustworthy.

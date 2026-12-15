@@ -1,109 +1,109 @@
-# Protocol exhaustion trong phòng chống DDoS
+# Protocol exhaustion in DDoS defense
 
-**Protocol exhaustion** (*cạn kiệt tài nguyên xử lý giao thức*) là một nhóm cơ chế tấn công từ chối dịch vụ mà đối tượng gây hại khiến máy chủ, thiết bị mạng hoặc thành phần bảo vệ phải tiêu thụ quá nhiều **trạng thái phiên, bộ nhớ, CPU, bộ đệm, bảng theo dõi kết nối hoặc năng lực xử lý handshake**. Kết quả là những kết nối hợp lệ không được thiết lập, bị chậm, bị loại bỏ hoặc mất phiên, ngay cả khi tổng lưu lượng tính bằng bit/giây chưa đạt mức bão hòa đường truyền.
+**Protocol exhaustion** is a class of denial-of-service mechanisms in which a threat actor causes servers, network devices, or protective components to consume excessive **session state, memory, CPU, buffers, connection tracking tables, or handshake processing capacity**. As a result, legitimate connections cannot be established, become slow, are dropped, or lose sessions—even when total traffic in bits per second has not reached link saturation.
 
-Đây là nội dung trọng tâm trong chương **DDoS** của mô-đun **SECURITY_NETWORK_SECURITY**. Hiểu protocol exhaustion giúp thiết kế phòng vệ nhiều lớp bằng phân đoạn mạng, firewall, VPN, IDS/IPS, cân bằng tải, lọc lưu lượng ở upstream, giám sát flow và kiến trúc mạng an toàn. Bài học giới thiệu cơ chế, dấu hiệu quan sát và phương pháp giảm thiểu có kiểm soát; các tình huống và số liệu đều mang tính **minh họa phòng thủ**, không phải hướng dẫn phát động lưu lượng gây gián đoạn.
+This is a core topic in the **DDoS** chapter of the **SECURITY_NETWORK_SECURITY** module. Understanding protocol exhaustion helps design defense-in-depth using network segmentation, firewalls, VPNs, IDS/IPS, load balancing, upstream traffic filtering, flow monitoring, and resilient network architecture. This lesson introduces mechanisms, observable signals, and controlled mitigation methods; all scenarios and figures serve as **defensive illustrations**, not instructions for generating disruptive traffic.
 
-## 1. Mục tiêu học tập và khái niệm cốt lõi
+## 1. Learning objectives and core concepts
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Phân biệt **volumetric DDoS**, **protocol/resource exhaustion** và **application-layer DDoS**; nhận ra những trường hợp chồng lấn.
-2. Giải thích tại sao TCP handshake, connection tracking, NAT, IP fragment reassembly hoặc TLS/QUIC handshake có thể trở thành điểm tiêu tốn tài nguyên.
-3. Liên hệ **lưu lượng vào, số trạng thái tồn tại đồng thời, thời gian timeout và giới hạn xử lý** để tìm điểm nghẽn.
-4. Đọc các dấu hiệu từ host, firewall, load balancer, reverse proxy, cloud telemetry và upstream provider.
-5. Chọn biện pháp phòng vệ theo **điểm bị cạn kiệt** thay vì chỉ dựa vào tốc độ băng thông.
-6. Thiết kế kiểm thử an toàn, runbook ứng phó và tiêu chí xác nhận rằng dịch vụ vẫn phục vụ người dùng thật.
+1. Distinguish **volumetric DDoS**, **protocol/resource exhaustion**, and **application-layer DDoS**, and recognize overlapping cases.
+2. Explain why TCP handshakes, connection tracking, NAT, IP fragment reassembly, or TLS/QUIC handshakes can become resource bottlenecks.
+3. Relate **inbound traffic, concurrent state counts, timeout durations, and processing limits** to locate bottlenecks.
+4. Interpret signals from hosts, firewalls, load balancers, reverse proxies, cloud telemetry, and upstream providers.
+5. Select defensive controls based on the **exhausted resource** rather than relying solely on bandwidth rates.
+6. Design safe testing, response runbooks, and verification criteria confirming that services remain available to real users.
 
-### 1.1. Sự khác nhau giữa một gói tin và trạng thái mà nó tạo ra
+### 1.1. The difference between a packet and the state it creates
 
-Một gói mạng có thể rất nhỏ nhưng khiến thiết bị phải:
+A network packet can be very small yet force a device to:
 
-- Tạo một entry trong bảng theo dõi kết nối hoặc NAT.
-- Giữ một phần bộ nhớ chờ hoàn tất handshake.
-- Cấp phát bộ đệm cho phân mảnh hoặc tái lắp ráp.
-- Phân tích giao thức, kiểm tra rule IDS/IPS hoặc cập nhật session.
-- Thực hiện phép toán mật mã trong quá trình thiết lập kênh bảo mật.
-- Ghi log, tạo sự kiện cảnh báo hoặc đồng bộ trạng thái sang thiết bị HA.
+- Create an entry in a connection tracking or NAT table.
+- Hold a slice of memory while waiting for a handshake to complete.
+- Allocate buffers for fragmentation or reassembly.
+- Parse the protocol, evaluate IDS/IPS rules, or update a session.
+- Perform cryptographic operations while establishing a secure channel.
+- Write logs, emit alert events, or synchronize state to an HA peer.
 
-Đối tượng tấn công tìm cách khiến **chi phí xử lý hoặc lưu giữ trạng thái phía phòng thủ lớn hơn chi phí tạo yêu cầu**. Tuy nhiên, không phải mọi kiểu protocol exhaustion đều dựa trên sự bất đối xứng chi phí giống nhau; có trường hợp chủ yếu làm đầy bảng trạng thái do số lượng phiên đồng thời quá lớn.
+Attackers seek to make the **defender's processing or state-retention cost exceed the cost of generating requests**. However, not every form of protocol exhaustion relies on the same cost asymmetry; some cases primarily fill state tables through sheer numbers of concurrent sessions.
 
-### 1.2. So sánh ba nhóm DDoS
+### 1.2. Comparing the three DDoS categories
 
-| Nhóm | Tài nguyên chịu áp lực | Ví dụ khái niệm | Tín hiệu điển hình |
+| Category | Resources under pressure | Conceptual examples | Typical signals |
 | --- | --- | --- | --- |
-| **Volumetric** | Băng thông đường truyền, packet-per-second ở ranh giới | Lưu lượng phản xạ/khuếch đại hoặc lượng packet ồ ạt | Bps/Pps tăng, uplink gần bão hòa, packet loss diện rộng |
-| **Protocol exhaustion** | SYN backlog, connection/NAT table, CPU xử lý gói/handshake, fragment buffer | Lượng yêu cầu thiết lập hoặc giữ trạng thái vượt năng lực | Bảng trạng thái gần đầy, queue overflow, handshake thất bại, session drop |
-| **Application layer** | Thread, worker, CPU ứng dụng, pool DB, API quota, tài nguyên nghiệp vụ | Request HTTP hợp lệ về cú pháp nhưng quá tốn chi phí xử lý | Rps tăng, latency p95/p99 và hàng đợi ứng dụng tăng, 5xx/429 |
+| **Volumetric** | Link bandwidth, packets-per-second at the perimeter | Reflection/amplification traffic or massive packet floods | Rising bps/pps, uplink near saturation, widespread packet loss |
+| **Protocol exhaustion** | SYN backlog, connection/NAT tables, packet/handshake CPU, fragment buffers | Connection-establishment or state-holding requests exceeding capacity | State tables near capacity, queue overflows, handshake failures, session drops |
+| **Application layer** | Threads, workers, app CPU, DB pools, API quotas, business resources | Syntactically valid HTTP requests with excessive processing cost | Rising RPS, elevated p95/p99 latency and app queues, 5xx/429 responses |
 
-**Ranh giới phân loại không tuyệt đối.** Một luồng TLS handshake có thể làm quá tải CPU ở proxy (liên quan giao thức) đồng thời gây tăng tài nguyên ở ứng dụng. Một đợt traffic cực lớn cũng có thể bão hòa cả đường truyền lẫn connection table. Việc phân nhóm nhằm **chọn phép đo và lớp giảm thiểu**, không nhằm ép mọi sự cố vào một nhãn duy nhất.
+**Classification boundaries are not absolute.** A wave of TLS handshakes can overload proxy CPU (protocol-related) while increasing application resource usage. A massive traffic spike can saturate both links and connection tables simultaneously. Grouping exists to **choose measurements and mitigation layers**, not to force every incident into a single label.
 
-## 2. Bức tranh đường đi: nơi tài nguyên có thể cạn kiệt
+## 2. Path overview: where resources can be exhausted
 
-Một dịch vụ Internet điển hình có thể qua nhiều lớp:
+A typical Internet-facing service traverses multiple layers:
 
 ```mermaid
 flowchart LR
-    Legit["Khách hợp lệ"]
-    Sources["Nguồn lưu lượng\nphân tán"]
+    Legit["Legitimate clients"]
+    Sources["Distributed traffic\nsources"]
     ISP["ISP / upstream\nanti-DDoS / scrubbing"]
-    Edge["Router / ACL\nngưỡng Pps, CoPP"]
+    Edge["Router / ACL\nPps limits, CoPP"]
     FW["Firewall / NAT\nconntrack, session table"]
     LB["Load balancer / proxy\nSYN backlog, TLS"]
-    App["Ứng dụng\nworker, queue"]
+    App["Application\nworkers, queues"]
     DB[("DB / cache")]
-    Obs["Flow / metrics / logs\nSIEM, NDR, tracing"]
+    Obs["Flows / metrics / logs\nSIEM, NDR, tracing"]
     Legit --> ISP
     Sources --> ISP --> Edge --> FW --> LB --> App --> DB
     Edge -. "telemetry" .-> Obs
-    FW -. "session/drop" .-> Obs
-    LB -. "handshake/CPU" .-> Obs
+    FW -. "sessions/drops" .-> Obs
+    LB -. "handshakes/CPU" .-> Obs
     App -. "errors/latency" .-> Obs
 ```
 
-Các thành phần không nhất thiết xuất hiện theo thứ tự này trong mọi hệ thống. Có thể dùng CDN/WAF, cloud load balancer, direct server return, private link hoặc firewall dạng distributed. **Điểm nghẽn có thể nằm trước điểm quan sát**: nếu đường Internet đã bị bão hòa, một server nội bộ có thể không thấy phần lớn lưu lượng gây sự cố.
+Components do not necessarily appear in this exact order across all architectures. Deployments may use CDNs/WAFs, cloud load balancers, direct server return, private links, or distributed firewalls. **The bottleneck may sit ahead of the observation point**: if the Internet link is already saturated, an internal server may not see most of the traffic causing the incident.
 
-Đặt câu hỏi cho từng lớp:
+Questions to ask at each layer:
 
-| Lớp | Tài nguyên hữu hạn | Dữ liệu nên theo dõi |
+| Layer | Finite resources | Data to monitor |
 | --- | --- | --- |
-| Upstream / Internet edge | Bps, Pps, năng lực lọc của nhà cung cấp | Bps/Pps vào/ra, drop, congestion, thông báo từ ISP |
-| Router/switch control plane | CPU điều khiển và queue gói gửi tới CPU | Control-plane policing counters, exception packets |
-| Firewall/NGFW | Session table, NAT entries, inspection CPU, logs | Current sessions, new sessions/s, allocation failures, drops |
-| Host TCP stack | SYN queue, accept queue, socket, memory | SYN-RECV, ListenOverflows, ListenDrops, syncookie counters |
-| Proxy/load balancer | Frontend/back-end connections, TLS handshakes/s, thread/worker | Pending accepts, handshake failures, CPU, latency, backend health |
-| UDP-aware gateway | Tracking timeout/state và xử lý packet | Pps, pseudo-session count, drops, application response |
-| Ứng dụng và DB | Worker, request queue, connection pool | Rps, timeout, saturation, p95/p99, active DB connections |
+| Upstream / Internet edge | Bps, Pps, provider filtering capacity | Inbound/outbound Bps/Pps, drops, congestion, ISP notices |
+| Router/switch control plane | Control CPU and queues for CPU-punted packets | Control-plane policing counters, exception packets |
+| Firewall/NGFW | Session tables, NAT entries, inspection CPU, logging | Current sessions, new sessions/s, allocation failures, drops |
+| Host TCP stack | SYN queue, accept queue, sockets, memory | SYN-RECV, ListenOverflows, ListenDrops, syncookie counters |
+| Proxy/load balancer | Frontend/backend connections, TLS handshakes/s, threads/workers | Pending accepts, handshake failures, CPU, latency, backend health |
+| UDP-aware gateway | Tracking timeouts/state and packet processing | Pps, pseudo-session counts, drops, application responses |
+| Application and DB | Workers, request queues, connection pools | RPS, timeouts, saturation, p95/p99, active DB connections |
 
-Đội phòng thủ nên đo cả **tốc độ tạo trạng thái mới** lẫn **số trạng thái đang tồn tại** và **tỷ lệ thất bại của người dùng hợp lệ**.
+Defenders should measure **new state creation rate**, **total active states**, and **legitimate user failure rate** together.
 
-## 3. TCP SYN và cạn kiệt trạng thái handshake
+## 3. TCP SYN and handshake state exhaustion
 
-TCP thường thiết lập kết nối bằng **three-way handshake**:
+TCP typically establishes a connection via a **three-way handshake**:
 
 ```text
 Client                          Server
   | ---------- SYN -----------> |
   | <------- SYN + ACK -------- |
   | ---------- ACK -----------> |
-  |      Kết nối thiết lập      |
+  |   Connection established    |
 ```
 
-Máy chủ hoặc thiết bị trung gian có thể phải lưu thông tin về những lần bắt tay chưa hoàn tất. Nếu yêu cầu mở kết nối đến nhanh hơn tốc độ hoàn thành hoặc loại bỏ theo timeout, tài nguyên dành cho các phiên **half-open** có thể bị áp lực.
+The server or intermediate device may need to store information about incomplete handshakes. If connection-opening requests arrive faster than they complete or age out via timeouts, resources allocated for **half-open** sessions come under pressure.
 
-### 3.1. SYN backlog, accept queue và trạng thái TCP
+### 3.1. SYN backlog, accept queue, and TCP states
 
-Cần phân biệt các khái niệm:
+Distinguish the following concepts:
 
-- **SYN backlog/request queue**: cấu trúc quản lý những yêu cầu kết nối TCP đang chờ hoàn tất handshake, tùy hệ điều hành.
-- **Accept queue**: các kết nối đã hoàn thành handshake nhưng ứng dụng chưa gọi thao tác accept để nhận.
-- **SYN-RECV**: trạng thái TCP phía server đang chờ bước hoàn tất của quá trình handshake.
-- **ESTABLISHED**: TCP handshake đã hoàn thành, nhưng dịch vụ ứng dụng chưa chắc đã xử lý thành công.
-- **TIME_WAIT**: trạng thái liên quan đến việc đóng một kết nối TCP, **không đồng nghĩa** số lượng kết nối SYN half-open.
+- **SYN backlog/request queue**: structure managing incoming TCP connection requests awaiting handshake completion, depending on OS implementation.
+- **Accept queue**: connections that have completed the handshake but whose application process has not yet accepted them via `accept()`.
+- **SYN-RECV**: server-side TCP state waiting for the final step of the handshake.
+- **ESTABLISHED**: the TCP handshake has completed, though the application service has not necessarily processed a request successfully.
+- **TIME_WAIT**: state associated with closing a TCP connection, **not equivalent** to half-open SYN connections.
 
-Một ứng dụng gọi accept chậm có thể làm đầy accept queue dù các client đều hợp lệ. Một server có nhiều kết nối giữ lâu có thể cạn file descriptor hoặc bộ nhớ **mà không cần SYN flood**. Khi điều tra, phải phân biệt **hàng đợi nào, loại trạng thái nào, thiết bị nào** bị giới hạn.
+An application calling `accept()` slowly can fill the accept queue even when all clients are legitimate. A server holding many long-lived connections can run out of file descriptors or memory **without a SYN flood**. During investigation, identify **which queue, which state type, and which device** is constrained.
 
-### 3.2. Khi không nhận được bước hoàn tất handshake
+### 3.2. When the final handshake step does not arrive
 
 ```mermaid
 sequenceDiagram
@@ -111,408 +111,408 @@ sequenceDiagram
     participant P as Firewall / Proxy
     participant S as Server
     C->>P: SYN
-    P->>S: SYN (nếu được phép)
+    P->>S: SYN (if permitted)
     S-->>P: SYN+ACK
     P-->>C: SYN+ACK
-    Note over S: Trạng thái bắt tay có thể phải được giữ có thời hạn
-    Note over C,S: Nếu ACK cuối không đến/không được xử lý, trạng thái chờ có thể kéo dài
-    Note over S: Quá nhiều trạng thái đang chờ có thể gây queue pressure
+    Note over S: Handshake state may have to be retained for a timeout period
+    Note over C,S: If final ACK does not arrive/get processed, waiting state may persist
+    Note over S: Too many pending states can cause queue pressure
 ```
 
-Sơ đồ minh họa cơ chế gây áp lực, **không phải bằng chứng rằng một yêu cầu SYN thiếu ACK là tấn công**. Bắt tay không hoàn tất cũng có thể do mất gói, định tuyến bất đối xứng, client thay mạng, thiết bị lọc sai hoặc đường trả về gặp sự cố.
+This diagram illustrates the pressure mechanism, **not proof that a SYN lacking an ACK is an attack**. Incomplete handshakes can also stem from packet loss, asymmetric routing, client network transitions, misconfigured filters, or return-path failures.
 
-### 3.3. Các biện pháp giảm thiểu có liên quan
+### 3.3. Relevant mitigation controls
 
-| Biện pháp | Ý nghĩa | Giới hạn / điều kiện |
+| Control | Meaning | Limitations / conditions |
 | --- | --- | --- |
-| **SYN cookies** | Hạn chế nhu cầu lưu trạng thái cho một số handshake TCP chưa hoàn tất khi hàng đợi bị áp lực | Phụ thuộc stack, tùy chọn TCP và cấu hình; không chữa mọi dạng DDoS |
-| **SYN proxy** | Thiết bị biên kiểm chứng khả năng hoàn tất handshake trước khi chuyển kết nối vào trong | Cần sizing, trạng thái và kiểm thử tương thích; chính proxy có thể thành điểm nghẽn |
-| **Điều chỉnh backlog/timeouts có căn cứ** | Tăng dư địa và giảm việc giữ trạng thái không cần thiết | Không thay thế lọc nguồn; cấu hình quá thấp có thể chặn mạng chậm/hợp lệ |
-| **Rate limiting hợp lý tại edge** | Giới hạn áp lực mở phiên đến một đích/vùng | Thận trọng với NAT tập trung và đợt tăng truy cập hợp lệ |
-| **Upstream DDoS protection** | Chặn/làm sạch trước khi quá tải link hoặc edge | Phụ thuộc năng lực ISP/scrubbing và tuyến chuyển lưu lượng |
-| **Quan sát đủ chiều** | Phân biệt lỗi handshake với mất gói/route | Cần capture/log tại nhiều điểm khi đường đi bất đối xứng |
+| **SYN cookies** | Reduces the need to store state for some incomplete TCP handshakes under queue pressure | Depends on stack, TCP options, and config; does not cure all DDoS |
+| **SYN proxy** | Edge device verifies handshake completion before forwarding the connection inward | Requires sizing, state handling, and compatibility testing; the proxy itself can bottleneck |
+| **Evidence-based backlog/timeout tuning** | Increases headroom and reduces unnecessary state retention | Does not replace source filtering; overly aggressive timeouts can break slow/legitimate networks |
+| **Reasonable edge rate limiting** | Caps session-creation pressure toward a target/zone | Exercise caution around shared NATs and legitimate traffic surges |
+| **Upstream DDoS protection** | Blocks/scrubs before links or edges overload | Depends on ISP/scrubbing capacity and traffic diversion paths |
+| **Bidirectional visibility** | Distinguishes handshake failures from packet loss/routing | Requires multi-point capture/logs when paths are asymmetric |
 
-**SYN cookies bảo vệ một kiểu tài nguyên cụ thể**, không khắc phục đầy bảng NAT của upstream, cạn CPU TLS hay bandwidth congestion. Tương tự, tăng backlog chỉ trì hoãn áp lực nếu nguồn sinh lưu lượng tiếp tục vượt công suất.
+**SYN cookies protect one specific resource type**; they do not resolve full upstream NAT tables, TLS CPU exhaustion, or bandwidth congestion. Likewise, increasing backlog only delays exhaustion if incoming load continues to exceed capacity.
 
-## 4. Cạn kiệt bảng theo dõi kết nối và NAT
+## 4. Connection tracking and NAT table exhaustion
 
-**Connection tracking (conntrack)** là cơ chế ghi lại các luồng để thực hiện stateful firewall, NAT hoặc phân tích lưu lượng. Thông thường, một entry được liên hệ với **5-tuple** gồm IP nguồn/đích, cổng nguồn/đích và giao thức, cùng một số metadata trạng thái, direction, NAT và timeout.
+**Connection tracking (conntrack)** records network flows to support stateful firewalls, NAT, or traffic analysis. Typically, an entry maps to a **5-tuple** (source/destination IP, source/destination port, and protocol) along with state, direction, NAT, and timeout metadata.
 
-Một entry phải chiếm bộ nhớ và tài nguyên tra cứu. Nếu số entry tiến gần giới hạn, thiết bị có thể không tạo được trạng thái cho kết nối hợp lệ mới; log có thể xuất hiện **table full, allocation failure, early drop** hoặc thông báo tương đương tùy nền tảng.
+Each entry consumes memory and lookup resources. As entries approach the platform limit, the device may fail to allocate state for new legitimate connections; logs may show **table full, allocation failure, early drop**, or equivalent platform-specific messages.
 
-### 4.1. Định luật gần đúng: tốc độ tạo và thời gian sống
+### 4.1. Approximate relationship: creation rate and lifetime
 
-Ở trạng thái ổn định với các điều kiện phù hợp, có thể dùng gần đúng từ **Little's law**:
+In steady state under suitable conditions, **Little's law** provides an approximation:
 
 \[
 N \approx \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(N\): số trạng thái đồng thời trung bình.
-- \(\lambda\): số luồng/phiên mới được nhận vào hệ thống trong một giây.
-- \(W\): thời gian trung bình một trạng thái được giữ, tính bằng giây.
+- \(N\): average number of concurrent states.
+- \(\lambda\): new flows/sessions admitted per second.
+- \(W\): average time a state is retained, in seconds.
 
-**Ví dụ minh họa:** thiết bị ghi nhận 1.000 luồng mới/giây và trung bình giữ mỗi trạng thái 30 giây:
+**Illustrative example:** a device sees 1,000 new flows/second and retains each state for 30 seconds on average:
 
 \[
-N \approx 1.000 \times 30 = 30.000\ \text{entry}
+N \approx 1{,}000 \times 30 = 30{,}000\ \text{entries}
 \]
 
-Nếu timeout trung bình là 60 giây trong điều kiện tương tự, số entry trung bình có thể lên gần **60.000**. Điều này giải thích tại sao **tốc độ và thời gian giữ trạng thái cùng quyết định sức ép bảng phiên**.
+If the average timeout doubles to 60 seconds under similar load, average entries can approach **60,000**. This explains why **arrival rate and state retention duration jointly drive session-table pressure**.
 
-Đây **không phải công thức dự đoán chính xác mọi firewall**. Dòng phiên thực tế có nhiều nhóm timeout, NAT, truyền lại, cơ chế loại bỏ, tải biến thiên và các giới hạn CPU/bộ nhớ không tuyến tính. Một ngưỡng kỹ thuật cần dựa trên số đo thực và hành vi sản phẩm.
+This is **not an exact predictive formula for every firewall**. Real traffic mixes multiple timeout classes, NAT translations, retransmissions, eviction policies, fluctuating load, and non-linear CPU/memory limits. Engineering thresholds must rely on actual measurements and vendor behavior.
 
-### 4.2. UDP cũng có thể làm đầy bảng trạng thái
+### 4.2. UDP can also fill state tables
 
-UDP **không thiết lập kết nối bằng handshake như TCP**. Nhưng stateful firewall/NAT có thể tạo **pseudo-session** từ gói UDP để nhớ đường phản hồi, áp chính sách hoặc ánh xạ NAT.
+UDP **does not perform a connection handshake like TCP**. However, stateful firewalls/NATs can create **pseudo-sessions** from UDP packets to track return paths, apply policies, or maintain NAT mappings.
 
-Do đó, cụm từ “UDP connection exhaustion” trên một số dashboard có thể thực chất là **cạn bảng theo dõi luồng UDP** ở middlebox, không phải UDP tự có kết nối giống TCP.
+Consequently, "UDP connection exhaustion" on a dashboard usually refers to **exhausting UDP flow-tracking tables** on a middlebox, not UDP natively having TCP-like connections.
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-- Datagram đến từ nhiều cặp địa chỉ/cổng có thể tạo nhiều entry nếu policy tracking cho phép.
-- Timeout UDP thường khác TCP và có thể có trạng thái trước/sau khi nhìn thấy phản hồi.
-- DNS, VoIP, gaming, QUIC và telemetry đều có traffic UDP hợp lệ cần được xét riêng.
-- Vô hiệu hóa tracking bừa bãi có thể làm sai NAT, firewall policy hoặc logging.
-- Tăng giới hạn conntrack mà không xem tài nguyên nhớ/CPU có thể dịch chuyển điểm nghẽn sang phần khác.
+- Datagrams from many address/port pairs can create numerous entries if tracking policies permit them.
+- UDP timeouts differ from TCP and may transition before/after seeing a reply packet.
+- DNS, VoIP, gaming, QUIC, and telemetry generate legitimate UDP traffic that must be evaluated separately.
+- Blindly disabling tracking can break NAT, firewall policies, or logging.
+- Increasing conntrack limits without checking memory/CPU headroom can shift the bottleneck elsewhere.
 
-### 4.3. NAT và cổng nguồn cũng có giới hạn
+### 4.3. NAT and source port limits
 
-Một NAT gateway có thể bị giới hạn bởi **khả năng lưu mapping, số cổng khả dụng theo địa chỉ public, số phiên mới/giây** hoặc quota của nền tảng cloud. Không nên nhầm cạn cổng NAT với cạn SYN backlog trên web server.
+A NAT gateway can hit limits on **mapping storage, available ephemeral ports per public IP, new sessions/second**, or cloud platform quotas. Do not confuse NAT port exhaustion with SYN backlog exhaustion on a web server.
 
-Ví dụ nhiều người dùng trong một văn phòng đi qua cùng IP NAT đến một dịch vụ bên ngoài. Nếu mở quá nhiều kết nối hợp lệ, giới hạn theo **một IP nguồn** tại WAF hoặc NGFW có thể gây chặn nhầm. Cần cân nhắc số user thực sau NAT và log ánh xạ.
+For example, many office users sharing one NAT IP toward an external service can trigger **per-source-IP** rate limits on a WAF or NGFW if they open many legitimate sessions. Account for actual user counts behind NATs and inspect translation logs.
 
-## 5. IP fragmentation và reassembly pressure
+## 5. IP fragmentation and reassembly pressure
 
-Ở cấp IP, một datagram có thể liên quan tới các **fragment**. Việc theo dõi hoặc lắp ráp các mảnh đòi hỏi bộ đệm và thời gian chờ. Với hệ thống thực hiện reassembly, lưu quá nhiều trạng thái chờ mảnh còn thiếu có thể gây áp lực bộ nhớ/CPU.
+At the IP layer, datagrams may arrive as **fragments**. Tracking or reassembling fragments requires buffer memory and wait timers. Systems performing reassembly can face memory/CPU pressure if forced to hold too many incomplete fragment chains.
 
-### 5.1. Phân biệt IPv4 và IPv6
+### 5.1. IPv4 vs. IPv6 differences
 
-- **IPv4:** việc phân mảnh có thể xảy ra ở phía nguồn hoặc một số router trung gian theo điều kiện giao thức/DF và MTU; thiết bị nhận hoặc middlebox phân tích có thể phải xử lý các mảnh.
-- **IPv6:** router trung gian **không phân mảnh packet**; nguồn sử dụng Fragment extension header khi cần, và Path MTU Discovery giữ vai trò quan trọng.
-- **Firewall/IPS:** có thể cần nhận diện fragment để tránh áp rule không nhất quán; không phải mọi thiết bị đều reassemble giống nhau.
-- **Ứng dụng/tunnel:** VPN, encapsulation và MTU thực tế có thể tạo thêm các tình huống packet cần xử lý đặc biệt.
+- **IPv4:** fragmentation may occur at the source or intermediate routers depending on DF flags and MTU; receiving hosts or inspecting middleboxes may have to process fragments.
+- **IPv6:** intermediate routers **do not fragment packets**; sources use the Fragment extension header when needed, making Path MTU Discovery critical.
+- **Firewall/IPS:** may need fragment awareness to prevent inconsistent rule evaluation; different platforms handle reassembly differently.
+- **Applications/tunnels:** VPNs, encapsulation, and effective path MTU can create special packet conditions requiring handling.
 
-### 5.2. Dấu hiệu và giải pháp
+### 5.2. Signals and mitigations
 
-| Dấu hiệu | Ý nghĩa có thể | Việc cần xác minh |
+| Signal | Possible meaning | Points to verify |
 | --- | --- | --- |
-| IP fragment queue/memory tăng | Nhiều fragment cần ghép hoặc chờ | MTU, tunnel, nguồn lưu lượng, fragment timeouts |
-| Reassembly timeout tăng | Không đủ mảnh để tái dựng packet | Mất gói, packet reordering, lọc sai hoặc lưu lượng bất thường |
-| Drop do fragment policy | Quy tắc lọc từ chối một loại traffic | Ảnh hưởng ứng dụng hợp lệ và giao thức liên quan |
-| CPU middlebox tăng khi nhiều fragments | Chi phí parsing/reassembly cao | Bản vá thiết bị, offload, profile inspection và baseline |
+| IP fragment queue/memory rising | Many fragments awaiting reassembly | MTU, tunnels, traffic sources, fragment timeouts |
+| Reassembly timeouts increasing | Missing fragments prevent packet reconstruction | Packet loss, reordering, misconfigured filters, abnormal traffic |
+| Drops from fragment policy | Filtering rules rejecting fragmented traffic | Impact on legitimate applications and dependent protocols |
+| Middlebox CPU spike during high fragments | High parsing/reassembly overhead | Device patches, offload status, inspection profiles, baseline |
 
-**Không chặn toàn bộ fragment hoặc ICMP theo cảm tính.** Việc chặn ICMP cần cho PMTUD, đặc biệt ICMPv6 Packet Too Big, có thể tạo lỗi black-hole MTU và làm hỏng kết nối hợp lệ. Cần cấu hình theo chính sách đã kiểm thử, giám sát và yêu cầu hệ thống.
+**Never drop all fragments or ICMP impulsively.** Blocking ICMP needed for PMTUD—especially ICMPv6 Packet Too Big—can cause MTU black-holes and break legitimate connections. Configure policies based on testing, monitoring, and system requirements.
 
-## 6. TLS handshake và áp lực tính toán
+## 6. TLS handshakes and computational pressure
 
-Với HTTPS, việc thiết lập một kết nối mới có thể yêu cầu thực hiện **TLS handshake**, xác nhận tham số bảo mật và phép toán mật mã. Chi phí cụ thể phụ thuộc TLS version, cipher suite, loại key exchange, tăng tốc phần cứng, session resumption và cách proxy cân bằng tải.
+For HTTPS, establishing a new connection typically involves a **TLS handshake**, parameter negotiation, and cryptographic operations. Exact cost varies with TLS version, cipher suite, key exchange algorithm, hardware acceleration, session resumption, and proxy load-balancing behavior.
 
-Nếu có quá nhiều handshake mới, **CPU của reverse proxy, load balancer hoặc WAF** có thể trở thành nút cổ chai trước khi ứng dụng nhận request. Đây là dạng tiêu hao tài nguyên ở lớp bảo vệ/thiết lập giao thức, có thể chồng lấn với application-layer DoS.
+If too many new handshakes arrive, **reverse proxy, load balancer, or WAF CPU** can bottleneck before requests even reach the application. This represents resource exhaustion at the protocol/security-establishment layer, often overlapping with application-layer DoS.
 
-### 6.1. Sự khác nhau giữa connection rate và request rate
+### 6.1. Connection rate vs. request rate
 
-Một phiên HTTPS có thể gửi nhiều request bằng **HTTP keep-alive**, HTTP/2 multiplexing hoặc HTTP/3; ngược lại, lượng lớn kết nối tồn tại ngắn có thể tạo nhiều handshake cho một lượng request không tương ứng.
+A single HTTPS connection can carry multiple requests via **HTTP keep-alive**, HTTP/2 multiplexing, or HTTP/3; conversely, high volumes of short-lived connections generate disproportionately many handshakes per request.
 
-Cần theo dõi riêng:
+Monitor separately:
 
-| Chỉ số | Vai trò |
+| Metric | Role |
 | --- | --- |
-| **New TCP connections/s** | Áp lực tạo socket và state TCP |
-| **TLS full handshakes/s** | Áp lực mật mã, nhất là khi resumption không được sử dụng |
-| **TLS resumed handshakes/s** | Mức độ tái sử dụng trạng thái phiên bảo mật |
-| **Concurrent TLS connections** | Bộ nhớ/FD/session pressure |
-| **HTTP requests/s** | Tải xử lý request phía proxy/app |
-| **TLS handshake failures và nguyên nhân** | Lỗi mạng, client config, certificate hay overload |
-| **CPU, queue length, p95/p99 latency** | Xác định saturation và tác động người dùng |
+| **New TCP connections/s** | Pressure on socket creation and TCP state |
+| **TLS full handshakes/s** | Cryptographic load, especially when resumption is unused |
+| **TLS resumed handshakes/s** | Degree of security session state reuse |
+| **Concurrent TLS connections** | Memory/FD/session pressure |
+| **HTTP requests/s** | Request-processing load on proxies/apps |
+| **TLS handshake failures and causes** | Network faults, client configs, certificates, or overload |
+| **CPU, queue length, p95/p99 latency** | Identifying saturation and user impact |
 
-Một lượng lớn **TLS alert** không tự chứng minh tấn công DDoS. Các sự kiện như hết hạn chứng chỉ, lỗi CA, client upgrade hoặc cấu hình cipher sai cũng có thể gây tăng handshake failure.
+A surge of **TLS alerts** does not automatically prove DDoS. Expired certificates, CA errors, client upgrades, or cipher mismatches can also spike handshake failures.
 
-### 6.2. Giảm thiểu ở tầng TLS
+### 6.2. TLS-layer mitigations
 
-- Chọn cấu hình TLS được hỗ trợ và tối ưu phù hợp, cập nhật phần mềm và thư viện mật mã.
-- Dùng **session resumption** hoặc connection reuse phù hợp với yêu cầu bảo mật và đặc tính ứng dụng.
-- Đặt điểm kết thúc TLS tại hạ tầng có đủ CPU/acceleration và cơ chế scale.
-- Kết hợp **connection rate controls** với tín hiệu trạng thái, thay vì giới hạn IP nguồn tuyệt đối.
-- Dùng upstream/CDN/reverse proxy để hấp thụ kết nối phù hợp; **bảo vệ origin** khỏi đường trực tiếp vượt qua edge.
-- Kiểm thử ảnh hưởng của **TLS inspection** ở NGFW/WAF: việc giải mã khiến thiết bị bảo vệ cũng tiêu thụ tài nguyên.
-- Bảo vệ quota, memory, FD và service pools, quan sát lỗi từ chối hợp lệ.
+- Choose supported, well-optimized TLS configurations and keep software and cryptographic libraries patched.
+- Enable **session resumption** or connection reuse aligned with security policies and application patterns.
+- Terminate TLS on infrastructure with adequate CPU/acceleration and scaling mechanisms.
+- Combine **connection rate controls** with health/state signals rather than strict per-IP hard blocks.
+- Use upstream/CDN/reverse proxies to absorb eligible connections; **protect origins** from direct bypass traffic.
+- Test the impact of **TLS inspection** on NGFWs/WAFs: decryption consumes significant protective-device resources as well.
+- Protect quotas, memory, file descriptors, and service pools while monitoring legitimate rejection errors.
 
-**Tối ưu kết nối không thay thế bảo vệ giao thức bên dưới.** Nếu Internet uplink đã bão hòa, TLS tuning trên máy chủ không khiến gói đến được server.
+**Connection tuning does not replace lower-layer protections.** If the Internet uplink is saturated, server-side TLS tuning cannot bring packets through.
 
-## 7. QUIC, HTTP/3 và áp lực UDP/handshake
+## 7. QUIC, HTTP/3, and UDP/handshake pressure
 
-**QUIC** thường chạy trên UDP và tích hợp bảo vệ kết nối với **TLS 1.3**. Nó có cơ chế thiết lập kết nối, định danh phiên và kiểm soát truyền khác với TCP. Vì vậy, phân tích một dịch vụ sử dụng **HTTP/3 trên UDP/443** không thể chỉ nhìn **TCP SYN-RECV**.
+**QUIC** runs over UDP and integrates connection security with **TLS 1.3**. Its connection setup, session identifiers, and transport controls differ from TCP. Consequently, analyzing an **HTTP/3 over UDP/443** service cannot rely solely on **TCP SYN-RECV** metrics.
 
-Những nguồn áp lực có thể bao gồm:
+Potential pressure points include:
 
-- Xử lý Initial packet và **TLS handshake** phía QUIC server.
-- Bộ nhớ/trạng thái theo **connection ID** hoặc thông tin đường đi.
-- CPU cho mật mã, packet processing và quản lý retransmission.
-- Pseudo-session hoặc NAT mapping ở firewall phía trước.
-- Giới hạn Pps/CPU tại điểm nhận UDP trước khi ứng dụng xử lý.
+- Processing Initial packets and **TLS handshakes** on the QUIC server.
+- Memory/state keyed by **connection IDs** or path metadata.
+- CPU for cryptography, packet processing, and retransmission handling.
+- Pseudo-sessions or NAT mappings on upstream stateful firewalls.
+- Pps/CPU limits at the UDP ingress point before reaching the application.
 
-QUIC có cơ chế **address validation** (ví dụ token/Retry) và **giới hạn khuếch đại trước khi xác minh địa chỉ của peer** theo giao thức. Những cơ chế này giảm một số rủi ro, nhưng **không bảo đảm không thể bị DoS** và phải được triển khai/kiểm thử phù hợp.
+QUIC includes **address validation** (e.g., tokens/Retry) and **amplification limits prior to peer address verification** by specification. These reduce certain risks, yet **do not guarantee immunity to DoS** and must be properly implemented and tested.
 
-Khi cần giảm thiểu, phải xác minh **UDP/443 và TCP/443** đang được sử dụng như thế nào. Không nên chặn mặc định UDP/443 trong sản xuất chỉ dựa trên quan sát một loại lưu lượng; việc đổi đường sang HTTP/2 có thể ảnh hưởng hiệu năng, tính năng hoặc trải nghiệm của client. Nếu doanh nghiệp chọn không dùng HTTP/3, đó là quyết định kiến trúc có thử nghiệm và phương án fallback.
+When mitigating, verify how both **UDP/443 and TCP/443** are used. Never blindly block UDP/443 in production based on a single traffic observation; forcing fallback to HTTP/2 can affect performance, features, or client experience. Choosing not to serve HTTP/3 is an architectural decision requiring testing and validated fallback.
 
-## 8. DNS, ICMP và control-plane resource pressure
+## 8. DNS, ICMP, and control-plane resource pressure
 
-Không phải mọi hiện tượng giao thức bị quá tải đều xảy ra ở web server.
+Not all protocol exhaustion happens on web servers.
 
-### 8.1. Hạ tầng DNS
+### 8.1. DNS infrastructure
 
-DNS authoritative và recursive resolver có thể chịu áp lực ở **query processing, socket/worker, cache, recursion state, upstream latency hoặc giới hạn kết nối**. Một đợt truy vấn tên không tồn tại quy mô lớn có thể tạo nhu cầu xử lý khác với truy vấn tên đã có trong cache.
+Authoritative DNS and recursive resolvers can experience pressure on **query processing, sockets/workers, caches, recursion state, upstream latency, or connection limits**. High volumes of queries for non-existent domains create very different load profiles than cached lookups.
 
-Cần phân biệt:
+Distinguish between:
 
-- **DNS query overload:** năng lực xử lý của DNS server/resolver bị vượt.
-- **DNS reflection/amplification:** lưu lượng phản xạ làm bão hòa mạng nạn nhân, thường được phân loại **volumetric**, không tự động là cạn trạng thái resolver của nạn nhân.
-- **DNS cache miss pressure:** truy vấn không được cache làm tăng tải truy vấn lên upstream và worker.
-- **DNS over HTTPS/TLS:** DNS có thể tạo thêm chi phí HTTP/TLS ở điểm giải mã.
+- **DNS query overload:** the processing capacity of the DNS server/resolver is exceeded.
+- **DNS reflection/amplification:** reflected traffic saturates the victim's network, usually classified as **volumetric** rather than exhausting the victim's resolver state.
+- **DNS cache miss pressure:** uncached queries drive heavy load onto upstream servers and workers.
+- **DNS over HTTPS/TLS:** adds HTTP/TLS termination overhead at the decryption boundary.
 
-Giảm thiểu theo vai trò DNS server, chẳng hạn caching, rate-limit phù hợp, capacity, Anycast cho authoritative DNS và hợp tác với nhà cung cấp. **Response Rate Limiting (RRL)** thường được nói đến trong bảo vệ authoritative DNS khỏi một số tình huống khuếch đại; không nên áp cùng một cơ chế thiếu cân nhắc cho recursive resolver và mọi client.
+Mitigate according to server role—such as caching, calibrated rate limiting, capacity headroom, Anycast for authoritative DNS, and provider coordination. **Response Rate Limiting (RRL)** is commonly discussed for protecting authoritative DNS from certain amplification scenarios; avoid blindly applying the same mechanism to recursive resolvers serving authorized clients.
 
-### 8.2. ICMP và CPU của router/firewall
+### 8.2. ICMP and router/firewall control-plane CPU
 
-Thiết bị mạng đôi khi phải gửi một số packet tới **control plane** để xử lý ngoại lệ, lỗi hoặc giao thức quản lý. Khi số packet như vậy vượt khả năng CPU, hiệu năng điều khiển và quản trị có thể suy giảm.
+Network devices sometimes punt packets to the **control plane** to handle exceptions, errors, or management protocols. When punted packet rates exceed CPU capacity, control and management responsiveness can degrade.
 
-**Control Plane Policing (CoPP)** hoặc cơ chế tương đương giúp bảo vệ CPU thiết bị, nhưng cần phân loại traffic thiết yếu: routing protocol, quản trị, BFD (nếu dùng), ARP/ND, ICMP/ICMPv6 phục vụ hoạt động mạng và các gói ngoại lệ. **Chặn hết ICMP hay Neighbor Discovery có thể làm hỏng mạng**, đặc biệt với IPv6.
+**Control Plane Policing (CoPP)** or equivalent controls protect device CPUs, but essential traffic must be carefully classified: routing protocols, management, BFD (if used), ARP/ND, operational ICMP/ICMPv6, and legitimate exception packets. **Blocking all ICMP or Neighbor Discovery can break networking**, particularly in IPv6.
 
-## 9. Tại sao chỉ nhìn Mbps/Gbps là không đủ?
+## 9. Why Mbps/Gbps alone is never enough
 
-Các thông số đo các tài nguyên khác nhau:
+Different metrics measure different resources:
 
-| Chỉ số | Ký hiệu | Câu hỏi trả lời |
+| Metric | Symbol | Question answered |
 | --- | --- | --- |
-| **Bit/s** | Bps | Đường truyền có bị bão hòa? |
-| **Packet/s** | Pps | Thiết bị có xử lý kịp số lượng packet? |
-| **Connection/session setup/s** | CPS hoặc new sessions/s | Hệ thống có tạo trạng thái kịp? |
-| **Concurrent sessions** | N | Có gần giới hạn số phiên/entry? |
-| **Half-open TCP states** | SYN-RECV hoặc counter liên quan | Có áp lực handshake TCP không? |
-| **TLS/QUIC handshakes/s** | H/s | Năng lực thiết lập kết nối mật mã có bị cạn? |
-| **Fragment/reassembly states** | Số entry/bytes | Bộ nhớ ghép packet có bị áp lực? |
-| **CPU / memory / FD utilization** | % / số lượng | Thành phần nào đang hết tài nguyên? |
-| **Legitimate success rate / latency** | % / ms | Người dùng hợp lệ bị ảnh hưởng bao nhiêu? |
+| **Bits/s** | Bps | Is the transmission link saturated? |
+| **Packets/s** | Pps | Can the device keep up with the packet count? |
+| **Connection/session setups/s** | CPS or new sessions/s | Can the system allocate state fast enough? |
+| **Concurrent sessions** | N | Is the table approaching its active entry limit? |
+| **Half-open TCP states** | SYN-RECV or related counters | Is there TCP handshake pressure? |
+| **TLS/QUIC handshakes/s** | H/s | Is cryptographic setup capacity exhausted? |
+| **Fragment/reassembly states** | Entries/bytes | Is packet reassembly memory under pressure? |
+| **CPU / memory / FD utilization** | % / count | Which component is running out of resources? |
+| **Legitimate success rate / latency** | % / ms | How badly are real users affected? |
 
-### 9.1. Một ví dụ số liệu so sánh
+### 9.1. Illustrative comparison data
 
-Giả định có hai thời điểm trên cùng một firewall:
+Suppose two snapshots are captured on the same firewall:
 
-| Chỉ số | Thời điểm bình thường | Khi sự cố |
+| Metric | Normal baseline | During incident |
 | --- | ---: | ---: |
-| Lưu lượng | 450 Mbps | 520 Mbps |
-| Packet rate | 70.000 Pps | 350.000 Pps |
-| New sessions | 2.000/s | 22.000/s |
-| Active sessions | 80.000 | 490.000 |
-| Session capacity được cấu hình | 600.000 | 600.000 |
+| Throughput | 450 Mbps | 520 Mbps |
+| Packet rate | 70,000 Pps | 350,000 Pps |
+| New sessions | 2,000/s | 22,000/s |
+| Active sessions | 80,000 | 490,000 |
+| Configured session capacity | 600,000 | 600,000 |
 | New session allocation failures | 0/s | 800/s |
-| TCP/TLS truy cập hợp lệ thành công | 99,8% | 78% |
+| Legitimate TCP/TLS success rate | 99.8% | 78% |
 
-Số liệu chỉ để minh họa. **Băng thông tăng ít** nhưng Pps, số phiên và lỗi cấp phát tăng mạnh. Nghi ngờ hợp lý là **protocol/session exhaustion tại firewall**; cần xác minh thêm cấu hình, tài nguyên thật, loại giao thức và ảnh hưởng đường trả về. Không nên kết luận chỉ từ một chỉ số đơn.
+These numbers are strictly illustrative. **Bandwidth rose modestly**, yet Pps, session counts, and allocation failures surged. A reasonable hypothesis is **protocol/session exhaustion on the firewall**; verify configuration, actual hardware headroom, protocol mix, and return-path impacts before concluding. Never judge from a single metric alone.
 
-Ngược lại, nếu link Internet đạt 100% utilization và router trước firewall drop traffic, **nâng session capacity ở firewall chưa chắc giúp**. Nơi bị bão hòa trước quyết định chiến lược.
+Conversely, if the Internet link hits 100% utilization and the upstream router drops traffic ahead of the firewall, **increasing firewall session capacity will likely not help**. Whichever resource saturates first dictates the strategy.
 
-### 9.2. Baseline và năng lực đỉnh
+### 9.2. Baselines and peak capacity
 
-Đặt ngưỡng theo:
+Calibrate thresholds using:
 
-- Chu kỳ ngày/tuần, khung giờ đông người dùng.
-- Chiến dịch marketing, kỳ trả lương, lịch bảo trì, release hoặc sự kiện lớn.
-- Phân bố theo source network, zone, protocol, application và destination.
-- Sự kiện cloud auto-scaling, HA failover hoặc chuyển tuyến.
-- Số phiên mới/giây **và** số phiên đồng thời; một dịch vụ streaming khác API ngắn hạn.
-- Mức tăng latency, tỷ lệ lỗi người dùng hợp lệ, queue depth và thời gian phục hồi.
+- Daily/weekly cycles and peak traffic windows.
+- Marketing campaigns, payroll cycles, maintenance windows, releases, or major events.
+- Distribution by source network, zone, protocol, application, and destination.
+- Cloud auto-scaling events, HA failovers, or route shifts.
+- Both new sessions/s **and** concurrent sessions; streaming services look very different from short-lived APIs.
+- Latency increases, legitimate user error rates, queue depths, and recovery times.
 
-Tối ưu ngưỡng để phát hiện **thay đổi bất thường so với hành vi hợp lệ**, không lấy một giá trị cứng chung cho mọi dịch vụ.
+Tune thresholds to detect **abnormal deviations from legitimate behavior**, rather than applying a single hardcoded figure to every service.
 
-## 10. Nhận diện protocol exhaustion từ nhiều nguồn bằng chứng
+## 10. Detecting protocol exhaustion across multiple evidence sources
 
-### 10.1. Chỉ số cần thu từ host Linux
+### 10.1. Metrics to collect from Linux hosts
 
-Ví dụ **chỉ đọc**, dành cho máy chủ thuộc quyền quản trị:
+**Read-only** examples for systems you are authorized to administer:
 
 ```bash
-# Tổng quan trạng thái socket và thống kê TCP
+# Socket state summary and TCP statistics
 ss -s
 
-# Đếm kết nối TCP đang ở SYN-RECV tại thời điểm quan sát
+# Count TCP connections currently in SYN-RECV at the time of inspection
 ss -Htan state syn-recv | wc -l
 
-# Counter kernel, tên chỉ số phụ thuộc kernel/distribution
+# Kernel counters (exact metric names depend on kernel/distribution)
 nstat -az | grep -E 'Syncookies|ListenOverflows|ListenDrops'
 
-# Xem cấu hình liên quan mà KHÔNG thay đổi hệ thống
+# Inspect relevant settings WITHOUT modifying the system
 sysctl net.ipv4.tcp_syncookies
 sysctl net.core.somaxconn
 sysctl net.ipv4.tcp_max_syn_backlog
 
-# Kiểm tra thống kê packet/drop của interface được quản trị
+# Check packet/drop statistics on an administered interface
 ip -s link show dev eth0
 ```
 
-**Giới hạn của các lệnh:**
+**Limitations of these commands:**
 
-- Các counter thường là **số tích lũy**; cần đo chênh lệch theo khoảng thời gian, không kết luận chỉ từ một lần đọc.
-- Số SYN-RECV tại một thời điểm không đại diện đầy đủ cho rate/timeout, và SYN cookies có thể thay đổi cách trạng thái được lưu.
-- Tên sysctl, kernel counter và đường dẫn có thể khác theo nền tảng.
-- Một số công cụ có thể chưa được cài sẵn; không thay cấu hình bảo mật chỉ để thực hiện phép đo.
-- Máy nằm sau proxy có thể chỉ thấy các kết nối từ proxy, không thấy trực tiếp client cuối.
+- Counters are usually **cumulative**; measure deltas over an interval rather than concluding from a single snapshot.
+- Instantaneous SYN-RECV counts do not capture full arrival rates or timeouts, and SYN cookies alter how state is stored.
+- Sysctl keys, kernel counters, and paths vary by OS platform.
+- Some tools may not be preinstalled; never alter security settings solely to take a measurement.
+- Hosts behind a proxy may only see connections from the proxy, not the original end clients.
 
-### 10.2. Quan sát connection tracking khi được phép
+### 10.2. Observing connection tracking where authorized
 
-Trên Linux dùng nf_conntrack, nếu đã triển khai:
+On Linux systems running `nf_conntrack`, if deployed:
 
 ```bash
-# Kiểm tra số entry và giới hạn, chỉ đọc
+# Inspect current entry count and limit (read-only)
 sysctl net.netfilter.nf_conntrack_count
 sysctl net.netfilter.nf_conntrack_max
 
-# Nếu có bộ công cụ conntrack và đủ quyền:
+# If conntrack-tools are installed and privileges permit:
 sudo conntrack -S
 ```
 
-**nf_conntrack không mặc định được dùng trong mọi kiến trúc**. Một server không thực hiện stateful NAT/firewall có thể không có đầy đủ module hoặc chỉ số. Tỉ lệ count/max gần 100% là tín hiệu áp lực; kết luận vẫn cần **allocation/drop counters, state distribution, CPU/memory và log firewall**.
+**`nf_conntrack` is not enabled by default in all architectures.** A server not performing stateful NAT/firewalling may lack the module or counters. Approaching 100% count/max indicates pressure; confirming the cause still requires **allocation/drop counters, state distributions, CPU/memory, and firewall logs**.
 
-### 10.3. Packet capture trong giới hạn an toàn
+### 10.3. Safe, bounded packet capture
 
-Khi cần xác minh đường đi, có thể lấy một **mẫu nhỏ, có bộ lọc** trên hệ thống được phép quản trị:
+When path verification is needed, capture a **small, filtered sample** on an authorized host:
 
 ```bash
-# Minh họa lấy tối đa 200 packet có SYN tại interface đã xác minh
+# Illustrative capture of at most 200 SYN packets on a verified interface
 sudo tcpdump -ni eth0 -c 200 \
   'tcp port 443 and (tcp[tcpflags] & tcp-syn != 0)'
 ```
 
-Không chạy capture dài vô hạn hoặc chia sẻ toàn bộ pcap mặc định. Ghi **interface, thời gian, filter, mức độ packet loss, hướng traffic và quyền thu thập**. SYN retransmission có thể xảy ra trong một đường mạng hợp lệ bị lỗi; cần liên kết với session/queue counters và các điểm quan sát khác.
+Never leave captures running indefinitely or share full pcaps indiscriminately. Record **interface, timestamp, filter, capture packet loss, traffic direction, and authorization**. SYN retransmissions can happen on lossy legitimate paths; correlate them with session/queue counters and additional vantage points.
 
-### 10.4. Log của firewall, load balancer và upstream
+### 10.4. Firewall, load balancer, and upstream logs
 
-| Nguồn | Dữ liệu giá trị cao | Giới hạn |
+| Source | High-value telemetry | Limitations |
 | --- | --- | --- |
-| Firewall/NGFW | New sessions/s, active entries, state allocation failure, rule action, zone | Log có thể bị sampling, aggregation hoặc chậm chuyển |
-| NAT gateway | Port allocation/mapping, session limit, packet drop | Không phải mọi nền tảng cung cấp lý do drop chi tiết |
-| Reverse proxy/LB | Accept queue, connection errors, handshake failures, upstream connection pool | Một lỗi phía backend có thể tạo triệu chứng gần giống |
-| Cloud flow logs | Bps/Pps tương đối, accept/reject, địa chỉ/port/protocol | REJECT không tự chỉ ra một rule nào; tùy nhà cung cấp |
-| ISP/scrubbing | Uplink utilization, loại lưu lượng, kết quả filtering | Có thể thấy đoạn lưu lượng không bao giờ đến thiết bị của mình |
-| App/DB | Successful requests, timeout, 5xx/429, pool usage | Không quan sát được request bị chặn trước ứng dụng |
+| Firewall/NGFW | New sessions/s, active entries, state allocation failures, rule actions, zones | Logs may be sampled, aggregated, or delayed |
+| NAT gateway | Port allocation/mapping, session limits, packet drops | Not all platforms expose granular drop reasons |
+| Reverse proxy/LB | Accept queues, connection errors, handshake failures, upstream pools | Backend failures can produce similar symptoms |
+| Cloud flow logs | Relative Bps/Pps, accept/reject, addresses/ports/protocols | REJECT does not name the specific rule; varies by provider |
+| ISP/scrubbing | Uplink utilization, traffic mix, filtering outcomes | May see traffic volumes that never reach your gear |
+| App/DB | Successful requests, timeouts, 5xx/429, pool usage | Cannot observe requests dropped ahead of the app |
 
-Đối với cloud, chỉ số và log chi tiết của từng nền tảng khác nhau. Không sử dụng mẫu thống kê của một hệ thống như bằng chứng cho thiết bị khác.
+In cloud environments, metrics and log schemas vary across providers. Never treat statistics from one component as proof of what happened on another.
 
-## 11. Phân biệt DDoS với sự cố hợp lệ
+## 11. Distinguishing DDoS from legitimate incidents
 
-**Tăng tải không tự động là tấn công.** Các sự kiện có thể gây áp lực tương tự:
+**Load spikes are not automatically attacks.** Similar pressure can arise from:
 
-- Khách tăng đột biến sau sự kiện ra mắt sản phẩm hoặc chiến dịch marketing.
-- Phiên bản ứng dụng mới tạo nhiều kết nối ngắn thay vì tái sử dụng connection.
-- Lỗi client retry quá nhanh khi backend chậm.
-- Đứt tuyến làm SYN-ACK hoặc ACK cuối không quay về; backlog tăng mà không có ý đồ tấn công.
-- Cấu hình timeout hoặc giới hạn conntrack quá thấp so với nhu cầu mới.
-- HA failover khiến toàn bộ phiên dồn vào một node có năng lực thấp.
-- DNS cache mất hiệu lực hàng loạt hoặc resolver gặp lỗi upstream.
-- TLS certificate/cipher upgrade gây handshake failure.
+- Legitimate user surges following product launches or marketing campaigns.
+- New application versions opening many short-lived connections instead of reusing pooled ones.
+- Aggressive client retry loops when a backend slows down.
+- Routing failures preventing SYN-ACK or final ACK packets from returning, growing backlogs without malicious intent.
+- Timeouts or conntrack limits sized too low for new demand.
+- HA failovers dumping all sessions onto an under-sized standby node.
+- Mass DNS cache expirations or upstream resolver faults.
+- TLS certificate/cipher rollouts triggering widespread handshake failures.
 
-### 11.1. Bảng quyết định nhanh
+### 11.1. Quick decision matrix
 
-| Quan sát | Giả thuyết ưu tiên | Bằng chứng cần bổ sung |
+| Observation | Priority hypothesis | Supporting evidence needed |
 | --- | --- | --- |
-| Link đạt 100%, firewall không thấy phần lớn gói | Upstream congestion/volumetric DDoS hoặc sự cố provider | ISP telemetry, interface counters, hướng lưu lượng |
-| SYN-RECV/ListenOverflows tăng, Bps không quá lớn | TCP handshake queue pressure | Capture hai phía, SYN/ACK ratio, ứng dụng accept queue |
-| Conntrack count/max sát ngưỡng, nhiều allocation fail | Session exhaustion | State type, NAT mapping, nguồn tăng trưởng, CPU |
-| Proxy CPU cao, TLS full handshake rate tăng | TLS handshake pressure | CPU profile, resumption rate, TLS errors, WAF logs |
-| 5xx tăng nhưng network/session khỏe | App/DB/backend overload | Worker/DB pool, deploy, latency, error traces |
-| Một nhóm NAT hợp lệ bị chặn do per-IP threshold | False positive rate limiting | User count sau NAT, lịch campaign, rule hits |
-| Fragment queue tăng sau thay đổi tunnel MTU | Path MTU/fragment handling issue | MTU/PMTUD, IPv4/IPv6, interface drops |
+| Link at 100%, firewall sees few packets | Upstream congestion/volumetric DDoS or provider fault | ISP telemetry, interface counters, traffic direction |
+| SYN-RECV/ListenOverflows rising, moderate Bps | TCP handshake queue pressure | Bidirectional captures, SYN/ACK ratio, app accept queue |
+| Conntrack count/max near limit, many allocation fails | Session exhaustion | State types, NAT mappings, growth sources, CPU |
+| High proxy CPU, rising TLS full handshake rate | TLS handshake pressure | CPU profile, resumption rate, TLS errors, WAF logs |
+| 5xx spikes while network/session metrics look healthy | App/DB/backend overload | Worker/DB pools, deployments, latency, error traces |
+| Legitimate NAT group blocked by per-IP threshold | Rate-limiting false positive | User counts behind NAT, campaign schedule, rule hits |
+| Fragment queues rising after tunnel MTU changes | Path MTU/fragment handling issue | MTU/PMTUD, IPv4/IPv6, interface drops |
 
-Mức độ xác thực kết luận tăng khi **triệu chứng client, counter tài nguyên, quyết định policy và điểm quan sát trên đường đi** trùng nhau theo thời gian.
+Confidence rises when **client symptoms, resource counters, policy actions, and path telemetry** align chronologically.
 
-## 12. Phòng vệ nhiều lớp: giảm tải tại đúng nơi
+## 12. Defense in depth: offloading at the right point
 
-Một chiến lược bảo vệ cần gồm **phòng ngừa, phát hiện, ứng phó và phục hồi**:
+A protective strategy should span **prevention, detection, response, and recovery**:
 
 ```mermaid
 flowchart TD
-    Traffic["Lưu lượng đến dịch vụ"]
-    Up{"Uplink/edge có\nbị bão hòa?"}
-    ISP["Kích hoạt ISP / scrubbing\nAnycast/CDN nếu phù hợp"]
-    Edge["Edge ACL / protocol validation\nrate control được kiểm thử"]
-    State{"Session/handshake có\nđang gần cạn?"}
+    Traffic["Traffic arriving at service"]
+    Up{"Is uplink/edge\nsaturated?"}
+    ISP["Engage ISP / scrubbing\nAnycast/CDN if appropriate"]
+    Edge["Edge ACL / protocol validation\ntested rate controls"]
+    State{"Are sessions/handshakes\nnearing exhaustion?"}
     Proxy["SYN proxy/cookies,\nconnection controls, scale"]
-    L7["WAF/HTTP rate limit\napplication safeguards"]
-    Good["Theo dõi success rate\ncủa người dùng hợp lệ"]
+    L7["WAF/HTTP rate limits\napplication safeguards"]
+    Good["Monitor legitimate user\nsuccess rate"]
     Traffic --> Up
-    Up -- Có --> ISP --> Edge
-    Up -- Không --> Edge
+    Up -- Yes --> ISP --> Edge
+    Up -- No --> Edge
     Edge --> State
-    State -- Có --> Proxy --> L7
-    State -- Không --> L7
+    State -- Yes --> Proxy --> L7
+    State -- No --> L7
     L7 --> Good
 ```
 
-Sơ đồ chỉ là logic ưu tiên. Những dịch vụ không phải HTTP có thể không dùng WAF/CDN. Nhiều kiểm soát có thể cần chạy song song tùy mức độ và kiến trúc.
+This flowchart depicts prioritization logic. Non-HTTP services may not use WAFs or CDNs. Multiple controls often run in parallel depending on severity and architecture.
 
-### 12.1. Tại ISP/upstream và Internet edge
+### 12.1. At the ISP/upstream and Internet edge
 
-- Đăng ký và kiểm thử phương án hỗ trợ DDoS với ISP/scrubbing provider trước sự cố.
-- Dùng **Anycast hoặc phân phối địa lý** nếu dịch vụ và nhà cung cấp hỗ trợ; không giả định Anycast tự triệt tiêu mọi tấn công.
-- Đảm bảo hệ thống ở upstream có thể xử lý lưu lượng trước khi nó đi đến đường truyền nhỏ hơn.
-- Cấu hình ACL/filter theo giao thức/tài sản đích với mức độ thận trọng.
-- Kiểm soát spoofed traffic tại mạng nguồn theo hướng dẫn **source address validation/BCP 38**; tổ chức nhận lưu lượng không thể tự loại bỏ toàn bộ spoofing trên Internet.
-- Nếu dùng **BGP diversion, blackholing hoặc FlowSpec**, phải có quy trình phê duyệt, giới hạn phạm vi, khả năng rollback và đánh giá tác động. **Blackholing một đích** bảo vệ hạ tầng xung quanh nhưng khiến chính dịch vụ đích có thể không phục vụ được người dùng.
+- Provision and test DDoS response procedures with ISP/scrubbing providers prior to incidents.
+- Use **Anycast or geographic distribution** where supported by the service and provider; do not assume Anycast automatically neutralizes all attacks.
+- Ensure upstream layers can handle traffic before it hits smaller links.
+- Apply ACLs/filters by protocol and target asset cautiously.
+- Enforce source validation at originating networks per **source address validation / BCP 38**; receiving networks cannot unilaterally stop spoofing across the Internet.
+- If using **BGP diversion, blackholing, or FlowSpec**, establish approval workflows, strict scope limits, rollback mechanisms, and impact assessments. **Blackholing a destination** protects surrounding infrastructure but may render the target service unreachable to users.
 
-### 12.2. Tại firewall, NGFW và NAT
+### 12.2. At firewalls, NGFWs, and NATs
 
-- Theo dõi capacity session, new sessions/s, allocation failure, memory và CPU.
-- Bố trí policy **default deny** ở vùng không cung cấp dịch vụ công khai; không mở cổng dư thừa.
-- Xác minh timeout theo protocol/ứng dụng, tránh giữ entry quá lâu **và** tránh cắt phiên hợp lệ.
-- Khi có NAT, xem giới hạn cổng và state mapping, không chỉ firewall rule.
-- Tối ưu log: log đầy đủ bất chấp tải có thể làm tăng disk/CPU/collector pressure; cần sampling/tổng hợp phù hợp và bảo toàn sự kiện quan trọng.
-- Thiết kế HA với session synchronization và return path nhất quán; **một node còn lại phải chịu được tải thực** trong phương án dự phòng.
+- Monitor session capacity, new sessions/s, allocation failures, memory, and CPU.
+- Enforce **default-deny** policies in zones not offering public services; avoid exposing unnecessary ports.
+- Calibrate timeouts by protocol/application—neither holding dead entries too long **nor** cutting legitimate idle sessions.
+- With NAT, watch port pools and state mappings alongside firewall rules.
+- Optimize logging: unthrottled verbose logging under load can overwhelm disk/CPU/collectors; use appropriate sampling/aggregation while preserving critical events.
+- Design HA with session synchronization and consistent return paths; **the surviving node must sustain real-world load** during failover.
 
-### 12.3. Tại host, load balancer và proxy
+### 12.3. At hosts, load balancers, and proxies
 
-- Cấu hình **SYN cookies/SYN proxy** nếu phù hợp stack và topology.
-- Điều chỉnh accept queue/backlog/FD limits dựa trên đo đạc và năng lực thật.
-- Tái sử dụng kết nối hợp lý, giới hạn số kết nối chờ và handshake theo service/tenant khi kiến trúc hỗ trợ.
-- Scale điểm kết thúc TLS/QUIC và chuẩn hóa đường giữa proxy với backend.
-- Tách endpoint public với management; bảo vệ control plane và admin interface khỏi trực tiếp chịu tải Internet không cần thiết.
-- Dùng health checks và circuit breakers/timeout có thiết kế để giảm tác động lan truyền sang backend.
+- Enable **SYN cookies/SYN proxy** where supported and compatible with the stack and topology.
+- Tune accept queues, backlogs, and FD limits based on measurement and actual capacity.
+- Reuse connections judiciously and bound pending connections/handshakes per service or tenant where supported.
+- Scale TLS/QUIC termination tiers and standardize proxy-to-backend connections.
+- Separate public endpoints from management interfaces; shield control planes and admin portals from unnecessary Internet exposure.
+- Use health checks, timeouts, and circuit breakers to prevent cascading backend overload.
 
-### 12.4. Tại ứng dụng
+### 12.4. At the application layer
 
-Ngay cả khi nghi ngờ protocol exhaustion, ứng dụng vẫn cần:
+Even when protocol exhaustion is suspected, applications still need:
 
-- Rate limiting theo **user, token, session hoặc resource** khi có định danh đáng tin cậy.
-- Queue/bulkhead, admission control, timeout và backpressure.
-- Cache cho nội dung có thể cache, tránh làm DB chịu tải không cần.
-- Đo **latency/success rate của người dùng hợp lệ** và business transaction.
-- Phân biệt lỗi 429, 503, timeout và kết quả bị chặn ở network.
-- Chuẩn bị trang trạng thái/dịch vụ dự phòng nếu phù hợp.
+- Rate limiting keyed by **user, token, session, or resource** once reliable identity exists.
+- Bounded queues/bulkheads, admission control, timeouts, and backpressure.
+- Caching for cacheable content to keep unnecessary load off databases.
+- Tracking of **legitimate user latency/success rate** and business transactions.
+- Clear differentiation between 429, 503, timeouts, and network-level drops.
+- Prepared status pages or degraded fallback modes where applicable.
 
-**Chỉ dựa trên IP nguồn** dễ gây chặn nhầm khi người dùng qua CGNAT, VPN doanh nghiệp hoặc proxy chia sẻ. Tương tự, dựa hoàn toàn trên một danh tính app không giải quyết lưu lượng gây áp lực trước khi hoàn tất xác thực.
+**Relying solely on source IP** risks collateral blocks when users sit behind CGNAT, corporate VPNs, or shared proxies. Conversely, relying purely on application identity cannot block traffic exhausting resources prior to authentication.
 
-## 13. Rate limiting và SYN protection: không có một ngưỡng chung
+## 13. Rate limiting and SYN protection: no single universal threshold
 
-Các ngưỡng như “tối đa X kết nối/giây mỗi IP”, “Y session đang mở” hoặc “Z giây timeout” phải dựa trên baseline và thiết kế. Một endpoint đăng nhập, API streaming, DNS resolver và proxy tải tệp có đặc tính rất khác nhau.
+Thresholds such as "max X connections/sec per IP," "Y concurrent sessions," or "Z seconds timeout" must come from baselines and system design. A login endpoint, streaming API, DNS resolver, and file-download proxy have vastly different profiles.
 
-### 13.1. Chọn đơn vị giới hạn
+### 13.1. Choosing the limiting key
 
-| Đối tượng giới hạn | Ưu điểm | Rủi ro nếu áp máy móc |
+| Limiting target | Strengths | Risks if applied blindly |
 | --- | --- | --- |
-| IP nguồn | Dễ áp tại edge trước xác thực | Nhiều user chung NAT; spoofing khiến đếm sai |
-| Prefix/mạng nguồn | Giảm phụ thuộc từng IP | Dễ ảnh hưởng tổ chức lớn hoặc nhà mạng |
-| Destination IP/port | Bảo vệ một dịch vụ bị áp lực | Chặn cả traffic hợp lệ khi mức quá thấp |
-| New TCP session/s | Đúng hơn với handshake pressure | Ứng dụng dùng connection churn hợp lệ có thể bị ảnh hưởng |
-| Concurrent connections | Bảo vệ memory/FD/session capacity | App long-lived connection cần ngưỡng riêng |
-| TLS handshakes/s | Bảo vệ CPU mật mã | Không phản ánh hết các kết nối resumed hoặc QUIC |
-| User/token/tenant | Công bằng theo nghiệp vụ | Chỉ khả thi sau điểm xác thực tin cậy |
-| Cost-based quota | Định lượng tài nguyên thực tế của request | Cần đo lường/thiết kế phức tạp hơn |
+| Source IP | Easy to enforce at edge before auth | Many users share NAT; spoofing skews counts |
+| Source prefix/network | Less tied to single IPs | Can impact large enterprises or ISPs |
+| Destination IP/port | Protects a specific stressed service | Blocks legitimate traffic if set too low |
+| New TCP sessions/s | Aligns closely with handshake pressure | Apps with legitimate connection churn may break |
+| Concurrent connections | Protects memory/FD/session capacity | Long-lived connection apps need separate limits |
+| TLS handshakes/s | Protects cryptographic CPU | Does not fully reflect resumed sessions or QUIC |
+| User/token/tenant | Business-fair allocation | Only viable after trusted authentication |
+| Cost-based quota | Quantifies real request resource cost | More complex to measure and implement |
 
-**Khi giảm ngưỡng, đừng chỉ đo số gói đã drop.** Phải đo **tỷ lệ các kết nối hợp lệ được thiết lập và hoàn thành tác vụ**, bởi một chính sách chặn nhiều có thể khiến báo cáo trông “thành công” trong khi người dùng thật mất dịch vụ.
+**When tightening limits, do not measure only dropped packets.** Measure the **percentage of legitimate connections established and completing tasks**, because an overly aggressive block policy can make drop charts look "successful" while locking out real users.
 
-### 13.2. Pseudopolicy minh họa (không phải cấu hình thiết bị)
+### 13.2. Illustrative pseudopolicy (not device configuration)
 
 ```yaml
 policy_id: "PROTOCOL-PROTECTION-WEB-EXAMPLE"
@@ -537,234 +537,234 @@ change_management:
   rollback: "documented-and-tested"
 ```
 
-**Không copy mẫu này vào router/firewall.** Các giá trị cố ý ở mức chính sách, không phải cú pháp của sản phẩm cụ thể hoặc ngưỡng khai thác.
+**Do not copy this template into a router or firewall.** Values are intentionally policy-level, not vendor syntax or operational thresholds.
 
-## 14. Runbook ứng phó sự cố protocol exhaustion
+## 14. Protocol exhaustion incident response runbook
 
-Một runbook nên cho phép quyết định nhanh mà vẫn bảo vệ dịch vụ hợp lệ.
+A runbook should support rapid decisions while safeguarding legitimate traffic.
 
-### Pha A — Triage: xác minh tác động
+### Phase A — Triage: verify impact
 
-1. Ghi **thời gian bắt đầu**, dịch vụ/vùng bị ảnh hưởng, mức độ người dùng hợp lệ thất bại.
-2. Xác nhận lỗi biểu hiện là timeout kết nối, TLS failure, HTTP 503, DNS timeout hay packet loss.
-3. Kiểm tra tuyến mạng, deploy/config change, HA và thông báo provider để không gán nhầm sự cố vận hành là DDoS.
-4. Quan sát Bps/Pps, sessions/s, concurrent sessions, queue state, CPU/memory và link utilization.
-5. Ưu tiên **đường dữ liệu đang bão hòa thực sự**.
+1. Record **start time**, affected services/zones, and severity of legitimate user failures.
+2. Confirm whether failures manifest as connection timeouts, TLS failures, HTTP 503, DNS timeouts, or packet loss.
+3. Check routing, recent deployments/config changes, HA status, and provider notices to avoid misclassifying operational faults as DDoS.
+4. Inspect Bps/Pps, sessions/s, concurrent sessions, queue states, CPU/memory, and link utilization.
+5. Prioritize **data paths experiencing actual saturation**.
 
-### Pha B — Xác định tài nguyên cạn
+### Phase B — Pinpoint the exhausted resource
 
-- **Uplink bão hòa?** Hợp tác ISP/upstream; chỉnh host TCP sẽ không giảm lượng packet đang nghẽn trước đó.
-- **SYN queue/handshake bị quá tải?** Xác minh listen/backlog/cookies counters và thiết kế SYN proxy.
-- **Firewall conntrack/NAT full?** Xem state type/timeout, allocation fail, NAT capacity và cách state được áp.
-- **Proxy TLS/QUIC CPU cao?** Xem full handshakes, crypto CPU, resumption, queue và mode HTTP/3.
-- **App/DB mới là nút cổ chai?** Không giới hạn ở giải pháp mạng; phối hợp application owner.
+- **Uplink saturated?** Engage ISP/upstream; host TCP tuning will not reduce packets clogging the wire ahead of it.
+- **SYN queue/handshakes overloaded?** Check listen/backlog/cookies counters and SYN proxy design.
+- **Firewall conntrack/NAT full?** Check state types/timeouts, allocation failures, NAT capacity, and policy scope.
+- **Proxy TLS/QUIC CPU high?** Inspect full handshakes, crypto CPU, resumption, queues, and HTTP/3 modes.
+- **App/DB is the true bottleneck?** Do not restrict remediation to network tools; coordinate with application owners.
 
-### Pha C — Kích hoạt giảm thiểu đã phê duyệt
+### Phase C — Activate approved mitigations
 
-- Áp profile/scrubbing từ nhà cung cấp cho dịch vụ và giao thức đang bị ảnh hưởng.
-- Bật hoặc điều chỉnh cơ chế SYN protection/connection admission đã kiểm thử.
-- Giới hạn có mục tiêu theo destination, protocol, action và ngữ cảnh; tránh block rộng ngay lập tức.
-- Scale thành phần đang thiếu năng lực nếu kiến trúc cho phép, nhưng không coi scale là biện pháp duy nhất.
-- Bảo vệ log/telemetry quan trọng và đường quản trị; đề phòng logging quá tải.
-- Ghi **người quyết định, thời điểm, policy version, phạm vi và rollback** cho mỗi thay đổi.
+- Apply provider scrubbing/profiles targeting the affected services and protocols.
+- Enable or adjust pre-tested SYN protection or connection admission controls.
+- Apply targeted limits by destination, protocol, action, and context; avoid immediate blanket blocks.
+- Scale bottlenecked components if architecture permits, without treating scaling as the sole fix.
+- Protect critical logs/telemetry and management paths; guard against logging overload.
+- Record **decision-maker, timestamp, policy version, scope, and rollback plan** for every change.
 
-### Pha D — Kiểm chứng
+### Phase D — Verification
 
-Dùng các phép đo **trước/sau** cùng khung quan sát:
+Use **before/after** comparisons across the same observation frame:
 
-| Cần chứng minh | Dữ liệu |
+| What must be proven | Evidence |
 | --- | --- |
-| Tài nguyên đích giảm áp lực | Queue/conntrack/CPU/fragment metrics giảm và ổn định |
-| Link không còn quá tải hoặc đã được scrub | Uplink utilization, provider filtering, packet loss |
-| Người dùng hợp lệ phục hồi | TCP/TLS handshake success, API success, latency p95/p99 |
-| Policy không chặn luồng thiết yếu | VPN, DNS, auth, monitoring và luồng nghiệp vụ được test |
-| Không phát sinh lỗi mới | HA/session sync, routing, application/DB errors |
-| Khả năng điều tra còn đầy đủ | Log và trace ID tiếp tục hoạt động, data retention phù hợp |
+| Target resource pressure relieved | Queue/conntrack/CPU/fragment metrics drop and stabilize |
+| Links unburdened or scrubbed | Uplink utilization, provider filtering, packet loss |
+| Legitimate users recovered | TCP/TLS handshake success, API success, p95/p99 latency |
+| Essential flows unblocked | VPN, DNS, auth, monitoring, and core workflows tested |
+| No new faults introduced | HA/session sync, routing, application/DB error rates |
+| Investigation capability intact | Logs and trace IDs still flowing; retention maintained |
 
-### Pha E — Phục hồi và hậu kiểm
+### Phase E — Recovery and postmortem
 
-Khi traffic bình thường trở lại, hạ các kiểm soát khẩn cấp có thể gây false positive theo phương án kiểm soát thay đổi. Giữ những cải tiến cần thiết đã được thẩm định. Tổng hợp timeline, phát hiện, tín hiệu cảnh báo hiệu quả, nguồn thiếu dữ liệu, mức tác động và kế hoạch tăng sức chịu tải.
+Once traffic returns to normal, step down temporary emergency controls prone to false positives via change control. Retain validated permanent improvements. Compile a timeline, detection gaps, effective alert signals, telemetry blind spots, business impact, and capacity-hardening plans.
 
-Không công bố hoặc lưu trữ những mẫu dữ liệu chứa danh tính cá nhân, khóa truy cập, cookies, nội dung riêng tư ngoài nhu cầu điều tra được phê duyệt.
+Do not publish or retain sample captures containing PII, access keys, cookies, or private payloads beyond approved investigative requirements.
 
-## 15. Bốn tình huống chẩn đoán điển hình
+## 15. Four typical diagnostic scenarios
 
-### 15.1. Case A — Website timeout, SYN-RECV tăng
+### 15.1. Case A — Website timeouts, rising SYN-RECV
 
-**Bối cảnh:** website public có tỷ lệ kết nối TCP thất bại tăng. Link vẫn còn dư băng thông, nhưng proxy hoặc host có nhiều trạng thái SYN-RECV và chỉ số listen overflow tăng.
+**Context:** a public website sees rising TCP connection failures. Link bandwidth still has headroom, yet the proxy or host shows elevated SYN-RECV states and rising listen overflows.
 
-**Nhận định ban đầu:** có khả năng tài nguyên xử lý handshake TCP bị áp lực.
+**Initial assessment:** TCP handshake processing resources are likely under pressure.
 
-**Bằng chứng cần ghép:**
+**Supporting evidence to correlate:**
 
-- Client hợp lệ ghi nhận kết nối chậm hoặc timeout.
-- Host/proxy ghi SYN queue/overflow counters thay đổi bất thường.
-- Firewall/upstream chỉ ra packet/session rate tại dịch vụ tăng.
-- Capture có phạm vi cho thấy handshake không hoàn tất ở một số luồng.
-- Loại trừ sự cố route/return path và deploy khiến accept queue bị đầy.
+- Legitimate clients report slow connections or timeouts.
+- Host/proxy shows abnormal shifts in SYN queue/overflow counters.
+- Firewall/upstream shows elevated packet/session rates targeting the service.
+- Scoped packet captures show incomplete handshakes across several flows.
+- Rule out routing/return-path issues or deployments filling the accept queue.
 
-**Giảm thiểu:** phối hợp biện pháp SYN protection ở điểm phù hợp, cân đối tải và upstream filtering khi cần. Không bật rộng cơ chế làm thay đổi handshake mà chưa có kế hoạch kiểm thử.
+**Mitigation:** deploy appropriate SYN protection at the right tier, balance load, and engage upstream filtering if needed. Never enable sweeping handshake-altering features without a test plan.
 
-**Tiêu chí thành công:** kết nối hợp lệ mới được thiết lập lại ổn định, queue pressure giảm, website vẫn trả phản hồi đúng và không tạo false positives lớn.
+**Success criteria:** new legitimate connections establish reliably, queue pressure drops, the website serves valid responses, and major false positives are avoided.
 
-### 15.2. Case B — Firewall session table gần đầy trong khi Mbps vừa phải
+### 15.2. Case B — Firewall session table near capacity at moderate Mbps
 
-**Bối cảnh:** firewall báo active sessions gần giới hạn, đồng thời có allocation failures; server chỉ thấy một phần request.
+**Context:** the firewall reports active sessions near its limit alongside allocation failures; backend servers see only a fraction of requests.
 
-**Nhận định ban đầu:** bảng trạng thái/NAT đang là điểm giới hạn, không nhất thiết do bandwidth.
+**Initial assessment:** state/NAT table capacity is the limiting factor, not bandwidth.
 
-**Bằng chứng:** new-session rate tăng, nhiều luồng có tuổi ngắn hoặc trạng thái chờ, event drop gắn đúng zone/đích, RAM/CPU và policy counters được xác minh. Phải xác định lượng luồng đó là hợp lệ hay bất thường.
+**Evidence:** rising new-session rates, numerous short-lived or pending flows, drops mapped to the specific zone/target, RAM/CPU and policy counters verified. Determine whether those flows are legitimate or abnormal.
 
-**Giảm thiểu:** giảm traffic không cần ngay tại biên, kiểm tra timeout theo giao thức, điều chỉnh capacity theo dữ liệu thực và kiểm tra khả năng scale/HA. Không chỉ tăng số entry tối đa mà bỏ qua bộ nhớ và thời gian lookup.
+**Mitigation:** drop unnecessary traffic at the edge, audit protocol timeouts, adjust capacity using real measurements, and review scaling/HA headroom. Never raise max entry limits while ignoring memory and lookup latency.
 
-**Tiêu chí thành công:** giảm allocation failure, tỷ lệ hoàn thành kết nối hợp lệ phục hồi và dịch vụ khác sau cùng firewall không suy giảm.
+**Success criteria:** allocation failures subside, legitimate connection completion recovers, and unrelated services behind the same firewall remain healthy.
 
-### 15.3. Case C — TLS CPU cao sau thay đổi ứng dụng
+### 15.3. Case C — High TLS CPU after an application change
 
-**Bối cảnh:** số lượng full TLS handshakes/s tăng, CPU proxy cao, nhưng không thấy link saturation hoặc nhiều trạng thái SYN-RECV.
+**Context:** full TLS handshakes/s surge and proxy CPU spikes, yet link saturation and SYN-RECV counts remain unremarkable.
 
-**Giả thuyết cạnh tranh:** DDoS handshake, lỗi client mới vô hiệu kết nối tái sử dụng, certificate/config change khiến session resumption giảm, hoặc autoscaling/failover làm dồn tải.
+**Competing hypotheses:** handshake DDoS, a buggy client release breaking connection reuse, certificate/config changes breaking session resumption, or autoscaling/failover concentrating traffic.
 
-**Kiểm tra:** so sánh tỷ lệ full/resumed handshake, phiên bản client, release timeline, handshake errors, CPU crypto và hợp lệ của lưu lượng. Không kết luận tấn công khi chưa loại trừ thay đổi ứng dụng.
+**Checks:** compare full vs. resumed handshake ratios, client versions, release timelines, handshake errors, crypto CPU, and traffic legitimacy. Never declare an attack before ruling out application changes.
 
-**Giảm thiểu:** bảo vệ connection admission, kiểm thử config TLS/resumption, scale TLS termination và chặn có mục tiêu nếu xác minh traffic bất thường.
+**Mitigation:** enforce connection admission controls, validate TLS/resumption configs, scale TLS termination, and apply targeted blocks if abnormal traffic is confirmed.
 
-### 15.4. Case D — UDP/443 tăng, tỷ lệ HTTP/3 thành công giảm
+### 15.4. Case D — UDP/443 spike with declining HTTP/3 success
 
-**Bối cảnh:** ứng dụng bật HTTP/3, firewall ghi pseudo-session UDP tăng; người dùng phàn nàn một số phiên bị chuyển sang HTTP/2 hoặc chậm.
+**Context:** an application enables HTTP/3 and the firewall logs rising UDP pseudo-sessions; users report sessions falling back to HTTP/2 or stalling.
 
-**Cần xác minh:** trạng thái QUIC connection/handshake, UDP NAT timeout, packet loss, address validation, lưu lượng hợp lệ, khác biệt giữa trình duyệt và proxy. Một đợt nâng cấp browser cũng có thể làm thay đổi tỷ lệ UDP/443.
+**Points to verify:** QUIC connection/handshake states, UDP NAT timeouts, packet loss, address validation, legitimate traffic share, and browser vs. proxy behavior. Browser updates alone can shift UDP/443 ratios.
 
-**Giảm thiểu:** điều chỉnh đường QUIC/UDP theo support thực tế và policy, xử lý conntrack pressure, kiểm tra fallback TCP/443. Không coi mọi UDP/443 là traffic xấu hoặc chặn toàn bộ mà không đo ảnh hưởng.
+**Mitigation:** tune QUIC/UDP paths per actual support and policy, address conntrack pressure, and verify TCP/443 fallback. Do not treat all UDP/443 as malicious or block it globally without measuring impact.
 
-## 16. Phòng vệ trong cloud, CDN và mạng hybrid
+## 16. Defense in cloud, CDN, and hybrid networks
 
-DDoS protocol exhaustion trên cloud có thể nhắm tới **load balancer, NAT gateway, virtual firewall, instance networking, DNS service hoặc reverse proxy**. Một số thành phần do provider vận hành nên số liệu và khả năng cấu hình khác thiết bị on-premises.
+Protocol exhaustion DDoS in cloud environments can target **load balancers, NAT gateways, virtual firewalls, instance networking, DNS services, or reverse proxies**. Provider-managed components expose different telemetry and controls than on-premises hardware.
 
-| Thành phần | Điều phải biết | Biện pháp thiết kế |
+| Component | What to know | Design controls |
 | --- | --- | --- |
-| **Cloud load balancer** | Connections/s, active connections, TLS handshakes, target health, quota | Scale đúng giới hạn nền tảng, health checks, regional design |
-| **Cloud NAT** | Mapping/port allocation/packet drops, số IP egress | Giảm kết nối không cần, timeout hợp lý, chia workload nếu cần |
-| **Virtual firewall/NGFW** | Stateful session capacity, throughput khi bật IPS, scaling model | Capacity testing, HA, route symmetry |
-| **CDN/WAF** | Bảo vệ HTTP/HTTPS nào, HTTP/3, TLS termination, origin restrictions | Lọc tại edge, giữ origin không truy cập trực tiếp ngoài thiết kế |
-| **Anycast DNS** | Phân phối truy vấn, vấn đề authoritative/recursive | Capacity, caching và chính sách chống lạm dụng phù hợp |
-| **Hybrid VPN** | Tunnel endpoint, IPsec/IKE state, route, bandwidth | Giới hạn truy cập management, monitoring tunnel và failover |
+| **Cloud load balancer** | Connections/s, active connections, TLS handshakes, target health, quotas | Scale within platform limits, health checks, multi-region design |
+| **Cloud NAT** | Mapping/port allocation/packet drops, egress IP counts | Reduce unnecessary connections, tune timeouts, split workloads if needed |
+| **Virtual firewall/NGFW** | Stateful session capacity, throughput with IPS enabled, scaling model | Capacity testing, HA, route symmetry |
+| **CDN/WAF** | Which HTTP/HTTPS endpoints are covered, HTTP/3, TLS termination, origin restrictions | Edge filtering, prevent direct origin bypass |
+| **Anycast DNS** | Query distribution, authoritative vs. recursive considerations | Capacity, caching, and role-appropriate anti-abuse policies |
+| **Hybrid VPN** | Tunnel endpoints, IPsec/IKE state, routes, bandwidth | Restrict management access, monitor tunnels and failover |
 
-**CDN không bảo vệ tự động mọi cổng hoặc giao thức.** Nếu SSH, game UDP hoặc VPN endpoint vẫn đi trực tiếp tới public IP khác, cần đánh giá và bảo vệ riêng. Với VPN/IPsec, một số traffic điều khiển như IKE có chi phí xử lý riêng; cần kiểm soát nguồn, xác thực và năng lực endpoint nhưng không bỏ qua khả năng kết nối của người dùng hợp lệ.
+**CDNs do not automatically protect every port or protocol.** SSH, UDP gaming, or VPN endpoints exposed on separate public IPs require independent evaluation and protection. On VPN/IPsec gateways, control traffic such as IKE carries its own processing cost; constrain sources, enforce authentication, and size endpoints without locking out legitimate users.
 
-Sự cố DDoS có thể tạo tác động lan truyền: state table tại một cloud firewall đầy làm gián đoạn cả giao tiếp nội bộ không liên quan, NAT gateway quá tải làm lỗi gọi API bên ngoài, hoặc logging quá nhiều gây áp lực lưu trữ/collector. Vì vậy, phân tách tài nguyên theo zone và workload có thể giảm **blast radius**.
+DDoS incidents create blast radius effects: a full state table on a cloud firewall can disrupt unrelated internal east-west traffic, an overloaded NAT gateway can break outbound API calls, or excessive logging can swamp storage/collectors. Segregating resources by zone and workload shrinks the **blast radius**.
 
-## 17. Kiểm thử khả năng chống protocol exhaustion an toàn
+## 17. Safely testing resilience against protocol exhaustion
 
-Không cần tạo lưu lượng phá hoại ngoài Internet để xác minh hệ thống được cấu hình tốt. Trong môi trường **lab/staging được phép**, có thể đánh giá theo quy trình kiểm soát tải, capacity test và fault injection an toàn.
+You do not need to generate destructive Internet floods to verify system readiness. Inside **authorized lab/staging environments**, evaluate systems using controlled load tests, capacity tests, and safe fault injection.
 
-### 17.1. Lập kế hoạch kiểm thử
+### 17.1. Test planning
 
-- **Phạm vi:** chỉ đích, dịch vụ, tài khoản và thời gian được phê duyệt.
-- **Mục tiêu:** đo giới hạn connection setup, session table, queue, TLS CPU hoặc failover, **không gây gián đoạn**.
-- **Giới hạn:** xác định tải tối đa, thời lượng, tốc độ tăng theo nấc và điều kiện dừng.
-- **Dữ liệu:** dùng client/test account hợp lệ và yêu cầu ít tốn tài nguyên, không xử lý dữ liệu thật không cần thiết.
-- **Quan sát:** có metric từ cả load generator được ủy quyền, mạng, firewall, proxy, ứng dụng và client.
-- **Rollback:** có quyền tắt phép thử, quay lại policy cũ và xác minh dịch vụ phục hồi.
-- **Phối hợp:** thông báo SOC/SRE, network team và nhà cung cấp nếu phép thử có thể chạm quota hay trigger anti-DDoS.
+- **Scope:** strictly approved targets, services, accounts, and time windows.
+- **Objective:** measure connection setup, session tables, queues, TLS CPU, or failover limits **without causing unplanned disruption**.
+- **Guardrails:** define maximum load, duration, step-up increments, and stop criteria.
+- **Data:** use valid test clients/accounts and lightweight requests, avoiding unnecessary real data.
+- **Observability:** collect metrics from authorized load generators, networks, firewalls, proxies, applications, and clients.
+- **Rollback:** retain authority to abort the test, revert policies, and verify recovery.
+- **Coordination:** notify SOC/SRE, network teams, and providers if tests could hit quotas or trigger anti-DDoS alerts.
 
-**Không cung cấp ở đây các lệnh tạo SYN flood, kết nối hàng loạt hay phương pháp làm cạn bảng phiên**. Mục tiêu của bài là đo lường và quản trị phòng vệ; việc phát động tải cần công cụ kiểm thử phù hợp, môi trường cách ly và phê duyệt riêng.
+**Commands for generating SYN floods, connection storms, or table-exhaustion traffic are omitted here.** This lesson focuses on defensive measurement and governance; load generation requires appropriate testing tools, isolated environments, and explicit authorization.
 
-### 17.2. Các test case nên có
+### 17.2. Recommended test cases
 
-| Test ID | Kiểm thử | Kết quả mong đợi |
+| Test ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| T01 | Traffic hợp lệ tăng dần đến mức đỉnh dự kiến | Dịch vụ vẫn đạt SLO về success/latency |
-| T02 | Mô phỏng backlog pressure có kiểm soát trong lab | Cảnh báo sớm, bảo vệ handshake hoạt động theo thiết kế |
-| T03 | Session table tiếp cận ngưỡng cảnh báo giả lập | Có alert trước allocation failure; workload khác không bị ảnh hưởng |
-| T04 | Kiểm thử TCP và QUIC/HTTP3 khi bật song song | Chính sách đúng cho cả TCP/443 và UDP/443 |
-| T05 | Giả lập mất đường/return path trong lab | Phân biệt route failure với protocol exhaustion |
-| T06 | Một node HA failover dưới tải hợp lệ | Node còn lại đủ năng lực và logging không mất kiểm soát |
-| T07 | Thay đổi ngưỡng rate limit rồi kiểm tra user sau NAT | Người dùng hợp lệ không bị chặn nhầm quá mức |
-| T08 | Chuyển qua upstream mitigation/scrubbing theo quy trình | Đường đi mới hoạt động, người dùng được phục vụ |
-| T09 | Cấu hình MTU/tunnel được thử với traffic hợp lệ | Không gây lỗi PMTUD/fragment ngoài ý muốn |
-| T10 | Khôi phục policy và hạ cơ chế khẩn cấp | SLO và trạng thái bảo vệ trở lại baseline |
+| T01 | Legitimate traffic ramped up to projected peak | Service meets success/latency SLOs |
+| T02 | Controlled backlog pressure simulated in lab | Early alerts fire; handshake protections engage as designed |
+| T03 | Session table approaches simulated warning threshold | Alerts fire prior to allocation failures; other workloads remain unaffected |
+| T04 | Concurrent TCP and QUIC/HTTP3 testing | Policies behave properly for both TCP/443 and UDP/443 |
+| T05 | Return-path/link loss simulated in lab | Operators distinguish route failure from protocol exhaustion |
+| T06 | HA node failover under legitimate load | Surviving node sustains load and logging remains healthy |
+| T07 | Rate-limit threshold adjustments tested with users behind NAT | Legitimate users avoid excessive false-positive blocks |
+| T08 | Cutover to upstream mitigation/scrubbing per runbook | Diverted path works cleanly and users stay served |
+| T09 | Tunnel/MTU configs tested with legitimate traffic | No unintended PMTUD/fragmentation failures |
+| T10 | Policy restoration and emergency-control teardown | SLOs and protection state return to baseline |
 
-### 17.3. Tiêu chí dừng
+### 17.3. Stop criteria
 
-Dừng phép thử ngay khi đạt **một** trong các điều kiện đã xác định: tỷ lệ lỗi hợp lệ vượt ngưỡng SLO, CPU/memory/queue áp sát ngưỡng an toàn, xuất hiện packet drop ngoài vùng test, log/monitoring suy giảm, bên thứ ba bị ảnh hưởng hoặc người phụ trách yêu cầu. Sau đó xác minh trạng thái hệ thống và lưu số liệu trước/sau.
+Halt testing immediately if **any** defined threshold is breached: legitimate error rate exceeds SLO, CPU/memory/queues near safety limits, packet drops appear outside test scope, logging/monitoring degrades, third parties are affected, or an incident lead requests a stop. Then verify system health and archive before/after metrics.
 
-## 18. Chỉ số đánh giá hiệu quả giảm thiểu
+## 18. Metrics for evaluating mitigation effectiveness
 
-Chỉ số **“đã chặn X triệu packet”** không đủ để xác nhận phòng vệ thành công. Cần đánh giá theo ba nhóm:
+Reporting **"blocked X million packets"** does not prove defense succeeded. Evaluate across three dimensions:
 
-### 18.1. Hiệu quả về tài nguyên
+### 18.1. Resource effectiveness
 
-- Link utilization và packet drop tại ranh giới.
-- New sessions/s, active sessions và tỷ lệ allocation failure.
-- SYN/accept queue, socket/FD/memory và kernel drop counters.
-- TLS/QUIC handshake rate, success và CPU.
-- Fragment/reassembly entries và timeout khi phù hợp.
-- Tình trạng HA, session sync và logging pipeline.
+- Perimeter link utilization and packet drops.
+- New sessions/s, active sessions, and allocation failure rates.
+- SYN/accept queues, sockets/FDs/memory, and kernel drop counters.
+- TLS/QUIC handshake rates, success, and CPU load.
+- Fragment/reassembly entries and timeouts where relevant.
+- HA health, session sync, and logging pipeline stability.
 
-### 18.2. Hiệu quả đối với người dùng hợp lệ
+### 18.2. Effectiveness for legitimate users
 
-- Tỷ lệ TCP/TLS/QUIC handshake thành công với mẫu client hợp lệ.
-- Tỷ lệ API giao dịch hoàn thành, HTTP status và request latency p95/p99.
-- Số người dùng/đối tác bị chặn nhầm, đặc biệt nhóm dùng chung NAT.
-- Các chức năng thiết yếu như DNS, auth, VPN, management, monitoring tiếp tục hoạt động.
-- Mean time to detect (MTTD), mean time to mitigate (MTTM) hoặc thời gian phục hồi SLO, với định nghĩa đo rõ ràng.
+- TCP/TLS/QUIC handshake success rate across legitimate client probes.
+- API transaction completion rate, HTTP status codes, and p95/p99 request latency.
+- Number of users/partners falsely blocked, especially behind shared NATs.
+- Continuity of essential services such as DNS, auth, VPN, management, and monitoring.
+- Mean time to detect (MTTD), mean time to mitigate (MTTM), or time to SLO recovery, with clear measurement definitions.
 
-### 18.3. Chất lượng phát hiện
+### 18.3. Detection quality
 
-- Độ phủ giám sát theo tài sản và giao thức, gồm cả IPv6 và UDP.
-- Tỷ lệ alert có thể gắn với tài nguyên đang cạn kiệt.
-- Số false positive do spike hợp lệ hoặc deploy.
-- Độ trễ nhận thông tin từ upstream provider.
-- Số rule ngoại lệ khẩn cấp còn tồn đọng và thời hạn rà soát.
-- Tỷ lệ incident có đủ timeline/metric để rút kinh nghiệm.
+- Monitoring coverage across assets and protocols, including IPv6 and UDP.
+- Share of alerts tied accurately to exhausting resources.
+- False positives triggered by legitimate spikes or deployments.
+- Latency in receiving upstream provider telemetry.
+- Backlogged temporary emergency rules and review expiration tracking.
+- Share of incidents with complete timelines/metrics for post-incident learning.
 
-**Không nên chỉ tối ưu một chỉ số.** Giảm session count bằng cách đóng tất cả kết nối có thể khiến biểu đồ “đẹp” nhưng dịch vụ mất tác dụng.
+**Never optimize a single metric in isolation.** Dropping session counts to zero by closing all connections makes a graph look "clean" while rendering the service useless.
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common misconceptions
 
-| Ngộ nhận | Tại sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Accurate understanding |
 | --- | --- | --- |
-| “DDoS phải ngốn rất nhiều Gbps” | Session/CPU/queue có thể hết trước khi bão hòa link | Đo Pps, CPS, concurrent states, CPU và tỷ lệ lỗi |
-| “SYN timeout chứng minh bị SYN flood” | Route, packet loss và client errors cũng gây timeout | Ghép capture, queue counters và log nhiều điểm |
-| “SYN cookies giải quyết mọi DDoS” | Chỉ bảo vệ một phần cơ chế bắt tay TCP | Kết hợp upstream, conntrack, TLS, ứng dụng |
-| “UDP không có connection nên firewall không thể full” | Stateful NAT/firewall tạo pseudo-sessions | Theo dõi UDP conntrack timeout và capacity |
-| “Chỉ cần tăng nf_conntrack_max” | Có thể hết RAM/CPU và tăng latency | Capacity planning, timeout, lọc trước điểm nghẽn |
-| “Tăng bandwidth là hết protocol exhaustion” | Backlog/FD/CPU còn có thể giới hạn | Xử lý đúng tài nguyên |
-| “Chặn mọi ICMP/fragment sẽ an toàn” | Có thể phá PMTUD và lưu lượng hợp lệ | Lọc theo chuẩn và kiểm thử IPv4/IPv6 |
-| “Rate-limit theo một IP luôn công bằng” | CGNAT/VPN chứa nhiều user thật | Dùng ngữ cảnh và kiểm tra false positive |
-| “CDN tự bảo vệ mọi giao thức” | Dịch vụ không đi qua CDN vẫn lộ | Kiểm kê đường public và port/protocol |
-| “Flow log REJECT chắc là DDoS” | Có thể deny đúng policy hoặc lỗi cấu hình | Xem baseline, rule, route, impact |
-| “Tắt log khi có sự cố là nhanh nhất” | Mất khả năng xác minh và forensic | Dùng logging có ưu tiên/sampling an toàn |
-| “DDoS mitigation thành công vì drop tăng” | Có thể đang drop cả user hợp lệ | Đo SLO, success, latency và user complaints |
-| “Tăng autoscaling vô hạn sẽ chịu được mọi DDoS” | Quota, chi phí, edge và DB có giới hạn | Admission control, upstream protection, cost guardrails |
-| “Blackhole là giải pháp không có tác dụng phụ” | Đích bị blackhole có thể mất dịch vụ | Chỉ dùng khi chấp nhận tác động và có kế hoạch phục hồi |
+| "DDoS must consume massive Gbps." | Sessions/CPU/queues can exhaust long before link saturation | Measure Pps, CPS, concurrent states, CPU, and error rates |
+| "SYN timeouts prove a SYN flood." | Routing, packet loss, and client errors also cause timeouts | Correlate captures, queue counters, and multi-point logs |
+| "SYN cookies stop all DDoS." | They only protect part of TCP handshake state | Combine upstream, conntrack, TLS, and application controls |
+| "UDP is connectionless so firewalls can't fill up." | Stateful NAT/firewalls create pseudo-sessions | Monitor UDP conntrack timeouts and table capacity |
+| "Just increase `nf_conntrack_max`." | Can exhaust RAM/CPU and raise lookup latency | Do capacity planning, tune timeouts, and filter before bottlenecks |
+| "Adding bandwidth cures protocol exhaustion." | Backlogs/FDs/CPU can still bottleneck | Remediate the actual constrained resource |
+| "Blocking all ICMP/fragments is safe." | Breaks PMTUD and legitimate traffic | Filter per standards and test IPv4/IPv6 |
+| "Per-IP rate limiting is always fair." | CGNAT/VPNs multiplex many real users | Use richer context and monitor false positives |
+| "A CDN protects every protocol automatically." | Services outside the CDN remain exposed | Inventory public paths, ports, and protocols |
+| "Flow log REJECT definitely means DDoS." | Can reflect normal policy denials or misconfigurations | Inspect baselines, rules, routes, and impact |
+| "Disabling logs during an incident is fastest." | Destroys verification and forensic visibility | Use prioritized logging or safe sampling |
+| "Mitigation succeeded because drops rose." | Legitimate users may be getting dropped too | Measure SLOs, success rates, latency, and user reports |
+| "Unlimited autoscaling withstands any DDoS." | Quotas, budgets, edges, and DBs still have limits | Combine admission control, upstream defense, and cost guardrails |
+| "Blackholing has no side effects." | The blackholed target loses service availability | Use only when impact is accepted and recovery is planned |
 
-## 20. Checklist vận hành phòng chống protocol exhaustion
+## 20. Operational checklist for protocol exhaustion defense
 
-- [ ] Có inventory tài sản public, IP/port/protocol, owner, SLA/SLO và đường lưu lượng thực.
-- [ ] Biết vị trí firewall/NAT, proxy, VPN endpoint, cloud LB, WAF và điểm upstream protection.
-- [ ] Có baseline Bps, Pps, new sessions/s, concurrent sessions, handshake rate và success rate.
-- [ ] Có dashboard/alert theo SYN queue, conntrack, NAT allocation, TLS/QUIC và CPU/memory phù hợp.
-- [ ] Có phân biệt IPv4/IPv6, TCP/UDP, return path và các luồng nội bộ không qua edge.
-- [ ] Cơ chế SYN cookies/SYN proxy/connection admission được cấu hình và kiểm thử khi áp dụng.
-- [ ] Ngưỡng rate limit được thiết kế theo dịch vụ, điều kiện NAT và lưu lượng hợp lệ.
-- [ ] Timeout và giới hạn session table được điều chỉnh từ đo đạc, không đặt tùy tiện.
-- [ ] Chính sách fragment/ICMP không phá PMTUD, Neighbor Discovery hoặc tunnel hợp lệ.
-- [ ] Có kế hoạch bảo vệ control plane, DNS, VPN và dịch vụ quản trị riêng.
-- [ ] Cơ chế upstream/scrubbing và phương thức liên hệ nhà cung cấp đã được thử trước sự cố.
-- [ ] CDN/WAF chỉ được ghi nhận bảo vệ đúng giao thức mà chúng thực sự xử lý.
-- [ ] HA được kiểm thử khi một node chịu toàn bộ tải hợp lệ, cùng cấu hình route/session sync.
-- [ ] Log, metric và packet capture giới hạn phạm vi vẫn có thể thu trong lúc sự cố.
-- [ ] Có runbook với quyền quyết định, tiêu chí kích hoạt, ảnh hưởng và rollback rõ ràng.
-- [ ] Kiểm thử thay đổi cả luồng phải được bảo vệ và luồng người dùng hợp lệ.
-- [ ] Có cảnh báo tài nguyên cạn trước khi dịch vụ mất SLO và phương án graceful degradation.
-- [ ] Incident report phân biệt điều đã quan sát, giả thuyết và kết luận có mức tin cậy.
-- [ ] Dữ liệu log được bảo vệ, giảm nhạy cảm và lưu giữ theo chính sách.
-- [ ] Các rule khẩn cấp và ngoại lệ có owner, thời hạn và vòng hậu kiểm.
+- [ ] Maintain an inventory of public assets, IPs/ports/protocols, owners, SLAs/SLOs, and real traffic paths.
+- [ ] Map locations of firewalls/NAT, proxies, VPN endpoints, cloud LBs, WAFs, and upstream protection points.
+- [ ] Maintain baselines for Bps, Pps, new sessions/s, concurrent sessions, handshake rates, and success rates.
+- [ ] Configure dashboards/alerts for SYN queues, conntrack, NAT allocations, TLS/QUIC, and CPU/memory.
+- [ ] Account for IPv4/IPv6, TCP/UDP, return paths, and internal flows bypassing the edge.
+- [ ] Configure and test SYN cookies/SYN proxy/connection admission controls where applicable.
+- [ ] Calibrate rate-limit thresholds to each service, NAT realities, and legitimate traffic.
+- [ ] Tune session table timeouts and capacities from measurements rather than guesswork.
+- [ ] Ensure fragment/ICMP policies preserve PMTUD, Neighbor Discovery, and legitimate tunnels.
+- [ ] Establish separate protection plans for control planes, DNS, VPNs, and administrative services.
+- [ ] Test upstream/scrubbing workflows and provider contacts prior to incidents.
+- [ ] Credit CDNs/WAFs strictly for the protocols they actually handle.
+- [ ] Test HA under full legitimate load on one surviving node, verifying routing and session sync.
+- [ ] Ensure logs, metrics, and scoped packet captures remain retrievable during incidents.
+- [ ] Maintain runbooks with clear decision authority, activation criteria, impact notes, and rollback steps.
+- [ ] Verify changes against both protected paths and legitimate user journeys.
+- [ ] Alert on resource exhaustion before SLO breach and prepare graceful degradation options.
+- [ ] Separate observed facts, hypotheses, and confidence levels in incident reports.
+- [ ] Secure, sanitize, and retain log data per policy.
+- [ ] Assign owners, expiration dates, and post-incident reviews to all emergency rules and exceptions.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Protocol exhaustion** khai thác giới hạn về **trạng thái, hàng đợi, phiên, bộ đệm, CPU hoặc khả năng thiết lập kết nối** của stack mạng và thiết bị bảo vệ. Nó có thể khiến dịch vụ mất khả dụng ngay cả khi đường truyền chưa bão hòa. Các ví dụ quan trọng gồm **TCP SYN/accept backlog pressure, firewall/NAT conntrack exhaustion, IP fragment reassembly pressure và TLS/QUIC handshake overload**; DNS/control plane và thành phần cloud cũng có thể trở thành điểm nghẽn.
+**Protocol exhaustion** exploits limits on **state, queues, sessions, buffers, CPU, or connection setup capacity** in network stacks and protective appliances. It can render services unavailable even when transmission links are unsaturated. Key mechanisms include **TCP SYN/accept backlog pressure, firewall/NAT conntrack exhaustion, IP fragment reassembly pressure, and TLS/QUIC handshake overload**; DNS, control planes, and cloud components can become bottlenecks as well.
 
-Phòng vệ hiệu quả bắt đầu từ việc **đo đúng tài nguyên đang cạn**, phân biệt lưu lượng hợp lệ với hành vi bất thường và áp kiểm soát tại điểm còn đủ năng lực xử lý. Cần kết hợp **upstream DDoS protection, SYN/state controls, firewall/NGFW, cấu hình TLS/QUIC, phân đoạn, giám sát đa nguồn, HA và runbook ứng phó**. Thước đo cuối cùng không phải số packet bị loại mà là **khả năng giữ dịch vụ, chính sách truy cập và trải nghiệm người dùng hợp lệ ở mức được phê duyệt**, ngay cả khi lưu lượng gây áp lực tăng.
+Effective defense starts by **measuring the exact resource being exhausted**, distinguishing legitimate traffic from abnormal behavior, and enforcing controls where capacity still exists. Combine **upstream DDoS protection, SYN/state controls, firewalls/NGFWs, TLS/QUIC tuning, segmentation, multi-source monitoring, HA, and response runbooks**. The ultimate yardstick is not packets dropped, but **preserving service availability, access policies, and legitimate user experience at approved levels** even under elevated load.

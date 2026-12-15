@@ -1,188 +1,187 @@
-# Phát hiện thiết bị đáng tin cậy trong khôi phục tài khoản
+# Discovering Trusted Devices in Account Recovery
 
-Khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, người dùng có thể vẫn còn một máy tính đã đăng nhập, một điện thoại khác hoặc một khóa bảo mật đã đăng ký. Những tài sản này có thể giúp họ tiếp tục xác thực mà không phải chuyển ngay sang một đường recovery yếu hơn.
+When losing a password, MFA, passkey, or authentication device, a user may still have a signed-in computer, another phone, or a registered security key. These assets can help them continue authenticating without immediately falling back to a weaker recovery route.
 
-Trong chương **Recovery Discovery** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, **Discovering trusted devices** là quá trình xác định thiết bị hoặc khả năng xác thực nào còn có thể được sử dụng, rồi kiểm tra xem chúng đủ điều kiện cho hành động recovery nào.
+In the **Recovery Discovery** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, **Discovering trusted devices** is the process of identifying which devices or authentication capabilities remain usable, and then checking which recovery actions they are eligible for.
 
-Phát hiện một thiết bị không đồng nghĩa thiết bị đang an toàn, đang nằm trong tay người dùng thật hoặc được phép phê duyệt mọi thay đổi. Tên thiết bị, cookie quen thuộc, trạng thái online và bằng chứng mật mã có ý nghĩa khác nhau.
+Discovering a device does not mean the device is safe, in the real user's hands, or allowed to approve every change. Device names, familiar cookies, online status, and cryptographic evidence all carry different meanings.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt thiết bị quen thuộc, session hiện có và authenticator đã đăng ký.
-- Thiết kế các bước discovery mà không công khai danh sách thiết bị của tài khoản.
-- Kiểm tra tính hợp lệ hiện tại thay vì dựa vào nhãn “đáng tin” trong quá khứ.
-- Ràng buộc xác nhận từ thiết bị với đúng hồ sơ và hành động recovery.
-- Xử lý thiết bị mất, bị đánh cắp, không phản hồi hoặc chỉ còn dấu vết cũ.
+- Distinguish familiar devices, existing sessions, and registered authenticators.
+- Design discovery steps without exposing an account's device inventory.
+- Verify current validity rather than relying on past "trusted" labels.
+- Bind confirmations from a device to the right recovery case and action.
+- Handle devices that are lost, stolen, unresponsive, or only leave stale traces.
 
-## 1. Mục tiêu của discovery: tìm khả năng còn dùng được
+## 1. Goal of Discovery: Finding Still-Usable Capabilities
 
-Giả sử Linh mất điện thoại chứa ứng dụng MFA. Cô vẫn còn một máy tính cá nhân đã đăng nhập và một khóa bảo mật đã đăng ký trước đó.
+Suppose Linh loses the phone containing her MFA app. She still has a personal computer that is signed in and a previously registered security key.
 
-Một giao diện chỉ có nút “Gửi mã qua email để xóa MFA” sẽ bỏ qua các khả năng mạnh hơn đang tồn tại. Discovery giúp Linh nhận biết những lựa chọn phù hợp:
+An interface with only a "Send code via email to remove MFA" button ignores stronger capabilities that already exist. Discovery helps Linh recognize suitable options:
 
-- Mở một thiết bị vẫn đang đăng nhập để xem yêu cầu recovery.
-- Dùng authenticator đã đăng ký để xác thực lại.
-- Dùng passkey còn khả dụng qua giao diện của hệ điều hành hoặc trình duyệt.
-- Chọn một phương án khác đã được chính sách cho phép nếu không còn thiết bị phù hợp.
+- Open a device that is still signed in to view the recovery request.
+- Use a registered authenticator to re-authenticate.
+- Use an available passkey through the OS or browser prompt.
+- Choose another policy-permitted alternative if no suitable device remains.
 
-Nếu Linh còn một phương thức đăng nhập đủ mạnh, có thể chỉ cần đăng nhập bình thường rồi thực hiện thay đổi yếu tố theo chính sách. Không phải trường hợp mất một thiết bị nào cũng cần khôi phục toàn bộ tài khoản.
+If Linh still has a sufficiently strong sign-in method, normal sign-in followed by factor updates under policy may suffice. Not every single-device loss requires full account recovery.
 
-### Ba kết quả cần tách biệt
+### Three Outcomes to Keep Separate
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| Phát hiện ứng viên | Có dấu hiệu một thiết bị, session hoặc authenticator có thể liên quan |
-| Xác minh khả năng hiện tại | Có phản hồi hợp lệ hoặc session còn đáp ứng điều kiện |
-| Cho phép hành động | Chính sách chấp nhận bằng chứng để thực hiện đúng thay đổi được yêu cầu |
+| Candidate discovered | There is a sign that a device, session, or authenticator may be relevant |
+| Current capability verified | A valid response or session still meets conditions |
+| Action authorized | Policy accepts the evidence to carry out the exact requested change |
 
-Một bản ghi thiết bị từ sáu tháng trước chỉ là ứng viên. Một phản hồi từ thiết bị có thể chứng minh quyền sở hữu khóa hiện tại. Quyền xóa MFA hoặc đổi email vẫn cần quyết định riêng.
+A six-month-old device record is only a candidate. A response from the device can prove current key possession. Authority to remove MFA or change email still requires a separate decision.
 
-## 2. “Thiết bị đáng tin cậy” có thể đang chỉ những thứ khác nhau
+## 2. "Trusted Device" Can Refer to Different Mechanisms
 
-Tên gọi này thường bị dùng cho nhiều cơ chế không tương đương.
+This label is frequently applied to non-equivalent mechanisms.
 
-| Đối tượng | Hệ thống thực sự biết gì? | Giới hạn |
+| Subject | What Does the System Actually Know? | Limitations |
 |---|---|---|
-| Trình duyệt được ghi nhớ bằng cookie | Có một giá trị được phát hành cho trình duyệt trước đó | Cookie có thể bị sao chép, mất hoặc đánh cắp |
-| Session đã đăng nhập | Một session còn được máy chủ chấp nhận | Mức xác thực, độ mới và nguy cơ lộ session có thể không đủ cho recovery |
-| Thiết bị cài ứng dụng đã đăng ký | Có một quan hệ đăng ký ứng dụng–tài khoản | Cần biết quan hệ đó được thiết lập và bảo vệ thế nào |
-| Thiết bị có khóa riêng liên kết từ trước | Có thể yêu cầu chứng minh sở hữu khóa qua challenge | Phải kiểm tra khóa còn hiệu lực, mục đích và điều kiện xác nhận người dùng |
-| Authenticator hoặc passkey đã đăng ký | Có một credential mà dịch vụ có thể xác minh | Một credential không nhất thiết tương ứng một thiết bị vật lý duy nhất |
-| Dấu vân tay trình duyệt, IP hoặc vị trí quen thuộc | Có tín hiệu giống một môi trường từng dùng | Không phải bằng chứng mật mã về quyền sở hữu |
+| Browser remembered via cookie | A value was previously issued to a browser | Cookies can be copied, lost, or stolen |
+| Signed-in session | A session still accepted by the server | Auth strength, freshness, and exposure risk may be insufficient for recovery |
+| Device with registered app | An app-to-account registration relationship exists | Need to know how that binding was established and protected |
+| Device with pre-bound private key | Can request proof of key possession via challenge | Must verify key validity, purpose, and user verification conditions |
+| Registered authenticator or passkey | A credential the service can verify | One credential does not necessarily correspond to a single physical device |
+| Browser fingerprint, familiar IP, or location | Signals resembling a previously used environment | Not cryptographic proof of ownership |
 
-Không nên chuyển một tín hiệu yếu thành quyền recovery mạnh chỉ vì giao diện gọi nó là “thiết bị tin cậy”.
+Do not convert a weak signal into strong recovery authority simply because the UI calls it a "trusted device."
 
-### Cookie ghi nhớ không phải khóa sở hữu thiết bị
+### Remember-Device Cookies Are Not Device-Possession Keys
 
-Cookie “ghi nhớ thiết bị” thường là bearer credential: người có giá trị cookie có thể trình lại nó. Nó không tự chứng minh đang chạy trên cùng phần cứng.
+A "remember this device" cookie is typically a bearer credential: anyone holding the cookie value can present it. It does not by itself prove execution on the same hardware.
 
-Nếu một thiết kế cần ràng buộc thiết bị bằng khóa, phải có cơ chế đăng ký, lưu khóa và xác minh phù hợp. Không thể đạt điều đó chỉ bằng cách đặt tên cookie là `trusted_device`.
+If a design requires key-bound devices, proper key registration, storage, and verification mechanisms are mandatory. This cannot be achieved merely by naming a cookie `trusted_device`.
 
-### Session còn hiệu lực không đồng nghĩa đủ quyền nhạy cảm
+### An Active Session Does Not Automatically Carry Sensitive Authority
 
-Một session có thể chỉ được xác thực bằng mật khẩu từ lâu. Một session khác có thể vừa được xác thực lại bằng yếu tố mạnh.
+One session may have been authenticated long ago with just a password. Another session may have just re-authenticated with a strong factor.
 
-Cần đánh giá:
+Evaluate:
 
-- Cách session được tạo và mức xác thực đã đạt.
-- Thời điểm xác thực, không chỉ thời điểm hoạt động gần nhất.
-- Session có bị thu hồi hoặc nằm trong sự cố hay không.
-- Có cần xác thực lại trước hành động recovery cụ thể không.
+- How the session was created and the assurance level achieved.
+- Authentication time, not just most recent activity time.
+- Whether the session is revoked or part of an incident.
+- Whether re-authentication is needed before the specific recovery action.
 
-Việc thiết bị liên tục gửi heartbeat hoặc gọi API không làm thời điểm xác thực mạnh tự trở nên mới.
+A device continuously sending heartbeats or API calls does not make the time of strong authentication recent.
 
-### Passkey không luôn là định danh một thiết bị vật lý
+### Passkeys Are Not Always Identifiers for One Physical Device
 
-Một passkey có thể được đồng bộ theo mô hình của nền tảng. Dịch vụ nên xác minh credential và các thuộc tính cần thiết, thay vì mặc định credential đó chỉ tồn tại trên chiếc điện thoại có tên trong hồ sơ.
+A passkey may be synced according to platform models. Services should verify the credential and required attributes rather than assuming the credential exists solely on the phone named in the profile.
 
-Tên do người dùng đặt, thông tin loại authenticator hoặc dữ liệu vận chuyển là gợi ý về trải nghiệm; chúng không tự chứng minh một phần cứng cụ thể vẫn do đúng người giữ.
+User-assigned names, authenticator metadata, or transport hints are UX clues; they do not by themselves prove specific hardware is still held by the right person.
 
-## 3. Mô hình đe dọa của bước discovery
+## 3. Threat Model of the Discovery Step
 
-Discovery có thể bị lạm dụng trước cả khi có thay đổi tài khoản.
+Discovery can be abused even before any account changes occur.
 
-| Nguy cơ | Ví dụ | Mục tiêu kiểm soát |
+| Threat | Example | Control Goal |
 |---|---|---|
-| Dò tài khoản và thiết bị | Nhập email rồi biết người đó dùng loại điện thoại nào | Không công khai inventory cho người chưa đủ quyền |
-| Đánh cắp session hoặc cookie | Đối thủ trình dấu thiết bị quen thuộc | Không coi bearer credential yếu là bằng chứng độc lập mạnh |
-| Thiết bị cũ đã bị mất | Thiết bị vẫn có nhãn trusted và session còn sống | Đánh giá tình trạng hiện hành và khả năng thu hồi |
-| Gửi yêu cầu phê duyệt liên tục | Đối thủ làm người dùng bấm chấp nhận vì mệt mỏi | Giới hạn yêu cầu, thiết kế xác nhận có chủ đích |
-| Trộn hồ sơ hoặc hành động | Phản hồi cho recovery mật khẩu bị dùng để đổi email | Ràng buộc challenge với đúng mục đích |
-| Phát lại xác nhận | Dùng phản hồi cũ sau khi tài khoản đã thay đổi | Challenge mới, một lần, có hạn và kiểm tra phiên bản |
-| Giả tên thiết bị | Đặt nhãn giống thiết bị của nạn nhân | Không dùng nhãn hoặc fingerprint làm căn cứ cấp quyền |
-| Đối thủ kiểm soát thiết bị đáng tin | Người dùng bị mất thiết bị đang mở khóa | Không mặc định mọi phản hồi từ thiết bị cũ đều là ý định hợp pháp |
+| Account and device probing | Enter an email and learn what phone model the person uses | Do not expose inventory to unauthorized callers |
+| Session or cookie theft | Adversary presents familiar-device markers | Do not treat weak bearer credentials as strong independent evidence |
+| Old device already lost | Device still has trusted label and live session | Assess current status and revocation capability |
+| Approval-prompt bombing | Adversary causes user to tap approve out of fatigue | Rate-limit requests, design intentional confirmation |
+| Case or action mix-up | Response for password recovery used to change email | Bind challenge to the exact purpose |
+| Confirmation replay | Reusing an old response after the account changed | Fresh, single-use, expiring challenge with version checks |
+| Spoofing device names | Setting a label resembling the victim's device | Do not use labels or fingerprints as authorization basis |
+| Adversary controls trusted device | User lost an unlocked device | Do not assume every response from an old device reflects legitimate intent |
 
-Một thiết bị có nguồn gốc đăng ký tốt vẫn có thể bị đánh cắp hoặc nhiễm mã độc. Chữ ký đúng chứng minh điều mà cơ chế khóa thực sự bảo đảm; nó không loại trừ mọi tình huống người khác đang điều khiển thiết bị.
+A device with clean enrollment provenance can still be stolen or infected with malware. A valid signature proves what the key mechanism actually guarantees; it does not eliminate all scenarios where someone else controls the device.
 
-Cần ghi rõ những giả định: khóa có được bảo vệ theo mô hình nào, có yêu cầu xác minh người dùng không, session có thể bị sao chép không và nền tảng đồng bộ ảnh hưởng đến tính độc lập ra sao.
+Document assumptions explicitly: how keys are protected, whether user verification is required, whether sessions can be copied, and how platform sync affects independence.
 
-## 4. Những nguồn discovery có thể sử dụng
+## 4. Usable Discovery Sources
 
-### 4.1. Người dùng tự mở thiết bị còn đăng nhập
+### 4.1. User Opens a Device That Is Still Signed In
 
-Đây là một cách hướng dẫn không cần công khai danh sách thiết bị trên trang chưa xác minh:
+Here is a guidance pattern that avoids exposing a device list on an unverified page:
 
-> Nếu bạn còn một thiết bị đã đăng nhập, hãy mở ứng dụng hoặc trang tài khoản trên thiết bị đó để xem các phương án hỗ trợ khôi phục.
+> If you still have a signed-in device, open the app or account page on that device to view recovery support options.
 
-Hướng dẫn có thể được hiển thị chung, không phụ thuộc việc tài khoản có thật sự có thiết bị nào. Khi thiết bị mở ứng dụng, session và quyền hiện tại mới được kiểm tra.
+This guidance can be displayed generically regardless of whether the account actually has any devices. Only when the device opens the app are the session and current permissions checked.
 
-Thiết bị cũ có thể xem một yêu cầu gắn với tài khoản sau khi đạt điều kiện truy cập. Nhưng trước khi phê duyệt thay đổi nhạy cảm, vẫn có thể cần xác thực lại hoặc bằng chứng mạnh hơn.
+An old device may view a request tied to the account once access conditions are met. However, before approving sensitive changes, re-authentication or stronger evidence may still be required.
 
-### 4.2. Danh sách session và thiết bị trong vùng đã được phân quyền
+### 4.2. Session and Device Lists in an Authorized Area
 
-Nếu người dùng đã có quyền xem quản lý thiết bị, có thể hiển thị các bản ghi phù hợp như tên, loại, hoạt động gần đây và trạng thái thu hồi.
+If the user already has permission to view device management, appropriate records such as name, type, recent activity, and revocation status can be displayed.
 
-Không nên xem mọi context recovery là đủ quyền đọc inventory. Ví dụ, xác nhận email có thể vẫn chưa đủ khi mô hình đe dọa bao gồm hộp thư bị xâm nhập.
+Do not treat every recovery context as sufficient authorization to read inventory. For example, email confirmation may still be insufficient when the threat model includes a compromised mailbox.
 
-Quyền xem danh sách cần được quyết định riêng theo mức nhạy cảm. Chỉ hiển thị thông tin tối thiểu cần cho lựa chọn.
+Inventory-viewing permission must be decided separately according to sensitivity. Display only the minimal details needed for selection.
 
-### 4.3. Authenticator hoặc passkey khả dụng
+### 4.3. Available Authenticators or Passkeys
 
-Giao diện xác thực của nền tảng có thể giúp người dùng chọn credential còn sử dụng được. Dịch vụ xác minh kết quả của ceremony tương ứng, không tự quét tùy ý kho credential trên mọi thiết bị của người dùng.
+The platform's authentication prompt can help users select a still-usable credential. The service verifies the outcome of the corresponding ceremony rather than scanning credential stores across all of the user's devices arbitrarily.
 
-Danh sách credential trong cơ sở dữ liệu của dịch vụ cũng không cho biết chắc credential nào hiện đang có mặt trên một thiết bị vật lý. Cần một phản hồi hợp lệ cho challenge mới để xác nhận khả năng sử dụng.
+The credential list in the service's database also does not tell for sure which credential is physically present on a given device. A valid response to a fresh challenge is needed to confirm usability.
 
-Nếu credential đã đáp ứng yêu cầu đăng nhập thông thường, ưu tiên đánh giá đường đăng nhập và quản lý yếu tố hợp lệ, thay vì ép người dùng qua luồng recovery yếu hơn.
+If the credential already satisfies normal sign-in requirements, prioritize evaluating normal sign-in and legitimate factor management instead of forcing users into a weaker recovery flow.
 
-### 4.4. Ứng dụng có khóa thiết bị đã đăng ký
+### 4.4. App with a Registered Device Key
 
-Một ứng dụng có thể có cơ chế chứng minh sở hữu khóa được đăng ký từ trước. Khi dùng cho recovery, cần xác định:
+An app may have a mechanism to prove possession of a previously registered key. When used for recovery, determine:
 
-- Ai đã có quyền đăng ký khóa vào tài khoản?
-- Khóa được phép dùng cho mục đích nào?
-- Có yêu cầu tương tác và xác minh người dùng khi phê duyệt không?
-- Khi mất hoặc thay thiết bị, khóa được thu hồi thế nào?
-- Một phản hồi được ràng buộc với hành động recovery cụ thể ra sao?
+- Who had authority to register the key to the account?
+- For which purposes is the key permitted?
+- Are user interaction and user verification required upon approval?
+- When a device is lost or replaced, how is the key revoked?
+- How is a response bound to a specific recovery action?
 
-Không tự thiết kế một giao thức đơn giản như “ứng dụng gửi device ID là đủ”. Device ID thường là định danh tra cứu, không phải bí mật chứng minh sở hữu.
+Do not design a naive protocol such as "the app sending a device ID is enough." A device ID is usually a lookup identifier, not a secret proving possession.
 
-### 4.5. Tín hiệu môi trường
+### 4.5. Environmental Signals
 
-IP, vị trí gần đúng, loại trình duyệt hoặc lịch sử sử dụng có thể giúp xếp thứ tự ứng viên hay yêu cầu kiểm tra bổ sung.
+IP, approximate location, browser type, or usage history can help rank candidates or trigger extra checks.
 
-Chúng không nên là điều kiện đủ cho việc xóa MFA, thêm passkey hoặc đổi kênh recovery. Người dùng thật có thể đổi mạng và đối thủ có thể tái tạo một số tín hiệu.
+They should not serve as sufficient conditions for removing MFA, adding passkeys, or changing recovery channels. Legitimate users change networks and adversaries can spoof some signals.
 
-## 5. Thiết kế discovery theo quyền của người đang yêu cầu
+## 5. Designing Discovery Around the Requester's Authority
 
-Một mô hình hữu ích là tăng thông tin theo quyền đã có, thay vì trả toàn bộ inventory ngay từ đầu.
+A useful model is escalating disclosed information according to established authority rather than returning the entire inventory up front.
 
-| Ngữ cảnh | Điều có thể cung cấp theo chính sách | Điều cần tránh |
+| Context | What Can Be Provided per Policy | What to Avoid |
 |---|---|---|
-| Chưa xác minh tài khoản | Hướng dẫn chung về thiết bị còn đăng nhập và phương án xác thực | Xác nhận tài khoản tồn tại, số lượng, tên hoặc vị trí thiết bị |
-| Context recovery quyền hạn thấp | Các lựa chọn được cho phép trong đúng hồ sơ | Tự mở quyền quản lý thiết bị hoặc đọc thông tin nhạy cảm |
-| Session đủ điều kiện xem inventory | Danh sách tối thiểu để nhận diện ứng viên | Trả bí mật, định danh nội bộ không cần thiết hoặc dữ liệu quá chi tiết |
-| Thiết bị đang chứng minh khả năng | Challenge và nội dung hành động phù hợp | Dùng thành công ở bước discovery làm quyền toàn bộ tài khoản |
-| Đã đạt điều kiện hành động | Thực hiện đúng kế hoạch được cho phép | Mở rộng sang đổi email, xóa mọi yếu tố hoặc cấp session ngoài phạm vi |
+| Account unverified | General guidance on signed-in devices and auth methods | Confirming account existence, device count, names, or locations |
+| Low-privilege recovery context | Options permitted within the exact case | Automatically opening device management or reading sensitive info |
+| Session eligible for inventory view | Minimal list to identify candidates | Returning secrets, unnecessary internal IDs, or overly granular data |
+| Device proving capability | Appropriate challenge and action details | Treating discovery-step success as full account authority |
+| Action conditions met | Execute the exact permitted plan | Expanding to email changes, wiping all factors, or out-of-scope sessions |
 
-### Public response và inventory response là hai hợp đồng khác nhau
+### Public Response and Inventory Response Are Two Different Contracts
 
-Một API công khai không nên trả:
+A public API must never return:
 
 ~~~text
 accountExists: true
 trustedDeviceCount: 3
-lastDeviceName: "Điện thoại của Linh"
+lastDeviceName: "Linh's Phone"
 lastSeenLocation: ...
 ~~~
 
-Đổi tên trường hoặc che vài ký tự không giải quyết được việc thông tin đã bị tiết lộ.
+Renaming fields or masking a few characters does not fix the fact that information has been disclosed.
 
-Phản hồi công khai có thể đưa hướng dẫn chung và trạng thái tiếp nhận phù hợp. Inventory chỉ được lấy qua endpoint có kiểm tra quyền rõ ràng.
+Public responses can provide generic guidance and appropriate intake status. Inventory should only be fetched through endpoints with explicit authorization checks.
 
-Không chỉ nội dung JSON mới làm lộ thông tin. Mã trạng thái, nhánh điều hướng, thông báo lỗi và khác biệt thời gian xử lý cũng cần được xem xét theo thiết kế chống dò tài khoản. Không nên tuyên bố chỉ cần thêm một khoảng chờ cố định là giải quyết mọi kênh tiết lộ.
+It is not only JSON contents that leak information. Status codes, navigation branches, error messages, and processing-time differences must also be reviewed against anti-enumeration design. Never claim that simply adding a fixed wait eliminates every disclosure channel.
 
-### Danh sách che bớt thông tin vẫn cần phân quyền
+### Partially Masked Lists Still Require Access Control
 
-Tên hệ điều hành, thời điểm hoạt động và vị trí có thể tiết lộ lịch sinh hoạt hoặc quan hệ sử dụng dịch vụ. Dữ liệu “đã che” không đồng nghĩa có thể cho mọi người xem.
+OS names, activity timestamps, and locations can reveal daily routines or service usage relationships. "Masked" data does not mean everyone can see it.
 
-Trạng thái “không có thiết bị phù hợp” cũng có thể tiết lộ cấu hình bảo mật. Cần quyết định thông điệp theo ngữ cảnh, không mặc định mọi kết quả discovery đều công khai.
+A "no suitable devices found" status can also disclose security configuration. Decide messaging by context rather than assuming all discovery outcomes are public.
 
+## 6. Trusted Device Records Must Preserve Provenance and Scope
 
-## 6. Bản ghi trusted device cần giữ được nguồn gốc và phạm vi
+A record containing only `device_id`, `name`, and `trusted=true` is usually insufficient to evaluate recovery.
 
-Một bản ghi chỉ có `device_id`, `name` và `trusted=true` thường không đủ để đánh giá recovery.
-
-Một mô hình minh họa có thể chứa:
+An illustrative model may contain:
 
 ~~~text
 device_record_id
@@ -200,122 +199,122 @@ revoked_at
 display_label
 ~~~
 
-Với session, cần thêm hoặc tham chiếu các thuộc tính xác thực tương ứng. Không bắt buộc gộp session, credential và thiết bị vật lý vào cùng một bảng.
+For sessions, include or reference corresponding authentication attributes. You do not have to merge sessions, credentials, and physical devices into a single table.
 
-### Nguồn gốc đăng ký
+### Enrollment Provenance
 
-Cần biết thiết bị hoặc khóa được liên kết với tài khoản bằng thẩm quyền nào. Một khóa mới được thêm chỉ từ recovery context yếu không thể tự trở thành bằng chứng đủ mạnh để hợp thức hóa chính recovery đó.
+You need to know under what authority a device or key was linked to the account. A new key added solely from a weak recovery context cannot automatically become strong enough evidence to legitimize that recovery itself.
 
-Một bước đăng ký không đáng tin không được sửa bằng việc thiết bị sau đó chứng minh sở hữu đúng khóa vừa đăng ký. Đối thủ cũng sở hữu khóa của họ.
+An untrustworthy enrollment step is not fixed by the device later proving possession of that newly enrolled key. Adversaries possess their own keys too.
 
-### Phạm vi tin cậy
+### Scope of Trust
 
-Một thiết bị được phép nhận thông báo chưa chắc được phép phê duyệt recovery. Một session được bỏ qua một bước đăng nhập trong một thời hạn nhất định chưa chắc được phép thay kênh recovery.
+A device permitted to receive notifications is not necessarily permitted to approve recovery. A session permitted to skip a sign-in step for a set duration is not necessarily permitted to change recovery channels.
 
-Các mục đích nên được đánh giá rõ, chẳng hạn:
+Purposes should be evaluated explicitly, such as:
 
-- Nhận thông báo.
-- Đăng nhập hoặc tiếp tục session.
-- Thực hiện xác thực lại.
-- Cung cấp bằng chứng cho recovery.
-- Phê duyệt một thay đổi nhạy cảm theo chính sách.
+- Receiving notifications.
+- Signing in or continuing a session.
+- Performing re-authentication.
+- Providing evidence for recovery.
+- Approving a sensitive change per policy.
 
-Không nhất thiết lưu tất cả bằng cờ, nhưng quyết định quyền phải có cơ sở có thể giải thích.
+You do not necessarily have to store everything as flags, but privilege decisions must have an explainable basis.
 
-### Trạng thái hiện hành và phiên bản
+### Current State and Versioning
 
-Khi thiết bị bị thu hồi, khóa thay đổi hoặc phạm vi quyền đổi, các challenge và quyết định cũ liên quan cần được kiểm tra lại.
+When a device is revoked, a key changes, or privilege scope changes, related old challenges and decisions must be re-evaluated.
 
-Phiên bản của bản ghi giúp tránh dùng một phản hồi phát hành cho trạng thái cũ. Phiên bản bảo mật của tài khoản cũng có thể phát hiện việc hồ sơ recovery dựa vào cấu hình không còn hiện hành.
+Record versions help prevent accepting a response issued for an outdated state. An account security version can also detect when a recovery case relies on a configuration that is no longer current.
 
-### Hoạt động gần đây không chứng minh đang ở trong tay người dùng
+### Recent Activity Does Not Prove User Possession
 
-`last_seen_at` chỉ mô tả một sự kiện được quan sát. Nó có thể phản ánh session bị đánh cắp hoặc một tác vụ nền.
+`last_seen_at` only describes an observed event. It may reflect a stolen session or a background task.
 
-`last_successful_proof_at` cũng là dữ liệu lịch sử. Với hành động nhạy cảm, cần quyết định có phải tạo challenge mới và yêu cầu tương tác hiện tại hay không.
+`last_successful_proof_at` is also historical data. For sensitive actions, decide whether a fresh challenge and live interaction must be required.
 
-## 7. Quy trình từ ứng viên đến bằng chứng recovery
+## 7. Workflow from Candidate to Recovery Evidence
 
-Một luồng tổng quát có thể gồm:
+A general flow may include:
 
-1. Tiếp nhận nhu cầu recovery và tạo hồ sơ quyền hạn thấp.
-2. Hướng dẫn người dùng tìm thiết bị hoặc phương thức xác thực còn khả dụng.
-3. Chỉ trả danh sách ứng viên khi người xem có quyền phù hợp.
-4. Đánh giá ứng viên dựa trên nguồn đăng ký, trạng thái và mục đích.
-5. Tạo challenge mới cho đúng hồ sơ và hành động.
-6. Nhận bằng chứng hiện tại từ thiết bị hoặc authenticator.
-7. Kiểm tra bằng chứng, ghi kết quả và tiêu thụ challenge.
-8. Đánh giá toàn bộ điều kiện trước khi cấp lại quyền.
+1. Accept recovery intent and create a low-privilege case.
+2. Guide the user to find a still-usable device or authentication method.
+3. Return a candidate list only when the viewer has appropriate authority.
+4. Evaluate candidates based on enrollment source, state, and purpose.
+5. Generate a fresh challenge for the exact case and action.
+6. Receive live evidence from the device or authenticator.
+7. Verify the evidence, record the result, and consume the challenge.
+8. Evaluate all preconditions before re-granting privileges.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu recovery"] --> B["Hướng dẫn tìm phương thức còn dùng được"]
-    B --> C["Ứng viên: session, ứng dụng hoặc authenticator"]
-    C --> D{"Đủ điều kiện và còn hiệu lực?"}
-    D -->|Không| E["Phương án khác theo chính sách"]
-    D -->|Có| F["Challenge mới, đúng hồ sơ và hành động"]
-    F --> G["Phản hồi và xác nhận phù hợp"]
-    G --> H{"Bằng chứng hợp lệ?"}
-    H -->|Không| E
-    H -->|Có| I["Ghi bằng chứng vào hồ sơ"]
-    I --> J["Kiểm tra điều kiện cấp lại quyền"]
+    A["Recovery need"] --> B["Guide user to find still-usable method"]
+    B --> C["Candidates: session, app, or authenticator"]
+    C --> D{"Eligible and still active?"}
+    D -->|No| E["Alternative option per policy"]
+    D -->|Yes| F["Fresh challenge, bound to exact case and action"]
+    F --> G["Appropriate response and confirmation"]
+    G --> H{"Valid evidence?"}
+    H -->|No| E
+    H -->|Yes| I["Record evidence in case"]
+    I --> J["Check conditions for re-granting privileges"]
 ~~~
 
-Discovery không được tự chuyển sang bước hoàn tất chỉ vì một thiết bị phản hồi.
+Discovery must not automatically jump to completion merely because a device responded.
 
-Nếu phương thức tìm được đủ cho đăng nhập bình thường, có thể chuyển người dùng sang đường xác thực đó. Cần bảo toàn phạm vi và trạng thái; không dùng chuyển hướng để biến một bằng chứng có mục đích hẹp thành quyền rộng hơn.
+If the discovered method is sufficient for normal sign-in, the user can be routed to that authentication path. Preserve scope and state; never use redirection to turn narrow-purpose evidence into broader privileges.
 
-### Phát hiện không phải quét mạng
+### Discovery Is Not Network Scanning
 
-Dịch vụ không cần và thường không có cơ sở để quét mạng nội bộ hoặc thiết bị cá nhân nhằm tìm “máy của người dùng”. Nó dựa vào liên kết đã đăng ký, session được phép và cơ chế xác thực của nền tảng.
+The service does not need—and generally has no basis—to scan local networks or personal devices to look for "the user's machine." It relies on registered bindings, permitted sessions, and platform authentication mechanisms.
 
-Không yêu cầu người dùng cài công cụ điều khiển từ xa hoặc cung cấp bí mật chỉ để chứng minh họ còn một thiết bị đáng tin.
+Do not ask users to install remote-control tools or surrender secrets just to prove they still have a trusted device.
 
-## 8. Challenge và xác nhận phải nói rõ điều gì đang được cho phép
+## 8. Challenges and Confirmations Must Clearly State What Is Being Authorized
 
-Một challenge recovery cần ràng buộc ít nhất các yếu tố liên quan:
+A recovery challenge must bind at least the relevant factors:
 
-- Tài khoản đích.
-- Hồ sơ recovery.
-- Hành động hoặc kế hoạch đang yêu cầu.
-- Khóa hoặc credential được phép cung cấp bằng chứng.
-- Mục đích, thời điểm phát hành và hạn hiệu lực.
-- Trạng thái sử dụng và các phiên bản bảo mật cần kiểm tra.
+- Target account.
+- Recovery case.
+- Requested action or plan.
+- Key or credential permitted to supply evidence.
+- Purpose, issuance timestamp, and expiration.
+- Consumption state and security versions to verify.
 
-Không nhận một phản hồi hợp lệ cho đăng nhập rồi tự phát lại nó ở endpoint xóa MFA. Nếu kết quả đăng nhập được dùng làm cơ sở cho hành động sau đó, phải thông qua session và chính sách cấp quyền phù hợp, không tái sử dụng challenge cũ sai mục đích.
+Never accept a valid sign-in response and replay it at an MFA-removal endpoint. If a sign-in outcome is used as the basis for a subsequent action, it must go through proper session and authorization policies, not reuse an old challenge for the wrong purpose.
 
-### Nội dung hiển thị trên thiết bị xác nhận
+### Content Displayed on the Confirming Device
 
-Thông báo nên thể hiện rõ hành động, chẳng hạn:
+Notifications should clearly express the action, for example:
 
-> Có yêu cầu thay phương thức MFA. Nếu bạn đang tự thực hiện yêu cầu này, hãy mở ứng dụng để xem chi tiết và xác nhận.
+> There is a request to change your MFA method. If you are making this request yourself, open the app to review details and confirm.
 
-Trong giao diện được bảo vệ, người dùng cần thấy đủ thông tin để hiểu:
+In the protected UI, the user needs to see enough detail to understand:
 
-- Đây là recovery cho tài khoản nào trong phạm vi được phép hiển thị.
-- Thay đổi cụ thể nào sẽ được thực hiện.
-- Có cấp quyền cho một trình duyệt hoặc thiết bị khác hay không.
-- Cách từ chối và xử lý nếu họ không khởi tạo yêu cầu.
+- Which account this recovery is for, within permitted display limits.
+- Which exact change will be carried out.
+- Whether privileges will be granted to another browser or device.
+- How to deny and respond if they did not initiate the request.
 
-Tên thiết bị yêu cầu, vị trí hoặc thông tin trình duyệt có thể là dữ liệu suy đoán hoặc do bên yêu cầu cung cấp. Không trình bày chúng như bằng chứng chắc chắn về người đang ở phía bên kia.
+Requesting device names, locations, or browser info may be heuristic or supplied by the requester. Do not present them as conclusive proof of who is on the other side.
 
-### Tránh phê duyệt mù và mệt mỏi vì thông báo
+### Avoid Blind Approval and Notification Fatigue
 
-Một nút “Cho phép” trong thông báo không có ngữ cảnh dễ khiến người dùng chấp nhận nhầm. Đối thủ cũng có thể gửi liên tục để gây áp lực.
+A contextless "Allow" button inside a notification easily causes accidental approvals. Adversaries can also send repeated prompts to apply pressure.
 
-Có thể dùng việc mở ứng dụng, tương tác chủ động hoặc đối chiếu thông tin giữa hai thiết bị để giảm nhầm lẫn. Tuy nhiên, đối chiếu một con số không tự chứng minh yêu cầu hợp pháp; đối thủ vẫn có thể lừa người dùng đọc hoặc chấp nhận nó.
+Opening the app, active interaction, or number matching across two devices can reduce confusion. However, matching a number does not by itself prove a legitimate request; an adversary can still trick a user into reading or accepting it.
 
-Cần kết hợp giới hạn tần suất, phạm vi xác nhận rõ và một đường từ chối an toàn. Không gửi lại vô hạn chỉ vì chưa nhận được phản hồi.
+Combine rate limiting, clear confirmation scope, and a safe deny path. Do not resend indefinitely simply because no response has arrived.
 
-### Thông báo không phải bearer credential
+### Notifications Are Not Bearer Credentials
 
-Không đặt bí mật đủ để phê duyệt recovery trực tiếp vào payload hiển thị trên màn hình khóa. Có thể gửi thông báo rằng có yêu cầu cần xem, còn thao tác xác nhận phải qua ngữ cảnh đã được xác thực và kiểm tra quyền.
+Do not embed secrets sufficient to approve recovery directly in payloads shown on a lock screen. You can notify that a request needs review, while the confirmation action must go through an authenticated and authorization-checked context.
 
-Nếu dùng liên kết hoặc mã chuyển tiếp giữa thiết bị, nó cần phạm vi, hạn và ràng buộc riêng. Người có một URL không được mặc nhiên có quyền thay đổi tài khoản.
+If using a handoff link or code between devices, it requires its own scope, expiration, and binding. Simply possessing a URL must not automatically grant authority to modify an account.
 
-## 9. Mã giả chấp nhận bằng chứng từ thiết bị đã đăng ký
+## 9. Pseudocode for Accepting Evidence from a Registered Device
 
-Ví dụ dưới đây minh họa một nhánh yêu cầu bằng chứng từ khóa đã đăng ký và được phép tham gia recovery. Nó không mô tả mọi loại session hay triển khai passkey.
+The example below illustrates a branch requiring evidence from a registered key permitted to participate in recovery. It does not describe every session type or passkey implementation.
 
 ~~~text
 function acceptTrustedDeviceEvidence(challengeId, response, deviceContext):
@@ -366,159 +365,159 @@ function acceptTrustedDeviceEvidence(challengeId, response, deviceContext):
     return nextPermittedRecoveryStep(attempt)
 ~~~
 
-Trong một ceremony WebAuthn, việc xác minh cần kiểm tra challenge, ràng buộc với dịch vụ như RP ID và origin, chữ ký cùng các thuộc tính mà chính sách yêu cầu. Không lấy một cờ “đã xác minh người dùng” do trình duyệt tự khai ngoài bằng chứng để thay thế kiểm tra.
+In a WebAuthn ceremony, verification must validate the challenge, service binding such as RP ID and origin, signature, and policy-required attributes. Do not accept a self-asserted "user verified" flag sent by the browser outside the cryptographic assertion in place of verification.
 
-Với cơ chế khóa ứng dụng khác, cần dùng giao thức và cơ chế đăng ký được thiết kế phù hợp; không coi một chữ ký bất kỳ trên chuỗi dữ liệu bất kỳ là đủ.
+For other app-key mechanisms, use properly designed protocols and enrollment mechanisms; do not treat an arbitrary signature over an arbitrary string as sufficient.
 
-### Những giới hạn của ví dụ
+### Limitations of This Example
 
-- Cách khóa dữ liệu và transaction phụ thuộc kiến trúc; cần xử lý cạnh tranh nhất quán.
-- Bằng chứng từ thiết bị là đầu vào của quyết định, chưa phải quyền hoàn tất.
-- Có thể cần kiểm tra lại độ mới và trạng thái ngay trước thay đổi credential.
-- Nếu có nhiều dịch vụ, việc thu hồi và áp dụng quyền cần cơ chế phối hợp thực tế.
-- Ghi log không bao gồm token, cookie, challenge chứa bí mật hoặc dữ liệu xác thực nhạy cảm.
+- Record locking and transaction mechanics depend on architecture; concurrency must be handled consistently.
+- Device evidence is an input to the decision, not final completion authority.
+- Freshness and status may need re-checking right before credential modification.
+- Across multiple services, revocation and privilege enforcement require practical coordination mechanisms.
+- Logging must exclude tokens, cookies, challenges containing secrets, or sensitive authentication data.
 
-Không phải mọi phương thức đều đáp ứng cùng mức bảo đảm. Một cookie ghi nhớ không thể đi qua nhánh này bằng cách giả làm một khóa đã đăng ký.
+Not every method meets the same assurance level. A remember-me cookie cannot pass through this branch by masquerading as a registered key.
 
-## 10. Thiết bị không phản hồi, bị mất hoặc chỉ còn dấu vết cũ
+## 10. Unresponsive, Lost, or Stale-Trace Devices
 
-### Không phản hồi không phải từ chối
+### Unresponsive Does Not Mean Denied
 
-Điện thoại có thể hết pin, tắt mạng, gỡ ứng dụng hoặc không còn nhận thông báo. Không nhận phản hồi không chứng minh người dùng từ chối, cũng không chứng minh thiết bị bị chiếm.
+A phone may have a dead battery, no network, an uninstalled app, or disabled notifications. Receiving no response proves neither user denial nor device compromise.
 
-Cần có thời hạn chờ, cách thử lại có giới hạn và đường chuyển sang phương án khác đã được chính sách cho phép.
+Timeout limits, bounded retries, and fallback paths permitted by policy are needed.
 
-Không tự hạ yêu cầu xác minh chỉ vì thiết bị không online. Một khoảng timeout không tạo ra bằng chứng mới.
+Do not automatically lower verification requirements just because a device is offline. A timeout does not manufacture new evidence.
 
-### Thiết bị mất vẫn có session hoạt động
+### Lost Devices Still Holding Active Sessions
 
-Nếu người dùng khai báo mất thiết bị, phải xem xét nguy cơ session hoặc khóa trên thiết bị đó nằm trong tay đối thủ. Nhãn trusted trong quá khứ không đủ để tiếp tục dùng nó như bên phê duyệt.
+If a user reports a lost device, consider the risk that sessions or keys on that device are in an adversary's hands. A past trusted label is not enough to keep using it as an approver.
 
-Việc yêu cầu xác minh người dùng trên authenticator có thể giảm một số rủi ro, nhưng không nên giả định mọi thiết bị mất đều an toàn hoặc mọi khóa đều có cùng thuộc tính bảo vệ.
+Requiring user verification on the authenticator can mitigate some risks, but never assume every lost device is safe or every key shares identical protection properties.
 
-Cần xử lý theo mô hình sự cố: hạn chế, thu hồi hoặc đánh giá lại đúng tài sản liên quan. Một người chưa được xác minh không nên có quyền xóa mọi thiết bị chỉ bằng cách khai báo “tôi làm mất”, vì điều đó cũng có thể được dùng để khóa nạn nhân.
+Handle according to an incident model: restrict, revoke, or re-evaluate the exact assets involved. An unverified caller should not be able to wipe all devices merely by declaring "I lost mine," as that could also be abused to lock out a victim.
 
-### Thiết bị cũ và credential còn sử dụng được là hai vòng đời
+### Old Devices and Usable Credentials Have Two Lifecycles
 
-Một bản ghi trình duyệt cũ có thể hết giá trị discovery, trong khi một credential vẫn hợp lệ theo chính sách riêng. Ngược lại, một thiết bị vẫn online có thể dùng một credential đã bị thu hồi.
+An old browser record may lose discovery value while a credential remains valid under its own policy. Conversely, an online device might attempt to use a revoked credential.
 
-Không tự đồng nhất các thao tác:
+Do not conflate these operations:
 
-- Xóa nhãn thiết bị khỏi giao diện.
-- Kết thúc session.
-- Thu hồi quyền ứng dụng.
-- Vô hiệu credential ở máy chủ.
-- Xóa bản sao credential trên thiết bị.
+- Removing a device label from the UI.
+- Terminating a session.
+- Revoking app permissions.
+- Invalidating a credential on the server.
+- Deleting credential copies on the device.
 
-Với credential được đồng bộ, một thao tác “xóa thiết bị” trong sản phẩm không tự bảo đảm mọi bản sao đã bị xóa. Dịch vụ cần biết chính xác quyền nào mình đang vô hiệu.
+For synced credentials, a "remove device" action inside the product does not guarantee all copies are deleted. The service must know precisely which authority it is invalidating.
 
-### Không còn ứng viên phù hợp
+### No Suitable Candidates Remain
 
-Có thể chuyển sang mã dự phòng, một phương thức độc lập khác hoặc quy trình xác minh phù hợp đã được thiết lập.
+Transition to backup codes, another independent method, or an established appropriate verification workflow.
 
-Nếu không có bằng chứng đủ mạnh, có thể phải chưa cấp lại quyền. Không biến việc không tìm thấy thiết bị thành lý do tự động dùng email để bỏ mọi MFA hoặc passkey.
+If sufficiently strong evidence is lacking, privileges may have to be withheld. Do not turn the failure to find a device into an excuse to automatically use email to bypass all MFA or passkeys.
 
-## 11. Phối hợp hai thiết bị và xử lý gián đoạn
+## 11. Two-Device Coordination and Handling Interruptions
 
-Một recovery có thể bắt đầu ở máy tính mới và được xác nhận trên điện thoại cũ. Hai ngữ cảnh cần được nối bằng hồ sơ và challenge phía máy chủ, không chỉ bằng một mã tài khoản do trình duyệt gửi lên.
+Recovery may start on a new computer and be confirmed on an old phone. The two contexts must be joined via a server-side case and challenge, not merely an account identifier sent by the browser.
 
-### Ràng buộc yêu cầu khởi tạo và xác nhận
+### Binding Initiation and Confirmation Requests
 
-Phản hồi từ thiết bị cũ phải gắn với đúng hồ sơ, kế hoạch và quyền dự kiến cho thiết bị mới. Không dùng một xác nhận để mở khóa mọi hồ sơ đang chờ của cùng tài khoản.
+The response from the old device must tie to the exact case, plan, and privileges intended for the new device. Never use one confirmation to unlock all pending cases on the same account.
 
-Thiết bị mới chỉ được nhận trạng thái trong phạm vi context của nó. Một mã hồ sơ bị lộ không nên đủ để đọc kết quả hoặc lấy quyền.
+The new device must only receive status within its own context scope. A leaked case ID should not suffice to read results or claim privileges.
 
-### Mất mạng sau khi phê duyệt
+### Network Loss After Approval
 
-Nếu thiết bị cũ gửi bằng chứng thành công nhưng mất phản hồi, dùng checkpoint và tra trạng thái bằng ngữ cảnh hợp lệ. Không cho challenge đã dùng hoạt động lại.
+If the old device submits evidence successfully but the response is lost in transit, use checkpoints and poll status with a valid context. Never reactivate an already-consumed challenge.
 
-Nếu máy tính mới chưa nhận kết quả, nó có thể kiểm tra tiến độ theo nhịp có giới hạn. Việc refresh hoặc mở tab mới không tự tạo thêm phê duyệt hay bỏ qua điều kiện.
+If the new computer has not received the outcome, it can poll progress at a rate-limited cadence. Refreshing or opening a new tab must not generate extra approvals or skip preconditions.
 
-### Thu hồi trong lúc chờ
+### Revocation While Waiting
 
-Một thiết bị có thể bị thu hồi hoặc tài khoản thay đổi sau khi challenge được phát hành. Cần kiểm tra trạng thái khi chấp nhận bằng chứng và trước khi áp dụng hành động.
+A device may be revoked or an account altered after a challenge was issued. Check status both when accepting evidence and before applying actions.
 
-Nếu một luồng recovery khác đã hoàn tất, hồ sơ cũ không được tiếp tục cấp quyền theo cấu hình trước đó.
+If another recovery flow has already completed, an old case must not keep granting privileges based on the prior configuration.
 
-### Không tự cấp session đầy đủ chỉ vì có phản hồi
+### Do Not Automatically Issue Full Sessions Just for Responding
 
-Kết quả discovery hoặc xác nhận một bước có thể chỉ cho phép tiếp tục hồ sơ. Chính sách phải xác định riêng điều kiện cấp session, phạm vi quyền, thiết lập yếu tố mới và xử lý session cũ.
+Discovery outcomes or single-step confirmations may only allow advancing the case. Policy must separately define session issuance conditions, privilege scope, new factor setup, and old session handling.
 
-Nếu recovery xác nhận việc thiết bị cũ không còn đáng tin, kế hoạch cần xử lý quyền tồn tại của thiết bị đó, không chỉ thêm một thiết bị mới.
+If recovery confirms the old device is no longer trustworthy, the plan must address that device's existing privileges rather than merely adding a new device.
 
-## 12. Chống lạm dụng và bảo vệ dữ liệu thiết bị
+## 12. Abuse Prevention and Protecting Device Data
 
-### Giới hạn yêu cầu
+### Request Limits
 
-Cần kiểm soát việc khởi tạo discovery, gửi thông báo, tạo challenge và kiểm tra trạng thái. Có thể kết hợp tài khoản, hồ sơ, thiết bị và nguồn yêu cầu.
+Control discovery initiation, notification delivery, challenge creation, and status checks. Combine limits across accounts, cases, devices, and request sources.
 
-Giới hạn chỉ theo tài khoản có thể bị dùng để chặn người dùng thật. Giới hạn chỉ theo IP có thể ảnh hưởng người dùng chung mạng hoặc bị né. Cần cân nhắc cả nguy cơ chiếm đoạt và từ chối dịch vụ.
+Per-account limits alone can be abused to block legitimate users. Per-IP limits alone can affect shared-network users or be evaded. Balance takeover risk against denial-of-service risk.
 
-Một người chưa xác minh không nên có khả năng gửi liên tục thông báo recovery tới mọi thiết bị của nạn nhân. Có thể ưu tiên hướng dẫn người dùng tự mở ứng dụng, hoặc chỉ cho gửi thông báo khi đạt điều kiện khởi tạo phù hợp.
+An unverified caller should not be able to blast recovery notifications to every device owned by a victim. Favor guiding the user to open the app themselves, or only allow sending notifications once suitable initiation conditions are met.
 
-### Tối thiểu hóa inventory
+### Inventory Minimization
 
-Tên thiết bị, vị trí, địa chỉ mạng và thời điểm hoạt động cần được bảo vệ theo vai trò và mục đích. Không đưa chúng vào URL công khai, thông báo trên màn hình khóa hoặc công cụ phân tích không cần thiết.
+Device names, locations, network addresses, and activity timestamps must be protected according to role and purpose. Do not place them in public URLs, lock-screen notifications, or unnecessary analytics.
 
-Tên thiết bị có thể do người dùng nhập. Cần hiển thị an toàn, không diễn giải như mã hoặc HTML và không dùng nó làm bằng chứng danh tính.
+Device names may be user-supplied. Render them safely without interpreting them as code or HTML, and never use them as identity evidence.
 
-### Dấu vết cần thiết
+### Necessary Audit Trails
 
-Các sự kiện hữu ích gồm:
+Useful events include:
 
-- Discovery được khởi tạo và quyền xem inventory được kiểm tra.
-- Ứng viên được chọn hoặc bị loại theo mã lý do.
-- Challenge phát hành, hết hạn, bị thu hồi hoặc được chấp nhận.
-- Bằng chứng được gắn với hồ sơ.
-- Quyết định cấp quyền và kết quả thu hồi liên quan.
+- Discovery initiated and inventory-view authorization checked.
+- Candidates selected or excluded with reason codes.
+- Challenges issued, expired, revoked, or accepted.
+- Evidence attached to the case.
+- Authorization decisions and related revocation outcomes.
 
-Không ghi cookie, token, khóa riêng hoặc bí mật phê duyệt. Dùng định danh nội bộ và dữ liệu tối thiểu; việc điều tra không cần một bản sao đầy đủ của mọi phản hồi xác thực trong log thông thường.
+Do not log cookies, tokens, private keys, or approval secrets. Use internal identifiers and minimal data; investigations do not require full copies of every authentication response in routine logs.
 
-### Đọc số liệu theo đúng giai đoạn
+### Interpret Metrics by Stage
 
-Có thể đo tỷ lệ tìm được ứng viên, tỷ lệ cung cấp bằng chứng hợp lệ, thời gian chờ và tỷ lệ phải chuyển phương án. Đây là các đơn vị khác nhau.
+Measure candidate discovery rate, valid evidence submission rate, wait times, and fallback rate. These are distinct units.
 
-“Tìm được thiết bị” không đồng nghĩa “recovery thành công”. Tỷ lệ phê duyệt cao cũng có thể do thông báo gây nhầm lẫn hoặc kiểm soát bị bỏ qua.
+"Device found" does not equal "recovery succeeded." A high approval rate may also result from confusing prompts or bypassed controls.
 
-Cần kết hợp các số liệu với sự cố, phản hồi người dùng và chất lượng bằng chứng. Không có báo cáo chiếm đoạt ngay không chứng minh cơ chế an toàn, vì phát hiện sự cố có thể chậm.
+Combine metrics with incidents, user feedback, and evidence quality. An absence of immediate takeover reports does not prove a mechanism is safe, since incident detection can lag.
 
-## 13. Các tình huống dùng để kiểm tra thiết kế
+## 13. Scenarios for Reviewing the Design
 
-Bảng sau là các tình huống rà soát của bài học, không phải kết quả kiểm thử một hệ thống cụ thể.
+The following table lists design-review scenarios for this lesson, not test results for a specific system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Người lạ nhập email ở trang recovery | Không nhận tên, số lượng hoặc vị trí thiết bị |
-| Có cookie ghi nhớ nhưng không có bằng chứng mạnh theo yêu cầu | Không tự được xóa MFA hoặc đổi kênh recovery |
-| Session cũ vẫn hoạt động | Kiểm tra mức xác thực, độ mới và nguy cơ lộ trước hành động nhạy cảm |
-| Thiết bị gửi heartbeat | Chỉ cập nhật tín hiệu hoạt động, không coi là xác nhận recovery |
-| Credential hợp lệ còn khả dụng | Có thể dùng đường xác thực phù hợp thay vì ép qua recovery yếu hơn |
-| Passkey được đồng bộ sang nơi khác | Xác minh credential theo mô hình thực tế, không giả định một thiết bị vật lý |
-| Thiết bị chỉ có quyền nhận thông báo | Không được tự có quyền phê duyệt thay đổi |
-| Một khóa vừa được thêm từ recovery context yếu | Không được dùng để hợp thức hóa quyền recovery trước đó |
-| Thiết bị bị thu hồi sau khi challenge phát hành | Phản hồi cũ không tiếp tục cấp quyền trái trạng thái hiện hành |
-| Phản hồi hợp lệ cho hồ sơ A được trình ở hồ sơ B | Bị từ chối vì sai ràng buộc |
-| Phê duyệt thay MFA bị dùng để đổi email | Bị từ chối vì sai hành động |
-| Challenge được gửi hai lần hoặc đồng thời | Chỉ được chấp nhận một lần |
-| Thiết bị không phản hồi | Có timeout và phương án khác, không tự bỏ xác minh |
-| Người yêu cầu gửi nhiều thông báo | Bị kiểm soát mà không dễ khóa nạn nhân vô thời hạn |
-| Mất phản hồi sau khi chấp nhận bằng chứng | Tiếp tục bằng checkpoint, không hồi sinh challenge |
-| Xóa nhãn thiết bị trên giao diện | Không tuyên bố session và credential đều đã bị thu hồi nếu chưa thực hiện |
-| Không còn thiết bị phù hợp | Chuyển theo chính sách; có thể chưa cấp quyền nếu thiếu bằng chứng |
+| Stranger enters an email on recovery page | Receives no device names, counts, or locations |
+| Has remember-me cookie but lacks required strong evidence | Cannot automatically remove MFA or change recovery channels |
+| Old session is still active | Checks auth strength, freshness, and exposure risk before sensitive actions |
+| Device sends heartbeat | Only updates activity signal; not treated as recovery confirmation |
+| Valid credential is still available | Can use appropriate authentication path instead of forcing weaker recovery |
+| Passkey is synced elsewhere | Verifies credential per actual model; does not assume one physical device |
+| Device only has notification permission | Does not automatically gain authority to approve changes |
+| Key just added from weak recovery context | Cannot be used to legitimize earlier recovery privileges |
+| Device revoked after challenge issued | Old response cannot continue granting privileges against current state |
+| Valid response for case A presented in case B | Rejected due to binding mismatch |
+| Approval to replace MFA used to change email | Rejected due to action mismatch |
+| Challenge submitted twice or concurrently | Accepted at most once |
+| Device unresponsive | Has timeout and alternative path; does not skip verification |
+| Requester sends many notifications | Controlled without making it easy to lock out the victim indefinitely |
+| Response lost after accepting evidence | Resumes via checkpoint; does not resurrect challenge |
+| Deleting device label in UI | Does not claim sessions and credentials are revoked unless actually executed |
+| No suitable devices remain | Proceeds per policy; may withhold privileges if evidence is insufficient |
 
-## 14. Áp dụng lại vào tình huống của Linh
+## 14. Reapplying to Linh's Scenario
 
-Linh mất điện thoại chứa MFA, nhưng còn máy tính đã đăng nhập và khóa bảo mật đã đăng ký.
+Linh lost her phone containing MFA, but still has a signed-in computer and a registered security key.
 
-Một hành trình phù hợp có thể là:
+An appropriate journey may look like this:
 
-1. Trang recovery đưa hướng dẫn chung về thiết bị hoặc phương thức còn dùng được, không công khai inventory.
-2. Linh mở tài khoản trên máy tính cũ. Dịch vụ kiểm tra session và không coi cookie quen thuộc là toàn bộ bằng chứng.
-3. Nếu khóa bảo mật đáp ứng yêu cầu, Linh thực hiện xác thực phù hợp bằng challenge mới.
-4. Kết quả được gắn với đúng hồ sơ và hành động thay MFA; không tự cho đổi mọi thông tin bảo mật.
-5. Trước khi hoàn tất, dịch vụ kiểm tra lại trạng thái tài khoản và những quyền cần xử lý trên điện thoại bị mất.
-6. Khi thay đổi thành công, session, yếu tố cũ và quyền tồn tại được xử lý theo kế hoạch, cùng thông báo phù hợp.
+1. The recovery page gives general guidance on still-usable devices or methods without exposing inventory.
+2. Linh opens her account on the old computer. The service checks the session and does not treat a familiar cookie as complete evidence.
+3. If the security key meets requirements, Linh performs appropriate authentication using a fresh challenge.
+4. The outcome binds to the exact case and MFA-replacement action; it does not automatically permit changing all security settings.
+5. Before completion, the service re-checks account state and privileges on the lost phone that need handling.
+6. Upon successful change, sessions, old factors, and remaining privileges are handled per plan, accompanied by appropriate notifications.
 
-Nếu máy tính chỉ có một cookie cũ hoặc điện thoại đã mất là ứng viên duy nhất, hệ thống không nên gắn nhãn “đã xác minh” chỉ vì bản ghi thiết bị vẫn còn.
+If the computer only had an old cookie or the lost phone was the only candidate, the system must not mark it "verified" merely because a device record still exists.
 
-Điều cần giữ là sự khác nhau giữa **tìm thấy dấu vết của một thiết bị**, **xác minh khả năng hiện tại** và **cho phép hành động cụ thể**. Discovery an toàn giúp người dùng tìm đúng bằng chứng còn dùng được, đồng thời giữ ba quyết định đó tách bạch trong cách cấp quyền.
+What must be preserved is the distinction between **finding a trace of a device**, **verifying current capability**, and **authorizing a specific action**. Secure discovery helps users find the right usable evidence while keeping those three decisions separate in how authority is granted.

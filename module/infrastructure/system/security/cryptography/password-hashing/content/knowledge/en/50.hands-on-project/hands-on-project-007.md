@@ -1,144 +1,144 @@
-# Thiết lập rate limiting
+# Setting Up Rate Limiting
 
-## Mục tiêu dự án
+## Project Objective
 
-Trong dự án thực hành này, bạn sẽ xây dựng lớp rate limiting cho dịch vụ đăng nhập dùng password hashing. Mục tiêu là hạn chế việc đoán mật khẩu trực tuyến, giảm nguy cơ kẻ tấn công làm cạn CPU và bộ nhớ bằng cách gửi hàng loạt yêu cầu xác minh Argon2id, đồng thời giữ cho người dùng hợp lệ có thể đăng nhập.
+In this hands-on project, you will build a rate-limiting layer for a login service that uses password hashing. The goal is to restrict online password guessing and reduce the risk of attackers exhausting CPU and memory by flooding Argon2id verification requests, while keeping login accessible for legitimate users.
 
-Bạn sẽ thiết kế giới hạn theo nhiều chiều, lưu bộ đếm dùng chung giữa các instance, trả phản hồi an toàn, ghi nhận tín hiệu lạm dụng và kiểm thử cả tải bình thường lẫn tải tấn công. Dự án cũng mở rộng nguyên tắc này sang endpoint yêu cầu reset mật khẩu.
+You will design multi-dimensional limits, store shared counters across instances, return safe responses, record abuse signals, and test under both normal and adversarial load. The project also extends these principles to the password reset request endpoint.
 
-Rate limiting bảo vệ các endpoint trực tuyến. Nó không làm chậm việc dò đoán ngoại tuyến trên bản sao cơ sở dữ liệu password hash đã bị đánh cắp. Muốn chống tình huống đó, hệ thống vẫn phải dùng password hashing chuyên dụng với salt riêng và chi phí phù hợp, bảo vệ kho hash và bản sao lưu, đồng thời xử lý sự cố khi có dấu hiệu lộ dữ liệu.
+Rate limiting protects online endpoints. It does not slow down offline guessing against a stolen copy of the password hash database. To counter that scenario, the system must still use a dedicated password hashing algorithm with unique salts and appropriate cost, protect the hash store and backups, and respond to incidents upon signs of data exposure.
 
-## Bối cảnh và yêu cầu
+## Context and Requirements
 
-Giả sử bạn phụ trách dịch vụ xác thực cho một ứng dụng có nhiều instance chạy sau load balancer. Mật khẩu được xác minh bằng thư viện Argon2id với tham số đã benchmark. Mỗi lần xác minh có thể tiêu thụ đáng kể CPU và bộ nhớ, vì vậy một bot gửi hàng nghìn request có thể gây quá tải ngay cả khi không đoán đúng mật khẩu.
+Suppose you are responsible for an authentication service for an application running multiple instances behind a load balancer. Passwords are verified using an Argon2id library with benchmarked parameters. Each verification can consume substantial CPU and memory, so a bot sending thousands of requests can cause overload even without guessing any password correctly.
 
-Phiên bản đầu của ứng dụng chỉ giới hạn số lần đăng nhập theo địa chỉ IP. Qua kiểm thử, nhóm phát hiện các điểm yếu:
+The initial version of the application only rate-limited login attempts by IP address. Through testing, the team discovered weaknesses:
 
-- Một IP dùng chung có thể đại diện cho nhiều nhân viên hợp lệ, nên giới hạn quá thấp làm ảnh hưởng cả văn phòng.
-- Bot có thể phân tán request qua nhiều IP để né giới hạn.
-- Nếu chỉ giới hạn theo tài khoản, kẻ tấn công có thể cố ý làm cạn lượt của người dùng khác và gây từ chối dịch vụ.
-- Bộ đếm nằm trong bộ nhớ từng instance không có tác dụng nhất quán khi request được phân phối qua nhiều máy.
-- Nếu chỉ đếm lần đăng nhập sai sau khi verify, kẻ tấn công vẫn có thể buộc máy chủ chạy password hashing rất nhiều lần.
-- Nếu trả thông báo riêng cho tài khoản bị giới hạn hoặc không tồn tại, endpoint có thể để lộ thông tin tài khoản.
+- A shared IP can represent many legitimate employees, so an overly low threshold disrupts an entire office.
+- Bots can distribute requests across many IPs to evade the limit.
+- Limiting solely by account allows an attacker to intentionally exhaust another user's quota and cause denial of service.
+- In-memory counters on individual instances do not enforce consistent limits when requests are distributed across multiple machines.
+- Counting failed logins only after verification still allows an attacker to force the server to run password hashing repeatedly.
+- Returning distinct messages for rate-limited vs. non-existent accounts can leak account information.
 
-Hệ thống mới cần đáp ứng các yêu cầu:
+The new system must meet these requirements:
 
-1. Áp dụng giới hạn trước thao tác password verification tốn tài nguyên.
-2. Kết hợp nhiều chiều: định danh tài khoản đã chuẩn hóa, IP hoặc mạng nguồn, và giới hạn tổng thể của dịch vụ.
-3. Dùng kho đếm dùng chung và thao tác cập nhật nguyên tử giữa nhiều instance.
-4. Tránh khóa cứng tài khoản chỉ vì có nhiều lần đăng nhập sai.
-5. Không tiết lộ tài khoản tồn tại hay không qua nội dung phản hồi.
-6. Có giới hạn đồng thời và bảo vệ hàng đợi để kiểm soát CPU, bộ nhớ của Argon2id.
-7. Có metric, log và cảnh báo không chứa mật khẩu, hash hoặc token.
-8. Có thể điều chỉnh ngưỡng dựa trên benchmark và lưu lượng thực tế.
+1. Enforce limits prior to the resource-intensive password verification operation.
+2. Combine multiple dimensions: normalized account identifier, source IP or network, and overall service-wide limits.
+3. Use a shared counter store with atomic update operations across multiple instances.
+4. Avoid hard-locking accounts solely because of multiple failed login attempts.
+5. Do not disclose whether an account exists via response content.
+6. Enforce concurrency limits and queue protection to bound Argon2id CPU and memory usage.
+7. Maintain metrics, logs, and alerts that contain no passwords, hashes, or tokens.
+8. Support threshold tuning based on benchmarks and real traffic.
 
-## Kiến trúc đề xuất
+## Proposed Architecture
 
-Mỗi request đăng nhập đi qua các bước sau:
+Each login request passes through the following steps:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận request đăng nhập] --> B[Kiểm tra định dạng và chuẩn hóa định danh]
-    B --> C[Tạo khóa định danh giả danh và khóa IP]
-    C --> D[Kiểm tra các token bucket dùng chung]
-    D -->|Bị giới hạn| E[Trả phản hồi chung và Retry-After]
-    D -->|Được phép| F[Kiểm tra giới hạn concurrency]
-    F -->|Quá tải| G[Phản hồi tạm thời và không xếp hàng vô hạn]
-    F -->|Còn chỗ| H[Tra cứu tài khoản]
-    H --> I[Xác minh hash hoặc hash giả]
-    I --> J{Thông tin hợp lệ?}
-    J -->|Không| K[Ghi nhận thất bại và tín hiệu rủi ro]
-    J -->|Có| L[Kiểm tra MFA và trạng thái tài khoản]
-    L --> M[Cấp phiên]
-    K --> N[Phản hồi đăng nhập chung]
-    M --> O[Phản hồi thành công]
+    A[Receive login request] --> B[Validate format and normalize identifier]
+    B --> C[Generate pseudonymous identifier key and IP key]
+    C --> D[Check shared token buckets]
+    D -->|Limited| E[Return generic response and Retry-After]
+    D -->|Allowed| F[Check concurrency limit]
+    F -->|Overloaded| G[Temporary response without unbounded queuing]
+    F -->|Slot available| H[Look up account]
+    H --> I[Verify hash or dummy hash]
+    I --> J{Credentials valid?}
+    J -->|No| K[Record failure and risk signal]
+    J -->|Yes| L[Check MFA and account status]
+    L --> M[Issue session]
+    K --> N[Generic login response]
+    M --> O[Success response]
 ~~~
 
-Rate limiter có thể được triển khai trong middleware của dịch vụ xác thực, nhưng bộ đếm phải nằm ở kho dùng chung như Redis hoặc một dịch vụ quota tương đương. Bộ đếm cục bộ trên từng instance chỉ nên dùng làm lớp bảo vệ bổ sung khi kho dùng chung tạm thời không khả dụng.
+The rate limiter can be implemented in the authentication service middleware, but counters must reside in a shared store such as Redis or an equivalent quota service. Local per-instance counters should only serve as a fallback protection layer when the shared store is temporarily unavailable.
 
-## Chọn thuật toán giới hạn
+## Choosing a Limiting Algorithm
 
-Rate limiter cần định nghĩa dung lượng cho phép, tốc độ phục hồi và cách xử lý khi vượt ngưỡng.
+A rate limiter must define allowed capacity, recovery rate, and behavior when limits are exceeded.
 
-| Thuật toán | Cách hoạt động | Ưu điểm | Hạn chế |
+| Algorithm | How it works | Pros | Cons |
 |---|---|---|---|
-| Fixed window counter | Đếm request trong từng cửa sổ thời gian cố định | Dễ triển khai, ít dữ liệu | Có thể tạo burst ở ranh giới hai cửa sổ |
-| Sliding window log | Lưu thời điểm từng request trong một cửa sổ trượt | Chính xác theo cửa sổ | Tốn bộ nhớ và thao tác hơn khi lưu lượng cao |
-| Sliding window counter | Kết hợp cửa sổ hiện tại và cửa sổ trước | Gần đúng cửa sổ trượt, tiết kiệm hơn log | Là phép xấp xỉ, cần hiểu cách tính |
-| Token bucket | Token được nạp lại theo thời gian; mỗi request tiêu thụ token | Cho phép burst có giới hạn và kiểm soát tốc độ trung bình | Cần xử lý thời gian và cập nhật trạng thái nguyên tử |
-| Leaky bucket | Request được xử lý theo tốc độ đầu ra ổn định | Làm phẳng lưu lượng | Có thể tăng độ trễ nếu hàng đợi không được giới hạn |
+| Fixed window counter | Counts requests in each fixed time window | Simple to implement, minimal data | Can allow bursts across window boundaries |
+| Sliding window log | Stores timestamps of each request within a rolling window | Window-accurate | Higher memory and operation cost under high traffic |
+| Sliding window counter | Combines current and previous windows | Approximates sliding window, more memory-efficient than log | Approximation; requires understanding the math |
+| Token bucket | Tokens refill over time; each request consumes a token | Permits bounded bursts and controls average rate | Requires time handling and atomic state updates |
+| Leaky bucket | Requests are processed at a steady output rate | Smooths traffic | Can increase latency if queue is unbounded |
 
-Trong bài thực hành, dùng token bucket cho giới hạn theo định danh và IP. Dùng giới hạn concurrency riêng cho thao tác password verification vì token bucket kiểm soát tốc độ đến, nhưng không trực tiếp giới hạn số phép tính đang chạy cùng lúc.
+In this exercise, use a token bucket for identifier and IP limits. Use a separate concurrency limit for the password verification operation because a token bucket controls arrival rate but does not directly cap how many computations are executing simultaneously.
 
-## Thiết kế các chiều giới hạn
+## Designing Limiting Dimensions
 
-Không có một ngưỡng duy nhất phù hợp cho mọi dịch vụ. Hãy kết hợp các chiều sau:
+No single threshold fits every service. Combine the following dimensions:
 
-| Chiều | Khóa gợi ý | Mục đích | Rủi ro khi cấu hình sai |
+| Dimension | Suggested key | Purpose | Misconfiguration risk |
 |---|---|---|---|
-| Định danh tài khoản | HMAC của định danh đã chuẩn hóa | Hạn chế thử nhiều mật khẩu vào một tài khoản | Có thể bị lợi dụng để làm phiền hoặc gây từ chối dịch vụ cho tài khoản |
-| IP hoặc mạng nguồn | HMAC của IP hoặc prefix mạng theo chính sách | Hạn chế bot từ một nguồn | NAT, proxy doanh nghiệp hoặc mạng di động có thể gom nhiều người dùng |
-| Thiết bị hoặc tín hiệu rủi ro | ID thiết bị giả danh, cookie rủi ro hoặc tín hiệu chống bot | Bổ sung ngữ cảnh khi có thể tin cậy | Dễ ảnh hưởng người dùng đổi thiết bị hoặc xóa cookie |
-| Toàn dịch vụ | Một hoặc nhiều bucket tổng hợp | Bảo vệ năng lực hệ thống và nhà cung cấp | Ngưỡng quá thấp có thể gây gián đoạn diện rộng |
-| Concurrency | Semaphore hoặc worker pool có giới hạn | Giới hạn số phép xác minh hash đang chạy | Nếu không có timeout và giải phóng đúng cách, slot có thể bị giữ mãi |
+| Account identifier | HMAC of normalized identifier | Restricts trying many passwords against one account | Can be abused to harass or DoS an account |
+| Source IP or network | HMAC of IP or network prefix per policy | Restricts bots from one source | NAT, corporate proxies, or mobile networks can aggregate many users |
+| Device or risk signal | Pseudonymous device ID, risk cookie, or anti-bot signal | Adds context when trustworthy | Can affect users switching devices or clearing cookies |
+| Service-wide | One or more aggregate buckets | Protects system and provider capacity | Too low a threshold can cause widespread disruption |
+| Concurrency | Bounded semaphore or worker pool | Caps concurrent hash verifications | Without proper timeouts and release, slots can leak permanently |
 
-Định danh dùng làm khóa phải được chuẩn hóa theo đúng quy tắc của hệ thống. Ví dụ, không tự ý xóa dấu chấm hoặc phần cộng thêm trong email nếu quy tắc định danh không quy định như vậy. Không đưa email hoặc tên đăng nhập dạng rõ vào Redis key, metric label hay log. Có thể dùng HMAC-SHA-256 với secret riêng để tạo khóa giả danh ổn định; cần quản lý và luân chuyển secret đó theo quy trình.
+Identifiers used as keys must be normalized according to the system's exact rules. For example, do not arbitrarily strip dots or plus-tags in emails unless the identity rules specify doing so. Do not put plaintext emails or usernames into Redis keys, metric labels, or logs. HMAC-SHA-256 with a dedicated secret can produce stable pseudonymous keys; manage and rotate that secret per procedure.
 
-Với IP, hãy cân nhắc mạng IPv4/IPv6 và proxy tin cậy. Chỉ lấy địa chỉ client từ header forwarded do proxy đã cấu hình tin cậy ghi đè; không tin header do client gửi tùy ý. Có thể giới hạn theo IP chính xác và prefix mạng trong một số tình huống, nhưng phải kiểm tra tác động đến mạng dùng chung.
+For IPs, consider IPv4/IPv6 networks and trusted proxies. Extract client addresses only from forwarded headers overwritten by configured trusted proxies; never trust arbitrary client-supplied headers. Limiting by both exact IP and network prefix can help in certain scenarios, provided shared-network impact is tested.
 
-### Hai lớp đếm khác nhau
+### Two Distinct Counting Layers
 
-Để vừa bảo vệ tài nguyên vừa phát hiện hành vi đoán mật khẩu, tách hai loại tín hiệu:
+To both protect resources and detect password-guessing behavior, separate two signal types:
 
-**Lớp admission control:** tiêu thụ token trước khi tra cứu tài khoản và chạy password verification. Lớp này đếm mọi request hợp lệ về định dạng, bất kể kết quả đúng hay sai. Nó giúp giới hạn số phép tính tốn tài nguyên và giảm chênh lệch phản hồi giữa tài khoản có và không có.
+**Admission control layer:** consumes tokens before account lookup and password verification. This layer counts every structurally valid request regardless of whether the result is right or wrong. It bounds resource-heavy computations and reduces response discrepancies between existing and non-existing accounts.
 
-**Lớp failure signal:** sau khi xác minh, ghi nhận kết quả sai theo định danh và các tín hiệu nguồn. Lớp này phục vụ phát hiện hành vi thử nhiều mật khẩu, tăng yêu cầu CAPTCHA hoặc xác minh bổ sung, và đưa sự kiện vào hệ thống phát hiện gian lận. Không dùng bộ đếm này để khóa vĩnh viễn tài khoản chỉ vì người khác liên tục gửi mật khẩu sai.
+**Failure signal layer:** after verification, records wrong attempts by identifier and source signals. This layer detects password-guessing patterns, triggers CAPTCHA or additional verification challenges, and feeds events into fraud detection. Do not use this counter to permanently lock accounts simply because someone else repeatedly submits wrong passwords.
 
-Nếu đăng nhập thành công, có thể xóa hoặc giảm bộ đếm thất bại theo chính sách. Tuy nhiên, admission bucket vẫn tuân theo tốc độ nạp token của nó để bảo vệ năng lực xử lý. Thành công không nên tự động xóa dấu hiệu rủi ro từ các nguồn khác.
+Upon successful login, failure counters may be cleared or decremented per policy. However, the admission bucket still follows its token refill rate to protect processing capacity. Success should not automatically clear risk signals from other sources.
 
-### Phản ứng theo từng chiều
+### Responses by Dimension
 
-Không phải bucket nào hết token cũng nên tạo cùng một hành động:
+Not every exhausted bucket should trigger the exact same action:
 
-| Chiều vượt ngưỡng | Phản ứng đề xuất |
+| Exhausted dimension | Recommended response |
 |---|---|
-| IP hoặc prefix mạng | Tạm giới hạn request từ nguồn đó; nếu có nhiều người dùng hợp lệ sau NAT, chuyển sang challenge hoặc điều chỉnh ngưỡng theo tín hiệu rủi ro |
-| Toàn dịch vụ | Load shed hoặc trả phản hồi tạm thời để giữ dịch vụ ổn định; không cố chạy thêm phép verify khi đã vượt ngân sách |
-| Concurrency | Từ chối nhanh hoặc chờ trong hàng đợi rất ngắn có giới hạn; giải phóng slot sau mọi nhánh xử lý |
-| Định danh tài khoản | Tăng mức rủi ro, yêu cầu challenge/MFA phù hợp hoặc áp dụng delay ngắn có phục hồi; tránh khóa cứng chỉ dựa vào bucket này |
+| IP or network prefix | Temporarily throttle requests from that source; if many legitimate users share NAT, shift to challenges or tune thresholds using risk signals |
+| Service-wide | Load shed or return temporary error responses to keep the service stable; do not attempt extra verifications past budget |
+| Concurrency | Fail fast or wait in a very short bounded queue; release slots across all code branches |
+| Account identifier | Elevate risk level, require appropriate challenges/MFA, or apply a short recoverable delay; avoid hard lockouts based solely on this bucket |
 
-Bucket định danh vẫn giúp nhận ra việc thử nhiều mật khẩu vào cùng một mục tiêu, kể cả khi bot đổi IP. Tuy nhiên, nếu chỉ cần biết tên đăng nhập của nạn nhân để làm cạn bucket rồi chặn đăng nhập, bucket đó đã trở thành công cụ DoS. Vì vậy, hãy coi nó là tín hiệu để tăng xác minh và kết hợp với nguồn, thiết bị, lịch sử đăng nhập và failure signal. Chỉ hard reject theo account dimension khi có chính sách rủi ro được phê duyệt và vẫn còn con đường khôi phục đáng tin cậy cho người dùng hợp lệ.
+The identifier bucket still helps detect multi-password attempts against a single target even when bots rotate IPs. However, if merely knowing a victim's username allows exhausting their bucket and blocking login, that bucket becomes a DoS tool. Therefore, treat it as a signal to increase verification and combine it with source, device, login history, and failure signals. Only hard-reject on the account dimension when governed by an approved risk policy with a reliable recovery path for legitimate users.
 
-## Bài thực hành 1: Xác định ngưỡng ban đầu
+## Lab 1: Determining Initial Thresholds
 
-Trước khi cấu hình, đo chi phí của password verification trên môi trường staging có phần cứng và cấu hình gần với production.
+Before configuring limits, measure the cost of password verification in a staging environment whose hardware and setup closely match production.
 
-Ghi lại:
+Record:
 
-- Độ trễ p50, p95 và p99 của verify.
-- CPU và bộ nhớ tăng thêm khi có nhiều phép verify đồng thời.
-- Số phép verify tối đa mà dịch vụ có thể chạy mà vẫn giữ SLO.
-- Lưu lượng đăng nhập bình thường theo phút và theo giờ, bao gồm giờ cao điểm.
-- Phân bố số người dùng sau cùng một IP, ví dụ văn phòng hoặc mạng di động.
-- Tỷ lệ người dùng nhập sai mật khẩu trong tình huống bình thường.
+- Verification p50, p95, and p99 latencies.
+- Additional CPU and memory usage under multiple concurrent verifications.
+- Maximum concurrent verifications the service can run while maintaining its SLO.
+- Normal login traffic per minute and per hour, including peak hours.
+- Distribution of users behind a single IP, such as offices or mobile networks.
+- Typical rate of user password typos under normal conditions.
 
-Ví dụ cấu hình ban đầu để đưa vào lab:
+Example initial configuration for the lab:
 
-| Bucket | Capacity (burst) | Refill | Ghi chú |
+| Bucket | Capacity (burst) | Refill | Notes |
 |---|---:|---:|---|
-| Theo định danh | 5 token | 1 token mỗi 12 giây | Hạn chế thử dồn vào một định danh |
-| Theo IP | 20 token | 1 token mỗi 3 giây | Cho phép một burst nhỏ từ một nguồn |
-| Theo mạng nguồn | Theo benchmark | Theo benchmark | Tăng khả năng phát hiện bot phân tán trong một dải mạng |
-| Toàn dịch vụ | Theo năng lực đo được | Theo SLO | Ngăn tổng lưu lượng vượt ngân sách |
-| Concurrency verify | Theo ngân sách CPU/RAM | Giải phóng sau verify | Không xếp hàng vô hạn |
+| Per identifier | 5 tokens | 1 token every 12 seconds | Limits concentrated attempts against one identifier |
+| Per IP | 20 tokens | 1 token every 3 seconds | Allows small bursts from one source |
+| Per source network | Benchmark-based | Benchmark-based | Improves detection of distributed bots in a network block |
+| Service-wide | Based on measured capacity | SLO-based | Prevents total traffic from exceeding budget |
+| Verify concurrency | Based on CPU/RAM budget | Released after verify | No unbounded queuing |
 
-Các con số trong bảng chỉ là điểm khởi đầu cho môi trường lab. Không sao chép nguyên xi vào production. Một tổ chức có mạng dùng chung, lưu lượng lớn hoặc yêu cầu độ sẵn sàng cao cần đo lại, chạy thử tải và điều chỉnh theo dữ liệu.
+The numbers in the table are only starting points for a lab environment. Never copy them verbatim into production. An organization with shared networks, heavy traffic, or high-availability requirements must re-measure, load test, and tune based on actual data.
 
-Đặt giới hạn tài khoản đủ để một người dùng hợp lệ có thể sửa lỗi nhập liệu. Khi có dấu hiệu thất bại lặp lại, ưu tiên challenge bổ sung hoặc thời gian chờ ngắn có thể phục hồi, thay vì khóa tài khoản lâu dài. Với IP dùng chung, tránh để một người dùng làm cạn toàn bộ quota của mọi người khác.
+Set account limits high enough for legitimate users to correct typing mistakes. Upon repeated failures, prefer additional challenges or short recoverable wait times over long-term account lockouts. For shared IPs, avoid letting one user exhaust the entire quota for everyone else.
 
-## Bài thực hành 2: Tạo khóa rate limit an toàn
+## Lab 2: Generating Safe Rate-Limit Keys
 
-Tạo khóa giả danh từ định danh đã chuẩn hóa. Ví dụ:
+Generate pseudonymous keys from normalized identifiers. For example:
 
 ~~~text
 normalized_id = normalize_identifier(input_identifier)
@@ -154,13 +154,13 @@ keys = [
 ]
 ~~~
 
-Secret dùng cho HMAC cần được lưu trong secret manager, không ghi vào mã nguồn hoặc log. Tách secret này khỏi pepper dùng trong password hashing; hai mục đích có vòng đời và phạm vi ảnh hưởng khác nhau.
+The secret used for HMAC must reside in a secret manager, never in source code or logs. Keep this secret separate from any pepper used in password hashing; the two serve different lifecycles and blast radii.
 
-Định danh không tồn tại vẫn tạo ra account key từ chính chuỗi người dùng nhập. Điều này giúp áp dụng cùng quy tắc rate limiting trước khi tra cứu tài khoản và giảm nguy cơ lộ tài khoản qua khác biệt phản hồi. Không đưa khóa HMAC vào nhãn metric có cardinality cao; dùng metric tổng hợp theo bucket hoặc loại sự kiện.
+Non-existent identifiers still generate an account key directly from the user-submitted string. This ensures identical rate-limiting rules apply before account lookup and reduces the risk of leaking accounts via response differences. Never put HMAC keys into high-cardinality metric labels; use aggregated metrics by bucket or event type.
 
-## Bài thực hành 3: Cài token bucket dùng Redis
+## Lab 3: Implementing a Token Bucket with Redis
 
-Một token bucket lưu số token hiện có và thời điểm cập nhật gần nhất. Khi có request, hệ thống nạp lại token dựa trên thời gian trôi qua, giới hạn tối đa bằng capacity, rồi tiêu thụ một token nếu còn đủ.
+A token bucket stores the current token count and the last updated timestamp. When a request arrives, the system refills tokens based on elapsed time, capped at capacity, and consumes one token if sufficient tokens remain.
 
 Pseudocode:
 
@@ -181,9 +181,9 @@ function take_token(bucket, now):
         return LIMITED(retry_after)
 ~~~
 
-Trong môi trường nhiều instance, thao tác đọc, nạp token và ghi lại trạng thái phải nguyên tử. Nếu mỗi instance tự đọc rồi ghi, hai request đồng thời có thể cùng thấy một token và vượt giới hạn.
+In a multi-instance environment, reading, refilling tokens, and writing state back must be atomic. If each instance reads and writes separately, two concurrent requests can see the same token and exceed the limit.
 
-Bạn có thể dùng Redis Lua script để xử lý trạng thái bucket ở phía Redis. Ví dụ dưới đây minh họa một bucket; trong triển khai nhiều chiều, nên mở rộng thành một script kiểm tra toàn bộ bucket trong cùng thao tác nguyên tử hoặc dùng một primitive quota có cùng bảo đảm.
+You can use a Redis Lua script to update bucket state on the Redis side. The example below illustrates a single bucket; in multi-dimensional implementations, extend this into a single script checking all buckets atomically or use a quota primitive with equivalent guarantees.
 
 ~~~lua
 -- KEYS[1] = bucket key
@@ -224,17 +224,17 @@ redis.call("PEXPIRE", KEYS[1], ttl_ms)
 return {allowed, math.floor(tokens * 100) / 100, retry_after}
 ~~~
 
-Đoạn Lua là ví dụ cho một bucket và giả định capacity, refill, cost hợp lệ với refill lớn hơn 0. Trước khi dùng, hãy bổ sung kiểm tra tham số, xử lý lỗi Redis, giới hạn TTL và kiểm thử đồng thời. Nếu kiểm tra nhiều bucket bằng nhiều lệnh độc lập, một request có thể tiêu thụ token ở bucket thứ nhất rồi bị từ chối ở bucket thứ hai. Cách này bảo thủ nhưng làm quota không đồng bộ; một script nhiều khóa có thể kiểm tra tất cả trước rồi chỉ trừ token khi mọi bucket đều cho phép.
+This Lua snippet illustrates a single bucket and assumes valid `capacity`, `refill`, and `cost` with `refill > 0`. Before production use, add parameter validation, Redis error handling, TTL bounds, and concurrency tests. If checking multiple buckets via separate independent commands, a request could consume a token from the first bucket and then be rejected by the second. That approach is conservative but causes uneven quota consumption; a multi-key script can check all buckets first and deduct tokens only when every bucket allows the request.
 
-Với Redis Cluster, các khóa được xử lý trong cùng Lua script cần tương thích quy tắc hash slot của cluster. Có thể dùng hash tag cho các khóa thuộc một nhóm kiểm soát hoặc chọn dịch vụ quota hỗ trợ đa chiều. Cần cân nhắc tải lên một shard nếu mọi request đều đi qua cùng khóa global.
+With Redis Cluster, keys handled in the same Lua script must satisfy cluster hash-slot rules. Hash tags can be used for keys in a control group, or a quota service supporting multi-dimensional limits can be chosen. Consider single-shard load if every request routes through the same global key.
 
-Không dùng đồng hồ client của từng instance làm nguồn thời gian cho bucket dùng chung. Ví dụ Lua lấy thời gian từ Redis để giảm sai lệch giữa các máy. Khi Redis không khả dụng, hành vi fail-open hay fail-closed phải được quyết định theo mức độ rủi ro và yêu cầu sẵn sàng; với endpoint xác minh mật khẩu tốn tài nguyên, nên có giới hạn cục bộ và concurrency guard làm lớp bảo vệ dự phòng, đồng thời cảnh báo ngay.
+Do not use individual instances' local clocks as the time source for shared buckets. The Lua example fetches time from Redis to minimize drift across machines. When Redis is unavailable, whether to fail-open or fail-closed must be decided based on risk and availability requirements; for resource-intensive password verification endpoints, maintain local rate limits and concurrency guards as a fallback layer while alerting immediately.
 
-## Bài thực hành 4: Kết hợp bucket và giới hạn concurrency
+## Lab 4: Combining Buckets and Concurrency Limits
 
-Sau khi admission buckets cho phép request, dịch vụ cần lấy một slot từ worker pool hoặc semaphore dành cho password verification.
+After admission buckets allow a request, the service must acquire a slot from a worker pool or semaphore dedicated to password verification.
 
-Ví dụ logic:
+Logic example:
 
 ~~~text
 if not distributed_rate_limit_allows(account_key, ip_key, global_key):
@@ -260,166 +260,166 @@ finally:
     verify_semaphore.release(slot)
 ~~~
 
-Dummy hash giúp giảm khác biệt thời gian giữa tài khoản tồn tại và không tồn tại, nhưng phép verify giả cũng tiêu thụ tài nguyên. Chỉ thực hiện sau admission control và trong ngân sách concurrency. Hash giả cần cùng thuật toán và chi phí gần với cấu hình đang dùng; không dùng hash yếu hoặc một phép tính rẻ hơn rõ rệt.
+Dummy hashes reduce timing differences between existing and non-existent accounts, but dummy verification also consumes resources. Execute it only after admission control and within the concurrency budget. The dummy hash must use the same algorithm and comparable cost to the active configuration; never use a weak hash or a noticeably cheaper computation.
 
-Semaphore phải được giải phóng trong nhánh finally hoặc cơ chế tương đương để không giữ slot khi có exception hoặc timeout. Hàng đợi chờ slot phải có giới hạn và thời gian chờ ngắn. Hàng đợi vô hạn chỉ chuyển tấn công request flood thành tấn công làm cạn bộ nhớ.
+The semaphore must be released in a `finally` block or equivalent construct so slots do not leak on exceptions or timeouts. Any queue waiting for a slot must be bounded with a short timeout. An unbounded queue merely converts a request-flood attack into a memory-exhaustion attack.
 
-Nếu service có nhiều loại hash với chi phí khác nhau, có thể phân nhóm worker hoặc ngân sách theo loại thuật toán để một số bản ghi legacy không chiếm toàn bộ năng lực. Cần đo thực tế trước khi áp dụng.
+If the service supports multiple hash types with differing costs, workers or budgets may be partitioned by algorithm class so legacy records cannot monopolize capacity. Measure under realistic load before applying.
 
-## Bài thực hành 5: Xử lý thất bại mà không khóa tài khoản
+## Lab 5: Handling Failures Without Locking Accounts
 
-Sau khi verify trả về sai, ghi nhận failure signal theo định danh giả danh và nguồn. Tín hiệu này có thể kích hoạt:
+After verification returns false, record a failure signal against the pseudonymous identifier and source. This signal can trigger:
 
-- Tăng mức rủi ro cho request tiếp theo.
-- Yêu cầu CAPTCHA hoặc challenge bổ sung khi có dấu hiệu tự động hóa.
-- Yêu cầu MFA hoặc xác minh tăng cường nếu chính sách cho phép và người dùng đã đăng ký.
-- Thời gian chờ tăng dần trong thời gian ngắn, có thể phục hồi tự động.
-- Cảnh báo bảo mật khi có nhiều định danh bị thử từ cùng nguồn hoặc một định danh bị thử từ nhiều nguồn.
+- Raising the risk level for subsequent requests.
+- Requiring CAPTCHA or additional challenges when automation signals appear.
+- Requiring MFA or step-up verification if policy allows and the user is enrolled.
+- Short, automatically recovering progressive delays.
+- Security alerts when many identifiers are tried from one source or one identifier is targeted from many sources.
 
-Không nên khóa cứng tài khoản chỉ dựa vào số lần nhập sai. Kẻ tấn công có thể gửi sai mật khẩu có chủ ý để khóa tài khoản nạn nhân. Nếu cần vô hiệu hóa tài khoản, phải có tín hiệu rủi ro đủ mạnh hoặc quyết định theo quy trình bảo mật.
+Never hard-lock accounts based solely on failed attempt counts. Attackers can intentionally submit wrong passwords to lock out victims. If disabling an account is ever needed, it must be driven by strong risk signals or a governed security workflow.
 
-Phản hồi cho người dùng nên tránh tiết lộ nguyên nhân nhạy cảm. Ví dụ, thông báo chung “Không thể đăng nhập bằng thông tin đã cung cấp. Hãy kiểm tra lại hoặc thử phương thức xác minh khác” ít tiết lộ hơn thông báo “Tài khoản này đang bị khóa do có 5 lần sai”.
+User-facing responses should avoid disclosing sensitive reasons. For instance, a generic message like "Unable to sign in with the provided credentials. Please check your input or try another verification method" reveals less than "This account is locked due to 5 failed attempts."
 
-Đối với request bị rate limit, có thể trả HTTP 429 và header Retry-After khi phù hợp. Nếu phản hồi có thể bị dùng để dò trạng thái tài khoản, hãy giữ nội dung và cấu trúc phản hồi nhất quán. Khi dịch vụ quá tải toàn cục, HTTP 503 có thể phù hợp hơn để biểu thị tình trạng tạm thời của dịch vụ. Không trả số lần thử còn lại hoặc thông tin bucket của một tài khoản cho client.
+For rate-limited requests, return HTTP 429 and a `Retry-After` header where appropriate. If a response could be used to probe account status, keep response content and structure consistent. During global service overload, HTTP 503 may better indicate temporary service unavailability. Never return remaining attempt counts or per-account bucket details to the client.
 
-## Bài thực hành 6: Bảo vệ endpoint reset mật khẩu
+## Lab 6: Protecting the Password Reset Endpoint
 
-Rate limit không chỉ áp dụng cho đăng nhập. Endpoint yêu cầu reset cũng có thể bị lạm dụng để gửi email hàng loạt, dò tài khoản hoặc tiêu thụ tài nguyên.
+Rate limiting does not apply only to login. The password reset request endpoint can also be abused for mass mailing, account enumeration, or resource exhaustion.
 
-Thiết lập riêng các bucket cho:
+Configure separate buckets for:
 
-- Định danh đã chuẩn hóa: giới hạn số yêu cầu reset cho cùng một địa chỉ, kể cả khi tài khoản không tồn tại.
-- IP hoặc mạng nguồn: hạn chế bot gửi yêu cầu từ một nguồn.
-- Toàn dịch vụ và nhà cung cấp email: bảo vệ hàng đợi, quota gửi thư và chi phí.
-- Endpoint hoàn tất reset: giới hạn số lần thử token, đặc biệt nếu token là mã ngắn.
+- Normalized identifier: limits reset requests for the same address, even if no account exists.
+- Source IP or network: curtails bots issuing requests from one source.
+- Service-wide and email provider: protects queues, mail quotas, and costs.
+- Reset completion endpoint: limits token guessing attempts, especially if short codes are used.
 
-Token reset dài, ngẫu nhiên (ví dụ 32 byte từ CSPRNG) có entropy cao. Với token như vậy, rate limit vẫn hữu ích để giảm tải và phát hiện lạm dụng, nhưng không thay thế tính ngẫu nhiên và thời hạn. Nếu dùng OTP ngắn, cần giới hạn số lần thử nghiêm ngặt hơn vì không gian đoán nhỏ.
+Long, random reset tokens (such as 32 bytes from a CSPRNG) have high entropy. For such tokens, rate limiting remains helpful for load reduction and abuse detection, though it does not replace randomness and expiration. If short OTPs are used, stricter attempt limits are required due to the smaller guessing space.
 
-Không khóa tài khoản khi có nhiều yêu cầu reset. Trả cùng thông báo cho định danh có và không có tài khoản. Chỉ gửi liên kết đến email đã xác minh. GET mở trang reset không được tiêu thụ token; POST hoàn tất mới xác minh token và cập nhật password hash trong transaction.
+Do not lock accounts upon repeated reset requests. Return the same message for both existing and non-existent identifiers. Send links only to verified email addresses. Opening the reset page via GET must not consume the token; the completion POST verifies the token and updates the password hash inside a transaction.
 
-## Bài thực hành 7: Quan sát và cảnh báo
+## Lab 7: Observability and Alerting
 
-Tạo dashboard cho các chỉ số sau:
+Build a dashboard covering these metrics:
 
-| Metric | Nhãn hoặc chiều phân tích | Mục đích |
+| Metric | Labels or breakdown dimensions | Purpose |
 |---|---|---|
-| auth_requests_total | outcome, environment, service | Theo dõi tổng request đăng nhập |
-| auth_rate_limited_total | dimension: account/ip/global | Biết giới hạn nào đang kích hoạt |
-| password_verify_duration_seconds | algorithm, result | Đo độ trễ xác minh |
-| password_verify_inflight | service, instance | Theo dõi số phép verify đang chạy |
-| password_verify_queue_depth | service | Phát hiện hàng đợi tăng bất thường |
-| auth_failures_total | reason category, service | Phát hiện xu hướng đăng nhập sai |
-| password_reset_requests_total | outcome | Theo dõi yêu cầu reset |
-| rate_limiter_backend_errors_total | backend, operation | Phát hiện Redis hoặc dịch vụ quota lỗi |
+| `auth_requests_total` | outcome, environment, service | Track total login requests |
+| `auth_rate_limited_total` | dimension: account/ip/global | Identify which limit is firing |
+| `password_verify_duration_seconds` | algorithm, result | Measure verification latency |
+| `password_verify_inflight` | service, instance | Monitor active concurrent verifications |
+| `password_verify_queue_depth` | service | Detect abnormal queue growth |
+| `auth_failures_total` | reason category, service | Detect failed-login trends |
+| `password_reset_requests_total` | outcome | Track reset requests |
+| `rate_limiter_backend_errors_total` | backend, operation | Detect Redis or quota service errors |
 
-Không dùng email, username, IP đầy đủ, token hoặc hash làm label metric vì cardinality cao và có thể làm lộ dữ liệu. Có thể dùng log bảo mật có kiểm soát để điều tra một sự kiện cụ thể; log vẫn không được chứa mật khẩu, hash, token hay secret.
+Never use emails, usernames, full IPs, tokens, or hashes as metric labels due to high cardinality and data exposure risks. Controlled security logs can support incident investigations; logs must still exclude passwords, hashes, tokens, and secrets.
 
-Thiết lập cảnh báo khi:
+Configure alerts when:
 
-- Tỷ lệ request bị giới hạn tăng đột biến so với đường cơ sở.
-- Một nguồn thử nhiều định danh hoặc một định danh bị thử từ nhiều nguồn.
-- CPU, bộ nhớ, số phép verify đồng thời hoặc queue depth tiến gần ngưỡng.
-- Độ trễ verify p95/p99 vượt SLO.
-- Redis hoặc backend quota lỗi, timeout hoặc tăng độ trễ.
-- Tỷ lệ lỗi đăng nhập tăng đồng thời với số request reset tăng.
+- Rate-limited request ratios spike above baseline.
+- One source targets many identifiers or one identifier is targeted from many sources.
+- CPU, memory, concurrent verifications, or queue depth approach thresholds.
+- Verification p95/p99 latency breaches SLO.
+- Redis or quota backend errors, timeouts, or latencies climb.
+- Login failure rates surge simultaneously with reset request volume.
 
-Mỗi cảnh báo cần có hướng dẫn xác minh, người nhận và bước giảm tác động. Không tự động khóa tài khoản hàng loạt chỉ dựa trên một metric rate limit.
+Each alert must specify verification steps, recipients, and mitigation actions. Never bulk-lock accounts automatically based solely on a rate-limit metric.
 
-## Bài thực hành 8: Kiểm thử
+## Lab 8: Testing
 
-Tạo kiểm thử đơn vị cho token bucket và kiểm thử tích hợp với Redis dùng chung. Sau đó chạy kiểm thử tải trên staging với tài khoản giả lập.
+Write unit tests for the token bucket and integration tests against shared Redis. Then run load tests in staging using synthetic accounts.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test case | Execution | Expected result |
 |---|---|---|
-| Burst trong capacity | Gửi request nhanh hơn refill nhưng không vượt capacity | Các request trong burst được cho phép |
-| Vượt capacity | Gửi thêm request khi bucket hết token | Request bị giới hạn và có retry time hợp lý |
-| Token nạp lại | Chờ một khoảng thời gian đã biết rồi gửi lại | Số token phục hồi theo refill rate, không vượt capacity |
-| Hai instance cùng dùng Redis | Phân phối request đồng thời qua nhiều instance | Tổng số request được phép phù hợp với cùng một bucket |
-| Account bucket | Gửi nhiều mật khẩu cho cùng định danh từ nhiều IP | Account dimension kích hoạt giới hạn |
-| IP bucket | Gửi nhiều định danh từ cùng một nguồn | IP dimension kích hoạt giới hạn |
-| Tài khoản không tồn tại | Gửi định danh không có trong cơ sở dữ liệu | Phản hồi không tiết lộ trạng thái tài khoản; admission limit vẫn hoạt động |
-| Mạng dùng chung | Nhiều người dùng hợp lệ cùng IP đăng nhập | Giới hạn không làm gián đoạn hàng loạt; cần điều chỉnh theo lưu lượng |
-| Bot phân tán | Gửi request từ nhiều nguồn vào cùng một định danh | Account bucket và failure signal phát hiện hoạt động |
-| Concurrency saturation | Tạo nhiều request verify đồng thời | Số phép verify không vượt ngân sách; hàng đợi có giới hạn |
-| Redis timeout | Làm backend quota chậm hoặc tạm mất kết nối trong staging | Fallback đúng chính sách, có cảnh báo, không tạo tải vô hạn |
-| Reset flood | Gửi nhiều yêu cầu reset cùng định danh và nhiều IP | Giới hạn gửi; không khóa tài khoản; phản hồi chung |
-| Token replay | Gửi lại cùng token reset | Chỉ một lần hoàn tất thành công |
-| Đăng nhập thành công sau thất bại | Thử sai rồi đăng nhập đúng | Failure signal được xử lý theo chính sách; admission bucket vẫn nạp token bình thường |
-| Đồng hồ lệch | Mô phỏng thời gian client lệch nhau | Bucket dùng nguồn thời gian dùng chung, không bị nạp token bất thường |
+| Burst within capacity | Send requests faster than refill without exceeding capacity | Requests within burst are allowed |
+| Exceeding capacity | Send more requests after bucket empties | Requests are limited with an appropriate retry time |
+| Token refill | Wait a known interval and send again | Tokens recover per refill rate, capped at capacity |
+| Two instances sharing Redis | Distribute concurrent requests across multiple instances | Total allowed requests match a single shared bucket |
+| Account bucket | Submit multiple passwords for one identifier from many IPs | Account dimension triggers limit |
+| IP bucket | Submit multiple identifiers from one source | IP dimension triggers limit |
+| Non-existent account | Submit an identifier absent from the database | Response does not leak account status; admission limits still apply |
+| Shared network | Many legitimate users log in from the same IP | Limits do not cause widespread disruption; tuned to traffic |
+| Distributed bot | Send requests from multiple sources to one identifier | Account bucket and failure signals detect activity |
+| Concurrency saturation | Generate many concurrent verify requests | Active verifications stay within budget; queue remains bounded |
+| Redis timeout | Slow down or drop quota backend connectivity in staging | Fallback matches policy, alerts fire, no unbounded load |
+| Reset flood | Send many reset requests for one identifier and across IPs | Delivery throttled; account not locked; generic response |
+| Token replay | Resubmit the same reset token | Only one completion succeeds |
+| Success after failures | Fail attempts then log in correctly | Failure signal handled per policy; admission bucket refills normally |
+| Clock skew | Simulate skewed client clocks | Bucket uses shared time source, no abnormal token refills |
 
-### Kiểm thử tải
+### Load Testing
 
-Chạy ít nhất ba nhóm tải:
+Run at least three load profiles:
 
-1. **Tải bình thường:** mô phỏng giờ cao điểm với tỷ lệ đúng/sai gần thực tế. Xác nhận p95/p99 và tỷ lệ giới hạn không gây cản trở người dùng hợp lệ.
-2. **Tải burst:** gửi request ngắn hạn vượt tốc độ bình thường. Xác nhận token bucket hấp thụ burst trong capacity rồi giới hạn phần vượt.
-3. **Tải đối kháng:** thử nhiều mật khẩu vào một tài khoản, nhiều tài khoản từ một IP và một tài khoản từ nhiều IP. Xác nhận các chiều giới hạn phối hợp và concurrency giữ CPU/RAM trong ngân sách.
+1. **Normal load:** simulate peak hours with realistic success/failure ratios. Confirm p95/p99 and limit rates do not hinder legitimate users.
+2. **Burst load:** send short-term bursts exceeding normal rates. Confirm token buckets absorb bursts up to capacity and throttle excess traffic.
+3. **Adversarial load:** try many passwords against one account, many accounts from one IP, and one account from many IPs. Confirm limiting dimensions coordinate and concurrency keeps CPU/RAM within budget.
 
-Không chạy kiểm thử gây tải trên production nếu chưa có phê duyệt, cửa sổ thử nghiệm và giới hạn tác động. Dùng tài khoản, dữ liệu và nguồn tải được kiểm soát.
+Never run load tests against production without approval, a testing window, and blast-radius controls. Use controlled accounts, data, and load generators.
 
-## Bài thực hành 9: Xử lý sự cố rate limiter
+## Lab 9: Rate Limiter Incident Troubleshooting
 
-**Tình huống A — Người dùng hợp lệ bị giới hạn**
+**Scenario A — Legitimate users are being rate-limited**
 
-1. Kiểm tra dimension nào kích hoạt: account, IP, network, global hay concurrency.
-2. Xác minh IP có phải NAT/proxy dùng chung và header forwarded có đến từ proxy tin cậy không.
-3. So sánh ngưỡng với lưu lượng nền và tỷ lệ nhập sai bình thường.
-4. Điều chỉnh bucket hoặc áp dụng challenge phù hợp theo phê duyệt; không tắt toàn bộ rate limiter.
-5. Theo dõi tỷ lệ đăng nhập thành công và số request bị giới hạn sau điều chỉnh.
+1. Check which dimension triggered: account, IP, network, global, or concurrency.
+2. Verify whether the IP is a shared NAT/proxy and whether forwarded headers originate from trusted proxies.
+3. Compare thresholds against baseline traffic and normal typo rates.
+4. Tune buckets or apply appropriate challenges per approval; do not disable the entire rate limiter.
+5. Monitor login success rates and throttled request counts after adjustment.
 
-**Tình huống B — Bot phân tán vượt qua IP limit**
+**Scenario B — Distributed bots bypass IP limits**
 
-1. Tìm các định danh bị thử lặp lại từ nhiều nguồn bằng dữ liệu giả danh có kiểm soát.
-2. Kiểm tra account bucket, failure signal, device/risk signal và tổng lưu lượng.
-3. Tăng cường challenge hoặc giới hạn theo định danh trong thời gian ngắn nếu có căn cứ.
-4. Bảo vệ năng lực verify bằng global rate limit và concurrency cap.
-5. Lưu bằng chứng và rà soát ngưỡng sau khi sự kiện kết thúc.
+1. Identify targeted identifiers across multiple sources using controlled pseudonymous data.
+2. Inspect account buckets, failure signals, device/risk signals, and total traffic.
+3. Strengthen challenges or tighten identifier-level limits temporarily if justified.
+4. Protect verification capacity using global rate limits and concurrency caps.
+5. Preserve evidence and review thresholds after the event ends.
 
-**Tình huống C — Redis rate limiter không khả dụng**
+**Scenario C — Redis rate limiter is unavailable**
 
-1. Kiểm tra health, latency, connection pool, memory và lỗi script.
-2. Xác định hệ thống đang fail-open hay fail-closed theo cấu hình đã phê duyệt.
-3. Kích hoạt giới hạn cục bộ và concurrency cap nếu backend dùng chung không hoạt động.
-4. Giảm tải hoặc tạm giới hạn lưu lượng nếu năng lực verify sắp vượt ngân sách.
-5. Khôi phục backend, kiểm tra trạng thái bucket và xác nhận không có một lượng request tồn đọng được giải phóng cùng lúc.
-6. Ghi nhận thời gian ảnh hưởng, số request bị từ chối và thay đổi cấu hình.
+1. Check health, latency, connection pool, memory, and script errors.
+2. Determine whether the system is configured to fail-open or fail-closed per approved policy.
+3. Activate local limits and concurrency caps when the shared backend is down.
+4. Shed load or temporarily throttle traffic if verification capacity approaches budget.
+5. Restore the backend, inspect bucket states, and ensure no queued backlog releases all at once.
+6. Document impact duration, rejected requests, and configuration changes.
 
-**Tình huống D — CPU hoặc bộ nhớ tăng cao**
+**Scenario D — CPU or memory spikes**
 
-1. Đối chiếu số request admitted, verify inflight, queue depth và độ trễ Argon2id.
-2. Kiểm tra xem limiter có đặt sau bước verify hay không; nếu có, sửa thứ tự xử lý.
-3. Giảm tốc độ admission hoặc concurrency theo runbook vận hành đã duyệt.
-4. Kiểm tra request lặp, tài khoản không tồn tại và phép verify dummy có đang vượt ngân sách.
-5. Chỉ thay đổi tham số Argon2id sau benchmark và đánh giá bảo mật; không hạ chi phí hash một cách tùy tiện để xử lý sự cố tải.
+1. Compare admitted requests, in-flight verifications, queue depth, and Argon2id latency.
+2. Verify whether the limiter was placed after the verify step; if so, fix processing order.
+3. Reduce admission rate or concurrency per the approved operations runbook.
+4. Check whether repeated requests, non-existent accounts, or dummy verifications are exceeding budget.
+5. Modify Argon2id parameters only after benchmarking and security review; never arbitrarily lower hash cost to handle a load incident.
 
-## Tiêu chí nghiệm thu dự án
+## Project Acceptance Criteria
 
-Bạn hoàn thành dự án khi có thể chứng minh:
+You complete the project when you can demonstrate:
 
-- Request được giới hạn trước khi chạy password verification.
-- Bucket account, IP và global hoạt động nhất quán giữa ít nhất hai instance.
-- Thao tác cập nhật token bucket không bị race condition.
-- Concurrency và hàng đợi verify có giới hạn rõ ràng.
-- Phản hồi không tiết lộ tài khoản tồn tại hay không.
-- Người dùng hợp lệ sau NAT không bị ảnh hưởng quá mức trong tải bình thường.
-- Nhiều IP không thể dễ dàng né giới hạn theo định danh.
-- Thất bại lặp lại tạo tín hiệu rủi ro mà không tự động khóa tài khoản dài hạn.
-- Endpoint reset có rate limit riêng và không để lộ token.
-- Metric, log và cảnh báo không chứa mật khẩu, password hash, token hoặc secret.
-- Có runbook xử lý Redis lỗi, bot phân tán, false positive và quá tải Argon2id.
-- Ngưỡng cuối cùng có căn cứ từ benchmark và kiểm thử tải, không chỉ dựa vào con số mẫu.
+- Requests are limited prior to executing password verification.
+- Account, IP, and global buckets behave consistently across at least two instances.
+- Token bucket updates are free of race conditions.
+- Verification concurrency and queues have explicit bounds.
+- Responses do not disclose whether an account exists.
+- Legitimate users behind NAT are not unduly impacted under normal load.
+- Rotating across multiple IPs cannot easily bypass identifier limits.
+- Repeated failures generate risk signals without automatically locking accounts long-term.
+- Reset endpoints have dedicated rate limits and do not leak tokens.
+- Metrics, logs, and alerts contain no passwords, password hashes, tokens, or secrets.
+- Runbooks exist for Redis failures, distributed bots, false positives, and Argon2id overload.
+- Final thresholds are justified by benchmarks and load tests, not merely sample numbers.
 
-## Sản phẩm cần bàn giao
+## Deliverables
 
-Lưu các đầu ra sau trong workspace của dự án thực hành:
+Save the following outputs in the hands-on project workspace:
 
-1. Sơ đồ kiến trúc rate limiter và vị trí của admission control, password verification, failure signal.
-2. Bảng cấu hình bucket gồm capacity, refill rate, phạm vi áp dụng và lý do chọn ngưỡng.
-3. Middleware hoặc module rate limiting dùng kho đếm dùng chung.
-4. Cấu hình concurrency cap và giới hạn hàng đợi password verification.
-5. Kiểm thử đơn vị, tích hợp đa instance và kiểm thử tải trên staging.
-6. Dashboard hoặc bản mô tả metric, cảnh báo và ngưỡng vận hành.
-7. Runbook xử lý Redis lỗi, false positive, bot phân tán và quá tải xác minh hash.
-8. Báo cáo nghiệm thu ghi rõ số liệu benchmark, p95/p99, mức sử dụng CPU/RAM và các giới hạn còn tồn tại.
+1. Architecture diagram showing the rate limiter and placement of admission control, password verification, and failure signals.
+2. Bucket configuration table detailing capacity, refill rate, scope, and threshold rationale.
+3. Rate-limiting middleware or module backed by a shared counter store.
+4. Concurrency cap and queue-limit configuration for password verification.
+5. Unit tests, multi-instance integration tests, and staging load tests.
+6. Dashboard or specification of metrics, alerts, and operational thresholds.
+7. Runbook for Redis failures, false positives, distributed bots, and hash verification overload.
+8. Acceptance report documenting benchmark figures, p95/p99, CPU/RAM usage, and remaining limitations.
 
-Không đưa thông tin định danh thật, mật khẩu, password hash hoặc secret vào tài liệu bàn giao. Dùng tài khoản và dữ liệu giả lập, đồng thời ghi rõ mọi ngưỡng minh họa cần được hiệu chỉnh trước khi áp dụng production.
+Do not include real identifiers, passwords, password hashes, or secrets in deliverables. Use synthetic accounts and data, and clearly mark any illustrative thresholds that must be tuned before production use.

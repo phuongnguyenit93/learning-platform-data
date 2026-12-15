@@ -1,182 +1,182 @@
-# Parse và validate record: đọc password hash an toàn trước khi verify
+# Parsing and validating records: reading password hashes safely before verification
 
-**Chương:** Định dạng lưu trữ  
-**Chủ đề:** Parse và validate record  
-**Phạm vi module:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, sử dụng Argon2id/bcrypt/scrypt/PBKDF2, salt, work factor, nâng cấp hash và bảo vệ luồng đăng nhập.
+**Chapter:** Hash Storage Format  
+**Topic:** Parsing and validating records  
+**Module scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — safely storing and verifying passwords against offline guessing, distinguishing password hashing from general encryption, using Argon2id/bcrypt/scrypt/PBKDF2, salting, work factors, upgrading hashes, and protecting the login flow.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện **password verifier record** và các thành phần thuật toán, phiên bản, tham số chi phí, salt, kết quả dẫn xuất và định danh pepper.
-2. Phân biệt rõ **parse**, **validate**, **verify** và **rehash**; hiểu vì sao record đã đúng định dạng chưa có nghĩa mật khẩu đúng.
-3. Phân tích cú pháp của các định dạng thông dụng như **PHC string của Argon2id**, **Modular Crypt Format của bcrypt** và **PBKDF2 có metadata rõ ràng**.
-4. Áp dụng **allowlist thuật toán**, giới hạn kích thước/chi phí, kiểm tra mã hóa và quy tắc xử lý lỗi trước khi chạy KDF tiêu tốn CPU/RAM.
-5. Triển khai một ví dụ Python có kiểm soát cho việc phân loại record, validate metadata và xác minh bằng thư viện password hashing đáng tin cậy.
-6. Thiết kế migration, kiểm thử dữ liệu hỏng, xử lý bản ghi legacy và bảo vệ luồng xác thực trước lạm dụng.
+1. Identify a **password verifier record** and its components: algorithm, version, cost parameters, salt, derived output, and pepper identifier.
+2. Clearly distinguish **parse**, **validate**, **verify**, and **rehash**; understand why a well-formed record does not mean the password is correct.
+3. Parse the syntax of common formats such as **Argon2id PHC strings**, **bcrypt Modular Crypt Format (MCF)**, and **PBKDF2 with explicit metadata**.
+4. Apply an **algorithm allowlist**, size/cost bounds, encoding checks, and error-handling rules before running CPU/RAM-intensive KDFs.
+5. Implement a controlled Python example for classifying records, validating metadata, and verifying via a trusted password hashing library.
+6. Design migrations, test corrupted data, handle legacy records, and protect the authentication flow against abuse.
 
-## 1. Password verifier record là gì?
+## 1. What is a password verifier record?
 
-Khi người dùng đặt mật khẩu, hệ thống không nên lưu bản rõ hoặc mật khẩu được mã hóa để có thể giải mã. Thay vào đó, ứng dụng lưu **password verifier**, thường gồm kết quả của password KDF và thông tin cần để kiểm tra một mật khẩu ứng viên trong tương lai.
+When a user sets a password, the system must not store plaintext or decryptable encrypted passwords. Instead, the application stores a **password verifier**, typically consisting of a password KDF's output and the information required to verify a candidate password in the future.
 
-Một record có thể là một chuỗi chuẩn do thư viện tạo ra hoặc một cấu trúc database chứa nhiều trường:
+A record may be a library-generated standard string or a database structure holding multiple fields:
 
 ```text
 account_id       = 42
 scheme           = "argon2id"
 scheme_version   = 1
 password_hash    = "$argon2id$v=19$m=65536,t=3,p=1$<salt>$<digest>"
-pepper_id        = null  # Chỉ có nếu hệ thống sử dụng pepper.
-updated_at       = <thời điểm cập nhật>
+pepper_id        = null  # Present only if the system uses a pepper.
+updated_at       = <update timestamp>
 ```
 
-Ở đây `<salt>` và `<digest>` chỉ là chỗ giữ chỗ, **không phải dữ liệu hash thật**. Chuỗi PHC của Argon2id có thể tự chứa tên thuật toán, phiên bản, các tham số chi phí, salt và kết quả. Những trường như `account_id`, `scheme_version` hoặc `pepper_id` là metadata của ứng dụng, không mặc nhiên là một phần của PHC.
+Here `<salt>` and `<digest>` are placeholders, **not real hash data**. An Argon2id PHC string can self-contain the algorithm name, version, cost parameters, salt, and output. Fields like `account_id`, `scheme_version`, or `pepper_id` are application metadata, not inherently part of PHC.
 
-**Mục tiêu của record** là cho phép hệ thống xác minh ứng viên mà không cần biết hoặc khôi phục mật khẩu gốc. Khác với mã hóa hai chiều, password hashing không có thao tác giải mã lấy lại mật khẩu để gửi cho người dùng.
+**The goal of the record** is to let the system verify a candidate without knowing or recovering the original password. Unlike two-way encryption, password hashing has no decryption operation to retrieve the password and send it to the user.
 
-Nếu không lưu đủ metadata, một bản cập nhật thư viện hoặc tăng work factor có thể khiến các hash cũ không còn kiểm tra đúng. Nếu lưu metadata không được ràng buộc/kiểm tra, bản ghi bị lỗi hoặc bị sửa có thể kích hoạt quá nhiều phép tính hay đưa ứng dụng vào đường xác minh không được hỗ trợ.
+Without storing enough metadata, a library update or work factor increase can render old hashes unverifiable. Without bounding/validating metadata, a corrupted or tampered record can trigger excessive computation or steer the application into an unsupported verification path.
 
-## 2. Parse, validate, verify và rehash khác nhau như thế nào?
+## 2. How do parse, validate, verify, and rehash differ?
 
-Bốn thao tác thường bị gọi chung là “check password hash”, nhưng chúng phục vụ những mục đích khác nhau:
+Four operations are often lumped together as “check password hash”, yet they answer different questions:
 
-| Thao tác | Câu hỏi cần trả lời | Kết quả mong đợi |
+| Operation | Question answered | Expected output |
 | --- | --- | --- |
-| **Parse** | Có đọc được cấu trúc, tên trường, phiên bản và tham số từ record? | Một cấu trúc nội bộ đã phân loại hoặc lỗi parse |
-| **Validate** | Các giá trị có thuộc những định dạng, phiên bản, giới hạn và chính sách được phép? | Record đủ điều kiện đưa tới verifier hoặc lỗi định dạng/chính sách |
-| **Verify** | Mật khẩu ứng viên có khớp bộ xác minh đã lưu không? | `true` / `false` hoặc lỗi hệ thống cần xử lý |
-| **Needs rehash** | Sau xác minh thành công, thuật toán/tham số/format có cần nâng cấp? | Quyết định tạo hash mới theo chính sách hiện hành |
+| **Parse** | Can the structure, field names, version, and parameters be read from the record? | A classified internal structure or a parse error |
+| **Validate** | Do the values conform to permitted formats, versions, bounds, and policies? | Record eligible for the verifier or format/policy error |
+| **Verify** | Does the candidate password match the stored verifier? | `true` / `false` or a system error to handle |
+| **Needs rehash** | After successful verification, do the algorithm/parameters/format need upgrading? | Decision to generate a new hash per current policy |
 
-Một record **có thể parse được nhưng không hợp lệ để xử lý**. Ví dụ:
+A record **may be parseable yet invalid to process**. For example:
 
 ```text
 $argon2id$v=19$m=999999999,t=3,p=1$<salt>$<digest>
 ```
 
-Parser có thể đọc số `999999999` ở trường `m`, nhưng không được vì thế để thư viện ngay lập tức cấp phát lượng bộ nhớ không thể đáp ứng. Phải có **giới hạn theo chính sách và ngân sách tài nguyên** trước khi verify.
+A parser can read `999999999` in the `m` field, yet the application must not immediately let the library allocate an infeasible amount of memory. Enforce **policy limits and resource budgets** before verification.
 
-Một record **đúng định dạng và hợp lệ** vẫn không bảo đảm mật khẩu ứng viên khớp. Chỉ thư viện KDF chạy với đầu vào đúng mới trả lời được câu hỏi đó.
+A **well-formed and valid** record still does not guarantee the candidate password matches. Only the KDF library running on the actual inputs answers that question.
 
-Một record **verify thành công** vẫn có thể sử dụng cost thấp hoặc thuật toán legacy. Lúc này hệ thống mới cân nhắc rehash từ **mật khẩu vừa được xác minh**, không sửa chuỗi hash bằng thao tác thay tên thuật toán hoặc thay tham số.
+A record that **verifies successfully** may still use a low cost or legacy algorithm. Only then should the system consider rehashing from the **newly verified password**, rather than editing the hash string to swap algorithm names or parameters.
 
 ```mermaid
 flowchart TD
-    A["Đọc password verifier của tài khoản"] --> B["Giới hạn kích thước và kiểm tra kiểu dữ liệu"]
-    B --> C["Parse định dạng + thuật toán + metadata"]
-    C --> D{"Validate allowlist và resource bounds"}
-    D -->|Không hợp lệ| E["Fail closed; phản hồi chung; cảnh báo vận hành"]
-    D -->|Hợp lệ| F["Verify mật khẩu bằng thư viện đúng thuật toán"]
-    F --> G{"Khớp mật khẩu?"}
-    G -->|Không| H["Từ chối đăng nhập; áp dụng kiểm soát thử sai"]
-    G -->|Có| I{"Cần nâng cấp scheme/work factor?"}
-    I -->|Có| J["Hash lại mật khẩu đúng với salt mới, chính sách mới"]
-    J --> K["Cập nhật DB có điều kiện"]
-    I -->|Không| L["MFA / kiểm tra rủi ro / cấp phiên"]
+    A["Read account's password verifier"] --> B["Cap size and check data type"]
+    B --> C["Parse format + algorithm + metadata"]
+    C --> D{"Validate allowlist and resource bounds"}
+    D -->|Invalid| E["Fail closed; generic response; operational alert"]
+    D -->|Valid| F["Verify password using exact-algorithm library"]
+    F --> G{"Password matches?"}
+    G -->|No| H["Reject login; apply brute-force controls"]
+    G -->|Yes| I{"Scheme/work factor upgrade needed?"}
+    I -->|Yes| J["Rehash valid password with new salt, new policy"]
+    J --> K["Conditional DB update"]
+    I -->|No| L["MFA / risk checks / issue session"]
     K --> L
 ```
 
-## 3. Tại sao record cũng là dữ liệu cần kiểm tra?
+## 3. Why is the record itself data that requires validation?
 
-Dữ liệu password hash thường lấy từ database nên dễ bị xem là “nội bộ, chắc chắn đúng”. Nhưng record có thể không đáng tin vì:
+Password hash data comes from a database, so it is easily treated as “internal and guaranteed valid”. Yet records can be untrustworthy due to:
 
-- **Lỗi dữ liệu**: migration dở dang, cột bị cắt, encoding/collation thay đổi, bug ứng dụng cũ.
-- **Nhập dữ liệu legacy**: đồng bộ từ nhiều hệ thống, bản ghi có prefix/version hoặc chính sách tiền xử lý khác nhau.
-- **Tác động của kẻ tấn công**: quyền sửa DB, SQL injection, tài khoản quản trị bị chiếm hoặc dữ liệu nhập gián tiếp tác động metadata.
-- **Nâng thư viện**: parser cũ và parser mới chấp nhận tập định dạng khác nhau.
-- **Sai chính sách vận hành**: metadata cost cực lớn gây treo CPU/RAM, cost quá thấp làm giảm phòng vệ nếu được sử dụng để tạo verifier mới.
-- **Backup/restore**: khôi phục bản ghi cũ, tạo lại hash legacy trong khi mã nguồn chỉ còn đường xác minh mới.
+- **Data bugs**: incomplete migrations, truncated columns, encoding/collation changes, or legacy app bugs.
+- **Legacy imports**: syncing from multiple systems where records have differing prefixes/versions or preprocessing rules.
+- **Attacker tampering**: DB write access, SQL injection, compromised admin accounts, or indirect input influencing metadata.
+- **Library upgrades**: old and new parsers accepting different subsets of formats.
+- **Operational policy mismatches**: extreme cost metadata stalling CPU/RAM, or overly low cost weakening protection if reused to create new verifiers.
+- **Backup/restore**: restoring older records that reintroduce legacy hashes while code only expects newer verification paths.
 
-Vì vậy hãy coi record là **đầu vào qua ranh giới tin cậy**. Tuy nhiên, cũng cần hiểu giới hạn của parse/validate: nếu đối phương có quyền **thay hẳn password hash trong database** bằng hash của mật khẩu do họ chọn, một parser chuẩn vẫn thấy record hợp lệ. Ngăn việc chiếm tài khoản trong trường hợp đó cần **bảo vệ quyền ghi DB, integrity/audit, quản lý giao dịch và ứng phó sự cố**, không chỉ kiểm tra định dạng.
+Therefore, treat the record as **input crossing a trust boundary**. Still, understand the limits of parse/validate: if an adversary can **replace a database password hash outright** with a hash of a password they chose, a standard parser will consider that record valid. Preventing account takeover in that scenario requires **protecting DB write privileges, integrity/auditing, transaction controls, and incident response**, not format validation alone.
 
-## 4. Các dạng lưu trữ thường gặp
+## 4. Common storage forms
 
 ### 4.1. Argon2id — PHC string format
 
-Một chuỗi Argon2id điển hình do thư viện tạo ra có cấu trúc:
+A typical library-generated Argon2id string has the structure:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 │         │    │                   │             │
-│         │    │                   │             └─ Kết quả dẫn xuất
-│         │    │                   └─ Salt của bản ghi
+│         │    │                   │             └─ Derived output
+│         │    │                   └─ Record salt
 │         │    └─ Memory cost m (KiB), time cost t, parallelism p
-│         └─ Phiên bản thuật toán, ví dụ v=19
-└─ Biến thể Argon2id
+│         └─ Algorithm version, e.g., v=19
+└─ Argon2id variant
 ```
 
-**Các điểm cần kiểm tra:**
+**Checks to perform:**
 
-- `argon2id` có nằm trong allowlist thuật toán ứng dụng chấp nhận không?
-- Phiên bản `v` có được thư viện và chính sách hỗ trợ không?
-- `m`, `t`, `p` có là số nguyên dương và nằm trong **giới hạn an toàn** không?
-- `m` có tương thích với `p` và yêu cầu thuật toán không? Argon2 yêu cầu memory cost hợp lệ tương ứng với số lane; một ràng buộc cơ bản là `m >= 8p`.
-- Salt/hash có mã hóa hợp lệ, độ dài hợp lý và không vượt trần kích thước record không?
-- Có tham số lặp lại, tham số lạ, thứ tự hoặc encoding không được thư viện triển khai hỗ trợ không?
+- Is `argon2id` in the application's accepted algorithm allowlist?
+- Is version `v` supported by the library and policy?
+- Are `m`, `t`, and `p` positive integers within **safe bounds**?
+- Is `m` compatible with `p` and algorithm requirements? Argon2 requires valid memory relative to lane count; a baseline constraint is `m >= 8p`.
+- Are the salt/hash validly encoded, sensibly sized, and within the record length ceiling?
+- Are there duplicate parameters, unknown parameters, or ordering/encoding unsupported by the implementation library?
 
-**Cần phân biệt:** parser của thư viện là nguồn có thẩm quyền để hiểu **toàn bộ cú pháp PHC** mà thư viện chấp nhận. Một lớp tiền kiểm tra ở ứng dụng có thể đọc các tham số đã định trước để áp đặt resource bounds nhưng không nên tự thay thế thuật toán verify bằng code xử lý hash thủ công.
+**Key distinction:** the library's parser is authoritative for the **full PHC syntax** accepted by that library. An application pre-check can inspect predefined parameters to enforce resource bounds, yet should never replace cryptographic verification with manual hash handling.
 
 ### 4.2. bcrypt — Modular Crypt Format (MCF)
 
-Một hash bcrypt thông dụng dài khoảng **60 ký tự ASCII**:
+A common bcrypt hash is roughly **60 ASCII characters** long:
 
 ```text
-$2b$12$<22 ký tự salt><31 ký tự hash>
-│   │    │                 │
-│   │    │                 └─ Kết quả bcrypt đã mã hóa
-│   │    └─ Salt riêng, mã hóa bằng bảng ký tự bcrypt
-│   └─ Cost (thường tăng theo lũy thừa 2)
-└─ Prefix/biến thể bcrypt
+$2b$12$<22-char salt><31-char hash>
+│   │    │            │
+│   │    │            └─ Encoded bcrypt output
+│   │    └─ Unique salt, encoded with bcrypt alphabet
+│   └─ Cost (typically scales exponentially as 2^cost)
+└─ bcrypt prefix/variant
 ```
 
-Có thể gặp `$2a$`, `$2b$`, `$2y$` hoặc những biểu diễn lịch sử khác. Không mặc định mọi thư viện đều hỗ trợ tất cả prefix hoặc có cùng hành vi đối với mật khẩu dài và byte đặc biệt.
+You may encounter `$2a$`, `$2b$`, `$2y$`, or other historical forms. Do not assume every library supports all prefixes or shares identical behavior for long passwords and special bytes.
 
-Kiểm tra trước verify: prefix được cho phép, hai chữ số cost có nằm trong giới hạn chấp nhận, độ dài chuỗi và bảng ký tự bcrypt hợp lệ. Dù một giá trị thuộc phạm vi cost có thể được thư viện xử lý, ứng dụng vẫn cần **ngưỡng vận hành** để không cho bản ghi bất thường buộc CPU chạy rất lâu.
+Pre-verify checks: allowed prefix, two-digit cost within permitted bounds, valid string length, and valid bcrypt alphabet. Even if a cost falls within what the library can execute, the application needs **operational caps** so an anomalous record cannot tie up the CPU for too long.
 
-Bcrypt có vấn đề quan trọng với **đầu vào trên 72 byte**: một số phiên bản có thể cắt âm thầm, số khác từ chối. Điều này là **chính sách xử lý mật khẩu**, không phải cú pháp của record. Việc parse được hash bcrypt không xác nhận hệ thống đã bảo vệ toàn bộ mật khẩu/passphrase người dùng nhập.
+Bcrypt has an important issue with **inputs over 72 bytes**: some versions silently truncate, while others reject. This is a **password-handling policy**, not record syntax. Successfully parsing a bcrypt hash does not confirm the legacy system verified the entirety of long user passwords/passphrases.
 
-### 4.3. PBKDF2 — thường là định dạng do hệ thống/framework quy định
+### 4.3. PBKDF2 — typically a system/framework-defined format
 
-PBKDF2-HMAC không có một chuỗi lưu trữ duy nhất bắt buộc cho mọi ứng dụng. Một thiết kế có thể sử dụng dạng minh họa:
+PBKDF2-HMAC has no single mandatory storage string across all applications. One design might use an illustrative form:
 
 ```text
 pbkdf2-sha256$600000$<salt-base64>$<derived-key-base64>
 ```
 
-Để verify, ứng dụng phải biết:
+To verify, the application must know:
 
-- **PRF**: ví dụ HMAC-SHA256, không chỉ tên mơ hồ `PBKDF2`.
-- **Iterations**: số vòng thực tế được dùng khi tạo bộ xác minh.
-- **Salt** và **derived key**: byte cần giải mã đúng, có giới hạn và không bị thay đổi bởi collation.
-- **Độ dài derived key**, quy tắc mã hóa đầu vào, phiên bản của schema và chính sách pepper (nếu có).
-- **Các định dạng legacy** của framework khác đã được phép hỗ trợ.
+- **PRF**: such as HMAC-SHA256, not just the vague label `PBKDF2`.
+- **Iterations**: exact round count used when generating the verifier.
+- **Salt** and **derived key**: bytes properly decoded, bounded, and unaltered by collations.
+- **Derived key length**, input encoding rules, schema version, and pepper policy (if any).
+- **Legacy formats** from other frameworks explicitly permitted for support.
 
-Không tự đoán PBKDF2 từ độ dài hex/base64. Một digest 32 byte có thể thuộc nhiều cấu trúc khác nhau.
+Never guess PBKDF2 from hex/base64 length alone. A 32-byte digest can belong to many different schemes.
 
-### 4.4. scrypt và những format khác
+### 4.4. scrypt and other formats
 
-scrypt cũng cần `N/r/p`, salt và kết quả dẫn xuất. Các framework có thể lưu ở một dạng tự mô tả hoặc cột riêng. Không giả định chuỗi bất kỳ mang chữ `scrypt` là một chuẩn PHC có cú pháp thống nhất trên mọi thư viện.
+scrypt likewise requires `N/r/p`, salt, and derived output. Frameworks may store it as a self-describing string or in separate columns. Never assume any string containing `scrypt` follows a uniform PHC syntax across all libraries.
 
-Nguyên tắc chung: **chốt rõ định dạng mà thư viện và ứng dụng hỗ trợ**, phân loại theo metadata/phiên bản có kiểm soát và không dùng một regex “đa năng” tự suy đoán mọi KDF.
+General principle: **lock down the exact formats supported by the library and application**, dispatch via controlled metadata/versioning, and avoid a “universal” regex that guesses arbitrary KDFs.
 
-## 5. Quy trình validate theo các lớp
+## 5. Layered validation pipeline
 
-### Lớp 1 — Kiểu dữ liệu và kích thước thô
+### Layer 1 — Data type and raw size
 
-Trước khi phân tích các con số:
+Before parsing numbers:
 
-1. Bản ghi có đúng kiểu dữ liệu dự kiến, ví dụ chuỗi ASCII hoặc đối tượng metadata cố định không?
-2. Có vượt **giới hạn kích thước** cho một password verifier record không?
-3. Có byte NUL, ký tự điều khiển, dấu cách lạ, xuống dòng hoặc Unicode bất thường trong phần format **chỉ được phép là ASCII** không?
-4. Có trường thiếu, `null`, lồng dữ liệu ngoài schema hoặc duplicate key JSON không?
-5. Có vô tình chuyển `bytes` thành `str` bằng quy tắc encoding phụ thuộc môi trường không?
+1. Does the record match the expected data type, such as an ASCII string or fixed metadata object?
+2. Does it exceed the **size limit** for a password verifier record?
+3. Are there NUL bytes, control characters, stray spaces, newlines, or unexpected Unicode inside format segments **restricted to ASCII**?
+4. Are there missing fields, `null`s, nested out-of-schema structures, or duplicate JSON keys?
+5. Were `bytes` accidentally converted to `str` using an environment-dependent encoding?
 
-Một trần kích thước record, ví dụ **512 hoặc 1024 byte** cho các scheme đã quy định, là biện pháp phòng lỗi và DoS; trần chính xác cần được chọn theo format thực tế của hệ thống, không coi là quy định mật mã chung.
+A record size ceiling—such as **512 or 1024 bytes** for defined schemes—is a bug and DoS safeguard; choose the exact ceiling from your system's actual formats, not as a universal cryptographic rule.
 
-**Không áp dụng giới hạn ASCII lên mật khẩu người dùng.** Mật khẩu có thể là Unicode và cần được xử lý theo chính sách đầu vào riêng. Chỉ **chuỗi định dạng hash/metadata** mới nên được mã hóa ASCII theo scheme nếu thiết kế yêu cầu như vậy.
+**Never apply ASCII restrictions to user passwords.** Passwords can contain Unicode and must follow a separate input policy. Only the **hash/metadata format string** should be ASCII-encoded if required by the design.
 
-### Lớp 2 — Phân loại thuật toán theo allowlist
+### Layer 2 — Algorithm classification by allowlist
 
-Chỉ chấp nhận một số format đã được phê duyệt:
+Accept only approved formats:
 
 ```text
 allowed_verifier_schemes = {
@@ -186,81 +186,81 @@ allowed_verifier_schemes = {
 }
 ```
 
-Mỗi format phải có **bộ parse và verify tương ứng**. Không làm theo các kiểu sau:
+Each format must have its **own parser and verifier**. Never do any of the following:
 
-- Nếu chuỗi bắt đầu bằng `$argon2` thì tự động chấp nhận **Argon2d** hoặc mọi phiên bản không dự kiến.
-- Nếu Argon2id verify lỗi thì thử SHA-256 trực tiếp “để tương thích”.
-- Nếu record hỏng thì chuyển sang **mật khẩu mặc định**, chấp nhận token reset hoặc bỏ qua xác minh.
-- Nếu `algorithm` do dữ liệu không đáng tin chỉ định thì gọi một hàm crypto bất kỳ bằng tên từ chuỗi đó.
+- Seeing `$argon2` at the start and automatically accepting **Argon2d** or unexpected versions.
+- Falling back to direct SHA-256 “for compatibility” when Argon2id verification fails.
+- Falling back to a **default password**, accepting a reset token, or skipping verification on malformed records.
+- Invoking an arbitrary crypto function by name from an untrusted `algorithm` value.
 
-**Fail closed:** record không có scheme phù hợp phải bị từ chối xác minh; bên ngoài vẫn trả phản hồi đăng nhập chung, bên trong ghi sự kiện vận hành tối thiểu và hướng người dùng tới luồng khôi phục đáng tin cậy nếu cần.
+**Fail closed:** records lacking a matching scheme must fail verification; return a generic login failure externally, log a minimal internal operational event, and guide users through trusted recovery if needed.
 
-### Lớp 3 — Validate tham số và resource bounds
+### Layer 3 — Validate parameters and resource bounds
 
-Đây là điểm quan trọng nhất đối với password KDF vì **metadata quyết định chi phí thực thi**.
+This is crucial for password KDFs because **metadata dictates execution cost**.
 
-| Thuật toán | Trường cần kiểm tra | Ví dụ lỗi / rủi ro |
+| Algorithm | Fields to check | Example bug / risk |
 | --- | --- | --- |
-| Argon2id | `m`, `t`, `p`, version, salt/hash length | `m` cực lớn có thể gây cấp phát RAM vượt ngân sách |
-| bcrypt | prefix, cost, encoded length, alphabet | Cost quá lớn làm mỗi verify tiêu tốn CPU quá lâu |
-| scrypt | `N`, `r`, `p`, salt, giới hạn bộ nhớ | N/r/p bất thường làm vượt RAM hoặc giới hạn thư viện |
-| PBKDF2-HMAC | PRF, iterations, salt, dkLen | Iterations khổng lồ gây CPU DoS hoặc dkLen quá lớn tạo tính toán không cần thiết |
+| Argon2id | `m`, `t`, `p`, version, salt/hash length | Huge `m` can trigger out-of-budget RAM allocation |
+| bcrypt | prefix, cost, encoded length, alphabet | Huge cost makes each verification consume excessive CPU |
+| scrypt | `N`, `r`, `p`, salt, memory bound | Anomalous `N/r/p` exceeds RAM or library limits |
+| PBKDF2-HMAC | PRF, iterations, salt, dkLen | Enormous iterations cause CPU DoS, or huge `dkLen` wastes computation |
 
-**Giới hạn để chấp nhận verifier cũ không nhất thiết trùng với cấu hình tạo hash mới.** Ví dụ chính sách hiện hành có `Argon2id m=65536`, nhưng hệ thống vẫn có một số bản ghi hợp lệ ở `m=32768`. Nếu chỉ chấp nhận đúng `65536`, mọi người dùng legacy sẽ bị khóa. Nên có một **dải chấp nhận có kiểm soát** cho dữ liệu đã biết, trong khi **hash mới** luôn dùng cấu hình hiện hành.
+**Acceptance bounds for legacy verifiers need not equal the creation config for new hashes.** For instance, current policy may use `Argon2id m=65536`, while valid legacy records exist at `m=32768`. Requiring strictly `65536` would lock out every legacy user. Maintain a **controlled acceptance range** for known data while **new hashes** always use current settings.
 
-Ngược lại, không nên chấp nhận vô điều kiện mọi con số vì “thư viện xử lý được”. Chỉ số quá lớn có thể làm máy chủ treo; giá trị phi thực tế hoặc số âm là dấu hiệu record lỗi.
+Conversely, never accept arbitrary numbers unconditionally just because “the library supports them”. Extreme values can hang the server; unrealistic or negative numbers signal corrupted records.
 
-### Lớp 4 — Validate encoding và độ dài trường
+### Layer 4 — Validate encoding and field lengths
 
-Argon2 PHC thường dùng dạng base64 **không có dấu `=` cuối** cho salt/hash, còn một định dạng PBKDF2 tự thiết kế có thể dùng **base64 chuẩn có padding** hoặc base64url. Không tự biến các cách mã hóa này thành một dạng duy nhất nếu format legacy không quy định như vậy.
+Argon2 PHC typically uses **unpadded** base64 for salt/hash, whereas a custom PBKDF2 format might use **standard padded base64** or base64url. Do not coerce these encodings into one form unless the legacy format specifies it.
 
-Kiểm tra cần xem xét:
+Checks to consider:
 
-- Chỉ những ký tự thuộc alphabet của format được phép.
-- Giải mã strict, có giới hạn số byte **trước và sau** khi decode.
-- Salt có đủ chiều dài cần thiết và không bị tái sử dụng cố ý khi tạo mới.
-- Derived key/digest có độ dài chính xác hoặc trong phạm vi được scheme hỗ trợ.
-- Có chấp nhận hay không các biến thể biểu diễn base64 khác nhau cùng chỉ một dãy byte? Định dạng mới nên **canonical** để tránh nhiều chuỗi tương đương.
-- Không nhầm salt/hash được mã hóa bằng base64 với byte gốc và không lấy số ký tự base64 làm độ dài entropy.
+- Permit only characters in the format's alphabet.
+- Strict decoding with byte limits **before and after** decoding.
+- Salt has sufficient required length and is never intentionally reused on creation.
+- Derived key/digest has the exact length or falls within the scheme's supported range.
+- Decide whether multiple base64 representations of the same byte sequence are allowed; new formats should be **canonical** to prevent multiple equivalent strings.
+- Never confuse base64-encoded salt/hash with raw bytes, and never treat base64 character count as entropy length.
 
-**Salt không phải bí mật**, nhưng phần hash/verifier là dữ liệu nhạy cảm, phải hạn chế truy cập vào database và log.
+**Salts are not secret**, yet the hash/verifier portion is sensitive data requiring restricted database and log access.
 
-### Lớp 5 — Kiểm tra nhất quán metadata bên ngoài và bên trong
+### Layer 5 — Check consistency between outer and inner metadata
 
-Nếu DB có cả `scheme="argon2id"` **và** chuỗi bắt đầu `$2b$`, phải coi đó là **xung đột dữ liệu**. Không âm thầm tin một trường và bỏ trường khác.
+If the DB holds `scheme="argon2id"` **and** a string starting with `$2b$`, treat that as a **data conflict**. Never silently trust one field and ignore the other.
 
-Nếu một ứng dụng sử dụng `pepper_id`:
+If an application uses `pepper_id`:
 
-- `pepper_id` chỉ là ID phiên bản, **không phải khóa**.
-- Chỉ cho phép những key ID có trong allowlist/mapping theo môi trường và scheme đã đăng ký.
-- Không ghép ID tùy ý thành đường dẫn secret manager để đọc bất cứ bí mật nào.
-- Nếu khóa cần thiết không tồn tại hoặc secret manager lỗi, **fail closed** và báo lỗi hệ thống phù hợp; không tự xác minh “bỏ pepper”.
+- `pepper_id` is only a version ID, **not the key**.
+- Allow only key IDs present in an allowlist/mapping registered per environment and scheme.
+- Never interpolate an arbitrary ID into a secret manager path to fetch arbitrary secrets.
+- If the required key is missing or the secret manager errors, **fail closed** and report an appropriate system error; never verify “without pepper”.
 
-## 6. Ví dụ record đúng, record lỗi và record nguy hiểm
+## 6. Examples of valid, malformed, and dangerous records
 
-| Record / tình huống | Parser nên làm gì? | Lý do |
+| Record / situation | What should the parser do? | Reason |
 | --- | --- | --- |
-| Argon2id có `v=19,m=65536,t=3,p=1`, salt/digest đúng | Chấp nhận vào đường verify nếu thuộc chính sách | Dữ liệu có cấu trúc hợp lệ |
-| Argon2id `m=999999999` | **Từ chối trước khi verify** | Đề phòng RAM/DoS |
-| Argon2id chứa `m=65536,m=1024` hoặc tham số lạ | Từ chối hoặc dùng parser thư viện có chính sách rõ, không tự chọn “giá trị cuối” | Tránh ambiguity và downgrade |
-| Argon2d trong hệ thống chỉ hỗ trợ Argon2id | Từ chối; migration qua luồng đã thiết kế riêng | Không tự mở rộng allowlist |
-| Bcrypt cost `99` | Từ chối trước thư viện | Chi phí không thể kiểm soát |
-| Bcrypt prefix không hỗ trợ ở thư viện hiện dùng | Từ chối có kiểm soát | Không giả định mọi prefix tương đương |
-| PBKDF2 `iterations=-1` hoặc `10e9` | Từ chối | Không phải số nguyên thập phân theo schema |
-| PBKDF2 được lưu salt base64 hỏng | Từ chối | Không có byte đầu vào đáng tin |
-| Record bị cắt còn một nửa trong DB | Từ chối, ghi lỗi dữ liệu vận hành | Không thử tự phục hồi bằng đoán format |
-| Hash có cú pháp hợp lệ, mật khẩu ứng viên sai | Verify trả sai | Parse/validate không thay thế verify |
-| Hash hợp lệ nhưng work factor cũ | Verify đúng rồi xét nâng cấp | Legacy hợp lệ không đồng nghĩa cần khóa tài khoản |
+| Argon2id with `v=19,m=65536,t=3,p=1`, valid salt/digest | Accept into verification path if within policy | Well-structured data |
+| Argon2id `m=999999999` | **Reject before verifying** | Prevents RAM/DoS |
+| Argon2id with `m=65536,m=1024` or unknown params | Reject or rely on library parser with clear policy; never pick “last value” | Avoids ambiguity and downgrade |
+| Argon2d when system allows only Argon2id | Reject; migrate via dedicated flow if needed | Do not auto-expand allowlist |
+| Bcrypt cost `99` | Reject before library call | Uncontrollable cost |
+| Bcrypt prefix unsupported by current library | Reject cleanly | Do not assume all prefixes are equivalent |
+| PBKDF2 `iterations=-1` or `10e9` | Reject | Not a valid decimal integer per schema |
+| PBKDF2 with corrupted salt base64 | Reject | No trustworthy input bytes |
+| Record truncated halfway in the DB | Reject, log operational data error | Do not try to recover by guessing format |
+| Syntactically valid hash, wrong candidate password | Verify returns false | Parse/validate does not replace verify |
+| Valid hash with legacy work factor | Verify true, then evaluate upgrade | Valid legacy record does not mean lock out account |
 
-## 7. Ví dụ Python: parse an toàn, giới hạn trước verify
+## 7. Python example: safe parsing and bounding before verify
 
-Phần này minh họa một **allowlist hẹp** gồm:
+This section illustrates a **narrow allowlist** covering:
 
 - Argon2id PHC `v=19`.
-- Bcrypt `$2b$` cho bản ghi legacy đã xác nhận.
-- PBKDF2-HMAC-SHA256 với một format **tự định nghĩa rõ ràng**: `pbkdf2-sha256$iterations$salt_base64$derived_base64`.
+- Bcrypt `$2b$` for confirmed legacy records.
+- PBKDF2-HMAC-SHA256 in a **clearly self-defined format**: `pbkdf2-sha256$iterations$salt_base64$derived_base64`.
 
-Ví dụ sử dụng `argon2-cffi` và `bcrypt` (cài bằng package manager của dự án). Nó **không** hỗ trợ mọi PHC/MCF có thể xuất hiện trên thế giới và **không** phải parser/password manager production hoàn chỉnh. Các dải chi phí là **minh họa giới hạn vận hành**, cần lập theo dữ liệu thực tế, threat model và benchmark.
+The example uses `argon2-cffi` and `bcrypt` (installed via your project's package manager). It does **not** support every possible PHC/MCF format in the wild and is **not** a complete production parser/password manager. Cost ranges **illustrate operational bounds** and must be set according to real data, threat model, and benchmarks.
 
 ```python
 import base64
@@ -275,9 +275,9 @@ from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
 
 MAX_RECORD_CHARS = 512
-MAX_PASSWORD_BYTES = 1024  # Chính sách ví dụ, không cắt âm thầm.
+MAX_PASSWORD_BYTES = 1024  # Example policy; do not silently truncate.
 
-# Đây là allowlist có chủ ý, không phải toàn bộ chuẩn PHC.
+# Intentional allowlist, not the entire PHC specification.
 ARGON2ID_RE = re.compile(
     r"\$argon2id\$v=19\$m=([1-9][0-9]*),t=([1-9][0-9]*),"
     r"p=([1-9][0-9]*)\$([A-Za-z0-9+/]+)\$([A-Za-z0-9+/]+)\Z"
@@ -299,7 +299,7 @@ class ParsedVerifier:
     expected: bytes | None = None
 
 def decode_phc_b64(segment: str) -> bytes:
-    # Argon2 PHC dùng base64 không padding.
+    # Argon2 PHC uses unpadded base64.
     if len(segment) > 128:
         raise ValueError("PHC segment too long")
     padded = segment + "=" * ((-len(segment)) % 4)
@@ -308,13 +308,13 @@ def decode_phc_b64(segment: str) -> bytes:
     except (binascii.Error, ValueError) as exc:
         raise ValueError("Invalid PHC base64") from exc
 
-    # Không chấp nhận nhiều biểu diễn cho cùng một dãy byte.
+    # Reject multiple representations for the same byte sequence.
     if base64.b64encode(decoded).decode("ascii").rstrip("=") != segment:
         raise ValueError("Non-canonical PHC base64")
     return decoded
 
 def decode_canonical_b64(segment: str) -> bytes:
-    # Format PBKDF2 trong ví dụ dùng base64 chuẩn có padding.
+    # PBKDF2 format in this example uses standard padded base64.
     if len(segment) > 128:
         raise ValueError("Base64 segment too long")
     try:
@@ -339,7 +339,7 @@ def parse_verifier(encoded: str) -> ParsedVerifier:
         time_cost = int(m.group(2))
         parallelism = int(m.group(3))
 
-        # Dải CHẤP NHẬN được minh họa, không phải chuẩn bắt buộc.
+        # Illustrative ACCEPTANCE range, not a mandatory standard.
         if not (32768 <= memory_kib <= 262144):
             raise ValueError("Argon2id memory outside policy")
         if not (1 <= time_cost <= 8):
@@ -381,27 +381,27 @@ def parse_verifier(encoded: str) -> ParsedVerifier:
             expected=expected,
         )
 
-    # Không thử lần lượt SHA-256, MD5 hay các scheme không biết.
+    # Do not sequentially try SHA-256, MD5, or unknown schemes.
     raise ValueError("Unsupported or malformed verifier")
 ```
 
-**Điểm đáng chú ý của parser:**
+**Notable parser details:**
 
-1. `fullmatch` buộc toàn bộ record khớp với một format được cho phép, không chấp nhận prefix hợp lệ cộng thêm dữ liệu tùy ý.
-2. Mỗi scheme có **kiểm tra riêng** về phiên bản, salt, hash length và tham số chi phí.
-3. `decode_phc_b64` và `decode_canonical_b64` thể hiện rằng **PHC không padding** và **base64 chuẩn có padding** là hai quy tắc format khác nhau.
-4. `MAX_RECORD_CHARS` cùng giới hạn segment chặn input rất lớn trước bước decode và KDF.
-5. Dải `m/t/p`, bcrypt cost, PBKDF2 iterations chỉ minh họa. Production phải căn cứ vào **thông số của hash cũ thực tế** và giới hạn tài nguyên của hạ tầng, không đặt ngưỡng tùy tiện làm khóa người dùng hợp lệ.
-6. Parser này chỉ nhận `$2b$` để giữ phạm vi rõ. Nếu có dữ liệu `$2a$`/`$2y$`, phải bổ sung **có chủ đích**, kiểm thử tính tương thích và hành vi thư viện trước khi đưa vào allowlist.
+1. `fullmatch` forces the entire record to match a permitted format, rejecting valid prefixes followed by arbitrary trailing data.
+2. Each scheme performs **separate checks** for version, salt, hash length, and cost parameters.
+3. `decode_phc_b64` and `decode_canonical_b64` demonstrate that **unpadded PHC** and **standard padded base64** are distinct format rules.
+4. `MAX_RECORD_CHARS` and segment bounds block huge inputs before decoding and KDF execution.
+5. Ranges for `m/t/p`, bcrypt cost, and PBKDF2 iterations are illustrative only. Production systems must reflect **actual legacy hash parameters** and infrastructure resource caps without arbitrarily locking out valid users.
+6. This parser accepts only `$2b$` to keep scope clear. If `$2a$`/`$2y$` records exist, add them **intentionally** after testing compatibility and library behavior before allowlisting.
 
-### 7.1. Verify bằng API của thư viện
+### 7.1. Verify using the library's API
 
-Sau parse/validate, **không tự tính hàm nén Argon2 hoặc mô phỏng bcrypt**. Chỉ dùng thư viện chuyên dụng để xác minh.
+After parsing/validation, **never reimplement Argon2 compression or simulate bcrypt manually**. Use only dedicated libraries for verification.
 
 ```python
 argon_hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB: cấu hình TẠO MỚI minh họa.
+    memory_cost=65536,  # KiB: illustrative CREATION config.
     time_cost=3,
     parallelism=1,
     salt_len=16,
@@ -417,14 +417,14 @@ def verify_parsed(password: str, record: ParsedVerifier) -> bool:
 
     if record.scheme == "argon2id":
         try:
-            # Thư viện tự đọc m/t/p từ encoded hash đã validate.
+            # Library reads m/t/p from the already-validated encoded hash.
             return argon_hasher.verify(record.encoded, password)
         except (InvalidHashError, VerificationError):
             return False
 
     if record.scheme == "bcrypt-2b":
-        # Ví dụ này không cho phép silent truncation.
-        # Legacy từng cắt >72 byte cần đường xử lý riêng.
+        # This example disallows silent truncation.
+        # Legacy data that truncated >72 bytes needs separate handling.
         if len(raw) > 72:
             raise ValueError("bcrypt password exceeds supported bytes")
         try:
@@ -445,15 +445,15 @@ def verify_parsed(password: str, record: ParsedVerifier) -> bool:
     raise ValueError("Unknown verifier scheme")
 ```
 
-Ví dụ sử dụng `ParsedVerifier` từ hàm parse. Trong hệ thống thật, nên **không coi mọi exception như sai mật khẩu**. Có ba nhóm kết quả cần phân biệt trong logic nội bộ:
+This example consumes `ParsedVerifier` from the parse function. In real systems, **do not treat every exception as a wrong password**. Distinguish three internal outcome classes:
 
-- **Sai mật khẩu**: verify hoàn thành và báo không khớp.
-- **Record hỏng hoặc không được phép**: parse/validate thất bại; báo sự cố dữ liệu/bản ghi, không thử format dự phòng tùy tiện.
-- **Lỗi hệ thống**: thiếu RAM, thư viện/KMS không phản hồi hoặc DB lỗi; **fail closed**, có cảnh báo vận hành và phản hồi phù hợp, không cấp phiên.
+- **Wrong password**: verification completes and reports mismatch.
+- **Corrupted or disallowed record**: parse/validate fails; report a data/record incident instead of falling back to arbitrary formats.
+- **System error**: out of memory, unresponsive library/KMS, or DB failure; **fail closed**, raise operational alerts, return an appropriate error, and never issue a session.
 
-Bên ngoài nên dùng **phản hồi xác thực chung** để hạn chế enumeration. Hệ thống observability có thể phân biệt loại lỗi bằng mã sự kiện nội bộ nhưng **không log password, raw verifier, pepper hoặc token**.
+Externally, return a **generic authentication response** to limit enumeration. Observability can distinguish error classes using internal event codes while **never logging passwords, raw verifiers, peppers, or tokens**.
 
-### 7.2. Sinh bản ghi PBKDF2 phù hợp format của ví dụ
+### 7.2. Generating a PBKDF2 record matching the example format
 
 ```python
 import secrets
@@ -463,7 +463,7 @@ def create_pbkdf2_example(password: str) -> str:
     if len(raw) > MAX_PASSWORD_BYTES:
         raise ValueError("Password exceeds input policy")
 
-    iterations = 600_000  # Chỉ minh họa, cần benchmark.
+    iterations = 600_000  # Illustrative only; benchmark.
     salt = secrets.token_bytes(16)
     derived = hashlib.pbkdf2_hmac(
         "sha256", raw, salt, iterations, dklen=32
@@ -482,63 +482,63 @@ assert verify_parsed("chi-la-mat-khau-gia-lap", parsed)
 assert not verify_parsed("mat-khau-sai", parsed)
 ```
 
-Các ví dụ này là **mã minh họa**, không phải hệ thống xác thực hoàn chỉnh. Chúng chưa có kiểm tra mật khẩu bị lộ, normalization theo policy, giới hạn login, session/MFA, xử lý race khi nâng cấp, pepper, timeout và kiểm tra tải dưới nhiều KDF concurrent.
+These examples are **illustrative snippets**, not a complete authentication system. They lack breached-password checks, policy normalization, login rate limiting, session/MFA, upgrade race handling, peppers, timeouts, and load testing under concurrent KDFs.
 
-## 8. Nguyên tắc “parse trước KDF” không được hiểu máy móc
+## 8. Do not interpret “parse before KDF” mechanically
 
-Ở mức kiến trúc, bước parse/validate nên rẻ hơn đáng kể so với hash/verify để tránh DoS. Tuy nhiên vẫn có các chi tiết cần chú ý:
+Architecturally, the parse/validate step should be significantly cheaper than hash/verify to prevent DoS. However, several subtleties remain:
 
-- **Bước parse cũng có thể bị lạm dụng** nếu biểu thức chính quy gây backtracking tốn CPU, input không giới hạn hoặc decode cấp phát quá lớn. Dùng format hẹp, anchored regex, cap độ dài và giới hạn số trường trước.
-- **Giới hạn chi phí** phải được thực thi trước gọi thuật toán hoặc thư viện có thể phân bổ RAM/CPU theo metadata.
-- **Không tự parse để thay thế thư viện mã hóa**: chỉ trích metadata nhằm quyết định có cho phép verify, còn cách tính hash để thư viện đảm nhiệm.
-- **Không suy đoán phiên bản từ vài ký tự đầu**: chuỗi có prefix giống PHC nhưng sai tham số không phải record hợp lệ.
-- **Không chấp nhận mọi hash legacy để giữ tỷ lệ đăng nhập**: mở quá nhiều đường verify làm tăng khả năng sai sót, downgrade và khó kiểm toán.
+- **Parsing itself can be abused** if regexes cause catastrophic backtracking, inputs are unbounded, or decoding allocates huge buffers. Use narrow formats, anchored regexes, length caps, and field count limits first.
+- **Cost bounds** must be enforced before calling an algorithm or library that allocates RAM/CPU from metadata.
+- **Never parse to replace the cryptographic library**: extract metadata only to decide whether verification is allowed, leaving hash computation to the library.
+- **Never infer a version from a few leading characters**: a string with a PHC-like prefix and invalid parameters is not a valid record.
+- **Never accept every legacy hash just to maximize login rates**: keeping too many verification paths open increases bug surface, downgrade risk, and audit complexity.
 
-Một chiến lược tốt là có **hai lớp**: lớp validation của ứng dụng áp dụng allowlist/resource budget, sau đó thư viện được duy trì kiểm tra định dạng và thực hiện phép xác minh thực sự.
+A sound strategy uses **two layers**: application validation enforces allowlists and resource budgets, and a maintained library then parses the format and performs the actual verification.
 
-### Tránh regex mất nhiều thời gian
+### Avoid expensive regexes
 
-Một biểu thức quá tổng quát như `(.+)+` trên input dài có thể làm parser mất nhiều CPU trước cả khi chạy KDF. Trong ví dụ, các regex dùng lớp ký tự cụ thể và được giới hạn bởi `MAX_RECORD_CHARS`. Với dữ liệu có cấu trúc phức tạp hơn, có thể dùng parser tuần tự hoặc thư viện định dạng đáng tin cậy.
+An overly broad expression such as `(.+)+` on long inputs can burn heavy CPU in the parser before reaching the KDF. In the example, regexes use explicit character classes bounded by `MAX_RECORD_CHARS`. For more complex structured data, use sequential parsers or trusted format libraries.
 
-## 9. Kiểm soát cost và nguy cơ gây DoS
+## 9. Controlling costs and DoS risks
 
-Vì cost được lưu trong verifier, việc cho phép một bản ghi bất thường có thể gây hậu quả lớn.
+Because costs live inside the verifier, permitting an anomalous record can have severe consequences.
 
 ### Argon2id
 
-Nếu `m=65536` KiB, một lần verify dùng khoảng **64 MiB vùng nhớ làm việc chính**. Nếu 40 phép chạy cùng lúc:
+With `m=65536` KiB, a single verification uses roughly **64 MiB of primary working memory**. With 40 concurrent operations:
 
 ```text
-RAM KDF gần đúng = 40 × 64 MiB
-                 = 2560 MiB
-                 = 2,5 GiB
+Approximate KDF RAM = 40 × 64 MiB
+                    = 2560 MiB
+                    = 2.5 GiB
 
-Chưa gồm:
-  - bộ nhớ ứng dụng/runtime
-  - database client, queue, cache
-  - overhead của thuật toán/thư viện
-  - tải của các dịch vụ khác trên cùng máy/node
+Excluding:
+  - application/runtime memory
+  - database clients, queues, caches
+  - algorithm/library overhead
+  - load from other services on the same machine/node
 ```
 
-Nếu parser chấp nhận một record tự ý đặt `m` ở mức hàng trăm GiB, chỉ một phép verify có thể đòi hỏi quá nhiều RAM. Vì vậy phải có **hard cap m/t/p** theo chính sách, thêm **giới hạn tổng số KDF đang chạy** theo ngân sách tài nguyên.
+If the parser accepts a record arbitrarily specifying `m` in hundreds of GiB, a single verification can demand excessive RAM. Therefore, enforce a **hard cap on m/t/p** per policy, plus a **limit on total concurrent KDF operations** matching the resource budget.
 
 ### bcrypt
 
-Cost bcrypt tăng theo thang gần `2^cost`; cost cao bất thường có thể khiến một request giữ CPU quá lâu. Ngay cả khi chuỗi hash đúng kiểu, vẫn phải kiểm tra cost thuộc vùng cho phép trước `checkpw`.
+bcrypt cost grows roughly as `2^cost`; abnormally high costs can pin a CPU for a single request for too long. Even if a hash string is well-formed, check that cost lies in the permitted range before calling `checkpw`.
 
 ### PBKDF2
 
-Metadata `iterations` quá lớn có thể khiến CPU chạy thời gian dài. Số vòng phải là số nguyên hợp lệ, trong phạm vi chính sách, và mọi thay đổi phải được benchmark. Trường `dkLen` nếu được cho phép điều chỉnh cần có giới hạn rõ để tránh tính nhiều block không cần thiết.
+Huge `iterations` metadata can occupy the CPU for extended durations. Round counts must be valid integers within policy ranges, and every change must be benchmarked. If `dkLen` is configurable, enforce an explicit bound to avoid computing unnecessary blocks.
 
-### Một sai lầm về “dummy hash”
+### A pitfall regarding “dummy hashes”
 
-Để giảm khác biệt thời gian giữa tài khoản tồn tại và không tồn tại, một số hệ thống chạy một KDF đối với tài khoản không có thật. Nếu triển khai không có rate limit và giới hạn đồng thời, kẻ tấn công có thể gửi nhiều username giả để gây tải KDF.
+To reduce timing differences between existing and non-existent accounts, some systems run a KDF for non-existent usernames. Without rate limiting and concurrency caps, an attacker can submit many fake usernames to induce heavy KDF load.
 
-Lựa chọn cách làm giảm enumeration phải gắn với **threat model và capacity planning**. Không cho phép luồng “username không tồn tại” bỏ qua mọi kiểm soát abuse trước khi gọi một KDF đắt.
+Mitigating enumeration must align with your **threat model and capacity planning**. Never let the “non-existent username” branch bypass abuse controls before calling an expensive KDF.
 
-## 10. Metadata có phiên bản và pepper
+## 10. Versioned metadata and peppers
 
-Một password verifier record đôi khi có thêm metadata:
+A password verifier record sometimes includes additional metadata:
 
 ```json
 {
@@ -549,70 +549,70 @@ Một password verifier record đôi khi có thêm metadata:
 }
 ```
 
-Đây là **record minh họa**; nếu ứng dụng dùng pre-hash có pepper, cần có bộ xử lý đúng scheme. Không được đưa hash của scheme `argon2id-hmac-sha256-prehash` vào bộ verify Argon2id thuần với mật khẩu gốc, vì đầu vào thực tế của KDF là kết quả HMAC tiền xử lý.
+This is an **illustrative record**; if an application uses a peppered pre-hash, it must invoke the handler matching that exact scheme. Never feed an `argon2id-hmac-sha256-prehash` hash into a plain Argon2id verifier with the raw password, because the KDF's real input was the preprocessed HMAC output.
 
-### Quy tắc cho scheme có pepper
+### Rules for peppered schemes
 
-- `scheme` phải chỉ rõ pepper được đưa vào **trước hay sau KDF**, dùng thuật toán nào và version mấy.
-- `pepper_id` cho biết ID khóa được phép dùng, **không** chứa bản thân pepper.
-- Khóa pepper phải ở **secret manager/KMS/HSM ngoài DB**, tách quyền với nơi lưu verifier.
-- Chỉ cho phép ID trong danh sách phiên bản đã cấp cho ứng dụng; không dùng ID từ DB làm đường dẫn hoặc tên resource tùy ý để lấy secret.
-- Khi thiếu khóa, lỗi KMS hoặc scheme không khớp, **không fallback sang verify không pepper**.
-- Khi đổi pepper, hash cũ vẫn cần khóa version cũ để verify, rồi tạo hash mới sau xác minh thành công hoặc dùng quy trình reset đáng tin cậy.
+- `scheme` must specify whether the pepper is applied **before or after the KDF**, with which algorithm and version.
+- `pepper_id` gives an authorized key version ID, **not** the pepper itself.
+- Pepper keys must reside in a **secret manager/KMS/HSM outside the DB**, with permissions isolated from verifier storage.
+- Allow only key IDs from a pre-registered allowlist for the application; never let an arbitrary DB ID construct a path or resource name to fetch any secret.
+- When a key is missing, KMS errors, or the scheme mismatches, **never fall back to verifying without the pepper**.
+- During pepper rotation, old hashes still need the old key version to verify, after which a new hash is created upon successful verification or via a trusted reset flow.
 
-**Không nên lưu raw password KDF output chưa pepper cùng một tag HMAC hậu xử lý** nếu điều đó cho phép kẻ tấn công kiểm tra mật khẩu offline bằng raw output, bỏ qua pepper.
+**Never store an unpeppered raw password KDF output alongside a post-processed HMAC tag** if doing so lets an attacker verify passwords offline using the raw output while bypassing the pepper.
 
-## 11. Khi nào parse record không phải là đủ?
+## 11. When is parsing the record not enough?
 
-### 11.1. Mật khẩu đầu vào và Unicode
+### 11.1. Password inputs and Unicode
 
-Chuỗi verifier là dữ liệu **ASCII theo schema**; mật khẩu người dùng có thể là Unicode. Parser không quyết định được các quy tắc như:
+Verifier strings are **schema-defined ASCII data**; user passwords can be Unicode. The parser cannot determine rules such as:
 
-- Có chuẩn hóa Unicode NFC hay giữ nguyên các code point đã nhập không?
-- Độ dài tính theo code point, grapheme hay byte UTF-8?
-- Có giới hạn body/input rõ ràng để chống DoS nhưng vẫn chấp nhận passphrase dài không?
-- Với bcrypt legacy, liệu một phần mật khẩu sau byte thứ 72 từng bị bỏ qua âm thầm không?
-- Các service đăng ký, đăng nhập, đổi mật khẩu và reset có cùng chính sách xử lý đầu vào không?
+- Should Unicode NFC normalization be applied, or should raw code points be preserved?
+- Is length measured in code points, graphemes, or UTF-8 bytes?
+- Are explicit body/input caps enforced against DoS while still supporting long passphrases?
+- For legacy bcrypt, was any password suffix beyond byte 72 silently dropped in the past?
+- Do registration, login, password-change, and reset services share the exact same input-handling policy?
 
-Các quy tắc này phải được **phiên bản hóa nếu có thay đổi** và áp dụng trước khi đưa mật khẩu vào verifier tương ứng. Một record bcrypt đúng cú pháp không chứng minh hệ thống cũ đã xác minh đầy đủ mật khẩu dài.
+These rules must be **versioned if changed** and applied before passing the password to the corresponding verifier. A syntactically valid bcrypt record does not prove the legacy system checked the full length of long passwords.
 
-### 11.2. Database collation và encoding
+### 11.2. Database collation and encoding
 
-Hash được mã hóa ASCII phải được lưu và truy xuất **nguyên vẹn**. Không áp dụng những phép biến đổi như:
+ASCII-encoded hashes must be stored and retrieved **intact**. Never apply transformations such as:
 
-- Chuyển chữ hoa/thường, trim dấu cách hoặc normalize chuỗi hash ngoài schema.
-- Cắt bớt cột vì độ dài cố định quá ngắn cho Argon2id/format khác.
-- Chuyển từ bytes sang Unicode theo encoding mặc định rồi ghi lại.
-- Ép JSON field thành số floating-point làm mất chính xác `iterations`.
-- Bỏ mất metadata `scheme`, `pepper_id` khi backup/restore.
+- Changing case, trimming spaces, or normalizing hash strings outside the schema.
+- Truncating columns due to fixed widths too short for Argon2id/other formats.
+- Converting bytes to Unicode using a default encoding and saving back.
+- Coercing JSON fields into floating-point numbers, losing precision on `iterations`.
+- Dropping `scheme` or `pepper_id` metadata during backup/restore.
 
-Dùng cột/kiểu phù hợp, encoding rõ ràng, kiểm tra migration schema và chỉ tạo record qua thư viện/adapter được kiểm soát.
+Use appropriate columns/types, explicit encodings, verified schema migrations, and generate records only through controlled libraries/adapters.
 
-### 11.3. Giá trị cost cũ nhưng vẫn hợp lệ
+### 11.3. Older but still valid cost values
 
-Nếu bản ghi dùng cost thấp, parser nên có khả năng **nhận diện và xác minh** nó trong chính sách legacy được phê duyệt, sau đó nâng cấp. “Không đạt tham số hiện hành” không tự động đồng nghĩa “hỏng format”.
+If a record uses a lower cost, the parser should be able to **recognize and verify** it under an approved legacy policy, then upgrade it. “Below current target parameters” does not automatically mean “corrupted format”.
 
-Ngược lại, nếu bản ghi dùng cost **quá cao so với hard cap** gây nguy cơ cạn tài nguyên, hệ thống không được cố chạy verify chỉ vì muốn cứu một tài khoản; cần đường khôi phục/điều tra phù hợp.
+Conversely, if a record carries a cost **above the hard cap** risking resource exhaustion, the system must not attempt to verify it merely to rescue one account; route it through an appropriate recovery/investigation workflow.
 
-## 12. Rehash: nâng cấp sau khi verify đúng
+## 12. Rehash: upgrading after valid verification
 
-Khi tăng work factor hoặc chuyển từ bcrypt/PBKDF2 sang Argon2id, ứng dụng **không thể chỉ chỉnh metadata trong record**.
+When increasing a work factor or migrating from bcrypt/PBKDF2 to Argon2id, the application **cannot simply edit metadata in the record**.
 
 ```text
-SAI:
+WRONG:
   password_hash = "$argon2id$v=19$m=32768,t=2,p=1$..."
-  sửa chuỗi "m=32768" thành "m=65536"
-  rồi coi như đã tăng độ mạnh.
+  edit the string "m=32768" to "m=65536"
+  and assume strength increased.
 
-ĐÚNG:
-  1. Parse/validate hash cũ.
-  2. Verify mật khẩu người dùng vừa nhập theo hash cũ.
-  3. Nếu thành công, tạo hash mới từ mật khẩu đó,
-     với salt mới và m/t/p theo chính sách hiện hành.
-  4. Cập nhật hash mới có điều kiện.
+RIGHT:
+  1. Parse/validate the old hash.
+  2. Verify the user's newly entered password against the old hash.
+  3. If valid, create a new hash from that password,
+     with a new salt and current policy m/t/p.
+  4. Conditionally update the new hash.
 ```
 
-Ví dụ luồng cập nhật có điều kiện:
+Example conditional update flow:
 
 ```sql
 UPDATE account_credentials
@@ -622,178 +622,178 @@ WHERE account_id = :account_id
   AND password_verifier = :old_verifier;
 ```
 
-Nếu câu lệnh cập nhật **0 dòng**, một phiên khác có thể đã đổi mật khẩu, reset hoặc nâng cấp hash; không được ghi đè trạng thái mới chỉ để hoàn tất rehash. Hãy xử lý như tranh chấp, kiểm tra lại policy/session nếu cần. Với database hoặc các hệ thống đa kho, phiên bản credential riêng có thể phù hợp hơn so sánh chuỗi hash dài.
+If the statement updates **0 rows**, another session may have changed, reset, or upgraded the password; never overwrite the newer state just to complete a rehash. Handle it as a conflict and re-check policy/session if needed. For certain databases or multi-store systems, a dedicated credential version column may be preferable to comparing long hash strings.
 
-**Không rehash từ chuỗi hash cũ như thể đó là plaintext password.** Một thuật toán tạo verifier mới từ đầu vào **mật khẩu gốc vừa verify thành công**, không từ dữ liệu một chiều lưu ở DB.
+**Never rehash from the old hash string as if it were a plaintext password.** An algorithm creates a new verifier from the **newly verified original password**, not from one-way data stored in the DB.
 
-### Hash cũ không có định dạng nhận diện
+### Legacy hashes lacking an identifying format
 
-Một cột chứa 64 ký tự hex có thể là SHA-256, nhưng **không được kết luận chỉ bằng độ dài**. Nếu trước đây ứng dụng lưu format không có version, cần kiểm kê mã tạo/verify và dữ liệu legacy, tạo mapping rõ, rồi chỉ hỗ trợ các đường xác minh đã được biết. Đừng viết “nếu hash không khớp với Argon2id thì thử SHA-256/MD5” theo kiểu đoán mọi phương án.
+A column holding 64 hex characters might be SHA-256, yet **you must not conclude that from length alone**. If an application previously stored unversioned formats, inventory the creation/verification code and legacy data, build an explicit mapping, and support only known verification paths. Never write “if Argon2id fails, try SHA-256/MD5” as a catch-all guess.
 
-## 13. Xử lý lỗi an toàn và không lộ thông tin
+## 13. Safe error handling without information leakage
 
-Hệ thống nên phân biệt trạng thái ở **bên trong**, nhưng giới hạn thông tin bộc lộ ra ngoài:
+The system should distinguish states **internally**, while limiting what is exposed externally:
 
-| Trạng thái nội bộ | Xử lý vận hành | Phản hồi bên ngoài |
+| Internal state | Operational handling | External response |
 | --- | --- | --- |
-| Sai mật khẩu | Ghi nhận lần thất bại và áp dụng rate limit | Thông báo đăng nhập không thành công, không tiết lộ chi tiết |
-| Account không tồn tại | Áp dụng chống enumeration và abuse controls | Thông điệp chung theo chính sách |
-| Verifier record hỏng | Cảnh báo integrity/khôi phục, không cấp phiên | Không cung cấp nội dung hash, scheme hoặc parser error |
-| Scheme/version chưa hỗ trợ | Có đường migration/khôi phục được phê duyệt | Thông điệp chung hoặc lỗi hỗ trợ thích hợp |
-| KDF resource cap bị vượt | Từ chối chạy phép tính; cảnh báo và điều tra | Không cấp phiên, không công bố giá trị cost |
-| KMS/pepper không sẵn sàng | Fail closed, cảnh báo lỗi dịch vụ | Lỗi tạm thời phù hợp, không coi là mật khẩu đúng |
-| Verify đúng | Tiếp tục MFA, risk controls, quản lý phiên | Chỉ cấp phiên sau khi đủ điều kiện |
+| Wrong password | Record failed attempt and enforce rate limits | Generic login failure message, no details revealed |
+| Non-existent account | Apply anti-enumeration and abuse controls | Generic message per policy |
+| Corrupted verifier record | Alert on integrity/recovery, issue no session | Never expose hash contents, scheme, or parser error |
+| Unsupported scheme/version | Route to approved migration/recovery path | Generic message or appropriate support error |
+| KDF resource cap exceeded | Refuse computation; alert and investigate | Issue no session, do not disclose cost values |
+| KMS/pepper unavailable | Fail closed, alert on service failure | Appropriate temporary error, never treat as valid password |
+| Verification succeeded | Proceed to MFA, risk controls, session management | Issue session only when all conditions are met |
 
-Không đưa raw exception của parser lên HTTP response, không in `stored_hash` vào stack trace/log ứng dụng và không dùng chính sự khác nhau giữa các lỗi để tiết lộ tài khoản có tồn tại hay không.
+Never leak raw parser exceptions in HTTP responses, print `stored_hash` in stack traces or application logs, or let error differences reveal whether an account exists.
 
-**Không giải quyết mọi lỗi bằng việc trả `false` rồi bỏ qua cảnh báo.** Record bị hỏng hàng loạt có thể là dấu hiệu migration thất bại hoặc sự cố integrity, cần được xử lý khác với các lần nhập sai mật khẩu bình thường.
+**Never handle all errors by silently returning `false` without alerting.** Widespread corrupted records may indicate a failed migration or an integrity incident, requiring different handling from normal mistyped passwords.
 
-## 14. Kế hoạch kiểm thử, fuzz và kiểm tra tương thích
+## 14. Testing, fuzzing, and compatibility verification plan
 
-Một bộ kiểm thử tốt cần bao phủ **đúng định dạng**, **dữ liệu hỏng**, **giá trị biên** và **khả năng vận hành**.
+A strong test suite must cover **valid formats**, **corrupted data**, **boundary values**, and **operational behavior**.
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| Argon2id PHC hợp lệ, mật khẩu đúng | Parse/validate thành công, verify đúng |
-| Argon2id PHC hợp lệ, mật khẩu sai | Parse/validate thành công, verify sai |
-| Argon2id `m` quá lớn | Từ chối **trước verify**; không cấp phát lượng RAM đó |
-| Argon2id `t=0`, `p=0`, `m < 8p` | Từ chối theo chính sách |
-| Argon2i/d xuất hiện khi chỉ allowlist Argon2id | Từ chối có kiểm soát |
-| Version PHC không hỗ trợ | Từ chối, không tự hạ cấp |
-| Bcrypt `$2b$` đúng độ dài/cost | Parse/validate và verify bằng bcrypt tương ứng |
-| Bcrypt có cost bất thường `99` | Từ chối trước khi KDF tốn CPU |
-| Bcrypt prefix legacy `$2y$` chưa được phép | Từ chối; migration riêng nếu cần |
-| PBKDF2 có iterations âm, chữ, lũy thừa dạng `1e6` | Từ chối trước khi chạy PBKDF2 |
-| PBKDF2 base64 thiếu/ký tự lạ/không canonical | Từ chối |
-| Salt hoặc digest được decode sai độ dài | Từ chối |
-| Record có ký tự newline, NUL hoặc Unicode lạ | Từ chối trong format ASCII |
-| Record quá dài, nhiều đoạn lặp hoặc regex input xấu | Parser giới hạn công việc, không treo |
-| Trường scheme ngoài DB mâu thuẫn prefix bên trong | Từ chối record không nhất quán |
-| `pepper_id` tùy ý hoặc không được cấp quyền | Không truy cập secret ngoài allowlist |
-| Secret manager lỗi | Fail closed, không verify bỏ pepper |
-| Mật khẩu Unicode/byte dài | Xử lý theo input policy; không âm thầm cắt |
-| Hash legacy tham số thấp nhưng được hỗ trợ | Verify đúng, đánh dấu cần nâng cấp |
-| Hai request cùng rehash | Chỉ cập nhật có điều kiện; không đè thay đổi mật khẩu |
-| Đăng ký/đổi/reset tạo hash mới | Chỉ dùng scheme và chi phí hiện hành |
-| Database bị lộ giả định | Threat model vẫn đánh giá được offline guessing và khả năng lộ pepper |
-| Kiểm tra log và trace | Không có mật khẩu, pepper, raw KDF intermediate hoặc verifier không cần thiết |
+| Valid Argon2id PHC, right password | Parse/validate succeeds, verify returns true |
+| Valid Argon2id PHC, wrong password | Parse/validate succeeds, verify returns false |
+| Argon2id with oversized `m` | Rejected **before verify**; does not allocate that RAM |
+| Argon2id `t=0`, `p=0`, `m < 8p` | Rejected per policy |
+| Argon2i/d appears when only Argon2id is allowlisted | Rejected cleanly |
+| Unsupported PHC version | Rejected, no auto-downgrade |
+| Bcrypt `$2b$` with valid length/cost | Parsed/validated and verified via bcrypt |
+| Bcrypt with extreme cost `99` | Rejected before KDF burns CPU |
+| Disallowed legacy `$2y$` bcrypt prefix | Rejected; separate migration if needed |
+| PBKDF2 with negative iterations, letters, or `1e6` notation | Rejected before running PBKDF2 |
+| PBKDF2 base64 truncated, invalid chars, or non-canonical | Rejected |
+| Decoded salt or digest has wrong byte length | Rejected |
+| Record containing newlines, NUL, or unexpected Unicode | Rejected in ASCII format |
+| Oversized record, repeated segments, or pathological regex input | Parser bounds work, never hangs |
+| Outer DB `scheme` contradicts inner prefix | Reject inconsistent record |
+| Arbitrary or unauthorized `pepper_id` | Never accesses secrets outside allowlist |
+| Secret manager failure | Fail closed, never verify without pepper |
+| Long Unicode/byte passwords | Handled per input policy; never silently truncated |
+| Supported legacy hash with lower parameters | Verifies true, flagged for upgrade |
+| Two concurrent rehash requests | Conditional update only; never overwrites password change |
+| Registration/change/reset creates new hash | Uses only current scheme and cost |
+| Simulated database breach | Threat model still accounts for offline guessing and potential pepper exposure |
+| Inspect logs and traces | No passwords, peppers, raw KDF intermediates, or unnecessary verifiers |
 
-### Fuzzing parser
+### Fuzzing the parser
 
-Có thể tạo nhiều record **giả** bằng cách biến đổi một bản ghi kiểm thử đã biết:
+Generate many **synthetic** records by mutating a known test record:
 
-- Xóa/nhân đôi dấu `$`, thêm ký tự không hợp lệ.
-- Đổi các tham số thành số rất lớn, số âm, rỗng, giá trị có số 0 đầu hoặc chuỗi dài.
-- Cắt record ở mọi vị trí, thêm newline, NUL, ký tự Unicode.
-- Thay salt/hash bằng base64 lỗi, base64 hợp lệ nhưng sai độ dài.
-- Đổi prefix, version, thứ tự trường hoặc thêm tham số không được hỗ trợ.
+- Remove or duplicate `$` delimiters, insert invalid characters.
+- Change parameters to huge numbers, negative numbers, empty values, leading-zero numbers, or long strings.
+- Truncate the record at every position; inject newlines, NULs, and Unicode characters.
+- Replace salt/hash with invalid base64, or valid base64 of the wrong length.
+- Alter prefixes, versions, field orders, or inject unsupported parameters.
 
-Kỳ vọng: parser **từ chối nhanh, không crash và không gọi KDF** khi dữ liệu chưa đạt kiểm tra. Cần đo thời gian parse, CPU/memory và số phép verify thực sự được gọi. Dùng **dữ liệu giả và môi trường kiểm thử**, tránh đưa mật khẩu thật vào bộ fuzz fixture.
+Expectation: the parser **fails fast, never crashes, and never invokes the KDF** on unvalidated data. Measure parse latency, CPU/memory, and actual verification invocations. Use **synthetic data and test environments**, keeping real passwords out of fuzzing fixtures.
 
-### Kiểm thử nâng thư viện
+### Library upgrade testing
 
-Khi cập nhật `argon2-cffi`, `bcrypt` hoặc framework authentication, chạy tập fixture kiểm thử theo **từng version/format đã được sử dụng**. Đặc biệt lưu ý bcrypt giới hạn 72 byte, các prefix lịch sử, Unicode normalization và khả năng thư viện mới từ chối record mà phiên bản cũ từng chấp nhận.
+When updating `argon2-cffi`, `bcrypt`, or authentication frameworks, run test fixtures covering **every historical version/format ever used**. Pay particular attention to bcrypt's 72-byte limit, historical prefixes, Unicode normalization, and whether a newer library rejects records an older version once accepted.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Tin rằng DB luôn có dữ liệu hợp lệ | Migration hoặc bản ghi bị sửa có thể kích hoạt chi phí ngoài kiểm soát | Parse/validate ở ranh giới tin cậy |
-| Parse được `m=999999999` rồi chạy Argon2id | Nguy cơ cấp phát RAM cực lớn | Hard cap m/t/p trước verify |
-| Regex chỉ kiểm tra prefix `^\$argon2` | Có thể nhận cả biến thể hoặc chuỗi hỏng | Allowlist + fullmatch + thư viện verify |
-| Tự tính hash thủ công từ các field đã parse | Sai thuật toán/encoding và tăng rủi ro mật mã | Giao verify cho thư viện được duy trì |
-| Chấp nhận mọi kiểu “hash có vẻ đúng” | Downgrade và sai định dạng legacy | Scheme/version dispatch rõ ràng |
-| Cho phép fallback sang SHA-256 nếu verify Argon2id sai | Tạo đường yếu ngoài chính sách | Fail closed, không thử nhiều thuật toán tùy tiện |
-| Lưu scheme ngoài DB nhưng không đối chiếu với encoded hash | Metadata có thể mâu thuẫn | Validate consistency |
-| Nhầm base64 PHC và base64url/chuẩn | Salt/digest giải mã sai hoặc có dạng không chuẩn | Cố định quy tắc theo format |
-| Từ chối tất cả hash chi phí thấp hơn chính sách mới | Khóa người dùng legacy hợp lệ | Phân biệt accepted legacy và new policy |
-| Không giới hạn cost lớn vì “chưa từng xảy ra” | Metadata hỏng hoặc bị sửa có thể DoS | Resource caps và concurrency limits |
-| Sửa tham số trong chuỗi hash để nâng cấp | Verify không khớp, không có hash mới đúng | Rehash từ mật khẩu đã xác minh |
-| Bọc Argon2id quanh raw SHA-256 digest cũ | Không tương đương nâng cấp từ mật khẩu gốc | Migrate khi verify hoặc reset an toàn |
-| Xử lý mọi lỗi parser như “mật khẩu sai” và không cảnh báo | Che giấu dữ liệu hỏng/sự cố integrity | Tách lỗi nội bộ, phản hồi ngoài chung |
-| Ghi toàn bộ hash/pepper trong log debug | Tăng bề mặt lộ credential | Log tối thiểu, phân quyền và redaction |
-| Chỉ kiểm tra login, bỏ qua reset/import | Đường tạo verifier yếu vẫn tồn tại | Chung một policy tạo và xác minh |
+| Assuming DB data is always valid | Migrations or tampered records can trigger uncontrolled costs | Parse/validate at the trust boundary |
+| Parsing `m=999999999` and running Argon2id | Risk of extreme RAM allocation | Hard-cap `m/t/p` before verify |
+| Regex checking only `^\$argon2` prefix | Can accept wrong variants or malformed strings | Allowlist + `fullmatch` + library verify |
+| Computing hashes manually from parsed fields | Algorithm/encoding bugs and higher crypto risk | Delegate verification to a maintained library |
+| Accepting anything that “looks like a hash” | Downgrades and legacy format bugs | Explicit scheme/version dispatch |
+| Allowing fallback to SHA-256 when Argon2id fails | Creates an out-of-policy weak path | Fail closed; do not try arbitrary algorithms |
+| Storing `scheme` in DB without checking against encoded hash | Metadata can contradict | Validate consistency |
+| Confusing PHC base64 with base64url/standard base64 | Salt/digest decodes wrongly or becomes non-canonical | Lock rules per format |
+| Rejecting all hashes with costs below new policy | Locks out valid legacy users | Separate legacy acceptance from new creation policy |
+| Not capping high costs because “it hasn't happened yet” | Corrupted or tampered metadata can cause DoS | Resource caps and concurrency limits |
+| Editing parameters inside the hash string to upgrade | Verification mismatches, no valid new hash | Rehash from verified password |
+| Wrapping Argon2id around an old raw SHA-256 digest | Not equivalent to upgrading from original password | Migrate on verify or via secure reset |
+| Treating all parser errors as “wrong password” without alerting | Masks corrupted data / integrity incidents | Separate internal errors, keep external response generic |
+| Logging full hashes/peppers in debug logs | Expands credential exposure surface | Minimal logging, access control, and redaction |
+| Validating only login while skipping reset/import | Weak verifier creation paths remain | Unified creation and verification policy |
 
-## 16. Bài tập tình huống
+## 16. Practical scenarios
 
-Một dịch vụ đã triển khai ba thế hệ lưu trữ:
+A service has deployed three storage generations:
 
-- **Nhóm A:** Argon2id PHC với `m=32768,t=2,p=1`, còn được xác minh.
-- **Nhóm B:** bcrypt `$2b$` với cost cũ, có một số tài khoản từng cho phép mật khẩu dài.
-- **Nhóm C:** PBKDF2-HMAC-SHA256 với iterations được lưu trong cột riêng.
+- **Cohort A:** Argon2id PHC with `m=32768,t=2,p=1`, still verified.
+- **Cohort B:** bcrypt `$2b$` with legacy cost, where some accounts previously allowed long passwords.
+- **Cohort C:** PBKDF2-HMAC-SHA256 with iterations stored in a separate column.
 
-Ứng dụng mới tạo Argon2id với `m=65536,t=3,p=1`, salt riêng. Một lỗi đồng bộ dữ liệu làm một bản ghi xuất hiện `m=999999999`.
+The current app creates Argon2id hashes with `m=65536,t=3,p=1` and unique salts. A data sync bug causes one record to appear with `m=999999999`.
 
-**Câu hỏi 1.** Vì sao phải kiểm tra `m` trước khi giao record cho Argon2id verify?
+**Question 1.** Why must `m` be checked before handing the record to Argon2id verify?
 
-**Gợi ý:** `m` quyết định bộ nhớ làm việc. Một giá trị bất thường có thể gây cấp phát vượt RAM/DoS. Parser và policy phải chặn trước khi KDF thực thi.
+**Hint:** `m` dictates working memory. An anomalous value can cause out-of-memory allocation/DoS. The parser and policy must block it before the KDF runs.
 
-**Câu hỏi 2.** Các hash Argon2id của nhóm A có cần bị từ chối chỉ vì khác cấu hình tạo mới không?
+**Question 2.** Must Cohort A's Argon2id hashes be rejected merely because they differ from the new creation config?
 
-**Gợi ý:** Không nhất thiết. Hãy tách **chính sách chấp nhận legacy** với **chính sách tạo hash hiện hành**. Nếu A nằm trong danh sách được phép, verify đúng rồi nâng cấp sau đăng nhập thành công.
+**Hint:** Not necessarily. Separate **legacy acceptance policy** from **current hash-creation policy**. If A is on the allowlist, verify normally and upgrade after a successful login.
 
-**Câu hỏi 3.** Nếu hệ thống chỉ nhìn tiền tố `$argon2` để cho phép, nguy cơ gì xảy ra?
+**Question 3.** If the system checks only the `$argon2` prefix for acceptance, what risk arises?
 
-**Gợi ý:** Có thể vô tình nhận cả Argon2i/d hoặc format phiên bản chưa được thẩm định. Cần allowlist cụ thể, validate version và giới hạn tài nguyên.
+**Hint:** It might inadvertently accept Argon2i/d or unvetted format versions. Use an explicit allowlist, validate versions, and enforce resource bounds.
 
-**Câu hỏi 4.** Vì sao bcrypt legacy với mật khẩu dài trên 72 byte cần chú ý ngay cả khi record parse được?
+**Question 4.** Why do legacy bcrypt records with passwords over 72 bytes require attention even when the record parses cleanly?
 
-**Gợi ý:** Parser chỉ biết cú pháp hash. Một số thư viện cũ có thể đã cắt input ở byte thứ 72; verify thành công không chứng minh phần suffix đã được kiểm tra. Cần chính sách migration/reset riêng.
+**Hint:** The parser knows only hash syntax. Older libraries may have truncated inputs at byte 72; a successful verify does not prove the suffix was checked. Establish a dedicated migration/reset policy.
 
-**Câu hỏi 5.** Nếu Argon2id hash cũ đã verify đúng, có thể chỉ đổi `m=32768` thành `m=65536` không?
+**Question 5.** Once a legacy Argon2id hash verifies true, can you simply change `m=32768` to `m=65536`?
 
-**Gợi ý:** Không. Cần dùng mật khẩu vừa xác minh để chạy Argon2id **một lần mới** với salt mới và tham số hiện hành; cập nhật DB có điều kiện.
+**Hint:** No. Use the newly verified password to compute a **fresh** Argon2id hash with a new salt and current parameters; update the DB conditionally.
 
-**Câu hỏi 6.** Nếu DB record có `scheme=argon2id` nhưng encoded hash là bcrypt, nên làm gì?
+**Question 6.** If a DB record has `scheme=argon2id` yet the encoded hash is bcrypt, what should happen?
 
-**Gợi ý:** Từ chối record mâu thuẫn và xử lý lỗi dữ liệu. Không tự đoán trường nào đúng hoặc thử cả hai đường xác minh.
+**Hint:** Reject the inconsistent record and handle as a data error. Never guess which field is right or try both verification paths.
 
-**Câu hỏi 7.** Nếu attacker sửa hash thành một bcrypt hash hợp lệ của mật khẩu do họ biết, validation có phát hiện được không?
+**Question 7.** If an attacker replaces a hash with a valid bcrypt hash of a password they know, will validation catch it?
 
-**Gợi ý:** Parser có thể chấp nhận vì format hợp lệ. Ngăn sửa đổi verifier trái phép cần bảo vệ DB write privilege, transaction, audit/integrity và phản ứng sự cố; validation không bảo đảm dữ liệu có nguồn gốc hợp pháp.
+**Hint:** The parser may accept it because the format is valid. Preventing unauthorized verifier tampering requires protecting DB write privileges, transactions, auditing/integrity, and incident response; validation does not guarantee legitimate data provenance.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. Parse thành công có nghĩa mật khẩu đã đúng?**  
-Không. Parse chỉ đọc cấu trúc; validate kiểm tra chính sách, còn verify mới dùng KDF để kiểm tra ứng viên.
+**1. Does successful parsing mean the password is correct?**  
+No. Parsing only reads structure; validation checks policy, while verification runs the KDF to check the candidate.
 
-**2. Vì sao phải giới hạn độ dài record trước khi parse?**  
-Để ngăn cấp phát lớn, thời gian xử lý bất thường và parser DoS trên dữ liệu hỏng/không đáng tin.
+**2. Why bound record length before parsing?**  
+To prevent huge allocations, abnormal processing time, and parser DoS on malformed/untrusted data.
 
-**3. `v=19` trong PHC Argon2id dùng làm gì?**  
-Là giá trị version của thuật toán Argon2 mà thư viện cần hiểu khi verify, không phải số vòng lặp hay phiên bản ứng dụng.
+**3. What is `v=19` used for in Argon2id PHC?**  
+It is the Argon2 algorithm version the library needs during verification, not an iteration count or application version.
 
-**4. Vì sao phải kiểm tra `m/t/p` trước khi chạy Argon2id?**  
-Vì chúng quyết định lượng RAM, công việc và độ song song. Metadata cực lớn có thể gây DoS.
+**4. Why validate `m/t/p` before running Argon2id?**  
+Because they determine RAM, work, and parallelism. Huge metadata values can cause DoS.
 
-**5. Vì sao không nên đoán thuật toán chỉ từ độ dài một chuỗi hex?**  
-Vì nhiều scheme có thể tạo đầu ra cùng độ dài/encoding. Cần metadata/format/version đáng tin và quy tắc legacy rõ ràng.
+**5. Why avoid guessing an algorithm solely from a hex string's length?**  
+Because multiple schemes can produce outputs of the same length/encoding. Reliable metadata/format/version and explicit legacy rules are required.
 
-**6. `pepper_id` nên chứa gì?**  
-Chỉ ID phiên bản/khóa đã được phê duyệt, không phải pepper. Khóa ở kho bí mật ngoài DB; không cho ID tùy ý điều khiển truy xuất secret.
+**6. What should `pepper_id` contain?**  
+Only an approved key/version ID, never the pepper itself. Keys live in a secret store outside the DB; never let arbitrary IDs control secret retrieval.
 
-**7. Tại sao cần `compare_digest` khi tự dùng PBKDF2 verifier?**  
-Để so sánh derived key theo cách giảm rò rỉ qua thời gian so sánh; toàn bộ luồng đăng nhập vẫn cần bảo vệ enumeration và lạm dụng.
+**7. Why use `compare_digest` when implementing a custom PBKDF2 verifier?**  
+To compare derived keys in a way that reduces timing side-channel leaks; the full login flow still needs enumeration and abuse protections.
 
-**8. Record có đúng Argon2id nhưng tham số thấp hơn chính sách mới có luôn là record hỏng?**  
-Không. Nếu là legacy được chấp nhận, có thể verify rồi rehash thành cấu hình hiện hành.
+**8. Is a valid Argon2id record with parameters lower than current policy always a corrupted record?**  
+No. If it is an accepted legacy configuration, it can be verified and rehashed to the current configuration.
 
-**9. Nếu thư viện KDF ném lỗi thiếu RAM, có nên thử verify không dùng salt hoặc pepper không?**  
-Không. Phải fail closed, xử lý sự cố và bảo vệ người dùng; không được hạ cấp bảo mật để “đăng nhập tạm”.
+**9. If a KDF library throws an out-of-memory error, should you try verifying without salt or pepper?**  
+No. Fail closed, handle the incident, and protect users; never downgrade security for “temporary logins”.
 
-**10. Vì sao parser vẫn cần được fuzz dù chỉ có dữ liệu từ DB?**  
-Vì DB có thể lỗi, bị sửa, hoặc chứa dữ liệu legacy không dự kiến; parser là ranh giới tin cậy và có thể bị khai thác để gây tải hoặc kích hoạt đường verify sai.
+**10. Why fuzz the parser even when input comes only from the DB?**  
+Because the DB can suffer bugs, tampering, or unexpected legacy data; the parser is a trust boundary and can be exploited to cause load or trigger wrong verification paths.
 
-## Ghi nhớ cốt lõi
+## Core takeaways
 
-**Parse và validate record là lớp bảo vệ bắt buộc trước khi thực thi password KDF.** Một password verifier đúng phải có scheme/version, salt, tham số work factor và kết quả dẫn xuất được mã hóa đúng; tùy thiết kế còn có metadata về pepper. Hãy **giới hạn kích thước, cho phép chỉ các format đã phê duyệt, kiểm tra resource bounds và tính nhất quán** trước khi dùng thư viện verify. Sau khi xác minh mật khẩu đúng, chỉ nâng cấp hash bằng cách tạo bộ xác minh mới từ mật khẩu vừa xác minh với salt và chi phí hiện hành. Đừng dùng fallback hash nhanh, đừng tin metadata hỏng và đừng coi parser như cơ chế thay thế quản lý quyền truy cập DB, rate limit, MFA hay bảo vệ phiên.
+**Parsing and validating records is a mandatory defensive layer before executing a password KDF.** A valid password verifier must contain properly encoded scheme/version, salt, work factor parameters, and derived output; optionally pepper metadata depending on design. **Cap sizes, allow only approved formats, and check resource bounds and consistency** before invoking a verification library. After verifying a valid password, upgrade the hash only by computing a new verifier from the verified password with a new salt and current cost. Never fall back to fast hashes, never trust corrupted metadata, and never treat a parser as a substitute for DB access control, rate limiting, MFA, or session protection.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — tham số, version, biến thể Argon2 và định dạng encoded string.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — cách lưu password hash, salt, work factor, Argon2id, bcrypt, scrypt, PBKDF2, nâng cấp và pepper.
-- [RFC 8018 — PKCS #5 Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2 và metadata cần thiết.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/en/stable/) — API PasswordHasher, encoded hash, verify và rehash.
-- [Python bcrypt package](https://pypi.org/project/bcrypt/) — API bcrypt, prefix/cost và hành vi giới hạn đầu vào theo phiên bản.
-- [Python hashlib documentation](https://docs.python.org/3/library/hashlib.html) — PBKDF2-HMAC và các hàm hash chung.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — rate limit, chống enumeration và bảo vệ các đường đăng nhập.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2 parameters, versions, variants, and encoded string format.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — storing password hashes, salts, work factors, Argon2id, bcrypt, scrypt, PBKDF2, upgrades, and peppers.
+- [RFC 8018 — PKCS #5 Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2 and required metadata.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/en/stable/) — `PasswordHasher` API, encoded hashes, verification, and rehashing.
+- [Python bcrypt package](https://pypi.org/project/bcrypt/) — bcrypt API, prefix/cost, and version-specific input limit behavior.
+- [Python hashlib documentation](https://docs.python.org/3/library/hashlib.html) — PBKDF2-HMAC and general hash functions.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — rate limiting, anti-enumeration, and login flow protections.

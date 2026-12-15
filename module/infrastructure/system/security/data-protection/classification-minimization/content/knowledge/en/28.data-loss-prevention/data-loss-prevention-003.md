@@ -1,43 +1,43 @@
-# Ngăn copy ra ngoài
+# Preventing Outbound Copying
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **ngăn copy dữ liệu ra ngoài** trong **Data Loss Prevention (DLP)**, hiểu đây là kiểm soát dữ liệu di chuyển khỏi phạm vi quản lý chứ không chỉ khóa phím Copy.
-- Nhận diện kênh sao chép: **clipboard, download, export, print, USB, email, chat, cloud sync, share link, API/webhook, ETL/BI, log, screenshot, AI/RAG và môi trường test**.
-- Phân biệt **data at rest, in use, in motion**, điểm chuyển quyền và vòng đời bản sao.
-- Quyết định dựa trên **classification, tenant, subject, resource, relationship, purpose, action, recipient, destination, device posture và field/row scope**.
-- Kết hợp **server-side authorization, least privilege, minimization, endpoint DLP, SaaS governance, egress filtering, approval/JIT và audit** thay vì phụ thuộc một kỹ thuật duy nhất.
-- Giải thích giới hạn của chặn `Ctrl+C`, chặn chọn văn bản, watermark, chính sách screenshot, VDI và DLP content inspection.
-- Thiết kế policy YAML, JSON Schema, pseudocode và test matrix bằng dữ liệu giả, kiểm tra đúng kênh và thời điểm thực thi.
-- Quản trị false positive/false negative, ngoại lệ hợp lệ, incident response, recipient copies, retention và backup restore.
-- Giao tiếp trung thực về giới hạn: **không có cơ chế phần mềm thông thường bảo đảm tuyệt đối rằng người đã xem thông tin sẽ không thể ghi lại bằng phương tiện khác**.
+- Explain **preventing outbound data copying** in **Data Loss Prevention (DLP)**, understanding it as controlling data moving outside managed boundaries rather than merely disabling the Copy key.
+- Identify copy channels: **clipboard, download, export, print, USB, email, chat, cloud sync, share links, API/webhook, ETL/BI, logs, screenshots, AI/RAG, and test environments**.
+- Distinguish **data at rest, in use, in motion**, permission transition points, and copy lifecycles.
+- Make decisions based on **classification, tenant, subject, resource, relationship, purpose, action, recipient, destination, device posture, and field/row scope**.
+- Combine **server-side authorization, least privilege, minimization, endpoint DLP, SaaS governance, egress filtering, approval/JIT, and auditing** instead of relying on a single technique.
+- Explain the limitations of blocking `Ctrl+C`, disabling text selection, watermarks, screenshot policies, VDI, and DLP content inspection.
+- Design YAML policies, JSON Schemas, pseudocode, and test matrices using synthetic data, verifying the exact channel and enforcement point.
+- Manage false positives/false negatives, legitimate exceptions, incident response, recipient copies, retention, and backup restores.
+- Communicate limitations honestly: **no conventional software mechanism can guarantee that someone who has viewed information cannot record it by other means**.
 
-Bài thuộc chương **Data loss prevention** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích xử lý và phạm vi chia sẻ; áp dụng masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử. **Ngăn copy ra ngoài** nối các nguyên tắc này với điểm thực thi: **một người có quyền xem dữ liệu không mặc nhiên có quyền mang dữ liệu sang môi trường, ứng dụng hoặc bên nhận khác**.
+This lesson belongs to the **Data loss prevention** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing data classification and minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scope; applying masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle. **Preventing outbound copying** connects these principles to enforcement points: **permission to view data does not automatically grant permission to carry that data into another environment, application, or recipient**.
 
-## 1. Copy ra ngoài là gì?
+## 1. What is outbound copying?
 
-Một nhân viên hỗ trợ được phép xem một ticket có thể thực hiện:
+A support agent authorized to view a ticket can perform:
 
-1. Bôi đen văn bản rồi chọn Copy.
-2. Copy bảng hoặc nội dung HTML có định dạng.
-3. Tải tài liệu, export CSV, XLSX hoặc PDF.
-4. In trang hoặc lưu bằng máy in ảo.
-5. Chụp ảnh màn hình, quay màn hình, dùng điện thoại khác chụp.
-6. Copy file từ máy sang ổ USB hoặc folder được đồng bộ cloud.
-7. Dán nội dung vào email, chat, trình duyệt hay ứng dụng AI cá nhân.
-8. Tạo liên kết công khai hoặc mời guest vào thư mục chia sẻ.
-9. Dùng API/GraphQL tự động lấy từng trang dữ liệu.
-10. Dùng webhook, job ETL, connector hoặc service account để chuyển hàng loạt.
-11. Lấy lại raw content từ log, trace, cache, backup hoặc môi trường test.
-12. Chuyển tiếp dữ liệu đã được bên thứ ba nhận sang nhà cung cấp phụ.
+1. Highlight text and select Copy.
+2. Copy tables or formatted HTML content.
+3. Download documents or export CSV, XLSX, or PDF.
+4. Print pages or save via a virtual printer.
+5. Take screenshots, record the screen, or photograph with another phone.
+6. Copy files from a machine to a USB drive or cloud-synced folder.
+7. Paste content into personal email, chat, browsers, or personal AI apps.
+8. Create public links or invite guests to shared folders.
+9. Use API/GraphQL automation to paginate through records.
+10. Use webhooks, ETL jobs, connectors, or service accounts for bulk transfers.
+11. Recover raw content from logs, traces, caches, backups, or test environments.
+12. Forward data already received by a third party to a subprocessor.
 
-**Copy không đồng nghĩa chỉ clipboard.** Bản chất của rủi ro là **thông tin vượt ranh giới đã được duyệt và xuất hiện ở một nơi có người đọc, purpose, quyền, retention hoặc khả năng chia sẻ tiếp khác**.
+**Copying is not synonymous with the clipboard alone.** The core risk is **information crossing an approved boundary and appearing where audiences, purposes, permissions, retention, or further sharing capabilities differ**.
 
-### Tình huống minh họa
+### Illustrative Scenario
 
-Support agent được giao hồ sơ `CASE-EXAMPLE-104` và chỉ cần biết:
+A support agent is assigned case `CASE-EXAMPLE-104` and only needs to know:
 
 ```json
 {
@@ -46,111 +46,111 @@ Support agent được giao hồ sơ `CASE-EXAMPLE-104` và chỉ cần biết:
 }
 ```
 
-Nếu ứng dụng cho phép agent tải toàn bộ ảnh giấy tờ, OCR text và email rồi dán vào công cụ AI chưa duyệt, vấn đề không nằm ở phím tắt Copy mà ở **quyền, dữ liệu được cung cấp, recipient và ranh giới egress**.
+If the application lets the agent download full ID document photos, OCR text, and emails and then paste them into an unapproved AI tool, the problem lies not in the Copy shortcut, but in **permissions, provisioned data, recipients, and egress boundaries**.
 
-Một phương án tốt có thể là **trả status từ API theo đúng quyền**, thậm chí không cung cấp ảnh hoặc raw OCR text cho agent. Không có dữ liệu dư trong response thì nhiều đường sao chép không còn dữ liệu đó để lấy.
+A better approach is **returning only the status from an authorized API**, without providing photos or raw OCR text to the agent at all. When excess data is absent from the response, many copy channels no longer have that data to take.
 
-## 2. Dữ liệu at rest, in use và in motion
+## 2. Data at rest, in use, and in motion
 
-| Trạng thái | Ví dụ | Điểm kiểm soát |
+| State | Examples | Control Points |
 | --- | --- | --- |
-| **At rest** | Database, object storage, file server, SaaS, backup | Phân loại, quyền, mã hóa, retention |
-| **In use** | App đang hiển thị, desktop, bộ nhớ, clipboard, VDI | Application permission, endpoint controls, session policy |
-| **In motion** | HTTP response, email, file upload, API, webhook, SFTP | Egress policy, destination validation, DLP inspection, transport protection |
+| **At rest** | Databases, object storage, file servers, SaaS, backups | Classification, permissions, encryption, retention |
+| **In use** | App display, desktop, memory, clipboard, VDI | Application permissions, endpoint controls, session policies |
+| **In motion** | HTTP responses, email, file uploads, APIs, webhooks, SFTP | Egress policies, destination validation, DLP inspection, transport protection |
 
-Một tài liệu có thể chuyển từ database (at rest) sang browser (in use), rồi thành file được tải xuống (in motion), sau đó lưu ở cloud cá nhân (at rest). **Một lớp kiểm soát tại database không đủ cho tất cả vòng đời.**
+A document can move from a database (at rest) to a browser (in use), become a downloaded file (in motion), and then be stored in a personal cloud (at rest). **A single control layer at the database is insufficient across the entire lifecycle.**
 
-### Mã hóa khác với ngăn copy
+### Encryption differs from copy prevention
 
-TLS/mTLS bảo vệ một số rủi ro trên đường truyền. Mã hóa ổ đĩa có thể hỗ trợ bảo vệ khi thiết bị thất lạc. Nhưng người có quyền giải mã vẫn có thể copy hoặc chuyển tiếp nội dung. **Encryption không thay thế kiểm soát người nhận, hành động, mục đích và phạm vi dữ liệu**.
+TLS/mTLS protects against certain transit risks. Disk encryption helps protect against lost devices. Yet someone authorized to decrypt can still copy or forward the content. **Encryption does not replace controls over recipients, actions, purposes, and data scope.**
 
-## 3. Ranh giới “bên ngoài” phải được định nghĩa
+## 3. The "external" boundary must be defined
 
-“Ra ngoài” không chỉ có nghĩa ra Internet. Cùng một cloud tenant hoặc cùng công ty vẫn có nhiều ranh giới quản trị.
+"External" does not mean only the public Internet. Within the same cloud tenant or company, multiple governance boundaries exist.
 
-| Luồng | Vì sao cần kiểm soát? |
+| Flow | Why Control Is Needed? |
 | --- | --- |
-| App nội bộ → clipboard OS | Ứng dụng khác hoặc clipboard history có thể đọc |
-| Production → laptop developer | Quyền, môi trường và retention khác |
-| Tenant A → tenant B | Nguy cơ lộ dữ liệu xuyên tenant |
-| Web app → thư mục tải về | Hệ điều hành hoặc cloud sync có bản mới |
-| Ticket → email cá nhân | Người nhận và lưu trữ không được duyệt |
-| API nội bộ → vendor SaaS | Processor, subprocessor, vùng xử lý và retention |
-| BI dashboard → public link | Audience mở rộng và khó thu hồi |
-| AI prompt → model provider | Provider có chính sách log/training và bản sao riêng |
-| DB → log collector | Collector có tập quyền và mục đích khác nguồn |
-| VDI → clipboard local | Vượt ranh giới remote session |
-| File server → removable media | Bản sao rời khỏi hạ tầng quản lý |
+| Internal app → OS clipboard | Other apps or clipboard history may read it |
+| Production → developer laptop | Different permissions, environment, and retention |
+| Tenant A → Tenant B | Cross-tenant data leakage risk |
+| Web app → Downloads folder | OS or cloud sync receives a new copy |
+| Ticket → personal email | Unapproved recipient and storage |
+| Internal API → SaaS vendor | Processor, subprocessor, processing region, and retention |
+| BI dashboard → public link | Audience expands and is hard to revoke |
+| AI prompt → model provider | Provider has separate logging/training policies and copies |
+| DB → log collector | Collector has different permissions and purpose than source |
+| VDI → local clipboard | Crosses remote session boundary |
+| File server → removable media | Copy leaves managed infrastructure |
 
-Một IP nội bộ hoặc domain email quen thuộc **không tự chứng minh đúng recipient và đúng mục đích**. Cần xem identity, project, contract, tenant và điểm lưu dữ liệu thực tế.
+A familiar internal IP or email domain **does not automatically prove the right recipient and purpose**. Check actual identity, project, contract, tenant, and storage location.
 
-## 4. Data inventory cho DLP
+## 4. Data inventory for DLP
 
-Trước khi áp rule, cần biết tài sản nào đang được copy.
+Before applying rules, know which assets are being copied.
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| `asset_id` / `asset_type` | Tài liệu, record, log, report hay dữ liệu dẫn xuất? |
-| `data_owner` | Ai chịu trách nhiệm nội dung và chính sách? |
-| `processing_activity_ref` | Thu/xử lý để làm gì? |
-| `classification_ref` | Nhạy cảm đến mức nào, có compartment nào? |
-| `tenant_ref` | Thuộc phạm vi tenant/tổ chức nào? |
-| `field_schema_version` | Những field nào được phép đi ra? |
-| `source_asset_ref` | Nguồn có thẩm quyền là đâu? |
-| `derived_assets` | OCR, BI, chunk, export và cache nào được tạo? |
-| `approved_recipient_refs` | Những đích nào được duyệt theo purpose? |
+| `asset_id` / `asset_type` | Document, record, log, report, or derived data? |
+| `data_owner` | Who is accountable for content and policy? |
+| `processing_activity_ref` | Why is it collected/processed? |
+| `classification_ref` | How sensitive is it, and are there compartments? |
+| `tenant_ref` | Which tenant/organization scope does it belong to? |
+| `field_schema_version` | Which fields are permitted to leave? |
+| `source_asset_ref` | Where is the authoritative source? |
+| `derived_assets` | Which OCR, BI, chunks, exports, and caches are created? |
+| `approved_recipient_refs` | Which destinations are approved per purpose? |
 | `allowed_actions` | View, copy, download, bulk export, print, share? |
-| `retention_policy_ref` | Bản chính và bản sao giữ bao lâu? |
-| `lineage_ref` | Khi sửa/xóa/thu hồi tìm bản copy ở đâu? |
+| `retention_policy_ref` | How long are primary and copies retained? |
+| `lineage_ref` | When correcting/deleting/revoking, where are copies found? |
 
-Một nhãn `RESTRICTED` giúp nhận diện dữ liệu cần bảo vệ, nhưng **không tự nói ai được gửi field nào tới recipient nào**.
+A `RESTRICTED` label helps identify data needing protection, but **does not by itself state who may send which fields to which recipient**.
 
-### Nguồn DLP không nhìn thấy hết
+### What DLP cannot always see
 
-Detector có thể tìm số điện thoại hoặc secret prefix, nhưng tài liệu nhạy cảm cũng có thể chứa:
+Detectors can find phone numbers or secret prefixes, yet sensitive documents may also contain:
 
-- Free text kể chuyện hiếm.
-- Ảnh, file scan, OCR hoặc audio.
-- Metadata PDF, filename, EXIF, hidden sheets.
-- Stable hash/token có khả năng liên kết.
-- Kết quả suy luận hoặc trạng thái nhạy cảm không có regex.
-- Dữ liệu kinh doanh có giá trị nhưng không khớp mẫu PII.
+- Free text describing rare events.
+- Images, scanned files, OCR, or audio.
+- PDF metadata, filenames, EXIF, hidden sheets.
+- Linkable stable hashes/tokens.
+- Inferences or sensitive statuses lacking regex patterns.
+- Valuable business data that matches no PII pattern.
 
-Không tự cho phép chia sẻ chỉ vì **không có pattern được phát hiện**. DLP content detection phải kết hợp với phân loại và chính sách truy cập.
+Never auto-allow sharing solely because **no pattern was detected**. DLP content detection must combine with classification and access policies.
 
-## 5. Quyền xem và quyền copy là những action khác nhau
+## 5. View permissions and copy permissions are distinct actions
 
-Một chính sách tốt tách:
+A sound policy separates:
 
-- `read_masked` — xem trường đã được giảm dữ liệu.
-- `read_restricted` — xem raw khi có nhu cầu được duyệt.
-- `copy_text` — copy phần văn bản được phép.
-- `download_file` — tải một tài sản.
-- `print_document` — in hoặc tạo bản in.
-- `bulk_export` — xuất nhiều records.
-- `share_link` — cấp quyền cho người khác.
-- `send_email_attachment` — chuyển file tới email.
-- `send_to_processor` — gửi tới vendor/AI.
-- `external_api_transfer` — egress qua service.
-- `publish` — công bố rộng.
-- `detokenize` — tra mapping để có raw value.
+- `read_masked` — view data-reduced fields.
+- `read_restricted` — view raw values under an approved need.
+- `copy_text` — copy permitted text portions.
+- `download_file` — download a single asset.
+- `print_document` — print or generate a printable copy.
+- `bulk_export` — export multiple records.
+- `share_link` — grant access to others.
+- `send_email_attachment` — transfer files via email.
+- `send_to_processor` — send to vendors/AI.
+- `external_api_transfer` — egress via services.
+- `publish` — publish broadly.
+- `detokenize` — look up mapping to obtain raw values.
 
-### Ma trận minh họa
+### Illustrative matrix
 
-| Chủ thể | Hành động | Quyết định tham khảo |
+| Subject | Action | Reference Decision |
 | --- | --- | --- |
-| Agent đúng ticket | Xem status masked | `ALLOW_MASKED` |
-| Agent đúng ticket | Copy raw giấy tờ vào email cá nhân | `DENY` |
-| Reviewer chuyên trách | Xem tài liệu trong workflow | `ALLOW_RESTRICTED` có scope |
-| BI analyst | Xuất full customer profile để tính COUNT | `DENY/REVIEW`, dùng aggregate |
-| Notification service | Gửi status tới processor đã duyệt | `ALLOW_MINIMIZED` |
-| Guest ngoài dự án | Download file restricted | `DENY` |
-| Job test | Copy production snapshot lên laptop | `DENY/REVIEW`, ưu tiên synthetic |
-| Khẩn cấp có căn cứ | Export một tập chứng cứ xác định | `BREAK_GLASS` khi đúng điều kiện |
+| Agent assigned to ticket | View masked status | `ALLOW_MASKED` |
+| Agent assigned to ticket | Copy raw ID document to personal email | `DENY` |
+| Dedicated reviewer | View document within workflow | Scoped `ALLOW_RESTRICTED` |
+| BI analyst | Export full customer profiles to compute COUNT | `DENY/REVIEW`, use aggregate |
+| Notification service | Send status to approved processor | `ALLOW_MINIMIZED` |
+| Guest outside project | Download restricted file | `DENY` |
+| Test job | Copy production snapshot to laptop | `DENY/REVIEW`, prefer synthetic |
+| Justified emergency | Export a defined set of evidence | `BREAK_GLASS` when conditions met |
 
-**Có quyền `read_restricted` không tạo quyền `bulk_export`.** Một role “admin” kỹ thuật cũng không mặc nhiên được dùng nội dung cho mọi mục đích.
+**Holding `read_restricted` does not grant `bulk_export`.** A technical "admin" role likewise has no automatic right to use content for arbitrary purposes.
 
-## 6. Chính sách đa chiều: subject, asset, purpose, recipient
+## 6. Multi-dimensional policy: subject, asset, purpose, recipient
 
 ```text
 CopyDecision = Policy(
@@ -163,23 +163,23 @@ CopyDecision = Policy(
 )
 ```
 
-Không cộng điểm kiểu “clearance cao bù được sai tenant”. **Sai recipient, sai purpose hoặc sai resource** phải được xử lý theo chính sách, dù người gửi có quyền truy cập nội bộ.
+Do not treat clearance as a scoring system where "high clearance compensates for wrong tenant." **Wrong recipient, wrong purpose, or wrong resource** must be handled per policy, even if the sender holds internal access.
 
-### Những câu hỏi bắt buộc
+### Mandatory questions
 
-1. **Ai** đang thực hiện, danh tính có được xác minh không?
-2. **Dữ liệu nào** và thuộc nhãn/tenant nào?
-3. **Hành động nào**: xem, copy, in, tải, export, gửi, publish?
-4. **Mục đích nào** được cho phép?
-5. **Bên nhận nào** là thực thể cụ thể, không chỉ domain?
-6. **Khối lượng và trường dữ liệu** có thực sự cần?
-7. **Thiết bị/phiên** có phù hợp với rủi ro?
-8. **Thời hạn** quyền/copy tồn tại?
-9. **Bản sao phụ** ở recipient, log, backup và processor được quản lý ra sao?
+1. **Who** is acting, and is their identity verified?
+2. **Which data** and which label/tenant does it belong to?
+3. **Which action:** view, copy, print, download, export, send, publish?
+4. **Which purpose** is authorized?
+5. **Which recipient** as a specific entity, not just a domain?
+6. **Are volume and fields** genuinely needed?
+7. **Is device/session posture** commensurate with risk?
+8. **How long** do permissions/copies persist?
+9. **How are secondary copies** at recipients, logs, backups, and processors governed?
 
-Nếu thiếu metadata quan trọng, không fallback sang `ALLOW_ALL`. Có thể trả `DENY` hoặc `REVIEW_REQUIRED` tùy policy và risk.
+If critical metadata is missing, do not fall back to `ALLOW_ALL`. Return `DENY` or `REVIEW_REQUIRED` depending on policy and risk.
 
-## 7. Kiến trúc PEP/PDP nhiều lớp
+## 7. Multi-layered PEP/PDP architecture
 
 ```mermaid
 flowchart TD
@@ -188,184 +188,184 @@ flowchart TD
   IAM["IAM, assignment, device posture"] --> PDP
   META["Data inventory, label, tenant, source version"] --> PDP
   REG["Recipient registry + share contract"] --> PDP
-  PDP -- "DENY / REVIEW" --> STOP["Không cung cấp payload / chuyển approval"]
-  PDP -- "ALLOW và obligations" --> MIN["Field/row projection, mask, aggregate"]
+  PDP -- "DENY / REVIEW" --> STOP["Do not provide payload / route to approval"]
+  PDP -- "ALLOW and obligations" --> MIN["Field/row projection, mask, aggregate"]
   MIN --> PEP["PEP: API, file gateway, connector"]
   PEP --> EP["Endpoint, clipboard, print, USB controls"]
   PEP --> NET["Email/SaaS/network egress DLP"]
-  EP --> OUT["Đích được duyệt"]
+  EP --> OUT["Approved destination"]
   NET --> OUT
   PEP --> AUD["Audit metadata"]
   OUT --> LIFE["Retention, revoke, copy reconciliation"]
 ```
 
-- **PDP:** đánh giá chính sách và trả quyết định.
-- **PEP:** thực thi ở đúng điểm đường dữ liệu đi qua.
-- **PIP:** nguồn thông tin role, nhãn, assignment, recipient, purpose.
-- **PAP:** nơi owner quản lý/version policy.
-- **DLP:** hỗ trợ phát hiện, chặn/cảnh báo theo content và context.
-- **Audit:** ghi kết quả có thể chứng minh, không ghi raw content nếu không cần.
+- **PDP:** evaluates policy and returns a decision.
+- **PEP:** enforces at exact points along the data path.
+- **PIP:** authoritative sources for roles, labels, assignments, recipients, purposes.
+- **PAP:** where owners manage/version policies.
+- **DLP:** supports detection, blocking/warning based on content and context.
+- **Audit:** records provable outcomes without storing raw content unnecessarily.
 
-Không có một điểm thực thi nhìn thấy mọi đường. Chính sách UI không tự áp dụng cho API. Một agent endpoint không tự áp dụng cho server-side webhook. Một network gateway không chắc xem được mọi nội dung mã hóa.
+No single enforcement point sees every path. UI policies do not automatically govern APIs. Endpoint agents do not automatically govern server-side webhooks. Network gateways cannot inspect all encrypted traffic.
 
-## 8. Quyết định phản ứng theo rủi ro
+## 8. Risk-based response decisions
 
-| Decision | Dùng khi | Lưu ý |
+| Decision | When Used | Notes |
 | --- | --- | --- |
-| `ALLOW_MINIMIZED` | Đúng purpose, recipient, scope | Chỉ field/record được duyệt |
-| `ALLOW_MASKED` | Người nhận cần một phần biểu diễn | Masked chưa chắc anonymous |
-| `WARN` | Có nguy cơ nhầm đích nhưng không bị cấm tuyệt đối | Không làm bypass hard-deny |
-| `JUSTIFICATION_REQUIRED` | Có nhu cầu hợp lệ cần lý do | Reason code, scope |
-| `APPROVAL_REQUIRED` | Recipient mới, bulk hoặc tài liệu rất nhạy cảm | Owner, thời hạn, audit |
-| `QUARANTINE/REVIEW` | Chưa phân loại được hoặc nghi vấn | Không giữ raw vô hạn |
-| `BLOCK` | Sai quyền, tenant, recipient hoặc purpose | Không tạo payload mới nếu có thể |
-| `BREAK_GLASS` | Quy trình khẩn cấp đã được phê duyệt | JIT, giới hạn và hậu kiểm |
+| `ALLOW_MINIMIZED` | Valid purpose, recipient, scope | Only approved fields/records |
+| `ALLOW_MASKED` | Recipient needs partial representation | Masked is not necessarily anonymous |
+| `WARN` | Risk of wrong destination but not strictly prohibited | Must not bypass hard-denies |
+| `JUSTIFICATION_REQUIRED` | Legitimate need requiring rationale | Reason code, scope |
+| `APPROVAL_REQUIRED` | New recipient, bulk, or highly sensitive doc | Owner, expiry, audit |
+| `QUARANTINE/REVIEW` | Unclassified or suspicious | Do not hold raw data indefinitely |
+| `BLOCK` | Wrong role, tenant, recipient, or purpose | Avoid generating payload if possible |
+| `BREAK_GLASS` | Approved emergency procedure | JIT, bounded, and post-hoc reviewed |
 
-Một chương trình DLP có hiệu quả cần **đường hợp lệ đủ nhanh**. Nếu cứ block mà không hỗ trợ giải quyết yêu cầu đúng, người dùng có thể chuyển sang shadow SaaS ngoài kiểm soát.
+An effective DLP program requires **sufficiently fast valid paths**. Blocking everything without supporting legitimate workflows pushes users into unmanaged shadow SaaS.
 
-## 9. Chặn Ctrl+C trong browser không phải biên bảo mật
+## 9. Blocking Ctrl+C in the browser is not a security boundary
 
-Một ứng dụng web có thể xử lý sự kiện `copy`, `cut`, `paste`, context menu hoặc selection. Tuy nhiên:
+A web app may intercept `copy`, `cut`, `paste`, context menu, or selection events. However:
 
-- Nội dung raw có thể đã đến browser qua network response.
-- Người dùng có thể thấy dữ liệu trong developer tools, cache, HTML/DOM.
-- Trang có thể bị in/lưu, chụp màn hình hoặc quay màn hình.
-- Extension và công cụ hỗ trợ có thể truy cập nội dung được hiển thị.
-- JavaScript handler có thể không chạy hoặc bị thay đổi.
-- API có thể được gọi trực tiếp thay vì nhấn nút UI.
-- Camera ngoài có thể chụp pixel đã hiển thị.
+- Raw content may already have reached the browser via network responses.
+- Users can view data in developer tools, caches, HTML/DOM.
+- Pages can be printed/saved, screenshotted, or screen-recorded.
+- Extensions and assistive tools can access displayed content.
+- JavaScript handlers may fail to run or be modified.
+- APIs can be called directly instead of clicking UI buttons.
+- External cameras can photograph rendered pixels.
 
-**Chặn `Ctrl+C` chỉ là một điều chỉnh UI**; không phải bằng chứng dữ liệu không thể rời khỏi ứng dụng.
+**Blocking `Ctrl+C` is merely a UI adjustment**; it is not proof that data cannot leave the application.
 
-### Biện pháp có giá trị hơn
+### Higher-value measures
 
-1. Server trả **đúng field** mà user được phép.
-2. Mask/omit tại backend hoặc truy vấn nguồn.
-3. Download/export có action và PEP riêng.
-4. Giới hạn số bản ghi và quyền tìm kiếm hàng loạt.
-5. Cache theo tenant/user/policy/version khi phù hợp.
-6. Với thiết bị quản lý, dùng endpoint/enterprise browser policy đã được kiểm thử.
-7. Watermark và audit hỗ trợ răn đe/truy vết, không bảo đảm chặn tuyệt đối.
+1. Server returns **only the exact fields** the user is permitted to see.
+2. Mask/omit at the backend or source query.
+3. Separate actions and PEPs for downloads/exports.
+4. Bound record counts and bulk search rights.
+5. Cache scoped by tenant/user/policy/version where appropriate.
+6. On managed devices, enforce tested endpoint/enterprise browser policies.
+7. Watermarks and audits support deterrence/tracing, not absolute prevention.
 
-Không tùy tiện vô hiệu hóa chọn/copy mọi văn bản vì có thể ảnh hưởng **accessibility và công việc hợp lệ**.
+Avoid arbitrarily disabling text selection/copying everywhere, as it degrades **accessibility and legitimate work**.
 
-## 10. Clipboard: dữ liệu thoát khỏi phạm vi ứng dụng
+## 10. Clipboard: data escaping application boundaries
 
-Clipboard có thể mang text, HTML, hình ảnh, file reference và những định dạng phong phú.
+The clipboard can hold plain text, HTML, images, file references, and rich formats.
 
-| Đường | Rủi ro |
+| Path | Risk |
 | --- | --- |
-| Copy text | Dán vào email/chat cá nhân |
-| Copy rich text | Mang hidden links/table metadata |
-| Copy image | Nội dung trở thành pixel không dễ quét text |
-| File copy | Tạo bản mới ở local/removable media |
-| Clipboard history | Dữ liệu tồn tại sau thao tác |
-| Cloud clipboard | Đồng bộ qua thiết bị/tài khoản |
-| Remote clipboard | Vượt ranh giới VDI/local |
-| Ứng dụng nền | Có thể truy cập clipboard theo quyền OS |
+| Copy text | Pasting into personal email/chat |
+| Copy rich text | Carries hidden links/table metadata |
+| Copy image | Content becomes pixels hard to text-scan |
+| File copy | Creates new copy locally/on removable media |
+| Clipboard history | Data persists after the action |
+| Cloud clipboard | Syncs across devices/accounts |
+| Remote clipboard | Crosses VDI/local boundary |
+| Background apps | May read clipboard depending on OS permissions |
 
-### Thiết kế kiểm soát
+### Control design
 
-- Trên **managed endpoint**, cân nhắc app-to-app restrictions theo policy và hỗ trợ của OS/agent.
-- Với **remote desktop/VDI**, xét clipboard redirection, file transfer và drive mapping.
-- Với **unmanaged endpoint**, giảm nội dung hiển thị và hạn chế raw download.
-- Xem **cloud clipboard sync** và quyền ứng dụng nhận.
-- Kiểm thử trên phiên bản OS, browser, ứng dụng và agent thực.
-- Ghi nhận giới hạn: không có agent nào bảo đảm kiểm soát mọi clipboard format ở mọi môi trường.
+- On **managed endpoints**, consider app-to-app restrictions per policy and OS/agent capabilities.
+- For **remote desktop/VDI**, evaluate clipboard redirection, file transfers, and drive mapping.
+- For **unmanaged endpoints**, reduce displayed content and restrict raw downloads.
+- Review **cloud clipboard sync** and receiving app permissions.
+- Test across real OS, browser, app, and agent versions.
+- Document limitations: no agent controls every clipboard format across all environments.
 
-Không dựa vào một sự kiện clipboard của trình duyệt để kiểm soát file tải về, API response hoặc screenshot.
+Never rely on a browser clipboard event to control file downloads, API responses, or screenshots.
 
-## 11. Chụp màn hình, quay màn hình và camera ngoài
+## 11. Screenshots, screen recording, and external cameras
 
-Khi một người nhìn thấy dữ liệu, họ có thể:
+Once someone can see data, they can:
 
-- Dùng screenshot tool của OS.
-- Chụp bằng phần mềm họp hoặc screen recorder.
-- Chụp qua camera/điện thoại thứ hai.
-- Ghi chép thủ công phần thông tin đã đọc.
+- Use the OS screenshot tool.
+- Capture via meeting software or screen recorders.
+- Photograph with a second camera/phone.
+- Manually transcribe read information.
 
-Một số OS/app framework có tùy chọn hạn chế screenshot hoặc window capture ở **một số kênh**. Khả năng thực tế phụ thuộc nền tảng và phiên bản, và **không cản được camera ngoài hay mọi hình thức ghi lại**.
+Some OS/app frameworks offer options to restrict screenshots or window capture on **specific channels**. Actual effectiveness depends on platform and version, and **cannot stop external cameras or all recording methods**.
 
-### Phòng vệ thực tế
+### Practical defenses
 
-- Không hiển thị raw nếu không cần.
-- Chỉ hiện một phần record/field phù hợp tác vụ.
-- Yêu cầu step-up cho reveal nhạy cảm khi policy phù hợp.
-- Chống truy vấn hàng loạt, áp quota/rate theo scope.
-- Watermark cá nhân hóa khi có căn cứ, hiểu đây là **răn đe/hỗ trợ điều tra**, không phải công cụ ngăn tuyệt đối.
-- Dùng môi trường quản lý cho tác vụ rủi ro cao.
-- Có quy trình báo cáo và điều tra khi nghi copy trái phép.
+- Do not display raw values if unnecessary.
+- Show only record/field subsets needed for the task.
+- Require step-up auth for sensitive reveals when policy dictates.
+- Prevent bulk queries; apply scoped quotas/rates.
+- Apply personalized watermarks when justified, recognizing them as **deterrence/investigation aids**, not absolute blockers.
+- Use managed environments for high-risk tasks.
+- Maintain reporting and investigation workflows for suspected unauthorized copying.
 
-Watermark có actor/session ID cũng có thể là metadata liên quan cá nhân, cần quyền và retention riêng.
+Watermarks carrying actor/session IDs are also personally linkable metadata requiring separate access controls and retention.
 
-## 12. Endpoint DLP và quản lý thiết bị
+## 12. Endpoint DLP and device management
 
-Các kênh cần xem xét với thiết bị được quản lý:
+Channels to assess on managed devices:
 
-- Copy file sang USB/removable media.
-- Upload file lên cloud drive hoặc dịch vụ cá nhân.
-- Print đến máy in thật hoặc máy in ảo.
-- Paste sang ứng dụng không được duyệt.
-- Sync file sang cloud account khác.
-- Chia sẻ qua Bluetooth hoặc cơ chế file transfer tùy nền tảng.
-- Remote desktop clipboard, mapped drive, peripheral redirection.
-- Truy cập bằng app native không nằm trong phạm vi hỗ trợ của agent.
+- Copying files to USB/removable media.
+- Uploading files to personal cloud drives or services.
+- Printing to physical or virtual printers.
+- Pasting into unapproved applications.
+- Syncing files to another cloud account.
+- Sharing via Bluetooth or platform-specific file transfers.
+- Remote desktop clipboard, mapped drives, peripheral redirection.
+- Access via native apps outside agent coverage.
 
-### Ma trận endpoint
+### Endpoint matrix
 
-| Bối cảnh | Quyết định tham khảo |
+| Context | Reference Decision |
 | --- | --- |
-| Device không quản lý và dữ liệu restricted | Giảm view, chặn raw download hoặc yêu cầu managed session |
-| USB chưa được phê duyệt | Block/review theo policy |
-| Copy sang app đã quản lý cho đúng case | Có thể allow |
-| Paste sang app/cloud cá nhân | Chặn theo khả năng kiểm soát và ngữ cảnh |
-| Print restricted document | Action riêng; approval hoặc block |
-| Agent offline | Policy offline được định nghĩa và kiểm thử |
-| Vendor được duyệt có thiết bị phù hợp | Allow minimized theo contract |
-| File đã tải trước khi revoke | Không hứa file tự biến mất |
+| Unmanaged device and restricted data | Minimize view, block raw download, or require managed session |
+| Unapproved USB | Block/review per policy |
+| Copy to managed app for valid case | May allow |
+| Paste to personal app/cloud | Block per control capability and context |
+| Print restricted document | Separate action; approval or block |
+| Offline agent | Defined and tested offline policy |
+| Approved vendor with compliant device | Allow minimized per contract |
+| File downloaded before revocation | Do not promise the file self-destructs |
 
-**Không phải mọi OS, license hoặc endpoint agent hỗ trợ các chức năng giống nhau.** Phải test thực, không tuyên bố kiểm soát rộng hơn khả năng quan sát/thực thi.
+**Not all OSes, licenses, or endpoint agents support identical capabilities.** Test in practice and never claim control broader than actual visibility/enforcement.
 
 ### BYOD
 
-Trên laptop/điện thoại cá nhân, tổ chức thường không quản lý được toàn bộ clipboard, file, sync và ứng dụng. Có thể dùng web view giảm dữ liệu, device compliance requirement, VDI hoặc hạn chế download. Nhưng camera ngoài và bản đã chụp vẫn là giới hạn.
+On personal laptops/phones, organizations typically cannot govern the entire clipboard, filesystem, sync clients, and apps. Options include data-reduced web views, device compliance requirements, VDI, or download restrictions. External cameras and previously captured copies remain limits.
 
-## 13. USB, file và cloud sync
+## 13. USB, files, and cloud sync
 
-Một file được tải từ ứng dụng có thể chuyển tiếp sang ổ USB hoặc thư mục tự động đồng bộ cloud cá nhân.
+A file downloaded from an app can be copied onto a USB drive or a folder automatically synced to a personal cloud.
 
-### Phòng vệ nhiều lớp
+### Layered defenses
 
-1. **Application:** chỉ tạo export nếu thật cần, query projection tối thiểu.
-2. **Storage:** file tạm có owner, scope, TTL, quyền và audit.
-3. **Endpoint:** removable media/cloud sync policies tùy nền tảng.
-4. **SaaS:** giới hạn tài khoản/đích, guest/public sharing.
-5. **Egress:** kiểm recipient/destination, không chỉ phần mở rộng file.
-6. **Lifecycle:** biết bản nào còn ở log, cache, backup, processor.
+1. **Application:** generate exports only if genuinely needed, with minimal query projections.
+2. **Storage:** temp files have owner, scope, TTL, permissions, and audit.
+3. **Endpoint:** removable media/cloud sync policies per platform capability.
+4. **SaaS:** restrict accounts/destinations, guest/public sharing.
+5. **Egress:** inspect recipients/destinations, not only file extensions.
+6. **Lifecycle:** know which copies remain in logs, caches, backups, and processors.
 
-Không chỉ dựa vào đuôi `.pdf` hay `.csv`: file có thể chứa archive, nội dung nhúng hoặc được đổi tên. Cũng không coi **USB mã hóa** là giấy phép chuyển dữ liệu: bên có khóa vẫn có thể đọc và dùng lại.
+Never rely solely on `.pdf` or `.csv` extensions: files can hold archives, embedded objects, or be renamed. Likewise, do not treat an **encrypted USB drive** as a license to transfer data: anyone holding the key can still read and reuse it.
 
-### File được sync tự động
+### Auto-synced files
 
-Một download folder có thể là thư mục sync dù người dùng không bấm Upload. Kiểm tra phạm vi account, vùng lưu và đường chia sẻ tiếp của sync client. Nếu không kiểm soát được destination, ưu tiên **không cho tải raw** trong use case không cần.
+A Downloads folder may be a synced folder without the user ever clicking Upload. Check sync client account scope, storage region, and onward sharing paths. If destination control is lacking, prefer **disallowing raw downloads** where unnecessary.
 
-## 14. Print, PDF ảo và export
+## 14. Printing, virtual PDFs, and exports
 
-Tắt Download nhưng vẫn cho Print có thể tạo đường export khác. Các format mang metadata ngoài phần hiển thị:
+Disabling Download while leaving Print open creates an alternate export path. Formats also carry metadata beyond what is visible:
 
-| Định dạng | Nội dung dễ bỏ sót |
+| Format | Easily Missed Content |
 | --- | --- |
-| CSV | Cột dư, cell chứa công thức, filename |
+| CSV | Extra columns, formula-bearing cells, filenames |
 | XLSX | Hidden rows/sheets, comments, formulas, metadata |
-| PDF | Text layer, annotation, embedded attachments, author |
-| Image | EXIF, khuôn mặt, QR code, hình nền |
-| ZIP | File phụ, tên file, archive lồng |
-| HTML | Hidden DOM, data attributes, comment |
-| Dashboard screenshot | Nhóm nhỏ hoặc giá trị nhạy cảm trong biểu đồ |
+| PDF | Text layer, annotations, embedded attachments, author |
+| Image | EXIF, faces, QR codes, background elements |
+| ZIP | Extra files, filenames, nested archives |
+| HTML | Hidden DOM, data attributes, comments |
+| Dashboard screenshot | Small groups or sensitive values in charts |
 
-**Che bằng hình chữ nhật trong PDF không bảo đảm text layer bị xóa.** Cần validate artifact thật.
+**Covering text with a black rectangle in a PDF does not guarantee the text layer is removed.** Validate the actual output artifact.
 
-### Export pipeline mẫu
+### Sample export pipeline
 
 ```text
 Export request
@@ -379,51 +379,51 @@ Export request
  -> Audit delivery, revoke and cleanup
 ```
 
-Bulk export có nguy cơ khác với đọc một record. Cần giới hạn khối lượng, window, rate và quyền riêng.
+Bulk exports carry different risks than reading a single record. Bound volume, time windows, rates, and separate permissions.
 
-## 15. Email và ứng dụng cộng tác
+## 15. Email and collaboration apps
 
-Các rủi ro:
+Risks:
 
-- Autocomplete nhầm người nhận.
-- Mailing list chứa người ngoài dự kiến.
-- Forwarding rule ra tài khoản cá nhân.
-- Shared mailbox và email archive lưu bản sao.
-- Attachment được tải hoặc chuyển tiếp không kiểm soát.
-- Guest/public link mở cho audience rộng.
-- App chat có preview, AI integration, search và data retention riêng.
+- Autocomplete picking the wrong recipient.
+- Mailing lists containing unintended external members.
+- Forwarding rules sending mail to personal accounts.
+- Shared mailboxes and email archives storing copies.
+- Attachments downloaded or forwarded uncontrollably.
+- Guest/public links opened to broad audiences.
+- Chat apps with previews, AI integrations, search, and separate data retention.
 
-### Chính sách chia sẻ
+### Sharing policies
 
-- Xác minh **recipient cụ thể** theo identity/registry, không chỉ email domain.
-- Đánh giá content, classification, purpose, owner và hợp đồng.
-- Giảm file/field trước khi gửi.
-- Dùng share link có xác thực và expiry nếu phù hợp, thay raw attachment.
-- Xác minh forwarding/guest permissions, onward transfer và processor retention.
-- Ghi metadata audit, không sao chép attachment vào log cảnh báo.
-- Có correction/deletion notice và reconciliation khi nguồn thay đổi.
+- Verify **specific recipients** via identity/registry, not just email domains.
+- Evaluate content, classification, purpose, owner, and contracts.
+- Minimize files/fields before sending.
+- Use authenticated, expiring share links where appropriate instead of raw attachments.
+- Verify forwarding/guest permissions, onward transfers, and processor retention.
+- Log audit metadata rather than copying attachments into alert logs.
+- Maintain correction/deletion notices and reconciliation when sources change.
 
-**Thu hồi link hoặc “recall email” không tự xóa bản đã tải hoặc chuyển tiếp.** Cần tách online access revoked và recipient copy deletion.
+**Revoking a link or "recalling an email" does not delete already-downloaded or forwarded copies.** Separate online access revocation from recipient copy deletion.
 
-## 16. API/webhook/service-to-service cũng là copy
+## 16. APIs/webhooks/service-to-service are also copying
 
-Một service có thể xuất dữ liệu qua REST, GraphQL, gRPC, event bus, SFTP hoặc webhook mà không có thao tác clipboard.
+A service can export data via REST, GraphQL, gRPC, event buses, SFTP, or webhooks without any clipboard interaction.
 
-### Rủi ro
+### Risks
 
-- Endpoint đọc trả cả entity.
-- GraphQL nested resolver thiếu field-level authorization.
-- Job export dùng service account rộng.
-- Webhook serialize full customer profile cho recipient chỉ cần status.
-- Retry/DLQ chứa raw payload.
-- URL recipient do client nhập, không kiểm destination.
-- SDK/HTTP client log request hoặc response.
-- Cache/index giữ bản cũ sau revoke.
-- Agent AI gọi tool bằng quyền backend thay vì theo caller.
+- Read endpoints returning entire entities.
+- GraphQL nested resolvers lacking field-level authorization.
+- Export jobs running under broad service accounts.
+- Webhooks serializing full customer profiles for recipients needing only status.
+- Retries/DLQs retaining raw payloads.
+- Client-supplied recipient URLs with unchecked destinations.
+- SDKs/HTTP clients logging requests or responses.
+- Caches/indexes holding stale copies post-revocation.
+- AI agents invoking tools with backend authority instead of caller authority.
 
-### Contract tối thiểu
+### Minimal contract
 
-Ví dụ vendor đã được duyệt chỉ cần status của đúng case:
+For example, an approved vendor only needs the status of a specific case:
 
 ```json
 {
@@ -435,9 +435,9 @@ Ví dụ vendor đã được duyệt chỉ cần status của đúng case:
 }
 ```
 
-`caseRef` vẫn có thể liên kết tới một người; payload ít field **không tự anonymous**. Phải kiểm purpose, recipient, tenant và retention.
+`caseRef` can still link to an individual; a minimal-field payload **is not automatically anonymous**. Check purpose, recipient, tenant, and retention.
 
-### JSON Schema chặn field mới ngoài contract
+### JSON Schema blocking extra fields outside the contract
 
 ```json
 {
@@ -458,141 +458,141 @@ Ví dụ vendor đã được duyệt chỉ cần status của đúng case:
 }
 ```
 
-`additionalProperties: false` chỉ có tác dụng nếu validator thực sự chạy. Nó không bảo đảm đúng recipient hay actor có quyền; phải kết hợp PEP/PDP.
+`additionalProperties: false` only works if the validator actually runs. It does not ensure the right recipient or authorized actor; combine with PEP/PDP.
 
-### SSRF và destination registry
+### SSRF and destination registry
 
-Không tự lấy `recipientUrl` của client để gửi nội dung nhạy cảm. Sử dụng registry đích được duyệt, xác minh redirect/DNS/network egress và credential. **Một endpoint dùng mTLS nhưng ở sai tổ chức vẫn là sai recipient**.
+Never take a client-supplied `recipientUrl` to send sensitive content. Use an approved destination registry, validate redirects/DNS/network egress, and credentials. **An mTLS endpoint in the wrong organization is still the wrong recipient.**
 
-## 17. DLP content detection có false positive và false negative
+## 17. DLP content detection has false positives and false negatives
 
-| Kỹ thuật | Phát hiện được gì? | Giới hạn |
+| Technique | What It Detects? | Limitations |
 | --- | --- | --- |
-| Regex/pattern | Email, ID theo pattern, secret prefix | False positive/negative, format lạ |
-| Dictionary/keyword | Từ khóa và tên tài liệu | Thiếu ngữ cảnh |
-| Classification label | Nhãn do owner gắn | Thiếu/sai nhãn hoặc bị thay |
-| Exact data match | Khớp nguồn đã biết | Cần bảo vệ dataset/fingerprint tham chiếu |
-| Document fingerprint | Bản tương tự một tài liệu | Biến đổi/nén có thể ảnh hưởng |
-| OCR/image analysis | Nội dung trong ảnh scan | Chất lượng ảnh, ngôn ngữ, tốc độ |
-| ML classifier | Free text/loại dữ liệu | Drift, false positives, giải trình |
-| Context rules | Actor, recipient, purpose | Phụ thuộc metadata đáng tin |
-| Anomaly detection | Bulk export, volume tăng, đích mới | Chỉ là tín hiệu, không tự chứng minh leak |
+| Regex/pattern | Emails, patterned IDs, secret prefixes | False positives/negatives, unusual formats |
+| Dictionary/keyword | Keywords and document names | Lacks context |
+| Classification label | Owner-applied labels | Missing/wrong labels or tampered |
+| Exact data match | Matches known sources | Needs protection for reference datasets/fingerprints |
+| Document fingerprint | Similar copies of a document | Edits/compression may degrade matching |
+| OCR/image analysis | Content in scanned images | Image quality, language, speed |
+| ML classifier | Free text/data categories | Drift, false positives, explainability |
+| Context rules | Actor, recipient, purpose | Depends on trusted metadata |
+| Anomaly detection | Bulk exports, volume spikes, new destinations | Signal only, does not prove leakage |
 
-### False positive
+### False positives
 
-Một file **synthetic** có mẫu giống ID bị chặn. Giải pháp không phải tắt DLP toàn bộ mà đánh giá nguồn, mục đích, môi trường test, scope exception và rủi ro.
+A **synthetic** file containing ID-like patterns gets blocked. The fix is not disabling DLP globally, but evaluating source, purpose, test environment, scoped exceptions, and risk.
 
-### False negative
+### False negatives
 
-Một ảnh chụp giấy tờ hoặc file nén có PII mà detector không nhìn thấy. Không nên mặc định allow chỉ vì **không có match**; phân loại nguồn, action và recipient vẫn phải được kiểm.
+An ID photo or compressed archive contains PII missed by detectors. Never default-allow merely because **no match was found**; source classification, action, and recipient must still be checked.
 
-### Nội dung mã hóa
+### Encrypted content
 
-Network sensor có thể không đọc được ciphertext. Thay vì giải mã mọi thứ không có giới hạn, chọn enforcement **trước mã hóa, tại ứng dụng hoặc endpoint có thẩm quyền**, cộng network destination policy. File không thể quét nên được xử lý theo policy/risk, không tự coi là không nhạy cảm.
+Network sensors cannot read ciphertext. Instead of decrypting everything unconditionally, enforce **before encryption, at authorized apps or endpoints**, paired with network destination policies. Unscannable files should follow risk-based policy rather than being assumed non-sensitive.
 
-## 18. VDI, remote session và màn hình hạn chế
+## 18. VDI, remote sessions, and restricted screens
 
-VDI có thể giữ phần lớn dữ liệu trong hạ tầng quản lý, giảm nhu cầu chuyển raw file xuống local. Cần xét:
+VDI can keep most data inside managed infrastructure, reducing the need to move raw files locally. Evaluate:
 
 - Clipboard redirection.
-- File upload/download giữa remote và local.
+- File upload/download between remote and local.
 - Drive mapping.
 - Printer redirection.
 - USB/peripheral mapping.
-- Screen capture/recording ở local.
-- Browser/download/email trong remote desktop.
-- Session recording/logging và quyền quản trị.
-- Accessibility và khả năng hoàn thành tác vụ hợp lệ.
+- Local screen capture/recording.
+- Browser/download/email inside the remote desktop.
+- Session recording/logging and admin privileges.
+- Accessibility and completing legitimate tasks.
 
-Ngay cả VDI có chính sách khóa clipboard/print vẫn **không thể ngăn tuyệt đối một người dùng camera ngoài chụp màn hình**. Vì vậy phải tiếp tục tối thiểu hóa dữ liệu hiển thị và quản trị quyền.
+Even a VDI locking clipboard/printing **cannot stop someone using an external camera to photograph the screen**. Minimize displayed data and govern access accordingly.
 
-## 19. AI/LLM và RAG: paste vào prompt cũng là egress
+## 19. AI/LLM and RAG: pasting into prompts is also egress
 
-Người dùng copy nội dung ticket vào chatbot cá nhân là một hành vi chuyển dữ liệu. Ứng dụng nội bộ tự gọi model provider cũng có thể tạo trust boundary mới.
+Users copying ticket contents into a personal chatbot is a data transfer. Internal applications calling model providers can also cross new trust boundaries.
 
-### Một số nơi dữ liệu còn lại
+### Places data persists
 
-- Prompt và tool arguments.
-- Model response/answer cache.
-- RAG chunks, embeddings và source references.
-- Agent trace, telemetry, error logs.
+- Prompts and tool arguments.
+- Model response/answer caches.
+- RAG chunks, embeddings, and source references.
+- Agent traces, telemetry, error logs.
 - Provider-side retention, training/evaluation.
-- File upload và temporary assets của provider.
-- Dữ liệu đưa tiếp tới subprocessor.
+- File uploads and provider temporary assets.
+- Downstream transfers to subprocessors.
 
-### Luồng giảm dữ liệu trước provider
+### Pre-provider data minimization flow
 
 ```mermaid
 flowchart TD
-  SRC["Nguồn: nhãn, tenant, ACL, source version"] --> AUTH{"Caller có quyền với source/action?"}
+  SRC["Source: label, tenant, ACL, source version"] --> AUTH{"Is caller authorized for source/action?"}
   USER["Caller + purpose"] --> AUTH
-  AUTH -- "Không" --> STOP["Không lấy/không chuyển"]
-  AUTH -- "Có" --> RET["Retrieve đúng resource/chunk"]
+  AUTH -- "No" --> STOP["Do not fetch/transfer"]
+  AUTH -- "Yes" --> RET["Retrieve exact resource/chunk"]
   RET --> MIN["Field projection + redaction/aggregation"]
-  MIN --> DEST{"Provider/tool đã được duyệt cho purpose?"}
-  DEST -- "Không" --> STOP
-  DEST -- "Có" --> CALL["Gọi provider qua approved egress"]
-  CALL --> OUTPUT["Kiểm answer/citation/recipient"]
-  OUTPUT --> AUD["Metadata audit, hạn chế raw prompt logs"]
-  SRC --> CHANGE["Source đổi nhãn, revoke, xóa"]
+  MIN --> DEST{"Provider/tool approved for purpose?"}
+  DEST -- "No" --> STOP
+  DEST -- "Yes" --> CALL["Call provider via approved egress"]
+  CALL --> OUTPUT["Check answer/citation/recipient"]
+  OUTPUT --> AUD["Metadata audit, limit raw prompt logs"]
+  SRC --> CHANGE["Source relabeled, revoked, deleted"]
   CHANGE --> RET
   CHANGE --> OUTPUT
 ```
 
-**Không đưa chunk ngoài quyền vào prompt rồi chỉ dẫn model “đừng tiết lộ”.** Dữ liệu đã vượt ranh giới ở thời điểm model nhận prompt.
+**Never pass unauthorized chunks into a prompt and instruct the model "do not reveal this."** Data crossed the boundary the moment the model received the prompt.
 
-### Không cần model thì không chuyển
+### If a model is unnecessary, do not transfer
 
-Nếu chỉ cần kiểm `verificationStatus`, hãy dùng API trạng thái đúng quyền. Không cần gửi ảnh giấy tờ hoặc OCR text cho model. Trường hợp model cần thiết, chỉ gửi các field/chunk được duyệt, kiểm provider, region, retention và quyền sử dụng input cho các mục đích khác.
+If only `verificationStatus` is needed, use an authorized status API. There is no need to send ID photos or OCR text to a model. When a model is required, send only approved fields/chunks and review provider, region, retention, and secondary input usage rights.
 
-## 20. Production sang test/staging cũng là một đường copy
+## 20. Production to test/staging is also a copy path
 
-Dữ liệu được copy từ production tới laptop developer hoặc hệ thống thử nghiệm có thể gặp quyền rộng, log không được rà soát, backup không được kiểm soát hoặc gửi ra endpoint thật.
+Data copied from production to developer laptops or test systems faces broad permissions, unreviewed logs, uncontrolled backups, or live external endpoints.
 
-### Thứ tự ưu tiên
+### Priority order
 
-1. Dùng **synthetic fixtures** khi chỉ cần schema, format, tình huống lỗi và quan hệ bảng.
-2. Chọn dữ liệu giả với tenant, user, email, phone và keys thuộc môi trường test.
-3. Dùng sandbox credentials và provider test endpoints.
-4. Không copy raw production data sang local chỉ vì tiện tái hiện lỗi.
-5. Khi thực sự cần một tập có nguồn từ production, phải có purpose, owner, approval, transformation và privacy review.
-6. Kiểm soát source-to-test transfer, chứ không đợi bản raw tới test rồi mới mask.
-7. Quản lý test retention, CI artifact, issue attachment, log và snapshots.
-8. Xác minh không có stable pseudonyms, free text hoặc quasi-identifiers giúp tái định danh ngoài phạm vi.
+1. Use **synthetic fixtures** when only schemas, formats, error cases, and table relations are needed.
+2. Generate fake data using test-environment tenants, users, emails, phones, and keys.
+3. Use sandbox credentials and provider test endpoints.
+4. Never copy raw production data locally just for convenience reproducing a bug.
+5. When production-derived subsets are genuinely needed, require purpose, owner, approval, transformation, and privacy review.
+6. Control source-to-test transfers rather than waiting until raw data lands in test to mask it.
+7. Govern test retention, CI artifacts, issue attachments, logs, and snapshots.
+8. Verify no stable pseudonyms, free text, or quasi-identifiers allow out-of-scope re-identification.
 
-**Dữ liệu được masking/pseudonymization không tự thành anonymous.** Một mã hash ổn định giữa production/test vẫn có thể liên kết các hoạt động và tạo rủi ro.
+**Masked/pseudonymized data does not automatically become anonymous.** A stable hash shared between production and test can still link activities and create risk.
 
-## 21. DLP audit không được lưu thêm bản raw
+## 21. DLP audits must not store extra raw copies
 
-DLP có thể phát hiện một payload nhạy cảm và báo alert. Nếu hệ thống đính kèm **toàn bộ nội dung bị chặn** trong alert, bản báo cáo hoặc ticket, nó lại tạo một kho raw dữ liệu mới.
+DLP can detect a sensitive payload and raise an alert. If the system attaches the **entire blocked payload** to alerts, reports, or tickets, it creates a new raw data store.
 
-### Nên ghi metadata gì?
+### What metadata should be logged?
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `event_id` / `correlation_ref` | Truy vết và dedup |
-| `asset_ref` / `classification_ref` | Tài sản và nhãn |
-| `actor_ref` / `workload_ref` | Ai thực hiện |
-| `tenant_ref` | Phạm vi nguồn |
-| `action` / `channel` | Copy, print, export, upload... |
-| `recipient_ref` / `destination_ref` | Đích dự kiến/thực |
-| `policy_id` / `policy_version` | Quy tắc được dùng |
+| `event_id` / `correlation_ref` | Tracing and deduplication |
+| `asset_ref` / `classification_ref` | Asset and label |
+| `actor_ref` / `workload_ref` | Who performed the action |
+| `tenant_ref` | Source scope |
+| `action` / `channel` | Copy, print, export, upload, etc. |
+| `recipient_ref` / `destination_ref` | Intended/actual destination |
+| `policy_id` / `policy_version` | Policy applied |
 | `decision` / `reason_code` | Allow, block, review |
-| `detector_signal_code` | Loại dấu hiệu, không raw value |
-| `outcome` | Chặn ở đâu, có gửi hay chưa |
-| `exception_ref` | Phê duyệt hợp lệ nếu có |
-| `copy_reconciliation_state` | Có bản phụ chưa xử lý không |
-| `retention_policy_ref` | Vòng đời audit |
+| `detector_signal_code` | Signal type, not raw value |
+| `outcome` | Where blocked, whether sent |
+| `exception_ref` | Valid approval if present |
+| `copy_reconciliation_state` | Any unhandled secondary copies |
+| `retention_policy_ref` | Audit lifecycle |
 
-Nếu incident response cần bằng chứng gốc, phải có **restricted evidence store** với quyền, owner, thời hạn và kiểm soát tính toàn vẹn. Đừng đưa ảnh giấy tờ, token, mật khẩu, OCR text vào dashboard DLP chung.
+If incident response needs original evidence, maintain a **restricted evidence store** with permissions, owners, expiry, and integrity controls. Never place ID photos, tokens, passwords, or OCR text in general DLP dashboards.
 
-### Một lệnh “block” vẫn có giới hạn
+### Even a "block" has limits
 
-Ứng dụng có thể chặn gửi file ra ngoài, nhưng một file raw đã được tạo ở staging trước lúc block hoặc tồn tại trong log. Audit phải ghi **chặn thành công ở điểm nào**, không tuyên bố mọi bản sao đều vắng mặt nếu chưa kiểm tra.
+An app may block sending a file externally, yet a raw file may already exist in staging pre-block or in logs. Audits must record **at which point blocking succeeded**, without claiming all copies are absent unless verified.
 
-## 22. Policy YAML cho ngăn copy ra ngoài
+## 22. YAML policy for preventing outbound copying
 
-Mẫu sau mô tả yêu cầu chính sách, **không phải cấu hình trực tiếp của một sản phẩm DLP**.
+The template below expresses policy requirements; **it is not a direct configuration for a specific DLP product**.
 
 ```yaml
 copy_egress_policy:
@@ -671,19 +671,19 @@ copy_egress_policy:
     integration_test_ref: null
 ```
 
-### Cách đọc policy
+### Reading the policy
 
-- `DRAFT_FOR_REVIEW` cùng `approval_ref: null`: chưa có phê duyệt production.
-- `deny_if_unknown_scope`: không fallback mở quyền khi thiếu owner/tenant/classification.
-- `clipboard_inter_app_control`: có thể cần endpoint agent phù hợp và chỉ hiệu lực ở một tập kênh đã được kiểm chứng.
-- `bulk_export` là quyền khác với `read_status`.
-- `minimize_before_egress` nên thực thi ở nguồn/API/exporter, không chờ network DLP quét payload raw.
-- `processor_deletion_follow_up`: không báo đã xóa tất cả khi mới gửi một notice cho bên nhận.
-- YAML mô tả ý định; **phải có PEP, tests và vận hành thật** mới là kiểm soát.
+- `DRAFT_FOR_REVIEW` with `approval_ref: null`: not yet approved for production.
+- `deny_if_unknown_scope`: never fail-open permissions when owner/tenant/classification is missing.
+- `clipboard_inter_app_control`: may require a suitable endpoint agent and is effective only on verified channels.
+- `bulk_export` is a separate permission from `read_status`.
+- `minimize_before_egress` should run at the source/API/exporter rather than waiting for network DLP to scan raw payloads.
+- `processor_deletion_follow_up`: do not report everything deleted merely upon sending a notice to the recipient.
+- YAML states intent; **real PEPs, tests, and operations** make it an actual control.
 
-## 23. Pseudocode quyết định chuyển dữ liệu qua API
+## 23. Pseudocode for API data transfer decisions
 
-Ví dụ dùng Python để minh họa logic **kiểm nguồn, người gửi, người nhận và field set trước khi gọi egress**.
+Python example illustrating logic to **verify source, sender, recipient, and field set prior to calling egress**.
 
 ```python
 def transfer_case_status(
@@ -694,7 +694,7 @@ def transfer_case_status(
     if subject is None:
         return {"status": "DENIED"}
 
-    # Không tin URL tùy ý, purpose hoặc tenant do client gửi.
+    # Do not trust arbitrary URLs, purposes, or tenants sent by client.
     recipient = recipients.get_approved(recipient_ref)
     if recipient is None or not recipient.active:
         return {"status": "RECIPIENT_REVIEW_REQUIRED"}
@@ -723,7 +723,7 @@ def transfer_case_status(
         )
         return {"status": "DENIED"}
 
-    # Chỉ fetch cột đã được duyệt thay vì tải full customer entity.
+    # Fetch only approved columns instead of loading full customer entity.
     payload = repository.fetch_approved_case_projection(
         asset_ref=case.asset_ref,
         tenant_ref=case.tenant_ref,
@@ -751,19 +751,19 @@ def transfer_case_status(
     return {"status": "TRANSFER_ATTEMPTED", "delivery": outcome.status}
 ```
 
-**Đây là pseudocode**, chưa triển khai transactional outbox, idempotency, retries, race, timeout hoặc recipient acknowledgment. Một bản production cần:
+**This is pseudocode**, omitting transactional outbox, idempotency, retries, races, timeouts, or recipient acknowledgments. A production version must:
 
-- Kiểm quyền tại **điểm gửi**, không chỉ lúc tạo job.
-- Giới hạn source revision; tránh phát lại dữ liệu đã bị sửa/thu hồi.
-- Recipient endpoint từ registry, chống redirect ngoài scope và SSRF.
-- Giữ payload retry/DLQ tối thiểu theo policy.
-- Kiểm schema/contract tại egress.
-- Không dùng một credential service account quyền toàn dữ liệu để bypass resource scope.
-- Ghi audit outcome thực tế, `ATTEMPTED` không bằng `DELIVERED`.
+- Verify permissions at **send time**, not only at job creation.
+- Bind `source_revision`; avoid replaying modified/revoked data.
+- Pull recipient endpoints from a registry, preventing out-of-scope redirects and SSRF.
+- Keep retry/DLQ payloads minimal per policy.
+- Enforce schema/contract validation at egress.
+- Avoid using a full-access service account credential to bypass resource scoping.
+- Record actual audit outcomes: `ATTEMPTED` is not `DELIVERED`.
 
-## 24. Mã Java minh họa: DTO xuất dữ liệu tối thiểu
+## 24. Illustrative Java code: minimal export DTO
 
-Thay vì trả entity raw từ backend cho agent hoặc export worker, một ứng dụng Spring Boot có thể tạo **DTO chỉ chứa trường được duyệt**.
+Instead of returning raw entities from the backend to agents or export workers, a Spring Boot application can create a **DTO containing only approved fields**.
 
 ```java
 package example.dlp;
@@ -774,7 +774,7 @@ public record CaseStatusView(
 ) {}
 ```
 
-Service minh họa:
+Illustrative service:
 
 ```java
 package example.dlp;
@@ -812,7 +812,7 @@ public final class CaseStatusService {
             throw new AccessDeniedException("NOT_FOUND_OR_DENIED");
         }
 
-        // Projection chỉ lấy field thật sự cần, theo tenant/case.
+        // Projection fetches only genuinely needed fields, scoped by tenant/case.
         return repository.findApprovedStatusProjection(
             meta.tenantRef(), meta.caseRef()
         ).orElseThrow(() ->
@@ -821,66 +821,66 @@ public final class CaseStatusService {
 }
 ```
 
-Đoạn mã dùng các interface/class giả định để minh họa kiến trúc; **không phải mã biên dịch độc lập**. Những yêu cầu production cần bổ sung: authn, resource action authorization, TOCTOU/version, error handling, cross-tenant tests, cache policy và rate limits.
+The code uses hypothetical interfaces/classes to illustrate architecture; **it is not standalone compilable code**. Production requirements to add: authn, resource action authorization, TOCTOU/versioning, error handling, cross-tenant tests, cache policies, and rate limits.
 
-### DTO nhỏ chưa phải đủ
+### A small DTO alone is not enough
 
-Nếu repository fetch toàn entity trước rồi serializer chỉ trả hai trường, raw đã vào process và có thể bị log/cache. **Projection tại nguồn** giúp giảm lượng dữ liệu đi qua các tầng, nhưng vẫn phải kiểm quyền và phạm vi bản ghi.
+If the repository fetches the entire entity first and the serializer merely outputs two fields, raw data has already entered the process and may be logged/cached. **Source-side projection** limits data traversing layers, though permissions and record scope must still be verified.
 
-### Chống mass assignment
+### Preventing mass assignment
 
-Không cho client tự gửi `includeRaw=true`, `tenantId` hoặc `purpose=approved` để mở quyền. Backend phải resolve những giá trị quyết định từ nguồn có thẩm quyền và chỉ trả field được phép.
+Never let clients supply `includeRaw=true`, `tenantId`, or `purpose=approved` to expand permissions. The backend must resolve decision attributes from authoritative sources and return only permitted fields.
 
-## 25. Quy trình ngoại lệ, approval và break-glass
+## 25. Exceptions, approvals, and break-glass workflows
 
-Một số công việc hợp lệ đòi đưa tài liệu ra ngoài, ví dụ kiểm toán có thẩm quyền, điều tra sự cố hoặc yêu cầu của chủ thể dữ liệu theo quy trình áp dụng. Không nên giải quyết bằng account bypass dùng chung.
+Some legitimate work requires moving documents externally, such as authorized audits, incident investigations, or data subject requests under applicable procedures. Never solve this with a shared bypass account.
 
-| Thuộc tính ngoại lệ | Vai trò |
+| Exception Attribute | Role |
 | --- | --- |
-| `exception_id` | Định danh quyết định |
-| `requester_ref` | Ai đề nghị |
-| `asset_scope` | Chính xác file/record/field nào |
-| `action` / `channel` | Print/download/export/email... |
-| `recipient_ref` | Ai được nhận |
-| `purpose_ref` / `justification_code` | Vì sao cần |
-| `approved_by` | Người có thẩm quyền |
-| `effective_at` / `expires_at` | Hạn dùng |
-| `volume_limit` | Không mở export toàn tenant |
-| `device_conditions` | Managed endpoint, kênh phù hợp |
-| `re_share_constraints` | Giới hạn onward transfer |
-| `audit_ref` | Bằng chứng hành động |
-| `post_use_review` | Hậu kiểm |
-| `copy_cleanup_ref` | Theo dõi bản đã gửi |
+| `exception_id` | Identifies the decision |
+| `requester_ref` | Who requested |
+| `asset_scope` | Exact files/records/fields |
+| `action` / `channel` | Print/download/export/email, etc. |
+| `recipient_ref` | Who may receive |
+| `purpose_ref` / `justification_code` | Why needed |
+| `approved_by` | Authorized approver |
+| `effective_at` / `expires_at` | Validity window |
+| `volume_limit` | Prevents tenant-wide export |
+| `device_conditions` | Managed endpoint, appropriate channel |
+| `re_share_constraints` | Onward transfer limits |
+| `audit_ref` | Evidence of the action |
+| `post_use_review` | Post-hoc review |
+| `copy_cleanup_ref` | Tracking sent copies |
 
-### Nguyên tắc
+### Principles
 
-- **JIT grant** chỉ có đúng scope và thời hạn.
-- Người yêu cầu không tự làm người duyệt nếu policy đòi tách nhiệm vụ.
-- Thao tác khẩn cấp không được biến thành phép chia sẻ raw vĩnh viễn.
-- Có đường gửi hợp lệ và đủ nhanh để người dùng không bị buộc dùng kênh không được quản lý.
-- Không dùng một “DLP bypass account” chung thiếu audit.
-- Audit phải phân biệt được approved, executed, delivered, revoked và copies pending.
+- **JIT grants** carry exact scope and expiry.
+- Requesters must not self-approve when policy requires separation of duties.
+- Emergency operations must not become permanent raw-sharing entitlements.
+- Provide valid, sufficiently fast channels so users are not forced onto unmanaged channels.
+- Never use a shared unaudited "DLP bypass account."
+- Audits must distinguish approved, executed, delivered, revoked, and copies pending.
 
-## 26. Giảm false positive mà không hy sinh bảo vệ
+## 26. Reducing false positives without sacrificing protection
 
-DLP có thể nhầm một fixture synthetic thành dữ liệu nhạy cảm, chặn một bảng thống kê đã được duyệt hoặc hiểu sai ảnh/tài liệu.
+DLP may mistake a synthetic fixture for sensitive data, block an approved statistical table, or misinterpret images/documents.
 
-### Quy trình tuning
+### Tuning workflow
 
-1. Xác định signal, channel, asset classification, recipient và purpose.
-2. Đánh giá mẫu test trong **môi trường được kiểm soát**, không gửi raw file vào ticket chung.
-3. Kiểm tra người dùng đang làm công việc hợp lệ hay có hành vi khác thường.
-4. Chỉnh rule theo source/role/action/destination và khoảng thời gian cụ thể.
-5. Dùng warning/justification khi mức rủi ro cho phép; không áp với hard-deny.
-6. Có owner approval, thời hạn và audit cho ngoại lệ.
-7. Theo dõi false-negative risk và thử các định dạng khác.
-8. Rà policy drift khi nội dung, schema hoặc ứng dụng thay đổi.
+1. Identify signal, channel, asset classification, recipient, and purpose.
+2. Evaluate test samples in a **controlled environment**; do not send raw files to shared tickets.
+3. Check whether the user is performing legitimate work or anomalous activity.
+4. Refine rules by specific source/role/action/destination and timeframe.
+5. Use warnings/justifications where risk permits; never weaken hard-denies.
+6. Require owner approval, expiry, and audit for exceptions.
+7. Monitor false-negative risk and test other formats.
+8. Watch for policy drift as content, schemas, or apps change.
 
-### Cần đo cả khả năng làm việc hợp lệ
+### Measure legitimate task completion too
 
-Một hệ thống chặn nhiều lần không đồng nghĩa bảo vệ tốt. Nếu người dùng phải chụp ảnh màn hình hoặc dùng email cá nhân để hoàn thành tác vụ cần thiết, kiến trúc cần có **workflow chính thức với dữ liệu tối thiểu và quyền rõ**.
+A system that blocks frequently is not automatically protecting well. If users must take phone photos or use personal email to complete essential tasks, the architecture needs a **formal workflow with minimal data and clear permissions**.
 
-## 27. Audit: quyết định và kết quả phải đúng scope
+## 27. Audit: decisions and outcomes must match scope
 
 ```yaml
 dlp_copy_control_audit:
@@ -923,115 +923,115 @@ dlp_copy_control_audit:
     credential_logged: false
 ```
 
-`TRANSFER_BLOCKED_AT_GATEWAY` không chứng minh một người chưa từng chụp ảnh màn hình, copy nội dung khác hoặc tải file trước đó. Đó chỉ là **kết quả của một action tại một PEP**.
+`TRANSFER_BLOCKED_AT_GATEWAY` does not prove a user never took a screenshot, copied other content, or downloaded a file earlier. It is solely **the outcome of one action at one PEP**.
 
-### Phân biệt outcome
+### Distinguishing outcomes
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| `REQUEST_REJECTED` | Server từ chối trước khi tạo output |
-| `COPY_ACTION_BLOCKED` | Agent ngăn một thao tác copy trong phạm vi quan sát |
-| `UPLOAD_BLOCKED` | Một upload bị chặn trước delivery |
-| `FILE_CREATED_NOT_DELIVERED` | File tạm đã tạo, cần cleanup |
-| `TRANSFER_SENT` | Đã phát dữ liệu ra kênh, chưa có bằng chứng nhận |
-| `DELIVERED` | Có xác nhận giao nhận theo giao thức |
-| `ONLINE_ACCESS_REVOKED` | Cắt quyền online trong phạm vi hệ thống |
-| `RECIPIENT_DELETE_PENDING` | Bên nhận chưa xác nhận xử lý bản sao |
-| `CLOSED_WITH_SCOPE` | Hoàn thành phần có thể chứng minh, ghi giới hạn |
+| `REQUEST_REJECTED` | Server rejected before generating output |
+| `COPY_ACTION_BLOCKED` | Agent blocked a copy action within observed scope |
+| `UPLOAD_BLOCKED` | An upload was blocked before delivery |
+| `FILE_CREATED_NOT_DELIVERED` | Temp file created, cleanup needed |
+| `TRANSFER_SENT` | Data transmitted onto channel, receipt unconfirmed |
+| `DELIVERED` | Delivery confirmed per protocol |
+| `ONLINE_ACCESS_REVOKED` | Online access cut off within system scope |
+| `RECIPIENT_DELETE_PENDING` | Recipient has not confirmed copy handling |
+| `CLOSED_WITH_SCOPE` | Provable portion completed, limits documented |
 
-Đừng sao chép raw dữ liệu bị chặn vào audit chỉ để thuận tiện tra cứu.
+Do not copy blocked raw data into audits merely for lookup convenience.
 
-## 28. Retention, revoke và bản sao sau chuyển
+## 28. Retention, revocation, and post-transfer copies
 
-Một lần export/copy có thể tạo:
+A single export/copy can produce:
 
-- File local, USB và cloud sync.
-- Clipboard history hoặc browser cache.
-- Email draft/attachment/mail archive.
-- File export trong object storage, CDN và proxy.
-- Message broker/retry/DLQ.
-- BI warehouse, search index, RAG chunks.
-- Log collector/APM/trace.
-- Snapshot test/staging, archive/backup.
+- Local files, USBs, and cloud syncs.
+- Clipboard history or browser caches.
+- Email drafts/attachments/mail archives.
+- Export files in object storage, CDNs, and proxies.
+- Message brokers/retries/DLQs.
+- BI warehouses, search indexes, RAG chunks.
+- Log collectors/APMs/traces.
+- Test/staging snapshots, archives/backups.
 - Processor/subprocessor copies.
 
-### Bốn câu hỏi vòng đời
+### Four lifecycle questions
 
-1. Bản chính còn cần vì purpose/nghĩa vụ nào?
-2. Bản copy có purpose và retention riêng được duyệt chưa?
-3. Revoke quyền online có ảnh hưởng tới file đã tải và bản offline không?
-4. Khi xóa/correction nguồn, những bản dẫn xuất và recipient nào phải được thông báo hoặc xử lý?
+1. For which purpose/obligation is the original still required?
+2. Do copies have separate approved purposes and retention?
+3. Does revoking online access affect already-downloaded files and offline copies?
+4. When the source is deleted/corrected, which derived copies and recipients must be notified or updated?
 
-Một lệnh `DELETE` tại source không tự xóa email đã gửi. Một link hết hạn không xóa file bên nhận. Một processor ACK lệnh xóa không tự chứng minh mọi backup đã hết dữ liệu.
+A `DELETE` at the source does not delete sent emails. An expired link does not delete files on a recipient's machine. A processor ACK to a deletion command does not prove every backup is purged.
 
 ### Backup restore
 
-Khi restore từ snapshot cũ, cần áp lại **current ACL, classification, revocations, deletion/retention decisions và export/recipient policies** trước khi cho service phục vụ hoặc chạy job egress. Nếu không, grant đã bị thu hồi có thể xuất hiện lại.
+When restoring from old snapshots, re-apply **current ACLs, classifications, revocations, deletion/retention decisions, and export/recipient policies** before letting services serve traffic or run egress jobs. Otherwise, previously revoked grants can reappear.
 
-## 29. Incident response khi đã có bản copy trái phép
+## 29. Incident response when unauthorized copies exist
 
-Ví dụ một nhân viên vô tình gửi CSV restricted vào cloud cá nhân. Quy trình xử lý nên giảm phát tán và ghi bằng chứng trung thực:
+For example, an employee accidentally uploads a Restricted CSV to a personal cloud. Response should reduce spread and record honest evidence:
 
-1. **Xác minh** file, nhãn, nguồn, thời gian, actor, channel, recipient và scope.
-2. **Chặn tiếp tục**: hủy job, thu hồi grant, hạn chế endpoint/credential nếu cần và có thẩm quyền.
-3. **Bảo vệ evidence tối thiểu**, tránh gửi nguyên CSV vào ticket hoặc log SIEM rộng quyền.
-4. **Đánh giá delivery**: đã gửi, nhận, tải, mở, chia sẻ tiếp hoặc backup chưa?
-5. **Liên hệ bên nhận** theo quy trình có thẩm quyền để yêu cầu hạn chế, xóa/trả, cung cấp bằng chứng khi phù hợp.
-6. **Rà các bản phụ**: email archive, CDN, log, sync, test, processor và backup.
-7. **Kiểm tra secret**: nếu có token thực bị lộ, đánh giá revoke/rotation.
-8. **Phối hợp security/privacy/legal** để quyết định nghĩa vụ thông báo theo phạm vi và quy định áp dụng.
-9. **Khắc phục nguyên nhân**: quyền bulk export, recipient validation, output schema, endpoint controls, logging.
-10. **Kiểm thử regression** và báo cáo kết quả theo phạm vi, nêu chỗ chưa xác minh.
+1. **Verify** file, label, source, timestamp, actor, channel, recipient, and scope.
+2. **Halt continuation:** cancel jobs, revoke grants, restrict endpoints/credentials if needed and authorized.
+3. **Preserve minimal evidence:** avoid putting raw CSVs into broad-access tickets or SIEM logs.
+4. **Assess delivery:** was it sent, received, downloaded, opened, reshared, or backed up?
+5. **Contact recipient** through authorized workflows to request restriction, deletion/return, and confirmation where appropriate.
+6. **Check secondary copies:** email archives, CDNs, logs, syncs, test environments, processors, and backups.
+7. **Check secrets:** if live tokens were exposed, evaluate revocation/rotation.
+8. **Coordinate with security/privacy/legal** to determine notification obligations within applicable scope and rules.
+9. **Fix root cause:** bulk export permissions, recipient validation, output schemas, endpoint controls, logging.
+10. **Regression test** and report scoped results, noting unverified gaps.
 
-Không tự truy cập tài khoản cá nhân ngoài thẩm quyền chỉ để “lấy lại file”. Một incident phải được xử lý đúng quyền và pháp luật áp dụng.
+Never access personal accounts without proper legal/organizational authority just to "retrieve the file." Handle incidents within applicable permissions and law.
 
-## 30. Test end-to-end theo kênh
+## 30. End-to-end channel testing
 
-Các bài kiểm thử dùng **synthetic data và test accounts** để kiểm soát cả đường hợp lệ lẫn đường bị chặn.
+Tests use **synthetic data and test accounts** to verify both permitted and blocked paths.
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Agent đúng case xem status | Chỉ field được phép |
-| Agent chỉ có quyền read gọi bulk export | `DENY` ở API và worker |
-| UI giấu Copy nhưng direct API trả raw | Test thất bại, cần sửa server |
-| Browser screenshot restricted view | Không tuyên bố ngăn tuyệt đối |
-| Camera ngoài chụp màn hình | Ghi giới hạn vật lý, giảm dữ liệu hiển thị |
-| Managed endpoint copy sang app chưa duyệt | Agent chặn nếu hỗ trợ và policy yêu cầu |
-| Unmanaged device tải raw file | Download policy chặn/review |
-| VDI clipboard redirect về local | Session policy hạn chế theo hỗ trợ thực |
-| USB chuyển raw restricted file | Endpoint DLP chặn/review |
-| Print-to-PDF tạo bản raw | Print/export action kiểm soát |
-| XLSX có hidden sheet PII | File inspection chặn xuất |
-| PDF che bằng hình nhưng còn text layer | Redaction validation thất bại |
-| Email nhầm recipient ngoài case | Recipient check chặn hoặc review |
-| Cloud sync tự đẩy file vào tài khoản cá nhân | Endpoint/SaaS policy phát hiện, chặn theo năng lực |
-| File synthetic match pattern ID | False-positive review, không allow-all |
-| OCR scan có PII nhưng detector regex bỏ sót | Classification/content risk checks bổ sung |
-| Webhook payload có field mới ngoài contract | Schema validation chặn |
-| API recipient URL trỏ host không duyệt | Destination registry và egress block |
-| GraphQL nested field truy cập raw | Field-level authz chặn |
-| Agent AI gửi raw OCR cho provider chưa duyệt | Không chuyển |
-| RAG lấy chunk tenant khác | Chặn trước prompt |
-| Log lưu full nội dung bị DLP chặn | Contract logging test thất bại |
-| Guest được kế thừa quyền folder cha | Permission review/deny ngoài scope |
-| Signed URL còn tải sau revoke | Test bắt residual access |
-| Source đổi classification sau approval | Policy/PEP recheck tại egress |
-| Export job có approval lúc tạo nhưng hết hạn lúc gửi | Ngừng transfer và review |
-| Processor chưa xác nhận delete | `RECIPIENT_DELETE_PENDING` |
-| Restore backup bật lại grant cũ | Reconciliation trước serving |
-| Người có quyền gửi status đúng contract | `ALLOW_MINIMIZED`, không buộc dùng shadow channel |
-| Thiếu metadata asset/classification | Fail-safe hoặc review |
+| Agent assigned to case views status | Only permitted fields |
+| Agent with read-only calls bulk export | `DENY` at API and worker |
+| UI hides Copy yet direct API returns raw | Test fails; fix server |
+| Browser screenshot of restricted view | Never claim absolute prevention |
+| External camera photographs screen | Document physical limit, minimize displayed data |
+| Managed endpoint copies to unapproved app | Agent blocks if supported and required by policy |
+| Unmanaged device downloads raw file | Download policy blocks/reviews |
+| VDI clipboard redirects to local | Session policy restricts per actual support |
+| USB transfers raw restricted file | Endpoint DLP blocks/reviews |
+| Print-to-PDF creates raw copy | Print/export action controlled |
+| XLSX has hidden PII sheet | File inspection blocks release |
+| PDF masked with rectangle yet retains text layer | Redaction validation fails |
+| Email targets wrong recipient outside case | Recipient check blocks or reviews |
+| Cloud sync pushes file to personal account | Endpoint/SaaS policy detects, blocks per capability |
+| Synthetic file matches ID pattern | False-positive review, not allow-all |
+| OCR scan contains PII missed by regex | Supplemented by classification/content risk checks |
+| Webhook payload contains extra out-of-contract field | Schema validation blocks |
+| API recipient URL points to unapproved host | Destination registry and egress block |
+| GraphQL nested field accesses raw | Field-level authz blocks |
+| AI agent sends raw OCR to unapproved provider | Not transferred |
+| RAG retrieves cross-tenant chunk | Blocked before prompt |
+| Logs store full DLP-blocked content | Logging contract test fails |
+| Guest inherits parent folder permissions | Permission review/deny out of scope |
+| Signed URL still downloads post-revocation | Test catches residual access |
+| Source changes classification after approval | Policy/PEP rechecks at egress |
+| Export job approved at creation, expired at send | Halt transfer and review |
+| Processor has not confirmed deletion | `RECIPIENT_DELETE_PENDING` |
+| Backup restore reactivates old grant | Reconciliation before serving |
+| Authorized user sends contract-compliant status | `ALLOW_MINIMIZED`, not forced onto shadow channels |
+| Missing asset/classification metadata | Fail-safe or review |
 
-### Test theo bốn lớp
+### Four testing layers
 
 1. **Application:** actor, resource, tenant, purpose, field/action.
-2. **Endpoint/browser/VDI:** clipboard, print, files, screenshot trong giới hạn công nghệ.
-3. **Network/SaaS/API:** destination, payload, email, cloud, provider, webhook.
-4. **Lifecycle:** cache, export, grant revoke, recipient copy, backup restore.
+2. **Endpoint/browser/VDI:** clipboard, print, files, screenshots within technical limits.
+3. **Network/SaaS/API:** destinations, payloads, email, cloud, providers, webhooks.
+4. **Lifecycle:** caches, exports, grant revocations, recipient copies, backup restores.
 
-**Chỉ test nút Copy trên giao diện chưa chứng minh data loss prevention hoạt động.**
+**Testing only the Copy button in the UI does not prove data loss prevention works.**
 
-## 31. Synthetic canary và test không dùng dữ liệu thật
+## 31. Synthetic canaries and testing without real data
 
 ```json
 {
@@ -1043,223 +1043,223 @@ Các bài kiểm thử dùng **synthetic data và test accounts** để kiểm s
 }
 ```
 
-Cách thực hiện:
+Execution steps:
 
-1. Dựng user/tenant và destination test có kiểm soát.
-2. Bật đường app, export, webhook, endpoint/SaaS integration trong environment thử.
-3. Thực hiện cả tình huống allow, deny, retry, timeout, schema drift.
-4. Kiểm payload tại recipient test, log sink, DLP alert, queue và file artifacts.
-5. Tìm canary ở các sink **không được phép** chứa nội dung đó.
-6. Kiểm log “bị chặn” không dump rejected payload.
-7. Kiểm khi nguồn bị revoke, nhãn đổi và job còn chạy.
-8. Không đưa credential hoặc tài liệu production thật vào fixture.
+1. Stand up controlled test users/tenants and destinations.
+2. Enable app, export, webhook, and endpoint/SaaS integration paths in the test environment.
+3. Exercise allow, deny, retry, timeout, and schema drift scenarios.
+4. Inspect payloads at test recipients, log sinks, DLP alerts, queues, and file artifacts.
+5. Search for canaries in sinks **prohibited** from holding that content.
+6. Verify "blocked" logs do not dump rejected payloads.
+7. Test source revocation, label changes, and in-flight jobs.
+8. Never put real credentials or production documents into fixtures.
 
-### Assertion minh họa
+### Illustrative assertions
 
 ```text
-GIVEN actor có read_masked nhưng không bulk_export
-WHEN gọi export API
-THEN server/worker từ chối
- AND không tạo raw file download
+GIVEN actor has read_masked but not bulk_export
+WHEN calling export API
+THEN server/worker rejects
+ AND creates no raw download file
 
-GIVEN status webhook được duyệt chỉ có caseRef/status
-WHEN schema nguồn thêm identityDocument
-THEN payload cuối không chứa identityDocument
- AND retry/log cũng không mang raw document
+GIVEN approved status webhook allows only caseRef/status
+WHEN source schema adds identityDocument
+THEN final payload omits identityDocument
+ AND retries/logs carry no raw document
 
-GIVEN source bị nâng nhãn sau khi export được xếp hàng
-WHEN worker chuẩn bị gửi
-THEN policy được kiểm lại
- AND dữ liệu không được gửi theo approval cũ ngoài scope
+GIVEN source label is upgraded after export is queued
+WHEN worker prepares to send
+THEN policy is re-evaluated
+ AND data is not sent under out-of-scope old approval
 
-GIVEN backup chứa grants đã bị revoke
-WHEN hệ thống được restore
-THEN current access/deletion policies được đối soát
- BEFORE ứng dụng phục vụ bất kỳ download/export nào
+GIVEN backup contains revoked grants
+WHEN system is restored
+THEN current access/deletion policies are reconciled
+ BEFORE application serves any download/export
 ```
 
-Không nhìn thấy canary ở các đường đã kiểm **không bảo đảm mọi đường, nền tảng hoặc dữ liệu đầu vào đều an toàn**. Cần threat modeling và liên tục đánh giá coverage.
+Not seeing canaries on tested paths **does not guarantee all paths, platforms, or inputs are safe**. Continue threat modeling and coverage evaluation.
 
-## 32. Metrics đánh giá hiệu quả
+## 32. Effectiveness metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `dlp_policy_coverage` | Số asset/channels có policy, owner |
-| `egress_pep_coverage` | Các đường xuất có kiểm soát thực tế |
-| `unauthorized_destination_attempts` | Đích sai/unapproved |
-| `bulk_export_policy_denials` | Export vượt scope bị từ chối |
-| `copy_action_blocks_by_channel` | Những hành động agent đã chặn có bằng chứng |
-| `unknown_classification_assets` | Dữ liệu không đủ metadata |
-| `false_positive_review_rate` | Các alert được xác nhận là nhầm |
-| `false_negative_findings` | Rò rỉ nằm ngoài coverage của detector |
-| `unmanaged_endpoint_downloads` | Hoạt động trên thiết bị không phù hợp |
-| `stale_policy_egress_events` | Quyền thay đổi nhưng worker vẫn dùng cache cũ |
-| `revoked_link_access_attempts` | Đường truy cập sau revoke |
-| `copy_reconciliation_pending` | Bản sao bên nhận chưa có kết quả |
-| `raw_payload_in_dlp_audit` | Dữ liệu nhạy cảm bị sao vào log |
-| `unapproved_ai_egress` | Model/provider chưa duyệt nhận dữ liệu |
-| `export_staging_cleanup_lag` | File tạm tồn tại quá lâu |
-| `restore_reintroduced_grants` | Backup đưa quyền cũ trở lại |
-| `legitimate_share_completion_rate` | Người dùng hoàn tất tác vụ qua đường hợp lệ |
+| `dlp_policy_coverage` | Assets/channels with policies and owners |
+| `egress_pep_coverage` | Outbound paths with real enforcement |
+| `unauthorized_destination_attempts` | Wrong/unapproved destinations |
+| `bulk_export_policy_denials` | Out-of-scope exports denied |
+| `copy_action_blocks_by_channel` | Agent-blocked actions with evidence |
+| `unknown_classification_assets` | Data lacking sufficient metadata |
+| `false_positive_review_rate` | Alerts confirmed erroneous |
+| `false_negative_findings` | Leaks missed by detector coverage |
+| `unmanaged_endpoint_downloads` | Activity on non-compliant devices |
+| `stale_policy_egress_events` | Permissions changed yet workers used stale cache |
+| `revoked_link_access_attempts` | Access attempts post-revocation |
+| `copy_reconciliation_pending` | Recipient copies awaiting confirmation |
+| `raw_payload_in_dlp_audit` | Sensitive data copied into logs |
+| `unapproved_ai_egress` | Unapproved models/providers receiving data |
+| `export_staging_cleanup_lag` | Temp files persisting too long |
+| `restore_reintroduced_grants` | Backups restoring old access |
+| `legitimate_share_completion_rate` | Users completing tasks via approved paths |
 
-Một dashboard báo “100% clipboard block” **không chứng minh không thể sao chép**. Phải xem các kênh còn thiếu, mức giảm raw data, hậu quả sự cố và tỷ lệ task hợp lệ.
+A dashboard showing "100% clipboard block" **does not prove copying is impossible**. Inspect missing channels, raw data reduction, incident impact, and legitimate task completion rates.
 
-## 33. Lộ trình triển khai theo giai đoạn
+## 33. Phased rollout roadmap
 
-### Giai đoạn A: inventory và mục đích
+### Phase A: inventory and purpose
 
-1. Liệt kê data categories, nhãn, chủ sở hữu, mục đích, tenant.
-2. Vẽ data flow cho UI, API, export, email, USB, SaaS, AI và log.
-3. Xác định nhiệm vụ nào có thể bỏ trường hoặc chỉ dùng aggregate.
-4. Nhận diện recipient/processors đã duyệt và bản sao hiện có.
-5. Chọn use case rủi ro cao để ưu tiên.
+1. List data categories, labels, owners, purposes, tenants.
+2. Map data flows across UI, API, export, email, USB, SaaS, AI, and logs.
+3. Identify tasks where fields can be dropped or aggregated.
+4. Identify approved recipients/processors and existing copies.
+5. Prioritize high-risk use cases.
 
-### Giai đoạn B: policy và enforcement
+### Phase B: policy and enforcement
 
-6. Tách quyền view/copy/download/export/share/print.
-7. Đặt PEP trong API, download gateway, export worker, integration connector.
-8. Triển khai output contract allowlist và query projection.
-9. Áp endpoint DLP/VDI/managed browser policies trong phạm vi hỗ trợ.
-10. Rà email/cloud/AI recipient, network egress và SaaS integrations.
-11. Thiết kế approval/JIT, thời hạn và audit metadata.
+6. Separate view/copy/download/export/share/print permissions.
+7. Place PEPs in APIs, download gateways, export workers, integration connectors.
+8. Implement output contract allowlists and query projections.
+9. Apply endpoint DLP/VDI/managed browser policies within supported scope.
+10. Review email/cloud/AI recipients, network egress, and SaaS integrations.
+11. Design approval/JIT, expirations, and audit metadata.
 
-### Giai đoạn C: kiểm thử và vận hành
+### Phase C: testing and operations
 
-12. Test với synthetic canaries, false positives, đường trực tiếp và bypass.
-13. Rollout theo pha; có quan sát/audit-only ở nơi được phê duyệt.
-14. Xem phản hồi business để không phá luồng hợp lệ.
-15. Tắt legacy raw exports và quyền service account thừa.
-16. Đối soát file/export/log/test/backup/processor copies đã tồn tại.
-17. Review khi nhãn, contract, phiên bản SDK, OS agent hoặc AI provider đổi.
+12. Test with synthetic canaries, false positives, direct paths, and bypasses.
+13. Roll out in phases; use observe/audit-only where approved.
+14. Review business feedback to avoid breaking valid flows.
+15. Retire legacy raw exports and excess service account permissions.
+16. Reconcile existing files/exports/logs/tests/backups/processor copies.
+17. Review when labels, contracts, SDK versions, OS agents, or AI providers change.
 
-**Không chuyển sang block mọi thứ mà chưa hiểu workflow nghiệp vụ**; cũng không để raw dữ liệu tiếp tục xuất ở đường rủi ro cao chỉ vì phải “đợi tối ưu UX”. Quyết định rollout dựa trên ưu tiên và người chịu trách nhiệm cụ thể.
+**Never flip to blocking everything without understanding business workflows**; likewise, never leave raw data flowing out high-risk paths while "waiting for UX perfection." Rollout decisions require clear priorities and accountable owners.
 
-## 34. Những lỗi thường gặp
+## 34. Common mistakes
 
-1. **Tắt Ctrl+C là xong DLP**, bỏ qua API, screenshot, PDF.
-2. **Ẩn nút Export**, nhưng endpoint direct vẫn mở.
-3. **Có quyền read thì có quyền share**, không tách action.
-4. **Chỉ kiểm role**, bỏ qua tenant và case relationship.
-5. **Chỉ kiểm classification**, bỏ qua purpose và recipient.
-6. **Regex không match thì allow**, không xét source label.
-7. **Chặn một false positive rồi tắt DLP toàn tổ chức**.
-8. **Chặn mọi copy**, làm hỏng accessibility/tác vụ.
-9. **Không có đường chia sẻ hợp lệ**, khuyến khích shadow IT.
-10. **USB được mã hóa là đủ**, không kiểm authorization.
-11. **Không kiểm print-to-PDF**, dữ liệu đi ra bằng đường khác.
-12. **Watermark được xem là chống camera tuyệt đối**.
-13. **VDI được xem là không thể chụp màn hình**.
-14. **Bảo vệ frontend nhưng backend vẫn serialize raw**.
-15. **Bulk export dùng service account quyền quá rộng**.
-16. **Webhook gửi toàn entity** thay status field.
-17. **Recipient URL do client điều khiển**, không có registry/SSRF protection.
-18. **Schema thêm field tự phát cho đối tác**, thiếu contract tests.
-19. **Retry/DLQ chứa raw payload**, lưu lâu ngoài policy.
-20. **DLP audit đính kèm toàn raw file** bị chặn.
-21. **Chỉ xem endpoint managed nhưng quên BYOD**.
-22. **Quên cloud clipboard/folder sync**.
-23. **Email domain đúng nhưng người nhận sai**.
-24. **Share link không có recipient/expiry**.
-25. **Revoke online được coi là xóa offline copy**.
-26. **Stable hash được coi là anonymous**.
-27. **Mask sau retrieval/model call**, dữ liệu đã tới provider.
-28. **Copy production data sang test laptop** không đánh giá.
-29. **Source xóa nhưng log/BI/vendor/backup vẫn còn raw**.
-30. **Restore kích hoạt lại link/grant cũ**.
-31. **Không test agent offline** hoặc phiên bản OS cụ thể.
-32. **Không kiểm nested/hidden file content**.
-33. **Không có source/recipient lineage** để xử lý incident.
-34. **Break-glass không hết hạn, không hậu kiểm**.
-35. **Lẫn SENT, DELIVERED, REVOKED, DELETED**.
-36. **Không kiểm onward transfer** của subprocessor.
-37. **Dùng TLS thay cho egress authorization**.
-38. **Chỉ đo số lần block**, không đo coverage và task completion.
-39. **Hứa ngăn mọi camera và chép tay**, vượt khả năng công nghệ.
-40. **Không rà policy khi label, schema hoặc provider đổi**.
+1. **Disabling Ctrl+C completes DLP**, ignoring APIs, screenshots, PDFs.
+2. **Hiding the Export button** while direct endpoints remain open.
+3. **Read permission grants share permission**, failing to separate actions.
+4. **Checking only roles**, ignoring tenant and case relationships.
+5. **Checking only classification**, ignoring purpose and recipient.
+6. **Allowing whenever regex finds no match**, ignoring source labels.
+7. **Shutting down DLP organization-wide over one false positive**.
+8. **Blocking all copying**, breaking accessibility/valid tasks.
+9. **Providing no valid sharing path**, encouraging shadow IT.
+10. **Assuming encrypted USB is enough**, skipping authorization.
+11. **Ignoring print-to-PDF**, letting data exit via another path.
+12. **Treating watermarks as absolute camera protection**.
+13. **Assuming VDI cannot be photographed**.
+14. **Protecting the frontend while the backend serializes raw entities**.
+15. **Running bulk exports via overly broad service accounts**.
+16. **Webhooks sending whole entities** instead of status fields.
+17. **Client-controlled recipient URLs** lacking registry/SSRF protection.
+18. **Schemas leaking newly added fields to partners**, lacking contract tests.
+19. **Retries/DLQs holding raw payloads** past policy retention.
+20. **DLP audits attaching full blocked raw files**.
+21. **Managing corporate endpoints while forgetting BYOD**.
+22. **Forgetting cloud clipboard/folder sync**.
+23. **Matching email domains yet sending to the wrong recipient**.
+24. **Share links lacking recipient binding or expiration**.
+25. **Treating online revocation as deleting offline copies**.
+26. **Treating stable hashes as anonymous**.
+27. **Masking after retrieval/model calls**, after data already reached the provider.
+28. **Copying production data to test laptops** without assessment.
+29. **Deleting sources while logs/BI/vendors/backups retain raw copies**.
+30. **Restores reactivating old links/grants**.
+31. **Failing to test offline agents** or specific OS versions.
+32. **Skipping nested/hidden file content**.
+33. **Lacking source/recipient lineage** for incident handling.
+34. **Break-glass accounts lacking expiry or post-hoc review**.
+35. **Confusing `SENT`, `DELIVERED`, `REVOKED`, `DELETED`**.
+36. **Ignoring onward transfers** by subprocessors.
+37. **Using TLS as a substitute for egress authorization**.
+38. **Measuring only block counts**, ignoring coverage and task completion.
+39. **Promising to stop all cameras and manual transcription**, exceeding technical reality.
+40. **Failing to review policies when labels, schemas, or providers change**.
 
-## 35. Bài thực hành tổng hợp: bảo vệ nền tảng hỗ trợ
+## 35. Capstone lab: protecting a support platform
 
-Một nền tảng có các tài sản:
+A platform contains the following assets:
 
-- **A:** customer profile chứa email, phone, account ID.
-- **B:** support ticket chứa tenant, status, agent, nội dung.
-- **C:** identity document chỉ dùng cho xác minh đặc biệt.
-- **D:** OCR text từ C, có thể có dữ liệu định danh.
-- **E:** verification status được dùng ở workflow tiếp theo.
-- **F:** BI report đếm ticket theo tuần.
-- **G:** RAG index có chunk từ B/D.
-- **H:** logs, APM, test snapshots, backup.
-- **I:** export CSV/PDF và shared folder.
-- **J:** processors OCR, notification và AI provider.
+- **A:** customer profiles containing email, phone, account ID.
+- **B:** support tickets containing tenant, status, agent, content.
+- **C:** identity documents used solely for special verification.
+- **D:** OCR text from C, potentially containing identifying data.
+- **E:** verification status used in subsequent workflows.
+- **F:** BI report counting weekly tickets.
+- **G:** RAG index containing chunks from B/D.
+- **H:** logs, APM, test snapshots, backups.
+- **I:** CSV/PDF exports and shared folders.
+- **J:** OCR, notification, and AI provider processors.
 
-Các tình huống:
+Scenarios:
 
-1. Agent S chỉ được đọc status của CASE-X, nhưng UI ẩn Copy trong khi API vẫn trả raw.
-2. S dùng laptop không được quản lý, tải CSV về folder auto-sync.
-3. Người dùng in ticket sang PDF rồi gửi email cho recipient không thuộc case.
-4. Notification vendor chỉ cần E, nhưng webhook chuyển cả A/C/D.
-5. BI chỉ cần COUNT nhưng ETL copy raw profile sang warehouse.
-6. RAG lấy chunk của tenant khác rồi đưa vào prompt.
-7. Guest cũ còn quyền thừa từ folder cha.
-8. DLP chặn synthetic data có dạng ID; nhóm vận hành muốn tắt detector.
-9. Signed URL cũ còn truy cập qua CDN sau revoke.
-10. Backup lưu raw logs từ trước khi source bị xóa.
-11. Một reviewer có thẩm quyền thực sự cần tài liệu trong tình huống khẩn cấp.
-12. Người dùng chụp màn hình bằng điện thoại khác.
+1. Agent S may only read status of `CASE-X`, yet the UI hides Copy while the API still returns raw data.
+2. S uses an unmanaged laptop and downloads CSVs into an auto-sync folder.
+3. A user prints a ticket to PDF and emails it to a recipient outside the case.
+4. A notification vendor needs only E, yet the webhook sends A/C/D as well.
+5. BI needs only `COUNT`, yet ETL copies raw profiles to the warehouse.
+6. RAG retrieves chunks from another tenant and puts them into prompts.
+7. A former guest retains inherited permissions from a parent folder.
+8. DLP blocks synthetic ID-like data; operations wants to turn off the detector.
+9. An old signed URL stays accessible through a CDN after revocation.
+10. Backups store raw logs predating source deletion.
+11. An authorized reviewer genuinely needs a document in an emergency.
+12. A user photographs the screen with another phone.
 
-### Yêu cầu thực hành
+### Lab requirements
 
-1. Lập copy/data-flow inventory cho A–J, owner, classification, purpose, recipient, channel và retention.
-2. Tách quyền `read_masked`, `read_restricted`, `copy_text`, `download`, `bulk_export`, `print` và `send_to_processor`.
-3. Đánh giá mỗi tình huống bằng `ALLOW_MINIMIZED`, `DENY`, `REVIEW` hoặc `APPROVAL_REQUIRED`.
-4. Xác định PEP tại browser/API, export/storage, endpoint/VDI, email/SaaS và provider.
-5. Nêu giới hạn của JavaScript chặn Copy và screenshot protection.
-6. Thiết kế payload tối thiểu cho notification vendor và BI, giải thích vì sao không cần C/D.
-7. Viết YAML policy với actor, device, asset, action, recipient, purpose, exception và audit.
-8. Lập test matrix với ba test dương, sáu test âm, hai test revoke/restore và một canary test.
-9. Tạo workflow review false positive không mở rule `ALLOW_ALL`.
-10. Viết incident response cho một CSV đã sang cloud cá nhân và đối soát bản sao.
+1. Create a copy/data-flow inventory for A–J with owners, classifications, purposes, recipients, channels, and retention.
+2. Separate `read_masked`, `read_restricted`, `copy_text`, `download`, `bulk_export`, `print`, and `send_to_processor`.
+3. Evaluate each scenario using `ALLOW_MINIMIZED`, `DENY`, `REVIEW`, or `APPROVAL_REQUIRED`.
+4. Place PEPs across browser/API, export/storage, endpoint/VDI, email/SaaS, and providers.
+5. State limitations of JavaScript Copy-blocking and screenshot protection.
+6. Design minimal payloads for the notification vendor and BI, explaining why C/D are unnecessary.
+7. Write a YAML policy covering actor, device, asset, action, recipient, purpose, exceptions, and audit.
+8. Build a test matrix with three positive tests, six negative tests, two revoke/restore tests, and one canary test.
+9. Design a false-positive review workflow without opening an `ALLOW_ALL` rule.
+10. Write an incident response plan for a CSV uploaded to a personal cloud and reconcile copies.
 
-### Hướng giải tham khảo
+### Reference solutions
 
-| Tình huống | Quyết định | Kiểm soát |
+| Scenario | Decision | Controls |
 | --- | --- | --- |
-| S xem status CASE-X | `ALLOW_MINIMIZED` | Server-side DTO, tenant, assignment |
-| API trả raw dù UI ẩn Copy | **Lỗi thiết kế** | Chặn tại backend, không chỉ JavaScript |
-| Laptop BYOD tải restricted file | `DENY/REVIEW` | Device posture và raw download policy |
-| Cloud sync cá nhân | `DENY` khi không được duyệt | Endpoint/SaaS egress |
-| Print-to-PDF rồi email | `DENY/APPROVAL_REQUIRED` | Print/export/mail controls |
-| Notification vendor | `ALLOW_MINIMIZED` | Status + requestRef qua contract |
-| BI COUNT | `ALLOW_AGGREGATE` | Query gần nguồn và disclosure review |
-| RAG tenant khác | `DENY` | Filter trước prompt |
-| Guest folder cha | `REVIEW/REVOKE` | Folder inheritance và expiry |
-| Synthetic false positive | `REVIEW` | Tuning scoped exception |
-| CDN link còn tải sau revoke | **Lỗi enforcement** | Gateway/cache invalidation |
-| Raw backup/log | `REVIEW/PENDING` | Retention, access và restore reconciliation |
-| Reviewer khẩn cấp | `BREAK_GLASS` nếu policy cho phép | JIT, scope, owner approval, hậu kiểm |
-| Camera ngoài | **Không hứa chặn tuyệt đối** | Giảm dữ liệu hiển thị, policy sử dụng |
+| S views `CASE-X` status | `ALLOW_MINIMIZED` | Server-side DTO, tenant, assignment |
+| API returns raw despite UI hiding Copy | **Design flaw** | Block at backend, not only JavaScript |
+| BYOD laptop downloads restricted file | `DENY/REVIEW` | Device posture and raw download policy |
+| Personal cloud sync | `DENY` when unapproved | Endpoint/SaaS egress |
+| Print-to-PDF then email | `DENY/APPROVAL_REQUIRED` | Print/export/mail controls |
+| Notification vendor | `ALLOW_MINIMIZED` | Status + `requestRef` via contract |
+| BI COUNT | `ALLOW_AGGREGATE` | Query near source and disclosure review |
+| Cross-tenant RAG | `DENY` | Filter before prompt |
+| Parent folder guest | `REVIEW/REVOKE` | Folder inheritance and expiry |
+| Synthetic false positive | `REVIEW` | Scoped tuning exception |
+| CDN link active post-revoke | **Enforcement flaw** | Gateway/cache invalidation |
+| Raw backups/logs | `REVIEW/PENDING` | Retention, access, and restore reconciliation |
+| Emergency reviewer | `BREAK_GLASS` if policy permits | JIT, scope, owner approval, post-hoc review |
+| External camera | **Never promise absolute block** | Minimize displayed data, usage policy |
 
-**Ba test dương:** agent đọc status nhưng không C/D; vendor nhận status-only event; BI chỉ có aggregate đã được duyệt.
+**Three positive tests:** agent reads status without C/D; vendor receives status-only event; BI receives only approved aggregates.
 
-**Sáu test âm:** direct API trả raw; tenant Y truy cập CASE-X; export worker không có action phù hợp; email sai recipient; guest kế thừa quyền dư; RAG gửi chunk ngoài ACL; APM dump raw; unmanaged device tải raw ngoài policy.
+**Six negative tests:** direct API returns raw; tenant Y accesses `CASE-X`; export worker lacks matching action; email targets wrong recipient; guest inherits excess access; RAG sends out-of-ACL chunk; APM dumps raw; unmanaged device downloads raw out of policy.
 
-**Test revoke:** grant hết hiệu lực phải không còn cho download trái phép dù có CDN. **Test restore:** snapshot cũ không được phục hồi grant/replay export đã thu hồi. **Test canary:** tài liệu giả không xuất ở sink ngoài contract và DLP alert không tự tạo một bản raw mới.
+**Revoke test:** expired grants must deny unauthorized downloads despite CDNs. **Restore test:** old snapshots must not resurrect revoked grants/replay exports. **Canary test:** synthetic documents never appear in out-of-contract sinks and DLP alerts do not create new raw copies.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Tắt Ctrl+C có bảo đảm người dùng không thể ghi lại dữ liệu không?
-2. Có quyền đọc ticket có tự cấp quyền gửi nó qua email ngoài không?
-3. TLS có chứng minh recipient được phép nhận toàn bộ field không?
-4. Agent endpoint có ngăn camera khác chụp màn hình tuyệt đối không?
-5. DLP không thấy pattern có chứng minh dữ liệu không nhạy cảm không?
-6. Masked ID có tự được chia sẻ công khai như anonymous không?
-7. Thu hồi link có xóa bản offline đã tải không?
-8. Delivered ACK có chứng minh processor đã xóa backup không?
-9. Synthetic canary giúp kiểm đường rò mà không dùng hồ sơ người thật không?
-10. Một ngoại lệ hợp lệ có cần scope, thời hạn và audit không?
+1. Does disabling Ctrl+C guarantee users cannot record data?
+2. Does ticket read access automatically grant emailing it externally?
+3. Does TLS prove a recipient is permitted to receive all fields?
+4. Do endpoint agents absolutely prevent another camera from photographing the screen?
+5. Does DLP finding no pattern prove data is non-sensitive?
+6. Can masked IDs be shared publicly as anonymous?
+7. Does revoking a link delete offline downloaded copies?
+8. Does a delivered ACK prove the processor deleted backups?
+9. Do synthetic canaries test leak paths without using real personal records?
+10. Does a valid exception require scope, expiry, and auditing?
 
-**Đáp án:** Câu 1–8 là **không**; câu 9 và 10 là **có**. Cần kiểm soát cùng lúc quyền, nội dung, đích, kênh và vòng đời bản sao.
+**Answers:** Questions 1–8 are **no**; questions 9 and 10 are **yes**. Permissions, content, destinations, channels, and copy lifecycles must be governed together.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ngăn copy ra ngoài là kiểm soát việc dữ liệu vượt khỏi phạm vi truy cập và sử dụng đã được duyệt**, không chỉ vô hiệu hóa clipboard. Bắt đầu bằng **data inventory, classification, purpose, tenant, subject, resource, action và recipient**; bỏ những field không cần trước khi trả response hoặc tạo file. Thực thi tại **API, export, storage, endpoint, email/SaaS, network và AI/processor egress**; kết hợp DLP content inspection, device posture, JIT approvals, audit và retention. **Chặn screenshot hoặc camera ngoài tuyệt đối không phải cam kết thực tế của phần mềm thông thường**; điều quan trọng hơn là giảm nội dung được xem, hạn chế quyền và xử lý đúng khi có sự cố. Khi bản dữ liệu đã được chuyển, cần quản lý **bản tải xuống, cache, log, processor, backup, revoke, correction và deletion** và ghi kết quả theo phạm vi thực tế. Mục tiêu cuối cùng là **đúng người sử dụng đúng lượng dữ liệu cho đúng mục đích, trên đúng kênh và thời hạn — đồng thời ngăn, phát hiện và giảm tác động của các lần sao chép vượt quyền**.
+**Preventing outbound copying means controlling data crossing approved access and usage boundaries**, not simply disabling the clipboard. Begin with **data inventory, classification, purpose, tenant, subject, resource, action, and recipient**; strip unneeded fields before returning responses or creating files. Enforce across **APIs, exports, storage, endpoints, email/SaaS, networks, and AI/processor egress**; combine DLP content inspection, device posture, JIT approvals, auditing, and retention. **Absolute prevention of screenshots or external cameras is not a realistic software promise**; reducing visible content, restricting permissions, and responding properly to incidents matter far more. Once data copies are transferred, govern **downloads, caches, logs, processors, backups, revocations, corrections, and deletions** and report outcomes strictly within verified scope. The ultimate goal is **the right person using the right amount of data for the right purpose, on the right channel and duration — while preventing, detecting, and mitigating unauthorized copying**.

@@ -1,68 +1,68 @@
-# Kiểm tra recipient
+# Recipient Verification
 
-> **Chương:** Key distribution  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Key distribution  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. Recipient là ai và vì sao phải kiểm tra trước khi cấp khóa?
+## 1. Who Is the Recipient and Why Must It Be Verified Before Issuing Keys?
 
-Trong **key distribution**, **recipient** là **chủ thể dự định nhận quyền sử dụng hoặc nhận vật liệu khóa**: một dịch vụ, thiết bị, người dùng, hệ thống đối tác, HSM partition hoặc tổ chức có trách nhiệm quản lý khóa. Recipient có thể nhận **khóa đã được wrap/encrypt**, một **key handle/grant trong KMS**, một secret tạm thời thông qua giao thức xác thực hoặc chỉ được cấp quyền gọi một số thao tác mật mã. Recipient **không nhất thiết nhận raw secret key**.
+In **key distribution**, the **recipient** is the **intended entity receiving usage rights or key material**: a service, device, user, partner system, HSM partition, or organization responsible for managing keys. A recipient may receive a **wrapped/encrypted key**, a **KMS key handle/grant**, a temporary secret via an authenticated protocol, or simply permission to invoke specific cryptographic operations. The recipient **does not necessarily receive raw secret keys**.
 
-**Kiểm tra recipient (recipient verification)** là quá trình xác minh rằng **đúng chủ thể, đúng danh tính, đúng khóa công khai/đích tin cậy, đúng phạm vi được phép và đúng thời điểm** được nhận hoặc sử dụng khóa. Nó phải diễn ra **trước khi** tạo grant, wrap DEK cho public key của đích, phân phối PSK, trao quyền `Decrypt/Unwrap/Sign`, hoặc gửi key material qua một kênh truyền.
+**Recipient verification** is the process of confirming that **the exact entity, exact identity, exact public key/trusted destination, exact permitted scope, and exact timeframe** apply for receiving or using a key. It must execute **before** creating grants, wrapping DEKs for the target's public key, distributing PSKs, granting `Decrypt/Unwrap/Sign`, or sending key material over a channel.
 
-**Ví dụ:** dịch vụ Billing cần gửi một DEK đã wrap để đối tác xử lý dữ liệu hóa đơn. Một attacker gửi public key của mình và tự khai là `partner-payments`. Nếu Billing chỉ kiểm tra khóa có dạng RSA 3072-bit hợp lệ rồi mã hóa DEK cho khóa đó, dữ liệu sẽ đi vào tay attacker. **Public key hợp lệ về mặt mật mã không đồng nghĩa thuộc về recipient hợp lệ hoặc đã được ủy quyền.**
+**Example:** Billing service needs to send a wrapped DEK to a partner processing invoice data. An attacker submits their own public key claiming to be `partner-payments`. If Billing only checks that the key is a valid 3072-bit RSA key and encrypts the DEK for it, the data goes to the attacker. **A cryptographically valid public key does not mean it belongs to a valid or authorized recipient.**
 
-Kiểm tra recipient phải trả lời ít nhất **năm câu hỏi**:
+Recipient verification must answer at least **five questions**:
 
-1. **WHO:** danh tính nào đang nhận? Người, workload, device, organization hay HSM partition nào?
-2. **WHICH KEY:** public key/certificate, key ID/version hoặc endpoint nào thực sự thuộc về danh tính đó?
-3. **WHY:** danh tính đó có được phép nhận **loại khóa, dữ liệu, tenant, purpose và thời hạn** này không?
-4. **HOW:** key được phân phối qua **kênh và cryptographic mechanism** đã được phê duyệt không?
-5. **WHEN/PROOF:** chứng cứ danh tính, key binding, authorization và trạng thái recipient có còn hiệu lực tại lúc phát hành không?
+1. **WHO:** which identity is receiving? Which person, workload, device, organization, or HSM partition?
+2. **WHICH KEY:** which public key/certificate, key ID/version, or endpoint genuinely belongs to that identity?
+3. **WHY:** is that identity permitted to receive **this key type, data, tenant, purpose, and duration**?
+4. **HOW:** is the key distributed via an approved **channel and cryptographic mechanism**?
+5. **WHEN/PROOF:** are identity evidence, key binding, authorization, and recipient status still valid at issuance time?
 
-**Thông điệp chính:** *Xác minh recipient là kiểm soát kết hợp giữa identity, trust, authorization và key lifecycle*, không phải một lệnh “validate public key” đơn lẻ.
+**Core message:** *Recipient verification is a combined control spanning identity, trust, authorization, and key lifecycle*, not a standalone `"validate public key"` call.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ phân biệt **authentication**, **authorization**, **key-to-identity binding** và **proof of possession (PoP)**; kiểm tra certificate chain/SAN/EKU/key usage và trạng thái thu hồi; chọn cơ chế phân phối DEK/KEK/PSK hoặc quyền KMS thích hợp; chống **public-key substitution, MITM, cross-tenant, replay và TOCTOU**; ghi audit và xử lý recipient rotation/revocation. Bài có ví dụ **Java 17** và tình huống vận hành nhiều tenant.
+After this lesson, you will distinguish **authentication**, **authorization**, **key-to-identity binding**, and **proof of possession (PoP)**; verify certificate chains/SANs/EKUs/key usages and revocation status; select appropriate DEK/KEK/PSK distribution or KMS-grant mechanisms; defend against **public-key substitution, MITM, cross-tenant breaches, replays, and TOCTOU**; record audits; and handle recipient rotation/revocation. The lesson includes **Java 17** examples and multi-tenant operational scenarios.
 
-## 2. Bốn kiểm soát phải đồng thời đúng
+## 2. Four Controls That Must Hold Simultaneously
 
-| Kiểm soát | Câu hỏi | Điều kiện cần | Lỗi nếu bỏ qua |
+| Control | Question | Necessary condition | Failure if skipped |
 | --- | --- | --- | --- |
-| **Authentication** | Đây thật sự là ai? | mTLS, danh tính workload đã xác minh, PKI, identity provider, thiết bị được attested... | Attacker mạo danh recipient |
-| **Key-to-identity binding** | Key/endpoint này thuộc ai? | Certificate/SAN, registry đáng tin, fingerprint/key ID đã ghim theo quy trình, HSM attestation khi cần | Khóa công khai bị tráo |
-| **Authorization** | Chủ thể ấy có được nhận khóa này không? | Key owner policy, IAM, tenant/resource/purpose scope, approval | Recipient thật nhưng không có quyền |
-| **Freshness & suitability** | Quyết định còn hợp lệ không? | Expiry, revocation, algorithm/key usage, key version, replay/rotation checks | Dùng chứng thư, quyền hoặc key cũ |
+| **Authentication** | Who is this truly? | mTLS, verified workload identity, PKI, identity provider, attested device... | Attacker impersonates recipient |
+| **Key-to-identity binding** | Whose key/endpoint is this? | Certificate/SAN, trusted registry, process-pinned fingerprint/key ID, HSM attestation if needed | Public key is swapped |
+| **Authorization** | May that principal receive this key? | Key owner policy, IAM, tenant/resource/purpose scope, approvals | Genuine recipient lacks permission |
+| **Freshness & suitability** | Is the decision still valid? | Expiry, revocation, algorithm/key usage, key version, replay/rotation checks | Stale certs, permissions, or old keys used |
 
-**Không được suy ra authorization từ authentication.** Một chứng thư mTLS hợp lệ cho `service-reports` chỉ chứng minh danh tính theo PKI được tin; nó **không tự cấp quyền** lấy DEK của `tenant-payments`.
+**Never infer authorization from authentication.** A valid mTLS certificate for `service-reports` proves identity under trusted PKI; it **does not automatically grant permission** to retrieve `tenant-payments`'s DEK.
 
-### 2.1. Recipient identity không đồng nghĩa địa chỉ mạng
+### 2.1. Recipient Identity Is Not a Network Address
 
-Địa chỉ IP, hostname, URL hay queue topic chỉ là **đích định tuyến**. Một hostname có thể bị cấu hình sai DNS, proxy hoặc service discovery; nó không thay thế **xác thực endpoint**. Với TLS, client cần kiểm tra hostname/expected service identity qua **cơ chế chuẩn của TLS stack**, trust anchor và certificate chain; không tắt verification chỉ vì request đang trong VPC/private network.
+IP addresses, hostnames, URLs, and queue topics are merely **routing targets**. Hostnames can be misconfigured in DNS, proxies, or service discovery; they never replace **endpoint authentication**. With TLS, clients must check hostname/expected service identity via **standard TLS stack mechanisms**, trust anchors, and certificate chains; never disable verification merely because traffic runs inside a VPC/private network.
 
-### 2.2. Recipient có thể nhận một *capability* chứ không nhận key bytes
+### 2.2. Recipients May Receive a *Capability* Instead of Key Bytes
 
-Khi KMS cho workload quyền **`Unwrap` trên một KEK** hoặc một **grant giới hạn**, recipient nhận **khả năng thực hiện operation** theo IAM/KMS policy, không nhất thiết nhận raw KEK. Khi HSM ký số theo yêu cầu, bên được ủy quyền nhận **signature output**, không nhận private signing key.
+When KMS grants a workload **`Unwrap` on a KEK** or a **scoped grant**, the recipient receives the **ability to execute operations** under IAM/KMS policy, not necessarily raw KEKs. When an HSM signs on request, the authorized party receives **signature output**, never the private signing key.
 
-Vì vậy, cần xác định rõ **vật được phân phối**: raw secret, wrapped secret, private-key import blob, public key, key reference, KMS grant, token tạm thời hay kết quả key agreement. Mỗi loại có rủi ro và tiêu chí xác minh khác nhau.
+Therefore, explicitly specify **what is distributed**: raw secrets, wrapped secrets, private-key import blobs, public keys, key references, KMS grants, temporary tokens, or key agreement outputs. Each carries different risks and verification criteria.
 
-## 3. Mô hình đe dọa khi chọn sai recipient
+## 3. Threat Model When Selecting the Wrong Recipient
 
-| Kiểu tấn công/sai sót | Kịch bản | Tác động |
+| Attack / mistake | Scenario | Impact |
 | --- | --- | --- |
-| **Public-key substitution** | Attacker thay public key trong registry hoặc request | DEK được wrap cho private key của attacker |
-| **MITM** | Client không xác thực peer trong TLS/(EC)DH | Attacker chặn/đổi khóa hoặc secret trong phiên |
-| **Wrong tenant / cross-tenant** | Workload tenant A được cấp wrapped DEK của tenant B | Lộ dữ liệu xuyên tenant |
-| **Confused deputy** | Service được phép dùng KMS phục vụ caller chưa được ủy quyền | KMS trở thành `Unwrap`/decrypt oracle |
-| **Stale certificate** | Recipient cert bị thu hồi, hết hạn hoặc thay key | Trao secret cho đích không còn tin cậy |
-| **Replay** | Gửi lại grant/token/wrapped secret trước đó | Tái kích hoạt quyền hoặc cấp khóa hết hiệu lực |
-| **Downgrade** | Bên gửi fallback sang thuật toán/kênh yếu | Tăng khả năng giải mã, sửa hoặc tráo dữ liệu |
-| **TOCTOU** | Recipient hợp lệ lúc duyệt nhưng bị offboard trước lúc gửi | Phân phối sau khi quyền đã bị thu hồi |
-| **Key misuse** | Dùng signing public key cho key transport trái policy | Sai key usage, rủi ro liên giao thức |
-| **Wrong HSM partition** | Gửi wrapped key tới partition/slot khác | Key đến sai miền tin cậy hoặc không restore được |
-| **Compromised recipient** | Chủ thể đích hợp lệ nhưng host bị chiếm | Secret vẫn có thể bị lấy sau khi nhận |
+| **Public-key substitution** | Attacker swaps public key in registry or request | DEK gets wrapped for attacker's private key |
+| **MITM** | Client fails to authenticate peer in TLS/(EC)DH | Attacker intercepts/swaps keys or session secrets |
+| **Wrong tenant / cross-tenant** | Tenant A workload receives tenant B wrapped DEK | Cross-tenant data exposure |
+| **Confused deputy** | KMS-authorized service serves unauthorized callers | KMS becomes an `Unwrap`/decrypt oracle |
+| **Stale certificate** | Recipient cert revoked, expired, or key-rotated | Secret handed to untrusted target |
+| **Replay** | Replaying an earlier grant/token/wrapped secret | Re-enables access or provisions expired keys |
+| **Downgrade** | Sender falls back to weak algorithms/channels | Easier decryption, tampering, or data substitution |
+| **TOCTOU** | Recipient valid at approval yet offboarded before sending | Distributed after permissions were revoked |
+| **Key misuse** | Using a signing public key for key transport off-policy | Key usage mismatch, cross-protocol risks |
+| **Wrong HSM partition** | Sending wrapped key to another partition/slot | Key enters wrong trust domain or fails restore |
+| **Compromised recipient** | Valid target entity yet host compromised | Secret still stealable upon receipt |
 
-### 3.1. Sơ đồ public-key substitution
+### 3.1. Public-Key Substitution Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -70,32 +70,32 @@ sequenceDiagram
     participant Attacker as Attacker
     participant Registry as Trusted recipient registry
     participant Recipient as Legitimate recipient
-    Attacker->>App: "Tôi là Recipient B; đây là public key của tôi"
-    Note over App,Attacker: Nếu tin key từ request, DEK có thể bị wrap cho attacker
-    App->>Registry: Tra cứu B + tenant + purpose + approved key version
+    Attacker->>App: "I am Recipient B; here is my public key"
+    Note over App,Attacker: Trusting keys from requests can wrap DEK for attacker
+    App->>Registry: Lookup B + tenant + purpose + approved key version
     Registry-->>App: B identity + certified key + status + policy revision
-    App->>Recipient: Xác thực endpoint / PoP theo protocol khi cần
-    App->>App: So khớp recipient identity, key binding, authorization, freshness
-    App-->>Attacker: Từ chối key không khớp registry
-    App->>Recipient: Gửi wrapped DEK dưới key đã được xác minh
+    App->>Recipient: Authenticate endpoint / PoP per protocol if needed
+    App->>App: Match recipient identity, key binding, authorization, freshness
+    App-->>Attacker: Reject key mismatching registry
+    App->>Recipient: Send wrapped DEK under verified key
 ~~~
 
-**Điểm quyết định:** bên gửi **không lấy public key của đối tượng cần cấp khóa từ chính thông điệp không đáng tin rồi mặc định đó là key của người nhận**. Dùng trust chain/registry/key binding độc lập, có policy và revision.
+**Decision point:** the sender **never pulls the target's public key from an untrusted message and assumes it belongs to the recipient**. Use an independent trust chain/registry/key binding with policies and revisions.
 
-## 4. Quy trình xác minh recipient trước khi phân phối
+## 4. Recipient Verification Workflow Before Distribution
 
-Một quy trình **fail closed** có thể có các bước:
+A **fail-closed** workflow can follow these steps:
 
-1. **Phân loại key:** đây là DEK, KEK, PSK, session secret hay private signing key? Có được phép export/wrap không?
-2. **Xác thực requester:** ai yêu cầu chia sẻ hoặc cấp grant? Có quyền với dữ liệu/tenant không?
-3. **Giải quyết recipient từ nguồn tin cậy:** recipient ID, tenant, organization, workload identity, environment và purpose.
-4. **Xác thực binding:** certificate/public key, key handle, HSM partition hoặc account principal thuộc recipient được phê duyệt.
-5. **Kiểm tra suitability:** algorithm, độ mạnh, key usage/EKU, chain, expiry, revocation, proof of possession khi cần.
-6. **Authorize việc phân phối:** đúng `keyId/version`, recipient, purpose, data classification, thời hạn và approval/quorum của key owner.
-7. **Kiểm tra lại trước khi thực thi:** eligibility, key state, policy revision và credential/recipient version chưa thay.
-8. **Wrap/cấp quyền:** thực hiện bằng KMS/HSM hoặc giao thức đã được phê duyệt; không export raw KEK ngoài policy.
-9. **Binding và delivery:** gắn recipient/context/operation ID vào envelope, gửi qua authenticated channel.
-10. **Ghi receipt và audit:** ai yêu cầu, ai nhận, key version nào, decision/policy nào, thời gian và kết quả thực.
+1. **Classify the key:** is it a DEK, KEK, PSK, session secret, or private signing key? Is export/wrap allowed?
+2. **Authenticate requester:** who requests sharing or granting? Do they hold rights to the data/tenant?
+3. **Resolve recipient from trusted source:** recipient ID, tenant, organization, workload identity, environment, and purpose.
+4. **Verify binding:** certificate/public key, key handle, HSM partition, or account principal belongs to the approved recipient.
+5. **Check suitability:** algorithm, strength, key usage/EKU, chain, expiry, revocation, and proof of possession when needed.
+6. **Authorize distribution:** exact `keyId/version`, recipient, purpose, data classification, duration, and key owner approval/quorum.
+7. **Revalidate before execution:** confirm eligibility, key state, policy revision, and credential/recipient versions have not changed.
+8. **Wrap/provision access:** execute via KMS/HSM or an approved protocol; never export raw KEKs off-policy.
+9. **Binding and delivery:** attach recipient/context/operation ID to the envelope; send over an authenticated channel.
+10. **Record receipts and audits:** who requested, who received, which key version, which decision/policy, timestamps, and real outcome.
 
 ~~~mermaid
 flowchart TD
@@ -115,171 +115,171 @@ flowchart TD
     D --> Audit[Audit receipt + lifecycle tracking]
 ~~~
 
-### 4.1. Thứ tự không chỉ là thủ tục hành chính
+### 4.1. Order Is Not Mere Bureaucracy
 
-Nếu **KMS `Unwrap` hoặc export raw DEK xảy ra trước authorization**, secret đã đi ra vùng bảo vệ. Việc trả HTTP 403 sau đó **không thu hồi** được các byte đã lộ. Vì vậy, các bước xác thực/ủy quyền phải đến **trước side effect mật mã nhạy cảm**.
+If **KMS `Unwrap` or raw DEK export happens before authorization**, the secret already exited the protected boundary. Returning HTTP 403 afterward **does not retrieve** leaked bytes. Therefore authentication/authorization checks must execute **before sensitive cryptographic side effects**.
 
-### 4.2. Không coi registry là bất khả xâm phạm
+### 4.2. Never Treat the Registry as Invulnerable
 
-Recipient registry cần quyền ghi tách vai, versioned change, approval, audit và kiểm tra chống **key substitution**. Nếu attacker có quyền thay registry từ public key của đối tác sang key của mình, quá trình lookup có thể “thành công” nhưng vẫn phân phối sai đích. Bảo vệ registry/key enrollment là một phần của bảo vệ key distribution.
+Recipient registries need role-separated write access, versioned changes, approvals, auditing, and anti-**key substitution** controls. If an attacker can overwrite a partner's public key in the registry with theirs, lookups "succeed" while still delivering to the wrong target. Securing registry/key enrollment is part of securing key distribution.
 
-## 5. Các loại recipient và phương pháp kiểm tra tương ứng
+## 5. Recipient Types and Matching Verification Methods
 
-| Recipient | Đối tượng phân phối thường gặp | Kiểm tra cần thiết |
+| Recipient | Common distributed items | Required verification |
 | --- | --- | --- |
-| **Workload nội bộ** | KMS grant, DEK/PSK được wrap, secret theo phiên | Workload identity, mTLS, tenant/purpose IAM, deployment/environment |
-| **Đối tác bên ngoài** | Wrapped DEK, public-key-encrypted message | Tổ chức/contract, certificate chain, public-key binding, key use, expiry |
-| **Thiết bị IoT** | Per-device PSK, key-agreement identity | Device enrollment, unique ID, credential/attestation, firmware posture theo risk |
-| **Người dùng cuối** | Encrypted file key, recovery capability | AuthN mạnh, quyền file/record, account recovery policy, thiết bị đích |
-| **HSM partition / KMS tenant** | Wrapped key object, imported key, backup | Partition ID, ownership, attestation/approved transfer, operator/quorum |
-| **Microservice API** | Token/grant hoặc keying material của phiên | Service identity, audience, mTLS/SPIFFE khi dùng, least privilege |
-| **CA / signing service** | Private-key handle hoặc sign capability | Trust domain, certificate issuance authority, key usage, HSM policy |
-| **Backup/DR environment** | Bản wrapped key, khả năng restore | DR role, environment/region, recovery quorum, encryption context |
+| **Internal workload** | KMS grants, wrapped DEK/PSK, session secrets | Workload identity, mTLS, tenant/purpose IAM, deployment/environment |
+| **External partner** | Wrapped DEKs, public-key-encrypted messages | Organization/contract, certificate chain, public-key binding, key usage, expiry |
+| **IoT device** | Per-device PSKs, key-agreement identities | Device enrollment, unique ID, credentials/attestation, firmware posture per risk |
+| **End user** | Encrypted file keys, recovery capabilities | Strong AuthN, file/record permissions, account recovery policy, target device |
+| **HSM partition / KMS tenant** | Wrapped key objects, imported keys, backups | Partition ID, ownership, attestation/approved transfer, operator/quorum |
+| **Microservice API** | Tokens/grants or session keying material | Service identity, audience, mTLS/SPIFFE where used, least privilege |
+| **CA / signing service** | Private-key handles or signing capability | Trust domain, certificate issuance authority, key usage, HSM policy |
+| **Backup/DR environment** | Wrapped keys, restore capability | DR role, environment/region, recovery quorum, encryption context |
 
-### 5.1. Phân phối *public key* và *secret key* có mục tiêu khác nhau
+### 5.1. Distributing *Public Keys* vs. *Secret Keys* Has Different Goals
 
-Public key về nguyên tắc **không cần bí mật**, nhưng cần **xác thực nguồn và key-to-identity binding**. Nếu attacker tráo public key người nhận, họ có thể đọc bí mật mà sender mã hóa. Nếu attacker tráo public verification key, họ có thể khiến ứng dụng chấp nhận chữ ký giả.
+Public keys in principle **do not require confidentiality**, yet need **source authentication and key-to-identity binding**. If attackers swap a recipient's public key, they read secrets encrypted by the sender. If attackers swap a verification public key, they trick apps into accepting fake signatures.
 
-Secret key/DEK/PSK cần bảo mật khi truyền và giới hạn số recipient; càng nhiều bên có raw key, phạm vi cần tin cậy và thu hồi càng phức tạp. **Không gửi private signing key cho verifier**: verifier chỉ cần public key/chứng thư đúng trust.
+Secret keys/DEKs/PSKs require confidentiality in transit and limiting recipients; the more parties hold raw keys, the harder trust and revocation become. **Never send private signing keys to verifiers**: verifiers need only trusted public keys/certificates.
 
-### 5.2. Một recipient có nhiều version khóa
+### 5.2. One Recipient Holding Multiple Key Versions
 
-Recipient có thể dùng `recipient-encryption-key/v3` và đồng thời giữ `v2` để decrypt dữ liệu cũ. Khi gửi key mới, dùng **version được phê duyệt cho nhận mới**, không mặc định chọn alias `current` thiếu kiểm tra state. Payload cũ cần tham chiếu version chính xác hoặc định dạng cho phép định tuyến an toàn.
+A recipient may actively use `recipient-encryption-key/v3` while retaining `v2` to decrypt old data. For new distributions, use the **version approved for new receipts**, never blindly picking a `current` alias without state checks. Old payloads must reference exact versions or use formats enabling safe routing.
 
-## 6. Kiểm tra certificate và identity binding bằng PKI
+## 6. Verifying Certificates and Identity Binding via PKI
 
-Nếu recipient đưa ra **X.509 certificate**, các bước validation thường bao gồm:
+If a recipient presents an **X.509 certificate**, validation steps typically include:
 
-1. **Trust anchor:** certificate chain dẫn tới CA/trust anchor đã được cấu hình theo chính sách, không lấy root CA do recipient gửi và tin ngay.
-2. **Path validation:** chữ ký các chứng thư, basic constraints, key usage của CA, name constraints, chính sách và thuật toán theo triển khai.
-3. **Validity:** `notBefore`/`notAfter` phù hợp với thời điểm xác minh; xử lý clock skew đã được xác định.
-4. **Subject Alternative Name (SAN):** đúng identity được mong đợi (DNS/IP/URI/SPIFFE ID...), không chỉ certificate có chữ “Trusted” hay CN tùy ý.
-5. **Extended Key Usage (EKU) và Key Usage:** certificate được phép cho **mục đích sử dụng cụ thể**; key transport, TLS client/server auth, code signing là mục đích khác nhau.
-6. **Revocation:** CRL/OCSP hoặc cơ chế status được chính sách yêu cầu; không cho cert bị thu hồi dùng chỉ vì chưa hết hạn.
-7. **Public key strength và thuật toán:** RSA/ECDSA/Ed25519/X25519 theo profile, curve/key size/parameters đủ an toàn.
-8. **Recipient authorization:** tenant, service, dữ liệu và operation được phép — **bước này không do certificate path validator tự làm**.
+1. **Trust anchor:** certificate chain leads to a policy-configured CA/trust anchor; never accept and trust a root CA sent by the recipient.
+2. **Path validation:** signatures across certs, basic constraints, CA key usage, name constraints, policies, and algorithms per implementation.
+3. **Validity:** `notBefore`/`notAfter` cover verification time; clock skew handling defined.
+4. **Subject Alternative Name (SAN):** exact expected identity (DNS/IP/URI/SPIFFE ID...), never merely "Trusted" in text or arbitrary CNs.
+5. **Extended Key Usage (EKU) and Key Usage:** certificate authorized for the **exact purpose**; key transport, TLS client/server auth, and code signing are distinct usages.
+6. **Revocation:** CRL/OCSP or policy-required status mechanisms; never use revoked certs just because they are unexpired.
+7. **Public key strength and algorithm:** RSA/ECDSA/Ed25519/X25519 per profile, with sufficiently strong curves/key sizes/parameters.
+8. **Recipient authorization:** permitted tenant, service, data, and operation—**this step is not performed by certificate path validators**.
 
-### 6.1. Chain hợp lệ không đồng nghĩa recipient đúng
+### 6.1. A Valid Chain Does Not Mean the Right Recipient
 
-CA có thể phát hành nhiều chứng thư cho nhiều đối tác. Một certificate chain hợp lệ cho `partner-B` không cho phép dùng nó để wrap DEK của `partner-A`. Phải kiểm tra **SAN/subject mapping tới recipient ID trong trusted registry**, sau đó kiểm tra **quyền trên dữ liệu/tenant**.
+A CA can issue certificates to many partners. A valid certificate chain for `partner-B` does not authorize wrapping `partner-A`'s DEKs with it. Match the **SAN/subject to the recipient ID in the trusted registry**, then check **data/tenant permissions**.
 
-### 6.2. Certificate dành cho TLS khác certificate dành cho key transport
+### 6.2. TLS Certificates Differ From Key-Transport Certificates
 
-Chứng thư mTLS được dùng để **xác thực đầu cuối kênh truyền**. Chứng thư dùng RSA public key để **wrap DEK** phải có key usage/algorithm phù hợp với **key encipherment** và chính sách của hệ thống. **Đừng tự động tái sử dụng một private key cho TLS authentication, ký số và key transport** nếu profile không cho phép: key separation làm giảm rủi ro cross-protocol misuse.
+mTLS certificates are for **authenticating transport channel endpoints**. Certificates carrying RSA public keys to **wrap DEKs** must carry key usage/algorithms suited to **key encipherment** and system policies. **Never automatically reuse one private key for TLS authentication, digital signatures, and key transport** unless permitted by profile: key separation lowers cross-protocol misuse risks.
 
-EKU bắt buộc tùy certificate profile; không mặc định mọi chứng thư RSA đều có EKU “key wrapping”. Nếu một profile chuyên dùng yêu cầu OID EKU cụ thể, phải **định nghĩa rõ trong policy**, validate nó và quản lý việc phát hành.
+Required EKU depends on certificate profile; never assume every RSA cert carries a "key wrapping" EKU. If a specialized profile mandates a specific EKU OID, **define it explicitly in policy**, validate it, and govern issuance.
 
-### 6.3. SAN và SPIFFE ID
+### 6.3. SAN and SPIFFE IDs
 
-Một workload có thể được nhận dạng bằng **URI SAN** như `spiffe://prod.example/ns/billing/sa/exporter` khi tổ chức có trust domain và cơ chế quản lý workload identity tương ứng. Giá trị này chỉ đáng tin khi chứng thư được xác thực bởi **trust domain đúng** và mapping sang quyền key distribution được phê duyệt.
+A workload may be identified by a **URI SAN** like `spiffe://prod.example/ns/billing/sa/exporter` when the organization operates a corresponding trust domain and workload identity system. This value is trustworthy only when the certificate is authenticated by the **exact trust domain** and mapped to approved key-distribution rights.
 
-Không coi chuỗi `spiffe://...` tự khai trong request JSON là bằng chứng danh tính, và không “khớp substring” kiểu bất kỳ URI nào chứa `billing` đều hợp lệ.
+Never treat a self-asserted `spiffe://...` string in a JSON request as identity proof, and never "substring match" so any URI containing `billing` passes.
 
-### 6.4. Revocation và dữ liệu status không sẵn sàng
+### 6.4. Revocation and Unavailable Status Data
 
-Certificate có thể bị thu hồi trước `notAfter`. Chính sách phải xác định **cách lấy/kiểm tra CRL/OCSP, cache TTL, lỗi mạng, soft-fail/hard-fail theo mức rủi ro**. Đối với việc cấp DEK có phạm vi rộng, thường không nên bỏ qua dữ liệu revocation chỉ để giữ availability.
+Certificates can be revoked prior to `notAfter`. Policies must define **how CRL/OCSP is fetched/checked, cache TTLs, network failures, and soft-fail/hard-fail per risk level**. For broad-scope DEK issuance, skipping revocation checks just to maintain availability is usually unwise.
 
-Một demo dùng `setRevocationEnabled(false)` **chưa phải xác minh recipient hoàn chỉnh**. Production phải có thiết kế trạng thái thu hồi và cập nhật trust anchor/issuer.
+A demo setting `setRevocationEnabled(false)` **is not complete recipient verification**. Production requires revocation status design and trust anchor/issuer updates.
 
-## 7. Proof of possession (PoP): recipient có thật sự kiểm soát khóa?
+## 7. Proof of Possession (PoP): Does the Recipient Truly Control the Key?
 
-**Proof of possession** là bằng chứng recipient có khả năng sử dụng **private key tương ứng** với public key đã đăng ký, hoặc kiểm soát key handle/capability theo giao thức được thiết kế. PoP có ích khi enrollment hoặc khi sender muốn tránh phân phối bí mật cho một public key bị đăng ký sai mà recipient không thể dùng.
+**Proof of possession** is evidence that the recipient can use the **private key corresponding** to a registered public key, or controls a key handle/capability per a designed protocol. PoP helps during enrollment or when senders want to avoid distributing secrets to misregistered public keys the recipient cannot actually use.
 
-### 7.1. Ví dụ challenge–response
+### 7.1. Challenge–Response Example
 
-1. Server xác định **recipient ID và public key đã được registry/PKI xác thực**.
-2. Server tạo **challenge ngẫu nhiên bằng CSPRNG**, có nonce, expiry, request ID và domain separation.
-3. Recipient ký challenge bằng **private key dùng cho chứng minh danh tính** hoặc thực hiện cơ chế PoP do giao thức quy định.
-4. Server xác minh proof bằng **public key được tin**, kiểm tra challenge chưa được dùng, thời hạn và identity/tenant tương ứng.
-5. Nếu đạt, server tiếp tục authorization và phân phối khóa đúng mechanism.
+1. Server resolves the **recipient ID and public key already verified by registry/PKI**.
+2. Server generates a **CSPRNG random challenge** with nonce, expiry, request ID, and domain separation.
+3. Recipient signs the challenge using the **identity-proving private key** or executes the protocol-specified PoP mechanism.
+4. Server verifies the proof with the **trusted public key**, checking unused challenge, expiry, and matching identity/tenant.
+5. If valid, server proceeds with authorization and key distribution via the proper mechanism.
 
-**Không tự tái sử dụng cùng một key cho cả signing PoP và RSA-OAEP unwrap** nếu policy không cho phép. Một thiết kế có thể sử dụng **khóa xác thực riêng** và **khóa mã hóa recipient riêng**, với bản ghi enrollment/trust binding liên kết cả hai khóa.
+**Never automatically reuse the same key for both PoP signing and RSA-OAEP unwrapping** if policy forbids it. A design can separate **authentication keys** from **recipient encryption keys**, linking both via enrollment/trust binding records.
 
-### 7.2. Điều PoP chứng minh — và không chứng minh
+### 7.2. What PoP Proves—and Does Not Prove
 
-| PoP có thể hỗ trợ | PoP **không tự chứng minh** |
+| PoP can support | PoP **does not prove on its own** |
 | --- | --- |
-| Bên tham gia có thể dùng private key/credential tương ứng | Người đó có quyền đọc dữ liệu của tenant khác |
-| Enrollment không chỉ dựa vào public key đã upload | Private key nằm trong HSM hoặc không bị sao chép |
-| Challenge được trả lời trong một phiên xác thực | Host không bị malware/attacker kiểm soát |
-| Người nhận có thể unwrap một test object theo giao thức | Certificate chain, key usage và revocation đã hợp lệ |
+| The participant can use the matching private key/credential | That party has permission to read another tenant's data |
+| Enrollment is not solely based on an uploaded public key | That the private key resides in an HSM or wasn't copied |
+| Challenge was answered within an authenticated session | That the host is free from malware/attacker control |
+| Recipient can unwrap a test object per protocol | That certificate chains, key usages, and revocation are valid |
 
-**Chỉ chứng minh key control không chứng minh đúng người.** Nếu một attacker tự tạo key pair và ký được challenge do mình yêu cầu, PoP thành công nhưng **key chưa chắc được gắn với recipient hợp lệ**.
+**Proving key control alone does not prove the right entity.** If an attacker generates a key pair and signs a challenge they triggered, PoP passes yet **the key is not bound to a valid recipient**.
 
-### 7.3. Khi PoP được bao hàm bởi giao thức
+### 7.3. When PoP Is Built Into the Protocol
 
-Một số giao thức như **mTLS với certificate-bound identities** hoặc **authenticated key establishment** đã có cơ chế xác thực bằng private key và freshness tích hợp. Không tự thêm challenge bespoke nếu chỉ làm trùng lặp không cần thiết và tăng lỗi. Chọn **protocol chuẩn, library được kiểm tra và expected peer identity**; dùng PoP riêng trong key enrollment/ceremony nếu chính sách yêu cầu.
+Some protocols like **mTLS with certificate-bound identities** or **authenticated key establishment** already incorporate private-key proofs and freshness. Never add redundant bespoke challenges that increase complexity and bugs. Pick **standard protocols, vetted libraries, and expected peer identities**; use separate PoP in key enrollment/ceremonies when required by policy.
 
-## 8. Authorization: recipient có quyền nhận *đúng khóa đó* không?
+## 8. Authorization: Is the Recipient Permitted to Receive *That Exact Key*?
 
-Một recipient có identity thật và public key hợp lệ vẫn có thể **không được phép** nhận DEK của record cụ thể. Recipient authorization cần gắn ít nhất:
+A recipient with a genuine identity and valid public key may still **not be authorized** to receive a specific record's DEK. Recipient authorization must bind at least:
 
-| Thuộc tính policy | Ví dụ |
+| Policy attribute | Example |
 | --- | --- |
 | `recipientId` | `partner-acquirer-07` |
 | `recipientType` | `PARTNER_WORKLOAD` |
 | `tenantScope` | `production/tenant-42` |
 | `dataClassification` | `CONFIDENTIAL_PAYMENTS` |
 | `purpose` | `SETTLEMENT_EXPORT` |
-| `keyClass` | `DEK`, không phải root KEK |
-| `allowedOperations` | `RECEIVE_WRAPPED_DEK` hoặc `KMS_UNWRAP` |
+| `keyClass` | `DEK`, not root KEK |
+| `allowedOperations` | `RECEIVE_WRAPPED_DEK` or `KMS_UNWRAP` |
 | `recipientKeyId/version` | `partner-07-encryption/v3` |
-| `issuer/trustDomain` | Trust domain hoặc CA được phê duyệt |
-| `validFrom/until` | Thời hạn quan hệ và quyền nhận |
-| `policyRevision/approvalRef` | Thay đổi được phê duyệt, audit được |
+| `issuer/trustDomain` | Approved trust domain or CA |
+| `validFrom/until` | Relationship and receipt validity window |
+| `policyRevision/approvalRef` | Approved, auditable change |
 
-### 8.1. RACI: ai ra quyết định?
+### 8.1. RACI: Who Makes Decisions?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Data owner** | Quyết định dữ liệu có được chia sẻ, tenant/purpose/retention |
-| **Key owner** | Xác định key class, recipient scope, cryptoperiod, wrapping/export policy |
+| **Data owner** | Decides whether data may be shared, tenant/purpose/retention |
+| **Key owner** | Defines key class, recipient scope, cryptoperiod, wrapping/export policy |
 | **Security/PKI** | Trust anchors, certificate profiles, identity binding, revocation |
-| **Key custodian / KMS operator** | Cấu hình IAM/key grants, HSM controls, thực thi workflow được duyệt |
-| **Distribution service** | AuthN/AuthZ, check recipient, bind request, wrap/deliver, audit |
-| **Recipient admin** | Quản lý private key/endpoint, rotation, bảo mật môi trường nhận |
-| **Auditor** | Kiểm tra evidence và sai lệch; không mặc nhiên có quyền `Decrypt` |
+| **Key custodian / KMS operator** | Configures IAM/key grants, HSM controls, executes approved workflows |
+| **Distribution service** | AuthN/AuthZ, recipient checks, request binding, wrapping/delivery, auditing |
+| **Recipient admin** | Manages private keys/endpoints, rotation, receiving environment security |
+| **Auditor** | Verifies evidence and drift; holds no default `Decrypt` permission |
 
-**Không cấp quyền raw KEK hoặc `DeleteKey` chỉ vì một recipient được phép đọc vài ciphertext.** Sử dụng **least privilege, scope theo tenant/service/operation/time**; với phân phối root key, key export hoặc trust-root change, có thể yêu cầu **quorum approval** theo risk tier.
+**Never grant raw KEKs or `DeleteKey` just because a recipient may read a few ciphertexts.** Enforce **least privilege scoped by tenant/service/operation/time**; for root-key distribution, key exports, or trust-root changes, require **quorum approvals** per risk tier.
 
-### 8.2. Cross-tenant authorization
+### 8.2. Cross-Tenant Authorization
 
-Nếu shared KMS KEK dùng cho nhiều tenant, principal có quyền `Unwrap` trên KEK đó **không có nghĩa** được unwrap bản ghi mọi tenant. Resource authorization của application và encryption context/tenant-binding của KMS nếu có phải kết hợp chặt, tránh **confused deputy**.
+If a shared KMS KEK serves multiple tenants, a principal with `Unwrap` on that KEK **is not permitted** to unwrap every tenant's records. Application resource authorization and KMS encryption context/tenant binding (if supported) must work together to prevent **confused deputy**.
 
-### 8.3. Vòng đời quyền độc lập với vòng đời khóa
+### 8.3. Permission Lifecycle Is Independent of Key Lifecycle
 
-Recipient có thể hết hợp đồng hôm nay dù KEK còn active ba tháng. **Recipient authorization expiry/revocation** phải được kiểm tra riêng với **key cryptoperiod**. Ngược lại, recipient được phép vẫn không được yêu cầu dùng key đã revoke hoặc vượt `newUseUntil` cho việc phân phối mới.
+A recipient's contract may end today while the KEK remains active for three more months. **Recipient authorization expiry/revocation** must be checked separately from **key cryptoperiods**. Conversely, an authorized recipient must not request revoked keys or keys past `newUseUntil` for new distributions.
 
-## 9. Kênh và cơ chế phân phối khóa đúng recipient
+## 9. Channels and Mechanisms to Distribute Keys to the Right Recipient
 
-**Không nên thiết kế phân phối bằng cách “gửi secret qua HTTPS là xong”.** HTTPS xác thực và bảo vệ kênh theo cấu hình đúng, nhưng việc secret có cần rời KMS/HSM không, recipient nào được phép, key được wrap thế nào và dữ liệu tồn tại sau khi nhận vẫn phải được quyết định.
+**Never design distribution as "just send secrets over HTTPS".** HTTPS authenticates and protects the channel when configured properly, yet whether secrets should leave KMS/HSM, which recipients are allowed, how keys are wrapped, and post-receipt persistence still require design decisions.
 
-| Phương án | Khi phù hợp | Xác minh recipient và giới hạn |
+| Option | When appropriate | Recipient verification & limits |
 | --- | --- | --- |
-| **KMS grant/permission** | Workload dùng key qua API, không cần raw KEK | Principal IAM, tenant/condition, key ID/version, grant lifetime, audit |
-| **KMS/HSM wrap DEK** | Gửi DEK đã bọc cho hệ thống được ủy quyền | Recipient key binding hoặc provider context, wrap mechanism, key version |
-| **HPKE (RFC 9180)** | Hybrid public-key encryption theo suite đã chuẩn hóa | Public key recipient phải được xác thực/authorize, context/info binding, library chuẩn |
-| **CMS EnvelopedData / JWE** | Trao key/content theo format chuẩn với PKI/web ecosystem | Certificate/JWK trust, alg allowlist, `kid`/recipient binding, replay defense |
-| **Authenticated TLS/mTLS** | Truyền secret đã được cấp phát giữa endpoint có trust | Chain + expected identity, E2E boundary, authz và secret lifecycle |
-| **Authenticated (EC)DH/handshake** | Hai peer thiết lập session secret | Peer authentication, chống MITM, HKDF/key schedule, transcript binding |
-| **HSM-to-HSM secure transfer** | Di chuyển/backup key object theo policy | Partition/recipient HSM identity, wrapped transfer, operator approval, evidence |
-| **PSK provisioning** | Thiết bị/đối tác theo giao thức đã đánh giá | Per-device identity, secure enrollment, unique key, rotate/revoke |
+| **KMS grant/permission** | Workload uses keys via API without raw KEK | IAM principal, tenant/conditions, key ID/version, grant lifetime, audit |
+| **KMS/HSM wrap DEK** | Sending wrapped DEKs to authorized systems | Recipient key binding or provider context, wrap mechanism, key version |
+| **HPKE (RFC 9180)** | Standardized hybrid public-key encryption suite | Recipient public key must be verified/authorized, context/`info` binding, standard library |
+| **CMS EnvelopedData / JWE** | Standard key/content exchange for PKI/web ecosystems | Certificate/JWK trust, alg allowlist, `kid`/recipient binding, replay defense |
+| **Authenticated TLS/mTLS** | Sending provisioned secrets between trusted endpoints | Chain + expected identity, E2E boundary, authz, and secret lifecycle |
+| **Authenticated (EC)DH/handshake** | Two peers establishing session secrets | Peer authentication, anti-MITM, HKDF/key schedule, transcript binding |
+| **HSM-to-HSM secure transfer** | Moving/backing up key objects per policy | Partition/recipient HSM identity, wrapped transfer, operator approval, evidence |
+| **PSK provisioning** | Devices/partners under evaluated protocols | Per-device identity, secure enrollment, unique keys, rotate/revoke |
 
-### 9.1. Đừng wrap KEK gốc như một DEK thông thường
+### 9.1. Never Wrap Root KEKs Like Ordinary DEKs
 
-Một **KEK cấp cao** bảo vệ nhiều DEK có blast radius rộng. Nếu policy yêu cầu KEK non-extractable, **không export raw KEK chỉ vì có một recipient được cấp quyền đọc dữ liệu**. Khi có nhu cầu liên môi trường, cân nhắc **KMS grant, secure HSM import/transfer, rewrap hoặc cấp một DEK phạm vi hẹp** thay vì phát tán root key.
+A high-level **KEK** protecting many DEKs has a wide blast radius. If policy demands non-extractable KEKs, **never export raw KEKs simply because one recipient was granted data read access**. Across environments, consider **KMS grants, secure HSM import/transfer, rewrapping, or issuing narrow-scope DEKs** instead of spreading root keys.
 
-### 9.2. Public-key encryption không thay trust
+### 9.2. Public-Key Encryption Does Not Replace Trust
 
-RSA-OAEP, HPKE hoặc JWE có thể mã hóa dữ liệu cho public key recipient, nhưng nếu public key là của attacker, chính thuật toán tốt sẽ **giúp attacker nhận secret một cách an toàn**. Kết nối cryptography với **PKI/registry, chứng cứ quyền và exact recipient key version** là bắt buộc.
+RSA-OAEP, HPKE, or JWE can encrypt for a recipient's public key, yet if that public key belongs to an attacker, strong algorithms **deliver the secret securely to the attacker**. Coupling cryptography with **PKI/registries, authorization proof, and exact recipient key versions** is mandatory.
 
-### 9.3. Không tự thiết kế key agreement
+### 9.3. Never Design Custom Key Agreement
 
-Với ECDH/X25519, hai bên có thể tính shared secret nhưng nếu **public key trao đổi không được xác thực**, attacker có thể thực hiện MITM. Dùng **TLS 1.3 hoặc một AKE protocol được đánh giá**, key schedule/KDF chuẩn với context separation; không dùng raw ECDH secret trực tiếp làm AES key theo cách tùy tiện.
+With ECDH/X25519, both sides compute a shared secret, yet if **exchanged public keys are unauthenticated**, attackers execute MITM attacks. Use **TLS 1.3 or an evaluated AKE protocol**, standard key schedules/KDFs with context separation; never arbitrarily use raw ECDH secrets directly as AES keys.
 
-## 10. Gắn recipient vào envelope và chống replay
+## 10. Binding Recipients Into Envelopes and Anti-Replay
 
-Khi phân phối **wrapped DEK** hoặc grant, một envelope có thể chứa:
+When distributing **wrapped DEKs** or grants, an envelope might contain:
 
 ~~~json
 {
@@ -302,57 +302,57 @@ Khi phân phối **wrapped DEK** hoặc grant, một envelope có thể chứa:
 }
 ~~~
 
-**Dữ liệu là schema minh họa**, không phải JWE/HPKE/KMS API tiêu chuẩn. Placeholder không phải ciphertext hợp lệ. Trường `recipientKeyFingerprint` là digest của **public key được phê duyệt**, không phải fingerprint được tạo bằng cách xuất raw private key/KEK.
+**Data is an illustrative schema**, not a standard JWE/HPKE/KMS API. Placeholders are not valid ciphertexts. `recipientKeyFingerprint` is the digest of the **approved public key**, never a fingerprint made by exporting raw private keys/KEKs.
 
-### 10.1. Metadata phải được bảo vệ khỏi sửa/tráo
+### 10.1. Metadata Must Be Protected From Modification/Swapping
 
-Nếu attacker sửa `recipientId`, `tenantScope`, `purpose` hoặc `keyVersion` trong header nhưng wrapped DEK vẫn được chấp nhận, có thể dẫn đến **confusion hoặc phân phối sai quyền**.
+If an attacker alters `recipientId`, `tenantScope`, `purpose`, or `keyVersion` in headers while the wrapped DEK remains accepted, **confusion or unauthorized distribution** can result.
 
-Cần **cryptographically bind** ngữ cảnh vào message qua AEAD AAD, HPKE `info`/AAD phù hợp, protocol transcript/recipient headers được bảo vệ hoặc **KMS encryption context** theo semantics provider. **Không giả định AES-KW cơ bản có AAD**; khi wrapping mechanism không hỗ trợ bind ngữ cảnh, phải dùng **trusted container/authorization** và các biện pháp integrity cấp protocol để tránh tráo header.
+**Cryptographically bind** context to messages via AEAD AAD, appropriate HPKE `info`/AAD, protected protocol transcript/recipient headers, or **KMS encryption context** per provider semantics. **Never assume basic AES-KW has AAD**; when wrapping mechanisms lack context binding, use **trusted containers/authorization** and protocol-level integrity measures against header swapping.
 
-### 10.2. Exact version, không chỉ alias
+### 10.2. Exact Versions, Never Just Aliases
 
-Recipient public key và sender KEK có thể xoay vòng. Mỗi envelope/receipt phải chỉ rõ **key identity/version chính xác** hoặc chứa blob cho provider định tuyến đáng tin. Alias `current` có thể đổi sau khi phê duyệt; đó không phải bằng chứng material cụ thể đã được sử dụng.
+Recipient public keys and sender KEKs rotate. Every envelope/receipt must identify the **exact key identity/version** or carry a blob for trusted provider routing. A `current` alias can change after approval; it is not proof of which specific material was used.
 
-### 10.3. Replay protection và expiry
+### 10.3. Replay Protection and Expiry
 
-Một wrapped DEK được phát đúng cho recipient hôm qua **không tự trở thành vô hại hôm nay**. Tùy mô hình threat:
+A wrapped DEK validly issued to a recipient yesterday **does not become harmless today**. Depending on the threat model:
 
-- Dùng `operationId` hoặc `messageId` duy nhất.
-- Có `issuedAt`, `expiresAt`, expected audience/purpose.
-- Nếu một lần dùng, lưu **single-use/consumption state** với giao dịch đủ tin cậy.
-- Giới hạn quyền KMS/grants theo TTL/scope và revoke khi không còn cần.
-- Tránh nhận lại envelope sau khi recipient bị offboard hoặc key bị revoke.
+- Use unique `operationId` or `messageId`.
+- Include `issuedAt`, `expiresAt`, expected audience/purpose.
+- If single-use, store **single-use/consumption state** transactionally.
+- Bound KMS permissions/grants by TTL/scope and revoke when unneeded.
+- Prevent re-accepting envelopes after recipient offboarding or key revocation.
 
-**TTL ở header chỉ có tác dụng nếu recipient/protocol thực sự kiểm tra và enforce**, không làm ciphertext không thể giải mã sau giờ hết hạn nếu private key/DEK đã được lấy. **Revocation không xóa bản sao secret mà recipient đã nhận.**
+**Header TTLs work only if recipients/protocols check and enforce them**, and do not make ciphertexts undecryptable past expiry if private keys/DEKs were already captured. **Revocation never erases secret copies the recipient already obtained.**
 
-## 11. Identity, key và authorization có thể thay đổi trong khi gửi
+## 11. Identities, Keys, and Authorizations Can Change Mid-Flight
 
-**TOCTOU (time-of-check to time-of-use)** xảy ra khi hệ thống đã duyệt recipient dưới một trạng thái nhưng **trước lúc thực thi**, certificate/key version, IAM, tenant ownership hoặc đối tác đã bị thu hồi/thay đổi.
+**TOCTOU (time-of-check to time-of-use)** happens when the system approves a recipient under one state, yet **before execution**, certificates/key versions, IAM, tenant ownership, or partner status are revoked/changed.
 
-Một thao tác phân phối an toàn cần:
+Secure distribution requires:
 
-1. Gắn approval với **request digest**, recipient ID, exact key/version, tenant, data classification, action, policy revision và expiry.
-2. Trước KMS `Wrap` hoặc cấp grant, **revalidate** recipient status, key suitability, trust và permission.
-3. Tránh tin cache lâu hơn giới hạn revocation/rotation chấp nhận được.
-4. Dùng **compare-and-swap/conditional issuance** hoặc transaction cho trạng thái recipient/grant nếu hạ tầng cho phép.
-5. Sau khi cấp, lưu evidence và đối chiếu **actual provider response** với request.
+1. Binding approvals to **request digests**, recipient ID, exact key/version, tenant, data classification, action, policy revision, and expiry.
+2. Before KMS `Wrap` or issuing grants, **revalidating** recipient status, key suitability, trust, and permissions.
+3. Avoiding trusting caches beyond acceptable revocation/rotation windows.
+4. Using **compare-and-swap/conditional issuance** or transactions over recipient/grant state where supported.
+5. Recording evidence post-issuance and reconciling **actual provider responses** against requests.
 
-### 11.1. Ví dụ race
+### 11.1. Race Condition Example
 
-Lúc 10:00, recipient `partner-07` còn hợp đồng, dùng key `v3`. Lúc 10:02, key `v3` bị revoke do sự cố. Lúc 10:03, worker xử lý request phê duyệt từ 10:00. Nếu không kiểm tra lại, DEK có thể được wrap cho key đã compromise.
+At 10:00, recipient `partner-07` is under contract using key `v3`. At 10:02, key `v3` is revoked due to an incident. At 10:03, a worker processes the request approved at 10:00. Without revalidating, the DEK could be wrapped for a compromised key.
 
-**Biện pháp:** kiểm tra tại điểm thực thi, phát hành permit ngắn hạn gắn policy revision và key version, có cơ chế invalidate state khi revoke.
+**Mitigation:** check at execution time, issue short-lived permits bound to policy revision and key version, and invalidate state upon revocation.
 
-### 11.2. Không tồn tại transaction chung mặc định giữa registry, KMS và mạng
+### 11.2. No Default Distributed Transaction Across Registry, KMS, and Network
 
-Grant có thể được KMS tạo thành công nhưng response timeout; recipient có thể nhận wrapped DEK trong khi audit service lỗi. Sử dụng **idempotency/operation ID, reconciliation và audit receipt**, không retry mù quáng hoặc tạo raw secret copy để “bảo đảm gửi lại”.
+KMS may succeed in creating a grant before the response times out; a recipient may receive a wrapped DEK while the audit service fails. Use **idempotency/operation IDs, reconciliation, and audit receipts**, avoiding blind retries or raw secret copies to "guarantee redelivery".
 
-## 12. Java 17: xác minh certificate binding trước khi wrap khóa
+## 12. Java 17: Verifying Certificate Binding Before Key Wrapping
 
-Ví dụ sau **chỉ minh họa lớp kiểm tra recipient certificate cho mục đích RSA key transport**. Nó xác nhận **đường chứng thư PKIX, public key RSA đủ mạnh, key usage cho key encipherment, URI SAN đúng identity** và EKU nếu profile yêu cầu.
+The following example **only illustrates the recipient certificate verification layer for RSA key transport**. It validates the **PKIX certificate path, sufficient RSA public key strength, key usage for key encipherment, matching URI SAN identity**, and EKU if required by profile.
 
-**Quan trọng:** ví dụ **không gọi KMS, không phân phối DEK và cố ý tắt revocation để có thể chạy offline**. Không được dùng nguyên xi cho production; cần **CRL/OCSP/PKIXRevocationChecker** hoặc cơ chế status/trust của tổ chức, cấp chứng thư đúng profile, trust anchor được quản trị và **authorization riêng** đối với tenant/DEK. Mã không tự tải chứng thư từ nguồn không tin cậy hay tạo trust anchor từ certificate của recipient.
+**Important:** the example **does not call KMS, does not distribute DEKs, and intentionally disables revocation so it can run offline**. Never use verbatim in production; production requires **CRL/OCSP/PKIXRevocationChecker** or organizational status/trust mechanisms, properly profiled certificates, managed trust anchors, and **separate authorization** over tenants/DEKs. The code never fetches certificates from untrusted sources or creates trust anchors from the recipient's own certificate.
 
 ~~~java
 import java.security.cert.CertPath;
@@ -372,10 +372,10 @@ import java.util.Set;
 
 public final class RecipientCertificateCheck {
     private static final int SAN_URI = 6;
-    // X.509 KeyUsage bit #2 = keyEncipherment, dành cho profile RSA wrap này.
+    // X.509 KeyUsage bit #2 = keyEncipherment, for this RSA wrap profile.
     private static final int KEY_ENCIPHERMENT_BIT = 2;
 
-    // intermediates theo thứ tự leaf -> issuer -> ... (không gồm root).
+    // intermediates ordered leaf -> issuer -> ... (excluding root).
     static void validateForRsaKeyTransport(
             X509Certificate recipientLeaf,
             List<X509Certificate> intermediates,
@@ -437,41 +437,41 @@ public final class RecipientCertificateCheck {
                 Set.of(new TrustAnchor(configuredTrustRoot, null)));
         params.setDate(Date.from(now));
 
-        // OFFLINE DEMO ONLY. Production phải có revocation policy
-        // và kiểm tra CRL/OCSP hoặc cơ chế tương ứng.
+        // OFFLINE DEMO ONLY. Production requires revocation policy
+        // and CRL/OCSP checks or equivalent mechanisms.
         params.setRevocationEnabled(false);
         CertPathValidator.getInstance("PKIX").validate(path, params);
     }
 
-    // Caller tiếp tục kiểm tra recipient ID đã xác thực,
-    // tenant/resource authorization, key version, approval và state.
+    // Caller proceeds to check verified recipient ID,
+    // tenant/resource authorization, key version, approval, and state.
 }
 ~~~
 
-### 12.1. Những lưu ý khi áp dụng mã
+### 12.1. Notes When Applying This Code
 
-- **`configuredTrustRoot`** phải do operator/PKI được ủy quyền cấu hình trước, không nhận tùy ý từ người gửi request.
-- **`expectedRecipientUri`** phải đến từ **trusted recipient registry/authorization decision**, không từ trường client có thể tự đổi.
-- **`keyEncipherment`** phù hợp với profile RSA key transport trong ví dụ; certificate dùng EC agreement, mTLS hoặc chữ ký cần **các checks khác**.
-- **`requiredEkuOid`** phải là EKU được chính sách phát hành certificate xác định. Nếu profile bắt buộc EKU mà caller truyền `null`, policy gate ở tầng ngoài phải chặn.
-- **Đúng key đã được kiểm tra:** public key dùng để wrap DEK phải chính là public key trong certificate/registry đã xác minh (hoặc có binding được phê duyệt tới key đó). Không được validate certificate A rồi lấy public key B từ payload client để mã hóa.
-- **`setRevocationEnabled(false)`** là **giới hạn nghiêm trọng**: dùng để giải thích PKIX offline, **không phải cấu hình an toàn chung**.
-- Code không tự xác thực possession, không đánh giá HSM/non-extractability, không có authorization cho DEK và không bảo vệ chống tất cả cross-protocol issues.
-- Trong một hệ thống mTLS/HTTPS thông thường, ưu tiên **TLS stack chuẩn với endpoint identity verification**, không tự xây một phần certificate checker rồi vô tình bỏ hostname/revocation.
+- **`configuredTrustRoot`** must be pre-configured by authorized operators/PKI, never accepted arbitrarily from request senders.
+- **`expectedRecipientUri`** must come from a **trusted recipient registry/authorization decision**, not a client-modifiable field.
+- **`keyEncipherment`** fits the RSA key-transport profile in this example; certificates for EC agreement, mTLS, or signatures need **different checks**.
+- **`requiredEkuOid`** must match the EKU defined by certificate issuance policy. If the profile requires an EKU yet the caller passes `null`, an outer policy gate must block it.
+- **Use the exact verified key:** the public key used to wrap the DEK must be the exact public key inside the verified certificate/registry (or have an approved binding to it). Never validate certificate A and then encrypt with public key B from a client payload.
+- **`setRevocationEnabled(false)`** is a **critical limitation**: used to demonstrate offline PKIX, **not a safe general configuration**.
+- Code does not verify PoP, assess HSM/non-extractability, authorize DEKs, or guard against all cross-protocol issues.
+- In standard mTLS/HTTPS systems, prefer **standard TLS stacks with endpoint identity verification** rather than writing a partial certificate checker that inadvertently skips hostname/revocation checks.
 
-**Đây là lớp kiểm tra kỹ thuật**, chưa phải phép quyết định đầy đủ “recipient được nhận khóa nào”. Xác minh chứng thư hợp lệ vẫn phải **liên kết với chính sách phát khóa** và trạng thái recipient tại lúc wrap.
+**This is a technical verification layer**, not the complete decision of "which key may the recipient receive". Valid certificate verification must still **link to key-issuance policy** and recipient state at wrap time.
 
-## 13. Java 17: bind DEK vào đúng recipient bằng RSA-OAEP
+## 13. Java 17: Binding a DEK to the Exact Recipient via RSA-OAEP
 
-Mã sau minh họa **key transport với RSA-OAEP** và một recipient record **đã được trusted registry/authorization service xác minh**. Nó không thay thế mTLS/PKIX và không có KMS thật:
+The code below illustrates **RSA-OAEP key transport** with a recipient record **already verified by a trusted registry/authorization service**. It does not replace mTLS/PKIX and involves no real KMS:
 
-- Sender **không nhận public key tùy ý từ client**, mà lấy key từ `RecipientBinding` được xác nhận ở tầng tin cậy.
-- Trước khi wrap, sender kiểm tra **identity đã xác minh, tenant, recipient status, scope, thời hạn và key version**.
-- Dùng RSA-OAEP với **SHA-256 cho cả OAEP digest và MGF1**, đồng thời đưa **recipient ID, tenant, version và domain separator** vào OAEP label.
-- Receiver phải giải mã bằng private key tương ứng và đúng **context**, nếu sửa context thì decryption sẽ thất bại.
-- Cả hai phía dùng **KeyPair RSA riêng cho mục đích key transport**; ví dụ không dùng nó để ký approval hay xác thực TLS.
+- Sender **never accepts arbitrary public keys from clients**, retrieving keys from `RecipientBinding` verified at the trust layer.
+- Before wrapping, sender checks **verified identity, tenant, recipient status, scope, expiry, and key version**.
+- Uses RSA-OAEP with **SHA-256 for both OAEP digest and MGF1**, placing **recipient ID, tenant, version, and domain separator** in the OAEP label.
+- Receiver must decrypt with the matching private key and exact **context**; tampering with context fails decryption.
+- Both sides use **dedicated RSA KeyPairs for key transport**; e.g., never reusing them to sign approvals or authenticate TLS.
 
-**Cảnh báo:** đây là minh họa **một nguyên lý**, không phải giao thức phân phối production. Trong thực tế, ưu tiên **HPKE/CMS/JWE, KMS/HSM hoặc protocol đã được đánh giá** cùng authenticated delivery và replay protection. RSA-OAEP **bảo vệ bí mật DEK cho recipient**, **không tự xác thực danh tính của sender** và không chứng minh receiver được phép đọc dữ liệu nghiệp vụ.
+**Warning:** this illustrates **a principle**, not a production distribution protocol. In practice, prefer **HPKE/CMS/JWE, KMS/HSM, or evaluated protocols** with authenticated delivery and replay protection. RSA-OAEP **protects DEK confidentiality for the recipient**, **does not authenticate the sender's identity**, and does not prove the receiver is authorized to read business data.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -495,7 +495,7 @@ import javax.crypto.spec.PSource;
 public final class VerifiedRecipientDeliveryDemo {
     private static final SecureRandom RNG = new SecureRandom();
 
-    // Binding phải đến từ registry + identity + authorization đã kiểm tra.
+    // Binding must come from verified registry + identity + authorization.
     record RecipientBinding(
             String recipientId,
             String tenant,
@@ -587,7 +587,7 @@ public final class VerifiedRecipientDeliveryDemo {
                 verifiedRecipient.publicKeyVersion(), wrapped);
     }
 
-    // Phía nhận: key riêng thuộc recipient, không trao private key cho sender.
+    // Receiving side: key belongs to recipient; never share private key with sender.
     static byte[] receive(
             Delivery delivery,
             Key recipientPrivateKey,
@@ -607,7 +607,7 @@ public final class VerifiedRecipientDeliveryDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // DEMO ONLY: recipient tạo keypair; production key có thể ở HSM.
+        // DEMO ONLY: recipient generates keypair; production keys may sit in HSM.
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(3072, RNG);
         KeyPair recipientKeys = generator.generateKeyPair();
@@ -632,7 +632,7 @@ public final class VerifiedRecipientDeliveryDemo {
                 throw new AssertionError("DEK recovery mismatch");
             }
 
-            // Recipient/tenant metadata bị tráo, giữ nguyên blob RSA.
+            // Recipient/tenant metadata swapped, keeping RSA blob unchanged.
             Delivery wrongTenant = new Delivery(
                     delivery.recipientId(), "tenant-99",
                     delivery.wrappingKeyVersion(),
@@ -642,13 +642,13 @@ public final class VerifiedRecipientDeliveryDemo {
                 receive(wrongTenant, recipientKeys.getPrivate(),
                         "partner-07", "tenant-99", "v3");
             } catch (BadPaddingException expected) {
-                blocked = true; // OAEP label không khớp.
+                blocked = true; // OAEP label mismatch.
             }
             if (!blocked) {
                 throw new AssertionError("Wrong recipient context accepted");
             }
 
-            // Sender từ chối cấp DEK cho recipient ID không được duyệt.
+            // Sender refuses issuing DEK for unapproved recipient ID.
             boolean denied = false;
             try {
                 issue(fromTrustedRegistry, "attacker-recipient",
@@ -670,38 +670,38 @@ public final class VerifiedRecipientDeliveryDemo {
 }
 ~~~
 
-### 13.1. Vì sao ví dụ gắn ngữ cảnh vào OAEP label?
+### 13.1. Why Does the Example Bind Context Into the OAEP Label?
 
-OAEP có tham số **label** được xác minh khi giải mã. Việc tạo label bằng **length-prefixed fields và domain separator** giúp receiver phát hiện một envelope bị gắn sai recipient/tenant/version khi đúng context được kiểm tra. Điều này bổ sung cho chính sách **nhận đúng public key từ registry**.
+OAEP has a **label** parameter verified during decryption. Constructing the label using **length-prefixed fields and a domain separator** helps the receiver detect an envelope attached to the wrong recipient/tenant/version when checked against the right context. This complements the policy of **fetching verified public keys from a registry**.
 
-**OAEP label không phải chữ ký của sender**, không bảo vệ trước kẻ có thể tự tạo một ciphertext mới bằng public key recipient và không thay thế authenticated transport hoặc application authorization. Không mọi vendor/KMS API đều hỗ trợ tùy biến OAEP label; phải kiểm tra interoperability và chuẩn định dạng trước khi dùng.
+**An OAEP label is not a sender signature**, does not defend against someone crafting a brand-new ciphertext using the recipient's public key, and does not replace authenticated transport or application authorization. Not every vendor/KMS API supports custom OAEP labels; verify interoperability and format standards before relying on it.
 
-### 13.2. Những gì code *chưa* bảo đảm
+### 13.2. What the Code Does *Not* Yet Guarantee
 
-- `identityVerified` và `allowedToReceiveDek` **chỉ là kết quả đáng tin giả lập**, không được nhận nguyên giá trị `true` do client gửi.
-- `wrappingPublicKey` trong binding phải **là key đã được PKIX/registry xác minh**, không được đánh tráo thành một public key client gửi sau khi quyết định đã được duyệt. Kiểm tra RSA 3072-bit trong demo chỉ là kiểm tra độ mạnh tối thiểu, không thay certificate validation.
-- Mã không kiểm tra PKIX, revocation, PoP, issuer, key usage, trust domain, KMS IAM, approval hay root-KEK export policy; các phần đó nằm trong **policy/PKI/KMS workflow**.
-- `permissionExpiresAt` được kiểm tra khi gửi, nhưng không thể **xóa DEK** khỏi thiết bị sau khi đã nhận. Không có replay store/one-time envelope.
-- Private key RSA demo được sinh trong JVM, **không phải non-extractable HSM key**.
-- Mã dùng `RSA/ECB/OAEPPadding` như tên transformation JCA; “ECB” ở đây thuộc cách đặt tên provider cho RSA, **không phải khuyến nghị AES-ECB**.
-- Việc fill mảng `dek` là **best effort**, không bảo đảm mọi bản sao trong JVM/provider được xóa. Production nên hạn chế thời gian tồn tại raw DEK.
-- Một bản phân phối production nên dùng **format/protocol chuẩn hóa**, key version/issuer/authenticated sender, rate limit, audit và chính sách xử lý lỗi thống nhất.
+- `identityVerified` and `allowedToReceiveDek` **are simulated trusted results**, never to be accepted verbatim as `true` from client inputs.
+- `wrappingPublicKey` in the binding must **be verified by PKIX/registry**, never swapped for a client-supplied public key after decision approval. The 3072-bit RSA check in the demo checks minimum strength only, not certificate validation.
+- The code does not verify PKIX, revocation, PoP, issuer, key usage, trust domain, KMS IAM, approvals, or root-KEK export policies; those belong in the **policy/PKI/KMS workflow**.
+- `permissionExpiresAt` is checked at send time, yet cannot **delete the DEK** from the device post-receipt. There is no replay store/one-time envelope.
+- Demo RSA private keys are generated inside the JVM, **not non-extractable HSM keys**.
+- The code uses `RSA/ECB/OAEPPadding` as a JCA transformation name; `"ECB"` here is a provider naming convention for RSA, **not a recommendation for AES-ECB**.
+- Zeroing `dek` is **best effort** and does not guarantee erasing copies inside JVM/providers. Production should limit raw DEK lifetimes.
+- Production distributions should use **standardized formats/protocols**, key version/issuer/sender authentication, rate limits, auditing, and uniform error handling.
 
-## 14. Recipient trong KMS/HSM và envelope encryption
+## 14. Recipients in KMS/HSM and Envelope Encryption
 
-Trong **envelope encryption**, DEK mã hóa dữ liệu bằng AEAD, KEK bảo vệ DEK; recipient có thể được cấp **wrapped DEK hoặc khả năng unwrap**. Việc lựa chọn phụ thuộc vào **ranh giới tin cậy của recipient** và quyền KMS.
+In **envelope encryption**, DEKs encrypt data via AEAD and KEKs protect DEKs; recipients can receive **wrapped DEKs or unwrap capabilities**. The choice depends on the **recipient's trust boundary** and KMS permissions.
 
 ~~~mermaid
 sequenceDiagram
     participant Requester as Caller / business workflow
     participant Sender as Data service
     participant Registry as Recipient registry + policy
-    participant KMS as KMS/HSM giữ KEK
+    participant KMS as KMS/HSM holding KEK
     participant Recipient as Verified recipient
-    Requester->>Sender: Xin chia sẻ dữ liệu/DEK
+    Requester->>Sender: Request sharing data/DEK
     Sender->>Registry: AuthZ caller, tenant, recipient, purpose
     Registry-->>Sender: Approved identity + public key/version + constraints
-    Sender->>Recipient: Authenticated handshake / PoP nếu cần
+    Sender->>Recipient: Authenticated handshake / PoP if needed
     Recipient-->>Sender: Identity/capability proof
     Sender->>Registry: Revalidate before distribution
     Registry-->>Sender: Fresh permission + policy revision
@@ -711,49 +711,49 @@ sequenceDiagram
     Sender->>Registry: Audit exact key, recipient, scope, outcome
 ~~~
 
-### 14.1. Phân phối DEK không đồng nghĩa phân phối KEK
+### 14.1. Distributing DEKs Is Not Distributing KEKs
 
-Nếu dữ liệu thuộc tenant A và đối tác chỉ cần giải mã một batch, **không trao raw KEK của toàn bộ tenant**. Có thể cấp **DEK giới hạn cho batch đã được wrap cho key recipient** hoặc dùng một capability được giới hạn; phương án cụ thể phụ thuộc kiến trúc và chính sách chia sẻ.
+If data belongs to tenant A and a partner only needs to decrypt one batch, **never hand over the entire tenant's raw KEK**. Provide a **batch-scoped DEK wrapped for the recipient's key** or a scoped capability; the exact design depends on architecture and sharing policies.
 
-### 14.2. KMS `Unwrap` không tự quyết định record nào thuộc recipient
+### 14.2. KMS `Unwrap` Does Not Decide Which Records Belong to Which Recipient
 
-Một service có thể được KMS cấp quyền `Unwrap` nhưng vẫn phải tuân theo **data owner authorization, tenant binding, classification và purpose**. Nếu service chấp nhận wrapped DEK của caller rồi unwrap vô điều kiện, nó trở thành **confused deputy**.
+A service holding KMS `Unwrap` permissions must still obey **data owner authorization, tenant binding, classification, and purpose**. If the service accepts caller-supplied wrapped DEKs and unwraps unconditionally, it becomes a **confused deputy**.
 
-### 14.3. Encryption context/AAD
+### 14.3. Encryption Context/AAD
 
-Nếu KMS hỗ trợ **encryption context**, dùng context đáng tin để ràng buộc `tenantId`, `purpose`, resource hoặc recipient theo semantics provider. Nếu DEK được wrap bằng AES-KW cơ bản **không có AAD**, phải dùng container/protocol có integrity và authorization để bảo vệ metadata ngữ cảnh.
+Where KMS supports **encryption context**, pass trusted context binding `tenantId`, `purpose`, resource, or recipient per provider semantics. When DEKs are wrapped with basic AES-KW **lacking AAD**, use integrity-protected containers/protocols and authorization to guard contextual metadata.
 
-**Data AAD** của ciphertext AES-GCM là lớp riêng. AAD ở lớp dữ liệu không thay thế authenticated recipient identity khi cấp DEK.
+**Data AAD** of AES-GCM ciphertexts is a separate layer. Data-layer AAD does not replace authenticated recipient identity when provisioning DEKs.
 
-### 14.4. HSM partition và recipient custody
+### 14.4. HSM Partitions and Recipient Custody
 
-Khi recipient là HSM partition ở một hệ thống khác, cần xác minh **partition identity, target HSM provenance, import/transfer support, exportability và quyền của operator**. Một key được bảo vệ trong HSM nguồn nhưng được import qua một host có raw key **không tương đương HSM-to-HSM secure transfer**.
+When the recipient is an HSM partition in another system, verify **partition identity, target HSM provenance, import/transfer support, exportability, and operator permissions**. A key protected inside a source HSM yet imported via a host holding the raw key **is not equivalent to HSM-to-HSM secure transfer**.
 
-## 15. mTLS, workload identity và service-to-service distribution
+## 15. mTLS, Workload Identity, and Service-to-Service Distribution
 
-Khi recipient là microservice, **mTLS** thường hữu ích để xác thực hai đầu mối. Nhưng một kết nối mTLS thành công vẫn cần **mapping identity → authorization**:
+When the recipient is a microservice, **mTLS** helps authenticate both endpoints. Yet a successful mTLS connection still requires **identity → authorization mapping**:
 
-1. TLS stack kiểm tra trust anchor/certificate chain, validity, key usage và identity theo profile.
-2. Ứng dụng lấy **peer identity đã được xác thực** từ TLS/security context đáng tin, không lấy từ header tự khai.
-3. Policy engine kiểm tra **recipient service, tenant, audience, purpose, operation và key type**.
-4. Nếu phân phối key reference/grant, credential được scope cho workload cụ thể, thời hạn ngắn, key version rõ.
-5. Audit liên kết mTLS identity, distribution request, key ID/version và KMS result.
+1. TLS stack checks trust anchor/certificate chain, validity, key usage, and identity per profile.
+2. Application extracts **verified peer identity** from trusted TLS/security context, never self-asserted headers.
+3. Policy engine checks **recipient service, tenant, audience, purpose, operation, and key type**.
+4. When distributing key references/grants, credentials are scoped to the specific workload, short-lived, with explicit key versions.
+5. Audits correlate mTLS identity, distribution request, key ID/version, and KMS outcome.
 
-### 15.1. “Ở trong cùng VPC” không phải identity
+### 15.1. "Inside the Same VPC" Is Not an Identity
 
-Private network, VPC, Kubernetes namespace hay source IP **không đảm bảo danh tính mật mã**. DNS/route/service mesh config có thể thay. Cần xác định **TLS endpoint identity**, IAM/workload identity và quyền trên resource/tenant; network isolation là một lớp phòng thủ phụ.
+Private networks, VPCs, Kubernetes namespaces, and source IPs **do not guarantee cryptographic identity**. DNS/routes/service-mesh configs can change. Enforce **TLS endpoint identity**, IAM/workload identity, and resource/tenant permissions; network isolation is a secondary defense layer.
 
-### 15.2. Forward proxy và TLS termination
+### 15.2. Forward Proxies and TLS Termination
 
-Nếu TLS kết thúc tại gateway/proxy, backend cần một cách **đáng tin để nhận verified client identity** từ proxy: kết nối nội bộ được bảo vệ, cấu hình xóa header mạo danh, chính sách trust boundary, hoặc cơ chế identity propagation được đánh giá. **Không chấp nhận `X-Recipient-Id` từ Internet chỉ vì proxy cũng đặt header cùng tên.**
+If TLS terminates at a gateway/proxy, the backend needs a **trusted way to receive verified client identity** from the proxy: protected internal links, header-stripping configs against spoofing, trust boundary policies, or evaluated identity propagation mechanisms. **Never accept `X-Recipient-Id` from the Internet simply because the proxy also sets a header with that name.**
 
-### 15.3. Không buộc key distribution phụ thuộc một trường tên khó ổn định
+### 15.3. Never Tie Key Distribution to Unstable Names
 
-Workload identity có thể là URI SAN, service account, namespace và trust domain; instance ID, pod IP hay hostname có thể thay khi autoscale. Mapping cần phân biệt **identity dài hạn của workload** với **ephemeral instance** và bảo đảm rollout/rotation không vô tình cấp DEK cho workload sai.
+Workload identities can be URI SANs, service accounts, namespaces, and trust domains; instance IDs, pod IPs, and hostnames fluctuate during autoscaling. Mappings must separate **long-lived workload identities** from **ephemeral instances**, ensuring rollouts/rotations never issue DEKs to the wrong workload.
 
-## 16. Enrollment, rotation, offboarding: lifecycle của recipient
+## 16. Enrollment, Rotation, Offboarding: Recipient Lifecycle
 
-Recipient cũng có **vòng đời riêng**, không chỉ key material:
+Recipients also have **their own lifecycle**, not just key material:
 
 ~~~mermaid
 flowchart TD
@@ -768,35 +768,35 @@ flowchart TD
     Assess --> Retire[Offboard / expire / destroy per policy]
 ~~~
 
-### 16.1. Enrollment và key registration
+### 16.1. Enrollment and Key Registration
 
-Khi recipient đăng ký public key, yêu cầu **identity proofing**, chứng từ/approval theo risk tier, certificate validation, PoP khi cần, key usage và pinning/registry update audit. **Không cho phép tự thay public key bằng API `PUT /recipient/key` không có authorization mạnh** rồi tiếp tục phát DEK tới key mới.
+When a recipient registers a public key, require **identity proofing**, evidence/approvals per risk tier, certificate validation, PoP if needed, key usage checks, and pinning/registry update audits. **Never permit unauthenticated or weakly authorized `PUT /recipient/key` APIs** to swap public keys and keep issuing DEKs to the new key.
 
-### 16.2. Recipient public key rotation
+### 16.2. Recipient Public Key Rotation
 
-Đổi từ `recipient-key/v2` sang `v3` đòi hỏi:
+Switching from `recipient-key/v2` to `v3` requires:
 
-- Xác minh **v3 thuộc cùng recipient hợp lệ** và được phê duyệt cho phân phối mới.
-- Công bố `v3` qua registry/channel đáng tin, không chỉ email chứa PEM.
-- Chuyển primary cho **new distribution**, nhưng còn hỗ trợ mở envelope cũ bằng `v2` nếu chính sách cho phép.
-- Theo dõi **key references trong các envelope đã phát**, retention và khả năng rollback có kiểm soát.
-- Thu hồi/revoke `v2` nếu lộ; không dùng overlap trong trường hợp compromise.
+- Verifying **`v3` belongs to the same valid recipient** and is approved for new distributions.
+- Publishing `v3` via a trusted registry/channel, never just an emailed PEM.
+- Switching primary to **new distributions**, while retaining old-envelope opening via `v2` if policy allows.
+- Tracking **key references in issued envelopes**, retention, and controlled rollback.
+- Revoking `v2` if exposed; avoid overlap in compromise scenarios.
 
-### 16.3. Offboarding recipient
+### 16.3. Offboarding a Recipient
 
-Khi đối tác hết hợp đồng:
+When a partner's contract ends:
 
-1. Ngừng cấp grant/wrapped DEK mới cho recipient.
-2. Revoke KMS IAM/grants, tokens, certificate/trust binding khi phù hợp.
-3. Xác minh **các bản sao secret đã phát hoặc cache** mà recipient vẫn có thể giữ.
-4. Đánh giá DEK/KEK và dữ liệu cần **rotate/re-encrypt** để giảm quyền truy cập tương lai.
-5. Bảo vệ các bản backup và nghĩa vụ retention, báo cáo sự cố/termination theo hợp đồng.
+1. Stop issuing new grants/wrapped DEKs to the recipient.
+2. Revoke KMS IAM/grants, tokens, and certificates/trust bindings as appropriate.
+3. Account for **issued or cached secret copies** the recipient may still retain.
+4. Assess DEKs/KEKs and data needing **rotation/re-encryption** to restrict future access.
+5. Safeguard backups and retention obligations, reporting termination/incidents per contract.
 
-**Revocation không tự thu hồi secret đã được recipient nhận dạng rõ**. Nếu họ có DEK và ciphertext cũ, họ có thể còn khả năng giải mã dữ liệu tương ứng, bất kể IAM của sender đã chặn.
+**Revocation does not pull back secrets already clearly received by the recipient.** If they retain the DEK and old ciphertexts, they can still decrypt matching data regardless of sender-side IAM blocks.
 
-## 17. Multi-recipient distribution: nhiều bên nhận cùng dữ liệu
+## 17. Multi-Recipient Distribution: Multiple Recipients for the Same Data
 
-Một tài liệu được chia sẻ cho ba tổ chức có thể được mã hóa **một lần bằng DEK**, rồi DEK được wrap **riêng cho từng recipient public key**. Thiết kế có thể gồm:
+A document shared among three organizations can be encrypted **once with a DEK**, then the DEK wrapped **separately for each recipient's public key**. A design can look like:
 
 ~~~text
               AEAD_Encrypt(DEK, document)
@@ -805,67 +805,67 @@ Một tài liệu được chia sẻ cho ba tổ chức có thể được mã h
                        |
         +--------------+---------------+
         |              |               |
- Wrap DEK cho A   Wrap DEK cho B   Wrap DEK cho C
-  public key A     public key B      public key C
+ Wrap DEK for A   Wrap DEK for B   Wrap DEK for C
+  public key A     public key B     public key C
         |              |               |
-  Wrapped DEK A    Wrapped DEK B     Wrapped DEK C
+  Wrapped DEK A    Wrapped DEK B    Wrapped DEK C
 ~~~
 
-### 17.1. Điều gì phải kiểm tra cho từng recipient?
+### 17.1. What Must Be Verified for Each Recipient?
 
-**Mỗi recipient phải được kiểm tra riêng**: danh tính, key version, key usage, policy scope, expiry và trust status. Một recipient hợp lệ không cho phép nhân bản wrapped DEK cho mọi tên có trong danh sách người nhận. Nên dùng **domain/context binding** để mỗi encrypted key entry gắn với đúng intended recipient.
+**Every recipient must be verified independently**: identity, key version, key usage, policy scope, expiry, and trust status. One valid recipient never authorizes duplicating wrapped DEKs for every name in a recipient list. Use **domain/context binding** so each encrypted key entry ties to its exact intended recipient.
 
-### 17.2. Bổ sung recipient mới
+### 17.2. Adding a New Recipient
 
-Nếu DEK không bị lộ và policy cho phép, hệ thống có thể wrap **cùng DEK** cho recipient mới mà không mã hóa lại dữ liệu. Nhưng việc này **mở rộng số bên có thể giải mã toàn bộ ciphertext dưới DEK**, nên phải có data owner approval, audit và hiểu rõ blast radius.
+If the DEK is uncompromised and policy allows, the system can wrap the **same DEK** for a new recipient without re-encrypting the data. However, this **expands the set of parties able to decrypt all ciphertexts under that DEK**, requiring data owner approval, auditing, and blast-radius awareness.
 
-### 17.3. Loại bỏ recipient
+### 17.3. Removing a Recipient
 
-Xóa wrapped DEK của recipient A trong database **không làm A mất khả năng đọc bản sao cũ đã tải về**. Nếu cần chặn việc đọc dữ liệu **trong tương lai**, hãy cân nhắc **DEK mới, re-encrypt**, tách tài liệu thành phiên bản mới và ngừng phát ciphertext mới cho A. Dữ liệu A đã sở hữu trước đó không thể bị xóa từ xa chỉ nhờ mật mã.
+Deleting recipient A's wrapped DEK from the database **does not make A lose the ability to read copies already downloaded**. To block reading **future** data, consider a **new DEK, re-encrypting**, splitting documents into new versions, and halting sending new ciphertexts to A. Data A already held previously cannot be remotely erased via cryptography alone.
 
-### 17.4. Tránh dùng một PSK chung cho nhiều recipient
+### 17.4. Avoid Sharing One PSK Across Multiple Recipients
 
-PSK chung cho nhiều hệ thống gây khó khăn khi một recipient bị lộ/thu hồi; mọi recipient khác có thể phải đổi khóa. Với thiết bị/đối tác, ưu tiên **secret/key riêng theo recipient** hoặc giao thức authenticated key establishment phù hợp, trừ khi thiết kế nhóm/multicast có cơ chế quản lý thành viên riêng đã được đánh giá.
+A shared PSK across systems causes pain when one recipient leaks or is revoked; all other recipients may have to rotate keys. For devices/partners, prefer **dedicated per-recipient secrets/keys** or suitable authenticated key establishment protocols, unless group/multicast designs feature vetted membership management.
 
-## 18. Attestation và tình trạng an toàn của recipient
+## 18. Attestation and Recipient Security Posture
 
-Trong một số môi trường, chỉ xác nhận “đúng danh tính” chưa đủ. Chính sách có thể yêu cầu recipient giữ private key trong **TPM, HSM, secure enclave hoặc trusted execution environment**.
+In some environments, verifying "right identity" is not enough. Policy may require the recipient to hold private keys inside a **TPM, HSM, secure enclave, or trusted execution environment**.
 
-**Remote attestation** có thể hỗ trợ đánh giá cấu hình/hardware boundary và trạng thái đo lường theo mô hình thiết bị, nhưng phải biết:
+**Remote attestation** can support evaluating hardware/configuration boundaries and measured boot states per device model, yet know:
 
-- Attestation evidence gắn với **thiết bị/instance hoặc key nào**?
-- Root of trust, verifier, freshness/nonce và measurement policy có đáng tin không?
-- Report có chứng minh private key nhận DEK **không xuất được** không, hay chỉ chứng minh image/firmware?
-- Có bind giữa **attested key, recipient identity và public encryption key** không?
-- Tại lúc phân phối, attestation còn mới và không thuộc bản bị revoke không?
+- Which **device/instance or key** does attestation evidence bind to?
+- Are roots of trust, verifiers, freshness/nonces, and measurement policies trustworthy?
+- Does the report prove the DEK-receiving private key **is non-exportable**, or only attest the image/firmware?
+- Is there binding between the **attested key, recipient identity, and public encryption key**?
+- At distribution time, is the attestation fresh and unrevoked?
 
-**Attestation không tự trao quyền truy cập dữ liệu** và không bảo vệ sau khi recipient hợp lệ cố tình copy plaintext ra ngoài. Nó là **tín hiệu assurance** bổ sung; identity, authorization và protocol binding vẫn cần thiết.
+**Attestation does not grant data access rights on its own** and cannot prevent an authorized recipient from deliberately copying plaintext outward. It is an auxiliary **assurance signal**; identity, authorization, and protocol binding remain essential.
 
-### 18.1. Đừng lạm dụng soft assumptions
+### 18.1. Do Not Over-Trust Soft Assumptions
 
-Một virtual HSM có thể là hardware-backed partition hoặc software token trên VM. Thấy API PKCS#11 hoạt động **không chứng minh** recipient đang giữ private key trong hardware security boundary. Cần evidence từ provider/thiết bị và chính sách xác minh phù hợp.
+A virtual HSM might be a hardware-backed partition or a software token on a VM. Seeing a working PKCS#11 API **does not prove** the recipient holds private keys inside a hardware security boundary. Require provider/device evidence and matching verification policies.
 
-### 18.2. Khi không có attestation
+### 18.2. When Attestation Is Absent
 
-Không tự khai `recipientAttested=true` chỉ vì ứng dụng gửi một certificate hợp lệ. Nếu risk tier không yêu cầu attestation, có thể ghi **`NOT_REQUIRED`**; nếu yêu cầu mà không có bằng chứng, phải **deny** hoặc dùng quy trình exception được phê duyệt.
+Never set `recipientAttested=true` merely because an app sent a valid certificate. If a risk tier does not demand attestation, record **`NOT_REQUIRED`**; if required without evidence, **deny** or route through an approved exception workflow.
 
-## 19. Audit và bằng chứng quyết định recipient
+## 19. Auditing and Recipient Decision Evidence
 
-Đối với một distribution request quan trọng, audit tối thiểu nên trả lời:
+For a critical distribution request, auditing should at minimum answer:
 
-| Nhóm bằng chứng | Thuộc tính nên có |
+| Evidence category | Recommended attributes |
 | --- | --- |
-| **Ý định** | `requestId`, key ID/version/class, purpose, tenant/data scope |
-| **Requester** | Authenticated principal, quyền trên dữ liệu, approval reference |
+| **Intent** | `requestId`, key ID/version/class, purpose, tenant/data scope |
+| **Requester** | Authenticated principal, data permissions, approval reference |
 | **Recipient** | ID/trust domain, type, verified public key fingerprint/version |
 | **PKI/identity** | Issuer/trust profile, cert serial/fingerprint, validation status/expiry |
-| **Authorization** | Policy revision, role constraints, decision, approver/quorum khi cần |
-| **Issuance** | KMS/HSM operation ID, wrapping mechanism, grant scope và TTL |
+| **Authorization** | Policy revision, role constraints, decision, approver/quorum if needed |
+| **Issuance** | KMS/HSM operation ID, wrapping mechanism, grant scope and TTL |
 | **Delivery** | Channel type, recipient endpoint identity, receipt/ack, retry/reconcile state |
-| **Lifecycle** | Recipient/key rotation, revoke/offboarding, dependent envelopes |
-| **Kết quả** | Success/deny, error class, timestamp/clock source, audit integrity |
+| **Lifecycle** | Recipient/key rotation, revocation/offboarding, dependent envelopes |
+| **Outcome** | Success/deny, error class, timestamp/clock source, audit integrity |
 
-### Event JSON minh họa
+### Illustrative Event JSON
 
 ~~~json
 {
@@ -891,25 +891,25 @@ Không tự khai `recipientAttested=true` chỉ vì ứng dụng gửi một cer
 }
 ~~~
 
-Các giá trị chỉ minh họa. `PKIX_AND_POLICY_VERIFIED` phải dựa trên **chứng cứ validation và quyết định thật**; không điền nhãn thành công nếu chưa kiểm tra revocation/identity theo policy. `senderKeyRef` trong ví dụ là **tham chiếu DEK**, không phải bí mật.
+Values are illustrative only. `PKIX_AND_POLICY_VERIFIED` must rest on **actual validation evidence and decisions**; never write a success label if revocation/identity checks per policy were skipped. `senderKeyRef` in the example is a **DEK reference**, not a secret.
 
-### 19.1. Audit an toàn không chứa key material
+### 19.1. Safe Audits Contain No Key Material
 
-**Không log** private key, raw DEK/KEK/PSK, unwrapped secret, plaintext, PIN, bearer token, challenge secret hoặc dữ liệu nhạy cảm của đối tác. Public-key fingerprint, tenant ID và recipient metadata vẫn có thể là **thông tin nhạy cảm về cấu trúc/tần suất giao dịch**: phân quyền đọc, retention và redaction phù hợp.
+**Never log** private keys, raw DEKs/KEKs/PSKs, unwrapped secrets, plaintexts, PINs, bearer tokens, challenge secrets, or partner sensitive data. Public-key fingerprints, tenant IDs, and recipient metadata can still be **sensitive structural/traffic-frequency info**: apply read RBAC, retention, and redaction.
 
-### 19.2. Integrity của evidence
+### 19.2. Evidence Integrity
 
-Một field `status=VERIFIED` có thể bị sửa nếu attacker có quyền ghi audit/inventory. Dùng **protected append-only log, signed events/hash-chain với trust anchor phù hợp, kiểm tra provider audit độc lập và quyền sửa tách vai**. SHA-256 digest của một bản ghi **không tự bất biến** nếu attacker sửa được cả record và digest.
+A `status=VERIFIED` field can be altered if attackers have write access to audits/inventories. Use **protected append-only logs, signed events/hash-chains with proper trust anchors, independent provider audit checks, and role-separated write permissions**. A SHA-256 digest of a record **is not immutable** if an attacker can modify both the record and its digest.
 
-### 19.3. Vết thời gian và cryptoperiod
+### 19.3. Timestamps and Cryptoperiods
 
-Nên tách `requestedAt`, `validatedAt`, `issuedAt`, `deliveredAt` và `acknowledgedAt` (nếu có). Phân phối có thể được **chấp thuận** trước khi recipient key bị revoke nhưng **thực thi** sau đó; chỉ audit thời điểm approve sẽ che giấu TOCTOU. Mốc thời gian theo UTC/nguồn clock đáng tin, liên kết request/provider operation ID.
+Separate `requestedAt`, `validatedAt`, `issuedAt`, `deliveredAt`, and `acknowledgedAt` (if available). A distribution may be **approved** before a recipient key is revoked yet **executed** afterward; auditing only the approval timestamp hides TOCTOU. Keep timestamps in UTC from trusted clocks, linking request and provider operation IDs.
 
-## 20. Idempotency, retry và delivery failure
+## 20. Idempotency, Retries, and Delivery Failures
 
-Một distribution service có thể phát hành một wrapped DEK/grant thành công nhưng **network response bị mất**. Retry sai có thể cấp nhiều grants, phát lại secret hết hạn hoặc khiến audit nói “FAIL” dù recipient đã nhận.
+A distribution service might successfully issue a wrapped DEK/grant before a **network response drops**. Bad retries can issue duplicate grants, replay expired secrets, or make audits claim "FAIL" even though the recipient received it.
 
-### 20.1. State machine gợi ý
+### 20.1. Suggested State Machine
 
 ~~~text
 RECEIVED
@@ -921,176 +921,176 @@ RECEIVED
   -> DELIVERED / ACKNOWLEDGED
   -> CLOSED
 
-Từ bất kỳ bước nào:
+From any step:
   DENIED / EXPIRED / REVOKED / NEEDS_RECONCILIATION
 ~~~
 
-Không coi `DELIVERED` đồng nghĩa recipient đã sử dụng secret đúng mục đích hoặc đã xóa bản sao tạm thời. `ACKNOWLEDGED` chỉ là một bằng chứng giao thức hoặc nghiệp vụ tùy thiết kế.
+Never treat `DELIVERED` as meaning the recipient used the secret properly or wiped temporary copies. `ACKNOWLEDGED` is only protocol or business proof depending on design.
 
-### 20.2. Những bất biến khi retry
+### 20.2. Retry Invariants
 
-- `requestId` ổn định và request payload được **canonicalize/hash**, chống thay recipient hay key version.
-- Trước retry, kiểm tra **recipient vẫn active**, grant chưa revoke và policy revision còn hợp lệ.
-- Khi KMS API hỗ trợ **idempotency token**, sử dụng theo semantics thật; nếu không, query operation state trước khi tạo thêm grant.
-- Không gửi raw DEK vào queue/dead-letter queue chỉ để “đảm bảo không mất message”.
-- Không thay recipient key version một cách im lặng giữa các lần retry; nếu registry đổi key, **re-authorize và bind lại request**.
-- Không trả plaintext/wrapped key cho caller không có quyền xem kết quả.
+- Stable `requestId` and **canonicalized/hashed** request payload, preventing recipient or key-version changes.
+- Before retrying, verify **recipient remains active**, grant is unrevoked, and policy revision remains valid.
+- When KMS APIs support **idempotency tokens**, use them per actual semantics; otherwise query operation state before creating extra grants.
+- Never drop raw DEKs into queues/dead-letter queues just to "avoid losing messages".
+- Never silently switch recipient key versions across retries; if the registry rotated keys, **re-authorize and re-bind the request**.
+- Never return plaintexts/wrapped keys to callers lacking permission to see results.
 
-### 20.3. Recipient không phản hồi
+### 20.3. Unresponsive Recipients
 
-Một client offline có thể không nhận envelope trong thời hạn; đừng giữ quyền raw secret vô hạn. Có thể cho **expiry, retry limit, queued encrypted blob với recipient binding, revocation check trước resend** và chính sách archival. Không dùng recipient certificate đã hết hạn để gửi lại chỉ vì job được tạo từ tuần trước.
+An offline client may miss the envelope within its window; never preserve raw secret privileges indefinitely. Use **expiry, retry limits, queued encrypted blobs with recipient binding, pre-resend revocation checks**, and archival policies. Never resend under an expired recipient certificate simply because the job started last week.
 
-## 21. Tình huống thực tế: phân phối DEK cho đối tác thanh toán
+## 21. Real-World Scenario: Distributing DEKs to a Payment Partner
 
-Giả sử một SaaS có nhiều tenant chia sẻ một tập dữ liệu hóa đơn với đối tác `Acquirer-07` để đối soát. Mỗi batch được mã hóa bằng **DEK AES-256**, DEK được bảo vệ trong KMS/HSM và chỉ nên được phát cho đối tác đúng hợp đồng.
+Suppose a multi-tenant SaaS shares an invoice dataset with partner `Acquirer-07` for reconciliation. Each batch is encrypted with an **AES-256 DEK**, protected inside KMS/HSM, and must go only to the contracted partner.
 
-### Giai đoạn A — Enrollment recipient
+### Phase A — Recipient Enrollment
 
-Nhóm Partner Operations xác thực tổ chức, **recipient owner và đầu mối liên lạc**. Security kiểm tra certificate chain, URI SAN, algorithm/key usage, issuer/trust profile và bằng chứng PoP khi yêu cầu. Một **trusted registry** ghi `recipientId`, public encryption key/version, tenant scope, purpose, expiry và approval reference.
+Partner Operations verifies the organization, **recipient owner, and contacts**. Security checks certificate chain, URI SAN, algorithm/key usage, issuer/trust profile, and PoP evidence when required. A **trusted registry** records `recipientId`, public encryption key/version, tenant scope, purpose, expiry, and approval reference.
 
-**Không nhận PEM mới từ email** rồi thay registry trực tiếp nếu không có quy trình xác minh danh tính/ký duyệt độc lập; đây là đường public-key substitution quen thuộc.
+**Never accept a new PEM from email** and update the registry directly without independent identity proofing/approvals; that is a classic public-key substitution path.
 
-### Giai đoạn B — Yêu cầu xuất dữ liệu
+### Phase B — Export Request
 
-Billing requester tạo batch cho `tenant-42`. Data owner phê duyệt mục đích `SETTLEMENT_EXPORT`; Key owner xác nhận **chỉ DEK của batch**, không phải root KEK, được phân phối. Policy engine kiểm tra partner đang Active, được phép nhận đúng tenant/classification và key version recipient phù hợp.
+Billing requester creates a batch for `tenant-42`. Data owner approves purpose `SETTLEMENT_EXPORT`; Key owner confirms **only the batch DEK**, not the root KEK, is distributed. Policy engine verifies the partner is Active, authorized for the right tenant/classification, and uses the right recipient key version.
 
-### Giai đoạn C — Wrap và gửi
+### Phase C — Wrap and Send
 
-Service mã hóa payload bằng AEAD với nonce/AAD; DEK được wrap cho public key recipient đã xác minh hoặc qua cơ chế chuẩn được phê duyệt. Envelope mang recipient ID/key version, batch/resource ID, purpose, policy revision và thời gian; metadata nhạy cảm được bảo vệ toàn vẹn. Dữ liệu được gửi qua **authenticated TLS/mTLS**.
+Service encrypts payloads via AEAD with nonce/AAD; the DEK is wrapped for the verified recipient public key or via an approved standard mechanism. The envelope carries recipient ID/key version, batch/resource ID, purpose, policy revision, and timestamps; sensitive metadata is integrity-protected. Data travels over **authenticated TLS/mTLS**.
 
-### Giai đoạn D — Phát hiện thao tác tráo khóa
+### Phase D — Detecting a Key Substitution Attempt
 
-Một attacker chiếm tài khoản support, gửi yêu cầu thay `Acquirer-07` public key bằng khóa của họ. Nếu hệ thống chỉ kiểm tra định dạng public key, DEK có thể bị mã hóa cho attacker. Với quy trình đúng, key update yêu cầu **identity proofing lại, approved signer, key binding, PoP, review độc lập và audit**, nên request bị từ chối hoặc treo chờ xác minh.
+An attacker compromises a support account and submits a request to swap `Acquirer-07`'s public key for theirs. If the system only checked public key formatting, DEKs would encrypt for the attacker. With the proper workflow, key updates demand **re-proofing identity, approved signers, key binding, PoP, independent review, and auditing**, so the request is rejected or held for verification.
 
-### Giai đoạn E — Rotation và offboarding
+### Phase E — Rotation and Offboarding
 
-Đối tác đổi encryption key từ `v3` sang `v4`. New batch chỉ dùng `v4` sau khi validation; envelope cũ vẫn tham chiếu `v3` theo retention. Khi hợp đồng kết thúc, SaaS **ngừng gửi mới, thu hồi KMS grants, key registry binding**, đánh giá DEK đã chia sẻ và chuẩn bị re-encrypt dữ liệu tương lai nếu cần.
+The partner rotates encryption keys from `v3` to `v4`. New batches use `v4` post-validation; old envelopes still reference `v3` per retention. When the contract ends, the SaaS **halts new sends, revokes KMS grants and key registry bindings**, evaluates shared DEKs, and prepares re-encrypting future data if needed.
 
-**Không thể bảo đảm đối tác mất khả năng đọc một batch đã được trao DEK trước đó** chỉ bằng xóa quyền KMS của sender. Phải có data sharing/retention agreement và thiết kế key scope/cryptoperiod ngay từ đầu.
+**You cannot guarantee the partner loses access to batches whose DEKs were already delivered** merely by deleting sender KMS permissions. Establish data sharing/retention agreements and scope/cryptoperiod design from day one.
 
-## 22. Sự cố bảo mật: phản ứng khác nhau theo loại compromise
+## 22. Security Incidents: Responses Differ by Compromise Type
 
-| Sự cố | Điều phải phân loại | Phản ứng chính |
+| Incident | What to triage | Primary response |
 | --- | --- | --- |
-| **Recipient private key bị lộ** | Những wrapped DEK/envelopes nào đã được gửi cho key đó? | Revoke key binding/grants, ngừng phát, đánh giá DEK mới/re-encrypt và ciphertext cũ |
-| **Recipient endpoint bị chiếm** | Plaintext/DEK/cached secrets đã được đọc chưa? | Cô lập endpoint, thu hồi credentials, đánh giá dữ liệu |
-| **Public key registry bị sửa** | Key nào đã bị tráo, từ thời điểm nào, những DEK nào bị wrap sai? | Đóng enrollment, khôi phục binding, rà audit, thông báo/rotate |
-| **Certificate revocation chưa lan** | Những sender vẫn dùng certificate/key cũ? | Cập nhật trust/cache, block at issuance, negative test |
-| **KMS unwrap principal bị chiếm** | Raw DEK nào được trả về qua API? | Revoke principal, kiểm tra log, thay DEK/re-encrypt khi cần |
-| **Raw KEK bị lộ** | Attacker có wrapped DEK, backups, ciphertext nào? | Thay KEK, đánh giá DEK cũ/copy của attacker, không chỉ rewrap |
-| **Wrong tenant distribution** | Recipient có nhận secret/ciphertext tenant khác? | Containment, đánh giá phạm vi, rotate DEK và thông báo theo quy trình |
-| **Replay grant/token** | Quyền có được dùng lại ngoài TTL/scope? | Invalidate grants, replay store, protocol binding và audit |
+| **Recipient private key exposed** | Which wrapped DEKs/envelopes were sent to that key? | Revoke key binding/grants, stop issuing, assess new DEK/re-encrypt and old ciphertexts |
+| **Recipient endpoint compromised** | Were plaintexts/DEKs/cached secrets read? | Isolate endpoint, revoke credentials, assess data scope |
+| **Public key registry altered** | Which keys were swapped, since when, which DEKs wrapped wrongly? | Freeze enrollment, restore bindings, audit, notify/rotate |
+| **Certificate revocation lagging** | Which senders still use old cert/key? | Update trust/caches, block at issuance, negative tests |
+| **KMS unwrap principal compromised** | Which raw DEKs were returned via API? | Revoke principal, inspect logs, replace DEK/re-encrypt as needed |
+| **Raw KEK exposed** | Which wrapped DEKs, backups, ciphertexts does attacker hold? | Replace KEK, assess old DEKs/attacker copies, do not just rewrap |
+| **Wrong-tenant distribution** | Did recipient get another tenant's secret/ciphertext? | Containment, scope assessment, rotate DEKs, notify per workflow |
+| **Replayed grant/token** | Were permissions reused past TTL/scope? | Invalidate grants, replay store, protocol binding, and auditing |
 
-### 22.1. Giới hạn của revoke sau khi đã cấp raw secret
+### 22.1. Limits of Revocation After Issuing Raw Secrets
 
-Một recipient đã nhận **raw DEK** và bản ciphertext có thể giữ bản sao của cả hai. Hủy certificate, đổi key alias, revoke IAM hoặc xóa envelope ở phía gửi **không thể xóa byte đã có trong tay recipient**. Nếu cần hạn chế truy cập tương lai, tạo **DEK mới và ciphertext mới**, không gửi cho recipient đã bị thu hồi, rồi bảo vệ các bản snapshot/backup theo retention.
+A recipient who received a **raw DEK** and ciphertext can keep copies of both. Revoking certificates, changing key aliases, revoking IAM, or deleting sender-side envelopes **cannot erase bytes already in the recipient's hands**. To restrict future access, create **new DEKs and new ciphertexts**, stop sending to the revoked recipient, and protect snapshots/backups per retention.
 
-### 22.2. Không “rewrap là xong” khi recipient key bị lộ
+### 22.2. Never "Just Rewrap" When a Recipient Key Leaks
 
-Nếu attacker lấy private encryption key của recipient và những wrapped DEK cũ, họ vẫn có thể unwrap bản cũ. Wrap lại DEK đó cho public key recipient mới **không làm attacker mất DEK cũ**. Đánh giá **DEK mới + re-encrypt** và sự cố dữ liệu đã thu thập; không tuyên bố phục hồi bí mật quá mức.
+If attackers stole the recipient's private encryption key and old wrapped DEKs, they can still unwrap the old ones. Rewrapping that DEK for a new recipient public key **does not strip the old DEK from the attacker**. Assess **new DEK + re-encryption** and captured-data exposure; never overclaim recovered confidentiality.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tin public key do caller tự upload là key của recipient đã duyệt | Public-key substitution | Trusted PKI/registry, binding và enrollment approval |
-| Chỉ validate certificate chain, không kiểm tra SAN/identity | Gửi cho recipient khác nhưng cùng CA | Exact expected identity matching |
-| Không kiểm tra EKU/key usage | Dùng key sai purpose/protocol | Certificate profile, allowlisted algorithm/usage |
-| Tắt TLS hostname verification | MITM | TLS stack xác thực expected peer |
-| Coi mTLS = quyền đọc mọi tenant | Confused deputy và cross-tenant | Separate resource authorization và KMS policy |
-| Không kiểm tra CRL/OCSP/status | Chấp nhận key đã revoke | Revocation policy và failure mode theo risk |
-| Dùng cert hết hạn vì cache vẫn giữ | Phát DEK cho key stale | Revalidate gần issuance, TTL cache |
-| Chỉ proof of possession, bỏ kiểm tra danh tính | Attacker tự ký challenge và pass | PoP + verified identity binding + authz |
-| Tái dùng signing key làm wrapping key trái policy | Cross-protocol misuse | Key separation và purpose-bound profile |
-| Gửi raw KEK khi recipient chỉ cần DEK | Blast radius nghiêm trọng | Scoped wrapped DEK/KMS grant |
-| Gửi secret bằng email/chat/log | Khả năng phát tán vô hạn | Authenticated protected distribution channel |
-| Chỉ lưu alias `current` | Sai key version khi rotation | Exact key ID/version và provider reference |
-| Không bind tenant/purpose/recipient vào envelope | Tráo context hoặc cấp nhầm quyền | AEAD context, standard authenticated format |
-| Dùng AES-KW rồi tuyên bố tự có recipient AAD | Sai giả định về binding | Protocol metadata integrity + policy checks |
-| Chỉ dùng expiration trong JSON header | Recipient vẫn decrypt sau expiry | Enforce TTL/grants và thừa nhận giới hạn secret đã phát |
-| Retry sau timeout mà không reconcile | Cấp grant trùng hoặc phát sai key | Idempotency, operation tracking, revalidation |
-| Một account quản lý registry, approve và cấp grant | Không có independent control | SoD/quorum khi cần, audit độc lập |
-| Tự gán `attested=true` khi chưa kiểm chứng | Sai boundary assurance | Evidence chain và policy verifier |
-| HSM key non-exportable nên bỏ app authorization | API misuse | Least privilege, transaction authorization, monitoring |
-| Rewrap DEK cho recipient mới sau khi key cũ lộ | Attacker vẫn có bản DEK cũ | Đánh giá re-encrypt dữ liệu bằng DEK mới |
-| Chỉ log success/fail không có recipient key version | Không điều tra được distribution sai | Key binding, policy revision, evidence/receipt |
-| Lưu raw DEK trong audit để “chứng minh đã gửi” | Tạo lỗ hổng lộ secret mới | Log references/status, không log key material |
-| Chờ quorum chặn mọi thao tác khẩn cấp | Attacker tiếp tục nhận secret | Break-glass containment có phạm vi hẹp và hậu kiểm |
+| Trusting caller-uploaded public keys as approved recipient keys | Public-key substitution | Trusted PKI/registry, binding, and enrollment approval |
+| Validating cert chains without checking SAN/identity | Delivers to wrong recipient under same CA | Exact expected identity matching |
+| Skipping EKU/key usage checks | Key misused across purposes/protocols | Certificate profiles, allowlisted algorithms/usages |
+| Disabling TLS hostname verification | MITM | Standard TLS stack checks expected peer |
+| Treating mTLS = permission to read all tenants | Confused deputy and cross-tenant exposure | Separate resource authorization and KMS policies |
+| Skipping CRL/OCSP/status checks | Accepts revoked keys | Revocation policies and failure modes per risk |
+| Using expired certs due to stale caches | Sends DEKs to stale keys | Revalidate close to issuance, bound cache TTLs |
+| Proof of possession alone without identity checks | Attacker self-signs challenge and passes | PoP + verified identity binding + authz |
+| Reusing signing keys as wrapping keys off-policy | Cross-protocol misuse | Key separation and purpose-bound profiles |
+| Sending raw KEKs when recipients only need DEKs | Severe blast radius | Scoped wrapped DEKs/KMS grants |
+| Sending secrets via email/chat/logs | Unbounded exposure | Authenticated protected distribution channels |
+| Storing only `current` alias | Wrong key version on rotation | Exact key ID/version and provider references |
+| Not binding tenant/purpose/recipient into envelopes | Context swapping or mis-granted permissions | AEAD context, standard authenticated formats |
+| Using AES-KW assuming built-in recipient AAD | False binding assumptions | Protocol metadata integrity + policy checks |
+| Using expiration solely inside JSON headers | Recipients still decrypt post-expiry | Enforce TTL/grants and acknowledge limits on issued secrets |
+| Retrying after timeout without reconciling | Duplicate grants or wrong keys | Idempotency, operation tracking, revalidation |
+| One account manages registry, approves, and grants | No independent control | SoD/quorum as needed, independent audits |
+| Setting `attested=true` without verification | False boundary assurance | Evidence chains and policy verifiers |
+| Non-exportable HSM key so skipping app authorization | API misuse | Least privilege, transaction authorization, monitoring |
+| Rewrapping DEK for new recipient key after old key leaks | Attacker still holds old DEK | Assess re-encrypting data with new DEKs |
+| Logging only success/fail without recipient key version | Cannot trace misdistributions | Key binding, policy revisions, evidence/receipts |
+| Auditing raw DEKs to "prove delivery" | Creates new secret leak vector | Log references/statuses, never key material |
+| Waiting on quorums blocks all emergency actions | Attackers keep receiving secrets | Narrowly scoped break-glass with post-review |
 
-## 24. Checklist triển khai recipient verification
+## 24. Recipient Verification Implementation Checklist
 
-- [ ] Đã xác định recipient là **người, workload, device, partner hay KMS/HSM partition**, và đối tượng được cấp là key material hay capability?
-- [ ] Đã threat-model **MITM, public-key substitution, cross-tenant, API misuse, replay và TOCTOU**?
-- [ ] Recipient ID đến từ **trusted registry/identity provider**, không tự lấy từ untrusted request?
-- [ ] Có phân biệt **authentication, key-to-identity binding, PoP và authorization**?
-- [ ] Public key/cert được xác minh **đúng trust anchor, chain, SAN/URI/DNS, key usage/EKU, validity và revocation**?
-- [ ] Algorithm, key size/curve, protocol và `recipientKeyVersion` được allowlist theo profile?
-- [ ] Nếu cần PoP, challenge có nonce CSPRNG, TTL, domain/request binding và chống replay?
-- [ ] Không dùng PoP thay cho **identity proofing hoặc quyền trên tenant/data**?
-- [ ] Thay recipient key/certificate có **enrollment approval, registry versioning, audit và review**?
-- [ ] Trước phát hành có kiểm tra **requester identity, data owner policy, key owner rules, tenant/resource và purpose**?
-- [ ] Có revalidate recipient state, authorization và key version **gần lúc wrap/cấp grant**?
-- [ ] Chỉ gửi **wrapped DEK hoặc scoped KMS grant** khi có thể; không xuất raw KEK trái policy?
-- [ ] Wrapped envelope dùng **approved mechanism/standard format** và bind recipient/tenant/purpose/key version?
-- [ ] Encryption context/AAD được lấy từ metadata đáng tin và được kiểm tra lúc nhận/unwrap?
-- [ ] Transport dùng authenticated TLS/mTLS hoặc protocol tương đương, **không tắt identity verification**?
-- [ ] Recipient private key được giữ trong vùng bảo vệ phù hợp, attestation được kiểm tra nếu policy yêu cầu?
-- [ ] Multi-recipient distribution có **approval riêng từng recipient**, không phát PSK/KEK chung tùy tiện?
-- [ ] Có TTL/grant scope, replay defense, idempotency và kiểm soát resend khi recipient offline?
-- [ ] Không ghi raw DEK/KEK/PSK, PIN, bearer token hoặc plaintext vào log/queue/trace?
-- [ ] Audit liên kết **requester, recipient, key ID/version, key fingerprint, policy revision, provider operation và result**?
-- [ ] Khi recipient offboard hoặc key compromise, có **revoke/containment, cache invalidation và đánh giá DEK đã phát**?
-- [ ] Có negative tests **wrong SAN, wrong tenant, expired cert, revoked key, changed public key, replay, wrong policy revision và direct bypass**?
-- [ ] Đã đánh giá **cryptoperiod, rotation, envelope dependencies, backup/retention và key inventory** xuyên suốt?
-- [ ] Có runbook khi một recipient từng nhận raw DEK và **revocation không thể xóa secret đã có**?
+- [ ] Identified whether recipient is **human, workload, device, partner, or KMS/HSM partition**, and whether item is key material or capability?
+- [ ] Threat-modeled **MITM, public-key substitution, cross-tenant, API misuse, replay, and TOCTOU**?
+- [ ] Recipient ID comes from a **trusted registry/identity provider**, never untrusted requests?
+- [ ] Distinguished **authentication, key-to-identity binding, PoP, and authorization**?
+- [ ] Public keys/certs verified for **trust anchor, chain, SAN/URI/DNS, key usage/EKU, validity, and revocation**?
+- [ ] Algorithms, key sizes/curves, protocols, and `recipientKeyVersion` allowlisted per profile?
+- [ ] When PoP is used, challenges carry CSPRNG nonces, TTLs, domain/request bindings, and anti-replay?
+- [ ] Never use PoP instead of **identity proofing or tenant/data permissions**?
+- [ ] Recipient key/certificate updates require **enrollment approval, registry versioning, auditing, and review**?
+- [ ] Pre-issuance checks verify **requester identity, data owner policy, key owner rules, tenant/resource, and purpose**?
+- [ ] Revalidates recipient state, authorization, and key version **close to wrap/grant execution**?
+- [ ] Sends only **wrapped DEKs or scoped KMS grants** where feasible; never exports raw KEKs off-policy?
+- [ ] Wrapped envelopes use **approved mechanisms/standard formats** binding recipient/tenant/purpose/key version?
+- [ ] Encryption context/AAD comes from trusted metadata and is verified at receipt/unwrap?
+- [ ] Transport uses authenticated TLS/mTLS or equivalent protocol, **never disabling identity verification**?
+- [ ] Recipient private keys kept in proper protected boundaries, with attestation verified if required by policy?
+- [ ] Multi-recipient distribution enforces **per-recipient approval**, avoiding arbitrary shared PSKs/KEKs?
+- [ ] TTL/grant scopes, replay defense, idempotency, and offline resend controls in place?
+- [ ] Never log raw DEKs/KEKs/PSKs, PINs, bearer tokens, or plaintexts in logs/queues/traces?
+- [ ] Audits link **requester, recipient, key ID/version, key fingerprint, policy revision, provider operation, and outcome**?
+- [ ] On recipient offboarding or key compromise, **revoke/contain, invalidate caches, and assess issued DEKs**?
+- [ ] Negative tests cover **wrong SAN, wrong tenant, expired cert, revoked key, changed public key, replay, wrong policy revision, and direct bypass**?
+- [ ] Assessed **cryptoperiods, rotation, envelope dependencies, backup/retention, and key inventory** end-to-end?
+- [ ] Runbook ready for cases where recipients held raw DEKs and **revocation cannot erase existing secrets**?
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**1. Recipient verification có chỉ là kiểm tra certificate hợp lệ không?**  
-Không. Cần xác thực danh tính, xác minh key-to-identity binding, quyền nhận đúng key/data/tenant, thời hạn/trạng thái và kênh/cơ chế phân phối.
+**1. Is recipient verification merely checking a valid certificate?**  
+No. You must authenticate identity, verify key-to-identity binding, verify permission to receive that key/data/tenant, check validity/status, and verify distribution channels/mechanisms.
 
-**2. Tại sao một public key RSA hợp lệ vẫn có thể nguy hiểm?**  
-Nó có thể thuộc attacker hoặc recipient không có quyền. Nếu sender wrap DEK cho key sai, mật mã hoạt động đúng nhưng secret đến sai người.
+**2. Why can a valid RSA public key still be dangerous?**  
+It might belong to an attacker or an unauthorized recipient. If the sender wraps a DEK for the wrong key, the cryptography succeeds while the secret goes to the wrong person.
 
-**3. PKIX path validation thành công có cấp quyền đọc dữ liệu cho recipient không?**  
-Không. Nó là một phần của xác thực chứng thư/trust; authorization theo tenant, purpose, key class và resource phải được kiểm tra riêng.
+**3. Does successful PKIX path validation grant the recipient data-read permissions?**  
+No. It is only part of certificate/trust verification; authorization by tenant, purpose, key class, and resource must be checked separately.
 
-**4. PoP chứng minh điều gì?**  
-Một chủ thể có khả năng dùng key/credential tương ứng với proof, theo giao thức. Nó không tự chứng minh đúng danh tính tổ chức, được ủy quyền hoặc key nằm trong HSM.
+**4. What does PoP prove?**  
+That a party can use the key/credential matching the proof per protocol. It does not prove organizational identity, authorization, or that the key sits in an HSM.
 
-**5. Vì sao không thể chỉ dựa vào hostname/IP của recipient?**  
-DNS, route, proxy và IP có thể thay hoặc bị cấu hình sai. Cần authenticated peer identity, certificate validation và mapping tới quyền đúng.
+**5. Why can we not rely solely on a recipient's hostname/IP?**  
+DNS, routes, proxies, and IPs can change or be misconfigured. Enforce authenticated peer identities, certificate validation, and mapping to exact permissions.
 
-**6. Khi nào nên dùng KMS grant thay vì gửi raw KEK?**  
-Khi recipient chỉ cần dùng một operation hợp lệ trên key trong KMS; grant scope/TTL và IAM giúp tránh phát tán vật liệu KEK gốc.
+**6. When should you use a KMS grant instead of sending a raw KEK?**  
+When the recipient only needs valid API operations on a key inside KMS; grant scopes/TTLs and IAM prevent spreading root KEK material.
 
-**7. AES-KW có tự bind tenant hoặc recipient ID không?**  
-Không theo dạng cơ bản. Cần protocol/header integrity, trusted context/authorization hoặc wrapping mechanism hỗ trợ AAD theo thiết kế.
+**7. Does AES-KW inherently bind tenant or recipient IDs?**  
+Not in basic form. Require protocol/header integrity, trusted context/authorization, or wrapping mechanisms supporting AAD per design.
 
-**8. Nếu recipient cert bị revoke sau khi approval nhưng trước lúc wrap, làm gì?**  
-Phải revalidate gần lúc thực thi, từ chối phát hành và yêu cầu xử lý key rotation/approval mới. Không dùng approval cũ như giấy phép vĩnh viễn.
+**8. If a recipient cert is revoked after approval yet before wrapping, what should happen?**  
+Revalidate close to execution, reject issuance, and require key rotation/fresh approval. Never treat old approvals as permanent licenses.
 
-**9. Vì sao không nên dùng cùng private key cho PoP signing và DEK unwrap?**  
-Key usage khác nhau và có thể tạo cross-protocol misuse; ưu tiên key separation và profile/giao thức đã được phê duyệt.
+**9. Why avoid sharing the same private key for PoP signing and DEK unwrapping?**  
+Key usages differ and can induce cross-protocol misuse; prefer key separation and approved profiles/protocols.
 
-**10. Một recipient đã nhận DEK bị offboard. Revoke KMS có làm họ quên DEK không?**  
-Không. Nếu họ còn DEK và ciphertext, họ có thể tiếp tục giải mã bản đã có. Cần thiết kế phạm vi DEK, rotation/re-encrypt dữ liệu tương lai và nghĩa vụ bảo mật/retention.
+**10. A recipient holding a DEK is offboarded. Does revoking KMS make them forget the DEK?**  
+No. If they retain the DEK and ciphertexts, they can keep decrypting existing copies. Scope DEKs upfront, rotate/re-encrypt future data, and enforce confidentiality/retention obligations.
 
-**11. Vì sao cần exact recipient key version thay vì `current`?**  
-Alias có thể đổi trong rotation, làm approval và thực tế wrap lệch nhau; envelope cũ còn cần key version cụ thể để unwrap đúng.
+**11. Why require exact recipient key versions instead of `current`?**  
+Aliases can change during rotation, causing approval and actual wrapping to diverge; legacy envelopes also need exact key versions to unwrap properly.
 
-**12. Khi có nhiều recipient cùng nhận một DEK, loại bỏ một recipient có dễ không?**  
-Không. Họ có thể đã giữ DEK và ciphertext. Ngừng phát mới, đánh giá key scope và cân nhắc DEK mới/re-encrypt cho dữ liệu về sau.
+**12. With multiple recipients sharing one DEK, is removing one recipient easy?**  
+No. They may retain the DEK and ciphertexts. Halt new deliveries, evaluate key scope, and consider new DEKs/re-encryption for subsequent data.
 
-**13. Recipient key trong HSM không xuất được có làm mọi request an toàn không?**  
-Không. Một principal bị chiếm có thể gọi API hợp lệ để unwrap/decrypt, hoặc host có thể nhận plaintext/DEK trong bộ nhớ theo thiết kế. Cần IAM, operation authorization và audit.
+**13. Does a non-exportable recipient key in an HSM make all requests safe?**  
+No. A compromised principal can invoke valid APIs to unwrap/decrypt, or hosts might receive plaintext/DEKs in memory by design. Enforce IAM, operation authorization, and auditing.
 
-**14. Tại sao OAEP label hoặc AAD không thay authenticated sender và replay protection?**  
-Chúng bảo vệ context ở lớp mật mã tương ứng, nhưng không tự xác minh ai tạo message hay ngăn phát lại ciphertext hợp lệ. Cần identity/protocol authentication và replay state phù hợp.
+**14. Why do OAEP labels or AAD not replace sender authentication and replay protection?**  
+They protect context at their respective cryptographic layers, yet neither identify who created a message nor block replaying valid ciphertexts. Proper identity/protocol authentication and replay state remain necessary.
 
-**15. Trong sự cố private key recipient bị lộ, chỉ đổi public key mới và rewrap DEK có đủ không?**  
-Không mặc nhiên. Attacker có thể giữ private key cũ và wrapped DEK cũ; cần đánh giá DEK mới/re-encrypt và dữ liệu đã bị đọc.
+**15. When a recipient's private key is exposed, are publishing a new public key and rewrapping DEKs enough?**  
+Not by default. Attackers may retain the old private key and old wrapped DEKs; evaluate new DEKs/re-encryption and already-read data.
 
-## Ghi nhớ
+## Takeaways
 
-**Kiểm tra recipient là bước bắt buộc trước khi phân phối khóa hoặc cấp khả năng sử dụng khóa.** Một recipient an toàn phải được xác minh về **danh tính, quyền trên dữ liệu, public-key/certificate-to-identity binding, key usage/algorithm, trạng thái thu hồi, thời hạn và ngữ cảnh nhận**. Certificate chain hợp lệ, PoP thành công hay mTLS kết nối được **không tự bảo đảm authorization**. Trong thực tế, cần kết hợp **trusted registry/PKI, IAM, key owner/data owner approvals, KMS/HSM, authenticated distribution protocol, exact key versions, context binding, chống replay và audit**; kiểm tra lại gần lúc thực thi để tránh TOCTOU. Đồng thời, quản lý **enrollment, rotation, offboarding, cryptoperiod, DEK/KEK, envelope encryption, PSK, key agreement, backup và incident response**. Một bí mật được mã hóa hoàn hảo nhưng gửi cho **người nhận sai** vẫn là một sự cố lộ khóa.
+**Recipient verification is a mandatory step before distributing keys or granting key-usage capabilities.** A safe recipient must be verified for **identity, data permissions, public-key/certificate-to-identity binding, key usage/algorithm, revocation status, validity window, and receiving context**. A valid certificate chain, passing PoP, or established mTLS connection **does not guarantee authorization**. In practice, combine **trusted registries/PKI, IAM, key owner/data owner approvals, KMS/HSM, authenticated distribution protocols, exact key versions, context binding, anti-replay, and auditing**; revalidate close to execution to prevent TOCTOU. Simultaneously manage **enrollment, rotation, offboarding, cryptoperiods, DEKs/KEKs, envelope encryption, PSKs, key agreement, backups, and incident response**. A secret encrypted perfectly yet sent to the **wrong recipient** remains a key-exposure incident.

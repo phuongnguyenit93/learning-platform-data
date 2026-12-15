@@ -1,25 +1,25 @@
-# Empty body trong body canonicalization của HMAC request authentication
+# Empty body in body canonicalization for HMAC request authentication
 
-**Empty body** là trường hợp HTTP request có **nội dung dài đúng 0 byte** sau khi lớp HTTP đã xử lý phần đóng khung truyền tải (message framing). Với cơ chế xác thực HTTP request bằng HMAC, “không có byte body” vẫn là một dữ kiện cần được **định nghĩa, ký và xác minh**. Nếu client bỏ qua body digest còn server ngầm thay bằng một giá trị khác, hai phía sẽ tính ra canonical request khác nhau; nếu server không kiểm tra body rỗng thật sự, request có chữ ký đúng có thể được xử lý trên nội dung mà client không hề ký.
+An **empty body** is the case where an HTTP request has **content of exactly 0 bytes** after the HTTP layer has processed message framing. In HMAC HTTP request authentication, "having no body bytes" is still a fact that must be **defined, signed, and verified**. If the client omits the body digest while the server implicitly substitutes a different value, the two sides will compute different canonical requests; if the server does not verify that the body is genuinely empty, a request with a valid signature could be processed against content the client never signed.
 
-Bài **Empty body** thuộc chương **Body canonicalization**, module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module hướng dẫn thiết kế xác thực HTTP request với **shared secret** và **canonical request** chứa method, URI, signed headers hoặc body theo hợp đồng ký, đồng thời kiểm tra timestamp/nonce chống replay, quản lý key rotation, thử nghiệm proxy/gateway và tách xác thực khỏi phân quyền. Chủ đề của bài là **quy ước canonical cho body 0 byte**, không phải một giao thức HMAC chuẩn có sẵn trong Java.
+The **Empty body** lesson belongs to the **Body canonicalization** chapter of the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. The module guides the design of HTTP request authentication with a **shared secret** and a **canonical request** containing method, URI, signed headers, or body per the signing contract, while checking timestamp/nonce against replay, managing key rotation, testing proxies/gateways, and separating authentication from authorization. This lesson's topic is the **canonical convention for a 0-byte body**, not a built-in standard HMAC protocol in Java.
 
-**Nguyên tắc:** Body 0 byte **vẫn có giá trị SHA-256 xác định**; hệ thống không được tự thay nó bằng chuỗi `null`, `{}`, một dấu cách, giá trị header trống hoặc kết quả “không hash”. Chính sách ký phải bảo đảm verifier kiểm tra đúng **byte thực nhận** trước khi cho phép nghiệp vụ.
+**Principle:** A 0-byte body **still has a deterministic SHA-256 value**; the system must not replace it with the string `null`, `{}`, a space, an empty header value, or a "do not hash" result. The signing policy must ensure the verifier checks the exact **received bytes** before permitting business processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt body dài 0 byte với body JSON `null`, `{}`, `""`, chuỗi khoảng trắng và body bị mất do middleware đọc stream.
-2. Tính đúng `SHA-256(empty bytes)` và đưa digest của body rỗng vào canonical request được **HMAC-SHA256** ký.
-3. Giải thích vì sao `Content-Length: 0`, không có `Content-Length` và HTTP chunked/HTTP/2 không nhất thiết tạo các đầu vào HMAC khác nhau khi **message content** đều dài 0 byte.
-4. Định nghĩa chính sách cho trường hợp thiếu/present `Content-Type`, `Content-Encoding`, digest header và cách verifier từ chối dữ liệu nhập nhằng.
-5. Viết ví dụ Java 17 với `HttpRequest.BodyPublishers.noBody()`, `MessageDigest`, `Mac`, thời gian test cố định và nonce store mô phỏng.
-6. Thiết kế kiểm thử request qua proxy/gateway, replay, key rotation, idempotency và phân quyền.
+1. Distinguish a 0-byte body from JSON `null`, `{}`, `""`, whitespace strings, and a body lost because middleware consumed the stream.
+2. Compute `SHA-256(empty bytes)` accurately and include the empty-body digest in an **HMAC-SHA256**-signed canonical request.
+3. Explain why `Content-Length: 0`, omitting `Content-Length`, and HTTP chunked/HTTP/2 do not necessarily create different HMAC inputs when **message content** is 0 bytes.
+4. Define policy for absent/present `Content-Type`, `Content-Encoding`, digest headers, and how the verifier rejects ambiguous data.
+5. Write Java 17 examples using `HttpRequest.BodyPublishers.noBody()`, `MessageDigest`, `Mac`, a fixed test clock, and a simulated nonce store.
+6. Design tests for requests through proxies/gateways, replay, key rotation, idempotency, and authorization.
 
-## 2. Body dài 0 byte thực sự có nghĩa gì?
+## 2. What does a 0-byte body actually mean?
 
-Xét endpoint đánh dấu một tín hiệu hoạt động, không cần JSON payload:
+Consider an endpoint that records a heartbeat signal with no JSON payload needed:
 
 ~~~http
 POST /v1/heartbeats?probe=primary HTTP/1.1
@@ -28,50 +28,50 @@ Content-Length: 0
 X-Client-Id: monitor-42
 ~~~
 
-Request trên có body dài **0 byte**, nếu được HTTP parser tiếp nhận hợp lệ và không có message content theo framing. Các chuỗi sau thì **không** giống body rỗng:
+This request has a **0-byte** body if validly accepted by the HTTP parser with no message content per framing. The following payloads are **not** the same as an empty body:
 
-| Dữ liệu phía ứng dụng gửi | Byte body khi dùng UTF-8 | Số byte | Có phải empty body? |
+| Application-sent data | UTF-8 body bytes | Byte count | Is it an empty body? |
 | --- | --- | ---: | --- |
-| Không gửi nội dung | `byte[0]` | **0** | **Có**. |
-| Chuỗi text rỗng được chuyển thành byte | `"".getBytes(UTF_8)` | **0** | **Có**. |
-| Một khoảng trắng | `20` (hex) | 1 | Không. |
-| Một dấu xuống dòng LF | `0A` (hex) | 1 | Không. |
-| JSON `null` | `6E 75 6C 6C` | 4 | Không. |
-| JSON `{}` | `7B 7D` | 2 | Không. |
-| JSON `[]` | `5B 5D` | 2 | Không. |
-| JSON string rỗng `""` | `22 22` | 2 | Không. |
-| BOM UTF-8 ở đầu, không có ký tự khác | `EF BB BF` | 3 | Không. |
+| No content sent | `byte[0]` | **0** | **Yes**. |
+| Empty text string converted to bytes | `"".getBytes(UTF_8)` | **0** | **Yes**. |
+| A single space | `20` (hex) | 1 | No. |
+| A single LF newline | `0A` (hex) | 1 | No. |
+| JSON `null` | `6E 75 6C 6C` | 4 | No. |
+| JSON `{}` | `7B 7D` | 2 | No. |
+| JSON `[]` | `5B 5D` | 2 | No. |
+| Empty JSON string `""` | `22 22` | 2 | No. |
+| Leading UTF-8 BOM with no other chars | `EF BB BF` | 3 | No. |
 
-**Ý nghĩa nghiệp vụ khác dữ liệu byte:** Một controller có thể diễn giải body rỗng là “không cập nhật trường nào”, hoặc báo lỗi vì endpoint yêu cầu JSON; đó là chính sách ứng dụng. Ở lớp HMAC, câu hỏi đầu tiên đơn giản hơn: **bao nhiêu byte đã được nhận và hash chính xác những byte nào?**
+**Business meaning differs from byte data:** A controller may interpret an empty body as "update no fields," or reject it because the endpoint requires JSON; that is application policy. At the HMAC layer, the first question is simpler: **how many bytes were received and which exact bytes were hashed?**
 
-### 2.1. “Không có body” và “body rỗng” có giống nhau khi ký?
+### 2.1. Are "no body" and "empty body" the same when signing?
 
-Hợp đồng ký có thể quyết định coi **không có message content** và **message content dài 0 byte** là cùng một representation để ký. Ví dụ, sau khi HTTP stack xử lý request hợp lệ:
+The signing contract may decide to treat **absent message content** and **0-byte message content** as the same representation for signing. For example, after the HTTP stack processes a valid request:
 
 ~~~text
 No request content        -> byte[] length = 0
 Explicit zero-byte body   -> byte[] length = 0
-SHA256 của cả hai         -> cùng một digest
+SHA256 of both            -> same digest
 ~~~
 
-**Đây là một lựa chọn của hợp đồng**, không phải quy tắc rằng mọi HTTP API phải đồng nhất các trường hợp ở tầng ứng dụng. Nếu nghiệp vụ cần phân biệt **một header có xuất hiện hay không**, hoặc phân biệt body publisher “không có” với một dạng message khác, phải mô tả và ký thêm trạng thái liên quan theo cách có thể xác minh tại server.
+**This is a contract choice**, not a rule that every HTTP API must equate these cases at the application layer. If business logic needs to distinguish **whether a header is present**, or distinguish a "no body" publisher from another message form, you must describe and sign the relevant state in a way the server can verify.
 
-Ví dụ trong bài chọn **zero-byte representation**: verifier chỉ chấp nhận body dài 0 byte, bất kể HTTP/1.1 có `Content-Length: 0` hay framing hợp lệ khác khiến HTTP parser đưa ra cùng 0 byte. Hợp đồng **không ký trực tiếp Content-Length**, vì header framing có thể được HTTP stack/proxy xác định lại; điều đó **không** cho phép bỏ qua kiểm tra framing an toàn.
+This lesson's example chooses the **zero-byte representation**: the verifier only accepts a 0-byte body, regardless of whether HTTP/1.1 has `Content-Length: 0` or another valid framing that leads the HTTP parser to yield 0 bytes. The contract **does not directly sign `Content-Length`**, because framing headers may be re-determined by the HTTP stack/proxy; that does **not** permit skipping safe framing validation.
 
-### 2.2. Đừng nhầm với quy tắc body của response
+### 2.2. Do not confuse with response body rules
 
-HTTP response `204 No Content` hoặc response cho `HEAD` có quy tắc truyền nội dung riêng. Bài này bàn về **request content**, nên không suy ra rằng request method `GET` chắc chắn có body 0 byte, hay `POST` luôn phải chứa JSON. Nếu API yêu cầu một method/route không có body, cần **kiểm tra body length thực tế** tại verifier.
+HTTP `204 No Content` responses or `HEAD` responses have their own content-transmission rules. This lesson covers **request content**, so do not assume that a `GET` request always has a 0-byte body, or that `POST` must always contain JSON. If an API requires a method/route to have no body, **check the actual body length** at the verifier.
 
-## 3. SHA-256 của empty body là giá trị cố định
+## 3. SHA-256 of an empty body is a fixed value
 
-SHA-256 của **0 byte** (chuỗi đầu vào rỗng, không phải ký tự `0`, `\n` hay chữ `null`) được biết trước:
+The SHA-256 of **0 bytes** (an empty input sequence, not the digit `0`, `\n`, or the word `null`) is known in advance:
 
 ~~~text
 SHA256(empty byte array), hexadecimal lowercase:
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Digest có **32 byte = 256 bit**, biểu diễn hex thành **64 ký tự**. Đây là **test vector công khai**, hoàn toàn không chứa secret.
+The digest is **32 bytes = 256 bits**, represented in hex as **64 characters**. This is a **public test vector** containing no secret whatsoever.
 
 Java:
 
@@ -88,41 +88,41 @@ assert emptyDigest.equals(
 );
 ~~~
 
-**Không nhầm body hash với chữ ký HMAC:**
+**Do not confuse the body hash with the HMAC signature:**
 
 ~~~text
-bodyDigest = SHA256(bodyBytes)                      // Ai cũng tính được
+bodyDigest = SHA256(bodyBytes)                      // Anyone can compute this
 canonical  = Version + Method + URI + Headers
              + x-content-sha256:bodyDigest
 tag        = HMAC_SHA256(sharedSecret, UTF8(canonical))
 ~~~
 
-Nếu client chỉ gửi:
+If the client only sends:
 
 ~~~http
 X-Content-SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-thì đó **không phải bằng chứng xác thực**. Kẻ tấn công có thể tính SHA-256 của bất kỳ body nào và tự sửa header. Header digest chỉ được HMAC **bảo vệ khi có mặt trong canonical request** và verifier tính lại từ body bytes thực nhận.
+that is **not authentication proof**. An attacker can compute SHA-256 of any body and forge the header. The digest header is only HMAC-**protected when it is present in the canonical request** and the verifier recomputes it from the actually received body bytes.
 
-### 3.1. Vì sao không bỏ dòng body hash khi body rỗng?
+### 3.1. Why not omit the body hash line when the body is empty?
 
-Một thiết kế dễ sai:
+An error-prone design:
 
 ~~~text
 if (body.length > 0):
     canonical += "x-content-sha256:" + SHA256(body)
 else:
-    // Bỏ qua body hash
+    // Skip body hash
 ~~~
 
-Khi hai phía không cùng phân loại “body có mặt” và “body không có mặt”, canonical sẽ khác. Cách này còn tạo hai kiểu hợp đồng mơ hồ mà đối thủ có thể khai thác qua header, parser hoặc gateway.
+When the two sides disagree on classifying "body present" versus "body absent," canonical strings diverge. This also creates two ambiguous contract forms that an adversary can exploit across headers, parsers, or gateways.
 
-**Khuyến nghị cho hợp đồng mẫu:** luôn đưa dòng `x-content-sha256:<digest>` vào canonical. Với body 0 byte, digest là giá trị cố định nêu trên. Đồng thời **kiểm tra chính xác body length = 0** nếu endpoint chỉ nhận empty body. Không được suy ra body rỗng chỉ vì header digest công bố hash rỗng.
+**Recommendation for the sample contract:** always include the `x-content-sha256:<digest>` line in the canonical string. For a 0-byte body, the digest is the fixed value shown above. Also **verify exact body length = 0** if the endpoint only accepts empty bodies. Never infer that a body is empty solely because a digest header declares the empty hash.
 
-## 4. Content-Length, Transfer-Encoding và HTTP/2 không phải body
+## 4. Content-Length, Transfer-Encoding, and HTTP/2 are not the body
 
-Một message body rỗng có thể được biểu diễn qua các cách đóng khung truyền tải:
+An empty message body can be expressed through different transport framings:
 
 ~~~http
 POST /v1/heartbeats?probe=primary HTTP/1.1
@@ -130,7 +130,7 @@ Host: api.example.test
 Content-Length: 0
 ~~~
 
-Hoặc, trong một kết nối mà quy tắc framing cho phép, body được truyền bằng **chunked transfer coding** với chunk kết thúc ngay:
+Or, on a connection where framing rules allow it, the body is sent via **chunked transfer coding** with an immediate terminating chunk:
 
 ~~~http
 POST /v1/heartbeats?probe=primary HTTP/1.1
@@ -141,28 +141,28 @@ Transfer-Encoding: chunked
 
 ~~~
 
-Các byte `0`, `CRLF` của **chunk framing** không phải byte ứng dụng phải đưa vào SHA-256(body), nếu hợp đồng ký trên **message content sau khi loại bỏ transfer framing**. Trên HTTP/2, việc không có DATA bytes và sử dụng END_STREAM cũng có thể cho message content dài 0 byte; số frame truyền tải không phải đầu vào HMAC.
+The `0` and `CRLF` bytes of **chunk framing** are not application bytes to feed into `SHA-256(body)` when the contract signs **message content after stripping transfer framing**. On HTTP/2, sending no DATA bytes and using `END_STREAM` can likewise yield 0 bytes of message content; transport frame counts are not HMAC input.
 
-| Tình huống | Body bytes sau HTTP parser hợp lệ | HMAC canonical theo hợp đồng mẫu |
+| Scenario | Body bytes after a valid HTTP parser | HMAC canonical under sample contract |
 | --- | --- | --- |
-| `Content-Length: 0` | 0 byte | SHA-256(empty) cố định. |
-| Không có `Content-Length`, request framing xác định không có content | 0 byte | SHA-256(empty) cố định. |
-| HTTP/1.1 chunked kết thúc ngay | 0 byte | SHA-256(empty) cố định. |
-| HTTP/2 kết thúc stream, không có DATA content | 0 byte | SHA-256(empty) cố định. |
-| `Content-Length: 2` và body là `{}` | 2 byte | **Từ chối** theo policy empty body. |
-| Proxy tự thêm byte whitespace vào content | Ít nhất 1 byte | **Từ chối**, không tự trim trước hash. |
+| `Content-Length: 0` | 0 bytes | Fixed SHA-256(empty). |
+| No `Content-Length`, request framing indicates no content | 0 bytes | Fixed SHA-256(empty). |
+| HTTP/1.1 chunked ending immediately | 0 bytes | Fixed SHA-256(empty). |
+| HTTP/2 stream ends with no DATA content | 0 bytes | Fixed SHA-256(empty). |
+| `Content-Length: 2` and body is `{}` | 2 bytes | **Reject** under empty-body policy. |
+| Proxy injects whitespace bytes into content | At least 1 byte | **Reject**, do not auto-trim before hashing. |
 
-**Lưu ý bảo mật lớn:** `Content-Length`, `Transfer-Encoding` và một số tình huống không thống nhất parser có thể tạo lỗi **HTTP request smuggling**. Không được cố tính HMAC để “chữa” request có framing mâu thuẫn, ví dụ đầu vào HTTP/1.1 bị parser cho là có cả hai cách xác định body không nhất quán. **Ingress phải reject framing mơ hồ, header trùng nhạy cảm và dữ liệu thừa** theo chính sách HTTP stack, trước khi đẩy request cho verifier hay backend.
+**Major security note:** `Content-Length`, `Transfer-Encoding`, and parser disagreements can cause **HTTP request smuggling**. Never try to compute HMAC to "fix" requests with conflicting framing—for example, HTTP/1.1 input parsed as having two inconsistent body-length indicators. **Ingress must reject ambiguous framing, sensitive duplicate headers, and trailing garbage** per HTTP stack policy before passing the request to the verifier or backend.
 
-### 4.1. Content-Encoding lại là chuyện khác
+### 4.1. Content-Encoding is a different matter
 
-**Content-Encoding: gzip** nói đến representation của content, **khác** với `Transfer-Encoding: chunked`. Một biểu diễn gzip của nội dung logic rỗng có thể vẫn có **nhiều byte nén**. Nếu client băm byte gzip còn verifier giải nén rồi băm 0 byte, tag sẽ khác.
+**`Content-Encoding: gzip`** refers to the representation of the content, **distinct** from `Transfer-Encoding: chunked`. A gzip representation of logically empty content can still contain **several compressed bytes**. If the client hashes gzip bytes while the verifier decompresses and hashes 0 bytes, the tags will differ.
 
-Hợp đồng mẫu **không hỗ trợ content coding**: `Content-Encoding` phải **vắng mặt**, không được gửi `gzip` hoặc một giá trị khác. Verifier kiểm tra vắng mặt trước khi xác nhận empty body. Nếu ứng dụng khác cần gzip, nó phải định nghĩa có ký **encoded bytes** hay **decoded bytes**, vị trí giải nén, giới hạn tài nguyên và cách bảo vệ header quyết định representation.
+The sample contract **does not support content coding**: `Content-Encoding` must be **absent**, never `gzip` or another value. The verifier checks absence before confirming an empty body. If another application needs gzip, it must define whether to sign **encoded bytes** or **decoded bytes**, where decompression happens, resource limits, and how to protect headers governing representation.
 
-## 5. Content-Type: vắng mặt hay có giá trị?
+## 5. Content-Type: absent or present?
 
-`Content-Type` diễn tả loại representation nếu content được gửi, nhưng HTTP không bắt buộc mọi request có empty body phải kèm một header nhất định. Những yêu cầu sau có thể được ứng dụng diễn giải khác nhau:
+`Content-Type` describes the representation type when content is sent, yet HTTP does not require every request with an empty body to carry a specific header. These requests may be interpreted differently by an application:
 
 ~~~http
 POST /v1/heartbeats?probe=primary HTTP/1.1
@@ -175,44 +175,44 @@ Content-Length: 0
 Content-Type: application/json
 ~~~
 
-Ở cả hai request, body vẫn có thể là 0 byte. **Có/không có Content-Type là metadata**, không làm xuất hiện byte body.
+In both requests, the body can still be 0 bytes. **Presence/absence of `Content-Type` is metadata**, not a source of body bytes.
 
-Trong bài chọn chính sách **rất chặt cho endpoint heartbeat**:
+This lesson chooses a **very strict policy for the heartbeat endpoint**:
 
-- Body phải **dài đúng 0 byte**.
-- `Content-Type` phải **vắng mặt**; nếu client gửi `Content-Type: application/json` cũng bị từ chối, dù body rỗng.
-- `Content-Encoding` phải **vắng mặt**.
-- Dòng canonical chứa các marker nội bộ **`body-state:empty`**, **`content-type:absent`** và **`content-encoding:absent`**. Những dòng này là **giá trị được hợp đồng xác định**, không phải header mà client được tự khai báo.
-- Header `X-Content-SHA256` **bắt buộc** chứa đúng SHA-256 của 0 byte; verifier xác minh header này và body thực nhận.
+- The body must be **exactly 0 bytes long**.
+- `Content-Type` must be **absent**; if the client sends `Content-Type: application/json`, it is rejected even when the body is empty.
+- `Content-Encoding` must be **absent**.
+- Canonical lines contain internal markers **`body-state:empty`**, **`content-type:absent`**, and **`content-encoding:absent`**. These lines are **contract-determined values**, not headers the client may self-declare.
+- The `X-Content-SHA256` header **must** contain the exact SHA-256 of 0 bytes; the verifier checks both this header and the actually received body.
 
-Đây là **một lựa chọn thiết kế của bài học**, **không phải quy tắc chung** yêu cầu API nào có body rỗng cũng phải bỏ `Content-Type`. Nếu API cần chấp nhận `Content-Type: application/json` khi body 0 byte, hãy ghi rõ lựa chọn đó trong contract, kiểm tra chính xác giá trị trên server và đưa trạng thái/value tương ứng vào canonical.
+This is **a lesson design choice**, **not a universal rule** requiring all APIs with empty bodies to omit `Content-Type`. If an API must accept `Content-Type: application/json` with a 0-byte body, document that choice in the contract, enforce the exact value on the server, and include the corresponding state/value in the canonical string.
 
-### 5.1. Không ký “absent” rồi bỏ qua kiểm tra hiện diện
+### 5.1. Do not sign "absent" and then skip checking presence
 
-Một lỗi thiết kế nguy hiểm:
+A dangerous design flaw:
 
 ~~~text
-canonical có "content-type:absent"
-server KHÔNG kiểm tra request có Content-Type thật hay không
-backend vẫn dùng Content-Type nếu client gửi tới
+canonical contains "content-type:absent"
+server DOES NOT check whether the request actually has Content-Type
+backend still uses Content-Type if the client sends one
 ~~~
 
-Khi đó kẻ tấn công có thể thêm header ảnh hưởng cách backend parse mà HMAC vẫn hợp lệ, vì marker `absent` không phản ánh request thật. Do đó mọi marker “vắng mặt” chỉ an toàn khi verifier **kiểm tra thuộc tính vắng mặt ở trust boundary** và router/backend không được ghi đè chính sách sau xác thực.
+An attacker could then add a header affecting backend parsing while the HMAC remains valid, because the `absent` marker fails to reflect the actual request. Therefore, any "absent" marker is only safe when the verifier **enforces absence at the trust boundary** and routers/backends cannot override policy after authentication.
 
-## 6. Hợp đồng canonical request: HMAC-EMPTY-BODY-V1
+## 6. Canonical request contract: HMAC-EMPTY-BODY-V1
 
-Để có một bài toán rõ ràng, định nghĩa endpoint:
+To make the problem concrete, define the endpoint:
 
 ~~~text
 Method          = POST
 Raw target      = /v1/heartbeats?probe=primary
 Audience        = monitoring-api
-Body            = đúng 0 byte
-Content-Type    = vắng mặt
-Content-Encoding= vắng mặt
+Body            = exactly 0 bytes
+Content-Type    = absent
+Content-Encoding= absent
 ~~~
 
-Client gửi các header ứng dụng:
+The client sends application headers:
 
 ~~~http
 POST /v1/heartbeats?probe=primary HTTP/1.1
@@ -226,9 +226,9 @@ X-Signature: <base64-hmac-sha256-full-tag>
 Content-Length: 0
 ~~~
 
-Các giá trị `<...>` là placeholder dùng để mô tả format. `X-Signature` và `Content-Length` **không nằm trong canonical**; chữ ký không thể tự ký chính nó, còn `Content-Length` là framing được xử lý riêng tại ingress.
+Values in `<...>` are placeholders illustrating the format. `X-Signature` and `Content-Length` **are not in the canonical string**; a signature cannot sign itself, while `Content-Length` is framing handled separately at ingress.
 
-Canonical string chính xác cho hợp đồng mẫu:
+Exact canonical string for the sample contract:
 
 ~~~text
 HMAC-EMPTY-BODY-V1
@@ -245,30 +245,30 @@ x-nonce:<32-lowercase-hex>
 x-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-**Quy tắc byte**:
+**Byte rules**:
 
-1. Nối các dòng theo **đúng thứ tự** trên bằng **LF (byte 0A)**, không có LF ở cuối; mã hóa UTF-8.
-2. Method bắt buộc là **`POST` viết hoa** và raw target phải khớp route và query thực thi.
-3. Audience `monitoring-api` lấy từ cấu hình dịch vụ đáng tin; không tin `X-Forwarded-Host` do client/proxy ngoài tự khai.
-4. Ba dòng `body-state:empty`, `content-encoding:absent`, `content-type:absent` là **policy assertions**, và verifier kiểm tra **đúng** body rỗng/vắng header.
-5. `x-client-id` và `x-key-id` là giá trị header đã kiểm tra; server chọn đúng secret theo client/key ID, trạng thái hiệu lực và audience.
-6. `x-timestamp` là epoch seconds ASCII thập phân chính tắc; `x-nonce` là 16 byte ngẫu nhiên mã hóa 32 hex chữ thường. Server kiểm tra timestamp trong cửa sổ và claim nonce nguyên tử sau HMAC.
-7. `x-content-sha256` có đúng **64 ký tự hex chữ thường** từ SHA-256 của body bytes thực nhận, kể cả khi body có 0 byte.
-8. Ký toàn bộ canonical bằng **HMAC-SHA256** với secret đủ entropy; tag đầy đủ **32 byte**, truyền bằng Base64 chuẩn có padding (thường 44 ký tự).
+1. Join lines in the **exact order** above using **LF (byte `0A`)**, with no trailing LF; encode as UTF-8.
+2. Method must be **uppercase `POST`** and raw target must match the executed route and query.
+3. Audience `monitoring-api` comes from trusted service configuration; do not trust external client/proxy-declared `X-Forwarded-Host`.
+4. The three lines `body-state:empty`, `content-encoding:absent`, `content-type:absent` are **policy assertions**, and the verifier checks that the body is **genuinely** empty and the headers are absent.
+5. `x-client-id` and `x-key-id` are validated header values; the server selects the matching secret by client/key ID, validity status, and audience.
+6. `x-timestamp` is canonical decimal ASCII epoch seconds; `x-nonce` is 16 random bytes encoded as 32 lowercase hex characters. The server checks the timestamp window and claims the nonce atomically after HMAC.
+7. `x-content-sha256` is **64 lowercase hex characters** from SHA-256 of the actually received body bytes, even when the body is 0 bytes.
+8. Sign the entire canonical string with **HMAC-SHA256** using a high-entropy secret; the full tag is **32 bytes**, transmitted in standard padded Base64 (typically 44 characters).
 
-**Không** cho phép client tự chọn bỏ dòng body hash, tự đổi `body-state`, thay version hoặc khai thuật toán yếu khi HMAC thất bại. Với hợp đồng khác, phải dùng version/policy khác có test vectors rõ ràng.
+**Do not** allow the client to optionally omit the body hash line, alter `body-state`, change version, or declare a weaker algorithm when HMAC fails. For a different contract, use a distinct version/policy with explicit test vectors.
 
-### 6.1. Tại sao ký thêm `body-state:empty` khi đã có digest?
+### 6.1. Why sign `body-state:empty` when the digest is already included?
 
-Về mặt mật mã, SHA-256(empty) đã ràng buộc byte content là rỗng theo giả định về hàm băm; marker `body-state:empty` là **domain/policy marker** giúp mô tả ngữ nghĩa endpoint rõ ràng, không tăng “số bit an toàn” của HMAC. Lợi ích thực tế là tránh dùng lại cùng một canonical template cho endpoint cho phép body có nội dung nếu quy tắc body khác nhau.
+Cryptographically, `SHA-256(empty)` already binds the content bytes to empty under hash assumptions; the `body-state:empty` marker is a **domain/policy marker** making endpoint semantics explicit rather than adding "security bits" to HMAC. Its practical benefit is preventing reuse of the same canonical template for endpoints that allow non-empty bodies with different body rules.
 
-Nhưng marker **không thay được** kiểm tra request body length thực tế. Một verifier luôn ký giá trị literal `empty` mà vẫn cho backend đọc body tùy ý là **sai thiết kế**.
+However, the marker **cannot replace** checking the actual request body length. A verifier that always signs literal `empty` while letting the backend read arbitrary bodies is **a broken design**.
 
-## 7. Java 17: ký và xác minh POST không có body
+## 7. Java 17: signing and verifying POST without a body
 
-Đoạn Java sau là **chương trình test tự chứa**. Client và verifier trong cùng một tiến trình dùng secret 32 byte được sinh bằng `SecureRandom` **chỉ cho mục đích minh họa**; trong hệ thống thật, secret phải được cấp an toàn qua secret manager cho cả hai bên. Chương trình tạo `HttpRequest` bằng `BodyPublishers.noBody()` nhưng **không gửi request ra mạng**.
+The following Java snippet is a **self-contained test program**. Client and verifier in the same process share a 32-byte secret generated via `SecureRandom` **for illustration only**; in real systems, the secret must be provisioned securely via a secret manager to both parties. The program builds an `HttpRequest` with `BodyPublishers.noBody()` but **does not send a network request**.
 
-Ví dụ chủ động kiểm tra: empty digest chuẩn, chữ ký hợp lệ, body bị thêm `{}`, Content-Type xuất hiện không đúng policy, URI thay đổi, replay, timestamp quá cũ và quá xa tương lai.
+The example proactively tests: standard empty digest, valid signature, body with `{}` added, `Content-Type` present against policy, modified URI, replay, stale timestamp, and too-far-future timestamp.
 
 ~~~java
 import java.net.URI;
@@ -307,7 +307,7 @@ public final class EmptyBodyHmacExample {
         boolean contentEncodingPresent, byte[] receivedBody
     ) {}
 
-    // Chỉ minh họa một JVM: không có TTL, không chia sẻ qua replica.
+    // Single-JVM illustration only: no TTL, not shared across replicas.
     static final class DemoNonceStore {
         private final Set<String> used =
             ConcurrentHashMap.newKeySet();
@@ -340,7 +340,7 @@ public final class EmptyBodyHmacExample {
             !timestamp.matches("[1-9][0-9]{0,18}") ||
             nonce == null || !nonce.matches("[0-9a-f]{32}") ||
             !EMPTY_SHA256.equals(bodyDigest)) {
-            throw new IllegalArgumentException("Sai canonical policy");
+            throw new IllegalArgumentException("Invalid canonical policy");
         }
         return String.join("\n",
             "HMAC-EMPTY-BODY-V1",
@@ -382,7 +382,7 @@ public final class EmptyBodyHmacExample {
         );
     }
 
-    // Demo verifier: production phải đọc các field từ HTTP parser đáng tin.
+    // Demo verifier: production must read fields from a trusted HTTP parser.
     static boolean verify(SignedRequest req, byte[] secret,
             Clock serverClock, DemoNonceStore nonces)
             throws GeneralSecurityException {
@@ -393,7 +393,7 @@ public final class EmptyBodyHmacExample {
             return false;
         }
 
-        // Dùng body bytes thực nhận, KHÔNG mặc định hash rỗng vô điều kiện.
+        // Use actually received body bytes; DO NOT unconditionally default to empty hash.
         String actualDigest = sha256Hex(req.receivedBody());
         if (!actualDigest.equals(req.bodyDigest())) {
             return false;
@@ -438,12 +438,12 @@ public final class EmptyBodyHmacExample {
             return false;
         }
 
-        // Nonce chỉ được claim SAU khi HMAC hợp lệ.
+        // Claim nonce ONLY AFTER HMAC is valid.
         return nonces.claim(req.clientId(), req.nonce());
     }
 
     public static void main(String[] args) throws Exception {
-        byte[] secret = new byte[32]; // Secret test, không dùng production.
+        byte[] secret = new byte[32]; // Test secret, do not use in production.
         RANDOM.nextBytes(secret);
         Clock fixed = Clock.fixed(
             Instant.parse("2026-11-28T02:00:00Z"), ZoneOffset.UTC
@@ -451,7 +451,7 @@ public final class EmptyBodyHmacExample {
         SignedRequest request = sign(secret, fixed);
 
         if (!EMPTY_SHA256.equals(sha256Hex(new byte[0]))) {
-            throw new AssertionError("SHA-256 empty test vector sai");
+            throw new AssertionError("SHA-256 empty test vector mismatch");
         }
 
         HttpRequest httpRequest = HttpRequest.newBuilder(
@@ -463,16 +463,16 @@ public final class EmptyBodyHmacExample {
             .header("X-Content-SHA256", request.bodyDigest())
             .header("X-Signature", request.signature())
             .POST(HttpRequest.BodyPublishers.noBody())
-            .build(); // Ví dụ không gửi HTTP request.
+            .build(); // Example does not send the HTTP request.
         if (!METHOD.equals(httpRequest.method())) {
-            throw new AssertionError("Method trên client không khớp");
+            throw new AssertionError("Client method mismatch");
         }
 
         if (!verify(request, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Empty body hợp lệ phải verify được");
+            throw new AssertionError("Valid empty body must verify");
         }
 
-        // Một JSON object 2 byte KHÔNG phải body rỗng.
+        // A 2-byte JSON object is NOT an empty body.
         SignedRequest changedBody = new SignedRequest(
             request.method(), request.rawTarget(),
             request.clientId(), request.keyId(), request.timestamp(),
@@ -480,7 +480,7 @@ public final class EmptyBodyHmacExample {
             false, false, "{}".getBytes(StandardCharsets.UTF_8)
         );
         if (verify(changedBody, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Body {} phải bị từ chối");
+            throw new AssertionError("Body {} must be rejected");
         }
 
         SignedRequest withContentType = new SignedRequest(
@@ -490,7 +490,7 @@ public final class EmptyBodyHmacExample {
             true, false, new byte[0]
         );
         if (verify(withContentType, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Content-Type xuất hiện phải bị reject");
+            throw new AssertionError("Present Content-Type must be rejected");
         }
 
         SignedRequest changedTarget = new SignedRequest(
@@ -500,24 +500,24 @@ public final class EmptyBodyHmacExample {
             false, false, new byte[0]
         );
         if (verify(changedTarget, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Thay URI phải bị từ chối");
+            throw new AssertionError("Changed URI must be rejected");
         }
 
         DemoNonceStore replayStore = new DemoNonceStore();
         if (!verify(request, secret, fixed, replayStore) ||
             verify(request, secret, fixed, replayStore)) {
-            throw new AssertionError("Replay nonce phải bị từ chối");
+            throw new AssertionError("Replay nonce must be rejected");
         }
 
         Clock late = Clock.offset(fixed, Duration.ofSeconds(301));
         if (verify(request, secret, late, new DemoNonceStore())) {
-            throw new AssertionError("Timestamp quá cũ phải bị từ chối");
+            throw new AssertionError("Stale timestamp must be rejected");
         }
         SignedRequest future = sign(
             secret, Clock.offset(fixed, Duration.ofSeconds(61))
         );
         if (verify(future, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Timestamp quá xa tương lai phải bị từ chối");
+            throw new AssertionError("Too-far-future timestamp must be rejected");
         }
 
         System.out.println("PASS: empty body, HMAC, URI, replay, freshness");
@@ -525,28 +525,28 @@ public final class EmptyBodyHmacExample {
 }
 ~~~
 
-### 7.1. Phân tích ví dụ
+### 7.1. Analyzing the example
 
-- `BodyPublishers.noBody()` biểu đạt request body rỗng của Java HTTP client; `BodyPublishers.ofByteArray(new byte[0])` cũng cung cấp **0 byte content**. Không dựa vào việc builder có gửi/không gửi `Content-Length: 0` để xác định digest.
-- `sha256Hex(new byte[0])` được kiểm tra bằng test vector SHA-256 công khai; **không** dùng `SHA256(UTF8("null"))` hoặc `SHA256(UTF8("{}"))` thay thế.
-- `canonical` luôn có dòng `x-content-sha256` và marker `body-state:empty`, trong khi `verify` **kiểm tra body thực nhận có length = 0**, cả `Content-Type` lẫn `Content-Encoding` vắng mặt.
-- `MessageDigest.isEqual` dùng so sánh tag HMAC dạng byte; Base64 được decode và kiểm tra đúng **32 byte** theo policy full HMAC-SHA256.
-- `Clock.fixed` chỉ để test; production cần đồng hồ server được đồng bộ. `DemoNonceStore` chỉ chống nonce trùng trong **một JVM**, không có TTL và không chia sẻ giữa replica.
-- `CLIENT_ID`, `KEY_ID` và secret được cố định/sinh nội bộ để làm rõ luồng. Production tra secret từ key manager theo identity/key ID, kiểm tra key active/revoked và audience, không dùng chung một key bí mật cho mọi client.
+- `BodyPublishers.noBody()` expresses an empty request body in the Java HTTP client; `BodyPublishers.ofByteArray(new byte[0])` likewise provides **0 bytes of content**. Do not rely on whether the builder sends `Content-Length: 0` to determine the digest.
+- `sha256Hex(new byte[0])` is checked against the public SHA-256 test vector; **never** substitute `SHA256(UTF8("null"))` or `SHA256(UTF8("{}"))`.
+- `canonical` always includes `x-content-sha256` and `body-state:empty`, while `verify` **checks that received body length = 0** and both `Content-Type` and `Content-Encoding` are absent.
+- `MessageDigest.isEqual` compares HMAC tags bytewise; Base64 is decoded and checked for exactly **32 bytes** per the full HMAC-SHA256 policy.
+- `Clock.fixed` is for testing only; production needs synchronized server clocks. `DemoNonceStore` only prevents duplicate nonces within **one JVM**, without TTL or cross-replica sharing.
+- `CLIENT_ID`, `KEY_ID`, and the secret are fixed/generated internally to clarify the flow. Production looks up the secret from a key manager by identity/key ID, checks active/revoked status and audience, and never shares one secret key across all clients.
 
-### 7.2. Những việc còn thiếu ở production
+### 7.2. What is still missing for production
 
-Hàm `verify` nhận một record test, **không phải HTTP request parser**. Trên server thật cần bảo đảm:
+`verify` takes a test record, **not an HTTP request parser**. On a real server, ensure:
 
-1. Header, method và raw URI đến từ HTTP parser tại **trust boundary đáng tin**, không từ record do client tự dựng.
-2. Từ chối **header trùng/mơ hồ** (đặc biệt `Content-Type`, `Content-Encoding`, `X-Content-SHA256`, `X-Timestamp`, `X-Nonce`, `X-Signature`) trước khi các hop gộp thành giá trị khác nhau.
-3. Reject framing đáng ngờ (`Content-Length`/`Transfer-Encoding` xung đột, body thừa, request smuggling), áp dụng giới hạn thời gian và kích thước.
-4. Trích xuất **body bytes thực nhận** trước khi parser nghiệp vụ hoặc middleware tự diễn giải/biến đổi; kiểm tra có đúng **0 byte** không.
-5. Chọn đúng key theo `clientId + keyId`, kiểm tra trạng thái hiệu lực, audience và policy của method/route.
-6. Claim nonce nguyên tử sau HMAC trên storage **dùng chung** và có TTL đến hết cửa sổ timestamp.
-7. Thực thi **authorization** và idempotency của nghiệp vụ trước khi tạo side effect.
+1. Headers, method, and raw URI come from an HTTP parser at a **trusted boundary**, not a client-assembled record.
+2. Reject **duplicate/ambiguous headers** (especially `Content-Type`, `Content-Encoding`, `X-Content-SHA256`, `X-Timestamp`, `X-Nonce`, `X-Signature`) before hops merge them into different values.
+3. Reject suspicious framing (`Content-Length`/`Transfer-Encoding` conflicts, extra trailing bodies, request smuggling), applying time and size limits.
+4. Extract **actually received body bytes** before business parsers or middleware interpret/transform them; verify there are **exactly 0 bytes**.
+5. Select the exact key by `clientId + keyId`, checking validity state, audience, and method/route policy.
+6. Atomically claim the nonce after HMAC in **shared** storage with TTL covering the timestamp window.
+7. Enforce business **authorization** and idempotency before causing side effects.
 
-## 8. Những lỗi empty body thường gặp qua proxy/gateway
+## 8. Common empty-body pitfalls through proxies/gateways
 
 ~~~mermaid
 sequenceDiagram
@@ -556,121 +556,121 @@ sequenceDiagram
     participant V as HMAC verifier
     participant B as Backend
     C->>P: POST + empty content + digest + HMAC
-    P->>G: Forward, có thể đổi framing/header
-    G->>V: Message content 0 byte + signed fields
-    V->>V: Kiểm tra body length, digest, HMAC, nonce
-    alt Hợp lệ
-        V->>B: Request/identity đã xác minh
+    P->>G: Forward, may alter framing/headers
+    G->>V: 0-byte message content + signed fields
+    V->>V: Check body length, digest, HMAC, nonce
+    alt Valid
+        V->>B: Verified request/identity
         B->>B: Authorization + idempotency
-    else Body khác 0 hoặc policy sai
-        V-->>C: Từ chối request
+    else Non-zero body or policy violation
+        V-->>C: Reject request
     end
 ~~~
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Handling |
 | --- | --- | --- |
-| Gateway thêm `Content-Length: 0` | Framing thay đổi nhưng body vẫn 0 byte | Theo contract bài, không làm đổi body digest; kiểm tra framing hợp lệ. |
-| HTTP/1.1 chunked rỗng chuyển sang HTTP/2 END_STREAM | Representation ở wire khác | Hash message content 0 byte sau framing, không hash chunk marker. |
-| Proxy thêm `Content-Type: application/json` | Policy metadata vắng mặt không còn đúng | Reject, không âm thầm coi tương đương. |
-| Proxy chuyển `Content-Encoding` thành gzip | Encoded content có thể không rỗng | Reject theo contract không hỗ trợ content coding. |
-| Middleware sinh body `{}` cho request trống | Backend xử lý byte khác với byte client ký | Verify trên byte nhận trước biến đổi; reject hoặc dùng hợp đồng riêng cho phép transform. |
-| Filter đọc hết body stream trước verifier | Verifier đọc 0 byte dù client đã gửi content | Đặt verifier trước parser hoặc dùng buffering/stream digest đáng tin; không mặc định EOF nghĩa là client gửi rỗng. |
-| Proxy/ingress hiểu `Content-Length` và `Transfer-Encoding` khác nhau | Request smuggling, backend có thể đọc thêm byte ngoài vùng verify | Reject framing mâu thuẫn tại ingress, không chấp nhận dựa trên HMAC đơn lẻ. |
-| Proxy đổi raw URI/query nhưng body vẫn rỗng | Có thể gọi tài nguyên/thao tác khác | Method và raw URI/query phải được ký, verify tại trust boundary. |
-| Gateway dùng `X-Verified: true` từ client | Có thể bypass verifier | Xóa header không đáng tin; bảo vệ hop gateway→backend và chặn đường bypass. |
-| Kẻ tấn công phát lại nguyên request | Empty digest và HMAC đều vẫn đúng | Timestamp/nonce store nguyên tử; idempotency nếu có side effect. |
+| Gateway adds `Content-Length: 0` | Framing changes, yet body remains 0 bytes | Under this contract, does not change body digest; verify valid framing. |
+| Empty HTTP/1.1 chunked converted to HTTP/2 `END_STREAM` | Wire representation differs | Hash 0-byte message content after framing, not chunk markers. |
+| Proxy adds `Content-Type: application/json` | Absent-metadata policy no longer holds | Reject; do not silently treat as equivalent. |
+| Proxy changes `Content-Encoding` to gzip | Encoded content may be non-empty | Reject under the contract that disallows content coding. |
+| Middleware generates `{}` body for empty requests | Backend processes bytes different from what client signed | Verify on received bytes before transformation; reject or use a dedicated contract allowing transforms. |
+| Filter consumes entire body stream before verifier | Verifier reads 0 bytes even though client sent content | Place verifier before parsers or use trusted buffering/stream digest; never assume EOF means client sent empty. |
+| Proxy/ingress parse `Content-Length` and `Transfer-Encoding` differently | Request smuggling; backend may read extra bytes outside verified region | Reject conflicting framing at ingress; do not accept based on HMAC alone. |
+| Proxy alters raw URI/query while body remains empty | Could invoke a different resource/operation | Method and raw URI/query must be signed and verified at the trust boundary. |
+| Gateway trusts client-sent `X-Verified: true` | Allows bypassing verifier | Strip untrusted headers; secure the gateway→backend hop and block bypass paths. |
+| Attacker replays exact request | Empty digest and HMAC both remain valid | Atomic timestamp/nonce store; idempotency if there are side effects. |
 
-**Một lỗi tinh vi:** Nếu verifier nhận `byte[0]` do một filter trước đó đã tiêu thụ body gốc, kết quả SHA-256(empty) **vẫn đúng** nhưng không phản ánh những byte backend có thể xử lý. Do đó trust boundary phải bảo đảm verifier và handler dùng **cùng message content representation**, hoặc một đối tượng body đã được xác minh không thể bị tráo.
+**A subtle bug:** If the verifier receives `byte[0]` because an earlier filter already consumed the original body, `SHA-256(empty)` **still matches**, yet it does not reflect the bytes the backend might process. Therefore, the trust boundary must ensure verifier and handler use the **same message content representation**, or a verified body object that cannot be swapped.
 
-## 9. Replay, key rotation và quyền hạn với request không có body
+## 9. Replay, key rotation, and authorization for bodyless requests
 
-### 9.1. Không có body không có nghĩa request vô hại
+### 9.1. No body does not mean a harmless request
 
-Endpoint không có body vẫn có thể tạo side effect: gửi lệnh khởi động, chốt giao dịch, đổi trạng thái hoặc kích hoạt một workflow chỉ qua method + URI. Ví dụ:
+An endpoint without a body can still cause side effects: sending a start command, settling a transaction, changing state, or triggering a workflow via method + URI alone. For example:
 
 ~~~http
 POST /v1/jobs/42/execute HTTP/1.1
 Content-Length: 0
 ~~~
 
-Body 0 byte không biến `POST` thành hành động chỉ đọc. Vì vậy phải ký **method, URI/query, identity, timestamp, nonce** và kiểm tra quyền theo tài nguyên/job; không chỉ ký hash rỗng vốn giống nhau cho mọi request.
+A 0-byte body does not turn `POST` into a read-only action. Therefore, sign **method, URI/query, identity, timestamp, and nonce**, and enforce authorization per resource/job; do not rely solely on signing an empty hash that is identical across requests.
 
-### 9.2. Timestamp + nonce chống replay
+### 9.2. Timestamp + nonce replay protection
 
-Một canonical với empty body vẫn có giá trị HMAC khác nhau khi `x-timestamp` hoặc `x-nonce` thay đổi. Server dùng timestamp được ký để kiểm tra freshness, ví dụ tối đa 300 giây quá khứ và 60 giây tương lai theo **policy ứng dụng**, rồi **sau khi HMAC hợp lệ** claim nonce nguyên tử trong store chia sẻ.
+A canonical string with an empty body still yields distinct HMAC values when `x-timestamp` or `x-nonce` changes. The server uses the signed timestamp to verify freshness—e.g., at most 300 seconds in the past and 60 seconds in the future per **application policy**—and then, **after HMAC is valid**, atomically claims the nonce in a shared store.
 
-TTL của nonce cần bao phủ **toàn bộ thời gian một timestamp còn được phép**. Với ví dụ `pastWindow = 300s` và `futureWindow = 60s`, một timestamp ở tương lai 60 giây có thể còn được chấp nhận **khoảng 360 giây** tính từ lần đến đầu tiên; TTL cố định 60 giây là quá ngắn. Có thể lưu nonce đến ít nhất `signedTimestamp + pastWindow + safetyMargin` theo chính sách đồng hồ/storage.
+Nonce TTL must cover the **entire duration a timestamp remains valid**. With `pastWindow = 300s` and `futureWindow = 60s`, a timestamp 60 seconds in the future can remain acceptable for **around 360 seconds** from earliest arrival; a fixed 60-second TTL is too short. Retain the nonce at least until `signedTimestamp + pastWindow + safetyMargin` per clock/storage policy.
 
-Kẻ tấn công không cần biết key để **replay nguyên request còn hạn** nếu thiếu nonce store. HMAC chỉ bảo vệ sự toàn vẹn của các trường đã ký, không tự ngăn phát lại.
+An attacker does not need the key to **replay an unexpired request verbatim** if a nonce store is missing. HMAC only protects integrity of signed fields, not replay prevention.
 
-### 9.3. Retry và idempotency
+### 9.3. Retries and idempotency
 
-Một client có thể gửi lại cùng ý định nghiệp vụ bằng **timestamp mới, nonce mới, chữ ký mới**. Replay detector khi đó nhận nonce khác và có thể chấp nhận cả hai request. Với endpoint có side effect, phải bổ sung **idempotency key** được ký và cơ chế lưu trạng thái nghiệp vụ nguyên tử. Body rỗng không làm mất nhu cầu này.
+A client may resend the same business intent with a **fresh timestamp, fresh nonce, and fresh signature**. The replay detector sees a new nonce and may accept both requests. For endpoints with side effects, add a signed **idempotency key** and atomic business-state persistence. An empty body does not eliminate this need.
 
 ### 9.4. Key rotation
 
-Verifier phải tra **shared secret** theo `(clientId, keyId)`, kiểm tra key active, audience, method/route scope, thuật toán và thời hạn. Trong giai đoạn chuyển đổi có thể chấp nhận key cũ và mới theo chính sách được server quy định, nhưng **không** thử ngẫu nhiên nhiều key, nhiều version hoặc bỏ body digest để chữ ký “có cơ hội khớp”. Key revoked phải bị từ chối dù timestamp còn mới.
+The verifier must look up the **shared secret** by `(clientId, keyId)`, verifying active status, audience, method/route scope, algorithm, and validity period. During rotation, both old and new keys may be accepted under server-defined policy, but **never** randomly try multiple keys, multiple versions, or omit the body digest to give a signature "a chance to match." Revoked keys must be rejected even if the timestamp is fresh.
 
-### 9.5. Xác thực không phải phân quyền
+### 9.5. Authentication is not authorization
 
-HMAC đúng trên empty request xác nhận bên gửi có khả năng sử dụng secret và dữ liệu đã ký không bị sửa. Nó **không** cho phép client chạy mọi job, xóa dữ liệu tenant khác hoặc bỏ qua quota. Backend cần **authorization** riêng dựa trên client identity, scope, method, resource và tenant.
+A valid HMAC on an empty request confirms the sender can use the secret and signed data was not modified. It **does not** permit the client to run every job, delete another tenant's data, or bypass quotas. The backend needs separate **authorization** based on client identity, scope, method, resource, and tenant.
 
-## 10. Ma trận kiểm thử empty body
+## 10. Empty-body test matrix
 
-Sử dụng secret test, đồng hồ test cố định và nonce khác nhau cho các ca độc lập. Với test replay, dùng lại nguyên timestamp/nonce/tag. Kết quả sau đây dựa trên **HMAC-EMPTY-BODY-V1** của bài, không phải hành vi bắt buộc của mọi API.
+Use a test secret, a fixed test clock, and distinct nonces for independent cases. For replay tests, reuse the exact timestamp/nonce/tag. The results below are based on this lesson's **HMAC-EMPTY-BODY-V1**, not mandatory behavior for every API.
 
-| Ca thử | Dữ liệu hoặc thao tác | Kết quả mong đợi |
+| Test case | Input or action | Expected result |
 | --- | --- | --- |
-| Empty body hợp lệ | `POST`, đúng URI, body 0 byte, Content-Type/Encoding vắng mặt | Digest SHA-256(empty), HMAC khớp, đi tiếp kiểm tra nonce/quyền. |
-| SHA-256 test vector | `new byte[0]` | Hex đúng `e3b0c442...b855`, không phải chuỗi trống. |
-| Không có Content-Length | Parser xác định hợp lệ body 0 byte | Cùng digest/canonical so với framing `Content-Length: 0`. |
-| Content-Length bằng 0 | HTTP/1.1 framing hợp lệ | Cùng SHA-256(empty). |
-| Chunked rỗng | Chunk kết thúc ngay, không có message content | Digest của 0 byte, không hash ký tự `0`/CRLF chunk framing. |
-| HTTP/2 no DATA | Stream đóng không có content bytes | Digest của 0 byte. |
-| Body là một dấu cách | `20` hex | Reject vì body length = 1. |
-| Body là LF | `0A` hex | Reject vì body length = 1; không trim. |
-| Body JSON `null` | 4 byte | Reject; không xem semantic “null” là 0 byte. |
-| Body JSON `{}` hoặc `[]` | 2 byte | Reject, dù object/array rỗng về ngữ nghĩa. |
-| Body JSON string `""` | 2 byte | Reject. |
-| Content-Type xuất hiện | `Content-Type: application/json` với 0 byte | Reject theo policy minh họa yêu cầu vắng mặt. |
-| Content-Encoding xuất hiện | `gzip` hoặc giá trị khác | Reject theo policy minh họa. |
-| Header body hash thiếu | Không gửi `X-Content-SHA256` | Reject; không tự bỏ trường canonical. |
-| Header body hash giả | Gửi một digest khác dù body 0 byte | Reject hash hoặc HMAC. |
-| Header trùng | Hai `X-Content-SHA256` hoặc `X-Signature` | Reject tại parser/ingress đáng tin. |
-| Base64 tag sai độ dài | Chỉ 8 hoặc 16 byte prefix HMAC | Reject vì contract full tag 32 byte. |
-| Body được gateway thêm `{}` | Client ký 0 byte, backend nhận 2 byte | Reject, không “sửa” body để hợp lệ. |
-| Framing mâu thuẫn | `Content-Length` và `Transfer-Encoding` bị diễn giải khác | Reject ở ingress trước business processing. |
-| Đổi method hoặc URI | Thay POST thành DELETE hoặc query `probe=other` | HMAC/route policy sai, reject. |
-| Replay tuần tự | Gửi lại nguyên timestamp, nonce và tag | Request sau bị từ chối. |
-| Replay song song | Hai replica claim cùng nonce | Tối đa một claim thành công. |
-| Retry nghiệp vụ | Cùng ý định, nonce mới, HMAC mới | Cần idempotency để tránh side effect trùng. |
-| Key đã thu hồi | Digest/HMAC hợp lệ theo secret cũ | Reject theo policy key status. |
-| Thiếu quyền | HMAC hợp lệ trên job/tenant ngoài scope | Authentication có thể PASS, authorization DENY. |
+| Valid empty body | `POST`, exact URI, 0-byte body, `Content-Type`/`Encoding` absent | `SHA-256(empty)` digest, HMAC matches, proceeds to nonce/authz checks. |
+| SHA-256 test vector | `new byte[0]` | Exact hex `e3b0c442...b855`, not an empty string. |
+| No `Content-Length` | Parser validly determines 0-byte body | Same digest/canonical as `Content-Length: 0` framing. |
+| `Content-Length` equals 0 | Valid HTTP/1.1 framing | Same `SHA-256(empty)`. |
+| Empty chunked | Immediate terminating chunk, no message content | Digest of 0 bytes; do not hash `0`/CRLF chunk framing. |
+| HTTP/2 no DATA | Stream closes with no content bytes | Digest of 0 bytes. |
+| Single-space body | `20` hex | Reject because body length = 1. |
+| LF body | `0A` hex | Reject because body length = 1; do not trim. |
+| JSON `null` body | 4 bytes | Reject; do not treat semantic "null" as 0 bytes. |
+| JSON `{}` or `[]` body | 2 bytes | Reject, even though semantically an empty object/array. |
+| JSON string `""` body | 2 bytes | Reject. |
+| `Content-Type` present | `Content-Type: application/json` with 0 bytes | Reject per illustrative policy requiring absence. |
+| `Content-Encoding` present | `gzip` or another value | Reject per illustrative policy. |
+| Missing body hash header | Omit `X-Content-SHA256` | Reject; do not silently drop canonical field. |
+| Spoofed body hash header | Send a different digest despite 0-byte body | Reject hash or HMAC. |
+| Duplicate headers | Two `X-Content-SHA256` or `X-Signature` headers | Reject at trusted parser/ingress. |
+| Wrong Base64 tag length | Only 8- or 16-byte HMAC prefix | Reject because contract requires full 32-byte tag. |
+| Gateway injects `{}` body | Client signs 0 bytes, backend receives 2 bytes | Reject; do not "fix" body to make it valid. |
+| Conflicting framing | `Content-Length` and `Transfer-Encoding` interpreted differently | Reject at ingress before business processing. |
+| Altered method or URI | Change `POST` to `DELETE` or query `probe=other` | HMAC/route policy fails; reject. |
+| Sequential replay | Resend exact timestamp, nonce, and tag | Second request rejected. |
+| Concurrent replay | Two replicas claim same nonce | At most one claim succeeds. |
+| Business retry | Same intent, fresh nonce, fresh HMAC | Requires idempotency to avoid duplicate side effects. |
+| Revoked key | Digest/HMAC valid under old secret | Reject per key status policy. |
+| Insufficient permissions | Valid HMAC on out-of-scope job/tenant | Authentication may PASS, authorization DENY. |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `SHA256(new byte[0])` không phải chuỗi hex rỗng?
-2. `Content-Length: 0` khác gì so với body là byte `0x30` (chữ số “0”)? Trường hợp nào phải đưa vào SHA-256?
-3. Hai request có cùng empty body hash nhưng method/URI khác nhau có nên có cùng chữ ký HMAC không? Vì sao?
-4. `{}` và `null` có thể được framework xem là “rỗng về ý nghĩa” nhưng vì sao không được coi là empty body trong hợp đồng này?
-5. Nếu gateway tự thêm Content-Type hoặc middleware đọc mất body, việc HMAC khớp cho empty digest có đủ an toàn không?
-6. Vì sao cần nonce store dù timestamp còn trong cửa sổ và tag HMAC-SHA256 đúng?
-7. Với POST không có body nhưng chạy một workflow, cần những kiểm tra authorization/idempotency nào?
+1. Why is `SHA256(new byte[0])` not an empty hex string?
+2. How does `Content-Length: 0` differ from a body consisting of byte `0x30` (the digit "0")? Which one goes into SHA-256?
+3. Should two requests with the same empty body hash but different methods/URIs have the same HMAC signature? Why?
+4. `{}` and `null` may be viewed by a framework as "semantically empty," so why are they not treated as empty bodies in this contract?
+5. If a gateway injects `Content-Type` or middleware consumes the body stream, is a matching HMAC for the empty digest secure enough?
+6. Why is a nonce store needed even when the timestamp is within the window and the HMAC-SHA256 tag is valid?
+7. For a bodyless `POST` that triggers a workflow, what authorization and idempotency checks are required?
 
-## 11. Checklist thiết kế và triển khai
+## 11. Design and implementation checklist
 
-- [ ] Định nghĩa **empty body = đúng 0 byte** trên message content representation được HTTP parser tin cậy cung cấp.
-- [ ] Dùng **SHA-256 của byte array rỗng**, không thay bằng null/{} hoặc bỏ trường body hash một cách tùy ý.
-- [ ] Ký body digest **cùng method, raw URI/query, các signed headers, audience, timestamp/nonce và key ID** theo hợp đồng versioned.
-- [ ] Chốt quy tắc cho `Content-Type` và `Content-Encoding`: absent/present có ý nghĩa gì và được verifier kiểm tra thực sự.
-- [ ] Không đưa chunk/frame bytes hoặc framing headers tùy ý vào body digest; vẫn **reject framing mâu thuẫn/smuggling** ở ingress.
-- [ ] Không tự trim whitespace, JSON parse/serialize lại hoặc coi stream bị middleware tiêu thụ là body client đã gửi 0 byte.
-- [ ] Client serialize/xác nhận body 0 byte, có thể dùng `BodyPublishers.noBody()`; verify raw target mà HTTP client thực phát.
-- [ ] Verifier tự đọc body bytes, kiểm tra length = 0, tính lại digest, dựng canonical đúng LF/UTF-8 và so sánh HMAC full tag.
-- [ ] Key store tra client ID/key ID, kiểm tra thuật toán, audience, thời hạn, key rotation và revoke.
-- [ ] Timestamp/nonce được ký; shared nonce store có atomic claim và TTL bao phủ cửa sổ; idempotency bảo vệ side effect.
-- [ ] Reverse proxy/gateway không được thay content representation hoặc signed URI/header mà không có hợp đồng xác thực rõ ràng.
-- [ ] Backend thực thi **authorization theo identity, action và resource**, không suy ra “body rỗng = hành động vô hại”.
-- [ ] Có test vector SHA-256(empty), body dài 1/2/4 byte, content encoding, framing, replay, key rotation và HTTP protocol translation.
+- [ ] Define **empty body = exactly 0 bytes** on the message content representation supplied by a trusted HTTP parser.
+- [ ] Use **SHA-256 of an empty byte array**, never substituting `null`/`{}` or arbitrarily omitting the body hash field.
+- [ ] Sign the body digest **alongside method, raw URI/query, signed headers, audience, timestamp/nonce, and key ID** under a versioned contract.
+- [ ] Lock down rules for `Content-Type` and `Content-Encoding`: what absent/present means and ensure the verifier actually enforces it.
+- [ ] Exclude chunk/frame bytes and arbitrary framing headers from the body digest; still **reject conflicting framing/smuggling** at ingress.
+- [ ] Never auto-trim whitespace, parse/re-serialize JSON, or treat a middleware-consumed stream as a 0-byte body sent by the client.
+- [ ] On the client, serialize/confirm a 0-byte body (`BodyPublishers.noBody()` works well); verify the raw target the HTTP client actually emits.
+- [ ] On the verifier, read body bytes independently, check `length = 0`, recompute digest, build canonical string with exact LF/UTF-8, and compare the full HMAC tag.
+- [ ] Key store looks up client ID/key ID, checks algorithm, audience, expiration, key rotation, and revocation.
+- [ ] Timestamp/nonce are signed; shared nonce store supports atomic claims and TTL covering the window; idempotency protects side effects.
+- [ ] Reverse proxies/gateways must not alter content representation or signed URIs/headers without an explicit authentication contract.
+- [ ] Backend enforces **authorization by identity, action, and resource**, never inferring "empty body = harmless action."
+- [ ] Include test vectors for `SHA-256(empty)`, 1/2/4-byte bodies, content encoding, framing, replay, key rotation, and HTTP protocol translation.
 
-**Ghi nhớ:** Empty body không phải một “trường hợp bỏ qua xác thực”. Đó là **dãy 0 byte** với digest SHA-256 cố định `e3b0c442...b855`. Hợp đồng HMAC phải kiểm tra body thực nhận, đưa digest vào canonical request, ràng buộc method/URI/headers, và định nghĩa rõ metadata vắng mặt. Gateway không được âm thầm đổi representation; timestamp/nonce, quản lý key và phân quyền vẫn bắt buộc.
+**Remember:** An empty body is not a "skip authentication case." It is a **0-byte sequence** with the fixed SHA-256 digest `e3b0c442...b855`. The HMAC contract must inspect the actually received body, place the digest in the canonical request, bind method/URI/headers, and explicitly define absent metadata. Gateways must not silently change representation; timestamp/nonce, key management, and authorization remain mandatory.

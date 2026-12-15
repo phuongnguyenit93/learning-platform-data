@@ -1,102 +1,102 @@
-# Recovery audit entity trong mô hình dữ liệu khôi phục tài khoản
+# Recovery Audit Entity in the Account Recovery Data Model
 
-## 1. Recovery audit entity ghi nhận điều gì?
+## 1. What Does a Recovery Audit Entity Record?
 
-**Recovery audit entity** biểu diễn một sự kiện có cấu trúc về quá trình khôi phục tài khoản: điều gì đã được quan sát hoặc thực hiện, ai hoặc thành phần nào thực hiện, liên quan đến giao dịch nào và kết quả được xác nhận là gì.
+A **recovery audit entity** represents a structured event in the account recovery process: what was observed or performed, who or which component performed it, which transaction it relates to, and what confirmed outcome occurred.
 
-Trong luồng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, lịch sử này giúp giải thích những thay đổi nhạy cảm. Ví dụ, một request đã được tiếp nhận, một lần kiểm tra mã bị từ chối, một nhân viên phê duyệt nhánh xem xét hoặc một tác vụ thay MFA thực sự hoàn tất.
+In flows for lost passwords, MFA, passkeys, or authentication devices, this history helps explain sensitive changes. For example, a request was accepted, a code verification was rejected, a staff member approved a review branch, or an MFA replacement action actually completed.
 
-Một bản ghi audit cần trả lời được các câu hỏi:
+An audit record must answer the following questions:
 
-- Sự kiện thuộc loại nào và có ý nghĩa chính xác gì?
-- Actor được nhận biết bằng cơ chế nào, hay vẫn chưa được xác thực?
-- Tài khoản và request nào là đối tượng liên quan, nếu đã xác định được?
-- Kết quả là thành công, bị từ chối hay lỗi xử lý?
-- Sự kiện xảy ra khi nào, được ghi nhận khi nào và nằm ở đâu trong chuỗi xử lý?
+- What type of event is it, and what is its exact meaning?
+- By what mechanism was the actor identified, or was the actor still unauthenticated?
+- Which account and request are the relevant subjects, if already identified?
+- Was the outcome a success, a denial, or a processing failure?
+- When did the event occur, when was it recorded, and where does it sit in the processing sequence?
 
-Audit mô tả một sự kiện đã xảy ra; nó không tự tạo quyền khôi phục. Một hàng có tên `RECOVERY_ACTION_AUTHORIZED` không thay thế việc kiểm tra quyền và trạng thái hiện tại của giao dịch.
+Auditing describes an event that happened; it does not grant recovery permission on its own. A row named `RECOVERY_ACTION_AUTHORIZED` does not replace checking permissions and the current state of the transaction.
 
-## 2. Phân biệt audit với trạng thái request, log và outbox
+## 2. Distinguishing Audit from Request State, Logs, and Outbox
 
-| Thành phần | Câu hỏi chính | Đặc điểm |
+| Component | Core Question | Characteristics |
 | --- | --- | --- |
-| Recovery request | Giao dịch hiện ở trạng thái nào và còn được làm gì? | Có thể cập nhật theo chuyển trạng thái hợp lệ |
-| Recovery audit event | Những sự kiện nào đã xảy ra và do đâu? | Thêm sự kiện mới, hạn chế sửa lịch sử |
-| Log vận hành | Hệ thống đang chạy hoặc lỗi kỹ thuật ở đâu? | Phục vụ chẩn đoán, có thể khác thời hạn lưu |
-| Outbox | Sự kiện hoặc thông báo nào cần được chuyển tiếp? | Có trạng thái gửi, thử lại và xử lý chuyển phát |
-| Lịch sử hiển thị cho người dùng | Người dùng được phép biết điều gì? | Bản trình bày đã lọc theo quyền và mức tiết lộ |
+| Recovery request | What state is the transaction in now, and what can still be done? | Can be updated via valid state transitions |
+| Recovery audit event | Which events occurred and why? | Append new events, restrict modifying history |
+| Operational logs | Where is the system running or encountering technical errors? | For diagnostics; may have different retention periods |
+| Outbox | Which events or notifications need to be forwarded? | Has dispatch, retry, and delivery handling states |
+| User-visible history | What is the user permitted to know? | Presentation filtered by permissions and disclosure level |
 
-Không cập nhật bản ghi audit thành “đã gửi” mỗi lần worker thử lại. Trạng thái chuyển phát thuộc outbox hoặc bản ghi delivery riêng. Bản thân sự kiện vẫn giữ nguyên ý nghĩa và định danh.
+Do not update an audit record to "sent" every time a worker retries. Delivery state belongs in the outbox or a separate delivery record. The event itself retains its original meaning and identifier.
 
-Không dùng một thông điệp log tự do như “user recovered” làm bằng chứng duy nhất rằng tài khoản đã được khôi phục. Nó thiếu phạm vi tác vụ, kết quả giao dịch, actor và quan hệ với các sự kiện trước đó.
+Do not use a free-form log message like "user recovered" as the sole proof that an account was recovered. It lacks action scope, transaction outcome, actor, and relationship to prior events.
 
-Một dịch vụ có thể cùng tạo audit và log vận hành, nhưng không nên sao chép nguyên toàn bộ dữ liệu nhạy cảm sang cả hai. Mỗi loại dữ liệu cần mục đích, hợp đồng và quyền truy cập rõ ràng.
+A service may produce both audit events and operational logs, but should not copy all sensitive data into both. Each data type requires a clear purpose, contract, and access control.
 
-## 3. Những nhóm trường cốt lõi
+## 3. Core Field Groups
 
-### 3.1. Định danh và ngữ nghĩa sự kiện
+### 3.1. Identity and Event Semantics
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `id` | Định danh ổn định, duy nhất của sự kiện |
-| `schema_version` | Phiên bản hợp đồng dữ liệu của sự kiện |
-| `event_type` | Mã loại sự kiện có ngữ nghĩa được định nghĩa |
-| `outcome` | Kết quả đối với chính thao tác mà sự kiện mô tả |
-| `reason_code` | Lý do nội bộ được chuẩn hóa khi cần |
-| `purpose` | Phạm vi tác vụ khôi phục liên quan |
+| `id` | Stable, unique identifier of the event |
+| `schema_version` | Data contract version of the event |
+| `event_type` | Event type code with defined semantics |
+| `outcome` | Outcome specifically for the operation the event describes |
+| `reason_code` | Standardized internal reason when needed |
+| `purpose` | Related recovery action scope |
 
-`outcome=SUCCESS` chỉ có nghĩa thành công trong phạm vi `event_type`. Ví dụ, tạo request thành công không có nghĩa là đặt lại mật khẩu thành công. Một nhà cung cấp chấp nhận yêu cầu gửi SMS cũng không chứng minh người dùng đã nhận hoặc kiểm soát số điện thoại.
+`outcome=SUCCESS` only means success within the scope of `event_type`. For example, successfully creating a request does not mean resetting the password succeeded. A provider accepting an SMS send request also does not prove the user received or controls the phone number.
 
-Các mã sự kiện cần ổn định qua ngôn ngữ giao diện. Không lưu câu tiếng Việt làm enum rồi dựa vào câu đó để truy vấn. Nội dung giải thích cho người đọc có thể được tạo từ mã và dữ liệu được phép hiển thị.
+Event codes must remain stable across UI languages. Do not store Vietnamese sentences as enums and query on those sentences. Human-readable descriptions can be generated from codes and display-permitted data.
 
-### 3.2. Actor, đối tượng và liên kết ngữ cảnh
+### 3.2. Actor, Subject, and Context Links
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `actor_type` | Phân loại actor: chưa xác thực, tài khoản, nhân viên hoặc dịch vụ |
-| `actor_ref` | Tham chiếu actor được server xác lập, nếu có |
-| `subject_account_id` | Tài khoản là đối tượng của sự kiện, nếu đã xác định |
-| `request_id` | Giao dịch khôi phục liên quan, nếu đã tồn tại |
-| `request_event_seq` | Thứ tự sự kiện được cấp trong phạm vi request |
-| `correlation_id` | Liên kết các thao tác trong một ngữ cảnh xử lý |
-| `causation_event_id` | Tham chiếu sự kiện nguyên nhân khi có quan hệ rõ ràng |
-| `source_service` | Thành phần phát sinh sự kiện |
+| `actor_type` | Actor classification: unauthenticated, account, operator, or service |
+| `actor_ref` | Server-established actor reference, if present |
+| `subject_account_id` | Account that is the subject of the event, if identified |
+| `request_id` | Related recovery transaction, if it already exists |
+| `request_event_seq` | Sequence number assigned within the scope of the request |
+| `correlation_id` | Links operations within a processing context |
+| `causation_event_id` | References the causal event when a clear relationship exists |
+| `source_service` | Component emitting the event |
 
-Actor và đối tượng có thể khác nhau. Nhân viên hỗ trợ có thể đưa ra quyết định đối với tài khoản của người dùng; dịch vụ có thể đóng một request hết hạn; người chưa đăng nhập có thể gửi một bằng chứng không hợp lệ.
+The actor and the subject can be different. A support operator can make a decision affecting a user's account; a service can close an expired request; an unauthenticated caller can submit invalid evidence.
 
-Không gán `actor_ref` bằng ID tài khoản chỉ vì người gửi nhập đúng email của tài khoản đó. Định danh được khai báo chưa chứng minh danh tính actor. Nếu ngữ cảnh chỉ xác định được đối tượng, actor vẫn có thể là `ANONYMOUS`.
+Do not set `actor_ref` to the account ID merely because the caller entered that account's email. A claimed identifier does not prove actor identity. If the context only identifies the subject, the actor may still be `ANONYMOUS`.
 
-### 3.3. Thời gian và dữ liệu bổ sung
+### 3.3. Timestamps and Additional Data
 
-`occurred_at` mô tả thời điểm sự kiện được nguồn tin cậy quan sát hoặc thực hiện. `recorded_at` mô tả thời điểm ghi nhận tại nơi lưu audit. Chúng có thể khác nhau do xử lý bất đồng bộ hoặc độ trễ.
+`occurred_at` describes when the event was observed or performed by a trusted source. `recorded_at` describes when it was recorded at the audit store. They can differ due to asynchronous processing or latency.
 
-Không mặc định rằng hai đồng hồ ở hai dịch vụ hoàn toàn đồng bộ. Thứ tự nhân quả cần thêm liên kết hoặc sequence phù hợp; sắp xếp timestamp đơn thuần không tạo ra bằng chứng chắc chắn về thứ tự thực thi.
+Do not assume two clocks on two services are perfectly synchronized. Causal ordering requires additional links or appropriate sequences; sorting by timestamp alone does not provide definitive proof of execution order.
 
-`metadata` chỉ chứa các trường đã được định nghĩa cho từng loại sự kiện. Nó không phải nơi đổ toàn bộ request HTTP, exception hoặc hồ sơ xác minh.
+`metadata` contains only fields defined for each event type. It is not a dumping ground for entire HTTP requests, exceptions, or verification dossiers.
 
-## 4. Danh mục sự kiện cần có ngữ nghĩa rõ
+## 4. Event Catalog Needs Clear Semantics
 
-Một danh mục minh họa:
+An illustrative catalog:
 
-| `event_type` | Khi nào ghi | Điều không được suy diễn |
+| `event_type` | When Recorded | What Must Not Be Inferred |
 | --- | --- | --- |
-| `RECOVERY_REQUEST_CREATED` | Request nội bộ được tạo thành công | Người yêu cầu đã được xác minh |
-| `RECOVERY_CHALLENGE_CHECKED` | Một lần kiểm tra bằng chứng có kết quả | Một bằng chứng đúng là đủ mọi điều kiện |
-| `RECOVERY_REVIEW_DECIDED` | Quyết định xem xét hợp lệ được lưu | Mọi nhân viên có thể cấp quyền khôi phục |
-| `RECOVERY_ACTION_AUTHORIZED` | Quyền thực hiện tác vụ cụ thể được cấp | Quyền đó còn hiệu lực vô thời hạn |
-| `RECOVERY_ACTION_COMPLETED` | Tác vụ được bảo vệ thực sự commit thành công | Các tác vụ khác cũng đã hoàn tất |
-| `RECOVERY_REQUEST_CLOSED` | Request bị hủy, từ chối hoặc đóng do hết hạn | Đã có thay đổi credential |
-| `RECOVERY_DELIVERY_ACCEPTED` | Hạ tầng chuyển phát chấp nhận công việc gửi | Người dùng đã nhận hoặc sử dụng mã |
+| `RECOVERY_REQUEST_CREATED` | Internal request created successfully | Requester has been verified |
+| `RECOVERY_CHALLENGE_CHECKED` | An evidence check produced a result | One valid piece of evidence satisfies all conditions |
+| `RECOVERY_REVIEW_DECIDED` | Valid review decision saved | Every operator can grant recovery permission |
+| `RECOVERY_ACTION_AUTHORIZED` | Permission to perform a specific action granted | Permission remains valid indefinitely |
+| `RECOVERY_ACTION_COMPLETED` | Protected action actually committed successfully | Other actions have also completed |
+| `RECOVERY_REQUEST_CLOSED` | Request cancelled, rejected, or closed due to expiration | Credentials were changed |
+| `RECOVERY_DELIVERY_ACCEPTED` | Delivery infrastructure accepted the send job | User received or used the code |
 
-Có thể dùng các outcome như `SUCCESS`, `DENIED` và `FAILURE`, nhưng phải định nghĩa ranh giới. `DENIED` mô tả một quyết định không cho phép; `FAILURE` mô tả việc xử lý không hoàn thành do lỗi. Không gộp mọi mã sai và lỗi kết nối cơ sở dữ liệu vào một loại “khôi phục thất bại”.
+Outcomes like `SUCCESS`, `DENIED`, and `FAILURE` can be used, but boundaries must be defined. `DENIED` describes a disallowing decision; `FAILURE` describes processing not completing due to an error. Do not lump all wrong codes and database connection errors into a single "recovery failed" category.
 
-`reason_code` nên là mã có kiểm soát, chẳng hạn `INVALID_PROOF`, `REQUEST_EXPIRED` hoặc `POLICY_REQUIREMENT_NOT_MET`. Mã nội bộ không mặc nhiên được trả cho người dùng và không chứng minh người gửi có ý định xấu.
+`reason_code` should be a controlled code, such as `INVALID_PROOF`, `REQUEST_EXPIRED`, or `POLICY_REQUIREMENT_NOT_MET`. Internal codes are not returned to the user by default and do not prove malicious intent by the sender.
 
-Nếu ngữ nghĩa một sự kiện thay đổi đáng kể, cần phiên bản hợp đồng hoặc mã sự kiện mới. Không diễn giải lại toàn bộ lịch sử theo một nghĩa mới mà không có dấu hiệu phân biệt.
+If the semantics of an event change significantly, a new contract version or new event code is needed. Do not reinterpret all historical data under a new meaning without a distinguishing marker.
 
-## 5. Khung bảng PostgreSQL minh họa
+## 5. Illustrative PostgreSQL Table Skeleton
 
-Trong ví dụ này, các ID tài khoản và request được lưu như tham chiếu ổn định. Bảng không đặt khóa ngoại tới dữ liệu nghiệp vụ để cho phép chính sách lưu audit độc lập với thời hạn giữ chi tiết request. Thành phần ghi phải kiểm tra tính đúng đắn của các liên kết trước khi tạo sự kiện.
+In this example, account and request IDs are stored as stable references. The table does not place foreign keys on business data to allow audit retention policies independent of request detail retention. The writing component must verify the validity of links before creating an event.
 
 ```sql
 CREATE TABLE recovery_audit_event (
@@ -146,15 +146,15 @@ CREATE TABLE recovery_audit_event (
 );
 ```
 
-Giới hạn metadata `4096` byte là một lựa chọn minh họa về kích thước. Nó không bảo đảm dữ liệu bên trong được phép lưu. Producer vẫn cần kiểm tra danh sách trường và schema cho từng `event_type`.
+The `4096`-byte metadata limit is an illustrative size choice. It does not guarantee the contents inside are permitted for storage. Producers must still validate the field list and schema for each `event_type`.
 
-Các trường tùy chọn cho phép ghi một sự kiện trước khi có request hoặc trước khi biết tài khoản. Không tạo một tài khoản giả hay một request không hợp lệ chỉ để thỏa quan hệ audit.
+Optional fields allow recording an event before a request exists or before the account is known. Do not create a fake account or an invalid request just to satisfy audit relationships.
 
-Nếu chọn dùng khóa ngoại trong một thiết kế khác, cần phối hợp thời hạn lưu và cách xóa dữ liệu. Không mặc định `ON DELETE CASCADE` từ tài khoản hoặc request xuống lịch sử audit. Ngược lại, việc giữ ID trong audit cũng không cho phép giữ thông tin định danh mãi mãi mà không có chính sách.
+If choosing to use foreign keys in another design, retention periods and deletion methods must be coordinated. Do not default to `ON DELETE CASCADE` from accounts or requests down to audit history. Conversely, keeping IDs in audit also does not permit keeping identifying information forever without a policy.
 
-## 6. Ví dụ một sự kiện hoàn tất tác vụ
+## 6. Example of an Action Completion Event
 
-Một sự kiện có thể được biểu diễn như sau; các ID và thời điểm đều là dữ liệu minh họa:
+An event can be represented as follows; IDs and timestamps are all illustrative data:
 
 ```json
 {
@@ -181,76 +181,76 @@ Một sự kiện có thể được biểu diễn như sau; các ID và thời 
 }
 ```
 
-Actor ở đây là dịch vụ thực hiện thay đổi, không phải lời khẳng định rằng một người dùng đã có session đăng nhập đầy đủ. Các sự kiện trước và liên kết nguyên nhân có thể ghi nhận nguồn khởi xướng hoặc quyết định đã cho phép dịch vụ hành động.
+The actor here is the service performing the change, not an assertion that a user already holds a full login session. Earlier events and causal links can record the initiator or the decision that authorized the service to act.
 
-Nếu cần ghi actor khởi xướng và thành phần thực thi trên cùng một sự kiện, hãy định nghĩa hai nhóm trường riêng. Không thay một ID nhân viên bằng tên service khi chuyển sang xử lý bất đồng bộ rồi làm mất dấu trách nhiệm.
+If both the initiating actor and the executing component need to be recorded on the same event, define two separate field groups. Do not replace an operator ID with a service name when handing off to asynchronous processing and lose accountability.
 
-Ví dụ không chứa mật khẩu cũ, mật khẩu mới, token, OTP hoặc toàn bộ dữ liệu bằng chứng. Một ID tham chiếu có quyền truy cập phù hợp thường hữu ích hơn việc sao chép hồ sơ nhạy cảm vào nhiều nơi.
+The example contains no old passwords, new passwords, tokens, OTPs, or full evidence data. A reference ID with appropriate access control is usually more useful than copying sensitive dossiers into multiple places.
 
-## 7. Tính nhất quán giữa thay đổi tài khoản và audit
+## 7. Consistency Between Account Changes and Audit
 
-Đối với một thay đổi nhạy cảm được coi là bắt buộc có audit, nên ràng buộc sự kiện thành công với cùng kết quả giao dịch của tác vụ. Trong một cơ sở dữ liệu có thể giao dịch chung, mã giả có thể là:
+For a sensitive change considered mandatory to audit, the success event should be bound to the same transaction outcome as the action. In a shared transactional database, pseudocode can be:
 
 ```text
 BEGIN TRANSACTION
 
-  Kiểm tra và điều phối khóa trên tài khoản, request và quyền tác vụ
-  Xác nhận trạng thái, thời hạn, scope và bằng chứng còn hiệu lực
-  Thực hiện tác vụ được bảo vệ
-  Tiêu thụ quyền và cập nhật trạng thái request
-  Cấp request_event_seq theo cơ chế đồng thời của request
-  INSERT recovery_audit_event cho kết quả thành công
-  INSERT outbox tham chiếu cùng event_id nếu cần chuyển tiếp
+  Check and coordinate locks on account, request, and action grant
+  Confirm state, expiration, scope, and evidence remain valid
+  Execute the protected action
+  Consume authorization and update request state
+  Allocate request_event_seq under the request's concurrency mechanism
+  INSERT recovery_audit_event for the success result
+  INSERT outbox referencing the same event_id if forwarding is needed
 
 COMMIT
 ```
 
-Nếu giao dịch rollback, sự kiện thành công trong giao dịch đó cũng không được tồn tại như một thay đổi đã commit. Nếu không thể lưu audit bắt buộc, không âm thầm commit tác vụ nhạy cảm rồi hy vọng tạo lại lịch sử sau.
+If the transaction rolls back, the success event in that transaction must not persist as a committed change either. If mandatory audit cannot be saved, do not silently commit the sensitive action hoping to reconstruct history later.
 
-Sự kiện về một lần bị từ chối hoặc một lỗi cần được thiết kế khác: nếu chèn nó trong giao dịch rồi rollback toàn bộ, lịch sử lần từ chối cũng biến mất. Có thể ghi sự kiện sau khi rollback bằng một giao dịch audit riêng, với ngữ nghĩa chính xác về điều đã quan sát. Không biến sự kiện này thành bằng chứng rằng một thay đổi tài khoản đã xảy ra.
+Events about a denial or failure must be designed differently: if inserted inside the transaction and the whole thing rolls back, the denial history also disappears. The event can be recorded after rollback using a separate audit transaction, with accurate semantics about what was observed. Do not turn this event into proof that an account change occurred.
 
-Đối với việc chuyển audit sang kho phân tích, outbox giúp tránh tình trạng cập nhật nghiệp vụ thành công nhưng mất công việc phát sự kiện. Worker có thể thử lại nên consumer cần xử lý trùng. Xem [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+For forwarding audit events to an analytical store, an outbox prevents situations where business updates succeed but event emission work is lost. Workers may retry, so consumers must handle duplicates. See [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Không gọi một hệ thống log từ xa trong lúc giữ khóa rồi coi lời gọi đó là giao dịch nguyên tử cùng cơ sở dữ liệu. Nếu các kho không có cùng giao dịch, phải xác định nơi lưu bền vững ban đầu, cách chuyển tiếp, phát hiện lỗi và phục hồi phù hợp.
+Do not call a remote logging system while holding locks and treat that call as atomic with the database. If stores do not share a transaction, an initial durable storage point, forwarding method, failure detection, and recovery strategy must be defined.
 
-## 8. Thứ tự, sequence và chống ghi trùng
+## 8. Ordering, Sequencing, and Deduplication
 
-`id` của audit là định danh sự kiện, không phải số lần worker gửi nó. Khi chuyển tiếp lại cùng một sự kiện, giữ nguyên ID. Consumer có thể dựa vào ID để nhận biết bản sao thay vì tạo một sự kiện nghiệp vụ mới mỗi lần nhận message.
+Audit `id` is the event identifier, not the number of times a worker dispatches it. When forwarding the same event again, keep the same ID. Consumers can rely on ID to recognize duplicates rather than creating a new business event every time a message arrives.
 
-Nếu một ID đã có nhưng payload mới khác payload cũ, không ghi đè bằng `UPSERT` tùy tiện. Đây là xung đột cần được xử lý và điều tra theo hợp đồng, vì cùng một ID đang được dùng cho hai nội dung khác nhau.
+If an ID already exists but the new payload differs from the old payload, do not overwrite arbitrarily with `UPSERT`. This is a conflict requiring handling and investigation per contract, because the same ID is being used for two different contents.
 
-`request_event_seq` phải được cấp dưới một cơ chế đồng thời phù hợp. Ví dụ, một bộ đếm audit riêng của request được tăng trong giao dịch giữ khóa request. Không lấy `MAX(seq) + 1` ngoài giao dịch bảo vệ rồi kỳ vọng mọi luồng đều nhận số khác nhau.
+`request_event_seq` must be allocated under an appropriate concurrency mechanism. For example, a per-request audit counter incremented inside a transaction holding a lock on the request. Do not compute `MAX(seq) + 1` outside a protected transaction and expect every thread to get a distinct number.
 
-Không đồng nhất sequence audit với `version` của request. Một chuyển trạng thái có thể tạo nhiều sự kiện, còn một lần kiểm tra bị từ chối có thể không thay đổi trạng thái nghiệp vụ.
+Do not equate audit sequence with request `version`. A single state transition can generate multiple events, while a rejected check may not change business state at all.
 
-Trong mô hình có nhiều producer, cần thỏa thuận ai cấp thứ tự của request. Không thể để mỗi dịch vụ tự tăng một bộ đếm riêng rồi diễn giải các số đó như một thứ tự chung. Các sự kiện không gắn request có thể chỉ có ID, timestamp và liên kết nhân quả, không nhất thiết có một thứ tự toàn cục.
+In a multi-producer model, there must be agreement on who allocates the request's sequence. Each service cannot increment its own separate counter and then interpret those numbers as a shared order. Events not attached to a request may only have IDs, timestamps, and causal links, without necessarily having a global total order.
 
-Kho phân tích có thể nhận sự kiện lệch thứ tự do chuyển phát. `recorded_at` ở kho nguồn, thời điểm ingest ở kho đích và sequence theo request là những khái niệm riêng; không sửa timestamp gốc để làm dữ liệu có vẻ đã đến đúng thứ tự.
+Analytical stores may receive events out of order due to delivery. Source-store `recorded_at`, target-store ingest time, and per-request sequence are separate concepts; do not alter original timestamps to make data appear to have arrived in order.
 
-## 9. Giới hạn dữ liệu nhạy cảm và nguồn dữ liệu không đáng tin
+## 9. Limiting Sensitive Data and Untrusted Sources
 
-Audit của khôi phục tài khoản có thể trở thành một kho dữ liệu rất nhạy cảm nếu ghi quá nhiều. Cần chọn dữ liệu theo mục đích điều tra và kiểm soát, thay vì ghi mọi thứ vì có thể hữu ích về sau.
+Account recovery audits can become a very sensitive data store if over-logged. Data must be selected for investigative and control purposes, rather than logging everything just in case it might be useful later.
 
-Không lưu token khôi phục, OTP, mã dự phòng, mật khẩu, cookie session, header authorization hoặc khóa riêng. Không sao chép URL đầy đủ nếu query string có thể chứa token. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) đề cập việc loại trừ bí mật và dữ liệu nhạy cảm khỏi log.
+Do not store recovery tokens, OTPs, backup codes, passwords, session cookies, authorization headers, or private keys. Do not copy full URLs if the query string can contain tokens. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) covers excluding secrets and sensitive data from logs.
 
-Một số nguyên tắc thiết kế cụ thể:
+Specific design principles:
 
-- Dùng tham chiếu nội bộ cho tài khoản, challenge hoặc quyết định thay vì sao chép toàn bộ đối tượng.
-- Ghi mã lý do có kiểm soát thay vì nguyên exception message có thể chứa đầu vào.
-- Nếu cần dấu hiệu mạng hoặc thiết bị, xác định rõ mục đích, mức chi tiết, quyền xem và thời hạn lưu.
-- Không coi ID actor hoặc correlation do client tự khai báo là sự thật đã xác minh.
-- Nếu nhận địa chỉ nguồn qua proxy, cần xác định ranh giới proxy tin cậy trước khi diễn giải các header liên quan.
-- Không tạo khóa băm đơn giản của email rồi mặc định rằng dữ liệu đó không còn nhận dạng được; tập giá trị có thể dễ đoán.
+- Use internal references for accounts, challenges, or decisions instead of copying whole objects.
+- Record controlled reason codes instead of raw exception messages that may contain input.
+- If network or device signals are needed, clearly define purpose, granularity, read permissions, and retention window.
+- Do not treat client-declared actor IDs or correlation IDs as verified facts.
+- If receiving source addresses through a proxy, define trusted proxy boundaries before interpreting related headers.
+- Do not create a simple hash of an email and assume the data is no longer identifiable; the value space may be easy to guess.
 
-Trường metadata cần whitelist. Một lời gọi như `metadata = serialize(httpRequest)` có thể đưa bí mật vào audit dù schema SQL vẫn hợp lệ.
+The metadata field needs whitelisting. A call like `metadata = serialize(httpRequest)` can inject secrets into audit even though the SQL schema remains valid.
 
-Dữ liệu có cấu trúc vẫn phải được hiển thị an toàn trong dashboard và khi xuất ra định dạng khác. Không nối dữ liệu từ client vào một dòng log rồi để ký tự xuống dòng tạo thành các bản ghi giả; không render chuỗi audit như HTML được tin cậy.
+Structured data must still be rendered safely in dashboards and exports. Do not concatenate client-supplied data into a log line and let newline characters forge fake records; do not render audit strings as trusted HTML.
 
-## 10. Bảo vệ lịch sử và tách quyền ghi, đọc, bảo trì
+## 10. Protecting History and Separating Write, Read, and Maintenance Privileges
 
-Ở cấp ứng dụng, mô hình thường chỉ cho phép thêm sự kiện mới. Muốn đính chính một thông tin, tạo sự kiện bổ sung tham chiếu sự kiện gốc, kèm lý do và actor có thẩm quyền; không sửa âm thầm lịch sử.
+At the application level, the model usually permits only appending new events. To correct information, create an addendum event referencing the original event, along with reason and authoritative actor; do not silently edit history.
 
-Ví dụ phân quyền ở mức bảng, giả định các role đã được tạo:
+Table-level permission example, assuming roles have been created:
 
 ```sql
 REVOKE ALL ON recovery_audit_event FROM PUBLIC;
@@ -265,17 +265,17 @@ REVOKE UPDATE, DELETE, TRUNCATE ON recovery_audit_event
     FROM recovery_audit_writer;
 ```
 
-Writer không nên là chủ sở hữu bảng hoặc kế thừa một role có quyền rộng hơn. Quyền trực tiếp, quyền từ role khác và quyền của owner phải được xét cùng nhau. Xem [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html).
+The writer should not be the table owner or inherit a role with broader privileges. Direct privileges, role-inherited privileges, and owner privileges must be evaluated together. See [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html).
 
-Đây là giới hạn quyền của một số principal, không phải bảo đảm rằng quản trị viên cơ sở dữ liệu không thể sửa dữ liệu. Nếu mô hình đe dọa bao gồm can thiệp vào kho chính, cần thêm sự tách biệt quản trị, bản sao lưu giữ phù hợp hoặc cơ chế phát hiện thay đổi độc lập.
+This restricts certain principals; it is not a guarantee that database administrators cannot modify data. If the threat model includes tampering with the primary store, additional administrative separation, suitable retention backups, or independent tamper-detection mechanisms are required.
 
-Một cột hash không tự làm lịch sử bất biến nếu cùng actor có thể thay cả nội dung lẫn hash. Khi dùng chuỗi hash hoặc chữ ký, cần xác định cách bảo vệ khóa, điểm đối chiếu tin cậy và việc phát hiện xóa hoặc cắt ngắn lịch sử.
+A hash column does not make history immutable if the same actor can alter both the content and the hash. When using hash chains or signatures, key protection, trusted anchor points, and detection of deleted or truncated history must be defined.
 
-Tác vụ giữ liệu và xóa theo chính sách có thể cần quyền riêng. Những ngoại lệ bảo trì này phải được kiểm soát và ghi nhận; không cấp quyền xóa cho writer thường xuyên chỉ để thuận tiện dọn dữ liệu.
+Retention and policy-based deletion jobs may require separate privileges. These maintenance exceptions must be controlled and logged; do not grant delete privileges to the regular writer just for cleanup convenience.
 
-## 11. Truy vấn, phân quyền đọc và thời hạn lưu
+## 11. Queries, Read Permissions, and Retention Periods
 
-Truy vấn lịch sử của một request có thể dùng sequence:
+Querying the history of a request can use the sequence:
 
 ```sql
 SELECT id, request_event_seq, event_type, outcome,
@@ -287,34 +287,34 @@ ORDER BY request_event_seq
 LIMIT 100;
 ```
 
-Khóa duy nhất `(request_id, request_event_seq)` trong khung bảng hỗ trợ mô hình truy xuất này. Tầng gọi vẫn phải kiểm tra quyền xem request; biết ID không tự cấp quyền đọc lịch sử.
+The unique key `(request_id, request_event_seq)` in the table skeleton supports this retrieval pattern. The calling layer must still verify permission to view the request; knowing an ID does not grant permission to read history.
 
-Có thể thêm chỉ mục theo nhu cầu điều tra, chẳng hạn:
+Indexes can be added per investigative needs, for example:
 
 ```sql
 CREATE INDEX recovery_audit_subject_time_idx
     ON recovery_audit_event (subject_account_id, occurred_at, id);
 ```
 
-Thứ tự `(occurred_at, id)` giúp tạo một cách sắp xếp ổn định cho truy vấn, nhưng không thay thế quan hệ nhân quả. Cũng không nên mở quyền truy vấn toàn bộ metadata cho mọi nhân viên hỗ trợ chỉ vì họ được xem một lịch sử đã lọc.
+Ordering by `(occurred_at, id)` provides a deterministic sort order for queries, but does not replace causal relationships. Nor should full metadata query access be opened to all support staff simply because they can view filtered history.
 
-Nếu hệ thống nhiều tenant, tenant phải được xác lập từ ngữ cảnh tin cậy và đi cùng ràng buộc ghi, truy vấn, chỉ mục hoặc chính sách truy cập phù hợp. Không nhận tenant từ một tham số rồi dùng nó như bằng chứng quyền xem audit.
+If the system is multi-tenant, tenant must be established from trusted context and paired with appropriate write constraints, queries, indexes, or access policies. Do not accept tenant from a parameter and treat it as proof of permission to view audit logs.
 
-Thời hạn giữ request, thử thách, audit, bản sao phân tích và backup có thể khác nhau. Cần xác định dữ liệu tối thiểu được giữ sau khi chi tiết giao dịch bị xóa, cách gỡ liên kết nhận dạng khi cần và cách áp dụng chính sách trên các bản sao.
+Retention periods for requests, challenges, audit logs, analytical replicas, and backups may differ. Define the minimal data kept after transaction details are purged, how to unlink identifiers when needed, and how policies apply across replicas.
 
-Đọc hoặc xuất audit nhạy cảm cũng cần được giám sát theo chính sách. Có thể dùng luồng audit truy cập riêng để tránh việc cơ chế ghi tự gọi lặp vô hạn khi kiểm tra chính nó.
+Reading or exporting sensitive audit logs must also be monitored per policy. A separate access-audit stream can be used to avoid infinite recursion when the write mechanism audits itself.
 
-## 12. Tình huống vận dụng
+## 12. Operational Scenario
 
-Một người dùng báo mất thiết bị MFA. Một request được tạo, hai lần kiểm tra bằng chứng bị từ chối, rồi một nhánh xem xét được phê duyệt. Sau khi đáp ứng điều kiện, dịch vụ hoàn tất thay MFA. Worker chuyển tiếp sự kiện cuối gặp lỗi mạng và gửi lại.
+A user reports losing their MFA device. A request is created, two evidence checks are rejected, and then a review branch is approved. After conditions are met, the service completes the MFA replacement. The worker forwarding the final event encounters a network error and retries.
 
-Mô hình audit phù hợp sẽ thể hiện được:
+An appropriate audit model will show:
 
-1. Hai lần kiểm tra bị từ chối là hai sự kiện riêng, không bị ghi đè thành lần thành công gần nhất.
-2. Actor của lần phê duyệt là nhân viên hoặc thành phần có thẩm quyền đã được xác lập, không phải người dùng tự khai báo.
-3. Quyết định cho phép và tác vụ thực sự hoàn tất là hai sự kiện có ngữ nghĩa khác nhau.
-4. Sự kiện hoàn tất cùng thay đổi nghiệp vụ được lưu nhất quán; rollback không để lại một thành công giả.
-5. Việc gửi lại cùng sự kiện tới kho phân tích giữ nguyên event ID và không bị đếm thành hai lần thay MFA.
-6. Lịch sử đủ để nối các bước nhưng không chứa OTP, token hoặc hồ sơ nhạy cảm dạng rõ.
+1. The two rejected checks are two separate events, not overwritten by the latest successful attempt.
+2. The actor of the approval is the established authorized operator or component, not the self-declared user.
+3. The authorization decision and the actual action completion are two events with distinct semantics.
+4. The completion event and the business change are persisted consistently; a rollback leaves no false success behind.
+5. Resending the same event to the analytical store preserves the event ID and is not counted as two MFA replacements.
+6. The history is sufficient to connect the steps without containing plaintext OTPs, tokens, or sensitive dossiers.
 
-Recovery audit entity cần giữ rõ **ngữ nghĩa sự kiện, nguồn gốc actor, quan hệ với giao dịch, kết quả được xác nhận và giới hạn dữ liệu được lưu**. Khi những yếu tố đó được bảo toàn, audit hỗ trợ điều tra và giải thích quá trình khôi phục mà không trở thành nguồn cấp quyền hoặc một kho bí mật thứ hai.
+The recovery audit entity must clearly preserve **event semantics, actor provenance, transaction linkage, confirmed outcomes, and limits on stored data**. When those elements are preserved, auditing supports investigating and explaining the recovery process without becoming a source of authorization or a second secret store.

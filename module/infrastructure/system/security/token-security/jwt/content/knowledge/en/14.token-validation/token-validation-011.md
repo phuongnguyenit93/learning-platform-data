@@ -1,122 +1,122 @@
-# Chỉ sử dụng claims sau khi hoàn tất toàn bộ kiểm tra
+# Use Claims Only After Completing All Checks
 
-## 1. Vì sao phải có một ranh giới rõ ràng trước khi sử dụng claims?
+## 1. Why Must There Be a Clear Boundary Before Using Claims?
 
-JWT mang theo các claims như issuer, subject, audience, thời gian, scope, role hoặc tenant. Những dữ liệu này thường ảnh hưởng trực tiếp đến danh tính và quyền truy cập trong ứng dụng. Tuy nhiên, việc đọc được payload hoặc parse được JSON không có nghĩa các claims đã đáng tin cậy.
+A JWT carries claims such as issuer, subject, audience, timestamps, scope, role, or tenant. This data often directly drives identity and access permissions inside the application. However, being able to read the payload or parse the JSON does not mean the claims are trustworthy.
 
-Trước khi hoàn tất xác minh, token vẫn là dữ liệu do bên gửi cung cấp. Kẻ tấn công có thể tạo payload với subject của người khác, tự thêm role quản trị, thay audience, sửa thời hạn hoặc khai báo tenant khác. Nếu một thành phần trong hệ thống đọc payload rồi sử dụng ngay, các bước bảo vệ phía sau có thể trở nên vô nghĩa.
+Before verification finishes, the token remains sender-supplied data. An attacker can forge a payload with someone else's subject, inject an admin role, swap the audience, alter expiration times, or claim another tenant. If a system component reads the payload and acts on it right away, subsequent security controls can become meaningless.
 
-Một JWT chỉ được phép tạo ra ngữ cảnh claims có thể sử dụng sau khi tất cả kiểm tra bắt buộc theo policy đã thành công, bao gồm:
+A JWT may produce a usable claims context only after all mandatory checks under policy succeed, including:
 
-- Đầu vào và serialization đúng định dạng, nằm trong giới hạn tài nguyên.
-- Policy xác minh được chọn từ ngữ cảnh tin cậy.
-- Thuật toán và nguồn khóa được phép; khóa phù hợp với thuật toán và mục đích.
-- Chữ ký JWS được xác minh hoặc JWE được giải mã xác thực thành công.
-- Token profile và loại token phù hợp endpoint.
-- Issuer, audience, subject, thời gian và claims bắt buộc hợp lệ.
-- Trạng thái thu hồi, replay hoặc ràng buộc client/tenant/phiên đạt yêu cầu nếu policy bật.
-- Mọi lớp nested JWT được xác minh đầy đủ theo đúng thứ tự.
+- Input and serialization match the expected format and stay within resource bounds.
+- Validation policy is selected from trusted context.
+- Algorithm and key source are permitted; key is compatible with algorithm and intended usage.
+- JWS signature is verified or JWE authenticated decryption succeeds.
+- Token profile and token type match the endpoint.
+- Issuer, audience, subject, time bounds, and required claims are valid.
+- Revocation, replay, or client/tenant/session bindings pass if enabled by policy.
+- All nested JWT layers are fully verified in proper order.
 
-Sau đó, ứng dụng mới được tạo một đối tượng ngữ cảnh đã xác minh (validated token context) và chuyển nó tới bước authorization. Việc này tạo ra một ranh giới rõ giữa dữ liệu thô từ bên ngoài và dữ liệu đã được xác minh theo chính sách.
+Only then may the application construct a validated token context object and pass it to the authorization step. This establishes a clean boundary between raw external data and policy-verified data.
 
-Nội dung thuộc Security - JSON Web Token (JWT), áp dụng chung cho mọi ngôn ngữ và nền tảng, không phụ thuộc Java hoặc Spring Security.
+This content belongs to Security - JSON Web Token (JWT) and applies generally across all languages and platforms, independent of Java or Spring Security.
 
-## 2. Parse được không đồng nghĩa với đã xác minh
+## 2. Being Parseable Does Not Equal Being Verified
 
-Một thư viện có thể đọc header và payload mà chưa kiểm tra chữ ký. Các thao tác decode, parse, deserialize hoặc lấy claims từ token chỉ cho biết dữ liệu có thể được diễn giải theo một cấu trúc.
+A library can read the header and payload without checking the signature. Operations like decode, parse, deserialize, or extracting claims only indicate that the data can be interpreted according to a structure.
 
-| Trạng thái | Điều đã hoàn tất | Có được dùng claims để xác định danh tính/quyền? |
+| State | What has completed | May claims be used for identity/permissions? |
 | --- | --- | --- |
-| Token vừa nhận | Chưa có kiểm tra | Không |
-| Đã decode Base64URL | Đã đọc được byte | Không |
-| Đã parse header/payload | Đã đọc được JSON và claims | Không |
-| Đã chọn được khóa | Đã tìm thấy ứng viên khóa | Không |
-| Chữ ký hợp lệ hoặc JWE authenticated decryption thành công | Bằng chứng mật mã đạt | Chưa; còn phải kiểm tra profile và claims |
-| Claims và mọi kiểm tra bắt buộc đạt | Token phù hợp policy đã chọn | Có thể tạo validated token context |
-| Authorization đạt | Chủ thể được phép thực hiện hành động cụ thể | Có thể thực hiện thao tác theo quyền |
+| Token just received | No checks yet | No |
+| Base64URL decoded | Bytes read | No |
+| Header/payload parsed | JSON and claims read | No |
+| Key selected | Key candidate located | No |
+| Signature valid or JWE authenticated decryption succeeded | Cryptographic proof passed | Not yet; profile and claims must still be checked |
+| Claims and all mandatory checks passed | Token satisfies selected policy | Can construct validated token context |
+| Authorization passed | Principal is permitted to perform the specific action | Can execute the operation per permissions |
 
-Không dùng payload chưa xác minh để:
+Do not use an unverified payload to:
 
-- Xác định người dùng đang đăng nhập.
-- Gán role, scope hoặc quyền quản trị.
-- Chọn tenant hoặc truy cập dữ liệu tenant.
-- Chọn issuer, nguồn JWKS hoặc thuật toán được phép.
-- Quyết định token còn hiệu lực hoặc chưa bị thu hồi.
-- Tạo bản ghi audit nói rằng một chủ thể cụ thể đã thực hiện hành động.
-- Chuyển danh tính hoặc quyền sang dịch vụ khác.
+- Identify the logged-in user.
+- Assign roles, scopes, or administrative privileges.
+- Select a tenant or access tenant data.
+- Select an issuer, JWKS source, or allowed algorithms.
+- Decide whether the token is still valid or unrevoked.
+- Create audit records claiming a specific principal performed an action.
+- Forward identity or privileges to another service.
 
-Có thể parse sơ bộ một số trường để thực hiện bước kỹ thuật được policy cho phép, chẳng hạn đọc alg/kid để tìm ứng viên khóa trong tập khóa đã tin cậy. Nhưng các giá trị này vẫn chưa được xem là danh tính hoặc quyền, và không được làm thay đổi chính sách tin cậy.
+Certain fields may be preliminarily parsed to perform policy-permitted technical steps—for example, reading alg/kid to locate a key candidate within a trusted key set. Even so, those values are not yet treated as identity or permissions and must never alter trust policy.
 
-## 3. Toàn bộ validation pipeline trước khi tạo context
+## 3. Complete Validation Pipeline Before Creating Context
 
-Một luồng tổng thể có thể được chia thành các giai đoạn. Thứ tự cụ thể có thể khác một phần tùy JWS/JWE và token profile, nhưng không được bỏ qua bước bắt buộc.
+An end-to-end flow can be divided into stages. Exact ordering may vary somewhat depending on JWS/JWE and token profile, but mandatory steps must never be skipped.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request và JWT thô"] --> B["Trích xuất đúng một token, kiểm tra giới hạn"]
-    B --> C["Chọn policy từ endpoint/resource context tin cậy"]
-    C --> D["Parse JOSE header nghiêm ngặt"]
-    D --> E["Kiểm tra alg, typ, crit và chọn khóa tin cậy"]
-    E --> F["Verify JWS hoặc authenticated decrypt JWE"]
-    F --> G{"Bằng chứng mật mã hợp lệ?"}
-    G -- "Không" --> X["Từ chối"]
-    G -- "Có" --> H["Xác minh nested JWT nếu có"]
-    H --> I["Kiểm tra token profile và claims"]
-    I --> J["Kiểm tra thời gian, issuer, audience và subject"]
-    J --> K["Kiểm tra jti, revocation và binding nếu policy yêu cầu"]
-    K --> L{"Tất cả kiểm tra bắt buộc đạt?"}
-    L -- "Không" --> X
-    L -- "Có" --> M["Tạo validated token context"]
-    M --> N["Authorization theo hành động và tài nguyên"]
-    N --> O{"Được phép?"}
-    O -- "Không" --> Y["Từ chối thao tác"]
-    O -- "Có" --> P["Thực hiện thao tác"]
+    A["Receive request and raw JWT"] --> B["Extract exactly one token, check limits"]
+    B --> C["Select policy from trusted endpoint/resource context"]
+    C --> D["Strictly parse JOSE header"]
+    D --> E["Check alg, typ, crit, and select trusted key"]
+    E --> F["Verify JWS or authenticated decrypt JWE"]
+    F --> G{"Cryptographic proof valid?"}
+    G -- "No" --> X["Reject"]
+    G -- "Yes" --> H["Verify nested JWT if present"]
+    H --> I["Check token profile and claims"]
+    I --> J["Check time, issuer, audience, and subject"]
+    J --> K["Check jti, revocation, and binding if required by policy"]
+    K --> L{"All mandatory checks passed?"}
+    L -- "No" --> X
+    L -- "Yes" --> M["Create validated token context"]
+    M --> N["Authorization by action and resource"]
+    N --> O{"Permitted?"}
+    O -- "No" --> Y["Deny operation"]
+    O -- "Yes" --> P["Execute operation"]
 ~~~
 
-### 3.1. Xác minh đầu vào
+### 3.1. Input Validation
 
-Trước khi thực hiện mật mã, kiểm tra nguồn nhận token, số lượng token, định dạng Compact/JSON Serialization mà endpoint hỗ trợ, kích thước tổng và kích thước từng thành phần. Từ chối header trùng hoặc nguồn token mơ hồ theo policy.
+Before running cryptography, validate token origin, token count, Compact/JSON Serialization format supported by the endpoint, total size, and per-segment size. Reject duplicate headers or ambiguous token sources per policy.
 
-Không cắt ngắn, tự sửa, nối hoặc chuẩn hóa token lỗi để cố tiếp tục. Phải giữ nguyên chuỗi gốc cần thiết cho việc xác minh JWS.
+Never truncate, auto-repair, concatenate, or normalize malformed tokens to try continuing. Preserve the exact original string needed for JWS verification.
 
-### 3.2. Chọn policy và nguồn khóa
+### 3.2. Selecting Policy and Key Source
 
-Policy phải được chọn từ endpoint, resource, tenant/client context đã xác thực hoặc registry tin cậy. Header chưa xác minh chỉ được dùng để đối chiếu allowlist và tìm khóa trong kho đã gắn với issuer.
+Policy must be selected from endpoint, resource, authenticated tenant/client context, or trusted registry. Unverified headers are used only to match allowlists and find keys in a store already bound to the issuer.
 
-Không để claims chưa xác minh tạo issuer mới, chọn audience bất kỳ, mở URL trong jku/x5u hoặc mở rộng thuật toán.
+Never let unverified claims create new issuers, pick arbitrary audiences, fetch URLs in jku/x5u, or expand algorithms.
 
-### 3.3. Xác minh mật mã
+### 3.3. Cryptographic Verification
 
-Với JWS, thư viện phải xác minh chữ ký/MAC trên đúng signing input gốc. Không parse JSON rồi serialize lại để xác minh một chuỗi khác.
+For JWS, the library must verify the signature/MAC over the exact original signing input. Do not parse JSON and re-serialize it to verify a modified string.
 
-Với JWE, chỉ sử dụng plaintext sau khi quá trình authenticated decryption hoàn tất và authentication tag hợp lệ. Nếu profile yêu cầu chữ ký issuer bên trong JWE, phải tiếp tục xác minh JWS lồng.
+For JWE, use plaintext only after authenticated decryption completes and the authentication tag is valid. If the profile requires an issuer signature inside the JWE, proceed to verify the nested JWS.
 
-### 3.4. Kiểm tra claims và trạng thái
+### 3.4. Claims and State Checks
 
-Sau khi bằng chứng mật mã thành công, kiểm tra iss, aud, sub, exp, nbf, iat, typ/profile, kiểu dữ liệu, claims bắt buộc và ràng buộc ngữ cảnh. Nếu policy yêu cầu, kiểm tra jti, session, denylist, introspection, DPoP hoặc mTLS binding.
+After cryptographic proof succeeds, validate iss, aud, sub, exp, nbf, iat, typ/profile, data types, required claims, and context bindings. If required by policy, check jti, session, denylist, introspection, DPoP, or mTLS bindings.
 
-Chỉ khi toàn bộ bước bắt buộc đạt mới tạo context đã xác minh. Không trả context từng phần trong khi một kiểm tra quan trọng vẫn đang chờ.
+Only when all mandatory steps pass should the verified context be created. Never return a partial context while a critical check is still pending.
 
-## 4. Định nghĩa validated token context
+## 4. Defining Validated Token Context
 
-Validated token context là một biểu diễn nội bộ của danh tính và claims đã được xác minh. Nó không phải JWT mới, không phải payload thô và không phải bản sao tùy tiện của mọi trường trong token.
+A validated token context is an internal representation of verified identity and claims. It is not a new JWT, not a raw payload, and not an arbitrary copy of every field in the token.
 
-Context nên chứa những dữ liệu mà các bước sau thực sự cần:
+The context should contain only the data subsequent steps actually need:
 
-| Thành phần | Nội dung có thể chứa | Nguồn |
+| Component | Possible contents | Source |
 | --- | --- | --- |
-| Validation policy | Policy ID và phiên bản policy đã áp dụng | Registry cấu hình tin cậy |
-| Issuer | Issuer đã được xác minh và khớp policy | Claim iss sau xác minh |
-| Subject | Subject đã xác minh theo issuer/profile | Claim sub sau xác minh |
-| Audience | Audience đã được kiểm tra cho resource server | Claim aud sau xác minh |
-| Token profile | Loại token đã được xác minh theo profile | Header và claims sau xác minh |
-| Thời gian | iat, exp, nbf đã kiểm tra nếu có | Claims sau xác minh |
-| Client/tenant/session | Các binding đã được kiểm tra | Claims kết hợp với ngữ cảnh tin cậy |
-| Scope/permissions | Giá trị được profile cho phép sử dụng | Claims sau xác minh |
-| Trạng thái | Kết quả kiểm tra revocation/replay/binding nếu áp dụng | Kho trạng thái và validator |
-| Assurance | ACR/AMR hoặc thông tin xác thực đã kiểm tra nếu profile yêu cầu | Claims OIDC/profile và policy |
+| Validation policy | Applied policy ID and policy version | Trusted config registry |
+| Issuer | Verified issuer matched to policy | Post-verification iss claim |
+| Subject | Verified subject per issuer/profile | Post-verification sub claim |
+| Audience | Audience verified for resource server | Post-verification aud claim |
+| Token profile | Verified token type per profile | Post-verification header and claims |
+| Time | Verified iat, exp, nbf if present | Post-verification claims |
+| Client/tenant/session | Verified bindings | Claims combined with trusted context |
+| Scope/permissions | Values permitted by profile | Post-verification claims |
+| State | Revocation/replay/binding check results if applicable | State store and validator |
+| Assurance | Verified ACR/AMR or authentication details if required by profile | OIDC/profile claims and policy |
 
-Ví dụ biểu diễn logic:
+Illustrative logical representation:
 
 ~~~json
 {
@@ -145,155 +145,155 @@ Ví dụ biểu diễn logic:
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải schema chuẩn. Context thực tế nên là đối tượng nội bộ có cấu trúc rõ, bất biến sau khi tạo và không chứa raw bearer token nếu không có nhu cầu cụ thể.
+This is an illustrative example, not a standard schema. An actual context should be a clearly structured internal object, immutable once created, and free of the raw bearer token unless specifically required.
 
-### 4.1. Context phải gắn với policy đã áp dụng
+### 4.1. Context Must Be Bound to the Applied Policy
 
-Chỉ lưu issuer và subject đôi khi chưa đủ để hiểu phạm vi xác minh. Nên giữ policy ID/profile và audience/resource đã được kiểm tra để tránh downstream diễn giải cùng claims theo một mục đích khác.
+Storing only issuer and subject is sometimes insufficient to capture verification scope. Retain the policy ID/profile and verified audience/resource so downstream code cannot interpret the same claims for another purpose.
 
-Nếu policy thay đổi, cần biết context được tạo theo phiên bản nào. Với request dài hoặc thao tác nhạy cảm, có thể cần kiểm tra lại trạng thái hiện hành hoặc ràng buộc policy version.
+If policies change, knowing which policy version created the context matters. For long-lived requests or sensitive operations, re-checking current state or binding to policy version may be needed.
 
-### 4.2. Không cho phép tạo context tùy tiện
+### 4.2. Disallow Arbitrary Context Construction
 
-Chỉ một thành phần có trách nhiệm validation mới được tạo context đã xác minh. Không cung cấp constructor hoặc API công khai cho phép business logic tạo context bằng cách truyền vào issuer, subject, role hoặc claims do caller tự khai.
+Only the component responsible for validation may construct a validated context. Do not expose public constructors or APIs letting business logic create a context by passing caller-supplied issuer, subject, roles, or claims.
 
-Các trường như cryptographicVerification = passed chỉ được gán sau khi thư viện trả kết quả thành công. Không dùng một boolean mặc định true hoặc một đối tượng có thể được điền dần từ payload thô.
+Fields like cryptographicVerification = passed must only be set after the library returns success. Never use a boolean defaulting to true or a mutable object populated incrementally from raw payloads.
 
-## 5. Chỉ đưa claims đã xác minh vào danh tính
+## 5. Admit Only Verified Claims into Identity
 
-Sau khi validation thành công, hệ thống có thể tạo principal/identity context. Cần diễn giải claims theo đúng issuer và profile.
+Once validation succeeds, the system may create a principal/identity context. Interpret claims according to the exact issuer and profile.
 
-### 5.1. Định danh subject
+### 5.1. Subject Identification
 
-Không mặc định sub luôn là username, email hoặc người dùng cuối. Nó có thể đại diện cho người dùng, client, workload hoặc một thực thể khác.
+Never assume sub is always a username, email, or end user. It may represent a user, client, workload, or another entity.
 
-Trong hệ thống nhiều issuer, định danh nội bộ nên gắn issuer với subject hoặc qua một mapping đã xác minh:
+In multi-issuer systems, internal identity should combine issuer with subject or use a verified mapping:
 
 ~~~text
 identity_key = trusted_issuer + verified_subject
 ~~~
 
-Không gộp hai subject giống chuỗi từ hai issuer thành một danh tính nếu chưa có quy trình liên kết tài khoản đáng tin cậy.
+Do not merge two identical sub strings from two issuers into one identity without a trustworthy account-linking workflow.
 
-### 5.2. Diễn giải scope và role
+### 5.2. Interpreting Scopes and Roles
 
-Scope, role, permission hoặc group không có cùng semantics trong mọi issuer. Một giá trị admin do issuer A phát hành không nhất thiết tương đương admin của issuer B. Tương tự, scope invoice:read không tự cấp quyền đọc mọi hóa đơn trong mọi tenant.
+Scope, role, permission, or group claims do not share identical semantics across issuers. An admin value minted by issuer A does not necessarily equal admin from issuer B. Likewise, scope invoice:read does not automatically grant read access to every invoice across every tenant.
 
-Chỉ ánh xạ claims quyền khi:
+Map permission claims only when:
 
-- Issuer được phép phát hành claim đó.
-- Token profile định nghĩa rõ semantics.
-- Audience phù hợp với resource server.
-- Giá trị và kiểu dữ liệu đã được kiểm tra.
-- Policy ứng dụng xác định cách chuyển claim thành quyền.
+- The issuer is authorized to issue that claim.
+- The token profile clearly defines semantics.
+- The audience matches the resource server.
+- Values and data types have been verified.
+- Application policy defines how to translate the claim into permissions.
 
-Không đọc role từ JWT chưa xác minh, cũng không tự động biến mọi claim có tên role/permissions thành quyền thực thi.
+Never read roles from an unverified JWT, nor automatically turn any claim named role/permissions into executable privileges.
 
-### 5.3. Claims tùy biến
+### 5.3. Custom Claims
 
-Với tenant_id, department, account_status hoặc claims riêng khác, cần kiểm tra schema, namespace, issuer authority và quan hệ với ngữ cảnh request.
+For tenant_id, department, account_status, or other custom claims, verify schema, namespace, issuer authority, and alignment with request context.
 
-Ví dụ, tenant trong token phải khớp tenant context đã được xác định độc lập nếu policy yêu cầu. Không để claim tenant chưa xác minh quyết định tenant database hoặc vùng dữ liệu cần truy cập.
+For instance, tenant in the token must match the independently identified tenant context if required by policy. Never let an unverified tenant claim choose the tenant database or data partition to query.
 
-## 6. Tách claims validation khỏi authorization
+## 6. Separating Claims Validation from Authorization
 
-Một context đã xác minh chỉ trả lời token nói gì và token có phù hợp policy xác minh hay không. Nó không tự trả lời mọi yêu cầu truy cập.
+A validated context answers only what the token says and whether it satisfies the validation policy. It does not by itself answer every access request.
 
-| Giai đoạn | Câu hỏi | Ví dụ |
+| Stage | Question | Example |
 | --- | --- | --- |
-| Authentication/token validation | Token có được phát hành bởi issuer tin cậy, dành cho API và còn hợp lệ không? | iss/aud/exp/chữ ký đạt |
-| Identity resolution | Token đại diện cho chủ thể nào trong miền issuer? | identity key = iss + sub |
-| Authorization | Chủ thể có được phép thực hiện hành động trên tài nguyên này không? | Có invoice:read và quyền với invoice cụ thể |
-| Business validation | Thao tác có hợp lệ theo trạng thái nghiệp vụ hiện tại không? | Hóa đơn đã khóa hoặc đã thanh toán không thể sửa |
+| Authentication/token validation | Was the token issued by a trusted issuer, meant for this API, and still valid? | iss/aud/exp/signature passed |
+| Identity resolution | Which principal does the token represent within the issuer's domain? | identity key = iss + sub |
+| Authorization | Is the principal permitted to perform this action on this resource? | Has invoice:read and access to the specific invoice |
+| Business validation | Is the operation valid under current business state? | Locked or paid invoice cannot be modified |
 
-Ví dụ: token có scope invoice:read vẫn có thể không được phép đọc hóa đơn thuộc tenant khác hoặc hóa đơn mà subject không có quan hệ truy cập. Authorization cần kết hợp context đã xác minh với policy và trạng thái tài nguyên hiện hành.
+For example: a token with scope invoice:read may still be barred from reading an invoice belonging to another tenant or an invoice the subject lacks access to. Authorization must combine the validated context with policy and current resource state.
 
-Không dùng một claim role=admin để bỏ qua kiểm tra quyền trên tài nguyên, tenant hoặc hành động cụ thể.
+Never use a role=admin claim to bypass permission checks on specific resources, tenants, or actions.
 
-## 7. Không parse lại JWT ở downstream
+## 7. Do Not Re-Parse JWTs Downstream
 
-Một lỗi kiến trúc thường gặp là gateway đã xác minh token nhưng sau đó chuyển raw JWT tới nhiều dịch vụ, mỗi dịch vụ tự decode payload theo cách riêng rồi tin các claims mà không thực hiện đầy đủ validation.
+A common architectural flaw occurs when a gateway verifies a token and then forwards the raw JWT to multiple backend services, each decoding the payload on its own and trusting claims without performing full validation.
 
-Điều này tạo ra nhiều cách diễn giải và nhiều ranh giới tin cậy:
+This creates multiple interpretations and multiple trust boundaries:
 
-- Gateway có thể xác minh issuer/audience, nhưng service phía sau lại bỏ qua audience.
-- Một service có thể lấy role từ payload trước verify.
-- Các parser có thể xử lý duplicate JSON member khác nhau.
-- Một dịch vụ có thể dùng JWKS cache hoặc policy cũ.
-- Header do client gửi có thể bị nhầm với metadata nội bộ do gateway tạo.
+- The gateway may validate issuer/audience, while a downstream service ignores audience.
+- A service might read roles from the payload prior to verification.
+- Parsers might handle duplicate JSON members differently.
+- A service might rely on stale JWKS caches or outdated policies.
+- Client-sent headers might be confused with internal metadata generated by the gateway.
 
-Có hai mô hình phổ biến:
+Two common patterns address this:
 
-### 7.1. Mỗi dịch vụ tự xác minh token
+### 7.1. Each Service Verifies the Token Independently
 
-Gateway chuyển tiếp bearer token; từng resource server xác minh chữ ký, issuer, audience, profile và claims theo policy riêng của mình.
+The gateway forwards the bearer token; each resource server verifies signature, issuer, audience, profile, and claims under its own policy.
 
-Mô hình này phù hợp khi mỗi service là một resource server độc lập. Token phải có audience phù hợp với service nhận; không mặc định một access token dành cho gateway cũng dành cho tất cả service phía sau.
+This suits architectures where each service is an independent resource server. The token must carry an audience matching the receiving service; never assume an access token intended for the gateway also covers all backend services.
 
-### 7.2. Gateway chuyển tiếp identity context nội bộ
+### 7.2. Gateway Forwards an Internal Identity Context
 
-Gateway xác minh token rồi tạo một context nội bộ hoặc assertion nội bộ được bảo vệ. Service phía sau chỉ tin context đó khi:
+The gateway verifies the token and then produces a protected internal context or internal assertion. Downstream services trust that context only when:
 
-- Kênh gateway-to-service được xác thực và giới hạn nguồn gửi.
-- Context có integrity protection hoặc được truyền qua cơ chế tin cậy đã thiết kế.
-- Các header do client tự gửi có cùng tên đã bị loại bỏ/ghi đè ở gateway.
-- Context xác định issuer, subject, audience/resource, policy và claims cần thiết.
-- Service phía sau kiểm tra context phù hợp với endpoint và quyền của nó.
+- The gateway-to-service channel is authenticated and sender-restricted.
+- The context carries integrity protection or travels over a designed trusted mechanism.
+- Client-sent headers with identical names were stripped/overwritten at the gateway.
+- The context specifies issuer, subject, audience/resource, policy, and needed claims.
+- Downstream services verify the context suits their endpoint and permissions.
 
-Không gửi một header như X-User-Role hoặc X-Authenticated-User qua mạng rồi tin nó chỉ vì tên header. Cần chứng minh ai tạo, bảo vệ tính toàn vẹn và ngăn client giả mạo.
+Never pass a header like X-User-Role or X-Authenticated-User across the network and trust it simply by header name. Prove who created it, protect integrity, and prevent client spoofing.
 
-## 8. Chuyển tiếp claims và nguyên tắc tối thiểu
+## 8. Forwarding Claims and the Principle of Least Privilege
 
-Không nên chuyển tất cả claims trong JWT tới mọi thành phần. Claims có thể chứa thông tin cá nhân, dữ liệu nhạy cảm hoặc quyền không liên quan tới service nhận.
+Do not forward all claims in a JWT to every component. Claims may contain personal info, sensitive data, or permissions irrelevant to the receiving service.
 
-Khi tạo context hoặc token nội bộ:
+When creating an internal context or token:
 
-- Chỉ giữ claims cần cho mục đích cụ thể.
-- Giữ issuer/subject và policy provenance cần thiết để diễn giải.
-- Chuyển scope/permission theo audience và service nhận.
-- Không chuyển refresh token, raw bearer token hoặc private data nếu không cần.
-- Không nâng quyền khi chuyển đổi token hoặc ánh xạ claims.
-- Giới hạn thời gian sống của assertion/context nội bộ.
-- Bảo vệ kênh truyền và xác thực service gửi/nhận.
+- Retain only claims needed for the specific purpose.
+- Preserve issuer/subject and policy provenance needed for interpretation.
+- Scope permissions/scopes to the receiving audience and service.
+- Do not forward refresh tokens, raw bearer tokens, or private data unnecessarily.
+- Never escalate privileges during token translation or claims mapping.
+- Bound the lifetime of internal assertions/contexts.
+- Protect the transport channel and authenticate sending/receiving services.
 
-Nếu downstream cần một token riêng, dùng token exchange hoặc cơ chế phát hành credential dành cho audience đó thay vì tái sử dụng access token có phạm vi rộng.
+If downstream needs its own token, use token exchange or issue a credential dedicated to that audience rather than reusing a broad-scoped access token.
 
-## 9. Tránh dùng claims chưa xác minh trong log, cache và xử lý lỗi
+## 9. Avoid Using Unverified Claims in Logs, Caches, and Error Handling
 
-Claims chưa xác minh vẫn là dữ liệu do người gửi kiểm soát. Việc ghi chúng vào log, cache hoặc metric trước khi verify có thể gây:
+Unverified claims remain attacker-controlled data. Writing them into logs, caches, or metrics prior to verify can cause:
 
-- Log injection qua chuỗi chứa ký tự điều khiển.
-- Gán nhầm sự kiện cho subject hoặc tenant giả.
-- Cache poisoning nếu khóa cache lấy từ sub/tenant chưa xác minh.
-- Tạo bản ghi revocation/replay giả.
-- Làm sai lệch thống kê bảo mật hoặc audit.
+- Log injection via strings containing control characters.
+- Misattributing events to forged subjects or tenants.
+- Cache poisoning if cache keys derive from unverified sub/tenant.
+- Creating forged revocation/replay entries.
+- Skewing security analytics or audit trails.
 
-Trước khi xác minh, log nên dùng request ID, endpoint ID, kích thước token và mã lỗi tổng quát. Không ghi raw token, Authorization header hoặc payload.
+Prior to verification, logs should use request ID, endpoint ID, token size, and generic error codes. Never log raw tokens, Authorization headers, or payloads.
 
-Sau khi xác minh, vẫn cần giới hạn dữ liệu log theo nguyên tắc tối thiểu. Claims như email, nhóm, tenant, scope hoặc dữ liệu cá nhân không nên được ghi toàn bộ nếu không cần cho audit.
+Even after verification, minimize logged data under least privilege. Claims like email, groups, tenant, scope, or personal data should not be logged in full unless required for auditing.
 
-Cache cũng phải được thiết kế theo policy và issuer. Không dùng sub đơn lẻ làm khóa toàn cục. Không cache một kết quả xác minh thành công vô thời hạn; trạng thái thời gian, revocation, key rotation và policy có thể thay đổi.
+Caches must also be scoped by policy and issuer. Never use sub alone as a global key. Never cache a successful verification result indefinitely; time status, revocation, key rotation, and policies can change.
 
-## 10. Xử lý lỗi và trạng thái một phần
+## 10. Error Handling and Partial State
 
-Validation pipeline phải có kết quả rõ ràng: thành công hoàn toàn hoặc từ chối. Không trả một context có subject đã xác minh nhưng revocation check đang lỗi, hoặc claims hợp lệ nhưng audience chưa được kiểm tra.
+The validation pipeline must yield an unambiguous outcome: complete success or rejection. Never return a context with a verified subject while the revocation check failed, or valid claims while audience went unchecked.
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 | --- | --- |
-| Chỉ parse được payload | Chưa có identity context |
-| Chữ ký sai hoặc tag JWE sai | Từ chối |
-| Chữ ký đúng nhưng issuer/audience sai | Từ chối |
-| Claims đúng nhưng token hết hạn | Từ chối |
-| Token đúng profile nhưng đã bị thu hồi | Từ chối |
-| Policy yêu cầu revocation nhưng store không khả dụng | Xử lý theo failure policy; với yêu cầu bắt buộc/nhạy cảm, từ chối |
-| Token hợp lệ nhưng authorization không đạt | Từ chối thao tác |
-| Tất cả validation đạt nhưng business rule không đạt | Từ chối theo quy tắc nghiệp vụ |
+| Only payload parsed | No identity context |
+| Invalid signature or JWE tag | Reject |
+| Valid signature, wrong issuer/audience | Reject |
+| Valid claims, expired token | Reject |
+| Valid profile, revoked token | Reject |
+| Policy requires revocation, store unavailable | Handle per failure policy; reject for mandatory/sensitive requests |
+| Valid token, authorization fails | Deny operation |
+| All validation passes, business rule fails | Reject per business rule |
 
-Không dùng fail-open để biến lỗi kiểm tra thành thành công. Nếu một kiểm tra là tùy chọn, policy phải nói rõ từ trước; không được quyết định bỏ qua nó tùy theo lỗi runtime.
+Never use fail-open logic to turn a check error into success. If a check is optional, policy must say so upfront; never skip it dynamically based on a runtime error.
 
-## 11. Mã giả tạo context chỉ sau khi validation hoàn tất
+## 11. Pseudocode Constructing Context Only After Validation Completes
 
-Đoạn mã giả mô tả một luồng JWS access token. Các hàm mật mã phải sử dụng thư viện JOSE phù hợp:
+The pseudocode illustrates a JWS access-token flow. Cryptographic functions must use an appropriate JOSE library:
 
 ~~~text
 function authenticateRequest(request):
@@ -353,55 +353,55 @@ function handleRequest(request):
     return executeBusinessOperation(request)
 ~~~
 
-Đối với JWE, thay bước verify JWS bằng authenticated decryption theo allowlist alg/enc; chỉ parse plaintext sau khi tag hợp lệ. Nếu token nested, xác minh từng lớp theo policy. Nếu policy không yêu cầu revocation hoặc binding, các bước đó không cần thực hiện; nhưng nếu đã được đánh dấu bắt buộc thì không được bỏ qua khi gặp lỗi.
+For JWE, replace JWS verification with authenticated decryption per the alg/enc allowlist; parse plaintext only after the tag verifies. If nested, verify each layer per policy. If policy does not require revocation or binding, those steps are omitted; once marked mandatory, however, they must never be bypassed on error.
 
-## 12. Kiểm thử ranh giới claims đã xác minh
+## 12. Testing the Verified Claims Boundary
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Group | Test case | Expected outcome |
 | --- | --- | --- |
-| Decode/parse | Payload có sub=admin nhưng chữ ký sai | Không tạo identity context |
-| Signature | Chữ ký đúng, iss sai | Từ chối |
-| Audience | Chữ ký đúng, aud dành cho API khác | Từ chối |
-| Profile | typ đúng nhưng token profile/claims sai | Từ chối |
-| Time | exp đã qua hoặc iat bất hợp lý | Từ chối |
-| Revocation | Token đã bị thu hồi | Từ chối |
-| Store failure | Revocation store bắt buộc nhưng không truy cập được | Áp dụng failure policy, không tự coi active |
-| Binding | cnf/client/tenant mismatch | Từ chối |
-| Nested | JWE ngoài hợp lệ nhưng JWS trong sai | Từ chối toàn bộ |
-| Context | Một bước validation chưa hoàn tất | Không có context có thể sử dụng |
-| Authorization | Context hợp lệ nhưng thiếu quyền trên tài nguyên | Từ chối thao tác |
-| Downstream | Client tự gửi header identity giả | Gateway loại bỏ/ghi đè; service chỉ tin context nội bộ được bảo vệ |
-| Logging | Token giả chứa chuỗi điều khiển hoặc claim nhạy cảm | Không gây log injection, không ghi raw token |
+| Decode/parse | Payload has sub=admin, invalid signature | No identity context created |
+| Signature | Valid signature, wrong iss | Reject |
+| Audience | Valid signature, aud for another API | Reject |
+| Profile | Right typ, wrong token profile/claims | Reject |
+| Time | Expired exp or unreasonable iat | Reject |
+| Revocation | Revoked token | Reject |
+| Store failure | Mandatory revocation store unreachable | Apply failure policy, do not assume active |
+| Binding | cnf/client/tenant mismatch | Reject |
+| Nested | Valid outer JWE, invalid inner JWS | Reject completely |
+| Context | One validation step incomplete | No usable context |
+| Authorization | Valid context lacking resource permissions | Deny operation |
+| Downstream | Client sends forged identity headers | Gateway strips/overwrites; service trusts only protected internal context |
+| Logging | Forged token with control characters or sensitive claims | No log injection, no raw token logged |
 
-Nên có kiểm thử kiến trúc chứng minh chỉ validation component mới tạo được validated context. Các thành phần nghiệp vụ không nên có đường đi thay thế bằng cách decode raw JWT.
+Include architectural tests proving that only the validation component can construct a validated context. Business components should have no alternative path via decoding raw JWTs.
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-1. [ ] Parse/decode được phân biệt rõ với verify/decrypt; không dùng payload thô để tạo danh tính.
-2. [ ] Policy được chọn từ endpoint/resource và ngữ cảnh tin cậy.
-3. [ ] Thuật toán, nguồn khóa và key type được kiểm tra trước khi thực hiện mật mã.
-4. [ ] JWS được xác minh trên signing input gốc; JWE chỉ cung cấp plaintext sau authenticated decryption thành công.
-5. [ ] Nested JWT được xác minh đầy đủ từng lớp nếu profile sử dụng.
-6. [ ] Token type/profile, issuer, audience, subject, thời gian và claims bắt buộc đều đạt.
-7. [ ] jti, revocation, session, replay và binding được kiểm tra khi policy yêu cầu.
-8. [ ] Không tạo context một phần khi còn kiểm tra bắt buộc chưa hoàn tất.
-9. [ ] Validated token context có policy ID/version, issuer, subject, audience và profile.
-10. [ ] Context được tạo bởi validation component, có cấu trúc rõ và không bị sửa tùy tiện.
-11. [ ] Claims được ánh xạ theo semantics của issuer/profile; không mặc định role/scope có cùng ý nghĩa giữa các issuer.
-12. [ ] Authorization được thực hiện riêng cho hành động và tài nguyên.
-13. [ ] Downstream không decode raw token rồi tự tin claims; identity context nội bộ được bảo vệ.
-14. [ ] Log/cache không dùng claims chưa xác minh và không lưu raw token/secret.
-15. [ ] Mọi lỗi ở bước bắt buộc đều từ chối; không có fail-open ngầm.
-16. [ ] Có kiểm thử âm cho từng bước và kiểm thử rằng context không xuất hiện khi validation chưa hoàn tất.
+1. [ ] Parse/decode is cleanly separated from verify/decrypt; raw payloads never construct identities.
+2. [ ] Policy is selected from endpoint/resource and trusted context.
+3. [ ] Algorithms, key source, and key type are checked prior to cryptography.
+4. [ ] JWS is verified on original signing input; JWE exposes plaintext only after authenticated decryption succeeds.
+5. [ ] Nested JWTs are fully verified layer by layer if used by profile.
+6. [ ] Token type/profile, issuer, audience, subject, time bounds, and required claims all pass.
+7. [ ] jti, revocation, session, replay, and bindings are checked when required by policy.
+8. [ ] No partial context is created while mandatory checks remain incomplete.
+9. [ ] Validated token context records policy ID/version, issuer, subject, audience, and profile.
+10. [ ] Context is produced by the validation component, strongly structured, and immutable against arbitrary edits.
+11. [ ] Claims map per issuer/profile semantics; roles/scopes are not assumed equivalent across issuers.
+12. [ ] Authorization is enforced separately per action and resource.
+13. [ ] Downstream services do not decode raw tokens and blindly trust claims; internal identity contexts are protected.
+14. [ ] Logs/caches do not use unverified claims and store no raw tokens/secrets.
+15. [ ] Every error in a mandatory step rejects; no silent fail-open behavior.
+16. [ ] Negative tests exist for each step and verify no context emerges when validation is incomplete.
 
-## 14. Tài liệu tiêu chuẩn liên quan
+## 14. Reference Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set và registered claims.
-- **RFC 7515 — JSON Web Signature (JWS):** signing input và xác minh chữ ký.
-- **RFC 7516 — JSON Web Encryption (JWE):** authenticated encryption và giải mã.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh JWT, issuer/audience, explicit typing và phòng token confusion.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** quy tắc validation access token và claims theo profile.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái token.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** ràng buộc token với proof-of-possession.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set and registered claims.
+- **RFC 7515 — JSON Web Signature (JWS):** signing input and signature verification.
+- **RFC 7516 — JSON Web Encryption (JWE):** authenticated encryption and decryption.
+- **RFC 8725 — JSON Web Token Best Current Practices:** JWT verification, issuer/audience, explicit typing, and preventing token confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** access token validation rules and profile claims.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** token state checking.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** binding tokens to proof-of-possession.
 
-**Nguyên tắc ghi nhớ:** Claims chỉ trở thành đầu vào đáng tin cậy sau khi toàn bộ validation policy đã đạt. Hãy tạo một validated token context rõ ràng tại ranh giới xác minh, chuyển đúng những claims cần thiết vào authorization và business logic, đồng thời không để bất kỳ thành phần nào quay lại tin payload thô.
+**Core principle:** Claims become trusted input only after the entire validation policy passes. Construct an explicit validated token context at the verification boundary, pass only required claims to authorization and business logic, and prevent any component from reverting to trusting raw payloads.

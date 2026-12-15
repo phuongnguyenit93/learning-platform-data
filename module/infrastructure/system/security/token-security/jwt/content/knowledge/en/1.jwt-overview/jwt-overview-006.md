@@ -1,36 +1,36 @@
-# Phân biệt JWT với token tham chiếu và mã định danh phiên
+# Distinguishing JWT from Reference Tokens and Session Identifiers
 
-## 1. Ba giá trị có thể trông giống nhau nhưng mang ý nghĩa khác nhau
+## 1. Three Values That May Look Similar Yet Carry Different Meanings
 
-Khi một client gửi một chuỗi đến máy chủ để chứng minh quyền sử dụng, chuỗi đó có thể là:
+When a client sends a string to a server to prove authorization, that string may be:
 
-- **JWT (JSON Web Token):** token mang một tập claims được biểu diễn theo định dạng chuẩn; bên nhận có thể xác minh chữ ký hoặc giải mã theo cơ chế được cấu hình.
-- **Reference token / opaque token (token tham chiếu):** một giá trị khó đoán, không tự bộc lộ thông tin nghiệp vụ; máy chủ dùng nó làm khóa tra cứu trạng thái hoặc quyền được lưu ở nơi khác.
-- **Session identifier / session ID (mã định danh phiên):** một giá trị dùng để nhận diện phiên đăng nhập hoặc phiên tương tác đã được máy chủ tạo và quản lý.
+- **JWT (JSON Web Token):** a token carrying a set of claims represented in a standardized format; the recipient can verify its signature or decrypt it according to a configured mechanism.
+- **Reference token / opaque token:** an unpredictable value that does not reveal business information on its own; the server uses it as a lookup key for state or permissions stored elsewhere.
+- **Session identifier / session ID:** a value used to identify a login session or interactive session created and managed by the server.
 
-Cả ba có thể được truyền dưới dạng chuỗi ký tự và có thể được gửi qua HTTP. Vì thế, nhìn một chuỗi như `eyJ...` hoặc một chuỗi ngẫu nhiên không đủ để biết nó là loại nào. **Cần xác định vai trò và cách bên nhận xử lý giá trị đó.**
+All three can be transmitted as character strings and sent over HTTP. Therefore, looking at a string like `eyJ...` or a random string is not enough to know which type it is. **One must identify the role and how the recipient processes that value.**
 
-Một điểm dễ nhầm: token tham chiếu và session ID thường đều là giá trị opaque dùng để tra cứu dữ liệu phía máy chủ. Chúng có thể có hình thức kỹ thuật tương tự, thậm chí cùng được lưu trong cookie hoặc header. Nhưng **token tham chiếu thường đại diện cho một credential/quyền truy cập**, còn **session ID nhận diện một trạng thái phiên**. Hai khái niệm có thể được kết hợp trong một kiến trúc nhưng không nên tự động coi là đồng nghĩa.
+An easy point of confusion: reference tokens and session IDs are often both opaque values used to look up server-side data. They can have similar technical forms, and may even both be stored in cookies or headers. However, **a reference token typically represents a credential/access right**, whereas **a session ID identifies a session state**. The two concepts can be combined in an architecture, yet should not automatically be treated as synonymous.
 
-Nội dung thuộc phạm vi **Security - JSON Web Token (JWT)** theo hướng bảo mật tổng quát, độc lập với ngôn ngữ lập trình và framework.
+This content falls under the **Security - JSON Web Token (JWT)** domain from a general security perspective, independent of programming languages and frameworks.
 
-## 2. Phân biệt theo bản chất
+## 2. Distinguishing by Nature
 
-| Tiêu chí | JWT | Reference / opaque token | Session identifier |
+| Criterion | JWT | Reference / opaque token | Session identifier |
 | --- | --- | --- | --- |
-| Bản chất | Định dạng token chứa claims | Giá trị tham chiếu đến trạng thái/credential phía máy chủ | Định danh của một phiên |
-| Nội dung tự mô tả | Thường có claims có thể đọc sau khi giải mã (nếu là JWS) | Không mang claims có thể tự diễn giải theo hợp đồng; cần tra cứu | Bản thân ID không nhất thiết chứa thông tin phiên |
-| Cách kiểm tra | Xác minh chữ ký/MAC hoặc giải mã, rồi kiểm tra claims và chính sách | Tra cứu kho dữ liệu hoặc gọi dịch vụ introspection theo thiết kế | Tra cứu bản ghi phiên và kiểm tra trạng thái, thời hạn, chủ thể |
-| Trạng thái chính | Có thể được mang trong claims; hệ thống vẫn có thể giữ trạng thái bổ sung | Thường nằm phía máy chủ | Nằm trong kho phiên hoặc dịch vụ quản lý phiên |
-| Thu hồi | Không có cơ chế thu hồi tức thì chung nằm trong chuỗi JWT; cần thiết kế bổ sung | Có thể vô hiệu hóa tham chiếu ở máy chủ | Có thể kết thúc/vô hiệu hóa bản ghi phiên |
-| Dữ liệu lộ ra | Payload JWS thường đọc được; JWE có thể mã hóa | Giá trị không tự tiết lộ claims, nhưng vẫn là credential nhạy cảm | ID không nên chứa dữ liệu cá nhân; bản ghi phiên được giữ phía máy chủ |
-| Cách dùng thường gặp | Access token tự chứa, ID token trong OIDC, assertion | Opaque access token hoặc credential tham chiếu | Cookie phiên của ứng dụng web |
+| Nature | Token format containing claims | Reference value pointing to server-side state/credentials | Identifier of a session |
+| Self-describing content | Typically has claims readable after decoding (if JWS) | Carries no self-interpretable claims per contract; requires lookup | The ID itself does not necessarily contain session information |
+| Verification method | Verify signature/MAC or decrypt, then check claims and policy | Query data store or call introspection service per design | Look up session record and check status, expiration, and subject |
+| Primary state | Can be carried in claims; system may still hold additional state | Typically resides server-side | Resides in session store or session management service |
+| Revocation | No universal immediate revocation built into the JWT string; requires additional design | Reference can be invalidated on the server | Session record can be terminated/invalidated |
+| Exposed data | JWS payload is typically readable; JWE can encrypt | Value does not reveal claims on its own, yet remains a sensitive credential | ID should not contain personal data; session record is kept server-side |
+| Common uses | Self-contained access token, ID token in OIDC, assertion | Opaque access token or reference credential | Session cookie of a web application |
 
-Không phải mọi JWT đều là access token; không phải mọi access token đều là JWT; và không phải mọi session ID đều là access token. Các khái niệm này thuộc những lớp khác nhau: **JWT nói về định dạng**, **reference token nói về cách tra cứu**, **session ID nói về đối tượng trạng thái được nhận diện**.
+Not every JWT is an access token; not every access token is a JWT; and not every session ID is an access token. These concepts belong to different layers: **JWT is about format**, **reference token is about lookup indirection**, and **session ID is about the state object being identified**.
 
-## 3. JWT: token tự chứa các claims được bảo vệ
+## 3. JWT: Self-Contained Token Carrying Protected Claims
 
-JWT được đặc tả trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). Một JWT mang một tập claims JSON, chẳng hạn:
+JWT is specified in [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). A JWT carries a JSON claims set, for example:
 
 ```json
 {
@@ -43,71 +43,71 @@ JWT được đặc tả trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `iss` xác định issuer được khẳng định.
-- `sub` là chủ thể mà token đề cập.
-- `aud` xác định bên nhận dự kiến.
-- `iat` và `exp` là thời điểm phát hành và hết hạn theo NumericDate, thường tính bằng giây từ Unix epoch.
-- `scope` là claim theo quy ước/hồ sơ sử dụng, không phải registered claim bắt buộc của JWT cốt lõi.
+- `iss` identifies the asserted issuer.
+- `sub` is the subject referred to by the token.
+- `aud` identifies the intended recipient.
+- `iat` and `exp` are issuance and expiration times in NumericDate, typically measured in seconds since the Unix epoch.
+- `scope` is a claim per usage convention/profile, not a mandatory core JWT registered claim.
 
-### 3.1. Cách bên nhận kiểm tra
+### 3.1. How the Recipient Validates
 
-JWT dạng JWS compact thường có ba phần:
+A compact JWS-formatted JWT typically has three parts:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Bên nhận có thể đọc header và payload sau khi giải mã Base64url, nhưng phải xác minh chữ ký/MAC bằng khóa thuộc nguồn tin cậy trước khi sử dụng claims. Base64url **không phải mã hóa bí mật**.
+The recipient can read the header and payload after Base64url decoding, but must verify the signature/MAC using a key from a trusted source before using the claims. Base64url is **not confidential encryption**.
 
-Quy trình kiểm tra điển hình:
+Typical validation flow:
 
-1. Parse token theo định dạng được hỗ trợ và giới hạn kích thước đầu vào.
-2. Xác định issuer và chính sách tin cậy đã cấu hình.
-3. Chỉ chấp nhận thuật toán được cho phép; chọn khóa từ nguồn tin cậy.
-4. Xác minh chữ ký/MAC hoặc giải mã JWE theo đúng chính sách.
-5. Kiểm tra issuer, audience, loại token, thời gian và claims bắt buộc.
-6. Áp dụng chính sách quyền trên thao tác và tài nguyên.
+1. Parse the token in a supported format and enforce input size limits.
+2. Identify the configured issuer and trust policy.
+3. Accept only allowed algorithms; select the key from a trusted source.
+4. Verify the signature/MAC or decrypt the JWE strictly per policy.
+5. Check issuer, audience, token type, time, and required claims.
+6. Apply permission policy to the operation and resource.
 
-**Không được tin claims chỉ vì parse thành công.** Một JWT có chữ ký hợp lệ cũng chưa chắc được phép dùng ở API đang nhận nó.
+**Never trust claims merely because parsing succeeded.** Even a JWT with a valid signature is not necessarily permitted for use at the API receiving it.
 
-### 3.2. Trạng thái trong JWT và trạng thái ngoài JWT
+### 3.2. State Inside JWT and State Outside JWT
 
-JWT thường được gọi là *self-contained* vì nó mang claims đủ để bên nhận đánh giá nhiều điều kiện mà không phải truy vấn kho dữ liệu trong mọi yêu cầu. Tuy nhiên, điều đó không đồng nghĩa hệ thống không có trạng thái:
+JWT is often called *self-contained* because it carries enough claims for the recipient to evaluate many conditions without querying a data store on every request. However, that does not mean the system has no state:
 
-- Issuer vẫn quản lý khóa và chính sách phát hành.
-- Verifier có thể duy trì denylist hoặc trạng thái thu hồi.
-- Hệ thống có thể kiểm tra trạng thái tài khoản hoặc phiên.
-- Token có thể mang `jti` để hỗ trợ nhận diện, nhưng `jti` tự nó không tạo ra khả năng thu hồi.
+- The issuer still manages keys and issuance policy.
+- The verifier may maintain a denylist or revocation state.
+- The system may check account or session status.
+- The token may carry `jti` to support identification, yet `jti` by itself does not create revocation capability.
 
-Nếu quyền thay đổi sau khi JWT được phát hành, claims trong token không tự cập nhật. Nếu cần thu hồi ngay, hệ thống phải bổ sung một cơ chế để verifier biết token hoặc phiên đã bị vô hiệu hóa.
+If permissions change after a JWT is issued, claims inside the token do not update automatically. If immediate revocation is needed, the system must add a mechanism for verifiers to know the token or session has been invalidated.
 
-## 4. Reference token: giá trị tham chiếu đến trạng thái phía máy chủ
+## 4. Reference Token: Value Referencing Server-Side State
 
-### 4.1. Bản chất của token tham chiếu
+### 4.1. Nature of a Reference Token
 
-Reference token (thường gọi là **opaque token**) là một chuỗi được tạo đủ khó đoán để client trình cho máy chủ. Chuỗi này không tự mang một tập claims mà resource server có thể tin cậy chỉ bằng cách giải mã. Thay vào đó, nó đóng vai trò như **khóa tra cứu**:
+A reference token (often called an **opaque token**) is a string generated with sufficient unpredictability for the client to present to the server. This string does not carry a set of claims that the resource server can trust simply by decoding. Instead, it acts as a **lookup key**:
 
 ```text
-Client gửi reference token
+Client sends reference token
           |
           v
-Resource server / dịch vụ kiểm tra
+Resource server / inspection service
           |
           v
-Tra cứu token trong kho dữ liệu
+Look up token in data store
           |
           v
-Đọc trạng thái, chủ thể, audience, scope, thời hạn
+Read status, subject, audience, scope, expiration
           |
           v
-Chấp nhận hoặc từ chối theo chính sách
+Accept or reject per policy
 ```
 
-Giá trị token có thể là một chuỗi ngẫu nhiên, không chứa user ID, scope hay thời gian hết hạn ở dạng đọc được. Máy chủ duy trì thông tin tương ứng trong cơ sở dữ liệu hoặc dịch vụ quản lý token.
+The token value may be a random string containing no readable user ID, scope, or expiration time. The server maintains the corresponding information in a database or token management service.
 
-### 4.2. Luồng kiểm tra reference access token
+### 4.2. Reference Access Token Validation Flow
 
 ```mermaid
 sequenceDiagram
@@ -115,229 +115,229 @@ sequenceDiagram
     participant C as Client
     participant API as Resource server
     participant AS as Authorization server / Token store
-    C->>API: Yêu cầu API + opaque access token
-    API->>AS: Tra cứu / introspection token
-    AS->>AS: Kiểm tra trạng thái, thời hạn, quyền
-    AS-->>API: active + metadata theo chính sách
-    alt Token đang hoạt động và đủ quyền
-        API-->>C: Trả kết quả được phép
-    else Token không hoạt động hoặc không đủ quyền
-        API-->>C: Từ chối
+    C->>API: API request + opaque access token
+    API->>AS: Lookup / token introspection
+    AS->>AS: Check status, expiration, permissions
+    AS-->>API: active + metadata per policy
+    alt Token active and authorized
+        API-->>C: Return permitted result
+    else Token inactive or unauthorized
+        API-->>C: Reject
     end
 ```
 
-Trong OAuth 2.0, **Token Introspection** được chuẩn hóa trong [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662). Resource server có thể hỏi authorization server về trạng thái của token qua endpoint introspection khi hệ thống hỗ trợ. RFC 7662 định nghĩa phản hồi có trường `active` và có thể có metadata như scope, client, subject, audience, issuer hoặc thời hạn tùy chính sách.
+In OAuth 2.0, **Token Introspection** is standardized in [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662). The resource server can ask the authorization server about a token's status via the introspection endpoint when supported by the system. RFC 7662 defines a response with an `active` field and optional metadata such as scope, client, subject, audience, issuer, or expiration depending on policy.
 
-Không phải mọi reference token đều bắt buộc phải dùng RFC 7662. Một hệ thống nội bộ có thể tra cứu kho dữ liệu trực tiếp hoặc dùng giao thức riêng. Điều quan trọng là **bên nhận cần nguồn dữ liệu có thẩm quyền để biết token còn hoạt động và được phép dùng hay không**.
+Not every reference token is required to use RFC 7662. An internal system may query its data store directly or use a custom protocol. What matters is that **the recipient needs an authoritative data source to know whether the token is still active and permitted for use**.
 
-### 4.3. Ưu điểm và đánh đổi
+### 4.3. Advantages and Trade-Offs
 
-| Ưu điểm | Đánh đổi |
+| Advantage | Trade-off |
 | --- | --- |
-| Có thể thu hồi tập trung bằng cách vô hiệu hóa bản ghi | Resource server cần truy cập kho dữ liệu hoặc dịch vụ kiểm tra |
-| Quyền và trạng thái mới có thể được phản ánh nhanh qua tra cứu | Tăng độ trễ và phụ thuộc vào khả năng sẵn sàng của dịch vụ trạng thái |
-| Chuỗi token không tự bộc lộ claims | Máy chủ phải bảo vệ kho token và metadata |
-| Token thường ngắn hơn một JWT nhiều claims | Cần quản lý ánh xạ token đến chủ thể, audience, scope và thời hạn |
-| Dễ áp dụng chính sách tập trung | Cache trạng thái có thể làm chậm việc nhận biết thu hồi nếu không thiết kế cẩn thận |
+| Can be revoked centrally by invalidating the record | Resource server needs access to the data store or inspection service |
+| Updated permissions and status can be reflected quickly via lookup | Increases latency and dependency on availability of the state service |
+| Token string does not reveal claims on its own | Server must protect the token store and metadata |
+| Token is usually shorter than a JWT with many claims | Requires managing mapping from token to subject, audience, scope, and expiration |
+| Easier to enforce centralized policies | Caching status can delay revocation awareness if not carefully designed |
 
-Opaque không có nghĩa là không nhạy cảm. Nếu token bị đánh cắp, kẻ tấn công vẫn có thể sử dụng nó theo quyền được cấp. Giá trị tham chiếu phải có entropy cao, được truyền qua kênh bảo mật và được bảo vệ khi lưu giữ.
+Opaque does not mean non-sensitive. If the token is stolen, an attacker can still use it according to its granted permissions. Reference values must have high entropy, be transmitted over secure channels, and be protected during storage.
 
-## 5. Session identifier: mã định danh một phiên
+## 5. Session Identifier: Identifier of a Session
 
-### 5.1. Session ID nhận diện điều gì?
+### 5.1. What Does a Session ID Identify?
 
-Session identifier (session ID) là giá trị dùng để máy chủ nhận ra **bản ghi phiên cụ thể** trong những yêu cầu tiếp theo. Sau khi người dùng xác thực thành công, máy chủ có thể tạo một phiên và sinh session ID ngẫu nhiên. Client giữ ID này, thường trong cookie, rồi gửi lại khi truy cập ứng dụng.
+A session identifier (session ID) is a value used by the server to recognize a **specific session record** across subsequent requests. After a user authenticates successfully, the server can create a session and generate a random session ID. The client holds this ID, usually in a cookie, and sends it back when accessing the application.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: session_id=<random-session-id>; Secure; HttpOnly; SameSite=Lax; Path=/
 ```
 
-Cookie chỉ mang một định danh tham chiếu. Máy chủ tra cứu bản ghi phiên tương ứng, có thể chứa:
+The cookie carries only a reference identifier. The server looks up the corresponding session record, which may contain:
 
-- Chủ thể hoặc tài khoản đã xác thực.
-- Thời điểm tạo phiên và lần hoạt động gần nhất.
-- Thời hạn nhàn rỗi (*idle timeout*) và thời hạn tuyệt đối.
-- Mức độ xác thực hoặc trạng thái xác thực nhiều yếu tố.
-- Client/thiết bị và các thuộc tính rủi ro theo chính sách.
-- Trạng thái hoạt động, bị khóa hoặc đã kết thúc.
-- Liên kết đến quyền hoặc credential liên quan nếu kiến trúc cần.
+- Authenticated subject or account.
+- Session creation time and last activity time.
+- Idle timeout and absolute timeout.
+- Authentication level or multi-factor authentication status.
+- Client/device and risk attributes per policy.
+- Active, locked, or terminated status.
+- Links to related permissions or credentials if the architecture requires.
 
-Session ID **không phải danh tính người dùng** và không nên chứa trực tiếp thông tin cá nhân hoặc quyền ở dạng dễ đọc. Nó là một giá trị bí mật có khả năng tham chiếu đến trạng thái phiên.
+A session ID **is not a user identity** and should not directly contain personal information or permissions in readable form. It is a secret value capable of referencing session state.
 
-### 5.2. Luồng phiên phía máy chủ
+### 5.2. Server-Side Session Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt / Client
-    participant A as Ứng dụng
-    participant S as Kho phiên
-    U->>B: Hoàn tất quy trình đăng nhập
-    B->>A: Gửi kết quả xác thực
-    A->>S: Tạo bản ghi phiên + session ID mới
-    S-->>A: Bản ghi phiên đã tạo
-    A-->>B: Set-Cookie với session ID
-    B->>A: Yêu cầu tiếp theo + cookie
-    A->>S: Tra cứu session ID
-    S-->>A: Trạng thái phiên
-    A->>A: Kiểm tra phiên và chính sách truy cập
-    A-->>B: Kết quả
+    actor U as User
+    participant B as Browser / Client
+    participant A as Application
+    participant S as Session Store
+    U->>B: Complete login flow
+    B->>A: Submit authentication result
+    A->>S: Create session record + new session ID
+    S-->>A: Created session record
+    A-->>B: Set-Cookie with session ID
+    B->>A: Subsequent request + cookie
+    A->>S: Look up session ID
+    S-->>A: Session status
+    A->>A: Check session and access policy
+    A-->>B: Result
 ```
 
-Phiên có thể bị kết thúc bằng cách vô hiệu hóa bản ghi phía máy chủ. Từ thời điểm các thành phần kiểm tra trạng thái nhận biết thay đổi, session ID cũ không còn đại diện cho phiên hoạt động.
+A session can be terminated by invalidating the record server-side. From the moment state-checking components observe the change, the old session ID no longer represents an active session.
 
-### 5.3. Session ID là credential nhạy cảm
+### 5.3. Session ID Is a Sensitive Credential
 
-Trong mô hình cookie phiên thông thường, ai có được session ID có thể thử mạo danh phiên tương ứng. Vì vậy:
+In a typical session cookie model, anyone who obtains the session ID can attempt to impersonate the corresponding session. Therefore:
 
-- Sinh ID bằng nguồn ngẫu nhiên mật mã, có entropy đủ lớn và không thể đoán.
-- Dùng HTTPS/TLS; đặt cookie phù hợp như `Secure`, `HttpOnly`, `SameSite`.
-- Không đưa session ID vào URL, log hoặc thông điệp lỗi.
-- Tạo ID mới sau đăng nhập và khi nâng quyền để chống session fixation.
-- Hủy hoặc vô hiệu hóa phiên phía máy chủ khi đăng xuất, hết hạn hoặc phát hiện xâm phạm.
-- Có biện pháp chống CSRF nếu trình duyệt tự động gửi cookie trong yêu cầu cross-site; `SameSite` hữu ích nhưng không phải lúc nào cũng là biện pháp duy nhất.
+- Generate IDs using a cryptographic random source with sufficient entropy and unpredictability.
+- Use HTTPS/TLS; set appropriate cookie flags such as `Secure`, `HttpOnly`, and `SameSite`.
+- Do not place session IDs in URLs, logs, or error messages.
+- Regenerate a new ID after login and upon privilege escalation to prevent session fixation.
+- Destroy or invalidate the session server-side on logout, expiration, or detected compromise.
+- Implement anti-CSRF protections if browsers automatically send cookies in cross-site requests; `SameSite` is helpful, though not always sufficient on its own.
 
-Session ID không tự chống được XSS hoặc CSRF. `HttpOnly` hạn chế việc đọc cookie từ script, nhưng mã độc chạy trong origin vẫn có thể thực hiện hành động thay người dùng. Các lớp bảo vệ ứng dụng vẫn cần thiết.
+A session ID does not protect against XSS or CSRF by itself. `HttpOnly` restricts reading cookies from scripts, yet malicious code running within the origin can still perform actions on behalf of the user. Application-level defenses remain necessary.
 
-## 6. Reference token và session ID: giống ở hình thức, khác ở ngữ nghĩa
+## 6. Reference Token and Session ID: Similar in Form, Different in Semantics
 
-Đây là phần dễ nhầm nhất vì cả hai có thể là chuỗi ngẫu nhiên và đều cần tra cứu phía máy chủ.
+This is the most easily confused area because both can be random strings and both require server-side lookups.
 
-| Câu hỏi | Reference token | Session ID |
+| Question | Reference token | Session ID |
 | --- | --- | --- |
-| Nó tham chiếu đến gì? | Một credential/token record và metadata quyền truy cập | Một bản ghi phiên đăng nhập/tương tác |
-| Bên thường nhận | Resource server hoặc authorization server tùy quy trình | Ứng dụng hoặc dịch vụ quản lý phiên |
-| Trạng thái được tra cứu | Token active/revoked, subject, client, scope, audience, expiry | Session active/ended, chủ thể, idle/absolute timeout, mức xác thực |
-| Mục đích chính | Chứng minh client đang có credential được cấp để truy cập tài nguyên | Liên kết các yêu cầu với cùng một phiên đã xác thực |
-| Thu hồi | Vô hiệu hóa token record hoặc thu hồi theo giao thức | Kết thúc/vô hiệu hóa session record |
-| Phạm vi | Có thể dành cho một resource server hoặc nhiều audience theo chính sách | Thường gắn với ứng dụng, thiết bị hoặc phiên cụ thể |
+| What does it reference? | A credential/token record and access permission metadata | A login/interactive session record |
+| Typical recipient | Resource server or authorization server depending on flow | Application or session management service |
+| Looked-up state | Token active/revoked, subject, client, scope, audience, expiry | Session active/ended, subject, idle/absolute timeout, authentication level |
+| Primary purpose | Prove the client holds a credential issued to access resources | Link requests to the same authenticated session |
+| Revocation | Invalidate token record or revoke per protocol | End/invalidate session record |
+| Scope | Can target one resource server or multiple audiences per policy | Usually bound to a specific application, device, or session |
 
-### 6.1. Một session ID có thể được dùng như opaque credential không?
+### 6.1. Can a Session ID Be Used as an Opaque Credential?
 
-Về mặt kỹ thuật, session ID thường là một opaque value. Nếu máy chủ nhận nó và tra cứu trạng thái, nó có hình thức tương tự reference token. Tuy nhiên, ý nghĩa nghiệp vụ khác nhau:
+Technically, a session ID is usually an opaque value. If a server receives it and looks up state, it resembles a reference token in form. However, the business semantics differ:
 
-- Nếu giá trị được dùng để khôi phục trạng thái đăng nhập của ứng dụng, nó đang đóng vai trò **session identifier**.
-- Nếu giá trị được cấp như access credential để resource server tra cứu quyền truy cập, nó đang đóng vai trò **reference access token**.
-- Một kiến trúc có thể liên kết token record với session record hoặc dùng một định danh chung, nhưng phải xác định rõ chính sách và phạm vi của từng vai trò.
+- If the value is used to restore an application's logged-in state, it is serving as a **session identifier**.
+- If the value is issued as an access credential for a resource server to look up access permissions, it is serving as a **reference access token**.
+- An architecture may link a token record to a session record or share an identifier, but must clearly define the policy and scope of each role.
 
-Không nên mặc định một session cookie có thể được gửi đến mọi API như access token, hoặc một opaque access token có thể thay thế đầy đủ quy trình quản lý phiên của ứng dụng.
+One should not assume a session cookie can be sent to every API as an access token, or that an opaque access token can fully replace an application's session management process.
 
-### 6.2. Vì sao không nên dùng một chuỗi cho mọi mục đích?
+### 6.2. Why Not Use One String for Every Purpose?
 
-Nếu cùng một giá trị vừa là session ID, vừa là access token cho nhiều API, vừa là refresh credential, việc lộ một bản sao có thể mở rộng phạm vi thiệt hại. Các mục đích khác nhau thường cần:
+If the same value acts as session ID, access token for multiple APIs, and refresh credential, leaking a single copy expands the blast radius. Different purposes typically require:
 
-- Audience và quyền khác nhau.
-- Thời hạn và cơ chế thu hồi khác nhau.
-- Nơi lưu và kênh truyền khác nhau.
-- Chính sách rotation, kiểm tra trạng thái và giám sát khác nhau.
+- Different audiences and permissions.
+- Different lifetimes and revocation mechanisms.
+- Different storage locations and transport channels.
+- Different rotation, status-check, and monitoring policies.
 
-Tách credential theo mục đích giúp giới hạn quyền và thu hồi chính xác hơn. Nếu hệ thống cố ý hợp nhất, cần đánh giá rõ rủi ro và kiểm soát tương đương.
+Separating credentials by purpose enables tighter permission scoping and more precise revocation. If a system intentionally unifies them, it must carefully evaluate the risks and apply equivalent controls.
 
-## 7. Cách ba mô hình hoạt động trong cùng một kiến trúc
+## 7. How the Three Models Operate in the Same Architecture
 
-Giả sử một tổ chức có trình duyệt web, dịch vụ danh tính và API đơn hàng. Có thể triển khai theo các mô hình khác nhau:
+Suppose an organization has a web browser, an identity service, and an orders API. Different models can be implemented:
 
-### Mô hình A — JWT access token
+### Model A — JWT Access Token
 
-1. Người dùng đăng nhập qua dịch vụ danh tính.
-2. Dịch vụ cấp JWT access token với `aud: "orders-api"`, scope phù hợp và `exp` ngắn.
-3. Trình duyệt hoặc một thành phần client được phép giữ token.
-4. API đơn hàng xác minh chữ ký bằng khóa tin cậy, kiểm tra issuer, audience, thời gian và quyền.
-5. Nếu cần thu hồi trước hạn, hệ thống bổ sung trạng thái hoặc chính sách kiểm tra khác.
+1. The user logs in through the identity service.
+2. The service issues a JWT access token with `aud: "orders-api"`, appropriate scope, and short `exp`.
+3. The browser or an authorized client component holds the token.
+4. The orders API verifies the signature using a trusted key and checks issuer, audience, time, and permissions.
+5. If early revocation is needed, the system adds state or other verification policies.
 
-### Mô hình B — Opaque reference access token
+### Model B — Opaque Reference Access Token
 
-1. Người dùng đăng nhập và được cấp một access token ngẫu nhiên.
-2. Client gửi token đến API đơn hàng.
-3. API tra cứu token hoặc gọi introspection.
-4. Dịch vụ có thẩm quyền trả trạng thái active, audience, scope và thời hạn.
-5. Khi token bị thu hồi, bản ghi bị vô hiệu hóa; các lần kiểm tra tiếp theo sẽ nhận trạng thái không hoạt động theo độ mới của dữ liệu/cache.
+1. The user logs in and is issued a random access token.
+2. The client sends the token to the orders API.
+3. The API looks up the token or calls introspection.
+4. The authoritative service returns active status, audience, scope, and expiration.
+5. When the token is revoked, the record is invalidated; subsequent checks receive an inactive status subject to data/cache freshness.
 
-### Mô hình C — Session ID cho ứng dụng web
+### Model C — Session ID for a Web Application
 
-1. Người dùng đăng nhập vào ứng dụng.
-2. Ứng dụng tạo session record và gửi session ID qua cookie an toàn.
-3. Các yêu cầu tiếp theo mang cookie; ứng dụng tra cứu session record.
-4. Khi hết idle timeout, absolute timeout hoặc đăng xuất, ứng dụng vô hiệu hóa phiên.
-5. Nếu ứng dụng cần gọi API riêng, nó có thể sử dụng credential khác phù hợp với API thay vì tự động dùng session ID làm access token.
+1. The user logs in to the application.
+2. The application creates a session record and sends a session ID via a secure cookie.
+3. Subsequent requests carry the cookie; the application looks up the session record.
+4. Upon idle timeout, absolute timeout, or logout, the application invalidates the session.
+5. If the application needs to call separate APIs, it can use other API-appropriate credentials rather than automatically using the session ID as an access token.
 
-Ba mô hình không loại trừ lẫn nhau. Một ứng dụng có thể dùng session ID giữa trình duyệt và web app, rồi dùng access token riêng giữa backend và API. Access token đó có thể là JWT hoặc opaque tùy kiến trúc.
+The three models are not mutually exclusive. An application can use a session ID between the browser and the web app, and then use separate access tokens between the backend and APIs. Those access tokens can be JWT or opaque depending on the architecture.
 
-## 8. So sánh vận hành: trạng thái, thu hồi và độ sẵn sàng
+## 8. Operational Comparison: State, Revocation, and Availability
 
-| Khía cạnh | JWT tự chứa | Reference token | Session ID |
+| Aspect | Self-contained JWT | Reference token | Session ID |
 | --- | --- | --- | --- |
-| Nguồn quyết định ban đầu | Claims đã được issuer bảo vệ | Token record trong kho/dịch vụ có thẩm quyền | Session record trong kho phiên |
-| Xử lý mỗi yêu cầu | Có thể cục bộ sau khi xác minh | Thường cần tra cứu hoặc cache kết quả | Thường cần tra cứu hoặc cache trạng thái phiên |
-| Phản ánh thay đổi quyền | Claims cũ có thể còn hiệu lực đến `exp` nếu không kiểm tra thêm | Có thể cập nhật trạng thái token/scope ở nơi lưu | Có thể cập nhật trạng thái phiên, nhưng quyền tài nguyên có thể vẫn cần kiểm tra riêng |
-| Thu hồi trước hạn | Cần denylist, introspection, kiểm tra trạng thái hoặc chiến lược khác | Vô hiệu hóa bản ghi; hiệu lực phụ thuộc cache/đồng bộ | Kết thúc bản ghi phiên |
-| Phụ thuộc mạng khi xác minh | Có thể thấp nếu khóa được cache và không cần tra cứu | Thường cao hơn do cần trạng thái trung tâm | Thường cần kho phiên sẵn sàng |
-| Chi phí quản lý | Khóa, issuer, thuật toán, thời hạn và chính sách | Sinh token, lưu trữ, tra cứu, thu hồi và bảo vệ kho | Sinh ID, lưu trạng thái, timeout, rotation và bảo vệ cookie |
-| Dữ liệu client giữ | Token có thể dài và chứa claims đọc được | Chuỗi tham chiếu thường ngắn | Session ID thường ngắn, không chứa trạng thái |
+| Initial decision source | Claims protected by the issuer | Token record in authoritative store/service | Session record in session store |
+| Per-request processing | Can be local after verification | Usually requires lookup or cached result | Usually requires lookup or cached session state |
+| Reflecting permission changes | Old claims may remain valid until `exp` without extra checks | Token/scope status can be updated at the store | Session status can be updated, though resource permissions may still need separate checks |
+| Early revocation | Requires denylist, introspection, status checks, or another strategy | Invalidate record; immediacy depends on cache/sync | Terminate session record |
+| Network dependency on verification | Can be low if keys are cached and no lookup is needed | Usually higher due to central state requirement | Usually requires available session store |
+| Management overhead | Keys, issuer, algorithms, lifetimes, and policy | Token generation, storage, lookup, revocation, and store protection | ID generation, state storage, timeouts, rotation, and cookie protection |
+| Client-held data | Token can be long and contain readable claims | Reference string is usually short | Session ID is usually short, contains no state |
 
-### Cache thay đổi mức độ tức thời của thu hồi
+### Caching Changes the Immediacy of Revocation
 
-Ngay cả với reference token hoặc session ID, việc lưu trạng thái phía máy chủ không bảo đảm mọi nơi biết thay đổi tức thì. Nếu resource server cache kết quả introspection trong 5 phút, token vừa bị thu hồi có thể vẫn được chấp nhận trong thời gian cache còn hiệu lực. Cần chọn thời gian cache theo yêu cầu bảo mật và khả năng chịu tải.
+Even with reference tokens or session IDs, storing state server-side does not guarantee everywhere knows about changes instantaneously. If a resource server caches introspection results for 5 minutes, a freshly revoked token may still be accepted while the cache remains valid. Cache durations must be chosen according to security requirements and load capacity.
 
-Với JWT, cache khóa công khai cũng cần có chính sách cập nhật khi khóa bị ngừng tin cậy. Cache không được biến dữ liệu cũ hoặc nguồn chưa xác minh thành nguồn tin cậy.
+With JWT, public key caches also need update policies when a key is distrusted. Caching must not turn stale data or unverified sources into trusted authorities.
 
-## 9. Ví dụ lựa chọn theo nhu cầu
+## 9. Example Choices by Need
 
-| Nhu cầu | Mô hình có thể phù hợp | Lý do |
+| Need | Potentially suitable model | Reason |
 | --- | --- | --- |
-| Nhiều API cần xác minh claims cục bộ, giảm tra cứu tập trung | JWT access token | Có thể xác minh bằng khóa đã tin cậy và kiểm tra audience/claims |
-| Cần thu hồi tập trung và phản ánh trạng thái token mới | Reference access token | Có bản ghi trạng thái có thể vô hiệu hóa và tra cứu |
-| Web app cần duy trì trạng thái đăng nhập và đăng xuất tại máy chủ | Session ID | Phiên có bản ghi, timeout và khả năng kết thúc tập trung |
-| Trình duyệt gọi web app, backend gọi nhiều API | Session ID ở ranh giới trình duyệt; access token riêng ở ranh giới dịch vụ | Tách credential theo mục đích và audience |
-| Có yêu cầu offline verification nhưng vẫn cần thu hồi khẩn cấp | JWT kết hợp cơ chế kiểm tra trạng thái/denylist | Giữ khả năng xác minh cục bộ và bổ sung đường thu hồi |
+| Multiple APIs need local claims verification, reducing central lookups | JWT access token | Can verify with trusted keys and check audience/claims |
+| Need centralized revocation and reflecting latest token status | Reference access token | Has a state record that can be invalidated and looked up |
+| Web app needs to maintain login state and server-side logout | Session ID | Sessions have records, timeouts, and centralized termination |
+| Browser calls web app, backend calls multiple APIs | Session ID at browser boundary; separate access tokens at service boundary | Separates credentials by purpose and audience |
+| Offline verification required, yet emergency revocation still needed | JWT combined with status check/denylist mechanism | Retains local verification while adding a revocation path |
 
-Không có một lựa chọn luôn tốt hơn. Cần đánh giá số lượng resource server, yêu cầu thu hồi, độ sẵn sàng, độ trễ, độ nhạy cảm của dữ liệu, khả năng quản lý khóa và mô hình đe dọa.
+No single option is always better. Evaluate the number of resource servers, revocation requirements, availability, latency, data sensitivity, key management capability, and threat model.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-1. **Gọi mọi chuỗi credential là JWT:** opaque token và session ID không tự trở thành JWT chỉ vì được gửi trong header hoặc cookie.
-2. **Cho rằng JWT luôn stateless:** hệ thống vẫn có thể cần trạng thái thu hồi, phiên, tài khoản và quyền.
-3. **Cho rằng opaque token an toàn vì không đọc được:** token bị lộ vẫn có thể bị sử dụng như bearer credential.
-4. **Dùng session ID làm access token cho mọi API:** session ID thường có phạm vi phiên ứng dụng; API cần credential và audience phù hợp.
-5. **Dùng access token làm refresh token:** hai loại có mục đích, nơi nhận và chính sách khác nhau.
-6. **Tin một session ID lâu dài:** cần rotation sau xác thực/nâng quyền, timeout và vô hiệu hóa khi kết thúc phiên.
-7. **Cho rằng thu hồi ở máy chủ luôn có hiệu lực tức thì:** cache và đồng bộ có thể tạo cửa sổ chấp nhận token đã bị thu hồi.
-8. **Đưa dữ liệu nhạy cảm vào JWT JWS:** payload có thể đọc được; chữ ký không phải mã hóa.
-9. **Không kiểm tra audience và scope:** credential hợp lệ ở một API không mặc nhiên hợp lệ ở API khác hoặc cho thao tác khác.
-10. **Chỉ xóa cookie khi đăng xuất:** nếu session hoặc refresh credential vẫn hoạt động ở phía máy chủ, cần xử lý trạng thái tương ứng.
+1. **Calling every credential string a JWT:** opaque tokens and session IDs do not become JWTs merely by being sent in headers or cookies.
+2. **Assuming JWT is always stateless:** the system may still need revocation state, sessions, accounts, and permissions.
+3. **Assuming opaque tokens are safe because they are unreadable:** a leaked token can still be used as a bearer credential.
+4. **Using session IDs as access tokens for all APIs:** session IDs usually have application-session scope; APIs need appropriate credentials and audiences.
+5. **Using access tokens as refresh tokens:** the two types have different purposes, recipients, and policies.
+6. **Trusting a long-lived session ID:** needs rotation after authentication/privilege elevation, timeouts, and invalidation when the session ends.
+7. **Assuming server-side revocation is always instantaneous:** caches and synchronization can create a window accepting revoked tokens.
+8. **Putting sensitive data into JWS JWTs:** the payload can be read; signing is not encryption.
+9. **Failing to verify audience and scope:** a credential valid at one API is not automatically valid at another API or for another operation.
+10. **Only deleting cookies on logout:** if the session or refresh credential remains active server-side, corresponding state must be handled.
 
-## 11. Checklist khi phân tích một credential
+## 11. Checklist When Analyzing a Credential
 
-Khi gặp một giá trị được gọi là “token” hoặc “session”, hãy hỏi:
+When encountering a value called a "token" or "session", ask:
 
-1. Giá trị này là **định dạng JWT**, **reference credential** hay **session identifier**?
-2. Nó đại diện cho quyền truy cập, trạng thái phiên hay chỉ là định danh một đối tượng?
-3. Bên nhận xác minh bằng chữ ký/khóa hay tra cứu trạng thái ở đâu?
-4. Credential dành cho audience, client, thiết bị hoặc dịch vụ nào?
-5. Nó có thời hạn bao lâu và điều kiện nào khiến nó không còn hoạt động?
-6. Thu hồi có hiệu lực qua cơ chế nào? Cache và đồng bộ tạo ra độ trễ bao lâu?
-7. Nó được lưu và truyền qua cookie, header hay kênh nào? Có nguy cơ CSRF, XSS hoặc replay không?
-8. Nó có bị dùng chung cho nhiều mục đích không? Có thể tách credential để giảm phạm vi thiệt hại không?
+1. Is this value a **JWT format**, a **reference credential**, or a **session identifier**?
+2. Does it represent access rights, session state, or merely an object identifier?
+3. Does the recipient verify via signature/key or where does it look up state?
+4. Which audience, client, device, or service is the credential intended for?
+5. What is its lifetime and what conditions render it inactive?
+6. Through what mechanism does revocation take effect? How much delay do caching and synchronization introduce?
+7. Is it stored and transmitted via cookie, header, or which channel? Are there CSRF, XSS, or replay risks?
+8. Is it reused across multiple purposes? Can credentials be separated to reduce blast radius?
 
-## 12. Kết luận
+## 12. Conclusion
 
-JWT, reference token và session ID có thể cùng là chuỗi ký tự được client gửi đến máy chủ, nhưng **chúng không cùng ý nghĩa**:
+JWT, reference tokens, and session IDs may all be character strings sent by a client to a server, yet **they do not share the same meaning**:
 
-- **JWT** mang claims theo một định dạng chuẩn và có thể được bảo vệ bằng chữ ký/MAC hoặc mã hóa.
-- **Reference token** là giá trị tham chiếu đến credential và trạng thái được quản lý phía máy chủ.
-- **Session ID** nhận diện một phiên đăng nhập hoặc tương tác được quản lý phía máy chủ.
+- **JWT** carries claims in a standardized format and can be protected by signature/MAC or encryption.
+- **Reference token** is a value referencing a credential and state managed server-side.
+- **Session ID** identifies a login or interactive session managed server-side.
 
-Reference token và session ID có thể cùng dùng cơ chế tra cứu, nhưng một bên thường đại diện cho quyền truy cập token, bên kia đại diện cho trạng thái phiên. Thiết kế an toàn cần xác định rõ mục đích, audience, nơi lưu, cách xác minh, vòng đời và cơ chế thu hồi của từng giá trị.
+Reference tokens and session IDs can both use lookup mechanisms, yet one typically represents token access rights while the other represents session state. Secure design requires clearly defining the purpose, audience, storage location, verification method, lifecycle, and revocation mechanism for each value.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định dạng JWT và claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): bảo vệ tính toàn vẹn và chữ ký.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái token tại authorization server.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token trong OAuth 2.0.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng bearer access token và rủi ro.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookie và cơ chế quản lý trạng thái HTTP.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): thực hành bảo vệ session ID và phiên đăng nhập.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT format and claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): integrity protection and signatures.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): inspecting token status at the authorization server.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation in OAuth 2.0.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer access token usage and risks.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookies and HTTP state management mechanisms.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): practices for protecting session IDs and login sessions.

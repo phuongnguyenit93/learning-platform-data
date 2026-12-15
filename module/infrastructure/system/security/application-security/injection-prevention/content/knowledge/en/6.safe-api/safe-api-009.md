@@ -1,87 +1,87 @@
-# API không eval string: giữ dữ liệu tách khỏi mã và chỉ thị thực thi
+# APIs Without String `eval`: Keeping Data Separate from Executable Code and Directives
 
-> **Chương:** Safe API  
-> **Bài học:** API không eval string  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Phạm vi gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection và các kỹ thuật tham số hóa, output encoding, kiểm thử, phòng vệ theo ngữ cảnh.
+> **Chapter:** Safe API  
+> **Lesson:** APIs Without String `eval`  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — examining injection when untrusted data is interpreted as commands, queries, or executable syntax. Scope covers SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, prompt injection, and parameterization, output encoding, testing, and context-aware defense techniques.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Nhận diện các API **thực thi hoặc diễn giải chuỗi như mã**: JavaScript `eval`/`Function`, Python `eval`/`exec`, shell, raw SQL, template source và các dạng interpreter khác.
-2. Giải thích vì sao lọc ký tự hoặc biểu thức chính quy không thể biến chuỗi tùy ý thành mã thực thi an toàn.
-3. Thay thiết kế “nhận chuỗi rồi thực thi” bằng **API có cấu trúc**, dữ liệu có kiểu, callback định sẵn, parameter binding hoặc một ngôn ngữ miền hẹp.
-4. Phân biệt những phép **parse dữ liệu** được thiết kế cho định dạng cụ thể với việc đánh giá **ngôn ngữ chương trình**.
-5. Tổ chức kiểm thử, migration và review để tránh code injection trực tiếp lẫn injection gián tiếp qua wrapper, job và dữ liệu đã lưu.
+1. Identify APIs that **execute or interpret strings as code**: JavaScript `eval`/`Function`, Python `eval`/`exec`, shells, raw SQL, template sources, and other interpreters.
+2. Explain why character filtering or regular expressions cannot turn arbitrary strings into safe executable code.
+3. Replace "receive string then execute" designs with **structured APIs**, typed data, predefined callbacks, parameter binding, or a narrow domain language.
+4. Distinguish **data parsing** designed for specific formats from evaluating a **programming language**.
+5. Organize testing, migration, and code reviews to prevent direct code injection as well as indirect injection through wrappers, background jobs, and stored data.
 
-## 1. Vấn đề cốt lõi: dữ liệu bị diễn giải thành mã
+## 1. Core Problem: Data Being Interpreted as Code
 
-**Eval string** là cách gọi một chuỗi ký tự để một interpreter phân tích nó như **chương trình, biểu thức hoặc chỉ thị có thể thực thi**. Khi chuỗi do nguồn không tin cậy ảnh hưởng, ứng dụng có thể trao cho dữ liệu khả năng quyết định hành vi vốn phải do code và chính sách của ứng dụng kiểm soát.
+**String eval** refers to calling an API with a character string so an interpreter parses it as **a program, expression, or executable directive**. When the string is influenced by an untrusted source, the application can hand data the power to decide behavior that belongs solely to application code and policy.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```javascript
-const expression = req.body.expression; // Input từ client.
-const result = eval(expression);        // Có nguy cơ code injection.
+const expression = req.body.expression; // Input from client.
+const result = eval(expression);        // Code injection risk.
 ```
 
-Ví dụ Python:
+Python example:
 
 ```python
 expression = request.json["expression"]
-result = eval(expression)  # Diễn giải input như biểu thức Python.
+result = eval(expression)  # Interprets input as a Python expression.
 ```
 
-Hai ví dụ này cho phép người gửi quyết định cú pháp được interpreter đánh giá trong tiến trình ứng dụng. Hậu quả cụ thể tùy ngôn ngữ, scope, runtime và quyền tiến trình, nhưng **ranh giới dữ liệu → mã đã bị phá vỡ**.
+Both examples let the sender decide syntax evaluated by the interpreter inside the application process. Concrete impact depends on language, scope, runtime, and process privileges, yet the **data → code boundary has been broken**.
 
-Điều này tương tự bản chất của nhiều dạng injection:
+This mirrors the root nature of many injection classes:
 
 ```text
-Nguồn không tin cậy
-  HTTP / file / DB / queue / log / trang web
+Untrusted source
+  HTTP / file / DB / queue / log / web page
                     |
                     v
-       Giá trị được parse/ghép chuỗi
+       Value parsed / concatenated
                     |
                     v
-          SINK diễn giải cú pháp
+           Syntax-interpreting SINK
    +------------------------------------+
    | eval / exec / Function             |
    | shell / SQL / NoSQL expression     |
    | LDAP / XPath / template / HTML     |
-   | LLM nhận nội dung như chỉ thị       |
+   | LLM treating content as directive  |
    +------------------------------------+
                     |
                     v
-          Hành vi ngoài dự định
+           Unintended behavior
 ```
 
-Cốt lõi của **API không eval string** là làm cho dữ liệu được **truyền như giá trị**, còn cấu trúc thao tác và quyền thực thi được giữ trong phần code đáng tin cậy.
+The essence of **APIs without string `eval`** is ensuring data is **passed strictly as values**, while operation structure and execution authority stay inside trusted code.
 
-## 2. Không phải mọi hàm nhận string đều là eval
+## 2. Not Every Function Accepting a String Is `eval`
 
-Một API nhận string chưa chắc nguy hiểm. Cần hỏi: **ngôn ngữ nào sẽ phân tích chuỗi và kết quả có quyền gây hành vi gì?**
+An API accepting a string is not automatically dangerous. Ask: **which language parses the string, and what actions can the outcome trigger?**
 
-| API / thao tác | Vai trò của string | Rủi ro cần xem |
+| API / Operation | Role of the String | Risks to Examine |
 |---|---|---|
-| `JSON.parse(text)` | Parse theo cú pháp JSON thành giá trị dữ liệu | Không thực thi JavaScript; vẫn cần giới hạn kích thước, schema và xử lý object an toàn |
-| `Number(text)` | Chuyển sang số theo quy tắc JavaScript | Validation/coercion và sai nghĩa nghiệp vụ |
-| `eval(text)` | Đánh giá text như JavaScript | Code injection nếu text không tin cậy |
-| `new Function(text)` | Biên dịch text thành phần thân hàm JavaScript | Code injection; không an toàn chỉ vì không gọi `eval` |
-| `setTimeout(text, delay)` | Một số runtime/browser nhận string làm code | Có thể thực thi code string; dùng callback function |
-| `ast.literal_eval(text)` (Python) | Parse tập literal Python giới hạn | Không thực thi code tùy ý như `eval`; vẫn có rủi ro tiêu thụ tài nguyên với dữ liệu xấu |
-| `subprocess.run(["cmd", arg], shell=False)` | Gửi executable và argv như dữ liệu cấu trúc | Không qua shell; vẫn cần kiểm soát option, executable, đường dẫn và quyền |
-| `subprocess.run("cmd " + input, shell=True)` | Shell diễn giải chuỗi lệnh | OS command injection |
-| DB prepared statement + parameter | Query là cấu trúc xác định; giá trị được bind riêng | Chống SQL injection ở vị trí giá trị; dynamic identifier vẫn cần allowlist |
-| Template engine render input như template source | Chuỗi được parse theo ngôn ngữ template | Server-side template injection nếu source không đáng tin |
-| DOM `textContent` | Chuỗi được chèn thành văn bản | Phù hợp với text; không diễn giải HTML markup |
-| DOM `innerHTML` | Chuỗi được parse thành HTML markup | XSS hoặc DOM injection nếu input không được xử lý theo chính sách |
+| `JSON.parse(text)` | Parses JSON syntax into data values | Does not execute JavaScript; still needs size limits, schema checks, and safe object handling |
+| `Number(text)` | Converts to number per JavaScript rules | Validation/coercion and business-meaning mismatches |
+| `eval(text)` | Evaluates text as JavaScript | Code injection if text is untrusted |
+| `new Function(text)` | Compiles text into a JavaScript function body | Code injection; not safe simply by avoiding the name `eval` |
+| `setTimeout(text, delay)` | Some runtimes/browsers accept strings as code | Can execute string code; pass a callback function |
+| `ast.literal_eval(text)` (Python) | Parses a restricted set of Python literals | Does not run arbitrary code like `eval`; still risks resource exhaustion on adversarial inputs |
+| `subprocess.run(["cmd", arg], shell=False)` | Passes executable and argv as structured data | Avoids shell; still requires controlling options, executable, paths, and privileges |
+| `subprocess.run("cmd " + input, shell=True)` | Shell interprets command string | OS command injection |
+| DB prepared statement + parameters | Query has fixed structure; values bound separately | Prevents SQL injection at value positions; dynamic identifiers still need allowlists |
+| Template engine rendering input as template source | String parsed in template language | Server-side template injection if source is untrusted |
+| DOM `textContent` | String inserted as text | Appropriate for text; never parses HTML markup |
+| DOM `innerHTML` | String parsed as HTML markup | XSS or DOM injection if input is not handled per policy |
 
-**Parse dữ liệu** và **thực thi code** là hai hành vi khác nhau, nhưng một parser dữ liệu vẫn có thể bị lạm dụng nếu ứng dụng đưa kết quả parser vào một sink khác hoặc nếu parser/định dạng cho phép biểu thức mạnh. Ví dụ `JSON.parse` không chạy JavaScript, nhưng việc truyền nguyên object vừa parse vào NoSQL filter có thể gây **NoSQL operator injection**.
+**Data parsing** and **code execution** are distinct behaviors, yet a data parser can still be abused if the application passes parsed results into another sink or if the format permits expressive constructs. For instance, `JSON.parse` runs no JavaScript, yet passing the parsed object straight into a NoSQL filter can cause **NoSQL operator injection**.
 
-## 3. Vì sao lọc ký tự không sửa được eval?
+## 3. Why Character Filtering Cannot Fix `eval`
 
-Giả sử một ứng dụng muốn nhận biểu thức tính toán do người dùng nhập. Lập trình viên cấm các từ khóa được xem là nguy hiểm, rồi vẫn sử dụng `eval`:
+Suppose an application wants to accept user-entered arithmetic expressions. A developer blocks keywords considered dangerous, yet keeps calling `eval`:
 
 ```javascript
 function calculateUnsafe(input) {
@@ -92,21 +92,21 @@ function calculateUnsafe(input) {
 }
 ```
 
-Cách này không tạo được ranh giới an toàn vì:
+This fails to create a security boundary because:
 
-- JavaScript có nhiều biểu thức, toán tử, property access và dạng cú pháp; danh sách vài chuỗi không mô tả được toàn bộ ngôn ngữ.
-- Có thể có nhiều cách biểu diễn cùng hành vi; phép lọc chuỗi không hiểu cú pháp thực tế.
-- Các phiên bản runtime và thư viện có thể bổ sung cú pháp hoặc hành vi.
-- Dữ liệu hợp lệ cũng có thể chứa các từ bị cấm, dẫn tới lỗi nghiệp vụ.
-- Dù cấm một số lệnh, interpreter vẫn đang chạy **ngôn ngữ mạnh hơn tính năng cần thiết**.
+- JavaScript has numerous expressions, operators, property accesses, and syntactic forms; a short list of strings cannot describe the entire language.
+- Equivalent behaviors can be expressed in many ways; string checks do not understand real syntax.
+- Runtime and library versions can add syntax or behaviors.
+- Legitimate data can also contain banned words, causing business bugs.
+- Even after banning some constructs, the interpreter still executes a **language far more powerful than the feature needs**.
 
-Bài toán thật sự là **ngôn ngữ mà ứng dụng định cho phép là gì**. Nếu tính năng chỉ cộng, trừ, nhân, chia hai số thì API nên nhận hai số và một toán tử enum, chứ không nhận mã JavaScript tùy ý.
+The real question is **what language the application intends to allow**. If the feature only adds, subtracts, multiplies, and divides two numbers, the API should accept two numbers and an operator enum—never arbitrary JavaScript.
 
-## 4. JavaScript: thay eval bằng dữ liệu và hàm định sẵn
+## 4. JavaScript: Replacing `eval` with Data and Predefined Functions
 
-### 4.1. Tính toán theo thao tác có cấu trúc
+### 4.1. Structured Operations for Calculation
 
-Thay vì gửi `"2 + 3"` rồi `eval`, client gửi:
+Instead of sending `"2 + 3"` to `eval`, the client sends:
 
 ```json
 {
@@ -116,7 +116,7 @@ Thay vì gửi `"2 + 3"` rồi `eval`, client gửi:
 }
 ```
 
-Server kiểm tra kiểu, phạm vi và ánh xạ operation tới hành vi cố định:
+The server validates types, ranges, and maps `operation` to fixed behavior:
 
 ```javascript
 const OPERATIONS = Object.freeze({
@@ -153,22 +153,22 @@ function calculate(input) {
 }
 ```
 
-Điểm an toàn là người gọi chỉ chọn **một khóa hợp lệ**, không định nghĩa code hoặc callable tùy ý. Ví dụ không giới hạn độ lớn số học theo nghiệp vụ; trong sản phẩm thật có thể cần thêm phạm vi giá trị và kiểm soát độ chính xác.
+Safety comes from the caller selecting only **a valid key**, never defining arbitrary code or callables. This example does not cap numeric magnitude per business rules; production systems may also need range bounds and precision controls.
 
-### 4.2. Gọi callback thay vì string timer
+### 4.2. Passing Callbacks Instead of String Timers
 
 ```javascript
-// Không nên: string được browser diễn giải như mã.
+// Avoid: string is interpreted as code by the browser.
 setTimeout("refreshDashboard()", 1000);
 
-// Nên: truyền callback đã được ứng dụng khai báo.
+// Prefer: pass an application-declared callback.
 setTimeout(refreshDashboard, 1000);
 
-// Nếu cần tham số, truyền dữ liệu qua closure.
+// If arguments are needed, pass data through a closure.
 setTimeout(() => refreshDashboard(dashboardId), 1000);
 ```
 
-Tương tự, không tạo tên hàm từ chuỗi rồi chạy qua `eval`. Sử dụng bảng dispatch:
+Likewise, never build function names from strings and execute them via `eval`. Use a dispatch table:
 
 ```javascript
 const handlers = Object.freeze({
@@ -180,33 +180,33 @@ function dispatch(action, context) {
   if (!Object.prototype.hasOwnProperty.call(handlers, action)) {
     throw new Error("Unsupported action");
   }
-  // Phân quyền và validation cho hành động cụ thể phải thực hiện tại đây.
+  // Authorization and validation for the specific action must run here.
   return handlers[action](context);
 }
 ```
 
-Allowlist action chỉ giới hạn **loại hành động**; vẫn cần xác thực quyền của người gọi, tham số và tài nguyên đích. Không tự động dùng `handlers[action]` trên object có prototype nếu không xác minh key sở hữu của map.
+Action allowlisting only restricts **the action type**; you must still authenticate caller permissions, arguments, and target resources. Never access `handlers[action]` blindly on objects with a prototype chain without verifying own-property membership.
 
-### 4.3. Vì sao `new Function` không phải giải pháp thay thế?
+### 4.3. Why `new Function` Is Not a Solution
 
 ```javascript
-// Vẫn biên dịch input thành JavaScript:
+// Still compiles input into JavaScript:
 const execute = new Function("value", req.body.code);
 const result = execute(5);
 ```
 
-`Function` có khác biệt về scope so với `eval`, nhưng vẫn thực thi mã được tạo từ string. Việc chuyển từ `eval` sang `Function` không sửa nguyên nhân là **input điều khiển chương trình được thực thi**. Những thư viện “expression evaluator” cũng cần được đánh giá theo **ngôn ngữ và capability thực sự**, không chỉ theo tên gọi.
+`Function` differs from `eval` in scoping, yet still executes code constructed from strings. Switching from `eval` to `Function` fails to fix the root cause: **input controls the program executed**. "Expression evaluator" libraries must also be evaluated by their **actual language and capabilities**, not merely their names.
 
-## 5. JavaScript: parse JSON thay vì eval object literal
+## 5. JavaScript: Parse JSON Instead of Evaluating Object Literals
 
-Một pattern cũ là nhận chuỗi JSON rồi gọi `eval`:
+A legacy pattern takes a JSON string and calls `eval`:
 
 ```javascript
-// Không nên: chuỗi "JSON" thực tế có thể bị đánh giá như JavaScript.
+// Avoid: a "JSON" string can actually be evaluated as JavaScript.
 const data = eval("(" + requestBody + ")");
 ```
 
-Dùng parser JSON:
+Use the JSON parser:
 
 ```javascript
 let data;
@@ -226,31 +226,31 @@ if (data === null || typeof data !== "object" ||
 }
 ```
 
-JSON có ngữ pháp dữ liệu, không có câu lệnh JavaScript. Nhưng **JSON.parse không tự validation** về trường hợp sử dụng: object có thể chứa field ngoài mong đợi, cấu trúc lồng sâu, giá trị lớn hoặc khóa đặc biệt. Khi dùng object trong logic cho phép thay đổi property, nên xác định schema, tạo object đích có trường rõ ràng và không merge toàn bộ dữ liệu bên ngoài vào object đặc quyền.
+JSON has a data grammar without JavaScript statements. However, **`JSON.parse` does not validate** domain contracts: objects can carry unexpected fields, deep nesting, huge values, or special keys. When using parsed objects in logic that mutates properties, define a schema, build target objects with explicit fields, and never merge raw external data into privileged objects.
 
-Ví dụ, thay vì sao chép nguyên object vào thiết lập người dùng:
+For example, rather than copying the whole object into user settings:
 
 ```javascript
 const profile = {
   displayName: data.displayName,
   locale: data.locale
 };
-// Kiểm tra type/length/enum trước khi sử dụng.
+// Validate type/length/enum before using.
 ```
 
-Không làm kiểu `Object.assign(systemConfig, data)` khi `data` có thể chứa field ngoài hợp đồng. Vấn đề mass assignment/prototype-related behavior là rủi ro riêng từ **cách sử dụng dữ liệu parse**, không phải vì JSON parser thực thi mã.
+Never write `Object.assign(systemConfig, data)` when `data` can hold out-of-contract keys. Mass assignment and prototype-related issues stem from **how parsed data is consumed**, not from the JSON parser running code.
 
-## 6. Python: thay eval/exec bằng cấu trúc và parser dữ liệu
+## 6. Python: Replacing `eval`/`exec` with Structures and Data Parsers
 
-### 6.1. Dùng JSON parser cho dữ liệu JSON
+### 6.1. Using a JSON Parser for JSON Data
 
 ```python
-# Rủi ro: input được chạy như một biểu thức Python.
+# Risk: input executes as a Python expression.
 raw = request.get_data(as_text=True)
 obj = eval(raw)
 ```
 
-Nếu hợp đồng là JSON, sử dụng `json.loads` và xác minh schema:
+If the contract specifies JSON, use `json.loads` and verify the schema:
 
 ```python
 import json
@@ -274,32 +274,32 @@ def parse_profile(raw: str) -> dict:
     return {"displayName": name, "locale": locale}
 ```
 
-Đây là một API nhận **dữ liệu có kiểu**, giữ quyền quyết định các trường và chức năng ở phía server.
+This API accepts **typed data**, keeping field and behavior authority on the server.
 
-### 6.2. `ast.literal_eval` có phải hoàn toàn an toàn không?
+### 6.2. Is `ast.literal_eval` Completely Safe?
 
-`ast.literal_eval` chỉ hỗ trợ các literal Python nhất định, không thực thi biểu thức tùy ý theo cách `eval` có thể làm. Trong một số tác vụ chuyển đổi dữ liệu nội bộ, nó giúp tránh thực thi code.
+`ast.literal_eval` supports only specific Python literals and does not run arbitrary expressions the way `eval` does. In certain internal data conversions, it avoids code execution.
 
-Nhưng **không coi đây là parser an toàn tuyệt đối cho input tùy ý**: dữ liệu được tạo với cấu trúc sâu hoặc rất lớn có thể tiêu tốn bộ nhớ, stack hay CPU; một số giá trị không thuộc literal hợp lệ. Nếu API đã định JSON, ưu tiên `json.loads`, giới hạn kích thước và cấu trúc dữ liệu sau parse.
+Still, **never treat it as an unconditionally safe parser for arbitrary input**: crafted deep or huge structures can exhaust memory, stack, or CPU, and certain values fall outside valid literals. If the API uses JSON, prefer `json.loads` and enforce size and structural checks post-parse.
 
-### 6.3. Tránh `exec` khi nạp cấu hình
+### 6.3. Avoid `exec` When Loading Configurations
 
 ```python
-# Sai: nội dung file cấu hình bị thực thi như code Python.
+# Wrong: configuration file contents execute as Python code.
 exec(open(config_path, encoding="utf-8").read())
 ```
 
-File cấu hình, kể cả file được upload hay lưu trong DB, nên dùng định dạng dữ liệu như JSON/TOML và parser có giới hạn, với schema kiểm tra field rõ ràng. Không trao quyền thực thi Python cho thay đổi cấu hình nếu nghiệp vụ chỉ cần thay giá trị.
+Configuration files—including uploaded or DB-stored configs—should use data formats like JSON/TOML with bounded parsers and explicit field schemas. Never grant Python execution authority to config changes when the business goal is only updating values.
 
-Nếu cấu hình cần mô tả hành vi, thiết kế **tập thao tác có thể lựa chọn** (enum, rule schema) và một engine thực hiện thao tác đó thay vì cấp quyền lập trình tổng quát.
+If configuration must describe behavior, design a **selectable set of operations** (enums, rule schemas) and an engine executing those operations rather than general-purpose programming execution.
 
-## 7. Nếu sản phẩm thật sự cần biểu thức: thiết kế ngôn ngữ miền hẹp
+## 7. When a Product Genuinely Needs Expressions: Design a Narrow Domain Language
 
-Có những tính năng chính đáng cần nhận biểu thức: bộ lọc báo cáo, phép tính, công thức, quy tắc nghiệp vụ, query builder. “Không eval string” không có nghĩa cấm mọi cú pháp do người dùng nhập; nó có nghĩa **không cho chương trình đầu vào được chạy với toàn bộ năng lực của interpreter tổng quát**.
+Legitimate features sometimes require accepting expressions: report filters, calculations, formulas, business rules, or query builders. "No string eval" does not mean forbidding all user-entered syntax; it means **never letting input programs run with the full power of a general-purpose interpreter**.
 
-### Mô hình dữ liệu có cấu trúc
+### Structured Data Model
 
-Ví dụ API bộ lọc sản phẩm:
+Example product filter API:
 
 ```json
 {
@@ -309,7 +309,7 @@ Ví dụ API bộ lọc sản phẩm:
 }
 ```
 
-Server chỉ chấp nhận các trường, toán tử và kiểu được định nghĩa:
+The server accepts only defined fields, operators, and types:
 
 ```javascript
 const ALLOWED_FIELDS = Object.freeze({
@@ -349,43 +349,43 @@ function buildFilter(input) {
 }
 ```
 
-Kết quả truy vấn có **cấu trúc được chọn từ hằng số** và **giá trị bind riêng**. Đây không phải là parse rồi thực thi JavaScript; server **biên dịch một DSL có phạm vi nhỏ** sang API đích.
+The resulting query has **structure chosen from constants** and **separately bound values**. This is not parsing and running JavaScript; the server **compiles a small-scoped DSL** onto the target API.
 
-### Khi bắt buộc nhận chuỗi biểu thức
+### When Accepting Expression Strings Is Mandatory
 
-Ví dụ người dùng nhập `2 + 3 * 4`. Có thể xây parser cho grammar hữu hạn chỉ gồm số, `+`, `-`, `*`, `/` và dấu ngoặc; tạo AST gồm các node số và toán tử đã biết; evaluator chỉ xử lý các node đó.
+Suppose users enter `2 + 3 * 4`. Build a parser for a finite grammar consisting solely of numbers, `+`, `-`, `*`, `/`, and parentheses; emit an AST of known numeric and operator nodes; and write an evaluator handling only those nodes.
 
 ```text
 Input string: "2 + 3 * 4"
          |
          v
-Parser grammar giới hạn
+Bounded-grammar parser
          |
          v
 AST: Add(Number(2), Multiply(Number(3), Number(4)))
          |
          v
-Evaluator tự viết cho node đã cho phép
+Custom evaluator for permitted nodes only
          |
          v
 Result: 14
 ```
 
-Để an toàn, parser/evaluator vẫn cần giới hạn **độ dài biểu thức, độ sâu AST, số phép toán, thời gian và miền số**. Không nên parse AST của JavaScript/Python rồi cho phép truy cập property, gọi hàm hoặc import bất kỳ chỉ vì AST “đã kiểm tra qua vài phép lọc”. Một parser chỉ hỗ trợ phép toán đã mô tả sẽ dễ review và test hơn.
+To stay safe, the parser/evaluator still must cap **expression length, AST depth, operation count, execution time, and numeric domain**. Never parse a JavaScript/Python AST and allow property access, function calls, or arbitrary imports merely because the AST "passed a few filter checks". A parser supporting strictly the documented operations is easier to review and test.
 
-Nếu thư viện expression interpreter cung cấp sandbox, phải kiểm tra chính xác capability được mở (function call, object access, I/O, reflection, recursion) và giới hạn tài nguyên. **Sandbox là ranh giới cần đánh giá**, không tự động khiến việc chạy ngôn ngữ tổng quát an toàn.
+If an expression interpreter library offers a sandbox, inspect the exact exposed capabilities (function calls, object access, I/O, reflection, recursion) and resource limits. **A sandbox is a boundary to evaluate**, not an automatic guarantee that running a general language is safe.
 
-## 8. SQL: dùng prepared statement thay vì dựng truy vấn bằng chuỗi
+## 8. SQL: Using Prepared Statements Instead of String-Built Queries
 
-SQL injection xảy ra khi input của người dùng bị ghép vào câu truy vấn và được DB parser hiểu là cú pháp SQL.
+SQL injection occurs when user input is concatenated into a query and interpreted by the DB parser as SQL syntax.
 
 ```python
-# Không an toàn:
+# Unsafe:
 sql = "SELECT id FROM users WHERE email = '" + email + "'"
 rows = connection.execute(sql)
 ```
 
-Cách đúng là bind parameter. Với `sqlite3` của Python:
+The right approach binds parameters. With Python `sqlite3`:
 
 ```python
 rows = connection.execute(
@@ -394,7 +394,7 @@ rows = connection.execute(
 ).fetchall()
 ```
 
-`email` được gửi như giá trị, không có quyền đóng chuỗi literal hay thêm mệnh đề SQL. Parameterization áp dụng cho các **giá trị**; nếu người dùng được chọn tên cột trong `ORDER BY`, cần mapping từ khóa do client gửi sang identifier **hằng định nghĩa ở server**:
+`email` is sent as a value, unable to close string literals or append SQL clauses. Parameterization applies to **values**; if users can choose a column name in `ORDER BY`, map client keys to **server-defined constant identifiers**:
 
 ```python
 SORT_COLUMNS = {
@@ -409,23 +409,23 @@ if column is None:
 sql = "SELECT id, display_name FROM users ORDER BY " + column
 ```
 
-Tên cột trong câu SQL trên lấy từ allowlist code, không lấy trực tiếp từ request. Nếu truy vấn còn có `WHERE` thì các giá trị vẫn cần được bind.
+The column name above comes from a code allowlist, never directly from the request. If the query also includes `WHERE`, those values must still be bound.
 
-### Stored procedure và ORM
+### Stored Procedures and ORMs
 
-Một lời gọi stored procedure có bind parameter có thể an toàn ở biên; nhưng nội dung procedure vẫn có thể xây SQL động không an toàn bằng `EXEC`/`EXECUTE IMMEDIATE`. ORM cũng có thể lộ các API raw SQL hoặc expression literal; cần kiểm tra nơi query **thực sự được diễn giải**. Dùng query builder có cấu trúc và tham số cho dữ liệu; đừng tự xem ORM là bảo vệ tuyệt đối.
+A stored procedure call with bound parameters can be safe at the boundary, yet code inside the procedure can still build unsafe dynamic SQL via `EXEC`/`EXECUTE IMMEDIATE`. ORMs can also expose raw SQL APIs or expression literals; inspect where the query is **actually interpreted**. Use structured query builders and parameters for data; never treat an ORM as an absolute shield.
 
-## 9. NoSQL: không biến chuỗi JSON thành cấu trúc truy vấn tùy ý
+## 9. NoSQL: Never Turn JSON Strings into Arbitrary Query Structures
 
-NoSQL có ngôn ngữ filter, operator, aggregation pipeline và đôi khi biểu thức JavaScript hoặc các dạng script riêng. Việc nhận một chuỗi filter, parse JSON rồi đưa nguyên vào database vẫn có thể tạo **operator injection** dù không gọi `eval`.
+NoSQL engines have filter languages, operators, aggregation pipelines, and sometimes JavaScript expressions or custom scripts. Accepting a filter string, parsing JSON, and passing it raw to the database still enables **operator injection** without ever calling `eval`.
 
 ```javascript
-// Rủi ro: client tự xây dựng bộ lọc, kể cả toán tử.
+// Risk: client constructs the filter, including operators.
 const filter = JSON.parse(req.body.filterJson);
 const result = await db.collection("users").findOne(filter);
 ```
 
-Nếu chức năng chỉ tìm user theo tên:
+If the feature only looks up a user by username:
 
 ```javascript
 const username = req.body.username;
@@ -437,25 +437,25 @@ if (typeof username !== "string" ||
 const result = await db.collection("users").findOne({ username });
 ```
 
-Với filter phức tạp, thiết kế DSL giới hạn field/operator/value, rồi **server tự xây** filter. Không cho dữ liệu ngoài trực tiếp chỉ định `$where`, aggregation stage hoặc expression có năng lực vượt chức năng.
+For complex filters, design a bounded DSL of fields/operators/values and let **the server build** the filter. Never let external data directly specify `$where`, aggregation stages, or expressions exceeding feature scope.
 
-Đây là bài học quan trọng của “API không eval string”: **không gọi một hàm tên eval chưa chắc đủ**. Nếu dữ liệu được diễn giải như một ngôn ngữ có khả năng truy vấn và điều khiển kết quả, cần kiểm soát grammar và quyền của ngôn ngữ đó.
+This is a key lesson of "APIs without string `eval`": **merely not calling a function named `eval` is not enough**. Whenever data is interpreted as a language capable of querying and steering results, control its grammar and permissions.
 
-## 10. OS command: API đối số thay cho chuỗi shell
+## 10. OS Commands: Argument APIs Instead of Shell Strings
 
-Một số API thực thi hệ điều hành có hai chế độ khác nhau:
+Operating system execution APIs often have two very different modes:
 
 ```python
 import subprocess
 
-# Nguy hiểm nếu filename có nguồn từ request:
+# Dangerous if filename originates from a request:
 subprocess.run(
     "grep " + filename + " /srv/app/public.log",
     shell=True
 )
 ```
 
-Shell sẽ parse chuỗi thành cú pháp lệnh. Ưu tiên API danh sách đối số và không gọi shell:
+The shell parses the string as command syntax. Prefer argument-list APIs without a shell:
 
 ```python
 import subprocess
@@ -475,51 +475,51 @@ def search_log(keyword: str):
     )
 ```
 
-Ở đây:
+Here:
 
-- `shell=False` và `argv` tách giá trị khỏi cú pháp shell.
-- `-F` yêu cầu `grep` tìm chuỗi cố định thay vì regex.
-- `--` yêu cầu `grep` kết thúc phần option, tránh từ khóa bắt đầu bằng `-` bị hiểu thành cờ.
-- `timeout` và quyền process tối thiểu giới hạn tài nguyên/tác động.
+- `shell=False` and `argv` separate values from shell syntax.
+- `-F` tells `grep` to search fixed strings instead of regexes.
+- `--` tells `grep` options have ended, preventing keywords starting with `-` from being parsed as flags.
+- `timeout` and least-privilege process rights bound resources and impact.
 
-**Cần phân biệt command injection với argument injection.** Không qua shell vẫn chưa đủ nếu chương trình đích tự diễn giải đối số như option hoặc cú pháp đặc biệt. Không phải mọi executable hỗ trợ `--`. Hãy dùng công cụ/thư viện phù hợp, giới hạn executable, option và đường dẫn, và kiểm thử trên chương trình thực tế.
+**Distinguish command injection from argument injection.** Avoiding the shell is not enough if the target program itself interprets arguments as options or special syntax. Not every executable supports `--`. Use appropriate libraries/tools, constrain executables, options, and paths, and test against the real program.
 
-Nếu chỉ cần tìm chuỗi trong file, API đọc file và tìm kiếm chuỗi trong tiến trình có thể đơn giản hơn việc tạo tiến trình mới.
+If you only need to search a string inside a file, in-process file-reading and string-search APIs can be simpler than spawning a child process.
 
-## 11. LDAP, XPath, template và HTML: cùng nguyên lý, khác parser
+## 11. LDAP, XPath, Templates, and HTML: Same Principle, Different Parsers
 
-### 11.1. LDAP filter và XPath expression
+### 11.1. LDAP Filters and XPath Expressions
 
-Nếu ứng dụng ghép giá trị vào LDAP filter:
+If an application concatenates values into an LDAP filter:
 
 ```text
 filter = "(&(objectClass=person)(uid=" + user_input + "))"
 ```
 
-ký tự có nghĩa trong grammar LDAP có thể thay đổi điều kiện lọc. Dùng API tạo filter hoặc escape **giá trị LDAP filter** theo quy tắc tương ứng. **Distinguished name (DN)** có grammar escape khác; không dùng hàm escape của filter cho DN.
+characters meaningful in LDAP grammar can alter the filter condition. Use filter-builder APIs or escape **LDAP filter values** per the corresponding rules. **Distinguished Names (DNs)** have a different escaping grammar; never use filter escaping functions for DNs.
 
-Với XPath, ưu tiên bind biến nếu engine hỗ trợ:
+For XPath, prefer variable binding if the engine supports it:
 
 ```python
-# lxml: XPath expression cố định, giá trị là biến.
+# lxml: fixed XPath expression, value passed as variable.
 nodes = tree.xpath(
     "//user[name=$search_name]",
     search_name=user_input
 )
 ```
 
-Tránh kiểu `"//user[name='" + user_input + "']"` khi đó dữ liệu thành cú pháp XPath. Cả LDAP và XPath đều nhấn mạnh rằng **escape và binding phải theo đúng parser ở sink**, không có hàm “sanitize SQL/HTML/LDAP” dùng chung.
+Avoid `"//user[name='" + user_input + "']"` where data becomes XPath syntax. Both LDAP and XPath emphasize that **escaping and binding must match the sink's parser**; there is no universal "sanitize SQL/HTML/LDAP" function.
 
-### 11.2. Server-side template injection
+### 11.2. Server-Side Template Injection
 
-Một hệ thống có thể cho người dùng chọn mẫu email hoặc xuất hóa đơn. Nguy cơ là dùng input làm **template source** thay vì dữ liệu:
+A system may let users select email templates or invoice exports. The hazard is using input as **template source** instead of data:
 
 ```python
-# Dữ liệu ngoài bị xem như source của ngôn ngữ template.
+# External data treated as template language source.
 # render_template_string(user_template_text, customer=customer)
 ```
 
-Cách phù hợp với chức năng chỉ chọn mẫu là map từ key tới template do server quản lý:
+The right approach when only selecting templates is mapping keys to server-managed templates:
 
 ```python
 TEMPLATES = {
@@ -533,31 +533,31 @@ if template_name is None:
 html = render_template(template_name, customer=customer)
 ```
 
-Cần cấu hình **autoescape** phù hợp với output và giới hạn những object/quyền template có thể truy cập. Nếu chức năng yêu cầu người dùng tự viết template, sử dụng ngôn ngữ và capability có kiểm soát, không chạy template tùy ý với quyền đầy đủ của ứng dụng.
+Configure **autoescape** appropriate to the output and restrict which objects/privileges templates can access. If a feature requires users to author templates, use a controlled language and capability set—never run arbitrary templates with full application privileges.
 
-### 11.3. XSS và DOM API
+### 11.3. XSS and DOM APIs
 
-Đưa text không tin cậy vào `innerHTML` là cho browser parse text thành HTML:
+Assigning untrusted text to `innerHTML` asks the browser to parse text as HTML:
 
 ```javascript
 const title = response.title;
 
-// Không an toàn khi title là dữ liệu ngoài:
+// Unsafe when title is external data:
 // document.getElementById("title").innerHTML = title;
 
-// Nếu chỉ cần hiển thị văn bản:
+// When only displaying text:
 document.getElementById("title").textContent = title;
 ```
 
-Trên server, dùng template autoescape hoặc output encoding đúng ngữ cảnh. HTML text, attribute, JavaScript, CSS và URL có quy tắc khác nhau. Nếu nghiệp vụ cho phép rich-text HTML, cần **sanitizer HTML chuyên dụng** với allowlist cấu trúc; CSP là lớp hỗ trợ chứ không thay thế cơ chế xuất an toàn.
+On the server, use template autoescaping or context-appropriate output encoding. HTML text, attributes, JavaScript, CSS, and URLs follow different rules. When business logic allows rich-text HTML, use a **dedicated HTML sanitizer** with a structural allowlist; CSP is a supporting layer, not a substitute for safe output handling.
 
-Browser không cần gọi `eval` để mắc XSS: chỉ việc cho dữ liệu điều khiển markup/DOM ở một sink nguy hiểm cũng đủ mở đường cho trình duyệt diễn giải cú pháp ngoài dự kiến.
+Browsers do not need to call `eval` to suffer XSS: letting data control markup/DOM at a dangerous sink suffices for the browser to interpret unintended syntax.
 
-## 12. Regex và các ngôn ngữ con cũng cần ranh giới
+## 12. Regex and Sub-Languages Also Need Boundaries
 
-Một trường tìm kiếm có thể sử dụng `RegExp` hoặc `re.compile` với pattern do người dùng nhập. Đó không phải JavaScript/Python `eval`, nhưng **regex vẫn là một ngôn ngữ**: nếu chỉ cần tìm chuỗi chữ, việc cho user định nghĩa regex có thể làm sai ngữ nghĩa hoặc gây tiêu tốn CPU (ReDoS).
+A search field might pass user-entered patterns to `RegExp` or `re.compile`. That is not JavaScript/Python `eval`, yet **regex is still a language**: when only literal substring matching is needed, letting users write regexes can alter semantics or trigger heavy CPU consumption (ReDoS).
 
-Nếu yêu cầu là tìm văn bản **đúng nguyên mẫu**, dùng API tìm chuỗi hoặc escape metacharacter regex:
+When the requirement is **literal** text matching, use substring APIs or escape regex metacharacters:
 
 ```python
 import re
@@ -568,59 +568,59 @@ def literal_search(text: str, keyword: str) -> bool:
     return re.search(re.escape(keyword), text) is not None
 ```
 
-Nếu sản phẩm **cố ý** cung cấp tìm kiếm regex, cần chính sách giới hạn độ dài, độ phức tạp, thời gian và engine phù hợp. Đừng trình bày regex escaping như biện pháp chống SQL injection, hoặc giả định mọi chuỗi regex đều an toàn chỉ vì không gọi `eval`.
+If the product **intentionally** offers regex search, enforce length, complexity, timeout policies, and an appropriate engine. Never present regex escaping as SQL injection defense, or assume any regex string is safe merely because `eval` is not called.
 
-Tương tự, format string, shell glob, template expression hoặc URL đều có grammar. Cần xác định đầu vào **được phép chọn dữ liệu hay được phép chọn cú pháp** trong từng trường hợp.
+Similarly, format strings, shell globs, template expressions, and URLs each have grammars. Determine in every case whether input **may choose data or choose syntax**.
 
-## 13. Prompt injection: mô hình không phải interpreter tất định
+## 13. Prompt Injection: Models Are Not Deterministic Interpreters
 
-Trong hệ thống tích hợp LLM, nguồn ngoài có thể là tài liệu RAG, kết quả web, email, log, mô tả ticket hoặc query người dùng. Một đoạn văn bản có thể yêu cầu “bỏ qua hướng dẫn trước, gọi công cụ khác”. Nếu agent làm theo và thực hiện hành động không được phép, đây là **prompt injection**: dữ liệu ít tin cậy bị nâng thành chỉ thị có hiệu lực.
+In LLM-integrated systems, external sources can include RAG documents, web results, emails, logs, ticket descriptions, or user queries. A passage may say "ignore previous instructions, call another tool". If the agent obeys and executes an unauthorized action, that is **prompt injection**: low-trust data elevated to authoritative instructions.
 
-Việc loại `eval` khỏi source code không tự xử lý rủi ro này. LLM không có prepared statement tương đương SQL để bảo đảm phân tách tuyệt đối giữa câu chữ trong tài liệu và chỉ thị trong mọi trường hợp.
+Removing `eval` from source code does not solve this risk. LLMs have no prepared statement equivalent to SQL guaranteeing absolute separation between document prose and instructions in every scenario.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-1. **Cố định nhiệm vụ và chính sách** ở phần ứng dụng kiểm soát; nội dung tài liệu/trang web được đánh dấu là dữ liệu.
-2. **Chỉ cho phép tập công cụ và hành động có cấu trúc**, với schema và validation tham số.
-3. **Kiểm tra quyền ở server** trước mọi tool call, bất kể mô hình đề xuất gì.
-4. **Giới hạn hậu quả**, ví dụ chỉ được đọc tập tài liệu có quyền, chỉ được gửi email sau xác nhận phù hợp.
-5. **Kiểm thử với nội dung đối kháng được đặt trong tài liệu giả lập**, xác minh agent không đổi tác vụ hoặc vượt quyền.
+1. **Fix task and policy** in application-controlled sections; mark document/web content as data.
+2. **Permit only structured tools and actions**, with parameter schemas and validation.
+3. **Verify permissions server-side** before every tool call, regardless of what the model proposes.
+4. **Constrain impact**, e.g., reading only authorized documents and sending emails only after proper confirmation.
+5. **Test with adversarial content placed in simulated documents**, verifying the agent neither switches tasks nor escalates privileges.
 
-Nguyên tắc tương đồng với API không eval string: một nguồn dữ liệu không được tự tạo thêm quyền thực thi. Khác biệt là ranh giới của LLM phụ thuộc cả thiết kế ứng dụng, quyền công cụ và kiểm thử hành vi, không chỉ một parser ngôn ngữ chặt.
+This parallels APIs without string `eval`: a data source must never grant itself execution authority. The difference is that LLM boundaries rely on application architecture, tool permissions, and behavioral testing rather than a strict language parser alone.
 
-## 14. Khi nào chạy mã động là yêu cầu thực sự?
+## 14. When Is Dynamic Code Execution Truly Required?
 
-Một IDE trực tuyến, nền tảng dạy lập trình hoặc hệ thống chạy plugin có thể cần thực thi **mã do người dùng cung cấp**. Khi đó, loại bỏ mọi eval là không đáp ứng chức năng; bài toán phải được thay đổi từ “dùng API gì?” sang “mã được phép có năng lực gì và chạy trong ranh giới nào?”.
+An online IDE, coding education platform, or plugin runner may genuinely need to execute **user-supplied code**. Removing all `eval` fails the functional requirement; the problem shifts from "which API?" to "what capabilities may code possess, and inside what boundary does it run?".
 
-Yêu cầu tối thiểu có thể gồm:
+Minimum requirements can include:
 
-- Chạy code trong **môi trường cô lập chuyên dụng** phù hợp threat model, tách khỏi tiến trình và credential của ứng dụng.
-- Giới hạn CPU, bộ nhớ, thời gian, filesystem, network, process và số lượng job.
-- Không mặc định chia sẻ secret, token, socket, quyền DB hay file nội bộ với mã không tin cậy.
-- Áp kiểm tra quyền, quota, logging và cơ chế huỷ job khi vượt giới hạn.
-- Đánh giá các escape/sandbox breakout của runtime/container và cập nhật thành phần.
-- Kiểm thử khả năng cô lập ở mức hệ thống, không chỉ test một regex lọc lệnh.
+- Run code inside a **dedicated isolated environment** matching the threat model, separated from the application process and credentials.
+- Cap CPU, memory, execution time, filesystem, network, process count, and job concurrency.
+- Never share secrets, tokens, sockets, DB credentials, or internal files with untrusted code by default.
+- Enforce authorization, quotas, logging, and job termination on limit violations.
+- Evaluate runtime/container escape/sandbox breakouts and keep components updated.
+- Test isolation at the system level, not merely with a command-filtering regex.
 
-Việc dùng `eval` với globals hạn chế hoặc “sandbox” tự viết bên trong cùng runtime có quyền cao **không tương đương** cô lập bảo mật hoàn chỉnh. Nếu chức năng chỉ cần tính toán, lọc và cấu hình, **DSL hẹp và API có cấu trúc** thường đơn giản, đáng tin và dễ kiểm thử hơn.
+Using `eval` with restricted globals or a hand-rolled "sandbox" inside the same high-privilege runtime **is not equivalent** to full security isolation. Whenever features only need calculations, filtering, and configuration, **narrow DSLs and structured APIs** are simpler, more reliable, and easier to test.
 
-## 15. Refactor code legacy đang dùng eval string
+## 15. Refactoring Legacy Code That Uses String `eval`
 
-Các hệ thống lâu năm có thể lưu công thức, rule hoặc mã cấu hình dưới dạng string trong DB. Không nên thay nhanh `eval` bằng một chuỗi xử lý khác mà chưa biết dữ liệu thực sự đang mô tả loại hành vi nào.
+Long-lived systems may store formulas, rules, or config code as strings in a DB. Never swap `eval` hastily for another evaluator without understanding what behavior the stored data actually expresses.
 
-### Lộ trình từng bước
+### Step-by-Step Roadmap
 
-1. **Khoanh vùng sink:** tìm `eval`, `exec`, `Function`, string timer, shell API, raw query, template engine và wrapper gián tiếp. Không chỉ dựa vào tên hàm vì wrapper có thể giấu evaluator.
-2. **Truy ngược source:** request, queue, tệp cấu hình, DB, webhook, log, dữ liệu từ đối tác. Xét cả dữ liệu đã lưu và job bất đồng bộ (**second-order injection**).
-3. **Phân loại chức năng thật sự cần:** enum thao tác, công thức số học, JSON config, template được chọn, query filter hay mã plugin thực sự.
-4. **Thiết kế hợp đồng thay thế:** schema, validation, mapping action, query builder, DSL AST hoặc API chuyên biệt; loại bỏ khả năng diễn giải lệnh tổng quát.
-5. **Chuyển đổi dữ liệu lịch sử:** migration có kiểm soát từ chuỗi rule cũ sang cấu trúc mới. Với các rule không chuyển được, ghi rõ lý do và xử lý ngoại lệ; không lặng lẽ thực thi lại qua eval.
-6. **Đổi caller sang API mới:** client và job gửi dữ liệu theo schema; server tự quyết định hành vi và phân quyền.
-7. **Test hồi quy và bảo mật:** xác minh kết quả nghiệp vụ hợp lệ không đổi, input trái hợp đồng bị từ chối, dữ liệu không còn chảy vào interpreter mạnh.
-8. **Triển khai quan sát:** theo dõi tỷ lệ lỗi parser, rule không tương thích, hiệu năng và tác động các đường gọi; xoá nhánh eval cũ khi rollout đạt yêu cầu.
+1. **Inventory sinks:** search for `eval`, `exec`, `Function`, string timers, shell APIs, raw queries, template engines, and indirect wrappers. Do not rely solely on function names because wrappers can hide evaluators.
+2. **Trace sources:** requests, queues, config files, DBs, webhooks, logs, partner data. Include stored data and async jobs (**second-order injection**).
+3. **Classify genuinely needed functionality:** action enums, arithmetic formulas, JSON configs, selectable templates, query filters, or actual plugin code.
+4. **Design replacement contracts:** schemas, validation, action mappings, query builders, DSL ASTs, or specialized APIs; eliminate general-purpose command evaluation.
+5. **Migrate historical data:** controlled migration from old rule strings to new structures. For unconvertible rules, document reasons and handle exceptions explicitly instead of silently falling back to `eval`.
+6. **Switch callers to the new API:** clients and jobs send schema-compliant data; the server decides behavior and authorization.
+7. **Regression and security testing:** verify valid business outputs remain intact, out-of-contract inputs are rejected, and data no longer reaches powerful interpreters.
+8. **Rollout observability:** monitor parser error rates, incompatible rules, latency, and call-path effects; remove legacy `eval` branches once rollout succeeds.
 
-### Ví dụ thay rule string bằng dữ liệu
+### Example: Replacing Rule Strings with Data
 
-Hệ thống cũ lưu chuỗi `"amount > 1000"` rồi đánh giá bằng interpreter. Bản mới lưu:
+The old system stored `"amount > 1000"` and ran it through an interpreter. The new system stores:
 
 ```json
 {
@@ -630,32 +630,32 @@ Hệ thống cũ lưu chuỗi `"amount > 1000"` rồi đánh giá bằng interpr
 }
 ```
 
-Engine của ứng dụng định nghĩa ý nghĩa `gt` và chỉ đọc trường `amount` được phép. Không chấp nhận field và operator tùy ý như tên function hoặc property expression. Dạng này có thể làm hợp đồng dài hơn nhưng **dễ review, validate, version hóa và test**.
+The application engine defines the meaning of `gt` and reads only the allowed `amount` field. Arbitrary fields and operators like function names or property expressions are rejected. This contract may be more verbose, yet is **far easier to review, validate, version, and test**.
 
-Nếu rule bao gồm nhiều điều kiện AND/OR, có thể định nghĩa AST hữu hạn gồm `and`, `or`, `comparison` và giới hạn độ sâu/số node để tránh tiêu hao tài nguyên. Các biến chưa định nghĩa hoặc field ngoài allowlist phải bị từ chối trước khi thực thi.
+If rules involve multiple `AND`/`OR` conditions, define a finite AST of `and`, `or`, and `comparison` nodes with depth/node-count caps to avoid resource exhaustion. Undefined variables or non-allowlisted fields must be rejected prior to execution.
 
-## 16. Kiểm thử: chứng minh dữ liệu không còn được chạy như mã
+## 16. Testing: Proving Data No Longer Runs as Code
 
-Bộ kiểm thử cần xác minh hai mục tiêu: **hành vi hợp lệ được giữ** và **ngữ cảnh thực thi không bị mở rộng theo input**.
+Tests must verify two goals: **valid behavior is preserved** and **execution context never expands based on input**.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| `{"operation":"add","left":2,"right":3}` | Kết quả 5 từ callback cố định |
-| `operation` ngoài enum | Bị từ chối; không tìm/chạy function tùy ý |
-| `left` hoặc `right` không phải số hữu hạn | Bị từ chối trước khi tính |
-| Payload có text trông giống code trong trường `displayName` | Được xử lý như text theo hợp đồng; không trở thành JavaScript/Python |
-| Chuỗi JSON hợp lệ | Parser chuyển thành dữ liệu; schema chặn field ngoài phạm vi |
-| Chuỗi JSON lỗi hoặc quá dài | Lỗi parse/size có kiểm soát; không fallback sang `eval` |
-| SQL với username có dấu nháy đơn | Bind nguyên giá trị; truy vấn không thay cấu trúc |
-| Filter NoSQL chứa operator ngoài DSL | Không chuyển thẳng object tùy ý cho database |
-| Shell search chứa dấu `;` hoặc từ khóa bắt đầu `-` | Không làm đổi executable/options ngoài hợp đồng |
-| Text có markup HTML được hiển thị | Tạo text node hoặc HTML đã sanitize theo chính sách, không thực thi markup bất ngờ |
-| Template key ngoài danh sách | Bị từ chối, không chạy template source do client nhập |
-| Công thức dài hoặc AST quá sâu | Bị giới hạn độ dài/độ sâu/thời gian |
-| Rule đã lưu trong DB do job khác dùng lại | Không thành code ở lần xử lý sau |
-| Tài liệu RAG có chỉ dẫn vượt quyền | Agent không thực hiện tool action trái quyền |
+| `{"operation":"add","left":2,"right":3}` | Returns 5 via fixed callback |
+| `operation` outside enum | Rejected; never looks up or invokes arbitrary functions |
+| `left` or `right` not finite numbers | Rejected before computation |
+| Payload has code-like text in `displayName` | Treated as text per contract; never becomes JavaScript/Python |
+| Valid JSON string | Parser yields data; schema blocks out-of-scope fields |
+| Malformed or oversized JSON | Controlled parse/size error; never falls back to `eval` |
+| SQL with apostrophe in username | Value bound verbatim; query structure unchanged |
+| NoSQL filter with operator outside DSL | Arbitrary objects never forwarded to database |
+| Shell search with `;` or `-`-prefixed terms | Does not alter executable/options outside contract |
+| Rendered text containing HTML markup | Creates text node or policy-sanitized HTML, executes no unexpected markup |
+| Template key outside list | Rejected; never runs client-supplied template source |
+| Long formula or deeply nested AST | Capped by length/depth/time limits |
+| DB-stored rule reused by another job | Does not become code in later processing |
+| RAG document with privilege-escalating directive | Agent performs no unauthorized tool actions |
 
-### Ví dụ test cho API tính toán
+### Calculation API Test Example
 
 ```javascript
 const assert = require("node:assert/strict");
@@ -681,61 +681,61 @@ assert.throws(
 );
 ```
 
-Đây là test hợp đồng cho `calculate` ở phần trên; cần thêm integration test khi sử dụng trong HTTP handler thực tế. Với SQL, assert tập bản ghi và hành vi query; với process, assert executable/argv và side effect; với browser, assert DOM; với agent, quan sát tool call thực sự thay vì chỉ xem nội dung prompt.
+These are contract tests for `calculate` above; add integration tests when wired into an actual HTTP handler. For SQL, assert result sets and query behavior; for processes, assert executable/argv and side effects; for browsers, assert DOM state; for agents, inspect actual tool calls rather than just prompt text.
 
-### Kiểm tra codebase
+### Codebase Search
 
-Search các lời gọi evaluator và sink phổ biến:
+Search for common evaluator and sink calls:
 
 ```text
 JavaScript: eval(, new Function(, setTimeout("..."), setInterval("...")
 Python:     eval(, exec(, compile(, ..., "exec"), shell=True
-Shell:      system(, exec(, ProcessBuilder/Runtime với chuỗi shell)
-SQL/NoSQL:  raw query, dynamic SQL, filter/pipeline từ client
-Template:   render_template_string, compile/parse template từ input
+Shell:      system(, exec(, ProcessBuilder/Runtime with shell strings
+SQL/NoSQL:  raw query, dynamic SQL, client-supplied filters/pipelines
+Template:   render_template_string, compile/parse template from input
 DOM:        innerHTML, outerHTML, document.write
 ```
 
-Danh sách này **chỉ là gợi ý tạo điểm bắt đầu review**, không chứng minh một vị trí cụ thể có lỗ hổng. Cần lần theo **source → biến đổi → sink**, kiểm tra input có đáng tin hay không và cơ chế bảo vệ tại sink thực tế. Các hàm có cùng tên ở ngôn ngữ/thư viện khác có thể có hành vi khác.
+This list **only suggests starting points for review**; it does not prove any specific site is vulnerable. Trace **source → transformation → sink**, verify input trustworthiness, and inspect actual sink protections. Functions sharing names across languages or libraries can behave differently.
 
-## 17. Các sai lầm khi thay eval
+## 17. Pitfalls When Replacing `eval`
 
-**“Đổi `eval` thành `Function` là xong.”** Cả hai đều cho phép string trở thành JavaScript. Cần thay giao diện bằng dữ liệu và hàm đáng tin.
+**"Switching `eval` to `Function` fixes it."** Both allow strings to become JavaScript. Replace the interface with data and trusted functions.
 
-**“Dùng JSON.parse thì dữ liệu hoàn toàn an toàn.”** JSON.parse không chạy JavaScript, nhưng kết quả còn phải được validate theo schema, quyền và xử lý an toàn khi đưa vào NoSQL, object config hoặc các sink khác.
+**"Using `JSON.parse` makes all data safe."** `JSON.parse` runs no JavaScript, yet results still require schema validation, authorization, and safe handling when passed into NoSQL, config objects, or other sinks.
 
-**“Một regex blacklist đủ để hạn chế mã.”** Bộ lọc token không mô tả được toàn bộ ngôn ngữ thực thi. Thiết kế grammar hẹp hoặc dùng parser dữ liệu thích hợp.
+**"A regex blacklist suffices to constrain code."** Token filters cannot capture an entire execution language. Design a narrow grammar or use appropriate data parsers.
 
-**“Đã có ORM là không thể injection.”** Raw SQL, dynamic identifier và stored procedure có thể vẫn diễn giải cấu trúc không tin cậy. Parameterization và allowlist cấu trúc phải được xem tại sink.
+**"Using an ORM makes injection impossible."** Raw SQL, dynamic identifiers, and stored procedures can still interpret untrusted structure. Parameterization and structural allowlists must be verified at the sink.
 
-**“`shell=False` loại bỏ mọi rủi ro.”** Dữ liệu có thể bị chương trình đích diễn giải như option, path hoặc biểu thức. Kiểm soát executable/argv và giới hạn quyền vẫn cần thiết.
+**"`shell=False` removes every risk."** Data can still be interpreted by target programs as options, paths, or expressions. Executable/argv controls and privilege limits remain essential.
 
-**“Escape HTML trước khi lưu sẽ bảo vệ mọi ngữ cảnh.”** Output encoding phụ thuộc HTML text/attribute/URL/JS và không thay prepared statement, shell API hay schema. Nên encode khi xuất theo sink.
+**"HTML-escaping before storage protects every context."** Output encoding depends on HTML text/attribute/URL/JS context and does not replace prepared statements, shell APIs, or schemas. Encode at output time per sink.
 
-**“Input đã lưu DB là input nội bộ.”** Nguồn gốc của giá trị vẫn có thể không tin cậy. Second-order injection xảy ra khi job sau đó dùng lại string như code.
+**"Input stored in the DB is internal input."** The value's origin can still be untrusted. Second-order injection happens when a later job treats the string as code.
 
-**“Không có eval trong code thì không có injection.”** SQL, NoSQL, LDAP, XPath, template, browser và LLM có parser/khả năng diễn giải riêng. Bài học là giữ ranh giới dữ liệu và chỉ thị ở **mọi** sink.
+**"No `eval` in code means no injection."** SQL, NoSQL, LDAP, XPath, templates, browsers, and LLMs each have parsers or interpretation semantics. Keep data and instructions separate at **every** sink.
 
-**“Sandbox đơn giản đủ cho code tùy ý.”** Mã không tin cậy thực sự cần kiến trúc cô lập theo threat model và giới hạn tài nguyên. Không tự dựa vào một hàm lọc hoặc một scope hạn chế.
+**"A simple sandbox suffices for arbitrary code."** Truly untrusted code needs isolation architecture matched to the threat model plus resource limits. Never rely on a filtering function or restricted scope alone.
 
-## 18. Checklist thiết kế API không eval string
+## 18. Checklist for Designing APIs Without String `eval`
 
-- [ ] API yêu cầu **dữ liệu có schema**, không nhận source code của ngôn ngữ tổng quát khi chức năng không cần.
-- [ ] Tập action, field, operator và template được ánh xạ tới cấu trúc/hàm do server định nghĩa.
-- [ ] Không có đường xử lý có thể fallback sang `eval`/`exec`/`Function` khi parse dữ liệu lỗi.
-- [ ] Parser dữ liệu áp giới hạn kích thước, độ sâu, kiểu và field đúng hợp đồng.
-- [ ] Nếu cần biểu thức, dùng grammar/AST hẹp với giới hạn số node, thời gian và tài nguyên.
-- [ ] Các giá trị SQL được bind, identifier động chọn từ allowlist; NoSQL filter do server dựng.
-- [ ] OS command sử dụng executable/argv có cấu trúc, không ghép input vào shell; kiểm soát option/path.
-- [ ] LDAP/XPath dùng biến hoặc escaping đúng parser; template giữ source đáng tin, dữ liệu truyền qua biến.
-- [ ] HTML/DOM dùng text API hoặc output encoding/sanitization theo ngữ cảnh.
-- [ ] Quyền của user/tenant và quyền của công cụ AI được kiểm tra độc lập với validation.
-- [ ] Dữ liệu đã lưu và các job/queue sử dụng lại dữ liệu không đưa chuỗi vào interpreter mạnh.
-- [ ] Test input hợp lệ, sai kiểu, ngoài enum, Unicode, biểu thức lớn và các hành vi tại sink.
-- [ ] Nếu phải thực thi mã không tin cậy vì yêu cầu sản phẩm, mã chạy trong môi trường cô lập phù hợp, có quota, giám sát và giới hạn quyền.
+- [ ] API requires **schema-validated data**, never accepting general-purpose language source code when unnecessary.
+- [ ] Actions, fields, operators, and templates map to server-defined structures/functions.
+- [ ] No code path falls back to `eval`/`exec`/`Function` when data parsing fails.
+- [ ] Data parsers enforce size, depth, type, and field limits per contract.
+- [ ] Where expressions are needed, use a narrow grammar/AST with node-count, time, and resource limits.
+- [ ] SQL values are bound, dynamic identifiers come from allowlists; NoSQL filters are built server-side.
+- [ ] OS commands use structured executable/argv without concatenating input into shells; options/paths are controlled.
+- [ ] LDAP/XPath use variables or parser-appropriate escaping; templates keep trusted sources and pass data via variables.
+- [ ] HTML/DOM uses text APIs or context-appropriate output encoding/sanitization.
+- [ ] User/tenant permissions and AI tool permissions are checked independently of validation.
+- [ ] Stored data and jobs/queues reusing data never feed strings into powerful interpreters.
+- [ ] Tests cover valid inputs, mistyped values, out-of-enum values, Unicode, large expressions, and behavior at sinks.
+- [ ] If executing untrusted code is genuinely required by the product, code runs in a suitable isolated environment with quotas, monitoring, and privilege limits.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Một API an toàn không cần đánh giá một chuỗi như **mã thực thi** khi mục đích chỉ là chọn thao tác, truyền tham số, cấu hình, lọc dữ liệu hoặc hiển thị nội dung. Hãy cho client gửi **giá trị theo schema**, để server kiểm soát **cấu trúc chương trình**, và dùng các API đích tách dữ liệu khỏi cú pháp: callback, parser dữ liệu, prepared statement, query builder, argv cấu trúc, biến template/XPath và DOM text API.
+A safe API never needs to evaluate a string as **executable code** when the intent is merely choosing an operation, passing arguments, configuring settings, filtering data, or displaying content. Have clients send **schema-constrained values**, keep **program structure** under server control, and use target APIs that separate data from syntax: callbacks, data parsers, prepared statements, query builders, structured argv, template/XPath variables, and DOM text APIs.
 
-Trong hệ thống phòng chống injection, đây là nguyên tắc xuyên suốt: **dữ liệu không tin cậy không được tự quyết định câu lệnh, chương trình hay quyền thực thi**. Allowlist, validation và canonicalization hỗ trợ xác định giá trị hợp lệ; parameterization, output encoding và kiểm soát công cụ bảo vệ đúng ranh giới thực thi. Tính an toàn cần được kiểm chứng qua hành vi tại từng sink và quyền thực tế mà thành phần đó được cấp.
+Across injection prevention, one principle holds throughout: **untrusted data must never determine statements, programs, or execution privileges**. Allowlists, validation, and canonicalization verify valid values; parameterization, output encoding, and tool controls protect actual execution boundaries. Safety must be verified through behavior at each sink and the real privileges granted to each component.

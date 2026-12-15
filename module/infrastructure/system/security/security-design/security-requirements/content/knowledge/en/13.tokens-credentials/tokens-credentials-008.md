@@ -1,116 +1,116 @@
 # Token replay
 
-## 1. Token replay là gì?
+## 1. What is token replay?
 
-**Token replay** là việc lấy một token hoặc bằng chứng đã được tạo trước đó rồi trình lại để đạt một quyền truy cập hoặc tác động không được phép.
+**Token replay** is taking a previously generated token or proof and re-presenting it to achieve unauthorized access or impact.
 
-Ví dụ, một access token bị lộ qua log. Kẻ tấn công dùng bản sao token đó gọi API trong lúc token vẫn còn hiệu lực. Chữ ký của token có thể hoàn toàn hợp lệ vì kẻ tấn công không cần sửa nội dung token.
+For example, an access token leaks through logs. An attacker uses that copied token to call an API while the token remains valid. The token's signature can be completely valid because the attacker does not need to modify the token's contents.
 
-Điểm cần phân biệt:
+Key distinction:
 
-> Một token còn hạn, đúng chữ ký và đúng audience chưa chắc đang được trình bởi bên được phép sử dụng nó.
+> An unexpired token with a valid signature and matching audience is not guaranteed to be presented by a party authorized to use it.
 
-Không phải mọi lần dùng lại token đều là tấn công. Access token thường được thiết kế để dùng cho nhiều request. Ngược lại, authorization code, token đặt lại mật khẩu hoặc bằng chứng cho một thao tác duy nhất có thể cần tính chất dùng một lần.
+Not every token reuse is an attack. Access tokens are typically designed to be used across multiple requests. Conversely, authorization codes, password-reset tokens, or proofs for a single operation may require single-use properties.
 
-Yêu cầu bảo mật phải xác định rõ **đối tượng nào được dùng lại, đối tượng nào không được dùng lại, trong ngữ cảnh nào và server chứng minh điều đó bằng cách nào**. Câu “mọi token phải chống replay” chưa đủ để triển khai hoặc nghiệm thu.
+Security requirements must explicitly specify **which objects may be reused, which may not, in what context, and how the server proves it**. Saying "all tokens must resist replay" is insufficient for implementation or acceptance.
 
-Bài học tập trung chuyển các rủi ro này thành yêu cầu về vòng đời credential, ràng buộc người gửi, trạng thái tiêu thụ, tính nhất quán và bằng chứng kiểm thử. Các thời hạn và quy mô trong ví dụ là lựa chọn của một hệ thống giả định.
+This lesson focuses on turning these risks into requirements for credential lifecycles, sender constraints, consumption state, consistency, and test evidence. Deadlines and scales in examples reflect choices for a hypothetical system.
 
-## 2. Phân loại trước khi chọn biện pháp
+## 2. Classify before choosing controls
 
-| Đối tượng | Cách sử dụng hợp lệ minh họa | Rủi ro cần kiểm soát |
+| Object | Illustrative legitimate usage | Risk to control |
 |---|---|---|
-| Bearer access token | Dùng cho nhiều request trong phạm vi được cấp | Bản sao bị bên trái phép dùng ở API dành cho token |
-| Authorization code | Được đổi token một lần trong luồng đã liên kết | Đổi lại code hoặc đổi từ client/ngữ cảnh không phù hợp |
-| Refresh token có rotation | Dùng token hiện tại để nhận token kế tiếp | Token cũ bị dùng lại, chuỗi cấp mới bị chiếm |
-| Token đặt lại mật khẩu | Hoàn tất một hành động khôi phục đã định | Dùng lại sau khi đã hoàn tất hoặc dùng sai tài khoản |
-| Proof theo request | Chứng minh việc sở hữu khóa cho request cụ thể | Phát lại cùng proof hoặc chuyển proof sang request khác |
-| Mã xác nhận hành động | Chấp thuận đúng thao tác đã trình bày | Dùng cùng chấp thuận để thực hiện thao tác khác |
-| Idempotency key | Liên kết các lần gửi lại cùng một thao tác theo hợp đồng | Tạo tác động nghiệp vụ lặp; không tự giải quyết trộm token |
+| Bearer access token | Used across multiple requests within granted scope | Copy used by an unauthorized party at the target API |
+| Authorization code | Exchanged once for tokens within the linked flow | Re-exchanging code or exchanging from an inappropriate client/context |
+| Rotating refresh token | Current token used to obtain the next token | Old token reused; issuance chain hijacked |
+| Password reset token | Completes a specific recovery action | Reused after completion or used on the wrong account |
+| Per-request proof | Proves key possession for a specific request | Replaying the same proof or moving proof to another request |
+| Action confirmation code | Approves the exact displayed operation | Using the same approval to execute a different operation |
+| Idempotency key | Links retries of the same operation per contract | Causes duplicate business impact; does not solve token theft |
 
-Không nên đánh dấu access token “đã dùng” ngay sau request đầu nếu contract cho phép nhiều request. Ngược lại, chỉ kiểm tra hạn của token đặt lại mật khẩu mà không kiểm tra đã tiêu thụ sẽ không đạt yêu cầu dùng một lần.
+Do not mark an access token "used" right after the first request if the contract allows multiple requests. Conversely, checking only the expiration of a password-reset token without checking consumption will fail single-use requirements.
 
-Phải phân biệt credential có giá trị dài hơn với proof ngắn hạn đi kèm từng request. Cùng một access token có thể được dùng hợp lệ nhiều lần, mỗi lần có một proof khác nhau.
+Distinguish longer-lived credentials from short-lived proofs accompanying each request. The same access token may legitimately be used many times, each time with a distinct proof.
 
-## 3. Vì sao chữ ký, TLS và thời hạn chưa đủ?
+## 3. Why signatures, TLS, and short lifetimes are insufficient
 
-### 3.1. Chữ ký không chứng minh độ mới của lần trình token
+### 3.1. Signatures do not prove freshness of presentation
 
-Chữ ký xác nhận tính toàn vẹn và nguồn theo cơ chế xác minh. Một bản sao nguyên vẹn vẫn có chữ ký đúng.
+A signature confirms integrity and origin per the verification mechanism. An intact copy still has a valid signature.
 
-JWT có claim jti duy nhất cũng chưa tự chống replay. Nếu server không nhớ trạng thái cần thiết hoặc không có một cơ chế tương đương theo giao thức, nó không biết jti đã từng được chấp nhận hay chưa.
+A JWT with a unique `jti` claim also does not prevent replay on its own. If the server does not retain required state or have a protocol-equivalent mechanism, it does not know whether `jti` was previously accepted.
 
-Một mã định danh là dữ liệu. **Quy tắc tiêu thụ và thực thi quy tắc** mới tạo ra tính chất dùng một lần.
+An identifier is data. **Consumption rules and rule enforcement** are what produce single-use semantics.
 
-### 3.2. TLS bảo vệ kênh, không sửa credential đã bị lộ
+### 3.2. TLS protects the channel, not leaked credentials
 
-TLS giảm nguy cơ lấy token trên đường truyền được bảo vệ. Token vẫn có thể bị lộ ở client, server, proxy, công cụ quan sát hoặc bản sao dữ liệu.
+TLS reduces the risk of intercepting tokens on protected transit paths. Tokens can still leak at clients, servers, proxies, observability tools, or data copies.
 
-Bearer token cho phép bên đang giữ token truy cập tài nguyên mà không cần chứng minh sở hữu một khóa mật mã riêng. Vì vậy phải bảo vệ token trong cả lưu trữ và truyền tải. Xem [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html).
+Bearer tokens let any holder access resources without proving possession of a separate cryptographic key. Therefore, tokens must be protected both at rest and in transit. See [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html).
 
-### 3.3. Thời hạn ngắn thu hẹp cửa sổ, không loại bỏ replay
+### 3.3. Short lifetimes narrow the window without eliminating replay
 
-Giả sử access token còn hiệu lực 5 phút. Nếu bị lấy ngay sau khi cấp, kẻ tấn công vẫn có thể có một khoảng đáng kể để dùng nó.
+Suppose an access token remains valid for 5 minutes. If stolen right after issuance, an attacker still has a substantial window to use it.
 
-Độ lệch đồng hồ được cho phép và độ cũ của trạng thái thu hồi có thể ảnh hưởng tới thời gian hệ thống tiếp tục chấp nhận. Cần đo ở resource server thực tế, không chỉ nhìn trường exp trong token.
+Allowed clock skew and revocation-state staleness can affect how long the system continues accepting it. Measure at the actual resource server, not merely by looking at the token's `exp` field.
 
-Với token có thể dùng nhiều lần, thời hạn ngắn là giới hạn thiệt hại. Nó không cung cấp bằng chứng rằng lần sử dụng thứ hai là hợp lệ hay trái phép.
+For reusable tokens, short lifetimes cap damage. They provide no evidence on whether a second use is legitimate or unauthorized.
 
-### 3.4. Audience giới hạn nơi dùng, không xác minh người giữ
+### 3.4. Audience limits where it is used, not who holds it
 
-Audience đúng ngăn một số trường hợp chuyển token sang tài nguyên khác. Bản sao token vẫn có thể được dùng tại chính tài nguyên dành cho token nếu những điều kiện còn lại đều đạt.
+A valid audience blocks certain cross-resource token transfers. A copied token can still be used at the exact resource it was meant for if all other conditions pass.
 
-Scope hẹp giới hạn hành động có thể thực hiện, nhưng cũng không phân biệt người dùng thật với kẻ đang giữ bản sao bearer token.
+Narrow scopes restrict which actions can be performed, yet likewise do not distinguish a legitimate user from an attacker holding a copied bearer token.
 
-## 4. Mô hình đe dọa và ranh giới kiểm soát
+## 4. Threat model and control boundaries
 
-Một chuỗi lạm dụng điển hình:
+A typical abuse sequence:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client hợp lệ
-    participant AS as Bên cấp token
-    participant L as Nguồn rò rỉ credential
-    participant X as Bên trái phép
+    participant C as Legitimate client
+    participant AS as Token issuer
+    participant L as Credential leak source
+    participant X as Unauthorized party
     participant API as Resource server
-    C->>AS: Xin quyền theo luồng hợp lệ
-    AS-->>C: Cấp token
-    C->>API: Request với token
-    C-->>L: Token bị phơi lộ tại một điểm trong vòng đời
-    L-->>X: Bản sao token
-    X->>API: Trình lại bản sao
-    API->>API: Kiểm tra hiệu lực, phạm vi và ràng buộc theo profile
-    Note over API: Nếu chỉ là bearer còn hạn, khó xác định người giữ bản sao
+    C->>AS: Request authorization via valid flow
+    AS-->>C: Issue token
+    C->>API: Request with token
+    C-->>L: Token exposed at some lifecycle point
+    L-->>X: Token copy
+    X->>API: Re-present copy
+    API->>API: Validate validity, scope, and profile bindings
+    Note over API: If merely an unexpired bearer token, hard to distinguish holder
 ```
 
-Nguồn phơi lộ cần xem xét gồm URL, log header, trace, crash report, bộ nhớ hoặc lưu trữ client, kho credential và endpoint debug.
+Leak sources to examine include URLs, header logs, traces, crash reports, client memory or storage, credential stores, and debug endpoints.
 
-Ngoài token, phải đánh giá khóa liên quan. Một thiết kế proof-of-possession chỉ hữu ích khi kẻ lấy token không đồng thời có khả năng dùng khóa riêng tương ứng.
+Beyond the token, evaluate related keys. A proof-of-possession design only helps when the party stealing the token cannot also use the corresponding private key.
 
-Dữ liệu IP, User-Agent hoặc device ID do client tự khai có thể là tín hiệu. Chúng không phải bằng chứng mật mã về người gửi và không nên được mô tả như cơ chế chống replay chắc chắn.
+Client-asserted IP, User-Agent, or device ID data can act as signals. They are not cryptographic proof of the sender and should not be described as reliable anti-replay mechanisms.
 
-## 5. Token dùng một lần: phải có tiêu thụ nguyên tử
+## 5. Single-use tokens require atomic consumption
 
-### 5.1. Các điều kiện trước khi chấp nhận
+### 5.1. Preconditions before acceptance
 
-Với token xác nhận hành động một lần, server cần kiểm tra:
+For single-use action-confirmation tokens, the server must check:
 
-- Token do nguồn có thẩm quyền phát hành và còn hiệu lực.
-- Token gắn với đúng mục đích, principal, tenant và đối tượng.
-- Nếu cần, token gắn với đúng phiên bản dữ liệu hành động.
-- Token chưa bị thu hồi hoặc tiêu thụ.
-- Người thực hiện đáp ứng các điều kiện bổ sung của quy trình.
-- Việc tiêu thụ và tác động nghiệp vụ được phối hợp để không tạo lỗ hổng cạnh tranh.
+- Token was issued by an authoritative source and remains unexpired.
+- Token binds to the right purpose, principal, tenant, and object.
+- Where required, token binds to the exact version of action data.
+- Token has not been revoked or consumed.
+- The actor meets additional workflow conditions.
+- Consumption and business side effects coordinate to prevent race gaps.
 
-Ví dụ, token cho phép xác nhận đổi địa chỉ khôi phục sang địa chỉ A không được dùng để xác nhận địa chỉ B.
+For example, a token confirming a recovery address change to address A must not be accepted to confirm address B.
 
-Chỉ đọc một cờ used=false rồi cập nhật thành true bằng thao tác riêng là không đủ nếu hai request có thể đồng thời vượt qua kiểm tra.
+Merely reading a `used=false` flag and updating it to `true` in a separate step is insufficient if two requests can concurrently pass the check.
 
-### 5.2. Bất biến cần giữ
+### 5.2. Invariant to preserve
 
-> Một token xác nhận chỉ được tạo tối đa một lần chuyển trạng thái nghiệp vụ được phép, kể cả khi nhiều request cùng dùng nó tới các node khác nhau.
+> A confirmation token must produce at most one authorized business state transition, even when multiple concurrent requests present it to different nodes.
 
-Mã giả cho trường hợp trạng thái token và dữ liệu nghiệp vụ nằm trong cùng một phạm vi transaction:
+Pseudocode when token state and business data share the same transaction boundary:
 
 ```text
 confirmAction(rawToken, requestedAction):
@@ -133,292 +133,292 @@ confirmAction(rawToken, requestedAction):
     commit
 ```
 
-Đây là mã giả về tính nhất quán, không phải triển khai hoàn chỉnh. Cách tra cứu, lưu secret và xác minh phải được thiết kế riêng; không mặc định lưu token thô trong database hoặc log.
+This is pseudocode about consistency, not a complete implementation. Lookup, secret storage, and verification must be designed separately; never default to storing raw tokens in databases or logs.
 
-Nếu hiệu ứng thực tế xảy ra ở dịch vụ ngoài transaction, phải có cơ chế phối hợp như trạng thái xử lý bền vững và idempotency tại bên thực hiện. Không tuyên bố “exactly once” chỉ vì đã đổi cờ trong database cục bộ.
+If real side effects happen in an external service outside the transaction, coordination mechanisms such as durable processing state and downstream idempotency are required. Never claim "exactly once" simply because a flag flipped in a local database.
 
-### 5.3. Hết hạn khác với đã tiêu thụ
+### 5.3. Expired differs from consumed
 
-Một token còn hạn nhưng đã tiêu thụ phải bị xử lý theo chính sách dùng một lần. Một token chưa tiêu thụ nhưng đã hết hạn cũng không được chấp nhận.
+An unexpired token that has already been consumed must be handled per single-use policy. An unconsumed token that has expired must likewise be rejected.
 
-Không xóa hồ sơ tiêu thụ quá sớm nếu token còn có thể được coi là hợp lệ theo cửa sổ thời gian của các node. Nếu là token tự chứa có chữ ký, việc mất hồ sơ tiêu thụ có thể làm token cũ trở lại trạng thái “chưa thấy”.
+Do not purge consumption records too early while the token could still be accepted within node time windows. For self-contained signed tokens, losing the consumption record can return an old token to an "unseen" state.
 
-### 5.4. Authorization code
+### 5.4. Authorization codes
 
-Authorization code trong OAuth phải được dùng theo hợp đồng dùng một lần và gắn với client cùng các điều kiện của luồng. PKCE bổ sung ràng buộc với code verifier cho profile sử dụng nó, không thay thế việc thực thi dùng một lần.
+OAuth authorization codes must obey a single-use contract bound to the client and flow conditions. PKCE adds binding to the code verifier for profiles using it; it does not replace single-use enforcement.
 
-Xem [RFC 6749, mục 4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2). Các yêu cầu bảo vệ luồng đầy đủ còn phải xét profile OAuth đang được triển khai.
+See [RFC 6749, Section 4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2). Full flow-protection requirements must also account for the deployed OAuth profile.
 
-## 6. Refresh token rotation và phát hiện dùng lại
+## 6. Refresh token rotation and reuse detection
 
-### 6.1. Theo dõi chuỗi cấp phát
+### 6.1. Tracking the issuance chain
 
-Trong một thiết kế rotation:
-
-```text
-RT-1 --refresh thành công--> RT-2 --refresh thành công--> RT-3
-  đã tiêu thụ                  đã tiêu thụ                 đang hiệu lực
-```
-
-Mỗi lần refresh thành công làm token trước không còn được chấp nhận như token hiện tại, đồng thời giữ quan hệ đủ để phát hiện và xử lý dùng lại.
-
-Nếu RT-1 xuất hiện sau đó, server cần phân biệt đây không phải một refresh mới bằng token hiện tại. Quan hệ với grant hoặc token family giúp xác định phạm vi xử lý.
-
-RFC 9700 yêu cầu public client có refresh token dùng cơ chế sender-constrained hoặc rotation để phát hiện replay. Với rotation, việc phát hiện dùng lại có thể dẫn đến thu hồi refresh token đang hoạt động vì server không chắc bên nào là người dùng hợp lệ. Xem [RFC 9700, mục 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
-
-### 6.2. Không bỏ qua cạnh tranh và retry
-
-Hai tab hoặc hai request có thể cùng dùng RT-2 do client chưa phối hợp. Một request thắng, request còn lại trông giống dùng lại token cũ.
-
-Đặc tả phải quyết định cách xử lý mà vẫn giữ mục tiêu chống replay:
-
-- Client phối hợp để không refresh cạnh tranh ngoài ý muốn.
-- Server tiêu thụ token hiện tại một cách nguyên tử.
-- Chính sách retry được xác định, gồm cách chứng minh một retry thuộc cùng thao tác hợp lệ nếu có cơ chế đó.
-- Mọi khoảng tương thích hoặc grace, nếu chọn, phải có giới hạn và phân tích tác động.
-
-Không giữ token cũ dùng được vô thời hạn chỉ để tránh lỗi mạng. Một grace rộng có thể cho kẻ tấn công tiếp tục lấy token mới cùng người dùng.
-
-### 6.3. Mất response sau khi refresh đã commit
-
-Client có thể không nhận được RT-3 dù server đã hoàn tất thay RT-2. Nếu client gửi lại RT-2, server sẽ thấy token đã tiêu thụ.
-
-Đây là tình huống vận hành cần thiết kế, không phải lý do để bỏ rotation. Chính sách có thể yêu cầu đăng nhập lại hoặc có cơ chế khôi phục retry được ràng buộc chặt theo mô hình rủi ro.
-
-Không trả token kế tiếp cho bất kỳ ai đưa token cũ chỉ vì cùng nằm trong một family. Nếu token cũ bị lấy cắp, cách đó có thể trao luôn credential hiện tại cho kẻ tấn công.
-
-### 6.4. Thu hồi family chưa chắc thu hồi mọi access token
-
-Refresh token đã bị vô hiệu không nhất thiết làm access token được cấp trước đó mất hiệu lực ngay.
-
-Yêu cầu cần nêu riêng thời gian chấm dứt cấp access token mới và thời gian resource server ngừng nhận access token cũ. Nếu kiểm tra access token ngoại tuyến, phải có thiết kế thu hồi phù hợp hoặc chấp nhận rõ giới hạn đến khi hết hạn.
-
-## 7. Sender-constrained token: phải chứng minh sở hữu khóa
-
-Bearer token chỉ cần được xuất trình. **Sender-constrained token** bổ sung ràng buộc với một khóa hoặc chứng nhận mà bên gửi phải chứng minh có quyền sử dụng.
-
-Mục tiêu là: lấy được token đơn thuần chưa đủ để dùng nó từ môi trường khác.
-
-### 7.1. DPoP ở mức ứng dụng
-
-DPoP dùng proof được ký bởi khóa của client và ràng buộc token với khóa tương ứng. Bên nhận phải kiểm tra cả access token, proof và mối liên hệ giữa chúng.
-
-Các nhóm kiểm tra gồm:
-
-- Loại proof và thuật toán được profile cho phép.
-- Chữ ký proof.
-- Method và URI theo quy tắc giao thức.
-- Độ mới và định danh proof để xử lý replay.
-- Nonce do server cung cấp khi cơ chế yêu cầu.
-- Ràng buộc proof với access token và khóa mà token xác nhận.
-
-Không coi bất kỳ JWT ký bởi một khóa do client gửi là proof đủ điều kiện. Khóa đó phải khớp ràng buộc của token.
-
-DPoP không mặc định bảo vệ toàn bộ body và mọi header. URI trong proof cũng có quy tắc riêng, không bao gồm query và fragment. Không suy rằng đã DPoP thì mọi trường nghiệp vụ đều được ký. Xem [RFC 9449, mục 4.3 và 11.7](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.3).
-
-Nếu yêu cầu bảo vệ nội dung một hành động, cần cơ chế ràng buộc dữ liệu nghiệp vụ phù hợp ngoài những gì profile DPoP đã cung cấp.
-
-### 7.2. Không cho phép hạ cấp về bearer
-
-Một yêu cầu mẫu:
-
-> API yêu cầu DPoP phải từ chối token bị trình thiếu proof, sai khóa, sai ràng buộc hoặc sai profile. Không được thử lại như bearer để làm request đi qua.
-
-Nếu cùng API hỗ trợ nhiều profile, phải xác định route, client và điều kiện áp dụng. Cơ chế tự động “proof lỗi thì bỏ proof” làm mất mục tiêu bảo vệ.
-
-Proof cũng có thể bị phát lại nếu server không thực thi các điều kiện độ mới và chống dùng lại đã chọn. Token sender-constrained không có nghĩa mọi proof đi kèm đều được dùng vô hạn.
-
-### 7.3. Certificate-bound token với mTLS
-
-Một lựa chọn khác là ràng buộc token với chứng nhận client và kiểm tra client thực sự chứng minh sở hữu khóa trong kết nối phù hợp. Chỉ xác thực client ở token endpoint không tự chứng minh resource server đã kiểm tra ràng buộc của access token.
-
-Xem [RFC 8705 — Mutual-TLS và Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705.html).
-
-Nếu TLS kết thúc ở proxy, cần hợp đồng bảo vệ việc truyền thông tin chứng nhận và đường tới backend. Không tin một header chứa fingerprint do client tự gửi như bằng chứng mTLS.
-
-### 7.4. Giới hạn của ràng buộc khóa
-
-Nếu mã độc có thể điều khiển client và gọi thao tác ký bằng khóa hợp lệ, không lấy được raw private key vẫn chưa chắc ngăn được lạm dụng.
-
-Vì vậy cần phân biệt:
-
-- Token bị lấy riêng.
-- Token và proof cũ bị lấy.
-- Khóa riêng bị lấy.
-- Client bị điều khiển và có thể tạo proof mới.
-
-Mỗi mô hình đe dọa cần kỳ vọng bảo vệ khác nhau.
-
-## 8. Nonce, timestamp và replay cache
-
-### 8.1. Timestamp chỉ giới hạn khoảng chấp nhận
-
-Một request mang timestamp trong cửa sổ hợp lệ có thể được gửi lại nhiều lần trong cửa sổ đó. Chỉ kiểm tra “không quá cũ” chưa chứng minh request chưa được dùng.
-
-Cần đặc tả cả giới hạn quá khứ, giới hạn tương lai, độ lệch đồng hồ và hành vi khi đồng hồ bất thường. Cho phép timestamp tương lai tùy ý có thể tạo proof được dùng trong thời gian dài hơn dự định.
-
-### 8.2. Nonce phải được ràng buộc đúng ngữ cảnh
-
-Một nonce có ích khi bên nhận kiểm tra nó theo quy tắc giao thức hoặc thiết kế. Chỉ thêm trường nonce ngẫu nhiên mà không kiểm tra không chống được replay.
-
-Đối với challenge xác nhận hành động dùng một lần, có thể yêu cầu nonce gắn với:
-
-- Principal hoặc phiên đã được xác định.
-- Mục đích.
-- Tài nguyên và tenant.
-- Phiên bản nội dung hành động.
-- Thời hạn.
-- Trạng thái tiêu thụ.
-
-Không khẳng định mọi nonce của mọi giao thức đều bắt buộc tiêu thụ đúng một lần. Một server nonce có thể có cách dùng khác theo profile; cần giữ ngữ nghĩa của giao thức đang triển khai.
-
-### 8.3. Replay cache phải bao phủ cả cụm
-
-Nếu profile của hệ thống yêu cầu một proof ID chỉ được chấp nhận một lần trong ngữ cảnh xác minh, phép ghi nhận phải nguyên tử và nhất quán trên các node có thể nhận cùng proof.
+In a rotation design:
 
 ```text
-Sai:
-    if proofId chưa có trong cache:
-        thực hiện hành động
-        ghi proofId
-
-Bất biến cần đạt:
-    chỉ một request giành được quyền tiêu thụ proofId
-    trong đúng ngữ cảnh và toàn bộ cửa sổ chấp nhận
+RT-1 --successful refresh--> RT-2 --successful refresh--> RT-3
+  consumed                     consumed                     active
 ```
 
-Khóa cache cần có namespace đủ để tránh nhầm giữa issuer, client key, loại proof hoặc miền xác minh theo thiết kế. Không dùng một ID do người gửi tùy ý chọn làm cơ sở gây đụng độ toàn hệ thống.
+Each successful refresh renders the prior token no longer acceptable as the current token, while retaining enough linkage to detect and handle reuse.
 
-Phải kiểm tra bằng chứng trước khi cho dữ liệu tùy ý chiếm replay cache, hoặc áp dụng giới hạn phù hợp; nếu không, attacker có thể dùng cache như mục tiêu cạn tài nguyên.
+If `RT-1` later reappears, the server must recognize this is not a fresh refresh with the current token. Linkage to the grant or token family helps define handling scope.
 
-### 8.4. TTL và mất trạng thái
+RFC 9700 requires public clients with refresh tokens to use sender-constrained mechanisms or rotation to detect replay. With rotation, detecting reuse can lead to revoking the active refresh token since the server cannot be sure which party is legitimate. See [RFC 9700, Section 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-Không xóa dấu vết proof trước khi proof chắc chắn không còn được chấp nhận ở bất kỳ node nào trong phạm vi. Cần tính tới cửa sổ độ mới, độ lệch đồng hồ và chính sách nonce của profile.
+### 6.2. Do not ignore concurrency and retries
 
-Ví dụ, nếu proof có thể được chấp nhận đến mốc T, ghi nhận chống dùng lại không được biến mất trước T chỉ vì một TTL mặc định ngắn hơn.
+Two tabs or two requests may use `RT-2` simultaneously if the client fails to coordinate. One request wins, making the other look like reuse of an old token.
 
-Restart, eviction hoặc failover làm mất cache có thể khiến proof cũ được nhận lại. Nếu yêu cầu đòi hỏi chống replay trong tình huống đó, phải có trạng thái bền vững, cơ chế tương đương hoặc từ chối xác minh khi không bảo toàn được điều kiện.
+Specifications must decide handling while preserving anti-replay goals:
 
-Không tự chuyển sang chấp nhận mọi proof khi cache lỗi.
+- Clients coordinate to avoid unintended concurrent refreshes.
+- The server consumes the current token atomically.
+- Retry policy is defined, including how a retry proves it belongs to the same valid operation if supported.
+- Any compatibility or grace window, if chosen, must be bounded and impact-analyzed.
 
-## 9. Chống replay khác với idempotency nghiệp vụ
+Never keep old tokens usable indefinitely merely to avoid network errors. A wide grace window can let an attacker keep fetching new tokens alongside the user.
 
-Một client hợp lệ có thể gửi lại request vì timeout. Server có thể đã xử lý request đầu nhưng response bị mất.
+### 6.3. Lost responses after refresh commit
 
-**Idempotency** giúp kiểm soát tác động của các lần gửi lại cùng một thao tác. Nó không thay thế xác thực, phân quyền hoặc ràng buộc người gửi.
+The client may fail to receive `RT-3` even though the server finished replacing `RT-2`. If the client resends `RT-2`, the server sees an already consumed token.
 
-Ví dụ một lệnh chi tiền cần:
+This is an operational scenario to design for, not a reason to abandon rotation. Policy may require re-login or offer a tightly constrained retry recovery mechanism aligned with the risk model.
 
-- Credential hợp lệ, đúng đích và đủ quyền.
-- Bằng chứng bổ sung nếu policy yêu cầu.
-- Idempotency key gắn với principal, thao tác và dữ liệu đã xác nhận.
-- Kết quả được ghi bền vững để các lần gửi lại không tạo khoản chi thứ hai.
+Never hand the next token to anyone presenting an old token merely because it belongs to the family. If the old token was stolen, doing so hands the active credential straight to the attacker.
 
-Nếu cùng key nhưng nội dung khác, phải xử lý theo hợp đồng, thường là từ chối xung đột thay vì thực thi nội dung mới.
+### 6.4. Revoking a family does not necessarily revoke all access tokens
 
-Với proof dùng một lần, retry có thể cần proof mới nhưng giữ cùng idempotency key. Đây là hai định danh khác mục đích: proof bảo vệ lần trình bằng chứng; idempotency key liên kết một ý định nghiệp vụ.
+An invalidated refresh token does not necessarily invalidate previously issued access tokens immediately.
 
-Một kẻ giữ bearer token bị đánh cắp có thể tự tạo idempotency key mới. Vì vậy idempotency không tự ngăn kẻ đó thực hiện hành động trái phép lần đầu.
+Requirements must separately state when new access token issuance stops and when resource servers stop honoring old access tokens. If access tokens are verified offline, an appropriate revocation design is needed or the expiration-window limit must be explicitly accepted.
 
-## 10. Thiết kế ngân sách thời gian và thu hồi
+## 7. Sender-constrained tokens: proving key possession
 
-Cần tách các mốc:
+Bearer tokens only need to be presented. **Sender-constrained tokens** add binding to a key or certificate that the sender must prove authority to use.
 
-| Mốc | Ý nghĩa |
+The goal is: obtaining the token alone is insufficient to use it from a different environment.
+
+### 7.1. DPoP at the application layer
+
+DPoP uses a proof signed by the client's key and binds the token to that key. The recipient must verify the access token, the proof, and the relationship between them.
+
+Verification checks include:
+
+- Proof type and profile-allowed algorithms.
+- Proof signature.
+- Method and URI per protocol rules.
+- Proof freshness and unique identifier for replay handling.
+- Server-supplied nonce when required by the mechanism.
+- Binding of the proof to the access token and the key confirmed by the token.
+
+Never treat any JWT signed by a client-sent key as an eligible proof. That key must match the token's binding.
+
+DPoP does not automatically protect the entire body and all headers. The URI in the proof also follows specific rules excluding query and fragment. Do not infer that DPoP signs every business field. See [RFC 9449, Sections 4.3 and 11.7](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.3).
+
+If protecting an action's payload is required, use an appropriate business-data binding mechanism beyond what the DPoP profile provides.
+
+### 7.2. Forbid downgrade to bearer
+
+A sample requirement:
+
+> APIs requiring DPoP must reject tokens presented without a proof, with the wrong key, wrong binding, or wrong profile. They must never retry as bearer to let the request pass.
+
+If the same API supports multiple profiles, specify exact routes, clients, and applicability conditions. Automatically dropping failed proofs defeats the protection objective.
+
+Proofs can also be replayed if the server does not enforce chosen freshness and anti-reuse conditions. Sender-constrained tokens do not mean accompanying proofs can be reused indefinitely.
+
+### 7.3. Certificate-bound tokens with mTLS
+
+Another option binds tokens to client certificates and verifies the client actively proves key possession on the connection. Authenticating the client at the token endpoint alone does not prove the resource server verified the access token binding.
+
+See [RFC 8705 — Mutual-TLS and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705.html).
+
+If TLS terminates at a proxy, a contract protecting certificate metadata propagation and the backend link is required. Never trust a client-supplied fingerprint header as proof of mTLS.
+
+### 7.4. Limits of key binding
+
+If malware controls the client and can invoke signing operations with the valid key, inability to extract the raw private key may still fail to prevent abuse.
+
+Therefore, distinguish:
+
+- Token stolen alone.
+- Token and old proof stolen.
+- Private key stolen.
+- Client compromised and able to mint fresh proofs.
+
+Each threat model requires different protection expectations.
+
+## 8. Nonces, timestamps, and replay caches
+
+### 8.1. Timestamps only bound the acceptance window
+
+A request carrying a timestamp inside a valid window can still be replayed multiple times within that window. Checking "not too old" alone does not prove the request has not already been used.
+
+Specify past limits, future limits, clock skew, and behavior under anomalous clocks. Allowing arbitrary future timestamps can create proofs usable far longer than intended.
+
+### 8.2. Nonces must bind to the exact context
+
+A nonce helps only when recipients validate it per protocol or design rules. Merely adding a random nonce field without checking it does not stop replay.
+
+For single-use action-confirmation challenges, nonces may need to bind to:
+
+- Identified principal or session.
+- Purpose.
+- Resource and tenant.
+- Action-content version.
+- Expiration.
+- Consumption state.
+
+Do not claim every nonce in every protocol must be consumed strictly once. A server nonce may have different usage semantics per profile; preserve the semantics of the deployed protocol.
+
+### 8.3. Replay caches must cover the entire cluster
+
+If the system's profile requires a proof ID to be accepted only once within a verification context, recording must be atomic and consistent across all nodes capable of receiving the same proof.
+
+```text
+Wrong:
+    if proofId not in cache:
+        execute action
+        write proofId
+
+Invariant to achieve:
+    at most one request wins the right to consume proofId
+    within the exact context and entire acceptance window
+```
+
+Cache keys need sufficient namespacing to avoid collisions across issuers, client keys, proof types, or verification domains by design. Never use an arbitrary sender-chosen ID as a global collision vector.
+
+Verify proofs before letting arbitrary input occupy the replay cache, or apply appropriate limits; otherwise attackers can use the cache as a resource-exhaustion vector.
+
+### 8.4. TTLs and state loss
+
+Never evict proof traces before the proof is guaranteed unaccepted by every node in scope. Account for freshness windows, clock skew, and profile nonce policies.
+
+For example, if a proof can be accepted until time `T`, its anti-reuse record must not vanish before `T` due to a shorter default TTL.
+
+Restarts, evictions, or failovers that drop cache state can let old proofs be accepted again. If requirements demand replay protection under those events, durable state, equivalent mechanisms, or rejecting verification when conditions cannot be preserved are required.
+
+Never fall back to accepting all proofs when the cache fails.
+
+## 9. Anti-replay differs from business idempotency
+
+A legitimate client may resend a request after a timeout. The server may have processed the first request while the response was lost.
+
+**Idempotency** controls the side effects of resending the same operation. It does not replace authentication, authorization, or sender binding.
+
+For example, a disbursement order requires:
+
+- Valid credential, right audience, and sufficient permissions.
+- Additional proof if policy demands it.
+- An idempotency key bound to the principal, operation, and confirmed payload.
+- Durably persisted results so retries do not create a second payout.
+
+If the same key arrives with different content, handle per contract—typically rejecting the conflict rather than executing the new payload.
+
+With single-use proofs, a retry may need a fresh proof while retaining the same idempotency key. These are two identifiers with different purposes: the proof protects credential presentation; the idempotency key correlates a business intent.
+
+An attacker holding a stolen bearer token can generate fresh idempotency keys. Thus idempotency alone does not stop an attacker from performing an unauthorized action the first time.
+
+## 10. Designing time budgets and revocation
+
+Separate these milestones:
+
+| Milestone | Meaning |
 |---|---|
-| Phát hiện | Hệ thống nhận được bằng chứng hoặc nghi ngờ replay |
-| Ghi thu hồi | Nguồn có thẩm quyền xác nhận token, family hoặc grant bị vô hiệu |
-| Ngừng cấp mới | Token endpoint không còn cấp credential kế tiếp |
-| Ngừng nhận truy cập | Resource server cuối cùng không còn chấp nhận token liên quan |
-| Kết thúc tác động | Các hành động đang chạy được xử lý theo chính sách đã định |
+| Detection | The system receives evidence or suspicion of replay |
+| Revocation recorded | Authoritative source marks the token, family, or grant invalid |
+| New issuance stopped | Token endpoint stops issuing successor credentials |
+| Access acceptance stopped | Final resource server stops honoring related tokens |
+| Side effects ended | In-flight operations handled per defined policy |
 
-Ví dụ yêu cầu cho hệ thống giả định:
+Sample requirement for a hypothetical system:
 
-> Sau khi quyết định thu hồi family được ghi bền vững, token endpoint phải từ chối refresh mới của family trong tối đa 2 giây. Resource server phải ngừng nhận access token bị ảnh hưởng trong tối đa 60 giây nếu policy yêu cầu thu hồi trực tuyến.
+> After a family revocation decision is durably persisted, the token endpoint must reject new refreshes for that family within at most 2 seconds. Resource servers must stop accepting affected access tokens within at most 60 seconds if policy requires online revocation.
 
-Các con số phải có cơ chế thực thi tương ứng. Nếu access token chỉ được kiểm tra chữ ký ngoại tuyến và có hạn 10 phút, không thể cam kết thu hồi 60 giây mà không có một kênh trạng thái hoặc ràng buộc bổ sung.
+Numbers must have corresponding enforcement mechanisms. If access tokens are verified offline by signature only with a 10-minute lifetime, a 60-second revocation commitment cannot be met without an extra state channel or constraint.
 
-Request đang chạy và kết nối dài cần quy tắc riêng. Từ chối request mới không tự hủy mọi tác động đã bắt đầu trước thu hồi.
+In-flight requests and persistent connections need separate rules. Rejecting new requests does not automatically abort actions started prior to revocation.
 
-## 11. Bộ yêu cầu bảo mật mẫu
+## 11. Sample security requirement set
 
-### REPLAY-01 — Hợp đồng tái sử dụng
+### REPLAY-01 — Reuse contract
 
-> Mỗi loại token hoặc proof phải được phân loại là dùng nhiều lần, dùng một lần hoặc dùng có rotation. Phải định nghĩa phạm vi, thời hạn, ngữ cảnh và cách xử lý khi dùng lại.
+> Every token or proof type must be classified as reusable, single-use, or rotating. Scope, lifetime, context, and reuse handling must be defined.
 
-### REPLAY-02 — Tiêu thụ một lần có tính nhất quán
+### REPLAY-02 — Consistent single-use consumption
 
-> Với token xác nhận hành động, hệ thống phải bảo đảm tối đa một chuyển trạng thái được phép, kể cả request cạnh tranh và nhiều node. Việc tiêu thụ phải được phối hợp với tác động nghiệp vụ theo ranh giới transaction hoặc giao thức đã đặc tả.
+> For action-confirmation tokens, the system must guarantee at most one authorized state transition, including under concurrent requests across multiple nodes. Consumption must coordinate with business side effects along specified transaction or protocol boundaries.
 
-### REPLAY-03 — Không bỏ qua sender constraint
+### REPLAY-03 — No bypassing sender constraints
 
-> Với route bắt buộc ràng buộc người gửi, hệ thống phải kiểm tra bằng chứng sở hữu và liên kết của nó với token. Thiếu, sai hoặc không thể xác minh bằng chứng phải dẫn đến từ chối; không fallback về bearer.
+> For routes mandating sender binding, the system must verify proof of possession and its binding to the token. Missing, wrong, or unverifiable proof must result in rejection; never fall back to bearer.
 
-### REPLAY-04 — Bảo toàn trạng thái chống dùng lại
+### REPLAY-04 — Preserving anti-reuse state
 
-> Replay cache hoặc hồ sơ tiêu thụ phải được giữ trong toàn bộ thời gian đối tượng có thể được chấp nhận. Hành vi khi mất trạng thái, failover hoặc dịch vụ phụ thuộc lỗi phải không phá vỡ bất biến đã công bố.
+> Replay caches or consumption records must be retained for the entire period an object remains potentially acceptable. Behavior on state loss, failover, or dependency failure must not violate declared invariants.
 
-### REPLAY-05 — Refresh và ứng phó reuse
+### REPLAY-05 — Refresh and reuse response
 
-> Rotation phải tiêu thụ token hiện tại nguyên tử, lưu quan hệ cấp phát đủ để xử lý reuse, xác định retry và có chính sách thu hồi phạm vi liên quan khi phát hiện dùng lại trái phép.
+> Rotation must consume current tokens atomically, store issuance linkage sufficient for reuse handling, define retries, and specify a revocation policy for related scope upon detecting unauthorized reuse.
 
-### REPLAY-06 — Giảm phơi lộ và phạm vi thiệt hại
+### REPLAY-06 — Reduce exposure and blast radius
 
-> Token phải được bảo vệ trên đường truyền và trong lưu trữ; không ghi credential thô vào log hoặc URL. Audience, scope, thời hạn và điều kiện thu hồi phải phù hợp với mức rủi ro.
+> Tokens must be protected in transit and at rest; never log raw credentials or put them in URLs. Audience, scope, lifetime, and revocation conditions must match risk levels.
 
-### REPLAY-07 — Bằng chứng có thể điều tra
+### REPLAY-07 — Investigable evidence
 
-> Quyết định từ chối replay hoặc thu hồi phải ghi loại đối tượng, mã lý do, định danh kiểm toán, phạm vi xử lý, thời điểm và correlation ID, nhưng không ghi raw token, proof có thể phát lại hoặc khóa bí mật.
+> Replay rejections or revocation decisions must log object type, reason code, audit identifier, remediation scope, timestamp, and correlation ID—without logging raw tokens, replayable proofs, or private keys.
 
-Các yêu cầu phải được gắn với tài nguyên và luồng cụ thể. Không suy rằng toàn bộ hệ thống đã chống replay chỉ vì một endpoint có nonce.
+Requirements must bind to specific resources and flows. Never assume the whole system is replay-resistant merely because one endpoint uses a nonce.
 
-## 12. Kiểm thử để chứng minh đúng thuộc tính
+## 12. Testing to prove the exact property
 
-### 12.1. Tách lỗi replay khỏi lỗi xác minh khác
+### 12.1. Isolate replay errors from other validation failures
 
-Ca thử replay cần một bằng chứng đã từng hợp lệ và còn nằm trong điều kiện mà nếu chưa dùng thì có thể được chấp nhận.
+A replay test requires a credential that was previously valid and still satisfies conditions where, if unused, it would be accepted.
 
-Nếu token đã hết hạn, chữ ký sai hoặc sai audience, việc bị từ chối chưa chứng minh cơ chế phát hiện dùng lại hoạt động.
+If a token is already expired, has a bad signature, or has the wrong audience, rejection does not prove reuse detection works.
 
-Với token bearer được thiết kế dùng nhiều lần, gọi hai lần thành công có thể là hành vi đúng. Muốn kiểm thử sender constraint phải thử bản sao token không có khóa hoặc proof tương ứng theo profile.
+For bearer tokens designed for multiple uses, two successful calls can be correct behavior. Testing sender constraints requires presenting a copied token without the corresponding key or proof per profile.
 
-### 12.2. Ma trận nghiệm thu
+### 12.2. Acceptance matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Dùng access token nhiều lần theo contract cho phép | Không bị đánh dấu replay chỉ vì token lặp |
-| Dùng token xác nhận hợp lệ lần đầu | Tạo đúng một chuyển trạng thái |
-| Dùng lại token xác nhận còn hạn sau khi đã tiêu thụ | Không tạo tác động thứ hai |
-| Hai request cùng token tới hai node đồng thời | Bất biến tối đa một lần vẫn giữ |
-| Dùng token cho principal, mục đích hoặc dữ liệu hành động khác | Từ chối |
-| JWT có jti nhưng server không có trạng thái tiêu thụ theo yêu cầu | Không được coi là đáp ứng tính chất dùng một lần |
-| Refresh token hiện tại được dùng thành công rồi token cũ xuất hiện | Kích hoạt chính sách reuse và thu hồi đã định |
-| Response refresh bị mất rồi client retry | Hành vi đúng chính sách, không tự tạo nhiều nhánh hợp lệ |
-| DPoP-bound token không có proof hoặc proof sai khóa | Từ chối |
-| Dùng cùng proof lần nữa trong cửa sổ còn hợp lệ | Bị xử lý theo cơ chế chống replay của profile triển khai |
-| Proof được chuyển sang method hoặc URI không khớp quy tắc | Từ chối |
-| Dùng proof cùng token khác khi profile yêu cầu ràng buộc token | Từ chối |
-| Nonce bắt buộc bị thiếu hoặc không khớp | Từ chối theo giao thức |
-| Certificate-bound token đi qua kết nối không chứng minh đúng khóa | Từ chối |
-| Token sender-constrained bị trình như bearer | Không vượt qua bằng fallback |
-| Replay cache lỗi, mất dữ liệu hoặc failover | Không phá vỡ bảo đảm đã đặc tả |
-| Request mới sau mốc thu hồi và ngân sách lan truyền | Không còn được chấp nhận |
-| Retry nghiệp vụ với proof mới và cùng idempotency key | Không tạo tác động lặp nếu hợp đồng yêu cầu |
-| Kiểm tra log của luồng thành công, lỗi và reuse | Có bằng chứng nhưng không có credential phát lại được |
+| Reusing an access token within contract allowances | Not flagged as replay merely for repeated token presentation |
+| First use of a valid confirmation token | Produces exactly one state transition |
+| Reusing an unexpired confirmation token after consumption | Produces no second side effect |
+| Two requests with the same token sent concurrently to two nodes | At-most-once invariant holds |
+| Using token for a different principal, purpose, or action payload | Rejected |
+| JWT has `jti` but server stores no required consumption state | Does not satisfy single-use requirement |
+| Current refresh token used validly then old token reappears | Triggers defined reuse and revocation policy |
+| Refresh response lost then client retries | Behavior complies with policy without spawning multiple valid branches |
+| DPoP-bound token missing proof or using wrong-key proof | Rejected |
+| Reusing the same proof within valid window | Handled per deployed profile's replay protection |
+| Proof moved to a method or URI violating rules | Rejected |
+| Reusing proof with a different token when profile binds token | Rejected |
+| Mandatory nonce missing or mismatched | Rejected per protocol |
+| Certificate-bound token sent over a connection not proving the right key | Rejected |
+| Sender-constrained token presented as bearer | Does not pass via fallback |
+| Replay cache fails, drops data, or fails over | Does not violate specified guarantees |
+| New request after revocation point and propagation budget | No longer accepted |
+| Business retry with new proof and same idempotency key | Produces no duplicate side effect if contract requires |
+| Inspecting logs of success, failure, and reuse flows | Evidence exists without replayable credentials |
 
-Các ca thử được thực hiện trong môi trường và tài khoản kiểm thử có thẩm quyền. Đây là tiêu chí cho triển khai và nghiệm thu, chưa phải kết quả kiểm thử của một hệ thống cụ thể.
+Test cases execute in authorized test environments and accounts. These are criteria for implementation and acceptance, not test results from a concrete system.
 
-### 12.3. Đo kết quả thay vì chỉ đếm HTTP status
+### 12.3. Measure outcomes rather than just counting HTTP statuses
 
-Với một token dùng một lần gửi cạnh tranh, không chỉ đếm số response thành công. Cần đếm chuyển trạng thái hoặc tác động thực tế ở nguồn dữ liệu có thẩm quyền.
+For a single-use token sent concurrently, do not merely count successful responses. Count actual state transitions or side effects at authoritative data sources.
 
-Một request timeout có thể đã commit. Hai response khác nhau cũng có thể che giấu hai lần gọi dịch vụ ngoài. Bằng chứng phải bao phủ nơi tác động thực sự xảy ra.
+A timed-out request may have committed. Two different responses may also mask two calls to an external service. Evidence must cover where real side effects occur.
 
-Với replay cache, cần thử cùng proof qua các node khác nhau, trước và sau restart, cũng như sát biên thời gian. Một test chỉ chạy trên một node không chứng minh bảo đảm toàn cụm.
+For replay caches, test the same proof across different nodes, before and after restarts, and near time boundaries. A single-node test does not prove cluster-wide guarantees.
 
-## 13. Vận hành và phản ứng khi phát hiện replay
+## 13. Operations and response upon detecting replay
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```yaml
 eventType: TOKEN_REUSE_DETECTED
@@ -431,22 +431,21 @@ policyVersion: 5
 correlationId: incident-915
 ```
 
-Các ID kiểm toán không phải raw credential. Dữ liệu được lưu phải có giới hạn truy cập và thời hạn phù hợp.
+Audit IDs are not raw credentials. Stored data requires appropriate access restrictions and retention limits.
 
-Phản ứng cần xem xét:
+Responses to consider:
 
-- Thu hồi đúng phạm vi và kiểm tra hiệu lực thực tế.
-- Yêu cầu cấp quyền hoặc xác thực lại khi cần.
-- Xử lý access token đã phát hành theo policy riêng.
-- Điều tra nguồn rò rỉ và thay đổi bất thường trong giai đoạn bị ảnh hưởng.
-- Thông báo cho chủ thể qua kênh tin cậy theo quy trình.
-- Phân biệt retry hợp lệ, lỗi đồng thời và dấu hiệu xâm phạm dựa trên bằng chứng.
+- Revoke the appropriate scope and verify actual enforcement.
+- Require re-authorization or re-authentication as needed.
+- Handle already issued access tokens per separate policy.
+- Investigate leak sources and anomalous changes during the affected window.
+- Notify the subject via trusted channels per procedure.
+- Distinguish valid retries, concurrency bugs, and compromise indicators using evidence.
 
-Rate limiting và phân tích hành vi có thể hỗ trợ, nhưng không thay thế tiêu thụ nguyên tử hoặc xác minh proof. Một kẻ tấn công chỉ cần một lần replay thành công cho hành động nhạy cảm.
+Rate limiting and behavioral analytics can assist, yet do not replace atomic consumption or proof verification. An attacker needs only one successful replay for a sensitive action.
 
-## 14. Kết luận thiết kế
+## 14. Design conclusion
 
-Chống token replay không phải chỉ thêm exp, nonce hoặc jti. Mỗi trường chỉ có ý nghĩa khi được ràng buộc với đúng ngữ cảnh và có quy tắc thực thi ở phía nhận.
+Preventing token replay is not simply adding `exp`, `nonce`, or `jti`. Each field has meaning only when bound to the right context and backed by enforcement rules on the receiving side.
 
-Yêu cầu tốt phân biệt token dùng nhiều lần với bằng chứng dùng một lần, tách chống replay khỏi idempotency nghiệp vụ và xác định rõ điều gì được bảo đảm khi nhiều request cạnh tranh hoặc hệ thống phụ thuộc gặp lỗi. Từ đó mới có thể kiểm chứng rằng một bản sao cũ không tạo thêm quyền hoặc tác động vượt hợp đồng đã cấp.
-
+Good requirements separate multi-use tokens from single-use proofs, separate anti-replay from business idempotency, and clearly define what is guaranteed when concurrent requests collide or dependencies fail. Only then can you verify that a stale copy creates no extra permissions or impact beyond the granted contract.

@@ -1,123 +1,123 @@
-# Giới hạn mạng được phép truy cập qua VPN
+# Restricting networks accessible over VPN
 
-> **Chương:** VPN và truy cập từ xa  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Trọng tâm:** Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) cho kết nối VPN: chỉ cho người dùng, thiết bị hoặc đối tác truy cập **đúng subnet, dịch vụ và cổng** được phê duyệt; kết hợp xác thực, định tuyến, firewall, phân đoạn, DNS, giám sát và ứng phó sự cố.
+> **Chapter:** VPN and remote access  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Focus:** Applying least privilege to VPN connections: allowing users, devices, or partners to reach **only approved subnets, services, and ports**; combining authentication, routing, firewalls, segmentation, DNS, monitoring, and incident response.
 
-## 1. Vì sao VPN cần giới hạn mạng được phép truy cập?
+## 1. Why must networks accessible over VPN be restricted?
 
-**Virtual Private Network (VPN)** tạo một kênh kết nối logic giữa hai đầu cuối qua mạng khác, thường sử dụng cơ chế bảo vệ bằng mật mã. Trong **remote-access VPN**, người dùng ở nhà, trên mạng Wi-Fi công cộng hoặc tại chi nhánh có thể truy cập các tài nguyên nội bộ theo chính sách tổ chức. Tuy nhiên, **kết nối VPN thành công không đồng nghĩa người dùng có quyền vào toàn bộ mạng doanh nghiệp**.
+A **Virtual Private Network (VPN)** builds a logical channel between two endpoints over another network, typically using cryptographic protection. In **remote-access VPN**, users at home, on public Wi-Fi, or at branch sites can reach internal resources per organizational policy. However, **a successful VPN connection does not mean the user is authorized to enter the entire corporate network**.
 
-Một mạng nội bộ thường chứa nhiều vùng có mức độ tin cậy khác nhau: máy tính nhân viên, máy chủ ứng dụng, cơ sở dữ liệu, hạ tầng DNS/DHCP, backup, hệ thống quản trị, thiết bị mạng và môi trường thử nghiệm. Nếu VPN cho phép truy cập rộng toàn bộ các dải private IP, tài khoản bị xâm nhập hoặc thiết bị nhiễm mã độc có thể trở thành **điểm xuất phát cho truy cập ngang (lateral movement)**.
+An internal network typically holds zones of varying sensitivity: employee workstations, application servers, databases, DNS/DHCP infrastructure, backups, management systems, network gear, and staging environments. If a VPN grants broad access across all private IP ranges, a compromised account or malware-infected device becomes a **launchpad for lateral movement**.
 
-**Giới hạn mạng được phép truy cập qua VPN** nghĩa là tạo và thực thi chính sách để một kết nối VPN chỉ đi tới **những mạng, đích và dịch vụ cần thiết cho vai trò đã xác minh**. Đây vừa là bài toán **định tuyến** (client gửi gói đi đâu), vừa là bài toán **phân quyền mạng** (gói nào được cho phép thực sự).
+**Restricting networks accessible over VPN** means defining and enforcing policies so a VPN connection reaches **only the networks, destinations, and services required for the verified role**. This is both a **routing** problem (where the client sends packets) and a **network authorization** problem (which packets are genuinely permitted).
 
-Ví dụ: nhân viên kinh doanh chỉ cần API quản lý đơn hàng và cổng SSO; kỹ sư vận hành cần các dịch vụ quản trị có kiểm soát; đối tác chỉ cần một API riêng. Không có lý do mặc định để cả ba nhóm truy cập trực tiếp subnet database, giao diện quản trị switch hoặc hệ thống backup.
+For example: a sales rep needs only the order-management API and SSO portal; an operations engineer needs controlled management services; a partner needs one dedicated API. There is no default reason for all three groups to reach database subnets directly, switch admin interfaces, or backup systems.
 
-**Thông điệp chính:** Cấu hình route tới một mạng chỉ giúp mạng đó có thể được tìm thấy. **Route không phải quyền truy cập**, và kênh VPN được mã hóa **không phải một lời xác nhận rằng mọi traffic bên trong đều an toàn**.
+**Key takeaway:** Configuring a route to a network only makes it findable. **A route is not access permission**, and an encrypted VPN channel **is not proof that all traffic inside it is safe**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **VPN tunnel, route, traffic selector/AllowedIPs và chính sách cho phép truy cập**.
-2. Thiết kế phân quyền mạng cho người dùng, quản trị viên, đối tác và các kết nối site-to-site.
-3. So sánh **split tunneling** với **full tunneling** và hiểu vì sao lựa chọn đường đi không thay firewall.
-4. Viết ma trận truy cập dựa trên **nguồn đã xác thực, subnet đích, giao thức, cổng, dịch vụ và ngữ cảnh thiết bị**.
-5. Xử lý các tình huống **IPv4/IPv6, DNS/split DNS, overlapping CIDR, NAT, asymmetric routing và cloud route propagation**.
-6. Kiểm tra an toàn chính sách trên Linux/Windows, đối chiếu log VPN, firewall, IAM và ứng dụng.
-7. Xây dựng quy trình triển khai, giám sát, thu hồi quyền và ứng phó khi cấu hình VPN quá rộng.
+1. Distinguish **VPN tunnel, route, traffic selector/AllowedIPs, and access-control policies**.
+2. Design network access controls for regular users, administrators, partners, and site-to-site tunnels.
+3. Compare **split tunneling** with **full tunneling** and understand why path choices do not replace firewalls.
+4. Build an access matrix based on **authenticated source, target subnet, protocol, port, service, and device context**.
+5. Handle **IPv4/IPv6, DNS/split DNS, overlapping CIDRs, NAT, asymmetric routing, and cloud route propagation**.
+6. Safely inspect policies on Linux/Windows and correlate VPN, firewall, IAM, and application logs.
+7. Build deployment, monitoring, revocation, and incident-response workflows when VPN access is overly broad.
 
-## 2. Các thuật ngữ và ranh giới tin cậy
+## 2. Terminology and trust boundaries
 
-| Thuật ngữ | Ý nghĩa | Điểm cần nhớ |
+| Term | Meaning | Key point to remember |
 |---|---|---|
-| **VPN client** | Thiết bị/ứng dụng khởi tạo kết nối | Client không phải nguồn dữ liệu luôn đáng tin |
-| **VPN gateway/concentrator** | Điểm kết thúc hoặc quản lý tunnel | Có thể là nơi xác thực, gắn role, lọc và ghi log |
-| **VPN address pool** | Dải IP cấp cho client trong tunnel | Không nên dùng IP tái cấp làm danh tính duy nhất |
-| **Protected subnet** | Mạng nội bộ được tổ chức bảo vệ | Có thể chứa nhiều mức độ nhạy cảm khác nhau |
-| **Split tunnel** | Chỉ một số đích dùng VPN; traffic khác đi theo mạng cục bộ | Không tự giới hạn quyền truy cập bên trong tunnel |
-| **Full tunnel** | Phần lớn hoặc toàn bộ traffic theo chính sách đi qua VPN | Không tự cho phép truy cập mọi subnet, và phải xét IPv6 |
-| **Route/pushed route** | Thông tin quyết định next hop/interface tới một prefix | Quyết định đường đi chứ không phải authorization |
-| **Traffic selector / AllowedIPs** | Mô tả traffic liên quan tunnel theo cơ chế VPN cụ thể | Có semantics khác nhau theo IPsec/WireGuard và hướng cấu hình |
-| **Network ACL/firewall policy** | Quy tắc cho phép/từ chối traffic thực tế | Phải nằm trên data path và bao phủ hai chiều cần thiết |
-| **Identity-based policy** | Phân quyền theo danh tính/nhóm/thiết bị đã xác minh | Không chỉ dựa vào IP, MAC hoặc tên nhóm do client tự khai |
-| **Microsegmentation** | Hạn chế giao tiếp giữa workload/vùng nhỏ | Bổ sung cho chính sách VPN tại ranh giới |
-| **ZTNA** | Cấp truy cập theo ngữ cảnh và từng ứng dụng/tài nguyên | Có thể thay hoặc bổ sung truy cập VPN tới subnet |
+| **VPN client** | Device/application initiating connection | Clients are not unconditionally trustworthy sources |
+| **VPN gateway/concentrator** | Tunnel termination or management point | Can authenticate, assign roles, filter, and log |
+| **VPN address pool** | IP range allocated to tunnel clients | Do not treat reassigned IPs as sole identity |
+| **Protected subnet** | Organization-protected internal network | Can span differing sensitivity levels |
+| **Split tunnel** | Only selected destinations use VPN; other traffic goes direct | Does not automatically restrict access inside the tunnel |
+| **Full tunnel** | Most or all scoped traffic traverses VPN | Does not auto-permit every subnet; must include IPv6 |
+| **Route/pushed route** | Information determining next hop/interface for a prefix | Governs forwarding path, not authorization |
+| **Traffic selector / AllowedIPs** | Defines tunnel-bound traffic per VPN protocol | Semantics differ across IPsec/WireGuard and direction |
+| **Network ACL/firewall policy** | Rules actually allowing/denying traffic | Must sit on the data path and cover required directions |
+| **Identity-based policy** | Authorization by verified identity/group/device | Never rely solely on IP, MAC, or client-supplied group names |
+| **Microsegmentation** | Restricts communication between workloads/micro-zones | Supplements perimeter VPN policies |
+| **ZTNA** | Context- and per-app/resource-based access | Can replace or complement subnet-level VPN access |
 
-**Truy cập mạng được phép** có thể được mô tả ở nhiều mức: prefix IP, máy đích, TCP/UDP port, ứng dụng và chức năng nghiệp vụ. Một rule cho phép TCP 443 tới một máy chủ **không thay kiểm tra user/role ở ứng dụng HTTPS**.
+**Permitted network access** can be scoped at multiple levels: IP prefix, target host, TCP/UDP port, application, and business action. A rule permitting TCP 443 to a server **does not replace user/role verification inside the HTTPS application**.
 
-## 3. Ba câu hỏi khác nhau: kết nối, định tuyến và phân quyền
+## 3. Three distinct questions: connectivity, routing, and authorization
 
-Giả sử người dùng đã đăng nhập VPN thành công và được cấp IP tunnel **10.255.10.24**.
+Suppose a user logs into VPN successfully and receives tunnel IP **10.255.10.24**.
 
-1. **VPN tunnel có hoạt động không?** Client và gateway đã xác thực theo cấu hình, thương lượng/tạo được tunnel và có thể bảo vệ các gói liên quan.
-2. **Có route tới mạng đích không?** Client có thể có route **10.20.10.0/24 via VPN**, nhưng các mạng khác cũng có thể reachable qua route mặc định hoặc route chồng lấn.
-3. **Có được phép dùng dịch vụ đích không?** VPN gateway, firewall, host policy và ứng dụng mới quyết định client đó có được kết nối đến **10.20.10.15 TCP 443** hay không.
+1. **Is the VPN tunnel working?** Client and gateway authenticated per config, negotiated/built the tunnel, and can protect relevant packets.
+2. **Is there a route to the target network?** The client may have **10.20.10.0/24 via VPN**, while other networks may also be reachable via a default or overlapping route.
+3. **Is using the target service permitted?** The VPN gateway, firewall, host policy, and app decide whether that client can connect to **10.20.10.15 TCP 443**.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng và thiết bị khởi tạo VPN] --> B{Xác thực / MFA / posture đạt?}
-    B -- Không --> X[Từ chối VPN]
-    B -- Có --> C[Tạo tunnel và cấp identity / IP pool]
-    C --> D[Chọn route theo split/full tunnel]
-    D --> E{Destination và service trong policy được phép?}
-    E -- Không --> F[Firewall/gateway deny + log]
-    E -- Có --> G[Routing/segmentation tới subnet đích]
-    G --> H{Application có xác thực / authorization đúng?}
-    H -- Không --> I[Ứng dụng từ chối]
-    H -- Có --> J[Cho phép chức năng nghiệp vụ]
+    A[User and device initiate VPN] --> B{AuthN / MFA / posture met?}
+    B -- No --> X[Deny VPN]
+    B -- Yes --> C[Build tunnel and assign identity / IP pool]
+    C --> D[Select routes via split/full tunnel]
+    D --> E{Destination and service in allowed policy?}
+    E -- No --> F[Firewall/gateway deny + log]
+    E -- Yes --> G[Routing/segmentation to target subnet]
+    G --> H{Application authN / authZ passes?}
+    H -- No --> I[Application denies]
+    H -- Yes --> J[Permit business function]
 ~~~
 
-### 3.1. Vì sao không thể chỉ đẩy route hẹp xuống client?
+### 3.1. Why pushing narrow routes to clients is insufficient
 
-Một cấu hình remote-access VPN có thể **chỉ push route cho subnet ứng dụng**. Điều này giảm số traffic vô tình đi vào tunnel và hỗ trợ trải nghiệm người dùng, nhưng **không phải ranh giới bảo mật đủ mạnh**:
+A remote-access VPN can **push routes only for application subnets**. This cuts unnecessary tunnel traffic and improves UX, yet **is not a strong enough security boundary**:
 
-- Client có thể bị cấu hình sai hoặc bị người có quyền quản trị thiết bị thay đổi route.
-- Gateway có thể còn **route mặc định hoặc route tới các subnet nhạy cảm**.
-- Một ứng dụng/proxy trong mạng cho phép có thể chuyển traffic tiếp nếu không kiểm soát.
-- IPv6 hoặc kết nối thông qua DNS/proxy có thể đi theo data path khác.
+- Clients can be misconfigured or have local admins alter routes.
+- The gateway might still hold a **default route or routes to sensitive subnets**.
+- An allowed app/proxy inside the network might forward traffic onward if uncontrolled.
+- IPv6 or DNS/proxy paths can take alternate data paths.
 
-Do đó phải thực thi **deny tại VPN gateway, phân đoạn/firewall hoặc điểm bảo vệ workload**. Thông tin route trên client hỗ trợ vận hành, **không được xem là bằng chứng quyền truy cập đã được hạn chế**.
+Therefore enforce **deny at the VPN gateway, segmentation/firewall, or workload protection layer**. Client route tables assist operations, **never as proof that access rights are restricted**.
 
-## 4. Nguyên tắc thiết kế least privilege cho remote-access VPN
+## 4. Least privilege design principles for remote-access VPN
 
-### 4.1. Phân quyền theo nhiệm vụ, không theo sự tiện lợi
+### 4.1. Authorize by task, not convenience
 
-Một nhân viên cần dùng hệ thống báo cáo không nhất thiết phải mở **mọi TCP/UDP port của toàn bộ 10.0.0.0/8**. Hãy trả lời:
+An employee needing a reporting system should not receive **all TCP/UDP ports across all of 10.0.0.0/8**. Answer:
 
-- **Ai** truy cập: user, nhóm IAM, vai trò, tài khoản dịch vụ, đối tác?
-- **Thiết bị nào** truy cập: thiết bị quản lý, tình trạng mã hóa ổ đĩa/EDR, chứng chỉ, độ tin cậy?
-- **Dịch vụ nào** thực sự cần: API, DNS, source control, bastion, CI, database?
-- **Địa chỉ nào** đại diện cho dịch vụ đó: subnet, IP, load balancer hoặc application proxy?
-- **Cổng/giao thức nào** phải mở và có cần kết nối chiều về?
-- **Khi nào và ở đâu** được phép: ca trực, phê duyệt tạm, session lifetime?
-- **Ai là owner** của tài nguyên và thời hạn rà soát quyền?
+- **Who** is accessing: user, IAM group, role, service account, partner?
+- **Which device** is accessing: managed status, disk encryption/EDR, certificates, trust tier?
+- **Which service** is truly needed: API, DNS, source control, bastion, CI, database?
+- **Which address** represents that service: subnet, IP, load balancer, or app proxy?
+- **Which ports/protocols** must open, and are reverse connections needed?
+- **When and where** is it allowed: on-call shift, temporary approval, session lifetime?
+- **Who owns** the resource and reviews entitlements?
 
-### 4.2. Quy tắc mẫu
+### 4.2. Sample rule principles
 
-**Default deny:** lưu lượng từ remote-access VPN không có rule allow rõ ràng được từ chối. **Explicit allow:** chỉ mở tới đúng đích và service đã được owner phê duyệt. **Defense in depth:** cùng luồng được bảo vệ ở **VPN gateway, inter-zone firewall và application authorization** khi cần.
+**Default deny:** remote-access VPN traffic without an explicit allow rule is rejected. **Explicit allow:** open only to exact owner-approved destinations and services. **Defense in depth:** protect flows across the **VPN gateway, inter-zone firewalls, and application authorization** where needed.
 
-### 4.3. Không dùng “VPN user” là một vai trò chung
+### 4.3. Avoid making "VPN user" one generic role
 
-Một pool cho hàng nghìn người với chính sách chung thường khiến kỹ sư phải mở nhiều mạng để hỗ trợ ngoại lệ. Nên chia nhóm như **EMPLOYEE, SUPPORT, ENGINEERING, ADMIN, PARTNER**, kèm identity và device posture được xác minh. Nếu dùng subnet nguồn khác nhau theo vai trò, cần **bảo vệ mapping user → pool/role** và xử lý tái cấp IP.
+A single pool serving thousands under one generic policy forces engineers to open broad networks for exceptions. Split roles like **EMPLOYEE, SUPPORT, ENGINEERING, ADMIN, PARTNER** tied to verified identity and posture. If separating source subnets by role, **protect user → pool/role mappings** and IP reassignment handling.
 
-## 5. Kiến trúc tham chiếu cho doanh nghiệp
+## 5. Enterprise reference architecture
 
-Giả sử tổ chức có các vùng IPv4 minh họa:
+Assume an organization uses illustrative IPv4 ranges:
 
-| Zone | Dải / mục đích | Mức độ nhạy cảm |
+| Zone | Range / purpose | Sensitivity |
 |---|---|---|
-| **VPN Employee** | 10.255.10.0/24 — IP cấp cho nhân viên | Nguồn remote-access có xác thực |
-| **VPN Admin** | 10.255.20.0/24 — phiên admin được cấp quyền | Nguồn quản trị có kiểm soát bổ sung |
-| **App Frontend** | 10.20.10.0/24 — web/API nội bộ | Có thể cho phép một số nhóm |
-| **App Services** | 10.20.20.0/24 — backend private | Không mặc định cho VPN client truy cập trực tiếp |
-| **Database** | 10.20.30.0/24 — DB | Chỉ backend/bastion được phép |
-| **Engineering** | 10.20.50.0/24 — Git/CI/dev tooling | Chỉ nhóm kỹ thuật theo dịch vụ |
-| **Management** | 10.20.90.0/24 — thiết bị mạng/servers | Chỉ đường quản trị được phê duyệt |
-| **DNS/Identity** | 10.20.5.0/24 — resolver, SSO, directory | Truy cập đến dịch vụ cần thiết, không mở toàn subnet |
+| **VPN Employee** | 10.255.10.0/24 — IPs assigned to employees | Authenticated remote-access source |
+| **VPN Admin** | 10.255.20.0/24 — authorized admin sessions | Heightened-control admin source |
+| **App Frontend** | 10.20.10.0/24 — internal web/APIs | Permitted for selected groups |
+| **App Services** | 10.20.20.0/24 — private backends | Not directly reachable by VPN clients by default |
+| **Database** | 10.20.30.0/24 — DBs | Backends/bastion only |
+| **Engineering** | 10.20.50.0/24 — Git/CI/dev tooling | Engineering group services only |
+| **Management** | 10.20.90.0/24 — network gear/servers | Approved admin paths only |
+| **DNS/Identity** | 10.20.5.0/24 — resolvers, SSO, directory | Access to needed services only; never open whole subnet |
 
-Các địa chỉ là **ví dụ**, không phải gợi ý bắt buộc sử dụng trong production.
+Addresses are **illustrative**, not mandatory production recommendations.
 
 ~~~mermaid
 flowchart TB
@@ -137,149 +137,149 @@ flowchart TB
     Z -. Allow/deny flows .-> SOC
 ~~~
 
-**Bastion** hoặc **ZTNA/application gateway** giúp tránh cấp quyền TCP/SSH/RDP trực tiếp tới từng máy quản trị cho cả nhóm VPN. Tuy nhiên bastion cũng cần MFA, authorization, session logging phù hợp và kiểm soát truy cập sang đích cuối.
+**Bastions** or **ZTNA/app gateways** prevent granting direct TCP/SSH/RDP to every server across VPN groups. Yet bastions themselves need MFA, authorization, session logging, and downstream target controls.
 
-## 6. Ma trận truy cập theo vai trò
+## 6. Role-based access matrix
 
-| Vai trò | Từ nguồn VPN | Đích và dịch vụ | Policy | Lý do |
+| Role | From VPN source | Destination and service | Policy | Reason |
 |---|---|---|---|---|
-| **Employee** | Role EMPLOYEE / pool phù hợp | Internal App 10.20.10.15 TCP 443 | Allow | Dùng ứng dụng nghiệp vụ |
-| **Employee** | Role EMPLOYEE | DNS resolver 10.20.5.53 UDP/TCP 53 | Allow | Phân giải split DNS cần thiết |
-| **Employee** | Role EMPLOYEE | Database 10.20.30.0/24 mọi port | **Deny** | Không cần kết nối DB trực tiếp |
-| **Employee** | Role EMPLOYEE | Management 10.20.90.0/24 mọi port | **Deny** | Giảm bề mặt quản trị |
-| **Engineer** | Role ENGINEERING | Git/CI được duyệt TCP 443 | Allow | Công cụ phát triển |
-| **Engineer** | Role ENGINEERING | DB production trực tiếp | **Deny** mặc định | Nếu cần phải qua đường được phê duyệt |
-| **Admin** | Role ADMIN + MFA/posture | Bastion TCP 443 hoặc SSH theo thiết kế | Allow có điều kiện | Quản trị qua điểm giám sát |
-| **Admin** | Role ADMIN | Management subnet toàn bộ port | **Deny** mặc định | Bastion không đồng nghĩa cho phép lateral movement |
-| **Partner** | Role PARTNER | Partner API VIP TCP 443 | Allow | Chỉ dịch vụ hợp đồng |
-| **Partner** | Role PARTNER | DNS/Management/DB khác | **Deny** trừ phụ thuộc xác minh | Cách ly đối tác |
-| **Mọi VPN user** | Any role | Internet/private đích ngoài policy | Deny tại protected network | Không mở phạm vi do có tunnel |
+| **Employee** | EMPLOYEE role / matching pool | Internal App 10.20.10.15 TCP 443 | Allow | Business application usage |
+| **Employee** | EMPLOYEE role | DNS resolver 10.20.5.53 UDP/TCP 53 | Allow | Required split DNS resolution |
+| **Employee** | EMPLOYEE role | Database 10.20.30.0/24 any port | **Deny** | No direct DB connectivity needed |
+| **Employee** | EMPLOYEE role | Management 10.20.90.0/24 any port | **Deny** | Shrink administrative attack surface |
+| **Engineer** | ENGINEERING role | Approved Git/CI TCP 443 | Allow | Development tooling |
+| **Engineer** | ENGINEERING role | Direct Production DB | **Deny** by default | Must use approved path if needed |
+| **Admin** | ADMIN role + MFA/posture | Bastion TCP 443 or SSH per design | Conditional Allow | Administer via monitored choke point |
+| **Admin** | ADMIN role | Management subnet all ports | **Deny** by default | Bastion does not grant broad lateral movement |
+| **Partner** | PARTNER role | Partner API VIP TCP 443 | Allow | Contracted service only |
+| **Partner** | PARTNER role | Other DNS/Management/DB | **Deny** except verified dependencies | Isolate third parties |
+| **All VPN users** | Any role | Out-of-policy Internet/private targets | Deny at protected network | Tunnel does not widen scope |
 
-**Lưu ý:** ma trận ở tầng mạng chỉ kiểm soát địa chỉ/cổng. Với HTTPS có thể cần thêm **application authorization** để phân biệt chức năng của một API. Khi nhiều hostname chia sẻ một IP:443, rule IP/port **không tự giới hạn được hostname hoặc API cụ thể**; cần gateway/L7 policy phù hợp.
+**Note:** network-layer matrices control only addresses/ports. For HTTPS, **application authorization** may be required to distinguish API functions. When multiple hostnames share one IP:443, IP/port rules **cannot isolate individual hostnames or APIs**; L7/gateway policies are needed.
 
-### 6.1. Một rule phải có đủ metadata
+### 6.1. Every rule needs complete metadata
 
-Một quy tắc thực tế nên nêu: **ID, owner, source identity/role hoặc verified pool, destination, protocol/port, action, chiều flow, enforcement point, lý do, ngày phê duyệt, test case, hạn rà soát và log policy**. Rule có thể đang tồn tại nhưng không nằm trên đường gói đi qua; cần xác minh **data path thực tế**.
+A production rule should track: **ID, owner, source identity/role or verified pool, destination, protocol/port, action, flow direction, enforcement point, justification, approval date, test case, review expiry, and log policy**. A rule may exist yet sit off the actual packet path; verify the **live data path**.
 
-## 7. Split tunneling và full tunneling
+## 7. Split tunneling and full tunneling
 
 ### 7.1. Split tunneling
 
-Với **split tunnel**, chỉ các prefix/tài nguyên được cấu hình gửi qua VPN, còn traffic đến Internet thường đi qua gateway mạng hiện tại của client.
+With **split tunnel**, only configured prefixes/resources cross the VPN, while Internet traffic exits via the client's local gateway.
 
 ~~~mermaid
 flowchart TB
-    C[Laptop từ xa] -->|10.20.10.0/24 theo VPN route| V[VPN tunnel / gateway]
-    C -->|Internet traffic theo local default route| I[Local ISP / Internet]
+    C[Remote laptop] -->|10.20.10.0/24 via VPN route| V[VPN tunnel / gateway]
+    C -->|Internet traffic via local default route| I[Local ISP / Internet]
     V --> F[VPN Firewall]
     F --> A[Approved private app]
     F --x D[Other private networks]
 ~~~
 
-**Lợi ích:** giảm tải VPN gateway, băng thông và độ trễ cho traffic Internet; đôi khi phù hợp khi SaaS có cơ chế bảo vệ endpoint và identity riêng.
+**Benefits:** cuts VPN gateway load, bandwidth, and latency for Internet traffic; suits SaaS when independent endpoint and identity protections are strong.
 
-**Rủi ro:** thiết bị đồng thời kết nối mạng cục bộ có thể không tin cậy và mạng nội bộ VPN, khó giám sát toàn bộ egress tại corporate gateway; DNS hoặc IPv6 có thể đi đường không dự kiến; ứng dụng local network có thể tăng rủi ro nếu endpoint bị xâm nhập.
+**Risks:** device connects simultaneously to potentially untrusted local networks and VPN internal networks; harder to inspect all egress centrally; DNS or IPv6 may take unexpected paths; local network exposure increases risk if compromised.
 
 ### 7.2. Full tunneling
 
-Với **full tunnel**, phần lớn hoặc toàn bộ IP traffic thuộc phạm vi cấu hình được đưa vào VPN, thường bằng route mặc định qua tunnel. Tùy sản phẩm, có thể có ngoại lệ cho mạng local hoặc đường đến chính VPN server.
+With **full tunnel**, most or all policy-scoped IP traffic enters the VPN, typically via a default route over the tunnel. Depending on product, exceptions may exist for local LAN or traffic to the VPN server itself.
 
-**Lợi ích:** tổ chức có thể áp egress firewall, DNS filtering, inspection hoặc chính sách mạng tập trung cho traffic đi qua gateway.
+**Benefits:** enables centralized egress firewalls, DNS filtering, inspection, or network policies on tunneled traffic.
 
-**Rủi ro:** tăng tải gateway, độ trễ và chi phí, yêu cầu HA/DDoS/capacity; nếu triển khai không đầy đủ **IPv4/IPv6**, vẫn có đường egress ngoài tunnel. Full tunnel có thể làm hỏng dịch vụ local/voice/conference nếu QoS hoặc định tuyến chưa phù hợp.
+**Risks:** boosts gateway load, latency, and cost, demanding HA/DDoS/capacity; if **IPv4/IPv6** coverage is incomplete, out-of-tunnel egress persists. Full tunnel can break local devices/voice/conferencing without tuning.
 
-### 7.3. So sánh theo mục tiêu bảo mật
+### 7.3. Comparison by security objective
 
-| Tiêu chí | Split tunnel | Full tunnel |
+| Criterion | Split tunnel | Full tunnel |
 |---|---|---|
-| Route tới private subnet | Một số prefix được push/configure | Thường có cả route mặc định qua tunnel |
-| Internet egress | Thường qua ISP của client | Thường qua gateway được quản lý |
-| Tải lên VPN gateway | Thấp hơn cho traffic SaaS công khai | Cao hơn, cần capacity planning |
-| Khả năng quan sát Internet traffic | Phụ thuộc endpoint/SSE và mạng local | Có thể quan sát tại gateway nếu traffic thật sự đi qua |
-| Rủi ro DNS/IPv6 leak | Cần kiểm tra | **Cũng cần kiểm tra** |
-| Quyền tới mạng internal | **Phải có firewall/identity policy** | **Cũng phải có firewall/identity policy** |
-| Truy cập LAN local | Có thể giữ theo route | Có thể bị hạn chế, phụ thuộc ngoại lệ |
+| Routes to private subnets | Selected pushed/configured prefixes | Typically includes tunnel default route |
+| Internet egress | Usually via client ISP | Usually via managed gateway |
+| Load on VPN gateway | Lower for public SaaS | Higher; requires capacity planning |
+| Internet traffic visibility | Relies on endpoint/SSE and local network | Visible at gateway if traffic truly enters |
+| DNS/IPv6 leak risk | Must check | **Also must check** |
+| Internal network permissions | **Must enforce firewall/identity policy** | **Also must enforce firewall/identity policy** |
+| Local LAN access | Can be preserved by route | May be restricted; depends on exceptions |
 
-**Không có lựa chọn nào mặc định luôn an toàn hơn trong mọi bối cảnh.** Quyết định theo threat model, tài sản, khả năng thiết bị, egress/SSE và quy định tổ chức. Dù chọn cách nào, **source VPN không được có quyền mặc định đến toàn bộ private network**.
+**Neither option is always safer in every context.** Choose via threat model, assets, device capability, egress/SSE, and corporate rules. Either way, **VPN sources must never get default access to the entire private network**.
 
-## 8. Pushed routes, traffic selectors và AllowedIPs không thay quyền truy cập
+## 8. Pushed routes, traffic selectors, and AllowedIPs do not replace authorization
 
-Các loại VPN có cấu hình đường đi và ràng buộc IP khác nhau:
+Different VPN technologies configure routing and IP bindings differently:
 
-| Công nghệ | Khái niệm liên quan | Vai trò thực tế | Giới hạn cần nhớ |
+| Technology | Related concept | Practical role | Limitation to remember |
 |---|---|---|---|
-| **IPsec/IKEv2** | Traffic selectors / SPD, IPsec SAs | Xác định traffic được bảo vệ trong các Security Association | Cần policy firewall/zone và kiểm tra authorization; selector không thay phân quyền ứng dụng |
-| **SSL/TLS-based VPN** | Pushed routes, user/group policy, gateway ACL | Điều hướng client và kiểm soát quyền qua VPN product | Client route không đủ nếu gateway vẫn forward tự do |
-| **WireGuard** | AllowedIPs của từng peer và route phía client | Gắn prefix với peer để chọn hướng và kiểm tra IP nguồn theo cryptokey routing | Không phải quyền truy cập cấp ứng dụng; firewall vẫn cần hạn chế đích/port ở protected network |
-| **Site-to-site VPN** | Tunnel interfaces, traffic selectors, BGP/static routes | Nối các subnet/AS qua tunnel | Route propagation sai có thể mở rộng mạng không dự kiến |
-| **Per-app/ZTNA access** | App resource/connector/identity policy | Giới hạn tài nguyên theo ứng dụng thay vì toàn mạng | Phải kiểm tra connector reachability và backend authorization |
+| **IPsec/IKEv2** | Traffic selectors / SPD, IPsec SAs | Identifies traffic protected inside Security Associations | Needs firewall/zone policies and authorization checks; selectors do not replace app AuthZ |
+| **SSL/TLS-based VPN** | Pushed routes, user/group policy, gateway ACLs | Steers clients and controls permissions via VPN product | Client routes fail if gateway still forwards freely |
+| **WireGuard** | Per-peer AllowedIPs and client routes | Binds prefixes to peers for steering and source checks via cryptokey routing | Not app-level authorization; firewalls must still limit target/port in protected networks |
+| **Site-to-site VPN** | Tunnel interfaces, traffic selectors, BGP/static routes | Interconnects subnets/ASes over tunnel | Misconfigured route propagation can expose unintended networks |
+| **Per-app/ZTNA access** | App resource/connector/identity policies | Scopes access by application rather than full network | Must verify connector reachability and backend authorization |
 
-### 8.1. WireGuard AllowedIPs phải được hiểu theo hai phía
+### 8.1. WireGuard AllowedIPs must be understood from both ends
 
-Trong WireGuard, **AllowedIPs** có ý nghĩa **cryptokey routing**: lựa chọn peer cho gói đi tới một đích và kiểm tra gói đã giải mã có IP nguồn thuộc prefix được phép của peer tương ứng. Ở **client**, AllowedIPs thường ảnh hưởng những đích được đưa vào tunnel; ở **server**, AllowedIPs cho một client thường là **IP nguồn VPN riêng được cấp cho client**.
+In WireGuard, **AllowedIPs** implements **cryptokey routing**: choosing which peer receives outbound packets to a destination and checking that decrypted inbound packets bear a source IP allowed for that peer. On the **client**, AllowedIPs generally defines which destinations enter the tunnel; on the **server**, AllowedIPs for a client is normally **that client's unique assigned VPN source IP**.
 
-**Không cấu hình AllowedIPs trên server bằng toàn bộ mạng private mà client muốn truy cập nếu điều đó làm sai mapping IP nguồn của peer.** Và **không coi AllowedIPs ở client là mạng mà server bắt buộc phải cấp quyền**: gateway/firewall vẫn cần lọc đích mà peer được phép đi tới.
+**Never set server-side AllowedIPs to the whole private network the client wants to reach if it breaks per-peer source IP mapping.** And **never treat client-side AllowedIPs as permissions the server must allow**: gateways/firewalls must still filter target IPs/ports.
 
-### 8.2. IPsec selectors và mạng được phép
+### 8.2. IPsec selectors and permitted networks
 
-Trong IPsec, traffic selectors định nghĩa traffic được bảo vệ trong SA theo chính sách của các bên. Tùy thiết kế **policy-based** hay **route-based IPsec**, cách selectors và tunnel interface kết hợp với route/ACL có khác biệt. Một tunnel chấp nhận traffic giữa dải A và B **không chứng minh mọi giao thức/cổng trong dải ấy nên được phép**.
+In IPsec, traffic selectors define traffic protected within SAs by bilateral policy. Across **policy-based** vs. **route-based IPsec**, selectors and tunnel interfaces interact differently with routes/ACLs. A tunnel accepting traffic between Range A and Range B **does not justify permitting every protocol/port inside those ranges**.
 
-Với site-to-site, nên quản lý **prefix selectors/route scope** và **firewall policy** cùng nhau để tránh route được học từ tunnel nhưng đích nhạy cảm bị mở rộng ngoài yêu cầu.
+For site-to-site, govern **prefix selectors/route scope** and **firewall policies** together so learned tunnel routes never expose sensitive targets unexpectedly.
 
-## 9. Xác thực, MFA, chứng chỉ và quyền truy cập sau VPN
+## 9. Authentication, MFA, certificates, and post-VPN access
 
-### 9.1. Authentication khác authorization
+### 9.1. Authentication differs from authorization
 
-**Authentication (AuthN)** kiểm tra người hoặc thiết bị là ai. **Authorization (AuthZ)** xác định danh tính đó được truy cập tài nguyên nào. Thiết kế VPN tốt cần cả hai:
+**Authentication (AuthN)** verifies who the user or device is. **Authorization (AuthZ)** decides which resources that identity can access. Solid VPN design needs both:
 
-1. **Kết nối:** xác thực client/gateway và bảo vệ kênh mật mã.
-2. **Người dùng:** IAM/IdP, MFA theo mức rủi ro, trạng thái tài khoản/nhóm.
-3. **Thiết bị:** chứng chỉ, device compliance/EDR, mã hóa đĩa, cập nhật hệ điều hành nếu chính sách yêu cầu.
-4. **Session:** gắn role/entitlement cụ thể và IP pool hoặc identity context cho data plane.
-5. **Policy:** chỉ cho phép tới những mạng/dịch vụ tương ứng với entitlement còn hiệu lực.
-6. **Ứng dụng:** tiếp tục xác thực/phân quyền theo user, tenant và object.
+1. **Connectivity:** authenticate client/gateway and protect cryptographic channels.
+2. **User:** IAM/IdP, risk-appropriate MFA, account/group status.
+3. **Device:** certificates, compliance/EDR, disk encryption, OS updates if mandated by policy.
+4. **Session:** attach specific role/entitlement and IP pool or identity context for the data plane.
+5. **Policy:** permit only networks/services matching current active entitlements.
+6. **Application:** enforce user, tenant, and object authorization downstream.
 
-**MFA thành công không biến thiết bị thành an toàn tuyệt đối**. Tài khoản có thể bị lộ phiên, endpoint có thể bị xâm nhập và các quyền mạng quá rộng vẫn gây rủi ro lateral movement.
+**Successful MFA does not make an endpoint completely safe.** Sessions can be stolen, endpoints compromised, and broad network rights still enable lateral movement.
 
-### 9.2. Nhóm IAM và sự đồng bộ chính sách
+### 9.2. IAM groups and policy synchronization
 
-Một nhóm SSO như **VPN-ENGINEERING** không nên chỉ được ánh xạ bằng chuỗi text do client gửi. VPN gateway phải nhận quyết định từ **IdP/RADIUS/NAC tin cậy**, kiểm tra chữ ký/kênh phù hợp và đảm bảo cập nhật khi thành viên nhóm thay đổi.
+An SSO group like **VPN-ENGINEERING** must never map from client-sent plaintext strings. The VPN gateway must receive decisions from a **trusted IdP/RADIUS/NAC**, validate signatures/channels, and update when membership changes.
 
-Khi người dùng bị rút quyền hoặc thiết bị không đạt posture, tổ chức cần quy trình **ngắt session/re-evaluate authorization** phù hợp năng lực nền tảng. Không mặc định đổi nhóm trong directory sẽ ngay lập tức cập nhật mọi session VPN đang mở.
+When a user loses permissions or a device fails posture, have a **session teardown/re-evaluation** workflow matching platform support. Never assume directory edits instantaneously revoke open VPN sessions.
 
-### 9.3. Quyền quản trị đặc biệt
+### 9.3. Special administrative access
 
-Truy cập **Management** nên dùng nhóm và cơ chế riêng: MFA mạnh, thiết bị managed, approval/JIT nếu thích hợp, bastion, session audit và chỉ dịch vụ quản trị được phê duyệt. Không đưa quản trị viên vào cùng một allow rule **10.0.0.0/8 any port** chỉ vì họ có trách nhiệm vận hành.
+**Management** access should use dedicated groups and controls: strong MFA, managed devices, approvals/JIT where suitable, bastions, session auditing, and only approved admin services. Never put admins into a blanket **10.0.0.0/8 any port** rule simply because they run operations.
 
-## 10. Thiết kế rule theo source, destination, service và identity
+## 10. Designing rules by source, destination, service, and identity
 
-### 10.1. Bốn trường bắt buộc
+### 10.1. Four mandatory fields
 
-Một rule mạng điển hình cần phân biệt:
+A typical network rule distinguishes:
 
-- **Nguồn:** role/user/device đã xác minh hoặc pool IP nguồn được gắn cứng với chính sách.
-- **Đích:** hostname giải qua gateway phù hợp, VIP, IP hoặc prefix theo service; ưu tiên scope nhỏ khi ổn định.
-- **Giao thức/cổng:** TCP, UDP, ICMP/ICMPv6 cần thiết, hoặc điều kiện ứng dụng ở L7.
-- **Hành động:** allow/deny, logging và giới hạn thời gian/condition.
+- **Source:** verified role/user/device or strictly bound source IP pool.
+- **Destination:** gateway-resolved hostname, VIP, IP, or prefix per service; prefer minimal scope when stable.
+- **Protocol/port:** required TCP, UDP, ICMP/ICMPv6, or L7 application conditions.
+- **Action:** allow/deny, logging, and time/condition constraints.
 
-**Source IP không phải người dùng.** VPN IP có thể tái cấp, NAT có thể gộp nhiều người và dual-stack có thể cấp hai loại địa chỉ. Nếu dùng pool để tách role, phải kiểm soát **không lẫn pool, không spoof IP nguồn trong tunnel, quản lý lease/session lifecycle và log identity mapping**.
+**Source IP is not a user.** VPN IPs rotate, NAT merges users, and dual-stack assigns two addresses. If separating roles by pool, prevent **pool mixing, in-tunnel source IP spoofing, sloppy lease/session lifecycles, and missing identity logs**.
 
-### 10.2. Đặt rule ở đâu?
+### 10.2. Where to place rules?
 
-| Điểm thực thi | Bảo vệ được gì | Giới hạn |
+| Enforcement point | What it protects | Limitation |
 |---|---|---|
-| **VPN gateway** | Từ chối ngay traffic từ session không được phép | Phụ thuộc engine có per-user/per-group policy và inspect traffic không |
-| **Inter-zone firewall** | Giới hạn từ VPN zone tới App/DB/Management | Phải nằm trên route thực, tránh bypass qua switch/peering |
-| **Cloud security group/network ACL** | Bảo vệ workload và subnet cloud | Identity người dùng VPN có thể đã bị NAT; policy cần mapping |
-| **Host firewall** | Chặn inbound tới máy đích | Cần quản lý tập trung và không thay lớp network segmentation |
-| **Application/API gateway** | Phân quyền cụ thể theo endpoint/action/user | Không thay network ACL bảo vệ DB, SSH hoặc dịch vụ khác |
-| **ZTNA/identity-aware gateway** | Cấp quyền theo từng ứng dụng/identity | Cần cấu hình tài nguyên và connector tới đúng backend |
+| **VPN gateway** | Immediately drops traffic from unauthorized sessions | Depends on whether engine inspects traffic and supports per-user/group policies |
+| **Inter-zone firewall** | Restricts VPN zone to App/DB/Management | Must sit on real routes; avoid switch/peering bypasses |
+| **Cloud security group/NACL** | Protects cloud workloads and subnets | VPN user identity may be NATed; policies need mapping |
+| **Host firewall** | Blocks unwanted inbound to target hosts | Needs central management; does not replace network segmentation |
+| **Application/API gateway** | Granular auth by endpoint/action/user | Does not replace network ACLs shielding DBs, SSH, or other services |
+| **ZTNA/identity-aware gateway** | Grants per-app/identity access | Must scope connectors and backend access tightly |
 
-**Tránh một điểm lỗi duy nhất:** nếu policy ở gateway đúng nhưng cloud VPC có route ngang khác, workload có thể vẫn reachable qua một đường phụ. Ngược lại, nếu cloud firewall chỉ lọc theo IP nguồn nhưng gateway NAT tất cả client về một IP, rule không còn phân biệt được employee với admin.
+**Avoid single points of failure:** if gateway rules are tight yet a cloud VPC holds a lateral route, workloads remain reachable via side paths. Conversely, if a cloud firewall filters by source IP after the gateway SNATs everyone onto one IP, rules lose employee vs. admin separation.
 
-## 11. Ví dụ thiết kế policy dạng giả mã
+## 11. Policy design example in pseudocode
 
-Đây là **pseudocode phục vụ review**, không phải cấu hình có thể áp thẳng lên WireGuard, strongSwan, OpenVPN, firewall, cloud hoặc hệ điều hành cụ thể.
+This is **pseudocode for review**, not directly applicable config for WireGuard, strongSwan, OpenVPN, firewalls, cloud, or OSes.
 
 ~~~yaml
 vpn_access_policy:
@@ -343,204 +343,204 @@ vpn_access_policy:
     - "ipv6-and-split-tunnel-coverage"
 ~~~
 
-**Lưu ý cách triển khai:** dải nguồn, role và phiên VPN phải có cơ chế liên kết đáng tin. Một số VPN/firewall không hỗ trợ kiểm tra user group ngay trên flow; khi đó cần kiến trúc thay thế như **tách gateway, tách pool theo role, dynamic policy được kiểm soát, microsegmentation hoặc ZTNA**. Không viết rule tham chiếu group tưởng tượng rồi coi như đã được enforcement.
+**Implementation note:** source ranges, roles, and VPN sessions need reliable linkage. Some VPNs/firewalls cannot inspect user groups directly on the flow; adopt alternatives such as **separate gateways, per-role pools, controlled dynamic policies, microsegmentation, or ZTNA**. Never write rules referencing imaginary group tags and assume enforcement exists.
 
-## 12. DNS và split DNS: truy cập đúng tên nhưng không mở quá nhiều mạng
+## 12. DNS and split DNS: resolving the right names without over-exposing networks
 
-Khi người dùng cần truy cập **orders.internal.example**, hệ thống phải phân giải đúng địa chỉ theo DNS view được phép. Với remote-access VPN, doanh nghiệp có thể dùng **split DNS**: các suffix nội bộ gửi đến resolver doanh nghiệp, các tên khác dùng resolver phù hợp với chính sách. Trong full tunnel có thể định tuyến DNS qua gateway trung tâm.
+When users need **orders.internal.example**, the system must resolve the right address per permitted DNS view. With remote-access VPN, **split DNS** sends internal suffixes to corporate resolvers while other names follow policy resolvers. Full tunnels may route DNS via central gateways.
 
-### 12.1. Các tình huống lỗi
+### 12.1. Failure scenarios
 
-| Vấn đề | Hậu quả | Cần kiểm tra |
+| Issue | Consequence | What to check |
 |---|---|---|
-| Client không nhận DNS server/suffix nội bộ | Không phân giải được app dù route đúng | VPN profile, OS resolver, split DNS |
-| Client có DNS nhưng không có quyền hỏi | DNS timeout/SERVFAIL tùy nguồn lỗi | VPN firewall cho UDP/TCP 53, resolver ACL |
-| DNS trả IP ở subnet chưa được phép | Tên phân giải được nhưng kết nối bị deny | App owner, IPAM, firewall policy, DNS view |
-| Browser/ứng dụng dùng DoH riêng | Truy vấn không qua resolver mong đợi | Endpoint policy, browser policy, routing |
-| DNS A hợp lệ nhưng AAAA đi đường khác | Kết nối IPv6 bypass hoặc lỗi | IPv4/IPv6 policy, IPv6 gateway/routes |
-| Cloud private DNS/conditional forward sai | Một số site/zone không resolve được | VPC/VNet DNS, conditional forwarder, peering |
-| Cùng hostname trong split-horizon views | Hai client nhận IP khác | Thiết kế zone và nguồn DNS có thẩm quyền |
+| Client misses internal DNS server/suffix | Cannot resolve app despite right routes | VPN profile, OS resolver, split DNS |
+| Client has DNS yet lacks query permission | DNS timeout/SERVFAIL per error source | VPN firewall for UDP/TCP 53, resolver ACLs |
+| DNS returns IP in unpermitted subnet | Name resolves yet connection is denied | App owner, IPAM, firewall policy, DNS view |
+| Browser/app uses custom DoH | Queries bypass expected resolver | Endpoint policy, browser policy, routing |
+| IPv4 DNS valid yet AAAA goes elsewhere | IPv6 connection bypasses or breaks | IPv4/IPv6 policy, IPv6 gateway/routes |
+| Cloud private DNS/conditional forward broken | Some sites/zones fail to resolve | VPC/VNet DNS, conditional forwarders, peering |
+| Same hostname in split-horizon views | Two clients receive differing IPs | Zone design and authoritative DNS source |
 
-**DNS cho biết địa chỉ, không cấp quyền tới địa chỉ đó.** Không cho phép toàn dải server nội bộ chỉ vì một hostname có thể được resolve ra nhiều IP; nếu dịch vụ cần IP thay đổi động, cân nhắc **application gateway, proxy, service tagging có nguồn đáng tin hoặc ZTNA**.
+**DNS tells you an address; it never grants access to it.** Never open entire server ranges simply because a hostname resolves dynamically; if service IPs fluctuate, use **application gateways, proxies, trusted-source service tags, or ZTNA**.
 
-### 12.2. DNS egress và dữ liệu nhạy cảm
+### 12.2. DNS egress and sensitive data
 
-DNS query từ VPN có thể tiết lộ tên host nội bộ và nhu cầu ứng dụng. Giới hạn resolver theo role, quản trị log và retention, không cho client tùy tiện dùng DNS server không tin cậy cho các zone nội bộ nhạy cảm.
+VPN DNS queries reveal internal hostnames and app usage. Scope resolvers by role, govern logs and retention, and block clients from querying untrusted resolvers for sensitive internal zones.
 
-Đừng chặn toàn bộ TCP/53 chỉ vì hầu hết query dùng UDP. DNS có thể cần TCP cho các tình huống hợp lệ; DoT/DoH cũng cần được quản lý theo chính sách, không đơn giản bằng một rule UDP.
+Do not block all TCP/53 merely because most queries use UDP. Valid DNS operations require TCP; DoT/DoH must also be governed by policy rather than a single UDP rule.
 
-## 13. IPv6: bảo vệ tương đương IPv4 và tránh đường vòng
+## 13. IPv6: parity with IPv4 and avoiding side paths
 
-Một kiến trúc VPN có thể hoạt động tốt với IPv4 nhưng không xử lý đúng IPv6. Ví dụ client có IPv6 native từ nhà mạng, trong khi VPN chỉ push các IPv4 private routes; một dịch vụ nội bộ có bản ghi AAAA hoặc đường IPv6 riêng có thể đi ngoài tunnel.
+A VPN architecture can lock down IPv4 cleanly yet leave IPv6 exposed. For instance, a client has native ISP IPv6 while VPN pushes only IPv4 private routes; an internal service with AAAA records or an IPv6 path can communicate outside the tunnel.
 
-### 13.1. Các câu hỏi cần trả lời
+### 13.1. Questions to answer
 
-1. VPN có hỗ trợ **IPv6 trong tunnel** không và dùng prefix nào?
-2. Split tunnel hoặc full tunnel có thực sự áp **route IPv6 phù hợp**, hay mới có route 0.0.0.0/0?
-3. Firewall có **IPv6 allow/deny** tương đương IPv4 tại cùng trust boundary không?
-4. Có DNS AAAA/split DNS phù hợp, cùng route tới các IPv6 subnet nội bộ không?
-5. Có client nào dùng IPv6 link-local/ULA/global ở local network tạo đường ngoài tunnel?
-6. Nếu nền tảng không hỗ trợ IPv6 VPN, có chính sách endpoint/egress rõ ràng để tránh unapproved IPv6 paths không?
+1. Does the VPN carry **IPv6 inside the tunnel**, and with which prefix?
+2. Do split or full tunnels genuinely enforce **IPv6 routes**, or only `0.0.0.0/0`?
+3. Do firewalls apply **IPv6 allow/deny** parity with IPv4 at the same trust boundary?
+4. Are AAAA/split DNS and routes to internal IPv6 subnets aligned?
+5. Can local IPv6 link-local/ULA/global paths bypass the tunnel?
+6. If the platform lacks IPv6 VPN, are explicit endpoint/egress policies stopping unapproved IPv6 paths?
 
-### 13.2. Không tắt ICMPv6 vô điều kiện
+### 13.2. Never block ICMPv6 unconditionally
 
-ICMPv6 phục vụ Neighbor Discovery, PMTU và các chức năng quan trọng khác. Firewall phải chặn/cho phép **theo type/code và bối cảnh**, không block tất cả khiến kết nối IPv6 hợp lệ hỏng. Cũng không dùng cách "tắt toàn bộ IPv6" như một giải pháp mặc định cho lỗi VPN IPv6 nếu không có yêu cầu và đánh giá của tổ chức.
+ICMPv6 powers Neighbor Discovery, PMTU, and vital functions. Firewalls must filter **by type/code and context**, never blocking all ICMPv6 and breaking valid IPv6 connectivity. Nor should "disable all IPv6" be treated as a default fix for IPv6 VPN gaps without formal assessment and approval.
 
-### 13.3. Ví dụ ma trận dual-stack
+### 13.3. Dual-stack matrix example
 
-| Luồng | IPv4 | IPv6 | Mục tiêu |
+| Flow | IPv4 | IPv6 | Objective |
 |---|---|---|---|
-| Employee → App API | 10.20.10.15 TCP 443 | Địa chỉ IPv6 của app nếu có | Chỉ cho ứng dụng được duyệt |
-| Employee → DB | Deny | Deny | Không cho DB direct |
-| Admin → Bastion | Allow có điều kiện | Allow có điều kiện nếu hỗ trợ | Quản trị qua đường kiểm soát |
-| VPN → Management trực tiếp | Deny | Deny | Không mở management subnet |
-| DNS nội bộ | Cho phép resolver cần thiết | Tương ứng nếu resolver IPv6 | Split DNS đúng |
+| Employee → App API | 10.20.10.15 TCP 443 | App IPv6 address if present | Approved apps only |
+| Employee → DB | Deny | Deny | No direct DB |
+| Admin → Bastion | Conditional Allow | Conditional Allow if supported | Controlled admin path |
+| VPN → Direct Management | Deny | Deny | Keep management subnet closed |
+| Internal DNS | Permit needed resolver | Equivalent if IPv6 resolver | Accurate split DNS |
 
-## 14. Overlapping CIDR, NAT và định tuyến hồi đáp
+## 14. Overlapping CIDRs, NAT, and return routing
 
-### 14.1. Địa chỉ mạng nhà và doanh nghiệp bị chồng lấn
+### 14.1. Home and corporate networks colliding
 
-Ví dụ laptop dùng mạng Wi-Fi tại nhà **192.168.1.0/24**, trong khi doanh nghiệp cũng dùng **192.168.1.0/24** cho một subnet cần truy cập. Client có thể chọn route local thay vì VPN hoặc ngược lại. Đây là **CIDR overlap/routing ambiguity**, không phải lỗi authentication.
+Suppose a home Wi-Fi uses **192.168.1.0/24** while the enterprise also uses **192.168.1.0/24** for a target subnet. The client may route locally instead of via VPN or vice versa. This is **CIDR overlap/routing ambiguity**, not an authentication error.
 
-Các hướng xử lý phụ thuộc quy mô và chính sách:
+Mitigations depend on scale and policy:
 
-- Quy hoạch lại subnet doanh nghiệp bằng IPAM khi có thể.
-- Dùng **per-application access / ZTNA** để không phụ thuộc việc route nguyên subnet tới client.
-- Thiết kế NAT đặc biệt hoặc mapping service rõ ràng, có giám sát và tài liệu hóa.
-- Nếu dùng route cụ thể hơn, phải hiểu longest-prefix match, ảnh hưởng tới local client network và thay đổi qua roaming.
+- Renumber corporate subnets via IPAM where feasible.
+- Adopt **per-application access / ZTNA** so clients do not route raw subnets.
+- Design explicit NAT or translation services with documented monitoring.
+- If using more-specific routes, understand longest-prefix match, home LAN impact, and roaming shifts.
 
-**Không đẩy route rộng tùy tiện như 192.168.0.0/16** nhằm "giúp VPN nhìn thấy tất cả mạng", vì có thể ảnh hưởng mạng local và vô tình tăng bề mặt truy cập.
+**Never push overly broad routes like 192.168.0.0/16** to "make VPN see everything," as it breaks local networks and widens access surfaces.
 
-### 14.2. Đường hồi đáp (return route)
+### 14.2. Return routes
 
-Cho phép luồng từ VPN tới app chưa đủ nếu app/gateway không có route để trả gói về **VPN client address pool**. Có thể dùng route rõ ràng hoặc NAT theo kiến trúc, nhưng phải kiểm tra:
+Allowing VPN-to-app requests fails if the app/gateway lacks a return route to the **VPN client address pool**. Use explicit routes or architectural NAT, checking:
 
-- App có route tới 10.255.10.0/24 qua đúng VPN gateway hay không?
-- Firewall stateful có thấy cả hai chiều của phiên TCP/UDP cần thiết không?
-- Có ECMP, dual-homing hoặc VPN failover tạo **asymmetric return path** không?
-- Nếu dùng SNAT tại gateway, downstream firewall còn nhận diện được role/user không?
-- NAT và IP pool có trùng với VPC/VNet hoặc partner network khác không?
+- Does the app have a route back to 10.255.10.0/24 via the right VPN gateway?
+- Do stateful firewalls observe both directions of TCP/UDP sessions?
+- Do ECMP, dual-homing, or VPN failover cause **asymmetric return paths**?
+- If using SNAT at the gateway, can downstream firewalls still distinguish roles/users?
+- Do NAT and IP pools collide with VPC/VNet or partner ranges?
 
-### 14.3. Route có nhưng bị chặn là kết quả có thể đúng
+### 14.3. Having a route yet being blocked can be intended
 
-Một client có route tới DB subnet nhưng firewall **deny** toàn bộ DB direct theo policy: đây không nhất thiết là lỗi. Mục tiêu thường là **không để user giao tiếp được với DB**, chứ không yêu cầu mọi bảng route phải không chứa prefix DB. Tuy nhiên giảm route quảng bá không cần thiết vẫn có lợi cho sự rõ ràng và giảm bề mặt lỗi.
+A client sees a route to the DB subnet while the firewall **denies** all direct DB traffic per policy: this is not necessarily an error. The goal is **preventing users from reaching the DB**, not stripping every prefix from every route table. Still, minimizing unnecessary advertised routes improves clarity and shrinks error surfaces.
 
-## 15. Cloud VPN, site-to-site và route propagation
+## 15. Cloud VPN, site-to-site, and route propagation
 
-### 15.1. Site-to-site VPN khác remote-access
+### 15.1. Site-to-site VPN differs from remote access
 
-Site-to-site VPN nối **hai hoặc nhiều miền mạng**. Nó có thể truyền route bằng **BGP** hoặc static routes. Nếu cho phép tự động quảng bá quá rộng, một mạng đối tác có thể được học vào nhiều VPC/VNet, subnet hoặc site mà không có phê duyệt.
+Site-to-site VPN links **two or more network domains**, exchanging routes via **BGP** or static routes. Broad automatic propagation can inject partner prefixes into unintended VPCs/VNets, subnets, or sites.
 
-Trong site-to-site, giới hạn cần áp dụng cho:
+In site-to-site, constrain:
 
-- **Prefix được phép xuất/nhập** ở tunnel/gateway.
-- **BGP import/export policy** hoặc static route scope.
-- **Route tables và attachments** tại transit/hub/spoke/VRF.
-- **Firewall rules** bảo vệ cả subnet và workload.
-- **Quyền truy cập dịch vụ ứng dụng**; network path không chứng minh user có quyền.
+- **Exported/imported prefixes** at tunnels/gateways.
+- **BGP import/export policies** or static route scope.
+- **Route tables and attachments** across transit/hub/spoke/VRF.
+- **Firewall rules** guarding subnets and workloads.
+- **Application service access**; network reachability never proves caller authorization.
 
-### 15.2. Trường hợp cloud
+### 15.2. Cloud scenarios
 
-Một cloud VPN kết nối vào **Transit Gateway, Virtual WAN, hub VNet hoặc routing appliance** có thể làm route từ site A xuất hiện ở site B. Nhưng một route propagation được phê duyệt có thể là mục tiêu thiết kế, không mặc định là lỗ hổng. Hãy xác định:
+Connecting cloud VPN into a **Transit Gateway, Virtual WAN, hub VNet, or routing appliance** can propagate Site A routes to Site B. Approved propagation may be intentional design, not automatically a flaw. Verify:
 
-1. Attachment/subnet nào học route?
-2. Route table association và propagation có phạm vi gì?
-3. VPN/BGP neighbor nào là nguồn route?
-4. Cloud firewall/security group/NACL có nằm trên đường đi thật không?
-5. Có thể tới **management, DB hoặc shared service** ngoài hợp đồng không?
+1. Which attachments/subnets learn routes?
+2. What is the route table association and propagation scope?
+3. Which VPN/BGP neighbor originates routes?
+4. Are cloud firewalls/security groups/NACLs actually on the forwarding path?
+5. Can unauthorized **management, DB, or shared services** be reached?
 
-### 15.3. Không coi encryption là segmentation
+### 15.3. Never treat encryption as segmentation
 
-IPsec bảo vệ gói qua đường mạng giữa hai đầu VPN theo chính sách bảo mật, nhưng **một tunnel được mã hóa vẫn có thể mang traffic không được phép tới subnet nhạy cảm** nếu route/ACL sai. Encryption và least privilege là hai chức năng bổ sung, không thay thế nhau.
+IPsec protects packets across the link per policy, yet **an encrypted tunnel can happily deliver unauthorized traffic to sensitive subnets** if routes/ACLs are wrong. Encryption and least privilege are complementary, not interchangeable.
 
-## 16. VPN trong kiến trúc Zero Trust và phân đoạn mạng
+## 16. VPN in Zero Trust architecture and network segmentation
 
-Nguyên tắc **Zero Trust** không mặc định tin một yêu cầu chỉ vì nó đến từ "inside" hoặc qua VPN. Nguồn request phải được xác thực và đánh giá theo chính sách cho mỗi tài nguyên phù hợp.
+**Zero Trust** rejects implicit trust based merely on being "inside" or on VPN. Requests must authenticate and pass per-resource policy evaluation.
 
-### 16.1. VPN truyền thống theo mạng
+### 16.1. Traditional network-based VPN
 
-Client được cấp route tới một hoặc nhiều subnet; firewall giới hạn port/đích. Mô hình vẫn phù hợp trong nhiều môi trường nhưng cần bảo vệ chống lateral movement.
+Clients receive routes to selected subnets; firewalls constrain ports/targets. Still suitable in many contexts when hardened against lateral movement.
 
 ### 16.2. ZTNA/per-application access
 
-User thường được cấp quyền tới **ứng dụng/tài nguyên cụ thể** qua một điểm trung gian xác thực, thay vì có route tự do tới subnet. Điều này giảm bề mặt mạng nhìn thấy, nhưng **connector/proxy phía sau vẫn phải bị giới hạn** để không thể truy cập bất kỳ backend nào thay cho người dùng.
+Users gain access to **specific applications/resources** via an authenticated broker, avoiding broad subnet routes. This shrinks visible network surfaces, yet **backend connectors/proxies must still be restricted** so they cannot reach arbitrary backends on a user's behalf.
 
-### 16.3. Tầng kiểm soát đề xuất
+### 16.3. Recommended control layers
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 |---|---|
-| Identity | SSO, MFA, group, session lifetime, revocation |
-| Device | Certificate, EDR/MDM posture, OS update, disk encryption theo policy |
-| Tunnel | Cấu hình mật mã hiện đại, kiểm soát client/server identity, key lifecycle |
-| Routing | Push đúng route cần thiết, không quảng bá full private network ngoài mục tiêu |
-| Segmentation | VPN zone riêng, firewall default deny tới App/DB/Management |
-| Workload | Host firewall, API gateway, service authentication, authorization |
-| Monitoring | VPN/auth logs, route/ACL changes, firewall flows, SIEM/NDR alerts |
-| Response | Revoke sessions/keys, rollback policy, kiểm tra đường lateral movement |
+| Identity | SSO, MFA, groups, session lifetimes, revocation |
+| Device | Certificates, EDR/MDM posture, OS patching, disk encryption per policy |
+| Tunnel | Modern crypto configs, client/server identity checks, key lifecycle |
+| Routing | Push only needed routes; avoid advertising broad unintended private space |
+| Segmentation | Dedicated VPN zones; default-deny firewalls to App/DB/Management |
+| Workload | Host firewalls, API gateways, service authN/authZ |
+| Monitoring | VPN/auth logs, route/ACL diffs, firewall flows, SIEM/NDR alerts |
+| Response | Revoke sessions/keys, roll back policies, check lateral movement |
 
-**Nếu firewall chỉ lọc theo địa chỉ được NAT chung**, hãy kiểm tra cách phân biệt user/role bằng policy phía gateway hoặc service proxy. Một kiến trúc Zero Trust không nên dựa hoàn toàn vào "nằm trong VPN subnet".
+**If downstream firewalls see only one shared NAT IP**, enforce per-user/role separation at the gateway or service proxy. Zero Trust architectures must never trust "in the VPN subnet" alone.
 
-## 17. Các lỗi cấu hình làm mở quyền ngoài dự kiến
+## 17. Misconfigurations that grant unintended privileges
 
-| Lỗi | Hậu quả | Kiểm soát sửa chữa |
+| Error | Consequence | Corrective control |
 |---|---|---|
-| Cho VPN pool vào **10.0.0.0/8 any port** | Nhiều subnet nhạy cảm reachable | Default deny, allow host/service/role cụ thể |
-| Chỉ giới hạn pushed routes, gateway vẫn cho mọi traffic | Client có thể đổi route hoặc traffic qua đường khác | Enforce tại gateway/firewall |
-| Một VPN group chung cho mọi người | Khó tách quyền employee/admin/partner | IAM roles và policy riêng |
-| SNAT mọi người thành một IP rồi filter downstream theo IP | Mất phân biệt người dùng | Per-session policy trước NAT hoặc gateway có identity |
-| Rule IPv4 chặt nhưng IPv6 allow rộng | Đường vòng dual-stack | IPv6 policy/route/DNS parity |
-| Cho toàn subnet DB vì một API dùng DB | Lateral movement tới DB | Mở API 443; backend tự kết nối DB qua policy riêng |
-| Cloud VPN export mọi route từ transit | Partner/remote thấy mạng không cần thiết | BGP/filter/route-table propagation có phạm vi |
-| Static route return đi sai firewall | Bypass enforcement, flow state lỗi | Kiểm tra data path hai chiều |
-| DNS internal trả IP ngoài danh sách cho phép | App lỗi hoặc nhóm vận hành mở rule quá rộng | Split DNS, policy theo service, IPAM và app gateway |
-| Quyền admin tồn tại vĩnh viễn | Tăng tác động khi account bị xâm nhập | JIT, approval, expiration và audit |
-| Quyền còn sau khi user rời nhóm | Session cũ vẫn truy cập | Re-evaluate/revoke session theo khả năng |
-| ACL gắn sai interface/direction/zone | Rule có nhưng không lọc traffic thật | Test allow/deny từ nguồn đã xác thực |
-| Cho phép ICMP/UDP/TCP toàn bộ vì "VPN cần hoạt động" | Mở thêm dịch vụ ngoài scope | Chỉ cho các protocol cần thiết theo thiết kế |
-| VPN có failover qua gateway khác nhưng policy không đồng nhất | Quyền mở rộng khi chuyển tuyến | Kiểm thử gateway HA và policy drift |
+| Opening VPN pool to **10.0.0.0/8 any port** | Sensitive subnets become reachable | Default deny; allow exact hosts/services/roles |
+| Limiting only pushed routes while gateway forwards all | Clients alter routes or reach via alternate paths | Enforce at gateway/firewall |
+| One shared VPN group for everyone | Blurs employee/admin/partner boundaries | Separate IAM roles and policies |
+| SNATing everyone to one IP then filtering downstream by IP | Loses user distinction | Per-session policy pre-NAT or identity-aware gateway |
+| Tight IPv4 rules with wide IPv6 allows | Dual-stack bypass path | IPv6 policy/route/DNS parity |
+| Opening whole DB subnet because one API uses DB | Lateral movement to DB | Open API 443; backend connects to DB under dedicated policy |
+| Cloud VPN exporting all transit routes | Partners/remotes see unneeded networks | Scoped BGP/filters/route-table propagation |
+| Static return route bypasses firewall | Broken flow state, skipped inspection | Verify bidirectional data paths |
+| Internal DNS returns unexpected IPs | App breaks or ops opens broad rules | Split DNS, service policies, IPAM, app gateways |
+| Permanent admin privileges | Larger impact if account compromised | JIT, approvals, expirations, audits |
+| Rights persist after leaving group | Old sessions retain access | Re-evaluate/revoke sessions per platform capability |
+| ACL bound to wrong interface/direction/zone | Rules exist yet never filter traffic | Test allow/deny from authenticated sources |
+| Allowing all ICMP/UDP/TCP "so VPN works" | Exposes out-of-scope services | Permit only design-required protocols |
+| Failover gateway holds divergent policies | Rights expand during failover | Test gateway HA and policy drift |
 
-## 18. Cấu hình kiểm soát theo identity thay vì dựa hoàn toàn vào IP
+## 18. Identity-based controls instead of relying purely on IP
 
-### 18.1. Dữ liệu tối thiểu cần cho quyết định
+### 18.1. Minimum data needed for decisions
 
-Một policy theo user thường cần:
+User-aware policies typically require:
 
-- **User ID đã xác thực**, group/role và thời điểm nhóm được xác nhận.
-- **Device ID hoặc certificate identity**, trạng thái compliance nếu có.
-- **VPN session ID** và pool IP được cấp, thời điểm bắt đầu/kết thúc.
-- **Destination** và giao thức/cổng; policy/rule ID.
-- **Risk/session context** (nếu phù hợp): yêu cầu reauth, thiết bị lạ hoặc quyền tạm.
+- **Authenticated User ID**, groups/roles, and confirmation timestamp.
+- **Device ID or certificate identity**, plus compliance status if applicable.
+- **VPN session ID**, assigned pool IP, start/end times.
+- **Destination**, protocol/port, and policy/rule ID.
+- **Risk/session context** (where applicable): reauth demands, unknown devices, temporary grants.
 
-Các thông tin này cần được truyền/đối chiếu qua kênh đáng tin. **Không dùng username ghi trong IP header hoặc HTTP header do client tự tạo** để cấp quyền mạng.
+Pass and correlate these over trusted channels. **Never grant network access from client-crafted IP headers or HTTP headers.**
 
-### 18.2. Khi sản phẩm chỉ hỗ trợ ACL theo subnet
+### 18.2. When products support only subnet-based ACLs
 
-Có thể tách VPN pool theo group role và gắn group tại gateway. Nhưng cần đảm bảo:
+You can separate VPN pools by role and bind groups at the gateway. Ensure:
 
-1. User EMPLOYEE **không thể tự chiếm** IP của pool ADMIN khi tunnel hoạt động.
-2. Pool ADMIN được cấp **chỉ sau khi policy xác thực** và chỉ cho session có quyền.
-3. Failover/gateway dự phòng giữ đúng mapping và các rule tương ứng.
-4. NAT không làm mất phân biệt vai trò khi đi xuống firewall.
-5. Khi session kết thúc, lease được thu hồi/ghi log; IP tái sử dụng không làm log hiểu sai người dùng.
+1. EMPLOYEE users **cannot claim** ADMIN pool IPs during active tunnels.
+2. ADMIN pool IPs are issued **only after policy checks** and solely to entitled sessions.
+3. Failover/backup gateways preserve identical mappings and rules.
+4. NAT does not collapse roles ahead of downstream firewalls.
+5. On session end, leases clear and log cleanly so IP reuse never confuses forensics.
 
-Nếu không đáp ứng những điều này, nên dùng **identity-aware enforcement, separate gateway/VRF hoặc ZTNA** thay vì suy rằng mọi traffic tới từ một prefix đều thuộc nhóm đúng.
+Absent these guarantees, adopt **identity-aware enforcement, dedicated gateways/VRFs, or ZTNA** rather than assuming prefix membership equals the right group.
 
-## 19. Logging và SIEM: chứng minh chính sách đã thực thi
+## 19. Logging and SIEM: proving policies were enforced
 
-### 19.1. Những nguồn cần tương quan
+### 19.1. Sources to correlate
 
-| Nguồn | Trường hữu ích | Câu hỏi |
+| Source | Useful fields | Question |
 |---|---|---|
-| **IdP/MFA** | user, group, auth result, device, session | Ai được xác thực và vì sao? |
-| **VPN gateway** | tunnel ID, IP pool, connected/disconnected, posture, policy version | Session nào có đường vào protected network? |
-| **VPN/firewall flow log** | source, destination, protocol, port, allow/deny, rule ID | Gói nào thực sự được cho qua/chặn? |
-| **DNS resolver** | client mapping, domain, answer, time | Client cố truy cập dịch vụ nào? |
-| **Cloud flow/security log** | workload/subnet, direction, action | Có route/policy khác cho traffic đi vòng không? |
-| **Application/SSO log** | user, request ID, authorization result | Truy cập mạng đã dẫn tới thao tác nghiệp vụ nào? |
-| **NDR/IDS/IPS** | anomalous flows, lateral movement indicators | Có mô hình truy cập vượt nhu cầu? |
-| **Change management** | config version, owner, thời điểm deploy | Sự cố trùng với policy thay đổi nào? |
+| **IdP/MFA** | user, group, auth result, device, session | Who authenticated and why? |
+| **VPN gateway** | tunnel ID, IP pool, connect/disconnect, posture, policy version | Which session entered the protected network? |
+| **VPN/firewall flow logs** | source, dest, protocol, port, allow/deny, rule ID | Which packets actually passed or dropped? |
+| **DNS resolver** | client mapping, domain, answer, timestamp | Which services did the client try reaching? |
+| **Cloud flow/security logs** | workload/subnet, direction, action | Did side routes/policies carry bypass traffic? |
+| **Application/SSO logs** | user, request ID, authorization result | Which business actions followed network access? |
+| **NDR/IDS/IPS** | anomalous flows, lateral movement indicators | Are access patterns exceeding role need? |
+| **Change management** | config version, owner, deploy time | Did incidents coincide with policy edits? |
 
-### 19.2. Ví dụ event chuẩn hóa minh họa
+### 19.2. Illustrative normalized event example
 
 ~~~json
 {
@@ -560,340 +560,340 @@ Nếu không đáp ứng những điều này, nên dùng **identity-aware enfor
 }
 ~~~
 
-Đây chỉ là **schema học tập**. Nền tảng thật có thể không ghi user/role trực tiếp trong firewall log; cần mapping từ VPN session/time hoặc identity engine. Không copy raw access token, cookie, mật khẩu, khóa riêng hoặc dữ liệu khách hàng vào SIEM.
+This is strictly a **learning schema**. Real platforms may omit user/role from firewall logs, requiring correlation via VPN sessions/timestamps or identity engines. Never copy raw access tokens, cookies, passwords, private keys, or customer data into SIEM.
 
-### 19.3. Chỉ số cần giám sát
+### 19.3. Metrics to monitor
 
-- **Tỷ lệ phiên VPN có MFA/posture đúng** theo role.
-- **Số network/service mà mỗi role có thể reach**, đo qua policy và kiểm thử.
-- **Deny events** từ VPN tới DB, Management, dịch vụ không được duyệt; quan sát hành vi lặp bất thường.
-- **Policy drift** giữa gateway chính/dự phòng, IPv4/IPv6 và cloud.
-- **Số quyền tạm hết hạn chưa thu hồi**, quyền admin không còn owner.
-- **Session IP mapping completeness** để điều tra đúng user sau NAT hoặc tái cấp.
-- **Sự cố DNS, route, MTU, packet loss, return path** và user-facing service availability.
+- **Share of VPN sessions meeting MFA/posture** per role.
+- **Number of networks/services reachable per role**, verified via policy and testing.
+- **Deny events** from VPN to DB, Management, or unapproved services; watch abnormal bursts.
+- **Policy drift** across primary/backup gateways, IPv4/IPv6, and cloud.
+- **Expired temporary grants still active**, or admin rights lacking owners.
+- **Session-IP mapping completeness** to attribute users accurately across NAT or IP reuse.
+- **DNS, route, MTU, packet loss, return path issues**, and user-facing service availability.
 
-Không dùng số deny event tăng như bằng chứng chắc chắn bị tấn công. Nó có thể xuất phát từ lỗi DNS, route, ứng dụng retry, một đợt thay đổi policy hoặc kiểm thử được cấp phép.
+Never treat rising deny counts as proof of attack. Spikes can stem from DNS bugs, routing glitches, app retries, policy rollouts, or authorized testing.
 
-## 20. Chẩn đoán an toàn trên Linux
+## 20. Safe diagnostics on Linux
 
-Những lệnh sau chỉ **quan sát trạng thái và thử một đích được phép**. Không cần thay route, restart VPN, xóa firewall hoặc scan subnet production để tìm hiểu quyền truy cập.
+These commands only **read status and test one authorized destination**. Never alter routes, restart VPNs, flush firewalls, or scan production subnets to explore access.
 
 ~~~bash
-# Xem interface và địa chỉ tunnel/client hiện có
+# Inspect current interfaces and tunnel/client addresses
 ip -br address
 
-# Xem route IPv4 và IPv6
+# Inspect IPv4 and IPv6 routes
 ip route
 ip -6 route
 
-# Kiểm tra đường dự kiến tới một địa chỉ app được cho phép
+# Check intended route to a permitted app address
 ip route get 10.20.10.15
 
-# Kiểm tra đường dự kiến tới một IP DB không được cấp quyền
-# Lưu ý: thấy route KHÔNG có nghĩa sẽ kết nối được.
+# Check intended route to an unauthorized DB IP
+# Note: seeing a route does NOT mean connecting will succeed.
 ip route get 10.20.30.12
 
-# Xem resolver configuration theo systemd-resolved nếu có
+# Inspect systemd-resolved config if present
 resolvectl status
 
-# Kiểm tra đúng một endpoint HTTPS thuộc môi trường được phép
+# Test one HTTPS endpoint in an authorized environment
 curl -sS -I --max-time 5 https://app.internal.example/
 ~~~
 
-**Giải thích:** kết quả **ip route get** cho biết lựa chọn route cục bộ ở thời điểm truy vấn; nó **không xác thực ACL ở gateway** và cũng không chứng minh tunnel hoạt động end-to-end. Địa chỉ ví dụ có thể không tồn tại trong lab; thay bằng tài sản thử nghiệm đã được cấp quyền.
+**Explanation:** `ip route get` reports local routing selection at query time; it **does not verify gateway ACLs** or prove the tunnel works end-to-end. Example addresses may not exist in your lab; substitute authorized test targets.
 
-### 20.1. Kiểm tra một TCP endpoint đã được chuẩn bị
+### 20.1. Testing a prepared TCP endpoint
 
 ~~~bash
-# Kiểm thử đúng một IP/port được tổ chức sở hữu và cho phép
+# Test one organization-owned and authorized IP/port
 nc -vz -w 3 10.20.10.15 443
 
-# Kiểm tra endpoint dự kiến DENY chỉ trong test plan được phê duyệt
+# Test an expected-DENY endpoint only inside an approved test plan
 nc -vz -w 3 10.20.30.12 5432
 ~~~
 
-Nếu một kết nối **timeout/refused**, chưa đủ kết luận firewall VPN đã chặn đúng. Có thể do app không lắng nghe, DNS, host firewall, route hoặc ACL khác. Phải đối chiếu **rule ID/final action** và kiểm tra dịch vụ test đích đang hoạt động. Thử DENY trên tài sản nhạy cảm chỉ khi có **test window, owner và phạm vi rõ**.
+A **timeout/refused** connection alone does not prove the VPN firewall blocked properly. The app might be stopped, DNS broken, or host firewalls/routes involved. Confirm **rule ID/final action** and ensure the target lab service is listening. Run DENY probes on sensitive assets only within an **approved test window, owner, and scope**.
 
-## 21. Chẩn đoán an toàn trên Windows
+## 21. Safe diagnostics on Windows
 
 ~~~powershell
-# Xem IP, interface, DNS và gateway
+# Inspect IPs, interfaces, DNS, and gateways
 Get-NetIPConfiguration
 
-# Bảng route IPv4/IPv6
+# IPv4/IPv6 routing table
 Get-NetRoute
 
-# Cấu hình IP đã cấp cho thiết bị
+# IP addresses assigned to the device
 Get-NetIPAddress
 
-# Chẩn đoán đường đi đến đúng một đích được phép
+# Diagnose path to one authorized destination
 Test-NetConnection -ComputerName 10.20.10.15 -Port 443 -InformationLevel Detailed
 
-# Kiểm tra DNS server theo adapter
+# Inspect per-adapter DNS servers
 Get-DnsClientServerAddress
 
-# Tham khảo định tuyến theo command-line truyền thống
+# Classic command-line routing reference
 route print
 ~~~
 
-**Không lấy việc VPN adapter xuất hiện hoặc giao diện báo Connected làm bằng chứng quyền đã giới hạn**. Phải kiểm tra từ client theo role thực, đo những đích được cho phép và từ chối, và so với log ở enforcement point.
+**Never treat an active VPN adapter or "Connected" status as proof access is scoped.** Test from clients per actual role, verify both allowed and denied targets, and reconcile against enforcement logs.
 
-## 22. Ma trận kiểm thử policy mạng qua VPN
+## 22. VPN network policy test matrix
 
-Để tránh làm gián đoạn production, dùng **tài khoản/thiết bị test và đích test được cấp phép**, hoặc môi trường staging mô phỏng ACL thật. Không scan rộng hoặc thử brute force giao thức quản trị.
+To avoid disrupting production, use **test accounts/devices and authorized targets**, or staging environments mirroring production ACLs. Never run wide scans or brute-force admin protocols.
 
-| Test | Nguồn/đích hoặc kịch bản | Kết quả mong đợi | Bằng chứng |
+| Test | Source/destination or scenario | Expected outcome | Evidence |
 |---|---|---|---|
-| **T-01** | EMPLOYEE → App HTTPS | Allow | VPN session/flow log, HTTP success |
-| **T-02** | EMPLOYEE → DB trực tiếp | Deny | Firewall final deny tại đúng policy |
+| **T-01** | EMPLOYEE → App HTTPS | Allow | VPN session/flow logs, HTTP success |
+| **T-02** | EMPLOYEE → Direct DB | Deny | Final firewall deny at exact policy |
 | **T-03** | EMPLOYEE → Management | Deny | Gateway/inter-zone firewall logs |
-| **T-04** | ADMIN → Bastion đúng dịch vụ | Allow có điều kiện | MFA/posture, gateway log, bastion audit |
-| **T-05** | EMPLOYEE → Admin bastion | Deny | Role mapping và deny rule |
-| **T-06** | PARTNER → API được duyệt | Allow đúng host/service | VPN/gateway/app logs |
-| **T-07** | PARTNER → các subnet khác | Deny | Inter-zone policy/flow logs |
-| **T-08** | Thiết bị không đáp ứng posture | VPN hoặc resource access bị từ chối | IdP/NAC/VPN policy log |
-| **T-09** | User rời nhóm và session cũ còn mở | Quyền được thu hồi theo thời gian/chính sách | Re-evaluation/revocation event |
-| **T-10** | Thử route thêm thủ công ở client test | Không vượt được server-side enforcement | Gateway firewall deny; chỉ trong lab |
-| **T-11** | Split tunnel với mạng local | Đường local/enterprise đúng thiết kế, không có quyền nội bộ thừa | Route table và egress logs |
-| **T-12** | Full tunnel IPv4/IPv6 | Đúng phạm vi, không bỏ sót IPv6 | Routes, external IP/egress policy, flow logs |
-| **T-13** | Internal DNS và split DNS | Tên nội bộ resolve đúng, ngoài scope theo chính sách | Resolver configuration, DNS logs |
-| **T-14** | Home LAN chồng CIDR internal | Phát hiện overlap và xử lý theo thiết kế | Client route, support case |
-| **T-15** | App return path về VPN pool | Luồng được phép thành công và stateful inspection đúng | FIB/route, flow log, app telemetry |
-| **T-16** | SNAT tại VPN gateway | Downstream policy không nhận nhầm mọi user cùng role | NAT mapping, identity flow |
-| **T-17** | VPN gateway failover | Allow/deny không đổi ngoài dự kiến | Policy hashes/versions, failover test |
-| **T-18** | Cloud site-to-site route propagation | Chỉ prefix/phạm vi được phép được học | BGP/route table audit và firewall |
-| **T-19** | Quyền tạm hết hạn | Không còn access sau thời điểm được duyệt | Entitlement history và flow deny |
-| **T-20** | Đổi config VPN/ACL | Test baseline vẫn đúng, không mở lateral access | Diff, CI policy test, test report |
+| **T-04** | ADMIN → Scoped Bastion service | Conditional Allow | MFA/posture, gateway log, bastion audit |
+| **T-05** | EMPLOYEE → Admin bastion | Deny | Role mapping and deny rule |
+| **T-06** | PARTNER → Approved API | Allow exact host/service | VPN/gateway/app logs |
+| **T-07** | PARTNER → Other subnets | Deny | Inter-zone policy/flow logs |
+| **T-08** | Non-compliant posture device | VPN or resource access denied | IdP/NAC/VPN policy log |
+| **T-09** | User leaves group with open session | Permissions revoked per SLA/policy | Re-evaluation/revocation event |
+| **T-10** | Manually adding route on test client | Cannot bypass server-side enforcement | Gateway firewall deny; lab only |
+| **T-11** | Split tunnel with local LAN | Local/corporate paths match design; no extra internal access | Route table and egress logs |
+| **T-12** | Full tunnel IPv4/IPv6 | Scoped cleanly without omitting IPv6 | Routes, external IP/egress policy, flow logs |
+| **T-13** | Internal DNS and split DNS | Internal names resolve cleanly; out-of-scope obeys policy | Resolver config, DNS logs |
+| **T-14** | Home LAN overlaps internal CIDR | Overlap detected and handled per design | Client routes, support case |
+| **T-15** | App return path to VPN pool | Allowed flows succeed with clean stateful tracking | FIB/routes, flow logs, app telemetry |
+| **T-16** | SNAT at VPN gateway | Downstream policies never conflate roles | NAT mappings, identity flows |
+| **T-17** | VPN gateway failover | Allow/deny remains unchanged | Policy hashes/versions, failover test |
+| **T-18** | Cloud site-to-site route propagation | Only authorized prefixes/scopes learned | BGP/route table audits and firewalls |
+| **T-19** | Temporary grant expires | Access ceases past approved timestamp | Entitlement history and flow denies |
+| **T-20** | VPN/ACL config edits | Baseline holds without opening lateral access | Diffs, CI policy tests, test report |
 
-### 22.1. Test phải có cả trường hợp ALLOW và DENY
+### 22.1. Testing must cover both ALLOW and DENY
 
-Nếu chỉ đo DENY, có thể vô tình **chặn luôn DNS, SSO, ứng dụng hợp lệ**. Nếu chỉ đo ALLOW, có thể bỏ sót **DB/Management được mở ngoài ý muốn**. Ma trận phải có cả hai, và **kiểm tra sau failover hoặc thay policy**.
+Testing only DENY can accidentally **break DNS, SSO, or legitimate apps**. Testing only ALLOW can miss **accidentally exposed DB/Management networks**. Matrices require both, re-run **after failover or policy updates**.
 
-### 22.2. Phân biệt “route không có” và “policy chặn”
+### 22.2. Distinguish "missing route" from "policy block"
 
-Nếu client không có route tới subnet nhạy cảm, điều này **có thể phù hợp mục tiêu giảm exposure**, nhưng chưa kiểm chứng **server-side deny**. Ở môi trường test có phép, cần xác nhận deny ở gateway/firewall bằng kiểm tra policy và log; tránh suy từ một ping timeout hoặc netcat timeout là hệ thống đã an toàn.
+A client lacking a route to a sensitive subnet **helps reduce exposure**, yet does not test **server-side deny**. In authorized tests, verify gateway/firewall denials via policy inspection and logs rather than assuming a ping or netcat timeout proves security.
 
-## 23. Runbook triển khai hạn chế mạng truy cập qua VPN
+## 23. Runbook for deploying VPN network access restrictions
 
-### Bước 1 — Inventory và threat model
+### Step 1 — Inventory and threat model
 
-Lập danh sách **VPN types/gateways, user roles, identity provider, client pools, subnet/VRF, cloud attachments, ứng dụng, DNS và thiết bị quản trị**. Định nghĩa đâu là tài sản nhạy cảm và các đường có thể bypass VPN firewall.
+Catalog **VPN types/gateways, user roles, identity providers, client pools, subnets/VRFs, cloud attachments, apps, DNS, and management hosts**. Identify sensitive assets and potential paths bypassing the VPN firewall.
 
-### Bước 2 — Thu thập nhu cầu thực
+### Step 2 — Gather genuine business needs
 
-Phỏng vấn owner ứng dụng và dùng **flow logs đã được phép** để biết user thật sự cần IP/port nào, bao gồm SSO, DNS, NTP, service discovery và các phụ thuộc. Không suy rằng mọi kết nối đang thấy đều hợp lệ; một ứng dụng sai cấu hình hoặc mã độc cũng có thể tạo traffic.
+Interview app owners and examine **authorized flow logs** to pinpoint required IPs/ports, including SSO, DNS, NTP, service discovery, and dependencies. Never assume all observed traffic is valid; misconfigured apps or malware also generate flows.
 
-### Bước 3 — Thiết kế access matrix
+### Step 3 — Design the access matrix
 
-Định nghĩa rule theo **verified role + destination service + protocol/port + environment**, default deny; xác định cơ chế truy cập quản trị đặc biệt và thời hạn ngoại lệ. Gắn từng rule với owner/change ticket.
+Define rules by **verified role + destination service + protocol/port + environment**, default deny; specify privileged access paths and exception expiries. Tie each rule to an owner/change ticket.
 
-### Bước 4 — Kiểm tra data path hai chiều
+### Step 4 — Verify bidirectional data paths
 
-Xác minh VPN tunnel, route client, VPN gateway, inter-zone firewall, cloud routes, host firewall và đường return; kiểm tra **NAT và IPv6**, tránh có một gateway dự phòng chưa nhận policy.
+Check VPN tunnels, client routes, VPN gateways, inter-zone firewalls, cloud routes, host firewalls, and return paths; verify **NAT and IPv6**, ensuring no backup gateway missed updates.
 
-### Bước 5 — Pilot và đo tác động
+### Step 5 — Pilot and measure impact
 
-Triển khai trên nhóm test/canary trước, kiểm thử ma trận ALLOW/DENY và đo DNS, application SLI, session disconnects, độ trễ và trải nghiệm người dùng. Có version policy cũ và rollback được phê duyệt.
+Deploy to a test/canary cohort first, run the ALLOW/DENY matrix, and monitor DNS, app SLIs, session drops, latency, and user impact. Keep previous policy versions and approved rollback ready.
 
-### Bước 6 — Rollout theo nhóm
+### Step 6 — Group-by-group rollout
 
-Áp policy theo role và nguồn tài sản, tránh đổi tất cả nhóm một lúc. Giám sát deny bất thường, ticket, công cụ quản trị/remote desktop và hiệu năng VPN gateway.
+Roll out by role and asset group rather than flipping everyone simultaneously. Watch unexpected denials, tickets, admin/remote desktop tools, and VPN gateway performance.
 
-### Bước 7 — Thu hồi ngoại lệ và bảo trì
+### Step 7 — Retire exceptions and maintain
 
-Khi ứng dụng chuyển subnet, provider thay route, user đổi vai trò hoặc partner contract kết thúc, review và xóa quyền không còn cần. Thực hiện regression sau thay đổi **IdP, VPN firmware, cloud routing, DNS, firewall, IPv6 và gateway HA**.
+Whenever apps move subnets, providers alter routes, users switch roles, or partner contracts end, prune obsolete entitlements. Run regressions after updates to **IdP, VPN firmware, cloud routing, DNS, firewalls, IPv6, and gateway HA**.
 
 ~~~mermaid
 flowchart TD
-    A[Inventory VPN/roles/assets] --> B[Threat model và access matrix]
-    B --> C[Thiết kế default deny + allow theo service]
-    C --> D[Kiểm tra route/NAT/IPv6/return path]
-    D --> E[Pilot có test allow + deny]
-    E --> F{Đúng quyền và ứng dụng hợp lệ hoạt động?}
-    F -- Không --> G[Điều tra log, sửa scope hoặc rollback]
+    A[Inventory VPN/roles/assets] --> B[Threat model and access matrix]
+    B --> C[Design default deny + per-service allow]
+    C --> D[Verify routes/NAT/IPv6/return path]
+    D --> E[Pilot with allow + deny tests]
+    E --> F{Right permissions & valid apps work?}
+    F -- No --> G[Inspect logs, adjust scope, or roll back]
     G --> C
-    F -- Có --> H[Rollout có giám sát]
-    H --> I[Review entitlement, ngoại lệ và policy drift]
+    F -- Yes --> H[Monitored rollout]
+    H --> I[Review entitlements, exceptions, and policy drift]
     I --> B
 ~~~
 
-## 24. Runbook khi phát hiện VPN mở mạng quá rộng
+## 24. Runbook when overly broad VPN network access is found
 
-### Tình huống
+### Scenario
 
-SOC phát hiện nhiều session thuộc role EMPLOYEE có thể mở kết nối trực tiếp tới subnet Database sau một đợt cập nhật firewall. Đây là **khả năng vượt quyền ở tầng mạng**, dù chưa chứng minh có truy cập dữ liệu trái phép.
+SOC discovers sessions in the EMPLOYEE role can open direct connections to the Database subnet following a firewall update. This represents **network-layer over-privilege**, even before proving unauthorized data access.
 
-### Giai đoạn 1 — Xác nhận và giữ bằng chứng
+### Phase 1 – Confirm and preserve evidence
 
-1. Ghi policy version, change ticket, VPN gateway, user role/pool và phạm vi subnet có thể tiếp cận.
-2. Xác minh **đường đi thực**: kết nối qua VPN gateway/firewall nào, có NAT/IPv6 hoặc route dự phòng không.
-3. Kiểm tra rule cho phép có **source quá rộng, destination any hoặc zone sai**.
-4. So VPN session logs, firewall allow flows và DB/application audit để biết có truy cập thực sự hay chỉ có khả năng kết nối.
-5. Giữ log và snapshot cấu hình hợp lệ theo quy trình, không xuất secret/tokens.
+1. Record policy version, change ticket, VPN gateway, user role/pool, and reachable subnet scope.
+2. Verify **actual data path**: which VPN gateway/firewall carried flows, including NAT/IPv6 or backup routes.
+3. Inspect allowing rule for **overly broad sources, destination any, or wrong zone**.
+4. Correlate VPN session logs, firewall allow flows, and DB/app audits to distinguish real access from mere reachability.
+5. Preserve logs and config snapshots securely without exposing secrets/tokens.
 
-### Giai đoạn 2 — Giảm thiểu và khôi phục policy
+### Phase 2 – Mitigate and restore policy
 
-- Theo mức độ khẩn cấp, áp một **deny rule có phạm vi chính xác** hoặc rollback policy lỗi đã xác minh theo quyền vận hành.
-- Giữ luồng nghiệp vụ cần thiết tới API front-end để tránh cắt toàn bộ người dùng.
-- Nếu có dấu hiệu tài khoản/thiết bị bị xâm nhập, phối hợp IAM/SOC để **revoke VPN session, rotate/revoke credential/certificate** theo mức rủi ro.
-- Kiểm tra gateway HA, IPv6 và cloud route tables có cùng phạm vi mở lỗi không.
-- Tránh tạo rule tạm **allow any** để giải quyết ticket trước mắt.
+- Depending on urgency, apply a **precisely scoped deny rule** or roll back the verified faulty policy under operational authority.
+- Preserve required business flows to front-end APIs so all staff aren't unnecessarily cut off.
+- If account/device compromise is suspected, work with IAM/SOC to **revoke VPN sessions and rotate/revoke credentials/certs** by risk.
+- Check gateway HA peers, IPv6, and cloud route tables for the same exposure.
+- Never insert temporary **allow any** rules to rush tickets closed.
 
-### Giai đoạn 3 — Xác minh
+### Phase 3 – Verify
 
-Thực hiện test **EMPLOYEE → App ALLOW** và **EMPLOYEE → DB DENY**, cùng ADMIN/Partner use cases, DNS/SSO và hồi đáp. Kiểm tra flow log và ứng dụng. Chỉ đóng sự cố khi **quyền truy cập mạng và nhu cầu nghiệp vụ đều đúng**.
+Test **EMPLOYEE → App ALLOW** and **EMPLOYEE → DB DENY**, alongside ADMIN/Partner flows, DNS/SSO, and responses. Inspect flow logs and apps. Close only once **both network access bounds and business needs pass**.
 
-### Giai đoạn 4 — Hậu kiểm
+### Phase 4 – Post-incident review
 
-Xác định nguyên nhân: chính sách match-all, sai thứ tự rule, role mapping, NAT che identity, IPv6 thiếu deny, route mới hoặc thay đổi entitlement. Bổ sung **policy-as-code linting, reviewer, test phủ deny, expiration** và kiểm tra drift tự động.
+Identify root cause: catch-all rules, wrong rule order, role mapping, NAT hiding identity, missing IPv6 deny, new routes, or entitlement drift. Add **policy-as-code linting, reviewers, deny-covering tests, expirations**, and automated drift checks.
 
-## 25. Những tình huống thực tế cần phân biệt
+## 25. Real-world scenarios to distinguish
 
-### Tình huống A — Employee chỉ có route App nhưng vẫn truy cập DB được
+### Scenario A — Employee has only App route yet still reaches DB
 
-**Quan sát:** client chỉ được push route 10.20.10.0/24, nhưng trong một bài test được duyệt, gói đến DB 10.20.30.12 vẫn tới nơi qua một đường khác.
+**Observation:** client received only `10.20.10.0/24` pushed route, yet an approved test shows packets reaching DB `10.20.30.12` via another path.
 
-**Nguyên nhân có thể:** client có default route qua VPN, route bổ sung, NAT/forwarding qua app server hoặc firewall mở any-source. **Bài học:** pushed route không phải enforcement.
+**Possible causes:** default route via VPN, extra routes, NAT/forwarding through an app host, or any-source firewall rule. **Lesson:** pushed routes are not enforcement.
 
-### Tình huống B — Admin bật full tunnel rồi không dùng được Internet
+### Scenario B — Admin enables full tunnel and loses Internet
 
-**Quan sát:** sau kết nối VPN, Internet web/DNS không hoạt động nhưng app nội bộ vẫn dùng được.
+**Observation:** post-VPN connect, public web/DNS breaks while internal apps still work.
 
-**Khả năng:** chưa có **egress NAT/firewall/DNS** cho Internet qua gateway, hoặc route IPv6 bị xử lý không nhất quán. Khắc phục phải theo mục tiêu full tunnel và egress policy, không mở toàn private network để “sửa mạng”.
+**Possibility:** missing gateway **egress NAT/firewall/DNS** for Internet, or inconsistent IPv6 routes. Fix according to full-tunnel egress policy rather than opening internal private ranges to "fix networking."
 
-### Tình huống C — Cloud VPN hoạt động nhưng user không vào được API
+### Scenario C — Cloud VPN up yet users cannot reach API
 
-**Quan sát:** route từ client tới App CIDR đúng, tunnel up, nhưng kết nối timeout.
+**Observation:** route from client to App CIDR is right and tunnel is up, yet connections time out.
 
-**Khả năng:** cloud security group, host firewall, route hồi đáp tới VPN pool hoặc DNS trỏ sai IP. Cần đối chiếu **firewall deny vs no return path vs application down**.
+**Possibilities:** cloud security group, host firewall, missing return route to VPN pool, or DNS pointing to wrong IP. Distinguish **firewall deny vs. missing return path vs. application down**.
 
-### Tình huống D — Engineer có quyền Git nhưng nhìn thấy Management
+### Scenario D — Engineer has Git rights yet sees Management
 
-**Quan sát:** sau mở route rộng để dùng Git/CI, kỹ sư có thể reach các IP quản trị cùng subnet hoặc qua shared gateway.
+**Observation:** after opening wide routes for Git/CI, engineers reach management IPs in the same subnet or via a shared gateway.
 
-**Nguyên nhân:** dùng subnet-wide allow thay vì **service VIP/host TCP 443**, hoặc có peering/VRF leak. Sửa bằng tách zone/microsegmentation, mở đúng dịch vụ và kiểm thử cả direct management deny.
+**Cause:** subnet-wide allow instead of **service VIP/host TCP 443**, or peering/VRF leak. Fix via zone separation/microsegmentation, exact service rules, and direct management deny tests.
 
-### Tình huống E — Partner dùng tunnel site-to-site và thấy prefix đối tác khác
+### Scenario E — Partner on site-to-site sees another partner's prefixes
 
-**Quan sát:** một peer site-to-site quảng bá hoặc học nhiều route hơn hợp đồng.
+**Observation:** a site-to-site peer advertises or learns more routes than contracted.
 
-**Nguyên nhân:** BGP export/import rộng, route propagation của cloud hub hoặc static route không được giới hạn. Áp prefix/route filtering và firewall đúng zone, xác minh với các bên. Đây có thể là **route leak/segmentation mistake**, không phải chỉ là vấn đề remote-access user.
+**Cause:** broad BGP export/import, cloud hub propagation, or unrestricted static routes. Enforce scoped prefix/route filtering and zone firewalls, verifying with partners. This can be a **route leak/segmentation flaw**, not just a remote-user issue.
 
-### Tình huống F — Đổi nhóm IAM nhưng user còn truy cập
+### Scenario F — IAM group changed yet user retains access
 
-**Quan sát:** user rời nhóm ADMIN ở IdP, nhưng session VPN cũ vẫn dùng quyền admin.
+**Observation:** user leaves ADMIN group in IdP, yet an existing VPN session retains admin rights.
 
-**Nguyên nhân có thể:** authorization được snapshot lúc login, token/session chưa hết hạn hoặc gateway chưa revalidate role. Cần **session revocation/re-evaluation** đúng nền tảng và kiểm tra bằng audit log.
+**Possible causes:** login-time authorization snapshot, unexpired token/session, or gateway lacking role revalidation. Apply platform-appropriate **session revocation/re-evaluation** and verify in audit logs.
 
-### Tình huống G — IPv4 bị chặn, IPv6 vẫn vào được dịch vụ
+### Scenario G — IPv4 blocked while IPv6 reaches the service
 
-**Quan sát:** test IPv4 DB direct bị deny, còn IPv6 đích tương ứng reachable.
+**Observation:** direct IPv4 DB tests deny cleanly, yet corresponding IPv6 target stays reachable.
 
-**Nguyên nhân:** thiếu deny policy IPv6, split DNS trả AAAA, cloud route IPv6 rộng hoặc gateway chỉ quản lý IPv4. Cần test và xử lý dual-stack nhất quán.
+**Cause:** missing IPv6 deny policies, split DNS returning AAAA, broad IPv6 cloud routes, or IPv4-only gateway management. Test and enforce dual-stack consistently.
 
-### Tình huống H — Kết nối bị từ chối sau NAT dù VPN policy allow
+### Scenario H — Traffic denied post-NAT despite VPN allow policy
 
-**Quan sát:** gateway cho phép user EMPLOYEE tới app, nhưng firewall sau NAT không nhận diện đúng nguồn và deny.
+**Observation:** gateway lets EMPLOYEE reach app, yet a post-NAT firewall rejects the unrecognized source.
 
-**Nguyên nhân:** policy downstream sử dụng pool client chưa được chuyển NAT, hoặc NAT chung làm sai role mapping. Không giải quyết bằng allow toàn subnet; sửa **identity propagation/NAT policy**, hoặc áp authorization trước khi NAT.
+**Cause:** downstream policy expects un-NATed client pools, or shared NAT broke role mapping. Never fix by allowing the entire subnet; repair **identity propagation/NAT policies**, or enforce authorization pre-NAT.
 
-## 26. Những ngộ nhận thường gặp
+## 26. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Kết nối VPN thành công nghĩa là được vào mọi subnet.” | Tunnel establishment khác authorization; cần policy theo role và service. |
-| “Chỉ push route App thì DB chắc không reachable.” | Client/default/alternate routes vẫn có thể tồn tại; enforce ở gateway/firewall. |
-| “Full tunnel là bảo mật hơn trong mọi trường hợp.” | Còn phụ thuộc egress controls, endpoint posture, capacity và IPv6. |
-| “Split tunnel làm mất mọi khả năng bảo vệ.” | Có thể bảo vệ bằng endpoint/SSE/ZTNA và policy private network phù hợp. |
-| “AllowedIPs ở WireGuard là ACL ứng dụng.” | AllowedIPs thực hiện cryptokey routing/source checks, không thay firewall đích/port. |
-| “IPsec traffic selectors thay firewall.” | Selectors xác định traffic protected trong SA; vẫn cần network/application ACL. |
-| “MFA đủ để mở toàn bộ 10.0.0.0/8.” | MFA không loại bỏ nhu cầu least privilege và phân đoạn. |
-| “Role = tên header client tự gửi.” | Policy phải dựa trên identity source được xác thực. |
-| “DNS trả về IP là IP đó được cấp phép.” | DNS là phân giải tên, không phải quyết định quyền truy cập. |
-| “IPv4 rule deny là đã chặn cả IPv6.” | Phải kiểm tra IPv6 ACL/route/DNS riêng. |
-| “Cloud route propagation mặc định an toàn.” | Cần giới hạn attachments/prefix và firewall ở data path. |
-| “Firewall có rule deny là chắc đã chặn.” | Rule chỉ có hiệu lực nếu đúng interface/zone/order và traffic đi qua. |
-| “Tất cả user dùng chung NAT IP thì downstream biết từng user.” | Identity có thể bị mất; cần mapping hoặc enforcement trước NAT. |
-| “Ping timeout chứng minh tài nguyên không reachable.” | Host firewall/ICMP/route có thể gây timeout; cần evidence ở policy engine. |
-| “User rời nhóm là VPN session tự mất quyền lập tức.” | Phụ thuộc session refresh/revocation của sản phẩm. |
-| “VPN bảo vệ nội dung nên không cần TLS cho ứng dụng.” | TLS/app authn/authz vẫn cần để bảo vệ từng dịch vụ. |
+| "VPN connected means access to all subnets." | Tunnel setup differs from authorization; enforce role- and service-based policies. |
+| "Pushing only the App route guarantees DB is unreachable." | Client/default/alternate routes can exist; enforce at gateway/firewall. |
+| "Full tunnel is always more secure." | Depends on egress controls, endpoint posture, capacity, and IPv6. |
+| "Split tunnel strips all security." | Can stay secure with endpoint/SSE/ZTNA controls and scoped private network rules. |
+| "WireGuard AllowedIPs is an app ACL." | AllowedIPs governs cryptokey routing/source checks, not target/port firewalls. |
+| "IPsec traffic selectors replace firewalls." | Selectors define SA-protected traffic; network/app ACLs remain vital. |
+| "MFA justifies opening all 10.0.0.0/8." | MFA never removes the need for least privilege and segmentation. |
+| "Role = client-supplied header string." | Policies must rely on verified identity sources. |
+| "DNS returning an IP authorizes reaching it." | DNS resolves names; it is not an access-control decision. |
+| "IPv4 deny rules automatically block IPv6." | Enforce and test IPv6 ACLs/routes/DNS independently. |
+| "Cloud route propagation is safe by default." | Constrain attachments/prefixes and place firewalls on the data path. |
+| "Having a firewall deny rule proves traffic is blocked." | Rules work only when bound to the right interface/zone/order on the live path. |
+| "Sharing one NAT IP still lets downstream see individual users." | Identity gets lost; maintain mapping or enforce pre-NAT. |
+| "Ping timeout proves a resource is unreachable." | Host firewalls/ICMP/routes can drop pings; check policy-engine evidence. |
+| "Leaving a group cuts VPN session rights immediately." | Depends on product session refresh/revocation mechanics. |
+| "VPN encrypts contents, so apps don't need TLS." | TLS and app AuthN/AuthZ remain essential per service. |
 
-## 27. Checklist trước khi đưa policy VPN vào production
+## 27. Checklist before promoting VPN policy to production
 
-- [ ] Kiểm kê VPN gateway, mode remote-access/site-to-site, user pool, subnet, VRF, cloud, partner và owner.
-- [ ] Mô tả nhu cầu access theo vai trò, danh tính đã xác thực, thiết bị và dịch vụ.
-- [ ] Dùng **default deny** tại điểm enforcement phù hợp; chỉ allow đúng destination/service/port.
-- [ ] Không cho EMPLOYEE hoặc PARTNER truy cập trực tiếp DB/Management ngoài quyền được phê duyệt.
-- [ ] Truy cập ADMIN đi qua đường kiểm soát như bastion hoặc ZTNA, với MFA và audit.
-- [ ] Hiểu pushed routes/split tunnel/full tunnel **không thay authorization**.
-- [ ] Với WireGuard, phân biệt AllowedIPs phía client và server; có firewall giới hạn đích.
-- [ ] Với IPsec, kiểm tra selectors, route-based/policy-based setup và inter-zone ACL.
-- [ ] Có kiểm soát anti-spoofing IP nguồn của VPN peer/client và mapping identity → pool chính xác.
-- [ ] Policy áp đúng cả **IPv4/IPv6**, kiểm tra DNS A/AAAA và không tạo đường vòng.
-- [ ] DNS/split DNS/DoH/DoT phù hợp, chỉ cho client dùng resolver/zone được phép.
-- [ ] Kiểm tra route overlap với LAN tại nhà, partner network, VPC/VNet và cloud transit.
-- [ ] Đảm bảo return routes, stateful firewall và NAT không làm sai role enforcement.
-- [ ] Các vùng App/DB/Management được phân đoạn; workload có host/application authorization.
-- [ ] Kiểm tra gateway chính/dự phòng, HA/failover và policy drift.
-- [ ] Không dựa vào IP nguồn đã bị NAT làm bằng chứng identity khi thiếu mapping tin cậy.
-- [ ] Có session revocation, entitlement expiration và review quyền tạm.
-- [ ] Ghi log VPN/AuthN/AuthZ/firewall/app với session ID, role, source, destination và rule ID.
-- [ ] Bảo vệ log và thông tin nhạy cảm; không lưu token/credential ở ticket.
-- [ ] Ma trận test có **ALLOW và DENY** cho Employee, Admin, Partner, IPv4/IPv6.
-- [ ] Mọi thay đổi có owner, ticket, policy version, canary, rollback và regression tests.
-- [ ] Giám sát truy cập ngang, policy anomaly, cloud route propagation và các trường hợp bypass.
-- [ ] Không scan/đổi route/chỉnh ACL trên production ngoài quy trình được cấp phép.
+- [ ] Inventoried VPN gateways, remote-access/site-to-site modes, user pools, subnets, VRFs, cloud, partners, and owners.
+- [ ] Documented access needs by verified role, identity, device, and service.
+- [ ] Enforced **default deny** at appropriate enforcement points; allow only exact destinations/services/ports.
+- [ ] Prevented EMPLOYEE and PARTNER direct access to DB/Management absent approved exceptions.
+- [ ] Routed ADMIN access via controlled paths like bastions or ZTNA, with MFA and auditing.
+- [ ] Ensured pushed routes/split tunnels/full tunnels are **not treated as authorization**.
+- [ ] For WireGuard, separated client vs. server AllowedIPs and added target-limiting firewalls.
+- [ ] For IPsec, verified selectors, route-based/policy-based config, and inter-zone ACLs.
+- [ ] Enforced anti-spoofing on VPN peer/client source IPs and accurate identity → pool mappings.
+- [ ] Aligned policies across **IPv4/IPv6**, checked A/AAAA DNS, and closed bypasses.
+- [ ] Configured DNS/split DNS/DoH/DoT so clients query only permitted resolvers/zones.
+- [ ] Checked route overlaps against home LANs, partner networks, VPCs/VNets, and cloud transit.
+- [ ] Confirmed return routes, stateful firewalls, and NAT preserve role enforcement.
+- [ ] Segmented App/DB/Management zones with workload host/application authorization.
+- [ ] Checked primary/backup gateways, HA/failover, and policy drift.
+- [ ] Avoided relying on NATed source IPs as identity proof without reliable mappings.
+- [ ] Enabled session revocation, entitlement expiration, and temporary-grant reviews.
+- [ ] Logged VPN/AuthN/AuthZ/firewall/app events with session ID, role, source, destination, and rule ID.
+- [ ] Protected logs and sensitive data; never store tokens/credentials in tickets.
+- [ ] Executed test matrix with **ALLOW and DENY** for Employee, Admin, Partner, IPv4/IPv6.
+- [ ] Tied changes to owners, tickets, policy versions, canaries, rollbacks, and regression tests.
+- [ ] Monitored for lateral movement, policy anomalies, cloud route propagation, and bypasses.
+- [ ] Never scanned, altered routes, or edited production ACLs outside approved processes.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-**1. Vì sao VPN đã mã hóa chưa đủ bảo vệ toàn mạng nội bộ?**  
-Mã hóa bảo vệ kênh theo VPN protocol; nếu sau khi vào tunnel user được phép kết nối tới mọi subnet, quyền mạng vẫn quá rộng và tạo rủi ro lateral movement.
+**1. Why is an encrypted VPN insufficient to protect the whole internal network?**  
+Encryption secures the channel per VPN protocol; if tunnel users can reach every subnet afterward, broad network rights enable lateral movement.
 
-**2. Route và firewall policy khác nhau ở đâu?**  
-Route chọn đường đi tới IP/prefix; firewall policy quyết định gói từ một nguồn có được kết nối tới đích/giao thức/cổng đó hay không.
+**2. How do routes and firewall policies differ?**  
+Routes select forwarding paths to an IP/prefix; firewall policies decide whether packets from a source may connect to a target/protocol/port.
 
-**3. Vì sao pushed route hẹp không được coi là một biện pháp authorization độc lập?**  
-Client có thể có route khác hoặc bị thay đổi cấu hình; gateway/firewall mới phải cưỡng chế không cho traffic ngoài quyền.
+**3. Why cannot narrow pushed routes count as standalone authorization?**  
+Clients may hold other routes or be reconfigured; gateways/firewalls must enforce blocks on out-of-scope traffic.
 
-**4. Split tunnel và full tunnel ảnh hưởng thế nào đến quyền truy cập private subnet?**  
-Chúng chủ yếu quy định traffic qua VPN hay qua đường local. **Cả hai vẫn cần** default deny và allow theo role/service tại protected network.
+**4. How do split tunnel and full tunnel affect private subnet permissions?**  
+They mainly determine which traffic uses VPN vs. local paths. **Both still require** default deny and role/service-scoped allows at the protected network.
 
-**5. WireGuard AllowedIPs đã đủ giới hạn DB access chưa?**  
-Chưa. AllowedIPs liên quan cryptokey routing và kiểm tra IP nguồn; server-side firewall và authorization vẫn cần hạn chế đích DB/port.
+**5. Is WireGuard AllowedIPs enough to restrict DB access?**  
+No. AllowedIPs handles cryptokey routing and source checks; server-side firewalls and authorization are still required to restrict DB destinations/ports.
 
-**6. Vì sao nhân viên không nên có route/ACL any-port tới Database?**  
-Ứng dụng nên truy cập DB qua backend được phân quyền; mở DB direct tăng rủi ro đánh cắp dữ liệu hoặc lateral movement khi endpoint bị xâm nhập.
+**6. Why shouldn't employees get an any-port route/ACL to Database?**  
+Apps should talk to DBs via authorized backends; direct DB exposure raises data-theft and lateral-movement risk if endpoints are compromised.
 
-**7. Tại sao rule deny IPv4 chưa chắc chặn được IPv6?**  
-IPv6 có địa chỉ, route và ACL riêng; client có thể nhận AAAA và kết nối theo stack khác.
+**7. Why might IPv4 deny rules fail to block IPv6?**  
+IPv6 has independent addressing, routes, and ACLs; clients receiving AAAA records can connect over the IPv6 stack.
 
-**8. Nếu client có route App nhưng kết nối timeout, cần xem gì?**  
-VPN auth/session, firewall final action, return route, NAT, DNS, app listening/host firewall và cloud policy để phân biệt nguyên nhân.
+**8. If a client has an App route yet connections time out, what should you check?**  
+VPN auth/session, final firewall action, return routes, NAT, DNS, app listeners/host firewalls, and cloud policies to isolate the cause.
 
-**9. Tại sao cùng một VPN NAT IP có thể gây sai phân quyền downstream?**  
-Nhiều user có thể xuất hiện dưới cùng IP; firewall chỉ nhìn IP đó không biết ai là ADMIN/EMPLOYEE nếu identity không được truyền/đối chiếu đáng tin.
+**9. Why can a shared VPN NAT IP break downstream authorization?**  
+Many users share that IP; downstream firewalls cannot tell ADMIN from EMPLOYEE unless identity is propagated or correlated reliably.
 
-**10. Làm thế nào đánh giá quyền user đã bị thu hồi thực sự?**  
-Kiểm tra IdP group, VPN session lifetime/revocation, policy enforcement và test deny được phép; không chỉ nhìn trạng thái tài khoản ở directory.
+**10. How do you verify a user's access was genuinely revoked?**  
+Check IdP groups, VPN session lifetime/revocation, enforcement points, and authorized deny tests—never directory status alone.
 
-**11. Site-to-site VPN route propagation có thể gây rủi ro gì?**  
-Prefix của site/partner có thể được quảng bá vào zone không được phép, tạo đường route tới dữ liệu nhạy cảm; cần import/export filters và firewall.
+**11. What risk can site-to-site VPN route propagation introduce?**  
+Site/partner prefixes can propagate into unauthorized zones, exposing paths to sensitive data; use import/export filters and firewalls.
 
-**12. Tại sao cần kiểm thử cả luồng ALLOW và DENY sau khi thay VPN policy?**  
-Để chắc tài nguyên hợp lệ vẫn dùng được đồng thời các mạng nhạy cảm không bị mở vượt quyền; chỉ một loại test không đủ chứng minh policy đúng.
+**12. Why must both ALLOW and DENY flows be tested after changing VPN policy?**  
+To confirm valid resources keep working while sensitive networks are not unintentionally opened; one test type alone cannot prove policy correctness.
 
-## 29. Tài liệu tham khảo
+## 29. References
 
-- [NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security](https://csrc.nist.gov/pubs/sp/800/46/r2/final): bối cảnh bảo vệ remote access và thiết bị từ xa.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): kiểm soát quyền theo tài nguyên và giảm tin cậy ngầm dựa trên vị trí mạng.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): nguyên tắc thiết kế và kiểm tra firewall rule.
-- [RFC 4301 — Security Architecture for the Internet Protocol](https://www.rfc-editor.org/rfc/rfc4301): IPsec policy, Security Associations và phạm vi bảo vệ IP.
-- [RFC 7296 — Internet Key Exchange Protocol Version 2 (IKEv2)](https://www.rfc-editor.org/rfc/rfc7296): thương lượng IPsec SA và traffic selectors.
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): nền tảng TLS hiện đại cho các dịch vụ và một số kiến trúc tunnel.
-- [WireGuard — Cryptokey Routing](https://www.wireguard.com/#cryptokey-routing): ý nghĩa của AllowedIPs và ánh xạ peer.
-- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): các dải IPv4 private và lưu ý thiết kế địa chỉ mạng.
-- [RFC 4193 — Unique Local IPv6 Unicast Addresses](https://www.rfc-editor.org/rfc/rfc4193): IPv6 ULA trong kiến trúc mạng private.
-- [RFC 4632 — Classless Inter-domain Routing (CIDR)](https://www.rfc-editor.org/rfc/rfc4632): prefix/routing và nguyên tắc phân chia dải địa chỉ.
-- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): quản trị rủi ro, bảo vệ, phát hiện, ứng phó và khôi phục.
+- [NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security](https://csrc.nist.gov/pubs/sp/800/46/r2/final): context on securing remote access and remote devices.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): per-resource access control reducing implicit network-location trust.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): principles for designing and testing firewall rules.
+- [RFC 4301 — Security Architecture for the Internet Protocol](https://www.rfc-editor.org/rfc/rfc4301): IPsec policies, Security Associations, and IP protection scope.
+- [RFC 7296 — Internet Key Exchange Protocol Version 2 (IKEv2)](https://www.rfc-editor.org/rfc/rfc7296): negotiation of IPsec SAs and traffic selectors.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): modern TLS foundation for services and certain tunnel designs.
+- [WireGuard — Cryptokey Routing](https://www.wireguard.com/#cryptokey-routing): semantics of AllowedIPs and peer mapping.
+- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): IPv4 private ranges and address-design notes.
+- [RFC 4193 — Unique Local IPv6 Unicast Addresses](https://www.rfc-editor.org/rfc/rfc4193): IPv6 ULA in private network architectures.
+- [RFC 4632 — Classless Inter-domain Routing (CIDR)](https://www.rfc-editor.org/rfc/rfc4632): prefix/routing and address-block allocation principles.
+- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): risk governance, protection, detection, response, and recovery.
 
-**Ghi nhớ:** Muốn giới hạn mạng qua VPN, không chỉ cấu hình tunnel hay danh sách route, mà phải thực thi **ít quyền nhất tại đúng đường truyền**: xác minh danh tính/thiết bị, xác định subnet và dịch vụ thực sự cần, dùng **default deny + allow theo role/đích/cổng**, kiểm soát cả IPv4/IPv6, DNS, NAT, đường hồi đáp và cloud propagation. Đánh giá thành công bằng **cả các kết nối được phép vẫn hoạt động và các kết nối trái quyền bị chặn có bằng chứng**.
+**Remember:** Restricting networks over VPN is not merely configuring tunnels or route lists, but enforcing **least privilege along the actual path**: verify user/device identity, identify genuinely needed subnets and services, apply **default deny + role/destination/port allows**, and govern IPv4/IPv6, DNS, NAT, return paths, and cloud propagation. Success is proven when **permitted connections stay operational and unauthorized connections are demonstrably blocked**.

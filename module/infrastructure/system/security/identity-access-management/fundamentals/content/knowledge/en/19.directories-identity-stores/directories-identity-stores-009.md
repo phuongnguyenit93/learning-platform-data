@@ -1,74 +1,74 @@
-# Directory synchronization — đồng bộ thư mục danh tính
+# Directory synchronization — Synchronizing identity directories
 
-Một nhân viên đã chuyển phòng hoặc nghỉ việc trong hệ thống nhân sự, nhưng tài khoản ở directory và ứng dụng đích vẫn giữ trạng thái cũ. Những dữ liệu nguồn đúng chưa đủ bảo đảm quyền truy cập đúng nếu thay đổi không đến được nơi thực thi.
+An employee has changed departments or left the company in the HR system, yet their account in the directory and target applications retains its old state. Accurate source data is not enough to guarantee accurate access rights if changes never reach enforcement points.
 
-**Directory synchronization** là quá trình duy trì dữ liệu danh tính hoặc những quan hệ được quản lý giữa nguồn và một hay nhiều thư mục, identity store hoặc hệ thống đích. Quá trình này có thể tạo tài khoản, cập nhật thuộc tính, điều chỉnh membership và phản ánh trạng thái vòng đời theo một hợp đồng xác định.
+**Directory synchronization** is the process of maintaining identity data or managed relationships between a source and one or more directories, identity stores, or target systems. This process can create accounts, update attributes, adjust memberships, and reflect lifecycle statuses according to a defined contract.
 
-Đồng bộ an toàn cần nhiều hơn thao tác sao chép field. Hệ thống phải nhận diện đúng đối tượng, biết nguồn nào có thẩm quyền, phát hiện thay đổi, áp dụng đúng thứ tự, xử lý lỗi và kiểm chứng trạng thái ở đích. Trong IAM, một thay đổi bị bỏ sót có thể giữ lại quyền cũ; một thay đổi bị hiểu sai có thể vô hiệu hóa hàng loạt tài khoản hợp lệ.
+Safe synchronization requires more than copying fields. The system must identify the exact object, know which source is authoritative, detect changes, apply them in the right order, handle errors, and verify state at the target. In IAM, a missed change can leave old permissions active; a misinterpreted change can disable large numbers of legitimate accounts.
 
-## 1. Mục tiêu và các ranh giới khái niệm
+## 1. Objectives and conceptual boundaries
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt directory synchronization với replication, federation và xác thực.
-- Thiết kế phạm vi đồng bộ, quyền làm chủ thuộc tính và phép ánh xạ định danh.
-- Giải thích khác biệt giữa full sync, delta sync và đối soát.
-- Quản lý checkpoint mà không làm mất thay đổi chưa áp dụng.
-- Xử lý giao lại, xung đột, lỗi từng phần và trạng thái chưa biết sau timeout.
-- Kiểm chứng tác động của đồng bộ đến vòng đời tài khoản và quyền thực tế.
+- Distinguish directory synchronization from replication, federation, and authentication.
+- Design sync scope, attribute ownership, and identity correlation.
+- Explain differences among full sync, delta sync, and reconciliation.
+- Manage checkpoints without losing unapplied changes.
+- Handle redeliveries, conflicts, partial failures, and unknown states after timeouts.
+- Verify the impact of synchronization on account lifecycle and actual permissions.
 
-| Khái niệm | Câu hỏi chính |
+| Concept | Key question |
 | --- | --- |
-| Directory synchronization | Những bản ghi hoặc quan hệ được quản lý ở đích đã phản ánh nguồn theo hợp đồng chưa? |
-| Database/directory replication | Các bản sao của một hệ thống đang được sao chép theo cơ chế nội bộ như thế nào? |
-| Federation/SSO | Hệ thống nhận tin cậy thông tin xác thực hoặc danh tính từ bên phát hành như thế nào? |
-| Authentication | Chủ thể có chứng minh được phương tiện xác thực theo yêu cầu không? |
-| Authorization | Chủ thể có được thực hiện hành động này trên tài nguyên này không? |
+| Directory synchronization | Do managed records or relationships at the target reflect the source per contract? |
+| Database/directory replication | How are copies of a single system replicated via its internal mechanisms? |
+| Federation/SSO | How does a system trust authentication info or identities from an issuer? |
+| Authentication | Did the principal prove the required authentication factor? |
+| Authorization | Is the principal allowed to perform this action on this resource? |
 
-Một người có thể SSO thành công nhưng ứng dụng đích chưa có tài khoản hoặc còn giữ role cũ. Ngược lại, có tài khoản được đồng bộ không chứng minh người dùng đã đăng nhập, hoàn tất MFA hay có mọi quyền nghiệp vụ.
+A person may succeed at SSO while the target application does not yet have an account or still retains old roles. Conversely, having a synchronized account does not prove the user has logged in, completed MFA, or holds all business permissions.
 
-## 2. Bắt đầu bằng hợp đồng đồng bộ
+## 2. Starting with a synchronization contract
 
-### 2.1. Phạm vi cần được xác định trước khi chạy
+### 2.1. Scope must be defined before running
 
-Ví dụ một hợp đồng minh họa:
+An illustrative contract:
 
 ```text
-Nguồn: directory doanh nghiệp A
-Đích: ứng dụng quản lý tài liệu
+Source: enterprise A directory
+Target: document management application
 Tenant: tenant-a
-Đối tượng: nhân viên thuộc tập được phê duyệt cho ứng dụng
-Thuộc tính nguồn quản lý: tên hiển thị, phòng ban chính, trạng thái sử dụng
-Quan hệ nguồn quản lý: membership do rule tài liệu phòng ban tạo
-Ngoài phạm vi: quyền đặc biệt được cấp qua quy trình độc lập
+Objects: employees in the approved set for the application
+Source-managed attributes: display name, primary department, employment status
+Source-managed relationships: memberships generated by department-document rules
+Out of scope: special permissions granted via an independent workflow
 ```
 
-Hợp đồng còn phải quy định nguồn có thẩm quyền, cách nhận diện đối tượng, xử lý thay đổi hiệu lực tương lai, lỗi, thu hồi và điều kiện xem là hoàn tất. Các giá trị trong bài là dữ liệu thiết kế minh họa, không phải cấu hình của một nhà cung cấp cụ thể.
+The contract must also specify authoritative sources, object identification methods, future-dated effective changes, errors, revocation, and completion conditions. Values in this lesson are illustrative design data, not configuration of a specific vendor.
 
-### 2.2. Quyền làm chủ theo từng field và quan hệ
+### 2.2. Ownership per field and relationship
 
-| Dữ liệu | Nguồn làm chủ trong ví dụ | Hành vi tại đích |
+| Data | Authoritative source in example | Target behavior |
 | --- | --- | --- |
-| Phòng ban chính | Nguồn tổ chức đã được xác minh | Chỉ connector được ủy quyền cập nhật |
-| Tên hiển thị | Directory theo mapping đã duyệt | Cập nhật bản sao theo hợp đồng |
-| Tùy chọn giao diện | Người dùng tại ứng dụng | Connector không ghi đè |
-| Nhóm tài liệu theo phòng | Rule provisioning | Theo dõi lý do cấp và thu hồi |
-| Ngoại lệ kiểm toán | Quy trình phê duyệt riêng | Không tự xóa vì không có trong nguồn phòng ban |
-| Security hold cục bộ | Quy trình bảo mật được ủy quyền | Không bị field active từ nguồn khác tự gỡ |
+| Primary department | Verified organizational source | Only authorized connector updates |
+| Display name | Directory per approved mapping | Updates copy per contract |
+| UI preferences | User at application | Connector does not overwrite |
+| Department document groups | Provisioning rules | Track issuance basis and revocation |
+| Audit exceptions | Separate approval workflow | Not auto-deleted for lacking presence in department source |
+| Local security hold | Authorized security workflow | Not auto-removed by an active field from another source |
 
-Đồng bộ hai chiều không có nghĩa hai phía đều được sửa mọi field. Nếu không tách thẩm quyền, một bản sao cũ có thể ghi ngược lên nguồn và tạo vòng lặp thay đổi.
+Bidirectional synchronization does not mean both sides can edit every field. Without separating authority, a stale copy can write back to the source and create a change loop.
 
-### 2.3. Scope là một phần của trạng thái đồng bộ
+### 2.3. Scope is part of synchronization state
 
-Scope có thể gồm tenant, loại đối tượng, filter, nhánh directory, các thuộc tính được chọn và quyền truy cập của connector. Một checkpoint của scope cũ không tự hợp lệ cho scope mới.
+Scope may include tenant, object type, filter, directory branch, selected attributes, and connector access permissions. A checkpoint from an old scope is not automatically valid for a new scope.
 
-Ví dụ, connector trước đây đọc mọi nhân viên, sau đó bị giới hạn chỉ còn một phòng. Các đối tượng không xuất hiện có thể chỉ nằm ngoài phạm vi mới, không phải đã nghỉ việc. Cần quản lý thay đổi scope như một thay đổi cấu hình có tác động đến dữ liệu và quyền.
+For example, a connector previously read all employees, and is later restricted to a single department. Objects no longer appearing may simply fall outside the new scope, not have left employment. Scope changes must be managed as configuration changes with data and permission impact.
 
-## 3. Liên kết đúng đối tượng qua các hệ thống
+## 3. Linking the right objects across systems
 
-### 3.1. Dùng định danh nguồn ổn định và mapping rõ ràng
+### 3.1. Use stable source identifiers and explicit mappings
 
-Một bản mapping có thể là:
+A mapping record may be:
 
 ```json
 {
@@ -82,105 +82,105 @@ Một bản mapping có thể là:
 }
 ```
 
-Khóa liên kết cần chứa miền nguồn và tenant phù hợp, không chỉ một chuỗi trông có vẻ duy nhất. Mapping phải được lưu bền vững và có ràng buộc ngăn một đối tượng nguồn bị gắn nhầm sang nhiều tài khoản theo cách ngoài hợp đồng.
+The link key must include the appropriate source domain and tenant, not just a string that looks unique. Mappings must be durably stored with constraints preventing one source object from being wrongly bound to multiple accounts outside contract.
 
-Username, email và vị trí trong cây tổ chức có thể thay đổi. Một lần đổi tên hoặc di chuyển entry không nên tự tạo ra một người dùng mới nếu nguồn vẫn xác định đó là cùng đối tượng.
+Usernames, emails, and positions in an organizational tree can change. A rename or entry move should not automatically create a new user if the source still identifies it as the same object.
 
-### 3.2. Không tự gộp tài khoản chỉ vì email trùng
+### 3.2. Do not automatically merge accounts just because emails match
 
-Khi một connector mất mapping, tìm thấy tài khoản cùng email ở đích chưa đủ để tự nhận quyền quản lý nó. Địa chỉ có thể được tái sử dụng, thuộc một nguồn khác hoặc là tài khoản có sẵn ngoài phạm vi connector.
+When a connector loses a mapping, finding an account with the same email at the target is insufficient to claim management authority over it. The address may have been reused, belong to another source, or be a preexisting account outside connector scope.
 
-Luồng khôi phục mapping cần kiểm tra các bằng chứng và quy tắc correlation đã được duyệt. Khi không xác định được, đánh dấu xung đột để xử lý thay vì ghi đè tài khoản đầu tiên tìm thấy.
+Mapping recovery flows must verify approved evidence and correlation rules. When uncertain, flag a conflict for resolution rather than overwriting the first account found.
 
-### 3.3. Phân biệt ID nguồn và ID do đích cấp
+### 3.3. Distinguish source IDs from target-issued IDs
 
-Trong SCIM, `id` là định danh ổn định do service provider cấp; `externalId` do provisioning client cấp và được hiểu trong provisioning domain tương ứng. Hai trường không thể thay thế tùy ý cho nhau. [Nguồn: RFC 7643 — Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+In SCIM, `id` is a stable identifier issued by the service provider; `externalId` is assigned by the provisioning client and interpreted within the corresponding provisioning domain. The two fields cannot be swapped arbitrarily. [Source: RFC 7643 — Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-Một connector có thể dùng external ID cùng tenant và miền provisioning để hỗ trợ correlation, nhưng vẫn phải lưu hoặc khôi phục mapping đến ID tài nguyên đích. Không giả định mọi server đều tự áp đúng ràng buộc duy nhất mà ứng dụng mong muốn cho external ID.
+A connector may use external ID alongside tenant and provisioning domain to aid correlation, yet still must store or recover the mapping to the target resource ID. Do not assume every server enforces the exact uniqueness constraint the application desires for external IDs.
 
-## 4. Full sync, delta sync và đối soát
+## 4. Full sync, delta sync, and reconciliation
 
 ### 4.1. Full synchronization
 
-Full sync đọc toàn bộ tập đối tượng thuộc scope rồi so với trạng thái đang được quản lý ở đích. Nó hữu ích để khởi tạo baseline hoặc tìm chênh lệch không xuất hiện trong luồng thay đổi.
+Full sync reads the entire set of objects within scope and compares against the managed state at the target. It is useful for establishing a baseline or finding drift absent from change streams.
 
-“Toàn bộ” ở đây là toàn bộ scope đã định nghĩa với quyền đọc tương ứng, không phải toàn bộ doanh nghiệp. Một lần chạy chỉ đọc được một phần dữ liệu không được đánh dấu thành baseline đầy đủ.
+"Full" here means the entire defined scope under corresponding read permissions, not the entire enterprise. A run that reads only part of the data must not be marked as a complete baseline.
 
 ### 4.2. Delta synchronization
 
-Delta sync đọc những thay đổi kể từ một trạng thái đã ghi nhận. Cơ chế có thể là change log, cookie, token delta hoặc API riêng của nhà cung cấp. Không phải mọi directory hoặc API đều hỗ trợ cùng một kiểu delta.
+Delta sync reads changes since a recorded state. Mechanisms may be change logs, cookies, delta tokens, or vendor-specific APIs. Not every directory or API supports the same delta style.
 
-Nếu chỉ dùng filter theo `lastModified`, cần đánh giá độ chính xác timestamp, những bản ghi cùng thời điểm, thay đổi đồng thời và cách nhận biết xóa. Một truy vấn các hàng còn tồn tại sau timestamp không tự cho biết những hàng đã bị xóa.
+If filtering only by `lastModified`, evaluate timestamp precision, records sharing the same timestamp, concurrent modifications, and deletion detection. A query for existing rows modified after a timestamp does not automatically report deleted rows.
 
-### 4.3. Reconciliation — đối soát
+### 4.3. Reconciliation
 
-Đối soát so sánh trạng thái mong muốn với trạng thái thực tế được quan sát ở đích. Nó có thể phát hiện connector đã bỏ sót, quản trị viên sửa tay hoặc một ứng dụng không áp dụng được thay đổi.
+Reconciliation compares desired state against actual observed state at the target. It can uncover changes missed by connectors, manual edits by administrators, or an application failing to apply changes.
 
-Delta giúp giảm lượng dữ liệu thường xuyên xử lý; đối soát giúp phát hiện sai lệch còn lại. Hai cơ chế bổ sung cho nhau khi hệ thống không thể coi việc giao mọi thay đổi là tuyệt đối đầy đủ.
+Deltas reduce the volume of data routinely processed; reconciliation detects remaining drift. The two mechanisms complement each other when the system cannot assume delivery of every change is guaranteed complete.
 
-### 4.4. Push và pull là cách vận chuyển, chưa phải bảo đảm hoàn tất
+### 4.4. Push and pull are transport methods, not completion guarantees
 
-Pull yêu cầu connector chủ động lấy thay đổi. Push hoặc webhook báo có thay đổi, nhưng thông báo có thể chỉ là tín hiệu để đọc lại resource, không chứa trạng thái đầy đủ hoặc thứ tự toàn cục.
+Pull requires the connector to actively fetch changes. Push or webhooks signal that a change occurred, yet notifications may be only hints to re-read the resource, lacking full state or global ordering.
 
-Cần đọc đúng hợp đồng của nguồn: message là snapshot, delta từng field, hay thông báo “hãy tải lại”. Không áp payload thiếu field như thể nó là toàn bộ hồ sơ mới.
+Read the source contract accurately: whether messages are snapshots, per-field deltas, or "please reload" notifications. Do not apply an incomplete payload as if it were the entire new profile.
 
-## 5. Baseline đầy đủ và việc phát hiện đối tượng biến mất
+## 5. Complete baselines and detecting disappearing objects
 
-### 5.1. Một lần quét nên có danh tính và trạng thái riêng
+### 5.1. A scan should have its own identity and status
 
-Một run có thể lưu `runId`, phiên bản cấu hình, scope fingerprint, điểm bắt đầu đọc, số trang và trạng thái hoàn tất. Mỗi đối tượng nguồn được ghi nhận đã xuất hiện trong run nào.
+A run can store `runId`, configuration version, scope fingerprint, read start point, page count, and completion status. Each source object is recorded with which run saw it.
 
-Chỉ sau khi xác nhận quét đầy đủ và có đủ bảo đảm của nguồn mới được xét các mapping trước đây có nhưng lần này vắng mặt. Các bước áp dụng xóa hoặc vô hiệu hóa vẫn phải theo hợp đồng và giới hạn quản lý đối tượng.
+Only after confirming a complete scan with sufficient source guarantees may previously mapped objects absent from this run be evaluated. Steps to apply deletion or disabling must still adhere to object management contracts and limits.
 
-Không thực hiện “mọi đối tượng chưa nhìn thấy đều bị xóa” ngay sau trang đầu tiên. Không coi timeout ở trang cuối là một danh sách rỗng hợp lệ.
+Do not apply "every unseen object is deleted" immediately after the first page. Do not treat a timeout on the last page as a valid empty list.
 
-### 5.2. Phân trang không tự tạo snapshot nhất quán
+### 5.2. Pagination does not automatically create a consistent snapshot
 
-Nếu đối tượng được thêm hoặc xóa trong lúc dùng phân trang theo offset, dữ liệu có thể dịch chuyển giữa các trang. Tổng số bản ghi hoặc việc đọc đến trang cuối chưa chắc chứng minh đã có một snapshot nhất quán tại một thời điểm.
+If objects are added or deleted while using offset pagination, data can shift across pages. Total record counts or reaching the last page does not prove a consistent point-in-time snapshot was obtained.
 
-SCIM quy định pagination không có trạng thái và client phải chuẩn bị cho kết quả có thể không nhất quán khi dữ liệu thay đổi giữa các request. [Nguồn: RFC 7644 — Pagination](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.4.2.4).
+SCIM specifies stateless pagination and warns clients must be prepared for inconsistent results if data changes between requests. [Source: RFC 7644 — Pagination](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.4.2.4).
 
-Tùy nguồn, thiết kế có thể cần snapshot token, baseline kết hợp cửa sổ delta, kiểm tra lại đối tượng vắng mặt hoặc một quy trình đối soát bổ sung. Không suy ra bảo đảm snapshot từ tên một API “list all”.
+Depending on the source, designs may need snapshot tokens, baselines combined with delta windows, re-checking absent objects, or supplementary reconciliation workflows. Do not infer snapshot guarantees from an API named "list all."
 
-### 5.3. Vắng mặt chưa đồng nghĩa đã bị xóa
+### 5.3. Absence does not equal deletion
 
-| Hiện tượng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to check |
 | --- | --- |
-| Số đối tượng giảm mạnh | Quyền connector thay đổi hoặc filter sai |
-| Một đối tượng không được trả về | Ra khỏi scope, bị ẩn hoặc đã xóa |
-| Một trang rỗng | Hết dữ liệu theo giao thức, hoặc vẫn còn continuation |
-| Một nhóm ít thành viên hơn | Dữ liệu chưa đủ trang hoặc quan hệ đã đổi |
-| Connector không truy cập được nguồn | Chưa biết trạng thái hiện hành |
+| Object count drops sharply | Connector permissions changed or wrong filter |
+| An object is not returned | Moved out of scope, hidden, or deleted |
+| An empty page | End of data per protocol, or continuation still exists |
+| A group has fewer members | Incomplete pages or changed relationships |
+| Connector cannot reach source | Current state unknown |
 
-Một tín hiệu xóa có thẩm quyền hoặc một lần xác minh vắng mặt theo hợp đồng có thể dẫn đến hành động thu hồi. Còn kết quả đọc thiếu phải giữ trạng thái chưa xác định và được xử lý như lỗi hoặc sai lệch.
+An authoritative deletion signal or contract-verified absence check can lead to revocation actions. Conversely, an incomplete read must keep state undetermined and be handled as an error or drift.
 
-Nếu hệ thống cần thu hồi khẩn cấp khi nghỉ việc, không nên chỉ dựa vào việc chờ một full scan kết luận đối tượng biến mất. Cần thiết kế đường nhận trạng thái vòng đời phù hợp với thời gian thu hồi yêu cầu.
+If the system needs urgent revocation upon offboarding, do not rely solely on waiting for a full scan to conclude the object disappeared. Design a lifecycle status delivery path matching required revocation timelines.
 
-## 6. Delta token và checkpoint
+## 6. Delta tokens and checkpoints
 
-### 6.1. Checkpoint trả lời câu hỏi nào?
+### 6.1. Which question does a checkpoint answer?
 
-Có ít nhất ba mốc khác nhau:
+There are at least three distinct milestones:
 
 ```text
-Đã đọc từ nguồn
-    -> Đã ghi công việc cần áp dụng vào nơi lưu bền vững
-        -> Đã áp dụng và kiểm chứng ở đích
+Read from source
+    -> Persisted work to apply into durable storage
+        -> Applied and verified at target
 ```
 
-Nếu một field chỉ tên `lastSync` được dùng cho cả ba, hệ thống dễ báo thành công khi mới nhận dữ liệu hoặc làm mất thay đổi chưa áp dụng.
+If a single field named `lastSync` is used for all three, the system easily reports success upon merely receiving data or drops unapplied changes.
 
-`lastAttemptAt`, `lastSourceCaptureAt` và `lastTargetVerifiedAt` có thể phục vụ ba mục đích riêng. Tên field cụ thể tùy thiết kế; ý nghĩa phải đủ rõ để vận hành biết còn tồn tại quyền cũ ở đâu.
+`lastAttemptAt`, `lastSourceCaptureAt`, and `lastTargetVerifiedAt` can serve three separate purposes. Exact field names depend on design; semantics must be clear enough for operations to know where old permissions still persist.
 
-### 6.2. Hai mô hình checkpoint có thể dùng
+### 6.2. Two checkpoint models that can be used
 
-**Mô hình xử lý trực tiếp:** đọc một đơn vị thay đổi, áp dụng, xác minh và ghi tiến độ theo cơ chế đủ an toàn. Không tiến checkpoint vượt thay đổi thất bại rồi bỏ quên nó. Những thay đổi phụ thuộc thứ tự cần được quản lý cùng luồng.
+**Direct processing model:** read one unit of change, apply, verify, and record progress safely. Do not advance the checkpoint past a failed change and leave it behind. Order-dependent changes must be managed in the same stream.
 
-**Mô hình tách capture và apply:** đọc thay đổi, lưu bền vững từng công việc cùng thông tin replay, rồi mới tiến source checkpoint. Worker áp dụng các công việc độc lập theo hợp đồng thứ tự và cập nhật kết quả đích riêng.
+**Split capture-and-apply model:** read changes, durably persist each work item along with replay info, and only then advance the source checkpoint. Workers apply independent jobs per ordering contract and update target outcomes separately.
 
-Mô hình thứ hai có thể tiến checkpoint nguồn trong khi đích còn chờ, vì thay đổi đã được tiếp nhận bền vững. Nó không được gọi trạng thái đích đã đồng bộ khi những công việc đó còn thất bại hoặc đang chờ.
+The second model can advance the source checkpoint while targets are still pending, because changes have been durably captured. It must not label target state as synchronized while those work items remain failed or pending.
 
-### 6.3. Không mất dữ liệu giữa capture và checkpoint
+### 6.3. No data loss between capture and checkpoint
 
 ```text
 page = readSource(savedCursor)
@@ -194,25 +194,25 @@ in a durable local transaction:
 commit
 ```
 
-Pseudocode này giả định kho công việc và checkpoint tham gia cùng đơn vị commit cục bộ. Nếu chúng ở hai hệ thống không có bảo đảm đó, cần thiết kế cơ chế phục hồi tương ứng thay vì coi hai lệnh ghi liên tiếp là atomic.
+This pseudocode assumes the work store and checkpoint participate in the same local commit unit. If they live in two systems lacking that guarantee, design a corresponding recovery mechanism instead of treating two consecutive writes as atomic.
 
-Lỗi sau khi ghi công việc nhưng trước khi tiến cursor có thể dẫn đến đọc lại; deduplication giúp tránh tạo hiệu ứng lặp. Lỗi sau khi tiến cursor nhưng trước khi lưu công việc có thể làm mất thay đổi, nên thứ tự và ranh giới commit là trọng tâm của thiết kế.
+Failure after writing work items but before advancing the cursor can cause re-reading; deduplication helps avoid duplicate effects. Failure after advancing the cursor before saving work items can lose changes, making ordering and commit boundaries central to the design.
 
-### 6.4. Ví dụ token riêng của nhà cung cấp
+### 6.4. Vendor-specific token examples
 
-Microsoft Graph delta query dùng `@odata.nextLink` để tiếp tục đọc các trang và `@odata.deltaLink` khi hoàn tất vòng hiện tại. Trang rỗng vẫn có thể còn nextLink; các state token là opaque, không được tự giải nghĩa hoặc sửa. [Nguồn: Microsoft Graph — Delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview).
+Microsoft Graph delta query uses `@odata.nextLink` to continue reading pages and `@odata.deltaLink` when completing the current round. Empty pages can still carry a nextLink; state tokens are opaque and must not be parsed or modified. [Source: Microsoft Graph — Delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview).
 
-Đây là cơ chế của Microsoft Graph, không phải thuộc tính bắt buộc của mọi API directory. Khi dùng nó, connector phải tuân thủ hợp đồng URL, tham số và phạm vi của nguồn, đồng thời áp dụng đúng cơ chế lưu checkpoint đã chọn.
+This is Microsoft Graph's mechanism, not a mandatory property of every directory API. When using it, connectors must obey the source's URL, parameter, and scope contracts while applying the chosen checkpoint storage mechanism.
 
-Cookie hoặc delta state có thể không còn được nguồn chấp nhận. Quy trình phải biết khi nào cần refresh hoặc khởi tạo baseline lại; không xóa hàng loạt tài khoản đích chỉ vì trạng thái delta không dùng được.
+Cookies or delta states may expire or be rejected by the source. Procedures must know when to refresh or re-initialize the baseline; do not bulk-delete target accounts just because delta state is no longer usable.
 
-## 7. Áp dụng thay đổi bằng giao thức phù hợp
+## 7. Applying changes with appropriate protocols
 
-### 7.1. SCIM là giao diện quản lý resource
+### 7.1. SCIM is a resource management interface
 
-SCIM cho phép trao đổi và cập nhật User/Group theo schema và khả năng server hỗ trợ. Nó không tự định nghĩa toàn bộ thuật toán phát hiện thay đổi, nguồn có thẩm quyền hoặc quy trình thu hồi phiên của sản phẩm.
+SCIM allows exchanging and updating Users/Groups per server-supported schemas and capabilities. It does not automatically define the full change-detection algorithm, authoritative sources, or product session-revocation workflows.
 
-Một request minh họa để phản ánh trạng thái cần vô hiệu hóa:
+An illustrative request to reflect a status requiring deactivation:
 
 ```http
 PATCH /scim/v2/Users/target-user-733 HTTP/1.1
@@ -233,176 +233,176 @@ If-Match: W/"target-version-41"
 }
 ```
 
-Ví dụ giả định server hỗ trợ PATCH và conditional update; ETag được lấy từ resource đã đọc. Không gửi một giá trị phiên bản tự đoán.
+The example assumes the server supports PATCH and conditional updates; the ETag comes from the read resource. Do not send a guessed version value.
 
-Trong SCIM, `active` diễn tả trạng thái quản trị của User với ý nghĩa cụ thể do service provider xác định. Connector phải hiểu hành vi của ứng dụng đích; không mặc định một lần ghi false đã thu hồi mọi phiên hoặc credential. [Nguồn: RFC 7643 — User Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.1.1).
+In SCIM, `active` expresses the User's administrative status with specific semantics determined by the service provider. Connectors must understand target application behavior; do not assume a single write of false revokes all sessions or credentials. [Source: RFC 7643 — User Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.1.1).
 
-### 7.2. Cập nhật đúng phần mình quản lý
+### 7.2. Update only the parts you manage
 
-Nếu connector chỉ làm chủ department và display name, không ghi lại toàn bộ resource từ một bản cache cũ để đổi hai field ấy. Việc thay toàn bộ member list của một nhóm có thể làm mất các membership do nguồn khác quản lý.
+If a connector owns only department and display name, do not rewrite the entire resource from a stale cache just to change those two fields. Replacing an entire group member list can wipe out memberships managed by another source.
 
-Khi conditional update cho thấy resource đã thay đổi, đọc lại và tính chênh lệch theo quyền làm chủ hiện hành. Không bỏ điều kiện phiên bản rồi gửi lại payload cũ chỉ để request thành công.
+When a conditional update indicates the resource has changed, re-read and compute the diff per current ownership. Do not drop the version condition and resend the stale payload just to make the request succeed.
 
-### 7.3. LDAP synchronization tùy khả năng server
+### 7.3. LDAP synchronization depends on server capabilities
 
-RFC 4533 mô tả LDAP Content Synchronization với các chế độ `refreshOnly`, `refreshAndPersist` và cookie trạng thái. Đây là một RFC thuộc loại Experimental; không thể giả định mọi LDAP server triển khai cơ chế này. [Nguồn: RFC 4533](https://www.rfc-editor.org/rfc/rfc4533.html).
+RFC 4533 describes LDAP Content Synchronization with `refreshOnly` and `refreshAndPersist` modes and state cookies. This is an Experimental RFC; one cannot assume every LDAP server implements this mechanism. [Source: RFC 4533](https://www.rfc-editor.org/rfc/rfc4533.html).
 
-Với bất kỳ sản phẩm directory nào, cần xác minh khả năng đồng bộ được hỗ trợ, cách xử lý cookie, scope, quyền đọc và trường hợp phải refresh. Dữ liệu đọc được qua LDAP Search thông thường không tự có mọi bảo đảm của một change tracking protocol.
+For any directory product, verify supported sync capabilities, cookie handling, scope, read permissions, and refresh cases. Data read via ordinary LDAP Search does not inherently possess all guarantees of a change tracking protocol.
 
-## 8. Lỗi từng phần, retry và kết quả chưa biết
+## 8. Partial failures, retries, and unknown outcomes
 
-### 8.1. Phân loại lỗi trước khi quyết định thử lại
+### 8.1. Classify errors before deciding to retry
 
-| Loại tình huống | Cách xử lý cần thiết |
+| Situation type | Required handling |
 | --- | --- |
-| Dữ liệu không phù hợp schema hoặc mapping | Ghi rõ đối tượng lỗi, sửa dữ liệu hoặc cấu hình |
-| Connector thiếu quyền hoặc credential không hợp lệ | Xử lý kết nối và phạm vi, không coi nguồn là rỗng |
-| Bị giới hạn tốc độ hoặc lỗi tạm thời | Retry có giới hạn, backoff và tuân thủ chỉ dẫn của nguồn/đích |
-| Resource thay đổi so với version đã đọc | Đọc lại và lập kế hoạch theo trạng thái hiện hành |
-| Mapping không xác định được | Chuyển case correlation, tránh ghi nhầm đối tượng |
-| Request timeout sau khi đã gửi | Xác minh kết quả trước khi phát lại thao tác có thể tạo hiệu ứng mới |
+| Data violates schema or mapping | Log exact failing object, fix data or config |
+| Connector lacks permissions or invalid credentials | Fix connection and scope, do not treat source as empty |
+| Rate-limited or transient error | Bounded retry, backoff, and respect source/target guidance |
+| Resource changed relative to read version | Re-read and plan against current state |
+| Mapping cannot be resolved | Route to correlation case, avoid writing wrong object |
+| Request timed out after sending | Verify outcome before replaying an operation that may create new effects |
 
-Không retry vô hạn một lỗi schema cố định. Không bỏ một công việc thu hồi quyền khỏi báo cáo chỉ vì nó đã được đưa vào hàng đợi lỗi.
+Do not infinitely retry a fixed schema error. Do not omit a permission-revocation job from reports just because it was placed in an error queue.
 
-Retry nên có số lần, thời điểm kế tiếp, phân loại lỗi và trạng thái cuối được quản lý. Khi cần can thiệp, phải nhìn thấy đối tượng và đích nào chưa phản ánh trạng thái đúng.
+Retries should have managed attempt counts, next-attempt times, error classification, and terminal states. When intervention is needed, operators must see which objects and targets have not yet reflected the right state.
 
-### 8.2. Timeout không chứng minh thao tác chưa xảy ra
+### 8.2. Timeout does not prove an operation did not happen
 
-Connector gửi lệnh tạo User, đích tạo thành công nhưng phản hồi bị mất. Gửi lại một POST tạo mới có thể sinh tài khoản thứ hai nếu đích không có cơ chế chống trùng phù hợp.
+A connector sends a create User command; the target creates it successfully yet the response is lost. Resending a create POST can spawn a second account if the target lacks suitable deduplication.
 
-Có thể dùng cơ chế idempotency được nhà cung cấp hỗ trợ hoặc khôi phục kết quả bằng correlation đã được xác minh. Nếu tìm lại bằng external ID, phải kiểm tra tenant, miền provisioning, quyền quản lý và tính duy nhất theo hợp đồng. Không tự nhận quản lý tài khoản bất kỳ có cùng email.
+Provider-supported idempotency mechanisms or outcome recovery via verified correlation can be used. If looking up again by external ID, check tenant, provisioning domain, management authority, and uniqueness per contract. Do not claim management over an arbitrary account sharing the same email.
 
-Với thao tác cập nhật, đọc lại đích có thể cho biết trạng thái mong muốn đã đạt hay chưa. Nhưng nếu request được đích xử lý bất đồng bộ, một lần GET ngay sau timeout chưa chắc phản ánh kết quả cuối; cần dùng hợp đồng theo dõi operation của đích.
+For update operations, re-reading the target can tell whether the desired state was reached. Yet if the target processes requests asynchronously, a single GET right after timeout may not reflect the final outcome; use the target's operation-tracking contract.
 
-### 8.3. Idempotency là hiệu ứng ổn định, không chỉ cùng payload
+### 8.3. Idempotency is stable effect, not just identical payload
 
-Một thao tác đặt `active=false` có thể hướng tới cùng trạng thái khi được thực hiện nhiều lần. Một thao tác “thêm một lý do cấp quyền mới” có thể tạo nhiều bản ghi nếu không có khóa chống trùng.
+An operation setting `active=false` can aim toward the same state when executed multiple times. An operation "add a new permission grant reason" can create multiple records without a deduplication key.
 
-Thay thế toàn bộ một danh sách có vẻ lặp ổn định nhưng vẫn sai nếu ghi đè membership không thuộc connector. Vì vậy idempotency cần đồng thời xét đối tượng, phạm vi làm chủ, trạng thái hiện hành và tác dụng phụ.
+Replacing an entire list looks repeatedly stable, yet is wrong if it overwrites memberships not owned by the connector. Therefore, idempotency must simultaneously account for object, ownership scope, current state, and side effects.
 
-Hệ thống phải biết một lần retry là cùng công việc hay một yêu cầu mới dựa trên intent đã thay đổi. Không dùng mã công việc mới cho mọi lần retry rồi làm mất khả năng nhận diện giao lại.
+The system must distinguish whether a retry is the same job or a new request based on changed intent. Do not mint a new job ID for every retry and lose the ability to detect redelivery.
 
-### 8.4. Một đối tượng lỗi không được làm mất các thay đổi sau
+### 8.4. One failing object must not drop subsequent changes
 
-Có thể cô lập đối tượng lỗi để những đối tượng độc lập tiếp tục được xử lý. Tuy nhiên, những thay đổi của cùng đối tượng hoặc có phụ thuộc phải giữ đúng hợp đồng thứ tự.
+Failing objects can be isolated so independent objects continue processing. However, changes to the same object or with dependencies must preserve the exact ordering contract.
 
-Nếu một group chưa tồn tại, công việc thêm thành viên phải chờ hoặc được lập kế hoạch lại. Nếu một tài khoản đang cần vô hiệu hóa, không được coi lỗi cập nhật tên hiển thị là lý do bỏ quên việc thu hồi.
+If a group does not exist yet, the add-member job must wait or be replanned. If an account needs disabling, a display-name update failure must not become an excuse to drop revocation.
 
-Một hàng đợi lỗi là nơi lưu công việc chưa xử lý được, không phải bằng chứng hoàn tất đồng bộ. Cần có người chịu trách nhiệm, cảnh báo và cơ chế xử lý lại có kiểm soát.
+An error queue is a place to hold unprocessed work, not proof of sync completion. Owners, alerts, and controlled reprocessing mechanisms are required.
 
-## 9. Thứ tự thay đổi, xung đột và đồng bộ hai chiều
+## 9. Change ordering, conflicts, and bidirectional sync
 
-### 9.1. Phân biệt version nguồn, version đích và revision của intent
+### 9.1. Distinguishing source version, target version, and intent revision
 
-Một thiết kế có thể có ba loại giá trị:
-
-```text
-+ Source version: định danh phiên bản theo hợp đồng nguồn
-+ Target version/ETag: dùng cho kiểm tra cập nhật resource đích
-+ Desired revision: phiên bản intent hiện hành do bộ điều phối quản lý
-```
-
-Ba loại không tự so sánh được với nhau. ETag không phải revision nguồn, còn một cookie của stream không nhất thiết là version có thể xếp hạng của từng User.
-
-Nếu nguồn bảo đảm thứ tự trong một phạm vi cụ thể, connector có thể dùng bảo đảm đó để xây dựng trạng thái hiện hành. Với nguồn chỉ gửi thông báo thay đổi, cần đọc lại trạng thái theo hợp đồng thay vì lấy thời điểm nhận làm thứ tự nghiệp vụ.
-
-### 9.2. Lệnh cũ không được mở lại quyền đã thu hồi
-
-Giả sử công việc cũ muốn đặt active, còn trạng thái mong muốn mới đã chuyển sang inactive. Worker cần kiểm tra intent hiện hành trước khi gửi và quản lý cạnh tranh theo đối tượng.
-
-Một hàng đợi tuần tự hoặc khóa theo đối tượng giúp giảm xung đột, nhưng khóa cục bộ không tự ngăn một request đã gửi bị đích xử lý muộn. Khi outcome chưa rõ, cần giải quyết operation đang dở theo khả năng đích rồi tiếp tục hội tụ về trạng thái mới.
-
-Nếu hệ thống cần bảo đảm mạnh rằng lệnh cũ không thể ghi sau lệnh mới, cần cơ chế được đích thực thi, hoặc một ranh giới kiểm soát truy cập khác đáp ứng yêu cầu đó. Không tuyên bố có bảo đảm chỉ vì worker có một cột lock hoặc lease trong database nội bộ.
-
-### 9.3. Xung đột thuộc tính phải theo thẩm quyền
-
-Nếu directory nói active nhưng ứng dụng đang giữ security hold được quy trình bảo mật cho phép, connector không tự gỡ hold để hai phía giống nhau. Có thể cần mô hình hai điều kiện độc lập:
+A design may have three types of values:
 
 ```text
-Được phép sử dụng theo vòng đời nguồn
-+ Không có hạn chế cục bộ áp dụng
-+ Các điều kiện xác thực và phân quyền khác
++ Source version: version identifier per source contract
++ Target version/ETag: used to check target resource updates
++ Desired revision: current intent version managed by orchestrator
 ```
 
-Tương tự, thông tin người dùng tự sửa ở ứng dụng không tự được ghi ngược vào department nguồn có thẩm quyền. Đồng bộ là thực thi hợp đồng, không phải ép mọi field ở mọi nơi có cùng một giá trị bằng bất kỳ cách nào.
+These three are not directly comparable to one another. An ETag is not a source revision, and a stream cookie is not necessarily a per-User orderable version.
 
-### 9.4. Tránh vòng lặp echo
+If the source guarantees ordering within a specific scope, the connector can use that guarantee to build current state. For sources sending only change notifications, re-read state per contract rather than using arrival time as business order.
 
-Khi hai connector cùng quan sát thay đổi do nhau tạo, chúng có thể phát lặp hoặc liên tục đảo giá trị. Cần theo dõi provenance, field ownership, phiên bản và trạng thái đã áp dụng.
+### 9.2. Old commands must not reopen revoked permissions
 
-Một source tag có ích khi được hệ thống kiểm soát. Không tin tag tùy ý do caller gửi để cho phép bỏ qua kiểm tra quyền hoặc nhận diện thay đổi là an toàn.
+Suppose an old job wants to set active, while the new desired state has moved to inactive. Workers must check current intent before sending and manage concurrency per object.
 
-Trước khi triển khai hai chiều, phải xác định field nào truyền chiều nào, nguồn nào thắng trong tình huống cụ thể và ngoại lệ nào phải chuyển cho chủ sở hữu dữ liệu xử lý.
+A sequential queue or per-object lock helps reduce conflicts, yet local locks do not stop an already-sent request from being processed late by the target. When outcome is unclear, resolve the in-flight operation per target capabilities before converging to the new state.
 
-## 10. Vòng đời tài khoản và membership
+If the system needs a strong guarantee that old commands cannot write after new commands, a target-enforced mechanism or another access control boundary meeting that requirement is needed. Do not claim such a guarantee solely because workers hold a lock or lease column in an internal database.
 
-### 10.1. Joiner — chuẩn bị và kích hoạt đúng thời điểm
+### 9.3. Attribute conflicts must follow authority
 
-Một tài khoản mới có thể được tạo sớm để chuẩn bị, nhưng không nên có quyền sử dụng nghiệp vụ trước thời điểm hoặc điều kiện đã được phê duyệt. Mapping, credential setup và trạng thái provisioning cũng có thể có vòng đời riêng.
+If the directory says active while the application holds a security hold authorized by security workflow, the connector must not remove the hold automatically just to make both sides match. A two-condition independent model may be needed:
 
-Một event đã nhận hôm nay nhưng có hiệu lực tuần sau cần được lưu như thay đổi theo lịch. Không mở tài khoản sớm chỉ vì connector có thể gửi nó ngay.
+```text
+Permitted to use per source lifecycle
++ No active local restriction
++ Other authentication and authorization conditions
+```
 
-Nếu kế hoạch onboarding bị hủy, lịch cũ không được tiếp tục kích hoạt tài khoản khi tới hạn. Bộ điều phối phải kiểm tra intent và trạng thái hiện hành trước hành động.
+Similarly, user self-edited info in the application must not write back to the authoritative department source automatically. Syncing is enforcing a contract, not forcing every field everywhere to match by any means.
 
-### 10.2. Mover — cấp mới và thu hồi cũ
+### 9.4. Avoiding echo loops
 
-Khi chuyển phòng, connector có thể cần cập nhật department và membership suy ra. Nếu chỉ thêm nhóm mới mà không kết thúc lý do cấp nhóm cũ, quyền sẽ tích lũy theo thời gian.
+When two connectors observe changes created by each other, they can emit loops or continuously flip values. Track provenance, field ownership, versions, and applied state.
 
-Membership nên có provenance, chẳng hạn rule ID, assignment nguồn và khoảng hiệu lực. Nếu cùng quyền còn được cấp bởi một ngoại lệ hợp lệ, cần tính quyền hiệu lực từ các lý do còn lại theo mô hình đã chọn.
+A source tag is helpful when system-controlled. Do not trust an arbitrary tag sent by a caller to bypass permission checks or recognize a change as safe.
 
-Không gỡ mọi membership của người dùng rồi thêm lại những gì connector nhìn thấy nếu nó không làm chủ toàn bộ tập đó. Các quyền thủ công hoặc từ nguồn khác phải được xử lý theo hợp đồng riêng.
+Before deploying bidirectional sync, define which fields travel in which direction, which source wins in specific scenarios, and which exceptions escalate to data owners.
 
-### 10.3. Leaver — kết thúc khả năng truy cập
+## 10. Account and membership lifecycle
 
-Nguồn xác nhận nghỉ việc có thể dẫn đến vô hiệu hóa tài khoản, kết thúc các quan hệ được quản lý và kích hoạt quy trình xử lý phiên, token hoặc credential liên quan. Những hành động cụ thể tùy loại hệ thống đích.
+### 10.1. Joiner — preparing and activating at the right time
 
-Không coi xóa đối tượng nguồn, đặt inactive và xóa vật lý dữ liệu đích là một thao tác có ý nghĩa giống nhau. Việc giữ hồ sơ để audit không có nghĩa tiếp tục cho phép truy cập.
+A new account may be created early in preparation, yet should not gain business usage rights prior to approved time or conditions. Mappings, credential setup, and provisioning state may also have separate lifecycles.
 
-Nếu một đích tạm không truy cập được, báo rõ rằng tài khoản tại đích đó chưa được xác minh đã vô hiệu hóa. Các ranh giới khác như khả năng phát hành phiên mới và quyền truy cập ở ứng dụng phải được xử lý theo quy trình thu hồi đã thiết kế.
+An event received today that takes effect next week must be stored as a scheduled change. Do not open the account early just because the connector can send it immediately.
 
-### 10.4. Group cũng có định danh và phụ thuộc
+If onboarding is canceled, the old schedule must not proceed to activate the account when due. The orchestrator must check current intent and state before acting.
 
-Đổi tên nhóm không nhất thiết tạo một nhóm mới. Nhóm cùng tên ở hai tenant không tự tương đương; một nhóm quản trị ở nguồn cũng không tự được ánh xạ thành quyền quản trị đích.
+### 10.2. Mover — granting new and revoking old
 
-Nếu có nested group, cần xác định đích hỗ trợ quan hệ lồng hay connector phải chuyển thành membership hiệu lực. Việc tính quan hệ cần xử lý phụ thuộc và chu trình theo mô hình của hệ thống, tránh mở rộng tập thành viên ngoài ý định.
+When transferring departments, the connector may need to update department and derived memberships. Adding new groups without ending old group grant reasons accumulates permissions over time.
 
-Nhóm bị xóa hoặc ra khỏi scope cần được xử lý đối với những quan hệ mà connector làm chủ. Không tự xóa mọi group cùng tên được tìm thấy ở đích.
+Memberships should carry provenance, such as rule ID, source assignment, and validity window. If the same permission is also granted by a valid exception, compute effective permissions from remaining reasons under the chosen model.
 
-## 11. Bảo vệ connector và phạm vi dữ liệu
+Do not remove all of a user's memberships and re-add only what the connector sees unless it owns that entire set. Manual grants or permissions from other sources must follow separate contracts.
 
-### 11.1. Quyền đọc nguồn và ghi đích phải vừa đủ
+### 10.3. Leaver — ending access capability
 
-Credential connector có thể đọc thông tin tổ chức rộng và thay đổi khả năng truy cập của nhiều người. Cần giới hạn tenant, loại resource, thuộc tính và hành động theo trách nhiệm.
+Source-confirmed departure can trigger account disabling, terminating managed relationships, and initiating processing of related sessions, tokens, or credentials. Concrete actions depend on the target system type.
 
-Tách quyền cấu hình connector khỏi quyền vận hành công việc thông thường khi phù hợp. Một thay đổi filter hoặc rule ánh xạ có thể tác động đến hàng nghìn tài khoản mà không trực tiếp sửa từng tài khoản.
+Do not treat deleting a source object, setting inactive, and physically deleting target data as operations with identical meaning. Retaining records for audit does not mean continuing to allow access.
 
-Secret được quản lý, luân chuyển và truyền theo cơ chế bảo vệ của hệ thống. Không đặt raw token, mật khẩu connector hoặc URL continuation chứa trạng thái nhạy cảm vào log công khai.
+If a target is temporarily unreachable, clearly report that the account at that target is not yet verified disabled. Other boundaries like issuing new sessions and application access must be handled per designed revocation procedures.
 
-### 11.2. Chỉ trao đổi dữ liệu cần thiết
+### 10.4. Groups also have identities and dependencies
 
-Một ứng dụng tài liệu thường không cần mọi thuộc tính nhân sự. Projection hoặc attribute allowlist giúp giảm dữ liệu được sao chép và giảm nguy cơ một field không được quản lý vô tình tham gia policy.
+Renaming a group does not necessarily create a new group. Groups with the same name in two tenants are not automatically equivalent; an admin group at a source is also not automatically mapped to target admin privileges.
 
-Không đưa password plaintext hoặc verifier vào feed thuộc tính thông thường chỉ để các kho giống nhau. Nếu tổ chức có cơ chế đồng bộ hoặc di chuyển credential riêng, nó cần một thiết kế và phạm vi bảo vệ riêng, không được suy ra từ quyền đồng bộ hồ sơ.
+If nested groups exist, determine whether the target supports nesting or the connector must flatten to effective membership. Relationship computation must handle dependencies and cycles per system model, avoiding unintended member-set expansion.
 
-Dữ liệu source cũng phải được kiểm tra schema, kích thước, kiểu và mapping. Nguồn đã xác thực không có nghĩa mọi giá trị đều phù hợp với policy của đích.
+Deleted or out-of-scope groups must be handled for relationships the connector owns. Do not automatically delete every group with the same name found at the target.
 
-### 11.3. Continuation và callback không phải URL tùy ý
+## 11. Protecting connectors and data scope
 
-Khi giao thức trả continuation URL, connector cần xử lý theo endpoint và hợp đồng đã tin cậy, không nhận một URL bất kỳ từ client rồi dùng credential provisioning gọi đến đó.
+### 11.1. Source read and target write permissions must be scoped appropriately
 
-Tương tự, payload webhook cần được xác minh theo cơ chế nguồn và được gắn đúng tenant/subscription. Một thông báo không đủ căn cứ không được tự tạo hoặc thu hồi tài khoản.
+Connector credentials can read broad organizational info and change access for many people. Limit tenants, resource types, attributes, and actions per responsibility.
 
-### 11.4. Thay đổi số lượng lớn cần được phát hiện
+Separate connector configuration permissions from routine job execution permissions when appropriate. Changing a filter or mapping rule can impact thousands of accounts without directly editing individual accounts.
 
-Nguồn đột ngột trả ít hơn phần lớn dữ liệu có thể là lỗi scope hoặc quyền. Hệ thống nên có kiểm tra bất thường trước các hành động thu hồi hàng loạt suy ra từ một lần quét.
+Secrets are managed, rotated, and transmitted via system protection mechanisms. Do not put raw tokens, connector passwords, or continuation URLs containing sensitive state into public logs.
 
-Đây không phải lý do bỏ qua mọi event nghỉ việc hợp lệ trong lúc một full scan lỗi. Cần tách tín hiệu vòng đời có thẩm quyền khỏi suy luận hàng loạt dựa trên sự vắng mặt không đủ bằng chứng.
+### 11.2. Exchange only necessary data
 
-## 12. Mô hình công việc và thuật toán điều phối
+A document application usually does not need all HR attributes. Projections or attribute allowlists reduce copied data and reduce the risk of unmanaged fields accidentally participating in policies.
 
-### 12.1. Lưu trạng thái để có thể phục hồi
+Do not put plaintext passwords or verifiers into ordinary attribute feeds just to make stores look alike. If an organization has a dedicated credential sync or migration mechanism, it needs a separate design and protection scope, never inferred from profile sync permissions.
 
-Một work item nội bộ có thể là:
+Source data must also be validated for schema, size, types, and mappings. An authenticated source does not mean every value complies with target policy.
+
+### 11.3. Continuations and callbacks are not arbitrary URLs
+
+When protocols return continuation URLs, connectors must follow trusted endpoints and contracts, rather than taking an arbitrary URL from a client and calling it with provisioning credentials.
+
+Similarly, webhook payloads must be verified per source mechanisms and bound to the right tenant/subscription. An unsubstantiated notification must not automatically create or revoke accounts.
+
+### 11.4. Large volume changes must be detected
+
+A source suddenly returning much less data may indicate a scope or permission error. Systems should have anomaly checks before bulk revocation actions inferred from one scan.
+
+This is not a reason to skip valid offboarding events while a full scan fails. Separate authoritative lifecycle signals from bulk inferences drawn from insufficient absence evidence.
+
+## 12. Work item model and orchestration algorithm
+
+### 12.1. Persist state for recoverability
+
+An internal work item may be:
 
 ```json
 {
@@ -421,105 +421,103 @@ Một work item nội bộ có thể là:
 }
 ```
 
-Các field là schema minh họa. Work item cần đủ dữ liệu hoặc tham chiếu bền vững để xử lý lại; một ID trỏ tới dữ liệu đã bị xóa khỏi cache không đáp ứng yêu cầu này.
+Fields are illustrative schema. Work items need enough data or durable references to reprocess; an ID pointing to data evicted from cache does not meet this requirement.
 
-Một chuỗi trạng thái có thể gồm đã capture, đã mapping, chờ áp dụng, đã gửi, chưa rõ outcome, đã áp dụng, đã xác minh hoặc cần can thiệp. Chỉ các trạng thái có ý nghĩa kết thúc theo hợp đồng mới được tính là hoàn tất.
+A state sequence may include captured, mapped, awaiting apply, sent, unknown outcome, applied, verified, or intervention needed. Only states with terminal meaning per contract count as complete.
 
-### 12.2. Worker áp dụng một đối tượng
+### 12.2. Worker applying a single object
 
 ```text
-+ Nhận công việc với quyền xử lý theo cơ chế điều phối
-+ Tải mapping và intent hiện hành của đúng tenant/đối tượng
-+ Nếu công việc không còn phản ánh intent hiện hành:
-+     hợp nhất hoặc lập lại kế hoạch theo hợp đồng snapshot/delta
-+ Đọc trạng thái và version cần thiết ở đích
-+ Tính thay đổi chỉ trong các field/quan hệ được quản lý
-+ Kiểm tra lại điều kiện gửi và xử lý operation đang dở nếu có
-+ Gửi thao tác theo khả năng của đích
-+ Nếu kết quả không rõ:
-+     lưu trạng thái chưa biết và tiến hành xác minh
-+ Nếu đã có kết quả xác định:
-+     đọc lại hoặc lấy bằng chứng cuối theo hợp đồng đích
-+ Ghi kết quả, bằng chứng và phần việc còn thiếu
++ Claim work item with processing authority per orchestration mechanism
++ Load mapping and current intent for exact tenant/object
++ If work item no longer reflects current intent:
++     coalesce or replan per snapshot/delta contract
++ Read required target state and version
++ Compute changes only within managed fields/relationships
++ Re-check send conditions and resolve any in-flight operation if present
++ Send operation per target capabilities
++ If outcome unknown:
++     save unknown status and proceed to verification
++ If outcome determined:
++     re-read or gather final evidence per target contract
++ Record outcome, evidence, and remaining gaps
 ```
 
-Các dòng bắt đầu bằng dấu cộng chỉ biểu diễn những bước của pseudocode. Trong triển khai, trạng thái, khóa và mọi chuyển tiếp phải có bảo đảm phù hợp thay vì dựa vào việc worker chạy liên tục không lỗi.
+Lines starting with plus signs represent pseudocode steps only. In implementation, states, locks, and all transitions must carry proper guarantees rather than assuming workers run continuously without crashing.
 
-Đánh dấu một công việc bị thay thế chỉ an toàn khi trạng thái mới thật sự bao phủ tác động cần thiết. Không vứt bỏ một delta thu hồi chỉ vì đã có một delta đổi tên với revision lớn hơn.
+Marking a work item superseded is safe only when the new state truly covers the required effect. Do not discard a revocation delta simply because a rename delta arrived with a higher revision.
 
-### 12.3. Replay sau sự cố
+### 12.3. Replay after incidents
 
-Khi chạy lại, hệ thống phải biết công việc nào đã gửi, công việc nào có outcome chưa rõ và công việc nào đã được đích xác minh. Replay từ một cursor cũ có thể được chấp nhận nếu correlation, deduplication và xử lý thứ tự đúng.
+When restarting, the system must know which jobs were sent, which have unknown outcomes, and which were verified by the target. Replaying from an old cursor can be acceptable if correlation, deduplication, and ordering logic are correct.
 
-Nếu mất mapping hoặc trạng thái đồng bộ, cần một quy trình phục hồi baseline và đối soát. Không giải quyết bằng cách xóa sạch tài khoản đích rồi tạo lại: cách đó có thể phá lịch sử, quyền, ownership tài nguyên và liên kết người dùng.
+If mappings or sync states are lost, a baseline recovery and reconciliation workflow is needed. Do not solve it by wiping all target accounts and recreating them: that can break history, permissions, resource ownership, and user links.
 
-Phục hồi từ backup cũng có thể đưa intent cũ hoặc công việc kích hoạt cũ trở lại hàng đợi. Cần đối chiếu trạng thái nguồn và quyết định vòng đời hiện hành trước khi cho các thao tác đó tiếp tục.
+Restoring from backup can also re-enqueue old intents or old activation jobs. Reconcile source state and current lifecycle decisions before letting those operations proceed.
 
-## 13. Đo lường và kiểm chứng đồng bộ
+## 13. Measuring and verifying synchronization
 
-### 13.1. Theo dõi độ trễ ở nhiều điểm
+### 13.1. Tracking latency at multiple points
 
-Các chỉ số có thể gồm:
+Metrics may include:
 
-- Độ trễ từ thay đổi hiệu lực ở nguồn đến khi connector nhận được.
-- Độ trễ từ capture bền vững đến khi công việc bắt đầu áp dụng.
-- Độ trễ từ thay đổi nguồn đến khi trạng thái cần thiết ở đích được xác minh.
-- Số công việc chờ, lỗi, chưa rõ outcome và cần can thiệp.
-- Số mapping xung đột, đối tượng lệch và membership chưa thu hồi.
-- Tuổi của checkpoint và lần đối soát đầy đủ gần nhất.
+- Latency from effective source change to connector reception.
+- Latency from durable capture to start of job application.
+- Latency from source change to verified required state at target.
+- Count of pending, failed, unknown-outcome, and intervention-needed jobs.
+- Count of conflicting mappings, drifted objects, and unrevoked memberships.
+- Age of checkpoints and most recent complete reconciliation.
 
-Mốc thời gian cần cùng ngữ nghĩa và có chất lượng đồng hồ phù hợp để tính độ trễ. `lastAttemptAt` mới không chứng minh đích vừa được đồng bộ thành công.
+Timestamps need consistent semantics and adequate clock quality to compute latency. A fresh `lastAttemptAt` does not prove the target was just synced successfully.
 
-Đặc biệt cần nhìn độ trễ thu hồi và cấp quyền riêng. Một hệ thống tạo tài khoản nhanh nhưng để lại quyền cũ nhiều giờ vẫn có vấn đề về vòng đời truy cập.
+In particular, inspect revocation latency and provisioning latency separately. A system that creates accounts quickly yet leaves old permissions active for hours still has an access lifecycle problem.
 
-### 13.2. Bằng chứng ở mức đối tượng
+### 13.2. Object-level evidence
 
-Một log có ích ghi tenant, nguồn, ID nguồn/đích, loại thay đổi, phiên bản cấu hình, trạng thái xử lý, mã lỗi và bằng chứng xác minh cần thiết. Không cần ghi toàn bộ hồ sơ, secret hoặc token nguồn.
+Useful logs record tenant, source, source/target IDs, change type, config version, processing status, error codes, and required verification evidence. Full profiles, secrets, or source tokens do not need to be logged.
 
-Audit cần giải thích được vì sao một tài khoản bị đổi trạng thái hoặc một membership bị gỡ. Câu “đã chạy sync lúc 10 giờ” không đủ trả lời tài khoản cụ thể đã được xử lý ra sao.
+Audits must explain why an account changed state or a membership was removed. Saying "ran sync at 10:00" is insufficient to answer how a specific account was handled.
 
-### 13.3. Ma trận tự thực hành
+### 13.3. Self-practice matrix
 
-| Tình huống | Kỳ vọng | Điều cần kiểm chứng |
+| Scenario | Expectation | What to verify |
 | --- | --- | --- |
-| Một đối tượng đổi username nhưng giữ ID nguồn | Giữ liên kết subject và tài khoản đích | Không tạo danh tính mới vì đổi tên |
-| Hai tenant có cùng email | Không tự gộp | Scope và correlation |
-| Trang giữa của baseline bị timeout | Không kết luận các đối tượng chưa đọc đã bị xóa | Tính đầy đủ của scan |
-| Trang rỗng nhưng có continuation | Tiếp tục theo giao thức | Không suy trang rỗng là kết thúc |
-| Quyền đọc connector bị giảm | Phát hiện thay đổi hoặc thiếu bằng chứng | Không thu hồi hàng loạt theo dữ liệu thiếu |
-| Cookie/delta state không còn hợp lệ | Refresh theo hợp đồng nguồn | Khôi phục mà không phá tài khoản đích |
-| Crash sau capture trước apply | Work item vẫn có thể được xử lý lại | Độ bền của hàng đợi công việc |
-| Crash quanh bước lưu cursor | Không mất thay đổi đã đọc | Ranh giới commit và deduplication |
-| Timeout sau request tạo User | Xác minh outcome trước khi tạo lại | Tránh tài khoản trùng |
-| Request cũ muốn active sau intent suspend | Không được xem lệnh cũ là trạng thái mong muốn mới | Thứ tự và kiểm soát operation đang dở |
-| Cập nhật đích bị xung đột version | Đọc lại và replan | Không ghi đè bản cũ |
-| Mover chỉ thêm nhóm mới | Bị phát hiện còn quyền cũ | Vòng đời lý do cấp membership |
-| Membership còn lý do cấp độc lập hợp lệ | Được xử lý theo hợp đồng hợp nhất quyền | Không xóa ngoài quyền làm chủ |
-| API đích nhận inactive nhưng phiên vẫn dùng được | Chưa tuyên bố thu hồi toàn bộ khả năng truy cập | Tách trạng thái tài khoản và phiên |
-| Một work item nằm trong hàng đợi lỗi | Báo còn việc chưa hoàn tất | Không coi lỗi đã được chuyển đi là thành công |
+| An object changes username while keeping source ID | Keeps subject and target account link | Does not create a new identity on rename |
+| Two tenants have the same email | Not auto-merged | Scope and correlation |
+| Middle page of baseline times out | Does not conclude unread objects were deleted | Scan completeness |
+| Empty page with continuation | Continues per protocol | Does not infer empty page means end |
+| Connector read permissions reduced | Detects change or missing evidence | Does not bulk-revoke on incomplete data |
+| Cookie/delta state invalid | Refreshes per source contract | Recovers without destroying target accounts |
+| Crash after capture before apply | Work item remains reprocessable | Work queue durability |
+| Crash around cursor save | Does not lose read changes | Commit boundaries and deduplication |
+| Timeout after create User request | Verifies outcome before recreating | Avoiding duplicate accounts |
+| Stale request wants active after suspend intent | Old command not treated as new desired state | Ordering and in-flight operation control |
+| Target update hits version conflict | Re-reads and replans | Does not overwrite stale version |
+| Mover only adds new group | Old permissions detected remaining | Lifecycle of membership grant reasons |
+| Membership retains independent valid grant reason | Handled per permission-merging contract | Does not delete outside ownership |
+| Target API accepts inactive yet session still works | Does not claim all access capability revoked | Separating account status and sessions |
+| A work item sits in error queue | Reports work incomplete | Does not treat errored-out job as success |
 
-Các hàng trên là kỳ vọng thực hành, không phải báo cáo rằng connector hoặc hạ tầng cụ thể đã được chạy và kiểm thử trong bài này.
+The rows above are practice expectations, not a report that a specific connector or infrastructure was run and tested in this lesson.
 
-## 14. Tình huống hoàn chỉnh: chuyển phòng rồi nghỉ việc
+## 14. Complete scenario: department transfer then offboarding
 
-An được quản lý từ nguồn tổ chức A, có mapping ổn định đến một tài khoản ở ứng dụng tài liệu. Connector làm chủ trạng thái vòng đời và các membership tài liệu được suy ra theo phòng ban.
+An is managed from organizational source A, with a stable mapping to an account in the document application. The connector owns lifecycle status and document memberships derived from department.
 
-Lúc chuyển từ Finance sang Risk, capture lưu thay đổi cùng công việc bền vững. Bộ điều phối tính lại quan hệ hiện hành, kết thúc lý do cấp nhóm Finance từ assignment cũ và tạo lý do cấp nhóm Risk theo policy. Một ngoại lệ bàn giao, nếu đã được duyệt, được giữ riêng với thời hạn của nó.
+When transferring from Finance to Risk, capture persists the change alongside durable work items. The orchestrator recalculates current relationships, terminates the Finance group grant reason from the old assignment, and creates the Risk group grant reason per policy. A handover exception, if approved, is tracked separately with its expiration.
 
-Một bản tin Finance cũ đến muộn không được dùng để lập lại intent Finance. Hệ thống kiểm tra hợp đồng version hoặc tải lại trạng thái có thẩm quyền trước khi áp dụng.
+A stale Finance message arriving late must not be used to reinstate Finance intent. The system checks version contracts or reloads authoritative state before applying.
 
-Sau đó nguồn xác nhận An nghỉ việc. Công việc vô hiệu hóa được capture nhưng đích tạm không hoạt động. Source checkpoint có thể đã tiến nếu toàn bộ công việc liên quan đã được lưu bền vững; trạng thái đích vẫn phải báo chờ, không được hiển thị đã hoàn tất thu hồi.
+Later, the source confirms An's departure. The disable job is captured, yet the target is temporarily down. The source checkpoint can advance if all related work items were durably saved; target status must still report pending, never displaying revocation complete.
 
-Khi đích phục hồi, connector xử lý operation theo trạng thái hiện hành, xác minh tài khoản đích đã inactive và kết thúc các quan hệ được quản lý. Quy trình thu hồi phiên hoặc token được thực hiện theo khả năng và chính sách của hệ thống liên quan, với bằng chứng riêng nếu cần.
+When the target recovers, the connector processes operations per current intent, verifies the target account is inactive, and ends managed relationships. Session or token revocation workflows execute per capabilities and policies of related systems, with separate evidence if needed.
 
-Nếu full scan đồng thời bị lỗi đọc một trang, lỗi đó không được biến thành lệnh vô hiệu hóa những người khác chưa được đọc. Cũng không được dùng lỗi scan làm lý do bỏ qua tín hiệu nghỉ việc hợp lệ của An.
+If a concurrent full scan fails to read a page, that error must not become a command to disable other unread people. Nor should a scan error become a reason to ignore An's valid departure signal.
 
-Tình huống cho thấy đồng bộ có hai trách nhiệm song song: không làm mất thay đổi cần áp dụng và không suy diễn một thay đổi nguy hiểm từ dữ liệu chưa đủ căn cứ. Trạng thái hoàn tất phải dựa trên hợp đồng cùng bằng chứng ở những đích liên quan.
+The scenario illustrates that synchronization has two parallel duties: not losing changes that must be applied, and not inferring dangerous changes from unsubstantiated data. Completion status must rest on contracts and evidence at relevant targets.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Directory synchronization duy trì trạng thái được quản lý giữa các hệ thống theo phạm vi và thẩm quyền đã định. Nó cần định danh ổn định, mapping bền vững và cách xử lý thay đổi có ý nghĩa vòng đời.
+Directory synchronization maintains managed state across systems per defined scope and authority. It requires stable identifiers, durable mappings, and handling of lifecycle-significant changes.
 
-Full scan, delta và đối soát có vai trò khác nhau. Checkpoint nguồn, công việc đã capture và trạng thái đã xác minh ở đích phải được phân biệt; tiến một cursor không tự chứng minh quyền đã được cấp hoặc thu hồi đúng.
-
-Retry, version, thứ tự và kiểm chứng outcome là một phần của thiết kế. Mọi quyết định tạo, cập nhật, vô hiệu hóa hoặc gỡ membership cần đúng đối tượng, đúng phạm vi làm chủ và đủ bằng chứng để giải thích khi có sự cố.
+Full scans, deltas, and reconciliation serve different roles. Source checkpoints, captured work items, and verified target state must be kept distinct; advancing a cursor does not by itself prove permissions were properly granted or revoked.

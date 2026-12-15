@@ -1,424 +1,424 @@
-# Recovery order: thứ tự khôi phục hệ thống PAM
+# Recovery order: restoration sequence for PAM systems
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một bản sao lưu có thể chứa đủ dữ liệu nhưng vẫn không đưa hệ thống Privileged Access Management (PAM) trở lại trạng thái sử dụng được. Kho mật khẩu khởi động thành công chưa chứng minh rằng khóa giải mã còn đúng, danh tính người dùng còn đáng tin, quyền truy cập còn hiệu lực hoặc credential trong kho khớp với credential trên hệ thống đích.
+A backup may contain complete data yet still fail to return a Privileged Access Management (PAM) system to a usable state. A password vault starting cleanly does not prove decryption keys are right, user identities remain trustworthy, access rights remain active, or credentials in the vault match credentials on target systems.
 
-**Recovery order** là thứ tự khôi phục các thành phần và mở lại từng năng lực theo quan hệ phụ thuộc, mức ưu tiên nghiệp vụ và điều kiện an toàn. Trong PAM, kết quả cần đạt không chỉ là “dịch vụ đã chạy”, mà là:
+**Recovery order** is the sequence for restoring components and re-enabling capabilities based on dependencies, business priority, and safety conditions. In PAM, the target outcome is not merely "services are running", but that:
 
-- Người đúng được cấp đúng quyền, trong đúng khoảng thời gian.
-- Credential được sử dụng là credential hiện hành và không bị lộ trong quá trình khôi phục.
-- Phiên đặc quyền có thể được kiểm soát, dừng và truy vết.
-- Các thành phần cũ không còn quyền ghi hoặc phát hành quyền song song.
-- Mỗi năng lực được mở lại đều có bằng chứng kiểm chứng và người chịu trách nhiệm.
+- The right people receive the right privileges for the right duration.
+- Credentials used are current and remain unexposed during recovery.
+- Privileged sessions can be controlled, terminated, and traced.
+- Old components can no longer write or issue permissions in parallel.
+- Every reopened capability has verification evidence and an accountable owner.
 
-Bài học thuộc chương **Backup và khôi phục**, tập trung vào cách xây dựng thứ tự phục hồi cho vault, chính sách quyền, xác thực, luân chuyển credential, kết nối hệ thống đích và giám sát phiên. Các trình tự minh họa là mô hình thiết kế; thao tác khôi phục vật lý và bộ dữ liệu nhất quán phải tuân theo kiến trúc, cơ chế mã hóa và runbook của hệ thống thực tế.
+This lesson belongs to the **Backup and Recovery** chapter and focuses on designing a restoration sequence for vaults, access policies, authentication, credential rotation, target connectivity, and session monitoring. Illustrated sequences are design models; physical restore steps and consistent datasets must follow the actual system's architecture, encryption mechanisms, and runbooks.
 
-## 1. Phân biệt thứ tự restore và thứ tự mở lại quyền
+## 1. Distinguishing data restore order from privilege reopening order
 
-Trong một sự cố PAM có ít nhất ba tiến trình liên quan nhưng không đồng nhất.
+During a PAM incident, at least three related yet non-identical processes occur.
 
-| Tiến trình | Câu hỏi cần trả lời | Ví dụ |
+| Process | Question to answer | Examples |
 |---|---|---|
-| Restore dữ liệu | Phải đưa những dữ liệu nào về môi trường phục hồi? | Bản sao vault, cơ sở dữ liệu cấu hình, bản ghi phiên, metadata mã hóa |
-| Khôi phục năng lực | Năng lực nào đã có đủ phụ thuộc để vận hành? | Giải mã một mục thử, xác thực người dùng phục hồi, kiểm tra quyền |
-| Mở lại sử dụng | Nhóm nào được phép dùng năng lực đó và trong phạm vi nào? | Chỉ nhóm phục hồi, nhóm pilot, rồi từng nhóm production |
+| Data restore | Which data must be brought into the recovery environment? | Vault copy, configuration database, session recordings, encryption metadata |
+| Capability restoration | Which capability has all prerequisites to operate? | Decrypting a test item, authenticating recovery users, checking policies |
+| Reopening for use | Which groups may use that capability and within what scope? | Recovery team only, pilot group, then production groups incrementally |
 
-Có thể restore một cơ sở dữ liệu mã hóa trước khi khôi phục quyền truy cập vào khóa. Tuy nhiên, dịch vụ phụ thuộc vào dữ liệu đó chưa được phép mở cho người dùng cho tới khi việc giải mã, kiểm tra tính toàn vẹn và xác nhận nguồn khóa hoàn tất.
+An encrypted database may be restored before restoring access to decryption keys. However, services depending on that data must not open to users until decryption, integrity checks, and key-source verification finish.
 
-Tương tự, dữ liệu phiên cũ có thể tiếp tục được phục hồi ở nền trong khi các phiên mới đã có tuyến ghi bằng chứng riêng. Điều đó chỉ hợp lệ khi tuyến ghi mới đã được kiểm chứng và phương án thiếu lịch sử tạm thời đã được chấp thuận cho đúng phạm vi. Không được để phiên mới diễn ra mà không có bằng chứng chỉ vì kho lịch sử chưa restore xong.
+Similarly, historical session data may continue restoring in the background while new sessions already use a dedicated evidence pipeline. That is valid only when the new pipeline is verified and temporary absence of history is approved for that scope. Never allow new sessions without evidence logging simply because historical storage is still restoring.
 
-### 1.1. Khôi phục dữ liệu không khôi phục sự thật hiện tại
+### 1.1. Restoring data does not restore current reality
 
-Giả sử:
+Suppose:
 
-- 01:00: backup vault chứa credential phiên bản 18.
-- 01:20: hệ thống xoay credential trên máy đích sang phiên bản 19.
-- 01:40: PAM gặp sự cố.
-- 02:10: vault được restore từ backup 01:00.
+- 01:00: vault backup contains credential version 18.
+- 01:20: system rotates target credential to version 19.
+- 01:40: PAM suffers an outage.
+- 02:10: vault is restored from the 01:00 backup.
 
-Vault có thể đọc được phiên bản 18, nhưng máy đích đang chấp nhận phiên bản 19. Nếu chỉ kiểm tra trạng thái dịch vụ, đội phục hồi có thể mở lại một kho credential hoạt động về kỹ thuật nhưng không sử dụng được.
+The vault can read version 18, yet the target accepts version 19. Checking only service health could lead the recovery team to reopen a technically working credential store that fails in use.
 
-Rủi ro tương tự xuất hiện với quyền:
+Similar risk applies to permissions:
 
-- Một người dùng bị thu hồi quyền lúc 01:15.
-- Backup chính sách được chụp lúc 01:00.
-- Restore nguyên trạng có thể đưa quyền cũ quay trở lại.
+- A user's access is revoked at 01:15.
+- Policy backup was taken at 01:00.
+- Restoring as-is can reinstate the old privilege.
 
-Vì vậy, thứ tự phục hồi phải bao gồm **đối soát trạng thái mới hơn bản backup** trước khi mở quyền: thay đổi credential, thu hồi quyền, phê duyệt truy cập, ngoại lệ khẩn cấp và danh tính dịch vụ.
+Therefore, recovery order must include **reconciling state newer than the backup** before opening privileges: credential changes, revocations, access approvals, emergency exceptions, and service identities.
 
-### 1.2. Recovery order cần thể hiện điều kiện, không chỉ số thứ tự
+### 1.2. Recovery order must express conditions, not just sequence numbers
 
-Danh sách “database → vault → connector → người dùng” thiếu thông tin quan trọng. Nó không giải thích khi nào database đáng tin, khi nào connector được phép chạy tác vụ tự động hoặc khi nào người dùng được cấp quyền.
+A list like "database → vault → connector → users" omits crucial details. It does not explain when the database is trustworthy, when connectors may run automated tasks, or when users may receive privileges.
 
-Một bước khôi phục hữu ích phải có:
+A useful recovery step must specify:
 
-1. Phụ thuộc đầu vào đã được xác minh.
-2. Thao tác khôi phục trong phạm vi cụ thể.
-3. Bằng chứng kiểm tra đầu ra.
-4. Điều kiện cho phép chuyển bước.
-5. Cách giữ hệ thống ở trạng thái hạn chế nếu kiểm tra thất bại.
+1. Verified input dependencies.
+2. Scoped recovery operation.
+3. Output verification evidence.
+4. Gate conditions to advance.
+5. How to hold the system in a restricted state if checks fail.
 
-Một dịch vụ có thể đã được restore nhưng vẫn ở trạng thái **cách ly** hoặc **chỉ phục vụ đội phục hồi**. Đây là trạng thái vận hành có chủ đích, không phải bằng chứng đã hoàn tất phục hồi.
+A service may be restored yet remain **isolated** or **recovery-team only**. That is an intentional operational state, not proof that recovery is finished.
 
-## 2. Xây dựng đồ thị phụ thuộc
+## 2. Building the dependency graph
 
-Thứ tự khôi phục xuất phát từ một đồ thị phụ thuộc. Mỗi nút nên biểu diễn một năng lực đủ nhỏ để kiểm chứng; mỗi cạnh thể hiện “B cần kết quả đã được xác minh của A”.
+Recovery order derives from a dependency graph. Each node should represent a capability small enough to verify; each edge denotes "B requires verified output of A".
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-Quyền phê duyệt phục hồi + bộ công cụ sạch
+Recovery authority approval + clean toolkit
                     |
                     v
-Môi trường phục hồi cách ly + mạng quản trị + thời gian đáng tin
+Isolated recovery env + management network + trusted time
           |                    |                  |
           v                    v                  v
-Dữ liệu backup đã xác minh   Vật liệu khóa    Tuyến ghi bằng chứng mới
+Verified backup data      Key material     New evidence pipeline
           |                    |
           +----------+---------+
                      v
-        Vault / trạng thái dữ liệu nhất quán
+        Vault / consistent data state
                      |
                      v
-      Chính sách hiện hành + xác thực phục hồi
+      Current policies + recovery authentication
                      |
                      v
-      Connector cách ly + đối soát hệ thống đích
+      Isolated connectors + target reconciliation
                      |
                      v
-       Truy cập pilot có kiểm soát và ghi phiên
+       Controlled pilot access and session logging
                      |
                      v
-       Mở rộng theo nhóm dịch vụ ưu tiên
+       Expand by prioritized service groups
 ~~~
 
-Sơ đồ không ngụ ý mọi sản phẩm đều cần đúng các thành phần hoặc đúng thứ tự restore vật lý như nhau. Chẳng hạn, một kiến trúc có HSM bên ngoài khác với kiến trúc sử dụng bộ vật liệu phục hồi khóa được bảo vệ riêng. Điều bất biến là **năng lực sử dụng dữ liệu mật phải có nguồn khóa hợp lệ và các kiểm chứng cần thiết trước khi mở**.
+This diagram does not imply every product requires identical components or identical physical restore orders. For instance, an external HSM architecture differs from one using separately protected key recovery bundles. What remains invariant is that **capability to use sensitive data requires valid key sources and necessary checks before opening**.
 
-### 2.1. Phụ thuộc kỹ thuật
+### 2.1. Technical dependencies
 
-Các phụ thuộc thường phải khảo sát gồm:
+Dependencies typically requiring inspection include:
 
-- Tên miền, phân giải tên và định tuyến giữa thành phần PAM với hệ thống đích.
-- Nguồn thời gian phục vụ chứng thư, token, thời hạn JIT và thứ tự sự kiện.
-- Lưu trữ, cơ sở dữ liệu và bộ dữ liệu nhất quán của vault.
-- Khóa, chứng thư, chuỗi tin cậy và quyền sử dụng vật liệu khóa.
-- Dịch vụ danh tính, MFA hoặc cơ chế xác thực phục hồi thay thế.
-- Session broker, gateway, agent và connector.
-- Kho ghi phiên, hàng đợi sự kiện và nơi tiếp nhận log.
-- Các ứng dụng đang phụ thuộc vào secret được PAM phân phối.
+- Domain names, name resolution, and routing between PAM components and targets.
+- Time sources supporting certificates, tokens, JIT durations, and event ordering.
+- Storage, databases, and consistent vault datasets.
+- Keys, certificates, trust chains, and permissions to use key material.
+- Identity services, MFA, or alternate recovery authentication mechanisms.
+- Session brokers, gateways, agents, and connectors.
+- Session stores, event queues, and log sinks.
+- Applications depending on secrets distributed by PAM.
 
-Không cần mở toàn bộ mạng production để kiểm tra một phụ thuộc. Có thể kiểm chứng trên một tuyến được phép, một máy đích thử nghiệm và một danh tính phục hồi có quyền giới hạn.
+It is unnecessary to open the entire production network to verify a dependency. Verification can run over an authorized path, a test target host, and a narrowly scoped recovery identity.
 
-### 2.2. Phụ thuộc an toàn
+### 2.2. Safety dependencies
 
-Một thành phần có thể không cần thiết để tiến trình chạy nhưng vẫn cần thiết để cho phép sử dụng.
+A component may be unnecessary for a process to run yet mandatory to authorize use.
 
-Ví dụ:
+Examples:
 
-- Broker có thể tạo phiên khi recorder chưa sẵn sàng, nhưng chính sách yêu cầu ghi phiên thì phiên đó chưa được mở.
-- Vault có thể phát hành secret trước khi hoàn tất rà soát quyền bị thu hồi, nhưng việc phát hành có thể cấp lại quyền sai.
-- Connector có thể hoạt động trước khi cô lập cụm cũ, nhưng hai bên có thể cùng xoay credential và làm mất nhất quán.
-- Tác vụ rotation có thể đăng nhập thành công, nhưng chưa được chạy hàng loạt nếu chưa biết ứng dụng nào đang giữ secret cũ.
+- A broker can launch sessions when the recorder is down, but if policy mandates recording, sessions must remain closed.
+- A vault can issue secrets before revocation review finishes, yet issuance could grant invalid access.
+- Connectors can run before isolating the old cluster, yet both sides might rotate credentials concurrently and break consistency.
+- Rotation jobs can log in successfully, yet must not run in bulk before knowing which applications hold old secrets.
 
-Vì vậy, cạnh phụ thuộc trong recovery order phải bao gồm cả điều kiện **được phép sử dụng**, không chỉ kết nối kỹ thuật.
+Thus, dependency edges in recovery order must incorporate **authorization to use**, not just technical connectivity.
 
-### 2.3. Phụ thuộc nghiệp vụ
+### 2.3. Business dependencies
 
-Nhóm máy chủ thanh toán, hệ thống điều phối hạ tầng và máy thử nghiệm có thể cùng dùng PAM nhưng không có cùng thời hạn phục hồi.
+Payment servers, infrastructure orchestration systems, and test hosts may share PAM yet have different recovery deadlines.
 
-Ưu tiên nghiệp vụ quyết định chọn nhánh nào trước trong đồ thị, chứ không cho phép bỏ qua tiền đề an toàn của nhánh đó. Một dịch vụ quan trọng vẫn cần cơ chế xác thực, credential hiện hành và bằng chứng tương ứng trước khi được mở.
+Business priority determines which branch of the graph goes first, never whether safety prerequisites for that branch can be skipped. A critical service still needs authentication, current credentials, and appropriate evidence before opening.
 
-Nên mô tả đơn vị phục hồi bằng năng lực cụ thể, chẳng hạn:
+Describe recovery units by concrete capability, for example:
 
-> Đội trực được mở phiên quản trị giới hạn tới ba máy chủ cơ sở dữ liệu trọng yếu qua gateway đã ghi phiên, với quyền JIT hết hạn sau cửa sổ xử lý được phê duyệt.
+> On-call staff can open restricted admin sessions to three critical database servers through a recorded gateway, with JIT privileges expiring after the approved handling window.
 
-Câu này có thể kiểm chứng tốt hơn “PAM production đã lên”.
+This statement is far more testable than "production PAM is up".
 
-## 3. Xử lý vòng phụ thuộc trước khi sự cố xảy ra
+## 3. Resolving circular dependencies before an incident
 
-Một trong những vòng phụ thuộc khó xử lý nhất là:
+One of the hardest circular dependencies to handle is:
 
 ~~~text
-Cần PAM để lấy tài khoản quản trị dịch vụ danh tính
+Need PAM to retrieve identity-service admin account
           ^
           |
-Dịch vụ danh tính phải hoạt động để đăng nhập PAM
+Identity service must work to log into PAM
 ~~~
 
-Vòng khác có thể xuất hiện giữa vault và hạ tầng khóa, giữa PAM và nền tảng ảo hóa, hoặc giữa kho backup và tài khoản dịch vụ được lưu trong chính vault đang hỏng.
+Other loops can appear between the vault and key infrastructure, between PAM and virtualization platforms, or between backup storage and service accounts stored inside the broken vault itself.
 
-Nếu chỉ phát hiện vòng này trong sự cố, đội phục hồi thường bị ép mở quyền quá rộng hoặc tìm credential qua kênh không được kiểm soát.
+If discovered only mid-incident, recovery teams are often forced to open overly broad privileges or retrieve credentials via uncontrolled channels.
 
-### 3.1. Tạo một điểm khởi đầu độc lập có kiểm soát
+### 3.1. Create a controlled independent starting point
 
-Cần xác định trước một đường khởi động phục hồi, có thể gồm:
+Establish a recovery bootstrap path in advance, potentially including:
 
-- Danh tính phục hồi không phụ thuộc hoàn toàn vào dịch vụ đang bị khôi phục.
-- Vật liệu phục hồi được lưu riêng theo cơ chế bảo vệ đã thiết kế.
-- Runbook khả dụng khi PAM, thư mục danh tính hoặc hệ thống quản lý tài liệu chính bị gián đoạn.
-- Người giữ quyền phê duyệt và người giữ vật liệu phục hồi theo phân tách trách nhiệm.
-- Thiết bị hoặc môi trường sạch để thực hiện bước đầu.
-- Tuyến ghi bằng chứng tạm thời được bảo vệ cho giai đoạn chưa có đầy đủ log tập trung.
+- A recovery identity not wholly dependent on the service being restored.
+- Recovery material stored separately under designed protections.
+- Runbooks accessible when PAM, the primary directory, or main doc systems are down.
+- Approvers and recovery material custodians under separation of duties.
+- Clean devices or environments for initial actions.
+- Protected temporary evidence pipelines while centralized logging is incomplete.
 
-Đường khởi động độc lập không đồng nghĩa với một tài khoản quản trị luôn mở cho mọi mục đích. Quyền sử dụng phải bị giới hạn bởi sự kiện phục hồi, phạm vi tác động, thời hạn và yêu cầu hậu kiểm.
+An independent bootstrap path is not an always-open superuser account for every task. Usage must be bounded by recovery events, impact scope, duration, and post-event review.
 
-Không đưa giá trị credential, khóa giải mã hay recovery code vào runbook. Runbook ghi nơi quản lý, điều kiện truy xuất và người được phép thực hiện; vật liệu mật nằm trong cơ chế bảo vệ riêng.
+Never place credential values, decryption keys, or recovery codes inside runbooks. Runbooks record storage locations, retrieval conditions, and authorized personnel; secret material remains in its dedicated protection mechanism.
 
-### 3.2. Giới hạn quyền bootstrap theo từng bước
+### 3.2. Scope bootstrap privileges step by step
 
-Tài khoản có khả năng khởi tạo vault không mặc nhiên cần quyền quản trị mọi máy đích. Người có quyền lấy bộ backup không mặc nhiên được giải mã toàn bộ secret. Một người kiểm tra tuyến ghi phiên cũng không cần đọc nội dung credential.
+An account capable of initializing the vault does not inherently need admin rights on every target host. Someone authorized to fetch backups does not inherently get to decrypt all secrets. Someone verifying the session-recording pipeline does not need to read credential contents.
 
-Thiết kế quyền phục hồi nên chỉ rõ:
+Recovery authorization design should specify:
 
-| Vai trò | Nhiệm vụ | Ranh giới cần giữ |
+| Role | Duties | Boundaries to maintain |
 |---|---|---|
-| Người chỉ huy phục hồi | Xác định phạm vi và cho phép chuyển giai đoạn | Không tự thay mọi bằng chứng kiểm tra kỹ thuật |
-| Người quản lý backup | Cấp đúng tập backup và thông tin nguồn gốc | Không tự cấp quyền sử dụng secret trong vault |
-| Người quản lý khóa | Thực hiện nghi thức phục hồi khóa | Không đưa khóa vào ticket hoặc log |
-| Kỹ sư PAM | Restore và kiểm chứng các năng lực PAM | Chỉ mở các nhóm đã được phê duyệt |
-| Chủ hệ thống đích | Xác nhận credential và tác động ứng dụng | Không tự reset hàng loạt ngoài kế hoạch |
-| Người giám sát bằng chứng | Xác nhận sự kiện và phiên được lưu | Phát hiện khoảng trống và sai lệch thời gian |
+| Recovery commander | Define scope and authorize gate transitions | Does not arbitrarily substitute for technical check evidence |
+| Backup custodian | Provide exact backup sets and provenance data | Does not grant rights to use vault secrets |
+| Key custodian | Execute key recovery rituals | Never puts keys into tickets or logs |
+| PAM engineer | Restore and verify PAM capabilities | Opens only approved groups |
+| Target system owner | Confirm credentials and application impact | Does not mass-reset outside plan |
+| Evidence monitor | Confirm events and sessions are stored | Detects gaps and time skew |
 
-Trong tổ chức nhỏ, một người có thể đảm nhiệm nhiều nhiệm vụ, nhưng các quyền nhạy cảm và quyết định ngoại lệ vẫn cần được nhận diện rõ. Không nên làm mờ trách nhiệm bằng một tài khoản dùng chung không có dấu vết.
+In small organizations, one person may hold multiple duties, yet sensitive privileges and exception decisions must still be clearly identified. Do not obscure accountability behind an untracked shared account.
 
-## 4. Một trình tự khôi phục PAM theo các cổng kiểm chứng
+## 4. A gated PAM recovery sequence
 
-Bảng sau mô tả thứ tự mở năng lực. Các công việc chuẩn bị độc lập có thể chạy song song; chỉ chuyển cổng khi các phụ thuộc của cổng đó đã đạt.
+The table below describes capability restoration order. Independent preparation tasks may run in parallel; advance a gate only once its dependencies pass.
 
-| Giai đoạn | Công việc chính | Bằng chứng để chuyển tiếp |
+| Phase | Core activities | Evidence to advance |
 |---|---|---|
-| 0. Kiểm soát sự cố | Xác định phạm vi ảnh hưởng, ngăn thay đổi trái phép, cô lập bên cũ có thể ghi | Phạm vi và người chỉ huy được xác nhận; không còn bên cũ có thể tự ý ghi vào tài nguyên được phục hồi |
-| 1. Thiết lập nền phục hồi | Chuẩn bị môi trường sạch, kết nối giới hạn, thời gian, định danh phục hồi và tuyến log ban đầu | Kiểm tra đường vào, quyền bootstrap và nơi lưu bằng chứng đạt |
-| 2. Kiểm chứng đầu vào | Xác minh backup, vật liệu khóa, chứng thư và bộ dữ liệu cần phục hồi | Nguồn gốc, tính toàn vẹn và sự tương thích được kiểm tra theo cơ chế thực tế |
-| 3. Phục hồi dữ liệu lõi | Restore bộ dữ liệu nhất quán, đưa vault lên trong phạm vi cách ly | Dữ liệu đọc được, một phép thử giải mã được kiểm soát đạt, không có ghi đồng thời ngoài ý muốn |
-| 4. Phục hồi điều khiển quyền | Nạp và đối soát chính sách, danh tính, phê duyệt, quyền bị thu hồi | Thử cho phép và từ chối đúng; quyền cũ không tự quay lại |
-| 5. Phục hồi kiểm soát phiên | Kiểm tra broker, recorder, tuyến sự kiện và lưu trữ phiên mới | Phiên thử có đủ bằng chứng, gắn đúng người và hệ thống đích |
-| 6. Đối soát credential và connector | Kiểm tra trạng thái mục tiêu, kết nối từng nhóm, kiểm soát tác vụ tự động | Credential hiện hành được xác nhận hoặc được hòa giải an toàn; connector chỉ hoạt động trong phạm vi đã mở |
-| 7. Mở pilot và từng đợt | Mở nhóm nhỏ rồi mở rộng theo ưu tiên | Kiểm thử trọn luồng đạt; chủ dịch vụ chấp nhận phạm vi mở |
-| 8. Kết thúc phục hồi | Thu hồi bootstrap, xử lý quyền tạm, đối soát backlog và cập nhật backup | Đã trở về vận hành có kiểm soát; ngoại lệ còn lại có chủ sở hữu và thời hạn |
+| 0. Incident containment | Scope impact, block unauthorized changes, fence old potential writers | Scope and commander confirmed; no old party can arbitrarily write to recovered resources |
+| 1. Recovery foundation | Prepare clean env, restricted networking, time, recovery IDs, initial log sink | Entry paths, bootstrap rights, and evidence sink verified |
+| 2. Input verification | Verify backups, key material, certs, and datasets to restore | Provenance, integrity, and compatibility checked per actual mechanisms |
+| 3. Core data restore | Restore consistent dataset, bring vault up in isolated scope | Data readable, controlled decryption test passes, no unintended concurrent writes |
+| 4. Access control restore | Load and reconcile policies, identities, approvals, revoked rights | Positive and negative tests pass; old rights do not auto-revive |
+| 5. Session control restore | Verify broker, recorder, event pipeline, and new session storage | Test session produces full evidence tied to user and target |
+| 6. Credential and connector reconciliation | Verify target state, connect by group, control automated tasks | Current credentials confirmed or safely reconciled; connectors active only in opened scope |
+| 7. Pilot and phased opening | Open small group then expand by priority | End-to-end tests pass; service owners accept opened scope |
+| 8. Recovery closure | Revoke bootstrap, close temp rights, reconcile backlog, update backups | Back under controlled ops; remaining exceptions have owners and expirations |
 
-Giai đoạn 5 và 6 có thể có phần việc chạy song song. Ví dụ, đội recorder kiểm tra lưu phiên với mục tiêu thử trong khi đội credential kiểm tra metadata của nhóm production. Tuy nhiên, việc mở một phiên quản trị production phải chờ đủ cả hai nhánh mà chính sách yêu cầu.
+Phases 5 and 6 may have parallel workstreams. For example, the recorder team can verify session logging against a test target while the credential team checks metadata for a production group. However, opening a live production admin session must wait for both policy-required branches.
 
-### 4.1. Cổng 0: kiểm soát bên cũ trước khi đưa bên mới hoạt động
+### 4.1. Gate 0: control old instances before activating the new one
 
-Nếu node PAM cũ, connector cũ hoặc tác vụ rotation cũ có thể tự hoạt động trở lại, việc khôi phục bên mới có thể tạo hai nguồn điều khiển.
+If old PAM nodes, connectors, or rotation jobs could come back online on their own, starting the new instance can create split control.
 
-Cần xử lý quyền ghi và đường truy cập của bên cũ bằng biện pháp phù hợp với kiến trúc: cô lập mạng, thu hồi quyền điều khiển, vô hiệu tác vụ hoặc cơ chế fencing đã được kiểm chứng. Không chỉ dựa vào nhận định “máy cũ có vẻ đang tắt”.
+Neutralize write privileges and access paths of old instances using architecture-appropriate measures: network isolation, privilege revocation, task disabling, or verified fencing mechanisms. Never rely solely on "the old server seems powered off".
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- Bên cũ có còn khả năng đổi credential trên máy đích không?
-- Hai môi trường có đang chia sẻ cùng hàng đợi hoặc lịch tác vụ không?
-- Secret provider cũ có còn phát hành credential không?
-- Một tuyến DNS hoặc cân bằng tải có thể đưa người dùng trở lại môi trường cũ không?
-- Tài khoản dịch vụ cũ còn quyền ghi vào cơ sở dữ liệu hay lưu trữ phục hồi không?
+- Can old instances still change credentials on targets?
+- Do both environments share the same job queues or schedules?
+- Can an old secret provider still issue credentials?
+- Could a DNS or load-balancer route send users back to the old environment?
+- Do old service accounts still hold write rights to recovery databases or storage?
 
-Khi chưa loại bỏ được ghi đồng thời, nên giữ môi trường mới ở chế độ cách ly và tiếp tục điều tra phạm vi đó.
+Until concurrent writes are eliminated, keep the new environment isolated and continue investigating that scope.
 
-### 4.2. Cổng 1 và 2: tạo nền đáng tin và chọn điểm phục hồi
+### 4.2. Gates 1 and 2: establish a trusted base and pick the recovery point
 
-Cần phân biệt hai câu hỏi:
+Distinguish two questions:
 
-1. Backup có nguyên vẹn so với thời điểm được tạo không?
-2. Trạng thái trong backup có phù hợp để phục hồi không?
+1. Is the backup intact relative to when it was created?
+2. Is the state inside the backup suitable for recovery?
 
-Checksum có thể giúp phát hiện thay đổi dữ liệu khi có giá trị đối chiếu đáng tin. Nó không tự chứng minh backup được tạo trước khi hệ thống bị xâm nhập, cũng không chứng minh các quyền bên trong còn phù hợp.
+Checksums help detect data changes when a trusted reference exists. They do not prove the backup predates compromise, nor that permissions inside remain appropriate.
 
-Việc chọn điểm phục hồi phải dựa vào thời điểm sự cố, nguồn gốc bản sao, kiểm tra tính nhất quán và thông tin điều tra sẵn có. Nếu phạm vi ảnh hưởng chưa rõ, không tự gán nhãn “sạch” chỉ vì backup restore thành công.
+Recovery-point selection must consider incident timing, backup provenance, consistency checks, and available forensic data. If impact scope remains unclear, never label a backup "clean" simply because restore succeeded.
 
-Dữ liệu, khóa và metadata cần được đối chiếu như một bộ:
+Data, keys, and metadata must be cross-checked as a single unit:
 
-- Backup nào gắn với phiên bản cấu hình và sơ đồ dữ liệu nào?
-- Khóa hoặc metadata mã hóa nào cần để đọc dữ liệu đó?
-- Khóa có bị thu hồi, nghi lộ hoặc không còn được phép sử dụng không?
-- Chứng thư và danh tính dịch vụ nào cần được cấp mới thay vì khôi phục nguyên trạng?
-- Cơ chế phục hồi được hỗ trợ yêu cầu trình tự vật lý nào?
+- Which config version and data schema does this backup match?
+- Which keys or encryption metadata are needed to read it?
+- Were any keys revoked, suspected compromised, or disallowed?
+- Which certificates and service identities must be reissued rather than restored as-is?
+- What physical sequence does the supported recovery mechanism require?
 
-Không tự thay khóa, ghép tùy ý các snapshot hoặc sao chép file database riêng lẻ để “làm cho dịch vụ lên”. Các thao tác đó có thể phá tính nhất quán hoặc làm dữ liệu mất khả năng giải mã.
+Do not arbitrarily swap keys, mix snapshots, or copy individual database files just to "get the service up". Those shortcuts can break consistency or render data undecryptable.
 
-### 4.3. Cổng 3: chứng minh vault sử dụng được trong phạm vi giới hạn
+### 4.3. Gate 3: prove the vault works within restricted scope
 
-Sau khi dịch vụ lõi chạy, phép thử nên xác nhận năng lực, không chỉ kiểm tra cổng mạng.
+Once core services run, tests should verify capability rather than merely checking open ports.
 
-Ví dụ các kiểm tra có kiểm soát:
+Controlled check examples:
 
-- Đọc được cấu hình và metadata dự kiến.
-- Giải mã một mục thử đã được chuẩn bị cho kiểm tra phục hồi.
-- Người không có quyền không đọc được mục đó.
-- Một thao tác hợp lệ và một thao tác bị từ chối đều tạo sự kiện.
-- Các thao tác ghi mới không làm phát sinh xung đột với node cũ.
-- Không có tác vụ tự động nào chạy ngoài danh sách được cho phép.
+- Expected configurations and metadata are readable.
+- A test item staged for recovery verification decrypts properly.
+- Unauthorized users cannot read that item.
+- Both an authorized action and a denied action generate audit events.
+- New writes do not conflict with old nodes.
+- No automated jobs run outside the permitted list.
 
-Không xuất hàng loạt secret để kiểm tra khả năng giải mã. Dùng phạm vi tối thiểu, tránh đưa giá trị mật vào output hoặc ảnh chụp bằng chứng.
+Do not bulk-export secrets to verify decryption. Use minimal scope and keep secret values out of outputs or evidence screenshots.
 
-### 4.4. Cổng 4: phục hồi trạng thái quyền hiện hành
+### 4.4. Gate 4: restore current authorization state
 
-Chính sách từ backup là dữ liệu lịch sử. Trước khi mở cho người dùng, cần đối soát với nguồn thẩm quyền còn đáng tin:
+Policies from backups are historical data. Before opening to users, reconcile against surviving authoritative sources:
 
-- Người đã nghỉ việc hoặc bị đình chỉ.
-- Nhóm đã thay đổi thành viên.
-- Quyền được thu hồi sau thời điểm backup.
-- Yêu cầu JIT và phê duyệt đã hết hạn.
-- Ngoại lệ break-glass được tạo hoặc đóng trong khoảng mất dữ liệu.
-- Danh tính dịch vụ đã được thay thế hay thu hồi.
+- Departed or suspended personnel.
+- Modified group memberships.
+- Permissions revoked after the backup timestamp.
+- Expired JIT requests and approvals.
+- Break-glass exceptions opened or closed during the data-loss window.
+- Replaced or revoked service identities.
 
-Nếu chưa lấy được đầy đủ thay đổi, có thể mở một tập quyền phục hồi nhỏ đã được xác nhận độc lập. Không mặc nhiên chấp nhận toàn bộ nhóm quyền cũ.
+If full change logs cannot yet be retrieved, open only a small independently verified recovery subset. Never blindly accept all historical permission groups.
 
-Đặc biệt, không làm sống lại một quyền JIT chỉ vì bản ghi phê duyệt vẫn có trong backup. Quyết định cấp quyền phải xét thời hạn, thời gian hiện tại, việc thu hồi và ngữ cảnh sử dụng. Một phê duyệt đã hết hạn cần được xử lý như đã hết hạn.
+Specifically, never resurrect a JIT privilege simply because its approval record exists in the backup. Grant decisions must evaluate expiration, current time, revocations, and context. An expired approval must be treated as expired.
 
-### 4.5. Cổng 5: bằng chứng phải sẵn sàng trước phiên đặc quyền
+### 4.5. Gate 5: evidence must be ready before privileged sessions
 
-Với tuyến truy cập yêu cầu ghi phiên, một phiên thử cần chứng minh:
+For access paths requiring session recording, a test session must prove:
 
-1. Người dùng và danh tính đích được ánh xạ đúng.
-2. Sự kiện phê duyệt hoặc lý do khẩn cấp được liên kết với phiên.
-3. Nội dung ghi phiên hoặc bằng chứng lệnh được lưu theo loại truy cập.
-4. Bản ghi có thể tìm lại và đọc bằng quyền kiểm toán phù hợp.
-5. Kết thúc hoặc chấm dứt phiên có dấu vết.
-6. Người dùng phiên không có quyền tự sửa hay xóa bằng chứng của mình.
+1. User and target identity map accurately.
+2. Approval event or emergency reason links to the session.
+3. Session recordings or command logs are saved per access type.
+4. Recordings are searchable and readable with proper audit privileges.
+5. Session termination or closure leaves a trail.
+6. Session users cannot alter or delete their own evidence.
 
-Nếu hệ thống log tập trung chưa hoạt động, một tuyến lưu cục bộ được bảo vệ có thể là phương án tạm theo chính sách đã chấp thuận. Phải kiểm tra dung lượng, quyền truy cập, tính toàn vẹn, đồng bộ về sau và hành vi khi nơi lưu đầy.
+If centralized logging is not yet up, a protected local sink may serve as a temporary fallback under approved policy. Verify capacity, permissions, integrity, later sync, and behavior when storage fills.
 
-Không coi “agent đang chạy” là bằng chứng rằng phiên thực tế đã được ghi.
+Never treat "agent is running" as proof that sessions are actually being recorded.
 
-## 5. Đối soát credential là một giai đoạn riêng
+## 5. Credential reconciliation is a dedicated phase
 
-Credential là nơi recovery order thường thất bại dù hạ tầng đã phục hồi. Điểm khó nằm ở việc dữ liệu secret trong backup và trạng thái trên hệ thống đích có thể khác nhau.
+Credentials are where recovery order most often fails even after infrastructure recovers. The challenge is that secret data in backups and state on target systems can diverge.
 
-### 5.1. Phân loại trước khi hành động
+### 5.1. Classify before acting
 
-| Trạng thái xác định được | Hành động phù hợp | Hành động cần tránh |
+| Identified state | Appropriate action | Action to avoid |
 |---|---|---|
-| Vault và đích khớp, credential không nghi lộ | Kiểm tra có giới hạn rồi cho phép nhóm tương ứng sử dụng | Đổi hàng loạt chỉ để tạo cảm giác đã phục hồi |
-| Vault cũ hơn đích | Hòa giải theo cơ chế được hỗ trợ hoặc thay credential có điều phối | Ghi đè đích bằng giá trị cũ trong backup |
-| Chưa biết có khớp hay không | Cách ly nhóm, điều tra thay đổi và thử theo giới hạn chống khóa tài khoản | Thử nhiều secret liên tiếp trên toàn bộ tài khoản |
-| Credential nghi bị lộ | Thực hiện quy trình thay thế, thu hồi và kiểm tra phụ thuộc | Xem restore là đã loại bỏ rủi ro lộ secret |
-| Vault đã đổi nhưng ứng dụng còn dùng bản cũ | Cập nhật theo cơ chế phân phối đã thiết kế và kiểm tra ứng dụng | Chỉ xác nhận đăng nhập quản trị rồi bỏ qua ứng dụng |
-| Chỉ có token hoặc chứng thư đã hết hạn | Xin cấp lại theo nguồn thẩm quyền và chính sách hiện hành | Giả định restore làm token hoặc chứng thư có hiệu lực trở lại |
+| Vault and target match; no compromise suspected | Limited verification then allow corresponding group | Mass-rotating just to feel recovered |
+| Vault lags behind target | Reconcile via supported mechanism or coordinated credential change | Overwriting target with old backup value |
+| Unknown whether both match | Isolate group, investigate changes, test within lockout limits | Trying multiple secrets consecutively across all accounts |
+| Credential suspected compromised | Execute replacement, revocation, and dependency checks | Treating restore as having eliminated secret exposure |
+| Vault changed yet app uses old copy | Update via designed distribution flow and verify app | Checking only admin login while ignoring apps |
+| Only expired tokens or certs remain | Reissue from current authority and policy | Assuming restore revives expired tokens or certs |
 
-Có những secret không thể đọc ngược từ hệ thống đích. Khi đó, “đối soát” không nhất thiết là so sánh hai chuỗi ký tự. Có thể cần kiểm tra phiên bản đáng tin, xác thực thử có giới hạn hoặc thiết lập credential mới qua cơ chế quản trị được cho phép.
+Some secrets cannot be read back from target systems. "Reconciliation" then does not mean comparing two strings. It may require verifying trusted versions, bounded authentication checks, or setting new credentials via authorized management channels.
 
-Không ghi giá trị credential vào bảng đối soát. Chỉ ghi mã tài khoản, hệ thống đích, nguồn xác nhận, trạng thái, thời điểm và người thực hiện.
+Never log credential values in reconciliation sheets. Record only account ID, target system, verification source, status, timestamp, and operator.
 
-### 5.2. Trình tự xử lý một nhóm credential
+### 5.2. Sequence for handling a credential group
 
-Một nhóm nên đủ nhỏ để kiểm soát phạm vi sự cố. Ví dụ: tài khoản quản trị của một cụm máy chủ hoặc một danh tính dịch vụ cùng các ứng dụng tiêu thụ secret của nó.
+A group should be small enough to bound incident blast radius—for example, admin accounts of one server cluster or one service identity and its secret consumers.
 
-Trình tự minh họa:
+Illustrative sequence:
 
-1. Xác định owner của tài khoản và các thành phần tiêu thụ credential.
-2. Chặn tác vụ rotation cũ và tác vụ thử lại tự động ngoài kế hoạch.
-3. Kiểm tra lịch sử thay đổi sau thời điểm backup từ các nguồn còn đáng tin.
-4. Chọn cách xác nhận hoặc thiết lập trạng thái hiện hành.
-5. Thực hiện với quyền tối thiểu và giới hạn tác động đã thống nhất.
-6. Xác nhận máy đích chấp nhận credential dự kiến.
-7. Xác nhận ứng dụng hoặc broker sử dụng được credential qua đường đi thực tế.
-8. Xác nhận ghi bằng chứng và xử lý trạng thái cũ theo cơ chế được hỗ trợ.
-9. Mới cho phép tác vụ rotation tự động hoạt động lại trong nhóm đó.
+1. Identify account owners and credential consumers.
+2. Block old rotation jobs and unscheduled automated retries.
+3. Inspect post-backup change history from surviving trusted sources.
+4. Choose how to verify or set current state.
+5. Execute with least privilege and agreed impact bounds.
+6. Verify the target host accepts the expected credential.
+7. Verify applications or brokers use the credential on the live path.
+8. Verify evidence logging and retire old state via supported mechanisms.
+9. Only then re-enable automated rotation for that group.
 
-Nếu trạng thái vault và đích lệch sau một thao tác thay đổi bị gián đoạn, giữ nhóm ở trạng thái hạn chế. Dùng quy trình hòa giải của nền tảng để đưa về trạng thái nhất quán; không tự suy ra rằng rollback mật khẩu là lựa chọn an toàn.
+If vault and target diverge due to an interrupted change, keep the group restricted. Use platform reconciliation workflows to converge; never assume password rollback is safe.
 
-### 5.3. Không đồng nhất rollback dịch vụ với rollback secret
+### 5.3. Do not confuse service rollback with secret rollback
 
-Một cấu hình gateway có thể quay về bản đã kiểm chứng. Credential đã đổi trên máy đích không thể được xử lý như một file cấu hình thông thường.
+A gateway config can roll back to a verified version. Credentials changed on targets cannot be treated like ordinary config files.
 
-Việc đặt lại secret cũ có thể:
+Resetting an old secret can:
 
-- Đưa một giá trị từng bị lộ quay lại sử dụng.
-- Xung đột chính sách lịch sử mật khẩu.
-- Làm các ứng dụng đang dùng giá trị mới mất kết nối.
-- Gây khóa tài khoản do thử lại bằng nhiều giá trị.
-- Phá bằng chứng về trạng thái credential trong sự cố.
+- Reintroduce a previously exposed value.
+- Violate password-history policies.
+- Break applications already using the new value.
+- Trigger account lockouts via retries with differing values.
+- Destroy forensic evidence of credential state during the incident.
 
-Vì thế, rollback kế hoạch mở quyền thường có nghĩa là **đóng phạm vi vừa mở, thu hồi quyền tạm và giữ bằng chứng**, không có nghĩa là tự động quay credential về giá trị trước đó.
+Therefore, rolling back an opening step usually means **closing the newly opened scope, revoking temporary rights, and preserving evidence**, not automatically reverting credentials to prior values.
 
-## 6. Mở hệ thống theo từng lát cắt dịch vụ
+## 6. Opening the system by service slices
 
-Một lát cắt phục hồi bao gồm đủ thành phần để cung cấp một năng lực có ích từ đầu đến cuối.
+A recovery slice includes enough components to deliver one useful end-to-end capability.
 
-Ví dụ, lát cắt “quản trị cơ sở dữ liệu trọng yếu” có thể cần:
+For example, the "critical database administration" slice may require:
 
-- Một nhóm người trực đã được xác minh.
-- Một chính sách JIT giới hạn đúng máy và đúng thời hạn.
-- Kho credential đã đối soát cho nhóm mục tiêu.
-- Một đường broker hoặc gateway hoạt động.
-- Tuyến ghi phiên và sự kiện đã kiểm thử.
-- Quy trình chấm dứt quyền khi hết cửa sổ phục hồi.
+- A verified on-call group.
+- A JIT policy scoped to exact hosts and durations.
+- Reconciled credential store for target groups.
+- One working broker or gateway path.
+- Tested session and event recording pipeline.
+- Privilege termination workflow when the recovery window closes.
 
-Khôi phục riêng tất cả gateway chưa chắc giúp người trực hoàn thành công việc. Ngược lại, một gateway cùng một tập credential và quyền đúng có thể phục vụ lát cắt ưu tiên trước khi toàn bộ hệ thống quay lại.
+Restoring all gateways alone may still leave on-call staff unable to work. Conversely, one gateway with one accurate set of credentials and permissions can serve a priority slice before the entire system returns.
 
-### 6.1. Chọn nhóm pilot
+### 6.1. Selecting a pilot group
 
-Nhóm pilot nên đại diện cho đường đi thực tế nhưng có phạm vi tác động được kiểm soát.
+The pilot group should represent real paths while keeping blast radius controlled.
 
-Phép thử trọn luồng nên bao gồm:
+End-to-end testing should cover:
 
-- Đăng nhập bằng danh tính được phép và cơ chế xác thực dự kiến.
-- Yêu cầu quyền cho đúng mục đích.
-- Kiểm tra phê duyệt và thời hạn.
-- Mở phiên tới mục tiêu đã chọn.
-- Thực hiện một thao tác kiểm tra ít tác động.
-- Xác nhận bằng chứng có thể truy xuất.
-- Kết thúc phiên và xác nhận quyền bị thu hồi đúng.
-- Thử một yêu cầu ngoài phạm vi và xác nhận bị từ chối.
+- Logging in with an authorized identity and expected authentication method.
+- Requesting privileges for the intended purpose.
+- Verifying approval and duration.
+- Opening a session to the chosen target.
+- Running a low-impact verification action.
+- Confirming evidence is retrievable.
+- Closing the session and confirming privileges revoke cleanly.
+- Testing an out-of-scope request and confirming denial.
 
-Chỉ thử luồng “được phép” sẽ bỏ sót lỗi chính sách cấp quyền quá rộng. Một cổng mở quyền cần cả bằng chứng cho phép đúng và từ chối đúng.
+Testing only "allowed" flows misses overly broad grant policies. A privilege-opening gate needs evidence of both proper allowance and proper denial.
 
-### 6.2. Mở rộng theo đợt có điểm dừng
+### 6.2. Phased expansion with stop conditions
 
-Mỗi đợt cần ghi rõ nhóm tài nguyên, người phê duyệt, kiểm tra trước mở và điều kiện dừng.
+Each wave must specify resource groups, approvers, pre-open checks, and stop conditions.
 
-Điều kiện dừng có thể gồm:
+Stop conditions may include:
 
-- Không lưu được bản ghi phiên thử.
-- Credential bị lệch với máy đích.
-- Tăng bất thường số lần xác thực thất bại.
-- Phát hiện node cũ còn phát hành quyền.
-- Chính sách từ chối sai hoặc cho phép ngoài phạm vi.
-- Hệ thống tiêu thụ secret không hoạt động sau khi chuyển đổi.
-- Dung lượng tuyến ghi bằng chứng không đủ cho đợt tiếp theo.
+- Failure to save test session recordings.
+- Credential mismatch with targets.
+- Abnormal spike in authentication failures.
+- Detection of old nodes still issuing privileges.
+- Wrong policy denials or out-of-scope allowances.
+- Secret consumers failing after cutover.
+- Insufficient evidence-pipeline capacity for the next wave.
 
-Khi dừng, đóng đợt liên quan và giữ nguyên các nhóm đã được xác minh nếu không có bằng chứng cho thấy cùng lỗi ảnh hưởng đến chúng. Không cần mở toàn bộ hoặc đóng toàn bộ theo một quyết định duy nhất nếu kiến trúc hỗ trợ phân tách an toàn.
+When triggered, halt the affected wave while keeping already-verified groups intact unless evidence shows the same defect affects them. There is no need for an all-or-nothing open/close decision if architecture supports safe isolation.
 
-## 7. Dùng RTO và RPO đúng trong recovery order
+## 7. Using RTO and RPO properly in recovery order
 
-**RTO** mô tả mục tiêu thời gian khôi phục một dịch vụ hoặc năng lực đã được định nghĩa. **RPO** mô tả mục tiêu về khoảng dữ liệu có thể mất tính theo thời gian. Hai mục tiêu giúp đánh giá kế hoạch, nhưng không thay thế kiểm chứng.
+**RTO** defines the time target to restore a defined service or capability. **RPO** defines the time-based data-loss target. Both evaluate plans; neither replaces verification.
 
-Với PAM, cần nói rõ RTO áp dụng cho năng lực nào:
+For PAM, specify which capability an RTO applies to:
 
-- Đường truy cập khẩn cấp giới hạn.
-- Phiên quản trị qua PAM cho nhóm trọng yếu.
-- Tự động phân phối secret cho ứng dụng.
-- Luân chuyển credential đầy đủ.
-- Truy xuất toàn bộ lịch sử kiểm toán.
+- Restricted emergency access path.
+- PAM-brokered admin sessions for critical groups.
+- Automated secret delivery to applications.
+- Full credential rotation.
+- Retrieval of complete audit history.
 
-Các năng lực này có thể có thời điểm khôi phục khác nhau.
+These capabilities may have different recovery timelines.
 
-RPO của vault không tự đại diện cho RPO của bằng chứng phiên. RPO dữ liệu cũng không cho phép bỏ qua một thay đổi quyền quan trọng: một bản thu hồi quyền nằm trong khoảng mất dữ liệu vẫn cần được đối soát trước khi mở lại đối tượng liên quan.
+Vault RPO does not represent session-evidence RPO. Data RPO also never excuses skipping a critical permission change: a privilege revocation within the data-loss window must still be reconciled before reopening affected objects.
 
-### 7.1. Đo đường găng và công việc song song
+### 7.1. Measuring critical paths and parallel work
 
-Giả sử một cuộc diễn tập giả định có các khoảng thời gian:
+Suppose a hypothetical drill has these durations:
 
-| Công việc | Thời gian giả định | Có thể bắt đầu khi |
-|---|---:|---|
-| Chuẩn bị môi trường cách ly | 20 phút | Bắt đầu phục hồi |
-| Kiểm tra backup và vật liệu khóa | 25 phút | Đội có quyền tiếp cận đầu vào |
-| Khôi phục lõi vault | 30 phút | Môi trường và đầu vào đã sẵn sàng |
-| Kiểm tra tuyến ghi phiên | 20 phút | Có môi trường thử phù hợp |
-| Đối soát nhóm credential ưu tiên | 25 phút | Lõi vault và máy đích sẵn sàng |
-| Pilot trọn luồng | 15 phút | Quyền, credential, đường phiên và bằng chứng đều đạt |
+| Task | Hypothetical duration | Can start when |
+|---|---|---|
+| Prepare isolated environment | 20 min | Recovery starts |
+| Verify backups and key material | 25 min | Team can access inputs |
+| Restore vault core | 30 min | Environment and inputs ready |
+| Verify session recording pipeline | 20 min | Suitable test env ready |
+| Reconcile priority credential group | 25 min | Vault core and targets ready |
+| End-to-end pilot | 15 min | Rights, credentials, session path, and evidence all pass |
 
-Nếu hai việc đầu bắt đầu cùng lúc, riêng đường “đầu vào → vault → đối soát → pilot” mất 25 + 30 + 25 + 15 = 95 phút trong giả định này. Thời gian thực tế còn phụ thuộc khi nào tuyến ghi phiên và các điều kiện khác đạt.
+If the first two tasks start together, the path "inputs → vault → reconciliation → pilot" alone takes 25 + 30 + 25 + 15 = 95 minutes in this assumption. Actual time also depends on when session recording and other conditions pass.
 
-Không cộng mọi dòng rồi kết luận đó là RTO. Cũng không lấy thời điểm vault chạy làm thời điểm đã đáp ứng RTO truy cập quản trị. Phải đo tới khi lát cắt dịch vụ đã vượt cổng nghiệm thu được định nghĩa.
+Do not add every row and call that RTO. Also do not treat vault startup as meeting administrative-access RTO. Measure until the service slice passes defined acceptance gates.
 
-Các con số trên chỉ minh họa cách lập kế hoạch; không phải định mức cho sản phẩm hay tổ chức cụ thể.
+Numbers above illustrate planning; they are not benchmarks for any specific product or organization.
 
-## 8. Ví dụ runbook có điều kiện chuyển bước
+## 8. Example runbook with transition gates
 
-Một runbook tốt tách rõ “thành phần đã chạy” khỏi “đã được phép phục vụ”. Dưới đây là mô hình dữ liệu minh họa, không phải cấu hình có thể nạp trực tiếp vào một sản phẩm PAM.
+A good runbook separates "component running" from "authorized to serve". Below is an illustrative data model, not a config directly loadable into a PAM product.
 
 ~~~yaml
 recoveryPlan:
@@ -470,13 +470,13 @@ recoveryPlan:
     requireOwnerReview: true
 ~~~
 
-Trong triển khai thực tế, mỗi bằng chứng cần có định danh, thời điểm, người kiểm tra và kết quả. Một chuỗi văn bản như “session-record-found” trong kế hoạch chưa phải bằng chứng nếu không liên kết tới một bản ghi thực tế đã được xác nhận.
+In real execution, every evidence item needs an identifier, timestamp, verifier, and outcome. A text string like "session-record-found" in a plan is not evidence until linked to a real verified record.
 
-Không đặt giá trị secret, khóa, recovery code hoặc token vào runbook. Các tham chiếu nhạy cảm phải tuân theo cơ chế kiểm soát truy cập của tổ chức.
+Never put secrets, keys, recovery codes, or tokens into runbooks. Sensitive references must obey organizational access controls.
 
-### 8.1. Trạng thái một đơn vị phục hồi
+### 8.1. States of a recovery unit
 
-Có thể dùng chuỗi trạng thái sau để đội vận hành hiểu cùng một nghĩa:
+Operations can use the following state chain for shared clarity:
 
 ~~~text
 PLANNED
@@ -493,159 +493,159 @@ PILOT_PASSED
    v
 RELEASED
 
-Bất kỳ cổng nào thất bại:
-giữ hoặc đưa phạm vi liên quan về HOLD, bảo toàn bằng chứng
+If any gate fails:
+hold or transition affected scope to HOLD, preserve evidence
 ~~~
 
-“RELEASED” chỉ áp dụng cho phạm vi đã ghi trong đơn vị đó. Một nhóm tài khoản được release không có nghĩa tất cả connector, tất cả ứng dụng hoặc toàn bộ module PAM đều hoàn tất phục hồi.
+"RELEASED" applies solely to the scope defined in that unit. One released account group does not mean all connectors, all applications, or all PAM modules have finished recovering.
 
-## 9. Tình huống thực hành: vault cũ, máy đích mới
+## 9. Practice scenario: old vault, new targets
 
-Một tổ chức vận hành PAM cho nhóm quản trị và một số dịch vụ tự động. Tại thời điểm sự cố:
+An organization operates PAM for admin teams and several automated services. At incident time:
 
-- Backup vault gần nhất lúc 08:00.
-- Tài khoản quản trị của nhóm máy A được xoay lúc 08:15.
-- Một kỹ sư bị thu hồi quyền quản trị lúc 08:20.
-- Một danh tính dịch vụ của ứng dụng B được cập nhật lúc 08:25.
-- Vault gặp sự cố lúc 08:40.
-- Đội phục hồi đưa bản backup 08:00 lên môi trường cách ly.
+- Latest vault backup is at 08:00.
+- Server group A admin accounts rotated at 08:15.
+- An engineer's admin rights were revoked at 08:20.
+- Application B's service identity was updated at 08:25.
+- Vault fails at 08:40.
+- Recovery team restores the 08:00 backup into an isolated environment.
 
-### 9.1. Điều gì sẽ xảy ra nếu mở toàn bộ ngay?
+### 9.1. What happens if everything opens immediately?
 
-Nhóm máy A có thể từ chối secret cũ. Cơ chế thử lại làm tăng nguy cơ khóa tài khoản. Người bị thu hồi quyền lúc 08:20 có thể thấy lại quyền lịch sử trong bản restore. Ứng dụng B có thể nhận secret cũ nếu secret provider phục hồi tự phát hành ngay.
+Server group A may reject old secrets. Retries increase account-lockout risk. The engineer revoked at 08:20 may regain historical permissions inside the restore. Application B may receive old secrets if the restored secret provider automatically begins serving.
 
-Nếu scheduler rotation được bật cùng lúc, nhiều trạng thái có thể thay đổi trước khi đội biết trạng thái ban đầu, làm đối soát và điều tra khó hơn.
+If rotation schedulers start simultaneously, states can mutate before the team knows baseline conditions, complicating reconciliation and investigation.
 
-### 9.2. Trình tự xử lý hợp lý
+### 9.2. Reasonable handling sequence
 
-**Bước 1: kiểm soát nguồn ghi và đường phát hành.** Cô lập thành phần cũ, giữ scheduler và provider ở phạm vi hạn chế. Ghi nhận những hệ thống có thể vẫn đang hoạt động bình thường bằng credential mới.
+**Step 1: control write sources and issuance paths.** Isolate old components; keep schedulers and providers restricted. Note systems still operating normally with new credentials.
 
-**Bước 2: xác nhận nền và lõi vault.** Kiểm tra đầu vào, thực hiện restore theo cơ chế được hỗ trợ, kiểm chứng giải mã và quyền đọc trong môi trường cách ly.
+**Step 2: verify foundation and vault core.** Inspect inputs, execute supported restore, verify decryption and read permissions inside the isolated environment.
 
-**Bước 3: cập nhật quyết định quyền.** Đối soát thông tin thu hồi lúc 08:20 từ nguồn thẩm quyền còn đáng tin trước khi cho nhóm quản trị đăng nhập production. Không mở lại quyền chỉ vì bản restore còn chứa membership cũ.
+**Step 3: update permission decisions.** Reconcile the 08:20 revocation from surviving authoritative sources before letting admin teams log into production. Never reopen access just because the restore still holds old memberships.
 
-**Bước 4: kiểm tra đường phiên và bằng chứng.** Xác nhận một phiên thử được ghi, truy xuất và gắn đúng danh tính. Đặt điều kiện chặn nếu không có tuyến ghi đạt yêu cầu.
+**Step 4: verify session and evidence paths.** Confirm a test session is recorded, retrievable, and bound to the exact identity. Block progress if no compliant logging path exists.
 
-**Bước 5: tách nhóm A và ứng dụng B.** Nhóm A được xử lý bằng quy trình hòa giải credential có kiểm soát. Với B, trước hết xác định ứng dụng đang dùng phiên bản nào, nguồn cấp nào và có thực sự cần thay đổi ngay hay không. Không phá một kết nối đang ổn định chỉ để làm dữ liệu trong vault trông giống backup.
+**Step 5: separate group A and application B.** Handle group A via controlled credential reconciliation. For B, first determine which version the app uses, from which source, and whether immediate change is truly needed. Never break a stable connection solely to make vault data look like the backup.
 
-**Bước 6: pilot từng đường sử dụng.** Một người được phép mở phiên tới mục tiêu đã đối soát; một yêu cầu của người đã bị thu hồi phải bị từ chối. Ứng dụng B được kiểm tra qua luồng lấy secret và kết nối thực tế.
+**Step 6: pilot each usage path.** An authorized person opens a session to a reconciled target; a request from the revoked user must be denied. Test application B through its secret-retrieval flow and live connection.
 
-**Bước 7: mở lại tác vụ tự động có giới hạn.** Chỉ khi trạng thái credential đã rõ và kiểm tra đạt, mở scheduler cho nhóm được phê duyệt. Theo dõi kết quả trước khi mở tiếp.
+**Step 7: reopen automated tasks within bounds.** Only once credential state is clear and tests pass, enable schedulers for approved groups. Observe results before expanding.
 
-### 9.3. Bằng chứng hoàn thành nên nói gì?
+### 9.3. What should completion evidence say?
 
-Báo cáo hữu ích không chỉ ghi “restore thành công”. Nó nên chỉ ra:
+A useful report does not just state "restore succeeded". It should document:
 
-- Backup nào đã được sử dụng và trạng thái lõi nào được phục hồi.
-- Quyền bị thu hồi sau backup đã được xử lý ra sao.
-- Nhóm credential nào đã đối soát, nhóm nào còn đang giữ hạn chế.
-- Phiên thử nào chứng minh đường truy cập và ghi bằng chứng hoạt động.
-- Ứng dụng nào đã được kiểm tra qua luồng sử dụng thật.
-- Thành phần cũ đã bị ngăn ghi bằng cách nào.
-- Tác vụ nào đã được mở lại, ai phê duyệt và thời điểm nào.
+- Which backup was used and which core state was restored.
+- How permissions revoked after the backup were handled.
+- Which credential groups were reconciled and which remain restricted.
+- Which test session proved access paths and evidence logging worked.
+- Which applications were verified through real usage flows.
+- How old components were prevented from writing.
+- Which tasks were reopened, who approved, and when.
 
-Không cần đưa secret vào bất kỳ mục bằng chứng nào.
+No secrets need appear in any evidence item.
 
-## 10. Điều chỉnh thứ tự theo loại sự cố
+## 10. Tailoring the sequence by incident type
 
-### 10.1. Chỉ mất một thành phần, còn nền tảng đáng tin
+### 10.1. Single-component loss with trusted foundation
 
-Nếu chỉ một gateway bị hỏng, không nên mặc định restore cả vault và cơ sở dữ liệu. Phạm vi phục hồi có thể giới hạn ở gateway, cấu hình tin cậy, đường ghi phiên và pilot các nhóm liên quan.
+If only one gateway failed, do not default to restoring the entire vault and database. Recovery scope may be limited to the gateway, trust settings, session recording path, and piloting affected groups.
 
-Đồ thị phụ thuộc vẫn cần được kiểm tra, nhưng các nút còn hoạt động và đã được xác minh không nhất thiết phải restore lại.
+The dependency graph still needs inspection, yet healthy verified nodes need not be restored.
 
-### 10.2. Sự cố rộng hoặc nghi xâm nhập
+### 10.2. Broad outage or suspected intrusion
 
-Khi nguồn danh tính, khóa, máy quản trị hoặc cụm PAM có khả năng bị ảnh hưởng, thứ tự phải ưu tiên dựng nền phục hồi đáng tin và xác định đầu vào phù hợp trước khi mở kết nối trở lại.
+When identity sources, keys, management hosts, or the PAM cluster may be affected, the sequence must prioritize building a clean recovery base and selecting verified inputs before reopening connectivity.
 
-Restore bản sao từ trước thời điểm gián đoạn không tự chứng minh đã loại bỏ nguyên nhân. Có thể cần cấp lại danh tính máy, chứng thư, credential và kiểm tra lại chính sách theo phạm vi điều tra.
+Restoring a backup predating disruption does not by itself prove the root cause was removed. Machine identities, certificates, and credentials may need reissuance and policies re-checked per investigation scope.
 
-Đội phục hồi nên ghi rõ điều đã biết, điều chưa biết và giới hạn phạm vi đang cho phép. Không dùng chữ “sạch” cho một môi trường mới chỉ vượt qua kiểm tra khởi động.
+Recovery teams should document what is known, what is unknown, and current permitted scope bounds. Never call an environment "clean" merely because it passed startup checks.
 
-### 10.3. Dịch vụ danh tính chưa sẵn sàng
+### 10.3. Identity service unavailable
 
-Chỉ mở đường phục hồi độc lập cho nhóm đã được xác nhận theo chính sách. Khi dịch vụ danh tính quay lại, kiểm tra đồng bộ danh tính, membership và các quyết định thu hồi trước khi chuyển người dùng sang đường xác thực bình thường.
+Open independent recovery paths only for policy-confirmed groups. When the identity service returns, verify identity sync, memberships, and revocation decisions before moving users back to normal auth paths.
 
-Phải có bước đóng quyền bootstrap và kiểm tra lại; nếu không, đường khẩn cấp dễ trở thành một đường quản trị tồn tại lâu dài ngoài vòng quản lý thường lệ.
+Bootstrap privileges must have a closure and verification step; otherwise emergency paths easily linger as permanent unmonitored admin channels.
 
-### 10.4. Kho bằng chứng lịch sử chưa phục hồi đủ
+### 10.4. Historical evidence store not yet fully restored
 
-Tách hai bài toán:
+Separate two problems:
 
-- Bảo đảm các sự kiện và phiên mới được ghi đúng ngay từ khi mở quyền.
-- Phục hồi và đối soát kho lịch sử theo kế hoạch riêng.
+- Ensuring new events and sessions are properly logged from the moment privileges open.
+- Restoring and reconciling historical stores on a separate plan.
 
-Nếu có hàng đợi sự kiện tạm, cần ghi nhận định danh nguồn, thứ tự hoặc số thứ tự khi có, thời gian nguồn và thời gian tiếp nhận. Khi nhập lại, phải xử lý nguy cơ trùng hoặc thiếu theo cơ chế của hệ thống.
+If temporary event queues are used, record source identifiers, sequence numbers if available, source time, and ingest time. On re-import, handle duplicate or missing records per system mechanisms.
 
-Không sửa timestamp cũ để tạo cảm giác dòng thời gian liền mạch. Ghi nhận sai lệch đồng hồ và khoảng trống bằng chứng như một phần của hồ sơ phục hồi.
+Never alter old timestamps to create an illusion of a seamless timeline. Record clock skew and evidence gaps as part of the recovery record.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Vì sao gây vấn đề | Cách cải thiện |
+| Mistake | Why it causes issues | Improvement |
 |---|---|---|
-| Dùng một danh sách cố định cho mọi sự cố | Phụ thuộc và phạm vi ảnh hưởng khác nhau | Lập đồ thị, chọn nhánh phục hồi theo tình huống |
-| Coi vault khởi động là PAM đã phục hồi | Chưa kiểm tra quyền, credential và phiên | Nghiệm thu theo năng lực trọn luồng |
-| Mở rotation ngay sau restore | Có thể đổi trạng thái trước khi đối soát | Giữ hạn chế, mở theo nhóm đã kiểm chứng |
-| Đặt credential cũ trở lại máy đích | Có thể tái sử dụng secret lộ hoặc phá ứng dụng | Hòa giải bằng cơ chế được hỗ trợ, có owner |
-| Khôi phục quyền nguyên trạng | Có thể làm sống lại quyền đã thu hồi | Đối soát thay đổi sau backup |
-| Dùng credential nằm trong chính vault đang hỏng để phục hồi vault | Tạo vòng phụ thuộc bootstrap | Thiết kế và diễn tập điểm khởi đầu độc lập |
-| Chờ đầy đủ kho lịch sử rồi mới nghĩ tới log mới | Giai đoạn phục hồi có thể thiếu bằng chứng | Chuẩn bị tuyến ghi mới từ sớm |
-| Chỉ kiểm tra yêu cầu được phép | Không phát hiện cấp quyền quá rộng | Thử cả cho phép, từ chối và hết hạn |
-| Không ngăn cụm cũ ghi trở lại | Có thể tạo hai nguồn điều khiển | Kiểm chứng fencing và quyền ghi |
-| Không thu hồi quyền phục hồi | Để lại quyền đặc biệt kéo dài | Đưa thu hồi bootstrap vào cổng kết thúc |
+| Using one fixed checklist for every incident | Dependencies and blast radius vary | Build a graph; pick recovery branches per scenario |
+| Treating vault startup as PAM recovered | Permissions, credentials, and sessions untested | Accept by end-to-end capability |
+| Enabling rotation immediately after restore | Can mutate state before reconciliation | Keep restricted; open by verified groups |
+| Setting old credentials back on targets | Can reuse leaked secrets or break apps | Reconcile via supported mechanisms with owners |
+| Restoring permissions as-is | Can resurrect revoked rights | Reconcile changes made after backup |
+| Using credentials inside the broken vault to restore the vault | Creates bootstrap circular dependency | Design and drill an independent starting point |
+| Waiting for full history before addressing new logs | Recovery window lacks evidence | Prepare new logging pipeline early |
+| Testing only permitted requests | Misses overly broad grants | Test allow, deny, and expiration |
+| Failing to stop old cluster from writing | Can create split control | Verify fencing and write rights |
+| Not revoking recovery privileges | Leaves lingering elevated access | Include bootstrap revocation in closure gate |
 
-## 12. Diễn tập recovery order
+## 12. Drilling recovery order
 
-Diễn tập cần thực hiện trong phạm vi được cho phép, với dữ liệu và mục tiêu phù hợp. Giá trị của diễn tập nằm ở việc chứng minh các phụ thuộc và cổng chuyển bước thực sự hoạt động.
+Drills must occur within authorized scope with suitable data and targets. Drill value lies in proving dependencies and transition gates actually work.
 
-Một kịch bản hữu ích nên có ít nhất một sai lệch có chủ đích:
+A useful scenario should include at least one intentional discrepancy:
 
-- Credential đã thay đổi sau thời điểm backup.
-- Một người dùng đã bị thu hồi quyền.
-- Một tuyến ghi phiên chưa sẵn sàng.
-- Một thành phần cũ cố kết nối lại.
-- Một ứng dụng còn giữ secret khác phiên bản.
-- Một nguồn thời gian hoặc chứng thư chưa đạt yêu cầu.
+- A credential changed after the backup timestamp.
+- A user whose privileges were revoked.
+- A session-recording pipeline not yet ready.
+- An old component attempting to reconnect.
+- An application holding a different secret version.
+- A time source or certificate failing requirements.
 
-Đội thực hiện phải phát hiện sai lệch và giữ đúng nhóm ở trạng thái hạn chế. Một cuộc diễn tập chỉ có các bước thành công sẽ khó cho biết cổng kiểm chứng có thực sự ngăn mở quyền sai hay không.
+Executors must catch the discrepancy and hold the corresponding group in restricted state. A drill with only happy paths rarely shows whether verification gates actually block improper privilege opening.
 
-### 12.1. Các chỉ số nên ghi nhận
+### 12.1. Metrics to record
 
-- Thời gian tới khi có môi trường phục hồi đáng tin.
-- Thời gian tới khi lõi vault được kiểm chứng trong phạm vi cách ly.
-- Thời gian tới khi lát cắt nghiệp vụ ưu tiên đầu tiên được nghiệm thu.
-- Số tài khoản đã đối soát so với tổng phạm vi cần mở.
-- Số quyền lịch sử bị chặn trước khi release.
-- Thời gian tới khi tuyến ghi bằng chứng mới được xác minh.
-- Số nhóm phải dừng do cổng kiểm tra thất bại.
-- Số quyền tạm còn tồn tại sau khi kết thúc.
+- Time to establish a trustworthy recovery environment.
+- Time to verify vault core in isolated scope.
+- Time until the first priority business slice passes acceptance.
+- Accounts reconciled versus total scope needing opening.
+- Historical privileges blocked before release.
+- Time until the new evidence pipeline is verified.
+- Groups halted due to failed gate checks.
+- Temporary privileges still remaining after closure.
 
-Không cải thiện số đo bằng cách đổi định nghĩa hoàn thành giữa chừng. Nếu chỉ đạt đường truy cập khẩn cấp giới hạn, báo đúng năng lực đó và phần còn lại chưa phục hồi.
+Do not improve metrics by shifting the definition of done mid-exercise. If only a restricted emergency path succeeded, report that exact capability and what remains unrecovered.
 
-### 12.2. Câu hỏi tự kiểm tra
+### 12.2. Self-check questions
 
-**1. Vì sao vault đã giải mã được dữ liệu nhưng chưa nên mở toàn bộ connector?**
+**1. Why can the vault be decrypted yet all connectors still remain closed?**
 
-Vì còn phải đối soát quyền hiện hành, credential trên hệ thống đích, nguồn ghi cũ và đường bằng chứng. Connector có thể kích hoạt thay đổi hoặc phát hành secret trước khi các trạng thái này được xác nhận.
+Because current permissions, target credentials, old writers, and evidence paths still need reconciliation. Connectors could trigger changes or issue secrets before these states are confirmed.
 
-**2. Có nên chờ restore toàn bộ bản ghi phiên cũ rồi mới mở một nhóm quản trị ưu tiên?**
+**2. Should we wait to restore all historical session recordings before opening a priority admin group?**
 
-Tùy yêu cầu của nhóm đó và phương án được chấp thuận. Điều kiện bắt buộc của tuyến truy cập cần ghi phiên là có tuyến ghi bằng chứng mới đạt yêu cầu trước khi mở. Nếu truy cập lịch sử cũng là phụ thuộc bắt buộc của nghiệp vụ hoặc chính sách, nhóm đó phải chờ phụ thuộc tương ứng.
+It depends on that group's requirements and approved approach. Mandatory for a session-recorded path is having the new evidence pipeline verified before opening. If historical access is also a hard business or policy dependency, that group must wait for it.
 
-**3. Backup vault cũ hơn credential trên máy đích thì có nên đặt máy đích về credential trong backup?**
+**3. If the vault backup is older than target credentials, should targets be set to the backup credential?**
 
-Không tự động làm như vậy. Cần xác định trạng thái, owner, phụ thuộc ứng dụng và thực hiện quy trình hòa giải được hỗ trợ. Khôi phục dịch vụ không đồng nghĩa quay secret về giá trị lịch sử.
+Do not do so automatically. Determine state, owners, and app dependencies, and run supported reconciliation. Restoring service does not mean reverting secrets to historical values.
 
-**4. Tại sao RTO của PAM nên gắn với một năng lực cụ thể?**
+**4. Why should PAM RTO tie to a specific capability?**
 
-Vì đường truy cập khẩn cấp, quản trị có ghi phiên, phân phối secret và truy xuất lịch sử có các phụ thuộc khác nhau. Một mốc “PAM đã lên” không thể hiện đầy đủ khả năng sử dụng thực tế.
+Because emergency access, recorded admin, secret delivery, and history retrieval have distinct dependencies. A single "PAM is up" milestone fails to reflect real usability.
 
-**5. Bước nào kết thúc quyền bootstrap?**
+**5. Which step ends bootstrap privileges?**
 
-Cổng kết thúc phục hồi phải thu hồi hoặc đóng đường bootstrap theo thiết kế, hết hạn các quyền tạm, xử lý credential đã sử dụng trong khẩn cấp khi cần và lưu bằng chứng hậu kiểm. Việc dịch vụ chính hoạt động trở lại không tự làm các quyền này biến mất.
+The recovery closure gate must revoke or close bootstrap paths as designed, expire temporary rights, handle credentials used during emergencies as needed, and retain post-review evidence. Returning the primary service does not automatically make those rights disappear.
 
-## Kết luận
+## Conclusion
 
-Recovery order của PAM là một kế hoạch **khôi phục năng lực có điều kiện**. Đồ thị phụ thuộc xác định điều gì phải sẵn sàng; ưu tiên nghiệp vụ xác định nhánh cần phục hồi trước; các cổng kiểm chứng xác định khi nào được mở quyền.
+PAM recovery order is a **conditional capability restoration** plan. Dependency graphs determine what must be ready; business priorities determine which branch recovers first; verification gates determine when privileges may open.
 
-Trình tự tốt bắt đầu từ nền phục hồi đáng tin, kiểm chứng dữ liệu và vật liệu khóa, phục hồi điều khiển quyền và bằng chứng, đối soát credential rồi mở từng lát cắt dịch vụ. Kết thúc chỉ khi các đường đặc quyền đã trở lại quản lý bình thường và quyền phục hồi tạm thời đã được xử lý.
+A solid sequence begins with a trusted recovery foundation, verifies data and key material, restores permission and evidence controls, reconciles credentials, and opens service slices incrementally. It finishes only once privileged paths return to normal governance and temporary recovery privileges are closed.

@@ -1,152 +1,152 @@
-# Migration sang Argon2: chuyển đổi hệ thống lưu mật khẩu an toàn
+# Migrating to Argon2: Transitioning a Password Storage System Safely
 
-> **Chương:** Argon2
+> **Chapter:** Argon2
 >
-> **Phạm vi học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ đăng nhập.
+> **Module Scope:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords safely against offline guessing; distinguishing password hashing from encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning costs, upgrading hashes, and protecting logins.
 >
-> **Mục tiêu bài học:** Thiết kế và triển khai quy trình chuyển password hash hiện hữu sang **Argon2id** mà vẫn xác minh được mật khẩu cũ trong thời gian chuyển tiếp, không cần biết hay lưu mật khẩu gốc, không vô tình làm mất quyền truy cập tài khoản.
+> **Lesson Objective:** Design and implement a workflow to transition existing password hashes to **Argon2id** while still verifying legacy passwords during the transition period, without knowing or storing original passwords, and without inadvertently locking users out of their accounts.
 
-## 1. Migration sang Argon2 là gì?
+## 1. What Is Migration to Argon2?
 
-Một hệ thống xác thực có thể đã lưu mật khẩu bằng bcrypt, scrypt, PBKDF2 hoặc thuật toán cũ như SHA-256. Khi yêu cầu an toàn thay đổi, nhóm phát triển muốn dùng **Argon2id**, biến thể Argon2 thường được ưu tiên cho password hashing nhờ đặc tính *memory-hard*: mỗi lần thử đoán mật khẩu cần một lượng bộ nhớ đáng kể cùng chi phí tính toán.
+An authentication system may already store passwords using bcrypt, scrypt, PBKDF2, or older algorithms such as SHA-256. As security requirements evolve, engineering teams want to adopt **Argon2id**, the Argon2 variant commonly preferred for password hashing due to its *memory-hard* design: every password guess requires substantial memory alongside computational cost.
 
-**Migration sang Argon2id** gồm hai việc khác nhau:
+**Migrating to Argon2id** involves two distinct tasks:
 
-1. **Mọi mật khẩu mới** (đăng ký, đổi, đặt lại mật khẩu) được hash bằng Argon2id với salt ngẫu nhiên riêng và các tham số chi phí hiện hành.
-2. **Các hash đã lưu** được chuyển đổi dần bằng cách xác minh mật khẩu người dùng nhập theo thuật toán cũ, sau đó tạo hash Argon2id **từ chính mật khẩu vừa xác minh**.
+1. **All new passwords** (registrations, changes, password resets) are hashed using Argon2id with unique random salts and current cost parameters.
+2. **Existing stored hashes** are migrated gradually by verifying the user-submitted password with the legacy algorithm, then creating an Argon2id hash **from that exact verified password**.
 
-Việc này không giống đổi tên trường hay thay chuỗi tiền tố của hash. Password hashing là phép biến đổi một chiều, **không thể khôi phục mật khẩu gốc từ hash cũ**. Chẳng hạn:
+This is not like renaming a column or altering a hash prefix string. Password hashing is a one-way transformation; **the original password cannot be recovered from an old hash**. For example:
 
 ~~~text
-Hash cũ  = bcrypt(password, salt_cu, cost_cu)
-Hash mới = Argon2id(password, salt_moi, m, t, p)
+Old hash = bcrypt(password, old_salt, old_cost)
+New hash = Argon2id(password, new_salt, m, t, p)
 
-Không thể tính đúng Hash mới chỉ từ Hash cũ.
+You cannot compute the right New hash from Old hash alone.
 ~~~
 
-Nếu không có mật khẩu gốc do người dùng nhập lại, ứng dụng thường không thể chuyển bản ghi sang Argon2id theo đúng nghĩa. Băm tiếp hash cũ bằng Argon2id tạo một cơ chế *hash lồng*, có ngữ nghĩa xác minh và mô hình rủi ro khác; không được xem đó là thay thế trực tiếp cho Argon2id(password) và không nên sử dụng như giải pháp migration mặc định.
+Without the original password re-entered by the user, the application generally cannot migrate a record to true Argon2id. Hashing the old hash again with Argon2id creates a *nested hash* mechanism with different verification semantics and a different risk model; it must not be treated as a direct replacement for `Argon2id(password)` and should not be used as a default migration strategy.
 
-### Vì sao cần chuyển?
+### Why Migrate?
 
-| Tình huống hiện tại | Rủi ro hoặc giới hạn | Hướng xử lý |
+| Current situation | Risk or limitation | Recommended action |
 | --- | --- | --- |
-| SHA-256/MD5 mật khẩu (kể cả tự ghép salt) | Hàm hash chung tính rất nhanh; kẻ có bảng hash dễ thử số lượng lớn ứng viên ngoại tuyến. | Ưu tiên lộ trình chuyển khẩn trương, có thể buộc đặt lại mật khẩu theo mức độ rủi ro. |
-| bcrypt | Được dùng rộng rãi nhưng không memory-hard như Argon2id; nhiều phiên bản chỉ xử lý 72 byte đầu vào. | Duy trì verifier cũ có thời hạn, giải quyết rõ quy tắc 72 byte, rồi rehash khi người dùng đăng nhập. |
-| PBKDF2-HMAC | Có thể phù hợp yêu cầu tuân thủ nhưng chủ yếu tiêu thụ CPU; không memory-hard theo cách của Argon2id. | Xem xét yêu cầu FIPS/certification trước khi chuyển; giữ metadata PRF, salt và số vòng khi xác minh hash cũ. |
-| scrypt | Đã có tính memory-hard, nhưng cách điều chỉnh tham số và hỗ trợ thư viện khác Argon2id. | Chuyển nếu có lý do vận hành/chính sách rõ; duy trì định dạng verifier cũ trong thời gian cần thiết. |
-| Argon2id với m/t/p quá thấp | Chưa đạt chính sách hiện tại dù đúng thuật toán. | **Nâng tham số** bằng rehash sau xác minh thành công; không cần đổi thuật toán. |
+| SHA-256/MD5 passwords (even with manual salts) | General-purpose hashes run very fast; attackers with the hash table can test massive candidate volumes offline. | Prioritize an urgent migration path; consider forced password resets based on risk severity. |
+| bcrypt | Widely used but not memory-hard like Argon2id; many implementations process only the first 72 input bytes. | Maintain the old verifier for a bounded window, resolve the 72-byte rule explicitly, and rehash at login. |
+| PBKDF2-HMAC | May satisfy compliance rules but is mainly CPU-bound; not memory-hard like Argon2id. | Check FIPS/certification mandates before switching; keep PRF, salt, and iteration metadata when verifying legacy hashes. |
+| scrypt | Already memory-hard, though parameter tuning and library support differ from Argon2id. | Migrate if operational or policy reasons warrant it; keep the legacy verifier format as needed. |
+| Argon2id with overly low m/t/p | Fails current policy despite being the right algorithm. | **Upgrade parameters** by rehashing after successful verification; no algorithm change needed. |
 
-Migration không xóa được mật khẩu đã bị lộ. Nếu trước đó bảng hash đã bị đánh cắp, đối thủ vẫn có thể giữ và tấn công bản sao cũ. Tùy sự cố, người dùng có thể cần đổi mật khẩu, phiên đăng nhập cần thu hồi và hệ thống cần tăng cường các lớp phòng vệ.
+Migration does not erase already-leaked passwords. If the hash table was previously stolen, adversaries can still retain and attack the old copy. Depending on the incident, users may need password resets, sessions may need revocation, and defensive layers may need strengthening.
 
-## 2. Kiểm kê và phân loại dữ liệu trước khi chuyển
+## 2. Inventorying and Classifying Data Before Migrating
 
-Không thể viết một verifier cũ chung cho mọi hệ thống. Trước khi thay đổi mã, phải lập bản đồ **thuật toán, định dạng và hành vi thực tế** của các bản ghi hiện hữu.
+You cannot write one universal legacy verifier for every system. Before modifying code, map the **actual algorithms, formats, and behaviors** of existing records.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Bản ghi đang dùng bcrypt, PBKDF2, scrypt, Argon2i/Argon2id hay một định dạng tự chế? Có nhiều đời hệ thống cùng ghi dữ liệu không?
-- Hash có chứa đầy đủ salt, thuật toán, số vòng/cost và phiên bản hay không? Nếu lưu ở nhiều cột, tên và kiểu dữ liệu ra sao?
-- Mật khẩu đã từng bị thay đổi trước khi hash chưa: trim khoảng trắng, lowercase, chuẩn hóa Unicode, mã hóa UTF-8/UTF-16, cắt byte hoặc pre-hash?
-- Hệ thống có **pepper** hay bí mật ngoài DB không? Bản ghi nào phụ thuộc phiên bản khóa nào, verifier cũ có còn sử dụng được không?
-- Có giới hạn độ dài (đặc biệt bcrypt 72 byte), độ dài đầu vào phi lý hoặc hash lỗi không?
-- Bao nhiêu tài khoản còn hoạt động, rất lâu không đăng nhập, bị khóa, chưa xác minh email, hoặc đã yêu cầu reset mật khẩu?
-- Có tiêu chuẩn tuân thủ bắt buộc, ví dụ sử dụng bộ mật mã đã được xác nhận FIPS, làm ảnh hưởng lựa chọn Argon2id không?
+- Do records use bcrypt, PBKDF2, scrypt, Argon2i/Argon2id, or a custom homegrown format? Have multiple generations of the system written records?
+- Do hashes contain full salt, algorithm, iteration/cost, and version details? If stored across multiple columns, what are their names and data types?
+- Were passwords transformed before hashing: whitespace trimming, lowercasing, Unicode normalization, UTF-8/UTF-16 encoding, byte truncation, or pre-hashing?
+- Does the system use a **pepper** or external secret outside the DB? Which records depend on which key version, and is the old verifier still functional?
+- Are there length limits (especially bcrypt's 72-byte limit), unreasonable input lengths, or malformed hashes?
+- How many accounts are active, long-inactive, locked, unverified by email, or pending password reset?
+- Are there mandatory compliance standards, such as FIPS-validated cryptographic modules, that affect choosing Argon2id?
 
-Nếu hệ thống đã có cột **password_scheme**, hãy lưu/đối chiếu một giá trị định danh rõ ràng cho từng bản ghi. Nếu chưa có, có thể cần **backfill metadata từ định dạng hash đã được xác minh** trước khi bật dual verifier; không được suy đoán tùy tiện chỉ từ độ dài chuỗi hoặc dữ liệu tên tài khoản.
+If the system already has a **password_scheme** column, store/verify an explicit identifier per record. If not, you may need to **backfill metadata from verified hash formats** before enabling a dual verifier; never guess arbitrarily based solely on string length or username data.
 
-Ví dụ dữ liệu mong đợi:
+Expected data layout example:
 
 ~~~text
 user_id | password_scheme | password_hash
 ------- | --------------- | -------------------------------
 1001    | bcrypt          | $2b$... (salt + cost + hash)
-1002    | pbkdf2_sha256   | định dạng cũ có salt + iterations
+1002    | pbkdf2_sha256   | legacy format with salt + iterations
 1003    | argon2id        | $argon2id$v=19$m=...,t=...,p=...$...
 ~~~
 
-Đây là **mô hình minh họa**, không phải các chuỗi hash hoàn chỉnh. Các tiền tố có thể giúp định tuyến trong những định dạng chuẩn đã được chấp nhận; **không** tin vào một tiền tố bất kỳ do client gửi hay tự chọn. Thuật toán và dữ liệu xác minh phải đến từ bản ghi lưu trữ tin cậy được kiểm soát quyền ghi.
+This is an **illustrative model**, not complete hash strings. Prefixes can help route among approved standard formats; **never** trust an arbitrary prefix sent by a client or chosen dynamically. Algorithm and verification data must come from a write-protected, trusted storage record.
 
-### Phân loại để chọn đường migration
+### Classification for Choosing Migration Paths
 
-| Nhóm tài khoản | Có thể verify bằng hệ thống cũ? | Phương án |
+| Account group | Verifiable with legacy system? | Strategy |
 | --- | --- | --- |
-| Hash chuẩn, có salt/tham số và verifier còn hoạt động | Có | Rehash sang Argon2id khi đăng nhập thành công. |
-| Hash Argon2id đúng định dạng nhưng cost thấp | Có | Verify theo tham số lưu trong hash, sau đó nâng m/t/p. |
-| Hash cũ thiếu salt, hash quá nhanh hoặc có bằng chứng bị lộ | Có thể | Đánh giá mức khẩn cấp; có thể yêu cầu reset thay vì chờ đăng nhập thông thường. |
-| Hash không xác định thuật toán, dữ liệu bị hỏng, pepper cũ không còn | Không đáng tin cậy | Dùng quy trình khôi phục danh tính và đặt lại mật khẩu. |
-| Tài khoản không quay lại trong thời hạn migration | Không có mật khẩu vừa nhập | Hạn chế/khóa cơ chế cũ theo chính sách và yêu cầu reset khi quay lại. |
+| Standard hash with salt/params and working verifier | Yes | Rehash to Argon2id upon successful login. |
+| Well-formed Argon2id hash with low cost | Yes | Verify using parameters in the hash, then raise m/t/p. |
+| Legacy hash missing salt, overly fast hash, or evidence of breach | Possibly | Assess urgency; consider forcing a password reset rather than waiting for normal login. |
+| Unknown algorithm, corrupted data, missing legacy pepper | Unreliable | Use identity recovery and password reset workflows. |
+| Accounts not returning within the migration window | No submitted password | Restrict/disable legacy verification per policy and require a reset on return. |
 
-Không cố gắng “sửa” hash thiếu dữ liệu bằng cách đoán salt hoặc ép thuật toán khác xác minh.
+Do not try to "repair" incomplete hashes by guessing salts or forcing another algorithm to verify them.
 
-## 3. Chọn định dạng Argon2id đích
+## 3. Selecting the Target Argon2id Format
 
-**Argon2** có các biến thể Argon2d, Argon2i và **Argon2id**. Với password hashing trong ứng dụng web, Argon2id thường là lựa chọn phù hợp nhờ cân bằng giữa chống dò đoán trên phần cứng song song và giảm một số rủi ro kênh kề. Hãy dùng thư viện có API cấp cao để tạo/verify hash, tránh tự hiện thực Argon2.
+**Argon2** includes Argon2d, Argon2i, and **Argon2id**. For web application password hashing, Argon2id is typically the right choice because it balances parallel-hardware guessing resistance with reduced side-channel risks. Use a library offering a high-level API to create/verify hashes rather than implementing Argon2 yourself.
 
-Ví dụ định dạng PHC:
+Example PHC format:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<hash-encoded>
 ~~~
 
-| Trường | Ý nghĩa | Nguyên tắc |
+| Field | Meaning | Principle |
 | --- | --- | --- |
-| **v** | Phiên bản định dạng/thuật toán. | Giữ trong hash để thư viện biết cách verify. |
-| **m** | Dung lượng bộ nhớ của một phép hash (KiB trong API ví dụ). | Chọn theo khả năng RAM và mức bảo vệ mong muốn. |
-| **t** | Số lượt xử lý trên vùng nhớ. | **Không phải số giây**; đo độ trễ thực tế. |
-| **p** | Số lane/mức song song. | Cân nhắc với CPU và số phép verify đồng thời. |
-| **salt** | Giá trị ngẫu nhiên riêng cho mỗi lần tạo hash. | Để thư viện tự sinh bằng CSPRNG; không dùng chung giữa các tài khoản. |
-| **hash** | Kết quả tạo từ mật khẩu và các tham số. | Chỉ lưu hash, không lưu mật khẩu bản rõ. |
+| **v** | Format/algorithm version. | Keep inside the hash so the library knows how to verify. |
+| **m** | Memory footprint of one hash (KiB in example APIs). | Pick based on RAM capacity and desired protection level. |
+| **t** | Number of passes over the memory region. | **Not seconds**; measure real latency. |
+| **p** | Number of lanes/parallelism. | Balance with CPU cores and concurrent verification count. |
+| **salt** | Random value unique to each hash creation. | Let the library generate via CSPRNG; never share across accounts. |
+| **hash** | Output derived from password and parameters. | Store only the hash, never the plaintext password. |
 
-Một cấu hình **minh họa để benchmark**, không phải mặc định phù hợp mọi hệ thống:
+An **illustrative configuration for benchmarking**, not a universal default for every system:
 
 ~~~text
-Argon2id: m = 65536 KiB (64 MiB), t = 3, p = 1, salt = 16 byte
+Argon2id: m = 65536 KiB (64 MiB), t = 3, p = 1, salt = 16 bytes
 ~~~
 
-Nên đối chiếu mức tối thiểu hiện hành từ OWASP và hồ sơ tham số trong RFC 9106, rồi đánh giá tài nguyên thực tế. Cần tính cả **concurrency**: 30 phép hash ở m = 64 MiB có thể cần khoảng 1,875 GiB bộ nhớ hashing, chưa tính overhead. Mức t cao tăng thời gian giữ tài nguyên; tăng chi phí quá mạnh có thể biến API đăng nhập thành điểm từ chối dịch vụ.
+Check current OWASP baselines and RFC 9106 parameter profiles, then evaluate actual resources. Factor in **concurrency**: 30 hashes at m = 64 MiB can require roughly 1.875 GiB of hashing memory before overhead. High `t` increases how long resources are held; pushing costs too high can turn the login API into a denial-of-service bottleneck.
 
-Không nên tự nối salt với mật khẩu rồi chạy SHA-256 thay cho Argon2id. Hash thông thường như SHA-256 là phép băm nhanh, khác **password hashing có chi phí cao**; mã hóa đối xứng như AES là phép biến đổi có thể giải mã bằng khóa, cũng không thay thế cơ chế xác minh mật khẩu một chiều.
+Do not manually concatenate salt with password and run SHA-256 instead of Argon2id. General-purpose hashes like SHA-256 are fast hashes, unlike **cost-intensive password hashing**; symmetric encryption like AES is key-decryptable and does not replace a one-way password verification mechanism.
 
-## 4. Chiến lược chuyển đổi: ghi mới trước, đọc cả cũ lẫn mới
+## 4. Transition Strategy: Write New First, Read Both Old and New
 
-Một migration có kiểm soát thường sử dụng **dual verifier** trong khoảng thời gian hữu hạn: bộ xác minh đọc được cả hash cũ và Argon2id, còn mọi thao tác **ghi hash mới** dùng Argon2id.
+A controlled migration typically runs a **dual verifier** for a bounded period: the verification layer reads both legacy hashes and Argon2id, while all **new hash writes** use Argon2id.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu đăng nhập qua TLS"] --> B["Áp dụng rate limit và kiểm soát tài nguyên"]
-    B --> C["Tìm tài khoản, lấy scheme + hash đã lưu"]
-    C --> D{"Scheme đã lưu?"}
-    D -- "argon2id" --> E["Verify bằng Argon2id với salt/cost đã lưu"]
-    D -- "bcrypt hoặc PBKDF2/scrypt cũ" --> F["Verify bằng thuật toán và quy tắc cũ"]
-    D -- "Không hỗ trợ hoặc dữ liệu hỏng" --> G["Không cấp phiên; khôi phục/đặt lại mật khẩu"]
-    E --> H{"Mật khẩu đúng?"}
+    A["Receive login request over TLS"] --> B["Apply rate limits and resource controls"]
+    B --> C["Look up account, fetch stored scheme + hash"]
+    C --> D{"Stored scheme?"}
+    D -- "argon2id" --> E["Verify with Argon2id using stored salt/cost"]
+    D -- "Legacy bcrypt or PBKDF2/scrypt" --> F["Verify using legacy algorithm and rules"]
+    D -- "Unsupported or corrupted data" --> G["Do not issue session; recover/reset password"]
+    E --> H{"Password valid?"}
     F --> H
-    H -- "Không" --> I["Báo lỗi đăng nhập chung"]
-    H -- "Có" --> J["Hoàn tất MFA và các kiểm tra bắt buộc"]
-    J --> K{"Scheme/cost đã đạt chính sách mới?"}
-    K -- "Chưa" --> L["Hash mật khẩu vừa nhập bằng Argon2id + salt mới"]
-    L --> M["Cập nhật hash bằng compare-and-swap"]
-    K -- "Rồi" --> N["Hoàn tất phiên đăng nhập an toàn"]
-    M --> O{"Bản ghi có thay đổi đồng thời?"}
-    O -- "Không" --> N
-    O -- "Có" --> P["Kiểm tra lại trạng thái; từ chối nếu không còn hợp lệ"]
+    H -- "No" --> I["Return generic login error"]
+    H -- "Yes" --> J["Complete MFA and mandatory checks"]
+    J --> K{"Scheme/cost meets new policy?"}
+    K -- "No" --> L["Hash submitted password with Argon2id + new salt"]
+    L --> M["Update hash via compare-and-swap"]
+    K -- "Yes" --> N["Complete secure login session"]
+    M --> O{"Record changed concurrently?"}
+    O -- "No" --> N
+    O -- "Yes" --> P["Recheck state; reject if no longer valid"]
 ~~~
 
-Các trạng thái cần phân biệt:
+States to distinguish:
 
-1. **Tài khoản mới:** Argon2id ngay từ đầu, không tạo thêm hash bằng thuật toán cũ.
-2. **Tài khoản bcrypt/PBKDF2/scrypt:** verify bằng đúng thuật toán, salt, cost và quy tắc xử lý đầu vào tương ứng với hash đã lưu. Chỉ khi mật khẩu đúng mới tạo Argon2id hash mới.
-3. **Tài khoản Argon2id nhưng chi phí thấp:** verify bằng tham số trong hash cũ, sau đó dùng kiểm tra cần rehash để nâng chi phí.
-4. **Tài khoản không tồn tại/sai mật khẩu:** trả cùng kiểu thông báo thất bại; xử lý chống account enumeration và credential stuffing.
-5. **Thiếu thuật toán/secret bắt buộc:** dừng xác thực bản ghi đó một cách có kiểm soát; không bỏ qua kiểm tra cũ để “cứu” đăng nhập.
+1. **New accounts:** Argon2id from the start; never write new hashes with legacy algorithms.
+2. **bcrypt/PBKDF2/scrypt accounts:** verify using the exact algorithm, salt, cost, and input preprocessing matching the stored hash. Generate a new Argon2id hash only when the password is valid.
+3. **Low-cost Argon2id accounts:** verify using parameters in the old hash, then check whether a rehash is needed to raise costs.
+4. **Non-existent account / wrong password:** return the same failure response; protect against account enumeration and credential stuffing.
+5. **Missing algorithm / required secret:** fail verification for that record in a controlled manner; never bypass legacy checks just to "rescue" login.
 
-Một số hệ thống chọn thực hiện rehash **sau khi toàn bộ MFA/chính sách đăng nhập thành công** để tránh ghi vào cơ sở dữ liệu cho yêu cầu chưa hoàn tất xác thực. Khi đó, mật khẩu chỉ được giữ tạm thời trong bộ nhớ trong phạm vi request để phục vụ rehash; tuyệt đối không đưa vào hàng đợi, log hoặc storage lâu dài. Nếu rehash ngay sau bước xác minh mật khẩu nhưng trước MFA, cần có lý do và giới hạn tác động rõ ràng.
+Some systems choose to rehash **after all MFA and login policies succeed** to avoid database writes for unauthenticated or incomplete requests. In that case, the password is kept only ephemerally in request-scoped memory for rehashing; never place it in queues, logs, or durable storage. If rehashing right after password verification but before MFA, document the rationale and impact bounds clearly.
 
-## 5. Thực hành Python: từ bcrypt sang Argon2id
+## 5. Python Practice: From bcrypt to Argon2id
 
-Giả sử hệ thống cũ dùng bcrypt và hiện lưu hai trường **password_scheme** và **password_hash**. Mục tiêu là xác minh bcrypt khi cần, nhưng **mọi hash mới** đều tạo bằng Argon2id. Ví dụ này không tự chạy thao tác database hay cấp session; phần cập nhật nguyên tử sẽ được mô tả riêng.
+Suppose the legacy system used bcrypt and now stores two fields: **password_scheme** and **password_hash**. The goal is to verify bcrypt when needed, while **all new hashes** are created with Argon2id. This example omits database calls and session issuance; atomic updates are covered separately.
 
-Cài thư viện:
+Install libraries:
 
 ~~~bash
 pip install argon2-cffi bcrypt
@@ -171,11 +171,11 @@ class StoredPassword:
 
 
 class PasswordRecordError(Exception):
-    """Hash không hợp lệ hoặc thuật toán không hỗ trợ."""
+    """Invalid hash or unsupported algorithm."""
 
 
 class PasswordResetRequired(Exception):
-    """Không thể xác minh một cách tương thích và an toàn."""
+    """Cannot verify safely and compatibly."""
 
 
 argon = PasswordHasher(
@@ -189,7 +189,7 @@ argon = PasswordHasher(
 
 
 def hash_new_password(raw_password: str) -> StoredPassword:
-    # Thư viện sinh salt mới cho từng lần hash.
+    # The library generates a new salt for each hash.
     return StoredPassword("argon2id", argon.hash(raw_password))
 
 
@@ -197,7 +197,7 @@ def verify_and_prepare_upgrade(
     raw_password: str,
     stored: StoredPassword,
 ) -> tuple[bool, StoredPassword | None]:
-    """Kết quả: (mật khẩu khớp, bản ghi mới nếu cần nâng cấp)."""
+    """Returns: (password matched, replacement record if upgrade needed)."""
 
     if stored.scheme == "argon2id":
         if not stored.encoded_hash.startswith("$argon2id$"):
@@ -216,8 +216,8 @@ def verify_and_prepare_upgrade(
     if stored.scheme == "bcrypt":
         encoded_input = raw_password.encode("utf-8")
 
-        # Nhiều hệ thống bcrypt cũ đã cắt ngầm input sau 72 byte.
-        # Không được tự cắt trong migration khi chưa biết quy tắc gốc.
+        # Many legacy bcrypt systems silently truncated input after 72 bytes.
+        # Do not truncate during migration without knowing the original rule.
         if len(encoded_input) > 72:
             raise PasswordResetRequired("Legacy bcrypt input exceeds 72 bytes")
 
@@ -236,20 +236,20 @@ def verify_and_prepare_upgrade(
     raise PasswordRecordError("Unknown password scheme")
 ~~~
 
-Điểm cần kiểm tra trong ví dụ:
+Points to verify in this example:
 
-- Với bản ghi **Argon2id**, thư viện xác minh theo salt/m/t/p được lưu trong chuỗi hash. Phương thức **check_needs_rehash** so sánh với cấu hình hiện tại để quyết định có cần nâng cấp.
-- Với bản ghi **bcrypt**, thư viện xác minh hash cũ; nếu đúng, mật khẩu vừa nhập được hash **trực tiếp** bằng Argon2id với salt mới. Hash bcrypt cũ không được dùng làm mật khẩu đầu vào cho Argon2id.
-- Chỉ hai scheme đã được thiết kế rõ mới được chấp nhận. Nếu hệ thống có PBKDF2 hoặc scrypt, triển khai verifier riêng theo định dạng **có thật**, kèm thử nghiệm tương thích; không viết nhánh “đoán thuật toán” một cách tùy tiện.
-- Lỗi hash hỏng hoặc thiếu thuật toán khác với sai mật khẩu về mặt vận hành: cần cảnh báo nội bộ và quy trình đặt lại mật khẩu, nhưng phản hồi bên ngoài không được tiết lộ trạng thái tài khoản.
-- **Giới hạn bcrypt 72 byte:** các phiên bản/thư viện cũ có thể đã âm thầm cắt byte. Một ứng dụng không biết chính xác quy tắc cũ không được tùy tiện cắt mật khẩu hiện tại rồi chuyển hash theo giả định. Ví dụ chọn luồng reset cho đầu vào vượt 72 byte; nếu có dữ liệu và kiểm thử chứng minh quy tắc tiền xử lý cũ, migration phải được thiết kế riêng, có đánh giá rủi ro.
-- Nếu trước đây bcrypt nhận **pre-hash**, pepper hoặc chuỗi Unicode được chuyển đổi, ví dụ không thể áp dụng nguyên xi: phải bảo toàn chính xác quy tắc xác minh cũ trước khi tính Argon2id từ mật khẩu người dùng.
+- For **Argon2id** records, the library verifies using the salt/m/t/p embedded in the hash string. **check_needs_rehash** compares against current configuration to decide whether an upgrade is needed.
+- For **bcrypt** records, the library verifies the legacy hash; if valid, the newly entered password is hashed **directly** with Argon2id and a fresh salt. The legacy bcrypt hash is never fed as the password input to Argon2id.
+- Only the two explicitly designed schemes are accepted. If your system has PBKDF2 or scrypt, implement dedicated verifiers matching the **real** formats along with compatibility tests; never write an arbitrary "guess the algorithm" branch.
+- Corrupted hashes or missing algorithms differ operationally from wrong passwords: raise internal alerts and route to password reset, while external responses never leak account state.
+- **bcrypt 72-byte limit:** older versions/libraries may have silently truncated bytes. An application unsure of exact legacy rules must not arbitrarily truncate current passwords and migrate under guesswork. This example routes inputs exceeding 72 bytes to a reset flow; if data and tests prove the legacy preprocessing rule, design a dedicated, risk-reviewed migration path.
+- If bcrypt previously received a **pre-hash**, pepper, or normalized Unicode string, this snippet cannot be used verbatim: preserve exact legacy verification rules before computing Argon2id from the user's password.
 
-Với hệ thống mới, cần kiểm tra mật khẩu yếu/đã lộ, cho phép passphrase dài và khoảng trắng, giới hạn kích thước đầu vào để ngăn cạn tài nguyên, dùng chuẩn hóa Unicode nhất quán nếu có chính sách, và truyền **nguyên giá trị mật khẩu theo quy tắc đã công bố** vào hàm hash/verify.
+For new systems, check against weak/leaked passwords, permit long passphrases and spaces, bound input size to prevent resource exhaustion, enforce consistent Unicode normalization if required by policy, and pass **the exact password value per published policy** into hash/verify functions.
 
-### Kiểm tra nhanh các tính chất cơ bản
+### Quick Checks of Basic Properties
 
-Các kiểm thử sau dùng mật khẩu giả lập và giả định bcrypt cũ đã xử lý đầu vào dưới giới hạn 72 byte:
+These tests use a synthetic password and assume legacy bcrypt processed inputs under the 72-byte limit:
 
 ~~~python
 test_password = "ViDuMatKhauDuDai2026!"
@@ -274,16 +274,16 @@ assert not bad and none_upgrade is None
 
 assert hash_new_password(test_password).encoded_hash != (
     hash_new_password(test_password).encoded_hash
-)  # Salt riêng cho mỗi lần hash.
+)  # Unique salt for each hash.
 ~~~
 
-Dòng kiểm tra hai hash khác nhau có xác suất sai cực nhỏ do trùng salt, phù hợp để minh họa nhưng không nên dùng làm cam kết toán học tuyệt đối. Độ mạnh thực tế còn phụ thuộc mật khẩu, tham số, thư viện và bảo vệ luồng đăng nhập.
+The assertion checking two hashes differ has a tiny mathematical chance of salt collision, making it suitable for illustration rather than an absolute mathematical guarantee. Actual strength still depends on passwords, parameters, libraries, and login-flow defenses.
 
-## 6. Cập nhật dữ liệu nguyên tử, tránh ghi đè khi đăng nhập đồng thời
+## 6. Atomic Data Updates: Preventing Overwrites During Concurrent Logins
 
-Nếu hai thiết bị đăng nhập cùng lúc, hoặc người dùng vừa đặt lại mật khẩu trong khi một yêu cầu đăng nhập đang rehash, câu lệnh ghi đơn giản theo **user_id** có thể ghi đè hash mới hơn bằng mật khẩu vừa được xác minh từ **bản ghi đã cũ**.
+If two devices log in simultaneously, or a user resets their password while a login request is rehashing, a plain write keyed only on **user_id** can overwrite a newer hash with a password verified from an **older record**.
 
-Giải pháp thường dùng là cập nhật có điều kiện (*compare-and-swap*, CAS), so khớp đầy đủ scheme/hash và/hoặc phiên bản bản ghi:
+The common solution is a conditional update (*compare-and-swap*, CAS) matching the full scheme/hash and/or record version:
 
 ~~~sql
 UPDATE users
@@ -297,120 +297,120 @@ WHERE id = :user_id
   AND password_version = :old_version;
 ~~~
 
-**Chỉ khi đúng một hàng được cập nhật**, migration mới áp dụng lên bản ghi đã xác minh. Nếu số hàng cập nhật bằng 0, hệ thống phải kiểm tra lại trạng thái: có thể người dùng vừa đổi/reset mật khẩu, hoặc một request khác đã nâng cấp hash. **Không** tự động ghi đè sau đó; không cấp session dựa trên trạng thái xác thực đã bị thay thế mà chưa kiểm tra lại theo chính sách.
+**Only when exactly one row is updated** does migration apply to the verified record. If 0 rows are updated, the system must recheck state: the user may have changed/reset their password, or another request already upgraded the hash. **Never** blindly overwrite afterward; never issue a session based on superseded authentication state without revalidating against policy.
 
-Trong ứng dụng thực tế, cột **password_version** cũng hỗ trợ đánh dấu lần thay đổi mật khẩu và điều phối việc thu hồi session. Cần thiết kế chính sách tăng phiên bản, xác thực lại và phiên đang hoạt động thống nhất giữa các API.
+In real applications, a **password_version** column also marks password changes and coordinates session revocation. Design version-increment, re-authentication, and active-session policies consistently across all APIs.
 
-### Đối với hash Argon2id cũ và hash mới
+### For Legacy and New Argon2id Hashes
 
-Một cột **password_hash** đủ dài để lưu toàn bộ chuỗi PHC thường đã chứa salt, tham số và kết quả Argon2id. Có thể lưu thêm **password_scheme** để định tuyến giữa nhiều thuật toán, nhưng không nhân bản salt hoặc tự cắt chuỗi PHC thành các đoạn nếu thư viện không yêu cầu. **Không lưu mật khẩu bản rõ hoặc một bản mã hóa có thể giải mã của nó để tiện migration**.
+A **password_hash** column sized to store the full PHC string already contains salt, parameters, and Argon2id output. You can store **password_scheme** to route across multiple algorithms, without duplicating salts or splitting PHC strings into segments unless required by a library. **Never store plaintext passwords or decryptable ciphertexts of passwords for migration convenience**.
 
-## 7. Tài khoản không đăng nhập, đặt lại mật khẩu và xử lý sự cố
+## 7. Inactive Accounts, Password Resets, and Incident Handling
 
-Migration theo đăng nhập chỉ diễn ra cho các tài khoản có mật khẩu vừa được **xác minh thành công**. Những tài khoản lâu không đăng nhập sẽ giữ hash cũ cho tới khi người dùng quay lại hoặc hệ thống thực hiện quy trình đặt lại mật khẩu hợp lệ.
+Login-driven migration only happens for accounts whose passwords were **successfully verified**. Long-inactive accounts keep legacy hashes until the user returns or the system executes a valid password reset flow.
 
-Những lựa chọn thực tế:
+Practical options:
 
-| Nhóm | Cách xử lý |
+| Group | Handling |
 | --- | --- |
-| Người dùng hoạt động thường xuyên | Rehash Argon2id khi hoàn tất đăng nhập; theo dõi tiến độ bằng số lượng bản ghi theo scheme. |
-| Người dùng ít đăng nhập | Cho phép verifier cũ trong thời hạn được phê duyệt; thông báo trước mốc ngừng hỗ trợ. |
-| Tài khoản không hoạt động quá lâu | Khi quay lại, đưa vào luồng đặt lại mật khẩu hoặc tái xác minh theo chính sách thay vì giữ thuật toán cũ mãi. |
-| Hash không còn xác minh được, thiếu pepper cũ | Dùng kênh khôi phục tài khoản; không bỏ qua kiểm tra hash hoặc dùng salt/pepper mặc định. |
-| Thuật toán/hash bị lộ với nguy cơ cao | Cân nhắc buộc reset, thu hồi session, giới hạn rủi ro và thông báo theo quy trình ứng phó sự cố. |
+| Regularly active users | Rehash to Argon2id on completed login; track progress via record counts per scheme. |
+| Infrequent users | Allow legacy verifiers for an approved window; notify ahead of end-of-support deadlines. |
+| Long-inactive accounts | On return, route to a password reset or policy-compliant re-verification flow rather than retaining legacy algorithms indefinitely. |
+| Unverifiable hashes or missing legacy pepper | Use account recovery channels; never skip hash checks or fall back to default salts/peppers. |
+| High-risk algorithm/hash compromise | Consider forced resets, session revocation, risk containment, and incident response notifications. |
 
-Đặt lại mật khẩu **không được** gửi mật khẩu gốc qua email hoặc cho nhân viên hỗ trợ truy xuất mật khẩu. Quy trình reset dùng token ngẫu nhiên đủ mạnh, ngắn hạn, sử dụng một lần, được bảo vệ và kiểm tra đúng mục đích. Mật khẩu mới sau reset phải được hash **trực tiếp bằng Argon2id** với salt mới.
+Password resets **must never** email original passwords or allow support staff to view passwords. Reset flows use strong random, short-lived, single-use tokens protected and validated for their exact purpose. The new password after reset must be hashed **directly with Argon2id** and a new salt.
 
-**Pepper cần xử lý riêng:** Nếu hệ thống cũ bổ sung HMAC bằng khóa pepper ngoài DB, việc verify hash cũ có thể vẫn cần khóa đó. Khi muốn đổi sang Argon2id và đồng thời xoay pepper, phải quản lý **pepper_version**, bảo vệ khóa trong secret manager/HSM và có kế hoạch xử lý tài khoản chưa quay lại. Mất hoặc lộ pepper có thể buộc reset; không thể suy pepper/mật khẩu từ hash cũ.
+**Peppers require dedicated handling:** If the legacy system applied an HMAC with an external pepper outside the DB, verifying legacy hashes may still require that key. When switching to Argon2id and rotating peppers simultaneously, manage **pepper_version**, store keys in a secret manager/HSM, and plan for accounts that do not return. Losing or leaking a pepper may force resets; neither pepper nor password can be inferred from old hashes.
 
-### Tránh nhầm migration với việc “mã hóa lại”
+### Avoid Confusing Migration with "Re-Encryption"
 
-Mã hóa đối xứng cho phép giải mã nếu có khóa; người ta có thể đổi khóa bọc dữ liệu theo thiết kế. **Password hashing một chiều** không có thao tác giải mã hash. Vì vậy không thể lấy một bộ hash bcrypt rồi “chạy batch đổi sang Argon2id” bằng cách đọc toàn bộ bảng mà không có mật khẩu người dùng. Muốn xử lý hàng loạt tài khoản chưa đăng nhập, thường phải áp dụng **chiến dịch đặt lại mật khẩu**, không phải tác vụ chuyển đổi hash nền.
+Symmetric encryption allows decryption when holding the key; data can be re-wrapped under a new key by design. **One-way password hashing** has no decryption operation. Therefore, you cannot take a table of bcrypt hashes and "run a batch job converting them to Argon2id" by reading the table without user passwords. Handling inactive accounts in bulk generally requires a **password reset campaign**, not a background hash-conversion job.
 
-## 8. Triển khai theo giai đoạn và rollback an toàn
+## 8. Phased Rollout and Safe Rollback
 
-Một chiến lược triển khai nhiều bước giảm nguy cơ lỗi tương thích và khả năng khóa hàng loạt người dùng.
+A multi-step deployment strategy reduces compatibility bugs and mass lockouts.
 
-| Giai đoạn | Việc thực hiện | Điều kiện chuyển tiếp |
+| Phase | Action | Transition criterion |
 | --- | --- | --- |
-| **0. Chuẩn bị** | Kiểm kê scheme, thiết kế schema, benchmark Argon2id, kiểm tra hiệu năng đăng nhập và khôi phục tài khoản. | Xác định chính xác các biến thể hash cũ và chính sách đích. |
-| **1. Phát hành khả năng đọc** | Triển khai ứng dụng có thể **verify cả legacy và Argon2id**, nhưng tạm thời giữ nguyên chế độ ghi cũ nếu cần đồng bộ fleet. | Mọi instance, job đổi mật khẩu và API đăng nhập đều hiểu Argon2id. |
-| **2. Chuyển ghi mới** | Bật Argon2id cho đăng ký, đổi/reset mật khẩu; cho phép rehash khi đăng nhập thành công. | Không còn instance chỉ hiểu hash cũ ở luồng đọc. |
-| **3. Theo dõi migration** | Quan sát tỷ lệ scheme, số lượng rehash, lỗi xác minh, CAS conflict, độ trễ và tài nguyên. | Tỷ lệ lỗi không tăng bất thường; khả năng chịu tải đạt mục tiêu. |
-| **4. Giảm phạm vi legacy** | Đặt hạn cho bản ghi chưa chuyển; mời reset hoặc đặt lại bắt buộc với nhóm cần xử lý. | Không còn tài khoản hoạt động phụ thuộc verifier cũ, hoặc có đường reset hợp lệ. |
-| **5. Gỡ legacy** | Ngừng ghi, loại bỏ verifier/thư viện/secret cũ và dữ liệu chuyển tiếp không còn cần. | Chính sách tương thích, backup và quy trình phục hồi đã được phê duyệt. |
+| **0. Preparation** | Inventory schemes, design schema, benchmark Argon2id, test login and recovery performance. | Legacy hash variants and target policy clearly identified. |
+| **1. Deploy read capability** | Roll out app version able to **verify both legacy and Argon2id**, temporarily keeping old write mode if fleet sync is needed. | Every instance, password job, and login API understands Argon2id. |
+| **2. Switch new writes** | Enable Argon2id for registration, changes/resets; enable rehash on successful login. | No instances remain on read paths that only understand legacy hashes. |
+| **3. Monitor migration** | Watch scheme ratios, rehash counts, verification errors, CAS conflicts, latency, and resources. | Error rates normal; load capacity meets targets. |
+| **4. Sunset legacy** | Set deadlines for unmigrated records; prompt resets or enforce resets where needed. | No active accounts depend on legacy verifiers, or valid reset paths exist. |
+| **5. Remove legacy** | Stop writing, remove legacy verifiers/libraries/secrets and obsolete transition data. | Compatibility policy, backups, and recovery runbooks approved. |
 
-**Rollback phải tương thích với dữ liệu đã ghi.** Sau khi một instance tạo hash Argon2id, rollback về phiên bản ứng dụng **chỉ biết bcrypt/PBKDF2** sẽ khiến tài khoản đó không đăng nhập được. Vì vậy phát hành khả năng đọc Argon2id trước khi bật ghi là bước then chốt. Khi xảy ra sự cố triển khai, có thể tạm ngừng **rehash tự động** hoặc giới hạn lưu lượng trong khi giữ khả năng verify Argon2id; **không ép hash Argon2id mới trở về thuật toán yếu** chỉ để thuận tiện rollback.
+**Rollbacks must remain compatible with already-written data.** Once any instance creates an Argon2id hash, rolling back to an app version that **only understands bcrypt/PBKDF2** will lock that account out of logging in. Deploying Argon2id read support before enabling writes is therefore crucial. If a deployment incident occurs, you can pause **automatic rehashing** or throttle traffic while keeping Argon2id verification enabled; **never downgrade new Argon2id hashes back to weaker algorithms** solely for rollback convenience.
 
-Trong migration, có thể xuất hiện dịch vụ đăng ký, đổi mật khẩu, luồng mobile, worker hỗ trợ và API quản trị cùng dùng chung bảng người dùng. Mọi nơi **ghi hoặc xác minh mật khẩu** cần dùng chính sách nhất quán. Nếu một đường ghi cũ vẫn tạo bcrypt sau thời điểm chuyển, số bản ghi legacy sẽ tăng trở lại dù luồng web chính hoạt động đúng.
+During migration, registration services, password-change endpoints, mobile flows, support workers, and admin APIs may all share the user table. Every code path that **writes or verifies passwords** must follow consistent policy. If one old write path continues creating bcrypt hashes after cutover, legacy records will creep back up even while the main web flow works properly.
 
-## 9. Kiểm thử trước khi phát hành
+## 9. Pre-Release Testing
 
-Khi migration thay đổi lớp xác thực, cần kiểm thử cả **đúng chức năng** lẫn **khả năng vận hành dưới tải**.
+When migration touches the authentication layer, test both **functional correctness** and **operational behavior under load**.
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| Tài khoản bcrypt cũ, mật khẩu đúng | Verify bằng bcrypt, tạo Argon2id hash mới, CAS thành công, hoàn tất xác thực. |
-| Tài khoản bcrypt cũ, mật khẩu sai | Thất bại; **không** rehash hoặc thay đổi bản ghi. |
-| Tài khoản Argon2id mới, mật khẩu đúng | Verify thành công; không rehash nếu tham số đạt chính sách. |
-| Tài khoản Argon2id cost thấp | Verify bằng tham số cũ từ PHC, sau đó rehash bằng tham số hiện hành. |
-| Salt khác nhau cho cùng mật khẩu | Hai lần tạo Argon2id hash thường cho chuỗi khác nhau; cả hai đều verify được. |
-| Đổi mật khẩu xảy ra cùng lúc với rehash | CAS thất bại cho bản ghi cũ; không ghi đè mật khẩu mới và không cấp phiên từ trạng thái đã lỗi thời. |
-| Hash lỗi/không biết scheme | Fail closed, không thử thuật toán tùy tiện; cảnh báo nội bộ và dùng luồng reset. |
-| Tài khoản không tồn tại | Thông báo thất bại chung; xử lý độ trễ để giảm tiết lộ sự tồn tại tài khoản. |
-| Legacy có khoảng trắng/Unicode | Xác minh đúng theo quy tắc thực tế của dữ liệu cũ; hash mới lưu mật khẩu vừa xác minh theo chính sách rõ ràng. |
-| Bcrypt cũ với đầu vào dài hơn 72 byte | Đường xử lý tương thích/đặt lại mật khẩu theo quy tắc đã kiểm chứng; không âm thầm cắt input. |
-| Nhiều request login đồng thời | Giới hạn CPU/RAM, rate limiting, hàng đợi có hạn và không gây tăng lỗi nghiêm trọng. |
-| Rollback trong khi đã có hash Argon2id | Verifier của phiên bản rollback vẫn đọc được Argon2id. |
+| Legacy bcrypt account, valid password | Verifies via bcrypt, creates new Argon2id hash, CAS succeeds, completes auth. |
+| Legacy bcrypt account, wrong password | Fails; **no** rehash or record modification. |
+| New Argon2id account, valid password | Verifies successfully; no rehash if parameters meet policy. |
+| Low-cost Argon2id account | Verifies using old PHC params, then rehashes with current params. |
+| Different salts for identical password | Two Argon2id hashes normally yield different strings; both verify successfully. |
+| Concurrent password change during rehash | CAS fails for the stale record; does not overwrite newer password or issue session from stale state. |
+| Corrupted hash / unknown scheme | Fails closed without arbitrary algorithm guesses; internal alert and reset flow. |
+| Non-existent account | Generic failure message; handle timing differences to reduce account enumeration. |
+| Legacy whitespace/Unicode | Verifies accurately per actual legacy data rules; new hash stores verified password per clear policy. |
+| Legacy bcrypt with input over 72 bytes | Compatible/password-reset path per tested rule; never silently truncate input. |
+| Many concurrent login requests | Bounded CPU/RAM, rate limiting, bounded queues, and no severe error spikes. |
+| Rollback while Argon2id hashes exist | Rolled-back version's verifier still reads Argon2id. |
 
-Không đo bảo mật bằng việc một request hash mất nhiều mili giây. Phải xác minh số liệu **latency p95/p99**, CPU, RAM, lượng tác vụ hash đồng thời, tỷ lệ rehash và thời gian chờ. Với Argon2id m = 64 MiB, 40 tác vụ đồng thời có thể cần gần **2,5 GiB RAM** cho bộ nhớ hashing, chưa tính chi phí của dịch vụ.
+Do not measure security by how many milliseconds a single hash request takes. Verify **p95/p99 latency**, CPU, RAM, concurrent hashes, rehash rates, and queue wait times. With Argon2id m = 64 MiB, 40 concurrent operations can require nearly **2.5 GiB of RAM** for hashing memory alone, excluding service overhead.
 
-Về bảo vệ đăng nhập, duy trì HTTPS/TLS, rate limiting, cơ chế giảm account enumeration (thông báo chung và xử lý chênh lệch thời gian), MFA phù hợp, cookie/session an toàn và giới hạn input để không cho phép yêu cầu quá lớn gây cạn tài nguyên. **Rate limiting của API không ngăn việc thử hash ngoại tuyến** nếu bản sao cơ sở dữ liệu bị lấy cắp.
+For login protection, maintain HTTPS/TLS, rate limiting, account-enumeration mitigations (generic messages and timing parity), appropriate MFA, secure cookies/sessions, and input bounds so oversized requests cannot exhaust resources. **API rate limiting does not prevent offline hash cracking** if a database copy is stolen.
 
-### Các chỉ số cần theo dõi
+### Metrics to Monitor
 
-- **Tỷ lệ hash theo scheme/cost:** bcrypt, PBKDF2, scrypt, Argon2id, Argon2id đã nâng tham số.
-- **Số lần rehash thành công và CAS conflict:** giúp phát hiện đường ghi còn tạo hash cũ hoặc vấn đề đồng thời.
-- **Lỗi theo loại đã phân nhóm an toàn:** sai mật khẩu, hash lỗi, thiếu secret, rate limiting, tài khoản cần reset; không ghi mật khẩu hoặc toàn bộ hash vào telemetry.
-- **Độ trễ và tài nguyên:** p50/p95/p99 verify, CPU, RSS RAM, số verify đồng thời và tỷ lệ timeout.
-- **Tỷ lệ tài khoản lâu không đăng nhập:** để tính toán thời hạn gỡ verifier cũ và chuẩn bị kênh khôi phục.
+- **Hash distribution by scheme/cost:** bcrypt, PBKDF2, scrypt, Argon2id, upgraded-parameter Argon2id.
+- **Successful rehashes and CAS conflicts:** helps spot write paths still creating legacy hashes or concurrency issues.
+- **Safely grouped error types:** wrong password, corrupted hash, missing secret, rate limited, reset required; never log passwords or full hashes into telemetry.
+- **Latency and resources:** verify p50/p95/p99, CPU, RSS RAM, concurrent verifications, and timeout rate.
+- **Long-inactive account ratio:** informs deadlines for retiring legacy verifiers and sizing recovery channels.
 
-## 10. Tình huống thực tế: chuyển từ bcrypt sang Argon2id
+## 10. Real-World Scenario: Moving from bcrypt to Argon2id
 
-Một dịch vụ đã dùng bcrypt nhiều năm và muốn dùng Argon2id. Nhóm phát triển định thay hàm hash trong API đăng ký và xóa ngay thư viện bcrypt.
+A service has used bcrypt for years and wants to adopt Argon2id. The development team plans to swap the hash function in the registration API and immediately delete the bcrypt library.
 
-Cách triển khai đó khiến người dùng cũ **không thể đăng nhập**: cơ sở dữ liệu vẫn chứa bcrypt hash và Argon2id verifier không thể xác minh chúng. Thay vào đó, dịch vụ cần hỗ trợ đọc cả hai định dạng trong giai đoạn chuyển tiếp.
+That approach would break logins for **all existing users**: the database still holds bcrypt hashes, and an Argon2id verifier cannot validate them. Instead, the service must support reading both formats during a transition period.
 
-Giả sử người dùng Minh có bản ghi bcrypt:
+Suppose user Minh has a bcrypt record:
 
 ~~~text
-Trước migration:
+Before migration:
 password_scheme = bcrypt
-password_hash   = <bcrypt-hash-cũ>
+password_hash   = <old-bcrypt-hash>
 ~~~
 
-Minh đăng nhập bằng mật khẩu đúng. Server xác minh bằng bcrypt theo cách ứng dụng cũ thực sự đã dùng. Sau khi hoàn tất xác thực, server gọi Argon2id hash với mật khẩu **vừa nhập**, sinh salt mới và ghi:
+Minh logs in with the right password. The server verifies via bcrypt exactly as the legacy app did. After completing authentication, the server invokes Argon2id on the **newly submitted** password, generates a new salt, and writes:
 
 ~~~text
-Sau migration:
+After migration:
 password_scheme = argon2id
-password_hash   = <PHC-Argon2id-mới-với-salt-và-m-t-p>
+password_hash   = <new-PHC-Argon2id-with-salt-and-m-t-p>
 ~~~
 
-Ở lần đăng nhập tiếp theo, hệ thống dùng Argon2id trực tiếp. Nếu vài năm sau cần tăng m/t, ứng dụng chỉ cần verify hash Argon2id cũ rồi rehash bằng tham số mới khi thích hợp. Minh không cần biết thuật toán backend đã đổi; nhưng người dùng không đăng nhập trong thời hạn migration có thể được yêu cầu đặt lại mật khẩu để ngừng hỗ trợ bcrypt hoàn toàn.
+On the next login, the system uses Argon2id directly. If m/t needs raising a few years later, the application simply verifies the old Argon2id hash and rehashes with the new parameters when appropriate. Minh does not need to know the backend algorithm changed; however, users who do not log in during the migration window may be required to reset their passwords before bcrypt support is retired completely.
 
-### Checklist triển khai migration
+### Migration Implementation Checklist
 
-1. **Kiểm kê** đầy đủ thuật toán, salt, tham số, cách xử lý input và pepper của các hash cũ.
-2. **Chọn Argon2id và benchmark** m/t/p trên hạ tầng mục tiêu, tính cả tải đồng thời.
-3. **Phát hành verifier kép trước** khi ứng dụng bắt đầu lưu hash Argon2id.
-4. **Ghi hash mới bằng Argon2id**, sinh salt mới và lưu định dạng chuẩn có metadata đầy đủ.
-5. **Chỉ rehash sau khi xác minh mật khẩu hợp lệ**, dùng chính mật khẩu vừa nhập, không dùng hash cũ làm password.
-6. **Cập nhật bằng CAS**, xử lý tranh chấp đổi/reset mật khẩu và không cấp phiên theo trạng thái đã lỗi thời.
-7. **Giới hạn thời gian hỗ trợ legacy**, có quy trình reset cho tài khoản không hoạt động hoặc không thể verify.
-8. **Giám sát và chuẩn bị rollback tương thích**, không đưa mật khẩu, pepper hoặc hash vào log.
-9. **Giữ các lớp phòng vệ đăng nhập**: rate limit, MFA, TLS, bảo vệ phiên và kiểm soát DoS.
+1. **Inventory** all legacy algorithms, salts, parameters, input preprocessing, and peppers.
+2. **Select Argon2id and benchmark** m/t/p on target infrastructure, including concurrent load.
+3. **Deploy dual verifiers first** before the application starts writing Argon2id hashes.
+4. **Write new hashes using Argon2id**, generating fresh salts and storing standard formats with complete metadata.
+5. **Rehash only after valid password verification**, using the newly submitted password, never using the old hash as a password.
+6. **Update via CAS**, handling password change/reset races and never issuing sessions on stale state.
+7. **Time-box legacy support**, providing a reset flow for inactive or unverifiable accounts.
+8. **Monitor and maintain compatible rollbacks**, never putting passwords, peppers, or hashes into logs.
+9. **Keep login defenses intact:** rate limits, MFA, TLS, session protection, and DoS controls.
 
-**Ghi nhớ:** Migration sang Argon2id là một quá trình chuyển **cách xác minh mật khẩu và cách ghi hash**, không phải chuyển đổi hàng loạt một chiều từ hash cũ. Thành công cần tương thích có thời hạn với dữ liệu cũ, tạo hash mới từ mật khẩu đã xác minh, tham số chi phí phù hợp và phương án xử lý tài khoản chưa quay lại.
+**Key takeaway:** Migrating to Argon2id is a transition in **how passwords are verified and how hashes are written**, not a one-way batch conversion from old hashes. Success requires time-bounded compatibility with legacy data, creating new hashes from verified passwords, well-benchmarked cost parameters, and a plan for accounts that have not yet returned.
 
-**Tài liệu tham khảo:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Đối chiếu tài liệu thư viện, các yêu cầu bảo mật và chính sách vận hành hiện hành trước khi lựa chọn tham số triển khai.
+**References:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Consult library documentation, security requirements, and current operational policies before finalizing deployment parameters.

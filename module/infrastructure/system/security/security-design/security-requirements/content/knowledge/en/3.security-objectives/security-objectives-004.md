@@ -1,133 +1,133 @@
 # Authenticity
 
-## 1. Authenticity là mục tiêu bảo vệ điều gì?
+## 1. What does Authenticity protect?
 
-**Authenticity — tính xác thực — là thuộc tính cho phép có cơ sở tin rằng một thực thể, thông điệp hoặc hiện vật đúng là đối tượng hay nguồn mà nó tuyên bố đại diện.** Trong phần mềm, câu hỏi cốt lõi thường là: “Yêu cầu này thực sự gắn với danh tính nào?”, “Kết quả này có đến từ nguồn được chấp nhận không?” hoặc “Đây có phải đúng bản phát hành mà hệ thống dự định sử dụng không?”.
+**Authenticity is the property that provides grounds to trust that an entity, message, or artifact is genuinely the object or source it claims to represent.** In software, the core questions are typically: "Which identity is this request genuinely bound to?", "Did this result come from an accepted source?", or "Is this the exact release artifact the system intends to use?".
 
-Ví dụ, một nền tảng học tập nhận kết quả từ dịch vụ chấm bài tự động. Thông điệp chứa mã học viên, mã bài và điểm. Chỉ vì JSON có trường `source: grading-service` hoặc yêu cầu có tiêu đề `X-Service-Name` không có nghĩa nguồn gửi đã được xác minh. Nếu hệ thống tin ngay các giá trị tự khai này, một bên khác có thể giả danh dịch vụ để gửi điểm.
+For example, a learning platform receives results from an automated grading service. The message contains student ID, assignment ID, and score. Just because the JSON has a field `source: grading-service` or the request has an `X-Service-Name` header does not mean the sender has been verified. If the system immediately trusts these self-asserted values, another party can impersonate the service to submit scores.
 
-Mục tiêu authenticity là thiết lập căn cứ tin cậy cho nguồn và đối tượng đang được sử dụng. Để trở thành yêu cầu bảo mật, mục tiêu phải được cụ thể hóa: xác thực nguồn nào, đối với dữ liệu nào, trong ngữ cảnh nào, bằng chứng nào được chấp nhận và hệ thống làm gì khi bằng chứng không hợp lệ.
+The authenticity objective is to establish a trustworthy basis for the source and object being used. To become a security requirement, the objective must be concretized: which source is verified, for which data, in which context, which evidence is accepted, and what the system does when evidence is invalid.
 
-Trong bài này, ví dụ xuyên suốt là một nền tảng học tập có người dùng đăng nhập, giảng viên sửa điểm và dịch vụ chấm tự động gửi kết quả. Các giả định và con số minh họa được nêu trong bài chỉ phục vụ giải thích cách đặc tả, không phải một cấu hình chung cho mọi hệ thống.
+In this lesson, the running example is a learning platform with logged-in users, instructors editing grades, and an automated grading service submitting results. Illustrative assumptions and numbers in the lesson serve only to explain how to specify requirements, not a universal configuration for every system.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing easily confused concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Key question | Example |
 | --- | --- | --- |
-| Authenticity — tính xác thực | Đối tượng hoặc nguồn có đúng như tuyên bố không? | Kết quả chấm có gắn với đúng dịch vụ chấm đã được cấu hình không? |
-| Authentication — xác thực danh tính | Quy trình nào kiểm tra bằng chứng về danh tính? | Máy chủ kiểm tra thông tin xác thực để thiết lập principal của người gọi. |
-| Integrity — tính toàn vẹn | Dữ liệu có bị thay đổi trái với điều kiện được bảo vệ không? | Điểm và mã bài không bị sửa trên phần dữ liệu đã được kiểm chứng. |
-| Authorization — phân quyền | Chủ thể này có được thực hiện hành động với tài nguyên này không? | Dịch vụ chấm chỉ được gửi kết quả cho công việc được giao trong đúng trường. |
-| Confidentiality — tính bí mật | Ai có thể biết dữ liệu? | Bên nghe lén không đọc được điểm đang truyền. |
-| Freshness — tính mới theo ngữ cảnh | Bằng chứng hoặc thông điệp còn phù hợp ở thời điểm sử dụng không? | Một kết quả cũ không bị phát lại để gây tác động lần nữa. |
-| Khả năng quy trách nhiệm | Có thể liên kết hành động với chủ thể và bằng chứng nào? | Audit lưu danh tính đã được xác minh và mã công việc tương ứng. |
+| Authenticity | Is the object or source genuinely what it claims to be? | Is the grading result bound to the exact configured grading service? |
+| Identity authentication | Which process verifies identity evidence? | The server checks credentials to establish the caller's principal. |
+| Integrity | Has the data been altered contrary to protected conditions? | The score and assignment ID were not altered within the verified data scope. |
+| Authorization | Is this principal allowed to perform this action on this resource? | The grading service may only submit results for assigned jobs in the right school. |
+| Confidentiality | Who may know the data? | Eavesdroppers cannot read scores in transit. |
+| Contextual freshness | Are the evidence or message still valid at the time of use? | An old result cannot be replayed to cause another side effect. |
+| Accountability | Which principal and evidence can the action be linked to? | Audits store the verified identity and corresponding job ID. |
 
-Authentication là một quá trình tạo căn cứ cho authenticity của danh tính trong phạm vi nhất định. Authenticity còn có thể liên quan đến dữ liệu, điểm kết nối, gói phần mềm và bản sao lưu, không chỉ màn hình đăng nhập.
+Authentication is a process that establishes a basis for identity authenticity within a given scope. Authenticity can also relate to data, connection endpoints, software packages, and backups, not just login screens.
 
-Authenticity và integrity thường được bảo vệ cùng nhau. Tuy nhiên, cần chú ý **cái gì thực sự được kiểm chứng**. Nếu bằng chứng chỉ bao phủ nội dung điểm mà không bao phủ mã học viên hoặc loại sự kiện, những phần ngoài phạm vi đó có thể bị dùng sai mà phép kiểm tra vẫn thành công.
+Authenticity and integrity are often protected together. However, attention must be paid to **what is actually verified**. If evidence covers only the score value without covering the student ID or event type, parts outside that scope can be misused while verification still succeeds.
 
-Một thông điệp đến từ nguồn đúng cũng chưa chắc được phép gây ra mọi thay đổi. Dịch vụ chấm hợp lệ không tự có quyền sửa điểm của mọi trường. Tương tự, dữ liệu đã được xác minh nguồn vẫn có thể sai nghiệp vụ do lỗi của nguồn; authenticity không bảo đảm điểm chấm chính xác hay người dùng thực sự có chủ ý thực hiện hành động.
+A message coming from the right source is also not necessarily permitted to cause every change. A valid grading service does not automatically have permission to edit grades for every school. Similarly, source-verified data can still be wrong in business terms due to a bug at the source; authenticity does not guarantee that the grade is accurate or that a user truly intended to perform the action.
 
-## 3. Một tuyên bố xác thực cần những thành phần nào?
+## 3. What components does an authenticity assertion require?
 
-Có thể phân tích một quyết định sử dụng dữ liệu bằng bốn thành phần:
+A decision to use data can be analyzed using four components:
 
-1. **Tuyên bố:** chủ thể hoặc thông điệp đang tự nhận là ai, đến từ đâu hoặc đại diện cho đối tượng nào.
-2. **Bằng chứng:** thông tin cho phép kiểm tra tuyên bố đó, chẳng hạn thông tin xác thực, bằng chứng mật mã hoặc danh tính của đầu kết nối đã được kiểm tra.
-3. **Gốc tin cậy và ánh xạ:** căn cứ để biết bằng chứng thuộc về nguồn nào; ví dụ cấu hình nhà cung cấp danh tính hoặc ánh xạ khóa với dịch vụ tích hợp.
-4. **Ngữ cảnh chấp nhận:** hệ thống nhận nào, loại hành động nào, tenant nào, tài nguyên nào và thời điểm nào được phép sử dụng bằng chứng.
+1. **Claim:** who or what the principal or message claims to be, where it comes from, or which object it represents.
+2. **Evidence:** information enabling verification of that claim, such as credentials, cryptographic proof, or verified endpoint identity.
+3. **Trust anchor and mapping:** the basis for knowing which source the evidence belongs to; for example, identity provider configuration or key-to-integrated-service mapping.
+4. **Acceptance context:** which receiving system, action type, tenant, resource, and timeframe the evidence is permitted to be used for.
 
-**Principal — chủ thể bảo mật —** là thực thể được hệ thống nhận diện để đánh giá quyền, như tài khoản người dùng hoặc danh tính dịch vụ. Khi kiểm tra bằng chứng thành công, hệ thống thiết lập principal tương ứng; tên người dùng hay tên nguồn trong nội dung yêu cầu không được tự động thay thế kết quả đó.
+A **principal** is the entity recognized by the system to evaluate permissions, such as a user account or service identity. When evidence verification succeeds, the system establishes the corresponding principal; usernames or source names inside the request payload must not automatically replace that result.
 
-Ví dụ:
+Example:
 
 ```text
-Tuyên bố:
-Thông điệp là kết quả của dịch vụ chấm S cho công việc J.
+Claim:
+The message is a result from grading service S for job J.
 
-Bằng chứng:
-Bằng chứng xác thực thông điệp theo cơ chế tích hợp đã thống nhất.
+Evidence:
+Message authentication evidence according to the agreed integration protocol.
 
-Căn cứ tin cậy:
-Khóa hoặc thông tin xác thực được cấu hình phía nhận,
-liên kết với dịch vụ S và phạm vi tích hợp cụ thể.
+Trust anchor:
+Keys or credentials configured on the receiving side,
+linked to service S and a specific integration scope.
 
-Ngữ cảnh:
-Dành cho nền tảng này, loại sự kiện chấm hoàn tất,
-đúng công việc J, học viên và tenant được giao,
-trong điều kiện hiệu lực đã quy định.
+Context:
+Intended for this platform, grading-completed event type,
+correct job J, assigned student and tenant,
+within defined validity conditions.
 ```
 
-Nếu hệ thống nhận luôn một khóa công khai bất kỳ do bên gửi tự đính kèm rồi dùng khóa đó để tin nguồn, phép kiểm tra có thể chỉ chứng minh thông điệp phù hợp với chính khóa bên gửi lựa chọn. Nó chưa chứng minh khóa thuộc dịch vụ được chấp nhận. Vì vậy, yêu cầu phải làm rõ cách thiết lập và duy trì quan hệ giữa bằng chứng với danh tính.
+If the system blindly accepts any public key attached by the sender and uses that key to trust the source, verification may only prove the message matches whichever key the sender chose. It does not prove the key belongs to an accepted service. Therefore, requirements must clarify how the relationship between evidence and identity is established and maintained.
 
-## 4. Các đối tượng cần authenticity trong hệ thống
+## 4. Objects requiring authenticity in a system
 
-| Đối tượng | Tuyên bố cần kiểm tra | Hậu quả nếu tin nhầm |
+| Object | Claim to verify | Consequence if falsely trusted |
 | --- | --- | --- |
-| Người dùng và phiên | Yêu cầu gắn với principal nào, ngữ cảnh xác thực còn hiệu lực không | Kẻ giả danh thao tác bằng quyền của người khác. |
-| Dịch vụ gọi API | Danh tính kỹ thuật nào đang gọi | Một ứng dụng không được chấp nhận gửi dữ liệu hoặc lệnh. |
-| Máy chủ hoặc điểm kết nối | Phía nhận kết nối có đúng dịch vụ dự định không | Dữ liệu hoặc thông tin xác thực bị gửi đến điểm giả mạo. |
-| Thông điệp và sự kiện | Nội dung có gắn với đúng nguồn và ngữ cảnh không | Kết quả giả hoặc sự kiện bị tráo được đưa vào nghiệp vụ. |
-| Gói triển khai và cấu hình | Hiện vật có đúng nguồn phát hành và phiên bản được chấp thuận không | Triển khai mã hoặc cấu hình do nguồn không được phép tạo. |
-| Bản sao lưu | Bản sao có đúng nguồn và tập dữ liệu cần phục hồi không | Khôi phục từ dữ liệu giả, sai môi trường hoặc sai thời điểm. |
-| Dấu vết kiểm toán | Bản ghi đến từ thành phần nào và liên kết với hành động nào | Khó phân biệt bằng chứng thật với dữ liệu tự khai hoặc bị chèn. |
+| Users and sessions | Which principal the request binds to, whether authentication context is still valid | An impersonator operates with another person's permissions. |
+| API-calling services | Which technical identity is calling | An unaccepted application sends data or commands. |
+| Servers or endpoints | Whether the connection peer is the intended service | Data or credentials are sent to an impostor endpoint. |
+| Messages and events | Whether content binds to the right source and context | Fake results or swapped events enter business workflows. |
+| Deployment packages and configs | Whether artifacts come from the right release source and approved version | Code or config created by an unauthorized source is deployed. |
+| Backups | Whether the backup comes from the right source and dataset to restore | Restoring from fake data, wrong environment, or wrong point in time. |
+| Audit trails | Which component generated the record and which action it links to | Hard to distinguish real evidence from self-asserted or injected data. |
 
-Không phải mọi đối tượng dùng cùng một cơ chế kiểm chứng. Việc người dùng đăng nhập không chứng minh tệp triển khai đúng nguồn; việc kiểm tra một gói phần mềm không chứng minh người gọi API có quyền sử dụng dữ liệu. Mỗi yêu cầu phải chỉ rõ đối tượng và phạm vi bằng chứng.
+Not every object uses the same verification mechanism. A user logging in does not prove a deployment package came from the right source; verifying a software package does not prove an API caller has permission to use data. Each requirement must specify the object and evidence scope.
 
-## 5. Các cơ chế hỗ trợ và giới hạn của chúng
+## 5. Supporting mechanisms and their limits
 
-### 5.1. Xác thực danh tính người dùng hoặc dịch vụ
+### 5.1. User or service identity authentication
 
-Cơ chế đăng nhập và thông tin xác thực dịch vụ giúp hệ thống thiết lập danh tính theo bằng chứng được chấp nhận. Yêu cầu cần nêu nguồn danh tính, điều kiện hiệu lực, cách ánh xạ vào principal và hành vi khi kiểm tra không thành công.
+Login mechanisms and service credentials help the system establish identity based on accepted evidence. Requirements must state the identity source, validity conditions, mapping to principals, and behavior when checks fail.
 
-Sau đó vẫn cần kiểm tra quyền đối với hành động và tài nguyên cụ thể. Một người dùng đăng nhập hợp lệ có thể không được xem điểm của người khác; một dịch vụ tích hợp hợp lệ có thể chỉ được hoạt động trong một tenant.
+Afterward, permissions for specific actions and resources must still be checked. A validly logged-in user may not be allowed to view another person's grades; a valid integrated service may only be allowed to operate within one tenant.
 
-### 5.2. Kênh truyền có xác thực đầu kết nối
+### 5.2. Transport channels with endpoint authentication
 
-Một kênh được thiết lập và kiểm tra đúng có thể bảo vệ dữ liệu trên chặng truyền và cung cấp căn cứ về đầu kết nối tương ứng. Tuy nhiên, xác thực máy chủ không tự xác thực người dùng đang gửi yêu cầu. Nếu TLS kết thúc ở thành phần trung gian, phải làm rõ danh tính và ngữ cảnh nào được chuyển tiếp qua các chặng sau.
+A properly established and verified channel can protect data over the transport leg and provide assurance regarding the corresponding endpoint. However, authenticating the server does not automatically authenticate the user sending requests. If TLS terminates at an intermediary component, clarify which identities and contexts are forwarded across subsequent hops.
 
-Không nên viết “có HTTPS nên mọi yêu cầu là thật”. Yêu cầu phải xác định đầu nào được xác thực, bằng căn cứ nào, và ứng dụng còn phải kiểm tra gì trước khi chấp nhận dữ liệu.
+Do not write "there is HTTPS so every request is genuine." Requirements must identify which endpoints are authenticated, on what basis, and what the application must still verify before accepting data.
 
-### 5.3. MAC và chữ ký số
+### 5.3. MACs and digital signatures
 
-**MAC — Message Authentication Code —** là mã xác thực thông điệp dựa trên bí mật dùng chung. Trong mô hình chỉ các bên hợp lệ giữ bí mật và cơ chế được sử dụng đúng, nó giúp kiểm tra thông điệp không bị thay đổi ngoài điều kiện được bảo vệ và được tạo bởi một bên có khả năng dùng bí mật đó.
+A **MAC — Message Authentication Code —** is a message authentication code based on a shared secret. In a model where only legitimate parties hold the secret and the mechanism is used properly, it helps verify that the message was not altered outside protected conditions and was created by a party capable of using that secret.
 
-Giới hạn quan trọng là những bên cùng biết bí mật thường đều có khả năng tạo MAC. Vì vậy, một MAC không tự phân biệt được bên nào trong nhóm giữ bí mật đã tạo thông điệp. Việc nhiều dịch vụ dùng chung một bí mật có thể làm giảm khả năng xác định nguồn cụ thể.
+An important limitation is that parties sharing the secret can generally all produce valid MACs. Thus, a MAC does not by itself distinguish which party among the secret-holding group created the message. Having many services share one secret can reduce the ability to identify a specific source.
 
-**Chữ ký số** sử dụng khóa ký và khóa kiểm tra tương ứng. Khi cơ chế và phép kiểm tra đúng, nó cung cấp bằng chứng về dữ liệu đã được ký và khả năng sử dụng khóa ký. Kết luận về danh tính nguồn còn phụ thuộc việc khóa kiểm tra được liên kết với nguồn nào, khóa có còn được chấp nhận không và khóa ký có bị lộ hay bị dùng ngoài ý muốn không.
+**Digital signatures** use a signing key and a corresponding verification key. When the mechanism and check are performed properly, they provide evidence regarding the signed data and possession/use of the signing key. Conclusions about source identity still depend on which source the verification key is linked to, whether the key is still accepted, and whether the signing key was compromised or misused unintentionally.
 
-Một chữ ký hợp lệ không tự chứng minh người cụ thể đã trực tiếp phê duyệt hành động. Khả năng xác lập trách nhiệm cần thêm quản lý khóa, quy trình và bằng chứng liên quan; không thể suy ra chỉ từ một trường `signature` trong thông điệp.
+A valid signature does not automatically prove a specific human directly approved an action. Establishing accountability requires additional key management, processes, and related evidence; it cannot be inferred solely from a `signature` field in a message.
 
-### 5.4. Hash không có căn cứ nguồn là chưa đủ
+### 5.4. Hashes without a trusted source anchor are insufficient
 
-Giá trị hash giúp so sánh dữ liệu với một giá trị tham chiếu. Nếu bên tấn công có thể thay cả tệp lẫn hash tham chiếu, việc hai giá trị khớp nhau chưa chứng minh nguồn của tệp.
+A hash value helps compare data against a reference value. If an attacker can modify both the file and the reference hash, matching values do not prove the file's origin.
 
-Tương tự, tên tệp, địa chỉ email, địa chỉ IP, logo hoặc trường `source` có thể là dấu hiệu hỗ trợ bối cảnh nhưng không tự thay thế một cơ chế xác minh nguồn phù hợp. Cần phân biệt dữ liệu nhận diện do bên gửi tự khai với danh tính mà phía nhận đã có căn cứ chấp nhận.
+Similarly, file names, email addresses, IP addresses, logos, or `source` fields can provide contextual clues but do not replace an appropriate source verification mechanism. Distinguish sender-asserted identifying data from identities that the receiver has grounds to accept.
 
-## 6. Từ mục tiêu authenticity đến kịch bản đe dọa
+## 6. From authenticity objectives to threat scenarios
 
-Với nền tảng nhận kết quả chấm tự động, tài sản cần bảo vệ là điểm, quan hệ giữa điểm với học viên và bài, cùng bằng chứng về lần cập nhật. Mục tiêu ở mức cao có thể viết:
+For a platform receiving automated grading results, assets to protect are scores, relationships between scores and students/assignments, and evidence of updates. A high-level objective may be written:
 
-> Chỉ sử dụng kết quả chấm khi có căn cứ xác minh rằng nó đến từ nguồn chấm được chấp nhận và được tạo cho đúng ngữ cảnh mà nền tảng đang xử lý.
+> Only use grading results when there is verifiable basis that they originate from an accepted grading source and were created for the exact context the platform is processing.
 
-Để phân rã mục tiêu này, cần xét các giả định có thể sai:
+To decompose this objective, examine assumptions that might fail:
 
-| Giả định sai | Kịch bản đe dọa | Nghĩa vụ cần đặc tả |
+| False assumption | Threat scenario | Obligation to specify |
 | --- | --- | --- |
-| Tên nguồn trong JSON đủ để xác định người gửi | Một bên tự khai tên dịch vụ chấm rồi gửi điểm giả | Xác minh bằng chứng và ánh xạ vào nguồn đã được cấu hình. |
-| Chỉ cần bảo vệ giá trị điểm | Mã học viên hoặc mã công việc bị thay trong khi điểm giữ nguyên | Bao phủ các trường ảnh hưởng ý nghĩa và tác động của thông điệp. |
-| Thông điệp đúng nguồn luôn được chấp nhận | Một kết quả đúng nguồn nhưng thuộc hệ thống nhận, tenant hoặc công việc khác được dùng lại | Kiểm tra ngữ cảnh và quyền theo tài nguyên đích. |
-| Bằng chứng hợp lệ đồng nghĩa yêu cầu mới | Kết quả cũ được phát lại hoặc gửi đồng thời nhiều lần | Xác định hiệu lực thời gian và tác động tối đa của một sự kiện. |
-| Khóa từng hợp lệ sẽ luôn hợp lệ | Thông điệp được kiểm tra bằng khóa đã bị thu hồi | Quản lý trạng thái, hiệu lực và thay đổi của căn cứ tin cậy. |
-| Xử lý nội bộ có thể bỏ thông tin nguồn | Tiến trình nền không biết kết quả đã được kiểm tra ở đâu | Bảo toàn ngữ cảnh xác minh hoặc thực hiện lại phép kiểm tra theo thiết kế. |
+| The source name in JSON suffices to identify the sender | A party self-asserts the grading service name and submits fake scores | Verify evidence and map to a configured source. |
+| Only the score value needs protection | Student ID or job ID is altered while the score stays unchanged | Cover all fields affecting message meaning and impact. |
+| Messages from a valid source are always accepted | A valid-source result for another receiver, tenant, or job is reused | Check context and permissions against the target resource. |
+| Valid evidence implies a fresh request | An old result is replayed or sent concurrently multiple times | Define time validity and maximum side effects of a single event. |
+| Previously valid keys remain valid forever | Messages are verified with a revoked key | Manage state, validity, and updates of trust anchors. |
+| Internal processing can drop source info | Background processes do not know where the result was verified | Preserve verification context or re-verify per design. |
 
-Không phải tất cả nghĩa vụ đều là authenticity theo nghĩa hẹp. Mô hình đe dọa chỉ ra các thuộc tính phải phối hợp: nguồn đúng, dữ liệu đúng phạm vi bảo vệ, quyền hợp lệ và thời điểm phù hợp. Nếu chỉ đặc tả một trong số đó, hệ thống có thể chấp nhận một thông điệp có bằng chứng hợp lệ nhưng gây tác động sai.
+Not all obligations are authenticity in the narrow sense. Threat modeling reveals properties that must work together: valid source, right data protection scope, valid permissions, and appropriate timing. Specifying only one of them can let the system accept a message with valid evidence that causes a wrong side effect.
 
-## 7. Ví dụ xuyên suốt: kết quả chấm tự động
+## 7. End-to-end example: automated grading results
 
-### 7.1. Xác định thông điệp và ý nghĩa từng trường
+### 7.1. Defining the message and field semantics
 
-Giả sử bên tích hợp gửi sự kiện có cấu trúc minh họa:
+Suppose an integrator sends an event with the illustrative structure:
 
 ```json
 {
@@ -144,202 +144,202 @@ Giả sử bên tích hợp gửi sự kiện có cấu trúc minh họa:
 }
 ```
 
-Các giá trị chỉ để minh họa, không phải thông tin xác thực thật. Bằng chứng xác thực được truyền theo giao thức tích hợp đã thống nhất; việc không đưa nó vào JSON trên không có nghĩa thông điệp được chấp nhận mà không kiểm tra.
+Values are illustrative only, not real credentials. Authentication evidence is transmitted according to the agreed integration protocol; omitting it from the JSON above does not mean the message is accepted without verification.
 
-Các trường có ý nghĩa khác nhau:
+The fields have distinct meanings:
 
-- `sourceId` nêu nguồn tự khai, cần đối chiếu với nguồn xác định từ bằng chứng.
-- `recipient` và `eventType` giúp giới hạn hệ thống nhận và ý nghĩa nghiệp vụ.
-- `schoolId`, `jobId`, `studentId`, `assignmentId` xác định phạm vi tài nguyên bị tác động.
-- `score` là giá trị nghiệp vụ cần cập nhật.
-- `eventId` và `issuedAt` hỗ trợ quy tắc phát hiện gửi lại và hiệu lực theo thời gian.
+- `sourceId` states the self-asserted source, which must be checked against the source established from evidence.
+- `recipient` and `eventType` help constrain the intended receiving system and business meaning.
+- `schoolId`, `jobId`, `studentId`, `assignmentId` define the scope of impacted resources.
+- `score` is the business value to update.
+- `eventId` and `issuedAt` support duplicate detection and time-validity rules.
 
-Đối với lựa chọn thiết kế dùng bằng chứng xác thực thông điệp trong ví dụ này, toàn bộ các trường trên phải nằm trong phạm vi được bảo vệ. Phía nhận cũng phải kiểm tra quan hệ giữa chúng, chẳng hạn công việc có thực sự được giao cho nguồn chấm đó và thuộc đúng học viên, bài, trường hay không.
+For the design choice using message authentication evidence in this example, all of the fields above must lie within the protected scope. The receiver must also verify relationships among them, such as whether the job was actually assigned to that grading source and belongs to the right student, assignment, and school.
 
-Nếu một trường được bảo vệ nhưng chứa giá trị không được phép, kết quả xác minh nguồn có thể thành công trong khi quyết định nghiệp vụ vẫn phải từ chối. Điều này không mâu thuẫn: nguồn đúng vẫn có thể gửi nội dung sai hoặc vượt phạm vi được cấp.
+If a protected field contains an unauthorized value, source verification may succeed while the business decision must still deny it. There is no contradiction: a valid source can still send wrong content or exceed its granted scope.
 
-### 7.2. Bảo vệ đúng biểu diễn mà hai bên cùng hiểu
+### 7.2. Protecting the exact representation both parties understand
 
-Một giao thức có thể bảo vệ chuỗi byte nhận được hoặc một biểu diễn chuẩn hóa được định nghĩa rõ. Điều quan trọng là bên tạo và bên kiểm tra phải thống nhất **chính xác dữ liệu được đưa vào phép kiểm chứng**.
+A protocol may protect the received byte sequence or a clearly defined canonical representation. What matters is that the creator and verifier agree on **the exact data fed into verification**.
 
-Nếu phía kiểm tra hiểu một trường theo cách khác với phía xử lý nghiệp vụ, có thể xuất hiện khoảng trống giữa “đã kiểm tra” và “đã sử dụng”. Vì vậy, đặc tả cần làm rõ tập trường, định dạng, quy tắc phân tích, xử lý trường lặp hoặc cấu trúc không hợp lệ và cách phiên bản giao thức được xác định.
+If the verifier interprets a field differently from business processing, a gap can appear between "verified" and "used." Therefore, the specification must clarify field sets, formats, parsing rules, handling of duplicate fields or malformed structures, and how protocol versions are identified.
 
-Không nên tự viết câu “ký JSON” rồi để mỗi thành phần tùy ý chọn cách tuần tự hóa hoặc loại bỏ trường. Yêu cầu cần mô tả phạm vi bảo vệ; thiết kế giao thức phải hiện thực hóa phạm vi đó nhất quán.
+Do not simply write "sign the JSON" and let each component arbitrarily choose serialization or field stripping. Requirements must describe protection scope; protocol design must realize that scope consistently.
 
-### 7.3. Nguồn đúng không thay thế tính mới và chống tác động lặp
+### 7.3. Valid source does not replace freshness and duplicate prevention
 
-Một thông điệp cũ có thể vẫn có bằng chứng xác thực hợp lệ. Nếu chấp nhận nó nhiều lần, hệ thống có thể ghi đè kết quả hoặc tạo các tác động phụ lặp lại. Cần hai quyết định riêng:
+An old message may still carry valid authentication evidence. Accepting it multiple times can overwrite results or create repeated side effects. Two separate decisions are needed:
 
-1. **Cửa sổ thời gian:** thông điệp được chấp nhận trong khoảng nào so với thời điểm phát hành.
-2. **Quy tắc gửi lại:** cùng một sự kiện có được gây thay đổi nghiệp vụ lần nữa không.
+1. **Time window:** within what interval relative to issuance time a message is accepted.
+2. **Resend rule:** whether the same event may cause business changes a second time.
 
-Giả sử nghiệp vụ của ví dụ chọn điều kiện thời gian:
+Suppose the example's business rules choose the time condition:
 
 ```text
--60 giây <= thời điểm nhận - issuedAt <= 300 giây
+-60 seconds <= received_time - issuedAt <= 300 seconds
 ```
 
-Điều này cho phép tối đa 60 giây lệch về tương lai và tối đa 300 giây tuổi thông điệp, tính theo các mốc thời gian đã thống nhất. Đây chỉ là giả định minh họa; giá trị thực tế phải phù hợp độ lệch đồng hồ, độ trễ và cơ chế gửi lại của hệ thống.
+This allows up to 60 seconds of future skew and up to 300 seconds of message age, calculated against agreed timestamps. This is only an illustrative assumption; real values must fit clock skew, latency, and the system's retry mechanisms.
 
-Cửa sổ này chưa ngăn một thông điệp bị phát lại nhiều lần ngay trong khoảng hợp lệ. Có thể đặc tả thêm:
+This window does not yet prevent a message from being replayed multiple times within the valid interval. You can further specify:
 
-> Với mỗi cặp nguồn đã xác minh và mã sự kiện, hệ thống chỉ được áp dụng tác động cập nhật điểm tối đa một lần. Nhận lại cùng sự kiện với cùng nội dung không được tạo tác động lặp; cùng định danh nhưng nội dung khác phải bị từ chối và được ghi nhận để xử lý.
+> For each pair of verified source and event ID, the system may apply the grade-update side effect at most once. Receiving the same event with the same content must not create duplicate side effects; the same ID with different content must be rejected and recorded for handling.
 
-Kiểm tra tính duy nhất và cập nhật phải được thiết kế để không tạo tác động lặp khi các bản gửi đến đồng thời. Nếu kiểm tra một nơi rồi cập nhật không có sự bảo đảm phối hợp, hai lần xử lý có thể cùng nghĩ rằng sự kiện chưa được dùng.
+Uniqueness checking and updating must be designed so concurrent arrivals do not create duplicate side effects. Checking in one place and then updating without coordinated guarantees can let two executions both think the event has not yet been used.
 
-Thời gian giữ thông tin chống gửi lại cũng cần khớp với thời gian thông điệp có thể được chấp nhận, gồm các trường hợp chuyển đổi khóa hoặc phục hồi trạng thái. Nếu trạng thái chống gửi lại bị mất nhưng thông điệp cũ vẫn còn hợp lệ, kiểm soát có thể không còn tác dụng như dự định.
+Retention duration for replay-prevention state must also match how long messages can remain accepted, including across key rotations or state recovery. If replay-prevention state is lost while old messages remain valid, the control may fail to work as intended.
 
-### 7.4. Luồng quyết định chấp nhận
+### 7.4. Acceptance decision flow
 
-Có thể biểu diễn các nghĩa vụ ở mức khái niệm:
+Obligations can be represented conceptually:
 
 ```mermaid
 flowchart TD
-    IN[Nhận thông điệp] --> FORMAT{Định dạng hợp lệ?}
-    FORMAT -->|Không| REJECT[Từ chối, không cập nhật điểm]
-    FORMAT -->|Có| SOURCE{Bằng chứng và nguồn được chấp nhận?}
-    SOURCE -->|Không| REJECT
-    SOURCE -->|Có| CONTEXT{Đúng bên nhận, sự kiện và tài nguyên?}
-    CONTEXT -->|Không| REJECT
-    CONTEXT -->|Có| RIGHT{Nguồn có quyền với công việc?}
-    RIGHT -->|Không| REJECT
-    RIGHT -->|Có| FRESH{Trong điều kiện hiệu lực?}
-    FRESH -->|Không| REJECT
-    FRESH -->|Có| APPLY[Phối hợp kiểm tra gửi lại và áp dụng một lần]
-    APPLY --> AUDIT[Ghi kết quả và nguồn đã xác minh]
+    IN[Receive message] --> FORMAT{Valid format?}
+    FORMAT -->|No| REJECT[Reject, do not update grade]
+    FORMAT -->|Yes| SOURCE{Evidence and source accepted?}
+    SOURCE -->|No| REJECT
+    SOURCE -->|Yes| CONTEXT{Right recipient, event, and resource?}
+    CONTEXT -->|No| REJECT
+    CONTEXT -->|Yes| RIGHT{Source authorized for job?}
+    RIGHT -->|No| REJECT
+    RIGHT -->|Yes| FRESH{Within validity conditions?}
+    FRESH -->|No| REJECT
+    FRESH -->|Yes| APPLY[Coordinate duplicate check and apply once]
+    APPLY --> AUDIT[Record outcome and verified source]
 ```
 
-Sơ đồ thể hiện các điều kiện cần thỏa mãn, không phải một thiết kế giao dịch hoàn chỉnh. Trình tự kỹ thuật và cách lưu trạng thái còn phụ thuộc kiến trúc, nhưng không được bỏ điều kiện hoặc cho cập nhật điểm trước khi có đủ căn cứ chấp nhận.
+The diagram shows conditions that must be satisfied, not a complete transactional design. Technical sequencing and state storage still depend on architecture, yet no condition may be skipped nor may grades be updated before sufficient acceptance basis exists.
 
-## 8. Viết yêu cầu authenticity đủ rõ
+## 8. Writing sufficiently clear authenticity requirements
 
-Một mẫu hữu ích là:
+A useful template is:
 
-> Trước khi **[sử dụng dữ liệu hoặc thực hiện hành động]**, hệ thống phải xác minh **[tuyên bố về nguồn hoặc đối tượng]** bằng **[loại bằng chứng được chấp nhận]**, dựa trên **[căn cứ tin cậy]**, trong **[ngữ cảnh và điều kiện hiệu lực]**. Nếu không xác minh được, hệ thống phải **[hành vi từ chối cụ thể]**.
+> Before **[using data or performing an action]**, the system must verify **[claim about source or object]** using **[accepted evidence type]**, based on **[trust anchor]**, within **[context and validity conditions]**. If verification fails, the system must **[specific rejection behavior]**.
 
-Với người dùng, yêu cầu có thể là:
+For users, a requirement can be:
 
-> API sửa điểm phải lấy principal từ ngữ cảnh xác thực đã được máy chủ kiểm tra. Tham số người sửa do bên gọi gửi lên không được dùng thay thế danh tính đó. Khi không có ngữ cảnh còn hiệu lực, API phải từ chối trước khi thay đổi điểm.
+> The grade-edit API must obtain the principal from server-verified authentication context. Editor parameters sent by the caller must not substitute for that identity. When no valid context exists, the API must reject the request before modifying grades.
 
-Yêu cầu phân quyền được nối tiếp nhưng nên tách rõ:
+Authorization requirements follow sequentially but should be separated clearly:
 
-> Principal đã xác thực chỉ được sửa điểm khi có quyền còn hiệu lực đối với lớp và trường chứa bản ghi đích.
+> An authenticated principal may edit grades only when holding valid permission for the class and school containing the target record.
 
-Tách hai nghĩa vụ giúp xác minh độc lập: một yêu cầu kiểm tra nguồn danh tính, yêu cầu còn lại kiểm tra quyền đối với tài nguyên. Không nên dùng một câu “đã đăng nhập nên được sửa” để bao trùm cả hai.
+Separating the two obligations enables independent verification: one requirement checks identity source, while the other checks resource permissions. Do not use a single phrase "logged in so allowed to edit" to cover both.
 
-## 9. Liên kết mục tiêu với yêu cầu, kiến trúc và bằng chứng
+## 9. Linking objectives to requirements, architecture, and evidence
 
-Bảng sau minh họa một phần danh mục yêu cầu cho nền tảng. Các yêu cầu về phạm vi dữ liệu và xử lý lặp phối hợp với mục tiêu authenticity, đồng thời phục vụ các thuộc tính bảo mật liên quan.
+The following table illustrates part of a requirements catalog for the platform. Data scope and idempotency requirements collaborate with the authenticity objective while serving related security properties.
 
-| Mã | Yêu cầu minh họa | Trách nhiệm trong thiết kế | Bằng chứng xác minh |
+| ID | Illustrative requirement | Design responsibility | Verification evidence |
 | --- | --- | --- | --- |
-| SR-AUTHENTICITY-01 | Điểm tiếp nhận kết quả chấm phải xác minh bằng chứng nguồn theo giao thức tích hợp và ánh xạ vào nguồn được cấu hình trước khi chấp nhận cập nhật. Nguồn không xác minh được phải bị từ chối, không thay đổi điểm. | Thành phần tiếp nhận, cấu hình quan hệ tin cậy và ánh xạ principal dịch vụ. | Yêu cầu hợp lệ từ nguồn được chấp nhận; yêu cầu chỉ tự khai tên nguồn; bằng chứng không hợp lệ hoặc nguồn chưa được cấu hình. |
-| SR-AUTHENTICITY-02 | Bằng chứng của thông điệp kết quả phải bao phủ mã sự kiện, loại sự kiện, nguồn, bên nhận, tenant, công việc, học viên, bài, điểm và thời điểm phát hành theo biểu diễn giao thức đã quy định. | Cách tạo, kiểm tra và phân tích thông điệp phải thống nhất tập dữ liệu được bảo vệ. | Thay lần lượt từng trường mà không tạo lại bằng chứng; mỗi thông điệp bị thay đổi phải bị từ chối trước khi cập nhật. |
-| SR-CONTEXT-01 | Nguồn đã xác minh chỉ được gửi kết quả cho công việc được giao, đúng học viên, bài và tenant; sự kiện dành cho hệ thống nhận khác không được chấp nhận. | Kiểm tra quan hệ công việc và quyền phía máy chủ. | Bằng chứng hợp lệ nhưng sai bên nhận, sai công việc hoặc ngoài phạm vi nguồn được giao. |
-| SR-REPLAY-01 | Theo chính sách ví dụ, thông điệp phải nằm trong cửa sổ thời gian đã nêu và mỗi cặp nguồn, mã sự kiện chỉ được tạo tác động cập nhật tối đa một lần. | Quy tắc thời gian, lưu trạng thái nhận và cơ chế áp dụng tác động có phối hợp. | Các mốc thời gian biên, gửi lại cùng sự kiện và gửi đồng thời nhiều bản. |
-| SR-TRUST-01 | Không được dùng khóa đã bị thu hồi để chấp nhận kết quả chấm mới sau thời điểm chính sách thu hồi có hiệu lực; nếu không xác định đủ căn cứ xác minh thì không được cập nhật điểm. | Vòng đời cấu hình tin cậy, hiệu lực cache và hành vi lỗi. | Thông điệp tạo bằng khóa bị thu hồi; thử trạng thái thiếu căn cứ kiểm tra theo mô hình lỗi của thiết kế. |
-| SR-AUDIT-01 | Kết quả xử lý phải có dấu vết liên kết nguồn đã xác minh nếu có, mã sự kiện, công việc, thời điểm và lý do chấp nhận hoặc từ chối; không ghi khóa, bí mật hay token truy cập nguyên giá trị. | Thành phần phát sinh sự kiện và nơi lưu audit được kiểm soát quyền. | Đối chiếu các nhánh xử lý; phân biệt nguồn tự khai với nguồn đã xác minh; kiểm tra dữ liệu bí mật không xuất hiện. |
-| SR-RESTORE-01 | Trước khi dùng bản sao để khôi phục, quy trình phải kiểm tra nguồn, định danh môi trường, điểm phục hồi và bằng chứng toàn vẹn theo cơ chế đã đặc tả. Bản sao không xác minh được không được mở cho sử dụng nghiệp vụ. | Quy trình sao lưu, quản lý bằng chứng và bước kiểm tra trước khi đưa dữ liệu phục hồi vào sử dụng. | Bản sao hợp lệ, bản bị sửa, bản sai môi trường và bản có nguồn không được chấp nhận. |
+| SR-AUTHENTICITY-01 | The grading-result ingestion endpoint must verify source evidence per the integration protocol and map to a configured source before accepting updates. Unverified sources must be rejected without changing grades. | Ingestion component, trust relationship configuration, and service principal mapping. | Valid requests from accepted sources; requests with only self-asserted source names; invalid evidence or unconfigured sources. |
+| SR-AUTHENTICITY-02 | Result message evidence must cover event ID, event type, source, recipient, tenant, job, student, assignment, score, and issuance time in the specified protocol representation. | Message creation, verification, and parsing must agree on the protected dataset. | Altering each field one by one without regenerating evidence; every altered message must be rejected prior to update. |
+| SR-CONTEXT-01 | A verified source may only submit results for assigned jobs, matching the right student, assignment, and tenant; events intended for another receiving system must not be accepted. | Server-side job relationship and permission checks. | Valid evidence with wrong recipient, wrong job, or outside the source's assigned scope. |
+| SR-REPLAY-01 | Per the example policy, messages must fall within the stated time window and each source–event ID pair may produce an update side effect at most once. | Time rules, receipt state storage, and coordinated side-effect application. | Boundary timestamps, resending the same event, and concurrent delivery of multiple copies. |
+| SR-TRUST-01 | Revoked keys must not be used to accept new grading results after the revocation policy takes effect; if verification basis cannot be sufficiently determined, grades must not be updated. | Trust configuration lifecycle, cache validity, and failure behavior. | Messages created with revoked keys; testing missing verification basis under the design's failure model. |
+| SR-AUDIT-01 | Processing outcomes must leave an audit trail linking verified source if present, event ID, job, timestamp, and acceptance or rejection reason; do not log raw keys, secrets, or access tokens. | Event-emitting components and access-controlled audit storage. | Inspecting processing branches; distinguishing self-asserted from verified sources; verifying secrets do not appear. |
+| SR-RESTORE-01 | Before using a backup to restore, the process must verify source, environment identifier, recovery point, and integrity evidence per the specified mechanism. Unverified backups must not be opened for business use. | Backup process, evidence management, and pre-use checks before bringing restored data online. | Valid backups, tampered backups, wrong-environment backups, and backups from unaccepted sources. |
 
-Yêu cầu `SR-TRUST-01` còn cần một quyết định vận hành cụ thể về thời điểm chính sách thu hồi có hiệu lực và độ trễ cho phép trong kiến trúc phân tán. Không nên viết “thu hồi ngay” rồi dùng một cache chưa có giới hạn hiệu lực. Giá trị được chọn phải được ghi rõ và kiểm chứng trước khi nghiệm thu yêu cầu này.
+Requirement `SR-TRUST-01` also needs a concrete operational decision on when revocation policies take effect and permissible propagation latency in distributed architectures. Do not write "revoke immediately" and then use a cache with no validity limit. The chosen value must be documented and verified before accepting this requirement.
 
-Một yêu cầu có thể được thực hiện bởi nhiều thành phần. Chẳng hạn, nguồn được xác minh ở điểm tiếp nhận nhưng dữ liệu được cập nhật trong tiến trình nền. Khi đó, thiết kế phải bảo đảm tiến trình nền chỉ sử dụng kết quả đã được kiểm tra, giữ đúng ngữ cảnh và không mở thêm đường ghi điểm bỏ qua các nghĩa vụ trên.
+A single requirement may be realized across multiple components. For instance, the source is verified at the ingestion endpoint while data is updated in a background process. In that case, design must ensure the background process uses only verified results, preserves exact context, and opens no alternate grade-write path bypassing the obligations above.
 
-## 10. Xác minh authenticity bằng tình huống quan sát được
+## 10. Verifying authenticity through observable scenarios
 
-### 10.1. Cần kiểm tra cả chấp nhận đúng và từ chối đúng
+### 10.1. Both valid acceptance and valid rejection must be tested
 
-Chỉ kiểm tra rằng một thông điệp giả bị từ chối là chưa đủ. Một hệ thống từ chối mọi thứ có thể đạt phép kiểm tra đó nhưng không đáp ứng chức năng nghiệp vụ. Cần kiểm tra cả nguồn hợp lệ trong ngữ cảnh hợp lệ và những trường hợp không được chấp nhận.
+Testing only that a fake message is rejected is insufficient. A system rejecting everything would pass that check yet fail business functionality. Both valid sources in valid contexts and unaccepted cases must be tested.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Nguồn được cấu hình, bằng chứng và công việc hợp lệ | Kết quả được áp dụng theo quyền, có dấu vết liên kết đúng nguồn. |
-| Chỉ sửa trường tên nguồn, không có bằng chứng tương ứng | Không cập nhật điểm; tên tự khai không trở thành principal đã xác minh. |
-| Thay điểm, học viên hoặc tenant sau khi tạo bằng chứng | Không chấp nhận thông điệp bị thay; dữ liệu đích không bị tác động. |
-| Bằng chứng hợp lệ nhưng công việc thuộc nguồn khác | Không cập nhật ngoài phạm vi được giao. |
-| Bằng chứng hợp lệ nhưng sai loại sự kiện hoặc bên nhận | Không sử dụng thông điệp ngoài ngữ cảnh đã định. |
-| Thông điệp ngoài cửa sổ thời gian | Từ chối theo chính sách thời gian; không tạo tác động nghiệp vụ. |
-| Gửi lại sự kiện đã xử lý | Không tạo tác động lần nữa; kết quả xử lý phù hợp quy tắc gửi lại đã đặc tả. |
-| Nhiều bản cùng sự kiện đến đồng thời | Không có nhiều lần áp dụng chỉ vì kiểm tra trùng chạy song song. |
-| Khóa đã bị thu hồi theo chính sách hiệu lực | Không chấp nhận kết quả mới bằng khóa đó. |
-| Không thể xác minh đủ nguồn | Không cập nhật điểm; phát sinh thông tin vận hành phù hợp mà không lộ bí mật. |
+| Configured source, valid evidence, and valid job | Result is applied per permissions, with an audit trail linked to the right source. |
+| Modifying only the source name field without matching evidence | Grade is not updated; self-asserted name does not become a verified principal. |
+| Modifying score, student, or tenant after creating evidence | Altered message is not accepted; target data is unaffected. |
+| Valid evidence, but job belongs to another source | No update outside assigned scope. |
+| Valid evidence, but wrong event type or recipient | Message is not used outside its defined context. |
+| Message outside time window | Rejected per time policy; no business side effect created. |
+| Resending an already-processed event | No duplicate side effect created; outcome matches specified resend rule. |
+| Multiple copies of the same event arriving concurrently | No multiple applications merely due to parallel duplicate checks. |
+| Key revoked per validity policy | New results using that key are not accepted. |
+| Cannot sufficiently verify source | Grades are not updated; appropriate operational info generated without leaking secrets. |
 
-Có thể mô tả một tiêu chí chấp nhận như sau:
+An acceptance criterion can be described as follows:
 
 ```gherkin
-Feature: Kiểm tra nguồn và nội dung kết quả chấm
+Feature: Verify source and content of grading results
 
-  Scenario: Điểm bị thay sau khi tạo bằng chứng xác thực
-    Given một thông điệp cho công việc J có bằng chứng hợp lệ của nguồn S
-    And thông điệp gốc có điểm 8.5
-    When bên gửi thay điểm thành 10.0 nhưng giữ nguyên bằng chứng
-    Then hệ thống từ chối thông điệp do kiểm chứng không thành công
-    And điểm của công việc J không bị thay đổi bởi thông điệp đó
-    And dấu vết không ghi S là nguồn đã được xác minh cho lần gửi này
+  Scenario: Score altered after creating authentication evidence
+    Given a message for job J has valid evidence from source S
+    And the original message has score 8.5
+    When the sender changes score to 10.0 while keeping the original evidence
+    Then the system rejects the message due to failed verification
+    And the score of job J is not altered by that message
+    And the audit trail does not record S as the verified source for this submission
 ```
 
-Ở bước cuối, hệ thống vẫn có thể lưu tên nguồn tự khai trong một trường được đánh dấu rõ là chưa xác minh, nếu thiết kế audit cho phép. Điều cần tránh là biến một tuyên bố không được chứng minh thành thông tin có vẻ đáng tin trong log.
+In the last step, the system may still store the self-asserted source name in a field explicitly marked unverified, if audit design permits. What must be avoided is turning an unproven claim into seemingly trustworthy information in logs.
 
-Mô tả trên chưa phải bộ kiểm thử chạy được. Khi triển khai, nhóm cần dữ liệu thử, cách tạo bằng chứng hợp lệ, điểm quan sát trạng thái và cơ chế kiểm tra không có tác động ngoài ý muốn.
+The description above is not yet an executable test suite. When implementing, the team needs test data, a way to generate valid evidence, state observation points, and check mechanisms without unintended side effects.
 
-### 10.2. Chọn bằng chứng đúng với yêu cầu
+### 10.2. Choosing evidence aligned with requirements
 
-Kiểm thử hộp đen cho biết hành vi quan sát được, nhưng có những điều cần xem xét thiết kế hoặc cấu hình: khóa kiểm tra đến từ đâu, trường nào được bao phủ, đường xử lý nào có thể bỏ qua phép kiểm tra và cache tin cậy có hiệu lực bao lâu.
+Black-box testing shows observable behavior, yet certain aspects require inspecting design or configuration: where verification keys come from, which fields are covered, which processing paths might bypass checks, and how long trust caches remain valid.
 
-Các bằng chứng có thể bổ sung nhau:
+Evidence types can complement one another:
 
-- Kiểm thử tích hợp cho các nhánh chấp nhận, từ chối, thời gian và gửi lại.
-- Kiểm tra cấu hình nguồn, ánh xạ danh tính, trạng thái khóa và phạm vi quyền.
-- Xem xét thiết kế luồng đồng bộ, bất đồng bộ và đường quản trị.
-- Diễn tập thu hồi khóa, lỗi nguồn xác minh và phục hồi trạng thái liên quan.
+- Integration tests covering acceptance, rejection, timing, and resend branches.
+- Inspecting source configs, identity mappings, key statuses, and permission scopes.
+- Design review of synchronous, asynchronous, and administrative paths.
+- Drills for key revocation, verification-source outages, and related state recovery.
 
-Việc có một dòng “verify thành công” trong log chưa chứng minh đầy đủ. Cần biết kiểm tra gì, dựa trên căn cứ nào và kết quả được ràng buộc với dữ liệu thực sự sử dụng ra sao. Một bộ kiểm thử có giới hạn cũng không chứng minh tuyệt đối rằng mọi thông điệp giả đều bị loại bỏ trong mọi điều kiện.
+Having a log line saying "verify succeeded" is not sufficient proof. You need to know what was checked, on what basis, and how the result binds to the data actually used. A finite test suite also does not absolutely prove every fake message is rejected under all conditions.
 
-## 11. Duy trì tính xác thực trong vòng đời phát triển
+## 11. Maintaining authenticity in the development lifecycle
 
-### 11.1. Quản lý căn cứ tin cậy và thay đổi khóa
+### 11.1. Managing trust anchors and key changes
 
-Authenticity phụ thuộc vào vòng đời của bằng chứng và cấu hình tin cậy. Những câu hỏi cần được trả lời gồm:
+Authenticity depends on the lifecycle of evidence and trust configurations. Questions that must be answered include:
 
-- Ai được thêm một nguồn danh tính hoặc tích hợp mới?
-- Ai xác nhận khóa hay thông tin xác thực thuộc đúng nguồn?
-- Một nguồn được phép hoạt động trong tenant và loại công việc nào?
-- Thay khóa có khoảng chuyển tiếp hay không; mỗi khóa được chấp nhận đến khi nào?
-- Khi nghi lộ khóa, cơ chế thu hồi và đánh giá dữ liệu đã nhận hoạt động ra sao?
-- Các thành phần có trạng thái hoặc cache cũ được cập nhật theo giới hạn nào?
+- Who may add a new identity source or integration?
+- Who confirms a key or credential belongs to the right source?
+- Within which tenants and job types is a source allowed to operate?
+- Does key rotation have a transition overlap; until when is each key accepted?
+- When key compromise is suspected, how do revocation and evaluation of previously received data operate?
+- Within what limits are components holding stale state or caches updated?
 
-Không nên gắn cố định một danh tính với một khóa mà bỏ qua khả năng thay đổi. Cũng không nên nhận thêm nguồn từ dữ liệu tự khai mà không có quy trình thiết lập quan hệ tin cậy.
+Do not permanently hardcode an identity to one key while ignoring rotation needs. Nor accept new sources from self-asserted payload data without a trust-establishment process.
 
-### 11.2. Không đồng nhất authenticity với chống chối bỏ
+### 11.2. Do not equate authenticity with non-repudiation
 
-**Non-repudiation — tính chống chối bỏ —** hướng tới việc có bằng chứng để hỗ trợ xử lý trường hợp một bên phủ nhận nguồn gốc hoặc hành động đã thực hiện. Nó liên quan nhưng không đồng nhất với authenticity của một lần xử lý.
+**Non-repudiation** aims to maintain evidence to help handle cases where a party denies the origin or execution of an action. It relates to, but is not identical with, authenticity of a single processing event.
 
-Một thông điệp kiểm tra MAC thành công có thể đủ cho quan hệ tích hợp giữa các bên chia sẻ bí mật, nhưng không giúp phân biệt chắc chắn bên nào trong số đó đã tạo nó. Chữ ký số có thể hỗ trợ bằng chứng nguồn mạnh hơn trong mô hình phù hợp, song kết luận vẫn phụ thuộc liên kết danh tính với khóa, quyền sử dụng khóa, thời điểm và việc bảo vệ bằng chứng.
+A message passing MAC verification may suffice for an integration relationship among secret-sharing parties, yet cannot reliably distinguish which of them created it. Digital signatures can support stronger source evidence in an appropriate model, though conclusions still depend on identity-to-key binding, key usage rights, timing, and evidence protection.
 
-Do đó, yêu cầu “biết nguồn để xử lý API” và yêu cầu “giữ bằng chứng để xử lý việc phủ nhận sau này” cần được mô tả riêng. Không nên xem đăng nhập hoặc ký một thông điệp là tự động đáp ứng toàn bộ nhu cầu chứng minh hành động của con người.
+Therefore, the requirement "know the source to process an API" and the requirement "preserve evidence to handle later denial" must be described separately. Logging in or signing one message should not be treated as automatically fulfilling all requirements for proving human action.
 
-### 11.3. Xem xét lại khi kiến trúc thay đổi
+### 11.3. Re-evaluating when architecture changes
 
-Chuyển phép xác minh từ API sang cổng trung gian, thêm hàng đợi, đổi nhà cung cấp danh tính hoặc phục hồi từ bản sao đều có thể thay đổi giả định về nguồn. Nhóm cần xác định ngữ cảnh nào được chuyển tiếp, thành phần nào được phép khẳng định đã xác minh và những đường nào còn có thể đi trực tiếp vào xử lý.
+Moving verification from an API to an intermediary gateway, adding queues, changing identity providers, or restoring from backups can all change source assumptions. The team must determine which context is forwarded, which component is authorized to assert prior verification, and which paths can still reach processing directly.
 
-Khi xảy ra sự cố, cũng cần phân biệt: thông điệp giả không có bằng chứng hợp lệ; thông điệp dùng khóa đã lộ; thông điệp đúng nguồn nhưng sai nghiệp vụ; và thông điệp đúng nguồn bị dùng ngoài ngữ cảnh. Mỗi trường hợp dẫn đến yêu cầu và hành động khắc phục khác nhau.
+When incidents occur, also distinguish: fake messages without valid evidence; messages using compromised keys; valid-source messages that are wrong in business terms; and valid-source messages used out of context. Each case leads to different requirements and remediation actions.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common confusions
 
-| Nhầm lẫn | Vấn đề | Cách đặc tả tốt hơn |
+| Confusion | Problem | Better way to specify |
 | --- | --- | --- |
-| “Có tên nguồn là đủ.” | Tên có thể do bên gửi tự khai. | Nêu bằng chứng, căn cứ tin cậy và cách ánh xạ principal. |
-| “Đăng nhập rồi thì được phép.” | Danh tính và quyền trên tài nguyên là hai nghĩa vụ khác nhau. | Kiểm tra phân quyền sau khi thiết lập danh tính. |
-| “Hash khớp nên tệp đúng nguồn.” | Hash tham chiếu có thể cùng bị thay với tệp. | Xác định nguồn tin cậy của giá trị tham chiếu hoặc cơ chế xác thực hiện vật. |
-| “Chữ ký hợp lệ nên mọi nội dung đều đúng.” | Chữ ký không chứng minh sự thật nghiệp vụ hoặc quyền gây tác động. | Kiểm tra trường được bảo vệ, quan hệ tài nguyên và quyền của nguồn. |
-| “Thông điệp xác thực không thể phát lại.” | Bằng chứng cũ có thể vẫn hợp lệ. | Đặc tả cửa sổ thời gian, định danh sự kiện và tác động tối đa khi gửi lại. |
-| “Nội bộ hệ thống nên có thể bỏ kiểm tra.” | Đường nội bộ có thể nhận dữ liệu thiếu nguồn hoặc bị vượt qua. | Làm rõ điểm xác minh, cách truyền ngữ cảnh và đường ghi dữ liệu được phép. |
-| “Xác minh thất bại thì vẫn xử lý để không gián đoạn.” | Có thể biến lỗi kiểm soát thành cơ hội cập nhật dữ liệu giả. | Đặc tả hành vi khi không đủ bằng chứng cho từng chức năng nhạy cảm. |
+| "Having a source name is enough." | The name can be self-asserted by the sender. | Specify evidence, trust anchor, and principal mapping. |
+| "Logged in means permitted." | Identity and resource permissions are two different obligations. | Check authorization after establishing identity. |
+| "Hashes match so the file is from the right source." | Reference hashes can be altered alongside the file. | Identify a trusted source for reference values or artifact authentication mechanisms. |
+| "Valid signature means all content is valid." | Signatures do not prove business truth or authorization to cause impact. | Check protected fields, resource relationships, and source permissions. |
+| "Authentic messages cannot be replayed." | Old evidence may still be valid. | Specify time windows, event IDs, and maximum side effects on resend. |
+| "Internal system so checks can be skipped." | Internal paths can receive sourceless data or be bypassed. | Clarify verification points, context propagation, and allowed write paths. |
+| "If verification fails, process anyway to avoid disruption." | Turns control failures into opportunities to update fake data. | Specify behavior when evidence is insufficient for each sensitive function. |
 
-## 13. Các ý chính cần nhớ
+## 13. Key takeaways
 
-Authenticity tạo căn cứ để hệ thống tin một thực thể, nguồn hoặc hiện vật đúng như tuyên bố trong phạm vi đã xác định. Muốn cụ thể hóa mục tiêu này, cần nêu rõ **tuyên bố, bằng chứng, căn cứ tin cậy, dữ liệu được bảo vệ và ngữ cảnh chấp nhận**.
+Authenticity provides grounds for the system to trust that an entity, source, or artifact is what it claims to be within a defined scope. To concretize this objective, clearly state **claim, evidence, trust anchor, protected data, and acceptance context**.
 
-Nguồn đúng chưa chứng minh đủ quyền, dữ liệu đúng nghiệp vụ hoặc thông điệp còn mới. Vì vậy, yêu cầu authenticity cần nối với phân quyền, toàn vẹn, hiệu lực thời gian, chống tác động lặp, audit và phục hồi phù hợp.
+A valid source does not prove sufficient permissions, business correctness of data, or message freshness. Therefore, authenticity requirements must connect with authorization, integrity, time validity, duplicate-effect prevention, auditing, and appropriate recovery.
 
-Câu hỏi để bắt đầu đặc tả là: **“Trước khi sử dụng đối tượng này, hệ thống dựa vào đâu để biết đúng nguồn, bằng chứng bao phủ phần nào, và điều gì phải xảy ra khi không xác minh được?”** Câu trả lời cần được nối đến thành phần thiết kế và bằng chứng kiểm chứng trong vòng đời phát triển.
+The starting question for specification is: **"Before using this object, on what basis does the system know the right source, which parts does evidence cover, and what must happen when verification fails?"** The answer must connect to design components and verification evidence across the development lifecycle.

@@ -1,164 +1,164 @@
-# Metric xác minh mật khẩu: đo đúng hiệu năng KDF, kết quả xác thực và tín hiệu an toàn
+# Password Verification Metrics: Accurately Measuring KDF Performance, Auth Outcomes, and Security Signals
 
-> **Chương:** Log và telemetry
+> **Chapter:** Logging and Telemetry
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — nắm cách lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — mastering safe password storage and verification against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning computation costs, upgrading hashes, and securing login flows.
 >
-> **Mục tiêu:** Thiết kế hệ thống **metrics cho thao tác xác minh mật khẩu** có định nghĩa và mẫu số rõ ràng; đo đúng số lần KDF được thực thi, match/mismatch, lỗi bản ghi/hash/backend, latency, RAM/CPU và concurrency; theo dõi rate limiting, MFA và tỷ lệ đăng nhập mà không đánh đồng các giai đoạn; sử dụng Prometheus/OpenTelemetry với nhãn ít biến động, không ghi thông tin nhạy cảm; đặt cảnh báo và kiểm thử instrumentation trong môi trường nhiều instance.
+> **Objective:** Design a **metrics system for password verification** with clear definitions and denominators; accurately measure KDF executions, matches/mismatches, record/hash/backend errors, latency, RAM/CPU, and concurrency; track rate limiting, MFA, and login rates without conflating stages; use Prometheus/OpenTelemetry with low-cardinality labels without recording sensitive data; and set up alerting and instrumentation testing in multi-instance environments.
 
-## 1. “Metric xác minh” là gì?
+## 1. What Are "Verification Metrics"?
 
-Khi một người dùng đăng nhập, backend thường nhận mật khẩu ứng viên, tìm password credential và gọi thuật toán password hashing phù hợp để **xác minh mật khẩu**:
+When a user logs in, the backend typically receives a candidate password, looks up the password credential, and calls the appropriate password-hashing algorithm to **verify the password**:
 
 ~~~text
-Mật khẩu ứng viên -> xử lý input profile -> verifier phù hợp
-                                         |
+Candidate password -> input profile handling -> matching verifier
+                                              |
 Stored credential: scheme/salt/cost/digest
-                                         |
-                                      match / mismatch / lỗi
+                                              |
+                                         match / mismatch / error
 ~~~
 
-**Metric xác minh** là những số liệu tổng hợp dùng để trả lời:
+**Verification metrics** are aggregate measurements used to answer:
 
-- Mỗi phút server gọi **Argon2id/bcrypt/scrypt/PBKDF2 verify bao nhiêu lần**?
-- Bao nhiêu lần khớp mật khẩu, không khớp, hoặc không xác minh được vì hash hỏng/dependency lỗi?
-- Mỗi phép verify mất bao lâu; **p95/p99** có vượt ngân sách không?
-- Có bao nhiêu tác vụ KDF cùng chạy, xếp hàng, bị từ chối do CPU/RAM?
-- Các đợt lỗi có trùng với **triển khai thư viện**, tăng cost, chuyển vùng hoặc Redis/KMS outage không?
-- Tỷ lệ lỗi đăng nhập tăng là do **người dùng nhập sai**, brute-force, MFA chưa hoàn thành hay hệ thống xác thực bị lỗi?
-- Liệu các hash legacy đang được verify theo bcrypt/PBKDF2 có được nâng cấp khi login thành công?
+- How many times per minute does the server invoke **Argon2id/bcrypt/scrypt/PBKDF2 verify**?
+- How many invocations match, mismatch, or fail to verify due to corrupted hashes or dependency errors?
+- How long does each verification take; are **p95/p99** exceeding budget?
+- How many KDF tasks are running concurrently, queued, or rejected due to CPU/RAM limits?
+- Do error spikes coincide with **library deployments**, cost increases, region failovers, or Redis/KMS outages?
+- Is a rise in login failures driven by **user typos**, brute-force, incomplete MFA, or auth-system errors?
+- Are legacy bcrypt/PBKDF2 hashes being upgraded when verified during successful logins?
 
-**Metric phải giúp điều hành, nhưng không trở thành nguồn rò mật khẩu hoặc dữ liệu tài khoản.** Password, digest, salt, pepper, reset token và session cookie không bao giờ là label hay payload của telemetry.
+**Metrics must aid operations without becoming a leak channel for passwords or account data.** Passwords, digests, salts, peppers, reset tokens, and session cookies must never appear in telemetry labels or payloads.
 
-### Phân biệt metric, log và trace
+### Distinguishing Metrics, Logs, and Traces
 
-| Tín hiệu | Ví dụ | Mục đích |
+| Signal | Examples | Purpose |
 | --- | --- | --- |
-| **Metric** | auth_password_verify_total theo scheme/result; histogram verify_duration_seconds. | Xu hướng, cảnh báo, SLO, so sánh tải và hiệu năng. |
-| **Log sự kiện bảo mật** | Login flow thất bại, reset/password change đã commit, correlation ID có bảo vệ. | Điều tra có kiểm soát, theo quyền và retention. |
-| **Trace** | Span tra credential, chờ KDF, thực thi verifier, kiểm tra MFA, tạo session. | Xác định bước gây chậm và lỗi giữa các dịch vụ. |
+| **Metric** | `auth_password_verify_total` by scheme/result; `verify_duration_seconds` histogram. | Trends, alerts, SLOs, load and performance comparisons. |
+| **Security event log** | Failed login flows, committed resets/password changes, protected correlation IDs. | Controlled investigations governed by permissions and retention. |
+| **Trace** | Spans for credential lookup, KDF wait, verifier execution, MFA check, session creation. | Pinpointing latency and errors across services. |
 
-Metric thường có cardinality thấp, không giữ dấu vết từng người. Log và trace có thể chứa metadata riêng tư nên cần ACL/retention và làm sạch dữ liệu độc lập. **Không vì lý do chẩn đoán mà sao chép request body chứa mật khẩu vào bất kỳ tín hiệu nào.**
+Metrics generally have low cardinality and leave no per-user trail. Logs and traces can carry private metadata and therefore require independent ACLs, retention, and sanitization. **Never copy password-bearing request bodies into any signal for diagnostic convenience.**
 
-## 2. Xác định rõ điểm đo trong luồng đăng nhập
+## 2. Defining Measurement Points in the Login Flow
 
-Không phải mọi HTTP login request đều thực hiện KDF. Một request có thể bị từ chối vì throttling trước khi đọc credential; một request khác có thể verify đúng password nhưng **chưa hoàn tất MFA**.
+Not every HTTP login request reaches the KDF. A request may be rejected by throttling before reading credentials, while another may verify the password successfully yet **not complete MFA**.
 
 ~~~mermaid
 flowchart TD
-    A["POST /login qua TLS"] --> B["Giới hạn input, policy và rate limit"]
-    B -->|"Throttled"| T["Đếm request bị giới hạn"]
-    B -->|"Được phép"| C["Load credential, account state"]
-    C --> D["Chọn verifier và profile lưu trong DB"]
-    D --> E["Chờ slot CPU/RAM KDF"]
-    E -->|"Quá tải"| O["Đếm KDF capacity reject"]
-    E -->|"Có slot"| F["Verify password với salt/cost đã lưu"]
-    F -->|"Mismatch"| M["Đếm verify mismatch"]
-    F -->|"Format/provider lỗi"| X["Đếm verify error, không cấp session"]
-    F -->|"Match"| V["Đếm verify match"]
-    V --> G["Kiểm tra account state, revision và MFA"]
-    G -->|"Chưa đủ assurance"| H["Đếm step-up required"]
-    G -->|"Đủ điều kiện"| I["Cấp session phù hợp"]
-    I --> J["Đếm session issued"]
+    A["POST /login over TLS"] --> B["Input bounds, policy, and rate limit"]
+    B -->|"Throttled"| T["Count throttled requests"]
+    B -->|"Admitted"| C["Load credential, account state"]
+    C --> D["Select verifier and profile stored in DB"]
+    D --> E["Wait for KDF CPU/RAM slot"]
+    E -->|"Overloaded"| O["Count KDF capacity reject"]
+    E -->|"Slot granted"| F["Verify password with stored salt/cost"]
+    F -->|"Mismatch"| M["Count verify mismatch"]
+    F -->|"Format/provider error"| X["Count verify error, issue no session"]
+    F -->|"Match"| V["Count verify match"]
+    V --> G["Check account state, revision, and MFA"]
+    G -->|"Insufficient assurance"| H["Count step-up required"]
+    G -->|"Eligible"| I["Issue appropriate session"]
+    I --> J["Count session issued"]
 ~~~
 
-**Hai số liệu khác nhau:**
+**Two distinct metrics:**
 
-1. **Password verify match:** mật khẩu ứng viên khớp với hash của credential tại lần verify. Chưa chứng minh tài khoản được phép đăng nhập, MFA đã đạt, session được cấp hoặc hash không vừa bị thu hồi trong race condition.
-2. **Authentication success:** luồng xác thực đã thỏa account policy, MFA/session requirements và hoàn tất cấp phiên. Không được lấy số match chia số lần verify để thay cho tỷ lệ đăng nhập thành công.
+1. **Password verify match:** the candidate password matched the credential hash during verification. This does not prove the account is allowed to sign in, MFA passed, a session was issued, or the hash was not just revoked in a race condition.
+2. **Authentication success:** the authentication flow satisfied account policies and MFA/session requirements and finished issuing a session. Never divide matches by verify calls and label that the login success rate.
 
-Một kết quả verify match có thể bị chặn tiếp bởi **MFA bắt buộc, tài khoản bị khóa, credential revision thay đổi, session store lỗi**. Nếu dashboard gọi tất cả chúng là “successful login”, công cụ vận hành có thể bỏ sót sự cố nghiêm trọng.
+A verify match can still be blocked by **mandatory MFA, a locked account, a changed credential revision, or a session-store outage**. If dashboards label all matches "successful logins," operations can overlook severe incidents.
 
-## 3. Định nghĩa một bộ metrics có hợp đồng đo rõ ràng
+## 3. Defining a Metrics Suite with Clear Measurement Contracts
 
-Một bộ metric cần tên, loại, đơn vị, **điểm tăng**, nhãn được phép, quy tắc tránh đếm trùng và chủ sở hữu.
+Every metric requires a name, type, unit, **increment point**, allowed labels, rules against double counting, and an owner.
 
-| Metric minh họa | Loại | Điểm phát sinh | Nhãn cardinality thấp |
+| Illustrative Metric | Type | Emission Point | Low-Cardinality Labels |
 | --- | --- | --- | --- |
-| **auth_password_verify_total** | Counter | Đúng một lần khi thao tác verify kết thúc/throw. | scheme, result |
-| **auth_password_verify_duration_seconds** | Histogram | Đo thời gian wrapper verify theo clock đơn điệu. | scheme |
-| **auth_password_kdf_wait_seconds** | Histogram | Thời gian chờ semaphore/worker trước verify. | scheme |
-| **auth_password_kdf_inflight** | Gauge | Tăng khi vào phép verify; giảm kể cả khi exception. | scheme hoặc không nhãn |
-| **auth_password_kdf_rejected_total** | Counter | Không được cấp slot KDF vì quá tải/queue timeout. | reason |
-| **auth_login_request_total** | Counter | Một lần với mỗi request ở điểm hoàn thành xử lý request. | outcome |
-| **auth_login_flow_terminal_total** | Counter | Một lần cho **mỗi luồng logic** kết thúc hẳn. | result |
-| **auth_session_issued_total** | Counter | Sau khi session/token được cấp bền vững theo policy. | assurance_level đã chuẩn hóa nếu cần |
-| **auth_rate_limit_decision_total** | Counter | Sau quyết định allow/throttle/degraded. | decision, control |
-| **auth_mfa_stepup_total** | Counter | Khi yêu cầu/xác nhận/từ chối step-up. | stage, outcome |
-| **auth_password_rehash_total** | Counter | Attempt/commit/conflict/failed của nâng hash. | source_scheme, result |
-| **auth_password_verifier_dependency_error_total** | Counter | Lỗi thư viện, KMS/pepper hoặc storage theo loại. | component, reason |
-| **auth_password_credential_parse_error_total** | Counter | Bản ghi hash/metadata không thể đọc an toàn. | scheme_family |
-| **auth_password_policy_version_info** | Gauge/info | Phản ánh policy được triển khai qua giá trị cố định/allowlist. | version đã giới hạn |
+| **`auth_password_verify_total`** | Counter | Exactly once when verification finishes or throws. | `scheme`, `result` |
+| **`auth_password_verify_duration_seconds`** | Histogram | Wrapper duration measured with a monotonic clock. | `scheme` |
+| **`auth_password_kdf_wait_seconds`** | Histogram | Semaphore/worker-pool wait time prior to verify. | `scheme` |
+| **`auth_password_kdf_inflight`** | Gauge | Incremented upon entering verify; decremented even on exception. | `scheme` or unlabeled |
+| **`auth_password_kdf_rejected_total`** | Counter | Denied a KDF slot due to overload/queue timeout. | `reason` |
+| **`auth_login_request_total`** | Counter | Once per request upon completing request handling. | `outcome` |
+| **`auth_login_flow_terminal_total`** | Counter | Once for **each logical flow** reaching a terminal state. | `result` |
+| **`auth_session_issued_total`** | Counter | After a session/token is durably issued per policy. | normalized `assurance_level` if needed |
+| **`auth_rate_limit_decision_total`** | Counter | After an allow/throttle/degraded decision. | `decision`, `control` |
+| **`auth_mfa_stepup_total`** | Counter | When step-up is requested, confirmed, or denied. | `stage`, `outcome` |
+| **`auth_password_rehash_total`** | Counter | Attempt/commit/conflict/failed for hash upgrades. | `source_scheme`, `result` |
+| **`auth_password_verifier_dependency_error_total`** | Counter | Library, KMS/pepper, or storage errors by type. | `component`, `reason` |
+| **`auth_password_credential_parse_error_total`** | Counter | Hash/metadata record cannot be safely parsed. | `scheme_family` |
+| **`auth_password_policy_version_info`** | Gauge/info | Reflects deployed policy via fixed/allowlisted values. | bounded `version` |
 
-Tên là **gợi ý để dạy**, không phải tiêu chuẩn tên bắt buộc. Chọn một convention nhất quán, ví dụ Prometheus dùng đơn vị **seconds** và suffix **_total** cho counter, không tạo nhiều alias trùng ý nghĩa.
+Names are **illustrative teaching suggestions**, not mandatory standards. Pick one consistent convention—for instance, Prometheus recommends **seconds** and the **`_total`** suffix for counters—and avoid creating duplicate aliases with overlapping meanings.
 
-**Không phải metric nào cũng cần triển khai ngay.** Nên bắt đầu từ verify outcome, duration, concurrency, throttle, session issuance, MFA, dependency errors rồi mở rộng theo nhu cầu.
+**Not every metric needs to be built on day one.** Start with verify outcomes, duration, concurrency, throttling, session issuance, MFA, and dependency errors, then expand as needed.
 
-### Bất biến đếm
+### Counting Invariants
 
-- Một thao tác verify kết thúc → tăng **verify_total đúng một lần**, dù match, mismatch hay exception.
-- Request bị rate limit trước KDF → tăng **login_request_total/rate_limit**, nhưng **không** tăng verify_total hoặc histogram KDF nếu KDF chưa chạy.
-- Một request được retry → có thể tạo **hai verify invocations**; đây là hai lần thực thi thật, không phải hai người dùng độc lập.
-- Một login có MFA qua nhiều request → chỉ đếm một **terminal flow** khi có mô hình flow state/idempotency rõ ràng.
-- Một phép rehash tạo xong nhưng DB rollback → tăng attempt/failed, **không tăng committed**.
-- Gauge inflight phải về 0 trên instance khi mọi phép KDF kết thúc; lỗi code quên giảm sẽ tạo tín hiệu sai.
+- A verify call finishes → increment **`verify_total` exactly once**, whether match, mismatch, or exception.
+- A request is rate-limited before KDF → increment **`login_request_total`/`rate_limit`**, and **do not** increment `verify_total` or KDF histograms if the KDF never ran.
+- A retried request → can trigger **two verify invocations**; those are two real executions, not two independent users.
+- A multi-request MFA login → counts as one **terminal flow** only when backed by an explicit flow-state/idempotency model.
+- A rehash computed in memory whose DB transaction rolls back → increments attempt/failed, **never committed**.
+- The `inflight` gauge must return to 0 on an instance once all KDF operations end; forgetting to decrement on error produces false signals.
 
-## 4. Thiết kế nhãn: tín hiệu hữu ích mà không rò dữ liệu
+## 4. Label Design: Useful Signals Without Leaking Data
 
-Prometheus/OTel dùng nhãn để nhóm số liệu. Mỗi tổ hợp label tạo thành một time series. **Cardinality không được tăng theo từng user, request hoặc mật khẩu.**
+Prometheus/OTel use labels to slice measurements. Each unique label combination creates a time series. **Cardinality must never grow per user, per request, or per password.**
 
-### Nhãn thường có thể dùng
+### Commonly Safe Labels
 
-| Nhãn | Ví dụ từ allowlist | Giá trị phân tích |
+| Label | Allowlisted Examples | Analytical Value |
 | --- | --- | --- |
-| **scheme** | argon2id, bcrypt, scrypt, pbkdf2, unsupported | So hiệu năng và lỗi theo thuật toán. |
-| **result** | match, mismatch, hash_invalid, provider_error, internal_error | Phân loại kết quả verify. |
-| **operation** | verify, hash_new, rehash | Phân biệt hoạt động KDF. |
-| **flow** | login, password_change, reset | Nguồn công việc nếu phân loại tin cậy. |
-| **dependency** | db, rate_limiter, kms, session_store | Xác định lớp lỗi hạ tầng. |
-| **policy_version** | argon2id-v3, legacy-bcrypt | Chỉ dùng tập hữu hạn đã review, không dùng version do request gửi. |
-| **mode** | normal, degraded | Giám sát khi limiter/failover suy giảm. |
+| **`scheme`** | `argon2id`, `bcrypt`, `scrypt`, `pbkdf2`, `unsupported` | Compare performance and errors by algorithm. |
+| **`result`** | `match`, `mismatch`, `hash_invalid`, `provider_error`, `internal_error` | Categorize verification outcomes. |
+| **`operation`** | `verify`, `hash_new`, `rehash` | Separate KDF operations. |
+| **`flow`** | `login`, `password_change`, `reset` | Source of workload if classified reliably. |
+| **`dependency`** | `db`, `rate_limiter`, `kms`, `session_store` | Pinpoint infrastructure failure layers. |
+| **`policy_version`** | `argon2id-v3`, `legacy-bcrypt` | Use only a finite reviewed set, never client-supplied versions. |
+| **`mode`** | `normal`, `degraded` | Monitor degraded limiter/failover states. |
 
-**Không dùng:** username, email, user_id, tenant_id số lượng lớn, IP đầy đủ, session_id, reset_token, access_token, request_id, raw exception text, mật khẩu đã normalize, toàn bộ encoded hash hoặc pepper làm label. Một chuỗi ngẫu nhiên đưa vào label sẽ tạo series mới cho từng request, làm tăng chi phí và rò dữ liệu.
+**Never use as labels:** `username`, `email`, `user_id`, high-cardinality `tenant_id`, full IP, `session_id`, `reset_token`, `access_token`, `request_id`, raw exception text, normalized passwords, full encoded hashes, or peppers. Putting a random string into a label creates a new series on every request, driving up costs and leaking data.
 
-**Đừng sao chép m/t/p tự do vào label nếu có vô số giá trị từ database legacy hoặc input không tin cậy.** Nếu cần so sánh cost, hãy phân nhóm theo vài **profile đã phê duyệt** (current, known_legacy, other), còn thông số chi tiết dùng inventory/assessment trong hệ thống được kiểm soát. Không cho client tự chọn nhãn scheme, cost hoặc error reason.
+**Do not copy arbitrary `m/t/p` values into labels when legacy databases or untrusted inputs can produce unbounded combinations.** To compare costs, group them into a few **approved profiles** (`current`, `known_legacy`, `other`), and handle detailed figures via controlled inventories/assessments. Never allow clients to select `scheme`, `cost`, or `error reason` labels.
 
-### Chú ý nguy cơ account enumeration
+### Mind Account-Enumeration Risks
 
-Ở endpoint public, **một phản hồi hoặc độ trễ khác biệt cho tài khoản có/không tồn tại** có thể giúp kẻ tấn công xác định username. Telemetry chỉ nên đọc ở backend bởi người có quyền; không trả “user_missing”, “bcrypt cost=10” hay “MFA enabled” trong API response.
+On public endpoints, **different responses or latencies for existing vs. nonexistent accounts** help attackers enumerate usernames. Telemetry should be readable only on the backend by authorized staff; never return `"user_missing"`, `"bcrypt cost=10"`, or `"MFA enabled"` in API responses.
 
-Trong nội bộ có thể ghi sự kiện account không tồn tại để chống abuse khi thật cần, nhưng tránh metric labels từng user và hạn chế nhóm quá nhỏ. Không dùng tên metric như một lý do để tiết lộ trạng thái tài khoản cho trình duyệt.
+Internally, nonexistent-account events can be recorded for anti-abuse when truly needed, while avoiding per-user metric labels and overly small cohorts. Never use metric naming as an excuse to expose account state to browsers.
 
-## 5. Phân loại kết quả verify trước khi tính tỷ lệ
+## 5. Classifying Verification Outcomes Before Computing Ratios
 
-**Mismatch không phải lỗi hệ thống.** Nó có thể là người dùng gõ sai, bot đoán mật khẩu hoặc một lệnh kiểm thử. **Provider error** và **hash_invalid** thường là vấn đề cần điều tra riêng.
+**A mismatch is not a system error.** It can reflect a user typo, a password-guessing bot, or a test call. **`provider_error`** and **`hash_invalid`** usually indicate issues requiring separate investigation.
 
-| Kết quả | Định nghĩa | Vận hành |
+| Outcome | Definition | Operational Handling |
 | --- | --- | --- |
-| **match** | API verifier xác định candidate đúng hash đang được kiểm tra. | Tiếp tục account state, MFA, session/revision guard; chưa tính login success. |
-| **mismatch** | Thư viện xác minh và thấy mật khẩu không khớp. | Theo dõi brute-force, credential stuffing, lỗi nhập liệu; áp rate limit. |
-| **hash_invalid** | Encoded hash/metadata không đúng format hoặc không được hỗ trợ. | Fail closed, alert dữ liệu, kiểm tra migration/library. |
-| **provider_error** | KDF backend, native binding, KMS/pepper hoặc dependency không đáp ứng. | Fail closed, xem sự cố hạ tầng; không chuyển sang fast SHA-256. |
-| **internal_error** | Lỗi ứng dụng bất ngờ trong wrapper verify. | Alert theo mức độ, trả phản hồi chung phù hợp. |
-| **not_invoked** | Không gọi KDF vì throttle, request invalid, account flow bị chặn trước. | Đếm tại metric request/rate-limit, **không** trong verify_total. |
+| **`match`** | Verifier API confirmed candidate matches stored hash. | Proceed to account state, MFA, session/revision guards; not yet login success. |
+| **`mismatch`** | Library verified and found the password did not match. | Monitor brute force, credential stuffing, user errors; apply rate limits. |
+| **`hash_invalid`** | Encoded hash/metadata is malformed or unsupported. | Fail closed, alert on data integrity, inspect migration/libraries. |
+| **`provider_error`** | KDF backend, native binding, KMS/pepper, or dependency failed to respond. | Fail closed, investigate infrastructure outage; never fall back to fast SHA-256. |
+| **`internal_error`** | Unexpected application bug inside verify wrapper. | Alert by severity; return an appropriate generic response. |
+| **`not_invoked`** | KDF skipped due to throttling, invalid request, or blocked account flow. | Count in request/rate-limit metrics, **never** in `verify_total`. |
 
-Nếu API thư viện trả exception, cần **phân loại exception theo hợp đồng của thư viện và version cụ thể**. Ví dụ argon2-cffi có lỗi sai password khác lỗi hash không hợp lệ; không bắt mọi exception rồi gọi là “invalid credentials”. Làm vậy che sự cố và có thể khiến người dùng bị khóa nhầm.
+When library APIs throw exceptions, **map exceptions according to the specific library and version contract**. For example, `argon2-cffi` distinguishes wrong-password exceptions from invalid-hash exceptions; never catch every exception and report `"invalid credentials."` Doing so hides outages and can wrongly lock out users.
 
-**Hash lỗi không được “fallback” sang so sánh plaintext, bcrypt/PBKDF2 tự đoán hoặc bỏ pepper.** Nếu thiếu dữ liệu để verify, từ chối an toàn và cung cấp recovery phù hợp.
+**Corrupted hashes must never "fall back" to plaintext comparison, guessing bcrypt/PBKDF2, or dropping the pepper.** If valid verification material is missing, reject safely and offer an appropriate recovery path.
 
-### Nhiều loại mẫu số khác nhau
+### Different Denominators
 
-- **KDF verify error rate** = (hash_invalid + provider_error + internal_error) / **số verify invocation**.
-- **Password mismatch share** = mismatch / **số verify invocation**; tăng không tự chứng minh có tấn công vì hành vi người dùng thay đổi.
-- **Rate-limit rate** = requests throttled / **requests đi qua điểm quyết định rate limit**.
-- **Login flow success rate** = terminal flows có session issued / **terminal flows có outcome được xác định**.
-- **End-to-end request availability** = requests đáp ứng SLO / tổng requests theo cách đo ở gateway và policy.
+- **KDF verify error rate** = `(hash_invalid + provider_error + internal_error)` / **verify invocations**.
+- **Password mismatch share** = `mismatch` / **verify invocations**; an increase alone does not prove an attack since user behavior shifts.
+- **Rate-limit rate** = `requests throttled` / **requests reaching the rate-limit decision point**.
+- **Login flow success rate** = `terminal flows with session issued` / **determined terminal flows**.
+- **End-to-end request availability** = `requests meeting SLO` / `total requests` as measured at gateway and policy.
 
-Không được lấy counter **session_issued** chia **verify_total** rồi đặt tên “success rate” nếu một người dùng có thể có MFA nhiều bước, retry hoặc passwordless sessions. Chúng không đếm cùng đơn vị.
+Never divide **`session_issued`** by **`verify_total`** and call it "success rate" when users go through multi-step MFA, retries, or passwordless sessions. They do not measure the same unit.
 
-## 6. Histogram thời gian xác minh: tách KDF, queue và toàn luồng
+## 6. Verification Duration Histograms: Separating KDF, Queue, and Full Flow
 
-Độ trễ đăng nhập có ít nhất ba lớp:
+Login latency has at least three layers:
 
 ~~~text
 total_login_latency
@@ -169,88 +169,88 @@ total_login_latency
   + MFA / session issuance / other work
 ~~~
 
-Những phần này có thể chạy song song hoặc bất đồng bộ nên phép cộng chỉ là **mô hình giải thích**, không phải luôn cộng được chính xác từng span trong mọi triển khai. Để chẩn đoán, đo **riêng** mỗi điểm đáng quan tâm.
+Because parts may run concurrently or asynchronously, this sum is an **explanatory model**, not always strictly additive span-by-span in every implementation. For diagnostics, measure each point of interest **separately**.
 
-### Nên đo ở đâu?
+### Where to Measure
 
-1. Dùng **monotonic clock** quanh lời gọi verifier để tránh lỗi do đồng hồ hệ thống đổi.
-2. Đo **thời gian chờ KDF semaphore/worker pool** tách khỏi thời gian thực thi; nếu chung một histogram, khó biết chậm do thuật toán hay queue.
-3. Đo **HTTP/login end-to-end** riêng, gồm database, MFA và session.
-4. Đo **KDF rehash/hash_new** riêng với verify, vì đăng ký/đổi/reset có tải và rủi ro khác.
-5. Lấy histogram theo **scheme** để phân biệt Argon2id memory-hard, bcrypt cost và PBKDF2 iterations.
-6. Kiểm tra độ trễ trên **instance/region bị failover**, không chỉ bình quân toàn cluster.
+1. Use a **monotonic clock** around the verifier call to avoid jumps from system-clock adjustments.
+2. Measure **KDF semaphore/worker-pool wait time** separately from execution time; lumping both into one histogram hides whether slowness comes from the algorithm or queueing.
+3. Measure **HTTP/login end-to-end** separately, covering database, MFA, and session creation.
+4. Measure **KDF `rehash`/`hash_new`** separately from `verify`, as signup/change/reset carry different load and risk profiles.
+5. Tag histograms by **`scheme`** to separate memory-hard Argon2id from bcrypt costs and PBKDF2 iterations.
+6. Inspect latency on **failed-over instances/regions**, not just cluster-wide averages.
 
-### p50, p95, p99 có ý nghĩa gì?
+### What Do p50, p95, and p99 Mean?
 
-- **p50:** 50% các phép verify hoàn thành không chậm hơn ngưỡng này.
-- **p95:** khoảng 95% không chậm hơn ngưỡng này; giúp phát hiện nhóm request đuôi dài.
-- **p99:** khoảng 99% không chậm hơn ngưỡng này; nhạy với contention và quá tải.
+- **p50:** 50% of verify operations complete at or below this threshold.
+- **p95:** roughly 95% complete at or below this threshold; exposes slow tail requests.
+- **p99:** roughly 99% complete at or below this threshold; sensitive to contention and overload.
 
-**Histogram bucket cần được thiết kế theo latency thực đo.** Các bucket quá thô làm p95/p99 ước lượng kém chính xác; bucket quá dày có thể tăng series và storage. Các giá trị bucket ví dụ trong code ở phần sau **không phải SLO bắt buộc**.
+**Histogram buckets must be tuned to observed latencies.** Overly coarse buckets make p95/p99 interpolation inaccurate; overly dense buckets inflate series and storage. Bucket values shown in later code examples **are not mandatory SLOs**.
 
-### KDF cost và bề mặt tài nguyên
+### KDF Cost and Resource Surface
 
-| KDF | Tham số ảnh hưởng chi phí | Số liệu bổ sung nên đo |
+| KDF | Cost-Determining Parameters | Additional Measurements to Track |
 | --- | --- | --- |
-| **Argon2id** | m (KiB), t (pass), p (parallelism). | Verify duration, RAM peak/RSS, in-flight, queue, OOM. |
-| **bcrypt** | Work factor cost; nhiều implementation có giới hạn input 72 byte. | Duration theo policy bucket, CPU saturation, verification errors. |
-| **scrypt** | N/r/p và maxmem/provider. | RAM estimate/peak, duration, blocked queue, maxmem errors. |
-| **PBKDF2-HMAC** | PRF (ví dụ SHA-256), iterations, dklen. | CPU utilization, duration, legacy verifier traffic. |
+| **Argon2id** | `m` (KiB), `t` (passes), `p` (parallelism). | Verify duration, peak RAM/RSS, in-flight, queue, OOMs. |
+| **bcrypt** | Work factor `cost`; many implementations enforce a 72-byte input cap. | Duration per policy bucket, CPU saturation, verification errors. |
+| **scrypt** | `N`/`r`/`p` and `maxmem`/provider. | Estimated/peak RAM, duration, blocked queue, `maxmem` errors. |
+| **PBKDF2-HMAC** | PRF (e.g., SHA-256), iterations, `dklen`. | CPU utilization, duration, legacy verifier traffic. |
 
-**Không coi một phép verify nhanh là thành công bảo mật.** Giảm cost có thể làm latency tốt hơn nhưng giảm chi phí đoán ngoại tuyến; mọi thay đổi policy phải được review và benchmark thay vì dùng dashboard để tự động hạ m/t/p.
+**Fast verification is not a security win.** Lowering cost improves latency at the expense of cheaper offline guessing; any policy change must be reviewed and benchmarked rather than auto-tuning `m/t/p` down from a dashboard.
 
-## 7. Quan sát KDF concurrency và giới hạn bộ nhớ
+## 7. Observing KDF Concurrency and Memory Limits
 
-KDF như Argon2id/scrypt có thể dùng nhiều RAM cho mỗi lần xác minh. Nếu traffic tăng hoặc một số node chết, việc chạy nhiều phép verify đồng thời có thể làm dịch vụ cạn tài nguyên.
+Memory-hard KDFs like Argon2id/scrypt consume substantial RAM per verification. Traffic spikes or node failures can cause concurrent verifications to exhaust resources.
 
-Ví dụ Argon2id với **m = 65536 KiB ≈ 64 MiB**, chỉ tính vùng nhớ theo cấu hình KDF:
+Example for Argon2id with **`m = 65536 KiB` ≈ 64 MiB**, counting KDF-configured memory alone:
 
-| KDF verify đồng thời | Ước lượng vùng nhớ theo m |
+| Concurrent KDF Verifications | Estimated Memory for `m` |
 | ---: | ---: |
 | 4 | 256 MiB |
 | 8 | 512 MiB |
-| 16 | 1024 MiB, khoảng 1 GiB |
-| 32 | 2048 MiB, khoảng 2 GiB |
+| 16 | 1024 MiB, roughly 1 GiB |
+| 32 | 2048 MiB, roughly 2 GiB |
 
-**Đây là số ước lượng**, chưa gồm Python/Node/Java heap, thread stacks, native allocator, DB connections và dịch vụ khác. Đo **RSS/peak memory thực tế** trên image production và benchmark ở tải tương ứng.
+**These are estimates** excluding Python/Node/Java heaps, thread stacks, native allocators, DB connections, and other services. Measure **actual RSS/peak memory** on the production image and benchmark under representative load.
 
-Các metric cần kết hợp:
+Metrics to combine:
 
-- **KDF inflight gauge** theo process, và tổng theo cluster.
-- **KDF queue length và queue wait histogram**.
-- **KDF capacity rejection counter** khi semaphore/queue đầy.
-- **RSS/working set, OOM kills, CPU utilization** của instance/container.
-- **Auth p95/p99** tại gateway để biết tác động tới người dùng.
-- **Per-instance/region metrics** để phát hiện tải không cân bằng sau failover.
+- **KDF inflight gauge** per process, plus cluster sum.
+- **KDF queue length and queue wait histogram**.
+- **KDF capacity rejection counter** when semaphores/queues fill up.
+- **RSS/working set, OOM kills, CPU utilization** per instance/container.
+- **Auth p95/p99** at the gateway to observe user impact.
+- **Per-instance/region metrics** to catch imbalanced load after failover.
 
-Một gauge chỉ theo process **không phải quota toàn cụm**. Có thể dùng shared limiter và gateway overload protection, nhưng mỗi worker vẫn cần **local semaphore** làm ranh giới an toàn kể cả khi Redis failover mất state.
+A per-process gauge **is not a cluster-wide quota**. Shared limiters and gateway overload protections can help, yet each worker still needs a **local semaphore** as a safety boundary even if Redis loses state on failover.
 
-### Mô hình bảo vệ khi quá tải
+### Overload Protection Model
 
 ~~~mermaid
 flowchart TD
-    A["Login request"] --> B["Rate limit theo IP/account"]
-    B -->|"Throttled"| C["Đếm 429, chưa gọi KDF"]
-    B -->|"Admitted"| D["Chờ semaphore KDF có giới hạn"]
-    D -->|"Queue timeout/full"| E["Đếm KDF capacity reject, trả lỗi phù hợp"]
-    D -->|"Có slot"| F["Verify đúng salt/cost, không hạ policy"]
-    F --> G["Ghi counter result và histogram duration"]
+    A["Login request"] --> B["Rate limit by IP/account"]
+    B -->|"Throttled"| C["Count 429, KDF not called"]
+    B -->|"Admitted"| D["Wait on bounded KDF semaphore"]
+    D -->|"Queue timeout/full"| E["Count KDF capacity reject, return proper error"]
+    D -->|"Slot acquired"| F["Verify with stored salt/cost, never weaken policy"]
+    F --> G["Record result counter and duration histogram"]
     G --> H["MFA/account state/session policy"]
 ~~~
 
-**Từ chối/queue có giới hạn tốt hơn tự giảm strength.** Thời gian KDF dài bất thường phải dẫn đến điều chỉnh capacity/timeout/policy có review, không tự chuyển sang SHA-256 hoặc bỏ Argon2id.
+**Bounded rejection/queueing beats weakening cryptographic strength.** Abnormally long KDF times should trigger capacity, timeout, or reviewed policy adjustments—never falling back to SHA-256 or dropping Argon2id.
 
-## 8. Thực hành Python: instrument Argon2id với Prometheus
+## 8. Python Practice: Instrumenting Argon2id with Prometheus
 
-Ví dụ sử dụng **argon2-cffi** và **prometheus-client**. Mục tiêu là minh họa metric được ghi đúng **mỗi lần wrapper verify kết thúc** và dùng nhãn cố định không chứa dữ liệu người dùng.
+Example using **`argon2-cffi`** and **`prometheus-client`**. The goal is demonstrating metrics emitted accurately **every time the verify wrapper finishes**, using fixed labels free of user data.
 
 ~~~bash
 pip install argon2-cffi prometheus-client
 ~~~
 
-Trong ứng dụng thật, pin dependency theo lockfile, cấu hình exporter/scrape, thêm rate limiter và giới hạn concurrency ở lớp điều phối. Không chạy lệnh này trực tiếp trên production ngoài quy trình deployment.
+In real applications, pin dependencies in a lockfile, configure exporters/scrapes, and add rate limiters and concurrency controls at the orchestration layer. Never run this command directly in production outside your deployment process.
 
-### Định nghĩa counters, histogram và gauge
+### Defining Counters, Histogram, and Gauge
 
 ~~~python
 import time
@@ -288,7 +288,7 @@ KDF_INFLIGHT = Gauge(
 
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB = 64 MiB; chỉ minh họa.
+    memory_cost=65536,  # KiB = 64 MiB; illustrative only.
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -297,13 +297,13 @@ hasher = PasswordHasher(
 
 
 class StoredCredentialUnavailable(Exception):
-    """Không thể xác minh credential từ bản ghi/hạ tầng hiện tại."""
+    """Unable to verify credential from current record or infrastructure."""
 
 
 def verify_argon2id_with_metrics(
     stored_phc: str, candidate_password: str
 ) -> bool:
-    # Scheme cố định bởi adapter, KHÔNG lấy từ request.
+    # Scheme fixed by adapter, NEVER taken from the request.
     scheme = "argon2id"
     result = "internal_error"
     started = time.monotonic()
@@ -341,19 +341,19 @@ def verify_argon2id_with_metrics(
         KDF_INFLIGHT.labels(scheme=scheme).dec()
 ~~~
 
-**Điểm đúng của ví dụ:**
+**What this example gets right:**
 
-- **result** được gán từ **tập trạng thái cố định**, không dùng message exception hay input do client cung cấp.
-- **VERIFY_TOTAL** tăng trong finally để bao phủ match, mismatch và lỗi; không bị cộng hai lần ở mỗi nhánh return.
-- **time.monotonic()** đo độ trễ theo đồng hồ đơn điệu, đơn vị là **giây**.
-- **KDF_INFLIGHT** giảm trong finally ngay cả khi verifier ném exception.
-- Exception InvalidHashError và VerificationError được phân biệt ở mức telemetry. Response public vẫn phải là thông báo chung phù hợp; không tiết lộ hash, account existence hay thông số KDF.
-- **KDF cost và salt đã nằm trong PHC**, thư viện verify phải đọc từ bản ghi. Không tạo hash mới rồi so chuỗi vì salt khác.
-- Lời gọi từ caller chỉ được diễn ra sau khi scheme/profile đã được chọn, tham số resource đã được giới hạn và rate limit/KDF budget cho phép.
+- **`result`** is assigned from a **fixed status set**, never from exception messages or client-supplied input.
+- **`VERIFY_TOTAL`** increments inside `finally` covering match, mismatch, and errors without double-counting across return branches.
+- **`time.monotonic()`** measures duration using a monotonic clock in **seconds**.
+- **`KDF_INFLIGHT`** decrements in `finally` even when the verifier throws an exception.
+- `InvalidHashError` and `VerificationError` are separated in telemetry. Public responses must still return an appropriate generic message without disclosing hashes, account existence, or KDF parameters.
+- **KDF cost and salt already reside in the PHC string**, which the verify API reads from the record. Never compute a new hash and compare strings, because the salt would differ.
+- Callers invoke this only after the scheme/profile has been selected, resource parameters bounded, and rate limits/KDF budgets satisfied.
 
-**Giới hạn quan trọng:** Histogram trên đo **thời gian wrapper gọi thư viện**, có thể bao gồm parsing hash, và có thể ghi rất nhanh cho bản ghi hỏng không thực sự chạy KDF. Không nên tự gọi nó “thuần CPU time của Argon2id”. Muốn đo riêng queue wait hoặc memory thì cần instrumentation khác. Đây là ví dụ minh họa API, **chưa phải ứng dụng được chạy hoặc đã qua production review**.
+**Important limitations:** the histogram above measures **wrapper execution time**, which includes hash parsing and may record very fast durations on corrupted records that never run the KDF. Never call it "pure Argon2id CPU time." Measuring queue wait or memory requires separate instrumentation. This is an API-illustration snippet, **not a runnable or production-reviewed application**.
 
-### Đếm giai đoạn ngoài KDF
+### Counting Stages Outside the KDF
 
 ~~~python
 from prometheus_client import Counter
@@ -377,7 +377,7 @@ RATE_LIMIT_TOTAL = Counter(
 
 
 def record_login_request_outcome(outcome: str) -> None:
-    # Caller PHẢI gọi đúng một lần khi request hoàn tất.
+    # Caller MUST invoke exactly once upon request completion.
     allowed = {
         "invalid_credentials",
         "rate_limited",
@@ -391,15 +391,15 @@ def record_login_request_outcome(outcome: str) -> None:
     LOGIN_REQUEST_TOTAL.labels(outcome=outcome).inc()
 ~~~
 
-Một request trả “MFA pending” chưa phát session. **SESSION_ISSUED_TOTAL** chỉ tăng sau khi session được cấp thành công theo policy, không tăng ngay sau password match.
+A request returning `"MFA pending"` has not issued a session. **`SESSION_ISSUED_TOTAL`** increments only after a session is successfully created per policy, never immediately upon password match.
 
-**Mọi lần gọi metric đều phải được thiết kế đúng vị trí trong framework.** Pseudocode trên không chứa route/controller, nên caller phải tránh đếm request vừa ở middleware vừa ở handler. Dùng định nghĩa rõ cho trường hợp client retry, request timeout hoặc connection drop.
+**Every metric call must be placed cleanly within the framework.** The pseudocode omits routes/controllers, so callers must avoid counting requests in both middleware and handlers. Define clear semantics for client retries, request timeouts, and dropped connections.
 
-## 9. PromQL: từ counter/histogram tới biểu đồ điều hành
+## 9. PromQL: From Counters and Histograms to Operational Dashboards
 
-Dưới đây là các query **minh họa** với một dịch vụ chỉ dùng các metric có tên theo ví dụ. Nếu triển khai thực có nhãn job, namespace hoặc service, hãy lọc các nhãn đó phù hợp để không cộng nhầm nhiều hệ thống.
+Below are **illustrative** queries assuming a single service using the example metric names. If a real deployment includes `job`, `namespace`, or `service` labels, filter them appropriately to avoid summing across unrelated systems.
 
-### Số verify mỗi giây theo kết quả
+### Verifications per Second by Outcome
 
 ~~~promql
 sum by (result) (
@@ -407,9 +407,9 @@ sum by (result) (
 )
 ~~~
 
-Kết quả có thể gồm match, mismatch, hash_invalid, provider_error, internal_error. **rate()** được dùng cho counter để xử lý reset khi process restart; không nên lấy hai giá trị counter thô trừ nhau nếu reset có thể xảy ra.
+Results may include `match`, `mismatch`, `hash_invalid`, `provider_error`, and `internal_error`. **`rate()`** handles counter resets on process restarts; never subtract raw counter values directly when resets can occur.
 
-### Lỗi kỹ thuật trong số phép verify
+### Technical Error Share Among Verifications
 
 ~~~promql
 sum(
@@ -421,9 +421,9 @@ sum(
 sum(rate(auth_password_verify_total[5m]))
 ~~~
 
-Nếu mẫu số bằng 0, biểu đồ nên hiển thị **không có đủ dữ liệu/N/A**, không tự diễn giải là 0% hoặc 100%. Tách thêm theo scheme khi cần tìm thư viện/format có lỗi. Dữ liệu quá ít phải có **minimum traffic gate** để tránh alert nhiễu.
+When the denominator is 0, charts should display **insufficient data / N/A**, rather than rendering 0% or 100%. Break down further by `scheme` when hunting library or format bugs. Low-traffic windows need a **minimum traffic gate** to avoid noisy alerts.
 
-### p95 thời gian wrapper verify theo scheme
+### p95 Verify Wrapper Duration by Scheme
 
 ~~~promql
 histogram_quantile(
@@ -434,9 +434,9 @@ histogram_quantile(
 )
 ~~~
 
-Đây là cách tính trên **classic Prometheus histogram**. p95 là **ước lượng nội suy theo bucket**, không phải percentile chính xác từ toàn bộ request. Nếu dùng native histograms, cú pháp/kiểu metric phải được điều chỉnh theo exporter và Prometheus thực tế.
+This applies to **classic Prometheus histograms**. p95 is a **bucket-interpolated estimate**, not an exact percentile over raw requests. If using native histograms, adjust syntax and metric types to match your exporter and Prometheus version.
 
-### Thời gian trung bình verify theo scheme
+### Mean Verify Duration by Scheme
 
 ~~~promql
 sum by (scheme) (
@@ -448,9 +448,9 @@ sum by (scheme) (
 )
 ~~~
 
-Average có ích để so tài nguyên nhưng có thể che **đuôi p99**. Dashboard nên hiển thị cả histogram percentile, error và throughput, không chỉ một average.
+Averages help compare resource budgets yet can hide **p99 tails**. Dashboards should show histogram percentiles, errors, and throughput together—never just an average.
 
-### KDF đang chạy trong cụm
+### Active KDFs Across the Cluster
 
 ~~~promql
 sum by (scheme) (
@@ -458,9 +458,9 @@ sum by (scheme) (
 )
 ~~~
 
-Gauge này là **số tác vụ trong từng process tại thời điểm scrape**, không bảo đảm biết mọi slot trống giữa hai lần scrape. Nếu chạy nhiều worker/process, cần xác nhận cách exporter tổng hợp gauge; tuyệt đối không nghĩ mỗi process giữ số toàn cụm.
+This gauge shows **active tasks per process at scrape time**, not every slot occupied between scrapes. With multi-process workers, verify how the exporter aggregates gauges; never assume each worker reports the cluster total.
 
-### Rehash đã commit và metric chất lượng
+### Committed Rehashes and Quality Metrics
 
 ~~~promql
 sum by (source_scheme) (
@@ -468,23 +468,23 @@ sum by (source_scheme) (
 )
 ~~~
 
-Ví dụ này yêu cầu ứng dụng **thật sự phát metric rehash_total** sau khi CAS/transaction commit. Chỉ tăng lúc hàm hash() trả về không đủ; việc commit mơ hồ hoặc outbox replay phải được dedup hoặc đối soát DB.
+This query assumes the application **actually emits `rehash_total`** only after the CAS/transaction commits. Incrementing when `hash()` returns is insufficient; ambiguous commits or outbox replays must be deduplicated or reconciled against the DB.
 
-## 10. Đếm verify và login trong môi trường có nhiều bước MFA
+## 10. Counting Verifications and Logins with Multi-Step MFA
 
-Một phép verify match chưa chắc dẫn tới một session; vì vậy không có một “success percentage” duy nhất trả lời mọi câu hỏi.
+A password verification match does not guarantee a session; hence no single "success percentage" answers every question.
 
-### Ba loại tỷ lệ khác nhau
+### Three Distinct Ratios
 
-| Chỉ số | Tử số | Mẫu số | Điều đo được |
+| Indicator | Numerator | Denominator | What It Measures |
 | --- | --- | --- | --- |
-| **Password match ratio** | Verify match | Tất cả verify invocations | Tỷ lệ candidate khớp trong lượt kiểm tra KDF. |
-| **KDF technical error ratio** | Hash invalid/provider/internal errors | Tất cả verify invocations | Độ tin cậy kỹ thuật của verifier/dependencies. |
-| **Terminal login success ratio** | Luồng logic kết thúc với session issued | **Tất cả luồng đã kết thúc** được dedup | Khả năng hoàn tất đăng nhập theo account/MFA/session policy. |
+| **Password match ratio** | Verify matches | All verify invocations | Share of candidates matching during KDF checks. |
+| **KDF technical error ratio** | `hash_invalid`/`provider`/`internal` errors | All verify invocations | Technical reliability of verifiers and dependencies. |
+| **Terminal login success ratio** | Logical flows ending with session issued | **All terminated flows** (deduplicated) | Ability to complete login per account/MFA/session policy. |
 
-Nếu MFA kéo dài qua nhiều HTTP requests, **auth_login_request_total** không phải mẫu số đáng tin cho tỷ lệ “mỗi người thử login có thành công không”. Cần định nghĩa **logical auth flow** với thời hạn, terminal outcomes và idempotency. Mỗi flow kết thúc đúng một lần: session_issued, invalid, policy_denied, expired hoặc system_error.
+When MFA spans multiple HTTP requests, **`auth_login_request_total`** is not a reliable denominator for "did each user attempting login succeed?" Define a **logical auth flow** with expiration, terminal outcomes, and idempotency. Each flow ends exactly once: `session_issued`, `invalid`, `policy_denied`, `expired`, or `system_error`.
 
-Ví dụ instrumentation nội bộ:
+Illustrative internal instrumentation:
 
 ~~~text
 auth_login_flow_terminal_total{result="session_issued"}
@@ -494,83 +494,83 @@ auth_login_flow_terminal_total{result="expired"}
 auth_login_flow_terminal_total{result="system_error"}
 ~~~
 
-**Flow ID dùng để dedup trong kho bảo vệ, không làm metric label.** Một flow có thể đổi state, timeout hoặc người dùng rời đi; cần định nghĩa khi nào là terminal. Số request, số verify, số challenge MFA và số session có thể khác nhau hoàn toàn.
+**Use flow IDs for deduplication in a protected store, never as metric labels.** A flow can change state, time out, or be abandoned; define clearly when it becomes terminal. Request counts, verify counts, MFA challenges, and issued sessions can all differ substantially.
 
-### Ví dụ nhầm lẫn cần tránh
+### Example Pitfall to Avoid
 
-Trong một giờ giả lập:
+In a simulated hour:
 
-- Có **1.200** phép password verify match.
-- Có **500** phép mismatch.
-- Có **20** lỗi provider/hash.
-- Chỉ có **850** session thực sự được cấp vì MFA, account state, timeout hoặc người dùng bỏ dở.
+- **1,200** password verify calls returned `match`.
+- **500** returned `mismatch`.
+- **20** hit provider/hash errors.
+- Only **850** sessions were actually issued due to MFA, account state, timeouts, or abandonment.
 
-Không được báo “1.200 successful logins” chỉ vì KDF trả match. Để tính login success rate thật, cần có **đếm terminal flows tương ứng**, không được lấy 850 chia 1.720 verify invocations rồi gọi đó là tỷ lệ đăng nhập.
+Never report "1,200 successful logins" simply because the KDF matched. To compute the true login success rate, **count matching terminal flows**, rather than dividing 850 by 1,720 verify calls and calling it the login rate.
 
-## 11. Kết nối rate limiting, account enumeration và tín hiệu tấn công
+## 11. Connecting Rate Limiting, Account Enumeration, and Attack Signals
 
-Số mismatch tăng có thể là credential stuffing hoặc brute force, nhưng **không tự đủ để kết luận**.
+A rise in mismatches may indicate credential stuffing or brute force, yet **is insufficient by itself to conclude an attack**.
 
-Tín hiệu cần kết hợp:
+Signals to combine:
 
-- **Verify mismatch rate** theo scheme và xu hướng thời gian.
-- **Rate limit allow/throttle/degraded** theo control type đã chuẩn hóa.
-- **HTTP 401/429/503** ở gateway, gắn với request outcome đúng.
-- **Requests không thực hiện KDF** vì throttle hoặc reject trước KDF.
-- **KDF queue pressure**: tấn công online có thể chủ đích làm cạn RAM/CPU, không chỉ đoán mật khẩu.
-- **MFA challenge failures, lockout/step-up decisions** và session issued.
-- **Các phiên bản client/region** nếu đã có cohort ít biến động được kiểm duyệt.
-- **Security audit riêng** khi cần phân tích một IP/account cụ thể; không đưa định danh đó vào metric labels.
+- **Verify mismatch rate** by scheme and trend over time.
+- **Rate limit allow/throttle/degraded** by normalized control type.
+- **HTTP 401/429/503** at the gateway, aligned with accurate request outcomes.
+- **Requests skipping KDF** due to throttling or pre-KDF rejection.
+- **KDF queue pressure**: online attacks may intentionally aim to exhaust RAM/CPU rather than guess passwords.
+- **MFA challenge failures, lockout/step-up decisions**, and issued sessions.
+- **Client versions/regions** when kept to vetted low-cardinality cohorts.
+- **Dedicated security audits** when analyzing a specific IP or account; never put those identifiers into metric labels.
 
-### Account enumeration
+### Account Enumeration
 
-Nếu tài khoản không tồn tại và backend bỏ qua KDF, trong khi tài khoản tồn tại chạy Argon2id, attacker có thể quan sát **khác biệt thời gian**. Một số hệ thống chọn **dummy verification** có cost tương đương để giảm timing discrepancy, nhưng phải xem xét DoS budget và rate limiting.
+If nonexistent accounts skip the KDF while existing accounts run Argon2id, attackers can observe **timing differences**. Some systems run a **dummy verification** of comparable cost to narrow timing discrepancies, while accounting for DoS budgets and rate limits.
 
-Telemetry phải phản ánh đúng tình huống:
+Telemetry must reflect reality accurately:
 
-- Nếu dummy KDF thực sự chạy, nó vẫn tiêu tốn CPU/RAM và nên được tính vào **workload metrics** theo cách không rò account existence ra public.
-- Không ghi nhãn **username_exists=true/false** trên metric có thể được truy cập bởi người không đủ quyền.
-- Khi phân tích login security events cần quyền và giới hạn retention riêng, không xuất danh sách username bị thử trong Prometheus.
-- Không cố làm phản hồi công khai khác nhau cho “password sai” và “account không tồn tại” chỉ để dashboard đẹp hơn.
+- When dummy KDF executes, it still consumes CPU/RAM and should be counted in **workload metrics** without exposing account existence publicly.
+- Never emit labels like **`username_exists=true/false`** on metrics visible to unauthorized readers.
+- Analyzing login security events requires dedicated access controls and retention, never exporting lists of probed usernames in Prometheus.
+- Never differentiate public responses between "wrong password" and "account does not exist" just to make a dashboard look cleaner.
 
-**MFA là biện pháp bổ sung, không giải quyết nguy cơ dò đoán ngoại tuyến khi DB hash bị lộ.** Với Hash Storage, salt ngẫu nhiên và cost đủ mạnh của Argon2id/scrypt/bcrypt/PBKDF2 vẫn là trọng tâm. Metric mismatch chủ yếu phản ánh hoạt động **online** ở endpoint xác thực.
+**MFA is a complementary control and does not solve offline guessing if DB hashes leak.** For hash storage, random salts and strong costs in Argon2id/scrypt/bcrypt/PBKDF2 remain central. Mismatch metrics primarily reflect **online** activity at authentication endpoints.
 
-## 12. Quan sát rehash-on-login và nâng cấp cost
+## 12. Observing Rehash-on-Login and Cost Upgrades
 
-Một hệ thống đang migration có thể lưu đồng thời bcrypt/scrypt/PBKDF2 legacy và Argon2id policy mới.
+A migrating system may hold legacy bcrypt/scrypt/PBKDF2 records alongside the new Argon2id policy.
 
 ~~~text
-Login với hash legacy
-  -> chọn đúng verifier/salt/cost/input profile
-  -> verify password đúng
-  -> kiểm tra policy có cần rehash?
-  -> Argon2id.hash(password vừa được verify, salt mới)
-  -> CAS cập nhật credential revision/hash
+Login with legacy hash
+  -> pick historical verifier/salt/cost/input profile
+  -> password verifies true
+  -> check policy: needs rehash?
+  -> Argon2id.hash(newly verified password, fresh salt)
+  -> CAS update credential revision/hash
   -> COMMIT
-  -> ghi rehash_committed
+  -> record rehash_committed
 ~~~
 
-**Metric read profile không được đồng nghĩa “yếu” theo một phép so cost đơn giản.** Một hash m cao/t khác có thể không có thứ tự an toàn đơn giản so với policy hiện hành. Cần policy classifier có version và allowlist những legacy formats còn được hỗ trợ.
+**Metric read profiles must not equate "weak" with a naive parameter comparison.** A hash with higher `m` and lower `t` may not share a simple total ordering against the current policy. Use a versioned policy classifier and an allowlist of supported legacy formats.
 
-### Bộ chỉ số migration kết hợp verify
+### Migration Metrics Suite Paired with Verification
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **legacy_verify_total{scheme}** | Lượng verify còn dùng các KDF/format cũ. |
-| **rehash_eligible_total** | Password match và policy đánh giá đủ điều kiện nâng. |
-| **rehash_started_total** | Bắt đầu tính KDF cho hash mới; có thể thất bại. |
-| **rehash_committed_total** | DB update bằng CAS + commit thành công. |
-| **rehash_cas_conflict_total** | Credential vừa bị change/reset từ request khác. |
-| **rehash_failed_total{reason}** | Lỗi KDF/DB hoặc policy không thể hoàn tất. |
-| **credential_compliance_gauge** | Snapshot từ DB về số credential thực sự đạt policy mục tiêu. |
+| **`legacy_verify_total{scheme}`** | Verification volume still hitting legacy KDFs/formats. |
+| **`rehash_eligible_total`** | Password matched and policy determined upgrade eligibility. |
+| **`rehash_started_total`** | Began computing KDF for the new hash; may still fail. |
+| **`rehash_committed_total`** | DB CAS update + commit succeeded. |
+| **`rehash_cas_conflict_total`** | Credential was concurrently changed/reset by another request. |
+| **`rehash_failed_total{reason}`** | KDF/DB error or policy prevented completion. |
+| **`credential_compliance_gauge`** | DB snapshot of credentials actually meeting the target policy. |
 
-**Không lấy số lần rehash_started làm tiến độ migration.** Một lần Argon2id hash xong có thể rollback. Cần kiểm tra stock trong database theo credential revision và policy version; event chỉ giúp giải thích thay đổi.
+**Never treat `rehash_started` as migration progress.** A newly computed Argon2id hash can roll back. Check actual DB stock by credential revision and policy version; events only explain rates of change.
 
-Trong trường hợp logout/reset đồng thời với rehash, **không cấp session từ kết quả verify trên credential đã bị revoke**. Instrument các **CAS conflicts** và trạng thái session guard, không coi mọi conflict là một lỗi nghiêm trọng cần retry ghi đè.
+When a logout/reset races with a rehash, **never issue a session from a verify result on a revoked credential**. Instrument **CAS conflicts** and session-guard states, and never treat every conflict as a fatal error requiring a blind overwrite retry.
 
-## 13. Tracing, logging và bảo vệ dữ liệu nhạy cảm
+## 13. Tracing, Logging, and Protecting Sensitive Data
 
-Có thể tạo tracing span theo các bước:
+Tracing spans can follow these steps:
 
 ~~~text
 auth.login_request
@@ -583,7 +583,7 @@ auth.login_request
   auth.session_issue
 ~~~
 
-Các tên trên là **span minh họa**, không phải chuẩn semantic convention bắt buộc. Các thuộc tính span nên được allowlist:
+These names are **illustrative span examples**, not mandatory semantic conventions. Span attributes should be allowlisted:
 
 ~~~text
 auth.kdf.scheme = "argon2id"
@@ -593,127 +593,127 @@ auth.rate_limit.mode = "normal"
 auth.session.issue_outcome = "issued"
 ~~~
 
-### Tuyệt đối không gắn bí mật vào span/log
+### Never Attach Secrets to Spans or Logs
 
-- Raw password hoặc byte password sau NFC/encoding.
-- Toàn bộ PHC string bcrypt/Argon2id/scrypt/PBKDF2, salt/digest chi tiết.
-- Pepper, key handle có thể lộ secret, reset token, recovery code.
-- Session/access/refresh token, cookie, Authorization header.
-- Raw HTTP request body của **/login**, **/password-change**, **/reset**.
-- Exception object/SQL query string có thể chứa credential thô.
-- Email, username, account ID ở trace attributes không có chính sách quyền riêng tư thích hợp.
+- Raw passwords or post-NFC/encoded password bytes.
+- Full bcrypt/Argon2id/scrypt/PBKDF2 PHC strings, detailed salts/digests.
+- Peppers, key handles capable of exposing secrets, reset tokens, recovery codes.
+- Session/access/refresh tokens, cookies, `Authorization` headers.
+- Raw HTTP request bodies for **`/login`**, **`/password-change`**, **`/reset`**.
+- Exception objects or SQL query strings capable of containing raw credentials.
+- Emails, usernames, or account IDs in trace attributes without appropriate privacy controls.
 
-**Trong metadata vận hành** có thể giữ event ID, request correlation ID không nhạy cảm và lý do lỗi ở mức enum. Correlation ID có thể liên kết tới audit nhạy cảm, nên vẫn cần ACL và retention; không tự coi nó hoàn toàn vô hại.
+**Operational metadata** can retain event IDs, non-sensitive request correlation IDs, and enum error reasons. Correlation IDs can link to sensitive audits, so they still require ACLs and retention; never assume they are completely harmless.
 
-### Không phụ thuộc chỉ vào redaction sau thu thập
+### Never Rely Solely on Post-Collection Redaction
 
-Dữ liệu nhạy cảm có thể đã xuất hiện ở agent APM, proxy, log collector hoặc crash report **trước** khi đi qua bộ lọc ở backend telemetry. Cần:
+Sensitive data can already appear in APM agents, proxies, log collectors, or crash reports **before** reaching filters in the telemetry backend. You must:
 
-1. Tắt request/response body capture trên endpoint xác thực.
-2. Allowlist các field được xuất từ instrumentation.
-3. Không in object chứa candidate_password/encoded_hash bằng cơ chế repr/stringify mặc định.
-4. Phân quyền tới hệ thống giám sát, mã hóa đường truyền/lưu trữ theo chính sách.
-5. Đặt retention và thủ tục xóa incident data; kiểm tra cả exporter, sidecar và storage backend.
-6. Thử nghiệm có chủ đích với **secret giả** để xác nhận pipeline không phát tán dữ liệu.
+1. Disable request/response body capture on auth endpoints.
+2. Allowlist fields emitted from instrumentation.
+3. Never print objects containing `candidate_password` or `encoded_hash` via default `repr`/stringify mechanisms.
+4. Restrict monitoring access and encrypt in transit/at rest per policy.
+5. Set retention and incident deletion workflows; audit exporters, sidecars, and storage backends.
+6. Test deliberately with **synthetic secrets** to verify pipelines do not leak data.
 
-**Traces sampled không đủ để tính tổng số verify.** Dùng counters/histograms cho chỉ số tổng hợp; tracing sampling để điều tra latency/đường lỗi. Đừng extrapolate số lượng mật khẩu khớp từ các span được lấy mẫu mà không biết sampling policy.
+**Sampled traces cannot compute total verification counts.** Use counters and histograms for aggregate metrics; use sampled tracing to inspect latency and error paths. Never extrapolate matched-password counts from sampled spans without knowing the sampling policy.
 
-## 14. Multi-instance, failover và độ tin cậy của telemetry
+## 14. Multi-Instance, Failover, and Telemetry Reliability
 
-Trong distributed systems, số liệu được thu từ **nhiều process**, nên cần hiểu cách mỗi loại metric hoạt động.
+In distributed systems, metrics arrive from **multiple processes**, so you must understand how each metric behaves.
 
-### Vấn đề thường gặp
+### Common Issues
 
-| Tình huống | Sai lệch có thể tạo ra | Cách xử lý |
+| Situation | Distortion Introduced | Handling |
 | --- | --- | --- |
-| Process restart | Counter quay về 0 ở instance mới. | Dùng rate()/increase(), kiểm tra target churn. |
-| Pod scaling up/down | Sum across current instances thay đổi. | Gắn với throughput và replica count; đừng so gauge như tổng lịch sử. |
-| Prometheus scrape miss | Khoảng dữ liệu rỗng, alert có thể nhiễu. | Theo dõi exporter/up, data freshness và rule đủ điều kiện. |
-| Worker multi-process | Gauge/hist tổng hợp sai nếu exporter cấu hình không đúng. | Chọn cách multiprocess instrumentation được thư viện hỗ trợ. |
-| Region failover | Tải KDF dồn vào region còn sống. | Nhìn per-region latency, RSS, queue/rejection, không chỉ tổng. |
-| Redis rate-limit failover | Một số counter limiter bị mất, quota có thể tăng. | Đo degraded mode, fallback/edge throttling và KDF budget. |
-| KMS/pepper unavailable | Verify không thể thực hiện dù PHC đọc được. | Alert provider_error; **không** bỏ pepper. |
-| Replica credential lag | Verify hash cũ có thể match nhưng state đã đổi. | Đo stale revision conflicts; kiểm tra authoritative state. |
-| Library upgrade không đồng nhất | Node cũ không hiểu hash mới/PHC format. | Đo hash_invalid và policy/version distribution, rollout read-before-write. |
-| Metrics backend outage | Không nhìn thấy tình trạng đang xảy ra. | Không bỏ kiểm soát auth; có health/alert trên telemetry freshness. |
+| Process restart | Counter resets to 0 on the new instance. | Use `rate()`/`increase()`; monitor target churn. |
+| Pod scaling up/down | Sum across active instances shifts. | Correlate with throughput and replica count; never treat gauges like historical totals. |
+| Prometheus scrape miss | Data gaps; alerts can misfire. | Monitor exporter `up`, data freshness, and rule readiness. |
+| Multi-process workers | Gauges/histograms aggregate wrongly if misconfigured. | Use library-supported multiprocess instrumentation modes. |
+| Region failover | KDF load shifts onto surviving regions. | Watch per-region latency, RSS, queues/rejections—not just global sums. |
+| Redis rate-limit failover | Some limiter counters lost; quotas may drift up. | Track degraded mode, fallback/edge throttling, and KDF budgets. |
+| KMS/pepper unavailable | Verifies fail even when PHCs are readable. | Alert on `provider_error`; **never** drop the pepper. |
+| Replica credential lag | Old hash may match while state changed. | Measure stale revision conflicts; check authoritative state. |
+| Mixed library upgrade | Older nodes cannot parse new hash/PHC formats. | Monitor `hash_invalid` and policy/version distribution; roll out read-before-write. |
+| Metrics backend outage | Blindness to ongoing state. | Keep auth controls active; alert independently on telemetry freshness. |
 
-Metrics backend **không được nằm trên đường quyết định mật khẩu đúng hay sai** nếu việc ghi metric lỗi có thể khiến login bị kẹt hoặc tạo bypass. Thiết kế exporter theo nguyên tắc giảm phụ thuộc và không đồng bộ phù hợp. Tuy nhiên, mất observability kéo dài là sự cố vận hành cần cảnh báo riêng.
+The metrics backend **must never sit on the critical path of deciding whether a password matched** if metric failures could block logins or create bypasses. Design exporters for loose coupling and appropriate asynchrony. Nonetheless, prolonged loss of observability is an operational incident requiring its own alert.
 
-### Split-brain số liệu
+### Metric Split-Brain
 
-Nếu hai database leaders cùng ghi credential, việc cộng metric từ hai region không nói được credential **nào là authoritative**. Phải giải quyết leader election/fencing và đối soát DB trước khi kết luận thành công, không dùng “nhiều event thành công” làm bằng chứng consistency.
+If two database leaders concurrently accept credential writes, adding metrics from both regions will not reveal **which credential is authoritative**. You must resolve leader election/fencing and reconcile the DB before declaring success—never treat "lots of success events" as proof of consistency.
 
-Trong failover, password hash cũ có thể được đọc từ replica stale. Metrics có thể cho thấy **verify match tăng** nhưng đó không phải thành công nếu session được cấp từ revision đã bị revoke. Cần đo hoặc audit **revision conflicts/session epoch rejects**, và kiểm thử bất biến này.
+During failover, stale replicas may serve old password hashes. Metrics may show **verify matches rising**, yet those are not valid logins if sessions are rejected due to revoked revisions. Measure or audit **revision conflicts and session-epoch rejections**, and test this invariant.
 
-## 15. Dashboard và cảnh báo: kết nối SLO với hành động
+## 15. Dashboards and Alerts: Connecting SLOs to Action
 
-Một dashboard nên hiển thị cùng lúc **số lượng, chất lượng, hiệu năng và giới hạn tài nguyên**.
+A dashboard should display **volume, correctness, latency, and resource limits** side-by-side.
 
-### Bảng điều hành mẫu
+### Sample Operations Board
 
-| Nhóm | Widget/biểu đồ | Câu hỏi vận hành |
+| Group | Widget/Chart | Operational Question |
 | --- | --- | --- |
-| **Volume** | Verify ops/s theo scheme/result. | Lượng xác minh thực tế tăng ở đâu? |
-| **Correctness** | Technical error ratio: hash_invalid/provider/internal. | Dependency/format đang lỗi hay chỉ nhiều người nhập sai? |
-| **Latency** | Verify p50/p95/p99 và queue p95. | KDF chậm hay người dùng chỉ đang chờ slot? |
-| **Capacity** | Inflight, KDF rejected, RSS, CPU, OOM. | Quá tải memory-hard KDF có thể làm auth outage không? |
-| **Abuse** | Rate limit decisions, mismatch trends, 429. | Có dấu hiệu đoán mật khẩu trực tuyến? |
-| **Authentication** | MFA step-up, session issuance, terminal login success. | Mật khẩu đúng có chuyển được thành session hợp lệ không? |
-| **Migration** | Legacy verify, rehash committed/conflicts, stock compliant. | Hash cũ đang được nâng lên target policy không? |
-| **Resilience** | Region, replica lag, KMS errors, limiter degraded. | Failover có giữ đủ bảo vệ không? |
-| **Telemetry health** | Exporter up, scrape age, dropped metrics. | Có thiếu dữ liệu khiến dashboard báo xanh giả không? |
+| **Volume** | Verify ops/s by scheme/result. | Where is real verification volume rising? |
+| **Correctness** | Technical error ratio: `hash_invalid`/`provider`/`internal`. | Are dependencies/formats failing or are more users mistyping? |
+| **Latency** | Verify p50/p95/p99 and queue p95. | Is the KDF slow or are requests just waiting for slots? |
+| **Capacity** | Inflight, KDF rejected, RSS, CPU, OOM. | Could memory-hard KDF overload cause an auth outage? |
+| **Abuse** | Rate-limit decisions, mismatch trends, 429s. | Are there signs of online password guessing? |
+| **Authentication** | MFA step-up, session issuance, terminal login success. | Are valid passwords converting into valid sessions? |
+| **Migration** | Legacy verify, rehash committed/conflicts, compliant stock. | Are old hashes upgrading toward target policy? |
+| **Resilience** | Region, replica lag, KMS errors, degraded limiters. | Does failover preserve adequate protection? |
+| **Telemetry health** | Exporter up, scrape age, dropped metrics. | Are missing data causing falsely green dashboards? |
 
-### Ví dụ định nghĩa SLO
+### Illustrative SLO Definitions
 
-**SLO cần dùng dữ liệu vận hành và chính sách được duyệt.** Dưới đây là cách diễn giải, không phải ngưỡng áp đặt:
+**SLOs require operational measurements and approved policy.** Below are interpretations, not imposed thresholds:
 
-- **KDF verify technical error SLO:** phần trăm lời gọi verify kết thúc vì lỗi hệ thống/bản ghi không vượt ngân sách lỗi.
-- **Authenticated session issuance SLO:** tỷ lệ **terminal login flows** kết thúc được cấp session trong điều kiện chính sách bình thường.
-- **Latency SLO:** p95/p99 của luồng login hoặc verify dưới ngưỡng dựa trên KDF cost và môi trường production.
-- **Capacity SLO:** rejection do KDF pool overload không vượt ngân sách đã được duyệt; theo dõi RSS/OOM.
-- **Security control SLO:** MFA/anti-abuse/session epoch checks vẫn hoạt động, không có bypass trong lúc dependency failover.
+- **KDF verify technical error SLO:** percentage of verify calls failing due to system/record errors stays within the error budget.
+- **Authenticated session issuance SLO:** share of **terminal login flows** finishing with an issued session under normal policy conditions.
+- **Latency SLO:** login or verify p95/p99 stays below thresholds grounded in KDF cost and the production environment.
+- **Capacity SLO:** rejections from KDF pool overload stay within approved budget; track RSS/OOM.
+- **Security control SLO:** MFA, anti-abuse, and session-epoch checks stay active with zero bypasses during dependency failovers.
 
-### Bốn loại cảnh báo có ích
+### Four Useful Alert Categories
 
-1. **Provider/hash error tăng:** ví dụ sau nâng thư viện Argon2id hoặc deploy native binding mới. Điều tra format, input profile, pepper KMS và rollback compatibility; không tự coi là nhập sai password.
-2. **p95/p99 và queue wait tăng cùng lúc:** quá tải hoặc semaphore contention. Tăng capacity hoặc điều chỉnh limit theo review; không giảm KDF cost im lặng.
-3. **Mismatch và throttle tăng có tương quan:** có thể là credential stuffing/brute force. Kiểm tra tín hiệu security bổ sung, áp chính sách chống abuse, không lưu password/username vào metrics.
-4. **Verify match bình thường nhưng session issuance giảm:** kiểm tra MFA provider, account policy, session store và revision/epoch guard; không gọi tất cả là KDF error.
+1. **Provider/hash errors rising:** e.g., after an Argon2id library upgrade or new native binding deployment. Inspect formats, input profiles, pepper KMS, and rollback compatibility; never assume users are mistyping passwords.
+2. **p95/p99 and queue wait rising together:** overload or semaphore contention. Add capacity or tune limits per review; never silently lower KDF cost.
+3. **Correlated spikes in mismatches and throttling:** possible credential stuffing or brute force. Inspect complementary security signals and enforce anti-abuse policy without storing passwords or usernames in metrics.
+4. **Normal verify matches while session issuance drops:** check MFA providers, account policies, session stores, and revision/epoch guards; never label all of them KDF errors.
 
-**Alert phải tránh nhiễu khi lưu lượng thấp hoặc thiếu dữ liệu.** Định nghĩa lookback window, minimum request count, error budget, thời gian duy trì bất thường, nhãn service/region đủ tin cậy và runbook action. Không chọn số ngưỡng cố định cho mọi hệ thống.
+**Alerts must avoid noise during low traffic or missing data.** Define lookback windows, minimum request counts, error budgets, sustained anomaly durations, reliable service/region labels, and runbook actions. Never copy fixed numeric thresholds blindly across systems.
 
-## 16. Ma trận kiểm thử instrumentation
+## 16. Instrumentation Test Matrix
 
-### Kiểm thử logic và bảo mật
+### Logic and Security Tests
 
-| Trường hợp | Metric đúng cần xuất | Điều không được làm |
+| Case | Correct Metric Emitted | What Must Never Happen |
 | --- | --- | --- |
-| Argon2id password đúng | verify_total{result="match"} tăng một; duration có quan sát. | Không tăng session issued khi chưa qua MFA. |
-| Password sai | verify_total{result="mismatch"} tăng một. | Không trả public response khác nhau lộ account state. |
-| Encoded PHC hỏng | hash_invalid tăng; không cấp session. | Không fallback SHA-256 hoặc log PHC. |
-| Native KDF/provider lỗi | provider_error/internal_error tăng; fail closed. | Không gọi sai thành mismatch rồi khóa user. |
-| Request bị IP/account throttle trước KDF | rate-limit/request counter tăng, verify_total **không tăng**. | Không đo một phép KDF chưa chạy. |
-| KDF semaphore đầy | kdf_rejected tăng; queue/reject metrics phản ánh đúng. | Không chạy KDF vượt ngân sách RAM. |
-| Password match nhưng MFA chưa xong | verify match tăng, mfa_pending tăng, session issued giữ nguyên. | Không coi match là full login success. |
-| Password match nhưng account đã reset trong lúc verify | Revision guard từ chối cấp phiên; event phù hợp. | Không phát session dựa trên hash stale. |
-| Hash legacy bcrypt được verify thành công | Metric scheme=bcrypt, latency đúng. | Không gắn nhãn argon2id chỉ vì policy mới. |
-| Rehash-on-login tính được PHC mới nhưng CAS conflict | rehash_conflict tăng, committed không tăng. | Không ghi đè reset mới. |
-| Rehash CAS + DB commit thành công | rehash_committed tăng sau commit, snapshot compliant đối soát được. | Không tính hash() success là migration success. |
-| KMS pepper mất kết nối | Dependency error tăng; credential cần pepper không verify được. | Không bỏ pepper hoặc sử dụng key mặc định. |
-| Redis limiter down | degraded mode và fallback được ghi; anti-abuse còn bảo vệ. | Không để mọi login bypass rate limiting. |
-| Pod restart | Counter tăng lại từ 0 theo process, rate query xử lý. | Không dùng raw delta sai khi counter reset. |
-| Multi-process workers | Gauge/counter tổng hợp hợp lệ theo exporter mode. | Không cộng nhầm do cùng metric được đăng ký/lấy mẫu sai. |
-| Username có ký tự nhạy cảm hoặc cực dài | Không xuất username vào metric labels/logs. | Không phát sinh series theo từng account. |
-| Secret giả đặt trong password input | Không xuất hiện ở telemetry backend, APM, log, trace. | Không chỉ dựa vào redaction ở dashboard. |
-| Không có traffic trong khoảng đo | Query trả no-data/N/A đúng. | Không diễn giải mẫu số bằng 0 thành thành công. |
-| Scrape mất dữ liệu | Telemetry freshness alert và gap trên dashboard. | Không tuyên bố lỗi KDF bằng 0 vì thiếu series. |
-| Region failover | Per-region KDF latency/queue/resource được quan sát. | Không bỏ qua user-visible auth SLO vì tổng còn ổn. |
+| Correct Argon2id password | `verify_total{result="match"}` +1; duration observed. | Never increment `session_issued` before MFA completes. |
+| Wrong password | `verify_total{result="mismatch"}` +1. | Never return differing public responses exposing account state. |
+| Corrupted encoded PHC | `hash_invalid` +1; no session issued. | Never fall back to SHA-256 or log the PHC string. |
+| Native KDF/provider error | `provider_error`/`internal_error` +1; fail closed. | Never misclassify as mismatch and lock users out. |
+| Request IP/account-throttled before KDF | Rate-limit/request counter +1; `verify_total` **unchanged**. | Never measure a KDF call that did not run. |
+| KDF semaphore full | `kdf_rejected` +1; queue/reject metrics reflect accurately. | Never run KDFs beyond RAM budget. |
+| Password match while MFA pending | Verify match +1, `mfa_pending` +1, `session_issued` unchanged. | Never treat match as full login success. |
+| Password match while account reset mid-verify | Revision guard denies session; appropriate event emitted. | Never issue a session based on a stale hash. |
+| Legacy bcrypt hash verified successfully | Metric `scheme=bcrypt`, accurate latency. | Never label `argon2id` simply because of the new policy. |
+| Rehash-on-login builds new PHC but hits CAS conflict | `rehash_conflict` +1, `committed` unchanged. | Never overwrite a newer reset. |
+| Rehash CAS + DB commit succeeds | `rehash_committed` +1 after commit; DB stock compliant. | Never count `hash()` returning as migration success. |
+| KMS pepper disconnected | Dependency error +1; peppered credentials fail verify. | Never drop the pepper or use a default key. |
+| Redis limiter down | Degraded mode and fallback recorded; anti-abuse still active. | Never let all logins bypass rate limiting. |
+| Pod restart | Counter restarts at 0 per process; `rate` queries handle resets. | Never compute broken raw deltas across resets. |
+| Multi-process workers | Gauges/counters aggregate cleanly per exporter mode. | Never mis-sum via broken metric registration/scraping. |
+| Username with sensitive or huge characters | Username never appears in metric labels or logs. | Never spawn per-account series. |
+| Synthetic secret in password input | Absent from telemetry backend, APM, logs, traces. | Never rely solely on dashboard UI redaction. |
+| Zero traffic in interval | Query cleanly returns no-data/N/A. | Never interpret a 0 denominator as success. |
+| Scrape data loss | Telemetry freshness alert and visible gap on dashboard. | Never claim KDF errors are zero due to missing series. |
+| Region failover | Per-region KDF latency/queue/resources observed. | Never ignore user-visible auth SLO degradation because global totals look fine. |
 
-### Pseudocode kiểm tra counter/result
+### Pseudocode for Testing Counters and Results
 
 ~~~python
-# Pseudocode pytest — cần fixture hasher, registry riêng
-# để mỗi test không làm nhiễu counters/histogram toàn bộ suite.
+# pytest pseudocode — requires fixture hasher and isolated registry
+# so tests do not pollute suite-wide counters/histograms.
 
 def test_match_is_not_full_login_success(
     verifier, credential, auth_metrics, session_metrics
@@ -724,7 +724,7 @@ def test_match_is_not_full_login_success(
     assert verifier.verify(credential, "test-passphrase") is True
 
     assert auth_metrics.delta(before_verify, "match") == 1
-    # Chưa chạy MFA/session issuance:
+    # MFA/session issuance has not run yet:
     assert session_metrics.delta(before_sessions, "issued") == 0
 
 
@@ -742,60 +742,58 @@ def test_invalid_hash_fails_closed(
     assert auth_metrics.delta(before, "hash_invalid") == 1
 ~~~
 
-**Pseudocode chỉ mô tả bất biến mong đợi**, không phải test executable với các fixture có sẵn; chưa chạy mã trong bài này. Ngoài unit tests, cần kiểm tra **số liệu exporter thực tế** và các collector trung gian: instrument đúng ở ứng dụng nhưng bị duplicate trong gateway hoặc mất series ở monitoring backend vẫn có thể làm dashboard sai.
+**Pseudocode describes expected invariants only**, not runnable tests against existing fixtures; no code was executed in this lesson. Beyond unit tests, inspect **actual exporter outputs** and intermediate collectors: clean app instrumentation duplicated in a gateway or dropped in a monitoring backend will still yield broken dashboards.
 
-## 17. Tình huống thực hành: khi KDF p99 tăng sau khi bật cost mới
+## 17. Practice Scenario: When KDF p99 Spikes After Increasing Cost
 
-**Bối cảnh:** Hệ thống đã dùng Argon2id và vừa tăng memory cost cho password hash **mới**. Một số credential legacy vẫn có m/t/p cũ. Sau rollout, p99 của login tăng, tỉ lệ 503 có lúc tăng và nhiều người dùng phản hồi “mật khẩu đúng nhưng bị từ chối”.
+**Context:** A system using Argon2id recently raised memory cost for **new** password hashes. Some legacy credentials still retain older `m/t/p` values. After rollout, login p99 climbs, 503 rates spike intermittently, and several users complain "my password is right but I got rejected."
 
-### Cách điều tra từ metrics
+### Investigating via Metrics
 
-1. **Phân biệt failure:** verify mismatch có thật sự tăng không, hay provider_error, rate_limited, KDF capacity rejected hoặc MFA/session errors tăng?
-2. **Xem workload:** KDF verify_total theo scheme, policy cohort và old/new hash profile; không gán nhãn từ input do user gửi.
-3. **Tách queue wait và execution:** verify p99 tăng do thuật toán thực thi lâu hơn hay do chờ semaphore?
-4. **Đối chiếu RAM/CPU:** memory_cost mới × in-flight có vượt dung lượng node không? Có OOM/restarts không?
-5. **Kiểm tra reader compatibility:** mọi instance/region đã support hash mới chưa? Hash_invalid tăng có thể là deployment mismatch.
-6. **Kiểm tra rehash-on-login:** hash_new để nâng cấp có đang chạy **trong request** làm tăng tải KDF, hay bị CAS conflict rồi lặp lại?
-7. **Xem hệ thống phụ thuộc:** DB leader/replica lag, Redis limiter degraded mode, KMS pepper timeout, MFA/session provider?
-8. **So sánh synthetic login bằng test credential** ở runtime mới/cũ, không sử dụng password người dùng thật.
-9. **Quyết định hành động:** giới hạn queue/concurrency, bổ sung compute, tạm dừng rehash background hoặc rollout write-new có kiểm soát; không tự hạ Argon2id hoặc bỏ salt/pepper.
-10. **Theo dõi lại cả latency, login terminal outcomes và security control availability**, không chỉ một đường p99.
+1. **Separate failures:** did verify `mismatch` actually rise, or did `provider_error`, `rate_limited`, `KDF capacity rejected`, or MFA/session errors climb?
+2. **Inspect workload:** check `KDF verify_total` by scheme, policy cohort, and old/new hash profiles; never emit labels from user-supplied input.
+3. **Separate queue wait from execution:** did verify p99 rise because the algorithm itself ran longer or because requests waited on the semaphore?
+4. **Cross-check RAM/CPU:** does `new memory_cost × inflight` exceed node capacity? Are there OOMs or restarts?
+5. **Verify reader compatibility:** do all instances and regions support the new hashes? Rising `hash_invalid` can point to deployment skew.
+6. **Check rehash-on-login:** is `hash_new` for upgrades running **in-request** and adding KDF load, or looping on CAS conflicts?
+7. **Inspect dependencies:** DB leader/replica lag, Redis limiter degraded mode, KMS pepper timeouts, MFA/session providers?
+8. **Compare synthetic logins with test credentials** across old/new runtimes without touching real user passwords.
+9. **Decide action:** cap queues/concurrency, scale compute, pause background rehashes, or roll out write-new gradually; never auto-lower Argon2id or drop salts/peppers.
+10. **Monitor everything back to normal:** track latency, terminal login outcomes, and security-control availability—not just one p99 line.
 
-**Một lỗi chẩn đoán phổ biến:** thấy 503 tăng rồi kết luận “Argon2id bị hỏng” trong khi thực ra phần lớn request bị **từ chối trước KDF vì Redis limiter hoặc queue full**. Nếu không phân biệt request, KDF invocation và full auth flow, mọi quyết định sẽ dựa trên mẫu số sai.
+**A common diagnostic mistake:** seeing 503s rise and concluding "Argon2id is broken" when most requests were actually **rejected before the KDF because the Redis limiter or queue filled up**. Without separating requests, KDF calls, and full auth flows, decisions rest on the wrong denominator.
 
-### Bảng câu hỏi để nghiệm thu
+### Acceptance Questions
 
-| Câu hỏi | Bằng chứng cần |
+| Question | Required Evidence |
 | --- | --- |
-| KDF mới có làm yếu an toàn không? | Policy/PHC metadata và review cost, không chỉ latency. |
-| Tăng p99 xảy ra ở bước nào? | KDF duration + queue wait + end-to-end spans. |
-| Lỗi có ảnh hưởng mọi account? | Aggregate theo scheme/policy/region, không công khai từng user. |
-| Sai mật khẩu và lỗi backend đã tách đúng chưa? | verify outcome counter + log đã redacted. |
-| Có vô tình bypass MFA/rate limit khi quá tải không? | MFA/limiter mode metrics và security tests. |
-| Rollback code có verify được hash đã tạo không? | Fixture compatibility trên image rollback và canary. |
-| Telemetry có lộ secret không? | Kiểm thử canary secret giả qua gateway/APM/log/trace/metrics. |
+| Did the new KDF weaken security? | Policy/PHC metadata and cost review, not latency alone. |
+| Which step drove the p99 increase? | KDF duration + queue wait + end-to-end spans. |
+| Did errors hit every account? | Aggregates by scheme/policy/region, never exposing individual users. |
+| Are wrong passwords separated from backend errors? | Verify outcome counters + redacted logs. |
+| Were MFA or rate limits accidentally bypassed under overload? | MFA/limiter mode metrics and security tests. |
+| Can the rollback image still verify newly created hashes? | Fixture compatibility on the rollback image and canary. |
+| Does telemetry leak secrets? | Synthetic canary secret tests across gateway/APM/logs/traces/metrics. |
 
-## 18. Checklist đưa metric xác minh vào production
+## 18. Checklist for Deploying Verification Metrics to Production
 
-1. **Tách rõ ba lớp:** KDF verify, HTTP login request và full authentication flow/session issuance.
-2. **Chốt điểm tăng counter:** một verify invocation kết thúc đếm một lần, không đếm trước KDF hoặc đếm trùng ở middleware/handler.
-3. **Result labels là enum cố định:** match/mismatch/hash_invalid/provider_error/internal_error; không lấy exception text.
-4. **Metric labels có cardinality thấp**, không chứa user/email/IP/request ID/password/hash/pepper/token.
-5. **Duration dùng monotonic clock**, đơn vị giây; tách verify, queue wait và end-to-end login.
-6. **KDF inflight, rejected, queue, RSS/CPU/OOM** được giám sát cùng latency, đặc biệt cho Argon2id/scrypt memory-hard.
-7. **Hash verification dùng salt/cost/input profile của bản ghi**, không lấy policy tạo mới thay cho metadata cũ.
-8. **MFA/session/account state** được đo riêng; password match không bằng login success.
-9. **Rate limit và dummy verification** được instrument không lộ account existence; không hạ limiter khi Redis lỗi.
-10. **Rehash-on-login** có attempt/commit/conflict/failed và snapshot DB đối soát; không tăng committed trước transaction commit.
-11. **Hệ thống nhiều instance/region** có phân biệt target/process, đúng cách tính rate từ counter reset và gauge aggregation.
-12. **PromQL histogram percentile** dùng bucket phù hợp, có traffic gate và cách hiển thị N/A khi không có dữ liệu.
-13. **Logs/traces/collector được redacted ngay tại nguồn**, không capture login request body hay credential fields.
-14. **Đặt alert có runbook** cho provider/hash error, p95/p99, capacity overload, limiter/KMS outage, authentication SLO và thiếu telemetry.
-15. **Kiểm thử các đường lỗi**: sai mật khẩu, hash malformed, rate-limited, MFA pending, CAS conflict, region failover và exporter outage.
-16. **Đối chiếu metric với thực tế** bằng synthetic accounts/fixtures, không dùng mật khẩu production trong test.
-17. **Review access/retention** đối với security logs/audit, metrics và traces; mọi correlation ID phải có chính sách truy cập.
-18. **Không dùng kết quả telemetry làm lý do tự hạ KDF** hoặc chấp nhận credential chưa được xác minh.
+1. **Separate three layers:** KDF verify, HTTP login request, and full authentication flow / session issuance.
+2. **Lock down counter increment points:** count once when a verify call ends; never count before the KDF or double-count across middleware and handlers.
+3. **Use fixed enum result labels:** `match`/`mismatch`/`hash_invalid`/`provider_error`/`internal_error`; never exception text.
+4. **Keep metric labels low-cardinality:** zero user/email/IP/request ID/password/hash/pepper/token labels.
+5. **Measure duration with a monotonic clock** in seconds; separate verify, queue wait, and end-to-end login.
+6. **Monitor KDF inflight, rejected, queue, and RSS/CPU/OOM** alongside latency, especially for memory-hard Argon2id/scrypt.
+7. **Verify hashes using each record's salt/cost/input profile**, never substituting creation policy for historical metadata.
+8. **Measure MFA/session/account state separately**; password match does not equal login success.
+9. **Instrument rate limits and dummy verification** without exposing account existence; never drop limiters when Redis fails.
+10. **Track rehash-on-login** attempts/commits/conflicts/failures reconciled with DB snapshots; never increment committed prior to transaction commit.
+11. **In multi-instance/region deployments**, distinguish targets/processes and handle counter resets in `rate()` and gauge aggregations properly.
+12. **Use appropriate buckets for PromQL histogram percentiles**, with traffic gates and N/A display when traffic is zero.
+13. **Redact logs/traces/collectors at the source**, never capturing login request bodies or credential fields.
+14. **Maintain runbook-backed alerts** for provider/hash errors, p95/p99, capacity overload, limiter/KMS outages, auth SLOs, and missing telemetry.
+15. **Test error paths**: wrong password, malformed hash, rate-limited, MFA pending, CAS conflict, region failover, and exporter outages.
+16. **Reconcile metrics against reality** with synthetic accounts/fixtures, never production passwords in tests.
+17. **Review access/retention** for security logs/audits, metrics, and traces; govern every correlation ID with an access policy.
+18. **Never use telemetry results as grounds to weaken the KDF** or accept unverified credentials.
 
-**Ghi nhớ:** **Metric xác minh** cần đo đúng số lần password KDF được gọi, kết quả match/mismatch/lỗi, thời gian verify, queue wait và tài nguyên KDF. Đây **không phải tỷ lệ đăng nhập thành công** cho đến khi account state, MFA, session issuance và các điều kiện nhất quán đều đạt. Số liệu hữu ích nhất là số liệu **có mẫu số, ranh giới và quyền riêng tư rõ ràng**: đủ để nhận biết brute force, lỗi thư viện Argon2id/bcrypt/scrypt/PBKDF2, quá tải và vấn đề migration, nhưng không bao giờ làm lộ mật khẩu hay hạ cấp xác thực.
-
-**Tài liệu tham khảo:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html), [Prometheus Metric Types](https://prometheus.io/docs/concepts/metric_types/), [Prometheus Histograms and Summaries](https://prometheus.io/docs/practices/histograms/), [Prometheus Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/), [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/), [OpenTelemetry Traces](https://opentelemetry.io/docs/concepts/signals/traces/), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Khi triển khai thực, cần đối chiếu phiên bản SDK, exporter, thư viện mật mã và chính sách bảo vệ dữ liệu đang áp dụng.
+**Takeaway:** **Verification metrics** must accurately count password KDF invocations, match/mismatch/error outcomes, verify durations, queue waits, and KDF resource usage. They **do not equal the login success rate** until account state, MFA, session issuance, and consistency checks all pass. The most useful measurements have **clear denominators, explicit boundaries, and strong privacy guarantees**: rich enough to expose brute force, Argon2id/bcrypt/scrypt/PBKDF2 library bugs, overload, and migration issues, yet never leaking passwords or weakening authentication.

@@ -1,223 +1,223 @@
-# JWT trong tác vụ nền, hàng đợi và yêu cầu xử lý kéo dài
+# JWT in Background Jobs, Queues, and Long-Running Requests
 
-## 1. Vì sao ranh giới dịch vụ làm thay đổi cách sử dụng JWT?
+## 1. Why do service boundaries change how JWTs are used?
 
-Trong một request đồng bộ, client gửi access token đến API, resource server xác minh token, kiểm tra quyền rồi trả kết quả. Request thường kết thúc trong thời gian ngắn và token được sử dụng trong đúng ngữ cảnh mà nó được cấp.
+In a synchronous request, a client sends an access token to an API, the resource server verifies the token, checks permissions, and returns a result. The request usually finishes quickly and the token is used within the exact context for which it was issued.
 
-Với tác vụ nền (background job), hàng đợi (message queue) hoặc yêu cầu xử lý kéo dài (long-running operation), vòng đời công việc có thể dài hơn nhiều so với vòng đời access token. Request ban đầu có thể được chấp nhận lúc 10:00, message chỉ được worker xử lý lúc 10:20, và công việc có thể tiếp tục đến 11:00. Trong thời gian đó:
+With background jobs, message queues, or long-running operations, the work's lifecycle can far exceed the access token's lifetime. An initial request might be accepted at 10:00, the message only picked up by a worker at 10:20, and execution might continue until 11:00. During that span:
 
-- Access token ban đầu có thể đã hết hạn.
-- Quyền của người dùng có thể đã bị thu hồi hoặc thay đổi.
-- Worker có thể chạy dưới một danh tính dịch vụ khác với người dùng khởi tạo.
-- Message có thể được retry, phát lại hoặc chuyển sang dead-letter queue.
-- Job có thể đi qua nhiều dịch vụ và nhiều ranh giới tin cậy.
-- Kết quả có thể được tạo ra sau khi phiên đăng nhập ban đầu đã kết thúc.
+- The initial access token may have expired.
+- The user's permissions may have been revoked or changed.
+- The worker may run under a service identity distinct from the initiating user.
+- Messages may be retried, replayed, or moved to a dead-letter queue.
+- The job may cross multiple services and trust boundaries.
+- Results may be produced after the original login session has ended.
 
-Vì vậy, không thể xem JWT nhận ở HTTP request là giấy phép có hiệu lực vô thời hạn cho mọi worker xử lý phía sau. Cần xác định rõ **ai khởi tạo công việc, dịch vụ nào thực thi, quyền nào đã được cấp, quyền được đánh giá tại thời điểm nào và công việc còn được phép chạy đến khi nào**.
+Therefore, a JWT received on an HTTP request cannot be treated as an indefinite pass for all downstream workers. Clearly define **who initiated the work, which service executes it, what permissions were granted, at what point permissions are evaluated, and how long the job is allowed to run**.
 
-JWT vẫn có thể tham gia vào kiến trúc bất đồng bộ, nhưng phải dùng đúng loại token, đúng audience, đúng mục đích và đúng thời hạn. Message queue cũng cần cơ chế xác thực, phân quyền, bảo vệ toàn vẹn, chống phát lại và kiểm soát retry riêng.
+JWTs can still participate in asynchronous architectures, provided the right token type, right audience, right purpose, and right lifetime are used. Message queues also need their own authentication, authorization, integrity protection, replay prevention, and retry controls.
 
-## 2. Phân biệt danh tính người khởi tạo và danh tính worker
+## 2. Distinguishing initiator identity and worker identity
 
-Một job thường có ít nhất hai chủ thể:
+A job typically involves at least two principals:
 
-| Chủ thể | Vai trò | Ví dụ |
+| Principal | Role | Example |
 | --- | --- | --- |
-| Initiating subject | Người dùng hoặc client yêu cầu tạo job | Người dùng yêu cầu xuất báo cáo |
-| Executing workload | Dịch vụ/worker thực thi job | Worker tạo file báo cáo |
+| Initiating subject | User or client requesting job creation | User requesting a report export |
+| Executing workload | Service/worker executing the job | Worker generating the report file |
 
-Hai danh tính này không nên bị nhập làm một. Worker là tiến trình đang thực hiện công việc; người dùng là chủ thể khởi tạo hoặc được đại diện trong công việc.
+These two identities must not be merged into one. The worker is the process executing the work; the user is the principal who initiated or is represented by the work.
 
-Ví dụ:
+Example:
 
 ~~~text
-Người dùng Alice
+User Alice
     |
-    | Access token dành cho API Reports
+    | Access token for Reports API
     v
 Reports API
     |
-    | Xác minh token, kiểm tra quyền tạo báo cáo
-    | Tạo job J-2048
+    | Verify token, check report creation permission
+    | Create job J-2048
     v
 Message Queue
     |
-    | Worker lấy job
+    | Worker consumes job
     v
 Report Worker
     |
-    | Danh tính workload: report-worker
-    | Actor ban đầu: Alice
+    | Workload identity: report-worker
+    | Original actor: Alice
     v
 Storage / Data API
 ~~~
 
-Khi worker gọi Data API, Data API cần biết request đến từ workload nào và công việc đang được thực hiện thay mặt ai. Nếu chỉ chuyển tiếp tên người dùng trong một trường JSON, trường đó có thể bị giả mạo. Nếu worker dùng access token của Alice cho mọi dịch vụ, token có thể sai audience hoặc bị lưu trữ quá lâu.
+When the worker calls the Data API, the Data API needs to know which workload sent the request and on whose behalf the work is being performed. If only a username is passed in a JSON field, that field can be spoofed. If the worker reuses Alice's access token across all services, the token may have the wrong audience or be persisted too long.
 
-Một mô hình tốt giữ riêng:
+A sound model keeps separate:
 
-- **Actor/subject:** người dùng hoặc client khởi tạo.
-- **Workload identity:** dịch vụ đang thực thi.
-- **Delegation context:** quyền mà workload được phép sử dụng thay mặt actor, nếu có.
-- **Job identity:** định danh duy nhất của công việc.
-- **Resource context:** tenant, tài nguyên và thao tác cụ thể mà job được phép thực hiện.
+- **Actor/subject:** the initiating user or client.
+- **Workload identity:** the executing service.
+- **Delegation context:** permissions the workload is allowed to use on behalf of the actor, if any.
+- **Job identity:** unique identifier of the job.
+- **Resource context:** tenant, resources, and specific operations the job is permitted to perform.
 
-Không phải job nào cũng cần ủy quyền người dùng. Job bảo trì hoặc tác vụ hệ thống có thể chỉ dùng workload identity với quyền dịch vụ giới hạn. Job truy cập dữ liệu riêng của người dùng thường cần giữ ngữ cảnh actor và quy tắc ủy quyền tương ứng.
+Not every job needs user delegation. Maintenance jobs or system tasks can rely purely on workload identity with limited service permissions. Jobs accessing private user data usually need to retain actor context and corresponding delegation rules.
 
-## 3. Vì sao không nên đưa nguyên access token của request vào queue?
+## 3. Why should raw request access tokens not be placed into queues?
 
-Một cách làm dễ triển khai nhưng rủi ro là đưa nguyên chuỗi bearer access token vào message để worker dùng lại sau này. Cách này tạo ra nhiều vấn đề.
+An easy-to-implement yet risky practice is putting the raw bearer access token string into a message for a worker to reuse later. This creates multiple issues.
 
-### 3.1. Token có thể hết hạn trước khi worker xử lý
+### 3.1. The token may expire before the worker runs
 
-Access token thường có thời hạn ngắn. Message có thể nằm trong queue do tải cao, broker tạm dừng, consumer lỗi hoặc lịch xử lý theo batch. Khi worker nhận message, token có thể đã hết hạn.
+Access tokens are usually short-lived. Messages can sit in queues due to high load, broker pauses, consumer failures, or batch schedules. By the time a worker consumes the message, the token may already be expired.
 
-Không được bỏ qua kiểm tra exp chỉ vì token được chấp nhận ở API lúc job được tạo. Việc token còn hiệu lực tại thời điểm submit không tự động làm token còn hiệu lực tại thời điểm execute.
+Never skip `exp` checks just because the token was accepted at the API when the job was created. Being valid at submission time does not automatically make a token valid at execution time.
 
-### 3.2. Audience có thể không phù hợp
+### 3.2. The audience may be inappropriate
 
-Access token được cấp cho API tiếp nhận request có thể có audience là API đó. Worker gọi một dịch vụ khác cần token có audience phù hợp với dịch vụ đích.
+An access token issued for the ingesting API typically has that API as its audience. A worker calling a different service needs a token with an audience matching the target service.
 
-Chuyển tiếp token sang một API không nằm trong aud có thể bị từ chối. Nếu API đích chấp nhận token chỉ vì cùng issuer mà không kiểm tra audience, hệ thống có thể gặp lỗi confused deputy hoặc token substitution.
+Forwarding a token to an API outside its `aud` should be rejected. If the target API accepts the token merely because it shares the same issuer without checking audience, the system suffers from confused deputy or token substitution bugs.
 
-### 3.3. Queue làm tăng thời gian và nơi lưu giữ bí mật
+### 3.3. Queues expand secret storage duration and exposure
 
-Message có thể được lưu trên disk, replicate giữa broker, ghi vào log, backup, tracing, dead-letter queue hoặc công cụ quan sát. Nếu message chứa bearer token, mọi thành phần có quyền đọc message đều có thể lấy credential để gọi API.
+Messages can be written to disk, replicated across brokers, recorded in logs, backups, tracing, dead-letter queues, or observability tools. If a message contains a bearer token, every component able to read messages can extract the credential to call APIs.
 
-Token trong queue cũng có thể tồn tại lâu hơn dự kiến do retention, retry hoặc xử lý thủ công. Điều này mở rộng phạm vi ảnh hưởng khi broker, log hoặc tài khoản vận hành bị xâm phạm.
+Tokens in queues can also persist longer than expected due to retention, retries, or manual handling. That widens the blast radius if brokers, logs, or operator accounts are compromised.
 
-### 3.4. Retry có thể phát lại token và hành động
+### 3.4. Retries can replay tokens and actions
 
-Queue thường cung cấp cơ chế giao message ít nhất một lần (at-least-once delivery). Một message có thể được giao lại khi worker không xác nhận, timeout hoặc mất kết nối. Nếu worker thực hiện side effect trước khi ACK, cùng token có thể được dùng lại nhiều lần.
+Queues typically provide at-least-once delivery semantics. A message can be redelivered when a worker fails to ACK, times out, or loses connectivity. If the worker triggers side effects before ACKing, the same token can be reused multiple times.
 
-### 3.5. Token của người dùng không phải credential của worker
+### 3.5. User tokens are not worker credentials
 
-Worker có vòng đời và quyền vận hành riêng. Dùng token người dùng làm credential lâu dài khiến quyền của worker phụ thuộc vào phiên đăng nhập, refresh policy và trạng thái tài khoản của người dùng theo cách khó kiểm soát.
+Workers have their own operational lifecycles and permissions. Using a user token as a long-lived credential ties worker permissions to user login sessions, refresh policies, and account status in ways that are hard to control.
 
-**Nguyên tắc khuyến nghị: queue mang định danh job và ngữ cảnh ủy quyền tối thiểu; worker xác thực bằng workload identity và lấy quyền cần thiết theo cơ chế được thiết kế.** Chỉ chuyển token khi có nhu cầu rõ ràng, audience/profile phù hợp và cách bảo vệ vòng đời token được xác định.
+**Recommended principle: queues carry the job identifier and minimal delegation context; workers authenticate using workload identity and obtain required permissions via a designed mechanism.** Pass tokens only when clearly necessary, with matching audience/profile and defined token-lifecycle protection.
 
-## 4. Chọn mô hình ủy quyền cho job
+## 4. Choosing an authorization model for jobs
 
-Không có một mô hình duy nhất. Cần quyết định quyền được đánh giá khi submit, khi execute hay tại các checkpoint trong quá trình chạy.
+There is no single model. Decide whether permissions are evaluated at submit time, at execute time, or at checkpoints during execution.
 
-### 4.1. Mô hình authorization snapshot tại thời điểm submit
+### 4.1. Authorization snapshot model at submit time
 
-API tiếp nhận xác minh token và kiểm tra người dùng có quyền yêu cầu công việc. Sau đó, hệ thống lưu một quyết định được giới hạn rõ:
+The ingesting API verifies the token and checks that the user is permitted to request the job. The system then persists a tightly scoped decision:
 
-- Actor nào đã yêu cầu job.
-- Hành động cụ thể đã được chấp thuận.
-- Tài nguyên/tenant nào nằm trong phạm vi.
-- Các tham số ảnh hưởng đến quyền.
-- Phiên bản policy hoặc thông tin audit cần thiết.
-- Job được phép bắt đầu/chạy đến thời điểm nào.
+- Which actor requested the job.
+- Which specific action was approved.
+- Which resources/tenant are in scope.
+- Parameters affecting permissions.
+- Policy version or required audit details.
+- Until when the job is permitted to start/run.
 
-Worker thực thi quyết định đã được ghi nhận, trong phạm vi job và các ràng buộc được phê duyệt.
+The worker executes the recorded decision within the approved job and constraints.
 
-Mô hình này phù hợp khi yêu cầu có ý nghĩa như một lệnh đã được chấp thuận tại thời điểm submit, ví dụ tạo một báo cáo từ tập dữ liệu đã được xác định.
+This model fits when the request represents an approved command at submission time, such as generating a report from an identified dataset.
 
-**Đánh đổi:** nếu quyền người dùng bị thu hồi sau khi job được tạo, job vẫn có thể tiếp tục theo quyết định snapshot. Điều này phải là hành vi có chủ đích, có giới hạn và có khả năng audit.
+**Trade-off:** if user permissions are revoked after the job is created, the job may still proceed under the snapshot decision. This must be intentional, bounded, and auditable.
 
-Snapshot không nên là bản sao nguyên vẹn của mọi role/permission trong access token. Hãy lưu quyết định tối thiểu cho đúng thao tác, resource và phạm vi. Nếu lưu claims quyền rộng rồi để worker tự suy diễn, snapshot có thể trở thành một credential dài hạn khó thu hồi.
+Snapshots should not be verbatim copies of all roles/permissions from the access token. Store only the minimal decision for the exact operation, resource, and scope. Storing broad permission claims for workers to interpret later turns the snapshot into a hard-to-revoke long-lived credential.
 
-Snapshot cũng không nên vô hiệu hóa các lệnh dừng khẩn cấp. Hệ thống cần định nghĩa các điều kiện override như tài khoản bị khóa do sự cố, tenant bị đình chỉ, tài nguyên bị phong tỏa hoặc job bị thu hồi bởi quản trị viên. Khi có điều kiện override, job phải dừng tại checkpoint an toàn dù quyết định ban đầu vẫn còn trong thời hạn.
+Snapshots should also never bypass emergency stops. Systems must define override conditions such as incident account locks, suspended tenants, frozen resources, or administrator job cancellation. When an override applies, jobs must halt at a safe checkpoint even if the initial decision has not expired.
 
-### 4.2. Mô hình re-authorize tại thời điểm execute
+### 4.2. Re-authorize model at execution time
 
-Worker hoặc một authorization service kiểm tra quyền hiện tại khi bắt đầu xử lý. Nếu người dùng đã bị khóa, quyền truy cập bị thu hồi hoặc tài nguyên đổi chủ, job có thể bị từ chối.
+The worker or an authorization service checks current permissions when processing begins. If the user has been locked, access revoked, or resource ownership changed, the job can be rejected.
 
-Mô hình này phù hợp với:
+This model suits:
 
-- Job có thể chờ lâu trước khi thực thi.
-- Tác vụ truy cập dữ liệu nhạy cảm.
-- Thao tác có hậu quả lớn hoặc khó đảo ngược.
-- Chính sách yêu cầu quyền phải còn hiệu lực tại thời điểm hành động.
+- Jobs that may sit queued for a long time before executing.
+- Tasks accessing sensitive data.
+- High-impact or hard-to-reverse operations.
+- Policies requiring permissions to remain active at execution time.
 
-**Đánh đổi:** job có thể thất bại dù người dùng đã có quyền hợp lệ khi gửi yêu cầu. Hệ thống cần trạng thái rõ như authorization_denied, thông báo phù hợp và chính sách retry không lặp vô hạn.
+**Trade-off:** jobs can fail even though the user held valid permissions at submission. The system needs clear statuses like `authorization_denied`, appropriate notifications, and retry policies that do not loop endlessly.
 
-### 4.3. Mô hình hybrid: snapshot cộng kiểm tra lại
+### 4.3. Hybrid model: snapshot plus re-checking
 
-Nhiều hệ thống dùng quyết định snapshot để giữ ý định ban đầu, đồng thời kiểm tra lại các điều kiện nhạy cảm trước khi thực hiện side effect:
+Many systems combine a snapshot decision to preserve original intent with re-checks of sensitive conditions before triggering side effects:
 
-1. Submit: xác minh actor và tạo job trong phạm vi quyền được chấp thuận.
-2. Execute: xác minh workload, job integrity và điều kiện job còn hiệu lực.
-3. Trước side effect quan trọng: kiểm tra lại trạng thái tài khoản, tenant, ownership hoặc policy hiện hành.
-4. Commit: ghi nhận kết quả và trạng thái idempotency nguyên tử.
+1. Submit: verify actor and create job within approved permission scope.
+2. Execute: verify workload, job integrity, and that job conditions remain valid.
+3. Before critical side effects: re-check current account status, tenant, ownership, or active policy.
+4. Commit: atomically record outcome and idempotency state.
 
-Ví dụ, một job xuất báo cáo có thể được phép tiếp tục tạo file tạm sau khi người dùng gửi yêu cầu, nhưng trước khi công bố file hoặc cấp đường dẫn tải, hệ thống kiểm tra lại quyền truy cập hiện tại.
+For instance, a report-export job might proceed with building a temporary file after submission, yet re-check current access permissions before publishing the file or issuing a download link.
 
-### 4.4. So sánh các mô hình
+### 4.4. Comparing the models
 
-| Mô hình | Thời điểm quyết định quyền | Ưu điểm | Rủi ro/chi phí |
+| Model | Decision timing | Pros | Risks/costs |
 | --- | --- | --- | --- |
-| Snapshot | Lúc submit | Job ổn định dù người dùng đăng xuất | Quyền đã thu hồi có thể không ảnh hưởng job đã duyệt |
-| Re-authorize | Lúc execute | Tôn trọng trạng thái quyền hiện tại | Job có thể thất bại sau thời gian chờ |
-| Hybrid | Submit và checkpoint | Cân bằng ý định ban đầu với policy hiện tại | Nhiều trạng thái và quy tắc cần quản lý |
+| Snapshot | At submit | Job stays stable even if user logs out | Revoked permissions may not stop already-approved jobs |
+| Re-authorize | At execute | Respects current permission state | Jobs may fail after waiting |
+| Hybrid | Submit and checkpoints | Balances initial intent with current policy | More states and rules to manage |
 
-Không chọn snapshot chỉ vì worker không tiện gọi authorization service. Cũng không re-authorize một cách máy móc nếu nghiệp vụ yêu cầu hoàn tất lệnh đã được chấp thuận. Quy tắc phải xuất phát từ ý nghĩa nghiệp vụ và mức độ rủi ro.
+Do not pick snapshot merely because calling an authorization service from workers feels inconvenient. Conversely, do not mechanically re-authorize if business semantics require completing already-approved commands. Rules must follow business intent and risk level.
 
-## 5. Các cách cung cấp quyền cho worker
+## 5. Ways to provide permissions to workers
 
-### 5.1. Workload identity với quyền dịch vụ giới hạn
+### 5.1. Workload identity with limited service permissions
 
-Worker xác thực với dịch vụ đích bằng danh tính workload riêng, chẳng hạn client credentials hoặc cơ chế workload identity của nền tảng. Quyền của worker chỉ bao gồm các thao tác cần để thực thi loại job đó.
+The worker authenticates to target services using its own workload identity, such as client credentials or platform workload identity. Worker permissions cover only the operations required to execute that job type.
 
-Ví dụ:
+Examples:
 
-- report-worker chỉ được đọc dữ liệu đã được job cho phép và ghi file báo cáo vào vùng lưu trữ riêng.
-- invoice-worker chỉ được tạo hóa đơn từ đơn hàng đã ở trạng thái đủ điều kiện.
-- cleanup-worker chỉ được xóa dữ liệu theo retention policy.
+- `report-worker` may only read job-authorized data and write report files to a dedicated storage area.
+- `invoice-worker` may only generate invoices from orders in an eligible state.
+- `cleanup-worker` may only delete data per retention policy.
 
-Không cấp một token quản trị tổng quát cho mọi worker chỉ để tránh phải thiết kế authorization theo job.
+Never grant a blanket admin token to all workers just to avoid designing per-job authorization.
 
-Nếu worker dùng client credentials, access token được cấp cho workload và resource/audience cụ thể. Token này đại diện cho client/workload, không tự mang quyền của người dùng khởi tạo.
+If the worker uses client credentials, the access token is issued for the specific workload and target resource/audience. This token represents the client/workload and does not implicitly carry the initiating user's permissions.
 
-### 5.2. Delegated token hoặc token exchange
+### 5.2. Delegated tokens or token exchange
 
-Nếu worker cần gọi dịch vụ thay mặt người dùng, hệ thống có thể dùng một cơ chế delegation được authorization server hỗ trợ. OAuth Token Exchange theo RFC 8693 là một ví dụ.
+If a worker needs to call services on behalf of a user, the system can use a delegation mechanism supported by the authorization server. OAuth Token Exchange per RFC 8693 is one example.
 
-Mô hình khái quát:
+Conceptual pattern:
 
-1. API tiếp nhận xác minh access token của người dùng.
-2. API tạo job với actor và phạm vi được chấp thuận.
-3. Worker xác thực bằng workload identity.
-4. Worker hoặc broker tin cậy yêu cầu authorization server cấp token mới cho audience/resource đích, kèm ngữ cảnh delegation được phép.
-5. Token mới có thời hạn và scope hẹp, phù hợp với dịch vụ cần gọi.
+1. Ingesting API verifies the user's access token.
+2. API creates the job with actor and approved scope.
+3. Worker authenticates via workload identity.
+4. Worker or a trusted broker requests a new token from the authorization server for the target audience/resource, with permitted delegation context.
+5. The new token has a short lifetime and narrow scope suited to the target service.
 
-Token exchange không tự động hợp pháp hóa mọi delegation. Authorization server phải kiểm tra subject token, actor/client, audience, requested scope và policy. Resource server cần hiểu đúng claims/profile thể hiện subject và actor.
+Token exchange does not automatically legitimize every delegation. The authorization server must check subject token, actor/client, audience, requested scope, and policy. Resource servers must properly interpret claims/profiles representing subject and actor.
 
-Token exchange thường phải xác minh subject token theo chính sách của authorization server, bao gồm trạng thái và thời hạn. Nếu job chỉ bắt đầu sau khi access token ban đầu đã hết hạn, worker không thể dùng token đó như một bằng chứng còn hiệu lực; trường subject trong message cũng không thay thế subject token. Với job cần chạy sau thời điểm đó, hệ thống có thể tạo một job authorization grant/reference phía server ngay lúc submit. Grant này phải được ràng buộc với actor, workload/client, job ID, resource, scope, deadline và policy; worker xác thực bằng workload identity rồi yêu cầu cấp delegated token theo grant. Đây là cơ chế do hệ thống thiết kế, không phải hành vi tự động được RFC 8693 bảo đảm. Grant phải có thể thu hồi và được audit.
+Token exchange typically requires verifying the subject token per authorization server policy, including status and expiration. If a job only starts after the original access token has expired, the worker cannot use that token as valid proof; a subject field in a message cannot replace a subject token either. For jobs needing to run past that point, the system can create a server-side job authorization grant/reference right at submit time. That grant must bind actor, workload/client, job ID, resource, scope, deadline, and policy; the worker authenticates with workload identity and requests a delegated token under that grant. This is a system-designed mechanism, not automatic behavior guaranteed by RFC 8693. Grants must be revocable and auditable.
 
-Không gửi refresh token của người dùng vào queue để worker tự làm mới access token. Nếu cần quyền kéo dài, hãy dùng một cơ chế delegation/job authorization được thiết kế riêng, có thể thu hồi và audit.
+Never place a user's refresh token into a queue for workers to refresh access tokens themselves. When extended permissions are needed, use a dedicated, revocable, and auditable delegation/job-authorization mechanism.
 
-### 5.3. Job-scoped capability
+### 5.3. Job-scoped capabilities
 
-Một lựa chọn khác là cấp một credential hoặc capability chỉ cho một job:
+Another option is issuing a credential or capability scoped strictly to a single job:
 
-- Được ràng buộc với job ID.
-- Chỉ cho phép một tập thao tác cụ thể.
-- Chỉ áp dụng cho resource/tenant đã xác định.
-- Có audience là worker hoặc API thực thi.
-- Có thời hạn tối đa hoặc thời điểm không còn hiệu lực.
-- Có thể thu hồi khi job bị hủy hoặc policy thay đổi.
+- Bound to the job ID.
+- Permits only a specific set of operations.
+- Applies only to the identified resource/tenant.
+- Targets the worker or executing API as audience.
+- Has a maximum lifetime or expiration timestamp.
+- Can be revoked when the job is cancelled or policy changes.
 
-Capability này có thể là JWT theo profile riêng hoặc một reference tra cứu trạng thái phía server. Nếu dùng JWT, chữ ký không làm nó tự one-time-use; server vẫn cần trạng thái khi cần thu hồi, giới hạn số lần sử dụng hoặc kiểm soát tiến trình job.
+This capability can be a custom-profile JWT or a reference checked against server-side state. If using a JWT, a signature does not make it one-time-use; the server still needs state to revoke, bound usage counts, or track job progress.
 
-### 5.4. So sánh lựa chọn
+### 5.4. Comparing options
 
-| Mô hình | Dùng khi | Điểm cần kiểm soát |
+| Pattern | When to use | Control points |
 | --- | --- | --- |
-| Workload identity | Job thực hiện công việc thuộc trách nhiệm của dịch vụ | Quyền service tối thiểu và ranh giới resource |
-| Delegated token/token exchange | Job thực sự cần quyền thay mặt actor | Subject, actor, audience, scope, expiry và delegation policy |
-| Job-scoped capability | Cần quyền hẹp gắn với một job cụ thể | Job binding, TTL, thu hồi, replay và audit |
-| Authorization snapshot | Quyền được quyết định tại thời điểm submit | Nội dung quyết định tối thiểu, policy version, expiry và semantics khi quyền đổi |
+| Workload identity | Job performs work belonging to service responsibility | Minimal service permissions and resource boundaries |
+| Delegated token/token exchange | Job genuinely requires permissions on behalf of an actor | Subject, actor, audience, scope, expiry, and delegation policy |
+| Job-scoped capability | Need narrow permissions bound to a specific job | Job binding, TTL, revocation, replay, and auditing |
+| Authorization snapshot | Permissions decided at submission time | Minimal decision payload, policy version, expiry, and behavior on permission changes |
 
-Các mô hình có thể kết hợp. Ví dụ worker luôn xác thực bằng workload identity, sau đó dùng job-scoped delegated token để gọi một API cụ thể.
+Patterns can be combined. For example, a worker always authenticates with workload identity, and then uses a job-scoped delegated token to call a specific API.
 
-## 6. Thiết kế message: truyền ngữ cảnh, không truyền quyền quá rộng
+## 6. Message design: pass context, not overly broad authority
 
-Message nên mang đủ dữ liệu để worker tìm job và xác định ngữ cảnh, nhưng không cần chứa toàn bộ access token hoặc refresh token của người dùng.
+Messages should carry enough data for the worker to locate the job and establish context, without needing to embed the user's full access token or refresh token.
 
-Ví dụ một message envelope:
+Example message envelope:
 
 ~~~json
 {
@@ -245,94 +245,94 @@ Ví dụ một message envelope:
 }
 ~~~
 
-Đây là ví dụ hợp đồng message do ứng dụng định nghĩa, không phải một schema JWT chuẩn. Message không chứa bearer access token. Worker dùng job_id để lấy payload hoặc trạng thái từ kho dữ liệu được bảo vệ.
+This is an application-defined message contract example, not a standard JWT schema. The message contains no bearer access token. The worker uses `job_id` to retrieve payload or state from a protected datastore.
 
-### 6.1. Những trường cần được định nghĩa
+### 6.1. Fields to define
 
-- message_id: định danh lần phát message, dùng cho deduplication/audit.
-- job_id: định danh công việc logic, ổn định qua retry.
-- job_type: loại tác vụ worker được phép xử lý.
-- initiated_by: actor ban đầu, có issuer namespace rõ ràng.
-- tenant_id/resource: phạm vi dữ liệu hoặc tài nguyên.
-- authorization.mode: snapshot, recheck hoặc hybrid theo hợp đồng.
-- policy_version: phiên bản policy đã áp dụng nếu cần audit.
-- payload_ref: tham chiếu đến dữ liệu công việc; không nhúng bí mật không cần thiết.
-- created_at và not_after: thời điểm tạo và hạn xử lý của job.
-- correlation_id: liên kết log/tracing qua các dịch vụ.
+- `message_id`: identifier for this message emission, used for deduplication/auditing.
+- `job_id`: logical job identifier, stable across retries.
+- `job_type`: task type the worker is permitted to process.
+- `initiated_by`: initial actor, with an explicit issuer namespace.
+- `tenant_id`/`resource`: data or resource scope.
+- `authorization.mode`: snapshot, recheck, or hybrid per contract.
+- `policy_version`: policy version applied, if needed for audits.
+- `payload_ref`: reference to job data; avoid embedding unnecessary secrets.
+- `created_at` and `not_after`: creation timestamp and processing deadline of the job.
+- `correlation_id`: links logs/tracing across services.
 
-Không tin các trường này chỉ vì chúng xuất hiện trong JSON. Producer phải được xác thực, queue ACL phải giới hạn quyền publish/consume và message phải được bảo vệ toàn vẹn theo threat model. Consumer phải kiểm tra schema, nguồn phát, loại job, trạng thái job và các ràng buộc cần thiết.
+Never trust these fields just because they appear in JSON. Producers must be authenticated, queue ACLs must restrict publish/consume rights, and messages must be integrity-protected per the threat model. Consumers must validate schema, origin, job type, job state, and required constraints.
 
-### 6.2. Message signature và access-token signature là hai việc khác nhau
+### 6.2. Message signatures and access-token signatures are two different things
 
-Có thể ký message envelope hoặc dùng JWS để bảo vệ tính toàn vẹn của một message đi qua nhiều ranh giới. Nhưng chữ ký message không thay thế access token:
+Message envelopes can be signed or wrapped with JWS to protect message integrity across boundaries. However, a message signature does not replace an access token:
 
-- Chữ ký message xác nhận message được tạo bởi producer/key được tin cậy và không bị sửa theo profile.
-- Access token thể hiện quyền truy cập một resource theo issuer/audience/scope.
-- Workload authentication xác định dịch vụ đang publish hoặc consume message.
-- Authorization quyết định worker có được thực hiện thao tác được nêu trong message hay không.
+- Message signatures confirm the message was created by a trusted producer/key and not tampered with per profile.
+- Access tokens represent permission to access a resource per issuer/audience/scope.
+- Workload authentication identifies the service publishing or consuming messages.
+- Authorization decides whether the worker is allowed to execute the operation stated in the message.
 
-Nếu dùng JWT làm message envelope, cần profile riêng, audience phù hợp với consumer, thời hạn và quy tắc chống replay. Không dùng một access token cho API làm chữ ký tổng quát của mọi message.
+If using JWT as a message envelope, maintain a dedicated profile, audience matching the consumer, lifetime, and replay-prevention rules. Never use an API access token as a generic signature across all messages.
 
-JWS không mã hóa payload. Nếu message chứa dữ liệu nhạy cảm, cần bảo vệ confidentiality bằng mã hóa phù hợp, broker/transport encryption và quyền truy cập kho payload. Không xem việc ký message là che giấu dữ liệu.
+JWS does not encrypt payloads. If messages contain sensitive data, protect confidentiality via appropriate encryption, broker/transport encryption, and payload-store access controls. Never treat message signing as hiding data.
 
-## 7. Audience và token profile giữa các dịch vụ
+## 7. Audience and token profiles across services
 
-Mỗi dịch vụ nhận token cần xác định token được phát hành cho nó. Ví dụ:
+Each service receiving tokens must confirm the token was issued for it. Example:
 
-| Thành phần | Token/credential phù hợp |
+| Component | Appropriate token/credential |
 | --- | --- |
-| Public API nhận request | Access token có audience của API |
-| Queue broker | Workload credential được broker chấp nhận |
-| Report worker | Workload token hoặc delegated token có audience của worker/API dữ liệu |
-| Storage API | Token có audience của storage service và quyền ghi đúng vùng |
-| Notification service | Token có audience của notification service và scope gửi thông báo phù hợp |
+| Public API receiving requests | Access token with the API's audience |
+| Queue broker | Workload credential accepted by the broker |
+| Report worker | Workload token or delegated token with worker/data API audience |
+| Storage API | Token with storage service audience and write permission to the right area |
+| Notification service | Token with notification service audience and appropriate send scope |
 
-Không chuyển tiếp access token có audience của API A đến API B chỉ vì hai API cùng thuộc một hệ thống hoặc cùng tin một issuer. Mỗi resource server phải xác minh audience và profile riêng.
+Never forward an access token with API A's audience to API B just because both APIs belong to the same system or trust the same issuer. Each resource server must verify its own audience and profile.
 
-Nếu worker gọi nhiều dịch vụ, có thể cần nhiều token với audience khác nhau. Token exchange hoặc cấp token theo workload/resource giúp giới hạn quyền ở từng chặng. Tránh một token có audience quá rộng nếu các dịch vụ có ranh giới bảo mật độc lập.
+If a worker calls multiple services, it may need multiple tokens with distinct audiences. Token exchange or per-workload/per-resource token issuance restricts privileges at each hop. Avoid overly broad audiences if services have independent security boundaries.
 
-## 8. Token hết hạn khi job còn đang chờ hoặc chạy
+## 8. Tokens expiring while jobs are queued or running
 
-Thời hạn token và thời hạn job là hai khái niệm khác nhau:
+Token lifetime and job lifetime are two distinct concepts:
 
-- **Token expiry:** thời điểm credential không còn được chấp nhận.
-- **Job deadline:** thời điểm công việc không còn được phép bắt đầu hoặc hoàn tất theo nghiệp vụ.
-- **Lease/visibility timeout:** khoảng thời gian worker tạm giữ quyền xử lý message trước khi queue có thể giao lại.
-- **Authorization validity:** khoảng thời gian quyết định quyền hoặc delegation còn được phép áp dụng.
+- **Token expiry:** when a credential stops being accepted.
+- **Job deadline:** when the work is no longer allowed to start or finish per business rules.
+- **Lease/visibility timeout:** how long a worker temporarily holds message-processing rights before the queue can redeliver.
+- **Authorization validity:** how long a permission decision or delegation remains permitted to apply.
 
-Không kéo dài exp của token cũ hoặc bỏ qua expiration chỉ vì job chưa xong.
+Never extend an old token's `exp` or ignore expiration simply because a job has not finished.
 
-### 8.1. Job bắt đầu sau khi access token ban đầu hết hạn
+### 8.1. Job starts after the initial access token expires
 
-Nếu authorization được snapshot tại thời điểm submit, worker không cần dùng access token ban đầu để xác minh lại. Nó xác minh workload identity, job state và quyết định snapshot được bảo vệ, rồi thực thi trong phạm vi job đã chấp thuận.
+If authorization was snapshotted at submit time, the worker does not need the original access token for re-verification. It verifies its workload identity, job state, and the protected snapshot decision, and then executes within the approved job scope.
 
-Nếu policy yêu cầu re-authorize tại execution, worker phải lấy một quyết định/token mới từ authorization service dựa trên danh tính workload và delegation được phép. Token cũ đã hết hạn không được xem là bằng chứng quyền hiện tại.
+If policy requires re-authorizing at execution, the worker must obtain a fresh decision/token from the authorization service based on its workload identity and permitted delegation. Expired old tokens must never count as proof of current permissions.
 
-### 8.2. Job chạy lâu hơn access token
+### 8.2. Jobs running longer than access tokens
 
-Một job có thể chạy hàng giờ hoặc nhiều ngày. Không nên giữ access token người dùng trong bộ nhớ hoặc storage rồi tiếp tục dùng sau khi hết hạn. Thay vào đó:
+A job can run for hours or days. Do not hold user access tokens in memory or storage and keep using them after expiration. Instead:
 
-- Dùng workload identity cho các thao tác thuộc trách nhiệm của worker.
-- Xin delegated token mới theo policy khi cần gọi dịch vụ thay mặt actor.
-- Chia job thành các bước có checkpoint và kiểm tra quyền trước side effect quan trọng.
-- Giới hạn thời gian job bằng deadline độc lập.
-- Hỗ trợ cancel hoặc revoke theo job/session khi nghiệp vụ yêu cầu.
+- Use workload identity for operations belonging to worker responsibilities.
+- Request fresh delegated tokens per policy when calling services on behalf of an actor.
+- Break jobs into checkpointed steps and check permissions before critical side effects.
+- Bound job duration with an independent deadline.
+- Support job/session cancellation or revocation when business rules require.
 
-Việc cấp token mới phải dựa trên nguồn authority tin cậy và policy hiện tại. Không tự phát hành token mới chỉ bằng cách sao chép claims từ token cũ đã hết hạn.
+Issuing new tokens must rely on a trusted authority and current policy. Never mint new tokens simply by copying claims from an expired old token.
 
-### 8.3. Job đã được chấp thuận có tiếp tục sau logout không?
+### 8.3. Do approved jobs continue after logout?
 
-Logout thường kết thúc phiên đăng nhập hoặc vô hiệu hóa khả năng tiếp tục phiên; nó không mặc nhiên xác định mọi job đã được submit phải dừng. Hệ thống cần quy định semantics:
+Logout usually terminates a login session or disables session continuation; it does not automatically dictate that every already-submitted job must stop. Systems must define semantics:
 
-- Job snapshot có thể tiếp tục vì lệnh đã được chấp thuận trước logout.
-- Job delegated theo phiên có thể bị hủy khi session bị revoke.
-- Job nhạy cảm có thể phải kiểm tra session/account state tại checkpoint.
+- Snapshot jobs may continue because the command was approved prior to logout.
+- Session-delegated jobs may be cancelled when the session is revoked.
+- Sensitive jobs may need to check session/account state at checkpoints.
 
-Không có đáp án chung. Hãy công bố hành vi, lưu audit và cung cấp cơ chế hủy/thu hồi phù hợp.
+There is no universal answer. Publish the behavior, keep audits, and provide appropriate cancellation/revocation mechanisms.
 
-## 9. Long-running operation cần trạng thái và checkpoint riêng
+## 9. Long-running operations need their own state and checkpoints
 
-Với công việc kéo dài, trạng thái job thường được quản lý ngoài JWT:
+For long-running work, job state is typically managed outside JWTs:
 
 ~~~text
 QUEUED
@@ -357,234 +357,234 @@ RUNNING
              +--> COMPLETED_WITH_WARNING
 ~~~
 
-JWT có thể xác thực một request hoặc capability, nhưng không nên là nguồn duy nhất lưu trạng thái job. Trạng thái job cần thể hiện:
+A JWT can authenticate a request or capability, but should not be the sole source storing job state. Job state should express:
 
-- Job có còn tồn tại và đang được phép chạy không.
-- Worker nào đang giữ lease.
-- Job đã thực hiện đến checkpoint nào.
-- Job có bị cancel, revoke hoặc quá deadline không.
-- Bước nào đã tạo side effect.
-- Kết quả đã được commit hay cần retry/compensation.
+- Whether the job still exists and is permitted to run.
+- Which worker holds the lease.
+- Which checkpoint the job has reached.
+- Whether the job has been cancelled, revoked, or passed its deadline.
+- Which steps have produced side effects.
+- Whether results have been committed or require retry/compensation.
 
-Worker nên kiểm tra trạng thái tại các checkpoint quan trọng, nhất là trước khi tạo side effect không thể đảo ngược. Không cần gọi authorization service cho mọi dòng xử lý nếu policy không yêu cầu, nhưng phải có điểm kiểm tra phù hợp với rủi ro.
+Workers should verify state at key checkpoints, especially before creating irreversible side effects. Calling an authorization service on every line of code is unnecessary unless policy demands it, yet checkpoints aligned with risk must exist.
 
-## 10. Queue delivery, retry và chống xử lý trùng
+## 10. Queue delivery, retries, and duplicate processing prevention
 
-Queue thường ưu tiên độ bền và khả năng giao lại message hơn bảo đảm exactly-once. Worker có thể xử lý message rồi crash trước khi ACK; broker sẽ giao lại. Vì vậy:
+Queues typically prioritize durability and redelivery over exactly-once guarantees. A worker may process a message and crash before ACKing; the broker will redeliver it. Therefore:
 
-- message_id giúp nhận diện bản message.
-- job_id giúp nhận diện công việc logic.
-- Idempotency key theo bước giúp ngăn side effect bị lặp.
-- Job state/checkpoint giúp worker tiếp tục đúng vị trí.
+- `message_id` identifies the message emission.
+- `job_id` identifies the logical job.
+- Per-step idempotency keys prevent duplicate side effects.
+- Job state/checkpoints allow workers to resume at the right spot.
 
-Không dùng jti của access token làm idempotency key cho mọi bước. Một token có thể hợp lệ cho nhiều job và nhiều request. Định danh nghiệp vụ phải gắn với thao tác cụ thể.
+Never use an access token's `jti` as the idempotency key across all steps. One token can be valid for multiple jobs and multiple requests. Business identifiers must be tied to specific operations.
 
-### 10.1. Retry an toàn
+### 10.1. Safe retries
 
-Một worker nên:
+A worker should:
 
-1. Xác thực workload và nguồn message.
-2. Kiểm tra message schema, job state và deadline.
-3. Kiểm tra message/job đã được xử lý hay chưa.
-4. Lấy quyền đúng phạm vi và kiểm tra authorization.
-5. Thực hiện một bước với idempotency key ổn định.
-6. Lưu kết quả/checkpoint.
-7. ACK message sau khi trạng thái cần thiết đã được commit.
+1. Authenticate workload and message origin.
+2. Check message schema, job state, and deadline.
+3. Check whether the message/job has already been processed.
+4. Obtain appropriately scoped credentials and verify authorization.
+5. Execute a step using a stable idempotency key.
+6. Persist outcome/checkpoint.
+7. ACK the message after required state has been committed.
 
-Nếu worker timeout sau khi dịch vụ đích đã thực hiện side effect nhưng trước khi worker nhận response, worker phải tra cứu kết quả theo idempotency key hoặc operation ID trước khi thử lại. Gửi lại một lệnh tạo thanh toán mà không biết kết quả lần đầu có thể tạo giao dịch trùng.
+If a worker times out after the target service executed a side effect but before the worker received the response, the worker must look up the outcome by idempotency key or operation ID before retrying. Resending a payment creation command without knowing the first attempt's outcome can create duplicate transactions.
 
-### 10.2. Dead-letter queue
+### 10.2. Dead-letter queues
 
-Message lỗi lặp lại có thể được chuyển sang dead-letter queue (DLQ). DLQ cần cùng mức bảo vệ hoặc cao hơn queue chính vì message có thể chứa dữ liệu nghiệp vụ và metadata định danh.
+Repeatedly failing messages may be moved to a dead-letter queue (DLQ). DLQs need the same or higher level of protection as main queues because messages can contain business data and identifying metadata.
 
-- Không để raw access token, refresh token hoặc secret trong DLQ.
-- Giới hạn ai có thể đọc, replay hoặc xóa message.
-- Lưu lý do thất bại và số lần retry mà không ghi credential.
-- Khi replay thủ công, xác minh job còn hợp lệ, authorization còn phù hợp và side effect trước đó đã được đối soát.
-- Không coi việc đưa message từ DLQ trở lại queue là một giao dịch mới được tự động cấp quyền.
+- Never allow raw access tokens, refresh tokens, or secrets inside a DLQ.
+- Restrict who can read, replay, or purge messages.
+- Store failure reasons and retry counts without logging credentials.
+- On manual replay, verify the job remains valid, authorization still applies, and prior side effects have been reconciled.
+- Never treat moving a message from a DLQ back to a queue as a newly authorized transaction.
 
-## 11. Hủy job, thu hồi quyền và thay đổi policy
+## 11. Job cancellation, permission revocation, and policy changes
 
-Job có thể tiếp tục chạy sau khi actor bị khóa, quyền bị thu hồi hoặc tài nguyên đổi trạng thái. Với job nhạy cảm, cần định nghĩa điều kiện dừng:
+A job can keep running after the actor is locked, permissions are revoked, or resources change state. For sensitive jobs, define stop conditions:
 
-- Actor/session bị revoke.
-- Tenant bị vô hiệu hóa.
-- Tài nguyên bị xóa, chuyển chủ sở hữu hoặc đổi trạng thái.
-- Delegated token/capability hết hạn hoặc bị thu hồi.
-- Job vượt deadline hoặc bị người dùng yêu cầu cancel.
-- Policy version mới không còn cho phép hành động.
+- Actor/session revoked.
+- Tenant disabled.
+- Resource deleted, transferred to another owner, or changed state.
+- Delegated token/capability expired or revoked.
+- Job exceeded deadline or cancelled by user.
+- New policy version no longer permits the action.
 
-Một yêu cầu cancel thường là trạng thái bất đồng bộ. API có thể trả cancel_requested; worker dừng ở checkpoint an toàn rồi cập nhật cancelled. Không nên hứa rằng side effect đã gửi đến hệ thống bên ngoài có thể được đảo ngược ngay.
+A cancellation request is usually an asynchronous state. The API can return `cancel_requested`; the worker stops at a safe checkpoint and updates to `cancelled`. Never promise that side effects already sent to external systems can be reversed immediately.
 
-Nếu một job đã tạo side effect không thể đảo ngược, cần quy trình compensation hoặc reconciliation. Ví dụ, nếu lệnh gửi thanh toán đã được chấp nhận ở hệ thống bên ngoài, hủy job nội bộ không đồng nghĩa thanh toán đã bị hủy.
+If a job has already produced irreversible side effects, compensation or reconciliation processes are required. For example, if a payment submission was already accepted by an external system, cancelling the internal job does not mean the payment was cancelled.
 
-## 12. Bảo vệ dữ liệu và credential trong message
+## 12. Protecting data and credentials in messages
 
-### 12.1. Giảm dữ liệu nhạy cảm
+### 12.1. Minimize sensitive data
 
-Message nên chứa reference đến payload đã được bảo vệ thay vì nhúng toàn bộ dữ liệu cá nhân hoặc bí mật. Worker chỉ đọc payload sau khi xác thực workload và kiểm tra quyền trên job.
+Messages should carry references to protected payloads rather than embedding full personal data or secrets. Workers read payloads only after authenticating workload identity and checking permissions on the job.
 
-Nếu cần lưu token hoặc delegated credential:
+If storing tokens or delegated credentials is necessary:
 
-- Ưu tiên lưu server-side trong vault/credential store và chỉ đưa reference vào message.
-- Mã hóa khi lưu và giới hạn quyền đọc theo workload/job.
-- Đặt TTL và chính sách xóa phù hợp.
-- Không lưu refresh token trong message queue.
-- Không ghi token vào application log, trace, error report hoặc DLQ.
-- Audit mọi lần đọc và sử dụng credential.
+- Prefer storing server-side in a vault/credential store and putting only a reference into the message.
+- Encrypt at rest and restrict read access by workload/job.
+- Set appropriate TTLs and deletion policies.
+- Never store refresh tokens in message queues.
+- Never log tokens into application logs, traces, error reports, or DLQs.
+- Audit every credential read and use.
 
-Reference đến credential cũng là dữ liệu nhạy cảm nếu nó cho phép truy xuất bí mật. Nó phải có namespace, authorization và khả năng thu hồi.
+References to credentials are also sensitive data if they allow secret retrieval. They must be namespaced, authorized, and revocable.
 
-### 12.2. Bảo vệ message và broker
+### 12.2. Protecting messages and brokers
 
-- Xác thực producer và consumer bằng workload identity.
-- Dùng ACL theo topic/queue, không cấp quyền publish/consume toàn broker mặc định.
-- Mã hóa kết nối và dữ liệu lưu trữ theo threat model.
-- Bảo vệ tính toàn vẹn message nếu broker hoặc trung gian không nằm hoàn toàn trong trust boundary.
-- Kiểm tra schema và giới hạn kích thước message.
-- Chống replay/deduplication theo message ID và job ID.
-- Hạn chế quyền truy cập queue, DLQ, backup và công cụ quản trị.
+- Authenticate producers and consumers using workload identity.
+- Use topic/queue ACLs; never grant broker-wide publish/consume rights by default.
+- Encrypt connections and stored data per threat model.
+- Protect message integrity if brokers or intermediaries do not sit entirely within the trust boundary.
+- Validate schemas and limit message size.
+- Prevent replay/deduplicate by message ID and job ID.
+- Restrict access to queues, DLQs, backups, and admin tools.
 
-Chữ ký message có thể giúp xác minh producer nhưng không mã hóa dữ liệu, không bảo đảm message chưa bị phát lại và không thay thế authorization tại worker.
+Message signatures can verify the producer, yet do not encrypt data, do not ensure messages have not been replayed, and do not replace worker-side authorization.
 
-## 13. Audit: giữ được chuỗi actor và workload
+## 13. Auditing: preserving actor and workload chains
 
-Khi một job đi qua nhiều dịch vụ, log chỉ ghi subject hoặc chỉ ghi tên worker sẽ thiếu thông tin. Audit nên liên kết:
+When a job traverses multiple services, logs recording only the subject or only the worker name miss critical information. Audits should link:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| job_id | Công việc logic |
-| message_id | Lần phát message |
-| initiating_issuer + initiating_subject | Người dùng/client khởi tạo |
-| client_id | Ứng dụng yêu cầu |
-| workload_id | Worker/service thực thi |
-| actor/delegation | Danh tính được đại diện nếu có |
-| tenant_id + resource_id | Phạm vi dữ liệu |
-| authorization_mode | Snapshot, recheck hoặc hybrid |
-| policy_version | Policy dùng khi quyết định |
-| correlation_id | Liên kết request, message và downstream call |
-| operation_id/idempotency_key | Theo dõi side effect |
-| result và timestamps | Kết quả, thời gian submit/execute/finish |
+| `job_id` | Logical job |
+| `message_id` | Message emission |
+| `initiating_issuer` + `initiating_subject` | Initiating user/client |
+| `client_id` | Requesting application |
+| `workload_id` | Executing worker/service |
+| `actor/delegation` | Represented identity, if any |
+| `tenant_id` + `resource_id` | Data scope |
+| `authorization_mode` | Snapshot, recheck, or hybrid |
+| `policy_version` | Policy used for the decision |
+| `correlation_id` | Links requests, messages, and downstream calls |
+| `operation_id`/`idempotency_key` | Tracks side effects |
+| `result` and timestamps | Outcome, submit/execute/finish timestamps |
 
-Không ghi raw JWT hoặc secret để thuận tiện debug. Có thể ghi issuer, subject đã được chuẩn hóa, kid, jti hoặc fingerprint phù hợp theo chính sách dữ liệu. Log cần chống sửa đổi và giới hạn quyền truy cập.
+Never log raw JWTs or secrets for debugging convenience. Normalized issuer, subject, `kid`, `jti`, or safe fingerprints may be logged per data policy. Logs must be tamper-evident and access-controlled.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa access token người dùng vào queue | Credential bị lưu ở nhiều nơi và có thể hết hạn | Truyền job context, dùng workload/delegated token phù hợp |
-| Worker dùng token của API đầu vào gọi API khác | Sai audience hoặc token confusion | Cấp token theo resource/audience đích |
-| Coi tên subject trong JSON là danh tính đã xác minh | Có thể giả mạo actor | Ràng buộc message với producer tin cậy và job record |
-| Dùng service account quyền quản trị cho mọi job | Worker vượt quá quyền cần thiết | Workload identity và scope tối thiểu |
-| Snapshot toàn bộ roles của người dùng | Quyền rộng tồn tại lâu và khó thu hồi | Lưu quyết định tối thiểu theo job/resource |
-| Giả định logout tự hủy mọi job | Job tiếp tục ngoài mong đợi | Định nghĩa semantics session/job và cancellation |
-| Re-authorize bằng token đã hết hạn | Bỏ qua vòng đời token | Dùng authorization service hoặc token mới theo policy |
-| Ký message rồi bỏ qua queue ACL | Bất kỳ producer nào vẫn có thể gửi message giả | Xác thực producer, ACL và kiểm tra chữ ký/profile |
-| Cho rằng chữ ký message bảo vệ bí mật | Payload vẫn có thể bị đọc | Mã hóa và giới hạn quyền truy cập |
-| Retry message không có idempotency | Side effect bị lặp | Idempotency theo job/operation/step |
-| Replay DLQ mà không kiểm tra quyền | Job cũ có thể chạy với policy mới hoặc dữ liệu đã đổi | Revalidate trạng thái, deadline và authorization |
-| Không lưu actor ban đầu | Audit không biết ai yêu cầu hành động | Lưu actor và workload riêng biệt |
+| Putting user access tokens into queues | Credentials stored in many places and may expire | Pass job context; use appropriate workload/delegated tokens |
+| Worker using the entry API's token to call other APIs | Audience mismatch or token confusion | Issue tokens per target resource/audience |
+| Treating subject name in JSON as verified identity | Actors can be spoofed | Bind messages to trusted producers and job records |
+| Using admin service accounts for all jobs | Workers exceed required permissions | Workload identity and minimal scope |
+| Snapshotting all user roles | Broad privileges persist long and are hard to revoke | Store minimal per-job/per-resource decisions |
+| Assuming logout auto-cancels all jobs | Jobs continue unexpectedly | Define session/job semantics and cancellation |
+| Re-authorizing with expired tokens | Ignores token lifecycle | Use authorization service or fresh tokens per policy |
+| Signing messages while skipping queue ACLs | Any producer can still send fake messages | Authenticate producers, enforce ACLs, and verify signatures/profiles |
+| Thinking message signatures protect secrecy | Payloads remain readable | Encrypt and restrict access |
+| Retrying messages without idempotency | Duplicate side effects | Idempotency per job/operation/step |
+| Replaying DLQs without checking permissions | Old jobs run under new policies or altered data | Revalidate state, deadline, and authorization |
+| Failing to store initial actor | Audits miss who requested the action | Store actor and workload separately |
 
-## 15. Quy trình tham chiếu cho một job bất đồng bộ
+## 15. Reference workflow for an asynchronous job
 
-Một luồng tổng quát có thể tổ chức như sau:
+A general flow can be organized as follows:
 
 ~~~text
-1. Client gửi request + access token
+1. Client sends request + access token
    |
    v
-2. API xác minh token và authorization
+2. API verifies token and authorization
    |
    v
-3. Tạo job record:
-   actor, workload target, resource, policy mode,
+3. Create job record:
+   actor, target workload, resource, policy mode,
    deadline, payload reference, job ID
    |
    v
-4. Publish message theo schema đã định
+4. Publish message per defined schema
    |
    v
-5. Worker xác thực workload và message producer
+5. Worker authenticates workload and message producer
    |
    v
-6. Kiểm tra job state, deadline, deduplication
+6. Check job state, deadline, deduplication
    |
    v
-7. Lấy workload/delegated credential đúng audience
+7. Obtain workload/delegated credential with right audience
    |
    v
-8. Re-authorize hoặc áp dụng snapshot theo policy
+8. Re-authorize or apply snapshot per policy
    |
    v
-9. Thực hiện bước với idempotency key
+9. Execute step with idempotency key
    |
    v
-10. Lưu checkpoint và kết quả
+10. Persist checkpoint and result
    |
-   +--> Retry có kiểm soát nếu cần
-   +--> Dừng nếu cancel/revoke/deadline
+   +--> Controlled retry if needed
+   +--> Halt if cancelled/revoked/deadline exceeded
    |
    v
-11. Hoàn tất, audit và thông báo kết quả
+11. Complete, audit, and notify result
 ~~~
 
-Đây là mô hình tham chiếu, không phải một giao thức bắt buộc. Có hệ thống dùng event bus, workflow engine hoặc scheduler thay queue; các nguyên tắc về identity, authorization, token lifetime, integrity và idempotency vẫn áp dụng.
+This is a reference model, not a mandatory protocol. Some systems use event buses, workflow engines, or schedulers instead of queues; principles regarding identity, authorization, token lifetime, integrity, and idempotency still apply.
 
-## 16. Kiểm thử ranh giới dịch vụ và vòng đời job
+## 16. Testing service boundaries and job lifecycles
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Access token hết hạn trước khi worker nhận job | Worker không dùng token cũ như credential còn hiệu lực |
-| Token đầu vào có audience của API submit, worker gọi API dữ liệu | Token sai audience bị từ chối; worker lấy credential phù hợp |
-| Message bị sửa actor hoặc tenant | Integrity/schema/job binding phát hiện và từ chối |
-| Producer không được phép publish topic | Broker từ chối |
-| Worker không có workload identity hợp lệ | Không consume hoặc không thực thi job |
-| Người dùng bị revoke sau submit trong snapshot mode | Hành vi theo semantics snapshot đã công bố |
-| Người dùng bị revoke trước execute trong recheck mode | Authorization bị từ chối |
-| Job hết deadline khi còn trong queue | Worker đánh dấu expired và không bắt đầu side effect |
-| Cùng message được giao hai lần | Deduplication/job state ngăn thực thi trùng |
-| Worker crash sau side effect trước ACK | Retry tra cứu idempotency/operation result trước khi thực hiện lại |
-| Job bị cancel giữa hai checkpoint | Worker dừng ở checkpoint an toàn |
-| Delegated token có sai audience hoặc scope quá rộng | Từ chối hoặc chỉ cấp token theo policy |
-| Token/capability hết hạn giữa job | Worker renew theo authority hợp lệ hoặc dừng an toàn |
-| Message chuyển sang DLQ rồi được replay | Kiểm tra lại deadline, authorization và side effect đã có |
-| Credential xuất hiện trong log/DLQ | Kiểm thử phát hiện và loại bỏ/redact |
-| Actor metadata không có issuer namespace | Không suy diễn danh tính từ subject đơn lẻ |
+| Access token expires before worker receives job | Worker does not use old token as valid credential |
+| Inbound token has submit API audience; worker calls data API | Wrong-audience token rejected; worker obtains proper credential |
+| Message has altered actor or tenant | Integrity/schema/job binding detects and rejects |
+| Unauthorized producer publishes to topic | Broker rejects |
+| Worker lacks valid workload identity | Does not consume or execute job |
+| User revoked after submit in snapshot mode | Behavior matches published snapshot semantics |
+| User revoked before execute in recheck mode | Authorization denied |
+| Job exceeds deadline while queued | Worker marks expired and starts no side effects |
+| Same message delivered twice | Deduplication/job state prevents duplicate execution |
+| Worker crashes after side effect before ACK | Retry checks idempotency/operation result before re-executing |
+| Job cancelled between checkpoints | Worker halts at safe checkpoint |
+| Delegated token has wrong audience or overly broad scope | Rejected or issued strictly per policy |
+| Token/capability expires mid-job | Worker renews via valid authority or halts safely |
+| Message moved to DLQ and replayed | Re-checks deadline, authorization, and prior side effects |
+| Credential appears in logs/DLQ | Tests detect and remove/redact |
+| Actor metadata lacks issuer namespace | Never infer identity from bare subject |
 
-## 17. Tình huống tự kiểm tra
+## 17. Self-check scenario
 
-Alice có quyền tạo báo cáo tài chính tại thời điểm 09:00. API xác minh access token và đưa job vào queue. Do queue quá tải, worker chỉ nhận job lúc 09:30; access token đã hết hạn lúc 09:10. Trong thời gian chờ, quyền của Alice với tenant cũng đã bị thu hồi. Worker cần gọi Data API để lấy dữ liệu và Storage API để ghi báo cáo.
+Alice has permission to create financial reports at 09:00. The API verifies her access token and enqueues the job. Due to queue backlog, the worker picks up the job at 09:30; the access token expired at 09:10. During the wait, Alice's tenant permissions were also revoked. The worker needs to call the Data API to fetch data and the Storage API to write the report.
 
-**Câu hỏi 1:** Worker có nên gửi lại access token ban đầu dù token đã hết hạn không?
+**Question 1:** Should the worker resend the original access token even though it expired?
 
-**Trả lời:** Không. Token đã hết hạn và audience có thể không phù hợp với các API downstream. Worker phải dùng workload identity và cơ chế delegated authorization/job authorization được thiết kế cho công việc.
+**Answer:** No. The token has expired and its audience may not match downstream APIs. The worker must use workload identity and the delegated/job authorization mechanism designed for the work.
 
-**Câu hỏi 2:** Worker có được tiếp tục job sau khi quyền của Alice bị thu hồi không?
+**Question 2:** Can the worker continue the job after Alice's permissions were revoked?
 
-**Trả lời:** Phụ thuộc semantics đã chọn. Snapshot mode có thể cho phép hoàn tất lệnh đã được duyệt lúc 09:00 trong phạm vi snapshot và deadline. Recheck mode phải từ chối khi quyền hiện tại không còn. Hybrid mode có thể cho phép tạo dữ liệu trung gian nhưng kiểm tra lại trước khi công bố báo cáo.
+**Answer:** It depends on the chosen semantics. Snapshot mode may allow completing a command approved at 09:00 within snapshot bounds and deadline. Recheck mode must reject when current permissions no longer exist. Hybrid mode may allow building intermediate data while re-checking before publishing the report.
 
-**Câu hỏi 3:** Nếu worker nhận cùng message hai lần thì sao?
+**Question 3:** What if the worker receives the same message twice?
 
-**Trả lời:** Job ID và operation/idempotency key phải giúp worker nhận ra công việc hoặc side effect đã được xử lý. Chỉ dựa vào chữ ký JWT hoặc message signature không ngăn queue giao lại message.
+**Answer:** Job ID and operation/idempotency keys must allow the worker to recognize that the work or side effect has already been processed. Relying solely on JWT or message signatures does not stop queues from redelivering messages.
 
-**Câu hỏi 4:** Worker có thể tự tạo access token mới từ subject Alice trong message không?
+**Question 4:** Can the worker mint a new access token from Alice's subject in the message?
 
-**Trả lời:** Không. Subject trong message không phải bằng chứng ủy quyền. Token mới phải được cấp bởi authorization server theo delegation policy, subject token hoặc job authorization đáng tin cậy và workload identity của worker.
+**Answer:** No. Subject in a message is not authorization proof. New tokens must be issued by the authorization server under delegation policy, a trusted subject token or job authorization, and the worker's workload identity.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Tác vụ nền và queue kéo dài vòng đời của công việc qua nhiều dịch vụ, trong khi access token có thời hạn và audience cụ thể. Không coi token của request đầu vào là credential bền vững cho worker. Hãy tách actor ban đầu khỏi workload thực thi, xác định quyền được snapshot hay re-authorize, và cấp credential đúng audience theo từng chặng.
+Background jobs and queues extend work lifecycles across multiple services, whereas access tokens have specific lifetimes and audiences. Never treat an inbound request's token as a durable worker credential. Separate the initial actor from the executing workload, decide whether permissions are snapshotted or re-authorized, and issue credentials with the right audience at each hop.
 
-Message cần mang job identity và ngữ cảnh tối thiểu, được bảo vệ bằng workload authentication, broker ACL, integrity/confidentiality và kiểm soát replay. Worker cần kiểm tra job state, deadline, authorization và idempotency trước side effect. Với job dài, dùng checkpoint, cancellation và cơ chế renew/delegation có kiểm soát.
+Messages should carry job identity and minimal context, protected by workload authentication, broker ACLs, integrity/confidentiality, and replay controls. Workers must check job state, deadline, authorization, and idempotency before side effects. For long-running jobs, use checkpoints, cancellation, and controlled renewal/delegation mechanisms.
 
-**JWT xác thực một credential trong một ngữ cảnh; nó không tự quản lý vòng đời của job, không thay thế danh tính workload và không bảo đảm message chỉ được xử lý một lần.**
+**JWT authenticates a credential in a context; it does not manage job lifecycles, replace workload identity, or guarantee once-only message processing.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh issuer, audience, thuật toán và phân biệt token profile.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, client và authorization grant.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): subject token, actor token và delegation/token exchange.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access token/refresh token và sender-constrained token.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa HTTP và tính idempotent.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying issuer, audience, algorithms, and distinguishing token profiles.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, clients, and authorization grants.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): subject tokens, actor tokens, and delegation/token exchange.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access/refresh tokens and sender-constrained tokens.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics and idempotency.

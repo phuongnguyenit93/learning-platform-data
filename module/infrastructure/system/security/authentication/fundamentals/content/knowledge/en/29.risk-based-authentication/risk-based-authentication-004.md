@@ -1,98 +1,98 @@
-# Adaptive challenge: điều chỉnh xác thực theo rủi ro
+# Adaptive Challenge: Tailoring Authentication to Risk
 
-> **Chương:** Risk-based authentication  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào adaptive challenge: dùng ngữ cảnh và tín hiệu rủi ro để quyết định khi nào cho phép tiếp tục, khi nào yêu cầu step-up, khi nào giới hạn hoặc từ chối, đồng thời giữ yêu cầu assurance và quyền truy cập nhất quán.
+> **Chapter:** Risk-based authentication  
+> **Scope:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** covers identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. This lesson focuses on adaptive challenges: using context and risk signals to decide when to allow continuation, when to require step-up, and when to restrict or deny, while keeping assurance requirements and access controls consistent.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích risk-based authentication và adaptive challenge; phân biệt risk signal với bằng chứng xác thực danh tính.
-2. Nhận diện tín hiệu rủi ro từ tài khoản, thiết bị, mạng, hành vi, phiên và giao dịch.
-3. Thiết kế policy kết hợp baseline assurance, mức rủi ro và độ nhạy của hành động.
-4. Chọn challenge phù hợp như passkey, security key, TOTP hoặc re-authentication theo khả năng chống phishing và ràng buộc giao dịch.
-5. Tránh hạ thấp yêu cầu bảo mật chỉ vì risk score thấp hoặc tín hiệu thiết bị có vẻ quen thuộc.
-6. Thiết kế các quyết định ALLOW, STEP_UP, RESTRICT và DENY cùng cách xử lý lỗi, timeout và abuse.
-7. Giảm false positive, bảo vệ quyền riêng tư và đánh giá tác động không công bằng của risk signals.
-8. Triển khai policy engine/PDP và enforcement/PEP trong Java/Spring, đồng thời xây dựng ma trận kiểm thử.
+1. Explain risk-based authentication and adaptive challenges; distinguish risk signals from identity authentication evidence.
+2. Identify risk signals from account, device, network, behavior, session, and transaction data.
+3. Design policies combining baseline assurance, risk level, and action sensitivity.
+4. Select appropriate challenges such as passkey, security key, TOTP, or re-authentication based on phishing resistance and transaction binding.
+5. Avoid lowering security requirements merely because a risk score is low or device signals look familiar.
+6. Design `ALLOW`, `STEP_UP`, `RESTRICT`, and `DENY` decisions along with error, timeout, and abuse handling.
+7. Reduce false positives, protect privacy, and evaluate unfair impacts of risk signals.
+8. Implement a policy engine (PDP) and enforcement (PEP) in Java/Spring, and build a test matrix.
 
-## 2. Risk-based authentication là gì?
+## 2. What is risk-based authentication?
 
-**Risk-based authentication (RBA)** là cách điều chỉnh yêu cầu xác thực dựa trên ngữ cảnh của request và tín hiệu rủi ro. Hệ thống đánh giá một request có dấu hiệu bất thường hoặc có tác động cao đến đâu, sau đó chọn hành động phù hợp.
+**Risk-based authentication (RBA)** is an approach that tailors authentication requirements based on request context and risk signals. The system assesses the degree to which a request exhibits unusual indicators or high impact, then chooses an appropriate action.
 
-Ví dụ:
+Examples:
 
-- User đăng nhập từ thiết bị thường dùng, sau đó xem trang hồ sơ thông thường: có thể tiếp tục với phiên hợp lệ hiện tại.
-- User đăng nhập từ môi trường mới rồi yêu cầu thay đổi email khôi phục: có thể yêu cầu xác thực lại bằng phương thức mạnh.
-- Một session có hành vi bất thường và đang cố thêm authenticator mới: có thể tạm hạn chế thao tác hoặc yêu cầu xác minh bổ sung.
-- Credential bị xác nhận compromise hoặc request có dấu hiệu tấn công rõ ràng: có thể từ chối và kích hoạt quy trình bảo vệ tài khoản.
+- User signs in from a regularly used device, then views a normal profile page: can continue with the current valid session.
+- User signs in from a new environment and then requests changing the recovery email: can require re-authentication with a strong method.
+- A session exhibits unusual behavior and attempts to add a new authenticator: can temporarily restrict operations or require additional verification.
+- Credentials are confirmed compromised or the request shows clear signs of attack: can deny and trigger account protection workflows.
 
-Adaptive challenge là phần policy chọn **challenge nào, cho hành động nào, trong thời hạn nào**. Nó không phải một phép đo danh tính độc lập. Risk score chỉ là đầu vào hỗ trợ quyết định; bằng chứng xác thực vẫn phải được xác minh theo giao thức.
+An adaptive challenge is the policy component that selects **which challenge, for which action, and for what duration**. It is not an independent measure of identity. The risk score is only an input supporting the decision; authentication evidence must still be verified according to protocol.
 
-## 3. RBA không thay thế authentication và authorization
+## 3. RBA does not replace authentication and authorization
 
-Ba câu hỏi cần tách biệt:
+Three questions must remain separate:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Authentication** | Chủ thể có chứng minh được quyền kiểm soát authenticator đã đăng ký không? | WebAuthn assertion hợp lệ |
-| **Risk assessment** | Request/session có tín hiệu bất thường hoặc mức rủi ro nào? | IP mới, credential stuffing pattern, transaction anomaly |
-| **Authorization** | Chủ thể có quyền thực hiện action trên resource này không? | User có quyền sửa hóa đơn thuộc tenant của mình |
+| **Authentication** | Did the subject prove control over a registered authenticator? | Valid WebAuthn assertion |
+| **Risk assessment** | What anomalous indicators or risk level does the request/session show? | New IP, credential stuffing pattern, transaction anomaly |
+| **Authorization** | Does the subject have permission to perform this action on this resource? | User has permission to edit invoices belonging to their tenant |
 
-Một request có risk thấp không có nghĩa user được quyền truy cập tài nguyên. Một request đã qua step-up cũng không tự động được phép thực hiện mọi hành động. Sau challenge, API vẫn phải kiểm tra principal, audience, scope, tenant, ownership và policy.
+A low-risk request does not mean the user is authorized to access a resource. A request that passes step-up is also not automatically allowed to perform any action. After the challenge, the API must still verify principal, audience, scope, tenant, ownership, and policy.
 
-Ngược lại, risk cao không nhất thiết có nghĩa danh tính sai. Người dùng hợp lệ có thể đi du lịch, đổi điện thoại hoặc dùng mạng doanh nghiệp mới. Policy cần phản ứng theo mức rủi ro và tác động của hành động, không tự động gán nhãn người dùng là attacker.
+Conversely, high risk does not necessarily mean the identity is false. Legitimate users may travel, change phones, or use a new corporate network. Policy must react according to risk level and action impact, rather than automatically labeling the user an attacker.
 
-## 4. Các chiều rủi ro cần xem xét
+## 4. Risk dimensions to consider
 
-Risk engine có thể kết hợp nhiều nhóm tín hiệu:
+A risk engine can combine multiple signal groups:
 
-| Nhóm | Ví dụ | Giới hạn |
+| Category | Examples | Limitations |
 |---|---|---|
-| **Account** | Tuổi tài khoản, lần recovery gần đây, thay đổi mật khẩu, authenticator mới | Không nên dùng tuổi tài khoản làm bằng chứng danh tính |
-| **Credential** | Credential stuffing, mật khẩu bị lộ theo nguồn threat intelligence, số lần thất bại | Không log hoặc lưu mật khẩu để tính risk |
-| **Device** | Thiết bị đã đăng ký, trạng thái quản lý, key/device attestation nếu có | Fingerprint có thể thay đổi hoặc bị giả mạo |
-| **Network** | IP/ASN mới, proxy/Tor signal, reputation, vị trí ước lượng | IP dùng chung, VPN và roaming gây false positive |
-| **Behavior** | Tốc độ thao tác, chuỗi hành động, thời gian, pattern automation | Cần tối thiểu hóa dữ liệu và tránh profiling quá mức |
-| **Session** | Session age, auth_time, thay đổi privilege, session anomaly | Session lâu không có nghĩa tự động bị compromise |
-| **Transaction** | Giá trị, người nhận mới, thay đổi thông tin thanh toán, hành động không thể đảo ngược | Cần binding với dữ liệu giao dịch server-side |
-| **Threat intelligence** | Credential leak, bot source, known malicious infrastructure | Nguồn dữ liệu có độ trễ và sai số |
+| **Account** | Account age, recent recovery, password change, new authenticator | Should not use account age as proof of identity |
+| **Credential** | Credential stuffing, leaked passwords from threat intelligence, failure counts | Do not log or store passwords to compute risk |
+| **Device** | Registered device, managed status, key/device attestation if available | Fingerprints can change or be spoofed |
+| **Network** | New IP/ASN, proxy/Tor signal, reputation, estimated location | Shared IPs, VPNs, and roaming cause false positives |
+| **Behavior** | Interaction speed, action sequence, timing, automation patterns | Requires data minimization and avoiding excessive profiling |
+| **Session** | Session age, `auth_time`, privilege changes, session anomalies | An older session does not automatically mean compromise |
+| **Transaction** | Amount, new recipient, payment info change, irreversible actions | Needs binding to server-side transaction data |
+| **Threat intelligence** | Credential leaks, bot sources, known malicious infrastructure | Data sources have latency and inaccuracies |
 
-Không phải tín hiệu nào cũng có giá trị giống nhau trong mọi use case. Một IP mới có thể ít quan trọng khi xem tài liệu công khai, nhưng đáng xem xét hơn khi cùng lúc có recovery mới và yêu cầu chuyển tiền giá trị cao.
+Not every signal carries the same value across every use case. A new IP may matter little when viewing public documentation, but becomes much more important when paired with a recent recovery and a request to transfer high-value funds.
 
-## 5. Risk signal không phải identity proof
+## 5. Risk signals are not identity proof
 
-Một số tín hiệu chỉ mô tả môi trường, không chứng minh người đang thao tác là đúng người:
+Certain signals only describe the environment and do not prove the actor is the rightful user:
 
-- IP address không phải danh tính; nhiều người có thể dùng chung NAT hoặc proxy.
-- User-Agent dễ giả mạo và không phải secret.
-- Device fingerprint không phải bằng chứng mật mã về quyền kiểm soát thiết bị.
-- Geolocation chỉ là ước lượng từ mạng hoặc thiết bị; không nên xem như vị trí chính xác.
-- Cookie lâu năm có thể bị sao chép; “thiết bị quen thuộc” không đảm bảo session chưa bị đánh cắp.
-- Một lần đăng nhập thành công trước đó không chứng minh request hiện tại an toàn.
+- An IP address is not an identity; many people may share NAT or a proxy.
+- `User-Agent` is easily spoofed and is not a secret.
+- A device fingerprint is not cryptographic proof of device control.
+- Geolocation is only a network or device estimate; it should not be treated as an exact location.
+- Long-lived cookies can be copied; a "familiar device" does not guarantee the session has not been stolen.
+- A prior successful sign-in does not prove the current request is safe.
 
-Tín hiệu thiết bị mạnh hơn có thể đến từ device-bound key, managed-device attestation hoặc sender-constrained credential, nhưng vẫn cần xác minh theo trust model và khả năng chống compromise của endpoint.
+Stronger device signals can come from device-bound keys, managed-device attestation, or sender-constrained credentials, though they still must be verified against the trust model and endpoint compromise resistance.
 
-Policy nên ghi rõ mỗi tín hiệu là:
+Policy should specify whether each signal is:
 
-1. Bằng chứng giao thức có thể xác minh mật mã.
-2. Trạng thái server-side có nguồn authoritative.
-3. Tín hiệu rủi ro có độ tin cậy và thời hạn.
+1. Cryptographically verifiable protocol evidence.
+2. Authoritative server-side state.
+3. A risk signal with defined confidence and expiration.
 
-Không cộng một fingerprint yếu vào điểm số rồi tuyên bố đã xác minh thiết bị.
+Do not add a weak fingerprint into a score and claim the device has been verified.
 
-## 6. Mô hình quyết định adaptive challenge
+## 6. Adaptive challenge decision model
 
-Một policy tốt kết hợp **baseline assurance bắt buộc** với risk assessment:
+A sound policy combines **mandatory baseline assurance** with risk assessment:
 
-1. Kiểm tra request có credential/session hợp lệ không.
-2. Xác định principal, client, resource và action.
-3. Tính baseline assurance mà action yêu cầu.
-4. Thu thập các risk signals phù hợp và đánh giá độ tin cậy của từng tín hiệu.
-5. Xác định risk band và các rule bắt buộc.
-6. Chọn ALLOW, STEP_UP, RESTRICT hoặc DENY.
-7. Nếu STEP_UP, chọn authenticator đáp ứng baseline và ràng buộc challenge với request.
-8. Sau khi challenge thành công, đánh giá lại policy và authorization trước khi thực hiện action.
+1. Check whether the request has a valid credential/session.
+2. Identify principal, client, resource, and action.
+3. Determine the baseline assurance required by the action.
+4. Collect relevant risk signals and assess the confidence of each signal.
+5. Determine the risk band and mandatory rules.
+6. Select `ALLOW`, `STEP_UP`, `RESTRICT`, or `DENY`.
+7. If `STEP_UP`, choose an authenticator meeting the baseline and bind the challenge to the request.
+8. After the challenge succeeds, re-evaluate policy and authorization before executing the action.
 
 ~~~mermaid
 flowchart TD
@@ -113,32 +113,32 @@ flowchart TD
     M --> N
 ~~~
 
-Baseline assurance không được hạ chỉ vì risk score thấp. Ví dụ, một thao tác quản trị bắt buộc phishing-resistant MFA thì thiết bị quen thuộc không thể biến mật khẩu đơn thành đủ assurance.
+Baseline assurance must not be lowered simply because the risk score is low. For example, if an administrative action mandates phishing-resistant MFA, a familiar device cannot turn a password alone into sufficient assurance.
 
-## 7. Các quyết định policy
+## 7. Policy decisions
 
-| Quyết định | Ý nghĩa | Ví dụ |
+| Decision | Meaning | Example |
 |---|---|---|
-| **ALLOW** | Cho tiếp tục nếu authentication và authorization đều hợp lệ | Đọc dữ liệu ít nhạy cảm, risk thấp |
-| **STEP_UP** | Yêu cầu bằng chứng xác thực mạnh hơn hoặc gần thời điểm hơn | Thêm passkey, đổi recovery, thao tác giá trị cao |
-| **RESTRICT** | Giới hạn chức năng hoặc yêu cầu review | Cho xem trạng thái nhưng chưa cho chuyển tiền |
-| **DENY** | Từ chối request theo rule bắt buộc hoặc rủi ro không chấp nhận | Credential bị thu hồi, proof sai, dấu hiệu compromise rõ |
+| **ALLOW** | Allow continuation if authentication and authorization are valid | Reading low-sensitivity data, low risk |
+| **STEP_UP** | Require stronger or fresher authentication evidence | Adding a passkey, changing recovery, high-value action |
+| **RESTRICT** | Limit capabilities or require review | Allow viewing status while blocking funds transfer |
+| **DENY** | Reject request per mandatory rule or unacceptable risk | Revoked credential, invalid proof, clear compromise indicators |
 
-RESTRICT có thể là:
+`RESTRICT` can take forms such as:
 
-- Chỉ cho đọc, tạm khóa thay đổi bảo mật.
-- Giới hạn số lượng hoặc giá trị giao dịch.
-- Yêu cầu thời gian chờ sau recovery.
-- Chuyển sang review thủ công.
-- Thu hồi phiên hiện tại và yêu cầu đăng nhập lại từ kênh đáng tin.
+- Read-only access, temporarily blocking security changes.
+- Limiting transaction count or amount.
+- Requiring a waiting period after recovery.
+- Routing to manual review.
+- Revoking the current session and requiring re-login from a trusted channel.
 
-Không dùng DENY chỉ vì một tín hiệu yếu đơn lẻ nếu điều đó gây khóa nhầm diện rộng. Tuy nhiên, rule bắt buộc như token không hợp lệ, credential bị thu hồi hoặc chữ ký challenge sai phải luôn bị từ chối.
+Do not use `DENY` solely on a single weak signal if doing so causes widespread wrongful lockouts. However, mandatory rules such as invalid tokens, revoked credentials, or bad challenge signatures must always be denied.
 
-## 8. Risk score và risk band
+## 8. Risk scores and risk bands
 
-Một số hệ thống tạo điểm số hoặc risk band như LOW, MEDIUM, HIGH. Điểm số có thể hỗ trợ policy, nhưng không có thang điểm chung đúng cho mọi tổ chức.
+Some systems generate numeric scores or risk bands such as `LOW`, `MEDIUM`, and `HIGH`. Scores can inform policy, but there is no universal scale valid for all organizations.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Risk signals:
@@ -153,58 +153,58 @@ Policy result:
   required_assurance = PHISHING_RESISTANT
 ~~~
 
-Không xem ví dụ này là ngưỡng production. Ngưỡng cần được hiệu chỉnh bằng dữ liệu, threat model, chi phí false positive/negative và thử nghiệm có giám sát.
+Do not treat this example as production thresholds. Thresholds must be calibrated using data, the threat model, false positive/negative costs, and monitored testing.
 
-### Rule bắt buộc và score
+### Mandatory rules vs. scores
 
-Nên tách:
+Separate:
 
-- **Hard constraints:** token sai chữ ký, session revoked, credential compromise được xác nhận, challenge replay, account disabled. Các điều kiện này không được bù trừ bằng điểm rủi ro thấp.
-- **Risk score/band:** tổng hợp tín hiệu có sai số để chọn challenge hoặc restriction.
-- **Action baseline:** mức assurance tối thiểu theo độ nhạy của action/resource.
+- **Hard constraints:** invalid token signature, revoked session, confirmed credential compromise, challenge replay, disabled account. These conditions must not be offset by a low risk score.
+- **Risk score/band:** aggregates imperfect signals to select challenges or restrictions.
+- **Action baseline:** minimum assurance level based on action/resource sensitivity.
 
-Không dùng phép cộng điểm để cho phép một request vi phạm hard constraint.
+Never use score addition to allow a request that violates a hard constraint.
 
-## 9. Chọn adaptive challenge phù hợp
+## 9. Selecting the right adaptive challenge
 
-Challenge phải đáp ứng mức assurance bắt buộc và phù hợp với rủi ro:
+The challenge must meet mandatory assurance levels and align with the risk:
 
-| Phương thức | Đặc điểm | Khi cân nhắc |
+| Method | Characteristics | When to consider |
 |---|---|---|
-| **Passkey/WebAuthn** | Có thể chống phishing nhờ ràng buộc origin/RP ID và proof bằng khóa | Step-up cho thao tác nhạy cảm nếu credential và policy đáp ứng |
-| **Security key** | Authenticator phần cứng, thường hỗ trợ phishing-resistant WebAuthn | Tài khoản đặc quyền hoặc assurance cao |
-| **TOTP** | Mã theo thời gian, dựa trên shared secret | Step-up khi policy chấp nhận; có nguy cơ phishing/relay |
-| **Push approval** | Xác nhận qua app đã đăng ký | Cần number matching/context, chống push fatigue |
-| **Password re-entry** | Xác nhận lại knowledge factor | Không đủ nếu yêu cầu phishing-resistant MFA |
-| **Recovery code** | Mã dự phòng một lần | Recovery theo policy; không mặc định tương đương authenticator mạnh |
-| **mTLS/DPoP** | Ràng buộc token với certificate/key của client | Workload/API sender-constraining; không phải challenge tương tác user thông thường |
+| **Passkey/WebAuthn** | Can resist phishing via origin/RP ID binding and key proof | Step-up for sensitive actions if credential and policy align |
+| **Security key** | Hardware authenticator, typically supports phishing-resistant WebAuthn | Privileged accounts or high assurance |
+| **TOTP** | Time-based code relying on shared secret | Step-up when policy permits; vulnerable to phishing/relay |
+| **Push approval** | Confirmation via registered app | Requires number matching/context, push fatigue protection |
+| **Password re-entry** | Re-verifies knowledge factor | Insufficient if phishing-resistant MFA is required |
+| **Recovery code** | One-time backup code | Recovery per policy; not equivalent to strong authenticators by default |
+| **mTLS/DPoP** | Binds token to client certificate/key | Workload/API sender-constraining; not a typical interactive user challenge |
 
-Không phải cứ thêm một factor là assurance tăng theo cách đơn giản. Hai phương thức có thể phụ thuộc cùng một thiết bị, cùng một kênh hoặc cùng một yếu tố bị compromise. Policy cần đánh giá independence và phishing resistance theo chuẩn/định nghĩa đã chọn.
+Simply adding another factor does not linearly increase assurance. Two methods may depend on the same device, the same channel, or the same compromised factor. Policy must evaluate independence and phishing resistance against the chosen standard/definition.
 
-### Không hạ challenge xuống phương thức yếu hơn
+### Do not downgrade challenges to weaker methods
 
-Nếu action yêu cầu phishing-resistant authentication, việc passkey không khả dụng không nên tự động dẫn tới SMS hoặc email code. Có thể:
+If an action requires phishing-resistant authentication, an unavailable passkey should not automatically lead to an SMS or email code. Options include:
 
-- Yêu cầu một security key/passkey khác đã đăng ký.
-- Chuyển sang recovery có assurance tương đương và review bổ sung.
-- Tạm giữ thao tác cho đến khi người dùng có phương thức phù hợp.
+- Requiring another registered security key/passkey.
+- Routing to recovery with equivalent assurance and additional review.
+- Holding the operation until the user has an appropriate method.
 
-Fallback là một phần của threat model. Kẻ tấn công thường nhắm vào đường fallback yếu hơn đường chính.
+Fallbacks are part of the threat model. Attackers routinely target fallback paths that are weaker than the primary path.
 
-## 10. Challenge phải được ràng buộc với đúng request
+## 10. Challenges must bind to the exact request
 
-Step-up thành công không nên chỉ là một cờ boolean MFA đã qua. Challenge/grant cần gắn với:
+Successful step-up should not be just a boolean flag saying MFA passed. The challenge/grant must bind to:
 
 - Principal (issuer + subject/account).
-- Session ID/version và client.
+- Session ID/version and client.
 - Resource/tenant.
-- Action cụ thể.
-- Transaction digest/version nếu là giao dịch.
-- Assurance/phương thức được chấp nhận.
-- Thời điểm xác thực và thời hạn grant.
-- Trạng thái đã tiêu thụ hay chưa.
+- Specific action.
+- Transaction digest/version if it is a transaction.
+- Accepted assurance/method.
+- Authentication timestamp and grant expiration.
+- Whether it has already been consumed.
 
-Ví dụ:
+Example:
 
 ~~~text
 Step-up context:
@@ -219,89 +219,89 @@ Step-up context:
   consumed = false
 ~~~
 
-Nếu số tiền, người nhận, currency hoặc transaction version thay đổi sau khi user xác nhận, challenge cũ phải mất hiệu lực.
+If the amount, recipient, currency, or transaction version changes after user confirmation, the old challenge must become invalid.
 
-## 11. Session freshness và re-authentication
+## 11. Session freshness and re-authentication
 
-Risk policy cần phân biệt:
+Risk policy must distinguish:
 
-- **Token issuance time (iat):** thời điểm token được phát hành.
-- **Authentication time (auth_time):** thời điểm user thực sự xác thực theo claim/profile.
-- **Session creation time:** thời điểm local session được tạo.
-- **Step-up time:** thời điểm challenge bổ sung hoàn tất.
+- **Token issuance time (`iat`):** when the token was issued.
+- **Authentication time (`auth_time`):** when the user actually authenticated per claim/profile.
+- **Session creation time:** when the local session was created.
+- **Step-up time:** when the additional challenge completed.
 
-Token mới không nhất thiết đồng nghĩa user vừa xác thực lại; token có thể được refresh trong khi authentication event cũ. Với thao tác nhạy cảm, policy nên dựa trên auth_time/step-up event đã xác minh và giới hạn freshness.
+A newly issued token does not necessarily mean the user just re-authenticated; a token may have been refreshed from an old authentication event. For sensitive operations, policy should rely on verified `auth_time`/step-up events and enforce freshness limits.
 
-Ví dụ:
+Examples:
 
-- Xem trang hồ sơ: session còn hạn có thể đủ.
-- Thay đổi mật khẩu hoặc authenticator: yêu cầu re-authentication gần đây.
-- Chuyển tiền giá trị cao: step-up mới, transaction binding và kiểm tra quyền tài khoản.
-- Tài khoản admin: phishing-resistant method và freshness chặt hơn.
+- Viewing a profile page: a non-expired session may suffice.
+- Changing password or authenticator: require recent re-authentication.
+- High-value funds transfer: fresh step-up, transaction binding, and account permission checks.
+- Admin accounts: phishing-resistant method and stricter freshness.
 
-## 12. Context-aware policy không được biến thành device fingerprint authentication
+## 12. Context-aware policy must not become device fingerprint authentication
 
-Một thiết bị đã thấy trước đó có thể tăng độ tin cậy của ngữ cảnh, nhưng không phải bằng chứng duy nhất để xác thực:
+A previously seen device can raise context confidence, but is not sole proof of authentication:
 
-- Cookie thiết bị có thể bị sao chép.
-- Fingerprint có thể thay đổi sau cập nhật browser hoặc privacy settings.
-- Nhiều người dùng có thể chia sẻ máy.
-- Attacker có thể dùng cùng VPN/proxy hoặc giả User-Agent.
-- Thiết bị đã đăng ký có thể bị malware kiểm soát.
+- Device cookies can be copied.
+- Fingerprints can change after browser updates or privacy settings changes.
+- Multiple users may share a machine.
+- Attackers may use the same VPN/proxy or spoof `User-Agent`.
+- Even a registered device can be controlled by malware.
 
-Nếu cần ràng buộc thiết bị mạnh, dùng cơ chế proof-of-possession/attestation phù hợp và hiểu rõ trust model. Ngay cả attestation cũng không chứng minh user có quyền trên resource; authorization vẫn là bước riêng.
+If strong device binding is needed, use appropriate proof-of-possession/attestation mechanisms and understand the trust model. Even attestation does not prove the user has permissions on a resource; authorization remains a separate step.
 
-## 13. Abuse controls cho challenge
+## 13. Abuse controls for challenges
 
-Adaptive challenge tự nó có thể bị lạm dụng để gây phiền hoặc khóa tài khoản:
+Adaptive challenges themselves can be abused to cause annoyance or lock out accounts:
 
-- **MFA fatigue/push bombing:** gửi nhiều push để user vô tình chấp nhận.
-- **OTP brute force:** thử nhiều mã trong cửa sổ thời gian.
-- **Challenge flooding:** tạo số lượng lớn challenge để tăng tải hoặc gây nhầm lẫn.
-- **Recovery abuse:** lợi dụng challenge yếu để thay authenticator.
-- **Step-up downgrade:** cố tình chọn fallback yếu hơn.
-- **Enumeration:** response khác nhau tiết lộ tài khoản có tồn tại hoặc có phương thức nào.
+- **MFA fatigue/push bombing:** sending repeated pushes hoping the user accidentally approves.
+- **OTP brute force:** trying multiple codes within the time window.
+- **Challenge flooding:** generating large numbers of challenges to increase load or cause confusion.
+- **Recovery abuse:** exploiting weak challenges to swap authenticators.
+- **Step-up downgrade:** deliberately choosing a weaker fallback.
+- **Enumeration:** differing responses revealing whether an account exists or which methods it has enrolled.
 
-Kiểm soát:
+Controls:
 
-- Rate limit theo account, session, IP/network và challenge ID; tránh chỉ giới hạn theo IP.
-- Giới hạn số challenge pending và thời gian sống.
-- Cooldown/backoff và phát hiện push fatigue.
-- Number matching hoặc hiển thị context rõ cho push.
-- Không tiết lộ quá nhiều thông tin trong error response.
-- Ghi nhận challenge issued/approved/denied/expired với correlation ID.
-- Có quy trình user báo cáo prompt không do họ khởi tạo.
-- Giới hạn số lần fallback và không cho fallback yếu hơn baseline.
+- Rate limit by account, session, IP/network, and challenge ID; avoid limiting solely by IP.
+- Limit pending challenges and their time-to-live.
+- Cooldown/backoff and push fatigue detection.
+- Number matching or clear context display for push prompts.
+- Do not leak excessive information in error responses.
+- Log challenge issued/approved/denied/expired events with a correlation ID.
+- Provide a workflow for users to report prompts they did not initiate.
+- Limit fallback attempts and disallow fallbacks weaker than the baseline.
 
-Rate limit cần cân bằng để không dễ gây denial-of-service cho người dùng hợp lệ. Khi khóa tạm, cung cấp con đường recovery an toàn và thông báo phù hợp.
+Rate limits must be balanced so they do not easily cause denial-of-service for legitimate users. When temporarily locked, provide a safe recovery path and clear messaging.
 
-## 14. Privacy, fairness và chất lượng risk signal
+## 14. Privacy, fairness, and risk signal quality
 
-Risk engine có thể xử lý IP, vị trí ước lượng, device attributes, hành vi và dữ liệu tài khoản. Đây là dữ liệu có thể nhạy cảm hoặc tạo tác động khác nhau giữa nhóm người dùng.
+The risk engine may process IPs, estimated locations, device attributes, behavior, and account data. This data can be sensitive or create disparate impact across user groups.
 
-Nguyên tắc:
+Principles:
 
-1. Thu thập tín hiệu cần thiết cho mục đích bảo vệ cụ thể.
-2. Không lưu lịch sử vị trí chi tiết nếu chỉ cần một tín hiệu coarse-grained.
-3. Đặt retention và quyền truy cập cho risk telemetry.
-4. Không dùng thuộc tính nhạy cảm hoặc proxy của chúng làm tín hiệu phân biệt đối xử.
-5. Đo false positive/negative theo nhóm và điều kiện sử dụng phù hợp với pháp luật/chính sách.
-6. Có cơ chế review/appeal cho người dùng bị chặn nhầm.
-7. Giải thích ở mức an toàn: thông báo hành động cần làm mà không tiết lộ rule chống gian lận quá chi tiết.
-8. Theo dõi drift khi hành vi người dùng, mạng hoặc threat landscape thay đổi.
+1. Collect signals necessary for the specific protection purpose.
+2. Do not retain detailed location history if a coarse-grained signal suffices.
+3. Set retention and access controls for risk telemetry.
+4. Do not use sensitive attributes or their proxies as discriminatory signals.
+5. Measure false positives/negatives across cohorts and usage conditions as permitted by law/policy.
+6. Provide review/appeal workflows for users wrongly blocked.
+7. Explain at a safe level: inform users of the required action without revealing detailed anti-fraud rules.
+8. Monitor drift as user behavior, networks, or the threat landscape evolve.
 
-Một mô hình có accuracy tổng thể cao vẫn có thể gây tỷ lệ challenge sai khác nhau giữa các nhóm hoặc vùng mạng. Cần đánh giá chất lượng theo tác động thực tế, không chỉ một con số tổng.
+A model with high overall accuracy can still produce varying false-challenge rates across groups or network regions. Quality must be evaluated by real-world impact, not a single aggregate metric.
 
-## 15. Kiến trúc policy engine: PDP và PEP
+## 15. Policy engine architecture: PDP and PEP
 
-Một thiết kế thường tách:
+A common design separates:
 
-- **Policy Decision Point (PDP):** nhận principal, action, resource, authentication context và risk signals; trả về quyết định cùng yêu cầu assurance/challenge.
-- **Policy Enforcement Point (PEP):** thực thi quyết định tại gateway, controller hoặc service.
-- **Signal providers:** cung cấp risk signal có nguồn, timestamp, confidence và expiry.
-- **Challenge service:** tạo và xác minh challenge gắn context.
-- **Session/token service:** kiểm tra trạng thái, freshness và revoke.
-- **Audit/telemetry:** ghi decision ID, reason code và kết quả mà không lưu secret.
+- **Policy Decision Point (PDP):** receives principal, action, resource, authentication context, and risk signals; returns a decision along with assurance/challenge requirements.
+- **Policy Enforcement Point (PEP):** enforces the decision at the gateway, controller, or service.
+- **Signal providers:** deliver risk signals with source, timestamp, confidence, and expiry.
+- **Challenge service:** creates and verifies context-bound challenges.
+- **Session/token service:** checks state, freshness, and revocation.
+- **Audit/telemetry:** records decision IDs, reason codes, and outcomes without storing secrets.
 
 ~~~mermaid
 flowchart LR
@@ -318,35 +318,35 @@ flowchart LR
     CH --> AUD
 ~~~
 
-Decision nên có:
+Decisions should include:
 
-- decision_id để correlation.
-- decision và reason_codes.
-- required_assurance và allowed_methods.
-- challenge_purpose/transaction_binding nếu step-up.
-- expires_at và policy version.
+- `decision_id` for correlation.
+- `decision` and `reason_codes`.
+- `required_assurance` and `allowed_methods`.
+- `challenge_purpose`/`transaction_binding` if step-up.
+- `expires_at` and policy version.
 
-Không trả toàn bộ rule hoặc fraud threshold cho client; reason code có thể đủ để vận hành và hỗ trợ người dùng.
+Do not return full rules or fraud thresholds to clients; reason codes suffice for operations and user support.
 
-## 16. Xử lý lỗi và fail-open/fail-closed
+## 16. Error handling and fail-open/fail-closed
 
-Risk service có thể lỗi, chậm hoặc trả về dữ liệu stale. Policy phải xác định trước cách xử lý:
+The risk service may fail, slow down, or return stale data. Policy must predefine how to respond:
 
-| Tình huống | Hành vi gợi ý |
+| Situation | Recommended behavior |
 |---|---|
-| Risk service timeout khi đọc dữ liệu ít nhạy cảm | Dùng baseline assurance và policy fallback đã định nghĩa; ghi nhận degraded mode |
-| Risk service timeout khi chuyển tiền giá trị cao | Restrict hoặc step-up theo baseline; không mặc định risk thấp |
-| Authenticator verification lỗi | Từ chối challenge; không tự cho phép action |
-| Signal provider trả dữ liệu stale | Giảm confidence hoặc bỏ tín hiệu theo TTL; không coi stale là bằng chứng mới |
-| Challenge service unavailable | Giữ thao tác nhạy cảm; không bypass challenge |
-| Session revoked | Deny dù risk score thấp |
-| Policy engine không khả dụng | Dùng policy fallback đã phê duyệt theo action; ưu tiên fail-closed với hành động đặc quyền |
+| Risk service timeout on low-sensitivity read | Use baseline assurance and defined fallback policy; log degraded mode |
+| Risk service timeout on high-value transfer | Restrict or step-up per baseline; do not default to low risk |
+| Authenticator verification error | Reject challenge; do not allow action |
+| Signal provider returns stale data | Lower confidence or drop signal per TTL; do not treat stale as fresh evidence |
+| Challenge service unavailable | Hold sensitive operations; do not bypass challenge |
+| Session revoked | Deny even if risk score is low |
+| Policy engine unavailable | Use approved per-action fallback policy; prefer fail-closed for privileged actions |
 
-**Fail-open** chỉ có thể phù hợp với hành động ít nhạy cảm khi baseline authentication và authorization vẫn được bảo đảm, phạm vi/time window giới hạn và có audit. Fail-open không có nghĩa bỏ qua chữ ký, token validation, session revocation hoặc authorization.
+**Fail-open** can only be appropriate for low-sensitivity actions when baseline authentication and authorization are still guaranteed, scope/time windows are bounded, and auditing is active. Fail-open never means bypassing signature checks, token validation, session revocation, or authorization.
 
-## 17. Java: mô hình hóa risk assessment và quyết định
+## 17. Java: modeling risk assessment and decisions
 
-Ví dụ sau minh họa tách risk signal khỏi baseline assurance và policy decision:
+The following example illustrates separating risk signals from baseline assurance and policy decisions:
 
 ~~~java
 enum Assurance {
@@ -524,106 +524,106 @@ final class AdaptiveAuthenticationPolicy {
 }
 ~~~
 
-Đây là policy minh họa, không phải risk model production. Hệ thống thực tế cần xác minh session/token trước khi gọi policy, kiểm tra tuổi và nguồn của từng signal, xử lý signal thiếu/stale, định nghĩa action baseline và tránh coi danh sách phương thức là đảm bảo assurance nếu verifier chưa kiểm tra đầy đủ.
+This is an illustrative policy, not a production risk model. Real systems must verify the session/token before invoking policy, check the age and source of each signal, handle missing/stale signals, define action baselines, and avoid treating a method list as guaranteed assurance if the verifier has not performed full checks.
 
-### Enforcement sau challenge
+### Enforcement after challenge
 
-PEP không được thực hiện action chỉ vì challenge endpoint trả về HTTP 200. Nó phải xác minh grant đã ký/lưu server-side, principal/session/action/resource/transaction khớp, chưa hết hạn/chưa tiêu thụ và authorization vẫn cho phép.
+The PEP must not execute the action simply because a challenge endpoint returned HTTP 200. It must verify a server-side signed/stored grant, matching principal/session/action/resource/transaction, non-expiration/non-consumption, and that authorization still permits the request.
 
-## 18. Ma trận kiểm thử adaptive challenge
+## 18. Adaptive challenge testing matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Session/token không hợp lệ | DENY, không phụ thuộc risk score |
-| Credential compromise được xác nhận | DENY hoặc containment theo incident policy |
-| Baseline assurance cao hơn phiên hiện tại | STEP_UP |
-| Risk thấp nhưng action yêu cầu phishing-resistant MFA | Vẫn STEP_UP |
-| Thiết bị quen thuộc nhưng session đã revoked | DENY |
-| IP mới đơn lẻ với hành động ít nhạy cảm | Không tự động khóa tài khoản; áp dụng policy đã định nghĩa |
-| Recovery gần đây và yêu cầu thay authenticator | RESTRICT/STEP_UP theo recovery policy |
-| Giao dịch bất thường giá trị cao | STEP_UP và transaction binding |
-| Challenge cho action A dùng ở action B | Từ chối |
-| Challenge của account A dùng ở account B | Từ chối |
-| Challenge hết hạn hoặc replay | Từ chối |
-| Hai request tiêu thụ cùng grant đồng thời | Chỉ một request thành công |
-| Passkey assertion sai origin/RP ID | Từ chối |
-| TOTP bị yêu cầu thay cho phishing-resistant baseline | Không hạ cấp |
-| Push approval không có number matching khi policy yêu cầu | Từ chối |
-| Risk signal stale hoặc thiếu timestamp | Giảm confidence/bỏ tín hiệu theo policy, không mặc định risk thấp |
-| Risk service timeout với action nhạy cảm | Restrict/step-up/fail-closed theo policy |
-| Risk service timeout với action ít nhạy cảm | Chỉ fallback nếu baseline và authorization vẫn hợp lệ |
-| Risk score thấp nhưng user không có quyền resource | Authorization từ chối |
-| Transaction amount/beneficiary đổi sau step-up | Grant cũ mất hiệu lực |
-| Người dùng báo push không khởi tạo | Có thể từ chối, containment và audit |
-| Nhiều challenge liên tiếp | Rate limit/cooldown, không gây push bombing |
-| User-Agent/IP thay đổi nhưng proof mật mã hợp lệ | Không tự coi proof vô hiệu chỉ vì tín hiệu đó |
-| Policy version thay đổi khi challenge đang pending | Challenge được xử lý theo version/expiry policy rõ ràng |
+| Invalid session/token | `DENY`, independent of risk score |
+| Confirmed credential compromise | `DENY` or containment per incident policy |
+| Baseline assurance higher than current session | `STEP_UP` |
+| Low risk but action requires phishing-resistant MFA | Still `STEP_UP` |
+| Familiar device but session revoked | `DENY` |
+| Single new IP with low-sensitivity action | Do not lock account automatically; apply defined policy |
+| Recent recovery and request to change authenticator | `RESTRICT`/`STEP_UP` per recovery policy |
+| Unusual high-value transaction | `STEP_UP` and transaction binding |
+| Challenge for action A used on action B | Reject |
+| Challenge of account A used on account B | Reject |
+| Expired or replayed challenge | Reject |
+| Two requests consume the same grant concurrently | Only one request succeeds |
+| Passkey assertion with wrong origin/RP ID | Reject |
+| TOTP requested in place of phishing-resistant baseline | Do not downgrade |
+| Push approval without number matching when policy requires it | Reject |
+| Stale risk signal or missing timestamp | Lower confidence/drop signal per policy, do not default to low risk |
+| Risk service timeout on sensitive action | `RESTRICT`/`STEP_UP`/fail-closed per policy |
+| Risk service timeout on low-sensitivity action | Fallback only if baseline and authorization remain valid |
+| Low risk score but user lacks resource permission | Authorization denies |
+| Transaction amount/beneficiary changed after step-up | Old grant becomes invalid |
+| User reports uninitiated push prompt | Ability to deny, contain, and audit |
+| Multiple consecutive challenges | Rate limit/cooldown, no push bombing |
+| `User-Agent`/IP changes while cryptographic proof is valid | Do not treat proof as invalid solely due to those signals |
+| Policy version changes while challenge is pending | Challenge handled per clear version/expiry policy |
 
-Kiểm thử cả decision và side effect: không được thực hiện action trước challenge, không tạo session/credential mới khi thất bại, và audit phải ghi đúng decision/reason code mà không lưu secret.
+Test both the decision and side effects: never execute the action prior to challenge completion, never create new sessions/credentials on failure, and audit logs must record the decision/reason codes without storing secrets.
 
-## 19. Tình huống phân tích
+## 19. Analytical scenarios
 
-### Tình huống A: thiết bị quen thuộc nhưng giao dịch bất thường
+### Scenario A: familiar device with anomalous transaction
 
-An đăng nhập từ laptop đã dùng nhiều tháng. Session hợp lệ, nhưng An thêm người nhận mới và chuyển khoản giá trị cao khác hẳn lịch sử.
+An signs in from a laptop she has used for months. The session is valid, but An adds a new recipient and initiates a high-value transfer completely different from her history.
 
-**Phân tích:** thiết bị quen thuộc chỉ là một signal. Action có tác động lớn và transaction mới có thể yêu cầu step-up phishing-resistant, transaction binding và kiểm tra giới hạn giao dịch.
+**Analysis:** a familiar device is only one signal. A high-impact action and new transaction can require phishing-resistant step-up, transaction binding, and transaction limit checks.
 
-### Tình huống B: IP thay đổi khi người dùng đi công tác
+### Scenario B: IP change during business travel
 
-Người dùng đăng nhập từ mạng khách sạn ở quốc gia khác. Hệ thống chỉ dựa vào geolocation và khóa tài khoản.
+A user signs in from a hotel network in another country. The system relies solely on geolocation and locks the account.
 
-**Phân tích:** vị trí ước lượng có thể sai do VPN, roaming hoặc NAT. Kết hợp nhiều tín hiệu, đánh giá action và cho phép challenge phù hợp; tránh dùng IP như bằng chứng duy nhất.
+**Analysis:** estimated locations can be wrong due to VPN, roaming, or NAT. Combine multiple signals, evaluate the action, and allow an appropriate challenge; avoid using IP as sole evidence.
 
-### Tình huống C: recovery vừa hoàn tất
+### Scenario C: recovery recently completed
 
-Một user vừa khôi phục tài khoản bằng quy trình dự phòng, sau đó muốn thêm passkey và đổi email recovery ngay lập tức.
+A user just recovered their account via a backup process, then immediately attempts to add a passkey and change the recovery email.
 
-**Phân tích:** recovery gần đây làm tăng rủi ro chiếm quyền bền vững. Có thể yêu cầu xác minh bổ sung, delay/hold hoặc review; không để recovery yếu tự mở đường thêm authenticator.
+**Analysis:** recent recovery increases the risk of persistent takeover. Require additional verification, delay/hold, or review; do not let weak recovery open a direct path to adding authenticators.
 
-### Tình huống D: push bombing
+### Scenario D: push bombing
 
-Attacker biết mật khẩu và gửi nhiều push approval. User mệt mỏi rồi chấp nhận một yêu cầu không do mình khởi tạo.
+An attacker knows the password and sends repeated push approvals. The fatigued user approves a request they did not initiate.
 
-**Phân tích:** cần rate limit, number matching, hiển thị context, nút từ chối/báo cáo và phát hiện push fatigue. Push approval không có context rõ không nên là fallback cho thao tác giá trị cao.
+**Analysis:** rate limiting, number matching, context display, deny/report buttons, and push fatigue detection are required. Push approval without clear context should not be a fallback for high-value operations.
 
-### Tình huống E: risk engine gặp sự cố
+### Scenario E: risk engine outage
 
-Risk service timeout khi user thực hiện thao tác đọc hồ sơ và thao tác chuyển tiền.
+The risk service times out while a user performs a profile read and a funds transfer.
 
-**Phân tích:** policy fallback có thể khác theo action. Với thao tác ít nhạy cảm, có thể tiếp tục nếu session, baseline và authorization hợp lệ; với chuyển tiền, giữ thao tác hoặc yêu cầu challenge đã được phê duyệt. Không mặc định mọi request đều risk thấp khi service lỗi.
+**Analysis:** fallback policy can differ by action. For low-sensitivity reads, the request can proceed if session, baseline, and authorization are valid; for funds transfers, hold the action or require an approved challenge. Never default all requests to low risk when the service fails.
 
-## 20. Quy trình thiết kế và vận hành
+## 20. Design and operations process
 
-Trước khi phát hành adaptive challenge, hãy xác định:
+Before releasing adaptive challenges, verify:
 
-1. Action/resource nào có baseline assurance bắt buộc?
-2. Risk signals nào có nguồn, timestamp, confidence và TTL rõ?
-3. Signal nào là bằng chứng mật mã, trạng thái server-side hay chỉ là risk context?
-4. Hard constraints nào luôn DENY bất kể risk score?
-5. Risk band/threshold được hiệu chỉnh bằng dữ liệu và kiểm thử nào?
-6. Quyết định ALLOW/STEP_UP/RESTRICT/DENY có reason code và policy version không?
-7. Challenge được chọn có đáp ứng baseline, phishing resistance và independence không?
-8. Fallback có assurance tương đương hay tạo downgrade path?
-9. Step-up grant có gắn principal/session/client/resource/action/transaction và expiry không?
-10. Challenge có one-time consumption, replay defense và concurrency control không?
-11. Risk service timeout/stale signal được xử lý thế nào cho từng action?
-12. Có rate limit, cooldown, push fatigue protection và recovery abuse controls không?
-13. Privacy, retention, fairness, false positive và appeal được đánh giá ra sao?
-14. Có dashboard theo dõi challenge rate, completion, denial, false positive và account takeover không?
-15. Có diễn tập session theft, recovery abuse, push bombing, risk service outage và transaction mutation không?
+1. Which actions/resources have mandatory baseline assurance?
+2. Which risk signals have clear source, timestamp, confidence, and TTL?
+3. Which signals are cryptographic evidence, server-side state, or merely risk context?
+4. Which hard constraints always `DENY` regardless of risk score?
+5. With what data and tests were risk bands/thresholds calibrated?
+6. Do `ALLOW`/`STEP_UP`/`RESTRICT`/`DENY` decisions include reason codes and policy versions?
+7. Do selected challenges satisfy baseline, phishing resistance, and independence?
+8. Does fallback have equivalent assurance or does it create a downgrade path?
+9. Do step-up grants bind principal/session/client/resource/action/transaction and expiry?
+10. Do challenges enforce one-time consumption, replay defense, and concurrency control?
+11. How are risk service timeouts/stale signals handled for each action?
+12. Are rate limits, cooldowns, push fatigue protections, and recovery abuse controls in place?
+13. How are privacy, retention, fairness, false positives, and appeals evaluated?
+14. Are dashboards monitoring challenge rate, completion, denial, false positives, and account takeover?
+15. Have drills been run for session theft, recovery abuse, push bombing, risk service outage, and transaction mutation?
 
-## 21. Ghi nhớ trọng tâm
+## 21. Key Takeaways
 
-- **Risk signal hỗ trợ quyết định, không chứng minh danh tính.** IP, User-Agent và fingerprint không thay thế proof mật mã.
-- **Baseline assurance là yêu cầu bắt buộc.** Risk thấp không được hạ mức xác thực tối thiểu của action.
-- **Adaptive challenge chọn cách phản ứng phù hợp.** ALLOW, STEP_UP, RESTRICT và DENY phải có semantics rõ ràng.
-- **Chọn challenge theo assurance và khả năng chống phishing.** Không để fallback yếu hơn vô hiệu phương thức chính.
-- **Step-up phải gắn đúng principal, session, client, resource, action và transaction.** Không dùng một cờ MFA chung cho mọi endpoint.
-- **Giao dịch thay đổi thì challenge cũ hết hiệu lực.** Bind canonical digest/version từ dữ liệu server-side.
-- **Risk engine có thể sai hoặc ngừng hoạt động.** Cần hard constraints, policy fallback và fail-open/closed theo mức nhạy cảm.
-- **Rate limit và anti-fatigue bảo vệ cả hệ thống lẫn người dùng.** Challenge không được trở thành công cụ gây phiền hoặc khóa tài khoản.
-- **Privacy và fairness là yêu cầu vận hành.** Giảm dữ liệu, theo dõi false positive và có đường review.
-- **Authentication, risk assessment và authorization là ba lớp riêng.** Qua challenge vẫn phải kiểm tra quyền trên resource.
+- **Risk signals support decisions; they do not prove identity.** IP, `User-Agent`, and fingerprints do not replace cryptographic proof.
+- **Baseline assurance is mandatory.** Low risk must never lower an action's minimum authentication level.
+- **Adaptive challenges choose an appropriate response.** `ALLOW`, `STEP_UP`, `RESTRICT`, and `DENY` must have clear semantics.
+- **Select challenges by assurance and phishing resistance.** Do not let weaker fallbacks undermine the primary method.
+- **Step-up must bind to the exact principal, session, client, resource, action, and transaction.** Do not use a single global MFA flag across all endpoints.
+- **If the transaction changes, the old challenge expires.** Bind a canonical digest/version from server-side data.
+- **Risk engines can fail or make mistakes.** Hard constraints, fallback policies, and sensitivity-based fail-open/closed rules are essential.
+- **Rate limiting and anti-fatigue protect both the system and users.** Challenges must not become a tool for harassment or account lockouts.
+- **Privacy and fairness are operational requirements.** Minimize data, monitor false positives, and provide review workflows.
+- **Authentication, risk assessment, and authorization are three separate layers.** Passing a challenge still requires checking permissions on the resource.
 
-Adaptive challenge hiệu quả khi nó bổ sung đúng bằng chứng còn thiếu cho một hành động cụ thể. Kết hợp baseline assurance, risk signals có nguồn gốc, challenge chống phishing, context binding và authorization riêng sẽ giúp giảm lạm dụng mà vẫn giữ trải nghiệm hợp lý cho người dùng hợp lệ.
+Adaptive challenges are effective when they supply the exact missing evidence for a specific action. Combining baseline assurance, sourced risk signals, phishing-resistant challenges, context binding, and separate authorization reduces abuse while maintaining a reasonable experience for legitimate users.

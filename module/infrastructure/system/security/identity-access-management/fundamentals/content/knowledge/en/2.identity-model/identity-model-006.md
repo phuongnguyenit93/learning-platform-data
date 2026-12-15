@@ -1,122 +1,122 @@
 # Local identity
 
-## 1. Local identity là gì?
+## 1. What is local identity?
 
-**Local identity — danh tính cục bộ** là danh tính được tạo và quản lý trong miền định danh của chính hệ thống đang xét. Với phương thức đăng nhập cục bộ, hệ thống trực tiếp quản lý các phương tiện xác thực được gắn với tài khoản, thay vì chỉ dựa vào kết quả xác thực do một nhà cung cấp danh tính bên ngoài phát hành.
+A **local identity** is an identity created and managed within the identity domain of the system under consideration itself. With local sign-in methods, the system directly manages the authentication factors attached to the account, rather than relying solely on authentication results issued by an external identity provider.
 
-Ví dụ, một cổng thông tin cho phép người dùng đăng ký tài khoản, thiết lập mật khẩu hoặc passkey, khôi phục truy cập và đóng tài khoản ngay tại cổng đó. Hệ thống chịu trách nhiệm quản lý danh tính cục bộ cùng các đường xác thực này.
+For example, a portal allows users to register an account, set a password or passkey, recover access, and close the account right on that portal. The system is responsible for managing the local identity along with these authentication paths.
 
-Từ “local” phải được hiểu theo **ranh giới hệ thống hoặc miền quản trị**. Một tài khoản có thể là cục bộ đối với nhà cung cấp danh tính, trong khi ứng dụng sử dụng nhà cung cấp đó nhìn nhận nó qua cơ chế liên kết danh tính. Do đó, trước khi phân loại, cần nói rõ đang xét hệ thống nào.
+The word "local" must be understood relative to a **system boundary or administrative domain**. An account can be local to an identity provider, while an application using that provider views it through identity federation. Therefore, before classifying, you must clarify which system is under consideration.
 
-Local identity cũng không nhất thiết nằm trên một máy tính duy nhất. Kho tài khoản có thể được triển khai trên nhiều máy chủ hoặc vùng hạ tầng nhưng vẫn thuộc cùng một miền quản lý. Ngược lại, một ứng dụng chạy trên máy của tổ chức vẫn có thể sử dụng danh tính do bên ngoài xác thực.
+Nor does a local identity necessarily reside on a single machine. An account store can be deployed across multiple servers or infrastructure regions while still belonging to the same administrative domain. Conversely, an application running on an organization's machine can still use externally authenticated identities.
 
-Trong ngữ cảnh hệ điều hành, thuật ngữ này thường được dùng cho tài khoản do máy đó quản lý, phân biệt với tài khoản thuộc một miền danh tính dùng chung. Bài học tập trung vào mô hình IAM ở ứng dụng và dịch vụ, nơi các nguyên tắc về định danh, thông tin xác thực, quyền và vòng đời vẫn áp dụng tương tự.
+In an operating system context, the term is often used for accounts managed by that machine, distinguished from accounts belonging to a shared identity domain. This lesson focuses on the IAM model in applications and services, where principles regarding identifiers, credentials, permissions, and lifecycle apply similarly.
 
-Sau bài học, bạn có thể nhận diện local identity, mô hình hóa các thành phần liên quan, phân chia trách nhiệm xác thực và phân quyền, đồng thời đánh giá rủi ro khi vận hành hoặc chuyển đổi tài khoản cục bộ.
+After this lesson, you can identify local identities, model related components, separate authentication and authorization responsibilities, and assess risks when operating or migrating local accounts.
 
-## 2. Phân biệt danh tính, tài khoản và phương thức đăng nhập
+## 2. Distinguishing identity, account, and sign-in method
 
-### 2.1. Danh tính không đồng nhất với tên đăng nhập
+### 2.1. Identity is not identical to username
 
-Danh tính biểu diễn một chủ thể trong phạm vi hệ thống. Tài khoản là bản ghi mà hệ thống dùng để quản lý chủ thể đó. Tên đăng nhập là một thông tin giúp tìm tài khoản trong quá trình đăng nhập.
+An identity represents a subject within the system's scope. An account is the record the system uses to manage that subject. A username is information that helps locate an account during sign-in.
 
-Một tài khoản nên có **định danh nội bộ ổn định** để liên kết dữ liệu và quyền. Tên đăng nhập, email hoặc tên hiển thị có thể thay đổi mà không làm người dùng trở thành một chủ thể mới.
+An account should have a **stable internal identifier** to bind data and permissions. A username, email, or display name can change without turning the user into a new subject.
 
-Ví dụ:
+For example:
 
-| Thành phần | Giá trị minh họa | Vai trò |
+| Component | Illustrative value | Role |
 |---|---|---|
-| Định danh nội bộ | `usr_781a` | Tham chiếu ổn định đến tài khoản |
-| Miền tài khoản | `partner-portal` | Xác định phạm vi quản lý và tính duy nhất |
-| Tên đăng nhập | `linh.nguyen` | Dùng để tìm tài khoản khi đăng nhập |
-| Email liên hệ | `linh@example.test` | Liên lạc, xác minh hoặc khôi phục theo chính sách |
-| Tên hiển thị | `Nguyễn Linh` | Hiển thị trong giao diện |
+| Internal identifier | `usr_781a` | Stable reference to the account |
+| Account domain | `partner-portal` | Defines management scope and uniqueness |
+| Username | `linh.nguyen` | Used to locate the account during sign-in |
+| Contact email | `linh@example.test` | Communication, verification, or recovery per policy |
+| Display name | `Nguyễn Linh` | Displayed in the UI |
 
-Các giá trị trong bảng là ví dụ. Không nên suy ra quyền chỉ từ tên đăng nhập hoặc email có dạng quen thuộc.
+The values in the table are examples. Permissions should not be inferred simply from a familiar-looking username or email.
 
-### 2.2. Credential là phương tiện xác thực
+### 2.2. Credentials are the means of authentication
 
-**Credential — thông tin xác thực** là phương tiện được dùng để chứng minh khả năng sử dụng một danh tính. Với tài khoản cục bộ, hệ thống có thể quản lý bộ kiểm tra mật khẩu, khóa công khai của passkey, phương thức MFA hoặc các phương tiện khác được hỗ trợ.
+A **credential** is the means used to prove the ability to use an identity. For local accounts, the system may manage password verifiers, passkey public keys, MFA factors, or other supported mechanisms.
 
-Một tài khoản có thể có nhiều phương thức xác thực. Xóa một passkey bị mất không nhất thiết phải xóa tài khoản; đổi mật khẩu cũng không nên tạo một định danh người dùng mới.
+One account can have multiple authentication methods. Deleting a lost passkey does not require deleting the account; changing a password should not create a new user identifier either.
 
-Local identity không đồng nghĩa với “chỉ có username và password”. Hệ thống vẫn có thể áp dụng MFA, xác thực bằng khóa công khai, kiểm soát phiên và yêu cầu xác thực bổ sung cho thao tác nhạy cảm.
+Local identity is not synonymous with "username and password only." The system can still enforce MFA, public-key authentication, session controls, and step-up authentication requirements for sensitive operations.
 
-### 2.3. Bản ghi người dùng cục bộ chưa đủ để kết luận xác thực cục bộ
+### 2.3. A local user record is not enough to conclude local authentication
 
-Một ứng dụng dùng SSO thường vẫn lưu bản ghi người dùng để gắn đơn hàng, tùy chọn hoặc quyền nghiệp vụ. Trong trường hợp đó, việc bản ghi nằm trong cơ sở dữ liệu ứng dụng không có nghĩa ứng dụng trực tiếp quản lý phương thức đăng nhập của người dùng.
+An application using SSO typically still stores a user record to attach orders, preferences, or business permissions. In that case, having a record in the application's database does not mean the application directly manages the user's login method.
 
-Ví dụ, ứng dụng nhận kết quả đăng nhập OIDC từ một nhà cung cấp danh tính, rồi ánh xạ chủ thể bên ngoài vào `usr_781a`. Ứng dụng có bản ghi tài khoản cục bộ, nhưng lần đăng nhập đó dựa trên xác thực liên kết.
+For example, the application receives an OIDC sign-in result from an identity provider and maps the external subject to `usr_781a`. The application has a local account record, yet that sign-in relies on federated authentication.
 
-Nếu cùng tài khoản còn cho phép đăng nhập bằng mật khẩu do ứng dụng quản lý, nó có thêm một đường xác thực cục bộ. Cần quản lý từng đường truy cập thay vì chỉ đặt một cờ chung rồi giả định tài khoản hoàn toàn cục bộ hoặc hoàn toàn liên kết.
+If the same account also permits signing in with an application-managed password, it has an additional local authentication path. Each access path must be managed individually rather than setting one blanket flag and assuming the account is purely local or purely federated.
 
-### 2.4. Xác thực thành công chưa đồng nghĩa có quyền
+### 2.4. Successful authentication does not mean having permission
 
-Xác thực trả lời chủ thể đang truy cập là ai trong phạm vi tin cậy của hệ thống. Phân quyền quyết định chủ thể đó được thực hiện hành động nào trên tài nguyên nào.
+Authentication answers who the accessing subject is within the system's trust scope. Authorization decides which actions that subject may perform on which resources.
 
-Một tài khoản cục bộ có mật khẩu hợp lệ vẫn có thể bị tạm ngừng, chưa hoàn tất đăng ký hoặc không có quyền xem tài liệu đang yêu cầu. API cần kiểm tra trạng thái và quyền tương ứng với thiết kế, kể cả khi phiên đăng nhập còn tồn tại.
+A local account with a valid password can still be suspended, have incomplete registration, or lack permission to view the requested document. APIs must check status and permissions per design, even while a login session exists.
 
-## 3. Những thành phần hệ thống phải quản lý
+## 3. Components a system must manage
 
-Một thiết kế local identity thường bao gồm các trách nhiệm sau:
+A local identity design typically covers the following responsibilities:
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 |---|---|
-| Kho tài khoản | Lưu định danh, trạng thái, thông tin hồ sơ và phạm vi quản lý |
-| Bộ xác thực | Kiểm tra bằng chứng theo phương thức đã đăng ký |
-| Quản lý phương thức xác thực | Đăng ký, thay đổi, vô hiệu hóa và khôi phục credential |
-| Quản lý phiên | Tạo phiên, gia hạn, hết hạn, kết thúc và thu hồi theo chính sách |
-| Quản lý quyền | Gắn vai trò, nhóm hoặc thuộc tính được phép dùng để cấp quyền |
-| Kiểm tra truy cập | Áp dụng chính sách trên từng hành động và tài nguyên |
-| Quản lý vòng đời | Tạo, kích hoạt, tạm ngừng, đóng và xử lý tài khoản không còn nhu cầu |
-| Kiểm toán | Ghi nhận đăng nhập, thay đổi credential, thay đổi quyền và hoạt động quan trọng |
+| Account store | Store identifiers, status, profile information, and management scope |
+| Verifier | Validate evidence according to registered methods |
+| Authentication method management | Register, modify, disable, and recover credentials |
+| Session management | Create, renew, expire, terminate, and revoke sessions per policy |
+| Permission management | Attach roles, groups, or attributes permitted for authorization |
+| Access checks | Enforce policy on each action and resource |
+| Lifecycle management | Create, activate, suspend, close, and handle accounts no longer needed |
+| Auditing | Record sign-ins, credential changes, permission changes, and critical activities |
 
-Các trách nhiệm này có thể được thực hiện bằng thư viện hoặc dịch vụ đã được kiểm chứng. Việc hệ thống sở hữu danh tính cục bộ không đòi hỏi nhóm phát triển tự thiết kế thuật toán mật mã hoặc tự viết mọi cơ chế xác thực từ đầu.
+These responsibilities can be fulfilled by proven libraries or services. Owning local identities does not require the development team to design cryptographic algorithms or write every authentication mechanism from scratch.
 
-### Luồng đăng nhập cục bộ ở mức khái niệm
+### Conceptual local sign-in flow
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant App as Ứng dụng
-    participant Auth as Dịch vụ xác thực cục bộ
-    participant Store as Kho tài khoản và credential
-    participant Session as Quản lý phiên
-    participant API as API nghiệp vụ
-    User->>App: Bắt đầu đăng nhập
-    App->>Auth: Thực hiện phương thức xác thực được hỗ trợ
-    Auth->>Store: Tìm tài khoản và kiểm tra bằng chứng
-    Store-->>Auth: Kết quả kiểm tra và trạng thái liên quan
-    Auth->>Auth: Áp dụng chính sách, MFA và giới hạn thử khi cần
-    Auth->>Session: Tạo phiên khi đủ điều kiện
-    Session-->>App: Kết quả thiết lập phiên
-    App-->>User: Hoàn tất đăng nhập
-    App->>API: Yêu cầu có ngữ cảnh phiên
-    API->>API: Kiểm tra quyền trên hành động và tài nguyên
-    API-->>App: Cho phép hoặc từ chối
+    actor User as User
+    participant App as Application
+    participant Auth as Local Auth Service
+    participant Store as Account & Credential Store
+    participant Session as Session Management
+    participant API as Business API
+    User->>App: Start sign-in
+    App->>Auth: Execute supported authentication method
+    Auth->>Store: Look up account and verify evidence
+    Store-->>Auth: Verification result and relevant status
+    Auth->>Auth: Apply policy, MFA, and attempt limits as needed
+    Auth->>Session: Create session when conditions are met
+    Session-->>App: Session establishment result
+    App-->>User: Complete sign-in
+    App->>API: Request with session context
+    API->>API: Check permissions on action and resource
+    API-->>App: Allow or deny
 ```
 
-Sơ đồ không mô tả chi tiết một giao thức cụ thể. Xác thực bằng mật khẩu và xác thực bằng passkey có cách trao đổi bằng chứng khác nhau. Điểm chung là hệ thống quản lý đường xác thực cục bộ và chỉ tạo phiên sau khi các điều kiện cần thiết đã được đáp ứng.
+The diagram does not detail a specific protocol. Password authentication and passkey authentication exchange evidence differently. The common thread is that the system manages the local authentication path and only creates a session after required conditions are satisfied.
 
-## 4. Mô hình dữ liệu cho local identity
+## 4. Data model for local identity
 
-### 4.1. Tách các thực thể có vòng đời khác nhau
+### 4.1. Separate entities with different lifecycles
 
-Nếu gộp danh tính, mật khẩu, quyền và phiên vào một bản ghi khó kiểm soát, việc đổi một thành phần dễ kéo theo sai sót ở thành phần khác. Có thể mô hình hóa chúng thành các nhóm dữ liệu riêng:
+Combining identity, password, permissions, and sessions into one unwieldy record makes changing one component prone to causing errors in another. They can be modeled as separate data groups:
 
-| Thực thể | Dữ liệu quan trọng | Nguyên tắc |
+| Entity | Key data | Principle |
 |---|---|---|
-| Tài khoản | Định danh nội bộ, miền, loại chủ thể, trạng thái | Định danh ổn định, không dùng lại cho chủ thể khác |
-| Tên đăng nhập | Giá trị hiển thị, giá trị dùng để tra cứu, phạm vi duy nhất | Có quy tắc so khớp rõ ràng và được thực thi nhất quán |
-| Phương thức xác thực | Loại phương thức, dữ liệu kiểm tra hoặc tham chiếu, trạng thái | Có thể thay đổi mà không thay danh tính |
-| Vai trò hoặc quan hệ cấp quyền | Tài khoản, vai trò, tài nguyên hoặc phạm vi, thời hạn | Không nhận giá trị cấp quyền trực tiếp từ dữ liệu người dùng tự khai |
-| Phiên | Tài khoản, thời điểm xác thực, thời hạn, trạng thái | Có thể hết hạn và thu hồi theo khả năng của thiết kế |
-| Liên kết danh tính ngoài | Miền hoặc bên phát hành, định danh ngoài, tài khoản đích | Chỉ tạo liên kết sau khi xác minh đúng quan hệ sở hữu |
-| Sự kiện kiểm toán | Chủ thể thực hiện, đối tượng bị tác động, hành động, kết quả, thời điểm | Không chứa credential có thể sử dụng để đăng nhập |
+| Account | Internal identifier, domain, subject type, status | Stable identifier, never reused for another subject |
+| Username | Display value, lookup value, uniqueness scope | Clear matching rules enforced consistently |
+| Authentication method | Method type, verification data or reference, status | Can change without changing identity |
+| Roles or authorization bindings | Account, role, resource or scope, expiration | Never accept authorization values directly from user self-asserted data |
+| Session | Account, authentication timestamp, lifetime, status | Can expire and be revoked per design capability |
+| External identity link | Domain or issuer, external identifier, target account | Create link only after verifying ownership relationship |
+| Audit event | Acting subject, affected object, action, outcome, timestamp | Must not contain credentials usable for sign-in |
 
-Đây là mô hình trách nhiệm, không bắt buộc mỗi dòng phải tương ứng với một bảng cơ sở dữ liệu. Cách lưu trữ phụ thuộc kiến trúc, nhưng quan hệ và ranh giới cần được giữ rõ ràng.
+This is a model of responsibilities, not a requirement that every row map to a separate database table. Storage layout depends on architecture, yet relationships and boundaries must remain clear.
 
-### 4.2. Ví dụ bản ghi tài khoản
+### 4.2. Example account record
 
 ```json
 {
@@ -129,177 +129,177 @@ Nếu gộp danh tính, mật khẩu, quyền và phiên vào một bản ghi kh
 }
 ```
 
-Ví dụ này chỉ thể hiện tài khoản. Dữ liệu kiểm tra mật khẩu, khóa của phương thức xác thực, token khôi phục và phiên cần được quản lý theo mục đích riêng, với quyền truy cập phù hợp. Không nên trả các dữ liệu đó trong API hồ sơ người dùng.
+This example represents only the account. Password verification data, authentication method keys, recovery tokens, and sessions must be managed per their own purposes with appropriate access controls. That data should not be returned in a user profile API.
 
-### 4.3. Tính duy nhất cần có phạm vi
+### 4.3. Uniqueness requires scope
 
-Hai tổ chức khác nhau có thể cùng có tên đăng nhập `admin`. Hệ thống cần xác định chúng thuộc hai miền độc lập hay một không gian tên dùng chung.
+Two different organizations may both have a username `admin`. The system must determine whether they belong to two independent domains or one shared namespace.
 
-Nếu tên đăng nhập chỉ duy nhất trong từng miền, việc tra cứu phải xét cả miền và tên đăng nhập. Miền được dùng để xác thực phải được xác lập hoặc kiểm tra từ ngữ cảnh đáng tin cậy; không để một tham số tùy ý khiến người dùng chuyển sang tài khoản ở miền khác.
+If usernames are unique only within each domain, lookups must include both domain and username. The domain used for authentication must be established or checked from trusted context; do not allow an arbitrary parameter to switch a user into an account in another domain.
 
-Quy tắc về chữ hoa, chữ thường, Unicode và khoảng trắng cần được xác định rõ cho tên đăng nhập, rồi áp dụng nhất quán khi đăng ký, đổi tên và đăng nhập. Ràng buộc duy nhất ở tầng dữ liệu giúp ngăn tạo trùng trong các yêu cầu đồng thời.
+Rules on uppercase, lowercase, Unicode, and whitespace must be clearly defined for usernames, then applied consistently across registration, renaming, and sign-in. Unique constraints at the data layer prevent duplicates during concurrent requests.
 
-Không áp dụng máy móc quy tắc của tên đăng nhập lên email. Cách xử lý địa chỉ email cần được thiết kế riêng; không tự ý bỏ dấu chấm, phần sau dấu cộng hoặc sửa địa chỉ theo giả định về một nhà cung cấp thư cụ thể.
+Do not mechanically apply username rules to emails. Email address handling must be designed separately; do not arbitrarily strip dots, plus-addressing suffixes, or alter addresses based on assumptions about a specific mail provider.
 
-### 4.4. Không gắn dữ liệu nghiệp vụ vào tên có thể đổi
+### 4.4. Do not tie business data to mutable names
 
-Đơn hàng, tài liệu và lịch sử hoạt động nên tham chiếu định danh nội bộ của tài khoản. Khi đổi tên đăng nhập hoặc email, quan hệ với dữ liệu vẫn giữ nguyên.
+Orders, documents, and activity history should reference the account's internal identifier. When a username or email changes, relationships with data remain intact.
 
-Nếu một tên đăng nhập được cấp lại sau khi tài khoản cũ đóng, tài khoản mới phải có định danh mới. Không được tự động nhận quyền và dữ liệu của tài khoản cũ chỉ vì trùng tên hoặc email. Việc bảo lưu dữ liệu lịch sử và xóa dữ liệu cá nhân cần được xử lý bằng chính sách riêng, không giải quyết bằng cách tái sử dụng danh tính.
+If a username is reassigned after an old account closes, the new account must receive a new identifier. It must not automatically inherit permissions and data from the old account merely because the name or email matches. Retaining historical data and deleting personal data must be handled by dedicated policies, not solved by reusing identities.
 
-## 5. Vòng đời tài khoản cục bộ
+## 5. Local account lifecycle
 
-### 5.1. Tạo tài khoản
+### 5.1. Account creation
 
-Tài khoản có thể được tạo qua tự đăng ký, lời mời hoặc thao tác quản trị. Mỗi cách cần xác định ai được phép tạo, điều kiện kích hoạt và quyền ban đầu.
+Accounts can be created through self-registration, invitation, or administrative action. Each path must define who is permitted to create accounts, activation conditions, and initial permissions.
 
-Người dùng tự khai “tôi là quản trị viên” hoặc gửi trường `role=admin` không phải là căn cứ cấp quyền. Các thuộc tính ảnh hưởng đến quyền phải được xác lập qua nguồn hoặc quy trình được tin cậy.
+A user self-declaring "I am an administrator" or sending `role=admin` is not grounds for granting permissions. Attributes affecting permissions must be established through a trusted source or process.
 
-Nếu đăng ký bằng email, việc xác minh email chứng minh khả năng kiểm soát hộp thư tại thời điểm xác minh trong phạm vi cơ chế đó. Nó không tự động chứng minh quan hệ lao động, chức vụ hay quyền sở hữu tài khoản cũ có cùng email.
+If registering with email, email verification proves ability to control the mailbox at the time of verification within the scope of that mechanism. It does not automatically prove an employment relationship, title, or ownership of an old account with the same email.
 
-### 5.2. Trạng thái vòng đời
+### 5.2. Lifecycle states
 
-Một hệ thống có thể chọn mô hình trạng thái như sau:
+A system might choose a state model such as:
 
-| Trạng thái minh họa | Ý nghĩa | Hành vi truy cập cần xác định |
+| Illustrative status | Meaning | Access behavior to define |
 |---|---|---|
-| `pending` | Tài khoản chưa đủ điều kiện kích hoạt | Chỉ cho phép các bước hoàn tất đăng ký nếu chính sách có hỗ trợ |
-| `active` | Tài khoản đủ điều kiện sử dụng | Vẫn phải xác thực và kiểm tra quyền trên từng yêu cầu |
-| `suspended` | Tạm ngừng vì sự cố hoặc quyết định quản lý | Chặn truy cập theo chính sách; chỉ khôi phục qua quy trình phù hợp |
-| `closed` | Tài khoản đã kết thúc vòng đời sử dụng | Không cho phép đăng nhập; xử lý dữ liệu và dấu vết theo chính sách |
+| `pending` | Account does not yet meet activation conditions | Allow only steps to complete registration if policy supports it |
+| `active` | Account is eligible for use | Still must authenticate and check permissions on every request |
+| `suspended` | Temporarily halted due to incident or administrative decision | Block access per policy; restore only via appropriate process |
+| `closed` | Account has reached end of usage lifecycle | Disallow sign-in; handle data and trails per policy |
 
-Tên trạng thái do hệ thống tự quy định. Điều quan trọng là xác định hành vi và quyền chuyển trạng thái, bao gồm tác động lên credential, phiên và token đã phát hành.
+State names are defined by the system itself. What matters is defining behavior and state-transition permissions, including effects on credentials, sessions, and issued tokens.
 
-Giới hạn thử đăng nhập hoặc khóa tạm thời vì nhiều lần thất bại là một cơ chế chống lạm dụng, không nhất thiết cùng một trạng thái với quyết định đình chỉ tài khoản. Tách hai khái niệm giúp tránh việc người dùng vô tình được khôi phục sau một quyết định quản trị chỉ vì hết thời gian khóa tạm.
+Login attempt limits or temporary lockouts after repeated failures are an anti-abuse mechanism, not necessarily the same state as an account suspension decision. Separating the two concepts avoids inadvertently restoring a user after an administrative suspension simply because a temporary lockout timer expired.
 
-### 5.3. Thay đổi vai trò và thông tin liên hệ
+### 5.3. Changing roles and contact details
 
-Thay đổi thông tin hồ sơ không nên tự động tăng quyền, trừ khi đó là thuộc tính được thiết kế để cấp quyền và có nguồn quản lý đáng tin cậy.
+Changing profile details should not automatically elevate privileges, unless it is an attribute designed for authorization with a trusted management source.
 
-Đổi email dùng cho khôi phục là thay đổi nhạy cảm. Hệ thống cần kiểm tra quyền thực hiện, xác minh thông tin mới theo chính sách và ghi nhận sự kiện. Nếu kẻ tấn công chiếm được phiên rồi đổi ngay email khôi phục mà không có kiểm soát bổ sung, họ có thể duy trì khả năng chiếm tài khoản.
+Changing the recovery email is a sensitive change. The system must verify permission to perform it, verify the new information per policy, and log the event. If an attacker hijacks a session and immediately changes the recovery email without additional controls, they can maintain control over the account.
 
-Khi đổi nhiệm vụ, cần rà soát cả quyền mới và quyền cũ. Chỉ thêm vai trò mà không gỡ vai trò hết nhu cầu sẽ tạo quyền tích lũy.
+When duties change, both new permissions and old permissions must be reviewed. Only adding roles without removing unneeded roles creates privilege accumulation.
 
-### 5.4. Tạm ngừng hoặc đóng tài khoản
+### 5.4. Suspending or closing an account
 
-Một thao tác đổi `status` trong kho tài khoản chưa chắc đã kết thúc mọi đường truy cập. Cần xét:
+Simply updating `status` in the account store does not necessarily terminate all access paths. You must examine:
 
-- Đăng nhập mới có bị chặn không?
-- Phiên hiện tại có được kiểm tra lại trạng thái không?
-- Token đã phát hành còn được chấp nhận bao lâu?
-- API key hoặc credential phụ có bị thu hồi không?
-- Tài khoản có liên kết với phương thức đăng nhập khác không?
-- Tài nguyên và công việc đang do tài khoản sở hữu sẽ được chuyển giao thế nào?
+- Are new sign-ins blocked?
+- Do existing sessions re-check status?
+- How long are issued tokens still accepted?
+- Are API keys or secondary credentials revoked?
+- Is the account linked to other sign-in methods?
+- How will resources and work owned by the account be transferred?
 
-Nếu API xác minh token tự chứa mà không kiểm tra trạng thái trực tuyến, token đã phát hành có thể còn được chấp nhận đến khi hết hạn hoặc đến khi một cơ chế thu hồi bổ sung có hiệu lực. Vì vậy, cần xác định độ trễ thu hồi thực tế thay vì mặc định rằng cập nhật tài khoản sẽ lập tức vô hiệu hóa mọi token.
+If an API verifies self-contained tokens without online status checks, issued tokens may continue being accepted until expiration or until an additional revocation mechanism takes effect. Therefore, actual revocation latency must be determined rather than assuming updating the account instantly invalidates all tokens.
 
-## 6. Bảo vệ các đường xác thực cục bộ
+## 6. Protecting local authentication paths
 
-### 6.1. Mật khẩu
+### 6.1. Passwords
 
-Nếu hỗ trợ mật khẩu, hệ thống phải bảo vệ dữ liệu dùng để kiểm tra mật khẩu và toàn bộ luồng xử lý liên quan.
+If passwords are supported, the system must protect password verification data and the entire related processing flow.
 
-Các nguyên tắc quan trọng gồm:
+Key principles include:
 
-- Dùng hàm băm mật khẩu chuyên dụng với salt riêng và tham số chi phí phù hợp; sử dụng thư viện đáng tin cậy thay vì tự thiết kế thuật toán.
-- Không lưu mật khẩu dạng rõ hoặc dạng có thể giải mã chỉ để so sánh khi đăng nhập.
-- Truyền thông tin xác thực qua kênh được bảo vệ.
-- Không ghi mật khẩu vào log, công cụ theo dõi lỗi hoặc dữ liệu phân tích.
-- Có khả năng nâng cấp cấu hình lưu trữ credential khi yêu cầu bảo vệ thay đổi.
-- Hạn chế quyền truy cập vào dữ liệu kiểm tra mật khẩu và các bản sao lưu liên quan.
+- Use a dedicated password hashing function with unique salts and appropriate cost parameters; use trusted libraries rather than designing algorithms yourself.
+- Never store plaintext passwords or decryptable forms merely to compare at sign-in.
+- Transmit credentials over protected channels.
+- Never write passwords into logs, error trackers, or analytics data.
+- Support upgrading credential storage configurations as protection requirements evolve.
+- Restrict access to password verification data and related backups.
 
-Một hàm băm nhanh dùng cho mục đích tổng quát không tự trở thành cơ chế lưu mật khẩu an toàn chỉ vì đầu ra trông ngẫu nhiên. Mật khẩu do con người chọn thường có thể đoán được; chi phí kiểm tra mỗi lần đoán là một phần quan trọng của thiết kế bảo vệ.
+A fast general-purpose hash function does not become a safe password storage mechanism merely because its output looks random. Human-chosen passwords are often guessable; the cost of testing each guess is a vital part of the protective design.
 
-### 6.2. Passkey và MFA
+### 6.2. Passkeys and MFA
 
-Tài khoản cục bộ có thể sử dụng passkey hoặc phương thức dựa trên khóa công khai. Hệ thống lưu thông tin khóa công khai cần thiết để xác minh; khóa riêng được quản lý bởi phương tiện xác thực của người dùng theo cơ chế tương ứng.
+Local accounts can use passkeys or public-key-based methods. The system stores the public key information needed for verification; the private key is managed by the user's authenticator according to the corresponding mechanism.
 
-MFA có thể được áp dụng theo chính sách cho tài khoản hoặc thao tác nhạy cảm. Tuy nhiên, cần quản lý cả bước đăng ký phương thức, thay thế phương thức và khôi phục khi mất thiết bị. Một quy trình khôi phục yếu có thể làm giảm mức bảo vệ của phương thức đăng nhập mạnh.
+MFA can be enforced by policy per account or for sensitive operations. However, factor enrollment, factor replacement, and recovery when a device is lost must all be managed. A weak recovery workflow can undermine the protection of a strong sign-in method.
 
-Không nên suy ra mức bảo đảm chỉ từ nhãn tên phương thức. Kết quả còn phụ thuộc cấu hình, cách kiểm tra bằng chứng và các đường thay thế mà tài khoản được phép dùng.
+Assurance level should not be inferred solely from a method label. The actual outcome also depends on configuration, how evidence is verified, and which fallback paths the account is allowed to use.
 
-### 6.3. Chống đoán và lạm dụng đăng nhập
+### 6.3. Defending against guessing and login abuse
 
-Hệ thống cần kiểm soát các lần thử đăng nhập và theo dõi hành vi bất thường. Giới hạn có thể kết hợp tín hiệu tài khoản, nguồn truy cập và ngữ cảnh, thay vì chỉ dựa vào một địa chỉ IP.
+The system must control login attempts and monitor anomalous behavior. Rate limits can combine account, origin, and context signals, rather than relying solely on a single IP address.
 
-Khóa tài khoản vô thời hạn sau một số lần thất bại đơn giản có thể bị lợi dụng để làm người khác mất quyền sử dụng. Cần cân bằng chống đoán mật khẩu với khả năng phục hồi và hỗ trợ người dùng.
+Indefinitely locking an account after a simple count of failures can be abused to deny legitimate users access. Password-guessing defenses must be balanced with recovery and user support capabilities.
 
-Thông báo đăng nhập hoặc khôi phục nên hạn chế việc tiết lộ tài khoản có tồn tại hay không. Thiết kế này cần được áp dụng trên toàn bộ luồng liên quan; chỉ sửa một câu thông báo nhưng để các phản hồi khác lộ trạng thái vẫn không giải quyết đầy đủ vấn đề.
+Login or recovery messages should limit disclosing whether an account exists. This design must apply consistently across all related flows; fixing one message while letting other responses leak status does not fully solve the issue.
 
-### 6.4. Khôi phục tài khoản
+### 6.4. Account recovery
 
-Khôi phục là một đường lấy lại khả năng sử dụng danh tính, nên phải được xem là một phần của hệ thống xác thực.
+Recovery is a path to regain ability to use an identity, so it must be treated as part of the authentication system.
 
-Với cơ chế liên kết khôi phục, bằng chứng cần có tính khó đoán, thời hạn, mục đích rõ ràng và giới hạn sử dụng. Việc tiêu thụ bằng chứng phải ngăn được sử dụng lại, kể cả khi có yêu cầu đồng thời. Không đưa token khôi phục nguyên vẹn vào log hoặc phát tán qua các kênh không phục vụ khôi phục.
+For recovery-link mechanisms, evidence must be unpredictable, time-limited, clearly scoped by purpose, and limited in usage. Consuming evidence must prevent reuse, including under concurrent requests. Never put intact recovery tokens in logs or distribute them through non-recovery channels.
 
-Đặt lại mật khẩu, đặt lại MFA và đổi thông tin khôi phục là các thao tác khác nhau. Không nên coi việc hoàn tất một thao tác là căn cứ tự động vô hiệu hóa tất cả kiểm soát còn lại.
+Password reset, MFA reset, and changing recovery details are distinct operations. Completing one operation should not be treated as grounds to automatically disable all remaining controls.
 
-Sau thay đổi credential hoặc khôi phục tài khoản, cần xử lý các phiên và phương thức liên quan theo rủi ro. Nếu nghi tài khoản bị chiếm, chỉ thay mật khẩu nhưng để phiên của kẻ tấn công tiếp tục hoạt động có thể chưa đủ.
+After credential changes or account recovery, related sessions and factors must be handled according to risk. If account compromise is suspected, merely changing the password while letting an attacker's session continue operating may not be enough.
 
-### 6.5. Quản trị và hỗ trợ người dùng
+### 6.5. Administration and user support
 
-Nhân viên hỗ trợ có thể cần tạm ngừng tài khoản hoặc hỗ trợ khôi phục, nhưng không nên được xem mật khẩu hiện tại. Các quyền hỗ trợ nhạy cảm cần được phân tách, giới hạn và ghi log.
+Support staff may need to suspend accounts or assist with recovery, yet must not view current passwords. Sensitive support permissions must be separated, restricted, and logged.
 
-Ví dụ, quyền xem hồ sơ không mặc nhiên bao gồm quyền đặt lại MFA; quyền đặt lại credential cũng không mặc nhiên bao gồm quyền cấp vai trò quản trị. Một tài khoản hỗ trợ bị xâm phạm có thể trở thành đường chiếm nhiều tài khoản nếu những quyền này bị gộp quá rộng.
+For example, permission to view profiles does not inherently include permission to reset MFA; permission to reset credentials does not inherently include permission to grant administrative roles. A compromised support account can become a path to compromise many accounts if these permissions are bundled too broadly.
 
-## 7. Phiên và phân quyền của local identity
+## 7. Sessions and authorization for local identity
 
-### 7.1. Phiên có vòng đời riêng
+### 7.1. Sessions have their own lifecycle
 
-Sau xác thực, ứng dụng thường thiết lập phiên hoặc sử dụng token để liên kết các yêu cầu tiếp theo với tài khoản. Phiên không phải bản thân danh tính và không nhất thiết còn hợp lệ đến khi tài khoản bị xóa.
+After authentication, the application usually establishes a session or uses tokens to associate subsequent requests with the account. A session is not the identity itself and does not necessarily remain valid until the account is deleted.
 
-Cần xác định thời gian không hoạt động, thời hạn tổng, điều kiện xác thực lại và hành vi khi người dùng đăng xuất. Với phiên dùng cookie, cần cấu hình bảo vệ cookie và cơ chế chống giả mạo yêu cầu phù hợp với kiến trúc. Việc thay thế hoặc xoay định danh phiên ở các thời điểm nhạy cảm cũng giúp hạn chế rủi ro sử dụng phiên sai ngữ cảnh.
+Inactivity timeout, absolute lifetime, re-authentication conditions, and sign-out behavior must be defined. For cookie-based sessions, cookie protections and request-forgery defenses appropriate to the architecture must be configured. Replacing or rotating session identifiers at sensitive moments also helps reduce risks of out-of-context session use.
 
-Đăng xuất một phiên, đăng xuất mọi thiết bị và đóng tài khoản là ba hành động khác nhau. Giao diện và hệ thống xử lý cần phản ánh đúng phạm vi của mỗi hành động.
+Signing out of one session, signing out of all devices, and closing an account are three distinct actions. Both the UI and backend processing must reflect the exact scope of each action.
 
-### 7.2. Quyền phải được kiểm tra ở phía thực thi
+### 7.2. Permissions must be checked on the enforcement side
 
-Ẩn nút quản trị trên giao diện không thay thế việc kiểm tra quyền tại API. Người gọi vẫn có thể gửi yêu cầu trực tiếp đến endpoint nếu nó không được bảo vệ.
+Hiding an admin button in the UI does not replace permission checks at the API. Callers can still send requests directly to an endpoint if it is unprotected.
 
-Ví dụ, quyền xem tài liệu có thể yêu cầu đồng thời:
+For example, document-viewing permission may simultaneously require:
 
 ```text
-Tài khoản được phép hoạt động
-VÀ ngữ cảnh xác thực hoặc phiên đáp ứng chính sách
-VÀ có quyền đọc loại tài nguyên này
-VÀ có quan hệ hợp lệ với tài liệu hoặc tenant đang yêu cầu
+Account is permitted to operate
+AND authentication or session context satisfies policy
+AND holds read permission for this resource type
+AND has a valid relationship with the requested document or tenant
 ```
 
-Đây là biểu diễn logic minh họa, không phải mã triển khai. Một vai trò chung như `member` chưa đủ để kết luận người dùng được xem mọi tài liệu. API cần kiểm tra tài nguyên cụ thể và xử lý trường hợp từ chối.
+This is an illustrative logical expression, not implementation code. A generic role like `member` is not enough to conclude the user can view every document. The API must check the specific resource and handle denial cases.
 
-### 7.3. Thuộc tính hồ sơ không mặc nhiên là thuộc tính cấp quyền
+### 7.3. Profile attributes are not implicitly authorization attributes
 
-RBAC tổ chức quyền theo vai trò; ABAC có thể xét thuộc tính và ngữ cảnh. Với local identity, hệ thống cần phân biệt thuộc tính người dùng được tự sửa với thuộc tính dùng để ra quyết định quyền.
+RBAC organizes permissions by role; ABAC can examine attributes and context. For local identity, the system must distinguish attributes users can self-edit from attributes used for authorization decisions.
 
-Nếu người dùng có thể tự sửa `department` thành `finance` và chính sách tự cấp quyền tài chính dựa trên trường đó, quyền đã bị đặt dưới sự kiểm soát của người cần được giới hạn. Thuộc tính cấp quyền cần có nguồn quản lý và quy trình thay đổi đáng tin cậy.
+If a user can self-edit `department` to `finance` and policy grants financial permissions based on that field, permissions have been placed under the control of the very person meant to be restricted. Authorization attributes need trusted management sources and change processes.
 
-## 8. Ví dụ tổng hợp: cổng tài liệu dành cho đối tác
+## 8. Comprehensive example: partner document portal
 
-Giả sử một công ty cung cấp cổng tài liệu cho các đối tác chưa có quan hệ SSO chung. Cổng tạo local identity qua lời mời và có các vai trò `viewer`, `editor` và `partner-admin`.
+Suppose a company provides a document portal for partners without a shared SSO relationship. The portal creates local identities via invitation and has roles `viewer`, `editor`, and `partner-admin`.
 
-### 8.1. Tạo và kích hoạt tài khoản
+### 8.1. Account creation and activation
 
-Quản trị viên được phép mời một người vào tổ chức đối tác A. Lời mời gắn với phạm vi và thời hạn đã xác định. Người nhận hoàn tất các bước xác minh và thiết lập phương thức xác thực được hỗ trợ.
+An authorized administrator invites a person into partner organization A. The invitation is bound to a defined scope and expiration. The recipient completes verification steps and sets up a supported authentication method.
 
-Hệ thống tạo định danh nội bộ, gắn quan hệ thành viên với đối tác A và cấp quyền ban đầu theo quy trình. Không lấy vai trò do người nhận tự gửi lên làm quyết định cuối cùng.
+The system creates an internal identifier, attaches membership to partner A, and grants initial permissions per workflow. It does not take a role self-submitted by the recipient as the final decision.
 
-Nếu tài khoản đã tồn tại, hệ thống cần xác minh rằng người nhận đang kiểm soát đúng tài khoản trước khi liên kết thêm quan hệ. Trùng email trong yêu cầu không đủ để bỏ qua quy trình đó.
+If the account already exists, the system must verify that the recipient controls that exact account before attaching additional relationships. A matching email in the request is not enough to bypass that process.
 
-### 8.2. Truy cập tài liệu
+### 8.2. Accessing documents
 
-Người dùng đăng nhập thành công và yêu cầu đọc tài liệu của đối tác B. API phải kiểm tra quan hệ với tài liệu, không chỉ kiểm tra rằng tài khoản có vai trò `viewer`.
+A user signs in successfully and requests to read a document belonging to partner B. The API must check the relationship to the document, not merely check that the account holds the `viewer` role.
 
-Nếu người dùng thuộc đối tác A và không có quan hệ cho phép với B, yêu cầu bị từ chối. Đây là phân quyền theo phạm vi tài nguyên; bản thân việc sử dụng local identity không tự bảo đảm cách ly giữa các đối tác.
+If the user belongs to partner A and has no permitted relationship with B, the request is denied. This is resource-scoped authorization; using local identity by itself does not guarantee isolation between partners.
 
-### 8.3. Chuyển vai trò hoặc rời đối tác
+### 8.3. Changing roles or leaving a partner
 
-Khi một người chuyển từ biên tập sang chỉ đọc, quyền chỉnh sửa phải được gỡ, bao gồm cách xử lý quyền đã được lưu trong phiên hoặc token. Khi người đó rời đối tác A, quan hệ thành viên bị thu hồi theo quy trình.
+When a person switches from editor to viewer, edit permissions must be removed, including handling permissions stored in sessions or tokens. When that person leaves partner A, membership is revoked according to workflow.
 
-Nếu một tài khoản có thể thuộc nhiều tổ chức, việc gỡ quan hệ với A không nhất thiết phải đóng toàn bộ tài khoản. Mô hình cần tách vòng đời tài khoản khỏi vòng đời từng quan hệ thành viên. Ngược lại, việc đóng tài khoản toàn cục phải được kiểm tra trên mọi phạm vi liên quan.
+If an account can belong to multiple organizations, removing the relationship with A does not necessarily close the entire account. The model must separate account lifecycle from individual membership lifecycles. Conversely, closing an account globally must be checked across all relevant scopes.
 
-### 8.4. Dấu vết kiểm toán
+### 8.4. Audit trail
 
-Một sự kiện thay đổi quyền nên trả lời được ai thực hiện, tài khoản nào bị tác động, phạm vi nào thay đổi và kết quả là gì.
+A permission-change event should answer who performed it, which account was affected, which scope changed, and what the outcome was.
 
 ```json
 {
@@ -314,103 +314,103 @@ Một sự kiện thay đổi quyền nên trả lời được ai thực hiện
 }
 ```
 
-Tên trường do hệ thống tự quy định. Dữ liệu actor và phạm vi phải xuất phát từ ngữ cảnh đã được kiểm tra, không chỉ sao chép một giá trị do client khai báo. Log không nên chứa mật khẩu, token phiên hay mã khôi phục có thể sử dụng.
+Field names are defined by the system itself. Actor and scope data must come from verified context, not merely copying a client-declared value. Logs should not contain passwords, session tokens, or usable recovery codes.
 
-## 9. Khi nào mô hình cục bộ phù hợp và điều gì phải đánh đổi?
+## 9. When is the local model appropriate and what are the trade-offs?
 
-Local identity có thể phù hợp khi sản phẩm tự quản lý quan hệ với người dùng, chưa có miền danh tính bên ngoài phù hợp, hoặc cần hỗ trợ một nhóm người dùng độc lập với hệ thống nhân sự nội bộ.
+Local identity can be appropriate when a product directly manages its relationship with users, lacks a suitable external identity domain, or needs to support a user group independent of internal HR systems.
 
-Đổi lại, đơn vị vận hành phải chịu trách nhiệm đầy đủ về bảo vệ credential, MFA, khôi phục, chống lạm dụng, vòng đời tài khoản, phiên và hỗ trợ sự cố. Đây là trách nhiệm vận hành liên tục sau khi chức năng đăng nhập được hoàn thành.
+In return, the operating team assumes full responsibility for credential protection, MFA, recovery, anti-abuse, account lifecycle, sessions, and incident support. This is an ongoing operational responsibility after the login feature is built.
 
-| Khía cạnh | Xác thực cục bộ tại ứng dụng | Xác thực liên kết với nhà cung cấp danh tính |
+| Aspect | Local authentication at the application | Federated authentication with an identity provider |
 |---|---|---|
-| Bên quản lý phương thức đăng nhập | Hệ thống cục bộ đang xét | Nhà cung cấp danh tính theo quan hệ tin cậy |
-| Nguồn tạo và thay đổi tài khoản | Quy trình cục bộ hoặc tích hợp cấp phát đã thiết kế | Có thể có nguồn bên ngoài, cùng ánh xạ tại ứng dụng |
-| Trải nghiệm qua nhiều ứng dụng | Có thể phải có tài khoản và phiên riêng | Có thể hỗ trợ SSO theo cấu hình |
-| Thu hồi truy cập | Phải xử lý tài khoản, credential và phiên trong phạm vi cục bộ | Vẫn phải xử lý cả danh tính ngoài, ánh xạ và phiên ứng dụng theo thiết kế |
-| Quyền nghiệp vụ | Ứng dụng chịu trách nhiệm thực thi | Ứng dụng vẫn chịu trách nhiệm thực thi |
-| Phụ thuộc vận hành | Kho tài khoản, bộ xác thực, khôi phục và các thành phần cục bộ | Thêm quan hệ tin cậy và tính sẵn sàng của nhà cung cấp danh tính |
+| Party managing sign-in methods | The local system under consideration | Identity provider under a trust relationship |
+| Source of account creation and changes | Local workflow or designed provisioning integration | Can have external source, with mapping at the application |
+| Cross-application experience | May require separate accounts and sessions | Can support SSO per configuration |
+| Access revocation | Must handle accounts, credentials, and sessions within local scope | Must still handle external identity, mapping, and application sessions per design |
+| Business permissions | Application is responsible for enforcement | Application remains responsible for enforcement |
+| Operational dependencies | Account store, verifier, recovery, and local components | Adds trust relationship and identity provider availability |
 
-Độc lập với một nhà cung cấp SSO không có nghĩa hệ thống không còn phụ thuộc. Cơ sở dữ liệu, dịch vụ gửi thư, phương thức MFA và hạ tầng phiên vẫn có thể ảnh hưởng khả năng đăng nhập hoặc khôi phục.
+Independence from an SSO provider does not mean the system has zero dependencies. Databases, mail services, MFA factors, and session infrastructure can still impact sign-in or recovery availability.
 
-Khi nhiều ứng dụng cùng phục vụ một tập người dùng, việc mỗi nơi duy trì tài khoản riêng dễ tạo chính sách không đồng nhất và khó thu hồi đầy đủ. Đó là thời điểm cần xem xét năng lực IAM dùng chung hoặc liên kết danh tính theo nhu cầu thực tế.
+When multiple applications serve the same user base, maintaining separate accounts everywhere easily creates inconsistent policies and makes complete revocation difficult. That is when shared IAM capabilities or identity federation should be considered based on real needs.
 
-## 10. Chuyển từ tài khoản cục bộ sang đăng nhập liên kết
+## 10. Migrating from local accounts to federated sign-in
 
-Việc chuyển đổi cần giữ đúng quan hệ giữa người dùng, dữ liệu và quyền. Không nên coi đây chỉ là thay biểu mẫu đăng nhập bằng một nút SSO.
+Migration must preserve the correct relationships between users, data, and permissions. It should not be treated merely as replacing a login form with an SSO button.
 
-Một trình tự khái niệm gồm:
+A conceptual sequence includes:
 
-1. Kiểm kê tài khoản, credential, phiên, quyền và các đường đăng nhập cục bộ.
-2. Xác định miền hoặc nhà cung cấp danh tính sẽ được chấp nhận.
-3. Thiết kế ánh xạ từ danh tính bên ngoài sang tài khoản nội bộ ổn định.
-4. Xác minh quan hệ sở hữu trước khi liên kết hoặc hợp nhất tài khoản.
-5. Kiểm tra quyền, tài nguyên và phiên sau liên kết.
-6. Quyết định đường đăng nhập cục bộ nào được đóng, đường nào còn là ngoại lệ.
-7. Theo dõi tài khoản chưa chuyển đổi và kiểm chứng việc thu hồi ở cả hai phía.
+1. Inventory accounts, credentials, sessions, permissions, and local sign-in paths.
+2. Determine which domains or identity providers will be accepted.
+3. Design mappings from external identities to stable internal accounts.
+4. Verify ownership relationships before linking or merging accounts.
+5. Verify permissions, resources, and sessions after linking.
+6. Decide which local sign-in paths are closed and which remain as exceptions.
+7. Monitor unmigrated accounts and verify revocation on both sides.
 
-Với OIDC, bên phát hành và định danh chủ thể là những dữ liệu quan trọng trong ánh xạ. Không mặc định email là khóa duy nhất hoặc `sub` giống nhau giữa mọi client. Ánh xạ cần tuân theo ý nghĩa mà nhà cung cấp danh tính bảo đảm trong cấu hình đang sử dụng.
+With OIDC, issuer and subject identifier are critical data in mapping. Do not assume email is a unique key or that `sub` is identical across all clients. Mapping must adhere to the semantics guaranteed by the identity provider in the active configuration.
 
-Nếu còn cho phép đăng nhập cục bộ bên cạnh SSO, phải xác định chính sách áp dụng cho cả hai đường. Một tài khoản bị vô hiệu hóa ở bên cung cấp danh tính nhưng vẫn đăng nhập được bằng mật khẩu cục bộ có thể tạo đường đi vòng ngoài dự kiến.
+If local sign-in remains enabled alongside SSO, policies covering both paths must be defined. An account disabled at the identity provider that can still sign in with a local password can create an unintended bypass path.
 
-## 11. Local identity cho workload và truy cập khẩn cấp
+## 11. Local identity for workloads and emergency access
 
-### 11.1. Tài khoản kỹ thuật cục bộ
+### 11.1. Local service accounts
 
-Một hệ thống cũng có thể tạo service account cục bộ cho ứng dụng hoặc tác vụ tự động. Danh tính này cần được phân biệt với human identity và có nhóm sở hữu rõ ràng.
+A system can also create local service accounts for applications or automated jobs. These identities must be distinguished from human identities and have a clear owning team.
 
-Không nên để job dùng tài khoản cá nhân chỉ vì tài khoản đó đã có đủ quyền. Workload cần credential và quyền phục vụ nhiệm vụ riêng, cùng quy trình thay đổi, xoay vòng và thu hồi phù hợp. Việc một người dùng MFA để tạo credential cho job không có nghĩa mỗi lần job sử dụng credential đều đã thực hiện MFA.
+Do not let jobs use personal accounts merely because those accounts already have enough permissions. Workloads need credentials and permissions tailored to their own duties, along with appropriate change, rotation, and revocation workflows. A human using MFA to create a job's credential does not mean every time the job uses that credential, MFA was performed.
 
-Trong môi trường hỗ trợ, có thể dùng cơ chế cấp credential tạm thời hoặc liên kết danh tính workload để giảm nhu cầu giữ bí mật lâu dài. Dù credential được cấp theo cách nào, API đích vẫn phải kiểm tra phạm vi quyền.
+In supported environments, short-lived credential issuance or workload identity federation can be used to reduce the need to store long-lived secrets. Regardless of how credentials are issued, target APIs must still check permission scope.
 
-### 11.2. Tài khoản khẩn cấp
+### 11.2. Emergency accounts
 
-Một số hệ thống duy trì tài khoản cục bộ để phục hồi khi đường truy cập thông thường không dùng được. Tài khoản này cần mục đích rõ ràng, phạm vi hạn chế, bảo vệ credential, cảnh báo sử dụng và quy trình kiểm tra định kỳ.
+Some systems maintain local accounts for recovery when normal access paths are unavailable. These accounts require a clear purpose, restricted scope, credential protection, usage alerts, and periodic review processes.
 
-Không nên dùng tài khoản khẩn cấp như tài khoản làm việc hằng ngày hoặc chia sẻ không kiểm soát. Các thao tác sử dụng nó phải có khả năng truy vết; sau sự kiện cần rà soát và xử lý credential theo quy trình đã định.
+Emergency accounts should not be used as daily working accounts or shared without control. Actions using them must be traceable; after an incident, credentials must be reviewed and handled according to defined procedures.
 
-## 12. Các hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Có bảng users là đang xác thực cục bộ.” | Bảng có thể chỉ lưu hồ sơ và quyền cho danh tính được xác thực bên ngoài. |
-| “Local identity chỉ dùng được trên một máy.” | Tính cục bộ nói đến phạm vi quản lý; triển khai vật lý có thể phân tán. |
-| “Local identity bắt buộc dùng mật khẩu.” | Có thể hỗ trợ passkey, MFA hoặc phương thức phù hợp khác. |
-| “Email đã xác minh chứng minh mọi thuộc tính của người dùng.” | Nó chỉ cung cấp bằng chứng trong phạm vi kiểm soát địa chỉ theo cơ chế xác minh. |
-| “Đăng nhập thành công là được xem mọi tài nguyên.” | Phải kiểm tra quyền và quan hệ với tài nguyên cụ thể. |
-| “Đổi email nghĩa là có danh tính mới.” | Định danh nội bộ có thể giữ nguyên; việc thay đổi cần được kiểm soát. |
-| “Khóa tài khoản lập tức vô hiệu hóa mọi token.” | Hành vi phụ thuộc cách kiểm tra trạng thái, thời hạn và cơ chế thu hồi. |
-| “Chuyển sang SSO thì không cần quản lý bản ghi cục bộ.” | Ánh xạ, phiên, quyền và dữ liệu nghiệp vụ vẫn có vòng đời cần quản lý. |
-| “Tài khoản kỹ thuật không có người đăng nhập nên ít rủi ro.” | Credential và quyền của nó vẫn có thể bị lạm dụng, đôi khi trên phạm vi lớn. |
+| "Having a users table means local authentication." | The table may only store profiles and permissions for externally authenticated identities. |
+| "Local identity only works on a single machine." | Locality refers to management scope; physical deployment can be distributed. |
+| "Local identity requires using passwords." | Passkeys, MFA, or other suitable methods can be supported. |
+| "A verified email proves all user attributes." | It only provides evidence of address control within the verification mechanism's scope. |
+| "Successful sign-in grants access to all resources." | Permissions and relationships to specific resources must be checked. |
+| "Changing email means getting a new identity." | Internal identifiers can stay the same; changes must be controlled. |
+| "Locking an account immediately invalidates all tokens." | Behavior depends on status checks, lifetimes, and revocation mechanisms. |
+| "Switching to SSO eliminates managing local records." | Mappings, sessions, permissions, and business data still have lifecycles to manage. |
+| "Service accounts have no human signing in so they are low risk." | Their credentials and permissions can still be abused, sometimes at large scale. |
 
-## 13. Tự kiểm tra qua tình huống
+## 13. Scenario self-check
 
-**Tình huống 1:** Một ứng dụng dùng nhà cung cấp danh tính bên ngoài nhưng vẫn có bảng tài khoản trong cơ sở dữ liệu. Có thể kết luận người dùng đang đăng nhập cục bộ không?
+**Scenario 1:** An application uses an external identity provider yet still has an accounts table in its database. Can you conclude users are signing in locally?
 
-Không. Cần xem bên nào kiểm tra bằng chứng và quản lý phương thức đăng nhập. Bản ghi cục bộ có thể chỉ biểu diễn chủ thể bên ngoài để gắn dữ liệu và quyền.
+No. You must check which party verifies evidence and manages sign-in methods. The local record may simply represent external subjects to attach data and permissions.
 
-**Tình huống 2:** Tài khoản cũ bị đóng, sau đó một người khác đăng ký bằng cùng địa chỉ email. Người mới có nên nhận tài liệu của tài khoản cũ không?
+**Scenario 2:** An old account closes, and later someone else registers with the same email address. Should the new person receive the old account's documents?
 
-Không được tự động nhận chỉ dựa vào email trùng nhau. Tài khoản mới cần định danh riêng; mọi chuyển giao dữ liệu hoặc liên kết tài khoản phải theo quy trình được xác minh và cấp quyền.
+Never automatically based on matching email. The new account needs its own identifier; any data transfer or account linking must follow a verified, authorized workflow.
 
-**Tình huống 3:** Người dùng tự sửa hồ sơ từ bộ phận bán hàng sang tài chính và ngay lập tức có quyền đọc báo cáo tài chính. Lỗi nằm ở đâu?
+**Scenario 3:** A user edits their profile from sales to finance and immediately gains permission to read financial reports. Where is the flaw?
 
-Hệ thống đang dùng thuộc tính tự khai như nguồn có thẩm quyền để cấp quyền. Cần tách dữ liệu hồ sơ được tự sửa khỏi thuộc tính và quan hệ dùng cho quyết định truy cập.
+The system is using a self-asserted attribute as an authoritative source to grant permissions. Self-editable profile data must be separated from attributes and relationships used for access decisions.
 
-**Tình huống 4:** Quản trị viên tạm ngừng tài khoản, nhưng access token đã phát hành vẫn gọi API được. Điều này cho thấy gì?
+**Scenario 4:** An administrator suspends an account, yet an already issued access token can still call the API. What does this show?
 
-Cơ chế thu hồi chưa được thiết kế hoặc thực thi để có hiệu lực ngay trên đường truy cập đó. Cần xem thời hạn token, cách API xác minh và khả năng chặn bổ sung. Chỉ cập nhật trạng thái tài khoản không chứng minh mọi quyền truy cập đã bị chặn.
+Revocation has not been designed or enforced to take immediate effect on that access path. You need to examine token lifetimes, how the API verifies tokens, and additional blocking capabilities. Simply updating account status does not prove all access has been blocked.
 
-**Tình huống 5:** Sau khi chuyển sang SSO, ứng dụng vẫn giữ đăng nhập bằng mật khẩu cho mọi người để tiện xử lý sự cố. Cần làm rõ điều gì?
+**Scenario 5:** After migrating to SSO, the application keeps password sign-in open for everyone for troubleshooting convenience. What needs to be clarified?
 
-Cần xác định mục đích, đối tượng được phép, chính sách xác thực, vòng đời và cách thu hồi của đường cục bộ còn lại. Nếu không, người đã bị chặn ở SSO có thể vẫn dùng đường này ngoài dự kiến.
+You must define the purpose, eligible subjects, authentication policy, lifecycle, and revocation approach for the remaining local path. Otherwise, someone blocked in SSO might still use this path unexpectedly.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-- Local identity được hiểu trong một ranh giới quản lý cụ thể; cần nêu rõ hệ thống đang xét.
-- Định danh nội bộ, tên đăng nhập, credential, phiên và quyền là các thành phần có vai trò và vòng đời khác nhau.
-- Bản ghi tài khoản cục bộ không tự chứng minh rằng phương thức xác thực cũng được quản lý cục bộ.
-- Sở hữu đường đăng nhập cục bộ đồng nghĩa phải vận hành cả bảo vệ credential, MFA, khôi phục, chống lạm dụng và kiểm toán.
-- Xác thực hợp lệ vẫn cần đi cùng phân quyền trên hành động, tài nguyên và phạm vi tổ chức.
-- Thay đổi trạng thái hoặc credential phải xét cả phiên, token và các phương thức truy cập còn tồn tại.
-- Khi liên kết hoặc chuyển đổi danh tính, cần bảo toàn quan hệ với dữ liệu bằng định danh ổn định và ánh xạ đã được xác minh.
+- Local identity is understood within a specific administrative boundary; the system under consideration must be clearly stated.
+- Internal identifiers, usernames, credentials, sessions, and permissions are components with distinct roles and lifecycles.
+- A local account record does not by itself prove that authentication methods are also managed locally.
+- Owning local sign-in paths means operating credential protection, MFA, recovery, anti-abuse, and auditing.
+- Valid authentication must still be paired with authorization on actions, resources, and organizational scope.
+- Status or credential changes must account for remaining sessions, tokens, and access methods.
+- When linking or migrating identities, preserve relationships with data using stable identifiers and verified mappings.

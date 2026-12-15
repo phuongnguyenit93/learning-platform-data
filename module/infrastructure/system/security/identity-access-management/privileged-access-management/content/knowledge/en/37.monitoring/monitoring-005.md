@@ -1,95 +1,95 @@
-# Atypical time: phát hiện truy cập đặc quyền vào thời điểm bất thường
+# Atypical time: detecting privileged access at unusual times
 
-## 1. Thời điểm truy cập cho biết điều gì trong PAM?
+## 1. What does access time tell us in PAM?
 
-Một tài khoản quản trị đăng nhập máy chủ lúc 02:17 có thể đang xử lý sự cố, thực hiện thay đổi đã được phê duyệt hoặc bị người khác sử dụng credential. Chỉ nhìn đồng hồ không đủ để phân biệt ba trường hợp đó. Tuy nhiên, thời điểm khác hẳn lịch sử của tài khoản thường là tín hiệu đáng kiểm tra, nhất là khi tài khoản có quyền thay đổi hạ tầng nhạy cảm.
+An admin account logging into a server at 02:17 might be resolving an outage, performing an approved change, or having its credentials used by someone else. Looking at the clock alone is insufficient to distinguish those three cases. However, an access time that sharply diverges from the account's history is often a signal worth inspecting, especially when the account has permissions to modify sensitive infrastructure.
 
-Trong giám sát Privileged Access Management (PAM), **atypical time** là thời điểm thực hiện một hành vi đặc quyền lệch đáng kể so với lịch hoạt động kỳ vọng của đúng danh tính, vai trò, hệ thống và loại tác vụ. Hành vi đó có thể là yêu cầu quyền JIT, checkout secret từ vault, mở phiên quản trị, nâng quyền hoặc thực thi thao tác trong một phiên đang mở.
+In Privileged Access Management (PAM) monitoring, **atypical time** is when a privileged action occurs at a timestamp deviating significantly from the expected activity schedule for that specific identity, role, system, and task type. Such actions can include requesting JIT privileges, checking out a secret from the vault, opening an admin session, elevating privileges, or executing operations inside an open session.
 
-Mục tiêu không phải gắn nhãn mọi hoạt động ban đêm là tấn công. Mục tiêu là trả lời: **vì sao danh tính này cần quyền này, trên tài nguyên này, vào lúc này; có bằng chứng phù hợp không?**
+The goal is not to label every nighttime activity as an attack. The goal is to answer: **why does this identity need this privilege, on this resource, at this time; and is there supporting evidence?**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt hoạt động ngoài giờ, lệch thói quen và vi phạm cửa sổ cấp quyền.
-- Xây dựng baseline thời gian cho người quản trị và tài khoản dịch vụ.
-- Chuẩn hóa timestamp, múi giờ và ngữ cảnh phê duyệt để đánh giá một sự kiện.
-- Thiết kế cảnh báo, điều tra và điều chỉnh quy tắc mà vẫn giữ bằng chứng kiểm toán.
+- Distinguish off-hours activity, habit deviations, and grant-window violations.
+- Build time baselines for administrators and service accounts.
+- Normalize timestamps, time zones, and approval context to evaluate an event.
+- Design alerts, investigations, and rule tuning while preserving audit evidence.
 
-## 2. Ba câu hỏi thời gian cần đánh giá riêng
+## 2. Three separate time questions to evaluate
 
-### 2.1. Có nằm ngoài lịch hoạt động được quy định không?
+### 2.1. Is it outside the defined operational schedule?
 
-Đây là câu hỏi về chính sách hoặc lịch vận hành. Ví dụ, nhóm quản trị cơ sở dữ liệu có ca thường lệ 08:00–17:00 theo múi giờ vận hành, còn tác vụ backup có cửa sổ 02:00–02:20 mỗi ngày.
+This is a policy or operational schedule question. For instance, the database admin team has routine shifts 08:00–17:00 in the operational time zone, while backup tasks have a daily 02:00–02:20 window.
 
-Đăng nhập lúc 22:15 có thể là hoạt động ngoài ca thông thường. Nếu đội đang trực theo lịch được xác minh, hoạt động ấy vẫn có thể hợp lệ. Cần kiểm tra lịch trực thay vì chỉ áp dụng lịch hành chính chung cho toàn doanh nghiệp.
+A login at 22:15 may be outside normal shift hours. If the team is on call under a verified schedule, that activity can still be legitimate. Check on-call rosters instead of applying a single corporate business-hours calendar to the entire enterprise.
 
-### 2.2. Có khác lịch sử của danh tính không?
+### 2.2. Does it differ from the identity's history?
 
-Đây là câu hỏi về hành vi. Một nhân viên thường chỉ dùng quyền quản trị buổi sáng bỗng checkout credential lúc 23:40 là một thay đổi đáng chú ý, ngay cả khi tổ chức cho phép vận hành 24/7.
+This is a behavioral question. An employee who normally uses admin privileges only in the morning suddenly checking out credentials at 23:40 is a notable change, even if the organization runs 24/7 operations.
 
-Ngược lại, một người thường làm ca đêm không nên bị cảnh báo lặp lại chỉ vì giờ đăng nhập nằm ngoài giờ hành chính của trụ sở. Baseline của cá nhân cần được đối chiếu với vai trò và ca làm việc đã xác nhận, không chỉ với trung bình của toàn bộ nhân viên.
+Conversely, someone who regularly works night shifts should not receive repeated alerts merely because their login falls outside headquarters business hours. Individual baselines must be compared against confirmed roles and shifts, not just the average across all employees.
 
-### 2.3. Có nằm trong thời hạn quyền thực sự được cấp không?
+### 2.3. Is it within the actually granted privilege window?
 
-Đây là câu hỏi về kiểm soát truy cập. Một grant JIT có hiệu lực từ 23:00 đến 00:00 không cho phép mở phiên mới lúc 00:05, dù tài khoản có lịch sử thường xuyên hoạt động vào giờ đó. Hành vi quen thuộc không làm một quyền đã hết hạn trở thành hợp lệ.
+This is an access control question. A JIT grant valid from 23:00 to 00:00 does not permit opening a new session at 00:05, even if the account historically operates frequently at that hour. Familiar behavior never makes an expired privilege valid.
 
-| Khía cạnh | Nguồn so sánh | Ví dụ | Ý nghĩa |
+| Dimension | Comparison source | Example | Meaning |
 |---|---|---|---|
-| Ngoài lịch vận hành | Chính sách, ca trực, lịch bảo trì | Quản trị ngoài ca đã phân công | Cần kiểm tra ngoại lệ hoặc nhu cầu vận hành |
-| Lệch hành vi | Baseline của danh tính và nhóm tương đồng | Người chỉ làm buổi sáng truy cập lúc nửa đêm | Tín hiệu rủi ro cần thêm ngữ cảnh |
-| Ngoài cửa sổ quyền | Grant JIT, TTL, quyết định cấp quyền | Mở phiên sau khi grant hết hiệu lực | Có thể là vi phạm kiểm soát, cần xác minh thực thi |
+| Outside operational schedule | Policy, on-call shifts, maintenance schedules | Admin work outside assigned shift | Requires checking exceptions or operational need |
+| Behavioral deviation | Baseline of identity and peer group | Morning-only worker accesses at midnight | Risk signal needing additional context |
+| Outside grant window | JIT grant, TTL, entitlement decision | Opening session after grant expired | Potential control violation requiring enforcement check |
 
-Ba kết quả nên được lưu riêng. Không gộp chúng thành một cờ `outside_business_hours` rồi sử dụng cho mọi quyết định.
+Store the three outcomes separately. Never collapse them into a single `outside_business_hours` flag used for all decisions.
 
-## 3. Chọn đúng sự kiện và đúng đồng hồ
+## 3. Choosing the right events and the right clock
 
-### 3.1. Giám sát nhiều giai đoạn của việc sử dụng đặc quyền
+### 3.1. Monitoring multiple stages of privileged usage
 
-Theo dõi riêng từng giai đoạn giúp nhận ra các tình huống mà chỉ ghi nhận đăng nhập sẽ bỏ sót:
+Tracking each stage separately catches cases that logging logins alone will miss:
 
-| Giai đoạn | Sự kiện nên quan sát | Câu hỏi thời gian |
+| Stage | Events to observe | Time questions |
 |---|---|---|
-| Yêu cầu quyền | Tạo yêu cầu JIT, yêu cầu truy xuất secret | Yêu cầu được tạo vào thời điểm khác thường nào? |
-| Cấp quyền | Phê duyệt, phát hành grant hoặc credential ngắn hạn | Quyền có hiệu lực trong khoảng nào? |
-| Bắt đầu sử dụng | Checkout secret, mở phiên, nâng quyền | Lúc sử dụng có nằm trong phạm vi đã cấp không? |
-| Đang sử dụng | Lệnh, thay đổi cấu hình, thao tác nhạy cảm | Có thao tác bất thường sau khi ca hoặc grant kết thúc không? |
-| Kết thúc | Đóng phiên, thu hồi quyền, rotation sau sử dụng | Quyền và phiên có kết thúc theo chính sách không? |
+| Privilege request | Creating JIT request, requesting secret retrieval | Was the request created at an unusual time? |
+| Privilege grant | Approval, issuing grant or short-lived credential | During which window is the privilege valid? |
+| Usage start | Secret checkout, session open, privilege elevation | Did usage fall within the granted scope? |
+| Active usage | Commands, configuration changes, sensitive operations | Were unusual operations run after shift or grant ended? |
+| Termination | Session close, privilege revocation, post-use rotation | Did privileges and sessions end per policy? |
 
-Phiên bắt đầu lúc 16:55 nhưng chạy lệnh thay đổi lúc 02:17 cần được đánh giá ở thời điểm lệnh, không được mặc nhiên coi mọi hoạt động của phiên đều xảy ra trong giờ làm việc. Việc hết hạn grant có bắt buộc kết thúc phiên đang chạy hay chỉ chặn phiên mới phụ thuộc thiết kế kiểm soát; người điều tra phải kiểm tra chính sách và hành vi thực tế của hệ thống đó.
+A session starting at 16:55 yet running a change command at 02:17 must be evaluated at the command timestamp, not assumed to have all session activity occur during business hours. Whether grant expiration forces open sessions to end or only blocks new sessions depends on control design; investigators must check the actual policy and behavior of that system.
 
-### 3.2. Phân biệt event time với ingestion time
+### 3.2. Distinguishing event time from ingestion time
 
-**Event time** là lúc hành vi xảy ra tại nguồn; **ingestion time** là lúc hệ thống giám sát nhận được bản ghi. Hai thời điểm có thể khác nhau vì mất mạng, queue tồn, collector khởi động lại hoặc log được gửi theo lô.
+**Event time** is when the action occurred at the source; **ingestion time** is when the monitoring system received the record. The two timestamps can differ due to network loss, queue backlogs, collector restarts, or batched log shipping.
 
-Nếu một phiên bắt đầu lúc 14:00 nhưng log chỉ đến SIEM lúc 02:00 hôm sau, dùng ingestion time để phát hiện hoạt động ban đêm sẽ tạo cảnh báo sai. Dùng event time đã được kiểm tra cho phân tích hành vi; giữ ingestion time để phát hiện độ trễ và đánh giá khả năng giám sát.
+If a session started at 14:00 yet logs only reached the SIEM at 02:00 the next day, using ingestion time to detect nighttime activity produces false alerts. Use verified event time for behavioral analysis; retain ingestion time to detect lag and evaluate monitoring health.
 
-Không thay event time bằng thời gian nhận log mà không ghi rõ. Nếu nguồn thiếu timestamp đáng tin cậy, kết quả cần biểu diễn tình trạng thiếu dữ liệu, chẳng hạn `time_quality=unknown`, thay vì kết luận chắc chắn là bình thường hoặc bất thường.
+Never replace event time with log receipt time without explicit notation. If a source lacks reliable timestamps, results should express missing data, such as `time_quality=unknown`, rather than concluding with certainty that it is normal or anomalous.
 
-### 3.3. Chuẩn hóa UTC, giữ ngữ cảnh múi giờ
+### 3.3. Standardizing on UTC while preserving time-zone context
 
-Mỗi thời điểm tuyệt đối nên có offset rõ ràng và được chuẩn hóa về UTC để nối dữ liệu giữa vault, máy chủ, hệ thống JIT và SIEM. Đồng thời giữ timestamp gốc, offset nguồn và múi giờ dùng để diễn giải lịch vận hành.
+Every absolute timestamp should have an explicit offset and be normalized to UTC to join data across vaults, servers, JIT systems, and SIEMs. At the same time, preserve the original timestamp, source offset, and time zone used to interpret operational schedules.
 
-Ví dụ, `2026-10-06T22:15:00+07:00` và `2026-10-06T15:15:00Z` biểu diễn cùng một thời điểm. Không được so trực tiếp số giờ `22` với một lịch được lưu theo UTC.
+For example, `2026-10-06T22:15:00+07:00` and `2026-10-06T15:15:00Z` represent the same instant. Never compare hour `22` directly against a schedule stored in UTC.
 
-Với lịch “08:00 theo giờ của nhóm vận hành”, cần định danh múi giờ như `Asia/Ho_Chi_Minh`, không chỉ một chuỗi địa điểm hoặc múi giờ của máy đang chạy bộ phân tích. Những vùng có đổi giờ mùa hè cần thư viện múi giờ phù hợp: có giờ địa phương không tồn tại và có giờ xuất hiện hai lần. Lịch phải quy định cách xử lý hai trường hợp đó.
+For a schedule like "08:00 operations team time", use an IANA time-zone identifier such as `Asia/Ho_Chi_Minh`, not just a location string or the analyzer machine's local time zone. Regions observing daylight saving time require proper time-zone libraries: some local hours do not exist and others occur twice. Schedules must specify how both edge cases are handled.
 
-Múi giờ đánh giá nên xuất phát từ hồ sơ vận hành đã quản lý, chẳng hạn ca trực hoặc vùng của nhóm chịu trách nhiệm. Không tự động đổi baseline theo vị trí IP của từng lần đăng nhập; chính vị trí IP mới có thể là tín hiệu bất thường cần điều tra.
+Evaluation time zones should come from managed operational profiles, such as the responsible team's shift or region. Do not automatically change baselines based on the IP location of each login; a new IP location itself may be the anomaly under investigation.
 
-## 4. Dữ liệu tối thiểu cho một quyết định có thể giải thích
+## 4. Minimal data for an explainable decision
 
-Một cảnh báo thời gian hữu ích cần nối được **người yêu cầu**, **tài khoản đặc quyền được dùng**, **tài nguyên**, **phiên** và **cửa sổ quyền**. Với tài khoản dùng chung, lịch sử chỉ của username `root` hay `administrator` không đủ để quy trách nhiệm hoặc xây dựng thói quen của từng người.
+A useful time alert must connect **requester**, **privileged account used**, **resource**, **session**, and **privilege window**. For shared accounts, history keyed solely by `root` or `administrator` is insufficient to attribute responsibility or build per-person habits.
 
-| Nhóm dữ liệu | Trường minh họa | Mục đích |
+| Data group | Illustrative fields | Purpose |
 |---|---|---|
-| Định danh sự kiện | `event_id`, `source`, `action` | Truy vết bản ghi gốc, chống đếm trùng |
-| Thời gian | `event_time_utc`, `ingested_at_utc`, timestamp gốc | Tính đúng thời điểm và nhận diện log đến muộn |
-| Danh tính | `requester_id`, `privileged_account_id`, loại danh tính | Phân biệt người sử dụng với tài khoản đích |
-| Tài nguyên | `resource_id`, môi trường, mức nhạy cảm | Đánh giá hậu quả tiềm tàng |
-| Phiên và quyền | `session_id`, `grant_id`, thời hạn, phạm vi quyền | Nối hành vi với quyền thực sự được cấp |
-| Ngữ cảnh vận hành | Ca trực, change hoặc incident, lịch tác vụ | Kiểm chứng lý do hoạt động ngoài lịch thông thường |
-| Chất lượng dữ liệu | Clock health, độ trễ, trường bị thiếu | Thể hiện mức tin cậy của kết luận |
+| Event identity | `event_id`, `source`, `action` | Trace back to raw record, prevent double counting |
+| Time | `event_time_utc`, `ingested_at_utc`, original timestamp | Compute accurate time and identify late logs |
+| Identity | `requester_id`, `privileged_account_id`, identity type | Distinguish user from target account |
+| Resource | `resource_id`, environment, sensitivity level | Assess potential consequences |
+| Session and privilege | `session_id`, `grant_id`, expiration, privilege scope | Connect behavior to actually granted privileges |
+| Operational context | On-call shift, change or incident, task schedule | Verify reasons for off-schedule activity |
+| Data quality | Clock health, lag, missing fields | Express confidence level of conclusion |
 
-Ví dụ sự kiện đã chuẩn hóa, chỉ dùng định danh giả lập:
+Example normalized event using synthetic identifiers only:
 
 ```json
 {
@@ -110,49 +110,49 @@ Ví dụ sự kiện đã chuẩn hóa, chỉ dùng định danh giả lập:
 }
 ```
 
-Không đưa mật khẩu, private key, access token hoặc nội dung secret vào sự kiện để làm giàu ngữ cảnh. Nếu cần điều tra chi tiết phiên, tham chiếu bản ghi phiên được bảo vệ bằng quyền truy cập riêng.
+Never place passwords, private keys, access tokens, or secret contents into events for context enrichment. If detailed session investigation is needed, reference session recordings protected by separate access controls.
 
-## 5. Xây dựng baseline theo đúng loại danh tính
+## 5. Building baselines for the right identity type
 
-### 5.1. Người quản trị: ca làm việc và phân bố hoạt động
+### 5.1. Administrators: work shifts and activity distribution
 
-Baseline nên kết hợp lịch đã biết với lịch sử có chất lượng. Các chiều thường hữu ích gồm giờ trong ngày, thứ trong tuần, ngày nghỉ theo lịch vận hành, loại hành vi và nhóm tài nguyên. Một người có thể mở dashboard vào buổi tối nhưng chỉ thay đổi cấu hình production trong cửa sổ bảo trì; không nên học một lịch chung cho mọi hành vi.
+Baselines should combine known schedules with quality history. Useful dimensions include hour of day, day of week, holidays per operational calendar, action type, and resource group. Someone might open a dashboard in the evening yet only modify production configs during maintenance windows; do not learn one shared schedule for every behavior.
 
-Có thể bắt đầu với các khoảng thời gian thô, ví dụ chia ngày thành những ô 30 phút và phân biệt ngày làm việc với ngày nghỉ. Khoảng lấy mẫu vài tuần là lựa chọn khởi đầu để thử nghiệm, không phải yêu cầu cố định. Tổ chức cần đủ chu kỳ ca trực và bảo trì để dữ liệu đại diện cho công việc thực tế.
+You can start with coarse time buckets—for example dividing the day into 30-minute bins and separating workdays from holidays. A sampling window of a few weeks is a starting choice for experimentation, not a fixed requirement. Organizations need enough shift and maintenance cycles for data to represent real work.
 
-Không cần chia dữ liệu thành quá nhiều ô khi mỗi tài khoản chỉ có ít phiên. Một biểu đồ rất chi tiết từ ba lần đăng nhập tạo cảm giác chính xác nhưng không có đủ bằng chứng. Với tài khoản mới hoặc ít hoạt động, ưu tiên lịch vai trò và chính sách, đồng thời ghi rõ baseline cá nhân chưa đủ dữ liệu.
+Do not slice data into too many buckets when each account has few sessions. A hyper-detailed chart built from three logins creates an illusion of precision without sufficient evidence. For new or low-activity accounts, prioritize role schedules and policy, while explicitly noting that individual baselines lack sufficient data.
 
-### 5.2. Tài khoản dịch vụ: lịch tác vụ và độ lệch được phép
+### 5.2. Service accounts: task schedules and allowed jitter
 
-Đối với workload hoặc tài khoản dịch vụ, lịch đã cấu hình thường quan trọng hơn giờ hành chính. Một lần lấy secret lúc 02:05 có thể hoàn toàn bình thường nếu job được xác nhận chạy lúc 02:00 và thời gian khởi động thay đổi vài phút.
+For workloads or service accounts, configured schedules usually matter more than business hours. Fetching a secret at 02:05 can be completely normal if a job is confirmed to run at 02:00 and startup times vary by a few minutes.
 
-Baseline cần trả lời thêm:
+Baselines must additionally answer:
 
-- Lịch chạy được định nghĩa theo UTC hay theo một múi giờ địa phương?
-- Có nhiều instance hoặc nhiều vùng chạy cùng tài khoản không?
-- Retry và backoff có thể kéo hoạt động ra khỏi cửa sổ nào?
-- Sau khi scheduler dừng hoặc job bị hủy, tài khoản có còn hoạt động không?
-- Sự kiện là truy cập tự động theo thiết kế hay đăng nhập tương tác của con người?
+- Is the run schedule defined in UTC or a local time zone?
+- Do multiple instances or regions run under the same account?
+- How far can retries and backoff push activity outside the window?
+- After the scheduler stops or a job is canceled, is the account still active?
+- Is the event automated access by design or a human interactive login?
 
-Đăng nhập tương tác vào một tài khoản chỉ dành cho dịch vụ là một chiều rủi ro riêng; không bỏ qua chỉ vì timestamp khớp lịch job. Tương tự, một job chạy đúng giờ nhưng dùng quyền vượt phạm vi vẫn cần được xử lý theo kiểm soát tương ứng.
+An interactive login into a service-only account is a distinct risk dimension; do not ignore it merely because the timestamp matches a job schedule. Similarly, a job running on schedule yet using out-of-scope privileges still requires handling under corresponding controls.
 
-### 5.3. Tài khoản khẩn cấp và tài khoản ít dùng
+### 5.3. Emergency accounts and rarely used accounts
 
-Tài khoản break-glass có thể được dùng rất hiếm và vào bất cứ giờ nào. Lịch sử ít dùng không đủ để xác định một “giờ bình thường” có ý nghĩa. Với loại tài khoản này, trọng tâm là phát hiện mọi lần sử dụng, xác minh người chịu trách nhiệm và lý do khẩn cấp, theo dõi phiên, thu hồi hoặc rotation theo quy trình.
+Break-glass accounts may be used very rarely and at any hour. Sparse history is insufficient to define a meaningful "normal hour". For this account type, the focus is detecting every usage, verifying the accountable person and emergency rationale, monitoring the session, and revoking or rotating per procedure.
 
-Thời điểm khác thường vẫn là ngữ cảnh bổ sung, nhưng không nên là điều kiện duy nhất để phát hiện sử dụng break-glass. Cũng không chặn đường truy cập khẩn cấp chỉ vì mô hình giờ hoạt động của nhân viên cho điểm cao; cơ chế kiểm soát khẩn cấp cần được thiết kế và thử nghiệm riêng.
+An unusual time remains supplementary context, yet should not be the sole condition for detecting break-glass usage. Nor should emergency access paths be blocked merely because an employee time-of-day model scores high; emergency controls must be designed and tested separately.
 
-### 5.4. Tránh để baseline học sai
+### 5.4. Preventing baselines from learning wrongly
 
-Lịch sử không đồng nghĩa với hoạt động hợp lệ. Nếu đưa mọi hoạt động vào quá trình học, hành vi lạm dụng kéo dài có thể dần trở thành “bình thường”. Cần quản lý nguồn dữ liệu huấn luyện và các khoảng thời gian đang điều tra, giữ phiên bản baseline và chỉ thay đổi sau khi có đủ bằng chứng.
+History does not equal legitimate activity. If all activities are fed into learning, prolonged abuse can gradually become "normal". Manage training data sources and periods under investigation, version baselines, and update them only with sufficient evidence.
 
-Các thay đổi như chuyển ca, chuyển đội, trực hỗ trợ vùng khác hoặc thay đổi scheduler cần được cập nhật có quản lý. Không biến một lần người dùng xác nhận “đó là tôi” thành ngoại lệ vĩnh viễn cho mọi truy cập ngoài giờ.
+Changes such as shift transfers, team moves, covering another region's on-call, or scheduler updates must be updated under change management. Never turn a user's single confirmation of "that was me" into a permanent exemption for all off-hours access.
 
-## 6. Thiết kế quy tắc phát hiện
+## 6. Designing detection rules
 
-### 6.1. Bắt đầu bằng điều kiện có thể giải thích
+### 6.1. Start with explainable conditions
 
-Một quy tắc ban đầu có thể đánh dấu sự kiện nếu hành vi xảy ra ngoài lịch vận hành đã xác minh hoặc ở một ô thời gian hiếm gặp trong baseline phù hợp. Kết quả nên kèm lý do cụ thể, chẳng hạn:
+An initial rule can flag events occurring outside verified operational schedules or in a rare time bucket of the appropriate baseline. Results should include concrete reason codes, such as:
 
 ```text
 TIME_OUTSIDE_ASSIGNED_SHIFT
@@ -162,23 +162,23 @@ TIME_OUTSIDE_ACTIVE_GRANT
 TIME_CONTEXT_INCOMPLETE
 ```
 
-Việc có reason code giúp người trực hiểu cảnh báo xuất phát từ lịch chính sách, mô hình hành vi hay thông tin quyền. Một số điểm rủi ro đơn lẻ không thể thay thế phần giải thích đó.
+Having reason codes helps on-call staff see whether the alert originated from policy schedules, behavioral models, or entitlement data. A single risk score cannot substitute for that explanation.
 
-Nếu dùng tần suất lịch sử, có thể ước lượng mức phổ biến của một ô giờ bằng tỷ lệ sự kiện trong ô đó trên tổng số sự kiện của tập so sánh. Cần nêu rõ tập so sánh là ai, loại hành vi nào và khoảng thời gian nào; có xử lý dữ liệu thưa và mức tin cậy phù hợp.
+If using historical frequencies, bucket popularity can be estimated as the ratio of events in that bucket to total events in the comparison set. State clearly who the comparison set is, which action types, and which timeframe; handle sparse data and confidence levels properly.
 
-Ví dụ, 2 trong 120 phiên nằm ở khoảng 00:00–04:00 cho thấy hoạt động ban đêm ít gặp trong tập mẫu đó. Nó không có nghĩa xác suất phiên tiếp theo là tấn công bằng một giá trị suy ra trực tiếp từ tỷ lệ này. Muốn đánh giá tấn công còn cần nhãn điều tra và các tín hiệu khác.
+For example, 2 out of 120 sessions falling in 00:00–04:00 shows nighttime activity is uncommon in that sample. It does not mean the probability that the next session is an attack equals a figure derived directly from that ratio. Assessing an attack requires investigation labels and other signals.
 
-Thời gian trong ngày có tính vòng tròn: 23:55 gần 00:05 hơn 12:00. Không lấy trung bình tuyến tính của 23 và 1 rồi kết luận giờ thường dùng là 12 giờ trưa. Có thể dùng các ô giờ hoặc phương pháp phù hợp với dữ liệu chu kỳ.
+Time of day is cyclical: 23:55 is closer to 00:05 than to 12:00. Never take a linear average of 23 and 1 and conclude the usual hour is noon. Use time buckets or methods suited to cyclical data.
 
-### 6.2. Cửa sổ phê duyệt phải khớp phạm vi
+### 6.2. Approval windows must match scope
 
-Một change đang mở không tự động giải thích mọi hoạt động của người liên quan. Cần đối chiếu người thực hiện, tài nguyên, quyền, loại hành vi, trạng thái phê duyệt và thời hạn có hiệu lực. Ticket được tạo sau sự kiện không phải bằng chứng rằng quyền đã được phê duyệt trước khi truy cập.
+An open change ticket does not automatically explain every activity by the people involved. Verify actor, resource, privilege, action category, approval status, and validity window. A ticket created after the event is not proof that access was approved beforehand.
 
-Quy ước khoảng nửa mở `[start, end)` giúp xác định ranh giới rõ ràng: có hiệu lực tại thời điểm bắt đầu và hết hiệu lực tại thời điểm kết thúc. Cửa sổ 23:00–00:00 đi qua hai ngày lịch; nên biểu diễn bằng hai timestamp đầy đủ, không chỉ hai con số giờ.
+Half-open intervals `[start, end)` define clear boundaries: valid at start time and expired at end time. A 23:00–00:00 window crosses two calendar days; represent it with two full timestamps, not merely two hour numbers.
 
-Nếu cho phép dung sai đồng hồ hoặc thời gian khởi động job, dung sai phải được quy định, giới hạn và ghi trong kết quả. Dung sai cho phân tích không được âm thầm kéo dài TTL của credential hoặc quyền JIT ở hệ thống cấp quyền.
+If clock skew or job startup tolerance is permitted, that tolerance must be specified, bounded, and recorded in results. Analysis tolerance must never silently extend credential TTLs or JIT privileges in the granting system.
 
-### 6.3. Luồng xử lý minh họa
+### 6.3. Illustrative processing flow
 
 ```text
 evaluate_time(event):
@@ -215,27 +215,27 @@ evaluate_time(event):
     )
 ```
 
-Đây là giả mã mô tả các bước, không phải API hoặc cấu hình của một sản phẩm PAM. `data_quality` trong kết quả là tập kiểm tra chất lượng thu được khi xử lý timestamp và tra cứu ngữ cảnh. Khi thiếu lịch hoặc baseline, các hàm so sánh cần trả về trạng thái chưa xác định phù hợp thay vì tự hiểu là có khớp.
+This is pseudocode describing steps, not an API or configuration of a PAM product. `data_quality` in the output is the set of quality checks gathered while parsing timestamps and looking up context. When schedules or baselines are missing, comparison functions must return an appropriate undetermined state rather than assuming a match.
 
-Việc thiếu một `grant_id` trong log cũng chưa đủ chứng minh có truy cập trái phép: có thể đường truy cập đó không yêu cầu grant hoặc pipeline đang làm mất trường. Cần xác minh yêu cầu kiểm soát và log nguồn. Nếu kiểm tra chứng minh một grant bắt buộc đã hết hạn nhưng phiên mới vẫn được mở, đó là phát hiện khác về hiệu lực kiểm soát, không chỉ một cảnh báo thời gian hiếm gặp.
+Missing a `grant_id` in a log is also insufficient to prove unauthorized access: that access path might not require a grant, or the pipeline might be dropping the field. Verify control requirements and source logs. If checks prove a mandatory grant expired yet a new session opened, that is a separate control-effectiveness finding, not just a rare-time alert.
 
-### 6.4. Kết hợp tín hiệu để ưu tiên điều tra
+### 6.4. Combining signals to prioritize investigation
 
-Thời điểm bất thường thường có giá trị hơn khi đi cùng các dấu hiệu độc lập: thiết bị chưa từng thấy, tài nguyên production mới, quyền cao hơn nhu cầu, cách xác thực khác thường hoặc thao tác có ảnh hưởng lớn. Các dấu hiệu này cần được xác minh; chúng không tự động chứng minh cùng một nguyên nhân.
+Unusual timing usually carries more value alongside independent signs: unseen device, new production resource, higher-than-needed privileges, unusual authentication method, or high-impact operations. These signals must be verified; they do not automatically prove a single root cause.
 
-| Tình huống | Đánh giá ban đầu | Hướng xử lý |
+| Situation | Initial assessment | Handling direction |
 |---|---|---|
-| Ngoài lịch cá nhân, đúng ca trực được xác nhận, đúng grant và tài nguyên | Có lời giải thích vận hành | Ghi nhận ngữ cảnh, giảm ưu tiên theo chính sách |
-| Ngoài lịch, đổi thiết bị và truy cập tài nguyên nhạy cảm mới | Nhiều chiều rủi ro | Ưu tiên kiểm tra người dùng, grant và phiên |
-| Đúng giờ quen thuộc nhưng dùng quyền ngoài phạm vi | Vấn đề quyền vẫn tồn tại | Điều tra theo kiểm soát quyền, không miễn trừ vì thời gian |
-| Ngoài lịch, log đến muộn và đồng hồ nguồn không đáng tin | Chưa đủ cơ sở | Xác minh thời gian, mở vấn đề telemetry nếu cần |
-| Dùng break-glass có incident đang xử lý | Hoạt động cần giám sát chặt | Xác minh danh tính và incident, theo dõi theo quy trình khẩn cấp |
+| Off personal schedule, matches confirmed shift, right grant and resource | Operational explanation exists | Record context, lower priority per policy |
+| Off schedule, changed device, accessing new sensitive resource | Multiple risk dimensions | Prioritize checking user, grant, and session |
+| Familiar hour yet using out-of-scope privileges | Entitlement issue still exists | Investigate per privilege controls; do not exempt because of time |
+| Off schedule, late logs, untrusted source clock | Insufficient basis | Verify timestamps; open telemetry issue if needed |
+| Break-glass used with active incident | Activity requiring tight monitoring | Verify identity and incident; follow emergency procedures |
 
-Cửa sổ bảo trì hợp lệ có thể giảm mức bất thường do thời gian nhưng không loại bỏ bằng chứng gốc, không tắt các quy tắc khác và không cho phép mở rộng sang mọi tài nguyên.
+A valid maintenance window can lower the anomaly weight from timing, yet must not erase raw evidence, disable other rules, or allow expansion to arbitrary resources.
 
-## 7. Một tình huống xuyên suốt
+## 7. An end-to-end scenario
 
-Nhóm quản trị cơ sở dữ liệu có ca thường lệ 08:00–17:00 theo `Asia/Ho_Chi_Minh`. Người vận hành `operator-17` thường làm ca này. Tối ngày 06/10, người đó được phân công một thay đổi trên `db-prod-03` trong khoảng:
+The database admin team works standard shifts 08:00–17:00 `Asia/Ho_Chi_Minh`. Operator `operator-17` normally works this shift. On the evening of October 6, they are assigned a change on `db-prod-03` during:
 
 ```text
 start = 2026-10-06T23:00:00+07:00
@@ -243,139 +243,139 @@ end   = 2026-10-07T00:00:00+07:00
 scope = operator-17, db-prod-03, database-maintenance
 ```
 
-Grant JIT cho công việc có cùng phạm vi và cùng khoảng hiệu lực. Xét các sự kiện sau, với giờ được hiển thị theo cùng múi giờ vận hành:
+The JIT grant for the work has the same scope and validity window. Examine the following events, with times shown in the same operational time zone:
 
-| Sự kiện | Thời điểm | Ngữ cảnh | Nhận định |
+| Event | Timestamp | Context | Assessment |
 |---|---|---|---|
-| A | 06/10 22:15 | Mở phiên trước cửa sổ change và grant | Ngoài ca, ngoài cửa sổ; cần xác minh vì sao phiên được cho phép |
-| B | 06/10 23:10 | Đúng người, tài nguyên, tác vụ và grant | Hiếm theo lịch sử nhưng có ngữ cảnh đã xác minh |
-| C | 07/10 00:05 | Mở phiên mới với grant cũ đã hết hạn | Ngoài cửa sổ; không được xem là hợp lệ nhờ change trước đó |
-| D | 07/10 02:17 | Tài khoản dịch vụ backup truy cập đúng job và phạm vi 02:00–02:20 | Giờ đêm nhưng phù hợp lịch dịch vụ |
+| A | Oct 6 22:15 | Opened session before change and grant window | Off shift, outside window; verify why the session was permitted |
+| B | Oct 6 23:10 | Right person, resource, task, and grant | Historically rare yet has verified context |
+| C | Oct 7 00:05 | Opened new session with expired previous grant | Outside window; not justified by prior change |
+| D | Oct 7 02:17 | Backup service account accessed matching job and 02:00–02:20 scope | Nighttime yet matches service schedule |
 
-Đối với A, chưa nên kết luận một lỗi kiểm soát chỉ từ bảng chuẩn hóa. Người điều tra phải kiểm tra có grant hợp lệ khác không, sự kiện là mở phiên thành công hay một lần thử bị từ chối, thời gian có chính xác không và đường truy cập có thuộc PAM không.
+For A, do not conclude a control failure solely from the normalized table. Investigators must verify whether another valid grant existed, whether the event was a successful session open or a denied attempt, whether timestamps are accurate, and whether the access path belonged to PAM.
 
-Đối với B, sự phù hợp của change giải thích việc truy cập vào giờ hiếm gặp. Tuy nhiên, nếu phiên dùng một quyền khác hoặc chuyển sang tài nguyên khác, cần đánh giá lại phạm vi thay vì áp dụng ngoại lệ cho toàn bộ phiên.
+For B, the matching change explains accessing at a rare hour. However, if the session uses a different privilege or pivots to another resource, re-evaluate scope rather than exempting the entire session.
 
-Đối với C, cần phân biệt phiên mới với phiên đang tồn tại. Nếu là phiên mới thành công và không có quyền hợp lệ khác, phải điều tra cả hành vi người dùng lẫn hiệu lực chặn sau hết hạn. Nếu chỉ là một lệnh trong phiên cũ, kiểm tra chính sách hết hạn đối với phiên đang mở rồi đánh giá hành vi theo chính sách đó.
+For C, distinguish a new session from an existing session. If it is a successful new session with no other valid privilege, investigate both user behavior and post-expiration blocking enforcement. If it is merely a command within an older session, check expiration policy for active sessions and evaluate the action under that policy.
 
-Đối với D, phải xác nhận đúng workload và job; tên tài khoản giống nhau không đủ. Một người đăng nhập tương tác bằng tài khoản backup vào cùng phút đó vẫn cần được xem xét theo quy tắc danh tính và loại truy cập.
+For D, verify the right workload and job; matching account name alone is insufficient. A human logging in interactively with the backup account at that exact minute must still be reviewed under identity and access-type rules.
 
-## 8. Tạo cảnh báo để người trực có thể xử lý
+## 8. Crafting alerts so on-call teams can act
 
-Một cảnh báo chỉ có nội dung “đăng nhập ngoài giờ” thường buộc người trực tìm lại toàn bộ dữ liệu. Cảnh báo nên cung cấp thời điểm UTC và giờ vận hành, hành vi, danh tính thực, tài khoản đặc quyền, tài nguyên, lý do lệch lịch, kết quả kiểm tra grant và các bằng chứng ngữ cảnh.
+An alert stating only "after-hours login" usually forces the on-call analyst to hunt down all the data. Alerts should provide UTC and operational timestamps, action, actual identity, privileged account, resource, schedule-deviation reasons, grant check results, and contextual evidence.
 
-Ví dụ thông báo ngắn gọn:
+Example concise notification:
 
 ```text
-Danh tính: operator-17
-Hành vi: mở phiên quản trị tới db-prod-03
-Thời điểm: 2026-10-06 15:15:00 UTC
-Giờ vận hành: 2026-10-06 22:15:00 Asia/Ho_Chi_Minh
-Lý do: ngoài ca đã phân công; sớm hơn cửa sổ change
-Grant liên quan: grant-961; cần kiểm chứng hiệu lực tại event time
-Chất lượng thời gian: nguồn đồng bộ; ingestion trễ 4 giây
-Tham chiếu: event pam-event-7421, session session-7421
+Identity: operator-17
+Action: opened admin session to db-prod-03
+Time UTC: 2026-10-06 15:15:00 UTC
+Operational time: 2026-10-06 22:15:00 Asia/Ho_Chi_Minh
+Reason: outside assigned shift; earlier than change window
+Related grant: grant-961; verify validity at event time
+Time quality: synchronized source; ingestion lag 4 seconds
+References: event pam-event-7421, session session-7421
 ```
 
-Nếu một phiên phát sinh nhiều sự kiện tương tự, có thể gom cảnh báo theo danh tính, tài nguyên, phiên và khoảng thời gian. Gom cảnh báo chỉ giảm thông báo lặp, không xóa sự kiện và không bỏ qua hành vi mới có mức ảnh hưởng cao hơn trong cùng phiên. Cần tránh gộp mọi tài nguyên của một tài khoản dùng chung thành một cảnh báo quá rộng.
+If a session emits many similar events, alerts can be grouped by identity, resource, session, and timeframe. Alert grouping only reduces repeated notifications; it must not delete events or ignore new higher-impact behaviors inside the same session. Avoid merging all resources of a shared account into one overly broad alert.
 
-## 9. Quy trình điều tra và phản ứng
+## 9. Investigation and response workflow
 
-### Bước 1: Xác nhận sự kiện và chất lượng thời gian
+### Step 1: Confirm events and time quality
 
-Đọc bản ghi nguồn để xác định hành động, kết quả thành công hoặc thất bại, event time và thời gian nhận log. Kiểm tra clock health, chuyển đổi múi giờ và các bản ghi trùng. Khi chưa chắc timestamp, giữ trạng thái chưa xác định và dùng nguồn đối chiếu phù hợp thay vì bỏ cảnh báo.
+Read raw records to determine action, success or failure outcome, event time, and ingestion time. Check clock health, time-zone conversions, and duplicate records. When timestamps are uncertain, hold an undetermined state and use appropriate reference sources instead of dropping the alert.
 
-### Bước 2: Xác minh người hoặc workload thực sự sử dụng quyền
+### Step 2: Verify the person or workload actually using privileges
 
-Nối phiên với người yêu cầu, luồng xác thực, thiết bị hoặc workload identity. Đối với tài khoản đặc quyền dùng chung, cần bằng chứng của PAM hoặc hệ thống cấp quyền để xác định người sử dụng; không quy kết chỉ dựa vào username trên máy chủ.
+Connect the session to the requester, auth flow, device, or workload identity. For shared privileged accounts, PAM or entitlement-system evidence is needed to determine the operator; never attribute based solely on server username.
 
-Nếu cần liên hệ người quản trị, dùng kênh xác minh đã được tổ chức quản lý, không chỉ dựa vào chính phiên đang bị nghi ngờ. Xác nhận của người dùng là một bằng chứng cần đối chiếu với phạm vi công việc và log.
+If contacting the admin is needed, use verification channels managed by the organization, not solely the suspect session itself. User confirmation is one piece of evidence to cross-check against work scope and logs.
 
-### Bước 3: Đối chiếu lịch, quyền và công việc
+### Step 3: Cross-check schedule, privileges, and work
 
-Kiểm tra ca trực, change, incident và grant tại thời điểm sự kiện. Xác nhận ai phê duyệt, phê duyệt lúc nào, tài nguyên nào, quyền gì và thời hạn nào. Bằng chứng cần phản ánh trạng thái có hiệu lực lúc truy cập; việc ticket hiện tại đã được chỉnh sửa không đủ để tái tạo trạng thái quá khứ.
+Inspect shifts, changes, incidents, and grants at event time. Confirm who approved, when, which resource, which privileges, and for what duration. Evidence must reflect the state effective at access time; a ticket edited later is insufficient to reconstruct past state.
 
-### Bước 4: Xem chuỗi hành vi liên quan
+### Step 4: Inspect the related sequence of behaviors
 
-Đặt sự kiện vào timeline: xác thực, yêu cầu quyền, checkout secret, mở phiên, nâng quyền, thao tác, kết thúc và thu hồi. Tìm thay đổi tài nguyên, cách truy cập, quyền hoặc thiết bị. Xác định có đường truy cập trực tiếp bỏ qua PAM hay không nếu log cho thấy sự khác biệt giữa gateway và hệ thống đích.
+Place events on a timeline: authentication, privilege request, secret checkout, session open, elevation, operations, termination, and revocation. Look for changes in resource, access method, privilege, or device. Determine whether direct access paths bypassing PAM exist if logs show discrepancies between gateway and target systems.
 
-### Bước 5: Phản ứng theo bằng chứng và mức ảnh hưởng
+### Step 5: Respond based on evidence and impact
 
-Tùy kết quả, hành động có thể là yêu cầu xác minh bổ sung, tăng giám sát, yêu cầu phê duyệt tiếp, thu hồi grant, kết thúc phiên hoặc đưa credential vào quy trình xử lý lộ lọt. Việc kết thúc phiên hay rotation phải xét tác động tới dịch vụ và thực hiện theo runbook đã được cấp thẩm quyền.
+Depending on findings, actions may include requiring additional verification, increasing monitoring, seeking follow-up approval, revoking grants, terminating sessions, or placing credentials into exposure handling. Terminating sessions or rotating credentials must consider service impact and follow authorized runbooks.
 
-Không tự động khóa mọi tài khoản chỉ vì hoạt động vào một giờ hiếm gặp. Tự động hóa có thể áp dụng cho những điều kiện đã xác định rõ, chẳng hạn một yêu cầu ngoài thời hạn quyền phải bị cơ chế cấp quyền từ chối; còn kết luận lạm dụng từ hành vi lệch giờ cần mức bằng chứng phù hợp.
+Do not automatically lock every account merely for operating at a rare hour. Automation can apply to clearly defined conditions—for example, a request outside privilege windows must be rejected by the granting mechanism—whereas concluding abuse from off-hours behavior requires proportional evidence.
 
-### Bước 6: Kết luận và phản hồi vào hệ thống giám sát
+### Step 6: Conclude and feed back into monitoring
 
-Lưu kết luận như hoạt động hợp lệ đã giải thích, hoạt động nghi ngờ cần điều tra tiếp, hành vi lạm dụng đã xác nhận hoặc không đủ dữ liệu. Nếu là ca trực mới, cập nhật lịch được quản lý; nếu là lỗi telemetry, sửa nguồn dữ liệu; nếu là một ngoại lệ một lần, đặt thời hạn cho ngoại lệ thay vì mở rộng baseline vĩnh viễn.
+Record outcomes such as explained valid activity, suspicious activity needing further investigation, confirmed abuse, or insufficient data. If it is a new shift, update managed schedules; if it is a telemetry bug, fix the data source; if it is a one-time exception, set an expiration date rather than permanently widening the baseline.
 
-## 10. Bằng chứng và khả năng tái hiện quyết định
+## 10. Evidence and decision reproducibility
 
-Để phục vụ kiểm toán hoặc ứng phó sự cố, cần có khả năng giải thích vì sao cùng một timestamp được đánh giá như vậy tại thời điểm phát hiện. Một bộ bằng chứng nên gồm:
+For auditing or incident response, you must be able to explain why a timestamp was evaluated as it was at detection time. An evidence package should contain:
 
-- Bản ghi gốc hoặc tham chiếu có kiểm soát tới nguồn, event ID và session ID.
-- Timestamp gốc, giá trị UTC đã chuẩn hóa, múi giờ vận hành và tình trạng đồng hồ.
-- Phiên bản lịch, baseline và quy tắc đã được dùng; mức đầy đủ của mẫu lịch sử.
-- Phạm vi và trạng thái grant, change hoặc incident tại event time.
-- Reason code, các tín hiệu liên quan, kết luận và người hoặc hệ thống đã xử lý.
-- Hành động phản ứng, thời điểm thực hiện và kết quả kiểm tra sau phản ứng.
+- Raw records or controlled references to source, event ID, and session ID.
+- Original timestamp, UTC-normalized value, operational time zone, and clock health.
+- Versions of schedules, baselines, and rules used; completeness of historical samples.
+- Scope and status of grants, changes, or incidents at event time.
+- Reason codes, related signals, conclusion, and human or system handler.
+- Response actions, execution timestamps, and post-response verification outcomes.
 
-Quản lý quyền đọc bằng chứng theo least privilege. Nội dung phiên quản trị có thể chứa dữ liệu nhạy cảm; không sao chép toàn bộ nội dung đó vào ticket hay kênh cảnh báo rộng. Giữ lịch sử thay đổi quyết định và cấu hình, áp dụng thời hạn lưu trữ phù hợp với chính sách của tổ chức.
+Manage evidence read access under least privilege. Admin session contents may hold sensitive data; do not copy entire contents into tickets or broad alert channels. Retain decision and configuration change histories with retention periods aligned to organizational policy.
 
-## 11. Bài thực hành mô phỏng
+## 11. Simulation practice
 
-### 11.1. Chuẩn bị dữ liệu giả lập
+### 11.1. Preparing synthetic data
 
-Không cần dùng credential hay truy cập production. Tạo một tập sự kiện giả với cùng quy ước UTC, gồm hai loại danh tính: người quản trị có ca 08:00–17:00 và dịch vụ backup có cửa sổ 02:00–02:20 theo `Asia/Ho_Chi_Minh`. Khai báo một change và grant của người quản trị từ 23:00 đến 00:00 sang ngày kế tiếp.
+No real credentials or production access needed. Create a synthetic event set with a common UTC convention, covering two identity types: an admin with shifts 08:00–17:00 and a backup service with a window 02:00–02:20 in `Asia/Ho_Chi_Minh`. Declare a change and grant for the admin from 23:00 to 00:00 crossing into the next day.
 
-Cho mỗi sự kiện, tính riêng bốn kết quả: khớp lịch vận hành, lệch baseline, hiệu lực grant nếu có yêu cầu, và chất lượng thời gian. Sau đó ghi lý do, ngữ cảnh giải thích và hành động đề xuất.
+For each event, compute four outcomes separately: schedule match, baseline deviation, grant validity if required, and time quality. Then document reasons, explanatory context, and recommended actions.
 
-### 11.2. Các trường hợp cần kiểm thử
+### 11.2. Test cases to verify
 
-| Dữ liệu kiểm thử | Kết quả mong đợi |
+| Test data | Expected outcome |
 |---|---|
-| Phiên người quản trị lúc 10:00 đúng ca và quyền | Không có lý do bất thường về giờ từ lịch ca |
-| Phiên người quản trị lúc 23:10 có change và grant khớp | Giữ dấu hiệu lệch baseline; ghi nhận lời giải thích đã xác minh |
-| Phiên cùng giờ nhưng trên tài nguyên khác | Change cũ không giải thích phạm vi mới |
-| Phiên mới đúng thời điểm `end` của grant | Nằm ngoài khoảng `[start, end)` |
-| Sự kiện trước và sau nửa đêm trong cùng cửa sổ | Xử lý bằng timestamp đầy đủ, không đảo thứ tự giờ |
-| Sự kiện 14:00 nhận lúc 02:00 hôm sau | Đánh giá hành vi theo 14:00; ghi riêng độ trễ |
-| Timestamp không có offset và không có cấu hình múi giờ nguồn | Chưa đủ cơ sở chuẩn hóa, không tự gán múi giờ máy phân tích |
-| Tài khoản mới chỉ có hai phiên lịch sử | Không kết luận mạnh từ baseline cá nhân chưa đủ mẫu |
-| Job backup lúc 02:05, đúng workload và phạm vi | Khớp lịch dịch vụ dù ngoài giờ hành chính |
-| Đăng nhập tương tác bằng tài khoản backup lúc 02:05 | Lịch đúng không miễn trừ bất thường về loại truy cập |
-| Bản ghi bị gửi lại cùng event ID | Không tạo thêm cảnh báo trùng; vẫn truy vết được sự kiện |
+| Admin session at 10:00 matching shift and privilege | No off-hours reason from shift schedule |
+| Admin session at 23:10 with matching change and grant | Retains baseline-deviation flag; records verified explanation |
+| Session at same hour yet on a different resource | Prior change does not explain new scope |
+| New session exactly at grant `end` timestamp | Falls outside `[start, end)` interval |
+| Events before and after midnight within same window | Processed using full timestamps without inverting hour order |
+| Event at 14:00 received at 02:00 next day | Behavior evaluated at 14:00; lag recorded separately |
+| Timestamp without offset and no source timezone config | Insufficient basis to normalize; do not assume analyzer timezone |
+| New account with only two historical sessions | Do not draw strong conclusions from sample-starved personal baseline |
+| Backup job at 02:05, matching workload and scope | Matches service schedule despite off-hours timing |
+| Interactive login with backup account at 02:05 | Valid schedule does not exempt access-type anomaly |
+| Re-sent record with same event ID | Does not emit duplicate alert; event remains traceable |
 
-Nếu hệ thống phục vụ vùng có đổi giờ mùa hè, bổ sung tình huống giờ bị lặp hoặc bị bỏ qua. Kiểm tra rằng cách xử lý phù hợp với lịch đã công bố, không phụ thuộc ngẫu nhiên vào timezone của máy chạy thử.
+If the system serves regions with daylight saving time, add cases for repeated or skipped hours. Verify handling aligns with published schedules rather than depending arbitrarily on the test runner's machine timezone.
 
-### 11.3. Tiêu chí hoàn thành thực hành
+### 11.3. Practice completion criteria
 
-Người học cần giải thích được từng kết quả bằng dữ liệu cụ thể, tái hiện được chuyển đổi thời gian và nêu được thông tin còn thiếu. Một kết quả “chưa xác định vì thiếu timestamp đáng tin” là đúng nếu dữ liệu không đủ; tự chọn một múi giờ để tạo kết luận dứt khoát là sai phương pháp.
+Learners must explain each outcome with concrete data, reproduce time conversions, and state missing information. An "undetermined due to missing reliable timestamp" result is right when data is insufficient; picking an arbitrary time zone to force a definitive conclusion is methodologically wrong.
 
-## 12. Đo hiệu quả và tránh các lỗi thường gặp
+## 12. Measuring effectiveness and avoiding common mistakes
 
-Theo dõi khối lượng cảnh báo, tỷ lệ cảnh báo có đủ ngữ cảnh, thời gian xử lý và mức độ bao phủ nguồn log. Với các cảnh báo đã điều tra và có kết luận rõ, có thể tính tỷ lệ cảnh báo thực sự cần xử lý theo định nghĩa của đội vận hành. Cần tách những trường hợp chưa có kết luận; không coi chúng mặc nhiên là đúng hoặc sai để làm đẹp số liệu.
+Track alert volume, rate of alerts with sufficient context, handling time, and log source coverage. Among investigated alerts with clear outcomes, calculate the actionable alert rate as defined by operations. Separate undetermined cases; never treat them implicitly as true or false positives to polish metrics.
 
-Để đánh giá khả năng phát hiện, dùng các kịch bản giả lập đã biết và các sự cố đã xác nhận. Chỉ quan sát một dashboard không có cảnh báo không chứng minh hệ thống phát hiện tốt; có thể collector đang ngừng gửi dữ liệu hoặc nguồn chưa được tích hợp.
+To assess detection capability, rely on known synthetic scenarios and confirmed incidents. Observing a dashboard with zero alerts does not prove good detection; collectors may have stopped sending data or sources may be unintegrated.
 
-| Lỗi thiết kế | Hậu quả | Cách điều chỉnh |
+| Design mistake | Consequence | Fix |
 |---|---|---|
-| Một lịch giờ hành chính cho mọi tài khoản | Nhiễu ở đội trực và dịch vụ tự động | Phân theo loại danh tính, ca và lịch job |
-| Dùng ingestion time làm giờ truy cập | Cảnh báo sai khi log đến muộn | Giữ và kiểm tra event time, đo độ trễ riêng |
-| Tin mọi change đang mở | Ngoại lệ quá rộng | Khớp người, tài nguyên, tác vụ và thời hạn |
-| Lấy lịch sử làm bằng chứng cho phép | Bình thường hóa hành vi không hợp lệ | Tách baseline khỏi kiểm tra quyền và chính sách |
-| Bỏ hết cảnh báo trong maintenance | Mất tín hiệu ngoài phạm vi thay đổi | Chỉ điều chỉnh lý do liên quan tới cửa sổ đã xác minh |
-| Khóa tự động theo một tín hiệu giờ | Gián đoạn vận hành hợp lệ | Dùng phản ứng có điều kiện và mức bằng chứng phù hợp |
-| Không lưu phiên bản baseline | Không giải thích được quyết định cũ | Ghi phiên bản và bằng chứng tại lúc đánh giá |
+| One business-hours schedule for all accounts | Noise for on-call teams and automated services | Segment by identity type, shifts, and job schedules |
+| Using ingestion time as access time | False alerts when logs arrive late | Preserve and check event time; measure lag separately |
+| Trusting any open change ticket | Overly broad exemptions | Match person, resource, task, and validity window |
+| Taking history as proof of authorization | Normalizes unauthorized behavior | Separate baselines from entitlement and policy checks |
+| Suppressing all alerts during maintenance | Misses signals outside change scope | Adjust only reasons tied to the verified window |
+| Auto-locking on a single time signal | Disrupts legitimate operations | Use conditional responses proportional to evidence |
+| Not versioning baselines | Cannot explain past decisions | Record versions and evidence at evaluation time |
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge self-check
 
-**Một người thường làm ca đêm có nên luôn bị cảnh báo vì truy cập lúc 02:00 không?** Không. Cần so với ca đã xác minh và baseline phù hợp. Quyền, tài nguyên và hành vi vẫn phải được kiểm tra độc lập.
+**Should someone who regularly works night shifts always trigger alerts for accessing at 02:00?** No. Compare against verified shifts and appropriate baselines. Privileges, resources, and actions must still be verified independently.
 
-**Change từ 23:00 đến 00:00 có hợp thức hóa phiên mới lúc 00:05 không?** Không. Cần có quyền hợp lệ tại thời điểm mở phiên; lịch sử của người dùng hoặc change đã kết thúc không tự gia hạn quyền.
+**Does a change from 23:00 to 00:00 legitimize a new session at 00:05?** No. Valid privileges must exist at session-open time; user history or an ended change does not automatically extend privileges.
 
-**Một sự kiện đúng giờ quen thuộc có thể nguy hiểm không?** Có. Kẻ lạm dụng có thể hoạt động trong giờ bình thường; thời gian chỉ là một chiều giám sát, không thay thế least privilege, xác thực, kiểm tra grant hay giám sát thao tác.
+**Can an event during a familiar hour be dangerous?** Yes. Abusers can operate during normal hours; time is only one monitoring dimension and never replaces least privilege, authentication, grant checks, or action monitoring.
 
-**Thông tin quan trọng nhất khi cảnh báo “khác giờ thường lệ” là gì?** Là mốc thời gian đáng tin, danh tính thực, baseline hoặc lịch đang so sánh, quyền có hiệu lực, phạm vi công việc và bằng chứng giải thích sự khác biệt. Thiếu các yếu tố này, cảnh báo khó được xử lý đúng.
+**What is the most important information in an "unusual time" alert?** Reliable timestamps, actual identity, baseline or schedule compared against, active privileges, work scope, and evidence explaining the difference. Without these elements, alerts are hard to handle properly.
 
-Phát hiện atypical time có giá trị khi nó tạo được một câu hỏi điều tra cụ thể và có thể kiểm chứng. Trong PAM, kết quả cần nối thời điểm với người sử dụng, quyền được cấp và công việc thực tế, để vừa nhận ra lạm dụng đặc quyền vừa hỗ trợ vận hành hợp lệ.
+Atypical time detection has value when it formulates a concrete, verifiable investigative question. In PAM, outcomes must link timing to the operator, granted privileges, and actual work, so you can catch privilege abuse while supporting legitimate operations.

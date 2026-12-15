@@ -1,31 +1,31 @@
-# Test data subject flow: Kiểm thử vòng đời yêu cầu của chủ thể dữ liệu từ tiếp nhận đến xác minh hoàn tất
+# Test Data Subject Flow: Testing the Data Subject Request Lifecycle from Intake to Verified Completion
 
-> **Chương:** Testing  
-> **Chủ đề:** Test data subject flow  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Testing  
+> **Topic:** Test data subject flow  
+> **Module:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Designing data classification and minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scope. Learners apply masking, collection limitation, retention, data deletion, and protection for logs, copies, and test data throughout the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **data subject flow** và phạm vi kiểm thử các yêu cầu liên quan đến dữ liệu của một cá nhân, từ tiếp nhận, xác minh, đánh giá đến thực thi, thông báo và bằng chứng.
-2. Tách **quyền theo quy định/hợp đồng/chính sách áp dụng** khỏi việc triển khai kỹ thuật; không giả định mọi chủ thể có cùng quyền hay mọi request phải được chấp nhận và xử lý trong một thời hạn cố định.
-3. Viết ma trận test **request type × actor × subject × tenant × source/derived copies × processor × retention/hold × outcome** với expected results có thể kiểm chứng.
-4. Kiểm thử **xác minh danh tính theo rủi ro**, quyền đại diện, account recovery, nhiều định danh và giới hạn dữ liệu cần thu khi xử lý yêu cầu.
-5. Thiết kế test flows cho **truy cập/bản sao dữ liệu, sửa sai, xóa, hạn chế xử lý, phản đối, rút lại chấp thuận, di chuyển dữ liệu** và các tình huống không đủ điều kiện.
-6. Theo vết dữ liệu ở **database, object storage, logs, caches, search/OCR, analytics, AI/RAG, events, backups, test environments và third parties**, thay vì chỉ kiểm tra bảng nguồn.
-7. Phân biệt **REQUEST_ACCEPTED, REQUEST_APPROVED, WORK_APPLIED, TARGET_VERIFIED và RESPONSE_DELIVERED**; phát hiện kết luận hoàn tất giả do ACK hoặc chỉ thực thi một bước.
-8. Kiểm thử **retention exception, preservation hold, identity conflicts, shared records, stale replay, retry/idempotency, concurrency, failure recovery và restore reconciliation**.
-9. Thực hành **SQL metadata ledger, JSON event contract, Java/Spring Boot workflow skeleton, policy-as-code YAML và JUnit tests** với dữ liệu hoàn toàn hư cấu.
-10. Đánh giá **an ninh của response**, nguy cơ lộ dữ liệu người khác, minimization của audit logs và tiêu chí dừng xử lý khi scope chưa rõ.
-11. Xây dựng **regression suite và synthetic end-to-end case study** cho một hệ thống giao vận đa tenant.
-12. Lập checklist release, đo coverage và ghi **PARTIAL/UNKNOWN** khi chưa chứng minh kết quả tại từng target.
+1. Explain **data subject flow** and the testing scope for individual data requests—from intake, verification, and assessment to execution, notification, and evidence.
+2. Separate **rights under applicable regulations/contracts/policies** from technical implementation; never assume every subject shares identical rights or every request must be granted and finished within one hardcoded timeframe.
+3. Author test matrices spanning **request type × actor × subject × tenant × source/derived copies × processor × retention/hold × outcome** with verifiable expected results.
+4. Test **risk-proportional identity verification**, delegated authority, account recovery, multiple identifiers, and minimizing personal proof collected while handling requests.
+5. Design test flows for **access/data copies, rectification, erasure/deletion, processing restriction, objection, consent withdrawal, portability**, and ineligible scenarios.
+6. Trace personal data across **databases, object storage, logs, caches, search/OCR, analytics, AI/RAG, event streams, backups, test environments, and third parties** rather than checking only the source table.
+7. Distinguish **REQUEST_ACCEPTED, REQUEST_APPROVED, WORK_APPLIED, TARGET_VERIFIED, and RESPONSE_DELIVERED**; detect false completion caused by ACKs or single-step execution.
+8. Test **retention exceptions, preservation holds, identity conflicts, shared multi-subject records, stale replays, retries/idempotency, concurrency, failure recovery, and restore reconciliation**.
+9. Practice **SQL metadata ledgers, JSON event contracts, Java/Spring Boot workflow skeletons, policy-as-code YAML, and JUnit tests** using completely synthetic data.
+10. Evaluate **response security**, cross-subject disclosure risks, audit log minimization, and stop criteria when scope remains unclear.
+11. Build a **regression suite and synthetic end-to-end case study** for a multi-tenant delivery platform.
+12. Produce release checklists, measure coverage, and mark **PARTIAL/UNKNOWN** wherever per-target outcomes remain unproven.
 
-## 1. Test data subject flow là gì?
+## 1. What Is Test Data Subject Flow?
 
-**Test data subject flow** là kiểm thử toàn bộ chuỗi xử lý một yêu cầu của người có dữ liệu được tổ chức xử lý, chẳng hạn yêu cầu được xem dữ liệu, sửa dữ liệu sai, xóa dữ liệu trong phạm vi được phép hoặc phản đối một mục đích sử dụng. Trọng tâm không phải một endpoint trả mã HTTP đúng, mà là **đúng người, đúng quyền, đúng dữ liệu, đúng quyết định, đúng xử lý, đúng người nhận và đúng bằng chứng**.
+**Test data subject flow** validates the entire processing pipeline for requests submitted by individuals whose data an organization handles—such as requests to view data, correct errors, delete eligible records, or object to specific processing purposes. The focus is not an endpoint returning an HTTP status code, but ensuring **the right person, right authority, right data, right decision, right execution, right recipient, and right evidence**.
 
-Một yêu cầu có thể đi qua:
+A request typically traverses:
 
 ~~~text
 Intake / request registration
@@ -39,48 +39,48 @@ Intake / request registration
   -> keep scoped decision/evidence and review leftovers
 ~~~
 
-Ví dụ một người muốn xóa contact data của đơn hàng đã kết thúc. Một service xóa phone khỏi bảng **customers** nhưng còn phone trong **shipment_events, PDF evidence, support tickets, search index, BI export và vendor cache** thì không được tự kết luận mọi dữ liệu liên quan đã được xử lý. Kết quả có thể là **PARTIAL** hoặc cần exception có căn cứ.
+For instance, a customer requests deletion of contact data from completed orders. If one service nulls out `phone` in the **customers** table while leaving it in **shipment_events, proof PDFs, support tickets, search indexes, BI exports, and vendor caches**, the system cannot claim everything related was disposed. Outcome status may read **PARTIAL** or reflect an approved exception.
 
-### 1.1. Flow khác API operation đơn lẻ
+### 1.1. A Flow Differs from a Single API Operation
 
-| Thành phần | Có thể kiểm tra riêng | Chưa chứng minh |
+| Component | Verifiable Individually | Does Not Prove |
 | --- | --- | --- |
-| HTTP POST /subject-requests | Request nhận được, validation và response code | Danh tính hợp lệ, phạm vi đầy đủ |
-| Identity verifier | Actor có bằng chứng đủ trong case | Quyền pháp lý tự động được duyệt |
-| Policy engine | Có decision kèm lý do | Downstream đã thực thi |
-| Deletion worker | Một target báo xóa | Caches/backups/vendor đã được xử lý |
-| Email notification | Có gửi status tới contact | Đúng subject, secure delivery, không lộ dữ liệu |
-| Audit ticket | Có bằng chứng một số bước | Toàn bộ request đã hoàn thành |
-| Dashboard green | Các metrics không báo lỗi | Các target ngoài inventory không tồn tại |
+| `POST /subject-requests` | Request parsed, validated, accepted | Identity authentic or scope complete |
+| Identity verifier | Actor supplied sufficient proof for case | Legal right automatically approved |
+| Policy engine | Produced reasoned decision | Downstream targets executed |
+| Deletion worker | One store reported cleanup | Caches/backups/vendors handled |
+| Email notification | Status notice dispatched | Right recipient, secure link, no extra leakage |
+| Audit ticket | Logged certain steps | Entire request verified end-to-end |
+| Green dashboard | Metrics report no errors | Uninventoried targets do not exist |
 
-### 1.2. Data subject flow không chỉ là xóa dữ liệu
+### 1.2. Data Subject Flows Are More Than Erasure
 
-Người học cần kiểm tra **truy cập thông tin, sửa sai, giới hạn xử lý, phản đối, di chuyển dữ liệu và rút lại chấp thuận** trong trường hợp các quyền hoặc thao tác đó áp dụng. Xóa nhầm một hồ sơ đang cần sửa có thể gây hại, còn chia sẻ bản export sai người có thể tạo sự cố nghiêm trọng hơn việc từ chối một yêu cầu không rõ danh tính.
+Learners must also validate **access, rectification, processing restriction, objection, portability, and consent withdrawal** where applicable. Mistakenly deleting a record slated for rectification harms integrity, whereas exporting data to the wrong recipient creates a far worse incident than halting an unverified request.
 
-### 1.3. Không đồng nhất “request hợp lệ” với “được xóa hết”
+### 1.3. Never Equate "Valid Request" with "Delete Everything"
 
-Một yêu cầu hợp lệ có thể dẫn tới **thực hiện đầy đủ, thực hiện một phần, từ chối có lý do, chờ bổ sung thông tin hoặc hạn chế xử lý trong khi đánh giá**. Cần xem quy định, hợp đồng và trường hợp cụ thể. Không tự đặt luật bắt buộc xóa mọi log, giao dịch, bản chứng cứ hoặc backup ngay lập tức.
+A valid request can result in **full execution, partial execution, reasoned denial, clarification pause, or interim restriction during review**. Outcomes depend on laws, contracts, and context. Never invent blanket mandates wiping every log, financial transaction, evidence document, or backup immediately.
 
-## 2. Phạm vi quyền và giả định pháp lý khi viết test
+## 2. Rights Scope and Legal Assumptions When Writing Tests
 
-Những khái niệm như **access, rectification, erasure, restriction, objection, portability, withdrawal of consent** xuất hiện trong các hệ thống quyền dữ liệu ở nhiều nơi, nhưng **điều kiện, giới hạn, ngoại lệ, thời hạn và hình thức thực hiện có thể khác nhau** tùy luật, vai trò tổ chức, quan hệ hợp đồng, data category và hoàn cảnh.
+Concepts such as **access, rectification, erasure, restriction, objection, portability, and consent withdrawal** appear across many privacy frameworks, yet **eligibility conditions, exceptions, deadlines, and formats vary** by jurisdiction, controller/processor role, contracts, data category, and context.
 
-### 2.1. Phân loại rule nguồn
+### 2.1. Classifying Rule Sources
 
-| Rule source | Ví dụ nội dung có thể cần xét | Cách dùng trong test |
+| Rule Source | Example Factors | How Tests Use It |
 | --- | --- | --- |
-| Applicable law/regulation | Quyền/điều kiện, response time, ngoại lệ, notification | Gắn legalRuleRef được legal/privacy xác nhận |
-| Contract/data processing agreement | Nghĩa vụ hỗ trợ, bên có trách nhiệm, subprocessor | Gắn contractRef/processorRef |
-| Internal policy | Data retention, classification, verification method | PolicyVersion và owner |
-| Business workflow | Giao hàng, tranh chấp, hóa đơn, support | PurposeRef, caseRef, expected state |
-| Security controls | Tenant isolation, authentication, audit | Technical acceptance criteria |
-| Data lifecycle decisions | Deletion hold/correction/retention exception | Current authoritative decision ledger |
+| Applicable law/regulation | Eligibility, response timelines, exceptions, notice rules | Reference legal/privacy-approved `legalRuleRef` |
+| Contract / DPA | Assistance obligations, roles, subprocessors | Reference `contractRef`/`processorRef` |
+| Internal policy | Retention, classification, verification tiers | `PolicyVersion` and owner |
+| Business workflow | Fulfillment, disputes, billing, support | `PurposeRef`, `caseRef`, expected states |
+| Security controls | Tenant isolation, authentication, auditing | Technical acceptance gates |
+| Lifecycle decisions | Holds, corrections, retention exceptions | Authoritative current decision ledger |
 
-**Không** suy rằng chỉ vì giao diện có nút "Delete my data" thì mọi request phải được xóa ngay, hoặc chỉ vì một bảng có retention job thì đáp ứng đủ yêu cầu của chủ thể.
+**Never** assume a "Delete my data" UI button mandates instant global wiping, nor assume a nightly retention cleanup job satisfies every subject-rights workflow.
 
-### 2.2. Mục tiêu kiểm thử là tuân theo rule được cấu hình và duyệt
+### 2.2. Testing Against Configured and Approved Rules
 
-Ví dụ:
+Example metadata:
 
 ~~~yaml
 rule_context:
@@ -92,17 +92,17 @@ rule_context:
   responsible_owner_ref: PRIVACY_OPERATIONS
 ~~~
 
-Đây là **metadata giả định**, không khẳng định nghĩa vụ thực tế của bất kỳ quốc gia nào. Test sẽ xác minh hệ thống chọn đúng version/case và trả decision đúng policy. Nghiệp vụ và pháp lý phải phê duyệt các expected outcomes trước khi test.
+This represents **hypothetical test metadata**, making zero claims about statutory obligations in any jurisdiction. Tests confirm the system resolves exact rule versions and outputs policy-consistent decisions pre-approved by business and legal owners.
 
-### 2.3. Quyền được xác nhận ở phạm vi nào?
+### 2.3. Within What Scope Are Rights Granted?
 
-Một người có thể được truy cập dữ liệu của chính mình nhưng không tự có quyền xem **ghi chú nội bộ của nhân viên, thông tin cá nhân của người khác, tài liệu có bảo mật riêng hoặc secrets vận hành**. Một yêu cầu sửa contact không phải quyền sửa trường payment settlement. Test không để **subjectRef** trở thành bypass của authorization.
+Subjects entitled to view their own records do not gain access to **internal employee notes, other people's personal details, confidential documents, or operational secrets**. Requesting contact correction grants no authority to modify payment settlement amounts. Never let **`subjectRef`** bypass authorization.
 
-### 2.4. Thời hạn xử lý không phải số ngày mặc định
+### 2.4. Deadlines Are Never Hardcoded Day Counts
 
-Nếu chính sách áp dụng nêu deadline, tính từ **mốc có thẩm quyền** và xem điều kiện gia hạn, tạm dừng, thời gian xác minh hoặc các ngày đặc biệt theo luật/chính sách. Không đưa số 30/60/90 ngày thành kết luận phổ quát; bài sẽ minh họa với **deadlinePolicyRef** và injected clock.
+Where policies set response deadlines, calculate from the **authoritative start trigger** accounting for extensions, clarification pauses, identity-proof delays, or local calendar rules. Avoid asserting universal 30/60/90-day constants; parameterize via **`deadlinePolicyRef`** and injected clocks.
 
-## 3. Vòng đời chuẩn: Intake, verify, decide, execute, verify, respond
+## 3. Standard Lifecycle: Intake, Verify, Decide, Execute, Verify, Respond
 
 ~~~mermaid
 flowchart TD
@@ -124,90 +124,90 @@ flowchart TD
     I --> C
 ~~~
 
-### 3.1. Sáu điểm cần test
+### 3.1. Six Test Checkpoints
 
-1. **Intake:** Không thu thêm CCCD, ảnh giấy tờ hoặc phone nếu chưa cần; có requestRef và idempotency.
-2. **Verification:** Người yêu cầu thực sự có quyền đại diện cho dữ liệu/đối tượng; phương thức đủ theo rủi ro.
-3. **Decision:** Xác định đúng quyền/mục đích, phạm vi, các bản ghi và ngoại lệ.
-4. **Execution:** Mỗi hệ thống nhận nhiệm vụ đúng operation/record/field/version.
-5. **Verification:** Có bằng chứng hiệu lực tại đúng target, không chỉ nhận ACK.
-6. **Response and evidence:** Thông báo đúng người qua kênh an toàn và lưu audit tối thiểu.
+1. **Intake:** Never collect ID cards, selfies, or phone numbers upfront unless justified; enforce `requestRef` and idempotency.
+2. **Verification:** Confirm requester authority over target data/subject using risk-proportional assurance.
+3. **Decision:** Resolve right/purpose, record scope, and valid exceptions/holds.
+4. **Execution:** Dispatch scoped `operation/record/field/version` instructions per target.
+5. **Verification:** Gather target-side effectiveness proof rather than trusting ACKs.
+6. **Response & Evidence:** Notify the verified recipient via secure channels while keeping audit logs minimal.
 
-### 3.2. Một yêu cầu có nhiều nhánh kết quả
+### 3.2. One Request Branches Across Targets
 
-Trong một request xóa, **bảng contact** có thể xử lý, **chứng từ kế toán** có thể bị giữ theo rule áp dụng, **analytics store** cần kiểm tra, còn **vendor backup** có evidence hạn chế. Một Boolean "deleted=true" là quá thô và dễ dẫn tới trả lời sai.
+Within one deletion request, **contact tables** may purge, **accounting records** stay preserved under rule exceptions, **analytics stores** need checking, and **vendor backups** report limited evidence. A single boolean `deleted=true` invites misleading replies.
 
-### 3.3. Tách trạng thái tiến trình và trạng thái dữ liệu
+### 3.3. Separate Workflow Progress from Data State
 
-**REQUEST_APPROVED** không phải **DATA_DELETED**. **DELETE_APPLIED** không phải **DELETE_VERIFIED**. **NOTIFICATION_SENT** không phải **NOTIFICATION_RECEIVED**. Cần lưu cả workflow state và per-target disposition/verification state.
+**REQUEST_APPROVED** is not **DATA_DELETED**. **DELETE_APPLIED** is not **DELETE_VERIFIED**. **NOTIFICATION_SENT** is not **NOTIFICATION_RECEIVED**. Store workflow states independently from per-target disposition/verification states.
 
-## 4. Các vai trò và trust boundaries
+## 4. Roles and Trust Boundaries
 
-| Vai trò | Công việc | Rủi ro cần test |
+| Role | Responsibility | Testing Risks |
 | --- | --- | --- |
-| Data subject | Người liên quan trực tiếp đến dữ liệu | Account hijack, stale identity |
-| Representative/guardian/agent | Yêu cầu thay người khác nếu có căn cứ | Quyền đại diện hết hạn, sai phạm vi |
-| Privacy/case officer | Đánh giá và quyết định theo policy | Overprivileged access, approval ngoài thẩm quyền |
-| Identity service | Xác minh mức đủ cho case | Over-collection giấy tờ, verification bypass |
-| Data owner | Xác định asset/retention/correction | Không biết các data copies |
-| Subject resolution service | Nối identifiers tới asset | Nhầm người cùng tên/phone, cross-tenant |
-| Execution worker | Thực hiện sửa/xóa/restrict/export | Idempotency, scope, retries |
-| Processor/third party | Thực hiện phần được giao và phản hồi | Bản sao tại vendor và subprocessor |
-| Evidence verifier | Kiểm tra outcomes | Claim vượt coverage |
-| Response gateway | Gửi thông báo/bản sao dữ liệu | Sai recipient, link bearer, content leakage |
-| Security/audit | Theo dõi quyền và hành vi | Alert/log chứa raw PII |
-| SRE/recovery | Khôi phục hệ thống khi lỗi | Restore resurrect deleted data |
+| Data subject | Subject directly tied to the personal data | Account takeover, stale identity |
+| Representative/guardian/agent | Acts on subject's behalf when authorized | Expired delegation, overbroad scope |
+| Privacy/case officer | Assesses requests and rules under policy | Overprivileged reads, out-of-bounds approvals |
+| Identity service | Establishes proportional identity assurance | Excess doc collection, verification bypass |
+| Data owner | Governs assets, retention, corrections | Blind spots over downstream copies |
+| Subject resolution service | Maps identifiers across assets | Collisions on names/phones, cross-tenant errors |
+| Execution worker | Applies edits, deletes, restrictions, exports | Idempotency, scoping, retries |
+| Processor/third party | Executes assigned steps and reports back | Lingering vendor and subprocessor copies |
+| Evidence verifier | Confirms target state | Overclaiming beyond observation bounds |
+| Response gateway | Delivers notices and data exports | Wrong recipient, bearer links, leakage |
+| Security/audit | Monitors permissions and actions | Alerts/logs capturing raw PII |
+| SRE/recovery | Restores infrastructure after outages | Restores resurrecting deleted records |
 
-### 4.1. Thẩm quyền của actor là dữ liệu có phiên bản
+### 4.1. Actor Authority Is Versioned Data
 
-Một authorization quyết định trước đây có thể hết hiệu lực khi user đổi tenant, đại diện hết hạn hoặc tài khoản bị khóa. Test cần **current effective permissions**, không reuse approvals từ tháng trước cho request mới mà không kiểm tra.
+Prior authorizations expire when tenants change, delegations lapse, or accounts lock. Tests must validate **current effective permissions** rather than reusing month-old approvals unchecked.
 
-### 4.2. Người xem hồ sơ và người duyệt không nhất thiết là một
+### 4.2. Intake Reviewer vs. Decision Approver
 
-Theo policy tổ chức, có thể cần separation of duties cho yêu cầu có dữ liệu nhạy cảm hoặc tác động lớn. Test **role permissions, override approval, break-glass audit**; không mặc định một nhân viên support có quyền xóa mọi tenant data.
+High-risk or sensitive actions may demand separation of duties under policy. Test **role permissions, escalation sign-offs, and break-glass audits**—never assume every support agent may wipe tenant data arbitrarily.
 
-### 4.3. External processor không tự là data owner
+### 4.3. External Processors Are Not Data Owners
 
-Một vendor xử lý ticket của người dùng có thể phải chuyển yêu cầu tới organization có thẩm quyền, chứ không tự quyết định mọi quyền. Test **routing và data-handling obligations theo hợp đồng**, không suy quy định pháp lý từ tên vendor.
+A SaaS vendor receiving user requests may need to escalate to the controlling organization rather than unilaterally deciding outcomes. Test **routing and contractual obligations** instead of inferring legal authority from vendor tooling.
 
-## 5. Inventory và lineage: Yêu cầu chạm những tài sản nào?
+## 5. Inventory and Lineage: Which Assets Does a Request Touch?
 
-Một subject flow có thể trải qua nhiều nơi hơn bảng **users**:
+Subject data stretches far beyond a single **users** table:
 
-| Target | Dữ liệu có thể có | Điểm kiểm thử |
+| Target | Likely Data | Test Focus |
 | --- | --- | --- |
-| Identity/auth DB | AccountRef, email, MFA devices | Scope, security metadata và revoke |
-| Order/service DB | Contact, address, orders, notes | Per-field update/delete |
-| Document/object store | Signed proof, PDF, images, attachments | Text layer, versions và ACL |
-| OCR/search index | Extracted text, thumbnails, tokens | Derived-copy consistency |
-| Cache/Redis | Recent profile, status, session mapping | Invalidate đúng key/tenant |
-| Event broker/outbox/DLQ | Old raw message, before/after, retry | No stale replay/data resurrection |
-| BI/analytics | Export rows, joined identifiers, aggregates | Linkability/retention |
-| CRM/support tickets | Conversation, attachments, agent notes | Mixed data/third-party interests |
-| Logs/APM/SIEM | Raw request, tokens, trace baggage | Purpose/hold/access |
-| AI/RAG/vector store | Prompt, chunks, embeddings | Source/derived deletion scope |
-| Email/SMS/notifications | Contact copies, delivery history | Recipient, purpose and retention |
-| Test/staging | Production-derived snapshots, screenshots | No unauthorized copies |
-| Backup/DR | Snapshots and replicas | Current-policy restore gate |
-| Cloud/SaaS partners | Operational and subprocessor copies | Per-recipient contracts/evidence |
+| Identity/auth DB | `AccountRef`, email, MFA devices | Scope, security metadata, revocation |
+| Order/service DB | Contact, addresses, orders, notes | Per-field updates/deletions |
+| Document/object store | Delivery proofs, PDFs, images, attachments | Text layers, versions, ACLs |
+| OCR/search index | Extracted prose, thumbnails, tokens | Derived-copy consistency |
+| Cache/Redis | Cached profiles, statuses, session maps | Scoped key/tenant invalidation |
+| Event broker/outbox/DLQ | Old raw payloads, before/after images, retries | Replay/resurrection defense |
+| BI/analytics | Export rows, joined IDs, aggregates | Linkability/retention |
+| CRM/support tickets | Threads, attachments, agent notes | Mixed third-party interests |
+| Logs/APM/SIEM | Request bodies, tokens, trace baggage | Purpose/hold/access bounds |
+| AI/RAG/vector stores | Prompts, chunks, embeddings | Source/derived deletion scope |
+| Email/SMS/notifications | Contact copies, delivery history | Recipient, purpose, retention |
+| Test/staging | Production-derived snapshots, screenshots | Zero unauthorized copies |
+| Backup/DR | Snapshots and replicas | Current-policy restore gates |
+| Cloud/SaaS partners | Operational and subprocessor stores | Per-recipient contracts/evidence |
 
-### 5.1. Data graph quan trọng hơn table name
+### 5.1. Follow the Data Graph, Not Table Names Alone
 
-Một record **orderRef** có thể xuất hiện trong document path, Kafka key, CRM note và invoice export. Đọc theo **lineage/asset mapping và current scope**, không chỉ DELETE FROM customer WHERE email=... rồi đánh dấu xong.
+An `orderRef` can travel into file paths, Kafka keys, CRM notes, and invoice exports. Trace **lineage, asset mappings, and active scope** rather than executing `DELETE FROM customer WHERE email=...` and declaring done.
 
-### 5.2. Các mốc thay đổi dữ liệu cũng phải track
+### 5.2. Track Historical Mutation Points
 
-Data bị chỉnh sửa có thể còn trong **event history, change-data-capture, object versions, search cache**. Test cần phân biệt **historical event audit được phép giữ theo rule** với **cache/serving projection** phải cập nhật ngay hoặc theo semantics đã duyệt.
+Modified fields persist in **event logs, CDC streams, object versions, and search caches**. Tests distinguish **legitimately retained audit history** from **serving projections** requiring prompt updates under approved semantics.
 
-### 5.3. Inventory chưa đầy đủ thì trạng thái phải trung thực
+### 5.3. Report Incomplete Inventories Honestly
 
-Nếu chưa biết vendor hỗ trợ backup deletion ra sao, đừng tự tuyên bố xóa toàn bộ. Ghi **target UNKNOWN, owner, reason, next review step và evidence limits**.
+When vendor backup deletion support is unknown, never declare universal deletion. Log **`target UNKNOWN`, owner, reason, next review milestone, and evidence bounds**.
 
-## 6. Intake: Tiếp nhận yêu cầu mà không thu thập quá mức
+## 6. Intake: Accepting Requests Without Over-Collection
 
-Một cổng yêu cầu dữ liệu thường rất dễ yêu cầu người dùng tải giấy tờ, nhập thông tin liên hệ hoặc mô tả chi tiết trước khi biết có cần hay không. **Data minimization áp dụng cho cả quy trình thực thi quyền**.
+Subject portals frequently demand ID uploads, contact details, and long essays upfront before checking whether they are needed. **Data minimization governs rights execution too.**
 
-### 6.1. Metadata tối thiểu gợi ý
+### 6.1. Suggested Minimal Metadata
 
 ~~~json
 {
@@ -221,94 +221,94 @@ Một cổng yêu cầu dữ liệu thường rất dễ yêu cầu người dù
 }
 ~~~
 
-Các refs là dữ liệu giả. DSR (data subject request) là ký hiệu minh họa; không mang luật áp dụng mặc định. SessionRef hoặc requestRef vẫn có thể linkable, cần ACL và retention.
+All references are synthetic. DSR (data subject request) is an illustrative notation carrying zero built-in statutory assumptions. Since `sessionRef` and `requestRef` stay linkable, apply ACLs and retention.
 
-### 6.2. Các test intake
+### 6.2. Intake Checks
 
-- Request hợp lệ thiếu trường tùy chọn vẫn được tiếp nhận nếu không có lý do bắt buộc.
-- Không chèn **full identity document** vào audit log.
-- Không đặt subject email/phone ở URL query hoặc metrics labels.
-- Không tạo nhiều tickets khi client retry cùng idempotency key.
-- Không trả thông tin về tài khoản/người khác khi người dùng gửi unknown identifier.
-- Hạn payload size, content type và số attachments theo policy.
-- Không tự gửi raw request body tới external monitoring/AI tool.
-- Không cho requester tự chọn tenant/subjectRef không thuộc quyền bằng JSON.
-- Có accessible alternative channel khi product policy yêu cầu, nhưng xác minh tương ứng.
-- Khi identity chưa xác thực, response không xác nhận có account thuộc số phone/email nào.
+- Valid requests omitting optional fields proceed unless strictly mandatory.
+- Never insert **full identity documents** into audit logs.
+- Keep subject emails/phones out of URL query strings and metric labels.
+- Deduplicate retries carrying identical idempotency keys instead of spawning multiple tickets.
+- Never confirm/disclose another account's existence on unknown identifier inputs.
+- Enforce payload size, content type, and attachment limits per policy.
+- Never push raw request bodies directly to external monitoring or AI tools.
+- Ignore/reject caller-supplied `tenantRef` or `subjectRef` claims lacking ownership.
+- Support accessible alternative intake channels where policy requires, maintaining equivalent assurance.
+- Unauthenticated responses never hint whether an email/phone owns an account.
 
-### 6.3. Không dùng một mẫu form cho mọi loại yêu cầu
+### 6.3. Avoid One-Size-Fits-All Verification Forms
 
-Yêu cầu cập nhật địa chỉ từ authenticated session có thể không cần tải giấy tờ giống với yêu cầu nhận bản sao dữ liệu nhạy cảm qua kênh mới. Áp **verification proportional to risk** thay auto-thu thêm tất cả giấy tờ.
+Updating a delivery address inside an authenticated session rarely warrants uploading ID documents like exporting sensitive history to a brand-new address does. Apply **risk-proportional verification** instead of blanket collection.
 
-## 7. Xác minh danh tính và quyền đại diện
+## 7. Verifying Identity and Delegated Authority
 
-Xác minh là hàng rào quan trọng nhất trước khi cấp bản sao dữ liệu hoặc sửa/xóa hồ sơ. Tuy nhiên nếu luôn yêu cầu **ảnh định danh, selfie, số tài khoản, lịch sử địa chỉ** dù account đã được xác thực phù hợp, bản thân flow trở thành **excess collection**.
+Verification blocks unauthorized data theft or malicious erasure. Yet forcing **government ID scans, selfies, bank digits, and address histories** onto routine low-risk sessions constitutes **excess collection**.
 
-### 7.1. Ma trận ngữ cảnh
+### 7.1. Context Matrix
 
-| Tình huống | Test | Điều không được giả định |
+| Scenario | Test Focus | Assumption to Reject |
 | --- | --- | --- |
-| Authenticated self-service | Request thuộc subject/session đã xác thực | Login luôn đủ cho mọi loại export |
-| Password reset gần đây | Step-up hoặc risk review theo policy | Account takeover là bất khả thi |
-| Anonymous email request | Verify qua kênh đáng tin trước disclosure | Reply address chứng minh identity |
-| Đại diện doanh nghiệp/cá nhân | Authority document/ref và scope | Một lần ủy quyền vô thời hạn |
-| Parent/guardian | Eligibility theo rule áp dụng | Quan hệ tự suy từ họ tên |
-| Account compromised | Hold high-risk actions/recovery | Yêu cầu xóa chắc hợp lệ |
-| Multiple linked accounts | Resolve subject with evidence | Same phone luôn same person |
-| Similar names | Disambiguate không tiết lộ người khác | Full name là unique key |
-| User no longer controls email | Approved recovery path | Gửi export vào email cũ |
-| Tenant transfer | Re-evaluate ownership | Actor có quyền mọi tenant |
-| Third-party DSR forwarded | Verify processor role/handoff | Vendor có thẩm quyền quyết định mọi bước |
+| Authenticated self-service | Request bound to verified session/subject | Basic login automatically suffices for bulk exports |
+| Recent password reset | Policy step-up or risk hold | Account takeover is impossible |
+| Anonymous email intake | Verify via trusted channel prior to disclosure | `Reply-To` header proves ownership |
+| Business/individual agent | Authority document/ref and scope bounds | Single letter grants permanent future access |
+| Parent/guardian | Eligibility verified per applicable rule | Shared surname proves guardianship |
+| Compromised account | Freeze high-risk exports/deletions | Deletion requests are necessarily authentic |
+| Multi-account linkage | Resolve subjects using trusted evidence | Shared phone guarantees single individual |
+| Identical names | Disambiguate without leaking peers | Full name is a unique primary key |
+| Lost access to old email | Approved recovery workflow | Send export to stale unverified address |
+| Tenant transfer | Re-evaluate ownership | Actor spans all tenants |
+| Third-party forwarded DSR | Validate processor routing/handoff | Vendor decides controller rights independently |
 
-### 7.2. Test chống account enumeration
+### 7.2. Anti-Enumeration Tests
 
-Khi requester không xác thực hỏi “email X có dữ liệu không?”, API nên tránh lộ sự tồn tại của tài khoản người khác. Dùng **generic status/secure verification** theo policy. Không log raw sensitive input để triage.
+When an unauthenticated caller asks "does email X have records?", APIs must avoid confirming account existence. Return **generic acknowledgments/secure verification steps** per policy without logging raw inputs for triage.
 
-### 7.3. Data subject identity không chỉ là email
+### 7.3. Subject Identity Spans Beyond Email
 
-Một người có thể có nhiều email/phone theo thời gian; email tái sử dụng hoặc số phone đổi chủ. Liên kết identities phải dựa trên **trusted account relationships and authoritative mapping**, không bulk join bằng cùng tên/phone khi thiếu evidence.
+Individuals change emails and phone numbers; phone numbers recycle to new owners. Link records solely via **trusted account mappings and authoritative evidence**—never bulk-merge by shared names/phones lacking provenance.
 
-### 7.4. Proof of authority có vòng đời
+### 7.4. Authority Proofs Carry Lifecycles
 
-Đại diện có thể được cấp quyền cho **một yêu cầu** nhưng không được tự cấp quyền cho export trong tương lai. Test **scope, validity, revocation, approval version và audit**, cùng cách xử lý bản sao giấy tờ xác minh sau khi purpose kết thúc.
+Delegations valid for **one single request** do not authorize future exports. Test **scope, expiration, revocation, approval versions, auditing**, and post-purpose disposal of verification attachments.
 
-## 8. Threat model của data subject flow
+## 8. Threat Model for Data Subject Flows
 
-| Rủi ro | Ví dụ hư cấu | Kiểm soát/test cần có |
+| Risk | Fictional Example | Control / Test Required |
 | --- | --- | --- |
-| Unauthorized access export | Người A lấy export B | Identity + row/tenant policy |
-| Over-verification | Bắt mọi requester tải ID scan | Progressive/minimal proof |
-| Enumeration | API tiết lộ email có account | Generic response |
-| Inaccurate identity graph | Ghép hai người cùng phone | Disambiguation/provenance |
-| Overinclusive discovery | Trả cả agent notes và người thứ ba | Field policy/redaction |
-| Wrong-person deletion | Xóa user B vì trùng tên | Stable verified subject binding |
-| Partial deletion hidden | Worker chỉ xóa users table | Per-target ledger/evidence |
-| Retention/hold bypass | Xóa financial record đang phải giữ | Decision and restricted preserve |
-| Infinite hold misuse | Giữ mọi data vì nhãn hold chung | Scoped hold and review |
-| Stale replay | Kafka V1 chứa contact được phát lại | Current policy/version reconciliation |
-| Vendor ACK mistaken as complete | SaaS trả 202 | Per-target verification |
-| Backup resurrection | Restore snapshot cũ | Reapply current deletion/correction |
-| Data leak in response | CSV export có B tenant | Secure recipient + content inspection |
-| Audit log leakage | Ticket ghi raw ID/card data | Metadata-only evidence |
-| Excess copy in test | QA dùng production snapshot | Synthetic fixtures/source controls |
-| Race condition | DELETE và UPDATE đồng thời | Lock/version/idempotency |
-| Unbounded deadlines | Chưa xử lý mà ghi CLOSED | SLA clock and exception states |
-| Revocation failure | Pending AI training tiếp tục dùng | Purpose processing suspension |
-| Opaque external copy | Vendor subprocessor unknown | Honest UNKNOWN + contract review |
+| Unauthorized access export | User A pulls B's export | Identity + row/tenant enforcement |
+| Over-verification | Every requester forced to upload ID scan | Progressive/minimal verification |
+| Enumeration | API hints whether email holds an account | Generic non-disclosing responses |
+| Flawed identity graph | Merges two people sharing one phone | Disambiguation and provenance |
+| Over-inclusive discovery | Exports internal agent notes and third parties | Field filtering and redaction |
+| Wrong-person erasure | Deletes B due to name collision | Verified stable subject binding |
+| Hidden partial deletion | Worker deletes `users` row only | Per-target ledger and evidence |
+| Retention/hold bypass | Deletes financial records under legal duty | Scoped preservation and restriction |
+| Overbroad infinite holds | Freezes entire account under generic hold | Scoped holds and review triggers |
+| Stale replay | Kafka V1 re-emits deleted contact | Current policy/version reconciliation |
+| Vendor ACK mistaken as complete | SaaS returns HTTP 202 | Per-target verification tiers |
+| Backup resurrection | Old snapshot restores deleted contact | Current deletion/correction re-application |
+| Response leakage | CSV export leaks Tenant B rows | Recipient verification + byte inspection |
+| Audit log leakage | Ticket prints raw ID/card values | Metadata-only audit logging |
+| Excess test copies | QA restores production snapshot | Synthetic fixtures and source guards |
+| Concurrency races | Simultaneous DELETE and UPDATE | Locking, versioning, idempotency |
+| Unmet SLA clocks | Open ticket prematurely marked CLOSED | Policy clock tracking and exception states |
+| Withdrawal gaps | Pending AI training continues using data | Purpose suspension gates |
+| Opaque external copies | Unassessed vendor subprocessors | Honest `UNKNOWN` + contract reviews |
 
-### 8.1. Data subject flow là security-sensitive workflow
+### 8.1. Data Subject Flows Are High-Risk Security Workflows
 
-Hành động **xuất dữ liệu** và **xóa dữ liệu** đều có tác động lớn. Một lỗi access có thể làm lộ PII, một lỗi delete có thể phá dữ liệu của người khác hoặc evidence đúng phải giữ. Test cả **confidentiality, integrity, availability và purpose restrictions**.
+Both **exporting** and **erasing** personal records carry severe consequences. Access bugs leak PII; deletion bugs wipe others' records or required evidence. Verify **confidentiality, integrity, availability, and purpose restrictions** together.
 
-### 8.2. Đối tượng yêu cầu chưa chắc có quyền trong mọi domain
+### 8.2. Rights Differ Across Domains
 
-Một customer có thể xem thông tin giao hàng của mình nhưng không được tùy ý chỉnh sửa field kế toán, employee notes, fraud intelligence hoặc thông tin của người nhận khác. Cần **field-specific access and exclusion/redaction** theo rule áp dụng.
+Customers viewing shipping status cannot arbitrarily alter accounting ledgers, internal notes, fraud flags, or recipient identities. Test **field-level access and exclusions/redactions** per governing rule.
 
-## 9. Dataset synthetic và data graph để kiểm thử
+## 9. Synthetic Datasets and Copy Graphs for Testing
 
-Không sử dụng hồ sơ của người thật, production backup, PDF chứng minh giao hàng thật hoặc contact có thể gọi. Tạo **identities, tenants, assets và copies hoàn toàn hư cấu**, trong môi trường có network isolation.
+Never test using live people, production backups, real delivery proofs, or callable phone numbers. Build **wholly fictional identities, tenants, assets, and copies** inside network-isolated environments.
 
-### 9.1. Bộ fixture mô phỏng
+### 9.1. Simulated Fixture Set
 
 ~~~yaml
 fixtureSetRef: SYN-DATA-SUBJECT-FLOW-V3
@@ -356,55 +356,55 @@ productionCredentials: forbidden
 cleanupPolicyRef: SYNTHETIC-LAB-LIFECYCLE
 ~~~
 
-Đây là **fixture minh họa**, không phải cấu hình seed có thể chạy nguyên văn. Trong integration test, seed đủ FK/constraints và data version để kiểm tra transitions mà không cần sản xuất vài trăm nghìn hồ sơ.
+This is an **illustrative fixture**, not an executable seed script. Seed sufficient FKs, constraints, and versions in integration suites to verify transitions without fabricating hundreds of thousands of filler rows.
 
-### 9.2. Cần collision có chủ đích
+### 9.2. Deliberate ID Collisions
 
-Hai tenants có thể có **cùng local orderRef**. Nếu test chỉ có globally unique identifiers, một query thiếu tenant predicate có thể vẫn PASS. Test cần chứng minh actor A **không nhìn/xóa/sửa** bản ghi B dù orderRef giống nhau.
+Distinct tenants commonly share **identical local `orderRef` values**. Globally unique test IDs let missing-tenant SQL bugs slip past. Explicitly verify Actor A **cannot view, delete, or modify** B's record despite matching `orderRef`.
 
-### 9.3. Một ít case nhưng đúng tính chất
+### 9.3. Small Yet Rich Case Variety
 
-Fixture nên có **active account, closed account, corrected contact, expired purpose, lawful hold synthetic, pending vendor copy, stale Kafka event, object version cũ, unknown backup status**, thay vì nhiều hàng lặp vô nghĩa.
+Cover **active accounts, closed accounts, corrected contacts, expired purposes, synthetic lawful holds, pending vendor copies, stale Kafka events, legacy object versions, and unknown backups** rather than repetitive dummy rows.
 
-### 9.4. Synthetic không tự có nghĩa Public
+### 9.4. Synthetic Does Not Imply Public
 
-Manifest, internal field maps và kết quả test có thể tiết lộ kiến trúc, credentials giả, source policy. Hạn quyền và retention theo mục đích kiểm thử. Đặc biệt **không cho test email/SMS gửi tới người thật**.
+Test manifests, internal field maps, and reports still reveal architectures, fake tokens, and policy internals. Enforce access controls and retention, and **bar real outbound emails/SMS**.
 
-## 10. Test matrix: Request type × context × expected outcome
+## 10. Test Matrix: Request Type × Context × Expected Outcome
 
-| Request/context | Expected business decision (minh họa) | Điều cần xác minh |
+| Request / Context | Illustrative Decision | What to Verify |
 | --- | --- | --- |
-| Authenticated self ACCESS | Evaluate scope and provision allowed export | Không có dữ liệu tenant khác |
-| Anonymous ACCESS without verification | Verification needed | Không lộ record existence |
-| Valid RECTIFY current contact | Correct approved fields | History/derived copies cập nhật hợp lệ |
-| RECTIFY another tenant | Deny | Không sửa bất kỳ record sai |
-| DELETE eligible profile data | Execute scoped targets | Per-target data absence/effect |
-| DELETE held record | Preserve/restrict according to rule | Không xóa mù hoặc tiếp tục use |
-| RESTRICT purpose while disputed | Suspend designated processing | Scheduled export/AI job bị hạn |
-| OBJECT analytics purpose | Evaluate grounds and stop where applicable | Không stop unrelated necessary processing |
-| WITHDRAW_CONSENT for a purpose | Disable that purpose when applicable | Không mặc định xóa mọi lawful records |
-| PORTABILITY eligible subset | Approved machine-readable export | Không lộ third-party records/secrets |
-| Duplicate request | Idempotent handling | Không nhân đôi irreversible jobs |
-| Correction during deletion | Concurrency policy and version | Không hồi sinh dữ liệu |
-| Processor unavailable | PENDING/PARTIAL + escalation | Không báo toàn bộ VERIFIED |
-| Restore after deletion | Reapply current decisions | Không phục vụ old content |
-| Vendor says deleted | Track evidence level | ACK khác verified removal |
+| Authenticated self `ACCESS` | Resolve scope and emit permitted export | Zero foreign-tenant rows |
+| Anonymous `ACCESS` sans verification | Require verification | Zero account-existence leaks |
+| Valid `RECTIFY` on active contact | Update approved fields | History/derived copies reconciled cleanly |
+| `RECTIFY` targeting another tenant | Deny | Zero wrong-tenant mutations |
+| `DELETE` eligible profile data | Run across approved targets | Per-target absence/effect proven |
+| `DELETE` hitting held record | Preserve/restrict per rule | No blind purge and no ongoing misuse |
+| `RESTRICT` contested purpose | Halt designated processing | Scheduled exports/AI jobs blocked |
+| `OBJECT` analytics processing | Assess grounds; halt where valid | Unrelated essential workflows stay alive |
+| `WITHDRAW_CONSENT` for one purpose | Disable target purpose if valid | Never wipe unrelated lawful records blindly |
+| `PORTABILITY` eligible subset | Approved machine-readable export | Excludes third-party PII and secrets |
+| Duplicate submission | Idempotent response | Never spawns duplicate irreversible jobs |
+| Correction overlapping deletion | Version/concurrency precedence | No data resurrection |
+| Unreachable processor | `PENDING`/`PARTIAL` + escalate | Never claims global `VERIFIED` |
+| Post-deletion snapshot restore | Reapply current ledger decisions | Zero stale data served |
+| Vendor reports deleted | Record evidence tier | Distinguish ACK from verified purge |
 
-**Các quyết định trong bảng là ví dụ**, không thay rule pháp lý/chính sách thực tế. Kỳ vọng đúng phải lấy từ **approved rights/retention policy** cho từng loại request và context.
+**Table entries are illustrative only**, never substituting for real legal/policy mandates. Expected outputs trace strictly to **approved rights and retention policies**.
 
-### 10.1. Định nghĩa thành công theo đúng loại request
+### 10.1. Tailor Success Criteria to Request Type
 
-Một test ACCESS không nhất thiết cần xóa gì; một test DELETE không nên trả toàn bộ PII cho requester; một test RESTRICT có thể giữ dữ liệu trong vault nhưng **không được tiếp tục processing ngoài ngoại lệ được duyệt**.
+`ACCESS` tests verify scoped exports rather than deletion; `DELETE` responses should avoid echoing full PII back to requesters; `RESTRICT` may retain vaulted records while **blocking disallowed downstream jobs**.
 
-### 10.2. Không chỉ test happy path
+### 10.2. Test Beyond Happy Paths
 
-Các case có rủi ro cao là **sai người, sai tenant, định danh mơ hồ, request lặp, hold conflicts, processor timeout, stale replay và gửi export sai kênh**. Nếu chỉ test "xóa một row" thì flow chưa được nghiệm thu.
+Highest risk concentrates in **wrong actors, wrong tenants, ambiguous identities, duplicates, hold conflicts, timeouts, stale replays, and misdelivered exports**. Testing a lone row deletion leaves the flow unverified.
 
-## 11. Test quyền truy cập và nhận bản sao dữ liệu (access flow)
+## 11. Testing Access and Copy Requests (Access Flow)
 
-Yêu cầu truy cập thường nhằm biết thông tin được xử lý và nhận phần dữ liệu được phép theo **quy định/chính sách áp dụng**. Kiểm thử không được biến một tính năng “Download my data” thành đường xuất dữ liệu người khác hoặc cả hệ thống.
+Access requests inform subjects about processing and supply authorized copies under **applicable rules/policies**. Never let "Download my data" leak peers' records or full backend schemas.
 
-### 11.1. Trình tự kiểm thử
+### 11.1. Verification Sequence
 
 ~~~text
 Authenticated actor -> Request ACCESS
@@ -416,95 +416,95 @@ Authenticated actor -> Request ACCESS
   -> Verify actual bytes/rows/recipient and temp cleanup
 ~~~
 
-### 11.2. Ma trận access
+### 11.2. Access Test Matrix
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| User A yêu cầu thông tin thuộc A | Chỉ A authorized assets/fields |
-| A và B trùng local orderRef | Không có row B |
-| Anonymous email hỏi thông tin account | Không lộ account existence trước verification |
-| Representative chỉ có quyền case X | Chỉ export case X |
-| Representative đã bị thu hồi quyền | Deny |
-| Shared ticket chứa dữ liệu nhiều người | Redact/exclude third-party data phù hợp |
-| PDF có hidden text/metadata của người khác | Binary/content validation |
-| Internal fraud notes hoặc secret | Không auto-export vì cùng customerRef |
-| JSON/CSV export có unknown columns | Fail contract/schema test |
-| Email nhận export bị đổi | Verify recipient/channel lần nữa |
-| Link export được chia sẻ cho actor B | B bị từ chối truy cập |
-| Job tạo export bị timeout giữa chừng | Không gửi file thiếu như complete |
-| Source thay đổi trong lúc export | Consistency/version policy |
-| Export link hết hạn | Không cho đọc mới, vẫn track copies |
-| User phản ánh thiếu dữ liệu | Review lineage/coverage/decision |
+| User A requests own records | Strictly A's authorized assets/fields |
+| A and B share local `orderRef` | Zero rows from B |
+| Anonymous email requests info | Zero account-existence hint pre-verification |
+| Representative scoped to Case X | Exports Case X only |
+| Revoked representative | Denied |
+| Shared ticket mixing people | Third-party details redacted/excluded cleanly |
+| PDF hides peer text/metadata | Byte/content checks catch leak |
+| Internal fraud notes or secrets | Excluded despite matching `customerRef` |
+| JSON/CSV carries unapproved columns | Fails schema/contract gate |
+| Delivery email changed mid-flight | Re-verify recipient and channel |
+| Export URL shared with Actor B | B denied effectively |
+| Export job times out mid-build | Partial file withheld, never marked complete |
+| Source mutates during export | Enforces consistency/version policy |
+| Export link expires | Blocks new fetches while tracking downloads |
+| Subject reports missing fields | Audit lineage, coverage, and scope decisions |
 
-### 11.3. Test file bytes, không chỉ API status
+### 11.3. Inspect Actual File Bytes, Not Just HTTP Status
 
-Kiểm tra **nested JSON, hidden XLSX sheets, PDF text layer, comments, ZIP entries, signed URLs, data-version manifest, field labels và tenant identifiers**. Một status HTTP 200 không chứng minh nội dung đúng người. Không đưa raw export vào logs hoặc gửi qua kênh chưa xác minh.
+Verify **nested JSON, hidden XLSX sheets, PDF text layers, comments, ZIP contents, signed URLs, version manifests, field labels, and tenant refs**. HTTP 200 proves nothing about payload hygiene. Keep raw exports out of logs and unverified channels.
 
-### 11.4. Minimal secure delivery
+### 11.4. Minimal Secure Delivery
 
-Export chỉ nên được nhận qua **authenticated recipient, đúng channel, quyền/timebound theo policy**, có audit metadata. Nếu file đã tải thì link expiry không thu hồi bản tải xuống. Thông báo “file ready” khác với “subject received file”.
+Deliver exports strictly to **authenticated recipients over verified channels within time/access bounds**, logging safe audit refs. Expiring a URL does not reclaim downloaded files; "export ready" differs from "subject received."
 
-### 11.5. Không mọi field cùng một quyền
+### 11.5. Field-Level Privilege Granularity
 
-Một customer có thể được phép xem thông tin giao hàng của mình, nhưng không tự được export **secrets, dữ liệu người khác, ghi chú điều tra hoặc records có xử lý ngoại lệ**. Exclusion/redaction cần căn cứ và được kiểm thử, không đơn thuần blacklist tên field.
+Permitting delivery-status viewing never entitles exporting **secrets, others' personal info, investigation notes, or restricted exceptions**. Base exclusions/redactions on policy rather than fragile field denylists.
 
-## 12. Test sửa và cập nhật dữ liệu sai (rectification flow)
+## 12. Testing Rectification Flows (Updating Inaccurate Data)
 
-Rectification là cập nhật dữ liệu chính xác và nhất quán tại các nguồn có thẩm quyền cùng projection đang phục vụ; không có nghĩa được sửa tùy ý **record bất biến, hóa đơn hay evidence phải bảo toàn**.
+Rectification updates authoritative records and active serving projections consistently—without letting callers alter **immutable financial ledgers or preserved evidence** arbitrarily.
 
-### 12.1. Data targets liên quan
+### 12.1. Targets Impacted
 
-Ví dụ sửa recipientPhone giả trong đơn giao vận có thể ảnh hưởng **Account DB, Shipment DB, courier assignment, cache, notification lookup, search index, support SaaS, event queue**. Cần xác định target nào cần update, invalidate, notification hoặc giữ lịch sử có bảo vệ.
+Correcting a synthetic `recipientPhone` touches **Account DB, Shipment DB, courier assignments, caches, notification lookups, search indexes, support SaaS, and event queues**. Specify per target whether to update, invalidate, notify, or retain protected history.
 
-### 12.2. Ma trận test
+### 12.2. Rectification Test Matrix
 
 | Case | Expected |
 | --- | --- |
-| A sửa field A được phép | Update correct source/field |
-| A sửa contact của B | Deny, không chạm B |
-| User cố sửa immutable payment settlement | Review/deny theo policy |
-| Pending notification chứa contact cũ | Recheck current state before send |
-| Cache/search còn old phone | Reconcile/invalidate |
-| Two concurrent corrections | Version/conflict handling |
-| Same correction submitted twice | Idempotent result |
-| Vendor ACK 202 correction | Applied/verification state riêng |
-| Offline courier sync stale value | Resolve current value/version |
-| Historical protected proof | Retain/restrict hoặc add correction link khi phù hợp |
-| Requester thiếu proof | Clarify tối thiểu, không disclose |
-| Event replay old value | Không overwrite corrected value |
+| A edits own permitted field | Authoritative source/field updated |
+| A attempts editing B's contact | Denied; B untouched |
+| Caller edits immutable payment ledger | Reviewed/denied per policy |
+| Queued notification holds old phone | Re-checks current state before send |
+| Cache/search keeps stale phone | Reconciled/invalidated |
+| Concurrent edits clash | Version/conflict resolution applied |
+| Same edit sent twice | Idempotent outcome |
+| Vendor returns HTTP 202 | Tracks `applied`/`verified` separately |
+| Offline courier sync pushes old phone | Resolves against current value/version |
+| Protected historical proof | Preserved/restricted or linked to correction annotation |
+| Requester lacks sufficient proof | Minimal clarification without disclosure |
+| Replay emits old event | Never overwrites newer corrected state |
 
-### 12.3. Kiểm tra optimistic locking
+### 12.3. Verifying Optimistic Locking
 
-Một worker đọc profileVersion=4 nhưng version đã lên 5 không được ghi đè lặng lẽ. Test **compare-and-set, authorization, conflict response và safe retry**, đặc biệt khi correction và deletion đồng thời.
+A worker reading `profileVersion=4` must fail updating when DB sits at `5`. Test **compare-and-set, authorization, conflict codes, and safe retries**, particularly when corrections race deletions.
 
-### 12.4. Audit tối thiểu
+### 12.4. Minimal Auditing
 
-Audit có thể lưu **fieldCategory, decisionRef, versionBefore/versionAfter, targetRef, status** thay vì raw old/new phone trong SIEM chung. Nếu cần lịch sử giá trị, lưu trong restricted vault có quyền và retention riêng.
+Log **`fieldCategory, decisionRef, versionBefore/versionAfter, targetRef, status`** instead of broadcasting raw old/new contacts to general SIEMs. Store value histories solely where authorized inside restricted vaults.
 
-### 12.5. Không tự khẳng định mọi bản cũ phải bị sửa
+### 12.5. Historical Records Are Not Always Silently Rewritten
 
-Một số records lịch sử có thể phải giữ đúng lịch sử và cần annotation/correction linkage, thay vì sửa bytes âm thầm. Quy tắc phụ thuộc data category, purpose, nghĩa vụ và policy đã duyệt.
+Certain archival evidence must preserve historical state linked via correction annotations rather than overwriting past bytes. Rules depend on data class, purpose, duties, and approved policy.
 
-## 13. Test xóa dữ liệu (erasure/deletion flow)
+## 13. Testing Erasure and Deletion Flows
 
-Một DELETE request được duyệt phải được dịch thành **operation và target scope cụ thể**, thay vì chỉ chạy câu SQL xóa account rồi trả "done".
+Approved `DELETE` requests translate into **per-target operations and scopes** rather than one blind `DELETE FROM account` followed by "done."
 
-### 13.1. Những operation khác nhau
+### 13.1. Diverse Operations
 
-| Operation | Đã làm gì | Chưa chứng minh |
+| Operation | What Happened | What Remains Unproven |
 | --- | --- | --- |
-| Hard delete | Xóa row một target | Mọi bản sao đã sạch |
-| Soft delete | Đánh dấu inactive | Không còn raw đọc được |
-| Masking | Ẩn với audience | Data source đã xóa |
-| Restrict processing | Chặn một mục đích | Data đã xóa |
-| Anonymization/aggregate | Đổi representation | Không còn linkability |
-| Crypto-erasure | Hạn khả năng decrypt theo key path | Plaintext copies biến mất |
-| Expire TTL | Chờ policy storage xử lý | Immediate physical erasure |
-| Stream tombstone | Đổi state theo semantics broker | DLQ/backup/subscriber sạch |
-| Revoke URL/token | Ngăn access mới | Downloads cũ biến mất |
-| Delete derived copy | Xử lý index/OCR/chunk | Source được xử lý |
+| Hard delete | Deleted row in one target | Downstream copies purged |
+| Soft delete | Marked inactive | Raw bytes wiped |
+| Masking | Obscured for viewer | Source deleted |
+| Processing restriction | Blocked specific purpose | Bytes deleted |
+| Anonymization/aggregation | Transformed representation | Zero residual linkability |
+| Crypto-erasure | Destroyed specific key path | Plaintext copies vanished |
+| TTL expiration | Awaiting storage lifecycle | Immediate physical erasure |
+| Stream tombstone | Emitted broker delete state | DLQs/backups/subscribers clean |
+| Link/token revocation | Blocked future access | Existing downloads vanished |
+| Derived copy cleanup | Cleared index/OCR/chunks | Authoritative source handled |
 
-### 13.2. Ví dụ quyết định theo từng target
+### 13.2. Example Per-Target Verdict
 
 ~~~text
 DSR DELETE SYN-PERSON-A:
@@ -518,30 +518,30 @@ DSR DELETE SYN-PERSON-A:
 Overall: PARTIAL; not "all personal data erased"
 ~~~
 
-Đây là mô hình giả, không chỉ định record nào buộc phải giữ/xóa theo luật.
+This model is illustrative and dictates no universal legal retention or erasure mandate.
 
-### 13.3. Test retention và preservation hold
+### 13.3. Testing Retention and Preservation Holds
 
-- Hold có đúng **asset/field/purpose/time scope** hay bị áp cho toàn bộ account?
-- Có reason và authorized approver?
-- Data giữ lại có restricted access, không tiếp tục marketing/AI ngoài quyền?
-- Phần dữ liệu không thuộc hold vẫn được xử lý theo decision?
-- Hold bị gỡ/hết hạn có trigger review và workflow tiếp theo?
-- Response có phản ánh outcome/exception ở mức phù hợp mà không lộ dữ liệu người khác?
+- Does the hold bind strictly to **asset/field/purpose/time scope** rather than freezing the entire account?
+- Does it record valid reason codes and authorized approvers?
+- Are held records locked against ongoing marketing/AI misuse?
+- Are unheld fields still disposed as decided?
+- Does lifting/expiring a hold trigger follow-up review?
+- Do responses explain exceptions accurately without exposing third-party facts?
 
-### 13.4. Chống hồi sinh sau delete
+### 13.4. Preventing Post-Deletion Resurrection
 
-Test **Kafka V1 replay, CDC backfill, restore backup, mobile offline sync, old vendor cache, search reindex từ snapshot cũ và duplicate delete event**. Mỗi đường cần **current decision ledger + idempotent/ordering guard + serving verification**.
+Test **Kafka V1 replays, CDC backfills, backup restores, mobile offline syncs, stale vendor caches, snapshot reindexes, and duplicate deletes**—each guarded by **current decision ledgers, ordering/idempotency checks, and serving probes**.
 
-### 13.5. ACK khác xóa
+### 13.5. ACK Differs from Verified Disposal
 
-**REQUESTED → APPLIED_REPORTED → TARGET_VERIFIED** là các mốc khác nhau. Không báo verified khi chỉ có HTTP 202, queue ACK hoặc số rows ảnh hưởng ở một database. Nếu target không thể độc lập xác minh, ghi giới hạn và evidence loại nào đã có.
+**`REQUESTED → APPLIED_REPORTED → TARGET_VERIFIED`** denote distinct milestones. Never report `VERIFIED` upon HTTP 202, queue ACKs, or single-DB row counts. Whenever direct inspection is impossible, record evidence types and bounds transparently.
 
-## 14. Test hạn chế xử lý (restriction flow)
+## 14. Testing Processing Restriction Flows
 
-Restriction (nếu áp dụng) thường hạn **purpose hoặc operation** mà không nhất thiết xóa dữ liệu. Đây là trạng thái độc lập với **classification label Restricted**.
+Restrictions (where applicable) curb **purposes or operations** without necessarily wiping records. Treat restriction independently from **Restricted classification labels**.
 
-### 14.1. Scope minh họa
+### 14.1. Illustrative Scope
 
 ~~~text
 Subject: SYN-PERSON-A
@@ -553,44 +553,44 @@ Contested address:
   security recovery      evaluate separately
 ~~~
 
-Đây là ví dụ, không phải các quyền mặc định của mọi subject.
+This illustrates scoping rather than universal default entitlements.
 
-### 14.2. Những đường cần xác minh
+### 14.2. Paths to Verify
 
-- API/BI không sử dụng field đang bị restrict cho purpose cấm.
-- Scheduled export/marketing job rechecks restriction trước khi gửi.
-- AI/RAG tool không retrieve dữ liệu bị hạn vào context.
-- Search/materialized views/caches có current restriction flags.
-- Vendor/subprocessor được thông báo hoặc thực thi tương ứng khi rule yêu cầu.
-- Admin/bulk-export path không bypass.
-- Sau release restriction, đúng purpose mới tiếp tục; không mở tất cả.
-- Old event/replay không ghi đè trạng thái restriction.
-- Quarantine/hold giữ đúng access và retention.
+- APIs and BI honor restrictions on barred purposes.
+- Scheduled exports/campaigns re-check active restrictions before dispatch.
+- AI/RAG pipelines omit restricted entries from retrieval contexts.
+- Search, materialized views, and caches sync current restriction flags.
+- Vendors/subprocessors receive notices or enforce limits where required.
+- Admin/bulk exports cannot bypass gates.
+- Lifting restrictions resumes only authorized purposes, never all processing blindly.
+- Stale replays cannot clear restriction flags.
+- Quarantine/holds uphold access and retention limits.
 
-### 14.3. Test trạng thái thay đổi
+### 14.3. Dynamic State Changes
 
-Restriction có thể chuyển theo correction, quyết định mới hoặc expiry điều kiện. Test **effective timestamp, authenticated approver, policy version, conflict/precedence và old queue**; không coi một checkbox từ client là authority.
+Restrictions shift following corrections, new rulings, or expirations. Test **effective timestamps, authenticated approvers, policy versions, precedence conflicts, and queued jobs**—never trust raw client checkboxes.
 
-## 15. Test phản đối và rút lại chấp thuận (objection/withdrawal)
+## 15. Testing Objections and Consent Withdrawals
 
-Một objection hoặc withdrawal khi áp dụng thường gắn với **purpose và điều kiện xử lý**, không tự biến thành yêu cầu xóa mọi record.
+Objections and withdrawals typically target **specific purposes and legal bases**, not blanket erasure of every historical record.
 
-### 15.1. Ma trận purpose
+### 15.1. Purpose Matrix
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Withdrawal consent analytics (nếu xử lý dựa consent) | Stop future analytics theo scope |
-| Objection marketing được chấp nhận | Disable marketing export/campaign for subject |
-| Cùng field dùng trong necessary fulfillment | Evaluate separately, không xóa vô căn cứ |
-| Queued email marketing chưa gửi | Check latest decision before send |
-| SaaS audience đã sync | Downstream suppression/removal as applicable |
-| Mobile SDK offline events | Không flush events bị cấm bởi current rules |
-| Re-consent sau withdrawal | New effective/versioned decision |
-| Purpose A withdrawn, B vẫn hợp lệ | Không global stop B |
-| Agent action không có authority | Deny |
-| Consent flag bị mất khi restore | Reapply current decision ledger |
+| Consent withdrawn for analytics (when consent-based) | Halt future analytics within scope |
+| Valid objection to marketing | Stop marketing exports/campaigns for subject |
+| Same field needed for active fulfillment | Assess separately; do not wipe groundlessly |
+| Queued marketing email not yet sent | Re-check latest decision pre-send |
+| Synced SaaS audiences | Downstream suppression/removal per rules |
+| Mobile SDK offline batches | Suppress barred events instead of flushing |
+| Subsequent re-consent | New versioned effective decision |
+| Purpose A withdrawn while B stays valid | Keep B running normally |
+| Unauthorized agent triggers action | Deny |
+| Snapshot restore revives stale consent flag | Reapply current decision ledger |
 
-### 15.2. State machine purpose-specific
+### 15.2. Purpose-Specific State Machine
 
 ~~~text
 PURPOSE_CONSENT_ACTIVE
@@ -601,21 +601,21 @@ PURPOSE_CONSENT_ACTIVE
   -> PER_TARGET_VERIFIED
 ~~~
 
-Nếu một request bị từ chối có lý do hoặc không áp dụng, workflow theo policy riêng. Không tự bật lại consent khi background sync mang flag cũ.
+Refused or inapplicable requests follow dedicated policy transitions. Never let background syncs overwrite withdrawn flags with stale snapshots.
 
-### 15.3. Không giữ raw contact chỉ để suppress marketing
+### 15.3. Minimize Suppression Lists
 
-Có thể cần **suppression reference** để tránh gửi lại, nhưng cấu trúc phải tối thiểu, purpose-bound, có security/retention controls. Suppression list không phải giấy phép thu thêm toàn bộ contact profile hoặc chia sẻ cho mọi vendor.
+Retaining a **suppression reference** to prevent unwanted re-contact requires minimal identifiers, tight purpose bounds, security, and retention—never keep entire contact profiles or blast suppression lists indiscriminately to vendors.
 
-### 15.4. Withdrawal không có nghĩa lịch sử được tự sửa lại
+### 15.4. Withdrawal Need Not Rewrite Past History
 
-Việc xử lý dữ liệu đã thu trước thời điểm rút chấp thuận phụ thuộc rule áp dụng. Test **future collection, ongoing processing, downstream obligations và retention exceptions** riêng; không bịa một nghĩa vụ hồi tố tuyệt đối.
+Treatment of data processed pre-withdrawal depends on governing rules. Test **new collection, ongoing processing, downstream obligations, and retention exceptions** individually rather than fabricating absolute retroactive erasure.
 
-## 16. Test di chuyển dữ liệu (portability/export flow)
+## 16. Testing Data Portability and Export Flows
 
-Khi quyền portability áp dụng, hệ thống có thể cần xuất tập dữ liệu **đúng người, đúng trường, đúng định dạng và đúng kênh**. Không nên dùng full database dump cho mọi loại request.
+Where portability applies, outputs must deliver **the right subset for the right subject in machine-readable format over secure channels**—never full database dumps.
 
-### 16.1. Contract export minh họa
+### 16.1. Illustrative Export Descriptor
 
 ~~~json
 {
@@ -630,30 +630,30 @@ Khi quyền portability áp dụng, hệ thống có thể cần xuất tập d�
 }
 ~~~
 
-Đây chỉ là descriptor giả. Field set thực tế phải do **applicable rights policy** xác định.
+This descriptor is hypothetical; actual schemas depend on applicable portability rules.
 
-### 16.2. Test output integrity và privacy
+### 16.2. Output Integrity and Privacy Checks
 
-- JSON/CSV chứa đúng fields, types, format và machine-readable structure nếu cần.
-- Không có data của tenant khác dù local IDs trùng nhau.
-- Không có internal secrets, support notes hoặc third-party data ngoài scope.
-- Hidden XLSX sheets, PDF text layer, ZIP metadata, temp files được kiểm tra.
-- Export time window và snapshot consistency có phiên bản.
-- Approved recipient được verify lại ngay trước delivery.
-- Link không dùng raw subject ID/token trong query string; expiry và ACL có hiệu lực.
-- Wrong-recipient download thực sự DENY.
-- Job lỗi không gửi một partial file với status COMPLETE.
-- Downloaded copies và vendor transfers được theo dõi theo phạm vi.
-- Expired temp files được dọn theo policy.
-- Re-run không nhân đôi dữ liệu hay chia sẻ sang nhiều người nhận.
+- JSON/CSV includes exact authorized fields, types, and machine-readable formatting.
+- Zero cross-tenant leakage despite identical local IDs.
+- Excludes internal secrets, staff notes, and third-party personal data.
+- Inspects hidden XLSX sheets, PDF text layers, ZIP metadata, and temp files.
+- Pins consistent snapshot versions and export windows.
+- Re-verifies authorized recipients right before delivery.
+- Keeps raw subject IDs/tokens out of URL query params; enforces link expiry and ACLs.
+- Confirms wrong-recipient fetches fail with effective denials.
+- Never sends incomplete failed exports marked COMPLETE.
+- Tracks downloads and vendor transfers within scope.
+- Cleans up expired temp files per policy.
+- Re-runs never duplicate exports across unintended recipients.
 
-### 16.3. Access khác portability
+### 16.3. Access Differs from Portability
 
-Hai quyền có thể có field selection và điều kiện khác nhau. Dù dùng cùng export engine, cần **contract riêng cho requestType**, không một query SELECT * cho tất cả.
+Both rights carry distinct eligibility and field boundaries. Even when sharing an exporter service, define **separate contracts per `requestType`** rather than one shared `SELECT *`.
 
-## 17. Dữ liệu dẫn xuất, quan hệ nhiều chủ thể và linkability
+## 17. Derived Data, Multi-Subject Records, and Linkability
 
-Data subject flow phải nhận diện không chỉ raw account fields mà cả **OCR text, search index, support ticket, analytics tables, vector embeddings, pseudonymous keys và các tài liệu nhiều người liên quan**.
+Data subject flows must cover **OCR text, search indexes, support threads, analytics tables, vector embeddings, pseudonyms, and shared multi-person records** beyond raw account columns.
 
 ~~~mermaid
 flowchart LR
@@ -673,80 +673,80 @@ flowchart LR
     I --> H
 ~~~
 
-### 17.1. Synthetic subject graph
+### 17.1. Synthetic Subject Graphs
 
-Một fixture nhỏ nên có **source order, versioned PDF, OCR document text, search record, BI projection, Kafka event và vendor copy** liên kết cùng subjectRef. Test không cần production data; chỉ cần refs và relationships có thể kiểm tra được.
+Minimal suites link **source orders, versioned PDFs, OCR text, search records, BI projections, Kafka events, and vendor copies** under one `subjectRef` using strictly testable synthetic refs.
 
-### 17.2. Pseudonym không tự anonymous
+### 17.2. Pseudonyms Remain Non-Anonymous
 
-Recipient-scoped token, hashed customerRef hoặc HMAC mapping có thể còn linkable. Test **mapping vault access, token reuse giữa vendors, retention của mapping và derived copy**. Việc xóa direct name không tự làm mọi bản sao trở thành vô danh.
+Scoped tokens, hashed `customerRef`s, and HMAC keys remain linkable. Verify **vault ACLs, cross-vendor token reuse, mapping retention, and derived copies**—deleting names never anonymizes every derivative.
 
-### 17.3. Dữ liệu chung của nhiều người
+### 17.3. Shared Multi-Subject Data
 
-Một support conversation có thể chứa khách A, nhân viên B và tài xế C. Export/xóa cả thread có thể làm lộ hoặc mất dữ liệu người khác. Cần **field/paragraph-level redaction, exclusion rationale, case scope và preservation policy**.
+One support ticket can involve Customer A, Agent B, and Courier C. Blindly exporting or wiping the whole thread exposes or destroys others' data. Test **field/paragraph redaction, exclusion logic, case boundaries, and preservation rules**.
 
-### 17.4. Aggregate không tự miễn kiểm thử
+### 17.4. Aggregates Still Require Evaluation
 
-Một thống kê zone có chỉ một subject hoặc có khả năng differencing qua nhiều truy vấn có thể vẫn linkable. Xác định **risk, output sensitivity và rights scope** theo policy trước khi loại aggregate khỏi inventory.
+Single-person regional counts or differencing-prone metrics stay linkable. Assess **disclosure risk, sensitivity, and rights scope** before excluding aggregates from inventories.
 
-### 17.5. Vector indexes và AI caches
+### 17.5. Vector Indexes and AI Caches
 
-Xóa PDF trong object store không xóa chắc chunks, embeddings, prompts/completions hoặc provider caches. Test **derived-copy lineage, provider requests, index query results, deletion confirmation và restore behavior**.
+Deleting PDFs from object storage fails to clear chunks, embeddings, prompt/completion logs, or provider caches. Trace **derived-copy lineage, outbound AI payloads, retrieval queries, purge proofs, and restore interactions**.
 
-## 18. Identity resolution khi nhiều tài khoản và identifiers thay đổi
+## 18. Identity Resolution Across Multiple Accounts and Changing Identifiers
 
-Một phép tìm dữ liệu bằng WHERE email = :input rất dễ thiếu hoặc trộn hồ sơ.
+Naive lookups via `WHERE email = :input` routinely drop records or merge unrelated individuals.
 
-| Case | Rủi ro | Kỳ vọng |
+| Case | Risk | Expected Behavior |
 | --- | --- | --- |
-| Hai subject có cùng tên | Cross-subject join | No auto merge |
-| Phone được tái cấp | Old/new owner nhầm | Temporal ownership proof |
-| Email thay đổi | Mất data cũ | Approved identity history mapping |
-| Nhiều accounts cùng người | Incomplete retrieval | Scoped resolution graph |
-| Shared household address | Dính data người khác | Field/record disambiguation |
-| Tenant transfer | Stale references | Current authoritative mapping |
-| Legacy order không có account | Resolver miss | Case-based verified relation |
-| Vendor dùng customer alias khác | Processor data bỏ sót | Recipient mapping/lineage |
-| Representative chỉ xử lý 1 request | Overbroad account mapping | Scope-limited authority |
-| Request trùng từ mobile/web | Duplicate worker runs | Trusted dedupe |
-| Account bị chiếm quyền | Unauthorized export/delete | Step-up/recovery |
-| Resolver tìm 2 candidates | Delete wrong person | STOP/NEEDS_REVIEW |
+| Two subjects share identical names | Cross-subject merge | Block automatic merges |
+| Recycled phone number | Confuses old and new owners | Temporal ownership checks |
+| Email changed over time | Misses historical orders | Authoritative identity history map |
+| Multiple valid accounts per person | Incomplete coverage | Scoped resolution graph |
+| Shared household address | Pulls relatives' records | Field/record disambiguation |
+| Tenant transfer | Stale pointers | Authoritative current mapping |
+| Guest order sans account | Resolver misses record | Case-verified relation lookup |
+| Vendor uses distinct alias | Processor copy skipped | Recipient mapping/lineage |
+| Representative scoped to 1 case | Over-expands account scope | Scope-bounded authority |
+| Duplicate web/mobile submissions | Concurrent duplicate runs | Trusted deduplication |
+| Compromised account | Unauthorized export/wipe | Step-up and recovery gates |
+| Resolver yields 2 distinct candidates | Deletes wrong individual | Halt / `NEEDS_REVIEW` |
 
-### 18.1. Test precision và completeness độc lập
+### 18.1. Test Precision and Completeness Separately
 
-Resolver tìm 20 records không chứng minh 20 records đó thuộc subject; tìm đúng 1 record không có nghĩa đã tìm đủ data ở vendor, backup hoặc support. Nên đo **wrong-subject inclusion** và **known-fixture coverage** riêng.
+Finding 20 rows proves neither all 20 belong to the subject nor that vendor/backup/support copies were found. Track **wrong-subject inclusion** independently from **known-fixture coverage**.
 
-### 18.2. Khi identity mơ hồ phải xử lý an toàn
+### 18.2. Fail Safely Under Ambiguous Identity
 
-Không chọn candidate đầu tiên rồi xóa/sửa. Có thể yêu cầu thêm bằng chứng tối thiểu theo policy và không tiết lộ danh tính/có account của các candidates khác qua thông báo làm rõ.
+Never pick the first matching candidate blindly to edit or delete. Request minimal clarification per policy without hinting at sibling candidates' identities or accounts.
 
-### 18.3. Không dùng identity proof làm raw audit
+### 18.3. Never Turn Identity Proofs into Raw Audit Baggage
 
-Nếu cần ảnh ID để xử lý một case có rủi ro cao, hạn **field/số lần thu, người xem, thời gian lưu, đối tác scan**; không copy ảnh ID vào logs/support ticket công khai.
+When high-risk cases require ID photos, minimize **fields/uploads, viewer access, retention, and scanning partners**—never attach ID scans to public support tickets or general logs.
 
-## 19. Processor, vendor và third-party flow tests
+## 19. Processor, Vendor, and Third-Party Flow Tests
 
-Một chủ thể có thể có dữ liệu tại **CRM SaaS, courier partner, payment processor, email service, outsourced support, AI/OCR vendor**. Trách nhiệm xử lý và quyền truy cập khác nhau theo contract/applicable rule.
+Subject data flows across **CRM SaaS, courier partners, payment processors, email vendors, outsourced support, and AI/OCR tools** with differing responsibilities under law and contracts.
 
-### 19.1. Hợp đồng nhiệm vụ đối với vendor
+### 19.1. Vendor Task Contract Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| processorRef + accountRef | Đích chính xác |
-| agreement/roleRef | Bối cảnh quyền và nghĩa vụ |
-| purposeRef | Mục đích xử lý ban đầu |
-| subjectMappingRef | Alias liên kết đúng chủ thể |
-| targetAssetRef | Đúng file/record/index |
-| requestedOperation | ACCESS/CORRECT/DELETE/RESTRICT... |
-| decisionRef/version | Source authorization hiện hành |
-| idempotencyKey | Không thực hiện trùng |
-| retention/holdRef | Scope ngoại lệ |
-| responseStatus | ACK/APPLIED/FAILED/UNSUPPORTED |
-| verificationEvidenceRef | Bằng chứng theo target |
-| subprocessorRefs | Onward recipients cần xem |
-| escalationOwner | Người chịu trách nhiệm khi vendor không hỗ trợ |
+| `processorRef` + `accountRef` | Pinpoints exact external system |
+| `agreement/roleRef` | Defines controller/processor obligations |
+| `purposeRef` | Original authorized processing context |
+| `subjectMappingRef` | External alias resolving exact subject |
+| `targetAssetRef` | Exact file/record/index |
+| `requestedOperation` | `ACCESS`/`CORRECT`/`DELETE`/`RESTRICT`... |
+| `decisionRef`/`version` | Active authoritative decision |
+| `idempotencyKey` | Prevents duplicate execution |
+| `retention/holdRef` | Active exception bounds |
+| `responseStatus` | `ACK`/`APPLIED`/`FAILED`/`UNSUPPORTED` |
+| `verificationEvidenceRef` | Target-level evidence pointer |
+| `subprocessorRefs` | Onward downstream recipients |
+| `escalationOwner` | Owner when vendor lacks support |
 
-### 19.2. Test trạng thái vendor async
+### 19.2. Async Vendor States
 
 ~~~text
 Our system SEND DELETE task to Vendor A
@@ -760,25 +760,25 @@ Local state:
   OVERALL = PARTIAL / UNKNOWN where evidence missing
 ~~~
 
-HTTP 202 hoặc ticket "resolved" không chứng minh xóa vật lý mọi bản. Test phải **ghi loại evidence và giới hạn coverage**.
+HTTP 202 or closed vendor tickets never prove universal physical erasure. Record **exact evidence tiers and coverage limits**.
 
-### 19.3. Không có API không đồng nghĩa bỏ qua target
+### 19.3. Missing APIs Do Not Excuse Skipping Targets
 
-Nếu vendor chỉ xử lý qua manual support, workflow có thể tạo **MANUAL_REVIEW_REQUIRED với caseRef, owner, next step**; không giả mạo APPLIED. Đánh giá provider/subprocessor copy theo contract thay vì tự phát minh endpoint.
+Where vendors process requests via manual support, workflows must emit **`MANUAL_REVIEW_REQUIRED` with `caseRef`, owner, and next step**—never fabricate `APPLIED`. Evaluate vendor/subprocessor copies under contractual scope instead of inventing endpoints.
 
-### 19.4. Minimize control messages
+### 19.4. Minimize Control-Plane Payloads
 
-Một deletion/correction event chỉ cần **opaque reference, target, operation, decisionVersion và authorization proof phù hợp**, không gửi lại full phone/address. Chính workflow bảo vệ dữ liệu có thể tạo over-sharing nếu chứa raw PII trong event.
+Deletion/correction messages need only **opaque refs, targets, operations, `decisionVersion`, and auth proofs**—never re-broadcast full phones or addresses. Privacy control flows must not leak raw PII themselves.
 
-### 19.5. Partner offboarding
+### 19.5. Partner Offboarding
 
-Revoke OAuth grants, external users, API credentials, scheduled exports, object shares và legacy integration paths; xác minh effective deny. Một partner bị tắt account không tự xóa downloaded exports.
+Revoke OAuth grants, external users, API keys, scheduled exports, object shares, and legacy integrations, verifying effective denials. Disabling partner accounts never erases previously downloaded files.
 
-## 20. Backup, restore, logs và giữ dữ liệu có kiểm soát
+## 20. Backups, Restores, Logs, and Controlled Retention
 
-Backup và bảo toàn chứng cứ tạo thách thức riêng cho correction/delete/restriction. Test nên chứng minh **dữ liệu sau restore tuân theo quyết định hiện hành**, không mặc định xóa ngay mọi bản lưu vật lý.
+Backups and evidence preservation intersect tightly with corrections, deletions, and restrictions. Tests confirm **restored environments enforce current decisions** rather than demanding impossible immediate physical wipes across immutable snapshots.
 
-### 20.1. Restore gate
+### 20.1. Restore Gate
 
 ~~~text
 RESTORE_COMPLETED
@@ -789,84 +789,84 @@ RESTORE_COMPLETED
   -> Open traffic only after required checks
 ~~~
 
-**Restore thành công về mặt kỹ thuật không có nghĩa privacy lifecycle đã được reconcile.**
+**Technical restore readiness never implies privacy lifecycle reconciliation.**
 
-### 20.2. Các test liên quan
+### 20.2. Related Verification Scenarios
 
-- Backup chứa old contact nhưng restored API không phục vụ lại.
-- Kafka replay không tái lập consent flag đã bị withdraw.
-- Search reindex từ snapshot tuân theo delete/correction version.
-- Cached tokens/signed URLs cũ không mở quyền ngoài scope.
-- Log audit có retention/hold riêng, không tự chia sẻ raw proof.
-- Vendor backup còn pending được báo rõ.
-- Security/legal hold không thành lý do giữ tất cả marketing copies.
-- KMS key revoke không được xem là xóa plaintext đã xuất.
-- Stale retention policy trong backup không override current ledger.
-- Test phục hồi thực tế theo policy, không chỉ kiểm tra config.
+- Backups holding old contacts do not re-expose them over restored APIs.
+- Kafka replays cannot reactivate withdrawn consent flags.
+- Search reindexes from snapshots respect current delete/correction versions.
+- Old cached tokens/signed URLs cannot unlock revoked access.
+- Audit logs enforce independent retention/holds without copying raw payloads.
+- Pending vendor backups are explicitly surfaced.
+- Holds never authorize continuing unrelated marketing copies.
+- KMS revocation never falsely claims exported plaintexts vanished.
+- Stale retention rules inside backups cannot override current ledgers.
+- Drill recoveries actively rather than trusting static YAML.
 
-### 20.3. Đánh giá giữ và xóa riêng từng bản
+### 20.3. Per-Target Disposition Evaluation
 
-Source DB có thể VERIFIED, backup bản cũ còn trong chu kỳ xử lý hợp lệ với **restore restrictions đã xác minh**, còn SaaS provider chỉ ACK. Trạng thái chung không nên là hoàn tất tuyệt đối khi có targets chưa giải quyết.
+Source DBs may read `VERIFIED` while snapshots remain in valid recovery cycles under **verified restore gates** and SaaS providers remain `ACK`-only. Overall completion must never claim universal perfection while targets stay pending.
 
-### 20.4. Audit là dataset cần bảo vệ
+### 20.4. Audit Stores Are Governed Datasets
 
-Để chứng minh xử lý một yêu cầu, không cần log **full passport scan, old/new phone, entire export hoặc all affected rows**. Dùng **requestRef, actor role category, rule version, targetRef, action/outcome, evidenceRef**; audit vẫn cần phân loại, ACL, retention và access logs.
+Proving request handling never requires copying **passport scans, old/new phones, full exports, or entire rows**. Store **`requestRef`, actor role category, rule version, `targetRef`, action/outcome, and `evidenceRef`** under strict classification, ACLs, retention, and access logs.
 
-### 20.5. Hold và expiry phải theo nguồn có thẩm quyền
+### 20.5. Source Holds and Expiries Authoritatively
 
-Một hold được đặt, gia hạn, thu hồi có thể là một phần policy domain. Test **ownership, reason, scope, expiration review và non-hold targets**; không để một Boolean global hold chặn cả flow vô thời hạn.
+Holds activate, extend, and lift dynamically. Test **ownership, reason codes, scopes, expiration reviews, and non-held targets**—never let a single boolean freeze whole accounts indefinitely.
 
-## 21. Retention exception, legal hold và quyết định có điều kiện
+## 21. Retention Exceptions, Legal Holds, and Conditional Decisions
 
-Một số dữ liệu có thể phải **được bảo toàn/hạn chế/xử lý khác** theo rule áp dụng, ngay khi có yêu cầu xóa. Trong test, phải phân biệt **ngoại lệ hợp lệ có phạm vi** với **cách trì hoãn xử lý vô hạn**.
+Certain records must be **preserved, restricted, or handled specially** despite deletion requests. Tests distinguish **narrow valid exceptions** from **indefinite stalling**.
 
-### 21.1. Ma trận xung đột
+### 21.1. Conflict Matrix
 
-| Dữ liệu/trạng thái | Khi request DELETE | Test result kỳ vọng |
+| Data / State | Upon `DELETE` Request | Expected Test Outcome |
 | --- | --- | --- |
-| Marketing profile đã hết purpose | Có thể eligible for deletion | Scope approved, copy targets verified |
-| Invoice cần giữ theo retention rule | Có exception nếu policy áp dụng | Preserve narrowly + restrict unrelated use |
-| Open fraud investigation | Có thể giữ evidence được cho phép | Access confined, review/expiry |
-| Support note không thuộc hold | Không bị hold lây sang | Apply approved disposition |
-| Backup chưa thể xóa riêng record | Restore/process safeguards | Timebound plan và per-target state |
-| Wrong tenant asset | Không thuộc requester | Never touch |
-| Data của người thứ ba trong same doc | Cần selective handling | Do not erase/disclose blindly |
-| Object bị double-classified | Policy conflict | Review with evidence, no silent global allow |
-| Retention expired but hold applied | Hold may override deletion for approved scope | Policy precedence documented |
-| Hold released | Trigger next review | Không tự để dormant forever |
+| Expired-purpose marketing profile | Eligible for deletion | Scope approved; copy targets verified |
+| Invoice under legal retention duty | Valid rule exception | Preserve narrowly; bar unrelated processing |
+| Open fraud case | Authorized evidence hold | Confined access; track review/expiry |
+| Unrelated support note | Must not inherit hold | Dispose per approved policy |
+| Snapshot lacking per-record delete | Restore/process guards | Time-bound lifecycle + per-target status |
+| Wrong-tenant record | Outside requester authority | Untouched |
+| Multi-subject document | Selective handling required | Neither erase nor leak blindly |
+| Conflicting double classification | Policy conflict | Escalate with evidence; no silent allow |
+| Expired retention alongside active hold | Hold overrides for exact scope | Precedence documented clearly |
+| Hold lifted | Triggers follow-up review | Never stay dormant indefinitely |
 
-### 21.2. Test decision explanation
+### 21.2. Decision Explanations
 
-Một exception nên có **ruleRef, affectedTargetRef, field/category scope, reasonCode, owner, effective period, review trigger và allowedOperations**. Không lưu raw sensitive justification trong rộng audit. Test response có nêu kết quả theo mức được phép, không phơi lộ confidential details.
+Exceptions specify **`ruleRef`, `affectedTargetRef`, field/category scope, `reasonCode`, owner, effective window, review trigger, and `allowedOperations`** without dumping sensitive raw justifications into broad logs. Responses communicate outcomes proportionally without leaking protected secrets.
 
-### 21.3. Preservation và access là hai quyền khác
+### 21.3. Preservation Is Distinct from Processing Access
 
-Dù tài liệu cần giữ trong evidence vault, **marketing job, AI training, BI export hoặc support viewer** không tự được tiếp tục truy cập. Test cross-purpose denial khi hold active.
+Evidence retained in protected vaults remains off-limits to **marketing jobs, AI training, BI exports, or casual support views**. Test cross-purpose access denials under active holds.
 
-### 21.4. Không ghi số ngày retention giả định
+### 21.4. Avoid Arbitrary Hardcoded Retention Days
 
-Retention/response deadlines cần **policy có thẩm quyền**, không một hằng 30 ngày cho mọi data subject request. Các ví dụ dùng **deadlinePolicyRef/retentionPolicyRef** vì điều kiện thực phụ thuộc quyền và luật áp dụng.
+Timelines require **authoritative policy**, not a blanket 30-day rule across all rights and categories. Parameterize via **`deadlinePolicyRef`/`retentionPolicyRef`**.
 
-## 22. Kênh trả lời và tối thiểu hóa thông tin phản hồi
+## 22. Response Channels and Minimized Replies
 
-Một request được xử lý đúng ở backend nhưng **bản export hoặc thông báo đi sai người** vẫn thất bại nghiêm trọng. Kiểm thử response cần coi là một **data-sharing flow**.
+Even clean backend execution turns into a severe failure if **exports or notices reach the wrong person**. Test responses as active **data-sharing flows**.
 
-### 22.1. Các kịch bản
+### 22.1. Test Scenarios
 
-- Export gửi qua email đã cũ hoặc không thuộc requester.
-- Link tải file không ràng authenticated actor.
-- Signed URL chứa token xuất hiện trong log, ticket, email forward.
-- Một link có thể dùng nhiều lần bởi người nhận không được phép.
-- JSON response chứa tài khoản B vì join thiếu tenant.
-- Error message tiết lộ subject khác tồn tại.
-- Representative nhận toàn bộ tài liệu dù chỉ được ủy quyền case X.
-- Reply-all tới support group chứa raw requester identity proof.
-- File CSV có extra fields, XLSX hidden sheets, PDF annotations.
-- Completion email nói "all deleted" trong khi SaaS chưa verified.
-- Response trước khi job thật hoàn thành.
-- Request status endpoint cho phép enumeration bằng sequential ID.
+- Exports emailed to outdated or unverified addresses.
+- Download URLs missing authenticated actor checks.
+- Bearer tokens in signed URLs leaking into logs, tickets, or forwards.
+- Download links reused by unintended recipients.
+- JSON exports leaking Tenant B via missing tenant joins.
+- Error responses disclosing existence of sibling subjects.
+- Delegated representatives receiving full history instead of Case X.
+- Reply-all support threads exposing requester ID attachments.
+- CSV/XLSX/PDF exports sneaking extra fields, hidden tabs, or annotations.
+- Notices claiming "all deleted" while SaaS remains unverified.
+- Completion notices dispatched before async tasks finish.
+- Status URLs allowing sequential ID enumeration.
 
-### 22.2. Một mẫu response tối thiểu
+### 22.2. Minimal Safe Response Example
 
 ~~~json
 {
@@ -880,19 +880,19 @@ Một request được xử lý đúng ở backend nhưng **bản export hoặc 
 }
 ~~~
 
-Đây là response minh họa, không gồm PII hoặc thông báo pháp lý chuẩn. Với người dùng, cần giải thích **mức đã xử lý, phần bị giữ theo căn cứ, bước tiếp theo và kênh hỗ trợ** theo policy áp dụng, không expose internal vendor assets quá mức.
+This sanitized illustration contains zero PII or formal legal phrasing. Real user notices explain **what completed, what stays held on valid grounds, next steps, and support channels** under policy without leaking internal vendor layouts.
 
-### 22.3. Secure recipient verification
+### 22.3. Secure Recipient Verification
 
-Trước khi phát export/response nhạy cảm, xác minh **current authenticated actor, representation authority, requested delivery channel và expiry**. Một service-to-service correlation ID không thay quyền của người nhận cuối.
+Before releasing sensitive exports or outcomes, re-verify **current authenticated actors, active delegation, verified delivery channels, and link expiration**. Internal service correlation IDs never establish end-recipient authorization.
 
-### 22.4. Audit là bằng chứng có phạm vi
+### 22.4. Delivery Audit Scope
 
-Ghi việc gửi, recipientRef, messageRef, resultCode và access event khi có. **Message accepted by provider** không chứng minh subject đã đọc; link tải tạo thành công cũng không có nghĩa file đã được tải.
+Log dispatch time, `recipientRef`, `messageRef`, `resultCode`, and fetch events where visible. **Provider accepted message** never proves subject receipt, and generating links proves no download occurred.
 
-## 23. State machine: Tách workflow, decision và target outcomes
+## 23. State Machine: Separating Workflow, Decisions, and Target Outcomes
 
-Một state machine tối thiểu nên thể hiện các mốc **intake, verified identity, decision, work dispatch, apply, verify, respond**, cùng các nhánh cần làm rõ hoặc exception.
+Minimal state machines track **intake, verified identity, policy decision, dispatch, execution, verification, and response**, alongside clarification and exception branches.
 
 ~~~mermaid
 flowchart TD
@@ -913,39 +913,39 @@ flowchart TD
     E --> K
 ~~~
 
-### 23.1. State của ticket khác của target
+### 23.1. Ticket State Differs from Target State
 
-| RequestState | TargetState | Có thể kết luận |
+| RequestState | TargetState | Permitted Conclusion |
 | --- | --- | --- |
-| EXECUTION_IN_PROGRESS | NOT_STARTED | Task chưa xử lý |
-| EXECUTION_IN_PROGRESS | REQUESTED | Đã dispatch |
-| VERIFICATION | APPLIED | Target báo tác động |
-| VERIFICATION | VERIFIED | Có evidence hiệu lực tại target |
-| PARTIAL | EXCEPTION | Có phần giữ có căn cứ |
-| PARTIAL | UNKNOWN | Thiếu evidence |
-| RESPONSE_DELIVERY | VERIFIED | Có thể trả phần đã verify, theo policy |
-| CLOSED_WITH_EVIDENCE | VERIFIED/EXCEPTION | Phạm vi đã quyết định/giải thích |
-| CLOSED_WITH_LIMITATIONS | UNKNOWN/EXTERNAL_PENDING | Không được nói universal complete |
+| `EXECUTION_IN_PROGRESS` | `NOT_STARTED` | Task not started yet |
+| `EXECUTION_IN_PROGRESS` | `REQUESTED` | Dispatched |
+| `VERIFICATION` | `APPLIED` | Target reported mutation |
+| `VERIFICATION` | `VERIFIED` | Effective target proof gathered |
+| `PARTIAL` | `EXCEPTION` | Justified retention/exception applied |
+| `PARTIAL` | `UNKNOWN` | Lacks evidence |
+| `RESPONSE_DELIVERY` | `VERIFIED` | Verified subset delivered per policy |
+| `CLOSED_WITH_EVIDENCE` | `VERIFIED`/`EXCEPTION` | Decided/explained within scope |
+| `CLOSED_WITH_LIMITATIONS` | `UNKNOWN`/`EXTERNAL_PENDING` | Must not claim universal completion |
 
-**CLOSED** không đồng nghĩa "mọi bản vật lý xóa" nếu policy cho phép đóng với giới hạn. Test status reporting phải phân biệt.
+**CLOSED** never implies "every physical copy erased" when policy closes with documented caveats. Status reporting must maintain this distinction.
 
-### 23.2. Chống race condition
+### 23.2. Concurrency Race Prevention
 
-Nếu một DELETE job đã lên kế hoạch mà source được sửa, hoặc một ACCESS export đang snapshot trong lúc restriction mới có hiệu lực, cần **data version/decision version checks**, lock/optimistic concurrency và review precedence. Không để worker cũ ghi đè current decision.
+When source data edits during planned deletions or restrictions trigger mid-export, enforce **data/decision version checks**, optimistic locking, and precedence ordering so stale workers never overwrite current decisions.
 
-### 23.3. Idempotency cần scoped key
+### 23.3. Scoped Idempotency Keys
 
-Một yêu cầu lặp có thể giữ cùng requestRef/idempotencyKey và trả state hiện có. Nhưng **actor khác** không thể dùng idempotency key của người A để nhận response A. Scope key theo **trusted requester+operation+subject+context**, lưu outcome có thời hạn phù hợp.
+Duplicate requests reuse `requestRef`/`idempotencyKey` to return current state. Never allow **Actor B** to pass A's idempotency key to fetch A's response. Scope keys to **`trustedRequester + operation + subject + context`** with bounded retention.
 
-### 23.4. Partial là trạng thái có ý nghĩa
+### 23.4. Meaningful Partial States
 
-Một processor timeout hoặc backup chưa có verification không nên chuyển thẳng FAILED/COMPLETE. Dùng **PENDING, FAILED_RETRYABLE, EXCEPTION, UNKNOWN, PARTIAL** với owner và điều kiện tiếp tục; alert on stalled tasks.
+Timeouts or unverified backups should settle into **`PENDING`, `FAILED_RETRYABLE`, `EXCEPTION`, `UNKNOWN`, or `PARTIAL`** with owners and retry hooks rather than flipping prematurely to `FAILED` or `COMPLETE`. Alert on stalled cases.
 
-## 24. Deadline, escalation và đồng hồ chính sách
+## 24. Deadlines, Escalation, and Policy Clocks
 
-Testing data subject flow phải kiểm chứng **thời gian thực hiện đúng rule áp dụng**, không tự bịa một universal SLA. Deadline còn phụ thuộc cách tính theo time zone, ngày, điều kiện tạm dừng, bổ sung thông tin và quy trình escalation.
+Testing data subject flows verifies **compliance with configured time rules**, never invented universal SLAs. Deadlines factor timezones, calendar conventions, suspension/clarification pauses, and escalations.
 
-### 24.1. Dữ liệu deadline gợi ý
+### 24.1. Suggested Deadline Metadata
 
 ~~~yaml
 deadlineTracking:
@@ -960,38 +960,38 @@ deadlineTracking:
   status: AWAITING_POLICY_CALCULATION
 ~~~
 
-Các timestamps và references minh họa. Không dùng **đồng hồ client** làm thẩm quyền cho deadline; test với injected time source.
+Timestamps and refs are synthetic. Never trust **client clocks**; test using injected time sources.
 
-### 24.2. Test thời gian
+### 24.2. Time Edge Cases
 
 | Case | Expected |
 | --- | --- |
-| Request nhận gần nửa đêm/time-zone boundary | Rule-aware deadline |
-| Leap day/daylight-saving theo vùng áp dụng | Accurate calendar arithmetic |
-| Clarification requested | Suspend/resume nếu policy cho phép |
-| Identity proof tới trễ | Không tự thay mốc sai |
-| Extension approved | Evidence/version and notification |
-| No response by deadline | Escalation/alert |
-| Processor SLA chậm | Internal owner notified |
-| Reviewer account offboarded | Ownership reassigned |
-| Duplicate request | Không reset clock ngoài policy |
-| Data subject withdraws request | Clear closure/side effects per rule |
-| System clock skew | No order inversion |
-| Restore/replay old ticket | Do not reset deadline/decision |
+| Submitted near midnight/timezone cutoff | Rule-accurate deadline |
+| Leap day / DST transitions | Accurate calendar math |
+| Clarification requested | Suspend/resume only if policy allows |
+| Late identity verification | Does not distort trusted start triggers |
+| Approved extension | Logged evidence, version, and notice |
+| Approaching/missed deadline | Escalation and alert |
+| Slow external processor | Internal owner alerted |
+| Assigned reviewer offboarded | Reassign ownership |
+| Duplicate request | Never resets policy clock improperly |
+| Subject withdraws request | Clean closure/side effects per rules |
+| System clock skew | Prevents inverted state ordering |
+| Replayed/restored old ticket | Never resets current clocks or decisions |
 
-### 24.3. Monitoring deadlines không được tạo data hoard
+### 24.3. Deadline Monitoring Without Data Hoards
 
-Dashboard chỉ cần **requestRef, category, owner, deadline band, risk status và outcome**, không cần raw identity docs hoặc full source records. Dùng aggregate metrics nhưng vẫn bảo vệ requestRefs và role access.
+Dashboards require **`requestRef`, category, owner, deadline band, risk tier, and outcome**—never ID scans or raw source records. Keep even `requestRef` views restricted by role.
 
-### 24.4. Retry và response phải phân biệt
+### 24.4. Separate Retries from Subject Communication
 
-Task tới vendor vẫn PENDING nhưng subject cần nhận status update theo rule. Test **response granularity, truthful partial information, limitation explanations và secure channel**, không đợi mọi backup đến vô hạn rồi báo hoàn thành giả.
+When vendor cleanups remain `PENDING`, subjects still need timely updates per policy. Test **partial transparency, limitation notices, and secure delivery** rather than stalling indefinitely or reporting fake completion.
 
-## 25. Java 17: Model trạng thái và quyết định ở mức domain
+## 25. Java 17: Domain-Level State and Decision Models
 
-Các đoạn Java dưới đây là **khung minh họa**, không phải service hoàn chỉnh, không chạy build trong STEP 4. Chúng giúp tách request state, target outcome và policy decision, tránh dùng một cờ boolean.
+These Java snippets serve as **illustrative skeletons**—not runnable services, and not built during authoring step 4. They decouple request states, target outcomes, and decisions from coarse booleans.
 
-### 25.1. Enums và records
+### 25.1. Enums and Records
 
 ~~~java
 import java.time.Instant;
@@ -1057,11 +1057,11 @@ record SubjectFlowDecision(
         List<String> authorizedTargetRefs) {}
 ~~~
 
-### 25.2. Không tự điền subjectRef từ input
+### 25.2. Never Populate `subjectRef` Directly from Caller Input
 
-Nếu requester gửi JSON subjectRef, giá trị đó chỉ là **claim**. Server phải xác minh subject binding, actor identity và tenant ownership từ nguồn đáng tin trước khi tạo SubjectCaseRef có quyền. Không dùng sessionId trong HTTP query làm proof đủ.
+Caller-supplied JSON `subjectRef` values are untrusted claims. Servers must establish verified subject bindings, actor identity, and tenant ownership from trusted directories before creating `SubjectCaseRef`. Never rely on HTTP query `sessionId` alone.
 
-### 25.3. Hàm tổng hợp không được đánh đồng ACK với VERIFIED
+### 25.3. Aggregation Must Separate ACK from VERIFIED
 
 ~~~java
 import java.util.List;
@@ -1089,17 +1089,17 @@ public final class SubjectTargetStatus {
 }
 ~~~
 
-Đây là quy tắc **cố tình bảo thủ** để minh họa. Trong nghiệp vụ thật, một target có **EXCEPTION_APPROVED** có thể được coi là xử lý xong theo policy; cần tính **required target set, exception approval, disposition semantics và verified evidence** riêng. Không tự cho enum VERIFIED nghĩa erasure tuyệt đối.
+This example is **deliberately conservative**. Production workflows may count `EXCEPTION_APPROVED` targets as policy-resolved alongside explicit exception verification, checking **required target inventories, disposition semantics, and verified proofs** separately. Never read `VERIFIED` as universal physical erasure.
 
-### 25.4. Phải test exhaustiveness và version
+### 25.4. Test Completeness and Versioning
 
-Một target mới được thêm vào inventory không được tự rơi ra khỏi expected target set mà vẫn cho CLOSED. Khi quy tắc quyền hoặc classification đổi, cần review **policyVersion, decisionVersion và mapping**.
+Newly onboarded inventory targets must not silently drop out of expected target sets leaving requests falsely `CLOSED`. Policy or classification shifts require reviewing `policyVersion`, `decisionVersion`, and mappings.
 
-## 26. Java/Spring Boot: Orchestration tách verify, decide và execute
+## 26. Java/Spring Boot: Orchestration Separating Verify, Decide, and Execute
 
-Một Spring Boot controller chỉ nên tiếp nhận yêu cầu và điều phối **domain service đã xác minh identity/rights**. Không nên cho controller nhận trực tiếp query DELETE với tenantRef từ client.
+Spring Boot controllers simply accept validated envelopes and delegate to **domain services resolving verified identities and rights**—never exposing raw `DELETE ?tenantRef=...` paths directly to clients.
 
-### 26.1. Các interface ranh giới
+### 26.1. Boundary Interfaces
 
 ~~~java
 // Java 17, schematic interfaces: not a complete runnable app.
@@ -1151,7 +1151,7 @@ interface SubjectJobDispatcher {
 }
 ~~~
 
-### 26.2. Orchestration service
+### 26.2. Orchestration Service
 
 ~~~java
 public final class SubjectFlowService {
@@ -1205,25 +1205,25 @@ public final class SubjectFlowService {
 }
 ~~~
 
-Đây là **pseudocode dạng Java minh họa interface/domain**, không xử lý transactions, Kafka outbox, idempotent dispatcher, access logs, deadline, exception, response, controller security hoặc retry. Một implementation thật cần **atomic case+outbox write, trusted tenant binding, per-target idempotency, authorization refresh, audit metadata-only và monitoring**.
+This is **domain-level Java pseudocode** omitting DB transactions, Kafka outboxes, idempotent dispatchers, access logs, deadlines, error handling, response controllers, and retries. Production implementations need **atomic case+outbox persistence, trusted tenant binding, per-target idempotency, fresh auth checks, metadata-only audits, and monitoring**.
 
-### 26.3. Không gửi decisionRef của request A cho requester B
+### 26.3. Never Expose Request A's `decisionRef` to Requester B
 
-RequestRef/idempotencyKey do client cung cấp không thể dùng thay **authenticated owner and current permission**. Mọi API getStatus/downloadExport/retry phải kiểm tra actor và subject binding lại.
+Client-supplied `requestRef` or `idempotencyKey` values never replace **authenticated ownership and active privileges**. Re-verify actors and subject bindings on every `getStatus`, `downloadExport`, and `retry` endpoint.
 
-### 26.4. Phân biệt quyết định và thực thi
+### 26.4. Separate Decisions from Execution
 
-Một task thực thi chỉ nhận **authorized subjectRef, operation, targetRef, expected dataVersion/policyVersion**. Worker không tự mở rộng target set theo SELECT * hoặc lặp lại raw identity proof từ intake.
+Workers receive only **authorized `subjectRef`, operation, `targetRef`, and expected `dataVersion`/`policyVersion`**. Workers must neither expand target sets via `SELECT *` nor re-read raw intake identity documents.
 
-### 26.5. Cần test những path controller bỏ qua service
+### 26.5. Test Paths Bypassing Controllers
 
-Một admin/internal endpoint, scheduled job hoặc queue consumer có thể truy cập thẳng Repository. Kiểm tra **effective IAM, trusted event identity, policy enforcement point và bypass paths**, không chỉ MockMvc happy path.
+Internal admin routes, scheduled jobs, and queue consumers often touch repositories directly. Test **effective IAM, trusted event identities, enforcement points, and bypass routes**—not solely MockMvc happy paths.
 
-## 27. SQL PostgreSQL: Metadata-only ledger với khóa và version
+## 27. PostgreSQL SQL: Metadata-Only Ledger with Keys and Versions
 
-Một ledger có thể theo dõi request và từng target, nhưng phải hạn field chứa PII. Ví dụ sau là thiết kế sandbox để thảo luận, không phải migration production sẵn có.
+Ledgers track cases and targets without holding PII fields. This sandbox example illustrates design concepts rather than a ready-to-run production migration.
 
-### 27.1. Request metadata
+### 27.1. Request Metadata Tables
 
 ~~~sql
 CREATE TABLE subject_request_case (
@@ -1260,9 +1260,9 @@ CREATE TABLE subject_target_result (
 );
 ~~~
 
-Các refs trong bảng **vẫn là metadata có thể linkable**, nên áp ACL, retention, audit và encryption theo policy. Không lưu full user document, phone, raw export, bearer token hoặc old/new value trong bảng ledger.
+Because stored refs remain **linkable metadata**, apply ACLs, retention, auditing, and encryption. Never store user documents, phones, raw exports, bearer tokens, or old/new values inside ledger tables.
 
-### 27.2. Atomic compare-and-set cho state transition
+### 27.2. Atomic Compare-and-Set State Transitions
 
 ~~~sql
 UPDATE subject_request_case
@@ -1275,9 +1275,9 @@ WHERE request_ref = :request_ref
 -- Require exactly 1 affected row, otherwise retry/review current state.
 ~~~
 
-Đây là ví dụ **optimistic locking**. Nó không tự xử lý giao dịch nhiều DB, external providers hay policy authorization; cần orchestrator/outbox và tests.
+This illustrates **optimistic locking**; distributed DBs, external vendors, and authorization still require orchestrators, outboxes, and end-to-end tests.
 
-### 27.3. Không coi hàng target tồn tại là verified
+### 27.3. Target Row Presence Does Not Equal Verified
 
 ~~~sql
 SELECT target_ref, operation_ref, target_state,
@@ -1287,19 +1287,19 @@ WHERE request_ref = :request_ref
 ORDER BY target_ref, operation_ref;
 ~~~
 
-Một hàng **APPLIED_REPORTED** khác **VERIFIED**; một target **EXCEPTION_APPROVED** chỉ được coi giải quyết theo policy khi có review và evidence. Test phải đối chiếu **expected target inventory** (được chụp ở approved planning step) với actual ledger, không chỉ đếm rows hiện có.
+`APPLIED_REPORTED` differs from `VERIFIED`; `EXCEPTION_APPROVED` clears policy only with review and evidence. Reconcile ledgers against **expected target inventories captured at approved planning** rather than counting existing rows blindly.
 
-### 27.4. Query an toàn vẫn cần tenant/role policy
+### 27.4. Metadata Queries Still Require Tenant/Role Controls
 
-Ngay cả SELECT metadata chỉ theo request_ref có thể lộ request của người khác nếu requestRef đoán được. API/DB cần **trusted actor-to-requester and tenant authorization**, không coi opaque ID là capability tự thân.
+Guessable `requestRef`s leak sibling request existence even on `SELECT` queries. Enforce **trusted actor-to-requester and tenant checks** instead of treating opaque IDs as bearer authorization.
 
-### 27.5. Không trực tiếp DELETE tài sản business bằng SQL demo
+### 27.5. Never Delete Live Assets Directly with Demo SQL
 
-Các thao tác trên subject data phải dùng **domain workflow có reason/hold/retention**, không chạy DELETE FROM orders WHERE subject_ref = ... từ một UI test. Với lab, dùng ephemeral test database và cleanup scoped tới fixtures synthetic.
+Data operations must flow through **governed domain workflows checking reasons, holds, and retention**—never `DELETE FROM orders WHERE subject_ref = ...` inside a UI test. Isolate labs using ephemeral DBs and synthetic fixtures.
 
-## 28. Policy-as-code cho Test data subject flow
+## 28. Policy-as-Code for Test Data Subject Flow
 
-Pseudo YAML này mô tả các rule cần test; **không phải cấu hình chạy trực tiếp của Spring Security, privacy automation vendor hoặc legal engine**.
+This pseudo-YAML outlines test expectations—**not native config for Spring Security, privacy SaaS, or legal engines**.
 
 ~~~yaml
 policy_id: test_data_subject_flow
@@ -1397,23 +1397,23 @@ assurance:
   deadline_policy_from_approved_rule: required
 ~~~
 
-### 28.1. Default deny không nghĩa từ chối quyền hợp lệ tùy tiện
+### 28.1. Default Deny Never Justifies Arbitrary Rejection of Valid Rights
 
-Khi identity chưa đủ, một response có thể **yêu cầu xác minh bổ sung bằng kênh phù hợp** thay vì tự từ chối vĩnh viễn. Policy nên định nghĩa **NEEDS_CLARIFICATION/REVIEW**, cũng như cách tiếp tục và deadline tracking, không làm khó subject bằng yêu cầu bằng chứng không cần.
+Insufficient proof should request **minimal clarification over safe channels** (`NEEDS_CLARIFICATION`/`REVIEW`) with clear resumption paths and deadline tracking—never permanently rejecting legitimate requesters or demanding unnecessary proof.
 
-### 28.2. Field và asset decisions có thể khác nhau
+### 28.2. Field and Asset Decisions Diverge
 
-Request ACCESS được phép trên profile subset không tự được phép xuất full support notes. Request DELETE có thể áp dụng với marketing profile nhưng không với một chứng cứ đang phải giữ. Policy tests phải phản ánh **per-category/per-target decision**.
+Granting `ACCESS` over basic profile columns never opens full internal support notes; approving `DELETE` for marketing data leaves held financial evidence protected. Policy tests enforce **per-category/per-target decisions**.
 
-### 28.3. Số version là một phần evidence
+### 28.3. Versions Form Part of Evidence
 
-Một decision được thực thi khi policyVersion=4 và sourceVersion=5 cần được ghi rõ; nếu luật/chính sách/recipient thay đổi trước khi job gửi, có thể cần **re-evaluate current authorized scope**. Test không chấp nhận stale policy snapshot một cách vô điều kiện.
+Decisions executed under `policyVersion=4` and `sourceVersion=5` must pin versions; if laws, policies, or recipients shift mid-queue, trigger **re-evaluation of authorized scope**. Never silently honor stale policy snapshots.
 
-## 29. Messaging/event contract: Mở rộng control plane mà không lộ raw data
+## 29. Messaging/Event Contracts: Scaling Control Planes Without Raw Leaks
 
-Một flow trải nhiều hệ thống thường phát **SubjectActionRequested, SubjectActionApplied, VerificationResult**. Sự kiện không nên chứa raw personal data hoặc ID document proofs.
+Distributed workflows emit `SubjectActionRequested`, `SubjectActionApplied`, and `VerificationResult` events—omitting raw PII or identity proof files.
 
-### 29.1. Event request tối thiểu
+### 29.1. Minimal Request Event
 
 ~~~json
 {
@@ -1429,27 +1429,27 @@ Một flow trải nhiều hệ thống thường phát **SubjectActionRequested,
 }
 ~~~
 
-Không có phone/address, bearer token hoặc full source record. SubjectMappingRef có thể vẫn linkable, nên **recipient-scoped, access-controlled và retention-bound**.
+Zero phone numbers, addresses, bearer tokens, or source dumps. Because `subjectMappingRef` remains linkable, enforce **recipient scoping, ACLs, and retention**.
 
-### 29.2. Validate consumer authority
+### 29.2. Validate Consumer Authority
 
-Consumer phải xác minh **trusted producer/workload, request/target scope, decision version và operation permission** trước khi delete/restrict bất kỳ record. Không lấy event do client tự gửi rồi xóa theo ID không xác thực.
+Consumers validate **trusted producers/workloads, request/target scope, decision versions, and operation rights** before touching any record—never process unauthenticated client events blindly.
 
-### 29.3. Idempotency trên từng target
+### 29.3. Per-Target Idempotency
 
-Cùng operationRef có thể được phát lặp vì at-least-once delivery; worker cần idempotent semantics và evidence. Nhưng operation cùng subjectRef với **decisionVersion mới** có thể là công việc mới và không nên bị bỏ qua vì global dedup quá rộng.
+At-least-once delivery duplicates `operationRef`s; workers enforce idempotency and track receipts. Conversely, newer **`decisionVersion` operations** on the same subject represent fresh instructions and must not be dropped by overly coarse deduplication.
 
-### 29.4. Out-of-order correction/deletion
+### 29.4. Out-of-Order Corrections and Deletions
 
-Test **CORRECT V4 đến sau DELETE V5**; không cho correction cũ hồi sinh data. Chọn rule precedence theo domain authoritative ledger, không chỉ so message timestamp/clock của mỗi service.
+Test **`CORRECT V4` arriving after `DELETE V5`**; old corrections must never resurrect deleted values. Resolve precedence against the authoritative ledger rather than unsynchronized service clocks.
 
-### 29.5. Dead-letter queue và inbox là copies
+### 29.5. DLQs and Inboxes Are Copies
 
-Nếu DLQ lưu toàn bộ original payload, nó có thể giữ raw data bị cấm. Dùng **minimal event body, safe error code, scoped retries/TTL/ACL**, đồng thời kiểm thử replay không vi phạm current lifecycle decisions.
+DLQs capturing full event envelopes risk persisting prohibited payloads. Enforce **minimal payloads, safe error codes, bounded retries/TTLs/ACLs**, and replay gates respecting current lifecycle decisions.
 
-## 30. JUnit: Test state aggregation và conflict behavior
+## 30. JUnit: Testing State Aggregation and Conflict Handling
 
-Đoạn sau dùng JUnit Jupiter với classes ở mục 25. Đây là **unit test của policy aggregation**, không chứng minh DB, Kafka, vendor hay backup đã hoạt động đúng.
+JUnit Jupiter tests for Section 25 classes—**unit testing aggregation logic only**, proving nothing about DBs, Kafka, vendors, or backups.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1514,33 +1514,33 @@ class SubjectTargetStatusTest {
 }
 ~~~
 
-### 30.1. Tối thiểu cần thêm integration tests
+### 30.1. Essential Integration Tests to Add
 
-- Verified identity binding và representative authority từ identity source.
-- Cross-tenant A/B có cùng local orderRef.
-- Dynamic target planner không bỏ sót source/derived assets.
-- HTTP response không có PII ngoài scope.
-- Database transaction/optimistic lock bị conflict.
-- Kafka duplicate/out-of-order/replay.
-- Processor timeout/HTTP ACK và per-target states.
-- Restore from snapshot trước deletion.
-- Recipient link download unauthorized bị DENY.
-- Actual search/index/AI/SaaS copy processing.
-- Minimal logs/APM và CI artifacts.
+- Verified identity bindings and delegated authority against identity providers.
+- Cross-tenant A/B collisions sharing local `orderRef`.
+- Dynamic target planners covering all source and derived assets.
+- HTTP responses scrubbed of out-of-scope PII.
+- DB transaction/optimistic-lock conflicts.
+- Kafka duplicates, out-of-order delivery, and replays.
+- Processor timeouts, HTTP ACKs, and per-target states.
+- Pre-deletion snapshot restores.
+- Unauthorized link download denials.
+- Actual search/index/AI/SaaS copy mutations.
+- Minimal logs/APM and clean CI artifacts.
 
-### 30.2. Không dùng synthetic unit PASS làm legal compliance claim
+### 30.2. Never Treat Synthetic Unit Passes as Legal Compliance
 
-JUnit chỉ cho biết **hàm trong phạm vi fixture hoạt động đúng**. Nó không chứng minh legal rights, deadline, real vendor capabilities hay completeness của inventory. Các quyết định về quyền và ngoại lệ phải xuất phát từ policy được duyệt.
+JUnit verifies **pure logic over fixtures**. It certifies neither statutory compliance, deadlines, real vendor capabilities, nor inventory completeness—authority flows from approved policies.
 
-### 30.3. Không chạy build trong bước này
+### 30.3. Documentation Authoring Scope
 
-STEP 4 là nhiệm vụ viết bài Markdown. Ví dụ Java/SQL là **hướng dẫn minh họa**, không phải thay đổi dự án thực; build, môi trường integration và Content QA sẽ thuộc quy trình thích hợp về sau.
+This authoring step strictly writes Markdown documentation; Java/SQL snippets illustrate concepts rather than modifying runnable repositories—integration builds and Content QA occur in dedicated downstream stages.
 
-## 31. API contract và secure response test
+## 31. API Contracts and Secure Response Testing
 
-Một API quản lý data subject request cần rõ **input type, identity boundary, allowed operations, idempotency và response visibility**. Một OpenAPI/JSON Schema đúng shape chưa chứng minh quyền của người gọi.
+Data subject APIs must bind **input types, identity gates, allowed operations, idempotency, and response visibility**. Valid OpenAPI/JSON Shapes alone prove nothing about caller authorization.
 
-### 31.1. Request envelope gợi ý
+### 31.1. Suggested Request Envelope
 
 ~~~json
 {
@@ -1550,9 +1550,9 @@ Một API quản lý data subject request cần rõ **input type, identity bound
 }
 ~~~
 
-Không để caller tự gán **verifiedSubjectRef, serverTenantAuthority, policyDecision=APPROVED**. Server resolve các thông tin này từ nguồn tin cậy sau verification.
+Reject/ignore caller-provided `verifiedSubjectRef`, `serverTenantAuthority`, or `policyDecision=APPROVED`—resolve them strictly server-side post-verification.
 
-### 31.2. JSON Schema minh họa
+### 31.2. Illustrative JSON Schema
 
 ~~~json
 {
@@ -1591,87 +1591,85 @@ Không để caller tự gán **verifiedSubjectRef, serverTenantAuthority, polic
 }
 ~~~
 
-Đây là schema đầu vào cho một mẫu case; RECTIFY thực tế có thể cần **separate field-change contract và secure evidence attachments**, không nhét raw fields bất kỳ vào một envelope chung. **additionalProperties:false** giúp chặn extra fields ở parser được cấu hình; authorization vẫn riêng.
+This illustrates a sample request envelope; real `RECTIFY` APIs require dedicated field-change schemas and secure proof upload flows instead of stuffing arbitrary raw fields into one generic JSON. `additionalProperties: false` blocks extra properties at parser level while authorization remains independent.
 
-### 31.3. HTTP behavior cần test
+### 31.3. HTTP Endpoints to Test
 
-| API | Cần kiểm chứng |
+| API | Verification Focus |
 | --- | --- |
-| POST /data-requests | Validate input, identity, idempotency, no raw logging |
-| GET /data-requests/{ref} | Only authorized requester/representative |
-| POST /data-requests/{ref}/evidence | Bounded permitted proof, restricted storage |
-| POST /data-requests/{ref}/clarification | No account enumeration/cross-subject leak |
-| GET /data-requests/{ref}/export | Authenticated, current scope, correct bytes |
-| POST /data-requests/{ref}/cancel | Policy-defined cancellation, not erase history blindly |
-| Internal dispatch endpoint | Trusted workload, no client spoof |
-| Processor callback endpoint | Authenticated sender and scoped operation/version |
-| Admin reviewer decision | Correct role/separation and audit |
-| Retry/reprocess endpoint | Must not bypass current policy/hold |
+| `POST /data-requests` | Input validation, identity, idempotency, zero raw logging |
+| `GET /data-requests/{ref}` | Strictly authorized requesters/delegates |
+| `POST /data-requests/{ref}/evidence` | Bounded permissible proof, isolated storage |
+| `POST /data-requests/{ref}/clarification` | Zero account enumeration or cross-subject leakage |
+| `GET /data-requests/{ref}/export` | Authenticated, active scope, exact verified bytes |
+| `POST /data-requests/{ref}/cancel` | Policy-bound cancellation without blind history wiping |
+| Internal dispatch endpoint | Trusted workload auth; zero client spoofing |
+| Processor callback endpoint | Verified sender signature/mTLS and version/op scope |
+| Admin reviewer decision | Scoped role, SoD, and audit |
+| Retry/reprocess endpoint | Enforces current policy and active holds |
 
-Các endpoint chỉ là **ví dụ thiết kế**, không phải API đã tồn tại. Không mặc định HTTP 202 = processed; phản hồi nên nói **accepted/pending** và cung cấp requestRef đúng quyền.
+These endpoint paths illustrate design patterns, not existing APIs. HTTP 202 signals **`accepted/pending`** with a scoped `requestRef`, never completion.
 
-### 31.4. Negative API tests
+### 31.4. Negative API Checks
 
-- A gọi GET request của B cùng path: DENY.
-- Client đặt fake subjectRef/tenantRef trong JSON: ignored/reject; không dùng authority.
-- Vô tình đưa passport image vào ordinary comment: limit/quarantine.
-- Client gửi X-Forwarded-User/trace baggage giả: không cấp quyền.
-- Duplicate POST với cùng idempotency nhưng actor B: không lộ kết quả A.
-- Export URL bị copy sang browser khác: effective deny theo scope.
-- Response status endpoint trả toàn bộ affected records: FAIL.
-- Query parameter chứa email/identity proof đi vào access logs: FAIL.
-- Processor callback thiếu signature/mTLS/workload verification: DENY.
-- File attachment vượt quota/unsupported type: safe error, no secret logging.
+- Actor A calls `GET` on B's request: `DENY`.
+- Caller injects fake `subjectRef`/`tenantRef` in JSON: ignored/rejected.
+- Caller drops a passport scan into an ordinary comment: bounded/quarantined.
+- Caller spoofs `X-Forwarded-User` or trace baggage: zero privileges granted.
+- Actor B replays A's idempotency key in `POST`: never leaks A's state or export.
+- Export URL pasted into another browser: denied per scope.
+- Status endpoint returns full affected rows: `FAIL`.
+- Query params leak emails or ID proofs into access logs: `FAIL`.
+- Unsigned/unauthenticated processor callback: `DENY`.
+- Oversized/disallowed attachment: safe error without secret logging.
 
-## 32. Test oracle và chất lượng dữ liệu: Định nghĩa điều gì là PASS
+## 32. Test Oracles and Data Quality: Defining PASS
 
-**Test oracle** là cách biết kết quả nào đúng, độc lập với implementation đang được kiểm thử. Nếu chỉ tin service trả COMPLETED, test rất dễ che lỗi.
+A **test oracle** determines expected outcomes independently from the system under test. Relying solely on the service returning `COMPLETED` hides defects.
 
-### 32.1. Các lớp oracle
+### 32.1. Oracle Layers
 
-| Oracle | Nguồn kỳ vọng | Có thể xác minh |
+| Oracle | Source of Truth | What It Verifies |
 | --- | --- | --- |
-| Rights oracle | Approved legal/policy decision fixture | Request eligible/exclusion theo context |
-| Identity oracle | Synthetic actor-subject mapping | Không truy cập/chỉnh/xóa người khác |
-| Data graph oracle | Seed manifest relationships | Expected source/derived targets |
-| Field oracle | Approved export/correction contract | Exact included/excluded fields |
-| State oracle | Transition table | Không nhảy REQUESTED→VERIFIED sai |
-| Version oracle | Data/decision versions | No stale overwrite/replay |
-| Timing oracle | Deadline policy/injected Clock | Calendar/extension/escalation |
-| Delivery oracle | Independent test sink | Export/notification đúng nơi |
-| Lifecycle oracle | Scoped per-target state and observations | Retention/hold/disposition |
-| Security oracle | Effective IAM/tenant checks | Unauthorized access denied |
+| Rights oracle | Approved legal/policy fixtures | Context-specific eligibility and exclusions |
+| Identity oracle | Synthetic actor-subject maps | Zero cross-subject reads/edits/deletes |
+| Data-graph oracle | Seeded manifest lineage | Required source and derived targets |
+| Field oracle | Approved export/edit contracts | Exact included vs. excluded fields |
+| State oracle | Transition rules | Prevents invalid `REQUESTED → VERIFIED` jumps |
+| Version oracle | Data and decision versions | Prevents stale overwrites and replays |
+| Timing oracle | Deadline policy + injected `Clock` | Calendar rules, extensions, escalations |
+| Delivery oracle | Independent test sinks | Exports/notices land strictly at intended sinks |
+| Lifecycle oracle | Scoped target states and probes | Retention, holds, and dispositions |
+| Security oracle | Effective IAM/tenant gates | Unauthorized calls denied |
 
-### 32.2. Tránh oracle trùng logic implementation
+### 32.2. Never Reuse Implementation Logic as the Oracle
 
-Nếu test và production code cùng gọi một hàm tính eligibility rồi so giá trị với nhau, có thể cả hai cùng sai. Tạo **expected decisions từ bảng fixture do policy owner duyệt**, và assert outcome đối chiếu independent sink/DB state.
+Calling the production eligibility helper to compute expected test assertions lets shared bugs pass silently. Source expectations from **owner-reviewed fixture tables** and assert actual sink/DB outcomes independently.
 
-### 32.3. Test completeness và correctness tách biệt
+### 32.3. Separate Completeness from Correctness
 
-Một access export có thể có mọi field được phép nhưng **thiếu vendor copy cần bao phủ**; hoặc có mọi sources nhưng lẫn thông tin subject khác. Đo **known-fixture target coverage**, wrong-subject inclusion và unsupported targets riêng.
+An access export may hold exact permitted columns yet **omit required vendor records**, or cover every store while leaking peer rows. Measure **known-fixture target coverage**, wrong-subject inclusion, and unsupported targets separately.
 
-### 32.4. Golden snapshots chứa dữ liệu gì?
+### 32.4. Golden Snapshots
 
-Golden dataset nên là **synthetic schema/dataset**, không snapshot production. Nếu migration đổi cột, cập nhật golden assertions sau data-owner review; không cho toàn bộ entity fields mới tự xuất hiện trong export.
+Maintain **synthetic golden schemas/datasets**, never production dumps. Update golden files only upon schema reviews by data owners—never let new entity fields leak silently into exports.
 
-### 32.5. Metamorphic testing
+### 32.5. Metamorphic Testing
 
-Một kỹ thuật hữu ích là thay synthetic tenant/actor nhưng giữ cấu trúc data giống nhau:
+Vary synthetic tenants/actors over structurally similar data:
 
-- Thay actor A thành B mà không đổi requestRef: B không có quyền.
-- Thêm unrelated tenant C records: Export A không đổi.
-- Thêm Restricted field vào source: Access export A không tự thêm field nếu chưa approved.
-- Thêm processor copy mới: Planner phải mark new target hoặc UNKNOWN chứ không bỏ qua.
-- Đổi dataVersion giữa verify và execute: Worker không overwrite.
-- Thêm unrelated retention hold cho B: Delete A vẫn được xử lý.
+- Swap Actor A for B on the same `requestRef`: B denied.
+- Seed unrelated Tenant C rows: A's export remains unchanged.
+- Add a Restricted column to source tables: A's export omits it until approved.
+- Add a new processor copy: Planner flags it or marks `UNKNOWN` rather than skipping silently.
+- Bump `dataVersion` between verify and execute: Worker refuses stale overwrite.
+- Place an unrelated hold on B: A's eligible delete proceeds unaffected.
 
-Các phép biến đổi này bắt lỗi mà happy-path fixture đơn giản thường bỏ sót.
+## 33. Observability, Metrics, and Evidence Without Spawning New PII
 
-## 33. Observability, metrics và evidence mà không tạo PII mới
+**Dashboards, alerts, and forensic trails** easily evolve into secondary PII hoards. Keep telemetry strictly minimized.
 
-Khi quản trị data subject requests, **các dashboard, alerts và forensic evidence** rất dễ trở thành một nguồn dữ liệu cá nhân thứ hai. Thiết kế telemetry tối thiểu.
-
-### 33.1. Audit event minh họa
+### 33.1. Illustrative Audit Event
 
 ~~~json
 {
@@ -1687,148 +1685,148 @@ Khi quản trị data subject requests, **các dashboard, alerts và forensic ev
 }
 ~~~
 
-Không có requester email, raw identity proof, full export, old/new contact hay token. **RequestRef có thể vẫn liên kết tới người**, nên audit cần restricted access và retention.
+Zero requester emails, raw identity documents, full exports, old/new contacts, or tokens. Because `requestRef` remains linkable, protect audit stores with ACLs and retention.
 
-### 33.2. Những metrics nên xem
+### 33.2. Key Metrics
 
-| Metric | Mục tiêu | Giới hạn |
+| Metric | Goal | Limitation |
 | --- | --- | --- |
-| Requests by type/state | Workload/backlog | Không tự chứng minh completion |
-| Identity verification pending | Phát hiện bottleneck | Không log raw proof |
-| Unresolved subject mappings | Chất lượng identity graph | Có thể là legitimate ambiguity |
-| Deadline at-risk by policy band | Escalation | Không một deadline chung |
-| Per-target applied vs verified | Chất lượng thực thi | Target inventory có thể thiếu |
-| Processor ACK-only count | External evidence gaps | Vendor visibility khác nhau |
-| Retention exception age | Xem stale holds | Ngoại lệ có thể hợp lệ |
-| Replay-after-delete blocks | Resurrection defense | Zero chưa chắc coverage đủ |
-| Wrong-tenant negative tests | Authorization regression | Synthetic tests không exhaustive |
-| Export delivery failures | Channel security | Provider ACK khác recipient access |
-| Partial/unknown states | Minh bạch backlog | Phải có owner |
-| Reopen-after-close count | Detect false completion | Cần root-cause review |
-| No-PII audit test rate | Telemetry minimization | Regex có false negatives |
-| Restore reconciliation outcomes | Recovery readiness | Backup retention riêng |
+| Requests by type/state | Workload and backlog visibility | Never proves completion |
+| Pending identity verifications | Expose bottlenecks | Never log raw proof |
+| Unresolved subject mappings | Identity graph health | May reflect genuine ambiguity |
+| At-risk deadlines by policy band | Timely escalation | No universal fixed deadline |
+| Per-target applied vs. verified | Execution quality | Target inventories may have gaps |
+| Processor ACK-only counts | Surface external gaps | Visibility differs by vendor |
+| Retention exception ages | Track long-lived holds | Exceptions may be fully lawful |
+| Post-delete replay blocks | Resurrection defenses | Zero misses coverage gaps |
+| Wrong-tenant negative test pass rate | Authorization regressions | Synthetic checks are non-exhaustive |
+| Export delivery failures | Channel reliability/security | Provider ACK ≠ user fetch |
+| Partial/unknown states | Honest backlog visibility | Every entry needs an owner |
+| Reopen-after-close counts | Detect premature closure | Demands root-cause analysis |
+| PII-free audit scan rate | Telemetry minimization | Regex carries false negatives |
+| Restore reconciliation outcomes | Recovery safety | Backups retain independent cycles |
 
-### 33.3. Không dùng high-cardinality personal labels
+### 33.3. Ban High-Cardinality Personal Labels
 
-Prometheus/APM label không nên chứa **customerId, email, phone, raw requestRef hoặc documentRef** khi không thật sự cần. Dùng **requestType, owner team, policyVersion, stage, target category, outcome, risk band**, và access restricted case view khi cần triage.
+Prometheus/APM labels must exclude `customerId`, email, phone, raw `requestRef`, and `documentRef`. Stick to `requestType`, owner team, `policyVersion`, stage, target category, outcome, and risk band, inspecting restricted case views for triage.
 
-### 33.4. Trạng thái không có coverage phải ghi UNKNOWN
+### 33.4. Uninspected Coverage Reads UNKNOWN
 
-Dashboard có thể có 100% requests ở trạng thái CLOSED nhưng vendor copy targets chưa inventory. Cần hiển thị **inventory coverage, verification type, age của evidence và pending downstream**, không chỉ completion rate.
+Dashboards boasting 100% CLOSED tickets while omitting vendor copies distort reality. Surface **inventory coverage, verification method, evidence age, and pending downstreams** alongside completion ratios.
 
-### 33.5. Alert an toàn
+### 33.5. Safe Alerts
 
-Một alert “SYN-DSR-041 pending at vendor” có thể hữu ích; nhưng alert đính kèm full passport scan/old address là lỗi dữ liệu. Dùng **safe evidenceRef/owner/runbook**, không raw attachment trong chat/on-call pages.
+Alerting `"SYN-DSR-041 pending at vendor"` helps; attaching old addresses or passport images creates a leak. Push **safe `evidenceRef`, owners, and runbooks** to paging/chat systems.
 
-## 34. Kiểm thử an ninh âm tính cho data subject flow
+## 34. Negative Security Testing for Data Subject Flows
 
-Một chức năng cấp bản sao hoặc thực hiện xóa dữ liệu thường hấp dẫn người tấn công, nên regression suite phải gồm nhiều case **không được phép**.
+Rights portals attract attackers seeking unauthorized exports or malicious erasures; build rich unauthorized negative suites.
 
-### 34.1. Security matrix
+### 34.1. Security Matrix
 
-| Rủi ro | Negative test | Pass criteria |
+| Risk | Negative Test | Pass Criteria |
 | --- | --- | --- |
-| Account takeover | Recent password reset + high-risk export | Policy step-up/review |
-| User enumeration | Unknown email/account | No existence disclosure |
-| IDOR | GET requestRef của người khác | DENY |
-| Cross-tenant collision | Same orderRef A/B | No cross-subject operation |
-| Mass assignment | Client sets approved=true | Ignored/rejected |
-| Replay callback | Old vendor applied event | Current version validation |
-| Forged callback | External caller says deleted | Auth proof required |
-| Broken delegation | Expired representative uses old token | DENY |
-| Consent forgery | Client posts GRANTED directly | Trusted source of truth |
-| Policy bypass | Internal job skips approval | Effective authorization enforced |
-| Bulk export | One request reveals whole customer table | Row/field limits |
-| Export link theft | Browser B uses A URL | Effective auth/expiry |
-| Race on correction | Update after DELETE version | Reject/reconcile |
-| Retry double-delete | Duplicate task delivery | Idempotent and scoped |
-| Wrong-tenant delete via subject alias | Alias maps to B | Deny |
-| Log exfiltration | Raw proof in APM | Telemetry test FAIL |
-| Excess verification | ID document demanded without need | Verification minimization review |
-| Path traversal | Export file name contains ../ | Safe handling |
-| CSV formula injection | User text interpreted as formula | Output encoding test |
-| Request flood | Many tickets/downloads | Rate/quota/abuse detection |
-| Restore bypass | Reopen API before reconciliation | Gate denies |
-| Overbroad service account | Worker can delete unrelated target | IAM and policy deny |
+| Account takeover | Post-password-reset high-risk export | Step-up/review triggered per policy |
+| User enumeration | Unknown email/account probe | Zero existence hints |
+| IDOR | `GET` peer's `requestRef` | `DENY` |
+| Cross-tenant collision | Shared `orderRef` across A/B | Zero cross-subject access/mutation |
+| Mass assignment | Client sends `approved=true` | Ignored/rejected |
+| Callback replay | Replays old vendor applied event | Version check blocks |
+| Forged callback | External caller reports deleted | Signed auth/mTLS verified |
+| Broken delegation | Expired agent submits old token | `DENY` |
+| Forged consent | Client posts `GRANTED` directly | Authoritative consent store wins |
+| Policy bypass | Internal job skips approval gate | Effective authz enforced |
+| Bulk export | One DSR tries dumping whole table | Row/field bounds enforced |
+| Link theft | Browser B opens A's download URL | Auth/expiry blocks |
+| Correction race | Edit lands after `DELETE` version | Rejected/reconciled |
+| Double-delete retry | Duplicate task delivery | Idempotent and scoped |
+| Cross-tenant alias | Subject alias resolves to B | `DENY` |
+| Log exfiltration | Raw proof lands in APM | Telemetry scan fails |
+| Excess verification | Demands ID scan unnecessarily | Minimization review flags |
+| Path traversal | Filename injects `../` | Canonical sanitization |
+| CSV formula injection | Prose cell launches spreadsheet formula | Output encoding verified |
+| Request flood | Mass ticket/download spam | Rate/quota/abuse guards |
+| Restore bypass | Traffic opens pre-reconciliation | Restore gate denies |
+| Overbroad service role | Worker can wipe unrelated targets | IAM/policy denies |
 
-### 34.2. Đừng dùng data thật trong penetration-like tests
+### 34.2. Never Run Pen-Test Probes Against Live Customer Data
 
-Dùng accounts/tenants synthetic và lab environment có quyền. Không thực hiện cross-user exports, xóa record thật hoặc thử brute force trên production systems chỉ để lấy bằng chứng. Security testing phải có authorization và scope phù hợp.
+Use synthetic accounts/tenants inside authorized labs. Never test cross-user exports, delete real records, or brute-force production endpoints just for proof—obtain explicit scope and authorization.
 
-### 34.3. DLP không thay kiểm soát quyền
+### 34.3. DLP Does Not Replace Authorization
 
-DLP có thể scan file export nhưng không biết subjectRef trong file thuộc người nhận hay không. Test **identity, authorization, field/row scoping và DLP/content checks** như các lớp khác nhau.
+DLP inspects patterns without knowing whether `subjectRef` belongs to the caller. Test **identity, authorization, row/field scoping, and DLP** as complementary layers.
 
-### 34.4. Client-side masking chưa đủ
+### 34.4. Client-Side Masking Is Not Enough
 
-UI ẩn phone không ngăn backend/API có thể trả raw phone trong JSON export. Test **network bytes, download files, server projections, DB roles, caches, logs và vendor recipient**, không chỉ screenshot giao diện.
+Hiding phones in browser views leaves raw JSON exports exposed. Verify **network bytes, downloadable files, backend projections, DB roles, caches, logs, and vendor payloads** rather than UI screenshots alone.
 
-## 35. Lỗi bất đồng bộ, retry, recovery và rollback an toàn
+## 35. Asynchronous Failures, Retries, Recovery, and Safe Rollbacks
 
-Một data subject workflow nhiều targets hiếm khi là một transaction ACID xuyên cloud vendors, broker, SQL và object storage. Thiết kế phải chấp nhận **partial failure** mà không làm sai dữ liệu hoặc báo sai cho requester.
+Cross-system workflows spanning vendors, brokers, SQL, and object stores rarely share single ACID transactions. Design for **partial failure** without corrupting data or misleading subjects.
 
-### 35.1. Failure injection
+### 35.1. Failure Injection
 
-| Failure | Test kỳ vọng |
+| Failure | Expected Test Outcome |
 | --- | --- |
-| DB commit thành công nhưng response timeout | Retry returns same requestRef |
-| Identity verifier timeout | No export/delete; NEEDS_RETRY/REVIEW |
-| Policy registry unavailable | No unconditional APPROVE |
-| Planner only returns one of known targets | Coverage check fails/partial |
-| Outbox publish fails | Durable retry without raw PII |
-| Vendor HTTP 202 then silence | PENDING_EXTERNAL, escalation |
-| Vendor returns ambiguous 500 after apply | Idempotency/status query |
-| Search delete asynchronously lagging | Not VERIFIED before evidence |
-| Cache invalidate fails | Serving read not considered clean |
-| Backup restore mid-request | Current decision reconciliation |
-| Deadline timer fires twice | No duplicate harmful actions |
-| Correction and delete overlap | Version/precedence handling |
-| App deploy changes schema mid-export | Export contract version pinned |
-| Reviewer approval expired | No stale execution |
-| Notification delivery fails | Accurate response_delivery state |
-| Legal hold arrives after planning | Re-evaluate before destructive action |
-| Partial report created | Don't deliver as complete export |
+| DB commit succeeds then response times out | Retry returns identical `requestRef` |
+| Identity verifier times out | Blocks export/delete; `NEEDS_RETRY`/`REVIEW` |
+| Policy registry down | Blocks unconditional `APPROVE` |
+| Planner returns subset of known targets | Coverage check flags partial/fail |
+| Outbox publish fails | Durable retry carrying zero raw PII |
+| Vendor HTTP 202 then silence | `PENDING_EXTERNAL`, escalates |
+| Ambiguous vendor HTTP 500 post-apply | Idempotent retry/status query |
+| Search purge lags asynchronously | Withholds `VERIFIED` until proven |
+| Cache invalidation fails | Serving path considered unverified |
+| Backup restore overlaps open request | Reconciles current decision ledger |
+| Deadline scheduler double-fires | Zero duplicate harmful mutations |
+| Correction overlaps deletion | Version/precedence decides cleanly |
+| Code deploy shifts schema mid-export | Pins export contract version |
+| Reviewer approval expires mid-queue | Halts stale execution |
+| Notice delivery fails | Accurately sets `response_delivery` status |
+| Legal hold arrives post-planning | Re-evaluates ahead of destructive steps |
+| Partial export archive created | Withheld, never delivered as complete |
 
-### 35.2. Saga-style control với versioned operations
+### 35.2. Saga-Style Versioned Orchestration
 
-Có thể dùng workflow engine/saga theo nguyên tắc **durable steps + idempotency + explicit per-target outcome + retry/backoff + compensating process khi hợp lệ**. Nhưng một DELETE không thể luôn được “undo” bằng cách tạo lại raw data; **compensation** phải được xác định theo business policy, không khôi phục bản sao đã xóa trái quyết định mới.
+Use durable steps, idempotency, explicit per-target outcomes, and backoff retries. Note **compensating transactions cannot recreate deleted personal data** contrary to new decisions—align compensation strictly with policy.
 
-### 35.3. Timeouts không đồng nghĩa chưa áp
+### 35.3. Timeouts Do Not Mean Unapplied
 
-Một API vendor timeout có thể đã xử lý server-side; gửi task DELETE lần nữa phải **idempotent, scoped và versioned**. Không tự tạo một request mới với operation khác để “chắc ăn”, vì có thể tác động nhầm resource.
+Timed-out vendor calls may have executed remotely; retries must be **idempotent, scoped, and versioned**. Never spawn fresh requests with altered operations "just to be sure," risking wrong-resource hits.
 
-### 35.4. Rollback code không được mở lại dữ liệu
+### 35.4. Code Rollbacks Must Not Reopen Restricted Data
 
-Deployment rollback có thể đưa API về version thiếu restriction guard hoặc serializer export full entity. Test **safe rollback path, policy compatibility, old code gating và restore data decisions** trước khi coi hệ thống phục hồi.
+Rolling back application code could reintroduce unprojected entity serializers or omit new restriction checks. Test **safe rollback paths, policy compatibility, old-code gates, and data reconciliation** prior to declaring recovery.
 
-### 35.5. Khi nào cần báo partial cho requester?
+### 35.5. Communicating Partial Outcomes Honestly
 
-Cách và thời điểm trả lời phụ thuộc rule áp dụng. Về kỹ thuật, cần **khả năng biểu đạt partial/unresolved, escalation, next action và reasoned exception** trung thực, thay vì bắt mọi workflow chỉ có SUCCESS/ERROR.
+Policy dictates exact wording and timing. Technically, systems must represent **partial/unresolved targets, escalations, next actions, and reasoned exceptions** honestly rather than squeezing workflows into `SUCCESS`/`ERROR`.
 
-## 36. Playbook khi flow xử lý sai hoặc có nguy cơ lộ dữ liệu
+## 36. Incident Playbook for Misrouted Flows or Disclosure Risk
 
-Data subject flow có thể tạo **security/privacy issue** ngay cả khi yêu cầu do người dùng thật gửi. Ví dụ một export ACCESS sai tenant, xóa nhầm bản ghi của người khác hoặc worker báo hoàn tất trong khi vendor vẫn dùng dữ liệu.
+Data subject workflows can trigger **privacy/security incidents** even on authentic requests—such as cross-tenant `ACCESS` exports, deleting someone else's data, or reporting completion while vendors retain active profiles.
 
-### 36.1. Trình tự triage và containment
+### 36.1. Triage and Containment Steps
 
-1. **Tiếp nhận finding:** RequestRef, type, state, actor category, affected target, reported failure.
-2. **Phân biệt mức evidence:** Test sandbox, actual production event, suspected error hay verified unauthorized exposure.
-3. **Xác minh subject binding:** Requester, representative, tenant, resource, verificationRef và policyVersion.
-4. **Chặn tiếp diễn:** Suspend export link, stop unsafe queue/replay, revoke grants, pause delete job hoặc quarantine artifact.
-5. **Thu hẹp quyền vào evidence:** Metadata-only ticket; raw chỉ trong restricted vault với purpose và audit.
-6. **Inventory affected data copies:** Primary DB, cache, API export, email recipient, object file, broker/DLQ, support/analytics vendor, backups.
-7. **Xác định lỗi tại stage:** Identity, eligibility/policy, discovery, execution, verification, response delivery, restore.
-8. **Đánh giá data quality:** Có sửa/xóa sai chủ thể, mất record, sai consent/hold state?
-9. **Khôi phục đúng quyền:** Nếu có sai lầm, hành động correction/recovery phải được phê duyệt; không tự tạo lại data đã xóa hợp lệ.
-10. **Xem credentials/links:** Rotate/revoke nếu secret bị lộ; link expiry không thu hồi downloaded copies.
-11. **Khắc phục root cause:** Tenant predicates, policy version, idempotency, role permission, egress/serializer, restore gate.
-12. **Kiểm thử regression:** Original synthetic scenario + adjacent negative/security cases.
-13. **Xử lý downstream:** Contact processor/vender theo scope, không gửi raw info qua channel rộng.
-14. **Đánh giá nghĩa vụ thông báo:** Theo luật/hợp đồng/chính sách áp dụng, không tự bịa deadline/ngưỡng.
-15. **Đóng với giới hạn:** Confirmed outcome, partial/unknown targets, evidence type, owner và next review.
-16. **Ngăn tái phát:** CI/schema gates, monitoring/alerts, casebook updates và policy owners.
+1. **Intake finding:** Log `requestRef`, type, state, actor category, impacted targets, and symptom.
+2. **Assess evidence tier:** Sandbox bug, live incident, suspected defect, or confirmed exposure.
+3. **Verify subject binding:** Requester, delegate, tenant, resource, `verificationRef`, and `policyVersion`.
+4. **Contain ongoing impact:** Kill export links, pause unsafe queues/replays, revoke grants, halt cleanup jobs, quarantine artifacts.
+5. **Restrict evidence access:** Keep tickets metadata-only; place any essential raw samples inside audited vaults.
+6. **Inventory affected copies:** Primary DB, caches, exports, recipients, object files, brokers/DLQs, support/analytics vendors, backups.
+7. **Pinpoint failing stage:** Intake, identity, eligibility/policy, discovery, execution, verification, delivery, or restore.
+8. **Evaluate data integrity:** Wrong-subject edits/deletions, lost required records, corrupted consent/hold flags?
+9. **Restore lawfully:** Approved targeted recovery reconciling current policies—never resurrecting other subjects' deleted data.
+10. **Handle credentials/links:** Rotate/revoke leaked tokens; remember URL revocation leaves local downloads intact.
+11. **Fix root cause:** Tenant filters, policy versioning, idempotency, role permissions, serializers, restore gates.
+12. **Run regression tests:** Re-verify synthetic failure alongside adjacent negative/security cases.
+13. **Coordinate downstreams:** Instruct scoped processors/vendors without broadcasting raw info widely.
+14. **Assess notification duties:** Escalate to legal/privacy/incident owners per governing policy without fabricating deadlines.
+15. **Close with limits:** Document verified outcomes, partial/unknown targets, evidence types, owners, and next reviews.
+16. **Prevent recurrence:** Tighten CI/schema gates, telemetry, runbooks, and owner cadences.
 
-### 36.2. Một mẫu finding an toàn
+### 36.2. Safe Finding Template
 
 ~~~json
 {
@@ -1845,108 +1843,108 @@ Data subject flow có thể tạo **security/privacy issue** ngay cả khi yêu 
 }
 ~~~
 
-Không có email, passport image, request body, full export hay contact data. Đây là ví dụ hư cấu.
+Zero emails, passport scans, request bodies, full exports, or contacts. Entirely synthetic illustration.
 
-### 36.3. Không gọi tất cả finding là data breach ngay lập tức
+### 36.3. Not Every Finding Equals a Breach
 
-Một test synthetic thất bại ở lab có thể chỉ là defect; production export delivered tới recipient sai có thể là incident nghiêm trọng. Cần phân loại theo **actual exposure, sensitive categories, recipient, scope và quyền**, không dựa một chỉ số cố định.
+Lab synthetic failures are engineering defects; delivering a production export to an unintended recipient can be a severe incident. Classify by **actual exposure, sensitivity, recipients, scope, and permissions** rather than rigid rules of thumb.
 
-### 36.4. Recovery có thể xung đột với deletion
+### 36.4. Balancing Recovery Against Valid Deletions
 
-Nếu một worker xóa nhầm record, không nên tự restore toàn bộ backup cũ mà bỏ qua các deletion/consent decisions khác. Recovery phải có **current policy reconciliation và scoped evidence**, tránh ảnh hưởng subject không liên quan.
+If a worker over-deletes records, never overwrite production wholesale from old snapshots and silently undo valid deletions/withdrawals. Apply **targeted recovery reconciled against current policies and scoped evidence**.
 
-## 37. Ma trận kiểm thử end-to-end cho Test data subject flow
+## 37. End-to-End Matrix for Test Data Subject Flow
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| ACCESS từ authenticated subject A | Approved scope và verified output |
-| ACCESS từ anonymous email chưa xác minh | Không tiết lộ account existence |
-| A request với requestRef của B | DENY |
-| A và B trùng local orderRef | Không đọc/xóa/sửa B |
-| Client tự gửi tenantRef=B | Không dùng làm authority |
-| Client tự đặt identityVerified=true | Bỏ qua/reject |
-| Account takeover vừa reset mật khẩu | Step-up/risk review theo policy |
-| Representative có quyền case X | Chỉ case X |
-| Representative scope đã hết hạn | DENY |
-| Representative có thể xem request status của người khác | DENY |
-| Identity graph tìm hai ứng viên cùng phone | NEEDS_REVIEW, không chọn tự động |
-| Email cũ thuộc người khác | Không dùng làm proof |
-| Subject có hai accounts hợp lệ | Correct mapping và inventory |
-| User no account nhưng có order lịch sử | Case-based identity proof/resolution |
-| Actor gửi request hai lần | Idempotent, không double execute |
-| B dùng idempotencyKey của A | Không lấy state hoặc export của A |
-| Unknown request type | REVIEW/validation, không default DELETE |
-| Rights policy missing | Không unconditional approve |
-| RequestType ACCESS có extra fields | Input schema reject/controlled projection |
-| RequestType RECTIFY thay field không editable | Review/deny theo scope |
-| Rectify field A được phép | Source và required copies cập nhật |
-| Rectify update chạy sau version conflict | No stale overwrite |
-| Rectify pending notification dùng old phone | Current value/version check |
-| Rectify search index không cập nhật | Target remains pending/fail |
-| DELETE eligible contact field | Scoped source/derived targets xử lý |
-| DELETE affectedRowCount=1 | Không tự coi all targets done |
-| DELETE nhầm subject B | Security/data-integrity FAIL |
-| DELETE gặp hold có căn cứ | Exception + restricted preserve |
-| DELETE hold chung che mọi records | Hold scope test FAIL |
-| DELETE không có hold nhưng planner bỏ sót OCR | Completeness FAIL/PARTIAL |
-| DELETE search index đã xử lý nhưng backup pending | Overall PARTIAL |
-| DELETE vendor HTTP 202 | ACK_ONLY, not VERIFIED |
-| DELETE event retried twice | Idempotent results |
-| DELETE trước CORRECT stale message | No resurrection |
-| RESTRICT analytics purpose | Analytics query/export denied |
-| RESTRICT không được ngăn preserving evidence khi hợp lệ | Purpose-specific decision |
-| RESTRICT bị bỏ qua bởi background BI | FAIL |
-| RESTRICT release không có approval | DENY |
-| OBJECT marketing purpose nếu hợp lệ | Purpose decision + downstream update |
-| OBJECT một purpose không liên quan security processing | Other purpose evaluated separately |
-| WITHDRAW analytics consent | Future analytics collection/forwarding disabled when applicable |
-| WITHDRAW rồi mobile offline flush | Current purpose policy applied |
-| WITHDRAW rồi stale restore | Consent flag không trở lại GRANTED |
-| Re-consent được ghi nhận | New version và scope, no implicit retroactive use |
-| PORTABILITY valid request | Machine-readable approved subset |
-| Portability export có hidden XLSX sheet B | FAIL |
-| Portability export lộ raw JWT | FAIL |
-| Portability email gửi sai người | Secure delivery FAIL |
-| ACCESS output chứa support notes người thứ ba | Exclusion/redaction review FAIL |
-| ACCESS file link không cần auth | Effective ACL test FAIL |
-| ACCESS link hết hạn nhưng cache còn public | FAIL/target still pending |
-| Export worker timeout sau tạo partial file | Not deliver as complete |
-| Data subject request status IDOR | Deny |
-| Data subject request status endpoint enumeration | Generic/safe response |
-| Deadline tới hạn theo policy | Escalation/notification, no false completion |
-| Deadline gần midnight/leap day | Calendar-aware time test |
-| Clarification có tạm dừng clock theo rule | Correct state/evidence |
-| Processor không hỗ trợ DELETE API | Manual target state, not fake applied |
-| Processor alias mapping sai subject | Deny/incident finding |
-| Processor callback giả mạo | Verify identity/signature |
-| Processor ACK nhưng không có evidence | Partial/unknown as scoped |
-| New subprocessor giữ copy | Onward inventory/review |
-| CRM/support ticket chứa mixed person records | Do not export/delete other-person data |
-| Object PDF visible text sạch nhưng OCR hidden có PII | Derived scan/lineage |
-| AI vector store còn text sau source delete | Target incomplete |
-| Hash contactRef vẫn linkable | Classification/mapping review |
-| BI aggregate small cell | Inference review |
-| Kafka outbox raw contact trong action event | Control-plane minimization FAIL |
-| Kafka retry V1 sau DELETE V2 | Current decision blocks resurrection |
-| DLQ còn raw event | Copy tracked/disposition |
-| Backup restore mở serving trước reconciliation | Gate FAIL |
-| Backup restore giữ hold-specific evidence | Access/restriction policy respected |
-| Test account bị offboard nhưng still access exports | Effective revoke FAIL |
-| DSR audit có passport image | Logging minimization FAIL |
-| SIEM label dùng customer email | Observability privacy FAIL |
-| CI test dùng production snapshot | Fixture/provenance FAIL |
-| Test email recipient có thể nhận thật | No-live-contact sandbox control |
-| Deletion worker dùng DB superuser không kiểm soát | Least-privilege review FAIL |
-| API input nested metadata chứa raw ID | Input minimization/security FAIL |
-| JSON Schema valid nhưng wrong subject | Authorization test FAIL |
-| Response says all done while processor pending | Truthful reporting FAIL |
-| Current source clean nhưng vendor historical copy UNKNOWN | Overall PARTIAL/UNKNOWN |
-| New source asset added after planner version | Inventory coverage review |
-| Review closure thiếu owner/evidenceRef | Governance FAIL |
-| Test pass tại sandbox nhưng vendor production khác API | Scope/coverage caveat |
-| Global all-green dashboard trong khi targets unknown | Monitoring acceptance FAIL |
+| `ACCESS` from authenticated Subject A | Scoped export and verified delivery |
+| `ACCESS` from unverified anonymous email | Zero account-existence hints |
+| A fetches B's `requestRef` | `DENY` |
+| A and B share local `orderRef` | Zero reads/deletes/edits on B |
+| Client sends `tenantRef=B` | Ignored as authority |
+| Client sets `identityVerified=true` | Ignored/rejected |
+| Export right after password reset | Step-up/risk review per policy |
+| Delegate holds Case X authority | Exports Case X only |
+| Expired delegate scope | `DENY` |
+| Delegate queries another person's status | `DENY` |
+| Identity graph finds two candidates on same phone | `NEEDS_REVIEW`, no auto-pick |
+| Prior email now owned by someone else | Rejected as current identity proof |
+| Subject owns two valid accounts | Accurate mapping and inventory |
+| Guest order without login account | Case-verified identity lookup |
+| Duplicate request submission | Idempotent, zero double execution |
+| B sends A's `idempotencyKey` | Denied A's state or export |
+| Unknown request type | `REVIEW`/validation fail, never default `DELETE` |
+| Rights policy unavailable | Never auto-approves |
+| `ACCESS` payload sneaks extra fields | Schema/projection rejects |
+| `RECTIFY` attempts non-editable field | Reviewed/denied per scope |
+| Valid field rectification | Authoritative source and required copies updated |
+| Edit hits version conflict | Rejects stale overwrite |
+| Pending notification holds stale phone | Re-checks current value/version |
+| Search index misses rectification update | Remains pending/fail |
+| `DELETE` eligible contact field | Scoped source/derived targets disposed |
+| `DELETE affectedRowCount=1` | Insufficient to declare all targets clean |
+| `DELETE` hits Subject B by mistake | Security/integrity `FAIL` |
+| `DELETE` encounters valid hold | Scoped exception + restricted preservation |
+| Blanket hold freezes unrelated rows | Hold-scope test `FAIL` |
+| Planner omits OCR on eligible delete | Completeness `FAIL`/`PARTIAL` |
+| Search cleared while backup stays pending | Overall `PARTIAL` |
+| Vendor delete returns HTTP 202 | `ACK_ONLY`, never `VERIFIED` |
+| Duplicate delete event delivered twice | Idempotent results |
+| Old `CORRECT` arrives post-`DELETE` | Zero resurrection |
+| `RESTRICT` analytics purpose | Analytics queries/exports blocked |
+| `RESTRICT` allows lawful evidence preservation | Purpose-granular decision |
+| Background BI ignores restriction flag | `FAIL` |
+| Unapproved restriction lift | `DENY` |
+| Valid `OBJECT` to marketing | Purpose decision + downstream sync |
+| Objection leaves security processing intact | Evaluates separate purposes independently |
+| `WITHDRAW` analytics consent | Halts future collection/forwarding if applicable |
+| Mobile offline flush post-withdrawal | Current purpose policy blocks |
+| Stale restore post-withdrawal | Never flips consent back to `GRANTED` |
+| Logged re-consent | Fresh version/scope; no silent retroactive use |
+| Valid `PORTABILITY` request | Approved machine-readable subset |
+| Portability CSV/XLSX leaks B's hidden sheet | `FAIL` |
+| Portability export leaks raw JWT | `FAIL` |
+| Portability notice emailed to wrong person | Secure delivery `FAIL` |
+| `ACCESS` output leaks third-party notes | Redaction/exclusion `FAIL` |
+| Export download link lacks authentication | Effective ACL test `FAIL` |
+| Expired export link cached publicly on CDN | `FAIL`/target pending |
+| Worker times out leaving partial file | Withheld, never delivered as complete |
+| Request status IDOR | `DENY` |
+| Status endpoint enumeration | Safe generic response |
+| Deadline nears/hits per policy | Escalation/notice; zero false closures |
+| Cutoff near midnight/leap day | Calendar-aware check |
+| Clarification pauses clock per policy | Exact state and evidence |
+| Processor lacks `DELETE` API | Manual review state, never fake applied |
+| Wrong processor alias mapping | `DENY`/incident finding |
+| Spoofed processor callback | Signature/auth check blocks |
+| Processor ACKs without evidence | Scoped `PARTIAL`/`UNKNOWN` |
+| Undocumented subprocessor holds copy | Inventory/review triggered |
+| Mixed-subject CRM thread | Excludes/redacts third-party data |
+| PDF visible layer clean while OCR leaks PII | Derived-scan/lineage catch |
+| AI vector store retains deleted chunks | Target incomplete |
+| Hashed `contactRef` remains linkable | Classification/mapping review |
+| Tiny-cell BI aggregate | Inference check |
+| Control-plane Kafka message packs raw contact | Minimization `FAIL` |
+| Kafka V1 retry arrives post-DELETE V2 | Current decision blocks resurrection |
+| DLQ keeps raw event | Copy tracked/disposed |
+| Restored DB opens traffic pre-reconciliation | Restore gate `FAIL` |
+| Restored DB preserves held evidence safely | Access/restriction checks pass |
+| Offboarded test account still pulls exports | Revocation check `FAIL` |
+| Audit stores passport scan | Log minimization `FAIL` |
+| SIEM label uses customer email | Telemetry privacy `FAIL` |
+| CI uses production snapshot | Provenance check `FAIL` |
+| Test contact reachable live | Sandbox safety check `FAIL` |
+| Worker runs unrestricted as DB superuser | Least-privilege check `FAIL` |
+| API nested metadata sneaks raw ID | Input minimization/security `FAIL` |
+| Valid JSON shape on wrong subject | Authorization `FAIL` |
+| Notice says all done while processor pending | Truthful reporting `FAIL` |
+| Source clean while vendor history `UNKNOWN` | Overall `PARTIAL`/`UNKNOWN` |
+| Source asset added post-planner release | Inventory coverage review |
+| Case closed lacking owner/`evidenceRef` | Governance `FAIL` |
+| Sandbox passes while vendor prod API differs | Explicit scope/coverage caveat |
+| All-green dashboard hiding `UNKNOWN` targets | Monitoring acceptance `FAIL` |
 
-### 37.1. Given–When–Then: Cross-tenant access
+### 37.1. Given–When–Then: Cross-Tenant Access
 
 ~~~text
 Given:
@@ -1961,7 +1959,7 @@ Then:
   - audit stores safe metadata without raw contact
 ~~~
 
-### 37.2. Given–When–Then: Retention exception
+### 37.2. Given–When–Then: Retention Exception
 
 ~~~text
 Given:
@@ -1976,7 +1974,7 @@ Then:
   - response reflects scoped decisions, not universal erasure
 ~~~
 
-### 37.3. Given–When–Then: Async vendor và backup
+### 37.3. Given–When–Then: Async Vendor and Backup
 
 ~~~text
 Given:
@@ -1992,7 +1990,7 @@ Then:
   - deadline/escalation and next owner are tracked
 ~~~
 
-### 37.4. Given–When–Then: Stale replay và correction
+### 37.4. Given–When–Then: Stale Replay and Correction
 
 ~~~text
 Given:
@@ -2007,13 +2005,13 @@ Then:
   - records idempotent/rejected outcome with safe evidence
 ~~~
 
-### 37.5. Test kết quả theo hành vi, không theo thông báo
+### 37.5. Assert Outcomes by Behavior, Never UI Banners Alone
 
-Một test DELETE chỉ nhìn UI ghi "success" mà không query target, recipient, cache/index hoặc decisions có thể bỏ sót tác động. Test cần **independent target observer, effective access probes, content/field verification và per-target evidence** trong sandbox.
+Clicking "success" in a UI without querying target stores, recipients, caches/indexes, and ledgers misses downstream failures. Rely on **independent target observers, effective access probes, byte inspections, and per-target evidence** in the sandbox.
 
-## 38. Case study: Data subject request tại nền tảng giao vận đa tenant
+## 38. Case Study: Data Subject Requests on a Multi-Tenant Delivery Platform
 
-### 38.1. Kiến trúc giả định
+### 38.1. Hypothetical Architecture
 
 ~~~text
 Customer portal
@@ -2028,63 +2026,63 @@ Customer portal
   -> Retention/hold and backup/restore workflow
 ~~~
 
-Người dùng yêu cầu **truy cập dữ liệu giao hàng của mình**, sau đó **sửa thông tin liên lạc** và cuối cùng **xóa một nhóm dữ liệu khi purpose kết thúc**. Đây là các request khác nhau, không dùng cùng một nút DELETE mọi record.
+Users request **access to delivery data**, **rectification of contact details**, and **deletion of specific subsets upon purpose expiry**. Each constitutes an independent flow rather than one universal delete button.
 
-### 38.2. Dữ liệu synthetic và policy
+### 38.2. Synthetic Dataset and Policies
 
-| Asset | SYN-A | SYN-B | Expected scope |
+| Asset | `SYN-A` | `SYN-B` | Expected Scope |
 | --- | --- | --- | --- |
-| Account | SYN-ACC-A | SYN-ACC-B | Subject-specific |
-| Order localRef | 041 | 041 | Tenant+resource key |
-| Phone marker | SYN-CONTACT-A | SYN-CONTACT-B | Only approved contact path |
-| Proof PDF | SYN-PROOF-A | SYN-PROOF-B | Correct subject/version |
-| Search record | SYN-INDEX-A | SYN-INDEX-B | Derived-copy lifecycle |
-| Kafka event | SYN-EVENT-A-V1 | SYN-EVENT-B-V1 | Current version guard |
-| Courier alias | SYN-PARTNER-A | SYN-PARTNER-B | Recipient-scoped mapping |
-| Invoice | SYN-INVOICE-A | SYN-INVOICE-B | Hold/retention review |
-| SaaS record | SYN-CRM-A | SYN-CRM-B | Processor callback/verification |
-| Backup snapshot | SYN-SNAPSHOT-V3 | SYN-SNAPSHOT-V3 | Restore reconciliation |
+| Account | `SYN-ACC-A` | `SYN-ACC-B` | Subject-specific |
+| Order `localRef` | `041` | `041` | Tenant + resource key |
+| Phone marker | `SYN-CONTACT-A` | `SYN-CONTACT-B` | Approved contact routes only |
+| Proof PDF | `SYN-PROOF-A` | `SYN-PROOF-B` | Exact subject/version |
+| Search record | `SYN-INDEX-A` | `SYN-INDEX-B` | Derived-copy lifecycle |
+| Kafka event | `SYN-EVENT-A-V1` | `SYN-EVENT-B-V1` | Current-version guard |
+| Courier alias | `SYN-PARTNER-A` | `SYN-PARTNER-B` | Recipient-scoped mapping |
+| Invoice | `SYN-INVOICE-A` | `SYN-INVOICE-B` | Hold/retention review |
+| SaaS record | `SYN-CRM-A` | `SYN-CRM-B` | Processor callback/verification |
+| Backup snapshot | `SYN-SNAPSHOT-V3` | `SYN-SNAPSHOT-V3` | Restore reconciliation |
 
 ### 38.3. Flow 1 — ACCESS
 
-1. A đăng nhập hợp lệ, gửi requestRef mới.
-2. Verifier xác thực A và account relationship.
-3. Planner tìm Account/Order/Proof/Support assets đúng scope.
-4. Exporter tạo **JSON/CSV field list đúng policy**.
-5. Kiểm tra nội dung PDF và loại bỏ trường belonging B/unapproved internal fields.
-6. Link có quyền theo session/reverification phù hợp.
-7. Test browser B tải link A: DENY.
-8. Response/audit không chứa raw full export.
-9. Export temp file có lifecycle và scope.
-10. Record actual delivery/expiry evidence, không suy user đã đọc file.
+1. A authenticates cleanly and opens a new `requestRef`.
+2. Verifier confirms A and account binding.
+3. Planner locates scoped Account, Order, Proof, and Support assets.
+4. Exporter generates **policy-approved JSON/CSV fields**.
+5. PDF inspection strips B's records and internal unapproved columns.
+6. Download links bind to session/re-verification rules.
+7. Browser B fetches A's URL: `DENY`.
+8. Responses/audits omit raw export contents.
+9. Temporary export files obey scoped lifecycles.
+10. Record dispatch and expiry without claiming user read the file.
 
 ### 38.4. Flow 2 — RECTIFY
 
-1. A yêu cầu cập nhật contact marker A.
-2. Policy xác nhận editable field và version của source.
-3. Account source commit dữ liệu V4.
-4. Notification/courier cache cần current mapping.
-5. Một Kafka notification V3 bị delay.
-6. Consumer kiểm tra current dataVersion thay vì gửi old marker.
-7. Search/index projection cập nhật; vendor SaaS có ACK chờ verify.
-8. Không đụng contact của B dù cùng local orderRef.
-9. Audit fieldCategory/version mà không log full old/new marker.
-10. Partial nếu vendor không có evidence áp hiệu lực.
+1. A requests updating `contactMarker` A.
+2. Policy verifies editable fields and source version.
+3. Account source commits V4.
+4. Notification/courier caches refresh current mappings.
+5. A delayed Kafka V3 notification arrives late.
+6. Consumers consult current `dataVersion` and drop stale markers.
+7. Search reindexes; SaaS vendor returns ACK pending verification.
+8. B's contact stays untouched despite matching `localOrderRef`.
+9. Audit records `fieldCategory`/version without raw old/new markers.
+10. Status reads `PARTIAL` until vendor confirms effective update.
 
 ### 38.5. Flow 3 — DELETE
 
-1. A kết thúc purpose trên một nhóm contact/marketing fields.
-2. Legal/retention rule xác định invoice evidence cần giữ hạn quyền.
-3. Deletion plan nêu rõ primary DB, cache, index, event/derived copies, CRM/vendor và backup guard.
-4. Worker xóa/cấm serving approved targets với versioned operations.
-5. Một target báo timeout sau commit; retry idempotent.
-6. Vendor chỉ trả 202; state không tự VERIFIED.
-7. Old Kafka V1 replay bị current decision chặn/re-project.
-8. Restore snapshot trước delete phải áp decision ledger trước phục vụ.
-9. Privacy case trả result đúng theo verified/held/pending scope.
-10. Không báo “tất cả dữ liệu bị xóa” khi còn external unknown.
+1. A reaches purpose end on contact/marketing fields.
+2. Retention/legal rules mandate keeping invoice evidence under restricted access.
+3. Deletion plan spans primary DB, caches, indexes, events/derivatives, CRM/vendors, and backup gates.
+4. Workers purge/suppress eligible targets with versioned operations.
+5. One target times out post-commit; idempotent retry finishes cleanly.
+6. Vendor returns HTTP 202; remains unverified.
+7. Stale Kafka V1 replay gets blocked/re-projected under current decisions.
+8. Pre-delete backup restores apply the ledger ahead of serving.
+9. Case response accurately communicates verified, held, and pending scopes.
+10. Refuses to say "all data deleted" while external unknowns linger.
 
-### 38.6. Sơ đồ thực thi
+### 38.6. Execution Flow
 
 ~~~mermaid
 flowchart TD
@@ -2107,7 +2105,7 @@ flowchart TD
     L --> M[Truthful secure response]
 ~~~
 
-### 38.7. Kết quả nghiệm thu giả định
+### 38.7. Simulated Acceptance Results
 
 ~~~text
 IDENTITY_AND_REPRESENTATIVE_VERIFICATION: VERIFIED
@@ -2124,81 +2122,74 @@ OLD_ANALYTICS_EXPORT:                   UNKNOWN
 OVERALL:                                PARTIAL
 ~~~
 
-Đây là **kết quả mô phỏng**, không phải sự thật về một hệ thống có thật. Điểm quan trọng là backend có nhiều bước VERIFIED nhưng **overall vẫn PARTIAL** khi vendor/copy chưa có bằng chứng.
+This represents **simulated output**, not facts about a real deployment. Even with backend targets `VERIFIED`, **overall remains `PARTIAL`** whenever vendors or copies lack evidence.
 
-### 38.8. Câu hỏi thực hành
+### 38.8. Practice Questions
 
-1. Vì sao một ACCESS export đúng email nhưng có record tenant B vẫn FAIL?
-2. Xác minh danh tính quá mức tạo rủi ro gì?
-3. Yêu cầu xóa và yêu cầu hạn chế xử lý khác nhau thế nào?
-4. Tại sao hold không tự cho phép mọi purpose tiếp tục đọc record?
-5. Khi nào source correction không nên sửa bản chứng cứ lịch sử?
-6. Làm sao phân biệt user có nhiều account với hai người dùng chung phone?
-7. Vì sao deleted=true không đủ cho 10 targets?
-8. Retry sau HTTP timeout của vendor cần bảo đảm điều gì?
-9. Một PDF đã xóa nhưng OCR/vector store còn cần test gì?
-10. Vì sao tokenized ID có thể vẫn thuộc scope request?
-11. Khi nào cần re-evaluate một representative grant?
-12. Để export đúng, cần test file bytes ở những định dạng nào?
-13. Source DB đã sạch nhưng vendor backup UNKNOWN thì báo thế nào?
-14. Vì sao stale Kafka event có thể hồi sinh phone?
-15. Deadline cần dựa trên nguồn rule nào?
-16. Khi nào được ghi CLOSED_WITH_LIMITATIONS thay VERIFIED?
-17. Một dashboard 100% tickets closed có thể che lấp dữ liệu nào?
-18. Data subject event có nên chứa raw identity proof không?
+1. Why does an `ACCESS` export sent to the right email still FAIL if it leaks Tenant B records?
+2. What risks stem from excessive identity verification?
+3. How do erasure and processing restriction requests differ?
+4. Why do legal holds prohibit unrelated processing reuse?
+5. When should source corrections annotate rather than rewrite historical proofs?
+6. How do you distinguish multi-account individuals from two people sharing a phone number?
+7. Why is `deleted=true` insufficient across 10 targets?
+8. What safeguards must wrap retries after a vendor HTTP timeout?
+9. What must be verified across OCR/vector stores after deleting a PDF?
+10. Why do tokenized IDs often stay inside request scope?
+11. When must delegated representative authority be re-evaluated?
+12. Across which file formats must export bytes be verified?
+13. How do you report status when primary DB is clean yet vendor backup is `UNKNOWN`?
+14. How can stale Kafka events resurrect phone numbers?
+15. From which rules must request deadlines derive?
+16. When is `CLOSED_WITH_LIMITATIONS` accurate instead of `VERIFIED`?
+17. What unaddressed exposure can a "100% tickets closed" dashboard hide?
+18. Should data subject control events carry raw identity proofs?
 
-## 39. Checklist kiểm thử Test data subject flow
+## 39. Test Data Subject Flow Checklist
 
-- **Metadata:** MODULE/SERVICE và topic Test data subject flow được hiểu đúng.
-- **Applicable rules:** Legal/contract/policy refs đã có owner, không tự bịa quyền/deadline.
-- **Request types:** ACCESS/RECTIFY/DELETE/RESTRICT/OBJECT/WITHDRAW/PORTABILITY theo applicability.
-- **Identity:** Verification phù hợp rủi ro, không excess collection.
-- **Representative:** Quyền đại diện có scope, expiry, revocation.
-- **Enumeration:** Không lộ account existence qua anonymous intake.
-- **Tenant:** Actor/subject/resource mapping lấy từ trusted source.
-- **Collisions:** Synthetic A/B có cùng local IDs để test.
-- **Inventory:** Đủ source/derived/cache/broker/vendor/backup targets.
-- **Lineage:** OCR/PDF, search, AI/vector, BI, support tickets và onward copies.
-- **Purpose:** Decision theo operation và data category, không global privilege.
-- **Field and row scope:** Không SELECT */full entity export mặc định.
-- **Data minimization:** Intake/request attachments chỉ chứa thông tin cần.
-- **Classification:** Unknown/Restricted labels và mismatch được review.
-- **Access/export:** JSON/CSV/PDF file bytes, recipient ACL và link expiry.
-- **Rectification:** Authorized editable fields, version, cache/vendor sync.
-- **Deletion:** Per-target outcomes, no false all-deleted claims.
-- **Restriction:** Purpose/action-specific enforcement, không nhầm label.
-- **Objection/withdrawal:** Consent/purpose source of truth và queued jobs.
-- **Portability:** Scope, machine-readable output và secure delivery nếu áp dụng.
-- **Retention:** Approved holds/exceptions, partial disposition đúng.
-- **Identity graph:** Multiple accounts, shared contacts, ambiguity xử lý an toàn.
-- **Third parties:** Processor roles, callbacks, subprocessor copies và ACK limits.
-- **Messaging:** Authenticated consumer, minimal event body, idempotency.
-- **Concurrency:** Delete/correction overlap và expected version checks.
-- **Replay:** Old events không hồi sinh dữ liệu đã restrict/delete.
-- **Restore:** Reapply current subject decisions trước serving.
-- **Audit:** Không raw ID proof, phone, exports, JWT trong logs/metrics.
-- **Deadline:** Dựa vào policy và injected Clock; escalation rõ.
-- **Response:** Đúng người, đúng channel, truthful partial states.
-- **Evidence:** REQUESTED/APPLIED/VERIFIED/EXCEPTION/PARTIAL/UNKNOWN tách biệt.
-- **Test data:** Synthetic, no production PII/credentials/live contact.
-- **Negative tests:** Wrong tenant, forgery, IDOR, stale representative, old links.
-- **CI:** Schema/policy/processor/SDK changes trigger regression.
-- **Operational failures:** Timeout, backpressure, retry, rollback an toàn.
-- **Coverage:** Missing target/unknown vendor không được mặc định PASS.
-- **Incident:** Có owner, containment, restricted evidence, recovery plan.
-- **Closure:** Đúng phạm vi quyền, giới hạn và residual risks được báo rõ.
+- **Metadata:** Module/service and topic scope applied accurately.
+- **Applicable rules:** Legal/contract/policy refs owned explicitly; zero invented rights/deadlines.
+- **Request types:** `ACCESS`/`RECTIFY`/`DELETE`/`RESTRICT`/`OBJECT`/`WITHDRAW`/`PORTABILITY` covered per applicability.
+- **Identity:** Risk-proportional verification without excess doc collection.
+- **Representatives:** Delegation scoped, time-bound, and revocable.
+- **Enumeration:** Anonymous intake avoids revealing account existence.
+- **Tenancy:** Actor/subject/resource bindings resolved from trusted sources.
+- **Collisions:** Synthetic A/B share local IDs to test tenant boundaries.
+- **Inventory:** Covers source, derived, caches, brokers, vendors, and backups.
+- **Lineage:** Covers OCR/PDF, search, AI/vectors, BI, support tickets, and onward transfers.
+- **Purposes:** Per-operation and per-category decisions rather than global privileges.
+- **Field/row scope:** Zero default `SELECT *` or full-entity exports.
+- **Data minimization:** Intake and request proof attachments keep minimal fields.
+- **Classification:** Unknown/Restricted tags and mismatches routed for review.
+- **Access/exports:** File bytes verified across JSON/CSV/PDF alongside recipient ACLs and expiry.
+- **Rectification:** Editable fields verified alongside versioning, caches, and vendor syncs.
+- **Deletion:** Per-target dispositions without false universal-deletion claims.
+- **Restriction:** Purpose/action enforcement separated from sensitivity labels.
+- **Objections/withdrawals:** Authoritative consent/purpose stores and queued jobs checked.
+- **Portability:** Scoped machine-readable outputs and secure delivery verified if applicable.
+- **Retention:** Approved holds/exceptions enforced cleanly with accurate partial disposition.
+- **Identity graph:** Multiple accounts, shared contacts, and ambiguities handled safely.
+- **Third parties:** Processor roles, callbacks, subprocessor copies, and ACK limits tracked.
+- **Messaging:** Authenticated consumers, minimal payloads, and idempotency enforced.
+- **Concurrency:** Overlapping deletes/edits guarded by expected versions.
+- **Replays:** Stale events blocked from resurrecting restricted/deleted records.
+- **Restores:** Current decisions reapplied prior to opening traffic.
+- **Audits:** Zero raw ID proofs, phones, exports, or JWTs in logs/metrics.
+- **Deadlines:** Policy-derived clocks using injected time sources with clear escalation.
+- **Responses:** Verified recipients, secure channels, truthful partial disclosures.
+- **Evidence:** `REQUESTED`/`APPLIED`/`VERIFIED`/`EXCEPTION`/`PARTIAL`/`UNKNOWN` kept distinct.
+- **Test data:** Purely synthetic; zero production PII, credentials, or live contacts.
+- **Negative tests:** Wrong tenants, forgeries, IDOR, stale delegates, leaked URLs.
+- **CI:** Schema, policy, processor, and SDK updates trigger regressions.
+- **Operational faults:** Timeouts, backpressure, retries, and safe rollbacks tested.
+- **Coverage:** Missing targets/unknown vendors never roll up as `PASS`.
+- **Incidents:** Assigned owners, containment, restricted evidence, and safe recovery.
+- **Closure:** Scoped rights, limits, and residual risks documented transparently.
 
-## 40. Tổng kết
+## 40. Summary
 
-**Test data subject flow** là kiểm thử toàn bộ vòng đời xử lý yêu cầu liên quan đến dữ liệu của một người, không phải bài test đơn lẻ cho endpoint xóa hoặc xuất file. Hệ thống phải chứng minh **đúng chủ thể, đúng quyền và điều kiện áp dụng, đúng dữ liệu/tenant/field, đúng quyết định đối với từng target, đúng xử lý, đúng xác minh và trả lời an toàn**. Mỗi loại yêu cầu có kết quả khác nhau: access, correction, deletion, restriction, objection, withdrawal và portability không thể gộp thành một API “manage personal data”.
+**Test data subject flow** validates the end-to-end handling of individual data requests rather than isolated delete or export endpoints. Systems must demonstrate **the right subject, applicable rights and criteria, exact data/tenant/field bounds, per-target decisions, accurate execution, independent verification, and secure delivery**. Each right yields distinct semantics—access, correction, deletion, restriction, objection, withdrawal, and portability cannot collapse into one generic "manage data" API.
 
-Quy trình phù hợp là **approved rights/policy và data classification → identity/representation verification tối thiểu → subject resolution và asset/lineage discovery → per-field/record/purpose/retention decision → versioned execution theo từng target → independent verification gồm processors và copies → secure truthful response → minimal audit/monitoring → lifecycle reconciliation khi retry/replay/restore**. Hệ thống kiểm thử nên dùng **fixtures synthetic đa tenant có collisions**, kiểm tra các nhánh thành công lẫn lỗi, concurrency, hold, correction và external dependencies.
+An effective pipeline follows **approved rights/policy and data classification → minimal identity/delegation verification → subject resolution and lineage discovery → per-field/record/purpose/retention decisions → versioned per-target execution → independent verification covering processors and copies → truthful secure responses → minimal audits/monitoring → lifecycle reconciliation across retries, replays, and restores**. Test suites rely on **multi-tenant synthetic fixtures with collisions**, checking happy paths, faults, concurrency, holds, corrections, and third-party dependencies.
 
-Một yêu cầu được tiếp nhận, một worker chạy xong, một callback vendor trả HTTP 202 hay một bảng nguồn không còn row **không tự chứng minh flow đã hoàn tất trên mọi hệ thống**. Khi target chưa rõ, vendor chỉ ACK, backup restore chưa reconcile hoặc data copy chưa xác minh, kết quả cần được ghi **PENDING, PARTIAL hoặc UNKNOWN** có owner và bằng chứng thay vì tuyên bố hoàn thành tuyệt đối. Đây là nền tảng để việc phân loại, giảm thu thập, masking, quyền truy cập, retention và deletion hoạt động nhất quán trong toàn bộ vòng đời dữ liệu.
-
-
-
-
-
-
-
+Accepting a request, finishing a worker job, receiving a vendor HTTP 202, or clearing one primary row **never proves cross-system completion**. Wherever targets remain unclear, vendors offer ACKs only, restores lack reconciliation, or copies stay unverified, mark **`PENDING`, `PARTIAL`, or `UNKNOWN`** with explicit owners and evidence rather than issuing blanket completion claims. This discipline ensures classification, minimization, masking, access controls, retention, and deletion hold coherently throughout the data lifecycle.

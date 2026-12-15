@@ -1,252 +1,252 @@
-# SSRF qua địa chỉ client hoặc nhà cung cấp bên ngoài
+# SSRF via Client Addresses or External Providers
 
-Keycloak không chỉ nhận request từ người dùng và ứng dụng. Nó còn chủ động gọi ra ngoài để lấy khóa công khai, trao đổi token với identity provider, gửi thông báo backchannel hoặc tải metadata theo chức năng đang dùng. Khi một địa chỉ đích chịu ảnh hưởng của bên không đáng tin, năng lực gọi mạng của Keycloak có thể bị sử dụng để truy cập nơi ngoài dự kiến.
+Keycloak does not only receive requests from users and applications. It also initiates outbound calls to fetch public keys, exchange tokens with identity providers, send backchannel notifications, or load metadata depending on active features. When a target address is influenced by an untrusted party, Keycloak's network-calling capability can be leveraged to access unintended destinations.
 
-Đó là bối cảnh của **SSRF — Server-Side Request Forgery**: bên tấn công khiến máy chủ thực hiện một request mà chính sách hệ thống không cho phép. Trong chương **Bảo vệ sản xuất**, bài này tập trung vào nguồn URL ở client và nhà cung cấp bên ngoài, các lớp bảo vệ trong Keycloak và giới hạn egress của hạ tầng. Nội dung áp dụng cho quản lý danh tính nói chung, không yêu cầu lập trình Java hay Spring.
+That is the context of **SSRF — Server-Side Request Forgery**: an attacker causes the server to issue a request disallowed by system policy. In the **Production Hardening** chapter, this lesson focuses on URL sources in clients and external providers, protective layers within Keycloak, and infrastructure egress restrictions. The content applies to identity management generally, without requiring Java or Spring programming.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện trường cấu hình hoặc metadata có thể tạo request từ Keycloak.
-- Phân biệt SSRF với redirect trình duyệt, CORS và kiểm tra chữ ký JWT.
-- Xây dựng danh sách đích được phép theo chức năng, realm và môi trường.
-- Áp dụng client policy phù hợp mà không suy ra nó bảo vệ toàn bộ identity provider.
-- Giải thích rủi ro của redirect, DNS thay đổi và kiểm tra URL chỉ bằng chuỗi.
-- Kiểm chứng kiểm soát đầu vào và kiểm soát mạng bằng endpoint thử nghiệm được quản trị.
+- Identify configuration fields or metadata that can trigger requests from Keycloak.
+- Distinguish SSRF from browser redirects, CORS, and JWT signature verification.
+- Build destination allowlists by feature, realm, and environment.
+- Apply client policies appropriately without assuming they cover all identity providers.
+- Explain risks of redirects, DNS changes, and string-only URL checks.
+- Verify input controls and network controls using managed test endpoints.
 
-Phạm vi URL được kiểm tra, executor và hành vi HTTP client có thể thay đổi theo phiên bản Keycloak. Khi triển khai, cần dùng bản vá phù hợp và tài liệu của đúng phiên bản; không mặc định bật một policy là đã xử lý mọi đường gọi mạng.
+Checked URL scopes, executors, and HTTP client behavior may vary across Keycloak versions. When deploying, use proper patches and documentation for the exact version; never assume enabling one policy automatically covers every network call path.
 
-## 2. Mô hình đe dọa: ai quyết định đích mà Keycloak gọi?
+## 2. Threat Model: Who Decides Where Keycloak Calls?
 
-Một chuỗi SSRF có thể được mô tả như sau:
+An SSRF chain can be described as follows:
 
 ```text
-Bên không được phép chọn đích mạng tùy ý
-    → ghi hoặc tác động vào URL / metadata
-    → một thao tác hợp lệ kích hoạt chức năng
-    → Keycloak thực hiện request từ mạng của máy chủ
-    → đích ngoài phạm vi bị truy cập
+Unauthorized party picks an arbitrary network target
+    → writes or influences URL / metadata
+    → a legitimate operation triggers the feature
+    → Keycloak issues the request from the server's network
+    → out-of-scope destination is accessed
 ```
 
-Người ảnh hưởng URL không nhất thiết là người dùng ẩn danh. Có thể là tài khoản quản trị client bị chiếm, client tự đăng ký, người vận hành của một tenant, công cụ import cấu hình hoặc nhà cung cấp metadata bị xâm phạm.
+The party influencing the URL need not be an anonymous user. It could be a compromised client-admin account, self-registering client, tenant operator, configuration import tool, or compromised metadata provider.
 
-Ngay cả một realm administrator có quyền quản lý realm cũng không mặc nhiên được quyền thăm dò mọi hệ thống mà máy chủ Keycloak kết nối được. Trong nền tảng nhiều tenant, quyền điều chỉnh một cấu hình danh tính cần được tách khỏi quyền sử dụng mạng hạ tầng tùy ý.
+Even a realm administrator authorized to manage a realm should not implicitly gain permission to probe every system reachable from the Keycloak server. In multi-tenant platforms, permission to edit an identity configuration must be separated from permission to use arbitrary infrastructure networking.
 
-### Tác động có thể xảy ra
+### Potential Impacts
 
-| Tác động | Giải thích |
+| Impact | Explanation |
 |---|---|
-| Thăm dò mạng | Suy ra đích/cổng có thể đến được qua thời gian, lỗi hoặc phản hồi |
-| Gọi dịch vụ nội bộ | Tiếp cận endpoint vốn không công khai nhưng tin nguồn mạng nội bộ |
-| Lộ dữ liệu | Có thể lấy dữ liệu nếu chức năng trả lại nội dung hoặc gửi thông tin đến đích do bên khác kiểm soát |
-| Lộ credential tích hợp | Token endpoint hoặc dịch vụ cấu hình sai có thể nhận thông tin xác thực của tích hợp |
-| Gây side effect | Request đến dịch vụ nội bộ có thể thay đổi trạng thái nếu dịch vụ đó không bảo vệ đúng |
-| Tiêu hao tài nguyên | Đích chậm, response lớn hoặc nhiều lần lấy khóa tạo áp lực HTTP pool và tài nguyên |
+| Network probing | Inferring reachable hosts/ports via timing, errors, or responses |
+| Calling internal services | Reaching non-public endpoints that trust internal network sources |
+| Data disclosure | Extracting data if the feature returns content or sends data to a third-party-controlled target |
+| Integration credential exposure | Misconfigured token endpoints or services receiving integration credentials |
+| Causing side effects | Requests to internal services mutating state if those services lack proper protection |
+| Resource exhaustion | Slow targets, huge responses, or repeated key fetches pressuring HTTP pools and resources |
 
-**Blind SSRF** không trả nguyên nội dung response cho bên kích hoạt, nhưng vẫn có thể tạo request và lộ tín hiệu gián tiếp. Vì vậy một lỗi “không đọc được JWKS” không chứng minh Keycloak chưa kết nối đến đích đó.
+**Blind SSRF** does not return the full response body to the triggering party, yet still generates requests and leaks indirect signals. Thus, a "failed to parse JWKS" error does not prove Keycloak never connected to that target.
 
-## 3. Kiểm kê đúng những địa chỉ có thể tạo request
+## 3. Inventory the Exact Addresses That Trigger Requests
 
-Không phải mọi trường URL đều được Keycloak tải bằng HTTP client. Phải xác định hướng của từng kết nối.
+Not every URL field is fetched by Keycloak using an HTTP client. Identify the direction of each connection.
 
-| Địa chỉ hoặc chức năng | Bên thực hiện kết nối thường gặp | Điểm cần rà soát |
+| Address or feature | Typical party initiating connection | What to review |
 |---|---|---|
-| JWKS URI của client | Keycloak tải khóa để xác minh client assertion khi cấu hình tương ứng được dùng | Ai được đặt URL; khi nào tải lại; đích được phép |
-| JWKS URL của identity provider | Keycloak tải khóa công khai của IdP | Metadata, endpoint, DNS và vòng đời cache |
-| Token/UserInfo endpoint của IdP | Keycloak gọi theo luồng broker tương ứng | Đích nào nhận code, token hoặc credential tích hợp |
-| Backchannel logout hoặc endpoint thông báo | Keycloak gọi dịch vụ nhận thông báo khi chức năng được kích hoạt | Quyền cấu hình đích, method và dữ liệu gửi |
-| Metadata URL hoặc request URI được hỗ trợ | Có thể có tải phía server theo giao thức và phiên bản | Thời điểm tải, URL thứ cấp và redirect |
-| SAML artifact resolution | Có request phía server khi dùng binding/chức năng tương ứng | Endpoint và chính sách egress riêng |
-| Redirect URI của ứng dụng | Thông thường trình duyệt được điều hướng đến ứng dụng | Cần kiểm soát redirect; không tự đồng nghĩa có request phía Keycloak |
-| Authorization endpoint của IdP | Thường trình duyệt được chuyển đến IdP trong bước đăng nhập | Phân biệt với token endpoint được server gọi |
+| Client JWKS URI | Keycloak fetches keys to verify client assertions when matching config is used | Who may set URL; when re-fetched; allowed destinations |
+| Identity provider JWKS URL | Keycloak fetches IdP public keys | Metadata, endpoints, DNS, and cache lifecycle |
+| IdP Token/UserInfo endpoint | Keycloak calls per matching broker flow | Which target receives codes, tokens, or integration credentials |
+| Backchannel logout or notification endpoint | Keycloak calls notification receiver when triggered | Permissions to configure target, method, and payload |
+| Supported metadata URL or request URI | May trigger server-side fetch per protocol and version | Fetch timing, secondary URLs, and redirects |
+| SAML artifact resolution | Server-side request when corresponding binding/feature is used | Endpoints and dedicated egress policy |
+| Application Redirect URI | Usually browser is redirected to application | Needs redirect controls; does not mean Keycloak issues a request |
+| IdP Authorization endpoint | Usually browser is redirected to IdP during login step | Distinguish from server-called token endpoint |
 
-Keycloak mô tả JWKS URI là một nguồn rủi ro SSRF ở các trường client gây request từ máy chủ. Tài liệu cũng nêu Keycloak tải public key của IdP khi bật **Use JWKS URL**. [Keycloak Server Administration — Mitigating SSRF and identity providers](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak notes JWKS URI as an SSRF risk area among client fields causing server-side requests. Documentation also notes Keycloak fetches IdP public keys when **Use JWKS URL** is enabled. [Keycloak Server Administration — Mitigating SSRF and identity providers](https://www.keycloak.org/docs/latest/server_admin/).
 
-Ngoài các đường HTTP, Keycloak còn có kết nối database, LDAP, SMTP hoặc tích hợp tùy chỉnh. Chúng cần kiểm soát đích phù hợp giao thức; không suy ra một bộ lọc URL client xử lý được toàn bộ các kết nối này.
+Beyond HTTP paths, Keycloak maintains database, LDAP, SMTP, or custom integration connections. These need protocol-appropriate target controls; do not assume a client URL filter covers all such connections.
 
-## 4. Phân biệt những kiểm soát dễ bị nhầm
+## 4. Distinguish Commonly Confused Controls
 
-| Kiểm soát | Có ích cho điều gì? | Chưa chứng minh điều gì? |
+| Control | What is it useful for? | What does it NOT prove? |
 |---|---|---|
-| Redirect URI allowlist | Giới hạn nơi trình duyệt nhận kết quả của luồng | Không tự giới hạn JWKS URI hoặc token endpoint |
-| CORS | Chính sách truy cập response của trình duyệt | Không ngăn máy chủ Keycloak mở kết nối ra ngoài |
-| TLS certificate validation | Xác minh đích TLS và bảo vệ kênh | Không tự quyết định đích đó có được phép theo nghiệp vụ |
-| JWT signature validation | Xác minh dữ liệu theo khóa tin cậy | Request lấy khóa đã có thể xảy ra trước khi chữ ký được kết luận |
-| Inbound reverse proxy/WAF | Kiểm soát request đi vào Keycloak | Không tự chặn kết nối egress từ Keycloak |
-| Client authentication | Xác định client trong luồng | Client đã xác thực vẫn không được chọn mọi đích mạng |
-| Realm SSL requirement | Yêu cầu kết nối đến realm theo chế độ cấu hình | Không phải allowlist mọi đích mà realm gọi ra |
+| Redirect URI allowlist | Restricts where the browser receives flow results | Does not restrict JWKS URI or token endpoint |
+| CORS | Browser response-access policy | Does not prevent Keycloak server from opening outbound connections |
+| TLS certificate validation | Verifies TLS target and protects channel | Does not decide whether that target is business-authorized |
+| JWT signature validation | Verifies data against trusted key | The key-fetching request may already have occurred before signature verification |
+| Inbound reverse proxy/WAF | Controls requests entering Keycloak | Does not block egress connections from Keycloak |
+| Client authentication | Identifies client in flow | An authenticated client still may not pick arbitrary network targets |
+| Realm SSL requirement | Requires incoming realm connections per configured mode | Not an allowlist for all targets the realm calls outbound |
 
-Vì vậy, HTTPS và xác thực đều cần thiết trong bối cảnh phù hợp nhưng không thay thế chính sách đích mạng. Một URL HTTPS hoàn toàn hợp lệ vẫn có thể thuộc hệ thống không được phép truy cập.
+HTTPS and authentication are both essential in their contexts, yet neither replaces network destination policy. A completely valid HTTPS URL can still belong to an unauthorized system.
 
-## 5. Xây dựng chính sách đích theo chức năng
+## 5. Build Destination Policies by Feature
 
-Với từng đường gọi ra, cần ghi rõ tối thiểu:
+For each outbound call path, explicitly document at minimum:
 
 ```text
-Nguồn cấu hình
-    → người được sửa
-    → chức năng kích hoạt
-    → scheme, hostname, port, path được phép
-    → địa chỉ mạng thực tế được phép
-    → dữ liệu gửi đi
-    → timeout và điều kiện tải lại
+Configuration source
+    → who may modify it
+    → triggering feature
+    → allowed scheme, hostname, port, path
+    → allowed actual network addresses
+    → outbound data sent
+    → timeouts and refresh conditions
 ```
 
-Ví dụ một chính sách có thể phân biệt:
+An illustrative policy can distinguish:
 
-| Chức năng | Đích minh họa | Quy tắc |
+| Feature | Illustrative target | Rule |
 |---|---|---|
-| Khóa client của đối tác A | `https://keys.partner-a.example.net/oidc/jwks.json` | Chỉ host, port và path đã duyệt |
-| Broker đến IdP doanh nghiệp | Các endpoint do nhóm danh tính quản trị | Thay endpoint cần được xem xét theo cả bộ cấu hình |
-| Backchannel logout ứng dụng nội bộ | Endpoint logout cụ thể của ứng dụng | Chỉ mạng/dịch vụ đã đăng ký |
-| LDAP | Máy chủ LDAP của tổ chức | Cho phép host/port riêng, không dùng quy tắc HTTP thay thế |
-| Database | Cụm database của Keycloak | Cho phép đúng đích và giao thức cần thiết |
+| Partner A client keys | `https://keys.partner-a.example.net/oidc/jwks.json` | Approved host, port, and path only |
+| Enterprise IdP brokering | Endpoints managed by identity team | Endpoint changes reviewed as a full configuration set |
+| Internal app backchannel logout | Specific app logout endpoint | Registered networks/services only |
+| LDAP | Organization LDAP server | Dedicated host/port allowance; do not substitute HTTP rules |
+| Database | Keycloak database cluster | Exact required target and protocol only |
 
-Không chặn toàn bộ mạng private một cách máy móc nếu hệ thống cần database hoặc IdP nội bộ. Thay vào đó, tách các kết nối nội bộ hợp lệ thành ngoại lệ hẹp; đích private còn lại không được mặc định cho phép.
+Do not mechanically block all private networks if the system requires internal databases or internal IdPs. Instead, carve out legitimate internal connections as narrow exceptions; remaining private destinations must not be permitted by default.
 
-Với mô hình nhiều tenant, cần quyết định tenant có được tự chọn IdP/JWKS domain hay phải chọn từ catalog đã duyệt. Nếu cho phép domain động, phải có quy trình xác nhận quyền kiểm soát và chính sách mạng tương ứng.
+In multi-tenant models, decide whether tenants may specify custom IdP/JWKS domains or must select from an approved catalog. If dynamic domains are permitted, enforce ownership verification workflows and matching network policies.
 
-## 6. Dùng client policies trong Keycloak đúng phạm vi
+## 6. Use Keycloak Client Policies Within Their Proper Scope
 
-Keycloak có các executor để kiểm tra client URI. **Secure Client URIs** áp dụng các yêu cầu bảo mật cơ bản; **Secure Client URIs Pattern Executor** cho phép kiểm tra các trường URI theo danh sách pattern được phép. Tùy cấu hình, client creation/update bị từ chối nếu URI không khớp. [Keycloak Server Administration — Secure Client URIs Pattern Executor](https://www.keycloak.org/docs/latest/server_admin/#_ssrf).
+Keycloak provides executors to validate client URIs. **Secure Client URIs** enforces baseline security requirements; **Secure Client URIs Pattern Executor** validates URI fields against a list of permitted patterns. Depending on configuration, client creation/update is rejected if URIs do not match. [Keycloak Server Administration — Secure Client URIs Pattern Executor](https://www.keycloak.org/docs/latest/server_admin/#_ssrf).
 
-Một ví dụ về quy trình thiết kế:
+Design workflow example:
 
-1. Kiểm kê field cần bảo vệ, chẳng hạn `jwksUri` hoặc `adminUrl` theo catalog của phiên bản.
-2. Tạo client profile có executor phù hợp và cấu hình pattern.
-3. Tạo client policy với điều kiện áp dụng đúng tập client.
-4. Bật policy, kiểm tra cả tạo mới và cập nhật qua những đường quản trị được sử dụng.
-5. Rà soát client đã tồn tại thay vì giả định policy đã tự sửa mọi URL cũ.
+1. Inventory fields to protect, such as `jwksUri` or `adminUrl` per version catalog.
+2. Create a client profile containing the appropriate executor and configure patterns.
+3. Create a client policy with conditions matching the right client set.
+4. Enable the policy and test both creation and updates across active admin paths.
+5. Audit existing clients rather than assuming the policy retroactively fixed old URLs.
 
-Đặt executor trong một profile nhưng không có policy thực sự áp dụng profile đó sẽ không cung cấp bảo vệ như dự định. Điều kiện quá hẹp cũng có thể bỏ qua một nhóm client hoặc một loại request.
+Placing an executor in a profile without an active policy applying that profile provides no intended protection. Overly narrow conditions can also miss a group of clients or request types.
 
-### Pattern minh họa cho một JWKS endpoint cố định
+### Illustrative Pattern for a Fixed JWKS Endpoint
 
 ```text
 ^https://keys\.partner-a\.example\.net(?::443)?/oidc/jwks\.json$
 ```
 
-Pattern này chỉ minh họa một allowlist hẹp cho URI đã biết. Nó không cho phép query string, port khác, userinfo hay path khác. Cần kiểm thử cú pháp và cách escape trong đúng giao diện hoặc định dạng cấu hình đang dùng; không dùng nó như bộ phân tích URL tổng quát.
+This pattern illustrates only a narrow allowlist for a known URI. It disallows query strings, other ports, userinfo, or other paths. Verify regex syntax and escaping in the exact UI or configuration format used; do not treat it as a general-purpose URL parser.
 
-| Giá trị đầu vào | Kết quả mong đợi theo pattern minh họa |
+| Input value | Expected result under illustrative pattern |
 |---|---|
-| `https://keys.partner-a.example.net/oidc/jwks.json` | Cho phép |
-| `https://keys.partner-a.example.net:443/oidc/jwks.json` | Cho phép |
-| `http://keys.partner-a.example.net/oidc/jwks.json` | Từ chối |
-| `https://keys.partner-a.example.net.untrusted.invalid/oidc/jwks.json` | Từ chối |
-| `https://keys.partner-a.example.net/another-path` | Từ chối |
+| `https://keys.partner-a.example.net/oidc/jwks.json` | Allowed |
+| `https://keys.partner-a.example.net:443/oidc/jwks.json` | Allowed |
+| `http://keys.partner-a.example.net/oidc/jwks.json` | Rejected |
+| `https://keys.partner-a.example.net.untrusted.invalid/oidc/jwks.json` | Rejected |
+| `https://keys.partner-a.example.net/another-path` | Rejected |
 
-Không lấy “chuỗi có chứa domain được phép” làm phép kiểm tra host. Dấu chấm, neo đầu/cuối và cấu trúc URI có ý nghĩa; một hostname có hậu tố khác vẫn là một host khác.
+Never treat "string contains allowed domain" as a host check. Dots, start/end anchors, and URI structure matter; a hostname with an extra suffix is a different host.
 
-### Giới hạn của pattern
+### Pattern Limitations
 
-Pattern kiểm tra giá trị cấu hình, không tự bảo đảm hostname sẽ phân giải đến địa chỉ mạng được phép ở mọi lần kết nối. Nó cũng không tự kiểm tra mọi URL thứ cấp trong metadata hoặc đích sau HTTP redirect.
+Patterns validate configured strings, not whether the hostname resolves to an allowed network address on every connection. They also do not inspect all secondary URLs inside metadata or destinations following HTTP redirects.
 
-Client policy áp dụng cho client URI theo phạm vi được hỗ trợ. Không mặc định cùng executor bao phủ cấu hình **Identity Providers**, SMTP, LDAP, extension hoặc mọi HTTP request của máy chủ.
+Client policies apply to client URIs within supported scope. Do not assume the same executor covers **Identity Providers**, SMTP, LDAP, extensions, or every HTTP request made by the server.
 
-## 7. Kiểm soát đăng ký client và quyền quản trị
+## 7. Control Client Registration and Admin Permissions
 
-Dynamic Client Registration là một đường đưa metadata client vào Keycloak ngoài thao tác trực tiếp trong Admin Console. Các kiểu token và registration policy quyết định ai được đăng ký và cập nhật client. Bảo vệ endpoint bằng token cần đi cùng kiểm tra nội dung client được đưa vào. [Keycloak — Client registration service](https://www.keycloak.org/securing-apps/client-registration).
+Dynamic Client Registration is an entry path for client metadata into Keycloak outside direct Admin Console actions. Token types and registration policies determine who may register and update clients. Token-protecting the endpoint must be paired with validating submitted client contents. [Keycloak — Client registration service](https://www.keycloak.org/securing-apps/client-registration).
 
-Cần xác định:
+Determine:
 
-- Có cần đăng ký ẩn danh hay không.
-- Ai được cấp initial access token và giới hạn sử dụng tương ứng.
-- Registration access token cho phép cập nhật những cấu hình nào.
-- Registration policy và client policy nào áp dụng cho từng đường.
-- Công cụ tự động nào có quyền tạo/sửa client hoặc identity provider.
-- Thay đổi URL nào phải được xem xét trước khi kích hoạt.
+- Whether anonymous registration is needed at all.
+- Who receives initial access tokens and their usage limits.
+- Which configurations registration access tokens may update.
+- Which registration policies and client policies apply to each path.
+- Which automation tools hold permissions to create/edit clients or identity providers.
+- Which URL changes require review before activation.
 
-Nếu phiên bản có **Trusted Hosts** registration policy, kiểm tra đầy đủ tùy chọn và phạm vi URI được kiểm tra, không chỉ tên domain của người gọi. Một cấu hình registration policy không nhất thiết có cùng điểm áp dụng với client policy trên Admin REST API.
+If your version includes the **Trusted Hosts** registration policy, verify all options and inspected URI scopes, not merely caller domain names. A registration policy configuration does not necessarily enforce at the same point as a client policy on the Admin REST API.
 
-Giới hạn quyền quản trị client và identity provider giúp giảm người có thể tạo nguồn request. Tuy nhiên, phân quyền không thay egress policy: tài khoản hợp lệ vẫn có thể bị chiếm, hoặc người được phép chỉnh một client có thể cố vượt quyền truy cập mạng.
+Restricting client and identity provider admin rights reduces who can introduce request sources. However, authorization does not replace egress policies: valid accounts can still be compromised, or someone permitted to edit one client may try to exceed network access boundaries.
 
-## 8. Nhà cung cấp bên ngoài cần được kiểm tra như một tập endpoint
+## 8. External Providers Must Be Inspected as a Set of Endpoints
 
-Với OIDC identity provider, không chỉ xem issuer hoặc authorization URL. Cần kiểm tra token endpoint, UserInfo endpoint, JWKS URL và các endpoint khác mà chức năng đang dùng gọi từ phía server.
+For OIDC identity providers, inspect more than just the issuer or authorization URL. Check the token endpoint, UserInfo endpoint, JWKS URL, and any other endpoints active features call server-side.
 
-Ví dụ một discovery document đến từ nguồn được duyệt nhưng có token endpoint trỏ đến một host ngoài phạm vi. Nếu chỉ kiểm tra URL tải discovery, hệ thống vẫn có thể gửi request tiếp theo đến đích khác.
+For instance, a discovery document from an approved source might contain a token endpoint pointing to an out-of-scope host. Checking only the discovery fetch URL still allows subsequent requests to hit other targets.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 |---|---|
-| Ai có quyền công bố hoặc sửa metadata? | Xác định nguồn tin cậy và khả năng bị thay đổi |
-| Endpoint nào được dùng ở phía server? | Xác định đường SSRF hoặc dữ liệu gửi ra |
-| Hostname có thay đổi giữa các endpoint không? | Đánh giá từng host thay vì chỉ issuer |
-| Credential được gửi đến endpoint nào? | Tránh gửi client secret hoặc token đến đích sai |
-| Có URL tải lại định kỳ hoặc cache không? | Thay đổi có thể xảy ra sau lần cấu hình đầu |
-| Có yêu cầu truy cập nội bộ không? | Cần ngoại lệ egress hẹp và được quản trị |
+| Who controls publishing or editing metadata? | Determines trust source and tampering risk |
+| Which endpoints run server-side? | Identifies SSRF paths or outbound data |
+| Do hostnames vary across endpoints? | Evaluate every host rather than just the issuer |
+| Where are credentials sent? | Avoid sending client secrets or tokens to wrong targets |
+| Are URLs periodically re-fetched or cached? | Changes can occur after initial configuration |
+| Is internal access required? | Needs narrow, governed egress exceptions |
 
-Không coi nhà cung cấp đã được xác thực bằng TLS là được phép chỉ định mọi đích trong mạng của Keycloak. Danh tính của nhà cung cấp và quyền chọn đích mạng là hai quyết định riêng.
+Do not treat a TLS-authenticated provider as authorized to point Keycloak at arbitrary internal network destinations. Provider identity and network destination authorization are separate decisions.
 
-Khi chuyển môi trường, kiểm tra lại các endpoint. Import một realm production vào môi trường thử có thể giữ URL nội bộ và secret, khiến bản thử nghiệm gọi sang hạ tầng thật ngoài dự kiến.
+When moving between environments, re-verify endpoints. Importing a production realm into a test environment can retain internal URLs and secrets, causing test instances to call real infrastructure unexpectedly.
 
-## 9. URL, DNS và redirect phải được đánh giá cùng nhau
+## 9. URLs, DNS, and Redirects Must Be Evaluated Together
 
-### 9.1. Phân tích URL trước khi quyết định
+### 9.1. Parse URLs Before Deciding
 
-Một yêu cầu bảo vệ URL cần xử lý scheme, hostname, port, userinfo và path đúng cấu trúc. Không kiểm tra chỉ bằng prefix hoặc substring. Các cách biểu diễn khác nhau có thể được proxy, thư viện URL, DNS resolver và HTTP client hiểu khác nhau.
+URL protection must parse scheme, hostname, port, userinfo, and path structurally. Never check using only prefixes or substrings. Different representations can be interpreted differently by proxies, URL libraries, DNS resolvers, and HTTP clients.
 
-Với tích hợp có endpoint cố định, chỉ cho phép HTTPS và host/port/path cần thiết thường dễ quản trị hơn cho phép một URL tùy ý. Cần có quy tắc rõ cho IP literal, IPv6, tên ngắn, loopback, link-local và địa chỉ mạng nội bộ.
+For integrations with fixed endpoints, permitting only HTTPS and the exact required host/port/path is usually easier to govern than allowing arbitrary URLs. Define explicit rules for IP literals, IPv6, short names, loopback, link-local, and internal network addresses.
 
-### 9.2. DNS có thể đổi sau khi lưu cấu hình
+### 9.2. DNS Can Change After Configuration Is Saved
 
-Hostname đã được chấp nhận hôm nay có thể được phân giải khác ở lần lấy khóa sau. Cần xem xét cả bản ghi A, AAAA, CNAME và địa chỉ thực tế mà kết nối sử dụng.
+A hostname approved today may resolve differently on the next key fetch. Account for A, AAAA, and CNAME records as well as the actual address used when connecting.
 
-Một lần kiểm tra DNS ở thời điểm lưu chưa bảo đảm lần kết nối sau vẫn cùng đích. Kiểm tra rồi phân giải lại còn có thể tạo khoảng cách giữa thời điểm kiểm tra và thời điểm sử dụng. Các lớp thực thi ở HTTP client hoặc egress gateway cần giải quyết điều này; không kỳ vọng regex trên cấu hình tự xử lý.
+A single DNS check at save time does not guarantee subsequent connections reach the same destination. Checking and then re-resolving can also introduce a time-of-check-to-time-of-use gap. Enforcement layers at the HTTP client or egress gateway must address this; do not expect configuration regexes to handle it.
 
-### 9.3. Redirect có thể đổi đích
+### 9.3. Redirects Can Change Destinations
 
-Nếu cho HTTP client theo redirect, URL ban đầu nằm trong allowlist chưa đủ. Mỗi hop có thể đổi host, port, scheme hoặc địa chỉ mạng. Khi không cần redirect, giữ hành vi không theo redirect; nếu bắt buộc cần, phải có cơ chế kiểm tra lại từng đích và giới hạn số hop.
+If HTTP clients follow redirects, validating the initial URL against an allowlist is insufficient. Each hop can change host, port, scheme, or network address. Keep redirect-following disabled when unneeded; if strictly required, re-validate every target and cap hop counts.
 
-OWASP khuyến nghị kết hợp validation tại ứng dụng với kiểm soát mạng, đồng thời chú ý redirect và DNS khi phòng SSRF. [OWASP — Server-Side Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+OWASP recommends combining application-level validation with network controls while accounting for redirects and DNS in SSRF defense. [OWASP — Server-Side Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Trong tài liệu HTTP client hiện hành, Keycloak khuyến nghị không bật theo redirect vì rủi ro SSRF; tùy chọn tương thích liên quan có thể bị loại bỏ trong phiên bản sau. Cần kiểm tra hành vi của đúng HTTP client và extension đang dùng. [Keycloak — Outgoing HTTP requests](https://www.keycloak.org/server/outgoinghttp).
+In current HTTP client documentation, Keycloak recommends against enabling redirect following due to SSRF risks; related compatibility options may be removed in future versions. Check the behavior of the exact HTTP client and extensions in use. [Keycloak — Outgoing HTTP requests](https://www.keycloak.org/server/outgoinghttp).
 
-Không vô hiệu hóa xác minh certificate để giải quyết lỗi endpoint sau khi thêm hạn chế URL. Việc đó làm suy yếu một lớp bảo vệ khác mà không chứng minh đích truy cập đã đúng.
+Never disable certificate verification to resolve an endpoint error after adding URL restrictions. Doing so weakens another protective layer without proving the reached target is right.
 
-## 10. Giới hạn egress để giảm tác động khi một lớp lọc bị vượt qua
+## 10. Restrict Egress to Limit Impact If a Filter Layer Is Bypassed
 
-Một mô hình có thể là:
+One model could look like:
 
 ```text
 Keycloak
-    ├─ database / LDAP / SMTP đã duyệt qua rule riêng
-    └─ HTTP(S) qua egress gateway có chính sách
-            ├─ IdP và JWKS đã duyệt
-            └─ chặn đích ngoài phạm vi
+    ├─ approved database / LDAP / SMTP via dedicated rules
+    └─ HTTP(S) through policy-enforcing egress gateway
+            ├─ approved IdPs and JWKS
+            └─ block out-of-scope targets
 ```
 
-Các yêu cầu thiết kế nên gồm:
+Design requirements should include:
 
-- Default deny cho đích không thuộc nhu cầu đã kiểm kê.
-- Chặn truy cập ngoài chủ đích đến loopback, link-local, cloud metadata và dịch vụ quản trị.
-- Ngoại lệ hẹp cho dịch vụ private hợp lệ.
-- Kiểm soát cả IPv4 và IPv6 theo môi trường thực tế.
-- Giới hạn DNS resolver và ghi nhận đích phân giải cần thiết.
-- Ngăn đi trực tiếp để bỏ qua egress proxy nếu proxy là điểm thực thi chính sách.
+- Default deny for targets outside inventoried needs.
+- Block unintended access to loopback, link-local, cloud metadata, and management services.
+- Narrow exceptions for legitimate private services.
+- Control both IPv4 and IPv6 per actual environment.
+- Restrict DNS resolvers and log required resolutions.
+- Prevent direct connections bypassing the egress proxy if the proxy is the policy enforcement point.
 
-NetworkPolicy hoặc firewall tầng mạng thường không kiểm tra được path HTTPS. Nếu chỉ cho phép toàn bộ Internet cổng `443`, lớp đó chưa hạn chế được mọi SSRF đến host ngoài phạm vi. Nếu chỉ dùng proxy HTTP CONNECT, khả năng kiểm tra path bên trong TLS cũng khác một proxy có giải mã TLS được quản trị.
+NetworkPolicies or network-layer firewalls typically cannot inspect HTTPS paths. Opening all of Internet port `443` does not prevent SSRF to out-of-scope external hosts. Using only an HTTP CONNECT proxy also differs in TLS path-inspection capability from a managed TLS-decrypting proxy.
 
-### Proxy mapping không tự là một allowlist
+### Proxy Mappings Are Not Automatically an Allowlist
 
-Keycloak có cấu hình HTTP proxy cho kết nối đi ra. Cần kiểm tra thứ tự mapping, fallback và `NO_PROXY`: một host không khớp hoặc bị bỏ qua proxy có thể vẫn đi trực tiếp tùy cấu hình. Vì vậy “đã cấu hình proxy” chưa chứng minh tất cả HTTP request đều bị kiểm soát. [Keycloak — Proxy mappings for outgoing requests](https://www.keycloak.org/server/outgoinghttp#_proxy_mappings_for_outgoing_http_requests).
+Keycloak supports HTTP proxy configuration for outbound requests. Check mapping order, fallback behavior, and `NO_PROXY`: unmatched or bypassed hosts may still connect directly depending on configuration. Thus "proxy configured" does not prove all HTTP requests are controlled. [Keycloak — Proxy mappings for outgoing requests](https://www.keycloak.org/server/outgoinghttp#_proxy_mappings_for_outgoing_http_requests).
 
-Một HTTP client tùy chỉnh trong extension cũng có thể có hành vi riêng. Khi kiểm kê kiểm soát, ghi rõ cơ chế nào thực sự đi qua client và gateway được quản trị.
+Custom HTTP clients inside extensions may also behave independently. When inventorying controls, document which mechanisms actually traverse managed clients and gateways.
 
-### DNS và domain được phép vẫn cần quản trị vòng đời
+### Permitted DNS and Domains Still Need Lifecycle Management
 
-Nếu domain trong allowlist thuộc đối tác đã ngừng hợp tác, hết hạn hoặc có subdomain không còn được quản lý, quyền truy cập có thể bị sử dụng sai. Gắn mỗi ngoại lệ với chủ sở hữu, mục đích, thời điểm xem xét và quy trình thu hồi.
+If an allowlisted domain belongs to a former partner, expires, or has unmanaged subdomains, access can be misused. Tie every exception to an owner, purpose, review date, and revocation procedure.
 
-Không mở rộng allowlist vĩnh viễn chỉ để xử lý một lỗi kết nối tạm thời. Phân biệt lỗi DNS, TLS, routing và policy để sửa đúng nguyên nhân.
+Never widen allowlists permanently just to work around a temporary connectivity error. Distinguish DNS, TLS, routing, and policy errors so the real cause is fixed.
 
-## 11. Timeout và giới hạn tài nguyên giúp bảo vệ khả năng phục vụ
+## 11. Timeouts and Resource Limits Protect Availability
 
-Ngay cả đích đã được phép cũng có thể chậm hoặc trả dữ liệu bất thường. Cần đặt giới hạn cho kết nối, chờ HTTP pool, đọc response, kích thước response và retry theo khả năng của từng đường xử lý.
+Even permitted targets can be slow or return abnormal payloads. Configure limits for connecting, HTTP pool wait, response reads, response sizes, and retries per processing path capabilities.
 
-Ví dụ các tùy chọn HTTP client được tài liệu hóa trong Keycloak:
+Example of documented Keycloak HTTP client options:
 
 ```bash
 bin/kc.sh start \
@@ -255,85 +255,85 @@ bin/kc.sh start \
   --spi-connections-http-client--default--socket-timeout-millis=5000
 ```
 
-Đây là mảnh cấu hình minh họa, không phải giá trị mặc định hay bộ cấu hình chống SSRF đầy đủ. Socket timeout có ý nghĩa về khoảng không hoạt động của kết nối, không nhất thiết là giới hạn tổng thời gian của toàn bộ thao tác. Cần hiểu ngữ nghĩa từng timeout trước khi dùng để thiết kế ngân sách thời gian. [Keycloak — Outgoing HTTP client configuration](https://www.keycloak.org/server/outgoinghttp).
+This is an illustrative snippet, not defaults or a complete anti-SSRF configuration. Socket timeout governs connection inactivity, not necessarily the total duration of the entire operation. Understand each timeout's semantics before using it to size time budgets. [Keycloak — Outgoing HTTP client configuration](https://www.keycloak.org/server/outgoinghttp).
 
-Timeout không quyết định URL được phép. Nó chỉ giới hạn một phần chi phí sau khi request đã được tạo. Cũng không retry không giới hạn khi một đích bị policy chặn; điều đó có thể biến một lỗi cấu hình thành tải lặp lại.
+Timeouts do not decide which URLs are allowed. They only bound part of the cost after a request is initiated. Also avoid unlimited retries when a target is policy-blocked; doing so turns a configuration error into repeated load.
 
-Với JWKS, kiểm tra hành vi cache và giới hạn tải lại khi gặp key ID chưa biết. Một cấu hình URL hợp lệ vẫn có thể gây quá nhiều request nếu mọi token lỗi đều dẫn đến tải lại khóa mà không có giới hạn.
+For JWKS, check caching behavior and key-refresh rate limits upon encountering unknown key IDs. A valid URL config can still trigger excessive requests if every invalid token causes unbounded key re-fetches.
 
-## 12. Kiểm chứng bằng endpoint thử nghiệm được kiểm soát
+## 12. Verify Using Controlled Test Endpoints
 
-Mục tiêu kiểm thử là chứng minh đường đi và lớp chặn, không thăm dò mạng thật. Dùng realm, client, credential và listener dành riêng cho lab. Không gửi request thử đến cloud metadata hoặc dịch vụ quản trị production.
+Testing aims to prove paths and blocking layers, not probe real networks. Use dedicated lab realms, clients, credentials, and listeners. Never send test requests toward cloud metadata or production management services.
 
-Chuẩn bị:
+Preparation:
 
-- Một endpoint được phép, có log request và phản hồi thử phù hợp.
-- Một endpoint ngoài allowlist do cùng đội kiểm thử quản lý.
-- Một endpoint có thể trả redirect đến endpoint thử thứ hai.
-- Log/audit tại Keycloak, DNS và egress gateway theo phạm vi cho phép.
-- Khả năng reset cấu hình để tránh để lại URL thử sau bài kiểm tra.
+- An allowed endpoint with request logging and appropriate test responses.
+- An out-of-allowlist endpoint managed by the same test team.
+- An endpoint able to return a redirect to the second test endpoint.
+- Logs/audits at Keycloak, DNS, and egress gateway within authorized scope.
+- Ability to reset configuration so test URLs are not left behind after testing.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observed outcome required |
 |---|---|
-| URI hợp lệ cho client được policy áp dụng | Tạo/cập nhật hợp lệ; request cần thiết đến đúng endpoint |
-| URI sai scheme, host, port hoặc path | Bị từ chối tại điểm kiểm tra tương ứng |
-| Cùng URI xấu qua Admin API và registration | Không có đường ghi cấu hình ngoài phạm vi policy |
-| Client đã có URL trước khi bật policy | Được kiểm kê và xử lý; không mặc định đã được chuyển đổi |
-| Endpoint hợp lệ trả redirect ngoài phạm vi | Không theo redirect hoặc đích tiếp theo bị chặn theo thiết kế |
-| DNS của domain lab đổi sang mạng thử bị cấm | Kết nối bị ngăn ở lớp thực thi được chỉ định |
-| Provider metadata chứa endpoint thứ cấp ngoài phạm vi | Không được kích hoạt hoặc request bị chặn |
-| Endpoint chậm | Timeout hữu hạn, không làm cạn HTTP pool hoặc retry kéo dài |
-| Workload/instance khác | Cùng chính sách được áp dụng trên mọi node |
+| Valid URI for policy-covered client | Valid creation/update; necessary requests reach exact endpoint |
+| URI with wrong scheme, host, port, or path | Rejected at the corresponding check point |
+| Same bad URI via Admin API and registration | No configuration write path outside policy scope |
+| Client already holding URL before policy enabled | Inventoried and remediated; not assumed retroactively converted |
+| Allowed endpoint returning out-of-scope redirect | Redirect not followed or next hop blocked per design |
+| Lab domain DNS changed to forbidden test network | Connection prevented at designated enforcement layer |
+| Provider metadata containing out-of-scope secondary endpoint | Not invoked or request blocked |
+| Slow endpoint | Finite timeout; does not exhaust HTTP pool or trigger prolonged retries |
+| Other workloads / instances | Same policy enforced across all nodes |
 
-Một URL bị từ chối lúc lưu là bằng chứng về validation tại điểm đó. Một request bị firewall chặn là bằng chứng về kiểm soát mạng. Hai loại bằng chứng không thay thế cho nhau.
+A URL rejected upon saving is evidence of validation at that point. A request blocked by a firewall is evidence of network control. The two forms of evidence do not substitute for one another.
 
-Nếu Keycloak trả lỗi parse JWKS nhưng log listener ghi nhận đã nhận request, đường gọi mạng vẫn xảy ra. Cần dựa vào log kết nối và lớp thực thi để đánh giá SSRF, không chỉ nội dung lỗi mà người gọi thấy.
+If Keycloak returns a JWKS parse error yet the listener log shows a request arrived, the outbound network call still happened. Evaluate SSRF using connection logs and enforcement layers, not solely error messages seen by callers.
 
-## 13. Quan sát, audit và ứng phó
+## 13. Observability, Auditing, and Response
 
-Các thay đổi cần chú ý gồm sửa JWKS URI, admin/backchannel URL, discovery metadata, token/UserInfo endpoint, client policy, registration policy hoặc egress exception.
+Changes requiring attention include edits to JWKS URIs, admin/backchannel URLs, discovery metadata, token/UserInfo endpoints, client policies, registration policies, or egress exceptions.
 
-Nên ghi nhận ai thay đổi, client/realm nào, loại field, thời điểm và lý do. Không ghi client secret, access token, authorization code hoặc toàn bộ URL nếu query string chứa dữ liệu nhạy cảm. Với URL có credential nhúng, cần xử lý như dữ liệu nhạy cảm và loại bỏ kiểu cấu hình đó theo chính sách.
+Record who changed what, which client/realm, field type, timestamp, and reason. Do not log client secrets, access tokens, authorization codes, or full URLs if query strings carry sensitive data. Treat URLs with embedded credentials as sensitive data and eliminate such configurations per policy.
 
-Tín hiệu giám sát hữu ích:
+Useful monitoring signals:
 
-| Tín hiệu | Câu hỏi điều tra |
+| Signal | Investigation question |
 |---|---|
-| Nhiều lần URI bị từ chối | Cấu hình sai, công cụ cũ hay hành vi thử vượt policy? |
-| Egress đến host chưa đăng ký | Có đường HTTP chưa nằm trong kiểm kê không? |
-| DNS trả địa chỉ ngoài phạm vi | Domain thay đổi hay thiếu kiểm soát ở thời điểm kết nối? |
-| Tăng timeout/pool wait | Đích chậm, cache miss tăng hay lưu lượng bất thường? |
-| Thay đổi endpoint ngay trước hoạt động lỗi | Có cấu hình bị sửa hoặc metadata bị thay không? |
+| Repeated URI rejections | Misconfiguration, legacy tooling, or attempts to bypass policy? |
+| Egress to unregistered hosts | Is there an HTTP path missing from inventory? |
+| DNS returning out-of-scope addresses | Did domain change or is connection-time validation missing? |
+| Rising timeouts / pool waits | Slow target, rising cache misses, or abnormal traffic? |
+| Endpoint changes right before errors | Was configuration altered or metadata swapped? |
 
-Khi nghi có SSRF, hạn chế nguồn cấu hình hoặc chức năng bị ảnh hưởng, chặn đích ngoài phạm vi và bảo quản bằng chứng. Xác định method, dữ liệu đã gửi, đích đã nhận và credential có thể bị lộ. Nếu request đã gửi client secret hoặc token đến đích không được phép, cần xử lý credential liên quan theo quy trình ứng phó, không chỉ đổi lại URL.
+When SSRF is suspected, restrict affected configuration sources or features, block out-of-scope destinations, and preserve evidence. Determine the HTTP method, data sent, receiving destination, and potentially exposed credentials. If a request sent client secrets or tokens to an unauthorized target, rotate/revoke affected credentials per incident response rather than merely reverting the URL.
 
-Đánh giá cả các instance và environment dùng chung cấu hình. Một lần sửa URI trong realm chưa bảo đảm cache, metadata đã tải hoặc tác vụ đang chạy ở mọi node đã được cập nhật ngay.
+Assess all instances and environments sharing configuration. Updating a URI once in a realm does not guarantee caches, already-fetched metadata, or in-flight tasks across every node updated immediately.
 
-## 14. Những kết luận cần tránh
+## 14. Conclusions to Avoid
 
-| Kết luận vội | Điều còn phải kiểm chứng |
+| Premature conclusion | What still must be verified |
 |---|---|
-| “Chỉ admin mới sửa được nên không có SSRF” | Phạm vi quyền admin/tenant và tác động khi tài khoản bị chiếm |
-| “Đã bắt buộc HTTPS” | Đích HTTPS có thuộc phạm vi nghiệp vụ và mạng được phép không |
-| “Đã bật client policy” | Field, điều kiện, đường ghi cấu hình và client hiện có có được bao phủ không |
-| “URL trong allowlist nên DNS an toàn” | Địa chỉ thực tế ở thời điểm kết nối và hành vi thay đổi DNS |
-| “Có WAF phía trước” | Egress của Keycloak có được giới hạn riêng không |
-| “Response không trả về nên không có tác động” | Blind SSRF, side effect và dữ liệu đã gửi |
-| “Proxy đã cấu hình” | Request có thể bypass qua mapping, NO_PROXY hoặc HTTP client khác không |
+| "Only admins can edit it, so there is no SSRF" | Admin/tenant privilege scope and impact if account is compromised |
+| "HTTPS is mandatory" | Whether the HTTPS target is within business scope and permitted networks |
+| "Client policy is enabled" | Whether fields, conditions, write paths, and existing clients are covered |
+| "URL is in allowlist, so DNS is safe" | Actual resolved IP at connection time and DNS-change behavior |
+| "There is a WAF in front" | Whether Keycloak's own egress is separately restricted |
+| "Response is not returned, so there is no impact" | Blind SSRF, side effects, and outbound data sent |
+| "Proxy is configured" | Whether requests can bypass via mappings, `NO_PROXY`, or other HTTP clients |
 
-## 15. Tiêu chí chấp nhận thiết kế
+## 15. Design Acceptance Criteria
 
-Một thiết kế kiểm soát SSRF nên có bằng chứng rằng:
+An SSRF control design should have evidence that:
 
-- Đã kiểm kê các địa chỉ client, IdP và chức năng gây request phía server.
-- Người được sửa URL có phạm vi quyền rõ và thay đổi được audit.
-- Validation kiểm tra đúng field ở đúng đường tạo/cập nhật.
-- URL ban đầu, metadata thứ cấp, redirect và DNS có chính sách cụ thể.
-- Egress chỉ đến các đích và giao thức cần thiết, với ngoại lệ nội bộ hẹp.
-- HTTP client vẫn xác minh TLS và có giới hạn tài nguyên phù hợp.
-- Kiểm thử gồm cả đường hợp lệ, đường bị từ chối và những cách đi vòng đã nhận diện.
-- Chính sách được duy trì khi thêm đối tác, đổi DNS, nâng cấp Keycloak hoặc bật extension.
+- Client, IdP, and server-side-request-triggering addresses are inventoried.
+- Users permitted to edit URLs have clear privilege scope and audited changes.
+- Validation checks the right fields across the right creation/update paths.
+- Initial URLs, secondary metadata, redirects, and DNS have explicit policies.
+- Egress reaches only needed destinations and protocols, with narrow internal exceptions.
+- HTTP clients still verify TLS and enforce appropriate resource limits.
+- Testing covers valid paths, rejected paths, and identified bypass routes.
+- Policies are maintained when adding partners, changing DNS, upgrading Keycloak, or enabling extensions.
 
-Phòng SSRF trong Keycloak cần kết hợp quyền cấu hình, kiểm tra URI và kiểm soát kết nối thực tế. Khi mỗi chức năng chỉ được gọi đến những đích đã có mục đích rõ ràng, một URL do client hoặc nhà cung cấp bên ngoài tác động sẽ khó biến thành quyền truy cập tùy ý vào mạng của nền tảng danh tính.
+Preventing SSRF in Keycloak requires combining configuration permissions, URI validation, and real connection controls. When each feature can call only targets with clear purpose, a URL influenced by a client or external provider becomes much harder to turn into arbitrary access across the identity platform's network.

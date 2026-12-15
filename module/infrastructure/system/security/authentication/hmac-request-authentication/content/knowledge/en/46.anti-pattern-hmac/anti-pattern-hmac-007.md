@@ -1,18 +1,18 @@
-# Anti-pattern HMAC: Log signature — ghi chữ ký vào log và hệ quả bảo mật
+# HMAC Anti-Pattern: Logging Signatures — Writing Signatures to Logs and Its Security Consequences
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` hướng dẫn xác thực HTTP request bằng HMAC với **shared secret** và **canonical request** gồm method, URI, header và/hoặc body theo hợp đồng ký; người học thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và tách biệt authentication khỏi authorization.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module teaches HTTP request authentication using HMAC with a **shared secret** and a **canonical request** covering method, URI, headers, and/or body per the signing contract; learners practice signature verification, timestamp/nonce replay protection, key rotation management, proxy/gateway testing, and separating authentication from authorization.
 
-Trong quá trình triển khai, một nhu cầu có thật là chẩn đoán lỗi `INVALID_SIGNATURE`. Vì vậy developer đôi khi thêm dòng log:
+During implementation, troubleshooting `INVALID_SIGNATURE` errors is a real operational need. Consequently, developers sometimes add a log statement:
 
 ```java
-// SAI: ví dụ anti-pattern. Không áp dụng trong production.
+// WRONG: anti-pattern example. Never use in production.
 log.warn("HMAC failed: providedSignature={}, expectedSignature={}",
          suppliedSignature, expectedSignature);
 ```
 
-Hoặc bật dump toàn bộ header:
+Or enable dumping all headers:
 
 ```text
 POST /v1/payments HTTP/1.1
@@ -20,80 +20,80 @@ X-Client-Id: merchant-a
 X-Key-Id: key-2026-11
 X-Timestamp: <timestamp>
 X-Nonce: <nonce>
-X-Signature: hmac-sha256=<full-mac-hex>       <-- không nên ghi log
+X-Signature: hmac-sha256=<full-mac-hex>       <-- should not be logged
 Content-Type: application/json
 ```
 
-**Anti-pattern "Log signature"** là đưa **giá trị chữ ký HMAC đầy đủ** (chữ ký nhận từ client hoặc chữ ký server tự tính) vào application logs, access logs, audit logs, traces, APM, error reports, SIEM, ticket hay các artifact debug thông thường. Khi ghi cả canonical string/raw body kèm MAC, rủi ro tăng thêm vì log vô tình trở thành bản sao của request xác thực có thể phát lại.
+**The "log signature" anti-pattern** is writing **full HMAC signature values** (either client-supplied or server-computed) into application logs, access logs, audit logs, traces, APM, error reports, SIEM, tickets, or routine debug artifacts. When the canonical string or raw body is also logged alongside the MAC, risk increases further because logs inadvertently become replayable copies of authenticated requests.
 
-**Mục tiêu bài học:** nhận diện những đường rò rỉ signature; hiểu rủi ro theo đúng khả năng của HMAC; thiết kế logging theo allowlist và mã kết quả thay cho dữ liệu bí mật; kiểm tra Spring Servlet/WebFlux, gateway/proxy và telemetry; và xây kịch bản ứng phó khi phát hiện log chứa chữ ký.
+**Lesson objectives:** identify signature leakage paths; understand the exact risk based on HMAC's capabilities; design allowlist-based logging using outcome codes instead of secrets; inspect Spring Servlet/WebFlux, gateways/proxies, and telemetry; and establish an incident response playbook when signatures are discovered in logs.
 
-## 2. Signature có phải shared secret không?
+## 2. Is a Signature the Same as a Shared Secret?
 
-**Không.** Cần phân biệt ba loại dữ liệu:
+**No.** Three categories of data must be distinguished:
 
-| Dữ liệu | Ý nghĩa | Có nên đưa vào log thông thường? |
+| Data | Meaning | Should it go into normal logs? |
 |---|---|---|
-| **Shared secret / HMAC key** | Khóa bí mật dùng tạo MAC hợp lệ cho nhiều request khác nhau trong phạm vi quyền của credential. | **Tuyệt đối không.** Lộ key cho phép giả mạo chữ ký mới đến khi bị thu hồi. |
-| **HMAC signature/MAC** | Kết quả mật mã gắn với **một canonical message cụ thể** và key tương ứng. | **Không ghi nguyên giá trị**. Không đủ để tạo MAC cho request tùy ý, nhưng có thể giúp phát lại request đã ký nếu các điều kiện khác cho phép. |
-| **Canonical request, raw body, signed headers** | Dữ liệu làm đầu vào ký, có thể chứa endpoint, query, tenant, PII, payload nghiệp vụ, timestamp/nonce. | Chỉ log metadata đã kiểm soát; tránh raw canonical/body và trường nhạy cảm. |
+| **Shared secret / HMAC key** | Secret key used to generate valid MACs for many distinct requests within the credential's permissions. | **Absolutely not.** Key exposure allows forging new signatures until revoked. |
+| **HMAC signature / MAC** | Cryptographic output bound to **one specific canonical message** and corresponding key. | **Do not log full value.** Insufficient to forge MACs for arbitrary requests, yet can aid replaying that signed request if other conditions allow. |
+| **Canonical request, raw body, signed headers** | Signing inputs, which may contain endpoints, queries, tenants, PII, business payloads, timestamps/nonces. | Log only controlled metadata; avoid raw canonical strings/bodies and sensitive fields. |
 
-Một giá trị HMAC hợp lệ **không tiết lộ trực tiếp key**, cũng **không giúp suy ra MAC cho nội dung mới** nếu dùng thuật toán và key đủ mạnh. Tuy nhiên, signature có thể trở thành **bằng chứng xác thực có thể tái sử dụng** cho *chính request tương ứng*, chẳng hạn khi kẻ tấn công có thêm method, raw URI, headers, body và gửi lại trước khi hết cửa sổ timestamp.
+A valid HMAC value **does not directly reveal the key**, nor does it **allow deriving MACs for new payloads** when using a strong algorithm and key. Nevertheless, a signature can become a **reusable authentication artifact** for *that exact request*—for example, if an attacker also obtains the method, raw URI, headers, and body and replays them before the timestamp window expires.
 
-Điều kiện quyết định replay thành công hay thất bại:
+Conditions determining whether replay succeeds or fails:
 
-- **Không có kiểm tra nonce:** kẻ có bản sao request, signature và timestamp còn hạn có thể phát lại request; mức độ tác động phụ thuộc endpoint và idempotency.
-- **Có nonce store nguyên tử, chia sẻ đúng phạm vi:** request đã nhận và đánh dấu nonce không được nhận lần thứ hai trong khoảng hiệu lực; log signature không dễ dẫn tới replay thành công. Nhưng nếu có **race**, region tách nonce store, TTL sai hoặc verifier khác không kiểm tra nonce, rủi ro vẫn tồn tại.
-- **Chỉ log signature, không có request/canonical:** khả năng lạm dụng trực tiếp thấp hơn rõ rệt; không được diễn giải rằng chỉ từ MAC có thể ký request bất kỳ. Rủi ro ở đây còn gồm lan truyền dữ liệu xác thực không cần thiết, tương quan với các nguồn dữ liệu khác và ảnh hưởng khi log bị ghép với request dump.
-- **Key đã bị thu hồi:** ngay cả request có MAC toán học hợp lệ cũng phải bị từ chối theo credential state; không tự động được chấp nhận vì chữ ký khớp.
+- **No nonce check:** anyone with a copy of the request, signature, and unexpired timestamp can replay the request; impact depends on endpoint semantics and idempotency.
+- **Atomic, properly scoped shared nonce store:** a request already received and marked used will not be accepted a second time within its validity window; logging the signature does not easily lead to successful replay. However, if there is a **race**, regional store split, bad TTL, or another verifier lacking nonce checks, risk persists.
+- **Only the signature is logged without request/canonical data:** direct abuse potential is significantly lower; never claim that knowing only the MAC allows signing arbitrary requests. Remaining risks include unnecessarily spreading authentication artifacts, correlation with other sources, and compounding impact if logs are later paired with request dumps.
+- **Revoked key:** even a mathematically valid MAC must be rejected based on credential state; it is never automatically accepted merely because the signature matches.
 
-**Quy tắc thực hành:** chữ ký là *dữ liệu xác thực nhạy cảm theo ngữ cảnh*, không phải mật khẩu dùng lại toàn cục. Không ghi nó vào log chỉ vì “HMAC là hash nên an toàn”. Từ "hash" không làm một authentication artifact trở thành vô hại.
+**Practical rule:** a signature is *contextually sensitive authentication data*, not a globally reusable password. Never log it simply because "HMAC is a hash so it's safe." Calling something a "hash" does not render an authentication artifact harmless.
 
-## 3. Vì sao logging lại mở rộng bề mặt tấn công?
+## 3. Why Logging Expands the Attack Surface
 
-Trong hệ thống production, application log thường được sao chép sang log collector, dashboard, SIEM, cold storage, ticket, crash report, APM và môi trường staging phục vụ điều tra. Quyền đọc những nơi này có thể rộng hơn nhiều so với quyền gọi API ký HMAC.
+In production systems, application logs are routinely replicated to log collectors, dashboards, SIEMs, cold storage, support tickets, crash reports, APMs, and staging environments for investigation. Read permissions on those destinations are often far broader than permission to invoke HMAC-signed APIs.
 
 ```mermaid
 flowchart LR
-    C[Client gửi HMAC request] --> G[Gateway / reverse proxy]
+    C[Client sends HMAC request] --> G[Gateway / reverse proxy]
     G --> A[Spring Security verifier]
     A --> B[Business API]
     G -. debug / access log .-> L[Log collector]
     A -. logger / trace .-> L
     B -. exception / request dump .-> L
     L --> S[SIEM / APM / support ticket]
-    S --> U[Người hoặc hệ thống có quyền đọc]
+    S --> U[Authorized or unauthorized readers]
 ```
 
-Các con đường gây rò rỉ phổ biến:
+Common leakage paths:
 
-1. **Request header logging:** `Authorization: HMAC ...`, `X-Signature`, `X-Hmac-Signature` hoặc tên header tùy chỉnh xuất hiện trong access log, debug dump, HTTP client interceptor, proxy/WAF.
-2. **Log so sánh chữ ký:** log cả `expectedMac` và `receivedMac` để “so hai giá trị cho nhanh”. Đây là anti-pattern đặc biệt nguy hiểm vì cung cấp **MAC hợp lệ do server tính** ngay cả khi client gửi signature sai.
-3. **Log canonical request:** ghi nguyên method, raw URI, signed headers, body để điều tra khác biệt byte-level; có thể tiết lộ payload nhạy cảm. Nếu log này còn gắn MAC và timestamp/nonce, sẽ tạo bộ dữ liệu gần như đầy đủ để replay.
-4. **Log đối tượng:** `request.toString()`, map headers, DTO hoặc exception chứa đối tượng authentication. Lombok `@Data`/`@ToString`, record mặc định `toString()` có thể tự in field `signature`/`secret` khi log cả object.
-5. **Metrics/traces:** đưa signature thành tag của Prometheus, span attribute, baggage, MDC hoặc URL/query có thể gây rò rỉ và **cardinality cực cao**.
-6. **Gateway trước ứng dụng:** dù Spring đã redact, NGINX, ingress, CDN, service mesh hoặc API gateway vẫn có thể capture header nguyên vẹn. Redaction tại một chỗ không đủ.
-7. **Debug tạm thời không được tắt:** flag “log full request 10 phút” bị quên, cấu hình bật đồng loạt khi sự cố `401` tăng, file trace tồn tại lâu hơn dự kiến.
-8. **Nền tảng ngoài phạm vi kiểm soát:** third-party APM, hệ thống hỗ trợ kỹ thuật, artifact CI, repository chứa fixture production, screenshot dashboard, chat/ticket có người sao chép log.
+1. **Request header logging:** `Authorization: HMAC ...`, `X-Signature`, `X-Hmac-Signature`, or custom headers appearing in access logs, debug dumps, HTTP client interceptors, or proxies/WAFs.
+2. **Signature comparison logging:** logging both `expectedMac` and `receivedMac` to "compare them quickly." This is an especially dangerous anti-pattern because it exposes **the valid server-computed MAC** even when the client sent a wrong signature.
+3. **Canonical request logging:** recording raw method, URI, signed headers, and body to troubleshoot byte-level mismatches; this can expose sensitive payloads. When paired with the MAC and timestamp/nonce, it forms a nearly complete replay bundle.
+4. **Object logging:** `request.toString()`, header maps, DTOs, or exceptions holding authentication objects. Lombok `@Data`/`@ToString` or default record `toString()` can automatically print `signature`/`secret` fields when objects are logged.
+5. **Metrics/traces:** putting signatures into Prometheus tags, span attributes, baggage, MDC, or URLs/queries causes leaks and **extreme cardinality**.
+6. **Gateways ahead of the application:** even if Spring redacts headers, NGINX, ingress, CDNs, service meshes, or API gateways can capture intact headers. Redaction in only one place is insufficient.
+7. **Forgotten temporary debug flags:** a "log full request for 10 minutes" flag left enabled, or rolled out broadly during a `401` spike, leaving trace files lingering longer than intended.
+8. **Platforms outside direct control:** third-party APMs, technical support portals, CI artifacts, repositories holding production fixtures, dashboard screenshots, or chat/tickets with pasted logs.
 
-Rủi ro **không chỉ là replay**. Log thừa có thể làm tăng chi phí tuân thủ, mở rộng phạm vi thông báo sự cố, gây phân tán dữ liệu khách hàng, biến log thành điểm tập trung dữ liệu nhạy cảm và tạo ảnh hưởng khi khóa/log access bị compromise.
+The risk is **not limited to replay**. Over-logging increases compliance burden, widens incident notification scope, scatters customer data, concentrates sensitive artifacts in logs, and amplifies blast radius if log storage or access keys are compromised.
 
-## 4. Những mẫu code sai và nguyên nhân
+## 4. Flawed Code Patterns and Root Causes
 
-### 4.1. Ghi chữ ký nhận vào log
+### 4.1. Logging the Incoming Signature
 
 ```java
-// SAI: signature từ request là dữ liệu không tin cậy và không cần lưu nguyên vẹn.
+// WRONG: incoming signature is untrusted and does not need to be stored verbatim.
 String signature = request.getHeader("X-Signature");
 log.debug("HMAC signature received={}", signature);
 ```
 
-Một `DEBUG` statement vẫn có thể xuất hiện trong production khi tăng log level hoặc qua test log collector. Đừng dựa vào giả định “debug thường tắt” để bảo vệ.
+A `DEBUG` statement can still appear in production when log levels are raised or via test log collectors. Never rely on "debug is usually off" as a security boundary.
 
-### 4.2. Ghi cả MAC do server tính
+### 4.2. Logging the Server-Computed MAC
 
 ```java
-// SAI: tự tiết lộ MAC hợp lệ cho request đang được xác minh.
+// WRONG: leaks the valid MAC for the request currently being verified.
 byte[] expected = hmacSha256(secret, canonicalBytes);
 byte[] received = signatureCodec.decode(signatureHeader);
 if (!MessageDigest.isEqual(expected, received)) {
@@ -104,48 +104,48 @@ if (!MessageDigest.isEqual(expected, received)) {
 }
 ```
 
-Nếu request bị sửa và client gửi MAC không hợp lệ, `expected` chính là MAC do server tính cho request đã nhận. Không gửi `expected` trong response, exception message hoặc log.
+If a request was tampered with and the client sent an invalid MAC, `expected` is the exact valid MAC computed by the server for the received request. Never expose `expected` in responses, exception messages, or logs.
 
-### 4.3. Dump tất cả headers và body
+### 4.3. Dumping All Headers and Bodies
 
 ```java
-// SAI: nhiều framework sẽ stringify map bao gồm Authorization/X-Signature.
+// WRONG: many frameworks stringify maps including Authorization/X-Signature.
 log.info("headers={}, body={}", requestHeaders, requestBody);
 ```
 
-Nếu URI query chứa signed token, PII hoặc dữ liệu nghiệp vụ, log cả `request.getRequestURI() + "?" + request.getQueryString()` cũng có thể rò rỉ. Không nên tự động xem raw URI an toàn chỉ vì nó phục vụ canonicalization.
+If URI queries contain signed tokens, PII, or business data, logging `request.getRequestURI() + "?" + request.getQueryString()` can also leak sensitive data. Never assume raw URIs are safe solely because they feed canonicalization.
 
-### 4.4. Trộn chữ ký và principal
+### 4.4. Conflating Signature and Principal
 
 ```java
-// SAI: chữ ký không phải identity, càng không phải quyền truy cập.
+// WRONG: a signature is not an identity, let alone an access grant.
 authentication.setPrincipal(signatureHeader);
 log.info("authenticated user={}", authentication.getPrincipal());
 ```
 
-Principal cần là danh tính của client đã được xác minh theo credential registry, không phải giá trị signature. Phân quyền tenant/scope/role được áp dụng sau authentication; không log signature dưới tên “user” rồi hợp thức hóa nó thành audit identifier.
+The principal must be the client identity verified via the credential registry, not the signature value. Tenant/scope/role authorization applies after authentication; never log signatures under a "user" label and treat them as audit identifiers.
 
-## 5. Chính sách logging an toàn: allowlist trước, redact sau
+## 5. Safe Logging Policy: Allowlist First, Redact Second
 
-### 5.1. Thông tin đủ để chẩn đoán mà không cần MAC thô
+### 5.1. Enough Information to Diagnose Without Raw MACs
 
-Tập metadata nên được thiết kế từ **mục tiêu điều tra**:
+Metadata fields should be designed around **investigative goals**:
 
-| Trường gợi ý | Mục đích | Điều kiện an toàn |
+| Suggested field | Purpose | Safety conditions |
 |---|---|---|
-| `requestId` hoặc `traceId` do hạ tầng phát hành | Liên kết gateway ↔ verifier ↔ service. | ID có kiểm soát định dạng; tránh tin và phản chiếu dữ liệu attacker gửi nguyên văn. |
-| `authScheme` và `contractVersion` | Biết request dùng contract canonical nào. | Chỉ nhận các giá trị từ allowlist; không lấy nguyên header không kiểm tra. |
-| `algorithm`, `keyVersion`, `keyStateClass` | Phân tích lỗi key rotation/revocation. | Lấy từ registry đáng tin; key ID chỉ log khi policy cho phép, tuyệt đối không log secret. |
-| `clientRef`, `tenantRef` | Liên hệ đơn vị ảnh hưởng. | Từ nguồn xác thực đáng tin; trước khi xác minh chỉ ghi dạng untrusted/bucket đã chuẩn hóa. |
-| `signaturePresent` | Biết header chữ ký có được gửi không. | Boolean, không chứa nội dung. |
-| `signatureSyntaxValid` / `signatureLengthClass` | Chẩn đoán sai encoding hoặc số byte. | Chỉ ghi boolean hoặc bucket kích thước đã định nghĩa, không ghi hex/base64. |
-| `verifyOutcome` / `reasonClass` | Phân biệt malformed, key lookup, MAC mismatch, freshness, replay. | Mã enum có giới hạn, không chứa raw exception message. |
-| `method` / `routeTemplate` / `status` / `latencyMs` | Quan sát endpoint bị ảnh hưởng. | Dùng route **template** như `/v1/orders/{id}`, không log raw query/body. |
-| `clockSkewBucket`, `nonceStoreResult` | Chẩn đoán lỗi timestamp và replay. | Bucket số liệu và enum; không cần ghi nonce thô hoặc signature. |
+| Infrastructure-issued `requestId` or `traceId` | Correlate gateway ↔ verifier ↔ service. | Format-validated ID; avoid trusting and echoing verbatim attacker data. |
+| `authScheme` and `contractVersion` | Identify which canonical contract the request used. | Accept only allowlisted values; never log raw unchecked headers. |
+| `algorithm`, `keyVersion`, `keyStateClass` | Analyze key rotation/revocation errors. | Taken from trusted registry; log key ID only per policy, never log secrets. |
+| `clientRef`, `tenantRef` | Identify affected party. | From trusted auth source; pre-verification record only normalized untrusted/bucketed state. |
+| `signaturePresent` | Know whether a signature header was sent. | Boolean, contains no payload. |
+| `signatureSyntaxValid` / `signatureLengthClass` | Diagnose encoding or byte-length errors. | Log only boolean or defined size bucket, never hex/base64. |
+| `verifyOutcome` / `reasonClass` | Distinguish malformed, key lookup, MAC mismatch, freshness, replay. | Bounded enum code, no raw exception messages. |
+| `method` / `routeTemplate` / `status` / `latencyMs` | Observe affected endpoints. | Use route **template** like `/v1/orders/{id}`, never raw query/body. |
+| `clockSkewBucket`, `nonceStoreResult` | Diagnose timestamp and replay failures. | Numeric bucket and enum; no need for raw nonces or signatures. |
 
-**Không log:** shared secret, derived secret, full signature đã gửi, expected MAC, full canonical text, body nhạy cảm, raw `Authorization`, cookies, access tokens, các signed headers nhạy cảm, KMS response thô. Với key ID, policy cần đánh giá mức độ nhạy cảm và cardinality; identifier không phải secret nhưng cũng có thể hỗ trợ enumeration.
+**Never log:** shared secrets, derived secrets, full submitted signatures, expected MACs, full canonical text, sensitive bodies, raw `Authorization`, cookies, access tokens, sensitive signed headers, or raw KMS responses. For key IDs, policy must assess sensitivity and cardinality; identifiers are not secrets yet can aid enumeration.
 
-Ví dụ sự kiện audit an toàn (**giá trị giả**):
+Example safe audit event (**fictional values**):
 
 ```json
 {
@@ -165,24 +165,24 @@ Ví dụ sự kiện audit an toàn (**giá trị giả**):
 }
 ```
 
-Trong ví dụ này **không có** chữ ký nhận, MAC dự kiến, key bytes, canonical string, body hay nonce. Tùy chính sách bảo vệ thông tin, `clientRef` chỉ nên được ghi sau khi ràng buộc được với credential hoặc được thay bằng reference đã chuẩn hóa.
+This example contains **no** received signature, expected MAC, key bytes, canonical string, body, or nonce. Depending on data-protection policy, `clientRef` should be logged only after binding to a credential or replaced by a normalized reference.
 
-### 5.2. Tại sao allowlist tốt hơn chỉ regex redact?
+### 5.2. Why Allowlisting Beats Regex-Only Redaction
 
-Nếu logger tự động serialize mọi header rồi mới thay giá trị header có tên `X-Signature` bằng `[REDACTED]`, các biến thể vẫn có thể lọt:
+If a logger automatically serializes every header and then replaces `X-Signature` with `[REDACTED]`, variants can still slip through:
 
-- Tên header khác: `Authorization`, `X-Hmac-V2-Signature` hoặc scheme do đối tác tự định nghĩa.
-- Nhiều giá trị cùng tên header, khác chữ hoa/thường, gộp bằng dấu phẩy hoặc xuất hiện trong nested map.
-- Signature được copy sang `exception.message`, MDC, OpenTelemetry attribute, JSON field hoặc `request.toString()` mà rule header không thấy.
-- Giá trị signature nằm trong query, payload debug hoặc một trường phụ do gateway chuyển tiếp.
+- Alternative header names: `Authorization`, `X-Hmac-V2-Signature`, or partner-defined schemes.
+- Multiple values under the same header name, differing casing, comma-joined values, or nested maps.
+- Signatures copied into `exception.message`, MDC, OpenTelemetry attributes, JSON fields, or `request.toString()` invisible to header rules.
+- Signature values placed inside query strings, debug payloads, or auxiliary headers forwarded by a gateway.
 
-Vì vậy **tạo event từ những field được phép**, không serialize toàn request rồi cố che phần cấm. Redaction ở log collector chỉ là **lớp phòng vệ bổ sung**, không thay thế kỷ luật logging tại nguồn. Không nên dựa vào regex để bắt mọi base64/hex vì vừa nhiều false positive vừa dễ bỏ sót cách encoding lạ.
+Therefore, **construct events from explicitly allowed fields** rather than serializing entire requests and trying to scrub forbidden parts. Log-collector redaction is a **secondary defense layer**, not a substitute for logging discipline at the source. Avoid relying on regexes to catch all base64/hex strings, which causes high false positives while missing unusual encodings.
 
-## 6. Ví dụ Java/Spring: audit theo kiểu dữ liệu
+## 6. Java/Spring Example: Type-Safe Auditing
 
-Đoạn code dưới đây là ví dụ **Java 17 + SLF4J** tập trung vào logging; nó không phải toàn bộ filter hoặc HMAC verifier. Logic tính canonical request, tra secret, xác minh MAC bằng `MessageDigest.isEqual`, timestamp/nonce và xây principal phải nằm ở thành phần xác thực riêng.
+The code below is a **Java 17 + SLF4J** example focused on logging; it is not a full filter or HMAC verifier. Canonical computation, secret lookup, `MessageDigest.isEqual` MAC verification, timestamp/nonce checks, and principal construction belong in a separate authentication component.
 
-### 6.1. Event chỉ gồm thông tin được phép
+### 6.1. Event Containing Only Allowed Information
 
 ```java
 import org.slf4j.Logger;
@@ -195,7 +195,7 @@ enum HmacOutcome {
     MAC_MISMATCH, STALE_TIMESTAMP, REPLAY, INTERNAL_ERROR
 }
 
-// Không có field signature, secret, canonicalRequest, body hoặc raw headers.
+// No fields for signature, secret, canonicalRequest, body, or raw headers.
 record HmacAuditEvent(
     String requestId,
     String routeTemplate,
@@ -214,7 +214,7 @@ final class HmacAuditLogger {
         Set.of("v1", "v2", "dual-v1-v2", "unknown");
 
     void record(HmacAuditEvent e) {
-        // Mã enum, route template và ID phải đến từ nguồn đáng tin.
+        // Enum codes, route templates, and IDs must come from trusted sources.
         String method = METHODS.contains(e.method()) ? e.method() : "OTHER";
         String version = CONTRACTS.contains(e.contractVersion())
             ? e.contractVersion() : "unknown";
@@ -230,7 +230,7 @@ final class HmacAuditLogger {
         );
     }
 
-    // Ví dụ: route lấy từ mapping đã đăng ký, không phải raw path client.
+    // Example: route from registered mapping, not raw client path.
     private static String safeRouteTemplate(String route) {
         if (route == null || !route.matches("/[a-zA-Z0-9_{}./-]{1,128}")) {
             return "unmapped";
@@ -238,7 +238,7 @@ final class HmacAuditLogger {
         return route;
     }
 
-    // Request ID có thể đến từ header attacker kiểm soát; chặn log injection.
+    // Request ID may come from attacker-controlled headers; prevent log injection.
     private static String safeRequestId(String id) {
         if (id == null || !id.matches("[A-Za-z0-9_-]{1,64}")) {
             return "invalid";
@@ -248,104 +248,104 @@ final class HmacAuditLogger {
 }
 ```
 
-Đây là **output log có trường cố định**; không có đường nào trực tiếp nhận `signatureHeader`. Nếu muốn thêm metadata, phải review riêng xem dữ liệu có thể chứa signature, PII hoặc dữ liệu attacker kiểm soát không. Không dùng `record.toString()` cho object đang giữ secret; record minh họa này đã được giới hạn rõ chỉ chứa audit fields.
+This is a **fixed-field log output**; there is no path that directly accepts `signatureHeader`. Adding new metadata requires checking whether it could carry signatures, PII, or attacker-controlled text. Never use `record.toString()` on objects holding secrets; this illustrative record is explicitly restricted to audit fields only.
 
-### 6.2. Kết nối với pipeline Servlet và WebFlux
+### 6.2. Integrating with Servlet and WebFlux Pipelines
 
-Một luồng Servlet có thể dùng `OncePerRequestFilter` để lấy timestamp bắt đầu và `requestId`; thành phần HMAC verifier phát sinh **kết quả đã phân loại** (ví dụ enum `MAC_MISMATCH`, `REPLAY`). Bộ phận audit chỉ nhận kết quả enum, route template và elapsed time. Không truyền cả request, header map hoặc exception với nội dung tự do vào logger.
+A Servlet flow can use `OncePerRequestFilter` to capture the start timestamp and `requestId`; the HMAC verifier produces a **classified outcome** (e.g., enum `MAC_MISMATCH`, `REPLAY`). The audit component receives only the outcome enum, route template, and elapsed time. Never pass the entire request, header map, or free-form exception message to the logger.
 
 ```java
-// Pseudocode trong authentication component; không phải filter hoàn chỉnh.
+// Pseudocode inside authentication component; not a complete filter.
 HmacAuditEvent event = new HmacAuditEvent(
     safeInfrastructureRequestId,
     matchedRouteTemplate,
     request.getMethod(),
     selectedContractVersion,
     HmacOutcome.MAC_MISMATCH,
-    request.getHeader("X-Signature") != null, // chỉ boolean
+    request.getHeader("X-Signature") != null, // boolean only
     elapsedMillis
 );
 auditLogger.record(event);
 
-// Không dùng:
+// Never do:
 // log.debug("request={} headers={}", request, request.getHeaderNames());
 // log.debug("authException={}", rawException.getMessage());
 ```
 
-Ở đây, ví dụ chỉ dùng `getHeader(...) != null` để minh họa boolean, **không log** nội dung. Trong triển khai thực, parser phải xử lý nhiều header trùng tên, độ dài và cấu trúc giá trị; không dựa vào một lần `getHeader` làm toàn bộ kiểm soát an ninh. Dữ liệu `safeInfrastructureRequestId` và `matchedRouteTemplate` phải được chuẩn hóa trước khi tạo audit event.
+Here, `getHeader(...) != null` only demonstrates a boolean check, **never logging** its contents. In production, the parser must enforce duplicate-header rules, length bounds, and syntax; never rely on a single `getHeader` call as the entire security check. `safeInfrastructureRequestId` and `matchedRouteTemplate` must be normalized before constructing the audit event.
 
-Với **WebFlux**, có thể ghi sự kiện tại `WebFilter`/`ReactiveAuthenticationManager` sau khi nhận outcome; không chặn event loop để serialize/log body, không subscribe body lần hai chỉ để debug, và không đưa `ServerWebExchange.toString()`/headers nguyên vẹn vào MDC hoặc Reactor Context. Nếu cần capture raw bytes để tính HMAC, phải thiết kế cache/buffering giới hạn kích thước và quản lý vòng đời buffer; **không để raw bytes trôi vào observability pipeline**.
+In **WebFlux**, log events inside the `WebFilter`/`ReactiveAuthenticationManager` after obtaining the outcome; never block the event loop to serialize/log bodies, never subscribe to the body a second time just for debugging, and never push `ServerWebExchange.toString()` or raw headers into MDC or Reactor Context. If capturing raw bytes for HMAC, use bounded caching/buffering with proper buffer lifecycle management; **never let raw bytes leak into observability pipelines**.
 
-Trong cả hai stack, khi `INVALID_SIGNATURE` xảy ra:
+In both stacks, when `INVALID_SIGNATURE` occurs:
 
-1. Hệ thống **từ chối authentication**, không tiếp tục đến controller có bảo vệ.
-2. Audit ghi **outcome/class**, không ghi raw MAC hoặc canonical text.
-3. Request trả mã lỗi xác thực theo hợp đồng, tránh phản hồi `expectedSignature` hoặc tiết lộ key tồn tại.
-4. Key rotation/revocation và authorization vẫn được áp dụng theo chính sách riêng.
+1. The system **rejects authentication** and never proceeds to protected controllers.
+2. Auditing records **outcome/class**, never raw MAC or canonical text.
+3. The request returns an auth error per contract, avoiding returning `expectedSignature` or revealing key existence.
+4. Key rotation/revocation and authorization continue to apply per separate policy.
 
-## 7. Gateway, access log, OpenTelemetry, APM và test pipeline
+## 7. Gateways, Access Logs, OpenTelemetry, APM, and Test Pipelines
 
-Chỉ sửa logger trong ứng dụng **chưa đủ**. Dữ liệu HMAC có thể bị ghi trước khi Spring nhận request hoặc sau khi response trả về.
+Fixing the application logger alone **is not enough**. HMAC data can be logged before Spring receives the request or after the response leaves.
 
-| Điểm thu thập | Dấu hiệu dễ gặp | Hành động phòng ngừa |
+| Collection point | Common symptom | Preventive action |
 |---|---|---|
-| API gateway / ingress | Access log dump `$http_authorization`, `X-Signature`, entire headers. | Dùng template log **allowlist**; vô hiệu header dump; kiểm tra nhiều gateway/region. |
-| CDN / WAF / service mesh | Debug trace lưu header đã qua proxy, kể cả authorization. | Mask hoặc không capture credential headers ở cấu hình nguồn và downstream. |
-| Spring Servlet filters | `CommonsRequestLoggingFilter` / custom interceptor được cấu hình log headers/payload. | Review cấu hình và wrapper; tắt header/body logging cho route HMAC hoặc whitelist trường. |
-| Spring WebFlux | Trace `ServerWebExchange`/headers hoặc body bằng filter reactive. | Không stringify exchange; không subscribe body vì mục tiêu logging. |
-| HTTP client / SDK | Wire log ở client/partner chứa chữ ký outbound. | Cấu hình sanitizer và logging policy trong SDK, tài liệu integration. |
-| OpenTelemetry | `http.request.header.authorization`, custom `hmac.signature`, baggage/MDC. | Không thu header nhạy cảm; chỉ allowlist attributes và span events. |
-| APM/crash reporting | Exception, request snapshot, local variable, stack context chứa MAC. | Tắt request dump/sensitive locals; kiểm tra field scrubbing và quyền truy cập. |
-| CI/test reports | Test thất bại in expected/actual HMAC, full signed request. | Dùng **chỉ test keys** và fixture giả; không đưa production secrets/traffic vào test. |
-| Dashboard/ticket/export | Người vận hành copy toàn bộ log để nhờ phân tích. | Quy trình chia sẻ log đã làm sạch, kiểm soát retention và access. |
+| API gateway / ingress | Access logs dump `$http_authorization`, `X-Signature`, entire headers. | Use an **allowlist** log template; disable header dumps; audit across all gateways/regions. |
+| CDN / WAF / service mesh | Debug traces retain proxied headers including authorization. | Mask or avoid capturing credential headers at source and downstream. |
+| Spring Servlet filters | `CommonsRequestLoggingFilter` / custom interceptors configured to log headers/payloads. | Review configs and wrappers; disable header/body logging on HMAC routes or allowlist fields. |
+| Spring WebFlux | Tracing `ServerWebExchange`/headers or body via reactive filters. | Never stringify exchange; never subscribe to bodies for logging. |
+| HTTP client / SDK | Client/partner wire logs contain outbound signatures. | Configure sanitizers and logging policies in SDKs and integration docs. |
+| OpenTelemetry | `http.request.header.authorization`, custom `hmac.signature`, baggage/MDC. | Never collect sensitive headers; allowlist attributes and span events only. |
+| APM / crash reporting | Exceptions, request snapshots, local variables, stack contexts contain MACs. | Disable request dumps/sensitive locals; audit scrubbing and access controls. |
+| CI / test reports | Failed tests print expected/actual HMACs or full signed requests. | Use **test keys only** and dummy fixtures; keep production secrets/traffic out of tests. |
+| Dashboards / tickets / exports | Operators copy full logs for troubleshooting. | Follow sanitized log-sharing processes, retention, and access controls. |
 
-**Kiểm tra cả request vào lẫn request ra.** Một client HMAC có thể log outgoing signed headers trong `WebClient`, `RestClient`, Feign hoặc SDK; gateway có thể log header `Authorization` bằng config khác với application. Một dashboard trả về signature như “search field” cũng tạo cơ chế lan truyền thông tin giữa hệ thống.
+**Inspect both inbound and outbound requests.** An HMAC client can log outgoing signed headers in `WebClient`, `RestClient`, Feign, or SDKs; gateways can log `Authorization` under configs separate from the application. A dashboard exposing signatures as a "search field" also spreads artifacts across systems.
 
-Với tracing, nên đưa `traceId`/`spanId` vào log để nối các điểm xác minh. Dù cần debug canonicalization khác nhau giữa proxy/client, không nhất thiết phải ghi raw canonical request; dùng test vectors, kiểm thử bằng synthetic traffic và các **thông số đã cho phép** như version, body length bucket, normalized signed-header set ID hoặc đường lỗi chi tiết.
+For tracing, log `traceId`/`spanId` to link verification points. Even when debugging canonicalization mismatches between proxy and client, logging raw canonical requests is unnecessary; use test vectors, synthetic traffic, and **permitted parameters** such as version, body length bucket, normalized signed-header set ID, or detailed failure path.
 
-## 8. Có nên log hash/fingerprint của signature?
+## 8. Should You Log Hashes or Fingerprints of Signatures?
 
-Trường hợp khó là điều tra xem hai hệ thống có thấy **cùng một chữ ký** hay không. Một lựa chọn tưởng như vô hại:
+A difficult case is investigating whether two systems observed **the exact same signature**. A seemingly harmless option:
 
 ```java
-// KHÔNG KHUYẾN KHÍCH dùng mặc định:
+// DISCOURAGED by default:
 log.info("signatureHash={}", sha256Hex(receivedMacBytes));
 ```
 
-SHA-256 của MAC **không trực tiếp tiết lộ MAC ban đầu**, nhưng vẫn tạo định danh xác định của một authentication artifact, có thể hỗ trợ **linkability** giữa logs và hệ thống; người có bản sao MAC từ nguồn khác có thể tự tính hash để đối chiếu. Với chữ ký ngắn, yếu, legacy hoặc miền giá trị có cấu trúc, giả định an toàn cần được đánh giá cẩn thận. Không nên coi `sha256(signature)` là cách tự động “ẩn danh” mọi dữ liệu xác thực.
+SHA-256 of a MAC **does not directly reveal the original MAC**, yet it creates a deterministic identifier of an authentication artifact, enabling **linkability** across logs and systems; someone holding a copy of the MAC from another source can compute the hash to match it. For short, weak, legacy, or structured values, safety assumptions require careful scrutiny. Never treat `sha256(signature)` as automatically "anonymizing" all authentication data.
 
-**Ưu tiên:** dùng request ID do hạ tầng phát hành và trace context được quản trị. Nếu một sự cố đặc biệt cần correlation theo signature, có thể xem xét **fingerprint có khóa riêng cho telemetry** do security phê duyệt, tách khỏi HMAC authentication key, giới hạn scope/thời gian lưu và quyền truy cập. Dữ liệu đầu vào và output đều cần được phân loại nhạy cảm; không tạo một nguồn secret thứ hai mà không có quy trình quản lý. Nhu cầu này không phải điều kiện để vận hành xác thực HMAC bình thường.
+**Preferred approach:** rely on infrastructure-issued request IDs and managed trace contexts. If a specific incident truly demands signature correlation, consider a **security-approved keyed telemetry fingerprint** separate from the HMAC authentication key, with strict scope, retention, and access limits. Both inputs and outputs remain sensitive; do not create a second unmanaged secret source. Normal HMAC authentication operations do not require this.
 
-Tương tự, **truncated MAC** (ví dụ 8 hoặc 16 ký tự đầu) không phải biện pháp bảo vệ mặc định. Truncated text vẫn là một phần authentication artifact và có thể tạo correlation không mong muốn; cũng không giúp chẩn đoán sai canonicalization tốt bằng test vector và structured outcome.
+Similarly, **truncated MACs** (e.g., first 8 or 16 chars) are not a safe default. Truncated text remains part of the authentication artifact, creates unwanted correlation, and diagnoses canonicalization bugs far worse than test vectors and structured outcomes.
 
-## 9. Kiểm thử anti-pattern: chứng minh không có chữ ký trong log
+## 9. Testing the Anti-Pattern: Proving No Signatures Appear in Logs
 
-Không chỉ nhìn source code của một class. Cần test **đường thực tế xuất log**, các lớp logging/tracing và sự kiện lỗi, bằng signature test có hình dạng dễ tìm. Trong môi trường test, có thể dùng MAC giả hoặc test key; tuyệt đối không lấy secret/token production để “xem log có leak không”.
+Do not merely read one class's source code. Test **the actual log emission paths**, logging/tracing layers, and error paths using a test signature with an easily searchable pattern. In tests, use a dummy MAC or test key; never use production secrets/tokens to "check if logs leak."
 
-### 9.1. Checklist negative tests
+### 9.1. Negative Test Checklist
 
-| Test | Kích hoạt | Điều cần chứng minh |
+| Test | Trigger | What to prove |
 |---|---|---|
-| HMAC hợp lệ | Request có signature test đúng, timestamp/nonce mới. | Log có outcome `ACCEPTED` nhưng không có raw signature. |
-| Signature sai | Thay 1 byte MAC. | Không log `received` **hoặc** `expected`; response không chứa chúng. |
-| Header thiếu/trùng | Không gửi `X-Signature` hoặc gửi 2 header với casing khác. | Parser từ chối nhập nhằng; audit chỉ ghi `MALFORMED`/boolean. |
-| Wrong key ID | Client gửi key ID không tồn tại/sai tenant. | Không ghi secret, full headers hay canonical request. |
-| Key revoked | HMAC đúng bằng secret test đã thu hồi. | Từ chối; audit `KEY_REVOKED` nếu chính sách cho phép, không log MAC. |
-| Timestamp cũ | Signature toán học đúng nhưng timestamp ngoài window. | Báo lỗi freshness không kèm signature. |
-| Replay nonce | Phát lại request test đã được chấp nhận. | Nonce store chặn; log chỉ outcome `REPLAY`, không dump request. |
-| Body mismatch | Body đổi sau khi ký. | Log `MAC_MISMATCH`, không log body/canonical. |
-| Gateway forwarding | Bật access log thật, gửi signature test qua ingress. | Không có signature ở gateway, sidecar, app, tracer và collector. |
-| Error/exception | Resolver/KMS timeout, parser ném exception, HMAC error. | Error handler và APM không dump headers/local secret. |
-| DEBUG/TRACE | Bật mức debug trong test môi trường cô lập. | Cấu hình vẫn không xuất chữ ký vì logger theo allowlist. |
-| Multi-version | V1, V2, `Authorization` và custom signature header. | Mọi header chữ ký đều bị loại bỏ đúng, kể cả nested maps. |
-| Log injection | Header do client kiểm soát chứa newline/tab và văn bản đánh lừa. | Output chỉ có trường enum/ID đã kiểm tra, không bị chèn dòng log. |
-| Metrics labels | Tấn công gửi nhiều chữ ký khác nhau. | Không tạo series metrics theo signature/key bytes/nonce. |
+| Valid HMAC | Request with valid test signature, fresh timestamp/nonce. | Log shows outcome `ACCEPTED` with no raw signature. |
+| Wrong signature | Flip 1 MAC byte. | Neither `received` **nor** `expected` is logged; response omits them. |
+| Missing/duplicate header | Omit `X-Signature` or send 2 headers with differing case. | Parser rejects ambiguity; audit records only `MALFORMED`/boolean. |
+| Wrong key ID | Client sends nonexistent/wrong-tenant key ID. | No secrets, full headers, or canonical request logged. |
+| Revoked key | Valid HMAC using revoked test secret. | Rejected; audit `KEY_REVOKED` if policy allows, no MAC logged. |
+| Stale timestamp | Mathematically valid signature outside time window. | Reports freshness failure without signature. |
+| Nonce replay | Replay previously accepted test request. | Nonce store blocks; log records only `REPLAY`, no request dump. |
+| Body mismatch | Body altered after signing. | Logs `MAC_MISMATCH`, no body/canonical logged. |
+| Gateway forwarding | Enable real access logs, send test signature through ingress. | Signature absent from gateway, sidecar, app, tracer, and collector. |
+| Errors/exceptions | Resolver/KMS timeout, parser exception, HMAC error. | Error handlers and APM do not dump headers/local secrets. |
+| DEBUG/TRACE | Enable debug level in isolated test environment. | Config still emits no signature because logger uses allowlists. |
+| Multi-version | V1, V2, `Authorization`, and custom signature headers. | All signature headers excluded properly, including nested maps. |
+| Log injection | Client-controlled header contains newlines/tabs and spoofed text. | Output holds only validated enum/ID fields, no injected log lines. |
+| Metric labels | Flood of requests with varying signatures. | No metric series created per signature/key bytes/nonce. |
 
-Với expected MAC (server tự tính), test nên mock/kiểm soát được giá trị sinh ra để assert **không nằm trong log**, thay vì chỉ tìm chữ ký do client gửi. Cũng cần tìm trong exception capture, span exporter, gateway log, không chỉ test appender của một logger.
+For server-computed expected MACs, tests should control/mock the generated value to assert **it does not appear in logs**, rather than searching only for the client-sent signature. Also check exception captures, span exporters, and gateway logs—not just a single logger's appender.
 
-### 9.2. Ví dụ test đơn vị cho audit logger
+### 9.2. Unit Test Example for Audit Logger
 
-Ví dụ dưới đây dùng JUnit 5, không cần gắn vào hệ thống logging thật: nó kiểm tra một **formatter allowlist thuần** rồi yêu cầu integration test xác nhận cấu hình logger/exporter. Ưu tiên test output có cấu trúc thay vì dựa vào regex che toàn chuỗi.
+The JUnit 5 example below does not attach to a real logging backend: it tests a **pure allowlist formatter**, leaving real logger/exporter configs to integration tests. Prefer structured-output assertions over regex masking across raw strings.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -354,8 +354,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 class HmacAuditProjectionTest {
-    // Production nên có API nhận đúng field cho phép,
-    // không nhận cả request hoặc signature ở đây.
+    // Production should accept only permitted fields,
+    // never taking the whole request or signature here.
     static Map<String, Object> toAuditFields(
             String requestId, String routeTemplate, String outcome) {
         Map<String, Object> event = new LinkedHashMap<>();
@@ -373,7 +373,7 @@ class HmacAuditProjectionTest {
         String expectedSignature =
             "hmac-sha256=TEST_EXPECTED_MAC_MARKER_XYZ789";
 
-        // Đường build audit chỉ nhận metadata đã chuẩn hóa.
+        // Audit builder path only receives normalized metadata.
         Map<String, Object> audit = toAuditFields(
             "req-test-42", "/v1/payments/{id}", "MAC_MISMATCH");
         String serializedForTest = audit.toString();
@@ -387,62 +387,62 @@ class HmacAuditProjectionTest {
 }
 ```
 
-Đây chỉ là **unit test minh họa**, vì hai chuỗi marker không thực sự đi qua HTTP request hay logger. Một integration test mạnh hơn phải thực sự inject test signature vào HTTP request, chạy qua Spring Security, proxy và log exporter, sau đó assert không có marker **ở mọi sink**. Với HMAC đúng, cần fixture test secret và fake clock/nonce store; không dùng public production traffic.
+This is only an **illustrative unit test**, since the two marker strings never actually pass through an HTTP request or logger. A stronger integration test must inject a test signature into a real HTTP request, run it through Spring Security, proxies, and log exporters, and assert the markers are absent **across all sinks**. For valid HMACs, use a test secret fixture and fake clock/nonce store; never use public production traffic.
 
-### 9.3. Tiêu chí chấp nhận
+### 9.3. Acceptance Criteria
 
-Một triển khai đạt khi:
+An implementation passes when:
 
-1. **Không** sinh log chứa raw/expected signature hoặc secret trên các nhánh success, failure, exception, DEBUG và TRACE.
-2. Request và gateway telemetry chỉ chứa **field allowlist**; không vô tình ghi raw canonical request, body, signed headers hay nonce.
-3. Dashboard đủ thông tin để phân biệt `KEY_LOOKUP_FAILED`, `MAC_MISMATCH`, `STALE_TIMESTAMP`, `REPLAY` và `AUTHORIZATION_DENIED`, mà không cần MAC.
-4. Lỗi `401` xác thực không biến thành bypass; HMAC hợp lệ vẫn phải qua kiểm tra nonce, key state/revocation và **authorization**.
-5. Các kiểm tra được chạy ở **cả Spring Servlet và WebFlux nếu cùng hỗ trợ**, thêm ingress/gateway và collector theo đường lưu lượng thực.
+1. **Zero** logs contain raw/expected signatures or secrets across success, failure, exception, `DEBUG`, and `TRACE` paths.
+2. Request and gateway telemetry contain only **allowlisted fields**; no accidental dumps of raw canonical requests, bodies, signed headers, or nonces.
+3. Dashboards provide enough detail to distinguish `KEY_LOOKUP_FAILED`, `MAC_MISMATCH`, `STALE_TIMESTAMP`, `REPLAY`, and `AUTHORIZATION_DENIED` without MACs.
+4. `401` authentication failures never turn into bypasses; valid HMACs still undergo nonce, key state/revocation, and **authorization** checks.
+5. Checks run across **both Spring Servlet and WebFlux if both are supported**, plus ingress/gateway and collectors along the real traffic path.
 
-## 10. Runbook khi phát hiện signature trong log
+## 10. Runbook When Signatures Are Discovered in Logs
 
-### Bước 1 — Xác nhận phạm vi
+### Step 1 — Confirm Scope
 
-Tạo incident record, ghi nhận nơi chứa log (application, gateway, APM, support, SIEM), phạm vi thời gian, tenant/client/key versions liên quan nếu có thể xác định từ metadata. **Không copy thêm nguyên signature hoặc secret** vào ticket/chat để báo sự cố. Hạn chế lan truyền: vô hiệu/thu hẹp tính năng ghi raw headers, bật allowlist tại nguồn và kiểm tra nơi log đã được replicate.
+Open an incident record and identify all log destinations (application, gateway, APM, support, SIEM), time range, and affected tenants/clients/key versions if determinable from metadata. **Do not paste verbatim signatures or secrets** into incident tickets/chats. Stop further spread: disable/narrow raw header logging, enforce allowlists at the source, and check where logs were replicated.
 
-### Bước 2 — Đánh giá khả năng lạm dụng
+### Step 2 — Assess Abuse Potential
 
-Đặt câu hỏi: log chứa **chỉ signature**, hay cả method/raw URI/body/timestamp/nonce? Timestamp đã quá hạn chưa? Nonce store có nguyên tử và dùng chung mọi region không? Endpoint đã chạy side effect chưa? Có người ngoài phạm vi cần thiết truy cập log không? Key còn `ACTIVE` hay đã `REVOKED`? Quyết định mức nghiêm trọng phải theo bằng chứng, tránh tự động khẳng định “MAC lộ nghĩa là secret lộ”.
+Ask: do logs contain **only the signature**, or also method/raw URI/body/timestamp/nonce? Has the timestamp expired? Is the nonce store atomic and shared across all regions? Did the endpoint execute side effects? Did unauthorized parties access the logs? Is the key `ACTIVE` or `REVOKED`? Severity decisions must follow evidence—avoid automatically declaring "exposed MAC means exposed secret."
 
-Nếu **shared secret** cũng có trong log, đây là tình huống nghiêm trọng hơn: cần xử lý như **nghi compromise credential**, thu hồi key theo runbook khẩn cấp và cấp key mới an toàn. Nếu chỉ MAC và một request lịch sử có nonce đã dùng, vẫn cần khắc phục rò rỉ và rà soát dữ liệu/log access, nhưng không mặc định mọi key đã mất tính bí mật.
+If a **shared secret** also appeared in logs, treat it far more severely: handle as a **suspected credential compromise**, revoke the key per emergency runbook, and issue a new key securely. If only a MAC and a historical request with a spent nonce leaked, fix the leak and audit data/log access, without assuming all keys lost confidentiality.
 
-### Bước 3 — Cô lập và giữ bằng chứng
+### Step 3 — Isolate and Preserve Evidence
 
-Giới hạn quyền xem log, thu hồi link chia sẻ không cần thiết, chặn export tự do và rà soát retention. Đảm bảo bằng chứng phục vụ điều tra được bảo vệ theo chính sách; tránh xóa toàn bộ log ngay khiến mất dấu vết cần thiết. Nếu cần purge bản sao nhạy cảm, phối hợp cùng chủ sở hữu log store, an ninh và các nghĩa vụ lưu giữ liên quan.
+Restrict log read permissions, revoke unnecessary share links, block free-form exports, and review retention. Ensure investigative evidence is protected per policy; avoid wiping all logs immediately and destroying forensic trails. If sensitive copies must be purged, coordinate with log-store owners, security, and retention obligations.
 
-### Bước 4 — Xác minh mitigation và sửa tận gốc
+### Step 4 — Verify Mitigation and Root-Cause Fix
 
-Đổi logging sang event allowlist ở verifier, gateway và SDK; rà soát APM và exception. Kiểm thử lại bằng **test signatures** và tìm trên mọi sink. Xác nhận replay protection vẫn hoạt động ở tất cả region; nếu phát hiện replay thực tế, điều tra các business actions và áp dụng kiểm soát tương ứng.
+Switch logging to allowlisted events in verifiers, gateways, and SDKs; audit APMs and exceptions. Re-test with **test signatures** and search every sink. Confirm replay protection remains active across all regions; if actual replay occurred, investigate business actions and apply appropriate controls.
 
-### Bước 5 — Postmortem
+### Step 5 — Postmortem
 
-Ghi nhận **nguồn phát sinh**, thời gian có hiệu lực của cấu hình, phạm vi hệ thống nhận bản sao, người/quyền truy cập, bằng chứng đã kiểm tra, quyết định có/không thu hồi key và hành động phòng ngừa. Nên có static analysis/code review checklist cho các biểu thức `log.*(signature)`, request dump và logging interceptor. Không giữ một bản ví dụ chứa secret thật trong tài liệu đào tạo.
+Document the **origin**, duration of the misconfiguration, systems receiving copies, who/what had access, verified evidence, key revocation decision, and preventive actions. Establish static analysis/code review checklists for `log.*(signature)`, request dumps, and logging interceptors. Never leave real secrets inside training documentation examples.
 
-## 11. Phân biệt logging bảo mật, authentication và authorization
+## 11. Distinguishing Security Logging, Authentication, and Authorization
 
-Logging là **công cụ quan sát**; không phải thành phần quyết định signature đúng hay sai. Một hệ thống bảo mật tốt có thể hoạt động mà không bao giờ ghi MAC đầy đủ, miễn là đủ dữ liệu audit để giải thích **loại kết quả** và **đường đi** của quyết định.
+Logging is an **observability tool**; it does not decide whether a signature is valid. A secure system operates smoothly without ever logging full MACs, provided audit data adequately explains the **outcome category** and **decision path**.
 
-Ví dụ với request `POST /v1/payments/{id}`:
+Example for `POST /v1/payments/{id}`:
 
-- Key lookup thành công, HMAC match, timestamp/nonce mới, nhưng principal thiếu quyền `payments:write` → **authentication thành công, authorization từ chối**. Ghi outcome phân quyền ở lớp authorization; không ghi signature.
-- HMAC mismatch vì client ký raw URI khác gateway → **authentication thất bại**. Dùng test vector, route template, version hợp đồng và trace ID để khoanh vùng; không gửi `expected MAC` về client.
-- HMAC match nhưng nonce đã sử dụng → **replay bị từ chối**. Ghi reason code `REPLAY` và thông tin thời điểm dạng bucket; không log lại raw signed request.
-- Key version đã bị thu hồi → **không xác thực** dù MAC tính toán khớp. Không dùng log có chữ ký cũ để “thử lại” hoặc bật lại revoked key.
+- Key lookup succeeds, HMAC matches, timestamp/nonce are fresh, yet principal lacks `payments:write` → **authentication succeeds, authorization denies**. Log the authorization outcome at the authorization layer; do not log the signature.
+- HMAC mismatch because client signed a different raw URI than the gateway → **authentication fails**. Use test vectors, route template, contract version, and trace ID to localize; never return `expected MAC` to the client.
+- HMAC matches yet nonce is already used → **replay rejected**. Log reason code `REPLAY` and bucketed timing info; do not re-log the raw signed request.
+- Key version is revoked → **unauthenticated** even when computed MAC matches. Never use logged old signatures to "retry" or re-enable revoked keys.
 
-### Bài tập thực hành
+### Hands-on Exercise
 
-Một nhóm tích hợp HMAC thấy nhiều response `401`, bèn bật log tất cả request headers ở NGINX và thêm:
+An HMAC integration team sees high `401` rates, enables full request header logging in NGINX, and adds:
 
 ```java
 log.error("HMAC invalid client={} received={} expected={} canonical={}",
           clientId, receivedSignature, expectedSignature, canonicalRequest);
 ```
 
-Hãy thực hiện bốn việc: **(a)** chỉ ra từng artifact có thể bị rò rỉ và những hệ thống lưu bản sao; **(b)** viết lại audit event bằng allowlist gồm `requestId`, route template, contract version, reason enum, elapsed time và key state class; **(c)** thiết kế test gửi một signature test qua gateway, Servlet/WebFlux và exporter để tìm sự xuất hiện của nó cùng expected MAC; **(d)** mô tả khi nào cần incident review/thu hồi credential và khi nào một MAC đơn lẻ không chứng minh shared secret đã lộ.
+Perform four tasks: **(a)** list every artifact that can leak and which systems retain copies; **(b)** rewrite the audit event using an allowlist containing `requestId`, route template, contract version, reason enum, elapsed time, and key state class; **(c)** design a test sending a test signature through gateway, Servlet/WebFlux, and exporter to verify neither it nor expected MAC appears; **(d)** explain when an incident review/credential revocation is needed versus when a single logged MAC does not prove the shared secret leaked.
 
-**Kết luận:** nguyên tắc đúng không phải “cứ redact vài ký tự signature là ổn”, mà là **không đưa authentication artifacts vào log ngay từ thiết kế**, dùng định danh/metric đã giới hạn để debug, và bảo đảm HMAC verification, anti-replay, revocation và authorization tiếp tục thực thi độc lập với logging.
+**Conclusion:** the right rule is not "redact a few signature characters and call it done," but rather **keep authentication artifacts out of logs by design**, use bounded identifiers/metrics for debugging, and ensure HMAC verification, anti-replay, revocation, and authorization execute independently of logging.

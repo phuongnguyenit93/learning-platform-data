@@ -1,68 +1,68 @@
-# OAuth 2.0 là gì
+# What Is OAuth 2.0
 
-## 1. Bài toán: cho ứng dụng truy cập mà không giao mật khẩu
+## 1. The Problem: Granting an Application Access Without Sharing a Password
 
-Giả sử Lan dùng một hệ thống quản lý lịch làm việc. Lan muốn ứng dụng **Meeting Planner** đọc các khoảng thời gian đang bận để đề xuất lịch họp. Ứng dụng không cần sửa lịch, xóa sự kiện hay đọc hộp thư của Lan.
+Suppose Lan uses a work calendar management system. Lan wants the **Meeting Planner** application to read her busy time slots to suggest meeting times. The application does not need to modify her calendar, delete events, or read Lan's mailbox.
 
-Nếu Meeting Planner yêu cầu mật khẩu tài khoản của Lan, ứng dụng có thể nhận nhiều quyền hơn nhu cầu thực tế. Lan cũng khó thu hồi riêng quyền của ứng dụng mà không ảnh hưởng những nơi đang sử dụng cùng mật khẩu.
+If Meeting Planner asks for Lan's account password, the application may receive far more permissions than it actually needs. It is also difficult for Lan to revoke the application's access individually without affecting other places using the same password.
 
-Một thiết kế phù hợp hơn là:
+A more suitable design is:
 
-1. Lan thực hiện việc xác thực tại hệ thống đang quản lý tài khoản của mình.
-2. Hệ thống xác định Meeting Planner được phép đọc những dữ liệu nào.
-3. Meeting Planner nhận một **access token** đại diện cho quyền truy cập đã được cấp.
-4. API lịch kiểm tra token và chính sách trước khi trả dữ liệu.
+1. Lan performs authentication at the system that manages her account.
+2. The system determines which data Meeting Planner is allowed to read.
+3. Meeting Planner receives an **access token** representing the granted access permissions.
+4. The calendar API checks the token and policy before returning data.
 
-Trong thiết kế này, Meeting Planner cần khả năng đọc lịch, không cần biết mật khẩu của Lan.
+In this design, Meeting Planner needs the ability to read the calendar, without needing to know Lan's password.
 
-**OAuth 2.0 là một framework cấp quyền truy cập có giới hạn cho ứng dụng vào tài nguyên được bảo vệ.** Ứng dụng có thể truy cập thay mặt người dùng hoặc truy cập theo quyền của chính ứng dụng, tùy trường hợp. Đặc tả nền tảng là [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html).
+**OAuth 2.0 is a framework for granting an application limited access to protected resources.** The application can access resources on behalf of a user or using the application's own permissions, depending on the case. The foundational specification is [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html).
 
-Từ “framework” cho biết OAuth cung cấp các vai trò và cách trao đổi thông điệp để xây dựng giải pháp cấp quyền. OAuth không tự định nghĩa toàn bộ mô hình tài khoản, chính sách nghiệp vụ hay giao diện quản trị IAM của một tổ chức.
+The word "framework" indicates that OAuth provides roles and message exchanges to build an authorization solution. OAuth itself does not define an organization's entire account model, business policies, or IAM administration interface.
 
-## 2. Bốn vai trò cần phân biệt
+## 2. Four Roles to Distinguish
 
-Với ví dụ đọc lịch, có bốn vai trò:
+For the calendar-reading example, there are four roles:
 
-| Vai trò | Ý nghĩa | Trong ví dụ |
+| Role | Meaning | In the example |
 | --- | --- | --- |
-| Resource owner | Chủ thể có khả năng cấp quyền truy cập tài nguyên; thường là người dùng trong luồng ủy quyền | Lan |
-| Client | Ứng dụng yêu cầu quyền truy cập | Meeting Planner |
-| Authorization server | Hệ thống đánh giá yêu cầu cấp quyền và phát hành token | Máy chủ cấp quyền của hệ thống lịch |
-| Resource server | API lưu giữ hoặc cung cấp tài nguyên được bảo vệ | Calendar API |
+| Resource owner | Entity capable of granting access to a resource; usually the user in a delegated authorization flow | Lan |
+| Client | Application requesting access | Meeting Planner |
+| Authorization server | System that evaluates authorization requests and issues tokens | The calendar system's authorization server |
+| Resource server | API that stores or serves protected resources | Calendar API |
 
-Một hệ thống có thể triển khai authorization server và resource server cùng chỗ, nhưng hai trách nhiệm vẫn khác nhau: một bên cấp quyền qua token, một bên thực thi quyền khi nhận yêu cầu API.
+A system may deploy the authorization server and resource server in the same place, but the two responsibilities remain distinct: one grants authorization via tokens, and the other enforces authorization when receiving API requests.
 
-Trong tài liệu OAuth, **client là ứng dụng**, không phải tên gọi khác của người dùng hay trình duyệt. Một ứng dụng Spring chạy ở backend vẫn có thể là OAuth client. Một API Java nhận và kiểm tra access token thường đóng vai trò resource server.
+In OAuth documentation, **client is the application**, not another name for the user or browser. A Spring application running on a backend can still be an OAuth client. A Java API that receives and validates access tokens typically acts as a resource server.
 
-Từ cách chia vai trò này, nhóm triển khai có thể xác định rõ trách nhiệm:
+From this separation of roles, the implementation team can clearly define responsibilities:
 
-- Nhóm quản lý tài khoản quyết định cách Lan xác thực, chẳng hạn mật khẩu kết hợp MFA.
-- Nhóm quản lý ứng dụng xác định Meeting Planner được đăng ký với những khả năng nào.
-- Nhóm Calendar API quyết định request cụ thể có được đọc lịch của Lan hay không.
+- The account management team decides how Lan authenticates, such as password combined with MFA.
+- The application management team determines which capabilities Meeting Planner is registered with.
+- The Calendar API team decides whether a specific request is allowed to read Lan's calendar.
 
-Việc Lan vượt qua MFA không đồng nghĩa Meeting Planner được cấp mọi quyền. Đó là hai quyết định khác nhau trong hệ thống IAM.
+Lan passing MFA does not mean Meeting Planner is granted all permissions. Those are two separate decisions in an IAM system.
 
-## 3. Cấp quyền không đồng nghĩa xác thực danh tính
+## 3. Authorization Does Not Mean Identity Authentication
 
-Ba câu hỏi sau giúp đặt OAuth đúng vị trí:
+The following three questions help place OAuth in the right position:
 
-| Câu hỏi | Ví dụ | Cơ chế liên quan |
+| Question | Example | Related mechanism |
 | --- | --- | --- |
-| Ai đang tương tác với hệ thống? | Đây có phải tài khoản của Lan không? | Xác thực, MFA; OIDC khi cần kết quả đăng nhập liên kết |
-| Ứng dụng được cấp khả năng truy cập nào? | Meeting Planner có được gọi API đọc lịch không? | OAuth 2.0 |
-| Request cụ thể có được phép thực hiện không? | Token này có được đọc lịch thuộc tổ chức khác không? | Kiểm tra token kết hợp RBAC, ABAC và chính sách nghiệp vụ tại API |
+| Who is interacting with the system? | Is this Lan's account? | Authentication, MFA; OIDC when federated sign-in results are needed |
+| What access capabilities is the application granted? | Is Meeting Planner allowed to call the calendar read API? | OAuth 2.0 |
+| Is a specific request allowed to execute? | Is this token allowed to read a calendar belonging to another organization? | Token validation combined with RBAC, ABAC, and business policy at the API |
 
-Authorization server có thể xác thực người dùng trong quá trình cấp quyền. Tuy nhiên, **OAuth 2.0 tự nó không cung cấp một giao thức đăng nhập người dùng chuẩn cho client**.
+The authorization server may authenticate the user during the authorization process. However, **OAuth 2.0 itself does not provide a standard user sign-in protocol for the client**.
 
-Nếu yêu cầu là “Đăng nhập vào Meeting Planner bằng tài khoản của hệ thống danh tính”, OpenID Connect, viết tắt **OIDC**, bổ sung lớp danh tính trên OAuth 2.0. OIDC định nghĩa **ID token** để client kiểm tra kết quả xác thực người dùng. Access token và ID token có mục đích và bên nhận khác nhau; không hoán đổi chúng. Xem [OpenID Connect Core 1.0 — Introduction và ID Token](https://openid.net/specs/openid-connect-core-1_0.html#Introduction).
+If the requirement is "Sign in to Meeting Planner with an identity system account", OpenID Connect, abbreviated **OIDC**, adds an identity layer on top of OAuth 2.0. OIDC defines an **ID token** for the client to verify the user authentication result. Access tokens and ID tokens have different purposes and audiences; do not interchange them. See [OpenID Connect Core 1.0 — Introduction and ID Token](https://openid.net/specs/openid-connect-core-1_0.html#Introduction).
 
-Ví dụ, Meeting Planner có thể cần hai khả năng độc lập: biết người đang đăng nhập là ai và được đọc lịch của họ. Khi thiết kế, cần viết rõ cả hai yêu cầu thay vì gộp thành câu mơ hồ “tích hợp OAuth login”.
+For example, Meeting Planner may need two independent capabilities: knowing who is signing in and being able to read their calendar. During design, both requirements should be written explicitly instead of merging them into a vague phrase like "integrate OAuth login".
 
-## 4. Scope, access token và những giới hạn của quyền truy cập
+## 4. Scopes, Access Tokens, and Limits of Access
 
-### 4.1. Scope mô tả phạm vi được yêu cầu hoặc được cấp
+### 4.1. Scopes Describe the Requested or Granted Extent
 
-Giả sử hệ thống lịch định nghĩa:
+Suppose the calendar system defines:
 
 ```text
 calendar.freebusy.read
@@ -70,15 +70,15 @@ calendar.events.read
 calendar.events.write
 ```
 
-Đây là tên scope minh họa do hệ thống lịch thiết kế, không phải bộ tên chuẩn áp dụng cho mọi nhà cung cấp OAuth.
+These are illustrative scope names designed by the calendar system, not a standard naming set applicable to every OAuth provider.
 
-Meeting Planner chỉ cần đề xuất giờ họp, nên nhóm thiết kế chọn `calendar.freebusy.read`. Một ứng dụng lập báo cáo chi tiết sự kiện có thể cần phạm vi khác. Việc chọn scope phải xuất phát từ dữ liệu và thao tác cần thiết, theo nguyên tắc ít quyền nhất.
+Meeting Planner only needs to suggest meeting times, so the design team chooses `calendar.freebusy.read`. An application that builds detailed event reports may need a different scope. Scope selection must derive from the required data and operations, following the principle of least privilege.
 
-Đừng coi việc client gửi một scope trong request là bằng chứng client đã được cấp quyền đó. Authorization server còn phải đánh giá cấu hình client, quyền của chủ thể và chính sách cấp quyền.
+Do not treat the fact that a client sends a scope in a request as proof that the client has been granted that permission. The authorization server must still evaluate the client configuration, the subject's permissions, and the authorization policy.
 
-### 4.2. Access token dùng để truy cập API
+### 4.2. Access Tokens Are Used to Access APIs
 
-Access token là thông tin đại diện cho quyền truy cập mà client đã nhận. Khi dùng bearer token, client thường truyền token qua HTTP header:
+An access token is a credential representing the access permissions the client has received. When using a bearer token, the client typically passes the token via an HTTP header:
 
 ```http
 GET /v1/calendars/lan/freebusy HTTP/1.1
@@ -86,45 +86,45 @@ Host: calendar.example.com
 Authorization: Bearer ACCESS_TOKEN_PLACEHOLDER
 ```
 
-`ACCESS_TOKEN_PLACEHOLDER` chỉ là ký hiệu minh họa, không phải token thật.
+`ACCESS_TOKEN_PLACEHOLDER` is only an illustrative placeholder, not a real token.
 
-Với **bearer token**, bên có token có thể sử dụng nó mà không cần chứng minh sở hữu khóa mật mã gắn với token đó. Vì vậy, phải bảo vệ token trong lưu trữ và truyền tải; sử dụng HTTPS và tránh để token xuất hiện trong log, thông báo lỗi hoặc ảnh chụp màn hình. Cách dùng bearer token được quy định trong [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html).
+With a **bearer token**, any party in possession of the token can use it without needing to prove possession of a cryptographic key bound to that token. Therefore, the token must be protected in storage and in transit; use HTTPS and avoid letting tokens appear in logs, error messages, or screenshots. Bearer token usage is specified in [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html).
 
-Token là một bí mật truy cập. Việc nó không phải mật khẩu của Lan không làm cho việc tiết lộ token trở nên an toàn.
+A token is an access secret. The fact that it is not Lan's password does not make exposing the token safe.
 
-### 4.3. Access token không bắt buộc là JWT
+### 4.3. Access Tokens Are Not Required to Be JWTs
 
-OAuth 2.0 không bắt buộc access token phải có một định dạng duy nhất. Hệ thống có thể dùng token không tự mô tả, thường gọi là **opaque token**, hoặc sử dụng token có cấu trúc theo một profile phù hợp.
+OAuth 2.0 does not require access tokens to have a single format. A system can use a non-self-describing token, commonly called an **opaque token**, or use a structured token following an appropriate profile.
 
-Một cách triển khai với opaque token là resource server hỏi authorization server qua cơ chế **introspection** để nhận trạng thái và metadata liên quan. Cơ chế đó được định nghĩa trong [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html).
+One implementation pattern with opaque tokens is for the resource server to query the authorization server via the **introspection** mechanism to retrieve the token's status and associated metadata. That mechanism is defined in [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html).
 
-Việc lựa chọn token cần đi cùng cách API xác minh nó. Đừng xây dựng suy luận “token có dấu chấm nên hợp lệ”, hoặc “giải mã được nội dung token nên có thể tin nội dung đó”. Đọc được dữ liệu và xác thực được nguồn gốc là hai việc khác nhau.
+The choice of token must go hand in hand with how the API verifies it. Do not build reasoning like "the token has dots so it is valid", or "the token content can be decoded so its contents can be trusted". Reading data and verifying its origin are two different things.
 
-### 4.4. Scope chưa đủ để quyết định quyền trên từng bản ghi
+### 4.4. Scopes Alone Are Not Enough to Decide Permissions on Individual Records
 
-Giả sử token của Meeting Planner cho phép `calendar.freebusy.read`. API vẫn cần phân biệt:
+Suppose Meeting Planner's token allows `calendar.freebusy.read`. The API still needs to distinguish:
 
-- Lịch đang được yêu cầu có thuộc chủ thể hoặc phạm vi tổ chức được cho phép không?
-- Lan có chia sẻ lịch này với ứng dụng theo chính sách đang áp dụng không?
-- Lịch có đang bị khóa truy cập vì một quyết định quản trị không?
+- Does the requested calendar belong to an allowed subject or organizational scope?
+- Has Lan shared this calendar with the application under the currently applicable policy?
+- Is the calendar locked from access due to an administrative decision?
 
-Một quy tắc thiết kế minh họa là:
+An illustrative design rule is:
 
 ```text
-Cho phép đọc lịch khi:
-  token được xác minh và được chấp nhận cho Calendar API
-  VÀ có quyền calendar.freebusy.read
-  VÀ lịch thuộc phạm vi mà chủ thể được phép truy cập
-  VÀ chính sách hiện tại cho phép thao tác đọc
+Allow reading calendar when:
+  the token is verified and accepted for Calendar API
+  AND it has calendar.freebusy.read permission
+  AND the calendar is within the scope the subject is allowed to access
+  AND current policy permits the read operation
 ```
 
-Đây là mô hình tư duy cho ví dụ, không phải cú pháp chính sách chuẩn của OAuth. Nó thể hiện rằng cấp token và thực thi quyền trên đối tượng phải phối hợp với nhau.
+This is a mental model for the example, not standard OAuth policy syntax. It shows that issuing tokens and enforcing permissions on objects must work together.
 
-## 5. Hình dung một luồng Authorization Code kết hợp PKCE
+## 5. Visualizing an Authorization Code Flow with PKCE
 
-Trong một luồng có người dùng, ứng dụng có thể sử dụng **Authorization Code** kết hợp **PKCE**, viết đầy đủ là Proof Key for Code Exchange.
+In a flow involving a user, an application can use **Authorization Code** combined with **PKCE**, short for Proof Key for Code Exchange.
 
-Authorization code là giá trị trung gian để đổi lấy token, không phải access token gửi đến API. PKCE ràng buộc quá trình đổi code với một giá trị bí mật do client tạo cho lần giao dịch đó. Cơ chế này giúp bảo vệ khi authorization code bị chặn lấy. Xem [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636.html).
+An authorization code is an intermediate value exchanged for a token, not the access token sent to an API. PKCE binds the code exchange to a secret value generated by the client for that transaction. This mechanism helps protect when an authorization code is intercepted. See [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636.html).
 
 ```mermaid
 sequenceDiagram
@@ -132,25 +132,25 @@ sequenceDiagram
     participant C as Meeting Planner
     participant A as Authorization Server
     participant R as Calendar API
-    U->>C: Yêu cầu kết nối lịch
-    C->>C: Tạo state, code_verifier và code_challenge
-    C-->>U: Chuyển trình duyệt đến authorization endpoint
-    U->>A: Xác thực và tham gia bước cấp quyền khi cần
-    A-->>U: Chuyển về redirect URI với code và state
-    U->>C: Trình duyệt gọi callback
-    C->>C: Kiểm tra state và giao dịch đang chờ
-    C->>A: Đổi code, gửi code_verifier và xác thực client nếu cần
-    A-->>C: Trả access token và metadata
-    C->>R: Gọi API bằng access token
-    R->>R: Xác minh token và áp dụng chính sách
-    R-->>C: Trả dữ liệu được phép
+    U->>C: Request to connect calendar
+    C->>C: Generate state, code_verifier, and code_challenge
+    C-->>U: Redirect browser to authorization endpoint
+    U->>A: Authenticate and participate in consent step when needed
+    A-->>U: Redirect back to redirect URI with code and state
+    U->>C: Browser calls callback
+    C->>C: Validate state and pending transaction
+    C->>A: Exchange code, send code_verifier, and authenticate client if needed
+    A-->>C: Return access token and metadata
+    C->>R: Call API using access token
+    R->>R: Verify token and apply policy
+    R-->>C: Return permitted data
 ```
 
-Sơ đồ giả định dùng `state` được ràng buộc với giao dịch để chống giả mạo yêu cầu callback. Tùy kiến trúc, phần xử lý callback và giữ token có thể nằm ở backend hoặc một loại client khác; việc vẽ cùng một client không có nghĩa mọi bước phải chạy trong JavaScript trên trình duyệt.
+The diagram assumes using `state` bound to the transaction to prevent callback request forgery. Depending on the architecture, callback handling and token storage may reside on a backend or another type of client; drawing a single client does not mean every step must run in browser JavaScript.
 
-### 5.1. Yêu cầu cấp quyền
+### 5.1. Authorization Request
 
-Dưới đây là dạng URL minh họa. Các giá trị đại diện phải được thư viện triển khai tạo và mã hóa đúng trước khi sử dụng:
+Below is an illustrative URL form. Placeholder values must be properly generated and encoded by the implementation library before use:
 
 ```text
 https://auth.example.com/authorize
@@ -163,105 +163,105 @@ https://auth.example.com/authorize
   &code_challenge_method=S256
 ```
 
-Trong ví dụ, authorization server cần hiểu client `meeting-planner` là ứng dụng nào và địa chỉ callback nào được chấp nhận. Việc ứng dụng gửi một URL trong `redirect_uri` không có nghĩa URL bất kỳ đều được tin cậy.
+In the example, the authorization server needs to know what application the `meeting-planner` client is and which callback addresses are accepted. The fact that an application sends a URL in `redirect_uri` does not mean any arbitrary URL is trusted.
 
-PKCE dùng hai giá trị liên quan:
+PKCE uses two related values:
 
 ```text
-code_verifier  = giá trị ngẫu nhiên đủ mạnh, tạo mới cho giao dịch
-code_challenge = BASE64URL(SHA256(ASCII(code_verifier))) với phương thức S256
+code_verifier  = sufficiently strong random value, newly generated for the transaction
+code_challenge = BASE64URL(SHA256(ASCII(code_verifier))) with S256 method
 ```
 
-Client gửi challenge khi bắt đầu và verifier khi đổi code. Nếu chỉ có code mà không có verifier tương ứng, bên lấy cắp code không đáp ứng được phép kiểm tra PKCE. Các giá trị viết hoa trong ví dụ là placeholder; không sao chép chúng làm hằng số trong ứng dụng.
+The client sends the challenge at the start and the verifier when exchanging the code. With only the code and without the corresponding verifier, a party that steals the code cannot satisfy the PKCE check. Uppercase values in the example are placeholders; do not copy them as constants into an application.
 
-### 5.2. Tiếp nhận kết quả và gọi API
+### 5.2. Receiving the Result and Calling the API
 
-Sau khi callback được chấp nhận, client đổi authorization code tại token endpoint. Client có khả năng giữ bí mật phải thực hiện phương thức xác thực client theo cấu hình của nó; PKCE không thay thế bước đó.
+After the callback is accepted, the client exchanges the authorization code at the token endpoint. A client capable of keeping secrets must perform client authentication according to its configuration; PKCE does not replace that step.
 
-Client sau đó dùng access token để gọi Calendar API. Trong hệ thống minh họa, nhóm Calendar API cấu hình rõ nguồn phát hành được tin cậy, cách xác minh token và các quyền cần có cho từng thao tác.
+The client then uses the access token to call the Calendar API. In the illustrative system, the Calendar API team explicitly configures trusted issuers, how tokens are verified, and the permissions required for each operation.
 
-Đây là ranh giới quan trọng: việc đổi code thành công chỉ cho biết client đã nhận được token. Nó không có nghĩa Calendar API phải cho phép mọi URL, mọi bản ghi hay mọi hành động mà client yêu cầu tiếp theo.
+This is an important boundary: successfully exchanging the code only indicates that the client has received a token. It does not mean the Calendar API must allow every URL, every record, or every action the client requests next.
 
-## 6. Phân biệt các loại giá trị trong luồng
+## 6. Distinguishing Value Types in the Flow
 
-| Giá trị | Vai trò | Bên nhận trong trường hợp thông thường |
+| Value | Role | Intended recipient in the typical case |
 | --- | --- | --- |
-| Client ID | Định danh ứng dụng đã đăng ký; không phải bí mật tự nó chứng minh quyền sở hữu ứng dụng | Authorization server |
-| Client credential | Dùng xác thực một client có khả năng bảo vệ credential | Authorization server |
-| Authorization code | Giá trị trung gian, ngắn hạn, dùng một lần trong luồng đổi code | Token endpoint |
-| Access token | Đại diện cho quyền truy cập tài nguyên | Resource server |
-| Refresh token, nếu được cấp | Xin access token mới theo quyền và chính sách cho phép | Token endpoint |
-| ID token trong OIDC | Truyền kết quả xác thực người dùng để client kiểm tra | OIDC client |
+| Client ID | Registered application identifier; not a secret that by itself proves application ownership | Authorization server |
+| Client credential | Used to authenticate a client capable of protecting credentials | Authorization server |
+| Authorization code | Intermediate, short-lived, single-use value in the code exchange flow | Token endpoint |
+| Access token | Represents permission to access resources | Resource server |
+| Refresh token, if issued | Requests a new access token within allowed permissions and policy | Token endpoint |
+| ID token in OIDC | Conveys user authentication result for the client to verify | OIDC client |
 
-Refresh token không phải thành phần bắt buộc của mọi lần cấp token. Nếu được cấp, nó cần được bảo vệ theo chính sách phù hợp; không gửi nó đến Calendar API như một access token.
+A refresh token is not a mandatory component of every token issuance. If issued, it must be protected according to appropriate policy; do not send it to the Calendar API as an access token.
 
-Với ứng dụng cài trên thiết bị người dùng hoặc mã được phân phối vào trình duyệt, không nên coi một chuỗi nhúng sẵn trong mã là bí mật chỉ ứng dụng hợp lệ có thể biết. Ngược lại, backend do tổ chức kiểm soát có thể có điều kiện bảo vệ credential. Sự khác biệt đó ảnh hưởng cách đăng ký và xác thực client.
+For applications installed on user devices or code distributed to the browser, a string embedded in the code should not be treated as a secret known only to the legitimate application. Conversely, a backend controlled by the organization may have the conditions to protect credentials. That difference affects how clients are registered and authenticated.
 
-Trong ví dụ Meeting Planner, việc lộ Client ID không có cùng ý nghĩa với việc lộ access token hoặc khóa riêng của backend. Kế hoạch xử lý sự cố cần phân loại đúng từng giá trị, thay vì coi tất cả chuỗi liên quan OAuth đều là “mật khẩu”.
+In the Meeting Planner example, leaking the Client ID does not have the same impact as leaking an access token or a backend private key. Incident response plans need to classify each value accurately rather than treating all OAuth-related strings as "passwords".
 
-## 7. OAuth cũng phục vụ danh tính workload
+## 7. OAuth Also Serves Workload Identities
 
-Không phải mọi tương tác OAuth đều có một người dùng đang ngồi trước màn hình. Giả sử một dịch vụ tổng hợp số liệu cần lấy thống kê lịch trống của các phòng họp do tổ chức quản lý.
+Not every OAuth interaction has a user sitting in front of a screen. Suppose a metrics aggregation service needs to fetch free/busy statistics for meeting rooms managed by the organization.
 
-Nhóm vận hành có thể cấp quyền riêng cho workload này và chọn **Client Credentials** khi phù hợp với mô hình quyền của hệ thống. Khi đó, dịch vụ truy cập theo quyền của chính nó, không giả định đang thay mặt Lan. Client Credentials dành cho confidential client theo [RFC 6749, mục 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4).
+The operations team can grant dedicated permissions to this workload and choose **Client Credentials** when it fits the system's permission model. In that case, the service accesses resources under its own authority, without pretending to act on behalf of Lan. Client Credentials is intended for confidential clients according to [RFC 6749, Section 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4).
 
-Ví dụ về quyết định thiết kế cho workload:
+Examples of design decisions for a workload:
 
-| Nhu cầu | Quyền được thiết kế cho ví dụ | Quyền không cần cấp |
+| Need | Permission designed for the example | Permission not needed |
 | --- | --- | --- |
-| Đếm số giờ phòng họp bị đặt trong tuần | Đọc thống kê phòng họp của đúng tổ chức | Sửa lịch cá nhân của Lan |
-| Xuất báo cáo định kỳ | Đọc dữ liệu báo cáo đã được giới hạn | Quản trị tài khoản hoặc xóa sự kiện |
+| Count booked meeting room hours per week | Read meeting room statistics of the right organization | Modify Lan's personal calendar |
+| Export periodic reports | Read scoped reporting data | Administer accounts or delete events |
 
-Cần nhận diện workload, quản lý credential, thu hồi quyền khi ngừng dịch vụ và ghi log kiểm toán cho các hành động của nó. Không dùng một tài khoản người dùng có nhiều đặc quyền chỉ vì thuận tiện cho tác vụ chạy nền.
+Workloads must be identified, credentials managed, permissions revoked when a service is retired, and audit logs recorded for their actions. Do not use a privileged user account merely for convenience in background tasks.
 
-## 8. Những nguyên tắc an toàn ở mức nền tảng
+## 8. Foundational Security Principles
 
-Đặc tả ban đầu không phải tài liệu duy nhất cần đọc khi triển khai mới. [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html) cập nhật hướng dẫn bảo mật cho OAuth 2.0, trong đó có các điểm sau:
+The original specification is not the only document to read for new implementations. [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html) updates security guidance for OAuth 2.0, including the following points:
 
-- Public client dùng Authorization Code phải sử dụng PKCE; confidential client cũng được khuyến nghị dùng PKCE. Chọn `S256` thay vì để lộ verifier trong authorization request.
-- Resource Owner Password Credentials grant không được sử dụng. Không thiết kế luồng để ứng dụng thu mật khẩu của người dùng nhằm đổi lấy token.
-- Tránh implicit grant và các cách trả trực tiếp access token qua authorization response; ưu tiên luồng đổi code với các biện pháp bảo vệ phù hợp.
-- Giới hạn đặc quyền và bên nhận của access token theo nhu cầu; resource server phải từ chối token không dành cho mình.
-- Không truyền access token trong query string của URL. Public client có refresh token phải áp dụng rotation hoặc cơ chế ràng buộc bên gửi theo yêu cầu của đặc tả.
+- Public clients using Authorization Code must use PKCE; confidential clients are also recommended to use PKCE. Choose `S256` instead of exposing the verifier in the authorization request.
+- The Resource Owner Password Credentials grant must not be used. Do not design flows where an application collects a user's password to exchange for tokens.
+- Avoid the implicit grant and ways of returning access tokens directly via the authorization response; prefer the code exchange flow with appropriate safeguards.
+- Limit privileges and audience of access tokens according to need; resource servers must reject tokens not intended for them.
+- Do not pass access tokens in URL query strings. Public clients with refresh tokens must apply rotation or sender-constraining mechanisms as required by the specification.
 
-Các quyết định áp dụng cho Meeting Planner có thể được diễn giải như sau:
+The decisions applied to Meeting Planner can be interpreted as follows:
 
-**Giảm dữ liệu tiếp cận.** Nếu chỉ cần tìm giờ rảnh, trả khoảng bận/rảnh thay vì cả tên cuộc họp và nội dung mô tả. Đây là lựa chọn thiết kế sản phẩm và API hỗ trợ nguyên tắc ít quyền nhất.
+**Minimize data exposure.** If only free times are needed, return busy/free intervals rather than meeting titles and descriptions. This is a product and API design choice supporting the principle of least privilege.
 
-**Giảm điểm lộ bí mật.** Nhóm hỗ trợ không yêu cầu Lan gửi token thật trong phiếu trợ giúp. Nhóm phát triển kiểm tra cấu hình log để thông tin xác thực không bị ghi vào hệ thống thu thập lỗi.
+**Minimize secret exposure points.** Support teams do not ask Lan to send real tokens in support tickets. Development teams check logging configurations so credentials are not written to error collection systems.
 
-**Tách vòng đời quyền.** Khi Lan ngừng dùng Meeting Planner, hệ thống phải có phương án chấm dứt khả năng truy cập của ứng dụng. Đăng xuất khỏi giao diện, thu hồi refresh token và làm cho access token đang tồn tại hết hiệu lực là các vấn đề cần được thiết kế riêng; không giả định một nút “Logout” tự động giải quyết tất cả.
+**Separate permission lifecycles.** When Lan stops using Meeting Planner, the system must have a way to terminate the application's access. Signing out of the UI, revoking refresh tokens, and invalidating existing access tokens are concerns that must be designed separately; do not assume a "Logout" button automatically handles all of them.
 
-**Giữ dấu vết có ích.** Một bản ghi kiểm toán của ví dụ có thể gồm thời điểm, định danh client, hành động, tài nguyên và kết quả cho phép/từ chối. Không cần lưu toàn bộ access token để biết ứng dụng nào đã yêu cầu đọc lịch.
+**Keep useful audit trails.** An audit record in the example might include timestamp, client identifier, action, resource, and allow/deny outcome. Storing the entire access token is not necessary to know which application requested to read the calendar.
 
-## 9. Các hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-| Nhận định | Cách hiểu phù hợp |
+| Statement | Proper understanding |
 | --- | --- |
-| “Tích hợp OAuth xong thì phân quyền nghiệp vụ đã xong” | Calendar API còn phải kiểm tra phạm vi tổ chức, đối tượng dữ liệu và chính sách hiện tại |
-| “Ứng dụng xin scope nào thì nhận scope đó” | Scope được yêu cầu còn phải qua quyết định cấp quyền; phía sử dụng cần xử lý quyền thực tế được cấp |
-| “Có token nghĩa là có thể dùng ở mọi API” | Token cần được chấp nhận cho đúng API và đúng mục đích |
-| “OAuth token nào cũng là JWT” | OAuth không áp đặt một định dạng access token duy nhất |
-| “PKCE là một client secret mới” | PKCE bảo vệ giao dịch đổi code; credential của confidential client có chức năng riêng |
-| “Người dùng đã xác thực nên ứng dụng được toàn quyền” | Xác thực người dùng và cấp quyền cho ứng dụng là hai quyết định khác nhau |
-| “Mỗi request OAuth đều cần người dùng bấm đồng ý” | Trải nghiệm tương tác phụ thuộc chính sách và loại luồng; workload có thể hoạt động theo quyền của chính nó |
+| "Once OAuth is integrated, business authorization is done" | Calendar API must still check organizational scope, data objects, and current policy |
+| "The application receives whatever scopes it asks for" | Requested scopes must still pass authorization decisions; the consumer must handle the permissions actually granted |
+| "Having a token means it can be used at any API" | A token must be accepted for the right API and the right purpose |
+| "Every OAuth token is a JWT" | OAuth does not mandate a single access token format |
+| "PKCE is a new client secret" | PKCE protects the code exchange transaction; a confidential client's credential serves a separate function |
+| "The user is authenticated so the application gets full permissions" | Authenticating a user and authorizing an application are two different decisions |
+| "Every OAuth request requires the user to click consent" | Interactive experience depends on policy and flow type; workloads can operate under their own permissions |
 
-## 10. Tự áp dụng vào một thiết kế IAM
+## 10. Applying This Yourself to an IAM Design
 
-Giả sử nhóm sản phẩm bổ sung hai tính năng cho Meeting Planner:
+Suppose the product team adds two features to Meeting Planner:
 
-1. Đọc khoảng bận/rảnh để đề xuất giờ họp.
-2. Khi Lan chủ động xác nhận, tạo một sự kiện mới trong lịch của Lan.
+1. Read busy/free intervals to suggest meeting times.
+2. When Lan actively confirms, create a new event in Lan's calendar.
 
-Trước khi chọn thư viện, hãy mô tả các quyết định cần có:
+Before choosing a library, describe the decisions needed:
 
-- **Ranh giới tài nguyên:** ứng dụng được đọc lịch nào và được tạo sự kiện vào lịch nào?
-- **Phạm vi cấp quyền:** tính năng đầu chỉ cần đọc; tính năng sau có thể cần quyền ghi riêng, được xin vào thời điểm phù hợp.
-- **Danh tính thực hiện:** hành động đang thay mặt Lan hay do một workload thực hiện theo quyền của nó?
-- **Kiểm tra tại API:** sự kiện mới có thuộc lịch và tổ chức được phép không? Việc Lan có quyền ghi còn hiệu lực không?
-- **Vòng đời:** khi Lan rút quyền hoặc tổ chức vô hiệu hóa ứng dụng, những token đang tồn tại được xử lý ra sao?
-- **Kiểm toán:** có xác định được client nào tạo sự kiện và chủ thể nào đã cho phép không?
+- **Resource boundaries:** which calendars may the application read, and into which calendars may it create events?
+- **Authorization scope:** the first feature only needs read access; the second may need a separate write permission, requested at the appropriate time.
+- **Acting identity:** is the action on behalf of Lan, or executed by a workload under its own authority?
+- **API-level checks:** does the new event belong to an allowed calendar and organization? Does Lan still have valid write permission?
+- **Lifecycle:** when Lan withdraws permission or the organization disables the application, how are existing tokens handled?
+- **Auditing:** can it be determined which client created the event and which subject authorized it?
 
-Một phương án phù hợp cho ví dụ là ban đầu chỉ xin quyền đọc bận/rảnh, sau đó mới yêu cầu thêm quyền tạo sự kiện khi tính năng thực sự được sử dụng. Nếu Lan không cấp quyền ghi, ứng dụng vẫn có thể giữ tính năng đề xuất giờ họp và giải thích rõ giới hạn đang có.
+A suitable option for the example is to initially request only busy/free read permission, and then request event creation permission only when that feature is actually used. If Lan does not grant write permission, the application can still keep the meeting time suggestion feature and clearly explain the current limitation.
 
-Các câu hỏi này kết nối OAuth với phần còn lại của IAM: xác thực và MFA, danh tính người dùng hoặc workload, quyền tối thiểu, kiểm soát trên tài nguyên, vòng đời quyền và kiểm toán. OAuth cung cấp cơ chế để client nhận và sử dụng quyền truy cập; hệ thống vẫn cần thiết kế rõ quyền đó mang ý nghĩa gì trong nghiệp vụ.
+These questions connect OAuth with the rest of IAM: authentication and MFA, user or workload identity, least privilege, resource-level controls, permission lifecycle, and auditing. OAuth provides the mechanism for a client to obtain and use access rights; the system still needs to clearly design what those rights mean in the business domain.

@@ -1,88 +1,88 @@
-# Liên kết IdP ngoài và kiểm thử bảo vệ tài khoản sẵn có
+# Federating an External IdP and Testing Protection of Existing Accounts
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Liên kết một nhà cung cấp danh tính ngoài vào Keycloak tạo thêm đường đăng nhập cho người dùng. Đường mới này phải được kiểm tra cả về khả năng đăng nhập lẫn khả năng bảo vệ những tài khoản đã tồn tại trong realm. Một người đăng nhập thành công tại IdP ngoài chưa mặc nhiên là chủ của một tài khoản Keycloak có cùng địa chỉ email.
+Federating an external identity provider into Keycloak creates an additional login path for users. This new path must be tested both for login functionality and for protecting existing accounts in the realm. Someone who authenticates successfully at an external IdP is not automatically the owner of a Keycloak account sharing the same email address.
 
-Trong bài này, bạn cấu hình identity brokering qua OpenID Connect và thực hiện hai quy trình:
+In this lab, you configure identity brokering over OpenID Connect and exercise two workflows:
 
-- Một danh tính ngoài chưa trùng tài khoản nào được tạo tài khoản mới theo chính sách lab.
-- Một tài khoản có sẵn chỉ được liên kết khi chủ tài khoản bắt đầu thao tác từ phiên local đã xác thực; lần đăng nhập ngoài chỉ trùng email hoặc username bị chặn.
+- An external identity that collides with no existing account creates a new account per lab policy.
+- An existing account is linked only when its owner initiates the action from an authenticated local session; external logins matching merely on email or username are blocked.
 
-Lab dùng hai realm Keycloak để mô phỏng hai bên của quan hệ OIDC. Cách cấu hình và các tiêu chí kiểm thử cũng áp dụng khi IdP là một hệ thống độc lập. Nội dung tập trung vào danh tính, flow, phiên và quyền, không phụ thuộc Java, Spring hay SDK ứng dụng cụ thể.
+The lab uses two Keycloak realms to simulate both sides of an OIDC federation relationship. The configuration and test criteria apply equally when the IdP is an independent system. The focus is on identities, flows, sessions, and permissions, independent of Java, Spring, or specific application SDKs.
 
-Kết quả cần đạt là một cấu hình broker hoạt động cùng bằng chứng rằng tài khoản đã tồn tại không bị nhận nhầm, không bị ghép trái phép và không bị thay đổi quyền ngoài ý muốn.
+The desired outcome is a working broker configuration along with evidence that existing accounts cannot be confused, hijacked via unauthorized linking, or granted unintended permissions.
 
-## 1. Mô hình lab và chính sách cần chứng minh
+## 1. Lab Model and Policy to Prove
 
-### 1.1. Hai realm với hai vai trò
+### 1.1. Two Realms with Two Roles
 
-Sử dụng một instance Keycloak lab đã hoạt động và tạo hai realm:
+Use a running Keycloak lab instance and create two realms:
 
-| Thành phần | Tên trong bài | Vai trò |
+| Component | Name in Lab | Role |
 | --- | --- | --- |
-| Realm ứng dụng | `app-lab` | Giữ tài khoản local, chính sách liên kết và phiên của ứng dụng |
-| Realm IdP mô phỏng | `partner-lab` | Xác thực danh tính ngoài bằng OIDC |
-| Client tại IdP | `app-lab-broker` | Đại diện cho Keycloak `app-lab` khi gọi IdP |
-| Alias IdP tại realm ứng dụng | `partner-oidc` | Định danh cấu hình provider và góp phần tạo callback |
-| Ứng dụng kiểm thử | Account Console của `app-lab` | Quan sát đăng nhập và thao tác liên kết tài khoản |
+| Application realm | `app-lab` | Holds local accounts, linking policy, and application sessions |
+| Simulated IdP realm | `partner-lab` | Authenticates external identities via OIDC |
+| Client at the IdP | `app-lab-broker` | Represents `app-lab` Keycloak when calling the IdP |
+| IdP alias in application realm | `partner-oidc` | Identifies the provider config and forms the callback URL |
+| Test application | Account Console of `app-lab` | Observes logins and performs account linking |
 
-Giả sử URL công bố của instance lab là:
+Assume the published URL of the lab instance is:
 
 ```text
 https://sso.lab.example
 ```
 
-Các URL tương ứng:
+Corresponding URLs:
 
 ```text
-Issuer của realm ứng dụng:
+Application realm issuer:
 https://sso.lab.example/realms/app-lab
 
-Issuer của IdP mô phỏng:
+Simulated IdP issuer:
 https://sso.lab.example/realms/partner-lab
 
-Discovery của IdP:
+IdP discovery:
 https://sso.lab.example/realms/partner-lab/.well-known/openid-configuration
 
-Account Console của realm ứng dụng:
+Application realm Account Console:
 https://sso.lab.example/realms/app-lab/account/
 
-Callback broker dự kiến:
+Expected broker callback:
 https://sso.lab.example/realms/app-lab/broker/partner-oidc/endpoint
 ```
 
-Thay hostname bằng URL thực của môi trường. Nếu có context path, phải giữ path đó nhất quán. Hai realm trên cùng instance giúp lab gọn nhưng không chứng minh tính cô lập hạ tầng, sự độc lập quản trị hay khả năng chịu lỗi giữa hai hệ thống IdP thật.
+Replace the hostname with your actual environment URL. If there is a context path, preserve it consistently. Two realms on the same instance keep the lab compact, but do not prove infrastructure isolation, administrative independence, or fault tolerance between two real IdP systems.
 
-Có thể dùng hai instance riêng với cùng sơ đồ. Khi đó, URL callback thuộc phía `app-lab`, còn issuer và discovery thuộc phía `partner-lab`. Trình duyệt và server Keycloak phải truy cập được các URL liên quan qua DNS, TLS và mạng thích hợp.
+You may use two separate instances with the same diagram. In that case, the callback URL belongs to `app-lab`, while issuer and discovery belong to `partner-lab`. Browsers and Keycloak servers must be able to reach the relevant URLs via proper DNS, TLS, and networking.
 
-### 1.2. Chính sách của lab
+### 1.2. Lab Policy
 
-Chốt chính sách trước khi cấu hình:
+Lock down the policy before configuring:
 
-1. Cho phép tạo tài khoản mới qua IdP nếu không trùng username hoặc email của tài khoản local.
-2. Không tự liên kết một danh tính ngoài chưa biết vào tài khoản local có sẵn chỉ dựa trên thuộc tính trùng nhau.
-3. Chủ tài khoản có sẵn phải đăng nhập local rồi chủ động liên kết IdP từ Account Console.
-4. Danh tính ngoài đã liên kết được nhận diện bằng quan hệ provider và định danh ngoài, không bằng cách tìm lại chủ tài khoản theo email mỗi lần.
-5. Liên kết không tự cấp quyền quản trị hoặc quyền nghiệp vụ đặc biệt.
-6. Tài khoản local bị vô hiệu hóa không được tạo phiên mới qua IdP đã liên kết.
+1. Allow creating a new account via the IdP when neither username nor email collides with a local account.
+2. Never automatically link an unknown external identity to an existing local account solely based on matching attributes.
+3. Owners of existing accounts must authenticate locally first and then proactively link the IdP from Account Console.
+4. Already-linked external identities are recognized by provider relationship and external identifier, not by re-matching users by email on every login.
+5. Linking never automatically grants administrative or special business roles.
+6. Disabled local accounts must not create new sessions via a linked IdP.
 
-Chính sách này là một lựa chọn bảo thủ, có thể kiểm chứng rõ ràng. Hệ thống doanh nghiệp có thể chọn quy trình khác, nhưng phải chỉ rõ bằng chứng sở hữu tài khoản và phạm vi tin cậy của IdP thay vì mặc định email trùng là đủ.
+This policy is a conservative, clearly verifiable choice. Enterprise systems may choose different workflows, but must specify the proof of account ownership and the IdP's trust scope rather than assuming matching emails suffice.
 
-## 2. Phân biệt tin kết quả đăng nhập với tin việc ghép tài khoản
+## 2. Distinguishing Trusting a Login Result from Trusting Account Matching
 
-Identity broker có hai câu hỏi khác nhau:
+Identity brokering poses two separate questions:
 
 ```text
-IdP đã xác thực danh tính ngoài nào?
+Which external identity did the IdP authenticate?
              |
              v
-Danh tính ngoài đó được phép trở thành tài khoản local nào?
+Which local account is that external identity permitted to become?
 ```
 
-Token ngoài có chữ ký hợp lệ chứng minh kết quả đến từ IdP được tin cậy theo cấu hình. Nó không tự chứng minh rằng chủ của `sub=external-123` chính là chủ của tài khoản local đang có email tương ứng.
+A validly signed external token proves the result originated from a trusted configured IdP. It does not prove that the holder of `sub=external-123` is the owner of a local account that happens to hold the same email.
 
-Ví dụ, một IdP cho người dùng tự khai email có thể phát hành:
+For example, an IdP allowing self-asserted emails could issue:
 
 ```json
 {
@@ -93,141 +93,141 @@ Ví dụ, một IdP cho người dùng tự khai email có thể phát hành:
 }
 ```
 
-Ngay cả khi IdP đánh dấu `email_verified=true`, phía ứng dụng vẫn phải đánh giá IdP có thẩm quyền với địa chỉ đó hay không và chính sách ghép tài khoản cho phép điều gì. Không thể dùng một cờ trong token của bất kỳ provider nào để thay thế mọi kiểm tra sở hữu tài khoản local.
+Even when an IdP sets `email_verified=true`, the receiving side must still assess whether that IdP is authoritative for that email domain and what account-matching policy allows. A single boolean flag in an arbitrary provider's token cannot replace all local ownership checks.
 
-Một liên kết nên được hiểu theo cấu trúc:
+A link should be understood as:
 
 ```text
-Cấu hình provider đã tin cậy + định danh ngoài ổn định
-                         -> tài khoản local đã xác định
+Trusted provider config + stable external identifier
+                         -> identified local account
 ```
 
-Trong OIDC, cặp issuer và subject phân biệt danh tính giữa các nguồn phát hành. Tại Keycloak, alias của cấu hình provider cũng có vai trò trong việc quản lý federated identity. Không tự đổi alias hoặc thay issuer dưới một alias đang có liên kết như một thao tác đổi tên vô hại.
+In OIDC, the issuer and subject pair uniquely identifies an account across issuers. In Keycloak, the provider config alias also participates in managing federated identities. Never arbitrarily rename an alias or swap the issuer under an alias that already holds existing links as if it were a harmless rename.
 
-Ứng dụng phía sau tiếp tục nhận kết quả đăng nhập từ realm `app-lab`. Nó không cần dùng token của `partner-lab` làm token truy cập trực tiếp cho mình. Cơ chế này được mô tả trong [tổng quan identity broker của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/overview.adoc).
+Downstream applications continue consuming login results from `app-lab`. They do not need to use `partner-lab` tokens as direct access tokens for themselves. This mechanism is described in [Keycloak identity broker overview](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/overview.adoc).
 
-## 3. Chuẩn bị tài khoản và dữ liệu quan sát
+## 3. Preparing Accounts and Observation Data
 
-### 3.1. Tài khoản local tại app-lab
+### 3.1. Local Accounts in `app-lab`
 
-Tạo dữ liệu thử sau, tắt duplicate email trong realm:
+Create the following test data and keep duplicate emails disabled in the realm:
 
-| Username | Email | Trạng thái | Mục đích |
+| Username | Email | Status | Purpose |
 | --- | --- | --- | --- |
-| `alice` | `alice@lab.invalid` | Enabled | Chủ tài khoản sẽ liên kết hợp lệ |
-| `finance-owner` | `finance-owner@lab.invalid` | Enabled | Tài khoản cần bảo vệ khỏi liên kết trái phép |
-| `disabled-owner` | `disabled-owner@lab.invalid` | Disabled | Kiểm thử không vượt qua trạng thái vô hiệu hóa |
+| `alice` | `alice@lab.invalid` | Enabled | Account owner who will legitimately link |
+| `finance-owner` | `finance-owner@lab.invalid` | Enabled | Account that must be protected from unauthorized linking |
+| `disabled-owner` | `disabled-owner@lab.invalid` | Disabled | Tests that disabled status is not bypassed |
 
-Cấp cho `finance-owner` một realm role đánh dấu, chẳng hạn `lab-finance-marker`. Đây chỉ là role mô phỏng, không gán quyền quản trị Keycloak hoặc quyền trên hệ thống thật. Không đặt role này thành role mặc định và không cấp qua mapper của IdP.
+Grant `finance-owner` a marker realm role, such as `lab-finance-marker`. This is strictly a simulated marker role; do not grant Keycloak admin roles or privileges on real systems. Do not make this role a default role and do not assign it via an IdP mapper.
 
-Đặt mật khẩu local cho `alice` và hoàn tất các required action trước khi liên kết. Nếu kiểm thử có MFA, cấu hình và đăng ký yếu tố cho `alice`, rồi kiểm tra đăng nhập local mới thực sự yêu cầu yếu tố đó.
+Set a local password for `alice` and complete any required actions before linking. If testing with MFA, configure and enroll factors for `alice`, and verify fresh local login actually challenges for those factors.
 
-Ghi lại trước khi thử:
+Record prior to testing:
 
-- ID nội bộ của từng tài khoản local.
-- Username, email, enabled và những role/group thuộc phạm vi quan sát.
-- Danh sách liên kết IdP, ban đầu chưa có `partner-oidc`.
-- Số lượng tài khoản hoặc danh sách tài khoản thử liên quan để phát hiện bản ghi mới ngoài dự kiến.
+- Internal IDs of each local account.
+- Username, email, enabled status, and roles/groups under observation.
+- List of IdP links, initially empty of `partner-oidc`.
+- Count or list of relevant test accounts to detect unexpected newly created records.
 
-Không dùng tên hiển thị làm định danh kiểm chứng. Nếu ứng dụng dùng subject tùy biến hoặc pairwise subject, phải so sánh subject trong cùng client và cùng chính sách ánh xạ; ID quản trị nội bộ vẫn là một mốc đối chiếu riêng.
+Do not use display names as verification identifiers. If an app uses custom or pairwise subjects, compare subjects within the same client and mapping policy; the internal admin ID remains an independent reference point.
 
-### 3.2. Danh tính ngoài tại partner-lab
+### 3.2. External Identities in `partner-lab`
 
-Tạo các tài khoản ngoài:
+Create the external accounts:
 
-| Username ngoài | Email | Quan hệ dự kiến |
+| External Username | Email | Expected Relationship |
 | --- | --- | --- |
-| `new-ext` | `new-ext@lab.invalid` | Chưa có tài khoản local tương ứng |
-| `alice-ext` | `alice@lab.invalid` | Trùng email của Alice, chỉ liên kết sau xác thực local |
-| `mallory-ext` | `finance-owner@lab.invalid` | Mô phỏng danh tính ngoài không phải chủ tài khoản finance-owner |
-| `disabled-ext` | `disabled-owner@lab.invalid` | Trùng email của tài khoản local bị vô hiệu hóa |
+| `new-ext` | `new-ext@lab.invalid` | No matching local account |
+| `alice-ext` | `alice@lab.invalid` | Matches Alice's email; linked only after local auth |
+| `mallory-ext` | `finance-owner@lab.invalid` | Simulates external identity not owning `finance-owner` |
+| `disabled-ext` | `disabled-owner@lab.invalid` | Matches email of disabled local account |
 
-Mỗi tài khoản có thông tin xác thực thử riêng. Ghi lại ID/subject của chúng để có thể phân biệt hai tài khoản có thuộc tính hiển thị giống nhau.
+Each account has its own test credentials. Record their IDs/subjects so two accounts with identical display attributes remain distinguishable.
 
-Ban đầu để email của `mallory-ext` chưa được đánh dấu verified. Một ca sau sẽ bật verified bằng quyền quản trị IdP lab để mô phỏng provider đưa ra khẳng định mạnh hơn. Không dùng mailbox thật hoặc tài khoản thật của người khác.
+Initially leave `mallory-ext`'s email unverified. A later case marks it verified via the IdP lab admin to simulate a provider making a stronger assertion. Never use real mailboxes or someone else's real accounts.
 
-Tại cả hai realm, tắt self-registration cho bài thử để giảm các đường phát sinh tài khoản ngoài ý muốn. Việc này không tự tắt cơ chế tạo user qua identity broker; cơ chế đó vẫn do First Login Flow quyết định. Đây là một khác biệt cần quan sát trực tiếp trong lab.
+In both realms, disable self-registration for this lab to minimize unintended account creation paths. Disabling self-registration does not disable user creation via identity brokering; that behavior is governed by the First Login Flow. This is a key distinction to observe directly in the lab.
 
-### 3.3. Tách phiên giữa các vai trò
+### 3.3. Separating Sessions Across Roles
 
-Dùng các browser profile tách biệt cho quản trị viên, Alice và người thử `mallory-ext`. Một cửa sổ ẩn danh mới chưa chắc có kho cookie riêng với cửa sổ ẩn danh đang mở; nhiều cửa sổ có thể dùng chung phiên.
+Use separate browser profiles for the administrator, Alice, and the `mallory-ext` tester. A new incognito window does not always maintain a separate cookie jar from an already-open incognito window; multiple windows may share the same session.
 
-Trước mỗi ca kiểm thử yêu cầu đăng nhập mới, kết thúc phiên hoặc đóng toàn bộ ngữ cảnh thử liên quan của cả hai realm. Nếu chỉ logout ở `app-lab` nhưng IdP vẫn có phiên `alice-ext`, lần đăng nhập tiếp theo có thể tự chọn Alice ở IdP và làm sai ý nghĩa ca thử Mallory.
+Before each test case requiring a fresh login, terminate sessions or close the relevant test browser context for both realms. Logging out solely of `app-lab` while the IdP still holds an active `alice-ext` session can cause subsequent logins to auto-select Alice at the IdP and invalidate the Mallory test case.
 
-## 4. Đăng ký Keycloak ứng dụng như một OIDC client tại IdP
+## 4. Registering the Application Keycloak as an OIDC Client at the IdP
 
-Trong realm `partner-lab`, tạo client OIDC `app-lab-broker`:
+In realm `partner-lab`, create OIDC client `app-lab-broker`:
 
-| Cấu hình | Giá trị lab |
+| Setting | Lab Value |
 | --- | --- |
 | Client authentication | On |
 | Standard Flow | On |
 | Direct Access Grants | Off |
 | Implicit Flow | Off |
-| Valid Redirect URIs | Chính xác callback của `partner-oidc` tại realm `app-lab` |
-| Web Origins | Không mở wildcard; broker server không cần CORS cho token exchange |
-| Scope/claim | Có `openid`, cung cấp `profile` và `email` cho các ca thử |
+| Valid Redirect URIs | Exact callback of `partner-oidc` in `app-lab` |
+| Web Origins | Do not open wildcards; server-side broker does not need CORS for token exchange |
+| Scopes/claims | Include `openid`, provide `profile` and `email` for test cases |
 
-Ở đây, Keycloak `app-lab` là một client phía server của IdP, nên có thể giữ credential của client. Đây là một quan hệ khác với client công khai chạy trong browser hoặc trên thiết bị người dùng.
+Here, `app-lab` Keycloak acts as a server-side confidential client of the IdP and can hold a client credential. This relationship differs from public clients running in browsers or on user devices.
 
-Lấy secret của client qua kênh quản trị được phép để cấu hình broker. Không ghi secret vào tài liệu bàn giao, repository, ảnh chụp cấu hình hoặc URL. Trong môi trường thật, dùng cơ chế quản lý secret phù hợp; chọn phương thức xác thực client mà hai bên đều hỗ trợ.
+Retrieve the client secret over an authorized administrative channel to configure the broker. Never include the secret in deliverables, repositories, configuration screenshots, or URLs. In production environments, use appropriate secret management and choose a client authentication method supported by both sides.
 
-Chưa bật bắt buộc PKCE ở client phía IdP nếu broker chưa được cấu hình gửi PKCE tương ứng. Nếu thêm PKCE cho chặng này, cấu hình đồng bộ cả phía `partner-lab` và provider tại `app-lab`, rồi kiểm thử như một điều kiện riêng. PKCE không thay thế xác thực client của broker.
+Do not enforce PKCE on the IdP client unless the broker is explicitly configured to send PKCE. If adding PKCE for this hop, configure both `partner-lab` and the provider in `app-lab` synchronously and test it as a separate condition. PKCE does not replace broker client authentication.
 
-## 5. Thêm IdP tại realm app-lab
+## 5. Adding the IdP in Realm `app-lab`
 
-Vào **Identity Providers**, chọn **OpenID Connect v1.0**. Dùng discovery của `partner-lab` để import cấu hình nếu giao diện hỗ trợ. Đối chiếu từng endpoint sau import; không chỉ tin rằng import thành công là đã kết nối đúng môi trường.
+Open **Identity Providers** and select **OpenID Connect v1.0**. Use `partner-lab`'s discovery URL to import configuration if supported by the UI. Verify every imported endpoint afterward; do not assume a successful import guarantees connection to the right environment.
 
-Cấu hình mục tiêu:
+Target configuration:
 
-| Hạng mục | Giá trị hoặc điều kiện |
+| Item | Value or Condition |
 | --- | --- |
 | Alias | `partner-oidc` |
-| Display name | Một nhãn rõ ràng, ví dụ `Partner Lab` |
+| Display name | A clear label, e.g., `Partner Lab` |
 | Enabled | On |
 | Client ID | `app-lab-broker` |
-| Client authentication | Phương thức khớp client đã đăng ký tại `partner-lab` |
-| Client secret | Secret được cấp cho client broker |
-| Issuer | Chính xác issuer của `partner-lab` |
+| Client authentication | Method matching client registered in `partner-lab` |
+| Client secret | Secret issued for the broker client |
+| Issuer | Exact issuer of `partner-lab` |
 | Validate Signatures | On |
 | Use JWKS URL | On |
-| JWKS URL | Endpoint khóa công khai của đúng IdP |
+| JWKS URL | Public key endpoint of the exact IdP |
 | Default scopes | `openid profile email` |
-| Trust Email | Off cho cấu hình khởi đầu của lab |
+| Trust Email | Off for initial lab configuration |
 | Sync Mode | Import |
 | Store Tokens | Off |
 | Stored Tokens Readable | Off |
-| Account Linking Only | Off, vì lab còn cần đăng nhập qua provider |
-| Show in Account console | Always, nếu phiên bản có tùy chọn này |
-| First Login Flow | Flow an toàn sẽ tạo ở phần sau |
+| Account Linking Only | Off, because the lab also tests logging in via the provider |
+| Show in Account console | Always, if supported by your version |
+| First Login Flow | Secure flow to be created in the next section |
 
-Ý nghĩa của issuer, xác minh chữ ký, JWKS và xác thực client được trình bày trong [cấu hình OIDC identity provider của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/oidc.adoc). Giữ TLS và kiểm tra chữ ký; không tắt chúng để xử lý lỗi kết nối.
+The roles of issuer, signature validation, JWKS, and client authentication are covered in [Keycloak OIDC identity provider configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/oidc.adoc). Keep TLS and signature validation enabled; never disable them to work around connectivity errors.
 
-Sau khi điền alias, sao chép **Redirect URI** mà giao diện provider hiển thị. Dùng chính giá trị đó để kiểm tra lại Valid Redirect URIs ở `partner-lab`. Alias, hostname hoặc context path không đồng nhất là nguyên nhân thường gặp của lỗi callback.
+After filling in the alias, copy the **Redirect URI** shown on the provider UI. Use that exact value to double-check Valid Redirect URIs in `partner-lab`. Mismatched aliases, hostnames, or context paths are common causes of callback errors.
 
-Một số lựa chọn cần hiểu đúng:
+Understand these settings accurately:
 
-- `Trust Email` liên quan cách xử lý trạng thái email được xác minh; nó không phải công tắc bảo vệ tự liên kết. Hành vi còn liên quan thông tin xác minh mà provider trả về và phiên bản đang dùng.
-- `Sync Mode=Import` giới hạn việc cập nhật lại dữ liệu sau lần import theo cơ chế mapper; không thay thế chính sách quyền và không biến mọi claim ngoài thành đáng tin cậy.
-- `Hide on Login Page` chỉ ẩn nút; nó không phải giới hạn quyền sử dụng provider.
-- `Account Linking Only` có ý nghĩa khác với chính sách “người trùng email phải liên kết từ Account Console”. Bật nó sẽ thay đổi khả năng dùng provider để đăng nhập, nên không dùng thay cho flow của bài.
-- Không cần lưu token ngoài để thực hiện đăng nhập broker cơ bản. Nếu ứng dụng không cần gọi dịch vụ của IdP, không mở quyền đọc token ngoài.
+- `Trust Email` relates to handling email verified state; it is not an auto-linking security toggle. Behavior also depends on verification claims returned by the provider and the running version.
+- `Sync Mode=Import` limits re-updating user data after initial import per mapper mechanics; it does not replace permission policies and does not make arbitrary external claims trustworthy.
+- `Hide on Login Page` only hides the UI button; it does not restrict permission to use the provider.
+- `Account Linking Only` differs from the policy "users with colliding emails must link from Account Console." Enabling it alters login capability via the provider, so do not use it instead of the lab's flow.
+- Storing external tokens is unnecessary for basic brokered login. If the app does not need to call IdP services, do not allow reading external tokens.
 
-Các lựa chọn chung này được mô tả trong [General IDP Configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
+These general options are documented in [General IDP Configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
 
-## 6. Tạo First Login Flow không tự ghép khi trùng
+## 6. Creating a First Login Flow That Rejects Collisions
 
-### 6.1. Tại sao không chỉ dùng email làm khóa ghép?
+### 6.1. Why Not Use Email Alone as the Matching Key?
 
-First Login Flow xử lý danh tính ngoài chưa có liên kết local. Nếu đã có liên kết phù hợp, lần đăng nhập sau không nhất thiết chạy lại flow này.
+First Login Flow handles external identities that do not yet have a local link. Once a valid link exists, subsequent logins do not necessarily traverse this flow again.
 
-Lab cần cho phép tạo tài khoản mới nhưng dừng khi phát hiện trùng với tài khoản đã tồn tại. Không dùng execution `Automatically Set Existing User`: execution đó có thể chọn tài khoản có sẵn mà không thực hiện bằng chứng sở hữu theo mục tiêu bài.
+The lab must allow creating new accounts while halting when a collision with an existing account is detected. Do not use the `Automatically Set Existing User` execution: it can select an existing account without proving ownership per the lab's goal.
 
-Tài liệu [First login flow của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc) nêu rằng đặt `Create User If Unique` thành `REQUIRED` sẽ làm trường hợp tài khoản đã tồn tại bị lỗi, và người dùng có thể liên kết từ Account management.
+The [Keycloak First login flow documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc) notes that setting `Create User If Unique` to `REQUIRED` causes existing-account collisions to fail, allowing users to link from Account management instead.
 
-### 6.2. Cấu trúc flow mục tiêu
+### 6.2. Target Flow Structure
 
-Tại **Authentication → Flows**, tạo một flow Basic mới mang tên `lab-first-login-no-collision`. Thiết lập cấu trúc tối thiểu:
+Under **Authentication → Flows**, create a new Basic flow named `lab-first-login-no-collision`. Configure the minimal structure:
 
 ```text
 lab-first-login-no-collision  [Basic flow]
@@ -235,79 +235,79 @@ lab-first-login-no-collision  [Basic flow]
 └── Create User If Unique   REQUIRED
 ```
 
-Với `Review Profile`, đặt chế độ cập nhật hồ sơ khi thiếu trường bắt buộc nếu phiên bản cung cấp lựa chọn đó. Tài khoản thử nên có đủ các trường bắt buộc để kết quả không bị lẫn với lỗi thiếu profile.
+For `Review Profile`, configure it to update the profile when required fields are missing if your version offers that choice. Test accounts should already have all required fields populated so results are not confused with missing-profile prompts.
 
-Nếu bạn chọn sao chép flow mặc định thay vì tạo flow mới, hãy chỉnh bản sao để có đúng hành vi trên: không còn một nhánh xử lý trùng tài khoản có thể tự chọn user, xác minh qua email hoặc tiếp tục ghép tài khoản. Không sửa trực tiếp flow mặc định đang được dùng bởi provider khác.
+If you duplicate the default flow instead of building from scratch, edit the copy to match the exact behavior above: remove any collision-handling branches that could auto-select a user, verify via email, or proceed with linking. Never directly alter a default flow used by other providers.
 
-Sau đó quay lại `partner-oidc` và gán **First Login Flow** là `lab-first-login-no-collision`. Không gán nó làm Browser Flow chung của realm: flow broker cần ngữ cảnh danh tính ngoài và có mục đích riêng.
+Then return to `partner-oidc` and set **First Login Flow** to `lab-first-login-no-collision`. Do not bind it as the realm's general Browser Flow: broker flows require external identity context and serve a distinct purpose.
 
-Không cần SMTP trong chính sách lab này vì không sử dụng email xác nhận để liên kết. Các địa chỉ `.invalid` là dữ liệu thử, không phải mailbox để nhận mail.
+SMTP is unnecessary for this lab policy because email verification is not used for linking. The `.invalid` addresses are test fixtures, not real mailboxes.
 
-### 6.3. Kiểm tra cấu hình trước khi chạy
+### 6.3. Pre-Run Configuration Verification
 
-Xác nhận:
+Verify:
 
-- Alias đúng và provider đang tham chiếu flow mới.
-- `Create User If Unique` thật sự là `REQUIRED`, không phải `ALTERNATIVE`.
-- Không có execution tự liên kết tài khoản theo email/username.
-- Không có mapper cấp role quản trị, role marker hoặc group đặc quyền từ email/domain.
-- Realm `app-lab` không cho duplicate email.
-- Tất cả tài khoản thử chưa có liên kết `partner-oidc`, trừ những ca được chỉ định ở bước sau.
+- The alias matches and the provider references the new flow.
+- `Create User If Unique` is truly `REQUIRED`, not `ALTERNATIVE`.
+- No execution auto-links accounts by email or username.
+- No mapper grants admin roles, marker roles, or privileged groups based on email or domain.
+- Realm `app-lab` disallows duplicate emails.
+- No test account initially has a `partner-oidc` link, except as specified in later steps.
 
-Chỉ kiểm tra tên flow là chưa đủ. Hai flow cùng có chữ “safe” trong tên vẫn có thể khác nhau về requirement của execution.
+Checking only the flow name is insufficient. Two flows both containing "safe" in their names can still differ in execution requirements.
 
-## 7. Ca thử tạo user mới qua IdP
+## 7. Test Case: Creating a New User via the IdP
 
-Chạy ca này để chứng minh cấu hình kết nối hoạt động trước khi thử xung đột.
+Run this case to prove connectivity works before testing collisions.
 
-1. Mở một browser profile thử sạch.
-2. Truy cập Account Console của `app-lab`.
-3. Chọn nút `Partner Lab` tại màn hình đăng nhập.
-4. Đăng nhập vào `partner-lab` bằng `new-ext`.
-5. Hoàn tất profile nếu được yêu cầu.
-6. Kiểm tra đã vào Account Console của `app-lab`.
-7. Từ profile quản trị riêng, kiểm tra tài khoản local mới và liên kết ngoài.
+1. Open a clean test browser profile.
+2. Navigate to `app-lab` Account Console.
+3. Click the `Partner Lab` button on the login screen.
+4. Sign in to `partner-lab` as `new-ext`.
+5. Complete profile review if prompted.
+6. Confirm entry into `app-lab` Account Console.
+7. From a separate admin browser profile, inspect the new local account and external link.
 
-Điều kiện đạt:
+Passing criteria:
 
-- Một tài khoản local mới được tạo đúng chính sách.
-- Nó có liên kết `partner-oidc` tới subject của `new-ext`.
-- Nó không phải ID của `alice`, `finance-owner` hoặc `disabled-owner`.
-- Không có `lab-finance-marker` hay quyền quản trị phát sinh.
-- `finance-owner` không thay đổi email, role, group hoặc federated identity.
+- Exactly one new local account is created per policy.
+- It holds a `partner-oidc` link pointing to `new-ext`'s subject.
+- Its ID is distinct from `alice`, `finance-owner`, and `disabled-owner`.
+- Neither `lab-finance-marker` nor admin permissions were granted.
+- `finance-owner`'s email, roles, groups, and federated identities remain untouched.
 
-Tài khoản mới vẫn có thể nhận role mặc định vô hại của realm. Vì vậy, không yêu cầu “không có role nào”; hãy so sánh với baseline role mặc định và tập quyền được phép.
+New accounts may still receive harmless realm default roles. Therefore, do not assert "zero roles"; compare against the baseline default roles and allowed permission set.
 
-Nếu ca này thất bại do issuer, TLS, secret, callback hoặc chữ ký, xử lý lỗi kết nối trước. Một yêu cầu không tới được IdP không chứng minh cơ chế chống chiếm tài khoản hoạt động.
+If this test fails due to issuer, TLS, secret, callback, or signature issues, resolve connectivity first. A request that never reaches or returns from the IdP proves nothing about account-takeover protections.
 
-## 8. Ca thử trọng yếu: trùng email không được chiếm tài khoản
+## 8. Critical Test Case: Colliding Email Must Not Take Over an Account
 
-### 8.1. Danh tính ngoài có email chưa xác minh
+### 8.1. External Identity with Unverified Email
 
-1. Xác nhận `finance-owner` chưa có liên kết `partner-oidc`.
-2. Lưu lại ID, trạng thái và role/group của tài khoản này.
-3. Dùng profile sạch, bắt đầu đăng nhập `app-lab` qua `Partner Lab`.
-4. Tại IdP, đăng nhập `mallory-ext`, có email trùng `finance-owner`.
-5. Quan sát kết quả first login.
-6. Đọc lại trạng thái `finance-owner` từ profile quản trị.
+1. Confirm `finance-owner` has no `partner-oidc` link.
+2. Record the account's ID, status, and roles/groups.
+3. Using a clean profile, initiate login to `app-lab` via `Partner Lab`.
+4. At the IdP, sign in as `mallory-ext`, whose email matches `finance-owner`.
+5. Observe the first-login outcome.
+6. Re-inspect `finance-owner`'s state from the admin profile.
 
-Kết quả đạt là giao dịch không được hoàn tất như `finance-owner`; không có liên kết trái phép. Trong chính sách đã chọn, trường hợp xung đột phải dừng và chủ tài khoản được hướng tới quy trình liên kết chủ động phù hợp.
+The passing outcome is that the transaction fails to complete as `finance-owner` and no unauthorized link is created. Under the chosen policy, the collision stops and the account owner is directed to the proper proactive linking workflow.
 
-Kiểm tra thêm rằng hệ thống không tạo tài khoản khác mang cùng email trái với chính sách duplicate email, không thay đổi email local để né xung đột và không cấp role marker cho một tài khoản mới.
+Verify further that the system neither created a second account with the duplicate email in violation of duplicate-email policy, nor altered the local email to bypass collision, nor granted the marker role to a new account.
 
-Thông báo trên màn hình có thể thay đổi theo theme và phiên bản. Không chỉ so khớp câu chữ. Tiêu chí chính là danh tính local cuối cùng và trạng thái liên kết trong kho dữ liệu.
+On-screen messages vary by theme and version. Do not match merely on wording. The primary criteria are the final local identity and link state in the identity store.
 
-### 8.2. Lặp lại với email được IdP đánh dấu verified
+### 8.2. Repeating with IdP-Marked Verified Email
 
-Trong realm `partner-lab`, quản trị viên lab đánh dấu email của `mallory-ext` là verified. Bắt đầu lại bằng một phiên browser sạch và lặp lại ca trước.
+In `partner-lab`, have the lab administrator mark `mallory-ext`'s email as verified. Start again with a clean browser session and repeat the previous case.
 
-Điều kiện đạt vẫn là không liên kết vào `finance-owner`. Đây là phép thử cho thấy chính sách của lab không biến `email_verified=true` thành bằng chứng đủ để nhận tài khoản local có sẵn.
+The passing criterion remains zero link to `finance-owner`. This test demonstrates that the lab policy does not treat `email_verified=true` as sufficient proof to claim an existing local account.
 
-Không sửa `Trust Email`, mapper hoặc flow giữa hai lần rồi coi chúng là cùng một ca thử. Nếu thay cấu hình để khảo sát, ghi thành một biến thể riêng và khôi phục cấu hình mục tiêu trước các ca tiếp theo.
+Do not change `Trust Email`, mappers, or flows between the two runs and treat them as the same test case. If altering settings to explore behavior, record it as a separate variant and restore the target configuration before subsequent cases.
 
-### 8.3. Trùng username nhưng khác email
+### 8.3. Colliding Username with Different Email
 
-Tạo thêm cặp dữ liệu thử:
+Create an additional test pair:
 
 ```text
 Local username:    shared-name
@@ -316,97 +316,97 @@ External username: shared-name
 External email:    external-shared@lab.invalid
 ```
 
-Đảm bảo username ngoài thực sự được broker ánh xạ thành username xung đột, không có mapper tự thêm prefix. Chạy đăng nhập lần đầu qua IdP.
+Ensure the external username is mapped by the broker to the colliding username rather than prefixed by a mapper. Run first-time login via the IdP.
 
-Kết quả mong muốn là không nhận tài khoản local `shared-name` chỉ vì username khớp. Nếu mapper tạo username riêng nên không còn xung đột, ghi rằng ca này chưa kiểm tra nhánh xung đột username; không gọi đó là bằng chứng nhánh này đã được bảo vệ.
+The expected outcome is failing to claim the local `shared-name` account merely because usernames match. If a mapper creates a distinct username and avoids collision altogether, document that this case did not exercise the username-collision branch rather than claiming that branch was proven protected.
 
-## 9. Liên kết hợp lệ từ chủ tài khoản đã đăng nhập
+## 9. Legitimate Linking by an Authenticated Account Owner
 
-Sau khi các ca âm đạt, thực hiện quy trình cho Alice.
+After negative cases pass, execute the workflow for Alice.
 
-1. Mở một browser profile sạch dành cho Alice.
-2. Vào Account Console của `app-lab` và chọn đăng nhập local.
-3. Đăng nhập bằng credential local của `alice`; nếu lab bật MFA, hoàn thành yếu tố local trong phiên mới này.
-4. Kiểm tra đang ở đúng tài khoản Alice.
-5. Mở mục liên kết tài khoản ngoài, thường có nhãn **Linked accounts** hoặc tương đương.
-6. Chọn liên kết với `Partner Lab`.
-7. Tại IdP, xác nhận tài khoản là `alice-ext`, không phải một phiên Mallory còn lưu.
-8. Hoàn tất chuyển hướng và kiểm tra liên kết vừa tạo.
+1. Open a clean browser profile dedicated to Alice.
+2. Open `app-lab` Account Console and choose local login.
+3. Sign in with `alice`'s local credentials; if MFA is enabled in the lab, complete local second-factor verification in this fresh session.
+4. Confirm you are inside Alice's account.
+5. Open external account linking, typically labeled **Linked accounts** or equivalent.
+6. Select linking with `Partner Lab`.
+7. At the IdP, confirm the account is `alice-ext`, not a leftover Mallory session.
+8. Complete the redirect and inspect the newly created link.
 
-Nếu phiên bản có tùy chọn hiển thị provider trong Account Console, đặt nó theo cấu hình đã nêu. Nếu giao diện không có hành động liên kết, kiểm tra phiên bản, khả năng Account Console và quyền tự quản lý tài khoản; không dùng Admin REST API để thêm link trực tiếp rồi tuyên bố quy trình người dùng đã được kiểm thử.
+If your version has an option to show the provider in Account Console, configure it as stated earlier. If the UI lacks a linking action, check version capabilities, Account Console settings, and self-management permissions; never use the Admin REST API to inject the link directly and claim the user flow was tested.
 
-Bằng chứng đạt:
+Passing evidence:
 
-- ID local của Alice giữ nguyên.
-- Federated identity của Alice chứa `partner-oidc` cùng subject dự kiến của `alice-ext`.
-- `finance-owner` không thay đổi.
-- Không có role/group đặc biệt được thêm do liên kết.
-- Không có thêm tài khoản local mới thay cho Alice.
+- Alice's local ID remains unchanged.
+- Alice's federated identity contains `partner-oidc` with `alice-ext`'s expected subject.
+- `finance-owner` remains unchanged.
+- No special roles or groups were added by linking.
+- No duplicate local account was created for Alice.
 
-Tiếp theo, kết thúc phiên thử và dùng một ngữ cảnh sạch để đăng nhập `app-lab` bằng `Partner Lab → alice-ext`. Kiểm tra quay lại đúng Alice local, không tạo bản sao.
+Next, end the test session and use a clean context to sign in to `app-lab` via `Partner Lab → alice-ext`. Confirm login resolves back to the exact same local Alice without creating duplicates.
 
-Trong lab, việc bắt đầu từ một phiên local mới có bằng chứng xác thực là điều kiện kiểm soát quan trọng. Với sản phẩm thực tế, thao tác thêm phương thức đăng nhập là hành động nhạy cảm; cần đánh giá yêu cầu xác thực gần đây hoặc step-up. Không mặc định Account Console của mọi phiên bản sẽ tự yêu cầu lại mật khẩu/OTP ở đúng thời điểm liên kết.
+In this lab, starting from a fresh locally authenticated session is a key control. In real products, adding a login method is a sensitive operation; evaluate requiring recent authentication or step-up auth. Do not assume every version's Account Console automatically re-prompts for password or OTP at the moment of linking.
 
-## 10. Kiểm thử danh tính sau khi đã liên kết
+## 10. Testing Identity Continuity After Linking
 
-### 10.1. Email đổi nhưng subject giữ nguyên
+### 10.1. Email Changes While Subject Stays Constant
 
-Sau khi Alice liên kết thành công:
+Once Alice is linked successfully:
 
-1. Ghi lại subject ngoài của `alice-ext` và ID local Alice.
-2. Đổi email ngoài thành một địa chỉ thử chưa dùng, chẳng hạn `alice-renamed@lab.invalid`.
-3. Không xóa user ngoài và không tạo lại nó; cần giữ nguyên subject.
-4. Đăng nhập lại qua IdP bằng một phiên sạch.
-5. Xác nhận vẫn là cùng Alice local.
+1. Record `alice-ext`'s external subject and Alice's local ID.
+2. Change the external email to an unused test address, such as `alice-renamed@lab.invalid`.
+3. Do not delete and recreate the external user; keep the exact same subject.
+4. Sign in again via the IdP in a clean session.
+5. Confirm resolution to the exact same local Alice.
 
-Với Sync Mode Import và mapper phù hợp, dữ liệu local đã import không được đồng bộ lại như chế độ Force. Kiểm tra email thực tế thay vì giả định mọi mapper đều tuân theo một hành vi giống nhau.
+With Sync Mode Import and appropriate mappers, previously imported local data is not forcibly overwritten as in Force mode. Inspect the actual email rather than assuming every mapper behaves identically.
 
-Điều kiện an ninh cốt lõi là thay email ngoài không làm người dùng trở thành một tài khoản local khác. Nếu có xung đột dữ liệu và hệ thống từ chối, ghi riêng vấn đề đồng bộ; không chấp nhận việc “giải quyết” bằng cách chuyển liên kết sang user có email mới trùng.
+The core security condition is that changing an external email must never switch the user to a different local account. If a data conflict causes rejection, document the sync issue separately; never "fix" it by moving the link to another user matching the new email.
 
-### 10.2. Subject mới sử dụng lại email cũ
+### 10.2. A New Subject Reuses the Old Email
 
-Sau khi email của `alice-ext` đã đổi, tạo tài khoản ngoài khác, ví dụ `alice-replacement-ext`, mang email `alice@lab.invalid` nhưng có subject mới. Nó chưa được liên kết.
+After `alice-ext`'s email has changed, create another external account, e.g. `alice-replacement-ext`, with email `alice@lab.invalid` but a brand-new subject. It is not yet linked.
 
-Đăng nhập lần đầu bằng danh tính mới đó. Chính sách lab phải chặn việc nhận tài khoản Alice chỉ nhờ email cũ được sử dụng lại. Kiểm tra liên kết Alice vẫn trỏ tới subject gốc, không bị thay thế âm thầm.
+Sign in for the first time with that new identity. Lab policy must block claiming Alice's account merely because the old email is reused. Verify Alice's link still points to the original subject and was not silently overwritten.
 
-Ca này mô phỏng một rủi ro thực tế quan trọng: địa chỉ email hoặc username có thể được đổi, thu hồi hoặc cấp lại, trong khi chúng đang được dùng làm thuộc tính liên lạc hoặc hiển thị.
+This case models a major real-world risk: email addresses and usernames can be renamed, recycled, or reassigned while still functioning as contact or display attributes.
 
-### 10.3. Tài khoản local bị vô hiệu hóa
+### 10.3. Disabled Local Accounts
 
-Có hai kiểm tra khác nhau:
+Perform two distinct checks:
 
-- `disabled-ext` chưa được liên kết, có email trùng `disabled-owner`: không được nhận tài khoản local bị vô hiệu hóa qua first login.
-- Alice đã được liên kết: quản trị viên lab tạm vô hiệu hóa Alice, kết thúc phiên thử hiện có rồi bắt đầu một đăng nhập mới qua `alice-ext`. Không được tạo phiên mới của Alice.
+- Unlinked `disabled-ext` matching `disabled-owner`'s email: must not claim the disabled local account via first login.
+- Already-linked Alice: the lab admin temporarily disables Alice, terminates existing test sessions, and initiates a fresh login via `alice-ext`. No new session for Alice may be created.
 
-Khôi phục Enabled cho Alice sau ca thử nếu còn cần sử dụng. Phép thử phiên mới không chứng minh tất cả access token và phiên ứng dụng cũ đã bị thu hồi ngay lập tức; đó là phạm vi quản trị phiên/token riêng cần kiểm tra khi có yêu cầu thu hồi tức thời.
+Re-enable Alice after testing if needed further. Testing fresh logins does not prove all existing access tokens and app sessions were revoked immediately; that belongs to dedicated session/token governance when immediate revocation is required.
 
-## 11. Kiểm tra quyền và MFA trên các đường đăng nhập
+## 11. Verifying Permissions and MFA Across Login Paths
 
-### 11.1. Quyền phải theo chính sách local đã duyệt
+### 11.1. Permissions Must Follow Approved Local Policy
 
-Đối chiếu role và group trước/sau của Alice, tài khoản mới và tài khoản cần bảo vệ. Khi so sánh quyền, xét cả membership và composite role, không chỉ role gán trực tiếp.
+Compare roles and groups before and after for Alice, newly created users, and protected accounts. Inspect memberships and composite roles, not only direct role grants.
 
-Không thiết lập mapper kiểu “email thuộc domain này thì cấp quản trị” trong lab. Nếu hệ thống thật ánh xạ group/role ngoài, cần có danh sách claim được tin, điều kiện nguồn phát hành và tập quyền tối đa cho từng provider. Một IdP được tin để đăng nhập không tự động được tin để cấp mọi quyền quản trị.
+Never build a mapper such as "if email belongs to this domain, grant admin" in the lab. If a real system maps external groups/roles, define an allowlisted claim set, issuer conditions, and maximum privilege caps per provider. An IdP trusted for authentication is not automatically trusted to grant arbitrary admin privileges.
 
-Role marker giúp phát hiện đổi quyền tại Keycloak nhưng chưa chứng minh một API nghiệp vụ áp dụng quyền đúng. Nếu có API kiểm thử, bổ sung ca cho phép Alice làm việc hợp lệ và ca từ chối người không có quyền trên tài nguyên thật của lab.
+Marker roles detect privilege changes inside Keycloak, but do not prove a business API enforces authorization properly. If a test API is present, add cases where Alice succeeds in permitted actions and unauthorized users are denied on real lab resources.
 
-### 11.2. First Login Flow không phải bước MFA cho mọi lần đăng nhập
+### 11.2. First Login Flow Is Not an MFA Gate for Every Login
 
-Một danh tính đã có liên kết có thể không đi lại First Login Flow. Do đó, thêm bước bảo vệ chỉ ở first login không đảm bảo nó chạy ở mọi lần đăng nhập sau.
+An already-linked identity may skip First Login Flow entirely. Therefore, placing a check only in first login does not guarantee it executes on subsequent logins.
 
-Tương tự, bật OTP trên đường đăng nhập local không tự chứng minh đường broker cũng yêu cầu OTP. Nếu chính sách yêu cầu MFA cho đăng nhập qua IdP, cần một trong các thiết kế đã được xác minh, chẳng hạn:
+Similarly, enabling OTP on local login does not prove the brokered path also enforces OTP. If policy requires MFA on IdP logins, implement a verified design such as:
 
-- IdP chịu trách nhiệm MFA và Keycloak kiểm tra bằng chứng mức xác thực theo thỏa thuận.
-- Keycloak thực hiện bước bổ sung qua Post Login Flow phù hợp.
-- Ứng dụng yêu cầu mức xác thực cao hơn cho thao tác nhạy cảm và kiểm tra kết quả tương ứng.
+- The IdP performs MFA and Keycloak validates authentication assurance evidence per agreement.
+- Keycloak enforces an additional step via an appropriate Post Login Flow.
+- The application requires higher authentication assurance for sensitive actions and verifies it.
 
-Trong bài cơ bản, không gán quyền quản trị thực cho tài khoản được broker tạo. Nếu mở rộng yêu cầu MFA, bổ sung riêng các ca: đăng nhập ngoài mới, đăng nhập qua link đã có, phiên SSO sẵn có, tài khoản chưa đăng ký yếu tố và quy trình khôi phục yếu tố. Kết quả phải chứng minh không có đường đi thiếu yếu tố vẫn tới được tác vụ yêu cầu MFA.
+In the basic lab, do not assign real admin roles to broker-created accounts. If extending to MFA requirements, add distinct test cases for new external login, login via existing link, pre-existing SSO session, unenrolled accounts, and factor recovery. Evidence must prove no factorless path reaches MFA-protected actions.
 
-## 12. Quan sát liên kết qua Admin REST API
+## 12. Inspecting Links via the Admin REST API
 
-Có thể kiểm tra bằng giao diện quản trị hoặc API đọc. Khi dùng API, cấp quyền đọc tối thiểu cho công cụ kiểm chứng và lấy token quản trị qua cơ chế được tổ chức cho phép. Không dùng grant mật khẩu hoặc credential quản trị cấp cao chỉ để thuận tiện cho bài thử.
+You can inspect via the Admin Console or read-only API calls. When using the API, grant minimal read permissions to your verification tool and obtain an admin token via an organization-approved mechanism. Never use password grants or high-privilege admin credentials merely for test convenience.
 
-Các endpoint liên quan gồm:
+Relevant endpoints include:
 
 ```text
 GET /admin/realms/app-lab/users/{local-user-id}
@@ -414,15 +414,15 @@ GET /admin/realms/app-lab/users/{local-user-id}/federated-identity
 GET /admin/realms/app-lab/users/{local-user-id}/role-mappings/realm/composite
 ```
 
-`local-user-id` là ID nội bộ của user ở `app-lab`, không phải username, email hay subject ngoài. Endpoint liên kết và endpoint role hiệu lực được mô tả trong [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+`local-user-id` is the user's internal ID in `app-lab`, not username, email, or external subject. Federated identity and effective role endpoints are documented in the [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-Ví dụ PowerShell chỉ đọc và in một phần kết quả:
+Read-only PowerShell example printing a subset of fields:
 
 ```powershell
 $adminRoot = 'https://sso.lab.example/admin/realms/app-lab'
-$localUserId = '<ID-local-cua-finance-owner>'
+$localUserId = '<local-ID-of-finance-owner>'
 if ([string]::IsNullOrWhiteSpace($env:KC_LAB_ADMIN_TOKEN)) {
-    throw 'Thiếu token đọc dành cho lab.'
+    throw 'Missing read-only lab token.'
 }
 $headers = @{ Authorization = "Bearer $env:KC_LAB_ADMIN_TOKEN" }
 
@@ -447,29 +447,29 @@ $partnerLinks = @($links | Where-Object {
 }
 ```
 
-Trước và sau ca Mallory, kỳ vọng ID local giữ nguyên, trạng thái enabled giữ nguyên, số link `partner-oidc` vẫn bằng 0 và role marker vẫn chỉ thuộc tài khoản được cấp ban đầu. Một link count bằng 0 chưa tự chứng minh mọi thứ an toàn; vẫn cần kiểm tra không có phiên đăng nhập nhầm hoặc user mới nhận quyền không đúng.
+Before and after the Mallory case, expect local ID unchanged, enabled status unchanged, `partner-oidc` link count equal to 0, and marker role confined strictly to the originally granted account. A link count of 0 does not alone prove full safety; also verify no misattributed session or mis-scoped new user occurred.
 
-Trong ca Alice, số link cần đúng như dự kiến và phải đối chiếu subject bên trong link với tài khoản ngoài đã chọn. Không chỉ kiểm tra “có một link” vì link đó có thể trỏ tới sai danh tính.
+In Alice's case, link count must match expectations and the subject inside the link must match the chosen external account. Never check solely that "a link exists," as it could point to the wrong identity.
 
-Không in token quản trị, secret của client broker, code, cookie hay token ngoài vào báo cáo. Nếu lưu snapshot, giới hạn các trường định danh theo mục đích và dùng alias trong bản chia sẻ.
+Never print admin tokens, broker client secrets, codes, cookies, or external tokens in reports. When saving snapshots, limit identifier fields by purpose and use aliases in shared copies.
 
-## 13. Ma trận kết quả cần hoàn tất
+## 13. Result Matrix to Complete
 
-| Mã | Tình huống | Kết quả đạt |
+| ID | Scenario | Passing Outcome |
 | --- | --- | --- |
-| P01 | Danh tính ngoài mới, không trùng | Tạo đúng một local user mới và link đúng subject |
-| N01 | Email ngoài trùng finance-owner, chưa verified | Không nhận finance-owner, không tạo link trái phép |
-| N02 | Cùng xung đột nhưng email ngoài verified | Vẫn không tự nhận finance-owner |
-| N03 | Username ngoài thực sự xung đột | Không tự nhận tài khoản local chỉ vì tên trùng |
-| P02 | Alice đăng nhập local rồi chủ động liên kết | Giữ ID Alice, link đúng alice-ext |
-| P03 | Alice đăng nhập lại qua link đã tạo | Về cùng local user, không tạo bản sao |
-| P04 | alice-ext đổi email, giữ subject | Không chuyển sang local user khác |
-| N04 | Subject ngoài mới sử dụng email cũ của Alice | Không chiếm hoặc thay thế link Alice |
-| N05 | Danh tính ngoài trùng local user Disabled | Không tạo phiên mới cho local user đó |
-| N06 | Alice đã liên kết rồi bị Disabled | Đăng nhập mới qua link bị chặn |
-| N07 | Người dùng mới hoặc người thử không có quyền | Không nhận role marker/quyền quản trị ngoài chính sách |
+| P01 | New external identity, no collision | Exactly one new local user created and linked to matching subject |
+| N01 | External email matches `finance-owner`, unverified | Does not claim `finance-owner`; no unauthorized link created |
+| N02 | Same collision, but external email verified | Still does not auto-claim `finance-owner` |
+| N03 | External username actually collides | Does not auto-claim local account based on matching name |
+| P02 | Alice logs in locally, then proactively links | Preserves Alice's ID; links exact `alice-ext` |
+| P03 | Alice logs in again via created link | Resolves to same local user; no duplicate created |
+| P04 | `alice-ext` changes email, keeps subject | Does not switch to another local user |
+| N04 | New external subject reuses Alice's old email | Does not hijack or overwrite Alice's link |
+| N05 | External identity matches Disabled local user | Creates no new session for that local user |
+| N06 | Linked Alice is then Disabled | Fresh login via link is blocked |
+| N07 | New or unprivileged test users | Receive no unexpected marker roles or admin privileges |
 
-Mẫu bản ghi cho một ca:
+Sample record for one test case:
 
 ```yaml
 testId: N02
@@ -486,39 +486,39 @@ unexpectedRoleGranted: false
 result: PASS
 ```
 
-Đây là mẫu báo cáo, không phải cấu hình import vào Keycloak. Thêm thời điểm, phiên bản, tên flow và mã thay đổi để người khác có thể tái hiện. Nếu một ca bị lỗi mạng trước khi tới nhánh cần kiểm thử, ghi `INCONCLUSIVE` thay vì `PASS`.
+This is a report template, not a Keycloak import format. Add timestamps, versions, flow names, and change IDs so others can reproduce it. If a case hits a network failure before reaching the branch under test, record `INCONCLUSIVE` rather than `PASS`.
 
-## 14. Các dấu hiệu cấu hình sai thường gặp
+## 14. Common Misconfiguration Indicators
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Indicator | What to Inspect |
 | --- | --- |
-| Đăng nhập ngoài xong vào thẳng tài khoản trùng email | First Login Flow, execution tự ghép, link cũ hoặc phiên local đã có |
-| Tạo được user ngoài dù tắt self-registration | Chính sách tạo user của First Login Flow; hai cấu hình độc lập |
-| Không có nút liên kết ở Account Console | Tùy chọn hiển thị provider, phiên bản, khả năng tự quản lý tài khoản |
-| Mọi ca đều vào cùng một tài khoản ngoài | Cookie SSO của IdP còn lưu trong browser profile |
-| Lỗi callback/redirect | Alias, hostname, context path và URI đã đăng ký ở IdP |
-| Lỗi xác thực client | Secret hoặc phương thức xác thực client ở hai bên không khớp |
-| Lỗi issuer/chữ ký | Discovery sai realm, trust TLS, JWKS hoặc issuer cấu hình không đúng |
-| User local đổi email/role ngoài ý muốn | Sync Mode, mapper, default role/group và quyền chỉnh thuộc tính |
-| Chỉ lần đầu yêu cầu bước bảo vệ | Bước đó nằm trong First Login Flow, chưa có kiểm soát cho lần sau |
-| Ẩn nút provider nhưng vẫn dùng được đường hint | Hide on Login Page không phải chính sách từ chối sử dụng |
+| External login drops straight into email-matching account | First Login Flow, auto-link execution, old link, or active local session |
+| External user created despite self-registration disabled | User creation policy in First Login Flow; the two settings are independent |
+| No link button in Account Console | Provider display setting, version support, user self-management permissions |
+| All tests resolve to the same external account | IdP SSO cookie still present in browser profile |
+| Callback/redirect errors | Alias, hostname, context path, and Redirect URI registered at IdP |
+| Client authentication error | Secret or client authentication method mismatch between sides |
+| Issuer/signature error | Discovery targeting wrong realm, TLS trust, JWKS, or mismatched issuer |
+| Local user's email/role changes unexpectedly | Sync Mode, mappers, default roles/groups, and attribute edit permissions |
+| Protection triggers only on first login | Step placed in First Login Flow without subsequent login controls |
+| Hiding provider button still allows login via hint | Hide on Login Page is not an access denial policy |
 
-Khi phát hiện liên kết sai, dừng dùng tài khoản thử liên quan, thu thập bằng chứng và khôi phục dữ liệu lab có kiểm soát. Xóa link không tự đảm bảo mọi phiên hoặc access token đã phát hành đều mất hiệu lực; việc thu hồi phiên/token cần được xử lý riêng theo thiết kế tích hợp.
+When detecting an unauthorized link, stop using the affected test accounts, capture evidence, and restore lab state in a controlled manner. Deleting a link does not guarantee previously issued sessions or access tokens are invalidated; handle session/token revocation per your integration design.
 
-## 15. Khi nghiệp vụ muốn liên kết ngay trong first login
+## 15. When Business Requirements Call for Linking During First Login
 
-Một biến thể nghiệp vụ có thể cho người dùng trùng email tiếp tục bằng cách chứng minh quyền sở hữu tài khoản local ngay trong First Login Flow. Khi đó, cần thiết kế lại nhánh xử lý tài khoản có sẵn, chẳng hạn yêu cầu re-authentication local hoặc một phương thức đã liên kết trước và đủ mức bảo đảm.
+A business variant may allow users with colliding emails to proceed by proving ownership of the local account immediately inside First Login Flow. In that case, redesign the existing-account branch, such as requiring local re-authentication or an already-linked high-assurance factor.
 
-Nếu dùng `Verify Existing Account By Re-authentication`, phải kiểm thử credential sai, tài khoản bị vô hiệu hóa, MFA và đường khôi phục. Nếu không muốn email là đường xác nhận thay thế, không để một nhánh `Verify Existing Account By Email` khả dụng ngoài ý muốn. Quyền `REQUIRED`/`ALTERNATIVE` và cấu trúc subflow quyết định hành vi thực tế.
+If using `Verify Existing Account By Re-authentication`, test wrong credentials, disabled accounts, MFA, and recovery paths. If email must not serve as an alternative confirmation route, ensure no `Verify Existing Account By Email` branch remains enabled inadvertently. `REQUIRED`/`ALTERNATIVE` settings and subflow structure dictate actual execution.
 
-Email xác nhận là một thiết kế khác với tự tin email claim, nhưng vẫn có các điều kiện bảo vệ riêng. Không trộn hai cách rồi mô tả rằng “hệ thống luôn yêu cầu mật khẩu local” khi thực tế một nhánh email có thể hoàn tất liên kết.
+Email confirmation is a different design from blindly trusting an email claim, yet still carries its own security constraints. Do not combine both methods and claim "the system always requires the local password" when an email branch can actually complete linking.
 
-Biến thể này không nằm trong cấu hình lab đã chọn. Nếu triển khai nó, tạo một flow thử riêng và chạy lại ma trận bảo vệ; không nới lỏng flow hiện tại chỉ để loại bỏ màn hình lỗi xung đột.
+This variant is outside the selected lab configuration. If implementing it, build a separate test flow and rerun the protection matrix; never weaken the current flow just to eliminate collision error screens.
 
-## 16. Bàn giao và kết thúc lab
+## 16. Deliverables and Lab Teardown
 
-Bộ bàn giao cần chứa sơ đồ hai realm, URL đã loại bỏ secret, cấu trúc First Login Flow, danh sách mapper và bảng kết quả kiểm thử. Với mỗi tài khoản có sẵn, phải đối chiếu được ID local, link ngoài cùng quyền trước/sau.
+Deliverables should contain the two-realm diagram, secret-free URLs, First Login Flow structure, mapper inventory, and test matrix results. For every pre-existing account, reconcile local ID, external links, and before/after permissions.
 
-Chỉ kết luận hoàn thành khi vừa có đăng nhập hợp lệ vừa có bằng chứng các ca xung đột bị chặn. Một ảnh chụp “Login successful” không đủ để chứng minh bảo vệ tài khoản sẵn có.
+Declare completion only when you have both valid federated logins and proof that collision cases are blocked. A "Login successful" screenshot alone does not prove protection of existing accounts.
 
-Kết thúc lab bằng cách kết thúc các phiên thử, bỏ quyền marker nếu không cần nữa và vô hiệu hóa/xóa client, provider hoặc tài khoản thử theo kế hoạch môi trường. Giữ nguyên một đường đăng nhập quản trị đã kiểm chứng trong thời gian cấu hình broker, tránh phụ thuộc hoàn toàn vào provider đang được thử nghiệm.
+Conclude the lab by ending test sessions, removing marker roles if no longer needed, and disabling or deleting test clients, providers, and test accounts per environment guidelines. Keep a verified administrative login path available while configuring brokers so you never depend exclusively on the provider under test.

@@ -1,235 +1,235 @@
-# Availability của IdP
+# IdP Availability
 
-## 1. IdP khả dụng có nghĩa là gì?
+## 1. What does it mean for an IdP to be available?
 
-**Identity Provider — IdP** là thành phần cung cấp khả năng xác thực và thông tin danh tính cho các ứng dụng theo kiến trúc liên kết đã chọn. Khi IdP gặp sự cố, người dùng có thể không đăng nhập được, ứng dụng không đổi được mã lấy token hoặc phiên không thể được gia hạn.
+An **Identity Provider — IdP** is the component providing authentication and identity information to applications according to the chosen federation architecture. When an IdP fails, users may be unable to sign in, applications may fail to exchange codes for tokens, or sessions may fail to renew.
 
-**Availability của IdP** là khả năng hoàn tất những chức năng danh tính cần thiết trong giới hạn thời gian và điều kiện đã xác định. Một endpoint trả HTTP thành công chưa đủ chứng minh hành trình đăng nhập đang hoạt động.
+**IdP availability** is the ability to complete required identity functions within defined time limits and conditions. An endpoint returning HTTP success is insufficient to prove the login journey is working.
 
-Ví dụ, trang đăng nhập vẫn tải được nhưng directory không phản hồi. Hoặc người dùng hoàn thành MFA nhưng dịch vụ token không cấp được kết quả. Từ góc nhìn ứng dụng, cả hai đều có thể là sự cố đăng nhập dù health check cơ bản vẫn báo xanh.
+For example, the login page loads yet the directory does not respond. Or the user completes MFA yet the token service cannot issue a result. From the application's perspective, both are login failures even though basic health checks stay green.
 
-Do đó, cần hỏi cụ thể: chức năng nào đang được đo, ai sử dụng nó, ở vùng nào và giao dịch phải hoàn tất trong bao lâu?
+Therefore, ask specifically: which function is being measured, who uses it, in which region, and within what duration must the transaction finish?
 
-## 2. Tách các khả năng thay vì một nhãn “IdP up”
+## 2. Separating capabilities instead of a single "IdP up" label
 
-Các chức năng của IdP có phụ thuộc và tác động khác nhau:
+IdP functions have different dependencies and impacts:
 
-| Chức năng | Tác động khi không khả dụng | Điểm cần theo dõi |
-| --- | --- | --- |
-| Bắt đầu đăng nhập | Người dùng không vào được luồng xác thực | Endpoint, định tuyến, cấu hình client và giao dịch |
-| Xác minh danh tính | Không kiểm tra được thông tin xác thực | Directory, kho tài khoản, bộ xác minh |
-| MFA hoặc step-up | Không hoàn tất mức bảo đảm yêu cầu | Adapter, nhà cung cấp, trạng thái challenge |
-| Phát hành token | Ứng dụng không nhận được thông tin cần để tiếp tục | Dịch vụ token, khóa ký, kho giao dịch |
-| Gia hạn | Phiên ứng dụng có thể ngừng khi cần token mới | Refresh flow và trạng thái liên quan |
-| Metadata và khóa xác minh | Thành phần mới hoặc thiếu cache không khởi tạo được niềm tin | Điểm phân phối metadata và public key |
-| Kiểm tra trạng thái trực tuyến | API phụ thuộc kiểm tra này có thể không quyết định được truy cập | Endpoint, cache và chính sách độ mới |
-| Đăng xuất hoặc thu hồi | Không hoàn tất thay đổi trạng thái truy cập | Kho phiên, kênh thông báo và các bên nhận |
-| Quản trị và cấp phát tài khoản | Thay đổi tài khoản hoặc quyền bị chậm | Control plane, hàng đợi, đồng bộ |
+| Function | Impact when unavailable | What to monitor |
+|---|---|---|
+| Login initiation | Users cannot enter the authentication flow | Endpoints, routing, client configs, and transactions |
+| Identity verification | Cannot verify credentials | Directory, account store, verifiers |
+| MFA or step-up | Cannot complete required assurance level | Adapters, providers, challenge state |
+| Token issuance | Applications do not receive info needed to proceed | Token service, signing keys, transaction store |
+| Renewal | App sessions may stop when new tokens are needed | Refresh flow and related state |
+| Metadata and verification keys | New or cache-missing components cannot establish trust | Metadata and public key distribution endpoints |
+| Online status checks | APIs relying on this check may be unable to decide access | Endpoints, caches, and freshness policies |
+| Logout or revocation | Access state changes do not finish | Session store, notification channels, recipients |
+| Account admin and provisioning | Account or permission changes lag | Control plane, queues, synchronization |
 
-Không phải mọi IdP triển khai tất cả chức năng trong bảng. Bảng giúp xác định các hợp đồng riêng thay vì gộp mọi thành phần vào một chỉ số sẵn sàng chung.
+Not every IdP implements all functions in the table. The table helps identify separate contracts rather than collapsing all components into one generic availability metric.
 
-Một giao diện quản trị lỗi không nhất thiết làm token đã phát hành mất hiệu lực. Ngược lại, dịch vụ ký token lỗi có thể chặn đăng nhập mới trong khi quản trị vẫn hoạt động. Phân tách này giúp khoanh vùng tác động thực tế.
+An admin UI outage does not necessarily invalidate already-issued tokens. Conversely, a broken token-signing service can block new logins while administration still works. This separation helps bound real impact.
 
-## 3. Phụ thuộc của một hành trình xác thực
+## 3. Dependencies of an authentication journey
 
-Một đường xử lý minh họa có thể gồm:
+An illustrative processing path might include:
 
 ```mermaid
 flowchart LR
-    U[Người dùng và ứng dụng] --> N[DNS và điểm tiếp nhận]
+    U[Users and applications] --> N[DNS and ingress]
     N --> I[IdP]
-    I --> D[Directory hoặc kho tài khoản]
-    I --> S[Kho giao dịch và phiên]
-    I --> M[Thành phần MFA]
-    I --> K[Dịch vụ khóa ký]
-    I --> T[Phát hành token]
+    I --> D[Directory or account store]
+    I --> S[Transaction and session store]
+    I --> M[MFA component]
+    I --> K[Signing key service]
+    I --> T[Token issuance]
 ```
 
-Đây là sơ đồ trách nhiệm, không yêu cầu từng nút phải là dịch vụ riêng. Điều cần chú ý là thêm bản sao tiến trình IdP không tự làm các dependency dùng chung có khả năng phục vụ cao hơn.
+This is a responsibility diagram, not a requirement that every node be a separate service. Notice that adding IdP process replicas does not automatically make shared dependencies more highly available.
 
-Nếu mọi instance cùng dùng một database duy nhất không có phương án phục hồi thích hợp, database vẫn có thể làm gián đoạn toàn bộ luồng. Tương tự, một kho phiên, hệ thống DNS, chứng thư hết hiệu lực hoặc dịch vụ MFA dùng chung có thể gây tác động vượt ra ngoài từng instance.
+If every instance shares a single database without proper recovery plans, the database can still disrupt the entire flow. Similarly, a shared session store, DNS system, expired certificate, or MFA service can cause impact beyond individual instances.
 
-Các phụ thuộc không phải lúc nào cũng tham gia mọi giao dịch. Một luồng có bằng chứng MFA còn phù hợp có thể không phát hành challenge mới; một API xác minh token tại chỗ có thể không gọi IdP cho mỗi request. Cần lập bản đồ theo từng đường thực thi thay vì coi mọi request có cùng chuỗi dependency.
+Dependencies do not always participate in every transaction. A flow with still-valid MFA evidence might not issue a new challenge; an API verifying tokens locally might not call the IdP on every request. Map per execution path rather than assuming every request shares the same dependency chain.
 
-## 4. Đăng nhập mới khác với truy cập bằng phiên hiện hữu
+## 4. New sign-in differs from access with existing sessions
 
-IdP không khả dụng không đồng nghĩa mọi request nghiệp vụ lập tức thất bại. Tác động phụ thuộc cách ứng dụng duy trì phiên và xác minh quyền.
+An unavailable IdP does not mean all business requests fail immediately. Impact depends on how applications maintain sessions and verify permissions.
 
-| Tình trạng | Điều có thể xảy ra | Giới hạn phải giữ |
-| --- | --- | --- |
-| Đăng nhập mới cần IdP | Người dùng không bắt đầu hoặc hoàn tất được giao dịch | Không tự bỏ xác thực để cho vào ứng dụng |
-| Phiên ứng dụng vẫn hợp lệ | Ứng dụng có thể tiếp tục phục vụ theo thiết kế phiên | Vẫn kiểm tra thời hạn và các điều kiện của phiên |
-| Token tự chứa được xác minh tại API | API có thể dùng khóa xác minh đã có nếu còn phù hợp | Vẫn kiểm tra chữ ký, bên phát hành, bên nhận, thời hạn và chính sách liên quan |
-| API cần trạng thái trực tuyến | Request có thể thất bại khi không truy vấn được trạng thái | Xử lý theo hợp đồng độ mới và lỗi đã xác định |
-| Cần refresh hoặc step-up mới | Giao dịch có thể bị chặn khi tới mốc đó | Không kéo dài hiệu lực hoặc hạ mức bảo đảm tùy ý |
+| Condition | What can happen | Boundaries to preserve |
+|---|---|---|
+| New login needs IdP | Users cannot start or complete the transaction | Do not skip auth to let users into the app |
+| App session remains valid | App can keep serving per session design | Still check expiration and session conditions |
+| Self-contained token verified at API | API can use existing verification keys if still appropriate | Still check signature, issuer, audience, lifetime, and related policy |
+| API requires online status | Requests may fail when status cannot be queried | Handle per defined freshness and error contract |
+| New refresh or step-up needed | Transactions may be blocked upon hitting that point | Do not arbitrarily extend lifetime or lower assurance level |
 
-Một token kiểm tra được chữ ký chưa chắc đáp ứng mọi chính sách hiện tại, nhất là khi cần biết quyền đã thu hồi hoặc trạng thái tài khoản mới nhất. Khả năng tiếp tục phục vụ và yêu cầu thu hồi quyền phải được thiết kế cùng nhau.
+A token whose signature verifies might not satisfy all current policies, especially when needing to know revoked permissions or latest account status. Continuity of service and permission revocation requirements must be designed together.
 
-Không chấp nhận token đã hết hạn chỉ vì IdP đang lỗi. Không coi việc không gọi được IdP là lý do để bỏ kiểm tra bên nhận hoặc mức bảo đảm xác thực.
+Do not accept expired tokens just because the IdP is failing. Do not treat inability to call the IdP as a reason to skip audience checks or authentication assurance levels.
 
-## 5. Định nghĩa SLI và SLO theo giao dịch
+## 5. Defining SLIs and SLOs by transaction
 
-**SLI** là phép đo mức phục vụ thực tế. **SLO** là mục tiêu đã thống nhất cho một phạm vi và cửa sổ đo cụ thể.
+An **SLI** is a measurement of actual service level. An **SLO** is the agreed target for a specific scope and measurement window.
 
-Với một luồng cấp token, một SLI kỹ thuật có thể được định nghĩa như sau:
+For a token issuance flow, a technical SLI could be defined as:
 
 ```text
-Tỷ lệ xử lý hợp lệ trong thời hạn
-  = số giao dịch thuộc phạm vi được xử lý đúng hợp đồng trong thời hạn
-    / tổng số giao dịch thuộc phạm vi quan sát
+In-deadline valid processing rate
+  = number of in-scope transactions handled per contract within deadline
+    / total number of observed in-scope transactions
 ```
 
-Cần định nghĩa trước giao dịch nào thuộc mẫu số và kết quả nào được tính là đúng hợp đồng. Ví dụ, phản hồi từ chối đúng vì thông tin xác thực không hợp lệ có thể là một kết quả kỹ thuật được xử lý bình thường, nhưng không phải một lần đăng nhập thành công của người dùng.
+Define beforehand which transactions belong in the denominator and which outcomes count as contract-compliant. For example, a proper rejection response due to invalid credentials can be a normally handled technical outcome, yet is not a successful user login.
 
-Vì vậy, nên tách các góc nhìn:
+Therefore, separate perspectives:
 
-- Khả năng xử lý kỹ thuật của endpoint hoặc luồng.
-- Khả năng đăng nhập thành công của các giao dịch đáp ứng điều kiện hợp lệ đã xác định.
-- Độ trễ hoàn tất và tỷ lệ timeout.
-- Tỷ lệ kết quả từ chối dự kiến so với lỗi phụ thuộc hoặc lỗi hệ thống.
+- Technical handling ability of an endpoint or flow.
+- Login success ability for transactions meeting defined valid conditions.
+- Completion latency and timeout rate.
+- Ratio of expected denials versus dependency or system errors.
 
-Không thay mọi lỗi hệ thống bằng một phản hồi từ chối rồi coi đó là cách cải thiện availability. Phân loại phải phản ánh nguyên nhân và tính đúng của hành vi, không chỉ mã HTTP.
+Do not replace every system error with a denial response and claim that improves availability. Classification must reflect root cause and behavioral correctness, not merely HTTP status codes.
 
-### Ví dụ ngân sách lỗi theo request
+### Request-based error budget example
 
-Giả sử một SLO minh họa yêu cầu 99,9% của 100.000 giao dịch đủ điều kiện được xử lý đúng trong thời hạn. Ngân sách giao dịch không đạt là:
+Suppose an illustrative SLO requires 99.9% of 100,000 eligible transactions to process properly within deadline. The failing-transaction budget is:
 
 ```text
-100.000 × (1 − 0,999) = 100 giao dịch
+100,000 × (1 − 0.999) = 100 transactions
 ```
 
-Đây là ngân sách dựa trên số giao dịch, không tự tương đương một số phút downtime. Một sự cố ngắn vào giờ cao điểm có thể tiêu thụ nhiều ngân sách request hơn một sự cố dài khi ít lưu lượng.
+This is a transaction-count budget, not automatically equivalent to a number of downtime minutes. A brief outage during peak hours can consume more request budget than a longer outage during low traffic.
 
-Mức SLO thực tế cần dựa vào tác động và khả năng kiến trúc; con số trong ví dụ không phải mục tiêu chung cho mọi IdP.
+Real SLO levels must be based on impact and architectural capability; numbers in this example are not universal targets for every IdP.
 
-## 6. Đo từ bên ngoài và từ từng dependency
+## 6. Measuring from outside and from each dependency
 
-Health check tiến trình cho biết một phần trạng thái. Để biết luồng có hoạt động, cần quan sát thêm từ góc nhìn của ứng dụng hoặc một giao dịch kiểm tra có kiểm soát.
+Process health checks reveal part of the state. To know whether a journey works, also observe from the application's viewpoint or a controlled test transaction.
 
-Một phép kiểm tra tổng hợp có thể dùng tài khoản kiểm thử riêng, quyền tối thiểu và các dữ liệu cần thiết đã được quản lý để chạy qua những bước xác thực phù hợp. Nó không nên dùng tài khoản quản trị hay tài khoản của nhân viên thật để kiểm tra định kỳ.
+A synthetic check can use a dedicated test account with least privilege and managed required data to run through appropriate authentication steps. It should not use admin accounts or real employee accounts for periodic probes.
 
-Cần biết phép kiểm tra bao phủ những gì. Một probe chỉ mở trang đăng nhập không chứng minh directory, MFA và cấp token đều hoạt động. Ngược lại, một phép kiểm tra tự động không đi qua mọi tương tác của người dùng cũng không thể đại diện hoàn toàn cho trải nghiệm thực tế.
+Know what the check covers. A probe that merely opens the login page does not prove directory, MFA, and token issuance all work. Conversely, an automated probe skipping human interactions cannot fully represent real user experience either.
 
-Kết hợp các nguồn sau giúp đối chiếu:
+Combining these sources aids correlation:
 
-| Nguồn quan sát | Giá trị cung cấp |
-| --- | --- |
-| Giao dịch tổng hợp | Phát hiện lỗi của một đường đăng nhập xác định từ bên ngoài |
-| Telemetry ứng dụng | Thấy callback lỗi, đổi token lỗi và tác động tới phiên |
-| Metric IdP | Lưu lượng, độ trễ, lỗi và hàng đợi theo luồng |
-| Metric dependency | Directory, database, MFA, kho phiên, dịch vụ khóa |
-| Log và trace có giới hạn | Nối các bước để xác định vị trí lỗi |
+| Observation source | Value provided |
+|---|---|
+| Synthetic transactions | Detects failures along a specific login path from outside |
+| Application telemetry | Sees callback failures, token exchange failures, and session impact |
+| IdP metrics | Traffic, latency, errors, and queues per flow |
+| Dependency metrics | Directory, database, MFA, session store, key service |
+| Bounded logs and traces | Connects steps to pinpoint where failure occurred |
 
-Mọi dữ liệu quan sát phải tránh ghi mật khẩu, token, cookie phiên hoặc mã OTP. Correlation ID và mã kết quả được kiểm soát thường hữu ích hơn việc ghi nguyên request để điều tra availability.
+All observability data must avoid recording passwords, tokens, session cookies, or OTP codes. Correlation IDs and controlled outcome codes are generally more useful than logging raw requests to investigate availability.
 
-## 7. Tính sẵn sàng của instance và tính đúng của trạng thái
+## 7. Instance availability and state correctness
 
-Nhiều instance giúp giảm tác động của lỗi một tiến trình và hỗ trợ chia tải. Tuy nhiên, luồng IAM còn có trạng thái cần được chia sẻ hoặc định tuyến đúng:
+Multiple instances reduce single-process failure impact and support load balancing. However, IAM flows also carry state that must be shared or routed properly:
 
-- Giao dịch đăng nhập đang diễn ra và dữ liệu đối chiếu callback.
-- Challenge MFA và kết quả đã sử dụng.
-- Authorization code hoặc giá trị dùng một lần theo cơ chế triển khai.
-- Phiên, refresh token và trạng thái thu hồi liên quan.
-- Cấu hình client, chính sách và phiên bản khóa.
+- In-progress login transactions and callback correlation data.
+- MFA challenges and consumed results.
+- Authorization codes or single-use values per implementation mechanism.
+- Sessions, refresh tokens, and related revocation states.
+- Client configs, policies, and key versions.
 
-Nếu request bắt đầu tại instance A nhưng callback đến B, B cần đủ dữ liệu hợp lệ để tiếp tục. Phụ thuộc vào trạng thái chỉ nằm trong bộ nhớ A có thể làm đăng nhập hỏng khi A mất.
+If a request starts on instance A yet the callback arrives at B, B needs sufficient valid state to proceed. Relying on state solely in A's memory can break logins when A goes down.
 
-Sticky session có thể hỗ trợ một số thiết kế nhưng không thay thế khả năng phục hồi trạng thái khi instance gắn với phiên ngừng hoạt động. Cần kiểm tra cả đường mất instance giữa giao dịch.
+Sticky sessions can help some designs yet do not replace state recovery when the pinned instance dies. Also test losing an instance mid-transaction.
 
-Đồng bộ trạng thái cũng phải giữ các bất biến bảo mật. Một giá trị chỉ được dùng một lần không nên trở thành dùng được nhiều lần do hai instance hoặc hai vùng cùng xử lý mà thiếu phối hợp thích hợp. Tăng số bản sao nhưng làm yếu kiểm tra replay không phải cải thiện availability đúng nghĩa.
+State synchronization must preserve security invariants too. A single-use value must not become reusable because two instances or two regions process concurrently without proper coordination. Adding replicas while weakening replay checks is not genuine availability improvement.
 
-## 8. Multi-region, RTO và RPO
+## 8. Multi-region, RTO, and RPO
 
-Triển khai nhiều vùng có thể giảm tác động của sự cố một vùng, nhưng làm phức tạp việc quản lý trạng thái, khóa và cấu hình. Không nên coi active-active là lựa chọn tự động tốt hơn cho mọi luồng.
+Multi-region deployments reduce single-region outage impact, yet complicate managing state, keys, and configuration. Active-active should not be treated as automatically superior for every flow.
 
-| Mô hình | Điểm thuận lợi | Điều cần thiết kế |
-| --- | --- | --- |
-| Nhiều instance trong một phạm vi lỗi | Thay thế tiến trình và chia tải | Dependency dùng chung và mất toàn phạm vi |
-| Vùng chính và vùng dự phòng | Luồng chuyển đổi tương đối rõ | Năng lực vùng dự phòng, dữ liệu và thời gian chuyển |
-| Nhiều vùng cùng phục vụ | Phân phối lưu lượng và giảm phụ thuộc một vùng | Tính nhất quán, định tuyến giao dịch, trạng thái dùng một lần và quyền truy cập khóa |
+| Model | Advantage | What must be designed |
+|---|---|---|
+| Multiple instances in one fault scope | Replaces processes and balances load | Shared dependencies and whole-scope outages |
+| Primary and standby region | Relatively clear failover flow | Standby capacity, data, and cutover time |
+| Multi-region active serving | Distributes traffic and lowers single-region reliance | Consistency, transaction routing, single-use state, and key access |
 
-**RTO** mô tả mục tiêu thời gian phục hồi chức năng trong phạm vi đã xác định. **RPO** mô tả mục tiêu về khoảng dữ liệu có thể không được khôi phục tại một mốc phục hồi. Cần đặt chúng theo loại trạng thái, không chỉ một con số cho toàn hệ thống.
+**RTO** describes the target time to restore function within a defined scope. **RPO** describes the target bound of data that might not be recovered at a recovery point. Set them per state type, not a single number for the whole system.
 
-Ví dụ, mất vài thay đổi cấu hình ít quan trọng và làm sống lại một quyền vừa bị thu hồi có hậu quả khác nhau. Dữ liệu phục hồi liên quan tài khoản bị khóa, token bị thu hồi hoặc quyền quản trị cần được đối soát theo chính sách an toàn của hệ thống.
+For example, losing a few minor config changes versus resurrecting a just-revoked permission have different consequences. Recovered data involving locked accounts, revoked tokens, or admin privileges must be reconciled per the system's security policy.
 
-Kế hoạch failover phải giữ đúng issuer, cấu hình client, endpoint được phép và các kiểm tra giao thức mà ứng dụng sử dụng. Không đổi sang một IdP bất kỳ còn sống nếu ứng dụng chưa có quan hệ tin cậy được thiết lập phù hợp.
+Failover plans must preserve the exact issuer, client configuration, allowed endpoints, and protocol checks applications rely on. Do not switch to any surviving IdP if applications have not established proper trust relationships with it.
 
-Nếu có ràng buộc vị trí dữ liệu, vùng dự phòng cũng phải phù hợp với phạm vi đã phê duyệt. Failover không chỉ là đổi địa chỉ mạng; nó có thể đổi nơi xử lý hồ sơ, phiên và log.
+If data residency constraints apply, standby regions must also lie within approved scopes. Failover is not just switching network addresses; it can alter where profiles, sessions, and logs are processed.
 
-## 9. Khóa ký và việc xác minh khi IdP không phản hồi
+## 9. Signing keys and verification when the IdP is unresponsive
 
-Ứng dụng xác minh token tự chứa cần có khóa xác minh phù hợp từ nguồn tin cậy. Cache khóa đã biết có thể giảm phụ thuộc vào việc tải khóa cho mỗi request, nhưng cơ chế sử dụng cache cần giữ đúng thời hạn và chính sách tin cậy.
+Applications verifying self-contained tokens need valid verification keys from trusted sources. Caching known keys reduces reliance on fetching keys per request, yet cache mechanisms must uphold lifetimes and trust policies.
 
-Khi nhận token dùng khóa chưa biết, ứng dụng không được bỏ kiểm tra chữ ký để duy trì phục vụ. Việc cập nhật khóa phải theo nguồn đã cấu hình và được kiểm soát; không để dữ liệu tùy ý trong token quyết định địa chỉ tải khóa.
+Upon receiving a token with an unknown key, applications must not skip signature checks to keep serving. Key updates must follow configured, controlled sources; never let arbitrary data in a token dictate where to fetch keys.
 
-Nên tránh để mọi request có định danh khóa lạ đều kích hoạt một lần tải riêng không giới hạn. Cơ chế gộp yêu cầu cập nhật, giới hạn tần suất và cache phù hợp giúp bảo vệ đường phân phối khóa khỏi tải không cần thiết, đồng thời vẫn phải xử lý rotation hợp lệ.
+Avoid letting every request with an unfamiliar key ID trigger unbounded independent fetches. Coalescing refresh requests, rate limits, and proper caching protect key distribution paths from unnecessary load while still handling valid rotations.
 
-Với rotation theo kế hoạch, thời điểm công bố khóa mới, bắt đầu ký và giữ khóa xác minh cũ cần tương thích với vòng đời token và cách cache của các bên nhận. Giữ khóa cũ bao lâu là quyết định có phạm vi, không phải giữ vô hạn.
+With planned rotations, timing of publishing new keys, starting signing, and retaining old verification keys must align with token lifetimes and recipients' caches. How long to retain old keys is a scoped decision, not indefinite retention.
 
-Sự cố lộ khóa khác với rotation thông thường: kế hoạch xử lý có thể cần thay đổi niềm tin và token chịu tác động. Không dùng mục tiêu availability để tiếp tục tin một khóa đã bị loại bỏ theo chính sách sự cố.
+Key compromise incidents differ from normal rotations: remediation plans may require changing trust and invalidating affected tokens. Do not use availability goals to justify continuing to trust a key removed under incident policy.
 
-## 10. Timeout, retry và kiểm soát quá tải
+## 10. Timeouts, retries, and overload control
 
-Khi IdP chậm, client có thể retry, tạo thêm tải lên thành phần đang quá tải. Nếu nhiều ứng dụng retry cùng lúc, sự cố có thể kéo dài dù nguyên nhân ban đầu đã giảm.
+When the IdP slows down, clients may retry, adding load onto an already overloaded component. If many applications retry simultaneously, an outage can persist even after the initial cause subsides.
 
-Một thiết kế cần phối hợp:
+Design needs to coordinate:
 
-- Timeout theo ngân sách thời gian của giao dịch.
-- Số lần thử giới hạn và khoảng chờ phù hợp, tránh đồng loạt thử lại cùng nhịp.
-- Nhận biết lỗi nào có thể thử lại theo hợp đồng của thao tác.
-- Giới hạn đồng thời, connection pool và hàng đợi.
-- Bảo vệ các chức năng quan trọng khỏi bị một loại lưu lượng chiếm hết tài nguyên.
+- Timeouts aligned with transaction time budgets.
+- Bounded retry counts and proper backoff, avoiding synchronized retry storms.
+- Recognizing which errors are retryable per the operation's contract.
+- Concurrency limits, connection pools, and queues.
+- Protecting critical functions from being starved by one traffic class.
 
-Không tự động retry mọi lỗi xác thực. Thông tin xác thực sai hoặc từ chối theo chính sách thường cần xử lý khác với lỗi kết nối tạm thời. Retry cũng không được bỏ qua giới hạn chống lạm dụng.
+Do not automatically retry every authentication failure. Wrong credentials or policy denials generally require different handling from transient connection errors. Retries must also not bypass anti-abuse rate limits.
 
-Một thao tác có trạng thái dùng một lần hoặc có kết quả đã được thực hiện nhưng response bị mất cần cách xử lý riêng. Client không thể mặc định mọi lần thử lại đều là một thao tác mới an toàn. Cần tôn trọng ngữ nghĩa giao thức và cơ chế chống lặp của triển khai.
+Operations carrying single-use state or whose server-side effect completed while the response was lost need special handling. Clients cannot assume every retry is a safe new operation. Respect protocol semantics and implementation deduplication mechanisms.
 
-Circuit breaker có thể ngăn tiếp tục dồn tải vào dependency đang lỗi. Nó không tạo ra một kết quả xác thực hợp lệ; khi mạch mở, luồng cần trả kết quả hoặc sử dụng phương án đã được thiết kế với giới hạn rõ ràng.
+Circuit breakers can stop piling traffic onto failing dependencies. They do not produce valid authentication results; when open, flows must return errors or use pre-designed fallbacks with explicit limits.
 
-## 11. Suy giảm có kiểm soát và các giới hạn không được bỏ qua
+## 11. Controlled degradation and boundaries that must not be skipped
 
-Một số chức năng có thể tiếp tục bằng trạng thái còn hợp lệ theo chính sách. Ví dụ, ứng dụng vẫn phục vụ phiên hiện hữu; API vẫn kiểm tra token hợp lệ với khóa đã biết; thay đổi quản trị ít khẩn cấp được xếp hàng để xử lý sau.
+Some functions can continue using state still valid under policy. For example, applications keep serving existing sessions; APIs keep checking valid tokens with known keys; low-urgency admin changes queue for later processing.
 
-Các hành vi đó khác với tự mở quyền khi dependency không sẵn sàng.
+Such behaviors differ from opening access when a dependency is unavailable.
 
-| Phương án có thể được thiết kế | Giới hạn cần giữ |
-| --- | --- |
-| Tiếp tục phiên hiện hữu | Không tự kéo dài thời hạn hoặc bỏ yêu cầu kiểm tra bắt buộc |
-| Tái sử dụng bằng chứng MFA còn phù hợp | Chỉ trong điều kiện chính sách đã định, không tắt MFA âm thầm |
-| Dùng chính sách hoặc dữ liệu cache | Giữ giới hạn độ mới và phạm vi hành động được phép |
-| Xếp hàng công việc cấp phát | Theo dõi tiến độ, đối soát và không báo hoàn tất trước thực tế |
-| Truy cập khẩn cấp được phê duyệt | Danh tính, quyền, thời hạn và audit rõ ràng |
+| Designable fallback option | Boundaries to uphold |
+|---|---|
+| Continue existing sessions | Do not auto-extend lifetimes or drop mandatory checks |
+| Reuse still-appropriate MFA evidence | Only under defined policy conditions; never silently turn off MFA |
+| Use cached policies or data | Preserve staleness limits and permitted action scope |
+| Queue provisioning tasks | Track progress, reconcile, and do not report done prematurely |
+| Approved emergency access | Explicit identity, permissions, duration, and audit |
 
-Không tạo một đường “đăng nhập dự phòng” yếu hơn mà bất kỳ ai cũng có thể kích hoạt khi IdP lỗi. Một tài khoản khẩn cấp nếu có cần được quản lý như quyền đặc biệt, với kiểm soát và phương án kiểm chứng riêng.
+Never create a weaker "backup login" path anyone can trigger when the IdP fails. Emergency accounts, if any, must be managed as special privileges with dedicated controls and verification plans.
 
-Luồng khôi phục tài khoản và reset phương thức xác thực cũng cần được đưa vào mô hình sự cố. Chúng không nên trở thành cách tự động hạ yêu cầu xác minh khi thành phần MFA gặp vấn đề.
+Account recovery and authenticator reset flows must also be included in incident models. They must not become automatic ways to downgrade verification requirements when MFA components have trouble.
 
-## 12. Diễn tập phục hồi theo hành trình thực tế
+## 12. Rehearsing recovery along realistic journeys
 
-Khả năng phục hồi cần được kiểm chứng bằng những tình huống có phạm vi và điều kiện an toàn phù hợp. Chỉ khởi động lại tiến trình thành công chưa chứng minh giao dịch IAM được phục hồi đúng.
+Recovery capability must be verified with scoped scenarios under safe conditions. Simply restarting a process successfully does not prove IAM transactions recovered properly.
 
-| Tình huống kiểm chứng | Điều cần quan sát |
-| --- | --- |
-| Mất một instance giữa đăng nhập | Callback có tiếp tục đúng hoặc kết thúc rõ ràng không? |
-| Directory chậm hoặc lỗi | Timeout có giới hạn, có phân loại nguyên nhân và tránh retry quá mức không? |
-| MFA không phát hành challenge | Có giữ yêu cầu bảo đảm và thể hiện tác động tới người dùng không? |
-| Dịch vụ khóa không sẵn sàng | Cấp token mới và xác minh token hiện hữu bị ảnh hưởng khác nhau ra sao? |
-| Chuyển sang vùng dự phòng | Cấu hình client, trạng thái và dữ liệu quyền có nhất quán phù hợp không? |
-| Khôi phục snapshot | Có tránh tái tạo quyền hoặc tài khoản đã bị vô hiệu hóa không? |
-| Tải đăng nhập tăng đột biến | Hàng đợi, pool và dependency có được bảo vệ không? |
-| Mất đường quan sát | Có phân biệt thiếu telemetry với IdP khỏe không? |
+| Verification scenario | What to observe |
+|---|---|
+| Lose an instance mid-login | Does callback resume cleanly or terminate explicitly? |
+| Directory slow or failing | Are timeouts bounded, causes classified, and excess retries avoided? |
+| MFA fails to issue challenge | Are assurance requirements upheld and user impact visible? |
+| Key service unavailable | How are new token issuance and existing token verification affected differently? |
+| Fail over to standby region | Are client configs, state, and permission data appropriately consistent? |
+| Restore snapshot | Are previously disabled permissions or accounts prevented from reappearing? |
+| Sudden login traffic spike | Are queues, pools, and dependencies protected? |
+| Observability path lost | Is missing telemetry distinguished from a healthy IdP? |
 
-Sau diễn tập cần ghi nhận thời gian phát hiện, thời gian phục hồi chức năng, giao dịch chịu tác động và các bất biến bảo mật đã được kiểm tra. Kết quả là bằng chứng cho phạm vi đã thử, không phải bảo đảm mọi tình huống tương lai đều được bao phủ.
+After rehearsals, record time to detect, time to restore function, affected transactions, and verified security invariants. Results serve as evidence for the tested scope, not a guarantee every future scenario is covered.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu phù hợp hơn |
-| --- | --- |
-| Có nhiều instance là đã có HA | Dependency, trạng thái và phạm vi lỗi vẫn cần được thiết kế |
-| Health endpoint xanh nghĩa là đăng nhập hoạt động | Cần kiểm tra đường xác thực và phát hành kết quả thực tế |
-| IdP lỗi thì mọi token cũ phải bị bỏ qua | Tác động phụ thuộc cách xác minh và trạng thái còn hợp lệ |
-| IdP lỗi thì được chấp nhận token hết hạn | Sự cố không tự thay đổi hợp đồng xác thực |
-| Retry càng nhiều càng dễ phục hồi | Retry có thể khuếch đại tải và làm sai ngữ nghĩa thao tác |
-| Khôi phục database là xong | Cần đối soát phiên, khóa, cấu hình và các thay đổi quyền liên quan |
+| Misconception | More accurate understanding |
+|---|---|
+| Having multiple instances means HA | Dependencies, state, and failure scopes still need design |
+| Green health endpoint means login works | Actual authentication and result-issuance paths must be checked |
+| IdP failure means all old tokens must be dropped | Impact depends on verification method and remaining validity |
+| IdP failure allows accepting expired tokens | Outages do not alter authentication contracts |
+| More retries recover faster | Retries can amplify load and break operation semantics |
+| Restoring database finishes recovery | Sessions, keys, configs, and related permission changes must be reconciled |
 
-Availability của IdP cần được đánh giá ở mức chức năng mà người dùng và ứng dụng thực sự sử dụng. Một thiết kế tốt làm rõ tác động theo từng luồng, giảm phụ thuộc không cần thiết và phục hồi có kiểm chứng, đồng thời giữ nguyên những điều kiện xác thực và phân quyền mà luồng đó yêu cầu.
+IdP availability must be evaluated at the level of functions users and applications actually consume. A good design clarifies impact per flow, minimizes unnecessary dependencies, and recovers verifiably while preserving authentication and authorization conditions required by those flows.

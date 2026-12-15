@@ -1,16 +1,16 @@
-# CSP policy: chính sách bảo mật nội dung cho trình duyệt
+# CSP policy: Content Security Policy for the Browser
 
-**Content Security Policy (CSP)** là cơ chế bảo mật do trình duyệt thực thi theo chính sách mà website gửi kèm response HTTP. CSP cho phép ứng dụng khai báo những nguồn được phép cung cấp script, style, hình ảnh, font, kết nối mạng, frame và các tài nguyên khác. Chính sách phù hợp có thể giảm tác động của một số lỗi injection phía trình duyệt, đặc biệt là cross-site scripting (XSS), đồng thời hạn chế việc tải nội dung từ nguồn ngoài dự kiến.
+**Content Security Policy (CSP)** is a security mechanism enforced by the browser according to a policy delivered alongside HTTP responses from a website. CSP lets an application declare which sources are permitted to supply scripts, styles, images, fonts, network connections, frames, and other resources. An appropriate policy can reduce the impact of certain client-side injection bugs—particularly cross-site scripting (XSS)—while restricting loading content from unexpected sources.
 
-Trong quản lý bề mặt tấn công, CSP là một phần của output và browser surface. Trang web có thể nhận dữ liệu không tin cậy, dựng HTML, tải script của bên thứ ba, gọi API, mở frame hoặc khởi chạy worker. Mỗi nguồn và khả năng đó tạo thêm một đường thực thi hoặc trao đổi dữ liệu trong trình duyệt. CSP giúp thu hẹp những đường được phép, nhưng không thay thế output encoding, kiểm soát DOM, xác thực, phân quyền hoặc bảo vệ API.
+Within attack surface management, CSP is part of the output and browser surface. A web page may receive untrusted data, build HTML, load third-party scripts, call APIs, open frames, or spawn workers. Each source and capability adds an execution or data-exchange path in the browser. CSP helps narrow permitted paths, though it does not replace output encoding, DOM controls, authentication, authorization, or API security.
 
-Một policy có giá trị cần phản ánh tài nguyên mà ứng dụng thực sự sử dụng, được triển khai nhất quán trên các trang và môi trường, có cơ chế báo cáo vi phạm và được kiểm tra sau mỗi thay đổi frontend. Policy quá rộng có thể tạo cảm giác an toàn nhưng ít hạn chế được mã độc; policy quá chặt có thể chặn chức năng hợp lệ. Cần xây dựng từ inventory tài nguyên, thử ở chế độ báo cáo, xử lý vi phạm rồi mới thực thi.
+A valuable policy must reflect the resources the application genuinely uses, be deployed consistently across pages and environments, include a violation-reporting mechanism, and be verified after every frontend change. An overly broad policy creates a false sense of security while doing little to curb malicious code; an overly strict policy can break legitimate functionality. Build policies from a resource inventory, test in report-only mode, resolve violations, and then enforce.
 
-## CSP hoạt động như thế nào?
+## How Does CSP Work?
 
-Server gửi CSP trong HTTP response header. Trình duyệt đọc policy và áp dụng các quy tắc khi trang tải tài nguyên hoặc thực hiện một số hành động. Ví dụ, directive `script-src` xác định nguồn script được phép; `img-src` xác định nguồn hình ảnh; `connect-src` giới hạn các kết nối như fetch, XMLHttpRequest, WebSocket và EventSource.
+The server sends CSP in an HTTP response header. The browser reads the policy and enforces rules when the page loads resources or performs certain actions. For example, the `script-src` directive defines allowed script sources; `img-src` defines image sources; `connect-src` restricts connections such as fetch, XMLHttpRequest, WebSocket, and EventSource.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -18,83 +18,83 @@ Content-Type: text/html; charset=utf-8
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'nonce-{RANDOM_VALUE}'; style-src 'self' 'nonce-{RANDOM_VALUE}'; img-src 'self' data:; connect-src 'self' https://api.example.com
 ~~~
 
-Giá trị `{RANDOM_VALUE}` chỉ là placeholder minh họa. Ứng dụng dùng nonce phải tạo giá trị ngẫu nhiên khó đoán cho từng response và đặt cùng giá trị vào CSP header lẫn các thẻ script/style inline được phép của response đó.
+`{RANDOM_VALUE}` is only an illustrative placeholder. Applications using nonces must generate an unpredictable random value per response and place the identical value in both the CSP header and permitted inline script/style tags of that response.
 
-Khi trình duyệt gặp tài nguyên hoặc hành động không phù hợp policy, nó có thể chặn và tạo báo cáo vi phạm nếu cấu hình reporting tương ứng. CSP không phải một bộ lọc nội dung chạy ở server: trình duyệt mới là nơi áp dụng phần lớn quy tắc. Client không hỗ trợ CSP hoặc môi trường ngoài trình duyệt có thể không thực thi policy; backend vẫn phải bảo vệ dữ liệu và thao tác.
+When the browser encounters a resource or action violating the policy, it can block it and emit a violation report if corresponding reporting is configured. CSP is not a server-side content filter: the browser is where most rules are enforced. Clients that do not support CSP or non-browser environments may not enforce the policy; the backend must still protect data and operations.
 
-### Header và meta element
+### Headers and Meta Elements
 
-Nên gửi CSP qua HTTP response header vì đây là cách triển khai đầy đủ và áp dụng sớm trong quá trình xử lý tài liệu. Có thể dùng phần tử meta trong HTML cho một số directive, nhưng nó có giới hạn: ví dụ `frame-ancestors`, `sandbox` và chế độ report-only không được triển khai đầy đủ qua meta. Meta CSP cũng không bảo vệ nội dung đã được xử lý trước khi trình duyệt gặp phần tử đó.
+Send CSP via HTTP response headers because this is the complete deployment method and takes effect early in document processing. An HTML meta element can be used for certain directives, but it has limitations: for instance, `frame-ancestors`, `sandbox`, and report-only mode are not fully supported via meta tags. Meta CSP also does not protect content already processed before the browser encounters that element.
 
-Không nên dựa vào meta CSP làm cơ chế chính cho ứng dụng web. Hãy cấu hình header tại web server, reverse proxy, CDN hoặc lớp ứng dụng chịu trách nhiệm trả response, rồi xác minh header thực tế trên từng loại trang.
+Do not rely on meta CSP as the primary mechanism for web applications. Configure the header at the web server, reverse proxy, CDN, or application layer responsible for returning responses, then verify actual headers across each page type.
 
-## CSP giảm rủi ro nào?
+## Which Risks Does CSP Mitigate?
 
-CSP hữu ích nhất như một lớp phòng vệ bổ sung cho những tình huống mà nội dung không mong muốn có thể xuất hiện trong trang:
+CSP is most useful as an additional defense layer for situations where unwanted content might appear on a page:
 
-- Hạn chế nguồn script mà trình duyệt được phép tải và thực thi.
-- Chặn inline script và event handler không được policy cho phép; nonce/hash có thể cấp quyền cho inline script cụ thể, còn event-handler attribute nên được loại bỏ hoặc xử lý bằng cơ chế hash được cấu hình riêng.
-- Hạn chế việc dùng `eval()` và các cơ chế chuyển chuỗi thành mã nếu không cho phép `unsafe-eval`.
-- Chặn plugin content cũ thông qua `object-src 'none'`.
-- Giới hạn nơi trang có thể gửi dữ liệu bằng `connect-src`.
-- Hạn chế website khác nhúng trang bằng `frame-ancestors`, hỗ trợ phòng chống clickjacking.
-- Giới hạn đích gửi form và URL nền của tài liệu qua `form-action` và `base-uri`.
-- Yêu cầu nâng cấp một số URL tài nguyên HTTP lên HTTPS qua `upgrade-insecure-requests`.
+- Restricts script sources the browser is allowed to load and execute.
+- Blocks inline scripts and event handlers not permitted by policy; nonces/hashes can authorize specific inline scripts, whereas event-handler attributes should be eliminated or handled via specifically configured hash mechanisms.
+- Restricts `eval()` and string-to-code mechanisms unless `unsafe-eval` is permitted.
+- Blocks legacy plugin content via `object-src 'none'`.
+- Restricts where the page can send data using `connect-src`.
+- Restricts other websites from embedding the page using `frame-ancestors`, assisting clickjacking defense.
+- Restricts form submission targets and document base URLs via `form-action` and `base-uri`.
+- Requests upgrading certain HTTP resource URLs to HTTPS via `upgrade-insecure-requests`.
 
-CSP có thể giảm tác động của một số lỗi XSS nhưng không chứng minh trang không có XSS. Nếu ứng dụng cho phép script độc hại chạy từ một origin đã nằm trong allowlist, hoặc có script được cấp nonce nhưng xử lý dữ liệu không an toàn, CSP vẫn có thể không ngăn được hành vi nguy hiểm. Cần tiếp tục dùng output encoding theo ngữ cảnh, tránh DOM injection, làm sạch HTML khi thật sự cần cho phép HTML do người dùng tạo và kiểm soát dependency.
+CSP can reduce the impact of certain XSS bugs, yet does not prove a page is free of XSS. If an application allows malicious scripts to run from an already allowlisted origin, or has a nonce-authorized script handling data unsafely, CSP may still fail to stop dangerous behavior. Continue applying context-aware output encoding, avoiding DOM injection, cleaning HTML when user-generated HTML is genuinely required, and controlling dependencies.
 
-## Các directive thường dùng
+## Commonly Used Directives
 
-Directive xác định loại tài nguyên hoặc hành động được kiểm soát. Giá trị nguồn có thể là keyword đặc biệt, scheme, hostname, URL hoặc nonce/hash theo cú pháp CSP.
+Directives define the controlled resource type or action. Source values can be special keywords, schemes, hostnames, URLs, or nonces/hashes per CSP syntax.
 
-| Directive | Phạm vi | Ví dụ mục đích |
+| Directive | Scope | Example purpose |
 |---|---|---|
-| `default-src` | Nguồn mặc định cho một số directive tải tài nguyên khi directive cụ thể không được khai báo | Dùng `'self'` làm mặc định ban đầu |
-| `script-src` | Script và một số cơ chế thực thi script | Chỉ cho phép script cùng origin, nonce hoặc hash được phê duyệt |
-| `script-src-elem` | Phần tử script | Quy tắc riêng cho thẻ script |
-| `script-src-attr` | Thuộc tính sự kiện inline như `onclick` | Thường đặt `'none'` để loại bỏ event handler inline |
-| `style-src` | Stylesheet và style | Giới hạn CSS ngoài và style inline được cấp phép |
-| `style-src-elem` / `style-src-attr` | Thẻ style/link và thuộc tính style | Tách kiểm soát stylesheet với style attribute |
-| `img-src` | Hình ảnh | Chỉ cho phép origin ứng dụng và CDN hình ảnh cần thiết |
-| `font-src` | Font | Giới hạn nguồn font |
-| `connect-src` | fetch, XHR, WebSocket, EventSource, sendBeacon và một số API kết nối | Chỉ cho phép API và telemetry endpoint đã xác minh; khai báo scheme/host WebSocket như `wss:` khi ứng dụng cần |
-| `frame-src` | Nguồn nội dung được nhúng trong frame của trang | Chỉ cho phép IdP hoặc nội dung nhúng cần thiết |
-| `frame-ancestors` | Những trang được phép nhúng trang hiện tại | Dùng `'none'` hoặc allowlist trang cha |
-| `object-src` | Plugin content như object/embed | Thường dùng `'none'` |
-| `base-uri` | URL cơ sở do phần tử base thiết lập | Dùng `'self'` hoặc `'none'` |
-| `form-action` | Đích nhận dữ liệu của form | Giới hạn form submission vào origin được phép |
-| `worker-src` | Web Worker, Shared Worker và Service Worker | Giới hạn nguồn script worker |
-| `manifest-src` | Web app manifest | Giới hạn nguồn manifest |
-| `media-src` | Audio và video | Giới hạn nguồn media |
-| `child-src` | Một số ngữ cảnh con và worker trong mô hình tương thích cũ | Chỉ dùng khi cần hỗ trợ hành vi cũ; ưu tiên directive cụ thể |
-| `upgrade-insecure-requests` | Yêu cầu trình duyệt nâng cấp một số request HTTP của tài liệu lên HTTPS | Hỗ trợ chuyển đổi tài nguyên cũ sang HTTPS |
-| `sandbox` | Áp dụng một số giới hạn kiểu sandbox cho tài liệu | Chỉ dùng sau khi đánh giá ảnh hưởng chức năng |
-| `report-to` | Nhóm endpoint nhận báo cáo vi phạm | Kết hợp với cấu hình Reporting-Endpoints |
-| `report-uri` | URI nhận báo cáo theo cơ chế cũ | Có thể duy trì để tương thích với client chưa hỗ trợ report-to |
+| `default-src` | Default source for certain resource-loading directives when specific directives are omitted | Use `'self'` as an initial default |
+| `script-src` | Scripts and certain script execution mechanisms | Permit only same-origin scripts, nonces, or approved hashes |
+| `script-src-elem` | Script elements | Specific rules for script tags |
+| `script-src-attr` | Inline event attributes such as `onclick` | Usually set to `'none'` to disallow inline event handlers |
+| `style-src` | Stylesheets and styles | Restrict external CSS and authorized inline styles |
+| `style-src-elem` / `style-src-attr` | Style/link tags and style attributes | Separate stylesheet controls from style attributes |
+| `img-src` | Images | Permit only application origin and required image CDNs |
+| `font-src` | Fonts | Restrict font sources |
+| `connect-src` | fetch, XHR, WebSocket, EventSource, sendBeacon, and certain connection APIs | Permit only verified API and telemetry endpoints; declare WebSocket schemes/hosts like `wss:` when needed |
+| `frame-src` | Sources of content embedded inside frames on the page | Permit only required IdPs or embedded content |
+| `frame-ancestors` | Pages permitted to embed the current page | Use `'none'` or a parent page allowlist |
+| `object-src` | Plugin content such as object/embed | Typically set to `'none'` |
+| `base-uri` | Base URL set by the base element | Use `'self'` or `'none'` |
+| `form-action` | Form data submission targets | Restrict form submissions to permitted origins |
+| `worker-src` | Web Workers, Shared Workers, and Service Workers | Restrict worker script sources |
+| `manifest-src` | Web app manifest | Restrict manifest sources |
+| `media-src` | Audio and video | Restrict media sources |
+| `child-src` | Certain child browsing contexts and workers in legacy compatibility models | Use only when legacy support is needed; prefer specific directives |
+| `upgrade-insecure-requests` | Instructs the browser to upgrade certain HTTP document requests to HTTPS | Aids migrating legacy resources to HTTPS |
+| `sandbox` | Applies sandbox-style restrictions to the document | Use only after assessing functional impact |
+| `report-to` | Endpoint group receiving violation reports | Paired with Reporting-Endpoints configuration |
+| `report-uri` | Legacy URI receiving violation reports | Can be retained for compatibility with clients lacking report-to support |
 
-`default-src` không phải directive bao trùm mọi quy tắc CSP. Một số directive như `base-uri`, `form-action`, `frame-ancestors` và `sandbox` cần được khai báo riêng. Không nên cho rằng đặt `default-src 'self'` đã tự động khóa mọi hành động của trang.
+`default-src` does not cover every CSP rule. Directives such as `base-uri`, `form-action`, `frame-ancestors`, and `sandbox` must be declared explicitly. Do not assume setting `default-src 'self'` automatically locks down every page action.
 
-### Source expression
+### Source Expressions
 
-Một số giá trị nguồn thường gặp:
+Common source values:
 
-- `'self'`: cùng origin với tài liệu.
-- `'none'`: không cho phép nguồn nào trong phạm vi directive đó.
-- `https:`: cho phép nguồn HTTPS theo scheme; phạm vi rộng hơn việc chỉ cho phép một hostname cụ thể.
-- `https://static.example.com`: cho phép host được chỉ định theo scheme.
-- `*.example.com`: cho phép nhiều subdomain và cần đánh giá kỹ phạm vi tin cậy.
-- `'nonce-...'`: cho phép script/style có nonce khớp với giá trị trong policy.
-- `'sha256-...'`, `'sha384-...'` hoặc `'sha512-...'`: cho phép nội dung inline có hash khớp chính xác.
+- `'self'`: same origin as the document.
+- `'none'`: no sources permitted within that directive's scope.
+- `https:`: permits HTTPS sources by scheme; broader in scope than allowing a specific hostname.
+- `https://static.example.com`: permits the specified host over that scheme.
+- `*.example.com`: permits multiple subdomains and requires careful trust-scope evaluation.
+- `'nonce-...'`: permits scripts/styles whose nonce matches the policy value.
+- `'sha256-...'`, `'sha384-...'`, or `'sha512-...'`: permits inline content whose hash matches exactly.
 
-Tránh dùng wildcard rộng, scheme source như `https:` hoặc allowlist nhiều domain không rõ chủ sở hữu nếu không có lý do cụ thể. Mỗi origin được cho phép có thể trở thành một phần của ranh giới tin cậy cho nội dung trang.
+Avoid broad wildcards, scheme sources like `https:`, or allowlisting numerous domains with unclear ownership without specific justification. Every permitted origin can become part of the page content's trust boundary.
 
-## Nonce, hash và strict-dynamic cho script
+## Nonces, Hashes, and strict-dynamic for Scripts
 
-Script là một trong những khả năng có tác động lớn nhất trong browser surface. Nếu policy cho phép mọi inline script hoặc mọi script từ nhiều host, một lỗi injection có thể dễ dàng chuyển thành thực thi mã trong origin ứng dụng. CSP hiện đại thường hướng tới script nonce hoặc hash, hạn chế inline script tùy ý và kiểm soát cách script động được nạp.
+Scripts represent one of the highest-impact capabilities in the browser surface. If a policy allows arbitrary inline scripts or scripts from many hosts, an injection flaw can easily escalate into code execution within the application's origin. Modern CSPs typically aim for script nonces or hashes, restricting arbitrary inline scripts and controlling dynamic script loading.
 
 ### Nonce
 
-Nonce là một giá trị ngẫu nhiên được tạo ở server cho response. CSP header chứa source expression như `'nonce-<giá-trị>'`; thẻ script hợp lệ mang thuộc tính `nonce` với cùng giá trị.
+A nonce is a server-generated random value for a response. The CSP header contains a source expression such as `'nonce-<value>'`; valid script tags carry a `nonce` attribute with the identical value.
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'nonce-abc123-random' 'strict-dynamic' 'self'; object-src 'none'; base-uri 'self'
@@ -106,292 +106,292 @@ Content-Security-Policy: default-src 'self'; script-src 'nonce-abc123-random' 's
 </script>
 ~~~
 
-Giá trị trong ví dụ chỉ minh họa hình thức; không dùng nonce cố định như trên trong môi trường thực tế. Nonce cần:
+The value in the example only illustrates format; never use a fixed nonce like this in real environments. Nonces must:
 
-- Được sinh bằng nguồn ngẫu nhiên mật mã đủ mạnh.
-- Được tạo mới cho từng response HTML phù hợp.
-- Không thể đoán trước hoặc tái sử dụng giữa các response.
-- Được đưa vào header và đúng các thẻ script/style được tin cậy.
-- Không bị lộ qua log, analytics hoặc cache sai cách.
+- Be generated by a sufficiently strong cryptographic random source.
+- Be freshly generated for each appropriate HTML response.
+- Be unpredictable and never reused across responses.
+- Be placed in the header and exclusively on trusted script/style tags.
+- Never leak via logs, analytics, or improper caching.
 
-Nếu HTML chứa nonce được cache dùng chung trong thời gian dài, nonce có thể bị tái sử dụng hoặc không còn khớp với response. Cần thiết kế cache và cách tạo response phối hợp với cơ chế nonce; không giải quyết bằng cách đặt một nonce tĩnh trong template.
+If HTML containing a nonce is shared-cached long-term, the nonce can be reused or fall out of sync with the response. Design caching and response generation to work alongside nonces; never solve caching issues by putting a static nonce in templates.
 
 ### Hash
 
-Hash cho phép một đoạn script hoặc style inline cụ thể dựa trên nội dung chính xác. Server tính hash theo thuật toán CSP hỗ trợ và đưa giá trị vào policy. Khi nội dung script thay đổi, hash cũng phải được cập nhật. Hash phù hợp với đoạn inline ổn định, nhưng cần quy trình build và phát hành để tránh sai lệch.
+A hash authorizes a specific inline script or style block based on exact content. The server computes the hash using a CSP-supported algorithm and embeds the value in the policy. Whenever script content changes, the hash must be updated too. Hashes suit stable inline blocks, but require build and release pipelines to avoid drift.
 
-Hash kiểm soát nội dung chính xác, không tự bảo vệ dữ liệu mà script xử lý. Nếu script được cho phép có lỗi DOM XSS, nguồn dữ liệu không tin cậy vẫn có thể làm phát sinh hành vi nguy hiểm.
+Hashes verify exact content, not the safety of data processed by the script. If an authorized script contains a DOM XSS bug, untrusted data sources can still cause dangerous behavior.
 
 ### strict-dynamic
 
-`'strict-dynamic'` cho phép trình duyệt hỗ trợ CSP hiện đại mở rộng niềm tin từ script được cấp nonce hoặc hash sang script mà script đáng tin cậy đó tải động. Cơ chế này có thể giảm phụ thuộc vào danh sách host cho phép script, nhưng cũng có nghĩa script gốc phải được viết cẩn thận: nếu nó lấy URL script từ dữ liệu không tin cậy, có thể vô tình tải mã ngoài dự kiến.
+`'strict-dynamic'` permits browsers supporting modern CSP to propagate trust from a nonce- or hash-authorized script to scripts dynamically loaded by that trusted script. This mechanism can reduce reliance on host allowlists for scripts, though it also means the root script must be written carefully: if it derives script URLs from untrusted data, it may inadvertently load unexpected code.
 
-Khi dùng strict-dynamic:
+When using strict-dynamic:
 
-- Chỉ cấp nonce/hash cho script bootstrap hoặc script thực sự được tin cậy.
-- Kiểm tra mọi logic tải script động và dữ liệu quyết định URL script.
-- Hiểu hành vi fallback trên trình duyệt cũ; source như `'self'` có thể được giữ để tương thích nhưng không nên dựa vào nó như cơ chế chính trong trình duyệt hiểu strict-dynamic.
-- Kiểm thử trên các trình duyệt mà ứng dụng hỗ trợ.
+- Grant nonces/hashes only to bootstrap scripts or genuinely trusted scripts.
+- Audit all dynamic script loading logic and any data determining script URLs.
+- Understand fallback behavior on older browsers; sources like `'self'` may be kept for compatibility, but should not be relied on as the primary control in browsers supporting strict-dynamic.
+- Test across the browsers supported by the application.
 
-Không dùng `'unsafe-inline'` hoặc `'unsafe-eval'` chỉ để làm policy dễ triển khai. Nếu một thư viện cũ yêu cầu chúng, cần xác định thành phần, mức ảnh hưởng và kế hoạch thay thế hoặc giới hạn phạm vi.
+Do not use `'unsafe-inline'` or `'unsafe-eval'` just to make policy deployment easy. If a legacy library requires them, identify the component, assess impact, and plan replacement or scope restriction.
 
-## Inline script, event handler và eval
+## Inline Scripts, Event Handlers, and eval
 
-Inline script, thuộc tính sự kiện như `onclick`, và các API đánh giá chuỗi như `eval()` làm khó việc phân biệt mã được tin cậy với dữ liệu. CSP nghiêm ngặt thường chặn các cách thực thi này trừ khi có nonce/hash hoặc ngoại lệ cụ thể.
+Inline scripts, event attributes such as `onclick`, and string-evaluating APIs like `eval()` blur the line between trusted code and data. Strict CSPs normally block these execution paths unless explicitly granted a nonce/hash or specific exception.
 
-Nên:
+Recommendations:
 
-- Chuyển logic sự kiện từ thuộc tính HTML sang JavaScript module hoặc listener được quản lý.
-- Tách script khỏi nội dung do người dùng tạo.
-- Tránh dựng mã JavaScript từ chuỗi.
-- Không dùng `eval()`, `new Function()` hoặc các thư viện phụ thuộc vào chúng nếu có lựa chọn khác.
-- Dùng template engine có auto-escaping và output encoding đúng ngữ cảnh.
-- Rà soát các widget, tag manager và thư viện bên thứ ba có thể chèn script.
+- Move event logic from HTML attributes into JavaScript modules or managed listeners.
+- Keep scripts separated from user-generated content.
+- Avoid constructing JavaScript code from strings.
+- Avoid `eval()`, `new Function()`, or libraries relying on them if alternatives exist.
+- Use template engines with auto-escaping and context-aware output encoding.
+- Audit widgets, tag managers, and third-party libraries capable of injecting scripts.
 
-Nếu phải dùng inline script cố định, ưu tiên nonce hoặc hash thay vì bật `'unsafe-inline'` cho toàn bộ trang. Với event handler attribute, hash cần cấu hình phù hợp và có giới hạn; phương án tốt hơn thường là loại bỏ inline handler.
+If static inline scripts are unavoidable, prefer nonces or hashes rather than enabling `'unsafe-inline'` for the entire page. For event-handler attributes, hashes require specific configuration and carry limitations; eliminating inline handlers is usually the better option.
 
-## Kiểm soát frame, form, object và base URL
+## Controlling Frames, Forms, Objects, and Base URLs
 
-Các directive này bảo vệ hành vi trình duyệt khác nhau:
+These directives protect distinct browser behaviors:
 
-- `frame-ancestors` kiểm soát website nào được nhúng trang hiện tại. Dùng `'none'` khi không cần nhúng, hoặc chỉ định chính xác origin được phép. Đây là một lớp chống clickjacking.
-- `frame-src` kiểm soát nguồn mà trang hiện tại được phép nhúng trong iframe. Nó không có cùng ý nghĩa với frame-ancestors.
-- `form-action` giới hạn nơi form của trang có thể gửi dữ liệu; nên chỉ cho phép origin cần thiết.
-- `object-src 'none'` chặn plugin content cũ không cần thiết.
-- `base-uri` giới hạn URL cơ sở mà phần tử base có thể đặt, giúp giảm khả năng thay đổi cách phân giải URL tương đối.
+- `frame-ancestors` controls which websites may embed the current page. Use `'none'` when embedding is unneeded, or specify exact permitted origins. This serves as a clickjacking defense layer.
+- `frame-src` controls sources the current page is allowed to load inside iframes. It does not share the same meaning as frame-ancestors.
+- `form-action` restricts where the page's forms can submit data; permit only necessary origins.
+- `object-src 'none'` blocks legacy unnecessary plugin content.
+- `base-uri` restricts the base URL a base element may set, helping reduce unintended alterations to relative URL resolution.
 
-Không dùng `frame-src` thay cho `frame-ancestors`. Một trang có thể cấm nhúng trang khác nhưng vẫn bị nhúng bởi website khác nếu không thiết lập frame-ancestors hoặc biện pháp tương đương.
+Do not use `frame-src` in place of `frame-ancestors`. A page can forbid embedding other sites while still being embeddable by external websites if frame-ancestors or an equivalent control is missing.
 
-## Kết nối, tài nguyên ngoài và bên thứ ba
+## Connections, External Resources, and Third Parties
 
-Trang web hiện đại có thể tải tài nguyên từ CDN, gọi API, kết nối analytics, mở WebSocket, tải font, ảnh, video hoặc nhúng dịch vụ xác thực. Mỗi origin được thêm vào CSP là một phần của bề mặt tin cậy.
+Modern websites may load CDN assets, call APIs, connect to analytics, open WebSockets, load fonts, images, video, or embed authentication services. Every origin added to CSP becomes part of the trust surface.
 
-Nên lập inventory các nguồn theo chức năng:
+Inventory sources by function:
 
-| Nguồn | Directive thường liên quan | Điều cần xác minh |
+| Source | Typical related directives | Things to verify |
 |---|---|---|
-| API nghiệp vụ | `connect-src` | Host, giao thức, môi trường và dữ liệu được gửi |
-| CDN JavaScript | `script-src` | Chủ sở hữu, phiên bản, tính toàn vẹn và cơ chế cập nhật |
-| CDN CSS/font | `style-src`, `font-src` | Nguồn thật sự cần thiết và phạm vi domain |
-| Hình ảnh upload | `img-src` | Host lưu trữ, URL do người dùng kiểm soát và nguy cơ lộ dữ liệu |
-| Identity provider | `frame-src`, `connect-src`, `form-action` tùy flow | Callback, iframe, endpoint và response mode |
-| Analytics/telemetry | `connect-src`, đôi khi `script-src` | Dữ liệu thu thập, quyền truy cập và endpoint nhận |
-| Web Worker | `worker-src` | Script worker, blob URL nếu có và cách worker xử lý dữ liệu |
-| Media | `media-src` | Nguồn stream, CDN và chính sách cross-origin |
+| Business APIs | `connect-src` | Host, protocol, environment, and transmitted data |
+| JavaScript CDN | `script-src` | Owner, version, integrity, and update mechanism |
+| CSS/font CDN | `style-src`, `font-src` | Genuine necessity and domain scope |
+| Uploaded images | `img-src` | Storage host, user-controlled URLs, and data exposure risk |
+| Identity provider | `frame-src`, `connect-src`, `form-action` depending on flow | Callbacks, iframes, endpoints, and response modes |
+| Analytics/telemetry | `connect-src`, sometimes `script-src` | Collected data, access rights, and receiving endpoints |
+| Web Workers | `worker-src` | Worker scripts, blob URLs if any, and how workers handle data |
+| Media | `media-src` | Stream sources, CDNs, and cross-origin policies |
 
-Không thêm toàn bộ domain của nhà cung cấp nếu chỉ cần một host cụ thể. Nhiều nền tảng bên thứ ba có nhiều subdomain với mục đích khác nhau; allowlist rộng có thể cho phép nội dung từ khu vực không cần thiết. Với script bên thứ ba, cân nhắc Subresource Integrity (SRI) khi phù hợp, pin phiên bản và quy trình đánh giá thay đổi.
+Do not add a vendor's entire domain when only one specific host is required. Many third-party platforms host varied subdomains for distinct purposes; broad allowlists can permit content from unnecessary areas. For third-party scripts, consider Subresource Integrity (SRI) where appropriate, version pinning, and change evaluation workflows.
 
-## Chế độ Report-Only và thu thập báo cáo
+## Report-Only Mode and Violation Report Collection
 
-Trước khi thực thi một policy mới, có thể gửi header `Content-Security-Policy-Report-Only`. Trình duyệt đánh giá policy và phát báo cáo vi phạm nhưng không chặn tài nguyên chỉ vì vi phạm policy report-only. Cách này giúp phát hiện những nguồn hợp lệ mà inventory chưa ghi nhận.
+Before enforcing a new policy, send the `Content-Security-Policy-Report-Only` header. The browser evaluates the policy and emits violation reports without blocking resources solely due to report-only violations. This uncovers legitimate sources missed in the inventory.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'nonce-{RANDOM_VALUE}'; object-src 'none'; base-uri 'self'; report-uri /csp-report
 ~~~
 
-Trong môi trường hỗ trợ Reporting API, có thể khai báo endpoint bằng header `Reporting-Endpoints` và dùng directive `report-to` trong CSP. Ví dụ minh họa:
+In environments supporting the Reporting API, endpoints can be declared via the `Reporting-Endpoints` header and referenced using the `report-to` directive in CSP. Illustrative example:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"
 Content-Security-Policy-Report-Only: default-src 'self'; object-src 'none'; report-to csp-endpoint; report-uri /csp-report
 ~~~
 
-`report-uri` là cơ chế cũ nhưng vẫn có thể hữu ích để tương thích với một số client; `report-to` dựa trên Reporting API. Cần xác minh hỗ trợ thực tế của trình duyệt và nền tảng nhận báo cáo.
+`report-uri` is a legacy mechanism yet remains useful for compatibility with some clients; `report-to` relies on the Reporting API. Verify actual browser and report-collector support.
 
-Báo cáo CSP có thể chứa URL, directive, vị trí tài liệu và một số ngữ cảnh request. Cần:
+CSP reports can contain URLs, directives, document locations, and partial request context. Ensure you:
 
-- Giới hạn kích thước và tần suất nhận báo cáo.
-- Lọc dữ liệu nhạy cảm trong URL hoặc query string.
-- Không coi báo cáo là bằng chứng chắc chắn của tấn công; extension, trình duyệt và lỗi cấu hình cũng có thể tạo noise.
-- Theo dõi các nhóm vi phạm lặp lại và liên kết với phiên bản ứng dụng.
-- Bảo vệ endpoint báo cáo khỏi spam và không trả nội dung nội bộ.
-- Không đưa report endpoint vào allowlist script chỉ để báo cáo hoạt động.
+- Limit report payload size and ingestion rate.
+- Filter sensitive data in URLs or query strings.
+- Do not treat reports as conclusive proof of an attack; extensions, browsers, and misconfigurations also generate noise.
+- Track recurring violation clusters and correlate with application releases.
+- Protect reporting endpoints from spam and avoid returning internal details.
+- Do not add report endpoints to script allowlists just to make reporting work.
 
-Report-only không chứng minh policy đã có hiệu lực ngăn chặn. Sau khi xử lý các vi phạm hợp lệ, cần chuyển sang header thực thi và tiếp tục giám sát.
+Report-only mode does not verify active blocking protection. After addressing legitimate violations, transition to an enforced header and continue monitoring.
 
-## Xây dựng policy theo nguyên tắc tối thiểu
+## Building a Least-Privilege Policy
 
-Không có một CSP duy nhất phù hợp mọi ứng dụng. Policy cần được tạo từ inventory tài nguyên và luồng thực tế. Có thể dùng mẫu khởi đầu sau cho một website đơn giản, rồi điều chỉnh theo yêu cầu đã xác minh:
+No single CSP fits every application. Policies must stem from the actual resource inventory and flows. A simple website can start from the following baseline and adapt per verified requirements:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'nonce-{PER_RESPONSE_NONCE}'; style-src 'self' 'nonce-{PER_RESPONSE_NONCE}'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.example.com; frame-src https://login.example-idp.com; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests
 ~~~
 
-Đây là ví dụ cấu trúc, không phải cấu hình có thể áp dụng nguyên trạng cho mọi website. Nếu ứng dụng không dùng data URL cho ảnh, bỏ `data:`; nếu không nhúng IdP trong frame, không cần frame-src tương ứng; nếu có CDN, thêm đúng host và directive. Nonce phải được tạo động cho mỗi response và khớp với các thẻ hợp lệ. Nếu không dùng inline script/style, có thể không cần nonce cho các directive đó.
+This is a structural example, not a copy-paste configuration for every site. If the application does not use data URLs for images, omit `data:`; if it does not embed an IdP in frames, omit the corresponding frame-src; if it uses CDNs, add the exact hosts and directives. Nonces must be generated dynamically per response and match valid tags. If inline scripts/styles are unused, nonces for those directives may be unnecessary.
 
-Một số nguyên tắc khi tạo policy:
+Principles when authoring policies:
 
-1. Bắt đầu với `default-src 'self'` và khai báo rõ các directive quan trọng thay vì dựa vào fallback cho mọi thứ.
-2. Đặt `object-src 'none'` và `base-uri` cụ thể.
-3. Dùng `frame-ancestors` để xác định ai được nhúng trang.
-4. Dùng nonce/hash cho inline script hợp lệ và tránh `'unsafe-inline'`.
-5. Tránh `'unsafe-eval'`; thay thư viện hoặc cấu hình yêu cầu eval nếu có thể.
-6. Giới hạn script, connect, image, font, frame và worker vào nguồn thực sự cần thiết.
-7. Rà soát wildcard, scheme source và subdomain bên thứ ba.
-8. Bổ sung báo cáo, thử report-only và xử lý false positive trước khi enforce.
+1. Start with `default-src 'self'` and declare critical directives explicitly rather than relying on fallback for everything.
+2. Set `object-src 'none'` and an explicit `base-uri`.
+3. Use `frame-ancestors` to define who may embed the page.
+4. Use nonces/hashes for valid inline scripts and avoid `'unsafe-inline'`.
+5. Avoid `'unsafe-eval'`; replace libraries or configurations requiring eval where possible.
+6. Restrict script, connect, image, font, frame, and worker directives to genuinely needed sources.
+7. Audit wildcards, scheme sources, and third-party subdomains.
+8. Add reporting, test in report-only mode, and resolve false positives prior to enforcement.
 
-## Các lỗi triển khai CSP thường gặp
+## Common CSP Implementation Pitfalls
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Pitfall | Consequence | Remediation direction |
 |---|---|---|
-| `default-src *` hoặc wildcard rộng | Cho phép nhiều nguồn không cần thiết | Dùng allowlist theo directive và host cụ thể |
-| `script-src 'unsafe-inline'` | Cho phép nhiều inline script, giảm khả năng ngăn XSS | Dùng nonce/hash và loại bỏ inline handler |
-| `script-src 'unsafe-eval'` | Cho phép cơ chế đánh giá chuỗi thành mã | Thay thư viện hoặc cấu hình phụ thuộc eval |
-| Chỉ đặt `default-src` | Bỏ sót directive không có fallback từ default-src | Khai báo rõ base-uri, form-action, frame-ancestors và các directive cần thiết |
-| Dùng `frame-src` nhưng quên `frame-ancestors` | Không kiểm soát ai có thể nhúng trang hiện tại | Khai báo frame-ancestors hoặc chính sách chống nhúng tương ứng |
-| Nonce tĩnh hoặc tái sử dụng | Giá trị có thể bị biết trước hoặc tái phát lại | Sinh nonce mới cho mỗi response |
-| Cache HTML có nonce sai cách | Nonce bị dùng lại hoặc header không khớp nội dung | Thiết kế cache-aware nonce hoặc không cache HTML theo cách làm tái sử dụng nonce |
-| Allowlist domain bên thứ ba quá rộng | Tin cậy cả nội dung không cần thiết từ domain | Chọn host cụ thể, pin phiên bản và đánh giá nhà cung cấp |
-| Chỉ dùng report-only mãi mãi | Policy không thực sự chặn tài nguyên vi phạm | Có tiêu chí và kế hoạch chuyển sang enforce |
-| Không giám sát báo cáo | Vi phạm và drift không được phát hiện | Thu thập, phân nhóm, cảnh báo và gắn với release |
-| Có nhiều CSP header không chủ ý | Các policy được áp dụng đồng thời và có thể chặn nội dung hợp lệ | Kiểm tra header từ app, proxy và CDN; hợp nhất cấu hình |
-| Cho rằng CSP thay output encoding | Dữ liệu không tin cậy vẫn có thể gây XSS ở các đường chưa được CSP chặn | Tiếp tục encoding, sanitization và kiểm soát DOM |
+| `default-src *` or broad wildcards | Permits many unnecessary sources | Use per-directive allowlists with specific hosts |
+| `script-src 'unsafe-inline'` | Permits many inline scripts, weakening XSS mitigation | Use nonces/hashes and eliminate inline handlers |
+| `script-src 'unsafe-eval'` | Permits mechanisms evaluating strings as code | Replace libraries or settings relying on eval |
+| Setting only `default-src` | Misses directives lacking fallback from default-src | Declare base-uri, form-action, frame-ancestors, and needed directives explicitly |
+| Using `frame-src` but forgetting `frame-ancestors` | Fails to control who can embed the current page | Declare frame-ancestors or corresponding anti-framing policies |
+| Static or reused nonces | Values can be predicted or replayed | Generate a fresh nonce per response |
+| Improperly caching HTML with nonces | Nonces are reused or headers mismatch content | Design cache-aware nonces or avoid caching HTML in ways that reuse nonces |
+| Overly broad third-party domain allowlist | Trusts unneeded content from the domain | Select specific hosts, pin versions, and evaluate vendors |
+| Staying in report-only indefinitely | Policy never actually blocks violating resources | Define criteria and a plan to transition to enforce |
+| Failing to monitor reports | Violations and drift go unnoticed | Collect, triage, alert, and tie to releases |
+| Unintended multiple CSP headers | Policies apply simultaneously and can block legitimate content | Inspect headers from app, proxy, and CDN; consolidate configuration |
+| Assuming CSP replaces output encoding | Untrusted data can still cause XSS on paths not blocked by CSP | Maintain encoding, sanitization, and DOM controls |
 
-Nếu response có nhiều CSP policy, trình duyệt áp dụng tất cả các policy; policy bổ sung có thể làm giới hạn chặt hơn chứ không đơn giản ghi đè policy trước. Vì vậy, cần kiểm tra header cuối cùng sau mọi lớp proxy/CDN và tránh để nhiều thành phần thêm policy độc lập mà không phối hợp.
+If a response contains multiple CSP policies, the browser enforces all of them; additional policies can only tighten restrictions rather than simply overriding prior policies. Therefore, check final headers after all proxy/CDN layers and prevent multiple components from independently injecting uncoordinated policies.
 
-## Trusted Types và giảm DOM XSS
+## Trusted Types and Reducing DOM XSS
 
-Trusted Types là một cơ chế bổ sung trên một số trình duyệt, giúp kiểm soát việc đưa chuỗi vào các DOM injection sink nhạy cảm. CSP có thể yêu cầu Trusted Types cho script bằng directive:
+Trusted Types is a supplementary mechanism on certain browsers that helps control passing strings into sensitive DOM injection sinks. CSP can require Trusted Types for scripts via the directive:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Ứng dụng cần tạo policy Trusted Types có kiểm soát và sửa các vị trí DOM sink để không dùng chuỗi tùy ý. Trusted Types không thay thế output encoding hoặc sanitization; nó giúp phát hiện và hạn chế các đường đưa dữ liệu không tin cậy vào API DOM nguy hiểm. Cần kiểm tra hỗ trợ trình duyệt và tương thích thư viện trước khi enforce trên toàn bộ người dùng.
+The application must create controlled Trusted Types policies and refactor DOM sink call sites to avoid arbitrary strings. Trusted Types does not replace output encoding or sanitization; it helps detect and restrict paths passing untrusted data into dangerous DOM APIs. Check browser support and library compatibility before enforcing across all users.
 
-## Thiết kế CSP inventory
+## Designing a CSP Inventory
 
-Mỗi ứng dụng hoặc nhóm trang nên có bản ghi CSP để biết policy nào đang được phát hành và những nguồn nào được tin cậy.
+Each application or page group should maintain a CSP record detailing which policy is emitted and which sources are trusted.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| CSP policy ID | Định danh chính sách |
-| Application / environment | Ứng dụng, hostname và môi trường |
-| Delivery method | HTTP response header, CDN, reverse proxy hoặc framework |
-| Policy mode | Enforce hoặc Report-Only |
-| Directives | Các directive và giá trị nguồn đang áp dụng |
-| Script strategy | Nonce, hash, strict-dynamic, external allowlist và lý do |
-| Third-party origins | Host, chức năng, owner và dependency |
-| Frame policy | frame-src và frame-ancestors |
-| Reporting | Endpoint, report-to/report-uri, retention và người nhận |
-| Browser support | Các trình duyệt/phiên bản mục tiêu và giới hạn tương thích |
-| Exceptions | Ngoại lệ, lý do, phạm vi và ngày hết hạn xem xét |
-| Owner | Nhóm frontend, platform và security chịu trách nhiệm |
-| Evidence | Response header, test, report và ngày xác minh |
+| CSP policy ID | Policy identifier |
+| Application / environment | Application, hostname, and environment |
+| Delivery method | HTTP response header, CDN, reverse proxy, or framework |
+| Policy mode | Enforce or Report-Only |
+| Directives | Active directives and source values |
+| Script strategy | Nonce, hash, strict-dynamic, external allowlist, and rationale |
+| Third-party origins | Host, purpose, owner, and dependencies |
+| Frame policy | frame-src and frame-ancestors |
+| Reporting | Endpoint, report-to/report-uri, retention, and recipients |
+| Browser support | Target browsers/versions and compatibility constraints |
+| Exceptions | Exceptions, rationale, scope, and review expiration date |
+| Owner | Accountable frontend, platform, and security teams |
+| Evidence | Response headers, tests, reports, and verification date |
 
-Không đưa dữ liệu nhạy cảm, token hoặc URL chứa thông tin cá nhân vào inventory. Với mỗi nguồn bên thứ ba, ghi mục đích và người chịu trách nhiệm để có thể loại bỏ khi không còn nhu cầu.
+Do not include sensitive data, tokens, or URLs containing personal info in the inventory. For each third-party source, record purpose and accountable owner so it can be removed when no longer needed.
 
-## Quy trình triển khai và xác minh CSP
+## CSP Deployment and Verification Process
 
-### 1. Xác định phạm vi trang và môi trường
+### 1. Define Page Scope and Environments
 
-Liệt kê hostname, ứng dụng, nhóm trang, môi trường và loại client cần áp dụng. Xác định trang công khai, trang đăng nhập, trang quản trị, trang nhúng, ứng dụng SPA và các route có nội dung động. Kiểm tra xem header được phát hành từ ứng dụng, web server, proxy hay CDN.
+List hostnames, applications, page groups, environments, and client types in scope. Identify public pages, login pages, admin pages, embedded pages, SPAs, and dynamic routes. Check whether headers are emitted by the application, web server, proxy, or CDN.
 
-### 2. Kiểm kê tài nguyên và luồng trình duyệt
+### 2. Inventory Resources and Browser Flows
 
-Thu thập script, style, image, font, frame, worker, API connection, media, manifest và nguồn bên thứ ba. Dùng cấu hình build, mã nguồn, browser developer tools, log và kiểm thử chức năng để xác minh nguồn thực tế. Phân biệt tài nguyên cần thiết với tài nguyên cũ hoặc không còn sử dụng.
+Collect scripts, styles, images, fonts, frames, workers, API connections, media, manifests, and third-party sources. Use build configs, source code, browser developer tools, logs, and functional tests to verify actual sources. Distinguish necessary resources from legacy or unused ones.
 
-### 3. Xây dựng policy tối thiểu
+### 3. Build a Minimal Policy
 
-Đặt directive rõ ràng theo từng loại tài nguyên. Chọn nonce/hash cho inline script hợp lệ, giới hạn host bên ngoài và cấu hình frame, form, base URL. Không thêm nguồn rộng chỉ để làm mất cảnh báo mà chưa xác định chức năng cần thiết.
+Define directives explicitly per resource category. Choose nonces/hashes for valid inline scripts, restrict external hosts, and configure frame, form, and base URL rules. Do not add broad sources just to clear warnings without confirming functional necessity.
 
-### 4. Bật Report-Only
+### 4. Enable Report-Only
 
-Phát hành policy thử nghiệm dưới dạng Content-Security-Policy-Report-Only. Thu thập báo cáo trên các luồng chính, trình duyệt được hỗ trợ và môi trường đại diện. Ghi nhận các vi phạm do chức năng hợp lệ, lỗi cấu hình và dấu hiệu bất thường.
+Deploy the candidate policy as Content-Security-Policy-Report-Only. Collect reports across primary flows, supported browsers, and representative environments. Record violations stemming from legitimate features, misconfigurations, and anomalies.
 
-### 5. Phân tích và xử lý vi phạm
+### 5. Analyze and Resolve Violations
 
-Liên kết báo cáo với trang, release, directive và nguồn. Xác minh chủ sở hữu từng origin. Sửa ứng dụng hoặc policy theo nguyên tắc tối thiểu; không vội thêm wildcard hoặc unsafe-inline. Loại bỏ script và dependency không cần thiết.
+Correlate reports with pages, releases, directives, and sources. Verify the owner of each origin. Fix the application or policy under least privilege; resist quickly adding wildcards or unsafe-inline. Remove unneeded scripts and dependencies.
 
-### 6. Chuyển sang enforce theo giai đoạn
+### 6. Roll Out Enforce in Phases
 
-Bắt đầu với nhóm trang hoặc môi trường có độ tin cậy cao, theo dõi lỗi frontend và chức năng đăng nhập, thanh toán, upload, frame và API. Sau đó mở rộng phạm vi. Có kế hoạch rollback nếu policy chặn chức năng quan trọng, nhưng mọi ngoại lệ cần có owner và thời hạn.
+Start with high-confidence page groups or environments, monitoring frontend errors and login, payment, upload, frame, and API flows. Expand scope afterward. Maintain a rollback plan if a policy breaks critical functionality, while ensuring any exceptions carry owners and expiration dates.
 
-### 7. Kiểm thử và giám sát liên tục
+### 7. Continuous Testing and Monitoring
 
-Kiểm tra response header thực tế, script inline, tải tài nguyên, frame, form, API connection và báo cáo vi phạm. Theo dõi thay đổi nguồn tài nguyên qua mỗi release. Kiểm tra cả trang lỗi, redirect, trang đăng nhập và response do CDN hoặc proxy tạo ra.
+Verify actual response headers, inline scripts, resource loads, frames, forms, API connections, and violation reports. Track resource source changes across releases. Inspect error pages, redirects, login pages, and responses generated by CDNs or proxies.
 
-### 8. Cập nhật inventory và quản lý ngoại lệ
+### 8. Update Inventory and Manage Exceptions
 
-Ghi policy đang enforce, nguồn được cho phép, ngoại lệ, owner, bằng chứng và ngày xác minh. Khi thay CDN, IdP, analytics, frontend framework hoặc script vendor, review CSP cùng thay đổi đó. Xóa nguồn không còn dùng và đóng ngoại lệ hết hạn.
+Record enforced policies, allowed sources, exceptions, owners, evidence, and verification dates. Whenever changing CDNs, IdPs, analytics, frontend frameworks, or script vendors, review CSP alongside the change. Remove unused sources and close expired exceptions.
 
-## Ví dụ: CSP cho cổng khách hàng
+## Example: CSP for a Customer Portal
 
-Một cổng khách hàng có ứng dụng frontend cùng origin, API tại api.example.com, IdP bên ngoài, CDN font và một trang trợ giúp được nhúng trong iframe. Nhóm lập inventory rồi xác định:
+A customer portal runs a same-origin frontend application, an API at api.example.com, an external IdP, a font CDN, and a help page embedded in an iframe. The team builds an inventory and determines:
 
-| Tài nguyên | Nguồn cần thiết | Directive |
+| Resource | Required source | Directive |
 |---|---|---|
-| HTML, script và style ứng dụng | Cùng origin; một số inline bootstrap có nonce | default-src, script-src, style-src |
-| API nghiệp vụ | https://api.example.com | connect-src |
-| Đăng nhập IdP | Host IdP đã xác minh | frame-src, connect-src hoặc form-action tùy flow |
-| Font CDN | Host font cụ thể | font-src |
-| Trang trợ giúp được nhúng | Host trợ giúp đã phê duyệt | frame-src |
-| Website khác nhúng cổng khách hàng | Không được phép | frame-ancestors 'none' |
-| Plugin object cũ | Không cần | object-src 'none' |
+| Application HTML, scripts, and styles | Same origin; select inline bootstrap scripts with nonce | default-src, script-src, style-src |
+| Business API | https://api.example.com | connect-src |
+| IdP login | Verified IdP host | frame-src, connect-src, or form-action per flow |
+| Font CDN | Specific font host | font-src |
+| Embedded help page | Approved help host | frame-src |
+| Other sites embedding customer portal | Disallowed | frame-ancestors 'none' |
+| Legacy object plugins | Unneeded | object-src 'none' |
 
-Nhóm triển khai policy ở Report-Only, quan sát các trang chính và phát hiện một thư viện cũ tải script từ một host không còn dùng. Thay thư viện và loại bỏ nguồn đó khỏi policy. Sau khi kiểm tra đăng nhập, API, font, frame và các luồng nghiệp vụ, nhóm chuyển policy sang enforce rồi tiếp tục theo dõi báo cáo.
+The team deploys the policy in Report-Only mode, observes key pages, and discovers an old library loading scripts from a retired host. They replace the library and remove that source from the policy. After verifying login, APIs, fonts, frames, and business flows, the team switches the policy to enforce and continues monitoring reports.
 
-Ví dụ này cho thấy CSP nên xuất phát từ nguồn tài nguyên đã xác minh. Không nên thêm toàn bộ domain của IdP hoặc CDN nếu chỉ một số host cụ thể được sử dụng.
+This example shows CSP should derive from verified resource sources. Do not allowlist an entire IdP or CDN domain if only specific hosts are used.
 
-## Kiểm thử CSP trong phạm vi được phép
+## Scoped CSP Testing
 
-Kiểm thử cần thực hiện trên ứng dụng và môi trường được phê duyệt, dùng tài khoản thử nghiệm và dữ liệu không nhạy cảm. Các trường hợp có thể xác minh:
+Testing must occur on approved applications and environments using test accounts and non-sensitive data. Cases to verify include:
 
-- Response HTML có header CSP đúng trên các route chính, trang đăng nhập, redirect và trang lỗi.
-- Policy không vô tình chứa wildcard rộng, `'unsafe-inline'` hoặc `'unsafe-eval'` không có lý do.
-- Nonce thay đổi theo response và khớp với thẻ script/style được cấp phép.
-- Script/style inline không được cấp nonce/hash bị trình duyệt chặn khi enforce.
-- Script bên ngoài chỉ tải từ nguồn đã phê duyệt.
-- `connect-src` cho phép API cần thiết và chặn kết nối ngoài danh sách.
-- `frame-ancestors` phản ánh chính sách nhúng; `frame-src` phản ánh nguồn frame mà trang được phép tải.
-- `form-action` và `base-uri` được giới hạn đúng.
-- Worker, image, font, media và manifest tải được từ nguồn dự kiến.
-- Báo cáo vi phạm được nhận, phân loại và không làm lộ dữ liệu nhạy cảm.
-- Không có CSP header mâu thuẫn được thêm từ proxy, CDN hoặc framework.
-- Chức năng chính vẫn hoạt động trên các trình duyệt mục tiêu.
+- HTML responses carry accurate CSP headers across primary routes, login pages, redirects, and error pages.
+- Policy does not inadvertently contain broad wildcards, `'unsafe-inline'`, or `'unsafe-eval'` without justification.
+- Nonces rotate per response and match authorized script/style tags.
+- Inline scripts/styles lacking valid nonces/hashes are blocked by browsers when enforced.
+- External scripts load exclusively from approved sources.
+- `connect-src` permits required APIs and blocks off-list connections.
+- `frame-ancestors` reflects embedding policy; `frame-src` reflects frame sources the page may load.
+- `form-action` and `base-uri` are properly constrained.
+- Workers, images, fonts, media, and manifests load from intended sources.
+- Violation reports are received, triaged, and free of sensitive data exposure.
+- No conflicting CSP headers are added by proxies, CDNs, or frameworks.
+- Core functionality operates properly across target browsers.
 
-Không thử nghiệm bằng cách đưa script độc hại vào môi trường production hoặc dữ liệu người dùng. Có thể dùng trang thử nghiệm, fixture và test automation để xác minh trình duyệt chặn tài nguyên không được phép.
+Do not test by injecting malicious scripts into production environments or user data. Use test pages, fixtures, and test automation to verify browsers block disallowed resources.
 
-## Theo dõi thay đổi CSP và browser surface
+## Monitoring Changes to CSP and the Browser Surface
 
-Browser surface thay đổi khi frontend thêm thư viện, tích hợp analytics, thay CDN, thêm iframe, mở kết nối API hoặc chuyển cách tải script. Cần review CSP khi:
+The browser surface changes when the frontend adds libraries, integrates analytics, switches CDNs, adds iframes, opens API connections, or alters script-loading approaches. Review CSP when:
 
-- Thêm hoặc bỏ script, stylesheet, font, image, frame hoặc worker.
-- Thay host API, WebSocket, telemetry hoặc endpoint upload.
-- Thêm IdP, payment widget, analytics hoặc công cụ hỗ trợ bên thứ ba.
-- Chuyển từ script tĩnh sang script tải động hoặc thay bundler.
-- Thay cơ chế nonce/hash, cache, reverse proxy hoặc CDN.
-- Thay domain, subdomain, môi trường hoặc chính sách nhúng.
-- Phát hiện vi phạm CSP mới, nguồn lạ hoặc thay đổi bất thường trong báo cáo.
+- Adding or removing scripts, stylesheets, fonts, images, frames, or workers.
+- Changing API hosts, WebSockets, telemetry, or upload endpoints.
+- Adding IdPs, payment widgets, analytics, or third-party support tools.
+- Switching from static scripts to dynamically loaded scripts or changing bundlers.
+- Changing nonce/hash mechanisms, caches, reverse proxies, or CDNs.
+- Changing domains, subdomains, environments, or embedding policies.
+- Detecting new CSP violations, unfamiliar sources, or unusual shifts in reports.
 
-Nên đưa CSP review vào code review và release checklist. Theo dõi số origin được cho phép, số nguồn script bên thứ ba, số vi phạm theo directive, số ngoại lệ quá hạn, tỷ lệ trang có CSP enforce và thời gian xử lý nguồn không rõ owner. Chỉ số cần được diễn giải theo loại trang và thay đổi release; số lượng báo cáo cao có thể do policy mới hoặc browser extension chứ không nhất thiết là tấn công.
+Embed CSP reviews into code reviews and release checklists. Track permitted origin counts, third-party script source counts, violations per directive, overdue exceptions, percentage of pages with enforced CSP, and resolution time for unowned sources. Metrics must be interpreted alongside page types and release changes; high report volume may reflect a new policy or browser extensions rather than an attack.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-- **CSP loại bỏ hoàn toàn XSS.** CSP là lớp phòng vệ bổ sung; output encoding, sanitization và kiểm soát DOM vẫn cần thiết.
-- **default-src áp dụng cho mọi directive.** Một số directive như frame-ancestors, base-uri và form-action cần khai báo riêng.
-- **frame-src và frame-ancestors giống nhau.** Một directive kiểm soát nguồn frame trang tải; directive kia kiểm soát website được phép nhúng trang hiện tại.
-- **Có nonce nghĩa là script luôn an toàn.** Nonce chỉ cấp quyền cho script cụ thể; script được cấp nonce vẫn có thể có lỗi injection.
-- **Nonce có thể dùng cố định để đơn giản hóa cache.** Nonce cần khó đoán và được tạo mới theo response; cache phải được thiết kế phù hợp.
-- **Allowlist host là đủ cho script.** Host được phép có thể chứa script động, JSONP hoặc nội dung có thể thay đổi; cần đánh giá nguồn và cách tải.
-- **Report-Only đã bảo vệ người dùng.** Chế độ này chỉ báo cáo, không chặn vi phạm.
-- **Có thể thêm một CSP header mới để ghi đè policy cũ.** Nhiều policy được áp dụng đồng thời và có thể làm giới hạn chặt hơn.
-- **CSP thay thế SRI và dependency review.** CSP giới hạn nguồn; SRI kiểm tra nội dung tài nguyên cụ thể; quản lý dependency vẫn cần thiết.
-- **CSP trong meta tương đương response header.** Meta có giới hạn directive và thời điểm áp dụng; response header là phương thức chính.
-- **Báo cáo CSP luôn là dấu hiệu tấn công.** Vi phạm có thể do chức năng hợp lệ, extension hoặc cấu hình sai; cần phân loại trước khi kết luận.
+- **CSP completely eliminates XSS.** CSP is a supplementary defense layer; output encoding, sanitization, and DOM controls remain essential.
+- **default-src applies to every directive.** Directives such as frame-ancestors, base-uri, and form-action must be declared explicitly.
+- **frame-src and frame-ancestors are identical.** One controls frame sources loaded by the page; the other controls websites allowed to embed the current page.
+- **Having a nonce means the script is always safe.** A nonce only authorizes a specific script; a nonce-authorized script can still contain injection flaws.
+- **Nonces can be static to simplify caching.** Nonces must be unpredictable and freshly generated per response; caching must be designed accordingly.
+- **Host allowlists suffice for scripts.** Permitted hosts may serve dynamic scripts, JSONP, or mutable content; evaluate sources and loading methods.
+- **Report-Only already protects users.** This mode only reports; it does not block violations.
+- **Adding a new CSP header overrides old policies.** Multiple policies apply concurrently and can only tighten restrictions.
+- **CSP replaces SRI and dependency reviews.** CSP restricts origins; SRI verifies specific asset contents; dependency management remains necessary.
+- **CSP in meta tags equals response headers.** Meta tags have directive and timing limitations; response headers are the primary delivery method.
+- **CSP reports always indicate an attack.** Violations can stem from legitimate features, extensions, or misconfigurations; triage before concluding.
 
-## Tự kiểm tra
+## Self-Check
 
-1. CSP được trình duyệt thực thi như thế nào và vì sao nên gửi bằng HTTP response header?
-2. Phân biệt default-src, script-src, connect-src, frame-src và frame-ancestors.
-3. Nonce và hash khác nhau thế nào? Khi nào cần tạo nonce mới?
-4. strict-dynamic thay đổi cách trình duyệt đánh giá nguồn script ra sao?
-5. Vì sao Report-Only hữu ích trước khi enforce và giới hạn của nó là gì?
-6. CSP có thể giảm rủi ro XSS nhưng không thay thế những kiểm soát nào?
-7. Vì sao cần kiểm kê nguồn bên thứ ba và kiểm tra CSP sau mỗi release?
+1. How is CSP enforced by browsers and why should it be sent via HTTP response headers?
+2. Distinguish between default-src, script-src, connect-src, frame-src, and frame-ancestors.
+3. How do nonces and hashes differ? When must a new nonce be generated?
+4. How does strict-dynamic change how browsers evaluate script sources?
+5. Why is Report-Only useful prior to enforcing, and what are its limitations?
+6. CSP reduces XSS risk, yet which controls does it not replace?
+7. Why is it necessary to inventory third-party sources and verify CSP after every release?
 
-## Kết luận
+## Conclusion
 
-CSP policy giới hạn nguồn tài nguyên và một số hành động mà trình duyệt được phép thực hiện, qua đó giảm một phần bề mặt tấn công phía client và hạn chế tác động của một số lỗi injection. Policy hiệu quả cần khai báo directive rõ ràng, dùng nonce/hash cho script phù hợp, giới hạn origin bên ngoài, bảo vệ frame/form/base URL và thu thập báo cáo. Triển khai theo giai đoạn từ Report-Only sang enforce giúp phát hiện nguồn hợp lệ và giảm gián đoạn chức năng. CSP vẫn phải đi cùng output encoding, kiểm soát DOM, quản lý dependency và kiểm tra quyền phía server; inventory và review theo release giúp chính sách luôn khớp với browser surface thực tế.
+A CSP policy restricts resource sources and certain actions the browser is permitted to take, thereby shrinking part of the client-side attack surface and limiting the impact of certain injection bugs. Effective policies declare directives explicitly, use nonces/hashes for appropriate scripts, constrain external origins, protect frame/form/base URLs, and collect reports. Phased rollout from Report-Only to enforce helps uncover legitimate sources and reduce functional disruption. CSP must still pair with output encoding, DOM controls, dependency management, and server-side permission checks; maintaining inventories and release reviews keeps policies aligned with the actual browser surface.

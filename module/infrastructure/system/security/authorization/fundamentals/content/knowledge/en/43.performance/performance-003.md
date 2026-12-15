@@ -1,10 +1,10 @@
-# Attribute lookup cost: Chi phí truy xuất thuộc tính khi đánh giá phân quyền
+# Attribute lookup cost: The cost of fetching attributes during authorization evaluation
 
-## 1. Attribute lookup cost là gì?
+## 1. What is attribute lookup cost?
 
-Trong chương **Performance** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, **attribute lookup cost** là chi phí thời gian, tài nguyên và vận hành để tìm, đọc, chuẩn hóa, xác minh và cung cấp **những thuộc tính mà quyết định phân quyền cần dùng**. Đây là một phần quan trọng của đường xử lý authorization, đặc biệt với **ABAC** (Attribute-Based Access Control), nhưng cũng tồn tại trong **RBAC**, quyền theo đối tượng (**ACL/ownership**), quan hệ giữa người dùng và tài nguyên, cùng mô hình đa tenant.
+In the **Performance** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, **attribute lookup cost** is the time, resource, and operational cost of finding, reading, normalizing, verifying, and supplying **the attributes required by an authorization decision**. It is a critical part of the authorization path, particularly in **ABAC** (Attribute-Based Access Control), though it also exists in **RBAC**, object-level permissions (**ACL/ownership**), user–resource relationships, and multi-tenant models.
 
-Ví dụ một API nhận yêu cầu của Alice:
+For example, an API receives a request from Alice:
 
 ~~~text
 subject: Alice, activeTenant=A
@@ -13,29 +13,29 @@ resource: report R17, tenant=A
 context: current session, device posture, current time
 ~~~
 
-Để trả lời có được export hay không, PDP có thể phải lấy role của Alice, nhóm tổ chức, grant trên R17, classification của báo cáo, mức bảo đảm của phiên, trạng thái thiết bị và policy version. Mỗi giá trị nằm ở một nguồn khác nhau: database, identity directory, authorization store, session service, device/risk provider hoặc một cache. **Đánh giá biểu thức policy có thể rất nhanh, nhưng việc truy xuất các thuộc tính phục vụ biểu thức lại chiếm phần lớn độ trễ.**
+To answer whether export is allowed, the PDP may have to fetch Alice's roles, organizational groups, grants on R17, the report's classification, session assurance level, device state, and the policy version. Each value resides in a different source: database, identity directory, authorization store, session service, device/risk provider, or a cache. **Evaluating the policy expression can be very fast, while fetching the attributes feeding that expression accounts for most of the latency.**
 
-Tối ưu attribute lookup là bài toán **đúng quyền trước, nhanh sau**. Tránh lookup tốn kém bằng cách cho phép mặc định, tin thuộc tính do client tự gửi, bỏ tenant filter hoặc dùng grant đã thu hồi là những tối ưu sai về bảo mật.
+Optimizing attribute lookup is a **correctness first, speed second** problem. Avoiding expensive lookups by defaulting to allow, trusting client-submitted attributes, dropping tenant filters, or using revoked grants are insecure optimizations.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt chi phí truy xuất thuộc tính với chi phí thực thi logic policy và chi phí thi hành kết quả tại PEP.
-2. Đo và phân tích **latency, p95/p99, số truy vấn, fan-out, N+1, kích thước payload, cache hit** và chi phí ở mỗi nguồn thuộc tính.
-3. Thiết kế truy xuất theo dependency của rule: **selective/lazy lookup, batching, request-level memoization, parallelism có giới hạn, query pushdown**.
-4. Chọn cache/TTL/version và invalidation phù hợp với yêu cầu **thu hồi quyền, tenant isolation và độ mới của ABAC attributes**.
-5. Xử lý missing, stale, inconsistent hoặc unavailable attributes theo **UNKNOWN/INDETERMINATE và fail closed**, không tự động cấp quyền.
-6. Viết và kiểm thử một pipeline PEP–PDP–PIP có giới hạn độ trễ nhưng vẫn bảo toàn scope, obligations và audit.
+1. Distinguish attribute lookup cost from policy logic execution cost and PEP enforcement cost.
+2. Measure and analyze **latency, p95/p99, query count, fan-out, N+1, payload size, cache hit rate**, and cost per attribute source.
+3. Design lookups around rule dependencies: **selective/lazy lookup, batching, request-level memoization, bounded parallelism, query pushdown**.
+4. Choose caching/TTL/versioning and invalidation aligned with **permission revocation, tenant isolation, and ABAC attribute freshness** requirements.
+5. Handle missing, stale, inconsistent, or unavailable attributes using **UNKNOWN/INDETERMINATE and fail closed**, never granting automatically.
+6. Write and test a latency-bounded PEP–PDP–PIP pipeline that preserves scope, obligations, and auditing.
 
-## 2. Thuộc tính được đọc ở đâu trong kiến trúc authorization?
+## 2. Where are attributes read in an authorization architecture?
 
-Một thiết kế thường tách các vai trò:
+A design typically separates responsibilities:
 
-- **PEP (Policy Enforcement Point):** nhận request, yêu cầu đánh giá, rồi thực thi PERMIT/DENY, row/field scope, step-up, approval và các nghĩa vụ.
-- **PDP (Policy Decision Point):** áp dụng quy tắc RBAC/ABAC/ACL cho subject, action, resource, context.
-- **PIP (Policy Information Point):** cung cấp những thuộc tính PDP cần nhưng chưa có từ nguồn đáng tin cậy, ví dụ membership, ownership, classification và entitlement revision.
-- **Policy store / administration:** quản lý policy, phiên bản, thứ tự/combining algorithm và cổng phê duyệt.
+- **PEP (Policy Enforcement Point):** receives the request, requests an evaluation, and enforces PERMIT/DENY, row/field scope, step-up, approvals, and obligations.
+- **PDP (Policy Decision Point):** applies RBAC/ABAC/ACL rules to subject, action, resource, and context.
+- **PIP (Policy Information Point):** supplies attributes the PDP needs that are not yet available from trusted sources, such as membership, ownership, classification, and entitlement revisions.
+- **Policy store / administration:** manages policies, versions, rule order/combining algorithms, and approval gates.
 
 ~~~mermaid
 flowchart LR
@@ -52,9 +52,9 @@ flowchart LR
     D --> B[(Business data)]
 ~~~
 
-**Không nhất thiết phải có một dịch vụ PIP riêng.** PIP là vai trò kiến trúc: cùng logic truy xuất có thể nằm trong process PDP, một module backend hoặc dịch vụ chuyên dụng. Tách tầng giúp đo chi phí và giới hạn nguồn dữ liệu, nhưng thêm network hop không phải lúc nào cũng tốt hơn.
+**A separate PIP service is not strictly required.** PIP is an architectural role: the same retrieval logic may live inside the PDP process, a backend module, or a dedicated service. Separating layers helps measure cost and bound data sources, though adding network hops is not always better.
 
-### Ví dụ đường quyết định
+### Example decision path
 
 ~~~text
 Authenticate Alice                     2 ms
@@ -67,137 +67,137 @@ Evaluate policy expression             1 ms
 Enforce scope and return               3 ms
 ~~~
 
-Đây chỉ là số liệu giả định cho bài toán. Nếu các bước **bắt buộc chạy tuần tự**, tổng độ trễ là 44 ms. Có thể giảm độ trễ nếu các lookup thật sự độc lập, nhưng **không được chạy đồng thời một lookup cần resource tenant trước khi biết tenant/resource hợp lệ**. Tối ưu phải dựa trên dependency, không chỉ gộp mọi I/O vào một Promise.all.
+These are hypothetical numbers for illustration. If the steps **must run sequentially**, total latency is 44 ms. Latency can drop if lookups are genuinely independent, but **a lookup needing the resource tenant must not run concurrently before the valid tenant/resource is known**. Optimization must follow dependencies rather than dumping all I/O into a single Promise.all.
 
-### Một lookup có nhiều dạng chi phí
+### A lookup has multiple forms of cost
 
-| Loại chi phí | Ví dụ | Hậu quả |
+| Cost type | Example | Consequence |
 | --- | --- | --- |
-| Network round trip | Gọi directory/PIP qua HTTP | Tăng latency và phụ thuộc timeout |
-| Database I/O | Đọc role grants, group hierarchy, ACL | Tăng DB load, lock contention |
-| CPU | Chuẩn hóa thuộc tính, resolve role inheritance | Tốn CPU ở PDP/PIP |
-| Memory | Dữ liệu role/ACL lớn, cache nhiều tenant | Tăng memory pressure, GC |
-| Serialization | JSON/Protobuf payload lớn | Tăng network + parser overhead |
-| Fan-out | Một decision cần 6 attribute providers | Tail latency bị chi phối bởi provider chậm |
-| Query cardinality | Kiểm tra 100 object theo từng ID | N+1 và thắt cổ chai connection pool |
-| Freshness | Lấy revision, invalidate cache | Thêm chi phí để bảo đảm revoke |
-| Security control | Scope validation, signed provenance | Cần tính vào budget thay vì bỏ qua |
+| Network round trip | Calling directory/PIP over HTTP | Increases latency and timeout dependency |
+| Database I/O | Reading role grants, group hierarchies, ACLs | Increases DB load, lock contention |
+| CPU | Normalizing attributes, resolving role inheritance | Consumes CPU on PDP/PIP |
+| Memory | Large role/ACL datasets, multi-tenant caches | Increases memory pressure, GC |
+| Serialization | Large JSON/Protobuf payloads | Increases network + parser overhead |
+| Fan-out | One decision needs 6 attribute providers | Tail latency dominated by slowest provider |
+| Query cardinality | Checking 100 objects by individual ID | N+1 and connection pool bottlenecks |
+| Freshness | Fetching revisions, invalidating caches | Extra cost to guarantee revocation |
+| Security controls | Scope validation, signed provenance | Must be budgeted rather than skipped |
 
-## 3. Phân loại thuộc tính theo nguồn, độ động và mức tin cậy
+## 3. Classifying attributes by source, volatility, and trust level
 
-Không phải mọi thuộc tính đều nên được lấy cùng cách hoặc cache cùng thời gian.
+Not all attributes should be fetched the same way or cached for the same duration.
 
-| Thuộc tính | Nguồn điển hình | Độ biến động | Nguy cơ dùng cũ |
+| Attribute | Typical source | Volatility | Stale-usage risk |
 | --- | --- | --- | --- |
-| Principal ID | Session/token đã xác minh | Thường ổn định trong request | Nhầm người hoặc phiên |
-| Active tenant/membership | Membership authority | Có thể đổi ngay | Cross-tenant access |
-| Role grants | Authorization DB | Thay khi grant/revoke | Stale Permit |
-| Group membership/hierarchy | Directory/relationship store | Biến động theo tổ chức | Quyền kế thừa sai |
-| Object ACL/owner | Resource/ACL DB | Thay theo chia sẻ/chuyển sở hữu | BOLA/IDOR |
-| Resource classification | Business DB | Thay theo workflow | Lộ dữ liệu restricted |
-| Resource status | Business DB | Thay khi khóa/archived | Thực thi trên trạng thái bị cấm |
-| Device posture | Trusted device provider | Có thể đổi nhanh | Bỏ yêu cầu thiết bị an toàn |
-| Risk signal | Trusted risk engine | Biến động theo hành vi | Lạm dụng Permit của thời điểm khác |
-| MFA/step-up assurance | Session/challenge authority | Ngắn hạn, có thể one-time | Dùng lại proof đã hết hạn |
-| Request time/location/purpose | Server/trusted context và policy | Thay theo request | Lách giới hạn ngữ cảnh |
-| Policy version / grant expiry | Policy/entitlement authority | Khi thay đổi chính sách | Áp policy cũ |
+| Principal ID | Verified session/token | Usually stable within request | Wrong user or session |
+| Active tenant/membership | Membership authority | Can change immediately | Cross-tenant access |
+| Role grants | Authorization DB | Changes on grant/revoke | Stale Permit |
+| Group membership/hierarchy | Directory/relationship store | Varies with org changes | Wrong inherited permissions |
+| Object ACL/owner | Resource/ACL DB | Changes on share/transfer | BOLA/IDOR |
+| Resource classification | Business DB | Changes via workflow | Restricted data leak |
+| Resource status | Business DB | Changes on lock/archive | Action on forbidden state |
+| Device posture | Trusted device provider | Can change quickly | Bypassing secure-device requirement |
+| Risk signal | Trusted risk engine | Varies with behavior | Abusing Permit from another moment |
+| MFA/step-up assurance | Session/challenge authority | Short-lived, possibly one-time | Reusing expired proof |
+| Request time/location/purpose | Server/trusted context and policy | Changes per request | Bypassing context limits |
+| Policy version / grant expiry | Policy/entitlement authority | On policy changes | Applying outdated policy |
 
-**Không tin thuộc tính chỉ vì nó có tên đúng.** Client có thể gửi tenantId=A, role=Admin, assurance=strong hoặc resource.classification=public. Những field đó là **claim chưa tin cậy** cho tới khi được xác minh bởi authority được ủy quyền.
+**Never trust an attribute just because it has the right field name.** A client can send tenantId=A, role=Admin, assurance=strong, or resource.classification=public. Those fields are **untrusted claims** until verified by a delegated authority.
 
-### Thuộc tính tĩnh, tương đối ổn định và động
+### Static, relatively stable, and dynamic attributes
 
-- **Tĩnh trong một request:** action, resource ID đã chuẩn hóa, requestId; có thể giữ lại trong context đã xác minh.
-- **Tương đối ổn định:** department membership, role bindings, ACL; có thể cache nếu có version/revoke semantics rõ.
-- **Rất động:** one-time step-up, risk score thời gian thực, current policy boundary; thường cần lookup mới hoặc expiry rất ngắn với ràng buộc riêng.
+- **Static within a request:** action, normalized resource ID, requestId; can be kept in the verified context.
+- **Relatively stable:** department membership, role bindings, ACLs; cacheable if versioning/revocation semantics are clear.
+- **Highly dynamic:** one-time step-up, real-time risk score, current policy boundary; usually require fresh lookups or very short expiry with explicit bounds.
 
-**Phân loại theo độ động không tự tạo bảo đảm về độ mới.** Một role vốn ít đổi vẫn có thể bị thu hồi ngay trước một tác vụ nhạy cảm. TTL phải phản ánh yêu cầu bảo mật và SLA thu hồi, không chỉ tần suất cập nhật trung bình.
+**Classifying by volatility does not automatically guarantee freshness.** Even a rarely changed role can be revoked right before a sensitive action. TTLs must reflect security requirements and revocation SLAs, not merely average update frequency.
 
-## 4. Mô hình toán học chi phí lookup
+## 4. Mathematical model of lookup cost
 
-Đặt:
+Let:
 
-- **L_base:** latency xử lý trước/sau authorization (authentication, routing, serialization).
-- **L_pdp:** thời gian đánh giá biểu thức policy khi đã có đầy đủ thuộc tính.
-- **L_attr,i:** latency lookup của thuộc tính/nhóm thuộc tính thứ i.
-- **L_enforce:** chi phí áp scope/obligations ở PEP.
-- **N:** số lookup thực sự phát sinh trên một request.
+- **L_base:** pre/post-authorization processing latency (authentication, routing, serialization).
+- **L_pdp:** time to evaluate the policy expression once all attributes are present.
+- **L_attr,i:** lookup latency for the i-th attribute or attribute group.
+- **L_enforce:** cost of enforcing scope/obligations at the PEP.
+- **N:** number of lookups actually triggered per request.
 
-Nếu mọi lookup chạy tuần tự:
+If all lookups run sequentially:
 
 \[
 L_{\mathrm{total}} \approx L_{\mathrm{base}}+\sum_{i=1}^{N}L_{\mathrm{attr},i}+L_{\mathrm{pdp}}+L_{\mathrm{enforce}}
 \]
 
-Nếu một nhóm lookup **độc lập** chạy song song:
+If a group of **independent** lookups runs in parallel:
 
 \[
 L_{\mathrm{attributes,parallel}} \approx \max_i L_{\mathrm{attr},i}+L_{\mathrm{coordination}}
 \]
 
-Đây là mô hình đơn giản: chi phí network scheduling, connection pool, DNS, cache, retry và queueing có thể khiến kết quả thực tế khác. **Không cộng p95 của từng provider để suy ra p95 end-to-end một cách cơ học**, và cũng không giả định p99 tổng luôn bằng max p99 thành phần. Phải đo trên cùng trace/request vì các biến ngẫu nhiên có tương quan.
+This is a simplified model: network scheduling overhead, connection pools, DNS, caches, retries, and queueing can alter real outcomes. **Do not mechanically add component p95s to derive end-to-end p95**, and do not assume total p99 always equals max component p99. Measure on the same trace/request because random variables are correlated.
 
-### Ví dụ tính toán minh họa
+### Illustrative calculation example
 
-Giả sử một API có ba lookup độc lập sau khi đã resolve được resource/tenant:
+Suppose an API has three independent lookups after resolving the resource/tenant:
 
-| Lookup | Latency quan sát ở một request |
+| Lookup | Observed single-request latency |
 | --- | ---: |
 | Role/group revision | 8 ms |
 | Object ACL | 12 ms |
 | Resource classification | 10 ms |
 
-Nếu gọi tuần tự, riêng phần lookup mất **30 ms**. Nếu thực sự chạy song song không thêm overhead, thời gian lý tưởng khoảng **12 ms**. Nhưng song song làm **tăng số lời gọi đồng thời** vào các backend, có thể gây queueing ở giờ cao điểm, nên kết quả thực tế cần đo p95/p99 dưới tải.
+If called sequentially, lookups alone take **30 ms**. If truly run in parallel with zero overhead, ideal time is roughly **12 ms**. However, parallelism **increases concurrent calls** to backends, which can cause queueing at peak hours, so real results require measuring p95/p99 under load.
 
-### Chi phí nhân theo số lần đánh giá
+### Cost multiplied by evaluation count
 
-Giả sử endpoint list trả 50 items và mỗi item gọi PDP/PIP một lần với 2 database queries. Khi đó:
+Suppose a list endpoint returns 50 items and each item calls PDP/PIP once with 2 database queries. Then:
 
 ~~~text
 50 objects × 2 queries/object = 100 queries/request
 ~~~
 
-Với 200 request/giây, nếu không có cache/batching, endpoint có thể tạo đến **20.000 queries/giây** chỉ cho authorization. Đây là phép tính minh họa nhu cầu, **không** phải dự đoán khả năng của một database cụ thể; giới hạn thực phụ thuộc query plan, connection pool, index, hardware và tải khác.
+At 200 requests/second, without caching or batching, the endpoint can generate **20,000 queries/second** just for authorization. This is a demand calculation, **not** a capacity prediction for any specific database; actual limits depend on query plans, connection pools, indexes, hardware, and other load.
 
-Đối với list/search, giải pháp đúng thường là **authorize collection/query scope trước rồi áp vào truy vấn**, thay vì tải 50 items ngoài quyền rồi kiểm tra từng item và lọc ở frontend. Khi một số object cần policy riêng, có thể phối hợp query-level filter với batch object-level decisions.
+For lists/searches, the right solution is usually to **authorize the collection/query scope first and apply it to the query**, rather than fetching 50 unauthorized items, checking each item, and filtering in the frontend. When some objects need custom policies, query-level filters can be combined with batch object-level decisions.
 
-## 5. Tail latency, fan-out và ngân sách hiệu năng
+## 5. Tail latency, fan-out, and performance budgets
 
-Độ trễ trung bình không đủ. Một endpoint có p50 tốt nhưng p99 cao có thể khiến request timeout hoặc tăng lỗi authorization vào giờ cao điểm.
+Average latency is not enough. An endpoint with a good p50 but high p99 can cause request timeouts or authorization errors during peak hours.
 
-### Khi fan-out tăng
+### As fan-out grows
 
-Nếu một request luôn chờ **tất cả** providers, chỉ cần một nguồn chậm là kết quả chậm. Giả sử các lookup độc lập và mỗi provider có 99% khả năng hoàn thành trước một ngưỡng, xác suất **tất cả sáu provider** cùng đạt ngưỡng là:
+If a request always waits for **all** providers, a single slow source slows down the result. Assuming independent lookups where each provider has a 99% chance of finishing within a threshold, the probability that **all six providers** meet the threshold simultaneously is:
 
 \[
 0.99^6 \approx 94.15\%
 \]
 
-Tính toán chỉ minh họa một mô hình độc lập đơn giản; không phải dự báo SLA hệ thống thật. Ý nghĩa: tăng số dependency làm độ tin cậy/tail latency của đường authorization xấu đi nếu không kiểm soát.
+This calculation illustrates a simple independent model; it is not a real-system SLA forecast. The takeaway: increasing dependencies degrades the reliability and tail latency of the authorization path unless controlled.
 
-### Budget theo đường request
+### Request-path budget
 
-Ví dụ endpoint đặt mục tiêu p95 end-to-end 150 ms:
+For example, an endpoint targets 150 ms end-to-end p95:
 
-| Thành phần | Ngân sách thiết kế minh họa |
+| Component | Illustrative design budget |
 | --- | ---: |
-| Authentication, routing và input normalization | 15 ms |
+| Authentication, routing, and input normalization | 15 ms |
 | Authorization attribute lookups | 35 ms |
 | PDP policy evaluation | 10 ms |
-| Query/mutation nghiệp vụ | 70 ms |
-| PEP scope, serialization và overhead | 20 ms |
-| Tổng ngân sách danh nghĩa | 150 ms |
+| Business query/mutation | 70 ms |
+| PEP scope, serialization, and overhead | 20 ms |
+| Nominal total budget | 150 ms |
 
-Đây là **phân bổ budget**, không phải bằng chứng p95 tổng bằng tổng các ngưỡng thành phần. Đo end-to-end dưới tải đại diện, có trace/correlation, và ghi tỷ lệ lỗi/timeout đi kèm.
+This is a **budget allocation**, not proof that total p95 equals the sum of component thresholds. Measure end-to-end under representative load with trace correlation, and record error/timeout rates alongside.
 
-Khi budget 35 ms không đạt, cần phân tích **lookup nào thật sự cần, nguồn nào chậm, có N+1 hay cache miss không**, thay vì tắt kiểm tra ACL hoặc tăng PDP timeout vô hạn.
+When the 35 ms budget is missed, analyze **which lookups are actually needed, which source is slow, and whether N+1 or cache misses exist**, instead of disabling ACL checks or raising PDP timeouts indefinitely.
 
-### Độ đồng thời và queueing
+### Concurrency and queueing
 
-Với lưu lượng tăng, một attribute provider có pool 20 kết nối có thể bị nghẽn khi 100 API calls cùng fan-out đến nó. Batching, bulkhead/concurrency limit, deadline propagation và pool sizing giúp ổn định p99. Nhưng nếu một limiter từ chối lookup cần thiết, kết quả phải là **không thể quyết định/không thực thi**, chứ không phải Permit để vượt nghẽn.
+As traffic grows, an attribute provider with a 20-connection pool can saturate when 100 API calls fan out to it simultaneously. Batching, bulkheads/concurrency limits, deadline propagation, and pool sizing help stabilize p99. But if a limiter rejects a required lookup, the result must be **unable to decide/do not execute**, never Permit to bypass congestion.
 
-## 6. Đo đúng: Instrumentation và tracing có kiểm soát
+## 6. Measuring properly: controlled instrumentation and tracing
 
-Trước khi tối ưu, hãy đo theo từng giai đoạn:
+Before optimizing, measure stage by stage:
 
 ~~~text
 request
@@ -211,51 +211,51 @@ request
   business.query                       duration
 ~~~
 
-Một span/metric về attribute lookup nên có các thuộc tính **ít cardinality**:
+An attribute lookup span/metric should carry **low-cardinality** attributes:
 
-| Trường đo | Ví dụ | Lưu ý |
+| Field | Example | Note |
 | --- | --- | --- |
-| attributeGroup | roles, acl, classification, posture | Không đưa raw value |
-| sourceType | local-cache, distributed-cache, database, remote-pip | Hữu ích khi so sánh |
-| lookupMode | single, batch, snapshot | Tìm N+1 |
-| resultStatus | ok, not-found, unknown, timeout, error | Phân biệt thiếu với lỗi |
-| policyDomain | reports, billing, admin | Phân biệt workload |
-| actionClass | read, export, grant, delete | Phân tầng rủi ro |
-| tenantTier | standard, enterprise | Không dùng tenantId tùy ý làm label |
-| cacheOutcome | hit, miss, stale-rejected, bypass | Đo tính mới |
-| attributeCount / rowCount | Số thuộc tính hoặc object trả | Tránh payload khổng lồ |
-| policyVersion | Phiên bản đã chuẩn hóa nếu cardinality phù hợp | Có thể ghi ở trace hạn chế thay vì metric |
+| attributeGroup | roles, acl, classification, posture | Do not include raw values |
+| sourceType | local-cache, distributed-cache, database, remote-pip | Useful for comparison |
+| lookupMode | single, batch, snapshot | Detects N+1 |
+| resultStatus | ok, not-found, unknown, timeout, error | Distinguishes absent from error |
+| policyDomain | reports, billing, admin | Distinguishes workloads |
+| actionClass | read, export, grant, delete | Stratifies risk |
+| tenantTier | standard, enterprise | Do not use arbitrary tenantId as a label |
+| cacheOutcome | hit, miss, stale-rejected, bypass | Measures freshness |
+| attributeCount / rowCount | Count of attributes or objects returned | Avoids huge payloads |
+| policyVersion | Normalized version if cardinality fits | Can log in bounded traces instead of metrics |
 
-**Không log giá trị của secret, access token, OTP, raw ACL hay toàn bộ user profile** chỉ để phân tích hiệu năng. RequestId/traceId có thể dùng để nối với log có quyền truy cập hạn chế; metric nên dùng nhãn chuẩn hóa.
+**Do not log secret values, access tokens, OTPs, raw ACLs, or entire user profiles** just for performance analysis. RequestId/traceId can correlate with access-restricted logs; metrics should use standardized labels.
 
-### Số đo cần có
+### Measurements needed
 
-- **p50/p95/p99** của từng provider và của toàn bộ quyết định authorization.
-- **Queries per authorization** và **attributes per decision**.
-- **Cache hit rate** riêng cho L1, L2, PIP, PDP response; tránh gộp làm một.
-- **N+1 detection**: nhiều lookup cùng subject/resource pattern trong một request.
-- **Error/timeout/INDETERMINATE rate**, không tối ưu latency bằng cách tăng lỗi.
-- **Revocation visibility lag** và policy/ACL version mismatch.
-- **Effective data-scope enforcement**: số dòng được lọc và đường bị bypass.
+- **p50/p95/p99** per provider and for the full authorization decision.
+- **Queries per authorization** and **attributes per decision**.
+- **Cache hit rate** separately for L1, L2, PIP, and PDP responses; avoid lumping them together.
+- **N+1 detection**: multiple lookups matching the same subject/resource pattern in one request.
+- **Error/timeout/INDETERMINATE rate**, never optimizing latency by increasing errors.
+- **Revocation visibility lag** and policy/ACL version mismatches.
+- **Effective data-scope enforcement**: filtered row counts and bypassed paths.
 - **Resource usage:** DB connections, queue depth, CPU, heap, serialized bytes.
 
-Một thay đổi đạt giảm 20 ms p95 nhưng làm **cached Permit còn hiệu lực quá thời hạn thu hồi** là regression bảo mật, không phải tối ưu thành công.
+A change achieving a 20 ms p95 reduction that leaves **cached Permits active past the revocation window** is a security regression, not a successful optimization.
 
-## 7. Tạo dependency graph để tránh lookup không cần thiết
+## 7. Building a dependency graph to avoid unnecessary lookups
 
-Policy thường có các điều kiện chặn sớm:
+Policies often have early blocking conditions:
 
 ~~~text
-Cho phép report:read nếu:
-  principal đã xác thực
-  AND report thuộc tenant có quyền truy cập
-  AND principal có role/capability report:read
-  AND (là owner OR có ACL read)
-  AND classification phù hợp clearance
-  AND obligations được đáp ứng
+Permit report:read if:
+  principal is authenticated
+  AND report belongs to an accessible tenant
+  AND principal has role/capability report:read
+  AND (is owner OR has read ACL)
+  AND classification matches clearance
+  AND obligations are met
 ~~~
 
-Không phải lúc nào cũng cần tải **mọi** thuộc tính để kết luận từ chối. Ví dụ nếu action là **report:delete** nhưng principal rõ ràng không có quyền delete theo source of truth, không cần gọi posture provider cho một nghĩa vụ chỉ áp dụng với PERMIT. Nhưng chỉ được short-circuit khi **ngữ nghĩa policy cho phép kết luận an toàn**.
+It is not always necessary to load **every** attribute to conclude a denial. For example, if the action is **report:delete** and the principal clearly lacks delete permission per the source of truth, there is no need to call a posture provider for an obligation that only applies to PERMIT. However, short-circuiting is only valid when **policy semantics permit a safe conclusion**.
 
 ~~~mermaid
 flowchart TD
@@ -271,28 +271,28 @@ flowchart TD
     I --> J[PEP scope + obligations + outcome]
 ~~~
 
-### Selective và lazy lookup
+### Selective and lazy lookup
 
-Thay vì PIP luôn tải role, 15 group memberships, 30 resource attributes, device posture và network risk:
+Instead of the PIP always fetching roles, 15 group memberships, 30 resource attributes, device posture, and network risk:
 
-1. Xác định **attribute dependency** của policy version đang hoạt động.
-2. Dùng selector đáng tin (resourceType, action) để chọn nhóm policy.
-3. Chỉ tải thuộc tính có thể ảnh hưởng quyết định hoặc nghĩa vụ trong nhóm này.
-4. Cache hoặc memoize các thuộc tính dùng lại giữa nhiều rule.
-5. Nếu cần thêm thuộc tính vì rule chọn nhánh khác, truy xuất có giới hạn và kiểm tra tính mới.
+1. Identify the **attribute dependencies** of the active policy version.
+2. Use trusted selectors (resourceType, action) to pick the policy group.
+3. Load only attributes that can affect the decision or obligations within that group.
+4. Cache or memoize attributes reused across multiple rules.
+5. If additional attributes are needed because a rule takes another branch, fetch them with bounds and freshness checks.
 
-**Không được dùng lazy lookup để bỏ qua một DENY bắt buộc.** Ví dụ hệ thống có combining algorithm deny-overrides thì một rule DENY cần classification có thể phải được đánh giá dù một rule PERMIT đã match. Thứ tự truy xuất là tối ưu hóa, không được tự thay đổi kết quả chính sách.
+**Never use lazy lookup to skip a mandatory DENY.** For example, in a deny-overrides system, a DENY rule needing classification may still have to be evaluated even after a PERMIT rule has matched. Lookup ordering is an optimization and must never alter the policy outcome.
 
-### Tránh đọc “toàn bộ hồ sơ người dùng”
+### Avoid reading the "entire user profile"
 
-Nếu policy chỉ cần **departmentId** và **roleGrantRevision**, đừng tải nguyên hồ sơ chứa địa chỉ, ngày sinh hoặc dữ liệu cá nhân khác. Dùng **projection/allowlist** ở PIP giúp giảm payload, CPU serialization và nguy cơ rò rỉ thông tin.
+If a policy only needs **departmentId** and **roleGrantRevision**, do not load an entire profile containing addresses, birthdates, or other personal data. Using **projections/allowlists** in the PIP reduces payload size, serialization CPU, and data exposure risk.
 
-## 8. N+1 lookups: Vấn đề kinh điển ở list, GraphQL và batch
+## 8. N+1 lookups: The classic issue in lists, GraphQL, and batches
 
-**N+1 lookup** xảy ra khi sau một truy vấn danh sách, ứng dụng thực hiện thêm một hoặc nhiều truy vấn thuộc tính cho từng item.
+An **N+1 lookup** occurs when, after a list query, the application executes one or more attribute queries per item.
 
 ~~~typescript
-// Không hiệu quả: mỗi report tạo thêm network/database lookups.
+// Inefficient: each report triggers extra network/database lookups.
 for (const report of reports) {
   const acl = await aclStore.getForOneReport(report.id, actor.userId);
   const owner = await reportStore.getOwner(report.id);
@@ -300,12 +300,12 @@ for (const report of reports) {
 }
 ~~~
 
-Nếu có 100 reports, mẫu này có thể tạo 200 I/O riêng, gây nghẽn khi endpoint list được gọi đồng thời.
+With 100 reports, this pattern can generate 200 separate I/O calls, causing bottlenecks under concurrent list requests.
 
-### Batching an toàn
+### Safe batching
 
 ~~~typescript
-// Tập resource đã được thu hẹp theo tenant được ủy quyền.
+// Resource set already narrowed to the authorized tenant.
 const scopedReports = await reportStore.listCandidates({
   tenantId: actor.activeTenantId,
   requestedFilter: sanitizedFilter
@@ -324,7 +324,7 @@ const [aclsById, ownersById] = await Promise.all([
   })
 ]);
 
-// Mỗi report vẫn phải được PDP/PEP kiểm tra đúng scope.
+// Every report must still be checked for proper scope by PDP/PEP.
 const decisions = await pdp.evaluateBatch(
   scopedReports.map(report => ({
     subject: actor,
@@ -336,28 +336,28 @@ const decisions = await pdp.evaluateBatch(
 );
 ~~~
 
-**Điều kiện bảo mật khi batch:**
+**Security requirements when batching:**
 
-- Batching phải gắn **tenant, action, actor** và resource namespace; không vô tình gộp dữ liệu tenant A/B trong cache.
-- Mỗi kết quả trả về gắn với **ID cụ thể**; không tin thứ tự phần tử nếu provider không cam kết.
-- Thiếu ACL của một item không được hiểu là Permit. Phân biệt “được xác minh là không có grant” với “không tải được ACL”.
-- Nếu có **DENY bắt buộc hoặc ABAC attributes** ở mức item, batch evaluator vẫn phải xét từng item.
-- Không query hàng nghìn ID không giới hạn; chia chunk, giới hạn kích thước request/payload và tránh bão DB.
-- Số đếm/facet/pagination phải tính theo **phạm vi được phép**, không phải tải toàn bộ rồi lọc ở client.
+- Batching must bind **tenant, action, actor**, and resource namespace; never accidentally mix tenant A/B data in caches.
+- Each returned result maps to a **specific ID**; do not trust array ordering unless the provider guarantees it.
+- A missing ACL for an item must not be interpreted as Permit. Distinguish "verified no grant" from "failed to load ACL."
+- If there are **mandatory DENYs or item-level ABAC attributes**, the batch evaluator must still evaluate per item.
+- Never query thousands of IDs unbounded; chunk requests, limit payload/request size, and avoid DB storms.
+- Counts/facets/pagination must be computed over the **authorized scope**, rather than loading everything and filtering on the client.
 
-### Chọn giữa query-level và item-level authorization
+### Choosing between query-level and item-level authorization
 
-Nếu policy có thể biểu diễn bằng predicate SQL đáng tin (**tenant_id**, **department_id**, **ACL EXISTS**), có thể **push down** vào database và dùng batch check cho phần policy còn lại. Nhưng nếu rule phụ thuộc posture/risk động hoặc nghĩa vụ của từng item, một predicate SQL đơn giản có thể chưa đầy đủ; cần xác định rõ ranh giới enforcement.
+If a policy can be expressed as reliable SQL predicates (**tenant_id**, **department_id**, **ACL EXISTS**), it can be **pushed down** into the database with batch checks for remaining policies. However, if rules depend on dynamic posture/risk or per-item obligations, a simple SQL predicate may be incomplete; define enforcement boundaries clearly.
 
-## 9. Query projection, indexing và tối ưu tại nguồn dữ liệu
+## 9. Query projection, indexing, and data-source optimization
 
-Tối ưu từ database thường giúp giảm cả độ trễ lẫn độ phức tạp của PIP.
+Database-side optimization often reduces both latency and PIP complexity.
 
-### Query theo tenant và action/subject
+### Querying by tenant and action/subject
 
 ~~~sql
--- Minh họa schema ACL; tên bảng, kiểu dữ liệu và indexes
--- phải được điều chỉnh cho mô hình thực tế.
+-- Illustrative ACL schema; table names, data types, and indexes
+-- must be adapted to the real data model.
 SELECT resource_id, permission, grant_version
 FROM report_acl
 WHERE tenant_id = $1
@@ -366,9 +366,9 @@ WHERE tenant_id = $1
   AND resource_id = ANY($3);
 ~~~
 
-Tham số tenantId và actorId phải lấy từ **principal và tenant context đã xác minh**, không tin body/query string. Danh sách resource IDs cần có giới hạn phù hợp.
+Parameters tenantId and actorId must come from **verified principal and tenant context**, never trusted from body/query string. The list of resource IDs needs an appropriate size cap.
 
-### Index cho các đường lookup thường dùng
+### Indexes for common lookup paths
 
 ~~~sql
 CREATE INDEX idx_report_acl_tenant_subject_permission_resource
@@ -386,9 +386,9 @@ CREATE INDEX idx_reports_tenant_status_id
 ON reports (tenant_id, status, id);
 ~~~
 
-Đây là ví dụ **không phải khuyến nghị tạo mọi index ngay**. Index làm tăng write amplification/disk, và thứ tự cột cần được chọn theo selectivity, sort/order, database engine và query plan thực tế. Dùng **EXPLAIN/ANALYZE** hoặc công cụ tương ứng với dữ liệu kiểm thử gần thực tế, kiểm tra index scan, số rows bị quét và độ lệch giữa các tenant lớn/nhỏ.
+These are examples, **not recommendations to create every index immediately**. Indexes increase write amplification and disk usage, and column order must be chosen by selectivity, sort/order, database engine, and actual query plans. Use **EXPLAIN/ANALYZE** or equivalent tools on realistic test data, inspecting index scans, rows scanned, and skew between large and small tenants.
 
-### Đọc ít cột thay vì SELECT *
+### Reading fewer columns instead of SELECT *
 
 ~~~sql
 SELECT id, tenant_id, owner_id, classification,
@@ -398,15 +398,15 @@ WHERE tenant_id = $1
   AND id = $2;
 ~~~
 
-Nếu decision chỉ cần các trường trên, không nên đọc toàn bộ report body hoặc raw customer data. Điều này giúp **giảm chi phí và hạn chế dữ liệu nhạy cảm đi qua PDP/PIP**.
+If the decision only needs the fields above, do not read the entire report body or raw customer data. This **cuts cost and limits sensitive data passing through PDP/PIP**.
 
-### Pushdown chỉ an toàn khi tương đương với policy
+### Pushdown is safe only when equivalent to policy
 
-Một query filter như **WHERE tenant_id=$1** không tự thay thế object ACL, classification và nghĩa vụ. Nếu dùng row-level security, cần bảo đảm tenant context được set/clear đúng theo transaction/connection pool và có test khi reuse connection. Query pushdown là **một phần enforcement** chứ không phải lý do xóa PDP hoặc PEP.
+A query filter like **WHERE tenant_id=$1** does not by itself replace object ACLs, classification, and obligations. If using row-level security, ensure tenant context is properly set and cleared per transaction/connection pool and test connection reuse. Query pushdown is **part of enforcement**, not an excuse to remove the PDP or PEP.
 
-## 10. Parallel lookups: Giảm latency nhưng không tăng rủi ro
+## 10. Parallel lookups: Cutting latency without increasing risk
 
-Các provider độc lập có thể gọi song song, nhưng việc tách ranh giới dependency phải đúng.
+Independent providers can be called in parallel, provided dependency boundaries are set correctly.
 
 ~~~text
 Phase 1:
@@ -425,24 +425,24 @@ Phase 3:
   PEP enforce scope, obligations, audit
 ~~~
 
-### Khi nào không được song song?
+### When must you not parallelize?
 
-- Lookup ACL cần biết tenant/resource đã được xác minh, không dùng ID từ client để gọi kho nhiều tenant trước.
-- Quyết định phụ thuộc **một snapshot nhất quán** của role, ACL và policy; chạy song song trên các replica khác version có thể tạo trạng thái chưa từng tồn tại.
-- Một provider có side effect như tiêu thụ step-up challenge một lần không thể được gọi như một lookup thuần túy rồi retry vô hạn.
-- Một action rủi ro cao cần kiểm tra lại quyền trong transaction trước commit; parallel reads ở đầu request không giải quyết TOCTOU.
+- An ACL lookup needs the verified tenant/resource; do not use a client-supplied ID to query a multi-tenant store beforehand.
+- A decision depends on **one consistent snapshot** of roles, ACLs, and policy; querying replicas at different versions in parallel can produce a state that never existed.
+- A provider with side effects like consuming a one-time step-up challenge cannot be treated as a pure lookup and retried indefinitely.
+- A high-risk action requires re-checking permissions in a transaction before commit; parallel reads at request start do not solve TOCTOU.
 
-### Deadline và cancellation
+### Deadlines and cancellation
 
-Các lookup nên chia sẻ **deadline request** và có timeout hợp lý. Khi kết quả đã xác định là DENY theo thuật toán có thể short-circuit, có thể hủy I/O không cần thiết nếu provider hỗ trợ; nhưng không được bỏ qua rule DENY/obligation khác còn cần cho semantics.
+Lookups should share a **request deadline** and have reasonable timeouts. Once an outcome is determined to be DENY by the algorithm, short-circuiting can cancel unneeded I/O if providers support it; however, do not skip other DENY rules or obligations required by semantics.
 
-Nếu một provider timeout, cần trả **UNKNOWN/INDETERMINATE** nếu thuộc tính đó là bắt buộc cho quyết định. Không trả PERMIT chỉ vì một trong ba provider đã trả nhanh.
+If a provider times out, return **UNKNOWN/INDETERMINATE** when that attribute is mandatory for the decision. Never return PERMIT simply because one of three providers responded quickly.
 
-## 11. Request-scoped memoization: Tái sử dụng an toàn trong một request
+## 11. Request-scoped memoization: Safe reuse within a single request
 
-**Memoization trong phạm vi request** thường là bước tối ưu ít rủi ro hơn distributed cache: cùng principal, cùng resource/action/context và cùng dữ liệu nguồn được dùng lặp lại trong một lần xử lý mà không phát sinh lookup mới.
+**Request-scoped memoization** is usually a lower-risk optimization than distributed caching: the same principal, resource/action/context, and source data are reused within a single execution without issuing new lookups.
 
-Ví dụ một HTTP request có ba service cùng hỏi “Alice thuộc nhóm nào?”:
+For example, in one HTTP request, three services all ask "Which groups does Alice belong to?":
 
 ~~~text
 API controller  -> lookup Alice's groups
@@ -450,16 +450,16 @@ Report service  -> lookup Alice's groups
 Audit obligation -> lookup Alice's groups
 ~~~
 
-Thay vì ba I/O, mỗi request có một **request-scoped attribute context** tải group một lần và chia sẻ cho các bước còn lại. Cần chú ý:
+Instead of three I/O calls, each request has a **request-scoped attribute context** that loads groups once and shares them with subsequent steps. Note:
 
-- **Phạm vi sống** của memo chỉ nằm trong một request/transaction; không đặt trong biến global chia sẻ mọi người dùng.
-- Key gồm ít nhất **authority/source, tenant, subject hoặc resource, nhóm thuộc tính và context/revision liên quan**.
-- Không chia sẻ cached Promise của một actor với actor khác nếu thiếu key.
-- Không cache vĩnh viễn lỗi/timeout rồi biến kết quả thiếu thành giá trị mặc định.
-- Một transaction lâu có thể cần **recheck gần commit** theo chính sách, dù request-level memo từng có giá trị hợp lệ.
-- Các lookup có side effect, ví dụ **consume one-time challenge**, không được memoize như dữ liệu bất biến.
+- The **lifetime** of the memo stays strictly within one request/transaction; never store in a global variable shared across users.
+- Keys include at least **authority/source, tenant, subject or resource, attribute group, and relevant context/revision**.
+- Never share one actor's cached Promise with another actor due to missing key fields.
+- Never permanently cache errors/timeouts and turn missing results into default values.
+- A long-running transaction may need a **near-commit recheck** per policy, even if a request-level memo held a valid value earlier.
+- Lookups with side effects, such as **consuming a one-time challenge**, must never be memoized as immutable data.
 
-### Minh họa memo per request
+### Per-request memo illustration
 
 ~~~typescript
 type AttributeResult<T> =
@@ -479,8 +479,8 @@ class RequestAttributeMemo {
 
     const operation = loader().then(
       result => {
-        // Không lưu UNKNOWN trong memo nếu request sẽ retry theo
-        // cơ chế được định nghĩa; hành vi cụ thể tùy contract.
+        // Do not retain UNKNOWN in memo if the request retries
+        // via a defined mechanism; exact behavior depends on contract.
         if (result.status === "UNKNOWN") this.entries.delete(key);
         return result;
       },
@@ -495,29 +495,29 @@ class RequestAttributeMemo {
 }
 ~~~
 
-Ví dụ này chỉ minh họa chia sẻ Promise. Ở production, **key phải được tạo bởi factory dùng canonical identifiers**, không nhận string tùy ý từ client. Bên cạnh đó, hai service cùng request có thể cần snapshot revision khác nhau do thao tác đổi quyền; khi đó không được tái sử dụng memo bất chấp phiên bản.
+This example only illustrates sharing Promises. In production, **keys must be built by a factory using canonical identifiers**, never accepting arbitrary strings from clients. Additionally, two services within the same request might require different snapshot revisions due to a permission-changing operation; in that case, memoized values must not be reused across versions.
 
-### Cân bằng tối ưu và độ mới
+### Balancing optimization and freshness
 
-Memoization làm giảm lookup lặp, nhưng không tự bảo đảm dữ liệu luôn mới. Với request đọc ngắn và policy cho phép snapshot tại đầu request, nó có thể phù hợp. Với cấp role, publish policy hoặc xóa tài nguyên, một bản memo từ đầu request **không thay kiểm tra thẩm quyền còn hiệu lực trước commit**.
+Memoization eliminates duplicate lookups, yet does not by itself guarantee fresh data. For short read requests where policy allows a start-of-request snapshot, it may fit well. For role grants, policy publishing, or resource deletion, a memo from request start **does not replace checking active authority before commit**.
 
-## 12. Attribute cache nhiều tầng: TTL, revision và invalidation
+## 12. Multi-tier attribute caching: TTL, revisions, and invalidation
 
-Caching là công cụ mạnh để giảm chi phí lookup, nhưng trong authorization nó cần chính sách **freshness** rõ ràng.
+Caching is powerful for cutting lookup cost, but in authorization it requires an explicit **freshness** policy.
 
-| Vị trí cache | Lưu gì? | Lợi ích | Rủi ro |
+| Cache tier | What is stored? | Benefit | Risk |
 | --- | --- | --- | --- |
-| Request memo | Thuộc tính trong cùng request | Giảm lookup trùng, không có network | Dùng snapshot cũ trong request dài |
-| In-process L1 | Roles/ACL/version theo TTL nhỏ | Rất nhanh | Instance lệch trạng thái |
-| Distributed L2 | Entitlement/relationship snapshots | Dùng chung giữa PEP/PDP | Cross-tenant key, stale data, poisoning |
-| PIP/provider cache | Directory/group/classification | Giảm tải authority | Phụ thuộc nguồn không đồng bộ |
-| PDP decision cache | Kết quả PERMIT/DENY + scope + obligations | Giảm cả attribute fetch và policy evaluation | Reuse sai subject/action/resource/context |
+| Request memo | Attributes within same request | Cuts duplicate lookups, no network | Stale snapshot in long requests |
+| In-process L1 | Roles/ACLs/versions with small TTL | Very fast | State drift across instances |
+| Distributed L2 | Entitlement/relationship snapshots | Shared across PEP/PDP | Cross-tenant keys, stale data, poisoning |
+| PIP/provider cache | Directory/group/classification | Reduces authority load | Depends on unsynchronized source |
+| PDP decision cache | PERMIT/DENY + scope + obligations | Cuts both attribute fetch and policy evaluation | Wrong reuse across subject/action/resource/context |
 
-**Attribute cache khác decision cache.** Cache group membership cho Alice không đồng nghĩa mọi policy decision của Alice đều được tái sử dụng. Decision còn phụ thuộc action, resource, tenant, classification, time và nghĩa vụ hiện tại.
+**Attribute caching differs from decision caching.** Caching Alice's group membership does not mean all of Alice's policy decisions can be reused. Decisions also depend on action, resource, tenant, classification, time, and current obligations.
 
-### Cache key đúng ngữ nghĩa
+### Semantically complete cache keys
 
-Một key logic có thể gồm:
+A logical key might contain:
 
 ~~~text
 HMAC(cacheKeySecret, canonicalEncode({
@@ -531,13 +531,13 @@ HMAC(cacheKeySecret, canonicalEncode({
 }))
 ~~~
 
-HMAC ở ví dụ chỉ là **lựa chọn bảo vệ metadata cache**; không có nghĩa hash key là authorization. Key/value vẫn cần phân quyền đọc/ghi, môi trường riêng, TLS khi phù hợp và kiểm tra provenance. Không dùng tenantId từ body để xây key mà không xác minh.
+HMAC in this example is merely an **option to protect cache metadata**; hashing keys does not constitute authorization. Key/value stores still require read/write access control, isolated environments, TLS where appropriate, and provenance checks. Never use tenantId from the body to build a key without verification.
 
-### Versioned keys và revoke
+### Versioned keys and revocation
 
-Khi Alice mất role FinanceExporter, transaction cập nhật grant và tăng **membership/entitlements revision**. Lookup mới dùng revision mới, nên không hit entry thuộc revision cũ. Điều kiện quan trọng là **revision phải được lấy từ authority đủ nhất quán**. Nếu PEP đọc revision từ replica bị lag, versioned key vẫn có thể trả quyền đã thu hồi.
+When Alice loses the FinanceExporter role, the transaction updates the grant and increments the **membership/entitlements revision**. New lookups use the new revision, missing entries from the old revision. Crucially, **the revision must be read from a sufficiently consistent authority**. If the PEP reads revisions from a lagging replica, versioned keys can still return revoked permissions.
 
-**Event-driven invalidation** có thể xóa cache entry liên quan khi ACL/role/policy thay đổi. Nhưng sự kiện có thể đến muộn, lặp hoặc sai thứ tự; không nên coi broadcast invalidation là bảo đảm thu hồi tức thời trong hệ thống eventual-consistent.
+**Event-driven invalidation** can evict relevant cache entries when ACLs/roles/policies change. However, events may arrive late, duplicate, or out of order; broadcast invalidation should not be treated as an instant revocation guarantee in eventually consistent systems.
 
 ### Effective expiry
 
@@ -551,31 +551,31 @@ expiresAt = min(
 )
 ~~~
 
-Nếu biết grant hết hạn lúc 12:00, entry không được còn hiệu lực đến 12:05 dù configured TTL là 10 phút. Nếu không thể biết một thuộc tính có thể bị revoke lúc nào, TTL là **khoảng rủi ro stale** cần được policy/risk owner chấp nhận hoặc phải có invalidation/strong revision check.
+If a grant is known to expire at 12:00, the entry must not remain valid until 12:05 even if the configured TTL is 10 minutes. When it is unknowable when an attribute might be revoked, the TTL represents a **stale risk window** that must be accepted by the policy/risk owner or backed by invalidation/strong revision checks.
 
-### Cache negative/ABSENT
+### Caching negative/ABSENT
 
-Nếu directory trả **ABSENT** và xác nhận source revision hiện hành, có thể cache kết quả “không có nhóm” trong phạm vi policy phù hợp. Nhưng **UNKNOWN vì timeout** không được đổi thành ABSENT để có cache hit. Stale negative cũng gây lỗi khi user vừa được cấp quyền; cần tính SLA cấp quyền song song với revoke SLA.
+If the directory returns **ABSENT** and confirms the current source revision, "no group" can be cached within appropriate policy scope. However, **UNKNOWN due to timeout** must never be turned into ABSENT to get a cache hit. Stale negatives also cause bugs right after a user is granted access; grant-visibility SLAs must be tracked alongside revocation SLAs.
 
-### Cache stampede
+### Cache stampedes
 
-Khi một TTL hết hạn, nhiều request cùng tìm group/ACL có thể gọi database ồ ạt. Dùng singleflight theo **đúng canonical key**, jitter TTL và giới hạn concurrency. Không gộp các key khác tenant hoặc source revision chỉ vì cùng role/resource ID.
+When a TTL expires, many requests looking up the same group/ACL may hit the database at once. Use singleflight keyed by the **exact canonical key**, TTL jitter, and concurrency limits. Never coalesce keys across different tenants or source revisions just because they share a role/resource ID.
 
-## 13. PIP contract: Kiểu dữ liệu, nguồn và khả năng xác minh
+## 13. PIP contract: Data types, provenance, and verifiability
 
-Một PIP trả trực tiếp **value hoặc null** dễ gây nhập nhằng:
+A PIP that directly returns **a value or null** creates ambiguity:
 
 ~~~text
-null = không có ACL?
-null = resource không tồn tại?
-null = không có quyền xem ACL?
+null = no ACL?
+null = resource does not exist?
+null = no permission to view ACL?
 null = provider timeout?
-null = kết nối database lỗi?
+null = database connection error?
 ~~~
 
-Nếu PDP hiểu mọi null là empty list, một chính sách có điều kiện phủ định có thể trở nên **fail-open**. Cần hợp đồng rõ cho tình huống có dữ liệu, xác định không có và không thể biết.
+If the PDP interprets every null as an empty list, a policy with negative conditions can become **fail-open**. A clear contract is needed to distinguish present data, verified absence, and unknown state.
 
-### Ví dụ response có cấu trúc
+### Structured response example
 
 ~~~typescript
 type TrustedAttribute<T> =
@@ -602,80 +602,80 @@ type TrustedAttribute<T> =
     };
 ~~~
 
-**FOUND** cần kiểm tra schema và tenant, **ABSENT** chỉ có nghĩa không tồn tại/không có grant khi authority đã xác minh đầy đủ, còn **UNKNOWN** là trạng thái không đủ dữ liệu. Một API có thể chọn dùng null cho ABSENT, nhưng phải có kênh lỗi riêng rõ ràng và bảo đảm không nhầm timeout với absent.
+**FOUND** requires schema and tenant checks, **ABSENT** only means non-existent/no grant when the authority has fully verified it, and **UNKNOWN** indicates insufficient data. An API may represent ABSENT as null internally, provided it has a distinct error channel and never confuses timeout with absent.
 
-### Không đưa toàn bộ thuộc tính vào PEP/response
+### Do not expose full attributes to PEP/responses
 
-PIP có thể giữ nhóm nhạy cảm, danh sách quan hệ nhân sự, incident flags hoặc device metadata. PDP chỉ nên yêu cầu những field thuộc hợp đồng policy, trả về **decision, scoped permissions và obligations** đã được chuẩn hóa; không cho caller xem nguyên attribute values hoặc lý do nội bộ nhạy cảm nếu không có thẩm quyền.
+The PIP may read sensitive groups, HR relationships, incident flags, or device metadata needed for policy evaluation. The PDP should request only fields in the policy contract and return normalized **decisions, scoped permissions, and obligations**; never expose raw attribute values or sensitive internal reasons to unauthorized callers.
 
-### Truy xuất theo định danh nhất quán
+### Retrieving by consistent identifiers
 
-Subject ID, resource ID và tenant namespace cần canonical, không trộn user ID nội bộ với email dễ thay đổi. Khi dùng subjectId từ token, phải xác minh issuer/audience và liên kết đúng authority trước khi lookup role.
+Subject ID, resource ID, and tenant namespace must be canonical—do not mix internal user IDs with mutable emails. When taking subjectId from a token, verify issuer/audience and bind to the right authority before looking up roles.
 
-## 14. Failure modes: Chi phí lookup không được đổi lấy fail-open
+## 14. Failure modes: Lookup cost must not be traded for fail-open
 
-Các lỗi thường gặp:
+Common failures:
 
-| Tình huống | Cách xử lý an toàn | Sai lầm cần tránh |
+| Scenario | Safe handling | Mistake to avoid |
 | --- | --- | --- |
-| Role/ACL authority timeout | INDETERMINATE hoặc lỗi không thực thi | “Không lấy được role thì Permit như trước” |
-| Resource không thuộc tenant | DENY/not visible theo API contract | Tải từ global DB rồi trả metadata |
-| ACL xác nhận không có grant | DENY nếu policy cần ACL | Nhầm ABSENT với UNKNOWN |
-| Device posture chưa đọc được | Chặn khi policy yêu cầu posture | Tự coi compliant |
-| Provider trả data sai schema | Không tin thuộc tính, alert | Coerce số/string tùy ý |
-| Hai sources khác revision | Retry/snapshot hoặc fail closed | Ghép role cũ với ACL mới thành Permit |
-| Cache lỗi/miss | Fresh evaluation hoặc lỗi an toàn | Default Permit |
-| Provider chậm quá deadline | Bounded timeout + INDETERMINATE | Retry vô hạn và kẹt pool |
-| Policy version chưa biết | Chặn high-risk action tới khi xác minh | Dùng bất kỳ policy cũ nào |
-| Step-up proof đã dùng/hết hạn | Không thực thi, yêu cầu proof hợp lệ | Cache mfaPassed=true lâu dài |
+| Role/ACL authority timeout | INDETERMINATE or non-executing error | "If roles fail to load, Permit as before" |
+| Resource not in tenant | DENY/not visible per API contract | Fetch from global DB and return metadata |
+| ACL confirmed no grant | DENY if policy requires ACL | Confusing ABSENT with UNKNOWN |
+| Device posture unreadable | Block when policy requires posture | Assuming compliant |
+| Provider returns invalid schema | Distrust attribute, alert | Arbitrary number/string coercion |
+| Two sources at different revisions | Retry/snapshot or fail closed | Mixing old roles with new ACLs into Permit |
+| Cache failure/miss | Fresh evaluation or safe error | Default Permit |
+| Provider slower than deadline | Bounded timeout + INDETERMINATE | Unbounded retries and pool exhaustion |
+| Unknown policy version | Block high-risk actions until verified | Using any old policy |
+| Step-up proof used/expired | Do not execute, require valid proof | Long-term caching of mfaPassed=true |
 
-**NOT_APPLICABLE** là “không có rule áp dụng”; **INDETERMINATE** là “không thể đánh giá đáng tin”. Chúng không tự biến thành PERMIT. PEP có thể trả 403/404 khi bị từ chối hoặc 503 khi phụ thuộc authorization unavailable tùy API contract; cả hai đường đều phải bảo vệ dữ liệu và side effects.
+**NOT_APPLICABLE** means "no rule applies"; **INDETERMINATE** means "cannot evaluate reliably." Neither automatically becomes PERMIT. The PEP may return 403/404 on denial or 503 when authorization dependencies are unavailable depending on the API contract; both paths must protect data and side effects.
 
-### Circuit breaker, bulkhead và retry
+### Circuit breakers, bulkheads, and retries
 
-Những kỹ thuật vận hành có ích nếu định nghĩa rõ semantics:
+Operational techniques that help when semantics are clearly defined:
 
-- **Timeout** cho từng provider và toàn request; không chờ vô hạn.
-- **Bulkhead/concurrency limit** để provider chậm không làm nghẽn toàn service.
-- **Circuit breaker** để giảm tải vào nguồn đang hỏng; trả lỗi authorization an toàn khi không thể quyết định.
-- **Retry có giới hạn** khi lỗi transient và còn deadline; không retry thao tác có side effect như consume challenge nếu không có idempotency.
-- **Hedged requests** có thể giảm tail latency nhưng tăng tải và chỉ phù hợp nguồn read-only có snapshot/revision tương đương; không tự động nhân đôi mọi lookup.
+- **Timeouts** per provider and per overall request; never wait indefinitely.
+- **Bulkheads/concurrency limits** so a slow provider cannot stall the entire service.
+- **Circuit breakers** to shed load on a failing source; return a safe authorization error when unable to decide.
+- **Bounded retries** on transient errors with remaining deadline; never retry side-effecting operations like consuming challenges without idempotency.
+- **Hedged requests** can reduce tail latency yet increase load and fit only read-only sources with equivalent snapshots/revisions; do not blindly double every lookup.
 
-**Không nên biến stale-while-revalidate thành fallback PERMIT mặc định.** Nếu policy cho phép dùng stale attributes với action thấp rủi ro, phải nêu rõ thời hạn, loại thuộc tính và ràng buộc scope; những hành động nhạy cảm cần freshness cao hơn.
+**Do not turn stale-while-revalidate into a default PERMIT fallback.** If policy permits stale attributes for low-risk actions, explicitly specify duration, attribute types, and scope bounds; sensitive actions demand higher freshness.
 
-## 15. Tính nhất quán của thuộc tính và TOCTOU
+## 15. Attribute consistency and TOCTOU
 
-Giảm latency bằng cách lấy role, ACL và policy từ ba nguồn song song có thể tạo **snapshot lai**:
+Cutting latency by fetching roles, ACLs, and policies from three sources in parallel can create a **hybrid snapshot**:
 
 ~~~text
-T0: Alice có role Editor, report R17 có ACL edit.
-T1: Admin thu hồi ACL của Alice, resourceAclRevision 10 -> 11.
-T2: PIP roles trả snapshot T0, ACL service trả snapshot T1.
-T3: Policy store trả policy revision cũ vì replica lag.
-T4: PDP đánh giá một tổ hợp chưa từng cùng hợp lệ.
+T0: Alice has Editor role, report R17 has edit ACL.
+T1: Admin revokes Alice's ACL, resourceAclRevision 10 -> 11.
+T2: Roles PIP returns T0 snapshot, ACL service returns T1 snapshot.
+T3: Policy store returns old policy revision due to replica lag.
+T4: PDP evaluates a combination that was never simultaneously valid.
 ~~~
 
-Không phải mọi tổ hợp snapshot lai đều tạo Permit sai, nhưng thiếu một **consistency contract** khiến tính đúng khó chứng minh.
+Not every hybrid snapshot produces a wrong Permit, but lacking a **consistency contract** makes correctness hard to prove.
 
-Các lựa chọn:
+Options:
 
-1. **Snapshot nhất quán trong cùng database/transaction** nếu dữ liệu quyền cùng nguồn và database hỗ trợ.
-2. **Revision vector/epoch:** đọc revision đáng tin cho role, ACL, policy, resource; xác minh trước khi dùng. Một vài revision đơn lẻ chỉ chứng minh một phần trạng thái, không tự cho bảo đảm linearizable.
-3. **Re-evaluation khi dependency đổi:** Nếu policy/ACL revision thay đổi trong lúc fetch, bỏ kết quả cũ và retry có giới hạn hoặc trả INDETERMINATE.
-4. **Commit-time recheck:** Với action nhạy cảm, kiểm tra quyền/versions trong ranh giới consistency với mutation.
-5. **Bounded staleness:** Với action ít rủi ro, tổ chức có thể chấp nhận stale window được đo và công bố.
+1. **Consistent snapshot in the same database/transaction** if permission data shares a source and the DB supports it.
+2. **Revision vector/epoch:** read trusted revisions for roles, ACLs, policies, and resources; verify before use. A few isolated revisions prove only partial state and do not automatically guarantee linearizability.
+3. **Re-evaluation when dependencies change:** if policy/ACL revisions change during fetch, discard the old result and perform a bounded retry or return INDETERMINATE.
+4. **Commit-time recheck:** for sensitive actions, check permissions/versions inside the mutation's consistency boundary.
+5. **Bounded staleness:** for low-risk actions, the organization may accept a measured and documented stale window.
 
-### Ví dụ TOCTOU khi cấp role
+### TOCTOU example during role grant
 
-Tại T0, PIP trả Alice có quyền user:grant-role. Trước khi Alice thực thi lệnh cấp Admin cho Bob, quyền của Alice bị thu hồi. Nếu hệ thống yêu cầu revoke tức thời, một cached role ở T0 không đủ. Cần **recheck và version CAS/lock** theo giao dịch hoặc protocol thích hợp trước commit. Không giải quyết TOCTOU bằng cách đơn giản “tăng TTL cho cache”.
+At T0, the PIP returns that Alice holds `user:grant-role`. Before Alice executes the command granting Admin to Bob, Alice's permission is revoked. If the system requires immediate revocation, a cached role from T0 is insufficient. **Recheck and version CAS/locking** in the appropriate transaction or protocol are required before commit. Do not "solve" TOCTOU simply by increasing cache TTL.
 
-### Vấn đề dữ liệu có quyền đọc khác nhau
+### Different read permissions on evaluation data
 
-PIP có thể đọc dữ liệu cần để đánh giá policy mà caller không được xem. Điều đó **không** có nghĩa API được trả nội dung thuộc tính đó. Trường trust boundary giữa PDP/PIP và PEP/caller phải tách **quyền dùng để đánh giá** khỏi **quyền tiết lộ thông tin**.
+The PIP may read data needed for policy evaluation that the caller is not allowed to see. That does **not** mean the API may return those attribute contents. The trust boundary between PDP/PIP and PEP/caller must separate **permission to use for evaluation** from **permission to disclose information**.
 
-## 16. TypeScript: Pipeline attribute lookup có giới hạn và fail closed
+## 16. TypeScript: Bounded, fail-closed attribute lookup pipeline
 
-Ví dụ sau diễn đạt một triển khai **minh họa kiến trúc**. Các interface như roleStore, aclStore, resourceStore, authorizationRevisions và policyEngine là thành phần giả định. Mục tiêu: minh họa điều kiện tin cậy, batch/parallel hợp lệ, deadline và outcome an toàn.
+The following example illustrates an **architectural pattern**. Interfaces such as roleStore, aclStore, resourceStore, authorizationRevisions, and policyEngine are hypothetical components. Goal: illustrate trust preconditions, valid batching/parallelism, deadlines, and safe outcomes.
 
 ~~~typescript
 type Principal = {
@@ -728,16 +728,16 @@ async function decideReportExport(
   untrustedReportId: string,
   deadlineEpochMs: number
 ): Promise<AuthorizationDecision> {
-  // 1. Chỉ nạp resource theo tenant từ principal đáng tin.
-  // Không dùng tenantId/body từ client làm quyền.
+  // 1. Load resource only within the trusted principal's tenant.
+  // Never use client-provided tenantId/body as authority.
   const report = await reportStore.findCandidateWithinTenant({
     reportId: untrustedReportId,
     tenantId: actor.activeTenantId
   });
   if (!report) return { kind: "DENY", reasonCode: "NOT_VISIBLE" };
 
-  // 2. Snapshot có thẩm quyền phải có consistency đúng
-  // với mức rủi ro. Lỗi không được bỏ qua.
+  // 2. Authoritative snapshot must have consistency matching
+  // the risk level. Failures must not be ignored.
   let snapshot: AuthzSnapshot;
   try {
     snapshot = await authorizationRevisions.readTrustedSnapshot({
@@ -751,8 +751,8 @@ async function decideReportExport(
     return unavailable("REVISION_AUTHORITY_UNAVAILABLE");
   }
 
-  // 3. Các nguồn dưới đây chỉ chạy song song nếu contract
-  // xác nhận chúng độc lập và tương thích snapshot.
+  // 3. These sources run in parallel only if the contract
+  // confirms they are independent and snapshot-compatible.
   const [rolesResult, aclResult, sessionResult] =
     await Promise.allSettled([
       roleStore.readEffectiveRoles({
@@ -783,8 +783,8 @@ async function decideReportExport(
     return unavailable("ATTRIBUTE_PROVIDER_UNAVAILABLE");
   }
 
-  // Các provider phải phân biệt ABSENT đã được xác minh
-  // với UNKNOWN, cùng kiểm tra revision/tenant/schema.
+  // Providers must distinguish verified ABSENT from UNKNOWN
+  // and verify revision/tenant/schema.
   if (!isVerifiedRoleResult(rolesResult.value, snapshot) ||
       !isVerifiedAclResult(aclResult.value, snapshot) ||
       !isVerifiedSessionResult(sessionResult.value, actor)) {
@@ -799,8 +799,8 @@ async function decideReportExport(
     snapshot
   };
 
-  // 4. Nếu trạng thái phân quyền đã đổi lúc fetch,
-  // không tiếp tục với một Permit chưa được kiểm chứng.
+  // 4. If authorization state changed during fetch,
+  // do not proceed with an unverified Permit.
   try {
     const isCurrent = await authorizationRevisions.isCurrent({
       snapshot,
@@ -816,8 +816,8 @@ async function decideReportExport(
     return unavailable("REVISION_CHECK_UNAVAILABLE");
   }
 
-  // 5. Policy engine dùng đúng thuộc tính đã xác minh.
-  // PDP không được tự chấp nhận field mfaPassed từ client.
+  // 5. Policy engine uses exact verified attributes.
+  // PDP must never accept a client-supplied mfaPassed field.
   return policyEngine.evaluateReportExport({
     subject: actor,
     resource: report,
@@ -828,17 +828,17 @@ async function decideReportExport(
 }
 ~~~
 
-### Những giới hạn của mã minh họa
+### Limitations of the illustrative code
 
-- **Promise.allSettled** không tự cung cấp timeout. Mỗi provider cần thực thi deadline/AbortSignal hoặc cơ chế tương đương và giới hạn concurrency tại nguồn; nếu không có bounded timeout, cả pipeline vẫn có thể treo.
-- **requiredRevision** là hợp đồng chỉ có ích nếu provider thật sự kiểm tra revision. Không phải mọi directory/service đều hỗ trợ snapshot; trong trường hợp đó cần risk-based TTL/epoch strategy hoặc bypass.
-- **sessionAuthority** phải xác minh nguồn/expiry và có thể có nghĩa vụ one-time riêng; không nên coi việc đọc assurance là hành động consume challenge.
-- Ví dụ không giải quyết đầy đủ consistency giữa report metadata và ACL nếu chúng ở hai data stores. Với thao tác rủi ro cao, PEP có thể phải **fresh recheck tại commit**.
-- **Policy expression evaluation** chỉ được gọi khi thuộc tính phù hợp và tin cậy; response PDP vẫn phải được PEP kiểm tra scope/obligations.
-- Các hàm isVerified... phải phân biệt **không có grant được xác nhận** với **không thể biết vì lỗi**, kiểm tra source, tenant, schema, validity và revision.
-- Hàm trả INDETERMINATE để tầng PEP quyết định public error mapping; **không thể trả PERMIT khi lỗi**.
+- **Promise.allSettled** does not provide timeouts by itself. Each provider must enforce deadlines/AbortSignal or equivalent and concurrency limits at the source; without bounded timeouts, the pipeline can still hang.
+- **requiredRevision** is only useful if the provider actually enforces revisions. Not every directory/service supports snapshots; in those cases, use risk-based TTL/epoch strategies or bypass caching.
+- **sessionAuthority** must verify source/expiry and may have separate one-time obligations; reading assurance should not accidentally consume a challenge.
+- The example does not fully solve consistency between report metadata and ACLs if they live in separate data stores. For high-risk actions, the PEP may need a **fresh recheck at commit**.
+- **Policy expression evaluation** is called only when attributes are valid and trusted; the PDP response must still have its scope/obligations checked by the PEP.
+- The `isVerified...` functions must distinguish **confirmed absence of grant** from **unknowable due to error**, checking source, tenant, schema, validity, and revision.
+- The function returns INDETERMINATE so the PEP layer decides public error mapping; **it can never return PERMIT on error**.
 
-### PEP vẫn phải thực thi
+### PEP still must enforce
 
 ~~~typescript
 async function exportReport(
@@ -857,7 +857,7 @@ async function exportReport(
     actor, reportId, decision.obligations
   );
 
-  // Chỉ những rows/fields trong scope đã được cấp.
+  // Only rows/fields within the granted scope.
   return reportExportService.createScopedJob({
     actorId: actor.id,
     tenantId: actor.activeTenantId,
@@ -868,19 +868,19 @@ async function exportReport(
 }
 ~~~
 
-Đối với **export bất đồng bộ**, worker cần xác minh provenance, tenant/scope và **re-authorize lúc thực thi** nếu policy quy định, không mặc định tin cached decision của lúc tạo job. Mã này chưa thay thế bước đó.
+For **asynchronous exports**, the worker must verify provenance, tenant/scope, and **re-authorize at execution time** if required by policy, rather than blindly trusting a cached decision from job creation. The code above does not replace that step.
 
-## 17. Lookup cho danh sách và lọc dữ liệu tại database
+## 17. Lookups for lists and database-level filtering
 
-Một yêu cầu **list 1.000 reports** có thể phải đánh giá quyền trên nhiều object. Có ba chiến lược, mỗi chiến lược phù hợp một tập rule nhất định:
+A request to **list 1,000 reports** may need permission checks across many objects. There are three strategies, each suited to specific rule sets:
 
-**A. PDP từng object:** Rõ logic nhưng dễ N+1 nếu không batch; hữu ích khi quyền phụ thuộc attributes phức tạp của từng item.
+**A. Per-object PDP:** Clear logic, but prone to N+1 without batching; useful when permissions depend on complex per-item attributes.
 
-**B. Batch PDP:** Một lời gọi quyết định trên nhiều object, PIP trả thuộc tính theo map có tenant namespace; giảm round trips nhưng phải bảo toàn logic riêng từng object.
+**B. Batch PDP:** One decision call over many objects, with the PIP returning attributes in a tenant-namespaced map; cuts round trips while preserving per-object logic.
 
-**C. Query-level authorization/filter pushdown:** Policy được chuyển thành predicate dùng bởi database/search engine, ví dụ tenant, role, ACL EXISTS và department scope. Phù hợp khi có thể chứng minh **tương đương** với policy cần thực thi và xử lý chính xác sorting, pagination/count.
+**C. Query-level authorization/filter pushdown:** Policy is translated into predicates executed by the database/search engine, e.g., tenant, role, ACL EXISTS, and department scope. Fits when **equivalence** with enforced policy can be proven and sorting, pagination, and counts are handled accurately.
 
-Ví dụ SQL biểu diễn một phần policy:
+Example SQL expressing part of a policy:
 
 ~~~sql
 SELECT r.id, r.title, r.classification
@@ -902,151 +902,151 @@ ORDER BY r.id
 LIMIT $3 OFFSET $4;
 ~~~
 
-**Cảnh báo:** query trên chưa biểu diễn điều kiện clearance, time, posture hay data scope của mọi policy; chỉ được coi là **filter ứng viên** nếu những điều kiện còn lại được enforce trước khi dữ liệu được trả. Nếu paging thực hiện trước authorization, totalCount và trang kết quả có thể rò rỉ hoặc sai. Với SQL RLS, phải test tenant context và quyền của database role thực tế.
+**Warning:** the query above does not express clearance, time, posture, or data-scope conditions for every policy; it may only serve as a **candidate filter** if remaining conditions are enforced before data is returned. If paging occurs before authorization, totalCount and page results can leak or be wrong. With SQL RLS, test tenant context and actual database role privileges.
 
-### Chiến lược hiệu quả thường là hybrid
+### Effective strategies are often hybrid
 
-1. Dùng **tenant filter** từ principal tin cậy để không đọc data ngoài tenant.
-2. Pushdown phần policy có thể biểu diễn chính xác trong query.
-3. Batch các thuộc tính còn lại như clearance/relationship snapshot.
-4. PDP/PEP kiểm tra từng resource nếu cần và áp nghĩa vụ.
-5. Tính count/facets/export từ **phạm vi được phép**, không từ tập nguồn chưa lọc.
+1. Use a **tenant filter** from the trusted principal so cross-tenant data is never read.
+2. Push down the portion of policy accurately expressible in the query.
+3. Batch remaining attributes such as clearance/relationship snapshots.
+4. Have PDP/PEP check individual resources if needed and enforce obligations.
+5. Compute counts/facets/exports from the **authorized scope**, not from the unfiltered source set.
 
-Sự khác biệt giữa **filter trước truy vấn** và **lọc sau khi đã lấy data** không chỉ là hiệu năng; nó còn là giới hạn tài sản mà service vô tình đưa vào memory/cache/log và nguy cơ lộ metadata.
+The difference between **pre-query filtering** and **filtering after fetching data** is not just performance; it also bounds what assets the service accidentally pulls into memory/caches/logs and limits metadata exposure risk.
 
-## 18. Dữ liệu phân tán, multi-region và đồng bộ quyền
+## 18. Distributed data, multi-region, and permission synchronization
 
-Trong hệ thống nhiều vùng, roles có thể nằm ở authority vùng A, ACL ở database vùng B, còn PDP của một API đặt tại vùng C. Điều này tăng:
+In multi-region systems, roles may live in region A's authority, ACLs in region B's database, and an API's PDP in region C. This increases:
 
-- Network latency giữa vùng.
-- Khả năng replica lag sau grant/revoke.
-- Chi phí đồng bộ epoch/invalidation.
-- Khác biệt policy version giữa PDP instances.
-- Kịch bản partial outage, khiến một số attribute providers chậm hoặc thiếu dữ liệu.
+- Cross-region network latency.
+- Likelihood of replica lag after grants/revocations.
+- Cost of synchronizing epochs/invalidations.
+- Policy version differences across PDP instances.
+- Partial outage scenarios, leaving some attribute providers slow or missing data.
 
-### Lựa chọn kiến trúc theo mức bảo đảm
+### Architecture choices by assurance level
 
-| Kiến trúc | Lợi ích | Điều kiện/rủi ro |
+| Architecture | Benefit | Conditions/risks |
 | --- | --- | --- |
-| Central PDP + central PIP | Một nguồn đánh giá thống nhất | Cross-region latency, availability |
-| Regional PDP + synchronized attributes | Latency thấp theo vùng | Cần quản lý lag/version, revoke SLA |
-| Local snapshots + short TTL | Nhiều quyết định nhanh | Có stale window nếu không revalidate |
-| Central strong-read for high-risk | Freshness cao hơn cho mutation nhạy cảm | Chi phí network và tải authority tăng |
-| Policy compilation/query pushdown | Ít round trips | Cần chứng minh tương đương, version và scope |
+| Central PDP + central PIP | Single unified evaluation source | Cross-region latency, availability |
+| Regional PDP + synchronized attributes | Low regional latency | Must manage lag/versioning, revoke SLA |
+| Local snapshots + short TTL | Many fast decisions | Stale window unless revalidated |
+| Central strong-read for high-risk | Higher freshness for sensitive mutations | Higher network cost and authority load |
+| Policy compilation/query pushdown | Fewer round trips | Must prove equivalence, versioning, and scope |
 
-Không có kiến trúc luôn tốt nhất. Nếu policy yêu cầu **revoke admin permission ngay trước commit**, ưu tiên consistency theo yêu cầu đó thay vì tối ưu p99 bằng eventual-replica read. Với báo cáo tổng hợp ít nhạy cảm, một cửa sổ stale được phê duyệt có thể giúp khả dụng hơn.
+No architecture is universally best. If policy requires **revoking admin permission immediately before commit**, prioritize consistency matching that requirement rather than optimizing p99 with eventual-replica reads. For low-sensitivity aggregate reports, an approved stale window may improve availability.
 
-### Không chia sẻ cache xuyên tenant một cách mù quáng
+### Never share caches across tenants blindly
 
-Ở vùng B, hai tenant có thể có cùng user ID cục bộ hoặc resource ID. Namespace của cache và thuộc tính phải tính cả tenant, source/realm và resource type; không để một entry PERMIT hoặc group membership của tenant A được dùng như của B.
+In region B, two tenants may share identical local user IDs or resource IDs. Cache and attribute namespaces must include tenant, source/realm, and resource type; never let a PERMIT entry or group membership from tenant A be used for tenant B.
 
-## 19. Capacity planning và giới hạn fan-out
+## 19. Capacity planning and bounding fan-out
 
-Attribute lookup tốn không chỉ thời gian mà còn **tổng số thao tác tài nguyên**:
+Attribute lookups cost not only time but also **total resource operations**:
 
 ~~~text
 requests_per_second × avg_lookups_per_request
    = expected_attribute_lookup_rate
 ~~~
 
-Giả sử 500 API requests/giây, mỗi request cần trung bình 4 provider calls, sẽ có **2.000 attribute calls/giây** trước khi tính retry/cache. Nếu thêm retry 2 lần cho mọi timeout, tải đỉnh có thể tăng nhanh ngay khi provider vốn đã quá tải.
+Suppose 500 API requests/second, each averaging 4 provider calls, yields **2,000 attribute calls/second** before retries or caching. Adding 2 retries on every timeout can rapidly amplify peak load right when providers are already overloaded.
 
-Những cơ chế cần cân nhắc:
+Mechanisms to consider:
 
-- Batch requests theo tenant/actor/source có giới hạn; tránh một batch quá lớn làm nghẽn queue.
-- Pool sizes và connection limits phù hợp cả database lẫn PDP/PIP.
-- Retry với backoff/jitter và **global deadline**; không mở vòng lặp retry vô hạn.
-- Tách workload high-risk và low-risk khi phù hợp để không bị request ít quan trọng chiếm hết tài nguyên kiểm tra cấp role.
-- Rate limiting/tối ưu ở API trước bước I/O đắt, nhưng phải xác minh caller và không dùng limiter thay authorization.
-- Theo dõi pool utilization, queue time, timeouts và batch size distribution.
-- Kiểm tra trường hợp thiếu thuộc tính không tạo luồng gọi sang rất nhiều provider dự phòng (cascading fallback).
+- Bounded batch requests by tenant/actor/source; prevent huge batches from clogging queues.
+- Appropriate pool sizes and connection limits for both databases and PDP/PIP.
+- Retries with backoff/jitter and a **global deadline**; never open unbounded retry loops.
+- Isolate high-risk and low-risk workloads where appropriate so low-priority requests do not starve role-grant checks.
+- Rate limiting/optimization at the API before expensive I/O, verifying callers and never replacing authorization with limiters.
+- Monitor pool utilization, queue time, timeouts, and batch size distributions.
+- Verify that missing attributes do not trigger cascading fallback calls across many backup providers.
 
-**Không làm “khả dụng” bằng cách bỏ qua phân quyền.** Khi provider bắt buộc quá tải, action được bảo vệ có thể phải trả lỗi an toàn và ghi metric/alert, thay vì chấp nhận role/ACL cũ vô điều kiện.
+**Do not achieve "availability" by skipping authorization.** When a mandatory provider is overloaded, protected actions may need to return a safe error and emit metrics/alerts, rather than unconditionally accepting stale roles/ACLs.
 
-## 20. Thiết kế benchmark và đo hiệu quả tối ưu
+## 20. Designing benchmarks and measuring optimization impact
 
-Để so sánh attribute lookup trước và sau tối ưu, cần một **workload đại diện** và các điều kiện kiểm thử rõ ràng.
+To compare attribute lookup before and after optimization, you need a **representative workload** and clear test conditions.
 
-### Bộ dữ liệu thử nghiệm
+### Test dataset
 
-Nên dựng dữ liệu tổng hợp nhưng phản ánh sản phẩm:
+Build synthetic data reflecting production patterns:
 
-| Chiều dữ liệu | Bộ mẫu tối thiểu | Lý do |
+| Data dimension | Minimum sample set | Reason |
 | --- | --- | --- |
-| Tenant size | Nhỏ, vừa, lớn | Index/cache có thể khác theo cardinality |
-| Subjects | User một role, nhiều role, nested group | Phát hiện fan-out/hierarchy |
-| Resources | Một object, 100 objects, 1.000 objects | Phát hiện N+1/batch limits |
-| ACL | Owner, direct grant, inherited grant, no grant | Đo complexity của relationship |
-| ABAC | Classification, device posture, assurance, expiry | So sánh thuộc tính tĩnh/động |
-| Decisions | PERMIT, DENY, NOT_APPLICABLE, INDETERMINATE | Tránh chỉ benchmark happy path |
-| Cache | Cold, warm, high miss, revoke just happened | Đánh giá miss/stale correctness |
-| Failure | Timeout, partial provider outage, invalid schema | Đo fail-closed dưới tải |
-| Operations | Read, search, bulk, export, grant-role | Mức rủi ro và đường thực thi khác nhau |
+| Tenant size | Small, medium, large | Indexes/caches behave differently by cardinality |
+| Subjects | Single-role, multi-role, nested-group users | Detects fan-out/hierarchy costs |
+| Resources | 1 object, 100 objects, 1,000 objects | Detects N+1/batch limits |
+| ACL | Owner, direct grant, inherited grant, no grant | Measures relationship complexity |
+| ABAC | Classification, device posture, assurance, expiry | Compares static vs. dynamic attributes |
+| Decisions | PERMIT, DENY, NOT_APPLICABLE, INDETERMINATE | Avoids benchmarking only happy paths |
+| Cache | Cold, warm, high miss, just-revoked | Evaluates miss/stale correctness |
+| Failure | Timeout, partial provider outage, invalid schema | Measures fail-closed under load |
+| Operations | Read, search, bulk, export, grant-role | Different risk levels and execution paths |
 
-Phải có **ít nhất hai tenant, hai user cùng role nhưng ACL khác nhau và nhiều object khác tenant**. Nếu dữ liệu benchmark chỉ có tất cả users được cấp quyền, tối ưu gây cross-user/cross-tenant Permit có thể vẫn trả kết quả tưởng như chính xác.
+There must be **at least two tenants, two users with the same role but different ACLs, and many objects across tenants**. If benchmark data only has authorized users, an optimization causing cross-user/cross-tenant Permits may still appear to return valid results.
 
-### Quy trình đo
+### Measurement procedure
 
-1. **Chốt security oracle:** Viết tập input và kết quả mong muốn theo policy đã được duyệt, kèm scope và obligations.
-2. **Ghi baseline:** Thu thập p50/p95/p99 end-to-end, các span PIP, query count, CPU/memory, lỗi và cache outcome trước tối ưu.
-3. **Cố định biến số:** Dùng cùng policy version, dataset, concurrency, request mix, hardware/network và test window nếu có thể.
-4. **Warm-up có chủ đích:** Đo riêng cold cache và steady-state warm cache; không gộp rồi tuyên bố hit rate đại diện.
-5. **Thay từng cơ chế:** Ví dụ batch ACL trước, sau đó index, tiếp đến selective lookup; không thay mọi thứ rồi không biết cải thiện từ đâu.
-6. **Chạy concurrent load:** Quan sát p95/p99 và DB queue time ở nhiều mức concurrency, không chỉ latency của một request.
-7. **Kiểm tra security equivalence:** Đối chiếu decision, scope, obligations, phiên bản policy và outcome trước/sau.
-8. **Kiểm tra revocation và lỗi:** Thực hiện revoke giữa lúc cache warm, injection timeout, policy update, mixed versions và worker.
-9. **Báo cáo trade-off:** Latency và chi phí giảm bao nhiêu, cache memory tăng bao nhiêu, freshness/revoke SLA có còn đạt không.
+1. **Lock the security oracle:** Define expected inputs and outcomes per the approved policy, including scopes and obligations.
+2. **Record baseline:** Collect end-to-end p50/p95/p99, PIP spans, query counts, CPU/memory, errors, and cache outcomes before optimization.
+3. **Hold variables steady:** Keep policy version, dataset, concurrency, request mix, hardware/network, and test windows consistent where possible.
+4. **Controlled warm-up:** Measure cold cache and steady-state warm cache separately; never blend them to claim representative hit rates.
+5. **Change one mechanism at a time:** e.g., batch ACLs first, then indexing, then selective lookups; changing everything at once obscures where gains came from.
+6. **Run concurrent load:** Observe p95/p99 and DB queue time across concurrency levels, not just single-request latency.
+7. **Check security equivalence:** Compare decisions, scopes, obligations, policy versions, and outcomes before/after.
+8. **Test revocation and faults:** Revoke mid-warm-cache, inject timeouts, update policies, run mixed versions, and test workers.
+9. **Report trade-offs:** How much latency and cost dropped, how much cache memory rose, and whether freshness/revocation SLAs still hold.
 
-**Không đưa dữ liệu khách hàng thực vào benchmark** nếu không có cơ sở xử lý và kiểm soát quyền phù hợp. Dữ liệu tổng hợp có phân bố giống thực tế có thể tốt hơn một snapshot production chứa PII.
+**Do not put real customer data into benchmarks** without proper processing bases and access controls. Synthetic data with realistic distributions can outperform a production snapshot containing PII.
 
-### Bảng benchmark minh họa
+### Illustrative benchmark table
 
-Các con số dưới đây là **giả định để hướng dẫn trình bày**, không phải kết quả đo một hệ thống cụ thể:
+The numbers below are **hypothetical for presentation guidance**, not measurements of a real system:
 
-| Phiên bản | p50 authz | p95 authz | p99 authz | DB queries/request | Revocation result |
+| Version | Authz p50 | Authz p95 | Authz p99 | DB queries/request | Revocation result |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Baseline N+1 | 80 ms | 220 ms | 420 ms | 101 | Đúng theo policy |
-| Batch ACL | 32 ms | 85 ms | 150 ms | 4 | Đúng theo policy |
-| Batch + projection + safe cache | 18 ms | 50 ms | 105 ms | 2 | Đúng theo policy đã kiểm chứng |
-| Cache bỏ kiểm tra revision (không chấp nhận) | 12 ms | 25 ms | 40 ms | 1 | **Stale Permit sau revoke** |
+| Baseline N+1 | 80 ms | 220 ms | 420 ms | 101 | Compliant with policy |
+| Batch ACL | 32 ms | 85 ms | 150 ms | 4 | Compliant with policy |
+| Batch + projection + safe cache | 18 ms | 50 ms | 105 ms | 2 | Verified compliant with policy |
+| Cache skipping revision check (unacceptable) | 12 ms | 25 ms | 40 ms | 1 | **Stale Permit after revoke** |
 
-Hàng cuối minh họa một **“tối ưu” không hợp lệ**: đạt latency tốt nhưng làm sai authorization. Không được chọn giải pháp chỉ vì p99 thấp nhất.
+The last row illustrates an **invalid "optimization"**: achieving great latency while breaking authorization. Never select a solution solely for having the lowest p99.
 
-## 21. Ma trận kiểm thử Attribute lookup cost và tính đúng phân quyền
+## 21. Test matrix for attribute lookup cost and authorization correctness
 
-Kiểm thử nên bao phủ đồng thời **hiệu năng**, **độ mới dữ liệu**, **tính đúng quyết định** và **enforcement**.
+Tests should cover **performance**, **data freshness**, **decision correctness**, and **enforcement** simultaneously.
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
-| Một request dùng role ba lần | Request memo giảm lookup trùng, không đổi decision |
-| 100 resources có ACL riêng | Batch lookup thay N+1 nhưng từng object vẫn được kiểm tra |
-| Hai user cùng role, ACL khác nhau | Không chia sẻ Permit/ACL sai chủ thể |
-| Hai tenant có cùng resource ID cục bộ | Không đọc/cache nhầm dữ liệu |
-| Query list/search lớn | Tenant/row/field scope đúng trước khi trả count/facets |
-| Cache miss | Gọi authority hợp lệ, không tự Permit |
-| Cache hit đúng revision | Dùng thuộc tính phù hợp và vẫn enforce obligations |
-| Grant mới sau cache ABSENT | Không giữ stale negative vượt SLA |
-| Revoke role sau cache warm | Không giữ stale Permit vượt SLA |
-| ACL/ownership đổi | Resource revision/ACL revision làm kết quả cũ không hợp lệ |
-| Classification đổi sang restricted | Không dùng clearance decision từ trạng thái cũ |
-| Device posture đổi từ compliant sang noncompliant | Không giữ Permit từ context cũ |
-| Step-up proof hết hạn/đã tiêu thụ | Không cache proof như quyền lâu dài |
-| Role store trả ABSENT chính xác | Decision theo policy, không nhầm timeout |
-| Role store timeout | UNKNOWN/INDETERMINATE, không thực thi |
-| Provider sai schema hoặc tenant | Chặn dữ liệu không tin cậy |
-| Multi-source revision mismatch | Không ghép snapshot không hợp lệ thành Permit |
-| Parallel provider calls | Giữ dependency và consistency, không fan-out vô hạn |
-| Connection pool cạn | Bounded timeout + fail closed, có metric |
-| Policy đổi version | Không dùng attribute/decision cache sai version |
-| Multi-region replica lag | Hành vi đúng revocation SLA và risk policy |
-| High-risk commit sau revoke | Recheck/version CAS chặn nếu invariant yêu cầu |
-| Batch trả thiếu item ACL | Không tự xem missing row là grant |
-| PEP nhận Permit scope D1 | Không trả D2 hoặc field bị cấm |
-| Một provider chậm | Không bỏ lookup bắt buộc để trả Permit |
-| Retry/circuit breaker | Không double-consume challenge hoặc gây fail-open |
-| Tracing | Đo lookup latency/cache miss mà không log token, secret/PII |
+| Single request uses role three times | Request memo cuts duplicate lookups, decision unchanged |
+| 100 resources with distinct ACLs | Batch lookup replaces N+1 while every object is still checked |
+| Two users with same role, different ACLs | No cross-subject Permit/ACL sharing |
+| Two tenants with identical local resource IDs | No reading/caching wrong data |
+| Large list/search query | Correct tenant/row/field scope before returning counts/facets |
+| Cache miss | Calls valid authority, never auto-Permits |
+| Cache hit matching revision | Uses valid attributes and still enforces obligations |
+| New grant after ABSENT cache | Does not hold stale negative past SLA |
+| Role revoke after warm cache | Does not hold stale Permit past SLA |
+| ACL/ownership changed | Resource/ACL revision invalidates old entry |
+| Classification changed to restricted | Clearance decision from old state not reused |
+| Device posture changes compliant to noncompliant | Permit from old context not retained |
+| Step-up proof expired/consumed | Proof not cached as long-lived permission |
+| Role store returns verified ABSENT | Policy decides accordingly, not confused with timeout |
+| Role store timeout | UNKNOWN/INDETERMINATE, no execution |
+| Provider returns wrong schema or tenant | Untrusted data blocked |
+| Multi-source revision mismatch | Invalid snapshot not combined into Permit |
+| Parallel provider calls | Preserves dependencies and consistency, no unbounded fan-out |
+| Connection pool exhausted | Bounded timeout + fail closed, metrics emitted |
+| Policy version changes | Wrong-version attribute/decision caches unused |
+| Multi-region replica lag | Behavior matches revocation SLA and risk policy |
+| High-risk commit after revoke | Recheck/version CAS blocks if invariant requires |
+| Batch returns missing ACL item | Missing row not treated as grant |
+| PEP receives Permit for scope D1 | Does not return D2 or forbidden fields |
+| One provider slow | Mandatory lookup not skipped to return Permit |
+| Retries/circuit breaker | No double-consumed challenges or fail-open |
+| Tracing | Measures lookup latency/cache misses without logging tokens, secrets/PII |
 
-### Ví dụ test batching không làm thay đổi kết quả
+### Example test that batching does not alter results
 
 ~~~typescript
 it("batches ACL lookups without broadening a report's scope", async () => {
@@ -1071,15 +1071,15 @@ it("batches ACL lookups without broadening a report's scope", async () => {
     (item: { id: string }) => item.id === "R2"
   )).toBe(false);
 
-  // Assert số lượng batch calls theo kiến trúc thật:
+  // Assert batch call count matching actual architecture:
   expect(await fixture.metrics.aclBatchCallsForLastRequest())
     .toBeLessThanOrEqual(2);
 });
 ~~~
 
-Test phải dựa trên **hợp đồng sort/pagination thật**; ví dụ mong R1,R3 theo ID tăng. Nếu API không cam kết order, nên so sánh sets thay vì thứ tự. Việc đo số batch calls không thay thế assertion rằng **R2 không bị trả**.
+Tests must reflect the **real sort/pagination contract**; e.g., expecting R1, R3 in ascending ID order. If the API does not guarantee order, compare sets instead of sequence. Measuring batch call counts does not replace asserting that **R2 is not returned**.
 
-### Test provider outage và hành vi fail closed
+### Provider outage and fail-closed test
 
 ~~~typescript
 it("does not turn an unavailable classification into public access", async () => {
@@ -1104,9 +1104,9 @@ it("does not turn an unavailable classification into public access", async () =>
 });
 ~~~
 
-**Mã test là pseudocode**, fixture/metrics helpers phải được hiện thực theo môi trường. Một hệ thống có thể nhận classification trực tiếp từ business DB thay vì provider riêng; lỗi được inject cần trúng **nguồn thực sự mà PDP dùng**. Tại production gate, nên kiểm tra mã lỗi theo hợp đồng cụ thể, không chỉ kiểm tra 4xx/5xx.
+**Test code is pseudocode**; fixture/metrics helpers must be implemented for the environment. A system may fetch classification directly from the business DB rather than a separate provider; injected faults must hit the **actual source the PDP uses**. At production gates, assert specific contract error codes rather than just 4xx/5xx.
 
-### Test revocation sau cache warm-up
+### Revocation test after cache warm-up
 
 ~~~typescript
 it("rejects a stale attribute cache after ACL revocation", async () => {
@@ -1125,147 +1125,147 @@ it("rejects a stale attribute cache after ACL revocation", async () => {
 });
 ~~~
 
-**awaitAuthorizationRevisionVisible** cần dùng ack/revision watermark hoặc điều kiện consistency đã cam kết, không phải sleep tùy ý. Nếu policy yêu cầu thu hồi tức thời, test phải chạy thêm các kịch bản cạnh tranh trước commit; việc chờ đến khi invalidation hoàn tất không chứng minh “không có cửa sổ stale”.
+**awaitAuthorizationRevisionVisible** should use an ack/revision watermark or committed consistency condition, not an arbitrary sleep. If policy requires immediate revocation, tests must also run concurrent scenarios before commit; waiting until invalidation completes does not prove "no stale window exists."
 
-### Test dữ liệu thiếu và không thể biết
+### Testing missing vs. unknowable data
 
-Nên tách ít nhất ba tình huống:
+Separate at least three cases:
 
 ~~~text
-CASE A: ACL provider trả FOUND([report:read]) -> xem xét PERMIT
-CASE B: ACL provider trả ABSENT đã xác minh -> không có ACL grant
-CASE C: ACL provider timeout -> UNKNOWN, không được giả thành ABSENT
+CASE A: ACL provider returns FOUND([report:read]) -> consider PERMIT
+CASE B: ACL provider returns verified ABSENT -> no ACL grant
+CASE C: ACL provider times out -> UNKNOWN, must not be treated as ABSENT
 ~~~
 
-Điều này bảo vệ cả **tính đúng** lẫn **metrics**. Nếu A/B/C đều bị ép thành mảng rỗng rồi cache, việc điều tra outage sau này gần như không thể biết service thật sự không có quyền hay đang không lấy được dữ liệu.
+This protects both **correctness** and **metrics**. If A/B/C are all coerced into an empty array and cached, later outage investigations can barely tell whether the service truly lacked permission or failed to fetch data.
 
-## 22. Tình huống thực hành: SaaS báo cáo có attribute lookup quá chậm
+## 22. Hands-on scenario: Reporting SaaS with slow attribute lookups
 
-Một hệ thống SaaS có:
+A SaaS system has:
 
-| Thành phần | Dữ liệu giả định |
+| Component | Hypothetical data |
 | --- | --- |
-| Tenant A và B | Cách ly mọi dữ liệu theo tenant |
-| Alice | Analyst tenant A, có ACL trên một số report và chỉ D1 |
-| Bob | Analyst tenant A, khác ACL so với Alice |
-| Carol | FinanceExporter tenant A, cần step-up cho report:export |
-| Dave | TenantAdmin tenant B, không có quyền trên report A |
-| API list reports | Trả 100 items ứng viên trước khi kiểm tra object ACL |
+| Tenants A and B | Strict per-tenant isolation of all data |
+| Alice | Tenant A Analyst, has ACLs on some reports and only D1 |
+| Bob | Tenant A Analyst, different ACLs from Alice |
+| Carol | Tenant A FinanceExporter, needs step-up for report:export |
+| Dave | Tenant B TenantAdmin, has no permission on tenant A reports |
+| List reports API | Returns 100 candidate items before checking object ACLs |
 | PIP | Role lookup 8 ms, ACL lookup 12 ms, classification lookup 10 ms |
-| Policy | Phụ thuộc tenant, role, object ACL, classification và assurance |
-| Cache mới | Đề xuất key chỉ theo role và resource type |
+| Policy | Depends on tenant, role, object ACL, classification, and assurance |
+| New cache | Proposed key using only role and resource type |
 
-Đội dự án thấy endpoint list reports có p95 cao. Kỹ sư đề nghị “giảm lookup bằng cách bỏ ACL cho role Analyst” hoặc “cache một Permit cho mọi Analyst”. Hãy phân tích:
+The team notices the list reports endpoint has high p95. Engineers propose "cutting lookups by skipping ACLs for the Analyst role" or "caching one Permit for all Analysts." Analyze:
 
-### Câu hỏi
+### Questions
 
-1. Nếu mỗi report thực hiện một ACL lookup 12 ms **tuần tự**, tổng độ trễ ACL danh nghĩa cho 100 reports là bao nhiêu?
-2. Nếu chuyển thành một batch ACL query, có bảo đảm sẽ mất đúng 12 ms không?
-3. Vì sao cache theo role=Analyst + resourceType=report có thể làm lộ R17 của Alice cho Bob?
-4. Vì sao tenantId phải nằm trong truy vấn và cache key?
-5. Nếu report R17 vừa đổi classification thành restricted, cached Permit trước đó có còn an toàn không?
-6. Có thể bỏ lookup classification khi role của caller không có report:read không?
-7. Nếu provider role trả UNKNOWN do timeout, có được dùng cached Permit của request trước không?
-8. Nếu ba lookup role (8 ms), ACL (12 ms), classification (10 ms) độc lập, mức giảm thời gian **lý tưởng** khi chạy song song so với tuần tự là bao nhiêu?
-9. API có p95 giảm mạnh sau cache nhưng xuất hiện stale Permit sau revoke. Có thể release không?
-10. Khi export qua worker, tại sao tối ưu lookup ở API chưa đủ?
-11. Những metric nào chứng minh tối ưu có hiệu quả ngoài latency trung bình?
-12. Hãy đề xuất lộ trình tối ưu giữ đúng RBAC/ABAC/tenant/object authorization.
+1. If each report triggers a **sequential** 12 ms ACL lookup, what is the nominal total ACL lookup latency for 100 reports?
+2. If converted to a single batch ACL query, is it guaranteed to take exactly 12 ms?
+3. Why could caching by role=Analyst + resourceType=report expose Alice's R17 to Bob?
+4. Why must tenantId be included in queries and cache keys?
+5. If report R17 just changed classification to restricted, is the previously cached Permit still safe?
+6. Can the classification lookup be skipped when the caller's role lacks report:read?
+7. If the role provider returns UNKNOWN due to timeout, may a cached Permit from an earlier request be used?
+8. If the three lookups role (8 ms), ACL (12 ms), and classification (10 ms) are independent, what is the **ideal** time reduction when running in parallel vs. sequentially?
+9. The API's p95 drops sharply after caching, yet stale Permits appear after revocation. Can this be released?
+10. When exporting via a worker, why is optimizing lookups at the API insufficient?
+11. Which metrics prove an optimization works beyond average latency?
+12. Propose an optimization roadmap that preserves RBAC/ABAC/tenant/object authorization.
 
-### Gợi ý đáp án
+### Answer hints
 
-1. **100 × 12 ms = 1.200 ms** cho phần lookup ACL tuần tự, chưa tính role/classification, query business hay overhead.
-2. **Không.** Batch có latency riêng phụ thuộc số ID, index, payload, tải và connection pool; lợi ích là giảm round trips và tránh N+1, phải benchmark.
-3. **ACL theo người/đối tượng**. Cùng role Analyst không chứng minh có quyền trên mọi report; cache không phân biệt subject/resource cụ thể gây cross-user bypass.
-4. Tenant là ranh giới truy cập. Thiếu nó có thể dẫn tới cross-tenant query, collision cache hoặc rò rỉ count/metadata.
-5. Không nếu policy mới yêu cầu clearance cao hơn; phải có resource/classification revision hoặc cache invalidation/fresh check thích hợp.
-6. **Có thể**, nếu semantics policy cho phép kết luận DENY từ action gate đáng tin mà không cần xét rule khác; không được bỏ một mandatory deny/obligation có ảnh hưởng.
-7. **Không mặc định.** UNKNOWN là không đủ dữ liệu; chỉ stale fallback nếu có policy chấp nhận rủi ro rõ ràng, không dùng làm Permit cho high-risk.
-8. Tuần tự **30 ms**, song song lý tưởng **12 ms**, tiết kiệm **18 ms** ở request minh họa; thực tế có overhead và tail latency.
-9. **Không**, nếu revocation SLA bị vi phạm. Tối ưu latency phải đi kèm bằng chứng bảo toàn authorization semantics.
-10. Worker có thể dùng quyền hạ tầng rộng và bỏ initiating actor/data scope; phải giữ phạm vi và revalidate theo policy.
-11. p50/p95/p99, DB queries/request, calls/provider, cache hit/miss, error/timeout, INDETERMINATE, consistency lag, memory và source load.
-12. Đo baseline → xác định N+1 → batch ACL → projection/index/query pushdown → giới hạn fan-out/parallel đúng dependency → memo/caching có version → test quyền/revoke/failure → rollout có monitoring.
+1. **100 × 12 ms = 1,200 ms** for sequential ACL lookups alone, excluding role/classification, business queries, or overhead.
+2. **No.** Batching has its own latency depending on ID count, indexes, payload, load, and connection pools; the gain is reducing round trips and avoiding N+1, which must be benchmarked.
+3. **ACLs are per user/object.** Sharing the Analyst role does not grant access to every report; caching without distinguishing specific subject/resource causes cross-user bypasses.
+4. Tenant is an access boundary. Omitting it can lead to cross-tenant queries, cache collisions, or leaked counts/metadata.
+5. No if the new policy requires higher clearance; a resource/classification revision or proper cache invalidation/fresh check is required.
+6. **Possibly**, if policy semantics permit concluding DENY from a trusted action gate without inspecting other rules; must not skip an influential mandatory deny/obligation.
+7. **Not by default.** UNKNOWN means insufficient data; stale fallback is allowed only under an explicit risk-acceptance policy, never as Permit for high-risk actions.
+8. Sequential **30 ms**, ideal parallel **12 ms**, saving **18 ms** on the illustrative request; real executions incur overhead and tail latency.
+9. **No**, if the revocation SLA is violated. Latency optimization must be backed by proof that authorization semantics remain intact.
+10. Workers may run with broad infrastructure privileges and drop the initiating actor/data scope; scope must be preserved and revalidated per policy.
+11. p50/p95/p99, DB queries/request, calls/provider, cache hit/miss, errors/timeouts, INDETERMINATE, consistency lag, memory, and source load.
+12. Measure baseline -> identify N+1 -> batch ACLs -> projection/indexing/query pushdown -> bound fan-out/parallelize by dependency -> versioned memo/caching -> test permissions/revocation/failures -> rollout with monitoring.
 
-## 23. Những anti-pattern về Attribute lookup cost
+## 23. Anti-patterns in attribute lookup cost
 
-### 23.1. “Không lấy được thuộc tính thì cho qua”
+### 23.1. "If attributes fail to fetch, let it through"
 
-Lỗi provider làm code trả Permit để giữ availability. Đây là **fail-open authorization bypass**, không phải tối ưu. Cần UNKNOWN/INDETERMINATE và PEP dừng hành động được bảo vệ.
+Provider errors make code return Permit to preserve availability. This is a **fail-open authorization bypass**, not an optimization. Return UNKNOWN/INDETERMINATE and have the PEP halt the protected action.
 
-### 23.2. Cache một response theo role chung
+### 23.2. Caching one response by generic role
 
-Đổi quyết định **per subject/resource/tenant/context** thành quyền chung cho role Analyst. BOLA và cross-tenant có thể xảy ra. Cần key đúng dependency hoặc cache thuộc tính/decision với phạm vi tương thích được chứng minh.
+Turns a **per-subject/resource/tenant/context** decision into a blanket permission for the Analyst role. BOLA and cross-tenant breaches can occur. Keys must capture all dependencies, or cache attributes/decisions within proven compatible scopes.
 
-### 23.3. Dùng một TTL dài cho mọi loại thuộc tính
+### 23.3. Using one long TTL for every attribute type
 
-Role và classification có thể ít đổi, nhưng step-up grant hoặc device posture rất động. TTL phải theo attribute type, risk, expiry và revocation SLA; high-risk action có thể phải bypass cache.
+Roles and classifications may change infrequently, but step-up grants or device posture are highly volatile. TTLs must follow attribute type, risk, expiry, and revocation SLA; high-risk actions may need to bypass caching.
 
-### 23.4. Parallel hóa mọi lookup không xét dependency
+### 23.4. Parallelizing all lookups without checking dependencies
 
-Gọi ACL với resource ID từ client trước khi xác minh tenant. Vừa tốn truy vấn, vừa có thể tạo lộ metadata hoặc consistency mismatch. Chỉ parallel các lookup **độc lập và đúng trust boundary**.
+Calling ACLs with a client-supplied resource ID before verifying tenant. Wastes queries and risks metadata leaks or consistency mismatches. Parallelize only **independent lookups within valid trust boundaries**.
 
-### 23.5. Tải mọi group và mọi ACL cho mọi action
+### 23.5. Loading all groups and ACLs for every action
 
-PIP đọc cả dữ liệu không dùng tới, tăng CPU/network/PII exposure. Dùng policy dependency map, selector và projection.
+The PIP reads unused data, raising CPU/network cost and PII exposure. Use policy dependency maps, selectors, and projections.
 
-### 23.6. Batching mà bỏ scope từng item
+### 23.6. Batching while dropping per-item scope
 
-Batch query nhanh nhưng PDP/PEP cho tất cả resources cùng một Permit. Batching chỉ tối ưu I/O, **không thay đổi quyền trên từng object**.
+Fast batch query, yet PDP/PEP gives all resources the same Permit. Batching only optimizes I/O; **it does not alter per-object permissions**.
 
-### 23.7. Query toàn tenant rồi lọc trong frontend
+### 23.7. Querying the whole tenant then filtering in the frontend
 
-Lộ dữ liệu vào response, cache, count hoặc search index. Đẩy tenant/ACL/data scope vào query nơi phù hợp; kiểm tra tính tương đương với policy.
+Leaks data into responses, caches, counts, or search indexes. Push tenant/ACL/data scope into queries where appropriate; verify policy equivalence.
 
-### 23.8. Đánh giá hiệu năng chỉ bằng cache hit rate
+### 23.8. Evaluating performance solely by cache hit rate
 
-Hit rate cao có thể đồng nghĩa dùng Permit đã thu hồi. Cần đo freshness/revoke lag, policy correctness, effective scope và fault injection.
+A high hit rate can mean serving revoked Permits. Measure freshness/revocation lag, policy correctness, effective scope, and fault injection.
 
-### 23.9. Nhầm ABSENT với UNKNOWN
+### 23.9. Confusing ABSENT with UNKNOWN
 
-Không có grant được xác minh khác với không đọc được grant vì timeout. PIP contract phải có status và reason rõ.
+Verified absence of a grant differs from failing to read a grant due to timeout. The PIP contract must include clear status and reason codes.
 
-### 23.10. Tăng retry để “giảm lỗi”
+### 23.10. Increasing retries to "reduce errors"
 
-Provider quá tải càng nghẽn vì retry không giới hạn. Dùng bounded deadline, backoff, circuit breaker/bulkhead và không tạo default Permit.
+Overloaded providers saturate further under unbounded retries. Use bounded deadlines, backoff, circuit breakers/bulkheads, and never default to Permit.
 
-### 23.11. Dùng read replica làm nguồn “hiện hành” tuyệt đối
+### 23.11. Treating read replicas as an absolute "current" source
 
-Replica lag sau revoke vẫn trả entitlements cũ. Xác định consistency và risk; high-risk commit cần nguồn kiểm tra đủ mạnh.
+Replica lag after revocation still returns old entitlements. Match consistency to risk; high-risk commits require a sufficiently strong check source.
 
-### 23.12. Dùng request memo xuyên transaction rủi ro cao
+### 23.12. Reusing request memos across high-risk transactions
 
-User bị revoke giữa check và commit nhưng request memo vẫn chứa role cũ. Revalidate/version CAS/lock tại commit khi policy yêu cầu.
+A user is revoked between check and commit while the request memo still holds old roles. Revalidate/version CAS/lock at commit when policy requires.
 
-### 23.13. Bỏ audit để giảm latency
+### 23.13. Dropping audits to cut latency
 
-Với admin action hoặc export cần audit bắt buộc, bỏ audit tạo khoảng trống điều tra. Có thể dùng transactional outbox hoặc ingestion bất đồng bộ theo hợp đồng, nhưng không đánh dấu COMMITTED khi điều kiện durability chưa đạt.
+For admin actions or exports requiring mandatory auditing, skipping audits creates investigative gaps. Transactional outboxes or contractually durable async ingestion can be used, but never mark COMMITTED before durability requirements are met.
 
-### 23.14. So sánh benchmark không tương đồng
+### 23.14. Comparing mismatched benchmarks
 
-Đo baseline cold cache với bản mới warm cache, thay đổi dataset/concurrency cùng lúc rồi kết luận cải thiện. Phải trình bày phương pháp và giữ security oracle cố định.
+Comparing a cold-cache baseline against a warm-cache candidate while changing datasets and concurrency simultaneously and claiming improvement. Document methodology and hold the security oracle constant.
 
-## 24. Checklist triển khai tối ưu lookup an toàn
+## 24. Checklist for implementing safe lookup optimization
 
-- [ ] Có danh mục các attribute sources, người sở hữu, loại dữ liệu, quyền đọc và contract consistency.
-- [ ] Phân biệt chi phí PIP lookup, PDP evaluation và PEP enforcement; trace từng bước.
-- [ ] Đo p50/p95/p99 end-to-end, p95/p99 providers, query count, fan-out, memory, payload và errors.
-- [ ] Có các mẫu workload theo tenant size, nhiều object, roles, ACL, ABAC, cache cold/warm và failure.
-- [ ] Xác định policy dependency trước khi tối ưu; không bỏ attribute bắt buộc chỉ vì chậm.
-- [ ] Dùng trusted principal/tenant/resource context; không tin các thuộc tính role/MFA/risk do client tự khai.
-- [ ] Phân biệt FOUND, ABSENT được xác minh và UNKNOWN trong hợp đồng PIP.
-- [ ] Thiết kế query projection, index và batch theo actor/action/tenant/resource; tránh N+1.
-- [ ] Cân nhắc query-level predicate pushdown nhưng vẫn giữ đầy đủ object/row/field scope và obligations.
-- [ ] Parallel lookup chỉ với dependency độc lập, snapshot tương thích và bounded concurrency/deadline.
-- [ ] Request memoization không chia sẻ nhầm chủ thể, tenant hoặc revision và không thay commit-time recheck.
-- [ ] Distributed cache có namespace, key đầy đủ, provenance, TTL và invalidation/version theo SLA.
-- [ ] Thu hồi role/ACL, đổi policy/classification hoặc hết hạn grant không để Permit cũ vượt hạn.
-- [ ] Cache miss/provider timeout/inconsistent schema không tạo đường fail-open.
-- [ ] Mọi action nhạy cảm vẫn kiểm tra step-up, approval, authorization freshness, idempotency và audit.
-- [ ] Worker, bulk, GraphQL, search và export không bỏ tenant/scope khi tối ưu lookup.
-- [ ] Có integration tests cho cross-user/cross-tenant, data scope, stale Permit, UNKNOWN và multi-instance.
-- [ ] Benchmark sau tối ưu giữ security oracle, đo dưới tải và ghi lại trade-off consistency/latency.
-- [ ] Có monitor về revocation lag, PDP/PIP timeout, fallback, cache version mismatch và authorization anomalies.
-- [ ] Tối ưu được review theo mức rủi ro; không publish nếu regression security invariant hoặc revoke SLA.
+- [ ] Maintain an inventory of attribute sources, owners, data types, read permissions, and consistency contracts.
+- [ ] Separate PIP lookup, PDP evaluation, and PEP enforcement costs; trace step by step.
+- [ ] Measure end-to-end p50/p95/p99, provider p95/p99, query counts, fan-out, memory, payloads, and errors.
+- [ ] Test workloads varying tenant size, object counts, roles, ACLs, ABAC, cold/warm cache, and failures.
+- [ ] Map policy dependencies before optimizing; never drop mandatory attributes just because they are slow.
+- [ ] Use trusted principal/tenant/resource context; never trust client-asserted role/MFA/risk attributes.
+- [ ] Distinguish FOUND, verified ABSENT, and UNKNOWN in the PIP contract.
+- [ ] Design query projections, indexes, and batches by actor/action/tenant/resource; eliminate N+1.
+- [ ] Consider query-level predicate pushdown while preserving full object/row/field scope and obligations.
+- [ ] Parallelize lookups only for independent dependencies, compatible snapshots, and bounded concurrency/deadlines.
+- [ ] Ensure request memoization never shares across subjects, tenants, or revisions and never replaces commit-time rechecks.
+- [ ] Give distributed caches namespaces, complete keys, provenance, TTLs, and invalidation/versioning aligned with SLAs.
+- [ ] Ensure role/ACL revocations, policy/classification changes, or grant expirations never leave stale Permits valid past limits.
+- [ ] Ensure cache misses, provider timeouts, and inconsistent schemas never create fail-open paths.
+- [ ] Keep verifying step-up, approvals, authorization freshness, idempotency, and auditing on all sensitive actions.
+- [ ] Ensure workers, bulk endpoints, GraphQL, search, and exports preserve tenant/scope during lookup optimization.
+- [ ] Include integration tests for cross-user/cross-tenant, data scope, stale Permits, UNKNOWN, and multi-instance behavior.
+- [ ] Run post-optimization benchmarks holding the security oracle fixed under load, documenting consistency/latency trade-offs.
+- [ ] Monitor revocation lag, PDP/PIP timeouts, fallbacks, cache version mismatches, and authorization anomalies.
+- [ ] Review optimizations by risk level; never ship if security invariants or revocation SLAs regress.
 
-**Ghi nhớ:** **Attribute lookup cost** là chi phí để PDP có đủ **thuộc tính đáng tin và đủ mới** cho quyết định theo subject, action, resource và context. Hiệu năng có thể tăng nhờ **lookup chọn lọc, projection, batching, query pushdown, memoization, parallelism và cache có kiểm soát**, nhưng mọi tối ưu phải giữ nguyên **RBAC/ABAC, ACL, tenant isolation, data scope, obligations, fail closed và revocation semantics**. Đo p95/p99 cùng với tính đúng phân quyền; quyết định nhanh nhưng dùng thuộc tính sai hoặc lỗi thời không phải là một thành công.
+**Remember:** **Attribute lookup cost** is the cost for the PDP to obtain **trustworthy and sufficiently fresh attributes** for decisions by subject, action, resource, and context. Performance can improve via **selective lookups, projections, batching, query pushdown, memoization, parallelism, and controlled caching**, yet every optimization must preserve **RBAC/ABAC, ACLs, tenant isolation, data scope, obligations, fail closed, and revocation semantics**. Measure p95/p99 alongside authorization correctness; a fast decision built on wrong or stale attributes is not a success.

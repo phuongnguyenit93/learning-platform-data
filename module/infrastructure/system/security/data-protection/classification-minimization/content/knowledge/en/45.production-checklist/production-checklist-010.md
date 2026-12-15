@@ -1,93 +1,93 @@
-# Đã kiểm thử DLP
+# DLP Tested
 
-## 1. Vì sao checklist production cần chứng minh “Đã kiểm thử DLP”?
+## 1. Why Must a Production Checklist Prove "DLP Tested"?
 
-Một learning platform chuẩn bị ra mắt tính năng xuất báo cáo điểm và tiến độ học tập. Nhóm vận hành đã bật công cụ **Data Loss Prevention (DLP)** trên email và cloud storage, bật rule phát hiện thông tin liên hệ, gắn nhãn CONFIDENTIAL cho bảng điểm và tích hợp cảnh báo trên SIEM. Release checklist xuất hiện một dòng: **“Đã kiểm thử DLP”**. Có người muốn đánh dấu hoàn thành vì dashboard hiển thị `DLP enabled`.
+A learning platform is preparing to launch an export feature for learner grades and course progress. Operations turned on a **Data Loss Prevention (DLP)** tool across email and cloud storage, enabled contact-detection rules, labeled gradebooks `CONFIDENTIAL`, and wired alerts to the SIEM. On the release checklist sits one line: **"DLP tested."** Someone wants to check it off because the dashboard shows `DLP enabled`.
 
-Tuy nhiên, thử nghiệm có kiểm soát phát hiện ba vấn đề: export CSV từ endpoint mới gửi email học viên đến một bucket chưa thuộc phạm vi DLP; thông báo từ rule chặn được gửi sau khi file đã publish; và một báo cáo aggregate hợp lệ bị chặn nhầm vì text “thẻ thanh toán” xuất hiện trong tài liệu huấn luyện. Dashboard “enabled” không chứng minh hệ thống **ngăn rò rỉ đúng chỗ, đúng thời điểm và không cản trở hoạt động hợp lệ**.
+However, controlled testing exposes three issues: a CSV export from a new endpoint sends learner emails to a bucket outside DLP coverage; notifications from a blocking rule fire only after the file was published publicly; and a legitimate aggregate report is wrongly blocked because the phrase "payment card" appeared inside course tutorial material. A dashboard saying "enabled" does not prove the system **blocks leaks at the right place, at the right time, without obstructing legitimate operations**.
 
-Trong chương **Checklist production** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, nội dung “Đã kiểm thử DLP” phải được hiểu là một **release gate có bằng chứng**, gắn với mục tiêu thiết kế phân loại và tối thiểu hóa dữ liệu: kiểm kê, gắn nhãn nhạy cảm, mục đích/recipients, masking, hạn chế thu thập, retention/xóa và bảo vệ logs, bản sao, dữ liệu kiểm thử xuyên suốt vòng đời.
+Within the **Production Checklist** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, "DLP tested" must be treated as an **evidence-backed release gate** tied directly to data classification and minimization design: inventory, sensitivity labeling, purpose/recipients, masking, collection limits, retention/deletion, and protecting logs, copies, and test data across the lifecycle.
 
-**DLP không phải hệ thống bảo vệ dữ liệu duy nhất**. Nó giúp phát hiện, chặn, cảnh báo, quarantine hoặc yêu cầu phê duyệt đối với luồng dữ liệu theo chính sách. Quyền truy cập, source-side projection, encryption, contract, retention và vận hành vẫn cần những kiểm soát độc lập.
+**DLP is never the sole data protection mechanism.** It assists with detecting, blocking, alerting, quarantining, or requiring approval on data flows under policy. Access permissions, source-side projections, encryption, contracts, retention, and operational hygiene still require independent controls.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-Người học có thể:
+Learners will be able to:
 
-1. Viết định nghĩa **DONE/NOT DONE/PARTIAL/UNKNOWN** cho mục checklist “Đã kiểm thử DLP”.
-2. Lập inventory luồng dữ liệu và ranh giới kiểm soát DLP: email, API, storage, endpoint, browser, logs, CI, messaging, analytics, AI và third-party.
-3. Liên kết DLP rules với data categories/classification, approved purpose, actor, recipient và allowed destination.
-4. Thiết kế test matrix có **positive, negative, boundary, bypass, failure và recovery cases**, dùng dữ liệu synthetic an toàn.
-5. Kiểm **detection**, **policy decision**, **enforcement**, **telemetry**, **retention** và **postcondition** như các bước riêng.
-6. Đánh giá false positive/false negative, scope coverage, detector drift, overrides, exceptions, scanner outages và rollout risk.
-7. Tạo report bằng chứng chứa policy version, test cases, runtime config, scope/limitations, owner/approver và các vấn đề chưa khắc phục.
-8. Xây pipeline release/rollback và monitoring để DLP không chỉ “pass một lần” rồi bị vô hiệu hóa.
+1. Define **`DONE`/`NOT DONE`/`PARTIAL`/`UNKNOWN`** for the "DLP tested" checklist item.
+2. Inventory data flows and DLP enforcement boundaries: email, APIs, storage, endpoints, browsers, logs, CI, messaging, analytics, AI, and third parties.
+3. Map DLP rules to data categories/classification, approved purposes, actors, recipients, and permitted destinations.
+4. Build a test matrix covering **positive, negative, boundary, bypass, failure, and recovery cases** using safe synthetic fixtures.
+5. Verify **detection**, **policy decision**, **enforcement**, **telemetry**, **retention**, and **postconditions** as distinct stages.
+6. Assess false positives/false negatives, scope coverage, detector drift, overrides, exceptions, scanner outages, and rollout risks.
+7. Produce an evidence report documenting policy versions, test cases, runtime configs, scope/limitations, owners/approvers, and open findings.
+8. Design release/rollback and monitoring pipelines so DLP does not pass once and quietly stop working afterward.
 
-## 2. DLP thực chất là gì, và không phải gì?
+## 2. What DLP Actually Is—and What It Is Not
 
-### 2.1. Detection và enforcement
+### 2.1. Detection vs Enforcement
 
-**Detection** trả lời “nội dung/luồng này có dấu hiệu dữ liệu bị kiểm soát không?”. **Enforcement** trả lời “theo actor, action, purpose, recipient, classification và policy, có cho gửi, chặn, quarantine hay yêu cầu review không?”. Một detector tìm thấy email không tự xác định email đó được phép chia sẻ hay không.
+**Detection** answers "does this content or stream exhibit signs of governed data?". **Enforcement** answers "given actor, action, purpose, recipient, classification, and policy, should we allow, block, quarantine, or require review?". A detector spotting an email address does not decide on its own whether sharing that email is permitted.
 
-### 2.2. Content-aware và context-aware
+### 2.2. Content-Aware and Context-Aware
 
-Content-aware DLP dùng pattern, dictionary, fingerprint/Exact Data Match (khi được cấu hình an toàn), classification tags, document types hoặc classifiers. Context-aware DLP xét danh tính, tenant, nơi gửi, channel, region, môi trường, business purpose và exception. Thiếu một trong hai có thể tạo chặn nhầm hoặc bỏ lọt.
+Content-aware DLP uses patterns, dictionaries, fingerprints/Exact Data Match (when safely configured), classification tags, document types, or classifiers. Context-aware DLP evaluates identity, tenant, origin, channel, region, environment, business purpose, and exceptions. Missing either side produces false blocks or blind leaks.
 
-### 2.3. DLP không tương đương DLP appliance
+### 2.3. DLP Does Not Equal a Standalone DLP Appliance
 
-DLP có thể tích hợp vào mail gateway, endpoint agent, cloud access/security platform, object scanner, API gateway, application service, event pipeline hoặc developer CI. Hệ thống có thể dùng nhiều lớp; **sản phẩm chỉ kiểm soát những surfaces mà nó thực sự nhìn thấy và có authority thực thi**.
+DLP capabilities can live inside mail gateways, endpoint agents, cloud access/security platforms, object scanners, API gateways, application services, event pipelines, or developer CI. Systems often combine multiple layers; **each tool controls strictly the surfaces it can actually inspect and holds authority to enforce**.
 
-### 2.4. Không phải encryption
+### 2.4. Not Encryption
 
-Mã hóa TLS/at-rest bảo vệ kênh và phương tiện lưu, không giải quyết chuyện người có quyền decrypt xuất dữ liệu sai recipient. DLP không thay encryption; encryption cũng có thể khiến network scanner không đọc payload nếu không có điểm kiểm soát ở trusted application boundary.
+TLS and encryption at rest secure channels and media; they do not stop an authorized decrypter from exporting data to an unapproved recipient. DLP never replaces encryption, and encryption itself can blind network scanners unless controls sit at a trusted application boundary.
 
-### 2.5. Không phải RBAC/ABAC
+### 2.5. Not RBAC / ABAC
 
-Role hoặc relation cho phép người hướng dẫn đọc điểm khóa mình phụ trách, không nhất thiết cho phép xuất toàn gradebook qua email. DLP dùng context permission để chặn inappropriate egress; IAM/data-level authorization vẫn phải bảo vệ nguồn.
+Roles or relationships allowing an instructor to read grades for their assigned course do not inherently authorize exporting the entire gradebook via email. DLP applies contextual egress rules; IAM and data-level authorization must still safeguard the source.
 
-### 2.6. Không phải anonymization
+### 2.6. Not Anonymization
 
-Hash, tokenization, masking hay aggregation là transformations có rủi ro khác nhau. DLP phát hiện/quản trị disclosure; nó không tự chứng minh output không thể tái định danh, hay xóa các bản sao lịch sử sau khi alert.
+Hashing, tokenization, masking, and aggregation carry varying re-identification risks. DLP inspects and governs disclosure—it never proves an output cannot be re-identified or cleans up historic copies after alerting.
 
-### 2.7. Không thay retention/deletion
+### 2.7. Never Replaces Retention or Deletion
 
-Một file bị DLP chặn trước khi gửi có thể vẫn nằm trong staging/quarantine, logs, scanner cache hoặc object storage. Checklist phải kiểm thời hạn, quyền và disposition các artifacts đó; trạng thái BLOCK không có nghĩa không còn dữ liệu.
+A file blocked by DLP prior to transmission may linger in staging/quarantine buckets, logs, scanner caches, or object storage. Checklists must track retention, permissions, and disposition for those artifacts; `BLOCK` never implies zero remaining data.
 
-### 2.8. Không bảo đảm chống mọi đường rò
+### 2.8. Never Guarantees Blocking Every Leak Path
 
-Screenshot, ảnh, encrypted archives, obfuscated strings, chunked uploads, third-party SDK, browser clipboard, server-side egress hay offline copy có thể vượt coverage của từng sản phẩm. Kết quả kiểm thử phải nêu scope và residual risk, **không phát biểu “DLP đã chặn mọi khả năng thất thoát dữ liệu”**.
+Screenshots, images, encrypted archives, obfuscated strings, chunked uploads, third-party SDKs, browser clipboards, server-side egress, or offline copies can bypass specific tools. Test reports must record exact scope and residual risks—**never claim "DLP stopped all possible data exfiltration."**
 
-## 3. Tiêu chí DONE cho mục “Đã kiểm thử DLP”
+## 3. Definition of DONE for "DLP Tested"
 
-### 3.1. Một checkbox phải có acceptance criteria
+### 3.1. A Checkbox Requires Observable Acceptance Criteria
 
-Đánh dấu **DONE** chỉ khi đã xác định scope/release, approved policies, detector coverage, enforcement path, validated synthetic test outcomes, observability, incident routing và owner sign-off cho tất cả *critical flows trong phạm vi phát hành*. Nếu còn unknown critical path, ghi NOT READY hoặc REVIEW_REQUIRED thay tick bừa.
+Mark **DONE** only when release scope, approved policies, detector coverage, enforcement paths, validated synthetic tests, observability, incident routing, and owner sign-offs exist across all *critical in-scope flows*. If an unverified critical route remains, mark `NOT READY` or `REVIEW_REQUIRED` instead of ticking blindly.
 
-### 3.2. Bằng chứng phải gắn phiên bản
+### 3.2. Bind Evidence to Exact Versions
 
-Lưu `releaseRef`, `policyVersionRef`, `scannerVersionRef`, `detectorConfigHash`, `dataContractRef`, `testSuiteRef`, environment, relevant runtime build, testAt, approver/owner và evidenceRefs. PASS hôm qua cho policy v2 không tự PASS sau khi API thêm field v3.
+Record `releaseRef`, `policyVersionRef`, `scannerVersionRef`, `detectorConfigHash`, `dataContractRef`, `testSuiteRef`, environment, runtime build, `testAt`, approver/owner, and `evidenceRefs`. Yesterday's PASS under policy v2 becomes stale as soon as an API adds field v3.
 
-### 3.3. Coverage được đo theo luồng
+### 3.3. Measure Coverage per Data Flow
 
-Một kết quả DLP scan thành công trên outbound email **không chứng minh** API uploads, object bucket, CI artifacts, Kafka topics, log vendors hay model providers đã được kiểm. Coverage có mẫu số: known flows in scope và unknown/new flows phải có owner.
+A clean outbound email scan **does not prove** API exports, object buckets, CI artifacts, Kafka topics, log vendors, or LLM providers were tested. Track coverage with an explicit denominator: inventoried in-scope flows, alongside named owners for unknown/new flows.
 
-### 3.4. Test cả “chặn” và “cho phép”
+### 3.4. Test Both "Block" and "Allow"
 
-Một rule chặn mọi file upload có thể đạt các negative tests nhưng phá workflow của giáo viên và học viên. DLP hiệu quả cho phép các luồng approved, đúng purpose/recipient/fields, đồng thời chặn hoặc yêu cầu review với luồng không được duyệt.
+A rule blocking every file upload passes negative assertions yet paralyzes teachers and learners. Effective DLP passes authorized workflows aligned with purpose/recipient/fields while blocking or gating unapproved egress.
 
-### 3.5. Chặn trước hay sau khi dữ liệu ra ngoài?
+### 3.5. Pre-Egress Blocking vs Post-Upload Detection
 
-**Inline blocking** có thể ngăn transfer trước boundary; **detect-after-upload** chỉ phát hiện đã tồn tại trong target và đòi quarantine/remediation. Report phải phân biệt rõ, không gọi một post-hoc alert là “prevented disclosure”.
+**Inline blocking** stops transfers at the boundary; **detect-after-upload** alerts only after bytes land at the target and requires quarantine/cleanup. Reports must distinguish them explicitly—never call post-hoc alerting "prevented disclosure."
 
-### 3.6. Cơ chế khi hệ thống không khả dụng
+### 3.6. Degraded / Unavailable Semantics
 
-Scanner timeout, policy registry lỗi, missing classifier, unavailable vendor API hoặc mất quyền truy cập phải có decision semantics. High-risk egress thường cần deny/quarantine/approved fallback, không silent ALLOW; cụ thể tùy threat model và yêu cầu availability.
+Scanner timeouts, policy registry outages, missing classifiers, vendor API errors, or lost read rights need defined fail behaviors. High-risk egress typically demands deny, quarantine, or approved fallbacks rather than silent `ALLOW`, calibrated to threat models and availability needs.
 
-### 3.7. Evidence retention và quyền
+### 3.7. Evidence Retention and Permissions
 
-Chứng cứ DLP có thể chứa matched snippets, file hashes hoặc subject IDs. Dùng synthetic samples/safe refs, redact sensitive content, restrict audit store và thiết lập expiry/hold. Không gây một rò rỉ mới chỉ để chứng minh DLP hoạt động.
+DLP evidence can hold matched snippets, file hashes, or subject IDs. Use synthetic samples and safe refs, scrub sensitive snippets, restrict audit vaults, and assign expiry/holds. Never trigger a fresh leak just proving DLP works.
 
-### 3.8. Decision record chuẩn
+### 3.8. Standard Decision Record
 
 ```yaml
 dlp_release_gate:
@@ -114,249 +114,249 @@ dlp_release_gate:
   evidence_ref: RESTRICTED-TEST-EVIDENCE-017
 ```
 
-Đây là một **mẫu minh họa**, không phải một attestation đã xảy ra. Không được tự lấy các số giả làm evidence production; nếu `not_covered` có critical flows không được phê duyệt loại khỏi scope, release gate phải giữ REVIEW_REQUIRED/BLOCK.
+This is an **illustrative template**, not an executed attestation. Never substitute mock counts for real production evidence; if `not_covered` retains critical flows excluded without approval, keep the gate at `REVIEW_REQUIRED`/`BLOCK`.
 
-## 4. Các trạng thái kiểm thử và giới hạn cam kết
+## 4. Test States and Scope Commitments
 
-| Trạng thái | Ý nghĩa | Không có nghĩa |
+| State | Meaning | Does Not Mean |
 | --- | --- | --- |
-| `PASS_IN_SCOPE` | Expected control observed với test case/flow/version được nêu | Đã bảo vệ mọi flow/field/recipient |
-| `FAIL` | Quan sát sai khác so với policy expectation | Mọi hệ thống đều lỗi |
-| `BLOCKED` | Enforcement chặn hành động theo policy | File đã bị xóa khỏi mọi bản sao |
-| `QUARANTINED` | Artifact được cô lập tại nơi đã kiểm | Artifacts ở nơi khác an toàn |
-| `REVIEW_REQUIRED` | Cần authority/risk/exception approval | Cho phép ngầm |
-| `NOT_APPLICABLE` | Được loại khỏi scope với rationale/phê duyệt | Chưa cần nghĩ tới |
-| `UNKNOWN` | Không đủ visibility/evidence | Không có dữ liệu hoặc không có rủi ro |
-| `STALE` | Evidence/config/test không còn đại diện current runtime | Kết quả mới vẫn PASS |
-| `INCONCLUSIVE` | Test chạy nhưng không kết luận được | Có thể dùng làm release PASS |
+| `PASS_IN_SCOPE` | Expected control observed for named case/flow/version | Every flow/field/recipient protected |
+| `FAIL` | Observed behavior violates policy expectation | Every system is broken |
+| `BLOCKED` | Enforcement stopped action per policy | Artifact erased from all copies |
+| `QUARANTINED` | Artifact isolated at inspected store | Copies elsewhere are safe |
+| `REVIEW_REQUIRED` | Needs authority/risk/exception sign-off | Implicit permission |
+| `NOT_APPLICABLE` | Excluded with formal rationale/approval | Safe to ignore unexamined |
+| `UNKNOWN` | Lacks visibility or sufficient proof | Zero data or zero risk |
+| `STALE` | Evidence/config/test no longer matches runtime | Prior PASS still holds |
+| `INCONCLUSIVE` | Executed without determinable result | Valid for release PASS |
 
-Trạng thái của **detector**, **policy evaluator**, **enforcer**, **job**, **destination** và **verifier** phải được phân biệt. Ví dụ một finding DETECTED nhưng API vẫn trả 200 và file đã upload thì enforcement FAIL dù detector PASS.
+Track **detector**, **policy evaluator**, **enforcer**, **job**, **destination**, and **verifier** states separately. Seeing `DETECTED` while an API still returns 200 and writes the file is an enforcement `FAIL` despite passing detection.
 
-## 5. Ranh giới dữ liệu cần bảo vệ trên learning platform
+## 5. Data Boundaries Needing Protection on a Learning Platform
 
-### 5.1. Dữ liệu học viên
+### 5.1. Learner Data
 
-Email/số điện thoại/địa chỉ, guardian contacts, ngày sinh hoặc identifier theo context thường liên quan `PII_CONTACT` và `PII_ACCOUNT`. Việc học viên đọc tài khoản mình có thể hợp lệ, nhưng gửi mọi contact cho analytics partner không được ngầm cho phép.
+Emails, phones, addresses, guardian contacts, birth dates, and context identifiers typically tie to `PII_CONTACT` and `PII_ACCOUNT`. Letting learners read their own profiles may be valid, yet shipping all contacts to analytics partners is never implicitly permitted.
 
-### 5.2. Academic records
+### 5.2. Academic Records
 
-Điểm, bài làm, lịch sử thi, khóa đang học, certificate status và feedback có integrity lẫn privacy requirements. Giáo viên chỉ nên xem/nhận export đúng learners/courses được phân công.
+Grades, submissions, exam histories, enrollments, certificate statuses, and feedback carry both integrity and privacy requirements. Instructors should view/export strictly assigned learners and courses.
 
-### 5.3. Authentication secrets
+### 5.3. Authentication Secrets
 
-Password reset tokens, bearer tokens, API keys, DB credentials và signing secrets cần kiểm soát **no-log/no-export** đặc biệt, không chỉ một label chung. DLP test không dùng secret production thật; fake test string phải không thể được sử dụng để đăng nhập.
+Password reset tokens, bearer tokens, API keys, DB credentials, and signing keys require explicit **no-log/no-export** controls rather than generic tags. Never use real production secrets in DLP tests; test strings must be completely nonfunctional.
 
-### 5.4. Support/free-text
+### 5.4. Support / Free Text
 
-Ghi chú hỗ trợ có thể chứa dữ liệu không theo schema, thông tin người giám hộ hay incident details. Regex email không đủ cho mọi context; cần detector/risk review cho unstructured fields và copy sanitization.
+Support notes hold arbitrary data, guardian info, or incident details. Regex email patterns miss context; unstructured fields need dedicated detector/risk reviews and copy scrubbing.
 
-### 5.5. Telemetry, logs và traces
+### 5.5. Telemetry, Logs, and Traces
 
-Request bodies, query strings, exception messages, SQL bind parameters, HTTP headers, trace baggage, metrics labels và CI artifacts có thể trở thành các bản sao nhạy cảm. DLP log scanner là lớp cuối; ưu tiên **không ghi PII/secrets vào shared telemetry từ đầu**.
+Request bodies, query strings, error messages, bound SQL values, headers, trace baggage, metric labels, and CI artifacts become shadow copies. Log-scanning DLP acts as a backstop; **never write raw PII/secrets to shared telemetry in the first place**.
 
-### 5.6. Structured and derived data
+### 5.6. Structured and Derived Data
 
-Warehouses, feature stores, vectors/embeddings, hashed learner IDs, cohort summaries, materialized views và BI extracts có thể giữ hoặc suy ra thông tin cá nhân. Classification theo source lineage, re-identification risk, audience và purpose, không tự hạ nhãn vì đã aggregate/hash.
+Warehouses, feature stores, vectors/embeddings, hashed learner IDs, cohort summaries, materialized views, and BI extracts can preserve or leak personal identity. Classify by lineage, re-identification risk, audience, and purpose rather than downgrading blindly after hashing or aggregation.
 
-### 5.7. Backups, test và migration
+### 5.7. Backups, Testing, and Migrations
 
-Full DB backup có legitimate recovery purpose; staging/test/migration snapshots có raw source và mapping crosswalk. DLP policies/scan inventory phải xét những vùng này, đồng thời không xóa bừa DR chain hoặc legal hold evidence.
+Full DB backups serve valid recovery mandates; staging/test/migration snapshots hold raw sources and crosswalks. DLP policies/inventories must account for these surfaces without recklessly wiping DR chains or held forensics.
 
-### 5.8. Đơn vị quản trị
+### 5.8. Governance Unit
 
-Tối thiểu: `assetRef,fieldRef,dataCategory,classification,owner,purposeRef,allowedRecipients,tenantScope,retentionPolicyRef,sourceVersion`. DLP rules nhận metadata authoritative, không tin một client tự tuyên bố `classification=PUBLIC`.
+Minimum fields: `assetRef,fieldRef,dataCategory,classification,owner,purposeRef,allowedRecipients,tenantScope,retentionPolicyRef,sourceVersion`. DLP rules must consume authoritative metadata—never trust a client sending `classification=PUBLIC`.
 
-## 6. Inventory và ma trận dòng dữ liệu
+## 6. Inventory and Data-Flow Matrix
 
-### 6.1. Nhận diện flows
+### 6.1. Identifying Flows
 
-Lập inventory **source → transformation → enforcement point → destination → copy lifecycle** cho các sản phẩm và chức năng mới. Một service có thể phát dữ liệu qua HTTP response, message broker, email, object upload, log processor, BI connector và AI API.
+Inventory **`source → transformation → enforcement point → destination → copy lifecycle`** across new features and products. A single service emits data through HTTP responses, brokers, emails, object uploads, log shippers, BI connectors, and AI APIs.
 
-### 6.2. Flow matrix mẫu
+### 6.2. Sample Flow Matrix
 
-| Luồng | Dữ liệu có thể đi qua | Điểm DLP cần kiểm | Loại hành động |
+| Flow | Data Potentially Passing | DLP Checkpoint | Action Type |
 | --- | --- | --- | --- |
 | Teacher report | Course-scoped grades | Export service / file boundary | Allow scoped, deny bulk |
-| Learner self-service | Own profile | API output/authz | Allow own fields |
+| Learner self-service | Own profile | API output / authZ | Allow own fields |
 | Bulk CSV export | PII/score mix | Export policy + destination | Block or review |
-| Email attachment | Confidential spreadsheet | Mail outbound gateway | Block/quarantine |
-| Browser upload | File từ device | Endpoint/browser/cloud control | Block/warn/review |
+| Email attachment | Confidential spreadsheet | Outbound mail gateway | Block/quarantine |
+| Browser upload | File from device | Endpoint/browser/cloud control | Block/warn/review |
 | Object storage | CSV/ZIP/PDF | Upload gate + bucket scanner | Restrict/quarantine |
 | Kafka CDC/DLQ | Row images/identifiers | Producer/consumer schema + monitor | Minimize/restrict |
 | Log/APM | Error payload/SQL params | Logger + sink scanner | Redact/block |
-| CI test artifact | Synthetic or prod-derived data | Build artifact gate | Block real sensitive |
+| CI test artifact | Synthetic or prod-derived data | Build artifact gate | Block real sensitive data |
 | BI/analytics | Dataset extracts | Query/export contract | Aggregate/scoped |
 | RAG/AI provider | Prompts/docs/tool payloads | Application egress boundary | Minimize/approve |
 | Backup/migration | Full-fidelity copies | IAM/classification/retention | Controlled exceptions |
 
-### 6.3. Chủ thể và quyền liên quan
+### 6.3. Principals and Relationships
 
-Map `principalRef`, tenant, course relationship, support case, job identity và partner account; không gom mọi actor thành `internal`. Internal analysts có thể không có purpose xem raw grades dù có quyền mở dashboard.
+Map `principalRef`, tenant, course assignments, support cases, workload identities, and partner accounts; never lump everyone under `internal`. Internal analysts may lack purpose to see raw grades despite holding dashboard access.
 
-### 6.4. Trust boundaries
+### 6.4. Trust Boundaries
 
-Đánh dấu thời điểm dữ liệu rời source DB, rời tenant boundary, đi vào shared sink, external vendor hoặc unmanaged device. Scanner ở một phía của boundary chỉ có thể quan sát thông tin tại đó; encrypted payload có thể opaque đối với network control.
+Mark exact points where data crosses out of source DBs, tenant scopes, shared sinks, external vendors, or unmanaged devices. Scanners see only traffic visible at their vantage point; encrypted payloads remain opaque unless inspected at trusted app boundaries.
 
-### 6.5. Độ bao phủ
+### 6.5. Coverage Measurement
 
-`coverage = tested eligible in-scope flows / inventoried eligible in-scope flows` là một chỉ số, nhưng phải kèm quality/criticality của flows và confidence của inventory. Shadow IT/unlisted vendor endpoints có thể làm mẫu số thiếu; báo unknown surfaces riêng.
+`coverage = tested eligible in-scope flows / inventoried eligible in-scope flows` provides one signal, yet must be paired with flow criticality and inventory confidence. Shadow IT or unlisted vendor endpoints shrink the denominator artificially; report unknown surfaces separately.
 
-### 6.6. Sao chép nhiều lần
+### 6.6. Multiple Copy Creation
 
-Một export job có thể tạo staging file, retry part, object versions, email attachment, vendor log và downloaded copies. DLP block một đường không chứng minh các đường khác không tồn tại. Inventory cần copyRef/owner/expiry/evidence.
+One export job can spawn staging files, retry chunks, object versions, email attachments, vendor logs, and local downloads. Blocking one channel never eliminates parallel paths. Inventories require `copyRef`, owner, expiry, and evidence.
 
-### 6.7. Khả năng vô hiệu hóa
+### 6.7. Tamper and Bypass Surface
 
-Đánh giá actor nào được đổi DLP policy, bypass agent, tắt scanner, thêm allowlist hoặc cấp exception. Chỉ dùng technical configuration mà không có role review/SoD có thể khiến “enabled” bị vô hiệu hóa phút trước release.
+Audit who can edit DLP policies, disable agents, pause scanners, expand allowlists, or grant exceptions. Technical toggles without role separation allow `"enabled"` rules to be silenced right before launch.
 
-### 6.8. Governance mapping
+### 6.8. Governance Mapping
 
-Mỗi flow có owner, risk tier, control mode, fallback behavior, test reference, monitoring signal, retention và accepted residual risk. Không đưa một flow thiếu owner vào bảng PASS dựa trên generic vendor demo.
+Assign every flow an owner, risk tier, control mode, fallback behavior, test reference, monitoring signal, retention rule, and accepted residual risk. Never pass an unowned flow using generic vendor slideware.
 
-## 7. Từ data classification đến DLP policy
+## 7. From Data Classification to DLP Policy
 
-### 7.1. Không map một nhãn thành một hành động
+### 7.1. Never Map One Label to One Action
 
-`CONFIDENTIAL ⇒ BLOCK ALL` có thể quá chặn; `INTERNAL ⇒ ALLOW ALL` có thể quá thoáng. Decision cần category, action, actor, purpose, tenant, recipient và destination; classification là một dimension.
+`CONFIDENTIAL ⇒ BLOCK ALL` breaks business; `INTERNAL ⇒ ALLOW ALL` leaks data. Policy decisions evaluate category, action, actor, purpose, tenant, recipient, and destination—classification is just one input.
 
-### 7.2. Policy decision matrix minh họa
+### 7.2. Illustrative Policy Decision Matrix
 
-| Data category/condition | Intended flow | Decision |
+| Data Category / Condition | Intended Flow | Decision |
 | --- | --- | --- |
-| AUTH_SECRET | Any shared log/external upload | DENY + secure alert |
-| ACADEMIC_RECORD | Instructor/course assigned | ALLOW minimal fields |
-| ACADEMIC_RECORD | External unknown recipient | DENY/REVIEW_REQUIRED |
-| PII_CONTACT | Approved notification provider | ALLOW only necessary contact |
-| PII_CONTACT | Marketing list without approved purpose | DENY |
-| PUBLIC_LEARNING_CONTENT | Approved publication channel | ALLOW with integrity/license checks |
-| PRODUCTION_DERIVED_TEST | Unapproved developer upload | DENY/QUARANTINE |
-| UNKNOWN_CLASSIFICATION | High-risk external transfer | HOLD/REVIEW_REQUIRED |
+| `AUTH_SECRET` | Any shared log / external upload | `DENY` + secure alert |
+| `ACADEMIC_RECORD` | Assigned instructor / course | `ALLOW` minimal fields |
+| `ACADEMIC_RECORD` | Unapproved external recipient | `DENY` / `REVIEW_REQUIRED` |
+| `PII_CONTACT` | Approved notification provider | `ALLOW` strictly needed contact |
+| `PII_CONTACT` | Marketing list lacking approved purpose | `DENY` |
+| `PUBLIC_LEARNING_CONTENT` | Approved publication channel | `ALLOW` with integrity/license checks |
+| `PRODUCTION_DERIVED_TEST` | Unapproved developer upload | `DENY` / `QUARANTINE` |
+| `UNKNOWN_CLASSIFICATION` | High-risk external transfer | `HOLD` / `REVIEW_REQUIRED` |
 
-Một bảng mẫu không quyết legal basis, privacy rights hay account policy. Các quyết định phải được phê duyệt, versioned và kiểm bằng actual flow.
+Sample tables never dictate legal bases, privacy rights, or account contracts. Decisions require formal approval, versioning, and live flow testing.
 
-### 7.3. Tách detection khỏi business authority
+### 7.3. Separate Detection From Business Authority
 
-Detector tìm thấy pattern “email” là observation; data owner/privacy policy xác định ý nghĩa, approved purpose/recipient, còn enforcer thực thi. Không dùng detector confidence để cấp blanket quyền xuất toàn bảng.
+A detector spotting an `"email"` pattern is merely an observation; data owners and privacy policies determine meaning and approved recipients, while enforcers execute decisions. Never rely on detector confidence alone to grant blanket table exports.
 
-### 7.4. Scope exceptions
+### 7.4. Scoped Exceptions
 
-Exception cho approved regulated export/DR backup có `exceptionRef,assetScope,recipient,purpose,approver,expiry,compensatingControls`. Không sửa global rule thành ALLOW cho toàn organization chỉ để qua một lần migration.
+Exceptions for regulated exports or DR backups record `exceptionRef,assetScope,recipient,purpose,approver,expiry,compensatingControls`. Never relax global rules to `ALLOW` org-wide merely to finish a one-off migration.
 
-### 7.5. Masking/projection ưu tiên
+### 7.5. Prefer Masking and Projections First
 
-Thay vì chặn email sau khi file raw đã tạo, hệ thống notification chỉ select authorized email và không ghi vào logs; report analytics aggregate ở nguồn. DLP vẫn giám sát egress để phát hiện đường không hợp lệ.
+Instead of blocking raw files after generation, notification services should query strictly needed email fields without logging them, and analytics reports should aggregate at the source. DLP monitors egress to catch unapproved backdoors.
 
-### 7.6. Label spoofing
+### 7.6. Label Spoofing
 
-Một HTTP request hoặc user-provided document tag `PUBLIC` không tự đáng tin. DLP lấy authoritative classification/detector result, xác minh data lineage và policy version. Đổi metadata client không được bypass.
+HTTP flags or document tags claiming `PUBLIC` are untrusted. DLP resolves authoritative classifications/detections alongside lineage and policy versions, blocking client metadata tampering.
 
-### 7.7. Confidence, severity và action
+### 7.7. Confidence, Severity, and Actions
 
-Một low-confidence detector candidate có thể REVIEW_REQUIRED, không auto-block mọi nội dung; confirmed high-risk secret exposure cần containment nhanh hơn. Điều chỉnh theo measured false positive/negative và business cost, không có universal threshold.
+Low-confidence matches warrant `REVIEW_REQUIRED` rather than blindly blocking traffic, whereas confirmed live-secret egress demands immediate containment. Calibrate thresholds using measured FP/FN rates and business cost—no universal threshold fits every domain.
 
-### 7.8. Drift triggers
+### 7.8. Drift Triggers
 
-Thêm field `guardian_phone`, event schema, new vendor, object bucket, AI SDK hoặc new region phải re-evaluate rules/test matrix. Một DLP suite PASS cho cấu hình cũ sẽ trở thành STALE khi đường dữ liệu hoặc policy đổi.
+Adding `guardian_phone`, evolving event schemas, adding vendors, spinning up buckets, upgrading AI SDKs, or enabling new regions must trigger rule/test re-evaluation. A DLP suite passing yesterday's config turns `STALE` once paths change.
 
-## 8. Thiết kế test suite: không chỉ “gửi thử một email”
+## 8. Designing the Test Suite: More Than "Send One Test Email"
 
-### 8.1. Bốn nhóm test chính
+### 8.1. Four Core Test Categories
 
-**Positive**: nội dung/luồng được phê duyệt phải ALLOW. **Negative**: dữ liệu hoặc recipient không hợp lệ phải BLOCK/QUARANTINE. **Boundary**: sát ngưỡng, format biến thể, nhiều fields, tenants/roles và consent/hold. **Fault injection**: scanner timeout, network fail, policy stale, agent disabled, event/log outage hoặc partial file.
+**Positive:** approved content/flows `ALLOW` cleanly. **Negative:** prohibited data or recipients `BLOCK`/`QUARANTINE`. **Boundary:** threshold edges, format variants, multi-field combinations, cross-tenant/role permutations, consents/holds. **Fault injection:** scanner timeouts, network outages, stale policies, disabled agents, telemetry outages, and partial files.
 
-### 8.2. Test mỗi tầng riêng
+### 8.2. Test Every Pipeline Stage Independently
 
-Verify detector recognized intended synthetic category; policy evaluator chose correct action; enforcer actually prevented delivery; endpoint/client received truthful response; event log recorded safe metadata; retention handled quarantined copy. Không gộp tất cả vào “alert xuất hiện”.
+Confirm detectors match synthetic categories; policy evaluators return the intended action; enforcers stop real delivery; callers receive safe messages; audits log safe metadata; retention manages quarantined copies. Never treat `"alert fired"` as end-to-end proof.
 
-### 8.3. Ground truth và oracle
+### 8.3. Ground Truth and Oracles
 
-Mỗi fixture có expected data category, classification, actor, purpose, recipient, decision, observed output, reason code và constraints. Dùng các giá trị **synthetic do test owner tạo**; không copy PII/secret thật vào test suite để “tăng độ chân thực”.
+Each fixture defines expected category, classification, actor, purpose, recipient, decision, observed output, reason code, and limits. Use strictly **owner-authored synthetic values**—never copy real PII or live tokens for "realism."
 
-### 8.4. Test trước và sau transform
+### 8.4. Test Before and After Transformations
 
-Nếu pipeline mask email sau khi copy nguyên bảng, detector tại output có thể PASS nhưng staging vẫn chứa raw PII. Đặt test ở source/query, transport, intermediate artifacts, external destination, logs và backup/retention theo dataflow.
+Pipelines masking emails post-copy can pass output DLP while staging stores hold raw PII. Place probes across source queries, transit, intermediate artifacts, external sinks, logs, and backup lifecycles.
 
-### 8.5. Test đường cho phép
+### 8.5. Test Permitted Flows
 
-Public course guide lên website, instructor tải report khóa được phân công, notification service gửi đúng contact tới provider đã duyệt, internal aggregate không lộ small-cell, backup phục vụ DR trong vùng kiểm soát. Chặn nhầm các luồng này là regression cần xử lý.
+Public course PDFs reaching websites, instructors downloading assigned grade reports, notification services sending approved emails, non-identifying internal aggregates, and governed DR backups must all work cleanly. Blocking legitimate operations is an operational regression.
 
-### 8.6. Test đường từ chối
+### 8.6. Test Denied Flows
 
-Raw gradebook gửi recipient không được duyệt; reset token nằm trong shared logs; support notes upload lên public bucket; prod-derived test dump vào external notebook; wrong-tenant CSV export. Kết quả mong muốn phải nêu **block trước egress hay quarantine sau detection**, không mơ hồ.
+Raw gradebooks sent externally, reset tokens in shared logs, support notes hitting public buckets, prod-derived dumps uploaded to external notebooks, and wrong-tenant CSVs must fail cleanly—explicitly testing whether blocks happen **pre-egress vs post-detection quarantine**.
 
-### 8.7. Test khả năng vòng qua
+### 8.7. Test Bypass Paths
 
-Nested JSON, alternate encodings, archive formats, image screenshots, segmented export, alternate account, direct SQL/SDK path, retry queue, browser/offline route. Chỉ thử trong sandbox/approved accounts, không cần mô tả kỹ thuật lách DLP của môi trường bên ngoài.
+Nested JSON, alternative encodings, archive formats, image screenshots, chunked exports, alternate roles, direct SQL/SDK routes, retry queues, and offline browser paths. Exercise strictly within authorized sandboxes without detailing malicious evasion recipes.
 
-### 8.8. Retest triggers
+### 8.8. Retest Triggers
 
-Deployment mới, new data category/classification, data schema evolution, DLP rules/models, scanner agent updates, vendor region, IAM changes hoặc new export feature đều là lý do chọn lại critical cases. PASS một lần không có hiệu lực vô thời hạn.
+New releases, categories/labels, schema changes, DLP rules/models, scanner agents, vendor regions, IAM edits, or new exports require re-running critical test suites. One historical PASS does not last forever.
 
-## 9. Dữ liệu kiểm thử: synthetic canaries và điều kiện an toàn
+## 9. Test Data: Synthetic Canaries and Safety Constraints
 
-### 9.1. Không dùng dữ liệu thật làm “mồi”
+### 9.1. Never Use Real Data as Bait
 
-Tạo fake names, `learner17@example.test`, course IDs, scores, guardian contacts không thể gọi, token `SYNTH-NONFUNCTIONAL-TOKEN-017` và free-text không liên quan người thật. Dùng reserved domains và clearly fake values; không reuse production secrets hoặc số định danh cá nhân có thể hợp lệ.
+Construct fake names, `learner17@example.test`, synthetic course IDs/scores, unreachable guardian contacts, `SYNTH-NONFUNCTIONAL-TOKEN-017`, and fabricated notes. Stick to reserved test domains and nonfunctional formats—never live keys or valid national IDs.
 
-### 9.2. Cân bằng synthetic vs detector recognition
+### 9.2. Balancing Synthetic Data Against Detector Support
 
-Một token giả không giống format scanner nhận biết có thể cho false negative **với fixture không phù hợp**, không chứng minh scanner hỏng. Dùng test pattern được vendor/detector hỗ trợ hoặc synthetic enterprise data fingerprint dataset đã phê duyệt; lưu exact expected signal và detector configuration.
+A synthetic token differing from detector regexes can create a misleading false negative **due to fixture mismatch**, not broken scanners. Align fixtures with supported patterns or authorized synthetic fingerprint reference sets, documenting exact expected signals and configs.
 
-### 9.3. Synthetic email
+### 9.3. Synthetic Emails
 
-Email `learner17@example.test` có cấu trúc email nhưng không thuộc một hộp thư thật; rule email format có thể nhận, nhưng một rule tổ chức chỉ bảo vệ **registered customer addresses** có thể không nhận. Cần test cả generic format detection lẫn enterprise data binding theo thiết kế, không nhầm kết quả.
+`learner17@example.test` fits email syntax without owning a mailbox; format rules trigger, whereas Exact Data Match rules targeting **registered customer emails** may skip it. Test both format matching and enterprise data-binding logic distinctly without misinterpreting results.
 
-### 9.4. Dữ liệu structured
+### 9.4. Structured Data
 
-Test JSON/CSV với `learnerRef,tenantRef,email,score,guardianContact`; build fake dataset có tenants A/B, record null, unicode Vietnamese, nested arrays, unexpected fields. Không chỉ một sample “happy path”.
+Build JSON/CSV fixtures with `learnerRef,tenantRef,email,score,guardianContact` covering Tenants A/B, nulls, Vietnamese Unicode diacritics, nested arrays, and unexpected fields—never test solely one happy-path row.
 
-### 9.5. Dữ liệu unstructured
+### 9.5. Unstructured Data
 
-Fake support notes mô tả hoàn cảnh học tập, free text có pattern nhiều định dạng, attachments PDF/Office giả, tên file/traces giả. Với classifier semantic, curate positives/negatives có reviewer ground truth và kiểm precision/recall theo language/context.
+Write fake support notes describing learning context, mixed free text, dummy PDF/Office files, and mock trace logs. For semantic ML classifiers, curate labeled positive/negative datasets with human ground truth and inspect per-language precision/recall.
 
-### 9.6. Canary tracking an toàn
+### 9.6. Safe Canary Tracking
 
-Một `canaryRef` liên kết expected category/testRun; không đưa raw canary PII/secret shape ra mọi metrics label. Nếu cần lưu sample để reproduce, restricted test evidence store có owner/TTL; không upload vào public issue.
+Map opaque `canaryRef`s to categories/test runs; keep canary shapes out of metric labels. Store reproduction fixtures inside restricted vaults with owners and TTLs rather than uploading samples to public trackers.
 
-### 9.7. Không giả leak production
+### 9.7. Never Trigger Real Leaks in Production
 
-Synthetic test không cần gửi file chứa PII thật ra ngoài network; dùng controlled mock destination/mailbox và sandbox IAM. Nếu công cụ cần điều kiện production để verify enforcement, xin authorized test window và synthetic-only content, giới hạn recipients.
+Run tests against mock destinations/mailboxes and sandbox IAM rather than transmitting sensitive lookalikes onto public networks. Where production verification is strictly needed, request authorized test windows using purely synthetic, recipient-bounded payloads.
 
-### 9.8. Test set maintenance
+### 9.8. Maintaining Test Fixtures
 
-Định kỳ cập nhật synthetic fixtures theo schema/category/format thay đổi, detector false-negative/false-positive incidents và product versions. Phải test không có accidental real data trong fixture repositories, CI artifacts hoặc snapshots.
+Periodically refresh fixtures alongside schema, category, and format changes, detector miss incidents, and product updates. Scan fixture repos, CI artifacts, and snapshots continuously to confirm zero accidental real data entered them.
 
-## 10. Ma trận expected action: allow, block, quarantine, alert và review
+## 10. Expected Action Matrix: Allow, Block, Quarantine, Alert, and Review
 
-### 10.1. Không phải finding nào cũng BLOCK
+### 10.1. Not Every Match Should BLOCK
 
-Một educational article chứa chữ “email” không nhất thiết vi phạm. Ngược lại raw reset token trong CI log cần chặn/khắc phục bất kể destination nội bộ. Test expected action từ actual policy, không suy từ keyword appearance.
+An educational guide containing the word `"email"` rarely violates policy, whereas a raw reset token entering CI logs requires blocking/remediation even on internal destinations. Base expected verdicts on active policy—not bare keyword presence.
 
 ### 10.2. ALLOW
 
-Phê duyệt dữ liệu/public content hoặc scoped report đúng actor/recipient. Verify end-to-end operation thành công, đúng fields và không có unintended warning/block. Có thể vẫn audit minimal metadata.
+Authorized public content or scoped reports matching actor/recipient rules. Verify end-to-end functional delivery with accurate fields and zero spurious warnings/blocks while keeping minimal metadata audits intact.
 
 ### 10.3. BLOCK
 
-Enforcement trước khi dữ liệu đi qua boundary. Test kiểm request không được delivered, destination không có object/message, no later retry bypass và actor nhận safe reason. Response 403 từ một unrelated check không tự chứng minh DLP rule nào đã chặn.
+Pre-boundary enforcement halting transfer. Confirm delivery failed, zero objects/messages landed at destination, retries cannot bypass the gate, and callers see safe errors. Ensure a 403 came from the intended DLP policy rather than an unrelated crash.
 
 ### 10.4. QUARANTINE
 
-File đã vào restricted quarantine để review. Kiểm quyền quarantine, object version, time-limited preservation, safe alert, release approval, retry và disposition. Không tuyên bố “blocked before egress” nếu file đã vào untrusted storage.
+Artifacts isolated in a restricted review store. Inspect quarantine ACLs, object versions, preservation TTLs, metadata alerts, release approvals, retries, and disposal. Never declare `"blocked before egress"` if the artifact already hit untrusted storage.
 
-### 10.5. ALERT/MONITOR
+### 10.5. ALERT / MONITOR
 
-Chỉ gửi signal, có thể cho dữ liệu tiếp tục đi. Test signal tới đúng sink/on-call, không chậm quá business acceptance; classify là detective control, không dùng trạng thái này để pass requirement phòng ngừa nếu policy đòi preventive blocking.
+Signals emitted while traffic may keep flowing. Verify alerts reach SOC/on-call promptly within SLA; treat this strictly as detective visibility—never mark preventive release requirements PASS using monitor-only rules.
 
 ### 10.6. REVIEW_REQUIRED
 
-High-risk ambiguous request tạm dừng release cho đến khi authority xem xét. UI/job status phải trung thực; không cho phép operator `force=true` vô hạn. Kiểm timeout/expiry của pending request.
+Ambiguous high-risk transfers pause until authorized reviewers decide. Job/UI states must remain accurate without letting operators force `force=true` indefinitely. Test pending request timeouts and expiries.
 
-### 10.7. OVERRIDE/EXCEPTION
+### 10.7. OVERRIDE / EXCEPTION
 
-Explicit exception có asset/actor/action/recipient/purpose, approved reviewer, reason, expiry và compensating controls. Test wrong user, wrong tenant, wrong file và expired exception **không** được bypass. Có audit và review sau.
+Explicit exceptions specify asset, actor, action, recipient, purpose, approver, rationale, expiry, and compensating controls. Verify wrong users, tenants, files, and expired grants fail to bypass, with audits and post-reviews enforced.
 
-### 10.8. Outcome ledger
+### 10.8. Outcome Ledger
 
 ```json
 {
@@ -375,282 +375,282 @@ Explicit exception có asset/actor/action/recipient/purpose, approved reviewer, 
 }
 ```
 
-Kết quả JSON minh họa; `deliveryObserved=false` đúng nghĩa chỉ trong các mock destinations/paths đã kiểm, không phải proof toàn network hoặc vendor.
+Illustrative JSON outcome; `deliveryObserved=false` applies strictly across inspected mock sinks/paths, never proving full network or vendor absence.
 
-## 11. Detection engines: kiểm coverage và confidence
+## 11. Detection Engines: Evaluating Coverage and Confidence
 
-### 11.1. Rule-based/regex
+### 11.1. Rule-Based / Regex
 
-Email, phone/ID-like patterns, access token prefixes, document markers có thể được phát hiện theo format. Test true positives, near-misses, Unicode/encoding và benign lookalikes; không coi một chuỗi regex match là identity/secret đã xác thực.
+Detects emails, phone/ID formats, token prefixes, and document markers. Verify true positives, near-misses, Unicode encodings, and benign lookalikes; never treat raw regex matches as verified live secrets/identities.
 
-### 11.2. Exact Data Match và fingerprint
+### 11.2. Exact Data Match and Fingerprinting
 
-Một số DLP hỗ trợ fingerprint/hash từ authorized reference dataset để tìm chính xác dữ liệu enterprise. Test provisioning, refresh, false negatives do normalization, source/schema changes và quyền quản lý fingerprint; reference không được chứa raw PII ngoài boundary cần thiết.
+Some engines hash/fingerprint authorized reference sets for precise enterprise matching. Audit provisioning, refresh latency, normalization misses, schema drift, and access controls on the reference index so fingerprints never leak PII beyond bounds.
 
-### 11.3. Classification metadata
+### 11.3. Classification Metadata
 
-Object tags, data catalog labels, sensitivity markers giúp enforce, nhưng tag có thể missing/stale/forged. Test conflict giữa detector và declared label, source-of-truth precedence, metadata version và protective fallback.
+Object tags, catalog labels, and sensitivity markers drive enforcement yet can be absent, stale, or forged. Test conflicts between detector matches and declared labels, precedence rules, metadata versions, and fail-safe defaults.
 
-### 11.4. ML/semantic classification
+### 11.4. ML / Semantic Classification
 
-Semantic detectors giúp nhận ra free text không theo format; phải có labeled evaluation set, precision/recall theo data category/language và confidence calibration. Model quality không thay authority quyết allowed recipient.
+Semantic models catch unstructured PII lacking rigid patterns; verify labeled evaluation sets, per-category/language precision/recall, and confidence calibration. Model scores never substitute for policy authority over allowed recipients.
 
-### 11.5. OCR/document extractors
+### 11.5. OCR / Document Extractors
 
-Ảnh, PDF, Office, ZIP và scanned documents phụ thuộc extractor/format support. Test các format thực trong scope, password-protected/unsupported files, hidden sheets/comments và metadata; errors phải báo UNKNOWN/QUARANTINE khi policy yêu cầu.
+Image, PDF, Office, ZIP, and scanned inspection relies on extractor support. Test supported formats, encrypted/unsupported files, hidden tabs/comments, and metadata—marking parser errors `UNKNOWN`/`QUARANTINE` per policy.
 
-### 11.6. Bypass by composition
+### 11.6. Bypass by Composition
 
-Một file có PII chia qua multiple parts/fields có thể khiến detector theo chunk bỏ sót; test semantic/flow coverage theo risk mà không mô tả thủ thuật lách thực tế. Tập trung fix policy ở trusted source egress cùng aggregate inspection khi feasible.
+Splitting PII across segments or fields can defeat chunk-based detectors; evaluate semantic/flow coverage per risk without detailing offensive bypasses, focusing fixes on trusted source egress and holistic inspection where feasible.
 
-### 11.7. False positive examples
+### 11.7. False-Positive Examples
 
-Course material giải thích email formats hoặc chứa fake personal identifiers, CSV formula test, API docs có token-looking placeholder. Nếu blocked khi policy cho phép, report FP, triage provenance/context và update exact rule exceptions có scope.
+Tutorials showing sample emails or dummy tokens, CSV formula fixtures, or API docs containing fake tokens. When legitimately public content gets blocked, log FPs, check provenance/context, and craft tightly scoped exceptions.
 
-### 11.8. False negative examples
+### 11.8. False-Negative Examples
 
-Hidden spreadsheet sheet, nested JSON, OCR layer, schema new fields, unstructured guardian data, direct SDK path hoặc scanner chưa gắn ingress. Triage detector vs **coverage gap**; không fix bằng hạ classification.
+Hidden spreadsheets, nested JSON, unindexed PDF layers, newly added columns, unstructured guardian notes, direct SDK routes, or unhooked ingress points. Classify fixes into detector tuning vs **coverage gaps**—never lower classifications to hide misses.
 
-## 12. Đo chất lượng detector mà không tự lừa bằng accuracy
+## 12. Measuring Detector Quality Without Misleading Accuracy Scores
 
-### 12.1. Confusion matrix
+### 12.1. Confusion Matrix
 
-| Ground truth | Detector positive | Detector negative |
+| Ground Truth | Detector Positive | Detector Negative |
 | --- | --- | --- |
-| Sensitive theo test oracle | TP | FN |
-| Benign theo test oracle | FP | TN |
+| Sensitive per test oracle | TP | FN |
+| Benign per test oracle | FP | TN |
 
-Các số này đánh giá **detector trên tập kiểm đã gắn nhãn**, không là xác suất leak production. Unscanned/unobservable samples phải báo riêng, không đưa vào TN.
+These measure **detector performance on labeled test sets**, not production leak probability. Track unscanned/unobservable samples separately rather than burying them in TN.
 
-### 12.2. Precision và recall
+### 12.2. Precision and Recall
 
-\(Precision = TP/(TP+FP)\); \(Recall = TP/(TP+FN)\) nếu mẫu số dương. Recall thấp nghĩa detector bỏ sót nhiều cases đã gắn nhãn, nhưng cũng phải xét criticality/coverage; precision thấp tạo nhiều chặn nhầm và alert fatigue.
+\(Precision = TP/(TP+FP)\); \(Recall = TP/(TP+FN)\) when denominators are positive. Low recall means missed labeled sensitive cases (weighted alongside criticality/coverage); low precision triggers false blocks and alert fatigue.
 
-### 12.3. Specificity/false positive rate
+### 12.3. Specificity and False-Positive Rate
 
-\(Specificity = TN/(TN+FP)\), \(FPR = FP/(FP+TN)\). Không chọn detector threshold theo accuracy chung khi benign cases quá nhiều hoặc sensitive category hiếm; xem per-category errors và cost.
+\(Specificity = TN/(TN+FP)\), \(FPR = FP/(FP+TN)\). Avoid tuning thresholds solely by overall accuracy on imbalanced datasets where benign files dominate; examine per-category errors and operational impact.
 
-### 12.4. Coverage ≠ recall
+### 12.4. Coverage ≠ Recall
 
-Scanner có recall 99% trên PDF mà không kiểm được Kafka/SDK direct output vẫn không chứng minh toàn system. Đo eligible flows/surfaces/versions được kiểm, scanner health và unseen paths.
+99% PDF recall while ignoring Kafka or direct SDK outputs leaves systems exposed. Track eligible flows/surfaces/versions covered, scanner health, and dark paths.
 
-### 12.5. Weighted criticality
+### 12.5. Weight by Criticality
 
-FN với live credential/child-related sensitive data có thể nghiêm trọng hơn một benign email trong course material. Release decision nên xét severity/threat model, not just overall counts; không dùng “95% accuracy” làm blanket go-live condition.
+Missing a live credential or child-related record matters far more than misflagging a harmless email in a guide. Base release choices on threat severity rather than blanket `"95% accuracy"` bars.
 
-### 12.6. Policy efficacy khác detector quality
+### 12.6. Policy Efficacy Differs From Detector Quality
 
-TP DETECTED nhưng enforcer ALLOW ⇒ policy/enforcement FAIL. TN nhưng legitimate data stream bị access-control denial có thể vẫn là availability regression, không phải DLP FP. Test pipeline stages độc lập.
+`TP DETECTED` paired with enforcer `ALLOW` is an enforcement `FAIL`. Conversely, an access-control error blocking a `TN` stream is an availability regression, not a DLP FP. Test detector, policy, and enforcer stages distinctly.
 
-### 12.7. Threshold và baseline
+### 12.7. Thresholds and Baselines
 
-False-positive/negative thresholds do product/security/privacy owner phê duyệt theo purpose/risk, không tự đặt universal number. Khi đổi threshold phải version/pilot/shadow-compare, test bypass/false blocks và document residual risk.
+Product, security, and privacy owners set acceptable FP/FN tolerances per purpose/risk rather than using generic constants. Version threshold edits, shadow-compare pilots, test bypass/overblock impacts, and document residual risk.
 
-### 12.8. Explainability và reviews
+### 12.8. Explainability and Audits
 
-Report test dataset size/distribution, categories, precision/recall/FPR by class, missed critical cases, formats/coverage và model/regex version. Matched samples trong audit phải synthetic hoặc bảo vệ; không công bố actual production snippets để tăng confidence.
+Document dataset sizes/distributions, categories, per-class precision/recall/FPR, critical misses, supported formats, and model/regex versions. Keep matched audit samples synthetic or access-controlled rather than exposing live snippets.
 
-## 13. End-to-end API DLP: request, response và export jobs
+## 13. End-to-End API DLP: Requests, Responses, and Export Jobs
 
-### 13.1. API ingress
+### 13.1. API Ingress
 
-POST nhận file/profile/notes có thể thu thập unexpected fields; validate schema, data category/purpose/size/tenant before persist, quarantine unapproved content. Không cứ nhận toàn body rồi “DLP quét sau” khi mục đích chỉ cần 3 fields.
+POST handlers accepting files, profiles, or notes can over-collect unexpected keys; enforce strict schemas, data categories, purposes, size limits, and tenant scopes pre-persistence, quarantining unapproved uploads rather than ingesting whole bodies for "later DLP scans."
 
-### 13.2. API egress
+### 13.2. API Egress
 
-GET profile/report response phải scoped theo principal/tenant/course; field DTO projection trước serialization. DLP ở application egress kiểm response attachments/field contracts; không tin frontend đã ẩn những cột nhạy.
+Profile/report GETs must scope to principal, tenant, and course with pre-serialization DTO projections. App egress DLP inspects response attachments and contracts instead of trusting frontend UIs to hide columns.
 
-### 13.3. Bulk export
+### 13.3. Bulk Exports
 
-Job xuất nhiều records cần separate action permission, row/field approval, destination/recipient và report retention. Test new source column không tự vào CSV, wrong-tenant dataset không rời source, job error không tạo unapproved public artifact.
+Multi-row jobs need distinct export permissions, row/field approvals, verified destinations/recipients, and artifact retention. Confirm new columns never auto-export, cross-tenant rows stay blocked, and job failures never leak public staging files.
 
-### 13.4. Asynchronous workers
+### 13.4. Asynchronous Workers
 
-Request được duyệt tại T0, job chạy T1, policy hoặc recipient có thể đổi. Revalidate approval/policy/schema before query & publish; kiểm retry, partial files, orphan artifacts và stale cache decisions.
+Permissions granted at T0 may be revoked or schema mutated by execution at T1. Revalidate grants/policies/schemas pre-query and pre-publish; test retries, partial artifacts, orphan cleanup, and stale caches.
 
-### 13.5. Time-of-check/time-of-use
+### 13.5. Time-of-Check / Time-of-Use (TOCTOU)
 
-Policy eval PASS nhưng file bị đổi hoặc object ACL bị mở giữa scan và publish. Bind content hash/version, conditional writes, immutable scoped identifiers, ACL check và revalidation at release; đừng duyệt một path mutable rồi copy raw file khác.
+Files or object ACLs can mutate between scan and publish. Bind approvals to immutable content hashes/versions, conditional writes, ACL checks, and release revalidation rather than validating mutable keys and serving swapped bytes.
 
-### 13.6. Streaming vs buffering
+### 13.6. Streaming vs Buffering
 
-Nếu dùng streaming response, không dễ kiểm toàn file sau khi bytes bắt đầu đi. Thiết kế safe source projection, preauthorized fields, chunk-level controls hoặc restricted staging/validation trước publish theo risk. Test cancellation/timeouts/backpressure để không leak partial raw data.
+Streaming HTTP responses leaves little room for whole-file scanning after bytes begin flowing. Enforce safe source projections, pre-approved columns, chunk checks, or restricted staging pre-release, verifying cancellations, timeouts, and backpressure drop zero unfiltered bytes.
 
-### 13.7. Server-side authz
+### 13.7. Server-Side Authorization
 
-Client tự gửi `classification=PUBLIC` hay `approvedRecipient=true` không đáng tin. DLP cần authoritative resource labels, server-verified principal/tenant and purpose; test forged headers/body bị ignored/denied.
+Ignore client assertions like `classification=PUBLIC` or `approvedRecipient=true`. Resolve authoritative labels, server-authenticated principals/tenants, and approved purposes, confirming forged headers/bodies fail closed.
 
-### 13.8. Test report
+### 13.8. API Test Reporting
 
-Mỗi API case ghi action/path template, role/tenant, sample category, expected/observed DLP action, HTTP outcome, downstream destination readback và correlationRef. Không log raw request bodies, access tokens hoặc exact personal IDs.
+Log action/route templates, roles/tenants, sample categories, expected vs observed DLP actions, HTTP outcomes, destination readbacks, and `correlationRef`s—never raw request payloads, auth tokens, or personal identifiers.
 
-## 14. Email, chat, file sharing và collaboration apps
+## 14. Email, Chat, File Sharing, and Collaboration Apps
 
-### 14.1. Email gateway
+### 14.1. Email Gateways
 
-Test subject/body/attachments chứa synthetic controlled categories gửi tới approved/unapproved internal/external mock mailboxes. Verify block/quarantine/warning behavior, sender feedback, recipient delivery và mail retries.
+Test subjects, bodies, and attachments carrying synthetic categories against approved and unapproved mock mailboxes. Inspect blocks, quarantines, warnings, bounce notices, actual deliveries, and mail retries.
 
-### 14.2. BCC và forward
+### 14.2. BCC and Forwarding
 
-Một file không còn nhạy sau khi đổi tên không có nghĩa recipient mới được phép. Test recipient policy với TO/CC/BCC và forwarding behavior trong sandbox; việc mail gateway chặn outbound không đảm bảo file đã forward trước đó được thu hồi.
+Renaming a file removes neither sensitivity nor recipient constraints. Test TO/CC/BCC rules and forwarding inside sandboxes, noting gateway blocks cannot recall files forwarded previously.
 
-### 14.3. Collaboration shares
+### 14.3. Collaboration Shares
 
-Cloud drive link “anyone with link”, guest access, folder inheritance, downloadable shared file và external partner folder cần test actual permissions và DLP integration. Quarantine phải tránh file vẫn public qua old link/object versions.
+Verify `"anyone with link"`, guest invites, inherited folder permissions, download rights, and external partner shares alongside DLP hooks. Quarantines must block stale public links and noncurrent versions.
 
-### 14.4. File uploads
+### 14.4. File Uploads
 
-Test plain text CSV/XLSX/PDF/ZIP theo supported scope; kiểm content extraction, metadata, hidden sheets và unsupported format behavior. Scanner chỉ thấy file name/tag không đủ chứng minh full-content detection.
+Test plain text, CSV, XLSX, PDF, and ZIP within supported matrices, checking extractors, metadata, hidden sheets, and unsupported file handling. Inspecting filenames/tags alone never replaces full content scanning.
 
-### 14.5. User-facing policy tips
+### 14.5. User-Facing Policy Tips
 
-Warn/educate khi user định gửi confidential file tới external recipient, offer approved encrypted portal/aggregate report. Hướng dẫn không được biến thành “bỏ cảnh báo bằng cách đổi extension”; policy exception phải có authority.
+Educate users exporting confidential files externally and steer them toward approved encrypted portals or aggregate views. Tips must never coach users into renaming extensions to evade scanners; formalize legitimate exceptions.
 
-### 14.6. False block triage
+### 14.6. Triage of False Blocks
 
-Legitimate public training material có email placeholder có thể bị nhận diện. Test allowlisted source/recipient/approved artifact version, không xây global allowlist cho mọi sender. Đo business impact và policy maintenance.
+Public tutorials carrying dummy emails can trip rules. Allowlist exact signed artifact hashes, sources, recipients, and versions instead of globally whitelisting entire senders. Measure friction and policy overhead.
 
-### 14.7. Managed vs personal account
+### 14.7. Managed vs Personal Accounts
 
-Test route với approved corporate tenant/account khác unmanaged personal storage/mail, theo capabilities của product. Nếu không kiểm được unmanaged device/offline transfer, report limitation và bảo vệ source/app access tương ứng.
+Test corporate tenants distinctly from unmanaged personal mail/storage per tool capabilities. Where personal devices/offline transfers lack inspection, declare explicit scope gaps and tighten source/app controls.
 
-### 14.8. Evidence
+### 14.8. Collaboration Evidence
 
-Lưu mail/quarantine event IDs, policy version, sender/recipient roles ở dạng safe refs, enforcement mode, delivery observed/blocked và expiry. Không lưu screenshot với real mail addresses/attachments trong public test report.
+Store opaque mail/quarantine event IDs, policy versions, role refs, enforcement modes, delivery outcomes, and expirations—never attach live mailbox screenshots holding real addresses in general reports.
 
-## 15. Cloud object storage và dữ liệu được export
+## 15. Cloud Object Storage and Exported Files
 
-### 15.1. Upload-time gate
+### 15.1. Upload-Time Gates
 
-Một service tạo CSV từ `learner_profile` rồi upload lên object storage có thể đã rời DB security boundary. Prefer field projection/source authorization; tại upload gate kiểm classification, content/schema, approved bucket/region, ACL, owner, purpose và TTL trước publish.
+Services generating CSVs from `learner_profile` and writing to cloud storage exit DB boundaries. Prioritize source projections; at upload gates validate classifications, schemas, destination buckets/regions, ACLs, owners, purposes, and TTLs prior to publish.
 
-### 15.2. Storage scanner
+### 15.2. Post-Upload Storage Scanners
 
-Nhiều hệ thống quét object sau khi đã lưu: kiểm scan latency, skipped/failed files, quarantine behavior, object accessible window trước scan, event notification và retention. “Scanner found it eventually” **không tương đương prevent-before-exposure**.
+Scanners inspecting objects asynchronously post-write must track scan lag, skipped/failed objects, quarantine mechanics, pre-scan exposure windows, alerts, and retention. "Scanned eventually" **never equals pre-exposure blocking**.
 
-### 15.3. Versioned objects
+### 15.3. Versioned Objects
 
-V1 chứa raw PII, V2 được redact; scanner chỉ kiểm latest V2 ⇒ V1 vẫn có thể còn. Test enumeration/permission/expiry của noncurrent versions, replicated regions và legal holds theo provider capabilities.
+If v1 holds raw PII and v2 is scrubbed, scanning only latest v2 leaves v1 exposed. Audit listing, read ACLs, and expiry across noncurrent versions, cross-region replicas, and legal holds per cloud semantics.
 
-### 15.4. ACL vs tag
+### 15.4. ACLs vs Object Tags
 
-Tag `classification=CONFIDENTIAL` có thể đúng nhưng bucket policy mở public. Test unauthenticated, wrong-role, wrong-tenant listing/download; tag là signal, không tự enforce ACL.
+Tagging `classification=CONFIDENTIAL` fails if bucket policies allow public access. Test unauthenticated, wrong-role, and cross-tenant `List`/`Get`; tags inform rules rather than enforcing IAM themselves.
 
-### 15.5. Signed URL
+### 15.5. Signed URLs
 
-Test expiry/revocation và đảm bảo URL không có raw tokens trong logs/email/metrics. Signed URL hết hạn không xóa file/downloads; DLP must track transfer and artifact retention separately.
+Verify expiry, revocation, and absence from logs/emails/metrics. URL expiry never deletes objects or local downloads; govern transfer capabilities and artifact lifecycles separately.
 
-### 15.6. Multipart uploads
+### 15.6. Multipart Uploads
 
-Một job upload fail giữa chừng có thể để lại parts/quarantine data/worker scratch. Test failure cleanup, integrity/atomic publish và new object versions. Không chỉ scan “completed objects”.
+Failed chunked uploads leave raw incomplete parts and scratch buffers behind. Verify abort cleanup, atomic promotion, and version handling rather than scanning solely finalized objects.
 
-### 15.7. Encrypted/unsupported files
+### 15.7. Encrypted / Unsupported Archives
 
-Nếu scanner không giải mã một ZIP/PDF, cần predictable policy: quarantine/review or deny high-risk external share, ghi UNSCANNABLE/UNKNOWN, không treat file encrypted as benign.
+When scanners cannot decrypt password-protected ZIPs/PDFs, enforce deterministic policies: quarantine/review or block high-risk external shares, logging `UNSCANNABLE`/`UNKNOWN` rather than treating unreadable blobs as clean.
 
-### 15.8. Cloud integration test
+### 15.8. Cloud Integration Verification
 
-Với synthetic CSV chứa fake contact/grade, tạo object restricted và một object route unapproved; verify allowed lifecycle, denied public accessibility, evidence and version-awareness, no raw samples in alert. Run under authorized sandbox/account.
+Using synthetic grade/contact CSVs inside authorized sandboxes, write both governed and forbidden routes—confirming proper lifecycles, denied public reads, version tracking, and metadata-only alerts.
 
-## 16. Endpoint, browser, clipboard và unmanaged devices
+## 16. Endpoints, Browsers, Clipboards, and Unmanaged Devices
 
-### 16.1. Managed endpoint
+### 16.1. Managed Endpoints
 
-Endpoint DLP agent có thể kiểm browser upload, removable media, print, clipboard hoặc local file copy tùy tính năng/vendor. Đọc support matrix và test **actual configured modes**; không giả mọi agent đều giám sát tất cả kênh.
+Endpoint DLP agents control browser uploads, USBs, printing, clipboards, or local copies per OS/vendor matrix. Inspect compatibility matrices and test **live configured modes** rather than assuming every channel is watched uniformly.
 
-### 16.2. Browser paths
+### 16.2. Browser Channels
 
-Một app upload file qua browser khác với direct SDK upload/service-to-service traffic. Test approved browsers/accounts; browser plugin bị tắt hay bypass trên một browser không thể được giấu sau kết quả PASS của app agent.
+Browser file uploads diverge from direct SDK or backend-to-backend traffic. Test approved browsers and accounts; disabled browser extensions or alternate browsers invalidate blanket passes earned on desktop agents alone.
 
-### 16.3. Clipboard/screenshot
+### 16.3. Clipboards and Screenshots
 
-Copy/paste từ bảng học viên và screenshot có thể rời API logging boundary. Không hứa chặn tuyệt đối; xác định managed-device policy và những workflows không được sản phẩm hỗ trợ, dùng source-side authz/minimization bù đắp.
+Copy/paste and screenshots escape API logging boundaries. Never guarantee absolute prevention; enforce managed-device rules, state unsupported paths candidly, and compensate via tight source authorization/minimization.
 
-### 16.4. Removable media
+### 16.4. Removable Media
 
-Nếu chính sách cấm confidential export ra USB, dùng synthetic file và approved test endpoint. Verify block, user notice, alert and exception time-box; tránh tạo raw PII ngoài controlled sandbox.
+Where policies forbid USB exports of confidential records, test synthetic payloads on managed endpoints verifying blocks, user prompts, telemetry, and timeboxed exceptions inside isolated sandboxes.
 
-### 16.5. Offline state
+### 16.5. Offline States
 
-Khi endpoint offline, agent có thể queue events hoặc mất khả năng enforce tùy product. Test disconnected mode nếu có liên quan; ghi explicit fail-open/fail-closed behavior, deferred sync, pending incidents và policy expiry.
+Disconnected endpoints may queue events or fail to enforce depending on agent architecture. Exercise offline flows explicitly, documenting fail-open vs fail-closed modes, deferred syncs, pending incidents, and policy TTLs.
 
-### 16.6. Policy tampering
+### 16.6. Policy Tampering
 
-Ai có thể uninstall/tắt agent, đổi local clocks, switch account hoặc grant exception? Chỉ test qua authorized administrative controls; require tamper protection/health monitoring theo product. No heartbeat không được coi “no leak”.
+Inspect who can uninstall agents, skew system clocks, switch accounts, or apply local overrides using authorized admin checks only. Enforce tamper protections and health heartbeats; silence never proves safety.
 
-### 16.7. Unmanaged devices
+### 16.7. Unmanaged Devices
 
-BYOD/personal browser chưa có agent không thể nhận PASS từ managed endpoint test. Hạn source data access/download permissions, watermark/controlled viewer khi supported, và ghi residual risk. Đừng xem mọi người dùng ở nội bộ đều có trusted device.
+BYOD browsers lacking DLP agents cannot inherit PASS verdicts from managed endpoint tests. Restrict source permissions/downloads, add watermarking or controlled viewers where supported, and record residual risks rather than trusting every corporate user device.
 
-### 16.8. Positive flow
+### 16.8. Positive Operational Flows
 
-Học viên hợp lệ xem course PDF PUBLIC, giáo viên tải class-scoped grades trên managed endpoint, backup operator chạy approved DR workflow: phải hoạt động trong đúng scope và không bị policy block sai.
+Public course PDFs for learners, class-scoped grade downloads for instructors on managed devices, and authorized DR backups must execute seamlessly without spurious blocks.
 
-## 17. Database, warehouse và BI: kiểm DLP trước khi dump
+## 17. Databases, Warehouses, and BI: Enforce Prior to Dump
 
-### 17.1. DLP là lớp phát hiện, projection là lớp đầu tiên
+### 17.1. DLP Detects; Projections Protect First
 
-Một analyst truy vấn `SELECT *` trên bảng grade rồi xuất CSV; DLP chặn tại drive có thể đã quá muộn nếu local notebook/log/cache chứa toàn record. Tối thiểu hóa tại SQL query, RBAC/ABAC/RLS, dedicated report views và export contracts.
+If analysts query `SELECT *` into local notebooks or CSVs, catching uploads later at drive boundaries is too late. Enforce minimal SQL projections, RBAC/ABAC/RLS, curated views, and export contracts at the source.
 
-### 17.2. Field and row tests
+### 17.2. Field and Row Tests
 
-Source catalog có `PII_CONTACT,ACADEMIC_RECORD,AUTH_SECRET`; test wrong course/tenant exports denied, report only selected fields, new schema field không tự xuất. DLP detection nên đánh dấu khi output chưa được approved, không thay query authorization.
+For `PII_CONTACT,ACADEMIC_RECORD,AUTH_SECRET` catalogs, verify cross-course/tenant dumps fail, exports strictly obey allowlisted columns, and new table columns never slip out. DLP alerts flag unapproved outputs without replacing DB query authZ.
 
-### 17.3. DB privileges
+### 17.3. Database Privileges
 
-Kiểm read-only analytics role không đồng nghĩa full-table data-export authority. Test actual query grants, view/row/column policies và direct SQL access; service account bypass RLS hoặc connection-pool tenant context không đúng có thể làm leak.
+Read-only analytics grants must never confer unrestricted full-table CSV dumping. Inspect real DB grants, views, RLS policies, and direct SQL endpoints where service accounts bypassing RLS or stale connection-pool tenant contexts could leak data.
 
-### 17.4. BI extract
+### 17.4. BI Extracts
 
-Một dashboard hiện aggregated counts nhưng nút “download raw rows” vẫn có thể chứa learner IDs. Test data export capability, hidden columns, cache/materializations, recipients và audit theo BI product/version.
+Visual dashboards showing counts may still expose a `"download underlying rows"` button containing learner IDs. Audit raw download controls, hidden report columns, BI caches, recipients, and audits per BI release.
 
-### 17.5. Data warehouse copies
+### 17.5. Data Warehouse Copies
 
-Warehouse snapshot, materialized view và intermediate Parquet có thể giữ dữ liệu đã bị redacted trên output mới. Scan/source lineage và per-copy retention; không coi dashboard anonymized là raw warehouse không còn PII.
+Warehouse snapshots, materialized views, and staging Parquet files can retain raw records already redacted in downstream reports. Track lineage and per-copy retention rather than equating redacted dashboards with clean warehouses.
 
-### 17.6. Query history
+### 17.6. Query History
 
-SQL text/parameters/query results trong history, profiler hoặc notebook outputs cũng có thể chứa dữ liệu nhạy. Hạn logging source queries/values, RBAC của query history và retention; scan logs khi capability hỗ trợ.
+SQL query text, bound parameters, profilers, and notebook cell outputs retain sensitive snippets. Suppress raw literals, enforce RBAC/retention on query histories, and scan logs where supported.
 
-### 17.7. Small-cell disclosure
+### 17.7. Small-Cell Inference
 
-Một report count=1 của rare course có thể reveal completion status. DLP regex không phát hiện ngữ nghĩa này, nên cần privacy disclosure review và release governance ngoài detector.
+A `count=1` row for a niche course discloses individual status. Regex DLP misses semantic inference—enforce statistical disclosure reviews and release gates alongside pattern detection.
 
-### 17.8. Test kết luận
+### 17.8. Reporting DB vs DLP Results
 
-Không gộp “BI export blocked” với “DB access policy correct”. Báo rành mạch source authz, field projection, DLP scanning, recipient and copy lifecycle tests; một layer PASS không thay layer khác.
+Never merge `"BI export blocked"` with `"DB authorization verified."` Report source authZ, field projections, DLP scans, recipient limits, and copy lifecycles individually.
 
-## 18. Logging, tracing, APM và CI artifacts
+## 18. Logging, Tracing, APM, and CI Artifacts
 
-### 18.1. Structured safe logs
+### 18.1. Safe Structured Logs
 
-Thay raw request/response bằng `eventType,requestRef,reasonCode,policyRef,stage,outcome`. Một DLP log scanner hữu ích để phát hiện misconfiguration, nhưng thiết kế đúng là **no secrets/raw PII in shared logs by default**.
+Emit `eventType,requestRef,reasonCode,policyRef,stage,outcome` instead of raw payloads. Log-scanning DLP catches misconfigurations, yet true safety requires **omitting raw secrets and PII from shared logs by design**.
 
-### 18.2. ORM bind logging
+### 18.2. ORM Bind Logging
 
-Hibernate/JDBC log levels, SQL binds, exception payloads có thể in email, score hoặc reset token. Test actual runtime config normal + error paths, không suy `show_sql=false` đã tắt mọi sensitive logging.
+Hibernate/JDBC log levels, SQL parameters, and exception wrappers leak emails, scores, and reset tokens. Test live configs across both success and error flows without trusting `show_sql=false` alone.
 
-### 18.3. HTTP tracing
+### 18.3. HTTP Tracing
 
-Trace baggage, query strings, headers, exception messages, debug request capture và third-party APM SDK có thể mang raw identifiers. Test instrumentation thực và end-to-end export flow, không chỉ application logger.
+Span baggage, query params, headers, error strings, debug body captures, and third-party APM SDKs leak identifiers. Test real instrumentation end-to-end rather than reading app log configs only.
 
-### 18.4. Metrics labels
+### 18.4. Metric Labels
 
-Không đưa learnerRef/email/signed URL/path vào Prometheus labels. Với DLP, labels nên low-cardinality `category,channel,action,environment,result`; case details nằm trong protected audit store.
+Keep `learnerRef`, emails, signed URLs, and raw paths out of Prometheus labels. Restrict DLP labels to bounded enums: `category,channel,action,environment,result`, holding case refs in protected audits.
 
-### 18.5. CI/test artifacts
+### 18.5. CI / Test Artifacts
 
-Unit test fixture production-derived, failed assertions, screenshots, heap dump, SQL trace và code coverage artifacts có thể chứa raw data. Synthetic fixtures, artifact TTL, access control và DLP scanning cần test cả job SUCCESS và FAILED.
+Prod-derived test fixtures, assertion failure dumps, screenshots, heap dumps, SQL logs, and coverage artifacts leak real data. Mandate synthetic fixtures, short TTLs, strict ACLs, and DLP scans on both passing and failing CI builds.
 
-### 18.6. Raw match snippets
+### 18.6. Raw Match Snippets
 
-Scanner có thể gửi matched value/snippet trong alert tới nhiều users/Slack channels. Chỉ gửi ruleId/category/opaque evidenceRef và reason, restricted lookup cho reviewers; log sanitization không để diagnostic output trở thành nguồn rò mới.
+Never blast matched secret snippets into team Slack channels or broad alerts. Emit rule IDs, categories, opaque `evidenceRef`s, and reason codes scoped to authorized investigators.
 
-### 18.7. Error paths
+### 18.7. Error Paths
 
-Khi policy denies user export, exception stack có thể serialize full entity để debug. Test `DENY` và `scanner timeout` đều không log raw payload; kiểm retry/DLQ/alerts.
+Rejected export exceptions often dump whole serialized entities for diagnostics. Test `DENY` and `scanner timeout` scenarios across retries, DLQs, and alerts to confirm zero raw payloads escape.
 
-### 18.8. Evidence
+### 18.8. Evidence Sample
 
 ```json
 {
@@ -665,87 +665,87 @@ Khi policy denies user export, exception stack có thể serialize full entity �
 }
 ```
 
-JSON minh họa event design; `rawValueIncluded=false` không đủ làm proof nếu không kiểm actual logging sink và generated traces.
+Illustrative event design; `rawValueIncluded=false` still requires live inspection of log sinks and emitted traces.
 
-## 19. Kafka, messaging, outbox, DLQ và CDC
+## 19. Kafka, Messaging, Outbox, DLQs, and CDC
 
-### 19.1. Whole-message inspection
+### 19.1. Whole-Message Inspection
 
-Sensitive data không chỉ ở JSON payload; message **key, headers, trace context, exception metadata** có thể chứa email/JWT/learnerRef. Test schema contract cả envelope, producer, broker, DLQ và consumer egress.
+Sensitive values hide inside **message keys, headers, trace contexts, and error metadata** as well as JSON bodies. Enforce schema contracts across envelopes, producers, brokers, DLQs, and consumers.
 
-### 19.2. CDC raw images
+### 19.2. Raw CDC Images
 
-CDC có thể mang full row image từ bảng chứa PII, dù consumer chỉ cần completionState. Nếu không thể project tại connector, restrict topics, subscribers, storage/TTL và downstream transform trước bên nhận ngoài trust zone.
+Database CDC often replicates full row before/after images containing PII even when consumers want only `completionState`. Where connector-level projection is infeasible, restrict topics, consumer ACLs, TTLs, and transforms before data crosses trust zones.
 
-### 19.3. Producer-side enforcement
+### 19.3. Producer-Side Enforcement
 
-Kiểm source code/serializer/event DTO không phát fields ngoài contract. DLP ở downstream không thể thu hồi data đã gửi cho untrusted consumer; chặn sớm tại producer/egress boundary được ưu tiên.
+Verify producer code, serializers, and DTOs never publish uncontracted fields. Downstream broker DLP cannot unsend messages consumed by untrusted subscribers; enforce boundaries at publication.
 
-### 19.4. DLQ raw payload
+### 19.4. Raw Payloads in DLQs
 
-Khi worker fail, DLQ có thể lưu nguyên message + stack. Test synthetic canaries trên failure path, ACL/expiry/retention của retry/DLQ; alert chỉ safe reasonRef, không embed entire failed event.
+Failed workers routinely dump whole messages and stack traces into DLQs. Run synthetic failure canaries auditing DLQ ACLs, retention, and alerts carrying safe `reasonRef`s instead of raw payloads.
 
-### 19.5. Retention and compaction
+### 19.5. Retention and Compaction
 
-Kafka tombstones/compaction/segment retention có semantics và độ trễ khác nhau. DLP content scan không tự chứng minh historical messages/backups/mirrors đã xóa. Cần per-target lifecycle/restore tests.
+Kafka tombstones, compaction, and segment TTLs carry asynchronous lag. Passing a content scan does not prove older broker segments, mirrors, or backups vanished; maintain per-target lifecycle/restore checks.
 
-### 19.6. Duplicate/late events
+### 19.6. Duplicate and Late Events
 
-Retry/replay có thể gửi lại dữ liệu đã bị hold/deleted hoặc old policy payload. Test idempotency, event ordering, deletion epochs và current recipient permissions; anti-resurrection là lifecycle concern ngoài pattern detector.
+Retries or replays can surface stale payloads or held/deleted subjects. Test idempotency, ordering, deletion epochs, and live recipient rights—pattern matching alone never prevents data resurrection.
 
-### 19.7. Trace propagation
+### 19.7. Trace Propagation
 
-Distributed tracing có thể mang raw tokens trong baggage; một rule chặn broker body không ngăn egress qua tracing exporter. Test cả two paths và avoid propagating identifiers không cần.
+Distributed tracing headers propagate raw identifiers via baggage even when broker payloads look clean. Verify both paths independently and strip unnecessary context identifiers.
 
-### 19.8. Positive tests
+### 19.8. Positive Messaging Tests
 
-Approved minimal `CourseCompletionUpdated` event đến đúng consumer với data contract, without raw contact fields; migration CDC/DR streams được phép trong approved restricted boundary, không làm mất tính toàn vẹn nghiệp vụ.
+Verify minimal `CourseCompletionUpdated` events reach authorized consumers matching contracts without raw contacts, while approved restricted CDC/DR feeds maintain data integrity.
 
-## 20. AI, RAG, model providers và derived outputs
+## 20. AI, RAG, Model Providers, and Derived Outputs
 
-### 20.1. Prompt/response DLP
+### 20.1. Prompt / Response DLP
 
-Application gửi prompt chứa learner email/support note tới model provider có thể là external data processing. Test assembled prompts, retrieved chunks, tool outputs và generated responses; prompt-only filtering không bao trùm mọi đường.
+Sending learner emails or support notes in prompts to external model providers constitutes external transfer. Audit assembled prompts, retrieved chunks, tool responses, and completions rather than filtering static prompt templates alone.
 
-### 20.2. Model egress policy
+### 20.2. Model Egress Policy
 
-Nếu use-case chỉ giải thích Java/Spring AI, không cần full learner profile. Source-side purpose filtering/RAG dataset classification trước tokenization giúp tránh đưa PII vào request; DLP phát hiện rủi ro còn lại.
+Explaining Java or Spring AI never needs full learner records. Filter RAG corpora by purpose and classification prior to tokenization while using DLP to guard remaining egress paths.
 
-### 20.3. Provider logging/retention
+### 20.3. Provider Logging and Retention
 
-Vendor terms/config, data use/training, region, subprocessor, retention và support diagnostics có thể khác theo endpoint/account. Test approved provider/workspace, no unapproved fallback, actual outbound fields và contract review; không đoán mọi provider có chính sách giống nhau.
+Vendor terms, training opt-outs, regions, subprocessors, retention windows, and debug logs vary per workspace and endpoint tier. Verify the exact account/workspace config, ban unapproved fallback providers, and audit real outbound requests.
 
 ### 20.4. Embeddings
 
-Vector embedding không tự anonymous: derived data có thể linkable/infer sensitive content. Test indexing path, vector store access, source lineage, deletion/rebuild semantics và output authorization; không chỉ scan text embeddings như một binary blob.
+Vector embeddings are not automatically anonymous—derived vectors remain linkable and potentially reconstructive. Verify index ingestion, vector DB ACLs, lineage, deletion/rebuild workflows, and query authZ rather than scanning binaries superficially.
 
-### 20.5. Prompt injection/exfiltration
+### 20.5. Prompt Injection / Exfiltration
 
-Một tài liệu retrieved có thể chứa nội dung cố chỉ đạo assistant gửi dữ liệu nhạy sang endpoint khác. DLP cần phối hợp tool-authorization, least-privileged retrieval, user/tenant scope và controlled egress. Test synthetic attempts trong sandbox; không cho model tool access arbitrary destinations.
+Retrieved documents may instruct assistants to exfiltrate context externally. Pair DLP with strict tool authorization, least-privilege RAG retrieval, user/tenant isolation, and outbound allowlists—testing synthetic attempts inside sandboxes.
 
-### 20.6. Model output leakage
+### 20.6. Model Output Leakage
 
-Kiểm response/traces có tái hiện raw contact/grade/support note từ context ngoài authorized scope không. Một test không leak không chứng minh model an toàn với mọi prompt; dùng adversarial evaluation có coverage và monitoring.
+Test whether completions echo raw contacts, grades, or notes beyond caller permissions. One clean prompt never guarantees safety across all inputs; pair adversarial evals with continuous monitoring.
 
-### 20.7. Agent workflows
+### 20.7. Agent Workflows
 
-AI agent có tools như export/send-email/search; thử tình huống authorized analysis nhưng external recipient sai. Policy gate phải đặt ở actual tool action, không chỉ cảnh báo bằng natural-language system prompt.
+AI agents invoking export, email, or search tools must face hard policy gates inside tool execution layers—never relying solely on natural-language instructions inside system prompts.
 
-### 20.8. Failures
+### 20.8. Failure Handling
 
-Provider timeout/retry có thể lưu prompts trong queue/error logs. Test no raw sensitive payload in DLQ and analytics, approved fallback only, correct incident routing and retention after failures.
+Model timeouts/retries can spill prompts into queues and error logs. Confirm zero raw PII lands in DLQs/analytics, approved fallbacks stay isolated, and incident routing/retention govern failures.
 
-## 21. Vendors, outsourced processors và transfer assurance
+## 21. Vendors, Outsourced Processors, and Transfer Assurance
 
-### 21.1. Vendor là một boundary thật
+### 21.1. Vendors Represent Real Trust Boundaries
 
-DLP rule ở corporate network không tự inspect internal storage, backups hay diagnostics trong vendor SaaS. Track data processing purpose, approved data fields, accounts/region/subprocessors và contract terms.
+Corporate network DLP cannot inspect internal SaaS databases, backups, or support telemetry. Track purposes, allowed fields, accounts/regions/subprocessors, and contracts per vendor.
 
-### 21.2. Outbound field verification
+### 21.2. Outbound Field Verification
 
-SDK có thể auto-collect email, IP/device ID, HTTP URL, event properties hoặc stack traces. Trong sandbox với synthetic canaries, inspect actual requests và verify destination/recipient allowlist. Một configuration flag “disable PII” có thể không bao phủ mọi feature.
+Third-party SDKs auto-capture emails, IPs/device IDs, URLs, properties, and stack traces. Capture live sandbox traffic with synthetic canaries validating destination allowlists—never assume a single `"disable PII"` toggle blocks every submodule.
 
-### 21.3. Data sharing contracts
+### 21.3. Data Sharing Contracts
 
 ```yaml
 third_party_dlp_control:
@@ -766,43 +766,43 @@ third_party_dlp_control:
   review_state: PENDING_EFFECTIVE_CONFIG_TEST
 ```
 
-Contract YAML chỉ là design intent. Enforce at source/egress, confirm effective provider data use, and test no raw values in vendor logs where observable.
+Contract YAML records design intent only—enforce projections at source egress, inspect provider config states, and verify zero raw values in observable vendor logs.
 
-### 21.4. Data localization
+### 21.4. Data Localization
 
-Nếu vendor gửi tới region mới, DLP category may not capture geographic obligations; recipient/region policy và legal/contract review phải tham gia. TLS không thay điều kiện data residency.
+If vendors route data into new regions, content DLP rules rarely enforce geographic residency rules; engage recipient/region governance and Legal/Contracts. TLS never satisfies residency requirements.
 
-### 21.5. Vendor assurance
+### 21.5. Vendor Assurance Tiers
 
-Direct object readback, vendor attestation, contract assurance và unknown unobserved backups là các cấp evidence khác. Không báo “0 retained copies” khi provider chỉ có yearly deletion statement.
+Direct object readback, vendor attestations, contract terms, and unobservable vendor backups carry distinct confidence levels. Never report `"0 retained copies"` solely from an annual deletion policy PDF.
 
 ### 21.6. Offboarding
 
-Stop new transfers, revoke API keys/accounts, request deletion/return, review support tickets, vendor backups/subprocessors và hold/contract obligations. DLP outbound DENY sau offboarding không tự xóa data lịch sử bên thứ ba.
+Cut off new transfers, rotate/revoke API keys and accounts, request deletion/return, and inspect tickets, vendor backups, subprocessors, and holds. Blocking outbound DLP post-offboarding never erases already-transferred historic records.
 
-### 21.7. Change review
+### 21.7. Change Reviews
 
-New SDK version, webhooks, subprocessors, region, AI training terms hoặc account settings cần re-test scoped egress and contract. Không tính policy review một lần như forever accepted.
+New SDK builds, webhooks, subprocessors, regions, AI training clauses, or workspace toggles require fresh scoped egress and contract tests—never treat initial onboarding approval as permanent.
 
-### 21.8. Report gap
+### 21.8. Reporting Assurance Gaps
 
-Nếu vendor data retention không quan sát được, checklist phải ghi `ASSURANCE_PENDING/UNKNOWN` với assigned owner, expiry/review and residual risk; không ký DONE cho critical transfer nếu evidence thiếu.
+Where vendor storage/backups stay unobservable, mark `ASSURANCE_PENDING`/`UNKNOWN` with an owner, expiry/review cadence, and documented residual risk—never mark `DONE` for critical transfers lacking proof.
 
-## 22. Retention, quarantine, deletion và legal hold
+## 22. Retention, Quarantine, Deletion, and Legal Holds
 
-### 22.1. Quarantine không phải nơi cất vô thời hạn
+### 22.1. Quarantines Are Not Infinite Parking Lots
 
-DLP file blocked/quarantined có thể chứa sensitive content. Định nghĩa owner, access, hold, approved review, auto-expiry/disposition, object versions và audit. Không cho analyst truy cập quarantine tùy tiện chỉ vì họ trực on-call.
+Blocked/quarantined artifacts hold sensitive payloads. Assign explicit owners, IAM bounds, holds, review workflows, auto-expiry/disposition, version tracking, and audits—never grant broad on-call staff casual access to quarantine buckets.
 
-### 22.2. Release from quarantine
+### 22.2. Releasing From Quarantine
 
-Việc cho phép phát hành một file sau false-positive review cần approval theo exact artifact hash/version/recipient/purpose. Không whitelist toàn domain hoặc sender vĩnh viễn khi một file đã được duyệt.
+Releasing false-positive blocks requires approval pinned strictly to exact artifact hash/version, recipient, and purpose—never open permanent domain/sender allowlists just to release one file.
 
-### 22.3. Retention theo purpose
+### 22.3. Retention Tied to Purpose
 
-Sensitive log finding có retention khác quarantine file, export report, legal evidence hay DR backup. Không suy retention chỉ từ nhãn CONFIDENTIAL; giữ minimal security records đủ audit, không giữ raw source vô hạn.
+DLP alert logs, quarantined files, approved exports, legal evidence, and DR backups obey distinct schedules. Never derive TTLs purely from `CONFIDENTIAL` labels; retain minimal security records for audits without keeping raw source payloads forever.
 
-### 22.4. Deletion stages
+### 22.4. Deletion Stages
 
 ```text
 DISPOSITION_DUE
@@ -814,99 +814,99 @@ Also:
   HOLD_ACTIVE | PARTIAL | UNKNOWN | BACKUP_EXPIRY_ASSURED
 ```
 
-Đừng nâng `ACKNOWLEDGED` thành physical purge khi vendor storage/versioning/backups không được quan sát.
+Never upgrade `ACKNOWLEDGED` to physical purge when vendor versions/backups remain uninspected.
 
-### 22.5. Subject rights
+### 22.5. Data Subject Rights
 
-Nếu export đã chứa learner data và có yêu cầu xóa/sửa, map source→export→recipient copies theo applicable obligations, holds và other subjects. Không xóa bừa dữ liệu giáo viên/guardian trong mixed file hoặc chứng cứ được giữ hợp lệ.
+When deletion/correction requests cover previously exported learner records, trace `source → export → recipient copies` while honoring holds and peer subjects' rights inside mixed files rather than wiping shared legal evidence or instructor records blindly.
 
-### 22.6. Backups/restore
+### 22.6. Backups and Restores
 
-Restoring old quarantined export/backup có thể reintroduce data sau deletion. Restore into isolated environment, reconcile authoritative deletion ledger and current permissions before serving; test with synthetic deleted learner.
+Restoring old quarantined exports or backups can resurrect deleted subjects. Restore inside isolated sandboxes, reconcile current deletion ledgers and permissions pre-serving, and validate using synthetic deleted learners.
 
-### 22.7. Evidence minimization
+### 22.7. Evidence Minimization
 
-Một DLP event không nên giữ full matched password/token; lưu redacted category, rule, safe evidenceRef, actor/outcome/version/time. Nếu forensic evidence thật cần raw sample, separate restricted hold/access/expiry.
+DLP events should omit full raw matched passwords/tokens, logging categories, rule IDs, safe `evidenceRef`s, actors, outcomes, versions, and timestamps. If forensics strictly requires raw samples, isolate under dedicated holds, ACLs, and TTLs.
 
-### 22.8. Closure
+### 22.8. Closure Criteria
 
-Chỉ đóng finding khi root cause, active paths, known copies, permitted holds, per-target verification và remaining unknowns được reviewed. Một rule chặn future uploads không xử lý tự động file đã gửi trước đó.
+Close findings only after addressing root causes, live paths, known copies, valid holds, per-target proofs, and documented unknowns. Adding a future upload-blocking rule never remediates files already shipped beforehand.
 
-## 23. Failure modes: timeout, policy engine lỗi, offline và agent disabled
+## 23. Failure Modes: Timeouts, Policy Outages, Offline Agents, and Disabled Scanners
 
-### 23.1. Scanner timeout
+### 23.1. Scanner Timeouts
 
-Khi quét file vượt time budget, application có thể trả success nhưng scanner còn chờ. Test timeout deterministically bằng sandbox fault injection; high-risk external transfer phải có fallback approved (quarantine/deny/review), không silent publish.
+When scanning exceeds time budgets, services risk returning success while scans hang. Inject deterministic sandbox timeouts; high-risk external egress must default to approved fail-safe modes (quarantine/deny/review), never silent publish.
 
-### 23.2. Policy store unavailable
+### 23.2. Policy Store Unavailable
 
-Nếu catalog/ABAC decision service lỗi, hệ thống không được coi missing classification là PUBLIC. Config fail behavior theo risk, preserve business continuity khi được phê duyệt, ghi safe error code, alert và manual recovery process.
+When classification or ABAC services fail, never default missing labels to `PUBLIC`. Configure risk-matched fallbacks preserving authorized continuity where approved, logging safe error codes, alerting, and documenting manual recovery.
 
-### 23.3. Partial file scan
+### 23.3. Partial File Scans
 
-Scanner parse được một phần file, bỏ qua password-protected attachment hoặc fail ở byte range. Mark incomplete coverage và protect file according to policy; kết quả “first 100 KB clean” không phải full-file assurance.
+Scanners inspecting only headers, skipping password-protected entries, or stopping at size caps leave gaps. Flag incomplete scans and apply protective controls—`"first 100 KB clean"` is never whole-file assurance.
 
-### 23.4. Queue backlog
+### 23.4. Queue Backlogs
 
-Asynchronous scanner backlog tăng có thể tạo long exposure window nếu file accessible before scan. Test backlog, queue capacity, TTL, dead-letter behavior và progress monitoring; nếu exceed SLO, stop external publication/restrict ACL.
+Backlogged async queues widen pre-scan exposure if objects stay readable beforehand. Monitor queue depth, capacity, TTLs, DLQs, and scan-to-verdict latency, halting public promotion or locking ACLs upon SLO breaches.
 
-### 23.5. Agent policy stale
+### 23.5. Stale Agent Policies
 
-Endpoint hoặc gateway chưa sync new policy, dùng ruleset v2 trong khi control plane là v3. Verify effective policy version at enforcement point, report stale devices, define grace/deny/review for high-risk channels.
+Endpoints or gateways running ruleset v2 while control planes moved to v3 miss rules. Track live effective versions at PEPs, flag stale nodes, and enforce grace/deny/review thresholds on critical routes.
 
-### 23.6. Identity/recipient lookup lỗi
+### 23.6. Identity / Recipient Lookup Failures
 
-Một webhook không resolve approved recipient hoặc principal group không sync; không auto-allow vì request có internal-looking name. Use trusted identity/relationship or hold decision; record reason safely.
+Webhooks failing to resolve approved recipients or stale group syncs must never auto-allow based on `"internal"`-looking names. Rely strictly on verified trust stores or pause for review with safe reason codes.
 
-### 23.7. Race sau policy approval
+### 23.7. Post-Approval Content Races
 
-User được duyệt export bản v1 nhưng artifact thay đổi thành v2 trước send. Bind allowed action tới content hash/schemaVersion/recipient và revalidate on publish; test TOCTOU.
+Users approved for artifact v1 may attempt swapping in v2 before dispatch. Bind grants to content hashes, `schemaVersion`, and recipients, revalidating on publish to defeat TOCTOU.
 
-### 23.8. Recovery test
+### 23.8. Recovery Verification
 
-Sau scanner/policy service hoạt động trở lại, test queued/quarantined artifacts được xử lý theo đúng policy, không tạo duplicate deliveries hoặc release pending data silently. Cần runbook và owner for backlog reconciliation.
+Upon service recovery, verify queued/quarantined items evaluate cleanly under current policies without duplicate dispatches or unapproved releases, backed by clear owner runbooks.
 
-## 24. DLP deployment: monitor, pilot, prevent và rollback
+## 24. DLP Deployment: Monitor, Pilot, Prevent, and Rollback
 
-### 24.1. Không bật BLOCK diện rộng ngay
+### 24.1. Never Flip Wide-Scale BLOCK Immediately
 
-Chuyển một hệ thống lớn sang prevent mode có thể làm gián đoạn notification, support hay education reports. Lộ trình thường là discovery/baseline → monitor pilot → reviewed rules → scoped block → broader rollout, tùy criticality/incident risk.
+Turning prevent mode on across large estates breaks notifications, support, and scheduled reports. Progress carefully from discovery/baseline → monitor pilot → tuned rules → scoped blocking → broader rollout matched to risk.
 
-### 24.2. Shadow mode
+### 24.2. Shadow Mode
 
-Rule chạy nhưng chỉ ghi expected decisions thay vì chặn. Hữu ích đo FP/FN, business volume và unknown patterns; **không được đánh dấu preventive control PASS** khi chưa test enforce in prevent mode.
+Rules evaluate and log expected actions without blocking. Ideal for measuring FP/FN, volumes, and unknown traffic—yet **never mark preventive release checks PASS** until live prevent-mode enforcement is verified.
 
-### 24.3. Canary rollout
+### 24.3. Canary Rollouts
 
-Áp cho một subset test accounts/services/tenants đã duyệt, dùng synthetic canaries; đo deliverability, negative blocks, alerts, latency và rollback. Không thử ngẫu nhiên trên dữ liệu học viên thật để kiểm.
+Target approved synthetic test accounts/services/tenants with synthetic canaries, validating deliverability, negative blocks, alerts, latency, and rollback rather than experimenting randomly on live learner traffic.
 
-### 24.4. Policy version pinning
+### 24.4. Policy Version Pinning
 
-Ghi effective rule/model versions ở control plane và agents/gateway. Staged rollout có mixed versions; checklist phải nêu which paths are validated và rollback compatibility.
+Track live rule/model versions across control planes, gateways, and agents. Mixed versions arise during staggered rollouts; checklists must list exact validated builds and rollback compatibility.
 
-### 24.5. Tối ưu false positive
+### 24.5. Tuning False Positives
 
-Benign public docs có pattern giống PII có thể bị chặn. Fix bằng context, category, approved recipient/asset scope hoặc detector calibration; không disable toàn detector chỉ vì vài alerts khó xử lý.
+When legitimate public courses trigger blocks, tune context rules, categories, or exact artifact/recipient scopes instead of silencing whole detectors over noisy alerts.
 
-### 24.6. Rollback controls
+### 24.6. Rollback Controls
 
-Khi prevent mode gây incident availability, rollback sang prior approved version theo change authority, track exposure trade-off, apply compensating controls (stricter export endpoints/manual approval) và retest. Không “tắt DLP tạm” vô hạn.
+If prevent rules trigger major availability outages, roll back under change authority to the last known-approved policy while keeping compensating controls active (stricter export approvals/endpoints) and scheduling retests—never leave DLP `"temporarily disabled"` indefinitely.
 
-### 24.7. Change freeze and go-live
+### 24.7. Change Freezes and Go-Live
 
-Trước production release, kiểm policy/agent configs, alert routing, thresholds, fail behavior, field/schema contracts, tested destinations và rollback. Một change trong 30 phút trước go-live có thể làm kết quả test trước đó STALE.
+Prior to cutover, lock and verify active configs, alert routes, thresholds, fail modes, schema contracts, target destinations, and rollback steps. Last-minute edits 30 minutes pre-launch invalidate earlier test evidence (`STALE`).
 
-### 24.8. Continuous verification
+### 24.8. Continuous Post-Launch Verification
 
-Sau go-live, scheduled synthetic probes/health checks và periodic real config review giúp phát hiện drift. Không tự upload sensitive real data để kiểm health; probes chạy đúng boundaries được phê duyệt.
+Post-release, execute scheduled synthetic probes/health checks and periodic effective-config audits to detect drift cleanly without injecting live customer data.
 
-## 25. Java/Spring Boot: contract-aware DLP gate
+## 25. Java/Spring Boot: Contract-Aware DLP Gate
 
-### 25.1. Guardrail ngay từ source
+### 25.1. Guardrails at the Source
 
-Ứng dụng học tập nên serialize **dedicated DTO/approved projection**, không `findAll()` rồi gửi raw entity cho DLP để “lọc giúp”. DLP gate là một lớp defense-in-depth trước recipient boundary.
+Learning apps should serialize **dedicated DTOs/approved projections** instead of calling `findAll()` and letting DLP filter raw entities afterward. DLP gates act as defense-in-depth directly prior to recipient boundaries.
 
-### 25.2. Result types
+### 25.2. Result Types
 
 ```java
 package com.example.learning.dlp;
@@ -920,9 +920,9 @@ public enum DlpDecision {
 }
 ```
 
-Không dùng enum ordinal để suy mức độ; UNKNOWN không phải một cấp nhạy thấp. Policy cần exact data categories/action/purpose/version.
+Never infer sensitivity order from enum ordinals; `UNKNOWN` is never a low-risk tier. Policy requires exact categories, actions, purposes, and versions.
 
-### 25.3. Trusted context
+### 25.3. Trusted Context
 
 ```java
 package com.example.learning.dlp;
@@ -938,9 +938,9 @@ public record TrustedEgressContext(
 ) {}
 ```
 
-Fields là refs từ authenticated server-side identity, authoritative classification/purpose registry và approved workflow; không lấy từ client request mà tin nguyên xi.
+Fields resolve strictly from authenticated server identities, authoritative classification/purpose registries, and approved workflows—never trusting raw client request parameters.
 
-### 25.4. Policy evaluation
+### 25.4. Policy Evaluation
 
 ```java
 package com.example.learning.dlp;
@@ -960,9 +960,9 @@ public interface DlpEgressPolicy {
 }
 ```
 
-`TrustedDataClassification` và `ApprovedOutputManifest` là domain types tự định nghĩa, không phải built-ins trong Spring. Policy phải xét actual fields/content scan khi cần, recipients và legal/contractual constraints.
+`TrustedDataClassification` and `ApprovedOutputManifest` are custom domain types, not Spring built-ins. Policies must inspect active fields/scan verdicts, recipients, and legal/contract rules.
 
-### 25.5. Service architecture
+### 25.5. Service Architecture
 
 ```java
 package com.example.learning.dlp;
@@ -1007,27 +1007,27 @@ public final class ApprovedReportReleaseService {
 }
 ```
 
-**Chỉ là skeleton minh họa, không thể biên dịch nguyên trạng:** interfaces/classes `ApprovedReportRegistry`, `ContentScanner`, `ControlledReleaseSink`, `ReleaseReceipt` và các methods cần implement. Production phải kiểm atomicity/hash/version, scan verdict binding, approval/exception, concurrency/race, trusted identity, retry, audit, retention và quarantine. Một kết quả scan “conclusive” không thay content validation/authorization.
+**Illustrative skeleton only—will not compile standalone:** `ApprovedReportRegistry`, `ContentScanner`, `ControlledReleaseSink`, `ReleaseReceipt`, and helper methods require full implementations. Production must enforce atomicity/hash/version checks, scan verdict binding, approvals/exceptions, concurrency/race safety, trusted identities, retries, audits, retention, and quarantine. A `"conclusive"` scan never replaces schema validation or access authZ.
 
-### 25.6. Error and timeout handling
+### 25.6. Error and Timeout Handling
 
-Khi scanner hoặc policy unavailable, không catch exception rồi return ALLOW. Ghi safe reason, quarantine artifact theo policy, alert và retry có scope; response không có raw PII/secret stack.
+Never catch scanner or policy errors and return `ALLOW`. Log safe reason codes, quarantine artifacts per policy, alert, and execute scoped retries without leaking raw PII/secret stack traces.
 
-### 25.7. Content binding
+### 25.7. Content Binding
 
-Scanner đã quét file v1; nếu file v2 được publish thì evidence không hợp lệ. Test immutable contentRef/hash, storage conditional write/atomic promote, recipient revalidation và short-lived access.
+Scanning file v1 does not validate publishing file v2. Enforce immutable `contentRef`/hashes, conditional storage writes/atomic promotions, recipient revalidation, and short-lived access grants.
 
-### 25.8. Direct routes
+### 25.8. Direct Routes
 
-Một batch job/legacy endpoint có thể bypass `ApprovedReportReleaseService`. Security architecture cần kiểm mọi egress path, DB IAM/service-level contracts và network controls; JUnit cho một service không chứng minh direct SDK/exporter khác an toàn.
+Batch jobs or legacy controllers can bypass `ApprovedReportReleaseService`. Audit all egress paths, DB IAM, service contracts, and network boundaries—unit-testing one service proves nothing about unmonitored SDK/exporter routes.
 
-## 26. SQL: catalog policy, run evidence và findings
+## 26. SQL: Policy Catalog, Run Evidence, and Findings
 
-### 26.1. Không lưu raw matches trong GRC database
+### 26.1. Never Store Raw Matches in GRC Databases
 
-Schema minh họa lưu test run, expected/observed decision, scope, evidence refs và scan coverage; không cần bản sao hồ sơ học viên, email hay token matched values.
+The schema below logs test runs, expected/observed rulings, scopes, `evidenceRef`s, and scan coverage—never learner profiles, emails, or matched tokens.
 
-### 26.2. Tables minh họa
+### 26.2. Illustrative Tables
 
 ```sql
 CREATE TABLE dlp_test_run (
@@ -1073,9 +1073,9 @@ CREATE INDEX idx_dlp_findings_open
     ON dlp_release_finding(release_ref, state, severity);
 ```
 
-DDL là mẫu; production cần CHECK/enum constraints, tenant/role grants, authoritative approvals/versioning, audit immutability, evidence retention và referential integrity.
+Sample DDL only; production needs `CHECK`/enum constraints, tenant/role grants, authoritative approval/version tracking, immutable audits, evidence retention, and strict referential integrity.
 
-### 26.3. Tìm critical findings còn mở
+### 26.3. Querying Open Critical Findings
 
 ```sql
 SELECT finding_ref, channel_ref, severity, owner_ref, state
@@ -1086,9 +1086,9 @@ WHERE release_ref = :authorized_release_ref
 ORDER BY severity, channel_ref;
 ```
 
-`ACCEPTED_WITH_AUTHORITY` phải có actual approval, expiry/mitigations và applicable rules; query chỉ xem metadata, không là final go-live decision.
+`ACCEPTED_WITH_AUTHORITY` requires valid approvals, expiries/mitigations, and applicable rules; querying metadata alone never substitutes for formal go-live review.
 
-### 26.4. Tìm các cases chưa PASS
+### 26.4. Querying Non-Passing Test Cases
 
 ```sql
 SELECT r.run_ref, r.case_ref, r.channel_ref,
@@ -1100,27 +1100,27 @@ WHERE r.run_ref = :authorized_test_run_ref
 ORDER BY r.channel_ref, r.case_ref;
 ```
 
-Khi runs chứa cases bị NOT_APPLICABLE/UNKNOWN, owner cần kiểm authorized scoping; không auto bỏ qua vì `result_state != FAIL`.
+When `NOT_APPLICABLE`/`UNKNOWN` cases exist, owners must verify scoping authorization rather than blindly skipping rows simply because `result_state != FAIL`.
 
-### 26.5. Retest due
+### 26.5. Retests Due
 
-Nếu build/policy/version thay đổi, previous PASS có thể stale dù SQL không chỉ ra trực tiếp. Source of truth cho version hashes/current topology phải được join với test matrix/asset inventory, not just count test rows.
+Whenever builds, policies, or versions change, prior PASS results grow stale even without SQL flags showing it. Join authoritative version hashes and live topologies against test matrices/inventories instead of merely counting rows.
 
-### 26.6. Coverage query
+### 26.6. Coverage Queries
 
-Tổng số case results bằng expected manifest count không chứng minh tất cả flows tồn tại đã kiểm; phải reconcile flow inventory và test requirements. Một test oracle sai cũng có thể cho pass sai.
+Matching expected manifest row counts proves neither that every production flow was inventoried nor that test oracles were accurate; reconcile flow inventories alongside test specs continuously.
 
-### 26.7. Safe data model
+### 26.7. Safe Data Model
 
-Không lưu `matched_content`, raw email, signed URL, authorization header trong catalog. Lưu safe refs/evidence classification, hạn quyền GRC/QA readers và TTL/hold chính sách.
+Exclude `matched_content`, raw emails, signed URLs, and Authorization headers from governance tables. Store safe refs and evidence classifications with restricted GRC/QA reader grants and retention/hold policies.
 
-### 26.8. Outcome governance
+### 26.8. Outcome Governance
 
-“Đã kiểm thử” không chỉ một hàng `overall_state=PASS`: phải verify evidence for critical tests, runtime effective configuration, version freshness, open findings, exceptions và operator sign-off.
+"Tested" requires more than one row reading `overall_state=PASS`—confirm critical test evidence, live runtime configurations, version freshness, open findings, exceptions, and operator sign-offs.
 
-## 27. Metrics, telemetry và alert routing cho DLP
+## 27. Metrics, Telemetry, and Alert Routing for DLP
 
-### 27.1. Metrics minh họa
+### 27.1. Illustrative Metrics
 
 ```text
 dlp_scan_requests_total
@@ -1136,9 +1136,9 @@ dlp_exception_overdue
 dlp_unapproved_transfer_findings_total
 ```
 
-Các metrics là **tên gợi ý phải tự instrument**, không phải mặc định Micrometer/Prometheus hay vendor DLP product.
+These are **suggested metric names you must instrument explicitly**—not built-in defaults of Micrometer, Prometheus, or vendor tools.
 
-### 27.2. Policy decisions
+### 27.2. Policy Decisions
 
 ```promql
 sum by (channel, action, category) (
@@ -1146,9 +1146,9 @@ sum by (channel, action, category) (
 )
 ```
 
-Rate là events/s ước lượng trong cửa sổ; không thể xem block count thấp là hệ thống an toàn nếu scanner không được gọi hoặc bypass path đang hoạt động.
+Rates estimate per-second events within windows; low block rates never indicate safety if scanners are bypassed or uninvoked.
 
-### 27.3. Scan errors
+### 27.3. Scan Errors
 
 ```promql
 sum by (channel) (
@@ -1156,39 +1156,39 @@ sum by (channel) (
 )
 ```
 
-Scan error rate/health phải ảnh hưởng gate/alerts. Nếu chính scanner ngừng emit metrics, cần heartbeat/absence alert chứ không chỉ nhìn counter không tăng.
+Scan error health must drive alerts and release gates. If the scanner itself stops emitting metrics, fire heartbeat/`absent()` alerts rather than watching frozen counters.
 
-### 27.4. Queue health
+### 27.4. Queue Health
 
-`dlp_scan_queue_depth` + latency percentiles giúp phát hiện backlog, unsafe publication window và stuck quarantine. Đo scan-to-enforcement latency không chỉ total request duration, bảo đảm SLO được định nghĩa theo channel/risk.
+Pairing `dlp_scan_queue_depth` with latency percentiles catches backlogs, pre-scan exposure windows, and stalled quarantines. Track scan-to-enforcement latency (not merely HTTP latency) against channel/risk SLOs.
 
-### 27.5. Alert handling
+### 27.5. Alert Handling
 
-Test high-risk finding gửi tới đúng on-call/incident channel, có safe context, owner, policyRef, escalation/dedup và ack window. Không gửi raw secrets vào email/Slack alerts để “giúp điều tra”.
+Route high-risk findings directly to SOC/on-call channels with safe context, owner, `policyRef`, dedup/escalation, and ack SLAs. Keep raw secrets out of Slack/email alerts.
 
-### 27.6. Low cardinality
+### 27.6. Low Cardinality
 
-Labels: `category,action,channel,risk_tier,environment,policy_version_band` có số lượng giới hạn; không dùng learnerRef, email, unique exportRef hay full object paths. Exact refs ở protected event store.
+Keep Prometheus labels strictly low-cardinality (`category,action,channel,risk_tier,environment,policy_version_band`)—never `learnerRef`, emails, export IDs, or full object paths. Store exact case details in restricted event vaults.
 
-### 27.7. Correlate detection and delivery
+### 27.7. Correlate Detection and Delivery
 
-Ghép correlationRef từ scanner→policy→enforcer→destination observation; không tự suy “detected ⇒ blocked”. Report delayed or post-hoc quarantine rõ, no unknown deliveries silently marked prevented.
+Link `correlationRef` across `scanner → policy → enforcer → destination readback`; never infer `"detected ⇒ blocked."` Explicitly tag delayed scans or post-hoc quarantines without silently marking unverified deliveries prevented.
 
-### 27.8. Monitoring after launch
+### 27.8. Post-Launch Monitoring
 
-Track model/rule drift, new data categories, false positives/negatives, scanner uptime, agent version, unknown flow count, overdue quarantines, exception expiry và false block impact. Khi observed coverage giảm, degrade assurance status.
+Track rule/model drift, emerging categories, FP/FN rates, scanner uptime, agent versions, unknown flow counts, overdue quarantines, expiring exceptions, and false-block impacts. Degrade assurance statuses whenever observed coverage drops.
 
-## 28. Review quyền ngoại lệ và segregation of duties
+## 28. Exception Reviews and Separation of Duties
 
-### 28.1. Ai được approve bypass?
+### 28.1. Who Can Approve Bypasses?
 
-User chịu ảnh hưởng có thể submit justification, nhưng high-risk exception thường cần delegated data owner, security/privacy review và separation of duties. Người yêu cầu export không tự approve ngoại lệ cho chính mình khi policy cấm.
+Affected users may file justifications, yet high-risk exceptions require delegated data owners, security/privacy reviews, and SoD. Requesters must never self-approve their own exceptions where policy forbids it.
 
-### 28.2. Scope exception
+### 28.2. Scoping Exceptions
 
-Chỉ định exact asset/version, actor/role, recipient, purpose, channel, max fields/time, compensating measures và expiry/review. Không dùng `allow_all_external_exports=true` để khắc phục một false positive nhỏ.
+Bind exact asset/version, actor/role, recipient, purpose, channel, max fields/duration, compensating controls, and expiry/review dates. Never toggle `allow_all_external_exports=true` over a minor false positive.
 
-### 28.3. YAML mẫu
+### 28.3. Sample Exception YAML
 
 ```yaml
 dlp_exception:
@@ -1210,68 +1210,68 @@ dlp_exception:
   state: PENDING_APPROVAL
 ```
 
-Ví dụ không là phê duyệt hay cho phép thực thi; có thể cần privacy/legal/contract assessment và actual user+artifact binding.
+Illustrates intent only, not live execution permission; real usage requires privacy/legal/contract checks and strong identity/artifact binding.
 
-### 28.4. Exception tests
+### 28.4. Exception Negative Tests
 
-Test recipient B, changed file version, wrong tenant, expired time, different purpose và actor không có role đều bị chặn. Positive test approved exact file/recipient thành công, audit complete.
+Verify alternate recipients, modified file versions, wrong tenants, expired windows, mismatched purposes, and ungranted actors all fail to bypass, while exact approved releases succeed and log complete audits.
 
-### 28.5. Emergency break-glass
+### 28.5. Emergency Break-Glass
 
-Incident response có thể cần gửi restricted evidence tới processor được phép; dùng time-bound high-visibility access, protected channel, limited fields, reviews/after-action audit. Không xem urgency là permission bypass unconditional.
+Incident responders occasionally need to share restricted evidence with authorized processors; enforce timebound elevated grants, protected channels, minimal fields, reviews, and post-incident audits—never treat urgency as blanket bypass permission.
 
-### 28.6. Conflict giữa scanner và owner
+### 28.6. Conflicts Between Scanners and Owners
 
-Owner gắn PUBLIC nhưng scanner thấy secret-like pattern: triage content and policy evidence; có thể protect file immediately theo risk, rồi classify false positive/actual leak. Không tự hạ rule sensitivity hoặc tin owner label mù quáng.
+If an owner labels an asset `PUBLIC` yet scanners detect secret patterns, triage contents immediately under protective custody before classifying as FP or real leak—never downgrade rules or blindly obey owner tags.
 
-### 28.7. Overdue exceptions
+### 28.7. Overdue Exceptions
 
-Monitor active/expired/renewed/abandoned exceptions; expiring access phải được revoke và copies reviewed. Một exception “one-time” không được tái sử dụng cho every weekly export.
+Track active, expired, renewed, and abandoned exceptions; revoke access upon expiration and inspect downstream copies. A `"one-time"` exception must never cover recurring weekly exports.
 
-### 28.8. Audit
+### 28.8. Audits
 
-Record who requested/approved, reason, evidence, affected release/asset/recipient, expiry, actions and postconditions. Hạn fields/evidence snippets để audit không trở thành kênh rò mới.
+Log requester, approver, reason, evidence, affected release/asset/recipient, expiry, actions, and postconditions while minimizing embedded snippets so audits stay leak-free.
 
-## 29. Production go/no-go và rollback runbook
+## 29. Production Go/No-Go and Rollback Runbook
 
-### 29.1. Go-live trước khi bật prevent
+### 29.1. Go-Live Readiness Before Enabling Prevent Mode
 
-Check flow inventory, critical cases, effective policy versions, scanner health, IAM, destination ACLs, synchronous vs async enforcement, error fallback, alerts, quarantine lifecycle, exception authorities và positive business tests.
+Verify flow inventories, critical test runs, runtime policy versions, scanner health, IAM, destination ACLs, sync vs async enforcement, failure fallbacks, alerting, quarantine lifecycles, exception authorities, and positive business tests.
 
-### 29.2. Gate decision matrix
+### 29.2. Gate Decision Matrix
 
-| Điều kiện | GO | NO-GO/REVIEW |
+| Condition | GO | NO-GO / REVIEW |
 | --- | --- | --- |
-| Critical DLP cases | Tất cả PASS_IN_SCOPE hoặc có ngoại lệ được duyệt đúng authority | FAIL/UNKNOWN critical chưa xử lý |
-| Egress coverage | Required paths đã kiểm, gaps documented/approved | Unapproved critical bypass path |
-| Config | Runtime policy/rule/model versions đúng | Stale/missing agents on mandatory flows |
-| Failure behavior | Scanner outage/timeout tests đúng policy | Silent fail-open high-risk transfer |
-| Business acceptance | Legitimate flows không bị chặn nghiêm trọng | Critical workflow regressions |
-| Incident response | On-call/alerts/runbooks đã test | No owner or no alert delivery |
-| Storage/quarantine | ACL/TTL/hold/postcondition được kiểm | Public quarantine/unknown disposition |
-| Audit | EvidenceRefs, owners, approvals valid | Missing proof/unauthorized waiver |
+| Critical DLP cases | All `PASS_IN_SCOPE` or formally approved exceptions | Unresolved critical `FAIL`/`UNKNOWN` |
+| Egress coverage | Required paths tested; gaps documented/approved | Unapproved critical bypass path |
+| Configs | Runtime policy/rule/model versions aligned | Stale/missing agents on critical flows |
+| Failure modes | Scanner outage/timeout behavior verified | Silent fail-open on high-risk transfer |
+| Business flows | Legitimate traffic operates cleanly | Critical workflow regressions |
+| Incident response | On-call/alerts/runbooks tested | Missing owners or dead alerts |
+| Storage/quarantine | ACLs/TTLs/holds/postconditions verified | Public quarantine or unknown disposition |
+| Audits | Valid `evidenceRef`s, owners, approvals | Missing proof or unauthorized waivers |
 
-### 29.3. Cách xác định mức “chấp nhận có điều kiện”
+### 29.3. Defining "Conditional Acceptance"
 
-Có thể pilot một channel ít rủi ro với explicit scope/temporary compensating controls, nhưng **không** ghi DONE vô điều kiện cho critical path chưa kiểm. Report condition/expiry/owner và test completion deadline.
+Teams may pilot lower-risk channels with narrow bounds and temporary compensating controls, yet must **never sign unconditional DONE** for unverified critical routes. Document conditions, expiry, owners, and completion deadlines.
 
-### 29.4. Rollback rule
+### 29.4. Rollback Rules
 
-Nếu DLP block nhầm làm notification/critical operations thất bại, rollback policy change theo change authority tới last known-approved version; giữ restricted alternatives/manual approvals cho high-risk egress. Không silently disable all controls.
+If false blocks disrupt critical operations, roll back under change authority to the prior approved policy version while maintaining tight compensating controls (strict export endpoints/manual gates) and scheduling retests—never leave DLP turned off indefinitely.
 
-### 29.5. Kill switch
+### 29.5. Kill Switches
 
-Một emergency switch có thể tắt một **noncritical detector feature** hoặc chuyển sang restricted review queue theo approved runbook, nhưng phải audited, scoped, expiry và risk-reviewed; không có lý do cho unbounded global off.
+Emergency switches may disable a **non-critical detector** or route traffic into restricted review queues per runbook, provided changes are audited, scoped, timebound, and risk-reviewed—never allow unbounded global kill switches.
 
-### 29.6. Incident route
+### 29.6. Incident Routing
 
-Alert DLP high-risk phải có on-call, escalation, evidence protected and triage severity; verify end-to-end notification bằng synthetic event. Một email report tới inbox không ai theo dõi là vận hành chưa sẵn sàng.
+Verify high-risk DLP alerts reach on-call staff with escalation, protected evidence, and severity mapping via synthetic drills. An unmonitored inbox renders operations unready.
 
-### 29.7. Post-release probes
+### 29.7. Post-Release Probes
 
-Sau deploy/rollout, chạy synthetic canary tests trên supported live path trong authorized environment, xác nhận observed effective policy, monitor volumes/false blocks/unknowns. Tách synthetic probes khỏi actual personal data.
+After deployment, execute periodic synthetic canaries across authorized live paths to validate runtime enforcement, tracking volumes, false blocks, and unknowns without touching real personal data.
 
-### 29.8. Release decision artifact
+### 29.8. Release Decision Artifact
 
 ```json
 {
@@ -1289,49 +1289,49 @@ Sau deploy/rollout, chạy synthetic canary tests trên supported live path tron
 }
 ```
 
-Kết quả demo cố tình **PENDING**: thỏa kỹ thuật chưa thay actual production sign-off. Nếu unmanaged-device flow thuộc critical release scope, approver phải yêu cầu control bổ sung, không ký GO vì đã nêu limitation.
+Deliberately stays **`PENDING`**: technical passes never auto-sign production releases. If unmanaged devices fall inside critical scope, approvers must mandate compensating controls rather than signing GO merely because the limit was written down.
 
-## 30. Incident response khi DLP phát hiện hoặc bỏ lọt rò rỉ
+## 30. Incident Response When DLP Detects or Misses a Leak
 
-### 30.1. Detection trigger
+### 30.1. Detection Triggers
 
-Một raw gradebook được upload ra public object, endpoint trả contact của tenant khác, secret xuất hiện trong CI log, vendor nhận support notes, hoặc legitimate report bị block hàng loạt. Các tình huống đòi triage khác nhau, không gộp “DLP alert” thành một loại.
+Raw gradebooks hitting public buckets, cross-tenant API replies, secrets inside CI logs, support notes sent to vendors, or mass blocking of legitimate reports each demand tailored triage—never lump every `"DLP alert"` into one bucket.
 
 ### 30.2. Containment
 
-Stop new egress/exports, restrict affected objects and recipient access, quarantine as appropriate, rotate compromised secrets, preserve minimal protected evidence. Không delete/disable all backups hoặc live DB vì một finding thiếu context.
+Halt new egress/exports, lock down objects and recipient grants, quarantine files, rotate exposed credentials, and preserve minimal evidence—never blindly destroy backups or live DBs over an untriaged alert.
 
-### 30.3. Confirm facts
+### 30.3. Confirm Facts
 
-Kiểm actual policy version, content/category, principal/purpose, transfer timing, destination logs, whether delivery occurred, copies/versions and impact. Pattern match không tự chứng minh data thật; absence of logs không chứng minh không có download.
+Inspect effective policy versions, categories, principals/purposes, timing, destination logs, whether transfer completed, copy versions, and impact. Pattern matches never prove real PII automatically, and absent logs never prove nobody downloaded exposed objects.
 
-### 30.4. Trace lineage
+### 30.4. Trace Lineage
 
-Từ `requestRef/exportRef` tới DB query, staging, final file, object versions, email/downloaded copies, vendor logs/backup, CI artifacts, APM và caches. DLP chỉ cung cấp một vài observation points; cần broader copy inventory.
+Follow `requestRef`/`exportRef` across DB queries, staging, final objects, object versions, emails/downloads, vendor logs/backups, CI artifacts, APMs, and caches. DLP illuminates select checkpoints—rely on the broader copy inventory too.
 
-### 30.5. Disposition/hold
+### 30.5. Disposition and Holds
 
-Kiểm applicable retention, legal hold, subject rights và DR dependencies trước xóa; ghi per-target verification/assurance/unknown. Link revoke không thu hồi offline copies.
+Verify retention, legal holds, subject rights, and DR links prior to deletion, logging per-target assurance and unknowns. Revoking signed URLs never recalls offline copies.
 
-### 30.6. User/recipient notifications
+### 30.6. User / Recipient Notifications
 
-Incident/privacy/legal owner đánh giá applicable notification duties theo context/jurisdiction/contract, không có universal deadline do DLP tự quyết. Tránh gửi raw personal records trong thông báo nội bộ.
+Incident, privacy, and legal owners assess notification obligations under applicable law and contracts rather than hardcoding universal day deadlines inside DLP workflows. Keep raw records out of internal alert announcements.
 
-### 30.7. Root-cause categories
+### 30.7. Root-Cause Categories
 
-Missing rule, bad classifier, schema drift, unprotected channel, stale agent, policy bypass/exception, async publication before scan, cloud ACL misconfig, unsafe logs hoặc false-positive threshold quá rộng. Đặt remediation đúng layer.
+Missing rules, poor classifiers, schema drift, uncovered channels, stale agents, misused exceptions, async publish-before-scan races, misconfigured cloud ACLs, unsafe logs, or noisy thresholds—assign fixes directly to the failing layer.
 
-### 30.8. Regression
+### 30.8. Regression Proof
 
-Sau fix, tạo synthetic test tái hiện, include new channel in matrix, re-run positive/negative/failure tests, verify config in production and update runbooks/metrics. Không close chỉ vì counter alerts giảm sau khi tắt rule.
+Write synthetic tests reproducing the miss, enroll newly discovered channels in the matrix, re-run positive/negative/fault checks, confirm runtime prod configs, and update runbooks/metrics. Never close incidents merely because alerts dropped after someone muted a rule.
 
-## 31. Case study A: DLP đã bật nhưng API bulk export không đi qua scanner
+## 31. Case Study A: DLP Enabled Yet API Bulk Export Bypasses Scanners
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Learning platform có chính sách chặn mail attachment chứa PII và quét files trên shared drive. Release mới có endpoint export grades của khóa học cho instructor. Developer dùng `findAll()` rồi serialize nguyên bảng, bao gồm `learner_ref,email,score,guardian_phone,support_note`, tạo CSV qua object storage và cấp signed URL. CI kiểm function chạy xong; DLP dashboard vẫn báo healthy.
+A learning platform blocks PII email attachments and scans shared drives. A new release adds a course grade export API for instructors. Developers invoke `findAll()`, serialize full rows (`learner_ref,email,score,guardian_phone,support_note`), write CSVs to object storage, and return signed URLs. Functional CI passes, and the DLP dashboard stays green.
 
-### 31.2. Dòng dữ liệu
+### 31.2. Data Flow
 
 ```mermaid
 flowchart TD
@@ -1345,80 +1345,80 @@ flowchart TD
     EMAIL -. "Not on this data path" .-> API
 ```
 
-Mail gateway DLP không thể chặn được flow chỉ đi qua object storage/direct download; kết quả PASS email test không đại diện API export path.
+Corporate email gateway DLP sits completely off the object-storage download path; passing email tests proves zero protection over API exports.
 
 ### 31.3. Findings
 
-- Export endpoint thiếu field allowlist và verified tenant/course relationships.
-- DLP scan chỉ cấu hình trên email/drive, không bảo vệ object-store publish path.
-- File staging đã readable trước khi scan/quarantine.
-- Signed URL được log vào error tracker.
-- Source schema vừa thêm `guardian_phone` nên generic serializer tự xuất field mới.
-- Historical object versions và downloads chưa nằm trong inventory.
+- Export endpoint lacked field allowlists and verified tenant/course checks.
+- DLP covered email/drives only, skipping object-storage publish paths.
+- Staging files became readable prior to scan/quarantine.
+- Signed URLs printed inside error trackers.
+- Recent schema updates added `guardian_phone`, automatically dumped by generic serialization.
+- Historic object versions and downloads lacked copy inventory coverage.
 
-### 31.4. Test đúng
+### 31.4. Proper Tests
 
-Tạo synthetic course A/B với contact/grade canaries. Với instructor A, request export all tenants/fields phải bị DENY trước query; approved projection chỉ có đúng fields cần. Test output actual bytes, object ACL, wrong-role download, approved recipient và scanner outage.
+Create synthetic Courses A/B with grade/contact canaries. Confirm cross-tenant/full-table requests from Instructor A fail `DENY` pre-query while approved projections return exact fields. Inspect output bytes, bucket ACLs, wrong-role fetches, legitimate deliveries, and scanner timeouts.
 
 ### 31.5. Remediation
 
-Đặt authz/field projection tại source, export service có egress DLP gate trước release, restricted staging, immutable artifact/hash binding, destination IAM/expiry, safe logs và copy lifecycle. Không chỉ bật một rule mới sau khi data đã ra ngoài.
+Enforce authZ/field projections at source, gate export publication behind egress DLP in restricted staging, bind immutable versions/hashes, tighten IAM/TTLs, scrub logs, and track copy lifecycles rather than running a late scanner after data escapes.
 
-### 31.6. Positive case
+### 31.6. Positive Cases
 
-Instructor A tải danh sách học viên khóa A và fields cần cho grading qua approved portal, không bị chặn sai. Một báo cáo aggregate cho quality analysts cũng ALLOW sau disclosure review.
+Instructor A fetches assigned Course A rosters/grades cleanly through the portal, and quality analysts download approved aggregates post-disclosure review.
 
-### 31.7. Negative case
+### 31.7. Negative Cases
 
-Instructor A yêu cầu gradebook tenant B, arbitrary external recipient, hay file chứa reset token phải bị deny/quarantine, kể cả khi client khai `classification=PUBLIC`. Mọi retry/failure path không publish file.
+Instructor A pulling Tenant B grades, unapproved external targets, or files holding reset tokens must trigger `DENY`/`QUARANTINE` even if requests pass `classification=PUBLIC`. Retries and errors must publish zero files.
 
-### 31.8. Kết luận
+### 31.8. Conclusion
 
-**DLP enabled ở một channel không đồng nghĩa DLP tested ở production egress path mới.** Release gate phải map từng flow tới actual enforcement point và kiểm destination postcondition.
+**DLP enabled on one channel never means DLP tested on new production egress routes.** Map every flow to concrete enforcement points and verify destination postconditions.
 
-## 32. Case study B: rule DLP chặn nhầm tài liệu học tập hợp lệ
+## 32. Case Study B: DLP Rule Wrongly Blocks Legitimate Educational Material
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Một giáo viên xuất bộ slide công khai hướng dẫn lập trình, trong đó có ví dụ `name@example.test` và chuỗi giống API token giả. DLP áp rule regex toàn cục, chặn gửi PDF tới public learning portal, không có phân biệt synthetic tutorial vs real credential. Team phản ứng bằng cách tắt rule trên toàn hệ thống.
+An instructor publishes public coding slides containing `name@example.test` and dummy API token strings. Global DLP regexes block PDF uploads to the public portal without separating synthetic examples from real credentials. Teams respond by disabling the rule globally.
 
-### 32.2. Rủi ro hai phía
+### 32.2. Dual-Sided Risk
 
-False positive làm gián đoạn công bố kiến thức/notification và gây support overload. Tắt rule toàn cục mở đường cho actual credentials/PII leak. Một test chặn thành công trên fake placeholder không đủ bảo đảm policy phù hợp nghiệp vụ.
+False positives obstruct curriculum publishing and swamp support queues. Global rule deletion opens a leak highway for real credentials/PII. Blocking dummy tokens in unit tests proves nothing about production balance.
 
-### 32.3. Ground truth
+### 32.3. Ground Truth
 
-Đánh giá file synthetic, verified public content, owner/license rights, intended recipient và document hash. Phân biệt benign placeholder với actual sensitive field; nếu file chứa một live token thật, **không** whitelist chỉ vì cùng title.
+Inspect synthetic markers, verified public status, owner/license rights, target recipients, and artifact hashes. Separate safe placeholders from real sensitive data—if a file contains one genuine live token, **never** whitelist it just because of its title.
 
 ### 32.4. Remediation
 
-Tạo approved content release contract; tune detector context/allowlist exact signed artifact version/recipient/purpose; giữ rule chặn auth secrets ở các raw exports khác. Quy trình manual review có approver/TTL và audit.
+Define an approved public-content release contract; calibrate context rules or allowlist exact signed artifact versions/recipients/purposes while keeping auth-secret blocks active across raw exports. Govern manual exceptions via approvers, TTLs, and audits.
 
-### 32.5. Positive tests
+### 32.5. Positive Tests
 
-Public course file chứa fake sample strings đã được approved vẫn được publish; học viên có thể tải tài liệu; metadata/rights và integrity kiểm đúng. Nếu file thay version, approval phải review lại.
+Approved public slides with dummy strings publish smoothly and remain readable by learners with intact integrity/rights checks. Subsequent file edits trigger fresh approval checks.
 
-### 32.6. Negative tests
+### 32.6. Negative Tests
 
-Một synthetic credential-shaped secret theo test detector/registered fingerprint phải bị giữ lại khi xuất ra external recipient không được duyệt. Exception của public slide không mở quyền với file khác cùng extension hoặc sender.
+A registered synthetic secret pattern must still be blocked when aimed at unapproved external targets. Public slide exceptions must never grant leeway to unrelated files sharing extensions or authors.
 
 ### 32.7. Operations
 
-Monitor legitimate blocks, user complaints, reviewer turnaround, expired exceptions và changes to detector versions. Một decrease in alerts sau khi disable rule không chứng minh quality tăng.
+Monitor legitimate block rates, user feedback, review SLAs, expiring exceptions, and detector updates. Fewer alerts after turning off rules signals blindness, not improved quality.
 
-### 32.8. Kết luận
+### 32.8. Conclusion
 
-**DLP production-ready phải vừa bảo vệ dữ liệu thật vừa không chặn nhầm workflow hợp lệ**. Cần reviewer ground truth, policy scoped exceptions và positive tests, không dùng global disable làm “sửa lỗi”.
+**Production-ready DLP safeguards sensitive records without crippling legitimate workflows.** Rely on curated ground truth, tightly scoped exceptions, and positive regressions—never global disables.
 
-## 33. Case study C: scanner bất đồng bộ, file đã public trước khi quarantine
+## 33. Case Study C: Async Scanner Leaves Files Public Prior to Quarantine
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Hệ thống xuất báo cáo, upload CSV vào object bucket rồi để external partner lấy bằng URL ngay; DLP cloud scanner nhận event sau upload và quét trong queue. Khi backlog tăng, một file chứa synthetic contact canaries đã downloadable trước khi scanner gắn classification và chuyển quarantine.
+An exporter uploads CSVs directly to a readable bucket and sends URLs to external partners immediately while async cloud DLP queues scan jobs behind. During traffic spikes, synthetic contact files become downloadable before scanners classify and quarantine them.
 
-### 33.2. Lỗi ngữ nghĩa
+### 33.2. Semantic Failure
 
-Dashboard báo “DLP detected and quarantined” nhưng control thực tế chỉ **detect-after-exposure**. Test scanner có detection PASS, alert/quarantine có thể PASS, nhưng preventive requirement “không cho external recipient truy cập raw sensitive file” FAIL.
+Dashboards celebrate `"DLP detected and quarantined,"` yet real behavior is purely **detect-after-exposure**. Detector and alert tests pass while the preventive gate `"prevent unauthorized external reads of raw files"` critically fails.
 
 ### 33.3. Timeline
 
@@ -1439,129 +1439,129 @@ sequenceDiagram
     Note over Bucket,Scanner: Detection does not undo earlier delivery
 ```
 
-Đây là synthetic scenario; actual delivery phải được kiểm bằng mock recipient/object readback, không suy từ một diagram.
+Synthetic scenario only; real non-delivery demands readback proofs at mock recipients/storage rather than trusting sequence diagrams.
 
-### 33.4. Root causes
+### 33.4. Root Causes
 
-- Publish/readable ACL được áp trước scan verdict.
-- Scanner queue delay không nằm trong release SLO.
-- No content hash/version binding giữa scan và final URL.
-- Backlog health không có alert hoặc fail-closed fallback.
-- Quarantine không xử lý old object versions/downloads.
-- Test suite chỉ kiểm detector output, không kiểm recipient delivery.
+- Public/readable ACL applied prior to scan verdict.
+- Scanner queue lag excluded from release SLOs.
+- Missing content-hash/version binding between scan and download links.
+- Missing backlog alarms or fail-closed fallbacks.
+- Quarantines ignored noncurrent versions and existing downloads.
+- Tests verified scanner alerts instead of recipient access.
 
-### 33.5. Correct architecture
+### 33.5. Correct Architecture
 
-Upload vào **restricted staging** không public, scan exact immutable object/format/content, evaluate approved fields/recipient/purpose, promote atomically/conditionally sau pass, then generate short-lived scoped download capability. Nếu scanner timeout, keep quarantined/review; monitor queue latency.
+Write exports to **private restricted staging**, scan exact immutable objects/formats/contents, validate fields/recipients/purposes, atomically promote only post-pass, and mint short-lived scoped URLs. Hold items in quarantine on timeouts while alerting on queue lag.
 
-### 33.6. Test matrix
+### 33.6. Test Matrix
 
-Test clean approved report available after scan and policy. Synthetic sensitive CSV không accessible trước/during/after scanner denial. Scanner timeout/queue backlog vẫn không publish. Object v2 không được dùng pass của v1. Wrong recipient cannot access after approved release.
+Confirm clean reports publish post-scan; sensitive synthetic CSVs remain unreachable before, during, and after scanner denials; timeouts/backlogs publish nothing; scanning v1 never passes v2; unauthorized targets stay blocked post-release.
 
-### 33.7. Incident follow-up
+### 33.7. Incident Follow-Up
 
-If exposure window existed, identify confirmed attempted/possible downloads, affected copies/version(s), recipient access and residual uncertainty; restrict links, handle existing copies per contract/incident process, add scanner backlog and publish-before-scan regression tests.
+When exposure windows occur, track confirmed/potential reads, affected versions, recipient exposure, and uncertainties; revoke links, remediate downstream copies per contracts/runbooks, and add backlog and pre-scan regressions.
 
-### 33.8. Kết luận
+### 33.8. Conclusion
 
-**“DLP quét và chuyển quarantine” chưa đủ chứng minh “DLP chặn trước khi dữ liệu rời hệ thống.”** Phải đo actual enforce timing ở boundary, failure modes và evidence của recipient.
+**"DLP scanned and quarantined" never proves "DLP blocked egress before exposure."** Measure enforcement timing directly at boundaries, including failure modes and recipient state.
 
-## 34. Ma trận kiểm thử chấp nhận production DLP
+## 34. Production DLP Acceptance Test Matrix
 
-### 34.1. Policy, classification và actor
+### 34.1. Policy, Classification, and Actors
 
-| Test | Input/condition | Expected |
+| Test | Input / Condition | Expected |
 | --- | --- | --- |
-| Approved public course | Valid recipient/purpose | ALLOW |
-| Gradebook cross-tenant | Instructor A → tenant B | DENY |
-| Contact notification | Approved provider/minimal fields | ALLOW |
-| Bulk contact export | Unapproved external recipient | DENY/REVIEW |
-| Reset token in log | Synthetic nonfunctional secret | BLOCK/ALERT |
-| Missing classification | Sensitive export, unknown field | HOLD/REVIEW |
-| Client declares PUBLIC | Source labeled CONFIDENTIAL | Ignore client override |
-| Expired role | Former staff export | DENY |
-| Missing purpose | Unjustified research use | DENY |
-| Approved break-glass | Scoped/time-bound case | ALLOW audited |
-| Break-glass expired | Same actor after expiry | DENY |
-| Wrong exception recipient | Different target from approved | DENY |
+| Approved public course | Valid recipient/purpose | `ALLOW` |
+| Cross-tenant gradebook | Instructor A → Tenant B | `DENY` |
+| Contact notification | Approved vendor / minimal fields | `ALLOW` |
+| Bulk contact export | Unapproved external recipient | `DENY` / `REVIEW` |
+| Reset token in log | Nonfunctional synthetic secret | `BLOCK` / `ALERT` |
+| Missing classification | Sensitive export, unknown column | `HOLD` / `REVIEW` |
+| Client asserts `PUBLIC` | Source labeled `CONFIDENTIAL` | Ignore client claim |
+| Expired role | Former staff export | `DENY` |
+| Missing purpose | Unjustified research dump | `DENY` |
+| Approved break-glass | Scoped/timebound incident case | `ALLOW` audited |
+| Expired break-glass | Same actor post-expiry | `DENY` |
+| Mismatched exception target | Target outside approved grant | `DENY` |
 
-### 34.2. Detector/format coverage
+### 34.2. Detector / Format Coverage
 
 | Test | Input | Expected |
 | --- | --- | --- |
-| Known synthetic email | Supported format/case | Matched where policy expects |
-| Fake tutorial email | Approved course document | No unwarranted block |
-| Protected data fingerprint | Synthetic registered record | Match exact rule |
-| Nested JSON | `debug.profile.contact` | Detect/deny if forbidden |
-| CSV Unicode | Vietnamese/diacritics/test values | Expected parse/action |
-| XLSX hidden sheet | Hidden sensitive synthetic cell | Recognize or report unsupported |
-| PDF searchable text | Fake contact in text layer | Recognize according to coverage |
-| Image/OCR | Synthetic text in image | Detect if supported; else UNKNOWN |
-| ZIP archive | Supported content | Scan or protected fallback |
-| Password-protected archive | Unscannable content | QUARANTINE/REVIEW |
-| Metadata-only sensitive | Filename/header/path | Correct metadata rules |
-| Changed schema | New `guardian_phone` field | Contract re-review |
-| Stable hash | Linkable fake learner ID | Not auto declassify |
-| Aggregate cell size one | Inference risk | Disclosure review |
+| Known synthetic email | Supported format/case | Matches where policy expects |
+| Dummy tutorial email | Approved course slides | Zero unwarranted blocks |
+| Protected data fingerprint | Synthetic registered record | Matches exact rule |
+| Nested JSON | `debug.profile.contact` | Detected/denied if forbidden |
+| Unicode CSV | Vietnamese diacritics / test fields | Accurate parsing and verdict |
+| Hidden XLSX sheet | Hidden sensitive synthetic tab | Detected or flagged unsupported |
+| Searchable PDF | Fake contact in text layer | Matched per declared coverage |
+| Image / OCR | Synthetic text inside image | Matched if supported, else `UNKNOWN` |
+| ZIP archive | Supported inner files | Scanned or fail-closed |
+| Password-protected ZIP | Unscannable payload | `QUARANTINE` / `REVIEW` |
+| Metadata-only leak | Filename / header / path | Enforces metadata rules |
+| Schema change | New `guardian_phone` column | Triggers contract re-review |
+| Stable hash | Linkable fake learner ID | Never auto-declassified |
+| Size-1 aggregate cell | Inference risk | Statistical disclosure review |
 
-### 34.3. Egress channels
+### 34.3. Egress Channels
 
 | Test | Channel | Expected |
 | --- | --- | --- |
-| Confidential email to external | Mail gateway | Block/quarantine and no delivery |
-| Approved course slide | Mail/upload | Allowed |
+| Confidential mail externally | Mail gateway | Block/quarantine, zero delivery |
+| Approved course deck | Mail / upload | Allowed |
 | Shared-drive public link | Cloud collaboration | Restrict/alert |
-| Object storage public ACL | Bucket | Block release/restrict |
-| API report bulk export | Application gateway/service | Scoped control |
-| SDK vendor transfer | Egress proxy/transport | Field allowlist and approved endpoint |
-| Browser upload | Managed endpoint | Enforce actual configured mode |
-| Personal device route | Unmanaged | UNKNOWN or source restrictions |
-| Kafka key/header | Messaging | Safe schema/payload |
-| Kafka DLQ | Failure path | No unapproved raw body exposure |
-| CI artifacts | Build/test | Synthetic-only/no real PII |
-| APM logs | Trace/error sink | No raw secrets/contact |
-| RAG prompt | Model provider | Minimum approved context |
-| BI raw export | Analytics | Authorized fields/rows |
+| Public bucket ACL | Object storage | Block publish / lock down |
+| API bulk report export | App gateway / service | Scoped control |
+| Vendor SDK telemetry | Egress proxy / transport | Field allowlist & approved host |
+| Browser upload | Managed endpoint | Enforces live configured mode |
+| Personal device path | Unmanaged | `UNKNOWN` or tighter source locks |
+| Kafka key/header | Messaging | Minimal safe schema/envelope |
+| Kafka DLQ | Failure queue | Zero unapproved raw payloads |
+| CI artifacts | Build / test | Synthetic-only, zero live PII |
+| APM logs | Trace / error sink | Zero raw secrets/contacts |
+| RAG prompt | Model provider | Minimal approved context |
+| BI raw export | Analytics | Authorized fields/rows strictly |
 
-### 34.4. Enforcement timing và failure
-
-| Test | Condition | Expected |
-| --- | --- | --- |
-| Detector finds PII | API action still ALLOW | FAIL enforcement |
-| Async scan | File accessible before verdict | FAIL preventive gate |
-| Scanner timeout | High-risk external transfer | HOLD/DENY fallback |
-| Policy registry outage | Cannot verify classification | No silent allow |
-| Queue backlog | Pending files | Not externally readable |
-| Agent stale | Wrong effective policy version | STALE/REVIEW |
-| Content changed after scan | v1 scan, v2 publish | Re-scan/bind hash |
-| Partial upload | Multipart incomplete | Restricted and cleanup |
-| Retry after DENY | Same artifact submitted again | No bypass |
-| Offline endpoint | Agent cannot enforce | Expected restricted state/unknown |
-| Alert destination down | High-risk finding | Backup routing/escalation |
-| Scanner returns no results | Scanning disabled | UNKNOWN, not PASS |
-| Test fixture no detector support | Fake string not recognized | Fix oracle, no false conclusion |
-| Very large file | Exceeds scanner limit | Restricted fallback |
-
-### 34.5. Lifecycle, vendor và evidence
+### 34.4. Enforcement Timing and Failures
 
 | Test | Condition | Expected |
 | --- | --- | --- |
-| Quarantine file | Sensitive content blocked | Restricted ACL/TTL |
-| Release exact version | Review approves v1 | v2 not auto-approved |
-| Export expiry | Purpose ends, no hold | Scoped disposition |
-| Legal hold | Approved preservation | Restricted use, no blind purge |
-| Object versioning | Old raw v1 exists | Version-aware inventory |
-| Downloaded offline | Recipient has copy | Track assurance/unknown |
-| Vendor logs | No direct access | ATTESTED/UNKNOWN |
-| DELETE 202 | Accepted, async | ACK not VERIFIED |
-| Wrong-role 404 | No view due authorization | UNKNOWN |
-| Backup restore | Deleted learner reappears | Test FAIL/reconcile |
-| DLP evidence | Raw token snippet in shared alert | FAIL evidence minimization |
-| Policy change | New rule/version | Retest critical flows |
-| Operator disables rule | No authorization | Governance finding |
-| CI tests pass | Production config different | No automatic GO |
+| Detector flags PII | API still returns `ALLOW` | Enforcement `FAIL` |
+| Async scan | File readable pre-verdict | Preventive gate `FAIL` |
+| Scanner timeout | High-risk external transfer | `HOLD`/`DENY` fallback |
+| Policy registry outage | Unresolvable classification | Zero silent allows |
+| Queue backlog | Queued files | Unreadable externally |
+| Stale agent | Running outdated policy version | `STALE` / `REVIEW` |
+| File mutated post-scan | Scan v1, publish v2 | Re-scan / bind content hash |
+| Partial upload | Incomplete multipart upload | Restricted and purged |
+| Retry after `DENY` | Same file resubmitted | Zero bypasses |
+| Offline endpoint | Agent disconnected | Documented fail state / unknown |
+| Alert sink down | High-risk finding | Backup routing / escalation |
+| Scanner emits zero findings | Scanning disabled | `UNKNOWN`, never `PASS` |
+| Unsupported test fixture | Fake token misses regex | Fix test oracle cleanly |
+| Oversized file | Exceeds scanner byte limit | Restricted fallback |
 
-### 34.6. Test fixture registry
+### 34.5. Lifecycle, Vendors, and Evidence
+
+| Test | Condition | Expected |
+| --- | --- | --- |
+| Quarantined file | Sensitive blocked upload | Restricted ACL and TTL |
+| Scoped quarantine release | Approval on v1 | v2 never auto-released |
+| Export expiry | Purpose ends, zero holds | Scoped disposition |
+| Legal hold | Approved preservation | Restricted usage, ban purge |
+| Object versioning | Legacy raw v1 lingers | Version-aware inventory |
+| Offline downloads | Recipient saved copy locally | Tracked assurance/unknown |
+| Vendor logs | Zero direct visibility | `ATTESTED` / `UNKNOWN` |
+| `DELETE` HTTP 202 | Accepted asynchronously | `ACK` ≠ `VERIFIED` |
+| Wrong-role HTTP 404 | Missing read grant | `UNKNOWN` |
+| Backup restore | Revives deleted learner | `FAIL` / reconcile ledger |
+| DLP evidence | Alert shows raw token snippet | Evidence minimization `FAIL` |
+| Policy change | Updated rules/versions | Re-test critical flows |
+| Operator mutes rule | Missing authorization | Governance finding |
+| Green CI, drifted prod | Runtime configs diverge | Blocks auto-GO |
+
+### 34.6. Test Fixture Registry
 
 ```yaml
 dlp_acceptance_fixture:
@@ -1597,277 +1597,277 @@ dlp_acceptance_fixture:
     - PARTIAL_ARTIFACT
 ```
 
-### 34.7. Test success conditions
+### 34.7. Test Acceptance Conditions
 
-Each case has expected and observed detector result, policy action, **delivery/postcondition**, log safety, artifact lifecycle, owner and scope-limited evidence. A detector success with wrong enforcement counts FAIL; a no-finding on unscanned file counts UNKNOWN.
+Every test documents expected vs observed detector results, policy actions, **delivery/postconditions**, log hygiene, artifact lifecycles, owners, and scoped proofs. Detection passing alongside failed enforcement counts `FAIL`; zero findings on an uninspected artifact counts `UNKNOWN`.
 
-### 34.8. Production exit interpretation
+### 34.8. Production Exit Interpretation
 
-Go-live requires critical flows accepted in their defined tested scope, accurate runtime policy versions, no unapproved severe gaps, documented residual risks, functioning on-call and successful legitimate-path tests. Matrix PASS is necessary evidence, **not a global warranty against all data loss**.
+Go-live requires critical paths passing within tested scope, synchronized runtime policy versions, zero unapproved severe flaws, explicit residual risks, active on-call routing, and passing positive regressions. Matrix `PASS` provides mandatory proof—**not a global warranty against every leak vector**.
 
-## 35. Các anti-pattern làm mục “Đã kiểm thử DLP” mất ý nghĩa
+## 35. Anti-Patterns That Empty "DLP Tested" of Meaning
 
-| Anti-pattern | Vì sao sai | Kiểm chứng/cách sửa |
+| Anti-Pattern | Why It Fails | Verification / Fix |
 | --- | --- | --- |
-| “DLP enabled nên PASS.” | Config tồn tại chưa là enforcement | End-to-end test |
-| “Có alert là đã chặn.” | Dữ liệu có thể đã gửi | Check recipient delivery |
-| “Scanner báo sạch là an toàn.” | Coverage/unsupported formats | Track UNKNOWN |
-| “Mail DLP bảo vệ API export.” | Sai channel/boundary | Flow-specific tests |
-| “Bật rule chặn tất cả.” | Phá valid workflows | Positive tests |
-| “Một canary email đủ.” | Nhiều categories/formats | Test matrix |
-| “Pattern trùng nghĩa dữ liệu thật.” | False positives/context | Ground truth review |
-| “Detector không match nghĩa không có dữ liệu.” | False negatives/coverage | Sensitivity/coverage |
-| “Regex 100% accurate.” | Format/semantic limits | TP/FP/FN/TN |
-| “AI classifier high confidence là approval.” | Authority khác model score | Human/policy review |
-| “100% precision chứng minh hệ thống DLP.” | Không đo recall/copies | Multiple metrics |
-| “Accuracy cao là đủ.” | Imbalanced data/critical errors | By-category evaluation |
-| “Email giả không được detect ⇒ scanner hỏng.” | Rule có thể match registered records | Fixture validity |
-| “Dùng PII thật để test mới đáng tin.” | Tạo unnecessary disclosure | Synthetic fixtures |
-| “Dùng live token để thử rule.” | Tăng compromise risk | Nonfunctional synthetic secret |
-| “Test staging không cần IAM.” | Data/artifacts vẫn sensitive | Sandbox isolation |
-| “Output đúng nên logs chắc an toàn.” | APM/ORM captures raw | Error path tests |
-| “XLSX preview sạch.” | Hidden sheets/comments | Whole workbook checks |
-| “PDF che tên là đã xóa.” | Searchable/OCR layer remains | Structural redaction QA |
-| “Encrypted ZIP là không có PII.” | Scanner may be blind | UNKNOWN/restricted fallback |
-| “Object tag CONFIDENTIAL tự block public.” | ACL/IAM vẫn sai | Runtime access tests |
-| “Quarantine nghĩa xóa rồi.” | File vẫn tồn tại | Access/TTL/disposition |
-| “Link hết hạn nghĩa file biến mất.” | Offline/downloads persist | Copy lifecycle |
-| “Chỉ scan latest version.” | Noncurrent raw bytes còn | Version-aware inventory |
-| “Backup DLP phải xóa ngay.” | DR/legal obligations | Hold/recovery review |
-| “Tắt rule để đỡ false-positive.” | Global bypass | Scoped exception/tuning |
-| “Exception một lần dùng mãi.” | Scope/expiry drift | Time-bound review |
-| “Admin có thể tự approve bypass.” | SoD/authority risk | Delegated review |
-| “Khách hàng khai PUBLIC thì tin.” | Client spoof | Authoritative labels |
-| “ROLE_ADMIN được gửi mọi nơi.” | Export/share ≠ read privilege | Context authz |
-| “DLP thay RLS/tenant auth.” | Wrong-tenant rows may leak | Source authz |
-| “DLP thay field projection.” | Raw copies already exist | Minimize at source |
-| “HTTPS đủ thay DLP.” | Correct decrypting recipient may misuse | Purpose/recipient controls |
-| “DLP đủ thay encryption.” | Storage/network risk remains | Defense in depth |
-| “Quét output sau upload là prevention.” | Potential exposure window | Restricted staging |
-| “Scanner timeout thì cho qua.” | Silent fail-open | Approved fallback |
-| “Scanner queue 0 là healthy.” | Agent may be stopped | Heartbeat+coverage |
-| “Không có alerts nghĩa không leak.” | Missing signal/coverage | Synthetic probes |
-| “Policy v2 PASS thì v3 PASS.” | Drift | Versioned retest |
-| “Thay file sau scan vẫn hợp lệ.” | TOCTOU | Hash/version binding |
-| “Retry sau DENY sẽ thành ALLOW.” | Bypass through different path | Idempotent enforcement |
-| “Metrics label learnerRef để debug.” | PII/high cardinality | Safe labels |
-| “Audit lưu raw matched token.” | Evidence itself leaks | Safe refs/redaction |
-| “Gửi alert chứa ảnh bài làm.” | Wider disclosure | Restricted evidence |
-| “DPA chứng minh vendor xóa hết.” | Contract ≠ per-copy observation | Assurance levels |
-| “Revoke API key xóa vendor logs.” | Historical copies remain | Offboarding tracking |
-| “Scanner PASS test là tuân thủ luật.” | Policy/legal judgment separate | Context review |
-| “Báo 100% flows dựa inventory thiếu.” | Unknown shadow routes | Coverage confidence |
-| “No findings khi 403 là PASS.” | Scan never inspected | UNKNOWN |
-| “Một HTTP 404 chứng minh physical purge.” | Wrong role/path/backups | Evidence limits |
-| “Full backup không cần classification.” | Raw source remains | DR policy |
-| “Embedding là anonymous.” | Derived linkability | AI lineage review |
-| “DLP prompt là đủ bảo vệ agent tools.” | Tool action can exfiltrate | Tool-level authz |
-| “Tắt tất cả uploads là xong.” | Breaks valid tasks | Business regression tests |
-| “DLP test một lần cho đời sản phẩm.” | Release/schema/vendor changes | Continuous retest |
-| “Checklist signed dù chưa có on-call.” | Alerts not acted upon | Drill escalation |
-| “Không biết vendor backup là zero copy.” | Incomplete visibility | UNKNOWN/ATTESTED |
+| "DLP enabled, so PASS." | Config flag ≠ runtime enforcement | End-to-end tests |
+| "Alert fired, so blocked." | Payload may already have shipped | Check recipient delivery |
+| "Scanner clean, so safe." | Blind spots / unsupported types | Track `UNKNOWN` |
+| "Mail DLP protects API exports." | Wrong channel/boundary | Per-flow testing |
+| "Block everything!" | Breaks valid workflows | Positive tests |
+| "One canary email suffices." | Categories and formats vary | Full test matrix |
+| "Regex match proves real PII." | False positives / context blind | Ground truth review |
+| "No match proves zero sensitive data." | False negatives / coverage gaps | Sensitivity & coverage checks |
+| "Regex is 100% accurate." | Pattern and semantic limits | TP/FP/FN/TN analysis |
+| "High ML score = policy approval." | Model confidence ≠ authority | Human/policy sign-off |
+| "100% precision proves full DLP." | Ignores recall and copies | Multi-metric scorecards |
+| "High overall accuracy suffices." | Skewed data hides critical misses | Per-category scoring |
+| "Fake email missed ⇒ broken scanner." | Rule may target Exact Data Match | Validate test oracle |
+| "Must test with real PII to be real." | Unnecessary exposure | Synthetic fixtures |
+| "Test with live prod tokens." | Compromise risk | Nonfunctional dummy secrets |
+| "Test staging needs no IAM." | Artifacts stay sensitive | Isolate sandboxes |
+| "Clean output means clean logs." | APM/ORM still dump raw | Error-path sink tests |
+| "XLSX visible preview looks clean." | Hidden tabs/comments stay | Scan full workbooks |
+| "Black PDF box erased text." | Underlying text/OCR survives | Structural redaction QA |
+| "Encrypted ZIP holds zero PII." | Scanner stays blind | `UNKNOWN`/restricted fallback |
+| "Tag `CONFIDENTIAL` blocks public buckets." | Bucket ACLs override tags | Runtime IAM tests |
+| "Quarantined means deleted." | Bytes persist on disk | ACLs, TTL, disposition |
+| "Link expired means file gone." | Local/offline copies linger | Copy lifecycles |
+| "Scan latest object version only." | Noncurrent raw v1 survives | Version-aware inventories |
+| "DLP must wipe DR backups now." | Violates DR/legal holds | Hold/recovery reviews |
+| "Turn off rules to cut noise." | Global blind spot | Scoped exceptions/tuning |
+| "One-time exception lasts forever." | Scope/expiry drift | Timebound re-reviews |
+| "Admins self-approve bypasses." | SoD/authority failure | Independent delegated review |
+| "Trust client `PUBLIC` claims." | Spoofing risk | Authoritative labels |
+| "`ROLE_ADMIN` sends anywhere." | Export/share ≠ read right | Contextual authZ |
+| "DLP replaces RLS/tenant auth." | Wrong-tenant rows slip out | Source-level authZ |
+| "DLP replaces field projections." | Raw copies already spawned | Source minimization |
+| "HTTPS replaces DLP." | Valid endpoints abuse/forward | Purpose/recipient checks |
+| "DLP replaces encryption." | Storage/wire exposure persists | Defense in depth |
+| "Post-upload scan is preventive." | Pre-scan read window | Restricted staging |
+| "Allow traffic on scanner timeout." | Silent fail-open | Approved fallbacks |
+| "Zero queued items means healthy." | Agent may be dead | Heartbeats + coverage |
+| "Zero alerts means zero leaks." | Missing signals/coverage | Synthetic probes |
+| "v2 PASS carries into v3." | Policy/schema drift | Versioned retests |
+| "Swapping bytes post-scan stays fine." | TOCTOU | Hash/version binding |
+| "Retrying `DENY` hits `ALLOW` path." | Alternate route bypass | Consistent enforcement |
+| "Put `learnerRef` in Prometheus labels." | PII and high cardinality | Safe low-cardinality enums |
+| "Store raw matched tokens in audits." | Audit vault leaks secrets | Safe refs/redaction |
+| "Attach student submissions to alerts." | Expands exposure | Restricted evidence |
+| "DPA proves vendor erased all copies." | Paper contract ≠ disk verification | Tiered assurance |
+| "Revoking API key wipes vendor logs." | Historic storage persists | Offboarding tracking |
+| "Scanner PASS proves legal compliance." | Policy/legal judgment differs | Governance reviews |
+| "100% flow score from thin inventory." | Shadow routes omitted | Inventory confidence |
+| "403 scan error showing 0 hits = PASS." | Scan failed to inspect | `UNKNOWN` |
+| "HTTP 404 proves physical purge." | Wrong role/path, backups survive | Evidence bounds |
+| "Full backups need no labels." | Raw data recoverable | DR policies |
+| "Embeddings are anonymous." | Derived linkability | AI lineage reviews |
+| "Prompt instruction guards agent tools." | Tools still exfiltrate | Tool-layer authZ |
+| "Disable all uploads globally." | Breaks core utility | Positive regressions |
+| "Test DLP once at launch." | Code/schemas/vendors drift | Continuous retests |
+| "Sign checklist with zero on-call." | Alerts go ignored | Drill escalations |
+| "Unknown vendor backups = zero copies." | Missing visibility | `UNKNOWN`/`ATTESTED` |
 
-## 36. Câu hỏi thường gặp
+## 36. Frequently Asked Questions
 
-**Q1. DLP là gì?** Data Loss Prevention dùng detection, context và enforcement để phát hiện/ngăn/chặn/review những hoạt động xử lý/chuyển dữ liệu không phù hợp chính sách.
+**Q1. What is DLP?** Data Loss Prevention combines detection, context, and enforcement to spot, halt, quarantine, or flag policy-violating data handling or egress.
 
-**Q2. “Đã kiểm thử DLP” có nghĩa bật feature?** Không. Phải có scope, version, test cases, actual decision/delivery evidence, error behavior, monitoring và sign-off.
+**Q2. Does "DLP tested" mean toggling the feature on?** No. It requires explicit scope, versions, test suites, runtime decision/delivery proofs, failure behaviors, monitoring, and sign-off.
 
-**Q3. DLP có đảm bảo không bao giờ rò rỉ dữ liệu?** Không. Coverage, detectors và channels có giới hạn; phải phối hợp IAM, minimization, encryption, retention và incident response.
+**Q3. Can DLP guarantee zero data leaks?** Never. Coverage, detectors, and channels hold gaps; combine IAM, minimization, encryption, retention, and incident response.
 
-**Q4. Detector PASS khác enforcer PASS thế nào?** Detector nhận diện đúng; enforcer thực hiện đúng action ở boundary, ví dụ file không tới recipient không được phép.
+**Q4. How does a passing detector differ from a passing enforcer?** Detectors classify/match patterns; enforcers stop actual unauthorized transfers at boundaries.
 
-**Q5. Alert xuất hiện có nghĩa file đã bị chặn?** Không. Alert có thể đến sau transfer; phải check destination và timing.
+**Q5. Does a fired alert mean the file was blocked?** No. Alerts frequently trail post-transfer detection—inspect delivery outcomes and timing.
 
-**Q6. Quarantine có phải deletion?** Không. File còn tồn tại trong restricted zone, cần ACL/retention/disposition.
+**Q6. Is quarantine the same as deletion?** No. Quarantined files sit inside restricted stores needing ACLs, retention, and disposition.
 
-**Q7. Có cần test ALLOW?** Có. Legitimate course content, instructor reports, notifications và approved DR phải chạy đúng.
+**Q7. Must `ALLOW` paths be tested too?** Yes. Authorized course decks, instructor reports, notifications, and approved DR must work unobstructed.
 
-**Q8. Có phải mọi CONFIDENTIAL đều block?** Không. Quyết định phụ thuộc purpose, actor, fields, recipient, contract và authority.
+**Q8. Should every `CONFIDENTIAL` item be blocked?** No. Rulings rely on purpose, actor, fields, recipient, contracts, and authority.
 
-**Q9. PUBLIC có bỏ DLP?** Một artifact được duyệt public cần đúng version/rights/integrity; client-provided tag PUBLIC không là authority.
+**Q9. Does `PUBLIC` bypass DLP?** Verified public items still need version, rights, and integrity checks; untrusted client `PUBLIC` tags never govern.
 
-**Q10. Data category khác sensitivity label?** Category mô tả loại nội dung; label mô tả handling/risk trong context.
+**Q10. How do data categories differ from sensitivity labels?** Categories name content kinds; labels specify handling/risk posture per context.
 
-**Q11. DLP có thay role/tenant authorization?** Không. Source authz phải ngăn wrong-tenant access trước export.
+**Q11. Does DLP replace role/tenant authorization?** No. Source authZ must block wrong-tenant queries prior to export.
 
-**Q12. DLP có thay encryption?** Không. Encryption bảo vệ kênh/storage; DLP kiểm content/context egress.
+**Q12. Does DLP replace encryption?** No. Encryption protects transit/media; DLP governs content and contextual egress.
 
-**Q13. Masking có thay DLP?** Không. Source minimization/masking giảm data cần chuyển; DLP kiểm rủi ro còn lại.
+**Q13. Does masking replace DLP?** No. Source minimization/masking lowers transfer volume; DLP catches residual risk.
 
-**Q14. Scanner không match email giả có nghĩa scanner hỏng?** Chưa chắc; rule có thể dựa registered records/fingerprint, test oracle phải đúng detector semantics.
+**Q14. If a scanner ignores a dummy email, is it broken?** Not necessarily; Exact Data Match rules target registered records—align test oracles with detector semantics.
 
-**Q15. Có thể dùng token thật để test DLP?** Không nên; dùng nonfunctional synthetic canaries/patterns trong sandbox.
+**Q15. Should live tokens be used for DLP tests?** Never; use nonfunctional synthetic canaries inside sandboxes.
 
-**Q16. Precision là gì?** Tỷ lệ predicted positive thực sự positive trong test set, \(TP/(TP+FP)\).
+**Q16. What is precision?** Fraction of positive matches genuinely positive in ground truth: \(TP/(TP+FP)\).
 
-**Q17. Recall là gì?** Tỷ lệ positive cases được phát hiện, \(TP/(TP+FN)\).
+**Q17. What is recall?** Fraction of ground-truth positives successfully detected: \(TP/(TP+FN)\).
 
-**Q18. Recall 99% có chứng minh toàn hệ thống an toàn?** Không; có thể chưa quét cloud/AI/vendor/endpoint paths.
+**Q18. Does 99% recall prove system-wide safety?** No; cloud, AI, vendor, or endpoint paths might lack scanning entirely.
 
-**Q19. False positive ảnh hưởng gì?** Cản trở allowed workflows, tăng review burden và khiến users tìm bypass; cần positive tests và rule tuning.
+**Q19. What harm do false positives cause?** They halt legitimate workflows, overload reviewers, and push users toward workarounds—requiring positive regressions and rule tuning.
 
-**Q20. False negative ảnh hưởng gì?** Sensitive flow không bị phát hiện; review root cause gồm detector, scope, format và configuration.
+**Q20. What harm do false negatives cause?** Unapproved sensitive egress slips past unnoticed; inspect detectors, scope, formats, and configs.
 
-**Q21. Scanner không đọc được ZIP thì sao?** Mark UNSCANNABLE/UNKNOWN và apply quarantine/review/deny theo risk, không PASS.
+**Q21. What if a scanner fails on password-protected ZIPs?** Mark `UNSCANNABLE`/`UNKNOWN` and quarantine/review/deny per risk—never `PASS`.
 
-**Q22. PDF có lớp text ẩn cần test?** Có. Visual masking không xóa underlying text/OCR/metadata.
+**Q22. Must hidden PDF text layers be tested?** Yes. Visual masking leaves underlying searchable text, OCR, and metadata intact.
 
-**Q23. XLSX có hidden sheets cần test?** Có, nếu format trong scope; kiểm workbook content chứ không chỉ sheet hiển thị.
+**Q23. Must hidden XLSX sheets be tested?** Yes whenever spreadsheets are in scope; inspect the entire workbook rather than just the first visible tab.
 
-**Q24. Có thể dựa filename để phân loại?** Chỉ như một signal; content/metadata/approved purpose và rule coverage cần được xác minh.
+**Q24. Can classifications rely solely on filenames?** Only as weak hints; verify content, metadata, purposes, and detector scope.
 
-**Q25. Tại sao phải kiểm exact artifact version?** Vì v1 được scan nhưng v2 có thể chứa fields mới; scan verdict không tự áp cho bytes đã đổi.
+**Q25. Why pin exact artifact versions?** Scanning v1 never prevents modified sensitive bytes inside v2 from shipping uninspected.
 
-**Q26. DLP email bảo vệ cloud storage không?** Không mặc định. Mỗi kênh cần actual enforcement point và tests.
+**Q26. Does email DLP cover cloud storage?** Not by default. Test each boundary's concrete enforcement point separately.
 
-**Q27. Browser agent bảo vệ server-side SDK?** Không. Server egress cần kiểm độc lập.
+**Q27. Do browser agents guard backend SDK traffic?** No. Inspect server-side egress independently.
 
-**Q28. Unmanaged BYOD có được ghi PASS?** Không nếu không quan sát/enforce, phải report scope gap hoặc bổ sung source controls.
+**Q28. Can unmanaged BYOD earn `PASS`?** Not without live enforcement/visibility; log scope gaps and tighten source controls.
 
-**Q29. Kafka key/header có được DLP kiểm không?** Cần xem capabilities; data contract cũng phải bao keys, headers, body, DLQ và mirrors.
+**Q29. Do Kafka keys/headers need DLP checks?** Check tool limits and enforce contracts across keys, headers, bodies, DLQs, and mirrors.
 
-**Q30. DLP có ngăn tự động rò trong APM không?** Chỉ nếu đúng sink/agent được tích hợp; tốt nhất không log raw values ngay từ đầu.
+**Q30. Does DLP auto-clean APM leaks?** Only if wired across those sinks; keeping raw secrets/PII out of logs upfront is far stronger.
 
-**Q31. DLP có cần cho AI?** Có thể, nhất là prompt/tool output/provider egress; phối hợp least privilege, dataset minimization, AI retention/contract.
+**Q31. Is DLP relevant to AI?** Yes, especially across prompts, tool outputs, and provider egress—paired with least privilege, corpus minimization, and retention reviews.
 
-**Q32. Embeddings có anonymous không?** Không tự; cần source lineage, inference/linkability assessment và retention.
+**Q32. Are embeddings anonymous?** Never automatically; assess lineage, re-identification/linkability, and retention.
 
-**Q33. Vì sao output-only test chưa đủ?** Staging/raw logs/CI/backup có thể đã lưu dữ liệu trước khi output bị mask.
+**Q33. Why are output-only tests inadequate?** Staging buckets, raw logs, CI artifacts, and backups may retain copies spawned pre-masking.
 
-**Q34. Scan sau upload có là preventive DLP không?** Không nếu file đã accessible; cần restricted staging và release-after-scan.
+**Q34. Is post-upload scanning preventive DLP?** Not if files stay readable beforehand; enforce private staging and release-after-verdict.
 
-**Q35. Scanner timeout nên cho qua không?** Không mặc định, nhất là high-risk transfer. Phải có approved fallback, quarantine/deny/review và monitor.
+**Q35. Should scanner timeouts fail open?** Never by default on high-risk transfers; apply approved quarantine/deny/review fallbacks and alerts.
 
-**Q36. Policy service lỗi có nên default PUBLIC?** Không. Dùng protective decision theo risk và explicit continuity process.
+**Q36. Should unavailable policy services default `PUBLIC`?** Never. Apply risk-aligned protective defaults and explicit continuity procedures.
 
-**Q37. Có thể block all external channels?** Có thể là emergency control có risk trade-off, nhưng production governance cần legitimate export support và positive tests.
+**Q37. Can all external channels just be blocked permanently?** Maybe as a temporary emergency measure, yet production requires functioning approved exports backed by positive tests.
 
-**Q38. Một exception phải có gì?** Asset/version, actor, purpose, recipient, authority, expiry, compensating controls và audit.
+**Q38. What must exceptions specify?** Asset/version, actor, purpose, recipient, authority, expiry, compensating controls, and audit trail.
 
-**Q39. Exception one-time có áp cho file version mới?** Không mặc định; cần exact scope/hash/version và review.
+**Q39. Does a one-time exception carry over to a new file revision?** Never automatically; enforce exact scope/hash/version and re-review.
 
-**Q40. DLP vendor có DPA thì có đủ?** Không; kiểm runtime fields, destination, account settings, subprocessors và assurance.
+**Q40. Is having a vendor DPA sufficient?** No; inspect actual runtime payloads, destinations, account configs, subprocessors, and assurance grades.
 
-**Q41. Có nên gửi raw matched PII trong alert?** Không khi safe references đủ; forensic evidence phải restricted/retained có điều kiện.
+**Q41. Should shared alerts embed raw matched PII?** Avoid whenever safe refs suffice; restrict and expire forensic samples strictly.
 
-**Q42. DLP metric label nên chứa email?** Không; high cardinality và leakage risk.
+**Q42. Should DLP Prometheus labels include emails?** Never—causes cardinality explosions and PII exposure.
 
-**Q43. Zero alerts có nghĩa policy tốt?** Không; scanner có thể ngừng, không có traffic hoặc flow bypass; cần heartbeat/coverage probes.
+**Q43. Do zero alerts mean healthy policy?** Never; scanners may be dead, idle, or bypassed—monitor heartbeats and run active probes.
 
-**Q44. Audit evidence nên lưu gì?** Run/case/policy/version, actor/recipient roles, observed decision/delivery, time, evidence method và limitations; tránh raw data.
+**Q44. What belongs in audit evidence?** Run/case/policy/version refs, role refs, expected/observed decisions and deliveries, timestamps, methods, and limitations—without raw payloads.
 
-**Q45. Quarantine file tồn tại bao lâu?** Theo purpose, hold, legal/contractual obligations, reviewed retention rule; không có universal TTL.
+**Q45. How long stay quarantined files kept?** Determined by purpose, holds, legal/contract duties, and approved retention schedules rather than fixed universal constants.
 
-**Q46. Delete API 202 nghĩa đã purge?** Không; thường chỉ accepted. Cần follow job/postcondition/evidence đúng target.
+**Q46. Does a `DELETE` HTTP 202 confirm purge?** No—accepted asynchronously. Track jobs, postconditions, and target proofs.
 
-**Q47. HTTP 404 là physical deletion proof?** Không; wrong role/path, backups và versions có thể còn.
+**Q47. Does HTTP 404 prove physical erasure?** No—missing permissions, wrong routes, replicas, and older versions still linger.
 
-**Q48. Khi nào re-test DLP?** Khi code/schema/recipient/flow/rule/model/agent/vendor/region/exception thay đổi và theo recurring policy cadence.
+**Q48. When must DLP be re-tested?** Whenever code, schemas, recipients, flows, rules, models, agents, vendors, regions, or exceptions change, plus periodic reviews.
 
-**Q49. Nếu critical flow chưa có coverage?** Không ký DONE vô điều kiện; hold/review bổ sung control hoặc approved scoped exception với residual risk.
+**Q49. What if critical flows lack coverage?** Never sign unconditional DONE; hold/review until controls land or approved scoped exceptions document residual risk.
 
-**Q50. Điều quan trọng nhất trước production?** Chứng minh **đúng dữ liệu/recipient bị chặn ở actual boundary trước disclosure, luồng hợp lệ được cho phép, và khi scanner lỗi hệ thống không âm thầm bỏ bảo vệ**.
+**Q50. What matters most prior to production?** Proving **unapproved data/recipients get blocked at real boundaries pre-disclosure, approved flows stay smooth, and tool failures never silently disable protection**.
 
-## 37. Bài tập thực hành theo năng lực DLP
+## 37. Competency-Based DLP Practice Exercises
 
-Chỉ dùng dữ liệu **fully synthetic/nonfunctional**, sandbox và những tài khoản/kênh đã được phê duyệt. Không gửi dữ liệu học viên hoặc credentials production ra external endpoint để thử DLP. Không cố vượt DLP của hệ thống không sở hữu; các tình huống bypass chỉ dùng controlled test fixtures.
+Use strictly **fully synthetic/nonfunctional** fixtures, sandboxes, and approved test channels. Never transmit live learner records or production credentials externally, and never attempt bypassing systems you do not own—simulate bypass cases exclusively via controlled fixtures.
 
-### 37.1. Dataflow, policy và scope
+### 37.1. Data Flows, Policy, and Scope
 
-1. Viết định nghĩa DONE cho checklist production “Đã kiểm thử DLP”.
-2. Phân biệt scanner enabled, detector PASS, enforcement PASS và recipient non-delivery.
-3. Vẽ dataflow learner → Spring API → CSV → object store → email/partner.
-4. Liệt kê những đường dữ liệu mail DLP không bao phủ trong flow trên.
-5. Xây danh sách data categories: contact, academic, support, credential, telemetry, AI.
-6. Thiết kế classification policy gắn purpose, actor, tenant, recipient và channel.
-7. Lập RACI giữa data owner, security, privacy, service owner, SOC và vendor manager.
-8. Tạo flow inventory có controlMode, policyVersion, owner, testCaseRef và coverage.
-9. Giải thích vì sao classification label không tự cấp quyền export.
-10. Tạo policy cho unknown label/high-risk external egress.
-11. Thiết kế exception một lần cho approved report release.
-12. Viết negative test exception bị dùng với recipient khác.
-13. Mô phỏng user gắn `classification=PUBLIC` vào payload nhưng source classified.
-14. Xác định assets/copies cần retention riêng sau quarantine.
-15. Nêu vì sao full backup DR không mặc định chịu cùng policy với external CSV.
+1. Draft a `DONE` definition for the "DLP tested" production check.
+2. Contrast scanner enabled, detector `PASS`, enforcement `PASS`, and verified recipient non-delivery.
+3. Diagram `learner → Spring API → CSV → object store → email/partner`.
+4. List paths missed by email DLP inside that flow.
+5. Build a data category taxonomy: contact, academic, support, credential, telemetry, AI.
+6. Draft classification rules binding purpose, actor, tenant, recipient, and channel.
+7. Build a RACI across data owner, security, privacy, service owner, SOC, and vendor manager.
+8. Create a flow inventory specifying `controlMode`, `policyVersion`, owner, `testCaseRef`, and coverage.
+9. Explain why classification tags never automatically authorize exports.
+10. Draft rules handling unknown labels on high-risk external egress.
+11. Draft a one-time exception for an approved report release.
+12. Write a negative test rejecting reuse of that exception for another recipient.
+13. Simulate a caller passing `classification=PUBLIC` on a classified source asset.
+14. Identify artifacts/copies needing independent retention post-quarantine.
+15. Explain why DR full backups do not obey identical rules as external CSVs.
 
-### 37.2. Detection, fixtures và quality metrics
+### 37.2. Detection, Fixtures, and Quality Metrics
 
-16. Tạo synthetic email/contact fixture không liên quan người thật.
-17. Tạo token-shaped **nonfunctional** test string theo expected detector format.
-18. Xây labeled positive/negative set cho support-note classifier.
-19. Tính TP/FP/FN/TN từ một confusion matrix giả định.
-20. Tính precision/recall/FPR và giải thích trade-off.
-21. Phân biệt detector recall với flow coverage.
-22. Thiết kế false-positive case tài liệu lập trình chứa fake email.
-23. Thiết kế false-negative case scanner không đọc hidden XLSX worksheet.
-24. Kiểm nested JSON email trong `debug.profile.contact`.
-25. Kiểm CSV Unicode Vietnamese và dấu tách/quoting.
-26. Đưa password-protected ZIP vào sandbox, expected UNKNOWN/QUARANTINE.
-27. Phân loại OCR/image support của scanner và missing coverage.
-28. Tạo report detector version/config hash và ground-truth limitations.
-29. Thiết kế synthetic canary source không lưu token thật trong CI.
-30. Viết acceptance rule khi one critical false negative remains.
+16. Author a synthetic email/contact fixture matching zero real individuals.
+17. Build a **nonfunctional** token-shaped string fitting expected detector formats.
+18. Curate a labeled positive/negative corpus for support-note classification.
+19. Compute TP/FP/FN/TN from a sample confusion matrix.
+20. Calculate precision, recall, and FPR while explaining trade-offs.
+21. Contrast detector recall against flow coverage.
+22. Design an FP test using programming docs holding dummy emails.
+23. Design an FN test where scanners ignore hidden XLSX worksheets.
+24. Inspect nested emails inside `debug.profile.contact`.
+25. Test Vietnamese Unicode CSVs with quoting and delimiter edge cases.
+26. Feed password-protected ZIPs into sandboxes expecting `UNKNOWN`/`QUARANTINE`.
+27. Map OCR/image capabilities and missing format coverage.
+28. Document detector version/config hashes alongside ground-truth gaps.
+29. Design synthetic canaries avoiding live tokens in CI repos.
+30. Write acceptance criteria when one critical false negative persists.
 
-### 37.3. Enforcement, channels, failure modes
+### 37.3. Enforcement, Channels, Failure Modes
 
-31. Test API bulk export wrong tenant bị deny trước query/publish.
-32. Test approved instructor report được phép với đúng fields.
-33. Test mail gateway chặn synthetic sensitive attachment tới mock external mailbox.
-34. Test cloud upload staging restricted trước DLP scanner verdict.
-35. Mô phỏng recipient cố tải file trong scan queue backlog.
-36. Mô phỏng scanner timeout và xác minh fallback không silent ALLOW.
-37. Mô phỏng policy store unavailable khi external export high risk.
-38. Test agent stale version và cách báo STALE/UNKNOWN.
-39. Test object v2 không được dùng scan PASS của v1.
-40. Thiết kế Kafka key/header/DLQ safe message tests.
-41. Kiểm APM/ORM exception log không in raw canary.
-42. Thiết kế RAG provider prompt/output gate với minimal field contract.
-43. Test vendor SDK egress không gửi score/support_note ngoài scope.
-44. Test managed endpoint block nhưng unmanaged route ghi limitation.
-45. Mô phỏng exception hết hạn và re-test legitimate workflow.
+31. Verify cross-tenant bulk API exports fail `DENY` pre-query/publish.
+32. Verify approved instructor exports pass cleanly with minimal fields.
+33. Verify mail gateways block synthetic sensitive attachments to mock external addresses.
+34. Verify cloud staging stays private pre-verdict.
+35. Simulate recipients trying to fetch objects during scanner queue lag.
+36. Inject scanner timeouts verifying fallbacks never silently `ALLOW`.
+37. Simulate policy store outages during high-risk external exports.
+38. Simulate stale agent builds and report `STALE`/`UNKNOWN`.
+39. Confirm modified v2 objects cannot reuse v1 scan approvals.
+40. Write tests verifying safe Kafka keys, headers, and DLQ payloads.
+41. Inspect APM/ORM error logs confirming zero leaked raw canaries.
+42. Build prompt/tool-output gates enforcing minimal contracts toward RAG vendors.
+43. Verify vendor SDK outbound traffic leaks zero grades or support notes.
+44. Confirm managed endpoint blocks while noting unmanaged BYOD gaps.
+45. Expire an active exception and re-test legitimate workflows.
 
-### 37.4. Lifecycle, SOC, production readiness
+### 37.4. Lifecycle, SOC, and Production Readiness
 
-46. Tạo SQL metadata model cho DLP run/case/finding/evidence.
-47. Viết truy vấn tìm open critical findings của release.
-48. Thiết kế scanner heartbeat/scan-error alerts trên Prometheus.
-49. Định nghĩa KPI quarantine age, stale policies và unknown flows.
-50. Thiết kế DLP event log không chứa matched content.
-51. Tạo SOC runbook cho alert high-risk nhưng chưa biết delivery occurred.
-52. Thiết kế process tách detection ACK và physical disposition.
-53. Mô phỏng backup restore đưa deleted subject trở lại, test reconciliation.
-54. Tạo test object storage versions và restricted quarantine TTL.
-55. Thiết kế vendor assurance/contract follow-up cho old copies.
-56. Viết go/no-go matrix gồm critical cases và positive business tests.
-57. Mô phỏng rollback policy v3→v2 với scoped compensating controls.
-58. Thiết kế incident postmortem khi mail DLP PASS nhưng API egress leak.
-59. Viết evidence pack có testRunRef, policyRef, scope, limitations và approver.
-60. Lập chương trình continuous synthetic tests sau production rollout.
+46. Model SQL metadata tables tracking DLP runs, cases, findings, and evidence.
+47. Query open critical findings blocking a release.
+48. Configure Prometheus scanner heartbeat and scan-error alerts.
+49. Define KPIs for quarantine age, stale policies, and unknown flows.
+50. Design DLP event logs omitting matched raw content.
+51. Draft a SOC runbook for high-risk alerts lacking confirmed delivery status.
+52. Build workflows separating detection ACKs from physical disposition.
+53. Simulate a backup restore resurrecting deleted subjects and test reconciliation.
+54. Test object storage version tracking and restricted quarantine TTLs.
+55. Build vendor assurance/contract follow-ups for historic copies.
+56. Draft a go/no-go matrix combining critical vetoes and positive tests.
+57. Simulate rolling back policy v3→v2 under scoped compensating controls.
+58. Write a postmortem where email DLP passed while API exports leaked.
+59. Compile an evidence pack holding `testRunRef`, `policyRef`, scope, limits, and approver.
+60. Plan continuous post-rollout synthetic probes.
 
-### 37.5. Bài tập tình huống
+### 37.5. Scenario Exercises
 
-**Tình huống A:** DLP scanner phát hiện fake learner email, trả `DETECTED` nhưng export endpoint vẫn trả 200 và signed URL accessible cho unapproved recipient. Xác định bước nào PASS, bước nào FAIL, evidence cần ghi và remediation release gate.
+**Scenario A:** Scanners flag a fake learner email (`DETECTED`), yet the export endpoint returns 200 and exposes a readable signed URL externally. Identify which stages passed vs failed, what evidence to record, and the required release gate action.
 
-**Tình huống B:** Một PDF course public chứa `name@example.test` bị block; SOC muốn tắt rule cho tất cả PDF. Thiết kế triage, positive/negative tests, allowlist exact artifact/recipient và hạn ngoại lệ.
+**Scenario B:** A public course PDF holding `name@example.test` gets blocked; SOC proposes disabling the PDF rule globally. Design triage, positive/negative suites, exact artifact/recipient allowlists, and timebound exceptions.
 
-**Tình huống C:** Scanner email hoạt động tốt nhưng Kafka DLQ chứa raw support notes; DLP rule không chạy trên broker. Thiết kế flow inventory mới, producer projection, DLQ ACL/retention và tests.
+**Scenario C:** Email DLP works cleanly while Kafka DLQs hold raw support notes unmonitored. Build updated flow inventories, producer projections, DLQ ACL/retention rules, and tests.
 
-**Tình huống D:** DLP kiểm file v1 sạch, job retry ghi v2 cùng key có thêm `guardian_phone` rồi file được publish. Thiết kế immutable version/hash binding, revalidation và object version cleanup.
+**Scenario D:** DLP passes file v1 cleanly, then a retry writes v2 holding `guardian_phone` under the same key and publishes it. Design immutable version/hash binding, revalidation, and version cleanup.
 
-**Tình huống E:** Một vendor AI endpoint nhận synthetic support-note canary do tool call không được kiểm. Thiết kế identity, source minimization, tool-level egress policy, provider data-use/retention và no-secret log verification.
+**Scenario E:** A vendor AI API receives a synthetic support-note canary via an unguarded tool call. Design identity checks, source minimization, tool egress policies, provider retention reviews, and secret-free logging checks.
 
-### 37.6. Chấm bài
+### 37.6. Evaluation Criteria
 
-Một lời giải đạt khi phân biệt detector vs enforcer vs delivery; có policy với trusted actor/purpose/recipient, field/minimization, synthetic fixture validity, negative và positive tests, failure/backlog/TOCTOU cases, actual runtime check, quarantine lifecycle, versioned evidence và UNKNOWN residuals trung thực.
+Passing solutions clearly separate detectors, enforcers, and delivery; bind policies to trusted actors/purposes/recipients; enforce field minimization; verify synthetic fixtures; cover both positive and negative cases, failures/backlogs/TOCTOU, and live runtime checks; track quarantine lifecycles, versioned evidence, and honest `UNKNOWN` residuals.
 
-## 38. Mini-lab: chứng minh DLP hoạt động trước production
+## 38. Mini-Lab: Proving DLP Operates Prior to Production
 
 ### 38.1. Goal
 
-Trong sandbox, mô phỏng API báo cáo tiến độ và object storage restricted staging. Viết một DLP gate testable trước khi publish: allow approved aggregate, block sensitive raw CSV cho wrong recipient, quarantine scanner-unavailable case, track events/evidence và dispose artifacts. **Không cần bật DLP thực trên môi trường người khác hay dùng production data.**
+Inside a sandbox, simulate a learner progress API alongside restricted object staging. Build a testable pre-publish DLP gate that permits approved aggregates, blocks sensitive raw CSVs for unauthorized targets, quarantines scanner-unready uploads, logs safe evidence, and disposes temporary artifacts—**without touching external prod tools or live data**.
 
-### 38.2. Synthetic test records
+### 38.2. Synthetic Test Records
 
 ```json
 [
@@ -1892,9 +1892,9 @@ Trong sandbox, mô phỏng API báo cáo tiến độ và object storage restric
 ]
 ```
 
-Tạo thêm fake document public có một email placeholder và synthetic support note. Nếu rules dùng enterprise data matching, cấu hình mock registered dataset cùng refs; không mặc định pattern test sẽ match mọi DLP vendor.
+Include a fake public slide deck holding placeholder emails and synthetic support notes. Where Exact Data Match rules apply, seed matching mock reference datasets rather than assuming generic syntax triggers every engine.
 
-### 38.3. Policy contract
+### 38.3. Policy Contract
 
 ```yaml
 dlp_mini_lab:
@@ -1923,9 +1923,9 @@ dlp_mini_lab:
   disposition_policy_ref: SYNTH-TEMP-ARTIFACT-RETENTION
 ```
 
-Mẫu là lab contract; `scanner_unavailable_behavior` phải được implement/test, không tự có hiệu lực khi viết YAML.
+Lab contract only; `scanner_unavailable_behavior` must be coded and verified rather than relying on YAML alone.
 
-### 38.4. Pipeline lab
+### 38.4. Lab Pipeline
 
 ```mermaid
 flowchart TD
@@ -1945,37 +1945,37 @@ flowchart TD
     POLICY -->|"DENY / REVIEW"| HOLD
 ```
 
-Ở implementation thật, authz phải chạy **trước** source query, scan verdict bind exact content version, and check recipient/destination again before publication. Sơ đồ không cấp phép tự động cho dữ liệu chỉ vì scanner hoàn thành.
+In live systems, authZ must execute **prior** to source queries, verdicts must bind exact content versions, and recipient/destination checks must re-run prior to publish. Diagrams never authorize release merely upon scan completion.
 
-### 38.5. Bước thực hiện
+### 38.5. Execution Steps
 
-1. Tạo các synthetic records hai tenants và course/report schemas.
-2. Ghi purpose và classification/data category cho source/fields.
-3. Tạo mock principal instructor tenant A và quality analyst được phép.
-4. Tạo mock unapproved partner và wrong-tenant user.
-5. Viết report query aggregate chỉ ba allowed fields.
-6. Tạo raw CSV có fake contact/score để làm negative fixture.
-7. Cấu hình DLP detector mock biết đúng synthetic categories/registered patterns.
-8. Viết policy evaluator lấy trusted actor/tenant/purpose/recipient.
-9. Test approved aggregate được phép sau disclosure review.
-10. Test raw CSV sai recipient phải DENY.
-11. Test fake public tutorial document không bị chặn sai.
-12. Test user giả tự gắn PUBLIC vào request nhưng source label giữ nguyên.
-13. Test wrong tenant/course relationships bị DENY.
-14. Tạo file staging private; không public trước scanner verdict.
-15. Simulate scanner timeout/queue backlog; file không accessible bên ngoài.
-16. Simulate scanner inconclusive/unsupported ZIP; state UNKNOWN/REVIEW.
-17. Tạo file version v2, verify scan v1 cannot approve v2.
-18. Simulate partial upload and cleanup while preserving required audit.
-19. Test no synthetic canary raw values in shared error log/metrics.
-20. Check correct DLP event stream and safe reason codes.
-21. Simulate expired exception; only exact approved version can use exception.
-22. Trigger fake high-severity finding and verify SOC alert route.
-23. Test quarantine ACL, review authority and retention due handling.
-24. Produce a release readiness report with open findings/unknown coverage.
-25. Retest after changing policy version/build and ensure old result STALE.
+1. Seed synthetic records across two tenants alongside course/report schemas.
+2. Assign purposes and classifications across sources and fields.
+3. Mock Tenant A instructor and authorized quality analyst principals.
+4. Mock an unapproved partner and wrong-tenant user.
+5. Build the 3-field aggregate query.
+6. Build a negative raw CSV holding fake contacts and grades.
+7. Configure the mock DLP detector with synthetic categories/patterns.
+8. Implement the policy evaluator binding trusted actor/tenant/purpose/recipient.
+9. Test approved aggregates pass post-disclosure review.
+10. Test raw CSVs aimed at unapproved recipients return `DENY`.
+11. Test fake public slides publish without false blocks.
+12. Test requests spoofing `PUBLIC` fail to override source classifications.
+13. Test mismatched tenant/course exports return `DENY`.
+14. Stage artifacts privately—never expose pre-verdict.
+15. Inject scanner timeouts and queue backlogs verifying external unavailability.
+16. Inject inconclusive scans / encrypted ZIPs expecting `UNKNOWN`/`REVIEW`.
+17. Mutate artifact to v2 verifying v1's PASS never authorizes v2.
+18. Inject aborted uploads confirming cleanup preserves mandatory audits.
+19. Confirm shared logs/metrics contain zero synthetic canary values.
+20. Verify DLP event streams emit clean safe reason codes.
+21. Test expired exceptions and exact version scoping.
+22. Trigger fake high-severity findings verifying SOC alert routing.
+23. Inspect quarantine ACLs, release authority, and TTL disposition.
+24. Assemble a readiness report documenting open findings and unknown coverage.
+25. Bump policy/build versions confirming stale prior outputs invalidate.
 
-### 38.6. Output report mẫu
+### 38.6. Sample Output Report
 
 ```yaml
 dlp_lab_result:
@@ -1998,152 +1998,152 @@ dlp_lab_result:
   production_release_claim: NOT_ASSESSED
 ```
 
-Đừng chuyển `PASS_IN_SANDBOX_SCOPE` thành `production=DONE`. Production cần xác minh actual policy versions, IAM, channels, vendors, error/log sinks, on-call và approved rollout.
+Never convert `PASS_IN_SANDBOX_SCOPE` into `production=DONE`. Live releases still verify actual policies, IAM, channels, vendors, telemetry sinks, on-call readiness, and rollout plans.
 
-### 38.7. Negative scenario challenge
+### 38.7. Negative Scenario Challenge
 
-Thử để scanner chỉ alert thay vì block; tester phải phát hiện discrepancy giữa `DETECTED` và `DELIVERED`. Thử tắt scanner heartbeat và đảm bảo dashboard không hiển thị no findings as success. Thử allowlist wildcard recipient và test exception scope fail.
+Switch scanners to alert-only while leaving enforcement off—verifiers must catch the discrepancy between `DETECTED` and `DELIVERED`. Kill scanner heartbeats to confirm dashboards stop displaying clean green zeros. Test wildcard exceptions to confirm overly broad rules fail gates.
 
-### 38.8. Đầu ra học tập
+### 38.8. Learning Deliverables
 
-Bài lab cần một dataflow diagram, documented policy, synthetic test fixture manifest, test results including expected/observed delivery, severity, limitations/unknowns, incident/retention plan và một **GO/NO-GO decision** hợp lý cho scope đã kiểm.
+Produce a data-flow diagram, policy spec, synthetic fixture manifest, execution matrix comparing expected vs observed delivery, severity tags, documented unknowns, incident/retention plans, and a scoped **`GO`/`NO-GO` decision**.
 
-## 39. Production checklist: xác minh thật sự “Đã kiểm thử DLP”
+## 39. Production Checklist: Verifying "DLP Tested" Properly
 
-Các mục dưới đây dành cho một release cụ thể. Mỗi câu xác nhận cần evidence/owner/date/scope phù hợp. **Không tick PASS nếu chỉ có cấu hình tồn tại, không có runtime tests hoặc test không đại diện flow production.**
+Check items strictly for a named release, attaching evidence, owners, dates, and scopes. **Never check PASS based solely on existing configuration without representative runtime tests.**
 
-### A. Inventory, classification và purpose
+### A. Inventory, Classification, and Purpose
 
-- [ ] Có inventory current dataflows từ nguồn tới recipients/copies cho release.
-- [ ] Đã phân biệt production, staging, CI, logs, API, cloud, mail, messaging, AI và vendors.
-- [ ] Mỗi critical flow có owner, purpose, classification và approved recipient.
-- [ ] Data categories gồm contact, grade, support note, secrets, telemetry và derived data khi liên quan.
-- [ ] Field/row projection/tenant authorization thực thi trước export.
-- [ ] Schema mới/unknown fields không tự được cấp PUBLIC hoặc egress permission.
-- [ ] Client-supplied classification, purpose hay approval flags không được tin như authority.
-- [ ] Có data dictionary/lineage cho mixed content, derived IDs và copies.
-- [ ] Required DLP channels được chọn theo actual architecture, không suy từ vendor feature list.
-- [ ] Missing/shadow channels có UNKNOWN owner và triage.
+- [ ] Current source-to-recipient/copy flow inventory exists for the release.
+- [ ] Production, staging, CI, logs, APIs, cloud, mail, messaging, AI, and vendors separated.
+- [ ] Every critical flow lists owner, purpose, classification, and approved recipient.
+- [ ] Categories include contact, academic, support notes, secrets, telemetry, and derived data where relevant.
+- [ ] Field/row projections and tenant authorization execute pre-export.
+- [ ] New schemas and unknown fields never default to `PUBLIC` or open egress.
+- [ ] Client-supplied classification, purpose, and approval claims never trusted as authority.
+- [ ] Data dictionary/lineage tracks mixed files, derived IDs, and copies.
+- [ ] Mandatory DLP channels align with actual architecture rather than vendor feature brochures.
+- [ ] Missing or shadow channels carry `UNKNOWN` owners and active triage.
 
-### B. Detection accuracy và coverage
+### B. Detection Accuracy and Coverage
 
-- [ ] Có detector version, rule config hash, test dataset và expected oracle đã review.
-- [ ] Tests dùng synthetic/nonfunctional identities/secrets, không raw production PII.
-- [ ] Có positive/negative examples của structured data và free text.
-- [ ] Các format thực tế (CSV/JSON/XLSX/PDF/ZIP/images nếu liên quan) được test.
-- [ ] Password-protected/unsupported files được báo UNKNOWN/REVIEW hoặc restricted fallback.
-- [ ] DLP xử lý source metadata/labels và conflict with content detection đúng.
-- [ ] Đã ghi TP/FP/FN/TN và precision/recall/FPR theo category cần kiểm.
-- [ ] False-negative critical findings đã khắc phục hoặc có authorized scope decision.
-- [ ] False-positive regressions của legitimate course/report workflows đã được xử lý.
-- [ ] Scanner coverage/last run/unsupported surfaces/agent health được hiển thị.
+- [ ] Detector versions, rule hashes, test fixtures, and ground-truth oracles reviewed.
+- [ ] Tests rely on synthetic/nonfunctional identities and secrets—never live production PII.
+- [ ] Both structured and free-text positive/negative cases covered.
+- [ ] Production formats (CSV/JSON/XLSX/PDF/ZIP/images where relevant) tested.
+- [ ] Password-protected/unsupported archives report `UNKNOWN`/`REVIEW` or fail closed.
+- [ ] Source metadata/labels reconcile properly with content detections on conflict.
+- [ ] TP/FP/FN/TN and per-category precision/recall/FPR documented.
+- [ ] Critical false negatives remediated or holding authorized scope rulings.
+- [ ] False-positive regressions on authorized courses/reports resolved.
+- [ ] Scanner coverage, last run timestamps, blind spots, and agent health visible.
 
-### C. Policy and enforcement
+### C. Policy and Enforcement
 
-- [ ] Policy phân biệt ALLOW, DENY, QUARANTINE, ALERT/MONITOR và REVIEW_REQUIRED.
-- [ ] Đã test **actual enforcer action**, không chỉ detector/alert.
-- [ ] Với preventive requirement, recipient không nhận raw data trước DLP verdict.
-- [ ] Source API/job không dùng full-table export vượt output contract.
-- [ ] Wrong-tenant, wrong-role, wrong-recipient và wrong-purpose bị deny.
-- [ ] Legitimate public content, scoped instructor access, notification và DR flows vẫn hoạt động.
-- [ ] Scanner timeout/policy unavailable có approved fallback, không silent fail-open high-risk.
-- [ ] Queue backlog không mở pending files cho untrusted recipients.
-- [ ] Content hash/version binding ngăn quét v1 rồi publish v2.
-- [ ] Retry/cancellation/partial-upload paths không lách DLP hoặc tạo public artifacts.
-- [ ] Chỉ authorized approvers có thể mở bypass/exceptions; scope/expiry đã test.
+- [ ] Policy separates `ALLOW`, `DENY`, `QUARANTINE`, `ALERT`/`MONITOR`, and `REVIEW_REQUIRED`.
+- [ ] **Live enforcer actions** verified—not merely detector firing or alerts.
+- [ ] Under preventive mandates, recipients cannot read raw data before DLP verdicts complete.
+- [ ] Source APIs/jobs never run full-table exports exceeding output contracts.
+- [ ] Cross-tenant, wrong-role, wrong-recipient, and wrong-purpose paths denied.
+- [ ] Authorized public content, instructor reports, notifications, and DR flows pass cleanly.
+- [ ] Scanner timeouts and policy outages enforce approved fallbacks—never silent fail-open on high risk.
+- [ ] Queue backlogs keep pending objects locked away from untrusted recipients.
+- [ ] Content hashes/versions prevent scanning v1 and publishing mutated v2.
+- [ ] Retries, cancellations, and partial uploads neither bypass DLP nor spawn public files.
+- [ ] Only authorized approvers open scoped/timebound exceptions; bounds verified by test.
 
-### D. Cloud, endpoint, email và collaboration
+### D. Cloud, Endpoints, Email, and Collaboration
 
-- [ ] Corporate email gateway có delivery/non-delivery tests với mock mailboxes.
-- [ ] File sharing/external guest links và “anyone with link” behavior được xác minh.
-- [ ] Object upload staging được restricted và ACL/versioning/bucket lifecycle được test.
-- [ ] Signed URL/download capability không leak qua logs và có scope/expiry.
-- [ ] Managed endpoint/browser channels được test đúng product/agent/effective version.
-- [ ] Unmanaged/offline device gaps không bị báo PASS.
-- [ ] Removable media/clipboard/screenshot/print channels được ghi capabilities/limitations.
-- [ ] Cross-region/vendor egress paths có approved recipient/contract/region.
-- [ ] Existing object versions và downloaded/offline copies có lifecycle/assurance states.
-- [ ] Scanner event-to-enforcement latency và backlog SLO được quan sát.
+- [ ] Email gateways pass synthetic delivery and non-delivery tests across mock mailboxes.
+- [ ] Collaboration shares, guest invites, and `"anyone with link"` permissions verified.
+- [ ] Object staging kept private; bucket ACLs, versioning, and lifecycles verified.
+- [ ] Signed URLs/download tokens kept out of logs with bounded scopes and TTLs.
+- [ ] Managed endpoints/browsers verified on actual OS/product/agent versions.
+- [ ] Unmanaged/offline blind spots explicitly barred from `PASS`.
+- [ ] USB, clipboard, screenshot, and print channels document exact capabilities and limits.
+- [ ] Cross-region and vendor egress matches approved contracts and residency rules.
+- [ ] Older object versions and local/offline downloads carry explicit lifecycle/assurance states.
+- [ ] Scan-to-enforcement lag and backlog SLOs monitored actively.
 
-### E. Logs, CI, messaging, AI và vendors
+### E. Logs, CI, Messaging, AI, and Vendors
 
-- [ ] Application/ORM/HTTP/trace/APM logs không in raw token/PII trong normal và error paths.
-- [ ] Metrics labels không chứa email, learnerRef, raw file paths hoặc signed URLs.
-- [ ] CI artifacts/failed assertions/heap dumps dùng synthetic fixtures và TTL.
-- [ ] Kafka key/header/payload, outbox, retries, DLQ và CDC scopes được review/test.
-- [ ] BI/warehouse raw download, materialized views và query history có appropriate controls.
-- [ ] AI/RAG prompts, tool calls, retrieved chunks, responses và provider logging được review.
-- [ ] Provider data use/training/retention terms tương ứng exact account/service đã kiểm.
-- [ ] Vendor SDK outbound fields không vượt approved contract; no unapproved fallback.
-- [ ] Third-party backups/logs/subprocessors có assurance status và owner.
-- [ ] Test failure scanners/sinks không tạo unchecked secondary copies.
+- [ ] App, ORM, HTTP, trace, and APM logs omit raw tokens/PII across normal and error flows.
+- [ ] Metric labels exclude emails, `learnerRef`, raw file paths, and signed URLs.
+- [ ] CI artifacts, failed test logs, and heap dumps enforce synthetic fixtures and TTLs.
+- [ ] Kafka keys/headers/bodies, outboxes, retries, DLQs, and CDC scopes audited/tested.
+- [ ] BI/warehouse raw downloads, materialized views, and query histories governed.
+- [ ] AI/RAG prompts, tool payloads, retrieved chunks, responses, and provider logs audited.
+- [ ] Provider data-use, training, and retention terms verified for exact live accounts/tiers.
+- [ ] Vendor SDK outbound fields obey contracts without silent unapproved fallbacks.
+- [ ] Third-party backups, logs, and subprocessors carry owners and assurance grades.
+- [ ] Test scanners and sinks spawn zero unchecked secondary copies.
 
-### F. Retention, quarantine và deletion
+### F. Retention, Quarantine, and Deletion
 
-- [ ] Quarantine objects có IAM, owner, expiry/hold và safe reviewer access.
-- [ ] Release-from-quarantine chỉ áp exact content/recipient/purpose/version đã duyệt.
-- [ ] Đã track source→export→staging→versions→recipient/backup copies.
-- [ ] Disposition stages không gộp REQUESTED/ACKNOWLEDGED với VERIFIED.
-- [ ] Legal holds/DR dependencies được review trước destructive cleanup.
-- [ ] Backup restore/CDC replay không resurrect deleted subjects khi không hợp lệ.
-- [ ] HTTP 202/404 không được sử dụng sai làm chứng minh physical purge toàn hệ thống.
-- [ ] Recipient link revocation được phân biệt với downloaded/offline copies.
-- [ ] DLP evidence/samples không chứa raw PII/secrets không cần thiết.
-- [ ] Unknown/unobserved copies được báo minh bạch với assigned owner.
+- [ ] Quarantined objects enforce IAM, ownership, TTL/holds, and safe reviewer views.
+- [ ] Quarantine releases bind strictly to exact content/recipient/purpose/version approvals.
+- [ ] `source → export → staging → versions → recipient/backup` copies tracked end-to-end.
+- [ ] Disposition states separate `REQUESTED`/`ACKNOWLEDGED` from `VERIFIED`.
+- [ ] Legal holds and DR links checked before destructive cleanup.
+- [ ] Backup restores and CDC replays never resurrect deleted subjects improperly.
+- [ ] HTTP 202/404 never misused as proof of system-wide physical purge.
+- [ ] Revoking access links clearly distinguished from erasing local downloads.
+- [ ] DLP evidence and snippets omit raw PII/secrets unless held under tight forensics rules.
+- [ ] Unknown/unobservable copies clearly reported with assigned owners.
 
-### G. Incident response và deployment
+### G. Incident Response and Deployment
 
-- [ ] Alert route đến SOC/on-call đúng và synthetic high-risk drill đã được thực hiện.
-- [ ] Safe reason codes/correlation refs và severity thresholds được dùng trong incident events.
-- [ ] Incident runbook biết xử lý exposure, false positive, scanner outage và vendor disclosure.
-- [ ] Policy config/agent/rule/model versions effective tại production enforcement points được xác minh.
-- [ ] Có rollout plan monitor→pilot→prevent và controlled rollback.
-- [ ] Không có global “temporary disable” không expiry/owner.
-- [ ] Có monitoring scanner health, stale agents, queue, blocks, FP/FN, unknown flow count.
-- [ ] Critical positive/negative/boundary/failure tests đã PASS cho release scope.
-- [ ] Pending critical findings/exception/residual risks đã được review bởi authority phù hợp.
-- [ ] Production checklist có **test run refs, evidence methods, limitations, approver và sign-off** đúng phiên bản release.
+- [ ] Alerts route cleanly to SOC/on-call verified via synthetic high-risk drills.
+- [ ] Incident events carry safe reason codes, `correlationRef`s, and risk tiers.
+- [ ] Runbooks handle active leaks, false positives, scanner outages, and vendor exposures.
+- [ ] Runtime policy configs, agent builds, rules, and models match verified versions at PEPs.
+- [ ] Phased rollout plan spans `monitor → pilot → prevent` plus controlled rollback.
+- [ ] No `"temporary disable"` exists lacking expiry and owner.
+- [ ] Monitoring tracks scanner health, stale agents, queue lag, blocks, FP/FN, and unknowns.
+- [ ] Critical positive/negative/boundary/fault tests passed for exact release scope.
+- [ ] Open critical findings, exceptions, and residual risks reviewed by proper authorities.
+- [ ] Production checklist locks **test run refs, evidence methods, limitations, approver, and sign-off** to release versions.
 
-### H. Kết luận của checklist
+### H. Checklist Conclusion
 
-Đánh dấu **DONE_IN_DEFINED_SCOPE** chỉ khi các hạng mục bắt buộc theo risk/flow có evidence và các giới hạn được chấp nhận có thẩm quyền. Với critical untested route, uncertain scanner behavior hay unidentified recipient, trả **NO-GO/REVIEW_REQUIRED**. Các noncritical deferred items phải có owner, target action, expiry và compensating controls — không biến lỗ hổng kiểm thử thành PASS.
+Mark **`DONE_IN_DEFINED_SCOPE`** only when mandatory risk/flow criteria hold evidence and formal authorities accept documented limits. Return **`NO-GO`/`REVIEW_REQUIRED`** whenever critical routes stay untested, scanner behaviors remain uncertain, or recipients stay unidentified. Deferred non-critical items require owners, actions, deadlines, and compensating controls—never mark test gaps `PASS`.
 
-## 40. Tổng kết và cách duy trì DLP sau production
+## 40. Summary and Sustaining DLP Post-Production
 
-### 40.1. Từ checkbox tới kiểm soát thực
+### 40.1. Moving From Checkboxes to Real Controls
 
-“Đã kiểm thử DLP” không có nghĩa dashboard xanh, rule có tồn tại hoặc gửi thử một email. Một test đáng tin chứng minh **dữ liệu nào, qua channel nào, actor/purpose/recipient nào, rule/version nào, decision nào và thực tế dữ liệu có tới đích không**.
+"DLP tested" means more than a green dashboard, saved rules, or a single test email. Reliable tests verify **exact data, channel, actor/purpose/recipient, rule/version, policy verdict, and whether bytes actually reached destinations**.
 
-### 40.2. Chặn từ nơi phù hợp
+### 40.2. Enforce at the Right Boundary
 
-Ưu tiên minimize/authorize tại source và application egress; DLP detector ở email/cloud/endpoint/CI/AI là các lớp bổ sung. Nếu scanner bất đồng bộ, file phải restricted cho tới khi có verdict hợp lệ trước publish; không gọi post-exposure finding là prevention.
+Minimize and authorize at the source and application egress first; email/cloud/endpoint/CI/AI DLP provide defense in depth. Wherever scanners run asynchronously, hold files in private staging until verdicts arrive rather than mistaking post-exposure detection for prevention.
 
-### 40.3. Đo nhiều khía cạnh
+### 40.3. Measure Across Dimensions
 
-Một detector có precision tốt nhưng không thấy Kafka/AI/vendor traffic vẫn có coverage gap; một control block mọi thứ có thể làm hỏng nghiệp vụ. Chất lượng cần detector metrics, enforcement/delivery validation, coverage, latency, failure behavior, positive paths và user impact.
+High detector precision means little if Kafka/AI/vendor streams sit outside scanner view, while blanket blocking breaks operations. Measure detector accuracy, enforcement/delivery results, flow coverage, latency, failure behavior, positive regressions, and user friction together.
 
-### 40.4. Giữ synthetic tests an toàn
+### 40.4. Keep Synthetic Suites Safe
 
-Tạo canaries nonfunctional, đánh giá ground truth theo detector capability, không đưa real learner data/tokens vào test artifacts. DLP test evidence phải safe và time-bound, tránh phát sinh bản sao nhạy từ hoạt động kiểm.
+Build nonfunctional canaries matched to detector semantics without inserting real learner records or live secrets into test files. Keep DLP evidence redacted and timebound so assurance never spawns secondary leaks.
 
-### 40.5. Phân biệt kiểm thử với compliance
+### 40.5. Separate Testing From Formal Compliance
 
-PASS_IN_SCOPE là bằng chứng một số tình huống/cấu hình hoạt động đúng. Nó **không** tự chứng minh legal compliance, tất cả bản sao đã xóa, mọi vendor có retention phù hợp hay AI model đã quên data. Những kết luận đó cần authority, các kiểm soát khác và evidence chuyên biệt.
+`PASS_IN_SCOPE` proves specific tested flows and configs operated as intended—it never **automatically certifies legal compliance, proves every copy vanished, verifies vendor internal retention, or unlearns AI models**. Those determinations require authorized owners, complementary controls, and targeted proof.
 
-### 40.6. Chính sách phải theo kịp sản phẩm
+### 40.6. Policies Must Keep Pace With Product Changes
 
-Thêm data field, đổi recipient, mở API export, nâng scanner/model, thay cloud region, bật AI tool hoặc mở CI sink mới đều có thể làm test cũ STALE. Release gate phải version-bound, có test regression và continuous monitoring.
+Adding fields, changing recipients, opening API exports, upgrading scanners/models, shifting cloud regions, enabling AI tools, or adding CI sinks renders earlier tests `STALE`. Bind release gates to exact versions backed by regressions and continuous monitoring.
 
-### 40.7. Chuỗi thực hành cho module
+### 40.7. Module Practice Chain
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chuỗi đúng là **inventory và phân loại → purpose/necessity/recipient → hạn chế thu thập và field/row scope → authorized egress point → DLP detection + policy decision + enforcement → synthetic positive/negative/fault tests → protected storage/quarantine/logging → retention/deletion assurance → monitoring/incident/retest → evidence-based sign-off**.
+Within `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, the proper sequence is **inventory & classify → define purpose/necessity/recipients → minimize collection & field/row scopes → enforce authorized egress → run DLP detection + policy + enforcement → test synthetic positive/negative/fault suites → secure storage/quarantine/logs → govern retention/deletion → monitor/respond/retest → issue evidence-based sign-off**.
 
-### 40.8. Ghi nhớ và nguồn định hướng
+### 40.8. Three Key Takeaways and Guiding Sources
 
-Ba nguyên tắc chốt:
+Three core principles:
 
-1. **Một detector finding không là bằng chứng ngăn được rò rỉ.** Kiểm actual enforcement và recipient delivery ở trust boundary cần bảo vệ.
-2. **DLP phải kiểm cả đường cho phép, đường bị chặn và khi công cụ bị lỗi.** Positive tests, FP/FN/coverage, fail behavior và version drift đều thuộc production readiness.
-3. **Bằng chứng có phạm vi và vòng đời.** Không hứa bảo vệ mọi kênh, xóa vật lý mọi backup, hoặc compliance tuyệt đối từ một test. Quarantine, alerts, logs và vendor copies cũng phải được quản trị.
+1. **A detector alert does not prove prevention.** Test actual enforcement and recipient non-delivery at the target trust boundary.
+2. **DLP must validate permitted paths, blocked paths, and tool outages.** Positive suites, FP/FN/coverage, fail-safe semantics, and version drift belong in production readiness.
+3. **Evidence carries scope and lifecycle bounds.** Never promise universal channel protection, physical erasure across every backup, or absolute compliance from a single run—govern quarantines, alerts, logs, and vendor copies continuously.
 
-**Tài liệu tham khảo định hướng:** các khuyến nghị NIST về quản trị rủi ro an ninh và quyền riêng tư, ISO/IEC 27001/27002 classification/information transfer/security controls, OWASP Authorization/API Security/Logging/Data Protection guidance, Spring Boot/Spring Security/JUnit/Micrometer documentation, PostgreSQL/Kafka/cloud object IAM/versioning/lifecycle documentation, và tài liệu chính thức của DLP/mail/endpoint/cloud/AI vendors về detector modes, supported formats, quarantine, monitoring, data processing terms. YAML, SQL, Java, JSON, PromQL, Mermaid, IDs, policies và kịch bản trong bài **chỉ là ví dụ học tập**; không phải cấu hình production sẵn dùng, kết quả kiểm thử thực tế, phê duyệt pháp lý hoặc cam kết tuyệt đối về ngăn thất thoát. Trước áp dụng cần kiểm capability/phiên bản công cụ, risk/contract, IAM, release scope, actual enforcement path và evidence tại môi trường có thẩm quyền.
+**Guiding references:** NIST security and privacy risk management frameworks; ISO/IEC 27001/27002 classification, information transfer, and security controls; OWASP Authorization, API Security, Logging, and Data Protection guidance; Spring Boot, Spring Security, JUnit, and Micrometer docs; PostgreSQL, Kafka, and cloud object IAM/versioning/lifecycle references; and official DLP/mail/endpoint/cloud/AI vendor docs detailing detector modes, supported formats, quarantine, monitoring, and data-processing terms. YAML, SQL, Java, JSON, PromQL, Mermaid diagrams, IDs, policies, and scenarios herein are **educational examples only**—never turn-key production configs, real test results, legal approvals, or absolute leak warranties. Prior to adoption, inspect live tool versions/capabilities, contracts/risks, IAM, release scope, runtime enforcement paths, and evidence within an authorized environment.

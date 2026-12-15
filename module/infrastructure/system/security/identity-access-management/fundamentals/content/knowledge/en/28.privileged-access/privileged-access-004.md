@@ -1,153 +1,153 @@
-# Just-in-time privilege: cấp đặc quyền đúng lúc cần sử dụng
+# Just-in-Time Privilege: Granting Privileges Right When Needed
 
-## 1. Bài toán của đặc quyền thường trực
+## 1. The Problem of Standing Privileges
 
-Một kỹ sư vận hành có thể chỉ cần quyền quản trị production trong khoảng thời gian ngắn để xử lý sự cố. Nếu quyền đó luôn hoạt động, tài khoản bị chiếm vào bất kỳ thời điểm nào cũng có thể trở thành đường truy cập đặc quyền.
+An operations engineer may only need production administrative permissions for a short period to handle an incident. If those permissions are always active, compromising the account at any point can become a privileged access path.
 
-**Just-in-time privilege**, thường viết là **JIT privilege**, là cách cấp hoặc kích hoạt quyền khi có nhu cầu hợp lệ, trong một phạm vi và khoảng thời gian được xác định, rồi kết thúc quyền khi nhu cầu hoặc thời hạn không còn.
+**Just-in-time privilege**, often written as **JIT privilege**, is the practice of granting or activating permissions only when there is a valid need, within a defined scope and duration, and terminating the permissions once the need or time limit ends.
 
-Ví dụ, Linh trực vận hành hệ thống thanh toán. Tài khoản hằng ngày của Linh được xem các thông tin vận hành cơ bản. Khi cần khởi động lại một dịch vụ production để xử lý sự cố, Linh yêu cầu một quyền tạm thời cho đúng dịch vụ và đúng hành động. Sau cửa sổ được cấp, quyền tạm thời phải không còn được tài nguyên chấp nhận.
+For example, Linh is on call for payment system operations. Linh's daily account can view basic operational information. When needing to restart a production service to resolve an incident, Linh requests temporary permission for that exact service and action. After the granted window, the temporary permission must no longer be accepted by the resource.
 
-JIT giúp giảm thời gian một chủ thể có đặc quyền hoạt động. Nó không tự bảo đảm quyền được cấp là tối thiểu, hành động là an toàn hoặc tài khoản không thể bị lạm dụng trong lúc quyền đang có hiệu lực. Vì vậy, thiết kế phải kết hợp giới hạn thời gian với phạm vi quyền, điều kiện kích hoạt và cơ chế thực thi tại tài nguyên.
+JIT reduces the duration a principal holds active privileges. It does not by itself guarantee the granted permissions are minimal, that actions are safe, or that the account cannot be abused while permissions are active. Therefore, designs must combine time limits with permission scope, activation conditions, and enforcement mechanisms at the resource.
 
-## 2. JIT khác gì với quyền tối thiểu và quyền tạm thời?
+## 2. How Does JIT Differ from Least Privilege and Temporary Permissions?
 
-| Khái niệm | Câu hỏi được giải quyết | Ví dụ |
+| Concept | Question addressed | Example |
 | --- | --- | --- |
-| Least privilege — nguyên tắc ít quyền nhất | Chủ thể cần những hành động và tài nguyên nào? | Chỉ cho khởi động lại dịch vụ A, không cho đọc mọi secret |
-| JIT privilege | Khi nào quyền đó được hoạt động và hoạt động trong bao lâu? | Kích hoạt quyền cho một lần xử lý sự cố trong 20 phút |
-| Just-enough access — truy cập vừa đủ | Phạm vi thao tác nào đủ cho công việc? | Cung cấp chức năng bảo trì hẹp thay vì shell quản trị toàn máy |
-| Credential ngắn hạn | Phương tiện xác thực được sử dụng trong bao lâu? | Token có hạn dùng ngắn |
+| Least privilege | Which actions and resources does the principal need? | Only allow restarting service A, not reading all secrets |
+| JIT privilege | When are those permissions active and for how long? | Activate permission for one incident response for 20 minutes |
+| Just-enough access | What operational scope suffices for the task? | Provide a narrow maintenance function instead of a full-host admin shell |
+| Short-lived credential | How long is the authentication credential usable? | Token with a short lifetime |
 
-Một quyền quản trị toàn hệ thống tồn tại trong 20 phút vẫn rất rộng trong 20 phút đó. Một token hết hạn nhanh cũng không tạo ra JIT nếu tài khoản có thể liên tục lấy token mới với quyền quản trị thường trực mà không cần đánh giá nhu cầu kích hoạt.
+System-wide administrative permissions existing for 20 minutes are still very broad during those 20 minutes. A rapidly expiring token does not create JIT either if the account can continuously obtain new tokens with standing administrative permissions without evaluating activation need.
 
-Ngược lại, một cơ chế JIT có thể sử dụng membership nhóm tạm thời, một grant có thời hạn, một phiên quản trị qua trung gian hoặc credential được cấp riêng cho công việc. Cần đánh giá kết quả cấp và thu hồi quyền, không chỉ tên gọi của giải pháp.
+Conversely, a JIT mechanism may use temporary group membership, a time-limited grant, a brokered administrative session, or credentials issued specifically for a task. Evaluate the actual outcomes of permission issuance and revocation, not merely the product's label.
 
-## 3. Tách điều kiện được kích hoạt khỏi quyền đang hoạt động
+## 3. Separating Eligibility from Active Permissions
 
-Trong nhiều mô hình, một người được **đủ điều kiện kích hoạt** một vai trò nhưng chưa có quyền hoạt động của vai trò đó.
+In many models, a person is **eligible to activate** a role without yet holding active permissions for that role.
 
-- **Eligibility:** chính sách xác định chủ thể có thể yêu cầu hoặc được xem xét kích hoạt quyền nào.
-- **Activation hoặc active grant:** quyết định cụ thể cho phép dùng quyền trong một ngữ cảnh và thời hạn.
+- **Eligibility:** policy defining which principals may request or be considered for activating a permission.
+- **Activation or active grant:** a specific decision allowing permission usage within a given context and duration.
 
-Ví dụ, Linh thuộc nhóm trực vận hành và có eligibility cho quyền bảo trì dịch vụ thanh toán. Khi chưa kích hoạt, tài khoản không được gọi chức năng bảo trì production. Khi yêu cầu được chấp nhận, hệ thống tạo một grant chỉ áp dụng cho dịch vụ đang xử lý.
+For example, Linh belongs to the operations on-call team and has eligibility for payment service maintenance permissions. When not activated, the account cannot invoke production maintenance functions. When a request is approved, the system creates a grant applying only to the service being handled.
 
-Eligibility cũng là dữ liệu nhạy cảm vì nó mở đường để nhận đặc quyền. Nó cần được quản lý theo vòng đời nhân sự, trách nhiệm trực và phạm vi công việc. Một nhân viên đã chuyển đội không nên giữ eligibility vô thời hạn chỉ vì hiện tại chưa có grant nào hoạt động.
+Eligibility is also sensitive data because it opens the path to receiving privileges. It must be managed along with personnel lifecycles, on-call duties, and job scope. An employee who has transferred teams should not retain eligibility indefinitely just because no grant is currently active.
 
-Việc gỡ eligibility và việc kết thúc grant đang hoạt động có thể là hai thao tác khác nhau. Hệ thống phải quy định rõ nếu một người mất điều kiện giữa chừng thì quyền đã kích hoạt được xử lý như thế nào.
+Removing eligibility and ending an active grant can be two separate operations. The system must specify how already-activated permissions are handled if a person loses eligibility mid-task.
 
-## 4. Mô tả một quyền JIT đủ rõ
+## 4. Describing a JIT Permission Clearly
 
-Một yêu cầu như “cho tôi quyền admin trong một lúc” chưa đủ để kiểm tra hoặc thực thi. Cần xác định những thành phần cụ thể.
+A request like "give me admin rights for a bit" is not specific enough to check or enforce. Specific components must be defined.
 
-| Thành phần | Ý nghĩa | Ví dụ khái niệm |
+| Component | Meaning | Conceptual example |
 | --- | --- | --- |
-| Chủ thể | Ai sẽ sử dụng quyền? | Tài khoản riêng của Linh |
-| Vai trò hoặc tập hành động | Được làm gì? | Khởi động lại dịch vụ thông qua chức năng bảo trì đã giới hạn |
-| Tài nguyên và môi trường | Quyền áp dụng ở đâu? | Dịch vụ `payment-api`, production |
-| Mục đích | Vì sao cần quyền? | Xử lý sự cố `INC-204` |
-| Khoảng hiệu lực | Khi nào bắt đầu và kết thúc? | Từ 14:00 đến trước 14:20 theo đồng hồ tin cậy của hệ thống |
-| Điều kiện | Cần thỏa điều gì khi cấp và sử dụng? | Eligibility hợp lệ, xác thực tăng cường phù hợp, yêu cầu được chấp nhận |
-| Kết thúc quyền | Cơ chế nào ngăn sử dụng sau khi hết hạn hoặc bị thu hồi? | Chính sách tài nguyên kiểm tra grant và trạng thái phiên theo thiết kế |
+| Principal | Who will use the permission? | Linh's personal account |
+| Role or action set | What can be done? | Restart service via a restricted maintenance function |
+| Resource and environment | Where does the permission apply? | Service `payment-api`, production |
+| Purpose | Why is the permission needed? | Handle incident `INC-204` |
+| Validity window | When does it start and end? | From 14:00 until before 14:20 per trusted system clock |
+| Conditions | What must be met upon grant and use? | Valid eligibility, appropriate step-up authentication, request approved |
+| Permission termination | Which mechanism prevents use after expiration or revocation? | Resource policy checks grant and session state as designed |
 
-Mục đích hoặc mã sự cố hỗ trợ giải trình, nhưng không tự chứng minh yêu cầu hợp lệ. Một mã sự cố do người dùng nhập phải được kiểm tra theo quy trình thích hợp nếu hệ thống dùng nó làm điều kiện quyết định.
+A purpose or incident ID supports accountability, but does not prove a request is valid on its own. A user-entered incident ID must be verified through an appropriate workflow if the system uses it as a decision condition.
 
-Tên vai trò cũng chưa đủ để hiểu quyền thực tế. Cần biết nó bao gồm những hành động nào, có quyền kế thừa nào khác và có thể tạo đường truy cập lâu dài hay không.
+Role names alone are also insufficient to understand actual permissions. You must know which actions are included, what other inherited permissions exist, and whether it can create persistent access paths.
 
-## 5. Vòng đời của một lần kích hoạt
+## 5. Lifecycle of an Activation
 
-Một luồng tổng quát có thể gồm các bước sau. Đây là mô hình khái niệm, không phải quy trình bắt buộc giống nhau cho mọi sản phẩm.
+A general flow may include the following steps. This is a conceptual model, not a mandatory identical workflow for every product.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu quyền với chủ thể và phạm vi cụ thể] --> B[Kiểm tra eligibility và chính sách]
-    B --> C{Đủ điều kiện?}
-    C -->|Không| D[Từ chối và ghi lý do]
-    C -->|Có| E[Xác thực tăng cường hoặc phê duyệt nếu chính sách yêu cầu]
-    E --> F{Được chấp nhận?}
-    F -->|Không| D
-    F -->|Có| G[Kích hoạt grant có giới hạn]
-    G --> H[Tài nguyên xác thực và kiểm tra quyền]
-    H --> I[Hết hạn hoặc thu hồi sớm]
-    I --> J[Chấm dứt hiệu lực và xử lý phiên liên quan]
-    J --> K[Xác minh và lưu bằng chứng]
+    A[Request permission with specific principal and scope] --> B[Check eligibility and policy]
+    B --> C{Eligible?}
+    C -->|No| D[Deny and log reason]
+    C -->|Yes| E[Step-up authentication or approval if required by policy]
+    E --> F{Approved?}
+    F -->|No| D
+    F -->|Yes| G[Activate bounded grant]
+    G --> H[Resource authenticates and checks permission]
+    H --> I[Expire or revoke early]
+    I --> J[Terminate effectiveness and handle related sessions]
+    J --> K[Verify and store evidence]
 ```
 
-### 5.1. Yêu cầu
+### 5.1. Request
 
-Yêu cầu phải gắn với principal sẽ sử dụng quyền, vai trò, tài nguyên, môi trường và thời lượng. Hệ thống không nên tin một trường tên người dùng tự khai khi danh tính thực đã được xác thực là người khác.
+Requests must tie to the principal that will use the permission, role, resource, environment, and duration. The system should not trust a self-declared username field when the actual authenticated identity is someone else.
 
-Nếu một dịch vụ gửi yêu cầu thay mặt người dùng, cần giữ rõ danh tính dịch vụ trung gian và người được đại diện. Điều đó giúp tránh việc bên gọi tùy ý xin quyền cho một chủ thể khác.
+If a service submits a request on behalf of a user, keep the intermediary service identity and the represented user distinct. This prevents callers from arbitrarily requesting permissions for another principal.
 
-### 5.2. Đánh giá và chấp nhận
+### 5.2. Evaluation and Acceptance
 
-Chính sách có thể sử dụng eligibility, trách nhiệm trực, trạng thái thiết bị, mức xác thực, loại tài nguyên và rủi ro hành động. Tùy trường hợp, quyết định có thể tự động hoặc cần một người có thẩm quyền xem xét.
+Policies may use eligibility, on-call duties, device state, authentication level, resource type, and action risk. Depending on the case, decisions may be automated or require review by an authorized person.
 
-Phê duyệt thủ công không phải định nghĩa bắt buộc của JIT. Điều bắt buộc về mặt thiết kế là quyết định cấp phải có cơ sở rõ và được thực thi đúng phạm vi. Với quyền nhạy cảm, tách người yêu cầu khỏi người phê duyệt có thể giúp giảm xung đột trách nhiệm.
+Manual approval is not a mandatory defining property of JIT. What is mandatory by design is that the grant decision has a clear basis and is enforced within the exact scope. For sensitive permissions, separating requester from approver helps reduce conflicts of duty.
 
-### 5.3. Kích hoạt
+### 5.3. Activation
 
-Sau khi được chấp nhận, hệ thống áp dụng grant hoặc mở phiên theo cơ chế đã chọn. Thời điểm được phê duyệt và thời điểm quyền thực sự hoạt động có thể khác nhau; thiết kế cần nêu rõ thời hạn được tính từ đâu.
+After acceptance, the system applies the grant or opens a session per the chosen mechanism. Approval time and the time permissions actually become active may differ; the design must state from where the duration is calculated.
 
-Nếu một yêu cầu đã được phê duyệt cho quyền đọc dữ liệu của tài nguyên A, việc thay nội dung yêu cầu sang quyền quản trị tài nguyên B phải làm mất hiệu lực quyết định cũ hoặc buộc đánh giá lại. Phê duyệt phải gắn với nội dung được chấp nhận, không chỉ với một mã yêu cầu chung.
+If a request was approved for read permission on resource A, changing the request content to administrative permission on resource B must invalidate the old decision or force re-evaluation. Approvals must bind to the accepted content, not merely a generic request ID.
 
-### 5.4. Sử dụng và kết thúc
+### 5.4. Usage and Termination
 
-Tài nguyên vẫn cần kiểm tra danh tính và quyền khi xử lý hành động. Khi grant hết hạn hoặc bị thu hồi sớm, hệ thống phải chấm dứt khả năng sử dụng theo mục tiêu đã đặt và xác minh hiệu lực tại những điểm liên quan.
+Resources still need to verify identity and permissions when processing actions. When a grant expires or is revoked early, the system must terminate usability per the stated objective and verify effectiveness at relevant points.
 
-Chuyển bản ghi điều phối sang trạng thái expired chưa đủ nếu tài nguyên vẫn chấp nhận credential hoặc phiên được tạo trước đó.
+Moving an orchestration record to an expired status is insufficient if the resource still accepts previously created credentials or sessions.
 
-## 6. Các cách thực hiện và điều kiện đi kèm
+## 6. Implementation Approaches and Accompanying Conditions
 
-| Cách thực hiện | Cách quyền được kích hoạt | Vấn đề cần kiểm tra |
+| Approach | How permissions activate | Issues to check |
 | --- | --- | --- |
-| Membership hoặc role assignment tạm thời | Thêm chủ thể vào nhóm hoặc vai trò rồi gỡ theo hạn | Độ trễ đồng bộ, cache và credential chứa quyền đã chụp tại lúc phát hành |
-| Grant có thời hạn tại điểm phân quyền | Tài nguyên hoặc bộ quyết định kiểm tra grant khi xử lý | Đồng hồ, độ sẵn sàng, cache và việc mọi đường truy cập có đi qua kiểm tra không |
-| Phiên quản trị qua trung gian | Mở một phiên với phạm vi và thời hạn được kiểm soát | Đường truy cập trực tiếp có thể đi vòng; cách chấm dứt phiên và tiến trình liên quan |
-| Credential tạm thời | Cấp credential sau quyết định JIT | Phạm vi, khả năng cấp tiếp, hạn dùng và việc thu hồi trước hạn |
+| Temporary membership or role assignment | Add principal to group or role, then remove at deadline | Sync latency, caches, and credentials holding permissions captured at issuance |
+| Time-limited grant at authorization point | Resource or decision engine checks grant during handling | Clocks, availability, caches, and whether all access paths go through checks |
+| Brokered administrative session | Open a session with controlled scope and duration | Direct access paths that could bypass; how sessions and related processes terminate |
+| Temporary credential | Issue credential following JIT decision | Scope, re-issuance capability, lifetime, and early revocation |
 
-Không có một cách duy nhất phù hợp cho mọi tài nguyên. Một hệ thống có thể kết hợp nhiều cách, chẳng hạn grant có thời hạn ở lớp IAM và một phiên quản trị giới hạn qua trung gian.
+No single approach fits all resources. A system may combine approaches, such as a time-limited grant at the IAM layer and a restricted brokered administrative session.
 
-Điều quan trọng là xác định điểm thực thi cuối cùng. Nếu người dùng vẫn giữ một khóa quản trị thường trực để truy cập trực tiếp cùng tài nguyên, việc đóng phiên JIT chưa loại bỏ được đường truy cập đó.
+What matters is identifying the final enforcement point. If the user still holds a standing administrative key to access the same resource directly, closing a JIT session does not remove that access path.
 
-## 7. Giới hạn thời gian phải có hiệu lực tại tài nguyên
+## 7. Time Limits Must Take Effect at the Resource
 
-### 7.1. Dùng thời gian từ nguồn tin cậy
+### 7.1. Use Time from a Trusted Source
 
-Thời điểm bắt đầu và kết thúc quyền phải được hệ thống thực thi xác định hoặc xác minh. Đồng hồ trình duyệt của người yêu cầu không phải nguồn có thẩm quyền để quyết định grant còn hiệu lực hay không.
+Start and end times of permissions must be determined or verified by the enforcing system. The requester's browser clock is not an authoritative source for deciding whether a grant remains valid.
 
-Một quy tắc minh họa có thể là:
+An illustrative rule might be:
 
 ```text
-Quyền chỉ hoạt động nếu:
-  grant đã được kích hoạt
-  grant chưa bị thu hồi
-  thời_gian_bắt_đầu <= thời_gian_hiện_tại < thời_gian_kết_thúc
-  principal, hành động và tài nguyên đều khớp grant
-  các điều kiện bắt buộc khác vẫn đạt theo chính sách
+Permission is active only if:
+  grant has been activated
+  grant has not been revoked
+  start_time <= current_time < end_time
+  principal, action, and resource all match the grant
+  other mandatory conditions remain satisfied per policy
 ```
 
-Quy tắc trên chỉ minh họa logic. Hệ thống còn cần xử lý lệch đồng hồ, độ trễ cập nhật và cách thể hiện múi giờ. Người dùng nên nhìn thấy thời hạn dễ hiểu, còn quyết định thực thi phải dùng mốc thời gian được diễn giải nhất quán.
+The rule above illustrates logic only. The system must also handle clock skew, update propagation delays, and time-zone representation. Users should see understandable deadlines, while enforcement decisions must use consistently interpreted timestamps.
 
-### 7.2. Token có thể giữ dấu vết của quyền cũ
+### 7.2. Tokens Can Retain Traces of Old Permissions
 
-Giả sử grant có hiệu lực từ 14:00 đến 14:20. Một token được phát hành lúc 14:19, có quyền đã được chụp trong token và hạn dùng đến 15:19. Nếu tài nguyên chỉ kiểm tra chữ ký cùng hạn token, không kiểm tra lại grant hoặc trạng thái thu hồi, quyền có thể tiếp tục được chấp nhận sau 14:20.
+Suppose a grant is valid from 14:00 to 14:20. A token is issued at 14:19 with permissions captured inside the token and a lifetime until 15:19. If the resource only checks the signature and token expiration without rechecking the grant or revocation status, permissions may continue to be accepted after 14:20.
 
-Trong mô hình đó, cần một thiết kế phù hợp để ràng buộc hiệu lực credential với grant hoặc để tài nguyên đánh giá lại quyền. Không thể kết luận chỉ từ việc role assignment đã được gỡ lúc 14:20.
+In that model, an appropriate design is needed to bind credential validity to the grant or have the resource re-evaluate permissions. You cannot conclude permissions ended solely because the role assignment was removed at 14:20.
 
-Ngược lại, một tài nguyên kiểm tra grant hiện tại cho mỗi hành động có thể có hành vi khác. Cần hiểu cơ chế thật, thay vì mặc định mọi token hoặc mọi cơ chế role đều có cùng cách thu hồi.
+Conversely, a resource checking the current grant for every action may behave differently. Understand the actual mechanism rather than assuming all tokens or all role mechanisms share the same revocation behavior.
 
-### 7.3. Phiên đang tồn tại cũng cần chính sách
+### 7.3. Existing Sessions Also Need a Policy
 
-Một phiên shell, kết nối cơ sở dữ liệu hoặc kênh quản trị có thể đã được thiết lập trong lúc quyền hoạt động. Khi cửa sổ JIT kết thúc, hệ thống phải xác định có đóng phiên, chặn lệnh mới, đánh giá lại quyền hay áp dụng cơ chế khác.
+A shell session, database connection, or administrative channel may have been established while permissions were active. When the JIT window ends, the system must define whether to close the session, block new commands, re-evaluate permissions, or apply another mechanism.
 
-Đóng kết nối không tự bảo đảm mọi công việc đã khởi chạy bị hoàn tác hoặc chấm dứt. Ví dụ, một tác vụ nền do người dùng khởi tạo có thể tiếp tục theo cơ chế của máy đích. Việc quản lý tiến trình hoặc công việc phát sinh cần được xét riêng khi mục tiêu yêu cầu điều đó.
+Closing a connection does not guarantee all launched jobs are rolled back or terminated. For example, a background task started by the user may continue per the target host's mechanism. Managing spawned processes or jobs must be examined separately when the objective requires it.
 
-## 8. Ví dụ: quyền bảo trì một dịch vụ production
+## 8. Example: Maintenance Permission on a Production Service
 
-Linh cần khởi động lại `payment-api` để xử lý sự cố. Giả sử hệ thống có một chức năng bảo trì chuyên biệt, được thiết kế chỉ cho phép khởi động lại dịch vụ đã chọn. Nó không cung cấp quyền sửa mọi cấu hình triển khai hoặc shell quản trị.
+Linh needs to restart `payment-api` to resolve an incident. Suppose the system has a dedicated maintenance function designed to allow only restarting the selected service. It does not provide permission to modify all deployment configurations or an administrative shell.
 
-Một grant khái niệm có thể được mô tả như sau:
+A conceptual grant can be described as follows:
 
 ```yaml
 subject: human:linh
@@ -158,86 +158,86 @@ startsAt: '14:00'
 endsAt: '14:20'
 ```
 
-Đây là ví dụ mô tả, không phải cấu hình của một nền tảng cụ thể. Một hệ thống thực tế phải có ngày, múi giờ hoặc mốc thời gian đầy đủ và các định danh được xác minh; những giá trị giờ trên chỉ để dễ theo dõi tình huống.
+This is an illustrative description, not configuration for a specific platform. An actual system must have dates, time zones or full timestamps, and verified identifiers; the hour values above are only to make the scenario easy to follow.
 
-Kết quả mong đợi:
+Expected results:
 
-| Tình huống | Quyết định theo grant minh họa |
+| Scenario | Decision per illustrative grant |
 | --- | --- |
-| Linh yêu cầu khởi động lại `payment-api` lúc 14:05, các điều kiện khác đều đạt | Có thể được cho phép |
-| Linh yêu cầu khởi động lại một dịch vụ khác | Bị từ chối vì ngoài phạm vi tài nguyên |
-| Linh yêu cầu đọc secret hoặc sửa chính sách IAM | Bị từ chối vì ngoài phạm vi hành động |
-| Một người khác sao chép mã grant rồi gọi | Không được coi là Linh chỉ vì biết mã grant |
-| Linh gọi sau thời điểm kết thúc | Không được chấp nhận bằng grant này |
-| Grant bị thu hồi sớm do phát hiện rủi ro | Bị xử lý theo cơ chế thu hồi đã thiết kế và được xác minh |
+| Linh requests restarting `payment-api` at 14:05, all other conditions met | May be allowed |
+| Linh requests restarting another service | Denied because out of resource scope |
+| Linh requests reading secrets or editing IAM policies | Denied because out of action scope |
+| Another person copies the grant ID and calls | Not treated as Linh merely by knowing the grant ID |
+| Linh calls after the end time | Not accepted under this grant |
+| Grant is revoked early due to detected risk | Handled per designed and verified revocation mechanism |
 
-Nếu nền tảng chỉ có một quyền sửa cấu hình rất rộng, đổi tên quyền đó thành `service.restart` không làm nó hẹp hơn. Cần một cơ chế thực thi thật sự giới hạn thao tác, hoặc phải thừa nhận phạm vi quyền thực tế khi đánh giá rủi ro.
+If the platform only has a very broad configuration-editing permission, renaming that permission to `service.restart` does not make it narrower. A mechanism that genuinely restricts the operation is needed, or the actual permission scope must be acknowledged when assessing risk.
 
-Sau khi sử dụng, log cần liên hệ được yêu cầu JIT, quyết định cấp, grant, hành động ở tài nguyên và việc kết thúc hiệu lực. Như vậy mới phân biệt được Linh đã được cấp gì với Linh thực sự đã làm gì.
+After usage, logs must correlate the JIT request, grant decision, grant, actions at the resource, and termination of effectiveness. Only then can you distinguish what Linh was granted from what Linh actually did.
 
-## 9. Xác thực tăng cường và phê duyệt cần gắn đúng yêu cầu
+## 9. Step-Up Authentication and Approval Must Bind to the Exact Request
 
-JIT thường đi cùng xác thực tăng cường cho hành động đặc quyền, nhưng xác thực và phân quyền vẫn là hai quyết định riêng. Người dùng xác thực mạnh có thể vẫn không đủ điều kiện nhận một vai trò quản trị cụ thể.
+JIT often accompanies step-up authentication for privileged actions, yet authentication and authorization remain two separate decisions. A strongly authenticated user may still be ineligible to receive a specific administrative role.
 
-Nếu chính sách yêu cầu xác thực gần thời điểm kích hoạt, hệ thống cần kiểm tra bằng chứng xác thực phù hợp. Một chuỗi do client tự gửi như `mfa=true` không thể thay thế kết quả đã được nguồn tin cậy xác nhận.
+If policy requires authentication close to activation time, the system must verify appropriate authentication evidence. A client-sent string like `mfa=true` cannot replace results confirmed by a trusted source.
 
-Tương tự, người phê duyệt cần biết đang chấp nhận chủ thể nào, hành động nào, tài nguyên nào và thời lượng bao lâu. Nếu họ chỉ thấy một thông báo chung “Approve admin access”, việc đánh giá phạm vi rất dễ thiếu chính xác.
+Similarly, approvers need to know which principal, which action, which resource, and for what duration they are approving. If they see only a generic "Approve admin access" prompt, scope assessment easily becomes inaccurate.
 
-Một số nguyên tắc cần được thực thi theo chính sách là:
+Several principles to enforce per policy include:
 
-- Người phê duyệt có thẩm quyền cho đúng loại tài nguyên và phạm vi.
-- Không cho phép sửa nội dung đã được chấp nhận mà vẫn dùng quyết định cũ.
-- Quyết định cũ không được phát lại để tạo một grant mới ngoài điều kiện đã cho phép.
-- Người dùng không được tự tăng thời lượng hoặc chuyển sang vai trò rộng hơn qua một tham số yêu cầu.
+- Approvers have authority for the right resource type and scope.
+- Modifying approved content while keeping the old decision is not allowed.
+- Old decisions cannot be replayed to create a new grant outside permitted conditions.
+- Users cannot self-increase duration or switch to a broader role through a request parameter.
 
-Gia hạn cũng là một quyết định cấp quyền. Làm mới phiên đăng nhập hoặc mở lại trình duyệt không nên tự động bắt đầu lại cửa sổ đặc quyền. Nếu công việc cần thêm thời gian, chính sách phải nêu rõ điều kiện gia hạn và giới hạn tổng thời gian, nếu có.
+Extension is also a permission-granting decision. Refreshing a login session or reopening a browser should not automatically restart the privileged window. If the work needs more time, policy must state extension conditions and total time limits, if any.
 
-## 10. Giảm thời gian quyền hoạt động nhưng không để lại quyền lâu dài
+## 10. Reducing Active Permission Time Without Leaving Persistent Permissions
 
-Một grant chỉ tồn tại vài phút vẫn có thể được dùng để tạo một đường truy cập lâu dài nếu phạm vi quá rộng. Chẳng hạn, một quyền cho phép tạo khóa mới, sửa chính sách truy cập hoặc tạo một tài khoản quản trị khác có thể để lại tác động sau khi grant ban đầu hết hạn.
+A grant lasting only a few minutes can still be used to create a long-lived access path if its scope is too broad. For instance, a permission allowing key creation, access policy changes, or creation of another administrative account can leave effects after the initial grant expires.
 
-Do đó, cần xem xét cả **quyền trực tiếp** và **khả năng tạo quyền hoặc cơ chế truy cập dẫn xuất**. JIT giới hạn thời gian sử dụng grant ban đầu; nó không tự xóa mọi đối tượng hoặc thay đổi được tạo trong khoảng đó.
+Therefore, consider both **direct permissions** and **capabilities to create derived permissions or access mechanisms**. JIT limits the usage window of the initial grant; it does not automatically delete objects or changes created during that window.
 
-Khi thiết kế quyền cho một công việc, cần hỏi:
+When designing permissions for a task, ask:
 
-1. Chủ thể có thể ủy quyền tiếp hoặc cấp quyền cho một danh tính khác không?
-2. Chủ thể có thể tạo credential dài hạn hoặc lấy một secret khác không?
-3. Chủ thể có thể sửa cơ chế kiểm toán hoặc đường thực thi quyền không?
-4. Công việc có thể thực hiện bằng một chức năng hẹp hơn không?
+1. Can the principal further delegate or grant permissions to another identity?
+2. Can the principal create long-lived credentials or retrieve another secret?
+3. Can the principal modify audit mechanisms or permission enforcement paths?
+4. Can the task be performed with a narrower function?
 
-Không phải mọi quyền quản trị đều có thể tách nhỏ hoàn toàn. Khi phải cấp quyền rộng để phục vụ công việc thực tế, cần biết phạm vi đó và theo dõi các thay đổi phát sinh, thay vì coi thời hạn ngắn là đủ để loại bỏ mọi tác động lâu dài.
+Not every administrative permission can be completely split into tiny pieces. When broad permissions must be granted for practical work, know that scope and track resulting changes rather than treating short duration as sufficient to eliminate all long-term impacts.
 
-## 11. JIT cho workload và tác vụ tự động
+## 11. JIT for Workloads and Automated Tasks
 
-JIT privilege không chỉ áp dụng cho con người. Một pipeline triển khai có thể cần quyền thay đổi một dịch vụ production trong khoảng thời gian thực hiện một lần triển khai, rồi kết thúc quyền khi công việc hoàn tất.
+JIT privilege does not apply only to humans. A deployment pipeline may need permission to modify a production service for the duration of a single deployment, then terminate the permission when the job completes.
 
-Workload thường không thể chờ nhập MFA cho từng API call. Quyết định cấp có thể dựa trên bằng chứng và chính sách của hệ thống tự động: danh tính pipeline, môi trường thực thi, ngữ cảnh job và phạm vi triển khai đã được chấp nhận.
+Workloads usually cannot wait for interactive MFA on each API call. Grant decisions can rely on evidence and policies of the automated system: pipeline identity, execution environment, job context, and approved deployment scope.
 
-Các thuộc tính này phải có nguồn tin cậy phù hợp. Nếu pipeline chỉ tự khai `environment=production` hoặc `approved=true`, hệ thống chưa có cơ sở để cấp đặc quyền production. Người có quyền sửa pipeline hoặc giả mạo môi trường chạy cũng có thể ảnh hưởng đường cấp quyền, nên quyền quản trị cơ sở tự động hóa cần được xem xét cùng thiết kế JIT.
+These attributes must come from appropriately trusted sources. If a pipeline merely self-declares `environment=production` or `approved=true`, the system lacks grounds to grant production privileges. Anyone permitted to edit the pipeline or spoof the runtime environment can also affect the permission path, so administration permissions over automation infrastructure must be reviewed alongside JIT design.
 
-Một mô hình hợp lý phải giữ riêng danh tính workload thực thi và dấu vết người hoặc quy trình đã chấp nhận triển khai. Sau khi job kết thúc, việc dừng cấp mới và xử lý credential còn hiệu lực cần được xác định rõ.
+A sound model must keep the executing workload identity separate from the trail of the human or process that approved the deployment. After the job finishes, halting new issuance and handling still-valid credentials must be clearly defined.
 
-## 12. Khi việc cấp hoặc thu hồi gặp lỗi
+## 12. When Granting or Revocation Fails
 
-JIT phụ thuộc vào các thành phần đánh giá, cấp và thực thi quyền. Cần xử lý cả lỗi kích hoạt lẫn lỗi kết thúc quyền.
+JIT depends on components that evaluate, grant, and enforce permissions. Both activation failures and permission-termination failures must be handled.
 
-| Tình huống | Điều cần xác định |
+| Situation | What needs to be defined |
 | --- | --- |
-| Yêu cầu kích hoạt hết thời gian chờ | Grant có được tạo hay chưa; tránh tạo trùng khi retry |
-| Bên cấp đã tạo grant nhưng tài nguyên chưa đồng bộ | Khi nào quyền có hiệu lực và người dùng sẽ nhận thông tin gì |
-| Tác vụ gỡ quyền gặp lỗi | Grant còn có thể sử dụng ở đâu; cần phát hiện và xử lý ra sao |
-| Tài nguyên dùng cache quyết định cũ | Giới hạn độ trễ và khả năng thu hồi trước hạn |
-| Hệ thống phê duyệt không khả dụng | Cách duy trì vận hành theo chính sách, không tự cấp rộng cho mọi yêu cầu |
+| Activation request times out | Was the grant created or not; avoid duplicate creation on retry |
+| Issuer created grant but resource has not synced | When permissions take effect and what information the user receives |
+| Permission removal job fails | Where the grant remains usable; how to detect and handle |
+| Resource uses stale decision cache | Latency bounds and early revocation capability |
+| Approval system is unavailable | How to maintain operations per policy without auto-granting broad rights to all requests |
 
-Một cơ chế hết hạn tại điểm thực thi có thể giảm phụ thuộc vào một tác vụ dọn quyền chạy đúng giờ, nhưng vẫn cần kiểm tra việc triển khai thực tế. Nếu quyền chỉ hết khi một lịch nền xóa membership, lỗi của lịch đó có thể làm cửa sổ đặc quyền kéo dài ngoài dự kiến.
+An expiration mechanism at the enforcement point can reduce reliance on a background cleanup job running on time, but actual deployment still needs verification. If permissions only expire when a background schedule removes membership, failures in that schedule can extend the privilege window unexpectedly.
 
-Truy cập khẩn cấp, thường gọi là break-glass, cần một thiết kế riêng với phạm vi, người được sử dụng, bảo vệ credential, ghi nhận và rà soát sau sử dụng. Đây không phải lý do để mọi người giữ một khóa quản trị thường trực ngoài cơ chế JIT mà không được quản lý.
+Emergency access, often called break-glass, needs a separate design with scope, eligible users, credential protection, logging, and post-use review. This is not a reason for everyone to keep an unmanaged standing administrative key outside the JIT mechanism.
 
-## 13. Kiểm toán và xác minh hiệu quả
+## 13. Auditing and Verifying Effectiveness
 
-Các sự kiện cần liên hệ được với nhau gồm yêu cầu, kết quả kiểm tra điều kiện, xác thực tăng cường nếu có, quyết định chấp nhận, thời điểm kích hoạt, hành động tại tài nguyên, gia hạn và kết thúc hiệu lực.
+Events that must be linkable include request, condition check results, step-up authentication if applicable, acceptance decision, activation timestamp, actions at resource, extensions, and termination of effectiveness.
 
-Một bản ghi khái niệm có thể gồm:
+A conceptual record might include:
 
 ```text
 request_id: jit-684
@@ -251,33 +251,33 @@ activation_result: active
 termination_verification: recorded_separately
 ```
 
-Không cần ghi token, mật khẩu hoặc khóa riêng vào log để đạt khả năng truy vết. Cần giữ những định danh và thông tin quyết định đủ để đối chiếu sự kiện mà không làm lộ credential.
+Tokens, passwords, or private keys do not need to be logged to achieve traceability. Retain enough identifiers and decision info to reconcile events without exposing credentials.
 
-Việc đánh giá cơ chế JIT nên kiểm tra hành vi thực tế, chẳng hạn:
+Evaluating a JIT mechanism should test actual behavior, such as:
 
-- Trước kích hoạt, chủ thể chưa thực hiện được hành động đặc quyền.
-- Trong cửa sổ, chỉ đúng chủ thể và phạm vi đã cấp được chấp nhận.
-- Thay đổi nội dung đã phê duyệt hoặc phát lại quyết định không tạo quyền ngoài ý định.
-- Sau hết hạn hoặc thu hồi, các đường truy cập liên quan không còn chấp nhận quyền theo mục tiêu thiết kế.
-- Credential, phiên và thay đổi dẫn xuất được xử lý theo chính sách đã công bố.
+- Prior to activation, the principal cannot perform the privileged action.
+- During the window, only the exact principal and granted scope are accepted.
+- Altering approved content or replaying decisions does not grant unintended permissions.
+- After expiration or revocation, related access paths no longer accept the permission per design goals.
+- Credentials, sessions, and derived changes are handled per published policy.
 
-Số lượng yêu cầu được phê duyệt không tự đo được hiệu quả giảm đặc quyền. Những dữ liệu hữu ích hơn gồm thời gian quyền thực sự hoạt động, phạm vi quyền đã cấp, các grant tồn đọng, độ trễ thu hồi, tần suất sử dụng đường khẩn cấp và những lần quyền tạm thời tạo ra quyền lâu dài.
+The count of approved requests does not by itself measure privilege-reduction effectiveness. More useful data includes how long permissions are actually active, scope of granted permissions, lingering grants, revocation latency, frequency of emergency path usage, and instances where temporary permissions created persistent permissions.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-| Sai lầm | Vấn đề tạo ra | Hướng xử lý |
+| Mistake | Problem created | Remediation approach |
 | --- | --- | --- |
-| Cấp quyền admin rộng trong vài phút rồi coi là ít quyền nhất | Phạm vi tác động vẫn rất lớn trong cửa sổ đó | Kết hợp JIT với quyền vừa đủ cho hành động và tài nguyên |
-| Chỉ đặt hạn ở giao diện yêu cầu | Tài nguyên có thể không thực thi hạn đó | Kiểm tra thời gian và trạng thái tại các điểm thực thi phù hợp |
-| Token hoặc phiên vượt xa hạn grant | Quyền tiếp tục được chấp nhận sau khi bản ghi đã hết hạn | Ràng buộc hiệu lực hoặc đánh giá lại quyền theo cơ chế thực tế |
-| Giữ đường quản trị trực tiếp ngoài JIT | Chủ thể có thể bỏ qua quy trình kích hoạt | Quản lý đầy đủ các đường truy cập đặc quyền |
-| Gỡ eligibility rồi mặc định grant hiện tại đã mất | Quyền đang hoạt động có thể chưa bị thu hồi | Xử lý rõ eligibility và grant đang có |
-| Cho sửa tài nguyên sau khi được phê duyệt | Quyết định cũ có thể bị dùng cho mục tiêu khác | Gắn quyết định với nội dung yêu cầu và kiểm tra lại khi thay đổi |
-| Cho gia hạn vô hạn mà không đánh giá lại | Đặc quyền tạm thời trở thành thường trực trên thực tế | Định nghĩa điều kiện gia hạn và theo dõi thời gian sử dụng |
-| Chỉ ghi log cấp quyền, không kiểm tra kết thúc | Không biết quyền đã thực sự mất hiệu lực hay chưa | Giữ bằng chứng thu hồi và hành vi tại tài nguyên |
+| Granting broad admin rights for a few minutes and calling it least privilege | Impact scope remains massive during that window | Combine JIT with just-enough permissions for actions and resources |
+| Placing time limits only in the request UI | Resources may not enforce those limits | Check time and state at appropriate enforcement points |
+| Tokens or sessions far outlive grant deadline | Permissions continue to be accepted after record expires | Bind validity or re-evaluate permissions per actual mechanism |
+| Keeping direct admin paths outside JIT | Principals can bypass activation workflows | Manage all privileged access paths comprehensively |
+| Removing eligibility and assuming current grant is gone | Active permissions may remain unrevoked | Handle eligibility and active grants explicitly |
+| Allowing resource edits after approval | Old decision can be applied to another target | Bind decision to request content and recheck on change |
+| Allowing infinite extensions without re-evaluation | Temporary privilege becomes standing in practice | Define extension conditions and track usage duration |
+| Logging only permission grants without verifying termination | Unknown whether permissions actually lost effectiveness | Retain revocation evidence and behavior at resources |
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-JIT privilege giảm đặc quyền thường trực bằng cách gắn quyền hoạt động với nhu cầu, phạm vi và thời hạn cụ thể. Eligibility, quyết định kích hoạt, credential và hiệu lực tại tài nguyên là các lớp cần được phân biệt và liên kết đúng.
+JIT privilege reduces standing privileges by binding active permissions to specific needs, scopes, and time limits. Eligibility, activation decisions, credentials, and effectiveness at resources are distinct layers that must be separated and properly linked.
 
-Một cơ chế JIT có giá trị khi chủ thể chưa có quyền trước lúc cần, chỉ dùng được quyền phù hợp trong cửa sổ được chấp nhận và không tiếp tục giữ đường truy cập ngoài ý định sau khi cửa sổ kết thúc. Giới hạn thời gian phải đi cùng nguyên tắc ít quyền nhất, quản lý phiên và kiểm toán toàn bộ vòng đời grant.
+A JIT mechanism is valuable when the principal has no permission before it is needed, can use only appropriate permissions within the approved window, and retains no unintended access path after the window ends. Time limits must accompany least privilege, session management, and auditing across the entire grant lifecycle.

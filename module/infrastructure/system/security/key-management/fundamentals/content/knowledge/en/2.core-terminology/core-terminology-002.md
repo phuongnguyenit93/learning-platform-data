@@ -1,116 +1,116 @@
-# Key pair – Cặp khóa công khai và khóa bí mật
+# Key Pair – Public Key and Private Key
 
-**Key pair** (cặp khóa) là hai khóa mật mã liên hệ với nhau về mặt toán học trong một hệ mật mã bất đối xứng:
+A **key pair** consists of two mathematically related cryptographic keys in an asymmetric cryptosystem:
 
-- **Public key (khóa công khai):** có thể phân phối cho người khác để xác minh chữ ký, mã hóa hoặc tham gia thiết lập bí mật chung, tùy thuật toán.
-- **Private key (khóa bí mật):** do chủ sở hữu kiểm soát; được dùng để ký, giải mã hoặc tham gia thiết lập bí mật chung, tùy thuật toán. Đây là thành phần phải bảo vệ nghiêm ngặt.
+- **Public key:** can be distributed to others to verify signatures, encrypt data, or participate in establishing a shared secret, depending on the algorithm.
+- **Private key:** controlled by the owner; used to sign, decrypt, or participate in establishing a shared secret, depending on the algorithm. This is the component that must be strictly protected.
 
-Một cặp khóa được tạo bằng thuật toán sinh khóa phù hợp. Với thuật toán và tham số an toàn, việc biết public key không cho phép suy ra private key bằng năng lực tính toán thực tế. Hai khóa **không thể hoán đổi vai trò tùy ý**: khả năng sử dụng phụ thuộc vào thuật toán và mục đích sinh khóa.
+A key pair is generated using an appropriate key generation algorithm. With secure algorithms and parameters, knowing the public key does not allow deriving the private key with practical computing power. The two keys **cannot swap roles arbitrarily**: usage capabilities depend on the algorithm and the purpose for which the key was generated.
 
-Trong quản lý khóa mật mã (**SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**), hiểu key pair là nền tảng để thiết kế vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy**. Key pair kết nối các chủ đề mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+In cryptographic key management (**SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**), understanding key pairs is foundational to designing the key lifecycle from **generation, provisioning, storage, usage, rotation, and revocation to destruction**. Key pairs connect the topics of symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Key pair dùng để làm gì?
+## 1. What Are Key Pairs Used For?
 
-### 1.1. Ký số và xác minh chữ ký
+### 1.1. Digital Signing and Signature Verification
 
-Chủ sở hữu dùng **private key để ký** một thông điệp (hoặc dữ liệu đã được xử lý theo thuật toán chữ ký). Người nhận dùng **public key tương ứng để xác minh** chữ ký. Nếu chữ ký hợp lệ và khóa công khai đã được xác thực là thuộc về đúng chủ thể, người nhận có cơ sở tin rằng dữ liệu không bị thay đổi sau khi ký và chữ ký được tạo bởi bên kiểm soát private key.
+The owner uses the **private key to sign** a message (or data processed according to the signature algorithm). The recipient uses the corresponding **public key to verify** the signature. If the signature is valid and the public key has been authenticated as belonging to the correct subject, the recipient has grounds to trust that the data was not modified after signing and that the signature was created by the party controlling the private key.
 
 ~~~mermaid
 flowchart LR
-    A["Thông điệp"] --> B["Ký bằng private key"]
-    P["Private key: giữ bí mật"] --> B
-    B --> C["Thông điệp + chữ ký"]
-    C --> D["Xác minh bằng public key"]
-    U["Public key: đã xác thực chủ sở hữu"] --> D
-    D --> E{"Chữ ký hợp lệ?"}
-    E -->|Có| F["Chấp nhận tính toàn vẹn và nguồn ký theo chính sách"]
-    E -->|Không| G["Từ chối"]
+    A["Message"] --> B["Sign with private key"]
+    P["Private key: keep secret"] --> B
+    B --> C["Message + signature"]
+    C --> D["Verify with public key"]
+    U["Public key: owner authenticated"] --> D
+    D --> E{"Valid signature?"}
+    E -->|Yes| F["Accept integrity and signing origin per policy"]
+    E -->|No| G["Reject"]
 ~~~
 
-Ví dụ: dịch vụ phát hành token ký JWT bằng private key; các dịch vụ nhận token xác minh chữ ký bằng public key tương ứng. **Chữ ký không mã hóa nội dung**: dữ liệu token vẫn có thể đọc được nếu không có lớp mã hóa riêng. Việc xác minh còn phải kiểm tra thuật toán được cho phép, thời hạn, bên phát hành, đối tượng nhận và các điều kiện nghiệp vụ.
+Example: a token-issuing service signs a JWT with its private key; services receiving the token verify the signature with the corresponding public key. **Signing does not encrypt content**: the token data remains readable without a separate encryption layer. Verification must also check allowed algorithms, expiration, issuer, audience, and business conditions.
 
-### 1.2. Mã hóa bất đối xứng và giải mã
+### 1.2. Asymmetric Encryption and Decryption
 
-Với **thuật toán hỗ trợ mã hóa** như RSA-OAEP, bên gửi có thể mã hóa một lượng dữ liệu nhỏ bằng public key của người nhận; chỉ bên giữ private key tương ứng mới giải mã được. Trong hệ thống thực tế, người ta thường **mã hóa dữ liệu lớn bằng khóa đối xứng** (chẳng hạn AES-GCM) rồi dùng cơ chế bất đối xứng thích hợp để bảo vệ khóa đối xứng đó.
+With an **algorithm that supports encryption** such as RSA-OAEP, the sender can encrypt a small amount of data using the recipient's public key; only the party holding the corresponding private key can decrypt it. In real-world systems, people typically **encrypt large data with a symmetric key** (such as AES-GCM) and then use an appropriate asymmetric mechanism to protect that symmetric key.
 
-Ví dụ quy trình hybrid encryption:
+Example hybrid encryption flow:
 
-1. Sinh một **data encryption key (DEK)** ngẫu nhiên để mã hóa tệp bằng thuật toán mã hóa xác thực, chẳng hạn AES-GCM.
-2. Bảo vệ DEK bằng khóa công khai của người nhận qua một cơ chế chuẩn phù hợp, chẳng hạn RSA-OAEP cho đầu vào đủ nhỏ hoặc một cơ chế mã hóa lai như HPKE.
-3. Lưu hoặc truyền bản mã dữ liệu cùng DEK đã được bảo vệ và thông tin cần thiết (thuật toán, nonce, phiên bản khóa).
-4. Người nhận dùng private key qua cơ chế tương ứng để khôi phục DEK, sau đó giải mã và kiểm tra tính toàn vẹn của dữ liệu.
+1. Generate a random **data encryption key (DEK)** to encrypt the file using an authenticated encryption algorithm, such as AES-GCM.
+2. Protect the DEK with the recipient's public key via an appropriate standard mechanism, such as RSA-OAEP for sufficiently small inputs or a hybrid encryption scheme like HPKE.
+3. Store or transmit the data ciphertext along with the protected DEK and necessary information (algorithm, nonce, key version).
+4. The recipient uses their private key via the corresponding mechanism to recover the DEK, then decrypts and verifies the integrity of the data.
 
-**Lưu ý:** envelope encryption dùng KMS trong thực tế cũng thường dựa trên **khóa chủ đối xứng (KEK)** của KMS để bọc DEK; không phải mọi hệ thống envelope encryption đều cần một key pair.
+**Note:** Envelope encryption using KMS in practice also commonly relies on a KMS **symmetric master key (KEK)** to wrap the DEK; not every envelope encryption system requires a key pair.
 
-### 1.3. Thỏa thuận khóa
+### 1.3. Key Agreement
 
-Một số key pair dùng cho **key agreement**, chẳng hạn X25519. Hai bên kết hợp private key của mình với public key của bên kia để tính ra cùng một giá trị bí mật, sau đó dùng hàm dẫn xuất khóa (KDF) để tạo khóa phiên đối xứng. Giá trị tạo ra không nên dùng trực tiếp như khóa AES nếu chưa thực hiện bước dẫn xuất theo giao thức.
+Some key pairs are used for **key agreement**, such as X25519. Both parties combine their own private key with the other party's public key to compute the same secret value, then use a key derivation function (KDF) to generate symmetric session keys. The resulting value should not be used directly as an AES key without performing the protocol's derivation step.
 
-Key agreement **không tự xác thực danh tính**: nếu kẻ tấn công thay public key trên đường truyền, họ có thể thực hiện tấn công người đứng giữa (MITM). Giao thức phải xác thực các public key, chứng chỉ hoặc transcript bắt tay theo thiết kế.
+Key agreement **does not inherently authenticate identity**: if an attacker replaces the public key in transit, they can perform a man-in-the-middle (MITM) attack. The protocol must authenticate public keys, certificates, or the handshake transcript by design.
 
-## 2. Phân biệt các loại key pair
+## 2. Distinguishing Types of Key Pairs
 
-| Thuật toán/cơ chế | Công dụng chính | Điểm cần nhớ |
+| Algorithm/Mechanism | Primary Use | Key Points to Remember |
 | --- | --- | --- |
-| **RSA-PSS** | Chữ ký số RSA | Dùng padding/chế độ ký an toàn; không tự thay bằng thao tác RSA thô. |
-| **RSA-OAEP** | Mã hóa bất đối xứng RSA | Giới hạn kích thước đầu vào; phù hợp bảo vệ dữ liệu nhỏ hoặc thành phần của giải pháp lai. |
-| **ECDSA** (ví dụ P-256) | Chữ ký số dựa trên đường cong elliptic | Chất lượng nonce khi ký rất quan trọng; dùng thư viện chuẩn. |
-| **Ed25519** | Chữ ký số | Dùng cho ký và xác minh; **không phải** thuật toán mã hóa hay ECDH. |
-| **X25519** | Thỏa thuận khóa ECDH | Dùng để thiết lập bí mật chung; **không phải** thuật toán ký số. |
+| **RSA-PSS** | RSA digital signatures | Uses secure padding/signing mode; never replace it with raw RSA operations. |
+| **RSA-OAEP** | RSA asymmetric encryption | Input size is limited; suited for protecting small data or as part of a hybrid solution. |
+| **ECDSA** (e.g., P-256) | Elliptic-curve digital signatures | Nonce quality during signing is critical; use standard libraries. |
+| **Ed25519** | Digital signatures | Used for signing and verification; **not** an encryption or ECDH algorithm. |
+| **X25519** | ECDH key agreement | Used to establish a shared secret; **not** a signing algorithm. |
 
-Tên thuật toán, bộ tham số, độ dài khóa, chế độ mã hóa/chữ ký và các chính sách sử dụng phải được lựa chọn cùng nhau. Không so sánh độ dài khóa RSA và khóa đường cong elliptic chỉ bằng số bit vì mức an toàn được xác định theo các giả định toán học khác nhau.
+Algorithm name, parameter set, key length, encryption/signature mode, and usage policies must be chosen together. Do not compare RSA key lengths and elliptic-curve key lengths by bit count alone because security levels are determined under different mathematical assumptions.
 
-**Phân biệt với khóa đối xứng:** mã hóa đối xứng dùng cùng một khóa bí mật (hoặc các khóa dẫn xuất liên quan) ở hai phía; key pair chứa một private key và một public key với các vai trò khác nhau. Trong hệ thống lớn, hai cơ chế thường phối hợp thay vì thay thế hoàn toàn cho nhau.
+**Difference from symmetric keys:** symmetric encryption uses the same secret key (or related derived keys) on both sides; a key pair contains a private key and a public key with distinct roles. In large systems, the two mechanisms typically collaborate rather than completely replacing one another.
 
-## 3. Sở hữu public key có đồng nghĩa xác thực danh tính không?
+## 3. Does Possessing a Public Key Mean Identity Is Authenticated?
 
-**Không.** Public key có thể được chia sẻ rộng rãi nhưng phải xác minh được nó thực sự thuộc về chủ thể mong muốn. Nếu kẻ tấn công lừa ứng dụng dùng public key giả, ứng dụng có thể mã hóa dữ liệu cho sai người hoặc chấp nhận chữ ký giả mạo của kẻ tấn công.
+**No.** A public key can be shared widely, but it must be verified that it actually belongs to the intended subject. If an attacker tricks an application into using a fake public key, the application might encrypt data for the wrong party or accept the attacker's forged signatures.
 
-Các cách gắn public key với danh tính hoặc đối tượng tin cậy gồm:
+Ways to bind a public key to an identity or trusted entity include:
 
-- **Chứng chỉ X.509/TLS:** hệ thống kiểm tra chuỗi chứng chỉ, tên miền, thời hạn và các điều kiện sử dụng theo chính sách tin cậy.
-- **SSH host key:** máy khách ghi nhận hoặc kiểm tra fingerprint của khóa máy chủ trước khi tin tưởng.
-- **JWKS trong hệ thống xác thực:** dịch vụ phát hành công bố public key kèm mã định danh khóa (**kid**); bên xác minh lấy khóa từ nguồn tin cậy đã cấu hình và ràng buộc thuật toán, issuer, audience, expiry.
-- **Fingerprint/out-of-band:** hai bên đối chiếu dấu vân tay khóa qua kênh đáng tin cậy khi phù hợp.
+- **X.509/TLS certificates:** the system verifies the certificate chain, domain name, validity period, and usage conditions per trust policy.
+- **SSH host keys:** the client records or checks the server key's fingerprint before trusting it.
+- **JWKS in authentication systems:** the issuer publishes public keys along with a key identifier (**kid**); the verifier retrieves keys from a configured trusted source and enforces algorithm, issuer, audience, and expiry.
+- **Fingerprint/out-of-band:** two parties compare key fingerprints over an out-of-band trusted channel when appropriate.
 
-**kid chỉ là mã chọn khóa**, không chứng minh khóa đó đáng tin. Một public key bị thay thế trái phép vẫn nguy hiểm dù bản thân nó không phải bí mật.
+**`kid` is only a key selection identifier**, not proof that the key is trustworthy. An unauthorized replacement of a public key remains dangerous even though the key itself is not secret.
 
-## 4. Vòng đời key pair trong quản lý khóa
+## 4. Key Pair Lifecycle in Key Management
 
-Quản lý key pair không dừng ở lệnh sinh khóa. Mỗi giai đoạn cần có người chịu trách nhiệm, chính sách sử dụng và bằng chứng kiểm toán.
+Key pair management does not stop at the key generation command. Each phase requires an owner, usage policy, and audit evidence.
 
-| Giai đoạn | Hoạt động cần thực hiện | Nguy cơ khi làm sai |
+| Phase | Activities to Perform | Risks When Done Wrong |
 | --- | --- | --- |
-| **Tạo (generation)** | Dùng bộ sinh số ngẫu nhiên mật mã an toàn, thuật toán và tham số đã phê duyệt; ưu tiên sinh private key trong KMS/HSM khi yêu cầu bảo mật cao. | Khóa dễ dự đoán, khóa quá yếu hoặc trùng lặp. |
-| **Cấp phát/đăng ký** | Gắn key ID, chủ sở hữu, môi trường, mục đích sử dụng, phiên bản và public key/chứng chỉ được xác thực. | Ứng dụng dùng nhầm khóa hoặc chấp nhận public key giả. |
-| **Lưu trữ** | Bảo vệ private key bằng HSM/KMS, kho bí mật hoặc vùng lưu trữ đã mã hóa với ACL chặt chẽ; public key được phân phối bảo đảm tính toàn vẹn. | Private key rò rỉ qua tệp, bản sao lưu, biến môi trường, log hoặc repository. |
-| **Sử dụng** | Giới hạn quyền ký/giải mã theo dịch vụ và mục đích, ghi log truy cập, không xuất private key nếu không cần. | Lạm dụng chức năng ký hoặc giải mã dù chưa lấy được khóa thô. |
-| **Xoay vòng** | Tạo cặp khóa mới, công bố public key mới, chuyển ứng dụng sang key ID mới và lập kế hoạch hỗ trợ dữ liệu/chữ ký cũ. | Mất khả năng giải mã dữ liệu lịch sử hoặc xác minh token/chữ ký còn hiệu lực. |
-| **Thu hồi/ngừng dùng** | Ngừng cấp quyền dùng khóa và thực hiện cơ chế thu hồi chứng chỉ, cập nhật khóa tin cậy/JWKS theo loại hệ thống. | Khóa bị lộ vẫn được chấp nhận hoặc tiếp tục sinh chữ ký. |
-| **Hủy** | Hủy key material và các bản sao theo chính sách, kiểm tra thời hạn lưu giữ và yêu cầu khôi phục. | Khóa tồn dư bị lộ hoặc dữ liệu bị mất vĩnh viễn vì hủy quá sớm. |
+| **Generation** | Use a cryptographically secure random number generator and approved algorithms/parameters; prefer generating private keys inside KMS/HSM when high security is required. | Predictable, overly weak, or duplicate keys. |
+| **Provisioning/Registration** | Attach key ID, owner, environment, usage purpose, version, and authenticated public key/certificate. | Applications use the wrong key or accept a spoofed public key. |
+| **Storage** | Protect private keys with HSM/KMS, secret stores, or encrypted storage with strict ACLs; distribute public keys with integrity protection. | Private keys leak via files, backups, environment variables, logs, or repositories. |
+| **Usage** | Restrict sign/decrypt permissions by service and purpose, log access, avoid exporting private keys unless necessary. | Abuse of signing or decryption functions even without extracting raw key bytes. |
+| **Rotation** | Create a new key pair, publish the new public key, transition applications to the new key ID, and plan support for old data/signatures. | Loss of ability to decrypt historical data or verify still-valid tokens/signatures. |
+| **Revocation/Retirement** | Revoke key usage permissions and execute certificate revocation mechanisms, updating trusted keys/JWKS depending on system type. | Compromised keys remain accepted or continue generating signatures. |
+| **Destruction** | Destroy key material and copies per policy, checking retention periods and recovery requirements. | Residual keys get exposed or data is permanently lost due to premature destruction. |
 
-Ví dụ khi xoay khóa ký JWT: phát hành token mới bằng private key phiên bản **K2**, đồng thời tạm giữ public key **K1** trong JWKS để xác minh token K1 chưa hết hạn. Sau khi hết cửa sổ chấp nhận, gỡ K1 theo chính sách. Nếu K1 bị lộ, quy trình ứng phó có thể cần vô hiệu hóa token K1 sớm hơn, chấp nhận đánh đổi về tính sẵn sàng.
+Example when rotating a JWT signing key: issue new tokens with private key version **K2**, while temporarily retaining public key **K1** in JWKS to verify unexpired K1 tokens. After the acceptance window expires, remove K1 per policy. If K1 is compromised, incident response may need to invalidate K1 tokens sooner, accepting the availability trade-off.
 
-Với cặp khóa dùng để **giải mã**, dữ liệu cũ thường vẫn cần private key cũ cho đến khi được giải mã và mã hóa lại hoặc được xử lý theo chính sách lưu giữ. Xóa private key khi vẫn còn bản mã phụ thuộc vào nó có thể khiến dữ liệu không thể khôi phục.
+For key pairs used for **decryption**, old data typically still requires the old private key until it is decrypted and re-encrypted or handled under retention policy. Deleting a private key while ciphertexts still depend on it can make data unrecoverable.
 
-## 5. Vai trò của KMS, HSM và kiểm soát truy cập
+## 5. Role of KMS, HSM, and Access Control
 
-**KMS (Key Management Service)** quản lý vòng đời và chính sách sử dụng khóa qua API. **HSM (Hardware Security Module)** là phần cứng chuyên dụng có cơ chế bảo vệ vật liệu khóa và thực hiện phép toán mật mã trong ranh giới bảo mật của thiết bị. Dịch vụ KMS có thể sử dụng HSM ở phía sau, nhưng cần đọc khả năng và cam kết bảo vệ thực tế của nhà cung cấp.
+A **KMS (Key Management Service)** manages key lifecycle and usage policies via APIs. An **HSM (Hardware Security Module)** is dedicated hardware equipped with mechanisms to protect key material and execute cryptographic operations within the device's security boundary. A KMS service may use an HSM behind the scenes, but you must review the provider's actual capabilities and protection guarantees.
 
-Trong mô hình khóa bất đối xứng được bảo vệ bởi KMS/HSM:
+In a KMS/HSM-protected asymmetric key model:
 
-1. Dịch vụ tạo key pair theo thuật toán và mục đích đã chọn.
-2. **Private key có thể được đánh dấu không cho xuất (non-exportable)** và chỉ được dùng thông qua API ký hoặc giải mã mà dịch vụ hỗ trợ.
-3. Ứng dụng nhận public key hoặc chứng chỉ để phân phối cho hệ thống cần xác minh/mã hóa.
-4. Mỗi lệnh ký/giải mã được phân quyền theo danh tính dịch vụ, phạm vi khóa và môi trường; hệ thống theo dõi các lần sử dụng bất thường.
+1. The service generates the key pair according to the chosen algorithm and purpose.
+2. **The private key can be marked non-exportable** and used only through signing or decryption APIs supported by the service.
+3. The application receives the public key or certificate to distribute to systems needing verification/encryption.
+4. Every sign/decrypt call is authorized by service identity, key scope, and environment; the system monitors for anomalous usage.
 
-Như vậy, bảo vệ private key không chỉ là giữ kín bytes của khóa. Kẻ tấn công có quyền gọi API ký vẫn có thể tạo chữ ký trái phép. Cần áp dụng **least privilege**, phân tách nhiệm vụ quản trị khóa và sử dụng khóa, chính sách phê duyệt khi cần, giám sát lưu lượng và cảnh báo.
+Thus, protecting a private key is not just about keeping its bytes secret. An attacker with permission to call the signing API can still produce unauthorized signatures. You must apply **least privilege**, separation of duties between key administration and key usage, approval policies when needed, traffic monitoring, and alerting.
 
-Không phải mọi KMS hỗ trợ cùng thuật toán hay cho phép dùng một khóa cho cả ký và giải mã. Phải kiểm tra khai báo **key usage**, giao diện API và định dạng chữ ký/bản mã của dịch vụ trước khi thiết kế tích hợp.
+Not every KMS supports the same algorithms or allows using a single key for both signing and decryption. Check the service's **key usage** declarations, API interfaces, and signature/ciphertext formats before designing integration.
 
-## 6. Ví dụ Java: sinh cặp khóa và ký/xác minh bằng Ed25519
+## 6. Java Example: Generating a Key Pair and Signing/Verifying with Ed25519
 
-Ví dụ dưới đây dùng Java 17+ và API **Java Cryptography Architecture (JCA)** để minh họa ba bước: sinh key pair, ký bằng private key, xác minh bằng public key.
+The example below uses Java 17+ and the **Java Cryptography Architecture (JCA)** API to demonstrate three steps: generating a key pair, signing with the private key, and verifying with the public key.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -120,26 +120,26 @@ import java.security.Signature;
 
 public class KeyPairDemo {
     public static void main(String[] args) throws Exception {
-        // 1. Sinh cặp khóa Ed25519 cho ví dụ chạy trong bộ nhớ.
+        // 1. Generate an Ed25519 key pair for an in-memory example.
         KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
         KeyPair keyPair = generator.generateKeyPair();
 
         byte[] message = "Phe duyet don hang #123"
                 .getBytes(StandardCharsets.UTF_8);
 
-        // 2. Chủ sở hữu ký với private key.
+        // 2. Owner signs with the private key.
         Signature signer = Signature.getInstance("Ed25519");
         signer.initSign(keyPair.getPrivate());
         signer.update(message);
         byte[] signature = signer.sign();
 
-        // 3. Bên nhận xác minh với public key tương ứng.
+        // 3. Recipient verifies with the corresponding public key.
         Signature verifier = Signature.getInstance("Ed25519");
         verifier.initVerify(keyPair.getPublic());
         verifier.update(message);
         boolean valid = verifier.verify(signature);
 
-        // Nếu nội dung bị sửa, chữ ký không còn hợp lệ.
+        // If content is modified, the signature is no longer valid.
         Signature tamperedVerifier = Signature.getInstance("Ed25519");
         tamperedVerifier.initVerify(keyPair.getPublic());
         tamperedVerifier.update("Phe duyet don hang #999"
@@ -152,39 +152,39 @@ public class KeyPairDemo {
 }
 ~~~
 
-**Ý nghĩa:** chữ ký phụ thuộc vào đúng thông điệp và private key. Public key đủ để kiểm tra chữ ký mà không cần biết private key. Nhưng ví dụ chưa chứng minh người ký là ai: hệ thống sản xuất vẫn phải xác thực mối liên hệ giữa public key và danh tính người/cơ quan phát hành.
+**Significance:** the signature depends on the exact message and private key. The public key is sufficient to verify the signature without knowing the private key. However, this example does not prove who the signer is: production systems must still authenticate the binding between the public key and the identity of the person/issuing authority.
 
-Đây là mã minh họa với private key nằm trong bộ nhớ ứng dụng. Trong hệ thống có yêu cầu quản lý khóa cao, ứng dụng nên gọi KMS/HSM để ký bằng key ID và dùng public key đã xác thực để kiểm tra. Không ghi private key ra console, log, source code hoặc bộ nhớ ngoài không được bảo vệ. Định dạng khóa và chữ ký khi liên thông hệ thống phải tuân thủ chuẩn tương ứng.
+This is demonstration code with the private key residing in application memory. In systems with high key management requirements, the application should call KMS/HSM to sign by key ID and use an authenticated public key to verify. Do not write private keys to console, logs, source code, or unprotected external memory. Key and signature formats during system interoperability must follow their respective standards.
 
-## 7. Các lỗi thường gặp và cách phòng tránh
+## 7. Common Mistakes and How to Prevent Them
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Đưa private key vào Git, image, cấu hình tĩnh hoặc log | Bất kỳ ai đọc được đều có thể mạo danh ký hoặc giải mã tùy mục đích khóa. | Dùng KMS/HSM hoặc kho bí mật; quét rò rỉ, thu hồi/xoay khóa nếu lộ. |
-| Tải public key từ nguồn chưa xác thực | Tấn công thay khóa, MITM hoặc tin nhầm chữ ký. | Kiểm tra chứng chỉ, fingerprint, danh tính nhà phát hành và nguồn JWKS tin cậy. |
-| Dùng Ed25519 để “mã hóa”, X25519 để “ký” | API không phù hợp, thiết kế sai thuộc tính bảo mật. | Chọn thuật toán theo đúng chức năng và cấu hình key usage riêng. |
-| Tự triển khai primitive mật mã hoặc dùng RSA thô | Lỗi padding, giao thức hoặc xử lý dữ liệu khiến cơ chế không an toàn. | Dùng thư viện/giao thức đã được kiểm chứng, ví dụ RSA-OAEP, RSA-PSS, HPKE. |
-| Dùng lại một key pair cho nhiều mục đích không liên quan | Khó cô lập sự cố, tăng phạm vi ảnh hưởng khi lộ khóa. | Tách khóa theo mục đích, môi trường, ứng dụng và chính sách sử dụng. |
-| Xoay khóa nhưng quên dữ liệu hay token cũ | Hỏng xác minh, mất khả năng giải mã hoặc gián đoạn dịch vụ. | Quản lý phiên bản, giai đoạn chuyển tiếp, thời hạn token và tái mã hóa khi cần. |
-| Chỉ bảo vệ bytes của private key, mở quyền gọi API ký cho mọi dịch vụ | Kẻ tấn công có thể lạm dụng khóa dù không xuất được private key. | Giới hạn quyền theo danh tính, khóa, mục đích; audit và cảnh báo bất thường. |
-| Không có quy trình khôi phục cho khóa giải mã quan trọng | Mất khóa dẫn tới mất dữ liệu không thể đảo ngược. | Xây dựng backup/khôi phục có kiểm soát theo mức độ nhạy cảm; thử nghiệm định kỳ. |
+| Putting private keys into Git, images, static configs, or logs | Anyone who can read them can impersonate signing or decrypt depending on key purpose. | Use KMS/HSM or secret stores; scan for leaks, revoke/rotate keys if exposed. |
+| Fetching public keys from unauthenticated sources | Key substitution attacks, MITM, or trusting forged signatures. | Verify certificates, fingerprints, issuer identity, and trusted JWKS sources. |
+| Using Ed25519 to "encrypt", X25519 to "sign" | Incompatible APIs, flawed security properties in design. | Select algorithms matching their true function and configure distinct key usage. |
+| Implementing cryptographic primitives yourself or using raw RSA | Padding, protocol, or data-handling flaws make the mechanism insecure. | Use vetted libraries/protocols, e.g., RSA-OAEP, RSA-PSS, HPKE. |
+| Reusing one key pair for multiple unrelated purposes | Hard to isolate incidents, expands blast radius on key compromise. | Separate keys by purpose, environment, application, and usage policy. |
+| Rotating keys while forgetting old data or tokens | Verification breaks, decryption capability is lost, or service outages occur. | Manage versions, transition periods, token lifetimes, and re-encrypt when needed. |
+| Protecting only private key bytes while opening sign API access to all services | Attackers can abuse the key even without exporting the private key. | Restrict permissions by identity, key, purpose; audit and alert on anomalies. |
+| Having no recovery process for critical decryption keys | Losing the key causes irreversible data loss. | Build controlled backup/recovery aligned with sensitivity; test periodically. |
 
-## 8. Tình huống thiết kế: khóa ký cho dịch vụ thanh toán
+## 8. Design Scenario: Signing Key for a Payment Service
 
-Một hệ thống có **Payment Service** phát hành sự kiện thanh toán và **Ledger Service** tiếp nhận:
+A system has a **Payment Service** that publishes payment events and a **Ledger Service** that consumes them:
 
-1. Payment Service sở hữu key pair ký số **P1**; private key đặt trong KMS và chỉ danh tính workload của Payment Service có quyền ký.
-2. Public key P1 được phát hành qua kênh tin cậy với **key ID**. Ledger Service lưu hoặc lấy public key từ nguồn đã xác thực.
-3. Khi có sự kiện, Payment Service ký dữ liệu đã chuẩn hóa gồm transaction ID, số tiền, loại tiền, thời gian và phiên bản thông điệp. Ledger Service kiểm tra chữ ký, key ID, tuổi thông điệp và cơ chế chống phát lại trước khi ghi sổ.
-4. Khi xoay sang **P2**, Ledger Service nhận public key P2 trước khi Payment Service bắt đầu ký bằng private key P2. Khóa P1 chỉ tiếp tục được chấp nhận trong khoảng thời gian chính sách cho phép.
-5. Nếu private key P1 bị nghi lộ, quản trị viên vô hiệu hóa quyền ký P1, thông báo và cập nhật chính sách xác minh; đội vận hành đối soát các sự kiện trong thời gian ảnh hưởng.
+1. Payment Service owns signing key pair **P1**; the private key resides in KMS and only the Payment Service workload identity has sign permission.
+2. Public key P1 is distributed via a trusted channel with a **key ID**. Ledger Service stores or retrieves the public key from an authenticated source.
+3. When an event occurs, Payment Service signs canonicalized data containing transaction ID, amount, currency, timestamp, and message version. Ledger Service checks the signature, key ID, message age, and replay protection before posting to the ledger.
+4. When rotating to **P2**, Ledger Service receives public key P2 before Payment Service begins signing with private key P2. Key P1 continues to be accepted only within a policy-permitted window.
+5. If private key P1 is suspected of compromise, administrators disable P1 signing permissions, notify stakeholders, and update verification policy; operations reconciles events from the affected timeframe.
 
-Cặp khóa giúp xác minh tính toàn vẹn và nguồn ký của sự kiện; **không thay thế** xác thực dịch vụ, phân quyền nghiệp vụ, chống phát lại, kiểm tra số tiền hoặc mã hóa dữ liệu nhạy cảm.
+The key pair helps verify event integrity and signing origin; it **does not replace** service authentication, business authorization, replay protection, amount validation, or encryption of sensitive data.
 
-## 9. Ghi nhớ nhanh
+## 9. Quick Takeaways
 
-- **Private key là bí mật cần kiểm soát; public key được chia sẻ nhưng phải xác thực đúng chủ sở hữu.**
-- Key pair của thuật toán **ký**, **mã hóa** và **thỏa thuận khóa** có công dụng khác nhau, không tự dùng thay thế cho nhau.
-- KMS/HSM giúp quản lý và cô lập thao tác với private key; quyền gọi API sử dụng khóa cũng phải được bảo vệ và kiểm toán.
-- Xoay vòng, thu hồi và hủy khóa phải xét đến token, chữ ký và dữ liệu lịch sử đang phụ thuộc vào từng phiên bản khóa.
-- Hệ thống an toàn cần kết hợp bất đối xứng với mã hóa đối xứng, kiểm soát truy cập, quản lý danh tính, ghi log và kế hoạch ứng phó sự cố.
+- **The private key is a secret requiring strict control; the public key is shared, yet its true owner must be authenticated.**
+- Key pairs for **signing**, **encryption**, and **key agreement** serve different functions and cannot be substituted for one another.
+- KMS/HSM helps manage and isolate private key operations; permissions to call key-using APIs must also be protected and audited.
+- Key rotation, revocation, and destruction must account for tokens, signatures, and historical data still dependent on each key version.
+- Secure systems must combine asymmetric cryptography with symmetric encryption, access control, identity management, logging, and an incident response plan.

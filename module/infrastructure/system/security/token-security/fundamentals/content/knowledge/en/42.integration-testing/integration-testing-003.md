@@ -1,25 +1,25 @@
-# Testcontainers cho identity provider trong kiểm thử tích hợp token
+# Testcontainers for Identity Providers in Token Integration Testing
 
-## 1. Vì sao cần chạy identity provider thật trong integration test?
+## 1. Why Run a Real Identity Provider in Integration Tests?
 
-Một service bảo vệ API bằng OAuth 2.0/OIDC thường phụ thuộc vào Authorization Server (AS) hoặc Identity Provider (IdP) để lấy metadata, khóa ký, access token và thông tin xác thực. Unit test có thể mock JwtDecoder, OAuth2AuthorizedClientManager hoặc token endpoint, nhưng mock không chứng minh toàn bộ giao thức hoạt động đúng khi service kết nối với IdP thật.
+A service protecting APIs with OAuth 2.0/OIDC typically relies on an Authorization Server (AS) or Identity Provider (IdP) for metadata, signing keys, access tokens, and authentication information. Unit tests can mock `JwtDecoder`, `OAuth2AuthorizedClientManager`, or the token endpoint, but mocks do not prove that the full protocol works properly when the service connects to a real IdP.
 
-Các lỗi thường chỉ xuất hiện khi tích hợp:
+Bugs that typically surface only during integration:
 
-- Issuer (iss) trong discovery document không khớp issuer mà resource server cấu hình.
-- JWKS URI sai, khóa ký không tải được hoặc kid không được nhận diện.
-- Token endpoint từ chối client credentials, client secret hoặc scope.
-- Token được phát hành nhưng audience (aud) không dành cho API đang kiểm tra.
-- Service nhận JWT đúng chữ ký nhưng bỏ sót kiểm tra audience, thời hạn hoặc scope.
-- Cấu hình realm/client/role của IdP khác với giả định trong ứng dụng.
-- Container khởi động chưa sẵn sàng nhưng test đã gửi request.
-- Test chạy được trên máy lập trình viên nhưng thất bại trong CI vì Docker, port hoặc network khác.
+- The issuer (`iss`) in the discovery document does not match the issuer configured on the resource server.
+- Wrong JWKS URI, signing keys fail to load, or `kid` is not recognized.
+- The token endpoint rejects client credentials, client secret, or scope.
+- A token is issued, yet its audience (`aud`) is not intended for the API under test.
+- The service accepts a JWT with a valid signature but omits audience, expiration, or scope checks.
+- The IdP's realm/client/role configuration differs from the application's assumptions.
+- The container has not finished starting yet, yet the test already sends requests.
+- Tests pass on a developer's machine but fail in CI because Docker, ports, or networking differ.
 
-**Testcontainers** cho phép test khởi chạy dependency thật trong container, cấu hình endpoint động và dọn container theo vòng đời test. Với bài học này, ta dùng Keycloak làm ví dụ IdP OIDC; nguyên tắc cũng áp dụng cho IdP tương thích OAuth/OIDC khác nếu có image hoặc môi trường test phù hợp.
+**Testcontainers** lets tests spin up real dependencies in containers, configure endpoints dynamically, and clean up containers according to the test lifecycle. For this lesson, we use Keycloak as the OIDC IdP example; the principles also apply to other OAuth/OIDC-compatible IdPs if an appropriate image or test environment is available.
 
-Mục tiêu là kiểm chứng luồng **IdP → cấp token → service/resource server xác minh token → phân quyền API** trong một môi trường cô lập, lặp lại được và không phụ thuộc IdP production.
+The goal is to verify the **IdP → token issuance → service/resource server token validation → API authorization** flow in an isolated, repeatable environment independent of the production IdP.
 
-## 2. Kiến trúc kiểm thử và ranh giới cần xác minh
+## 2. Testing Architecture and Boundaries to Verify
 
 ```mermaid
 flowchart LR
@@ -33,39 +33,39 @@ flowchart LR
     S -->|Allow / reject| T
 ```
 
-Một bài integration test nên kiểm tra được các ranh giới:
+An integration test should verify these boundaries:
 
-1. **Container lifecycle:** IdP thực sự khởi động, sẵn sàng nhận request và được dọn sau test.
-2. **OIDC discovery:** service truy cập được endpoint well-known; issuer và endpoint đúng.
-3. **Client authentication:** test client xác thực được với token endpoint bằng phương thức đã đăng ký.
-4. **Token issuance:** AS cấp access token với loại, audience, scope và thời hạn mong đợi.
-5. **JWT validation hoặc introspection:** resource server xác minh token qua khóa/metadata thật của IdP.
-6. **Authorization:** endpoint chỉ cho phép thao tác khi scope và policy phù hợp.
-7. **Negative cases:** token sai issuer/audience, hết hạn, chữ ký sai, scope thiếu hoặc client credential sai đều bị từ chối đúng cách.
+1. **Container lifecycle:** the IdP actually starts, is ready to accept requests, and is cleaned up after tests.
+2. **OIDC discovery:** the service reaches the well-known endpoint; the issuer and endpoints are correct.
+3. **Client authentication:** the test client authenticates against the token endpoint using the registered method.
+4. **Token issuance:** the AS issues an access token with the expected type, audience, scope, and lifetime.
+5. **JWT validation or introspection:** the resource server verifies the token using the IdP's real keys/metadata.
+6. **Authorization:** endpoints allow operations only when scopes and policies are satisfied.
+7. **Negative cases:** tokens with wrong issuer/audience, expired tokens, invalid signatures, missing scopes, or wrong client credentials are properly rejected.
 
-Mock vẫn hữu ích cho unit test xử lý lỗi hiếm hoặc mô phỏng timeout. Tuy nhiên, test tích hợp IdP cần sử dụng **token và metadata thực do IdP test phát hành**, để kiểm tra hợp đồng giữa các thành phần.
+Mocks remain useful for unit testing rare error handling or simulating timeouts. However, IdP integration tests must use **real tokens and metadata issued by the test IdP** to verify the contract across components.
 
-## 3. Chọn IdP và cấu hình môi trường test
+## 3. Choosing an IdP and Configuring the Test Environment
 
-Keycloak là một lựa chọn phổ biến vì có thể chạy độc lập, hỗ trợ OIDC discovery, authorization code, client credentials, service account, JWT access token, JWKS và các API quản trị. Với IdP khác, hãy chọn image/tag được nhà cung cấp hỗ trợ và xác định cách khởi tạo realm/tenant/client tương ứng.
+Keycloak is a common choice because it runs standalone and supports OIDC discovery, authorization code, client credentials, service accounts, JWT access tokens, JWKS, and admin APIs. For another IdP, pick a vendor-supported image/tag and determine how to provision the corresponding realm/tenant/clients.
 
-Các nguyên tắc:
+Principles:
 
-- **Pin phiên bản image:** chọn một version đã được nhóm kiểm thử chấp thuận, ví dụ `quay.io/keycloak/keycloak:26.0.7`; không dùng `latest` vì hành vi có thể đổi ngoài ý muốn.
-- **Dùng realm dành riêng cho test:** ví dụ `token-test`, không import dữ liệu production.
-- **Tạo client riêng cho từng mục đích:** ví dụ `orders-service` dùng client credentials và `web-test-client` dùng authorization code + PKCE nếu cần test luồng người dùng.
-- **Dùng credential giả lập:** secret chỉ có giá trị trong container/test fixture; không dùng credential production.
-- **Cấp audience và scope có chủ đích:** cấu hình audience mapper hoặc client scope để token thực sự có audience của API.
-- **Giữ cấu hình test ở test resources:** realm export, test user và client fixture không đưa vào artifact production.
-- **Không mở cổng quản trị ra mạng công cộng:** Testcontainers chỉ công bố port cần thiết trên môi trường test.
+- **Pin image versions:** choose a version approved by the testing team, e.g., `quay.io/keycloak/keycloak:26.0.7`; do not use `latest` because behavior can change unexpectedly.
+- **Use a dedicated test realm:** e.g., `token-test`; do not import production data.
+- **Create separate clients per purpose:** e.g., `orders-service` using client credentials and `web-test-client` using authorization code + PKCE if testing user flows.
+- **Use synthetic credentials:** secrets valid only inside the test container/fixture; do not use production credentials.
+- **Grant audience and scopes intentionally:** configure an audience mapper or client scope so the token actually carries the API's audience.
+- **Keep test configuration in test resources:** do not include realm exports, test users, or client fixtures in production artifacts.
+- **Do not expose admin ports to public networks:** Testcontainers should only expose required ports in the test environment.
 
-Không nên dùng một realm dùng chung giữa test suite chạy song song nếu các test thay đổi user, client, role hoặc key. Có thể tạo realm/container riêng cho class/suite, hoặc dùng dữ liệu fixture bất biến và client riêng cho từng nhóm test.
+Do not share a single realm across parallel test suites if tests mutate users, clients, roles, or keys. You can create a dedicated realm/container per class/suite, or use immutable fixture data with separate clients per test group.
 
-## 4. Khởi chạy Keycloak bằng Testcontainers
+## 4. Starting Keycloak with Testcontainers
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Với Gradle, dùng Testcontainers BOM để quản lý phiên bản đồng bộ giữa các module. Ví dụ khai báo khái niệm:
+With Gradle, use the Testcontainers BOM to manage aligned versions across modules. Conceptual example:
 
 ```kotlin
 dependencies {
@@ -77,11 +77,11 @@ dependencies {
 }
 ```
 
-Thay `<approved-version>` bằng version được dự án chọn và đồng bộ với các dependency Testcontainers khác. Kiểm tra tài liệu của version đang dùng vì module coordinates/API có thể thay đổi giữa các major version. Không trộn các phiên bản Testcontainers khác nhau trong cùng test runtime.
+Replace `<approved-version>` with the project-selected version aligned with other Testcontainers dependencies. Check the documentation for the version in use since module coordinates/APIs can change between major versions. Do not mix different Testcontainers versions in the same test runtime.
 
-### 4.2. Khai báo container
+### 4.2. Declaring the Container
 
-Ví dụ Java với GenericContainer:
+Java example using `GenericContainer`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -125,30 +125,30 @@ class IdentityProviderIntegrationTest {
 
     @Test
     void identityProviderIsReady() {
-        // Test discovery document bằng HTTP client.
+        // Test the discovery document with an HTTP client.
     }
 }
 ```
 
-Đây là ví dụ minh họa API Testcontainers/JUnit; import realm và command phải khớp version Keycloak được pin. `KC_BOOTSTRAP_ADMIN_USERNAME` và `KC_BOOTSTRAP_ADMIN_PASSWORD` là thông tin quản trị **chỉ dành cho container test**. Keycloak import realm qua thư mục `/opt/keycloak/data/import` khi chạy với `--import-realm`.
+This is an illustrative example of the Testcontainers/JUnit API; realm import and commands must match the pinned Keycloak version. `KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` are admin credentials **for the test container only**. Keycloak imports realms from `/opt/keycloak/data/import` when started with `--import-realm`.
 
-Wait strategy kiểm tra endpoint discovery của realm thay vì chỉ chờ một khoảng `sleep`. Khi discovery trả HTTP 200, test có cơ sở tốt hơn để tiếp tục; vẫn cần kiểm tra nội dung discovery và issuer thực tế.
+The wait strategy checks the realm's discovery endpoint rather than just sleeping for a fixed period. When discovery returns HTTP 200, tests have a firmer basis to proceed; you still need to inspect the discovery contents and actual issuer.
 
-`getHost()` và `getMappedPort(8080)` lấy địa chỉ/port động của container. Không hardcode `localhost:8080`, vì Testcontainers thường ánh xạ port container sang một host port khác.
+`getHost()` and `getMappedPort(8080)` retrieve the container's dynamic host/port. Do not hardcode `localhost:8080`, as Testcontainers typically maps container ports to different host ports.
 
-### 4.3. Khởi tạo container theo đúng vòng đời
+### 4.3. Starting Containers with the Right Lifecycle
 
-`@Container` static thường giữ container dùng chung cho các test trong một class và được extension dọn sau class. Nếu test cần trạng thái realm độc lập cho từng method, cân nhắc container instance riêng hoặc reset dữ liệu theo cách an toàn.
+A static `@Container` usually keeps one container shared across tests in a class and is cleaned up by the extension after the class. If tests need independent realm state per method, consider separate container instances or resetting data safely.
 
-Không khởi động container mới trong từng test method nếu không cần thiết: việc đó làm suite chậm và tăng tải Docker. Ngược lại, không để container dùng chung giữa các test suite khác nhau nếu chúng có thể sửa chung realm/client/key.
+Do not start a fresh container for every test method unnecessarily: that slows down the suite and increases Docker load. Conversely, do not share a container across different test suites if they can mutate the same realm/clients/keys.
 
-Trong CI, Docker daemon phải sẵn sàng và test bảo mật nên chạy thật. Nếu cho phép bỏ qua test khi thiếu Docker ở máy lập trình viên, phải bảo đảm pipeline bắt buộc có một job chạy các test này; không để toàn bộ integration suite bị silently skipped.
+In CI, the Docker daemon must be available and security tests should actually run. If you allow skipping tests when Docker is absent on a developer's machine, ensure the pipeline enforces a job that runs these tests; never let the entire integration suite be silently skipped.
 
-## 5. Import realm, client và service account cho test
+## 5. Importing Realm, Clients, and Service Accounts for Tests
 
-### 5.1. Fixture realm
+### 5.1. Realm Fixture
 
-Một file fixture có thể nằm ở:
+A fixture file might live at:
 
 ```text
 src/test/resources/
@@ -156,7 +156,7 @@ src/test/resources/
     realm-test.json
 ```
 
-Ví dụ rút gọn các trường quan trọng:
+Abbreviated example of key fields:
 
 ```json
 {
@@ -178,36 +178,36 @@ Ví dụ rút gọn các trường quan trọng:
 }
 ```
 
-Đây là **fragment minh họa**, không phải realm export hoàn chỉnh cho mọi phiên bản Keycloak. Cấu hình thực tế có thể cần client scope, audience mapper, role mapping hoặc user fixture tùy các test. Secret trong fixture chỉ dùng với IdP container được tạo cho test.
+This is an **illustrative fragment**, not a complete realm export for every Keycloak version. Real configurations may require client scopes, audience mappers, role mappings, or user fixtures depending on the tests. The secret in the fixture is used only with the IdP container created for tests.
 
-Với client credentials, `serviceAccountsEnabled` phải bật. Nếu test cần scope riêng như `orders.read`, cấu hình client scope/mapper tương ứng và gắn nó vào client theo cách Keycloak version đang dùng. Nếu test cần `aud=api://orders`, thêm audience mapper phù hợp; đừng giả định token tự có audience này chỉ vì client ID là `orders-service`.
+For client credentials, `serviceAccountsEnabled` must be enabled. If tests need a specific scope such as `orders.read`, configure the corresponding client scope/mapper and assign it to the client per the Keycloak version in use. If tests require `aud=api://orders`, add an appropriate audience mapper; do not assume tokens automatically contain this audience just because the client ID is `orders-service`.
 
-### 5.2. Realm import và kiểm tra fixture
+### 5.2. Realm Import and Fixture Verification
 
-Khi IdP sẵn sàng, test nên kiểm tra các cấu hình thiết yếu thông qua OIDC/token endpoint hoặc Admin API trong fixture setup:
+Once the IdP is ready, tests should verify essential settings via the OIDC/token endpoints or Admin API during fixture setup:
 
-- Realm đúng tên và đang enabled.
-- Client đúng ID, enabled và dùng đúng authentication method.
-- Service account được bật nếu kiểm client credentials.
-- Audience mapper phát đúng audience API.
-- Client scope/role được cấp đúng phạm vi.
-- Test user và client chỉ có quyền tối thiểu cần thiết.
-- Không có credential hoặc user production trong realm import.
+- Realm has the right name and is enabled.
+- Client has the right ID, is enabled, and uses the right authentication method.
+- Service account is enabled if testing client credentials.
+- Audience mapper issues the right API audience.
+- Client scopes/roles are granted with the right scope.
+- Test users and clients have only the minimum necessary permissions.
+- No production credentials or users are in the realm import.
 
-Không nên để test âm thầm tự tạo client với quyền admin rộng để “làm cho test pass”; như vậy sẽ che lỗi cấu hình quyền thật.
+Do not let tests silently create a client with broad admin privileges just to "make the test pass"; doing so hides real permission configuration bugs.
 
-## 6. Kiểm tra OIDC discovery và JWKS
+## 6. Verifying OIDC Discovery and JWKS
 
-### 6.1. Discovery document
+### 6.1. Discovery Document
 
-OIDC discovery thường được truy cập tại:
+OIDC discovery is typically accessed at:
 
 ```http
 GET /realms/token-test/.well-known/openid-configuration HTTP/1.1
 Host: <testcontainers-host>:<mapped-port>
 ```
 
-Document trả về các endpoint và metadata, ví dụ:
+The document returns endpoints and metadata, for example:
 
 ```json
 {
@@ -220,46 +220,46 @@ Document trả về các endpoint và metadata, ví dụ:
 }
 ```
 
-Document trên chỉ là ví dụ rút gọn. Test nên đọc JSON thật và xác minh:
+The document above is an abbreviated example. Tests should read the actual JSON and verify:
 
-- HTTP status thành công.
-- `issuer` đúng tuyệt đối với issuer mà resource server cấu hình.
-- `token_endpoint` và `jwks_uri` nằm trong host/realm dự kiến.
-- Các endpoint cần dùng được hỗ trợ.
-- Không có cấu hình trỏ ngược về hostname/port nội bộ mà test JVM không truy cập được.
+- Successful HTTP status.
+- `issuer` matches the issuer configured on the resource server exactly.
+- `token_endpoint` and `jwks_uri` are under the expected host/realm.
+- Required endpoints are supported.
+- No configuration points back to an internal hostname/port unreachable from the test JVM.
 
-### 6.2. Issuer phải khớp chính xác
+### 6.2. Issuer Must Match Exactly
 
-Một lỗi thường gặp là discovery trả issuer:
+A common pitfall is discovery returning the issuer:
 
 ```text
 http://localhost:49152/realms/token-test
 ```
 
-nhưng ứng dụng lại cấu hình:
+while the application configures:
 
 ```text
 http://keycloak:8080/realms/token-test
 ```
 
-Hai URL có thể cùng trỏ đến một container trong những network context khác nhau, nhưng chúng **không phải cùng issuer string**. Resource server kiểm tra `iss` theo giá trị đã cấu hình và có thể từ chối token.
+Both URLs may point to the same container in different network contexts, but they are **not the same issuer string**. The resource server checks `iss` against its configured value and can reject the token.
 
-Khi service và IdP chạy ở hai môi trường mạng khác nhau:
+When the service and IdP run in two different network environments:
 
-- Nếu service chạy trong JVM test trên host, dùng host và mapped port mà JVM truy cập được.
-- Nếu service cũng chạy trong Docker network, dùng network alias và port container theo cấu hình; issuer phải được IdP quảng bá đúng URL mà service sử dụng.
-- Nếu cấu hình Keycloak hostname/frontend URL, phải bảo đảm discovery document và claim `iss` thống nhất với URL bên kiểm tra.
-- Không “fix” lỗi bằng cách tắt issuer validation.
+- If the service runs in the test JVM on the host, use the host and mapped port reachable from the JVM.
+- If the service also runs inside the Docker network, use the configured network alias and container port; the IdP must advertise the exact URL the service uses as its issuer.
+- If configuring Keycloak hostname/frontend URL, ensure the discovery document and `iss` claim agree with the URL used by the verifier.
+- Do not "fix" the error by disabling issuer validation.
 
 ### 6.3. JWKS
 
-`jwks_uri` trả public keys để resource server xác minh chữ ký JWT. Test có thể xác nhận endpoint hoạt động và có key phù hợp với `kid` trong header JWT. Không hardcode một public key test vào resource server nếu mục tiêu là kiểm tra tích hợp JWKS thực.
+`jwks_uri` returns public keys so the resource server can verify JWT signatures. Tests can verify the endpoint works and contains a key matching the `kid` in the JWT header. Do not hardcode a test public key in the resource server if the goal is to test real JWKS integration.
 
-JWKS cache có thể giữ khóa trong thời gian nhất định; test key rotation cần xác định rõ cách verifier refresh khi gặp `kid` mới và hành vi khi key cũ bị loại bỏ. Không giả định mọi thư viện đều tải JWKS lại ngay lập tức sau một lần lỗi.
+The JWKS cache may hold keys for a period; key rotation tests need to verify explicitly how the verifier refreshes upon encountering a new `kid` and how it behaves when an old key is removed. Do not assume every library re-fetches JWKS immediately after a single failure.
 
-## 7. Lấy access token thật từ token endpoint
+## 7. Obtaining a Real Access Token from the Token Endpoint
 
-Với service account, test gửi client credentials grant:
+For a service account, the test sends a client credentials grant:
 
 ```http
 POST /realms/token-test/protocol/openid-connect/token HTTP/1.1
@@ -270,7 +270,7 @@ Authorization: Basic <test-client-credentials>
 grant_type=client_credentials&scope=orders.read
 ```
 
-Phản hồi thành công có thể gồm:
+A successful response may include:
 
 ```json
 {
@@ -281,9 +281,9 @@ Phản hồi thành công có thể gồm:
 }
 ```
 
-Không log giá trị `access_token`. Khi dùng HTTP Basic, client ID và secret cần được mã hóa theo `application/x-www-form-urlencoded` trước khi ghép và Base64 theo RFC 6749; không ghép chuỗi thô nếu credential chứa ký tự đặc biệt.
+Do not log the `access_token` value. When using HTTP Basic, client ID and secret must be `application/x-www-form-urlencoded` encoded before concatenating and Base64-encoding per RFC 6749; do not concatenate raw strings if credentials contain special characters.
 
-Ví dụ Java dùng `HttpClient` (giản lược):
+Java example using `HttpClient` (simplified):
 
 ```java
 HttpClient http = HttpClient.newHttpClient();
@@ -317,16 +317,16 @@ HttpResponse<String> response = http.send(
 );
 
 assertEquals(200, response.statusCode());
-// Parse JSON để lấy access_token; không in response body ra log.
+// Parse JSON to extract access_token; do not print the response body to logs.
 ```
 
-Đoạn code minh họa cần các import JDK tương ứng (`java.net.http`, `java.net`, `java.nio.charset`, `java.util`, và thư viện JSON nếu parse). Trong test thực tế, nên đóng gói thao tác này thành helper trả token cho test và che dữ liệu nhạy cảm khi assertion thất bại.
+The illustrative snippet requires corresponding JDK imports (`java.net.http`, `java.net`, `java.nio.charset`, `java.util`, and a JSON library for parsing). In real tests, encapsulate this into a helper returning tokens to tests and mask sensitive data if assertions fail.
 
-Sau khi nhận token, kiểm tra metadata/claims bằng verifier hoặc test resource server. Decode JWT để xem payload chỉ phục vụ debug test; **decode không xác thực chữ ký** và không thể thay thế bước verify.
+After receiving a token, inspect metadata/claims using the verifier or test resource server. Decoding a JWT to inspect its payload is only for test debugging; **decoding does not verify the signature** and cannot substitute for the verification step.
 
-## 8. Kết nối service đang kiểm thử với IdP container
+## 8. Connecting the Service Under Test to the IdP Container
 
-Nếu service dùng Spring Security Resource Server với JWT, có thể cấu hình issuer URI từ Testcontainers:
+If the service uses Spring Security Resource Server with JWT, you can configure the issuer URI from Testcontainers:
 
 ```java
 @DynamicPropertySource
@@ -338,9 +338,9 @@ static void securityProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Tên class trong method reference phải trùng test class thực tế. Với test sử dụng `@Container`, cần bảo đảm container đã sẵn sàng trước khi Spring khởi tạo bean cần issuer metadata; dùng lifecycle pattern phù hợp với Spring/Testcontainers version đang dùng. Có thể dùng container khởi động tường minh ở static setup nếu thứ tự extension làm property được đánh giá quá sớm.
+The class name in the method reference must match the actual test class. For tests using `@Container`, ensure the container is ready before Spring initializes beans needing issuer metadata; use a lifecycle pattern appropriate for your Spring/Testcontainers version. You can start the container explicitly in static setup if extension ordering evaluates properties too early.
 
-Resource server nên kiểm issuer và audience. Trong Spring Security, audience validator có thể được thêm vào JWT decoder, ví dụ:
+The resource server should check issuer and audience. In Spring Security, an audience validator can be added to the JWT decoder, for example:
 
 ```java
 OAuth2TokenValidator<Jwt> audienceValidator = jwt ->
@@ -361,88 +361,88 @@ jwtDecoder.setJwtValidator(
 );
 ```
 
-Đây là đoạn minh họa cho cấu hình validator, không phải toàn bộ bean setup. Ngoài issuer/audience, resource server phải kiểm thời hạn/token type theo profile và chuyển `scope` thành authority đúng cách. Nếu dùng opaque token, cấu hình introspection endpoint/client authentication và kiểm tra audience/tenant/active theo hợp đồng IdP thay vì áp dụng JWT decoder.
+This snippet illustrates validator configuration, not the full bean setup. Besides issuer/audience, the resource server must check expiration/token type per profile and convert `scope` into authorities properly. If using opaque tokens, configure the introspection endpoint/client authentication and validate audience/tenant/active status per the IdP contract instead of applying a JWT decoder.
 
-Không tắt security filter chain trong integration test để “dễ gọi endpoint”; bài test cần chạy qua chính đường xác thực/ủy quyền mà ứng dụng sẽ dùng.
+Do not disable the security filter chain in integration tests just to "call endpoints easily"; tests must traverse the exact authentication/authorization path the application uses.
 
-## 9. Bộ test tích hợp nên có
+## 9. Recommended Integration Test Suite
 
-### 9.1. Test discovery và token issuance
+### 9.1. Discovery and Token Issuance Tests
 
-| Test | Thực hiện | Kết quả mong đợi |
+| Test | Action | Expected Result |
 | --- | --- | --- |
-| T1 — IdP ready | GET OIDC discovery của realm | HTTP 200, JSON hợp lệ |
-| T2 — Issuer consistency | So issuer discovery với issuer cấu hình resource server | Khớp tuyệt đối |
-| T3 — JWKS | GET `jwks_uri`, đọc key set | Có key hợp lệ, key ID có thể đối chiếu JWT |
-| T4 — Client credentials | Xin token bằng client fixture hợp lệ | AS trả access token |
-| T5 — Invalid client | Dùng secret sai | AS từ chối, không cấp token |
-| T6 — Disabled client | Disable client hoặc service account trong fixture | AS từ chối theo cấu hình |
-| T7 — Scope | Xin scope được phép và scope không được phép | Token chỉ có quyền được AS cho phép hoặc request bị từ chối |
-| T8 — Audience mapper | Xin token cho API Orders | Token có audience `api://orders` theo contract |
+| T1 — IdP ready | GET realm OIDC discovery | HTTP 200, valid JSON |
+| T2 — Issuer consistency | Compare discovery issuer with resource server configured issuer | Exact match |
+| T3 — JWKS | GET `jwks_uri`, read key set | Valid keys present; key ID can be matched against JWT |
+| T4 — Client credentials | Request token using valid client fixture | AS returns access token |
+| T5 — Invalid client | Use wrong secret | AS rejects; no token issued |
+| T6 — Disabled client | Disable client or service account in fixture | AS rejects per configuration |
+| T7 — Scope | Request permitted scope and disallowed scope | Token only has AS-permitted rights or request is rejected |
+| T8 — Audience mapper | Request token for Orders API | Token has `api://orders` audience per contract |
 
-### 9.2. Test resource server và authorization
+### 9.2. Resource Server and Authorization Tests
 
-| Test | Đầu vào | Kết quả mong đợi |
+| Test | Input | Expected Result |
 | --- | --- | --- |
-| T9 — Valid token | Token do IdP test phát hành, đúng issuer/audience/scope | API cho qua nếu policy nghiệp vụ đạt |
-| T10 — Wrong issuer | Token từ issuer khác | `401 Unauthorized` |
-| T11 — Wrong audience | Token hợp lệ nhưng dành cho API khác | `401 Unauthorized` hoặc lỗi token theo contract |
-| T12 — Missing scope | Audience đúng nhưng thiếu scope endpoint yêu cầu | `403 Forbidden` |
-| T13 — Expired token | Token đã hết hạn | `401 Unauthorized` |
-| T14 — Tampered signature | Sửa payload/header nhưng giữ signature cũ | `401 Unauthorized` |
-| T15 — Malformed token | Bearer token sai cấu trúc | Từ chối an toàn, không 500 |
-| T16 — Wrong token type | ID token được gửi làm access token | Từ chối theo token profile/policy |
-| T17 — Tenant mismatch | Token tenant A nhưng route/context tenant B | Từ chối tenant binding |
-| T18 — Resource permission | Scope đúng nhưng user/service không có quyền trên record | `403` hoặc response tổng quát theo policy |
+| T9 — Valid token | Token issued by test IdP with right issuer/audience/scope | API allows if business policy passes |
+| T10 — Wrong issuer | Token from another issuer | `401 Unauthorized` |
+| T11 — Wrong audience | Valid token intended for another API | `401 Unauthorized` or token error per contract |
+| T12 — Missing scope | Right audience, but lacks endpoint-required scope | `403 Forbidden` |
+| T13 — Expired token | Expired token | `401 Unauthorized` |
+| T14 — Tampered signature | Modified payload/header keeping old signature | `401 Unauthorized` |
+| T15 — Malformed token | Malformed bearer token | Rejected safely; no 500 |
+| T16 — Wrong token type | ID token sent as access token | Rejected per token profile/policy |
+| T17 — Tenant mismatch | Tenant A token on tenant B route/context | Rejected by tenant binding |
+| T18 — Resource permission | Right scope, but user/service lacks permission on the record | `403` or generic response per policy |
 
-### 9.3. Test vận hành và vòng đời khóa
+### 9.3. Operational and Key Lifecycle Tests
 
-- **JWKS key rotation:** phát hành token bằng key mới, kiểm verifier nhận diện `kid` mới sau refresh; xác định thời gian chấp nhận key cũ theo policy.
-- **Container restart:** kiểm discovery/JWKS/token endpoint sau khi IdP restart; không dùng endpoint/port cũ.
-- **Client secret rotation:** kiểm token request bằng secret mới và từ chối secret cũ sau khi fixture áp dụng rotation.
-- **Clock skew:** kiểm token gần thời điểm `exp`/`nbf` theo clock policy; tránh phụ thuộc `Thread.sleep` dài.
-- **AS unavailable:** resource server xử lý lỗi tải JWKS/introspection theo fail policy; không mặc định chấp nhận token không xác minh được.
-- **Parallel tests:** test không tranh chấp realm/client/user hoặc xóa trạng thái của nhau.
-- **Cleanup:** container dừng sau suite và không để test resource/port tồn tại ngoài ý muốn.
+- **JWKS key rotation:** issue a token with a new key, verify the verifier recognizes the new `kid` after refresh; confirm old-key acceptance duration per policy.
+- **Container restart:** test discovery/JWKS/token endpoints after restarting the IdP; do not use stale endpoints/ports.
+- **Client secret rotation:** test token requests with the new secret and rejection of the old secret after applying rotation in fixtures.
+- **Clock skew:** test tokens near `exp`/`nbf` boundaries per clock policy; avoid long `Thread.sleep` waits.
+- **AS unavailable:** resource server handles JWKS/introspection load failures per failure policy; do not default to accepting unverified tokens.
+- **Parallel tests:** tests do not contend on realms/clients/users or wipe each other's state.
+- **Cleanup:** containers stop after the suite and leave no stray test resources or ports behind.
 
-Không nhất thiết chạy toàn bộ test key rotation/thu hồi trong mọi commit nếu chi phí cao; có thể chia smoke integration và security regression suite, nhưng các case trọng yếu phải được thực thi định kỳ trong CI.
+It is not necessary to run every key rotation/revocation test on every commit if costly; you can split into smoke integration and security regression suites, provided critical cases execute periodically in CI.
 
-## 10. Kiểm thử authorization code + PKCE khi có luồng người dùng
+## 10. Testing Authorization Code + PKCE When User Flows Exist
 
-Client Credentials chỉ kiểm chứng danh tính service. Nếu ứng dụng còn hỗ trợ đăng nhập người dùng qua OIDC, cần thêm test cho Authorization Code + PKCE:
+Client Credentials only verifies service identity. If the application also supports user login via OIDC, add tests for Authorization Code + PKCE:
 
-1. Tạo public client hoặc confidential client theo loại ứng dụng và bật Standard Flow trong realm test.
-2. Sinh `code_verifier` ngẫu nhiên và `code_challenge` S256.
-3. Điều hướng đến authorization endpoint với `response_type=code`, `client_id`, `redirect_uri`, `scope=openid` và challenge.
-4. Đăng nhập bằng user fixture dành riêng cho test.
-5. Nhận authorization code qua redirect URI test harness.
-6. Đổi code tại token endpoint kèm `code_verifier`.
-7. Kiểm ID token dành cho client, access token dành cho API và các claim liên quan.
-8. Thử code đã dùng, verifier sai, redirect URI sai và state không khớp; các trường hợp phải bị từ chối.
+1. Create a public client or confidential client depending on application type and enable Standard Flow in the test realm.
+2. Generate a random `code_verifier` and S256 `code_challenge`.
+3. Navigate to the authorization endpoint with `response_type=code`, `client_id`, `redirect_uri`, `scope=openid`, and the challenge.
+4. Log in with a dedicated test user fixture.
+5. Receive the authorization code via the test harness redirect URI.
+6. Exchange the code at the token endpoint with `code_verifier`.
+7. Check the ID token for the client, access token for the API, and relevant claims.
+8. Attempt reused code, wrong verifier, wrong redirect URI, and mismatched state; these cases must be rejected.
 
-ID token và access token có audience/mục đích khác nhau. Test cần chứng minh API không chấp nhận ID token chỉ vì nó là JWT do cùng IdP ký.
+ID tokens and access tokens have different audiences and purposes. Tests must prove the API does not accept an ID token merely because it is a JWT signed by the same IdP.
 
-Không dùng Direct Access Grants/Resource Owner Password Credentials chỉ để đơn giản hóa test đăng nhập nếu hệ thống không chủ trương hỗ trợ flow đó. Hãy kiểm đúng flow mà ứng dụng production sử dụng.
+Do not use Direct Access Grants / Resource Owner Password Credentials just to simplify login tests if the system does not intend to support that flow. Test the exact flow used by the production application.
 
-## 11. Những lỗi Testcontainers thường gặp
+## 11. Common Testcontainers Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Container chưa ready | Chỉ chờ process chạy hoặc dùng `sleep` cố định | Dùng readiness check vào discovery/token endpoint thực |
-| Port không truy cập được | Hardcode port container | Dùng `getHost()` và `getMappedPort()` |
-| `issuer` mismatch | Discovery quảng bá hostname/port khác resource server | Dùng một URL nhất quán và kiểm exact issuer |
-| Realm không được import | Sai thư mục import, tên realm hoặc command | Kiểm log startup và discovery của realm |
-| Token thiếu audience | Chưa cấu hình audience mapper/client scope | Cấu hình mapper và kiểm claim thật |
-| Token thiếu scope | Client scope/role không được gắn hoặc scope không được phép | Kiểm realm fixture và AS policy |
-| Test pass khi bỏ security | Test gọi controller trực tiếp hoặc mock filter chain | Gửi HTTP request qua server/security filter chain |
-| JWKS lỗi ngẫu nhiên | Cache/key rotation/test chạy song song | Pin image, cô lập realm và kiểm `kid`/refresh policy |
-| Test chạy local nhưng fail CI | Docker daemon, architecture, image pull hoặc network khác | Chuẩn hóa Docker runner, image pin và log container |
-| Dùng `latest` | Image thay đổi giữa các lần chạy | Pin version hoặc digest đã kiểm thử |
-| Dữ liệu test rò sang môi trường khác | Fixture chứa credential hoặc realm thật | Chỉ dùng credential giả và test realm cô lập |
+| Container not ready | Waiting only for process start or fixed `sleep` | Use a readiness check against the real discovery/token endpoint |
+| Port unreachable | Hardcoded container port | Use `getHost()` and `getMappedPort()` |
+| `issuer` mismatch | Discovery advertises a different hostname/port than resource server | Use one consistent URL and check exact issuer |
+| Realm not imported | Wrong import path, realm name, or command | Check startup logs and realm discovery |
+| Token missing audience | Audience mapper/client scope not configured | Configure mapper and inspect actual claims |
+| Token missing scope | Client scope/role not attached or scope disallowed | Check realm fixture and AS policy |
+| Tests pass when security is disabled | Tests call controller directly or mock filter chain | Send HTTP requests through the server/security filter chain |
+| Intermittent JWKS errors | Caching/key rotation/parallel tests | Pin image, isolate realms, and check `kid`/refresh policy |
+| Passes locally, fails in CI | Different Docker daemon, architecture, image pull, or network | Standardize Docker runner, pin images, and capture container logs |
+| Using `latest` | Image changes between runs | Pin tested version or digest |
+| Test data leaking to other environments | Fixtures contain real credentials or realms | Use only synthetic credentials and isolated test realms |
 
-### 11.1. Tránh Thread.sleep
+### 11.1. Avoiding Thread.sleep
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 IDP.start();
@@ -450,32 +450,32 @@ Thread.sleep(10_000);
 callTokenEndpoint();
 ```
 
-Máy nhanh có thể sẵn sàng trước 10 giây, nhưng CI chậm có thể vẫn chưa sẵn sàng. Sleep làm test chậm và không xác nhận được service thật đã healthy.
+A fast machine might be ready before 10 seconds, whereas slow CI might still not be ready. Sleeping slows down tests and does not verify that the actual service is healthy.
 
-Dùng wait strategy có timeout, kiểm endpoint readiness và báo lỗi kèm log container khi hết thời gian chờ. Nếu readiness cần nhiều bước (realm import rồi discovery), hãy chờ endpoint cụ thể đại diện cho trạng thái cần kiểm.
+Use a wait strategy with a timeout, check a readiness endpoint, and report container logs upon timeout. If readiness requires multiple steps (realm import then discovery), wait on the specific endpoint representing the required state.
 
-### 11.2. Không che lỗi bằng retry vô hạn
+### 11.2. Do Not Mask Errors with Infinite Retries
 
-Retry hữu ích cho lỗi tạm thời trong giới hạn. Nhưng nếu issuer sai, client secret sai hoặc realm không import, retry vô hạn chỉ làm test treo lâu. Chỉ retry các lỗi transient đã xác định, đặt timeout tổng và in metadata chẩn đoán an toàn.
+Bounded retries help with transient errors. However, if the issuer is wrong, client secret is wrong, or realm failed to import, infinite retries only hang the test. Retry only identified transient errors, set an overall timeout, and print safe diagnostic metadata.
 
-## 12. An toàn dữ liệu và credential trong integration test
+## 12. Data and Credential Safety in Integration Tests
 
-Test environment vẫn cần kỷ luật bảo mật:
+Test environments still require security discipline:
 
-- Dùng secret/user giả lập và chỉ có giá trị trong container test.
-- Không đọc hoặc tái sử dụng credential, realm export, signing key hay token production.
-- Không commit private key hoặc token đã phát hành; nếu fixture cần key test, tạo key riêng cho test và giới hạn quyền.
-- Không ghi Authorization header, client assertion, access token, refresh token hoặc password vào log khi assertion thất bại.
-- Không expose Keycloak admin port hay container port rộng ra mạng bên ngoài.
-- Dùng realm riêng, tenant riêng và dữ liệu giả; tránh chứa PII thật.
-- Xóa dữ liệu tạm và dừng container sau suite.
-- Giữ Docker image đã pin và kiểm soát nguồn image; không kéo image tùy tiện từ registry không tin cậy.
+- Use synthetic secrets/users valid only within the test container.
+- Do not read or reuse production credentials, realm exports, signing keys, or tokens.
+- Do not commit private keys or issued tokens; if fixtures need test keys, generate test-only keys and restrict permissions.
+- Do not write Authorization headers, client assertions, access tokens, refresh tokens, or passwords to logs on assertion failures.
+- Do not expose Keycloak admin ports or container ports broadly to external networks.
+- Use dedicated realms, tenants, and synthetic data; avoid real PII.
+- Delete temporary data and stop containers after the suite.
+- Keep Docker images pinned and control image sources; do not pull arbitrary images from untrusted registries.
 
-Nếu dùng testcontainers reuse mode để tăng tốc, phải hiểu trạng thái container có thể tồn tại giữa các lần chạy. Không reuse một realm có state mutable mà không reset an toàn; không để credential hoặc dữ liệu test tồn tại ngoài vòng đời mong muốn.
+If using Testcontainers reuse mode to speed up runs, understand that container state may persist across runs. Do not reuse a realm with mutable state without safely resetting it; do not let credentials or test data survive beyond the intended lifecycle.
 
-## 13. Tích hợp vào CI/CD
+## 13. Integrating into CI/CD
 
-Một pipeline kiểm thử có thể chia thành:
+A testing pipeline can be structured as:
 
 ```mermaid
 flowchart TD
@@ -488,49 +488,49 @@ flowchart TD
     G --> H[Stop containers + cleanup]
 ```
 
-Các điều kiện cần bảo đảm:
+Conditions to guarantee:
 
-1. CI runner có Docker daemon hoặc Testcontainers Cloud/remote runtime được cấu hình hợp lệ.
-2. Image tag/digest và Testcontainers dependency được pin.
-3. Có cache image nếu cần tối ưu thời gian, nhưng không bỏ qua kiểm tra version.
-4. Test dùng port động và không phụ thuộc một service cài sẵn trên runner.
-5. Nếu IdP container không khởi động, job phải fail rõ ràng với log phù hợp; không đánh dấu suite security pass vì test bị skip.
-6. Chạy test âm tính cho issuer/audience/scope/signature và kiểm tra endpoint thực sự đi qua security chain.
-7. Artifact báo cáo chỉ chứa metadata an toàn; không đính kèm token, password, private key hoặc toàn bộ response nhạy cảm.
-8. Có timeout cho container startup và test suite; cleanup vẫn thực hiện khi test thất bại.
+1. CI runners have a properly configured Docker daemon or Testcontainers Cloud/remote runtime.
+2. Image tags/digests and Testcontainers dependencies are pinned.
+3. Cache images if needed to optimize time, without bypassing version checks.
+4. Tests use dynamic ports and do not depend on a pre-installed service on the runner.
+5. If the IdP container fails to start, the job must fail explicitly with appropriate logs; never mark a security suite as passed when tests were skipped.
+6. Run negative tests for issuer/audience/scope/signature and verify endpoints actually traverse the security chain.
+7. Report artifacts contain only safe metadata; do not attach tokens, passwords, private keys, or full sensitive responses.
+8. Set timeouts for container startup and test suites; ensure cleanup runs even when tests fail.
 
-Không nhất thiết phải chạy một IdP container cho từng method. Dùng một container cho class/suite với realm fixture bất biến thường hiệu quả; các test thay đổi state phải cô lập hoặc reset rõ ràng.
+You do not need to run an IdP container for every test method. Using one container per class/suite with an immutable realm fixture is usually efficient; tests that mutate state must isolate or explicitly reset it.
 
-## 14. Checklist nghiệm thu bài test IdP
+## 14. IdP Test Acceptance Checklist
 
-Trước khi coi integration suite có giá trị, xác minh:
+Before treating the integration suite as valid, verify:
 
-- [ ] IdP là container thật được pin version; không dùng mock thay cho phần cần kiểm chứng.
-- [ ] Realm/client/service account/user test được tạo từ fixture rõ ràng.
-- [ ] Discovery endpoint và issuer được kiểm tra exact match.
-- [ ] JWKS được tải từ metadata IdP và xác minh được chữ ký.
-- [ ] Token endpoint thực sự cấp access token cho client hợp lệ.
-- [ ] Token có audience/scope mong đợi; test không chỉ decode payload.
-- [ ] API test chạy qua security filter chain/resource server thực.
-- [ ] Sai issuer, sai audience, hết hạn, signature tampering và thiếu scope đều bị từ chối.
-- [ ] OIDC ID token không được nhầm với access token.
-- [ ] Test container readiness, port mapping, lifecycle, parallelism và cleanup.
-- [ ] Credential/response nhạy cảm được che khỏi log và CI artifacts.
-- [ ] CI bắt buộc chạy security integration suite với Docker sẵn sàng.
+- [ ] IdP is a real version-pinned container; mocks are not substituted for the components being verified.
+- [ ] Test realm/clients/service accounts/users are created from explicit fixtures.
+- [ ] Discovery endpoint and issuer are verified for exact match.
+- [ ] JWKS is fetched from IdP metadata and verifies signatures.
+- [ ] Token endpoint actually issues access tokens to valid clients.
+- [ ] Tokens carry the expected audience/scopes; tests do not just decode payloads.
+- [ ] API tests traverse the real security filter chain/resource server.
+- [ ] Wrong issuer, wrong audience, expired tokens, signature tampering, and missing scopes are all rejected.
+- [ ] OIDC ID tokens are not confused with access tokens.
+- [ ] Container readiness, port mapping, lifecycle, parallelism, and cleanup are tested.
+- [ ] Sensitive credentials/responses are masked from logs and CI artifacts.
+- [ ] CI enforces running the security integration suite with Docker available.
 
-## 15. Ghi nhớ và tài liệu tham khảo
+## 15. Takeaways and References
 
-**Testcontainers cho identity provider** giúp kiểm chứng hợp đồng thật giữa ứng dụng và AS/IdP trong một môi trường tái tạo được. Bài test có giá trị khi container thực sự sẵn sàng, realm/client được cấu hình đúng, discovery/JWKS/token endpoint hoạt động, service xác minh issuer/audience/scope và các token sai đều bị từ chối. Container chỉ là hạ tầng test; nó không thay thế việc thiết kế authorization policy đúng.
+**Testcontainers for identity providers** verifies the real contract between the application and the AS/IdP in a reproducible environment. Tests are valuable when the container is genuinely ready, realms/clients are properly configured, discovery/JWKS/token endpoints work, the service verifies issuer/audience/scope, and invalid tokens are rejected. Containers are test infrastructure only; they do not replace proper authorization policy design.
 
-Tài liệu đối chiếu:
+References:
 
-- [Testcontainers for Java — Documentation](https://java.testcontainers.org/): API container, JUnit integration, wait strategies và lifecycle.
-- [Testcontainers — Generic Container](https://java.testcontainers.org/features/creating_container/): tạo container từ Docker image và cấu hình runtime.
-- [Keycloak — Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/): realm, client, service account, client scopes và audience mapper.
-- [Keycloak — Securing Applications and Services Guide](https://www.keycloak.org/docs/latest/securing_apps/): OIDC endpoints, adapters/integration và resource server.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): discovery metadata và issuer.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client credentials, token endpoint và client authentication.
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): JWT claims và cấu trúc token.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT đúng issuer/audience và token context.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token JWT và validation.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): audience/resource khi yêu cầu access token.
+- [Testcontainers for Java — Documentation](https://java.testcontainers.org/): container APIs, JUnit integration, wait strategies, and lifecycle.
+- [Testcontainers — Generic Container](https://java.testcontainers.org/features/creating_container/): creating containers from Docker images and runtime configuration.
+- [Keycloak — Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/): realms, clients, service accounts, client scopes, and audience mappers.
+- [Keycloak — Securing Applications and Services Guide](https://www.keycloak.org/docs/latest/securing_apps/): OIDC endpoints, adapters/integration, and resource servers.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): discovery metadata and issuer.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client credentials, token endpoint, and client authentication.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and token structure.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validating JWT issuer/audience and token context.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and validation.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): audience/resource when requesting access tokens.

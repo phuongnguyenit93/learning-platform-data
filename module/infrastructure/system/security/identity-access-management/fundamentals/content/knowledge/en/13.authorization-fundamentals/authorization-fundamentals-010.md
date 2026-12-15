@@ -1,49 +1,49 @@
-# Least privilege — Nguyên tắc ít quyền nhất
+# Least Privilege — The Principle of Least Privilege
 
-## 1. Vì sao một tài khoản đăng nhập hợp lệ vẫn có thể gây sự cố lớn?
+## 1. Why can a validly logged-in account still cause a major incident?
 
-Một nhân viên hỗ trợ cần xem trạng thái hóa đơn của khách hàng đang được hỗ trợ. Để cấu hình nhanh, đội vận hành gán cho nhân viên vai trò `billing-admin`. Vai trò này còn cho phép xuất toàn bộ dữ liệu hóa đơn, hoàn tiền và cấp quyền cho người khác.
+A support agent needs to view the status of a customer's invoice while handling a support case. For quick setup, the operations team assigns the agent the `billing-admin` role. That role also permits exporting all invoice data, issuing refunds, and granting permissions to others.
 
-Nhân viên có thể làm việc ngay, nhưng hệ thống đã trao nhiều khả năng hơn công việc yêu cầu. Khi tài khoản bị chiếm, khi nhân viên thao tác nhầm hoặc khi một công cụ tự động dùng sai credential, hậu quả không còn giới hạn ở việc xem một hóa đơn.
+The agent can get to work immediately, yet the system has handed over far more capability than the job requires. When the account is compromised, when the agent makes a mistake, or when an automated tool misuses credentials, the consequences are no longer limited to viewing one invoice.
 
-**Least privilege** yêu cầu mỗi danh tính chỉ có quyền cần thiết để thực hiện nhiệm vụ đã được giao. Định nghĩa của NIST áp dụng cho cả người dùng và tiến trình hoạt động thay người dùng. Vì vậy, nguyên tắc này liên quan đến nhân viên, quản trị viên, ứng dụng, job CI/CD và danh tính workload. [NIST — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege).
+**Least privilege** requires that every identity holds only the permissions necessary to perform its assigned tasks. NIST's definition applies to both users and processes acting on behalf of users. Thus, this principle concerns employees, administrators, applications, CI/CD jobs, and workload identities. [NIST — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege).
 
-Trong chương Authorization fundamentals, câu hỏi trọng tâm của bài là:
+In the Authorization Fundamentals chapter, the lesson's central question is:
 
-> Danh tính này cần thực hiện thao tác nào, trên tài nguyên nào, trong điều kiện nào và đến khi nào?
+> Which operation does this identity need to perform, on which resource, under what conditions, and until when?
 
-Sau bài học, bạn có thể mô tả một quyền đủ cụ thể để triển khai, nhận ra quyền dư thừa trong nhiều lớp hệ thống, và thiết kế cách cấp, sử dụng, thu hồi quyền gắn với một nhiệm vụ nghiệp vụ.
+After this lesson, you can specify a permission concretely enough to implement, recognize excess privileges across system layers, and design permission granting, usage, and revocation tied to a business task.
 
-## 2. Authentication xác nhận danh tính; authorization giới hạn khả năng
+## 2. Authentication verifies identity; authorization limits capability
 
-Giả sử Lan đăng nhập bằng mật khẩu và MFA. Hệ thống có thể tin cậy hơn rằng người đang sử dụng phiên là Lan. Điều đó chưa trả lời Lan có được hoàn tiền hóa đơn `INV-731` hay không.
+Suppose Lan logs in with a password and MFA. The system can be more confident that the person using the session is Lan. That still does not answer whether Lan may refund invoice `INV-731`.
 
-Một yêu cầu truy cập cần được xét theo bốn thành phần:
+An access request must be examined across four components:
 
-| Thành phần | Câu hỏi | Ví dụ trong hệ thống hóa đơn |
+| Component | Question | Example in invoice system |
 | --- | --- | --- |
-| Subject | Ai đang yêu cầu? | Lan, nhân viên hỗ trợ đang hoạt động |
-| Action | Muốn làm gì? | Xem thông tin tóm tắt hóa đơn |
-| Resource | Tác động lên đối tượng nào? | Hóa đơn INV-731 của tenant acme |
-| Context | Điều kiện hiện tại có phù hợp? | Đang được giao xử lý yêu cầu hỗ trợ, quyền chưa hết hạn |
+| Subject | Who is requesting? | Lan, an active support agent |
+| Action | What do they want to do? | View invoice summary information |
+| Resource | Which object is targeted? | Invoice INV-731 of tenant acme |
+| Context | Do current conditions fit? | Assigned to handle the support ticket, permission unexpired |
 
-MFA giải quyết một phần rủi ro giả mạo danh tính. Authorization quyết định thao tác có được phép thực hiện. Least privilege định hướng việc thiết kế các quyền mà authorization sẽ kiểm tra.
+MFA addresses part of identity-spoofing risk. Authorization decides whether the operation may proceed. Least privilege guides the design of the permissions authorization checks.
 
-Ví dụ, một phiên đã xác thực mạnh vẫn phải bị từ chối khi gọi chức năng xuất dữ liệu của tenant khác. Ngược lại, nhân viên cần quyền xem đúng hóa đơn để xử lý công việc; việc từ chối mọi thao tác cũng không phải mục tiêu thiết kế.
+For instance, a strongly authenticated session must still be denied when calling a data-export feature for another tenant. Conversely, the agent needs permission to view the exact invoice to do their job; denying every operation is not the design goal either.
 
-Có thể phân biệt thêm ba khái niệm thường gặp:
+Three common concepts can be distinguished further:
 
-- **Quyền** là khả năng thực hiện một thao tác trong phạm vi xác định.
-- **Role** là cách đóng gói một nhóm quyền để quản lý.
-- **Credential hoặc token** là phương tiện chứng minh danh tính hay mang thông tin cấp quyền trong một cơ chế cụ thể.
+- **Permission** is the capability to perform an operation within a defined scope.
+- **Role** is a way to package a group of permissions for management.
+- **Credential or token** is a means of proving identity or carrying authorization information in a specific mechanism.
 
-Một role có tên `viewer` vẫn có thể quá rộng nếu nó đọc được mọi dữ liệu nhạy cảm. Token sống ngắn vẫn có thể gây thiệt hại lớn nếu được dùng để quản trị toàn bộ hệ thống trong khoảng thời gian còn hiệu lực.
+A role named `viewer` can still be overly broad if it reads all sensitive data. A short-lived token can still cause major damage if used to administer the entire system while it remains valid.
 
-## 3. Quyền tối thiểu cần được xác định theo nhiều chiều
+## 3. Minimal permissions must be defined across multiple dimensions
 
-### 3.1. Đúng thao tác
+### 3.1. Right operations
 
-Tách các hành động có hậu quả khác nhau:
+Separate actions that have different consequences:
 
 ```text
 invoice:read-summary
@@ -54,149 +54,149 @@ invoice:delete
 invoice:grant-access
 ```
 
-Một tác vụ xem trạng thái hóa đơn không tự động cần quyền xuất dữ liệu hoặc cấp quyền. Việc sử dụng một quyền chung như `invoice:manage` khiến các khác biệt đó khó biểu diễn và khó kiểm tra.
+A task to view invoice status does not automatically need data-export or permission-granting rights. Using a generic permission like `invoice:manage` makes those distinctions hard to express and verify.
 
-Tách nhỏ quyền phải phục vụ một ranh giới nghiệp vụ có ý nghĩa. Nếu mỗi chi tiết giao diện đều trở thành một quyền độc lập, hệ thống dễ tạo ra hàng nghìn quyền khó quản lý. Điểm xuất phát phù hợp là thao tác nghiệp vụ và tác động bảo mật của nó.
+Splitting permissions must serve meaningful business boundaries. If every UI detail becomes an independent permission, the system easily creates thousands of unmanageable permissions. An appropriate starting point is the business operation and its security impact.
 
-### 3.2. Đúng tập tài nguyên
+### 3.2. Right resource set
 
-Quyền `invoice:read-summary` có thể áp dụng cho:
+The `invoice:read-summary` permission could apply to:
 
-- Một hóa đơn cụ thể.
-- Các hóa đơn thuộc một khách hàng được giao phụ trách.
-- Các hóa đơn thuộc một tenant.
-- Mọi tenant trong hệ thống.
+- A specific invoice.
+- Invoices belonging to an assigned customer.
+- Invoices belonging to a single tenant.
+- Every tenant in the system.
 
-Bốn phạm vi này có hậu quả rất khác nhau. Thu hẹp action mà giữ resource là toàn hệ thống vẫn có thể làm lộ dữ liệu diện rộng.
+These four scopes carry vastly different consequences. Narrowing the action while keeping the resource system-wide can still expose broad data.
 
-Trong ứng dụng đa tenant, việc xác định `tenantId` phải dựa trên danh tính và membership đã được xác minh. Một tham số `tenantId` do client gửi lên chỉ là dữ liệu đầu vào cần kiểm tra, chưa phải bằng chứng về quyền truy cập.
+In multi-tenant applications, resolving `tenantId` must rely on verified identity and membership. A client-sent `tenantId` parameter is only input to verify, never proof of access rights.
 
-### 3.3. Đúng dữ liệu và quy mô thao tác
+### 3.3. Right data and operational scale
 
-Hai người cùng được xem một hóa đơn chưa chắc cần cùng tập trường dữ liệu. Nhân viên hỗ trợ có thể cần mã hóa đơn, tổng tiền và trạng thái; bộ phận xử lý tranh chấp có thể cần thêm thông tin khác theo chính sách.
+Two people allowed to view an invoice do not necessarily need the same set of fields. Support staff may need invoice ID, total amount, and status; dispute resolution staff may need additional fields per policy.
 
-Tương tự, xem từng hóa đơn để xử lý yêu cầu hỗ trợ khác với xuất hàng triệu dòng. Với những tác vụ có tác động lớn, cần cân nhắc quyền export riêng, giới hạn khối lượng hoặc luồng phê duyệt tương ứng.
+Similarly, viewing one invoice at a time to handle a support ticket differs from exporting millions of rows. For high-impact tasks, consider separate export permissions, volume limits, or corresponding approval flows.
 
-Giới hạn tốc độ giúp kiểm soát tần suất thao tác. Nó bổ sung cho authorization; một yêu cầu truy cập tài nguyên không được phép vẫn phải bị từ chối dù chưa chạm giới hạn tốc độ.
+Rate limiting helps control operation frequency. It complements authorization; an unauthorized resource access request must still be denied even if it has not hit the rate limit.
 
-### 3.4. Đúng thời gian và môi trường
+### 3.4. Right time window and environment
 
-Một kỹ sư cần điều tra lỗi production trong 45 phút không nhất thiết cần giữ quyền đọc log production suốt thời gian làm việc tại công ty.
+An engineer investigating a production bug for 45 minutes does not necessarily need permanent production log-read rights throughout their employment.
 
-Các chiều giới hạn có thể bao gồm thời điểm bắt đầu, thời điểm hết hạn, môi trường, dự án và điều kiện xác thực tăng cường. Các con số như 45 phút trong bài chỉ là giả định phục vụ ví dụ; thời hạn thực tế phải phù hợp với nhiệm vụ và khả năng thu hồi của hệ thống.
+Limiting dimensions can include start time, expiration time, environment, project, and step-up authentication conditions. Numbers like 45 minutes in this lesson are illustrative assumptions; real lifetimes must fit the task and the system's revocation capabilities.
 
-### 3.5. Đúng khả năng trao quyền tiếp
+### 3.5. Right ability to grant further permissions
 
-Một danh tính có thể không trực tiếp đọc dữ liệu nhạy cảm nhưng lại có quyền:
+An identity might not directly read sensitive data yet hold permissions to:
 
 ```text
-sửa policy → cấp role → lấy credential của role → đọc dữ liệu
+edit policy → assign role → obtain role credentials → read data
 ```
 
-Khi đó, quyền hiệu lực của danh tính lớn hơn những action đọc dữ liệu được gán trực tiếp. Những khả năng như sửa nhóm, đổi role binding, tạo credential, sửa pipeline hoặc thay chương trình chạy dưới tài khoản đặc quyền đều cần được xét.
+In that case, the identity's effective privilege exceeds the directly assigned data-reading actions. Capabilities such as editing groups, changing role bindings, creating credentials, modifying pipelines, or changing programs running under privileged accounts must all be evaluated.
 
-Điều này giải thích vì sao đánh giá least privilege cần xem cả đường đi đến quyền khác, thay vì chỉ đếm số permission trong một policy.
+This explains why assessing least privilege requires tracing paths to other privileges rather than merely counting permissions in one policy.
 
-## 4. Mô hình tư duy về quyền hiệu lực
+## 4. Mental model of effective privileges
 
-Tại một thời điểm và ngữ cảnh nhất định, gọi:
+At a given point in time and context, let:
 
-- `N` là tập thao tác nghiệp vụ mà danh tính thực sự cần thực hiện.
-- `E` là tập thao tác mà hệ thống thực tế cho danh tính thực hiện.
-- `E − N` là phần quyền dư.
-- `N − E` là phần quyền còn thiếu để làm việc.
+- `N` be the set of business operations the identity truly needs to perform.
+- `E` be the set of operations the system actually lets the identity perform.
+- `E − N` is the excess privilege.
+- `N − E` is the missing privilege needed to do the work.
 
-Mỗi phần tử ở đây nên hiểu là một yêu cầu cụ thể gồm action, resource và context, không chỉ là một chuỗi tên quyền.
+Each element here should be understood as a concrete request comprising action, resource, and context, not merely a permission name string.
 
-Mục tiêu thiết kế là làm cho `E` khớp với nhu cầu đã được xác nhận trong phạm vi đang xét. Trong thực tế, `N` không luôn biết đầy đủ từ đầu và thay đổi khi nhiệm vụ thay đổi. Vì vậy, đây là một quá trình rà soát liên tục.
+The design goal is aligning `E` with verified needs within the considered scope. In practice, `N` is not always fully known upfront and shifts as duties change. Therefore, this is a continuous review process.
 
 ```text
-Nhu cầu nghiệp vụ
+Business need
         ↓
-Quyền dự kiến được cấp
+Intended granted permissions
         ↓
-Role, group, policy, resource policy, delegation
+Roles, groups, policies, resource policies, delegations
         ↓
-Quyền hiệu lực trên hệ thống thực
+Effective privileges on the live system
         ↓
-Hành vi quan sát được và kết quả rà soát
+Observed behavior and review findings
         ↺
 ```
 
-Không có một công thức hợp hoặc giao policy duy nhất áp dụng cho mọi nền tảng. Có nền tảng cộng quyền từ nhiều nguồn; có nơi áp dụng explicit deny, permission boundary, resource policy hoặc quy tắc kết hợp riêng.
+No single union or intersection formula fits every platform. Some platforms add permissions from multiple sources; others apply explicit denies, permission boundaries, resource policies, or custom combining rules.
 
-Khi triển khai, phải đọc semantics của nền tảng được dùng và kiểm tra quyền hiệu lực. Phép biểu diễn tập hợp trong bài giúp đặt câu hỏi; nó không thay thế thuật toán đánh giá policy của một sản phẩm.
+During implementation, read the semantics of the platform used and verify effective privileges. Set notation in this lesson helps frame questions; it does not replace a product's policy-evaluation algorithm.
 
-Một trường hợp dễ bỏ sót:
+An easily missed case:
 
 ```text
-Role trực tiếp:           chỉ đọc hóa đơn
-Group finance-legacy:     cho phép hoàn tiền
-Delegation đang hiệu lực: cho phép xuất dữ liệu
+Direct role:                read invoices only
+Group finance-legacy:       allows issuing refunds
+Active delegation:          allows exporting data
 
-Kết luận: bỏ quyền hoàn tiền khỏi role trực tiếp chưa đủ.
+Conclusion: removing refund permission from the direct role is not enough.
 ```
 
-Nếu người dùng vẫn thuộc `finance-legacy`, khả năng hoàn tiền có thể tiếp tục tồn tại. Việc thu hồi phải xử lý đúng nguồn đang cấp quyền.
+If the user remains in `finance-legacy`, the refund capability can persist. Revocation must address the exact source granting the privilege.
 
-## 5. Từ nhiệm vụ nghiệp vụ đến ma trận quyền
+## 5. From business tasks to a permission matrix
 
-Xét một dịch vụ hóa đơn có nhiều tenant. Ta bắt đầu bằng bốn nhiệm vụ thay vì bắt đầu từ các role có sẵn:
+Consider a multi-tenant invoicing service. Start from four tasks rather than starting from pre-existing roles:
 
-1. Khách hàng xem hóa đơn của mình.
-2. Nhân viên hỗ trợ xem tóm tắt hóa đơn liên quan yêu cầu được giao.
-3. Nhân viên tài chính hoàn tiền theo hạn mức và điều kiện nghiệp vụ.
-4. Job tổng hợp tạo báo cáo từ một tập dữ liệu đã xác định.
+1. Customers view their own invoices.
+2. Support staff view invoice summaries tied to assigned tickets.
+3. Finance staff issue refunds within limits and business conditions.
+4. Aggregation jobs generate reports from a defined dataset.
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Danh tính và nhiệm vụ | Action được cấp | Phạm vi tài nguyên | Điều kiện quan trọng | Quyền không đi kèm |
+| Identity and task | Granted action | Resource scope | Key conditions | Excluded rights |
 | --- | --- | --- | --- | --- |
-| Khách hàng xem hóa đơn | read-summary | Hóa đơn thuộc khách hàng trong tenant hợp lệ | Tài khoản và quan hệ sở hữu còn hiệu lực | Hóa đơn khách hàng khác, refund, export toàn tenant |
-| Nhân viên hỗ trợ xử lý ticket | read-summary | Hóa đơn gắn với ticket được giao | Assignment và quyền truy cập còn hiệu lực | Đọc dữ liệu thanh toán nhạy cảm, cấp quyền |
-| Nhân viên tài chính hoàn tiền | refund | Hóa đơn thuộc phạm vi được giao | Chưa vượt số tiền có thể hoàn, đáp ứng quy trình phê duyệt | Tự thay hạn mức, tự duyệt ngoại lệ |
-| Job tổng hợp báo cáo | read-report-input, write-report | Nguồn dữ liệu và vùng báo cáo của job | Danh tính workload đúng môi trường | Sửa hóa đơn, quản trị IAM, đọc secret ngoài nhiệm vụ |
+| Customer viewing invoices | read-summary | Invoices belonging to customer in valid tenant | Account and ownership active | Other customers' invoices, refunds, tenant-wide export |
+| Support agent handling ticket | read-summary | Invoices linked to assigned ticket | Assignment and access still valid | Reading sensitive payment data, granting permissions |
+| Finance agent issuing refund | refund | Invoices within assigned scope | Within refundable amount, satisfies approval flow | Changing own limits, self-approving exceptions |
+| Report aggregation job | read-report-input, write-report | Job's data sources and report storage | Workload identity in right environment | Editing source invoices, IAM admin, reading unrelated secrets |
 
-Đây là thiết kế cho tình huống giả định, không phải tập role chuẩn cho mọi doanh nghiệp.
+This is a design for a hypothetical scenario, not a standard role set for every enterprise.
 
-Ma trận cần làm rõ cả điều kiện cho phép và ranh giới bị từ chối. Cụm từ “hỗ trợ khách hàng” quá rộng để chuyển trực tiếp thành policy. Cụm từ “đọc tóm tắt các hóa đơn gắn với ticket đang được giao trong tenant đã xác minh” có thể được chuyển thành điều kiện kiểm tra.
+The matrix must clarify both allow conditions and deny boundaries. “Customer support” is too vague to translate straight into policy. “Read summaries of invoices linked to currently assigned tickets within the verified tenant” translates directly into checkable conditions.
 
-### 5.1. RBAC và ABAC giúp triển khai ma trận như thế nào?
+### 5.1. How do RBAC and ABAC help implement the matrix?
 
-Với RBAC, role `support-agent` có thể biểu diễn nhóm khả năng cơ bản của nhân viên hỗ trợ. Với ABAC, quyết định còn xét thuộc tính của danh tính, tài nguyên và môi trường. Với kiểm soát dựa trên quan hệ, hệ thống có thể xét ai đang được giao ticket và ticket liên kết hóa đơn nào.
+With RBAC, the `support-agent` role can express a support agent's baseline capabilities. With ABAC, decisions also check attributes of the identity, resource, and environment. With relationship-based control, the system can check who is assigned the ticket and which invoice the ticket links to.
 
-Ví dụ:
+Example:
 
 ```text
-Cho phép xem tóm tắt khi:
-  người dùng đang hoạt động
-  VÀ có chức năng hỗ trợ
-  VÀ tenant phù hợp
-  VÀ đang được giao ticket liên quan hóa đơn
-  VÀ quyền truy cập chưa hết hạn
+Allow viewing summary when:
+  user is active
+  AND holds support function
+  AND tenant matches
+  AND assigned to the ticket linked to the invoice
+  AND access permission has not expired
 ```
 
-Least privilege là mục tiêu của thiết kế; RBAC, ABAC hoặc quan hệ là công cụ biểu diễn. Không thể kết luận một hệ thống đã ít quyền chỉ vì nó sử dụng một mô hình phân quyền cụ thể.
+Least privilege is the design objective; RBAC, ABAC, or relationships are expressive tools. You cannot conclude a system achieves least privilege merely because it uses a particular authorization model.
 
-### 5.2. Điểm thực thi phải nằm ở nơi tin cậy
+### 5.2. Enforcement points must sit in trustworthy locations
 
-Ẩn nút Export trên giao diện giúp người dùng tránh thao tác không phù hợp, nhưng API vẫn phải kiểm tra quyền khi nhận yêu cầu. OWASP khuyến nghị deny by default, xác minh quyền trên mỗi request và rà soát sự tích lũy quyền theo thời gian. Các kiểm tra cần bao phủ cả truy cập trực tiếp đối tượng, thay vì chỉ xét quyền vào một màn hình. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Hiding an Export button on the UI helps users avoid inappropriate actions, yet the API must still check permissions upon receiving requests. OWASP recommends deny by default, verifying permissions on every request, and reviewing privilege accumulation over time. Checks must cover direct object access rather than checking only access to a screen. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Ví dụ, `GET /invoices/INV-731` phải kiểm tra quyền trên `INV-731`. Việc người dùng đã truy cập được `GET /invoices` không đủ để suy ra họ được đọc mọi hóa đơn khi tự thay ID.
+For example, `GET /invoices/INV-731` must check permission on `INV-731`. Having accessed `GET /invoices` does not imply permission to read every invoice by swapping IDs.
 
-Mã định danh khó đoán có thể giảm khả năng dò tìm, nhưng không thay thế việc kiểm tra quyền trên đối tượng.
+Hard-to-guess identifiers can reduce enumeration, but do not replace object-level permission checks.
 
-## 6. Minh họa Java: đọc đúng hóa đơn, đúng tenant, đúng thời hạn
+## 6. Java illustration: reading the right invoice, right tenant, right validity window
 
-Ví dụ sau dùng Java 17 trở lên, không phụ thuộc framework. Nó minh họa một luồng đọc tóm tắt hóa đơn cho nhân viên được cấp grant theo từng hóa đơn.
+The example below uses Java 17 or later, framework-independent. It illustrates an invoice-summary read flow for staff granted per-invoice access.
 
-Các giả định của ví dụ:
+Assumptions of the example:
 
-- Lớp xác thực đã tạo `Principal` từ một nguồn tin cậy.
-- `tenantId` và danh sách grant của principal đã được phía server xác minh.
-- Client chỉ cung cấp ID hóa đơn muốn đọc; client không được tự tạo principal hay grant.
-- Repository thực hiện truy vấn có điều kiện tenant và chỉ lấy các trường cần cho tóm tắt.
-- Cơ chế lấy, làm mới và thu hồi grant nằm ngoài đoạn mã này.
+- The authentication layer constructed `Principal` from a trusted source.
+- `tenantId` and the principal's grant list were verified server-side.
+- The client supplies only the invoice ID to read; the client cannot construct principals or grants.
+- The repository executes tenant-scoped queries and fetches only fields needed for the summary.
+- Grant retrieval, refresh, and revocation mechanisms sit outside this snippet.
 
 ```java
 import java.math.BigDecimal;
@@ -337,150 +337,150 @@ final class InvoiceReadService {
 }
 ```
 
-### 6.1. Những ranh giới được thể hiện trong đoạn mã
+### 6.1. Boundaries demonstrated in the code
 
-`Action.READ_SUMMARY` không khớp với `EXPORT` hoặc `REFUND`. Khi không có grant phù hợp, luồng đọc ném lỗi truy cập. Tên action mới trong enum cũng không tự động được dùng cho luồng đọc.
+`Action.READ_SUMMARY` does not match `EXPORT` or `REFUND`. When no matching grant exists, the read flow throws an access error. New action names added to the enum do not automatically apply to the read flow either.
 
-Grant phải khớp đồng thời tenant và ID hóa đơn. Giả sử hai tenant cùng có hóa đơn mang ID `INV-731`, việc khớp riêng ID sẽ không đủ.
+Grants must match both tenant and invoice ID simultaneously. If two tenants both have an invoice numbered `INV-731`, matching ID alone is insufficient.
 
-Thời điểm hết hạn là cận trên loại trừ: khi `now` bằng `expiresAt`, điều kiện `isBefore` trả về false. Cách xử lý biên thời gian cần được quy định rõ để tránh các nơi thực thi hiểu khác nhau.
+The expiration time is an exclusive upper bound: when `now` equals `expiresAt`, `isBefore` returns false. Time-boundary handling must be defined clearly so enforcement points do not interpret it differently.
 
-Repository lấy dữ liệu trong tenant của principal. Policy kiểm tra lại tenant của kết quả và grant. Hai ranh giới này giúp phát hiện sai lệch giữa truy vấn dữ liệu và quyết định phân quyền.
+The repository fetches data within the principal's tenant. Policy re-checks the tenant of the result and the grant. These two boundaries help catch discrepancies between data queries and authorization decisions.
 
-DTO đầu ra chỉ gồm mã hóa đơn, tổng tiền và trạng thái. Repository trong thiết kế này cũng chỉ truy vấn các trường phục vụ việc đọc tóm tắt, tránh tải thêm dữ liệu nhạy cảm rồi trông chờ serializer loại bỏ.
+The output DTO contains only invoice ID, total, and status. The repository in this design also queries only the fields serving summary reads, avoiding loading extra sensitive data and relying on serializers to strip it.
 
-### 6.2. Phạm vi mà ví dụ chưa triển khai
+### 6.2. Scope the example does not yet implement
 
-Một danh sách grant trong bộ nhớ chỉ phản ánh dữ liệu ở thời điểm nó được tạo. Nếu quyền bị thu hồi sau đó, cần một chiến lược làm mới hoặc kiểm tra trạng thái cấp quyền để đáp ứng yêu cầu thu hồi.
+An in-memory grant list reflects only data at creation time. If a permission is later revoked, a refresh strategy or grant-status check is needed to meet revocation requirements.
 
-Đoạn mã không triển khai HTTP, kiểm tra token, logging, chống enumeration hoặc cơ chế phê duyệt. Khi gắn vào API, lớp HTTP phải ánh xạ các lỗi theo chính sách công bố tài nguyên của ứng dụng. Có hệ thống trả về 404 cho tài nguyên người dùng không được phép biết là tồn tại; chính sách phải nhất quán và không làm lộ dữ liệu qua thông báo lỗi.
+The snippet does not implement HTTP, token verification, logging, anti-enumeration, or approval workflows. When wired to an API, the HTTP layer must map errors per the application's resource-disclosure policy. Some systems return 404 for resources the user is not allowed to know exist; policy must be consistent and avoid leaking data via error messages.
 
-Việc đọc dữ liệu sau khi kiểm tra chưa phải vấn đề duy nhất cần xét. Với thao tác ghi như hoàn tiền, nếu trạng thái hóa đơn, quyền hoặc hạn mức có thể thay đổi giữa bước kiểm tra và bước cập nhật, cần thiết kế giao dịch, kiểm soát đồng thời và kiểm tra lại điều kiện ở thời điểm thực hiện thích hợp.
+Reading data after checking is not the only concern. For write operations like refunds, if invoice state, permissions, or limits can change between check and update, design transactions, concurrency controls, and re-checks at the appropriate execution boundary.
 
-### 6.3. Những tình huống cần chứng minh khi tích hợp
+### 6.3. Scenarios to prove during integration
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Principal hoạt động, tenant đúng, grant READ_SUMMARY đúng hóa đơn và còn hạn | Trả về InvoiceSummary |
-| Principal chỉ có grant REFUND | Từ chối luồng đọc tóm tắt |
-| Grant đúng action nhưng khác invoiceId | Từ chối |
-| Grant đúng invoiceId nhưng khác tenant | Từ chối |
-| Grant hết hạn đúng thời điểm hiện tại | Từ chối |
-| Principal bị vô hiệu hóa | Từ chối |
-| Hóa đơn thuộc tenant khác | Truy vấn đã giới hạn tenant không trả tài nguyên đó |
-| Dữ liệu nội bộ có thêm trường nhạy cảm | Response tóm tắt không tự động xuất thêm trường |
+| Active principal, right tenant, valid READ_SUMMARY grant on right invoice | Returns InvoiceSummary |
+| Principal holds only REFUND grant | Denies summary read flow |
+| Grant has right action but different invoiceId | Denied |
+| Grant has right invoiceId but different tenant | Denied |
+| Grant expired at current timestamp | Denied |
+| Principal disabled | Denied |
+| Invoice belongs to another tenant | Tenant-scoped query does not return that resource |
+| Internal record adds sensitive fields | Summary response does not automatically expose extra fields |
 
-Bảng này mô tả hành vi mà thiết kế cần đáp ứng. Một kiểm thử chỉ chứng minh người dùng hợp lệ đọc được hóa đơn sẽ bỏ sót phần lớn ranh giới ít quyền nhất.
+This table describes the behavior the design must satisfy. A test proving only that valid users can read invoices misses most least-privilege boundaries.
 
-## 7. Quyền của ứng dụng và workload cũng phải được thu hẹp
+## 7. Application and workload permissions must also be narrowed
 
-Một ứng dụng có giao diện phân quyền tốt vẫn có thể sử dụng credential cơ sở dữ liệu quá mạnh. Nếu tài khoản database của dịch vụ hóa đơn được phép đọc mọi bảng và thay đổi schema, lỗi trong ứng dụng có thể mở ra phạm vi tác động vượt xa chức năng hóa đơn.
+An application with a sound authorization layer can still use overly powerful database credentials. If the invoicing service's DB account can read every table and alter schemas, a bug in the application can expand impact far beyond invoicing features.
 
-Cần phân tích riêng khả năng của từng danh tính máy:
+Analyze each machine identity's capabilities separately:
 
-| Danh tính | Nhu cầu minh họa | Phạm vi nên xem xét | Dấu hiệu quyền quá rộng |
+| Identity | Illustrative need | Scope to consider | Signs of overly broad rights |
 | --- | --- | --- | --- |
-| Dịch vụ đọc hóa đơn | Đọc projection phục vụ hóa đơn | Database/schema/view cần thiết | Có quyền quản trị database hoặc đọc dữ liệu nhân sự |
-| Job xuất báo cáo | Đọc nguồn báo cáo, ghi kết quả | Dữ liệu của báo cáo và vùng lưu tương ứng | Được sửa hóa đơn gốc hoặc đổi policy IAM |
-| Pipeline build | Lấy mã nguồn, tạo artifact | Repository và artifact store của build | Có credential production trong mọi bước build |
-| Pipeline deploy | Đưa artifact đã duyệt vào môi trường | Đúng dịch vụ, đúng môi trường | Có thể tự sửa mọi runtime identity |
-| Tác vụ migration | Thay đổi schema theo kế hoạch | Database và giai đoạn migration | Credential migration được dùng thường trực bởi ứng dụng |
+| Invoice-reading service | Read invoice projections | Required database/schema/views | Holds DB admin rights or reads HR data |
+| Report export job | Read report sources, write output | Report data and target storage area | Can modify source invoices or change IAM policies |
+| Build pipeline | Pull source code, produce artifacts | Build repositories and artifact stores | Holds production credentials in every build step |
+| Deploy pipeline | Deploy approved artifacts to environment | Exact service, exact environment | Can alter all runtime identities itself |
+| Migration task | Change schema per plan | Database and migration phase | Migration credentials used permanently by the app |
 
-Không phải mọi nền tảng đều biểu diễn được quyền xuống từng hàng hoặc từng đối tượng ứng dụng. Khi một credential runtime cần quyền đọc bảng rộng hơn quyền của từng người dùng, lớp ứng dụng vẫn phải thực thi điều kiện tenant và đối tượng. Có thể bổ sung view hoặc kiểm soát mức hàng nếu nền tảng hỗ trợ và thiết kế phù hợp.
+Not every platform expresses permissions down to application rows or objects. When a runtime credential needs broader table access than individual users, the application layer must still enforce tenant and object conditions. Views or row-level controls can be added where supported and appropriate.
 
-Cần ghi nhận rõ ranh giới còn lại: giới hạn ở API không tự động bảo vệ dữ liệu khi credential database của ứng dụng bị lộ. Ngược lại, quyền database hẹp cũng không tự động hiểu quan hệ nghiệp vụ như “nhân viên đang được giao ticket này”.
+Note the remaining boundary explicitly: API restrictions do not automatically protect data if the application's database credentials are leaked. Conversely, narrow DB privileges do not automatically understand business relationships such as “employee assigned to this ticket.”
 
-### 7.1. Tách danh tính theo nhiệm vụ
+### 7.1. Separate identities by task
 
-Một credential dùng chung cho API, migration và job báo cáo tạo ra tập quyền gộp của nhiều nhiệm vụ. Khi tách danh tính, mỗi thành phần có thể được cấp đúng quyền và có dấu vết sử dụng riêng.
+One credential shared across API, migrations, and reporting jobs yields the combined privileges of all those tasks. Separating identities lets each component receive exact rights and distinct usage trails.
 
-Ví dụ:
-
-```text
-billing-api-prod      → đọc/ghi dữ liệu nghiệp vụ cần cho API
-billing-report-prod   → đọc dữ liệu báo cáo, ghi kết quả báo cáo
-billing-migrate-prod  → thay đổi schema theo đợt triển khai được phép
-billing-api-staging   → tài nguyên staging
-```
-
-Tên danh tính chỉ hỗ trợ nhận biết. Chính policy, trust relationship và cách phát credential mới quyết định một danh tính staging có thực sự bị chặn khỏi production hay không.
-
-Hướng dẫn IAM của AWS khuyến nghị credential tạm thời cho workload, quyền phù hợp nhu cầu, điều kiện giới hạn và rà soát danh tính, quyền, credential không còn sử dụng. Những cơ chế cụ thể cần được áp dụng theo semantics của AWS nếu hệ thống dùng nền tảng đó. [AWS — Security best practices in IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html).
-
-### 7.2. Tách danh tính chỉ có ý nghĩa khi đường sử dụng cũng được giới hạn
-
-Giả sử có hai role:
+Examples:
 
 ```text
-report-reader: đọc dữ liệu báo cáo
-billing-admin: quản trị hóa đơn và quyền truy cập
+billing-api-prod      → read/write business data needed for API
+billing-report-prod   → read report data, write report outputs
+billing-migrate-prod  → change schema during authorized deployments
+billing-api-staging   → staging resources
 ```
 
-Nếu `report-reader` được tự do chuyển sang `billing-admin`, sự phân tách trên danh sách role chưa tạo ra giới hạn thực tế.
+Identity names only aid recognition. Policies, trust relationships, and credential issuance actually determine whether a staging identity is blocked from production.
 
-Khi đánh giá một workload, cần biết nó có thể lấy credential nào, gọi dịch vụ nào, sửa cấu hình nào và chạy chương trình dưới danh tính nào. Khả năng điều khiển một workload có thể quan trọng ngang khả năng gọi trực tiếp API dữ liệu.
+AWS IAM guidance recommends temporary credentials for workloads, permissions fitting needs, restricting conditions, and reviewing unused identities, privileges, and credentials. Specific mechanisms must follow AWS semantics when running on that platform. [AWS — Security best practices in IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html).
 
-## 8. Quyền gián tiếp và đường leo thang đặc quyền
+### 7.2. Separating identities works only when usage paths are also restricted
 
-Xét một pipeline chỉ có quyền cập nhật cấu hình triển khai ứng dụng. Đọc policy trực tiếp có thể không thấy quyền `read-secret`. Tuy nhiên, môi trường giả định cho phép pipeline đổi image thành chương trình tùy ý, và chương trình đó chạy dưới runtime identity có quyền đọc secret.
-
-Đường đi trở thành:
+Suppose two roles exist:
 
 ```text
-Pipeline bị chiếm
-       ↓
-Thay image hoặc command của workload
-       ↓
-Chương trình mới chạy dưới runtime identity
-       ↓
-Dùng credential của runtime identity
-       ↓
-Đọc tài nguyên mà runtime identity được phép đọc
+report-reader: read report data
+billing-admin: administer invoices and access rights
 ```
 
-Đây là lý do quyền triển khai mã vào production phải được đánh giá như một khả năng nhạy cảm. Các biện pháp như ràng buộc artifact được duyệt, kiểm soát cấu hình runtime identity và phê duyệt triển khai phải được thiết kế cho đường đi cụ thể.
+If `report-reader` can freely switch to `billing-admin`, separating them on a role list creates no real boundary.
 
-Tài liệu Kubernetes nêu rõ quyền tạo workload trong namespace có thể gián tiếp cho phép tiếp cận tài nguyên có thể mount và quyền API của ServiceAccount mà workload được chạy cùng. Điều này phụ thuộc thêm các ràng buộc của cluster; không nên xem một RoleBinding hẹp là bằng chứng duy nhất về giới hạn tác động. [Kubernetes — RBAC Good Practices, Workload creation](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
+When assessing a workload, identify which credentials it can obtain, which services it can call, which configurations it can edit, and under which identities it runs programs. Control over a workload can matter as much as direct calls to data APIs.
 
-Một số câu hỏi hữu ích khi duyệt đường quyền:
+## 8. Indirect privileges and privilege escalation paths
 
-- Danh tính có thể thêm chính mình vào nhóm nào?
-- Có thể tạo, ký, phát hoặc lấy credential của danh tính khác không?
-- Có thể đổi policy mà quyền của chính mình phụ thuộc vào không?
-- Có thể sửa chương trình chạy dưới tài khoản mạnh hơn không?
-- Có thể đọc backup, log hoặc artifact chứa dữ liệu mà API đã giới hạn không?
+Consider a pipeline holding permission only to update application deployment configuration. Reading direct policies may show no `read-secret` right. Yet the hypothetical environment lets the pipeline swap the image to an arbitrary program, and that program runs under a runtime identity holding secret-read rights.
 
-Một quyền đọc log tưởng như vô hại có thể làm lộ token nếu ứng dụng ghi token vào log. Khi đó cần xử lý cả nội dung log lẫn phạm vi người được đọc. Least privilege và bảo vệ dữ liệu phải khớp nhau ở các đường truy cập thực tế.
+The path becomes:
 
-## 9. Cấp quyền theo thời hạn và nhiệm vụ
+```text
+Compromised pipeline
+       ↓
+Swap workload image or command
+       ↓
+New program runs under runtime identity
+       ↓
+Uses runtime identity's credentials
+       ↓
+Reads resources the runtime identity may read
+```
 
-### 9.1. Quyền thường trực tạo ra khoảng phơi nhiễm kéo dài
+This is why permission to deploy code to production must be evaluated as a sensitive capability. Measures such as binding approved artifacts, controlling runtime identity configuration, and deployment approvals must be designed for the concrete path.
 
-Một quản trị viên có thể chỉ cần thay cấu hình production vài lần mỗi tháng. Nếu quyền quản trị luôn được kích hoạt, tài khoản hoặc phiên bị chiếm vào một ngày bình thường vẫn có khả năng thực hiện các thao tác đặc quyền.
+Kubernetes documentation notes that permission to create workloads in a namespace can indirectly grant access to mountable resources and API rights of the ServiceAccount the workload runs with. This depends further on cluster constraints; never treat a narrow RoleBinding as sole proof of bounded impact. [Kubernetes — RBAC Good Practices, Workload creation](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
 
-Có thể thiết kế một luồng cấp quyền tạm thời:
+Useful questions when reviewing privilege paths:
+
+- Which groups can the identity add itself to?
+- Can it create, sign, issue, or obtain another identity's credentials?
+- Can it modify policies on which its own privileges depend?
+- Can it modify programs running under stronger accounts?
+- Can it read backups, logs, or artifacts containing data the API restricts?
+
+A seemingly harmless log-read permission can expose tokens if the application logs tokens. Both log contents and log-reader scope must then be addressed. Least privilege and data protection must align across real access paths.
+
+## 9. Task- and time-bounded privilege granting
+
+### 9.1. Standing privileges create prolonged exposure windows
+
+An administrator might need to change production configuration only a few times a month. If admin rights remain permanently active, an account or session compromised on an ordinary day can still perform privileged operations.
+
+A temporary privilege-granting flow can be designed:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu quyền cho một nhiệm vụ cụ thể"] --> B["Kiểm tra phạm vi, danh tính và điều kiện"]
-    B --> C{"Đủ điều kiện và phê duyệt?"}
-    C -- "Không" --> D["Từ chối và ghi nhận lý do"]
-    C -- "Có" --> E["Kích hoạt quyền trong phạm vi, thời hạn đã duyệt"]
-    E --> F["Thực hiện thao tác và ghi log"]
-    F --> G["Hết hạn hoặc kết thúc nhiệm vụ"]
-    G --> H["Thu hồi và xác minh đường truy cập đã đóng"]
+    A["Request permission for a specific task"] --> B["Verify scope, identity, and conditions"]
+    B --> C{"Eligible and approved?"}
+    C -- "No" --> D["Deny and record reason"]
+    C -- "Yes" --> E["Activate privilege within approved scope and window"]
+    E --> F["Perform operation and log"]
+    F --> G["Window expires or task ends"]
+    G --> H["Revoke and verify access path closed"]
 ```
 
-Các tên gọi thường gặp:
+Common terms:
 
-- **Just enough access**: thu hẹp action và tài nguyên đến mức đủ làm nhiệm vụ.
-- **Just in time access**: kích hoạt quyền khi cần trong một khoảng thời gian xác định.
+- **Just enough access**: narrowing actions and resources to the minimum required for the task.
+- **Just in time access**: activating privileges only when needed for a defined duration.
 
-Hai cơ chế có thể kết hợp. Một quyền quản trị toàn hệ thống được cấp tạm thời vẫn có phạm vi quá rộng nếu công việc chỉ yêu cầu đọc một nhóm log.
+The two mechanisms can combine. System-wide admin rights granted temporarily are still overly broad if the task only requires reading one log group.
 
-### 9.2. Hồ sơ cấp quyền cần đủ thông tin để thực thi và thu hồi
+### 9.2. Grant records need sufficient detail to enforce and revoke
 
-Một hồ sơ minh họa:
+An illustrative record:
 
 ```yaml
 subject: user-lan
@@ -492,98 +492,98 @@ approvalReference: APR-731
 owner: billing-operations
 ```
 
-Đây là mô hình dữ liệu minh họa, không phải cấu hình của một sản phẩm IAM. Thời gian sử dụng UTC và là giả định cho tình huống.
+This is an illustrative data model, not configuration for an IAM product. Times use UTC and are hypothetical for the scenario.
 
-Thông tin lý do và phê duyệt giúp truy vết quyết định. Chúng chỉ trở thành kiểm soát thực sự khi hệ thống kiểm tra được điều kiện cần thiết. Một trường `validUntil` không có thành phần nào thực thi sẽ không làm quyền tự hết hạn.
+Reason and approval details support decision traceability. They become real controls only when the system enforces the required conditions. A `validUntil` field with nothing enforcing it will not make permissions expire on their own.
 
-### 9.3. Quyền hết hạn và token hết hạn là hai vấn đề liên quan
+### 9.3. Permission expiration and token expiration are related concerns
 
-Giả sử quyền đọc log bị thu hồi lúc 12:00. Một access token đã cấp trước đó có thể còn được dịch vụ chấp nhận đến 12:20 nếu dịch vụ chỉ xác minh chữ ký và thời hạn token.
+Suppose log-read permission is revoked at 12:00. A previously issued access token may still be accepted by the service until 12:20 if the service checks only token signature and expiration.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-1. Nguồn quản lý quyền đã ghi nhận việc thu hồi.
-2. Phiên hoặc token đã phát còn mang thông tin gì.
-3. Nơi thực thi quyền có kiểm tra lại nguồn hiện tại hay sử dụng cache.
-4. Khi nào mọi đường truy cập liên quan thực sự từ chối yêu cầu.
+1. The authoritative source recorded the revocation.
+2. What existing sessions or tokens still carry.
+3. Whether enforcement points re-check the live source or rely on caches.
+4. When all relevant access paths actually reject the request.
 
-Chiến lược có thể kết hợp token ngắn hạn, kiểm tra trạng thái trực tuyến, vô hiệu phiên, phiên bản quyền hoặc cơ chế thu hồi phù hợp nền tảng. Mỗi cơ chế có giới hạn và chi phí vận hành khác nhau.
+Strategies can combine short-lived tokens, online status checks, session invalidation, permission versioning, or platform-appropriate revocation mechanisms. Each mechanism carries distinct trade-offs and operational costs.
 
-Cache quyền cần có quy tắc cập nhật. Nếu cache còn giữ một quyết định allow cũ, việc đổi policy ở nguồn chưa chắc có hiệu lực tức thì. Với thao tác có yêu cầu thu hồi nghiêm ngặt, phải xác định rõ độ trễ tối đa chấp nhận được và thiết kế kiểm tra tương ứng.
+Permission caches need update rules. If a cache retains a stale allow decision, changing policy at the source may not take effect immediately. For operations requiring strict revocation, define maximum acceptable latency and design matching checks.
 
-### 9.4. OAuth scope hỗ trợ giới hạn nhưng cần khớp tài nguyên nghiệp vụ
+### 9.4. OAuth scopes help bound access but must align with business resources
 
-RFC 6749 mô tả scope là các chuỗi do authorization server định nghĩa; server quyết định phạm vi thực sự được cấp. Vì vậy, chuỗi như `invoices.read` chỉ có nghĩa cụ thể theo hợp đồng của hệ thống phát và sử dụng token. [RFC 6749 — Section 3.3, Access Token Scope](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3).
+RFC 6749 defines scopes as strings defined by the authorization server; the server decides the actual granted range. Thus, a string like `invoices.read` has concrete meaning only under the contract of the token-issuing and token-consuming systems. [RFC 6749 — Section 3.3, Access Token Scope](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3).
 
-Trong ví dụ của bài, API vẫn cần kiểm tra hóa đơn thuộc tenant nào và người gọi có quyền trên hóa đơn đó hay không. Sở hữu scope đọc hóa đơn không tự động có nghĩa được đọc mọi hóa đơn của mọi tenant.
+In this lesson's example, the API must still check which tenant the invoice belongs to and whether the caller holds permission on that invoice. Holding an invoice-read scope does not automatically grant access to read every invoice across every tenant.
 
-Các kiểm tra token như nguồn phát, tính toàn vẹn, thời hạn và đối tượng nhận phù hợp phải được thực hiện theo cơ chế token đã chọn. Một token hợp lệ về mặt kỹ thuật vẫn cần đi qua quyết định phân quyền của nghiệp vụ.
+Token checks such as issuer, integrity, expiration, and proper audience must follow the chosen token mechanism. A technically valid token still must go through business authorization decisions.
 
-## 10. Thu hồi quyền theo vòng đời danh tính
+## 10. Revoking privileges across the identity lifecycle
 
-Quyền thường tích lũy khi người dùng đổi nhóm, tham gia dự án tạm thời hoặc được hỗ trợ xử lý sự cố. Sự tích lũy này thường được gọi là **privilege creep**.
+Permissions commonly accumulate as users switch groups, join temporary projects, or receive incident-handling access. This accumulation is commonly called **privilege creep**.
 
-Xét hành trình của một nhân viên:
+Consider an employee's journey:
 
 ```text
-Vào công ty
-  → được cấp quyền theo vị trí ban đầu
-Tham gia dự án tạm thời
-  → nhận thêm quyền trong dự án
-Chuyển bộ phận
-  → nhận quyền của vị trí mới
-Kết thúc dự án
-  → cần gỡ quyền tạm thời và quyền không còn phù hợp
-Rời công ty
-  → vô hiệu danh tính, phiên, credential và các đường ủy quyền liên quan
+Joins company
+  → granted permissions for initial role
+Joins temporary project
+  → receives extra project permissions
+Transfers departments
+  → receives permissions for new role
+Project ends
+  → must remove temporary and obsolete permissions
+Leaves company
+  → disable identity, sessions, credentials, and related delegations
 ```
 
-Nếu chỉ cấp quyền mới mà không rà soát quyền cũ, tập quyền thực tế ngày càng xa nhu cầu công việc.
+If new rights are granted without reviewing old ones, actual effective rights drift ever further from job requirements.
 
-Một quy trình vòng đời cần xử lý ít nhất:
+A lifecycle process must address at least:
 
-| Sự kiện | Việc cần xác định |
+| Event | What to determine |
 | --- | --- |
-| Nhận việc | Quyền nào thuộc nhiệm vụ được phê duyệt, ai là owner |
-| Đổi vị trí | Quyền nào của vị trí cũ phải gỡ, quyền nào vẫn có lý do giữ |
-| Kết thúc dự án | Group, grant hoặc delegation tạm thời nào phải đóng |
-| Khóa tài khoản | Nơi nào còn chấp nhận phiên, token, key hoặc cache cũ |
-| Workload ngừng sử dụng | Role, service account, trust policy và secret nào còn tồn tại |
-| Đổi chủ sở hữu dịch vụ | Ai chịu trách nhiệm rà soát và phê duyệt quyền tiếp theo |
+| Onboarding | Which permissions belong to approved duties, who is the owner |
+| Role change | Which old-role rights must be removed, which still have valid grounds |
+| Project end | Which temporary groups, grants, or delegations must close |
+| Account lock | Where old sessions, tokens, keys, or caches are still accepted |
+| Workload retired | Which roles, service accounts, trust policies, and secrets remain |
+| Service owner change | Who is responsible for reviewing and approving future privileges |
 
-Quyền không xuất hiện trong log gần đây là tín hiệu để điều tra, chưa đủ kết luận có thể xóa ngay. Một job đối soát cuối quý hoặc quy trình phục hồi sự cố có thể ít chạy nhưng vẫn cần thiết.
+Permissions absent from recent logs are a signal to investigate, not sufficient to delete immediately. A quarterly reconciliation job or disaster-recovery procedure may run rarely yet remain essential.
 
-Ngược lại, việc quyền từng được sử dụng cũng không chứng minh nó vẫn cần trong hiện tại. Dữ liệu sử dụng phải được đối chiếu với nhiệm vụ hiện hành và chủ sở hữu chịu trách nhiệm.
+Conversely, past usage of a permission does not prove it is still needed today. Usage data must be reconciled against current duties and accountable owners.
 
-## 11. Đặc quyền khẩn cấp và sự cố của hệ thống phân quyền
+## 11. Emergency privileges and authorization system outages
 
-### 11.1. Truy cập khẩn cấp cần được thiết kế trước
+### 11.1. Emergency access must be designed in advance
 
-Khi hệ thống thông thường gặp sự cố, đội vận hành có thể cần một đường truy cập khẩn cấp, thường gọi là break-glass. Thiết kế cần xác định rõ người được sử dụng, cách bảo vệ credential, phạm vi quyền, cách ghi nhận và quy trình kiểm tra sau sự cố.
+During outages of normal systems, operations teams may need an emergency access path, often called break-glass. Design must specify who may use it, how credentials are protected, privilege scope, logging, and post-incident review procedures.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
-Xác nhận sự cố và người chịu trách nhiệm
-  → kích hoạt quyền khẩn cấp theo cơ chế đã chuẩn bị
-  → thực hiện thao tác cần thiết
-  → kết thúc phiên, thu hồi hoặc đổi credential liên quan
-  → rà soát các thao tác và nguyên nhân phải dùng đường khẩn cấp
+Confirm incident and accountable responder
+  → activate emergency privilege via prepared mechanism
+  → execute necessary operations
+  → end session, revoke or rotate related credentials
+  → review operations and root cause requiring emergency path
 ```
 
-Khả năng sử dụng đường khẩn cấp cần được kiểm tra định kỳ trong phạm vi phù hợp. Nếu không thể sử dụng khi cần, đội vận hành dễ phát sinh thói quen giữ quyền quản trị thường trực để tự bảo đảm khả năng xử lý sự cố.
+Usability of the emergency path should be tested periodically within an appropriate scope. If it fails when needed, operations teams tend to retain standing administrative rights to ensure they can handle incidents.
 
-### 11.2. Hệ thống policy bị lỗi không nên tự chuyển thành allow
+### 11.2. Policy system errors should not default to allow
 
-Một thao tác nhạy cảm không nên được phép chỉ vì dịch vụ kiểm tra quyền đang timeout. Cần phân biệt kết quả deny do policy với lỗi không đánh giá được policy, sau đó xử lý theo thiết kế của chức năng.
+A sensitive operation must not be permitted merely because the permission-checking service timed out. Distinguish a policy deny from an inability to evaluate policy, then handle per feature design.
 
-Ví dụ, chức năng hoàn tiền có thể dừng và trả lỗi tạm thời khi không xác định được quyền. Một dịch vụ khác có thể sử dụng policy đã ký và cache còn hiệu lực trong khoảng giới hạn được phê duyệt. Trường hợp sau cần được thiết kế rõ, bao gồm điều kiện cache, thời hạn và hậu quả khi quyền đã bị thu hồi.
+For example, a refund feature might halt and return a temporary error when permissions cannot be verified. Another service might use signed policies and still-valid caches within an approved window. The latter must be explicitly designed, including cache conditions, lifetimes, and consequences if permissions were revoked.
 
-Khả dụng là một yêu cầu cần cân bằng bằng kiến trúc và vận hành. Việc mặc định mở quyền khi thành phần kiểm soát gặp lỗi làm thay đổi ranh giới bảo mật đúng lúc hệ thống khó quan sát nhất.
+Availability is a requirement to balance via architecture and operations. Defaulting to open access when control components fail alters the security boundary at the very moment the system is hardest to observe.
 
-## 12. Log và đo lường để biết quyền đang hoạt động như thiết kế
+## 12. Logging and metrics to verify permissions behave as designed
 
-Một quyết định truy cập có thể ghi nhận các thông tin cần thiết cho điều tra:
+An access decision can record essential details for investigation:
 
 ```json
 {
@@ -599,104 +599,104 @@ Một quyết định truy cập có thể ghi nhận các thông tin cần thi�
 }
 ```
 
-Đây là ví dụ log minh họa. Trường subject, resource và tenant có thể chứa thông tin nhạy cảm về hoạt động người dùng; cần giới hạn người đọc log và áp dụng chính sách lưu giữ tương ứng. Không ghi access token, mật khẩu hoặc secret vào log.
+This is an illustrative log example. Subject, resource, and tenant fields may contain sensitive information about user activity; restrict log readers and apply appropriate retention policies. Never log access tokens, passwords, or secrets.
 
-Các nhóm tín hiệu hữu ích gồm:
+Useful signal groups include:
 
-- Số quyền đặc quyền được giữ thường trực và số quyền có thời hạn.
-- Các grant đã hết hạn nhưng vẫn còn đường truy cập được chấp nhận.
-- Thời gian từ yêu cầu thu hồi đến khi nơi thực thi thực sự từ chối.
-- Danh tính hoặc role không có owner chịu trách nhiệm.
-- Các trường hợp deny ảnh hưởng tác vụ nghiệp vụ hợp lệ.
-- Đường cấp quyền có thể dẫn tới role mạnh hơn dự kiến.
+- Count of standing privileges versus time-bounded privileges.
+- Expired grants with still-accepted access paths.
+- Time from revocation request until enforcement points actually deny.
+- Identities or roles lacking an accountable owner.
+- Denials affecting legitimate business tasks.
+- Grant paths leading to stronger roles than expected.
 
-Không có một ngưỡng số lượng role hay tỷ lệ deny chứng minh mọi hệ thống đạt least privilege. Số lượng role ít có thể biểu thị thiết kế đơn giản hoặc quyền bị gom quá rộng. Số lần deny tăng có thể đến từ dò quét, policy sai hoặc thay đổi nhu cầu sử dụng.
+No fixed threshold of role count or deny rate proves a system achieves least privilege. Few roles might mean a clean design or overly bundled rights. Rising denials could stem from scanning, buggy policies, or shifting business needs.
 
-Chỉ số cần được đọc cùng bối cảnh và bằng chứng cụ thể.
+Metrics must be interpreted alongside context and concrete evidence.
 
-## 13. Áp dụng vào hệ thống đã có quyền rộng
+## 13. Applying to systems with already broad permissions
 
-Với hệ thống đang vận hành, việc thu hẹp quyền nên tạo ra một thay đổi có thể kiểm tra được:
+For live systems, narrowing permissions should produce verifiable changes:
 
-1. **Chọn một luồng cụ thể.** Ví dụ: nhân viên hỗ trợ đọc tóm tắt hóa đơn, thay vì đồng thời sửa toàn bộ IAM.
-2. **Xác nhận nhiệm vụ.** Làm rõ ai cần dùng, tài nguyên nào cần truy cập và hành động nào có hậu quả khác nhau.
-3. **Lập bản đồ quyền hiện có.** Kiểm tra role trực tiếp, group, quyền trên tài nguyên, ủy quyền và khả năng chuyển sang danh tính khác.
-4. **Thiết kế quyền đích.** Định nghĩa action, resource, điều kiện, thời hạn và người chịu trách nhiệm.
-5. **Chứng minh các ranh giới.** Bao gồm tác vụ hợp lệ, truy cập chéo tenant, đối tượng ngoài phạm vi, quyền hết hạn và đường API thay thế.
-6. **Triển khai có quan sát.** Theo dõi deny, nghiệp vụ bị gián đoạn và khả năng thu hồi thực tế.
-7. **Gỡ nguồn cấp quyền cũ.** Xác minh người dùng không còn nhận quyền rộng từ một group hoặc credential khác.
-8. **Duy trì rà soát.** Gắn kiểm tra với thay đổi vị trí, dự án, chức năng ứng dụng và danh tính workload.
+1. **Pick one concrete flow.** For example, support agents reading invoice summaries, rather than rewriting all of IAM at once.
+2. **Confirm the task.** Clarify who needs it, which resources are accessed, and which actions have distinct consequences.
+3. **Map existing rights.** Inspect direct roles, groups, resource permissions, delegations, and transitions to other identities.
+4. **Design target permissions.** Define actions, resources, conditions, lifetimes, and accountable owners.
+5. **Prove the boundaries.** Cover valid tasks, cross-tenant attempts, out-of-scope objects, expired grants, and alternative API paths.
+6. **Deploy with observability.** Watch denials, disrupted workflows, and actual revocation behavior.
+7. **Remove old grant sources.** Verify users no longer inherit broad rights from another group or credential.
+8. **Maintain reviews.** Tie checks to role changes, projects, application features, and workload identities.
 
-Nếu hệ thống hỗ trợ đánh giá policy mới ở chế độ chỉ quan sát, có thể dùng kết quả để phát hiện khác biệt trước khi thực thi. Chế độ này chỉ cung cấp bằng chứng dự đoán; quyền rộng vẫn tồn tại cho đến khi policy mới được áp dụng và đường cấp quyền cũ được đóng.
+If the system supports evaluating new policies in observe-only mode, use the results to catch discrepancies before enforcement. That mode yields predictive evidence only; broad rights remain active until the new policy is enforced and old grant paths are closed.
 
-Kế hoạch khôi phục cần khớp phạm vi sự cố. Nếu policy mới thiếu một action cần thiết, hãy xác định và bổ sung action đó theo quy trình thay đổi, thay vì tạo một ngoại lệ quản trị toàn hệ thống rồi để tồn tại lâu dài.
+Rollback plans must match incident scope. If a new policy misses a required action, identify and add that action through change control rather than creating a system-wide admin exception and leaving it around long-term.
 
-## 14. Tình huống vận dụng: thu hẹp quyền cho nhóm hỗ trợ
+## 14. Applied scenario: narrowing permissions for the support team
 
-### 14.1. Trạng thái ban đầu
+### 14.1. Initial state
 
-Một công ty cung cấp dịch vụ hóa đơn cho nhiều tenant. Mọi nhân viên hỗ trợ đều thuộc group `billing-admin`. Group này cho phép:
+A company provides a multi-tenant invoicing service. Every support agent belongs to the `billing-admin` group. This group permits:
 
 ```text
-Đọc mọi hóa đơn
-Đọc dữ liệu thanh toán nhạy cảm
-Hoàn tiền
-Xuất toàn bộ dữ liệu
-Gán role cho người khác
+Read all invoices
+Read sensitive payment data
+Issue refunds
+Export all data
+Assign roles to others
 ```
 
-Nhiệm vụ hàng ngày của nhóm hỗ trợ chỉ là xác nhận mã hóa đơn, trạng thái và tổng tiền khi xử lý ticket.
+The support team's daily duty is solely confirming invoice ID, status, and total amount while handling tickets.
 
-### 14.2. Thiết kế quyền theo nhiệm vụ
+### 14.2. Task-aligned permission design
 
-Thiết kế đề xuất cho tình huống này:
+Proposed design for this scenario:
 
-- Role chức năng hỗ trợ cho phép tham gia luồng đọc tóm tắt.
-- Quan hệ ticket được giao xác định tập hóa đơn mà nhân viên có thể yêu cầu cấp quyền.
-- Grant truy cập có phạm vi tenant và hóa đơn; kết thúc khi hết hạn hoặc khi assignment bị gỡ theo cơ chế của hệ thống.
-- API trả DTO tóm tắt, không trả thông tin thanh toán nhạy cảm.
-- Hoàn tiền và export đi qua action, đối tượng được cấp và quy trình riêng.
-- Quyền gán role thuộc luồng quản trị danh tính với chủ thể chịu trách nhiệm riêng.
+- A support functional role permits participating in the summary-read flow.
+- Assigned-ticket relationships identify the set of invoices an agent may request access to.
+- Access grants are scoped by tenant and invoice; they end upon expiration or unassignment per system mechanics.
+- The API returns a summary DTO, omitting sensitive payment details.
+- Refunds and exports go through separate actions, granted objects, and workflows.
+- Role-assignment permissions belong to identity administration flows with distinct accountable subjects.
 
-Cơ chế quản lý grant phải xác định việc assignment thay đổi có hiệu lực đến các phiên, token và cache trong bao lâu. Nếu yêu cầu chấm dứt quyền ngay khi bỏ giao ticket, chỉ chờ grant hết hạn sẽ không đáp ứng đầy đủ yêu cầu đó.
+Grant-management mechanisms must specify how fast assignment changes reach sessions, tokens, and caches. If terminating access immediately upon ticket unassignment is required, waiting for grant expiration alone will fall short of that requirement.
 
-### 14.3. Bằng chứng cần có trước khi kết luận quyền đã thu hẹp
+### 14.3. Evidence required before concluding permissions are narrowed
 
-Nhân viên hỗ trợ cần tiếp tục đọc được tóm tắt hóa đơn đang xử lý. Cùng tài khoản đó phải bị chặn khi đổi ID sang hóa đơn không liên quan, đổi tenant, gọi API export hoặc gọi chức năng quản trị quyền.
+Support agents must still be able to read summaries of invoices they are handling. The same account must be blocked when changing the ID to an unrelated invoice, changing tenant, calling the export API, or calling permission-management functions.
 
-Đồng thời, cần xác minh đã gỡ `billing-admin` từ mọi nguồn cấp liên quan. Nếu role mới hoạt động đúng nhưng group cũ vẫn còn, quyền hiệu lực chưa giảm.
+Simultaneously, verify `billing-admin` was removed from all related grant sources. If the new role works properly while the old group remains attached, effective privileges have not been reduced.
 
-Sau khi thử thu hồi một assignment, cần quan sát yêu cầu mới tại nơi thực thi. Một bản ghi “đã thu hồi” trong giao diện quản trị chỉ chứng minh thay đổi ở nguồn, chưa chứng minh API đã ngừng chấp nhận quyền cũ.
+After testing revocation of an assignment, observe fresh requests at the enforcement point. A “revoked” record in an admin UI proves only a change at the source, not that APIs have stopped accepting old rights.
 
-Thiết kế này giúp giới hạn phạm vi tác động khi một tài khoản hỗ trợ bị chiếm. Nó vẫn cần đi cùng bảo vệ đăng nhập, giám sát, bảo vệ credential và xử lý sự cố.
+This design bounds blast radius if a support account is compromised. It still must pair with login protection, monitoring, credential protection, and incident response.
 
-## 15. Các ngộ nhận dễ dẫn đến quyền quá rộng
+## 15. Misconceptions that easily lead to overly broad privileges
 
-| Ngộ nhận | Điều cần kiểm tra |
+| Misconception | What to check |
 | --- | --- |
-| Đã bật MFA thì có thể cấp admin cho tiện | MFA không quyết định phạm vi thao tác sau đăng nhập |
-| Đã gọi là viewer thì an toàn | Viewer có thể đọc toàn bộ dữ liệu nhạy cảm hoặc mọi tenant |
-| Chỉ có quyền đọc nên hậu quả nhỏ | Khả năng đọc và xuất dữ liệu vẫn có thể gây tổn thất lớn |
-| Scope đọc hóa đơn cho phép đọc mọi hóa đơn | API còn phải xác minh tenant, đối tượng và điều kiện nghiệp vụ |
-| Token sống ngắn đồng nghĩa quyền nhỏ | Thời hạn và phạm vi thao tác là hai chiều cần giới hạn |
-| Bỏ một permission là thu hồi xong | Quyền có thể đến từ group, policy hoặc delegation khác |
-| Service account nội bộ không cần rà soát | Workload cũng có credential, owner và khả năng bị chiếm |
-| Có thể xóa mọi quyền không dùng trong 30 ngày | Cần kiểm tra chu kỳ công việc và tác vụ phục hồi hiếm chạy |
-| Có thể luôn cho phép khi policy service lỗi | Cách xử lý lỗi phải bảo toàn ranh giới đã thiết kế |
-| Đã có một lần audit thì hoàn thành | Nhu cầu, nhân sự, ứng dụng và đường cấp quyền đều thay đổi |
+| MFA is enabled so granting admin is fine for convenience | MFA does not restrict post-login operation scope |
+| Named viewer so it must be safe | Viewers might read all sensitive data or all tenants |
+| Read-only rights carry minor impact | Reading and exporting data can still cause severe loss |
+| Invoice-read scope permits reading every invoice | API must still verify tenant, object, and business conditions |
+| Short-lived tokens equal small privileges | Lifetime and operation scope are two dimensions to bound |
+| Removing one permission finishes revocation | Rights may come from other groups, policies, or delegations |
+| Internal service accounts need no review | Workloads also have credentials, owners, and compromise risk |
+| Any permission unused for 30 days can be deleted | Check business cycles and rarely run recovery tasks |
+| Can always allow when policy service errors | Error handling must preserve designed boundaries |
+| One audit means we are done | Needs, staff, apps, and grant paths all evolve |
 
-## 16. Những điểm cần nắm vững
+## 16. Key takeaways
 
-Least privilege gắn quyền với nhiệm vụ cụ thể và xét đồng thời action, resource, dữ liệu, điều kiện, thời gian cùng khả năng trao quyền tiếp. Độ mạnh của đăng nhập và tên role không đủ để suy ra phạm vi quyền.
+Least privilege ties permissions to specific tasks while evaluating action, resource, data, conditions, time, and onward-granting capabilities together. Login strength and role names are insufficient to infer permission scope.
 
-Khi nhìn một yêu cầu truy cập, hãy mô tả được người gọi, thao tác, tài nguyên và lý do cho phép. Khi nhìn một danh tính, hãy xác định mọi nguồn cấp quyền và các đường dẫn tới danh tính mạnh hơn. Khi nhìn một lần thu hồi, hãy kiểm tra nơi thực thi đã ngừng chấp nhận quyền cũ.
+When looking at an access request, be able to state caller, operation, resource, and allow rationale. When looking at an identity, identify every grant source and any paths to stronger identities. When looking at a revocation, verify enforcement points have stopped accepting old rights.
 
-Một thiết kế tốt phải vừa cho phép hoàn thành nhiệm vụ đã được xác nhận, vừa có ranh giới từ chối rõ ràng. Các ranh giới đó cần được thực thi trong ứng dụng, khớp với quyền của workload và được duy trì trong suốt vòng đời danh tính.
+A good design must both enable completing verified tasks and establish clear deny boundaries. Those boundaries must be enforced inside the application, match workload privileges, and be maintained across the identity lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST CSRC — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege): định nghĩa nền tảng về quyền cần thiết cho nhiệm vụ.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): hướng dẫn thiết kế và thực thi kiểm soát truy cập trong ứng dụng.
-- [AWS IAM — Security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html): hướng dẫn về danh tính, credential và quản lý quyền trên AWS.
-- [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/): các rủi ro cần xét khi cấp quyền trong cluster, bao gồm quyền gián tiếp qua workload.
-- [RFC 6749 — Access Token Scope](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3): định nghĩa scope trong OAuth 2.0.
+- [NIST CSRC — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege): foundational definition of privileges necessary for tasks.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): guidance on designing and enforcing access control in applications.
+- [AWS IAM — Security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html): guidance on identities, credentials, and permission management on AWS.
+- [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/): risks to consider when granting cluster permissions, including indirect rights via workloads.
+- [RFC 6749 — Access Token Scope](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3): definition of scope in OAuth 2.0.

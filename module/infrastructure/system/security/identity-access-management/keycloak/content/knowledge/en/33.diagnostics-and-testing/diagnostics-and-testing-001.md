@@ -1,90 +1,90 @@
-# Invalid redirect URI, sai client hoặc sai client secret
+# Invalid redirect URI, wrong client, or wrong client secret
 
-## 1. Mục tiêu chẩn đoán
+## 1. Diagnostic objectives
 
-Ba nhóm lỗi này thường xuất hiện khi một ứng dụng bắt đầu tích hợp Keycloak, chuyển môi trường, đổi domain hoặc xoay credentials. Chúng có thể tạo ra cùng một biểu hiện bên ngoài là “không đăng nhập được”, nhưng xảy ra ở những bước khác nhau và cần cách kiểm tra khác nhau.
+These three error groups commonly appear when an application starts integrating with Keycloak, switches environments, changes domains, or rotates credentials. They can produce the same external symptom—"cannot sign in"—but they occur at different steps and require different inspection methods.
 
-Bài học tập trung vào ứng dụng OAuth 2.0/OpenID Connect dùng Keycloak làm hệ thống danh tính tập trung. Phương pháp áp dụng cho website, ứng dụng desktop, mobile, API client và dịch vụ nền, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson focuses on OAuth 2.0/OpenID Connect applications using Keycloak as the centralized identity system. The methodology applies to websites, desktop applications, mobile apps, API clients, and background services, independent of programming language or framework.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định lỗi nằm ở authorization request, token request hay callback của ứng dụng.
-- Đối chiếu `redirect_uri` với client chính xác trong realm chính xác.
-- Phân biệt Client ID, tên hiển thị, ID nội bộ và credentials của client.
-- Kiểm tra public/confidential client, phương thức xác thực và secret đang được ứng dụng sử dụng.
-- Sửa cấu hình theo bằng chứng mà vẫn giữ giới hạn redirect và bảo mật credentials.
+- Determine whether the error occurs in the authorization request, token request, or application callback.
+- Match `redirect_uri` against the exact client in the exact realm.
+- Distinguish Client ID, display name, internal ID, and client credentials.
+- Inspect public/confidential client configuration, authentication method, and the secret actually used by the application.
+- Fix configuration based on evidence while preserving redirect boundaries and credential security.
 
-Tên tab, chính sách xác thực và nội dung lỗi có thể khác giữa các phiên bản Keycloak. Khi xử lý sự cố, dùng tài liệu tương ứng với bản đang chạy và ghi lại cả HTTP status, mã lỗi OAuth, endpoint và sự kiện phía server. Một thông báo trên giao diện không đủ để kết luận nguyên nhân.
+Tab names, authentication policies, and error messages may vary across Keycloak versions. When troubleshooting, consult the documentation for the running version and record the HTTP status, OAuth error code, endpoint, and server-side event. A UI error message alone is insufficient to conclude the root cause.
 
-## 2. Đặt lỗi vào đúng bước của luồng
+## 2. Placing the error at the right step of the flow
 
-Với Authorization Code, ứng dụng đưa trình duyệt tới Keycloak, nhận authorization code tại callback rồi đổi code lấy token. Người dùng và client được xác thực ở các bước khác nhau.
+With Authorization Code, the application sends the browser to Keycloak, receives an authorization code at the callback, and exchanges the code for tokens. The user and the client are authenticated at different steps.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng
+    participant B as Browser
+    participant A as Application
     participant K as Keycloak
-    B->>A: Bắt đầu đăng nhập
-    A-->>B: Điều hướng tới authorization endpoint
+    B->>A: Initiate sign-in
+    A-->>B: Redirect to authorization endpoint
     B->>K: client_id + redirect_uri + PKCE + state
-    K->>K: Kiểm tra realm, client, flow và redirect
-    Note over K: Lỗi client/redirect có thể xuất hiện ở đây
-    K-->>B: Trang đăng nhập và MFA theo chính sách
-    B->>K: Hoàn tất xác thực người dùng
-    K-->>B: Redirect tới callback với authorization code
-    B->>A: Callback của ứng dụng
+    K->>K: Validate realm, client, flow, and redirect
+    Note over K: Client/redirect errors may appear here
+    K-->>B: Login page and MFA per policy
+    B->>K: Complete user authentication
+    K-->>B: Redirect to callback with authorization code
+    B->>A: Application callback
     A->>K: Token request + code + redirect_uri + PKCE
-    Note over A,K: Confidential client còn phải xác thực client
-    K-->>A: Token hoặc lỗi OAuth
+    Note over A,K: Confidential client must also authenticate client
+    K-->>A: Tokens or OAuth error
 ```
 
-Sơ đồ mô tả ứng dụng có backend. Với public client, phần đổi code có thể nằm trong ứng dụng desktop, mobile hoặc mã phía trình duyệt theo thiết kế phù hợp. Việc giữ được secret là yếu tố quyết định mô hình client; không phải cứ có màn hình đăng nhập là cần client secret.
+The diagram depicts an application with a backend. For a public client, the code exchange step may reside in a desktop, mobile, or browser-based application depending on the appropriate design. Whether a secret can be kept confidential determines the client model; having a login screen does not automatically mean a client secret is needed.
 
-| Điểm quan sát | Dấu hiệu thường gặp | Nhánh kiểm tra đầu tiên |
+| Observation point | Common symptom | First inspection branch |
 | --- | --- | --- |
-| Authorization endpoint, chưa tới trang đăng nhập | Invalid redirect URI, client không tìm thấy hoặc bị vô hiệu hóa | Realm, `client_id`, `redirect_uri`, loại client và flow |
-| Token endpoint sau callback | JSON có `invalid_client` | Nhận diện client, phương thức xác thực, credentials |
-| Token endpoint sau callback | JSON có `invalid_grant` | Code, redirect của giao dịch, PKCE, thời hạn hoặc việc code đã được dùng |
-| Token endpoint khi dùng client credentials | Không cấp token | Xác thực client và quyền dùng grant của dịch vụ |
-| Callback ứng dụng trả 404 | Keycloak đã redirect nhưng ứng dụng không có route phù hợp | Route, ingress và public path của ứng dụng |
-| Trình duyệt báo CORS | JavaScript không đọc được phản hồi | Origin, CORS và request thực tế; chưa thể kết luận secret sai |
+| Authorization endpoint, before login page | Invalid redirect URI, client not found, or disabled | Realm, `client_id`, `redirect_uri`, client type, and flow |
+| Token endpoint after callback | JSON containing `invalid_client` | Client identification, authentication method, credentials |
+| Token endpoint after callback | JSON containing `invalid_grant` | Code, transaction redirect, PKCE, expiration, or code reuse |
+| Token endpoint when using client credentials | Token not issued | Client authentication and permission to use the service grant |
+| Application callback returns 404 | Keycloak redirected, but the application has no matching route | Application route, ingress, and public path |
+| Browser reports CORS | JavaScript cannot read the response | Origin, CORS, and actual request; cannot yet conclude wrong secret |
 
-RFC 6749 phân biệt `invalid_client`, `invalid_grant`, `unauthorized_client` và `invalid_request`. Một lỗi xác thực client có thể bắt nguồn từ client không tồn tại, thiếu credentials, credentials sai hoặc cơ chế xác thực không được hỗ trợ; không đồng nhất `invalid_client` với “chắc chắn sai secret”. [Các lỗi tại token endpoint trong RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2)
+RFC 6749 distinguishes `invalid_client`, `invalid_grant`, `unauthorized_client`, and `invalid_request`. A client authentication error can stem from a non-existent client, missing credentials, wrong credentials, or an unsupported authentication mechanism; do not equate `invalid_client` with "definitely wrong secret." [Token endpoint errors in RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2)
 
-## 3. Chuẩn bị một bộ dữ liệu đối chiếu
+## 3. Preparing a reference dataset
 
-Giả sử hệ thống cần cấu hình như sau:
+Suppose the system requires the following configuration:
 
-| Thuộc tính | Giá trị mẫu |
+| Attribute | Sample value |
 | --- | --- |
-| Môi trường | Staging |
+| Environment | Staging |
 | Realm | `workforce` |
 | Issuer | `https://sso.staging.example.com/realms/workforce` |
 | Client ID | `employee-portal` |
 | Client protocol | OpenID Connect |
-| Callback của ứng dụng | `https://portal.staging.example.com/oidc/callback` |
-| Mô hình ứng dụng | Website có backend giữ credentials |
-| Luồng | Authorization Code với PKCE |
-| Xác thực client | Cơ chế đã đăng ký cho confidential client |
+| Application callback | `https://portal.staging.example.com/oidc/callback` |
+| Application model | Website with a backend holding credentials |
+| Flow | Authorization Code with PKCE |
+| Client authentication | Registered mechanism for confidential client |
 
-Dữ liệu mẫu không phải cấu hình mặc định của Keycloak. Khi chẩn đoán, tạo bảng tương tự từ ba nơi:
+The sample data is not Keycloak's default configuration. When diagnosing, build a similar table from three sources:
 
-1. **Cấu hình dự kiến:** tài liệu triển khai hoặc cấu hình được quản lý của môi trường.
-2. **Cấu hình Keycloak:** realm và client hiện đang được sử dụng.
-3. **Cấu hình hiệu lực của ứng dụng:** giá trị tiến trình thực sự đọc sau khi render biến môi trường, secret reference và cấu hình runtime.
+1. **Expected configuration:** deployment documentation or managed environment configuration.
+2. **Keycloak configuration:** the realm and client currently in use.
+3. **Effective application configuration:** values the process actually reads after rendering environment variables, secret references, and runtime configuration.
 
-Sau đó đối chiếu với request thực tế. Một file cấu hình đã sửa nhưng chưa được tiến trình nạp lại chưa phải là cấu hình hiệu lực. Một secret trong vault mới cũng chưa chứng minh mọi replica của ứng dụng đang dùng nó.
+Then compare against the actual request. A configuration file that has been edited but not yet reloaded by the process is not the effective configuration. A new secret in the vault does not prove every replica of the application is using it.
 
-Không thu thập secret, authorization code, access token hay refresh token vào bảng chẩn đoán. Chỉ ghi tên secret reference, phiên bản secret, thời điểm cập nhật và kết quả kiểm tra. Nếu chia sẻ HAR hoặc ảnh Network, phải loại bỏ các dữ liệu nhạy cảm trước khi gửi.
+Do not collect secrets, authorization codes, access tokens, or refresh tokens into the diagnostic table. Record only the secret reference name, secret version, update timestamp, and check result. If sharing HAR files or Network screenshots, strip sensitive data before sending.
 
-## 4. Chẩn đoán Invalid redirect URI
+## 4. Diagnosing Invalid redirect URI
 
-### 4.1. Lấy đúng giá trị Keycloak nhận được
+### 4.1. Capturing the exact value Keycloak receives
 
-Mở công cụ Network của trình duyệt và tìm request tới authorization endpoint của Keycloak. Không chỉ nhìn URL trang ứng dụng hoặc callback đã dự kiến trong tài liệu.
+Open the browser's Network tool and locate the request to Keycloak's authorization endpoint. Do not look only at the application page URL or the callback expected in documentation.
 
-Ví dụ request trước khi URL-encode để dễ đọc:
+Example request before URL-encoding for readability:
 
 ```text
 GET https://sso.staging.example.com/realms/workforce/protocol/openid-connect/auth
@@ -93,148 +93,148 @@ client_id=employee-portal
 response_type=code
 scope=openid
 redirect_uri=https://portal.staging.example.com/oidc/callback
-state=<giá-trị-của-giao-dịch>
-code_challenge=<giá-trị-PKCE>
+state=<transaction-value>
+code_challenge=<PKCE-value>
 code_challenge_method=S256
 ```
 
-Trong request thực, `redirect_uri` được encode để nằm trong query string. Công cụ Network thường có chế độ hiển thị cả dạng raw và dạng đã phân tích. Đối chiếu giá trị tham số đã được parser giải mã đúng một lần; không tự decode lặp lại tới khi URL trông giống mong muốn.
+In the actual request, `redirect_uri` is encoded to fit inside the query string. Network tools usually offer both raw and parsed views. Compare the parameter value decoded once by the parser; do not repeatedly decode it manually until the URL looks as desired.
 
-Ví dụ:
+Example:
 
 ```text
 redirect_uri=https%3A%2F%2Fportal.staging.example.com%2Foidc%2Fcallback
 ```
 
-Nếu sau một lần giải mã vẫn nhận `https%3A%2F%2F...`, ứng dụng có thể đã encode hai lần. Nếu tham số chứa query riêng, dấu `&` bên trong callback cũng phải được encode đúng để không biến thành tham số khác của authorization request.
+If after one decode you still get `https%3A%2F%2F...`, the application may have double-encoded it. If the parameter contains its own query, `&` inside the callback must also be properly encoded so it does not become another parameter of the authorization request.
 
-### 4.2. Kiểm tra đúng client trong đúng realm
+### 4.2. Checking the right client in the right realm
 
-Trong Admin Console, chọn realm `workforce`, mở client có **Client ID** `employee-portal`, rồi kiểm tra danh sách **Valid Redirect URIs**. Không kiểm tra một client cùng tên ở realm khác hoặc tab Admin Console của một môi trường khác.
+In the Admin Console, select realm `workforce`, open the client with **Client ID** `employee-portal`, and check the **Valid Redirect URIs** list. Do not check a client with the same name in another realm or an Admin Console tab for a different environment.
 
-Keycloak so sánh redirect URI theo quy tắc đăng ký; tài liệu mô tả so khớp chuỗi chính xác có phân biệt chữ hoa/thường và khả năng dùng wildcard ở cuối mẫu URL. Đăng ký callback đầy đủ giúp giảm sự mơ hồ và giới hạn nơi được nhận authorization code. [Cấu hình redirect URI của OIDC client](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/clients/oidc/con-basic-settings.adoc)
+Keycloak compares redirect URIs according to registration rules; documentation describes case-sensitive exact string matching and the ability to use wildcards at the end of a URL pattern. Registering complete callbacks reduces ambiguity and limits where authorization codes can be received. [OIDC client redirect URI configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/clients/oidc/con-basic-settings.adoc)
 
-Với callback mẫu đã đăng ký, kiểm tra từng phần:
+With the registered sample callback, check each part:
 
-| URI ứng dụng gửi | Điểm khác cần xem xét |
+| URI sent by application | Difference to examine |
 | --- | --- |
-| `http://portal.staging.example.com/oidc/callback` | Scheme là HTTP thay vì HTTPS |
-| `https://portal.example.com/oidc/callback` | Domain production thay vì staging |
-| `https://portal.staging.example.com:8443/oidc/callback` | Port khác hợp đồng callback |
-| `https://portal.staging.example.com/OIDC/callback` | Khác chữ hoa/thường trong path |
-| `https://portal.staging.example.com/oidc/callback/` | Thừa dấu `/` cuối |
-| `https://portal.staging.example.com/app/oidc/callback` | Thừa hoặc thiếu prefix ứng dụng |
-| `https://portal.staging.example.com/oidc/callback?tenant=a` | Có thêm query trong callback |
-| `http://localhost:3000/oidc/callback` | Callback local bị dùng trong staging |
+| `http://portal.staging.example.com/oidc/callback` | Scheme is HTTP instead of HTTPS |
+| `https://portal.example.com/oidc/callback` | Production domain instead of staging |
+| `https://portal.staging.example.com:8443/oidc/callback` | Port differs from the callback contract |
+| `https://portal.staging.example.com/OIDC/callback` | Case mismatch in path |
+| `https://portal.staging.example.com/oidc/callback/` | Extra trailing `/` |
+| `https://portal.staging.example.com/app/oidc/callback` | Extra or missing application prefix |
+| `https://portal.staging.example.com/oidc/callback?tenant=a` | Extra query in callback |
+| `http://localhost:3000/oidc/callback` | Local callback used in staging |
 
-Bảng chỉ ra khác biệt để chẩn đoán; không phải mọi biến thể đều phải được thêm vào danh sách cho phép. Chọn một callback chuẩn cho từng ứng dụng và môi trường, rồi làm cho request phát ra tuân theo hợp đồng đó.
+The table points out differences for diagnosis; not every variant should be added to the allowlist. Choose one canonical callback per application and environment, and make outgoing requests conform to that contract.
 
-Không giả định những chuỗi URL khác nhau sẽ được Keycloak chuẩn hóa thành cùng một URI. Đặc biệt, `localhost`, `127.0.0.1`, tên máy, port động và path khác nhau không nên bị coi là tương đương chỉ vì cùng chạy trên một máy. Ứng dụng native dùng loopback hoặc cơ chế redirect riêng phải theo quy tắc tương ứng với loại ứng dụng và phiên bản triển khai.
+Do not assume different URL strings will be normalized by Keycloak into the same URI. Specifically, `localhost`, `127.0.0.1`, machine names, dynamic ports, and different paths must not be treated as equivalent just because they run on the same host. Native apps using loopback or custom redirect mechanisms must follow the rules corresponding to the app type and deployed version.
 
-### 4.3. Đừng sửa nhầm trường
+### 4.3. Do not edit the wrong field
 
-| Trường cấu hình | Chức năng | Quan hệ với lỗi hiện tại |
+| Configuration field | Function | Relation to current error |
 | --- | --- | --- |
-| Valid Redirect URIs | Giới hạn callback trong luồng đăng nhập | Là nơi đối chiếu `redirect_uri` của authorization request |
-| Web Origins | Chính sách CORS cho request từ trình duyệt | Thêm origin không thay cho việc đăng ký callback |
-| Home URL | URL về ứng dụng trong những tình huống liên quan | Không mặc nhiên cho phép mọi callback nằm bên dưới URL đó |
-| Root URL | Cơ sở cho những URL tương đối theo cấu hình client | Không thay thế kiểm tra callback đã được resolve thực tế |
-| Valid post logout redirect URIs | Giới hạn đích điều hướng sau đăng xuất | Dành cho `post_logout_redirect_uri`, không phải callback đăng nhập |
+| Valid Redirect URIs | Restricts callbacks in the login flow | Where the authorization request's `redirect_uri` is matched |
+| Web Origins | CORS policy for browser requests | Adding an origin does not substitute for registering a callback |
+| Home URL | URL back to the application in relevant contexts | Does not implicitly allow all callbacks beneath that URL |
+| Root URL | Base for relative URLs per client configuration | Does not replace validating the actually resolved callback |
+| Valid post logout redirect URIs | Restricts redirect target after logout | Used for `post_logout_redirect_uri`, not login callbacks |
 
-Một lỗi chỉ xảy ra khi đăng xuất cần được điều tra ở luồng logout, không mở rộng callback đăng nhập để thử. Tương tự, trang callback 404 sau khi Keycloak đã redirect không được giải quyết bằng cách thêm một wildcard rộng vào Keycloak.
+An error that only occurs during logout must be investigated in the logout flow, not by widening login callbacks to test. Similarly, a 404 callback page after Keycloak has redirected is not solved by adding a broad wildcard in Keycloak.
 
-### 4.4. Query, fragment và trang đích sau đăng nhập
+### 4.4. Query, fragment, and post-login landing page
 
-Không dùng callback khác nhau cho từng trang nghiệp vụ nếu ứng dụng có thể dùng một callback ổn định. Ví dụ, callback có thể luôn là `/oidc/callback`; ứng dụng lưu trang đích của giao dịch ở phía server hoặc qua `state` được bảo vệ và kiểm tra.
+Do not use a different callback per business page if the application can use a single stable callback. For example, the callback can always be `/oidc/callback`; the application stores the transaction's target page server-side or via a protected and validated `state`.
 
-`state` phải được gắn với giao dịch đăng nhập và xác minh khi trở về. Nếu chứa thông tin điều hướng, ứng dụng vẫn cần giới hạn trang đích hợp lệ để không tạo open redirect ở chính callback.
+`state` must be bound to the login transaction and verified upon return. If it carries navigation info, the application still needs to restrict valid target pages so it does not create an open redirect on the callback itself.
 
-Không dùng fragment `#...` như một phần URI redirect được đăng ký. Các bản nâng cấp Keycloak đã có thay đổi liên quan so khớp query và wildcard, vì vậy hành vi đã chạy trên một phiên bản cũ không thay thế việc đọc migration guide. [Thay đổi kiểm tra redirect URI khi nâng cấp](https://www.keycloak.org/docs/latest/upgrading/index.html)
+Do not use a `#...` fragment as part of a registered redirect URI. Keycloak upgrades have introduced changes regarding query and wildcard matching, so behavior that worked on an older version does not replace reading the migration guide. [Redirect URI validation changes on upgrade](https://www.keycloak.org/docs/latest/upgrading/index.html)
 
-### 4.5. Cách sửa có phạm vi rõ ràng
+### 4.5. Scoped fixes
 
-- Nếu request gửi sai callback do cấu hình ứng dụng, sửa cấu hình ứng dụng và kiểm tra giá trị phát ra sau khi triển khai.
-- Nếu callback mới là thay đổi sản phẩm đã chủ định, đăng ký chính xác callback đó vào đúng client của đúng môi trường.
-- Nếu proxy khiến ứng dụng tự dựng callback từ URL nội bộ, sửa cấu hình external URL và cách ứng dụng tin cậy proxy.
-- Nếu một callback cũ không còn được sử dụng, loại bỏ sau khi kiểm tra các bản ứng dụng còn hoạt động.
+- If the request sends the wrong callback due to application config, fix the application config and verify the emitted value after deployment.
+- If the new callback is an intentional product change, register that exact callback on the right client of the right environment.
+- If a proxy causes the application to construct callbacks from internal URLs, fix the external URL configuration and how the application trusts the proxy.
+- If an old callback is no longer used, remove it after checking still-active application versions.
 
-Không đặt `*` để “xem có chạy không” trên client đang phục vụ người dùng. Sự biến mất của thông báo lỗi khi mở mọi redirect chỉ chứng minh rào chắn đã được nới lỏng; nó không chỉ ra ứng dụng đã dựng URL đúng.
+Do not set `*` to "see if it works" on a client serving users. The disappearance of the error message when opening all redirects only proves the guardrail was relaxed; it does not show the application builds the right URL.
 
-## 5. Callback sai khi có reverse proxy
+## 5. Wrong callback behind a reverse proxy
 
-Có hai hệ thống URL cần phân biệt:
+There are two URL systems to distinguish:
 
 ```text
-URL công khai của Keycloak
+Keycloak public URL
     https://sso.staging.example.com
 
-URL công khai của ứng dụng
+Application public URL
     https://portal.staging.example.com
 
-Địa chỉ nội bộ có thể khác
+Internal addresses may differ
     http://keycloak:8080
     http://portal-backend:8080
 ```
 
-Keycloak dùng hostname cấu hình để công bố URL của chính nó. Ứng dụng dùng external URL hoặc thông tin proxy đáng tin cậy để dựng callback của ứng dụng. Sửa `KC_HOSTNAME` không tự sửa mọi callback sai mà ứng dụng gửi trong `redirect_uri`.
+Keycloak uses its configured hostname to advertise its own URLs. The application uses its external URL or trusted proxy information to construct application callbacks. Fixing `KC_HOSTNAME` does not automatically fix wrong callbacks that the application sends in `redirect_uri`.
 
-Hostname của Keycloak ảnh hưởng các URL được công bố như discovery và endpoint. Cấu hình hostname đầy đủ có thể cố định scheme, host, port và path công khai; nó không thay đổi cổng mà tiến trình lắng nghe. [Cấu hình hostname của Keycloak](https://www.keycloak.org/server/hostname)
+Keycloak's hostname affects advertised URLs such as discovery and endpoints. Full hostname configuration can pin the public scheme, host, port, and path; it does not change the port the process listens on. [Keycloak hostname configuration](https://www.keycloak.org/server/hostname)
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-1. TLS kết thúc tại proxy hay tại ứng dụng/Keycloak?
-2. Proxy có gửi thông tin scheme và host công khai đúng không?
-3. Thành phần nhận có tin đúng proxy và đúng loại header không?
-4. Prefix như `/sso` hoặc `/portal` được giữ hay loại bỏ ở chặng chuyển tiếp nào?
-5. Request có thể đi thẳng vào backend để giả mạo forwarded headers không?
+1. Does TLS terminate at the proxy or at the application/Keycloak?
+2. Does the proxy send accurate public scheme and host information?
+3. Does the receiving component trust the right proxy and the right header type?
+4. Are prefixes like `/sso` or `/portal` preserved or stripped at which forwarding hop?
+5. Can requests reach the backend directly to spoof forwarded headers?
 
-Với Keycloak, chọn `forwarded` hoặc `xforwarded` theo cấu hình proxy thực tế. Proxy phải ghi đè các header đó thay vì chuyển tiếp tùy ý giá trị do bên ngoài cung cấp. Hành vi context path cũng cần thống nhất giữa proxy và server. [Hướng dẫn reverse proxy của Keycloak](https://www.keycloak.org/server/reverseproxy)
+For Keycloak, choose `forwarded` or `xforwarded` according to actual proxy configuration. The proxy must overwrite those headers instead of arbitrarily forwarding externally supplied values. Context path behavior also needs to match between proxy and server. [Keycloak reverse proxy guide](https://www.keycloak.org/server/reverseproxy)
 
-Ví dụ nguyên nhân:
+Example cause:
 
 ```text
-Người dùng mở:
+User opens:
 https://portal.staging.example.com
 
-Backend thấy request từ proxy qua HTTP và dựng:
+Backend sees request from proxy over HTTP and builds:
 http://portal-backend:8080/oidc/callback
 
-Keycloak nhận callback nội bộ này và từ chối.
+Keycloak receives this internal callback and rejects it.
 ```
 
-Trong trường hợp đó, thêm địa chỉ nội bộ vào Valid Redirect URIs không làm trình duyệt của người dùng truy cập được backend và còn làm cấu hình lệch hợp đồng công khai. Cần sửa cách ứng dụng xác định URL bên ngoài.
+In that case, adding the internal address to Valid Redirect URIs neither lets the user's browser reach the backend nor keeps configuration aligned with the public contract. How the application determines its external URL must be fixed.
 
-## 6. Chẩn đoán sai client
+## 6. Diagnosing wrong client
 
-### 6.1. Phân biệt bốn định danh
+### 6.1. Distinguishing four identifiers
 
-| Định danh | Ví dụ | Dùng ở đâu |
+| Identifier | Example | Where it is used |
 | --- | --- | --- |
-| Realm | `workforce` | Đường dẫn issuer và endpoint theo realm |
-| Client ID | `employee-portal` | Tham số OAuth `client_id` |
-| Tên hiển thị | `Cổng thông tin nhân viên` | Giao diện quản trị hoặc màn hình cho người dùng |
-| ID nội bộ của client | Một UUID trong Admin REST API | Định danh quản trị tài nguyên client |
+| Realm | `workforce` | Issuer path and per-realm endpoints |
+| Client ID | `employee-portal` | OAuth `client_id` parameter |
+| Display name | `Employee Portal` | Admin UI or user-facing screens |
+| Client internal ID | A UUID in Admin REST API | Administrative identifier for the client resource |
 
-Authorization request không dùng tên hiển thị hoặc UUID quản trị thay cho Client ID. Một client cùng Client ID ở hai realm vẫn là hai cấu hình khác nhau.
+Authorization requests do not use the display name or administrative UUID in place of Client ID. A client with the same Client ID in two realms is still two separate configurations.
 
-### 6.2. Kiểm tra theo thứ tự
+### 6.2. Checking in order
 
-1. Xác nhận issuer đúng môi trường.
-2. Xác nhận endpoint thuộc realm đúng.
-3. Đối chiếu `client_id` thực tế, kể cả chữ hoa/thường, khoảng trắng và giá trị biến môi trường chưa được thay thế.
-4. Kiểm tra client đang enabled và dùng protocol OpenID Connect cho luồng đang thử.
-5. Kiểm tra client được phép dùng flow/grant mong muốn.
-6. Xác nhận authorization request và token request đang dùng cùng client.
+1. Confirm the issuer matches the environment.
+2. Confirm the endpoint belongs to the right realm.
+3. Verify the actual `client_id`, including case, whitespace, and unsubstituted environment variable placeholders.
+4. Check that the client is enabled and uses the OpenID Connect protocol for the flow being tested.
+5. Check that the client is permitted to use the intended flow/grant.
+6. Confirm the authorization request and token request use the same client.
 
-Các lỗi cấu hình thường gặp:
+Common configuration mistakes:
 
 ```text
 client_id=${OIDC_CLIENT_ID}
 ```
 
-Giá trị trên có thể bị gửi nguyên văn nếu hệ thống cấu hình không hỗ trợ cách nội suy đã dùng. Hoặc ứng dụng lấy client staging trong bước điều hướng nhưng backend lại lấy client production khi đổi code.
+That value may be sent literally if the configuration system does not support the interpolation syntax used. Or the application uses the staging client during redirect, while the backend uses the production client when exchanging the code.
 
-Một cặp request minh họa lỗi:
+A pair of requests illustrating the mismatch:
 
 ```text
 Authorization request:
@@ -246,70 +246,70 @@ realm=workforce
 client_id=employee-portal-api
 ```
 
-Authorization code thuộc giao dịch và client đã được cấp. Đổi code bằng một client khác không trở thành hợp lệ chỉ vì client thứ hai có secret đúng.
+An authorization code belongs to the transaction and client to which it was issued. Exchanging the code using another client does not become valid just because the second client has a valid secret.
 
-### 6.3. Dùng discovery để giảm nhầm endpoint
+### 6.3. Using discovery to reduce endpoint mistakes
 
-Keycloak cung cấp metadata tại:
+Keycloak exposes metadata at:
 
 ```text
 https://sso.staging.example.com/realms/workforce/.well-known/openid-configuration
 ```
 
-Đối chiếu `issuer`, `authorization_endpoint`, `token_endpoint` và cơ chế token endpoint được công bố. Đừng dựng token endpoint bằng cách nối chuỗi một base URL chưa kiểm tra, hoặc mặc định mọi hệ thống đều có prefix `/auth`. [Các endpoint OIDC của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers)
+Compare `issuer`, `authorization_endpoint`, `token_endpoint`, and advertised token endpoint authentication methods. Do not construct the token endpoint by concatenating an unverified base URL, or assume every system has an `/auth` prefix. [Keycloak OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers)
 
-Discovery là bằng chứng về endpoint của issuer được cấu hình, không phải lý do để tin một issuer bất kỳ do request bên ngoài cung cấp. Ứng dụng cần có hợp đồng issuer rõ ràng, nhất là khi nhiều tenant dùng nhiều realm.
+Discovery is evidence of a configured issuer's endpoints, not a reason to trust an arbitrary issuer supplied by an external request. Applications need an explicit issuer contract, especially when multiple tenants use multiple realms.
 
-## 7. Chẩn đoán sai client secret
+## 7. Diagnosing wrong client secret
 
-### 7.1. Trước hết xác định client có cần secret hay không
+### 7.1. First determine whether the client needs a secret
 
-| Loại ứng dụng | Khả năng giữ bí mật | Mô hình thường dùng |
+| Application type | Ability to keep a secret | Common model |
 | --- | --- | --- |
-| Website có backend kiểm soát được | Có thể giữ credentials phía server | Confidential client với cơ chế xác thực đã đăng ký |
-| Dịch vụ nền | Có thể dùng secret manager hoặc khóa riêng | Confidential client theo luồng được cho phép |
-| SPA chạy hoàn toàn trong trình duyệt | Không giữ được secret chung khỏi người dùng | Public client với luồng phù hợp, thường là Code + PKCE |
-| Ứng dụng desktop/mobile phân phối cho người dùng | Secret nhúng có thể bị trích xuất | Public client với Code + PKCE và callback phù hợp |
+| Website with a controlled backend | Can store credentials server-side | Confidential client with registered authentication mechanism |
+| Background service | Can use a secret manager or private key | Confidential client per allowed flow |
+| SPA running entirely in the browser | Cannot keep a shared secret from users | Public client with suitable flow, typically Code + PKCE |
+| Desktop/mobile app distributed to users | Embedded secrets can be extracted | Public client with Code + PKCE and suitable callback |
 
-Không sửa một backend confidential thành public chỉ để làm cho token request không cần secret nữa. Đây là thay đổi mô hình bảo mật, không phải phép thử vô hại trên cấu hình production. Ngược lại, không nhúng secret vào JavaScript để đáp ứng một client đã bị cấu hình nhầm là confidential.
+Do not change a confidential backend to public just so the token request no longer needs a secret. That is a security model change, not a harmless test on production configuration. Conversely, do not embed a secret into JavaScript to satisfy a client mistakenly configured as confidential.
 
-Trong Keycloak, khi **Client authentication** bật, xem **Credentials** và **Client Authenticator** của client. Với lựa chọn Client ID and Secret, cần kiểm tra cả secret lẫn cơ chế gửi secret được chấp nhận; một secret đúng gửi bằng phương thức bị cấm vẫn có thể thất bại. [Thông tin xác thực confidential client](https://www.keycloak.org/docs/latest/server_admin/index.html#_client-credentials)
+In Keycloak, when **Client authentication** is enabled, inspect the client's **Credentials** and **Client Authenticator**. With Client ID and Secret selected, check both the secret and the accepted secret transmission mechanism; a valid secret sent via a disallowed method can still fail. [Confidential client credentials](https://www.keycloak.org/docs/latest/server_admin/index.html#_client-credentials)
 
-Nếu client dùng signed JWT, certificate hoặc cơ chế khác, việc thêm `client_secret` không phải cách sửa mặc định. Cần chẩn đoán đúng loại credentials đã đăng ký.
+If the client uses signed JWT, certificate, or another mechanism, adding `client_secret` is not the default fix. Diagnose the exact registered credential type.
 
-### 7.2. Phân biệt các bí mật và token
+### 7.2. Distinguishing secrets and tokens
 
-Client secret dùng để xác thực ứng dụng với Keycloak. Nó khác với:
+A client secret authenticates the application to Keycloak. It is distinct from:
 
-- Mật khẩu của người dùng.
-- Access token hoặc refresh token.
-- Authorization code của một lần đăng nhập.
-- Registration access token dùng cho quản trị đăng ký client.
-- Bí mật của một client khác hoặc của realm/môi trường khác.
+- A user's password.
+- An access token or refresh token.
+- A single login's authorization code.
+- A registration access token used for managing client registration.
+- The secret of another client or of another realm/environment.
 
-MFA và việc người dùng vừa đăng nhập thành công không chứng minh client secret hợp lệ. Nếu trình duyệt đã nhận code nhưng backend báo `invalid_client`, tập trung kiểm tra xác thực client tại token endpoint trước khi thay đổi luồng MFA của người dùng.
+MFA and a user's recent successful login do not prove the client secret is valid. If the browser received a code but the backend reports `invalid_client`, focus on checking client authentication at the token endpoint before changing the user's MFA flow.
 
-### 7.3. Kiểm tra nguồn secret đang có hiệu lực
+### 7.3. Checking the effective secret source
 
-Tạo bảng kiểm tra bằng metadata của secret:
+Build a check table using secret metadata:
 
-| Vị trí | Dữ liệu có thể ghi vào hồ sơ sự cố |
+| Location | Data safe to record in incident ticket |
 | --- | --- |
-| Keycloak | Client, phương thức xác thực, thời điểm đổi credentials |
-| Secret manager | Tên reference, version được chọn và thời điểm cập nhật |
-| Cấu hình triển khai | Reference mà ứng dụng sử dụng |
-| Tiến trình đang chạy | Thời điểm khởi động hoặc reload và version secret đã nạp nếu hệ thống có theo dõi |
-| Các replica | Replica nào thành công, replica nào thất bại |
+| Keycloak | Client, authentication method, credential rotation timestamp |
+| Secret manager | Reference name, selected version, and update timestamp |
+| Deployment configuration | Reference used by the application |
+| Running process | Startup or reload timestamp and loaded secret version if tracked |
+| Replicas | Which replicas succeed, which replicas fail |
 
-Những lỗi hay gặp là secret cũ còn trong biến môi trường, file mount chưa được ứng dụng đọc lại, pipeline ghi nhầm namespace hoặc một phần replica chưa triển khai. Không in toàn bộ biến môi trường hay đọc secret vào log để tìm lỗi.
+Common errors are stale secrets remaining in environment variables, mounted files not reread by the application, pipelines writing to the wrong namespace, or a subset of replicas not yet rolled out. Do not print all environment variables or log secrets to troubleshoot.
 
-Kiểm tra tại nơi đọc secret xem có newline, khoảng trắng, dấu nháy được giữ nguyên hoặc giá trị bị encode hai lần không. Đừng tự `trim` mọi secret như một quy tắc sửa lỗi: nếu ký tự đó thuộc bí mật thực, việc xóa nó làm thay đổi credentials. Sửa công đoạn lưu/đọc dữ liệu theo định dạng đã định.
+At the secret reading point, check for trailing newlines, spaces, preserved quotes, or double-encoded values. Do not blindly `trim` every secret as a bug-fix rule: if that character belongs to the actual secret, stripping it changes the credential. Fix the storage/reading step according to the defined format.
 
-### 7.4. Kiểm tra HTTP request và cách encode
+### 7.4. Inspecting the HTTP request and encoding
 
-Hai phương thức phổ biến dùng secret có tên metadata là `client_secret_basic` và `client_secret_post`. Hệ thống phải dùng phương thức client được phép sử dụng.
+Two common secret-based methods have metadata names `client_secret_basic` and `client_secret_post`. The system must use a method permitted for the client.
 
-Ví dụ khung request với HTTP Basic; không có secret thật trong ví dụ:
+Example request skeleton with HTTP Basic; no real secret in the example:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
@@ -320,7 +320,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<NEW_CODE>&redirect_uri=https%3A%2F%2Fportal.staging.example.com%2Foidc%2Fcallback&code_verifier=<VERIFIER>
 ```
 
-Ví dụ với client secret trong form body:
+Example with client secret in form body:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
@@ -330,184 +330,184 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&client_id=employee-portal&client_secret=<SECRET_FORM_ENCODED>&code=<NEW_CODE>&redirect_uri=https%3A%2F%2Fportal.staging.example.com%2Foidc%2Fcallback&code_verifier=<VERIFIER>
 ```
 
-Đây là các khung request để đọc cấu trúc, không phải thông điệp có thể gửi nguyên văn. Các placeholder phải được thư viện thay và encode đúng.
+These are request skeletons for reading structure, not messages to send verbatim. Placeholders must be properly substituted and encoded by the library.
 
-Các điểm cần đối chiếu:
+Points to compare:
 
-- Chọn một cơ chế xác thực client phù hợp; không gửi nhiều bộ credentials xung đột trong cùng request.
-- Token endpoint nhận form URL-encoded cho các request mẫu; JSON tùy ý không tương đương form body.
-- Với form, các ký tự như `+`, `&`, `=` và `%` trong secret cần được xử lý bởi bộ encode đúng, không nối chuỗi thủ công.
-- Với Basic, dùng thư viện OAuth phù hợp để xử lý quy tắc encoding credentials của OAuth trước khi tạo header; Base64 không phải mã hóa bảo mật.
-- Không đặt client secret trong query string hoặc URL điều hướng trình duyệt.
+- Choose one appropriate client authentication mechanism; do not send multiple conflicting sets of credentials in the same request.
+- The token endpoint accepts form URL-encoded payloads for sample requests; arbitrary JSON is not equivalent to a form body.
+- With form bodies, characters like `+`, `&`, `=`, and `%` in the secret must be handled by the proper encoder, not manual string concatenation.
+- With Basic, use an appropriate OAuth library to apply OAuth credential encoding rules before constructing the header; Base64 is not security encryption.
+- Do not place the client secret in query strings or browser redirect URLs.
 
-Nếu proxy đứng giữa ứng dụng và Keycloak, kiểm tra nó có giữ đúng header xác thực và body hay không bằng dữ liệu đã che bí mật. Không sao chép một header Basic chứa credentials thật vào ticket; chỉ che phần secret trong body nhưng giữ nguyên Basic header vẫn làm lộ bí mật.
+If a proxy sits between the application and Keycloak, verify whether it preserves the authorization header and body using redacted data. Do not copy a Basic header containing real credentials into a ticket; masking the secret in the body while leaving the Basic header intact still exposes the secret.
 
-### 7.5. Xoay secret và lỗi không liên tục
+### 7.5. Secret rotation and intermittent errors
 
-Sau khi regenerate hoặc xoay credentials, cần xác nhận secret mới đã tới mọi instance sử dụng. Nếu có cơ chế cho phép secret cũ và mới cùng tồn tại trong một thời gian, phải đọc đúng chính sách của phiên bản triển khai. Không giả định secret cũ luôn hợp lệ hoặc luôn bị hủy ngay lập tức.
+After regenerating or rotating credentials, confirm the new secret has reached all consuming instances. If a mechanism allows old and new secrets to coexist temporarily, read the exact policy of the deployed version. Do not assume the old secret always remains valid or is always invalidated immediately.
 
-Quy trình vận hành nên có các mốc quan sát được:
-
-```text
-Credentials mới được tạo theo chính sách
-    -> cập nhật secret reference/version
-        -> ứng dụng nạp credentials mới
-            -> mọi replica xác thực thành công
-                -> kết thúc giai đoạn chuyển tiếp theo chính sách
-```
-
-Nếu chỉ một số request thất bại sau lần triển khai, nhóm instance có cấu hình khác nhau là một giả thuyết mạnh. Đối chiếu phiên bản triển khai và secret reference theo replica trước khi regenerate thêm lần nữa. Regenerate liên tục có thể khiến cả những instance vừa được sửa lại dùng credentials cũ.
-
-## 8. Khi secret đúng nhưng token request vẫn thất bại
-
-### 8.1. `invalid_grant` sau khi nhận authorization code
-
-Một request có thể xác thực client thành công rồi vẫn bị từ chối ở bước kiểm tra grant. Xem lần lượt:
-
-- Code có thuộc cùng realm và client không?
-- Code có còn hiệu lực và chưa được dùng không?
-- `redirect_uri` trong token request có khớp giá trị đã dùng cho giao dịch không?
-- PKCE verifier có thuộc đúng lần bắt đầu đăng nhập không?
-- Có callback bị xử lý hai lần hoặc retry đổi code sau một phản hồi không rõ ràng không?
-
-Không dùng lại một authorization code cũ để thử hàng loạt biến thể credentials. Mỗi lần thử đầy đủ cần bắt đầu giao dịch mới và lấy code mới. Nếu một lần đổi code đã thành công nhưng ứng dụng mất phản hồi, request lặp lại có thể thất bại vì code đã được tiêu thụ.
-
-### 8.2. `unauthorized_client` hoặc flow bị tắt
-
-Đối chiếu luồng ứng dụng cần với khả năng được bật cho client. Authorization Code, client credentials và các grant khác không thay thế nhau. Một client được phép đăng nhập người dùng chưa chắc được phép lấy token cho service account.
-
-Không bật thêm Direct Access Grants hay Service Accounts chỉ để tìm một đường lấy token cho mọi tình huống. Nếu dùng client credentials để kiểm tra một dịch vụ vốn đã được thiết kế cho grant đó, kết quả chỉ chứng minh nhánh xác thực ứng dụng tương ứng; nó không kiểm chứng callback, PKCE hay đăng nhập người dùng.
-
-### 8.3. Lỗi của người dùng
-
-Mật khẩu người dùng sai, tài khoản bị khóa, OTP sai hoặc chính sách đăng nhập chặn là nhánh xác thực người dùng. Chúng khác lỗi client secret. Luôn giữ hai câu hỏi riêng:
+Operational procedures should have observable milestones:
 
 ```text
-Người dùng này có xác thực thành công không?
-Ứng dụng này có xác thực đúng và được phép dùng grant này không?
+New credentials generated per policy
+    -> update secret reference/version
+        -> application loads new credentials
+            -> all replicas authenticate successfully
+                -> end transition window per policy
 ```
 
-Điều này giúp tránh sửa credentials của ứng dụng khi vấn đề thuộc người dùng, hoặc nới chính sách người dùng khi vấn đề là secret backend sai.
+If only some requests fail after a rollout, a subset of instances having different configuration is a strong hypothesis. Compare deployment versions and secret references per replica before regenerating again. Repeatedly regenerating can cause even newly fixed instances to end up with stale credentials.
 
-## 9. Thu thập bằng chứng phía Keycloak
+## 8. When the secret is right but the token request still fails
 
-Tìm sự kiện cùng khoảng thời gian với request, đúng realm và client. Hồ sơ sự cố nên chứa:
+### 8.1. `invalid_grant` after receiving an authorization code
 
-| Trường | Mục đích |
+A request can authenticate the client successfully and still be rejected during grant validation. Check sequentially:
+
+- Does the code belong to the same realm and client?
+- Is the code still valid and unused?
+- Does `redirect_uri` in the token request match the value used for the transaction?
+- Does the PKCE verifier belong to the exact login initiation?
+- Was the callback processed twice or did code exchange retry after an ambiguous response?
+
+Do not reuse an old authorization code to test a series of credential variants. Each full test must start a new transaction and obtain a new code. If a code exchange already succeeded but the application lost the response, a repeated request may fail because the code was already consumed.
+
+### 8.2. `unauthorized_client` or disabled flow
+
+Compare the flow the application requires with the capabilities enabled for the client. Authorization Code, client credentials, and other grants are not interchangeable. A client allowed to sign in users is not automatically allowed to obtain tokens for a service account.
+
+Do not enable Direct Access Grants or Service Accounts just to find a way to obtain tokens for every situation. If client credentials are used to test a service designed for that grant, the result only proves the corresponding application authentication branch; it does not verify callbacks, PKCE, or user login.
+
+### 8.3. User errors
+
+Wrong user password, locked account, wrong OTP, or blocking login policies belong to the user authentication branch. They are distinct from client secret errors. Always keep two questions separate:
+
+```text
+Did this user authenticate successfully?
+Did this application authenticate properly and is it allowed to use this grant?
+```
+
+This helps avoid changing application credentials when the problem is user-side, or relaxing user policies when the problem is a wrong backend secret.
+
+## 9. Collecting Keycloak-side evidence
+
+Find events in the same time window as the request, in the right realm and client. The incident record should contain:
+
+| Field | Purpose |
 | --- | --- |
-| Thời điểm kèm timezone | Liên kết log giữa ứng dụng, proxy và Keycloak |
-| Môi trường, realm, Client ID | Loại nhầm cấu hình |
-| Endpoint và phương thức HTTP | Xác định giai đoạn giao thức |
-| HTTP status và mã lỗi OAuth | Phân loại phản hồi |
-| Correlation/request ID nếu có | Theo dấu một lần thử |
-| Replica hoặc node | Tìm sai lệch cấu hình |
-| Redirect URI đã loại bỏ dữ liệu nhạy cảm | Đối chiếu callback |
-| Loại sự kiện và mã lỗi phía server | Bổ sung ngữ cảnh chẩn đoán |
+| Timestamp with timezone | Correlate logs across application, proxy, and Keycloak |
+| Environment, realm, Client ID | Rule out misconfiguration |
+| Endpoint and HTTP method | Identify protocol phase |
+| HTTP status and OAuth error code | Classify response |
+| Correlation/request ID if available | Trace a single attempt |
+| Replica or node | Spot configuration drift |
+| Redacted Redirect URI | Verify callback |
+| Server-side event type and error code | Add diagnostic context |
 
-Keycloak có thể lưu user events khi bật Save events và chọn các loại sự kiện cần lưu, cùng thời gian lưu giữ. Chọn có chủ đích thay vì lưu không giới hạn; sự kiện chỉ xuất hiện khi cấu hình thu thập phù hợp. [Cấu hình audit events](https://www.keycloak.org/docs/latest/server_admin/index.html#_events)
+Keycloak can store user events when Save events is enabled and specific event types and retention are configured. Choose deliberately rather than storing indefinitely; events only appear when collection is properly configured. [Configuring audit events](https://www.keycloak.org/docs/latest/server_admin/index.html#_events)
 
-Tên sự kiện cụ thể và chi tiết log có thể khác theo phiên bản hoặc đường xử lý. Dùng event để xác nhận giả thuyết, không giả định một dòng log luôn chứa nguyên nhân gốc. Ví dụ, lỗi credentials có thể cố ý không phân biệt quá chi tiết để tránh lộ thông tin client.
+Specific event names and log details may vary by version or code path. Use events to confirm hypotheses, without assuming a single log line always contains the root cause. For instance, credential errors may intentionally avoid overly granular distinction to prevent leaking client information.
 
-Nếu cần tăng log, giới hạn phạm vi, thời gian và người truy cập. Tắt mức log bổ sung sau khi có chứng cứ. Không yêu cầu người dùng gửi nguyên URL callback có code hoặc toàn bộ header Authorization.
+If log verbosity must be increased, limit scope, duration, and access. Turn off extra logging after collecting evidence. Do not ask users to send raw callback URLs containing codes or full Authorization headers.
 
-## 10. Quy trình xử lý một sự cố từ đầu tới cuối
+## 10. End-to-end incident handling workflow
 
-### Bước 1: Tái hiện một lần có kiểm soát
+### Step 1: Perform a controlled single reproduction
 
-Ghi thời điểm, ứng dụng, môi trường, user thử nghiệm và thao tác khởi tạo. Dùng một luồng mới thay vì refresh trang lỗi hoặc phát lại code cũ.
+Record the timestamp, application, environment, test user, and triggering action. Start a fresh flow instead of refreshing an error page or replaying an old code.
 
-### Bước 2: Xác định request đầu tiên thất bại
+### Step 2: Identify the first failing request
 
-Nếu Keycloak chưa cho tới bước đăng nhập, xem authorization request. Nếu callback đã tới ứng dụng, xem lần gọi token endpoint. Nếu token đã được cấp nhưng ứng dụng vẫn báo lỗi, mở nhánh session hoặc xác minh token của ứng dụng; không tiếp tục xoay secret theo quán tính.
+If Keycloak never reaches the login step, check the authorization request. If the callback reached the application, inspect the token endpoint call. If tokens were issued but the application still fails, investigate the application session or token validation branch; do not keep rotating secrets out of habit.
 
-### Bước 3: Đối chiếu định danh
+### Step 3: Verify identifiers
 
-Kiểm tra issuer, realm, Client ID, protocol và môi trường giữa trình duyệt, backend và Admin Console.
+Check issuer, realm, Client ID, protocol, and environment across the browser, backend, and Admin Console.
 
-### Bước 4: Kiểm tra dữ liệu theo nhánh
+### Step 4: Inspect data by branch
 
-- Nhánh redirect: giá trị request, danh sách cho phép, callback công khai và proxy.
-- Nhánh client: trạng thái, flow, định danh và sự nhất quán giữa các bước.
-- Nhánh secret: loại client, authenticator, phương thức HTTP, secret version và replica.
+- Redirect branch: request value, allowlist, public callback, and proxy.
+- Client branch: enabled state, flow, identifiers, and consistency across steps.
+- Secret branch: client type, authenticator, HTTP method, secret version, and replicas.
 
-### Bước 5: Thay đổi một nguyên nhân đã có bằng chứng
+### Step 5: Change one evidence-backed cause
 
-Sửa cấu hình hoặc công đoạn triển khai cụ thể; tránh đồng thời thay URL, regenerate secret và bật thêm grant vì sẽ mất khả năng xác định thay đổi nào giải quyết lỗi.
+Fix a specific configuration or deployment step; avoid changing URLs, regenerating secrets, and enabling additional grants simultaneously, as you lose the ability to tell which change resolved the error.
 
-### Bước 6: Kiểm tra lại luồng đầy đủ
+### Step 6: Re-verify the complete flow
 
-Tạo giao dịch đăng nhập mới, xác nhận callback, đổi code, tạo phiên ứng dụng và hành vi đăng xuất nếu thay đổi có liên quan. Kiểm tra cả các replica và client khác chịu ảnh hưởng của cùng cấu hình.
+Create a new login transaction, confirm callback, code exchange, application session creation, and logout behavior if related to the change. Check other replicas and clients affected by the same configuration.
 
-### Bước 7: Ghi nguyên nhân và điều kiện phòng ngừa
+### Step 7: Document root cause and preventive conditions
 
-Ví dụ kết luận tốt:
+Example good conclusion:
 
-> Backend của staging nạp secret version cũ vì tiến trình chỉ đọc biến môi trường lúc khởi động. Sau khi triển khai lại toàn bộ replica với secret reference đúng, các lần đổi code mới đều thành công.
+> The staging backend loaded an old secret version because the process only reads environment variables at startup. After redeploying all replicas with the correct secret reference, new code exchanges all succeeded.
 
-Kết luận “đã regenerate secret nên chạy” chưa giải thích vì sao lỗi xảy ra, vì sao thay đổi có hiệu lực và nguy cơ còn sót instance nào.
+A conclusion stating "regenerated the secret so it works" does not explain why the error happened, why the change took effect, or the risk of remaining stale instances.
 
-## 11. Ba tình huống minh họa
+## 11. Three illustrative scenarios
 
-### Tình huống A: Login lỗi sau khi chuyển ứng dụng vào prefix `/portal`
+### Scenario A: Login fails after moving application under `/portal` prefix
 
-Ứng dụng công khai ở `https://apps.example.com/portal`, callback đúng là `/portal/oidc/callback`. Backend vẫn dựng callback `/oidc/callback` vì chưa được cập nhật external path.
+The application is publicly at `https://apps.example.com/portal`, so the right callback is `/portal/oidc/callback`. The backend still builds `/oidc/callback` because the external path was not updated.
 
-Cách xác định: so sánh `redirect_uri` trong request với hợp đồng triển khai và route thực tế. Cách sửa: thống nhất external URL của ứng dụng và đăng ký callback chủ định. Sau đó kiểm tra request mới và việc callback có tới đúng route hay không.
+How to identify: compare `redirect_uri` in the request with the deployment contract and actual routes. How to fix: align the application's external URL and register the intended callback. Then test a new request and verify whether the callback hits the right route.
 
-Bổ sung cả hai path vào danh sách cho phép có thể làm mất thông báo đầu tiên nhưng vẫn đưa người dùng tới route không tồn tại. Bằng chứng cần theo tới cuối luồng.
+Adding both paths to the allowlist might make the first error disappear but still send the user to a non-existent route. Evidence must be traced to the end of the flow.
 
-### Tình huống B: Client ID đúng nhưng realm sai
+### Scenario B: Right Client ID, wrong realm
 
-Ứng dụng gửi `client_id=employee-portal` tới realm `customers`. Nhóm vận hành nhìn thấy client `employee-portal` trong realm `workforce` và kết luận client tồn tại.
+The application sends `client_id=employee-portal` to realm `customers`. Operations looks at client `employee-portal` in realm `workforce` and concludes the client exists.
 
-Cách xác định: đọc đầy đủ URL issuer và endpoint thực tế. Cách sửa: sửa cấu hình realm/issuer của ứng dụng; lấy discovery của realm đúng và thử một giao dịch mới. Không tạo một client bản sao trong realm sai chỉ để che nhầm lẫn của cấu hình.
+How to identify: read the full actual issuer URL and endpoints. How to fix: fix the application's realm/issuer configuration; fetch discovery for the right realm and test a new transaction. Do not create a duplicate client in the wrong realm just to mask a config mistake.
 
-### Tình huống C: Lỗi `invalid_client` chỉ xuất hiện một phần
+### Scenario C: Intermittent `invalid_client` error
 
-Hai trong sáu replica của backend vẫn giữ secret cũ. Load balancer khiến người dùng gặp lỗi tùy request, còn một lần thử trên máy quản trị luôn thành công.
+Two out of six backend replicas still hold the old secret. The load balancer causes users to hit errors depending on which request lands where, while a single test on an admin's machine always succeeds.
 
-Cách xác định: liên kết thời điểm lỗi với replica xử lý, secret reference và thời điểm nạp cấu hình. Cách sửa: hoàn tất triển khai hoặc reload được hỗ trợ trên các replica còn lại, rồi theo dõi các giao dịch mới qua toàn bộ nhóm instance. Một lần thử thành công không đủ chứng minh mọi replica đã đồng nhất.
+How to identify: correlate error timestamps with handling replicas, secret references, and configuration load timestamps. How to fix: finish rollout or supported reload on the remaining replicas, then monitor new transactions across the entire instance pool. One successful test is not enough to prove all replicas are consistent.
 
-## 12. Kiểm thử sau sửa và phòng ngừa tái diễn
+## 12. Post-fix testing and recurrence prevention
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Callback đã đăng ký chính xác | Luồng đăng nhập hoàn tất |
-| Callback ngoài danh sách cho phép | Bị từ chối, không gửi code tới địa chỉ lạ |
-| Client ID không tồn tại trong realm thử nghiệm | Không cấp code/token cho client đó |
-| Secret sai trên confidential client thử nghiệm | Xác thực client thất bại |
-| Secret đúng, phương thức được cho phép | Nhánh xác thực client thành công |
-| Authorization code mới, client và redirect đúng | Đổi code theo luồng dự kiến |
-| Code đã được dùng | Không thể dùng lại để lấy thêm token |
-| Đăng nhập qua domain công khai sau proxy | Không xuất hiện callback hoặc issuer nội bộ |
-| Các replica sau cập nhật credentials | Hành vi thống nhất |
-| Frontend bundle và log | Không chứa client secret hoặc token nhạy cảm |
+| Exact registered callback | Login flow completes |
+| Callback outside allowlist | Rejected, code not sent to unknown address |
+| Non-existent Client ID in test realm | No code/token issued for that client |
+| Wrong secret on test confidential client | Client authentication fails |
+| Valid secret, permitted method | Client authentication branch succeeds |
+| Fresh authorization code, valid client and redirect | Code exchanged per expected flow |
+| Already used code | Cannot be reused to obtain additional tokens |
+| Login via public domain behind proxy | No internal callback or issuer appears |
+| Replicas after credential update | Uniform behavior |
+| Frontend bundle and logs | Contain no client secrets or sensitive tokens |
 
-Các phép thử cố ý sai credentials hoặc callback nên dùng client và dữ liệu thử nghiệm trong phạm vi kiểm soát, tránh tạo tải hoặc làm nhiễu cảnh báo của hệ thống đang phục vụ người dùng.
+Tests intentionally using invalid credentials or callbacks should use test clients and test data within controlled boundaries, avoiding load or alert noise on user-serving systems.
 
-Biện pháp phòng ngừa hữu ích:
+Useful preventive measures:
 
-- Quản lý callback theo môi trường cùng cấu hình triển khai, thay vì sửa thủ công không có hồ sơ.
-- Kiểm tra issuer, Client ID và public callback khi khởi động hoặc qua công cụ cấu hình, với giá trị nhạy cảm được che.
-- Có kế hoạch phân phối và nạp lại credentials trước khi xoay secret.
-- Đưa các kiểm thử từ chối cơ bản vào kiểm tra tích hợp, thay vì chỉ thử đăng nhập thành công.
-- Đối chiếu migration guide khi nâng cấp, nhất là những thay đổi liên quan URI, proxy và chính sách client.
+- Manage per-environment callbacks alongside deployment configuration rather than unrecorded manual edits.
+- Verify issuer, Client ID, and public callback at startup or via config tooling, with sensitive values masked.
+- Plan credential distribution and reloading before rotating secrets.
+- Include basic rejection tests in integration testing rather than only testing happy-path login.
+- Consult the migration guide on upgrades, especially changes related to URIs, proxies, and client policies.
 
-## 13. Bài thực hành
+## 13. Practice exercise
 
-Cho hệ thống dự kiến dùng realm `workforce`, Client ID `employee-portal`, callback `https://portal.staging.example.com/oidc/callback` và confidential client với Authorization Code + PKCE.
+Given a system expected to use realm `workforce`, Client ID `employee-portal`, callback `https://portal.staging.example.com/oidc/callback`, and a confidential client with Authorization Code + PKCE.
 
-Phân tích ba dấu hiệu độc lập:
+Analyze three independent symptoms:
 
-1. Authorization request có callback `http://portal-backend:8080/oidc/callback`.
-2. Sau khi callback được sửa, backend nhận `invalid_client` ở token endpoint; một replica khác lại thành công.
-3. Sau khi credentials được đồng nhất, lần thử phát lại token request cũ trả `invalid_grant`.
+1. The authorization request has callback `http://portal-backend:8080/oidc/callback`.
+2. After the callback is fixed, the backend receives `invalid_client` at the token endpoint; another replica succeeds.
+3. After credentials are unified, an attempt to replay the old token request returns `invalid_grant`.
 
-Với mỗi dấu hiệu, hãy ghi:
+For each symptom, document:
 
-- Bước giao thức đang thất bại.
-- Hai bằng chứng cần lấy trước khi thay cấu hình.
-- Một giả thuyết có thể kiểm chứng.
-- Cách sửa có phạm vi rõ ràng và phép thử mới để xác nhận.
+- The failing protocol step.
+- Two pieces of evidence to gather before changing configuration.
+- One testable hypothesis.
+- A clearly scoped fix and a new test to confirm.
 
-Đáp án định hướng là kiểm tra external URL/proxy ở tình huống đầu, secret và cấu hình hiệu lực theo replica ở tình huống thứ hai, rồi bắt đầu giao dịch mới và kiểm tra vòng đời code ở tình huống cuối. Không có một thay đổi duy nhất như mở rộng redirect hoặc regenerate secret có thể giải quyết đúng cả ba loại nguyên nhân.
+The intended approach is to inspect external URL/proxy in the first case, secret and effective configuration per replica in the second case, and start a fresh transaction and verify code lifecycle in the final case. No single change like widening redirects or regenerating secrets correctly solves all three root causes.

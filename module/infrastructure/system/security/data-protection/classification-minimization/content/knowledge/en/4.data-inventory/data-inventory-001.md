@@ -1,123 +1,123 @@
 # Data inventory
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **data inventory (kiểm kê dữ liệu)** là gì, mục đích sử dụng và vai trò của nó trong chính sách phân loại, tối thiểu hóa và bảo vệ dữ liệu.
-- Xác định phạm vi kiểm kê từ dữ liệu gốc đến dữ liệu truyền qua API, queue, cache, log, backup, bản xuất, hệ thống phân tích, môi trường kiểm thử và bên thứ ba.
-- Thiết kế bản ghi inventory có **tài sản, nội dung, vị trí, chủ sở hữu, mục đích, nơi nhận, nhãn nhạy cảm, thời hạn lưu giữ và cách xóa**.
-- Lập sơ đồ luồng dữ liệu và giải thích vì sao nguồn dữ liệu, bản sao, biến đổi và hệ thống nhận cần được liên kết trong inventory.
-- Thực hiện một vòng kiểm kê có kiểm chứng, duy trì cập nhật khi thay đổi hệ thống, dùng kết quả để giảm thu thập, hạn chế chia sẻ, áp dụng masking và quản lý vòng đời.
+- Explain what **data inventory** is, its purpose, and its role in data classification, minimization, and protection policies.
+- Define the inventory scope from source data to data transmitted via APIs, queues, caches, logs, backups, exports, analytics systems, testing environments, and third parties.
+- Design an inventory record containing **asset, content, location, owner, purpose, recipients, sensitivity label, retention period, and deletion mechanism**.
+- Diagram data flows and explain why data sources, copies, transformations, and receiving systems must be linked in the inventory.
+- Conduct a verified inventory cycle, keep it updated when systems change, and use the results to reduce collection, restrict sharing, apply masking, and manage the data lifecycle.
 
-## 1. Data inventory là gì?
+## 1. What is data inventory?
 
-**Data inventory** là hoạt động **phát hiện, mô tả, ghi nhận và duy trì danh mục những tài sản dữ liệu mà một tổ chức thu thập, tạo ra, lưu trữ, xử lý, truyền đi hoặc chia sẻ**. Một inventory hữu ích phải cho người vận hành tìm được dữ liệu, biết ai chịu trách nhiệm, vì sao dữ liệu có mặt ở đó, đang chảy qua những đâu và được xử lý thế nào từ lúc phát sinh đến khi hết hạn.
+**Data inventory** is the activity of **discovering, describing, recording, and maintaining a catalog of the data assets that an organization collects, generates, stores, processes, transmits, or shares**. A useful inventory must allow operators to locate data, know who is accountable for it, understand why it exists there, trace where it flows, and know how it is handled from creation until expiration.
 
-Ví dụ, một ứng dụng bán hàng có trường số điện thoại tại bảng khách hàng. Nếu chỉ biết tên cột `customers.phone` thì chưa đủ. Số điện thoại còn có thể xuất hiện trong JSON gửi nhà vận chuyển, tệp CSV xuất hàng ngày, cache phục vụ tra cứu, bản ghi sự kiện, log lỗi, backup và dữ liệu kiểm thử. **Data inventory phải nhìn được các vị trí và luồng sao chép liên quan**, ngay cả khi dữ liệu không còn nằm trong bảng nguồn.
+For example, a retail application has a phone number field in the customer table. Knowing only the column name `customers.phone` is not enough. The phone number may also appear in JSON sent to shipping carriers, daily CSV exports, lookup caches, event records, error logs, backups, and test data. **A data inventory must capture the relevant locations and replication flows**, even when the data no longer resides only in the source table.
 
-Có thể hình dung inventory như một bản đồ vận hành:
+You can think of an inventory as an operational map:
 
-- **What:** dữ liệu nào tồn tại, gồm loại dữ liệu, trường/thuộc tính và tập bản ghi?
-- **Where:** dữ liệu nằm ở hệ thống, môi trường, kho lưu và vị trí logic nào?
-- **Why:** mục đích thu thập, sử dụng, chia sẻ và lưu giữ?
-- **Who:** ai là owner, ai vận hành, ai có quyền đọc, ai nhận dữ liệu?
-- **How:** dữ liệu được tạo, truyền, biến đổi, sao chép, bảo vệ và xóa bằng cách nào?
-- **When:** dữ liệu được tạo lúc nào, giữ đến khi nào và cập nhật inventory khi nào?
+- **What:** which data exists, including data categories, fields/attributes, and record sets?
+- **Where:** in which systems, environments, repositories, and logical locations does the data reside?
+- **Why:** what is the purpose of collecting, using, sharing, and retaining it?
+- **Who:** who is the owner, who operates it, who has read access, and who receives the data?
+- **How:** how is the data created, transmitted, transformed, copied, protected, and deleted?
+- **When:** when is the data created, how long is it retained, and when is the inventory updated?
 
-**Đầu ra quan trọng nhất** là một danh mục có thể truy vấn, kiểm chứng và cập nhật, không đơn thuần là một file bảng tính được lập một lần.
+**The most important output** is a queryable, verifiable, and maintainable catalog—not merely a one-time spreadsheet.
 
-### 1.1. Inventory là nền tảng cho bảo vệ dữ liệu
+### 1.1. Inventory is the foundation for data protection
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, mục tiêu là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu trong toàn bộ vòng đời. Inventory là một trong các đầu vào thiết yếu cho hoạt động này:
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the goal is to design data classification and minimization policies across the entire lifecycle. The inventory is one of the essential inputs for this work:
 
-- **Classification:** biết những tập dữ liệu nào cần đánh giá và gắn nhãn nhạy cảm; không bỏ sót các bản sao hoặc tập dữ liệu kết hợp.
-- **Minimization:** tìm trường dữ liệu bị thu thập quá mức, bản sao không còn mục đích và đường chia sẻ rộng hơn nhu cầu.
-- **Masking và phân quyền:** biết vị trí phải che dữ liệu, ai được thấy giá trị gốc và các hệ thống downstream cần chính sách tương đương.
-- **Retention và xóa:** tìm tất cả nơi đang giữ dữ liệu để áp dụng thời hạn, yêu cầu xóa hợp lệ, ngoại lệ lưu giữ và quy trình khôi phục.
-- **Bảo vệ log, backup và test:** tránh tình trạng database chính được bảo vệ kỹ nhưng dữ liệu nhạy cảm bị rò rỉ qua log, snapshot hoặc môi trường thử nghiệm.
+- **Classification:** knowing which datasets need assessment and sensitivity labeling, without missing copies or combined datasets.
+- **Minimization:** identifying over-collected data fields, copies that no longer have a purpose, and sharing paths broader than necessary.
+- **Masking and access control:** knowing where data must be masked, who is allowed to see raw values, and which downstream systems need equivalent policies.
+- **Retention and deletion:** finding every place holding data to apply retention periods, valid deletion requests, retention exceptions, and recovery procedures.
+- **Protecting logs, backups, and test data:** avoiding situations where the primary database is tightly protected while sensitive data leaks through logs, snapshots, or testing environments.
 
-Inventory **không tự động bảo vệ dữ liệu**: nó cung cấp danh mục và ngữ cảnh để người, quy trình và công cụ thực thi kiểm soát.
+An inventory **does not automatically protect data**: it provides the catalog and context for people, processes, and tools to enforce controls.
 
-## 2. Những khái niệm liên quan nhưng không đồng nhất
+## 2. Related but non-identical concepts
 
-| Khái niệm | Câu hỏi chính | Đầu ra hoặc phạm vi |
+| Concept | Core question | Output or scope |
 |---|---|---|
-| **Data inventory** | Có dữ liệu nào, ở đâu, tại sao và ai chịu trách nhiệm? | Danh mục tài sản, owner, mục đích, nơi lưu, luồng nhận/gửi, vòng đời |
-| **Data classification** | Dữ liệu nhạy cảm đến đâu và cần bảo vệ thế nào? | Nhãn, tiêu chí nhạy cảm, yêu cầu bảo vệ và căn cứ áp dụng |
-| **Data catalog** | Người dùng có thể khám phá và hiểu bộ dữ liệu nào? | Công cụ hoặc hệ thống lưu metadata, glossary, tìm kiếm, mô tả |
-| **Data lineage** | Dữ liệu đến từ đâu, đã biến đổi và đi đến đâu? | Quan hệ nguồn–đích, luồng xử lý, phụ thuộc và biến đổi |
-| **Data mapping** | Những luồng dữ liệu đi qua hệ thống, tổ chức hoặc bên thứ ba nào? | Sơ đồ xử lý, điểm nhập/xuất, bên nhận, mục đích |
-| **Data minimization** | Có thể thu thập, giữ hoặc chia sẻ ít hơn không? | Quyết định hạn chế trường, bản ghi, bản sao, thời hạn và đối tượng nhận |
-| **Retention schedule** | Dữ liệu phải/được giữ bao lâu theo mục đích và nghĩa vụ? | Thời hạn, sự kiện kích hoạt, ngoại lệ, quy trình hết hạn/xóa |
+| **Data inventory** | What data exists, where is it, why does it exist, and who is accountable? | Asset catalog, owner, purpose, storage location, inbound/outbound flows, lifecycle |
+| **Data classification** | How sensitive is the data and how must it be protected? | Labels, sensitivity criteria, protection requirements, and basis for application |
+| **Data catalog** | Which datasets can users discover and understand? | Tool or system storing metadata, glossary, search, and descriptions |
+| **Data lineage** | Where did the data come from, how was it transformed, and where does it go? | Source–destination relationships, processing flows, dependencies, and transformations |
+| **Data mapping** | Which systems, organizations, or third parties do data flows traverse? | Processing diagrams, ingress/egress points, recipients, purposes |
+| **Data minimization** | Can we collect, keep, or share less? | Decisions to restrict fields, records, copies, retention periods, and recipients |
+| **Retention schedule** | How long must/may data be kept based on purpose and obligations? | Retention periods, trigger events, exceptions, expiration/deletion procedures |
 
-Một data catalog có thể là **nơi lưu inventory**, nhưng việc mua hay cài catalog không chứng minh inventory đã đầy đủ. Lineage là một phần thông tin rất hữu ích của inventory; nhãn phân loại nên được gắn vào danh mục nhưng vẫn phải xuất phát từ **chính sách classification** của tổ chức.
+A data catalog can serve as **the place where the inventory is stored**, but buying or installing a catalog does not prove the inventory is complete. Lineage is a very useful component of an inventory; classification labels should be attached to the catalog, yet they must still originate from the organization's **classification policy**.
 
-Ví dụ, inventory xác nhận `shipping_exports` nằm ở object storage, do nhóm Logistics phụ trách và gửi tới một đối tác. Classification đánh giá bản xuất chứa tên, địa chỉ, điện thoại có thể cần mức bảo vệ cao. Minimization đề xuất chỉ xuất những đơn đang xử lý và xóa file sau thời hạn được phê duyệt. Ba việc đó là những quyết định khác nhau nhưng cần dùng chung thông tin về tài sản.
+For example, the inventory confirms that `shipping_exports` resides in object storage, is managed by the Logistics team, and is sent to a partner. Classification evaluates that an export containing names, addresses, and phone numbers may require a high level of protection. Minimization recommends exporting only active orders and deleting the file after an approved period. Those three activities are distinct decisions, but they rely on shared information about the asset.
 
-## 3. Nên kiểm kê những gì?
+## 3. What should be inventoried?
 
-Không nên chỉ thống kê database sản xuất. Phạm vi cần được xác định theo **dữ liệu và luồng xử lý thực tế**. Những nhóm thường gặp:
+Do not inventory only production databases. The scope must be defined based on **actual data and processing flows**. Common categories include:
 
-| Nhóm tài sản | Ví dụ | Điểm dễ bỏ sót |
+| Asset group | Examples | Easy-to-miss items |
 |---|---|---|
-| Database và storage chính | PostgreSQL, MySQL, MongoDB, object storage, file server | Bảng tạm, bản lưu cũ, trường JSON linh hoạt, dữ liệu lưu ở nhiều vùng |
-| Luồng truyền và xử lý | REST API, webhook, ETL, message queue, event stream, batch job | Payload trong retry, dead-letter queue, bộ nhớ đệm, nội dung debug |
-| Cache và chỉ mục | Redis, search index, CDN cache | TTL khác nguồn, khóa cache chứa dữ liệu, snapshot và replica |
-| Log và telemetry | Application log, access log, audit log, trace, APM | Request/response body, header, token, payload lỗi, collector trung gian |
-| Bản sao và khôi phục | Database replica, backup, snapshot, archive | Retention không đồng nhất, điểm khôi phục cũ, bản sao bất biến |
-| Phân tích và báo cáo | Warehouse, BI, bảng tổng hợp, data lake | Tập dữ liệu kết hợp, lịch sử đầy đủ, extract gửi đội khác |
-| Kiểm thử và phát triển | Staging database, test fixture, môi trường demo | Sao chép production, log test, tài khoản dùng chung, dữ liệu thủ công |
-| File xuất và cộng tác | CSV, spreadsheet, PDF, email đính kèm | Tệp tải về máy, thư mục chia sẻ, link công khai, bản tải lại |
-| Tích hợp bên thứ ba | Nhà vận chuyển, dịch vụ email, thanh toán, hỗ trợ khách hàng | Dữ liệu sau khi gửi, bên xử lý tiếp, phạm vi quyền và thời gian giữ |
+| Primary databases and storage | PostgreSQL, MySQL, MongoDB, object storage, file servers | Temporary tables, legacy archives, flexible JSON fields, multi-region storage |
+| Transmission and processing flows | REST APIs, webhooks, ETL, message queues, event streams, batch jobs | Payloads in retries, dead-letter queues, memory buffers, debug content |
+| Caches and indexes | Redis, search indexes, CDN caches | TTLs differing from source, cache keys containing data, snapshots and replicas |
+| Logs and telemetry | Application logs, access logs, audit logs, traces, APM | Request/response bodies, headers, tokens, error payloads, intermediate collectors |
+| Copies and recovery | Database replicas, backups, snapshots, archives | Inconsistent retention, old restore points, immutable copies |
+| Analytics and reporting | Warehouses, BI, aggregate tables, data lakes | Combined datasets, full history, extracts sent to other teams |
+| Testing and development | Staging databases, test fixtures, demo environments | Production copies, test logs, shared accounts, manual data |
+| Exports and collaboration files | CSVs, spreadsheets, PDFs, email attachments | Local downloads, shared folders, public links, re-uploads |
+| Third-party integrations | Shipping carriers, email services, payment providers, customer support | Data after transmission, onward processors, permission scope, and retention time |
 
-Có thể **kiểm kê theo mức độ chi tiết tăng dần**: bắt đầu từ hệ thống và dataset để bao phủ, sau đó mô tả cột/trường nhạy cảm và các luồng cần quản trị kỹ. Không nhất thiết lập một bản ghi riêng cho từng bản ghi nghiệp vụ. Chọn đơn vị inventory đủ nhỏ để quản lý owner, nhãn, quyền, retention và việc xóa một cách nhất quán.
+You can **inventory with progressive granularity**: start at the system and dataset level for coverage, then describe sensitive columns/fields and flows requiring strict governance. It is not necessary to create a separate inventory record for each business row. Choose an inventory unit small enough to manage owners, labels, permissions, retention, and deletion consistently.
 
-### 3.1. Các loại dữ liệu cần nhận diện
+### 3.1. Data categories to identify
 
-Để chuẩn bị cho phân loại, inventory nên mô tả **data category**, chẳng hạn:
+To prepare for classification, the inventory should describe **data categories**, such as:
 
-- Thông tin định danh/liên hệ: tên, email, số điện thoại, địa chỉ và mã có thể liên kết với người.
-- Dữ liệu tài khoản, giao dịch, hợp đồng, thanh toán.
-- Bí mật xác thực: token, API key, mật khẩu hoặc dữ liệu đặc quyền; bản thân inventory **không được lưu giá trị bí mật**.
-- Dữ liệu hành vi và sự kiện: thời điểm truy cập, hành động người dùng, vị trí nếu có xử lý.
-- Dữ liệu nội bộ hoặc bí mật kinh doanh: kế hoạch sản phẩm, thông tin khách hàng doanh nghiệp, thuật toán, tài liệu vận hành.
-- Dữ liệu công khai đã được phép công bố.
+- Identifying/contact information: names, emails, phone numbers, addresses, and identifiers linkable to an individual.
+- Account, transaction, contract, and payment data.
+- Authentication secrets: tokens, API keys, passwords, or privileged credentials; the inventory itself **must never store secret values**.
+- Behavioral and event data: access timestamps, user actions, location if processed.
+- Internal or business-confidential data: product roadmaps, enterprise customer information, algorithms, operational documentation.
+- Public data authorized for release.
 
-Đừng xem `customer_id` hoặc chuỗi đã hash là mặc định vô hại. Nếu có thể liên kết với bảng khác để truy về cá nhân, nó vẫn cần đánh giá theo ngữ cảnh. “Loại dữ liệu” là mô tả bản chất; “nhãn nhạy cảm” là quyết định theo chính sách.
+Do not assume `customer_id` or hashed strings are harmless by default. If they can be linked with another table to trace back to an individual, they still require contextual assessment. "Data category" describes nature; "sensitivity label" is a policy decision.
 
-## 4. Một bản ghi inventory cần những trường nào?
+## 4. Which fields does an inventory record need?
 
-Tổ chức có thể quản lý metadata bằng bảng tính, YAML, database hoặc catalog chuyên dụng. Dù dùng công cụ nào, nên phân biệt **trường tối thiểu để nhận biết và chịu trách nhiệm** với trường quản trị mở rộng.
+Organizations may manage metadata using spreadsheets, YAML, databases, or dedicated catalogs. Regardless of the tool, distinguish **minimum fields needed for identification and accountability** from extended governance fields.
 
-| Trường | Ý nghĩa và câu hỏi cần trả lời |
+| Field | Meaning and question to answer |
 |---|---|
-| `asset_id`, `asset_name` | Định danh ổn định và tên tài sản; tránh phụ thuộc vào tên hiển thị thay đổi |
-| `asset_type`, `environment` | Database/table/file/event/log/backup; production, staging hay test? |
-| `system`, `location` | Hệ thống lưu/đường dẫn logic/bucket/schema; không ghi password, key hoặc URL mang credential |
-| `data_owner`, `technical_custodian` | Ai quyết định mục đích, quyền, retention; ai chịu trách nhiệm kỹ thuật? |
-| `data_categories`, `fields` | Những nhóm dữ liệu và trường đáng chú ý; có thông tin trực tiếp/gián tiếp định danh? |
-| `source`, `downstream` | Nguồn, nơi nhận, biến đổi, bản sao, đối tác; có thể truy đến nguồn gốc không? |
-| `purpose` | Tại sao thu thập/xử lý/lưu/chia sẻ; mục đích được xác nhận hay chỉ dự đoán? |
-| `classification` | Nhãn theo chính sách và lý do áp dụng; có được đánh giá lại khi kết hợp dữ liệu không? |
-| `access_scope` | Vai trò hoặc nhóm được truy cập, quyền quản trị, chia sẻ bên ngoài và điều kiện xuất |
-| `retention_rule` | Thời điểm bắt đầu tính hạn, thời hạn, ngoại lệ được phép và văn bản chính sách |
-| `deletion_mechanism` | Job hết hạn, API xóa, xử lý khi khôi phục backup và người xác minh |
-| `last_verified_at`, `review_owner` | Lần xác minh gần nhất và ai chịu trách nhiệm cập nhật |
-| `verification_state`, `evidence` | Đã kiểm chứng/chưa xác minh; nguồn bằng chứng: schema scan, owner review, config, audit |
-| `policy_reference` | Tham chiếu tới chính sách phân loại, chia sẻ, minimization, retention đã phê duyệt |
+| `asset_id`, `asset_name` | Stable identifier and asset name; avoid relying on mutable display names |
+| `asset_type`, `environment` | Database/table/file/event/log/backup; production, staging, or test? |
+| `system`, `location` | Storage system/logical path/bucket/schema; do not record passwords, keys, or URLs containing credentials |
+| `data_owner`, `technical_custodian` | Who decides purpose, access, and retention; who holds technical responsibility? |
+| `data_categories`, `fields` | Notable data categories and fields; does it contain direct/indirect identifiers? |
+| `source`, `downstream` | Source, destinations, transformations, copies, partners; can it be traced back to the origin? |
+| `purpose` | Why is it collected/processed/stored/shared; is the purpose confirmed or merely assumed? |
+| `classification` | Policy label and rationale; is it re-evaluated when data is combined? |
+| `access_scope` | Authorized roles or groups, administrative permissions, external sharing, and export conditions |
+| `retention_rule` | Retention start trigger, duration, permitted exceptions, and policy document |
+| `deletion_mechanism` | Expiration jobs, deletion APIs, handling on backup restore, and verifier |
+| `last_verified_at`, `review_owner` | Most recent verification time and who is responsible for updates |
+| `verification_state`, `evidence` | Verified/unverified; evidence sources: schema scan, owner review, config, audit |
+| `policy_reference` | Reference to approved classification, sharing, minimization, and retention policies |
 
-**Trường tối thiểu khả dụng** thường gồm định danh, vị trí, loại/nội dung, owner, mục đích, nguồn/nơi nhận và trạng thái xác minh. Những trường về classification, retention, cách xóa, quyền truy cập nên được bổ sung sớm cho các tài sản có dữ liệu nhạy cảm hoặc dùng trong yêu cầu quản trị vòng đời.
+**Minimum viable fields** typically include identifier, location, category/content, owner, purpose, source/destinations, and verification status. Fields for classification, retention, deletion mechanism, and access permissions should be added early for assets containing sensitive data or subject to lifecycle governance requirements.
 
-Khi thiếu thông tin, nên ghi `unknown`/`needs_review`, thời hạn làm rõ và owner xử lý; không điền giá trị giả định thành dữ liệu đã xác minh.
+When information is missing, record `unknown`/`needs_review`, a deadline for clarification, and an owner to resolve it; never fill in assumed values as verified data.
 
-### 4.1. Ví dụ YAML mô tả một tài sản
+### 4.1. Example YAML describing an asset
 
-Ví dụ dưới đây là **metadata minh họa**, không phải cấu hình có khả năng tự động phân quyền, masking hoặc xóa:
+The example below is **illustrative metadata**, not a configuration capable of automatically enforcing permissions, masking, or deletion:
 
 ```yaml
 asset_id: orders.shipping_details
-asset_name: Thong tin giao hang
+asset_name: Shipping details
 asset_type: database_table
 system: order-service
 environment: production
@@ -168,30 +168,30 @@ last_verified_at: "2026-11-30"
 review_owner: data-governance
 ```
 
-Trong ví dụ trên, `CONFIDENTIAL` và `RESTRICTED` là nhãn **giả định của một chính sách mẫu**, không phải tiêu chuẩn bắt buộc chung. Cần dựa vào chính sách thực tế, mục đích và mức độ tác động để phân loại. Việc ghi một `retention_rule` trong YAML không có nghĩa hệ thống đã thực thi job xóa. Cần bằng chứng vận hành riêng.
+In the example above, `CONFIDENTIAL` and `RESTRICTED` are **hypothetical labels from a sample policy**, not a universal mandatory standard. Classification must rely on actual policy, purpose, and impact level. Listing a `retention_rule` in YAML does not mean the system has implemented a deletion job; separate operational evidence is required.
 
-## 5. Thực hiện data inventory theo quy trình
+## 5. Executing data inventory as a process
 
-Một quy trình khả thi cần kết hợp discovery kỹ thuật với xác nhận nghiệp vụ. Quét schema có thể chỉ ra cột `phone`, nhưng chưa tự giải thích chính xác **vì sao tổ chức giữ nó, ai được chia sẻ và giữ đến bao giờ**.
+A practical process combines technical discovery with business confirmation. Schema scanning can point out a `phone` column, but it cannot on its own explain **why the organization keeps it, who it is shared with, and how long it is retained**.
 
-### Bước 1: Xác định phạm vi và người chịu trách nhiệm
+### Step 1: Define scope and accountable owners
 
-Liệt kê hệ thống, môi trường, đơn vị nghiệp vụ, loại dữ liệu ưu tiên và mục đích đợt kiểm kê. Xác định data owner phê duyệt sử dụng và retention; kỹ thuật viên vận hành có thể giữ vai trò technical custodian. Hai vai trò có thể do cùng một người đảm nhận ở nhóm nhỏ, nhưng vẫn cần minh bạch trách nhiệm.
+List systems, environments, business units, priority data types, and the goal of the inventory cycle. Identify the data owner who approves usage and retention; operations engineers can serve as technical custodians. In small teams, one person may hold both roles, but accountability must still remain transparent.
 
-Có thể ưu tiên tài sản chứa dữ liệu khách hàng, bí mật xác thực, thông tin tài chính, hệ thống xuất cho bên thứ ba và nơi chưa có owner. Ưu tiên theo rủi ro giúp bắt đầu sớm, song vẫn phải có kế hoạch **bao phủ toàn bộ phạm vi**.
+You may prioritize assets containing customer data, authentication secrets, financial information, systems exporting to third parties, and assets lacking an owner. Risk-based prioritization helps start early, while still maintaining a plan to **cover the entire scope**.
 
-### Bước 2: Phát hiện hệ thống và tài sản dữ liệu
+### Step 2: Discover systems and data assets
 
-Kết hợp các nguồn:
+Combine sources:
 
-- Danh sách ứng dụng và kho lưu do đội hạ tầng vận hành; cấu hình job, cache, message broker, log collector và backup.
-- Schema database, metadata từ API contract, event schema, cấu trúc object storage và file share.
-- Quy trình nghiệp vụ, phỏng vấn owner và người thực hiện tác vụ xuất/nhập thủ công.
-- Thông tin tích hợp đối tác, báo cáo và data pipeline.
+- Application and repository lists maintained by infrastructure teams; job, cache, message broker, log collector, and backup configurations.
+- Database schemas, metadata from API contracts, event schemas, object storage structures, and file shares.
+- Business workflows, owner interviews, and personnel performing manual export/import tasks.
+- Partner integration documentation, reports, and data pipelines.
 
-Các công cụ discovery hoặc DLP giúp phát hiện mẫu dữ liệu nhạy cảm, nhưng cần xác minh false positive/false negative và phạm vi quét. Trong môi trường nhạy cảm, **ưu tiên đọc metadata thay vì trích xuất nội dung thật**; nếu cần xem mẫu, phải có quyền, mục đích, giới hạn và cách bảo vệ phù hợp.
+Discovery or DLP tools help detect sensitive data patterns, but false positives/false negatives and scan scope must be verified. In sensitive environments, **prioritize reading metadata rather than extracting real content**; if sampling is needed, proper permissions, purpose, limits, and safeguards must be in place.
 
-Ví dụ truy vấn metadata cột trên PostgreSQL, không lấy dữ liệu của khách hàng:
+Example of querying column metadata on PostgreSQL without fetching customer data:
 
 ```sql
 SELECT table_schema, table_name, column_name, data_type
@@ -200,208 +200,208 @@ WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
 ORDER BY table_schema, table_name, ordinal_position;
 ```
 
-Danh sách cột chỉ hỗ trợ bước khám phá; tên `payload` hay `notes` không cho biết chắc trường có chứa dữ liệu nhạy cảm hay không. Cần bổ sung ngữ cảnh ứng dụng và xác nhận từ owner.
+A column list only aids discovery; names like `payload` or `notes` do not confirm whether a field holds sensitive data. Application context and owner confirmation must be added.
 
-### Bước 3: Mô tả mục đích, quyền và vòng đời
+### Step 3: Describe purpose, access, and lifecycle
 
-Với mỗi tài sản, hỏi:
+For each asset, ask:
 
-1. Dữ liệu được thu thập hoặc tạo ra để thực hiện việc gì?
-2. Người dùng, service, vai trò và đối tác nào nhận/truy cập?
-3. Những trường và bản ghi nào thực sự cần cho mục đích đó?
-4. Tài sản có phân vùng production/test, bản sao, lịch sử, dữ liệu tạm hoặc backup không?
-5. Ai quyết định thời hạn lưu giữ và ngoại lệ; cơ chế xóa ở đâu?
-6. Nội dung log, trace, hàng đợi, bản xuất có chứa cùng dữ liệu không?
+1. For what purpose is the data collected or generated?
+2. Which users, services, roles, and partners receive or access it?
+3. Which fields and records are genuinely necessary for that purpose?
+4. Does the asset have production/test partitions, copies, history, temporary data, or backups?
+5. Who decides retention periods and exceptions, and where is the deletion mechanism?
+6. Do logs, traces, queues, and exports contain the same data?
 
-Cần ghi lại **bằng chứng nguồn** và đánh dấu dữ liệu chưa xác minh. Những câu trả lời miệng không đồng nhất với quyền truy cập và cấu hình đang chạy; đối chiếu cả hai.
+Record **source evidence** and mark unverified information. Verbal answers often diverge from live permissions and running configurations; reconcile both.
 
-### Bước 4: Vẽ luồng và nối các bản sao
+### Step 4: Diagram flows and link copies
 
-Inventory có giá trị hơn khi không chỉ là danh sách rời. Ghi quan hệ **source → transform → destination** với loại luồng (API, event, ETL, file export, backup), tần suất, phạm vi trường, nơi nhận, owner và mục đích.
+An inventory is far more valuable when it is not just a disconnected list. Record **source → transform → destination** relationships with flow type (API, event, ETL, file export, backup), frequency, field scope, destination, owner, and purpose.
 
 ```mermaid
 flowchart LR
-    U[Khách hàng] --> A[Checkout API]
+    U[Customer] --> A[Checkout API]
     A --> D[(Order DB)]
     A --> Q[Order event]
     Q --> S[Shipping integration]
-    S --> T[Đối tác vận chuyển]
+    S --> T[Shipping partner]
     D --> R[(Read replica)]
     D --> B[(Backup)]
-    D --> W[Kho phân tích]
-    A --> L[Log và trace]
+    D --> W[Analytics warehouse]
+    A --> L[Logs and traces]
     D --> X[Staging/test]
 ```
 
-Sơ đồ trên là một **giả định cần kiểm tra**. Thực tế có thể còn cache, object storage, lịch sử retry, dead-letter queue, báo cáo tải về hoặc hệ thống thứ ba do đối tác quản lý.
+The diagram above is an **assumption to be verified**. Reality may also include caches, object storage, retry histories, dead-letter queues, downloaded reports, or third-party systems managed by partners.
 
-### Bước 5: Đối chiếu classification và chính sách bảo vệ
+### Step 5: Map to classification and protection policies
 
-Dựa trên nội dung, khả năng liên kết và tác động khi dữ liệu bị lộ, thay đổi hoặc mất khả dụng, liên kết tài sản với nhãn theo chính sách. Một bảng có nhiều trường ở mức nhạy cảm khác nhau có thể cần metadata chi tiết tới cấp cột; tệp xuất kết hợp nhiều trường phải được đánh giá lại theo ngữ cảnh.
+Based on content, linkability, and the impact if data is exposed, altered, or unavailable, link each asset to its policy label. A table containing fields of varying sensitivity may need column-level metadata; an export combining multiple fields must be re-evaluated in context.
 
-Khi đã biết nhãn, xác định kiểm soát cần có: quyền theo nhu cầu công việc, masking phù hợp, mã hóa, quy tắc log, kiểm soát chia sẻ, giữ/xóa và kiểm tra bản sao. Inventory ghi **những kiểm soát dự kiến/hiện có** kèm bằng chứng; nếu chưa triển khai, ghi trạng thái thiếu thay vì mặc định “đã bảo vệ”.
+Once the label is known, determine required controls: need-to-know permissions, appropriate masking, encryption, logging rules, sharing controls, retention/deletion, and copy checks. The inventory records **intended/existing controls** with evidence; if not yet implemented, record the missing state rather than assuming "protected."
 
-### Bước 6: Rà soát với owner và duy trì
+### Step 6: Review with owners and maintain
 
-Chủ sở hữu nghiệp vụ xác nhận mục đích và bên nhận; kỹ thuật xác nhận vị trí, cấu hình, lineage, retention và cơ chế xóa. Ghi thời điểm xác minh và lịch rà soát, đưa việc cập nhật inventory vào quy trình thay đổi.
+Business owners confirm purpose and recipients; engineering confirms locations, configurations, lineage, retention, and deletion mechanisms. Record the verification timestamp and review schedule, and integrate inventory updates into the change management process.
 
-Các sự kiện cần kích hoạt rà soát gồm: tạo bảng/cột mới, thêm trường API/event, tích hợp nhà cung cấp mới, triển khai ETL, đổi chính sách retention, đổi vị trí lưu, xuất dữ liệu ra hệ thống mới, tạo snapshot production hoặc thay đổi mục đích sử dụng.
+Events that should trigger a review include: creating a new table/column, adding an API/event field, integrating a new vendor, deploying an ETL job, changing a retention policy, changing a storage location, exporting data to a new system, creating a production snapshot, or changing the purpose of use.
 
-**Inventory là một hoạt động liên tục**, có thể hỗ trợ bằng tự động hóa phát hiện sai lệch và xác minh bởi người chịu trách nhiệm.
+**Inventory is a continuous activity**, which can be supported by automated drift detection and verification by accountable owners.
 
-## 6. Ví dụ xuyên suốt: kiểm kê một hệ thống đặt hàng
+## 6. End-to-end example: inventorying an ordering system
 
-Giả sử khách hàng đăng ký tài khoản và đặt hàng trên website. Ứng dụng cần tên, điện thoại, địa chỉ để giao hàng, còn đội phân tích muốn biết số đơn theo vùng. Nhóm kỹ thuật có log, staging và backup.
+Suppose customers register accounts and place orders on a website. The application needs names, phone numbers, and addresses for delivery, while the analytics team wants order counts by region. Engineering operates logs, staging, and backups.
 
-### 6.1. Danh mục ban đầu
+### 6.1. Initial catalog
 
-| ID / tài sản | Dữ liệu / mục đích | Owner | Nguồn và downstream | Vòng đời cần xác minh |
+| ID / asset | Data / purpose | Owner | Source and downstream | Lifecycle to verify |
 |---|---|---|---|---|
-| `customer.profile` — PostgreSQL production | Tên, điện thoại, email; quản lý tài khoản | Customer Operations | Registration API → order-service, cache, backup | Theo vòng đời tài khoản và nghĩa vụ áp dụng |
-| `order.shipping` — bảng vận chuyển | Tên người nhận, điện thoại, địa chỉ, mã đơn; giao hàng | Logistics | Checkout → shipping event, đối tác | Sau khi đơn đóng cần xét điều kiện giữ/xóa |
-| `shipping.dispatch_event` — queue | Mã đơn, trạng thái, payload nếu có; điều phối | Order Platform | Order API → shipping worker, DLQ | Retention queue và DLQ phải khai báo riêng |
-| `analytics.order_summary` — kho BI | Số lượng đơn theo tuần và vùng; báo cáo | Analytics | ETL từ đơn hàng → dashboard | Theo kỳ báo cáo được phê duyệt |
-| `app.request_log` — log collector | Request ID, endpoint, mã lỗi; điều tra | SRE | Gateway, API → kho log và archive | TTL và nội dung log lỗi cần kiểm tra |
-| `staging.customer_fixture` — dữ liệu test | Dữ liệu mô phỏng người mua; kiểm thử | QA | Generator hoặc bản copy được phê duyệt | Chỉ giữ trong thời gian kiểm thử |
-| `recovery.orders_backup` — backup | Snapshot dữ liệu đặt hàng; khôi phục | Infrastructure | PostgreSQL → kho backup → môi trường khôi phục | Theo RPO/RTO và lịch giữ backup |
-| `partner.shipping_payload` — bên vận chuyển | Trường cần giao hàng; xử lý theo hợp đồng | Logistics / Partner Manager | Shipping worker → đối tác | Thỏa thuận lưu, chia sẻ tiếp và xóa |
+| `customer.profile` — production PostgreSQL | Name, phone, email; account management | Customer Operations | Registration API → order-service, cache, backup | Per account lifecycle and applicable obligations |
+| `order.shipping` — shipping table | Recipient name, phone, address, order ID; delivery | Logistics | Checkout → shipping event, partner | After order closure, evaluate retain/delete conditions |
+| `shipping.dispatch_event` — queue | Order ID, status, payload if any; dispatch | Order Platform | Order API → shipping worker, DLQ | Queue and DLQ retention must be declared separately |
+| `analytics.order_summary` — BI warehouse | Order counts by week and region; reporting | Analytics | ETL from orders → dashboard | Per approved reporting period |
+| `app.request_log` — log collector | Request ID, endpoint, error code; investigation | SRE | Gateway, API → log store and archive | TTL and error log contents must be inspected |
+| `staging.customer_fixture` — test data | Simulated buyer data; testing | QA | Generator or approved copy | Keep only for testing duration |
+| `recovery.orders_backup` — backup | Order data snapshots; recovery | Infrastructure | PostgreSQL → backup store → recovery environment | Per RPO/RTO and backup retention schedule |
+| `partner.shipping_payload` — carrier | Fields needed for delivery; contractual processing | Logistics / Partner Manager | Shipping worker → partner | Storage, onward sharing, and deletion agreement |
 
-Bảng này đã chỉ ra **vị trí, nội dung, mục đích, owner và nơi nhận**, nhưng một số mục vẫn cần xác minh thực tế. Đó là hành vi đúng: inventory không nên tô màu “hoàn tất” nếu chưa biết retention của DLQ, nơi lưu bản export hay cơ chế xóa ở nhà vận chuyển.
+This table already shows **location, content, purpose, owner, and destinations**, yet several items still require live verification. That is the right behavior: an inventory must not be marked "complete" if DLQ retention, export storage locations, or carrier deletion mechanisms are unknown.
 
-### 6.2. Từ kiểm kê đến quyết định tối thiểu hóa
+### 6.2. From inventory to minimization decisions
 
-| Phát hiện từ inventory | Câu hỏi đánh giá | Ví dụ quyết định |
+| Finding from inventory | Assessment question | Example decision |
 |---|---|---|
-| Event chứa toàn bộ object khách hàng | Worker cần mọi trường không? | Gửi `order_id` và các metadata tối thiểu; lấy thông tin theo nhu cầu nếu đáp ứng yêu cầu sẵn sàng |
-| Log lỗi chứa request body | Có cần số điện thoại/địa chỉ để điều tra? | Dùng request ID, mã lỗi; redaction trước khi ghi log |
-| Kho BI giữ bảng khách hàng chi tiết | Báo cáo có cần định danh? | Tổng hợp số đơn theo vùng/kỳ, đánh giá rủi ro tái nhận diện |
-| CSV xuất cho đối tác chứa mọi đơn | Có thể giới hạn theo đơn đang giao? | Chỉ truyền đúng đơn, trường và thời điểm cần thiết |
-| Staging nhận snapshot production | Có thể kiểm thử bằng dữ liệu tổng hợp? | Sinh dữ liệu mô phỏng hoặc xử lý ngoại lệ có phê duyệt, giới hạn thời hạn |
-| Backup không có lịch hết hạn rõ | Bao nhiêu bản cần cho khôi phục? | Đánh giá RPO/RTO, yêu cầu giữ, mã hóa, quyền và retention có chứng cứ |
+| Event contains the entire customer object | Does the worker need every field? | Send `order_id` and minimal metadata; fetch details as needed if availability requirements allow |
+| Error log contains request body | Are phone numbers/addresses needed for debugging? | Use request ID and error codes; redact before logging |
+| BI warehouse holds detailed customer tables | Do reports need identifiers? | Aggregate order counts by region/period; assess re-identification risk |
+| CSV export to partner contains all orders | Can it be limited to orders in transit? | Transmit only the required orders, fields, and timing |
+| Staging receives production snapshots | Can testing use synthetic data? | Generate simulated data or handle approved exceptions with time limits |
+| Backup lacks a clear expiration schedule | How many copies are needed for recovery? | Evaluate RPO/RTO, retention requirements, encryption, permissions, and documented retention |
 
-**Mối liên hệ quan trọng:** Inventory cho biết *ở đâu có dữ liệu*, classification chỉ ra *mức nhạy cảm*, còn minimization đặt câu hỏi *có thể giảm sự hiện diện, nội dung và thời gian tồn tại của dữ liệu hay không*. Inventory cần được cập nhật theo những thay đổi đã triển khai, nếu không danh mục sẽ nhanh chóng sai lệch.
+**Key connection:** Inventory tells *where data exists*, classification indicates *sensitivity level*, and minimization asks *whether presence, content, and lifespan can be reduced*. The inventory must be updated alongside deployed changes, or the catalog will quickly drift.
 
-## 7. Kiểm kê dữ liệu để quản lý retention và xóa
+## 7. Data inventory for retention and deletion management
 
-Một yêu cầu xóa hợp lệ hoặc một chính sách hết hạn lưu giữ không thể được thực hiện đầy đủ nếu chỉ biết cơ sở dữ liệu chính. Cần truy vết **bản gốc, bản sao, bản biến đổi, bản xuất và hệ thống bên nhận**.
+A valid deletion request or retention expiration policy cannot be fulfilled completely by knowing only the primary database. **Originals, copies, transformations, exports, and receiving systems** must be traced.
 
-Một workflow điển hình:
+A typical workflow:
 
-1. **Xác định đối tượng và phạm vi xử lý:** Những tài sản nào chứa dữ liệu liên quan? Có nghĩa vụ giữ hoặc ngoại lệ nào được áp dụng?
-2. **Tra cứu lineage và bản sao:** Database, cache, search index, queue, log, export, analytics, staging, backup và đối tác.
-3. **Lập kế hoạch cho từng tài sản:** Xóa, ẩn/masking, tách khỏi truy cập, hết hạn theo vòng đời hoặc ghi nhận ngoại lệ được phê duyệt, tùy loại dữ liệu và nghĩa vụ.
-4. **Thực hiện và xác minh:** Chạy workflow xóa/hết hạn, kiểm tra kết quả, theo dõi lỗi và retry có kiểm soát.
-5. **Xử lý bản sao dự phòng:** Với backup bất biến, việc xóa riêng bản ghi có thể chưa khả thi; cần giới hạn truy cập, áp dụng retention được phép và có bước tái áp dụng xóa sau khôi phục khi cần.
-6. **Cập nhật inventory:** Ghi trạng thái, bằng chứng và thay đổi luồng dữ liệu; tránh ghi lại giá trị nhạy cảm vào nhật ký xử lý xóa.
+1. **Identify the subject and processing scope:** Which assets hold relevant data? Are any retention obligations or exceptions applicable?
+2. **Look up lineage and copies:** Databases, caches, search indexes, queues, logs, exports, analytics, staging, backups, and partners.
+3. **Plan per asset:** Delete, hide/mask, isolate from access, expire per lifecycle, or record approved exceptions, depending on data type and obligations.
+4. **Execute and verify:** Run deletion/expiration workflows, verify results, monitor errors, and handle controlled retries.
+5. **Handle recovery copies:** For immutable backups, individual record deletion may not be feasible; restrict access, apply authorized retention, and enforce re-deletion upon restore when required.
+6. **Update the inventory:** Record status, evidence, and flow changes; avoid writing sensitive values into deletion audit logs.
 
-**Lưu ý:** Việc ghi nhận “đã xóa tại nguồn” không chứng minh đã xóa khỏi mọi bản sao. TTL ở cache cũng không tự động xóa dữ liệu trong backup cache, queue retry hay bản xuất đã tải. Phải ghi rõ phạm vi xác minh và các ngoại lệ còn tồn đọng.
+**Note:** Recording "deleted at source" does not prove deletion across all copies. Cache TTLs also do not automatically purge data in cache backups, retry queues, or downloaded exports. Verification scope and remaining exceptions must be documented explicitly.
 
-### 7.1. Bản sao không thể kiểm soát trực tiếp
+### 7.1. Copies outside direct control
 
-Khi gửi dữ liệu tới đối tác, inventory cần ghi: **bên nhận, bộ trường, mục đích, căn cứ/điều kiện chia sẻ theo chính sách, thời hạn lưu, nghĩa vụ bảo vệ, người liên hệ và cách yêu cầu xác nhận xóa**. Không tự giả định dữ liệu sẽ biến mất ngay khi phía mình gọi API thu hồi. File đã tải về hoặc email đính kèm cũng có thể còn bản lưu ngoài hệ thống.
+When sending data to a partner, the inventory must record: **recipient, field set, purpose, policy basis/sharing conditions, retention period, protection obligations, contact person, and how to request deletion confirmation**. Do not assume data vanishes immediately when your side calls a revocation API. Downloaded files or email attachments may also remain outside the system.
 
-Bản backup có thể cần giữ phục vụ khôi phục và nghĩa vụ lưu giữ. Chính sách cần nêu cách giới hạn truy cập và xử lý dữ liệu khi bản backup được khôi phục, thay vì hứa rằng tất cả bản backup đều bị sửa ngay lập tức.
+Backups may need to be kept for recovery and retention obligations. Policy must specify how access is restricted and how data is handled when a backup is restored, rather than promising that all backups are modified immediately.
 
-## 8. Kiểm kê an toàn: không làm lộ dữ liệu khi tạo inventory
+## 8. Safe inventorying: do not expose data while creating an inventory
 
-Quy trình kiểm kê có thể vô tình tạo một bản sao dữ liệu nhạy cảm mới. Vì vậy cần áp dụng nguyên tắc minimization **ngay với bản thân inventory**:
+The inventory process itself can inadvertently create a new copy of sensitive data. Therefore, minimization principles must be applied **to the inventory itself**:
 
-- **Lưu metadata, không thu thập toàn bộ giá trị thật.** Thường chỉ cần tên bảng/cột, loại dữ liệu, vị trí logic và nhãn. Tránh sao chép số điện thoại, email, token, mật khẩu hoặc bản ghi khách hàng vào spreadsheet kiểm kê.
-- **Giới hạn người được xem inventory.** Tên tài sản, vị trí bảo mật, quan hệ hệ thống hoặc thông tin quyền có thể nhạy cảm. Không công khai connection string chứa credential hay đường dẫn quản trị.
-- **Chia cấp thông tin cần biết.** Nhân viên nghiệp vụ có thể xem mô tả và owner; đội vận hành được phép xem chi tiết cấu hình; người không liên quan không cần xem toàn bộ topology.
-- **Quét dữ liệu có kiểm soát.** Chỉ sử dụng tài khoản có quyền tối thiểu, hạn chế lấy mẫu, bảo vệ kết quả và tránh đưa dữ liệu thật vào log hoặc công cụ không được phê duyệt.
-- **Lưu lịch sử thay đổi hợp lý.** Ghi ai thay đổi metadata, vì sao, thời điểm và nguồn bằng chứng; bản lịch sử cũng cần chính sách retention và phân quyền.
-- **Phân biệt phát hiện với xác minh.** Công cụ tự động gợi ý loại dữ liệu qua tên cột hoặc mẫu giá trị có thể sai. Cần trạng thái `discovered`, `owner_reviewed`, `verified` hoặc tương đương.
+- **Store metadata, do not collect full real values.** Usually only table/column names, data categories, logical locations, and labels are needed. Avoid copying phone numbers, emails, tokens, passwords, or customer records into inventory spreadsheets.
+- **Restrict who can view the inventory.** Asset names, security locations, system relationships, or permission details can be sensitive. Do not expose connection strings containing credentials or administrative endpoints.
+- **Tier information on a need-to-know basis.** Business staff may view descriptions and owners; operations teams may view configuration details; unrelated personnel do not need the entire topology.
+- **Scan data in a controlled manner.** Use least-privilege accounts, limit sampling, protect results, and avoid sending real data into logs or unapproved tools.
+- **Keep reasonable change history.** Record who changed metadata, why, when, and the evidence source; change logs also need retention and access policies.
+- **Distinguish discovery from verification.** Automated tools inferring data types from column names or sample values can be wrong. Use statuses such as `discovered`, `owner_reviewed`, `verified`, or equivalent.
 
-Một inventory được thiết kế tốt giúp giảm rủi ro; một inventory tự chứa dữ liệu khách hàng thô và được chia sẻ rộng lại có thể trở thành nguồn rò rỉ mới.
+A well-designed inventory reduces risk; an inventory containing raw customer data and shared broadly can become a new leak vector.
 
-## 9. Duy trì độ chính xác và đo chất lượng inventory
+## 9. Maintaining accuracy and measuring inventory quality
 
-Tính đầy đủ không đồng nghĩa mọi ô đều có giá trị. Một danh mục có nhiều trường nhưng không cập nhật theo release sẽ nhanh chóng mất tác dụng.
+Completeness does not mean every cell has a value. A catalog with many fields that is not updated across releases quickly becomes useless.
 
-### 9.1. Đưa inventory vào quy trình thay đổi
+### 9.1. Embedding inventory into change management
 
-Có thể đặt các điểm kiểm tra trong thiết kế tính năng và release:
+Checkpoints can be placed in feature design and release workflows:
 
-- Khi thêm bảng/cột, API field hoặc event: kiểm tra mục đích, data category, owner, nhãn và nơi nhận.
-- Khi thêm pipeline/đối tác: ghi nơi gửi–nhận, tập trường, quyền truy cập, retention và trách nhiệm xóa.
-- Khi thay đổi log, backup hoặc cấu hình observability: kiểm tra dữ liệu có bị sao chép sang nơi khác không.
-- Khi thay đổi chính sách retention hoặc xóa: cập nhật mapping tài sản, workflow và bằng chứng thực thi.
-- Khi phát hiện asset chưa có trong inventory: tạo mục **cần rà soát** và giao owner thay vì âm thầm bỏ qua.
+- When adding a table/column, API field, or event: check purpose, data category, owner, label, and destinations.
+- When adding a pipeline/partner: record source–destination, field set, access permissions, retention, and deletion responsibilities.
+- When changing logs, backups, or observability config: check whether data is copied elsewhere.
+- When changing retention or deletion policies: update asset mappings, workflows, and execution evidence.
+- When discovering an unlisted asset: create an item **requiring review** and assign an owner rather than silently ignoring it.
 
-Việc tự động phát hiện sai lệch giữa schema/định nghĩa hạ tầng và inventory là hữu ích, nhưng người có trách nhiệm vẫn phải xác nhận ngữ cảnh nghiệp vụ.
+Automated drift detection between schemas/infrastructure definitions and the inventory is helpful, but accountable people must still confirm business context.
 
-### 9.2. Một số chỉ số chất lượng
+### 9.2. Quality metrics
 
-| Chỉ số | Cách hiểu | Hạn chế cần lưu ý |
+| Metric | Interpretation | Caveats to note |
 |---|---|---|
-| **Coverage** | Tỷ lệ tài sản trong phạm vi đã được đưa vào inventory | Phải có danh sách đối chiếu độc lập; không thể chỉ lấy số trong inventory làm mẫu số |
-| **Ownership completeness** | Tỷ lệ tài sản có owner được xác nhận | Tên owner tồn tại không chứng minh người đó đã xác nhận trách nhiệm |
-| **Purpose completeness** | Tỷ lệ tài sản có mục đích xử lý rõ ràng | “Dùng nội bộ” quá chung để ra quyết định minimization |
-| **Lineage coverage** | Tỷ lệ luồng/điểm nhận quan trọng được mô tả | Cần rà soát bản sao ngoài luồng như CSV, email, backup |
-| **Classification coverage** | Tỷ lệ tài sản nhạy cảm có nhãn được xác nhận | Nhãn cũ có thể sai khi dữ liệu thay đổi hoặc kết hợp |
-| **Retention coverage** | Tỷ lệ tài sản có quy tắc lưu giữ và cơ chế xử lý cuối vòng đời | Chỉ có tên chính sách chưa đủ; cần xác minh thực thi |
-| **Freshness** | Tỷ lệ tài sản được rà soát trong khoảng thời gian quy định | Chu kỳ rà soát nên theo rủi ro và tần suất thay đổi |
-| **Unowned/unknown assets** | Số tài sản chưa có owner, mục đích hoặc nơi nhận xác nhận | Cần xem xu hướng và thời gian xử lý, tránh “ẩn” tài sản chưa rõ |
+| **Coverage** | Share of in-scope assets included in the inventory | Requires an independent reference list; cannot use only inventory counts as the denominator |
+| **Ownership completeness** | Share of assets with a confirmed owner | Having an owner name listed does not prove that person accepted accountability |
+| **Purpose completeness** | Share of assets with a clear processing purpose | "Internal use" is too vague for minimization decisions |
+| **Lineage coverage** | Share of critical flows/destinations documented | Must inspect out-of-band copies such as CSVs, emails, and backups |
+| **Classification coverage** | Share of sensitive assets with confirmed labels | Stale labels can be wrong when data changes or is combined |
+| **Retention coverage** | Share of assets with retention rules and end-of-lifecycle mechanisms | Policy name alone is insufficient; execution must be verified |
+| **Freshness** | Share of assets reviewed within the defined interval | Review cadence should reflect risk and rate of change |
+| **Unowned/unknown assets** | Number of assets without confirmed owner, purpose, or destination | Track trends and resolution time; avoid "hiding" unclear assets |
 
-Không có một ngưỡng phần trăm bắt buộc cho mọi tổ chức. Chọn mục tiêu, chu kỳ rà soát và cách lấy bằng chứng theo quy mô, độ nhạy dữ liệu, yêu cầu vận hành và chính sách áp dụng.
+There is no single mandatory percentage threshold for all organizations. Choose targets, review cadences, and evidence methods based on scale, data sensitivity, operational needs, and applicable policies.
 
-## 10. Sai lầm thường gặp
+## 10. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Chỉ kiểm kê database production | Bỏ sót log, snapshot, môi trường test, báo cáo và tệp export | Rà soát cả dữ liệu truyền, tạm, sao chép và chia sẻ |
-| Tin rằng liệt kê tên bảng/cột đã đủ | Không biết mục đích, owner, nơi nhận và retention | Bổ sung metadata nghiệp vụ, lineage, vòng đời và bằng chứng |
-| Lưu dữ liệu thật trong file inventory | Danh mục trở thành một bản sao nhạy cảm mới | Dùng metadata, loại dữ liệu và tham chiếu thay vì giá trị thật |
-| Đồng nhất nhãn dữ liệu với inventory | Không tìm được vị trí hoặc bản sao dù đã có policy | Tách rõ khám phá tài sản với đánh giá nhạy cảm rồi liên kết hai kết quả |
-| Gắn nhãn ở cấp database duy nhất | Tập dữ liệu có trường rất nhạy cảm bị đánh giá thấp | Phân loại chi tiết đến cấp cột/tệp/luồng khi cần |
-| Xem mọi tên cột là bằng chứng chắc chắn | Bỏ sót JSON, free text, token trong log; false positive | Kết hợp scan kỹ thuật, bối cảnh nghiệp vụ và owner review |
-| Không nối source với downstream | Không biết phải cập nhật/xóa ở đâu khi dữ liệu thay đổi | Ghi lineage và nơi nhận theo từng luồng quan trọng |
-| Chỉ nhập inventory một lần | Danh mục lỗi thời sau các release | Đặt trigger cập nhật khi đổi schema, API, integration và lưu trữ |
-| Điền “retention 30 ngày” cho mọi tài sản | Có thể mâu thuẫn mục đích, khôi phục hoặc nghĩa vụ giữ | Xác định rule theo mục đích, loại tài sản và chính sách đã phê duyệt |
-| Giả định masking giao diện đã xử lý mọi bản sao | Log, backup, export và test vẫn có dữ liệu gốc | Kiểm kê và kiểm soát từng nơi dữ liệu thực sự tồn tại |
+| Inventorying only production databases | Missing logs, snapshots, test environments, reports, and exports | Survey data in transit, temporary, replicated, and shared data |
+| Assuming listing table/column names is enough | Purpose, owner, destinations, and retention remain unknown | Add business metadata, lineage, lifecycle, and evidence |
+| Storing real data inside the inventory file | The catalog becomes a new sensitive copy | Use metadata, data categories, and references instead of real values |
+| Equating data labels with the inventory | Cannot find locations or copies despite having a policy | Separate asset discovery from sensitivity assessment, then link both |
+| Labeling only at the database level | Datasets with highly sensitive fields are under-protected | Classify down to column/file/flow level when needed |
+| Treating every column name as definitive proof | Missing JSON, free text, tokens in logs; false positives | Combine technical scans, business context, and owner review |
+| Not linking sources to downstream consumers | Unknown where to update/delete when data changes | Record lineage and destinations for each key flow |
+| Populating the inventory only once | Catalog becomes stale after releases | Set update triggers on schema, API, integration, and storage changes |
+| Filling "30-day retention" for every asset | May conflict with purpose, recovery, or retention obligations | Define rules by purpose, asset type, and approved policy |
+| Assuming UI masking covers every copy | Logs, backups, exports, and test still hold raw data | Inventory and control each place where data actually exists |
 
-## 11. Bài thực hành: lập inventory cho tính năng gửi biên nhận
+## 11. Lab: building an inventory for a receipt-sending feature
 
-**Tình huống:** Một ứng dụng đặt hàng xây dựng tính năng gửi biên nhận qua email. API tạo tệp PDF có tên khách hàng, mã đơn, tổng tiền và địa chỉ giao hàng. PDF được lưu trong object storage để tải lại trong bảy ngày. Service email chuyển tệp cho nhà cung cấp bên ngoài. Hệ thống ghi log thao tác gửi, sao lưu object storage theo chính sách khôi phục và đồng bộ dữ liệu đơn hàng sang kho BI.
+**Scenario:** An ordering application builds an email receipt feature. An API generates a PDF containing customer name, order ID, total amount, and delivery address. The PDF is stored in object storage for seven days for re-download. An email service forwards the file to an external provider. The system logs send operations, backs up object storage under recovery policy, and syncs order data to the BI warehouse.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Liệt kê tối thiểu tám tài sản hoặc điểm xử lý cần kiểm kê, tính cả bản sao: API request, đơn hàng trong database, PDF, object storage, service email, nhà cung cấp email, log, backup và BI nếu liên quan.
-2. Với từng tài sản, ghi `asset_id`, owner, môi trường/vị trí logic, nhóm dữ liệu, mục đích, nguồn, nơi nhận, thời hạn và cách xử lý khi hết hạn. Đánh dấu thông tin chưa biết là `needs_review`.
-3. Phác thảo luồng `order data → PDF generator → object storage → email provider → người nhận` và các nhánh log, backup, BI.
-4. Xác định trường nào cần đánh giá nhãn nhạy cảm; giải thích vì sao PDF có thể nhạy cảm hơn một mã đơn đứng riêng lẻ.
-5. Đề xuất ba hành động giảm dữ liệu, ví dụ không log raw PDF, hạn chế thời gian tồn tại link tải, BI chỉ giữ số liệu tổng hợp phù hợp.
-6. Mô tả cách xác minh yêu cầu xóa hoặc hết hạn bảy ngày mà không suy diễn rằng backup/đối tác cũng đã xóa tức thì.
+1. List at least eight assets or processing points to inventory, including copies: API request, order in database, PDF, object storage, email service, email provider, logs, backups, and BI if relevant.
+2. For each asset, record `asset_id`, owner, environment/logical location, data category, purpose, source, destination, retention period, and expiration handling. Mark unknown information as `needs_review`.
+3. Sketch the flow `order data → PDF generator → object storage → email provider → recipient` along with log, backup, and BI branches.
+4. Identify which fields require sensitivity label evaluation; explain why the PDF may be more sensitive than a standalone order ID.
+5. Propose three data reduction actions, such as not logging raw PDFs, limiting download link lifespan, and keeping only appropriate aggregated metrics in BI.
+6. Describe how to verify a seven-day deletion or expiration requirement without assuming backups/partners also deleted immediately.
 
-### Gợi ý lời giải
+### Suggested solution
 
-| Tài sản | Inventory cần ghi | Câu hỏi hoặc hành động kế tiếp |
+| Asset | Inventory entries to record | Next questions or actions |
 |---|---|---|
-| `orders.order` | Nguồn dữ liệu đơn, owner, trường đơn, mục đích, retention | Trường nào thực sự cần tạo biên nhận? |
-| `receipts.pdf_object` | Bucket, object key logic, dữ liệu trong PDF, owner, nguồn, TTL 7 ngày | PDF có chứa địa chỉ không cần thiết? Có giới hạn tải và auto-expiry? |
-| `email.send_request` | Nơi truyền, bên nhận, field, retry, trạng thái | Tại sao cần giữ body/attachment sau khi gửi? |
-| `email.external_provider` | Nhà cung cấp, mục đích, loại dữ liệu, thời gian lưu và điều kiện xử lý | Có cơ chế xác nhận deletion/retention theo thỏa thuận không? |
-| `logs.receipt_delivery` | Log collector, dữ liệu log, owner, quyền và retention | Có email, địa chỉ, link tài liệu hoặc token trong log không? |
-| `backup.receipts` | Bản lưu phục hồi, lịch giữ, mã hóa, quyền restore | Nếu khôi phục PDF quá hạn, có quy trình tái áp dụng xóa không? |
-| `analytics.order_metrics` | Loại dữ liệu nhập vào kho BI và mục đích | Có thể giảm về số lượng biên nhận gửi thành công theo ngày không? |
-| `support.download_activity` | Lịch sử tải/đường xuất, người truy cập, thời điểm | Có tạo thêm file tải về hoặc URL chia sẻ ngoài hệ thống không? |
+| `orders.order` | Order data source, owner, order fields, purpose, retention | Which fields are truly needed to generate a receipt? |
+| `receipts.pdf_object` | Bucket, logical object key, data inside PDF, owner, source, 7-day TTL | Does the PDF include an unnecessary address? Are download limits and auto-expiry enforced? |
+| `email.send_request` | Transmission path, recipient, fields, retries, status | Why keep the body/attachment after sending? |
+| `email.external_provider` | Provider, purpose, data types, retention time, and processing terms | Is there a mechanism to confirm deletion/retention per agreement? |
+| `logs.receipt_delivery` | Log collector, logged fields, owner, permissions, and retention | Are emails, addresses, document links, or tokens in logs? |
+| `backup.receipts` | Recovery copies, retention schedule, encryption, restore permissions | If an expired PDF is restored, is there a process to re-apply deletion? |
+| `analytics.order_metrics` | Data types ingested into BI warehouse and purpose | Can it be reduced to daily count of successfully sent receipts? |
+| `support.download_activity` | Download/export history, accessor, timestamp | Are additional downloaded files or external share URLs created? |
 
-Mốc bảy ngày trong tình huống chỉ áp dụng cho **PDF ở object storage theo giả định bài tập**. Không nên suy rộng thành thời hạn cho email bên nhận, bản sao lưu, metadata giao dịch hoặc các tài sản khác khi chưa xác định chính sách thực tế.
+The seven-day mark in the scenario applies only to **the PDF in object storage under the exercise assumptions**. It should not be generalized as the retention period for the recipient's email, backups, transaction metadata, or other assets without determining actual policy.
 
-**Tiêu chí đạt:** Inventory có thể giúp một người chưa trực tiếp phát triển tính năng xác định **dữ liệu nằm ở đâu, ai chịu trách nhiệm, tại sao được giữ, ai nhận, được bảo vệ như thế nào và phải xử lý những bản sao nào khi vòng đời kết thúc**.
+**Pass criteria:** The inventory enables someone who did not directly build the feature to determine **where the data resides, who is accountable, why it is kept, who receives it, how it is protected, and which copies must be handled when the lifecycle ends**.
 
-## 12. Checklist đưa data inventory vào vận hành
+## 12. Checklist for operationalizing data inventory
 
-- [ ] Đã xác định hệ thống, môi trường và phạm vi dữ liệu cần kiểm kê.
-- [ ] Có ID tài sản ổn định, loại/nội dung, vị trí và owner chịu trách nhiệm.
-- [ ] Có mục đích xử lý được xác nhận và nguồn/nơi nhận của dữ liệu.
-- [ ] Có bản đồ các bản sao quan trọng: cache, log, queue, export, BI, backup, test và bên thứ ba.
-- [ ] Có loại dữ liệu, nhãn classification hoặc trạng thái cần đánh giá.
-- [ ] Có quyền truy cập, phạm vi chia sẻ và yêu cầu masking tương ứng.
-- [ ] Có retention rule, cơ chế hết hạn/xóa và cách xử lý ngoại lệ/backup.
-- [ ] Có bằng chứng khám phá/xác minh, thời điểm rà soát và owner cập nhật.
-- [ ] Có quy trình phát hiện asset mới và cập nhật inventory khi thiết kế thay đổi.
-- [ ] Inventory không lưu dữ liệu nhạy cảm thô hoặc thông tin xác thực không cần thiết.
+- [ ] Systems, environments, and data scope to inventory are defined.
+- [ ] Each asset has a stable ID, type/content, location, and accountable owner.
+- [ ] Confirmed processing purpose and data source/destinations are documented.
+- [ ] Key copies are mapped: caches, logs, queues, exports, BI, backups, test, and third parties.
+- [ ] Data categories, classification labels, or pending-assessment status are recorded.
+- [ ] Access permissions, sharing scope, and corresponding masking requirements are documented.
+- [ ] Retention rules, expiration/deletion mechanisms, and exception/backup handling are defined.
+- [ ] Discovery/verification evidence, review timestamps, and update owners are recorded.
+- [ ] Processes exist to detect new assets and update the inventory when designs change.
+- [ ] The inventory does not store raw sensitive data or unnecessary authentication secrets.
 
-**Ghi nhớ:** Data inventory không chỉ ghi “có những bảng nào”. Một inventory hữu ích mô tả **dữ liệu, ngữ cảnh sử dụng, người chịu trách nhiệm, vị trí, luồng chia sẻ và vòng đời**. Khi được duy trì đúng, nó giúp thực hiện phân loại, tối thiểu hóa, masking, retention, xóa dữ liệu và bảo vệ cả những bản sao thường bị bỏ sót.
+**Takeaway:** Data inventory does not merely record "which tables exist." A useful inventory describes **the data, usage context, accountable people, locations, sharing flows, and lifecycle**. When properly maintained, it enables classification, minimization, masking, retention, data deletion, and protection of commonly overlooked copies.

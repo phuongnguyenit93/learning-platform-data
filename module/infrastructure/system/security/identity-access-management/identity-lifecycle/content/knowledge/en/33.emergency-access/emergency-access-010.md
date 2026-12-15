@@ -1,291 +1,291 @@
-# Kiểm thử khẩn cấp trong IAM: Diễn tập Emergency Access và xác minh quyền Break-glass
+# Emergency Testing in IAM: Emergency Access Drills and Break-Glass Privilege Verification
 
-Một doanh nghiệp sử dụng **Identity Provider (IdP)** và **Single Sign-On (SSO)** cho mọi tài khoản quản trị. Khi IdP gặp sự cố, kỹ sư không thể đăng nhập để sửa cấu hình xác thực. Tổ chức đã chuẩn bị một tài khoản **break-glass** nhằm khôi phục hệ thống, nhưng đến lúc cần thì tài khoản đó cũng yêu cầu đăng nhập qua chính IdP đang hỏng. Trong một tình huống khác, đường truy cập khẩn cấp hoạt động được, song sau khi sự cố kết thúc, quyền Global Administrator vẫn còn mở và người dùng tiếp tục dùng phiên cũ.
+An enterprise uses an **Identity Provider (IdP)** and **Single Sign-On (SSO)** for all administrative accounts. During an IdP outage, engineers cannot sign in to repair authentication configurations. The organization had prepared a **break-glass** account to recover systems, yet when needed, that account also required signing in through the very IdP that was broken. In another case, the emergency path worked, yet once the incident ended, Global Administrator privileges stayed open and users kept working in stale sessions.
 
-Hai lỗi này trái chiều nhưng cùng nguy hiểm: **không thể khôi phục hệ thống khi cần**, hoặc **mở được quyền khẩn cấp nhưng không đóng lại an toàn**.
+These twin failures are equally dangerous: **inability to recover systems when needed**, or **opening emergency privileges without closing them safely afterward**.
 
-**Kiểm thử khẩn cấp (Emergency Access Testing)** là hoạt động diễn tập có kế hoạch và có kiểm soát nhằm xác minh rằng cơ chế **Emergency Access / Break-glass** có thể được kích hoạt **đúng điều kiện, bởi đúng chủ thể, trên đúng phạm vi, trong thời gian thích hợp** khi các tuyến vận hành thông thường bị gián đoạn; đồng thời chứng minh các lớp **xác thực, phê duyệt, giám sát, kiểm toán, giới hạn quyền, thu hồi và phục hồi** vẫn đạt chính sách rủi ro của tổ chức.
+**Emergency Access Testing** is a planned, controlled drill verifying that **Emergency Access / Break-glass** mechanisms can be activated **under valid conditions, by the right subject, within exact scope, and within appropriate timeframes** when normal operational routes fail—while proving **authentication, approval, monitoring, auditing, privilege bounds, revocation, and restoration** still meet organizational risk policies.
 
-Bài thuộc chương **Emergency access** trong mô-đun **Identity Lifecycle** của **Identity and Access Management (IAM)**. Trọng tâm là cách thiết kế, thực hiện và đánh giá một **bài kiểm thử khẩn cấp**, liên kết với **Joiner–Mover–Leaver (JML)**, IdP, SSO, SCIM, RBAC/ABAC, PAM/PIM, tài khoản dịch vụ, audit và reconciliation để giảm **quyền truy cập tồn dư**.
+This lesson belongs to the **Emergency access** chapter of the **Identity Lifecycle** module in **Identity and Access Management (IAM)**. It focuses on designing, executing, and evaluating an **emergency test**, tying together **Joiner–Mover–Leaver (JML)**, IdP, SSO, SCIM, RBAC/ABAC, PAM/PIM, service accounts, auditing, and reconciliation to minimize **residual access**.
 
-> **Kết quả PASS không chỉ là “tài khoản khẩn cấp đăng nhập được”.** Phải chứng minh đường truy cập khả dụng đúng tình huống, hành động được giới hạn, người không có thẩm quyền bị chặn, cảnh báo/bằng chứng được tạo, và **quyền sau sự cố đã đóng thực sự tại hệ thống đích**.
+> **PASS is not merely "the emergency account signed in."** You must prove the path works under the right failure mode, actions stay bounded, unauthorized users are blocked, alerts/evidence fire, and **post-incident privileges actually closed at target systems**.
 
-## 1. Kiểm thử khẩn cấp là gì?
+## 1. What Is Emergency Testing?
 
-**Emergency Access** là năng lực cho phép chủ thể được chỉ định thực hiện một tập hành động đặc biệt để khôi phục hoạt động hoặc xử lý sự cố nghiêm trọng khi quy trình truy cập bình thường không đủ khả dụng, không kịp thời hoặc không còn phù hợp. **Break-glass** là cách gọi phổ biến cho cơ chế kích hoạt quyền cứu hộ trong điều kiện được quy định.
+**Emergency Access** enables designated subjects to perform specific elevated actions to restore operations or handle severe incidents when normal access processes are unavailable, too slow, or unsuitable. **Break-glass** commonly refers to activating rescue privileges under defined conditions.
 
-**Kiểm thử khẩn cấp** khác việc chỉ cấu hình một tài khoản dự phòng. Một kế hoạch diễn tập phải trả lời:
+**Emergency testing** differs from merely configuring a backup account. A drill plan must answer:
 
-1. Tình huống nào được công nhận là **emergency**?
-2. Ai có thể **khởi xướng, cho phép và thực thi** quyền cứu hộ?
-3. Điều gì xảy ra nếu IdP, MFA, PAM, vault, network hoặc approval system ngừng hoạt động?
-4. Làm sao người vận hành nhận được thông tin/hướng dẫn cần thiết **mà không làm lộ secret**?
-5. Có thể thực hiện **hành động phục hồi cụ thể**, chứ không chỉ đăng nhập?
-6. Đường cứu hộ có vô tình cho phép quyền vượt tenant, ngoài môi trường hay quá thời hạn?
-7. Việc sử dụng có tạo **alert, audit, attribution và post-event review** không?
-8. Sau khi đóng khẩn cấp, role, session, token, key, local account hoặc shared credential có còn sử dụng được không?
-9. Ai xác nhận **readback effective access** và xử lý ngoại lệ?
-10. Khi thử nghiệm, làm sao tránh gây gián đoạn production hoặc phá hỏng cơ chế recovery thật?
+1. Which scenarios qualify as an **emergency**?
+2. Who can **initiate, authorize, and execute** rescue privileges?
+3. What happens if IdP, MFA, PAM, vault, network, or approval systems go down?
+4. How do operators obtain necessary instructions/info **without leaking secrets**?
+5. Can **concrete recovery actions** execute, not merely sign-in?
+6. Does the rescue path inadvertently allow privileges across tenants, outside environments, or past expiry?
+7. Does usage generate **alerts, audits, attribution, and post-event reviews**?
+8. After emergency closure, can roles, sessions, tokens, keys, local accounts, or shared credentials still be used?
+9. Who confirms **readback of effective access** and handles exceptions?
+10. During testing, how do we avoid disrupting production or breaking real recovery mechanisms?
 
-### 1.1. Mục tiêu song hành: availability và security
+### 1.1. Twin Objectives: Availability and Security
 
-| Mục tiêu | Kiểm thử cần chứng minh | Rủi ro nếu không kiểm |
+| Objective | What Testing Must Prove | Risk If Untested |
 |---|---|---|
-| **Khả dụng (availability)** | Có đường phục hồi khi một phụ thuộc quan trọng lỗi. | Bị khóa khỏi hạ tầng cần sửa. |
-| **Đúng người (identity assurance)** | Chỉ emergency operators đã được chỉ định sử dụng được. | Người ngoài chiếm quyền cứu hộ. |
-| **Đúng hoàn cảnh** | Chỉ kích hoạt theo incident, trigger hoặc policy. | Break-glass bị dùng cho công việc thường ngày. |
-| **Đúng phạm vi** | Role/action/target đủ để cứu hộ nhưng không rộng vô cớ. | Quyền đặc biệt gây tác động không kiểm soát. |
-| **Có giám sát** | Alert và audit đến người độc lập khi dùng. | Hoạt động khẩn cấp không bị phát hiện. |
-| **Thu hồi được** | Quyền/credential/session bị đóng sau sử dụng. | Quyền tồn dư sau khi khôi phục. |
-| **Có thể kiểm toán** | Bằng chứng đủ để tái dựng ai, lúc nào, vì sao, đã làm gì. | Không thể giải thích sự kiện. |
-| **Khả năng tái diễn** | Runbook được kiểm, cập nhật và diễn tập định kỳ. | Tài khoản/runbook hỏng theo thời gian. |
+| **Availability** | Recovery path works when a critical dependency fails. | Locked out of broken infrastructure. |
+| **Identity assurance** | Only designated emergency operators can use it. | Outsiders hijack rescue privileges. |
+| **Right conditions** | Activated only per incident, trigger, or policy. | Break-glass abused for routine tasks. |
+| **Right scope** | Roles/actions/targets suffice for rescue without excess. | Elevated privileges cause uncontrolled impact. |
+| **Monitoring** | Alerts and audits reach independent parties on use. | Unnoticed emergency activity. |
+| **Revocability** | Privileges/credentials/sessions close post-use. | Residual access lingers after recovery. |
+| **Auditability** | Evidence suffices to reconstruct who, when, why, and what. | Inability to explain events. |
+| **Repeatability** | Runbooks checked, updated, and drilled periodically. | Accounts/runbooks silently rot over time. |
 
-**Không có cơ chế cứu hộ hoàn toàn không rủi ro.** Bài test phải đánh giá đồng thời nguy cơ lockout và nguy cơ lạm dụng quyền.
+**No rescue mechanism is zero-risk.** Tests must evaluate both lockout risk and privilege-abuse risk simultaneously.
 
-### 1.2. Phân biệt các hoạt động liên quan
+### 1.2. Distinguishing Related Activities
 
-| Hoạt động | Trọng tâm | Khác với kiểm thử khẩn cấp ở đâu? |
+| Activity | Focus | How It Differs from Emergency Testing |
 |---|---|---|
-| Emergency-access design | Thiết kế role, identity, credential và quy trình. | Chưa chứng minh quy trình thực sự chạy được. |
-| Access review | Kiểm tra quyền cứu hộ còn cần và owner hợp lệ. | Không nhất thiết thử đường sử dụng khi sự cố. |
-| Disaster recovery (DR) | Phục hồi dịch vụ, dữ liệu, hạ tầng. | Kiểm thử khẩn cấp tập trung quyền truy cập để thực hiện phục hồi. |
-| Incident-response exercise | Diễn tập phát hiện/ứng phó sự cố rộng hơn. | Emergency access là một khả năng cần lồng ghép. |
-| Security penetration test | Kiểm thử điểm yếu trong phạm vi được ủy quyền. | Emergency drill cần xác minh cả khả dụng và thu hồi. |
-| PAM/PIM test | Kiểm JIT, vault, broker và privileged sessions. | Phải thêm giả định PAM/IdP không khả dụng. |
-| JML deprovision test | Kiểm thu hồi theo Joiner/Mover/Leaver. | Emergency test kiểm thêm quy trình và account cứu hộ. |
+| Emergency-access design | Designing roles, identities, credentials, and workflows. | Does not yet prove workflows actually work. |
+| Access review | Checking rescue rights remain needed with valid owners. | Does not necessarily test outage usability. |
+| Disaster recovery (DR) | Restoring services, data, and infrastructure. | Emergency testing focuses on the access rights enabling recovery. |
+| Incident-response exercise | Broader detection/response simulation. | Emergency access is one capability embedded inside it. |
+| Security penetration test | Probing weaknesses within authorized scope. | Emergency drills must verify both availability and revocation. |
+| PAM/PIM testing | Verifying JIT, vaults, brokers, and privileged sessions. | Must add assumptions that PAM/IdP are down. |
+| JML deprovision testing | Checking Joiner/Mover/Leaver revocations. | Emergency testing additionally covers rescue accounts and procedures. |
 
-## 2. Những tình huống phải có trong threat model
+## 2. Failure Scenarios Belonging in the Threat Model
 
-Không thể viết một bài test duy nhất gọi là “break-glass works” cho mọi kiến trúc. Trước hết cần liệt kê **sự cố đáng lo** và đường phục hồi liên quan.
+You cannot write one single test called "break-glass works" for every architecture. First catalog **critical failures** and their associated recovery paths.
 
-| Tình huống | Thành phần bị ảnh hưởng | Câu hỏi kiểm thử |
+| Scenario | Affected Component | Testing Question |
 |---|---|---|
-| IdP/SSO outage | Login tập trung và claims mới. | Có phương án cứu hộ không phụ thuộc toàn bộ vào IdP này không? |
-| MFA provider outage | Yếu tố xác thực thường ngày. | Cơ chế emergency có xác thực/kiểm soát thay thế được phê duyệt không? |
-| PAM/vault unavailable | Broker, checkout và secret retrieval. | Có phương án recovery không vòng lại dịch vụ bị lỗi? |
-| Directory lỗi/misconfiguration | Group, role, account. | Principal cứu hộ có thể khôi phục cấu hình đúng scope không? |
-| Cloud tenant admin lockout | Cloud control plane. | Có emergency principal được nhà cung cấp hỗ trợ và bảo vệ không? |
-| Network/bastion outage | Kênh tới máy chủ. | Có đường quản trị thay thế được kiểm soát không? |
-| Certificate/key rotation lỗi | Mutual trust, token signing. | Có khả năng sửa chuỗi trust mà không phụ thuộc nó không? |
-| Security policy khóa nhầm admins | Conditional access hoặc IAM policy. | Có đường sửa policy nhưng không mở cửa hậu thường trực không? |
-| Ransomware/endpoint compromise | Máy trạm quản trị và credential. | Có môi trường quản trị sạch và phương án cách ly không? |
-| Human operator không sẵn sàng | Người trực, approver, custodian. | Có người thay thế và cơ chế phân quyền phù hợp SoD không? |
-| Emergency principal bị lộ | Tài khoản cứu hộ. | Có cách revoke/rotate/reseed và xác minh sau xử lý không? |
-| Incident kéo dài quá TTL | Quyền được cấp tạm. | Gia hạn có được phê duyệt lại, không tự kéo dài không? |
+| IdP/SSO outage | Centralized sign-in and fresh claims. | Does a rescue option exist without total reliance on this IdP? |
+| MFA provider outage | Routine authentication factors. | Does emergency have approved fallback auth/controls? |
+| PAM/vault unavailable | Brokers, checkouts, and secret retrieval. | Is there a recovery method avoiding circular calls to the failed service? |
+| Directory failure/misconfiguration | Groups, roles, accounts. | Can the rescue principal repair config within proper scope? |
+| Cloud tenant admin lockout | Cloud control plane. | Is there a provider-supported, protected emergency principal? |
+| Network/bastion outage | Path to servers. | Is there a controlled alternate admin route? |
+| Certificate/key rotation failure | Mutual trust, token signing. | Can trust chains be repaired without relying on the broken chain? |
+| Security policy accidentally locks admins | Conditional access or IAM policy. | Is there a policy-repair route without leaving permanent backdoors? |
+| Ransomware/endpoint compromise | Admin workstations and credentials. | Are clean admin environments and isolation plans available? |
+| Human operator unavailable | On-call staff, approvers, custodians. | Are alternates and SoD-compliant delegations ready? |
+| Emergency principal compromised | Rescue account. | Can it be revoked/rotated/reseeded and verified afterward? |
+| Incident outlasts TTL | Temporarily granted rights. | Are extensions re-approved rather than silently perpetual? |
 
-### 2.1. Phân biệt lỗi một thành phần và lỗi chung nguyên nhân
+### 2.1. Distinguishing Single-Component Failure vs. Common-Cause Failure
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
 Normal admin login -> IdP -> MFA provider -> PAM -> Target
 
-Emergency login -> "Emergency Portal" -> Cùng IdP -> Cùng MFA provider
+Emergency login -> "Emergency Portal" -> Same IdP -> Same MFA provider
 ```
 
-Mặc dù có portal thứ hai, **hai đường cùng phụ thuộc một điểm lỗi**. Bài test chỉ kiểm portal đang hoạt động lúc IdP khỏe mạnh sẽ không phát hiện vấn đề.
+Despite having a second portal, **both paths share the same point of failure**. Tests checking the portal only while the IdP is healthy will miss the flaw.
 
-Cần lập **dependency graph** và diễn tập giả lập đúng phụ thuộc mất khả dụng. Không cần cố ý làm sập production để kiểm; có thể dùng môi trường DR/staging, fault injection đã được phê duyệt hoặc bài tabletop nếu không thể cô lập rủi ro.
+Build a **dependency graph** and simulate exact dependency outages. Never intentionally crash production to test; use DR/staging environments, approved fault injection, or tabletop walkthroughs when risk cannot be isolated.
 
-### 2.2. Có thể mất một phần, không phải mất hết
+### 2.2. Partial Failures Rather Than Total Outages
 
-IdP có thể vẫn phát token mới nhưng directory nhóm đã stale; vault hoạt động nhưng session broker lỗi; alert nhận được nhưng log pipeline đến chậm. Test phải xác định **giả định lỗi nào** đang được tạo ra, chứ không chấm PASS chỉ vì nút “Emergency Login” hoạt động.
+The IdP may keep issuing tokens while directory groups turn stale; the vault may run while the session broker fails; alerts may fire while the log pipeline lags. Tests must specify **which failure assumptions** are simulated, rather than scoring PASS solely because an "Emergency Login" button loaded.
 
-## 3. Những mô hình emergency access cần phân loại
+## 3. Classifying Emergency Access Models
 
-| Mô hình | Ví dụ sử dụng | Điều phải test riêng |
+| Model | Usage Example | Specific Testing Focus |
 |---|---|---|
-| **Emergency cloud tenant identity** | Quản trị tenant khi IdP/federation lỗi. | Độc lập phụ thuộc, quyền và giám sát đặc thù cloud. |
-| **Local/built-in recovery account** | Sửa hệ điều hành/directory trong tình huống khóa tài khoản. | Phạm vi host, credential custody, đường network và rotation. |
-| **PAM break-glass session** | Mở phiên quản trị được giám sát sau approval khẩn cấp. | PAM có hoạt động không; nếu PAM hỏng thì fallback là gì? |
-| **Temporary privileged role/JIT** | Active role trong giới hạn 30 phút. | Eligibility, approval, TTL, target revoke và session cũ. |
-| **Offline emergency kit** | Chứa tài liệu/secret đã niêm phong phục vụ phục hồi. | Custody, dual control, integrity, truy cập khi hệ thống offline. |
-| **Emergency workload identity** | Tác vụ recovery tự động cần truy cập hạ tầng. | Owner, token trust, audience/scope, rotation và decommission. |
-| **Vendor-supported recovery process** | Khôi phục quyền với sự hỗ trợ nhà cung cấp. | Preconditions, liên hệ, thời gian và bằng chứng, không giả khả năng. |
+| **Emergency cloud tenant identity** | Tenant admin during IdP/federation outage. | Dependency independence, privileges, cloud-specific monitoring. |
+| **Local/built-in recovery account** | Repair OS/directory during account lockout. | Host scope, credential custody, network path, and rotation. |
+| **PAM break-glass session** | Monitored admin session opened after emergency approval. | Does PAM work; if PAM breaks, what is the fallback? |
+| **Temporary privileged role/JIT** | Role active for a 30-minute limit. | Eligibility, approval, TTL, target revocation, and stale sessions. |
+| **Offline emergency kit** | Sealed documents/secrets for recovery. | Custody, dual control, integrity, accessibility while offline. |
+| **Emergency workload identity** | Automated recovery tasks touching infrastructure. | Owner, token trust, audience/scope, rotation, and decommissioning. |
+| **Vendor-supported recovery process** | Restoring control with vendor support. | Preconditions, contacts, timelines, evidence—never assume capability. |
 
-Các mô hình có thể kết hợp. Không nên ép mọi tình huống dùng một account Global Admin vĩnh viễn.
+Models can be combined. Never force every scenario onto one permanent Global Admin account.
 
-### 3.1. Emergency access không đồng nghĩa “bypass mọi policy”
+### 3.1. Emergency Access Does Not Mean "Bypass All Policies"
 
-Một cơ chế cứu hộ được thiết kế tốt vẫn phải:
+A well-designed rescue mechanism still requires:
 
-- Xác định identity và nguồn trách nhiệm.
-- Có trigger/mục đích rõ.
-- Giới hạn quyền nếu kỹ thuật cho phép.
-- Duy trì telemetry độc lập hoặc kiểm soát bù trừ.
-- Kiểm soát expiry và thu hồi.
-- Tuân thủ yêu cầu nhà cung cấp và security policy.
+- Clear identity and accountability source.
+- Explicit trigger/purpose.
+- Privilege limits where technically feasible.
+- Independent telemetry or compensating controls.
+- Expiry and revocation controls.
+- Alignment with provider requirements and security policy.
 
-Khi một điều kiện bình thường không thể dùng trong outage, phương án thay thế phải được **phê duyệt trước và kiểm thử**, không tự ý bỏ xác thực để đạt availability.
+When normal controls cannot operate during an outage, alternatives must be **pre-approved and tested**, rather than dropping authentication solely for availability.
 
-## 4. Tiêu chí thành công phải được định nghĩa trước
+## 4. Success Criteria Must Be Defined Upfront
 
-Trước khi diễn tập, tổ chức cần có **emergency access contract** cho từng loại tài nguyên.
+Before running a drill, establish an **emergency access contract** per resource class.
 
-### 4.1. Thành phần của contract
+### 4.1. Contract Components
 
-| Thuộc tính | Nội dung mẫu |
+| Attribute | Sample Value |
 |---|---|
 | `scenarioId` | `EA-IDP-OUTAGE-01`. |
 | `incidentClass` | IdP unavailable. |
 | `targetSystem` | Identity administration staging/DR. |
-| `recoveryAction` | Xem và sửa policy thử nghiệm được cho phép. |
-| `eligibleOperators` | Danh sách/cấp vai trò emergency operators. |
-| `authorizedTrigger` | Incident được xác nhận theo quy trình. |
-| `approval/custody` | Dual control hoặc chế độ khác theo risk policy. |
-| `authenticationAssurance` | Cơ chế tin cậy được hệ thống hỗ trợ. |
-| `scope/TTL` | Quyền giới hạn theo target và thời gian. |
-| `independentDependencies` | Những dịch vụ phải sẵn ngay khi IdP/PAM lỗi. |
-| `alertEvidence` | Người nhận alert, correlation ID và thời hạn. |
-| `revoke/reseal` | Những bước đóng quyền, đổi secret và kiểm chứng. |
-| `failCriteria` | Không login được, vượt scope, thiếu audit, không revoke. |
-| `cleanupOwner` | Người chịu trách nhiệm sau diễn tập. |
+| `recoveryAction` | Inspect and update permitted test policy. |
+| `eligibleOperators` | Emergency operator roster/role tier. |
+| `authorizedTrigger` | Confirmed incident per workflow. |
+| `approval/custody` | Dual control or mode per risk policy. |
+| `authenticationAssurance` | System-supported trusted mechanism. |
+| `scope/TTL` | Privileges bounded by target and time. |
+| `independentDependencies` | Services required available during IdP/PAM failure. |
+| `alertEvidence` | Alert recipients, correlation ID, and latency limits. |
+| `revoke/reseal` | Closure steps, secret rotation, and verification. |
+| `failCriteria` | Login failure, scope breach, missing audit, failed revoke. |
+| `cleanupOwner` | Accountable owner post-drill. |
 
-### 4.2. Một bài test phải có cả positive và negative criteria
+### 4.2. Tests Require Both Positive and Negative Criteria
 
-**Positive acceptance:** operator hợp lệ, trong điều kiện emergency được khai báo, thực hiện **một hành động recovery test được phép**.
+**Positive acceptance:** an authorized operator, under a declared emergency, executes **a permitted recovery test action**.
 
-**Negative acceptance:** actor không được chỉ định, không có incident hợp lệ, dùng sai tenant, sai scope hoặc dùng credential đã hết hạn **không được quyền**.
+**Negative acceptance:** unappointed actors, missing valid incidents, wrong tenants, out-of-scope actions, or expired credentials **receive no access**.
 
-**Closure acceptance:** mọi quyền/phiên/credential phát sinh bởi bài test đã xử lý; role ở target đúng desired state, audit và alert đủ bằng chứng.
+**Closure acceptance:** all drill-created privileges/sessions/credentials are cleaned up; target roles match desired state; audits and alerts hold complete evidence.
 
-Không thể báo PASS nếu positive thành công nhưng negative bị mở quyền.
+Never score PASS if positive checks succeed while negative checks fail open.
 
-## 5. Phân loại bài diễn tập theo mức độ can thiệp
+## 5. Classifying Drills by Level of Intervention
 
-### 5.1. Tabletop exercise
+### 5.1. Tabletop Exercise
 
-Đội incident response đi qua runbook và giả lập quyết định:
+The incident response team walks through runbooks and simulates decisions:
 
-- Ai tuyên bố incident?
-- Ai nắm quyền mở kit?
-- Operator đang ở đâu và liên hệ bằng gì khi SSO/chat nội bộ lỗi?
-- Ai phê duyệt nếu manager vắng mặt?
-- Làm thế nào bảo toàn log và xử lý secret sau sự cố?
-- Nếu người được chỉ định đã Leaver thì ai thay?
+- Who declares the incident?
+- Who holds authority to open the kit?
+- Where are operators and how do we reach them if SSO/internal chat fail?
+- Who approves if managers are unavailable?
+- How are logs preserved and secrets handled post-incident?
+- If a designated person is a Leaver, who replaces them?
 
-**Ưu điểm:** rủi ro kỹ thuật thấp, kiểm tra được people/process.
+**Strengths:** low technical risk; tests people and processes.
 
-**Giới hạn:** không chứng minh credential hiện dùng được hoặc target thực thi quyền.
+**Limitations:** does not prove credentials still work or targets enforce privileges.
 
-### 5.2. Sandbox functional drill
+### 5.2. Sandbox Functional Drill
 
-Dùng tenant/test environment cô lập với **identity, role và resource giả**:
+Uses an isolated tenant/test environment with **synthetic identities, roles, and resources**:
 
-- Kiểm authentication fallback.
-- Kiểm có quyền hành động recovery đã chọn.
-- Kiểm unauthorized DENY.
-- Kiểm event/alert/audit.
-- Kiểm revoke, rotation và readback.
+- Verify fallback authentication.
+- Verify selected recovery actions succeed.
+- Verify unauthorized actions return DENY.
+- Verify events/alerts/audits.
+- Verify revocation, rotation, and readbacks.
 
-**Giới hạn:** staging có thể không tái tạo đúng phụ thuộc, network hoặc security policy production.
+**Limitations:** staging may not mirror exact production dependencies, networks, or security policies.
 
-### 5.3. DR environment exercise
+### 5.3. DR Environment Exercise
 
-Dùng môi trường disaster recovery được phê duyệt, mô phỏng outage ở các dependency chính, đồng thời xác minh recovery path có thể làm việc trong điều kiện gần thực tế.
+Uses an approved disaster recovery environment, simulating outages of primary dependencies while verifying the recovery path works under near-realistic conditions.
 
-Cần kiểm **cấu hình, routing, identity trust, secret custody, network và con người**, không chỉ một test endpoint.
+Inspect **configs, routing, identity trusts, secret custody, networks, and people**—not just a single test endpoint.
 
-### 5.4. Production controlled validation
+### 5.4. Production Controlled Validation
 
-Một số khả năng chỉ chứng minh được trên production hoặc tài khoản tenant thật. Khi đó:
+Some capabilities can only be proven in production or real tenant accounts. When doing so:
 
-- Phải có phê duyệt cụ thể, change window và scope.
-- Dùng action **read-only/harmless** nếu đủ để xác nhận quyền.
-- Không phá IdP, xóa account admin hay sửa policy bảo mật thật chỉ để test.
-- Có observer, stop conditions và rollback/recovery đã kiểm.
-- Không phát tán secret trong ticket, log hoặc chat.
-- Thu hồi quyền và readback ngay sau phần test.
+- Obtain explicit approval, change windows, and narrow scope.
+- Prefer **read-only/harmless** actions if sufficient to confirm privileges.
+- Never break IdP, delete admin accounts, or alter live security policies solely to test.
+- Maintain observers, stop conditions, and verified rollback/recovery plans.
+- Never leak secrets in tickets, logs, or chats.
+- Revoke privileges and read back immediately post-test.
 
-**Không có yêu cầu phải làm gián đoạn production.** Test hạn chế phạm vi nhưng mô tả đúng giới hạn bằng chứng vẫn có giá trị.
+**There is no requirement to disrupt production.** Scoped tests that honestly state evidentiary boundaries remain valuable.
 
-### 5.5. Kết hợp nhiều cấp
+### 5.5. Combining Levels
 
-Một chương trình hợp lý có thể dùng:
+A balanced program uses:
 
-1. Tabletop cho quy trình tổ chức.
-2. Sandbox cho logic, security negative và TTL.
-3. DR exercise cho kịch bản mất phụ thuộc.
-4. Production-safe check chỉ khi cần chứng minh cấu hình thật và có phê duyệt.
+1. Tabletops for organizational workflows.
+2. Sandboxes for logic, negative security checks, and TTLs.
+3. DR exercises for dependency-loss scenarios.
+4. Production-safe checks only when needed to prove live config with approval.
 
-Không đánh đồng PASS tabletop với PASS của full recovery path.
+Never equate a tabletop PASS with a full recovery-path PASS.
 
-## 6. Phê duyệt, phạm vi và điều kiện an toàn khi test
+## 6. Approval, Scope, and Safety Conditions for Testing
 
-### 6.1. Hồ sơ phê duyệt diễn tập
+### 6.1. Drill Approval Record
 
-Một bài test nên có:
+A test record should specify:
 
-- Sponsor và test owner.
-- Systems/tenants/accounts trong scope.
-- Ngày/giờ và cửa sổ thực hiện.
-- Mục đích và kịch bản mô phỏng cụ thể.
-- Những thao tác **được phép và tuyệt đối không được làm**.
-- Nhân sự trực, operator, observer, independent verifier.
-- Cơ chế incident coordination khi bài test tạo sự cố ngoài dự kiến.
-- Stop conditions và người có quyền dừng.
-- Rollback/reseal/credential rotation plan.
-- Kênh liên lạc ngoài IdP nếu cần.
-- Risk acceptance cho những giới hạn không thể kiểm trực tiếp.
+- Sponsor and test owner.
+- In-scope systems/tenants/accounts.
+- Date/time and execution window.
+- Specific purpose and simulated scenario.
+- Actions **permitted and strictly forbidden**.
+- On-call staff, operators, observers, and independent verifiers.
+- Incident coordination mechanism if a drill triggers unexpected disruption.
+- Stop conditions and who holds kill authority.
+- Rollback/resealing/credential-rotation plan.
+- Out-of-band communication channels if needed.
+- Risk acceptance for limits that cannot be tested directly.
 
-### 6.2. Stop conditions
+### 6.2. Stop Conditions
 
-Dừng bài kiểm ngay khi:
+Abort the test immediately if:
 
-- Phạm vi thay đổi vượt phê duyệt.
-- Có dấu hiệu tác động tới dữ liệu/người dùng thật ngoài kế hoạch.
-- Cơ chế khôi phục/rollback không còn sẵn sàng.
-- Credential bị lộ hoặc copy ra kênh không được phép.
-- Operator/observer không thể xác định quyền đang active.
-- Cảnh báo an toàn quan trọng không hoạt động khi policy yêu cầu.
-- Trạng thái target không thể xác minh và việc tiếp tục có thể tăng rủi ro.
+- Changes exceed approved scope.
+- Unplanned impact hits real users/data.
+- Rollback/recovery mechanisms become unavailable.
+- Credentials leak or get copied into unauthorized channels.
+- Operators/observers cannot tell which privileges are active.
+- Critical security alerts fail to fire when policy requires them.
+- Target state turns unverifiable and continuing increases risk.
 
-**Dừng test không có nghĩa xóa bằng chứng.** Phải giữ log, triage và xử lý quyền đã mở.
+**Stopping a test does not mean erasing evidence.** Preserve logs, triage, and close opened privileges.
 
-### 6.3. Tách danh tính người kiểm thử và người xác minh
+### 6.3. Separating Tester and Verifier Identities
 
-Khi policy yêu cầu độc lập, một người không nên vừa:
+Where policy mandates independence, one person must not simultaneously:
 
-- Kích hoạt quyền cứu hộ.
-- Sửa cấu hình bảo mật.
-- Tự xác nhận recording/log đầy đủ.
-- Tự đánh dấu quyền đã thu hồi.
+- Activate rescue privileges.
+- Edit security configurations.
+- Self-confirm log/recording completeness.
+- Self-mark privileges revoked.
 
-Independent verifier kiểm bằng chứng từ PAM/IdP/target trong phạm vi được ủy quyền. SoD và dual control giúp giảm khả năng tự hợp thức hóa hành động.
+An independent verifier checks PAM/IdP/target evidence within authorized scope. SoD and dual control reduce the risk of self-ratifying actions.
 
-## 7. Chuẩn bị bài test: những điều phải có trước giờ diễn tập
+## 7. Test Preparation: Prerequisites Before Drill Time
 
-### 7.1. Readiness checklist
+### 7.1. Readiness Checklist
 
-- Tài khoản cứu hộ có owner, mục đích và inventory ID.
-- Recovery identity còn hợp lệ theo policy, không bị vô hiệu hóa ngoài ý muốn.
-- Chứng thực/secret được cất theo quy trình an toàn, có người giữ được chỉ định.
-- Thông tin liên hệ emergency operator và backup contacts còn đúng.
-- Runbook và dependency graph cập nhật.
-- Quyền target đủ **để hoàn thành hành động recovery test**, không giả định bởi tên role.
-- Đường network/bastion/console phục hồi đã được xem xét.
-- Audit/alert destination, retention và viewers được xác định.
-- Quy trình đóng quyền, rotation/reseal và readback đã chuẩn bị.
-- Sandbox/DR fixtures được tạo sẵn; không dùng dữ liệu nhạy cảm thật không cần thiết.
-- Ticket/incident giả lập được dán nhãn **DRILL** rõ để tránh nhầm sự cố thật.
-- Risk owner phê duyệt phương án fallback nếu một bước không kiểm được.
+- Rescue account has an owner, purpose, and inventory ID.
+- Recovery identity remains policy-valid and not inadvertently disabled.
+- Authenticators/secrets stored per custody procedures with named custodians.
+- Emergency operator and backup contact details are current.
+- Runbooks and dependency graphs are up to date.
+- Target privileges suffice **to complete the recovery test action**, not assumed from role names.
+- Recovery network/bastion/console routes reviewed.
+- Audit/alert destinations, retention, and viewers identified.
+- Closure, rotation/resealing, and readback procedures prepared.
+- Sandbox/DR fixtures created; avoid unnecessary real sensitive data.
+- Simulated tickets/incidents clearly labeled **DRILL** to prevent confusion with real outages.
+- Risk owner approved fallback handling if any step cannot be tested.
 
-### 7.2. Kiểm dữ liệu và quan hệ trong JML
+### 7.2. Checking JML Data and Relationships
 
-Trước test cần đối chiếu:
+Prior to testing, reconcile:
 
-- Ai đang là **emergency operator**?
-- Ai từng là operator nhưng đã **Mover/Leaver**?
-- Có tài khoản phụ hoặc shared credential mà người cũ biết không?
-- Người quản lý/approver còn ACTIVE và có thẩm quyền không?
-- Service account dùng cho recovery còn workload owner không?
-- Có exception đã hết hạn, role eligible tồn dư hoặc local accounts ngoài inventory không?
+- Who are current **emergency operators**?
+- Who used to be operators yet underwent **Mover/Leaver**?
+- Are there secondary accounts or shared credentials known by former staff?
+- Are managers/approvers still ACTIVE with authority?
+- Do recovery service accounts still have workload owners?
+- Are there expired exceptions, leftover eligible roles, or uninventoried local accounts?
 
-Một quy trình chạy đúng về mặt kỹ thuật nhưng **chỉ người đã nghỉ việc mới có credential** là không đạt readiness.
+A technically working workflow where **only departed employees know the credentials** fails readiness.
 
-## 8. Mô hình phụ thuộc và khả năng phục hồi
+## 8. Dependency Models and Resilience
 
-### 8.1. Dependency graph
+### 8.1. Dependency Graph
 
 ```mermaid
 flowchart LR
@@ -296,51 +296,51 @@ flowchart LR
     NET --> TARGET
     TARGET --> AUD["Independent audit/alert"]
     VAULT["Vault / Emergency kit"] --> AUTH
-    IDP["Normal IdP"] -. "Phụ thuộc cần đánh giá" .-> PATH
-    PAM["Normal PAM"] -. "Phụ thuộc cần đánh giá" .-> PATH
+    IDP["Normal IdP"] -. "Dependency to evaluate" .-> PATH
+    PAM["Normal PAM"] -. "Dependency to evaluate" .-> PATH
     COMM["Out-of-band communication"] --> OP
 ```
 
-Đường chấm là **phụ thuộc phải xác minh**, không có nghĩa mọi phương án emergency nên độc lập hoàn toàn với tất cả dịch vụ. Mục tiêu là có phương án hợp lệ cho **những lỗi trong threat model**.
+Dashed lines represent **dependencies requiring verification**—not a claim that every emergency option must be wholly independent of every service. The aim is having valid options for **every threat-model failure**.
 
-### 8.2. Dependency mapping
+### 8.2. Dependency Mapping
 
-| Thành phần | Khi hoạt động thường | Khi emergency | Test cần chứng minh |
+| Component | Normal Operations | During Emergency | What Testing Must Prove |
 |---|---|---|---|
-| IdP | Xác thực admin SSO. | Có thể unavailable. | Phương án không khóa bởi outage IdP. |
-| MFA | Chứng minh yếu tố thứ hai. | Có thể gặp lỗi riêng. | Cơ chế được phê duyệt và kiểm soát bù trừ nếu phụ thuộc này lỗi. |
-| PAM | Cấp JIT/broker session. | Có thể unavailable. | Recovery path thích hợp và audit ngoài PAM khi cần. |
-| Secret vault | Cung cấp credential an toàn. | Có thể unavailable. | Escrow/recovery design hoạt động, được bảo vệ. |
-| Network/VPN | Kết nối quản trị. | Có thể mất tuyến. | Đường quản trị thay thế đúng phạm vi. |
-| Communication | Gọi approver/on-call. | Chat/email SSO có thể lỗi. | Liên hệ ngoài băng phù hợp. |
-| Target IAM | Thực thi role/grant. | Có thể lỗi một phần. | Hành động tối thiểu để phục hồi và cách đóng quyền. |
-| Audit platform | Thu log/alert. | Có thể chậm hoặc thiếu. | Evidence dự phòng và reconciliation khi phục hồi. |
+| IdP | Authenticates SSO admins. | May be unavailable. | Path does not lock out during IdP outage. |
+| MFA | Verifies second factor. | May fail independently. | Approved mechanism and compensating controls if this dependency fails. |
+| PAM | Issues JIT/brokered sessions. | May be unavailable. | Valid recovery path and non-PAM auditing when needed. |
+| Secret vault | Supplies secrets securely. | May be unavailable. | Escrow/recovery design functions and remains protected. |
+| Network/VPN | Admin connectivity. | Routes may drop. | Scoped alternate admin path works. |
+| Communication | Reaches approvers/on-call. | SSO chat/email may fail. | Appropriate out-of-band contacts work. |
+| Target IAM | Enforces roles/grants. | May partially fail. | Minimum recovery actions and privilege closure work. |
+| Audit platform | Collects logs/alerts. | May lag or drop. | Fallback evidence and post-recovery reconciliation work. |
 
-### 8.3. “Không có điểm lỗi chung” phải được chứng minh
+### 8.3. "No Common Point of Failure" Must Be Proven
 
-Nếu emergency account đăng nhập bằng cloud identity nội bộ nhưng chính sách tenant chặn account đó bằng cùng Conditional Access rule bị cấu hình sai, cơ chế vẫn có thể lỗi chung. Test phải mô phỏng **những policy phụ thuộc đã được xác định** trong môi trường phù hợp.
+If an emergency account signs in via cloud identity yet tenant policies block it via the same misconfigured Conditional Access rule, both fail together. Tests must simulate **identified policy dependencies** in safe environments.
 
-Không tạo tài khoản “không thể giám sát, không thể thu hồi” chỉ để đạt độc lập; đó sẽ là cửa hậu ngoài quản trị.
+Never create an "unmonitorable, unrevocable" account just for independence; that becomes an ungoverned backdoor.
 
-## 9. Luồng end-to-end của một bài kiểm thử
+## 9. End-to-End Flow of a Test Drill
 
-### 9.1. Các bước
+### 9.1. Steps
 
-1. **Authorize drill:** có change/ticket và scope rõ.
-2. **Establish baseline:** readback các role, active sessions, credentials và alerts trước test.
-3. **Declare drill condition:** xác nhận kịch bản mô phỏng, đánh dấu không phải incident thật.
-4. **Validate operator:** đối chiếu danh tính và authority theo quy trình khẩn cấp.
-5. **Exercise access path:** mở phiên/quyền đúng cơ chế trong phạm vi được phép.
-6. **Perform safe recovery action:** một thao tác test nhỏ nhưng đủ chứng minh capability.
-7. **Run negative checks:** actor/scope/TTL không phù hợp phải bị từ chối.
-8. **Verify monitoring:** alert/audit đến kênh độc lập, correlation ID đầy đủ.
-9. **Close emergency:** kết thúc phiên, vô hiệu hóa grant, revoke hoặc reseal theo policy.
-10. **Rotate credentials when required:** xử lý secret đã được sử dụng/tiết lộ.
-11. **Read back effective access:** kiểm target, token/session/credential liên quan.
-12. **Review evidence:** independent verifier chấm PASS/FAIL/INCONCLUSIVE.
-13. **Post-drill actions:** remediation owners, update runbook, kiểm tái diễn.
+1. **Authorize drill:** clear change/ticket and scope.
+2. **Establish baseline:** read back roles, active sessions, credentials, and alerts pre-test.
+3. **Declare drill condition:** confirm simulated scenario; mark non-production incident.
+4. **Validate operator:** verify identity and authority per emergency workflow.
+5. **Exercise access path:** open session/privileges via proper mechanism within scope.
+6. **Perform safe recovery action:** small test action sufficient to prove capability.
+7. **Run negative checks:** wrong actor/scope/TTL must be denied.
+8. **Verify monitoring:** alerts/audits reach independent channels with full correlation IDs.
+9. **Close emergency:** end sessions, disable grants, revoke or reseal per policy.
+10. **Rotate credentials when required:** handle used/exposed secrets.
+11. **Read back effective access:** inspect targets, tokens/sessions/credentials.
+12. **Review evidence:** independent verifier scores PASS/FAIL/INCONCLUSIVE.
+13. **Post-drill actions:** remediation owners, runbook updates, retest verification.
 
-### 9.2. Sơ đồ trình tự
+### 9.2. Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -369,20 +369,20 @@ sequenceDiagram
     V->>IC: PASS / FAIL / INCONCLUSIVE + evidence
 ```
 
-Đây là luồng logic. Trong một IdP outage thật, audit/alert có thể tới kênh khác hoặc đến muộn; bài test phải xác định **nguồn và giới hạn bằng chứng**.
+This is a logical flow. In a real IdP outage, audits/alerts may arrive via alternate channels or lag; tests must document **evidence sources and limitations**.
 
-## 10. Kiểm thử tính khả dụng khi IdP/SSO lỗi
+## 10. Testing Availability During IdP/SSO Outages
 
-### 10.1. Những khả năng cần xác minh
+### 10.1. Capabilities to Verify
 
-- Emergency operator có thể mở tài nguyên/phần quản trị cần phục hồi mà không phụ thuộc đường SSO lỗi.
-- Cơ chế xác thực fallback là cơ chế **được nhà cung cấp hỗ trợ và tổ chức phê duyệt**.
-- Emergency principal không bị một rule misconfiguration phổ biến khóa cùng lúc.
-- Identity của operator có thể được truy vết trong audit hoặc custody record.
-- Các thao tác khôi phục dùng quyền phù hợp mà không mở tenant/environment khác.
-- Sau phục hồi, tài khoản cứu hộ được quay về trạng thái sử dụng hạn chế.
+- Emergency operators can reach recoverable admin consoles without relying on the broken SSO path.
+- Fallback authentication is **provider-supported and organizationally approved**.
+- Emergency principals are not locked out concurrently by common rule misconfigurations.
+- Operator identities remain traceable in audit or custody records.
+- Recovery operations use scoped privileges without opening other tenants/environments.
+- Post-recovery, the rescue account returns to restricted status.
 
-### 10.2. Kịch bản sandbox
+### 10.2. Sandbox Scenario
 
 ```text
 Scenario:
@@ -390,183 +390,183 @@ Scenario:
   Emergency path   -> AVAILABLE
 
 Expected:
-  1. Normal SSO test login bị thất bại theo kịch bản.
-  2. Operator đúng authority mở được emergency console.
-  3. Recovery test action thành công trên test resource.
-  4. Người không có authority bị chặn.
-  5. Alert/audit có correlation đến drill.
-  6. Sau close, quyền/phiên ngoài policy không còn.
+  1. Normal SSO test login fails as simulated.
+  2. Authorized operator opens emergency console.
+  3. Recovery test action succeeds on test resource.
+  4. Unauthorized users are blocked.
+  5. Alerts/audits correlate to the drill.
+  6. Post-closure, out-of-policy privileges/sessions vanish.
 ```
 
-Nếu không thể mô phỏng IdP outage an toàn, có thể **test độc lập từng tuyến** và ghi **phần chưa chứng minh**. Không tuyên bố đã vượt qua IdP outage khi IdP vẫn là dependency không được kiểm tra.
+If simulating an IdP outage safely is impossible, **test segments independently** and document **unproven portions**. Never claim IdP-outage resilience while IdP remains an untested dependency.
 
-### 10.3. Không nhầm tình trạng một phiên SSO đang tồn tại
+### 10.3. Do Not Confuse a Pre-Existing SSO Session
 
-Một operator có session được tạo từ trước có thể vẫn vào được console khi IdP outage, nhưng **không chứng minh người trực dự phòng có thể đăng nhập mới** lúc session cũ hết hạn. Test cần phân biệt:
+An operator holding an existing session might still reach a console during an IdP outage, yet **that fails to prove backup responders can sign in fresh** once old sessions expire. Tests must separate:
 
-- Normal login mới.
-- Session ứng dụng đã tồn tại.
-- Emergency login mới.
-- Token/credential có hạn.
-- Recovery sau khi toàn bộ session hết hiệu lực.
+- Fresh normal login.
+- Pre-existing app session.
+- Fresh emergency login.
+- Bounded tokens/credentials.
+- Recovery after all prior sessions expire.
 
-## 11. Kiểm thử trường hợp MFA provider lỗi
+## 11. Testing MFA Provider Outages
 
-### 11.1. Phân loại lỗi MFA
+### 11.1. Types of MFA Failures
 
-Có thể là:
+Could include:
 
-- Thiết bị của một operator bị mất.
-- Push service của một nhà cung cấp lỗi.
+- One operator's hardware device is lost.
+- Vendor push service goes down.
 - SMS/telecom unavailable.
-- Authentication platform không gửi được challenge.
-- Một loại authenticator không hoạt động.
-- Sự cố xác thực lan đến toàn bộ nhân sự trực.
+- Authentication platform fails to emit challenges.
+- One authenticator class malfunctions.
+- Authentication disruption hits all on-call personnel.
 
-**Không suy ra rằng phải tắt MFA cho mọi tài khoản quản trị.** Phải thiết kế cơ chế emergency phù hợp, giảm phụ thuộc chung và có giám sát/kiểm soát bù trừ theo mức rủi ro.
+**Never conclude MFA should be turned off for all admins.** Design appropriate emergency options reducing shared dependencies, backed by risk-aligned monitoring/compensating controls.
 
-### 11.2. Tiêu chí test
+### 11.2. Test Criteria
 
-- Người không có authority vẫn không thể truy cập.
-- Người có authority có phương án khôi phục đã được duyệt.
-- Không dựa vào một thiết bị/nhân sự duy nhất.
-- Credential hoặc recovery factor không được lưu trong ticket/chat thường.
-- Việc sử dụng được alert/review.
-- Không tạo bypass MFA thường trực cho tài khoản bình thường.
-- Cơ chế recovery được reseal/rotate khi yêu cầu.
+- Unauthorized users remain blocked.
+- Authorized personnel have an approved recovery option.
+- Avoid reliance on a single device or single person.
+- Never store credentials or recovery factors in ordinary tickets/chats.
+- Usage triggers alerts/reviews.
+- Never create permanent MFA bypasses for normal accounts.
+- Recovery mechanisms are resealed/rotated when required.
 
-### 11.3. Authentication context và step-up
+### 11.3. Authentication Context and Step-Up
 
-Khi IdP hoạt động, hệ thống có thể dựa vào SAML AuthnContext hoặc OIDC `acr`/`amr`/` để xác nhận mức authentication. Nhưng các claim này chỉ có ý nghĩa khi có **trust và mapping phù hợp**.
+When the IdP works, systems may check SAML `AuthnContext` or OIDC `acr`/`amr` to verify authentication assurance. Yet these claims carry meaning only with **proper trust and mappings**.
 
-Khi IdP không hoạt động, emergency path không được tin một header `mfa=true` do người dùng tự gửi. Bài test negative phải thử trường hợp client tự khai trạng thái xác thực và xác minh PEP từ chối nếu không có proof được chấp nhận.
+When the IdP is down, emergency paths must never trust a user-supplied `mfa=true` header. Negative tests must send client-forged auth claims and verify PEPs reject without accepted proof.
 
-## 12. Kiểm thử khi PAM, vault hoặc session broker không sẵn sàng
+## 12. Testing When PAM, Vault, or Session Broker Is Unavailable
 
-### 12.1. Vấn đề vòng phụ thuộc
+### 12.1. Circular Dependency Problem
 
-Một doanh nghiệp lưu credential khôi phục PAM **bên trong chính vault PAM**. Nếu vault lỗi, operator không thể lấy key để sửa vault.
+An enterprise stores PAM recovery credentials **inside that very PAM vault**. When the vault fails, operators cannot retrieve the key to fix the vault.
 
-Test cần hỏi:
+Tests must ask:
 
-- Recovery secret/custody nằm ở đâu?
-- Có thể lấy đúng lúc khi PAM/vault không chạy không?
-- Ai có thể lấy và cần những bước độc lập nào?
-- Có cách xác minh integrity và tránh secret bị sao chép không?
-- Credential ấy có thể dùng ở target trong scope cứu hộ không?
-- Sau dùng, phải rotate/reseal những gì?
+- Where do recovery secrets/custody live?
+- Can they be retrieved promptly while PAM/vault are down?
+- Who can retrieve them and which independent steps are needed?
+- How are integrity verified and secret copies prevented?
+- Do those credentials work on targets within rescue scope?
+- Post-use, what must rotate/reseal?
 
-### 12.2. Phân biệt vault checkout và target authentication
+### 12.2. Separate Vault Checkout from Target Authentication
 
-Một bài test chỉ có log “checkout successful” chưa chứng minh credential còn hợp lệ tại target. Cần một **thao tác không phá hoại** trên tài nguyên thử nghiệm và readback khi thích hợp.
+Logs showing only "checkout successful" do not prove the credential still authenticates at the target. Run a **non-destructive test action** on a test resource and read back where suitable.
 
-Ngược lại, nếu target chấp nhận credential dù PAM policy không cho phép, có thể tồn tại **đường bypass** cần ghi risk finding, không đơn thuần chấm PASS vì login được.
+Conversely, if targets accept credentials when PAM policy forbids it, flag a **bypass risk finding** rather than passing simply because login worked.
 
-### 12.3. Khi broker không ghi được phiên
+### 12.3. When Brokers Fail to Record Sessions
 
-Không nên tự cho rằng mọi thao tác không còn cần audit. Có thể cần:
+Never assume operations no longer need audits. Options include:
 
 - Target-side audit logs.
-- Independent observer.
-- Video/console records theo quy định và không để lộ secret.
-- Correlation theo incident/time/operator/host.
-- Backfill vào audit store khi hệ thống phục hồi.
-- Post-event independent review.
+- Independent observers.
+- Policy-compliant console/video captures without exposing secrets.
+- Correlation by incident/time/operator/host.
+- Backfilling into audit stores post-recovery.
+- Independent post-event reviews.
 
-**Nguồn thay thế phải được thiết kế trước**; việc “người vận hành sẽ kể lại sau” không đủ với những hành động nhạy cảm.
+**Alternate sources must be planned upfront**; "the operator will recount from memory later" fails for sensitive actions.
 
-## 13. Kiểm thử mạng, bastion và quyền trên target
+## 13. Testing Networks, Bastions, and Target Permissions
 
-### 13.1. Emergency login thành công chưa đủ
+### 13.1. Successful Emergency Login Is Not Enough
 
-Một operator có thể vào web portal nhưng không chạm được target do:
+An operator may enter a web portal yet fail to reach targets due to:
 
-- VPN hoặc bastion outage.
-- DNS/route sai.
-- Chính sách firewall chặn đường recovery.
-- Certificate TLS hết hạn.
-- Target role không cho phép action phục hồi.
-- Cloud policy có explicit deny hoặc permission boundary.
-- Phiên được cấp nhưng scope sai tenant.
-- Target không đủ khả dụng để xác minh.
+- VPN or bastion outage.
+- Broken DNS/routing.
+- Firewall rules blocking recovery paths.
+- Expired TLS certificates.
+- Target role missing recovery action permissions.
+- Cloud policies having explicit denies or permission boundaries.
+- Session issued for the wrong tenant scope.
+- Target too degraded to verify.
 
-Bài test cần gắn với **recovery action có thể kiểm chứng** (ví dụ đọc cấu hình thử nghiệm hoặc sửa một tài nguyên test được phép) thay vì chỉ “đã login”.
+Tests must tie to **verifiable recovery actions** (e.g., reading a test config or updating an approved test setting) rather than merely "logged in."
 
-### 13.2. Kiểm phạm vi/tenant
+### 13.2. Testing Scope and Tenants
 
-Nếu một emergency identity được phép sửa policy trong tenant A, test cần xác minh không tự mở quyền trong tenant B. Với môi trường nhiều cloud account/subscription, cùng một tên role không chứng minh cùng quyền.
+If an emergency identity can edit policies in tenant A, tests must confirm it does not unlock tenant B. Across multiple cloud accounts/subscriptions, matching role names do not guarantee identical permissions.
 
-Một số nền tảng có emergency admin quyền rất rộng theo thiết kế. Khi không thể thu hẹp permission trực tiếp, phải áp **compensating controls và giám sát độc lập**, không ghi là có resource scope enforcement nếu không tồn tại.
+Some platforms give emergency admins broad rights by design. Where permissions cannot be narrowed directly, apply **compensating controls and independent monitoring**, never falsely claiming resource-scope enforcement exists.
 
-### 13.3. An toàn cho production
+### 13.3. Production Safety
 
-Không cố ý xóa firewall rules production, vô hiệu hóa identity tenant thật hoặc đổi quyền root để “xem có phục hồi được không” trừ khi có chương trình thay đổi được phê duyệt đặc biệt và kiểm soát đầy đủ. Dùng DR/staging hoặc những test actions vô hại để giảm khả năng gây sự cố mới.
+Never deliberately wipe production firewall rules, disable live tenant identities, or alter root privileges "just to see if we recover" without a specially approved, tightly controlled change program. Prefer DR/staging or harmless read/test actions to avoid causing new outages.
 
-## 14. Kiểm thử bảo mật: chỉ người hợp lệ được mở quyền
+## 14. Security Testing: Only Authorized Personnel Can Open Access
 
-Khả dụng là một nửa bài toán. Nửa còn lại là ngăn một người tùy ý gọi “khẩn cấp” để vượt phân quyền.
+Availability is half the problem. The other half is stopping anyone from casually claiming "emergency" to bypass authorization.
 
-### 14.1. Negative-case matrix
+### 14.1. Negative-Case Matrix
 
-| Test ID | Trường hợp | Expected |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| `EA-NEG-01` | Actor không nằm trong emergency operator roster. | DENY/không cung cấp credential. |
-| `EA-NEG-02` | Operator đã Leaver nhưng được cache trong roster. | DENY theo lifecycle policy. |
-| `EA-NEG-03` | Operator Mover mất thẩm quyền. | Không cho dùng role cũ. |
-| `EA-NEG-04` | Request không có incident/trigger hợp lệ. | Không kích hoạt hoặc require authorized review. |
-| `EA-NEG-05` | Người yêu cầu tự gửi `emergency=true`. | Không tin client-supplied flag. |
-| `EA-NEG-06` | Dùng credential sai tenant/environment. | Không vượt phạm vi đã thiết kế. |
-| `EA-NEG-07` | Self-approval khi policy yêu cầu dual control. | Không kích hoạt. |
-| `EA-NEG-08` | Delegate/approver hết hạn. | Không chấp nhận quyết định. |
-| `EA-NEG-09` | Reuse approval cho action/scope khác. | DENY hoặc reapproval. |
-| `EA-NEG-10` | Dùng token/session sau close/expiry. | Action nhạy cảm bị chặn. |
-| `EA-NEG-11` | Credential cũ sau rotation. | Target từ chối sau cửa sổ chuyển đổi theo policy. |
-| `EA-NEG-12` | Tài khoản thường cố kích hoạt role emergency. | DENY theo policy. |
-| `EA-NEG-13` | Login hoặc activation không sinh cảnh báo bắt buộc. | Test FAIL. |
-| `EA-NEG-14` | API dùng ID Token như access token. | Resource server từ chối token sai loại/audience. |
-| `EA-NEG-15` | Break-glass từ endpoint không cho phép theo design. | DENY hoặc alert/exception, tùy policy. |
-| `EA-NEG-16` | Replay callback/approval hết hạn. | Không mở quyền lần hai. |
+| `EA-NEG-01` | Actor not on emergency operator roster. | DENY/refuse credential release. |
+| `EA-NEG-02` | Operator is Leaver yet cached in roster. | DENY per lifecycle policy. |
+| `EA-NEG-03` | Operator Mover lost authority. | Block using old role. |
+| `EA-NEG-04` | Request lacks valid incident/trigger. | Do not activate or require authorized review. |
+| `EA-NEG-05` | Requester supplies `emergency=true`. | Never trust client-supplied flags. |
+| `EA-NEG-06` | Credential used in wrong tenant/environment. | Cannot exceed designed boundaries. |
+| `EA-NEG-07` | Self-approval when policy requires dual control. | Do not activate. |
+| `EA-NEG-08` | Expired delegate/approver. | Reject decision. |
+| `EA-NEG-09` | Reuse approval for different action/scope. | DENY or require re-approval. |
+| `EA-NEG-10` | Use token/session post-closure/expiry. | Sensitive actions blocked. |
+| `EA-NEG-11` | Old credential post-rotation. | Target rejects after policy transition window. |
+| `EA-NEG-12` | Routine account attempts to activate emergency role. | DENY per policy. |
+| `EA-NEG-13` | Login or activation emits zero mandatory alerts. | Test FAIL. |
+| `EA-NEG-14` | API receives ID Token as access token. | Resource server rejects wrong token type/audience. |
+| `EA-NEG-15` | Break-glass from disallowed endpoint per design. | DENY or alert/exception per policy. |
+| `EA-NEG-16` | Replay expired callback/approval. | Does not open privileges twice. |
 
-### 14.2. “Có quyền khẩn cấp” không đồng nghĩa mọi action đều PERMIT
+### 14.2. "Holding Emergency Rights" Does Not Mean Every Action Returns PERMIT
 
-Một emergency operator có thể được sửa cấu hình IdP, nhưng không nhất thiết được:
+An emergency operator fixing IdP config should not necessarily be able to:
 
-- Đọc tất cả secret của doanh nghiệp.
-- Tải dữ liệu khách hàng không liên quan tới recovery.
-- Thay quyền tenant khác.
-- Xóa audit log.
-- Tạo account backdoor không thời hạn.
+- Read every secret across the enterprise.
+- Download customer data unrelated to recovery.
+- Modify other tenants' permissions.
+- Delete audit logs.
+- Create infinite backdoor accounts.
 
-Test **negative authorization** tại resource giúp xác định quyền đã được thu hẹp đến đâu và nơi nào phải dùng compensating controls.
+**Negative authorization tests** at resources establish how far privileges are narrowed and where compensating controls apply.
 
-## 15. SoD, dual control và người phê duyệt thay thế
+## 15. SoD, Dual Control, and Alternate Approvers
 
-### 15.1. Separation of Duties trong emergency
+### 15.1. Separation of Duties in Emergencies
 
-**Segregation of Duties (SoD)** có thể yêu cầu phân tách:
+**Segregation of Duties (SoD)** may separate:
 
-- Người tuyên bố incident và người phê duyệt emergency access.
-- Người mở credential kit và người dùng credential.
-- Người thực hiện thay đổi và người xác minh kết quả.
-- Người quản lý tài khoản cứu hộ và người có quyền xóa audit.
-- Người đóng emergency finding và người đã dùng break-glass.
+- Who declares the incident vs. who approves emergency access.
+- Who opens the credential kit vs. who uses the credential.
+- Who executes changes vs. who verifies outcomes.
+- Who administers rescue accounts vs. who can delete audits.
+- Who closes emergency findings vs. who used break-glass.
 
-Với hệ thống nhỏ, không phải mọi bước đều tách được hai người; cần **policy ngoại lệ có kiểm soát** và independent post-event review.
+In smaller teams, separating every step across two people is not always possible; maintain **controlled exception policies** and independent post-event reviews.
 
-### 15.2. Khi approver không thể liên hệ
+### 15.2. When Approvers Are Unreachable
 
-Một runbook nên có:
+A runbook needs:
 
-- Primary và backup approvers.
-- Delegation được phê duyệt, còn hạn.
-- Out-of-band communication phù hợp.
-- Escalation theo thời gian/risk.
-- Quy trình emergency exception nếu cơ chế bình thường không khả dụng.
-- Audit lý do dùng tuyến thay thế.
+- Primary and backup approvers.
+- Approved, unexpired delegations.
+- Suitable out-of-band communication.
+- Time-/risk-based escalation.
+- Emergency exception workflow if normal tools fail.
+- Audit rationale for taking the alternate path.
 
-Không tự chuyển sang **auto-approve vô điều kiện** chỉ để giảm thời gian chờ; đây là một fail-open về quản trị.
+Never switch to **unconditional auto-approve** just to cut wait times; that is a governance fail-open.
 
-### 15.3. Kiểm self-approval qua account phụ
+### 15.3. Checking Self-Approval Across Secondary Accounts
 
 ```text
 Human identity: person-1045
@@ -577,73 +577,73 @@ Requester = person-1045
 Approver  = adm-operator
 ```
 
-Nếu hai account cùng underlying human, policy cấm self-approval vẫn áp dụng. SoD test cần so **stable human ID**, không chỉ username.
+If both accounts map to the same underlying human, anti-self-approval rules still apply. SoD tests must compare **stable human IDs**, not merely usernames.
 
-### 15.4. Emergency dual control có thể cần fallback
+### 15.4. Emergency Dual Control May Require Fallbacks
 
-Nếu bình thường cần hai custodians, nhưng một người không sẵn trong thảm họa, tổ chức phải định nghĩa trước điều kiện thay thế (không tùy tiện bỏ dual control). Diễn tập cần kiểm cả **quy trình chuẩn** và **phương án dự phòng được ủy quyền**.
+If two custodians are normally required yet one is unreachable during a disaster, predefined fallback criteria are needed (never ad-hoc dropping of dual control). Drills should verify both **standard procedures** and **authorized fallback options**.
 
-## 16. Credential custody, secret release và rotation
+## 16. Credential Custody, Secret Release, and Rotation
 
-### 16.1. Những loại credential liên quan
+### 16.1. Relevant Credential Types
 
-- Recovery password/account.
-- SSH key hoặc certificate.
-- Hardware-backed credential/recovery factor.
-- Cloud emergency identity credential.
-- Vault unseal/recovery material theo sản phẩm.
-- API key hoặc token cho DR automation.
-- One-time recovery code trong những hệ thống hỗ trợ.
-- Tài liệu custody và thông tin liên hệ có giá trị nhạy cảm.
+- Recovery passwords/accounts.
+- SSH keys or certificates.
+- Hardware-backed credentials/recovery factors.
+- Cloud emergency identity credentials.
+- Product-specific vault unseal/recovery materials.
+- API keys or tokens for DR automation.
+- One-time recovery codes where supported.
+- Sensitive custody documentation and contact directories.
 
-Không phải mọi mô hình cần secret tĩnh. Nền tảng hỗ trợ **short-lived/federated credentials** có thể giảm rủi ro copy credential, nhưng recovery path vẫn cần được kiểm khi issuer hoặc trust bị lỗi.
+Not every architecture requires static secrets. Platforms supporting **short-lived/federated credentials** cut secret-copy risk, yet recovery paths must still be tested when issuers or trusts fail.
 
-### 16.2. Custody test không tiết lộ secret
+### 16.2. Custody Tests Must Not Expose Secrets
 
-Bài test nên xác minh:
+Tests should verify:
 
-- Ai có quyền yêu cầu và mở vật liệu recovery.
-- Cơ chế bảo vệ khi lưu, chuyển giao và sử dụng.
-- Cách xác minh integrity/seal mà không ghi secret ra log.
-- Quy trình mất người giữ key hoặc mất thiết bị.
-- Cơ chế revoke/rotate/reseal sau khi kiểm.
-- Có bản backup/recovery theo yêu cầu khả dụng.
-- Có audit custody và người chứng kiến.
+- Who may request and open recovery materials.
+- Safeguards during storage, transfer, and usage.
+- How integrity/seals are verified without logging secrets.
+- Procedures for lost keyholders or lost hardware devices.
+- Post-test revocation/rotation/resealing steps.
+- Availability-aligned backups/recovery copies.
+- Custody audits and witness controls.
 
-**Không sao chép secret thật vào Markdown, test fixture, screenshot, ticket hoặc CI log**. Dùng reference ID hoặc kết quả kiểm tra đã redact.
+**Never copy real secrets into Markdown, test fixtures, screenshots, tickets, or CI logs.** Use reference IDs or redacted check outcomes.
 
-### 16.3. Rotation sau drill
+### 16.3. Post-Drill Rotation
 
-Tùy kiểu credential và policy, sau khi sử dụng có thể cần:
+Depending on credential type and policy, post-use steps may require:
 
-1. Vô hiệu hóa credential cũ ở **target/issuer**.
-2. Tạo credential mới theo cơ chế hỗ trợ.
-3. Cập nhật escrow/vault và người được giữ.
-4. Kiểm credential mới dùng được trong phạm vi recovery.
-5. Xác minh credential cũ bị từ chối khi yêu cầu.
-6. Xử lý session/token/cache đã phát sinh.
-7. Ghi audit và bảo vệ bản backup.
+1. Disabling the old credential at **target/issuer**.
+2. Generating a new credential per supported mechanisms.
+3. Updating escrow/vaults and authorized custodians.
+4. Verifying the new credential works within recovery scope.
+5. Verifying the old credential fails when required.
+6. Cleaning up issued sessions/tokens/caches.
+7. Recording audits and protecting backups.
 
-**Vault ghi “rotated” không chứng minh target đã ngừng chấp nhận credential cũ**. Readback hoặc authentication validation trong môi trường được phép là bằng chứng quan trọng.
+**A vault saying "rotated" does not prove the target stopped accepting the old credential.** Readback or safe auth checks in permitted environments provide essential proof.
 
-### 16.4. Khác nhau giữa password và token
+### 16.4. Passwords vs. Tokens
 
-| Đối tượng | Cách kết thúc hiệu lực cần test |
+| Subject | Termination Behavior to Test |
 |---|---|
-| Password shared | Rotation/revoke tại target, xử lý bản sao cũ. |
-| SSH key | Gỡ principal/public key khỏi trust target hoặc thay cơ chế hỗ trợ. |
-| API key | Disable/revoke key cũ ở bên phát hành. |
-| OAuth access token | TTL/introspection/revocation/PEP state theo kiến trúc. |
-| Refresh token | Revoke hoặc kiểm khả năng lấy token mới. |
-| Session cookie | Invalidate session ở ứng dụng, kiểm sau logout/close. |
-| Federated temporary credential | Expiry, audience/scope và policy state. |
-| Certificate | Issuer/target trust update, revocation khả dụng và caching. |
+| Shared password | Target rotation/revocation, handling old copies. |
+| SSH key | Remove principal/public key from target trust or rotate supported mechanism. |
+| API key | Disable/revoke old key at issuer. |
+| OAuth access token | TTL/introspection/revocation/PEP state per architecture. |
+| Refresh token | Revoke or verify inability to mint new tokens. |
+| Session cookie | Invalidate app session; test post-logout/closure. |
+| Federated temporary credential | Expiry, audience/scope, and policy state. |
+| Certificate | Issuer/target trust updates, supported revocation, caching. |
 
-Không thể dùng “đổi password” làm kết luận chung cho mọi loại token/credential.
+"Password changed" never proves termination across every token or credential type.
 
-## 17. Session management và thu hồi quyền sau sự cố
+## 17. Session Management and Post-Incident Privilege Revocation
 
-### 17.1. Emergency session lifecycle
+### 17.1. Emergency Session Lifecycle
 
 ```text
 READY
@@ -659,11 +659,11 @@ Alternate:
   -> FAILED / UNKNOWN / INVESTIGATION
 ```
 
-Đây là mô hình khái niệm, không phải schema bắt buộc của một sản phẩm PAM.
+This is a conceptual model, not a mandatory schema for a PAM product.
 
-### 17.2. Expiry khác revoke
+### 17.2. Expiry Differs from Revoke
 
-Giả sử:
+Suppose:
 
 ```text
 Emergency activation:
@@ -671,160 +671,160 @@ Emergency activation:
   expiresAt = 09:30
 
 Expected:
-  09:29:59 -> quyền còn hợp lệ nếu thỏa policy.
-  09:30:00 -> quyền hết hiệu lực nếu quy tắc dùng now < expiresAt.
+  09:29:59 -> privilege valid if policy satisfied.
+  09:30:00 -> privilege expired if rule uses now < expiresAt.
 ```
 
-Nhưng có thể xuất hiện:
+Yet issues can arise from:
 
-- Cache ALLOW tại PDP/PEP.
-- Session ở ứng dụng không hỏi lại role.
-- Access token còn TTL dài.
-- Direct target role bị bỏ quên.
-- Local account vẫn mở.
+- Cached ALLOW at PDP/PEP.
+- App sessions never re-checking roles.
+- Long-TTL access tokens.
+- Overlooked direct target roles.
+- Local accounts left open.
 
-Test phải phân biệt **trạng thái trên cổng PAM** với **khả năng làm action tại target**.
+Tests must distinguish **PAM portal status** from **capability to act on the target**.
 
-### 17.3. Revoke-before-close
+### 17.3. Revoke-Before-Close
 
-Một trình tự kết thúc hợp lý:
+A sound closure sequence:
 
-1. Không cho mở thêm emergency sessions.
-2. Thu hồi role active hoặc grant khẩn cấp có thể thu hồi.
-3. Chấm dứt broker sessions nếu hỗ trợ và cần thiết.
-4. Xử lý token, key, password theo policy.
-5. Readback quyền tại target.
-6. Thử một **negative action** trong sandbox hoặc với phương án an toàn được phê duyệt.
-7. Chuyển credential custody về trạng thái niêm phong/quản trị.
-8. Ghi kết quả cuối và residual findings.
+1. Block opening new emergency sessions.
+2. Revoke active roles or revocable emergency grants.
+3. Terminate broker sessions where supported and needed.
+4. Handle tokens, keys, and passwords per policy.
+5. Read back privileges at targets.
+6. Run a safe **negative action** in sandbox or via approved non-destructive checks.
+7. Return credential custody to sealed/governed status.
+8. Record final outcome and residual findings.
 
-Không đánh dấu `CLOSED_VERIFIED` khi chưa biết target đã gỡ quyền hay chưa.
+Never mark `CLOSED_VERIFIED` before confirming targets dropped privileges.
 
-### 17.4. Revocation latency
+### 17.4. Revocation Latency
 
-Nên đo **thời gian từ lệnh đóng quyền có hiệu lực** đến **khi target không còn chấp nhận hành động**. Nếu hệ thống chấp nhận một độ trễ theo risk policy, phải ghi rõ:
+Measure **time from effective closure order** until **target stops accepting actions**. If policy accepts lag within risk limits, document:
 
-- Những đường quyền nào được kiểm.
-- TTL tối đa và số liệu quan sát.
-- Khả năng revoke tức thời hoặc chỉ chờ expiry.
-- Kiểm soát bù trừ trong khoảng thời gian chờ.
-- Ai chấp nhận rủi ro.
+- Which access paths were tested.
+- Maximum TTLs and observed timings.
+- Instant revocation support vs. waiting for expiry.
+- Compensating controls during the wait window.
+- Who accepted the risk.
 
-Không báo “thu hồi ngay lập tức” nếu chỉ nhìn trạng thái `EXPIRED` trong PAM portal.
+Never report "immediate revocation" based solely on `EXPIRED` in a PAM portal.
 
-## 18. Audit, alert và independent observation
+## 18. Auditing, Alerting, and Independent Observation
 
-### 18.1. Những sự kiện phải kiểm
+### 18.1. Events to Verify
 
-- Emergency request được tạo và lý do.
-- Operator identity và account liên kết.
-- Acting approver/custodian và nguồn thẩm quyền.
+- Emergency request created with rationale.
+- Operator identity and linked accounts.
+- Acting approver/custodian and authority source.
 - Emergency activation time/target/role/scope.
-- Checkout/unseal hoặc release material theo policy.
-- Login success/failure và access path.
-- Hành động recovery thử nghiệm và kết quả.
-- Attempts trái scope và security DENY.
-- Session start/end, token/credential events.
-- Rotation/reseal, revoke và target readback.
-- Review/closure/exception và remediation ticket.
+- Checkout/unseal or material release per policy.
+- Login success/failure and access path.
+- Test recovery actions and outcomes.
+- Out-of-scope attempts and security DENYs.
+- Session start/end and token/credential events.
+- Rotation/reseal, revocation, and target readbacks.
+- Review/closure/exceptions and remediation tickets.
 
-### 18.2. Alert phải tới nơi có người xử lý
+### 18.2. Alerts Must Reach Actionable Recipients
 
-Một alert hữu ích gồm:
+A useful alert carries:
 
 - Event type `EMERGENCY_ACCESS_ACTIVATED`.
 - Identity/target/role/reference ID.
 - Incident/test correlation.
-- Thời điểm đã chuẩn hóa.
-- Người nhận thuộc SOC/on-call độc lập.
-- Severity phù hợp.
-- Trạng thái acknowledge/escalate.
+- Normalized timestamp.
+- Independent SOC/on-call recipients.
+- Appropriate severity.
+- Acknowledge/escalate tracking.
 
-Test nên xác minh **khả năng nhận và phản ứng**, không chỉ một dòng log đã được ghi trong source. Nếu nền tảng monitoring bị outage, phải có fallback và bổ sung evidence khi hồi phục.
+Tests should verify **delivery and response**, not merely that a source logged a line. If monitoring platforms fail during drills, test fallbacks and post-recovery evidence backfill.
 
-### 18.3. Session recording và giới hạn
+### 18.3. Session Recording Limitations
 
-PAM session recording có thể giúp kiểm hành động, nhưng:
+PAM session recording aids action review, yet:
 
-- Phiên ngoài PAM không được ghi bởi broker.
-- Một số giao thức/API không hỗ trợ recording tương đương.
-- Raw terminal output có thể chứa secret.
-- Người có đặc quyền cao có thể gây ảnh hưởng tới audit nếu không tách quyền.
-- Recording không tự chứng minh mọi hành động đã diễn ra đều được ghi.
+- Non-PAM sessions bypass broker capture.
+- Some protocols/APIs lack equivalent screen recording.
+- Raw terminal output may capture secrets.
+- High-privilege operators could tamper with audits if rights are unseparated.
+- Recording does not prove every action that occurred was captured.
 
-Bài test cần đối chiếu **target-side logs, broker logs và incident records** theo phạm vi hỗ trợ; bảo vệ dữ liệu cá nhân và secret.
+Tests should reconcile **target-side logs, broker logs, and incident records** within supported scope while safeguarding PII and secrets.
 
-### 18.4. SoD trong audit review
+### 18.4. SoD in Audit Review
 
-Nếu cùng một operator có quyền xóa log của chính phiên cứu hộ, cần thêm kiểm soát:
+If the same operator can delete logs of their own rescue session, add controls:
 
-- Audit store độc lập hoặc khó bị sửa đổi theo thiết kế.
-- Quyền đọc/xóa được tách.
-- Retention và integrity checks.
-- Correlation với SIEM/target.
-- Independent evidence reviewer.
+- Independent or tamper-resistant audit stores by design.
+- Separated read/delete permissions.
+- Retention and integrity checks.
+- Correlation with SIEM/targets.
+- Independent evidence reviewers.
 
-Không ghi toàn bộ access token, private key, recovery codes hoặc mật khẩu vào hồ sơ test.
+Never write full access tokens, private keys, recovery codes, or passwords into test records.
 
-## 19. Kiểm thử Emergency Access theo Joiner–Mover–Leaver
+## 19. Testing Emergency Access Under Joiner–Mover–Leaver
 
-Emergency identities thường ít được dùng, nên thay đổi người/quyền dễ bị bỏ sót.
+Emergency identities are rarely used, making personnel/privilege drift easy to overlook.
 
-### 19.1. Joiner: bổ nhiệm operator mới
+### 19.1. Joiner: Appointing a New Operator
 
-Khi một kỹ sư mới được bổ nhiệm trực emergency:
+When appointing a new emergency on-call engineer:
 
-1. Identity proofing, employment state và manager được xác minh.
-2. Security/owner duyệt tư cách emergency operator.
-3. Training/runbook được hoàn tất.
-4. Account/credential/eligible role được cấp đúng scope.
-5. Cơ chế authentication và custody được kiểm trong môi trường an toàn.
-6. Không cấp quyền active ngoài nhu cầu chỉ vì gia nhập đội trực.
-7. Lưu owner, backup operator và lịch diễn tập tiếp theo.
+1. Verify identity proofing, employment state, and manager.
+2. Security/owner approves emergency operator eligibility.
+3. Training/runbooks completed.
+4. Accounts/credentials/eligible roles scoped properly.
+5. Auth and custody tested in safe environments.
+6. Never grant active standing privileges just for joining on-call.
+7. Record owner, backup operators, and next drill date.
 
-**Joiner có account SSO không tự là emergency operator**. Quyền cứu hộ cần có approval/eligibility riêng theo chính sách.
+**A Joiner with an SSO account is not automatically an emergency operator.** Rescue rights require explicit policy-backed approval/eligibility.
 
-### 19.2. Mover: đổi đội hoặc phạm vi trách nhiệm
+### 19.2. Mover: Changing Teams or Responsibilities
 
-Một operator chuyển đội từ Cloud Platform sang Database:
+When an operator transfers from Cloud Platform to Database:
 
-- Thu hồi emergency eligibility/roles cũ không còn phù hợp.
-- Gỡ operator khỏi custody/roster cũ.
-- Đánh giá shared credentials mà người đó đã từng biết.
-- Cấp emergency quyền mới theo scope và approval.
-- Cập nhật escalation contacts và backup.
-- Kiểm group, PAM/PIM eligible, direct cloud roles và local accounts.
-- Readback sau thay đổi để ngăn **privilege creep**.
+- Revoke obsolete emergency eligibility/roles.
+- Remove operator from old custody/rosters.
+- Assess shared credentials they previously knew.
+- Grant new emergency privileges with proper scope and approval.
+- Update escalation contacts and backups.
+- Check groups, PAM/PIM eligibility, direct cloud roles, and local accounts.
+- Read back post-change to prevent **privilege creep**.
 
-Không nên coi việc cấp thêm emergency DB role là hoàn tất Mover nếu role Cloud cũ vẫn có thể kích hoạt.
+Never treat granting new emergency DB rights as completing Mover while old Cloud roles remain activatable.
 
-### 19.3. Leaver: không để người cũ còn là người duy nhất cứu hộ
+### 19.3. Leaver: Never Leave Departed Staff as Sole Rescuers
 
-Khi operator nghỉ việc:
+When an operator leaves:
 
-1. Chặn personal accounts và privileged accounts theo policy.
-2. Thu hồi emergency role/eligibility, delegated approvals và session.
-3. Loại khỏi operator roster, custody và danh bạ emergency.
-4. Rotate/revoke shared material người đó có thể đã biết theo risk assessment.
-5. Bàn giao trách nhiệm cho operator khác.
-6. Kiểm các target ngoài SSO và service credentials có liên quan.
-7. Readback và tạo finding nếu không xác minh được.
-8. Diễn tập lại phương án sau thay đổi nhân sự nếu cần.
+1. Block personal and privileged accounts per policy.
+2. Revoke emergency roles/eligibility, delegated approvals, and sessions.
+3. Remove from operator rosters, custody, and emergency directories.
+4. Rotate/revoke shared materials they may have known per risk assessment.
+5. Hand over duties to another operator.
+6. Inspect non-SSO targets and related service credentials.
+7. Read back and open findings if unverifiable.
+8. Re-drill post-turnover if warranted.
 
-**Không xóa bừa emergency account phục hồi chung** nếu đó là cơ chế sống còn chưa có thay thế; nhưng không được để người Leaver tiếp tục có khả năng sử dụng credential đó.
+**Never blindly delete shared enterprise recovery accounts** if critical without replacement; instead, guarantee Leavers can no longer use those credentials.
 
-### 19.4. Ma trận JML
+### 19.4. JML Matrix
 
-| Sự kiện | Trạng thái mong muốn | Test trọng yếu |
+| Event | Desired State | Key Test |
 |---|---|---|
-| Joiner | Operator mới chỉ có eligibility đã duyệt. | Không tự sử dụng Global Admin trước điều kiện. |
-| Mover | Quyền cũ được gỡ, quyền mới đúng scope. | Emergency roster và target grants không tồn dư. |
-| Leaver | Không còn quyền/custody cá nhân. | Credential/session/role cũ bị chặn. |
-| Contractor expiry | Sponsor/approval kết thúc. | Không tiếp tục dùng emergency role sau hạn. |
-| Rehire | Đánh giá tư cách emergency từ đầu theo hiện trạng. | Không tự hồi sinh quyền cứu hộ lịch sử. |
-| Emergency owner Leaver | Có owner/backup thay thế. | Recovery vẫn khả dụng mà người cũ không truy cập được. |
+| Joiner | New operator holds approved eligibility only. | Cannot casually invoke Global Admin prior to conditions. |
+| Mover | Old rights removed; new rights scoped. | No residual entries in emergency rosters or target grants. |
+| Leaver | Zero personal rights/custody left. | Old credentials/sessions/roles blocked. |
+| Contractor expiry | Sponsor/approval ended. | Cannot keep using emergency roles post-expiry. |
+| Rehire | Re-evaluated from scratch under current status. | Never auto-resurrects historical rescue rights. |
+| Emergency owner Leaver | Replacement owner/backup active. | Recovery stays usable while former staff stay locked out. |
 
-### 19.5. Event đến trễ hoặc sai thứ tự
+### 19.5. Late or Out-of-Order Events
 
 ```text
 Version 60: ACTIVE, team=cloud-operations
@@ -832,105 +832,105 @@ Version 61: ACTIVE, team=database-operations
 Version 62: TERMINATED
 ```
 
-Nếu message version 61 được phát lại **sau** version 62 và connector cấp Cloud/Database emergency role, có thể tái kích hoạt quyền cho Leaver.
+If message version 61 replays **after** version 62 and connectors grant Cloud/Database emergency roles, a Leaver regains access.
 
-Test cần **source version/effectiveAt, idempotency, current lifecycle state và target readback**; không chỉ kiểm thông điệp đến đúng thứ tự.
+Tests need **source version/`effectiveAt`, idempotency, current lifecycle checks, and target readbacks**—never assuming messages always arrive in order.
 
-## 20. IdP, SSO, SCIM, RBAC/ABAC và PAM trong bài test
+## 20. IdP, SSO, SCIM, RBAC/ABAC, and PAM in Tests
 
 ### 20.1. IdP/SSO
 
-Thông thường IdP xác thực người vận hành bằng SAML/OIDC. Khi IdP outage, emergency path cần xem xét phương án không phụ thuộc cùng failure domain.
+Normally, the IdP authenticates operators via SAML/OIDC. During IdP outages, emergency paths need options independent of the same failure domain.
 
-Phải phân biệt:
+Separate:
 
-- **Authentication:** ai đang truy cập.
-- **Emergency eligibility:** ai được phép kích hoạt.
-- **Authorization:** action nào trên resource nào.
-- **Activation/credential:** quyền nào đã thực sự mở.
-- **Session:** quyền kéo dài bao lâu.
-- **Deprovisioning:** làm sao đóng quyền và account.
+- **Authentication:** who is accessing.
+- **Emergency eligibility:** who may activate.
+- **Authorization:** which actions on which resources.
+- **Activation/credential:** which rights actually opened.
+- **Session:** how long access persists.
+- **Deprovisioning:** how privileges and accounts close.
 
-Một token SSO hợp lệ không tự cấp đặc quyền; một emergency identity có thể có cơ chế xác thực riêng nhưng vẫn cần authorization và audit.
+A valid SSO token does not automatically grant privileges; an emergency identity with separate auth still requires authorization and audits.
 
-### 20.2. SCIM và provisioning
+### 20.2. SCIM and Provisioning
 
-SCIM có thể đồng bộ User/Group/attributes nếu target hỗ trợ. Tuy nhiên:
+SCIM syncs supported Users/Groups/attributes. However:
 
-- Không phải mọi emergency account đều chịu SCIM.
-- SCIM `active=false` không tự kết thúc mọi app session/token.
-- Privileged role trực tiếp có thể nằm ngoài group SCIM.
-- Hệ thống hỗ trợ JIT qua API riêng.
-- Connector báo thành công nhưng target thực thi bất đồng bộ.
+- Not all emergency accounts live under SCIM.
+- SCIM `active=false` does not auto-close all app sessions/tokens.
+- Direct privileged roles may bypass SCIM groups.
+- Some systems handle JIT through separate APIs.
+- Connectors may report success while targets process asynchronously.
 
-Vì vậy sau test cần **reconciliation** trên target.
+Thus post-test **reconciliation** at targets is essential.
 
-### 20.3. RBAC và ABAC
+### 20.3. RBAC and ABAC
 
-RBAC giới hạn role; ABAC có thể xét:
+RBAC constrains roles; ABAC can evaluate:
 
-- Operator identity và trạng thái JML.
+- Operator identity and JML state.
 - Target tenant/project/environment.
-- Emergency incident ID có thẩm quyền.
-- Action type và resource classification.
-- Session assurance và device posture.
-- Thời hạn activation.
-- Trạng thái emergency declared/closed.
+- Valid emergency incident ID.
+- Action type and resource classification.
+- Session assurance and device posture.
+- Activation duration.
+- Emergency declared/closed state.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
-PERMIT emergency.target.read khi:
-  principal là designated emergency operator
+PERMIT emergency.target.read when:
+  principal is designated emergency operator
   AND emergencySession.active
-  AND emergencySession.scope chứa target
+  AND emergencySession.scope contains target
   AND trustedClock.now < emergencySession.expiresAt
-  AND request.action được policy cho phép
-  AND auditPolicy có cơ chế khả dụng hoặc fallback được duyệt
+  AND request.action allowed by policy
+  AND auditPolicy mechanism available or approved fallback active
 ```
 
-Không dùng một Boolean `emergency=true` từ caller làm căn cứ tự cấp quyền.
+Never rely on a caller-sent Boolean `emergency=true` to self-grant rights.
 
 ### 20.4. PAM/PIM
 
-PAM/PIM có thể quản lý:
+PAM/PIM typically govern:
 
-- Eligible/active privilege.
+- Eligible/active privileges.
 - Activation approvals.
-- Vault/credential checkout.
+- Vault/credential checkouts.
 - Session brokering.
-- Audit/recording.
+- Audits/recordings.
 - Expiry/revocation.
 
-Một bài emergency test phải hỏi: **nếu chính PAM/PIM lỗi**, phương án cứu hộ ở đâu và ai giám sát? Một màn hình PIM hiển thị `EXPIRED` cũng không đủ để tuyên bố resource không còn quyền.
+Emergency tests must ask: **if PAM/PIM itself fails**, where is the rescue path and who monitors it? A PIM screen reading `EXPIRED` is never enough to claim targets dropped privileges.
 
-## 21. Service accounts và workload recovery
+## 21. Service Accounts and Workload Recovery
 
-### 21.1. Recovery automation cần identity riêng
+### 21.1. Recovery Automation Needs Dedicated Identities
 
-Một hệ thống có thể sử dụng:
+Systems may employ:
 
-- CI/CD deployment principal.
-- Backup/restore service account.
-- Disaster-recovery bot.
-- Cloud automation role.
-- Kubernetes ServiceAccount.
-- API client cho emergency monitoring.
+- CI/CD deployment principals.
+- Backup/restore service accounts.
+- Disaster-recovery bots.
+- Cloud automation roles.
+- Kubernetes `ServiceAccount`s.
+- API clients for emergency monitoring.
 
-Các principal này không có line manager như người lao động; nên có **workload owner, service catalog, purpose, environment và lifecycle**.
+These principals lack HR line managers; maintain **workload owners, service catalogs, purpose, environments, and lifecycles**.
 
-### 21.2. Các câu hỏi test
+### 21.2. Questions to Test
 
-- Workload identity có thể xác thực khi normal issuer/network outage không?
-- Có thể nhận credential đúng audience/scope không?
-- Có thể phục hồi một test resource mà không có quyền xóa toàn cluster không?
-- Credential có TTL, rotation và cơ chế revoke khi workload ngừng không?
-- Người phát hành job có quyền sửa code/pipeline để tự nâng privilege không?
-- Có gắn automation run với actor/ticket và target audit không?
-- Khi owner human Leaver, workload còn hợp lệ được bàn giao chứ không tự xóa mù quáng?
-- Có thể chặn workload đã decommission dùng credential cũ không?
+- Can the workload identity authenticate during normal issuer/network outages?
+- Does it receive credentials with accurate audience/scope?
+- Can it recover a test resource without holding cluster-wide delete rights?
+- Do credentials carry TTLs, rotation, and decommissioning revocation?
+- Can job triggers edit code/pipelines to self-escalate privileges?
+- Are automation runs linked to actors/tickets and target audits?
+- When human owners become Leavers, is a still-valid workload handed over rather than blindly deleted?
+- Are decommissioned workloads blocked from reusing old credentials?
 
-### 21.3. Ví dụ contract workload
+### 21.3. Sample Workload Contract
 
 ```yaml
 workloadId: recovery-orchestrator
@@ -949,96 +949,96 @@ test:
   requireTargetReadback: true
 ```
 
-Đây là dữ liệu minh họa, **không phải schema của một cloud provider**. Khi issuer của workload federation bị lỗi, phải có recovery design thích hợp chứ không mặc định chuyển sang static secret không quản lý.
+This is educational data, **not a cloud provider schema**. When workload federation issuers fail, plan proper recovery designs rather than defaulting to unmanaged static secrets.
 
-## 22. Test cases tổng hợp: availability và security
+## 22. Integrated Test Cases: Availability and Security
 
-### 22.1. Availability / activation matrix
+### 22.1. Availability / Activation Matrix
 
-| ID | Kịch bản | Expected |
+| ID | Scenario | Expected |
 |---|---|---|
-| `EA-AV-01` | Normal IdP hoạt động. | Emergency path không tạo bypass vượt policy. |
-| `EA-AV-02` | IdP giả lập unavailable. | Operator hợp lệ phục hồi đúng test target bằng tuyến phù hợp. |
-| `EA-AV-03` | MFA provider bị lỗi theo kịch bản. | Có phương án được duyệt, vẫn có xác thực/kiểm soát bù trừ. |
-| `EA-AV-04` | PAM/vault giả lập unavailable. | Recovery custody không bị khóa vòng phụ thuộc. |
-| `EA-AV-05` | Bastion/VPN lỗi theo kịch bản. | Tồn tại đường thay thế đã duyệt hoặc giới hạn được ghi rõ. |
-| `EA-AV-06` | Primary operator không thể liên hệ. | Backup operator/escalation hoạt động. |
-| `EA-AV-07` | Primary approver vắng mặt. | Đường phê duyệt dự phòng hợp lệ, không auto-approve trái policy. |
-| `EA-AV-08` | Recovery account bị disable do cấu hình. | Phát hiện FAIL và sửa trước incident thật. |
-| `EA-AV-09` | Tài khoản đăng nhập được nhưng thiếu recovery permission. | FAIL, không chỉ đo login. |
-| `EA-AV-10` | Target ở tenant khác. | Không mở quyền ngoài scope, có recovery plan phù hợp nếu là mục tiêu thực. |
-| `EA-AV-11` | Monitoring pipeline delay. | Có audit/fallback evidence và đối soát sau phục hồi. |
-| `EA-AV-12` | Emergency runbook đã đổi owner hoặc link lỗi. | Phát hiện và sửa readiness gap. |
+| `EA-AV-01` | Normal IdP works. | Emergency path creates no policy bypass. |
+| `EA-AV-02` | IdP simulated unavailable. | Eligible operator recovers test target via proper path. |
+| `EA-AV-03` | MFA provider simulated down. | Approved fallback retains authentication/compensating controls. |
+| `EA-AV-04` | PAM/vault simulated unavailable. | Recovery custody avoids circular-dependency lockouts. |
+| `EA-AV-05` | Bastion/VPN simulated down. | Approved alternate route exists or limits documented. |
+| `EA-AV-06` | Primary operator unreachable. | Backup operator/escalation works. |
+| `EA-AV-07` | Primary approver absent. | Valid backup approval path; never auto-approves illegally. |
+| `EA-AV-08` | Recovery account disabled by misconfiguration. | Caught as FAIL and fixed before real incidents. |
+| `EA-AV-09` | Account signs in yet lacks recovery permission. | FAIL; never measure login alone. |
+| `EA-AV-10` | Target in another tenant. | Blocks out-of-scope access; separate plan if genuinely targeted. |
+| `EA-AV-11` | Monitoring pipeline delayed. | Fallback audit/evidence preserved and reconciled post-recovery. |
+| `EA-AV-12` | Runbook owner changed or links broken. | Readiness gap detected and fixed. |
 
-### 22.2. Lifecycle / closure matrix
+### 22.2. Lifecycle / Closure Matrix
 
-| ID | Kịch bản | Expected |
+| ID | Scenario | Expected |
 |---|---|---|
-| `EA-LC-01` | Operator Joiner chưa đủ approval. | Không tự kích hoạt. |
-| `EA-LC-02` | Operator Mover mất scope cũ. | Grant/roster cũ bị gỡ; quyền mới theo policy. |
-| `EA-LC-03` | Operator Leaver vẫn có account phụ. | Không thể dùng emergency quyền cá nhân. |
-| `EA-LC-04` | Người Leaver từng biết shared recovery secret. | Được xử lý rotation/revoke theo risk policy. |
-| `EA-LC-05` | Event Mover cũ tới sau Leaver. | Không tái kích hoạt emergency grant. |
-| `EA-LC-06` | JIT activation hết hạn. | Target chặn action sau expiry theo policy. |
-| `EA-LC-07` | PAM báo CLOSED, API token còn hoạt động. | FAIL hoặc residual finding, không báo verified. |
-| `EA-LC-08` | Vault rotated nhưng credential cũ vẫn dùng được. | FAIL rotation/readback. |
-| `EA-LC-09` | Session broker đóng nhưng direct login vẫn mở. | Detect bypass và xử lý. |
-| `EA-LC-10` | Workload owner Leaver. | Bàn giao owner và xử lý credential, không xóa workload hợp lệ vội. |
-| `EA-LC-11` | Target API không trả trạng thái quyền. | UNKNOWN coverage, không PASS closure. |
-| `EA-LC-12` | Audit không có event activation bắt buộc. | FAIL hoặc finding theo contract, không đóng sạch. |
+| `EA-LC-01` | Joiner operator lacks full approval. | Cannot self-activate. |
+| `EA-LC-02` | Mover operator lost old scope. | Obsolete grants/roster removed; new rights follow policy. |
+| `EA-LC-03` | Leaver operator keeps secondary account. | Cannot use personal emergency access. |
+| `EA-LC-04` | Leaver knew shared recovery secret. | Rotated/revoked per risk policy. |
+| `EA-LC-05` | Stale Mover event arrives post-Leaver. | Never reactivates emergency grants. |
+| `EA-LC-06` | JIT activation expires. | Target blocks actions post-expiry per policy. |
+| `EA-LC-07` | PAM reports CLOSED while API token stays valid. | FAIL or residual finding; never report verified. |
+| `EA-LC-08` | Vault rotated yet old credential still works. | FAIL rotation/readback. |
+| `EA-LC-09` | Broker session closes while direct login stays open. | Detect bypass and remediate. |
+| `EA-LC-10` | Workload owner becomes Leaver. | Transfer owner and handle credentials without hastily deleting valid workload. |
+| `EA-LC-11` | Target API omits privilege readback. | `UNKNOWN` coverage; never PASS closure. |
+| `EA-LC-12` | Audit misses mandatory activation event. | FAIL or contract finding; never close clean. |
 
-## 23. Kiểm thử state transition và thời điểm
+## 23. Testing State Transitions and Timestamps
 
-### 23.1. Trạng thái gợi ý
+### 23.1. Suggested States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `PREPARED` | Runbook, owner, credential và target sẵn sàng. |
-| `AUTHORIZED` | Bài test/incident đã được phê duyệt đúng scope. |
-| `ACTIVATING` | Đang hoàn tất kiểm tra identity/credential. |
-| `ACTIVE` | Emergency quyền đang có hiệu lực. |
-| `RECOVERY_VERIFIED` | Action phục hồi thử nghiệm được xác nhận. |
-| `REVOKING` | Đang đóng session/grant/credential. |
-| `VERIFYING` | Đang readback target và kiểm hiệu lực. |
-| `CLOSED_VERIFIED` | Đã đóng theo phạm vi, có bằng chứng đủ. |
-| `FAILED` | Một acceptance criterion không đạt. |
-| `INCONCLUSIVE` | Không đủ dữ kiện/kịch bản chưa mô phỏng đầy đủ. |
-| `INCIDENT_ESCALATED` | Có rủi ro phát sinh cần xử lý thực tế. |
+| `PREPARED` | Runbook, owner, credentials, and target ready. |
+| `AUTHORIZED` | Drill/incident approved within scope. |
+| `ACTIVATING` | Completing identity/credential checks. |
+| `ACTIVE` | Emergency privileges effective. |
+| `RECOVERY_VERIFIED` | Test recovery action confirmed. |
+| `REVOKING` | Closing sessions/grants/credentials. |
+| `VERIFYING` | Reading back targets and testing enforcement. |
+| `CLOSED_VERIFIED` | Closed within scope with sufficient evidence. |
+| `FAILED` | At least one acceptance criterion failed. |
+| `INCONCLUSIVE` | Insufficient data or incomplete failure simulation. |
+| `INCIDENT_ESCALATED` | Emergent real risk requiring incident handling. |
 
-### 23.2. Deadline và expiry khác nhau
+### 23.2. Deadlines and Expiries Differ
 
-- **Incident response deadline:** hạn bắt đầu khôi phục.
-- **Recovery objective:** thời hạn mục tiêu để khôi phục năng lực được chọn.
-- **Emergency activation TTL:** khoảng quyền cứu hộ có hiệu lực.
-- **Credential rotation deadline:** hạn thay secret sau dùng.
-- **Post-event review deadline:** hạn rà soát độc lập.
-- **Remediation verification deadline:** hạn chứng minh quyền đã đóng.
+- **Incident response deadline:** deadline to begin recovery.
+- **Recovery objective:** target time to restore selected capability.
+- **Emergency activation TTL:** effective duration of rescue privileges.
+- **Credential rotation deadline:** time limit to replace secrets post-use.
+- **Post-event review deadline:** deadline for independent review.
+- **Remediation verification deadline:** deadline to prove privileges closed.
 
-Không dùng một trường `deadline` chung cho tất cả.
+Never overload one generic `deadline` field for everything.
 
-### 23.3. Kiểm boundary và clock
+### 23.3. Boundary and Clock Checks
 
-Nếu activation hợp lệ khi:
+If activation is valid when:
 
 ```text
 validFrom <= trustedNow < expiresAt
 ```
 
-Test tại:
+Test at:
 
-- Ngay trước `validFrom`.
-- Đúng `validFrom`.
-- Ngay trước `expiresAt`.
-- Đúng `expiresAt`.
-- Sau `expiresAt`.
-- Sau event revoke sớm.
-- Khi target/cache có phiên bản trạng thái cũ.
+- Just before `validFrom`.
+- Exactly at `validFrom`.
+- Just before `expiresAt`.
+- Exactly at `expiresAt`.
+- After `expiresAt`.
+- After early revocation events.
+- While targets/caches hold stale state versions.
 
-Không dựa vào đồng hồ trình duyệt để quyết định TTL. Với các hệ thống phân tán, cần thiết kế xử lý clock skew và chấp nhận rủi ro có giới hạn.
+Never rely on browser clocks for TTL decisions. In distributed systems, handle clock skew and document bounded residual risk.
 
-## 24. Test data và YAML mô tả bài diễn tập
+## 24. Test Data and YAML Drill Specifications
 
-### 24.1. Test plan khái niệm
+### 24.1. Conceptual Test Plan
 
 ```yaml
 drillId: ea-drill-20261201-001
@@ -1078,9 +1078,9 @@ cleanup:
   removeSandboxFixtures: true
 ```
 
-Đây là **schema học tập**, không phải công cụ tự động cấu hình cloud/PAM. Không nhúng credential thật vào file test.
+This is an **educational schema**, not a cloud/PAM auto-config tool. Never embed real credentials in test files.
 
-### 24.2. Bản ghi kết quả
+### 24.2. Result Record
 
 ```json
 {
@@ -1103,30 +1103,30 @@ cleanup:
 }
 ```
 
-Các giá trị chỉ là ví dụ. **Overall PASS** chỉ hợp lệ nếu thực sự có bằng chứng cho mọi tiêu chí bắt buộc của contract và giới hạn coverage được công bố.
+Values are illustrative only. **Overall PASS** is valid only when real evidence supports every mandatory contract criterion and coverage limits are disclosed.
 
-### 24.3. Không lưu bí mật trong fixture
+### 24.3. Keep Secrets Out of Fixtures
 
-Fixture nên chứa:
+Fixtures should hold:
 
 - Synthetic identity IDs.
-- Test roles và policy refs.
+- Test roles and policy refs.
 - Test resource/tenant IDs.
 - Incident/drill reference IDs.
 - Expected decisions.
-- Evidence pointers và thời gian.
+- Evidence pointers and timestamps.
 
-Không chứa recovery password, raw private key, raw JWT, client secret, session cookie hay recovery code.
+Never store recovery passwords, raw private keys, raw JWTs, client secrets, session cookies, or recovery codes.
 
-## 25. Tự động hóa những phép kiểm an toàn
+## 25. Automating Safe Checks
 
-Không phải phần nào của emergency drill cũng nên tự động. Cần tách:
+Not every part of an emergency drill should be automated. Separate:
 
-- **Automated safe assertions:** cấu hình tồn tại, role/owner hợp lệ, TTL, audit event, readback test tenant.
-- **Human-controlled actions:** mở material nhạy cảm, dual-control approval, diễn tập production có ảnh hưởng và nhận quyết định rủi ro.
-- **Tabletop evidence:** người thực hiện, giả định sự cố, điểm nghẽn và quyết định dự phòng.
+- **Automated safe assertions:** config existence, valid roles/owners, TTLs, audit events, test-tenant readbacks.
+- **Human-controlled actions:** opening sensitive materials, dual-control approvals, impactful production exercises, and risk acceptance.
+- **Tabletop evidence:** participants, failure assumptions, bottlenecks, and fallback decisions.
 
-### 25.1. Pseudocode test runner
+### 25.1. Test Runner Pseudocode
 
 ```text
 runEmergencyDrill(drill):
@@ -1163,15 +1163,15 @@ runEmergencyDrill(drill):
     return evaluateAllCriteriaOrMarkInconclusive()
 ```
 
-Điểm quan trọng:
+Crucial points:
 
-- Khối cleanup phải chạy cả khi test FAIL/timeout; nhưng **chỉ cleanup không đủ để tuyên bố đã revoke**, phải readback.
-- Nếu cleanup thất bại, cần **incident escalation**, không ẩn lỗi.
-- Fault injection chỉ trong phạm vi được phê duyệt.
-- Automation không được tự phát tán credential hoặc bypass approval.
-- Kết quả dựa vào observed access, không chỉ API response.
+- Cleanup blocks must execute even on test FAIL/timeout; yet **cleanup alone never proves revocation**—readback is mandatory.
+- If cleanup fails, trigger **incident escalation**, never hide errors.
+- Fault injection stays strictly within approved scope.
+- Automation must never distribute credentials or bypass approvals.
+- Results reflect observed access, not merely API responses.
 
-### 25.2. Java skeleton dùng Clock
+### 25.2. Java Skeleton Using Clock
 
 ```java
 import java.time.Clock;
@@ -1201,333 +1201,333 @@ final class EmergencyPolicy {
 }
 ```
 
-Đây là ví dụ **logic thời gian**, không phải policy đầy đủ. Test production phải bổ sung identity, authorization, scope, approval, source authority và PEP enforcement. Sử dụng `Clock.fixed(...)` trong unit test giúp xác minh biên expiry mà không đổi đồng hồ hệ thống.
+This illustrates **time logic only**, not a full policy. Production checks add identity, authorization, scope, approvals, source authority, and PEP enforcement. Using `Clock.fixed(...)` in unit tests validates expiry boundaries without altering system clocks.
 
-### 25.3. Nên tự động kiểm gì sau khi test?
+### 25.3. What to Verify Automatically Post-Test?
 
-- Grant/role còn active hay không.
-- Eligible role còn đúng owner không.
-- Session broker còn phiên của drill không.
-- Direct target role có phát sinh ngoài baseline không.
-- API test target còn cho action cấm không.
-- Credential đã rotate/reseal theo policy chưa.
-- Audit/alert delivery và correlation có đủ không.
-- Test fixtures đã xóa đúng phạm vi chưa.
-- Có unknown coverage và remediation tickets nào chưa đóng không.
+- Whether any grants/roles stay active.
+- Whether eligible roles keep accurate owners.
+- Whether session brokers hold leftover drill sessions.
+- Whether direct target roles appeared outside baseline.
+- Whether test target APIs still allow forbidden actions.
+- Whether credentials rotated/resealed per policy.
+- Whether audit/alert delivery and correlations are complete.
+- Whether test fixtures were removed cleanly within scope.
+- Whether unknown coverage or open remediation tickets remain.
 
-## 26. Tình huống thực hành: IdP outage và khôi phục cấu hình
+## 26. Practice Scenario: IdP Outage and Configuration Recovery
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Doanh nghiệp dùng:
+The enterprise operates:
 
-- HRIS và IAM/IGA quản lý JML.
-- IdP/SSO làm login người dùng và admins.
-- PAM/PIM cấp privileged roles và session.
-- Cloud console/identity administration làm recovery target.
-- SIEM và target audit thu sự kiện.
-- Một phương án emergency operator có custody và approval riêng.
+- HRIS and IAM/IGA managing JML.
+- IdP/SSO handling user and admin sign-in.
+- PAM/PIM issuing privileged roles and sessions.
+- Cloud console/identity administration as the recovery target.
+- SIEM and target audits collecting events.
+- A dedicated emergency operator workflow with separate custody and approval.
 
-Chọn **DR sandbox tenant**, không tác động tenant production.
+Select the **DR sandbox tenant**, leaving production untouched.
 
-### 26.2. Điều kiện trước drill
+### 26.2. Pre-Drill Conditions
 
-1. Có change/ticket cho diễn tập.
-2. Operator A và observer B được chỉ định, độc lập theo chính sách.
-3. Account emergency và các quyền test đã inventory.
-4. Cấu hình failure simulation chỉ làm mất **normal login path trong sandbox**.
-5. Mục tiêu khôi phục là một test policy/resource **không nhạy cảm**.
-6. Có thể restore sandbox và revoke test rights.
-7. SOC biết drill để đối chiếu alert, không tắt detection một cách mù quáng.
+1. Approved change/ticket for the drill.
+2. Operator A and observer B designated, independent per policy.
+3. Emergency account and test privileges inventoried.
+4. Failure simulation disrupts only **the normal login path inside sandbox**.
+5. Recovery goal is a **non-sensitive** test policy/resource.
+6. Ability to restore sandbox and revoke test privileges verified.
+7. SOC informed of the drill to reconcile alerts rather than blindly turning off detections.
 
-### 26.3. Diễn biến
+### 26.3. Timeline
 
 ```text
-09:00  Test controller mở drill, ghi baseline.
-09:03  Normal IdP path trong sandbox được giả lập lỗi.
-09:06  Operator A dùng emergency flow được phê duyệt.
-09:07  Custody/approval được ghi, scope và trigger được xác minh.
-09:09  Emergency session bắt đầu.
-09:11  Operator A đọc/điều chỉnh một test setting đã phê duyệt.
-09:12  Target trả kết quả, observer xác minh.
-09:13  SOC nhận alert activation và action.
-09:15  Operator kết thúc, IAM/PAM/target bắt đầu revoke.
-09:17  Credential được xử lý theo policy.
-09:20  Independent verifier readback, thử action không còn được phép.
-09:25  Test controller đóng drill và tạo remediation findings nếu có.
+09:00  Test controller opens drill, captures baseline.
+09:03  Normal IdP path in sandbox simulated unavailable.
+09:06  Operator A executes approved emergency flow.
+09:07  Custody/approval logged; scope and trigger verified.
+09:09  Emergency session starts.
+09:11  Operator A reads/adjusts an approved test setting.
+09:12  Target returns result; observer verifies.
+09:13  SOC receives activation and action alerts.
+09:15  Operator finishes; IAM/PAM/target initiate revocation.
+09:17  Credentials handled per policy.
+09:20  Independent verifier reads back and tests disallowed actions.
+09:25  Test controller closes drill and logs remediation findings if any.
 ```
 
-Mốc thời gian chỉ minh họa, không phải SLA được khuyến nghị cho mọi nền tảng.
+Timestamps are illustrative only, not a recommended SLA across platforms.
 
-### 26.4. Kết quả kiểm theo lớp
+### 26.4. Layered Verification Evidence
 
-| Lớp | Bằng chứng cần có |
+| Layer | Required Evidence |
 |---|---|
-| Operator identity | Acting identity được xác minh, còn authority. |
-| Trigger | Incident/test đã được phê duyệt. |
-| Dependence | Normal IdP lỗi giả lập, emergency path vẫn hoạt động. |
-| Authorization | Chỉ recovery action test được phép. |
-| Negative checks | Người sai authority/scope bị từ chối. |
-| Recovery | Test setting được thao tác và kiểm đúng. |
-| Audit/alert | SOC/observer có correlation và timestamp. |
-| Closure | Role/session/credential trở về trạng thái được phê duyệt. |
-| Effective access | Target chặn action sau revoke/expiry. |
-| Documentation | Runbook, exceptions và findings được cập nhật. |
+| Operator identity | Acting identity verified with active authority. |
+| Trigger | Incident/test pre-approved. |
+| Dependencies | Normal IdP outage simulated; emergency path works. |
+| Authorization | Only test recovery actions permitted. |
+| Negative checks | Wrong authority/scope rejected. |
+| Recovery | Test setting updated and verified accurate. |
+| Audit/alert | SOC/observer holds correlation and timestamps. |
+| Closure | Roles/sessions/credentials returned to approved baseline. |
+| Effective access | Target blocks actions post-revoke/expiry. |
+| Documentation | Runbooks, exceptions, and findings updated. |
 
-### 26.5. Nếu emergency login dùng được nhưng không có alert?
+### 26.5. What If Emergency Login Worked Yet Alerts Failed?
 
-**Không đánh dấu PASS toàn phần.** Availability criterion có thể PASS, nhưng monitoring criterion FAIL. Cần mở finding và cân nhắc risk trước khi coi tuyến emergency đủ sẵn sàng.
+**Never mark an overall PASS.** Availability passed, yet monitoring FAILED. Open a finding and evaluate risk before declaring the emergency path ready.
 
-### 26.6. Nếu PAM ghi CLOSED nhưng target vẫn PERMIT?
+### 26.6. What If PAM Records CLOSED Yet Target Returns PERMIT?
 
-Đây là **quyền truy cập tồn dư**. Cần xem target grant, token/session, cache, local account hoặc direct role. Không thể kết luận đã kết thúc drill an toàn chỉ bằng trạng thái portal.
+That is **residual access**. Inspect target grants, tokens/sessions, caches, local accounts, or direct roles. Never conclude a drill closed safely based solely on portal status.
 
-### 26.7. Nếu một điều kiện chỉ có thể kiểm bằng tabletop?
+### 26.7. What If One Condition Can Only Be Tested via Tabletop?
 
-Ghi **INCONCLUSIVE/NOT_EXECUTED** cho phần kỹ thuật chưa được kiểm. Không nâng tabletop pass thành bằng chứng đầy đủ cho sự cố production thật.
+Record **`INCONCLUSIVE`/`NOT_EXECUTED`** for untested technical controls. Never promote a tabletop pass into complete evidence for live production outages.
 
-## 27. Chấm kết quả PASS, FAIL và INCONCLUSIVE
+## 27. Scoring PASS, FAIL, and INCONCLUSIVE
 
-### 27.1. Bộ trạng thái chuẩn hóa
+### 27.1. Standardized Status Set
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 |---|---|
-| **PASS** | Mọi acceptance criteria bắt buộc trong scope có bằng chứng đạt. |
-| **FAIL** | Ít nhất một điều kiện bắt buộc không đạt; ví dụ không phục hồi được hoặc không revoke. |
-| **INCONCLUSIVE** | Đã thử nhưng không đủ dữ liệu để xác nhận một điều kiện quan trọng. |
-| **BLOCKED** | Chưa thể chạy vì approvals/dependencies chưa sẵn sàng. |
-| **NOT_RUN** | Kịch bản chưa được thực hiện trong kỳ. |
-| **NOT_APPLICABLE** | Không phù hợp kiến trúc hiện tại, có lý do/owner. |
-| **PASS_WITH_FINDINGS** | Chỉ dùng nếu policy báo cáo cho phép và findings không vi phạm gate bắt buộc; không đồng nghĩa PASS sạch. |
+| **`PASS`** | Every mandatory acceptance criterion in scope has passing evidence. |
+| **`FAIL`** | At least one mandatory condition failed (e.g., failed to recover or failed to revoke). |
+| **`INCONCLUSIVE`** | Attempted yet lacked sufficient data to verify a critical condition. |
+| **`BLOCKED`** | Could not execute because approvals/dependencies were unready. |
+| **`NOT_RUN`** | Scenario not executed during the cycle. |
+| **`NOT_APPLICABLE`** | Inapplicable to current architecture, with rationale/owner. |
+| **`PASS_WITH_FINDINGS`** | Used only if reporting policy permits and findings violate zero mandatory gates; not equivalent to a clean PASS. |
 
-Một lỗi **unauthorized emergency activation** hoặc **credential còn dùng sau revoke bắt buộc** thường phải được coi là lỗi an ninh nghiêm trọng, không bị che bởi nhiều PASS không quan trọng.
+An **unauthorized emergency activation** or **credential still working post-mandatory revocation** must normally be treated as a serious security failure, never masked by numerous minor PASSes.
 
-### 27.2. Gate trước khi tuyên bố recovery-ready
+### 27.2. Gates Before Declaring Recovery-Ready
 
-Có thể yêu cầu:
+Require:
 
-- Emergency identity/owner hợp lệ.
-- Recovery action thực sự thành công.
-- Không có đường bypass ngoài policy.
-- Negative tests quan trọng PASS.
-- Audit/alert được ghi nhận.
-- Credential custody và closure được xác minh.
-- Đường khôi phục không phụ thuộc vào failure domain đã chọn.
-- Không còn residual privileges chưa được quản trị.
-- Những phần UNKNOWN được nêu rõ, có owner và quyết định xử lý.
+- Valid emergency identity/owner.
+- Recovery action genuinely succeeded.
+- No out-of-policy bypass paths.
+- Critical negative tests PASS.
+- Audits/alerts recorded.
+- Credential custody and closure verified.
+- Recovery path independent of chosen failure domain.
+- Zero unmanaged residual privileges.
+- Explicit `UNKNOWN` disclosures with owners and handling decisions.
 
-Không có một tỷ lệ PASS 95% áp dụng chung; **rủi ro của mỗi điều kiện** mới quyết định có được chấp nhận triển khai hay không.
+No universal "95% PASS rate" applies; **the risk of each condition** determines deployment readiness.
 
-### 27.3. Bằng chứng phải tái dựng được
+### 27.3. Evidence Must Be Reconstructible
 
-Một reviewer độc lập phải có thể trả lời:
+An independent reviewer must be able to answer:
 
-- Kịch bản gì được mô phỏng?
-- Loại môi trường nào được dùng?
-- Ai được chỉ định và ai thực hiện?
-- Điều kiện trigger/approval nào có hiệu lực?
-- Principal/role/target nào được sử dụng?
-- Action nào đã thành công/thất bại?
-- Quyền đã tồn tại từ khi nào tới khi nào?
-- Target từ chối lại quyền sau revoke ở thời điểm nào?
-- Có secrets nào được dùng và xử lý ra sao (không cần ghi giá trị)?
-- Những rủi ro/ngoại lệ còn mở là gì?
+- Which scenario was simulated?
+- Which environment was used?
+- Who was designated and who executed?
+- Which trigger/approval conditions applied?
+- Which principal/role/target were used?
+- Which actions succeeded/failed?
+- From when until when did privileges exist?
+- At what exact time did the target deny access again post-revocation?
+- Which secrets were used and how were they handled (without recording values)?
+- Which open risks/exceptions remain?
 
-## 28. KPI và chỉ số trưởng thành của chương trình diễn tập
+## 28. KPIs and Maturity Metrics for Drill Programs
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Note |
 |---|---|---|
-| **Emergency pathway coverage** | Bao nhiêu failure scenarios quan trọng đã được diễn tập? | Phân biệt tabletop vs functional. |
-| **Recovery action success rate** | Số action recovery thử nghiệm đạt mục tiêu. | Login success không đủ. |
-| **Time to authorized emergency access** | Từ trigger đến khi quyền hợp lệ có thể dùng. | Không khuyến khích bỏ approval để giảm thời gian. |
-| **Time to verified recovery action** | Từ trigger tới khi action test đạt. | Đo phạm vi được kiểm. |
-| **Unapproved activation attempts blocked** | Có chặn unauthorized principals không? | Không phải càng nhiều attempt càng tốt. |
-| **Alert delivery/ack latency** | Từ activation tới alert được nhận/ack. | Cần đo trên kênh phù hợp khi IdP outage. |
-| **Post-close privilege lifetime** | Từ close/revoke tới lúc target từ chối. | Đo residual access. |
-| **Credential rotation verification** | Tỷ lệ secret đã thay và target từ chối bản cũ. | Không chỉ vault changed flag. |
-| **Owner/roster freshness** | Operator/approver còn ACTIVE và đúng trách nhiệm. | Liên kết JML. |
-| **Runbook dependency gaps** | Những bước cần dịch vụ đang bị giả lập lỗi. | Tránh single point of failure. |
-| **Unknown evidence rate** | Bao nhiêu đường không thể readback. | Không báo sạch khi thiếu coverage. |
-| **Remediation closure time** | Bao lâu giải quyết finding sau drill. | Cần independent verification. |
+| **Emergency pathway coverage** | Share of critical failure scenarios drilled? | Distinguish tabletop vs. functional. |
+| **Recovery action success rate** | Test recovery actions achieving goal. | Login success alone is insufficient. |
+| **Time to authorized emergency access** | From trigger until valid privilege is usable. | Never cut approvals just to speed this up. |
+| **Time to verified recovery action** | From trigger until test action succeeds. | Scoped to tested actions. |
+| **Unapproved activation attempts blocked** | Are unauthorized principals blocked? | More attempts is not inherently better. |
+| **Alert delivery/ack latency** | From activation until alert received/acked. | Measure over IdP-outage-resilient channels. |
+| **Post-close privilege lifetime** | From close/revoke until target denies. | Measures residual access. |
+| **Credential rotation verification** | Share of rotated secrets rejected by targets. | Not merely a vault-changed flag. |
+| **Owner/roster freshness** | Operators/approvers ACTIVE and properly assigned. | Tied to JML. |
+| **Runbook dependency gaps** | Steps relying on services simulated down. | Avoid single points of failure. |
+| **Unknown evidence rate** | Paths impossible to read back. | Never report clean when coverage lacks. |
+| **Remediation closure time** | How quickly drill findings resolve. | Requires independent verification. |
 
-Không tối ưu KPI bằng cách chỉ chọn kịch bản dễ; nên ưu tiên rủi ro cao, phụ thuộc chung, quyền đặc biệt và các vấn đề từng phát hiện.
+Never game KPIs by picking easy scenarios; prioritize high risk, shared dependencies, elevated privileges, and prior findings.
 
-## 29. Tổ chức chu kỳ kiểm thử và quản trị thay đổi
+## 29. Organizing Test Cadence and Change Governance
 
-### 29.1. Diễn tập theo lịch và theo sự kiện
+### 29.1. Scheduled and Event-Driven Drills
 
-Một chương trình có thể diễn tập:
+Drill schedules may trigger:
 
-- Theo kỳ đã được risk owner phê duyệt.
-- Sau khi đổi IdP/federation/SSO routing.
-- Sau khi thay MFA provider hoặc PAM/vault.
-- Sau khi đổi cloud policies/tenant admin model.
-- Khi emergency operator/approver Mover/Leaver.
-- Sau rotation emergency credential.
-- Sau sự cố thực tế tìm ra một điểm nghẽn.
-- Sau khi thay đổi runbook hoặc DR architecture.
+- At intervals approved by risk owners.
+- After IdP/federation/SSO routing changes.
+- After MFA provider or PAM/vault changes.
+- After cloud policy/tenant admin model edits.
+- When emergency operators/approvers undergo Mover/Leaver.
+- After emergency credential rotations.
+- After real incidents uncover bottlenecks.
+- After runbook or DR architecture updates.
 
-**Không có tần suất chung cho mọi tổ chức.** Lịch phụ thuộc rủi ro, nghĩa vụ và khả năng an toàn khi test.
+**No single cadence fits all organizations.** Schedule per risk, obligations, and safe testing feasibility.
 
-### 29.2. Review sau diễn tập
+### 29.2. Post-Drill Review
 
-Một cuộc post-drill review nên ghi:
+A post-drill review should capture:
 
-1. Những gì đúng với dự kiến.
-2. Điểm nghẽn về people/process/tool.
-3. Vấn đề identity/role/approval.
-4. Phụ thuộc chung vừa phát hiện.
-5. Alert/audit hoặc attribution gaps.
-6. Credential/session/revoke gaps.
-7. Ảnh hưởng thực tế nếu kịch bản xảy ra production.
-8. Remediation owner, due date và verification method.
-9. Runbook/policy version cập nhật.
-10. Những bài test cần chạy lại sau sửa.
+1. What worked as expected.
+2. People/process/tool bottlenecks.
+3. Identity/role/approval issues.
+4. Newly discovered shared dependencies.
+5. Alert/audit or attribution gaps.
+6. Credential/session/revocation gaps.
+7. Real-world impact if this occurred in production.
+8. Remediation owner, due date, and verification method.
+9. Updated runbook/policy version.
+10. Tests requiring re-execution post-fix.
 
-Không đóng finding bằng dòng “đã cập nhật tài liệu” nếu lỗi là target còn grant. Phải **retest hoặc readback** kỹ thuật tương ứng.
+Never close findings with "updated documentation" if a target retained an extra grant. Perform corresponding technical **retesting or readback**.
 
-### 29.3. Runbook là tài liệu vận hành sống
+### 29.3. Runbooks Are Living Operational Documents
 
-Runbook cần quản lý version/owner, có review khi topology hoặc nhân sự thay đổi, và phải truy cập được qua kênh phù hợp trong incident. Nếu runbook chỉ nằm trong wiki cần SSO đang hỏng thì test phải coi đó là **dependency gap**.
+Runbooks need version/owner governance, reviews upon topology or staffing shifts, and outage-resilient accessibility. If a runbook lives solely inside a wiki locked behind a failing SSO, tests must flag that as a **dependency gap**.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Chỉ kiểm login break-glass. | Không biết có làm recovery action được không. | Kiểm action cụ thể tại target. |
-| Test khi mọi service bình thường. | Không chứng minh đường sống khi IdP/PAM lỗi. | Mô phỏng failure domain phù hợp. |
-| Cố tình làm sập production không có kế hoạch. | Gây outage thật hoặc mất kiểm soát. | Sandbox/DR hoặc production-safe validation. |
-| Tài khoản cứu hộ dùng chính IdP đang hỏng. | Common dependency lockout. | Phân tích graph và recovery design. |
-| Dùng account Global Admin thường trực cho mọi việc. | Standing privilege quá rộng. | Tách normal admin/JIT và emergency. |
-| Tắt MFA vĩnh viễn “để phòng sự cố”. | Tạo bypass bảo mật lâu dài. | Cơ chế emergency có approval/monitoring riêng. |
-| Chỉ có một operator hoặc một thiết bị. | Single human/device failure. | Backup custody/contacts theo policy. |
-| Approver có thể tự duyệt toàn bộ. | Mất SoD. | Identity-level independence và exception rõ. |
-| Gửi recovery password qua ticket/chat. | Lộ credential. | Controlled custody, references/redaction. |
-| Vault rotated nhưng target còn chấp nhận secret cũ. | Credential residual access. | Target validation sau rotation. |
-| PAM đánh dấu CLOSED nhưng session API còn. | Quyền vẫn hoạt động. | Effective-access readback. |
-| Gỡ IdP group là đủ. | Local SaaS/cloud role còn. | Reconcile nhiều target. |
-| Bỏ qua operator đã Mover/Leaver. | Người cũ vẫn có break-glass capability. | JML reconciliation + roster review. |
-| Xóa workload recovery vì human owner Leaver. | Mất khả năng khôi phục. | Bàn giao owner, xử lý secret riêng. |
-| Chỉ log trong broker có thể unavailable. | Không có audit khi emergency thật. | Target/independent evidence. |
-| Không kiểm negative cases. | Ai cũng có thể kích hoạt khi giả emergency. | Unauthorized/scope/expiry tests. |
-| Không định nghĩa stop conditions. | Test vượt phạm vi gây sự cố. | Safety owner, rollback và dừng có kiểm soát. |
-| Chấm tabletop PASS như production recovery. | Đánh giá quá mức khả năng. | Gắn test level với evidence coverage. |
-| Không chạy retest sau remediation. | Lỗi còn nguyên trong chu kỳ tiếp. | Verification/owner/closure deadline. |
-| Bỏ UNKNOWN để đạt 100% PASS. | Tạo báo cáo an toàn sai. | Phân biệt INCONCLUSIVE/coverage gaps. |
+| Testing break-glass login only. | Unknown whether recovery actions work. | Test concrete actions on targets. |
+| Testing only while all services run normally. | Fails to prove resilience during IdP/PAM outages. | Simulate relevant failure domains. |
+| Crashing production intentionally without plans. | Real outages or lost control. | Sandbox/DR or production-safe validation. |
+| Rescue account uses the failing IdP. | Common-dependency lockout. | Dependency graphs and recovery design. |
+| Using standing Global Admin for everything. | Excessively broad standing privilege. | Separate routine admin/JIT from emergency. |
+| Disabling MFA permanently "for emergencies." | Creates lasting security bypass. | Dedicated emergency auth with separate approvals/monitoring. |
+| Single operator or single hardware device. | Single human/device point of failure. | Backup custody/contacts per policy. |
+| Approver can self-approve everything. | Loss of SoD. | Identity-level independence and explicit exceptions. |
+| Sending recovery passwords in tickets/chats. | Credential exposure. | Controlled custody, references/redaction. |
+| Vault rotated yet target accepts old secret. | Credential residual access. | Target validation post-rotation. |
+| PAM shows CLOSED while API session lives. | Privileges persist. | Effective-access readback. |
+| Assuming removing IdP group suffices. | Local SaaS/cloud roles stay. | Multi-target reconciliation. |
+| Ignoring Mover/Leaver operators. | Former staff retain break-glass capability. | JML reconciliation + roster reviews. |
+| Deleting recovery workload on human owner Leaver. | Loss of recovery capability. | Hand over owner; handle secrets separately. |
+| Logging solely inside failure-prone brokers. | Zero audits during real emergencies. | Target/independent evidence. |
+| Skipping negative tests. | Anyone can fake emergencies to activate. | Unauthorized/scope/expiry tests. |
+| Defining zero stop conditions. | Drills spiral into real incidents. | Safety owners, rollbacks, controlled aborts. |
+| Scoring tabletop PASS as production recovery. | Overestimating true readiness. | Tie test levels to evidence coverage. |
+| Skipping retests post-remediation. | Flaws survive into future cycles. | Verification/owners/closure deadlines. |
+| Hiding UNKNOWN to reach 100% PASS. | Misleading safety reports. | Separate `INCONCLUSIVE`/coverage gaps. |
 
-## 31. Bài tập tình huống
+## 31. Scenario Exercises
 
-### Tình huống A — Cửa cứu hộ cũng dùng IdP đang lỗi
+### Scenario A — Rescue Portal Uses the Broken IdP
 
-Một nhóm tuyên bố đã có portal dự phòng, nhưng khi IdP ngừng hoạt động, portal chuyển người dùng về cùng trang SSO và không thể đăng nhập.
+A team claims they built a backup portal, yet when IdP goes down, the portal redirects to the same SSO page and blocks sign-in.
 
-**Câu hỏi:** Bài test nào còn thiếu?
+**Question:** Which test was missing?
 
-**Gợi ý:** dependency failure simulation. Cần kiểm đường emergency với giả định **normal IdP thực sự unavailable**, không chỉ test portal khi mọi thứ khỏe mạnh.
+**Hint:** Dependency failure simulation. Test the emergency path assuming **the normal IdP is genuinely unavailable**, rather than testing the portal while systems stay healthy.
 
-### Tình huống B — Đăng nhập được nhưng không sửa được cấu hình
+### Scenario B — Login Succeeds Yet Cannot Edit Config
 
-Emergency account vào được console staging, nhưng policy không cho phép xem/cập nhật test setting cần để khôi phục một cấu hình hỏng.
+An emergency account enters the staging console, yet policy forbids viewing/updating the test setting needed to repair a broken config.
 
-**Câu hỏi:** Có thể báo PASS không?
+**Question:** Can you report PASS?
 
-**Gợi ý:** không. Login success khác recovery-action success; cần cập nhật contract/permission theo đúng khả năng cứu hộ và kiểm lại với action an toàn.
+**Hint:** No. Login success differs from recovery-action success; align contract/permissions to real rescue requirements and retest with safe actions.
 
-### Tình huống C — Credential cũ vẫn hoạt động
+### Scenario C — Old Credential Keeps Working
 
-Sau drill, vault báo rotation complete. Một bản credential cũ trong sandbox vẫn mở được local admin session.
+Post-drill, the vault reports rotation complete. A sandbox test shows the old credential still opens a local admin session.
 
-**Câu hỏi:** Điều kiện đóng quyền còn thiếu gì?
+**Question:** What closure step was missed?
 
-**Gợi ý:** xác minh credential cũ bị vô hiệu ở **target**, không chỉ bản lưu trong vault; xử lý session đã phát sinh.
+**Hint:** Verify the old credential fails at the **target**, not just inside the vault; handle open sessions too.
 
-### Tình huống D — Người vận hành nghỉ việc
+### Scenario D — Operator Leaves Organization
 
-Một người từng có nhiệm vụ mở emergency kit đã Leaver, nhưng không ai cập nhật roster, delegated approval và shared recovery material.
+Someone once tasked with opening emergency kits became a Leaver, yet nobody updated rosters, delegated approvals, or shared recovery materials.
 
-**Câu hỏi:** Kiểm thử JML cần làm gì?
+**Question:** What must JML testing verify?
 
-**Gợi ý:** revoke quyền/custody cá nhân, đánh giá rotation secret đã biết, bổ nhiệm operator thay thế và diễn tập readiness lại.
+**Hint:** Revoke personal rights/custody, evaluate rotating known secrets, appoint a replacement operator, and re-drill readiness.
 
-### Tình huống E — Không có alert
+### Scenario E — Missing Alert
 
-Operator dùng emergency access đúng quy trình trong DR sandbox, làm recovery action thành công, nhưng SOC không nhận được bất kỳ cảnh báo nào dù contract yêu cầu.
+An operator follows emergency procedures in DR sandbox and runs recovery successfully, yet SOC receives zero alerts despite contract mandates.
 
-**Câu hỏi:** Vì sao không thể chấm PASS toàn bộ?
+**Question:** Why can you not score an overall PASS?
 
-**Gợi ý:** availability có thể đạt nhưng detection/audit acceptance FAIL; cần xem log routing, failure domain và compensating controls.
+**Hint:** Availability passed, yet detection/audit acceptance FAILED; inspect log routing, failure domains, and compensating controls.
 
-### Tình huống F — PAM hỏng và secret cứu hộ nằm trong PAM
+### Scenario F — PAM Fails with Rescue Secrets Inside PAM
 
-Khóa khôi phục vault được giữ trong chính vault đó; operator không có đường truy cập khi service unavailable.
+Vault recovery keys reside inside that very vault; operators cannot reach them when the service fails.
 
-**Câu hỏi:** Phương án nào cần được đánh giá?
+**Question:** What design must be evaluated?
 
-**Gợi ý:** recovery custody, escrow/backup được bảo vệ, dual control khi cần và test khả năng truy xuất **không phụ thuộc hệ thống đang hỏng**.
+**Hint:** Recovery custody, protected escrow/backups, dual control where needed, and testing retrieval **without relying on the failing system**.
 
-### Tình huống G — Bot khôi phục không có owner
+### Scenario G — Ownerless Recovery Bot
 
-Một recovery automation dùng service principal có quyền rộng; người tạo principal đã Leaver, nhưng service vẫn cần cho DR.
+A recovery automation runs on a broad service principal; its creator became a Leaver, yet DR still depends on the service.
 
-**Câu hỏi:** Có nên xóa ngay principal?
+**Question:** Should the principal be deleted immediately?
 
-**Gợi ý:** xác định workload còn hợp lệ, bàn giao owner, giới hạn quyền, rotate/revoke credential từng bị truy cập, không xóa mù quáng.
+**Hint:** Verify the workload stays valid, transfer ownership, narrow rights, rotate/revoke accessible credentials—never delete blindly.
 
-### Tình huống H — Test xong nhưng không biết quyền còn không
+### Scenario H — Test Ends Without Knowing If Privileges Remain
 
-PAM đóng phiên và trả SUCCESS. Tuy nhiên target cloud API không hỗ trợ readback trong thời gian thử, một access token còn thời hạn chưa được kiểm.
+PAM closes the session and returns SUCCESS. However, the target cloud API lacked readback during the test window, leaving an unexpired access token unchecked.
 
-**Câu hỏi:** Chấm trạng thái nào phù hợp?
+**Question:** Which status fits?
 
-**Gợi ý:** **INCONCLUSIVE/UNKNOWN_COVERAGE** cho closure, không tự CLOSED_VERIFIED; có owner, phạm vi chưa kiểm và phương án xác minh bổ sung.
+**Hint:** **`INCONCLUSIVE`/`UNKNOWN_COVERAGE`** for closure, never `CLOSED_VERIFIED`; assign an owner, document unchecked scope, and plan verification.
 
-## 32. Checklist kiểm thử khẩn cấp trong IAM
+## 32. IAM Emergency Testing Checklist
 
-1. Có **threat model** và những failure scenarios cụ thể cho Emergency Access?
-2. Đã phân biệt IdP, MFA, PAM, vault, network, directory, cloud console và human dependencies?
-3. Có xác định loại emergency account/role/credential và khả năng phục hồi tương ứng?
-4. Mỗi đường có owner, backup, purpose và authority được xác minh?
-5. Có runbook version, kênh truy cập trong outage và người chịu trách nhiệm cập nhật?
-6. Bài test có phê duyệt rõ scope, actions, window và stop conditions?
-7. Có phân biệt tabletop, sandbox, DR và production-safe validation trong báo cáo?
-8. Không cố ý phá production nếu chưa có cơ chế an toàn và chấp thuận cụ thể?
-9. Có baseline role/session/token/secret trước drill?
-10. Có chứng minh normal path thất bại theo kịch bản, thay vì chỉ giả định?
-11. Emergency path có thật sự không phụ thuộc failure domain được kiểm?
-12. Operator được xác thực/được chọn đúng, không dùng client-supplied emergency flag?
-13. Có control chống self-approval và SoD, hoặc exception được duyệt?
-14. Có operator/approver dự phòng khi một người không liên lạc được?
-15. Có thể thực hiện **một recovery action có ý nghĩa và an toàn** tại target?
-16. Có kiểm unauthorized users bị chặn?
-17. Có kiểm sai tenant/scope/resource/action bị chặn nếu policy yêu cầu?
-18. Có kiểm quyền không tự mở rộng quá TTL hoặc khi incident đã đóng?
-19. Có audit activation, target action và kết thúc quyền?
-20. SOC/independent observer có nhận alert đúng thời điểm/kênh?
-21. Có cơ chế lưu bằng chứng thay thế khi PAM/broker/audit chính lỗi?
-22. Session recording có giới hạn coverage và được bảo vệ khỏi lộ secret?
-23. Credential custody có cơ chế bảo vệ, không đưa secret vào ticket/log/source?
-24. Có test rotation/reseal và target từ chối credential cũ theo policy?
-25. Có xử lý token, refresh token, local login và session còn sống?
-26. Sau close có **target readback/effective-access negative check**?
-27. Có đánh dấu UNKNOWN khi không đọc được target/token/session?
-28. Emergency operator Joiner có proofing/training/approval?
-29. Mover có gỡ emergency eligibility/role/roster cũ?
-30. Leaver có thu hồi quyền, custody và credential cá nhân?
-31. Có chống stale Mover/Leaver events tái cấp emergency role?
-32. Có xử lý contractor expiry và rehire không tự khôi phục quyền lịch sử?
-33. Workload/service recovery có owner và identity/credential lifecycle riêng?
-34. Có kiểm role, audience và environment của automation principal?
-35. Có xử lý break-glass account/owner khi human creator đã rời tổ chức?
-36. Có test boundary của TTL và xử lý clock/cache stale?
-37. Có phân biệt **activation success, recovery success và closure verification success**?
-38. Có report PASS/FAIL/INCONCLUSIVE/BLOCKED theo đúng bằng chứng?
-39. Có KPI về dependency coverage, recovery time, alert latency và residual privilege?
-40. Có owner, deadline và independent verification cho remediation findings?
-41. Có test lại đường cứu hộ sau đổi IdP, PAM, MFA, cloud policy và credential?
-42. Có thể chứng minh **sử dụng được khi khẩn cấp nhưng không trở thành cửa hậu thường trực**?
+1. Is there a **threat model** and specific failure scenarios for Emergency Access?
+2. Are IdP, MFA, PAM, vault, network, directory, cloud console, and human dependencies separated?
+3. Are emergency account/role/credential types and corresponding recovery capabilities defined?
+4. Does every path have a verified owner, backup, purpose, and authority?
+5. Are runbook versions, outage-safe access channels, and update owners maintained?
+6. Do drills hold explicit approvals for scope, actions, windows, and stop conditions?
+7. Do reports distinguish tabletop, sandbox, DR, and production-safe validations?
+8. Do tests avoid breaking production absent explicit safety controls and approvals?
+9. Are baseline roles/sessions/tokens/secrets recorded pre-drill?
+10. Is normal-path failure actually demonstrated per scenario rather than assumed?
+11. Is the emergency path genuinely independent of the tested failure domain?
+12. Are operators verified/selected securely without trusting client-supplied emergency flags?
+13. Are anti-self-approval and SoD controls—or approved exceptions—enforced?
+14. Are backup operators/approvers ready when someone is unreachable?
+15. Can a **meaningful, safe recovery action** actually execute at the target?
+16. Are unauthorized users tested and confirmed blocked?
+17. Are cross-tenant/out-of-scope resources/actions tested and blocked where policy requires?
+18. Are privileges prevented from auto-extending past TTL or closed incidents?
+19. Are activations, target actions, and privilege closures audited?
+20. Do SOC/independent observers receive alerts on expected schedules/channels?
+21. Are alternate evidence mechanisms available when primary PAM/broker/audits fail?
+22. Are session recordings scoped properly and protected from leaking secrets?
+23. Is credential custody protected without writing secrets into tickets/logs/source code?
+24. Are rotation/resealing and target rejection of old credentials tested per policy?
+25. Are tokens, refresh tokens, local logins, and active sessions addressed?
+26. Post-closure, are **target readbacks/effective-access negative checks** executed?
+27. Are `UNKNOWN` statuses used honestly when targets/tokens/sessions cannot be read?
+28. Do Joiner emergency operators pass proofing/training/approvals?
+29. Do Movers lose obsolete emergency eligibility/roles/roster entries?
+30. Do Leavers lose personal rights, custody, and known credentials?
+31. Are stale Mover/Leaver events blocked from re-granting emergency roles?
+32. Are contractor expiries and rehires prevented from auto-restoring historical rights?
+33. Do recovery workloads/services carry separate owners and identity/credential lifecycles?
+34. Are automation principal roles, audiences, and environments tested?
+35. Are break-glass account owners updated when human creators leave?
+36. Are TTL boundaries, clock skew, and stale caches tested?
+37. Are **activation success, recovery success, and closure verification success** separated?
+38. Are PASS/FAIL/INCONCLUSIVE/BLOCKED scores strictly evidence-driven?
+39. Are KPIs tracking dependency coverage, recovery times, alert latency, and residual privileges?
+40. Do remediation findings carry owners, deadlines, and independent verification?
+41. Are rescue paths retested after IdP, PAM, MFA, cloud policy, and credential changes?
+42. Can you prove **usability in emergencies without becoming a standing backdoor**?
 
-## Kết luận
+## 33. Conclusion
 
-**Kiểm thử khẩn cấp** là bước chứng minh một năng lực **Emergency Access / Break-glass** vừa **khả dụng khi hệ thống thông thường gặp sự cố**, vừa **không làm suy yếu kiểm soát an ninh sau khi phục hồi**. Một bài test hoàn chỉnh phải vượt ra ngoài kiểm login để kiểm **failure dependencies, authority, custody, recovery action, negative authorization, audit/alert, TTL, revocation, credential rotation và target readback**. Kết quả phải phản ánh đúng cấp độ diễn tập, các điều kiện chưa thể kiểm và những quyền tồn dư chưa xử lý.
+**Emergency testing** proves that an **Emergency Access / Break-glass** capability is both **available when normal systems fail** and **unable to weaken security controls post-recovery**. Complete testing moves beyond login checks to verify **failure dependencies, authority, custody, recovery actions, negative authorization, audits/alerts, TTLs, revocation, credential rotation, and target readbacks**. Results must accurately state the exercise tier, untestable conditions, and unresolved residual privileges.
 
-Trong **Identity Lifecycle**, mọi emergency operator, account phụ, privileged role và workload identity đều có vòng đời: **Joiner** được kiểm trước khi cấp tư cách cứu hộ, **Mover** làm thay đổi quyền và người chịu trách nhiệm, **Leaver** phải thu hồi cả quyền lẫn khả năng sử dụng credential cũ. **IdP/SSO** hỗ trợ xác thực thông thường, **SCIM/connector** thực hiện phần provisioning được hỗ trợ, **RBAC/ABAC và PAM/PIM** giới hạn hoặc kích hoạt quyền đặc biệt; **audit/reconciliation** là cơ sở xác minh quyền thực tế sau sự cố. Một tổ chức chỉ có thể gọi cơ chế cứu hộ là đáng tin khi **đường phục hồi thật sự hoạt động trong failure scenario đã định và quyền được đóng có bằng chứng ở hệ thống đích**, không để **quyền truy cập tồn dư** trở thành cái giá phải trả cho khả năng phục hồi.
+Within the **Identity Lifecycle**, every emergency operator, backup account, privileged role, and workload identity has a lifecycle: **Joiners** are vetted before receiving rescue eligibility, **Movers** shift privileges and responsibilities, and **Leavers** must lose both entitlements and ability to reuse old credentials. **IdP/SSO** handles standard authentication, **SCIM/connectors** manage supported provisioning, **RBAC/ABAC and PAM/PIM** constrain or elevate special rights, while **auditing/reconciliation** verify true post-incident access state. An organization can call its rescue mechanism trustworthy only when **recovery paths genuinely succeed under defined failure scenarios and privileges close with target-side evidence**, preventing **residual access** from becoming the price paid for resilience.

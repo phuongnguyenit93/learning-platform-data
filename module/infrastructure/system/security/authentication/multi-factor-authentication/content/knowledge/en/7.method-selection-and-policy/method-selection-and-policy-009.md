@@ -1,342 +1,342 @@
-# Phương án khi nhà cung cấp MFA không khả dụng mà không mở đường vòng mặc định
+# Plans When an MFA Provider Is Unavailable Without Opening Default Bypasses
 
-> **Chương:** Lựa chọn phương thức và chính sách  
-> **Module:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — hiểu bản chất xác thực đa yếu tố (MFA), các yếu tố và mức bảo đảm liên quan. Bài học thuộc **an toàn thông tin nói chung**, không phụ thuộc ngôn ngữ lập trình, sản phẩm hay nhà cung cấp cụ thể.
+> **Chapter:** Method Selection and Policy  
+> **Module:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — understanding the nature of multi-factor authentication (MFA), its factors, and related assurance levels. This lesson covers **general information security**, independent of any specific programming language, product, or vendor.
 
-## 1. Bài toán: dịch vụ MFA lỗi, có nên tạm bỏ MFA?
+## 1. The Problem: The MFA Service Fails—Should MFA Be Temporarily Turned Off?
 
-Một tổ chức dùng mật khẩu và thông báo đẩy (*push*) từ nhà cung cấp MFA bên ngoài. Sáng đầu tuần, dịch vụ push gặp lỗi diện rộng. Người dùng vẫn nhập được mật khẩu nhưng không nhận được yêu cầu phê duyệt. Bộ phận vận hành đề xuất: “Tắt yêu cầu MFA trong hai giờ để mọi người làm việc”.
+An organization uses passwords and push notifications from an external MFA provider. On Monday morning, the push service suffers a widespread outage. Users can still enter passwords yet receive no approval prompts. Operations proposes: "Turn off MFA requirements for two hours so everyone can work."
 
-Đây là một **đề xuất rủi ro cao**. Trong thời gian tắt MFA, bất kỳ kẻ nào đã có mật khẩu bị lộ cũng có thể đi qua đường đăng nhập mới mà trước đó bị chặn. Kẻ tấn công cũng có thể **cố tình gây nghẽn hoặc lợi dụng sự cố** để tạo áp lực yêu cầu tổ chức nới lỏng kiểm soát.
+This is a **high-risk proposal**. While MFA is off, anyone holding a leaked password can walk through a login path that was previously blocked. Attackers can also **deliberately trigger congestion or exploit outages** to pressure the organization into relaxing controls.
 
-Mục tiêu đúng không phải “khôi phục đăng nhập bằng mọi giá” mà là:
+The right goal is not "restore logins at all costs," but rather:
 
-> **Duy trì khả năng thực hiện công việc cần thiết bằng đường xác thực đã được thiết kế, kiểm thử và phê duyệt trước — không tự động thay yêu cầu đa yếu tố bằng mật khẩu đơn lẻ.**
+> **Maintain the ability to perform essential work using pre-designed, pre-tested, and pre-approved authentication paths—never automatically replacing multi-factor requirements with passwords alone.**
 
-Bài học hướng dẫn chọn phương án trước, trong và sau khi nhà cung cấp MFA không khả dụng. Trọng tâm là chính sách, tính độc lập của phương thức dự phòng, quy trình khẩn cấp và bảo vệ tài khoản; **không phải** hướng dẫn vô hiệu hóa MFA hay cấu hình một sản phẩm cụ thể.
+This lesson guides selecting options before, during, and after an MFA provider becomes unavailable. The focus is on policy, independence of fallback methods, emergency workflows, and account protection; **not** instructions for disabling MFA or configuring a specific product.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi **kênh gửi mã/push**, lỗi **bộ xác minh MFA** và lỗi **toàn bộ nhà cung cấp danh tính (IdP)**.
-2. Giải thích vì sao **fail secure** không đồng nghĩa bỏ mặc tính sẵn sàng, và **fail operational** không có nghĩa bỏ xác thực.
-3. Đánh giá tính độc lập của một phương thức dự phòng: thiết bị, mạng, verifier, IdP, kho khóa, đăng ký và khôi phục.
-4. Thiết kế phương thức MFA dự phòng **được liên kết trước sự cố** và vẫn đáp ứng yêu cầu bảo đảm của hành động.
-5. Phân biệt **đăng nhập dự phòng**, **khôi phục tài khoản** và **quyền truy cập khẩn cấp/break-glass**.
-6. Lập ma trận quyết định cho người dùng thường, giao dịch nhạy cảm và tài khoản đặc quyền.
-7. Xây dựng quy trình kích hoạt, giám sát, kết thúc tình trạng khẩn cấp và kiểm thử định kỳ.
-8. Phát hiện những “đường vòng mặc định” như tắt MFA toàn tổ chức, tự chuyển về SMS hoặc cấp quyền qua helpdesk không có kiểm chứng.
+1. Distinguish **code/push delivery channel** failures, **MFA verifier** failures, and **entire Identity Provider (IdP)** outages.
+2. Explain why **fail secure** does not mean abandoning availability, and **fail operational** does not mean abandoning authentication.
+3. Evaluate the independence of a fallback method: device, network, verifier, IdP, key store, enrollment, and recovery.
+4. Design fallback MFA methods **bound prior to incidents** that still meet action assurance requirements.
+5. Distinguish **fallback login**, **account recovery**, and **emergency / break-glass access**.
+6. Build a decision matrix for general users, sensitive transactions, and privileged accounts.
+7. Establish procedures for activating, monitoring, ending emergency states, and conducting periodic drills.
+8. Detect "default bypasses" such as org-wide MFA disablement, auto-switching to SMS, or unverified helpdesk grants.
 
-## 2. Xác định đúng lớp sự cố trước khi chọn phương án
+## 2. Identify the Exact Failure Layer Before Choosing an Option
 
-Tên gọi “MFA bị lỗi” quá rộng. Một hệ thống xác thực có nhiều thành phần; phương án dự phòng chỉ hữu ích nếu **không phụ thuộc vào chính thành phần đang hỏng**.
+Saying "MFA is down" is too broad. An authentication system has multiple components; a fallback only helps if it **does not depend on the exact failing component**.
 
-| Lớp gặp lỗi | Ví dụ triệu chứng | Thành phần còn có thể hoạt động | Nhận định cần kiểm tra |
+| Failing Layer | Example Symptoms | Components Possibly Still Working | Assessment to Check |
 |---|---|---|---|
-| **Kênh chuyển phát** | Push không tới điện thoại; SMS/voice bị trễ | Verifier và IdP vẫn xử lý yêu cầu; TOTP hoặc khóa mật mã có thể còn dùng được | Có phương thức khác được liên kết và xác minh độc lập với kênh hỏng không? |
-| **Ứng dụng MFA/SDK** | Push được gửi nhưng xác minh thất bại; lỗi xác nhận thiết bị | Một verifier khác hoặc phương thức có luồng kiểm tra khác, nếu đã tích hợp | Phương thức “dự phòng” có thật sự dùng đường xử lý độc lập không? |
-| **Dịch vụ xác minh MFA** | Không thể xác minh mã hoặc kiểm tra trạng thái authenticator | Có thể còn IdP, nhưng bước MFA đang thiếu | Không được tự phát hành phiên đủ AAL bằng cách bỏ kết quả MFA |
-| **IdP/SSO toàn bộ** | Không phát hành token/assertion; redirect đăng nhập lỗi | Có thể còn ứng dụng và phiên hiện hành, nhưng không có xác thực mới | Chỉ đổi từ push sang TOTP trong **cùng IdP** có giải quyết được không? |
-| **Mạng/DNS/TLS/đường định tuyến** | Chỉ một vùng hoặc site không nối được IdP | Vùng khác, đường mạng dự phòng có thể hoạt động | Có thể chuyển tuyến mà vẫn duy trì xác thực và kiểm tra chứng chỉ không? |
-| **Tài khoản/thiết bị cá nhân** | Một người mất điện thoại hoặc khóa bảo mật | Nhà cung cấp vẫn bình thường | Đây là **mất authenticator**, thường dùng backup hoặc recovery; không phải outage diện rộng |
-| **Sự cố bảo mật** | Nhà cung cấp bị nghi bị xâm nhập hoặc khóa ký bị lộ | Có thể một phần hệ thống vẫn phản hồi | Không được coi endpoint “còn hoạt động” là đủ đáng tin để tiếp tục xác thực |
+| **Delivery channel** | Push never reaches phone; SMS/voice delayed | Verifier and IdP still handle requests; TOTP or cryptographic keys may still work | Is another method already bound and verified independently of the broken channel? |
+| **MFA app / SDK** | Push sent yet verification fails; device confirmation error | Another verifier or method with a different verification flow, if integrated | Does the "fallback" method genuinely use an independent processing path? |
+| **MFA verification service** | Unable to verify codes or check authenticator status | IdP may remain up, yet the MFA step is missing | Must not issue sessions meeting high AAL by skipping MFA results |
+| **Entire IdP / SSO** | Fails to issue tokens/assertions; login redirects fail | Apps and existing sessions may survive, yet no new authentications succeed | Will switching from push to TOTP inside the **same IdP** solve this? |
+| **Network / DNS / TLS / routing** | Only one region or site cannot reach the IdP | Other regions or backup network paths may work | Can traffic reroute while preserving authentication and certificate checks? |
+| **Individual account / device** | One person lost their phone or security key | Provider remains healthy | This is **authenticator loss**, handled via backup or recovery; not a broad outage |
+| **Security incident** | Provider suspected compromised or signing keys leaked | Parts of the system may still respond | Never treat an "up and responding" endpoint as trustworthy enough to continue authenticating |
 
-### 2.1. Sơ đồ phụ thuộc
+### 2.1. Dependency Diagram
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> RP["Ứng dụng / Relying Party"]
+    U["User"] --> RP["Application / Relying Party"]
     RP --> IDP["IdP / SSO"]
     IDP --> V["MFA verifier"]
     V --> P["Push gateway"]
     V --> S["SMS / PSTN provider"]
-    V --> T["TOTP / mật mã khóa công khai"]
-    IDP --> A["Phát hành token / assertion"]
+    V --> T["TOTP / public-key crypto"]
+    IDP --> A["Token / assertion issuance"]
     A --> RP
 ~~~
 
-Sơ đồ chỉ mô tả một kiến trúc điển hình, không phải mọi sản phẩm. **TOTP hoạt động offline ở ứng dụng tạo mã** nhưng verifier vẫn phải kiểm tra mã; **FIDO2/WebAuthn không cần push** nhưng RP/IdP vẫn cần xử lý challenge, chữ ký, phiên và chính sách. Vì vậy nếu **IdP chết hoàn toàn**, một khóa bảo mật hay ứng dụng TOTP vẫn còn trong tay người dùng **không tự làm cho đăng nhập mới hoạt động**.
+This diagram shows only one typical architecture, not every product. **TOTP generates codes offline in the app**, yet a verifier still must validate the code; **FIDO2/WebAuthn needs no push**, yet the RP/IdP still must handle challenges, signatures, sessions, and policy. Hence, if the **IdP is completely dead**, a security key or TOTP app in the user's hand **cannot by itself make new logins work**.
 
-### 2.2. Đừng nhầm lỗi khả dụng với lỗi tin cậy
+### 2.2. Do Not Confuse Availability Errors with Trust Errors
 
-Một timeout có thể do mạng, quá tải hoặc dịch vụ bị tấn công. Một lỗi “không nhận được phản hồi MFA” **không phải bằng chứng rằng người dùng đã xác thực thành công**.
+A timeout can stem from network issues, overload, or an active attack. An error saying "no MFA response received" **is not proof that the user authenticated successfully**.
 
-Trong mọi trường hợp, hệ thống nên phân biệt ít nhất:
+In all cases, systems should distinguish at least:
 
 ~~~text
-AUTHENTICATED: Có bằng chứng xác thực hợp lệ theo chính sách.
-DENIED: Đã xác định không đáp ứng chính sách hoặc xác thực thất bại.
-UNAVAILABLE: Không thể đưa ra quyết định xác thực tin cậy.
+AUTHENTICATED: Valid authentication evidence exists per policy.
+DENIED: Confirmed policy mismatch or authentication failure.
+UNAVAILABLE: Cannot reach a trustworthy authentication decision.
 ~~~
 
-**`UNAVAILABLE` không được tự chuyển thành `AUTHENTICATED`.** Kết quả “không biết” khác với “đã chứng minh đúng người”.
+**`UNAVAILABLE` must never automatically convert into `AUTHENTICATED`.** An "unknown" outcome differs from "proven to be the right person."
 
-## 3. Các nguyên tắc không được phá vỡ khi khôi phục dịch vụ
+## 3. Principles That Must Never Be Broken During Service Recovery
 
-### 3.1. Bất biến bảo mật
+### 3.1. Security Invariants
 
-Một chính sách dự phòng phải giữ các điều kiện:
+A fallback policy must uphold these conditions:
 
-1. **Không có phiên mới vượt mức bảo đảm thực đạt.** AAL của lần đăng nhập phụ thuộc phương thức đã dùng, không phụ thuộc mức người dùng đăng ký được trong tài khoản.
-2. **Không thay kết quả MFA thiếu bằng `allow`.** Timeout, HTTP lỗi hoặc callback không tới phải được xử lý như trạng thái chưa xác thực.
-3. **Không tự thay đổi chính sách cho toàn bộ người dùng.** Quyền truy cập khẩn cấp chỉ dành cho đối tượng và phạm vi đã được duyệt.
-4. **Không thay bước thứ hai bằng một thử thách cùng yếu tố.** Mật khẩu + câu hỏi bí mật không tạo hai yếu tố.
-5. **Không dùng khôi phục tài khoản như đường đăng nhập nhanh cho mọi lần outage.** Recovery có mục tiêu, bằng chứng và kiểm soát riêng.
-6. **Không nâng quyền chỉ vì xác thực thành công.** Authorization và phê duyệt giao dịch vẫn áp dụng.
-7. **Mọi ngoại lệ phải có chủ sở hữu, thời gian, mục đích, nhật ký và bước thu hồi.**
+1. **No new session exceeds the assurance level actually achieved.** Login AAL depends on the method used, not on what authenticators are registered in the account profile.
+2. **Never replace a missing MFA result with `allow`.** Timeouts, HTTP errors, or missing callbacks must be treated as unauthenticated.
+3. **Never alter policy globally for all users.** Emergency access belongs strictly to approved targets and scopes.
+4. **Never replace the second factor with a challenge from the same factor category.** Password + security question does not create two factors.
+5. **Never use account recovery as a fast login lane for every outage.** Recovery has its own goals, evidence, and controls.
+6. **Never grant higher privileges merely because authentication succeeded.** Authorization and transaction approval still apply.
+7. **Every exception requires an owner, timeframe, purpose, logs, and revocation step.**
 
-### 3.2. Fail secure và fail operational
+### 3.2. Fail Secure vs. Fail Operational
 
-- **Fail secure (thất bại an toàn):** nếu không xác minh đủ yếu tố thì không cấp **quyền truy cập mới** vào tài nguyên yêu cầu MFA. Đây là hành vi mặc định cho hành động nhạy cảm.
-- **Fail operational (duy trì vận hành):** vẫn có một **con đường được chuẩn bị trước** để khôi phục chức năng quan trọng trong lúc thành phần gặp lỗi, nhưng phải có xác thực/ủy quyền phù hợp và cơ chế kiểm soát bổ sung.
+- **Fail secure:** if sufficient factors cannot be verified, do not grant **new access** to MFA-protected resources. This is the default behavior for sensitive operations.
+- **Fail operational:** a **pre-prepared path** exists to restore critical functions while a component is broken, yet it must have proper authentication/authorization and supplemental controls.
 
-Ví dụ **fail operational đúng**: quản trị viên trực ca dùng tài khoản khẩn cấp riêng với khóa bảo mật phần cứng chống phishing, đi qua đường xác minh không phụ thuộc IdP đang hỏng, để khôi phục IdP; sự kiện được cảnh báo và kiểm toán.
+Example of **proper fail operational**: an on-call admin uses a dedicated emergency account with a phishing-resistant hardware security key over a verification path independent of the broken IdP to recover the IdP; the event triggers alerts and audit logs.
 
-Ví dụ **fail open không được chấp nhận làm mặc định**: mọi tài khoản chỉ cần mật khẩu trong lúc push lỗi, không cần bằng chứng khác, không giới hạn tài nguyên hoặc thời gian.
+Example of **unacceptable default fail open**: all accounts require only a password while push is down, with zero other proof, no resource restrictions, and no time bounds.
 
-Trong hệ thống có yêu cầu an toàn tính mạng, dịch vụ thiết yếu hoặc nghĩa vụ đặc biệt, tổ chức có thể cần **phương án tiếp tục hoạt động theo quy trình đã đánh giá pháp lý/rủi ro**. Không từ đó suy ra MFA được miễn trừ tự động; phải thiết kế riêng quyền truy cập khẩn cấp và ghi nhận rủi ro còn lại.
+In systems involving life safety, essential infrastructure, or special mandates, organizations may need **continuity workflows assessed legally and for risk**. Do not infer from this that MFA is automatically waived; emergency access must be designed separately with residual risk documented.
 
-## 4. Thế nào là một phương thức dự phòng thật sự độc lập?
+## 4. What Makes a Fallback Method Truly Independent?
 
-Hai biểu tượng “Push” và “TOTP” trong màn hình đăng nhập chưa đủ để chứng minh hai phương án độc lập. Cần kiểm tra **nhiều trục phụ thuộc**.
+Two icons saying "Push" and "TOTP" on the login screen do not prove the two options are independent. **Multiple dependency axes** must be checked.
 
-| Trục độc lập | Câu hỏi đánh giá | Ví dụ phụ thuộc chung |
+| Independence Axis | Evaluation Question | Shared-Dependency Example |
 |---|---|---|
-| **Authenticator** | Người dùng còn thiết bị/khóa thứ hai độc lập không? | Cả passkey và mã TOTP chỉ có trên điện thoại vừa bị mất |
-| **Kênh chuyển phát** | Phương thức thay thế có cần cùng push/SMS gateway không? | Chuyển từ push sang SMS nhưng cùng nhà cung cấp trung gian bị lỗi |
-| **Verifier** | Ai kiểm mã/chữ ký và trạng thái đã liên kết? | Cả hai phương thức vẫn gọi cùng API MFA đang sập |
-| **IdP / phát hành phiên** | Có đường tạo phiên khác được thiết kế và tin cậy không? | TOTP vẫn đúng nhưng IdP không thể phát hành token |
-| **Hạ tầng vận hành** | Có phụ thuộc chung DNS, region, database, secret store, mạng không? | Hai vùng nhưng cùng kho khóa không khả dụng |
-| **Khôi phục/đăng ký** | Có thể dùng authenticator dự phòng **đã liên kết trước sự cố**? | Cần đăng ký mới nhưng hệ thống binding cũng đang lỗi |
-| **Con người/quy trình** | Có người được ủy quyền, thiết bị và runbook khi khẩn cấp? | Người giữ khóa dự phòng không liên lạc được hoặc nghỉ việc |
-| **Nhật ký/giám sát** | Có thể ghi nhận và điều tra sử dụng dự phòng không? | Kênh alert cùng phụ thuộc nhà cung cấp đang lỗi |
+| **Authenticator** | Does the user still hold a second independent device/key? | Both passkey and TOTP codes live solely on the lost phone |
+| **Delivery channel** | Does the alternative method need the same push/SMS gateway? | Switching from push to SMS through the same failing aggregator |
+| **Verifier** | Who validates codes/signatures and bound status? | Both methods still call the same downed MFA API |
+| **IdP / session issuer** | Is there another designed, trusted session-issuance path? | TOTP is valid, yet the IdP cannot mint tokens |
+| **Operational infrastructure** | Is there shared DNS, region, database, secret store, or network? | Two regions sharing one unavailable key vault |
+| **Recovery / enrollment** | Can a backup authenticator **bound prior to the incident** be used? | Needs new registration while the binding system is also down |
+| **People / process** | Are authorized people, devices, and runbooks reachable in an emergency? | The backup key holder is unreachable or left the company |
+| **Logging / monitoring** | Can fallback usage be recorded and investigated? | Alert channel depends on the same failing provider |
 
-**Độc lập tuyệt đối thường khó đạt.** Đánh giá phải nêu rõ **common-mode failure** chấp nhận được và những phụ thuộc cần tách trước khi gọi giải pháp là “backup”.
+**Absolute independence is often hard to achieve.** Evaluations must document acceptable **common-mode failures** and which dependencies must be separated before calling a solution a "backup."
 
-### 4.1. Ma trận phương án theo loại outage
+### 4.1. Option Matrix by Outage Type
 
-| Phương án | Push/SMS không tới nhưng verifier còn tốt | MFA verifier không hoạt động | IdP toàn bộ không hoạt động |
+| Option | Push/SMS Undelivered, Verifier Healthy | MFA Verifier Down | Entire IdP Down |
 |---|---|---|---|
-| **TOTP đã đăng ký** | **Có thể** nếu verifier còn xác minh TOTP | Thường **không**, nếu dùng cùng verifier | **Không** nếu vẫn phụ thuộc IdP đó |
-| **Khóa bảo mật WebAuthn đã đăng ký** | **Có thể** nếu luồng WebAuthn/IdP còn hoạt động | **Chỉ khi** được xác minh qua đường độc lập | **Không** nếu IdP là nơi duy nhất phát hành phiên |
-| **Một kênh SMS khác** | **Chỉ khi** sự cố và rủi ro PSTN cho phép | Thường không giải quyết lỗi verifier | Không giải quyết IdP lỗi |
-| **IdP thứ hai có federation/failover đã cấu hình** | Có thể nhưng thường không cần | **Có thể** nếu thật sự độc lập và RP chấp nhận có kiểm soát | **Có thể** nếu có sẵn trust, binding, policies và route hoạt động |
-| **Tài khoản quản trị khẩn cấp riêng** | Có thể giúp sửa lỗi | Có thể giúp sửa lỗi nếu đường xác thực độc lập | **Chỉ khi** nơi cấp quyền khẩn cấp không phụ thuộc IdP đã hỏng |
-| **Recovery code** | Hữu ích trong quy trình recovery hợp lệ khi hệ thống còn xử lý | **Không giúp** nếu CSP/verifier không thể kiểm tra | **Không giúp** nếu toàn bộ IdP/CSP không hoạt động |
+| **Pre-registered TOTP** | **Possible** if verifier still validates TOTP | Usually **no**, if using the same verifier | **No** if still dependent on that IdP |
+| **Pre-registered WebAuthn security key** | **Possible** if WebAuthn/IdP flow stays up | **Only if** verified via an independent path | **No** if that IdP is the sole session issuer |
+| **Another SMS channel** | **Only if** incident and PSTN risks permit | Usually does not solve verifier failure | Does not solve IdP failure |
+| **Second IdP with pre-configured federation/failover** | Possible, though often unnecessary | **Possible** if truly independent and RP accepts under control | **Possible** if trust, bindings, policies, and routes are pre-tested |
+| **Dedicated emergency admin account** | Can help fix the fault | Can help fix if auth path is independent | **Only if** emergency access issuer does not depend on the dead IdP |
+| **Recovery codes** | Useful in valid recovery workflows while system processes | **Does not help** if CSP/verifier cannot check them | **Does not help** if entire IdP/CSP is down |
 
-“Có thể” là **điều kiện cần kiểm chứng bằng thử nghiệm**, không phải cam kết dịch vụ dự phòng luôn hoạt động.
+"Possible" is a **condition requiring verification via testing**, not a promise that backup services always work.
 
-### 4.2. Chọn dự phòng bằng sức kháng phishing, không chỉ độ tiện
+### 4.2. Select Fallbacks by Phishing Resistance, Not Just Convenience
 
-- **Khóa bảo mật FIDO2/WebAuthn:** tốt cho phishing resistance nếu RP ID/origin và toàn bộ giao thức được xác minh đúng; phải xét verifier và IdP có sẵn hay không.
-- **Passkey gắn thiết bị hoặc đồng bộ có UV:** có thể hỗ trợ AAL2 nếu đáp ứng tiêu chuẩn; đồng bộ có rủi ro recovery của hệ sinh thái khác với khóa không thể xuất.
-- **TOTP:** có thể tạo MFA với mật khẩu, không cần kênh push/SMS để sinh mã; **không chống phishing** khi người dùng nhập mã tay.
-- **SMS/voice:** có thể dùng trong giới hạn chính sách phù hợp; mạng PSTN là phương thức **restricted** theo NIST và bị ảnh hưởng bởi SIM swap, chuyển số hoặc nghẽn mạng.
-- **Mã khôi phục:** phục vụ quy trình recovery do CSP quản lý, không phải chứng cứ tự động rằng một lần đăng nhập vẫn đạt AAL trước đó.
+- **FIDO2/WebAuthn security keys:** strong for phishing resistance when RP ID/origin and full protocol checks succeed; must assess whether verifier and IdP are available.
+- **Device-bound or synced passkeys with UV:** can support AAL2 if standard-compliant; synced models carry ecosystem recovery risks distinct from non-exportable keys.
+- **TOTP:** can form MFA with a password without needing push/SMS channels to generate codes; **not phishing-resistant** when users type codes manually.
+- **SMS/voice:** usable within suitable policy limits; PSTN is **restricted** per NIST and vulnerable to SIM swap, porting, or network congestion.
+- **Recovery codes:** serve CSP-managed recovery workflows, not automatic evidence that a login retains the prior AAL.
 
-**Không chuyển sang phương thức yếu hơn chỉ vì “nút đó còn chạy”.** Phải kiểm tra AAL yêu cầu, các điều kiện của phương thức thay thế và đường khôi phục.
+**Do not switch to a weaker method merely because "that button still works."** Check required AAL, replacement-method conditions, and recovery paths.
 
-## 5. Chuẩn bị từ trước: phương thức dự phòng phải được liên kết khi hệ thống bình thường
+## 5. Advance Preparation: Fallbacks Must Be Bound During Normal Operations
 
-### 5.1. Đăng ký nhiều authenticator trước khi có sự cố
+### 5.1. Register Multiple Authenticators Before Incidents Occur
 
-NIST SP 800-63B-4 khuyến khích người dùng có **ít nhất hai phương thức xác thực riêng biệt**, và yêu cầu nhà cung cấp quản lý tài khoản cho phép liên kết nhiều authenticator. Việc thêm authenticator phải được bảo vệ bằng xác thực phù hợp và gửi **thông báo độc lập** để người dùng nhận biết thay đổi trái phép.
+NIST SP 800-63B-4 encourages users to maintain **at least two distinct authentication methods**, and requires account-management providers to support binding multiple authenticators. Adding an authenticator must be protected by appropriate authentication and send an **independent notification** so users spot unauthorized changes.
 
-Một chương trình chuẩn bị nên:
+A readiness program should:
 
-1. **Phân loại người dùng:** phổ thông, nghiệp vụ quan trọng, vận hành dịch vụ, quản trị đặc quyền.
-2. **Chọn phương thức chính:** ưu tiên chống phishing nếu rủi ro cao.
-3. **Chọn phương thức dự phòng:** khác thiết bị hoặc khác đường xác minh khi mô hình đe dọa yêu cầu.
-4. **Liên kết khi hệ thống bình thường:** xác minh quyền tài khoản và bằng chứng authenticator mới, không đợi tới sự cố mới cấp.
-5. **Thử cả hai đường:** xác minh thực tế với các tài khoản kiểm thử.
-6. **Theo dõi độ phủ:** số tài khoản có phương thức dự phòng thực sự dùng được, không chỉ số nút đã bật trên giao diện.
-7. **Quản lý vòng đời:** thay người phụ trách, mất thiết bị, hết hạn chứng chỉ, rotate khóa, thay nhà cung cấp và revoke.
+1. **Classify users:** general, business-critical, service operations, privileged admins.
+2. **Select primary methods:** prefer phishing-resistant for high risk.
+3. **Select backup methods:** separate device or separate verification path when the threat model demands.
+4. **Bind during normal operation:** verify account ownership and new authenticator proof rather than provisioning mid-outage.
+5. **Test both paths:** verify operationally with test accounts.
+6. **Track coverage:** count accounts with genuinely usable backups, not just UI toggles.
+7. **Manage lifecycle:** role changes, device loss, certificate expiry, key rotation, vendor swaps, and revocation.
 
-Ví dụ: quản trị viên có passkey chính trên laptop công việc và **một khóa bảo mật dự phòng độc lập** lưu ở nơi an toàn. Nhưng nếu cả hai vẫn phụ thuộc **cùng IdP đã sập**, chúng chỉ giải quyết **mất thiết bị/phương thức**, không giải quyết **IdP outage**.
+For example, an admin has a primary passkey on their work laptop and an **independent backup security key** stored safely. However, if both depend on the **same crashed IdP**, they solve **device/method loss**, not an **IdP outage**.
 
-### 5.2. Không dựa vào đăng ký nhanh trong tình trạng khẩn cấp
+### 5.2. Do Not Rely on Quick Enrollment During Emergencies
 
-Khi provider đang lỗi, việc “cho phép thêm TOTP bằng mật khẩu” sẽ vô tình tạo đường tấn công: bất kỳ ai có mật khẩu bị rò rỉ cũng có thể liên kết thiết bị của chính mình.
+When a provider fails, "allowing password-only TOTP enrollment" creates an attack path: anyone with a leaked password can bind their own device.
 
-**Quy trình đăng ký mới là thao tác nhạy cảm**, phải duy trì mức xác thực thích hợp hoặc quy trình recovery riêng đã được thiết kế. Dù mục đích là phục hồi vận hành, không biến lỗi MFA thành lý do hạ yêu cầu binding.
+**New enrollment is a sensitive operation** and must preserve appropriate authentication or a dedicated pre-designed recovery workflow. Even when restoring operations, do not use an MFA outage as an excuse to weaken binding rules.
 
-### 5.3. Khả năng tiếp cận là một phần của chính sách dự phòng
+### 5.3. Accessibility Is Part of Fallback Policy
 
-Không phải người dùng nào cũng có smartphone, sóng di động, cảm biến sinh trắc hoặc khóa bảo mật rời. Tổ chức nên hỗ trợ các phương thức thay thế **đạt mức bảo đảm cần thiết**, và dự trù thiết bị/chi phí/đào tạo trước sự cố.
+Not every user has a smartphone, cellular signal, biometric sensor, or spare security key. Organizations should support alternative methods **meeting required assurance levels**, budgeting devices, costs, and training ahead of outages.
 
-Việc cho phép sử dụng một phương thức thay thế **không** nên đồng nghĩa mọi người buộc phải chấp nhận SMS hoặc nhờ helpdesk tắt MFA.
+Supporting an alternative method **should not** mean forcing everyone onto SMS or asking the helpdesk to turn off MFA.
 
-## 6. Ma trận chính sách theo tài nguyên và trạng thái
+## 6. Policy Matrix by Resource and System State
 
-Một chính sách tốt trả lời **ai được làm gì, trong trạng thái sự cố nào, với bằng chứng xác thực nào**. Dưới đây là **ví dụ minh họa**, không phải quy định AAL cố định cho mọi ngành.
+A good policy answers **who may do what, in which outage state, with what authentication evidence**. Below is an **illustrative example**, not fixed AAL mandates across all industries.
 
-| Nhóm hành động | Khi MFA hoạt động | Khi kênh push/SMS lỗi, verifier vẫn tốt | Khi không xác minh MFA/IdP được |
+| Action Category | When MFA Works Normally | Push/SMS Channel Down, Verifier Healthy | Cannot Verify MFA / IdP |
 |---|---|---|---|
-| **Nội dung công khai** | Cho truy cập theo chính sách thông thường | Không cần MFA nếu vốn không cần đăng nhập | Có thể tiếp tục cung cấp nội dung công khai |
-| **Người dùng đăng nhập xem dữ liệu riêng tư** | Yêu cầu AAL phù hợp dữ liệu | Dùng authenticator dự phòng **đã liên kết**, đủ AAL | Không cấp phiên mới thiếu bằng chứng; thông báo lỗi |
-| **Thay email/số, thêm MFA, đổi recovery** | Step-up và bảo vệ binding | Chỉ dùng phương thức thay thế đủ bảo đảm | **Tạm dừng** thao tác cho tới khi có xác thực hợp lệ |
-| **Thanh toán/thao tác giá trị cao** | Xác thực và kiểm soát giao dịch theo rủi ro | Chỉ phương thức đạt chính sách, có thể yêu cầu chống phishing | **Không** mặc định chuyển sang mật khẩu đơn lẻ |
-| **Quản trị hệ thống/IdP** | Phương thức đặc quyền mạnh, audit | Phương thức quản trị dự phòng đã kiểm thử | Chỉ đường **break-glass** độc lập đã phê duyệt, giới hạn mục tiêu khôi phục |
-| **Người dùng đã có phiên hợp lệ** | Theo giới hạn phiên và authorization | Có thể tiếp tục tác vụ đang được phép **trong thời hạn phiên hiện hữu** | Không tự kéo dài phiên hoặc nâng AAL; hành động cần step-up phải chờ |
+| **Public content** | Allow per normal policy | No MFA needed if login wasn't required | May continue serving public content |
+| **User logs in to view private data** | Require data-appropriate AAL | Use **pre-bound** backup authenticator meeting AAL | Do not issue new unverified sessions; show error notice |
+| **Change email/number, add MFA, edit recovery** | Step-up and binding protection | Only compliant alternative methods | **Pause** operations until valid verification returns |
+| **Payments / high-value actions** | Auth and transaction checks per risk | Only policy-compliant methods, possibly phishing-resistant | **Never** default to password-only |
+| **System / IdP administration** | Strong privileged method, audit | Tested backup admin method | Only pre-approved independent **break-glass** path, scoped to recovery |
+| **Users with existing valid sessions** | Per session limits and authorization | May continue permitted tasks **within current session lifetime** | Never auto-extend sessions or raise AAL; step-up actions wait |
 
-### 6.1. Phiên đang tồn tại không phải giấy phép “dùng mãi”
+### 6.1. Existing Sessions Are Not "Forever Passes"
 
-Nếu verifier mất kết nối, ứng dụng có thể tiếp tục nhận **phiên đã được xác thực hợp lệ trước đó** cho những thao tác mà chính sách vẫn cho phép. Nhưng cần giữ:
+If the verifier loses connectivity, applications may continue honoring **previously validly authenticated sessions** for tasks policy still permits. Maintain:
 
-- **Thời hạn phiên** và inactivity timeout đã thiết kế; không kéo dài vô hạn để tránh đăng nhập lại.
-- **Mức AAL và thời điểm xác thực** đã thực sự đạt; không nâng ngầm lên AAL2/AAL3.
-- **Authorization, giới hạn quyền và kiểm soát giao dịch** như khi bình thường.
-- **Khả năng vô hiệu hóa** phiên nếu có dấu hiệu chiếm quyền hoặc yêu cầu thu hồi.
+- Designed **session lifetimes** and inactivity timeouts; do not extend indefinitely to avoid re-login.
+- **Actually achieved AAL and auth timestamp**; never silently promote to AAL2/AAL3.
+- **Authorization, permission limits, and transaction controls** as normal.
+- **Ability to invalidate** sessions if compromise signs or revocation requests appear.
 
-Nếu hệ thống còn cần IdP để kiểm chứng session/ủy quyền mỗi request và IdP không khả dụng, **không được tự chấp nhận token chưa xác minh**. Có thể đánh giá cơ chế xác minh chữ ký/caching chính sách đã được thiết kế trước, nhưng không bỏ kiểm tra issuer, audience, signature, hạn dùng hoặc trạng thái thu hồi khi chúng là điều kiện bắt buộc.
+If the system relies on the IdP to validate sessions/permissions on every request and the IdP is unreachable, **do not blindly accept unverified tokens**. Pre-designed signature verification / policy caching mechanisms can be evaluated, yet never skip issuer, audience, signature, expiry, or revocation checks when mandatory.
 
-### 6.2. Read-only không đồng nghĩa được bỏ xác thực
+### 6.2. Read-Only Does Not Mean Unauthenticated
 
-Một màn hình “chỉ đọc” vẫn có thể chứa dữ liệu cá nhân, tài chính hoặc bí mật. Việc chỉ cho **public status page** hoạt động khi IdP lỗi có thể an toàn; cho mọi người truy cập “read-only database” mà không xác thực thì không.
+A "read-only" screen can still hold personal, financial, or confidential data. Keeping a **public status page** up during an IdP outage can be safe; letting anyone access a "read-only database" unauthenticated is not.
 
-## 7. Quyền truy cập khẩn cấp (break-glass): phục hồi có giới hạn, không phải MFA bypass
+## 7. Emergency Access (Break-Glass): Bounded Recovery, Not MFA Bypass
 
-**Break-glass** là một **cơ chế đặc biệt dành cho hoạt động khôi phục**, được chuẩn bị để dùng khi các đường quản trị bình thường không hoạt động. Nó **khác với** phương thức dự phòng cho tất cả người dùng.
+**Break-glass** is a **special mechanism for recovery operations**, prepared for when normal administrative paths fail. It **differs from** everyday fallbacks for all users.
 
-Ví dụ: IdP liên kết qua hệ thống federation bên ngoài không khả dụng. Một tổ chức có **tài khoản quản trị khẩn cấp thuộc hệ thống còn sống**, dùng khóa bảo mật chống phishing, từ máy trạm quản trị đã duyệt, nhằm sửa liên kết hoặc chính sách làm nghẽn xác thực.
+Example: an IdP federated via an external identity system becomes unavailable. An organization holds an **emergency admin account in a surviving system**, using a phishing-resistant security key from an approved admin workstation, to fix the federation link or misconfigured policy blocking authentication.
 
-### 7.1. Các kiểm soát cần có trước khi gọi là “break-glass an toàn”
+### 7.1. Controls Required Before Calling It "Safe Break-Glass"
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 |---|---|
-| **Tài khoản riêng** | Không phụ thuộc tài khoản cá nhân bị khóa hoặc vòng đời nhân sự thường ngày |
-| **Đường xác thực khác phụ thuộc** | Có thể hoạt động khi phương thức/IdP thông thường lỗi |
-| **Xác thực mạnh, ưu tiên chống phishing** | Tránh biến tài khoản cứu hộ thành password-only backdoor |
-| **Số lượng dự phòng vừa đủ** | Tránh một khóa/một người/một vị trí là điểm lỗi đơn |
-| **Nơi lưu thiết bị/credential bảo vệ** | Chỉ người được ủy quyền truy cập; tránh phụ thuộc smartphone cá nhân |
-| **Quyền phù hợp mục đích khôi phục** | Giới hạn thao tác cần phục hồi; phân tách nhiệm vụ khi có thể |
-| **Kích hoạt có điều kiện và phê duyệt** | Có incident ID, người chịu trách nhiệm, lý do và phạm vi |
-| **Giám sát mọi lần sử dụng** | Alert và audit độc lập với hệ thống lỗi nếu khả thi |
-| **Rà soát sau sự cố** | Xác nhận hành động, thay credential/thu hồi quyền nếu cần |
-| **Diễn tập định kỳ** | Chứng minh tài khoản, thiết bị, đường mạng và người trực vẫn dùng được |
+| **Dedicated account** | Independent of locked personal accounts or daily HR lifecycles |
+| **Different dependency path** | Can function when standard methods/IdP fail |
+| **Strong auth, prefer phishing-resistant** | Avoids turning rescue accounts into password-only backdoors |
+| **Sufficient redundancy** | Prevents a single key/person/site from being a single point of failure |
+| **Protected credential/device storage** | Accessed only by authorized responders; avoids personal smartphones |
+| **Recovery-aligned permissions** | Restricts to recovery actions; segregation of duties when possible |
+| **Conditional activation & approval** | Requires incident ID, accountable owner, reason, and scope |
+| **Monitor every usage** | Alerts and audit independent of failing system when feasible |
+| **Post-incident review** | Confirm actions, rotate credentials / revoke privileges if needed |
+| **Periodic drills** | Prove account, device, network, and on-call staff actually work |
 
-**Lưu ý kiến trúc:** trong một số nền tảng, tài khoản khẩn cấp cần được **loại khỏi chính sách Conditional Access gây phụ thuộc lỗi**, nhưng bản thân nó vẫn cần **phương thức xác thực mạnh khác**. Loại trừ một chính sách có thể cần thiết để tránh self-lockout, **không phải** giấy phép tạo tài khoản không MFA để dùng thường xuyên.
+**Architectural note:** on some platforms, emergency accounts must be **excluded from Conditional Access policies causing the outage dependency**, yet still retain **another strong authentication method**. Excluding one policy may be needed to avoid self-lockout—**not** permission to create an MFA-less everyday account.
 
-Hướng dẫn hiện hành của Microsoft Entra khuyến nghị ít nhất hai tài khoản khẩn cấp có đường phụ thuộc khác, dùng phương thức chống phishing như FIDO2 hoặc chứng chỉ, cảnh báo mọi lần sử dụng và kiểm tra chức năng định kỳ **ít nhất mỗi 90 ngày**. Đây là **ví dụ theo một nền tảng**, không phải số lượng/chu kỳ bắt buộc cho mọi sản phẩm.
+Current Microsoft Entra guidance recommends at least two emergency access accounts on separate dependency paths, using phishing-resistant methods like FIDO2 or certificates, alerting on every use, and testing functionality **at least every 90 days**. This is a **platform-specific example**, not a universal count or cadence for all products.
 
-### 7.2. Điều kiện kích hoạt và kết thúc
+### 7.2. Activation and Termination Conditions
 
 ~~~mermaid
 flowchart TD
-    A["IdP/MFA quản trị không khả dụng"] --> B["Xác nhận incident, mức ảnh hưởng và đường thường thất bại"]
-    B --> C{"Có dự phòng đã liên kết và đủ bảo đảm?"}
-    C -->|Có| D["Dùng đường dự phòng thông thường"]
-    C -->|Không| E{"Có nhiệm vụ khôi phục thiết yếu, được duyệt?"}
-    E -->|Không| F["Giữ fail secure; thông báo và chờ phục hồi"]
-    E -->|Có| G["Kích hoạt break-glass có giám sát"]
-    G --> H["Chỉ thực hiện hành động khôi phục đã định"]
-    H --> I["Xác minh dịch vụ bình thường hoạt động"]
-    I --> J["Kết thúc ngoại lệ, rà soát và lưu bằng chứng"]
+    A["Admin IdP/MFA unavailable"] --> B["Confirm incident, impact, and normal path failure"]
+    B --> C{"Pre-bound compliant backup exists?"}
+    C -->|Yes| D["Use normal backup path"]
+    C -->|No| E{"Approved essential recovery task?"}
+    E -->|No| F["Stay fail secure; notify and await recovery"]
+    E -->|Yes| G["Activate monitored break-glass"]
+    G --> H["Execute defined recovery actions only"]
+    H --> I["Verify normal services work"]
+    I --> J["Close exception, review, and archive evidence"]
 ~~~
 
-Một tài khoản break-glass **không nên** trở thành lối đăng nhập mặc định cho nhân viên kế toán, hỗ trợ khách hàng hoặc người dùng cuối. Nếu cần quyền truy cập khẩn cấp ở ứng dụng nghiệp vụ, phải có **mô hình riêng** về đối tượng, dữ liệu, thời hạn, xác thực và kiểm toán.
+A break-glass account **should not** become a default login lane for accountants, customer support, or end users. If emergency access is required inside business apps, build a **separate model** defining subjects, data, durations, authentication, and auditing.
 
-### 7.3. Quyền tối thiểu và đặc quyền khẩn cấp có thể mâu thuẫn như thế nào?
+### 7.3. How Least Privilege and Emergency Privileges Can Conflict
 
-Khôi phục một IdP có thể đòi quyền quản trị rất rộng. Không nên hứa rằng mọi tài khoản break-glass luôn có role tối thiểu. Điều cần là:
+Recovering an IdP can require very broad administrative rights. Do not promise that every break-glass account always holds a minimal role. What is required:
 
-- **Giới hạn phạm vi dùng** vào các tình huống khôi phục đã định.
-- **Hạn chế người được phép kích hoạt** và cách lưu giữ credential.
-- **Giám sát nghiêm ngặt** vì quyền có thể rộng.
-- **Không tích hợp vào tự động hóa thường ngày**, không chia sẻ tùy tiện.
-- **Không phụ thuộc dịch vụ đang lỗi để cấp role tạm thời**, nếu điều đó sẽ làm nó vô dụng đúng lúc khẩn cấp.
+- **Restrict usage scope** to defined recovery scenarios.
+- **Limit who can activate** and how credentials are stored.
+- **Strict monitoring** precisely because privileges can be broad.
+- **Never integrate into daily automation**, never share casually.
+- **Do not depend on the failing service to grant temporary roles**, if doing so renders it useless in an emergency.
 
-Với hệ thống có cơ chế cấp quyền tạm thời độc lập, có thể thiết kế kích hoạt trong thời gian ngắn; với nền tảng yêu cầu quyền khẩn cấp thường trực, phải dùng biện pháp bù đắp mạnh về bảo vệ, cảnh báo và review.
+Where platforms provide independent temporary privilege elevation, short-lived activation can be designed; where platforms require standing emergency rights, enforce strong compensating custody, alerting, and review.
 
-## 8. Khôi phục tài khoản không phải cách vượt MFA trong outage
+## 8. Account Recovery Is Not an Outage MFA Bypass
 
-Có ba khái niệm khác nhau:
+Three concepts differ:
 
-| Khái niệm | Khi dùng | Phải kiểm tra |
+| Concept | When Used | What Must Be Checked |
 |---|---|---|
-| **Authenticator dự phòng** | Người dùng còn một phương thức đã liên kết phù hợp | Sự kiện xác thực mới có đạt AAL yêu cầu không? |
-| **Account recovery** | Người dùng mất quyền kiểm soát authenticator cần thiết | Bằng chứng khôi phục có đủ theo chính sách/NIST không, và có được binding mới an toàn không? |
-| **Break-glass** | Nhân sự được giao khôi phục hệ thống xác thực/đặc quyền trọng yếu | Có tài khoản, đường xác thực, phê duyệt và mục tiêu khôi phục riêng không? |
+| **Backup authenticator** | User still holds another eligible pre-bound method | Does the new auth event meet required AAL? |
+| **Account recovery** | User lost control of required authenticators | Does recovery evidence suffice per policy/NIST, and is new binding secure? |
+| **Break-glass** | Staff assigned to recover critical auth/privilege infrastructure | Are account, auth path, approval, and recovery target separate? |
 
-### 8.1. Mã khôi phục không tự thay kết quả MFA cho mọi lần đăng nhập
+### 8.1. Recovery Codes Do Not Automatically Substitute for MFA on Every Login
 
-NIST SP 800-63B-4 nhận diện các phương thức khôi phục như **saved recovery codes**, **issued recovery codes**, **recovery contacts** và **thực hiện lại identity proofing**. Với tài khoản có mức cao nhất AAL2, tài liệu quy định những tổ hợp bằng chứng cụ thể, ví dụ:
+NIST SP 800-63B-4 recognizes recovery mechanisms such as **saved recovery codes**, **issued recovery codes**, **recovery contacts**, and **repeated identity proofing**. For accounts up to AAL2, it specifies concrete evidence combinations, such as:
 
-- **Hai recovery codes từ hai phương thức khác nhau** thuộc các nhóm được cho phép;
-- **Một recovery code và một authenticator một yếu tố đã liên kết** với tài khoản;
-- Hoặc **thực hiện lại identity proofing** đối với tài khoản đã được proofing, theo các điều kiện tương ứng.
+- **Two recovery codes from two different methods** in permitted categories;
+- **One recovery code and one single-factor authenticator** already bound to the account;
+- Or **repeating identity proofing** for previously proofed accounts under applicable rules.
 
-Các trường hợp AAL3 có thể có yêu cầu bổ sung tùy mức proofing trước đó. Khi recovery thành công, cần **liên kết authenticator mới** và gửi thông báo thích hợp.
+AAL3 cases may impose additional requirements depending on prior proofing. Upon successful recovery, **bind new authenticators** and send appropriate notifications.
 
-Đừng viết chính sách “Ai có một mã khôi phục thì được đăng nhập mọi lúc ở AAL2”. **Recovery có hợp đồng và các bước kiểm soát khác với một lượt xác thực thông thường**. Việc phát hành/cất giữ mã khôi phục cũng phải bảo đảm bí mật và chống dùng lại.
+Never write a policy saying "Anyone with a recovery code can log in anytime at AAL2." **Recovery has a different contract and control flow from routine authentication.** Issuance and storage of recovery codes must also ensure secrecy and single-use enforcement.
 
-### 8.2. Nếu verifier/CSP cũng bị sập thì recovery code có giúp được không?
+### 8.2. Can Recovery Codes Help If the Verifier/CSP Also Crashes?
 
-**Không tự giúp được.** Mã khôi phục phải được **một hệ thống còn hoạt động xác minh**, gắn với đúng tài khoản, trạng thái chưa dùng và chính sách. Khi IdP/CSP hoàn toàn không thể xử lý, người dùng có mã giấy trong ví vẫn không thể tự tạo một phiên đăng nhập hợp lệ.
+**Not on their own.** Recovery codes must be **verified by an operational system**, tied to the exact account, unused state, and policy. When the IdP/CSP cannot process requests at all, a user holding a paper code in their wallet still cannot mint a valid login session.
 
-Đó là lý do thiết kế khôi phục dịch vụ phải xét **đường quản trị hạ tầng** và **đường khôi phục tài khoản** như hai bài toán khác nhau.
+That is why service recovery design treats **infrastructure admin paths** and **user account recovery paths** as two separate problems.
 
-### 8.3. Đừng dùng helpdesk làm “yếu tố thứ hai”
+### 8.3. Do Not Use the Helpdesk as a "Second Factor"
 
-Tên, ngày sinh, phòng ban hoặc email có thể dễ đoán/bị lộ; một cuộc gọi xác nhận “đúng giọng quen” cũng không mặc định là phương thức xác thực đạt yêu cầu. Nhân viên hỗ trợ không được tự **gỡ MFA hàng loạt** để giải quyết backlog.
+Names, dates of birth, departments, or emails can be guessed/leaked; a phone call confirming a "familiar voice" does not automatically satisfy authentication standards. Support staff must not **bulk-clear MFA** to clear ticket backlogs.
 
-Nếu cần quy trình hỗ trợ, phải có kiểm chứng và phê duyệt theo rủi ro, giới hạn người thực hiện, lưu vết và thông báo tới chủ tài khoản. Không để một kênh bị chiếm (email/số điện thoại) tự xác nhận việc đổi authenticator sang kênh mới do kẻ tấn công kiểm soát.
+When support workflows are needed, enforce risk-based verification and approval, limit authorized agents, keep audit trails, and notify the account owner. Never let an already compromised channel (email/phone) self-confirm switching authenticators to an attacker-controlled channel.
 
-## 9. Runbook xử lý outage không hạ cấp xác thực
+## 9. Outage Runbook Without Downgrading Authentication
 
-Một runbook phải được **viết và diễn tập trước sự cố**. Khi sự cố xảy ra, không nên vừa quyết định chính sách, vừa cấp quyền admin và vừa thay cấu hình nền tảng trong áp lực thời gian.
+A runbook must be **written and drilled before an incident**. During an outage, never make up policy, grant admin rights, and reconfigure platforms simultaneously under time pressure.
 
-### Giai đoạn 1 — Phát hiện và phân loại
+### Phase 1 — Detect and Triage
 
-1. Xác nhận **nguồn sự cố** bằng quan sát thực tế và thông tin trạng thái nhà cung cấp; không dựa vào một dòng “timeout”.
-2. Phân biệt kênh push/SMS, API verifier, IdP/SSO, mạng nội bộ hay sự cố bảo mật.
-3. Kiểm tra mức ảnh hưởng: nhóm người dùng, ứng dụng, vùng, chức năng yêu cầu step-up.
-4. Ghi incident ID, mốc thời gian, người phụ trách, trạng thái provider và quyết định ban đầu.
-5. Bảo đảm **thất bại xác thực không được diễn giải thành thành công** trong tất cả tích hợp ứng dụng.
+1. Confirm the **source of failure** via direct telemetry and provider status, not a single "timeout" log line.
+2. Separate push/SMS channel, verifier API, IdP/SSO, internal network, or security incident.
+3. Assess blast radius: user groups, apps, regions, step-up functions.
+4. Record incident ID, timestamps, incident owner, provider state, and initial decisions.
+5. Verify **authentication failures are never interpreted as success** across all app integrations.
 
-### Giai đoạn 2 — Chọn con đường tiếp tục
+### Phase 2 — Select Continuation Path
 
-1. Ưu tiên **authenticator đã đăng ký khác** nếu verifier/IdP còn hoạt động và kết quả đủ AAL.
-2. Nếu là lỗi hạ tầng, dùng **failover kỹ thuật đã kiểm chứng** như vùng phụ hoặc kênh mạng phụ, không phá kiểm tra chữ ký/certificate.
-3. Nếu IdP không hoạt động, đánh giá **đường quản trị khẩn cấp thực sự độc lập** cho nhiệm vụ khôi phục.
-4. Với người dùng thông thường không có đường xác thực đủ điều kiện, **tạm dừng việc cấp phiên mới** vào tài nguyên bảo vệ; ưu tiên cập nhật trạng thái, hỗ trợ và kênh liên lạc.
-5. Không bật lựa chọn “Skip MFA” mặc định cho toàn bộ tenant/nhóm ứng dụng.
+1. Prioritize **other pre-registered authenticators** if verifier/IdP remains healthy and outcomes meet AAL.
+2. For infrastructure faults, use **pre-tested technical failover** such as secondary regions or backup network routes without breaking signature/certificate validation.
+3. If the IdP is down, evaluate a **genuinely independent emergency admin path** for recovery duties.
+4. For regular users lacking an eligible auth path, **pause issuing new sessions** to protected resources; prioritize status updates, support, and communication channels.
+5. Never enable a blanket "Skip MFA" toggle across the whole tenant or app suite.
 
-### Giai đoạn 3 — Phê duyệt, kích hoạt và theo dõi
+### Phase 3 — Approve, Activate, and Monitor
 
-- Xác định **lý do**, chức năng được phép và mức rủi ro được người có thẩm quyền chấp nhận.
-- Ghi **phê duyệt** theo quy trình (có thể có cơ chế khẩn cấp ngoài băng đã định).
-- Chỉ cho phép **tài khoản/đường truy cập** thuộc danh sách đã chuẩn bị.
-- Bảo vệ bằng xác thực mạnh phù hợp, máy trạm an toàn, cảnh báo và audit.
-- Đặt **điểm kiểm tra/đánh giá lại**; không để ngoại lệ sống mãi.
-- Theo dõi số đăng nhập/đổi quyền/thêm authenticator và hành động nhạy cảm trong suốt sự cố.
+- State the **reason**, allowed functions, and risk accepted by an authorized party.
+- Record **approval** per procedure (possibly via pre-defined out-of-band emergency mechanisms).
+- Permit only **accounts/access paths** on the pre-prepared roster.
+- Protect with appropriate strong authentication, hardened workstations, alerts, and auditing.
+- Set **review/re-evaluation checkpoints**; never leave exceptions open-ended.
+- Monitor logins, role edits, authenticator additions, and sensitive operations throughout the incident.
 
-### Giai đoạn 4 — Khôi phục và kết thúc
+### Phase 4 — Recover and Close
 
-1. Xác minh lại đường chính cho cả người dùng thường và admin: login, step-up, recovery và đăng ký authenticator.
-2. Ngừng dùng đường khẩn cấp và **thu hồi quyền/credential tạm** hoặc đưa tài khoản cứu hộ về chế độ bảo quản bình thường theo thiết kế.
-3. Kiểm tra phiên đã cấp, thay đổi chính sách, quyền đặc quyền, account bindings, tokens và audit events.
-4. Ghi **thời điểm kết thúc**, người xác nhận và hành động còn tồn đọng.
-5. Thực hiện post-incident review: nguyên nhân, sự cố phụ thuộc chung, khối lượng người bị khóa, trường hợp ngoại lệ, thời gian hồi phục, cải thiện cần làm.
+1. Re-verify primary paths for both general users and admins: login, step-up, recovery, and authenticator enrollment.
+2. Stop emergency access usage and **revoke temporary privileges/credentials** or return rescue accounts to normal standby custody per design.
+3. Audit issued sessions, policy changes, privileged grants, account bindings, tokens, and audit events.
+4. Record **closure time**, verifier sign-off, and remaining follow-ups.
+5. Conduct a post-incident review: root cause, common-mode failures, lockout volume, exceptions, recovery time, and needed improvements.
 
-### 9.1. Những câu không nên có trong runbook
+### 9.1. Statements That Should Never Appear in a Runbook
 
 ~~~text
-SAI: Nếu dịch vụ MFA không trả lời trong 10 giây, tự động bỏ MFA.
-SAI: Đổi mọi người sang password-only cho đến khi nhà cung cấp phục hồi.
-SAI: Helpdesk được quyền tắt MFA nếu người dùng biết tên và ngày sinh.
-SAI: Nếu IdP lỗi, ứng dụng chấp nhận token chưa kiểm chữ ký.
-SAI: Cho tất cả nhân viên dùng tài khoản quản trị khẩn cấp chung.
+WRONG: If MFA service doesn't reply in 10 seconds, auto-skip MFA.
+WRONG: Switch everyone to password-only until the vendor recovers.
+WRONG: Helpdesk can turn off MFA if the user knows name and date of birth.
+WRONG: If IdP fails, apps accept tokens without verifying signatures.
+WRONG: Let all staff use the shared emergency admin account.
 
-ĐÚNG: Lỗi xác minh không tạo bằng chứng xác thực.
-ĐÚNG: Chỉ dùng đường đã đăng ký/kiểm thử, đáp ứng chính sách.
-ĐÚNG: Khẩn cấp có phạm vi, phê duyệt, giám sát, thời hạn và hậu kiểm.
+RIGHT: Verification errors do not produce authentication evidence.
+RIGHT: Use only pre-registered/tested paths meeting policy.
+RIGHT: Emergencies have scope, approval, monitoring, expiration, and post-review.
 ~~~
 
-## 10. Chính sách kích hoạt: mẫu quyết định bằng lời, không phụ thuộc sản phẩm
+## 10. Activation Policy: Product-Independent Verbal Decision Template
 
-Một quy tắc có thể viết thành **hợp đồng quyết định** để người vận hành và đội phát triển cùng hiểu:
+A rule can be written as a **decision contract** shared by operations and engineering:
 
 ~~~text
 INPUT:
@@ -347,216 +347,215 @@ INPUT:
   provider_health
   incident_approval
 
-QUY TẮC:
-  Nếu có xác thực hợp lệ đạt required_AAL và còn hiệu lực:
-      Tiếp tục kiểm tra authorization và chính sách của hành động.
+RULES:
+  If valid, unexpired authentication exists meeting required_AAL:
+      Proceed to check authorization and action policy.
 
-  Nếu một yếu tố/kênh không khả dụng nhưng còn phương thức
-  đã liên kết trước đó, được verifier đang hoạt động xác minh:
-      Cho phép thử phương thức đó.
-      Chỉ cấp quyền nếu lần xác thực mới đạt required_AAL.
+  If one factor/channel is unavailable, yet another pre-bound method
+  verified by a healthy verifier exists:
+      Allow trying that method.
+      Grant access only if the new auth meets required_AAL.
 
-  Nếu không thể xác minh required_AAL:
-      Không cấp phiên/quyền mới cho hành động đó.
+  If required_AAL cannot be verified:
+      Do not issue new sessions/permissions for that action.
 
-  Nếu là nhiệm vụ khôi phục hạ tầng thiết yếu:
-      Xem xét đường break-glass riêng đã được phê duyệt.
-      Đường này vẫn cần xác thực và ủy quyền riêng.
+  If essential infrastructure recovery task:
+      Consider approved dedicated break-glass path.
+      This path still requires its own authentication and authorization.
 
-  KHÔNG BAO GIỜ:
-      Biến timeout/error/unavailable thành authenticated=true.
+  NEVER:
+      Convert timeout/error/unavailable into authenticated=true.
 ~~~
 
-Điểm thiết yếu của hợp đồng là **AAL sau xác thực phải phản ánh bằng chứng thực tế**, và **đường dự phòng phải tồn tại trước khi sự cố xảy ra**. Một lựa chọn fallback có thể đúng trong lỗi push nhưng **không** đúng trong lỗi toàn bộ IdP.
+The essence of the contract is that **post-auth AAL must reflect actual evidence**, and **fallback paths must exist prior to the incident**. One fallback may work during a push outage yet **fail** during a full IdP outage.
 
-### 10.1. Mẫu hồ sơ phê duyệt ngoại lệ
+### 10.1. Exception Approval Record Template
 
-| Trường | Ví dụ điền |
+| Field | Example Entry |
 |---|---|
 | Incident ID | `INC-MFA-EXAMPLE` |
-| Lớp lỗi | Push provider lỗi; verifier/IdP còn hoạt động |
-| Tài nguyên tác động | Ứng dụng quản trị vận hành nội bộ |
-| AAL/chính sách bắt buộc | AAL2 có phương thức chống phishing được phép |
-| Phương thức chính lỗi | Push qua dịch vụ bên ngoài |
-| Phương thức thay thế | Khóa bảo mật đã liên kết, verifier còn xác minh được |
-| Đường khẩn cấp nếu cần | Tài khoản recovery riêng, chỉ phục hồi cấu hình MFA |
-| Điều bị cấm | Password-only; tắt MFA tenant-wide; helpdesk bypass |
-| Người phê duyệt | Trưởng vận hành và chủ sở hữu rủi ro được chỉ định |
-| Giới hạn/đánh giá lại | Theo thời gian, phạm vi và mục tiêu trong runbook |
-| Logging | Alert mọi lần dùng đường khẩn cấp, kiểm toán thay đổi |
-| Tiêu chí kết thúc | Push/IdP trở lại, thử end-to-end, rà soát phiên và chính sách |
+| Failure layer | Push provider down; verifier/IdP healthy |
+| Affected resource | Internal operations admin application |
+| Required AAL / policy | AAL2 with permitted phishing-resistant method |
+| Failing primary method | Push via external service |
+| Alternative method | Pre-bound security key, still verifiable by verifier |
+| Emergency path if needed | Dedicated recovery account, MFA config recovery only |
+| Prohibited actions | Password-only; tenant-wide MFA disable; helpdesk bypass |
+| Approvers | Head of Operations and designated risk owner |
+| Bounds / re-evaluation | Per runbook time, scope, and targets |
+| Logging | Alert on every emergency-path use, audit changes |
+| Exit criteria | Push/IdP restored, end-to-end tested, sessions and policy reviewed |
 
-Đây là **mẫu minh họa**, không phải một sự cố thật hoặc quyết định đã được phê duyệt.
+This is an **illustrative template**, not a real incident or approved decision.
 
-## 11. Kiểm thử resilience trước khi nhà cung cấp lỗi
+## 11. Testing Resilience Before Providers Fail
 
-Hệ thống không được gọi là có phương án dự phòng chỉ vì tồn tại sơ đồ đẹp hoặc hướng dẫn “chuyển qua khóa dự phòng”. Cần **diễn tập có kiểm soát** để kiểm tra cả đường kỹ thuật lẫn người chịu trách nhiệm.
+A system cannot claim a fallback plan just because nice diagrams exist or docs say "switch to backup key." Controlled **drills** are needed to test both technical paths and accountable humans.
 
-### 11.1. Ma trận nghiệm thu
+### 11.1. Acceptance Matrix
 
-| Mã | Kịch bản thử trong môi trường được phép | Kết quả mong đợi |
+| ID | Test Scenario in Authorized Environment | Expected Outcome |
 |---|---|---|
-| T01 | Push gateway lỗi, verifier/IdP còn hoạt động, người dùng có khóa FIDO2 dự phòng | Có thể đăng nhập bằng khóa đủ chính sách; không cần tắt MFA |
-| T02 | SMS provider lỗi, người dùng có TOTP đã liên kết | Có thể dùng TOTP nếu verifier còn hoạt động và AAL phù hợp |
-| T03 | Push lỗi, người dùng **không** có authenticator khác | Không cấp phiên mới thiếu bằng chứng; hướng dẫn khôi phục đúng |
-| T04 | API MFA trả timeout | Trạng thái **unavailable**, không tự đánh dấu success |
-| T05 | Verifier toàn bộ lỗi nhưng app hiển thị nút TOTP | TOTP không thể cấp login nếu không có đường xác minh độc lập |
-| T06 | IdP không phát hành token, khóa FIDO vẫn hoạt động trên thiết bị | Không được tự tạo phiên mới chỉ vì khóa ký được |
-| T07 | Region chính lỗi, region phụ còn hoạt động và share state đúng chính sách | Đường failover không giảm xác thực hoặc lỗi replay |
-| T08 | Dữ liệu phiên cũ, đã hết overall timeout | Bị yêu cầu xác thực lại theo policy; không gia hạn vô hạn |
-| T09 | Phiên AAL1 yêu cầu hành động AAL2 lúc MFA lỗi | Không cho hành động; không nâng mức bằng giả định |
-| T10 | Đổi số/thiết bị MFA trong lúc outage | Không tự cho đổi bằng password-only |
-| T11 | Dùng một recovery code như nút “Skip MFA” | Bị từ chối nếu không đáp ứng quy trình recovery hợp lệ |
-| T12 | Thêm authenticator mới sau recovery thành công | Kiểm tra binding và thông báo độc lập |
-| T13 | Tài khoản break-glass thử đăng nhập từ máy/địa điểm chưa cho phép | Chặn hoặc cảnh báo theo policy khẩn cấp |
-| T14 | Break-glass được kích hoạt hợp lệ | Có alert, audit và chỉ hành động khôi phục đã duyệt |
-| T15 | Nhà cung cấp phục hồi | Đường chính hoạt động, ngoại lệ được kết thúc |
-| T16 | Một người giữ khóa khẩn cấp vắng mặt | Người và khóa dự phòng độc lập vẫn sử dụng được |
-| T17 | Hai phương thức dự phòng cùng dùng một API xác minh bị lỗi | Thất bại như mong đợi của dependency test; không tuyên bố độc lập |
-| T18 | Tài khoản thường cố dùng đường quản trị khẩn cấp | Không có quyền hoặc không có credential |
-| T19 | Một tích hợp RP nhận token/assertion không hợp lệ lúc IdP timeout | Vẫn kiểm chữ ký, audience, expiry và chính sách |
-| T20 | Kênh alert chính trùng provider gặp lỗi | Có cách ghi nhận/cảnh báo độc lập theo thiết kế và tình trạng được nêu rõ |
+| T01 | Push gateway down, verifier/IdP healthy, user has backup FIDO2 key | Can log in with policy-compliant key; no need to disable MFA |
+| T02 | SMS provider down, user has bound TOTP | Can use TOTP if verifier works and AAL fits |
+| T03 | Push down, user has **no** other authenticator | No unverified session issued; proper recovery guidance shown |
+| T04 | MFA API returns timeout | State **unavailable**, never auto-marked success |
+| T05 | Entire verifier down, yet app shows TOTP button | TOTP cannot grant login without an independent verification path |
+| T06 | IdP stops minting tokens, FIDO key still works on device | Cannot self-create new sessions just because the key signs |
+| T07 | Primary region down, secondary region up sharing state per policy | Failover path does not lower auth or introduce replay flaws |
+| T08 | Old session data past overall timeout | Reauthentication required per policy; never extended indefinitely |
+| T09 | AAL1 session requests AAL2 action during MFA failure | Action denied; never elevated by assumption |
+| T10 | Changing MFA phone/device during outage | Cannot change via password-only |
+| T11 | Using one recovery code like a "Skip MFA" button | Rejected unless satisfying valid recovery workflow |
+| T12 | Adding new authenticator after successful recovery | Binding checks and independent notification fire |
+| T13 | Break-glass account attempts login from unapproved machine/location | Blocked or alerted per emergency policy |
+| T14 | Break-glass activated legitimately | Alerts, audits, and executes approved recovery actions only |
+| T15 | Provider recovers | Primary path resumes, exceptions closed |
+| T16 | One emergency key holder absent | Independent backup holder and key still work |
+| T17 | Two backup methods share one failing verification API | Fails as expected in dependency test; never claimed independent |
+| T18 | Regular account attempts emergency admin path | Lacks permissions or credentials |
+| T19 | RP integration receives invalid token/assertion during IdP timeout | Still enforces signature, audience, expiry, and policy checks |
+| T20 | Primary alert channel shares failing provider | Designed independent logging/alerting exists and status is explicitly noted |
 
-**Chỉ thử trên tài khoản, ứng dụng và môi trường đã được phép**; diễn tập chặn kết nối hoặc giả lập lỗi không được gây gián đoạn production ngoài phạm vi được phê duyệt.
+**Test only on authorized accounts, apps, and environments**; blocking traffic or fault-injection drills must never disrupt production outside approved scope.
 
-### 11.2. Diễn tập con người và thiết bị
+### 11.2. People and Hardware Drills
 
-Một lần test kỹ thuật thành công khi kỹ sư cầm sẵn khóa không chứng minh rằng ca trực đêm có thể làm tương tự. Cần thử:
+A technical test succeeding when an engineer already holds a key in hand does not prove the night shift can do the same. Test whether:
 
-- Người trực tìm được runbook và danh sách liên hệ khi SSO/cổng tài liệu nội bộ lỗi.
-- Thiết bị khẩn cấp, PIN và nơi cất giữ còn tiếp cận được với người có quyền.
-- Có đường mạng và DNS khác nếu đường chính nằm trong phạm vi sự cố.
-- Có đủ người phê duyệt trong khung thời gian cần thiết.
-- Tài khoản cứu hộ không bị vô hiệu hóa tự động do lâu không đăng nhập, hết hạn credential hay thay nhân sự.
-- Cảnh báo kích hoạt thật sự đến bộ phận giám sát.
-- Người vận hành biết **khi nào phải từ chối**, không chỉ biết cách bấm nút.
+- On-call staff can locate runbooks and contacts when SSO / internal docs portals are down.
+- Emergency hardware, PINs, and storage remain reachable to authorized people.
+- Alternate network routes and DNS exist if primary routes fall inside the outage.
+- Enough approvers are reachable within the required timeframe.
+- Rescue accounts were not auto-disabled by inactivity, credential expiry, or staff turnover.
+- Triggered alerts actually reach monitoring teams.
+- Operators know **when to deny**, not only which buttons to click.
 
-### 11.3. Chỉ số cần đo
+### 11.3. Metrics to Measure
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| **Coverage của backup authenticator** | Bao nhiêu tài khoản có ít nhất một phương thức khác thực sự dùng được? |
-| **Dependency independence** | Bao nhiêu phương thức vẫn hoạt động khi từng thành phần riêng lẻ lỗi? |
-| **Thời gian phát hiện/phân loại** | Có nhận diện đúng Push vs MFA verifier vs IdP không? |
-| **Thời gian khôi phục (RTO)** | Dịch vụ và chức năng quan trọng trở lại trong bao lâu? |
-| **Tỷ lệ vi phạm chính sách** | Có login không đạt AAL, token không xác minh hoặc override không được duyệt? |
-| **Break-glass exercises** | Những đường khẩn cấp nào đã được thực hành và có audit? |
-| **Thất bại khôi phục tài khoản** | Bao nhiêu người bị khóa và bao nhiêu cuộc gọi hỗ trợ phát sinh? |
-| **Trường hợp accessibility** | Nhóm người dùng nào không thể dùng phương thức dự phòng được cung cấp? |
-| **Giám sát ngoại lệ** | Có quyền/phương thức nào còn mở sau khi hết incident không? |
+| **Backup authenticator coverage** | How many accounts have at least one genuinely usable alternative method? |
+| **Dependency independence** | How many methods remain functional when each single component fails? |
+| **Detection / triage time** | Can teams distinguish Push vs. MFA verifier vs. IdP accurately? |
+| **Recovery Time Objective (RTO)** | How fast do critical services and functions return? |
+| **Policy violation rate** | Were there sub-AAL logins, unverified tokens, or unapproved overrides? |
+| **Break-glass exercises** | Which emergency paths were practiced and audited? |
+| **Account recovery failures** | How many users were locked out and how many support calls resulted? |
+| **Accessibility cases** | Which user groups cannot use provided fallback methods? |
+| **Exception hygiene** | Did any temporary privileges/methods remain open post-incident? |
 
-**RTO chỉ có ý nghĩa khi không phá các bất biến bảo mật.** “Phục hồi trong 30 giây bằng cách tắt MFA” không phải kết quả diễn tập đáng chấp nhận.
+**RTO is meaningful only without breaking security invariants.** "Recovered in 30 seconds by turning off MFA" is not an acceptable drill result.
 
-## 12. Các tình huống thực tế để phân tích
+## 12. Real-World Scenarios for Analysis
 
-### Tình huống A — Push provider lỗi, người dùng có TOTP dự phòng
+### Scenario A — Push Provider Down, User Has Backup TOTP
 
-Đội vận hành kiểm tra thấy IdP vẫn phát hành token, verifier vẫn xác minh TOTP, còn chỉ push gateway lỗi. TOTP đã được liên kết trước sự cố và chính sách của tài nguyên cho phép password + TOTP.
+Operations confirms the IdP still mints tokens and the verifier still validates TOTP; only the push gateway failed. TOTP was bound prior to the incident and resource policy permits password + TOTP.
 
-**Phương án:** chuyển người dùng sang TOTP **trong chính luồng xác thực có kiểm soát**. Không tắt MFA. Ghi nhận số người đã dùng phương thức dự phòng và điều tra các tài khoản chỉ có push.
+**Option:** route users to TOTP **within the controlled authentication flow**. Do not disable MFA. Track how many used the backup method and follow up on push-only accounts.
 
-**Giới hạn:** TOTP nhập tay không chống phishing; nếu tài nguyên yêu cầu phishing resistance cho mọi lượt, **không được hạ xuống TOTP** chỉ vì đây là phương thức còn hoạt động.
+**Limitation:** manually entered TOTP is not phishing-resistant; if a resource mandates phishing resistance for every access, **do not downgrade to TOTP** merely because it is still running.
 
-### Tình huống B — IdP sập nhưng mọi người vẫn có khóa bảo mật
+### Scenario B — IdP Crashes, Yet Everyone Still Has Security Keys
 
-Cả ứng dụng chính và admin portal đều chuyển hướng tới một IdP duy nhất. IdP ngừng phát hành token. Người dùng có khóa bảo mật FIDO2, nhưng không có hệ thống độc lập nào xác minh assertion và cấp quyền truy cập.
+Both main apps and the admin portal redirect to one IdP. The IdP stops issuing tokens. Users have FIDO2 security keys, yet no independent system verifies assertions and grants access.
 
-**Phương án:** không thể “đăng nhập bằng khóa ngoại tuyến” chỉ vì khóa còn tạo chữ ký. Tập trung vào **khôi phục IdP** qua đường quản trị break-glass được chuẩn bị hoặc chuyển sang **IdP thứ hai đã cấu hình trước** nếu RP, claim mapping, user binding và policy đã được kiểm thử.
+**Option:** cannot "log in with keys offline" just because keys generate signatures. Focus on **recovering the IdP** via pre-built break-glass admin paths or failing over to a **pre-configured secondary IdP** if RP, claim mappings, user bindings, and policies were pre-tested.
 
-**Giới hạn:** tạo IdP thay thế trong lúc sự cố mà không quản lý liên kết tài khoản có thể mở nguy cơ đăng nhập nhầm người hoặc nâng quyền.
+**Limitation:** spinning up an ad-hoc replacement IdP mid-incident without managing account bindings risks logging in the wrong users or privilege escalation.
 
-### Tình huống C — Helpdesk yêu cầu tắt MFA vì 40% nhân viên không truy cập được
+### Scenario C — Helpdesk Demands Turning Off MFA Because 40% of Staff Are Locked Out
 
-Phần lớn nhân viên chỉ đăng ký push trên một ứng dụng. Bộ phận hỗ trợ đề xuất gỡ MFA cho toàn công ty trong hai giờ.
+Most employees only registered push on one app. Support proposes turning off MFA company-wide for two hours.
 
-**Phương án:** từ chối bypass mặc định, phân loại lỗi và cung cấp phương thức đã đăng ký cho nhóm đủ điều kiện. Nhân sự chưa có phương thức phù hợp được thông báo lịch khôi phục/kênh hỗ trợ; chức năng nhạy cảm chờ xác thực hợp lệ. Về dài hạn, tổ chức phải **nâng độ phủ phương thức dự phòng** thay vì biến helpdesk thành MFA bypass.
+**Option:** deny a blanket bypass, triage failures, and steer eligible staff to pre-registered methods. Staff lacking compliant methods receive recovery schedules/support paths; sensitive functions wait for valid authentication. Long-term, the organization must **raise backup-method coverage** instead of turning helpdesk into an MFA bypass.
 
-### Tình huống D — Tài khoản khẩn cấp bị khóa bởi chính chính sách MFA đang lỗi
+### Scenario D — Emergency Account Locked Out by the Failing MFA Policy Itself
 
-Một tài khoản cứu hộ dùng cùng ứng dụng push, nằm dưới cùng chính sách Conditional Access đang từ chối đăng nhập. Khi IdP cần sửa, người trực không thể truy cập.
+A rescue account uses the same push app and sits under the same Conditional Access policy denying logins. When the IdP needs fixing, on-call staff cannot get in.
 
-**Phương án:** đây là **thiết kế dự phòng không độc lập**. Phải sửa kiến trúc trước sự cố tiếp theo: đường xác thực mạnh độc lập, kiểm soát quyền khẩn cấp riêng, bảo vệ credential, diễn tập và cảnh báo. Không hợp lý khi phải đợi incident thật rồi “tắt toàn bộ Conditional Access” bằng một thủ thuật không được duyệt.
+**Option:** this is a **non-independent fallback design**. Fix the architecture before the next incident: independent strong authentication path, dedicated emergency privilege controls, credential protection, drills, and alerting. Waiting for a real incident to "disable all Conditional Access" with an unapproved trick is unacceptable.
 
-### Tình huống E — Hệ thống bệnh viện cần tiếp tục xử lý khẩn cấp
+### Scenario E — Hospital System Must Continue Emergency Care
 
-Một hệ thống nghiệp vụ thiết yếu yêu cầu bác sĩ đang trực truy cập một chức năng trong sự cố danh tính. Rủi ro trì hoãn có thể gây hậu quả nghiêm trọng, nhưng dữ liệu bệnh nhân vẫn cần bảo vệ.
+A mission-critical system requires on-duty doctors to access a function during an identity outage. Delay risks severe harm, yet patient data still requires protection.
 
-**Phương án:** tổ chức cần **mô hình emergency access chuyên ngành được thiết kế và phê duyệt trước**, gồm xác thực/định danh hợp lệ qua đường khác, phân quyền tối thiểu tương thích nhiệm vụ, lý do truy cập, ghi nhận, hậu kiểm và các yêu cầu luật áp dụng. Không suy ra “vì khẩn cấp nên ai cũng được dùng mật khẩu chung”.
+**Option:** the organization needs a **pre-designed, pre-approved domain-specific emergency access model**, including valid identity verification via another path, task-aligned least privilege, access justification, logging, post-hoc audit, and applicable legal compliance. Never infer "since it's an emergency, anyone may use a shared password."
 
-**Giới hạn:** bảo đảm khả dụng trong bối cảnh an toàn tính mạng là bài toán riêng, cần chuyên gia pháp chế, an toàn thông tin và nghiệp vụ phối hợp; một chính sách MFA tổng quát không tự giải quyết hết.
+**Limitation:** ensuring availability in life-safety contexts is a specialized problem requiring legal, security, and clinical/operations experts working together; a general MFA policy does not solve it alone.
 
-## 13. Những hiểu nhầm và dấu hiệu chính sách yếu
+## 13. Misconceptions and Signs of Weak Policy
 
-| Nhận định | Phản biện |
+| Claim | Counterargument |
 |---|---|
-| “Provider không phản hồi tức là bỏ qua MFA cho tiện.” | Timeout là **không xác minh được**, không phải xác thực thành công |
-| “Có TOTP thì không cần IdP nữa.” | Verifier/IdP vẫn phải xử lý mã và phát hành phiên |
-| “Có hai nút Push và SMS nghĩa là đã có dự phòng độc lập.” | Có thể cùng phụ thuộc nhà cung cấp hoặc cùng thiết bị |
-| “Bật SMS mặc định lúc sự cố luôn tốt hơn không đăng nhập được.” | PSTN bị hạn chế; có thể không đáp ứng AAL/phishing resistance cần thiết |
-| “Mã recovery nào cũng thay được MFA.” | Recovery theo quy trình và bằng chứng riêng; không tự là phiên AAL cao |
-| “Helpdesk nhận diện qua ngày sinh là một yếu tố mạnh.” | Dữ liệu có thể bị lộ/dễ đoán, không đủ để bind authenticator mới |
-| “Break-glass là mật khẩu admin không có MFA.” | Nên có đường xác thực mạnh, độc lập và kiểm soát đặc biệt |
-| “Tài khoản khẩn cấp được dùng thường xuyên để đỡ phiền.” | Làm mất ý nghĩa ngoại lệ và tăng bề mặt tấn công |
-| “Có phiên cũ thì được kéo dài vô hạn trong outage.” | Vẫn phải tuân thủ timeout, mức bảo đảm và authorization |
-| “Token chưa xác minh vẫn có thể đọc role rồi cho đăng nhập.” | Claim/role không đáng tin nếu token/assertion không hợp lệ |
-| “Đường dự phòng được viết trong tài liệu nghĩa là chắc chắn chạy.” | Chỉ thử thực tế mới phát hiện lỗi dependency, thiết bị và quyền |
-| “Dịch vụ hồi phục là xong.” | Cần kết thúc ngoại lệ, rà soát phiên/quyền, điều tra và hậu kiểm |
+| "Provider not responding means skip MFA for convenience." | Timeout means **unverifiable**, not successful authentication |
+| "With TOTP, the IdP is no longer needed." | Verifier/IdP still must validate codes and mint sessions |
+| "Having Push and SMS buttons means independent backup." | Both may share the same vendor or same phone |
+| "Enabling SMS by default during outages is always better than lockouts." | PSTN is restricted; may fail required AAL / phishing resistance |
+| "Any recovery code replaces MFA." | Recovery follows a separate process and proof rules; not automatically a high-AAL session |
+| "Helpdesk verifying via date of birth is a strong factor." | Data can leak or be guessed; insufficient to bind new authenticators |
+| "Break-glass is an admin password without MFA." | Should have strong, independent authentication and special controls |
+| "Emergency accounts can be used regularly to avoid hassle." | Defeats exception governance and widens attack surface |
+| "Existing sessions can be extended indefinitely during outages." | Must still obey timeouts, assurance levels, and authorization |
+| "Unverified tokens can still be read for roles to grant login." | Claims/roles are untrustworthy if token/assertion is invalid |
+| "A fallback documented on paper definitely works." | Only real testing uncovers dependency, device, and permission flaws |
+| "Once service recovers, we're done." | Must close exceptions, audit sessions/rights, investigate, and post-review |
 
-## 14. Bài tập thực hành thiết kế chính sách
+## 14. Policy Design Practice Exercise
 
-**Bối cảnh:** một tổ chức có 2.000 nhân viên, 30 quản trị viên hạ tầng và ba ứng dụng: cổng thông tin, hệ thống tài chính và hệ thống quản lý danh tính. Đăng nhập chung qua IdP, MFA chính là push; một số người có TOTP, quản trị viên có khóa FIDO2. Một nhà cung cấp gửi push thông báo outage kéo dài, nhưng trạng thái IdP chưa được xác nhận.
+**Context:** an organization has 2,000 employees, 30 infrastructure admins, and three apps: information portal, finance system, and identity management system. Login runs through a central IdP, primary MFA is push; some users have TOTP, admins have FIDO2 keys. A push vendor reports an extended outage, while IdP status is not yet confirmed.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ sơ đồ phụ thuộc: ứng dụng, IdP, MFA verifier, push gateway, TOTP, khóa FIDO2, mạng và nơi phát hành phiên.
-2. Nêu ít nhất **ba lớp lỗi** có thể gây cùng thông báo “MFA unavailable”.
-3. Đề xuất cách phân biệt **push delivery fail** với **IdP token issuance fail** bằng bằng chứng vận hành.
-4. Xây ma trận tài nguyên/nhóm người dùng/AAL mục tiêu và hành động được phép khi mỗi lớp lỗi xảy ra.
-5. Giải thích trường hợp nào dùng TOTP được và trường hợp nào không đáp ứng yêu cầu phishing resistance.
-6. Thiết kế chương trình pre-enrollment để người dùng thường có authenticator dự phòng hợp lệ.
-7. Thiết kế hai đường bảo vệ cho quản trị viên khôi phục IdP nhưng tránh phụ thuộc chung.
-8. Phân biệt trong chính sách: backup authenticator, account recovery và break-glass.
-9. Viết tiêu chí để helpdesk **từ chối yêu cầu tắt MFA**, ngay cả khi có áp lực từ người dùng.
-10. Xây đường phê duyệt sự cố: incident owner, security owner, hành động cho phép, thời hạn đánh giá lại và audit.
-11. Mô tả điều kiện cho phép phiên có sẵn tiếp tục và điều kiện cần step-up lại.
-12. Viết ba bài test chứng minh khi verifier timeout, hệ thống không cấp phiên mới.
-13. Lập một cuộc diễn tập giả định IdP sập hoàn toàn; chứng minh phương án dự phòng có đường cấp quyền thực sự độc lập.
-14. Thiết kế quy trình kết thúc ngoại lệ sau khi provider hồi phục.
-15. Đề xuất cách đo tỷ lệ người dùng có dự phòng dùng được và thời gian phục hồi **mà không giảm bảo mật**.
+1. Draw the dependency diagram: apps, IdP, MFA verifier, push gateway, TOTP, FIDO2 keys, network, and session issuer.
+2. List at least **three failure layers** that can produce the same "MFA unavailable" message.
+3. Propose how to distinguish **push delivery failure** from **IdP token issuance failure** using operational evidence.
+4. Build a matrix of resources/user groups/target AAL and allowed actions under each failure layer.
+5. Explain when TOTP is usable and when it fails phishing-resistance requirements.
+6. Design a pre-enrollment program so regular users hold valid backup authenticators.
+7. Design two protection paths for admins recovering the IdP while avoiding common-mode dependencies.
+8. Distinguish in policy: backup authenticator, account recovery, and break-glass.
+9. Write criteria for the helpdesk to **refuse MFA-disable requests**, even under user pressure.
+10. Build an incident approval path: incident owner, security owner, permitted actions, review deadline, and audit.
+11. Describe conditions letting existing sessions continue and conditions requiring step-up.
+12. Write three tests proving that when the verifier times out, the system grants no new sessions.
+13. Plan a drill simulating complete IdP crash; prove the backup plan has a truly independent authorization path.
+14. Design the procedure to close exceptions once the provider recovers.
+15. Propose how to measure usable-backup coverage and recovery time **without lowering security**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Nhà cung cấp push lỗi có giống IdP lỗi không?
-- Vì sao TOTP tạo offline vẫn phụ thuộc một verifier đang hoạt động?
-- Đường xác thực dự phòng cần độc lập ở những lớp nào?
-- Vì sao một phương thức đã đăng ký trước sự cố thường an toàn hơn thêm thiết bị giữa sự cố?
-- Fail secure khác fail operational ở đâu?
-- Vì sao một response `UNAVAILABLE` không được tự coi là `AUTHENTICATED`?
-- Recovery code có giúp được khi chính CSP không thể xác minh mã không?
-- Break-glass nên dành cho ai, giới hạn vào công việc gì?
-- Có nên kéo dài TTL phiên vô hạn để tránh đăng nhập lại lúc outage không?
-- Một tài khoản khẩn cấp không có push đã chắc chắn độc lập với IdP chưa?
-- Vì sao cần kiểm thử cả đường mạng, credential storage, người trực và kênh audit?
-- Sau khi nhà cung cấp hoạt động lại, những quyền/phiên/chính sách nào cần được rà soát?
+- Is a push provider failure the same as an IdP failure?
+- Why does offline-generated TOTP still depend on a healthy verifier?
+- At which layers must a fallback authentication path be independent?
+- Why is a method registered before an outage usually safer than adding a device mid-outage?
+- How does fail secure differ from fail operational?
+- Why must an `UNAVAILABLE` response never automatically become `AUTHENTICATED`?
+- Can recovery codes help if the CSP itself cannot validate codes?
+- Who should break-glass serve, and to what tasks should it be limited?
+- Should session TTL be extended indefinitely to avoid re-logins during an outage?
+- Is an emergency account without push automatically independent of the IdP?
+- Why must drills test network paths, credential storage, on-call staff, and audit channels too?
+- After the provider recovers, which privileges, sessions, and policies must be reviewed?
 
-**Tiêu chí đạt:** chọn được phương án theo **lớp lỗi và AAL**, có phương thức dự phòng đã đăng ký, không có password-only fallback mặc định, có đường break-glass độc lập và kiểm soát, có runbook/ma trận kiểm thử, phân biệt recovery với xác thực thông thường và chứng minh được việc kết thúc ngoại lệ an toàn.
+**Passing criteria:** choose options per **failure layer and AAL**, have pre-registered backup methods, have no default password-only fallback, have an independent controlled break-glass path, have a runbook/test matrix, distinguish recovery from routine authentication, and prove safe exception closure.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and References
 
-**Khi nhà cung cấp MFA không khả dụng, yêu cầu bảo mật không tự biến mất.** Một phương án dự phòng tốt phải trả lời: thành phần nào hỏng, verifier/IdP nào còn tin cậy, authenticator thay thế đã được liên kết chưa, sự kiện xác thực có đáp ứng chính sách không và ai được phép khôi phục hạ tầng.
+**When an MFA provider is unavailable, security requirements do not vanish.** A sound fallback plan must answer: which component broke, which verifier/IdP remains trustworthy, whether alternative authenticators are already bound, whether auth events satisfy policy, and who is authorized to recover infrastructure.
 
-Ba quyết định cần nhớ:
+Three decisions to remember:
 
-1. **Dự phòng theo đúng lớp lỗi:** push lỗi có thể dùng TOTP/FIDO2 nếu verifier còn sống; IdP lỗi cần giải pháp phụ thuộc độc lập đã được thiết kế.
-2. **Khẩn cấp có quản trị:** break-glass là đường quản trị đặc biệt có xác thực mạnh, người chịu trách nhiệm, ghi log và hậu kiểm — không phải tính năng “Skip MFA” cho mọi người.
-3. **Không có quyền mới nếu không có bằng chứng:** timeout không thành `allow`, recovery không thành đăng nhập tự động, và phiên cũ không được vô hạn hóa.
+1. **Fallback per failure layer:** push failures can use TOTP/FIDO2 if the verifier is alive; IdP failures require pre-designed solutions with independent dependencies.
+2. **Governed emergencies:** break-glass is a special administrative path with strong authentication, accountable owners, logging, and post-review—not a "Skip MFA" feature for everyone.
+3. **No new access without evidence:** timeouts do not become `allow`, recovery does not become automatic login, and old sessions do not become infinite.
 
-**Nguồn tham khảo chính thức:**
+**Official references:**
 
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): liên kết nhiều authenticator, thông báo, thu hồi, account recovery và phương thức dự phòng.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): phân biệt AAL1–AAL3, phương thức được phép và yêu cầu phishing resistance.
-- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): authenticators, rate limiting, OOB và phương thức bị hạn chế.
-- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): thời hạn phiên và yêu cầu tái xác thực.
-- [Microsoft Entra — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access): ví dụ thiết kế tài khoản break-glass, phương thức chống phishing độc lập, lưu trữ, cảnh báo và diễn tập.
-- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf): hướng dẫn giá trị của MFA chống phishing và giới hạn của phương thức yếu.
-
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): binding multiple authenticators, notifications, revocation, account recovery, and fallback methods.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): distinguishing AAL1–AAL3, allowed methods, and phishing-resistance requirements.
+- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): authenticators, rate limiting, OOB, and restricted methods.
+- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): session lifetimes and reauthentication requirements.
+- [Microsoft Entra — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access): example break-glass account design, independent phishing-resistant methods, custody, alerting, and drills.
+- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf): guidance on the value of phishing-resistant MFA and limits of weaker methods.

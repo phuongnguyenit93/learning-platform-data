@@ -1,176 +1,176 @@
-# Memory cost của scrypt: hiểu N/r/p, ước lượng RAM và kiểm thử tải
+# scrypt Memory Cost: Understanding N/r/p, RAM Estimation, and Load Testing
 
-Khi một cơ sở dữ liệu chứa password hash bị lộ, kẻ tấn công có thể thử đoán mật khẩu **ngoại tuyến** trên phần cứng do họ kiểm soát. Các hàm hash nhanh như SHA-256 cho phép kiểm tra ứng viên với tốc độ rất cao. **scrypt** là một hàm dẫn xuất khóa dựa trên mật khẩu (*password-based key derivation function*, KDF) được thiết kế để mỗi phép tính cần **nhiều công việc và một lượng bộ nhớ đáng kể**, khiến việc thử đoán hàng loạt trở nên đắt đỏ hơn.
+When a database containing password hashes is leaked, an attacker can attempt **offline** password guessing on hardware they control. Fast hash functions like SHA-256 allow testing candidates at very high rates. **scrypt** is a password-based key derivation function (KDF) designed so that each computation requires **significant work and a substantial amount of memory**, making large-scale guessing far more expensive.
 
-Điểm khác biệt quan trọng của scrypt là **memory cost**: số byte bộ nhớ thuật toán cần sử dụng phụ thuộc mạnh vào tham số cấu hình. Nếu chọn quá ít, chi phí với kẻ tấn công có thể không đủ. Nếu chọn quá nhiều, hệ thống đăng nhập có thể cạn RAM khi nhiều người dùng cùng xác minh mật khẩu. Vì thế, việc hiểu và đo memory cost có ý nghĩa đồng thời đối với **bảo mật mật khẩu**, **hiệu năng dịch vụ** và **khả năng chống từ chối dịch vụ**.
+A defining characteristic of scrypt is its **memory cost**: the number of bytes of memory the algorithm uses depends heavily on its configuration parameters. If set too low, the cost to an attacker may be insufficient. If set too high, the login service may run out of RAM when many users authenticate concurrently. Understanding and measuring memory cost is therefore simultaneously vital for **password security**, **service performance**, and **denial-of-service resilience**.
 
-Bài học này tập trung vào công thức ước lượng bộ nhớ của scrypt, ba tham số `N/r/p`, cách đo trên hạ tầng thật, ví dụ dùng `hashlib.scrypt` trong Python và quy trình cập nhật hash khi thay đổi tham số.
+This lesson focuses on scrypt's memory estimation formula, the three parameters `N/r/p`, measuring on real infrastructure, a Python example with `hashlib.scrypt`, and the workflow for updating hashes when parameters change.
 
-## 1. scrypt làm gì khi tạo và xác minh mật khẩu?
+## 1. What Does scrypt Do When Hashing and Verifying Passwords?
 
-scrypt nhận mật khẩu, salt cùng các tham số chi phí và tạo một chuỗi byte dẫn xuất. Nó có thể được sử dụng để **dẫn xuất khóa từ passphrase** hoặc làm thành phần trong **hệ thống lưu và xác minh mật khẩu**.
+scrypt takes a password, a salt, and cost parameters to produce a derived byte string. It can be used to **derive keys from passphrases** or serve as a core component in a **password storage and verification system**.
 
-Trong luồng xác thực:
+In the authentication flow:
 
-1. Khi **đăng ký hoặc đổi mật khẩu**, máy chủ sinh một salt ngẫu nhiên độc lập cho bản ghi, chạy scrypt với cấu hình đã chọn rồi lưu **thuật toán, N/r/p, salt và kết quả dẫn xuất**. Không lưu mật khẩu bản rõ.
-2. Khi **đăng nhập**, máy chủ đọc đúng tham số và salt của bản ghi cũ, dẫn xuất lại từ mật khẩu vừa nhập rồi so sánh kết quả một cách an toàn.
-3. Khi chính sách chi phí thay đổi, hệ thống xác minh theo cấu hình cũ và **chỉ sau khi mật khẩu đúng** mới tạo hash với cấu hình mới cùng salt mới.
+1. During **registration or password change**, the server generates an independent random salt for the record, runs scrypt with the chosen profile, and stores **the algorithm, N/r/p, salt, and derived output**. Plaintext passwords are never stored.
+2. During **login**, the server reads the stored parameters and salt from the existing record, re-derives the output from the submitted password, and compares the result securely.
+3. When cost policy changes, the system verifies against the legacy configuration and **only after confirming the password is correct** creates a new hash with the updated configuration and a fresh salt.
 
-### Vì sao scrypt cần bộ nhớ?
+### Why Does scrypt Require Memory?
 
-Ở mức khái niệm, scrypt kết hợp các phép dẫn xuất ban đầu/cuối cùng dựa trên PBKDF2-HMAC-SHA-256 với một phần xử lý trung tâm gọi là **ROMix**. ROMix tạo và sử dụng một vùng dữ liệu lớn gồm nhiều khối trung gian. Công việc tính toán về sau phụ thuộc vào dữ liệu đã tạo, khiến đối thủ không thể tùy tiện loại bỏ vùng nhớ này mà vẫn giữ nguyên chi phí tính toán.
+Conceptually, scrypt combines initial and final PBKDF2-HMAC-SHA-256 derivations with a central mixing stage called **ROMix**. ROMix builds and accesses a large memory region containing many intermediate blocks. Subsequent computation depends on the previously generated data, preventing an adversary from arbitrarily discarding this memory while keeping the computational cost unchanged.
 
-Trong phép triển khai thông thường, một lượt ROMix cần vùng lưu các trạng thái trung gian, ký hiệu là `V`, có **N** khối, mỗi khối **128 × r byte**. Đây là cơ sở của công thức ước lượng memory cost.
+In a typical implementation, a single ROMix pass requires an intermediate state buffer, denoted `V`, consisting of **N** blocks of **128 × r bytes** each. This forms the basis of the memory cost estimation formula.
 
 ```mermaid
 flowchart TD
-    A[Mật khẩu và salt] --> B[PBKDF2 khởi tạo]
-    B --> C[Chia thành p khối xử lý]
-    C --> D[ROMix với N khối nhớ, mỗi khối 128r byte]
-    D --> E[Ghép kết quả]
-    E --> F[PBKDF2 cuối để dẫn xuất byte]
-    F --> G[Lưu salt, N/r/p và kết quả để xác minh]
-    H[Bản ghi bị đánh cắp] -. Đối thủ phải tính lại theo tham số .-> D
+    A[Password and salt] --> B[Initial PBKDF2]
+    B --> C[Split into p processing blocks]
+    C --> D[ROMix with N memory blocks, each 128r bytes]
+    D --> E[Concatenate results]
+    E --> F[Final PBKDF2 to derive bytes]
+    F --> G[Store salt, N/r/p, and output for verification]
+    H[Stolen record] -. Adversary must recompute per parameters .-> D
 ```
 
-**Memory-hard** không có nghĩa scrypt bất khả phá. Kẻ tấn công có thể sử dụng phần cứng mạnh hoặc lựa chọn những đánh đổi giữa bộ nhớ và thời gian trong một số chiến lược tính toán. Mục tiêu thiết kế là **làm tăng chi phí thực tế cho mỗi ứng viên**, đặc biệt khi muốn kiểm tra nhiều ứng viên song song.
+**Memory-hard** does not mean scrypt is unbreakable. Attackers can deploy powerful hardware or apply time–memory trade-offs under certain computation strategies. The design goal is to **increase the real-world cost per candidate**, particularly when testing many candidates in parallel.
 
-## 2. Công thức memory cost: 128 × N × r byte
+## 2. The Memory Cost Formula: 128 × N × r Bytes
 
-Vùng nhớ lớn trong một phép ROMix có kích thước xấp xỉ:
+The large memory buffer in a single ROMix operation has an approximate size of:
 
 \[
-M_{\text{ROMix}} \approx 128 \times N \times r\;\text{byte}
+M_{\text{ROMix}} \approx 128 \times N \times r\;\text{bytes}
 \]
 
-Trong đó:
+Where:
 
-- **`N`** là tham số chi phí CPU/bộ nhớ, phải là lũy thừa của 2 lớn hơn 1 trong những API scrypt thông dụng.
-- **`r`** là tham số kích thước khối (*block size*), số nguyên dương.
-- **`p`** là tham số song song hóa, số nguyên dương. Nó ảnh hưởng số nhánh ROMix và tổng công việc; **không xuất hiện trong kích thước của một vùng `V`** ở công thức trên.
+- **`N`** is the CPU/memory cost parameter, which must be a power of 2 greater than 1 in standard scrypt APIs.
+- **`r`** is the block size parameter, a positive integer.
+- **`p`** is the parallelization parameter, a positive integer. It determines the number of ROMix branches and total work; **it does not appear in the size of a single `V` buffer** in the formula above.
 
-Mỗi khối trung gian dài `128r` byte. Có `N` khối nên vùng dữ liệu cốt lõi dài `128Nr` byte. Đây là **ước lượng cho phần bộ nhớ trọng tâm**, không phải tổng RSS của tiến trình và cũng không phải bảo đảm rằng mọi thư viện dùng chính xác lượng RAM đó.
+Each intermediate block is `128r` bytes long. With `N` blocks, the core data buffer is `128Nr` bytes. This is an **estimate of the core memory component**, not the total process RSS, nor a guarantee that every library allocates that exact amount of RAM.
 
-### Chuyển đơn vị cho đúng
+### Getting Unit Conversions Right
 
-Một **KiB = 1.024 byte**, một **MiB = 1.048.576 byte**, một **GiB = 1.073.741.824 byte**. Đừng trộn đơn vị nhị phân MiB với MB thập phân khi dự toán bộ nhớ container.
+One **KiB = 1,024 bytes**, one **MiB = 1,048,576 bytes**, and one **GiB = 1,073,741,824 bytes**. Do not mix binary MiB with decimal MB when budgeting container memory.
 
-| N | r | Bộ nhớ lõi `128Nr` | Quy đổi gần đúng |
+| N | r | Core Memory `128Nr` | Approximate Conversion |
 | ---: | ---: | ---: | ---: |
-| 8.192 (`2^13`) | 8 | 8.388.608 byte | 8 MiB |
-| 16.384 (`2^14`) | 8 | 16.777.216 byte | 16 MiB |
-| 32.768 (`2^15`) | 8 | 33.554.432 byte | 32 MiB |
-| 65.536 (`2^16`) | 8 | 67.108.864 byte | 64 MiB |
-| 32.768 (`2^15`) | 16 | 67.108.864 byte | 64 MiB |
-| 131.072 (`2^17`) | 8 | 134.217.728 byte | 128 MiB |
+| 8,192 (`2^13`) | 8 | 8,388,608 bytes | 8 MiB |
+| 16,384 (`2^14`) | 8 | 16,777,216 bytes | 16 MiB |
+| 32,768 (`2^15`) | 8 | 33,554,432 bytes | 32 MiB |
+| 65,536 (`2^16`) | 8 | 67,108,864 bytes | 64 MiB |
+| 32,768 (`2^15`) | 16 | 67,108,864 bytes | 64 MiB |
+| 131,072 (`2^17`) | 8 | 134,217,728 bytes | 128 MiB |
 
-Các số liệu chỉ thể hiện **mức bộ nhớ lý thuyết của vùng ROMix**; lựa chọn cấu hình thực tế cần dựa vào yêu cầu bảo mật hiện hành, phần cứng và kết quả đo. Đặc biệt, bộ nhớ ứng dụng thực tế còn có buffer đầu vào/đầu ra, cấp phát của thư viện mật mã, thread stack, runtime, bộ nhớ dành cho API và cơ sở dữ liệu.
+These figures represent only the **theoretical memory of the ROMix region**; production configuration choices must be based on current security requirements, hardware, and benchmark measurements. In practice, real application memory also includes input/output buffers, cryptographic library allocations, thread stacks, runtime overhead, and memory reserved for API handling and database operations.
 
-### Ví dụ tính từng bước
+### Step-by-Step Calculation Example
 
-Với `N = 2^15 = 32768` và `r = 8`:
+With `N = 2^15 = 32768` and `r = 8`:
 
 \[
 128 \times 32768 \times 8
-= 33\,554\,432\ \text{byte}
+= 33\,554\,432\ \text{bytes}
 = 32\ \text{MiB}
 \]
 
-Nếu tăng `N` gấp đôi lên `2^16`, bộ nhớ cốt lõi tăng lên **64 MiB**. Nếu giữ `N=2^15` nhưng tăng `r` từ 8 lên 16, bộ nhớ cũng tăng lên **64 MiB**. Tuy nhiên, hai cấu hình không mặc nhiên có cùng đặc tính chi phí tính toán và bảo mật: cần xem xét đầy đủ `N/r/p` và benchmark thực tế.
+Doubling `N` to `2^16` increases core memory to **64 MiB**. Keeping `N=2^15` while increasing `r` from 8 to 16 also increases core memory to **64 MiB**. However, the two configurations do not automatically share identical computational cost and security characteristics: you must evaluate all `N/r/p` parameters together and run real benchmarks.
 
-## 3. Vai trò riêng của N, r và p
+## 3. Distinct Roles of N, r, and p
 
-Không nên coi cả ba tham số là ba cách diễn đạt cùng một “cost”.
+Do not treat all three parameters as three ways of expressing the exact same “cost.”
 
-| Tham số | Cơ chế chính | Khi tăng tham số | Điều dễ hiểu sai |
+| Parameter | Primary Mechanism | When Increased | Common Misconception |
 | --- | --- | --- | --- |
-| **N** | Số trạng thái lưu trong vùng ROMix và công việc liên quan | Thường làm tăng cả bộ nhớ cốt lõi và lượng tính toán gần tương ứng trong cùng điều kiện | `N=32768` **không** có nghĩa 32.768 vòng PBKDF2 |
-| **r** | Kích thước khối ROMix | Làm tăng bộ nhớ và công việc trên mỗi bước | Không chỉ là “hệ số RAM” không ảnh hưởng thời gian |
-| **p** | Số nhánh xử lý ROMix độc lập | Tăng tổng công việc; ảnh hưởng cách thực thi song song | Không luôn có nghĩa tổng RAM của **một lần gọi** bằng `p × 128Nr` |
+| **N** | Number of states stored in the ROMix region and associated work | Typically scales both core memory and computation roughly proportionally under the same conditions | `N=32768` does **not** mean 32,768 PBKDF2 iterations |
+| **r** | ROMix block size | Increases memory and computation per step | Not merely a “RAM multiplier” with zero impact on latency |
+| **p** | Number of independent ROMix branches | Increases total work; affects parallel execution behavior | Does not always mean RAM for **a single call** equals `p × 128Nr` |
 
-### N và r: tăng memory cost trực tiếp
+### N and r: Directly Increasing Memory Cost
 
-Khi giữ các yếu tố khác ổn định, tăng `N` hoặc `r` làm vùng `V` lớn hơn. Độ trễ thường tăng nhưng không phải lúc nào cũng tăng đúng theo một tỉ lệ tuyến tính trong đo đạc thực tế, vì CPU cache, băng thông RAM, tối ưu thư viện và phần cứng có thể tạo khác biệt.
+Holding other factors steady, increasing `N` or `r` enlarges the `V` region. Latency generally rises, though not always in an exact linear ratio in real measurements because CPU caches, RAM bandwidth, library optimizations, and hardware characteristics create differences.
 
-`N` phải thỏa điều kiện hợp lệ của API; ví dụ các giá trị `2^14`, `2^15` và `2^16`. Không đặt `N=30000` rồi kỳ vọng thư viện tự làm tròn. Sự hợp lệ của tổ hợp `N/r/p` và giới hạn số nguyên còn phụ thuộc vào triển khai.
+`N` must satisfy the API's validity constraints; for instance, values such as `2^14`, `2^15`, and `2^16`. Do not pass `N=30000` expecting the library to round it automatically. Valid `N/r/p` combinations and integer bounds also depend on the implementation.
 
-### p: công việc tăng, bộ nhớ phụ thuộc cách triển khai
+### p: Work Increases, Memory Depends on Implementation
 
-scrypt xử lý `p` nhánh ROMix. Nếu một thư viện thực thi các nhánh **tuần tự** và tái sử dụng vùng nhớ, lượng bộ nhớ lõi lớn nhất có thể vẫn xấp xỉ `128Nr`, còn thời gian tăng theo `p`. Nếu thư viện chạy nhiều nhánh **đồng thời** với các vùng nhớ riêng, mức bộ nhớ đỉnh có thể tiến gần `p × 128Nr` cho riêng phép gọi đó, cộng overhead.
+scrypt processes `p` ROMix branches. If a library executes branches **sequentially** and reuses the memory buffer, peak core memory may stay around `128Nr`, while latency scales with `p`. If the library runs multiple branches **concurrently** with separate buffers, peak memory for that single call can approach `p × 128Nr`, plus overhead.
 
-Vì vậy, **không suy ra peak RAM chỉ từ `p` nếu chưa hiểu và đo cách triển khai của thư viện**. Trong mọi trường hợp, `p` không thay thế điều khiển số **request đăng nhập đồng thời** ở tầng ứng dụng.
+Consequently, **never infer peak RAM from `p` alone without understanding and measuring your library's implementation**. In any case, `p` is no substitute for controlling **concurrent login requests** at the application layer.
 
-### Ước lượng công việc không phải kết quả benchmark
+### Work Estimates Are Not Benchmark Results
 
-Với cùng cách cài đặt, lượng công việc của scrypt có thể được xem xét sơ bộ theo tích `N × r × p`, nhưng thời gian thực còn phụ thuộc vào băng thông RAM, cache, cấu hình CPU, cách song song hóa, quota của container và nhiều yếu tố khác. Không dùng tích này làm số giây chính xác hoặc làm cơ sở khẳng định một cấu hình an toàn tuyệt đối.
+Within a given implementation, scrypt's work can be roughly reasoned about via the product `N × r × p`, but actual execution time depends on RAM bandwidth, caches, CPU architecture, parallelization strategy, container quotas, and many other variables. Never treat this product as an exact duration in seconds or as proof that a configuration is unconditionally secure.
 
-## 4. `maxmem` là giới hạn tài nguyên, không phải tham số làm mạnh scrypt
+## 4. `maxmem` Is a Resource Limit, Not a Parameter That Strengthens scrypt
 
-Một số API, chẳng hạn `hashlib.scrypt` của Python hoặc `crypto.scrypt` của Node.js, cho phép đặt giới hạn bộ nhớ bằng tham số có tên gần như `maxmem`. Đây là **mức trần mà thư viện dùng để kiểm soát cấp phát**, khác với `N/r/p` là các tham số xác định công việc của thuật toán.
+Some APIs, such as Python's `hashlib.scrypt` or Node.js's `crypto.scrypt`, accept a memory cap parameter typically named `maxmem`. This is an **allocation ceiling enforced by the library**, distinct from `N/r/p`, which define the algorithm's workload.
 
-Ví dụ:
+For example:
 
-- `N=2^15, r=8, p=1` xác định vùng ROMix cốt lõi khoảng **32 MiB**.
-- `maxmem=128 MiB` cho phép thư viện dùng tới giới hạn đó, nếu cấu hình và overhead phù hợp. Nó **không bắt scrypt dùng đủ 128 MiB**.
-- `maxmem=16 MiB` có thể khiến cùng một cấu hình **bị thư viện từ chối** vì vượt trần; không nên cho rằng thư viện sẽ “chạy tiết kiệm RAM nhưng vẫn tạo cùng kết quả”.
+- `N=2^15, r=8, p=1` specifies a core ROMix region of roughly **32 MiB**.
+- `maxmem=128 MiB` permits the library to allocate up to that limit if the parameters and overhead fit. It **does not force scrypt to consume 128 MiB**.
+- `maxmem=16 MiB` may cause the same configuration to be **rejected by the library** for exceeding the ceiling; do not assume the library will “run in low-memory mode and still yield the same output.”
 
-Giới hạn kiểm tra và thông báo lỗi cụ thể phụ thuộc vào thư viện, phiên bản và backend mật mã. Đặc biệt, một `maxmem` bằng đúng `128Nr` có thể **vẫn chưa đủ** cho overhead của thuật toán. Vì vậy cần để ngân sách phù hợp, đo bộ nhớ đỉnh và xử lý lỗi cấp phát hoặc giới hạn tài nguyên một cách rõ ràng.
+Exact validation bounds and error messages depend on the library, version, and cryptographic backend. Notably, setting `maxmem` to exactly `128Nr` may **still be insufficient** due to algorithmic overhead. Budget appropriately, measure peak memory, and handle allocation or resource-limit errors explicitly.
 
-**Không sử dụng `maxmem` để tự động hạ chi phí bảo mật khi tải cao.** Khi một lần hash vượt giới hạn, cần xử lý như lỗi cấu hình hoặc tài nguyên và điều chỉnh bằng quy trình triển khai có kiểm soát.
+**Never use `maxmem` to silently downgrade security costs under high load.** If a hash call exceeds the limit, treat it as a configuration or resource failure and adjust parameters through a controlled deployment process.
 
-## 5. Memory cost dưới tải đồng thời
+## 5. Memory Cost Under Concurrent Load
 
-Một phép tính cần 32 MiB không có nghĩa dịch vụ có thể xử lý không giới hạn lượt đăng nhập song song. Giả sử có **50 phép scrypt hoạt động đồng thời**, mỗi phép có `N=2^15, r=8` và thư viện giữ một vùng ROMix:
+Requiring 32 MiB per calculation does not mean a service can handle unlimited concurrent logins. Suppose **50 scrypt calls execute concurrently**, each with `N=2^15, r=8`, and the library holds one ROMix buffer per call:
 
 \[
 50 \times 32\ \text{MiB}
 = 1600\ \text{MiB}
-\approx 1{,}56\ \text{GiB}
+\approx 1.56\ \text{GiB}
 \]
 
-Đây mới là **phần bộ nhớ cốt lõi của scrypt**, chưa tính tiến trình web, bộ đệm, thư viện native, runtime, kết nối CSDL, log, TLS và các dịch vụ khác trong container.
+This covers only **scrypt's core memory**, excluding web worker processes, caches, native libraries, runtime overhead, database connections, logging, TLS, and other services in the container.
 
-### Tính ngân sách an toàn hơn
+### Calculating a Safer Budget
 
-Giả sử container được cấp 2 GiB RAM và nhóm vận hành dành tối đa **512 MiB** cho các phép scrypt đang thực thi, sau khi trừ runtime cùng mức dự phòng. Với mỗi phép yêu cầu khoảng 32 MiB ở phần ROMix:
+Suppose a container is provisioned with 2 GiB of RAM, and operations allocates at most **512 MiB** for active scrypt calls after subtracting runtime memory and headroom. With each call requiring roughly 32 MiB for ROMix:
 
 ```text
-Ngân sách riêng dành cho KDF:       512 MiB
-Bộ nhớ lõi mỗi phép scrypt:          32 MiB
-Cận trên lý thuyết:                  512 / 32 = 16 phép
-Giới hạn vận hành thực tế:           phải thấp hơn hoặc được đo xác nhận
+Dedicated KDF memory budget:        512 MiB
+Core memory per scrypt call:         32 MiB
+Theoretical upper bound:            512 / 32 = 16 calls
+Practical operational limit:        must be lower or verified by measurement
 ```
 
-Số **16** không phải một lời khuyên cấu hình sẵn: nó chưa tính overhead và CPU. Nếu `p` được chạy song song nội bộ hoặc nhiều worker chia sẻ cùng cgroup, peak RSS có thể khác đáng kể. Giới hạn cuối cùng phải dựa trên kết quả đo dưới tải.
+The number **16** is not a ready-made configuration recommendation: it omits overhead and CPU saturation. If `p` runs internally in parallel or multiple workers share the same cgroup, peak RSS can differ significantly. Final limits must be grounded in load testing measurements.
 
-### Tách ba tầng đồng thời
+### Separating Three Levels of Concurrency
 
 ```mermaid
 flowchart TD
-    A[Lượt đăng nhập tới API] --> B[Rate limiting, kiểm tra đầu vào]
-    B --> C[Hàng đợi có giới hạn]
-    C --> D[Nhóm tác vụ KDF có giới hạn concurrency]
-    D --> E[scrypt với N, r, p theo bản ghi]
-    E --> F{Xác minh đúng?}
-    F -->|Có| G[MFA và thiết lập phiên]
-    F -->|Không| H[Phản hồi xác thực chung]
-    I[Giới hạn CPU RAM container] -. Kiểm soát tải .-> D
-    J[Metrics: RSS, CPU, p95, p99, OOM] -. Giám sát .-> D
+    A[Login traffic hits API] --> B[Rate limiting and input validation]
+    B --> C[Bounded queue]
+    C --> D[KDF worker pool with concurrency cap]
+    D --> E[scrypt using record N, r, p]
+    E --> F{Verified match?}
+    F -->|Yes| G[MFA and session creation]
+    F -->|No| H[Generic authentication failure]
+    I[Container CPU and RAM limits] -. Load control .-> D
+    J[Metrics: RSS, CPU, p95, p99, OOM] -. Observability .-> D
 ```
 
-Đừng nhầm:
+Do not confuse:
 
-1. **`p` của scrypt:** số nhánh trong **một phép dẫn xuất**.
-2. **Số phép KDF đang chạy đồng thời:** nhiều người dùng đăng nhập/đổi mật khẩu cùng lúc.
-3. **Số HTTP request đang kết nối:** có thể cao hơn số phép KDF đang chạy vì nhiều request chờ trong hàng đợi.
+1. **scrypt `p`:** the number of branches within **a single derivation**.
+2. **Concurrent KDF calls:** multiple users logging in or changing passwords simultaneously.
+3. **Open HTTP requests:** may exceed active KDF calls because requests wait in a queue.
 
-Nếu hàng đợi không giới hạn, thời gian chờ và số kết nối chiếm tài nguyên có thể tăng vô hạn ngay cả khi số phép KDF đang chạy được giới hạn. Cần phối hợp **concurrency limit**, queue size, timeout và rate limiting để tránh việc endpoint đăng nhập trở thành điểm gây cạn RAM/CPU.
+With an unbounded queue, wait times and resource-holding connections can grow without limit even when active KDF calls are capped. Coordinate **concurrency limits**, queue size, timeouts, and rate limiting to prevent the login endpoint from becoming a RAM/CPU exhaustion vector.
 
-## 6. Ví dụ Python: tạo và xác minh password verifier với scrypt
+## 6. Python Example: Creating and Verifying Password Verifiers with scrypt
 
-Python cung cấp `hashlib.scrypt`, nhận mật khẩu dưới dạng **bytes**, salt, `n`, `r`, `p`, độ dài đầu ra và `maxmem`. Ví dụ dưới đây minh họa quy trình tối thiểu với **salt riêng**, **metadata tham số**, **giới hạn cấu hình hợp lệ** và so sánh bằng `hmac.compare_digest`.
+Python provides `hashlib.scrypt`, which accepts a password as **bytes**, salt, `n`, `r`, `p`, output length, and `maxmem`. The example below demonstrates a minimal workflow with **per-record salts**, **parameter metadata**, **an allowed profile check**, and comparison via `hmac.compare_digest`.
 
-Đoạn mã dành cho mục đích học tập và kiểm thử: nó dùng giao diện KDF cấp thấp nên ứng dụng production nên cân nhắc thư viện password hashing được duy trì, có định dạng lưu và hàm `verify` phù hợp. Nếu dùng `hashlib.scrypt` trực tiếp, toàn bộ quy tắc serialization, validation, versioning và kiểm soát lỗi là trách nhiệm của ứng dụng.
+This code is for learning and testing: it uses a low-level KDF interface, so production applications should consider a maintained password-hashing library with standard storage formats and `verify` functions. If using `hashlib.scrypt` directly, serialization, validation, versioning, and error handling are entirely the application's responsibility.
 
 ```python
 from dataclasses import dataclass
@@ -178,13 +178,13 @@ import hashlib
 import hmac
 import secrets
 
-# Các cấu hình ví dụ được ứng dụng chấp nhận khi xác minh hash cũ/mới.
+# Example profiles accepted by the app when verifying legacy/current hashes.
 SUPPORTED = {
     (2**14, 8, 1),
     (2**15, 8, 1),
 }
 CURRENT = (2**15, 8, 1)
-MAXMEM_BYTES = 128 * 1024 * 1024  # Trần cấp phát thư viện
+MAXMEM_BYTES = 128 * 1024 * 1024  # Library allocation ceiling
 SALT_BYTES = 16
 KEY_BYTES = 32
 MAX_PASSWORD_BYTES = 1024
@@ -200,7 +200,7 @@ class ScryptRecord:
 
 
 def password_bytes(password: str) -> bytes:
-    # Ví dụ dùng UTF-8 đúng chuỗi nhập; không tự trim hoặc cắt.
+    # Example encodes exact UTF-8 input; do not trim or truncate silently.
     raw = password.encode("utf-8")
     if len(raw) > MAX_PASSWORD_BYTES:
         raise ValueError("Password exceeds configured byte limit")
@@ -233,8 +233,8 @@ def verify_and_maybe_upgrade(
 ) -> tuple[bool, ScryptRecord | None]:
     params = (record.n, record.r, record.p)
 
-    # Cảnh giác dữ liệu lỗi/bị sửa: không chạy scrypt với
-    # tham số tuỳ ý lấy trực tiếp từ bản ghi chưa kiểm tra.
+    # Guard against corrupt/tampered data: never run scrypt with
+    # arbitrary parameters taken directly from an unvalidated record.
     if params not in SUPPORTED:
         return False, None
     if len(record.salt) != SALT_BYTES:
@@ -248,49 +248,49 @@ def verify_and_maybe_upgrade(
         return False, None
 
     if params != CURRENT:
-        # Chỉ sinh verifier mới sau khi xác minh thành công.
+        # Generate replacement verifier only after verification succeeds.
         return True, create_verifier(candidate)
     return True, None
 
 
 if __name__ == "__main__":
-    saved = create_verifier("Passphrase ví dụ có dấu")
+    saved = create_verifier("Example passphrase with accents ví dụ")
     valid, replacement = verify_and_maybe_upgrade(
-        "Passphrase ví dụ có dấu", saved
+        "Example passphrase with accents ví dụ", saved
     )
     assert valid
-    assert replacement is None  # Đang dùng CURRENT
-    assert not verify_and_maybe_upgrade("sai mật khẩu", saved)[0]
+    assert replacement is None  # Already using CURRENT
+    assert not verify_and_maybe_upgrade("wrong password", saved)[0]
 ```
 
-**Giải thích các lựa chọn:**
+**Design rationale:**
 
-- `secrets.token_bytes(16)` sinh salt ngẫu nhiên cho **mỗi lần tạo verifier**, nên hai tài khoản dùng cùng mật khẩu không có cùng bản ghi kết quả.
-- `SUPPORTED` giới hạn các cấu hình **đã được phê duyệt** khi xác minh. Bản ghi hash lấy từ CSDL không được phép tự quyết định `N=2^30` để ép máy chủ cấp phát lượng RAM khổng lồ.
-- `MAXMEM_BYTES` là hàng rào cấp phát của thư viện; không thay đổi ý nghĩa tham số `n/r/p`.
-- `hmac.compare_digest` tránh so sánh byte bằng toán tử thông thường; đây chỉ là thành phần trong việc xác minh, không thay thế rate limiting và các cơ chế bảo vệ đăng nhập.
-- Đầu vào được mã hóa UTF-8 nhất quán và từ chối khi vượt giới hạn byte; không cắt ngầm. Nếu ứng dụng chọn NFC hoặc cách chuẩn hóa Unicode khác, phải áp dụng **cùng phiên bản chính sách** ở đăng ký và đăng nhập.
-- Bản ghi `ScryptRecord` chỉ là cấu trúc trong bộ nhớ. Khi lưu vào CSDL, cần biểu diễn byte theo định dạng rõ ràng (chẳng hạn Base64) và lưu **thuật toán/phiên bản, n/r/p, salt, derived key**, có parser và validation an toàn.
+- `secrets.token_bytes(16)` generates a fresh random salt for **every verifier created**, ensuring two accounts with the same password do not share the same resulting record.
+- `SUPPORTED` restricts profiles to **approved configurations** during verification. A hash record from the database must never be allowed to dictate `N=2^30` and force the server to allocate massive RAM.
+- `MAXMEM_BYTES` is a library allocation guardrail; it does not alter the meaning of `n/r/p`.
+- `hmac.compare_digest` avoids comparing byte strings with standard equality operators; this is only one verification building block and does not replace rate limiting or other login protections.
+- Input is consistently UTF-8 encoded and rejected if over the byte limit rather than silently truncated. If the application chooses NFC or another Unicode normalization, it must apply the **same policy version** at both registration and login.
+- `ScryptRecord` is an in-memory structure only. When persisting to a database, bytes must be encoded cleanly (such as Base64) and stored alongside **algorithm/version, n/r/p, salt, and derived key**, backed by safe parsing and validation.
 
-Trong ví dụ, lỗi thư viện như không đủ bộ nhớ, cấu hình không được backend hỗ trợ hoặc lỗi hệ thống **không được coi là “mật khẩu sai” rồi lặng lẽ bỏ qua**. Khi tích hợp, hãy ghi nhận lỗi vận hành một cách an toàn, không log mật khẩu hoặc khóa dẫn xuất, và trả phản hồi phù hợp. Với bản ghi cũ, chỉ khi xác minh hợp lệ mới cập nhật có điều kiện theo bản ghi trước đó để tránh ghi đè một lần đổi mật khẩu đồng thời.
+In this example, library errors such as out-of-memory conditions, unsupported backend parameters, or system failures **must not be treated as “wrong password” and silently ignored**. During integration, log operational errors safely without logging passwords or derived keys, and return an appropriate response. For legacy records, perform a conditional update against the previous record only after valid verification so a concurrent password change is never overwritten.
 
-## 7. Benchmark `N/r/p` bằng dữ liệu tổng hợp
+## 7. Benchmarking `N/r/p` with Synthetic Data
 
-Thời gian và bộ nhớ thực tế phụ thuộc CPU, bandwidth RAM, phiên bản Python/OpenSSL, số worker, mức quota và việc nhiều phép tính cạnh tranh tài nguyên. **Không quyết định cấu hình từ một phép chạy trên laptop rồi áp dụng thẳng vào production.**
+Actual latency and memory depend on CPU, RAM bandwidth, Python/OpenSSL version, worker count, quotas, and contention from concurrent calls. **Never choose production parameters from a single run on a laptop.**
 
-Quy trình benchmark thực tế:
+Practical benchmarking procedure:
 
-1. Chọn môi trường thử nghiệm **tương đương production**: CPU, quota, memory limit, hệ điều hành, phiên bản runtime và thư viện.
-2. Dùng mật khẩu/salt tổng hợp, **không** lấy mật khẩu thật trong log, CSDL hoặc bản sao lưu.
-3. Chạy warm-up và nhiều mẫu riêng cho tạo hash, xác minh đúng, xác minh sai; ghi môi trường, kích thước mẫu và thứ tự cấu hình.
-4. Thay đổi có kiểm soát `N` hoặc `r` rồi đo lại; thử `p` riêng để xác định cách thư viện phân bổ công việc và bộ nhớ.
-5. Đo **peak RSS/bộ nhớ container và CPU** bằng công cụ cấp hệ điều hành/container, vì bộ nhớ native của OpenSSL có thể không được theo dõi đầy đủ bởi công cụ bộ nhớ thuần Python.
-6. Chạy load test với số phép KDF đồng thời được giới hạn; đo queue wait, throughput, p50/p95/p99 toàn API, timeout, OOM và khả năng phục hồi khi burst kết thúc.
-7. Chọn cấu hình đáp ứng **mục tiêu bảo mật và ngân sách hệ thống** đã thống nhất, sau đó đo lại khi triển khai thử trên một phần lưu lượng.
+1. Select a **production-equivalent** test environment: CPU, quotas, memory limits, OS, runtime, and library versions.
+2. Use synthetic passwords and salts; **never** use real passwords from logs, databases, or backups.
+3. Run warm-ups and separate sample sets for hash creation, valid verification, and invalid verification; record environment details, sample counts, and parameter order.
+4. Vary `N` or `r` in a controlled manner and re-measure; test `p` separately to observe how the library schedules work and memory.
+5. Measure **peak RSS / container memory and CPU** using OS or container-level tools, because native OpenSSL memory may not be fully tracked by pure-Python memory profilers.
+6. Run load tests with bounded KDF concurrency; measure queue wait times, throughput, API-wide p50/p95/p99, timeouts, OOMs, and recovery after traffic bursts end.
+7. Pick a configuration that satisfies agreed **security targets and system budgets**, then re-measure during a canary rollout on partial traffic.
 
-### Đo thời gian bằng Python
+### Measuring Timing in Python
 
-Đoạn mã minh họa dưới đây chỉ đo **thời gian tạo đầu ra scrypt** của mỗi cấu hình, không đo peak memory hoặc load test. `p50`/`p95` được tính theo nearest-rank; với cỡ mẫu nhỏ, `p99` gần như mẫu lớn nhất nên chưa đáng tin để kết luận về đuôi độ trễ production.
+The snippet below measures only **scrypt execution time** per configuration; it does not measure peak memory or perform load testing. `p50`/`p95` are computed via nearest-rank; with small sample sizes, `p99` is essentially the maximum sample and is not reliable for predicting production tail latency.
 
 ```python
 import hashlib
@@ -318,7 +318,7 @@ def benchmark_scrypt(
         )
 
     for _ in range(3):
-        run_once()  # Warm-up, không tính vào mẫu
+        run_once()  # Warm-up, excluded from samples
 
     measured = []
     for _ in range(samples):
@@ -347,71 +347,71 @@ if __name__ == "__main__":
         print(benchmark_scrypt(n, r, p))
 ```
 
-**Đọc kết quả đúng cách:** trường `romix_mib` là **ước lượng từ công thức**, không phải RAM đo được. Các trường thời gian phản ánh môi trường và cách đo hiện tại. Nếu `hashlib.scrypt` báo cấu hình không được hỗ trợ hoặc vượt `maxmem`, đó là một kết quả thử nghiệm cần ghi nhận, không được âm thầm giảm `N` rồi tiếp tục như thể cùng cấu hình.
+**Interpreting results accurately:** the `romix_mib` field is a **formula estimate**, not measured RAM. The timing fields reflect the current environment and measurement method. If `hashlib.scrypt` reports an unsupported configuration or exceeds `maxmem`, record that as a test finding rather than silently lowering `N` and continuing as if it were the same profile.
 
-### Ví dụ kết quả giả định
+### Hypothetical Result Example
 
-| Cấu hình | Bộ nhớ ROMix ước tính | Thời gian một phép tính (giả định) | Điều cần khảo sát tiếp |
+| Configuration | Estimated ROMix Memory | Single-Call Latency (Hypothetical) | Next Question to Investigate |
 | --- | ---: | ---: | --- |
-| `N=2^14,r=8,p=1` | 16 MiB | 45 ms | Ngân sách RAM còn đủ để tăng chi phí không? |
-| `N=2^15,r=8,p=1` | 32 MiB | 100 ms | Khi có 20–40 phép đồng thời, p95/p99 biến động thế nào? |
-| `N=2^16,r=8,p=1` | 64 MiB | 210 ms | Có rủi ro OOM, timeout hoặc queue wait quá cao không? |
+| `N=2^14,r=8,p=1` | 16 MiB | 45 ms | Does the RAM budget allow raising the cost further? |
+| `N=2^15,r=8,p=1` | 32 MiB | 100 ms | Under 20–40 concurrent calls, how do p95/p99 behave? |
+| `N=2^16,r=8,p=1` | 64 MiB | 210 ms | Is there risk of OOM, timeouts, or excessive queue wait? |
 
-**Các thời gian trong bảng là ví dụ giả định, không phải kết quả đo thực và không phải khuyến nghị tối thiểu.** Chúng chỉ minh họa xu hướng tăng chi phí khi tăng `N`. Trên phần cứng khác, giá trị tuyệt đối có thể thay đổi mạnh. Cần đối chiếu với hướng dẫn bảo mật cập nhật và yêu cầu của tổ chức thay vì lấy số trong bảng áp dụng làm cấu hình mặc định.
+**The latencies in this table are hypothetical examples, not real measurements or minimum recommendations.** They only illustrate the cost growth trend as `N` increases. On different hardware, absolute values can vary dramatically. Always consult current security guidance and organizational requirements rather than adopting table numbers as default settings.
 
-## 8. Chọn memory cost theo mô hình đe dọa và năng lực hệ thống
+## 8. Selecting Memory Cost Based on Threat Model and System Capacity
 
-Một cách ra quyết định có thể kiểm toán được là:
+An auditable decision-making approach:
 
-**Bước 1 — Xác định đối thủ và dữ liệu có nguy cơ lộ.** Nếu CSDL hoặc backup bị đánh cắp, đối thủ có hash, salt và tham số; có thể kiểm tra ứng viên ngoại tuyến. Các biện pháp trực tuyến như CAPTCHA hay khóa tài khoản không giảm trực tiếp công việc của đối thủ trong tình huống này.
+**Step 1 — Identify the adversary and exposed data.** If the database or a backup is stolen, the adversary obtains the hashes, salts, and parameters and can test candidates offline. Online defenses like CAPTCHA or account lockouts do not directly reduce the adversary's work in this scenario.
 
-**Bước 2 — Đặt ngân sách cho một lần xác minh.** Xác định mục tiêu p95/p99 toàn API, phần thời gian có thể dành cho KDF, RAM/CPU có thể tiêu thụ và giới hạn độ trễ khi peak.
+**Step 2 — Set a budget per verification.** Define end-to-end API p95/p99 targets, the portion of latency allocated to the KDF, acceptable RAM/CPU consumption, and peak latency caps.
 
-**Bước 3 — Chọn tập cấu hình có khả năng thử.** Bắt đầu từ mức hỗ trợ của nền tảng và khuyến nghị hiện hành, thử tăng `N` hoặc `r` theo từng mức. Không chọn giá trị vượt tài nguyên phần cứng chỉ vì “càng nhiều RAM càng tốt”.
+**Step 3 — Select candidate configurations to test.** Start from platform capabilities and current guidance, testing incremental increases in `N` or `r`. Do not choose values exceeding hardware capacity merely under the assumption that “more RAM is always better.”
 
-**Bước 4 — Đo tải đồng thời.** Dùng giới hạn KDF worker, hàng đợi có giới hạn và rate limiting; đo peak RSS, CPU, throughput và timeout. Cân nhắc số lần hash mới khi nhiều người đổi mật khẩu hoặc được rehash.
+**Step 4 — Measure concurrent load.** Apply KDF worker caps, bounded queues, and rate limiting; measure peak RSS, CPU, throughput, and timeouts. Account for new hash generation when users change passwords or trigger rehashing.
 
-**Bước 5 — Đối chiếu lựa chọn thuật toán.** scrypt là phương án memory-hard có giá trị, nhưng **Argon2id thường là lựa chọn ưu tiên cho hệ thống mới** nếu thư viện và nền tảng hỗ trợ. Bcrypt có giới hạn đầu vào thường gặp 72 byte và chủ yếu tăng chi phí CPU; PBKDF2 phổ biến trong các môi trường có yêu cầu tương thích/chuẩn nhưng không tạo cùng cơ chế memory-hard của scrypt.
+**Step 5 — Review algorithm selection.** scrypt is a solid memory-hard option, though **Argon2id is generally preferred for new systems** when supported by the ecosystem. bcrypt commonly has a 72-byte input limit and primarily scales CPU cost; PBKDF2 is common in environments with specific compliance/compatibility mandates, though it lacks scrypt's memory-hard structure.
 
-**Bước 6 — Triển khai và nâng cấp có kiểm soát.** Ghi phiên bản thuật toán/chi phí trong bản ghi, rehash sau xác minh đúng và theo dõi tỉ lệ bản ghi cũ. Đánh giá lại khi hạ tầng, tải hoặc khuyến nghị bảo mật thay đổi.
+**Step 6 — Roll out and upgrade under control.** Record algorithm/cost versions in each record, rehash after successful verification, and monitor the legacy record ratio. Re-evaluate when infrastructure, load, or security recommendations evolve.
 
-## 9. Những sai lầm thường gặp với memory cost
+## 9. Common Mistakes with Memory Cost
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| “scrypt dùng 32 MB RAM” | Memory cost phụ thuộc `N/r`; đơn vị MB/MiB và overhead khác nhau | Tính `128Nr`, ghi rõ byte/MiB rồi đo RSS |
-| “`p=4` chắc chắn làm RAM gấp 4” | Cách chạy các nhánh có thể tuần tự hoặc song song theo triển khai | Benchmark peak memory thực tế, không suy từ `p` một cách máy móc |
-| “`maxmem=128MB` nghĩa là độ mạnh của hash là 128MB” | `maxmem` là giới hạn cấp phát, không điều khiển chi phí KDF | Cấu hình đúng `N/r/p` và dùng `maxmem` làm hàng rào an toàn |
-| “Tăng `N` từ 32768 lên 33000 một chút” | API thường yêu cầu `N` là lũy thừa của 2 | Chọn giá trị hợp lệ và kiểm tra lỗi trước rollout |
-| Chạy mỗi scrypt 64 MiB với hàng trăm request đồng thời | Tăng nguy cơ cạn RAM, CPU và hàng đợi | Giới hạn KDF concurrency, queue và đo peak RSS |
-| Chỉ đo một lượt trên laptop | Không phản ánh CPU quota, tải, bộ nhớ, thư viện production | Benchmark và load test trên môi trường đại diện |
-| Tin rằng salt cần được giấu | Salt thường lưu cùng hash và có thể lộ khi CSDL rò rỉ | Salt riêng bằng CSPRNG, ưu tiên KDF chậm và mật khẩu khó đoán |
-| Lưu mật khẩu bằng SHA-256 có salt để tiết kiệm RAM | Hàm hash nhanh cho phép thử đoán quy mô lớn | Dùng password hashing chuyên dụng với chi phí được hiệu chỉnh |
-| Cho bản ghi CSDL tự chỉ định `N` bất kỳ khi verify | Hash hỏng hoặc bị sửa có thể ép cấp phát cực lớn | Giới hạn danh sách cấu hình được phép, kích thước đầu vào và `maxmem` |
-| Giảm cost âm thầm khi máy quá tải | Tạo bản ghi mới yếu, hành vi xác minh không nhất quán | Điều tiết yêu cầu hoặc điều chỉnh cấu hình qua quy trình phê duyệt |
-| Đổi `N/r/p` rồi nói toàn bộ hash cũ mạnh lên | Hash cũ giữ tham số cũ | Rehash sau xác minh đúng hoặc yêu cầu đặt lại mật khẩu |
-| Nhầm lỗi thiếu RAM với “sai mật khẩu” | Che giấu sự cố hạ tầng và gây đăng nhập thất bại hàng loạt | Phân biệt lỗi vận hành với mismatch, quan sát và khắc phục |
+| “scrypt uses 32 MB of RAM” | Memory cost depends on `N/r`; MB vs. MiB units and overhead also differ | Compute `128Nr`, specify bytes/MiB explicitly, and measure RSS |
+| “`p=4` definitely multiplies RAM by 4” | Branches may execute sequentially or concurrently depending on implementation | Benchmark actual peak memory rather than extrapolating mechanically from `p` |
+| “`maxmem=128MB` means hash strength is 128MB” | `maxmem` is an allocation cap, not a KDF cost parameter | Configure `N/r/p` properly and use `maxmem` as a safety guardrail |
+| “Bump `N` slightly from 32768 to 33000” | APIs typically require `N` to be a power of 2 | Choose valid values and test error handling before rollout |
+| Running 64 MiB scrypt across hundreds of concurrent requests | High risk of exhausting RAM, CPU, and queues | Limit KDF concurrency, bound queues, and measure peak RSS |
+| Measuring only one run on a laptop | Does not reflect CPU quotas, load, memory, or production libraries | Benchmark and load-test on a representative environment |
+| Believing the salt must be hidden | Salts are stored with hashes and are exposed in a DB breach | Use unique CSPRNG salts, a slow KDF, and unpredictable passwords |
+| Storing passwords with salted SHA-256 to save RAM | Fast hashes enable massive-scale guessing | Use dedicated password hashing with tuned costs |
+| Letting DB records dictate arbitrary `N` during verify | Corrupt or tampered hashes can trigger massive allocations | Enforce an allowlist of supported configs, input bounds, and `maxmem` |
+| Silently lowering cost under server overload | Produces weak new records and inconsistent verification | Shed/throttle requests or adjust config through an approved change process |
+| Changing `N/r/p` and claiming all old hashes are stronger | Old hashes retain their original parameters | Rehash after valid verification or enforce password resets |
+| Confusing out-of-memory errors with “wrong password” | Masks infrastructure outages and causes widespread login failures | Separate operational failures from mismatches, monitor, and remediate |
 
-## 10. Nâng cấp tham số và quản lý hash lịch sử
+## 10. Upgrading Parameters and Managing Legacy Hashes
 
-Khi tăng memory cost từ `N=2^14,r=8,p=1` lên `N=2^15,r=8,p=1`, các bản ghi đã lưu **không tự thay đổi**. Hash cũ vẫn cần được xác minh bằng tham số cũ; sau khi xác minh hợp lệ, ứng dụng có thể tạo bản ghi với tham số mới, salt mới và cập nhật CSDL.
+When raising memory cost from `N=2^14,r=8,p=1` to `N=2^15,r=8,p=1`, stored records **do not update automatically**. Old hashes must still be verified with their original parameters; once verified valid, the application can generate a new record with the updated parameters and a fresh salt, then update the database.
 
 ```mermaid
 flowchart TD
-    A[Đăng nhập với mật khẩu ứng viên] --> B[Đọc scrypt metadata, salt và digest]
-    B --> C[Kiểm tra N/r/p thuộc chính sách cho phép]
-    C --> D[Chạy scrypt theo tham số bản ghi cũ]
+    A[Login with candidate password] --> B[Read scrypt metadata, salt, and digest]
+    B --> C[Verify N/r/p are within allowed policy]
+    C --> D[Run scrypt using legacy record parameters]
     A --> D
-    D --> E{So khớp an toàn?}
-    E -->|Không| F[Từ chối xác thực]
-    E -->|Có| G{Tham số cũ cần nâng cấp?}
-    G -->|Không| H[Tiếp tục xác thực và MFA]
-    G -->|Có| I[Tạo hash mới với salt và tham số hiện hành]
-    I --> J[Cập nhật có điều kiện để tránh ghi đè đổi mật khẩu]
+    D --> E{Secure match?}
+    E -->|No| F[Reject authentication]
+    E -->|Yes| G{Legacy parameters need upgrade?}
+    G -->|No| H[Continue authentication and MFA]
+    G -->|Yes| I[Create new hash with fresh salt and current parameters]
+    I --> J[Conditional update to avoid overwriting password change]
     J --> H
 ```
 
-Ví dụ truy vấn cập nhật có điều kiện:
+Example conditional update query:
 
 ```sql
 UPDATE users
@@ -420,68 +420,68 @@ WHERE id = :user_id
   AND password_hash = :previous_verifier;
 ```
 
-Giá trị `:new_verifier` và `:previous_verifier` phải được truyền bằng bind parameter của thư viện CSDL. Nếu không có dòng được cập nhật, có thể đã có một thao tác đổi mật khẩu đồng thời; **không ghi đè bản ghi mới**.
+Both `:new_verifier` and `:previous_verifier` must be passed via database library bind parameters. If zero rows are updated, a concurrent password change may have occurred; **do not overwrite the newer record**.
 
-Nếu hệ thống chuyển từ **scrypt sang Argon2id**, bộ phận xác minh phải nhận diện thuật toán trong bản ghi, dùng scrypt với tham số cũ đã kiểm soát để xác minh rồi tạo hash Argon2id mới sau khi mật khẩu hợp lệ. Không “nâng cấp” bằng cách hash trực tiếp chuỗi digest cũ mà không có thiết kế xác minh phù hợp. Các tài khoản chưa đăng nhập hoặc dùng định dạng không còn xác minh an toàn có thể cần quy trình đặt lại mật khẩu.
+When migrating from **scrypt to Argon2id**, the verification layer must inspect the record's algorithm identifier, verify using scrypt with controlled legacy parameters, and create a new Argon2id hash once the password is confirmed valid. Never “upgrade” by hashing the legacy digest string directly without a proper verification design. Accounts that do not log in or use formats that can no longer be verified safely may require a password reset flow.
 
-Trong giai đoạn chuyển đổi, mỗi lượt đăng nhập hợp lệ của một tài khoản cũ có thể tốn **một lần scrypt verify và thêm một lần hash mới**. Phải mô phỏng tỉ lệ tài khoản cần rehash trong load test, quản lý ngân sách tài nguyên và cập nhật theo từng đợt.
+During a migration period, each valid login for a legacy account may incur **one scrypt verification plus one new hash generation**. Model the fraction of accounts requiring rehashing in load tests, manage resource budgets, and roll out changes in controlled batches.
 
-Thay đổi cách xử lý Unicode, pepper hoặc chính sách mật khẩu cùng lúc với tăng memory cost có thể làm phát sinh lỗi tương thích. Cần lưu phiên bản chính sách nhập liệu khi cần và luôn xác minh bằng đường tương ứng với bản ghi đã lưu trước khi chuyển sang cấu hình mới.
+Changing Unicode handling, peppers, or password policies simultaneously with a memory cost increase can cause compatibility issues. Version input-handling policies where needed and always verify along the path matching the stored record before transitioning to the new configuration.
 
-## 11. Tình huống tự đánh giá
+## 11. Self-Assessment Scenarios
 
-### Tình huống A — Tính đúng bộ nhớ
+### Scenario A — Calculating Memory Accurately
 
-Một dịch vụ dùng `N=2^16`, `r=8` và `p=1`. Nhóm vận hành cho rằng “N lớn 65.536 nên scrypt cần khoảng 64 KB”.
+A service uses `N=2^16`, `r=8`, and `p=1`. Operations claims “N is 65,536, so scrypt needs about 64 KB.”
 
-**Câu hỏi:** Bộ nhớ lõi gần đúng của một ROMix là bao nhiêu?
+**Question:** What is the approximate core memory for a single ROMix pass?
 
-**Gợi ý trả lời:** `128 × 65536 × 8 = 67.108.864 byte = 64 MiB`. Đó là vùng ROMix cốt lõi, chưa tính overhead của thư viện và tiến trình.
+**Suggested Answer:** `128 × 65536 × 8 = 67,108,864 bytes = 64 MiB`. That is the core ROMix region alone, before library and process overhead.
 
-### Tình huống B — Tăng p có tăng RAM?
+### Scenario B — Does Increasing p Increase RAM?
 
-Một cấu hình `N=2^15,r=8,p=1` được đổi thành `p=4`. Developer tuyên bố memory cost chắc chắn tăng từ 32 MiB lên 128 MiB trên mọi thư viện.
+A configuration of `N=2^15,r=8,p=1` is changed to `p=4`. A developer claims memory cost definitely increases from 32 MiB to 128 MiB across all libraries.
 
-**Câu hỏi:** Có cơ sở để kết luận như vậy không?
+**Question:** Is there basis for that conclusion?
 
-**Gợi ý trả lời:** Không. Một vùng ROMix vẫn có kích thước khoảng 32 MiB. Bốn nhánh có thể được chạy tuần tự hoặc song song theo triển khai; khi song song, peak RAM có thể tăng. Cần đo thư viện và môi trường cụ thể, đồng thời tính tổng công việc tăng.
+**Suggested Answer:** No. A single ROMix buffer remains roughly 32 MiB. The four branches may execute sequentially or concurrently depending on the implementation; when executed in parallel, peak RAM can rise. You must measure the specific library and environment while also accounting for increased total work.
 
-### Tình huống C — `maxmem` không đủ
+### Scenario C — Insufficient `maxmem`
 
-Ứng dụng đặt `N=2^15,r=8,p=1` nhưng `maxmem=16 MiB`. Hàm `hashlib.scrypt` báo lỗi giới hạn bộ nhớ.
+An application sets `N=2^15,r=8,p=1` but `maxmem=16 MiB`. `hashlib.scrypt` raises a memory limit error.
 
-**Câu hỏi:** Có nên bắt lỗi rồi lặng lẽ chạy lại với `N=2^14`?
+**Question:** Should you catch the error and silently retry with `N=2^14`?
 
-**Gợi ý trả lời:** Không. Việc tự hạ chi phí tạo verifier yếu hơn kỳ vọng và có thể phá tính nhất quán. Cần xử lý như lỗi cấu hình/tài nguyên, đánh giá ngân sách RAM, tăng trần phù hợp hoặc điều chỉnh chính sách đã được phê duyệt.
+**Suggested Answer:** No. Silently lowering cost creates weaker verifiers than expected and can break consistency. Treat this as a configuration/resource error, evaluate the RAM budget, raise the cap appropriately, or update the approved policy cleanly.
 
-### Tình huống D — Đồng thời quá mức
+### Scenario D — Excessive Concurrency
 
-Container dành 768 MiB RAM cho KDF nhưng hệ thống cho phép 40 phép scrypt `N=2^15,r=8` chạy đồng thời. Bỏ qua overhead, bộ nhớ lõi cần khoảng `40 × 32 = 1280 MiB`.
+A container allocates 768 MiB of RAM for KDF operations, yet the system permits 40 concurrent `N=2^15,r=8` scrypt calls. Ignoring overhead, core memory requires roughly `40 × 32 = 1280 MiB`.
 
-**Câu hỏi:** Phải thay đổi điều gì?
+**Question:** What must change?
 
-**Gợi ý trả lời:** Nhu cầu bộ nhớ cốt lõi đã vượt ngân sách. Cần giới hạn số phép tính chạy đồng thời, dùng hàng đợi có giới hạn, đo peak RSS/CPU và có thể điều chỉnh năng lực xử lý hoặc tham số qua quy trình hiệu chỉnh. Không chỉ tăng số worker.
+**Suggested Answer:** Core memory demand already exceeds the budget. Cap concurrent executions, introduce a bounded queue, measure peak RSS/CPU, and adjust capacity or parameters through a proper tuning process. Do not simply add more workers.
 
-### Tình huống E — Hash tốt nhưng mật khẩu phổ biến
+### Scenario E — Strong Hash, Common Password
 
-Một bản backup chứa hash scrypt có salt ngẫu nhiên và memory cost được đo phù hợp, nhưng nhiều người dùng đặt mật khẩu rất phổ biến.
+A backup contains scrypt hashes with random salts and properly benchmarked memory costs, yet many users chose very common passwords.
 
-**Câu hỏi:** Vì sao một số tài khoản vẫn có thể bị đoán?
+**Question:** Why can some accounts still be guessed?
 
-**Gợi ý trả lời:** scrypt tăng chi phí mỗi phép thử nhưng ứng viên phổ biến có thể trúng ngay ở đầu danh sách. Cần kết hợp chặn mật khẩu dễ đoán/đã lộ, hỗ trợ password manager và passphrase ngẫu nhiên, MFA, bảo vệ backup và giám sát tấn công đăng nhập.
+**Suggested Answer:** scrypt increases the cost per guess, but common candidates can succeed at the very start of a wordlist. Combine scrypt with checks blocking easily guessed/breached passwords, support for password managers and random passphrases, MFA, backup protection, and login attack monitoring.
 
-## 12. Checklist triển khai memory cost của scrypt
+## 12. scrypt Memory Cost Implementation Checklist
 
-1. **Xác định mục tiêu:** bảo vệ hash mật khẩu khỏi thử đoán ngoại tuyến và giữ API đăng nhập đáp ứng độ trễ, tải và khả năng sẵn sàng.
-2. **Ghi rõ bộ tham số:** `N` hợp lệ (lũy thừa của 2 theo API), `r`, `p`, độ dài salt/digest, phiên bản thuật toán và chuẩn hóa Unicode.
-3. **Tính bộ nhớ cơ sở:** `128Nr` byte cho mỗi vùng ROMix; quy đổi MiB, phân biệt với RSS thực và ảnh hưởng cách chạy `p`.
-4. **Phân biệt trần cấp phát:** `maxmem` là hàng rào tài nguyên của API, không phải mức work factor và không tự hạ tham số.
-5. **Dùng salt riêng:** CSPRNG sinh salt cho mỗi bản ghi; lưu tham số/salt cùng verifier, không lưu mật khẩu bản rõ.
-6. **Giới hạn tham số khi verify:** kiểm tra phiên bản và allowlist/giới hạn tài nguyên trước khi chạy KDF trên metadata từ CSDL.
-7. **Benchmark trên hạ tầng đại diện:** đo thời gian, p50/p95/p99 với đủ mẫu và độ tin cậy, peak RSS/container RAM, CPU và throughput.
-8. **Load test có giới hạn:** mô phỏng đăng nhập đúng/sai, burst và rehash; đặt giới hạn KDF concurrency, queue size và timeout.
-9. **Kết hợp lớp bảo vệ:** TLS, giới hạn thử đăng nhập trực tuyến, MFA, bảo vệ phiên, phân quyền/mã hóa backup và giám sát bất thường.
-10. **Nâng cấp dần:** xác minh theo tham số cũ rồi rehash đúng mật khẩu sang cấu hình mới, cập nhật có điều kiện và xử lý tài khoản không đăng nhập.
-11. **Rà soát định kỳ:** đánh giá thuật toán, phần cứng, tải thực tế, mật khẩu yếu và khuyến nghị bảo mật hiện hành; xem xét Argon2id nếu phù hợp với hệ sinh thái.
+1. **Define the objective:** protect password hashes against offline guessing while meeting login API latency, load, and availability targets.
+2. **Specify the parameter set:** valid `N` (power of 2 per API), `r`, `p`, salt/digest lengths, algorithm version, and Unicode normalization.
+3. **Calculate baseline memory:** `128Nr` bytes per ROMix region; convert to MiB and distinguish from real RSS and `p` execution behavior.
+4. **Distinguish allocation ceilings:** `maxmem` is an API resource guard, not a work factor, and must never trigger silent parameter downgrades.
+5. **Use unique salts:** generate a CSPRNG salt per record; store parameters and salt alongside the verifier, never plaintext passwords.
+6. **Restrict parameters during verification:** validate version and enforce an allowlist / resource bounds before running the KDF on database metadata.
+7. **Benchmark on representative infrastructure:** measure latency, p50/p95/p99 with sufficient samples and confidence, peak RSS / container RAM, CPU, and throughput.
+8. **Run bounded load tests:** simulate valid/invalid logins, traffic bursts, and rehashing; configure KDF concurrency caps, queue sizes, and timeouts.
+9. **Layer defenses:** TLS, online login throttling, MFA, session protection, backup access control/encryption, and anomaly monitoring.
+10. **Upgrade progressively:** verify under legacy parameters, rehash valid passwords into the current profile, apply conditional updates, and handle dormant accounts.
+11. **Review periodically:** re-assess algorithms, hardware, production load, weak passwords, and current security guidance; consider Argon2id where supported by the ecosystem.
 
-**Memory cost của scrypt là công cụ làm tăng chi phí tấn công, đồng thời là một cam kết sử dụng RAM của dịch vụ xác thực.** Công thức `128 × N × r` giúp ước lượng vùng ROMix, nhưng chỉ benchmark và đo peak memory dưới tải mới cho biết hệ thống có chịu được cấu hình đó hay không. Lựa chọn đúng cần kết hợp salt độc lập, tham số hợp lệ, giới hạn cấp phát, kiểm soát tải đồng thời và kế hoạch nâng cấp hash lâu dài.
+**scrypt memory cost is both a tool to raise attack costs and a RAM commitment for the authentication service.** The `128 × N × r` formula helps estimate the ROMix buffer, but only benchmarking and peak memory measurement under load show whether a system can sustain that profile. A sound design pairs independent salts, valid parameters, allocation caps, concurrency controls, and a long-term hash upgrade plan.

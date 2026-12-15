@@ -1,68 +1,68 @@
-# Temporary root access — Cấp quyền root tạm thời trên Linux
+# Temporary root access on Linux
 
-## 1. Bài toán: cần sửa hệ thống nhưng không cần giữ root lâu dài
+## 1. Problem statement: fixing systems without keeping standing root
 
-Một kỹ sư trực ca cần khởi động lại dịch vụ lỗi trên máy Linux. Nếu tài khoản của người đó luôn thuộc nhóm được chạy mọi lệnh bằng `sudo`, quyền quản trị vẫn tồn tại trước và sau sự cố. Một lần mất tài khoản, khóa SSH hoặc phiên làm việc có thể trở thành đường truy cập root lâu dài.
+An on-call engineer needs to restart a failing service on a Linux host. If that person's account always belongs to a group permitted to run every command via `sudo`, administrative privilege persists before and after the incident. A single compromised account, SSH key, or session can become a permanent root access path.
 
-**Temporary root access** là việc cấp khả năng thực hiện tác vụ với đặc quyền root trong một phạm vi và khoảng thời gian xác định. Quyền phải gắn với danh tính, tài nguyên đích, lý do, tác vụ được phép, thời điểm hết hạn và bằng chứng sử dụng. Sau khi công việc kết thúc hoặc điều kiện cấp quyền không còn đúng, hệ thống phải thu hồi quyền theo chính sách.
+**Temporary root access** means granting the ability to perform tasks with root privilege within a defined scope and timeframe. Access must bind to identity, target resource, justification, permitted tasks, expiration timestamp, and usage evidence. Once work finishes or grant conditions cease to hold, the system must revoke privileges per policy.
 
-Trong chương Linux PAM, cần phân biệt hai nghĩa:
+In the Linux PAM chapter, distinguish two meanings:
 
-- **Privileged Access Management** quản lý vòng đời quyền đặc biệt: yêu cầu, phê duyệt, cấp quyền, giám sát, thu hồi và kiểm toán.
-- **Pluggable Authentication Modules** là cơ chế tích hợp xác thực và kiểm tra tài khoản của nhiều chương trình Linux. Các kiểm tra PAM chỉ xảy ra ở những điểm mà ứng dụng gọi chúng; chúng không tự tạo vòng đời JIT đầy đủ cho mọi tiến trình root.
+- **Privileged Access Management** governs the privileged access lifecycle: request, approval, provisioning, monitoring, revocation, and auditing.
+- **Pluggable Authentication Modules** is the framework integrating authentication and account checks across many Linux programs. PAM checks occur only where applications invoke them; they do not automatically create a complete JIT lifecycle for every root process.
 
-Bài học tập trung vào quản lý quyền đặc biệt trên Linux. Những lệnh minh họa chỉ mô tả thao tác trong môi trường lab đã được cho phép; không chạy trực tiếp trên máy production.
+This lesson focuses on managing privileged rights on Linux. Illustrative commands describe actions in an authorized lab environment; do not run them directly on production machines.
 
-## 2. Mục tiêu và giới hạn của quyền tạm thời
+## 2. Objectives and limits of temporary access
 
-Một quyền cấp tốt trả lời được sáu câu hỏi:
+A well-formed grant answers six questions:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
-| --- | --- | --- |
-| Danh tính | Ai chịu trách nhiệm cho hành động? | Tài khoản cá nhân `opsdemo`, xác thực qua IdP |
-| Tài nguyên | Quyền có hiệu lực ở đâu? | Máy `app-lab-01` |
-| Hành động | Được làm gì với root? | Khởi động lại đúng `pam-demo.service` |
-| Thời gian | Khi nào bắt đầu và kết thúc? | Một cửa sổ 15 phút |
-| Điều kiện | Phê duyệt và ngữ cảnh nào phải còn hợp lệ? | Ticket sự cố đang mở, MFA và thiết bị hợp lệ |
-| Thu hồi | Hết hạn thì chặn điều gì và xử lý việc đang chạy ra sao? | Chặn lệnh mới; áp dụng chính sách riêng cho phiên đang chạy |
+| Component | Question to answer | Example |
+|---|---|---|
+| Identity | Who is accountable for the action? | Personal account `opsdemo`, authenticated via IdP |
+| Resource | Where is the access effective? | Host `app-lab-01` |
+| Action | What may be done as root? | Restart strictly `pam-demo.service` |
+| Time | When does it start and end? | A 15-minute window |
+| Conditions | Which approvals and contexts must remain valid? | Open incident ticket, valid MFA, and compliant device |
+| Revocation | What is blocked at expiry and how are running jobs handled? | Block new commands; apply separate policy to running sessions |
 
-**Just-in-Time (JIT)** giảm thời gian tồn tại của quyền. **Just Enough Administration (JEA)** giới hạn năng lực được cấp. Một cửa sổ root toàn phần kéo dài 15 phút có JIT nhưng chưa chắc có JEA.
+**Just-in-Time (JIT)** reduces how long privilege exists. **Just Enough Administration (JEA)** restricts granted capabilities. A 15-minute full root window provides JIT without necessarily providing JEA.
 
-Đối với một lần khởi động lại dịch vụ, ưu tiên một hành động được kiểm soát. Chỉ cấp root shell khi thực sự không thể thực hiện công việc bằng quyền hẹp hơn và có cách giám sát, thu hồi phù hợp.
+For a service restart, prefer a controlled action. Grant a root shell only when work genuinely cannot be accomplished with narrower rights and appropriate monitoring and revocation controls exist.
 
-### Root tạm thời không tạo ra root bị giới hạn
+### Temporary root does not create restricted root
 
-Khi người dùng đã điều khiển root toàn phần trong môi trường Linux thông thường, họ có thể sửa cấu hình, tạo đường truy cập mới, lập lịch công việc, thay đổi dịch vụ hoặc can thiệp vào công cụ kiểm soát nằm trên cùng máy. Thời hạn ngắn không ngăn được những hành động đó trong lúc quyền còn hiệu lực.
+Once a user controls full root in a normal Linux environment, they can edit configurations, create new access paths, schedule tasks, modify services, or tamper with local control tools on that same machine. Short duration does not prevent those actions while privileges remain active.
 
-Vì vậy, quyền root toàn phần không thể được xem như một sandbox có thời gian sống. Với yêu cầu đối kháng hoặc tác vụ rủi ro cao, cần kết hợp quyền hẹp, tài nguyên cô lập, giám sát ngoài máy đích và quy trình phục hồi độ tin cậy. Một bộ đếm giờ chạy trên chính máy mà người dùng có root không đủ bảo đảm cưỡng chế trước người dùng cố ý vô hiệu hóa nó.
+Therefore, full root cannot be treated as a time-limited sandbox. For adversarial threats or high-risk tasks, combine narrow rights, isolated resources, off-host monitoring, and trust recovery processes. A timer running on the exact host where the user holds root cannot reliably enforce limits against a user determined to disable it.
 
-## 3. Phân biệt các loại thời hạn
+## 3. Distinguishing expiration types
 
-Một hệ thống thường có nhiều đồng hồ. Gọi tất cả là “TTL” khiến thiết kế thu hồi bị thiếu.
+Systems typically track multiple clocks. Calling all of them "TTL" leaves revocation designs incomplete.
 
-| Loại thời hạn | Đối tượng hết hạn | Điều không tự động xảy ra |
-| --- | --- | --- |
-| Thời hạn phê duyệt | Quyết định cho phép cấp quyền | Không nhất thiết đóng phiên đã được cấp |
-| Thời hạn grant | Khả năng sử dụng một quyền đã cấp | Không tự dừng tiến trình root đã khởi chạy |
-| Thời hạn chứng thư hoặc token | Khả năng dùng credential theo cách hệ thống kiểm tra | Không tự ngắt kết nối SSH đã xác thực |
-| Thời hạn phiên | Kênh truy cập hoặc phiên do broker quản lý | Không chắc đã dừng công việc tách nền hay system service |
-| Thời gian cache xác thực sudo | Việc có phải nhập lại mật khẩu hay không | Không xóa quyền trong sudoers |
-| Thời gian tối đa của tác vụ | Một lần thực thi được giám sát | Không bảo đảm hoàn tác thay đổi hoặc dừng mọi hậu duệ |
+| Expiration type | Subject expiring | What does NOT happen automatically |
+|---|---|---|
+| Approval expiration | Decision authorizing access | Does not necessarily close already granted sessions |
+| Grant expiration | Ability to use an issued grant | Does not stop already launched root processes |
+| Certificate or token expiration | Ability to use credentials as checked by systems | Does not cut already authenticated SSH connections |
+| Session expiration | Access channel or broker-managed session | Does not reliably stop background jobs or system services |
+| Sudo auth cache timeout | Whether a password re-prompt is needed | Does not remove rules from sudoers |
+| Maximum task duration | A single supervised execution | Does not guarantee rolling back changes or stopping all descendants |
 
-Ví dụ, chứng thư SSH hết hạn lúc 10:15 không có nghĩa mọi tiến trình của phiên đăng nhập lúc 10:05 sẽ bị dừng lúc 10:15. Chứng thư thường được dùng khi thiết lập kết nối, còn vòng đời kết nối và tiến trình là vấn đề khác.
+For example, an SSH certificate expiring at 10:15 does not mean every process from a session opened at 10:05 stops at 10:15. Certificates are usually checked during connection setup, whereas connection and process lifecycles are separate matters.
 
-Tương tự, đặt `timestamp_timeout=0` cho sudo nhằm yêu cầu xác thực lại theo cấu hình sudo. Nó không định nghĩa rằng quyền sudo tồn tại đúng 15 phút.
+Similarly, setting `timestamp_timeout=0` in sudo forces re-authentication per sudo configuration. It does not define that sudo privileges exist for 15 minutes.
 
-Cần định nghĩa rõ hai yêu cầu riêng:
+Explicitly define two separate requirements:
 
-1. **Chặn sử dụng mới:** sau thời điểm hết hạn, không được mở phiên hoặc bắt đầu hành động đặc quyền mới.
-2. **Xử lý hoạt động đang tồn tại:** phiên, tiến trình hoặc công việc đã bắt đầu trước hết hạn được dừng, tiếp tục có kiểm soát hay chuyển cho người vận hành khác.
+1. **Block new usage:** after expiration, no new sessions or privileged actions may start.
+2. **Handle active work:** sessions, processes, or jobs started prior to expiration are stopped, allowed to continue under control, or handed off to another operator.
 
-Nếu hệ thống chỉ đáp ứng yêu cầu thứ nhất, không được báo cáo rằng toàn bộ khả năng root đã biến mất.
+If the system satisfies only the first requirement, never report that all root capability has vanished.
 
-## 4. Vòng đời của một grant
+## 4. Lifecycle of a grant
 
-Một grant nên có định danh riêng, chẳng hạn `GRANT-2087`, và trạng thái có thể theo dõi:
+A grant should carry a unique ID, such as `GRANT-2087`, and trackable states:
 
 ```text
 REQUESTED -> APPROVED -> PROVISIONING -> ACTIVE -> REVOKING -> REVOKED
@@ -71,81 +71,81 @@ REQUESTED -> APPROVED -> PROVISIONING -> ACTIVE -> REVOKING -> REVOKED
                  |             +-> FAILED -> CLEANUP_REQUIRED
                  +-> CANCELLED
 
-Yêu cầu bị từ chối: REQUESTED -> DENIED
+Denied request: REQUESTED -> DENIED
 ```
 
-Các tên trạng thái chỉ là minh họa, không phải schema bắt buộc của một sản phẩm.
+State names are illustrative, not a mandatory schema for any single product.
 
-### Yêu cầu và phê duyệt
+### Request and approval
 
-Người yêu cầu cung cấp mục đích, máy đích, phạm vi tác vụ, thời gian cần thiết và ticket liên quan. Danh tính người dùng phải được xác thực đủ mạnh; việc đã đăng nhập vào cổng PAM không mặc nhiên đủ cho một hành động root nhạy cảm.
+The requester provides purpose, target machine, task scope, needed duration, and related ticket. User identity must be strongly authenticated; merely logging into a PAM portal is not automatically sufficient for sensitive root actions.
 
-Cơ chế phê duyệt có thể là người phê duyệt hoặc chính sách tự động cho tác vụ đã được chuẩn hóa. Dù theo cách nào, cần lưu phiên bản chính sách và điều kiện dẫn tới quyết định. Không cho phép người dùng tự biến một yêu cầu “restart dịch vụ” thành root shell khi thực thi.
+Approval may come from human approvers or automated policies for standardized tasks. Either way, record policy version and conditions leading to the decision. Never allow users to turn a "restart service" request into a root shell at execution time.
 
-### Cấp và kích hoạt
+### Provisioning and activation
 
-Hệ thống chỉ đánh dấu `ACTIVE` sau khi xác nhận quyền đã được áp dụng đúng đích. Một request được phê duyệt nhưng provision thất bại không phải là grant có thể sử dụng.
+The system marks `ACTIVE` only after confirming privileges are applied on the exact target. An approved request whose provisioning fails is not a usable grant.
 
-Trước khi kích hoạt, kiểm tra lại thời hạn và tình trạng phê duyệt. Nếu yêu cầu chờ provision quá lâu đến mức đã hết hạn, không được tạo lại một cửa sổ đầy đủ chỉ vì thao tác cấp mới vừa hoàn tất.
+Before activating, re-verify duration and approval status. If a request sat awaiting provisioning until past expiration, never mint a fresh full window simply because provisioning just completed.
 
-### Thu hồi và đóng
+### Revocation and closure
 
-Hết hạn, kết thúc sớm, hủy phê duyệt, tài khoản bị khóa hoặc tín hiệu rủi ro đều có thể dẫn tới thu hồi. Kết quả thu hồi cần phân biệt:
+Expiration, early completion, approval cancellation, account lock, or risk signals can all trigger revocation. Revocation outcomes should distinguish:
 
-- Đã chặn sử dụng mới.
-- Đã xóa cấu hình cấp quyền.
-- Đã xử lý phiên và công việc đang chạy theo chính sách.
-- Đã thu hồi hoặc xử lý credential liên quan.
-- Đã lưu được bằng chứng và các ngoại lệ còn tồn tại.
+- New usage blocked.
+- Provisioned configuration removed.
+- Running sessions and jobs handled per policy.
+- Related credentials revoked or rotated.
+- Evidence and any remaining exceptions recorded.
 
-`REVOKED` phải biểu thị một điều kiện được kiểm chứng, không chỉ là “đã gửi yêu cầu xóa quyền”.
+`REVOKED` must represent a verified state, not merely "sent a privilege-removal request."
 
-## 5. Chọn cơ chế phù hợp với công việc
+## 5. Choosing mechanisms suited to the task
 
-### 5.1. Broker thực thi tác vụ đã định nghĩa
+### 5.1. Broker executing predefined tasks
 
-Người dùng gọi một tác vụ có tên và tham số được kiểm tra. Broker xác minh grant ngay trước lúc thực thi, sau đó dùng cơ chế đặc quyền được quản lý để chạy tác vụ trên máy đích.
+The user invokes a named task with validated parameters. The broker verifies the grant right before execution, then uses a managed privileged mechanism to run the task on the target host.
 
-Đây thường là lựa chọn phù hợp cho các hoạt động lặp lại như restart dịch vụ được phép hoặc thu thập một gói chẩn đoán được giới hạn.
+This generally fits repetitive operations like restarting approved services or gathering bounded diagnostic bundles.
 
-Thiết kế cần kiểm soát toàn bộ đầu vào. Nếu tham số chứa tên script, đường dẫn tùy ý hoặc chuỗi được ghép vào shell, “tác vụ cố định” có thể trở thành chạy lệnh tùy ý.
+Designs must control all inputs. If arguments accept script names, arbitrary paths, or shell-concatenated strings, a "fixed task" becomes arbitrary command execution.
 
-### 5.2. Sudo với quyền hẹp được provision tạm thời
+### 5.2. Sudo with temporarily provisioned narrow rules
 
-Hệ thống quản lý tạo một rule cho tài khoản cá nhân và tác vụ cụ thể, sau đó xóa rule theo vòng đời grant.
+The management system creates a rule for a personal account and specific task, then deletes it according to the grant lifecycle.
 
-Điểm mạnh là tận dụng cơ chế Linux quen thuộc và giữ được dấu vết người gọi. Tuy nhiên, một rule sudo thông thường không tự có TTL chỉ vì tên file chứa timestamp. Cần thành phần quản lý thời hạn, cleanup và kiểm chứng.
+Advantages include leveraging familiar Linux mechanisms and retaining caller traces. However, an ordinary sudo rule does not automatically gain a TTL just because its filename holds a timestamp. You need components managing expiration, cleanup, and verification.
 
-Cũng cần kiểm tra những nguồn quyền khác như rule cũ, nhóm quản trị hoặc cấu hình sudo được include từ nơi khác. Xóa một rule JIT không có tác dụng nếu cùng người dùng vẫn có `ALL=(ALL) ALL` qua một nguồn khác.
+Also check other privilege sources such as legacy rules, admin groups, or included sudo configurations from elsewhere. Deleting one JIT rule has no effect if the same user still holds `ALL=(ALL) ALL` from another source.
 
-### 5.3. Nhóm đặc quyền tạm thời
+### 5.3. Temporary privileged groups
 
-Một số hệ thống cấp quyền bằng cách thêm người dùng vào nhóm được phép quản trị. Cách này dễ tích hợp nhưng phạm vi có thể rộng và vòng đời danh tính phức tạp hơn vẻ ngoài.
+Some systems grant privileges by adding users to administrative groups. This integrates easily, yet scope can be broad and identity lifecycles are more complex than they look.
 
-Xóa người dùng khỏi nhóm trong nguồn danh tính không cập nhật tức thời supplementary groups đã gắn với mọi tiến trình đang chạy. Bộ nhớ đệm NSS/SSSD, phiên đăng nhập mới và cách ứng dụng kiểm tra quyền cũng ảnh hưởng kết quả.
+Removing a user from a group in the identity source does not immediately update supplementary groups attached to running processes. NSS/SSSD caches, fresh logins, and how applications check permissions also affect outcomes.
 
-Do đó, chỉ kiểm tra danh sách thành viên ở directory là chưa đủ. Cần xác định chương trình nào thực sự quyết định quyền, nó lấy thông tin ở đâu, cache trong bao lâu và phiên hiện có chịu tác động thế nào.
+Therefore, checking directory membership alone is insufficient. Identify which program makes the authorization decision, where it reads data, how long it caches, and how existing sessions are affected.
 
-### 5.4. SSH certificate hoặc credential ngắn hạn
+### 5.4. Short-lived SSH certificates or credentials
 
-Credential ngắn hạn có thể giảm khả năng tái sử dụng credential cũ và ràng buộc danh tính với cửa sổ truy cập. Nhưng quyền đăng nhập và quyền nâng lên root là hai lớp riêng.
+Short-lived credentials reduce reuse of stale credentials and bind identity to access windows. Yet login privilege and root elevation remain two separate layers.
 
-Nếu chứng thư chỉ cho phép đăng nhập tài khoản thường, việc cấp sudo vẫn cần chính sách riêng. Nếu đăng nhập trực tiếp root, phải giải quyết khả năng truy vết người dùng cá nhân, thu hồi phiên và rủi ro của root toàn phần.
+If a certificate only allows logging into a regular account, granting sudo still needs separate policy. If logging in directly as root, resolve personal user accountability, session revocation, and full-root risks.
 
-Không phát một mật khẩu root dùng chung rồi xem việc hết hạn grant là đã xóa được tri thức về mật khẩu đó. Credential đã được tiết lộ phải được xử lý như credential đã lộ cho người nhận; thu hồi có thể cần xoay vòng và kiểm tra các đường sử dụng liên quan.
+Never issue a shared root password and treat grant expiration as erasing knowledge of that password. Exposed credentials must be treated as disclosed to the recipient; revocation may require rotation and inspecting related usage paths.
 
-## 6. Mô hình cấp quyền cho một lần restart dịch vụ
+## 6. Access grant model for a single service restart
 
-Giả sử ticket `INC-2087` yêu cầu restart `pam-demo.service` trên `app-lab-01`. Người vận hành là `opsdemo`.
+Suppose ticket `INC-2087` requests restarting `pam-demo.service` on `app-lab-01`. The operator is `opsdemo`.
 
-Một bản ghi yêu cầu có thể biểu diễn như sau:
+A request record can be modeled as:
 
 ```yaml
 requestId: REQ-2087
 subject: opsdemo
 target: app-lab-01
 action: restart-pam-demo-service
-reason: "Khôi phục dịch vụ trong lab theo INC-2087"
+reason: "Restore service in lab per INC-2087"
 approvalId: APR-2087
 notBefore: "2026-11-27T10:00:00+07:00"
 expiresAt: "2026-11-27T10:15:00+07:00"
@@ -154,365 +154,365 @@ allowRootShell: false
 renewalRequiresApproval: true
 ```
 
-Đây là **dữ liệu minh họa**, không phải cấu hình có thể đưa nguyên vào một sản phẩm. Sản phẩm hoặc control plane phải định nghĩa cách kiểm tra từng trường; chỉ lưu field không làm chính sách có hiệu lực.
+This is **illustrative data**, not configuration to drop verbatim into a product. The product or control plane must define how each field is enforced; storing fields alone does not enforce policy.
 
-### 6.1. Bảo đảm tác vụ hẹp thực sự
+### 6.1. Ensuring the task is genuinely narrow
 
-Trước khi cho phép restart, cần xác minh:
+Before allowing a restart, verify:
 
-- Binary được gọi và đường dẫn thực tế thuộc cấu hình tin cậy của máy đích.
-- Tên dịch vụ được cố định, không nhận tùy ý từ người dùng.
-- Unit file, drop-in, executable, script, environment file và tài nguyên có ảnh hưởng tới lệnh chạy đặc quyền được bảo vệ khỏi người nhận grant.
-- Dịch vụ không đọc plugin hoặc cấu hình có thể được người dùng sửa để chạy code với quyền cao hơn.
-- Tài khoản đó không có một đường quản trị khác khiến việc giới hạn grant trở nên vô nghĩa.
+- The invoked binary and actual path belong to the target host's trusted configuration.
+- Service names are fixed, never arbitrarily supplied by users.
+- Unit files, drop-ins, executables, scripts, environment files, and resources influencing privileged execution are protected from the grant recipient.
+- The service does not read plugins or configs editable by the user to run higher-privileged code.
+- The account holds no alternate admin path rendering grant limits meaningless.
 
-Ví dụ, nếu người dùng sửa được script được `ExecStart` gọi với root, quyền restart dịch vụ có thể trở thành khả năng thực thi code root do chính người dùng cung cấp.
+For example, if the user can edit a script called by `ExecStart` as root, service restart privileges can become user-supplied root code execution.
 
-Việc giới hạn “một lệnh” chỉ có giá trị khi các đối tượng mà lệnh phụ thuộc cũng được bảo vệ.
+Restricting to "one command" only holds value when the objects that command depends on are also protected.
 
-### 6.2. Minh họa sudoers trong lab
+### 6.2. Sudoers illustration in a lab
 
-Sau khi xác minh đường dẫn và phiên bản sudo của lab, một rule tối giản có thể có dạng:
+After verifying paths and sudo version in the lab, a minimal rule may look like:
 
 ```sudoers
 Defaults:opsdemo timestamp_timeout=0
 opsdemo ALL=(root) PASSWD: /usr/bin/systemctl restart pam-demo.service
 ```
 
-Rule này minh họa việc cho đúng tài khoản chạy đúng command line dưới root. Nó **không chứa cơ chế hết hạn** và không phải cấu hình production hoàn chỉnh.
+This rule illustrates letting the right account run the exact command line as root. It **contains no expiration mechanism** and is not a complete production configuration.
 
-Các lưu ý cần đọc cùng ví dụ:
+Notes to read alongside the example:
 
-1. `ALL` ở vị trí host không phải danh sách máy đích của grant. Việc phân phối file chỉ tới máy được cấp quyền phải do hệ thống provision kiểm soát.
-2. `PASSWD` không tự cấu hình MFA. Cách xác thực sudo phụ thuộc chính sách sudo và tích hợp xác thực của môi trường.
-3. `timestamp_timeout=0` xử lý cache xác thực, không thu hồi rule sau 15 phút.
-4. Quyền sudo có tính tổng hợp với cấu hình khác. Một rule hẹp không hạn chế được một rule rộng hơn mà tài khoản cũng đang được hưởng.
-5. Không thêm wildcard, không cho `sh -c` nhận dữ liệu tùy ý, không mở quyền chỉnh sửa unit chỉ để giải quyết lỗi vận hành.
-6. Không giả định một tùy chọn hạn chế shell escape sẽ biến root shell hoặc mọi chương trình đa năng thành môi trường an toàn.
+1. `ALL` in the host position is not the grant's target machine list. Distributing files strictly to authorized hosts must be controlled by provisioning.
+2. `PASSWD` does not automatically configure MFA. How sudo authenticates depends on sudo policy and environment auth integrations.
+3. `timestamp_timeout=0` controls authentication caching, not revoking the rule after 15 minutes.
+4. Sudo privileges are cumulative across configurations. A narrow rule does not restrict a broader rule the account also holds.
+5. Do not add wildcards, do not allow `sh -c` with arbitrary input, and do not grant unit editing rights just to work around operational errors.
+6. Do not assume shell-escape restriction flags turn a root shell or general-purpose program into a safe environment.
 
-Trong hệ thống thật, thành phần provision cần validate cú pháp bằng công cụ phù hợp như `visudo`, bảo đảm owner/mode của sudoers, áp dụng thay đổi nhất quán và kiểm tra cả cấu hình hiệu lực. Đường dẫn `systemctl` phải được xác minh trên máy đích, không sao chép mù từ ví dụ.
+In real systems, provisioning must validate syntax with appropriate tools like `visudo`, ensure sudoers ownership/mode, apply changes consistently, and inspect effective configuration. Verify `systemctl` paths on target hosts rather than blindly copying examples.
 
-### 6.3. Trách nhiệm của bộ quản lý grant
+### 6.3. Responsibilities of the grant manager
 
-Bộ quản lý grant phải liên kết rule với `grantId`, tài khoản, máy đích và thời hạn tuyệt đối. Nó chịu trách nhiệm:
+The grant manager must bind rules to `grantId`, account, target machine, and absolute timestamps. It is responsible for:
 
-- Không áp dụng quyền trước `notBefore`.
-- Không kích hoạt quyền khi phê duyệt đã bị hủy hoặc đã hết hạn.
-- Chặn sử dụng mới theo cơ chế được thiết kế.
-- Xóa rule đã provision sau khi grant kết thúc.
-- Tìm và xử lý quyền còn sót sau lỗi hoặc reboot.
-- Ghi nhận kết quả thực tế thay vì chỉ ghi “đã chạy cleanup”.
+- Not applying privileges before `notBefore`.
+- Not activating privileges if approval was cancelled or expired.
+- Blocking new usage per designed mechanism.
+- Removing provisioned rules after the grant ends.
+- Detecting and cleaning leftover privileges after failures or reboots.
+- Recording actual outcomes rather than merely logging "cleanup ran."
 
-Nếu dùng rule local và một bộ hẹn giờ để xóa rule, cần đánh giá độ trễ cleanup và kịch bản timer bị ngừng. Không mô tả thời điểm `expiresAt` là biên cưỡng chế chính xác nếu thực tế người dùng vẫn dùng được quyền cho đến lúc rule được xóa.
+When using local rules plus a timer to delete rules, evaluate cleanup latency and timer-failure scenarios. Never describe `expiresAt` as a hard enforcement boundary if users can still exercise privileges until the rule gets deleted.
 
-Để có biên kiểm tra tốt hơn cho lệnh mới, có thể dùng broker hoặc điểm kiểm tra quyền thực thi đáng tin cậy có xác minh grant. Nhưng việc kiểm tra vẫn phải gắn với thao tác thực sự; một kiểm tra ở đầu phiên không đủ cho mọi lệnh về sau.
+For tighter checks on new commands, use a broker or trusted execution checkpoint verifying the grant. Yet checks must tie to actual operations; a check at session start does not suffice for all subsequent commands.
 
-## 7. Kiểm tra quyền ngay tại thời điểm sử dụng
+## 7. Checking authorization right at the point of use
 
-Một cách suy luận cho quyết định cho phép:
+Reasoning for an allow decision:
 
 ```text
 allow =
-    danh_tính_được_xác_thực
-    AND phê_duyệt_còn_hiệu_lực
-    AND grant_đang_ACTIVE
-    AND notBefore <= thời_gian_tin_cậy < expiresAt
-    AND tài_nguyên_khớp_chính_xác
-    AND hành_động_và_tham_số_nằm_trong_phạm_vi
-    AND điều_kiện_rủi_ro_còn_đạt
-    AND giới_hạn_phiên_chưa_bị_vượt
+    authenticated_identity
+    AND valid_approval
+    AND grant_is_ACTIVE
+    AND notBefore <= trusted_time < expiresAt
+    AND exact_resource_match
+    AND action_and_args_within_scope
+    AND risk_conditions_satisfied
+    AND session_limits_not_exceeded
 ```
 
-Đây là mô hình quyết định, không phải một chương trình cấp quyền hoàn chỉnh.
+This is a decision model, not a complete authorization program.
 
-Điểm kiểm tra phải được đặt ở nơi người dùng không thể bỏ qua. Nếu broker chỉ kiểm tra rồi trả về một root credential dùng được trực tiếp bên ngoài broker, các lần sử dụng sau có thể không còn đi qua quyết định này.
+Enforcement points must sit where users cannot bypass them. If a broker checks once and then hands back a root credential usable directly outside the broker, later uses may bypass this decision entirely.
 
-### Race condition quanh thời điểm hết hạn
+### Race conditions around expiration
 
-Giả sử yêu cầu đến lúc 10:14:59 nhưng phải xếp hàng đến 10:15:03 mới thực thi. Cần kiểm tra lại trước khi bắt đầu tác vụ; thời điểm vào hàng đợi không nên trở thành giấy phép vô hạn.
+Suppose a request arrives at 10:14:59 but waits in a queue until 10:15:03 to execute. Re-check before starting the task; queue entry time must not become an infinite license.
 
-Tương tự, phê duyệt có thể bị hủy giữa lúc tạo phiên và lúc chạy lệnh. Hệ thống cần định nghĩa ranh giới giữa “đã chấp nhận” và “đã bắt đầu”, đồng thời xử lý thu hồi đang diễn ra.
+Similarly, approval can be cancelled between session creation and command execution. Systems must define the boundary between "accepted" and "started," while handling in-flight revocations.
 
-Không thể loại bỏ mọi khoảng đua chỉ bằng một biểu thức kiểm tra thời gian. Thiết kế cần xác định rõ điểm quyết định, thời gian chấp nhận trễ và cách phát hiện hành động phát sinh sau thu hồi.
+Not every race window can be eliminated by a single timestamp expression. Designs must define decision points, acceptable lag, and how post-revocation actions are detected.
 
-### Thời gian và nguồn trạng thái
+### Time and state sources
 
-Dùng thời gian máy chủ hoặc nguồn thời gian được hệ thống kiểm soát để quyết định hạn, không tin thời gian do client tự gửi.
+Use server time or system-controlled time sources to judge expiration, never client-supplied timestamps.
 
-Với việc đếm khoảng thời gian trong một tiến trình, đồng hồ monotonic giúp tránh một số ảnh hưởng của việc chỉnh wall clock. Với grant tồn tại qua reboot hoặc giữa nhiều node, vẫn cần mốc thời gian và cơ chế khôi phục trạng thái phù hợp. Không thể dùng riêng một bộ đếm trong RAM để bảo đảm quyền đã hết hạn sau khi máy khởi động lại.
+For measuring intervals within a single process, monotonic clocks prevent some effects of wall-clock adjustments. For grants surviving reboots or spanning multiple nodes, durable timestamps and state recovery mechanisms are still required. An in-memory timer alone cannot ensure privileges expired across a host reboot.
 
-Chính sách cần nêu rõ sai lệch đồng hồ cho phép, xử lý khi mất đồng bộ và hành vi khi không đọc được trạng thái grant.
+Policies must state tolerable clock skew, desynchronization handling, and behavior when grant state is unreadable.
 
-## 8. Thu hồi: từ chặn lệnh mới tới xử lý phần còn sống
+## 8. Revocation: from blocking new commands to handling live remnants
 
-Thu hồi không phải một thao tác đơn lẻ. Có thể chia công việc thành bốn lớp.
+Revocation is not a single action. Work divides into four layers.
 
-### 8.1. Lớp quyền được cấp
+### 8.1. Provisioned privilege layer
 
-Xóa rule JIT, gỡ membership hoặc vô hiệu hóa quyền ở broker. Sau đó kiểm tra không còn đường nào thuộc grant cho phép tạo hành động đặc quyền mới.
+Delete JIT rules, remove memberships, or disable broker permissions. Then verify no paths belonging to the grant allow new privileged actions.
 
-Thao tác phải đúng đích. Không xóa hàng loạt cấu hình sudo hoặc mọi membership chỉ vì một request hết hạn.
+Actions must be targeted. Never wipe broad sudo configs or all memberships simply because one request expired.
 
-Các grant có thể chồng lấp. Nếu hai ticket cùng cấp một quyền cho một người, đóng grant thứ nhất không nên làm hỏng grant thứ hai. Ngược lại, cũng không được để một refcount sai duy trì quyền sau khi tất cả grant đã kết thúc.
+Grants can overlap. If two tickets grant the same privilege to one person, closing the first grant must not break the second. Conversely, a faulty reference counter must not keep privileges alive after all grants end.
 
-### 8.2. Lớp credential và cache
+### 8.2. Credential and cache layer
 
-Thu hồi token, capability hoặc credential theo cơ chế hỗ trợ. Nếu credential đã được người dùng biết, chỉ khóa giao diện lấy credential không làm credential đó biến mất khỏi trí nhớ hoặc bản sao của họ.
+Revoke tokens, capabilities, or credentials per supported mechanisms. If credentials were exposed to the user, locking the retrieval UI does not erase them from memory or copies.
 
-`sudo -k` hoặc `sudo -K` liên quan tới timestamp cache của sudo cho người dùng thực hiện lệnh; chúng không xóa rule sudoers, không thay mật khẩu root và không kết thúc tiến trình root.
+`sudo -k` or `sudo -K` affect sudo's timestamp cache for the invoking user; they do not delete sudoers rules, change root passwords, or terminate root processes.
 
-Nếu dùng chứng thư SSH, xác minh chính sách đối với kết nối mới và cách xử lý credential bị thu hồi trước hạn. Không giả định mọi node lập tức nhận cùng trạng thái khi có cache hoặc mất kết nối.
+With SSH certificates, verify policies for new connections and handling of prematurely revoked credentials. Never assume every node instantaneously reflects identical state amidst caching or network partitions.
 
-### 8.3. Lớp phiên
+### 8.3. Session layer
 
-Hệ thống cần xác định các phiên nào thuộc grant. Có thể cần đóng kênh do broker quản lý hoặc kết thúc phiên đăng nhập tương ứng theo chính sách.
+The system must identify which sessions belong to the grant. Broker-managed channels or corresponding login sessions may need closure per policy.
 
-Đóng một kết nối SSH không có nghĩa mọi tiến trình liên quan đều dừng. Session multiplexer, tiến trình tách nền, công việc lên lịch và system service có thể có vòng đời khác.
+Closing an SSH connection does not mean all related processes stop. Session multiplexers, detached processes, scheduled jobs, and system services can have different lifecycles.
 
-Một thao tác kết thúc toàn bộ phiên của người dùng cũng có thể ảnh hưởng công việc không thuộc grant. Do đó, cần liên kết session với grant và chọn cách xử lý có phạm vi rõ ràng.
+Killing all sessions of a user can also disrupt unrelated work outside the grant. Therefore, bind sessions to grants and apply clearly scoped cleanup actions.
 
-### 8.4. Lớp tiến trình và thay đổi bền vững
+### 8.4. Process and persistent-change layer
 
-Xóa quyền không đảo ngược hành động đã hoàn thành. Những việc sau có thể còn tồn tại:
+Removing privileges does not undo completed actions. The following may persist:
 
-- Tiến trình root đã khởi chạy.
-- Dịch vụ vừa được khởi động.
-- Tác vụ được đăng ký để chạy sau.
-- File, key hoặc cấu hình đã bị thay đổi.
-- Credential mới hoặc đường truy cập được tạo trong cửa sổ quyền.
+- Already spawned root processes.
+- Newly started services.
+- Tasks scheduled to run later.
+- Modified files, keys, or configurations.
+- New credentials or access paths created during the grant window.
 
-Có thể quản lý tác vụ bằng scope/cgroup và timeout để hỗ trợ theo dõi, dừng theo nhóm. Tuy nhiên, root toàn phần có thể tác động vào cơ chế local; không coi cgroup là ranh giới bảo mật bất biến trước chủ thể có root không bị hạn chế.
+Tasks can be grouped in scopes/cgroups with timeouts to aid tracking and group termination. However, full root can alter local mechanisms; never treat cgroups as an immutable boundary against unrestricted root subjects.
 
-Nếu phát hiện hành vi ngoài phạm vi, chuyển sang quy trình ứng phó sự cố và xác minh độ tin cậy của máy. Một sự kiện “grant revoked” không chứng minh máy đích chưa bị thay đổi.
+If out-of-scope behavior is detected, escalate to incident response and verify host trustworthiness. A "grant revoked" event does not prove the target host remained unmodified.
 
-## 9. Chọn chính sách cho công việc chạy qua thời điểm hết hạn
+## 9. Selecting policies for work running past expiration
 
-Hai mô hình thường gặp:
+Two common models:
 
-| Mô hình | Hành vi khi grant hết hạn | Phù hợp khi |
-| --- | --- | --- |
-| Chặn bắt đầu mới | Từ chối tác vụ mới; tác vụ đã chạy được theo dõi đến khi kết thúc | Tác vụ có phạm vi cố định và rủi ro gián đoạn lớn |
-| Kết thúc phiên hoặc tác vụ | Chặn tác vụ mới và yêu cầu dừng hoạt động đang chạy | Phiên tương tác hoặc tác vụ có thể dừng an toàn |
+| Model | Behavior upon grant expiration | Best suited when |
+|---|---|---|
+| Block new starts | Reject new tasks; running tasks monitored until completion | Fixed-scope tasks with high disruption risk |
+| Terminate session or task | Block new tasks and force active operations to stop | Interactive sessions or safely stoppable tasks |
 
-Không có một lựa chọn đúng cho mọi công việc. Dừng đột ngột thao tác đang ghi dữ liệu có thể gây lỗi; cho root shell tiếp tục vô hạn lại phá vỡ mục tiêu giới hạn thời gian.
+No single choice fits every workload. Abruptly killing a write operation can corrupt state; letting a root shell linger indefinitely breaks time-bounding goals.
 
-Một chính sách thực tế có thể quy định:
+A practical policy may specify:
 
-- Restart đơn lẻ: quyết định quyền tại thời điểm bắt đầu; kết quả được theo dõi đến hoàn tất trong thời gian tối đa đã định.
-- Phiên tương tác: cảnh báo trước hết hạn và kết thúc qua cơ chế quản lý phiên nếu không được gia hạn hợp lệ.
-- Migration hoặc thay đổi dài: yêu cầu kế hoạch riêng với giới hạn thời gian và điểm dừng an toàn; không xin grant ngắn rồi mặc nhiên kéo dài bằng tiến trình nền.
-- Hết hạn trong tình huống nguy hiểm: có quy trình ngoại lệ được ghi nhận, người chịu trách nhiệm và thời điểm kết thúc rõ ràng.
+- Single restart: authorize at start time; monitor outcome to completion within a defined max runtime.
+- Interactive session: warn prior to expiry and terminate via session management if not validly renewed.
+- Long migrations or changes: require separate plans with time bounds and safe checkpoints; never request a short grant and secretly extend it via background processes.
+- Expiration during hazardous states: documented exception workflow with accountable owner and explicit end time.
 
-Cần ghi đúng kỳ vọng cho người dùng trước khi cấp quyền. Nếu có khoảng gia hạn để đóng công việc an toàn, khoảng đó cũng phải là chính sách có giới hạn, không phải lỗi cleanup được đổi tên.
+Set clear user expectations before granting access. If a grace period exists to wrap up safely, that grace period must itself be a bounded policy, not a cleanup bug given a friendly name.
 
-## 10. Gia hạn, nhiều phiên và quyền chồng lấp
+## 10. Renewals, multiple sessions, and overlapping grants
 
-Gia hạn là một quyết định mới. Không nên để người dùng tự làm mới TTL bằng cách mở tab, gửi heartbeat hoặc đăng nhập lại.
+Renewal is a fresh decision. Users must not automatically refresh TTLs by opening tabs, sending heartbeats, or logging back in.
 
-Khi gia hạn:
+Upon renewal:
 
-1. Đánh giá lại lý do và điều kiện rủi ro.
-2. Phê duyệt theo chính sách tương ứng.
-3. Lưu thời hạn cũ, thời hạn mới và người hoặc policy quyết định.
-4. Áp dụng thay đổi nhất quán tới điểm thực thi.
-5. Thông báo kết quả sau khi xác minh, không khi request mới chỉ được tiếp nhận.
+1. Re-evaluate justification and risk conditions.
+2. Approve per matching policy.
+3. Record old deadline, new deadline, and deciding person or policy.
+4. Apply changes consistently at enforcement points.
+5. Notify success only after verification, not when the request is merely queued.
 
-Các giới hạn cần xem xét gồm tổng thời gian quyền liên tục, số lần gia hạn, số phiên đồng thời và số máy được truy cập.
+Limits to consider include total continuous privilege duration, maximum renewal count, concurrent sessions, and accessible host count.
 
-Nếu người dùng có ba phiên cùng dùng một grant, thu hồi một phiên không phải thu hồi grant. Nếu có hai grant độc lập, phải xác định phiên đang dùng grant nào và quyền thực tế xuất phát từ đâu.
+If a user holds three sessions under one grant, revoking one session does not revoke the grant. With two independent grants, determine which grant each session uses and where effective privileges originate.
 
-Người vận hành cũng có thể giữ một shell cũ sau khi quyền nhóm đã thay đổi. Bài kiểm tra thu hồi cần bao gồm phiên trước thay đổi và phiên mới, không chỉ đăng nhập lại một lần rồi kết luận.
+Operators can also keep old shells open after group privileges change. Revocation tests must cover both pre-change sessions and fresh sessions, not just logging in once to conclude.
 
-## 11. Hành vi khi mất kết nối hoặc control plane gặp lỗi
+## 11. Behavior during disconnects or control-plane failures
 
-Quyền tạm thời cần một chính sách mất kết nối rõ ràng.
+Temporary privileges require explicit disconnect policies.
 
-### Không xác minh được grant mới
+### Unable to verify new grants
 
-Mặc định an toàn cho tác vụ JIT là từ chối cấp hoặc sử dụng mới khi không thể xác minh những điều kiện bắt buộc. Không tự cấp một grant mới chỉ vì service phê duyệt chậm.
+The safe default for JIT tasks is denying new issuances or uses when mandatory conditions cannot be verified. Never auto-grant privileges merely because the approval service is slow.
 
-Tuy nhiên, yêu cầu vận hành có thể cần cơ chế khẩn cấp. Cơ chế đó phải là break-glass được thiết kế trước, có phạm vi, xác thực, giám sát và hậu kiểm riêng; không phải fallback ngầm sang root dùng chung.
+Operational needs may still require emergency access. That must be pre-designed break-glass with dedicated scope, authentication, monitoring, and post-event review—not silent fallback to shared root.
 
-### Máy đích mất liên lạc
+### Target machine unreachable
 
-Nếu node không nhận được lệnh thu hồi, cần biết quyền có tự kết thúc ở điểm thực thi hay đang phụ thuộc hoàn toàn vào cleanup từ xa. Hệ thống trung tâm phải biểu thị trạng thái chưa xác nhận, thay vì đánh dấu thành công vì đã gửi message.
+If a node misses a revocation command, know whether privileges expire locally at the enforcement point or rely completely on remote cleanup. The central system must display an unconfirmed state rather than marking success simply because a message was sent.
 
-Nếu có cache grant để hoạt động khi offline, cần giới hạn thời gian và phạm vi cache, xử lý thu hồi sớm chưa truyền tới node, đồng thời nêu rõ cửa sổ rủi ro.
+If grants are cached for offline operation, bound cache duration and scope, handle early revocations not yet delivered to nodes, and state the resulting risk window explicitly.
 
-### Reboot và phục hồi
+### Reboots and recovery
 
-Sau reboot, thành phần thực thi phải khôi phục hoặc đối chiếu trạng thái grant trước khi tiếp tục cho phép sử dụng. Rule local tồn tại trên đĩa không được biến quyền 15 phút thành quyền qua nhiều ngày.
+After reboot, enforcement components must restore or reconcile grant state before allowing continued usage. Persisted local rules on disk must never turn a 15-minute grant into multi-day access.
 
-Một bộ đối soát định kỳ nên phát hiện:
+Periodic reconciliation should detect:
 
-- Rule hoặc membership không có grant hợp lệ.
-- Grant đã hết hạn nhưng cấu hình còn tồn tại.
-- Phiên không còn chủ sở hữu grant.
-- Lỗi cleanup chưa xử lý.
-- Sai lệch giữa control plane và máy đích.
+- Rules or memberships lacking valid grants.
+- Expired grants whose configurations still exist.
+- Sessions lacking grant owners.
+- Unresolved cleanup failures.
+- Drift between control plane and target hosts.
 
-Đối soát hỗ trợ phục hồi; nó không thay thế điểm kiểm tra quyền nếu yêu cầu cần chặn ngay ở biên thời gian.
+Reconciliation assists recovery; it does not replace enforcement checkpoints if immediate blocking at time boundaries is required.
 
-## 12. Bằng chứng giám sát và kiểm toán
+## 12. Monitoring and audit evidence
 
-Mỗi chuỗi sự kiện nên liên kết được qua `requestId`, `approvalId`, `grantId`, `sessionId` và máy đích. Các định danh này giúp phân biệt một hành động hợp lệ với một lần sử dụng quyền ngoài ticket.
+Every event sequence should link via `requestId`, `approvalId`, `grantId`, `sessionId`, and target host. These identifiers separate legitimate actions from out-of-ticket privilege use.
 
-Bằng chứng cần đủ trả lời:
+Evidence must be sufficient to answer:
 
-- Ai yêu cầu, ai phê duyệt và điều kiện nào được dùng?
-- Quyền gì được cấp, trên máy nào, trong cửa sổ nào?
-- Khi nào quyền thực sự có thể sử dụng?
-- Lệnh hoặc tác vụ nào được chấp nhận hay từ chối?
-- Khi nào thu hồi được yêu cầu và từng bước thu hồi được xác nhận?
-- Có phiên, tác vụ hoặc lỗi nào còn tồn tại sau hạn?
+- Who requested, who approved, and which conditions applied?
+- Which rights were granted, on which machine, during which window?
+- When did privileges actually become usable?
+- Which commands or tasks were allowed or denied?
+- When was revocation requested, and was each revocation step confirmed?
+- Did any sessions, tasks, or errors persist past expiration?
 
-Ví dụ dòng thời gian:
+Example timeline:
 
 ```text
-10:00:00  REQ-2087 được phê duyệt theo policy phiên bản 12
-10:00:04  GRANT-2087 ACTIVE trên app-lab-01
-10:03:11  opsdemo bắt đầu restart-pam-demo-service
-10:03:14  Tác vụ hoàn tất, exit status được ghi nhận
-10:15:00  Grant hết hạn; điểm thực thi từ chối yêu cầu mới
-10:15:02  Cleanup cấu hình local được xác nhận
-10:15:03  Đối soát phiên và công việc thuộc grant hoàn tất
+10:00:00  REQ-2087 approved per policy version 12
+10:00:04  GRANT-2087 ACTIVE on app-lab-01
+10:03:11  opsdemo starts restart-pam-demo-service
+10:03:14  Task completes, exit status recorded
+10:15:00  Grant expires; enforcement point rejects new requests
+10:15:02  Local configuration cleanup confirmed
+10:15:03  Grant session and task reconciliation completed
 ```
 
-Trong ví dụ này, việc chặn ở 10:15:00 và cleanup ở 10:15:02 là hai sự kiện riêng. Nếu hệ thống chỉ chặn được sau cleanup, timeline phải phản ánh đúng thực tế đó.
+In this example, blocking at 10:15:00 and cleanup at 10:15:02 are two distinct events. If the system only blocks after cleanup completes, timelines must accurately reflect that reality.
 
-Không chỉ lưu log trên máy mà người nhận có root toàn phần. Cần đưa sự kiện quan trọng tới nơi lưu trữ độc lập, kiểm soát quyền đọc/xóa và theo dõi khi dòng log bị gián đoạn.
+Never store logs solely on a host where the recipient holds full root. Forward critical events to independent storage, control read/delete rights, and monitor for log stream interruptions.
 
-Session recording có thể hỗ trợ điều tra nhưng không bảo đảm quan sát mọi hành vi, nhất là khi người dùng có kênh khác hoặc quyền root can thiệp vào môi trường. Không xem bản ghi terminal là bằng chứng duy nhất.
+Session recording aids investigations yet cannot guarantee visibility of every action, particularly when users hold alternate channels or root rights to tamper locally. Never treat terminal captures as sole evidence.
 
-Hạn chế đưa secret vào lệnh, tham số, output và recording. Che dữ liệu ở giao diện sau khi log đã được ghi không xóa được bản secret trong nơi lưu trữ gốc.
+Minimize placing secrets in commands, arguments, output, and recordings. Masking UI displays after logs are written does not erase secrets in original storage.
 
-## 13. Kiểm chứng trong lab
+## 13. Verification in the lab
 
-Mục tiêu của lab là xác nhận quyền xuất hiện đúng lúc, đúng phạm vi và biến mất theo chính sách. Dùng máy lab có khả năng phục hồi, tài khoản thử và dịch vụ vô hại.
+Lab goals are confirming privileges appear on time, within scope, and vanish per policy. Use recoverable lab hosts, test accounts, and harmless services.
 
-### 13.1. Trước khi cấp
+### 13.1. Before granting
 
-Xác nhận tài khoản không có quyền quản trị thường trực và không có grant khác gây nhiễu kết quả. Ghi nhận cấu hình hiệu lực từ cơ chế quản lý của lab.
+Confirm the account holds no standing administrative privileges and no other interfering grants exist. Record effective configuration from lab management mechanisms.
 
-Một số lệnh quan sát có thể hữu ích:
+Useful observation commands:
 
 ```bash
-# Danh tính và groups của tiến trình shell hiện tại
+# Identity and groups of the current shell process
 id
 
-# Thông tin nhóm được tra cứu cho tài khoản qua cơ chế của hệ thống
+# Group info queried for the account via system mechanisms
 id opsdemo
 
-# Các quyền sudo mà chính sách hiện tại hiển thị cho người dùng
+# Sudo privileges displayed by current policy for the user
 sudo -l
 ```
 
-`id` trong shell hiện tại và `id opsdemo` có thể phản ánh hai góc nhìn khác nhau khi membership vừa thay đổi. Không dùng một kết quả đơn lẻ để suy ra rằng mọi tiến trình đã nhận cùng trạng thái.
+`id` in the current shell and `id opsdemo` can reflect two different views immediately after membership changes. Never use a single output to infer every process sees the same state.
 
-`sudo -l` có thể yêu cầu xác thực và chịu ảnh hưởng cấu hình local. Danh sách quyền không thay thế việc kiểm tra một hành động qua đúng điểm thực thi.
+`sudo -l` may require authentication and depend on local configuration. Listing privileges does not replace testing an action through the actual enforcement point.
 
-### 13.2. Trong cửa sổ quyền
+### 13.2. During the access window
 
-Sau khi grant chuyển `ACTIVE`, thực hiện tác vụ đã được phê duyệt:
+After the grant transitions to `ACTIVE`, run the approved task:
 
 ```bash
 sudo /usr/bin/systemctl restart pam-demo.service
 ```
 
-Chỉ dùng lệnh này nếu đường dẫn và dịch vụ lab đã được xác minh. Kiểm tra kết quả dịch vụ và audit event liên kết với tài khoản, grant, máy đích.
+Run this only if lab paths and service names are verified. Verify service outcome and audit events linked to account, grant, and target host.
 
-Kiểm tra một tác vụ không được cấp bị từ chối. Chọn phép thử vô hại, được phép trong lab, chẳng hạn đề nghị broker thực hiện một action ID ngoài allowlist. Không thực hiện lệnh phá hoại để “thử xem có root hay không”.
+Test that an ungranted task is denied. Pick a harmless, lab-permitted test, such as asking the broker to execute an action ID outside the allowlist. Never run destructive commands to "check if I have root."
 
-### 13.3. Sau hết hạn
+### 13.3. After expiration
 
-Thử lại đúng hành động qua cùng đường truy cập. Cần phân biệt lỗi do grant hết hạn với lỗi xác thực hoặc dịch vụ không sẵn sàng.
+Retry the exact same action through the same access path. Distinguish failures caused by grant expiration from authentication errors or service unavailability.
 
-Ví dụ, `sudo -n` thất bại vì cần nhập mật khẩu không chứng minh rule đã bị thu hồi. Phép thử phải xác minh quyết định phân quyền, không chỉ ghi nhận một exit code khác 0.
+For example, `sudo -n` failing because a password prompt is needed does not prove the rule was revoked. Tests must verify the authorization decision rather than merely recording a non-zero exit code.
 
-Kiểm tra cả phiên đã mở trước hạn và phiên mới. Đối chiếu quyền local, trạng thái broker, credential, phiên và tác vụ theo chính sách đã chọn.
+Check both sessions opened prior to expiration and fresh sessions. Reconcile local rights, broker state, credentials, sessions, and tasks against chosen policies.
 
-### 13.4. Ma trận kịch bản tối thiểu
+### 13.4. Minimum scenario matrix
 
-| Kịch bản | Kết quả cần quan sát |
-| --- | --- |
-| Dùng quyền trước notBefore | Bị từ chối |
-| Đúng người, đúng máy, đúng tác vụ, trong hạn | Được phép và có audit event |
-| Đúng grant nhưng sai máy hoặc sai tác vụ | Bị từ chối |
-| Yêu cầu xếp hàng qua expiresAt | Kiểm tra lại trước thực thi |
-| Grant hết hạn, mở yêu cầu mới | Bị từ chối theo biên thời gian cam kết |
-| Người phê duyệt hủy quyền sớm | Thu hồi theo chính sách và có xác nhận |
-| Đóng grant khi có phiên cũ | Phiên được xử lý đúng chính sách, không suy từ phiên mới |
-| Grant hết hạn khi tác vụ đang chạy | Áp dụng đúng quy tắc dừng hoặc tiếp tục có giám sát |
-| Máy đích reboot trong cửa sổ quyền | Không phục hồi một grant đã hết hạn |
-| Cleanup gặp lỗi | Trạng thái chưa hoàn tất, có cảnh báo và đối soát |
-| Hai grant chồng lấp | Thu hồi đúng grant, không giữ hoặc xóa nhầm quyền |
-| Mất kết nối với control plane | Hành vi offline đúng giới hạn đã công bố |
+| Scenario | Outcome to observe |
+|---|---|
+| Use privilege before `notBefore` | Denied |
+| Right person, right host, right task, within window | Permitted with audit event |
+| Valid grant on wrong host or wrong task | Denied |
+| Request queued past `expiresAt` | Re-checked prior to execution |
+| Grant expired, new request opened | Denied at committed time boundary |
+| Approver cancels access early | Revoked per policy with confirmation |
+| Grant closed while old session exists | Session handled per policy, not inferred from fresh session |
+| Grant expires while task is running | Stop or supervised-continue rule enforced |
+| Target host reboots during grant window | Expired grant is never resurrected |
+| Cleanup fails | Incomplete status flagged, alerted, and reconciled |
+| Two overlapping grants | Right grant revoked without retaining or wiping the other |
+| Lost connection to control plane | Offline behavior stays within documented bounds |
 
-Mỗi test cần có bằng chứng từ điểm thực thi. Không chỉ chụp màn hình cổng PAM hiển thị “Expired”.
+Every test needs evidence from the enforcement point. Never rely solely on a PAM portal screenshot showing "Expired."
 
-## 14. Các sai lầm thường gặp và cách sửa
+## 14. Common mistakes and fixes
 
-### “Thêm vào sudo group rồi xóa sau là xong”
+### "Add to sudo group then remove later and we're done"
 
-Cách này có thể cấp toàn quyền, gặp cache danh tính, để lại quyền trong phiên cũ và không xử lý tiến trình root. Sửa bằng cách ưu tiên tác vụ hẹp, theo dõi grant tới điểm thực thi và kiểm tra cả phiên hiện có.
+This can grant full rights, hit identity caches, leave privileges in old sessions, and miss running root processes. Fix by favoring narrow tasks, tracking grants to enforcement points, and checking existing sessions.
 
-### “Đặt timeout sudo 15 phút là quyền hết hạn sau 15 phút”
+### "Setting sudo timeout to 15 minutes expires privileges after 15 minutes"
 
-Thời gian cache xác thực khác thời gian tồn tại của quyền. Sửa bằng cách quản lý grant và cơ chế thu hồi rõ ràng, sau đó kiểm chứng khả năng dùng quyền khi đã xác thực lại đúng cách.
+Authentication cache duration differs from privilege lifetime. Fix with explicit grant management and revocation mechanisms, then test usage after properly re-authenticating.
 
-### “Chứng thư SSH hết hạn thì mọi root session dừng”
+### "When the SSH certificate expires, all root sessions stop"
 
-Credential và kết nối có vòng đời khác nhau. Sửa bằng chính sách phiên và công việc đang chạy; kiểm tra thực tế trên đường truy cập được quản lý.
+Credentials and connections have distinct lifecycles. Fix with session and active-task policies; verify behavior on managed access paths.
 
-### “Cho chạy một editor dưới root vẫn là một lệnh”
+### "Running one editor as root is still just one command"
 
-Editor và nhiều công cụ đa năng có thể ghi file, gọi chương trình khác hoặc cung cấp shell escape. Sửa bằng hành động chuyên biệt hoặc một quy trình chỉnh sửa cấu hình được thiết kế và kiểm soát, không dùng số lượng binary làm thước đo duy nhất cho phạm vi quyền.
+Editors and multi-purpose utilities can write files, spawn other programs, or offer shell escapes. Fix with specialized actions or designed, controlled configuration-edit workflows—never use binary count as the sole measure of privilege scope.
 
-### “Đã gửi lệnh revoke tức là đã thu hồi”
+### "Sending the revoke command means it's revoked"
 
-Máy đích có thể offline hoặc cleanup thất bại. Sửa bằng trạng thái chờ xác nhận, retry có kiểm soát, đối soát và kiểm tra đường sử dụng thực tế.
+Target hosts may be offline or cleanup may fail. Fix with pending-confirmation states, controlled retries, reconciliation, and live path checks.
 
-### “Root chỉ 5 phút nên không cần xem thay đổi bền vững”
+### "Root for only 5 minutes needs no check on persistent changes"
 
-Năm phút vẫn đủ để tạo đường truy cập tồn tại lâu dài. Sửa bằng giảm năng lực, bảo vệ tài nguyên phụ thuộc, giám sát ngoài máy và rà soát thay đổi theo rủi ro của tác vụ.
+Five minutes suffices to plant persistent access paths. Fix by narrowing capabilities, protecting dependent resources, monitoring off-host, and reviewing changes proportional to task risk.
 
-### “Gia hạn tự động giúp người dùng không bị gián đoạn”
+### "Auto-renewal keeps users from getting interrupted"
 
-Nếu mọi heartbeat đều kéo dài quyền, đặc quyền có thể thành thường trực. Sửa bằng đánh giá lại, giới hạn thời gian liên tục và lưu bằng chứng phê duyệt gia hạn.
+If every heartbeat extends access, privileges become standing. Fix with re-evaluation, continuous duration caps, and retaining renewal approval evidence.
 
-## 15. Bài tập tình huống
+## 15. Case study exercise
 
-Một nhóm vận hành triển khai cơ chế sau:
+An operations team deploys the following mechanism:
 
-1. Người dùng xin root cho ticket khẩn.
-2. Hệ thống thêm tài khoản vào nhóm quản trị trong 20 phút.
-3. Người dùng mở `sudo -i`, sau đó chạy một công việc nền.
-4. Hết 20 phút, control plane xóa membership và ghi trạng thái `REVOKED`.
-5. Phiên root vẫn hoạt động; node bị mất kết nối trước khi nhận lệnh cleanup bổ sung.
+1. Users request root for emergency tickets.
+2. The system adds accounts to an administrative group for 20 minutes.
+3. Users open `sudo -i`, then launch a background job.
+4. After 20 minutes, the control plane removes membership and marks `REVOKED`.
+5. The root session stays alive; the node loses connectivity before receiving extra cleanup commands.
 
-Hãy phân tích các điểm sau:
+Analyze the following points:
 
-- Hệ thống đã thu hồi nguồn cấp quyền hay đã thu hồi toàn bộ khả năng root?
-- Phiên root hiện tại, công việc nền và membership mới có cùng vòng đời không?
-- Bằng chứng nào cần có trước khi chốt thu hồi hoàn tất?
-- Chính sách offline và cách kết thúc tác vụ cần được thiết kế thế nào?
-- Nếu mục tiêu chỉ là restart một dịch vụ, có cần root shell không?
+- Did the system revoke the privilege-granting source or all root capability?
+- Do the active root session, background job, and new membership share the same lifecycle?
+- What evidence is needed before marking revocation complete?
+- How should offline policies and task termination be designed?
+- If the goal is solely restarting a service, is a root shell necessary?
 
-Một hướng giải quyết hợp lý là thay root shell bằng tác vụ restart đã định nghĩa, kiểm tra grant tại thời điểm thực thi, quản lý thời hạn ở điểm thực thi và đối soát cấu hình local. Nếu công việc thực sự cần root tương tác, phải công bố giới hạn cưỡng chế của quyền root, quản lý phiên và tác vụ đang chạy, lưu bằng chứng độc lập và xử lý trạng thái chưa xác nhận khi node offline.
+A sound solution replaces root shells with defined restart tasks, checks grants at execution time, enforces deadlines at the enforcement point, and reconciles local configuration. Where work genuinely requires interactive root, disclose root's enforcement limits, govern live sessions and tasks, retain independent evidence, and flag unconfirmed states when nodes go offline.
 
-Không thể kết luận phiên và tiến trình đã mất quyền chỉ từ việc xóa một dòng membership trong directory.
+You cannot conclude live sessions and processes lost privileges merely by deleting one membership entry in a directory.
 
-## 16. Tiêu chí hoàn thành một thiết kế temporary root access
+## 16. Completion criteria for a temporary root access design
 
-Thiết kế đạt yêu cầu khi có thể giải thích và kiểm chứng được đồng thời:
+A design meets requirements when all of the following can be explained and verified simultaneously:
 
-- Danh tính cá nhân, tài nguyên và tác vụ được ràng buộc rõ ràng.
-- Quyền được cấp trong cửa sổ thời gian có kiểm soát.
-- Quyền hẹp đủ thực hiện công việc, với tài nguyên phụ thuộc được bảo vệ.
-- Lệnh hoặc phiên mới bị từ chối sau hạn theo đúng biên thời gian cam kết.
-- Phiên và công việc đã tồn tại được xử lý theo chính sách rõ ràng.
-- Gia hạn, mất kết nối, reboot, quyền chồng lấp và cleanup lỗi có hành vi xác định.
-- Bằng chứng liên kết được từ yêu cầu tới sử dụng và thu hồi.
-- Quyền root toàn phần không bị trình bày như một ranh giới cô lập mà nó không cung cấp.
+- Personal identities, resources, and tasks are explicitly bound.
+- Privileges are granted within controlled time windows.
+- Privileges are narrow enough to perform the task with dependent resources protected.
+- New commands or sessions are denied after expiration at committed time boundaries.
+- Existing sessions and tasks follow explicit policies.
+- Renewals, disconnects, reboots, overlapping grants, and cleanup failures have deterministic behavior.
+- Evidence links requests through usage to revocation.
+- Full root privilege is never misrepresented as an isolation boundary it cannot provide.
 
-Temporary root access hiệu quả là một vòng đời đặc quyền có điểm thực thi và bằng chứng kiểm chứng. TTL chỉ là một thành phần của vòng đời đó.
+Effective temporary root access is a privileged access lifecycle with active enforcement points and verifiable evidence. TTL is only one part of that lifecycle.

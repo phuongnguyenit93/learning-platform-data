@@ -1,133 +1,133 @@
-# Inactive account: quản lý tài khoản không hoạt động an toàn
+# Inactive account: managing inactive accounts securely
 
-## 1. Inactive account là gì?
+## 1. What is an inactive account?
 
-**Inactive account** là tài khoản không có hoạt động xác thực hoặc sử dụng đủ điều kiện trong một khoảng thời gian do tổ chức quy định. Tài khoản không đăng nhập lâu ngày có thể trở thành mục tiêu hấp dẫn: chủ tài khoản ít kiểm tra thông báo, email/điện thoại khôi phục có thể đã cũ, password có thể đã tái sử dụng hoặc verifier vẫn dùng thuật toán/tham số legacy.
+An **inactive account** is an account with no qualifying authentication or usage activity within a time period defined by the organization. Accounts that have not logged in for a long time can become attractive targets: owners rarely check login alerts, recovery emails/phone numbers may have gone stale, passwords may have been reused, or verifiers may still use legacy algorithms or parameters.
 
-Tuy nhiên, **không đăng nhập gần đây không tự động có nghĩa tài khoản bị chiếm, vô chủ hoặc không còn giá trị**. Người dùng có thể nghỉ phép, làm việc theo mùa, chỉ dùng dịch vụ theo quý, hoặc đăng nhập qua SSO mà không truy cập trực tiếp vào ứng dụng. Vì vậy, quản lý inactive account cần có định nghĩa, dữ liệu đo lường, thời gian cảnh báo, quy trình xác minh và cách khôi phục rõ ràng.
+However, **no recent login does not automatically mean an account is compromised, abandoned, or valueless**. Users may be on leave, work seasonally, use a service only quarterly, or sign in via SSO without visiting the application directly. Therefore, inactive account management needs clear definitions, accurate measurements, advance warnings, verification procedures, and safe recovery.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, chủ đề này kết nối vòng đời tài khoản với việc lưu/xác minh mật khẩu an toàn. Khi một tài khoản lâu không hoạt động quay lại, hệ thống vẫn phải verify password bằng **scheme, salt, encoding và work factor đã lưu**, sau đó mới cân nhắc nâng cấp Argon2id, bcrypt, scrypt hoặc PBKDF2. Không thể tự rehash mật khẩu của người dùng khi họ không cung cấp bí mật hợp lệ.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, this topic connects the account lifecycle to secure password storage and verification. When a long-inactive account returns, the system must still verify the password using the **stored scheme, salt, encoding, and work factor**, before considering an upgrade to Argon2id, bcrypt, scrypt, or PBKDF2. You cannot rehash a user's password when they have not provided a valid secret.
 
-> **Nguyên tắc:** Đo đúng loại hoạt động, phân loại tài khoản, cảnh báo trước khi hạn chế, thu hồi credential/session khi chuyển trạng thái và cung cấp cách tái kích hoạt có xác minh. **Inactive không đồng nghĩa locked, disabled, deleted hoặc compromised.**
+> **Principle:** Measure the right activity, classify accounts, warn before restricting, revoke credentials/sessions on state transitions, and offer verified reactivation. **Inactive does not mean locked, disabled, deleted, or compromised.**
 
-## 2. Phân biệt inactive, dormant, disabled, locked và deleted
+## 2. Distinguishing inactive, dormant, disabled, locked, and deleted
 
-| Trạng thái | Ý nghĩa | Người dùng có thể đăng nhập? | Hành động điển hình |
+| State | Meaning | Can the user log in? | Typical action |
 | --- | --- | --- | --- |
-| **Active** | Tài khoản đang được phép sử dụng | Có, nếu xác thực thành công | Theo dõi hoạt động bình thường |
-| **Inactive / dormant** | Không có hoạt động đủ điều kiện trong thời gian policy | Tùy policy; có thể cảnh báo hoặc yêu cầu reactivation | Nhắc nhở, review, step-up |
-| **Disabled** | Tài khoản bị vô hiệu hóa theo quyết định quản trị/lifecycle | Không | Từ chối xác thực, thu hồi phiên |
-| **Locked** | Tạm khóa do policy bảo vệ hoặc điều tra | Thường không cho login đến khi hết khóa/được mở | Chống brute force, xử lý rủi ro |
-| **Suspended** | Tạm đình chỉ do sự cố, vi phạm hoặc yêu cầu có thẩm quyền | Không hoặc bị giới hạn | Review theo reason và approval |
-| **Pending** | Chưa hoàn tất kích hoạt/onboarding | Chưa | Xác minh email/định danh, hoàn tất đăng ký |
-| **Deletion pending** | Đang trong thời hạn chờ xóa hoặc xử lý dữ liệu | Thường không | Retention, export hoặc recovery theo policy |
-| **Deleted** | Tài khoản đã được xóa/ẩn danh theo quy trình | Không | Giữ tombstone tối thiểu nếu cần chống tái tạo/đáp ứng nghĩa vụ |
+| **Active** | Account is currently permitted use | Yes, upon successful authentication | Monitor normal activity |
+| **Inactive / dormant** | No qualifying activity within the policy period | Depends on policy; may warn or require reactivation | Reminders, review, step-up |
+| **Disabled** | Account deactivated by admin/lifecycle decision | No | Deny authentication, revoke sessions |
+| **Locked** | Temporarily locked by protective policy or investigation | Usually disallows login until expiry/unlock | Brute-force defense, risk handling |
+| **Suspended** | Temporarily suspended due to incident, violation, or authorized request | No or restricted | Review by reason and approval |
+| **Pending** | Activation/onboarding incomplete | Not yet | Verify email/identity, finish signup |
+| **Deletion pending** | Waiting in deletion or data-processing grace window | Usually no | Retention, export, or recovery per policy |
+| **Deleted** | Account deleted/anonymized per process | No | Keep minimal tombstone if needed to prevent re-creation/meet obligations |
 
-**Dormant** thường diễn tả mức độ hoạt động; **disabled/locked/suspended** là trạng thái quyền truy cập. Một tài khoản có thể dormant nhưng vẫn active về mặt quyền cho tới khi chính sách chuyển trạng thái.
+**Dormant** typically describes activity level; **disabled/locked/suspended** are access-control states. An account can be dormant while still active in access rights until policy transitions its state.
 
-Không nên gộp các trạng thái này vào một boolean `is_active`: hệ thống sẽ khó phân biệt vì sao từ chối login, khi nào tự mở khóa, có cần điều tra hay có thể reactivation tự phục vụ.
+Do not collapse all these states into a single boolean `is_active`: the system will struggle to tell why login was denied, when auto-unlock applies, whether investigation is needed, or whether self-service reactivation is allowed.
 
-## 3. Tại sao tài khoản không hoạt động là một rủi ro?
+## 3. Why are inactive accounts a risk?
 
-Tài khoản dormant có thể có những đặc điểm:
+Dormant accounts often exhibit these traits:
 
-- Chủ tài khoản ít kiểm tra thông báo đăng nhập hoặc thay đổi bảo mật.
-- Email/điện thoại khôi phục đã lỗi thời hoặc thuộc người khác.
-- Password bị tái sử dụng và đã xuất hiện trong một vụ rò rỉ khác.
-- MFA factor, passkey hoặc thiết bị tin cậy không còn được sử dụng.
-- Tài khoản có quyền cao nhưng không còn người sở hữu rõ ràng.
-- API key, refresh token hoặc session cũ vẫn tồn tại dù người dùng không tương tác.
-- Password verifier được tạo bằng thuật toán hoặc cost cũ chưa được nâng cấp.
+- Owners rarely monitor login alerts or security changes.
+- Recovery emails/phone numbers are outdated or belong to someone else.
+- Reused passwords have appeared in another breach.
+- Enrolled MFA factors, passkeys, or trusted devices are no longer used.
+- High-privilege accounts lack a clear current owner.
+- API keys, refresh tokens, or old sessions remain valid despite user inactivity.
+- Password verifiers were created with old algorithms or costs not yet upgraded.
 
-Một kẻ tấn công có thể nhắm vào tài khoản lâu không dùng vì khả năng chủ tài khoản phát hiện sự kiện thấp. Nếu account có quyền quản trị, truy cập dữ liệu hoặc tích hợp hệ thống, hậu quả có thể lớn hơn một tài khoản thông thường.
+Attackers target long-unused accounts because the chance of the owner noticing is low. If the account holds admin privileges, data access, or system integrations, the impact can exceed that of a regular user account.
 
-### Inactivity là tín hiệu rủi ro, không phải bằng chứng compromise
+### Inactivity is a risk signal, not proof of compromise
 
-Không đăng nhập 180 ngày **không chứng minh** attacker đã kiểm soát account. Tương tự, login hôm qua không chứng minh account an toàn: attacker có thể đang sử dụng một session bị đánh cắp.
+Not logging in for 180 days **does not prove** an attacker controls the account. Likewise, logging in yesterday does not prove an account is safe: an attacker could be using a stolen session.
 
-Do đó cần kết hợp thời gian kể từ lần **xác thực tương tác thành công** gần nhất, loại account và mức đặc quyền, trạng thái MFA/passkey, session/refresh token/API credential còn hiệu lực, dấu hiệu password breach/reset/login bất thường, cùng nghĩa vụ hợp đồng và retention.
+Therefore, combine time since the last **successful interactive authentication**, account type and privilege tier, MFA/passkey status, active sessions/refresh tokens/API credentials, signs of password breaches/resets/anomalous logins, plus contractual and retention obligations.
 
-## 4. Xác định thế nào là “hoạt động”?
+## 4. Defining what counts as “activity”?
 
-Không nên chỉ dùng một trường `last_seen_at` mà không biết nó được cập nhật bởi hành động nào. Background refresh token hoặc đồng bộ ứng dụng có thể làm timestamp mới dù người dùng đã bỏ tài khoản.
+Do not rely on a single `last_seen_at` column without knowing what updates it. Background token refreshes or app syncs can bump the timestamp even when the user abandoned the account.
 
-| Timestamp / signal | Đo điều gì? | Dùng một mình để xác định người dùng còn hoạt động? |
+| Timestamp / signal | What does it measure? | Sufficient alone to decide the user is active? |
 | --- | --- | --- |
-| `last_interactive_auth_at` | Lần đăng nhập tương tác thành công gần nhất | Thường là tín hiệu nền tảng tốt |
-| `last_step_up_at` | Lần hoàn tất MFA/step-up gần nhất | Hữu ích với thao tác rủi ro cao |
-| `last_user_action_at` | Lần thao tác có ý nghĩa gần nhất sau đăng nhập | Có ích nếu định nghĩa event rõ |
-| `last_token_refresh_at` | Lần refresh token | Không; có thể do background job |
-| `last_api_token_use_at` | Lần dùng API key/access token | Phải tách machine identity và người dùng |
-| `last_session_seen_at` | Session còn được quan sát | Không chứng minh người dùng chủ động |
-| `last_password_change_at` | Lần thay password | Không phải tín hiệu hoạt động |
-| `last_profile_update_at` | Lần cập nhật hồ sơ | Không nhất thiết là hoạt động xác thực |
-| `last_successful_auth_at` | Lần xác thực thành công qua các phương thức | Hữu ích, nhưng cần phân biệt interactive và machine |
+| `last_interactive_auth_at` | Most recent successful interactive login | Usually a good baseline signal |
+| `last_step_up_at` | Most recent MFA/step-up completion | Useful for high-risk actions |
+| `last_user_action_at` | Most recent meaningful post-login action | Useful if events are clearly defined |
+| `last_token_refresh_at` | Token refresh time | No; may be background jobs |
+| `last_api_token_use_at` | API key/access token usage | Must separate machine identities from humans |
+| `last_session_seen_at` | Session still observed | Does not prove active human presence |
+| `last_password_change_at` | Password change time | Not an activity signal |
+| `last_profile_update_at` | Profile update time | Not necessarily authentication activity |
+| `last_successful_auth_at` | Successful authentication across methods | Useful, but must distinguish interactive vs. machine |
 
-Nếu policy muốn phát hiện **người dùng không còn đăng nhập**, dùng `last_interactive_auth_at`. Nếu muốn dọn **API key không dùng**, đo `last_api_token_use_at` theo từng key. Nếu muốn quản trị service account, theo dõi workload invocation và owner review.
+If policy aims to detect **users who no longer log in**, use `last_interactive_auth_at`. To clean up **unused API keys**, measure `last_api_token_use_at` per key. To govern service accounts, track workload invocations and owner reviews.
 
-Không cập nhật `last_interactive_auth_at` khi login thất bại, refresh token nền, nhận email hoặc gọi endpoint health check. Nếu không, dữ liệu inactivity sẽ mất ý nghĩa.
+Never update `last_interactive_auth_at` on failed logins, background token refreshes, incoming emails, or health-check calls. Otherwise, inactivity data loses meaning.
 
-## 5. Phân loại account trước khi đặt thời hạn
+## 5. Classify accounts before setting thresholds
 
-| Nhóm | Ví dụ | Điều cần cân nhắc |
+| Group | Examples | Considerations |
 | --- | --- | --- |
-| **Người dùng phổ thông** | Tài khoản cá nhân dùng ứng dụng hàng ngày | Thông báo, grace period, reactivation tự phục vụ |
-| **Người dùng theo mùa** | Dịch vụ thuế, tuyển sinh, bảo hiểm, du lịch | Chu kỳ sử dụng có thể theo quý/năm |
-| **Nhân viên** | Tài khoản doanh nghiệp | Đồng bộ HR lifecycle, nghỉ phép, nghỉ việc |
-| **Tài khoản đặc quyền** | Admin, operator, security owner | Review định kỳ, step-up, hạn chế quyền dormant |
-| **Service identity** | Workload, cron job, integration | Không dùng tương tác người dùng làm thước đo |
-| **Break-glass** | Tài khoản khẩn cấp | Giữ theo policy, kiểm thử và alert mọi lần dùng |
-| **Tài khoản thử nghiệm** | Demo, sandbox, temporary user | TTL ngắn, owner rõ, tự hết hạn có kiểm soát |
-| **Tài khoản pháp lý/retention** | Tài khoản cần bảo toàn dữ liệu | Có thể chặn login nhưng giữ record theo nghĩa vụ |
+| **Regular users** | Personal accounts used daily | Notices, grace period, self-service reactivation |
+| **Seasonal users** | Tax, admissions, insurance, travel services | Usage cycles may be quarterly/annual |
+| **Employees** | Enterprise accounts | Sync with HR lifecycle, leave, termination |
+| **Privileged accounts** | Admins, operators, security owners | Periodic review, step-up, restrict dormant privileges |
+| **Service identities** | Workloads, cron jobs, integrations | Never measure by human interaction |
+| **Break-glass** | Emergency accounts | Retain per policy, test, and alert on every use |
+| **Test accounts** | Demos, sandboxes, temporary users | Short TTL, clear owner, controlled auto-expiry |
+| **Legal/retention accounts** | Accounts under data preservation | May block login while retaining records per obligations |
 
-Một tài khoản theo mùa có thể không đăng nhập 10 tháng nhưng vẫn hợp lệ. Ngược lại, một tài khoản admin đăng nhập hàng tuần nhưng không có owner hiện hành vẫn là rủi ro.
+A seasonal account might go 10 months without logging in and remain legitimate. Conversely, an admin account logging in weekly without a current owner is still a risk.
 
-## 6. Thiết kế inactivity policy theo rủi ro
+## 6. Designing a risk-based inactivity policy
 
-Một policy cần xác định phạm vi account/tenant/môi trường; tín hiệu activity; thời hạn nhắc/review/hạn chế; ngoại lệ; kênh thông báo; yêu cầu reactivation; phạm vi session cần thu hồi; retention; audit và người phê duyệt.
+A policy must define account/tenant/environment scope; activity signals; warning/review/restriction timelines; exceptions; notification channels; reactivation requirements; session revocation scope; retention; auditing; and approvers.
 
-### Ví dụ thời hạn minh họa
+### Illustrative timeline
 
-| Mốc ví dụ | Hành động tham khảo |
+| Example milestone | Reference action |
 | --- | --- |
-| 60 ngày không có interactive login | Ghi nhận vào dashboard, kiểm tra owner/channel |
-| 75 ngày | Gửi nhắc nhở qua kênh đã xác minh |
-| 90 ngày | Gửi cảnh báo lần cuối, nêu ngày và cách giữ tài khoản |
-| 120 ngày | Chuyển sang dormant hoặc yêu cầu reactivation theo policy |
-| 180 ngày | Review đặc biệt/disable với nhóm account đã được duyệt |
+| 60 days without interactive login | Record on dashboard, verify owner/channel |
+| 75 days | Send reminder via verified channel |
+| 90 days | Send final warning stating date and how to keep the account |
+| 120 days | Transition to dormant or require reactivation per policy |
+| 180 days | Special review/disable for approved account cohorts |
 
-**Các mốc trên chỉ minh họa cách xây policy, không phải khuyến nghị phổ quát hoặc yêu cầu của tiêu chuẩn.** Tổ chức phải chọn theo chu kỳ sử dụng, mức rủi ro, nghĩa vụ pháp lý, loại tài khoản và khả năng hỗ trợ người dùng.
+**These milestones only illustrate how to structure a policy, not a universal recommendation or standard mandate.** Organizations must choose based on usage cycles, risk levels, legal obligations, account types, and user support capacity.
 
-Không áp cùng thời hạn cho service account, tài khoản theo mùa, break-glass và tài khoản admin. Cần policy version, owner, ngày review và ngoại lệ có thời hạn.
+Never apply the same threshold across service accounts, seasonal accounts, break-glass accounts, and admin accounts. Maintain policy versions, owners, review dates, and time-bound exceptions.
 
-## 7. Vòng đời tài khoản không hoạt động
+## 7. Inactive account lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Pending
-    Pending --> Active: Hoàn tất xác minh/onboarding
-    Active --> Active: Interactive login hợp lệ
-    Active --> Dormant: Đạt ngưỡng inactivity
-    Dormant --> Active: Reactivation được xác minh
-    Dormant --> Disabled: Hết grace period / review duyệt
-    Disabled --> Active: Admin hoặc recovery được ủy quyền
-    Disabled --> DeletionPending: Đến hạn retention và đủ điều kiện
-    DeletionPending --> Active: Hủy yêu cầu theo policy
-    DeletionPending --> Deleted: Xóa/ẩn danh hoàn tất
+    Pending --> Active: Complete verification/onboarding
+    Active --> Active: Valid interactive login
+    Active --> Dormant: Inactivity threshold reached
+    Dormant --> Active: Verified reactivation
+    Dormant --> Disabled: Grace period ends / review approved
+    Disabled --> Active: Admin or authorized recovery
+    Disabled --> DeletionPending: Retention due and eligible
+    DeletionPending --> Active: Request canceled per policy
+    DeletionPending --> Deleted: Deletion/anonymization complete
     Active --> Locked: Security lock
-    Locked --> Active: Hết lock hoặc xác minh
-    Active --> Suspended: Quyết định quản trị/sự cố
-    Suspended --> Active: Review và phê duyệt
+    Locked --> Active: Lock expires or verified
+    Active --> Suspended: Admin/incident decision
+    Suspended --> Active: Review and approval
 ~~~
 
-Một trạng thái tốt nên có **state**, **reason**, **changed_at/by**, **policy_version** và review/recovery metadata. Lưu reason riêng giúp login flow trả kết quả phù hợp mà không tiết lộ cho attacker, đồng thời giúp support/audit phân biệt dormant với account bị khóa vì điều tra.
+A sound state model records **state**, **reason**, **changed_at/by**, **policy_version**, and review/recovery metadata. Storing `reason` separately helps login flows return appropriate outcomes without leaking to attackers, while helping support/audits distinguish dormant accounts from investigative locks.
 
-## 8. Phát hiện tài khoản dormant bằng dữ liệu đúng
+## 8. Detecting dormant accounts with accurate data
 
-Truy vấn inventory khái niệm:
+Conceptual inventory query:
 
 ~~~sql
--- PSEUDOSQL: điều chỉnh theo schema, loại account và policy thật.
+-- PSEUDOSQL: adapt to actual schema, account types, and policy.
 SELECT
     account_id,
     account_type,
@@ -141,174 +141,174 @@ WHERE status = 'ACTIVE'
   AND COALESCE(last_interactive_auth_at, created_at) < :inactive_cutoff;
 ~~~
 
-`COALESCE` xử lý tài khoản chưa từng có interactive login bằng ngày tạo tài khoản; production cần **grace period riêng cho onboarding** để không vô hiệu hóa user mới chưa hoàn tất quy trình.
+`COALESCE` handles accounts that have never had an interactive login using their creation date; production needs a **separate onboarding grace period** so new users who have not finished setup are not deactivated prematurely.
 
-Truy vấn inventory chỉ tìm **ứng viên cần review**. Trước khi đổi trạng thái, xác minh timestamp UTC và login path; loại trừ service identity, break-glass và account theo mùa; kiểm tra owner, trạng thái nhân sự/tenant và ngoại lệ; đọc lại account version/activity trong transaction/CAS; tạo audit event và kế hoạch thu hồi session/credential.
+An inventory query only identifies **candidates for review**. Before changing state, verify UTC timestamps and login paths; exclude service identities, break-glass, and seasonal accounts; check owners, HR/tenant status, and exceptions; re-read account version/activity inside a transaction/CAS; and emit audit events alongside a session/credential revocation plan.
 
-Scheduler chạy định kỳ phải **idempotent**: chạy lại không gửi spam, tăng auth version nhiều lần hoặc tạo nhiều event chuyển trạng thái cho cùng một account.
+Periodic schedulers must be **idempotent**: re-running must not spam notifications, increment auth version repeatedly, or emit duplicate state-transition events for the same account.
 
-## 9. Cảnh báo trước khi chuyển dormant hoặc disabled
+## 9. Warning before transitioning to dormant or disabled
 
-Thông báo trước giúp người dùng nhận ra tài khoản sắp bị hạn chế và có cơ hội xử lý:
+Advance notifications help users realize their account is nearing restriction and act:
 
-1. **Thông báo đầu:** nêu lý do, mốc hoạt động được ghi nhận và thời hạn dự kiến.
-2. **Nhắc lại:** gửi gần grace-period end qua kênh đã xác minh, có giới hạn tần suất.
-3. **Thông báo chuyển trạng thái:** giải thích quyền nào bị ảnh hưởng, dữ liệu được giữ thế nào và cách reactivation.
-4. **Xác nhận sau reactivation:** báo thay đổi bảo mật qua kênh đã đăng ký trước đó nếu phù hợp.
+1. **Initial notice:** state reason, last recorded activity milestone, and projected deadline.
+2. **Reminder:** send near the end of the grace period via verified channels with frequency limits.
+3. **Transition notice:** explain which access is affected, how data is retained, and how to reactivate.
+4. **Post-reactivation confirmation:** report security changes via previously registered channels where appropriate.
 
-Nội dung nên có tên dịch vụ, lý do chung, ngày dự kiến chuyển trạng thái, domain chính thức, cách xác minh và kênh support. **Không gửi password/verifier**, không đưa bearer token dài hạn vào URL tracking, không gửi reset link tới email mới vừa được đổi trong phiên đáng ngờ và không tiết lộ account existence qua khác biệt phản hồi.
+Messages should include service name, general reason, projected transition date, official domain, verification steps, and support channels. **Never send passwords/verifiers**, never embed long-lived bearer tokens in tracking URLs, never send reset links to a newly changed email from a suspicious session, and never leak account existence via differing responses.
 
-Email chỉ là kênh thông báo; **không tự nó chứng minh người đang đọc là chủ tài khoản**.
+Email is only a notification channel; **it does not by itself prove the reader is the account owner**.
 
-## 10. Login vào một tài khoản dormant
+## 10. Logging into a dormant account
 
 ~~~mermaid
 flowchart TD
     A["Login request"] --> B["Rate limit + resolve account"]
-    B --> C["Đọc state, verifier và auth_version"]
-    C --> D{"Account có được phép thử xác thực?"}
-    D -->|"Không"| E["Response chung; không cấp session"]
-    D -->|"Có"| F["Verify theo scheme/cost đã lưu"]
-    F --> G{"Password đúng?"}
-    G -->|"Không"| H["Từ chối + event phù hợp"]
-    G -->|"Có"| I{"Dormant policy yêu cầu reactivation?"}
-    I -->|"Có"| J["Step-up/MFA/owner recovery"]
-    I -->|"Không"| K["Kiểm tra account state và credential version"]
-    J --> L{"Reactivation hợp lệ?"}
-    L -->|"Không"| M["Không cấp session; hỗ trợ recovery"]
-    L -->|"Có"| K
+    B --> C["Read state, verifier, and auth_version"]
+    C --> D{"Account allowed to attempt auth?"}
+    D -->|"No"| E["Generic response; no session issued"]
+    D -->|"Yes"| F["Verify using stored scheme/cost"]
+    F --> G{"Password correct?"}
+    G -->|"No"| H["Reject + appropriate event"]
+    G -->|"Yes"| I{"Dormant policy requires reactivation?"}
+    I -->|"Yes"| J["Step-up/MFA/owner recovery"]
+    I -->|"No"| K["Check account state and credential version"]
+    J --> L{"Reactivation valid?"}
+    L -->|"No"| M["No session issued; recovery guidance"]
+    L -->|"Yes"| K
     K --> N["CAS state/activity + session policy"]
-    N --> O["Rehash nếu cần, chỉ sau verify đúng"]
-    O --> P["Cấp session sau khi commit và đủ auth"]
+    N --> O["Rehash if needed, only after valid verify"]
+    O --> P["Issue session after commit and full auth"]
 ~~~
 
-**Không cấp session trước rồi mới kiểm tra account dormant.** Nếu policy yêu cầu reactivation hoặc step-up, phải hoàn tất trước khi phát hành phiên có quyền sử dụng.
+**Never issue a session first and check dormant status later.** If policy requires reactivation or step-up, complete it before granting an actionable session.
 
-Nếu account bị **suspended vì security incident hoặc legal hold**, không được tự động kích hoạt chỉ vì password đúng. Lý do trạng thái và quyền quyết định reactivation phải được kiểm tra riêng.
+If an account is **suspended due to a security incident or legal hold**, never auto-reactivate merely because the password matches. Status reasons and reactivation authority must be checked separately.
 
-Endpoint login thường cần response chung cho các trường hợp không xác thực được, tránh tiết lộ account có tồn tại hoặc trạng thái cụ thể. Event nội bộ vẫn phải phân biệt `invalid_credentials`, `dormant_reactivation_required`, `disabled`, `locked`, `suspended` và lỗi dependency.
+Login endpoints generally need generic responses for failed authentications to avoid disclosing account existence or specific status. Internal events must still distinguish `invalid_credentials`, `dormant_reactivation_required`, `disabled`, `locked`, `suspended`, and dependency errors.
 
-## 11. Tái kích hoạt an toàn
+## 11. Safe reactivation
 
-Reactivation là một **thay đổi trạng thái bảo mật**, không chỉ là đổi một cột status:
+Reactivation is a **security state transition**, not merely flipping a status column:
 
-1. Xác minh người dùng bằng phương thức còn hiệu lực: password đúng và MFA/passkey nếu policy yêu cầu.
-2. Nếu factor cũ không còn dùng được, đi qua recovery đã được thiết kế; không cho support tự đặt lại không kiểm chứng.
-3. Kiểm tra dấu hiệu takeover, password breach, recovery-channel change và session bất thường.
-4. Xác nhận account vẫn thuộc tenant/organization và owner hợp lệ.
-5. Nếu cần, yêu cầu password mới và enforce policy/denylist.
-6. Cập nhật trạng thái, auth generation và activity bằng transaction/CAS.
-7. Thu hồi session/refresh token cũ; đánh giá API keys và grants liên quan.
-8. Tạo audit event và gửi thông báo bảo mật qua kênh đã đăng ký trước đó.
+1. Verify the user via valid methods: correct password plus MFA/passkey if required by policy.
+2. If old factors are unusable, go through designed recovery; do not let support reset without verification.
+3. Check for takeover signs, password breaches, recovery-channel changes, and anomalous sessions.
+4. Confirm the account still belongs to the tenant/organization and a valid owner.
+5. If needed, require a new password and enforce policy/denylist.
+6. Update status, auth generation, and activity via transaction/CAS.
+7. Revoke old sessions/refresh tokens; evaluate related API keys and grants.
+8. Create an audit event and send a security notice via previously registered channels.
 
-Nếu account dormant quay lại với yêu cầu thay email/phone rồi dùng kênh mới đó để reset password ngay, attacker có thể đã chiếm quyền trước khi reactivation. Cần xác minh qua **kênh đã đăng ký từ trước**, factor độc lập hoặc quy trình support có phê duyệt và thời gian chờ theo rủi ro.
+If a dormant account returns requesting an email/phone change and immediately uses that new channel to reset the password, an attacker may have seized control before reactivation. Verify through **previously registered channels**, independent factors, or an approved support workflow with a risk-based waiting period.
 
-## 12. Password hashing và credential legacy của account dormant
+## 12. Password hashing and legacy credentials on dormant accounts
 
-Một account không đăng nhập trong nhiều năm có thể vẫn lưu verifier tạo bằng bcrypt cost cũ, PBKDF2 iteration count thấp, scrypt parameters cũ, Argon2id cost đã lỗi thời hoặc format không còn được reader hỗ trợ.
+An account inactive for years may hold a verifier built with legacy bcrypt cost, low PBKDF2 iterations, old scrypt parameters, outdated Argon2id cost, or a format no longer supported by current readers.
 
-Khi account quay lại:
+When the account returns:
 
-1. Đọc scheme/version/cost và Unicode rule từ **record**.
-2. Kiểm tra format và cost nằm trong reader allowlist trước khi chạy KDF.
-3. Verify bằng đúng tham số đã dùng để tạo verifier cũ.
-4. Nếu password đúng và record cần nâng cấp, tạo verifier mới với writer policy hiện tại và salt mới.
-5. Cập nhật bằng CAS; không ghi đè một password reset/change đang diễn ra.
-6. Hoàn tất reactivation/MFA/account-state check trước khi cấp session.
+1. Read scheme/version/cost and Unicode rules from the **record**.
+2. Confirm format and cost are inside the reader allowlist before running the KDF.
+3. Verify using the exact parameters used to create the old verifier.
+4. If the password matches and the record needs upgrading, generate a new verifier with the current writer policy and a fresh salt.
+5. Update via CAS; do not overwrite a concurrent password reset/change.
+6. Complete reactivation/MFA/account-state checks before issuing a session.
 
-**Không thể rehash offline mọi account dormant chỉ từ verifier cũ.** Password KDF không giải ngược được plaintext. Nếu reader cũ đã bị loại bỏ vì rủi ro hoặc không còn tương thích, dùng quy trình reset/credential recovery có xác minh thay vì thử fallback sang SHA-256.
+**You cannot offline-rehash all dormant accounts from old verifiers alone.** Password KDFs cannot invert plaintexts. If an old reader was retired due to risk or incompatibility, use a verified reset/credential recovery workflow rather than falling back to SHA-256.
 
-Không được làm password verifier yếu hơn để người dùng cũ dễ đăng nhập hoặc để tiết kiệm tài nguyên. Nếu KDF cost cũ còn trong allowlist, verify theo record rồi nâng; nếu không còn được chấp nhận, yêu cầu reset an toàn.
+Never weaken password verifiers to make it easier for old users to log in or to save resources. If the legacy KDF cost remains in the allowlist, verify per record and upgrade; if no longer accepted, require a secure reset.
 
-## 13. Session, refresh token và trusted devices
+## 13. Sessions, refresh tokens, and trusted devices
 
-Người dùng có thể không login tương tác nhưng **session hoặc refresh token vẫn còn hiệu lực**. Khi chuyển account sang dormant/disabled, xét mọi credential cấp quyền:
+A user might not log in interactively while **sessions or refresh tokens remain active**. When transitioning an account to dormant/disabled, review all authority-granting credentials:
 
-| Loại | Cần làm gì khi chuyển trạng thái? |
+| Type | What to do on state transition? |
 | --- | --- |
-| **Web session** | Revoke session theo account/policy |
-| **Refresh token** | Revoke token family hoặc tăng auth version |
-| **Access token dạng JWT** | Hiểu TTL, introspection hoặc revocation strategy; token tự chứa có thể còn hợp lệ tới expiry |
-| **Remember-me cookie** | Hủy token/digest và cookie theo policy |
-| **Trusted device** | Thu hồi hoặc yêu cầu đăng ký lại khi reactivation |
-| **Personal access token (PAT)** | Kiểm kê scope, owner và lần sử dụng; revoke khi account disabled |
-| **OAuth grant** | Thu hồi consent/token nếu account hoặc integration không còn hợp lệ |
-| **Recovery code** | Vô hiệu code cũ khi reset factor/credential theo policy |
-| **API key** | Xử lý riêng theo key owner, scope và dependency |
+| **Web session** | Revoke sessions per account/policy |
+| **Refresh token** | Revoke token families or increment auth version |
+| **JWT access token** | Understand TTL, introspection, or revocation strategy; self-contained tokens may remain valid until expiry |
+| **Remember-me cookie** | Invalidate token/digest and cookie per policy |
+| **Trusted device** | Revoke or require re-registration on reactivation |
+| **Personal access token (PAT)** | Inventory scope, owner, and usage; revoke when account is disabled |
+| **OAuth grant** | Revoke consent/tokens if account or integration is no longer valid |
+| **Recovery code** | Invalidate old codes on factor/credential reset per policy |
+| **API key** | Handle separately by key owner, scope, and dependencies |
 
-Một thiết kế có thể lưu `auth_version` trong account và gắn version đó vào session/token. Khi disable hoặc reset credential, tăng version; request tiếp theo so sánh version hiện hành hoặc dùng cơ chế revocation tương đương.
+A design may store `auth_version` on the account and embed that version in sessions/tokens. On disablement or credential reset, increment the version; subsequent requests compare against the current version or use an equivalent revocation mechanism.
 
-JWT offline verification không tự biết DB đã đổi version nếu không có introspection, denylist, key/session version check hoặc TTL ngắn. **Đừng tuyên bố đã revoke mọi access token nếu hệ thống chỉ xóa refresh token nhưng access JWT còn sống.**
+Offline JWT verification does not automatically learn that the DB changed versions without introspection, denylists, key/session version checks, or short TTLs. **Never claim all access tokens are revoked if the system only deleted refresh tokens while access JWTs remain alive.**
 
-Khi account chuyển disabled, cần phát lệnh revoke chủ động và có retry/monitoring. Không chờ người dùng login lại mới xử lý session cũ.
+When an account becomes disabled, actively issue revocations with retries and monitoring. Do not wait for the next login to clean up old sessions.
 
-## 14. Service account và machine identity không giống tài khoản người dùng
+## 14. Service accounts and machine identities differ from human accounts
 
-Service account có thể không có interactive login: cron job chạy hàng tháng, tích hợp kế toán chạy cuối quý, workload chỉ chạy khi có event, backup/DR identity hoặc API client theo mùa. Nếu dùng `last_interactive_auth_at` để disable các account này, hệ thống có thể làm ngừng dịch vụ hợp lệ.
+Service accounts may have no interactive logins: monthly cron jobs, quarter-end accounting integrations, event-driven workloads, backup/DR identities, or seasonal API clients. Disabling these based on `last_interactive_auth_at` can break legitimate services.
 
-Quản trị service identity cần:
+Governing service identities requires:
 
-- **Owner cá nhân/nhóm**, mục đích, hệ thống phụ thuộc và contact vận hành.
-- Workload identity/short-lived credential khi nền tảng hỗ trợ.
-- `last_token_use_at` hoặc workload invocation, scope và audience.
-- Review quyền và owner định kỳ, không chỉ nhìn lần đăng nhập cuối.
-- Kế hoạch rotate key/secret và decommission.
-- Tách machine principal khỏi user account và không cho service account đăng nhập tương tác.
-- Lịch vận hành/maintenance window được phê duyệt cho account theo mùa.
+- **Individual/team owner**, purpose, dependent systems, and operational contact.
+- Workload identity/short-lived credentials where platform-supported.
+- `last_token_use_at` or workload invocation, scope, and audience.
+- Periodic permission and owner reviews, not just last-login checks.
+- Key/secret rotation and decommissioning plans.
+- Separating machine principals from user accounts and blocking interactive login for service accounts.
+- Approved operational/maintenance windows for seasonal accounts.
 
-### Break-glass identity
+### Break-glass identities
 
-Break-glass có thể rất ít được sử dụng nhưng cần tồn tại để phục hồi sự cố. Không tự động xóa vì không có login lâu ngày. Hãy giữ trong quy trình đặc biệt, kiểm soát quyền/MFA, kiểm tra định kỳ khả năng truy cập, alert mọi lần sử dụng và xác nhận owner/secret custody.
+Break-glass accounts are rarely used yet needed for incident recovery. Never auto-delete them for long login inactivity. Keep them in a dedicated workflow with strict access/MFA controls, periodic access checks, alerts on every use, and verified owner/secret custody.
 
-## 15. Tài khoản đặc quyền và nhân viên rời tổ chức
+## 15. Privileged accounts and departing employees
 
-Account admin dormant có rủi ro lớn vì quyền có thể còn rộng dù người sở hữu không còn dùng. Với nhân viên:
+Dormant admin accounts carry high risk because broad privileges may persist after the owner stops using them. For employees:
 
-- Đồng bộ vòng đời từ hệ thống nhân sự/identity provider đáng tin.
-- Khi nghỉ việc/chuyển vai trò, vô hiệu hóa theo quy trình offboarding, **không chờ inactivity threshold**.
-- Thu hồi session, refresh token, PAT, OAuth grants và quyền quản trị.
-- Kiểm kê tài khoản phụ, local account, break-glass access và service ownership.
-- Chuyển owner của service identity; không xóa credential đang dùng bởi workload trước khi có migration.
-- Review nhóm admin định kỳ và yêu cầu step-up cho thao tác nhạy cảm.
+- Sync lifecycles from trusted HR/identity provider systems.
+- On departure/role change, disable via offboarding workflows—**do not wait for inactivity thresholds**.
+- Revoke sessions, refresh tokens, PATs, OAuth grants, and admin privileges.
+- Inventory secondary accounts, local accounts, break-glass access, and service ownership.
+- Transfer ownership of service identities; never delete credentials used by active workloads before migrating.
+- Review admin groups periodically and require step-up for sensitive actions.
 
-**Inactivity policy không thay quy trình offboarding.** Một nhân viên rời tổ chức hôm nay có thể có login gần đây hôm qua; account vẫn cần vô hiệu hóa theo sự kiện nhân sự.
+**Inactivity policies do not replace offboarding.** An employee leaving today may have logged in yesterday; the account still must be disabled upon the HR event.
 
-## 16. Password policy, breached password và reactivation
+## 16. Password policy, breached passwords, and reactivation
 
-Khi user tái kích hoạt, hệ thống có thể yêu cầu đổi password nếu verifier dùng scheme/cost không còn được phép, có bằng chứng password bị lộ, account bị compromise/reset bắt buộc, người dùng không còn kiểm soát factor cũ hoặc policy yêu cầu sau một incident cụ thể.
+When a user reactivates, the system may require a password change if the verifier uses a disallowed scheme/cost, there is evidence of password exposure, the account suffered compromise/forced reset, the user lost old factors, or policy requires it after a specific incident.
 
-Không nên mặc định **ép đổi password định kỳ chỉ vì tài khoản dormant** nếu không có risk signal hoặc yêu cầu cụ thể. Ép đổi quá thường xuyên có thể khiến người dùng chọn password dễ đoán hoặc tái sử dụng. Thay vào đó, dùng password dài, denylist, MFA/passkey và đổi password khi có bằng chứng compromise hoặc thay đổi rủi ro.
+Do not by default **force periodic password changes solely because an account went dormant** without a risk signal or specific requirement. Overly frequent forced changes push users toward predictable or reused passwords. Instead, use long passwords, denylists, MFA/passkeys, and rotate passwords on compromise evidence or risk changes.
 
-Nếu user được phép giữ password cũ, vẫn phải verify đúng KDF record. Nếu tạo password mới, dùng writer policy hiện tại, salt mới, giới hạn input và denylist. Không cho admin ghi plaintext hoặc một hash tùy ý trực tiếp vào DB.
+If the user is permitted to keep their old password, still verify the KDF record properly. If creating a new password, apply current writer policy, fresh salt, input bounds, and denylists. Never let admins write plaintext or arbitrary hashes directly into the DB.
 
-## 17. Thông báo, privacy và quyền của người dùng
+## 17. Notifications, privacy, and user rights
 
-Lịch sử login, thời điểm hoạt động, thiết bị và thông tin recovery có thể là dữ liệu cá nhân. Inactivity policy nên minh bạch về hoạt động được tính, thời gian cảnh báo, hệ quả dự kiến và cách đính chính timestamp sai. Không thu thập thiết bị/vị trí quá mức chỉ để chứng minh người dùng còn hoạt động.
+Login history, activity timestamps, devices, and recovery info can constitute personal data. Inactivity policies should transparently explain what activity counts, warning timelines, expected consequences, and how to correct wrong timestamps. Avoid excessive device/location tracking solely to prove user activity.
 
-Đặt retention cho event/metadata inactivity; hỗ trợ export/delete theo quyền và nghĩa vụ áp dụng; hạn chế ai được xem danh sách dormant account và lý do trạng thái.
+Set retention for inactivity events/metadata; support export/deletion per applicable rights and obligations; restrict who can view dormant account lists and status reasons.
 
-Danh sách account không hoạt động có thể giúp attacker tìm mục tiêu ít được giám sát. Chỉ role quản trị phù hợp mới nên xem danh sách, với audit và mục đích cụ thể. Dashboard phổ thông có thể hiển thị số lượng aggregate thay vì email/username.
+Lists of inactive accounts can help attackers find unmonitored targets. Only authorized admin roles should view those lists, with auditing and defined purpose. General dashboards can show aggregate counts rather than emails/usernames.
 
-## 18. Retention và xóa tài khoản không hoạt động
+## 18. Retention and deleting inactive accounts
 
-Không nên tự động xóa account chỉ dựa vào một timestamp. Trước khi xóa cần xét nghĩa vụ lưu trữ theo luật/hợp đồng/kiểm toán, dữ liệu giao dịch cần giữ, yêu cầu xóa của người dùng, liên kết tenant, legal hold, fraud investigation, backup/replica/CDC và khả năng khôi phục trong grace period.
+Never auto-delete an account based solely on one timestamp. Before deletion, evaluate legal/contractual/audit retention obligations, transaction records to preserve, user deletion requests, tenant links, legal holds, fraud investigations, backups/replicas/CDC, and grace-period recovery.
 
-Có thể **disable quyền đăng nhập** nhưng vẫn giữ dữ liệu cần thiết theo retention. Ngược lại, khi đã đến hạn xóa, cần xóa/ẩn danh credential và dữ liệu cá nhân theo chính sách, không chỉ đặt `status='DELETED'` trong khi verifier/token còn ở bảng hoặc bản sao khác.
+You can **disable login access** while retaining required data under retention rules. Conversely, once deletion is due, erase/anonymize credentials and personal data per policy—do not merely set `status='DELETED'` while verifiers/tokens linger in other tables or copies.
 
-Một số hệ thống cần giữ tombstone hoặc transaction record nhưng xóa password verifier, reset token, session và identifier không còn cần thiết. Thiết kế phải nêu rõ trường được giữ/xóa, thời hạn backup, cách ngăn restore làm sống lại credential đã xóa và cách xử lý account tạo lại với cùng email/username.
+Some systems must keep tombstones or transaction records while purging password verifiers, reset tokens, sessions, and unneeded identifiers. Designs must specify kept vs. deleted fields, backup lifetimes, how to stop restores from resurrecting deleted credentials, and how re-registration with the same email/username is handled.
 
-## 19. Database state transition và race condition
+## 19. Database state transitions and race conditions
 
-Scheduler inactivity có thể chạy đồng thời với login. Nếu job đọc `last_interactive_auth_at` cũ rồi cập nhật trạng thái sau khi người dùng vừa đăng nhập, account active có thể bị chuyển dormant nhầm.
+Inactivity schedulers can run concurrently with logins. If a job reads a stale `last_interactive_auth_at` and updates state right after a user logs in, an active account can be marked dormant by mistake.
 
 ~~~text
-T0: Scheduler đọc account ACTIVE, last_interactive_auth_at đã quá hạn.
-T1: Người dùng đăng nhập hợp lệ; auth service cập nhật last_interactive_auth_at.
-T2: Scheduler dùng snapshot cũ, đổi status thành DORMANT.
-T3: Người dùng vừa login xong lại bị vô hiệu hóa hoặc session bị revoke.
+T0: Scheduler reads ACTIVE account; last_interactive_auth_at is past cutoff.
+T1: User logs in validly; auth service updates last_interactive_auth_at.
+T2: Scheduler uses stale snapshot, sets status to DORMANT.
+T3: User who just logged in gets deactivated or has session revoked.
 ~~~
 
-### Dùng optimistic concurrency/CAS
+### Using optimistic concurrency / CAS
 
 ~~~sql
 UPDATE accounts
@@ -323,72 +323,72 @@ WHERE account_id = :account_id
   AND last_interactive_auth_at < :inactive_cutoff;
 ~~~
 
-Ứng dụng phải kiểm tra số dòng cập nhật. Nếu 0 dòng, account đã đổi hoặc không còn đủ điều kiện; đọc lại trước khi quyết định. Với account chưa từng login, cần điều kiện riêng dựa trên `created_at` và onboarding grace period.
+The application must check affected row count. If 0 rows, the account changed or is no longer eligible; re-read before deciding. For accounts that have never logged in, add a separate condition based on `created_at` and the onboarding grace period.
 
-### Transaction và outbox
+### Transactions and outbox
 
-Chuyển trạng thái account thường kéo theo revoke session, refresh token và API grants. Một mẫu:
+Account state transitions typically trigger revocation of sessions, refresh tokens, and API grants. One pattern:
 
-1. Transaction cập nhật state/auth version bằng CAS.
-2. Trong **cùng transaction**, ghi outbox event `account.dormant` hoặc `account.disabled`.
-3. Worker phát event idempotent tới session/token services.
-4. Consumer revoke theo account/auth version và lưu kết quả.
-5. Metric/alert theo dõi event lag, retry và revoke failure.
+1. Transaction updates state/auth version via CAS.
+2. Within the **same transaction**, write an outbox event `account.dormant` or `account.disabled`.
+3. Worker delivers events idempotently to session/token services.
+4. Consumers revoke by account/auth version and persist results.
+5. Metrics/alerts monitor event lag, retries, and revocation failures.
 
-Nếu outbox chưa phát hoặc consumer lỗi, account đã đổi state nhưng một số token có thể còn hiệu lực; cần **retry và cảnh báo**, không báo thành công toàn bộ khi chưa có bằng chứng.
+If the outbox has not published or a consumer fails, the account changed state while some tokens may still work; **retry and alert**, never report full success without verification.
 
-## 20. Login thành công đồng thời với deactivation
+## 20. Successful login racing with deactivation
 
-Ngoài scheduler, login cũng phải bảo vệ trạng thái:
+Beyond the scheduler, login must also guard state:
 
-- Đọc `status`, `auth_version` và verifier.
-- Verify password theo record.
-- Ở bước cuối, kiểm tra lại state/version trong transaction hoặc cơ chế tương đương.
-- Chỉ tạo session nếu account vẫn được phép và auth generation không đổi.
-- Cập nhật `last_interactive_auth_at` cùng commit phù hợp.
+- Read `status`, `auth_version`, and verifier.
+- Verify password per record.
+- At the final step, recheck state/version inside a transaction or equivalent mechanism.
+- Issue a session only if the account remains permitted and auth generation has not changed.
+- Update `last_interactive_auth_at` in the same appropriate commit.
 
-Nếu scheduler chuyển dormant trước khi bước cuối của login commit, login phải nhận ra version/state đã đổi và **không cấp session** cho tới khi reactivation được hoàn tất. Nếu login commit trước, scheduler phải thấy timestamp mới hoặc CAS thất bại.
+If the scheduler marked dormant before login's final commit, login must detect the changed version/state and **refuse to issue a session** until reactivation completes. If login commits first, the scheduler sees the newer timestamp or fails CAS.
 
-**Không dựa vào thứ tự thời gian ở application server** để giải quyết race. Dùng version/lock/transaction và trạng thái authoritative trong DB.
+**Never rely on application-server timing order** to resolve races. Use versions/locks/transactions and authoritative DB state.
 
-## 21. Alert và telemetry cho inactive account
+## 21. Alerts and telemetry for inactive accounts
 
-| Event | Mục đích |
+| Event | Purpose |
 | --- | --- |
-| `account.inactivity.warning_sent` | Theo dõi thông báo đã gửi |
-| `account.dormant_marked` | Ghi nhận chuyển sang dormant |
-| `account.disabled` | Ghi nhận vô hiệu hóa |
-| `account.reactivation_started` | Bắt đầu luồng khôi phục |
-| `account.reactivated` | Hoàn tất xác minh và kích hoạt lại |
-| `account.reactivation_denied` | Bị từ chối theo policy |
-| `account.session_revocation_requested` | Bắt đầu thu hồi phiên |
-| `account.session_revocation_completed` | Xác nhận thu hồi |
-| `account.credential_rehashed` | Verifier được nâng sau login hợp lệ |
-| `account.password_reset_completed` | Reset hoàn tất |
-| `account.owner_review_overdue` | Service/admin identity quá hạn review |
+| `account.inactivity.warning_sent` | Track sent warnings |
+| `account.dormant_marked` | Record transition to dormant |
+| `account.disabled` | Record disablement |
+| `account.reactivation_started` | Reactivation flow started |
+| `account.reactivated` | Verification and reactivation completed |
+| `account.reactivation_denied` | Denied per policy |
+| `account.session_revocation_requested` | Session revocation initiated |
+| `account.session_revocation_completed` | Revocation confirmed |
+| `account.credential_rehashed` | Verifier upgraded after valid login |
+| `account.password_reset_completed` | Reset completed |
+| `account.owner_review_overdue` | Service/admin identity review overdue |
 
-Alert khi có lượng lớn account chuyển dormant/disabled trong thời gian ngắn; scheduler chạy với policy version mới chưa được duyệt; reactivation failure tăng; account đặc quyền dormant vừa login/mở lại; account dormant đổi recovery factor rồi tạo session; session revoke lỗi hoặc outbox backlog; service account lâu không dùng đột nhiên gọi API nhạy cảm.
+Alert when large volumes of accounts turn dormant/disabled suddenly; scheduler runs with an unapproved policy version; reactivation failures spike; a dormant privileged account logs in/reopens; a dormant account changes recovery factors and creates a session; session revocation fails or outbox backlogs; or a long-unused service account suddenly calls sensitive APIs.
 
-Không ghi password, full verifier, reset token hoặc session token vào event. Dùng account reference có kiểm soát, event ID và metadata trạng thái.
+Never record passwords, full verifiers, reset tokens, or session tokens in events. Use controlled account references, event IDs, and status metadata.
 
-## 22. Tránh account enumeration và notification abuse
+## 22. Avoiding account enumeration and notification abuse
 
-Inactive policy có thể vô tình tạo endpoint giúp attacker kiểm tra account: form “kiểm tra email còn hoạt động không” trả lời khác nhau; login trả `ACCOUNT_DORMANT` chỉ với email tồn tại; API reset nói rõ account disabled hay dormant; notification endpoint cho biết có gửi email hay không.
+Inactivity policies can inadvertently create endpoints letting attackers probe accounts: “check if email is active” forms returning different answers; login returning `ACCOUNT_DORMANT` only for existing emails; reset APIs distinguishing disabled vs. dormant accounts; or notification endpoints revealing whether an email was sent.
 
-Biện pháp:
+Mitigations:
 
-- Dùng phản hồi công khai chung cho yêu cầu chưa xác thực.
-- Giữ lý do chi tiết trong telemetry nội bộ có kiểm soát.
-- Rate limit theo source và pseudonymous identifier.
-- Không để attacker gửi spam “nhắc nhở inactive” tới nạn nhân.
-- Không tiết lộ ngày đăng nhập gần nhất cho người chưa xác minh.
-- Link reactivation có purpose, TTL và chống replay; không đặt raw token vào analytics.
+- Use generic public responses for unauthenticated requests.
+- Keep detailed reasons in controlled internal telemetry.
+- Rate limit by source and pseudonymous identifier.
+- Prevent attackers from spamming “inactivity reminders” to victims.
+- Never reveal last login dates to unverified callers.
+- Reactivation links need purpose, TTL, and replay protection; keep raw tokens out of analytics.
 
-**Một tài khoản dormant vẫn là dữ liệu có thể nhạy cảm**; không công khai danh sách hoặc trạng thái cho người lạ.
+**A dormant account is still potentially sensitive data**; never expose lists or statuses to strangers.
 
-## 23. Python minh họa: đánh giá ứng viên inactivity
+## 23. Illustrative Python: evaluating inactivity candidates
 
-Ví dụ sau **chỉ phân loại để review**, không trực tiếp disable account. Nó loại service identity khỏi policy người dùng và dùng timestamp có timezone. Những ngày trong ví dụ là tham số minh họa, không phải mặc định production.
+The example below **only classifies accounts for review**; it does not directly disable accounts. It excludes service identities from human policy and uses timezone-aware timestamps. Day counts in the example are illustrative parameters, not production defaults.
 
 ~~~python
 from dataclasses import dataclass
@@ -481,132 +481,132 @@ decision = evaluate_inactivity(account, demo_now, policy)
 assert decision == "deactivation_review_required"
 ~~~
 
-### Giới hạn của ví dụ
+### Limitations of this example
 
-- Không truy vấn DB, không gửi email và **không đổi trạng thái**.
-- Không thay thế việc loại trừ tài khoản theo mùa, nhân viên nghỉ phép, tenant hoặc legal hold.
-- Không tự động revoke session/API key; các thao tác đó cần transaction/outbox và kiểm tra kết quả.
-- Dùng `last_interactive_auth_at`, không dùng background token refresh làm activity.
-- Cần onboarding grace period riêng cho account chưa từng đăng nhập.
-- Policy và ngày chỉ là dữ liệu demo; production cần phê duyệt và review.
+- Does not query a DB, send emails, or **change state**.
+- Does not replace exclusions for seasonal accounts, employees on leave, tenants, or legal holds.
+- Does not automatically revoke sessions/API keys; those require transactions/outbox and result verification.
+- Uses `last_interactive_auth_at`, not background token refreshes, as activity.
+- Requires a separate onboarding grace period for accounts that have never logged in.
+- Policies and dates are demo data; production requires approval and review.
 
-## 24. Kiểm thử inactivity policy và reactivation
+## 24. Testing inactivity policies and reactivation
 
-| Nhóm test | Trường hợp | Kết quả mong đợi |
+| Test group | Case | Expected outcome |
 | --- | --- | --- |
-| **Boundary** | Đúng trước/sau `warn_after` | Chuyển đúng mức cảnh báo |
-| **Review threshold** | Đúng `review_after` | Đưa vào review, không tự xóa |
-| **Never logged in** | Account mới chưa interactive login | Áp onboarding grace period |
-| **Timezone** | Timestamp UTC và offset khác nhau | So sánh cùng instant, không lệch ngày |
-| **Future timestamp** | Last auth nằm trong tương lai | Data-quality alert |
-| **Service identity** | Không có interactive login | Không áp policy human account |
-| **Break-glass** | Account hiếm dùng | Không tự động disable; review riêng |
-| **Seasonal exception** | Có exception được duyệt | Không bị job vô hiệu hóa |
-| **Login race** | Login thành công cùng lúc inactivity job | CAS/transaction bảo đảm kết quả nhất quán |
-| **Reactivation** | Password/MFA hợp lệ | State đổi đúng, audit được ghi |
-| **Suspended account** | Password đúng nhưng security hold còn hiệu lực | Không tự re-enable |
-| **Legacy KDF** | Account dormant dùng hash cũ còn được hỗ trợ | Verify theo metadata cũ rồi rehash nếu hợp lệ |
-| **Unsupported verifier** | Scheme/cost bị loại bỏ | Recovery/reset, không downgrade |
-| **Session revoke** | Account chuyển disabled | Session/refresh/API credential xử lý theo policy |
-| **JWT TTL** | Access token tự chứa đã phát hành | Revocation behavior đúng với thiết kế thực |
-| **Outbox failure** | Session service tạm unavailable | Retry, alert; không tuyên bố revoke hoàn tất |
-| **Notification** | Job chạy lại nhiều lần | Không spam thông báo trùng |
-| **Enumeration** | Email có/không có account | Response công khai không tiết lộ trạng thái |
-| **Audit** | Admin override/reactivation | Có actor, reason, approval và timestamp |
-| **Deletion** | Đến hạn retention/legal hold | Xóa/giữ đúng theo policy và kiểm tra backup |
+| **Boundary** | Just before/after `warn_after` | Transitions to exact warning tier |
+| **Review threshold** | Exactly at `review_after` | Queued for review, not auto-deleted |
+| **Never logged in** | New account with no interactive login | Onboarding grace period applied |
+| **Timezone** | UTC and offset timestamps | Compares same instant, no day drift |
+| **Future timestamp** | Last auth in the future | Data-quality alert |
+| **Service identity** | No interactive login | Human account policy not applied |
+| **Break-glass** | Rarely used account | Not auto-disabled; separate review |
+| **Seasonal exception** | Approved exception present | Not deactivated by job |
+| **Login race** | Valid login concurrent with inactivity job | CAS/transaction guarantees consistent outcome |
+| **Reactivation** | Valid password/MFA | State updates properly, audit recorded |
+| **Suspended account** | Valid password while security hold active | Does not auto-re-enable |
+| **Legacy KDF** | Dormant account with still-supported old hash | Verified with old metadata, then rehashed if valid |
+| **Unsupported verifier** | Retired scheme/cost | Recovery/reset, never downgrade |
+| **Session revoke** | Account becomes disabled | Sessions/refresh/API credentials handled per policy |
+| **JWT TTL** | Issued self-contained access tokens | Revocation behavior matches actual design |
+| **Outbox failure** | Session service temporarily unavailable | Retries, alerts; never claims revocation finished |
+| **Notification** | Job re-runs multiple times | No duplicate notification spam |
+| **Enumeration** | Existing vs. non-existent email | Public response does not reveal status |
+| **Audit** | Admin override/reactivation | Records actor, reason, approval, and timestamp |
+| **Deletion** | Retention/legal hold due | Deleted/retained per policy, backups checked |
 
-## 25. Runbook xử lý một account dormant quay lại
+## 25. Runbook for handling a returning dormant account
 
-1. **Xác nhận trạng thái:** account dormant vì inactivity, disabled do admin hay suspended do incident?
-2. **Kiểm tra nguồn yêu cầu:** login tương tác, SSO, support recovery hay automation?
-3. **Xác minh credential:** password KDF record còn được hỗ trợ không, cost có trong allowlist không?
-4. **Xác minh yếu tố bổ sung:** MFA/passkey/device hoặc recovery flow còn hợp lệ?
-5. **Đánh giá dấu hiệu compromise:** password breach, recovery channel vừa đổi, session replay, login lạ.
-6. **Kiểm tra owner/tenant:** account còn thuộc tổ chức và quyền hiện tại có còn đúng?
-7. **Chọn hành động:** reactivation, reset password, MFA re-enrollment, support review hoặc từ chối.
-8. **Commit trạng thái:** CAS/transaction, auth version và audit event.
-9. **Thu hồi credential cũ:** session, refresh token, PAT/API key và trusted device theo scope.
-10. **Nâng verifier:** chỉ sau password verify thành công; dùng salt/cost hiện hành và CAS.
-11. **Thông báo:** gửi qua kênh đã xác minh, không tiết lộ bí mật.
-12. **Theo dõi:** alert session revoke, login mới, MFA change và recovery event.
+1. **Confirm status:** dormant from inactivity, disabled by admin, or suspended from an incident?
+2. **Check request origin:** interactive login, SSO, support recovery, or automation?
+3. **Verify credential:** is the password KDF record still supported and cost within allowlist?
+4. **Verify additional factors:** are MFA/passkey/device or recovery flows still valid?
+5. **Assess compromise signs:** breached password, recent recovery-channel change, session replay, strange logins.
+6. **Check owner/tenant:** does the account still belong to the org and are current privileges appropriate?
+7. **Pick action:** reactivate, reset password, re-enroll MFA, support review, or deny.
+8. **Commit state:** CAS/transaction, auth version, and audit event.
+9. **Revoke old credentials:** sessions, refresh tokens, PATs/API keys, and trusted devices by scope.
+10. **Upgrade verifier:** only after successful password verification; use current salt/cost and CAS.
+11. **Notify:** send via verified channels without leaking secrets.
+12. **Monitor:** alert on session revocations, new logins, MFA changes, and recovery events.
 
-Nếu DB/KDF/session service lỗi, **fail closed** đối với việc cấp phiên. Không tự động chuyển suspended thành active, không bỏ qua MFA và không gửi token khôi phục qua kênh chưa được xác minh.
+If DB/KDF/session services fail, **fail closed** on session issuance. Never automatically flip suspended to active, skip MFA, or send recovery tokens over unverified channels.
 
-## 26. Những sai lầm thường gặp
+## 26. Common mistakes
 
-**“Không login 90 ngày thì account chắc chắn không còn cần.”** Sai. Tài khoản theo mùa, nghỉ phép hoặc chỉ dùng theo quý có thể vẫn hợp lệ.
+**“No login for 90 days means the account is definitely unneeded.”** False. Seasonal accounts, leaves, or quarterly users may remain valid.
 
-**“last_seen_at mới nghĩa là người dùng đang hoạt động.”** Sai. Token refresh, background sync hoặc health check có thể cập nhật timestamp.
+**“A recent `last_seen_at` means the user is active.”** False. Token refreshes, background syncs, or health checks can update that timestamp.
 
-**“Inactive và locked là một trạng thái.”** Sai. Locked thường do bảo vệ tức thời; dormant phản ánh mức hoạt động và có thể cần grace period.
+**“Inactive and locked are the same state.”** False. Locked is usually immediate protection; dormant reflects activity level and may need a grace period.
 
-**“Cứ disable mọi account không hoạt động, kể cả service account.”** Sai. Machine identity có chu kỳ chạy không giống người dùng.
+**“Disable every inactive account, including service accounts.”** False. Machine identities have schedules unlike human users.
 
-**“Tăng inactivity threshold là đủ để bảo vệ account.”** Không. Cần MFA, session lifecycle, recovery, password KDF và alert.
+**“Raising the inactivity threshold is enough to protect accounts.”** No. You also need MFA, session lifecycles, recovery, password KDFs, and alerts.
 
-**“Có thể rehash password dormant từ verifier trong database.”** Sai. Không có plaintext nên không thể tính verifier mới đúng nghĩa.
+**“We can rehash dormant passwords from verifiers in the database.”** False. Without plaintext, a valid new verifier cannot be computed.
 
-**“Password cũ đúng thì account nào cũng được reactivation.”** Sai. Security suspension, legal hold hoặc offboarding cần quyết định riêng.
+**“If the old password matches, any account can reactivate.”** False. Security suspensions, legal holds, or offboarding require separate decisions.
 
-**“Xóa account là xóa hết credential.”** Không tự động. Session, refresh token, API key, backup, replica và CDC có vòng đời riêng.
+**“Deleting an account deletes all credentials.”** Not automatically. Sessions, refresh tokens, API keys, backups, replicas, and CDC have their own lifecycles.
 
-**“Chỉ cần xóa refresh token, JWT đã phát hành lập tức vô hiệu.”** Sai nếu access token tự chứa vẫn còn hạn và resource server không kiểm tra revocation/version.
+**“Deleting the refresh token immediately invalidates issued JWTs.”** False if self-contained access tokens remain unexpired and resource servers do not check revocation/versions.
 
-**“Email thông báo inactivity là bằng chứng sở hữu account.”** Sai. Email chỉ là kênh thông báo; phải xác minh khi tái kích hoạt.
+**“Inactivity warning emails prove account ownership.”** False. Email is only a notification channel; reactivation still requires verification.
 
-**“Admin có thể mở lại account bằng một câu SQL tùy ý.”** Sai. Cần actor, approval, reason, audit và kiểm tra security hold.
+**“Admins can reopen accounts with an ad-hoc SQL query.”** False. Actor, approval, reason, audit, and security-hold checks are required.
 
-**“Chạy scheduler mỗi ngày có thể update status mù.”** Sai. Login đồng thời có thể vừa cập nhật activity; cần CAS/transaction.
+**“Daily schedulers can blindly update status.”** False. Concurrent logins may have just updated activity; CAS/transactions are required.
 
-**“Rehash và password change là cùng một sự kiện.”** Sai. Rehash giữ nguyên password; change/reset thay bí mật và thường ảnh hưởng auth version/session.
+**“Rehash and password change are the same event.”** False. Rehashing preserves the password; change/reset alters the secret and typically affects auth version/sessions.
 
-**“Ép mọi người đổi password định kỳ sẽ xử lý account dormant.”** Không mặc định. Cần risk-based policy; đổi khi có compromise hoặc yêu cầu cụ thể.
+**“Forcing periodic password changes handles dormant accounts.”** Not by default. Use risk-based policies; rotate on compromise or specific requirements.
 
-## 27. Checklist triển khai Inactive account
+## 27. Inactive account implementation checklist
 
-- [ ] Định nghĩa rõ inactive/dormant, disabled, locked, suspended, deletion pending và deleted.
-- [ ] Phân loại human, seasonal, employee, privileged, service và break-glass identities.
-- [ ] Dùng `last_interactive_auth_at` hoặc event hoạt động được định nghĩa; không dựa riêng vào `last_seen_at`.
-- [ ] Tách interactive login khỏi token refresh, background job, health check và API machine use.
-- [ ] Có inactivity policy theo nhóm, owner, version, ngày review và ngoại lệ có hạn.
-- [ ] Có onboarding grace period cho account chưa từng đăng nhập.
-- [ ] Chọn ngưỡng từ chu kỳ sử dụng, threat model và nghĩa vụ; không coi ví dụ là chuẩn chung.
-- [ ] Cảnh báo trước khi chuyển trạng thái qua kênh đã xác minh, có rate limit và nội dung chống phishing.
-- [ ] Không tiết lộ account existence/status qua login, reset hoặc notification endpoint.
-- [ ] Reactivation yêu cầu xác minh password/factor/owner phù hợp; không tự mở security suspension.
-- [ ] Verify password bằng scheme, salt, cost và Unicode rule của record.
-- [ ] Nếu cần nâng KDF, chỉ rehash sau verify hợp lệ, với salt mới và writer policy hiện tại.
-- [ ] Không batch rehash dormant records khi không có plaintext; dùng reset nếu reader legacy không còn được hỗ trợ.
-- [ ] Revoke session, refresh token, PAT, OAuth grant, trusted device và API key theo phạm vi.
-- [ ] Hiểu giới hạn thu hồi JWT access token tự chứa và TTL.
-- [ ] Dùng transaction/CAS để tránh scheduler ghi đè login vừa xảy ra.
-- [ ] Ghi outbox/audit event trong cùng transaction phù hợp; retry revoke idempotent.
-- [ ] Tách `verifier_revision` khỏi `auth_version` để rehash không bị nhầm là password change.
-- [ ] Quản lý service account và break-glass theo owner/use/rotation riêng.
-- [ ] Đồng bộ offboarding từ HR/IdP; không đợi inactivity threshold cho nhân viên đã rời tổ chức.
-- [ ] Đánh giá retention, legal hold, backup, replica, CDC và xóa credential thực tế.
-- [ ] Alert mass deactivation, privileged dormant login, reactivation anomaly và session revoke failure.
-- [ ] Có test boundary, timezone, race, unsupported KDF, token revocation, enumeration và notification idempotency.
+- [ ] Clearly defined inactive/dormant, disabled, locked, suspended, deletion pending, and deleted states.
+- [ ] Classified human, seasonal, employee, privileged, service, and break-glass identities.
+- [ ] Uses `last_interactive_auth_at` or a defined activity event; not `last_seen_at` alone.
+- [ ] Separated interactive logins from token refreshes, background jobs, health checks, and machine API use.
+- [ ] Per-cohort inactivity policies with owners, versions, review dates, and time-bound exceptions.
+- [ ] Onboarding grace period for accounts that have never logged in.
+- [ ] Thresholds chosen from usage cycles, threat models, and obligations—not treating examples as universal standards.
+- [ ] Advance warnings via verified channels, rate-limited and phishing-resistant in content.
+- [ ] No disclosure of account existence/status through login, reset, or notification endpoints.
+- [ ] Reactivation verifies password/factors/owner appropriately; never auto-lifts security suspensions.
+- [ ] Verifies passwords using the record's scheme, salt, cost, and Unicode rules.
+- [ ] When upgrading KDFs, rehashes only after valid verification, with a fresh salt and current writer policy.
+- [ ] Does not batch-rehash dormant records without plaintexts; uses reset when legacy readers are retired.
+- [ ] Revokes sessions, refresh tokens, PATs, OAuth grants, trusted devices, and API keys within scope.
+- [ ] Accounts for revocation limits and TTLs of self-contained JWT access tokens.
+- [ ] Uses transactions/CAS to prevent schedulers from overwriting recent logins.
+- [ ] Writes outbox/audit events inside the same transaction; idempotent revocation retries.
+- [ ] Separates `verifier_revision` from `auth_version` so rehashing is not confused with password changes.
+- [ ] Manages service accounts and break-glass identities with dedicated owner/usage/rotation rules.
+- [ ] Syncs offboarding from HR/IdP; never waits for inactivity thresholds on departed employees.
+- [ ] Evaluates retention, legal holds, backups, replicas, CDC, and actual credential erasure.
+- [ ] Alerts on mass deactivations, privileged dormant logins, reactivation anomalies, and session revoke failures.
+- [ ] Tests boundaries, timezones, races, unsupported KDFs, token revocation, enumeration, and notification idempotency.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-1. **Inactive account có đồng nghĩa account bị compromise không?** Không. Đó là tín hiệu lifecycle cần đánh giá.
-2. **Vì sao `last_seen_at` có thể sai để xác định người dùng còn hoạt động?** Token refresh hoặc background process có thể cập nhật nó mà không có tương tác.
-3. **Inactive khác disabled thế nào?** Inactive/dormant mô tả hoạt động; disabled là trạng thái không cho truy cập.
-4. **Có nên áp inactivity threshold cho service account?** Không dùng cùng policy người dùng; cần owner, workload usage và review riêng.
-5. **Tại sao cần grace period và thông báo?** Giảm vô hiệu hóa nhầm và cho người dùng cơ hội xác minh/recovery.
-6. **Email thông báo có chứng minh người nhận là chủ tài khoản không?** Không; reactivation vẫn cần xác minh.
-7. **Có thể rehash hash cũ của account dormant mà không cần password không?** Không thể tạo verifier password mới đúng nghĩa chỉ từ verifier một chiều.
-8. **Nếu hash cũ vẫn trong allowlist, login nên xử lý ra sao?** Verify theo metadata cũ, rồi rehash với salt/cost hiện hành sau khi password đúng.
-9. **Nếu scheme cũ đã bị loại bỏ thì sao?** Dùng quy trình reset/credential recovery an toàn, không fallback thuật toán yếu.
-10. **Tại sao phải thu hồi refresh token và session khi disable?** Chúng có thể còn cấp quyền dù người dùng không login tương tác.
-11. **Xóa refresh token có luôn revoke JWT access token ngay không?** Không, phụ thuộc TTL, introspection và cơ chế revocation.
-12. **CAS giải quyết race nào giữa login và inactivity job?** Ngăn job dựa trên timestamp cũ vô hiệu hóa account vừa hoạt động.
-13. **Tại sao rehash cần tách khỏi auth version?** Rehash cùng password không nhất thiết phải đăng xuất mọi session; password reset/change thường cần.
-14. **Account admin dormant nên được xử lý thế nào?** Review owner/quyền, step-up, session/token và trạng thái nhân sự; không chỉ dựa vào số ngày.
-15. **Vì sao không xóa ngay account sau thời hạn inactivity?** Cần xét retention, legal hold, dữ liệu liên quan, backup và quyền khôi phục.
-16. **Nếu login thành công nhưng session service lỗi thì có cấp session tạm không?** Không bỏ qua bước cần thiết; fail closed và xử lý lỗi dependency.
-17. **MFA factor hoặc recovery channel vừa đổi có ý nghĩa gì khi reactivation?** Có thể là takeover; cần xác minh độc lập và kiểm tra timeline.
-18. **Scheduler chạy lại có được gửi thêm warning và tăng auth version nhiều lần không?** Không; job phải idempotent và chỉ phát event khi state transition thực sự thành công.
+1. **Does an inactive account mean a compromised account?** No. It is a lifecycle signal requiring evaluation.
+2. **Why can `last_seen_at` fail to indicate an active user?** Token refreshes or background processes can update it without human interaction.
+3. **How does inactive differ from disabled?** Inactive/dormant describes activity; disabled is an access-denial state.
+4. **Should human inactivity thresholds apply to service accounts?** Never apply the same human policy; they need owners, workload usage, and separate reviews.
+5. **Why are grace periods and warnings needed?** To reduce accidental disablements and give users a chance to verify/recover.
+6. **Does a notification email prove the recipient owns the account?** No; reactivation still requires authentication.
+7. **Can old hashes of dormant accounts be rehashed without passwords?** A proper new password verifier cannot be derived from a one-way verifier alone.
+8. **If an old hash is still in the allowlist, how should login handle it?** Verify under the old metadata, then rehash with current salt/cost after the password matches.
+9. **What if the old scheme has been retired?** Use a secure reset/credential recovery flow, never fall back to weak algorithms.
+10. **Why must refresh tokens and sessions be revoked on disablement?** They can still grant access even without interactive logins.
+11. **Does deleting a refresh token always revoke JWT access tokens immediately?** No; it depends on TTL, introspection, and revocation mechanisms.
+12. **Which race between login and an inactivity job does CAS resolve?** Prevents the job from deactivating a recently active account using a stale timestamp.
+13. **Why should rehashing be separated from `auth_version`?** Same-password rehashing does not necessarily log out all sessions; password reset/change usually does.
+14. **How should dormant admin accounts be handled?** Review owner/privileges, step-up, sessions/tokens, and HR status—not just day counts.
+15. **Why not immediately delete an account once the inactivity window expires?** Must consider retention, legal holds, related data, backups, and recovery rights.
+16. **If login succeeds while the session service fails, should a temporary session be issued?** Never skip required steps; fail closed and handle the dependency error.
+17. **What do recently changed MFA factors or recovery channels signify during reactivation?** Possible takeover; requires independent verification and timeline review.
+18. **Should a re-running scheduler send extra warnings and increment auth version repeatedly?** No; jobs must be idempotent and emit events only when a state transition actually succeeds.
 
-**Ghi nhớ:** Quản lý **Inactive account** là quản trị vòng đời và quyền xác thực dựa trên rủi ro. Hãy đo **tương tác xác thực thật**, phân biệt người dùng với service identity, cảnh báo trước khi hạn chế và xác minh kỹ khi tái kích hoạt. Khi chuyển trạng thái, dùng **transaction/CAS**, audit và thu hồi session/token/API credential theo thiết kế. Với password verifier legacy, chỉ verify bằng **scheme/cost đã lưu**, rồi nâng cấp bằng password hợp lệ với salt mới; không thể batch rehash từ hash cũ và không được fallback sang thuật toán yếu. Retention, privacy, offboarding và recovery phải được xem như một phần của cùng vòng đời account.
+**Key takeaway:** Managing **inactive accounts** is risk-based lifecycle and authentication governance. Measure **genuine interactive authentication**, separate humans from service identities, warn before restricting, and verify thoroughly on reactivation. On state transitions, use **transactions/CAS**, audits, and scoped revocation of sessions/tokens/API credentials. For legacy password verifiers, verify strictly under **stored scheme/cost**, then upgrade on valid passwords with a fresh salt; never batch-rehash from old hashes or fall back to weak algorithms. Retention, privacy, offboarding, and recovery must all be treated as part of the same account lifecycle.

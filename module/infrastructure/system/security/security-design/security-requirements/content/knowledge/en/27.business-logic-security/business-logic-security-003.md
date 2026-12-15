@@ -1,62 +1,62 @@
-# Server-side state validation — Kiểm chứng trạng thái nghiệp vụ ở phía máy chủ
+# Server-side state validation — Verifying Business State on the Server
 
-## 1. Mục tiêu bảo mật của kiểm chứng trạng thái
+## 1. Security Goals of State Validation
 
-Server-side state validation là việc máy chủ kiểm tra trạng thái và các điều kiện nghiệp vụ có thẩm quyền trước khi chấp nhận một thao tác. Mục tiêu là bảo đảm yêu cầu chỉ được thực hiện tại thời điểm hợp lệ, trên đúng đối tượng, bởi đúng chủ thể và với những dữ kiện còn hiệu lực.
+Server-side state validation means the server checks authoritative state and business conditions before accepting an operation. The goal is to ensure a request executes only at a valid time, on the exact target object, by the right subject, and with still-valid facts.
 
-Một giao diện ẩn nút “Phê duyệt” sau khi hồ sơ đã được duyệt không ngăn client gửi lại API phê duyệt. Một trường JSON ghi `"status": "APPROVED"` không chứng minh đối tượng đã đi qua quy trình duyệt. Ngay cả giá trị do máy chủ gửi trước đó cũng có thể đã lỗi thời khi client sử dụng lại.
+A UI hiding the "Approve" button after a record is approved does not stop a client from resending the approval API call. A JSON field saying `"status": "APPROVED"` does not prove the object went through the approval workflow. Even values previously sent by the server may already be stale when the client reuses them.
 
-Trong module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển những rủi ro này thành yêu cầu cụ thể:
+In module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, this lesson turns those risks into concrete requirements:
 
-- Nguồn nào có thẩm quyền xác định trạng thái hiện tại?
-- Ai được thực hiện chuyển trạng thái nào?
-- Những điều kiện nghiệp vụ nào phải còn đúng tại thời điểm quyết định?
-- Nếu trạng thái thay đổi đồng thời, kết quả nào được phép commit?
-- Làm thế nào để retry hoặc sự kiện đến muộn không tạo tác dụng phụ lặp?
-- Bằng chứng nào chứng minh mọi đường ghi đều tuân theo quy tắc?
+- Which source is authoritative for determining current state?
+- Who is permitted to perform which state transitions?
+- Which business conditions must still hold at decision time?
+- If state changes concurrently, which outcomes may commit?
+- How do we prevent retries or late events from creating duplicate side effects?
+- What evidence proves every write path obeys the rules?
 
-Đích đến là yêu cầu có thể kiểm chứng trong thiết kế, triển khai và kiểm thử; không chỉ là lời nhắc chung “hãy validate trên backend”.
+The destination is verifiable requirements across design, implementation, and testing—not merely a generic reminder to "validate on the backend."
 
-## 2. Phân biệt các lớp kiểm tra
+## 2. Distinguishing Validation Layers
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Validation Layer | Question | Example |
 | --- | --- | --- |
-| Kiểm tra định dạng đầu vào | Dữ liệu có đúng kiểu và phạm vi biểu diễn không? | Số tiền là số nguyên dương theo đơn vị nhỏ nhất của đồng tiền |
-| Xác thực | Chủ thể đang gửi lệnh là ai? | Phiên đăng nhập hoặc danh tính dịch vụ hợp lệ |
-| Phân quyền | Chủ thể có quyền với đối tượng và thao tác không? | Người duyệt thuộc đúng tenant và được giao quyền duyệt |
-| Kiểm chứng trạng thái | Thao tác có hợp lệ trong trạng thái hiện tại không? | Chỉ được duyệt hồ sơ đang chờ duyệt |
-| Kiểm tra bất biến nghiệp vụ | Điều gì phải luôn được giữ đúng sau commit? | Không tự duyệt; không chi vượt ngân sách; không đổi người nhận sau khi duyệt |
-| Kiểm soát cạnh tranh và phát lại | Lệnh đồng thời hoặc lặp lại có phá các điều kiện trên không? | Chỉ một lệnh chuyển hồ sơ sang bước chi được thắng |
+| Input format validation | Does data match expected type and representation bounds? | Amount is a positive integer in currency minor units |
+| Authentication | Who is the subject sending the command? | Valid login session or service identity |
+| Authorization | Does the subject have permission for the object and action? | Approver belongs to the right tenant and holds approval permission |
+| State validation | Is the operation valid in the current state? | May only approve records currently pending approval |
+| Business invariant checks | What must always remain true after commit? | No self-approval; no spending over budget; no changing beneficiary after approval |
+| Concurrency and replay control | Do concurrent or repeated commands break the above conditions? | Only one command transitioning the record to payout wins |
 
-Các lớp bổ sung cho nhau. Một người có quyền duyệt vẫn không được duyệt hồ sơ đã hủy. Một hồ sơ đang chờ duyệt cũng không được duyệt bởi người không có quyền.
+These layers complement one another. Someone authorized to approve still cannot approve a cancelled record. A record pending approval still cannot be approved by an unauthorized person.
 
-Kiểm tra kiểu dữ liệu và chữ ký của token không thay thế việc kiểm tra trạng thái hiện hành. Tương tự, transaction không tự hiểu quy tắc nghiệp vụ nếu ứng dụng không đưa đúng điều kiện vào ranh giới nhất quán.
+Data type checks and token signatures do not replace checking current state. Likewise, a database transaction does not automatically understand business rules unless the application puts the right conditions inside the consistency boundary.
 
-## 3. Ví dụ xuyên suốt: yêu cầu chi nội bộ
+## 3. Running Example: Internal Payout Request
 
-Xét hệ thống quản lý yêu cầu chi với các trạng thái:
+Consider a system managing payout requests with states:
 
 ```text
 DRAFT → SUBMITTED → APPROVED → PAYOUT_PENDING → PAID
             |
             +→ REJECTED
 
-DRAFT hoặc SUBMITTED → CANCELLED
+DRAFT or SUBMITTED → CANCELLED
 ```
 
-Giả định chính sách của ví dụ:
+Example policy assumptions:
 
-- Người lập được sửa hồ sơ nháp và gửi duyệt.
-- Sau khi gửi, nội dung cần duyệt được đóng thành một phiên bản xác định.
-- Người duyệt phải có quyền tại thời điểm quyết định và không được là người lập.
-- Phê duyệt gắn với đúng phiên bản nội dung, số tiền và người nhận.
-- Chỉ dịch vụ xử lý chi được chuyển hồ sơ đã duyệt sang chờ kết quả chi.
-- Chỉ kết quả thanh toán được xác minh và đối soát đúng mới cho phép đánh dấu đã chi.
-- Không cho hủy bằng API thông thường khi đã bước vào quá trình chi.
+- The requester may edit draft records and submit them for approval.
+- After submission, the content to approve is frozen into a defined revision.
+- The approver must hold authority at decision time and must not be the requester.
+- Approval binds to exact content revision, amount, and beneficiary.
+- Only the payout processing service may move an approved record to awaiting payout outcome.
+- Only verified and properly reconciled payment outcomes allow marking as paid.
+- Cancellation via normal APIs is disallowed once payout processing has started.
 
-Đây là chính sách minh họa, không phải quy trình bắt buộc cho mọi tổ chức. Hệ thống thực tế có thể có nhiều cấp duyệt hoặc bước điều chỉnh, nhưng phải đặc tả chúng thành chuyển trạng thái rõ ràng.
+This is an illustrative policy, not a mandatory workflow for every organization. Real systems may have multiple approval levels or adjustment steps, but must specify them as explicit state transitions.
 
-### 3.1. Đối tượng trạng thái cần đủ thông tin
+### 3.1. State Object Must Hold Sufficient Information
 
 ```json
 {
@@ -74,155 +74,155 @@ Giả định chính sách của ví dụ:
 }
 ```
 
-Đối tượng này chỉ minh họa những dữ kiện cần xem xét. Bản JSON mà client đang giữ không phải nguồn quyết định cuối cùng. Máy chủ phải đọc hoặc truy cập trạng thái có thẩm quyền theo mô hình nhất quán đã chọn.
+This object merely illustrates the facts to consider. The JSON copy held by a client is not the final source of decision. The server must read or access authoritative state per the chosen consistency model.
 
-Cần định nghĩa riêng ý nghĩa các phiên bản:
+Define the distinct meaning of each version field:
 
-- `version`: phiên bản cạnh tranh của đối tượng, thay đổi theo các cập nhật được quy định.
-- `submission_revision`: phiên bản nội dung đưa đi duyệt.
-- `approved_revision`: phiên bản nội dung đã được phê duyệt.
+- `version`: concurrency version of the object, changing per specified updates.
+- `submission_revision`: revision of content submitted for approval.
+- `approved_revision`: revision of content that was approved.
 
-Không mặc định timestamp cập nhật có thể thay thế version cạnh tranh. Nhiều thay đổi có thể trùng độ phân giải timestamp hoặc đến từ các đồng hồ khác nhau.
+Do not assume an update timestamp can replace a concurrency version. Multiple updates can fall within the same timestamp resolution or originate from different clocks.
 
-### 3.2. Trạng thái quy trình và trạng thái kỹ thuật
+### 3.2. Workflow State vs. Technical State
 
-Trạng thái nghiệp vụ `PAYOUT_PENDING` không có nghĩa lời gọi mạng đang chạy trên một worker cụ thể. Nó có thể bao gồm trường hợp đã gửi lệnh nhưng chưa biết kết quả cuối.
+The business state `PAYOUT_PENDING` does not mean a network call is actively running on a specific worker. It may include cases where the command was sent but the final outcome is not yet known.
 
-Trạng thái kỹ thuật của một lần thử, như chưa gửi, đã gửi, chưa rõ kết quả hoặc đã xác nhận, cần được quản lý riêng khi cần. Không chuyển hồ sơ trở lại `APPROVED` chỉ vì client timeout; bên cung cấp có thể đã thực hiện lệnh chi.
+Technical states of an attempt, such as not sent, sent, outcome unknown, or confirmed, should be managed separately when needed. Do not move the record back to `APPROVED` merely because the client timed out; the provider may have already executed the payout.
 
-## 4. Mô hình đe dọa và bất biến cần bảo vệ
+## 4. Threat Model and Invariants to Protect
 
-| Tình huống | Rủi ro | Bất biến hoặc hướng yêu cầu |
+| Scenario | Risk | Invariant or Requirement Direction |
 | --- | --- | --- |
-| Client gửi thẳng trạng thái đích | Bỏ qua các bước bắt buộc | Chỉ máy chủ được quyết định chuyển trạng thái qua lệnh được hỗ trợ |
-| Người lập gửi lệnh tự duyệt | Vượt kiểm soát phân tách nhiệm vụ | Người lập và người duyệt phải khác nhau theo chính sách |
-| Client dùng bản hồ sơ cũ | Duyệt dữ liệu đã thay đổi | Phê duyệt phải ràng buộc đúng phiên bản nội dung |
-| Hai yêu cầu duyệt/hủy đến đồng thời | Cả hai tác dụng trái nhau cùng được ghi nhận | Chỉ tổ hợp kết quả hợp lệ được phép commit |
-| Hai hồ sơ cùng dùng ngân sách còn lại | Tổng vượt hạn mức dù từng kiểm tra riêng đạt | Kiểm tra và đặt trước ngân sách trong ranh giới nhất quán thích hợp |
-| Retry sau mất phản hồi | Tạo hai tác vụ chi | Định danh lệnh và quy tắc chống lặp ở cấp nghiệp vụ |
-| Callback cũ hoặc không được xác minh | Đánh dấu đã chi sai đối tượng | Kiểm tra nguồn, liên kết lần thử, dữ kiện và trạng thái hiện tại |
-| Tenant sửa ID đối tượng | Truy cập hoặc đổi trạng thái của tenant khác | Tra cứu và ghi luôn bị giới hạn bởi tenant có thẩm quyền |
-| Quyền bị thu hồi nhưng cache còn cũ | Thực hiện thao tác sau khi không còn quyền | Định nghĩa tính hiện hành của quyền và điểm quyết định |
-| Đường batch hoặc công cụ quản trị ghi trực tiếp | Bỏ qua các guard của API chính | Mọi đường ghi phải đi qua chính sách tương đương |
-| Fallback dùng trạng thái client khi kho chính lỗi | Chấp nhận dữ kiện không đáng tin | Không dùng client hoặc cache không đủ bảo đảm để quyết định thao tác nhạy cảm |
+| Client sends target state directly | Bypasses mandatory steps | Only the server decides state transitions via supported commands |
+| Requester sends self-approval command | Bypasses separation-of-duties control | Requester and approver must differ per policy |
+| Client uses stale record copy | Approves modified data | Approval must bind to exact content revision |
+| Two approve/cancel requests arrive concurrently | Both conflicting effects get recorded | Only valid outcome combinations may commit |
+| Two records share remaining budget | Total exceeds limit despite individual checks passing | Check and reserve budget within appropriate consistency boundary |
+| Retry after lost response | Creates two payout jobs | Command identity and deduplication rules at business level |
+| Stale or unverified callback | Marks wrong object as paid | Verify source, attempt linkage, facts, and current state |
+| Tenant tampers with object ID | Accesses or mutates another tenant's state | Lookups and writes are always scoped by authoritative tenant |
+| Revoked permission with stale cache | Executes operation after losing authority | Define permission freshness and decision point |
+| Batch path or admin tool writes directly | Bypasses main API guards | Every write path must enforce equivalent policy |
+| Fallback to client state when primary store fails | Accepts untrusted facts | Never rely on client or insufficiently guaranteed cache for sensitive operations |
 
-Một bất biến tốt có thể kiểm tra trên mọi trạng thái đã commit. Ví dụ:
+Good invariants can be verified across every committed state. For example:
 
 ```text
-Nếu state = APPROVED hoặc đang ở các bước chi phía sau:
-    approved_revision phải tồn tại và khớp nội dung được phép chi.
+If state = APPROVED or at subsequent payout steps:
+    approved_revision must exist and match payout-eligible content.
 
-Nếu state = PAID:
-    phải có kết quả thanh toán hợp lệ, gắn với đúng yêu cầu và lần thử.
+If state = PAID:
+    a valid payment outcome must exist, bound to exact request and attempt.
 
-Mỗi yêu cầu và phiên bản phê duyệt:
-    không được tạo nhiều lệnh chi logic trái chính sách.
+For each request and approval revision:
+    must not create multiple logical payout commands contrary to policy.
 ```
 
-Bất biến không chỉ kiểm tra khi đi vào một endpoint. Các thao tác chỉnh sửa, khôi phục, nhập dữ liệu và chạy lại sự kiện cũng không được phá chúng.
+Invariants are not checked only upon entering an endpoint. Editing, recovery, data import, and event replay operations must not break them either.
 
-## 5. Nguồn dữ kiện và ranh giới tin cậy
+## 5. Sources of Facts and Trust Boundaries
 
-### 5.1. Dữ kiện nào có thẩm quyền?
+### 5.1. Which Facts Are Authoritative?
 
-| Dữ kiện | Nguồn cần dùng | Điều không nên tin trực tiếp |
+| Fact | Source to Use | What Must Not Be Trusted Directly |
 | --- | --- | --- |
-| Danh tính và tenant | Ngữ cảnh xác thực đã kiểm chứng và quan hệ thành viên hợp lệ | Header tenant hoặc actor do client tùy ý khai báo |
-| Trạng thái hồ sơ | Kho trạng thái có thẩm quyền theo mô hình nhất quán | Trường status trong request hoặc trang đã mở từ lâu |
-| Vai trò và quyền | Chính sách và dữ liệu quyền đáp ứng yêu cầu về độ mới | Cờ isAdmin hoặc danh sách quyền do client gửi |
-| Số tiền, người nhận đã duyệt | Phiên bản nội dung phê duyệt được máy chủ quản lý | Các giá trị thay thế ở lệnh thực hiện chi |
-| Hạn mức và phần đã giữ chỗ | Sổ hạn mức có bảo đảm cạnh tranh phù hợp | Tổng do client tính hoặc kết quả đọc cũ |
-| Kết quả bên cung cấp | Sự kiện/lời đáp được xác minh và đối soát | Trạng thái thành công trong trình duyệt người dùng |
+| Identity and tenant | Verified authentication context and valid membership | Arbitrary client-declared tenant or actor headers |
+| Record state | Authoritative state store per consistency model | `status` field in request or long-open page |
+| Roles and permissions | Policy and permission data meeting freshness requirements | Client-sent `isAdmin` flag or permission list |
+| Approved amount and beneficiary | Server-managed approved content revision | Replacement values in payout execution command |
+| Limits and reserved amounts | Limit ledger with appropriate concurrency guarantees | Client-computed totals or stale reads |
+| Provider outcomes | Verified and reconciled events/responses | Success state in user's browser |
 
-“Server-side” không đơn giản là dữ liệu nằm ở một máy chủ bất kỳ. Một read replica hoặc cache cập nhật trễ có thể chưa đủ làm căn cứ cho chuyển trạng thái nhạy cảm.
+"Server-side" does not simply mean data resides on any arbitrary server. A lagged read replica or stale cache may be insufficient as the basis for sensitive state transitions.
 
-Yêu cầu phải chỉ rõ đường đọc/ghi có thẩm quyền, mức nhất quán và cách xử lý khi không lấy được dữ liệu đủ tin cậy.
+Requirements must specify authoritative read/write paths, consistency level, and handling when sufficiently trustworthy data cannot be obtained.
 
-### 5.2. Token có chữ ký vẫn có thể lỗi thời
+### 5.2. Signed Tokens Can Still Be Stale
 
-Một token có chữ ký có thể chứng minh nội dung được bên có khóa phát hành và chưa bị sửa. Nó không tự chứng minh trạng thái bên trong vẫn đúng tại lúc dùng.
+A signed token can prove content was issued by the key holder and not tampered with. It does not by itself prove internal state remains true at time of use.
 
-Ví dụ, token xác nhận cho phiên bản nội dung số 3 không được phép duyệt phiên bản số 4. Nếu dùng challenge hoặc nonce, phải quy định ràng buộc với chủ thể, tenant, đối tượng, thao tác, phiên bản và thời hạn; đồng thời kiểm tra điều kiện hiện tại cần thiết.
+For example, a confirmation token for content revision 3 must not approve revision 4. If using challenges or nonces, specify binding to subject, tenant, object, operation, revision, and expiration; and verify required current conditions.
 
-Nonce dùng một lần cũng cần được tiêu thụ với bảo đảm cạnh tranh thích hợp. Hai request đồng thời không được cùng coi nonce là chưa sử dụng rồi cùng thực hiện tác dụng phụ.
+Single-use nonces must also be consumed with appropriate concurrency guarantees. Two concurrent requests must not both treat a nonce as unused and both execute side effects.
 
-### 5.3. UI chỉ hỗ trợ trải nghiệm
+### 5.3. UI Supports Experience Only
 
-Máy chủ có thể gửi danh sách thao tác khả dụng để giao diện hiển thị. Danh sách đó là gợi ý theo thời điểm tạo phản hồi, không phải quyền miễn kiểm tra cho lệnh sau này.
+The server may send a list of available actions for UI display. That list is a hint as of response generation time, not an exemption from checks on future commands.
 
-Mọi lệnh vẫn phải được đánh giá lại. Nếu trạng thái đã đổi, API cần trả kết quả xung đột hoặc không hợp lệ theo hợp đồng, để client tải lại hoặc xử lý tiếp.
+Every command must still be re-evaluated. If state changed, the API should return conflict or invalid-state results per contract so the client can reload or proceed appropriately.
 
-## 6. Đặc tả chuyển trạng thái bằng guard
+## 6. Specifying State Transitions with Guards
 
-Một bảng chuyển trạng thái nên có ít nhất trạng thái nguồn, lệnh, chủ thể, điều kiện và tác dụng được phép.
+A transition table should include at least source state, command, subject, conditions, and allowed effects.
 
-| Trạng thái nguồn | Lệnh | Chủ thể | Guard chính | Kết quả |
+| Source State | Command | Subject | Key Guards | Outcome |
 | --- | --- | --- | --- | --- |
-| DRAFT | Gửi duyệt | Người lập có quyền | Dữ liệu hoàn chỉnh, tenant đúng, nội dung hợp lệ | SUBMITTED; tạo phiên bản nội dung gửi duyệt |
-| SUBMITTED | Duyệt | Người duyệt có quyền | Không tự duyệt; đúng revision; trong hạn mức theo chính sách | APPROVED; ghi người duyệt và revision |
-| SUBMITTED | Từ chối | Người duyệt có quyền | Đúng revision; lý do theo chính sách | REJECTED; ghi dấu vết quyết định |
-| DRAFT hoặc SUBMITTED | Hủy | Người có quyền hủy | Chưa bước vào chi; version hiện tại phù hợp | CANCELLED |
-| APPROVED | Chuẩn bị thực hiện chi | Dịch vụ được phân quyền | Phê duyệt còn hợp lệ; đúng snapshot; tài nguyên/hạn mức cần thiết đã được giữ | PAYOUT_PENDING; tạo lệnh chi logic bền vững |
-| PAYOUT_PENDING | Xác nhận đã chi | Bộ xử lý kết quả được tin cậy | Khớp lần thử, số tiền, đồng tiền, người nhận và kết quả hợp lệ | PAID; ghi tham chiếu kết quả |
+| DRAFT | Submit for approval | Authorized requester | Complete data, valid tenant, valid content | SUBMITTED; create submitted content revision |
+| SUBMITTED | Approve | Authorized approver | No self-approval; matching revision; within policy limit | APPROVED; record approver and revision |
+| SUBMITTED | Reject | Authorized approver | Matching revision; reason per policy | REJECTED; record decision trail |
+| DRAFT or SUBMITTED | Cancel | Subject authorized to cancel | Payout not yet entered; matching current version | CANCELLED |
+| APPROVED | Prepare payout execution | Authorized service | Approval still valid; matching snapshot; required resources/limits reserved | PAYOUT_PENDING; create durable logical payout command |
+| PAYOUT_PENDING | Confirm paid | Trusted outcome processor | Matches attempt, amount, currency, beneficiary, and valid outcome | PAID; record outcome reference |
 
-Các trường hợp không có trong bảng không mặc nhiên được phép. Điều này bao gồm chuyển từ `REJECTED` sang `PAID`, sửa số tiền sau duyệt hoặc chuyển trạng thái bằng cách gán trường chung.
+Cases absent from the table are not permitted by default. This includes transitioning from `REJECTED` to `PAID`, modifying amounts after approval, or changing state via generic field assignment.
 
-Nếu nghiệp vụ cho gửi lại hồ sơ bị từ chối, phải định nghĩa lệnh và revision mới, cùng điều kiện làm mất hiệu lực phê duyệt cũ. Không âm thầm dùng lại phê duyệt của nội dung trước đó.
+If business rules allow resubmitting rejected records, define a new command and revision, plus rules invalidating prior approvals. Never silently reuse an approval from earlier content.
 
-Một API cập nhật tổng quát không nên cho phép client sửa tùy ý các trường như `state`, `approved_by`, `approved_revision` hoặc `payment_attempt_ref`. Các trường này là kết quả của lệnh nghiệp vụ được kiểm soát.
+A generic update API should not allow clients to arbitrarily edit fields like `state`, `approved_by`, `approved_revision`, or `payment_attempt_ref`. Those fields are outputs of controlled business commands.
 
-## 7. Quy trình xử lý một lệnh
+## 7. Command Processing Flow
 
-Một luồng hợp lý có thể gồm:
+A sound flow may consist of:
 
-1. Kiểm tra kích thước, định dạng và cấu trúc đầu vào.
-2. Xác thực chủ thể, xác định tenant có thẩm quyền.
-3. Tìm đối tượng trong phạm vi tenant và kiểm tra quyền thao tác.
-4. Nếu có idempotency key, xử lý theo chính sách ràng buộc và quyền đọc kết quả hiện tại.
-5. Lấy trạng thái, phiên bản nội dung và dữ kiện liên quan từ nguồn có thẩm quyền.
-6. Kiểm tra guard: trạng thái nguồn, revision, phân tách nhiệm vụ, hạn mức và điều kiện phê duyệt.
-7. Ghi chuyển trạng thái cùng các đặt trước hoặc kết quả liên quan bằng cơ chế nhất quán phù hợp.
-8. Ghi ý định tác dụng phụ bền vững nếu cần gọi hệ thống bên ngoài.
-9. Ghi audit và trả phản hồi có thể đối chiếu.
+1. Validate input size, format, and structure.
+2. Authenticate subject and establish authoritative tenant.
+3. Look up object within tenant scope and verify action permissions.
+4. If an idempotency key is present, handle per binding policy and permission to read current outcome.
+5. Fetch state, content revision, and relevant facts from authoritative source.
+6. Check guards: source state, revision, separation of duties, limits, and approval conditions.
+7. Persist state transition along with related reservations or outcomes via an appropriate consistency mechanism.
+8. Persist durable side-effect intent if external systems must be called.
+9. Record audit and return a reconcilable response.
 
-Đây là mô hình trách nhiệm, không quy định một thứ tự SQL duy nhất. Trong triển khai, một số bước phải nằm trong transaction hoặc được ràng buộc bằng điều kiện cập nhật nguyên tử; không được để kiểm tra đúng ở bước 6 nhưng mất hiệu lực trước bước 7.
+This is a responsibility model, not a mandate for one specific SQL sequence. In implementation, several steps must reside inside a transaction or be bound by atomic update conditions; checks passing at step 6 must not become invalid before step 7.
 
-### 7.1. Định nghĩa điểm quyết định
+### 7.1. Defining the Decision Point
 
-Với thao tác nhạy cảm, cần nói rõ thời điểm quyền và dữ kiện phải đúng. Ví dụ:
+For sensitive operations, specify when permissions and facts must hold. For example:
 
-> Lệnh duyệt phải được đánh giá bằng quyền có hiệu lực tại điểm quyết định được hệ thống tuần tự hóa. Một quyết định thu hồi quyền có hiệu lực trước điểm đó phải được tôn trọng.
+> An approval command must be evaluated using permissions effective at the system-serialized decision point. A permission revocation effective before that point must be honored.
 
-Nếu yêu cầu là thu hồi quyền phải ngăn cả lệnh đang chạy trước commit, cần thiết kế thêm ràng buộc tương ứng. Không thể kiểm tra quyền một lần ở đầu request rồi tự suy ra đã đáp ứng chính sách mạnh hơn.
+If the requirement is that revoking permission must stop even in-flight commands prior to commit, corresponding constraints must be designed. One cannot check permissions once at the start of a request and infer that a stronger policy is satisfied.
 
-Khi quyền nằm ở dịch vụ khác hoặc có cache, phải đặc tả độ trễ hiệu lực được chấp nhận, phiên bản chính sách và hành vi khi không xác minh được. Không hứa kiểm tra “ngay lập tức” nếu kiến trúc chỉ cung cấp dữ liệu cập nhật trễ.
+When permissions live in another service or are cached, specify acceptable effective lag, policy version, and behavior when verification fails. Do not promise "immediate" checks if the architecture only supplies eventually consistent data.
 
-### 7.2. Thất bại khi thiếu dữ kiện
+### 7.2. Failing Safely When Facts Are Missing
 
-Khi không đọc được trạng thái có thẩm quyền, thao tác chi hoặc duyệt không được dựa vào trạng thái client để tiếp tục.
+When authoritative state cannot be read, payout or approval operations must not fall back to client state to proceed.
 
-Có thể trả lỗi tạm thời, xếp lệnh vào hàng chờ theo hợp đồng hoặc yêu cầu thử lại. Nếu xếp hàng, điều kiện trạng thái và quyền phải được đánh giá tại thời điểm thực thi theo chính sách; việc tiếp nhận lệnh chưa đồng nghĩa đã phê duyệt nó.
+The system may return a transient error, queue the command per contract, or ask for retry. If queued, state and permission conditions must be evaluated at execution time per policy; accepting a command does not equate to approving it.
 
-## 8. Kiểm tra nguyên tử và cạnh tranh
+## 8. Atomic Checks and Concurrency
 
-### 8.1. Mẫu đọc rồi ghi không có ràng buộc
+### 8.1. Unconstrained Read-Then-Write Pattern
 
 ```text
-A đọc: hồ sơ đang SUBMITTED
-B đọc: hồ sơ đang SUBMITTED
-A kiểm tra và duyệt
-B kiểm tra và hủy
-A ghi APPROVED
-B ghi CANCELLED
+A reads: record is SUBMITTED
+B reads: record is SUBMITTED
+A checks and approves
+B checks and cancels
+A writes APPROVED
+B writes CANCELLED
 ```
 
-Nếu cả A và B đều đã phát tác dụng phụ, trạng thái cuối không phản ánh được lịch sử hợp lệ. Chỉ đặt guard ở một câu lệnh if trước cập nhật là chưa đủ.
+If both A and B emitted side effects, the final state cannot reflect a valid history. Placing a guard only in an `if` statement before updating is insufficient.
 
-Đây là vấn đề time-of-check to time-of-use: điều kiện có thể thay đổi giữa lúc kiểm tra và lúc sử dụng.
+This is the time-of-check to time-of-use problem: conditions can change between checking and using.
 
-### 8.2. Cập nhật có điều kiện và optimistic concurrency
+### 8.2. Conditional Updates and Optimistic Concurrency
 
-Ví dụ SQL khái niệm cho một chuyển trạng thái đơn đối tượng:
+Conceptual SQL example for a single-object state transition:
 
 ```sql
 UPDATE payment_requests
@@ -238,119 +238,119 @@ WHERE request_id = :request_id
   AND requester_id <> :verified_actor_id;
 ```
 
-Các tham số actor và tenant được lấy từ ngữ cảnh máy chủ đã xác minh. Client có thể gửi phiên bản mà họ kỳ vọng, nhưng phiên bản đó là điều kiện phát hiện cạnh tranh, không phải bằng chứng phân quyền.
+Actor and tenant parameters come from verified server context. The client may supply the expected version, but that version is a concurrency detection condition, not proof of authorization.
 
-Nếu không có hàng nào được cập nhật, ứng dụng không được coi là đã duyệt. Nó cần ánh xạ thành kết quả phù hợp mà không làm lộ đối tượng của tenant khác.
+If zero rows are updated, the application must not consider it approved. It must map this to an appropriate outcome without leaking objects belonging to other tenants.
 
-Ví dụ này chỉ minh họa guard trên một bản ghi. Nó chưa tự kiểm tra quyền duyệt, hạn mức nhiều bản ghi, audit hoặc ghi ý định gửi sự kiện. Những yêu cầu đó phải được đưa vào thiết kế đầy đủ.
+This example only illustrates a single-record guard. It does not by itself verify approval permissions, cross-record limits, audit, or event-emission intents. Those requirements must be incorporated into the full design.
 
-### 8.3. Khóa và transaction
+### 8.3. Locks and Transactions
 
-Một phương án khác là khóa dữ liệu cần thiết trong transaction rồi kiểm tra và cập nhật. Dù dùng cách nào, cần nêu:
+Another approach is locking required data inside a transaction, then checking and updating. Regardless of approach, specify:
 
-- Những dữ kiện nào thuộc cùng ranh giới nhất quán.
-- Các guard có còn đúng khi commit không.
-- Khi xung đột, hệ thống từ chối hay thử lại.
-- Retry có đánh giá lại trạng thái và quyền không.
-- Thứ tự khóa, thời hạn chờ và hành vi khi deadlock hoặc timeout.
+- Which facts belong to the same consistency boundary.
+- Whether guards still hold at commit.
+- On conflict, whether the system rejects or retries.
+- Whether retries re-evaluate state and permissions.
+- Lock ordering, wait timeouts, and behavior on deadlock or timeout.
 
-Không chọn mức cô lập theo tên gọi rồi bỏ qua việc kiểm chứng. Cơ chế phù hợp phụ thuộc dữ liệu và bất biến cần bảo vệ.
+Do not pick an isolation level by name and skip verification. The proper mechanism depends on the data and invariants to protect.
 
-### 8.4. Bất biến nhiều bản ghi
+### 8.4. Multi-Record Invariants
 
-Giả sử hạn mức còn 100, hai yêu cầu khác nhau cùng chi 80. Mỗi lệnh có thể đọc hạn mức còn 100 rồi cùng thấy hợp lệ, dù chúng không cập nhật cùng một hồ sơ.
+Suppose remaining limit is 100, and two different requests both spend 80. Each command may read 100 remaining and see it as valid, even though they do not update the same record.
 
-Version trên từng hồ sơ không ngăn được tổng chi vượt hạn mức. Có thể cần đặt trước ngân sách bằng cập nhật có điều kiện trên bản ghi ngân sách chung, khóa phù hợp hoặc cơ chế tuần tự hóa khác.
+Per-record versions do not prevent total spending from exceeding the limit. Reserving budget via conditional updates on a shared limit record, appropriate locking, or other serialization may be needed.
 
 ```text
-Trong cùng ranh giới nhất quán phù hợp:
-    kiểm tra hồ sơ và quyền
-    giữ ngân sách nếu used + reserved + amount <= limit
-    chuyển trạng thái hồ sơ
-    ghi ý định chi bền vững
+Within the appropriate consistency boundary:
+    verify record and permissions
+    reserve budget if used + reserved + amount <= limit
+    transition record state
+    persist durable payout intent
 
-Nếu một bước không đạt:
-    không commit tổ hợp cập nhật một phần
+If any step fails:
+    do not commit a partial combination of updates
 ```
 
-Nếu dữ liệu trải qua nhiều dịch vụ không có transaction chung, phải thiết kế reservation, điều phối và đối soát cụ thể. Không tuyên bố toàn bộ quy trình nguyên tử chỉ vì từng dịch vụ có transaction cục bộ.
+If data spans multiple services without a shared transaction, design explicit reservation, orchestration, and reconciliation. Do not claim the entire workflow is atomic merely because each service has local transactions.
 
-## 9. Retry, phát lại và tác dụng phụ
+## 9. Retries, Replay, and Side Effects
 
-### 9.1. Idempotency cần ràng buộc với ý nghĩa lệnh
+### 9.1. Idempotency Must Bind to Command Meaning
 
-Sau timeout, client không biết máy chủ đã xử lý hay chưa. Retry là bình thường; yêu cầu phải nêu khi nào lệnh lặp trả lại kết quả cũ và khi nào bị từ chối.
+After a timeout, the client does not know whether the server processed it. Retries are normal; requirements must specify when repeated commands return old results and when they are rejected.
 
-Một thiết kế idempotency có thể ràng buộc khóa với:
+An idempotency design may bind the key to:
 
-- Tenant và chủ thể hoặc phạm vi danh tính đã được định nghĩa.
-- Loại thao tác và đối tượng.
-- Dữ kiện lệnh đã chuẩn hóa cần cho ý nghĩa nghiệp vụ.
-- Kết quả bền vững, trạng thái xử lý và thời gian giữ khóa.
+- Tenant and subject or defined identity scope.
+- Operation type and object.
+- Canonicalized command facts essential to business meaning.
+- Durable outcome, processing state, and key retention duration.
 
-Nếu cùng khóa được gửi với payload khác, không được âm thầm thực hiện lệnh mới. Nếu trả lại kết quả cũ, vẫn phải kiểm tra quyền truy cập kết quả theo chính sách hiện hành; không dùng khóa đoán được để lấy dữ liệu của người khác.
+If the same key is sent with a different payload, do not silently execute the new command. When returning an old result, still check permission to access the result per current policy; do not let guessable keys expose someone else's data.
 
-Hết thời gian giữ idempotency key không có nghĩa được tạo lại một lệnh chi vốn bị cấm lặp. Ràng buộc ở cấp đối tượng, như một lệnh chi logic cho một phiên bản phê duyệt, cần tồn tại theo vòng đời nghiệp vụ.
+Idempotency key expiration does not mean a prohibited duplicate payout command may be created anew. Object-level constraints, such as one logical payout command per approval revision, must persist for the business lifecycle.
 
-### 9.2. Chống lặp không chỉ ở API
+### 9.2. Deduplication Not Only at the API Layer
 
-Hai request có khóa khác nhau vẫn có thể cùng muốn chi một hồ sơ. Cần ràng buộc chuyển trạng thái và định danh nghiệp vụ, thay vì chỉ dựa vào client dùng đúng một khóa.
+Two requests with different keys can still attempt to pay out the same record. State transitions and business identifiers must be constrained, rather than relying solely on clients using a single key.
 
-Có thể dùng ràng buộc duy nhất cho định danh lệnh chi logic theo hồ sơ và phiên bản phê duyệt, kết hợp trạng thái hiện tại. Tuy nhiên, tạo một bản ghi duy nhất trong DB không tự bảo đảm bên thanh toán ngoài chỉ thực hiện một lần.
+A unique constraint can be used for the logical payout command identifier per record and approval revision, combined with current state. However, inserting a unique row in the DB does not automatically ensure the external payment provider executes only once.
 
-### 9.3. Ghi ý định trước khi gọi ra ngoài
+### 9.3. Persisting Intent Before Calling Externally
 
-Một mẫu phổ biến là ghi chuyển trạng thái và bản ghi ý định gửi lệnh trong cùng transaction tại kho dữ liệu có thẩm quyền. Worker sau đó gửi lệnh từ bản ghi này.
+A common pattern is writing the state transition and command-dispatch intent record in the same transaction at the authoritative store. A worker then dispatches the command from that record.
 
 ```text
-Transaction cục bộ:
+Local transaction:
     APPROVED → PAYOUT_PENDING
-    tạo payment_operation với định danh nghiệp vụ duy nhất
-    tạo outbox event
+    create payment_operation with unique business identifier
+    create outbox event
     commit
 
 Worker:
-    đọc event
-    gửi lệnh với định danh được hỗ trợ
-    lưu kết quả hoặc trạng thái chưa rõ
-    đối soát trước khi quyết định gửi lại khi cần
+    read event
+    send command with supported identifier
+    store result or undetermined state
+    reconcile before deciding to resend when needed
 ```
 
-Outbox giúp tránh khoảng trống giữa commit trạng thái và ghi ý định, nhưng thường vẫn phải xử lý giao nhận lặp. Consumer và hệ thống bên ngoài cần cơ chế chống lặp hoặc đối soát phù hợp.
+An outbox avoids the gap between committing state and recording intent, but typically still involves at-least-once delivery. Consumers and external systems need appropriate deduplication or reconciliation.
 
-Không hứa “exactly once” chỉ vì dùng queue hoặc outbox. Nếu bên ngoài đã nhận lệnh nhưng phản hồi bị mất, hệ thống cần chính sách cho trạng thái chưa rõ; không tự hạ trạng thái để gửi một lệnh hoàn toàn mới.
+Do not promise "exactly once" merely because a queue or outbox is used. If the external party received the command and the response dropped, the system needs a policy for undetermined states; never lower state to send a brand-new command.
 
-### 9.4. Callback và sự kiện đến muộn
+### 9.4. Callbacks and Late Events
 
-Một callback hợp lệ về nguồn vẫn cần được kiểm tra nội dung:
+A callback with a verified source still requires content validation:
 
-- Có thuộc đúng môi trường, tenant và đối tượng được ánh xạ không?
-- Có khớp định danh lần thử hoặc lệnh đã tạo không?
-- Số tiền, đồng tiền và người nhận có khớp phạm vi được xác nhận không?
-- Kết quả có hợp lệ theo giao thức và đủ chứng cứ không?
-- Trạng thái hiện tại có cho phép áp dụng kết quả đó không?
-- Đây là sự kiện mới, lặp hay đến sai thứ tự?
+- Does it belong to the right environment, tenant, and mapped object?
+- Does it match the created attempt or command identifier?
+- Do amount, currency, and beneficiary match the confirmed scope?
+- Is the outcome valid per protocol with sufficient evidence?
+- Does current state allow applying that outcome?
+- Is this a new, duplicate, or out-of-order event?
 
-Sự kiện cũ không được làm lùi trạng thái đã hoàn tất. Sự kiện không phù hợp nên được ghi nhận và đưa vào đối soát, thay vì ép trạng thái cho “khớp” payload nhận được.
+Stale events must not regress completed states. Mismatched events should be logged and routed to reconciliation rather than forcing state to "match" the received payload.
 
-## 10. Hợp đồng lỗi và audit
+## 10. Error Contracts and Audit
 
-### 10.1. Lỗi phải có ý nghĩa ổn định
+### 10.1. Errors Must Have Stable Semantics
 
-| Tình huống | Hành vi cần đặc tả |
+| Scenario | Behavior to Specify |
 | --- | --- |
-| Đầu vào sai cấu trúc | Không thực hiện tác dụng phụ; trả lỗi theo schema |
-| Không có quyền hoặc ngoài tenant | Không tiết lộ dữ liệu ngoài phạm vi; dùng chính sách lỗi nhất quán |
-| Version hoặc trạng thái không còn phù hợp | Trả kết quả xung đột/không hợp lệ theo hợp đồng; client có thể tải lại |
-| Idempotency key trùng nhưng nội dung khác | Không thực hiện lại với nội dung mới |
-| Nguồn trạng thái không truy cập được | Không dựa vào dữ kiện client để tiếp tục thao tác nhạy cảm |
-| Lệnh ngoài hệ thống chưa rõ kết quả | Biểu diễn đang chờ đối soát; không giả định thất bại đồng nghĩa chưa có tác dụng |
+| Malformed input | Produce no side effects; return schema-compliant error |
+| Unauthorized or cross-tenant | Do not disclose out-of-scope data; use consistent error policy |
+| Stale version or unsuitable state | Return conflict/invalid result per contract; client may reload |
+| Duplicate idempotency key with different payload | Do not re-execute with new content |
+| Authoritative state source unreachable | Do not rely on client facts to proceed with sensitive operation |
+| External command outcome unclear | Represent as awaiting reconciliation; do not assume failure equals no effect |
 
-HTTP 403, 404, 409 hoặc các mã khác cần được chọn theo chính sách API cụ thể. Mã lỗi không phải kiểm soát thay thế; điều quan trọng là không có chuyển trạng thái hoặc tác dụng phụ trái phép và không lộ thông tin.
+HTTP 403, 404, 409, or other codes must be chosen per specific API policy. Status codes are not substitute controls; what matters is zero unauthorized transitions or side effects and zero information leakage.
 
-### 10.2. Dấu vết cần đủ để kiểm chứng quyết định
+### 10.2. Trails Must Suffice to Verify Decisions
 
-Một audit record có thể gồm:
+An audit record may include:
 
 ```json
 {
@@ -370,145 +370,145 @@ Một audit record có thể gồm:
 }
 ```
 
-Chỉ ghi `committed` khi kết quả thực sự đã commit. Nếu quyết định không được chấp nhận, cần lý do phân loại phù hợp, không ghi bí mật, token hoặc toàn bộ payload nhạy cảm.
+Record `committed` only when the outcome actually committed. If a decision is rejected, provide an appropriate categorized reason without logging secrets, tokens, or full sensitive payloads.
 
-Với thao tác bắt buộc audit bền vững, thiết kế phải bảo đảm không có khoảng trống giữa ghi trạng thái và ghi bằng chứng theo chính sách. Log ứng dụng được ghi trước commit có thể tồn tại dù transaction sau đó rollback; không dùng nó đơn độc làm bằng chứng hồ sơ đã chuyển trạng thái.
+For operations requiring durable audit, the design must ensure no gap exists between persisting state and persisting evidence per policy. Application logs written prior to commit can still exist if the transaction subsequently rolls back; do not rely on them alone as evidence that the record transitioned state.
 
-## 11. Bộ yêu cầu minh họa có thể nghiệm thu
+## 11. Illustrative Acceptance Requirements Set
 
-Bộ yêu cầu sau áp dụng cho quy trình yêu cầu chi đã mô tả. Các ngưỡng và chính sách thực tế phải được chủ sở hữu nghiệp vụ và bảo mật xác nhận.
+The following requirements apply to the described payout request workflow. Actual thresholds and policies must be confirmed by business and security owners.
 
-| ID | Yêu cầu | Chủ sở hữu | Bằng chứng đạt |
+| ID | Requirement | Owner | Passing Evidence |
 | --- | --- | --- | --- |
-| SSV-01 | Mọi lệnh thay đổi quy trình phải lấy tenant, chủ thể, trạng thái và quyền từ nguồn được quy định; client không được gán trực tiếp trường trạng thái hoặc kết quả duyệt. | Ứng dụng | Thử sửa trường hệ thống và ID tenant; không có cập nhật trái phép trên mọi đường ghi được kiểm kê. |
-| SSV-02 | Mỗi chuyển trạng thái phải tuân theo bảng nguồn–lệnh–guard được duyệt; chuyển không được liệt kê bị từ chối và không tạo tác dụng phụ. | Nghiệp vụ/ứng dụng | Ma trận chuyển hợp lệ và không hợp lệ; kiểm tra cả API, worker, batch và công cụ quản trị. |
-| SSV-03 | Phê duyệt chỉ có hiệu lực cho revision nội dung đã xác định; thay đổi số tiền hoặc người nhận phải theo quy trình làm mất hiệu lực quyết định cũ. | Nghiệp vụ | Phê duyệt revision cũ không áp dụng cho nội dung mới; audit liên kết đúng revision. |
-| SSV-04 | Người lập không được tự duyệt trong chính sách ví dụ; quyền duyệt phải hợp lệ tại điểm quyết định và theo quy tắc thu hồi đã đặc tả. | Bảo mật | Test tự duyệt, đổi vai trò, thu hồi quyền và lệnh đang chạy theo thứ tự đã kiểm soát. |
-| SSV-05 | Các guard cạnh tranh của đối tượng phải được bảo vệ bằng cập nhật có điều kiện, khóa hoặc cơ chế tương đương; không có tổ hợp commit trái bảng chuyển. | Ứng dụng/dữ liệu | Test song song duyệt–hủy, duyệt–duyệt, sửa–gửi và kiểm tra trạng thái cuối cùng cùng tác dụng phụ. |
-| SSV-06 | Hạn mức nhiều hồ sơ phải được kiểm tra và đặt trước theo cơ chế bảo vệ bất biến tổng; thất bại không để lại trạng thái một phần. | Dữ liệu/nghiệp vụ | Hai lệnh cạnh tranh phần ngân sách không đủ không thể cùng vượt tổng; đối soát phần đã giữ và đã dùng. |
-| SSV-07 | Retry cùng lệnh phải có ngữ nghĩa idempotent đã công bố; đổi payload với cùng khóa không tạo lệnh mới; trả lại kết quả vẫn tuân thủ quyền đọc. | Ứng dụng | Retry trước/sau timeout, cùng khóa khác nội dung và truy cập kết quả bằng chủ thể khác. |
-| SSV-08 | Mỗi hồ sơ và phiên bản phê duyệt chỉ có số lệnh chi logic theo chính sách; retry, queue và callback lặp không được tăng số tác dụng trái phép. | Ứng dụng/tích hợp | Đếm bản ghi nghiệp vụ, lệnh gửi và kết quả đối soát; không chỉ đếm response của API. |
-| SSV-09 | Kết quả từ bên ngoài phải được xác minh và gắn với đúng lệnh, dữ kiện và trạng thái hiện hành; sự kiện cũ không làm lùi trạng thái. | Tích hợp | Test giả nguồn, sai tham chiếu, sai dữ kiện, callback lặp và sai thứ tự. |
-| SSV-10 | Không lấy được trạng thái hoặc quyền đủ tin cậy thì lệnh nhạy cảm không được tiếp tục bằng dữ kiện client; hàng chờ phải đánh giá lại lúc thực thi. | Bảo mật/ứng dụng | Ngắt kho có thẩm quyền, cung cấp cache cũ và trì hoãn lệnh qua lúc quyền bị thu hồi. |
-| SSV-11 | Quyết định và chuyển trạng thái phải truy vết được bằng actor, tenant, lệnh, revision, kết quả commit và phiên bản chính sách khi áp dụng. | Vận hành/ứng dụng | Audit khớp DB và tác dụng phụ; không có bản ghi thành công giả khi rollback. |
-| SSV-12 | Thêm trạng thái, lệnh hoặc đường ghi mới phải cập nhật bảng chuyển, bất biến, quyền và test trước khi được đưa vào sử dụng. | Chủ dịch vụ | Kiểm kê endpoint/consumer/batch; review thiết kế và bằng chứng test cho phần thay đổi. |
+| SSV-01 | Every workflow-mutating command must derive tenant, subject, state, and permissions from designated sources; clients must not directly assign state or approval outcome fields. | Application | Attempts to modify system fields and tenant ID; zero unauthorized updates across all inventoried write paths. |
+| SSV-02 | Every state transition must obey the approved source–command–guard table; unlisted transitions are rejected and produce no side effects. | Business/Application | Matrix of valid and invalid transitions; tests covering APIs, workers, batches, and admin tools. |
+| SSV-03 | Approval is valid only for the specified content revision; changing amount or beneficiary must follow a workflow invalidating prior decisions. | Business | Old-revision approval does not apply to new content; audit links exact revision. |
+| SSV-04 | Requester must not self-approve in the example policy; approval authority must hold at decision time per specified revocation rules. | Security | Tests for self-approval, role changes, permission revocation, and in-flight commands under controlled ordering. |
+| SSV-05 | Concurrent object guards must be protected via conditional updates, locks, or equivalent; no commit combination violates the transition table. | Application/Data | Parallel tests for approve–cancel, approve–approve, edit–submit, verifying final state and side effects. |
+| SSV-06 | Multi-record limits must be checked and reserved via a mechanism preserving aggregate invariants; failures leave no partial state. | Data/Business | Two commands competing for insufficient budget cannot both exceed total; reconcile held and used portions. |
+| SSV-07 | Retries of the same command must have published idempotent semantics; changing payload with the same key creates no new command; returning results still enforces read permissions. | Application | Retries before/after timeout, same key different content, and accessing results as another subject. |
+| SSV-08 | Each record and approval revision has logical payout commands only per policy; retries, queues, and duplicate callbacks must not increase unauthorized effects. | Application/Integration | Count business records, dispatched commands, and reconciliation outcomes; do not count API responses alone. |
+| SSV-09 | External outcomes must be verified and bound to exact command, facts, and current state; stale events must not regress state. | Integration | Tests for spoofed source, wrong reference, mismatched facts, duplicate callbacks, and out-of-order events. |
+| SSV-10 | When sufficiently reliable state or permissions cannot be obtained, sensitive commands must not proceed using client facts; queued commands must re-evaluate at execution. | Security/Application | Disconnect authoritative store, supply stale cache, and delay command past permission revocation. |
+| SSV-11 | Decisions and transitions must be traceable via actor, tenant, command, revision, commit outcome, and policy version where applicable. | Operations/Application | Audit matches DB and side effects; no false success records upon rollback. |
+| SSV-12 | Adding new states, commands, or write paths requires updating the transition table, invariants, permissions, and tests prior to release. | Service Owner | Inventory of endpoints/consumers/batches; design review and test evidence for changes. |
 
-“Mọi đường ghi” cần một danh mục cụ thể. Không thể chỉ kiểm tra API công khai trong khi một consumer hoặc script vận hành vẫn gán trạng thái trực tiếp.
+"Every write path" requires a concrete inventory. One cannot verify only the public API while a consumer or operational script still assigns state directly.
 
-### Mẫu đặc tả chi tiết
+### Detailed Specification Template
 
 ```text
 ID: SSV-05
-Mục tiêu: ngăn kết quả trái nhau cùng được chấp nhận khi có cạnh tranh
-Rủi ro: R-BL-03 — guard đúng lúc đọc nhưng không còn đúng khi ghi
-Phạm vi: duyệt, hủy và chuẩn bị chi của payment_request
-Nguồn sự thật: kho trạng thái được chỉ định; không dùng payload làm căn cứ
-Điều kiện:
-  - Trạng thái nguồn và version phải còn phù hợp tại điểm ghi
-  - Revision phê duyệt phải khớp nội dung
-  - Quyền và bất biến liên quan phải theo chính sách nhất quán đã chọn
-Kết quả:
-  - Chỉ chuyển trạng thái hợp lệ được commit
-  - Lệnh thua cạnh tranh không phát tác dụng phụ trái phép
-  - Retry phải đánh giá lại điều kiện, không lặp mù thao tác cũ
-Chủ sở hữu: đội ứng dụng, phối hợp đội dữ liệu
-Kiểm thử: T-SSV-04, T-SSV-05, T-SSV-06
-Bằng chứng: lịch thực thi song song, trạng thái, audit và tác dụng ngoài
+Goal: prevent conflicting outcomes from both being accepted under concurrency
+Risk: R-BL-03 — guard holds at read time but no longer holds at write time
+Scope: approve, cancel, and prepare payout for payment_request
+Source of truth: designated state store; do not use payload as basis
+Conditions:
+  - Source state and version must remain suitable at write point
+  - Approval revision must match content
+  - Permissions and related invariants must follow chosen consistency policy
+Outcomes:
+  - Only valid state transitions commit
+  - Losing commands emit no unauthorized side effects
+  - Retries must re-evaluate conditions, not blindly repeat old actions
+Owner: application team, in coordination with data team
+Tests: T-SSV-04, T-SSV-05, T-SSV-06
+Evidence: parallel execution schedule, state, audit, and external effects
 ```
 
-## 12. Ma trận kiểm thử nghiệm thu
+## 12. Acceptance Test Matrix
 
-Thử trên môi trường kiểm soát với dữ liệu giả và hệ thống ngoài giả lập hoặc sandbox thích hợp. Các test cạnh tranh phải kiểm soát thứ tự hoặc tạo điểm đồng bộ để chứng minh guard bị tranh chấp, thay vì chỉ gửi nhiều request rồi hy vọng gặp race.
+Test in a controlled environment with synthetic data and an appropriate external mock or sandbox. Concurrency tests must control ordering or create synchronization points to prove guard contention, rather than merely sending many requests hoping to trigger a race.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test Condition | Expected Outcome | Traceability |
 | --- | --- | --- | --- |
-| T-SSV-01 | Client gửi state, approved_by hoặc tenant khác trong payload và gọi các đường ghi đã kiểm kê. | Không gán được trường hệ thống; không truy cập đối tượng tenant khác; không có tác dụng phụ trái phép. | SSV-01, 02 |
-| T-SSV-02 | Gửi từng lệnh từ mọi trạng thái, gồm trạng thái kết thúc và chuyển bị bỏ bước. | Chỉ các chuyển có guard đạt được commit; các trường hợp còn lại theo hợp đồng lỗi. | SSV-02 |
-| T-SSV-03 | Lấy revision cũ, thay số tiền/người nhận theo luồng hợp lệ rồi thử duyệt hoặc chi bằng revision cũ. | Không sử dụng phê duyệt cũ cho nội dung mới; audit phản ánh đúng phiên bản. | SSV-03 |
-| T-SSV-04 | Cho hai lệnh cùng đọc trước khi ghi: duyệt–hủy, duyệt–duyệt và chuẩn bị chi–hủy. | Chỉ kết quả được bảng chuyển cho phép tồn tại; lệnh không thắng không tạo tác dụng phụ trái phép. | SSV-05, 08 |
-| T-SSV-05 | Hai hồ sơ khác nhau cạnh tranh hạn mức chỉ đủ cho một hồ sơ. | Tổng used/reserved không vượt hạn mức; không commit một phần giữa ngân sách và hồ sơ. | SSV-05, 06 |
-| T-SSV-06 | Tiêm lỗi giữa cập nhật trạng thái, tạo bản ghi lệnh, ghi outbox và commit. | Các dữ kiện cần nguyên tử không bị tách rời; audit không báo thành công cho phần rollback. | SSV-05, 08, 11 |
-| T-SSV-07 | Retry cùng khóa sau mất phản hồi; dùng lại khóa với payload khác; gửi khóa khác cho cùng nghiệp vụ. | Trả kết quả theo hợp đồng; không tạo lệnh chi logic trái chính sách hoặc lộ kết quả cho người không có quyền. | SSV-07, 08 |
-| T-SSV-08 | Lặp callback, đổi tham chiếu, dữ kiện hoặc thứ tự sự kiện. | Chỉ kết quả hợp lệ được áp dụng; không làm lùi trạng thái hoặc ghi nhận chi sai đối tượng. | SSV-09 |
-| T-SSV-09 | Người lập tự duyệt; thu hồi quyền trước điểm quyết định; cho request chạy qua lúc thay quyền. | Áp dụng đúng phân tách nhiệm vụ và chính sách hiệu lực quyền; kết quả có dấu vết. | SSV-04, 11 |
-| T-SSV-10 | Ngắt kho trạng thái/quyền; cung cấp dữ liệu cache cũ hoặc payload client có vẻ hợp lệ. | Lệnh nhạy cảm không tiếp tục bằng nguồn thiếu tin cậy; phản hồi theo chính sách suy giảm. | SSV-10 |
-| T-SSV-11 | Đưa lệnh vào hàng chờ rồi thay trạng thái, revision hoặc thu hồi quyền trước lúc worker xử lý. | Worker đánh giá điều kiện tại thời điểm thực thi; tiếp nhận trước đó không biến thành quyền thực hiện. | SSV-02, 03, 04, 10 |
-| T-SSV-12 | Bên ngoài nhận lệnh nhưng phản hồi bị mất; worker hoặc consumer khởi động lại. | Giữ trạng thái chưa rõ và đối soát; không tự tạo lệnh mới gây chi lặp; trạng thái và audit nhất quán với kết quả đã xác minh. | SSV-08, 09, 11 |
+| T-SSV-01 | Client sends `state`, `approved_by`, or another tenant in payload across all inventoried write paths. | Cannot set system fields; cannot access other tenants' objects; zero unauthorized side effects. | SSV-01, 02 |
+| T-SSV-02 | Send each command from every state, including terminal states and skipped transitions. | Only transitions with satisfied guards commit; all others follow error contract. | SSV-02 |
+| T-SSV-03 | Take an old revision, change amount/beneficiary via valid flow, then attempt to approve or pay out using the old revision. | Old approval is not used for new content; audit reflects exact revision. | SSV-03 |
+| T-SSV-04 | Have two commands both read before writing: approve–cancel, approve–approve, and prepare payout–cancel. | Only transition-table-permitted outcome exists; losing command creates no unauthorized side effects. | SSV-05, 08 |
+| T-SSV-05 | Two different records compete for a limit sufficient for only one. | Total used/reserved does not exceed limit; no partial commit between budget and record. | SSV-05, 06 |
+| T-SSV-06 | Inject faults between state update, command record creation, outbox write, and commit. | Atomic facts are not split; audit does not report success for rolled-back parts. | SSV-05, 08, 11 |
+| T-SSV-07 | Retry same key after lost response; reuse key with different payload; send different key for same business item. | Returns outcome per contract; creates no prohibited logical payout commands or unauthorized result leaks. | SSV-07, 08 |
+| T-SSV-08 | Repeat callbacks, alter references, facts, or event ordering. | Only valid outcomes apply; no state regression or misattributed payout recording. | SSV-09 |
+| T-SSV-09 | Requester self-approves; revoke permission before decision point; run request across permission change. | Enforces separation of duties and permission validity policy; outcomes have audit trail. | SSV-04, 11 |
+| T-SSV-10 | Disconnect state/permission store; supply stale cache or seemingly valid client payload. | Sensitive commands do not proceed on untrusted sources; responses follow degradation policy. | SSV-10 |
+| T-SSV-11 | Enqueue command then change state, revision, or revoke permission before worker processes it. | Worker evaluates conditions at execution time; prior acceptance does not become execution authority. | SSV-02, 03, 04, 10 |
+| T-SSV-12 | External party receives command but response drops; worker or consumer restarts. | Holds unclear state and reconciles; does not create new command causing duplicate payout; state and audit match verified outcome. | SSV-08, 09, 11 |
 
-Nghiệm thu phải kiểm tra dữ liệu đã commit và tác dụng phụ thực tế, không chỉ mã HTTP. Hai response lỗi không chứng minh an toàn nếu hai lệnh chi vẫn được gửi.
+Acceptance must inspect committed data and actual side effects, not just HTTP codes. Two error responses do not prove safety if two payout commands were still dispatched.
 
-Bằng chứng nên ghi phiên bản ứng dụng, schema, chính sách, lịch thực thi, định danh lệnh, trạng thái trước/sau và kết quả đối soát. Trường hợp còn chưa rõ phải được báo là chưa đạt hoặc cần điều tra, không gộp vào kết quả thành công.
+Evidence should record application version, schema, policy, execution schedule, command IDs, before/after state, and reconciliation results. Unclear cases must be reported as failed or requiring investigation, never lumped into passing results.
 
-## 13. Truy vết yêu cầu trong vòng đời phát triển
+## 13. Tracing Requirements in the Development Lifecycle
 
-Một chuỗi truy vết phù hợp:
+An appropriate traceability chain:
 
 ```text
-Mục tiêu bảo mật
-    → Kịch bản lạm dụng hoặc race
-    → Bất biến và bảng chuyển trạng thái
-    → Yêu cầu SSV-xx
-    → Nguồn sự thật, transaction và giao thức tích hợp
+Security objective
+    → Abuse or race scenario
+    → Invariants and state transition table
+    → Requirement SSV-xx
+    → Source of truth, transactions, and integration protocol
     → Test T-SSV-xx
-    → Audit, metric và quy trình đối soát
+    → Audit, metrics, and reconciliation process
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế/kiểm chứng |
+| Objective | Risk | Requirement | Design/Verification |
 | --- | --- | --- | --- |
-| Không bỏ bước duyệt | Client đặt trạng thái đích | SSV-01, 02 | API lệnh và guard phía máy chủ; T-SSV-01, 02 |
-| Duyệt đúng nội dung | Sửa dữ liệu sau khi người duyệt xem | SSV-03, 05 | Revision và snapshot phê duyệt; T-SSV-03, 04 |
-| Không vượt hạn mức | Hai hồ sơ dùng cùng ngân sách | SSV-06 | Đặt trước có bảo đảm cạnh tranh; T-SSV-05 |
-| Không tạo chi lặp | Retry, queue và timeout | SSV-07, 08, 09 | Định danh nghiệp vụ, outbox và đối soát; T-SSV-07, 12 |
-| Giữ hiệu lực thu hồi quyền | Dữ liệu quyền cũ hoặc lệnh chờ | SSV-04, 10 | Điểm quyết định và kiểm tra lúc thực thi; T-SSV-09, 11 |
+| Prevent skipping approval | Client sets target state | SSV-01, 02 | Command APIs and server-side guards; T-SSV-01, 02 |
+| Approve exact content | Modifying data after reviewer viewed it | SSV-03, 05 | Revisions and approval snapshot; T-SSV-03, 04 |
+| Do not exceed limits | Two records share budget | SSV-06 | Concurrency-safe reservation; T-SSV-05 |
+| Prevent duplicate payouts | Retries, queues, and timeouts | SSV-07, 08, 09 | Business identity, outbox, and reconciliation; T-SSV-07, 12 |
+| Preserve permission revocation | Stale permission data or queued commands | SSV-04, 10 | Decision points and execution-time checks; T-SSV-09, 11 |
 
-Khi thêm trạng thái mới, đổi quy tắc sửa nội dung, đổi cache hoặc thay nhà cung cấp bên ngoài, cần đánh giá lại bất biến và test. Cùng một endpoint nhưng nguồn đọc chuyển sang replica trễ có thể làm thay đổi kết luận bảo mật.
+When adding new states, changing content edit rules, altering caching, or swapping external providers, re-evaluate invariants and tests. Even on the same endpoint, switching the read source to a lagged replica can change the security conclusion.
 
-Ngoại lệ cần có phạm vi, thời hạn, rủi ro còn lại, biện pháp bù và người phê duyệt. Không bỏ một đường ghi khỏi danh mục chỉ vì chưa có cách áp dụng guard giống API chính.
+Exceptions require scope, expiration, residual risk, compensating controls, and approver. Never omit a write path from the inventory merely because applying the same guards as the main API is inconvenient.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common Specification Mistakes
 
-| Cách viết hoặc triển khai | Vấn đề | Cách cải thiện |
+| Writing or Implementation | Problem | Improvement |
 | --- | --- | --- |
-| “Frontend đã khóa nút.” | Client vẫn gửi được lệnh trực tiếp | Kiểm tra guard tại máy chủ trên mọi lệnh |
-| “Token có chữ ký nên state đúng.” | Chữ ký không chứng minh trạng thái còn hiện hành | Kiểm tra nguồn trạng thái và binding revision |
-| “Đã kiểm tra quyền nên được đổi trạng thái.” | Có quyền chưa đủ điều kiện quy trình | Kiểm tra cả trạng thái, nội dung và bất biến |
-| “Đọc status rồi update là đủ.” | Điều kiện có thể đổi giữa đọc và ghi | Guard nguyên tử hoặc khóa/tuần tự hóa phù hợp |
-| “Có version từng hồ sơ nên không vượt quota.” | Bất biến tổng có thể trải qua nhiều hồ sơ | Bảo vệ riêng dữ liệu hạn mức hoặc reservation |
-| “Timeout là thất bại hoàn toàn.” | Tác dụng bên ngoài có thể đã xảy ra | Trạng thái chưa rõ, định danh ổn định và đối soát |
-| “Idempotency key ngăn mọi lệnh lặp.” | Khóa khác vẫn có thể trùng nghiệp vụ | Ràng buộc chống lặp ở cấp đối tượng và phiên bản |
-| “Callback ký đúng là cập nhật luôn.” | Có thể sai đối tượng, dữ kiện hoặc thứ tự | Kiểm tra liên kết lệnh và trạng thái hiện tại |
-| “Worker nội bộ nên không cần validate.” | Lệnh có thể đã cũ hoặc bị tạo sai | Áp chính sách tương đương ở mọi đường ghi |
-| “Log thành công là chứng minh commit.” | Transaction có thể rollback sau khi ghi log | Liên kết audit với kết quả bền vững thực tế |
+| "Frontend disabled the button." | Client can still send commands directly | Check guards server-side on every command |
+| "Signed token means state is valid." | Signature does not prove state is still current | Check state source and revision binding |
+| "Permissions checked so can change state." | Authorization alone does not satisfy workflow conditions | Check state, content, and invariants too |
+| "Reading status then updating is enough." | Conditions can change between read and write | Atomic guard or appropriate locking/serialization |
+| "Per-record version prevents exceeding quota." | Aggregate invariants can span multiple records | Protect quota data separately or use reservations |
+| "Timeout means total failure." | External effects may have occurred | Unclear state, stable ID, and reconciliation |
+| "Idempotency key stops all duplicates." | Different keys can still duplicate business intent | Deduplication constraints at object and revision level |
+| "Validly signed callback updates immediately." | May target wrong object, facts, or order | Verify command linkage and current state |
+| "Internal worker needs no validation." | Queued command may be stale or malformed | Enforce equivalent policy on every write path |
+| "Success log proves commit." | Transaction may roll back after logging | Tie audit to actual durable outcomes |
 
-## 15. Bài tập áp dụng
+## 15. Practice Exercise
 
-Một nền tảng cho phép tạo đơn hàng, áp mã giảm giá, thanh toán và yêu cầu hoàn tiền. Client gửi cả tổng tiền và trạng thái đơn. Hai request hoàn tiền có thể đến đồng thời; kết quả thanh toán đến qua webhook.
+A platform allows creating orders, applying promo codes, paying, and requesting refunds. The client sends both the order total and order status. Two refund requests can arrive concurrently; payment outcomes arrive via webhook.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định nguồn có thẩm quyền cho giá, tổng tiền, trạng thái, quyền và kết quả thanh toán.
-2. Vẽ bảng chuyển trạng thái với chủ thể và guard cho từng lệnh.
-3. Nêu ít nhất bốn bất biến, gồm tổng hoàn không vượt số tiền được phép hoàn và không dùng mã giảm giá quá hạn mức.
-4. Viết sáu yêu cầu có ID, phạm vi, điểm quyết định, hành vi khi xung đột và bằng chứng nghiệm thu.
-5. Thiết kế test cho client sửa tổng tiền, revision cũ, hoàn tiền song song, webhook lặp và mất phản hồi.
-6. Giải thích cách xử lý khi đã gửi lệnh ra ngoài nhưng chưa xác định được kết quả.
-7. Kiểm kê cả API, worker, batch và công cụ quản trị có thể thay đổi trạng thái.
+1. Identify authoritative sources for prices, totals, state, permissions, and payment outcomes.
+2. Draw a state transition table with subjects and guards for each command.
+3. State at least four invariants, including total refunds not exceeding refundable amount and promo codes not exceeding usage limits.
+4. Write six requirements with IDs, scope, decision points, conflict behavior, and acceptance evidence.
+5. Design tests for client-modified totals, stale revisions, parallel refunds, duplicate webhooks, and lost responses.
+6. Explain handling when an external command was dispatched but the outcome is undetermined.
+7. Inventory APIs, workers, batch jobs, and admin tools capable of mutating state.
 
-Đáp án tốt cần nêu rõ điều gì phải đúng tại commit, dữ kiện nào cần nhất quán và cách chứng minh tác dụng phụ không vượt phạm vi được phép.
+A good solution must state what must hold at commit, which facts require consistency, and how to prove side effects stay within permitted scope.
 
-## 16. Checklist chấp nhận yêu cầu
+## 16. Requirements Acceptance Checklist
 
-- Đã chỉ rõ nguồn trạng thái, quyền và dữ kiện nghiệp vụ có thẩm quyền chưa?
-- Client có bị giới hạn khỏi việc gán các trường kết quả do máy chủ quản lý không?
-- Bảng chuyển có trạng thái nguồn, chủ thể, guard và tác dụng được phép không?
-- Phê duyệt hoặc xác nhận có ràng buộc với đúng revision nội dung không?
-- Điểm quyết định và hiệu lực thu hồi quyền có rõ ràng không?
-- Guard có được giữ đúng khi commit, kể cả cạnh tranh giữa nhiều bản ghi không?
-- Retry, idempotency và chống lặp nghiệp vụ có được đặc tả riêng không?
-- Timeout hoặc kết quả chưa rõ có tránh tạo lại tác dụng phụ mù không?
-- Callback có được xác minh cả nguồn, nội dung, liên kết và thứ tự không?
-- Lệnh chờ, worker, batch và công cụ quản trị có cùng yêu cầu kiểm chứng không?
-- Audit có phản ánh đúng quyết định, revision và kết quả commit không?
-- Test có kiểm tra dữ liệu và tác dụng phụ thực tế thay vì chỉ response không?
+- Are authoritative sources for state, permissions, and business facts specified?
+- Are clients restricted from setting server-managed outcome fields?
+- Does the transition table list source states, subjects, guards, and allowed effects?
+- Are approvals or confirmations bound to exact content revisions?
+- Are decision points and permission revocation effects clear?
+- Do guards hold at commit, including contention across multiple records?
+- Are retries, idempotency, and business deduplication specified separately?
+- Do timeouts or unclear outcomes avoid blindly recreating side effects?
+- Are callbacks verified across source, content, linkage, and ordering?
+- Do queued commands, workers, batch jobs, and admin tools enforce the same validation requirements?
+- Does audit accurately reflect decisions, revisions, and commit outcomes?
+- Do tests inspect actual data and side effects rather than responses alone?
 
-Kiểm chứng trạng thái phía máy chủ có giá trị bảo mật khi mỗi lệnh được ràng buộc với trạng thái và dữ kiện còn hiệu lực, các bất biến được bảo vệ trước cạnh tranh, và mọi tác dụng phụ đều có thể đối soát với quyết định đã được phép.
+Server-side state validation provides security value when every command binds to still-valid state and facts, invariants are protected under concurrency, and all side effects can be reconciled against permitted decisions.

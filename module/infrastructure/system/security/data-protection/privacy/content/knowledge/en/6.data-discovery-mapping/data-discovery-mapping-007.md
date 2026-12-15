@@ -1,40 +1,40 @@
-# Dữ liệu trong log, metric và trace
+# Data in Logs, Metrics, and Traces
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Các hệ thống phần mềm thường phát sinh ba nhóm dữ liệu quan sát được (*observability data*): **log** ghi lại sự kiện, **metric** đo biến động của hệ thống, và **trace** biểu diễn đường đi của một tác vụ qua các thành phần. Chúng rất hữu ích cho vận hành, sửa lỗi, đo hiệu năng và phát hiện sự cố an toàn thông tin. Tuy nhiên, dữ liệu quan sát không tự động vô danh: địa chỉ IP, email, mã tài khoản, lịch sử truy cập, đường dẫn, token, dữ liệu trong thông báo lỗi hay thuộc tính truy vết có thể tiết lộ thông tin của người dùng.
+Software systems typically generate three categories of observability data: **logs** recording events, **metrics** measuring system fluctuations, and **traces** representing a task's path across components. They are very useful for operations, debugging, performance measurement, and detecting information security incidents. However, observability data is not automatically anonymous: IP addresses, emails, account IDs, access histories, paths, tokens, data inside error messages, or tracing attributes can disclose user information.
 
-Trong học phần **SECURITY_DATA_PROTECTION_PRIVACY**, bài **Dữ liệu trong log, metric và trace** nằm trong chương **Khám phá và lập bản đồ dữ liệu**. Nhiệm vụ là nhìn thấy dữ liệu cá nhân xuyên suốt chuỗi **ứng dụng → agent/SDK → collector → nơi lưu → dashboard/alert → bên nhận/bản sao**, sau đó quyết định nên thu gì, giảm gì, ai được xem, giữ bao lâu, xóa ra sao và cách đáp ứng quyền của chủ thể dữ liệu.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the lesson **Data in Logs, Metrics, and Traces** belongs to the **Data Discovery and Mapping** chapter. The goal is to make personal data visible across the full chain **application → agent/SDK → collector → storage → dashboard/alert → recipients/copies**, then decide what to collect, what to strip, who may view it, how long to keep it, how to delete it, and how to fulfill data subject rights.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt log, metric và trace theo cấu trúc, mục đích và cách chứa dữ liệu cá nhân.
-2. Tìm được dữ liệu cá nhân **trực tiếp, gián tiếp, suy luận** và dữ liệu có nguy cơ nhạy cảm trong telemetry.
-3. Lập bản đồ nguồn phát sinh, đường truyền, collector, exporter, nơi lưu và bên nhận.
-4. Thiết kế **Privacy by Design**: không ghi thông tin không cần thiết, chuẩn hóa thuộc tính, giới hạn quyền, tối thiểu hóa và lưu giữ.
-5. Giải thích những rủi ro riêng của **metric labels, trace attributes, baggage, exemplars, session replay và alert**.
-6. Phân tích yêu cầu về minh bạch, cơ sở xử lý, quản lý nhà cung cấp, chuyển dữ liệu và thực hiện quyền.
-7. Đề xuất kiểm thử, đánh giá tác động quyền riêng tư (PIA/DPIA) và biện pháp ứng phó khi telemetry chứa dữ liệu nhạy cảm.
+1. Distinguish logs, metrics, and traces by structure, purpose, and how they carry personal data.
+2. Find **direct, indirect, inferred**, and potentially sensitive personal data inside telemetry.
+3. Map emission sources, transmission paths, collectors, exporters, storage locations, and recipients.
+4. Design **Privacy by Design**: avoiding logging unneeded info, normalizing attributes, restricting permissions, minimization, and retention.
+5. Explain the distinct risks of **metric labels, trace attributes, baggage, exemplars, session replay, and alerts**.
+6. Analyze requirements for transparency, processing basis, vendor governance, data transfers, and rights fulfillment.
+7. Propose testing, privacy impact assessments (PIA/DPIA), and incident response measures when telemetry contains sensitive data.
 
-**Câu hỏi trung tâm:** Một đội vận hành có thể chứng minh rằng telemetry chỉ chứa thông tin thực sự cần cho mục đích đã xác định và chỉ đến những hệ thống, con người, bên nhận được phép hay không?
+**Central question:** Can an operations team prove that telemetry contains only information genuinely needed for a defined purpose and reaches only authorized systems, people, and recipients?
 
-> **Phạm vi pháp lý:** Tùy bối cảnh, địa chỉ IP, mã người dùng, cookie, định danh thiết bị và dữ liệu kết hợp có thể là dữ liệu cá nhân. Căn cứ xử lý, điều kiện dữ liệu nhạy cảm, thời hạn, quyền, chuyển dữ liệu qua biên giới và ngoại lệ lưu giữ phải đối chiếu pháp luật áp dụng. Các ví dụ trong bài là hướng dẫn kỹ thuật và quản trị, không tự ấn định nghĩa vụ giống nhau cho mọi quốc gia.
+> **Legal scope:** Depending on context, IP addresses, user IDs, cookies, device identifiers, and combined data can be personal data. Processing basis, sensitive data conditions, retention limits, rights, cross-border transfers, and retention exceptions must be checked against applicable law. Examples in this lesson are technical and governance guidance, not uniform statutory mandates for every country.
 
-## 2. Log, metric và trace khác nhau ra sao?
+## 2. How do logs, metrics, and traces differ?
 
-| Dữ liệu | Mục đích vận hành | Cấu trúc thường gặp | Rủi ro quyền riêng tư |
+| Data type | Operational purpose | Common structure | Privacy risks |
 | --- | --- | --- | --- |
-| **Log** | Ghi nhận sự kiện cụ thể: lỗi, đăng nhập, truy cập, thay đổi trạng thái | Timestamp, severity, event, message, attributes | Message tự do, URL, header, body, email, IP, lỗi chứa giá trị nhập |
-| **Metric** | Theo dõi tỷ lệ lỗi, độ trễ, lưu lượng và tài nguyên theo thời gian | Tên phép đo, giá trị, nhãn/thuộc tính, thời điểm | Nhãn định danh theo cá nhân, nhóm quá nhỏ, liên kết qua exemplar |
-| **Trace** | Tìm điểm chậm/lỗi trong đường đi của một yêu cầu qua nhiều dịch vụ | Trace ID, span ID, duration, attributes, events | URL đầy đủ, thuộc tính người dùng, exception, baggage lan qua ranh giới |
+| **Logs** | Record specific events: errors, logins, accesses, state changes | Timestamp, severity, event, message, attributes | Free-text messages, URLs, headers, bodies, emails, IPs, errors containing input values |
+| **Metrics** | Track error rates, latency, traffic, and resources over time | Metric name, value, labels/attributes, timestamp | Per-individual identifying labels, overly small groups, linkage via exemplars |
+| **Traces** | Locate bottlenecks/failures along a request's path across services | Trace ID, span ID, duration, attributes, events | Full URLs, user attributes, exceptions, baggage propagating across boundaries |
 
-**Log** trả lời “chuyện gì đã xảy ra?”. **Metric** trả lời “xu hướng và quy mô ra sao?”. **Trace** trả lời “tác vụ đã đi qua đâu và ở bước nào có vấn đề?”.
+**Logs** answer "what happened?". **Metrics** answer "what are the trends and scale?". **Traces** answer "where did the task travel and at which step did an issue occur?".
 
-Một metric tổng hợp có thể ít chứa thông tin cá nhân hơn log thô, nhưng nếu gắn email hoặc ID phiên vào nhãn thì nó lại cho phép truy vết từng người. Trace ID được tạo ngẫu nhiên thường không chứa tên, song vẫn có thể liên kết với một tài khoản qua log hoặc hệ thống nghiệp vụ.
+An aggregate metric may hold less personal info than raw logs, yet attaching email or session ID to a label allows tracking individual users. A randomly generated Trace ID usually contains no name, yet can still link to an account through logs or business systems.
 
-### 2.1. Log có cấu trúc
+### 2.1. Structured logs
 
-Ví dụ log phục vụ chẩn đoán lỗi:
+Example log serving error diagnosis:
 
 ~~~json
 {
@@ -49,9 +49,9 @@ Ví dụ log phục vụ chẩn đoán lỗi:
 }
 ~~~
 
-Các trường này có thể đủ để khoanh vùng lỗi. **Request ID** cần được tạo không chứa dữ liệu cá nhân trong cấu trúc; khi có khả năng đối chiếu request ID với tài khoản thì vẫn phải quản trị sự liên kết đó.
+These fields can suffice to isolate an error. **Request ID** should be generated without embedding personal data in its structure; whenever a request ID can be correlated to an account, that linkage must still be governed.
 
-Ngược lại, ví dụ sau cho thấy telemetry không nên ghi tràn lan:
+Conversely, the following example shows telemetry that should not be logged indiscriminately:
 
 ~~~text
 WARN failed URL=/reset-password?token=<reset-token>
@@ -59,25 +59,25 @@ DEBUG headers={"Authorization":"Bearer <secret>","Cookie":"session=<secret>"}
 ERROR request_body={"email":"learner@example.invalid","health_note":"..."}
 ~~~
 
-Thông tin giữa dấu góc và địa chỉ example.invalid chỉ là dữ liệu minh họa. Giá trị thật có thể gây lộ thông tin liên hệ, sức khỏe hoặc chiếm đoạt phiên đăng nhập.
+Values inside angle brackets and the `example.invalid` address are merely illustrative data. Real values could expose contact info, health details, or enable login session hijacking.
 
-### 2.2. Metric có nhãn
+### 2.2. Labeled metrics
 
-Một bộ đếm tổng hợp có thể mang nhãn kỹ thuật:
+An aggregate counter can carry technical labels:
 
 ~~~text
 http_requests_total{service="course-api",route="/courses/{id}",status="200"} 1284
 ~~~
 
-Một bộ đếm cần tránh:
+A counter to avoid:
 
 ~~~text
 http_requests_total{email="learner@example.invalid",session_id="session_example_123"} 1
 ~~~
 
-Ở ví dụ thứ hai, mỗi email hoặc phiên trở thành một nhãn phân biệt chuỗi thời gian (*time series*). Điều này vừa tăng chi phí lưu trữ do số lượng nhãn biến thiên lớn (*high cardinality*), vừa có thể hình thành hồ sơ hoạt động theo người.
+In the second example, every email or session becomes a distinct time series label. This both drives up storage costs due to high label variability (*high cardinality*) and can build per-person activity profiles.
 
-### 2.3. Trace có nhiều span
+### 2.3. Traces with multiple spans
 
 ~~~mermaid
 flowchart LR
@@ -87,58 +87,58 @@ flowchart LR
     C --> E[Span: notification]
 ~~~
 
-Trace biểu diễn một hành trình xử lý; mỗi span có thể ghi loại thao tác, thời lượng và mã trạng thái. Điều nguy hiểm là thêm URL chứa tham số riêng tư, giá trị SQL, email, nội dung queue hoặc thông điệp exception có đầu vào người dùng. Một span an toàn không đồng nghĩa cả trace an toàn: cần xem **toàn bộ đường đi và dữ liệu được lan truyền**.
+A trace represents a processing journey; each span can record operation type, duration, and status code. The danger lies in attaching URLs with private parameters, SQL bind values, emails, queue contents, or exception messages carrying user input. One safe span does not mean the entire trace is safe: inspect the **full path and propagated data**.
 
-## 3. Dữ liệu cá nhân có thể ẩn trong những trường nào?
+## 3. Which Fields Can Hide Personal Data?
 
-Khi khám phá telemetry, không chỉ tìm cột có tên “personal_data”. Hãy kiểm tra các trường được sinh tự động, trường tùy chỉnh và nội dung tự do.
+When discovering telemetry, do not search only for columns named "personal_data". Inspect auto-generated fields, custom fields, and free-text content.
 
-| Vị trí | Ví dụ dữ liệu cần xem xét | Rủi ro |
+| Location | Example data to inspect | Risks |
 | --- | --- | --- |
-| HTTP access log | IP, full URL, referrer, user agent | Liên kết hoạt động với cá nhân/thiết bị |
-| Authentication log | Mã tài khoản, IP, thời gian và thiết bị | Tạo lịch sử đăng nhập, vị trí, thói quen |
-| Application message | Email, tên, số điện thoại được ghép trong chuỗi | Lộ thông tin qua log và cảnh báo |
-| Request/response capture | Header, cookie, token, form, tệp đính kèm | Lộ bí mật, thông tin nhạy cảm |
-| Database diagnostic log | Giá trị truy vấn, tham số, khóa định danh | Sao chép dữ liệu nghiệp vụ vào kho giám sát |
-| Exception/stack trace | Thông điệp lỗi, đối số hàm, đường dẫn, local variables | Dữ liệu người dùng xuất hiện trong thông điệp debug |
-| Metric labels | User ID, session ID, email, IP, path chứa ID | Theo dõi hoạt động cá nhân và tăng cardinality |
-| Trace attributes/events | URL, mã tài khoản, query, nội dung lỗi | Liên kết qua nhiều dịch vụ |
-| Trace baggage | Các cặp khóa-giá trị truyền giữa dịch vụ | Lan dữ liệu tới bên nhận không dự kiến |
-| Metric exemplar | Liên kết điểm đo tới trace ID | Cho phép mở trace từ metric tổng hợp |
-| RUM/session replay | Hành vi nhấp chuột, DOM, ảnh màn hình, input | Ghi lại thao tác/ngữ cảnh cá nhân quá chi tiết |
-| Alert, ticket, chat | Bản sao log, ảnh dashboard, liên kết truy vấn | Mở rộng nhóm người tiếp nhận |
-| Export/backup | File CSV, snapshot, kho dự phòng | Dữ liệu tồn tại ngoài vòng đời ban đầu |
+| HTTP access logs | IP, full URL, referrer, user agent | Links activity to individuals/devices |
+| Authentication logs | Account ID, IP, timestamp, and device | Builds login history, locations, habits |
+| Application messages | Email, name, phone concatenated into strings | Leaks info via logs and alerts |
+| Request/response capture | Headers, cookies, tokens, forms, attachments | Exposes secrets and sensitive info |
+| Database diagnostic logs | Query values, parameters, identifying keys | Copies business data into monitoring stores |
+| Exceptions / stack traces | Error messages, function arguments, paths, local variables | User data appears in debug messages |
+| Metric labels | User ID, session ID, email, IP, paths containing IDs | Tracks individual activity and spikes cardinality |
+| Trace attributes / events | URLs, account IDs, queries, error contents | Links across multiple services |
+| Trace baggage | Key-value pairs propagated across services | Spreads data to unintended recipients |
+| Metric exemplars | Links data point to trace ID | Lets viewers open traces from aggregate metrics |
+| RUM / session replay | Clicks, DOM, screenshots, inputs | Captures overly detailed personal actions/context |
+| Alerts, tickets, chat | Log copies, dashboard screenshots, query links | Broadens the audience of recipients |
+| Exports / backups | CSV files, snapshots, redundant stores | Data persists beyond original lifecycle |
 
-**Dữ liệu trực tiếp** có thể là email hoặc số điện thoại. **Dữ liệu gián tiếp** có thể là IP, định danh thiết bị, request ID liên kết được với tài khoản. **Dữ liệu suy luận** có thể hình thành từ thời gian, đường dẫn và hành vi truy cập.
+**Direct data** may be email or phone number. **Indirect data** may be IP, device ID, or request ID linkable to an account. **Inferred data** may emerge from timestamps, paths, and browsing behavior.
 
-Ví dụ, hệ thống không hỏi tình trạng sức khỏe nhưng lưu lại người học thường xem khóa học về bệnh lý. Lịch sử URL kết hợp ID tài khoản có thể tiết lộ hoặc tạo suy đoán về thông tin nhạy cảm, kể cả khi suy đoán đó không chính xác.
+For example, a system never asks about health conditions yet logs that a learner frequently views courses on medical conditions. URL history combined with account ID can reveal or create assumptions about sensitive information, even when those assumptions are wrong.
 
-## 4. Rủi ro nổi bật của application log
+## 4. Prominent Risks of Application Logs
 
-### 4.1. Không ghi toàn bộ request và response theo mặc định
+### 4.1. Do not log full requests and responses by default
 
-Chế độ debug toàn bộ payload thuận tiện khi tìm lỗi nhưng có thể ghi:
+Full-payload debug mode is convenient when hunting bugs, yet can log:
 
-- Access token, refresh token, API key, session cookie và mã xác minh.
-- Email, số điện thoại, địa chỉ, thông tin thanh toán.
-- Nội dung phiếu hỗ trợ, tin nhắn, kết quả học tập.
-- Thông tin sức khỏe hoặc tệp đính kèm.
-- Query string chứa mã đặt lại mật khẩu hoặc mã tài khoản.
-- HTTP headers tự động mang thông tin người dùng.
+- Access tokens, refresh tokens, API keys, session cookies, and verification codes.
+- Emails, phone numbers, addresses, payment details.
+- Support ticket contents, messages, learning scores.
+- Health info or file attachments.
+- Query strings holding password reset tokens or account IDs.
+- HTTP headers automatically carrying user details.
 
-Nên ghi **mã sự kiện, route template, trạng thái, lớp lỗi, request ID và thời gian xử lý** ở mức cần thiết; tránh ghép nguyên body, URL hoặc đối số nhạy cảm vào thông báo.
+Log **event code, route template, status, error class, request ID, and processing duration** as needed; avoid interpolating raw bodies, URLs, or sensitive arguments into messages.
 
-**Ví dụ cần tránh:**
+**Example to avoid:**
 
 ~~~python
-# Minh họa cách ghi log có rủi ro:
+# Illustrates risky logging practice:
 logger.error(f"Enrollment failed for payload={request.json()} error={exc}")
 ~~~
 
-**Ví dụ nên hướng tới:**
+**Example to aim for:**
 
 ~~~python
-# Pseudocode minh họa log có cấu trúc với trường được phê duyệt:
+# Pseudocode illustrating structured logging with approved fields:
 logger.error(
     "enrollment_failed",
     extra={
@@ -151,169 +151,169 @@ logger.error(
 )
 ~~~
 
-Không tự ý coi exception an toàn; thông điệp lỗi có thể lặp lại nội dung đầu vào. Mã lỗi ổn định thường đáp ứng tốt hơn mục đích vận hành và ít rủi ro quyền riêng tư.
+Do not assume exceptions are safe; error messages can echo input values. Stable error codes generally serve operational needs better with far lower privacy risk.
 
-### 4.2. Log được tạo ở nhiều tầng
+### 4.2. Logs are generated across many layers
 
-Log không chỉ do lập trình viên gọi logger trực tiếp. Framework, middleware, HTTP gateway, CDN, WAF, reverse proxy, database, service mesh, queue, container runtime và công cụ APM có thể **tự động thêm trường**. Khi lập danh sách, kiểm tra từng tầng có thể nhìn thấy body, URL đầy đủ, IP, headers, token hoặc định danh người dùng.
+Logs are not created solely when developers call a logger directly. Frameworks, middleware, HTTP gateways, CDNs, WAFs, reverse proxies, databases, service meshes, queues, container runtimes, and APM tools can **automatically add fields**. When inventorying, inspect every layer that can see bodies, full URLs, IPs, headers, tokens, or user identifiers.
 
-### 4.3. DEBUG kéo dài làm gia tăng rủi ro
+### 4.3. Prolonged DEBUG mode magnifies risk
 
-Một số cấu hình debug tạm thời tăng mức ghi dữ liệu đáng kể. Cần giới hạn **dịch vụ, phạm vi lỗi, trường được phép, người kích hoạt, thời gian hiệu lực và cách tắt**, đồng thời kiểm tra bản sao đã phát sinh. Đổi log level về INFO không tự động xóa dữ liệu cũ trong backend, alert hay ticket.
+Temporary debug settings substantially increase data capture. Limit **affected service, error scope, allowed fields, activator, expiration window, and turn-off procedure**, and inspect generated copies. Switching log level back to INFO does not automatically delete older records in backends, alerts, or tickets.
 
-## 5. Rủi ro riêng của metric: nhãn và cardinality
+## 5. Distinct Risks of Metrics: Labels and Cardinality
 
-Metric nên phục vụ số liệu hệ thống ở mức phù hợp: tỷ lệ lỗi, độ trễ, lượng request theo tuyến kỹ thuật và tình trạng tài nguyên. Đưa định danh cá nhân vào label thường không cần cho các mục tiêu này.
+Metrics should provide system figures at an appropriate level: error rates, latency, request volume per technical route, and resource health. Placing personal identifiers into labels is usually unnecessary for these goals.
 
-| Nhãn | Đánh giá thực hành |
+| Label | Practical assessment |
 | --- | --- |
-| service | Thường phù hợp để phân nhóm dịch vụ |
-| environment | Thường phù hợp để phân nhóm môi trường |
-| route template | Phù hợp hơn URL chứa định danh cụ thể |
-| status class | Phân nhóm kỹ thuật có tập giá trị nhỏ |
-| error code | Có thể phù hợp nếu không lộ dữ liệu cá nhân |
-| email | Tránh vì chứa thông tin cá nhân |
-| user ID | Tránh vì có thể theo dõi người học theo thời gian |
-| session ID | Tránh vì gắn một chuỗi đo với phiên |
-| IP address | Tránh làm nhãn metric khi không thật sự cần |
-| full URL | Tránh nếu chứa path parameters hoặc query riêng tư |
+| service | Typically appropriate for grouping by service |
+| environment | Typically appropriate for grouping by environment |
+| route template | Better than URLs containing specific identifiers |
+| status class | Technical grouping with a small value set |
+| error code | Can be appropriate if it leaks no personal data |
+| email | Avoid because it contains personal info |
+| user ID | Avoid because it can track learners over time |
+| session ID | Avoid because it ties a time series to a session |
+| IP address | Avoid as a metric label unless genuinely needed |
+| full URL | Avoid if it contains path parameters or private queries |
 
-**Giải pháp thay thế:** đếm request theo route đã chuẩn hóa, nhóm trạng thái hoặc lớp lỗi; đo latency qua histogram. Nếu có nhu cầu hợp lệ để điều tra một hành động theo cá nhân, hãy đánh giá việc dùng **hệ thống audit được quản trị riêng**, có mục đích, phân quyền và lịch lưu giữ thích hợp.
+**Alternative:** count requests by normalized route, status group, or error class; measure latency via histograms. If a valid need exists to investigate an individual's actions, evaluate using a **separately governed audit system** with defined purpose, access controls, and appropriate retention schedule.
 
-### 5.1. Exemplar cũng cần được kiểm soát
+### 5.1. Exemplars also need control
 
-Một metric tổng hợp có thể gắn **exemplar** để dẫn đến trace của một request cụ thể. Dù metric không có email, việc người xem dashboard mở được trace mang dữ liệu cá nhân tạo một luồng liên kết đáng lưu ý. Phải xét quyền xem trace, thời hạn, thuộc tính và khả năng truy ngược cá nhân.
+An aggregate metric can attach an **exemplar** linking to a specific request's trace. Even if the metric lacks email, letting dashboard viewers open traces containing personal data creates a linkable flow worth noting. Evaluate trace viewing rights, retention, attributes, and individual traceability.
 
-### 5.2. Nhóm quá nhỏ có thể bị suy ngược
+### 5.2. Very small groups can be inferred backward
 
-Một số liệu tổng hợp theo khóa học chỉ có hai người có thể tiết lộ thông tin khi kết hợp với danh sách học viên đã biết. Việc không có tên hay email trong nhãn không đủ chứng minh dữ liệu đã ẩn danh.
+An aggregate count for a course with only two learners can expose information when combined with a known enrollment roster. The absence of names or emails in labels does not prove data is anonymous.
 
-## 6. Rủi ro riêng của distributed tracing
+## 6. Distinct Risks of Distributed Tracing
 
-Trong tracing phân tán, một tác vụ có thể đi qua API gateway, service, database, queue và nhà cung cấp bên ngoài. **Trace ID** và **span ID** giúp liên kết các bước. Theo cách thiết kế thông thường, ID không phải nội dung của người dùng, nhưng có thể truy ngược tới một tài khoản qua log hoặc hệ thống nghiệp vụ.
+In distributed tracing, a task may cross API gateways, services, databases, queues, and external providers. **Trace ID** and **span ID** connect the steps. Under normal design, these IDs are not user content, yet they can trace back to an account through logs or business systems.
 
 ### 6.1. Span attributes
 
-Các thuộc tính cần rà soát gồm:
+Attributes to review include:
 
-- Full HTTP URL và query parameters.
-- Header, cookie, authorization.
-- User ID, email, số điện thoại, mã hồ sơ.
-- Câu truy vấn SQL có tham số chứa dữ liệu cá nhân.
-- Nội dung queue hoặc payload từ bên thứ ba.
-- Exception message, events và stack trace.
-- Thuộc tính ứng dụng tùy chỉnh có suy luận nhạy cảm.
+- Full HTTP URLs and query parameters.
+- Headers, cookies, authorization.
+- User ID, email, phone number, profile ID.
+- SQL queries containing parameters with personal data.
+- Queue contents or payloads from third parties.
+- Exception messages, events, and stack traces.
+- Custom application attributes carrying sensitive inferences.
 
-Ưu tiên **route template**, tên thao tác, mã trạng thái, thời lượng, lớp lỗi và các trường cần cho mục đích chẩn đoán.
+Prefer **route templates**, operation names, status codes, durations, error classes, and fields needed for diagnostics.
 
-### 6.2. Baggage là dữ liệu có thể lan truyền
+### 6.2. Baggage is data that propagates
 
-**Baggage** mang các cặp khóa-giá trị qua ngữ cảnh truy vết. Nó có thể được chuyển qua nhiều dịch vụ, thậm chí ranh giới tổ chức. **Không đưa email, token, số điện thoại, dữ liệu sức khỏe hoặc thuộc tính nhạy cảm vào baggage.**
+**Baggage** carries key-value pairs across tracing context. It can travel across many services and even organizational boundaries. **Never put emails, tokens, phone numbers, health data, or sensitive attributes into baggage.**
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~text
 baggage: learner_email=learner@example.invalid,health_status=...
 ~~~
 
-Ngay cả giá trị có vẻ vô hại như một nhãn nhóm cũng cần kiểm tra nếu nhóm đủ nhỏ để suy đoán về cá nhân.
+Even seemingly harmless values like a group label must be checked if the group is small enough to infer individuals.
 
-### 6.3. Sampling không loại bỏ được PII
+### 6.3. Sampling does not eliminate PII
 
-Sampling giúp giảm số trace/log được giữ, nhưng những bản ghi được chọn **vẫn có thể chứa dữ liệu cá nhân**. Với tail sampling, collector còn có thể giữ dữ liệu tạm thời trước khi quyết định chọn mẫu. Do đó cần quản lý **buffer, queue, đường truyền, bộ lọc và thời hạn lưu tạm**; không xem tỷ lệ lấy mẫu thấp là bằng chứng tuân thủ privacy.
+Sampling reduces the number of retained traces/logs, yet selected records **can still contain personal data**. With tail sampling, collectors may even buffer data temporarily before deciding whether to sample. Manage **buffers, queues, transit paths, filters, and temporary retention limits**; never treat a low sampling rate as proof of privacy compliance.
 
-## 7. Khám phá dữ liệu theo hai hướng: nguồn và nơi tiếp nhận
+## 7. Bidirectional Discovery: Sources and Ingestion Destinations
 
-Một chương trình data discovery hiệu quả nên khảo sát đồng thời:
+An effective data discovery program surveys both sides simultaneously:
 
-**Từ nguồn phát sinh:** ứng dụng web/mobile, SDK RUM, API, gateway, database, queue, agent và instrumentation phát ra những telemetry nào?
+**From emission sources:** which telemetry do web/mobile apps, RUM SDKs, APIs, gateways, databases, queues, agents, and instrumentation emit?
 
-**Từ nơi tiếp nhận:** backend log/metric/trace, exporter, dashboard, alert, ticket, chat, báo cáo và backup đang giữ hoặc nhận những tập dữ liệu nào?
+**From receiving destinations:** which datasets do log/metric/trace backends, exporters, dashboards, alerts, tickets, chats, reports, and backups hold or receive?
 
-Nếu chỉ xem mã ứng dụng, có thể bỏ qua SDK tự động. Nếu chỉ xem backend, có thể bỏ qua luồng gửi thẳng từ trình duyệt đến nhà cung cấp.
+Looking only at app code misses automated SDKs. Looking only at the backend misses flows sent straight from browsers to vendors.
 
-| Nguồn | Cần kiểm tra |
+| Source | What to check |
 | --- | --- |
-| Browser/mobile | RUM, crash report, replay, SDK bên thứ ba, input form, URL |
-| CDN/load balancer/WAF | IP, user agent, referrer, full URL, headers |
-| API gateway/service mesh | Access log, tracing middleware, request/response capture |
-| Backend | Logger, exception handler, application metrics, spans |
-| Database/cache | Slow query log, diagnostic events, khóa có định danh |
-| Queue/stream | Headers, payload, correlation ID, trace context |
-| Container/host | Stdout, syslog, agent, audit events |
-| Collector | Transform/filter, export, retry queue và buffer |
-| Monitoring backend | Index, metric store, trace store, dashboard, quyền export |
-| Alert/ticket | Nội dung thông báo, đính kèm, link truy vấn, bản sao log |
+| Browser / mobile | RUM, crash reports, session replay, third-party SDKs, form inputs, URLs |
+| CDN / load balancer / WAF | IP, user agent, referrer, full URL, headers |
+| API gateway / service mesh | Access logs, tracing middleware, request/response capture |
+| Backend | Loggers, exception handlers, application metrics, spans |
+| Database / cache | Slow query logs, diagnostic events, identifying keys |
+| Queue / stream | Headers, payloads, correlation IDs, trace context |
+| Container / host | Stdout, syslog, agents, audit events |
+| Collector | Transforms/filters, exporters, retry queues, and buffers |
+| Monitoring backend | Indexes, metric stores, trace stores, dashboards, export permissions |
+| Alerts / tickets | Notification content, attachments, query links, log copies |
 
-### 7.1. Những câu hỏi discovery cần trả lời
+### 7.1. Discovery questions to answer
 
-1. Ai sở hữu nguồn dữ liệu và mục đích xử lý?
-2. Trường nào **thực sự** phát sinh, kể cả trường mặc định của SDK?
-3. Dữ liệu liên quan đến cá nhân nào? Có liên kết với tài khoản qua hệ thống khác không?
-4. Ghi mọi request hay chỉ lỗi? Có log level và sampling khác nhau theo môi trường?
-5. Agent, collector, exporter và backend nào nhận dữ liệu?
-6. Bên thứ ba và subprocessor nào có thể tiếp nhận hoặc truy cập?
-7. Vùng lưu, nơi truy cập từ xa và quốc gia xử lý là ở đâu?
-8. Ai được truy vấn, mở trace, export hoặc chia sẻ dashboard?
-9. Có thời hạn và cách xóa bản chính, backup, queue, alert, ticket không?
-10. Thay đổi nào sẽ khiến dữ liệu được thu thêm hoặc đi sang bên nhận mới?
+1. Who owns the data source and processing purpose?
+2. Which fields are **actually** emitted, including SDK defaults?
+3. Whom does the data relate to? Can it link to accounts via other systems?
+4. Are all requests logged or only errors? Do log levels and sampling differ by environment?
+5. Which agents, collectors, exporters, and backends receive the data?
+6. Which third parties and subprocessors may receive or access it?
+7. Where are storage regions, remote access locations, and processing countries?
+8. Who can query, open traces, export, or share dashboards?
+9. Are there retention limits and deletion methods for primary stores, backups, queues, alerts, and tickets?
+10. Which changes would cause more data to be collected or routed to a new recipient?
 
-## 8. Bản đồ luồng dữ liệu telemetry
+## 8. Telemetry Data Flow Map
 
 ~~~mermaid
 flowchart TD
-    A[Web/mobile SDK] -->|RUM nếu bật| B[APM bên ngoài]
+    A[Web/mobile SDK] -->|RUM if enabled| B[External APM]
     C[CDN/API gateway] -->|Access logs| G[Agent/collector]
-    D[Backend services] -->|Log, metric, trace| G
+    D[Backend services] -->|Logs, metrics, traces| G
     E[Database] -->|Diagnostic logs| G
     F[Queue/stream] -->|Events| G
-    G --> H[Filter và chuẩn hóa]
+    G --> H[Filter and normalize]
     H --> I[(Log store)]
     H --> J[(Metric store)]
     H --> K[(Trace store)]
-    I --> L[Dashboard/truy vấn]
+    I --> L[Dashboards/queries]
     J --> L
     K --> L
-    L --> M[Alert: email/chat/pager]
-    L --> N[Ticket, file export]
-    I --> O[Backup hoặc lưu trữ dài hạn]
+    L --> M[Alerts: email/chat/pager]
+    L --> N[Tickets, exported files]
+    I --> O[Backups or long-term archive]
 ~~~
 
-Đây là sơ đồ minh họa; hệ thống thực tế có thể có nhiều collector, nhiều exporter và các luồng đi thẳng từ trình duyệt đến nhà cung cấp. Một sơ đồ tốt cần bổ sung **loại dữ liệu, mục đích, owner, bên nhận, vùng xử lý, thời hạn và mức bảo vệ** cho từng cạnh.
+This is an illustrative diagram; real systems may have multiple collectors, exporters, and flows going straight from browsers to vendors. A good diagram adds **data categories, purpose, owner, recipients, processing region, retention, and protection level** to each edge.
 
-### 8.1. Data flow và data inventory khác nhau
+### 8.1. Data flow and data inventory differ
 
-**Data flow mapping** giải thích **dữ liệu đi từ đâu đến đâu**. **Data inventory** giải thích **những tập dữ liệu nào đang tồn tại, chứa gì, ai phụ trách và dùng để làm gì**. Hai công cụ hỗ trợ nhau: chỉ có sơ đồ không biết trường cụ thể, chỉ có inventory không thấy đường truyền và bản sao.
+**Data flow mapping** explains **where data travels from and to**. **Data inventory** explains **which datasets exist, what they contain, who is accountable, and what they are used for**. The two tools support each other: diagrams alone miss exact fields, while inventories alone miss transmission paths and copies.
 
-### 8.2. Một luồng đi tới nhiều đích phải được ghi đủ
+### 8.2. Flows reaching multiple destinations must all be recorded
 
-Một collector có thể gửi log sang backend A, đồng thời chuyển bản sao cho công cụ tìm lỗi B hoặc nền tảng bảo mật C. Mỗi đích có quyền, vùng xử lý, retention và hợp đồng khác nhau. Không được coi “collector đã xử lý” là đủ để kết luận toàn bộ luồng đã được quản trị.
+One collector may send logs to backend A while forwarding copies to error-tracking tool B or security platform C. Each destination has distinct permissions, processing regions, retentions, and contracts. "The collector processed it" does not establish that the entire flow is governed.
 
-## 9. Mẫu data inventory cho một tập log
+## 9. Sample Data Inventory for a Log Dataset
 
-| Thuộc tính | Ví dụ câu trả lời |
+| Attribute | Sample answer |
 | --- | --- |
-| Tên tập dữ liệu | Application logs của course-api |
-| Chủ hệ thống | Nhóm nền tảng học |
-| Chủ thể dữ liệu | Người học có tài khoản |
-| Mục đích | Điều tra lỗi API và duy trì chất lượng dịch vụ |
+| Dataset name | Application logs of course-api |
+| System owner | Learning platform team |
+| Data subjects | Authenticated learners |
+| Purpose | Troubleshoot API errors and maintain service quality |
 | Telemetry type | Structured logs |
-| Trường dự kiến | Timestamp, severity, route template, mã trạng thái, mã lỗi, request ID |
-| Trường cần đánh giá | Free text message, IP, user ID trong cấu hình cũ |
-| Nguồn | Backend course-api production |
-| Điểm trung chuyển | Agent và collector nội bộ |
-| Kho nhận | Approved log backend |
-| Bên thứ ba | Nhà cung cấp giám sát nếu thực sự có |
-| Địa điểm xử lý | Theo khu vực lưu/truy cập được xác minh |
-| Bảo vệ | Allowlist, phân quyền, mã hóa phù hợp, log truy cập |
-| Retention | Theo lịch lưu giữ đã phê duyệt |
-| Xóa/quyền | Quy trình tìm, hạn chế hoặc xóa theo nghĩa vụ áp dụng |
-| Owner và thời điểm rà soát | Chủ dịch vụ và đầu mối observability |
+| Expected fields | Timestamp, severity, route template, status code, error code, request ID |
+| Fields needing review | Free-text message, IP, user ID in legacy config |
+| Source | Backend course-api production |
+| Transit points | Internal agent and collector |
+| Receiving store | Approved log backend |
+| Third parties | Monitoring vendor if actually present |
+| Processing location | Per verified storage/access regions |
+| Protections | Allowlist, access control, appropriate encryption, access logs |
+| Retention | Per approved retention schedule |
+| Deletion / rights | Workflow to locate, restrict, or delete per applicable obligations |
+| Owner and review schedule | Service owner and observability lead |
 
-### 9.1. Mẫu YAML tài liệu hóa
+### 9.1. YAML documentation template
 
 ~~~yaml
-# Mẫu minh họa, không phải schema bắt buộc của một sản phẩm.
+# Illustrative template, not a mandatory product schema.
 dataset_id: course-api-application-logs
 telemetry_type: logs
 source_service: course-api
@@ -354,48 +354,48 @@ review_triggers:
   - retention_or_region_change
 ~~~
 
-Giá trị như **verify_actual_location** chỉ là vị trí cần hoàn tất đánh giá, **không phải trạng thái đã đáp ứng**. Hồ sơ dùng trong sản phẩm cần liên kết bằng chứng thật về config, hợp đồng, quyền, thời hạn và kiểm thử.
+Values like **verify_actual_location** mark places requiring assessment completion, **not a met status**. Production records must link real evidence of configs, contracts, permissions, retention limits, and tests.
 
-## 10. Cách phát hiện PII: schema, cấu hình, thử nghiệm
+## 10. Detecting PII: Schemas, Configs, and Testing
 
-Không nên chỉ quét kho log bằng một biểu thức tìm email. Dữ liệu cá nhân có thể ở trường tự do, ID nội bộ, URL, context tracing hoặc định danh đã mã hóa. Nên kết hợp:
+Do not merely scan log stores with a regex for emails. Personal data can sit in free-text fields, internal IDs, URLs, tracing contexts, or encoded identifiers. Combine:
 
-- **Khảo sát code/instrumentation:** logger, middleware, SDK và định nghĩa attributes.
-- **Khảo sát cấu hình:** agent, collector, exporter, log level, chế độ request capture.
-- **Kiểm tra schema:** trường chuẩn và trường do nhóm sản phẩm tự thêm.
-- **Thử bằng dữ liệu giả lập:** email, token, user ID, input sức khỏe để xem trường nào đi qua.
-- **Quan sát payload đầu ra:** kiểm tra trước và sau filter, tại backend và alert.
-- **Rà soát bên nhận:** nhà cung cấp và cách xử lý thứ cấp được mô tả trong dịch vụ.
+- **Code/instrumentation inspection:** loggers, middleware, SDKs, and attribute definitions.
+- **Configuration inspection:** agents, collectors, exporters, log levels, request capture modes.
+- **Schema checks:** standard fields and custom fields added by product teams.
+- **Testing with synthetic data:** dummy emails, tokens, user IDs, health inputs to see what passes through.
+- **Inspecting output payloads:** check before and after filters, at the backend, and in alerts.
+- **Recipient reviews:** vendors and secondary processing described in service terms.
 
-### 10.1. Giới hạn của regex và DLP scanner
+### 10.1. Limits of regex and DLP scanners
 
-Mẫu nhận dạng email, số điện thoại, số giấy tờ có thể hỗ trợ khám phá nhưng có **false positive** và **false negative**. Mã người dùng nội bộ không nhất thiết khớp regex; dữ liệu suy luận về sức khỏe có thể không có dấu hiệu cú pháp cố định.
+Patterns matching emails, phone numbers, and ID numbers can assist discovery, yet produce **false positives** and **false negatives**. Internal user IDs do not necessarily match regex; inferred health data may lack fixed syntactic patterns.
 
-Việc quét kho production cũng có thể tạo **bản sao nhạy cảm mới** nếu xuất toàn bộ kết quả ra file không được kiểm soát. Nếu cần kiểm tra dữ liệu thực, phải có phạm vi và quyền phù hợp, giảm lượng thông tin trong kết quả, quản lý nơi lưu và thời hạn. Với kiểm thử chức năng lọc, ưu tiên mẫu giả lập.
+Scanning production stores can also create **new sensitive copies** if all results are dumped to uncontrolled files. When checking real data is necessary, enforce proper scope and permissions, minimize info in results, and govern storage and retention. For testing filter behavior, prefer synthetic fixtures.
 
-### 10.2. Kiểm tra chuỗi dữ liệu thực
+### 10.2. Testing the actual data chain
 
-Một chính sách lọc ghi “không thu body” không chứng minh SDK khác không tự ghi body trong exception breadcrumbs. Cần kiểm chứng **đường đi thực tế**: source, SDK, collector, exporter, backend, dashboard, cảnh báo. Kiểm soát phải chịu được việc thêm endpoint và nâng cấp thư viện.
+A filter policy stating "do not capture bodies" does not prove another SDK is not capturing bodies in exception breadcrumbs. Verify the **actual path**: source, SDK, collector, exporter, backend, dashboard, and alerts. Controls must withstand adding endpoints and upgrading libraries.
 
-## 11. Privacy by Design từ nguồn phát sinh
+## 11. Privacy by Design from the Emission Source
 
-Thứ tự giảm rủi ro nên là:
+The order of risk reduction should be:
 
-1. **Không tạo dữ liệu không cần**: không log token, cookie, body hoặc email nếu không phục vụ mục đích.
-2. **Chuẩn hóa tại nguồn**: route template thay URL có định danh; mã lỗi thay thông điệp ghép dữ liệu.
-3. **Allowlist các thuộc tính** trong logging, metrics và tracing.
-4. **Lọc/che ở collector** như lớp phòng vệ bổ sung.
-5. **Giới hạn các đích xuất và quyền truy cập**.
-6. **Đặt TTL/lịch lưu và quản lý bản sao**.
-7. **Kiểm thử lại khi SDK, exporter, log level hoặc schema đổi**.
+1. **Do not create unneeded data**: avoid logging tokens, cookies, bodies, or emails unless serving the purpose.
+2. **Normalize at the source**: route templates instead of URLs with identifiers; error codes instead of interpolated messages.
+3. **Allowlist attributes** in logging, metrics, and tracing.
+4. **Filter/mask at the collector** as a defense-in-depth layer.
+5. **Restrict export targets and access permissions**.
+6. **Set TTL/retention schedules and manage copies**.
+7. **Re-test when SDKs, exporters, log levels, or schemas change**.
 
-Bộ lọc ở backend không giải quyết hết rủi ro: trước đó dữ liệu có thể đi qua agent, hàng đợi, bộ nhớ đệm hoặc một dịch vụ bên ngoài. Do đó, ưu tiên **giảm ngay nơi tạo**, kết hợp phòng vệ nhiều lớp.
+Backend filtering alone does not solve all risk: beforehand data may have traversed agents, queues, buffers, or external services. Therefore prioritize **minimizing at creation**, combined with defense in depth.
 
-### 11.1. Allowlists mạnh hơn blacklists trong nhiều tình huống
+### 11.1. Allowlists are stronger than blacklists in many cases
 
-Một blacklist chỉ xóa **password** và **email** có thể bỏ sót trường mới như **auth_header**, **health_note** hoặc **contact_address**. Với telemetry có cấu trúc, việc chỉ cho phép các trường đã duyệt thường dễ kiểm soát hơn. Đối với message tự do phải cẩn trọng thêm, vì dữ liệu có thể được nội suy vào một chuỗi duy nhất.
+A blacklist removing only **password** and **email** can miss new fields like **auth_header**, **health_note**, or **contact_address**. With structured telemetry, permitting only approved fields is usually easier to govern. For free-text messages, exercise extra care because data can be interpolated into a single string.
 
-### 11.2. Ví dụ pseudocode kiểm tra trước khi xuất
+### 11.2. Pseudocode example for pre-export validation
 
 ~~~text
 function recordTelemetry(event):
@@ -407,414 +407,414 @@ function recordTelemetry(event):
     send_to_approved_collector(payload)
 ~~~
 
-Đây là mô hình tư duy, **không phải đoạn code triển khai hoàn chỉnh**. Kiểm tra dữ liệu nhạy cảm cần kết hợp kiểm soát nguồn, schema, cấu hình dịch vụ và kiểm thử; không nên tin một hàm tìm regex là đủ.
+This is a mental model, **not complete production code**. Checking sensitive data requires combining source controls, schemas, service configs, and tests; never assume a single regex function suffices.
 
-## 12. Băm, che, bút danh hóa và ẩn danh hóa
+## 12. Hashing, Masking, Pseudonymization, and Anonymization
 
-| Biện pháp | Tác dụng | Giới hạn |
+| Measure | Effect | Limitations |
 | --- | --- | --- |
-| Redaction | Loại bỏ hẳn trường hoặc giá trị khỏi dữ liệu gửi/lưu | Cần chắc chắn mọi đường đi đã áp dụng |
-| Masking | Che một phần ở màn hình hoặc tệp xuất | Dữ liệu gốc có thể vẫn ở backend |
-| Tokenization | Thay định danh bằng token; giữ ánh xạ có kiểm soát | Có thể liên kết lại với cá nhân |
-| Pseudonymization | Giảm liên kết trực tiếp bằng cách tách định danh | Thường vẫn là dữ liệu cá nhân |
-| Hashing | Biến dữ liệu thành giá trị băm | Hash email có thể bị dò từ danh sách email đoán được |
-| Aggregation | Tổng hợp số liệu nhóm | Nhóm quá nhỏ vẫn có thể bị nhận dạng gián tiếp |
-| Anonymization | Loại khả năng nhận dạng theo chuẩn/điều kiện áp dụng | Phải đánh giá khả năng tái nhận dạng theo thực tế |
+| Redaction | Completely removes fields or values from sent/stored data | Must ensure all paths apply it |
+| Masking | Partially obscures values on screen or in exports | Original data may still reside in backend |
+| Tokenization | Replaces identifier with a token; maintains controlled mapping | Can be linked back to individuals |
+| Pseudonymization | Reduces direct linkage by separating identifiers | Usually remains personal data |
+| Hashing | Transforms data into a hash digest | Email hashes can be brute-forced from guessable email lists |
+| Aggregation | Summarizes group metrics | Very small groups can still be identified indirectly |
+| Anonymization | Removes identifiability per applicable standards/conditions | Must evaluate real-world re-identification risk |
 
-**Ví dụ:** Thay email bằng SHA-256(email) trong log không chứng minh dữ liệu vô danh: người biết các email có thể băm lại để dò, và cùng một hash có thể liên kết hành vi qua nhiều nguồn. Dùng HMAC với khóa bí mật có thể giảm một số nguy cơ dò từ bên ngoài nhưng kết quả vẫn có thể là định danh liên kết được và cần quản trị.
+**Example:** Replacing email with SHA-256(email) in logs does not prove anonymity: anyone knowing candidate emails can re-hash to check, and the same hash links behavior across sources. Using HMAC with a secret key reduces external guessing risk, yet the output remains a linkable identifier requiring governance.
 
-**Câu hỏi cần đặt:** Nếu chỉ cần liên kết các span trong một request để sửa lỗi, có thực sự cần giữ một mã người dùng ổn định nhiều tháng không?
+**Question to ask:** If you only need to correlate spans within a single request for debugging, do you genuinely need a persistent per-user identifier lasting months?
 
-## 13. Collector, exporter và buffer là điểm kiểm soát quan trọng
+## 13. Collectors, Exporters, and Buffers as Critical Control Points
 
-Một telemetry collector thường nhận dữ liệu từ nhiều ứng dụng, chuẩn hóa, lọc, lấy mẫu và định tuyến sang một hoặc nhiều đích. Collector là điểm thuận tiện để áp dụng quy tắc chung, đồng thời là **nơi dữ liệu từ nhiều hệ thống tập trung**.
+A telemetry collector typically ingests data from many apps, normalizes, filters, samples, and routes to one or more targets. Collectors are convenient places to enforce shared rules, while also acting as **concentration points where data from many systems converges**.
 
-### 13.1. Các biện pháp cần xem xét
+### 13.1. Controls to consider
 
-| Vị trí | Kiểm soát |
+| Location | Controls |
 | --- | --- |
-| Instrumentation/SDK | Allowlist attributes, tắt request body và trường nhạy cảm |
-| Agent | Giới hạn đầu vào, quyền đọc, truyền an toàn |
-| Collector | Transform, filter, redaction, routing và cấu hình được review |
-| Buffer/retry queue | Giới hạn thời hạn, mã hóa phù hợp, xử lý khi lỗi |
-| Exporter | Danh sách đích được duyệt, xác thực, không tự tạo đích mới |
-| Backend | Phân quyền, retention, mã hóa, truy vấn và export có kiểm soát |
-| Dashboard/alert | Hạn chế trường cá nhân, quyền chia sẻ và bản sao |
-| Backup | Vòng đời, quyền truy cập và phục hồi phù hợp chính sách |
+| Instrumentation / SDK | Attribute allowlists, disable request bodies and sensitive fields |
+| Agent | Restrict inputs, read permissions, secure transport |
+| Collector | Reviewed transforms, filters, redaction, routing, and configs |
+| Buffer / retry queue | Retention limits, appropriate encryption, failure handling |
+| Exporter | Approved destination list, authentication, prevent ad-hoc targets |
+| Backend | Access controls, retention, encryption, controlled queries and exports |
+| Dashboard / alert | Limit personal fields, sharing permissions, and copies |
+| Backups | Lifecycle, access permissions, and policy-aligned restoration |
 
-### 13.2. Sơ đồ pipeline phòng vệ nhiều lớp
+### 13.2. Defense-in-depth pipeline diagram
 
 ~~~mermaid
 flowchart LR
-    SOURCE[Ứng dụng và SDK] --> GATE[Giới hạn trường tại nguồn]
+    SOURCE[Apps and SDKs] --> GATE[Source-level field limits]
     GATE --> COL[Collector]
-    COL --> FILTER[Lọc/chuẩn hóa/định tuyến]
-    FILTER --> OPS[(Kho observability)]
-    FILTER --> SEC[(Kho audit riêng khi cần)]
-    OPS --> DASH[Dashboard giới hạn quyền]
-    SEC --> AUDIT[Phân tích bảo mật theo thẩm quyền]
+    COL --> FILTER[Filter/normalize/route]
+    FILTER --> OPS[(Observability store)]
+    FILTER --> SEC[(Separate audit store if needed)]
+    OPS --> DASH[Permission-scoped dashboards]
+    SEC --> AUDIT[Authorized security analysis]
 ~~~
 
-**Audit log** có thể có yêu cầu về tính toàn vẹn và lưu giữ khác application debug log. Tuy nhiên, nó vẫn phải đáp ứng các nguyên tắc bảo vệ dữ liệu tương ứng: mục đích, trường cần thiết, quyền, thời hạn và căn cứ/ngoại lệ áp dụng.
+**Audit logs** may have different integrity and retention requirements from application debug logs. Still, they must respect applicable data protection principles: purpose, necessary fields, permissions, retention limits, and valid legal bases/exceptions.
 
-### 13.3. Khi filter lỗi
+### 13.3. When filters fail
 
-Một hệ thống có thể cần chính sách từ chối xuất dữ liệu chưa qua chuẩn hóa tới đích ngoài. Mặt khác, việc ngừng toàn bộ ghi nhận sự kiện bảo mật có thể cản trở phát hiện tấn công hoặc bảo toàn chứng cứ. Cần đưa ra quyết định **theo mục đích, mức độ dữ liệu và rủi ro**, có phương án giám sát lỗi filter mà không ghi lại chính payload bị chặn.
+A system may need a policy rejecting export of unnormalized data to external targets. Conversely, halting all security event logging can hinder attack detection or evidence preservation. Decisions must weigh **purpose, data sensitivity, and risk**, with monitoring for filter failures that avoids logging the blocked payload itself.
 
-## 14. Nhà cung cấp observability và ranh giới chia sẻ
+## 14. Observability Vendors and Sharing Boundaries
 
-Các sản phẩm APM, log analytics, RUM, tracing, error tracking và session replay thường tham gia xử lý dữ liệu cá nhân, kể cả khi mục đích dịch vụ là giám sát kỹ thuật.
+APM, log analytics, RUM, tracing, error tracking, and session replay products often process personal data even when the service purpose is technical monitoring.
 
-Trước khi tích hợp hoặc mở rộng, cần làm rõ:
+Before integrating or expanding, clarify:
 
-1. **Bên nhận là ai** và họ xử lý thay mặt theo chỉ dẫn hay có mục đích riêng?
-2. **Trường nào được gửi thực tế**, bao gồm IP, URL, device ID và giá trị mặc định của SDK?
-3. **Dữ liệu đến từ client hay server?** Có đi thẳng tới dịch vụ ngoài không?
-4. **Nơi lưu và truy cập** thuộc vùng/quốc gia nào? Có sao lưu hoặc support từ nơi khác không?
-5. **Subprocessor** nào tiếp tục xử lý và cơ chế thay đổi ra sao?
-6. **Dữ liệu có được tái sử dụng** để huấn luyện AI, quảng cáo hoặc phát triển dịch vụ riêng không?
-7. **Thời hạn và cơ chế xóa/hoàn trả** có được mô tả và thực thi?
-8. **Hợp đồng, DPA hoặc thỏa thuận phù hợp** có giới hạn mục đích, bảo mật, hỗ trợ quyền, sự cố và kiểm tra không?
-9. **Bằng chứng** gồm cấu hình, sơ đồ luồng, log kiểm tra và danh sách bên nhận hiện hành ở đâu?
+1. **Who is the recipient** and do they process on instructions or for independent purposes?
+2. **Which fields are actually sent**, including IPs, URLs, device IDs, and SDK defaults?
+3. **Does data originate from client or server?** Does it travel directly to the external service?
+4. **Where are storage and access** located by region/country? Is there cross-border backup or support?
+5. **Which subprocessors** process further and how are changes notified?
+6. **Is data reused** to train AI, serve ads, or develop the vendor's own services?
+7. **Are retention periods and deletion/return mechanisms** documented and enforced?
+8. **Do contracts, DPAs, or appropriate agreements** restrict purpose, security, rights support, incidents, and audits?
+9. **Where is evidence** including configs, flow diagrams, audit logs, and current recipient lists?
 
-Một nhà cung cấp có thể là **processor** đối với việc lưu telemetry theo chỉ dẫn, nhưng có vai trò khác đối với hoạt động tự quyết định mục đích riêng. Danh xưng trong hợp đồng không tự quyết định vai trò nếu hoạt động thực tế khác.
+A vendor may act as a **processor** for storing telemetry on instructions, yet hold a different role for activities where it determines independent purposes. Contractual labels do not override actual processing reality.
 
-### 14.1. SDK gửi thẳng từ trình duyệt
+### 14.1. SDKs sending straight from the browser
 
-RUM, error reporting và session replay có thể truyền dữ liệu trực tiếp từ trình duyệt tới nhà cung cấp. Bộ lọc ở backend của tổ chức **không kiểm soát** được luồng này. Phải kiểm tra cấu hình và payload của SDK client, đích nhận, thông báo hoặc lựa chọn của cá nhân khi áp dụng.
+RUM, error reporting, and session replay can send data directly from the browser to the vendor. Your backend filters **do not control** this flow. Inspect client SDK configs and payloads, receiving endpoints, notices, or user choices where applicable.
 
-### 14.2. Chuyển dữ liệu xuyên biên giới
+### 14.2. Cross-border data transfers
 
-Không chỉ xem nơi đặt kho lưu chính. Nhân viên hỗ trợ có thể truy cập từ nước khác; queue dự phòng, alert và subprocessor cũng có thể tạo luồng chuyển. Các điều kiện pháp lý về chuyển dữ liệu phải xác định theo luật áp dụng; không mặc định mọi việc chuyển ra nước ngoài đều bị cấm hoặc chỉ cần một hợp đồng thương mại là đủ.
+Do not look solely at where the primary store sits. Support staff may access from another country; failover queues, alerts, and subprocessors can also create transfer flows. Legal requirements for transfers must be determined under applicable law; never assume all cross-border transfers are banned or that a standard commercial contract alone suffices.
 
-## 15. Minh bạch, cơ sở xử lý và giới hạn mục đích
+## 15. Transparency, Processing Basis, and Purpose Limitation
 
-Việc xử lý telemetry có thể nhằm chẩn đoán lỗi, bảo mật hoặc đảm bảo hiệu năng. Những mục đích này cần được **xác định cụ thể**, có căn cứ xử lý phù hợp theo luật áp dụng và tương xứng với dữ liệu được thu.
+Telemetry processing may serve error diagnosis, security, or performance assurance. These purposes must be **explicitly specified**, backed by an appropriate processing basis under applicable law, and proportionate to collected data.
 
-Ví dụ:
+Example:
 
-- **Đo hiệu năng:** có thể chỉ cần tỷ lệ lỗi, thời gian đáp ứng theo endpoint chuẩn hóa.
-- **Điều tra sự cố đăng nhập:** có thể cần sự kiện xác thực và request ID được kiểm soát.
-- **Đề xuất bài học:** là mục đích sản phẩm khác, không mặc định được phép tận dụng raw access logs.
-- **Theo dõi hành vi cá nhân liên tục:** có mức rủi ro khác, cần đánh giá riêng cơ sở, tính cần thiết, minh bạch và quyền.
+- **Performance measurement:** error rates and latency by normalized endpoint may suffice.
+- **Investigating login incidents:** controlled auth events and request IDs may be needed.
+- **Course recommendations:** a different product purpose, not automatically permitted to exploit raw access logs.
+- **Continuous individual behavioral tracking:** carries a different risk level, requiring separate assessment of basis, necessity, transparency, and rights.
 
-**“Dữ liệu đã nằm trong log” không phải là lý do để dùng cho mục đích mới.** Khi nhóm khác muốn dùng lịch sử truy cập để xếp hạng người học hoặc phân tích đặc điểm nhạy cảm, phải xem xét việc sử dụng thứ cấp và đánh giá tác động, thay vì coi đó là tiện ích vận hành thông thường.
+**"Data is already in the logs" is not a justification for a new purpose.** When another team wants to use access history to score learners or infer sensitive traits, secondary use and impact assessments must be evaluated rather than treating it as routine operational convenience.
 
-Thông báo cho người dùng phải phản ánh hoạt động xử lý thực tế theo yêu cầu của pháp luật. Không nhất thiết phải công khai từng cấu hình kỹ thuật, nhưng cần đủ rõ về mục đích, loại dữ liệu, các bên nhận, lưu giữ và cách thực hiện quyền khi có nghĩa vụ.
+User notices must reflect actual processing activities as required by law. Every technical config need not be published, yet purpose, data categories, recipients, retention, and how to exercise rights must be sufficiently clear where obligations apply.
 
-## 16. Phân quyền người xem, truy vấn và xuất telemetry
+## 16. Access Control for Viewers, Queries, and Telemetry Exports
 
-Nhu cầu xem dữ liệu khác nhau giữa nhóm SRE, developer, security, product analyst và hỗ trợ khách hàng. Không nên cấp quyền raw log và trace cho mọi người chỉ vì họ có thể xem dashboard tổng hợp.
+Data viewing needs differ among SREs, developers, security, product analysts, and customer support. Do not grant raw log and trace access to everyone simply because they can view aggregate dashboards.
 
-| Vai trò | Nhu cầu phổ biến | Kiểm soát phù hợp |
+| Role | Common need | Appropriate controls |
 | --- | --- | --- |
-| SRE/on-call | Tỷ lệ lỗi, độ trễ, trạng thái dịch vụ | Dashboard tổng hợp, log/trace theo sự cố và quyền hạn |
-| Developer | Chẩn đoán lỗi dịch vụ phụ trách | Phạm vi service/incident, lọc trường, quyền theo nhiệm vụ |
-| Security | Điều tra truy cập bất thường | Kho audit phù hợp, bảo vệ chứng cứ, giới hạn người xem |
-| Product analyst | Số liệu chất lượng và sử dụng tính năng | Dữ liệu tổng hợp hoặc tập phân tích được duyệt riêng |
-| Support | Theo dõi vấn đề khách hàng báo | Truy cập theo case, hạn chế chi tiết không cần |
-| Nhà cung cấp hỗ trợ | Điều tra sự cố cụ thể | Cấp quyền có thời hạn, ghi lý do, giám sát truy cập |
+| SRE / on-call | Error rates, latency, service status | Aggregate dashboards, incident- and permission-scoped logs/traces |
+| Developer | Diagnose errors in owned services | Service/incident scope, field filtering, task-based permissions |
+| Security | Investigate anomalous access | Appropriate audit store, evidence protection, restricted viewers |
+| Product analyst | Quality and feature usage metrics | Aggregate data or separately approved analytics datasets |
+| Support | Follow up on customer-reported issues | Case-scoped access, restrict unneeded details |
+| Support vendor | Investigate specific incidents | Time-bounded access, logged justification, access monitoring |
 
-Kiểm soát nên bao gồm **least privilege**, tách quyền xem dashboard với quyền truy vấn raw data/export, xác thực mạnh, quyền theo môi trường, rà soát định kỳ, tài khoản dịch vụ có phạm vi hẹp và truy cập khẩn cấp được hậu kiểm.
+Controls should include **least privilege**, separating dashboard viewing from raw query/export permissions, strong authentication, per-environment access, periodic reviews, narrowly scoped service accounts, and post-review of emergency access.
 
-Đặc biệt, cần xem **liên kết dashboard được chia sẻ**, API key, ảnh chụp, file export, nội dung cảnh báo và truy vấn đã lưu. Một dashboard không chứa PII có thể có liên kết mở sang trace chứa dữ liệu cá nhân.
+Pay special attention to **shared dashboard links**, API keys, screenshots, exported files, alert contents, and saved queries. A dashboard free of PII may link directly into traces holding personal data.
 
-## 17. Lưu giữ telemetry: theo mục đích và từng bản sao
+## 17. Telemetry Retention: By Purpose and Per Copy
 
-Các loại telemetry có nhu cầu và mức rủi ro khác nhau. Metric tổng hợp có thể hữu ích cho xu hướng dài hạn; log chứa request chi tiết thường cần hạn lưu ngắn hơn, trừ trường hợp có nhu cầu và nghĩa vụ khác đã được đánh giá. **Không có một thời hạn chung tự động phù hợp cho mọi loại dữ liệu.**
+Different telemetry types have different needs and risk levels. Aggregate metrics may be useful for long-term trends; logs containing detailed requests usually need shorter retention unless another assessed need and obligation apply. **No single retention period automatically fits every data type.**
 
-| Loại dữ liệu | Câu hỏi lưu giữ |
+| Data type | Retention questions |
 | --- | --- |
-| Debug log | Bao lâu sau khi lỗi được sửa thì còn cần dữ liệu chi tiết? |
-| Error log | Cần thời gian nào để phát hiện lỗi tái diễn? |
-| Access/security log | Có nhu cầu điều tra, nghĩa vụ bảo toàn chứng cứ nào? |
-| Metric tổng hợp | Cần lịch sử dài bao lâu để xem xu hướng? |
-| Trace chi tiết | Giữ trace theo request bao lâu là đủ? |
-| Collector buffer | Có lưu tạm khi backend lỗi không, trong bao lâu? |
-| Alert/chat/ticket | Có bản sao log hoặc screenshot được giữ riêng không? |
-| Export/backup | Ai sở hữu bản sao, quyền truy cập và hạn xóa ra sao? |
+| Debug logs | How long after a bug is fixed is detailed data still needed? |
+| Error logs | What window is needed to detect recurring errors? |
+| Access / security logs | What investigation needs or evidence preservation duties apply? |
+| Aggregate metrics | How much history is needed for trend visibility? |
+| Detailed traces | How long is retaining per-request traces sufficient? |
+| Collector buffers | Are messages buffered when backends fail, and for how long? |
+| Alerts / chat / tickets | Are log copies or screenshots kept separately? |
+| Exports / backups | Who owns copies, what are access rights and deletion deadlines? |
 
-### 17.1. Chính sách cần thực thi được
+### 17.1. Policies must be enforceable
 
-Một lịch lưu giữ tốt ghi rõ **owner, mục đích, tập dữ liệu, sự kiện bắt đầu tính hạn, thời hạn/tiêu chí, TTL hoặc lifecycle job, backup, ngoại lệ hợp lệ và cách chứng minh thực thi**.
+A good retention schedule states **owner, purpose, dataset, retention start trigger, duration/criteria, TTL or lifecycle job, backups, valid exceptions, and proof of execution**.
 
-Một số backend lưu dữ liệu dạng bất biến hoặc chỉ xóa theo phân vùng thời gian; khi đó phải quản lý **giảm trường từ nguồn, hạn chế truy cập, hết hạn đúng lịch và chống tái xuất hiện khi phục hồi**. Không hứa xóa mọi bản ghi ngay lập tức nếu công nghệ chưa chứng minh thực hiện được.
+Some backends store data immutably or delete only by time partitions; in those cases manage **source-level field minimization, access restriction, scheduled partition expiration, and anti-resurrection controls on restore**. Never promise instant record-level deletion if the technology cannot demonstrate it.
 
-### 17.2. Định kỳ rà soát dữ liệu đã mất giá trị
+### 17.2. Periodically review data that has lost value
 
-Nhật ký debug của tính năng đã ngừng, trace từ SDK cũ hay dashboard không còn được dùng cần được rà soát để xóa hoặc giảm lưu giữ theo chính sách. Việc hệ thống có đủ dung lượng không phải lý do riêng tư để lưu dữ liệu vô thời hạn.
+Debug logs for retired features, traces from legacy SDKs, or unused dashboards should be reviewed for deletion or reduced retention per policy. Having ample storage capacity is not a privacy justification for indefinite retention.
 
-## 18. Quyền của chủ thể dữ liệu đối với log, metric và trace
+## 18. Data Subject Rights for Logs, Metrics, and Traces
 
-Tùy pháp luật và hoạt động xử lý, cá nhân có thể có quyền được thông tin, truy cập, chỉnh sửa, xóa, hạn chế xử lý, phản đối hoặc các quyền khác. **Không phải mọi quyền đều tuyệt đối**, và có thể tồn tại nghĩa vụ giữ một phần dữ liệu bảo mật/chứng cứ hợp lệ.
+Depending on law and processing activities, individuals may have rights to be informed, access, rectify, delete, restrict processing, object, or other rights. **Not every right is absolute**, and valid obligations to retain certain security/evidence data may exist.
 
-Telemetry thường khó tìm dữ liệu của một cá nhân vì:
+Telemetry is often hard to search for a specific individual because:
 
-- Không có ID người dùng nhất quán trong mọi log.
-- Message tự do chứa email hoặc giá trị được ghép.
-- Trace ID được liên kết với người dùng thông qua hệ thống khác.
-- Metric đã tổng hợp có thể không cho phép suy ngược.
-- Dữ liệu nằm ở nhiều backend, nhà cung cấp và vùng xử lý.
-- Ticket, chat, ảnh dashboard, backup chứa bản sao.
-- Kho bất biến hoặc phân vùng có hạn chế xóa từng sự kiện.
+- Consistent user IDs are absent across all logs.
+- Free-text messages contain concatenated emails or values.
+- Trace IDs link to users only via another system.
+- Aggregated metrics may not allow backward identification.
+- Data spans multiple backends, vendors, and processing regions.
+- Tickets, chats, dashboard screenshots, and backups hold copies.
+- Immutable or partitioned stores restrict single-event deletion.
 
-### 18.1. Quy trình xử lý minh họa
+### 18.1. Illustrative request-handling workflow
 
 ~~~mermaid
 flowchart TD
-    A[Tiếp nhận và xác minh yêu cầu] --> B[Xác định quyền, phạm vi và ngoại lệ]
-    B --> C[Tra inventory và data flow]
-    C --> D[Tìm nguồn, sink, export và bên nhận liên quan]
-    D --> E{Có dữ liệu liên quan cần xử lý?}
-    E -->|Có| F[Thực hiện truy cập, hạn chế hoặc xóa phù hợp]
-    E -->|Cần đánh giá thêm| G[Phân tích giới hạn, căn cứ và ngoại lệ]
-    F --> H[Thu xác nhận và bằng chứng tối thiểu]
+    A[Intake and verify request] --> B[Determine rights, scope, and exceptions]
+    B --> C[Consult inventory and data flows]
+    C --> D[Locate relevant sources, sinks, exports, and recipients]
+    D --> E{Relevant data requires action?}
+    E -->|Yes| F[Execute appropriate access, restriction, or deletion]
+    E -->|Needs further review| G[Analyze limits, basis, and exceptions]
+    F --> H[Collect confirmation and minimal evidence]
     G --> H
-    H --> I[Phản hồi theo nghĩa vụ áp dụng]
+    H --> I[Respond per applicable obligations]
 ~~~
 
-Nếu người học yêu cầu xóa tài khoản, hệ thống cần xét **log định danh, trace có email, bản sao trong ticket, lưu giữ phục vụ an toàn thông tin và nhà cung cấp bên ngoài**. Không mặc định gửi toàn bộ raw logs cho người yêu cầu, vì chúng có thể chứa dữ liệu của người khác hoặc thông tin bảo mật của hệ thống.
+If a learner requests account deletion, the system must consider **identifying logs, traces containing email, copies in tickets, security retention, and external vendors**. Do not send raw logs by default to the requester, as they may contain other people's data or system security details.
 
-**Cách giảm gánh nặng dài hạn:** tránh ghi PII ngay từ đầu, có inventory tốt và dùng cấu trúc định danh có kiểm soát khi thực sự cần phục vụ mục đích hợp lệ.
+**Long-term burden reduction:** avoid logging PII from the outset, maintain a strong inventory, and use controlled identifier structures only where genuinely needed for valid purposes.
 
-## 19. Sự cố privacy xuất phát từ hệ thống giám sát
+## 19. Privacy Incidents Originating from Monitoring Systems
 
-Một hệ thống được dùng để phát hiện lỗi cũng có thể là nguồn gây sự cố:
+A system built to detect failures can itself become an incident source:
 
-- Access log ghi token đặt lại mật khẩu trong URL.
-- Metrics labels chứa email của tất cả người học.
-- SDK mới thu cả thông tin sức khỏe nhập vào form.
-- Trace baggage truyền user ID đến đối tác không dự kiến.
-- Alert chứa body lỗi được gửi tới kênh chat nhiều người.
-- Kỹ sư xuất raw logs về máy cá nhân để điều tra nhưng không quản lý xóa.
-- Công cụ replay ghi màn hình của người dùng khi đang điền thông tin riêng tư.
+- Access logs recording password-reset tokens in URLs.
+- Metric labels containing every learner's email.
+- A new SDK capturing health info entered into forms.
+- Trace baggage passing user IDs to unexpected partners.
+- Alerts containing error bodies broadcast to wide chat channels.
+- Engineers exporting raw logs to personal laptops to investigate without managing deletion.
+- Session replay tools recording screens while users enter private information.
 
-### 19.1. Quy trình ứng phó
+### 19.1. Response workflow
 
-1. **Khoanh vùng:** nguồn, trường, collector, exporter, sink, dashboard, alert, ticket và bản sao.
-2. **Ngừng phát sinh mới:** sửa code, filter, SDK, log level, quyền hoặc cấu hình truyền.
-3. **Bảo toàn bằng chứng cần thiết:** tránh sao chép tràn lan chính dữ liệu bị lộ.
-4. **Xác định cá nhân và bên nhận:** nội dung, khoảng thời gian, quyền truy cập, nhà cung cấp.
-5. **Đánh giá tác động đối với người dùng:** nguy cơ gian lận, theo dõi, kỳ thị, tiết lộ thông tin nhạy cảm.
-6. **Xem nghĩa vụ thông báo:** điều kiện, thời hạn và đối tượng theo luật/hợp đồng áp dụng.
-7. **Xử lý dữ liệu đã lưu:** xóa, hạn chế hoặc quản lý theo phạm vi và ngoại lệ hợp lệ.
-8. **Hậu kiểm:** kiểm thử lại luồng thu, quyền, retention và quy trình thay đổi.
+1. **Scope:** sources, fields, collectors, exporters, sinks, dashboards, alerts, tickets, and copies.
+2. **Stop new generation:** fix code, filters, SDKs, log levels, permissions, or transport configs.
+3. **Preserve needed evidence:** avoid proliferating copies of the leaked data itself.
+4. **Identify affected individuals and recipients:** content, time window, access rights, vendors.
+5. **Assess impact on users:** risks of fraud, tracking, discrimination, sensitive exposure.
+6. **Review notification duties:** thresholds, timelines, and recipients under applicable law/contracts.
+7. **Handle stored data:** delete, restrict, or manage within scope and valid exceptions.
+8. **Post-incident audit:** re-test ingestion flows, permissions, retention, and change processes.
 
-Sửa một dòng logger rồi tuyên bố đã khắc phục hoàn toàn có thể bỏ sót các bản ghi cũ ở backend hoặc dịch vụ khác.
+Fixing one logger line and declaring full remediation can miss older records sitting in backends or other services.
 
-## 20. Khi nào cần đánh giá tác động quyền riêng tư?
+## 20. When Is a Privacy Impact Assessment Needed?
 
-Đánh giá tác động quyền riêng tư (**PIA**, hoặc **DPIA** khi khung pháp lý yêu cầu) là cách có cấu trúc để xác định tác động của hoạt động xử lý lên cá nhân và biện pháp giảm thiểu rủi ro.
+A Privacy Impact Assessment (**PIA**, or **DPIA** when required by legal frameworks) is a structured way to identify processing impacts on individuals and risk-mitigation measures.
 
-Những tình huống đáng sàng lọc sớm:
+Situations warranting early screening:
 
-- Session replay hoặc ghi lại hành vi người dùng chi tiết.
-- Theo dõi liên tục lịch sử truy cập trong thời gian dài.
-- Log/tracing chứa thông tin sức khỏe, sinh trắc hoặc dữ liệu nhạy cảm.
-- Kết hợp telemetry nhiều ứng dụng để lập hồ sơ cá nhân.
-- Xử lý dữ liệu của trẻ em hoặc người dễ bị tổn thương.
-- Dùng telemetry để chấm điểm hoặc ra quyết định có ảnh hưởng đáng kể.
-- Gửi telemetry sang dịch vụ AI, vùng xử lý hoặc nhà cung cấp mới.
-- Mở rộng quyền raw log cho nhiều nhóm hoặc đối tác.
+- Session replay or detailed user behavior recording.
+- Continuous long-term tracking of access histories.
+- Logs/traces containing health, biometric, or sensitive data.
+- Combining telemetry across multiple apps to profile individuals.
+- Processing data of children or vulnerable persons.
+- Using telemetry for scoring or decisions with significant effects.
+- Sending telemetry to AI services, new processing regions, or new vendors.
+- Expanding raw log access to broad teams or partners.
 
-| Hoạt động | Tổn hại có thể xảy ra | Biện pháp giảm thiểu |
+| Activity | Potential harm | Mitigation measures |
 | --- | --- | --- |
-| Log toàn bộ request | Lộ token, thông tin liên hệ, dữ liệu sức khỏe | Không log body/header nhạy cảm, kiểm thử dữ liệu giả lập |
-| Metric labels theo user ID | Theo dõi hành vi cá nhân và tạo hồ sơ | Dùng nhãn tổng hợp theo route/status/service |
-| Trace có email | Tìm được lịch sử request của một người | Bỏ thuộc tính, thay bằng ID theo request khi phù hợp |
-| Baggage chứa dữ liệu người dùng | Phát tán dữ liệu qua dịch vụ và bên thứ ba | Chính sách giới hạn context, lọc tại nguồn |
-| Session replay trên form riêng tư | Ghi lại input, nội dung riêng tư | Tắt nếu không cần; thử che/loại các trường nếu dùng |
-| Export sang backend ngoài | Dữ liệu bị lưu/dùng ngoài mục đích | Rà soát DPA, quyền, vùng xử lý và cấu hình |
-| Lưu raw log quá lâu | Tăng tác động khi mất dữ liệu | Retention/TTL theo mục đích và hạn chế quyền |
+| Logging full requests | Exposure of tokens, contact info, health data | Avoid logging sensitive bodies/headers, test with synthetic data |
+| Metric labels by user ID | Individual behavioral tracking and profiling | Use aggregate labels by route/status/service |
+| Traces with email | Reconstructing an individual's request history | Drop attributes, use per-request ID when appropriate |
+| Baggage holding user data | Data sprawl across services and third parties | Context limitation policy, source-level filtering |
+| Session replay on private forms | Recording private inputs and content | Disable if unneeded; test masking/excluding fields if used |
+| Exporting to external backends | Data retained/used out of purpose | Review DPA, permissions, processing regions, and configs |
+| Retaining raw logs too long | Amplified impact upon breach | Purpose-aligned retention/TTL and access restriction |
 
-Một PIA/DPIA hữu ích phải mô tả **mục đích, dữ liệu, bên nhận, sự cần thiết, rủi ro đối với cá nhân, kiểm soát, bằng chứng, rủi ro còn lại và người phê duyệt**. Chỉ chấm “rủi ro thấp” không đủ khi chưa hiểu thông tin thực sự bị thu thập.
+A useful PIA/DPIA must describe **purpose, data, recipients, necessity, risks to individuals, controls, evidence, residual risk, and approver**. Simply checking "low risk" is insufficient without understanding what is actually collected.
 
-## 21. Tình huống xuyên suốt: bản đồ telemetry của nền tảng học
+## 21. End-to-End Scenario: Telemetry Map of a Learning Platform
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Nền tảng giả định **LearnFlow** có các thành phần:
+A fictional platform **LearnFlow** has these components:
 
-- Web client để người học đăng nhập và xem bài.
-- Identity service để xác thực.
-- Course API để trả nội dung và trạng thái học.
-- Notification service để gửi thông báo.
-- Hệ thống log/metric/trace và dịch vụ APM bên ngoài.
-- Kênh cảnh báo vận hành và hệ thống ticket hỗ trợ.
+- Web client for learners to log in and view lessons.
+- Identity service for authentication.
+- Course API returning content and learning status.
+- Notification service sending notifications.
+- Log/metric/trace stack and external APM service.
+- Operations alert channels and support ticketing system.
 
-Khi rà soát, nhóm phát hiện:
+During review, the team discovers:
 
-1. Course API ghi full URL chứa mã học viên.
-2. Identity service ghi header Authorization khi bật DEBUG.
-3. Metric course_view_total có label learner_id.
-4. Notification service thêm recipient_email vào trace.
-5. APM client có thể thu IP, URL và thông tin tương tác.
-6. Ảnh chụp dashboard được đưa vào ticket và kênh chat.
+1. Course API logs full URLs containing learner IDs.
+2. Identity service logs the `Authorization` header when DEBUG is enabled.
+3. Metric `course_view_total` carries label `learner_id`.
+4. Notification service adds `recipient_email` to traces.
+5. APM client can capture IPs, URLs, and interaction details.
+6. Dashboard screenshots are pasted into tickets and chat channels.
 
-### 21.2. Sơ đồ tìm các luồng
+### 21.2. Diagram finding the flows
 
 ~~~mermaid
 flowchart TD
-    USER[Người học] --> WEB[Web client]
+    USER[Learner] --> WEB[Web client]
     WEB --> ID[Identity service]
     WEB --> COURSE[Course API]
     COURSE --> MAIL[Notification service]
-    WEB -->|RUM nếu bật| EXT[External APM]
+    WEB -->|RUM if enabled| EXT[External APM]
     ID --> AGENT[Telemetry agent]
     COURSE --> AGENT
     MAIL --> AGENT
-    AGENT --> COL[Collector và bộ lọc]
+    AGENT --> COL[Collector and filters]
     COL --> LOG[(Log store)]
     COL --> MET[(Metric store)]
     COL --> TR[(Trace store)]
     LOG --> DASH[Dashboard]
     MET --> DASH
     TR --> DASH
-    DASH --> ALERT[Alert/chat]
-    DASH --> TICKET[Ticket/export]
+    DASH --> ALERT[Alerts/chat]
+    DASH --> TICKET[Tickets/exports]
 ~~~
 
-### 21.3. Quyết định giảm dữ liệu
+### 21.3. Data minimization decisions
 
-| Phát hiện | Điều chỉnh phù hợp |
+| Finding | Appropriate adjustment |
 | --- | --- |
-| URL chứa learner ID | Ghi route template; bỏ path parameters không cần |
-| Header xác thực trong DEBUG | Không ghi Authorization/Cookie ngay tại middleware |
-| Metric label learner_id | Loại nhãn; đo theo route, service và trạng thái |
-| Trace recipient_email | Dùng mã lỗi và request ID thay email nếu đủ |
-| RUM gửi dữ liệu trực tiếp | Kiểm tra SDK client, mục đích, payload và nhà cung cấp |
-| Screenshot/ticket chứa thông tin | Che trường, giới hạn quyền, quản lý hạn xóa và bản sao |
+| URL contains learner ID | Log route template; omit unneeded path parameters |
+| Auth header logged in DEBUG | Never log `Authorization`/`Cookie` right at middleware |
+| Metric label `learner_id` | Drop label; measure by route, service, and status |
+| Trace `recipient_email` | Use error code and request ID instead of email if sufficient |
+| RUM sends data directly | Inspect client SDK, purpose, payload, and vendor |
+| Screenshots/tickets contain info | Mask fields, restrict permissions, manage deletion limits and copies |
 
-### 21.4. Kiểm thử trước khi hoàn tất
+### 21.4. Pre-completion tests
 
-**Bài kiểm tra A – Payload giả lập:** Tạo request thử nghiệm chứa token, email và trường sức khỏe. Xác minh các giá trị này không xuất hiện ở log/trace/alert/sink không được phép.
+**Test A – Synthetic payload:** Send a test request containing a token, email, and health field. Verify these values do not appear in unauthorized logs/traces/alerts/sinks.
 
-**Bài kiểm tra B – Metric labels:** Gửi nhiều request có user ID khác nhau. Kiểm tra label schema không tự tạo chuỗi theo người dùng.
+**Test B – Metric labels:** Send multiple requests with differing user IDs. Verify the label schema does not dynamically spawn per-user time series.
 
-**Bài kiểm tra C – SDK client:** Quan sát các đích mạng thực tế, trường gửi và thiết lập thu thập theo phiên bản SDK.
+**Test C – Client SDK:** Observe actual network targets, emitted fields, and collection settings for the SDK version.
 
-**Bài kiểm tra D – Quyền:** Người chỉ có quyền dashboard tổng hợp có truy vấn raw log hoặc mở trace chi tiết qua exemplar/link hay không?
+**Test D – Permissions:** Can someone with only aggregate dashboard permissions query raw logs or open detailed traces via exemplars/links?
 
-**Bài kiểm tra E – Lưu giữ:** Xác minh thời hạn tại log store, trace store, alert/ticket và nhà cung cấp; xem bản sao khi khôi phục.
+**Test E – Retention:** Verify retention durations at log store, trace store, alerts/tickets, and vendor; check restore copies.
 
-**Bài kiểm tra F – Yêu cầu quyền:** Với ID học viên giả lập, diễn tập cách tìm những tập telemetry có liên quan, đánh giá ngoại lệ và phản hồi.
+**Test F – Rights request:** Using a dummy learner ID, rehearse locating relevant telemetry datasets, assessing exceptions, and responding.
 
-### 21.5. Hồ sơ hoàn tất cần chứng minh điều gì?
+### 21.5. What must the completion record prove?
 
-- Data inventory có owner, mục đích, loại dữ liệu và thời hạn cho từng nguồn.
-- Sơ đồ luồng có đầy đủ nơi trung chuyển, đích và nhà cung cấp.
-- Cấu hình filter và SDK đã được thử với các trường giả lập có rủi ro.
-- Quyền dashboard, truy vấn, export và alert được phân biệt.
-- DPA/thỏa thuận, vùng xử lý và subprocessor được xác minh khi cần.
-- Các bản ghi cũ có PII được đánh giá, xử lý phù hợp và có bằng chứng.
-- Đã xác định thời điểm rà soát lại khi bật DEBUG, thêm attributes hoặc đổi exporter.
+- Data inventory with owner, purpose, data types, and retention per source.
+- Flow diagram covering all intermediaries, destinations, and vendors.
+- Filter and SDK configs tested against risky synthetic fields.
+- Permissions separated across dashboards, queries, exports, and alerts.
+- DPA/agreements, processing regions, and subprocessors verified when needed.
+- Legacy records containing PII assessed, handled appropriately, with evidence.
+- Re-review triggers defined for enabling DEBUG, adding attributes, or changing exporters.
 
-## 22. Checklist đưa telemetry vào quản trị privacy
+## 22. Checklist for Bringing Telemetry Under Privacy Governance
 
-### A. Nguồn và nội dung
+### A. Sources and content
 
-- [ ] Đã ghi mục đích cụ thể cho log, metric, trace và RUM.
-- [ ] Đã kiểm tra client, API, gateway, database, queue, agent và collector.
-- [ ] Đã rà soát message tự do, URL, headers, request body, exception và stack trace.
-- [ ] Đã xem metric labels, trace attributes/events, baggage và exemplars.
-- [ ] Đã xác định trường dữ liệu cá nhân trực tiếp, gián tiếp, suy luận và nhạy cảm.
-- [ ] Đã bỏ token, password, cookie và nội dung không cần ở nguồn.
-- [ ] Đã chuẩn hóa route và error code, hạn chế định danh ổn định theo người.
+- [ ] Specific purposes documented for logs, metrics, traces, and RUM.
+- [ ] Client, API, gateway, database, queue, agent, and collector inspected.
+- [ ] Free-text messages, URLs, headers, request bodies, exceptions, and stack traces reviewed.
+- [ ] Metric labels, trace attributes/events, baggage, and exemplars checked.
+- [ ] Direct, indirect, inferred, and sensitive personal data fields identified.
+- [ ] Tokens, passwords, cookies, and unneeded content stripped at source.
+- [ ] Routes and error codes normalized, limiting persistent per-person identifiers.
 
-### B. Luồng và bên nhận
+### B. Flows and recipients
 
-- [ ] Có sơ đồ source → SDK/agent → collector → exporter → sink → dashboard/alert/export.
-- [ ] Có kiểm soát queue, retry buffer, tệp export và backup.
-- [ ] Đã kiểm tra SDK gửi thẳng ra bên thứ ba.
-- [ ] Đã xác định nhà cung cấp, vai trò, subprocessor và nơi xử lý.
-- [ ] Đã đối chiếu hợp đồng, cơ sở/điều kiện xử lý và thông báo phù hợp.
-- [ ] Đã có allowlist ở nguồn và filter/transform ở collector.
-- [ ] Đã kiểm tra đầu ra bằng dữ liệu giả lập, không chỉ đọc cấu hình.
+- [ ] Diagram exists for source → SDK/agent → collector → exporter → sink → dashboard/alert/export.
+- [ ] Queues, retry buffers, export files, and backups controlled.
+- [ ] SDKs transmitting directly to third parties inspected.
+- [ ] Vendors, roles, subprocessors, and processing locations identified.
+- [ ] Contracts, processing bases/conditions, and appropriate notices reconciled.
+- [ ] Source-level allowlists and collector-level filters/transforms implemented.
+- [ ] Outputs tested with synthetic data, not merely reading configs.
 
-### C. Quyền và vòng đời
+### C. Rights and lifecycle
 
-- [ ] Có phân quyền theo dịch vụ, môi trường và hành động truy vấn/export.
-- [ ] Alert, ticket, chat và dashboard hạn chế sao chép nội dung riêng tư.
-- [ ] Có retention/TTL theo loại telemetry và tại từng đích.
-- [ ] Có quy trình phản hồi yêu cầu quyền, ngoại lệ và xử lý xóa phù hợp.
-- [ ] Đã sàng lọc PIA/DPIA khi theo dõi chi tiết hoặc rủi ro cao.
-- [ ] Có phương án ứng phó khi dữ liệu nhạy cảm xuất hiện trong telemetry.
-- [ ] Đã chỉ định owner và sự kiện kích hoạt đánh giá lại: SDK, log level, trường, exporter, vùng, bên nhận, quyền hoặc retention.
+- [ ] Access controls enforce per-service, per-environment, and query/export separation.
+- [ ] Alerts, tickets, chat, and dashboards restrict copying private content.
+- [ ] Retention/TTL set by telemetry type and at each destination.
+- [ ] Workflows exist to respond to rights requests, handle exceptions, and execute deletion appropriately.
+- [ ] Screened for PIA/DPIA when tracking is detailed or high-risk.
+- [ ] Incident response plan exists when sensitive data appears in telemetry.
+- [ ] Owners and re-review triggers assigned: SDKs, log level, fields, exporters, regions, recipients, permissions, or retention.
 
-## 23. Các hiểu lầm cần tránh
+## 23. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Log chỉ là dữ liệu kỹ thuật.” | Log có thể chứa email, IP, token, dữ liệu nhạy cảm và lịch sử cá nhân. |
-| “Metric là số nên luôn vô danh.” | Labels, exemplars và nhóm nhỏ vẫn có thể liên kết người dùng. |
-| “Trace ID ngẫu nhiên nên không cần kiểm soát.” | Có thể liên kết với tài khoản hoặc hành trình cụ thể qua hệ thống khác. |
-| “Đã lọc ở kho log cuối cùng thì an toàn.” | Dữ liệu có thể đã qua SDK, agent, mạng, buffer hoặc nhà cung cấp. |
-| “Lấy mẫu 1% là loại bỏ privacy risk.” | Một trace trong mẫu vẫn có thể chứa thông tin nhạy cảm. |
-| “Hash email là đã ẩn danh.” | Có thể dò hoặc liên kết; cần đánh giá khả năng tái nhận dạng. |
-| “Che trên dashboard nghĩa là đã xóa dữ liệu.” | Raw log, trace, ticket và backup vẫn có thể chứa bản gốc. |
-| “Chỉ backend mới có telemetry.” | Browser SDK, CDN, gateway, DB, queue và monitoring plugin đều có thể phát sinh. |
-| “APM có chứng chỉ thì có thể bật mọi tính năng.” | Cần kiểm tra payload, mục đích, luật, bên nhận và quyền. |
-| “Tắt DEBUG là dữ liệu cũ biến mất.” | Phải xử lý tồn đọng theo phạm vi và nghĩa vụ áp dụng. |
-| “Một retention áp dụng cho mọi telemetry.” | Mục đích, mức rủi ro và nghĩa vụ từng tập dữ liệu có thể khác. |
-| “Không thấy email thì không thể nhận dạng.” | User ID, IP, request ID, URL và thời gian có thể kết hợp nhận dạng. |
+| "Logs are purely technical data." | Logs can hold emails, IPs, tokens, sensitive data, and personal histories. |
+| "Metrics are numbers so they are always anonymous." | Labels, exemplars, and small groups can still link users. |
+| "Trace IDs are random so they need no control." | Can link to accounts or specific journeys via other systems. |
+| "Filtering at the final log store makes it safe." | Data may already have crossed SDKs, agents, networks, buffers, or vendors. |
+| "1% sampling eliminates privacy risk." | A sampled trace can still carry sensitive information. |
+| "Hashing email makes it anonymous." | Can be brute-forced or linked; re-identification risk must be assessed. |
+| "Masking on the dashboard means data is deleted." | Raw logs, traces, tickets, and backups may still hold originals. |
+| "Only the backend emits telemetry." | Browser SDKs, CDNs, gateways, DBs, queues, and monitoring plugins can all emit. |
+| "APM has certifications so any feature can be turned on." | Still must check payloads, purposes, laws, recipients, and rights. |
+| "Turning off DEBUG makes old data disappear." | Backlogs must be handled within applicable scope and obligations. |
+| "One retention period applies to all telemetry." | Purposes, risk levels, and obligations can differ per dataset. |
+| "No email visible means unidentifiable." | User ID, IP, request ID, URL, and timestamps can combine to identify. |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Metric đếm số request có label email và route. Rủi ro của thiết kế này là gì?
+**Question 1.** A request-count metric has labels for email and route. What are the risks of this design?
 
-**Gợi ý:** Biến metric thành chuỗi theo người dùng, gây cardinality cao và có khả năng giám sát hành vi cá nhân. Dùng route chuẩn hóa và nhãn kỹ thuật ít biến thiên khi phù hợp.
+**Hint:** Turns metrics into per-user time series, causing high cardinality and enabling individual behavioral monitoring. Use normalized routes and low-cardinality technical labels where appropriate.
 
-**Câu 2.** Không ghi email trong span nhưng đưa email vào baggage để tiện liên kết các dịch vụ. Có an toàn hơn không?
+**Question 2.** Email is omitted from spans, yet placed into baggage for convenient service correlation. Is that safer?
 
-**Gợi ý:** Không. Baggage có thể được truyền xa hơn dự kiến; không đưa thông tin cá nhân không cần thiết vào context.
+**Hint:** No. Baggage can propagate farther than expected; keep unneeded personal info out of context.
 
-**Câu 3.** Collector backend đã có bộ lọc PII. SDK RUM trong trình duyệt gửi trực tiếp dữ liệu cho APM ngoài. Bộ lọc đó có bao phủ SDK không?
+**Question 3.** The backend collector has a PII filter. A browser RUM SDK sends data directly to an external APM. Does that filter cover the SDK?
 
-**Gợi ý:** Không. Phải đánh giá riêng SDK, payload, đích truyền, tính năng thu tự động và lựa chọn của người dùng khi áp dụng.
+**Hint:** No. Separately assess the SDK, payloads, destinations, auto-capture features, and user choices where applicable.
 
-**Câu 4.** Một hệ thống xóa dữ liệu tài khoản nhưng còn log chứa email trong kho giám sát. Có thể tuyên bố xóa toàn bộ không?
+**Question 4.** A system deletes account data yet retains logs with emails in the monitoring store. Can it claim total deletion?
 
-**Gợi ý:** Chưa. Phải kiểm tra phạm vi, ngoại lệ hợp lệ, thời hạn, bên nhận và kết quả xử lý các tập telemetry liên quan.
+**Hint:** Not yet. Check scope, valid exceptions, retention limits, recipients, and handling outcomes for relevant telemetry datasets.
 
-**Câu 5.** Nhóm bảo mật muốn giữ log còn đội sản phẩm muốn dùng chúng để chấm điểm học viên. Có thể dùng chung mục đích không?
+**Question 5.** Security wants to retain logs while Product wants to use them to score learners. Can they share the same purpose?
 
-**Gợi ý:** Không mặc nhiên. Chấm điểm học viên là một hoạt động xử lý khác, cần đánh giá riêng mục đích, cơ sở, tính cần thiết, minh bạch và rủi ro.
+**Hint:** Not automatically. Learner scoring is a separate processing activity needing independent assessment of purpose, basis, necessity, transparency, and risks.
 
-**Câu 6.** Tại sao một dashboard metric tổng hợp có thể dẫn tới dữ liệu cá nhân?
+**Question 6.** Why can an aggregate metric dashboard lead to personal data?
 
-**Gợi ý:** Nhóm nhỏ có thể bị suy ngược; exemplar hoặc liên kết tới trace/log có thể mở dữ liệu chi tiết.
+**Hint:** Small groups can be inferred backward; exemplars or links to traces/logs can open detailed records.
 
-**Câu 7.** SHA-256(email) trong log có phải luôn là ẩn danh hóa không?
+**Question 7.** Is SHA-256(email) in logs always anonymization?
 
-**Gợi ý:** Không. Dữ liệu có thể bị dò và liên kết, tùy nguồn đầu vào và khả năng đối chiếu.
+**Hint:** No. Values can be guessed and linked depending on input domain and correlation possibilities.
 
-**Câu 8.** Khi nâng phiên bản APM, cách xác minh tốt hơn chỉ đọc changelog là gì?
+**Question 8.** When upgrading an APM version, what verifies better than merely reading the changelog?
 
-**Gợi ý:** Dùng dữ liệu giả lập có token/email/trường nhạy cảm, kiểm tra nguồn, luồng gửi, collector, backend, alert và quyền; cập nhật inventory khi phát sinh thay đổi.
+**Hint:** Test with synthetic data containing tokens/emails/sensitive fields; inspect sources, outbound flows, collectors, backends, alerts, and permissions; update the inventory when changes arise.
 
-## 25. Bài tập tình huống tổng hợp
+## 25. Comprehensive Case Exercise
 
-**Đề bài:** Một nền tảng học trực tuyến vận hành microservice, Prometheus-style metrics và distributed tracing. Dữ liệu sản phẩm có email, IP, mã học viên, lịch sử học, request log và một số phiếu hỗ trợ sức khỏe. SDK APM gửi RUM trực tiếp từ trình duyệt. Hệ thống alert chuyển nội dung lỗi qua chat. Một kỹ sư đề xuất bật log toàn bộ request trong bảy ngày để điều tra lỗi hiếm gặp.
+**Prompt:** An online learning platform runs microservices, Prometheus-style metrics, and distributed tracing. Product data includes email, IP, learner ID, learning history, request logs, and some health-related support tickets. The APM SDK sends RUM directly from browsers. Alerts forward error details via chat. An engineer proposes enabling full request logging for seven days to investigate a rare bug.
 
-Hãy lập phương án:
+Create a plan covering:
 
-1. **Inventory:** xác định mọi nguồn log/metric/trace/RUM, các trường dữ liệu cá nhân, dữ liệu suy luận và dữ liệu nhạy cảm.
-2. **Data flow:** vẽ đường từ ứng dụng, gateway, microservice, collector tới sink, APM, alert, ticket, export và backup.
-3. **Mục đích:** chứng minh nhu cầu chẩn đoán lỗi và phân biệt nó với việc phân tích hành vi học viên.
-4. **Tối thiểu hóa:** đề xuất ít nhất năm trường cần bỏ/chuẩn hóa và cách vẫn thu đủ tín hiệu sửa lỗi.
-5. **Metric:** sửa thiết kế label có user ID; giải thích tác động đến cardinality và privacy.
-6. **Trace:** xác định rủi ro URL đầy đủ, thuộc tính span, message lỗi, baggage và exemplar.
-7. **Nhà cung cấp:** ghi vai trò, payload, vùng xử lý, subprocessor, hợp đồng và retention.
-8. **Quyền và lưu giữ:** nêu khả năng truy xuất/xóa, ngoại lệ, bản sao và đầu mối phê duyệt.
-9. **Kiểm thử:** tạo request giả lập với token, email và nội dung sức khỏe, kiểm tra mọi đích nhận.
-10. **Đánh giá tác động:** mô tả hai rủi ro lớn đối với người học, biện pháp giảm và rủi ro còn lại.
+1. **Inventory:** identify all log/metric/trace/RUM sources, personal data fields, inferred data, and sensitive data.
+2. **Data flow:** draw paths from app, gateway, microservices, and collector to sinks, APM, alerts, tickets, exports, and backups.
+3. **Purpose:** justify error-diagnosis needs and distinguish them from learner behavioral analytics.
+4. **Minimization:** propose at least five fields to drop/normalize and how to still capture sufficient debugging signals.
+5. **Metrics:** fix a label design carrying user ID; explain cardinality and privacy impacts.
+6. **Traces:** identify risks of full URLs, span attributes, error messages, baggage, and exemplars.
+7. **Vendors:** document roles, payloads, processing regions, subprocessors, contracts, and retention.
+8. **Rights and retention:** state retrieval/deletion feasibility, exceptions, copies, and approval contacts.
+9. **Testing:** craft synthetic requests with tokens, emails, and health text; inspect all receiving targets.
+10. **Impact assessment:** describe two major risks to learners, mitigations, and residual risks.
 
-**Hướng triển khai đáng xem xét:** Thay vì bật ghi toàn bộ body và header theo mặc định, có thể dùng log có cấu trúc, mã lỗi, route template, request ID, metric tổng hợp, trace giới hạn thuộc tính và chế độ debug có phạm vi, thời hạn, phê duyệt. Nếu trường hợp đặc biệt thật sự cần dữ liệu chi tiết hơn, phải đánh giá lý do, phạm vi, điều kiện pháp lý, kiểm soát truy cập và việc xử lý dữ liệu đã ghi.
+**Implementation direction worth considering:** Rather than enabling full body and header logging by default, use structured logs, error codes, route templates, request IDs, aggregate metrics, attribute-limited traces, and a scoped, time-bounded, approved debug mode. If an exceptional case genuinely requires richer data, evaluate justification, scope, legal conditions, access controls, and disposition of captured records.
 
-**Tiêu chí đạt:** Phương án nối được **nguồn → dữ liệu cá nhân → mục đích → kiểm soát giảm thu thập → bên nhận → lưu giữ/xóa → quyền → kiểm chứng**, và không bỏ quên metric labels, baggage, SDK client hoặc bản sao alert/ticket.
+**Passing criteria:** The plan connects **source → personal data → purpose → minimization controls → recipients → retention/deletion → rights → verification**, without overlooking metric labels, baggage, client SDKs, or alert/ticket copies.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-**Log, metric và trace là các tập dữ liệu cần khám phá và quản trị như mọi hoạt động xử lý dữ liệu cá nhân khác.** Log có thể chứa thông tin người dùng trong message, metric có thể thành chuỗi theo cá nhân qua labels, còn trace có thể liên kết hành vi xuyên dịch vụ và phát tán thuộc tính qua context.
+**Logs, metrics, and traces are datasets requiring discovery and governance just like any other personal data processing activity.** Logs can hold user info in messages, metrics can become per-person series via labels, and traces can correlate behavior across services and spread attributes via context.
 
-Một kiến trúc quan sát tôn trọng quyền riêng tư bắt đầu từ **không ghi dữ liệu không cần**, dùng sự kiện có cấu trúc, route template và nhãn tổng hợp; tiếp đó kiểm soát SDK, collector, bên nhận, quyền, thời hạn, bản sao và các yêu cầu của chủ thể dữ liệu. Bản đồ telemetry hoàn chỉnh phải trả lời được **dữ liệu nào phát sinh ở đâu, đi qua đâu, ai có thể nhận, được dùng để làm gì, giữ trong bao lâu và bảo vệ ra sao**, với bằng chứng kiểm tra được.
+A privacy-respecting observability architecture starts by **not logging unneeded data**, using structured events, route templates, and aggregate labels; then controlling SDKs, collectors, recipients, permissions, retention limits, copies, and data subject requests. A complete telemetry map must answer **which data originates where, where it travels, who can receive it, what it is used for, how long it is kept, and how it is protected**, backed by verifiable evidence.

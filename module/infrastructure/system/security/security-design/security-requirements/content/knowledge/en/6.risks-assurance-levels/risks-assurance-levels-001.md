@@ -1,428 +1,428 @@
-# Risk là gì
+# What Is Risk
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Rủi ro và mức đảm bảo**, hiểu đúng risk là bước nối giữa mục tiêu an toàn thông tin, mô hình đe dọa và yêu cầu bảo mật. Nếu chỉ ghi “có nguy cơ bị tấn công”, nhóm phát triển chưa biết cần bảo vệ điều gì, ưu tiên ra sao hoặc kiểm chứng bằng cách nào.
+In the **Risks and Assurance Levels** chapter, understanding risk properly is the bridge between information security objectives, threat models, and security requirements. Simply writing "there is a risk of attack" does not tell the development team what needs to be protected, how to prioritize, or how to verify it.
 
-Bài học tập trung vào rủi ro an toàn thông tin trong thiết kế hệ thống. Sau bài học, người học có thể:
+This lesson focuses on information security risk in system design. After this lesson, learners can:
 
-- Giải thích rủi ro bằng mục tiêu, kịch bản, khả năng xảy ra và hậu quả.
-- Phân biệt rủi ro với tài sản, đe dọa, điểm yếu, sự kiện và sự cố.
-- Ghi một kịch bản rủi ro đủ cụ thể để phục vụ thiết kế yêu cầu.
-- Phân biệt rủi ro trước kiểm soát, rủi ro còn lại và rủi ro mục tiêu.
-- Liên kết rủi ro với yêu cầu, quyết định kiến trúc và bằng chứng kiểm chứng.
+- Explain risk in terms of objectives, scenarios, likelihood, and consequences.
+- Distinguish risk from assets, threats, vulnerabilities, events, and incidents.
+- Write a risk scenario specific enough to drive requirements design.
+- Distinguish pre-control risk, residual risk, and target risk.
+- Link risks to requirements, architectural decisions, and verification evidence.
 
-## 1. Risk là gì?
+## 1. What Is Risk?
 
-**Risk, hay rủi ro, là sự bất định có thể ảnh hưởng tới việc đạt mục tiêu.** Trong phạm vi an toàn thông tin của bài học, ta tập trung vào các kịch bản có thể gây hậu quả bất lợi cho dữ liệu, dịch vụ, con người hoặc hoạt động của tổ chức.
+**Risk is uncertainty that can affect the achievement of objectives.** Within the information security scope of this lesson, we focus on scenarios that can cause adverse consequences to data, services, people, or organizational operations.
 
-Một phát biểu rủi ro cần giúp trả lời ít nhất bốn câu hỏi:
+A risk statement should help answer at least four questions:
 
-1. Mục tiêu hoặc tài sản nào có thể bị ảnh hưởng?
-2. Điều gì có thể xảy ra và trong điều kiện nào?
-3. Khả năng xảy ra được đánh giá ra sao trong phạm vi thời gian đã chọn?
-4. Nếu xảy ra, hậu quả là gì?
+1. Which objective or asset could be affected?
+2. What could happen and under what conditions?
+3. How is likelihood assessed within the chosen time horizon?
+4. If it occurs, what are the consequences?
 
-Ví dụ:
+Example:
 
-> Trong 12 tháng vận hành tới, người dùng đã đăng nhập có thể đọc hồ sơ của khách hàng khác nếu API chỉ kiểm tra trạng thái đăng nhập mà không kiểm tra quyền trên hồ sơ. Điều này có thể làm lộ thông tin cá nhân, gây chi phí xử lý sự cố và làm giảm niềm tin của khách hàng.
+> Over the next 12 months of operation, a logged-in user could read another customer's records if the API only checks login status without checking authorization on the record. This could expose personal data, incur incident response costs, and erode customer trust.
 
-Phát biểu này có mục tiêu bảo vệ, chủ thể, hành vi, điều kiện và hậu quả. Nó cụ thể hơn câu “rủi ro lộ dữ liệu”, dù vẫn cần bổ sung phạm vi hồ sơ, bằng chứng về điểm yếu và tiêu chí đánh giá khả năng xảy ra.
+This statement includes the protection objective, actor, action, condition, and consequences. It is more specific than "risk of data exposure," although it still needs the record scope, evidence of the vulnerability, and criteria for assessing likelihood.
 
-Rủi ro không đòi hỏi hậu quả đã xảy ra. Khi đã xác nhận một sự kiện gây ảnh hưởng, tổ chức còn phải xử lý sự cố và đánh giá nguy cơ tiếp diễn hoặc tái diễn.
+Risk does not require that consequences have already occurred. Once an impactful event has been confirmed, the organization must also handle the incident and assess the risk of continuation or recurrence.
 
-### 1.1. Vì sao cần mục tiêu?
+### 1.1. Why Are Objectives Needed?
 
-Một sự kiện chỉ có ý nghĩa rủi ro khi liên hệ được với điều cần bảo vệ.
+An event only has risk significance when it can be linked to what needs to be protected.
 
-- Không đọc được một trang giới thiệu trong vài phút có thể có tác động nhỏ.
-- Không đọc được hồ sơ cấp cứu trong cùng khoảng thời gian có thể có tác động khác.
-- Một tài liệu công khai bị đọc không phải vi phạm bí mật, nhưng tài liệu đó bị thay nội dung có thể là vấn đề toàn vẹn.
-- Một bản sao lưu còn nguyên vẫn chưa đáp ứng mục tiêu phục hồi nếu không còn khóa giải mã.
+- An introduction page being unreadable for a few minutes may have minor impact.
+- An emergency medical record being unreadable for the same duration may have a different impact.
+- A public document being read is not a confidentiality breach, whereas modifying that document's content may be an integrity issue.
+- An intact backup still does not meet the recovery objective if the decryption key is no longer available.
 
-Do đó, không thể đánh giá rủi ro chỉ từ tên công nghệ, số lượng máy chủ hoặc việc một hệ thống “có dữ liệu”.
+Therefore, risk cannot be assessed solely from technology names, server counts, or the mere fact that a system "holds data."
 
-### 1.2. Bất định không đồng nghĩa với không biết gì
+### 1.2. Uncertainty Does Not Mean Knowing Nothing
 
-Nhóm thiết kế hiếm khi biết chính xác xác suất một cuộc tấn công sẽ thành công. Tuy vậy, vẫn có thể dùng bằng chứng để đánh giá:
+The design team rarely knows the exact probability that an attack will succeed. Even so, evidence can still be used to evaluate:
 
-- Hệ thống có tiếp xúc Internet không?
-- Có cần tài khoản hoặc đặc quyền trước khi thực hiện hành vi không?
-- Điểm yếu đã được tái hiện hay mới là giả thuyết?
-- Kiểm soát nào đang hoạt động và đã được thử?
-- Dữ liệu nào có thể bị tác động?
-- Tổ chức mất bao lâu để phát hiện và hạn chế hậu quả?
+- Is the system exposed to the Internet?
+- Is an account or privilege required before performing the action?
+- Has the vulnerability been reproduced, or is it still a hypothesis?
+- Which controls are active and have been tested?
+- Which data could be affected?
+- How long does it take the organization to detect and contain the consequences?
 
-Bản đánh giá tốt ghi cả kết luận lẫn độ tin cậy, giả định và thông tin còn thiếu. Một con số rất chi tiết nhưng thiếu cơ sở không làm bất định biến mất.
+A good assessment records the conclusion along with confidence level, assumptions, and missing information. A highly granular number without a solid basis does not make uncertainty disappear.
 
-## 2. Phân biệt các khái niệm liên quan
+## 2. Distinguishing Related Concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| Mục tiêu | Điều gì cần được bảo đảm? | Chỉ người được cấp quyền mới đọc hồ sơ khách hàng |
-| Tài sản | Điều gì có giá trị cần bảo vệ? | Hồ sơ, quyền truy cập, khóa giải mã, dịch vụ phục hồi |
-| Nguồn đe dọa | Ai hoặc yếu tố nào có thể gây ảnh hưởng? | Người dùng ác ý, nhân viên nhầm thao tác, lỗi thiết bị |
-| Đe dọa | Hành vi hoặc nguyên nhân tiềm tàng nào có thể gây hại? | Truy cập trái phép, xóa nhầm, gián đoạn hạ tầng |
-| Điểm yếu | Điều kiện nào làm sự kiện dễ xảy ra hoặc hậu quả lớn hơn? | Thiếu kiểm tra quyền trên đối tượng, quyền xóa quá rộng |
-| Sự kiện | Điều gì xảy ra có liên quan tới an toàn thông tin? | Một yêu cầu đọc hồ sơ khác phạm vi được gửi tới API |
-| Sự cố | Sự kiện hoặc chuỗi sự kiện được xác định cần xử lý theo tiêu chí sự cố | Xác nhận hồ sơ đã bị cung cấp cho người không có quyền |
-| Kiểm soát | Biện pháp nào thay đổi khả năng xảy ra hoặc hậu quả? | Kiểm tra quyền, giới hạn phạm vi, giám sát, phục hồi |
-| Rủi ro | Kịch bản bất định nào có thể ảnh hưởng mục tiêu, với mức tác động nào? | Người dùng khai thác thiếu kiểm tra quyền để đọc hồ sơ khác |
+| Objective | What needs to be ensured? | Only authorized users read customer records |
+| Asset | What of value needs to be protected? | Records, access permissions, decryption keys, recovery service |
+| Threat source | Who or what could cause an impact? | Malicious user, employee making an operational mistake, hardware failure |
+| Threat | What potential action or cause could do harm? | Unauthorized access, accidental deletion, infrastructure outage |
+| Vulnerability | What condition makes the event more likely or its consequences greater? | Missing object-level authorization check, overly broad delete permissions |
+| Event | What happened that is relevant to information security? | A request to read an out-of-scope record is sent to the API |
+| Incident | An event or series of events determined to require handling under incident criteria | Confirmation that records were served to an unauthorized user |
+| Control | What measure changes likelihood or consequences? | Authorization checks, scope limits, monitoring, recovery |
+| Risk | What uncertain scenario could affect objectives, and at what level of impact? | A user exploits a missing authorization check to read another's records |
 
-### 2.1. Có đe dọa chưa đủ để mô tả rủi ro
+### 2.1. Having a Threat Is Not Enough to Describe Risk
 
-“Có kẻ tấn công trên Internet” là nhận định về môi trường đe dọa. Nó chưa cho biết hệ thống nào bị ảnh hưởng, đường tấn công nào khả thi và hậu quả gì có thể xảy ra.
+"There are attackers on the Internet" is an observation about the threat environment. It does not tell you which system is affected, which attack path is feasible, or what consequences could occur.
 
-Cần nối đe dọa với phạm vi cụ thể. Chẳng hạn, nếu một API công khai có quyền truy cập dữ liệu nhạy cảm, cần xem cách danh tính người gọi được xác thực và ràng buộc với dữ liệu mà API trả về.
+Threats must be tied to a specific scope. For example, if a public API has access to sensitive data, you need to examine how caller identity is authenticated and bound to the data the API returns.
 
-### 2.2. Có điểm yếu chưa đủ để kết luận mức rủi ro
+### 2.2. Having a Vulnerability Is Not Enough to Conclude Risk Level
 
-“Thư viện có lỗi” là thông tin về một điều kiện kỹ thuật. Để đánh giá rủi ro cần biết:
+"A library has a bug" is information about a technical condition. To assess risk, you need to know:
 
-- Thành phần bị ảnh hưởng có thực sự được triển khai không?
-- Đường mã liên quan có thể được gọi trong cấu hình hiện tại không?
-- Đối tượng nào có thể tiếp cận đường đó?
-- Cần điều kiện hoặc quyền gì trước khi khai thác?
-- Nếu khai thác được, tài sản nào bị ảnh hưởng?
-- Kiểm soát hiện có có giới hạn được đường tấn công hoặc hậu quả không?
+- Is the affected component actually deployed?
+- Can the relevant code path be invoked in the current configuration?
+- Who can reach that path?
+- What conditions or permissions are needed before exploitation?
+- If exploited, which assets are affected?
+- Do existing controls limit the attack path or the consequences?
 
-Không nên bỏ qua một điểm yếu chỉ vì chưa thấy sự cố. Cũng không nên mặc định mọi điểm yếu có cùng mức rủi ro ở mọi hệ thống.
+Do not ignore a vulnerability just because no incident has been seen. Nor should you assume every vulnerability carries the same risk level across every system.
 
-### 2.3. Sự cố và rủi ro có quan hệ nhưng khác nhau
+### 2.3. Incidents and Risks Are Related but Distinct
 
-Ví dụ, một bản sao dữ liệu đã được chia sẻ nhầm là sự việc đã xảy ra. Đội xử lý cần thu hồi quyền, xác định phạm vi ảnh hưởng và thực hiện các hành động phù hợp.
+For example, a copy of data being shared by mistake is an event that has already occurred. The response team must revoke access, determine the scope of impact, and take appropriate actions.
 
-Đồng thời, vẫn có các câu hỏi rủi ro:
+At the same time, risk questions remain:
 
-- Người nhận có thể tiếp tục sử dụng bản đã tải về không?
-- Cơ chế chia sẻ hiện tại có thể gây sự cố tương tự lần nữa không?
-- Các tập dữ liệu khác có cùng điểm yếu không?
-- Biện pháp xử lý đã đủ để giảm nguy cơ tiếp diễn chưa?
+- Can the recipients continue using the downloaded copy?
+- Could the current sharing mechanism cause a similar incident again?
+- Do other datasets share the same vulnerability?
+- Are the remediation measures sufficient to reduce the risk of continuation?
 
-Không được kết luận “không còn rủi ro” chỉ vì đã đóng một phiếu xử lý sự cố.
+You must not conclude "there is no longer any risk" simply because an incident ticket has been closed.
 
-## 3. Cấu trúc một kịch bản rủi ro
+## 3. Structure of a Risk Scenario
 
-Có thể dùng mẫu:
+You can use this template:
 
-> Trong phạm vi và khoảng thời gian xác định, một nguồn đe dọa có thể gây ra sự kiện qua điều kiện hoặc điểm yếu, làm ảnh hưởng tài sản hoặc mục tiêu và dẫn tới hậu quả.
+> Within a defined scope and time period, a threat source could trigger an event through a condition or vulnerability, affecting an asset or objective and leading to consequences.
 
-Mẫu này là công cụ diễn đạt, không phải công thức tính toán. Một kịch bản đầy đủ thường có các thành phần sau:
+This template is an expression aid, not a calculation formula. A complete scenario typically contains the following components:
 
-| Thành phần | Nội dung cần ghi |
+| Component | Content to Record |
 | --- | --- |
-| Phạm vi | Dịch vụ, môi trường, dữ liệu, người dùng và ranh giới liên quan |
-| Khoảng thời gian | Ví dụ giai đoạn ra mắt hoặc 12 tháng vận hành tới |
-| Mục tiêu | Bí mật, toàn vẹn, sẵn sàng hoặc mục tiêu nghiệp vụ cụ thể |
-| Nguồn đe dọa | Chủ thể ác ý, người dùng nhầm thao tác, sự cố hạ tầng hoặc nguyên nhân khác |
-| Sự kiện | Hành vi hoặc diễn biến có thể làm sai mục tiêu |
-| Điều kiện | Điểm yếu, quyền truy cập, phụ thuộc và giả định cần thiết |
-| Hậu quả | Dữ liệu bị lộ, giao dịch sai, mất khả năng phục hồi hoặc tác động tiếp theo |
-| Kiểm soát hiện có | Những biện pháp đang thực sự được triển khai |
-| Đánh giá | Khả năng xảy ra, mức hậu quả, độ tin cậy và căn cứ |
-| Người chịu trách nhiệm | Chủ thể quyết định cách xử lý và theo dõi rủi ro |
+| Scope | Services, environments, data, users, and boundaries involved |
+| Time horizon | For example, launch phase or the next 12 months of operation |
+| Objective | Confidentiality, integrity, availability, or a specific business objective |
+| Threat source | Malicious actor, user making a mistake, infrastructure failure, or other cause |
+| Event | Action or occurrence that could compromise the objective |
+| Conditions | Vulnerabilities, access rights, dependencies, and required assumptions |
+| Consequences | Exposed data, erroneous transactions, loss of recoverability, or downstream impacts |
+| Existing controls | Measures actually deployed and active |
+| Assessment | Likelihood, consequence severity, confidence level, and rationale |
+| Owner | Party responsible for deciding treatment and tracking the risk |
 
-### 3.1. Ví dụ chưa đạt và ví dụ rõ hơn
+### 3.1. Poor Example vs. Clearer Example
 
-**Chưa đạt:**
+**Poor:**
 
-> Rủi ro: hacker đánh cắp dữ liệu.
+> Risk: hackers steal data.
 
-Thiếu hệ thống, tài sản, đường tác động, điều kiện và phạm vi.
+Missing system, asset, impact path, conditions, and scope.
 
-**Rõ hơn:**
+**Clearer:**
 
-> Trong dịch vụ hồ sơ khách hàng production, người dùng có tài khoản có thể thay mã hồ sơ trong yêu cầu đọc để truy cập hồ sơ thuộc tổ chức khác nếu dịch vụ chỉ kiểm tra đăng nhập. Việc này có thể làm lộ dữ liệu định danh và nội dung hồ sơ. Phạm vi đánh giá là các API đọc hồ sơ trong 12 tháng tới; khả năng truy cập chéo tổ chức cần được xác minh bằng kiểm thử phân quyền.
+> In the production customer records service, an authenticated user could change the record ID in a read request to access records belonging to another organization if the service only checks login status. This could expose identity details and record contents. The assessment scope covers record-reading APIs over the next 12 months; cross-organization access feasibility needs to be verified through authorization testing.
 
-Phát biểu mới phân biệt điều đã biết với điều cần xác minh. Nó chưa tuyên bố điểm yếu tồn tại chắc chắn khi chưa có bằng chứng.
+The revised statement distinguishes what is known from what needs verification. It does not claim the vulnerability definitely exists before evidence is gathered.
 
-### 3.2. Kịch bản không cần luôn có kẻ tấn công
+### 3.2. Scenarios Do Not Always Involve an Attacker
 
-Ví dụ:
+Example:
 
-> Trong một lần vận hành khôi phục, nhân viên có thể xóa nhầm phiên bản khóa còn cần cho bản sao lưu nếu giao diện không hiển thị phụ thuộc và quyền xóa không được kiểm soát. Hậu quả là dữ liệu trong thời hạn lưu giữ không thể phục hồi khi hệ thống chính mất.
+> During a recovery operation, an engineer could accidentally delete a key version still needed for backups if the interface does not display dependencies and delete permissions are uncontrolled. The consequence is that data within the retention period cannot be recovered when the primary system is lost.
 
-Nguồn gây ảnh hưởng ở đây là thao tác nhầm, không phải đối tượng ác ý. Mô hình đe dọa và yêu cầu bảo mật cần xét cả sai sót, hỏng hóc và phụ thuộc vận hành.
+The threat source here is human error, not a malicious actor. Threat modeling and security requirements must consider mistakes, failures, and operational dependencies as well.
 
-### 3.3. Chọn mức chi tiết có thể hành động
+### 3.3. Choosing an Actionable Level of Detail
 
-“Lộ mọi dữ liệu” thường quá rộng để giao trách nhiệm hoặc viết kiểm thử. “Một trường JSON thiếu thuộc tính” có thể quá hẹp nếu không chỉ ra hậu quả.
+"Exposure of all data" is usually too broad to assign ownership or write tests. "A JSON field is missing an attribute" may be too narrow if it does not indicate consequences.
 
-Mức phù hợp là một kịch bản có:
+The appropriate level is a scenario with:
 
-- Đường tác động và hậu quả đủ thống nhất.
-- Một hoặc một nhóm chủ sở hữu có thể xử lý.
-- Các kiểm soát và tiêu chí kiểm chứng xác định được.
+- A sufficiently cohesive impact path and set of consequences.
+- One owner or group of owners who can address it.
+- Identifiable controls and verification criteria.
 
-Nếu một phát biểu chứa cả truy cập trái phép, mã độc, mất điện và xóa nhầm, nên tách thành các kịch bản có điều kiện và biện pháp xử lý riêng.
+If a single statement bundles unauthorized access, malware, power outage, and accidental deletion, split it into separate scenarios with distinct conditions and treatments.
 
-## 4. Khả năng xảy ra là gì?
+## 4. What Is Likelihood?
 
-**Khả năng xảy ra** diễn đạt mức có thể xuất hiện của sự kiện hoặc kịch bản trong phạm vi đánh giá. Nó phải gắn với điều kiện và khoảng thời gian; “cao” mà không có ngữ cảnh rất khó dùng.
+**Likelihood** expresses how likely an event or scenario is to occur within the assessment scope. It must be tied to conditions and a time horizon; "high" without context is very hard to use.
 
-Không nên chỉ hỏi “có thể bị tấn công không?”. Cần xem cả chuỗi điều kiện:
+Do not ask only "can it be attacked?" You must examine the entire chain of conditions:
 
-1. Nguồn đe dọa có thể tiếp cận hệ thống không?
-2. Có khả năng hoặc cơ hội thực hiện hành vi không?
-3. Điểm yếu có thể được tận dụng trong cấu hình hiện tại không?
-4. Các kiểm soát có ngăn hoặc giới hạn thành công không?
-5. Sự kiện có thể dẫn tới hậu quả đang đánh giá không?
+1. Can the threat source reach the system?
+2. Does it have the capability or opportunity to perform the action?
+3. Can the vulnerability be exploited in the current configuration?
+4. Do controls prevent or limit success?
+5. Can the event lead to the consequences being assessed?
 
-### 4.1. Căn cứ thường dùng
+### 4.1. Commonly Used Basis Factors
 
-| Nhóm căn cứ | Câu hỏi |
+| Basis Category | Question |
 | --- | --- |
-| Mức tiếp xúc | Giao diện công khai, nội bộ hay chỉ qua đường quản trị? |
-| Điều kiện ban đầu | Cần tài khoản, quyền đặc biệt, truy cập mạng hay thao tác vật lý? |
-| Độ khó | Cần phối hợp nhiều điều kiện hay có thể thực hiện bằng hành động đơn giản? |
-| Khả năng của nguồn đe dọa | Có động cơ, thời gian, quyền hoặc năng lực phù hợp không? |
-| Tính lặp lại | Hành vi có thể thử nhiều lần với chi phí thấp không? |
-| Kiểm soát hiện có | Đã triển khai ở đúng đường xử lý và có bằng chứng hiệu lực chưa? |
-| Dữ liệu vận hành | Có sự kiện liên quan, kết quả diễn tập hoặc kiểm thử nào hỗ trợ đánh giá? |
+| Exposure | Public interface, internal only, or administrative path only? |
+| Prerequisites | Account, special privileges, network access, or physical action required? |
+| Difficulty | Requires coordinating multiple conditions or executable via a simple action? |
+| Threat source capability | Does the source have matching motivation, time, access, or capability? |
+| Repeatability | Can the action be retried many times at low cost? |
+| Existing controls | Deployed on the right processing path and supported by evidence of effectiveness? |
+| Operational data | Are there related events, drill results, or tests supporting the assessment? |
 
-Không có log tấn công không chứng minh không có tấn công, nhất là khi hệ thống chưa ghi đủ sự kiện. Tương tự, một bản kiểm thử thành công cho thấy đường tác động khả thi trong điều kiện thử; nó không tự cung cấp xác suất chính xác trong một năm.
+Absence of attack logs does not prove absence of attacks, especially if the system does not log sufficient events. Similarly, a successful test shows the attack path is feasible under test conditions; it does not by itself provide an exact annual probability.
 
-### 4.2. Ví dụ thang định tính
+### 4.2. Illustrative Qualitative Scale
 
-Một nhóm có thể dùng ba mức sau cho một phạm vi đánh giá đã thống nhất:
+A team may use the following three levels for an agreed assessment scope:
 
-| Mức | Cách diễn giải minh họa |
+| Level | Illustrative Interpretation |
 | --- | --- |
-| Thấp | Cần nhiều điều kiện hạn chế; các đường chính đã có kiểm soát được kiểm chứng; cơ hội tiếp cận ít |
-| Trung bình | Có cơ hội tiếp cận và điều kiện khả thi, nhưng vẫn có rào cản hoặc thiếu bằng chứng về một số bước |
-| Cao | Đường tác động dễ tiếp cận, điều kiện đơn giản hoặc đã tái hiện; kiểm soát quan trọng thiếu hay không hiệu lực |
+| Low | Requires multiple restrictive conditions; primary paths have verified controls; limited opportunity for access |
+| Medium | Access opportunity and feasible conditions exist, but barriers remain or evidence is missing for some steps |
+| High | Attack path is easily reachable, conditions are simple or already reproduced; critical controls are missing or ineffective |
 
-Đây là thang minh họa, không phải chuẩn áp dụng chung. Tổ chức cần định nghĩa cách xử lý các trường hợp mâu thuẫn và ghi rõ căn cứ cho từng kết luận.
+This is an illustrative scale, not a universal standard. The organization must define how to handle conflicting cases and clearly document the rationale for each conclusion.
 
-“Chưa biết” không nên tự động được đổi thành “thấp”. Có thể giữ mức tạm thời cùng độ tin cậy thấp và một hành động thu thập bằng chứng có thời hạn.
+"Unknown" should not automatically be converted to "low." A provisional level can be kept with low confidence and a time-bound action to gather evidence.
 
-## 5. Hậu quả và mức tác động
+## 5. Consequences and Impact Level
 
-**Hậu quả** là kết quả có thể xảy ra đối với mục tiêu khi kịch bản thành hiện thực. **Mức tác động** là cách tổ chức đánh giá độ nghiêm trọng của hậu quả đó.
+**Consequences** are the outcomes that could happen to objectives when the scenario materializes. **Impact level** is how the organization rates the severity of those consequences.
 
-Cần xem nhiều chiều:
+Multiple dimensions must be examined:
 
-- **Bí mật:** loại dữ liệu nào bị lộ, của ai, số lượng bao nhiêu và có thể thu hồi thông tin không?
-- **Toàn vẹn:** dữ liệu hay quyền nào bị sửa, có gây giao dịch sai hoặc quyết định sai không?
-- **Sẵn sàng:** chức năng nào ngừng, trong bao lâu, tại thời điểm nghiệp vụ nào?
-- **Con người:** có ảnh hưởng tới quyền lợi, an toàn hoặc khả năng tiếp cận dịch vụ thiết yếu không?
-- **Hoạt động và tài chính:** chi phí gián đoạn, xử lý, phục hồi và ảnh hưởng tới khách hàng là gì?
-- **Nghĩa vụ và niềm tin:** có nghĩa vụ hợp đồng hoặc yêu cầu áp dụng nào cần xem xét không?
+- **Confidentiality:** what type of data is exposed, whose data, how much, and can the information be revoked?
+- **Integrity:** what data or permissions are modified, and could it cause wrong transactions or wrong decisions?
+- **Availability:** which functions stop, for how long, and at what business moment?
+- **People:** does it affect rights, safety, or access to essential services?
+- **Operations and finance:** what are the outage, response, recovery, and customer impact costs?
+- **Obligations and trust:** are there contractual obligations or applicable requirements to consider?
 
-Không mặc định rằng một loại nghĩa vụ hoặc mức thiệt hại áp dụng cho mọi tổ chức. Phải xác định theo phạm vi thực tế.
+Do not assume a single type of obligation or loss level applies to every organization. It must be determined according to the actual scope.
 
-### 5.1. Tách hậu quả trực tiếp và hậu quả kéo theo
+### 5.1. Separating Direct and Downstream Consequences
 
-Với truy cập chéo hồ sơ:
+For cross-record access:
 
 ```text
-Thiếu kiểm tra quyền trên hồ sơ
+Missing authorization check on record
               |
               v
-Người dùng đọc được hồ sơ ngoài phạm vi
+User reads out-of-scope records
               |
-              +-> Lộ thông tin của khách hàng
-              +-> Phải điều tra và hạn chế sự cố
-              +-> Có thể gián đoạn chức năng để xử lý
-              +-> Có thể phát sinh ảnh hưởng hợp đồng và niềm tin
+              +-> Exposure of customer information
+              +-> Incident investigation and containment required
+              +-> Possible feature suspension to remediate
+              +-> Possible contractual and trust impacts
 ```
 
-Không nên cộng các hậu quả trùng nhau để làm mức rủi ro tăng giả tạo. Cũng không nên chỉ ghi hậu quả kỹ thuật “API trả dữ liệu” mà bỏ qua dữ liệu đó có ý nghĩa gì.
+Do not double-count overlapping consequences to artificially inflate the risk rating. Nor should you only record the technical consequence "API returns data" while ignoring what that data means.
 
-### 5.2. Ví dụ thang tác động
+### 5.2. Illustrative Impact Scale
 
-| Mức | Mô tả minh họa |
+| Level | Illustrative Description |
 | --- | --- |
-| Thấp | Ảnh hưởng hẹp, dễ sửa, không tác động đáng kể tới dữ liệu nhạy cảm hay hoạt động chính |
-| Trung bình | Ảnh hưởng một nhóm người dùng hoặc chức năng, cần xử lý có phối hợp nhưng phục hồi trong khả năng dự kiến |
-| Cao | Lộ dữ liệu nhạy cảm, sai giao dịch quan trọng hoặc gián đoạn đáng kể hoạt động chính |
-| Rất cao | Ảnh hưởng diện rộng, khó đảo ngược, mất dữ liệu trọng yếu hoặc gây hậu quả nghiêm trọng cho con người và tổ chức |
+| Low | Narrow impact, easily remediated, no significant impact on sensitive data or core operations |
+| Medium | Affects a group of users or functions, requires coordinated handling but recoverable within expected capacity |
+| High | Exposure of sensitive data, corruption of critical transactions, or significant disruption to core operations |
+| Very high | Widespread impact, hard to reverse, loss of critical data, or severe consequences for people and the organization |
 
-Muốn dùng trong thực tế, thang cần có tiêu chí cụ thể hơn theo từng chiều: loại dữ liệu, quy mô, thời gian, phạm vi dịch vụ và khả năng phục hồi. Không dùng bảng minh họa này thay cho quyết định nghiệp vụ.
+For practical use, the scale needs more specific criteria per dimension: data type, scale, duration, service scope, and recoverability. Do not use this illustrative table as a substitute for business decisions.
 
-Nếu tổ chức lấy mức nghiêm trọng nhất trong các chiều làm mức tác động chung, cần ghi rõ quy tắc đó. Nếu dùng cách khác, cũng phải giải thích; không cộng tùy ý các nhãn định tính.
+If an organization takes the highest severity across dimensions as the overall impact level, that rule must be documented explicitly. If another method is used, it must also be explained; do not arbitrarily add qualitative labels.
 
-## 6. Kết hợp khả năng xảy ra và tác động
+## 6. Combining Likelihood and Impact
 
-Nhiều nhóm dùng ma trận để xếp thứ tự ưu tiên. Ma trận là công cụ hỗ trợ quyết định, không phải phép đo tự nhiên có độ chính xác tuyệt đối.
+Many teams use a matrix to prioritize. A matrix is a decision-support tool, not a natural measurement with absolute precision.
 
-Ví dụ ma trận nội bộ minh họa:
+Illustrative internal matrix example:
 
-| Khả năng xảy ra / Tác động | Thấp | Trung bình | Cao | Rất cao |
+| Likelihood / Impact | Low | Medium | High | Very high |
 | --- | --- | --- | --- | --- |
-| Thấp | Thấp | Thấp | Trung bình | Cao |
-| Trung bình | Thấp | Trung bình | Cao | Rất cao |
-| Cao | Trung bình | Cao | Rất cao | Rất cao |
+| Low | Low | Low | Medium | High |
+| Medium | Low | Medium | High | Very high |
+| High | Medium | High | Very high | Very high |
 
-Cần lưu ý:
+Keep in mind:
 
-- Hai tổ chức có thể đặt ngưỡng khác nhau vì mục tiêu và mức chịu đựng khác nhau.
-- Một kịch bản hiếm nhưng hậu quả rất lớn vẫn có thể cần xử lý hoặc chuyển cấp.
-- Hai kịch bản cùng ô không nhất thiết có cùng hành động xử lý.
-- Chi phí, tính khả thi, nghĩa vụ bắt buộc và mức bất định cũng ảnh hưởng quyết định.
-- Phải giữ thông tin kịch bản gốc; một nhãn “cao” không thay thế hồ sơ rủi ro.
+- Two organizations may set different thresholds due to different objectives and risk tolerance.
+- A rare scenario with very large consequences may still require treatment or escalation.
+- Two scenarios in the same cell do not necessarily require the same treatment action.
+- Cost, feasibility, mandatory obligations, and uncertainty also influence the decision.
+- Original scenario details must be preserved; a "high" label does not replace the risk record.
 
-### 6.1. Vì sao không coi mọi phép nhân là xác suất?
+### 6.1. Why Not Treat Every Multiplication as Probability?
 
-Một nhóm có thể gán số cho các mức rồi tính điểm khả năng nhân điểm tác động. Nếu các số chỉ là mã thứ bậc, tích của chúng là **điểm xếp hạng theo quy ước**, không phải xác suất, giá trị thiệt hại kỳ vọng hoặc tỷ lệ phần trăm an toàn.
+A team might assign numbers to levels and compute likelihood score multiplied by impact score. If the numbers are merely ordinal codes, their product is a **conventional ranking score**, not a probability, expected loss value, or safety percentage.
 
-Ví dụ, điểm 12 không tự nói một kịch bản nguy hiểm gấp đôi điểm 6. Không nên suy diễn quan hệ định lượng khi thang đo chưa hỗ trợ.
+For example, a score of 12 does not automatically mean a scenario is twice as dangerous as a score of 6. Quantitative relationships should not be inferred when the scale does not support them.
 
-Đánh giá định lượng đòi hỏi mô hình, dữ liệu, đơn vị và cách biểu diễn bất định phù hợp. Chỉ thêm chữ số thập phân vào bảng điểm không biến một đánh giá định tính thành đo lường chính xác.
+Quantitative assessment requires appropriate models, data, units, and uncertainty representation. Simply adding decimal places to a scoring sheet does not turn a qualitative assessment into an exact measurement.
 
-### 6.2. Tránh công thức đơn giản hóa sai
+### 6.2. Avoiding Flawed Oversimplified Formulas
 
-Không có công thức số học chung kiểu “đe dọa nhân điểm yếu nhân tài sản” có thể thay thế việc mô tả kịch bản. Các yếu tố đó giúp phân tích nguyên nhân và điều kiện, nhưng chỉ có thể đưa vào một mô hình tính khi từng biến đã được định nghĩa rõ và mô hình phù hợp mục đích.
+No universal arithmetic formula like "threat times vulnerability times asset" can replace describing the scenario. Those factors help analyze causes and conditions, but they can only be entered into a calculation model when each variable is clearly defined and the model fits the purpose.
 
-Một bản đánh giá tốt có thể hoàn toàn định tính, miễn là nhất quán, có căn cứ và dẫn tới quyết định có thể kiểm chứng.
+A good assessment can be entirely qualitative, provided it is consistent, evidence-based, and leads to verifiable decisions.
 
-## 7. Rủi ro trước kiểm soát, còn lại và mục tiêu
+## 7. Pre-Control, Residual, and Target Risk
 
-### 7.1. Rủi ro trước kiểm soát
+### 7.1. Pre-Control Risk
 
-**Rủi ro trước kiểm soát**, thường gọi là inherent risk, là đánh giá trước khi tính đến một tập kiểm soát được xác định.
+**Pre-control risk**, often called inherent risk, is the assessment before accounting for a specified set of controls.
 
-Cần nói rõ tập kiểm soát nào đang được loại khỏi đánh giá. Trong một hệ thống thực tế, giả định “không có bất kỳ kiểm soát nào” có thể không hữu ích vì hệ thống luôn có những ràng buộc nền tảng.
+It must be stated clearly which set of controls is being excluded from the assessment. In a real system, assuming "no controls at all" may not be useful because the system always has foundational constraints.
 
-Ví dụ:
+Example:
 
-> Đánh giá kịch bản truy cập chéo hồ sơ trước khi tính đến kiểm tra quyền trên đối tượng và ràng buộc tổ chức; vẫn giữ giả định người gọi phải đăng nhập.
+> Assess the cross-record access scenario before accounting for object-level authorization checks and organization constraints; retain the assumption that the caller must be logged in.
 
-Định nghĩa phạm vi như vậy giúp người đọc hiểu vì sao khả năng xảy ra được chấm ở mức đã chọn.
+Defining the scope this way helps readers understand why likelihood was rated at the chosen level.
 
-### 7.2. Rủi ro còn lại
+### 7.2. Residual Risk
 
-**Rủi ro còn lại**, hay residual risk, là rủi ro sau khi tính đến các kiểm soát thực sự đang áp dụng trong phạm vi đánh giá.
+**Residual risk** is the risk remaining after accounting for the controls actually active within the assessment scope.
 
-Không nên giảm mức rủi ro chỉ vì một kiểm soát:
+Do not lower the risk rating just because a control:
 
-- Đã được ghi trong tài liệu.
-- Đã tạo tác vụ triển khai nhưng chưa hoàn tất.
-- Hoạt động ở một đường API nhưng chưa có ở đường xuất dữ liệu.
-- Đã có mã xử lý nhưng chưa biết cấu hình production có bật không.
-- Được nhà cung cấp quảng bá nhưng chưa xác định phạm vi áp dụng.
+- Has been documented.
+- Has an implementation task created but not yet completed.
+- Works on one API path but is missing on the export path.
+- Has code written, though it is unknown whether production configuration enables it.
+- Is advertised by a vendor without a verified scope of applicability.
 
-Mức giảm phải có lý do: kiểm soát ngăn bước nào, giới hạn hậu quả nào và bằng chứng gì hỗ trợ kết luận.
+Any reduction must have a rationale: which step the control prevents, which consequences it limits, and what evidence supports the conclusion.
 
-### 7.3. Rủi ro mục tiêu
+### 7.3. Target Risk
 
-**Rủi ro mục tiêu** là mức dự kiến sau khi thực hiện một kế hoạch xử lý. Đây là dự báo phục vụ quyết định, chưa phải trạng thái đã đạt.
+**Target risk** is the expected level after executing a treatment plan. It is a forecast for decision-making, not an achieved state.
 
-| Trạng thái | Ví dụ | Cách ghi đúng |
+| State | Example | Proper Recording |
 | --- | --- | --- |
-| Trước kiểm soát được chọn | Chưa tính đến kiểm tra quyền trên hồ sơ | Nêu giả định và mức đánh giá ban đầu |
-| Hiện tại | Một số API có kiểm tra nhưng API xuất còn thiếu | Đánh giá rủi ro còn lại theo phạm vi đang tồn tại |
-| Mục tiêu | Dự kiến áp dụng kiểm tra thống nhất và kiểm thử từ chối | Ghi mức kỳ vọng cùng điều kiện cần đạt |
-| Sau xác minh | Kiểm soát đã triển khai và có bằng chứng đủ trong phạm vi | Cập nhật rủi ro còn lại, giữ giới hạn của bằng chứng |
+| Before selected controls | Object-level record authorization checks not yet counted | State assumptions and initial rating |
+| Current | Some APIs check authorization, but export API is still missing it | Assess residual risk based on existing scope |
+| Target | Plan to apply uniform checks and negative tests | Record expected level and criteria to meet |
+| Post-verification | Controls deployed with sufficient evidence in scope | Update residual risk while preserving evidence boundaries |
 
-### 7.4. Kiểm soát tác động vào đâu?
+### 7.4. Where Do Controls Act?
 
-- **Phòng ngừa:** làm giảm khả năng thực hiện hành vi hoặc ngăn chuyển sang hậu quả, như kiểm tra quyền trước khi trả dữ liệu.
-- **Phát hiện:** giúp nhận ra hành vi hoặc dấu hiệu bất thường, như phát hiện truy cập hàng loạt ngoài mẫu thông thường.
-- **Ứng phó và khắc phục:** hạn chế thời gian hoặc phạm vi ảnh hưởng, như thu hồi quyền và phục hồi dữ liệu.
-- **Giảm phạm vi:** giới hạn số dữ liệu hoặc hệ thống bị ảnh hưởng, như phân tách miền quyền và dữ liệu.
+- **Preventive:** reduces the likelihood of performing the action or prevents escalation to consequences, such as checking authorization before returning data.
+- **Detective:** helps recognize abnormal actions or indicators, such as detecting bulk access outside normal patterns.
+- **Responsive and corrective:** limits duration or scope of impact, such as revoking access and restoring data.
+- **Scope-reducing:** limits the amount of data or systems affected, such as separating permission and data domains.
 
-Một biện pháp có thể hỗ trợ nhiều mục đích. Tuy vậy, chỉ có log không tự ngăn lần đọc trái phép đầu tiên. Cảnh báo chỉ giúp giảm hậu quả nếu có người hoặc cơ chế xử lý kịp thời.
+A single measure may support multiple purposes. However, logs alone do not prevent the first unauthorized read. Alerts only reduce consequences if someone or a mechanism acts promptly.
 
-Tương tự, bản sao lưu có thể giảm hậu quả mất dữ liệu nếu khôi phục được. Nó không tự ngăn đọc trộm dữ liệu và có thể tạo thêm bản sao cần bảo vệ.
+Similarly, backups can reduce data loss consequences if they are restorable. They do not prevent data theft and may create additional copies that must be protected.
 
-## 8. Quyết định xử lý rủi ro
+## 8. Risk Treatment Decisions
 
-Những hướng xử lý thường gặp gồm:
+Common treatment options include:
 
-| Hướng xử lý | Ý nghĩa | Ví dụ | Giới hạn |
+| Treatment | Meaning | Example | Limitations |
 | --- | --- | --- | --- |
-| Tránh | Thay đổi hoặc ngừng hoạt động tạo ra kịch bản | Không thu thập trường nhạy cảm không cần thiết | Phải xem mục tiêu nghiệp vụ còn đạt được không |
-| Giảm | Thay đổi khả năng xảy ra hoặc hậu quả | Kiểm tra quyền, giới hạn phạm vi, diễn tập phục hồi | Có thể vẫn còn rủi ro |
-| Chia sẻ hoặc chuyển một phần | Phân bổ trách nhiệm, dịch vụ hoặc hậu quả theo thỏa thuận | Dùng dịch vụ chuyên trách với trách nhiệm rõ ràng | Không tự xóa rủi ro kỹ thuật hay trách nhiệm còn giữ |
-| Chấp nhận | Quyết định chịu rủi ro còn lại trong điều kiện xác định | Chấp nhận một hạn chế có thời hạn và theo dõi | Cần người có thẩm quyền, căn cứ và điều kiện xem xét lại |
+| Avoid | Change or stop the activity creating the scenario | Stop collecting unnecessary sensitive fields | Must verify whether business objectives are still met |
+| Reduce | Change likelihood or consequences | Authorization checks, scope limits, recovery drills | Risk may still remain |
+| Share or partially transfer | Allocate responsibilities, services, or consequences by agreement | Use a specialized service with clear responsibilities | Does not automatically eliminate technical risk or retained responsibility |
+| Accept | Decide to bear the residual risk under defined conditions | Accept a time-bound limitation with monitoring | Requires authorized approver, rationale, and review conditions |
 
-Một rủi ro có thể cần kết hợp nhiều hướng. Ví dụ, tổ chức không lưu một số trường, dùng dịch vụ ngoài cho một bước xử lý, triển khai phân quyền và chấp nhận phần bất định còn lại theo quy trình.
+A risk may require combining multiple options. For example, an organization avoids storing certain fields, uses an external service for one processing step, implements authorization, and accepts the remaining uncertainty under governance.
 
-### 8.1. Chấp nhận không có nghĩa là bỏ quên
+### 8.1. Acceptance Does Not Mean Forgetting
 
-Một quyết định chấp nhận nên ghi:
+An acceptance decision should record:
 
-- Kịch bản và mức rủi ro còn lại được chấp nhận.
-- Lý do, phương án thay thế và giới hạn đã xem xét.
-- Chủ thể có thẩm quyền quyết định.
-- Điều kiện vận hành và các kiểm soát phải duy trì.
-- Thời hạn hoặc thời điểm xem xét lại.
-- Sự kiện làm quyết định hết phù hợp.
+- The scenario and residual risk level being accepted.
+- Rationale, alternatives considered, and limitations reviewed.
+- The authority making the decision.
+- Operating conditions and controls that must be maintained.
+- Expiration date or review schedule.
+- Events that invalidate the decision.
 
-Người triển khai kỹ thuật không mặc nhiên có quyền chấp nhận mọi hậu quả nghiệp vụ. Chủ sở hữu rủi ro cần có thẩm quyền tương ứng; nhóm kỹ thuật cung cấp phân tích và bằng chứng.
+Technical implementers do not implicitly hold authority to accept all business consequences. The risk owner must have appropriate authority; the technical team provides analysis and evidence.
 
-### 8.2. Mức sẵn lòng và giới hạn chịu đựng
+### 8.2. Risk Appetite and Tolerance Limits
 
-**Khẩu vị rủi ro** diễn đạt loại và mức rủi ro tổ chức sẵn sàng theo đuổi hoặc giữ để đạt mục tiêu. **Ngưỡng chịu đựng** cụ thể hóa giới hạn có thể chấp nhận cho phạm vi hoặc mục tiêu nhất định.
+**Risk appetite** expresses the types and levels of risk an organization is willing to pursue or retain to achieve objectives. **Risk tolerance** specifies acceptable limits for a given scope or objective.
 
-Ví dụ, một dịch vụ có thể có giới hạn về thời gian gián đoạn hoặc phạm vi dữ liệu bị ảnh hưởng. Các giới hạn này cần được chủ sở hữu xác định và thống nhất; nhóm phát triển không nên tự suy ra từ màu của một ô ma trận.
+For example, a service may have limits on outage duration or scope of affected data. These limits must be defined and agreed upon by owners; development teams should not infer them from the color of a matrix cell.
 
-Một rủi ro vượt ngưỡng có thể cần chuyển cấp, thay đổi phạm vi phát hành hoặc bổ sung biện pháp. Không nên hạ điểm để làm cho kế hoạch trông phù hợp hơn.
+A risk exceeding tolerance may require escalation, changing release scope, or adding controls. Do not lower scores just to make the plan look compliant.
 
-## 9. Từ rủi ro đến yêu cầu bảo mật
+## 9. From Risk to Security Requirements
 
-### 9.1. Chuỗi truy vết
+### 9.1. Traceability Chain
 
 ```text
-Mục tiêu nghiệp vụ và tài sản
+Business objectives and assets
              |
              v
-Kịch bản rủi ro + căn cứ + mức bất định
+Risk scenario + rationale + uncertainty
              |
              v
-Quyết định xử lý
+Treatment decision
              |
              v
-Yêu cầu bảo mật có tiêu chí chấp nhận
+Security requirements with acceptance criteria
              |
              v
-Thành phần kiến trúc và triển khai
+Architecture components and implementation
              |
              v
-Bằng chứng kiểm thử, vận hành, diễn tập
+Testing, operational, and drill evidence
              |
              v
-Đánh giá rủi ro còn lại và quyết định tiếp theo
+Residual risk assessment and next decision
 ```
 
-Không có quan hệ một đối một bắt buộc. Một rủi ro có thể cần nhiều yêu cầu; một yêu cầu có thể hỗ trợ nhiều rủi ro. Quan trọng là giữ được lý do và phạm vi để khi hệ thống thay đổi, nhóm biết cần đánh giá lại điều gì.
+There is no mandatory one-to-one mapping. One risk may require multiple requirements; one requirement may support multiple risks. What matters is preserving rationale and scope so that when the system changes, the team knows what needs re-evaluation.
 
-### 9.2. Ví dụ rủi ro truy cập chéo tổ chức
+### 9.2. Cross-Organization Access Risk Example
 
-Giả sử cổng hồ sơ khách hàng có API đọc chi tiết, tìm kiếm và xuất tệp. Rủi ro được định danh là **R-01**:
+Suppose a customer record portal has APIs for reading details, searching, and exporting files. The risk is identified as **R-01**:
 
-> Người dùng của tổ chức A có thể nhận hồ sơ thuộc B nếu một đường truy cập không kiểm tra quyền trên hồ sơ và phạm vi tổ chức, dẫn tới lộ dữ liệu ngoài phạm vi được cấp.
+> Users of organization A could receive records belonging to B if an access path fails to check record-level authorization and organization scope, leading to exposure of data outside granted scope.
 
-Các yêu cầu có thể rút ra:
+Derived requirements might include:
 
-| ID | Yêu cầu | Thành phần thực thi | Tiêu chí chấp nhận |
+| ID | Requirement | Enforcing Component | Acceptance Criteria |
 | --- | --- | --- | --- |
-| SEC-REQ-01 | Mọi đường đọc hồ sơ phải xác thực danh tính và xác định phạm vi tổ chức từ nguồn tin cậy | Cơ chế xác thực và dịch vụ nghiệp vụ | Không xác thực thì bị từ chối; tham số do người gọi tự đổi không mở rộng phạm vi |
-| SEC-REQ-02 | Đọc chi tiết, tìm kiếm và xuất phải kiểm tra quyền trên dữ liệu trước khi trả kết quả | Dịch vụ hồ sơ, truy vấn và tác vụ xuất | Người A không nhận dữ liệu B khi đổi ID, bộ lọc, tham số phân trang hoặc loại đầu ra |
-| SEC-REQ-03 | Tệp xuất phải được ràng buộc với chủ thể và phạm vi đã được cấp tại thời điểm truy cập theo chính sách | Kho tệp và đường tải | Người khác hoặc chủ thể đã mất quyền không tải được theo quy tắc thu hồi đã định |
-| SEC-REQ-04 | Các hành vi truy cập bị từ chối thuộc phạm vi phải tạo sự kiện truy vết không chứa nội dung hồ sơ nhạy cảm | Ứng dụng và nơi lưu log | Ca từ chối có chủ thể, đối tượng tham chiếu, thời gian và kết quả; không ghi bản hồ sơ |
-| SEC-REQ-05 | Quy trình thu hồi quyền phải có thời hạn hiệu lực và bao quát phiên, cache cùng tác vụ nền liên quan | Danh tính, dịch vụ hồ sơ và tác vụ nền | Đo được thời gian từ sự kiện thu hồi hợp lệ đến lúc các đường thuộc phạm vi ngừng cung cấp dữ liệu |
+| SEC-REQ-01 | Every record-reading path must authenticate identity and determine organization scope from a trusted source | Authentication mechanism and business service | Unauthenticated requests are rejected; caller-modified parameters cannot expand scope |
+| SEC-REQ-02 | Detail read, search, and export must check data authorization before returning results | Record service, queries, and export jobs | User A does not receive B's data when changing IDs, filters, pagination parameters, or output formats |
+| SEC-REQ-03 | Exported files must be bound to the subject and scope granted at access time per policy | File storage and download path | Other users or subjects whose permissions were revoked cannot download per defined revocation rules |
+| SEC-REQ-04 | In-scope denied access attempts must generate audit events without sensitive record contents | Application and log store | Denials include subject, referenced object, timestamp, and outcome; record payload is not logged |
+| SEC-REQ-05 | Permission revocation must have an effective time limit covering active sessions, caches, and related background jobs | Identity, record service, and background jobs | Time from valid revocation event until in-scope paths stop serving data is measurable |
 
-SEC-REQ-05 chưa được coi là đặc tả hoàn tất nếu chỉ dừng ở câu “có thời hạn”. Cần điền ngưỡng đã được chủ sở hữu chấp thuận, mốc bắt đầu và kết thúc đo, cùng hành vi của tác vụ đang chạy.
+SEC-REQ-05 is not a complete specification if it stops at "has a time limit." It must specify the owner-approved threshold, measurement start and end points, and behavior of in-flight jobs.
 
-Ví dụ minh họa:
+Illustrative example:
 
-> Sau khi hệ thống nhận sự kiện thu hồi quyền hợp lệ, các đường đọc hồ sơ và tải tệp thuộc phạm vi phải ngừng cấp dữ liệu theo quyền đó trong tối đa 10 phút, bao gồm trường hợp phiên đang tồn tại và quyền được cache.
+> After the system receives a valid permission revocation event, in-scope record-reading and file-download paths must stop serving data under that permission within at most 10 minutes, including existing sessions and cached permissions.
 
-Mốc 10 phút là giả định học tập, không phải ngưỡng mặc định cho mọi dịch vụ.
+The 10-minute mark is a learning assumption, not a default threshold for every service.
 
-### 9.3. Không nhầm tên sản phẩm với yêu cầu
+### 9.3. Do Not Confuse Product Names with Requirements
 
-“Dùng sản phẩm quản lý danh tính X” là một lựa chọn giải pháp. Nó chưa bảo đảm mọi API kiểm tra đúng tổ chức, mọi tệp xuất có quyền phù hợp hoặc quyền bị thu hồi đúng hạn.
+"Use identity management product X" is a solution choice. It does not guarantee that every API checks the correct organization, every export file has appropriate permissions, or permissions are revoked on time.
 
-Yêu cầu nên nêu hành vi cần đạt. Quyết định kiến trúc chỉ ra thành phần thực thi. Bằng chứng cho biết thành phần đó có đạt hành vi trong phạm vi thực tế không.
+Requirements should state the desired behavior. Architectural decisions specify the enforcing components. Evidence shows whether those components achieve the behavior in the real scope.
 
-Tương tự, câu “bật mã hóa” không trực tiếp xử lý thiếu phân quyền nếu ứng dụng vẫn được giải mã và trả hồ sơ cho người sai.
+Similarly, "enable encryption" does not directly fix missing authorization if the application still decrypts and returns the record to the wrong user.
 
-## 10. Một hồ sơ rủi ro hoàn chỉnh ở mức thiết kế
+## 10. A Complete Design-Level Risk Record
 
-Ví dụ sau mô tả cách ghi nhận **R-02: mất khả năng phục hồi hồ sơ**, bổ sung cho rủi ro lộ dữ liệu ở trên. Các mức và mục tiêu là minh họa.
+The following example illustrates how to record **R-02: loss of record recoverability**, complementing the data exposure risk above. Levels and targets are illustrative.
 
 ```yaml
 riskId: R-02
@@ -433,9 +433,9 @@ scope:
   assessmentHorizon: next-12-months
 objective: restore-required-records-after-primary-region-loss
 scenario: >
-  Sau khi mất vùng chính, nhóm vận hành có thể không phục hồi được
-  hồ sơ vì bản sao lưu chưa được thử cùng khóa giải mã, danh tính
-  và chính sách truy cập cần thiết.
+  After losing the primary region, operations may be unable to restore
+  records because backups have not been tested together with the required
+  decryption keys, identities, and access policies.
 consequences:
   - prolonged-service-interruption
   - inability-to-access-retained-records
@@ -461,171 +461,171 @@ requiredEvidence:
 reviewTrigger: completed-drill-or-recovery-architecture-change
 ```
 
-Hồ sơ là mô hình nội dung, không phải cấu hình chạy được. Trong công việc thực tế cần bổ sung ngày đánh giá, hạn hoàn thành, người quyết định và tham chiếu yêu cầu.
+This record is a content model, not an executable configuration. In real work, add assessment date, due date, decision-maker, and requirement references.
 
-### 10.1. Giải thích căn cứ đánh giá
+### 10.1. Explaining Assessment Rationale
 
-- Tác động được đánh giá cao vì không truy cập được hồ sơ cần cho hoạt động chính.
-- Khả năng xảy ra tạm ở mức trung bình do chưa có diễn tập đầy đủ, không phải vì đã đo được một xác suất cụ thể.
-- Độ tin cậy thấp phản ánh thiếu bằng chứng; cần ưu tiên thu thập bằng chứng phục hồi.
-- Có sao lưu theo lịch là kiểm soát hiện có, nhưng không chứng minh toàn bộ đường phục hồi hoạt động.
+- Impact is rated high because inability to access records affects core operations.
+- Likelihood is provisionally medium due to lack of full drills, not because a specific probability was measured.
+- Low confidence reflects missing evidence; gathering recovery evidence should be prioritized.
+- Having scheduled backups is an existing control, but it does not prove the entire recovery path works.
 
-Một lựa chọn khác có thể là giữ mức khả năng “chưa xác định” nếu phương pháp của tổ chức cho phép. Điều quan trọng là không trình bày giả định như sự thật đã xác minh.
+Another option is to keep likelihood as "undetermined" if the organization's methodology allows it. What matters is not presenting assumptions as verified facts.
 
-### 10.2. Yêu cầu và bằng chứng cần thiết
+### 10.2. Required Requirements and Evidence
 
-Có thể đặc tả yêu cầu phục hồi với:
+Recovery requirements can be specified with:
 
-- Kịch bản: mất vùng chính, không dùng được hệ thống chính để đọc dữ liệu.
-- Phạm vi: bộ hồ sơ ưu tiên và các thành phần phụ thuộc.
-- Mục tiêu thời gian phục hồi và mức mất dữ liệu được phép.
-- Khả năng sử dụng khóa, danh tính, chính sách và cấu hình tại nơi phục hồi.
-- Cách kiểm tra tính đầy đủ và toàn vẹn của dữ liệu.
-- Điều kiện để mở lại dịch vụ cho người dùng.
+- Scenario: primary region loss where the primary system cannot be used to read data.
+- Scope: priority record sets and dependent components.
+- Recovery time objective and allowable data loss level.
+- Availability of keys, identities, policies, and configurations at the recovery location.
+- Method to verify data completeness and integrity.
+- Conditions for reopening the service to users.
 
-**RTO** là mục tiêu thời gian khôi phục. **RPO** là mục tiêu mức mất dữ liệu chấp nhận được, thường biểu diễn bằng khoảng thời gian. Cả hai cần có mốc đo và phạm vi cụ thể.
+**RTO** is the recovery time objective. **RPO** is the acceptable data loss objective, usually expressed as a time interval. Both require specific measurement points and scope.
 
-Nếu diễn tập thành công trong một kịch bản, bằng chứng đó hỗ trợ đánh giá cho kịch bản tương ứng. Nó không chứng minh khả năng phục hồi trước mọi loại mất dữ liệu hoặc mọi sự cố nhà cung cấp.
+If a drill succeeds in one scenario, that evidence supports the assessment for that corresponding scenario. It does not prove recoverability against every type of data loss or every provider outage.
 
-## 11. Rủi ro và mức đảm bảo có quan hệ thế nào?
+## 11. How Do Risk and Assurance Levels Relate?
 
-**Mức đảm bảo** trong ngữ cảnh bài học là mức tin cậy có căn cứ rằng yêu cầu và kiểm soát đạt mục tiêu trong phạm vi xác định.
+**Assurance level** in this lesson's context is the substantiated level of confidence that requirements and controls meet objectives within a defined scope.
 
-Hai câu hỏi cần phân biệt:
+Two questions must be distinguished:
 
-- **Rủi ro:** điều gì có thể sai, khả năng và hậu quả là gì?
-- **Đảm bảo:** có bằng chứng nào để tin rằng kiểm soát ngăn hoặc hạn chế được điều đó?
+- **Risk:** what could go wrong, how likely is it, and what are the consequences?
+- **Assurance:** what evidence supports believing that controls prevent or limit it?
 
-Ví dụ:
+Examples:
 
-| Tuyên bố | Bằng chứng hiện có | Kết luận phù hợp |
+| Claim | Available Evidence | Appropriate Conclusion |
 | --- | --- | --- |
-| “API có phân quyền” | Chỉ có một đoạn mô tả thiết kế | Có ý định kiểm soát, chưa đủ căn cứ về hiệu lực triển khai |
-| “API từ chối đọc chéo tổ chức” | Kiểm thử có các danh tính và đường truy cập thuộc phạm vi | Có bằng chứng cho các điều kiện đã thử, cần giữ giới hạn phạm vi |
-| “Dịch vụ phục hồi được” | Chỉ thấy bản sao lưu tồn tại | Chưa chứng minh đường phục hồi hoàn chỉnh |
-| “Kịch bản mất vùng đáp ứng mục tiêu” | Diễn tập có dữ liệu, khóa, danh tính và phép đo | Tăng mức tin cậy cho kịch bản đã diễn tập |
+| "API enforces authorization" | Only a paragraph in the design document | Control intent exists, insufficient basis for implementation effectiveness |
+| "API denies cross-organization reads" | Tests cover in-scope identities and access paths | Evidence exists for tested conditions; keep scope boundaries clear |
+| "Service is recoverable" | Only observed that backups exist | End-to-end recovery path not yet proven |
+| "Region loss scenario meets target" | Drill includes data, keys, identities, and measurements | Increases confidence for the drilled scenario |
 
-Mức rủi ro cao thường là lý do cần bằng chứng mạnh hơn, bao phủ tốt hơn hoặc kiểm tra độc lập phù hợp. Tuy vậy, không nên tự đặt quan hệ như “rủi ro cao luôn tương đương mức đảm bảo số 3” khi chưa có khung đã được định nghĩa.
+Higher risk is usually a reason for stronger evidence, better coverage, or appropriate independent review. However, do not invent fixed mappings like "high risk always equals assurance level 3" without a defined framework.
 
-Một đợt kiểm thử tốt cũng có thể phát hiện thiếu sót và làm mức rủi ro được đánh giá tăng lên. Đó là hiểu biết được cải thiện, không phải kiểm thử đã tự tạo ra rủi ro mới.
+A thorough test cycle may also uncover gaps and raise the assessed risk rating. That represents improved understanding, not that testing itself created new risk.
 
-Không dùng câu “đã kiểm thử nên rủi ro bằng không”. Bằng chứng luôn có phạm vi, điều kiện và thời điểm; hệ thống cùng môi trường đe dọa có thể thay đổi.
+Do not say "tested so risk is zero." Evidence always has scope, conditions, and a point in time; both the system and threat environment can change.
 
-## 12. Khi nào cần xem xét lại rủi ro?
+## 12. When Should Risk Be Re-Evaluated?
 
-Rủi ro là nhận định theo bối cảnh, không phải nhãn gắn một lần rồi giữ mãi. Cần đánh giá lại khi có:
+Risk is a contextual judgment, not a label attached once and kept forever. Re-evaluate when there are:
 
-- Dữ liệu nhạy cảm mới hoặc tăng đáng kể số người bị ảnh hưởng.
-- Giao diện mới, mở ra Internet hoặc tích hợp đối tác.
-- Thay đổi mô hình danh tính, phân quyền hoặc ranh giới tin cậy.
-- Thay đổi nhà cung cấp, vùng triển khai, khóa hoặc đường phục hồi.
-- Điểm yếu mới, sự cố, kiểm thử thất bại hoặc dấu hiệu lạm dụng.
-- Kiểm soát bị tắt, cấu hình lệch hoặc bằng chứng đã quá cũ.
-- Mục tiêu nghiệp vụ, ngưỡng chịu đựng hoặc nghĩa vụ áp dụng thay đổi.
-- Đến hạn xem xét của một quyết định chấp nhận.
+- New sensitive data or a significant increase in affected people.
+- New interfaces, Internet exposure, or partner integrations.
+- Changes to identity models, authorization, or trust boundaries.
+- Changes to providers, deployment regions, keys, or recovery paths.
+- New vulnerabilities, incidents, failed tests, or signs of abuse.
+- Disabled controls, configuration drift, or stale evidence.
+- Changes to business objectives, risk tolerance, or applicable obligations.
+- Expiration of a review period for an acceptance decision.
 
-Việc xem xét nên giữ được lịch sử: đánh giá cũ dựa trên giả định nào, điều gì thay đổi và vì sao quyết định mới khác trước.
+Reviews should preserve history: which assumptions the old assessment relied on, what changed, and why the new decision differs from before.
 
-Các chỉ số như số truy cập bị từ chối, độ trễ thu hồi quyền hoặc kết quả diễn tập giúp theo dõi điều kiện kiểm soát. Không coi chúng tự động là số đo đầy đủ của rủi ro; ít cảnh báo có thể do ít hành vi, cũng có thể do giám sát thiếu.
+Metrics such as denied access counts, permission revocation latency, or drill results help monitor control conditions. Do not treat them automatically as complete risk measures; fewer alerts may mean fewer events, or it may mean insufficient monitoring.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao có vấn đề | Cách cải thiện |
+| Mistake | Why It Is Problematic | How to Improve |
 | --- | --- | --- |
-| Ghi rủi ro là “SQL injection” hoặc tên một lỗi | Mới nêu kỹ thuật hoặc điểm yếu, chưa có phạm vi và hậu quả | Viết kịch bản tác động tới tài sản và mục tiêu cụ thể |
-| Chấm mọi thứ là cao | Không giúp ưu tiên hoặc phân bổ bằng chứng | Dùng tiêu chí nhất quán và giải thích căn cứ |
-| Chưa thấy sự cố nên chấm thấp | Có thể thiếu quan sát hoặc chưa gặp điều kiện | Xem mức tiếp xúc, điểm yếu, kiểm soát và khoảng trống bằng chứng |
-| Nhân điểm rồi coi là xác suất | Thang thứ bậc không tự hỗ trợ suy diễn định lượng | Ghi rõ đây là điểm xếp hạng theo quy ước |
-| Giảm rủi ro vì đã có kế hoạch sửa | Kế hoạch chưa thay đổi hiệu lực hiện tại | Tách rủi ro hiện tại với rủi ro mục tiêu |
-| Có log nghĩa là đã ngăn tấn công | Phát hiện khác phòng ngừa | Nêu bước kiểm soát tác động và quy trình ứng phó |
-| Thuê ngoài nghĩa là hết rủi ro | Phụ thuộc, cấu hình và trách nhiệm vẫn tồn tại | Ghi phần chia sẻ và phần tổ chức còn chịu |
-| Đạt một kiểm thử nghĩa là an toàn tuyệt đối | Bằng chứng có phạm vi và điều kiện | Ghi giới hạn, duy trì kiểm chứng khi thay đổi |
-| Kỹ thuật viên tự chấp nhận mọi rủi ro | Có thể vượt thẩm quyền chịu hậu quả nghiệp vụ | Xác định chủ sở hữu và người quyết định phù hợp |
-| Chỉ lưu màu rủi ro | Mất kịch bản, giả định và căn cứ | Giữ hồ sơ truy vết từ mục tiêu đến bằng chứng |
+| Recording risk as "SQL injection" or a bug name | Only states a technique or vulnerability without scope and consequences | Write a scenario impacting specific assets and objectives |
+| Rating everything high | Does not help prioritize or allocate evidence | Use consistent criteria and explain rationale |
+| No incidents seen so rating it low | May lack visibility or conditions have not occurred yet | Examine exposure, vulnerabilities, controls, and evidence gaps |
+| Multiplying scores and treating as probability | Ordinal scales do not support quantitative inference | Clearly note it is a conventional ranking score |
+| Lowering risk because a fix is planned | Plans have not changed current effectiveness | Separate current risk from target risk |
+| Having logs means attacks are prevented | Detection differs from prevention | Specify impact-controlling steps and response processes |
+| Outsourcing means risk is gone | Dependencies, configuration, and responsibilities remain | Record shared parts and parts the organization retains |
+| Passing one test means absolute safety | Evidence has scope and conditions | Record limitations and maintain verification across changes |
+| Engineers self-accepting all risks | May exceed authority over business consequences | Identify appropriate owners and decision-makers |
+| Storing only risk color | Loses scenario, assumptions, and rationale | Maintain traceability record from objectives to evidence |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài tập 1: phân biệt rủi ro và điểm yếu
+### Exercise 1: Distinguishing Risk and Vulnerability
 
-Một API có thể đọc hồ sơ theo mã do người gọi cung cấp. Hiện mới biết API yêu cầu đăng nhập; chưa rõ có kiểm tra tổ chức hay không.
+An API can read records by caller-supplied ID. Currently it is known that the API requires login; it is unclear whether organization checks exist.
 
-Hãy phân biệt:
+Distinguish:
 
-1. Thông tin đã biết.
-2. Điểm yếu đang được giả định.
-3. Kịch bản rủi ro.
-4. Bằng chứng cần thu thập.
-5. Yêu cầu có thể cần bổ sung nếu giả định được xác nhận.
+1. Known facts.
+2. Assumed vulnerability.
+3. Risk scenario.
+4. Evidence to collect.
+5. Requirements that may need to be added if the assumption is confirmed.
 
-**Gợi ý:** chưa nên tuyên bố chắc chắn có lộ dữ liệu. Kịch bản cần nêu khả năng đọc ngoài phạm vi nếu thiếu kiểm tra quyền. Bằng chứng gồm xem đường xử lý và kiểm thử các danh tính khác phạm vi. Yêu cầu phải bao quát cả chi tiết, tìm kiếm và xuất nếu chúng cùng cung cấp hồ sơ.
+**Hint:** Do not declare definite data exposure yet. The scenario should state the possibility of out-of-scope reads if authorization checks are missing. Evidence includes reviewing the processing path and testing out-of-scope identities. Requirements must cover detail, search, and export if they all serve records.
 
-### Bài tập 2: đánh giá kiểm soát
+### Exercise 2: Evaluating Controls
 
-Một đội cho rằng rủi ro mất dữ liệu đã thấp vì “có backup mỗi ngày”. Chưa từng phục hồi thử và chưa rõ khóa giải mã có ở nơi dự phòng hay không.
+A team claims data loss risk is low because "there are daily backups." No test restore has ever been performed, and it is unclear whether decryption keys exist at the backup site.
 
-Hãy nêu:
+Identify:
 
-- Kiểm soát hiện có thực sự chứng minh điều gì.
-- Khoảng trống bằng chứng.
-- Những yêu cầu phục hồi cần đặc tả.
-- Vì sao chưa thể lấy mức rủi ro mục tiêu làm rủi ro còn lại.
+- What the existing control actually proves.
+- Evidence gaps.
+- Recovery requirements to specify.
+- Why target risk cannot be treated as residual risk yet.
 
-**Gợi ý:** lịch sao lưu không chứng minh phục hồi thành công. Cần kiểm tra dữ liệu, khóa, danh tính, chính sách và thời gian trong một kịch bản cụ thể. Mục tiêu giảm rủi ro chỉ trở thành đánh giá hiện tại khi có căn cứ về hiệu lực kiểm soát.
+**Hint:** A backup schedule does not prove successful restoration. Data, keys, identities, policies, and timing must be verified in a specific scenario. Target risk reduction only becomes current assessment once evidence of control effectiveness exists.
 
-### Bài tập 3: diễn giải điểm rủi ro
+### Exercise 3: Interpreting Risk Scores
 
-Một bảng nội bộ cho điểm kịch bản A là 12, kịch bản B là 6. Có thể nói A có xác suất gây thiệt hại gấp đôi B không?
+An internal table scores scenario A as 12 and scenario B as 6. Can we say A has twice the probability of causing loss as B?
 
-**Gợi ý:** không thể kết luận như vậy nếu điểm chỉ là tích của các mức thứ bậc. Cần đọc kịch bản, thang đo và quy tắc quyết định. Điểm ưu tiên không tự trở thành xác suất hoặc thiệt hại kỳ vọng.
+**Hint:** That conclusion cannot be drawn if scores are just products of ordinal levels. You must read the scenarios, scales, and decision rules. Priority scores do not become probabilities or expected losses on their own.
 
-### Bài tập 4: viết một chuỗi truy vết
+### Exercise 4: Writing a Traceability Chain
 
-Chọn mục tiêu “người bị thu hồi quyền không tiếp tục tải hồ sơ nhạy cảm”. Viết:
+Choose the objective "users whose permissions were revoked cannot continue downloading sensitive records." Write:
 
-- Một kịch bản rủi ro có phạm vi.
-- Các điều kiện như phiên đang tồn tại, cache hoặc liên kết tải.
-- Một yêu cầu có thời hạn hiệu lực được định nghĩa rõ.
-- Ca kiểm thử từ chối và bằng chứng cần giữ.
-- Rủi ro còn lại, chẳng hạn bản đã tải xuống trước đó.
+- A scoped risk scenario.
+- Conditions such as active sessions, caches, or download links.
+- A requirement with a clearly defined effective time limit.
+- Negative test cases and evidence to retain.
+- Residual risk, such as previously downloaded copies.
 
-**Gợi ý:** chặn tải mới không thu hồi thông tin đã được sao chép. Phải phân biệt khả năng hệ thống kiểm soát với hậu quả đã xảy ra ngoài ranh giới quản lý.
+**Hint:** Blocking new downloads does not revoke information already copied. Distinguish what the system controls from consequences that already occurred outside management boundaries.
 
-## 15. Mẫu ghi nhận ngắn để áp dụng
+## 15. Short Recording Template for Practice
 
 ```text
 RISK-ID:
-  Mã định danh ổn định.
+  Stable identifier.
 
-MỤC TIÊU VÀ PHẠM VI:
-  Tài sản, dịch vụ, môi trường, nhóm người dùng và khoảng thời gian.
+OBJECTIVE AND SCOPE:
+  Assets, services, environments, user groups, and time horizon.
 
-KỊCH BẢN:
-  Nguồn đe dọa có thể gây sự kiện nào,
-  qua điều kiện nào, dẫn tới hậu quả gì.
+SCENARIO:
+  Which threat source could cause which event,
+  through which conditions, leading to which consequences.
 
-CĂN CỨ:
-  Điều đã biết, giả định, bằng chứng và thông tin còn thiếu.
+RATIONALE:
+  Known facts, assumptions, evidence, and missing information.
 
-ĐÁNH GIÁ:
-  Khả năng xảy ra, tác động, quy tắc ưu tiên và độ tin cậy.
+ASSESSMENT:
+  Likelihood, impact, prioritization rule, and confidence level.
 
-KIỂM SOÁT HIỆN CÓ:
-  Kiểm soát đang áp dụng, phạm vi và bằng chứng hiệu lực.
+EXISTING CONTROLS:
+  Active controls, scope, and evidence of effectiveness.
 
-XỬ LÝ:
-  Tránh, giảm, chia sẻ hoặc chấp nhận; người quyết định và thời hạn.
+TREATMENT:
+  Avoid, reduce, share, or accept; decision-maker and deadline.
 
-YÊU CẦU VÀ KIẾN TRÚC:
-  ID yêu cầu, hành vi cần đạt, thành phần thực thi và người phụ trách.
+REQUIREMENTS AND ARCHITECTURE:
+  Requirement IDs, required behavior, enforcing components, and owners.
 
-KIỂM CHỨNG:
-  Ca kiểm thử, phép đo, diễn tập và bằng chứng chấp nhận.
+VERIFICATION:
+  Test cases, measurements, drills, and acceptance evidence.
 
-RỦI RO CÒN LẠI:
-  Điều chưa được loại bỏ và điều kiện để tiếp tục vận hành.
+RESIDUAL RISK:
+  What has not been eliminated and conditions for continued operation.
 
-XEM XÉT LẠI:
-  Thời điểm, sự kiện kích hoạt và người chịu trách nhiệm.
+REVIEW:
+  Schedule, trigger events, and responsible owner.
 ```
 
-Một phát biểu rủi ro hữu ích giúp nhóm thiết kế giải thích được vì sao cần một yêu cầu bảo mật, kiểm soát đó thay đổi kịch bản như thế nào và phải có bằng chứng gì trước khi kết luận rằng phần rủi ro còn lại có thể được chấp nhận.
+A useful risk statement helps the design team explain why a security requirement is needed, how the control changes the scenario, and what evidence must exist before concluding that residual risk is acceptable.

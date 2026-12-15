@@ -1,153 +1,153 @@
-# Luồng đăng nhập qua nhà cung cấp danh tính bên ngoài
+# Login Flow Through External Identity Providers
 
-Một nền tảng học tập có thể phục vụ nhân viên đăng nhập bằng danh tính doanh nghiệp, học viên dùng tài khoản mạng xã hội và đối tác dùng hệ thống SSO riêng. Nếu mỗi ứng dụng kết nối trực tiếp với từng nhà cung cấp, cấu hình callback, ánh xạ thuộc tính và xử lý phiên sẽ phân tán ở nhiều nơi.
+A learning platform may serve employees logging in with corporate identities, learners using social accounts, and partners using their own SSO systems. If every application connects directly to each provider, callback configurations, attribute mappings, and session handling become scattered across many places.
 
-Keycloak có thể đứng giữa ứng dụng và các nhà cung cấp danh tính, đảm nhiệm vai trò **identity broker**. Ứng dụng tin Keycloak; Keycloak xác minh kết quả xác thực từ nhà cung cấp bên ngoài, liên kết với người dùng trong realm rồi phát hành kết quả đăng nhập cho ứng dụng. Kiến trúc này áp dụng cho mọi nền tảng ứng dụng có hỗ trợ giao thức phù hợp.
+Keycloak can sit between applications and external identity providers, acting as an **identity broker**. Applications trust Keycloak; Keycloak verifies authentication results from external providers, links them to users in the realm, and issues login results to applications. This architecture applies to any application platform supporting suitable protocols.
 
-Bài học thuộc chương **Kiến trúc hệ thống**, theo dõi một vòng đăng nhập đầy đủ và chỉ ra những quyết định về tài khoản, quyền, MFA và phiên cần có trước khi đưa broker vào sử dụng.
+This lesson belongs to the **System Architecture** chapter, tracing a complete login round-trip and pointing out account, permission, MFA, and session decisions needed before putting a broker into production.
 
-## 1. Mục tiêu và thuật ngữ
+## 1. Objectives and Terminology
 
-Sau bài học, người học cần giải thích được:
+After this lesson, learners should be able to explain:
 
-- Vì sao đăng nhập qua broker có hai quan hệ tin cậy và hai cấu hình client khác nhau.
-- Callback từ nhà cung cấp bên ngoài về Keycloak khác callback từ Keycloak về ứng dụng ở đâu.
-- Lần đăng nhập đầu tiên xử lý tạo mới và liên kết tài khoản như thế nào.
-- Vì sao email trùng nhau chưa đủ chứng minh hai tài khoản cùng một chủ thể.
-- Cách tách claim đầu vào, tài khoản trong realm và token đầu ra cho ứng dụng.
-- Các giới hạn của việc tin MFA, đồng bộ thuộc tính và đăng xuất qua nhiều hệ thống.
+- Why brokering involves two trust relationships and two distinct client configurations.
+- How the callback from an external provider to Keycloak differs from the callback from Keycloak to the application.
+- How first-time login handles account creation and account linking.
+- Why matching email addresses alone are not sufficient to prove two accounts belong to the same subject.
+- How to separate incoming claims, realm accounts, and outgoing tokens for applications.
+- The limits of relying on MFA, attribute synchronization, and logout across multiple systems.
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 |---|---|
-| IdP bên ngoài | Hệ thống xác thực mà Keycloak kết nối đến |
-| Identity broker | Vai trò trung gian của Keycloak giữa ứng dụng và IdP |
-| Realm | Phạm vi chứa cấu hình danh tính, client, người dùng và các IdP được cấu hình |
-| Liên kết danh tính | Quan hệ giữa người dùng trong realm và tài khoản tại một IdP |
-| First broker login | Luồng xử lý khi danh tính ngoài chưa có liên kết phù hợp trong realm |
-| Post login flow | Luồng bổ sung có thể chạy sau đăng nhập qua một IdP |
-| Provisioning | Cấp phát hoặc quản lý vòng đời tài khoản và quyền; rộng hơn một lần xác thực |
+| External IdP | Authentication system that Keycloak connects to |
+| Identity broker | Keycloak's intermediary role between applications and IdPs |
+| Realm | Scope containing identity configuration, clients, users, and configured IdPs |
+| Identity link | Relationship between a realm user and an account at an IdP |
+| First broker login | Flow executed when an external identity does not yet have a matching link in the realm |
+| Post login flow | Additional flow that can run after login via an IdP |
+| Provisioning | Creating or managing account and permission lifecycles; broader than a single authentication |
 
-Không đồng nhất identity brokering với truy vấn trực tiếp một thư mục người dùng. Ví dụ, một ứng dụng danh tính doanh nghiệp có thể xác thực nhân viên bằng LDAP ở phía sau, nhưng đối với Keycloak trong kiến trúc broker, hợp đồng trực tiếp vẫn có thể là OIDC hoặc SAML với IdP đó.
+Do not equate identity brokering with directly querying a user directory. For example, a corporate identity system might authenticate employees against LDAP behind the scenes, yet for Keycloak in a broker architecture, the direct contract can still be OIDC or SAML with that IdP.
 
-## 2. Hai chặng xác thực độc lập
+## 2. Two Independent Authentication Legs
 
-Xét ví dụ:
+Consider the example:
 
 ```text
-Ứng dụng học tập → Keycloak realm acme → IdP doanh nghiệp
+Learning application → Keycloak acme realm → Corporate IdP
 ```
 
-Trong chặng thứ nhất, Keycloak đóng vai trò nhà cung cấp danh tính cho ứng dụng. Trong chặng thứ hai, Keycloak đóng vai trò client OIDC hoặc Service Provider SAML đối với IdP ngoài.
+In the first leg, Keycloak acts as the identity provider for the application. In the second leg, Keycloak acts as an OIDC client or SAML Service Provider toward the external IdP.
 
 ```mermaid
 flowchart LR
-    APP[Ứng dụng học tập] -->|Tin issuer hoặc metadata Keycloak| KC[Keycloak / realm acme]
-    KC -->|Tin issuer hoặc metadata doanh nghiệp| IDP[IdP bên ngoài]
-    U[Người dùng và trình duyệt] --- APP
+    APP[Learning application] -->|Trusts Keycloak issuer or metadata| KC[Keycloak / acme realm]
+    KC -->|Trusts corporate issuer or metadata| IDP[External IdP]
+    U[User and browser] --- APP
     U --- KC
     U --- IDP
 ```
 
-Hai chặng có thể dùng cùng một giao thức hoặc khác nhau. Ví dụ, ứng dụng tích hợp OIDC với Keycloak còn Keycloak kết nối SAML với IdP của đối tác. Điều này không khiến ứng dụng phải nhận trực tiếp assertion SAML của đối tác.
+The two legs may use the same protocol or different protocols. For instance, the application integrates OIDC with Keycloak while Keycloak connects via SAML to a partner's IdP. This spares the application from directly consuming the partner's SAML assertions.
 
-### 2.1. Hai đăng ký client
+### 2.1. Two Client Registrations
 
-| Quan hệ | Cấu hình nằm ở đâu? | Callback thuộc bên nào? |
+| Relationship | Where configuration resides | Who owns the callback |
 |---|---|---|
-| Ứng dụng ↔ Keycloak | Client của ứng dụng trong realm | Ứng dụng |
-| Keycloak ↔ IdP ngoài | Identity Provider trong Keycloak và đăng ký tương ứng ở IdP | Keycloak |
+| Application ↔ Keycloak | Application client in the realm | Application |
+| Keycloak ↔ External IdP | Identity Provider in Keycloak and corresponding registration at the IdP | Keycloak |
 
-Một bộ cấu hình minh họa:
+An illustrative configuration set:
 
 ```text
-Realm Keycloak: acme
-Client ứng dụng trong Keycloak: learning-web
-IdP alias trong realm: corporate-oidc
-Client của Keycloak được đăng ký tại IdP ngoài: keycloak-acme-broker
+Keycloak realm: acme
+Application client in Keycloak: learning-web
+IdP alias in realm: corporate-oidc
+Keycloak client registered at external IdP: keycloak-acme-broker
 ```
 
-`learning-web` và `keycloak-acme-broker` không phải một client dùng chung. Chúng có bên phát hành, bên nhận và chính sách credential riêng.
+`learning-web` and `keycloak-acme-broker` are not a shared client. They have distinct issuers, recipients, and credential policies.
 
-Việc dùng chung tên hiển thị cũng không làm hai client trở thành một đối tượng. Khi điều tra lỗi, luôn nói rõ “client ở Keycloak” hay “client mà Keycloak sử dụng tại IdP ngoài”.
+Sharing a display name does not make the two clients the same object either. When troubleshooting errors, always specify "the client in Keycloak" versus "the client Keycloak uses at the external IdP."
 
-### 2.2. Hai callback
+### 2.2. Two Callbacks
 
-Giả sử Keycloak được công bố tại `https://sso.example.com`, realm là `acme`, IdP alias là `corporate-oidc`. Với tích hợp OIDC broker, URL trở về Keycloak thường có dạng:
+Suppose Keycloak is exposed at `https://sso.example.com`, the realm is `acme`, and the IdP alias is `corporate-oidc`. For OIDC broker integration, the return URL to Keycloak typically takes the form:
 
 ```text
 https://sso.example.com/realms/acme/broker/corporate-oidc/endpoint
 ```
 
-Callback về ứng dụng có thể là:
+The callback to the application might be:
 
 ```text
 https://learn.example.com/oidc/callback
 ```
 
-Đăng ký URL thứ nhất tại IdP ngoài; đăng ký URL thứ hai trong cấu hình client ứng dụng tại Keycloak. URL thực tế còn phụ thuộc base path và cấu hình công bố; lấy callback do cấu hình provider hiển thị để đối chiếu, tránh tự đoán.
+Register the first URL at the external IdP; register the second URL in the application client configuration in Keycloak. Actual URLs also depend on base path and exposure settings; copy the callback displayed in the provider configuration to verify rather than guessing.
 
-Keycloak dùng alias để xây dựng redirect URI cho các provider cần callback. Vì vậy, thay alias sau khi triển khai có thể làm thay đổi hợp đồng URL với IdP ngoài. [Cấu hình identity provider](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
+Keycloak uses the alias to construct redirect URIs for providers requiring a callback. Therefore, changing the alias after deployment can alter the URL contract with the external IdP. [Identity Provider Configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
 
-## 3. Một vòng đăng nhập OIDC qua broker
+## 3. One OIDC Login Round-Trip Through a Broker
 
-Sơ đồ dưới đây chọn Authorization Code Flow ở cả hai chặng. Nó minh họa một ứng dụng web có backend xử lý callback; các loại ứng dụng khác có thể đặt bộ xử lý giao thức ở vị trí khác.
+The diagram below uses Authorization Code Flow on both legs. It illustrates a web application with a backend handling callbacks; other application types may place protocol handlers elsewhere.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng học tập
+    participant B as Browser
+    participant A as Learning application
     participant K as Keycloak
-    participant I as IdP doanh nghiệp
-    B->>A: Mở tài nguyên cần đăng nhập
-    A-->>B: Chuyển hướng đến Keycloak
-    B->>K: Authorization request của learning-web
-    K-->>B: Chọn provider hoặc chuyển hướng theo chính sách
-    B->>I: Authorization request do Keycloak tạo
-    I-->>B: Đăng nhập / MFA / tái sử dụng phiên IdP
-    I-->>B: Chuyển hướng về callback broker với code
-    B->>K: Callback broker
-    K->>I: Đổi code và xác thực phản hồi theo cấu hình
-    I-->>K: Token và thông tin danh tính phù hợp
-    K->>K: Xác minh IdP, tra liên kết, xử lý tài khoản
-    K->>K: Ánh xạ dữ liệu, chạy bước bổ sung theo chính sách
-    K-->>B: Chuyển hướng về callback ứng dụng với code
-    B->>A: Callback của ứng dụng
-    A->>K: Đổi code của chặng ứng dụng
-    K-->>A: Token do Keycloak phát hành
-    A->>A: Xác minh kết quả OIDC và tạo phiên ứng dụng
-    A-->>B: Trả nội dung được phép truy cập
+    participant I as Corporate IdP
+    B->>A: Open resource requiring login
+    A-->>B: Redirect to Keycloak
+    B->>K: Authorization request from learning-web
+    K-->>B: Select provider or redirect per policy
+    B->>I: Authorization request generated by Keycloak
+    I-->>B: Login / MFA / IdP session reuse
+    I-->>B: Redirect to broker callback with code
+    B->>K: Broker callback
+    K->>I: Exchange code and validate response per config
+    I-->>K: Tokens and appropriate identity info
+    K->>K: Verify IdP, look up link, process account
+    K->>K: Map data, run extra steps per policy
+    K-->>B: Redirect to application callback with code
+    B->>A: Application callback
+    A->>K: Exchange application-leg code
+    K-->>A: Tokens issued by Keycloak
+    A->>A: Validate OIDC result and create application session
+    A-->>B: Return authorized content
 ```
 
-Keycloak mô tả broker theo chuỗi: ứng dụng chuyển người dùng đến Keycloak, người dùng được xác thực tại provider, Keycloak kiểm tra phản hồi và xử lý tài khoản rồi trả kết quả cho ứng dụng. [Tổng quan luồng identity broker](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/overview.adoc).
+Keycloak describes brokering as a sequence: the application sends the user to Keycloak, the user authenticates at the provider, Keycloak validates the response and handles the account, and then returns the result to the application. [Identity Broker Overview](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/overview.adoc).
 
-### 3.1. Điều gì đi qua trình duyệt?
+### 3.1. What Passes Through the Browser?
 
-Trình duyệt đi qua các trang và lần chuyển hướng. Trong ví dụ dùng code, trình duyệt mang authorization code về callback; việc đổi code thành token diễn ra ở bên có trách nhiệm xử lý giao thức.
+The browser traverses pages and redirects. In code-based examples, the browser carries authorization codes back to callbacks; exchanging codes for tokens takes place in the party responsible for handling the protocol.
 
-Không mô tả luồng code như thể IdP ngoài đặt một access token tùy ý vào URL cuối cùng của ứng dụng. Mỗi chặng có code và ngữ cảnh bảo vệ riêng. `state`, `nonce` và PKCE được dùng theo yêu cầu của giao thức, loại client và hỗ trợ của hai phía; giá trị ở chặng ứng dụng không được tùy tiện thay thế cho ngữ cảnh của chặng broker.
+Do not describe code flows as if the external IdP drops an arbitrary access token into the application's final URL. Each leg has its own code and security context. `state`, `nonce`, and PKCE are used according to protocol requirements, client type, and support on both sides; values from the application leg must not arbitrarily substitute for context on the broker leg.
 
-Các kiểm tra này nên được thư viện giao thức và chức năng broker hỗ trợ thực hiện theo cấu hình. Không tự viết một callback chỉ đọc tham số `email` rồi coi người dùng đã xác thực.
+These checks should be performed by protocol libraries and broker features according to configuration. Do not write a custom callback that merely reads an `email` parameter and treats the user as authenticated.
 
-### 3.2. Mật khẩu thuộc về nơi nào?
+### 3.2. Where Do Passwords Belong?
 
-Khi xác thực được ủy quyền cho IdP ngoài, người dùng nhập credential tại IdP, hoặc IdP dùng phương thức khác như passkey. Ứng dụng học tập không cần thu mật khẩu doanh nghiệp.
+When authentication is delegated to an external IdP, users enter credentials at the IdP, or the IdP uses another method such as a passkey. The learning application does not need to collect corporate passwords.
 
-Keycloak có thể yêu cầu thêm một bước cục bộ theo chính sách, chẳng hạn chứng minh quyền sở hữu tài khoản đã tồn tại để liên kết hoặc thực hiện MFA bổ sung. Cần giải thích rõ mục đích màn hình này cho người dùng; đó không phải lý do để ứng dụng tự thu credential của hệ thống ngoài.
+Keycloak may require an additional local step per policy, such as proving ownership of an existing account to link it or completing additional MFA. Clearly explain the purpose of that screen to users; it is not a reason for the application to collect external system credentials itself.
 
-### 3.3. Token nào được ứng dụng tin?
+### 3.3. Which Token Does the Application Trust?
 
-Ứng dụng được cấu hình tin issuer của realm Keycloak. Nó nhận và xác minh token do Keycloak phát hành, với audience và claim phù hợp cho client hoặc API đích.
+The application is configured to trust the Keycloak realm's issuer. It receives and verifies tokens issued by Keycloak, with audience and claims appropriate to the target client or API.
 
-Ví dụ minh họa hai ID token ở hai chặng, đã lược bỏ các claim khác:
+Illustrative example of two ID tokens across the two legs, with other claims omitted:
 
 ```json
 {
-  "id_token_tu_IdP_ngoai_gui_den_Keycloak": {
+  "id_token_from_external_IdP_to_Keycloak": {
     "iss": "https://identity.corp.example",
     "sub": "corp-subject-742",
     "aud": "keycloak-acme-broker"
   },
-  "id_token_tu_Keycloak_gui_den_ung_dung": {
+  "id_token_from_Keycloak_to_application": {
     "iss": "https://sso.example.com/realms/acme",
     "sub": "keycloak-user-319",
     "aud": "learning-web"
@@ -155,15 +155,15 @@ Ví dụ minh họa hai ID token ở hai chặng, đã lược bỏ các claim k
 }
 ```
 
-Các chuỗi subject trên chỉ minh họa định danh. Không giả định subject trong Keycloak bằng subject của IdP ngoài. Cũng không dùng ví dụ ID token này làm quy tắc audience cho access token gọi API nghiệp vụ.
+These subject strings only illustrate identifiers. Do not assume the subject in Keycloak equals the external IdP's subject. Nor should this ID token example be used as the audience rule for access tokens calling business APIs.
 
-Nếu ứng dụng cần gọi API của nhà cung cấp ngoài, đó là một nhu cầu ủy quyền riêng. Không suy ra quyền gọi API ngoài chỉ vì người dùng đã đăng nhập qua provider đó, và không tự bật lưu hoặc đọc token ngoài khi không có nhu cầu cụ thể.
+If the application needs to call the external provider's APIs, that is a separate authorization requirement. Do not infer permission to call external APIs simply because the user logged in via that provider, and do not enable storing or reading external tokens without a specific need.
 
-## 4. Chọn provider: định tuyến chưa phải bằng chứng xác thực
+## 4. Choosing a Provider: Routing Is Not Authentication Proof
 
-Có thể đưa người dùng đến provider bằng cách hiển thị lựa chọn trên trang đăng nhập, cấu hình provider mặc định hoặc dùng gợi ý provider mà luồng hỗ trợ. Keycloak có cơ chế `Identity Provider Redirector`; tham số `kc_idp_hint` có thể tham gia quyết định này theo cấu hình. [Hướng dẫn quản trị về định tuyến identity provider](https://www.keycloak.org/docs/latest/server_admin/).
+Users can be directed to a provider by displaying choices on the login page, configuring a default provider, or using supported flow hints. Keycloak includes the `Identity Provider Redirector` mechanism; the `kc_idp_hint` parameter can participate in this decision depending on configuration. [Admin Guide on Identity Provider Routing](https://www.keycloak.org/docs/latest/server_admin/).
 
-Ví dụ khái niệm cho một authorization request từ ứng dụng:
+Conceptual example of an authorization request from an application:
 
 ```text
 client_id=learning-web
@@ -173,288 +173,288 @@ redirect_uri=https://learn.example.com/oidc/callback
 kc_idp_hint=corporate-oidc
 ```
 
-Đoạn trên chỉ liệt kê một số tham số để minh họa provider hint, chưa phải request đăng nhập hoàn chỉnh.
+This snippet lists only a few parameters to illustrate provider hints and is not a complete login request.
 
-Một gợi ý provider không phải bằng chứng rằng người dùng là nhân viên của doanh nghiệp. Tương tự, việc người dùng nhập địa chỉ email có đuôi `corp.example` mới chỉ là dữ liệu phục vụ định tuyến. Danh tính và quyền phải được quyết định sau khi đã xác minh phản hồi từ provider được tin cậy và áp dụng chính sách realm.
+A provider hint is not proof that the user is a company employee. Likewise, a user entering an email address ending in `corp.example` is only routing data. Identity and permissions must be decided only after validating the response from a trusted provider and applying realm policies.
 
-Với hệ thống nhiều tenant, hãy xác định rõ provider nào được chấp nhận cho tenant nào. Không lấy tham số tenant hoặc provider do trình duyệt gửi lên làm nguồn duy nhất để cấp membership hay quyền truy cập dữ liệu.
+In multi-tenant systems, clearly specify which providers are accepted for which tenants. Do not use a browser-supplied tenant or provider parameter as the sole source of truth for granting membership or data access.
 
-## 5. Lần đầu đăng nhập: giải quyết danh tính trong realm
+## 5. First Login: Resolving Identity in the Realm
 
-Xác thực thành công tại IdP mới trả lời câu hỏi: “IdP này xác nhận chủ thể nào?” Keycloak vẫn cần xác định chủ thể đó tương ứng với người dùng nào trong realm.
+Successful authentication at the IdP only answers the question: "Which subject did this IdP confirm?" Keycloak still needs to determine which user in the realm corresponds to that subject.
 
 ```mermaid
 flowchart TD
-    R[Phản hồi IdP đã được xác minh] --> L{Đã có liên kết danh tính?}
-    L -->|Có| U[Dùng người dùng đã liên kết]
-    L -->|Chưa| F[First broker login]
-    F --> E{Có tài khoản phù hợp đang tồn tại?}
-    E -->|Không| C{Chính sách cho phép tạo mới?}
-    C -->|Có| N[Tạo tài khoản và liên kết]
-    C -->|Không| D[Từ chối hoặc chuyển quy trình cấp phát]
-    E -->|Có| V[Chứng minh quyền sở hữu và liên kết theo chính sách]
-    U --> P[Kiểm tra và bước bổ sung]
+    R[Verified IdP response] --> L{Identity link already exists?}
+    L -->|Yes| U[Use linked user]
+    L -->|No| F[First broker login]
+    F --> E{Matching existing account?}
+    E -->|No| C{Policy allows creating new account?}
+    C -->|Yes| N[Create account and link]
+    C -->|No| D[Reject or route to provisioning process]
+    E -->|Yes| V[Prove ownership and link per policy]
+    U --> P[Checks and additional steps]
     N --> P
     V --> P
-    P --> O[Hoàn tất đăng nhập nếu đủ điều kiện]
+    P --> O[Complete login if conditions met]
 ```
 
-Sơ đồ là mô hình quyết định để phân tích, không phải bản sao thứ tự authenticator mặc định của mọi phiên bản.
+This diagram is a decision model for analysis, not an exact replica of the default authenticator order across all versions.
 
-### 5.1. Danh tính đã được liên kết
+### 5.1. Already Linked Identity
 
-Keycloak tìm liên kết của tài khoản tại provider với người dùng trong realm. Nếu liên kết tồn tại và các điều kiện còn lại đều thỏa mãn, hệ thống có thể tiếp tục với tài khoản đó.
+Keycloak looks up the link between the account at the provider and a user in the realm. If the link exists and remaining conditions are satisfied, the system can proceed with that account.
 
-Liên kết cần dựa vào định danh ngoài phù hợp giao thức và ngữ cảnh provider, không dựa đơn thuần vào tên hiển thị. Email đổi sau một lần đăng nhập không nên bị hiểu thành một người hoàn toàn mới nếu định danh ngoài vẫn ổn định và cấu hình ánh xạ đúng.
+Linking should rely on an external identifier suited to the protocol and provider context, not simply on display names. An email change after an earlier login should not be interpreted as a completely new person if the external identifier remains stable and mappers are properly configured.
 
-### 5.2. Chưa có liên kết và chưa có tài khoản
+### 5.2. No Link and No Existing Account
 
-Một chính sách có thể cho phép tạo người dùng khi họ đăng nhập lần đầu, thường gọi là cấp phát đúng lúc. Chính sách khác chỉ cho phép những người đã được cấp phát trước.
+One policy may allow creating users when they log in for the first time, commonly called just-in-time provisioning. Another policy permits only pre-provisioned users.
 
-Cần lựa chọn dựa trên mô hình sử dụng:
+Choose based on the usage model:
 
-| Mô hình | Câu hỏi phải trả lời |
+| Model | Question to answer |
 |---|---|
-| Học viên tự đăng ký | Provider nào được chấp nhận và người dùng mới nhận quyền tối thiểu nào? |
-| Nhân viên doanh nghiệp | Tài khoản hợp lệ tại IdP có luôn đồng nghĩa được vào nền tảng học tập không? |
-| Đối tác được mời | Làm sao gắn người đăng nhập với lời mời và đúng tenant? |
-| Tài khoản cấp phát trước | Quy tắc nào xác định người dùng nội bộ cần liên kết? |
+| Self-registered learners | Which providers are accepted, and what minimal permissions do new users receive? |
+| Corporate employees | Does a valid IdP account always mean access to the learning platform? |
+| Invited partners | How is the logged-in user matched to the invitation and right tenant? |
+| Pre-provisioned accounts | Which rule determines which internal user should be linked? |
 
-Không suy ra rằng tắt tự đăng ký trên trang đăng nhập là đã tắt mọi khả năng tạo tài khoản qua broker. Chính sách tạo người dùng trong luồng broker cần được xem xét riêng.
+Do not infer that disabling self-registration on the login page disables all account creation through brokers. User creation policy in broker flows must be reviewed separately.
 
-### 5.3. Chưa có liên kết nhưng email hoặc username trùng
+### 5.3. No Link, but Duplicate Email or Username
 
-Đây là nhánh dễ bị xử lý sai. Một tài khoản nội bộ có email `lan@example.com`; IdP ngoài cũng trả về chuỗi đó. Chưa thể kết luận hai danh tính thuộc cùng một người.
+This is the branch most frequently mishandled. An internal account has email `lan@example.com`; an external IdP also returns that string. You cannot yet conclude both identities belong to the same person.
 
-Cần biết:
+You must know:
 
-- Provider có kiểm soát và xác minh email hay chỉ nhận giá trị người dùng khai báo.
-- Tổ chức có cho phép chuyển nhượng hoặc tái sử dụng email hay không.
-- Người dùng có thể thay email ở provider mà không cần xác minh không.
-- Tài khoản cũ có được bảo vệ bằng phương thức xác thực đáng tin cậy không.
-- Cơ chế liên kết chứng minh quyền kiểm soát tài khoản hiện có bằng cách nào.
+- Whether the provider controls and verifies emails, or accepts user-declared values.
+- Whether the organization allows reassigning or recycling email addresses.
+- Whether users can change their email at the provider without verification.
+- Whether the existing account is protected by a trustworthy authentication method.
+- How the linking mechanism proves control over the existing account.
 
-Keycloak cung cấp **First Login Flow** để xử lý trường hợp này; có thể yêu cầu bổ sung hồ sơ hoặc xác minh quyền sở hữu trước khi liên kết. Tài liệu chính thức cảnh báo việc tự liên kết tài khoản chỉ theo thông tin có thể do người dùng tùy ý đăng ký. [Luồng first broker login](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc).
+Keycloak provides the **First Login Flow** to handle this case; it can require profile completion or proof of ownership before linking. Official documentation warns against automatically linking accounts solely by attributes users can freely register. [First Broker Login Flow](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc).
 
-Ví dụ rủi ro: một provider thử nghiệm cho phép tự khai email bất kỳ. Nếu realm tự liên kết theo email mà không xác minh quyền sở hữu, người đăng ký email của quản trị viên tại provider này có thể bị gắn vào tài khoản đã có quyền cao.
+Risk example: a test provider allows anyone to register an arbitrary email. If the realm auto-links by email without verifying ownership, someone registering an administrator's email at that provider could get linked to an already-privileged account.
 
-Vì vậy, “bỏ màn hình xác minh để đăng nhập nhanh hơn” là một thay đổi về mô hình tin cậy, không chỉ là sửa trải nghiệm giao diện.
+Therefore, "removing the verification screen to make login faster" is a change to the trust model, not merely a UI experience tweak.
 
-### 5.4. Liên kết nhiều provider với một người dùng
+### 5.4. Linking Multiple Providers to One User
 
-Một người có thể cần đăng nhập cùng tài khoản nền tảng bằng IdP doanh nghiệp và một provider khác. Chỉ liên kết khi quy trình chứng minh họ kiểm soát các tài khoản liên quan.
+A person may need to log into the same platform account using a corporate IdP and another provider. Link only when the workflow proves they control the accounts involved.
 
-Khi cho phép gỡ liên kết, cần xem người dùng còn phương thức đăng nhập hợp lệ nào không. Gỡ nhầm liên kết duy nhất có thể khiến người dùng bị khóa ngoài dù tài khoản nghiệp vụ vẫn tồn tại.
+When allowing unlinking, check whether the user still has a valid login method remaining. Accidentally removing the sole link can lock the user out even though their business account still exists.
 
-Không xóa và tạo lại tài khoản để chữa mọi lỗi liên kết. Làm như vậy có thể làm thay đổi subject mà ứng dụng dùng làm khóa liên kết, tạo tài khoản nghiệp vụ mới hoặc làm mất quan hệ dữ liệu.
+Do not delete and recreate accounts to fix every linking error. Doing so can change the subject that applications use as a linking key, create duplicate business accounts, or break data relationships.
 
-## 6. Từ claim của provider đến quyền trong ứng dụng
+## 6. From Provider Claims to Application Permissions
 
-Dữ liệu đi qua ít nhất ba lớp:
-
-```text
-Claim/assertion IdP ngoài
-        ↓ Mapper và chính sách broker
-Người dùng, thuộc tính, role/group trong realm
-        ↓ Cấu hình client scope và protocol mapper
-Token/assertion Keycloak gửi đến ứng dụng
-```
-
-Hai mũi tên thực hiện hai loại ánh xạ khác nhau. Dữ liệu xuất hiện ở IdP không tự động xuất hiện nguyên vẹn trong token ứng dụng; một role có trong realm cũng không có nghĩa mọi token của mọi client đều chứa role đó.
-
-### 6.1. Xây hợp đồng thuộc tính
-
-Ví dụ hợp đồng minh họa:
-
-| Dữ liệu đầu vào | Cách sử dụng dự kiến | Kiểm tra cần có |
-|---|---|---|
-| Subject ổn định của provider | Liên kết danh tính ngoài | Đúng provider và ngữ cảnh issuer |
-| Email và trạng thái xác minh | Liên lạc hoặc hồ sơ | Nguồn có thẩm quyền và quy tắc tin cậy |
-| Mã nhân viên | Thuộc tính liên kết nghiệp vụ | Tính duy nhất và quyền sửa ở nguồn |
-| Nhóm nhân sự | Đầu vào cho ánh xạ có giới hạn | Nhóm nào được phép tạo ra quyền nào |
-| Tên hiển thị | Trình bày giao diện | Không dùng làm khóa bảo mật |
-
-Không ánh xạ tự do mọi tên nhóm bên ngoài thành role nội bộ. Nếu một nhóm tự tạo tại provider có thể trở thành `platform-admin`, phạm vi tin cậy đã vượt xa mục đích đăng nhập.
-
-Thiết kế ánh xạ nên nêu rõ tập giá trị được chấp nhận và quyền tối đa mà provider đó có thể tác động. Quyền vận hành hệ thống danh tính cần được cân nhắc tách khỏi quyền học tập thông thường.
-
-### 6.2. Import và cập nhật ở lần đăng nhập sau
-
-Identity provider mapper có các chế độ đồng bộ như `import`, `force` hoặc kế thừa cấu hình provider. `import` và `force` khác nhau về việc chỉ nhập ở lần đầu hay cập nhật khi người dùng đăng nhập lại; hành vi cuối cùng còn phụ thuộc loại mapper. [Tài liệu mapper của identity provider](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/mappers.adoc).
-
-Từ đặc điểm đó, cần lập ma trận quyền sở hữu dữ liệu:
+Data passes through at least three layers:
 
 ```text
-Email công việc: IdP doanh nghiệp quản lý
-Tên hiển thị: chọn một nguồn có thẩm quyền
-Tiến độ học: ứng dụng nghiệp vụ quản lý
-Role đặc quyền: quy trình quản trị được kiểm soát
+External IdP claims/assertions
+        ↓ Broker mappers and policies
+Realm users, attributes, roles/groups
+        ↓ Client scopes and protocol mappers
+Keycloak tokens/assertions sent to applications
 ```
 
-Nếu một thuộc tính được người dùng sửa trong Keycloak nhưng lần đăng nhập sau lại bị provider ghi đè, đó có thể là kết quả đúng của cấu hình đồng bộ, không nhất thiết là lỗi lưu dữ liệu.
+The two arrows perform two distinct mappings. Data appearing at the IdP does not automatically appear intact in application tokens; nor does having a role in the realm mean every token for every client contains that role.
 
-Ngược lại, thuộc tính hoặc nhóm thay đổi ở IdP không đồng nghĩa mọi token và phiên đang tồn tại đã được cập nhật tức thời. Không dùng đồng bộ lúc đăng nhập làm cam kết thu hồi quyền theo thời gian thực.
+### 6.1. Building an Attribute Contract
 
-### 6.3. Trust Email là một quyết định có phạm vi
+Illustrative contract example:
 
-Không bật tin email chỉ vì provider trả được trường `email`. Cần đánh giá quy tắc xác minh của provider, cách nó trả trạng thái xác minh và cấu hình realm áp dụng cho dữ liệu đó.
-
-Một provider doanh nghiệp được kiểm soát chặt có thể đáp ứng chính sách khác với provider cho người dùng tự khai thông tin. Việc email được xem là xác minh cũng không tự thay thế toàn bộ bước chứng minh quyền sở hữu tài khoản hiện có khi liên kết.
-
-## 7. MFA và mức bảo đảm khi đi qua broker
-
-Có hai vị trí có thể thực hiện MFA:
-
-1. IdP ngoài xác thực mạnh trước khi trả kết quả cho Keycloak.
-2. Keycloak yêu cầu một bước bổ sung trước khi hoàn tất đăng nhập cho ứng dụng.
-
-Không suy ra “provider có hỗ trợ MFA” thành “lần đăng nhập này đã dùng MFA”. Người dùng có thể được tái sử dụng phiên cũ, đi qua chính sách khác hoặc thuộc một nhóm được miễn MFA.
-
-Nếu muốn dựa vào mức bảo đảm ở provider ngoài, phải thống nhất cách yêu cầu, cách biểu diễn và cách xác minh mức đó. Claim như `acr` hoặc `amr`, khi có, cần được diễn giải trong hợp đồng cụ thể; tên claim có mặt không đủ chứng minh chính sách đã được đáp ứng.
-
-Keycloak có **Post Login Flow** để thực hiện hành động xác thực bổ sung sau đăng nhập qua một provider, chẳng hạn yêu cầu OTP theo cấu hình. [Tài liệu post login flow](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/post-login-flow.adoc).
-
-Một điểm thiết kế cần kiểm tra kỹ là đường đi thực tế của browser flow. Không đặt thêm bước ở một vị trí rồi giả định mọi đường broker đều tự đi qua bước đó. Hãy kiểm thử với từng provider và các trạng thái: lần đầu, đã liên kết, đã có phiên IdP và đã có phiên Keycloak.
-
-Với thao tác nhạy cảm như thay phương thức đăng nhập hoặc quản trị quyền, yêu cầu xác thực lại còn phải được thiết kế theo thời điểm và mức bảo đảm cần thiết, thay vì chỉ dựa vào việc người dùng từng đăng nhập qua broker.
-
-## 8. Phiên và đăng xuất có nhiều chủ sở hữu
-
-Sau một lần đăng nhập thành công có thể tồn tại:
-
-| Trạng thái | Chủ sở hữu | Ví dụ |
+| Input data | Intended use | Required checks |
 |---|---|---|
-| Phiên tại IdP ngoài | IdP | Phiên doanh nghiệp trong trình duyệt |
-| Phiên SSO tại realm | Keycloak | Dùng lại khi mở client khác trong realm |
-| Phiên ứng dụng | Ứng dụng | Cookie đăng nhập của nền tảng học tập |
-| Token đã phát hành | Bên phát hành và bên sử dụng theo giao thức | Access token có thời gian hiệu lực |
+| Stable provider subject | External identity linking | Right provider and issuer context |
+| Email and verification status | Communication or profile | Authoritative source and trust rules |
+| Employee ID | Business linking attribute | Uniqueness and edit controls at source |
+| Staff groups | Input to bounded mapping | Which groups may produce which permissions |
+| Display name | UI presentation | Do not use as a security key |
 
-### 8.1. Vì sao vừa logout lại vào ngay?
+Do not freely map arbitrary external group names into internal roles. If a self-created group at a provider can turn into `platform-admin`, the trust boundary has expanded far beyond login.
 
-Một tình huống có thể xảy ra:
+Mapping designs should specify accepted value sets and maximum permissions that a provider may influence. Identity system administrative rights should be considered separately from ordinary learning permissions.
 
-1. Ứng dụng kết thúc phiên cục bộ và phiên Keycloak theo luồng đã triển khai.
-2. Phiên ở IdP ngoài vẫn còn.
-3. Người dùng bấm đăng nhập lại.
-4. Keycloak chuyển người dùng đến IdP.
-5. IdP tái sử dụng phiên và trả kết quả mà không hỏi credential.
+### 6.2. Importing and Updating on Subsequent Logins
 
-Điều này không tự chứng minh Keycloak đã bỏ qua xác thực. Nó cho thấy hệ thống đang tái sử dụng phiên ở một tầng khác.
+Identity provider mappers have synchronization modes such as `import`, `force`, or inheriting provider configuration. `import` and `force` differ in whether attributes are imported only on first login or updated on subsequent logins; final behavior also depends on mapper type. [Identity Provider Mappers Documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/mappers.adoc).
 
-Cần xác định yêu cầu sản phẩm: logout chỉ khỏi ứng dụng, khỏi SSO của realm hay cả IdP ngoài. Khả năng thực hiện phụ thuộc giao thức, provider và cấu hình logout ở từng chặng. Không hứa “đăng xuất khỏi mọi nơi” khi chưa kiểm chứng đầy đủ.
+From this property, establish a data ownership matrix:
 
-### 8.2. Vô hiệu hóa ở nguồn chưa chắc dừng mọi phiên hiện có
+```text
+Work email: managed by corporate IdP
+Display name: pick one authoritative source
+Learning progress: managed by business application
+Privileged roles: controlled administrative workflow
+```
 
-Khi nhân viên bị vô hiệu hóa ở IdP, một lần xác thực mới có thể bị chặn. Tuy nhiên, token đã phát hành hoặc phiên Keycloak còn hiệu lực không nhất thiết tự được kiểm tra lại ở IdP trong mỗi request.
+If an attribute is edited by a user in Keycloak and then overwritten by the provider on the next login, that may be the expected result of the sync setting rather than a persistence bug.
 
-Cần có chính sách thu hồi phù hợp với rủi ro: vòng đời phiên và token, đường xử lý sự kiện nhân sự, kết thúc phiên, gỡ quyền và kiểm soát quyền ở API. Đăng nhập qua broker là một phần của vòng đời danh tính, không tự thay thế quy trình nghỉ việc.
+Conversely, attribute or group changes at the IdP do not mean every existing token and session updates immediately. Do not rely on login-time synchronization as a promise of real-time permission revocation.
 
-Tương tự, refresh token ở chặng ứng dụng không nên được hiểu là luôn khiến người dùng xác thực lại tại IdP ngoài. Cần kiểm tra hành vi hỗ trợ và các chính sách phiên thực tế trước khi đưa ra cam kết về độ mới của xác thực.
+### 6.3. Trust Email Is a Scoped Decision
 
-## 9. Thiết kế độ sẵn sàng và phạm vi tin cậy
+Do not enable trusting email merely because the provider returns an `email` field. Evaluate the provider's verification rules, how it conveys verification status, and the realm configuration applied to that data.
 
-Broker tập trung tích hợp nhưng cũng tạo thêm phụ thuộc. Một lần đăng nhập mới có thể cần trình duyệt truy cập cả Keycloak lẫn IdP, đồng thời Keycloak cần kết nối ra endpoint của IdP để hoàn tất giao thức.
+A tightly controlled corporate provider may warrant a different policy than a provider allowing self-declared info. Even when email is considered verified, that does not replace the entire step of proving ownership of an existing account during linking.
 
-Các câu hỏi vận hành cần được trả lời:
+## 7. MFA and Assurance Levels Through a Broker
 
-- DNS, HTTPS và callback của cả hai chặng có hoạt động từ đúng vùng mạng không?
-- Keycloak có quyền kết nối ra các endpoint IdP cần thiết không?
-- Đồng hồ của các hệ thống có đủ nhất quán để kiểm tra thời gian token/assertion không?
-- Khóa ký hoặc chứng thư IdP thay đổi thì cơ chế cập nhật được kiểm tra như thế nào?
-- Credential của client broker được lưu, giới hạn quyền và xoay vòng ra sao?
-- Khi IdP ngừng hoạt động, nhóm người dùng nào không thể đăng nhập mới?
-- Tài khoản quản trị khẩn cấp có đường truy cập được kiểm soát và đã được kiểm thử không?
+There are two places where MFA can occur:
 
-Không tự động hạ yêu cầu xác thực khi provider lỗi. Ví dụ, cho phép người dùng chỉ nhập lại email doanh nghiệp để vào hệ thống sẽ làm mất ranh giới tin cậy ban đầu.
+1. The external IdP enforces strong authentication before returning the result to Keycloak.
+2. Keycloak requires an additional step before completing login for the application.
 
-Với nhiều tenant, một provider cấu hình nhầm có thể tác động đến cả tập người dùng trong phạm vi nó được sử dụng. Cần xác định giới hạn provider theo thiết kế tenant, kiểm tra ánh xạ membership và ngăn một danh tính hợp lệ của tổ chức A được dùng để truy cập dữ liệu tổ chức B.
+Do not equate "the provider supports MFA" with "this login used MFA." A user might have reused an old session, passed through a different policy, or belonged to an MFA-exempt group.
 
-## 10. Chẩn đoán theo từng chặng
+To rely on assurance levels from an external provider, agree on how to request, represent, and verify that level. Claims such as `acr` or `amr`, when present, must be interpreted under a specific contract; the mere presence of a claim name does not prove policy compliance.
 
-| Hiện tượng | Chặng cần kiểm tra trước | Các điểm cần đối chiếu |
+Keycloak provides **Post Login Flow** to execute additional authentication actions after logging in via a provider, such as prompting for OTP per configuration. [Post Login Flow Documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/post-login-flow.adoc).
+
+A design point to verify carefully is the actual path of the browser flow. Do not place an extra step in one spot and assume every broker path automatically traverses it. Test each provider across states: first login, already linked, active IdP session, and active Keycloak session.
+
+For sensitive operations such as changing sign-in methods or administering permissions, re-authentication requirements should be designed around timing and required assurance rather than relying solely on the user having previously logged in via a broker.
+
+## 8. Sessions and Logout Have Multiple Owners
+
+After a successful login, the following may exist:
+
+| State | Owner | Example |
 |---|---|---|
-| Không thấy provider mong muốn | Ứng dụng → Keycloak | Realm, trạng thái provider, chính sách hiển thị và định tuyến |
-| IdP báo callback không hợp lệ | Keycloak → IdP | Callback broker, alias, hostname và đăng ký client tại IdP |
-| IdP đăng nhập xong nhưng Keycloak từ chối | Phản hồi IdP → Keycloak | Issuer/entity ID, chữ ký, audience, thời gian và ngữ cảnh request |
-| Luôn được hỏi liên kết tài khoản | Xử lý danh tính trong realm | Định danh ngoài, liên kết đã lưu và first broker login |
-| Tên hoặc email bị đổi lại | Mapper đầu vào | Nguồn dữ liệu và sync mode |
-| Đăng nhập được nhưng thiếu quyền | Ánh xạ và token đầu ra | Nhóm/role trong realm, client scope, protocol mapper và API policy |
-| Chỉ lỗi sau khi đổi alias | Cấu hình chặng broker | Callback và liên kết/cấu hình liên quan đến provider |
-| Bấm logout rồi quay lại không hỏi mật khẩu | Chuỗi phiên | Phiên ứng dụng, Keycloak và IdP còn tồn tại ở đâu |
-| IdP bị khóa tài khoản nhưng ứng dụng còn dùng được | Vòng đời phiên/token | Phiên hiện có, cách thu hồi và kiểm tra tại API |
+| External IdP session | IdP | Corporate session in the browser |
+| Realm SSO session | Keycloak | Reused when opening another client in the realm |
+| Application session | Application | Login cookie of the learning platform |
+| Issued tokens | Issuer and consumer per protocol | Access token with validity period |
 
-Khi đọc log, phân biệt lỗi trước callback broker, lỗi xử lý tài khoản và lỗi trả về ứng dụng. Một thông báo lỗi đăng nhập chung trên ứng dụng chưa cho biết chặng nào thất bại.
+### 8.1. Why Can Someone Log Back In Immediately After Logout?
 
-Dùng correlation phù hợp để theo dấu các sự kiện mà không ghi code, token, cookie hay credential. Nếu cần chia sẻ trace hoặc ảnh công cụ mạng, làm sạch dữ liệu nhạy cảm trước khi đưa ra ngoài phạm vi vận hành.
+A scenario that can occur:
 
-## 11. Bài thực hành trong môi trường thử nghiệm
+1. The application ends its local session and the Keycloak session per the implemented flow.
+2. The session at the external IdP still exists.
+3. The user clicks login again.
+4. Keycloak redirects the user to the IdP.
+5. The IdP reuses its session and returns a result without prompting for credentials.
 
-### 11.1. Chuẩn bị hợp đồng hai chặng
+This alone does not prove Keycloak bypassed authentication. It shows the system reused a session at another layer.
 
-Lập bảng cấu hình dự kiến, không điền secret vào tài liệu chia sẻ:
+Clarify product requirements: should logout end only the application session, realm SSO, or the external IdP session too? Feasibility depends on protocol, provider, and logout configuration on each leg. Do not promise "logout from everywhere" without thorough verification.
+
+### 8.2. Disabling at the Source May Not Stop Existing Sessions
+
+When an employee is disabled at the IdP, new authentications may be blocked. However, already-issued tokens or active Keycloak sessions are not necessarily re-checked against the IdP on every request.
+
+A revocation policy matching the risk is needed: session and token lifetimes, HR offboarding event pipelines, session termination, permission removal, and API-level permission checks. Brokered login is one part of the identity lifecycle and does not automatically replace offboarding procedures.
+
+Similarly, refreshing a token on the application leg should not be assumed to force user re-authentication at the external IdP. Check supported behavior and actual session policies before making guarantees about authentication freshness.
+
+## 9. Availability Design and Trust Scope
+
+Brokering centralizes integration but also introduces dependencies. A new login may require the browser to reach both Keycloak and the IdP, while Keycloak needs outbound connectivity to IdP endpoints to complete the protocol.
+
+Operational questions that must be answered:
+
+- Do DNS, HTTPS, and callbacks for both legs work from the right network zones?
+- Does Keycloak have outbound access to required IdP endpoints?
+- Are system clocks consistent enough to validate token/assertion timestamps?
+- When IdP signing keys or certificates change, how is the update mechanism tested?
+- How are broker client credentials stored, permission-scoped, and rotated?
+- When the IdP is down, which user groups cannot perform new logins?
+- Does an emergency admin account have a controlled and tested access path?
+
+Do not automatically lower authentication requirements when a provider fails. For example, letting users merely type their corporate email to enter the system breaks the original trust boundary.
+
+With multiple tenants, a misconfigured provider can impact the entire set of users within its scope. Define provider boundaries per tenant design, verify membership mappings, and prevent a valid identity from organization A from accessing organization B's data.
+
+## 10. Diagnosing by Leg
+
+| Symptom | Leg to check first | Points to verify |
+|---|---|---|
+| Expected provider not visible | Application → Keycloak | Realm, provider status, display policies, and routing |
+| IdP reports invalid callback | Keycloak → IdP | Broker callback, alias, hostname, and client registration at IdP |
+| IdP login completes, but Keycloak rejects | IdP response → Keycloak | Issuer/entity ID, signature, audience, timestamps, and request context |
+| Always prompted to link account | Realm identity processing | External identifier, stored links, and first broker login |
+| Name or email gets overwritten | Incoming mappers | Data source and sync mode |
+| Login succeeds, but permissions missing | Mapping and outgoing tokens | Realm groups/roles, client scopes, protocol mappers, and API policy |
+| Fails only after renaming alias | Broker-leg configuration | Callback and provider-related links/settings |
+| Clicking logout then returning does not prompt password | Session chain | Where application, Keycloak, and IdP sessions remain active |
+| Account locked at IdP, but app still usable | Session/token lifecycle | Active sessions, revocation method, and API checks |
+
+When reading logs, distinguish errors before the broker callback, account-processing errors, and errors returned to the application. A generic login error message in the application does not tell you which leg failed.
+
+Use appropriate correlation to trace events without logging codes, tokens, cookies, or credentials. If sharing traces or browser network captures is necessary, sanitize sensitive data before taking them outside the operational boundary.
+
+## 11. Lab Exercise in a Test Environment
+
+### 11.1. Prepare the Two-Leg Contract
+
+Create an expected configuration table without placing secrets into shared documents:
 
 ```text
 Realm: acme-lab
-Client ứng dụng tại Keycloak: learning-web-lab
-Callback ứng dụng: https://learn-lab.example.com/oidc/callback
+Application client at Keycloak: learning-web-lab
+Application callback: https://learn-lab.example.com/oidc/callback
 Provider alias: corporate-lab
-Issuer hoặc metadata của IdP: nguồn tin cậy của phòng thử nghiệm
-Client broker tại IdP: keycloak-acme-lab
-Callback broker: lấy từ cấu hình provider của Keycloak
+IdP issuer or metadata: test lab trusted source
+Broker client at IdP: keycloak-acme-lab
+Broker callback: taken from Keycloak provider configuration
 ```
 
-Nếu dùng IdP OIDC thử nghiệm, có thể chọn một realm thử nghiệm độc lập làm provider. Phân biệt rõ realm phát hành danh tính ngoài và realm đóng vai trò broker; tránh đặt cùng tên khiến log khó đọc.
+If using a test OIDC IdP, a separate test realm can serve as the provider. Clearly distinguish the realm issuing external identities from the realm acting as broker; avoid naming them similarly to keep logs readable.
 
-### 11.2. Định nghĩa chính sách trước khi thử
+### 11.2. Define Policy Before Testing
 
-Ghi rõ kết quả mong đợi cho mỗi nhóm:
+Document expected outcomes for each group:
 
-| Trường hợp | Kết quả cần quyết định |
+| Case | Outcome to decide |
 |---|---|
-| Người mới, chưa có tài khoản | Tạo mới với quyền tối thiểu hay từ chối |
-| Đã có liên kết | Dùng đúng tài khoản đã liên kết |
-| Email trùng tài khoản hiện có | Yêu cầu chứng minh quyền sở hữu theo chính sách |
-| Thiếu thuộc tính bắt buộc | Hỏi bổ sung hoặc từ chối |
-| Nhóm ngoài không nằm trong ánh xạ | Không tạo ra quyền ngoài danh sách cho phép |
-| Đăng nhập thành công nhưng chưa đủ quyền nghiệp vụ | Từ chối tài nguyên phù hợp |
+| New user, no existing account | Create with minimal permissions or reject |
+| Link already exists | Use the exact linked account |
+| Email matches existing account | Require proof of ownership per policy |
+| Missing required attribute | Prompt for additional info or reject |
+| External group not in mapping | Produce no unapproved permissions |
+| Login succeeds, but lacks business permissions | Reject appropriate resources |
 
-Việc viết kết quả mong đợi giúp tách lỗi tích hợp khỏi một chính sách chưa được quyết định.
+Writing expected outcomes separates integration errors from undecided policy.
 
-### 11.3. Theo dõi lần đăng nhập đầu và lần tiếp theo
+### 11.3. Trace First Login and Subsequent Logins
 
-Thực hiện bằng tài khoản thử nghiệm:
+Execute using a test account:
 
-1. Bắt đầu đăng nhập từ ứng dụng, không mở trực tiếp callback.
-2. Xác nhận người dùng đi đến đúng provider.
-3. Quan sát callback quay về Keycloak rồi mới quay về ứng dụng.
-4. Ghi nhận tài khoản trong realm và liên kết ngoài được tạo theo chính sách.
-5. Đăng nhập lại, xác nhận cùng người dùng được nhận diện.
-6. Thay một thuộc tính được phép ở nguồn và kiểm tra quy tắc cập nhật đã chọn.
-7. Kiểm tra token đầu ra bằng công cụ phù hợp, giữ token trong phạm vi thử nghiệm; đối chiếu issuer và claim cần thiết.
+1. Start login from the application, do not open the callback directly.
+2. Confirm the user reaches the right provider.
+3. Observe the callback returning to Keycloak before returning to the application.
+4. Verify the realm account and external link created according to policy.
+5. Log in again and confirm the same user is recognized.
+6. Change an allowed attribute at the source and test the chosen update rule.
+7. Inspect outgoing tokens using an appropriate tool, keeping tokens within test scope; verify issuer and required claims.
 
-Không kết luận thành công chỉ vì màn hình hiển thị tên người dùng. Kết quả phải bao gồm đúng danh tính, đúng tenant và đúng quyền tối thiểu.
+Do not conclude success merely because the screen displays the user's name. Results must cover the right identity, right tenant, and right minimal permissions.
 
-### 11.4. Kiểm thử nhánh âm
+### 11.4. Test Negative Branches
 
-Dùng dữ liệu thử nghiệm để kiểm tra:
+Use test data to check:
 
-- Provider trả email trùng tài khoản khác nhưng không đủ bằng chứng liên kết.
-- Người dùng thuộc tổ chức khác với tenant ứng dụng đang truy cập.
-- Nhóm ngoài không được ánh xạ hoặc vừa bị bỏ khỏi nguồn.
-- Phiên IdP còn tồn tại sau khi logout ứng dụng.
-- Tài khoản bị vô hiệu hóa tại nguồn trong khi phiên ứng dụng vẫn có trước đó.
-- Provider không khả dụng hoặc credential broker không hợp lệ.
+- Provider returns an email matching another account without sufficient linking evidence.
+- User belongs to a different organization than the tenant the application is accessing.
+- External group is unmapped or was just removed at the source.
+- IdP session persists after application logout.
+- Account is disabled at the source while an application session already existed.
+- Provider is unavailable or broker credentials are invalid.
 
-Với mỗi trường hợp, ghi trạng thái ở cả ba nơi: IdP, Keycloak và ứng dụng. Không dùng thao tác xóa tài khoản hàng loạt để đưa môi trường về trạng thái ban đầu.
+For each case, record state in all three places: IdP, Keycloak, and the application. Do not use bulk account deletion to reset the environment.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Tại sao ứng dụng chỉ tích hợp Keycloak vẫn có thể cho người dùng đăng nhập bằng SAML tại IdP của doanh nghiệp?
-2. Một email giống nhau ở hai hệ thống còn thiếu bằng chứng gì để liên kết tài khoản an toàn?
-3. Vì sao provider hint và email domain có thể giúp định tuyến nhưng chưa đủ cấp membership cho tenant?
-4. Mapper của provider và protocol mapper của client giải quyết hai bước nào khác nhau?
-5. Nếu IdP bắt buộc MFA, cần xác minh điều gì trước khi tuyên bố mọi phiên ứng dụng đều có mức bảo đảm tương ứng?
-6. Khi nhân viên nghỉ việc, ngoài việc vô hiệu hóa tài khoản tại IdP còn cần xem những phiên, token và quyền nào?
-7. Callback broker sai và callback ứng dụng sai sẽ làm hỏng những chặng nào?
+1. Why can an application that integrates only with Keycloak still let users log in with SAML at a corporate IdP?
+2. What evidence is missing when two systems share an email address, preventing safe account linking?
+3. Why can a provider hint and email domain assist routing without being sufficient to grant tenant membership?
+4. Which two distinct steps do provider mappers and client protocol mappers solve?
+5. If an IdP enforces MFA, what must be verified before claiming all application sessions carry that assurance level?
+6. When an employee leaves, besides disabling the account at the IdP, which sessions, tokens, and permissions must be reviewed?
+7. Which legs break when the broker callback is wrong versus when the application callback is wrong?
 
-Một thiết kế broker hoàn chỉnh phải mô tả được đường đi của thông điệp và quy tắc xử lý danh tính. Kết nối thành công với IdP là điểm bắt đầu; sự nhất quán của tài khoản, quyền và vòng đời phiên mới quyết định hành vi người dùng thực sự nhận được.
+A complete broker design must describe both message paths and identity-handling rules. Connecting to an IdP is only the starting point; consistency across accounts, permissions, and session lifecycles determines the behavior users actually receive.

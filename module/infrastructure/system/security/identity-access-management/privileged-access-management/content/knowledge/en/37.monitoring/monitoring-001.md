@@ -1,267 +1,267 @@
 # Privileged access dashboard
 
-## 1. Dashboard truy cập đặc quyền dùng để quyết định điều gì?
+## 1. What decisions is a privileged access dashboard used to make?
 
-Privileged access dashboard là bảng điều khiển tập hợp tình trạng quyền đặc biệt, hoạt động sử dụng quyền và sức khỏe của các biện pháp kiểm soát PAM. Một dashboard hữu ích giúp người vận hành trả lời nhanh: ai đang giữ hoặc sử dụng quyền mạnh, trên tài nguyên nào, vì mục đích gì, bằng cơ chế nào và có điểm nào cần xử lý ngay.
+A privileged access dashboard is a console that aggregates the status of privileged entitlements, usage activity, and the health of PAM controls. A useful dashboard helps operators answer quickly: who holds or is using elevated privileges, on which resources, for what purpose, through which mechanism, and whether anything requires immediate action.
 
-Trong phạm vi PAM, đối tượng theo dõi không chỉ là tài khoản quản trị của con người. Cần bao gồm tài khoản dịch vụ, workload, khóa SSH, credential ứng dụng, danh tính cloud và những đường truy cập có thể cấp hoặc sử dụng quyền mạnh. Danh sách chính xác phụ thuộc inventory và phạm vi triển khai của tổ chức.
+Within the scope of PAM, the monitored subjects are not limited to human administrator accounts. They should include service accounts, workloads, SSH keys, application credentials, cloud identities, and access paths that can grant or use elevated privileges. The exact list depends on the organization's inventory and deployment scope.
 
-Dashboard không phải bản thay thế cho vault, hệ thống cấp quyền, cơ chế ghi phiên hay hồ sơ kiểm toán. Nó là lớp quan sát và dẫn hướng đến bằng chứng của những hệ thống đó. Một ô hiển thị “MFA đạt” chỉ có ý nghĩa khi người xem biết nó đang nói về chính sách được cấu hình, lần xác thực thực tế hay toàn bộ đường truy cập đã được kiểm tra.
+A dashboard is not a replacement for the vault, entitlement granting system, session recording mechanism, or audit records. It is an observation layer and a guide pointing to the evidence in those systems. A tile displaying "MFA passed" is meaningful only when viewers know whether it refers to a configured policy, an actual authentication event, or all access paths that have been verified.
 
-Một ví dụ mở đầu:
+An opening example:
 
-> SOC thấy ba phiên đặc quyền đang hoạt động trên môi trường production. Hai phiên có yêu cầu đã duyệt và thời hạn còn hiệu lực. Phiên còn lại dùng tài khoản khẩn cấp, thiếu mã sự cố và nguồn log đích đã ngừng gửi dữ liệu. Dashboard phải làm nổi bật cả vấn đề sử dụng quyền lẫn việc chưa đủ dữ liệu để kết luận phiên đó diễn ra như thế nào.
+> The SOC sees three active privileged sessions in the production environment. Two sessions have approved requests and valid expiration times. The remaining session uses an emergency account, lacks an incident ID, and the target log source has stopped sending data. The dashboard must highlight both the privilege usage issue and the lack of sufficient data to conclude how that session unfolded.
 
-Nếu chỉ hiện “3 active sessions” hoặc tô xanh toàn bộ vì không có cảnh báo mới, dashboard chưa giúp người vận hành đưa ra quyết định đúng.
+If it only displays "3 active sessions" or turns everything green because there are no new alerts, the dashboard does not yet help operators make the right decisions.
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Xác định người sử dụng dashboard và quyết định mỗi nhóm cần đưa ra.
-- Thiết kế các vùng hiển thị cho inventory, least privilege, JIT/JEA, vault, credential, phiên và cảnh báo.
-- Định nghĩa chỉ số với mẫu số, cửa sổ thời gian, phạm vi và nguồn dữ liệu rõ ràng.
-- Phân biệt trạng thái an toàn đã được chứng minh với tình trạng thiếu dữ liệu.
-- Thiết kế drill-down có kiểm soát và liên kết tới bằng chứng.
-- Dùng một tình huống vận hành để kiểm tra dashboard từ phát hiện đến xác nhận khắc phục.
+- Identify dashboard users and the decisions each group needs to make.
+- Design display areas for inventory, least privilege, JIT/JEA, vault, credentials, sessions, and alerts.
+- Define metrics with clear denominators, time windows, scopes, and data sources.
+- Distinguish proven secure state from missing-data conditions.
+- Design controlled drill-downs and links to evidence.
+- Use an operational scenario to test a dashboard from detection through remediation verification.
 
-## 2. Bắt đầu từ người xem và quyết định cần đưa ra
+## 2. Start from viewers and the decisions they must make
 
-Không nên đưa mọi số liệu lên cùng một màn hình rồi yêu cầu mọi người tự tìm ý nghĩa. Các nhóm có câu hỏi và quyền xem khác nhau.
+Do not put every metric on the same screen and ask everyone to figure out its meaning on their own. Different groups have different questions and viewing permissions.
 
-| Người xem | Câu hỏi chính | Thông tin cần ưu tiên | Hành động tiếp theo |
+| Viewer | Key question | Priority information | Next action |
 | --- | --- | --- | --- |
-| SOC hoặc trực vận hành | Có hoạt động đặc quyền cần xử lý ngay không? | Phiên rủi ro, break-glass, truy cập ngoài luồng, dữ liệu bị gián đoạn | Mở điều tra, đối chiếu yêu cầu, liên hệ người phụ trách |
-| Đội PAM | Biện pháp kiểm soát nào đang hỏng hoặc thiếu độ phủ? | Rotation lỗi, credential quá hạn, connector lỗi, thu hồi quyền thất bại | Khắc phục tích hợp, xử lý backlog, xác minh lại |
-| Chủ hệ thống | Tài nguyên của tôi có quyền dư thừa hoặc ngoại lệ chưa xử lý không? | Quyền đứng thường trực, owner thiếu, ngoại lệ sắp hết hạn | Rà soát và đề nghị thu hẹp quyền |
-| Quản lý an ninh | Rủi ro và chất lượng kiểm soát đang thay đổi ra sao? | Xu hướng có mẫu số, tài nguyên trọng yếu chưa bao phủ, tuổi backlog | Ưu tiên nguồn lực và theo dõi cam kết |
-| Kiểm toán viên | Một kết luận tuân thủ dựa trên bằng chứng nào? | Phạm vi, thời điểm, phiên bản chính sách, chuỗi phê duyệt, nguồn bằng chứng | Truy xuất hồ sơ theo quyền được cấp |
+| SOC or operations on-call | Is there privileged activity requiring immediate action? | Risky sessions, break-glass, out-of-band access, interrupted data | Open investigation, cross-check request, contact responsible person |
+| PAM team | Which controls are broken or lacking coverage? | Failed rotations, overdue credentials, failing connectors, failed privilege revocations | Fix integrations, clear backlog, re-verify |
+| System owner | Do my resources have excess privileges or unresolved exceptions? | Standing privileges, missing owners, expiring exceptions | Review and request privilege reduction |
+| Security management | How are risk and control quality changing? | Trends with denominators, uncovered critical resources, backlog age | Prioritize resources and track commitments |
+| Auditor | What evidence supports a compliance conclusion? | Scope, point in time, policy version, approval chain, evidence source | Retrieve records by granted entitlement |
 
-Những màn hình này có thể dùng cùng một mô hình dữ liệu nhưng không nhất thiết hiển thị cùng chi tiết. Ví dụ, quản lý cần biết tỷ lệ phiên có bằng chứng ghi nhận hợp lệ; không vì vậy mà họ cần quyền phát lại toàn bộ bản ghi phiên.
+These views may use the same data model without necessarily displaying the same level of detail. For example, management needs to know the percentage of sessions with valid recording evidence; that does not mean they need permission to play back all session recordings.
 
-Một thiết kế ban đầu có thể tách ba chế độ xem:
+An initial design can separate three view modes:
 
-1. **Theo dõi trực:** ưu tiên phiên, cấp quyền đang hiệu lực, cảnh báo và sức khỏe nguồn dữ liệu.
-2. **Tình trạng kiểm soát:** ưu tiên độ phủ PAM, quyền tồn tại lâu dài, rotation, owner và ngoại lệ.
-3. **Bằng chứng theo kỳ:** ưu tiên snapshot, phạm vi kỳ báo cáo, truy xuất và khả năng tái lập số liệu.
+1. **Live monitoring:** prioritizes sessions, active entitlement grants, alerts, and data source health.
+2. **Control posture:** prioritizes PAM coverage, long-lived standing privileges, rotation, owners, and exceptions.
+3. **Periodic evidence:** prioritizes snapshots, reporting period scope, traceability, and metric reproducibility.
 
-Phải ghi rõ chế độ nào cập nhật gần thời gian thực và chế độ nào dựa trên snapshot. Không đặt số liệu của hai thời điểm khác nhau cạnh nhau mà bỏ nhãn thời gian.
+It must be clearly stated which views update near real time and which are snapshot-based. Never place figures from two different points in time side by side without timestamps.
 
-## 3. Biên phạm vi và các bộ lọc bắt buộc
+## 3. Scope boundaries and mandatory filters
 
-Dashboard cần có phạm vi rõ ngay ở đầu trang. Một số liệu “98% được quản lý” không có giá trị nếu chưa biết nó bao gồm môi trường nào hoặc loại danh tính nào.
+A dashboard needs a clear scope right at the top of the page. A metric like "98% managed" has no value without knowing which environments or identity types it includes.
 
-Nhóm bộ lọc cơ bản gồm:
+The basic set of filters includes:
 
-- Môi trường: production, staging, development.
-- Đơn vị sở hữu, ứng dụng, dịch vụ hoặc nhóm tài nguyên.
-- Loại principal: con người, tài khoản dịch vụ, workload.
-- Mức độ quan trọng của tài nguyên.
-- Kênh truy cập: phiên qua gateway, SSH, API, cơ chế cloud hoặc kênh khác đã được kiểm kê.
-- Loại quyền: quyền thường trực, quyền được cấp có thời hạn, quyền khẩn cấp.
-- Cửa sổ thời gian và múi giờ hiển thị.
+- Environment: production, staging, development.
+- Owning unit, application, service, or resource group.
+- Principal type: human, service account, workload.
+- Resource criticality level.
+- Access channel: gateway-brokered session, SSH, API, cloud mechanism, or other inventoried channels.
+- Privilege type: standing privilege, time-bound granted privilege, emergency privilege.
+- Time window and display time zone.
 
-Các bộ lọc phải áp dụng nhất quán cho thẻ số, biểu đồ, bảng chi tiết và export. Nếu một thành phần không chịu tác động của bộ lọc, cần ghi rõ ngay tại thành phần đó. Khi chuyển từ biểu đồ sang chi tiết, giữ nguyên ngữ cảnh lọc để người xem không điều tra nhầm môi trường.
+Filters must apply consistently to metric cards, charts, detail tables, and exports. If a component is unaffected by a filter, state that explicitly on the component itself. When drilling down from a chart to details, preserve the filter context so viewers do not investigate the wrong environment.
 
-Cần phân biệt hai phạm vi:
+Two scopes must be distinguished:
 
-**Phạm vi quan sát được** là tập đối tượng có dữ liệu hiện diện trong hệ thống phân tích.
+**Observed scope** is the set of objects that have data present in the analytics system.
 
-**Phạm vi được kỳ vọng** là tập đối tượng phải được quản lý hoặc theo dõi theo inventory và chính sách.
+**Expected scope** is the set of objects that must be managed or monitored according to inventory and policy.
 
-Hai tập có thể khác nhau. Nếu inventory chỉ chứa 80 trong 100 tài khoản đặc quyền thực tế, việc quản lý đủ 80 tài khoản đã biết không chứng minh toàn bộ 100 tài khoản được bao phủ. Vì vậy, dashboard cần trình bày ngày đối soát inventory, nguồn phát hiện và số đối tượng chưa được phân loại.
+These two sets can differ. If the inventory contains only 80 out of 100 actual privileged accounts, fully managing all 80 known accounts does not prove all 100 accounts are covered. Therefore, the dashboard needs to show the inventory reconciliation date, discovery source, and count of unclassified objects.
 
-## 4. Bố cục dashboard theo thứ tự xử lý
+## 4. Dashboard layout in action order
 
-Một bố cục có thể bắt đầu từ tính tin cậy của dữ liệu, rồi đi từ tình huống cần hành động tới xu hướng dài hạn.
+A layout can start from data trustworthiness, then move from actionable situations to long-term trends.
 
 ```text
 +---------------------------------------------------------------------+
-| Phạm vi: Production / Nhóm thanh toán | Thời gian | Múi giờ           |
-| Dữ liệu: suy giảm | Vault đến 09:58 | Đích SSH đến 09:43 | Xem nguồn   |
+| Scope: Production / Payment Group | Time | Timezone                 |
+| Data: degraded | Vault until 09:58 | SSH target until 09:43 | Srcs  |
 +---------------------------------------------------------------------+
-| Cần xử lý: 1 break-glass thiếu hồ sơ | 2 lần thu hồi quyền chưa xác nhận|
+| Action needed: 1 break-glass missing record | 2 unconfirmed revokes |
 +---------------------------------------------------------------------+
-| Phiên đang mở | Quyền JIT còn hạn | Rotation quá hạn | Tài nguyên hở  |
-|      3       |        8          |        4         |       5        |
+| Open sessions | Active JIT grants | Overdue rotation | Exposed res. |
+|       3       |         8         |        4         |      5       |
 +----------------------------------+----------------------------------+
-| Phiên và cấp quyền cần điều tra   | Độ phủ kiểm soát theo tài nguyên  |
+| Sessions & grants to investigate | Control coverage by resource     |
 +----------------------------------+----------------------------------+
-| Quyền thường trực / quyền chưa dùng | Vault và vòng đời credential  |
+| Standing / unused privileges     | Vault & credential lifecycle     |
 +----------------------------------+----------------------------------+
-| Ngoại lệ, owner, hạn xử lý        | Xu hướng và bằng chứng theo kỳ    |
+| Exceptions, owners, due dates    | Trends & periodic evidence       |
 +---------------------------------------------------------------------+
 ```
 
-Điểm cần chú ý trong bố cục này:
+Key points to note in this layout:
 
-- Trạng thái dữ liệu đặt ở nơi dễ thấy; không giấu trong trang cấu hình.
-- Khu vực cần xử lý thể hiện mức độ ảnh hưởng, người nhận và tuổi vấn đề.
-- Số phiên đang mở đi kèm thời điểm xác nhận, không chỉ giá trị đếm.
-- Các tỷ lệ có đường dẫn xem mẫu số và danh sách đối tượng chưa đạt.
-- Xu hướng đi cùng thông tin thay đổi phạm vi hoặc thay đổi chính sách.
+- Data status is placed in a prominent location, not hidden in a configuration page.
+- The action-needed area shows impact severity, assignee, and issue age.
+- Open session counts include confirmation timestamps, not just raw counts.
+- Ratios link to their denominators and lists of non-compliant objects.
+- Trends are accompanied by information on scope changes or policy changes.
 
-Không chỉ dùng màu để diễn đạt. Nhãn “Thiếu dữ liệu”, “Vi phạm”, “Ngoại lệ còn hiệu lực” và “Đạt” giúp người xem phân biệt các tình trạng có ý nghĩa khác nhau.
+Do not rely on color alone to convey meaning. Labels such as "Missing data", "Violation", "Valid exception", and "Compliant" help viewers distinguish conditions with different meanings.
 
-## 5. Những nhóm thông tin cốt lõi
+## 5. Core information groups
 
-### 5.1. Inventory và độ phủ PAM
+### 5.1. Inventory and PAM coverage
 
-Nhóm này trả lời: tổ chức biết những principal, tài khoản và tài nguyên nào có quyền mạnh; bao nhiêu đối tượng thuộc diện phải kiểm soát đã được đưa vào cơ chế phù hợp.
+This group answers: does the organization know which principals, accounts, and resources have elevated privileges, and how many in-scope objects have been brought under appropriate controls?
 
-Các trường hữu ích gồm số tài khoản đã phát hiện, số tài khoản có owner, số đối tượng được đánh giá thuộc phạm vi, số được quản lý, số chưa quản lý và số chưa xác định trạng thái.
+Useful fields include discovered accounts, accounts with owners, objects evaluated as in scope, managed objects, unmanaged objects, and objects with undetermined status.
 
-Không coi “có bản ghi trong vault” là đồng nghĩa với “được bảo vệ đầy đủ”. Một tài khoản có thể đã lưu credential trong vault nhưng vẫn được sử dụng trực tiếp, rotation không hoạt động hoặc tài khoản đích vẫn có một đường truy cập khác không quan sát được.
+Do not equate "has a record in the vault" with "fully protected." An account may have its credentials stored in the vault yet still be used directly, have broken rotation, or have another unobserved access path on the target account.
 
-Nên chia độ phủ theo từng kiểm soát, chẳng hạn:
+Coverage should be broken down by individual control, such as:
 
-- Quản lý credential.
-- Cấp quyền theo chính sách.
-- Xác nhận thu hồi quyền.
-- Ghi nhận hoạt động hoặc phiên.
-- Có owner và hồ sơ ngoại lệ.
-- Có dữ liệu đủ mới để đánh giá.
+- Credential management.
+- Policy-based entitlement granting.
+- Confirmed privilege revocation.
+- Activity or session recording.
+- Valid owner and exception record.
+- Fresh enough data for evaluation.
 
-### 5.2. Least privilege và quyền thường trực
+### 5.2. Least privilege and standing privileges
 
-Hiển thị số principal còn quyền quản trị thường trực, quyền đã lâu chưa có bằng chứng sử dụng, quyền không có owner và quyền vượt hồ sơ được phê duyệt.
+Display the number of principals with standing administrative privileges, privileges with no evidence of use for a long time, privileges without owners, and privileges exceeding approved profiles.
 
-“Không thấy sử dụng” chỉ là tín hiệu để rà soát. Nếu nguồn telemetry không bao phủ hết kênh truy cập hoặc cửa sổ quan sát quá ngắn, dashboard phải chỉ ra giới hạn đó. Không tự suy ra rằng quyền có thể bị xóa an toàn.
+"No usage observed" is only a signal for review. If telemetry sources do not cover all access channels or the observation window is too short, the dashboard must indicate that limitation. Do not automatically infer that a privilege can be safely deleted.
 
-Một danh sách rà soát nên có principal, tài nguyên, quyền, nguồn cấp quyền, ngày cấp, lần sử dụng gần nhất đã quan sát, độ phủ dữ liệu và owner chịu trách nhiệm quyết định.
+A review list should include principal, resource, entitlement, grant source, grant date, most recent observed usage, data coverage, and the owner responsible for deciding.
 
-### 5.3. JIT/JEA và hiệu lực của quyền
+### 5.3. JIT/JEA and privilege validity
 
-Đối với quyền cấp tạm thời, cần quan sát cả quy trình và kết quả thực thi:
+For temporary grants, both the workflow and the enforcement outcome must be observed:
 
-- Yêu cầu đã duyệt nhưng chưa cấp.
-- Quyền đã cấp và còn trong thời hạn.
-- Quyền đã hết hạn nhưng chưa có xác nhận thu hồi thành công.
-- Phạm vi thực tế khác với phạm vi được duyệt.
-- Phiên hoặc hoạt động không liên kết được với lần cấp quyền.
+- Request approved but not yet granted.
+- Privilege granted and still within validity period.
+- Privilege expired without confirmation of successful revocation.
+- Actual scope differs from approved scope.
+- Session or activity cannot be linked to a grant.
 
-JIT tập trung vào thời điểm và thời hạn có quyền. JEA tập trung vào phạm vi thao tác được phép. Dashboard có thể cho biết quyền có thời hạn nhưng vẫn cần dữ liệu khác để xác nhận người dùng chỉ thực hiện được đúng nhóm thao tác được phép.
+JIT focuses on when and how long a privilege is held. JEA focuses on the scope of allowed operations. A dashboard may show that a privilege is time-bound, yet still require other data to confirm the user can perform only the approved set of operations.
 
-### 5.4. Vault và vòng đời credential
+### 5.4. Vault and credential lifecycle
 
-Theo dõi tình trạng checkout hoặc cấp credential, rotation đến hạn, rotation thất bại, lần xác nhận credential hoạt động và sự khác biệt giữa trạng thái vault với hệ thống đích.
+Track credential checkout or issuance status, upcoming rotations, failed rotations, last verified credential check, and discrepancies between vault state and target system state.
 
-Cần phân biệt:
+Distinguish between:
 
-- Một lần rotation được khởi chạy.
-- Một lần rotation được báo thành công.
-- Credential mới đã được xác nhận trên hệ thống đích theo quy trình.
-- Ứng dụng phụ thuộc đã sử dụng được credential sau thay đổi.
+- A rotation was initiated.
+- A rotation was reported as successful.
+- The new credential was verified on the target system per procedure.
+- Dependent applications successfully used the credential after the change.
 
-Tùy kiến trúc, không phải mọi bước đều có telemetry. Dashboard phải ghi rõ bằng chứng hiện có thay vì gộp tất cả thành một nhãn “rotation OK”.
+Depending on architecture, not every step has telemetry. The dashboard must state the available evidence explicitly instead of collapsing everything into a single "rotation OK" label.
 
-### 5.5. Phiên, hoạt động và bằng chứng
+### 5.5. Sessions, activity, and evidence
 
-Theo dõi phiên đang mở, thời lượng, người khởi tạo thực, tài khoản được sử dụng, tài nguyên đích, kênh truy cập, yêu cầu liên quan và mức độ đầy đủ của bằng chứng.
+Track active sessions, duration, actual initiator, account used, target resource, access channel, associated request, and evidence completeness.
 
-Đối với workload dùng API hoặc secret ngắn hạn, “phiên tương tác” có thể không tồn tại. Khi đó cần mô hình lượt cấp credential, lượt gọi hoặc khoảng hiệu lực quyền phù hợp. Không ép mọi dạng truy cập vào một bảng phiên SSH/RDP.
+For workloads using APIs or short-lived secrets, an "interactive session" may not exist. In such cases, model credential issuances, API calls, or privilege validity intervals appropriately. Do not force every access pattern into an SSH/RDP session table.
 
-Chỉ số ghi phiên cần phân biệt “cấu hình yêu cầu ghi”, “đã nhận sự kiện bắt đầu ghi”, “đã có artifact” và “artifact truy xuất được theo quyền”. Những trạng thái này không thể thay thế nhau.
+Session recording metrics need to distinguish "recording required by config", "recording-started event received", "artifact exists", and "artifact retrievable per permissions". These states are not interchangeable.
 
-### 5.6. Break-glass và ngoại lệ
+### 5.6. Break-glass and exceptions
 
-Hiển thị lần sử dụng tài khoản khẩn cấp, nguyên nhân, người chịu trách nhiệm, tài nguyên liên quan, thời điểm phải rà soát sau sử dụng và tình trạng thay credential hoặc thu hồi quyền nếu quy trình yêu cầu.
+Display emergency account usages, reasons, responsible persons, affected resources, post-use review deadlines, and credential rotation or privilege revocation status if required by procedure.
 
-Ngoại lệ được duyệt không làm biến mất mức phơi nhiễm. Dashboard nên hiển thị riêng:
+An approved exception does not eliminate exposure. The dashboard should display separately:
 
-- Kiểm soát đạt yêu cầu.
-- Có ngoại lệ được duyệt và còn hiệu lực.
-- Ngoại lệ đã hết hạn hoặc thiếu hồ sơ.
-- Chưa đủ dữ liệu để đánh giá.
+- Control meets requirements.
+- Active approved exception exists.
+- Exception expired or missing documentation.
+- Insufficient data to evaluate.
 
-Nhờ đó, người xem không nhầm một tập lớn ngoại lệ đang được chấp nhận với trạng thái đã áp dụng đầy đủ kiểm soát.
+This prevents viewers from mistaking a large set of accepted exceptions for a state where controls are fully implemented.
 
-## 6. Hợp đồng định nghĩa chỉ số
+## 6. Metric definition contract
 
-Mỗi chỉ số quan trọng cần một định nghĩa có thể kiểm tra và tái lập. Tên chỉ số ngắn trên dashboard có thể mở ra phần mô tả chi tiết.
+Every key metric needs an auditable and reproducible definition. A short metric name on the dashboard can expand to show its detailed description.
 
-Một hợp đồng chỉ số nên chứa:
+A metric contract should contain:
 
-| Thuộc tính | Nội dung cần xác định |
+| Attribute | Content to define |
 | --- | --- |
-| Mã và mục đích | Chỉ số dùng để đưa ra quyết định nào |
-| Đơn vị đếm | Principal, tài khoản, tài nguyên, phiên hay lần thực hiện |
-| Tử số | Điều kiện cụ thể để được tính là đạt |
-| Mẫu số | Tập đối tượng thuộc diện đánh giá |
-| Thời gian | Snapshot tại thời điểm hay hoạt động trong một cửa sổ |
-| Quy tắc loại trừ | Đối tượng ngoài phạm vi và lý do |
-| Xử lý unknown | Thiếu dữ liệu có được tính đạt hay không |
-| Dữ liệu nguồn | Nguồn nào chứng minh từng điều kiện |
-| Độ mới | Điều kiện nguồn đủ mới và thời điểm đánh giá |
-| Phiên bản | Phiên bản định nghĩa, chính sách và tập phạm vi |
+| Code and purpose | Which decision the metric supports |
+| Counting unit | Principal, account, resource, session, or execution |
+| Numerator | Specific condition to count as compliant |
+| Denominator | Set of objects subject to evaluation |
+| Time | Point-in-time snapshot or activity within a window |
+| Exclusion rules | Out-of-scope objects and rationale |
+| Unknown handling | Whether missing data counts as compliant or not |
+| Source data | Which source proves each condition |
+| Freshness | Freshness criteria for sources and evaluation timestamp |
+| Version | Version of the definition, policy, and scope set |
 
-Ví dụ các chỉ số có thể dùng:
+Examples of metrics that can be used:
 
-| Chỉ số | Cách định nghĩa minh họa | Điều cần tránh |
+| Metric | Illustrative definition | What to avoid |
 | --- | --- | --- |
-| Độ phủ quản lý credential | Tài khoản đủ điều kiện đã được xác nhận quản lý / tổng tài khoản đủ điều kiện | Dùng tổng tài khoản nhìn thấy trong vault làm mẫu số |
-| Độ phủ owner | Đối tượng có owner hợp lệ / tổng đối tượng phải có owner | Đếm trường owner không rỗng nhưng đã hết hiệu lực |
-| Thu hồi quyền đúng hạn | Lần cấp quyền đến hạn được xác nhận thu hồi trong hạn / tổng lần cấp quyền đến hạn trong kỳ | Đếm yêu cầu thu hồi như kết quả thu hồi |
-| Bằng chứng phiên đầy đủ | Phiên kết thúc cần ghi nhận có bộ bằng chứng đạt tiêu chí / tổng phiên kết thúc cần ghi nhận trong kỳ | Gộp phiên đang mở khi artifact chưa đến hạn hoàn tất |
-| Rotation đúng hạn | Đối tượng đến hạn đã có kết quả đạt theo chính sách / tổng đối tượng đến hạn trong kỳ | Nhầm số lần retry với số đối tượng đã xử lý |
-| Tuổi backlog | Thời gian từ lúc vấn đề được xác nhận đến thời điểm hiện tại hoặc xử lý xong | Chỉ hiển thị số lượng mà bỏ tuổi và mức độ ảnh hưởng |
+| Credential management coverage | Eligible accounts confirmed as managed / total eligible accounts | Using total accounts visible in the vault as the denominator |
+| Owner coverage | Objects with a valid owner / total objects requiring an owner | Counting non-empty owner fields that are no longer valid |
+| Timely privilege revocation | Due grants confirmed revoked on time / total grants due in the period | Counting revocation requests as revocation outcomes |
+| Complete session evidence | Ended sessions requiring recording with evidence meeting criteria / total ended sessions requiring recording in the period | Including open sessions whose artifacts are not yet due for completion |
+| Timely rotation | Due objects with compliant result per policy / total due objects in the period | Confusing retry counts with processed objects |
+| Backlog age | Time from when an issue was confirmed until now or until resolved | Showing only counts while omitting age and impact severity |
 
-Những định nghĩa trong bảng là mẫu thiết kế. Nhóm triển khai phải xác nhận điều kiện đạt, hạn xử lý và nguồn bằng chứng theo chính sách thực tế.
+The definitions in the table are design templates. Implementation teams must confirm compliance conditions, deadlines, and evidence sources according to actual policy.
 
-### 6.1. Ví dụ tỷ lệ có trạng thái chưa xác định
+### 6.1. Example of ratios with undetermined status
 
-Giả sử snapshot lúc 10:00 có 100 tài khoản thuộc diện quản lý credential:
+Suppose a snapshot at 10:00 has 100 accounts in scope for credential management:
 
-- 80 tài khoản đã xác nhận đạt.
-- 12 tài khoản đã xác nhận chưa đạt.
-- 8 tài khoản chưa đánh giá được vì thiếu dữ liệu đủ mới.
+- 80 accounts confirmed compliant.
+- 12 accounts confirmed non-compliant.
+- 8 accounts cannot be evaluated due to lack of sufficiently fresh data.
 
-Dashboard có thể hiển thị:
+The dashboard can display:
 
 ```text
-Đã xác nhận đạt: 80/100 = 80%
-Chưa đạt:        12/100 = 12%
-Chưa xác định:    8/100 = 8%
-Tỷ lệ đạt trong tập đã đánh giá: 80/92 ≈ 87,0%
+Confirmed compliant: 80/100 = 80%
+Non-compliant:       12/100 = 12%
+Undetermined:         8/100 = 8%
+Compliance rate among evaluated set: 80/92 ≈ 87.0%
 ```
 
-Tỷ lệ 87,0% chỉ mô tả tập đã đánh giá. Nếu dùng nó làm con số chính mà giấu 8 đối tượng chưa xác định, người xem có thể đánh giá quá cao độ phủ thực tế.
+The 87.0% rate describes only the evaluated set. Using it as the headline number while hiding the 8 undetermined objects can cause viewers to overestimate actual coverage.
 
-Với mẫu số bằng 0, hiển thị “Không có đối tượng trong phạm vi” hoặc “N/A” theo định nghĩa. Không hiển thị 100% vì phép tính không có đối tượng đánh giá.
+When the denominator is 0, display "No objects in scope" or "N/A" per definition. Do not display 100% because the calculation had no objects to evaluate.
 
-### 6.2. Snapshot khác với số liệu theo cửa sổ
+### 6.2. Snapshots vs. windowed metrics
 
-“Quyền quản trị đang tồn tại lúc 10:00” là một snapshot. “Số lần cấp quyền trong 24 giờ” là một dòng sự kiện. Một người được cấp quyền năm lần trong ngày có thể chỉ là một principal ở snapshot hiện tại.
+"Administrative privileges existing at 10:00" is a snapshot. "Number of privilege grants in 24 hours" is an event stream. One person granted privileges five times in a day may still be just one principal in the current snapshot.
 
-Cần đặt tên đúng đơn vị, ví dụ:
+Name the units accurately, for example:
 
-- “Principal đang có quyền đặc biệt”.
-- “Tài khoản đặc quyền”.
-- “Lần cấp quyền JIT”.
-- “Phiên đã kết thúc”.
-- “Tài nguyên thuộc phạm vi”.
+- "Principals currently holding elevated privileges."
+- "Privileged accounts."
+- "JIT privilege grants."
+- "Ended sessions."
+- "In-scope resources."
 
-Không cộng những số này thành một tổng “privileged access” không rõ nghĩa.
+Do not add these numbers together into a meaningless "privileged access" total.
 
-## 7. Dữ liệu và quan hệ cần có
+## 7. Required data and relationships
 
-Một dashboard PAM thường cần kết hợp dữ liệu kiểm kê, xác thực, phê duyệt, cấp quyền, vault, đích truy cập và quản lý sự cố. Việc kết hợp phải dựa trên định danh ổn định, không chỉ chuỗi tên hiển thị.
+A PAM dashboard typically needs to combine data from inventory, authentication, approval, entitlement granting, vault, access targets, and incident management. Correlation must rely on stable identifiers, not merely display-name strings.
 
-Mô hình tối thiểu có thể gồm:
+A minimal model can include:
 
-| Thực thể | Ví dụ định danh | Vai trò |
+| Entity | Identifier example | Role |
 | --- | --- | --- |
-| Principal | principal_id | Con người hoặc workload thực sự khởi tạo hoạt động |
-| Tài khoản được sử dụng | account_id | Tài khoản quản trị, tài khoản dịch vụ hoặc danh tính đích |
-| Tài nguyên | resource_id | Máy chủ, database, tenant hoặc tài nguyên nhạy cảm |
-| Quyền | entitlement_id | Nhóm quyền, vai trò hoặc tập thao tác được cấp |
-| Yêu cầu | request_id | Mục đích, người duyệt, phạm vi và thời hạn |
-| Lần cấp quyền | grant_id | Kết quả cấp quyền cùng thời gian hiệu lực |
-| Phiên hoặc lượt hoạt động | session_id hoặc activity_id | Sử dụng quyền thực tế |
-| Sự kiện | source_id + event_id | Bản ghi nguồn cần chống trùng |
-| Bằng chứng | evidence_ref | Tham chiếu đến hồ sơ được kiểm soát truy cập |
+| Principal | principal_id | Human or workload actually initiating activity |
+| Account used | account_id | Admin account, service account, or target identity |
+| Resource | resource_id | Server, database, tenant, or sensitive resource |
+| Entitlement | entitlement_id | Permission group, role, or granted operation set |
+| Request | request_id | Purpose, approver, scope, and duration |
+| Grant | grant_id | Grant outcome along with validity period |
+| Session or activity | session_id or activity_id | Actual privilege usage |
+| Event | source_id + event_id | Source record requiring deduplication |
+| Evidence | evidence_ref | Reference to access-controlled records |
 
-Đối với tài khoản dùng chung, cần giữ cả principal thực sự và account được sử dụng. Nếu log chỉ cho biết tài khoản `admin`, dashboard không được tự gán hành động cho một con người chỉ vì người đó có một yêu cầu đang mở.
+For shared accounts, keep both the actual principal and the account used. If logs show only the `admin` account, the dashboard must not automatically attribute actions to a human simply because that person has an open request.
 
-Một sự kiện chuẩn hóa minh họa:
+An illustrative normalized event:
 
 ```json
 {
@@ -282,65 +282,65 @@ Một sự kiện chuẩn hóa minh họa:
 }
 ```
 
-Đây là schema minh họa cho mô hình phân tích, không phải hợp đồng API của một sản phẩm cụ thể. Không đưa password, private key, token hay nội dung secret vào sự kiện.
+This is an illustrative schema for the analytics model, not an API contract for a specific product. Do not include passwords, private keys, tokens, or secret values in events.
 
-Một chuỗi liên kết mong muốn là:
+A desirable linkage chain is:
 
 ```mermaid
 flowchart LR
-    R[Yêu cầu và phê duyệt] --> G[Lần cấp quyền]
-    P[Principal thực sự] --> G
-    G --> S[Phiên hoặc hoạt động]
-    A[Tài khoản và tài nguyên đích] --> S
-    S --> E[Bằng chứng nguồn]
-    E --> D[Dashboard theo quyền người xem]
-    H[Sức khỏe và độ phủ dữ liệu] --> D
+    R[Request and approval] --> G[Grant]
+    P[Actual principal] --> G
+    G --> S[Session or activity]
+    A[Target account and resource] --> S
+    S --> E[Source evidence]
+    E --> D[Role-scoped dashboard]
+    H[Data health and coverage] --> D
 ```
 
-Khi liên kết thất bại, cần giữ trạng thái “chưa liên kết” để điều tra. Không tạo kết quả khớp chắc chắn chỉ dựa vào hai sự kiện gần nhau về thời gian.
+When linkage fails, preserve the "unlinked" state for investigation. Do not fabricate high-confidence matches based solely on two events occurring close together in time.
 
-## 8. Pipeline từ dữ liệu nguồn tới ô hiển thị
+## 8. Pipeline from source data to display tiles
 
-Một pipeline phân tích có thể chia thành các bước:
+An analytics pipeline can be divided into steps:
 
-1. Thu nhận sự kiện và snapshot từ các nguồn đã được xác định.
-2. Chuẩn hóa thời gian, mã kết quả, loại principal và định danh tài nguyên.
-3. Loại trùng theo khóa nguồn; giữ đủ thông tin để truy vết bản ghi gốc.
-4. Làm giàu bằng owner, môi trường, mức quan trọng và chính sách có hiệu lực.
-5. Liên kết yêu cầu, lần cấp quyền, phiên và bằng chứng.
-6. Tính trạng thái tại thời điểm hoặc tổng hợp theo cửa sổ.
-7. Công bố chỉ số cùng thời điểm dữ liệu và trạng thái chất lượng.
+1. Ingest events and snapshots from identified sources.
+2. Normalize timestamps, result codes, principal types, and resource identifiers.
+3. Deduplicate by source key; retain enough metadata to trace back to the raw record.
+4. Enrich with owner, environment, criticality, and active policy.
+5. Correlate requests, grants, sessions, and evidence.
+6. Compute point-in-time states or aggregate over windows.
+7. Publish metrics along with data timestamps and quality status.
 
-Dữ liệu thô, dữ liệu chuẩn hóa và kết quả tổng hợp phục vụ các mục đích khác nhau. Tổng hợp giúp dashboard tải nhanh; bằng chứng điều tra vẫn cần truy được về dữ liệu nguồn theo chính sách lưu trữ.
+Raw data, normalized data, and aggregated results serve different purposes. Aggregation helps dashboards load quickly; investigative evidence must still trace back to source data per retention policy.
 
-### 8.1. Thời điểm xảy ra và thời điểm nhận
+### 8.1. Occurrence time vs. ingestion time
 
-`occurred_at` mô tả lúc sự kiện xảy ra ở nguồn. `ingested_at` mô tả lúc pipeline nhận sự kiện. Chênh lệch giữa hai thời điểm có thể do đường truyền, hàng đợi hoặc đồng hồ nguồn sai.
+`occurred_at` describes when the event happened at the source. `ingested_at` describes when the pipeline received the event. Differences between the two can be caused by network paths, queues, or source clock skew.
 
-Nếu một phiên kết thúc lúc 09:55 nhưng sự kiện đóng phiên tới lúc 10:10, dashboard lúc 10:00 có thể còn hiển thị phiên đang mở. Phải có cơ chế cập nhật lại kết quả khi sự kiện đến muộn và ghi rõ độ mới dữ liệu. Không chỉ trừ số sự kiện đóng phiên khỏi số sự kiện mở phiên trong cùng một cửa sổ ngắn: một phiên có thể bắt đầu trước cửa sổ đó.
+If a session ended at 09:55 but the session-close event arrives at 10:10, a dashboard at 10:00 may still show the session as open. There must be a mechanism to recompute results when late events arrive and explicitly display data freshness. Do not simply subtract session-close events from session-open events within the same short window: a session may have started before that window.
 
-Đối với trạng thái đang hoạt động, cần tái dựng vòng đời theo định danh phiên và đối soát với snapshot hoặc heartbeat phù hợp. Nếu không nhận được trạng thái đích, sử dụng nhãn “chưa xác nhận còn hoạt động” thay vì tự kết luận chắc chắn phiên vẫn mở.
+For active states, reconstruct the lifecycle by session identifier and reconcile against snapshots or appropriate heartbeats. If target status is not received, use the label "unconfirmed active" instead of concluding with certainty that the session is still open.
 
-### 8.2. Dữ liệu đến trùng, sai thứ tự và thiếu
+### 8.2. Duplicate, out-of-order, and missing data
 
-Connector có thể gửi lại cùng một sự kiện. Một lần retry rotation có thể tạo nhiều sự kiện cho cùng một đối tượng. Vì vậy:
+Connectors may re-send the same event. A rotation retry can generate multiple events for the same object. Therefore:
 
-- Số sự kiện nhận không phải số hoạt động nghiệp vụ.
-- Số lần thử không phải số đối tượng đã xử lý thành công.
-- Sự kiện đến sau không luôn mô tả trạng thái mới hơn.
-- Không có sự kiện thất bại không chứng minh kiểm soát hoạt động.
+- Received event count is not business activity count.
+- Attempt count is not count of successfully processed objects.
+- A later-arriving event does not always describe a newer state.
+- Absence of failure events does not prove a control is working.
 
-Quy tắc chống trùng cần xác định theo nguồn. Chỉ dùng `event_id` nếu mã đó duy nhất trong phạm vi đã biết; nếu nó chỉ duy nhất theo connector thì phải ghép `source_id`.
+Deduplication rules must be defined per source. Use `event_id` alone only if that ID is unique within a known scope; if it is unique only per connector, combine it with `source_id`.
 
-### 8.3. Trạng thái lịch sử
+### 8.3. Historical state
 
-Owner, mức quan trọng và quyền có thể thay đổi. Muốn tái lập báo cáo kỳ trước, cần biết các thuộc tính có hiệu lực tại thời điểm đánh giá.
+Owners, criticality, and entitlements can change. To reproduce a prior period's report, you need the attributes that were effective at evaluation time.
 
-Ví dụ, tài khoản đổi owner hôm nay không có nghĩa mọi hoạt động tháng trước thuộc trách nhiệm của owner mới. Dashboard cho điều tra lịch sử nên hiển thị rõ owner tại thời điểm hoạt động và owner hiện tại nếu cả hai hữu ích.
+For example, an account changing owners today does not mean all activities last month were the responsibility of the new owner. Dashboards for historical investigation should clearly show the owner at the time of activity and the current owner if both are useful.
 
-## 9. Ví dụ tính toán chỉ số từ snapshot chuẩn hóa
+## 9. Example metric calculation from a normalized snapshot
 
-Giả sử hệ thống phân tích có bảng `pam_account_snapshot`, với một hàng cho mỗi tài khoản trong một snapshot đã hoàn tất. Các trường bao gồm:
+Suppose the analytics system has a `pam_account_snapshot` table, with one row per account in a completed snapshot. Fields include:
 
 ```text
 snapshot_id
@@ -352,7 +352,7 @@ owner_state          -- valid | missing | unknown
 credential_state     -- within_policy | overdue | unknown
 ```
 
-Truy vấn SQL dưới đây minh họa cách giữ riêng unknown. Tham số `:snapshot_id` được ứng dụng truyền vào bằng cơ chế bind phù hợp với nền tảng.
+The SQL query below illustrates keeping unknown separate. The `:snapshot_id` parameter is passed by the application using a binding mechanism appropriate for the platform.
 
 ```sql
 SELECT
@@ -372,11 +372,11 @@ WHERE snapshot_id = :snapshot_id
   AND in_scope = TRUE;
 ```
 
-Ví dụ giả định bảng chỉ có ba giá trị trạng thái hợp lệ và có ràng buộc duy nhất theo `snapshot_id, account_id`. Nếu không bảo đảm được điều đó, phải xử lý chất lượng dữ liệu trước khi tin vào kết quả đếm.
+This example assumes the table has only three valid status values and a uniqueness constraint on `(snapshot_id, account_id)`. If those cannot be guaranteed, address data quality before trusting the counts.
 
-Không ghép trực tiếp bảng tài khoản với toàn bộ sự kiện phiên rồi `COUNT(*)` để tính số tài khoản. Một tài khoản có mười phiên sẽ tạo mười hàng sau phép join và làm phình mẫu số. Có thể tổng hợp theo đơn vị tài khoản trước, dùng tập định danh duy nhất hoặc chọn mô hình truy vấn phù hợp.
+Do not join the accounts table directly with all session events and run `COUNT(*)` to count accounts. An account with ten sessions will produce ten rows after the join and inflate the denominator. Aggregate at the account unit first, use distinct identifier sets, or choose an appropriate query model.
 
-Tương tự, để tìm lần cấp quyền hết hạn mà chưa xác nhận thu hồi, mô hình phân tích cần trạng thái vòng đời đã được đối soát, không chỉ một sự kiện hết hạn:
+Similarly, to find expired grants without confirmed revocation, the analytics model needs reconciled lifecycle state, not just an expiration event:
 
 ```text
 grant_id: grant-091
@@ -384,213 +384,213 @@ expires_at: 10:00
 revocation_requested_at: 10:00
 revocation_confirmed_at: null
 target_observation_state: stale
-evaluation: chưa xác nhận thu hồi; cần đối soát đích
+evaluation: revocation unconfirmed; target reconciliation required
 ```
 
-Dữ liệu này chưa đủ để khẳng định quyền chắc chắn vẫn tồn tại trên đích, nhưng đã đủ để cho thấy tổ chức chưa có bằng chứng hoàn tất kiểm soát thu hồi.
+This data is insufficient to prove the privilege definitely remains on the target, yet it is sufficient to show the organization lacks evidence that the revocation control completed.
 
-## 10. Sức khỏe dữ liệu là một phần của trạng thái an ninh
+## 10. Data health is part of security posture
 
-Một dashboard PAM phải thể hiện khi chính nó đang thiếu khả năng quan sát.
+A PAM dashboard must indicate when it lacks visibility itself.
 
-Các thông tin cần theo dõi cho từng nguồn gồm:
+Information to track per source includes:
 
-- Lần nhận dữ liệu gần nhất và watermark xử lý.
-- Độ trễ từ lúc xảy ra đến lúc nhận.
-- Tình trạng connector và lần đồng bộ snapshot gần nhất.
-- Số sự kiện bị từ chối, đưa vào vùng cách ly hoặc không chuẩn hóa được.
-- Tỷ lệ không ánh xạ được principal, tài khoản hoặc tài nguyên.
-- Số sự kiện không liên kết được request, grant hoặc session.
-- Phạm vi tài nguyên mà nguồn đó bao phủ.
+- Most recent data arrival and processing watermark.
+- Lag from occurrence to ingestion.
+- Connector status and most recent snapshot sync.
+- Count of events rejected, quarantined, or failing normalization.
+- Rate of unmapped principals, accounts, or resources.
+- Count of events unlinked to a request, grant, or session.
+- Scope of resources covered by that source.
 
-Không suy ra mất kết nối chỉ từ việc không có sự kiện nghiệp vụ mới. Một hệ thống không có hoạt động có thể hoàn toàn bình thường. Tín hiệu liveness nên dựa trên heartbeat, poll hoặc cơ chế kiểm tra thích hợp, đồng thời kiểm tra xem tiến trình đọc dữ liệu có thực sự tiến triển hay không.
+Do not infer a lost connection solely from the absence of new business events. An idle system can be completely normal. Liveness signals should rely on heartbeats, polls, or appropriate checks, while also verifying that the data ingestion process is actually making progress.
 
-Một mô hình trạng thái có thể là:
+A status model can be:
 
-| Trạng thái | Ý nghĩa hiển thị |
+| Status | Display meaning |
 | --- | --- |
-| Đủ dữ liệu theo điều kiện | Nguồn và phạm vi đáp ứng tiêu chí tính chỉ số |
-| Suy giảm | Một phần dữ liệu chậm, lỗi hoặc thiếu; kết quả có giới hạn |
-| Không có dữ liệu đủ dùng | Chưa thể đánh giá kiểm soát trong phạm vi này |
-| Ngoài phạm vi | Đối tượng không thuộc tiêu chí đánh giá đã công bố |
+| Sufficient data per criteria | Source and scope meet metric calculation criteria |
+| Degraded | Part of data is delayed, failing, or missing; results have limitations |
+| Insufficient usable data | Cannot yet evaluate controls in this scope |
+| Out of scope | Object does not fall within published evaluation criteria |
 
-Thời hạn để xem dữ liệu là đủ mới phải được đặt theo loại nguồn và nhu cầu sử dụng. Số liệu điều hành phiên đang diễn ra cần độ mới khác báo cáo kiểm kê theo ngày.
+The freshness threshold for considering data usable must be set per source type and operational need. Live session management figures require different freshness than daily inventory reports.
 
-Khi nguồn bị chậm, một thiết kế hợp lý có thể giữ giá trị gần nhất nhưng gắn nhãn thời điểm và trạng thái suy giảm. Không giữ con số cũ rồi hiển thị như vừa được xác nhận.
+When a source is delayed, a reasonable design can retain the latest value while tagging its timestamp and degraded status. Do not hold an old number and display it as newly confirmed.
 
-## 11. Từ dashboard đến điều tra và xử lý
+## 11. From dashboard to investigation and remediation
 
-Mỗi hàng đáng chú ý cần cho người xem chuyển từ tổng quan sang ngữ cảnh cụ thể theo quyền.
+Each notable row should let authorized viewers move from overview to specific context.
 
-Một luồng drill-down có thể là:
+A drill-down flow can be:
 
 ```text
-Thẻ: 2 lần thu hồi chưa được xác nhận
-  → Danh sách grant thuộc đúng phạm vi và thời điểm
-  → Chi tiết một grant: yêu cầu, principal, tài nguyên, hạn quyền
-  → Timeline: phê duyệt → cấp → sử dụng → yêu cầu thu hồi → phản hồi
-  → Tham chiếu bằng chứng và hồ sơ xử lý
-  → Kết quả xác minh sau khắc phục
+Card: 2 unconfirmed revocations
+  → List of grants matching the exact scope and timestamp
+  → Grant details: request, principal, resource, privilege deadline
+  → Timeline: approval → grant → usage → revocation request → response
+  → Evidence references and remediation record
+  → Post-remediation verification result
 ```
 
-Trang chi tiết cần phân biệt dữ kiện nguồn với kết luận của rule phân tích. Ví dụ:
+Detail pages need to distinguish source facts from analytics rule conclusions. For example:
 
-- Dữ kiện: đích chưa phản hồi xác nhận thu hồi.
-- Dữ kiện: connector của đích bị chậm mười phút.
-- Kết luận: chưa có bằng chứng quyền đã được thu hồi.
-- Hành động điều tra: đối soát trạng thái quyền bằng kênh được ủy quyền.
+- Fact: target has not responded with revocation confirmation.
+- Fact: target connector is delayed by ten minutes.
+- Conclusion: no evidence yet that the privilege has been revoked.
+- Investigative action: reconcile privilege state via an authorized channel.
 
-Không đổi kết luận thành “tài khoản bị xâm nhập” khi chưa có bằng chứng tương ứng.
+Do not change the conclusion to "compromised account" without corresponding evidence.
 
-Một dashboard có thể tích hợp tạo ticket hoặc liên kết runbook. Nếu có chức năng kết thúc phiên, khóa tài khoản hoặc thu hồi quyền, đó là thao tác thay đổi hệ thống và cần đi qua cơ chế điều khiển riêng với xác thực, phân quyền, điều kiện chính sách, kiểm tra kết quả và audit. Quyền xem dashboard không tự động mang lại quyền thực hiện những hành động này.
+A dashboard may integrate ticket creation or runbook links. If it includes functions to terminate sessions, lock accounts, or revoke privileges, those are system-modifying operations and must go through a separate control plane with authentication, authorization, policy conditions, result verification, and audit. Permission to view the dashboard does not automatically grant permission to perform these actions.
 
-Trạng thái “đã nhận xử lý” chỉ cho biết người phụ trách đã tiếp nhận. Trạng thái “đã đóng cảnh báo” không tự chứng minh vấn đề trên đích đã được khắc phục. Cần lưu riêng trạng thái hồ sơ xử lý và trạng thái kiểm soát kỹ thuật.
+An "acknowledged" status only indicates that an assignee has taken ownership. A "closed alert" status does not by itself prove the issue on the target has been remediated. Remediation ticket state and technical control state must be stored separately.
 
-## 12. Tình huống minh họa: phiên break-glass và nguồn log chậm
+## 12. Illustrative scenario: break-glass session and delayed log source
 
-Giả sử phạm vi là các tài nguyên thanh toán production. Tại 10:00, dashboard có:
+Suppose the scope is production payment resources. At 10:00, the dashboard shows:
 
-| Tín hiệu | Giá trị |
+| Signal | Value |
 | --- | --- |
-| Phiên tương tác đang được ghi nhận | 3 |
-| Phiên dùng tài khoản khẩn cấp | 1 |
-| Hồ sơ sự cố liên kết với lần dùng khẩn cấp | Chưa có |
-| Nguồn gateway | Cập nhật đến 09:59 |
-| Nguồn audit từ database đích | Cập nhật đến 09:43 |
-| Trạng thái ghi phiên khẩn cấp | Có sự kiện bắt đầu; artifact cuối chưa đến hạn kiểm tra |
+| Recorded interactive sessions | 3 |
+| Sessions using an emergency account | 1 |
+| Incident record linked to emergency usage | None yet |
+| Gateway source | Updated through 09:59 |
+| Audit source from target database | Updated through 09:43 |
+| Emergency session recording status | Start event present; final artifact not yet due for check |
 
-Cách đọc phù hợp là:
+The appropriate reading is:
 
-1. Có bằng chứng gateway ghi nhận sử dụng tài khoản khẩn cấp.
-2. Chưa có liên kết hồ sơ sự cố theo tiêu chí theo dõi.
-3. Chưa đủ dữ liệu audit đích từ sau 09:43 để kết luận toàn bộ thao tác.
-4. Phiên chưa kết thúc nên không đánh dấu artifact cuối bị thiếu chỉ vì chưa xuất hiện.
-5. Cần xử lý cả việc xác minh sử dụng khẩn cấp lẫn khôi phục khả năng quan sát.
+1. There is gateway evidence recording emergency account usage.
+2. There is no linked incident record per monitoring criteria yet.
+3. Target audit data since 09:43 is insufficient to conclude all actions taken.
+4. The session has not ended, so do not flag the final artifact as missing merely because it has not appeared yet.
+5. Both emergency usage verification and visibility restoration need action.
 
-Người trực mở chi tiết và thấy principal, resource, thời điểm bắt đầu, mã phiên, quy trình break-glass áp dụng và owner. Sau khi đối chiếu với người phụ trách, một hồ sơ sự cố hợp lệ được liên kết. Dashboard giữ lịch sử “thiếu liên kết tại 10:00” và ghi thời điểm bổ sung; không viết lại lịch sử như thể hồ sơ luôn hiện diện.
+The on-call operator opens the details and sees the principal, resource, start time, session ID, applicable break-glass procedure, and owner. After checking with the responsible person, a valid incident record is linked. The dashboard retains the history "missing link at 10:00" and records the timestamp when it was added; it does not rewrite history as if the record had always been present.
 
-Khi connector khôi phục, sự kiện đến muộn được liên kết vào timeline. Nếu phát hiện một hành động ngoài phạm vi xử lý được cho phép, đó là tín hiệu điều tra tiếp. Nếu mọi thao tác phù hợp, có thể ghi kết quả rà soát nhưng vẫn giữ sự cố mất độ mới dữ liệu trong hồ sơ vận hành.
+When the connector recovers, late-arriving events are linked into the timeline. If an action outside the permitted remediation scope is discovered, that is a signal for further investigation. If all operations are appropriate, the review outcome can be recorded while still keeping the data freshness outage in operational records.
 
-Sau khi phiên kết thúc, quy trình hậu kiểm xác nhận bằng chứng, việc thu hồi quyền và thay credential nếu chính sách yêu cầu. Dashboard chỉ chuyển từng kiểm soát sang đạt khi có dữ liệu chứng minh tương ứng.
+After the session ends, post-session review confirms the evidence, privilege revocation, and credential rotation if required by policy. The dashboard transitions each control to compliant only when corresponding supporting data arrives.
 
-Tình huống này cho thấy một chỉ số đơn lẻ không đủ. Phải kết hợp danh tính, mục đích, thời hạn quyền, hoạt động, bằng chứng và chất lượng dữ liệu.
+This scenario shows that a single metric is not enough. Identity, purpose, privilege validity, activity, evidence, and data quality must be combined.
 
-## 13. Phân quyền và bảo vệ thông tin trên dashboard
+## 13. Access control and protecting information on the dashboard
 
-Dashboard tập trung nhiều thông tin nhạy cảm: tài khoản quản trị, tài nguyên quan trọng, mô hình truy cập và bằng chứng hoạt động. Chính nó cũng cần được kiểm soát.
+A dashboard concentrates sensitive information: admin accounts, critical resources, access patterns, and activity evidence. It must itself be protected.
 
-Các nguyên tắc thiết kế gồm:
+Design principles include:
 
-- Phân quyền theo vai trò và phạm vi tài nguyên, thực thi ở phía dịch vụ dữ liệu.
-- Kiểm tra quyền lại khi truy xuất chi tiết, export hoặc bằng chứng; không chỉ ẩn nút trên giao diện.
-- Dùng định danh hoặc che bớt thông tin khi tên đầy đủ không cần cho quyết định.
-- Giữ secret ngoài log, cache, URL, export và nội dung tooltip.
-- Tách quyền xem metadata phiên khỏi quyền xem bản ghi phiên.
-- Audit truy cập dữ liệu nhạy cảm và các thao tác điều khiển.
-- Kiểm soát thời hạn, phạm vi và quyền tải các báo cáo được xuất.
+- Role- and resource-scope-based authorization, enforced at the data service layer.
+- Re-checking authorization when retrieving details, exports, or evidence; not just hiding UI buttons.
+- Using identifiers or masking information when full names are unnecessary for decisions.
+- Keeping secrets out of logs, caches, URLs, exports, and tooltip contents.
+- Separating permission to view session metadata from permission to view session recordings.
+- Auditing access to sensitive data and control operations.
+- Controlling expiration, scope, and download permissions of exported reports.
 
-Bộ lọc đơn vị trên giao diện không phải ranh giới phân quyền. Người dùng không được thay tham số API để xem dữ liệu của nhóm khác. Cache cũng phải tránh dùng chung kết quả có dữ liệu nhạy cảm giữa các phạm vi người xem.
+A unit filter on the UI is not an authorization boundary. Users must not be able to modify API parameters to view another team's data. Caching must also avoid sharing results containing sensitive data across viewer scopes.
 
-Liên kết bằng chứng nên dẫn tới dịch vụ kiểm tra quyền hiện tại, thay vì nhúng đường dẫn truy cập lâu dài có thể bị chia sẻ. Chính sách lưu trữ phải xét cả bằng chứng gốc lẫn dữ liệu tổng hợp, export và cache.
+Evidence links should point to a service that checks current permissions, rather than embedding long-lived access URLs that can be shared. Retention policies must cover raw evidence as well as aggregated data, exports, and caches.
 
-Không mặc định rằng người có quyền quản trị nền tảng dashboard phải có quyền xóa hoặc sửa hồ sơ audit. Tách trách nhiệm phù hợp giúp giảm khả năng một chủ thể vừa sử dụng quyền mạnh vừa tự che dấu hoạt động của mình.
+Do not assume that someone with dashboard platform administration rights should have permission to delete or modify audit records. Appropriate separation of duties reduces the risk of a single actor both using elevated privileges and hiding traces of their own activity.
 
-## 14. Lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-### 14.1. Dùng số hoạt động làm bằng chứng kiểm soát tốt
+### 14.1. Using activity counts as proof of good control
 
-Nhiều phiên được broker qua PAM cho thấy mức sử dụng kênh đó, nhưng không chứng minh không còn đường truy cập khác. Cần so sánh với dữ liệu đích hoặc biện pháp đối soát phù hợp để nhận diện hoạt động ngoài luồng.
+Many sessions brokered through PAM show usage of that channel, but do not prove no other access paths remain. Compare against target data or appropriate reconciliation measures to identify out-of-band activity.
 
-### 14.2. Tô xanh khi không có cảnh báo
+### 14.2. Turning green when there are no alerts
 
-Không có cảnh báo có thể do không có vi phạm, rule chưa bao phủ hoặc nguồn dữ liệu hỏng. Dashboard phải hiển thị đồng thời trạng thái kiểm soát và trạng thái dữ liệu.
+Zero alerts may mean no violations, uncovered rules, or broken data sources. The dashboard must display control status and data status simultaneously.
 
-### 14.3. Bỏ mẫu số và thay đổi phạm vi
+### 14.3. Omitting denominators and scope changes
 
-Tăng từ 80 lên 90 tài khoản quản lý có thể là tiến bộ, nhưng nếu inventory tăng từ 100 lên 150 thì độ phủ đã giảm từ 80% xuống 60%. Biểu đồ xu hướng cần hiển thị cả số tuyệt đối, tỷ lệ và biến động phạm vi.
+Increasing from 80 to 90 managed accounts may be progress, yet if the inventory grew from 100 to 150, coverage dropped from 80% to 60%. Trend charts must show absolute counts, ratios, and scope changes.
 
-### 14.4. Đánh đồng sự kiện với kết quả
+### 14.4. Equating events with outcomes
 
-Có yêu cầu cấp quyền không có nghĩa quyền đã được cấp. Có yêu cầu thu hồi không có nghĩa đích đã thu hồi. Có tác vụ rotation không có nghĩa credential mới đã được xác nhận. Chỉ số cần bám trạng thái và bằng chứng cụ thể.
+Having an entitlement request does not mean the privilege was granted. Having a revocation request does not mean the target revoked it. Having a rotation job does not mean the new credential was verified. Metrics must track concrete states and evidence.
 
-### 14.5. Biến ngoại lệ thành “đạt”
+### 14.5. Turning exceptions into "compliant"
 
-Ngoại lệ có hồ sơ là một dạng xử lý rủi ro, không phải bằng chứng kiểm soát đã được triển khai. Cần biểu diễn riêng số lượng, mức ảnh hưởng, owner và hạn ngoại lệ.
+A documented exception is a form of risk treatment, not evidence that a control is implemented. Display exception counts, impact severity, owners, and expiration dates separately.
 
-### 14.6. Chỉ có biểu đồ, thiếu đường xử lý
+### 14.6. Charts only, with no remediation path
 
-Một biểu đồ đẹp nhưng không tìm được đối tượng, không có owner và không truy được bằng chứng sẽ làm chậm xử lý. Mỗi nhóm phát hiện quan trọng cần có danh sách chi tiết và lối đi đến quy trình phụ trách.
+A nice chart where objects cannot be located, owners are missing, and evidence is unreachable slows down remediation. Each major finding group needs a detail list and a path to the responsible workflow.
 
-### 14.7. Tạo một điểm rủi ro không giải thích được
+### 14.7. Creating an unexplainable risk score
 
-Nếu dùng điểm tổng hợp, cần công bố yếu tố cấu thành và cho phép xem từng yếu tố. Không để một điểm trung bình che khuất một tài nguyên trọng yếu đang thiếu kiểm soát hoặc một nguồn dữ liệu đã mất.
+If using a composite score, publish its contributing factors and allow viewing each factor. Never let an average score hide a critical resource lacking controls or a lost data source.
 
-## 15. Thực hành thiết kế dashboard
+## 15. Dashboard design practice
 
-Dùng dữ liệu giả, không đưa credential hoặc bản ghi nhạy cảm thật vào bài tập.
+Use synthetic data; do not put real credentials or sensitive production records into the exercise.
 
-### Bước 1: Chốt người xem và phạm vi
+### Step 1: Lock in viewers and scope
 
-Chọn dashboard cho đội PAM quản lý production. Liệt kê những quyết định trong ca trực: ưu tiên lỗi thu hồi, rotation quá hạn, sử dụng break-glass và tài nguyên chưa được bao phủ.
+Choose a dashboard for the PAM team managing production. List shift decisions: prioritizing revocation failures, overdue rotations, break-glass usage, and uncovered resources.
 
-### Bước 2: Tạo snapshot minh họa
+### Step 2: Create an illustrative snapshot
 
-Giả sử có 120 tài khoản thuộc phạm vi:
+Suppose there are 120 in-scope accounts:
 
-- 96 tài khoản đã xác nhận được quản lý.
-- 14 tài khoản chưa được quản lý.
-- 10 tài khoản chưa xác định vì chưa đối soát dữ liệu.
-- Trong 120 tài khoản có 9 đối tượng thiếu owner hợp lệ.
-- Có 6 đối tượng đến hạn rotation trong kỳ; 4 đối tượng đạt tiêu chí hoàn tất, 1 thất bại và 1 chưa có kết quả.
+- 96 accounts confirmed managed.
+- 14 accounts unmanaged.
+- 10 accounts undetermined because data has not been reconciled.
+- Out of the 120 accounts, 9 objects lack a valid owner.
+- 6 objects were due for rotation in the period; 4 met completion criteria, 1 failed, and 1 has no result yet.
 
-Hai nhóm số liệu cuối là những góc nhìn khác của cùng tập dữ liệu, không phải các nhóm luôn loại trừ nhau. Không cộng 9 đối tượng thiếu owner vào 14 đối tượng chưa quản lý để suy ra tổng đối tượng lỗi.
+The last two sets of figures are different perspectives on the same dataset, not mutually exclusive groups. Do not add the 9 objects missing owners to the 14 unmanaged objects to derive a total number of failing objects.
 
-### Bước 3: Tính và đặt nhãn đúng
+### Step 3: Calculate and label accurately
 
-Các kết quả minh họa:
+Illustrative results:
 
 ```text
-Đã xác nhận quản lý:             96/120 = 80%
-Chưa quản lý:                   14/120 ≈ 11,7%
-Chưa xác định quản lý:           10/120 ≈ 8,3%
-Thiếu owner hợp lệ:               9/120 = 7,5%
-Rotation đạt trong tập đến hạn:     4/6 ≈ 66,7%
-Rotation chưa có kết quả:           1/6 ≈ 16,7%
+Confirmed managed:               96/120 = 80%
+Unmanaged:                       14/120 ≈ 11.7%
+Undetermined management:         10/120 ≈ 8.3%
+Missing valid owner:              9/120 = 7.5%
+Compliant rotation among due:       4/6 ≈ 66.7%
+Rotation without result yet:        1/6 ≈ 16.7%
 ```
 
-“Rotation đạt 66,7%” phải đi cùng cửa sổ kỳ đánh giá và điều kiện hoàn tất. Không đổi mẫu số sang toàn bộ 120 tài khoản, vì chỉ có 6 đối tượng đến hạn trong kỳ theo dữ liệu giả.
+"Compliant rotation 66.7%" must include the evaluation window and completion criteria. Do not change the denominator to all 120 accounts, because only 6 objects were due during the period in the synthetic data.
 
-### Bước 4: Thêm lỗi quan sát
+### Step 4: Add an observation failure
 
-Cho connector của một nhóm tài nguyên bị chậm. Xác định những thẻ nào chuyển sang suy giảm, những giá trị nào chỉ được giữ như dữ liệu gần nhất và những kết luận nào phải chuyển sang chưa xác định.
+Simulate a delayed connector for one resource group. Identify which cards shift to degraded, which values are held only as last-known data, and which conclusions must become undetermined.
 
-Thử cả trường hợp hệ thống không có hoạt động nhưng heartbeat vẫn bình thường để tránh báo mất nguồn sai.
+Also test the case where a system has no activity yet heartbeats remain healthy, to avoid false source-loss alerts.
 
-### Bước 5: Kiểm tra drill-down
+### Step 5: Test drill-down
 
-Chọn một rotation thất bại. Đảm bảo người có quyền xem có thể truy ra tài khoản, tài nguyên, owner, hạn, lần thực hiện, mã kết quả, tham chiếu bằng chứng và ticket.
+Select a failed rotation. Ensure authorized viewers can trace the account, resource, owner, deadline, execution attempt, result code, evidence reference, and ticket.
 
-Người ngoài phạm vi phải bị từ chối ở dịch vụ truy vấn chi tiết và export, kể cả khi họ biết định danh đối tượng.
+Out-of-scope users must be denied at the detail query and export service, even if they know the object identifier.
 
-### Bước 6: Kiểm tra một thay đổi theo thời gian
+### Step 6: Test a change over time
 
-Thêm 20 tài khoản mới vào inventory nhưng chưa đánh giá. Dashboard cần phản ánh mẫu số thay đổi và số lượng unknown tăng; biểu đồ không được diễn đạt biến động này như 20 lỗi kiểm soát đã được xác nhận.
+Add 20 new accounts to the inventory without evaluating them yet. The dashboard must reflect the changed denominator and increased unknown count; charts must not depict this change as 20 confirmed control failures.
 
-Kết quả bài tập nên gồm bản bố cục, định nghĩa chỉ số, schema dữ liệu tối thiểu, một timeline điều tra và ví dụ màn hình khi dữ liệu suy giảm.
+Exercise outputs should include a layout, metric definitions, minimal data schema, an investigation timeline, and a screen mockup under degraded data.
 
-## 16. Tiêu chí tự kiểm tra
+## 16. Self-check criteria
 
-Trước khi sử dụng một thiết kế dashboard, người học có thể tự đối chiếu:
+Before adopting a dashboard design, learners can verify against:
 
-- Mỗi thẻ số có đơn vị đếm, phạm vi, thời điểm và định nghĩa không?
-- Mẫu số lấy từ inventory thuộc diện quản lý hay chỉ từ nguồn PAM nhìn thấy?
-- Có phân biệt đạt, chưa đạt, ngoại lệ và chưa xác định không?
-- Có nhận diện principal thực sự khi dùng tài khoản chia sẻ không?
-- Quyền hết hạn được đánh giá bằng kết quả thu hồi hay chỉ bằng yêu cầu thu hồi?
-- Dữ liệu đến muộn hoặc trùng có làm sai số phiên và số đối tượng không?
-- Biểu đồ xu hướng có thể giải thích thay đổi inventory, chính sách và phạm vi không?
-- Dashboard có chỉ rõ nơi telemetry bị gián đoạn không?
-- Có thể đi từ phát hiện tới đối tượng, owner, bằng chứng và kết quả khắc phục không?
-- Phân quyền có được thực thi với truy vấn chi tiết, bằng chứng và export không?
+- Does every metric card have a counting unit, scope, timestamp, and definition?
+- Is the denominator taken from the managed-scope inventory or only from sources visible to PAM?
+- Are compliant, non-compliant, exception, and undetermined states distinguished?
+- Is the actual principal identified when shared accounts are used?
+- Are expired privileges evaluated by revocation outcome rather than revocation request alone?
+- Can late-arriving or duplicate data distort session and object counts?
+- Can trend charts explain changes in inventory, policy, and scope?
+- Does the dashboard clearly indicate where telemetry is interrupted?
+- Can one navigate from a finding to the object, owner, evidence, and remediation result?
+- Is authorization enforced on detail queries, evidence, and exports?
 
-Mục tiêu của privileged access dashboard là giúp tổ chức nhìn thấy trạng thái quyền đặc biệt trong đúng bối cảnh và chuyển những điểm cần chú ý thành công việc có người chịu trách nhiệm. Giá trị của nó đến từ định nghĩa chỉ số rõ ràng, dữ liệu có thể truy vết và việc biểu diễn trung thực giới hạn quan sát.
+The goal of a privileged access dashboard is to help an organization see the status of elevated privileges in proper context and turn items needing attention into work with clear ownership. Its value comes from unambiguous metric definitions, traceable data, and honest representation of observation limits.

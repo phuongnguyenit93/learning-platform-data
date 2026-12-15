@@ -1,356 +1,356 @@
-# Credential checkout trong quản lý credential đặc quyền
+# Credential Checkout in Privileged Credential Management
 
-## 1. Credential checkout là gì?
+## 1. What Is Credential Checkout?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), **credential checkout** là quy trình cho một chủ thể được xác định nhận hoặc sử dụng một credential được quản lý, trong phạm vi, điều kiện và thời gian đã được cho phép.
+In Privileged Access Management (PAM), **credential checkout** is the process by which an identified principal receives or uses a managed credential within an authorized scope, set of conditions, and time window.
 
-Checkout thường gắn với một tài khoản hoặc đối tượng credential trong vault. Hệ thống ghi nhận ai yêu cầu, tài nguyên nào được truy cập, mục đích, thời hạn và trách nhiệm kết thúc lượt sử dụng.
+Checkout is typically tied to an account or credential object in a vault. The system records who requested it, which resource is accessed, the purpose, the duration, and the responsibility for ending the usage session.
 
-Credential có thể được:
+A credential can be:
 
-- Hiển thị hoặc trả cho người dùng qua một kênh được bảo vệ.
-- Cấp cho workload qua API hoặc cơ chế tích hợp.
-- Sử dụng bởi gateway để mở phiên mà không đưa giá trị secret cho người yêu cầu.
-- Tạo tạm thời theo yêu cầu nếu issuer hoặc hệ thống đích hỗ trợ.
+- Displayed or returned to a user over a protected channel.
+- Issued to a workload via an API or integration mechanism.
+- Used by a gateway to open a session without exposing the secret value to the requester.
+- Generated temporarily on demand if the issuer or target system supports it.
 
-Không phải sản phẩm nào cũng gọi mọi mô hình trên là checkout. Bài học tập trung vào trách nhiệm kiểm soát khi credential được cấp hoặc sử dụng cho một công việc có phạm vi.
+Not every product calls all of the models above "checkout." This lesson focuses on control responsibilities when a credential is issued or used for a scoped task.
 
-Điểm đặc biệt của credential là có thể bị sao chép. **Check-in không chứng minh mọi bản sao đã được xóa; checkout hết hạn không tự chứng minh credential đã mất hiệu lực tại đích.** Cần có cơ chế vòng đời và bằng chứng tương ứng.
+A defining characteristic of a credential is that it can be copied. **Check-in does not prove that all copies have been deleted; an expired checkout does not by itself prove that the credential has lost validity at the target.** Corresponding lifecycle mechanisms and evidence are required.
 
-## 2. Những đối tượng cần tách rõ
+## 2. Objects That Must Be Clearly Separated
 
-| Đối tượng hoặc thao tác | Ý nghĩa | Điều không thể tự suy ra |
+| Object or operation | Meaning | What cannot be inferred automatically |
 |---|---|---|
-| Yêu cầu truy cập | Chủ thể đề nghị thực hiện công việc | Yêu cầu hợp lệ không đồng nghĩa đã được duyệt |
-| Phê duyệt | Quyết định cho phép theo thẩm quyền | Chưa chứng minh điều kiện tại thời điểm cấp vẫn còn đạt |
-| Quyền đủ điều kiện | Chủ thể có thể yêu cầu một loại truy cập | Chưa phải quyền sử dụng ngay |
-| Reservation | Giữ chỗ trong quá trình cấp theo thiết kế | Chưa chứng minh secret đã được bàn giao |
-| Checkout | Ghi nhận lượt cấp hoặc sử dụng credential | Chưa chứng minh tác vụ tại đích đã diễn ra |
-| Checkout lease | Trạng thái hoặc thời hạn của lượt sử dụng tại PAM | Chưa tự thực thi thời hạn credential tại đích |
-| Check-in | Yêu cầu hoặc ghi nhận kết thúc lượt sử dụng | Không chứng minh người dùng không giữ bản sao |
-| Rotation | Thay credential tại đúng nguồn quản lý | Không mặc định kết thúc mọi phiên đã mở |
-| Revocation | Làm mất quyền hoặc hiệu lực theo cơ chế tương ứng | Phải xác định lớp nào đã thực sự bị thu hồi |
+| Access request | A principal proposes performing a task | A valid request does not mean it has been approved |
+| Approval | An authorization decision under defined authority | Does not prove that conditions at issuance time are still met |
+| Eligible entitlement | A principal may request a type of access | Not yet immediate right to use |
+| Reservation | Reserving a slot during issuance by design | Does not prove the secret has been handed over |
+| Checkout | Recording a credential issuance or usage instance | Does not prove the task at the target has occurred |
+| Checkout lease | Status or duration of the usage instance in PAM | Does not itself enforce credential expiration at the target |
+| Check-in | Requesting or recording the end of a usage instance | Does not prove the user has not retained a copy |
+| Rotation | Changing the credential at the authoritative source | Does not by default terminate all open sessions |
+| Revocation | Invalidating access or validity via the corresponding mechanism | Must determine which layer was actually revoked |
 
-Một hệ thống dùng cùng một từ “lease” cho nhiều chức năng dễ gây nhầm. Cần đọc ý nghĩa của lease: nó là thời hạn giữ chỗ, thời hạn checkout, thời hạn tài khoản động hay chỉ là lịch tác vụ thu hồi.
+A system using the same word "lease" for multiple functions easily causes confusion. You must read the exact meaning of the lease: whether it is a reservation period, a checkout duration, a dynamic account lifetime, or merely a scheduled revocation task.
 
-Ví dụ, PAM ghi checkout 15 phút nhưng trả mật khẩu của một tài khoản local không có thời hạn tương ứng. Sau 15 phút, PAM có thể đánh dấu lượt mượn hết hạn; mật khẩu vẫn có thể dùng được nếu chưa có hành động tại đích.
+For example, PAM records a 15-minute checkout but returns the password of a local account that has no corresponding expiration. After 15 minutes, PAM may mark the checkout as expired; the password can still be used if no action has been taken at the target.
 
-## 3. Chọn hình thức cấp theo nhu cầu
+## 3. Choosing the Issuance Model Based on Need
 
-### 3.1. Tiết lộ credential cho người dùng
+### 3.1. Disclosing the Credential to the User
 
-Người dùng nhận giá trị secret để đăng nhập hoặc thực hiện một tác vụ được phép.
+The user receives the secret value to log in or perform an authorized task.
 
-Mô hình này cần thiết trong một số môi trường, nhưng làm tăng nơi có thể tồn tại bản sao: bộ nhớ client, clipboard, công cụ quản trị, dữ liệu chẩn đoán hoặc ghi chú của người dùng.
+This model is necessary in some environments, but it increases the places where copies may exist: client memory, clipboard, administrative tools, diagnostic data, or user notes.
 
-Các kiểm soát cần làm rõ:
+Controls that must be clarified:
 
-- Ai được quyền xem hoặc xuất secret.
-- Kênh nào được phép trả secret.
-- Có được lưu lại hoặc dùng ở nhiều đích không.
-- Khi nào phải đổi hoặc thu hồi credential.
-- Cách liên kết lượt checkout với hoạt động tại đích.
-- Điều gì xảy ra khi không xác định được secret đã được nhận hay chưa.
+- Who is authorized to view or export the secret.
+- Which channels are allowed to return the secret.
+- Whether it may be saved or used on multiple targets.
+- When the credential must be changed or revoked.
+- How to correlate the checkout instance with activity at the target.
+- What happens when it cannot be determined whether the secret was received.
 
-Không đưa secret vào email, ticket, tham số lệnh dễ quan sát hoặc log để làm bằng chứng đã bàn giao.
+Do not place secrets into emails, tickets, easily observable command arguments, or logs as proof of handover.
 
-### 3.2. Sử dụng credential qua gateway
+### 3.2. Using the Credential via a Gateway
 
-Gateway dùng credential để tạo kết nối, còn người dùng thao tác qua phiên được cho phép.
+The gateway uses the credential to establish a connection, while the user operates through an authorized session.
 
-Mô hình có thể giữ secret khỏi người dùng trong luồng đó và hỗ trợ giám sát phiên. Khả năng ghi nhận lệnh, truy vấn, màn hình hoặc truyền tệp phụ thuộc giao thức và thiết kế.
+This model can keep the secret away from the user in that flow and support session monitoring. The ability to record commands, queries, screens, or file transfers depends on the protocol and design.
 
-Không suy ra rằng người dùng không thể tiếp cận secret từ bất kỳ nguồn nào khác. Cũng không coi gateway là bằng chứng mọi đường đăng nhập trực tiếp đã được xử lý.
+Do not infer that the user cannot obtain the secret from any other source. Also do not treat a gateway as proof that all direct login paths have been addressed.
 
-### 3.3. Cấp cho workload
+### 3.3. Issuing to a Workload
 
-Workload cần được xác thực bằng danh tính riêng và được giới hạn tài nguyên, role, điều kiện cùng vòng đời phù hợp.
+A workload must be authenticated with its own identity and restricted to appropriate resources, roles, conditions, and lifecycle.
 
-Một API key dùng chung cho nhiều workload làm suy yếu quy trách nhiệm dù mọi yêu cầu đều đi qua endpoint checkout.
+An API key shared across multiple workloads weakens accountability even if every request passes through a checkout endpoint.
 
-Nếu có thể cấp credential ngắn hạn hoặc dùng danh tính liên kết phù hợp, có thể giảm phụ thuộc vào secret dài hạn. Tuy nhiên, khả năng đó cần được xác minh tại issuer, broker và đích; không phải thuộc tính mặc định của checkout.
+If short-lived credentials can be issued or an appropriate federated identity can be used, reliance on long-lived secrets can be reduced. However, that capability must be verified at the issuer, broker, and target; it is not a default property of checkout.
 
-| Hình thức | Ai có thể giữ credential rõ? | Trọng tâm kiểm soát |
+| Model | Who can hold the plaintext credential? | Primary control focus |
 |---|---|---|
-| Hiển thị hoặc trả secret | Người dùng và môi trường client | Phơi lộ, bản sao, thời gian và rotation |
-| Gateway dùng thay | Gateway và các thành phần liên quan | Đường phiên, quyền và giám sát |
-| API cho workload | Workload hoặc agent theo mô hình | Danh tính máy, scope, cache và vòng đời |
-| Cấp động | Thành phần nhận tùy thiết kế | Thời hạn thực tế, grant và thu hồi tại đích |
+| Display or return secret | User and client environment | Exposure, copies, duration, and rotation |
+| Gateway acts as proxy | Gateway and related components | Session path, permissions, and monitoring |
+| API for workload | Workload or agent depending on the model | Machine identity, scope, cache, and lifecycle |
+| Dynamic issuance | Receiving component depending on design | Actual lifetime, grants, and revocation at the target |
 
-## 4. Kiến trúc tham chiếu
+## 4. Reference Architecture
 
 ~~~mermaid
 flowchart LR
-    S["Người dùng hoặc workload"] -->|Danh tính và yêu cầu| P["PAM: xác thực và policy"]
-    A["Quyết định phê duyệt nếu cần"] --> P
-    P -->|Kiểm tra giữ chỗ và phạm vi| L["Sổ quản lý checkout"]
-    P -->|Đọc hoặc tạo credential| V["Vault, broker hoặc issuer"]
-    V -->|Credential theo quyết định| D["Kênh bàn giao hoặc gateway"]
-    D -->|Kết quả hoặc phiên| S
-    D -->|Kết nối theo mô hình| T["Hệ thống đích"]
-    S -.->|Nếu được phép dùng trực tiếp| T
-    L --> R["Điều phối check-in, hết hạn và thu hồi"]
-    R -->|Rotation, gỡ grant hoặc xử lý phiên| T
-    P --> E["Audit và giám sát"]
+    S["User or workload"] -->|Identity and request| P["PAM: authentication and policy"]
+    A["Approval decision if required"] --> P
+    P -->|Check reservation and scope| L["Checkout ledger"]
+    P -->|Read or generate credential| V["Vault, broker, or issuer"]
+    V -->|Credential per decision| D["Delivery channel or gateway"]
+    D -->|Result or session| S
+    D -->|Connect per model| T["Target system"]
+    S -.->|If direct use is permitted| T
+    L --> R["Coordinate check-in, expiration, and revocation"]
+    R -->|Rotation, grant removal, or session handling| T
+    P --> E["Audit and monitoring"]
     R --> E
     T --> E
 ~~~
 
-Sơ đồ là mô hình logic, không yêu cầu mỗi khối là một máy chủ riêng.
+The diagram is a logical model; it does not require each block to be a separate server.
 
-Các ranh giới cần xác định:
+Boundaries that must be defined:
 
-1. Chủ thể nào được yêu cầu, nhận, sử dụng hoặc quản trị credential.
-2. Nguồn nào có thẩm quyền cho trạng thái tài khoản và quyền.
-3. Sổ checkout bảo đảm điều gì khi nhiều yêu cầu đồng thời.
-4. Thành phần nào thực thi hết hạn và thu hồi tại đích.
-5. Những đường truy cập nào không đi qua PAM.
-6. Những bằng chứng nào được tạo ở PAM và ở hệ thống đích.
+1. Which principals are allowed to request, receive, use, or administer the credential.
+2. Which source is authoritative for account state and permissions.
+3. What the checkout ledger guarantees under concurrent requests.
+4. Which component enforces expiration and revocation at the target.
+5. Which access paths do not go through PAM.
+6. What evidence is generated in PAM and on the target system.
 
-Sổ checkout giúp điều phối và quy trách nhiệm. Nó không tự biến một tài khoản có quyền quản trị thường trực thành một tài khoản chỉ hoạt động trong thời gian checkout.
+The checkout ledger helps with coordination and accountability. It does not by itself turn an account with standing administrative privileges into an account that is only active during the checkout window.
 
-## 5. Kiểm kê trước khi bật checkout
+## 5. Inventory Before Enabling Checkout
 
-Đối tượng credential cần được gắn với định danh và nguồn quản lý rõ ràng.
+A credential object must be linked to a clear identifier and authoritative management source.
 
-| Nhóm dữ liệu | Nội dung cần biết |
+| Data group | Required information |
 |---|---|
-| Đối tượng | Credential ID, tài khoản, target ID và môi trường |
-| Nguồn xác thực | Local, directory, issuer, controller hoặc nguồn khác |
-| Quyền | Role, quyền hiệu lực và phạm vi hành động |
-| Owner | Người chịu trách nhiệm tài khoản và dịch vụ |
-| Consumer | Người dùng, ứng dụng, job hoặc công cụ đang dùng |
-| Phạm vi chia sẻ | Credential có dùng ở nhiều đích hay nhiều đối tượng vault không |
-| Vòng đời | Rotation, thu hồi, hết hạn và khả năng kiểm tra |
-| Phiên | Kết nối có thể tồn tại bao lâu sau khi xác thực |
-| Đường ngoài PAM | API, console, đăng nhập trực tiếp hoặc nguồn secret cũ |
-| Phục hồi | Phương án khi cấp, check-in hoặc rotation lỗi |
+| Object | Credential ID, account, target ID, and environment |
+| Authentication source | Local, directory, issuer, controller, or other source |
+| Permissions | Roles, effective permissions, and action scope |
+| Owner | Person or group accountable for the account and service |
+| Consumer | Users, applications, jobs, or tools currently using it |
+| Sharing scope | Whether the credential is used across multiple targets or multiple vault objects |
+| Lifecycle | Rotation, revocation, expiration, and verification capability |
+| Session | How long connections can persist after authentication |
+| Paths outside PAM | APIs, consoles, direct logins, or legacy secret sources |
+| Recovery | Plan when issuance, check-in, or rotation fails |
 
-Một tài khoản tập trung có thể đăng nhập nhiều thiết bị. Nếu nó được tạo thành nhiều đối tượng vault độc lập, mỗi đối tượng giữ một khóa checkout riêng có thể không bảo đảm độc quyền cho credential nền.
+A centralized account may be able to log into multiple devices. If it is modeled as multiple independent vault objects, each holding a separate checkout lock may fail to guarantee exclusivity for the underlying credential.
 
-Cần ánh xạ checkout tới đúng đơn vị cạnh tranh: tài khoản, credential hoặc tập đối tượng mà chính sách muốn kiểm soát. Tên hiển thị giống hoặc khác nhau không đủ để xác định đơn vị đó.
+Checkout must be mapped to the actual unit of contention: the account, credential, or object set that policy intends to control. Identical or differing display names are not enough to determine that unit.
 
-Không bật cơ chế rotation sau check-in cho một tài khoản dịch vụ trước khi biết các consumer. Một lượt sử dụng của người quản trị có thể vô tình làm hỏng công cụ backup đang dùng cùng mật khẩu.
+Do not enable post-check-in rotation for a service account before knowing its consumers. An administrator's usage session could inadvertently break a backup tool using the same password.
 
-## 6. Chính sách checkout và điều kiện cấp
+## 6. Checkout Policy and Issuance Conditions
 
-Một chính sách đủ rõ có thể mô tả:
-
-~~~text
-Chủ thể đã xác minh
-  → đối tượng credential và tài nguyên
-  → hành động được phép
-  → hình thức nhận hoặc sử dụng
-  → quyền hiệu lực tại đích
-  → điều kiện xác thực và phê duyệt
-  → giới hạn thời gian
-  → quy tắc đồng thời
-  → cách kết thúc và xử lý credential
-  → yêu cầu bằng chứng.
-~~~
-
-### 6.1. Tách quyền xem, sử dụng và quản trị
-
-Người được mở phiên không nhất thiết được xem mật khẩu. Người được xem metadata không nhất thiết được lấy secret. Người vận hành vault không mặc nhiên cần sử dụng credential production.
-
-Các quyền sửa policy, bỏ khóa checkout, gia hạn và cưỡng chế check-in cũng ảnh hưởng tới truy cập đặc quyền nên cần phạm vi và bằng chứng.
-
-### 6.2. Mục đích và ticket không tự là thẩm quyền
-
-Một request có lý do công việc và mã thay đổi giúp tạo bối cảnh. Chúng không thay thế việc kiểm tra danh tính, quyền, target và điều kiện.
-
-Nếu ticket là điều kiện chính sách, cần biết nguồn xác minh trạng thái và cách ràng buộc ticket với tài nguyên hoặc tác vụ. Không tin một chuỗi do client gửi chỉ vì nó có định dạng giống mã công việc.
-
-### 6.3. Phê duyệt có phạm vi
-
-Quyết định nên gắn với chủ thể, hành động, target, hình thức cấp, giới hạn thời gian và các điều kiện quan trọng.
-
-Nếu người dùng đổi phạm vi sau khi được duyệt, không được tự giữ quyết định cũ cho yêu cầu rộng hơn.
-
-Việc phê duyệt ràng buộc tới tài khoản hay một phiên bản credential cụ thể phụ thuộc chính sách. Cần xác định rõ để xử lý rotation xảy ra giữa lúc duyệt và lúc cấp.
-
-### 6.4. Đánh giá lại trước khi bàn giao
-
-Chủ thể có thể bị ngừng hiệu lực hoặc mất quyền sau khi được duyệt. Tài khoản đích có thể đang reconcile, nghi lộ hoặc không còn phù hợp.
-
-Vì vậy, approved không phải giấy phép dùng vô thời hạn. Trước khi cấp và khi renew nếu có, cần kiểm tra những điều kiện mà policy yêu cầu còn hiệu lực.
-
-## 7. Checkout độc quyền và đồng thời
-
-### 7.1. Độc quyền ở PAM khác độc quyền tại đích
-
-**Exclusive checkout** thường nhằm giới hạn một lượt sử dụng đang có hiệu lực trong phạm vi được quản lý. Nó có thể giảm xung đột và hỗ trợ quy trách nhiệm.
-
-Tuy nhiên, một người đã lấy mật khẩu trước đó vẫn có thể thử dùng bản sao ngoài PAM. Một consumer khác hoặc một phiên cũ có thể tiếp tục hoạt động.
-
-Do đó, không nói “chỉ một người có thể đăng nhập” nếu hệ thống chỉ giữ một khóa logic trong sổ checkout. Muốn có giới hạn tương ứng tại đích cần cơ chế bổ sung được hỗ trợ và xác minh.
-
-### 7.2. Giữ chỗ phải xử lý yêu cầu đồng thời
-
-Hai instance PAM không nên cùng kiểm tra “đang rảnh” rồi đều cấp cùng một slot độc quyền.
-
-Cần cơ chế cập nhật nhất quán trong phạm vi sổ quản lý, như một thao tác giữ chỗ nguyên tử hoặc điều kiện phiên bản phù hợp với kiến trúc.
+A sufficiently clear policy can describe:
 
 ~~~text
-Yêu cầu A và B cùng tới
-  → cả hai tham chiếu cùng đơn vị cạnh tranh
-  → chỉ một yêu cầu giữ được slot theo policy
-  → yêu cầu còn lại chờ hoặc bị từ chối có lý do.
+Verified principal
+  → credential object and resource
+  → permitted action
+  → delivery or usage mode
+  → effective permissions at target
+  → authentication and approval conditions
+  → time limits
+  → concurrency rules
+  → termination and credential handling method
+  → evidence requirements.
 ~~~
 
-Một mutex chỉ nằm trong bộ nhớ của một instance chưa đủ cho nhiều instance nếu không có cơ chế phối hợp phù hợp.
+### 6.1. Separating View, Use, and Administration Permissions
 
-### 7.3. Phân biệt thời hạn giữ chỗ và thời hạn checkout
+Someone permitted to open a session does not necessarily get to view the password. Someone permitted to view metadata does not necessarily get to retrieve the secret. A vault operator does not by default need to use production credentials.
 
-Một reservation ngắn có thể tránh việc giữ slot vô hạn khi luồng cấp bị dừng. Nhưng giải phóng reservation không chứng minh credential chưa bị bàn giao.
+Permissions to modify policies, release checkout locks, extend durations, and force check-in also affect privileged access and therefore require scoping and evidence.
 
-Nếu lỗi xảy ra ở ranh giới trả secret, cần theo dõi khả năng secret đã phơi lộ trước khi cấp lại hoặc đổi trạng thái.
+### 6.2. Purpose and Ticket Are Not Authority by Themselves
 
-Không giữ slot vô thời hạn trong lúc chờ phê duyệt nếu thiết kế không cần điều đó. Cách lấy slot và thời điểm lấy phải phù hợp luồng nghiệp vụ và điều kiện đồng thời.
+A request with a business justification and change ID provides context. They do not replace checking identity, permissions, target, and conditions.
 
-### 7.4. Thả slot không đồng nghĩa credential an toàn để cấp tiếp
+If a ticket is a policy condition, you must know the authoritative source for verifying its status and how the ticket is bound to the resource or task. Do not trust a client-supplied string merely because it matches a work-item ID format.
 
-Nếu policy hứa mỗi lượt dùng có credential riêng hoặc rotation sau sử dụng, slot không nên được coi là sẵn sàng chỉ vì checkout cũ đã hết hạn trên giao diện.
+### 6.3. Scoped Approval
 
-Cần biết rotation hoặc thu hồi đã được xác minh chưa. Nếu policy cho phép dùng lại cùng credential, giới hạn về quy trách nhiệm và bản sao vẫn phải được ghi nhận rõ.
+Decisions should be bound to the principal, action, target, delivery mode, time limit, and key conditions.
 
-## 8. Quản lý trạng thái theo từng trách nhiệm
+If a user changes the scope after approval, the old decision must not automatically carry over to the broader request.
 
-Không nên dùng một trường “checked out” để thay thế mọi trạng thái liên quan.
+Whether an approval is bound to an account or a specific credential version depends on policy. This must be clearly defined to handle rotations that occur between approval and issuance.
 
-### 8.1. Các chiều trạng thái
+### 6.4. Re-evaluation Before Handover
 
-| Chiều | Ví dụ trạng thái | Câu hỏi cần trả lời |
+A principal may be deactivated or lose permissions after approval. The target account may be undergoing reconciliation, suspected of compromise, or no longer eligible.
+
+Therefore, "approved" is not an indefinite license to use. Before issuance, and upon renewal if applicable, conditions required by policy must be checked to ensure they are still valid.
+
+## 7. Exclusive and Concurrent Checkout
+
+### 7.1. Exclusivity in PAM Differs from Exclusivity at the Target
+
+**Exclusive checkout** typically aims to limit usage to a single active instance within the managed scope. It can reduce conflicts and support accountability.
+
+However, someone who previously retrieved the password may still attempt to use a copy outside PAM. Another consumer or an old session may continue operating.
+
+Therefore, do not claim "only one person can log in" if the system only holds a logical lock in the checkout ledger. Achieving a corresponding limit at the target requires additional supported and verified mechanisms.
+
+### 7.2. Reservation Must Handle Concurrent Requests
+
+Two PAM instances must not simultaneously check "available" and both grant the same exclusive slot.
+
+A consistent update mechanism is needed within the scope of the management ledger, such as an atomic reservation operation or a version condition appropriate to the architecture.
+
+~~~text
+Requests A and B arrive together
+  → both reference the same unit of contention
+  → only one request secures the slot per policy
+  → the remaining request waits or is rejected with a reason.
+~~~
+
+An in-memory mutex within a single instance is not sufficient across multiple instances without an appropriate coordination mechanism.
+
+### 7.3. Distinguishing Reservation Duration from Checkout Duration
+
+A short reservation can prevent holding a slot indefinitely when an issuance flow stalls. However, releasing a reservation does not prove that the credential was not handed over.
+
+If an error occurs at the secret return boundary, the possibility that the secret was exposed must be tracked before re-issuing or changing state.
+
+Do not hold a slot indefinitely while waiting for approval if the design does not require it. How and when the slot is acquired must match the business flow and concurrency conditions.
+
+### 7.4. Releasing a Slot Does Not Mean the Credential Is Safe to Re-issue
+
+If policy promises a dedicated credential per use or rotation after use, the slot should not be considered ready merely because the previous checkout expired in the UI.
+
+You must know whether rotation or revocation has been verified. If policy permits reusing the same credential, limitations regarding accountability and copies must still be clearly documented.
+
+## 8. Managing State by Each Responsibility
+
+A single `"checked out"` field should not replace all related states.
+
+### 8.1. State Dimensions
+
+| Dimension | Example states | Question to answer |
 |---|---|---|
-| Quyết định | Chờ duyệt, từ chối, được duyệt | Yêu cầu có thẩm quyền không? |
-| Lượt checkout | Giữ chỗ, đang hoạt động, hết hạn, được trả, bị thu hồi | PAM đang quản lý lượt sử dụng ra sao? |
-| Bàn giao | Chưa bắt đầu, đã thử trả, được xác nhận theo cơ chế, không xác định | Secret có thể đã được cấp chưa? |
-| Credential tại đích | Còn hiệu lực, mất hiệu lực, chưa xác minh | Có còn dùng để xác thực được không? |
-| Rotation hoặc cleanup | Chờ, đang chạy, đã xác minh, lỗi | Biện pháp kết thúc đã thực thi chưa? |
-| Phiên | Đang mở, đã đóng, không quan sát được | Hoạt động đã xác thực còn tiếp diễn không? |
+| Decision | Pending approval, denied, approved | Does the request have authority? |
+| Checkout instance | Reserved, active, expired, returned, revoked | How is PAM managing the usage instance? |
+| Handover | Not started, return attempted, confirmed per mechanism, unknown | Could the secret already have been issued? |
+| Credential at target | Valid, invalid, unverified | Can it still be used to authenticate? |
+| Rotation or cleanup | Pending, running, verified, failed | Have the termination measures executed? |
+| Session | Open, closed, unobservable | Is authenticated activity still ongoing? |
 
-Một lượt checkout có thể hết hạn trong khi credential còn dùng được và phiên vẫn mở. Đó là trạng thái cần xử lý, không phải mâu thuẫn dữ liệu có thể xóa đi bằng cách đổi nhãn.
+A checkout instance can expire while the credential remains usable and the session remains open. That is a state that must be handled, not a data inconsistency that can be erased by changing a label.
 
-### 8.2. Luồng logic minh họa
-
-~~~text
-Yêu cầu
-  → được phép theo policy
-  → giữ chỗ theo quy tắc đồng thời
-  → chuẩn bị và bàn giao
-  → checkout đang hoạt động
-  → check-in, hết hạn hoặc thu hồi
-  → xử lý credential, grant và phiên theo policy
-  → xác minh kết quả kết thúc.
-~~~
-
-Các lỗi có thể xảy ra giữa mọi bước. Cần giữ được trạng thái pending hoặc unknown để tác vụ phục hồi tiếp tục đúng phạm vi.
-
-### 8.3. Đóng lượt sử dụng và đóng cleanup
-
-Có thể cần ghi riêng:
+### 8.2. Illustrative Logical Flow
 
 ~~~text
-Người dùng đã yêu cầu trả credential.
-Checkout không được gia hạn thêm.
-Rotation còn chờ xác minh.
-Phiên đang được xử lý.
-Đối tượng chưa sẵn sàng cho lượt cấp tiếp theo theo policy.
+Request
+  → permitted by policy
+  → reserve slot per concurrency rules
+  → prepare and hand over
+  → checkout active
+  → check-in, expiration, or revocation
+  → handle credential, grant, and session per policy
+  → verify termination outcome.
 ~~~
 
-Không ghi “đã thu hồi hoàn toàn” nếu chỉ mới nhận check-in. Bản ghi kết thúc cần tương xứng với các kết quả đã quan sát.
+Failures can occur between any steps. Pending or unknown states must be preserved so recovery tasks can resume with the proper scope.
 
-## 9. Thời hạn checkout, TTL và gia hạn
+### 8.3. Closing Usage vs. Closing Cleanup
 
-### 9.1. Phân biệt các thời hạn
+It may be necessary to record separately:
 
-| Thời hạn | Ý nghĩa |
+~~~text
+User has requested credential return.
+Checkout cannot be renewed further.
+Rotation pending verification.
+Session is being terminated.
+Object is not yet ready for the next issuance per policy.
+~~~
+
+Do not record "fully revoked" if only a check-in was received. Closure records must correspond to the observed outcomes.
+
+## 9. Checkout Duration, TTL, and Renewal
+
+### 9.1. Distinguishing Timeouts and Lifetimes
+
+| Lifetime | Meaning |
 |---|---|
-| Cửa sổ được phê duyệt | Khoảng yêu cầu được phép thực hiện theo quyết định |
-| Reservation timeout | Khoảng giữ chỗ trước hoặc trong khi cấp |
-| Checkout duration | Khoảng PAM cho phép lượt sử dụng |
-| Thời hạn của credential | Khoảng credential được đích chấp nhận theo cơ chế tương ứng |
-| Thời hạn token bàn giao | Khoảng có thể lấy hoặc mở phản hồi theo thiết kế |
-| Thời hạn grant | Khoảng quyền được gán tại nguồn ủy quyền |
-| Tuổi phiên | Khoảng kết nối đã xác thực tiếp tục tồn tại |
+| Approved window | Interval during which the request is allowed to execute per decision |
+| Reservation timeout | Interval for holding a slot before or during issuance |
+| Checkout duration | Interval PAM permits the usage instance |
+| Credential lifetime | Interval the credential is accepted by the target per the corresponding mechanism |
+| Delivery token lifetime | Interval during which the response can be retrieved or opened by design |
+| Grant lifetime | Interval the permission is assigned at the authorization source |
+| Session age | Interval an authenticated connection continues to exist |
 
-Token bàn giao hết hạn không làm một mật khẩu đã nhận mất hiệu lực. Checkout hết hạn cũng không tự đóng kết nối SSH, cơ sở dữ liệu hoặc giao diện quản trị.
+An expired delivery token does not invalidate a password already received. An expired checkout also does not automatically close an SSH, database, or administrative UI connection.
 
-### 9.2. Thời điểm bắt đầu phải được định nghĩa
+### 9.2. Start Time Must Be Defined
 
-Thời lượng checkout có thể tính từ lúc slot được cấp, lúc credential sẵn sàng hoặc một mốc được thiết kế khác.
+Checkout duration may be calculated from when the slot is granted, when the credential is ready, or another designed milestone.
 
-Cần tránh trường hợp thời gian chờ phê duyệt đã tiêu hết cửa sổ nhưng hệ thống vẫn cấp secret. Mốc bắt đầu, kết thúc và giới hạn tuyệt đối phải được kiểm tra trước bàn giao.
+Avoid scenarios where waiting for approval consumes the entire window yet the system still issues the secret. Start time, end time, and absolute limits must be checked prior to handover.
 
-Các quyết định thời gian cần nguồn thời gian phù hợp và cách xử lý sai lệch. Log nên giữ thời điểm đủ rõ để liên kết sự kiện, không dựa vào đồng hồ tùy ý của client.
+Time-based decisions require an appropriate time source and clock-skew handling. Logs should retain clear timestamps to correlate events rather than relying on an arbitrary client clock.
 
-### 9.3. Gia hạn không chỉ là sửa expires_at
+### 9.3. Renewal Is Not Just Modifying `expires_at`
 
-Một yêu cầu gia hạn có thể cần kiểm tra lại:
+A renewal request may need to re-verify:
 
-- Danh tính và trạng thái chủ thể.
-- Quyền đủ điều kiện.
-- Cửa sổ hoặc giới hạn phê duyệt.
-- Tình trạng tài khoản, credential và tài nguyên.
-- Xung đột với các lượt sử dụng khác.
-- Thời gian tồn tại tối đa theo policy.
-- Các sự kiện nghi ngờ hoặc điều kiện thu hồi.
+- Principal identity and status.
+- Eligible entitlements.
+- Approved window or limits.
+- Status of the account, credential, and resource.
+- Conflicts with other usage instances.
+- Maximum lifetime per policy.
+- Suspicious events or revocation conditions.
 
-Nếu gia hạn vượt quyết định đã có, cần quyết định mới theo thẩm quyền. Không dùng vòng renew để biến một lượt truy cập tạm thành quyền thường trực.
+If a renewal exceeds the existing decision, a new decision under proper authority is required. Do not use a renewal loop to turn temporary access into standing privilege.
 
-### 9.4. Hết hạn cần tác vụ có thể thực thi
+### 9.4. Expiration Requires Executable Tasks
 
-Cần xác định tác vụ nào chạy khi hết hạn, ai chịu trách nhiệm, cách thử lại và bằng chứng hoàn tất.
+You must define which tasks run on expiration, who is responsible, retry behavior, and completion evidence.
 
-Nếu rotation hoặc gỡ grant thất bại, trạng thái checkout vẫn phải thể hiện phần xử lý còn tồn tại. Không tự kéo dài thời hạn chỉ để tránh một cảnh báo quá hạn.
+If rotation or grant removal fails, the checkout state must still reflect the remaining pending work. Do not automatically extend the duration merely to avoid an overdue alert.
 
-## 10. Quy trình checkout tham chiếu
+## 10. Reference Checkout Workflow
 
-### Bước 1: Xác định chủ thể và yêu cầu
+### Step 1: Identify Principal and Request
 
-Xác minh danh tính người dùng hoặc workload. Phân giải target, tài khoản, action và hình thức cấp từ nguồn được quản lý.
+Verify the user or workload identity. Resolve the target, account, action, and delivery mode from managed sources.
 
-Không nhận đường dẫn secret tùy ý rồi dùng quyền dịch vụ rộng để đọc theo yêu cầu của client.
+Do not accept an arbitrary secret path and use broad service privileges to read it on the client's behalf.
 
-### Bước 2: Đánh giá policy
+### Step 2: Evaluate Policy
 
-Kiểm tra quyền, điều kiện xác thực, mục đích, thời hạn và phê duyệt nếu có. Xác nhận không có thay đổi làm quyết định cũ không còn áp dụng.
+Check permissions, authentication conditions, purpose, duration, and approval if applicable. Confirm no changes have rendered the old decision inapplicable.
 
-### Bước 3: Giữ slot hoặc kiểm tra đồng thời
+### Step 3: Reserve Slot or Check Concurrency
 
-Thực hiện theo đơn vị cạnh tranh thực tế. Kiểm tra tài khoản không đang rotation, reconcile hoặc ở trạng thái cấm cấp theo policy.
+Operate on the actual unit of contention. Verify the account is not undergoing rotation, reconciliation, or in a state barred from issuance by policy.
 
-### Bước 4: Chuẩn bị credential
+### Step 4: Prepare Credential
 
-Đọc phiên bản phù hợp hoặc cấp credential động. Xác định thời hạn, grant và nguồn thực thi vòng đời nếu mô hình có các thành phần đó.
+Read the appropriate version or issue a dynamic credential. Determine the lifetime, grant, and lifecycle enforcement source if the model includes those components.
 
-Nếu không xác minh được trạng thái credential, xử lý theo policy thay vì mặc định secret trong vault luôn dùng được.
+If credential status cannot be verified, handle according to policy rather than assuming the secret in the vault always works.
 
-### Bước 5: Lưu trạng thái và bằng chứng cần thiết
+### Step 5: Persist Required State and Evidence
 
-Ghi checkout ID, subject, target, policy, credential version hoặc tham chiếu, thời hạn và trạng thái bàn giao phù hợp.
+Record checkout ID, subject, target, policy, credential version or reference, duration, and appropriate handover status.
 
-Mức bền vững cần đạt trước khi cấp là một yêu cầu thiết kế. Nếu audit là điều kiện bắt buộc, phải có phương án khi không thể ghi bằng chứng. Việc trả lỗi chưa tự xử lý credential động đã được tạo.
+The level of durability required before issuance is a design requirement. If auditing is a mandatory precondition, there must be a plan when evidence cannot be written. Returning an error does not itself clean up a dynamic credential that was already created.
 
-### Bước 6: Bàn giao hoặc mở phiên
+### Step 6: Hand Over or Open Session
 
-Dùng kênh được bảo vệ và xác minh đúng bên nhận hoặc máy chủ. Không log giá trị secret hoặc đưa secret vào địa chỉ URL dễ bị lưu lại.
+Use a protected channel and verify the correct recipient or host. Do not log secret values or place secrets in URLs where they can easily be saved.
 
-Nếu đi qua gateway, liên kết checkout với session ID trong phạm vi cơ chế hỗ trợ.
+If routing through a gateway, correlate the checkout with the session ID within the bounds of supported mechanisms.
 
-### Bước 7: Theo dõi lượt sử dụng
+### Step 7: Track Usage
 
-Quản lý gia hạn, check-in, hết hạn và thu hồi. Nối dữ liệu với log tại đích để nhận diện hành động ngoài phạm vi hoặc việc dùng sau thời hạn.
+Manage renewal, check-in, expiration, and revocation. Correlate data with target logs to detect out-of-scope actions or post-expiration usage.
 
-### Bước 8: Kết thúc và xác minh
+### Step 8: Terminate and Verify
 
-Thực hiện xử lý credential, grant và phiên theo policy. Chỉ ghi kết quả thu hồi tương ứng khi có bằng chứng tại lớp liên quan.
+Handle the credential, grant, and session per policy. Record the corresponding revocation outcome only when evidence exists at the relevant layer.
 
-## 11. API, retry và bàn giao không xác định
+## 11. API, Retries, and Uncertain Handover
 
-Các cấu trúc sau là giả mã, không phải API của sản phẩm cụ thể. Định danh và thời hạn là dữ liệu minh họa.
+The following structures are pseudocode, not the API of a specific product. Identifiers and durations are illustrative data.
 
-### 11.1. Yêu cầu checkout
+### 11.1. Checkout Request
 
 ~~~json
 {
@@ -364,11 +364,11 @@ Các cấu trúc sau là giả mã, không phải API của sản phẩm cụ th
 }
 ~~~
 
-Thời lượng 900 giây chỉ minh họa. Policy và khả năng hệ thống quyết định giới hạn thật.
+The 900-second duration is illustrative only. Policy and system capabilities determine actual limits.
 
-Các thuộc tính do client gửi là yêu cầu, không phải bằng chứng rằng client được phép dùng action, target hoặc delivery mode đó.
+Client-submitted attributes are requests, not proof that the client is authorized to use that action, target, or delivery mode.
 
-### 11.2. Metadata trả về
+### 11.2. Returned Metadata
 
 ~~~json
 {
@@ -383,167 +383,167 @@ Các thuộc tính do client gửi là yêu cầu, không phải bằng chứng 
 }
 ~~~
 
-Ví dụ không trả giá trị secret. Trường lease_state không được dùng thay bằng chứng credential tại đích đã có cùng thời hạn.
+The example does not return a secret value. The `lease_state` field must not be used as a substitute for proof that the credential at the target shares the same expiration.
 
-### 11.3. Timeout không chứng minh chưa cấp
+### 11.3. Timeout Does Not Prove Non-Issuance
 
-PAM có thể đã ghi trạng thái, tạo credential hoặc gửi phản hồi nhưng client không nhận được kết quả rõ ràng.
+PAM may have recorded state, generated a credential, or sent a response while the client did not receive a clear result.
 
-Cần có cách tra cứu và đối soát theo checkout ID hoặc request ID. Request ID phải được ràng buộc với danh tính, nội dung và ngữ cảnh; không được trở thành cách đọc lại kết quả của người khác.
+There must be a way to look up and reconcile by checkout ID or request ID. Request IDs must be bound to identity, content, and context; they must not become a way to read someone else's results.
 
-Một ACK hoặc sự kiện gửi phản hồi có thể giúp vận hành, nhưng không chứng minh con người đã xem secret hoặc không giữ bản sao. Bằng chứng cần mô tả đúng điều được quan sát.
+An ACK or response-sent event can aid operations, but it does not prove a human viewed the secret or did not retain a copy. Evidence must accurately describe what was observed.
 
-### 11.4. Retry không được tự cấp thêm quyền
+### 11.4. Retries Must Not Automatically Grant Additional Access
 
-Hệ thống cần quy định yêu cầu lặp trả trạng thái cũ, mở lại luồng hay tạo lượt mới trong điều kiện nào.
+The system must specify under what conditions repeated requests return the old state, reopen the flow, or create a new instance.
 
-Không tự trả secret sau khi lượt checkout đã được trả hoặc thu hồi chỉ vì client dùng lại request ID cũ.
+Do not automatically return the secret after a checkout has been returned or revoked merely because the client reused an old request ID.
 
-Tính lặp an toàn phải được thiết kế cho từng hành động. Một mã yêu cầu không tự làm issuer hoặc hệ thống đích hỗ trợ chống tạo trùng tài khoản.
+Safe idempotency must be designed per action. A request ID does not automatically make an issuer or target system prevent duplicate account creation.
 
-### 11.5. Khi cấp động nhưng không bàn giao được
+### 11.5. When Dynamic Issuance Succeeds but Handover Fails
 
-Có thể tồn tại tài khoản hoặc token đã tạo mà client chưa dùng. Cần theo dõi và thu hồi hoặc đối soát theo vòng đời.
+A created account or token may exist that the client has not used. It must be tracked and revoked or reconciled according to its lifecycle.
 
-Không bỏ quên đối tượng tại đích chỉ vì request trên PAM được đánh dấu failed.
+Do not abandon an object at the target merely because the request in PAM was marked failed.
 
-## 12. Check-in và rotation sau sử dụng
+## 12. Check-in and Post-Usage Rotation
 
-### 12.1. Check-in là một tín hiệu kết thúc
+### 12.1. Check-in Is a Termination Signal
 
-Người dùng hoặc workload có thể check-in khi xong việc. Hệ thống cũng có thể kết thúc lượt theo thời gian hoặc quyết định thu hồi.
+A user or workload can check in when finished. The system can also terminate the instance upon expiration or a revocation decision.
 
-Check-in cần xác minh chủ thể được phép thực hiện và lượt đang ở trạng thái nào. Người quản trị cưỡng chế check-in phải có quyền và bằng chứng riêng.
+Check-in must verify which principal is allowed to perform it and what state the instance is in. An administrator forcing check-in must have separate permissions and evidence.
 
-Một lời xác nhận “đã xóa secret” không chứng minh mọi bản sao trên client, clipboard hoặc hệ thống chẩn đoán đã biến mất.
+A confirmation saying "secret deleted" does not prove every copy on the client, clipboard, or diagnostic systems is gone.
 
-### 12.2. Rotation cần được thực thi tại đúng nguồn
+### 12.2. Rotation Must Execute at the Authoritative Source
 
-Một luồng có thể là:
+A flow might look like:
 
 ~~~text
-Nhận tín hiệu kết thúc
-  → chặn renew hoặc cấp tiếp theo policy
-  → xử lý các phiên cần kết thúc
-  → thay hoặc thu hồi credential ở đúng nguồn
-  → cập nhật trạng thái vault
-  → cập nhật consumer trong phạm vi
-  → xác minh bằng cơ chế phù hợp
-  → ghi kết quả cleanup.
+Receive termination signal
+  → block further renewal or issuance per policy
+  → handle sessions requiring termination
+  → change or revoke credential at the authoritative source
+  → update vault state
+  → update in-scope consumers
+  → verify via appropriate mechanism
+  → record cleanup outcome.
 ~~~
 
-Thứ tự cụ thể phụ thuộc nền tảng và mục tiêu. Không mặc định có một thứ tự áp dụng được cho mọi tài khoản.
+The exact order depends on the platform and target. Do not assume a single sequence applies to all accounts.
 
-Đổi mật khẩu tài khoản directory có thể ảnh hưởng nhiều đích. Thay private key trong vault không tự gỡ public key cũ. Thu hồi token cần được issuer hoặc đích thực thi theo khả năng.
+Changing a directory account password can affect multiple targets. Replacing a private key in the vault does not automatically remove the old public key. Token revocation must be enforced by the issuer or target according to its capabilities.
 
-### 12.3. Rotation thất bại
+### 12.3. Rotation Failure
 
-Nếu đích đã đổi nhưng vault chưa cập nhật, có thể phát sinh mất đồng bộ. Nếu tác vụ timeout, có thể chưa biết thay đổi đã áp dụng chưa.
+If the target changed but the vault has not updated, desynchronization can occur. If the task times out, it may be unknown whether the change was applied.
 
-Cần dừng retry thiếu kiểm soát, đối soát, dùng phương án reconcile hoặc phục hồi được cho phép và ghi trạng thái chưa hoàn tất.
+Stop uncontrolled retries, reconcile, use an authorized reconciliation or recovery method, and record the incomplete state.
 
-Không đánh dấu credential sẵn sàng chỉ vì checkout trước đã hết hạn hoặc người dùng đã bấm trả.
+Do not mark a credential as ready merely because the previous checkout expired or the user clicked return.
 
-### 12.4. Rotation không tự đóng phiên
+### 12.4. Rotation Does Not Automatically Close Sessions
 
-Phiên đã xác thực có thể tiếp tục sau khi credential đổi. Cần xác định tác vụ kết thúc phiên hoặc giới hạn tuổi phiên khi mục tiêu yêu cầu.
+Authenticated sessions can persist after a credential changes. You must define session termination tasks or session age limits when required by the objective.
 
-Nếu người dùng đã thực hiện thay đổi bền vững như tạo khóa, tài khoản hoặc grant khác, rotation credential ban đầu không tự loại bỏ những thay đổi đó.
+If the user made persistent changes such as creating keys, accounts, or other grants, rotating the initial credential does not automatically remove those changes.
 
-## 13. Tài khoản dịch vụ và consumer dùng chung
+## 13. Service Accounts and Shared Consumers
 
-### 13.1. Không áp dụng luồng con người một cách máy móc
+### 13.1. Do Not Mechanically Apply Human Workflows
 
-Một tài khoản dịch vụ có thể được dùng liên tục bởi nhiều instance. Rotation theo mỗi check-in của một người có thể làm các consumer bị lỗi.
+A service account may be used continuously by multiple instances. Rotating on every human check-in can break consumers.
 
-Cần biết:
+You need to know:
 
-- Ai là owner dịch vụ.
-- Những workload nào dùng credential.
-- Consumer lấy secret lúc khởi động hay refresh được.
-- Có cache hoặc connection pool không.
-- Có hỗ trợ chuyển đổi credential an toàn không.
-- Có thể tách tài khoản quản trị tương tác khỏi tài khoản runtime không.
+- Who the service owner is.
+- Which workloads use the credential.
+- Whether consumers read the secret at startup or can refresh it.
+- Whether caches or connection pools exist.
+- Whether safe credential cutover is supported.
+- Whether interactive administrative accounts can be separated from runtime accounts.
 
-Quyền checkout cho con người và quyền lấy secret cho workload nên được thiết kế theo nhu cầu riêng.
+Checkout permissions for humans and secret-retrieval permissions for workloads should be designed according to their distinct needs.
 
-### 13.2. Credential dài hạn và ngắn hạn có hành vi khác nhau
+### 13.2. Long-Lived and Short-Lived Credentials Behave Differently
 
-Credential động có thể cho mỗi workload hoặc lần chạy một principal riêng, nếu nền tảng hỗ trợ. Điều đó có thể cải thiện quy trách nhiệm và thu hồi theo phạm vi.
+Dynamic credentials can give each workload or run a distinct principal, if the platform supports it. This can improve accountability and scoped revocation.
 
-Nhưng vẫn cần hiểu thời hạn thật, grant, phiên và khả năng thu hồi trước hạn. Một lease trong broker không tự biến thành thời hạn tài khoản tại cơ sở dữ liệu.
+However, you still must understand the actual lifetime, grants, sessions, and early revocation capabilities. A lease in a broker does not automatically turn into an account expiration in the database.
 
-### 13.3. Kiểm tra sau cập nhật
+### 13.3. Verification After Update
 
-Cần kiểm tra kết nối mới hoặc tác vụ đại diện, không chỉ nhìn một kết nối cũ vẫn hoạt động.
+You must test a new connection or representative task, not just look at an existing connection that is still working.
 
-Nếu consumer giữ reference cũ trong cấu hình mong muốn, lần triển khai sau có thể tái tạo lỗi. Cần cập nhật đúng nguồn cấu hình và giữ bằng chứng theo consumer.
+If consumers hold an old reference in desired-state configuration, the next deployment may reintroduce the error. You must update the authoritative configuration source and retain per-consumer evidence.
 
-## 14. Thu hồi và ứng phó khi có dấu hiệu lạm dụng
+## 14. Revocation and Response to Signs of Abuse
 
-Chủ thể có thể bị ngừng hiệu lực, mục đích truy cập không còn hoặc xuất hiện dấu hiệu credential bị lộ trong khi checkout còn hoạt động.
+A principal may be deactivated, the access purpose may no longer exist, or signs of credential compromise may appear while a checkout is active.
 
-### 14.1. Xử lý theo nhiều lớp
+### 14.1. Multi-Layer Handling
 
-| Lớp | Hành động có thể cần | Giới hạn cần kiểm tra |
+| Layer | Potentially required action | Limits to verify |
 |---|---|---|
-| Danh tính | Chặn xác thực hoặc bằng chứng mới | Token đã phát hành có thể còn hiệu lực |
-| Policy PAM | Chặn checkout mới và renew | Không tự thu hồi secret đã nhận |
-| Lượt checkout | Đánh dấu revoked và bắt đầu cleanup | Là trạng thái quản lý, cần tác vụ thực thi |
-| Credential | Rotation, vô hiệu hóa hoặc thu hồi theo cơ chế | Không phải mọi loại đều thu hồi ngay được |
-| Grant | Gỡ quyền tạm hoặc role assignment | Quyền kế thừa hoặc grant khác có thể còn |
-| Phiên | Đóng tại gateway hoặc đích | Cần biết các phiên ngoài đường quan sát |
-| Thay đổi bền vững | Kiểm tra tài khoản, khóa, job hoặc policy mới | Thu hồi credential không tự đảo ngược hoạt động |
+| Identity | Block new authentication or new credentials | Issued tokens may remain valid |
+| PAM policy | Block new checkouts and renewals | Does not automatically revoke already received secrets |
+| Checkout instance | Mark revoked and start cleanup | Administrative state; requires enforcement tasks |
+| Credential | Rotate, disable, or revoke per mechanism | Not all types can be revoked immediately |
+| Grant | Remove temporary permissions or role assignments | Inherited permissions or other grants may remain |
+| Session | Close at gateway or target | Must account for sessions outside observable paths |
+| Persistent changes | Check new accounts, keys, jobs, or policies | Credential revocation does not automatically reverse activity |
 
-### 14.2. Khoảng trễ phải được nhìn thấy
+### 14.2. Latency Must Be Visible
 
-Cần đo từ quyết định thu hồi tới hiệu lực ở các lớp liên quan. Nếu có độ trễ do cache hoặc cơ chế token, hồ sơ phải nêu rõ và có phương án giảm ảnh hưởng phù hợp.
+You must measure from the revocation decision to effectiveness across the relevant layers. If delays exist due to caches or token mechanisms, documentation must state them clearly and provide appropriate mitigation plans.
 
-Không gọi một checkbox revoked là bằng chứng toàn bộ truy cập đã bị ngăn.
+Do not call a "revoked" checkbox proof that all access has been prevented.
 
-### 14.3. Giữ mối liên hệ phục vụ điều tra
+### 14.3. Maintain Correlation for Investigation
 
-Checkout ID, credential version, chủ thể, target và session reference giúp xác định phạm vi.
+Checkout ID, credential version, principal, target, and session reference help determine scope.
 
-Không dùng giá trị secret làm mã tương quan. Nếu credential bị ghi ra log trong lúc điều tra, cần xử lý sự phơi lộ đó như một phần của vòng đời credential.
+Do not use the secret value as a correlation identifier. If a credential is written to logs during an investigation, treat that exposure as part of the credential lifecycle.
 
-## 15. Audit và bằng chứng quy trách nhiệm
+## 15. Audit and Accountability Evidence
 
-### 15.1. Sự kiện cần được phân biệt
+### 15.1. Events That Must Be Distinguished
 
-Nên lưu theo mô hình và khả năng hệ thống:
+Depending on the model and system capabilities, store:
 
-- Ai tạo yêu cầu, yêu cầu action và target nào.
-- Ai quyết định, theo policy và phạm vi nào.
-- Khi nào slot được giữ hoặc bị từ chối do xung đột.
-- Credential version hoặc principal nào được cấp.
-- Bàn giao đã được thử hay đã có xác nhận theo cơ chế nào.
-- Checkout bắt đầu, gia hạn, hết hạn, được trả hoặc bị thu hồi.
-- Rotation, gỡ grant và xử lý phiên có kết quả gì.
-- Những điều chưa xác minh hoặc còn lỗi.
+- Who created the request, and which action and target were requested.
+- Who made the decision, under which policy and scope.
+- When a slot was reserved or rejected due to conflict.
+- Which credential version or principal was issued.
+- Whether handover was attempted or confirmed, and by what mechanism.
+- When checkout started, renewed, expired, was returned, or was revoked.
+- The outcomes of rotation, grant removal, and session handling.
+- What remains unverified or failed.
 
-Không thu gọn tất cả thành sự kiện “user accessed password” nếu cơ chế chỉ biết đã gửi phản hồi.
+Do not collapse everything into a `"user accessed password"` event if the mechanism only knows a response was sent.
 
-### 15.2. Liên kết với hoạt động tại đích
+### 15.2. Correlating with Target Activity
 
 ~~~text
-Danh tính đã xác minh
-  → request và quyết định
+Verified identity
+  → request and decision
   → checkout ID
-  → credential version hoặc tài khoản được cấp
-  → session hoặc sự kiện xác thực tại đích
-  → hoạt động trong phạm vi được ghi nhận
-  → check-in, hết hạn hoặc thu hồi
-  → bằng chứng cleanup.
+  → credential version or issued account
+  → session or authentication event at target
+  → recorded in-scope activity
+  → check-in, expiration, or revocation
+  → cleanup evidence.
 ~~~
 
-Log checkout chứng minh hành động của PAM trong phạm vi quan sát. Nếu người dùng nhận secret rồi kết nối trực tiếp, cần nguồn bổ sung để biết họ đã làm gì tại đích.
+Checkout logs prove PAM's actions within the observable scope. If a user receives the secret and connects directly, additional sources are needed to know what they did at the target.
 
-Một tài khoản dùng chung có thể gây giới hạn quy trách nhiệm. Kết hợp thời gian, tài khoản, nguồn kết nối và session reference giúp điều tra nhưng không tự bảo đảm định danh tuyệt đối cho mọi kết nối ngoài luồng.
+A shared account can limit accountability. Combining timestamps, account, connection source, and session reference aids investigation but does not by itself guarantee absolute attribution for every out-of-band connection.
 
-### 15.3. Ghi trạng thái trung gian trung thực
+### 15.3. Recording Honest Intermediate States
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ~~~yaml
 checkout_record:
@@ -560,219 +560,219 @@ checkout_record:
   evidence_reference: evidence-081
 ~~~
 
-Đây là cấu trúc logic, không phải cấu hình sản phẩm. Nó cho thấy returned không tương đương cleaned-up hoặc target-access-revoked.
+This is a logical structure, not product configuration. It shows that `returned` is not equivalent to `cleaned-up` or `target-access-revoked`.
 
-Bản ghi cần thời điểm và lịch sử thay đổi phù hợp. Không ghi đè trạng thái cũ đến mức mất khả năng tái hiện điều gì đã xảy ra.
+Records need appropriate timestamps and change history. Do not overwrite old states to the point of losing the ability to reconstruct what happened.
 
-### 15.4. Bảo vệ dữ liệu bằng chứng
+### 15.4. Protecting Evidence Data
 
-Không lưu password, private key, token xác thực nguyên vẹn hoặc nội dung phản hồi secret vào audit.
+Do not store passwords, private keys, intact authentication tokens, or secret response payloads in audit logs.
 
-Thông tin tài khoản, target và cấu trúc quyền cũng có thể nhạy cảm. Cần giới hạn quyền xem, sửa và xuất bằng chứng theo trách nhiệm.
+Account info, targets, and permission structures can also be sensitive. Viewing, modifying, and exporting evidence must be restricted by responsibility.
 
-## 16. Checkout liên quan tới least privilege, JIT và JEA thế nào?
+## 16. How Does Checkout Relate to Least Privilege, JIT, and JEA?
 
-### 16.1. Checkout không tự giảm quyền tại đích
+### 16.1. Checkout Does Not Automatically Reduce Permissions at the Target
 
-Một credential chỉ được cấp trong vài phút nhưng có quyền toàn bộ hạ tầng vẫn có phạm vi ảnh hưởng lớn.
+A credential issued for only a few minutes that holds infrastructure-wide privileges still has a large blast radius.
 
-Least privilege cần xét quyền hiệu lực, tài nguyên, hành động và khả năng tạo quyền gián tiếp. Role được đặt tên “maintenance” không chứng minh chỉ thực hiện được bảo trì.
+Least privilege must examine effective permissions, resources, actions, and the ability to create indirect privileges. A role named `"maintenance"` does not prove it can only perform maintenance.
 
-### 16.2. JIT cần có giới hạn được thực thi
+### 16.2. JIT Requires Enforced Boundaries
 
-Checkout có thể là một bước trong luồng Just-in-Time:
+Checkout can be a step in a Just-in-Time flow:
 
 ~~~text
-Chủ thể đủ điều kiện
-  → yêu cầu cho một công việc
-  → quyết định có phạm vi và thời gian
-  → credential hoặc grant được cấp
-  → sử dụng trong điều kiện được phép
-  → thu hồi và xác minh.
+Eligible principal
+  → request for a task
+  → scoped and time-bound decision
+  → credential or grant issued
+  → used under permitted conditions
+  → revoked and verified.
 ~~~
 
-Nếu tài khoản vẫn có quyền thường trực và credential còn dùng ngoài PAM, chỉ giới hạn thời điểm hiển thị secret chưa tạo ra toàn bộ giới hạn JIT tại đích.
+If the account still holds standing privileges and the credential remains usable outside PAM, merely limiting when the secret is displayed does not create full JIT enforcement at the target.
 
-Cần chỉ ra thành phần thực thi từng giới hạn: PAM, issuer, role assignment, gateway hoặc hệ thống đích.
+You must specify which component enforces each boundary: PAM, issuer, role assignment, gateway, or target system.
 
-### 16.3. JEA cần giới hạn năng lực thực hiện công việc
+### 16.3. JEA Requires Limiting Task Execution Capabilities
 
-Just Enough Administration hướng tới cấp đủ năng lực cho một tác vụ, chẳng hạn chẩn đoán thay vì toàn quyền thay cấu hình.
+Just Enough Administration aims to grant just enough capability for a task, such as diagnostics rather than full configuration-change permissions.
 
-Có thể cần role tại đích, endpoint tác vụ, API có scope hoặc gateway hỗ trợ ràng buộc phù hợp. Giới hạn phải bao phủ những đường hành động liên quan, không chỉ tên role.
+This may require target roles, task endpoints, scoped APIs, or gateways supporting appropriate constraints. Limits must cover relevant action paths, not just role names.
 
-Ghi hình và cảnh báo hỗ trợ giám sát, nhưng không thay thế hoàn toàn việc ngăn hành động ngoài phạm vi.
+Screen recording and alerts support monitoring, but they do not fully replace preventing out-of-scope actions.
 
-## 17. Vận hành khi PAM hoặc đường thu hồi gặp lỗi
+## 17. Operating When PAM or Revocation Paths Fail
 
-### 17.1. Phân biệt các tình huống
+### 17.1. Distinguishing Scenarios
 
-| Lỗi | Câu hỏi vận hành |
+| Failure | Operational question |
 |---|---|
-| Không xác minh được danh tính | Có đủ bằng chứng để cấp mới không? |
-| Không đọc được policy hiện tại | Điều kiện độ mới và dữ liệu tin cậy là gì? |
-| Không giữ được slot nhất quán | Có còn bảo đảm quy tắc đồng thời không? |
-| Không truy cập được vault | Checkout mới hoặc phiên qua gateway bị ảnh hưởng ra sao? |
-| Bàn giao timeout | Credential có thể đã được cấp không? |
-| Rotation lỗi | Credential cũ còn hiệu lực và có thể cấp tiếp không? |
-| Không tới được đích để đóng phiên | Khoảng truy cập còn tiếp diễn và phương án xử lý là gì? |
-| Hệ thống audit lỗi | Có cơ chế ghi bền vững hoặc giới hạn cấp theo policy không? |
+| Unable to verify identity | Is there sufficient evidence to issue new access? |
+| Unable to read current policy | What are the freshness conditions and trusted data? |
+| Unable to reserve slot consistently | Can concurrency rules still be guaranteed? |
+| Unable to reach vault | How are new checkouts or gateway sessions affected? |
+| Handover timeout | Could the credential already have been issued? |
+| Rotation failure | Is the old credential still valid and eligible for re-issuance? |
+| Unable to reach target to close session | What access remains ongoing and what is the handling plan? |
+| Audit system failure | Is there durable logging or policy-based issuance restriction? |
 
-Không chuyển một điều kiện không xác minh được thành đạt chỉ để luồng tiếp tục.
+Do not turn an unverifiable condition into a pass just to let the flow continue.
 
-### 17.2. Dữ liệu cache cần giới hạn
+### 17.2. Cached Data Must Be Bounded
 
-Nếu PAM hoặc client dùng cache, cần biết cache chứa secret, policy, trạng thái nhóm hay checkout.
+If PAM or clients use caching, you must know whether the cache stores secrets, policies, group states, or checkout states.
 
-Cache có thể làm giảm phụ thuộc thời điểm đọc, nhưng cũng tạo bản sao và độ trễ thu hồi. Không tự kéo dài một credential hết hạn hoặc một quyết định cũ chỉ vì nguồn hiện tại không truy cập được.
+Caching can reduce read-time dependencies, but it also creates copies and revocation latency. Do not automatically extend an expired credential or stale decision merely because the authoritative source is unreachable.
 
-### 17.3. Không làm mất tác vụ cleanup khi tiến trình dừng
+### 17.3. Do Not Lose Cleanup Tasks on Process Stop
 
-Sổ quản lý cần đủ bền vững để nhận diện checkout tới hạn và tiếp tục xử lý sau failover hoặc khởi động lại.
+The management ledger must be durable enough to identify due checkouts and resume processing after failover or restart.
 
-Một timer trong bộ nhớ không đủ nếu không có cơ chế phục hồi trạng thái. Đồng thời, nhiều worker cleanup không nên chạy chồng gây đổi credential hoặc gỡ grant sai phạm vi.
+An in-memory timer is insufficient without a state recovery mechanism. At the same time, multiple cleanup workers must not run overlapping executions that rotate credentials or remove grants out of scope.
 
-Cơ chế phối hợp phải được thiết kế theo kiến trúc triển khai, không mặc định chỉ cần nhiều instance là có tính sẵn sàng đúng.
+Coordination must be designed for the deployment architecture; do not assume that simply running multiple instances yields correct availability.
 
-### 17.4. Đường khẩn cấp có vòng đời riêng
+### 17.4. Emergency Paths Have Their Own Lifecycle
 
-Khi cần break-glass, phải có điều kiện, chủ thể, phạm vi, bằng chứng và rà soát sau sử dụng.
+When break-glass is needed, there must be defined conditions, principals, scope, evidence, and post-use review.
 
-Không tự bỏ kiểm tra quyền hoặc cấp một mật khẩu quản trị dự phòng chung cho mọi yêu cầu khi checkout gặp lỗi.
+Do not automatically bypass permission checks or issue a shared backup administrative password for all requests when checkout fails.
 
-Nếu sử dụng đường khẩn cấp làm lộ credential cho thêm chủ thể, cần xử lý vòng đời sau đó và kiểm tra khả năng hoạt động độc lập với điểm hỏng liên quan.
+If emergency path usage exposes a credential to additional principals, handle its subsequent lifecycle and verify its ability to operate independently of the relevant failure point.
 
-## 18. Tình huống xuyên suốt: một lượt bảo trì production
+## 18. End-to-End Scenario: A Production Maintenance Session
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-An cần thực hiện chẩn đoán trên một cơ sở dữ liệu production. Policy giả định:
+An needs to perform diagnostics on a production database. Hypothetical policy:
 
-- Chỉ cho role chẩn đoán đã được xác minh.
-- Đi qua gateway, không xuất mật khẩu cho An.
-- Cần phê duyệt trong phạm vi công việc.
-- Mỗi thời điểm chỉ có một checkout trong đơn vị cạnh tranh đã xác định.
-- Khi kết thúc, đóng phiên và xử lý credential theo cơ chế đã được kiểm chứng.
-- Chỉ cấp lượt tiếp theo khi các điều kiện cleanup của policy đạt.
+- Permitted only for a verified diagnostics role.
+- Routed through a gateway, without exposing the password to An.
+- Requires approval scoped to the task.
+- At any given time, only one checkout within the defined unit of contention.
+- Upon completion, close the session and handle the credential using a verified mechanism.
+- Issue the next instance only when policy cleanup conditions are met.
 
-Thời lượng và cơ chế trong ví dụ là của tình huống giả định, không phải quy tắc chung cho mọi hệ thống.
+Durations and mechanisms in this example belong to the hypothetical scenario, not a universal rule for every system.
 
-### 18.2. Diễn biến
+### 18.2. Timeline
 
-| Mốc | Sự kiện | Điều đã được chứng minh |
+| Milestone | Event | What has been proven |
 |---|---|---|
-| 14:00 | Yêu cầu được duyệt | Có quyết định cho chủ thể, action, target và cửa sổ cụ thể |
-| 14:02 | PAM đánh giá lại, giữ slot và mở phiên | Checkout cùng phiên được cấp theo điều kiện tại thời điểm đó |
-| 14:12 | An yêu cầu check-in | Có tín hiệu kết thúc từ người dùng |
-| 14:13 | Gateway xác nhận phiên đã đóng | Phiên được theo dõi đã kết thúc |
-| 14:14 | Rotation tại nguồn và cập nhật vault được thực hiện | Có thay đổi cần xác minh kết quả |
-| 14:15 | Kiểm tra vòng đời đạt trong phạm vi | Cleanup có bằng chứng theo policy và slot có thể được giải phóng |
+| 14:00 | Request approved | A decision exists for a specific principal, action, target, and window |
+| 14:02 | PAM re-evaluates, reserves slot, and opens session | Checkout and session issued per conditions at that time |
+| 14:12 | An requests check-in | A termination signal exists from the user |
+| 14:13 | Gateway confirms session closed | The tracked session has ended |
+| 14:14 | Source rotation and vault update executed | A change occurred whose outcome must be verified |
+| 14:15 | Lifecycle check passes within scope | Cleanup has evidence per policy and the slot can be released |
 
-Không dùng sự kiện 14:12 để khẳng định credential đã mất hiệu lực. Mỗi bước trong bảng xác nhận một kết quả khác nhau.
+Do not use the 14:12 event to claim the credential has lost validity. Each step in the table confirms a different outcome.
 
-### 18.3. Một yêu cầu khác tới trong lúc cleanup
+### 18.3. Another Request Arrives During Cleanup
 
-Bình yêu cầu cùng credential lúc 14:13. Theo policy của tình huống, tài nguyên chưa sẵn sàng cho lượt tiếp theo vì rotation còn chưa xác minh.
+Binh requests the same credential at 14:13. Under the scenario's policy, the resource is not yet ready for the next issuance because rotation is still unverified.
 
-PAM cần trả trạng thái phù hợp như chờ hoặc không sẵn sàng, thay vì cấp cùng credential chỉ vì An đã check-in.
+PAM must return an appropriate status such as waiting or unavailable, rather than issuing the same credential merely because An checked in.
 
-Nếu tổ chức chọn policy khác, phải hiểu ảnh hưởng của việc dùng lại credential và bằng chứng quy trách nhiệm. Không thay policy ngầm trong lúc có tải.
+If an organization chooses a different policy, it must understand the impact of credential reuse on accountability and evidence. Do not silently alter policy under load.
 
-### 18.4. Nếu rotation timeout
+### 18.4. If Rotation Times Out
 
-Giả sử tác vụ không nhận được phản hồi sau khi yêu cầu đổi credential. Hệ thống ghi cleanup ở trạng thái chưa xác định, giữ tham chiếu phiên bản và dừng retry mù.
+Suppose the task receives no response after requesting a credential change. The system records cleanup in an unknown state, retains the version reference, and stops blind retries.
 
-Đội xử lý đối soát đúng tài khoản và nguồn xác thực, xác minh hoặc reconcile theo thẩm quyền, sau đó mới xác định điều kiện cấp lượt tiếp theo.
+The response team reconciles the exact account and authentication source, verifies or reconciles under proper authority, and only then determines eligibility for the next issuance.
 
-An đã check-in và phiên gateway đã đóng là dữ kiện có ích, nhưng chưa thay thế bằng chứng rotation. Nếu có phiên ngoài gateway hoặc credential đã được xuất ở luồng khác, phạm vi xử lý phải mở theo dữ kiện đó.
+An's check-in and the closed gateway session are useful facts, but they do not replace rotation evidence. If an out-of-band session existed or the credential was exported in another flow, the handling scope must expand accordingly.
 
-### 18.5. Giới hạn cần giữ rõ
+### 18.5. Boundaries to Keep Clear
 
-Trong luồng này, PAM không trả secret cho An. Tuy nhiên, không thể dùng điều đó để kết luận credential chưa từng bị lộ trong toàn bộ lịch sử.
+In this flow, PAM did not return the secret to An. However, this cannot be used to conclude the credential was never exposed throughout its entire history.
 
-Cần tiếp tục quản lý quyền xuất secret, tài khoản dịch vụ dùng chung nếu có, đường truy cập trực tiếp và credential của chính gateway.
+You must continue managing secret-export permissions, shared service accounts if any, direct access paths, and the gateway's own credentials.
 
-## 19. Kiểm chứng triển khai và chỉ số quản trị
+## 19. Implementation Verification and Governance Metrics
 
-### 19.1. Tình huống cần kiểm chứng
+### 19.1. Scenarios to Verify
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observed outcome required |
 |---|---|
-| Người dùng hợp lệ nhưng không có quyền | Không được cấp chỉ nhờ xác thực thành công |
-| Yêu cầu thay target sau khi duyệt | Không dùng quyết định cũ cho phạm vi rộng hơn |
-| Chủ thể mất quyền trước bàn giao | Điều kiện được đánh giá lại theo policy |
-| Hai yêu cầu độc quyền đồng thời | Chỉ có kết quả phù hợp quy tắc giữ slot |
-| Hai đối tượng vault trỏ cùng credential nền | Không vô tình vượt quy tắc cạnh tranh |
-| Retry sau timeout bàn giao | Không tạo thêm lượt hoặc trả secret trái trạng thái |
-| Checkout hết hạn | Cleanup được kích hoạt, không chỉ đổi nhãn |
-| Check-in nhưng rotation lỗi | Phần chưa hoàn tất còn được nhìn thấy |
-| Gỡ grant hoặc đổi credential | Hành vi phiên đã mở được kiểm tra riêng |
-| Failover PAM | Không mất checkout hoặc tác vụ tới hạn |
-| Dùng API cho workload | Danh tính và scope được ràng buộc đúng |
-| Đường khẩn cấp được dùng | Có bằng chứng và xử lý sau sử dụng |
+| Valid user without permissions | Not issued solely based on successful authentication |
+| Request changes target after approval | Old decision not used for broader scope |
+| Principal loses permissions before handover | Conditions re-evaluated per policy |
+| Two concurrent exclusive requests | Only outcomes consistent with slot reservation rules |
+| Two vault objects pointing to the same underlying credential | Concurrency rules not inadvertently bypassed |
+| Retry after handover timeout | No duplicate issuance or secret returned contrary to state |
+| Checkout expires | Cleanup triggered, not just label change |
+| Check-in with rotation failure | Incomplete portion remains visible |
+| Grant removal or credential change | Behavior of already-open sessions tested separately |
+| PAM failover | Due checkouts or tasks not lost |
+| API usage for workload | Identity and scope properly bound |
+| Emergency path used | Evidence and post-use handling exist |
 
-Đây là các mục tiêu kiểm chứng hành vi. Chúng không yêu cầu thực hiện thay đổi nguy hiểm trên production để tạo bằng chứng.
+These are behavioral verification objectives. They do not require making risky changes in production to generate evidence.
 
-### 19.2. Chỉ số có ý nghĩa
+### 19.2. Meaningful Metrics
 
-- Checkout theo chủ thể, tài nguyên và hình thức cấp.
-- Tỷ lệ checkout dùng secret export so với mô hình không tiết lộ secret.
-- Lượt quá hạn hoặc cleanup chưa hoàn tất.
-- Thời gian từ check-in hoặc quyết định thu hồi tới hiệu lực ở đích.
-- Lỗi rotation, trạng thái không xác định và thời gian đối soát.
-- Yêu cầu bị từ chối do quyền, điều kiện hoặc xung đột.
-- Lượt có đủ liên kết tới phiên hoặc sự kiện tại đích.
-- Quyền quản trị thao tác cưỡng chế checkout hoặc bỏ khóa.
-- Credential dùng chung cho nhiều mục đích.
-- Ngoại lệ kéo dài và công việc khắc phục còn tồn tại.
+- Checkouts by principal, resource, and delivery mode.
+- Ratio of checkouts using secret export versus non-disclosing models.
+- Overdue instances or incomplete cleanup.
+- Time from check-in or revocation decision to effectiveness at the target.
+- Rotation failures, unknown states, and reconciliation time.
+- Requests denied due to permissions, conditions, or conflicts.
+- Instances with complete correlation to sessions or target events.
+- Administrative privileges used to force checkouts or release locks.
+- Credentials shared across multiple purposes.
+- Extended exceptions and remaining remediation work.
 
-Số lượt checkout nhiều không tự chứng minh PAM hiệu quả. Một hệ thống có thể ghi rất nhiều lượt nhưng vẫn cấp cùng credential quản trị rộng, không rotation và không quan sát được hoạt động ở đích.
+A high volume of checkouts does not by itself prove PAM effectiveness. A system can log many checkouts while still issuing the same broad administrative credential, skipping rotation, and lacking visibility into target activity.
 
-## 20. Những lỗi thường gặp và bài tập áp dụng
+## 20. Common Pitfalls and Applied Exercise
 
-### 20.1. Những lỗi thường gặp
+### 20.1. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Remediation |
 |---|---|---|
-| Checkout hết hạn được hiểu là password hết hiệu lực | Bản sao vẫn có thể dùng tại đích | Xác định và xác minh cơ chế hết hiệu lực |
-| Check-in là coi mọi bản sao đã xóa | Đánh giá thấp phơi lộ | Quản lý rotation hoặc thu hồi theo policy |
-| Slot độc quyền chỉ khóa một instance | Nhiều yêu cầu có thể cùng được cấp | Phối hợp nhất quán trong phạm vi triển khai |
-| Nhiều vault object che cùng một tài khoản nền | Vượt quy tắc độc quyền | Chuẩn hóa đơn vị cạnh tranh thực tế |
-| Approved được dùng vô thời hạn | Cấp khi chủ thể hoặc điều kiện đã đổi | Kiểm tra lại trước cấp và renew |
-| Secret được log để chứng minh bàn giao | Tạo thêm điểm lộ | Ghi metadata và tham chiếu |
-| Retry luôn tạo mới | Có lượt hoặc credential mồ côi | Ràng buộc request, đối soát và xử lý vòng đời |
-| Trả slot ngay khi check-in dù policy cần rotation | Lượt tiếp theo dùng credential chưa được xử lý | Tách lease và cleanup |
-| Rotation tài khoản dùng chung không biết consumer | Dịch vụ bị gián đoạn | Kiểm kê và phối hợp consumer |
-| Đổi password là coi phiên đã đóng | Hoạt động cũ tiếp diễn | Quản lý phiên riêng |
-| Audit checkout được coi là log toàn bộ thao tác | Bỏ sót hành động tại đích | Liên kết nguồn quan sát phù hợp |
-| Bỏ kiểm soát khi PAM lỗi | Hình thành đường truy cập rộng | Quy trình lỗi và khẩn cấp có phạm vi |
+| Checkout expiration interpreted as password expiration | Copies can still be used at target | Identify and verify actual expiration mechanism |
+| Check-in treated as all copies deleted | Underestimates exposure | Manage rotation or revocation per policy |
+| Exclusive slot locks only one instance | Multiple requests may be granted simultaneously | Coordinate consistently across deployment scope |
+| Multiple vault objects mask one underlying account | Bypasses exclusivity rules | Normalize actual unit of contention |
+| Approved status used indefinitely | Issued after principal or conditions changed | Re-verify before issuance and renewal |
+| Secret logged to prove handover | Creates additional exposure points | Log metadata and references |
+| Retries always create new instances | Orphaned checkouts or credentials | Bind requests, reconcile, and manage lifecycle |
+| Release slot immediately at check-in when policy requires rotation | Next instance uses unhandled credential | Separate lease and cleanup |
+| Rotating shared account without knowing consumers | Service disruption | Inventory and coordinate consumers |
+| Password change assumed to close sessions | Old activity continues | Manage sessions separately |
+| Checkout audit treated as full activity log | Misses actions at target | Correlate appropriate observation sources |
+| Bypass controls when PAM fails | Creates broad access paths | Scoped failure and emergency procedures |
 
-### 20.2. Bài tập
+### 20.2. Exercise
 
-Một đội cho quản trị viên checkout mật khẩu quản trị mạng trong 20 phút. Sau khi người dùng check-in, PAM lập tức giải phóng slot. Rotation chạy theo hàng đợi nhưng có thể thất bại. Công cụ backup dùng cùng mật khẩu. Mọi người vẫn có thể SSH trực tiếp từ mạng quản trị. Dashboard chỉ báo checkout đã đóng.
+A team allows administrators to check out a network administration password for 20 minutes. After the user checks in, PAM immediately releases the slot. Rotation runs on a queue but can fail. A backup tool uses the same password. Everyone can still SSH directly from the management network. The dashboard only reports that the checkout is closed.
 
-Hãy trả lời:
+Answer the following:
 
-1. Thời hạn 20 phút đang giới hạn điều gì?
-2. Exclusive checkout có chứng minh chỉ một người dùng tài khoản không?
-3. Vì sao trạng thái đã đóng chưa đủ cho kết luận thu hồi?
-4. Điều gì có thể xảy ra với công cụ backup?
-5. Cần bổ sung trạng thái, bằng chứng và cơ chế nào?
-6. Có thể tách nhu cầu quản trị viên và tự động hóa như thế nào?
+1. What does the 20-minute duration actually limit?
+2. Does exclusive checkout prove only one person uses the account?
+3. Why is the closed status insufficient to conclude revocation?
+4. What could happen to the backup tool?
+5. Which states, evidence, and mechanisms need to be added?
+6. How can administrator needs and automation needs be separated?
 
-Hướng phân tích:
+Analysis guide:
 
-- Cần kiểm tra thời hạn tại PAM có được thực thi thành hiệu lực credential hoặc phiên tại đích không.
-- Sổ checkout không tự chặn bản sao credential và đường SSH trực tiếp.
-- Cleanup, rotation, grant và phiên có thể chưa được xác minh dù lease đã đóng.
-- Rotation có thể làm backup mất xác thực nếu consumer không cập nhật đúng.
-- Cần nhìn thấy phần xử lý còn tồn tại, kiểm tra tại đúng nguồn và liên kết bằng chứng.
-- Có thể phân tách tài khoản hoặc phương thức theo nhu cầu, giảm quyền, quản lý consumer và dùng đường không tiết lộ secret khi phù hợp khả năng hệ thống.
+- Verify whether PAM's duration is enforced as credential or session validity at the target.
+- The checkout ledger does not itself block credential copies and direct SSH paths.
+- Cleanup, rotation, grants, and sessions may still be unverified even if the lease closed.
+- Rotation can break backup authentication if the consumer does not update properly.
+- Remaining pending work must be visible, verified at the authoritative source, and supported by correlated evidence.
+- Separate accounts or methods by need, reduce privileges, manage consumers, and use non-disclosing paths where system capabilities allow.
 
-## 21. Các điểm cần nắm
+## 21. Key Takeaways
 
-Credential checkout là quy trình cấp và theo dõi việc sử dụng credential theo danh tính, phạm vi, điều kiện và thời gian. Giá trị của nó phụ thuộc cả policy, đồng thời, cách bàn giao và cơ chế kết thúc tại đích.
+Credential checkout is the process of issuing and tracking credential usage by identity, scope, conditions, and duration. Its value depends on policy, concurrency control, delivery method, and termination mechanisms at the target.
 
-Check-in, hết hạn, rotation, thu hồi và đóng phiên là những hành động khác nhau. Mỗi hành động cần có trạng thái và bằng chứng tương ứng.
+Check-in, expiration, rotation, revocation, and session closure are distinct actions. Each action requires corresponding states and evidence.
 
-Khi đánh giá một luồng checkout, hãy theo một yêu cầu từ quyết định cấp tới credential, hoạt động tại đích và kết quả cleanup. Chỉ khẳng định điều hệ thống đã xác minh trong phạm vi cụ thể.
+When evaluating a checkout flow, trace a request from the issuance decision to the credential, target activity, and cleanup outcome. Claim only what the system has verified within its specific scope.

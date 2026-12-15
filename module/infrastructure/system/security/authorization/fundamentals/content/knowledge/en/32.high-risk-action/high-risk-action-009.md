@@ -1,27 +1,27 @@
-# Replay prevention: Ngăn phát lại yêu cầu trong hành động rủi ro cao
+# Replay prevention: Preventing Request Replay in High-Risk Actions
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong chương **High-risk action** thuộc module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, *replay prevention* là tập hợp biện pháp bảo đảm một yêu cầu, bằng chứng xác thực hoặc quyết định cấp quyền dành cho **một lần thực thi** không bị tái sử dụng để gây ra hành động ngoài ý định.
+In the **High-risk action** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, *replay prevention* is the set of controls ensuring that a request, authentication proof, or authorization decision intended for **a single execution** cannot be reused to cause unintended actions.
 
-Giả sử Alice có quyền thay đổi tài khoản ngân hàng của nhà cung cấp. Hệ thống yêu cầu Alice xác thực bằng passkey trước khi xác nhận thay đổi. Nếu kẻ tấn công thu được một yêu cầu hợp lệ và gửi lại nhiều lần, hoặc Alice vô tình nhấn nút hai lần, hệ thống phải kiểm soát được **một ý định nghiệp vụ có thể dẫn đến bao nhiêu lần thực thi**. Với giao dịch chuyển tiền, lặp yêu cầu có thể gây chuyển tiền nhiều lần; với thao tác cấp đặc quyền, phát lại sau khi quyền bị thu hồi có thể gây thay đổi trái chính sách.
+Suppose Alice has permission to change a vendor's bank account. The system requires Alice to authenticate with a passkey before confirming the change. If an attacker captures a valid request and resends it multiple times, or Alice accidentally clicks the button twice, the system must control **how many executions one business intent can produce**. For money transfers, repeating requests can send funds multiple times; for privilege grants, replaying after permissions are revoked can cause unauthorized changes.
 
-Bài học gắn với các nền tảng phân quyền: **chủ thể (subject), hành động (action), tài nguyên (resource), ngữ cảnh (context)**; phân biệt xác thực với quyết định cấp quyền; thực thi tại server, kiểm tra quyền trên đối tượng/tenant, kiểm toán và kiểm thử tình huống truy cập sai.
+This lesson connects to authorization fundamentals: **subject, action, resource, context**; distinguishing authentication from authorization decisions; server-side enforcement, object/tenant permission checks, auditing, and testing invalid access scenarios.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện replay ở API, token, proof xác thực, challenge, job nền và webhook.
-2. Phân biệt replay độc hại, retry hợp lệ, idempotency và exactly-once.
-3. Thiết kế nonce/challenge có thời hạn, ràng buộc với đúng giao dịch, chỉ được tiêu thụ một lần.
-4. Kết hợp kiểm tra authorization hiện hành với cơ chế chống replay **nguyên tử** ở server.
-5. Xử lý cạnh tranh, timeout, retry, mất kết nối và tác động qua nhiều hệ thống.
-6. Kiểm thử thay đổi payload, tenant, subject, resource và lần dùng lại.
+1. Identify replay across APIs, tokens, authentication proofs, challenges, background jobs, and webhooks.
+2. Distinguish malicious replay, legitimate retries, idempotency, and exactly-once semantics.
+3. Design time-bounded nonces/challenges bound to the exact transaction and consumed at most once.
+4. Combine live authorization checks with **atomic** server-side anti-replay mechanisms.
+5. Handle concurrency, timeouts, retries, disconnections, and multi-system side effects.
+6. Test modifications to payloads, tenants, subjects, resources, and reuse attempts.
 
-## 2. Replay là gì, vì sao chữ ký hợp lệ vẫn chưa đủ?
+## 2. What is replay, and why is a valid signature insufficient?
 
-**Replay attack** xảy ra khi một thông điệp hoặc bằng chứng từng hợp lệ được gửi lại để server chấp nhận hoặc thực thi thêm lần nữa. Thông điệp có thể bị lấy từ log bị lộ, thành phần trung gian bị kiểm soát, trình duyệt bị xâm nhập, hàng đợi thông điệp, hoặc một cơ chế xác thực triển khai sai.
+A **replay attack** occurs when a previously valid message or proof is re-submitted so the server accepts or executes it again. Messages may be captured from exposed logs, compromised intermediaries, hijacked browsers, message queues, or poorly implemented authentication flows.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/tenants/t-a/payouts
@@ -36,83 +36,83 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu backend chỉ kiểm tra access token hợp lệ rồi thực hiện chuyển tiền **mỗi khi nhận POST**, việc gửi lại cùng nội dung có thể tạo nhiều giao dịch. TLS giúp bảo vệ khi truyền nhưng không tự giải quyết việc một request hợp lệ được gửi lại bởi client, hệ thống trung gian hoặc người đã chiếm được thông tin xác thực.
+If the backend checks only whether the access token is valid and executes a transfer **every time a POST arrives**, resending the same payload creates multiple transactions. TLS protects data in transit but does not prevent a valid request from being re-sent by a client, intermediary, or someone holding stolen credentials.
 
-Tương tự, chữ ký số hoặc MAC chỉ chứng minh thông điệp không bị sửa và có khả năng xuất phát từ bên giữ khóa. **Một thông điệp đã ký hợp lệ vẫn có thể bị phát lại** nếu hệ thống không kiểm tra thời điểm, phạm vi sử dụng hoặc trạng thái đã tiêu thụ.
+Similarly, digital signatures or MACs prove only that the message was unaltered and likely originated from a key holder. **A validly signed message can still be replayed** if the system does not check timestamps, usage scope, or consumed state.
 
-| Tầng | Thứ bị phát lại | Hậu quả minh họa |
+| Layer | What gets replayed | Illustrative consequence |
 | --- | --- | --- |
-| **HTTP/API** | POST đổi thông tin, cấp quyền hoặc chuyển tiền | Tạo nhiều hiệu ứng từ một ý định |
-| **Authentication** | Mã xác minh, challenge response, token dạng bearer | Dùng lại bằng chứng để vượt bước xác minh |
-| **Step-up authorization** | Proof xác thực mạnh, phê duyệt giao dịch cũ | Thực thi hành động khác hoặc sau khi điều kiện đã đổi |
-| **Business command** | Lệnh xóa, export, chuyển khoản, đổi người nhận | Lặp thao tác tốn kém hoặc khó hoàn tác |
-| **Message queue / job** | Thông điệp được phát lại do retry hoặc redelivery | Worker tạo hiệu ứng trùng |
-| **Webhook** | Cùng một event đối tác gửi nhiều lần | Ghi nhận thanh toán hoặc cấp quyền hai lần |
-| **Service-to-service** | Request nội bộ có chữ ký nhưng thiếu chống replay | Dịch vụ thực thi thêm lệnh |
+| **HTTP/API** | POST modifying data, granting roles, or transferring money | Produces multiple effects from one intent |
+| **Authentication** | Verification codes, challenge responses, bearer tokens | Reuses proof to bypass verification steps |
+| **Step-up authorization** | Strong auth proofs, old transaction approvals | Executes a different action or after conditions changed |
+| **Business command** | Delete, export, transfer, or change-payee commands | Repeats costly or hard-to-reverse operations |
+| **Message queue / job** | Messages re-delivered on retry or redelivery | Worker applies duplicate effects |
+| **Webhook** | Same partner event delivered multiple times | Credits payment or grants access twice |
+| **Service-to-service** | Signed internal request lacking anti-replay | Service executes extra commands |
 
-Việc một người **được cấp quyền ở lần đầu** không có nghĩa các lần gửi lại về sau vẫn được phép. Replay có thể xảy ra sau khi quyền của người dùng bị thu hồi, chính sách thay đổi hoặc tài nguyên chuyển sang trạng thái không cho phép hành động đó.
+The fact that someone **was authorized on the first attempt** does not mean subsequent re-submissions remain permitted. Replay can occur after a user's permissions are revoked, policies change, or the resource enters a state forbidding that action.
 
-## 3. Replay prevention khác gì idempotency và retry?
+## 3. How replay prevention differs from idempotency and retry
 
-| Khái niệm | Câu hỏi | Cơ chế thường dùng |
+| Concept | Question | Common mechanisms |
 | --- | --- | --- |
-| **Replay prevention** | Bằng chứng/yêu cầu dùng một lần có bị sử dụng lại ngoài phạm vi được phép không? | Chặn proof đã dùng, quá hạn, sai chủ thể hoặc sai giao dịch |
-| **Idempotency** | Khi client gửi lại **cùng một ý định** do mất kết nối, có thể tránh tạo tác động trùng không? | Khóa idempotency và lưu trạng thái/kết quả ý định |
-| **Retry** | Phục hồi thế nào khi request tạm thất bại hoặc không biết kết quả? | Thử lại có kiểm soát, dùng cùng identity của ý định |
+| **Replay prevention** | Is a single-use proof/request being reused outside its permitted scope? | Block used, expired, wrong-subject, or wrong-transaction proofs |
+| **Idempotency** | When a client resends **the exact same intent** after network loss, can duplicate effects be avoided? | Idempotency keys storing intent state and outcome |
+| **Retry** | How to recover when a request transiently fails or has an unknown outcome? | Controlled retries keeping the same intent identity |
 
-Ví dụ: Alice thực sự muốn chuyển **một** khoản 10 triệu đồng. Server đã tạo giao dịch nhưng phản hồi mạng bị mất. Client retry với **cùng idempotency key**. Hành vi phù hợp là server trả về trạng thái/kết quả **của giao dịch trước**, không chuyển tiền lần hai.
+Example: Alice genuinely intends to make **one** 10M VND transfer. The server creates the transaction, yet the network response is lost. The client retries with the **same idempotency key**. Appropriate behavior is returning the status/outcome **of the prior transaction**, without transferring funds a second time.
 
-Ngược lại, một người lạ thu được challenge dùng một lần rồi sử dụng cho hành động khác phải bị từ chối; không được coi đây là retry hợp lệ.
+Conversely, a stranger capturing a single-use challenge and using it for a different action must be denied; that must never be treated as a valid retry.
 
-**Idempotency không thay thế authorization.** Khi truy vấn lại kết quả cũ bằng idempotency key, server vẫn kiểm tra requester/tenant phù hợp, tránh người khác xem kết quả hoặc suy ra thông tin. Nếu người dùng đã mất quyền, chính sách có thể chỉ cho phép xem trạng thái tối thiểu hoặc từ chối truy xuất chi tiết.
+**Idempotency does not replace authorization.** When querying a prior result via an idempotency key, the server must still verify the requester/tenant to avoid exposing results or leaking details to others. If the user lost permissions, policy may permit returning only minimal status or deny detail retrieval.
 
-**Exactly-once** khó bảo đảm xuyên nhiều hệ thống. Trong phạm vi một database transaction, có thể bảo đảm cập nhật một lần bằng ràng buộc duy nhất và transaction. Khi gọi nhà cung cấp thanh toán hoặc hệ thống ngoài, cần thêm cơ chế idempotency, outbox/inbox và đối soát. Không nên tuyên bố có exactly-once trên toàn mạng chỉ vì đã dùng nonce.
+**Exactly-once** is hard to guarantee across multiple systems. Within a single database transaction, single updates can be guaranteed using unique constraints and transactions. When calling payment providers or external systems, you need additional idempotency, outbox/inbox, and reconciliation mechanisms. Never claim network-wide exactly-once simply because you used a nonce.
 
-## 4. Threat model cho hành động rủi ro cao
+## 4. Threat model for high-risk actions
 
-Trước khi thiết kế giải pháp, cần xác định **đối tượng cần bảo vệ** và **ranh giới tin cậy**.
+Before designing controls, identify **what needs protection** and the **trust boundaries**.
 
-**Đối tượng có thể bị phát lại** gồm access token/session cookie, OTP, WebAuthn assertion, proof xác thực mạnh, mã recovery, lệnh nghiệp vụ có chữ ký, phê duyệt của người quản lý, message ID và webhook event ID.
+**Replayable artifacts** include access tokens/session cookies, OTPs, WebAuthn assertions, strong auth proofs, recovery codes, signed business commands, manager approvals, message IDs, and webhook event IDs.
 
-**Đường phát lại** gồm request bị ghi log, trình duyệt bị xâm nhập, proxy cấu hình sai, người dùng bấm hai lần, hai tab cùng thực thi, retry sau timeout, redelivery của hàng đợi và dịch vụ nội bộ bỏ qua kiểm tra.
+**Replay vectors** include logged requests, compromised browsers, misconfigured proxies, user double-clicks, two tabs submitting together, retries after timeouts, queue redeliveries, and internal services skipping checks.
 
-Các bất biến bảo mật cần xác lập:
+Security invariants to establish:
 
-1. Bằng chứng một lần chỉ gắn với **một subject, tenant, action, resource và ý định giao dịch**.
-2. Bằng chứng phải còn hiệu lực tại lúc dùng: chưa bị thu hồi, chưa quá hạn, chưa tiêu thụ.
-3. Nhiều request đồng thời vẫn chỉ có **tối đa một request** chuyển thành công trạng thái chưa dùng sang đã dùng.
-4. Quyền nền tảng được kiểm tra lại tại điểm thực thi; challenge hợp lệ **không tạo ra quyền**.
-5. Mỗi ý định nghiệp vụ có danh tính ổn định, giúp retry không gây tác động trùng.
-6. Khi không thể xác minh trạng thái chống replay, hành động rủi ro cao phải **fail closed**.
+1. Single-use evidence binds to **one subject, tenant, action, resource, and transaction intent**.
+2. Evidence must still be active when used: unrevoked, unexpired, unconsumed.
+3. Under concurrent requests, **at most one request** transitions state from unused to used.
+4. Baseline permissions are re-checked at execution; valid challenges **do not create permissions**.
+5. Every business intent has a stable identity so retries do not duplicate side effects.
+6. When anti-replay state cannot be verified, high-risk actions must **fail closed**.
 
-## 5. Các lớp phòng chống replay
+## 5. Layers of replay prevention
 
-| Cơ chế | Công dụng | Giới hạn cần nhớ |
+| Mechanism | Purpose | Limitations to remember |
 | --- | --- | --- |
-| **Nonce/challenge ngẫu nhiên** | Phân biệt từng lần xác minh | Chỉ ngẫu nhiên chưa đủ; phải kiểm tra đã dùng |
-| **TTL / timestamp** | Giới hạn khoảng thời gian có thể dùng | Trong cửa sổ thời gian vẫn replay được nếu thiếu trạng thái |
-| **Chữ ký/MAC** | Bảo vệ tính toàn vẹn và nguồn phát thông điệp | Chữ ký hợp lệ có thể được dùng lại |
-| **Transaction binding** | Gắn proof với action, tài nguyên, chi tiết thay đổi | Cần chuẩn hóa payload và so khớp phía server |
-| **Single-use state** | Chặn challenge/proof được tiêu thụ quá một lần | Kiểm tra và chuyển trạng thái phải nguyên tử |
-| **Idempotency key** | Giữ cùng kết quả của một ý định khi retry | Gắn actor/tenant/action/payload và kiểm tra quyền |
-| **Version/CAS lock** | Chặn dùng phê duyệt cho đối tượng đã đổi | Không tự ngăn tạo nhiều đối tượng mới từ POST |
-| **Audit và rate limit** | Phát hiện, điều tra và giảm thử lặp bất thường | Không thay thế kiểm tra cho từng request |
+| **Random nonce/challenge** | Distinguishes individual verification attempts | Randomness alone is insufficient; must track consumption |
+| **TTL / timestamp** | Bounds the valid usage window | Still replayable within the window without consumed state |
+| **Signature/MAC** | Protects message integrity and origin | Valid signatures can still be replayed |
+| **Transaction binding** | Ties proof to action, resource, and exact changes | Requires server-side payload canonicalization and matching |
+| **Single-use state** | Blocks consuming challenge/proof more than once | Checking and state transition must be atomic |
+| **Idempotency key** | Preserves one outcome for one intent across retries | Bind to actor/tenant/action/payload and check permissions |
+| **Version/CAS lock** | Blocks applying approvals to modified objects | Does not stop creating multiple new objects via POST |
+| **Auditing and rate limits** | Detects, investigates, and throttles abnormal repeats | Does not replace per-request checks |
 
-### Nonce và challenge một lần
+### Single-use nonces and challenges
 
-Nonce (number used once) là giá trị khó đoán, tạo từ nguồn ngẫu nhiên mật mã đủ mạnh. Với challenge ngẫu nhiên, 128 bit trở lên thường là mức thực hành hợp lý; cách chọn phụ thuộc giao thức và threat model. Server cần lưu trạng thái **chưa dùng/đã dùng**, hạn sử dụng và ngữ cảnh gắn kết.
+A nonce (number used once) is an unpredictable value drawn from a strong cryptographic random generator. For random challenges, 128 bits or more is typically good practice; choices depend on protocol and threat model. The server must store **unused/used** state, expiration, and bound context.
 
-**Nonce không tự single-use** nếu backend chỉ ký nó rồi chấp nhận chữ ký mà không theo dõi tiêu thụ. Một token ký chứa thời hạn và action giúp giới hạn phạm vi, nhưng muốn bảo đảm dùng một lần thường phải có **trạng thái dùng một lần** hoặc cơ chế tương đương có tính nhất quán rõ ràng.
+**A nonce is not automatically single-use** if the backend merely signs it and accepts signatures without tracking consumption. A signed token carrying expiration and action narrows scope, yet guaranteeing one-time usage generally requires **persistent single-use state** or an equivalent strongly consistent mechanism.
 
-### Idempotency key
+### Idempotency keys
 
-Client có thể tạo UUID ngẫu nhiên cho mỗi **ý định mới**; khi retry đúng ý định đó thì giữ nguyên key. Server lưu quan hệ giữa tenant, actor/caller, action hoặc endpoint, key, fingerprint payload được chuẩn hóa, trạng thái và kết quả. Nếu **cùng key, payload khác** thì trả conflict, không thay đổi ý định đã ghi.
+Clients can generate a random UUID for each **new intent**; keep the same key when retrying that exact intent. The server stores the relationship across tenant, actor/caller, action or endpoint, key, normalized payload fingerprint, state, and outcome. If **same key, different payload** arrives, return a conflict without altering the recorded intent.
 
-Nên đặt giới hạn thời gian lưu idempotency record phù hợp với vòng đời và hậu quả nghiệp vụ. Việc bản ghi hết hạn **không phải giấy phép** để client tự gửi lại lệnh ngoài ý định; với tiền hoặc tài nguyên không thể hoàn tác, cần identity giao dịch bền vững hơn cửa sổ retry ngắn.
+Retain idempotency records for a duration matching business lifecycles and consequences. Record expiration is **not a license** for clients to re-submit unintended commands; for money or irreversible resources, maintain durable transaction identities beyond short retry windows.
 
-## 6. Gắn bằng chứng với một giao dịch cụ thể
+## 6. Binding evidence to a specific transaction
 
-Giả sử người dùng muốn đổi tài khoản nhận tiền của **V42** trong tenant **T-A**. Challenge cần liên kết với:
+Suppose a user wants to change the payout account of **V42** in tenant **T-A**. The challenge must bind:
 
 ~~~text
 actorId         = alice
@@ -122,12 +122,12 @@ action          = payee:change-bank-account
 resourceId      = V42
 resourceVersion = 12
 newBankCode     = BANK-A
-newAccount      = tài khoản đích đã được chuẩn hóa, lưu bảo mật
+newAccount      = normalized destination account, stored securely
 policyVersion   = policy-2026-11
-expiresAt       = thời điểm hết hạn do server quyết định
+expiresAt       = server-determined expiration timestamp
 ~~~
 
-Client xác nhận các chi tiết thay đổi có ý nghĩa; server lưu payload đã chuẩn hóa hoặc tham chiếu tới payload được bảo vệ. **Transaction digest** có thể tính như sau:
+The client confirms meaningful change details; the server stores the normalized payload or a reference to the protected payload. A **transaction digest** can be computed as:
 
 ~~~text
 digest = HMAC(serverSecret, canonicalEncode({
@@ -137,53 +137,53 @@ digest = HMAC(serverSecret, canonicalEncode({
 }))
 ~~~
 
-HMAC giúp hạn chế việc một hash thường của dữ liệu dễ đoán tiết lộ nội dung khi digest bị lộ. Digest **không thay thế mã hóa** dữ liệu nhạy cảm cần lưu. Canonicalization phải nhất quán ở server: quy định kiểu số, thứ tự field, Unicode, đơn vị tiền tệ và định dạng dữ liệu tương đương; không nối chuỗi tùy tiện dễ tạo biểu diễn mơ hồ.
+HMAC mitigates predictable plain hashes leaking content if the digest is exposed. Digests **do not replace encryption** for sensitive stored data. Canonicalization must be consistent server-side: specify numeric types, field ordering, Unicode, currency units, and data formats; avoid ad hoc string concatenation that invites ambiguous representations.
 
-Nếu người dùng xác nhận tài khoản **Y** nhưng request commit đổi sang **Z**, digest không khớp và server từ chối. Nếu V42 đã đổi version, phải đánh giá lại; phê duyệt cho phiên bản cũ không tự có hiệu lực với phiên bản mới.
+If the user confirms account **Y** yet the commit request switches to **Z**, the digest mismatches and the server rejects it. If V42's version changed, re-evaluate; approvals for an old version do not automatically apply to a new version.
 
-### Bằng chứng step-up authentication
+### Step-up authentication evidence
 
-Kết quả xác thực lại phải được dịch vụ tin cậy xác nhận, gắn với challenge, user/session và thời điểm. Với WebAuthn/passkey, server kiểm tra challenge mong đợi cùng các điều kiện giao thức như origin, RP ID, chữ ký và xác minh người dùng theo policy. Assertion cho challenge A không được dùng lại cho challenge B.
+Reauthentication outcomes must be verified by a trusted service and bound to challenge, user/session, and timestamp. For WebAuthn/passkeys, the server verifies the expected challenge alongside protocol checks like origin, RP ID, signature, and user verification per policy. Assertions for challenge A cannot be reused for challenge B.
 
-OTP hoặc mã dự phòng cũng cần chống dùng lại. Với TOTP, cần xem xét không chấp nhận lại cùng mã trong cùng bước thời gian cho mục đích single-use; đồng thời giới hạn số lần thử. Giới hạn thời gian của TOTP **không đủ để ngăn mọi replay**.
+OTPs or backup codes also need reuse protection. For TOTP, consider rejecting reuse of the same code within the same time step for single-use flows, alongside attempt limits. TOTP's time window alone **is insufficient to stop all replay**.
 
-Client gửi cờ **mfaPassed: true** không phải bằng chứng đáng tin. Nếu policy yêu cầu xác nhận chi tiết giao dịch, một proof chung “đã xác thực gần đây” cũng không đủ trừ khi có cơ chế ràng buộc với giao dịch theo thiết kế.
+Client-sent **mfaPassed: true** flags are untrusted. When policy requires confirming transaction details, a generic "recently authenticated" proof is also insufficient unless bound to the transaction by design.
 
-## 7. Vòng đời challenge
+## 7. Challenge lifecycle
 
-Một mô hình trạng thái:
+A state model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING: Tạo challenge
-    PENDING --> VERIFIED: Xác minh đúng proof
-    PENDING --> EXPIRED: Quá hạn
-    PENDING --> CANCELLED: Hủy hoặc mất quyền
-    VERIFIED --> CONSUMED: Commit nguyên tử
-    VERIFIED --> EXPIRED: Hết hạn trước commit
-    VERIFIED --> CANCELLED: Policy hoặc resource thay đổi
+    [*] --> PENDING: Create challenge
+    PENDING --> VERIFIED: Verify valid proof
+    PENDING --> EXPIRED: Deadline exceeded
+    PENDING --> CANCELLED: Cancelled or privilege lost
+    VERIFIED --> CONSUMED: Atomic commit
+    VERIFIED --> EXPIRED: Expired before commit
+    VERIFIED --> CANCELLED: Policy or resource changed
     CONSUMED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Nếu xác minh và thực thi trong một operation, có thể chuyển thẳng **PENDING → CONSUMED**. Nếu cần phê duyệt, có thể thêm **WAITING_APPROVAL / APPROVED**. Điều quan trọng là không có đường từ **CONSUMED** quay về **VERIFIED** để dùng lại proof.
+If verification and execution occur in one operation, you can transition directly **PENDING → CONSUMED**. When approvals are needed, states like **WAITING_APPROVAL / APPROVED** can be added. Crucially, there must be no path from **CONSUMED** back to **VERIFIED** to reuse a proof.
 
-Server cần kiểm tra:
+The server must check:
 
-1. Chủ thể của đúng tenant/phiên có quyền đối với request này.
-2. Challenge chưa hết hạn, chưa hủy, chưa tiêu thụ, đúng action/resource.
-3. Proof có phương thức, độ mới và ngữ cảnh mà policy yêu cầu.
-4. Payload và resourceVersion trùng nội dung đã xác nhận.
-5. Những phê duyệt bắt buộc còn hợp lệ và đáp ứng phân tách nhiệm vụ.
-6. Quyền nền tảng và ràng buộc tenant/đối tượng vẫn hợp lệ lúc thực thi.
-7. Chuyển trạng thái tiêu thụ và tác động nằm trong cùng đơn vị nhất quán.
+1. Subject in the right tenant/session holds permission for this request.
+2. Challenge is unexpired, uncancelled, unconsumed, and matches action/resource.
+3. Proof meets the method, freshness, and context required by policy.
+4. Payload and `resourceVersion` match confirmed content.
+5. Mandatory approvals remain valid and satisfy separation of duties.
+6. Baseline permissions and tenant/object constraints still hold at execution.
+7. Consumption transition and business effect occur within the same consistency unit.
 
-Khi challenge hết hạn, tạo **challenge mới** sau khi kiểm tra lại quyền; không tự kéo dài hạn của challenge cũ hoặc đưa trạng thái CONSUMED về trạng thái dùng được.
+When a challenge expires, create a **new challenge** after re-checking permissions; never extend an expired challenge's deadline or reset `CONSUMED` back to usable.
 
-## 8. Thực thi nguyên tử, chống hai request đồng thời
+## 8. Atomic execution, preventing two concurrent requests
 
-Mẫu sau **không an toàn**:
+The following pattern is **unsafe**:
 
 ~~~typescript
 const challenge = await db.challenges.findById(challengeId);
@@ -193,11 +193,11 @@ if (challenge.status === "VERIFIED") {
 }
 ~~~
 
-Hai request có thể cùng đọc trạng thái VERIFIED trước khi có request nào ghi CONSUMED, rồi cùng thực hiện hành động. Đây là **race condition**. Lưu trạng thái chỉ trong bộ nhớ của mỗi instance cũng không đảm bảo tính nguyên tử xuyên các server.
+Two requests can both read `VERIFIED` before either writes `CONSUMED`, executing the action twice. This is a **race condition**. Keeping state only in each instance's memory also fails to guarantee atomicity across servers.
 
 ### 8.1. Conditional update (compare-and-set)
 
-Ví dụ PostgreSQL cho thao tác claim một challenge:
+PostgreSQL example for claiming a challenge:
 
 ~~~sql
 UPDATE authorization_challenges
@@ -213,13 +213,13 @@ WHERE challenge_id = $1
 RETURNING challenge_id, resource_version, transaction_digest;
 ~~~
 
-Nếu **RETURNING** không có dòng nào thì **không được thực thi**. Điều kiện actor, tenant, action, resource và nội dung giao dịch phải được xác minh đầy đủ từ dữ liệu tin cậy; câu SQL chỉ minh họa một phần, **không phải toàn bộ quyết định authorization**.
+If **RETURNING** yields zero rows, **do not execute**. Actor, tenant, action, resource, and transaction content must be verified against trusted data; SQL alone illustrates only part of the guard, **not the entire authorization decision**.
 
-Phải đặt việc tiêu thụ challenge và hiệu ứng **trong cùng transaction** nếu cùng nằm trong database. Nếu UPDATE trả về một dòng nhưng nghiệp vụ thất bại và transaction rollback, trạng thái tiêu thụ cũng rollback. Nếu chỉ CAS trước rồi gọi dịch vụ ngoài mà không theo dõi, có thể gặp tình huống “đã dùng” nhưng không biết hành động thành công hay chưa.
+Keep challenge consumption and effect **inside the same transaction** when both live in the database. If UPDATE returns a row yet business logic fails and the transaction rolls back, consumption rolls back too. If you CAS first and call an external service without tracking, you risk marking "consumed" while not knowing whether the action succeeded.
 
-### 8.2. Khóa dữ liệu khi thực thi
+### 8.2. Locking data during execution
 
-Ví dụ một luồng trong database transaction:
+Example flow inside a database transaction:
 
 ~~~sql
 BEGIN;
@@ -230,15 +230,15 @@ FROM authorization_requests
 WHERE request_id = $1
 FOR UPDATE;
 
--- Service kiểm tra tenant/actor/proof/policy/approval/TTL
--- và transaction digest từ payload lưu ở server.
+-- Service checks tenant/actor/proof/policy/approval/TTL
+-- and transaction digest from server-stored payload.
 
 SELECT id, tenant_id, version
 FROM payees
 WHERE id = $2 AND tenant_id = $3
 FOR UPDATE;
 
--- Kiểm tra resource version và quyền hiện hành.
+-- Check resource version and current permissions.
 UPDATE payees
 SET bank_account_encrypted = $4,
     version = version + 1
@@ -246,31 +246,31 @@ WHERE id = $2
   AND tenant_id = $3
   AND version = $5;
 
--- Phải cập nhật đúng 1 dòng, nếu không thì ROLLBACK.
+-- Must update exactly 1 row, otherwise ROLLBACK.
 UPDATE authorization_requests
 SET status = 'CONSUMED', consumed_at = now()
 WHERE request_id = $1
   AND status = 'VERIFIED'
   AND expires_at > now();
 
--- Phải cập nhật đúng 1 dòng; ghi audit/outbox cùng transaction.
+-- Must update exactly 1 row; write audit/outbox in same transaction.
 COMMIT;
 ~~~
 
-Những comment trong ví dụ là các bước **bắt buộc do service kiểm soát**, không phải chức năng tự động của SQL. Nếu bất kỳ điều kiện nào thất bại, service **ROLLBACK**. Cần thống nhất thứ tự khóa để giảm deadlock và bảo đảm mọi đường thực thi (API, worker, admin tool) cùng bảo vệ bất biến single-use.
+Comments in the example represent **mandatory service-enforced steps**, not automatic SQL features. If any check fails, the service executes **ROLLBACK**. Maintain a consistent lock order to minimize deadlocks and ensure all execution paths (API, worker, admin tools) uphold the single-use invariant.
 
-Đặt kiểm tra quyền có thể thay đổi trong cùng ranh giới nhất quán với commit, hoặc dùng version/lock phù hợp. Chỉ kiểm tra ở đầu request rồi đợi lâu trước khi ghi vẫn có cửa sổ **TOCTOU (time-of-check to time-of-use)**.
+Place checks for mutable permissions within the same consistency boundary as the commit, or use appropriate versioning/locks. Checking only at request start and waiting before writing leaves a **TOCTOU (time-of-check to time-of-use)** window.
 
-### 8.3. Unique constraint cho ý định nghiệp vụ
+### 8.3. Unique constraint for business intents
 
 ~~~sql
 CREATE UNIQUE INDEX uq_business_intent
 ON business_intents (tenant_id, actor_id, operation, idempotency_key);
 ~~~
 
-Khi hai request cùng key đến đồng thời, chỉ một bản ghi ý định được tạo. Vẫn phải **so sánh request fingerprint** và quản lý trạng thái in-progress/completed; nếu không, một ý định khác có thể bị coi nhầm là retry hợp lệ.
+When two requests with the same key arrive concurrently, only one intent record is created. You must still **compare request fingerprints** and manage in-progress/completed states; otherwise a different intent could be mistaken for a valid retry.
 
-## 9. Mẫu API với authorization và idempotency
+## 9. API pattern with authorization and idempotency
 
 ~~~http
 POST /api/tenants/t-a/privileged-operations
@@ -285,19 +285,19 @@ Content-Type: application/json
 }
 ~~~
 
-Ở server, thực hiện các bước:
+On the server, execute these steps:
 
-1. Xác thực phiên; lấy **actorId** và **tenantId** từ thông tin đã xác thực. Không tin tenant khai trong body nếu chưa kiểm tra quyền chuyển tenant.
-2. Tải resource theo tenant, kiểm tra RBAC/ABAC, ACL và quyền theo đối tượng.
-3. Chuẩn hóa action/payload rồi tính fingerprint; kiểm tra định dạng key.
-4. Tra hoặc tạo idempotency record theo **(tenantId, actorId, action, key)** bằng thao tác nguyên tử.
-5. Nếu key đã có và fingerprint khác → **409 Conflict** hoặc mã tương đương.
-6. Nếu key đã có và đúng ý định → trả trạng thái/kết quả được phép thấy; **không tạo lại action/challenge** tùy tiện.
-7. Nếu ý định mới có rủi ro cao → tạo challenge/approval với phạm vi cụ thể và TTL.
-8. Khi commit → kiểm tra lại quyền, proof, nội dung/version; tiêu thụ một lần và thực thi nghiệp vụ.
-9. Lưu trạng thái cuối và tham chiếu kết quả để phục vụ retry an toàn.
+1. Authenticate session; extract **actorId** and **tenantId** from verified data. Never trust a body-claimed tenant without checking tenant-switching permission.
+2. Load resource scoped to tenant; verify RBAC/ABAC, ACLs, and object permissions.
+3. Canonicalize action/payload and compute fingerprint; validate key format.
+4. Look up or create the idempotency record by **(tenantId, actorId, action, key)** atomically.
+5. If key exists with a different fingerprint → **409 Conflict** or equivalent code.
+6. If key exists with the exact same intent → return permitted status/result; **never re-create actions/challenges** arbitrarily.
+7. If new intent is high risk → create scoped challenge/approval with TTL.
+8. At commit → re-check permissions, proof, content/version; consume once and execute business logic.
+9. Persist final state and result reference for safe retries.
 
-### TypeScript mô tả quy trình commit
+### TypeScript illustrating the commit flow
 
 ~~~typescript
 type Principal = {
@@ -316,8 +316,8 @@ async function commitHighRiskOperation(
   requestId: string,
   proofHandle: string
 ): Promise<CommitResult> {
-  // Proof phải được xác minh ở dịch vụ tin cậy, liên kết với
-  // request và session. Handle không tự chứng minh điều gì.
+  // Proof must be verified by a trusted service, bound to
+  // request and session. The handle itself proves nothing.
   const proof = await stepUpService.verifyProofHandle({
     principal, requestId, proofHandle
   });
@@ -352,8 +352,8 @@ async function commitHighRiskOperation(
       throw new Error("RESOURCE_CHANGED");
     }
 
-    // Payload được lưu ở server khi tạo challenge; client
-    // không thể đổi số tiền hoặc người nhận lúc commit.
+    // Payload stored on server when creating challenge; client
+    // cannot change amount or recipient at commit time.
     const command = await decryptStoredCommand(request);
     if (digestCanonicalCommand(principal, resource, command) !==
         request.commandDigest) {
@@ -369,7 +369,7 @@ async function commitHighRiskOperation(
       request
     });
 
-    // Các thao tác sau phải commit cùng nhau.
+    // The following operations must commit together.
     const changed = await tx.requests.consumeIfVerified(request.id);
     if (!changed) throw new Error("ALREADY_USED");
 
@@ -386,96 +386,96 @@ async function commitHighRiskOperation(
 }
 ~~~
 
-Các hàm trong ví dụ là **giao diện minh họa**, chưa phải implementation hoàn chỉnh. **findForUpdate**, **consumeIfVerified** và **insertOnce** phải được hiện thực bằng transaction, khóa/ràng buộc trong database. **assertProofBoundToRequest** phải kiểm tra bằng chứng còn hiệu lực, đủ mức xác thực, cùng user/tenant/session/action/resource/payload theo chính sách. Nếu chỉ cập nhật một bảng nội bộ, có thể áp dụng thay đổi trực tiếp trong transaction; nếu phải gọi hệ thống ngoài thì dùng outbox và khử trùng lặp ở phần sau.
+Functions in this example are **illustrative interfaces**, not complete implementations. **findForUpdate**, **consumeIfVerified**, and **insertOnce** must be backed by database transactions, locks, and constraints. **assertProofBoundToRequest** must verify the evidence is active, meets authentication strength, and matches user/tenant/session/action/resource/payload per policy. If modifying only an internal table, changes may apply directly inside the transaction; if calling external systems, use an outbox and deduplicate downstream.
 
-Idempotency không làm phát sinh quyền. Người gọi lại để xem kết quả vẫn phải được xác thực, kiểm tra tenant/đối tượng và mức độ thông tin mà họ được phép nhận.
+Idempotency creates no permissions. Callers retrying to fetch results must still be authenticated and checked for tenant/object access and permitted disclosure scope.
 
-## 10. Replay qua background jobs, queues và webhook
+## 10. Replay through background jobs, queues, and webhooks
 
-HTTP request có thể được xử lý một lần nhưng **worker vẫn nhận thông điệp nhiều lần**. Nhiều message broker cung cấp mô hình at-least-once: worker crash sau khi xử lý nhưng trước acknowledge thì message có thể được gửi lại.
+An HTTP request may execute once, yet **workers can still receive messages multiple times**. Many message brokers provide at-least-once delivery: if a worker crashes after processing but before acknowledging, the message is redelivered.
 
-### Inbox/outbox và operation ID
+### Inbox/outbox and operation IDs
 
 ~~~mermaid
 flowchart LR
-    A[API commit với proof hợp lệ] --> B[DB transaction]
+    A[API commit with valid proof] --> B[DB transaction]
     B --> C[Intent + Consumed + Outbox]
     C --> D[Outbox publisher]
     D --> E[Message broker]
     E --> F[Worker]
-    F --> G{Operation ID đã xử lý?}
-    G -- Có --> H[Trả trạng thái cũ và acknowledge]
-    G -- Chưa --> I[Claim operation và thực hiện]
-    I --> J[Ghi kết quả và acknowledge]
+    F --> G{Operation ID already processed?}
+    G -- Yes --> H[Return old state and acknowledge]
+    G -- No --> I[Claim operation and execute]
+    I --> J[Record outcome and acknowledge]
 ~~~
 
-- **Transactional outbox:** ghi thông điệp cần gửi trong cùng transaction với ý định và việc tiêu thụ proof, giảm nguy cơ commit DB xong nhưng quên phát message.
-- **Inbox/deduplication:** consumer lưu message/operation ID và kết quả theo ràng buộc duy nhất; redelivery không tạo hiệu ứng mới trong phạm vi được bảo đảm.
-- **Provider idempotency:** nếu gọi API thanh toán hoặc dịch vụ khác, truyền idempotency key do nhà cung cấp hỗ trợ và lưu correlation ID; không giả định bên ngoài có exactly-once.
-- **Reconciliation:** khi timeout ở ranh giới hệ thống ngoài, truy vấn trạng thái theo operation ID hoặc đối soát trước khi retry. Nếu provider không hỗ trợ idempotency/tra cứu trạng thái, cần quy trình phục hồi an toàn riêng.
+- **Transactional outbox:** write outbound messages inside the same transaction as the intent and proof consumption, reducing the risk of committing the DB without emitting the message.
+- **Inbox/deduplication:** consumers store message/operation IDs and results under unique constraints; redeliveries create no new effects within guaranteed boundaries.
+- **Provider idempotency:** when calling payment APIs or external services, pass provider-supported idempotency keys and store correlation IDs; never assume external services offer exactly-once semantics.
+- **Reconciliation:** on external boundary timeouts, query status by operation ID or reconcile before retrying. If a provider lacks idempotency/status lookups, design dedicated safe recovery procedures.
 
-Không đánh dấu job **COMPLETED** chỉ vì đã gửi request ra mạng. Nên phân biệt **PENDING, PROCESSING, SUCCEEDED, FAILED** và **UNKNOWN_OUTCOME** để tránh biến lệnh chưa biết kết quả thành lệnh mới.
+Never mark a job **COMPLETED** merely because a network request was sent. Distinguish **PENDING, PROCESSING, SUCCEEDED, FAILED**, and **UNKNOWN_OUTCOME** to avoid turning ambiguous orders into brand-new ones.
 
-### Replay webhook
+### Webhook replay
 
-Đối tác có thể gửi cùng event nhiều lần. Server nên:
+Partners may deliver the same event multiple times. The server should:
 
-1. Xác minh chữ ký/webhook secret và nguồn phát theo giao thức đối tác.
-2. Kiểm tra timestamp trong cửa sổ hợp lý, có xét lệch đồng hồ.
-3. Khử trùng lặp bằng event ID từ bên phát trong **phạm vi đối tác**, với unique constraint/transaction.
-4. Chuyển trạng thái nghiệp vụ có điều kiện; ví dụ đơn hàng **PENDING → PAID** tối đa một lần, không cấp quyền/cộng tiền lại.
-5. Ghi audit và trả mã phản hồi thích hợp để tránh vòng redelivery không cần thiết.
+1. Verify signature/webhook secret and origin per partner protocol.
+2. Check timestamp within a reasonable window accounting for clock skew.
+3. Deduplicate by issuer-provided event ID within **partner scope**, using unique constraints/transactions.
+4. Perform conditional business state transitions; e.g., **PENDING → PAID** at most once, never re-granting privileges or re-crediting funds.
+5. Write audit logs and return appropriate response codes to avoid unnecessary redelivery loops.
 
-Nếu webhook không có event ID đáng tin cậy, cần chọn fingerprint phù hợp với semantics của sự kiện; hash toàn body có thể không xác định đúng “cùng một sự kiện” khi timestamp hoặc thứ tự field thay đổi.
+If a webhook lacks reliable event IDs, select a fingerprint aligned with event semantics; hashing the entire raw body may fail to recognize "the same event" if timestamps or field order vary.
 
-## 11. Những lỗi triển khai phổ biến
+## 11. Common implementation pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Remediation |
 | --- | --- | --- |
-| **Token có chữ ký nhưng không lưu trạng thái đã dùng** | Proof hợp lệ bị sử dụng lại trước khi hết hạn | Single-use state, gắn challenge và tiêu thụ nguyên tử |
-| **Kiểm tra used=false rồi mới ghi used=true** | Hai request đồng thời đều qua kiểm tra | CAS/lock/transaction ở storage đáng tin cậy |
-| **Nonce không gắn actor/tenant/action/resource** | Đem proof sang chủ thể hoặc thao tác khác | Ràng buộc danh tính và giao dịch ở mọi bước |
-| **Chỉ kiểm tra timestamp** | Replay trong cửa sổ hợp lệ | Theo dõi nonce/message ID và TTL |
-| **Idempotency key chỉ lưu ở một process** | Retry qua instance khác tạo hiệu ứng mới | Kho dùng chung, unique constraint và chính sách tồn tại |
-| **Cùng key nhưng payload khác vẫn chấp nhận** | Tráo giao dịch trong cùng key | So sánh fingerprint đã chuẩn hóa; conflict |
-| **Proof dùng cho lệnh mới** | Vượt bước xác nhận giao dịch | Transaction binding, version, action scope |
-| **Không kiểm tra lại quyền ở commit** | Dùng proof cũ sau khi quyền bị thu hồi | Tái đánh giá RBAC/ABAC/ACL và tenant |
-| **Retry API ngoài sau timeout** | Lặp chuyển tiền hoặc gửi lệnh | Provider idempotency và đối soát |
-| **Worker bỏ qua policy vì dùng service account** | Job phát lại dưới quyền rộng | Gắn intent, authorization context và policy |
-| **Log chứa token/proof** | Lộ bí mật có thể bị replay | Redaction và kiểm soát truy cập log |
+| **Signed token without storing consumed state** | Valid proof reused before expiration | Single-use state, challenge binding, and atomic consumption |
+| **Checking `used=false` then writing `used=true`** | Two concurrent requests both pass check | CAS/locks/transactions in trusted storage |
+| **Nonce not bound to actor/tenant/action/resource** | Proof carried over to another subject or operation | Bind identity and transaction at every step |
+| **Timestamp check only** | Replay within valid window | Track nonce/message ID and TTL |
+| **Idempotency key stored per-process only** | Retries hitting other instances repeat effects | Shared storage, unique constraints, and retention policies |
+| **Same key with different payload accepted** | Swaps transaction under same key | Compare normalized fingerprint; return conflict |
+| **Proof reused for new command** | Bypasses transaction confirmation | Transaction binding, version, action scope |
+| **No permission recheck at commit** | Old proof used after permission revocation | Re-evaluate RBAC/ABAC/ACL and tenant |
+| **Retrying external API after timeout** | Duplicate transfers or dispatches | Provider idempotency and reconciliation |
+| **Worker skips policy due to service account** | Replayed jobs run under broad privilege | Attach intent, authorization context, and policy |
+| **Logs contain tokens/proofs** | Leaked secrets become replayable | Redact and restrict log access |
 
-### Vì sao Redis SET NX chưa giải quyết toàn bộ?
+### Why doesn't Redis SET NX solve everything?
 
-Redis có thể claim nonce một lần bằng thao tác nguyên tử như **SET key value NX EX ...** với TTL. Tuy nhiên, thao tác này chỉ có hiệu lực theo semantics và cấu hình Redis; **nó không tự giao dịch cùng database nghiệp vụ hoặc API ngoài**. Ghi key xong rồi process crash trước khi commit có thể làm mất khả năng thực hiện; ghi nghiệp vụ trước rồi mới claim key có nguy cơ thực thi trùng.
+Redis can claim a nonce once using an atomic command like **SET key value NX EX ...** with a TTL. However, that operation holds only under Redis semantics and configuration; **it does not participate in transactions with your business database or external APIs**. Writing the key and crashing before commit can lose the ability to execute; committing business logic first and claiming the key afterward risks duplicate execution.
 
-Với hành động rủi ro cao, nên có **nguồn trạng thái giao dịch nhất quán**, thường là database transaction với unique constraint/row lock. Nếu phân tán qua nhiều hệ thống, cần outbox/inbox và chiến lược phục hồi rõ ràng. Redis phù hợp khi mô hình lỗi và mức bảo đảm thực tế đã được đánh giá.
+For high-risk actions, rely on a **consistent transactional state store**, typically a database transaction with unique constraints/row locks. Across distributed systems, combine outbox/inbox patterns and clear recovery strategies. Redis is suitable only once its failure modes and actual guarantees have been evaluated.
 
-## 12. Kiểm thử replay prevention
+## 12. Testing replay prevention
 
-Kiểm thử cần thực hiện ở **API, database và worker**, với các request đồng thời thực sự. Chỉ bấm nút trên UI hoặc gửi một request đơn lẻ chưa đủ phát hiện race condition.
+Testing must cover **API, database, and workers** using genuinely concurrent requests. Clicking UI buttons or sending single requests will not catch race conditions.
 
-| Kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Cùng challenge cho hai lệnh khác payload | Lệnh thứ hai bị từ chối |
-| Proof hợp lệ cho action/resource khác | Bị từ chối |
-| Proof của user A/tenant A dùng cho B | Bị từ chối |
-| Challenge sau CONSUMED | Không tạo tác động thêm |
-| Challenge sau TTL hoặc CANCELLED | Bị từ chối |
-| Hai commit song song cùng requestId | Chỉ một commit tạo tác động |
-| Retry cùng idempotency key và payload | Trả trạng thái/kết quả phù hợp, không tạo lệnh mới |
-| Cùng key nhưng đổi amount/resource | Conflict |
-| Người khác đoán được idempotency key | Không truy cập được dữ liệu do thiếu quyền/tenant |
-| ResourceVersion đổi sau khi xác minh | Commit bị từ chối hoặc phải xác nhận lại |
-| Thu hồi quyền sau khi cấp challenge | Commit bị từ chối |
-| Hai worker nhận cùng operation ID | Không thực thi tác động trùng |
-| Crash sau gửi lệnh ngoài trước ack | Phục hồi qua trạng thái/idempotency, không gửi lại mù |
-| Webhook có chữ ký đúng gửi lại | Chỉ cập nhật nghiệp vụ một lần |
-| Policy/nonce store không hoạt động | Hành động rủi ro cao dừng an toàn; có audit |
+| Same challenge for two different-payload commands | Second command rejected |
+| Valid proof for another action/resource | Rejected |
+| User A/tenant A proof used by B | Rejected |
+| Challenge after `CONSUMED` | Produces no additional effect |
+| Challenge after TTL or `CANCELLED` | Rejected |
+| Two parallel commits with same `requestId` | At most one commit takes effect |
+| Retry with same idempotency key and payload | Returns appropriate status/result, no new command |
+| Same key with altered amount/resource | Conflict |
+| Someone else guesses idempotency key | Cannot access data due to missing permission/tenant |
+| `ResourceVersion` changes after verification | Commit rejected or requires re-confirmation |
+| Permissions revoked after challenge issuance | Commit rejected |
+| Two workers pick up same operation ID | No duplicate effect executed |
+| Crash after sending external order before ack | Recovers via state/idempotency, no blind resend |
+| Validly signed webhook re-delivered | Business state updated at most once |
+| Policy/nonce store down | High-risk action halts safely; audited |
 
-### Integration test về cạnh tranh
+### Concurrency integration test
 
 ~~~typescript
-// Mã minh họa: chạy trên service và database test thật.
+// Illustrative code: run against real service and test database.
 it("commits a high-risk intent at most once", async () => {
   const intent = await fixture.createVerifiedPayeeChange({
     tenantId: "tenant-a",
@@ -498,49 +498,49 @@ it("commits a high-risk intent at most once", async () => {
 });
 ~~~
 
-Điểm cốt lõi là **tác động thực tế được ghi đúng một lần**. Tùy hợp đồng API, request lặp có thể nhận lỗi “đã xử lý” hoặc trạng thái thành công cũ mà không thực thi lại; không cần bắt mọi retry nhận HTTP 4xx. Kiểm chứng test thật sự tạo áp lực đồng thời và dùng cùng kho trạng thái như production.
+The essential point is that the **actual side effect is recorded exactly once**. Depending on your API contract, duplicate requests may receive an "already processed" error or the prior success state without re-executing; not every retry must return HTTP 4xx. Ensure tests exert real concurrency pressure against production-equivalent state storage.
 
-## 13. Bài tập tình huống: đổi người nhận thanh toán
+## 13. Case study exercise: changing a payout recipient
 
-Hệ thống có hai tenant **T-A** và **T-B**. Alice (Finance Editor của T-A) được phép đề xuất thay đổi tài khoản của **Vendor-42**. Bob là Finance Approver của T-A. Carol là quản trị viên T-B, không có quyền trên T-A.
+A system has two tenants **T-A** and **T-B**. Alice (Finance Editor of T-A) is allowed to propose account changes for **Vendor-42**. Bob is Finance Approver of T-A. Carol is T-B's administrator with no permissions in T-A.
 
-Alice tạo yêu cầu **R500** đổi tài khoản nhận tiền từ X sang Y. Server kiểm tra quyền đối tượng, tạo challenge **C500** có TTL năm phút và digest gắn với giao dịch. Alice hoàn thành step-up bằng passkey; Bob phê duyệt R500. Request commit tạo operation ID **OP500** với idempotency key **K500**.
+Alice creates request **R500** changing the payout account from X to Y. The server checks object permissions and creates challenge **C500** with a 5-minute TTL and a transaction-bound digest. Alice completes step-up with a passkey; Bob approves R500. The commit request creates operation ID **OP500** with idempotency key **K500**.
 
-Xét từng trường hợp:
+Evaluate each case:
 
-1. Alice gửi hai commit đồng thời của R500 vì bấm xác nhận hai lần.
-2. Carol biết C500 và gửi yêu cầu commit từ tenant T-B.
-3. Alice muốn đổi tài khoản sang Z nhưng dùng lại C500/R500.
-4. Quyền sửa Vendor-42 của Alice bị thu hồi sau khi Bob duyệt.
-5. Worker nhận lại OP500 vì crash trước khi acknowledge.
-6. Client timeout sau khi OP500 thành công rồi retry với K500.
-7. Client dùng K500 nhưng gửi tài khoản khác.
-8. C500 hết hạn nhưng Bob vừa hoàn tất phê duyệt.
+1. Alice sends two concurrent commits for R500 by double-clicking confirm.
+2. Carol learns C500 and sends a commit request from tenant T-B.
+3. Alice tries changing the account to Z while reusing C500/R500.
+4. Alice's edit permission on Vendor-42 is revoked after Bob approves.
+5. Worker receives OP500 again after crashing before acknowledging.
+6. Client times out after OP500 succeeds and retries with K500.
+7. Client uses K500 but submits a different account.
+8. C500 expires just as Bob finishes approving.
 
-**Đáp án và giải thích:**
+**Answers and explanations:**
 
-1. Transaction/unique constraint chỉ cho **một lần thực thi**; lần khác trả trạng thái cũ hoặc lỗi an toàn.
-2. **DENY** vì khác tenant/chủ thể, thiếu quyền trên request. Biết ID không phải quyền.
-3. **DENY** vì transaction binding không khớp; phải lập yêu cầu/challenge mới sau kiểm tra quyền.
-4. **DENY tại commit** khi tái đánh giá quyền. Step-up và phê duyệt cũ không khôi phục quyền.
-5. Worker khử trùng lặp theo OP500 và đối soát trạng thái, không tạo tác động lần hai.
-6. Server tìm K500 trong đúng actor/tenant/action và trả trạng thái/kết quả hợp lệ sau kiểm tra quyền, không thực hiện lệnh mới.
-7. **Conflict** vì cùng key nhưng fingerprint payload khác.
-8. **DENY** vì challenge đã hết hạn; cần bằng chứng còn hiệu lực theo chính sách.
+1. Transactions/unique constraints permit **at most one execution**; the second receives the old outcome or a safe error.
+2. **DENY** due to different tenant/subject and missing permissions on the request. Knowing an ID is not permission.
+3. **DENY** due to transaction binding mismatch; must create a new request/challenge after permission checks.
+4. **DENY at commit** upon re-evaluating permissions. Old step-up and approvals do not restore revoked permissions.
+5. Worker deduplicates by OP500 and reconciles state, creating no second effect.
+6. Server locates K500 under matching actor/tenant/action and returns the valid status/outcome after permission checks, executing no new command.
+7. **Conflict** because same key carries a different payload fingerprint.
+8. **DENY** because the challenge expired; valid evidence per policy is required.
 
-## 14. Checklist áp dụng vào sản phẩm
+## 14. Production adoption checklist
 
-- [ ] Phân loại thao tác rủi ro cao và ý định nghiệp vụ cần được thực thi tối đa một lần.
-- [ ] Kiểm tra subject, tenant, action, resource, RBAC/ABAC/ACL trước khi tạo challenge và trước commit.
-- [ ] Nonce/challenge ngẫu nhiên đủ mạnh, có TTL, trạng thái single-use và xác minh phương thức.
-- [ ] Proof gắn với đúng chủ thể, phiên, hành động, tài nguyên, phiên bản và nội dung.
-- [ ] Không coi timestamp, chữ ký hoặc MFA thành công là bằng chứng đủ chống replay.
-- [ ] Tiêu thụ challenge và tác động database có transaction, CAS/lock hoặc unique constraint.
-- [ ] Idempotency key có scope, fingerprint và trạng thái bền vững; cùng key/khác payload bị từ chối.
-- [ ] Quyền và policy được kiểm tra lại khi thực thi; thay đổi dữ liệu/phê duyệt có version.
-- [ ] Job và webhook có operation/event ID, deduplication, retry an toàn và đối soát kết quả không rõ.
-- [ ] Tác động ra hệ thống ngoài có idempotency hoặc quy trình xử lý UNKNOWN_OUTCOME.
-- [ ] Audit/cảnh báo replay không ghi token, proof, OTP hay dữ liệu nhạy cảm thừa.
-- [ ] Kiểm thử concurrency, lỗi mạng, crash, cross-tenant, đổi payload, thu hồi quyền và hết hạn.
+- [ ] Classify high-risk operations and business intents that must execute at most once.
+- [ ] Check subject, tenant, action, resource, RBAC/ABAC/ACL before creating challenges and before commit.
+- [ ] Strong random nonces/challenges with TTL, single-use state, and method verification.
+- [ ] Proofs bound to exact subject, session, action, resource, version, and content.
+- [ ] Never treat timestamps, signatures, or MFA success alone as sufficient anti-replay proof.
+- [ ] Consume challenges and apply DB effects with transactions, CAS/locks, or unique constraints.
+- [ ] Idempotency keys carry scope, fingerprints, and durable state; same key/different payload rejected.
+- [ ] Permissions and policies re-checked at execution; data/approval changes versioned.
+- [ ] Jobs and webhooks enforce operation/event IDs, deduplication, safe retries, and reconciliation for unknown outcomes.
+- [ ] External system side effects enforce idempotency or explicit `UNKNOWN_OUTCOME` handling.
+- [ ] Replay audits/alerts exclude tokens, proofs, OTPs, and unnecessary sensitive data.
+- [ ] Test concurrency, network failures, crashes, cross-tenant, payload tampering, permission revocation, and expiration.
 
-**Ghi nhớ:** Chống replay bảo đảm **một bằng chứng chỉ mở khóa đúng hành động được phép trong đúng ngữ cảnh, và một ý định nghiệp vụ không gây tác động trùng khi gửi lại**. Quyết định authorization, transaction binding, trạng thái single-use và idempotency phải phối hợp tại các ranh giới tin cậy. Một nonce, chữ ký hay nút xác nhận riêng lẻ không giải quyết đầy đủ mọi tình huống phát lại.
+**Key takeaway:** Replay prevention ensures **a proof unlocks only the permitted action in the right context, and a business intent never duplicates side effects on resubmission**. Authorization decisions, transaction binding, single-use state, and idempotency must coordinate across trust boundaries. No single nonce, signature, or confirmation button solves all replay scenarios alone.

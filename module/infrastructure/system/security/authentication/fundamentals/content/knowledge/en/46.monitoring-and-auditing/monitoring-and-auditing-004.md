@@ -1,104 +1,104 @@
-# Credential anomaly — Phát hiện hành vi sử dụng credential bất thường
+# Credential anomaly — Detecting unusual credential usage
 
-Một tài khoản nhân viên thường đăng nhập từ laptop công ty, dùng passkey và truy cập một nhóm ứng dụng cố định. Trong vài phút, hệ thống ghi nhận hàng chục lần đăng nhập thất bại vào nhiều tài khoản từ cùng một dải mạng; ngay sau đó một tài khoản có lần đăng nhập thành công từ thiết bị mới, rồi tạo refresh token và truy cập API với scope hiếm khi được dùng. Mỗi sự kiện riêng lẻ có thể trông hợp lệ, nhưng chuỗi sự kiện cho thấy khả năng credential stuffing hoặc account takeover.
+An employee account normally logs in from a corporate laptop, uses a passkey, and accesses a fixed set of applications. Within minutes, the system records dozens of failed logins across many accounts from the same network range; immediately afterward, one account logs in successfully from a new device, creates a refresh token, and calls an API with a rarely used scope. Each individual event may look valid, yet the sequence indicates likely credential stuffing or account takeover.
 
-**Credential anomaly** là hành vi sử dụng, phát hành hoặc xác minh credential khác đáng kể so với baseline và policy dự kiến của principal, thiết bị, workload hoặc ứng dụng. Anomaly có thể là dấu hiệu tấn công, credential bị lộ, cấu hình sai, automation lỗi hoặc thay đổi vận hành hợp lệ. Một anomaly là tín hiệu cần điều tra, không tự động chứng minh có compromise.
+A **credential anomaly** is behavior in using, issuing, or verifying a credential that deviates significantly from the expected baseline and policy of a principal, device, workload, or application. An anomaly can signal an attack, leaked credentials, misconfiguration, faulty automation, or legitimate operational changes. An anomaly is a signal requiring investigation, not automatic proof of compromise.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này giúp người học xây dựng khả năng quan sát và phát hiện bất thường xuyên suốt vòng đời xác thực: password, MFA, passkey, certificate, API key, access/refresh token, session và workload identity. Người học biết thu thập telemetry an toàn, tạo detection rule và correlation, đánh giá risk theo ngữ cảnh, giảm false positive, phản ứng có kiểm soát và kiểm chứng hiệu quả phát hiện. Mục tiêu là nhận ra sớm credential bị lạm dụng mà không biến hệ thống monitoring thành một kho bí mật mới.
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson teaches learners to build observability and anomaly detection across the entire authentication lifecycle: passwords, MFA, passkeys, certificates, API keys, access/refresh tokens, sessions, and workload identities. Learners learn how to safely collect telemetry, author detection rules and correlations, assess contextual risk, reduce false positives, respond with control, and verify detection effectiveness. The goal is early detection of credential abuse without turning the monitoring system into a new secret store.
 
-## 1. Credential anomaly là gì?
+## 1. What is a credential anomaly?
 
-Một credential hợp lệ có thể bị sử dụng theo cách bất thường. Ví dụ:
+A valid credential can still be used in an anomalous manner. Examples:
 
-- Một password đúng được dùng từ thiết bị hoặc khu vực chưa từng xuất hiện.
-- Nhiều account nhận các lần đăng nhập thất bại có pattern giống nhau.
-- Một tài khoản thành công ngay sau một đợt password spraying.
-- Một refresh token được dùng đồng thời từ hai thiết bị không liên quan.
-- Một passkey assertion có origin/RP ID sai hoặc xuất hiện cùng chuỗi challenge bất thường.
-- Một API key lâu không hoạt động đột nhiên gọi nhiều endpoint quản trị.
-- Một workload xin lượng lớn short-lived token hoặc scope vượt baseline.
-- Một certificate bị dùng từ nhiều host hoặc sau khi workload đã bị thu hồi.
+- A correct password is used from a previously unseen device or region.
+- Multiple accounts receive failed logins sharing the same pattern.
+- An account succeeds immediately after a password spraying wave.
+- A refresh token is used concurrently from two unrelated devices.
+- A passkey assertion has an invalid origin/RP ID or appears amid an unusual challenge sequence.
+- A long-dormant API key suddenly calls multiple administrative endpoints.
+- A workload requests a large volume of short-lived tokens or scopes exceeding its baseline.
+- A certificate is used from multiple hosts or after the workload has been decommissioned.
 
-Anomaly detection quan sát hành vi so với policy, lịch sử và ngữ cảnh. Nó bổ sung cho kiểm tra mật mã và authorization:
+Anomaly detection observes behavior against policy, history, and context. It complements cryptographic verification and authorization:
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
+| Control Layer | Question | Example |
 | --- | --- | --- |
-| Authentication validation | Credential có hợp lệ về mặt giao thức không? | Chữ ký token đúng, password verifier khớp, certificate chain tin cậy |
-| Authorization | Principal có quyền thực hiện hành động không? | Scope, role, tenant và object policy |
-| Anomaly detection | Cách sử dụng có khác thường hoặc đáng ngờ không? | Token được dùng từ ASN mới, API key gọi endpoint lạ |
-| Incident response | Cần hành động gì khi risk đủ cao? | Step-up, revoke session, disable credential, mở incident |
+| Authentication validation | Is the credential valid at the protocol level? | Valid token signature, matching password verifier, trusted certificate chain |
+| Authorization | Is the principal permitted to perform the action? | Scope, role, tenant, and object policies |
+| Anomaly detection | Is the usage unusual or suspicious? | Token used from a new ASN, API key calling unfamiliar endpoints |
+| Incident response | What action is required when risk is high enough? | Step-up, revoke session, disable credential, open incident |
 
-Một request có token hợp lệ vẫn có thể bất thường. Ngược lại, một đăng nhập từ thiết bị mới có thể là hành vi hợp lệ khi nhân viên đổi máy. Không dùng anomaly score để thay thế việc xác minh chữ ký, issuer, audience, expiry hoặc policy quyền truy cập.
+A request carrying a valid token can still be anomalous. Conversely, a login from a new device can be legitimate when an employee replaces a laptop. Do not use an anomaly score to replace verification of signatures, issuers, audiences, expirations, or access policies.
 
-### 1.1. Phân biệt anomaly, alert và incident
+### 1.1. Distinguishing anomaly, alert, and incident
 
-- **Anomaly:** quan sát khác baseline hoặc policy.
-- **Detection:** logic xác định anomaly đủ đáng chú ý.
-- **Alert:** thông báo có ngữ cảnh cho người hoặc hệ thống phản ứng.
-- **Incident:** sự kiện bảo mật đã được xác nhận hoặc được xử lý theo quy trình incident.
+- **Anomaly:** an observation deviating from baseline or policy.
+- **Detection:** logic determining an anomaly is noteworthy enough.
+- **Alert:** a contextual notification for a human or response system.
+- **Incident:** a confirmed security event or one handled under the incident process.
 
-Không phải anomaly nào cũng cần page on-call. Alert fatigue làm giảm khả năng nhận ra tín hiệu quan trọng. Hãy gộp các sự kiện liên quan, phân loại mức độ và chỉ nâng thành incident theo bằng chứng hoặc policy.
+Not every anomaly requires paging on-call. Alert fatigue reduces the ability to spot critical signals. Group related events, classify severity, and escalate to an incident only based on evidence or policy.
 
-## 2. Threat model và tài sản cần quan sát
+## 2. Threat model and assets to observe
 
-Credential anomaly thường liên quan đến các tình huống:
+Credential anomalies typically relate to scenarios such as:
 
-- Password reuse, credential stuffing và password spraying.
-- Brute force hoặc enumeration có mục tiêu.
-- MFA fatigue, OTP guessing và social engineering.
-- Session theft, refresh-token replay hoặc token substitution.
-- API key, client secret hoặc private key bị lộ.
-- Certificate/workload identity bị dùng ngoài phạm vi.
-- Account recovery bị lạm dụng để chiếm tài khoản.
-- Automation, bot hoặc CI/CD runner bị compromise.
-- Insider misuse hoặc quyền service principal quá rộng.
+- Password reuse, credential stuffing, and password spraying.
+- Targeted brute force or enumeration.
+- MFA fatigue, OTP guessing, and social engineering.
+- Session theft, refresh-token replay, or token substitution.
+- Exposed API keys, client secrets, or private keys.
+- Out-of-scope usage of certificates/workload identities.
+- Account recovery abused to take over accounts.
+- Compromised automation, bots, or CI/CD runners.
+- Insider misuse or overly broad service principal privileges.
 
-Tài sản cần bảo vệ gồm account, credential, session, token family, device binding, workload principal, secret manager, resource và audit trail.
+Assets to protect include accounts, credentials, sessions, token families, device bindings, workload principals, secret managers, resources, and audit trails.
 
-### 2.1. Các câu hỏi threat model
+### 2.1. Threat model questions
 
-1. Attacker có thể lấy credential từ đâu: phishing, malware, repository, log, backup, endpoint hay nhà cung cấp?
-2. Attacker có thể sử dụng credential từ thiết bị, mạng hoặc quốc gia khác không?
-3. Hệ thống có phân biệt user, client, workload và actor thực hiện hành động không?
-4. Một credential có thể tạo thêm credential/session khác hay không?
-5. Revocation lan tới gateway, API, session store và downstream trong bao lâu?
-6. Log có đủ thông tin tương quan mà không chứa raw secret không?
-7. Ai có thể tắt rule, sửa threshold hoặc xóa audit?
-8. False positive có thể khóa nhầm người dùng, service hoặc quy trình khẩn cấp không?
+1. Where can attackers obtain credentials: phishing, malware, repositories, logs, backups, endpoints, or vendors?
+2. Can attackers use credentials from a different device, network, or country?
+3. Does the system distinguish the user, client, workload, and actor performing an action?
+4. Can one credential create additional credentials/sessions?
+5. How fast does revocation propagate to gateways, APIs, session stores, and downstream services?
+6. Do logs carry enough correlation data without containing raw secrets?
+7. Who can disable rules, modify thresholds, or delete audits?
+8. Could false positives accidentally lock out users, services, or emergency procedures?
 
-### 2.2. Detection phải bao phủ cả user và workload
+### 2.2. Detection must cover both users and workloads
 
-Không chỉ theo dõi đăng nhập người dùng. Workload identity và service credential cũng có hành vi bất thường:
+Do not monitor only human user logins. Workload identities and service credentials also exhibit anomalies:
 
-- Service account xin token thường xuyên hơn baseline.
-- Workload gọi secret path ngoài phạm vi.
-- Certificate của một service xuất hiện trên node lạ.
-- CI runner từ fork hoặc branch không tin cậy cố lấy production secret.
-- API client dùng key từ ASN hoặc region mới.
-- Một service bắt đầu gọi endpoint admin sau khi deployment thay đổi.
+- A service account requests tokens more frequently than baseline.
+- A workload reads out-of-scope secret paths.
+- A service's certificate appears on an unfamiliar node.
+- A CI runner from an untrusted fork or branch tries to fetch production secrets.
+- An API client uses a key from a new ASN or region.
+- A service starts calling admin endpoints after a deployment change.
 
-Baseline phải được tách theo principal type và role. Không so sánh một batch job với hành vi tương tác của người dùng; không gộp dev, staging và production vào cùng một baseline.
+Baselines must be separated by principal type and role. Do not compare a batch job against interactive user behavior; do not merge dev, staging, and production into a single baseline.
 
-## 3. Nguồn telemetry và sự kiện xác thực
+## 3. Telemetry sources and authentication events
 
-Detection tốt cần sự kiện nhất quán từ nhiều thành phần:
+Effective detection requires consistent events from multiple components:
 
-| Nguồn | Sự kiện hữu ích |
+| Source | Useful Events |
 | --- | --- |
 | Identity provider | Login success/failure, MFA challenge, password reset, account lock, risk decision |
 | Authentication service | Password verification, passkey assertion, certificate validation, recovery flow |
 | Authorization server | Token issue/refresh/revoke, client authentication, consent, introspection |
-| Session service | Session create/rotate/revoke, concurrent session, device binding |
+| Session service | Session create/rotate/revoke, concurrent sessions, device binding |
 | API gateway | Principal, audience, scope, route, status, client/network metadata |
 | Secret manager/KMS | Secret read, lease issue/renew/revoke, key operation, policy denial |
 | PKI/certificate service | Certificate issue/renew/revoke, serial, SAN, trust bundle update |
 | Workload platform | Pod/VM identity, deployment, node, service account, attestation |
 | Endpoint/MDM | Device compliance, managed state, security posture |
-| SIEM/SOAR | Correlation, alert, case, response action và analyst disposition |
+| SIEM/SOAR | Correlation, alerts, cases, response actions, and analyst dispositions |
 
 ### 3.1. Event taxonomy
 
-Chuẩn hóa event type để nhiều nguồn có thể được tương quan:
+Standardize event types so multiple sources can be correlated:
 
 - Authentication: attempt, success, failure, challenge, step-up, logout.
 - Credential lifecycle: create, enroll, rotate, revoke, recover, disable.
@@ -108,175 +108,175 @@ Chuẩn hóa event type để nhiều nguồn có thể được tương quan:
 - Secret/key/certificate: read, sign, decrypt, issue, renew, revoke.
 - Administrative: policy change, exception, break-glass, audit access.
 
-Đừng gộp mọi lỗi vào một event login_failed. Password sai, OTP sai, token hết hạn, issuer unavailable và account bị disable cần reason code khác nhau để detection không nhầm tấn công với lỗi vận hành.
+Never collapse all errors into a single `login_failed` event. Wrong password, wrong OTP, expired token, issuer unavailable, and disabled account require distinct reason codes so detection does not confuse operational errors with attacks.
 
-### 3.2. Schema sự kiện tối thiểu
+### 3.2. Minimal event schema
 
-Một event có thể mang các trường:
+An event can carry fields such as:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| event_id | ID duy nhất để chống duplicate ingestion |
-| event_time | Thời điểm nguồn tạo sự kiện |
-| ingest_time | Thời điểm hệ thống monitoring nhận được |
-| event_type / outcome | Loại sự kiện và kết quả |
-| principal_ref | Account/workload ID đã pseudonymize |
-| principal_type | User, service, workload, client hoặc admin |
-| credential_ref | ID/fingerprint không thể dùng như credential |
-| credential_type | Password, passkey, TOTP, certificate, API key, token |
-| auth_method | Phương thức thực tế được dùng |
-| client_id / audience / scope | Ngữ cảnh client và resource |
-| session_ref / token_family_ref | Tham chiếu session hoặc nhóm refresh token |
-| device_ref / posture | Thiết bị đã được nhận diện và trạng thái compliance |
-| source_ip / network_context | IP và metadata mạng được kiểm soát |
-| geo / ASN | Vị trí/nhà mạng suy ra, có độ bất định |
-| request_id / trace_id | Tương quan request xuyên service |
-| policy_version / risk_result | Policy và quyết định tại thời điểm đó |
-| reason_code | Mã lý do chuẩn hóa, không chứa secret |
+| `event_id` | Unique ID to prevent duplicate ingestion |
+| `event_time` | Time the source generated the event |
+| `ingest_time` | Time the monitoring system received it |
+| `event_type` / `outcome` | Event type and result |
+| `principal_ref` | Pseudonymized account/workload ID |
+| `principal_type` | User, service, workload, client, or admin |
+| `credential_ref` | ID/fingerprint unusable as a credential |
+| `credential_type` | Password, passkey, TOTP, certificate, API key, token |
+| `auth_method` | Actual method used |
+| `client_id` / `audience` / `scope` | Client and resource context |
+| `session_ref` / `token_family_ref` | Reference to session or refresh token family |
+| `device_ref` / `posture` | Recognized device and compliance state |
+| `source_ip` / `network_context` | Controlled IP and network metadata |
+| `geo` / `ASN` | Inferred location/carrier, carries uncertainty |
+| `request_id` / `trace_id` | Cross-service request correlation |
+| `policy_version` / `risk_result` | Policy and decision at that time |
+| `reason_code` | Standardized reason code containing no secrets |
 
-Không đưa password, OTP, recovery code, raw token, session cookie, private key hoặc Authorization header vào event. Với IP, device fingerprint và vị trí, chỉ thu thập khi có mục đích hợp lệ, giới hạn retention và quyền truy cập.
+Do not include passwords, OTPs, recovery codes, raw tokens, session cookies, private keys, or Authorization headers in events. For IPs, device fingerprints, and locations, collect only for a legitimate purpose with bounded retention and access controls.
 
-## 4. Chuẩn hóa dữ liệu trước khi phát hiện
+## 4. Normalizing data before detection
 
-Các hệ thống có thể dùng timezone, định dạng IP, user ID và tên event khác nhau. Trước khi chạy rule:
+Systems may use different timezones, IP formats, user IDs, and event names. Before running rules:
 
-- Đồng bộ thời gian nguồn; giữ cả event_time và ingest_time để phát hiện trễ.
-- Chuẩn hóa UTC và ghi rõ độ chính xác timestamp.
-- Chuẩn hóa principal reference nhưng không ghép nhầm account giữa tenant.
-- Dùng credential ID/fingerprint thay raw value.
-- Chuẩn hóa IPv4/IPv6, proxy chain và trusted forwarding headers.
-- Phân biệt IP client, edge proxy, gateway và egress NAT.
-- Chuẩn hóa country/ASN với nguồn dữ liệu và confidence.
-- Gắn môi trường, tenant, application và principal type.
-- Deduplicate theo event ID hoặc idempotency key ingestion.
-- Xử lý out-of-order events và late arrival.
+- Synchronize source clocks; preserve both `event_time` and `ingest_time` to detect delays.
+- Normalize to UTC and specify timestamp precision.
+- Normalize principal references without accidentally merging accounts across tenants.
+- Use credential IDs/fingerprints instead of raw values.
+- Normalize IPv4/IPv6, proxy chains, and trusted forwarding headers.
+- Distinguish client IP, edge proxy, gateway, and egress NAT.
+- Standardize country/ASN with data source and confidence.
+- Tag environment, tenant, application, and principal type.
+- Deduplicate by event ID or ingestion idempotency key.
+- Handle out-of-order events and late arrivals.
 
 ### 4.1. Identity resolution
 
-Một user có thể có nhiều account, email alias, employee ID và federated subject. Một workload có thể thay pod nhưng giữ service identity. Cần một identity mapping có lịch sử và tenant boundary rõ ràng.
+A user may have multiple accounts, email aliases, an employee ID, and a federated subject. A workload may change pods while retaining its service identity. Maintain an identity mapping with clear history and tenant boundaries.
 
-Không chỉ dùng email làm principal key: email có thể thay đổi, tái sử dụng hoặc không duy nhất giữa tenant. Dùng stable subject/reference từ identity provider và giữ mapping/version để điều tra được hành vi trong quá khứ.
+Do not rely solely on email as the principal key: emails can change, be reused, or fail to be unique across tenants. Use a stable subject/reference from the identity provider and maintain versioned mappings to investigate historical behavior.
 
-### 4.2. Network context không phải danh tính
+### 4.2. Network context is not identity
 
-IP, ASN, geolocation và user-agent là tín hiệu phụ. VPN, mobile carrier, corporate proxy, NAT, travel và cloud egress có thể làm IP thay đổi. Không coi một IP mới là bằng chứng compromise và không dùng IP đơn lẻ làm authentication factor.
+IP, ASN, geolocation, and user-agent are secondary signals. VPNs, mobile carriers, corporate proxies, NAT, travel, and cloud egress can all change IPs. Do not treat a new IP as proof of compromise, and never use IP alone as an authentication factor.
 
-## 5. Các nhóm credential anomaly
+## 5. Categories of credential anomalies
 
 ### 5.1. Password attack patterns
 
-| Pattern | Dấu hiệu | Detection idea |
+| Pattern | Indicators | Detection Idea |
 | --- | --- | --- |
-| Brute force | Nhiều password thử vào một account | Đếm failure theo principal và time window |
-| Password spraying | Một vài password thử trên nhiều account | Đếm distinct principals theo source và failure pattern |
-| Credential stuffing | Nhiều cặp username/password bị thử, thường phân tán | Correlate failure burst, bot/network reputation và account diversity |
-| Account enumeration | Thử xác định account tồn tại qua response/timing | So sánh response class và tần suất theo identifier hash |
-| Targeted guessing | Tập trung vào account có quyền cao | Risk theo role, failure velocity và source novelty |
-| Distributed low-and-slow | Nhiều source, mỗi source ít request | Correlate theo credential/account cohort, device/network clusters |
+| Brute force | Many passwords tried against one account | Count failures by principal and time window |
+| Password spraying | A few passwords tried across many accounts | Count distinct principals by source and failure pattern |
+| Credential stuffing | Many username/password pairs tried, often distributed | Correlate failure bursts, bot/network reputation, and account diversity |
+| Account enumeration | Attempts to verify account existence via response/timing | Compare response classes and frequencies by identifier hash |
+| Targeted guessing | Focused on high-privilege accounts | Risk by role, failure velocity, and source novelty |
+| Distributed low-and-slow | Many sources, few requests per source | Correlate by credential/account cohort, device/network clusters |
 
-Không chỉ đếm theo IP. Attacker có thể phân tán nguồn; nhiều người dùng hợp lệ có thể chung IP. Kết hợp principal, source, device, ASN, client, failure reason và thời gian.
+Do not count solely by IP. Attackers can distribute sources; many legitimate users may share an IP. Combine principal, source, device, ASN, client, failure reason, and time.
 
-### 5.2. MFA và passkey anomaly
+### 5.2. MFA and passkey anomalies
 
-- Nhiều MFA push bị từ chối hoặc timeout rồi có một lần approve.
-- OTP sai liên tiếp hoặc thử cùng một mã trên nhiều account.
-- MFA method bị thêm/xóa ngay sau login từ thiết bị mới.
-- Recovery code được dùng từ network/device khác baseline.
-- Passkey enrollment xảy ra ngay sau recovery hoặc step-up bất thường.
-- WebAuthn origin, RP ID, challenge hoặc credential mapping không hợp lệ.
-- Một credential passkey có hành vi counter bất thường theo loại authenticator.
+- Multiple MFA pushes denied or timed out followed by an approval.
+- Consecutive invalid OTPs or trying the same code across multiple accounts.
+- MFA method added/removed immediately after a login from a new device.
+- Recovery code used from a network/device outside baseline.
+- Passkey enrollment occurring immediately after recovery or unusual step-up.
+- Invalid WebAuthn origin, RP ID, challenge, or credential mapping.
+- A passkey credential exhibiting unusual counter behavior relative to its authenticator type.
 
-Không diễn giải sign counter của WebAuthn một cách máy móc: một số authenticator/passkey sync có thể không tăng counter như thiết bị roaming truyền thống. Dùng counter như tín hiệu bổ sung và ưu tiên các kiểm tra protocol bắt buộc.
+Do not interpret WebAuthn sign counters mechanically: some synced passkeys/authenticators do not increment counters like traditional roaming devices. Use the counter as a supplementary signal and prioritize mandatory protocol checks.
 
-### 5.3. Token và session anomaly
+### 5.3. Token and session anomalies
 
-- Refresh token reuse sau rotation hoặc từ hai client/device không phù hợp.
-- Token có audience, scope hoặc client khác baseline.
-- Một session tạo nhiều session con hoặc đổi device binding liên tục.
-- Token được dùng sau logout/revocation propagation window.
-- Access token xuất hiện từ ASN/region mới kèm hành vi nhạy cảm.
-- Một token family refresh với tần suất bất thường.
-- Session có hoạt động sau khi password/MFA factor bị reset.
+- Refresh token reuse after rotation or from two incompatible clients/devices.
+- Tokens carrying audiences, scopes, or clients outside baseline.
+- One session spawning many child sessions or continuously shifting device bindings.
+- Tokens used past the logout/revocation propagation window.
+- Access tokens appearing from a new ASN/region alongside sensitive actions.
+- A token family refreshing at an unusual frequency.
+- Session activity continuing after password/MFA factor reset.
 
-Bearer access token có thể được dùng nhiều lần trong lifetime bình thường. Không alert chỉ vì cùng token được gửi cho nhiều request; cần xem token type, sender-constraining, device, session, endpoint và reuse policy. Với refresh token rotation, reuse một token cũ có thể là tín hiệu mạnh nếu issuer định nghĩa token single-use.
+Bearer access tokens can legitimately be used repeatedly within their normal lifetime. Do not alert merely because the same token is sent on multiple requests; examine token type, sender-constraining, device, session, endpoint, and reuse policy. With refresh token rotation, reusing an old token can be a strong signal if the issuer defines tokens as single-use.
 
-### 5.4. API key, certificate và workload credential anomaly
+### 5.4. API key, certificate, and workload credential anomalies
 
-- API key không hoạt động lâu đột nhiên gọi API nhạy cảm.
-- Một key được dùng từ nhiều region hoặc principal không liên quan.
-- Certificate serial/SAN xuất hiện từ host khác với workload mapping.
-- Workload xin token với scope/audience không được policy thông thường yêu cầu.
-- Secret manager nhận burst read từ một principal.
-- Dynamic secret lease được tạo/renew vượt tần suất.
-- CI identity từ branch/repository lạ xin production credential.
-- Service account tiếp tục hoạt động sau khi workload bị terminate.
+- Long-inactive API key suddenly calling sensitive APIs.
+- A key used from multiple unrelated regions or principals.
+- Certificate serial/SAN appearing from a host inconsistent with workload mapping.
+- Workload requesting tokens with scopes/audiences not normally required by policy.
+- Secret manager receiving a burst of reads from one principal.
+- Dynamic secret leases created/renewed at excessive frequency.
+- CI identity from an unfamiliar branch/repository requesting production credentials.
+- Service account remaining active after its workload was terminated.
 
-### 5.5. Recovery và administrative anomaly
+### 5.5. Recovery and administrative anomalies
 
-- Recovery flow bắt đầu ngay sau password spray.
-- Email/phone recovery bị thay đổi rồi session mới được tạo.
-- Nhiều recovery attempt vào cùng account hoặc cùng contact.
-- Admin thêm factor, disable MFA hoặc tạo API key ngoài change window.
-- Break-glass account được sử dụng mà không có incident/ticket phù hợp.
-- Policy hoặc audit configuration bị thay đổi trước khi credential misuse tăng.
+- Recovery flow starting right after a password spray.
+- Recovery email/phone changed followed by new session creation.
+- Many recovery attempts targeting the same account or contact.
+- Admin adding factors, disabling MFA, or creating API keys outside change windows.
+- Break-glass account used without a corresponding incident/ticket.
+- Policies or audit settings modified right before credential misuse spikes.
 
-## 6. Baseline: xác định hành vi bình thường
+## 6. Baselines: defining normal behavior
 
-Baseline mô tả cách principal hoặc nhóm principal thường sử dụng credential. Có thể xây dựng theo:
+Baselines describe how a principal or peer group typically uses credentials. They can be built by:
 
-- Principal: account, service hoặc workload.
-- Role/persona: nhân viên, admin, partner, batch job, CI runner.
+- Principal: account, service, or workload.
+- Role/persona: employee, admin, partner, batch job, CI runner.
 - Application/client: browser, mobile app, API client.
 - Environment: dev, staging, production.
-- Time: giờ làm việc, lịch batch, deployment window.
+- Time: working hours, batch schedules, deployment windows.
 - Network/device: managed device, ASN, VPN, service subnet.
 - Resource: audience, route, scope, secret path.
 - Authentication method: password, passkey, certificate, workload assertion.
 
-### 6.1. Cold start và nhóm tương đồng
+### 6.1. Cold start and peer groups
 
-Account mới chưa có lịch sử. Không nên kết luận mọi hành vi đầu tiên là bất thường. Có thể dùng baseline của nhóm tương đồng (role, tenant, department, workload class) và áp dụng risk thấp hơn cho đến khi có đủ dữ liệu.
+New accounts lack history. Not every first-time behavior should be flagged as anomalous. Use peer-group baselines (role, tenant, department, workload class) and assign lower risk weights until sufficient data accumulates.
 
-Với service mới deploy, dùng deployment metadata để cập nhật baseline có kiểm soát. Không tự động coi mọi thay đổi sau deploy là hợp lệ; attacker có thể lợi dụng pipeline hoặc change window.
+For newly deployed services, use deployment metadata to update baselines in a controlled manner. Do not automatically treat all post-deployment changes as legitimate; attackers can exploit pipelines or change windows.
 
-### 6.2. Baseline bị đầu độc
+### 6.2. Baseline poisoning
 
-Nếu hệ thống tự học từ mọi hành vi mà không lọc incident, attacker có thể từ từ làm baseline dịch chuyển. Cần:
+If a system blindly learns from all behavior without filtering incidents, an attacker can gradually shift the baseline. You must:
 
-- Loại trừ event thuộc incident đã xác nhận.
-- Tách training data và enforcement data.
-- Review thay đổi baseline lớn.
-- Version baseline và lưu lý do cập nhật.
-- Không cho một principal tự phê duyệt ngoại lệ cho chính nó.
+- Exclude events belonging to confirmed incidents.
+- Separate training data from enforcement data.
+- Review major baseline shifts.
+- Version baselines and record reasons for updates.
+- Never allow a principal to self-approve exceptions for itself.
 
-## 7. Detection rule và correlation
+## 7. Detection rules and correlation
 
-Bắt đầu bằng rule dễ giải thích, có thể tái hiện và kiểm thử. Sau khi có chất lượng dữ liệu và feedback, mới bổ sung mô hình thống kê hoặc machine learning.
+Start with rules that are explainable, reproducible, and testable. Only add statistical models or machine learning once data quality and feedback loops are established.
 
-### 7.1. Velocity và cardinality
+### 7.1. Velocity and cardinality
 
-Ví dụ metric:
+Example metrics:
 
-- Số lần thất bại trên một principal trong cửa sổ thời gian.
-- Số distinct principal bị thử từ một source.
-- Số source khác nhau thử cùng một account.
-- Số credential type thay đổi trong một session.
-- Số token được phát hành cho một workload.
-- Số secret path được đọc bởi một principal.
+- Failures on one principal within a time window.
+- Distinct principals tried from one source.
+- Distinct sources trying the same account.
+- Credential type changes within one session.
+- Tokens issued to a workload.
+- Secret paths read by a principal.
 
-Dùng distinct count để phát hiện spraying và credential stuffing. Đếm request tổng có thể bị nhiễu bởi retry hoặc người dùng nhập sai nhiều lần.
+Use distinct counts to detect spraying and credential stuffing. Total request counts can be noisy due to retries or users mistyping passwords repeatedly.
 
-### 7.2. Correlation theo chuỗi sự kiện
+### 7.2. Event-sequence correlation
 
-Một chuỗi đáng chú ý có thể là:
+A noteworthy sequence might be:
 
-1. Nhiều login failure trên nhiều account.
-2. Một account trong cohort có login success.
-3. Account đó thêm MFA factor hoặc đổi recovery contact.
-4. Một refresh token/session mới được tạo.
-5. Principal truy cập resource nhạy cảm hoặc tăng scope.
+1. Multiple login failures across multiple accounts.
+2. One account in the cohort has a login success.
+3. That account adds an MFA factor or changes recovery contact.
+4. A new refresh token/session is created.
+5. The principal accesses sensitive resources or escalates scopes.
 
-Một detection chỉ nhìn bước 2 có thể bỏ sót. Correlation cần cửa sổ thời gian, principal mapping và causal reference để ghép các event.
+A detection looking only at step 2 will miss the full picture. Correlation needs time windows, principal mappings, and causal references to link events.
 
 ~~~mermaid
 flowchart TD
@@ -291,9 +291,9 @@ flowchart TD
     H -- No --> J[Monitor with bounded risk]
 ~~~
 
-### 7.3. Ví dụ rule password spraying
+### 7.3. Password spraying rule example
 
-Rule minh họa:
+Illustrative rule:
 
 ~~~sql
 SELECT
@@ -309,185 +309,185 @@ HAVING COUNT(DISTINCT principal_ref) >= 12
    AND COUNT(*) >= 20;
 ~~~
 
-Các con số trong ví dụ chỉ để minh họa, không phải ngưỡng dùng chung. Tuning theo lưu lượng, NAT, tenant, loại ứng dụng và baseline. Rule production nên loại trừ health check/retry đã biết, nhưng mọi exclusion phải có owner, expiry và audit.
+Numbers in this example are illustrative only, not universal thresholds. Tune for traffic, NAT, tenant, application type, and baseline. Production rules should exclude known health checks/retries, though every exclusion must have an owner, expiry, and audit trail.
 
 ### 7.4. Distributed spraying
 
-Khi attacker dùng nhiều IP, nhóm theo các tín hiệu khác:
+When attackers use many IPs, group by other signals:
 
-- Account cohort và thời gian.
-- User-agent/client fingerprint có độ tin cậy phù hợp.
-- ASN, hosting provider hoặc proxy category.
-- Password failure reason pattern.
-- Request cadence và automation indicators.
-- Device/automation signal từ bot defense.
+- Account cohort and timing.
+- User-agent/client fingerprints with appropriate reliability.
+- ASN, hosting provider, or proxy category.
+- Password failure reason patterns.
+- Request cadence and automation indicators.
+- Device/automation signals from bot defense.
 
-Không tạo fingerprint xâm lấn hoặc dùng thuộc tính nhạy cảm không cần thiết. Hash identifier có thể giúp correlation nhưng không biến dữ liệu cá nhân thành vô danh tuyệt đối.
+Do not build invasive fingerprints or collect unnecessary sensitive attributes. Hashing identifiers aids correlation but does not turn personal data into absolute anonymity.
 
 ### 7.5. Successful login after failure burst
 
-Một lần login success sau nhiều failure có thể là người dùng cuối cùng nhập đúng password. Nó trở nên đáng ngờ hơn khi kết hợp:
+A successful login after several failures can simply be a user finally entering the right password. It becomes far more suspicious when combined with:
 
-- Nhiều account cùng bị thử.
-- Source/device mới hoặc có reputation xấu.
-- MFA bị từ chối nhiều lần trước khi approve.
-- Account có privilege cao.
-- Recovery factor vừa bị thay.
-- Token được phát hành với scope/audience mới.
+- Multiple accounts simultaneously targeted.
+- New or poor-reputation source/device.
+- Repeated MFA denials prior to approval.
+- High-privilege account.
+- Recently changed recovery factor.
+- Token issued with new scopes/audiences.
 
-Detection nên tạo risk context cho principal/session thay vì khóa account ngay trong mọi trường hợp.
+Detections should attach risk context to the principal/session rather than locking the account in every case.
 
-## 8. Risk scoring và quyết định thích ứng
+## 8. Risk scoring and adaptive decisions
 
-Risk score tổng hợp nhiều tín hiệu. Điểm số phải có thể giải thích, version và hiệu chỉnh; không nên là một con số bí ẩn quyết định mọi thứ.
+Risk scores aggregate multiple signals. Scores must be explainable, versioned, and calibrated—never a mysterious number making opaque decisions.
 
-### 8.1. Nhóm tín hiệu
+### 8.1. Signal groups
 
-| Nhóm | Tín hiệu ví dụ | Ý nghĩa |
+| Group | Example Signals | Meaning |
 | --- | --- | --- |
-| Credential | Failure velocity, token reuse, key rotation anomaly | Credential có thể bị đoán hoặc đánh cắp |
-| Device | Device mới, unmanaged, posture degraded | Client context thay đổi |
-| Network | ASN mới, hosting/VPN, source reputation | Nguồn truy cập khác baseline |
-| Behavior | Route/scope/resource mới, action velocity | Hành vi sau xác thực khác thường |
-| Identity | Privileged role, dormant account, recovery vừa đổi | Tác động tiềm năng cao |
-| Protocol | Issuer/audience/origin mismatch, invalid signature | Có thể là lỗi protocol hoặc tấn công |
-| Environment | Deployment/change window, service version | Ngữ cảnh vận hành |
+| Credential | Failure velocity, token reuse, key rotation anomaly | Credential may be guessed or stolen |
+| Device | New device, unmanaged, degraded posture | Client context changed |
+| Network | New ASN, hosting/VPN, source reputation | Access origin differs from baseline |
+| Behavior | New route/scope/resource, action velocity | Post-authentication behavior unusual |
+| Identity | Privileged role, dormant account, recent recovery change | High potential impact |
+| Protocol | Issuer/audience/origin mismatch, invalid signature | Potential protocol error or attack |
+| Environment | Deployment/change window, service version | Operational context |
 
-### 8.2. Ví dụ risk model
+### 8.2. Example risk model
 
-Một mô hình đơn giản có thể cộng điểm theo tín hiệu đã chuẩn hóa:
+A simple model can sum weighted normalized signals:
 
 \[
 R = w_c C + w_d D + w_n N + w_b B + w_i I
 \]
 
-Trong đó C là credential signal, D là device, N là network, B là behavior, I là identity impact; các trọng số w được hiệu chỉnh bằng dữ liệu và policy. Đây là khung tư duy, không phải công thức chuẩn. Cần tránh cộng trùng nhiều tín hiệu có cùng nguyên nhân.
+Where \(C\) is the credential signal, \(D\) is device, \(N\) is network, \(B\) is behavior, and \(I\) is identity impact; weights \(w\) are calibrated via data and policy. This is a conceptual framework, not a standard formula. Avoid double-counting multiple signals stemming from the same root cause.
 
-### 8.3. Risk tier và hành động
+### 8.3. Risk tiers and actions
 
-| Mức | Ví dụ quyết định | Hành động |
+| Tier | Example Determination | Action |
 | --- | --- | --- |
-| Informational | Thiết bị mới nhưng passkey và device posture tốt | Ghi nhận, cập nhật baseline có kiểm soát |
-| Low | Một số login failure đơn lẻ | Rate limit nhẹ, tiếp tục quan sát |
-| Medium | Nhiều failure và source mới | Step-up MFA, challenge bổ sung, giảm tốc độ |
-| High | Success sau spraying, recovery change và token anomaly | Revoke session/token family, yêu cầu reauthentication, mở case |
-| Critical | Private key/API key bị lạm dụng hoặc admin takeover được xác nhận | Disable credential/workload, isolate, incident response |
+| Informational | New device, but passkey and device posture are strong | Record, update baseline under control |
+| Low | Isolated login failures | Light rate limiting, continue monitoring |
+| Medium | Many failures and new source | Step-up MFA, additional challenge, throttle |
+| High | Success after spraying, recovery change, and token anomaly | Revoke session/token family, require reauthentication, open case |
+| Critical | Private key/API key abuse or confirmed admin takeover | Disable credential/workload, isolate, incident response |
 
-Hành động phải theo khả năng và tác động. Không khóa mọi account chỉ vì IP mới; không tự động revoke certificate production của hàng loạt workload khi telemetry có lỗi.
+Actions must match confidence and impact. Do not lock every account over a new IP; do not automatically revoke production certificates across workloads when telemetry is faulty.
 
-### 8.4. Step-up thay cho block tuyệt đối
+### 8.4. Step-up instead of blanket blocks
 
-Với risk trung bình, có thể yêu cầu xác thực mạnh hơn:
+For medium risk, require stronger authentication:
 
-- Reauthenticate bằng passkey hoặc factor độc lập.
-- Xác minh device binding hoặc managed device posture.
-- Yêu cầu approval cho thao tác nhạy cảm.
-- Giới hạn scope hoặc chặn action rủi ro trong thời gian ngắn.
-- Bắt người dùng kiểm tra và thu hồi session lạ.
+- Reauthenticate using a passkey or an independent factor.
+- Verify device binding or managed device posture.
+- Require approval for sensitive operations.
+- Restrict scopes or temporarily block high-risk actions.
+- Prompt the user to inspect and revoke unfamiliar sessions.
 
-Step-up cần bảo vệ khỏi MFA fatigue và phishing. Nếu attacker đã kiểm soát session hoặc thiết bị, thêm một OTP có thể không đủ.
+Step-up must be protected against MFA fatigue and phishing. If an attacker already controls the session or device, adding another OTP may not suffice.
 
-## 9. Phát hiện theo từng loại credential
+## 9. Detection by credential type
 
-### 9.1. Password
+### 9.1. Passwords
 
-- Theo dõi failure velocity theo principal, source và cohort.
-- Phát hiện một source thử nhiều account với số password nhỏ.
-- Phát hiện một account bị thử từ nhiều source.
-- Correlate success với failure burst và action sau login.
-- Theo dõi password reset/change và đăng nhập ngay sau đó.
-- Không lưu password đã thử hoặc password plaintext trong telemetry.
+- Track failure velocity by principal, source, and cohort.
+- Detect one source trying many accounts with a small password set.
+- Detect one account targeted from many sources.
+- Correlate successes with failure bursts and post-login actions.
+- Track password resets/changes and immediate subsequent logins.
+- Never store attempted passwords or plaintext passwords in telemetry.
 
 ### 9.2. MFA/TOTP/push
 
-- Đếm challenge gửi, approve, deny, timeout và retry.
-- Phát hiện push bombing: nhiều prompt không được chấp thuận trước một approve.
-- Phát hiện OTP guessing và reuse trong time step theo policy server.
-- Correlate MFA factor enrollment/removal với device/network/session.
-- Cảnh báo recovery code được sử dụng, nhưng không log code.
+- Count challenges sent, approved, denied, timed out, and retried.
+- Detect push bombing: multiple unapproved prompts preceding an approval.
+- Detect OTP guessing and reuse within time steps per server policy.
+- Correlate MFA factor enrollment/removal with device/network/session.
+- Alert on recovery code usage, without logging the code.
 
-### 9.3. Passkey/WebAuthn
+### 9.3. Passkeys/WebAuthn
 
-- Ghi credential reference, RP ID/origin validation result và user verification result.
-- Phát hiện challenge mismatch, origin sai, RP ID hash sai và credential mapping bất thường.
-- Theo dõi enrollment/removal và thay đổi authenticator.
-- Dùng sign counter như một tín hiệu phụ phù hợp với authenticator model.
-- Không log raw authenticator data, client data chứa thông tin nhạy cảm hoặc private key.
+- Record credential references, RP ID/origin validation results, and user verification results.
+- Detect challenge mismatches, wrong origins, wrong RP ID hashes, and unusual credential mappings.
+- Track enrollment/removal and authenticator changes.
+- Use the sign counter as an auxiliary signal consistent with the authenticator model.
+- Do not log raw authenticator data, client data containing sensitive info, or private keys.
 
-### 9.4. Token và session
+### 9.4. Tokens and sessions
 
-- Ghi token family reference, client, audience, scope, issued time và refresh outcome.
-- Phát hiện refresh token reuse theo semantics của authorization server.
-- Theo dõi session rotation, concurrent use và device binding change.
-- Correlate token use sau logout/password reset/credential revocation.
-- Không log raw token, JWT compact string hoặc cookie.
+- Record token family references, client, audience, scope, issued time, and refresh outcomes.
+- Detect refresh token reuse according to authorization server semantics.
+- Track session rotation, concurrent usage, and device binding changes.
+- Correlate token usage after logout/password reset/credential revocation.
+- Never log raw tokens, compact JWT strings, or cookies.
 
-### 9.5. API key và client secret
+### 9.5. API keys and client secrets
 
-- Gắn key ID với owner, client, environment, scope và expiry.
-- Theo dõi key từ source/ASN/device mới và route mới.
-- Phát hiện burst, unusual volume và access ngoài lịch sử.
-- Theo dõi key rotation, key overlap và key cũ còn hoạt động.
-- Không dùng raw key làm log field hoặc alert label.
+- Associate key IDs with owners, clients, environments, scopes, and expirations.
+- Track keys from new sources/ASNs/devices and new routes.
+- Detect bursts, unusual volumes, and access outside historical patterns.
+- Track key rotations, key overlaps, and old keys still in use.
+- Never use raw keys as log fields or alert labels.
 
-### 9.6. Certificate và workload identity
+### 9.6. Certificates and workload identities
 
-- Theo dõi issuer, serial/fingerprint, SAN/SPIFFE ID, workload, node và expiry.
-- Phát hiện certificate xuất hiện từ workload không tương ứng.
-- Theo dõi issuance burst, renewal failure và attestation failure.
-- Correlate workload deployment, service account và secret read.
-- Alert khi workload bị terminate nhưng credential vẫn được sử dụng sau revocation SLA.
+- Track issuers, serials/fingerprints, SANs/SPIFFE IDs, workloads, nodes, and expirations.
+- Detect certificates appearing from mismatched workloads.
+- Monitor issuance bursts, renewal failures, and attestation failures.
+- Correlate workload deployments, service accounts, and secret reads.
+- Alert when a terminated workload's credential continues to be used past the revocation SLA.
 
-## 10. False positives và độ tin cậy của tín hiệu
+## 10. False positives and signal reliability
 
-Một hệ thống detection kém có thể khóa nhầm user đi công tác, service sau khi deploy hoặc partner đổi NAT. Cần đánh giá chất lượng từng tín hiệu:
+A poorly tuned detection system can lock out traveling users, break newly deployed services, or block partners behind changing NATs. Evaluate each signal's quality:
 
-- **Novelty:** mới đối với principal hay chỉ mới với log pipeline?
-- **Reliability:** device identity có được xác minh hay chỉ dựa user-agent?
-- **Coverage:** nguồn telemetry có đầy đủ hay một region đang mất event?
-- **Specificity:** signal có phân biệt attack với retry hợp lệ không?
-- **Impact:** nếu sai, hành động có thể làm gián đoạn bao nhiêu user/service?
+- **Novelty:** new to the principal, or merely new to the log pipeline?
+- **Reliability:** is device identity cryptographically verified, or just derived from user-agent?
+- **Coverage:** are telemetry sources complete, or is one region dropping events?
+- **Specificity:** does the signal distinguish an attack from legitimate retries?
+- **Impact:** if wrong, how many users/services could the action disrupt?
 
-### 10.1. Contextual allowlist
+### 10.1. Contextual allowlists
 
-Có thể tạo ngoại lệ cho service account, health check hoặc deployment pipeline, nhưng:
+Exceptions can be created for service accounts, health checks, or deployment pipelines, provided they:
 
-- Gắn owner và lý do.
-- Giới hạn principal, source, route và thời gian.
-- Có expiry tự động.
-- Ghi audit khi tạo/sửa.
-- Review định kỳ.
-- Không allowlist toàn bộ ASN hoặc IP range rộng chỉ để giảm alert.
+- Assign an owner and rationale.
+- Constrain principal, source, route, and duration.
+- Have automatic expiration.
+- Emit audit logs when created/modified.
+- Undergo periodic review.
+- Never allowlist entire ASNs or broad IP ranges just to silence alerts.
 
 ### 10.2. Analyst feedback
 
-Lưu disposition: true positive, false positive, benign expected change, duplicate, insufficient evidence. Dùng feedback để tuning rule nhưng không tự động học mọi quyết định analyst mà không review. Ghi version rule và baseline tại thời điểm alert để có thể tái hiện.
+Record dispositions: true positive, false positive, benign expected change, duplicate, insufficient evidence. Use feedback to tune rules without blindly auto-learning every analyst disposition without review. Record the rule version and baseline at alert time for reproducibility.
 
-## 11. Correlation và incident timeline
+## 11. Correlation and incident timelines
 
-Một alert đơn lẻ thường không đủ để hiểu sự kiện. Xây dựng timeline theo principal, session, credential family, device và request trace.
+A single alert rarely suffices to understand an event. Construct timelines across principals, sessions, credential families, devices, and request traces.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Event | Ý nghĩa |
+| Time | Event | Meaning |
 | --- | --- | --- |
-| 09:01 | 28 invalid-password events trên 19 account từ một source cluster | Password spraying có thể xảy ra |
-| 09:03 | Login success cho account có quyền finance | Có thể credential đã bị đoán hoặc reuse |
-| 09:04 | MFA push bị deny nhiều lần rồi approve | Có dấu hiệu fatigue hoặc user confusion |
-| 09:06 | Refresh token family mới được tạo | Session mới hình thành |
-| 09:08 | Recovery contact được cập nhật | Có thể là persistence attempt |
-| 09:10 | API gọi export endpoint ngoài baseline | Hành vi sau đăng nhập đáng ngờ |
+| 09:01 | 28 invalid-password events across 19 accounts from one source cluster | Possible password spraying |
+| 09:03 | Login success for a finance-privileged account | Credential may have been guessed or reused |
+| 09:04 | MFA push denied multiple times then approved | Signs of fatigue or user confusion |
+| 09:06 | New refresh token family created | New session established |
+| 09:08 | Recovery contact updated | Potential persistence attempt |
+| 09:10 | API calls export endpoint outside baseline | Suspicious post-login behavior |
 
-Investigator cần xem:
+Investigators need to inspect:
 
-- Credential nào được dùng và phương thức xác minh.
-- Token/session nào được tạo từ login.
-- Thiết bị, network và location context có độ tin cậy ra sao.
-- Những thay đổi factor/recovery/role xảy ra sau đó.
-- Resource nào đã được truy cập hoặc dữ liệu nào có thể bị ảnh hưởng.
-- Revocation đã lan tới gateway/downstream chưa.
+- Which credential was used and how it was verified.
+- Which tokens/sessions were created from the login.
+- The reliability of device, network, and location context.
+- Subsequent factor/recovery/role changes.
+- Which resources were accessed or what data may be affected.
+- Whether revocation has propagated to gateways/downstream services.
 
-## 12. Pipeline monitoring và detection architecture
+## 12. Monitoring pipeline and detection architecture
 
 ~~~mermaid
 flowchart LR
@@ -503,60 +503,60 @@ flowchart LR
     F --> B
 ~~~
 
-### 12.1. Collector và ingestion
+### 12.1. Collectors and ingestion
 
-- Dùng transport có authentication và encryption.
-- Định danh nguồn event và bảo vệ chống giả mạo.
-- Deduplicate event khi source retry.
-- Giữ event time và ingest time.
-- Theo dõi event loss, lag và schema version.
-- Tách pipeline security event khỏi log debug không có kiểm soát.
+- Use authenticated and encrypted transport.
+- Identify event sources and protect against spoofing.
+- Deduplicate events on source retries.
+- Retain both event time and ingest time.
+- Monitor event loss, lag, and schema versions.
+- Separate security event pipelines from uncontrolled debug logs.
 
-### 12.2. Normalization và redaction
+### 12.2. Normalization and redaction
 
-Redact secret trước khi event đi vào stream chung. Nếu một source vô tình ghi Authorization header, collector nên loại hoặc mask trước khi index, alert và export. Đừng chờ analyst phát hiện rồi mới sửa.
+Redact secrets before events enter shared streams. If a source accidentally logs an Authorization header, the collector must strip or mask it before indexing, alerting, and exporting. Do not wait for an analyst to notice before fixing it.
 
-### 12.3. Detection và alerting
+### 12.3. Detection and alerting
 
-- Rule có ID, version, owner, severity, window và rationale.
-- Alert chứa principal reference, time range, evidence reference và recommended action.
-- Gộp nhiều event liên quan thành một case.
-- Deduplicate alert lặp.
-- Rate limit alert và có suppression window có kiểm soát.
-- Không suppression một alert chỉ vì nó xảy ra thường xuyên; có thể đó là attack đang tiếp diễn.
+- Rules have ID, version, owner, severity, window, and rationale.
+- Alerts carry principal references, time ranges, evidence references, and recommended actions.
+- Group related events into a single case.
+- Deduplicate repeated alerts.
+- Rate-limit alerts with controlled suppression windows.
+- Do not suppress an alert merely because it fires frequently; it might be an ongoing attack.
 
-### 12.4. SOAR và automation
+### 12.4. SOAR and automation
 
-Automation có thể step-up, revoke session hoặc disable credential, nhưng cần guardrail:
+Automation can enforce step-up, revoke sessions, or disable credentials, but requires guardrails:
 
-- Kiểm tra confidence và phạm vi tác động.
-- Có dry-run cho rule mới.
-- Có approval cho hành động diện rộng hoặc không thể đảo ngược.
-- Hành động phải idempotent và có audit.
-- Có rollback/recovery path.
-- Không để alert payload tùy ý điều khiển command hoặc query nguy hiểm.
-- Không tự động khóa tài khoản quản trị khẩn cấp chỉ từ một tín hiệu yếu.
+- Check confidence and blast radius.
+- Provide dry-run modes for new rules.
+- Require approval for broad or irreversible actions.
+- Actions must be idempotent and audited.
+- Provide rollback/recovery paths.
+- Never allow untrusted alert payloads to drive dangerous commands or queries.
+- Never auto-lock emergency admin accounts on a single weak signal.
 
-## 13. Privacy và bảo vệ telemetry
+## 13. Privacy and protecting telemetry
 
-Monitoring credential có thể chứa dữ liệu cá nhân: IP, device, location, user-agent, account reference, lịch làm việc và hành vi truy cập. Thu thập quá mức có thể tạo rủi ro riêng tư và làm tăng tác động nếu SIEM bị compromise.
+Credential monitoring can contain personal data: IPs, devices, locations, user-agents, account references, work schedules, and access behavior. Excessive collection creates privacy risks and increases blast radius if the SIEM is compromised.
 
-Nguyên tắc:
+Principles:
 
-- Purpose limitation: chỉ thu thập dữ liệu phục vụ bảo vệ account/workload.
-- Data minimization: ưu tiên stable reference, reason code và aggregate thay vì payload đầy đủ.
-- Pseudonymization: hash/HMAC identifier với key được quản lý; nhớ rằng dữ liệu vẫn có thể được liên kết.
-- Retention: đặt thời hạn theo mục đích, điều tra và yêu cầu pháp lý; xóa/aggregate khi hết hạn.
-- Access control: phân quyền analyst, administrator, auditor và export.
-- Encryption: bảo vệ dữ liệu khi truyền và lưu.
-- Audit: ghi nhận ai truy cập hoặc export security telemetry.
-- Segregation: không dùng telemetry authentication để theo dõi nhân viên ngoài mục đích đã thông báo.
+- Purpose limitation: collect data only to protect accounts/workloads.
+- Data minimization: prefer stable references, reason codes, and aggregates over full payloads.
+- Pseudonymization: hash/HMAC identifiers with managed keys; remember data can still be linkable.
+- Retention: set durations aligned with purpose, investigation, and legal requirements; delete/aggregate upon expiry.
+- Access control: separate roles for analysts, administrators, auditors, and exports.
+- Encryption: protect data in transit and at rest.
+- Auditing: record who accesses or exports security telemetry.
+- Segregation: do not use authentication telemetry to surveil employees outside disclosed purposes.
 
-Không ghi raw password, OTP, recovery code, bearer token, refresh token, session cookie, private key hoặc secret manager response. IP/geolocation không phải sự thật tuyệt đối; lưu confidence và tránh dùng chúng làm bằng chứng duy nhất.
+Never log raw passwords, OTPs, recovery codes, bearer tokens, refresh tokens, session cookies, private keys, or secret manager responses. IPs/geolocation are not absolute truth; store confidence and avoid using them as sole evidence.
 
-## 14. Java: event schema và risk evaluation
+## 14. Java: event schema and risk evaluation
 
-Ví dụ Java minh họa cách tạo event đã được redaction và đánh giá một số tín hiệu. Trong production, nên dùng schema/version chuẩn của hệ thống, clock injection, immutable event và policy engine có kiểm thử.
+The Java example illustrates creating a redacted event and evaluating several signals. Production systems should use standardized schemas/versions, clock injection, immutable events, and a tested policy engine.
 
 ~~~java
 public record CredentialEvent(
@@ -591,9 +591,9 @@ public record RiskDecision(
 ) {}
 ~~~
 
-Event schema không có trường rawCredential hoặc authorizationHeader. Credential reference phải là ID/fingerprint an toàn, không phải giá trị có thể dùng để xác thực.
+The event schema has no `rawCredential` or `authorizationHeader` field. `credentialRef` must be a safe ID/fingerprint, not a value usable for authentication.
 
-### 14.1. Rule evaluation minh họa
+### 14.1. Illustrative rule evaluation
 
 ~~~java
 RiskDecision evaluate(LoginContext context, AuthHistory history) {
@@ -635,17 +635,17 @@ RiskDecision evaluate(LoginContext context, AuthHistory history) {
 }
 ~~~
 
-Các threshold chỉ là minh họa. Production cần:
+Thresholds are illustrative only. Production needs:
 
-- Tránh cộng trùng tín hiệu tương quan.
-- Tách principal type, tenant, application và role.
-- Tính quality/confidence của nguồn dữ liệu.
-- Có suppression, cooldown và rate limit cho alert.
-- Version rule/weight và lưu evidence reference.
-- Không dùng score đơn độc để khóa account diện rộng.
-- Bảo vệ history store và audit mọi automated response.
+- Avoiding double-counting correlated signals.
+- Separating principal type, tenant, application, and role.
+- Accounting for source data quality/confidence.
+- Suppression, cooldowns, and alert rate limits.
+- Versioning rules/weights and storing evidence references.
+- Never using a standalone score for broad account lockouts.
+- Protecting the history store and auditing all automated responses.
 
-### 14.2. Response policy minh họa
+### 14.2. Illustrative response policy
 
 ~~~java
 void applyDecision(RiskDecision decision, AuthenticationContext auth) {
@@ -665,11 +665,11 @@ void applyDecision(RiskDecision decision, AuthenticationContext auth) {
 }
 ~~~
 
-Đây là pseudocode, không phải policy khuyến nghị áp dụng nguyên trạng. Thu hồi session phải xác định phạm vi session/token family; step-up cần tránh MFA fatigue; mọi hành động phải idempotent, có audit và có cơ chế hỗ trợ người dùng hợp lệ.
+This is pseudocode, not a recommended policy to apply verbatim. Session revocation must scope exact sessions/token families; step-up must avoid MFA fatigue; all actions must be idempotent, audited, and offer legitimate user recovery paths.
 
-## 15. Query và dashboard minh họa
+## 15. Illustrative queries and dashboards
 
-Ví dụ query KQL-style để tìm source có nhiều account bị thử:
+KQL-style query example to find sources attempting many accounts:
 
 ~~~text
 AuthEvents
@@ -684,7 +684,7 @@ AuthEvents
 | order by FailureCount desc
 ~~~
 
-Ví dụ query tìm login thành công sau một failure burst trên principal:
+Example query finding successful logins following a failure burst per principal:
 
 ~~~text
 let Failures =
@@ -702,166 +702,166 @@ AuthEvents
           DeviceRef, ClientId, FailureCount, RequestId
 ~~~
 
-Query cần được điều chỉnh theo schema, event-time semantics và engine thực tế. Join theo principal có thể tạo false positive nếu failure thuộc người dùng hợp lệ; cần thêm source/device/time correlation và kiểm tra event sequence.
+Queries must be tailored to your actual schema, event-time semantics, and engine. Joining solely on principal can yield false positives if failures came from a legitimate user; add source/device/time correlation and verify event ordering.
 
-Dashboard nên có:
+Dashboards should include:
 
-- Authentication success/failure theo principal type, client, tenant và method.
-- Password spray/stuffing candidate theo source cluster và account cohort.
-- MFA deny/timeout/approve sequence.
-- New device/network và risk distribution.
-- Token refresh/reuse, session create/revoke và audience/scope novelty.
-- API key/certificate/workload issuance/use anomaly.
-- Recovery/factor change trước hành động nhạy cảm.
-- Detection latency, event loss, false positive rate và analyst disposition.
-- Automated response count, rollback và support impact.
+- Authentication successes/failures by principal type, client, tenant, and method.
+- Password spray/stuffing candidates by source cluster and account cohort.
+- MFA deny/timeout/approve sequences.
+- New devices/networks and risk distributions.
+- Token refresh/reuse, session create/revoke, and audience/scope novelty.
+- API key/certificate/workload issuance and usage anomalies.
+- Recovery/factor changes preceding sensitive actions.
+- Detection latency, event loss, false positive rate, and analyst dispositions.
+- Automated response counts, rollbacks, and support impact.
 
-Không dùng raw email, IP hoặc token làm label cardinality cao nếu không cần. Dashboard chỉ hiển thị thông tin cá nhân cho nhóm có quyền.
+Do not use raw emails, IPs, or tokens as high-cardinality labels unnecessarily. Dashboards should expose personal info only to authorized groups.
 
-## 16. Playbook phản ứng theo anomaly
+## 16. Anomaly response playbooks
 
-### 16.1. Password spraying hoặc credential stuffing
+### 16.1. Password spraying or credential stuffing
 
-1. Xác định account cohort, source cluster, application và time window.
-2. Rate limit hoặc challenge traffic đáng ngờ; tránh khóa hàng loạt account hợp lệ.
-3. Kiểm tra login success sau failure burst và hành động tiếp theo.
-4. Với account có dấu hiệu takeover, revoke session/token family và yêu cầu xác thực mạnh.
-5. Kiểm tra password reset, MFA enrollment, recovery contact và API access.
-6. Phối hợp bot defense, IdP và support để giảm ảnh hưởng.
+1. Identify the account cohort, source cluster, application, and time window.
+2. Rate limit or challenge suspicious traffic; avoid locking legitimate accounts en masse.
+3. Check login successes following failure bursts and subsequent actions.
+4. For accounts showing signs of takeover, revoke sessions/token families and require strong authentication.
+5. Check password resets, MFA enrollments, recovery contacts, and API access.
+6. Coordinate with bot defense, IdP, and support to reduce impact.
 
 ### 16.2. MFA fatigue
 
-1. Đếm push deny/timeout và xác định account bị nhắm tới.
-2. Liên hệ user qua kênh tin cậy nếu có login success đáng ngờ.
-3. Revoke session mới, yêu cầu reauthentication bằng phương thức chống phishing.
-4. Review factor enrollment và recovery changes.
-5. Tuning policy để không cho push prompt liên tục và cung cấp cơ chế report prompt lạ.
+1. Count push denies/timeouts and identify targeted accounts.
+2. Contact the user via a trusted channel if a suspicious login succeeded.
+3. Revoke new sessions and require reauthentication with a phishing-resistant method.
+4. Review factor enrollments and recovery changes.
+5. Tune policies to prevent repeated push prompts and provide a mechanism to report unfamiliar prompts.
 
-### 16.3. Refresh token reuse hoặc session anomaly
+### 16.3. Refresh token reuse or session anomalies
 
-1. Xác minh semantics của refresh token rotation và khả năng race từ client hợp lệ.
-2. Kiểm tra token family, client/device, source network và event ordering.
-3. Nếu reuse được xác nhận, revoke token family/session liên quan.
-4. Buộc user/workload reauthenticate và kiểm tra resource đã truy cập.
-5. Kiểm tra client storage, malware, logs và token propagation.
+1. Verify refresh token rotation semantics and potential races from legitimate clients.
+2. Inspect token family, client/device, source network, and event ordering.
+3. If reuse is confirmed, revoke the related token family/sessions.
+4. Force user/workload reauthentication and audit accessed resources.
+5. Inspect client storage, malware, logs, and token propagation.
 
-### 16.4. Workload/API key anomaly
+### 16.4. Workload/API key anomalies
 
-1. Xác định key ID/principal, scope, audience, source workload và secret path.
-2. So sánh với deployment/change event và baseline.
-3. Tạm giới hạn scope/rate hoặc isolate workload theo risk.
-4. Rotate/revoke key hoặc certificate nếu compromise có bằng chứng.
-5. Kiểm tra secret manager audit, KMS operation và downstream API.
-6. Khởi tạo lại workload từ image tin cậy và xác minh identity.
+1. Identify key ID/principal, scope, audience, source workload, and secret paths.
+2. Compare against deployment/change events and baselines.
+3. Temporarily restrict scopes/rates or isolate workloads based on risk.
+4. Rotate/revoke keys or certificates if evidence of compromise exists.
+5. Inspect secret manager audits, KMS operations, and downstream APIs.
+6. Redeploy workloads from trusted images and verify identities.
 
-## 17. Đo lường chất lượng detection
+## 17. Measuring detection quality
 
-Một detection system cần được đo như một sản phẩm vận hành:
+A detection system must be measured like an operational product:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Precision | Tỷ lệ alert được xác nhận là đáng ngờ trong số alert đã điều tra |
-| Recall/coverage | Tỷ lệ attack simulation hoặc incident đã biết được phát hiện |
-| False positive rate | Tỷ lệ benign event bị gắn nhãn sai |
-| Detection latency | Thời gian từ event đầu tiên đến alert |
-| Response latency | Thời gian từ alert đến containment |
-| Event completeness | Tỷ lệ event cần thiết đã được ingest |
-| Rule health | Rule chạy thành công, không bị lỗi schema hoặc stale data |
-| Analyst workload | Số case và thời gian xử lý theo severity |
-| Containment effectiveness | Mức độ credential/session bị chặn sau hành động |
+| Precision | Ratio of investigated alerts confirmed as suspicious |
+| Recall/coverage | Ratio of attack simulations or known incidents detected |
+| False positive rate | Ratio of benign events mislabeled |
+| Detection latency | Time from first event to alert |
+| Response latency | Time from alert to containment |
+| Event completeness | Percentage of required events ingested |
+| Rule health | Rules executing cleanly without schema errors or stale data |
+| Analyst workload | Case volume and handling time by severity |
+| Containment effectiveness | Extent to which credentials/sessions are blocked post-action |
 
-Precision/recall cần định nghĩa trên tập dữ liệu có nhãn và cửa sổ thời gian rõ. Một alert bị đóng là false positive không nhất thiết chứng minh rule vô ích; có thể thiếu evidence hoặc analyst chưa đủ dữ liệu.
+Precision/recall must be defined over labeled datasets and clear time windows. An alert closed as a false positive does not automatically mean the rule is useless; evidence may have been missing or the analyst lacked sufficient context.
 
 ### 17.1. Detection testing
 
-- Replay event fixture đã ẩn danh để kiểm tra rule.
-- Tạo synthetic event cho brute force, spraying, refresh reuse và workload anomaly.
-- Test negative case như NAT đông người, deployment, travel, VPN và client retry.
-- Chaos test event delay, duplicate, out-of-order và source outage.
-- Kiểm tra redaction bằng secret canary giả, không dùng credential thật.
-- Đo detection latency và alert deduplication.
-- Review threshold và exclusion sau mỗi incident/major release.
+- Replay anonymized event fixtures to validate rules.
+- Generate synthetic events for brute force, spraying, refresh reuse, and workload anomalies.
+- Test negative cases such as crowded NATs, deployments, travel, VPNs, and client retries.
+- Chaos-test event delays, duplicates, out-of-order events, and source outages.
+- Verify redaction using fake secret canaries, never real credentials.
+- Measure detection latency and alert deduplication.
+- Review thresholds and exclusions after every incident or major release.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common design mistakes
 
-| Lỗi | Hậu quả | Cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ đếm failure theo IP | Bỏ sót distributed attack, khóa nhầm NAT users | Correlate principal, source cluster, device và time |
-| Coi mọi login từ quốc gia mới là compromise | False positive do VPN/travel | Dùng location như một tín hiệu có confidence |
-| Log raw password/token/OTP | SIEM trở thành kho credential | Redaction tại nguồn/collector và test |
-| Không phân biệt user và workload | Baseline sai, alert nhiễu | Principal type và baseline riêng |
-| Alert cho mọi lần dùng token | Alert fatigue | Theo dõi semantics, audience, sender binding và hành vi |
-| Dùng score bí ẩn | Analyst không thể giải thích quyết định | Evidence, weights, version và reason code |
-| Tự động khóa account theo tín hiệu yếu | Gián đoạn diện rộng, attacker có thể DoS user | Step-up, rate limit và confidence threshold |
-| Baseline học cả incident | Attacker đầu độc baseline | Exclude incident, review drift và version baseline |
-| Không theo dõi event loss | Detection bỏ sót mà không biết | Completeness/lag monitoring |
-| Exclusion không expiry | Attacker ẩn trong allowlist | Owner, scope, TTL và review |
-| SIEM access quá rộng | Lộ hành vi và dữ liệu cá nhân | RBAC, encryption, audit và retention |
-| SOAR command từ alert payload | Injection hoặc hành động sai phạm vi | Schema validation, allowlisted actions, approval |
-| Không correlate factor/recovery changes | Bỏ sót persistence sau takeover | Liên kết auth, recovery, session và privilege events |
-| Revoke chỉ tại IdP | Token/session còn hoạt động ở downstream | End-to-end revocation propagation |
-| Không kiểm tra client retry | False positive token reuse | Model concurrency và idempotent client behavior |
+| Counting failures only by IP | Misses distributed attacks, locks NAT users | Correlate principal, source cluster, device, and time |
+| Treating every login from a new country as compromise | False positives from VPNs/travel | Use location as a confidence-weighted signal |
+| Logging raw passwords/tokens/OTPs | SIEM becomes a credential store | Redact at source/collector and test |
+| Not separating users and workloads | Skewed baselines, noisy alerts | Separate principal types and baselines |
+| Alerting on every token use | Alert fatigue | Monitor semantics, audience, sender binding, and behavior |
+| Using opaque scores | Analysts cannot explain decisions | Evidence, weights, versions, and reason codes |
+| Auto-locking accounts on weak signals | Broad disruption, attackers can DoS users | Step-up, rate limits, and confidence thresholds |
+| Baselines learning from incidents | Attackers poison baselines | Exclude incidents, review drift, version baselines |
+| Not monitoring event loss | Detections miss activity silently | Completeness/lag monitoring |
+| Exclusions without expiry | Attackers hide in allowlists | Owner, scope, TTL, and review |
+| Overly broad SIEM access | Exposes behavior and personal data | RBAC, encryption, auditing, and retention |
+| SOAR commands built from alert payloads | Injection or out-of-scope actions | Schema validation, allowlisted actions, approval |
+| Not correlating factor/recovery changes | Misses post-takeover persistence | Link auth, recovery, session, and privilege events |
+| Revoking only at the IdP | Tokens/sessions remain active downstream | End-to-end revocation propagation |
+| Not checking client retries | False positive token reuse | Model concurrency and idempotent client behavior |
 
-## 19. Ma trận kiểm thử credential anomaly
+## 19. Credential anomaly test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Một user nhập sai password vài lần | Không tự động coi là account takeover |
-| Một source thử ít password trên nhiều account | Rule spraying phát hiện theo distinct principal và window |
-| Nhiều source thử cùng account | Correlation phát hiện distributed guessing |
-| Login success sau failure burst và MFA deny | Risk tăng, tạo alert có evidence |
-| Nhiều push MFA bị từ chối rồi approve | Phát hiện fatigue pattern |
-| OTP sai liên tiếp trên một account | Rate limit/challenge và audit |
-| Passkey origin hoặc RP ID sai | Authentication validator từ chối; anomaly event được ghi |
-| Passkey enrollment sau recovery bất thường | Correlate factor change với recovery/login |
-| WebAuthn counter không tăng với authenticator hỗ trợ sync | Không kết luận compromise chỉ từ counter |
-| Refresh token cũ bị reuse theo rotation policy | Revoke token family và tạo case |
-| Hai refresh request hợp lệ đồng thời | Không gắn nhãn compromise nếu concurrency được policy hỗ trợ |
-| Access token có audience sai | Authentication/resource validation từ chối, không chỉ anomaly alert |
-| API key dormant đột nhiên gọi admin endpoint | Risk tăng và alert |
-| Certificate dùng từ workload khác | Identity/policy từ chối và anomaly được ghi |
-| Workload xin scope ngoài baseline | Policy deny hoặc step-up/approval theo rule |
-| Secret manager read burst | Alert theo principal/path và workload context |
-| CI từ fork xin production credential | Federation policy từ chối và audit |
-| Workload đã terminate vẫn dùng credential | Revocation SLA alert và containment |
-| User đổi thiết bị hợp lệ | Risk được điều chỉnh bằng device enrollment/step-up, tránh khóa account |
-| VPN làm IP thay đổi | Không kết luận compromise chỉ từ IP |
-| Event tới trễ hoặc out-of-order | Correlation dùng event_time và ingest_time, không ghép sai |
-| Event bị duplicate | Ingestion deduplicate theo event ID |
-| Log chứa secret canary | Redaction test phát hiện trước khi vào SIEM |
-| Rule bị tắt hoặc threshold đổi | Administrative audit và alert |
-| SOAR revoke cùng incident nhiều lần | Action idempotent, không tạo side effect lặp |
-| Analyst đánh dấu false positive | Feedback được ghi, rule tuning có review/version |
-| Baseline bị drift đột ngột | Change review phát hiện, không tự động học mù |
+| User mistypes password a few times | Not automatically treated as account takeover |
+| One source tries a few passwords across many accounts | Spraying rule detects by distinct principals and window |
+| Many sources try the same account | Correlation detects distributed guessing |
+| Login success after failure burst and MFA denials | Risk rises, alert generated with evidence |
+| Multiple MFA pushes denied then approved | Fatigue pattern detected |
+| Consecutive invalid OTPs on one account | Rate limit/challenge and audit |
+| Passkey origin or RP ID mismatch | Authentication validator rejects; anomaly event recorded |
+| Passkey enrollment after unusual recovery | Correlates factor change with recovery/login |
+| WebAuthn counter does not increment on synced authenticator | Compromise not concluded from counter alone |
+| Old refresh token reused under rotation policy | Token family revoked and case opened |
+| Two concurrent legitimate refresh requests | Not labeled compromise when concurrency is policy-supported |
+| Access token has wrong audience | Authentication/resource validation rejects, not just anomaly alert |
+| Dormant API key suddenly calls admin endpoint | Risk rises and alerts |
+| Certificate used from a different workload | Identity/policy denies and anomaly is recorded |
+| Workload requests out-of-baseline scope | Policy denies or triggers step-up/approval per rule |
+| Secret manager read burst | Alert by principal/path and workload context |
+| CI from fork requests production credentials | Federation policy denies and audits |
+| Terminated workload still uses credentials | Revocation SLA alert and containment |
+| User legitimately changes devices | Risk adjusted via device enrollment/step-up, avoids lockout |
+| VPN changes IP | Compromise not concluded from IP alone |
+| Late or out-of-order events | Correlation uses `event_time` and `ingest_time`, avoids mismatching |
+| Duplicate event | Ingestion deduplicates by event ID |
+| Log contains secret canary | Redaction test catches it before SIEM ingestion |
+| Rule disabled or threshold altered | Administrative audit and alert |
+| SOAR revokes same incident multiple times | Idempotent action, no duplicate side effects |
+| Analyst marks false positive | Feedback recorded, rule tuning reviewed/versioned |
+| Sudden baseline drift | Change review catches it, no blind auto-learning |
 
-### Tình huống thực hành
+### Hands-on scenario
 
-Một công ty có 8.000 tài khoản. Trong 12 phút, telemetry ghi nhận 1.600 lần password failure trên 900 account từ nhiều IP cloud. Ba tài khoản có login success; một tài khoản sau đó nhận 14 MFA push, 12 lần deny và 2 lần timeout trước khi approve. Trong 5 phút tiếp theo, tài khoản này tạo refresh token mới, thêm recovery email và gọi API export dữ liệu. Cùng thời gian đó, một service account hợp lệ có burst đọc secret do deployment mới.
+A company has 8,000 accounts. Within 12 minutes, telemetry records 1,600 password failures across 900 accounts from multiple cloud IPs. Three accounts have login successes; one of those accounts then receives 14 MFA pushes, 12 denials, and 2 timeouts before approving. Over the next 5 minutes, that account creates a new refresh token, adds a recovery email, and calls a data export API. Concurrently, a legitimate service account shows a secret read burst due to a new deployment.
 
-**Yêu cầu:** phân loại, điều tra và phản ứng mà không làm gián đoạn toàn bộ công ty.
+**Requirement:** triage, investigate, and respond without disrupting the entire company.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Phân loại password failures là candidate distributed spraying/stuffing; correlate theo account cohort, IP/ASN, client và cadence thay vì chỉ từng IP.
-2. Ưu tiên ba account có login success; tài khoản có MFA deny/timeout trước approve và recovery change là risk cao.
-3. Revoke session/token family của account nghi compromise, buộc reauthentication chống phishing và kiểm tra export activity.
-4. Tạm giới hạn export endpoint hoặc yêu cầu step-up/approval cho account rủi ro; không khóa toàn bộ 8.000 account.
-5. Kiểm tra recovery email, factor enrollment và session mới; khôi phục account qua kênh tin cậy nếu compromise được xác nhận.
-6. Với service account, đối chiếu deployment ID, workload identity, secret path và change approval. Nếu đúng deployment, cập nhật baseline có owner; nếu không, giới hạn/revoke credential và isolate workload.
-7. Bảo toàn audit timeline, không export raw token/OTP vào case.
-8. Tuning detection cho distributed source, MFA fatigue, post-login recovery change và service deployment context; đo false positive/latency sau xử lý.
+1. Classify the password failures as candidate distributed spraying/stuffing; correlate by account cohort, IP/ASN, client, and cadence rather than individual IP alone.
+2. Prioritize the three accounts with login successes; the account with MFA denials/timeouts before approval and recovery changes is high risk.
+3. Revoke sessions/token families of the suspected compromised account, enforce phishing-resistant reauthentication, and audit export activity.
+4. Temporarily restrict export endpoints or require step-up/approval for at-risk accounts; do not lock all 8,000 accounts.
+5. Inspect recovery email, factor enrollments, and new sessions; recover the account via trusted channels if compromise is confirmed.
+6. For the service account, verify deployment ID, workload identity, secret paths, and change approval. If legitimate deployment, update baseline with an owner; otherwise, restrict/revoke credentials and isolate the workload.
+7. Preserve the audit timeline without exporting raw tokens/OTPs into cases.
+8. Tune detections for distributed sources, MFA fatigue, post-login recovery changes, and service deployment context; measure false positives and latency afterward.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. **Credential anomaly là gì?** Hành vi phát hành, xác minh hoặc sử dụng credential khác đáng kể so với baseline/policy và cần được đánh giá.
-2. **Anomaly có đồng nghĩa compromise không?** Không. Nó là tín hiệu; cần context, evidence và policy phản ứng.
-3. **Vì sao chỉ đếm failure theo IP không đủ?** Attacker có thể phân tán IP, còn nhiều người dùng hợp lệ có thể chung NAT/VPN.
-4. **Credential telemetry có nên chứa raw token hoặc OTP không?** Không. Dùng reference/fingerprint an toàn và reason code.
-5. **Password spraying khác brute force thế nào?** Spraying thử ít password trên nhiều account; brute force thường tập trung nhiều lần thử vào một account hoặc credential.
-6. **Vì sao login success sau failure burst cần correlation?** Có thể là người dùng nhập đúng sau lỗi; risk tăng khi kèm source/device novelty, MFA anomaly hoặc action nhạy cảm.
-7. **Refresh token reuse có luôn là tấn công không?** Không. Cần xét rotation semantics, concurrency, retry và client behavior.
-8. **Risk score nên quyết định gì?** Hỗ trợ chọn step-up, rate limit, revoke hoặc điều tra theo mức độ và confidence; không thay protocol validation.
-9. **Baseline có thể bị đầu độc không?** Có. Loại trừ incident, version baseline và review drift.
-10. **Monitoring phải bảo vệ privacy thế nào?** Purpose limitation, data minimization, pseudonymization, retention, RBAC, encryption và audit.
+1. **What is a credential anomaly?** Behavior in issuing, verifying, or using a credential that deviates significantly from baseline/policy and requires evaluation.
+2. **Does an anomaly equate to compromise?** No. It is a signal; context, evidence, and response policies are required.
+3. **Why is counting failures only by IP insufficient?** Attackers can distribute across IPs, while many legitimate users can share NAT/VPNs.
+4. **Should credential telemetry contain raw tokens or OTPs?** No. Use safe references/fingerprints and reason codes.
+5. **How does password spraying differ from brute force?** Spraying tries a few passwords across many accounts; brute force typically concentrates many attempts on one account or credential.
+6. **Why does a login success after a failure burst need correlation?** A user might simply type correctly after errors; risk increases when paired with source/device novelty, MFA anomalies, or sensitive actions.
+7. **Is refresh token reuse always an attack?** No. Rotation semantics, concurrency, retries, and client behavior must be considered.
+8. **What should a risk score decide?** It supports selecting step-up, rate limiting, revocation, or investigation based on severity and confidence; it does not replace protocol validation.
+9. **Can baselines be poisoned?** Yes. Exclude incidents, version baselines, and review drift.
+10. **How must monitoring protect privacy?** Purpose limitation, data minimization, pseudonymization, retention, RBAC, encryption, and auditing.
 
-**Ghi nhớ:** Phát hiện credential anomaly bằng cách kết hợp telemetry có cấu trúc từ IdP, MFA, passkey, token/session, API, PKI, secret manager và workload platform. Chuẩn hóa principal, credential reference, thời gian và context; xây baseline theo role/environment; correlate chuỗi sự kiện thay vì tin một tín hiệu đơn lẻ. Risk score cần giải thích được, phản ứng theo confidence và impact, đồng thời bảo vệ telemetry khỏi chứa raw secret hoặc dữ liệu cá nhân không cần thiết.
+**Key Takeaway:** Detect credential anomalies by combining structured telemetry from IdPs, MFA, passkeys, tokens/sessions, APIs, PKI, secret managers, and workload platforms. Normalize principals, credential references, timestamps, and context; build baselines by role/environment; correlate event sequences instead of trusting single signals. Risk scores must be explainable, responses proportional to confidence and impact, and telemetry protected from storing raw secrets or unnecessary personal data.

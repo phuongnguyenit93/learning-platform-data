@@ -1,93 +1,93 @@
-# Preserve legitimate Unicode: bảo toàn Unicode hợp lệ xuyên suốt input, xử lý và output
+# Preserve Legitimate Unicode: Preserving Valid Unicode Across Input, Processing, and Output
 
-> **Chương:** Input và output relationship  
+> **Chapter:** Input and output relationship  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Chủ đề trực tiếp:** Preserve legitimate Unicode — chấp nhận và bảo toàn dữ liệu văn bản Unicode hợp lệ khi đi qua HTTP, parser, validation, normalization, lưu trữ, truy vấn và output encoding; đồng thời ngăn dữ liệu không tin cậy đổi thành cú pháp thực thi. **Không đánh đồng “phòng injection” với “xóa dấu tiếng Việt/emoji/ký tự ngoài ASCII”.**
+> **Direct topic:** Preserve legitimate Unicode — accepting and preserving valid Unicode text data as it passes through HTTP, parsers, validation, normalization, storage, queries, and output encoding; while preventing untrusted data from turning into executable syntax. **Do not equate "injection prevention" with "stripping Vietnamese diacritics/emojis/non-ASCII characters."**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt byte, UTF-8, Unicode scalar value/code point, code unit và grapheme cluster; hiểu vì sao “độ dài string” khác số ký tự mà người đọc nhìn thấy.
-2. Giải thích Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) và khi nào nên chuẩn hóa **theo chính sách từng trường dữ liệu** thay vì biến đổi mọi chuỗi một cách mù quáng.
-3. Phân biệt **giữ nguyên nội dung hợp lệ**, **validation theo miền nghiệp vụ**, **canonicalization** và **output encoding theo ngữ cảnh**.
-4. Xử lý UTF-8 không hợp lệ, lone surrogate, combining marks, emoji/ZWJ, tiếng Việt, dấu cách đặc biệt và control characters mà không làm mất dữ liệu hợp lệ ngoài ý muốn.
-5. Nhận biết Unicode confusables, mixed scripts, bidirectional controls và nguy cơ giả mạo định danh/log mà không “cấm toàn bộ Unicode” một cách thiếu cơ sở.
-6. Thiết kế một pipeline: bytes → strict decoder → schema/field policy → canonical key nếu cần → storage UTF-8 → SQL binding → output encoding cho HTML/JSON/URL/log.
-7. Minh họa kỹ thuật bằng Python, JavaScript/TypeScript, Java và các ví dụ database/UI phù hợp.
-8. Xây ma trận test Unicode round-trip, authorization, normalization collision, query/search và injection tại downstream sinks.
+1. Distinguish byte, UTF-8, Unicode scalar value/code point, code unit, and grapheme cluster; understand why "string length" differs from the characters a reader visually perceives.
+2. Explain Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) and when to normalize **according to each field's policy** rather than blindly transforming every string.
+3. Distinguish **preserving legitimate content**, **domain-based validation**, **canonicalization**, and **contextual output encoding**.
+4. Handle invalid UTF-8, lone surrogates, combining marks, emoji/ZWJ, Vietnamese text, special spaces, and control characters without unintended loss of legitimate data.
+5. Recognize Unicode confusables, mixed scripts, bidirectional controls, and identifier/log spoofing risks without banning all Unicode indiscriminately.
+6. Design a pipeline: bytes → strict decoder → schema/field policy → canonical key if needed → UTF-8 storage → SQL binding → output encoding for HTML/JSON/URL/logs.
+7. Illustrate techniques using Python, JavaScript/TypeScript, Java, and suitable database/UI examples.
+8. Build a test matrix covering Unicode round-trips, authorization, normalization collisions, queries/search, and injection at downstream sinks.
 
-## 1. Preserve legitimate Unicode nghĩa là gì?
+## 1. What Does Preserve Legitimate Unicode Mean?
 
-**Preserve legitimate Unicode** là nguyên tắc giữ nguyên hoặc biến đổi **có chủ đích, được công bố và kiểm thử** những ký tự Unicode hợp lệ mà ứng dụng cần hỗ trợ. Mục tiêu kép:
+**Preserve legitimate Unicode** is the principle of keeping intact or transforming **intentionally, explicitly, and testably** the valid Unicode characters an application needs to support. Dual objective:
 
-- **Tính đúng đắn:** tên “Nguyễn Thị Ánh”, địa chỉ “Đà Nẵng”, nhãn “café”, tiếng Nhật/Ả Rập, emoji và văn bản dùng combining marks vẫn mang đúng nội dung sau lưu và hiển thị.
-- **An ninh:** những ký tự này không được phép phá ranh giới cú pháp SQL, HTML, URL, shell, LDAP, template hoặc chính sách định danh.
+- **Correctness:** names like "Nguyễn Thị Ánh", addresses like "Đà Nẵng", labels like "café", Japanese/Arabic text, emojis, and text with combining marks retain their exact content after storage and display.
+- **Security:** those characters are never permitted to break syntax boundaries in SQL, HTML, URLs, shells, LDAP, templates, or identity policies.
 
-Một cách xử lý sai:
+An incorrect approach:
 
 ```js
-// KHÔNG NÊN: biến tên hợp lệ thành dữ liệu khác.
+// DO NOT: corrupt valid names into different data.
 function sanitizeName(input) {
   return input.replace(/[^A-Za-z0-9 ]/g, "");
 }
 
 sanitizeName("Nguyễn Thị Ánh");
-// Nguyn Th nh — mất dấu, mất một số ký tự.
+// Nguyn Th nh — diacritics stripped, characters lost.
 ```
 
-Regex trên vừa không ngăn SQL injection nếu đầu ra vẫn bị ghép vào SQL, vừa gây **data corruption**, phân biệt đối xử ngôn ngữ và tăng khả năng va chạm tên.
+That regex neither prevents SQL injection if output is still concatenated into SQL, nor avoids **data corruption**, linguistic discrimination, and increased name collisions.
 
-### 1.1. Nguyên tắc quan trọng nhất
+### 1.1. The most important principle
 
-> **Không biến dữ liệu thành “an toàn” bằng cách loại bỏ ký tự Unicode hợp lệ.** Hãy xác định **ngữ nghĩa field** trước; giữ data là data và dùng **API/encoder đúng sink** khi output.
+> **Do not make data "safe" by stripping valid Unicode characters.** Define **field semantics** first; keep data as data and use **sink-appropriate APIs/encoders** on output.
 
-Ví dụ một tên hiển thị có chứa ký tự `'`, `&`, `<` hay ký tự có dấu có thể vẫn hợp lệ. Khi đưa tới SQL, dùng **prepared statement**. Khi xuất ra HTML text, dùng text-node/HTML escaping. Khi đưa vào URL query, dùng URL query serializer. Không cần làm mất tên gốc để chống injection.
+For instance, a display name containing `'`, `&`, `<`, or accented characters can still be valid. When passing to SQL, use **prepared statements**. When outputting to HTML text, use text-node/HTML escaping. When putting into a URL query, use a URL query serializer. There is no need to destroy the original name to prevent injection.
 
-### 1.2. “Hợp lệ” phụ thuộc trường dữ liệu
+### 1.2. "Legitimate" depends on the field
 
-Không có một allowlist Unicode áp dụng cho mọi field.
+There is no single Unicode allowlist for every field.
 
-| Field | Unicode hợp lệ thường gặp | Chính sách khác cần xem xét |
+| Field | Common valid Unicode | Additional policies to consider |
 |---|---|---|
-| Tên hiển thị | Tiếng Việt có dấu, nhiều ngôn ngữ, khoảng trắng, dấu câu | Length theo grapheme/code point, control/Bidi policy, HTML escaping |
-| Bài đánh giá/bình luận | Đa ngôn ngữ, emoji, xuống dòng | Size quotas, formatting policy, HTML sanitization nếu cho HTML |
-| Tên đăng nhập | Có thể Unicode hoặc ASCII theo sản phẩm | Normalization, casefold, confusable/mixed-script, unique index |
-| Email address | Domain có IDNA; local-part theo mail ecosystem thực tế | Hợp đồng hỗ trợ SMTPUTF8, IDNA và case policy |
-| Mật khẩu/passphrase | Có thể chứa Unicode | Exact-match/canonicalization protocol **bất biến**, hashing, không tự thay input |
-| Slug/resource ID | Có thể chủ đích chỉ ASCII | Pattern/opaque ID, không suy “ASCII-only” cho mọi text field |
-| File name | Có thể Unicode | Path separators, reserved names, storage mapping, authorization |
-| Log/audit display | Dữ liệu Unicode nhưng không được làm giả cấu trúc log | Structured logging, escaping control chars/Bidi visualization |
-| Search query | Ngôn ngữ tự do, combining marks | Search normalization/index policy, query parameterization |
+| Display name | Vietnamese with diacritics, multilingual text, spaces, punctuation | Length by grapheme/code point, control/Bidi policy, HTML escaping |
+| Review/comment | Multilingual, emojis, line breaks | Size quotas, formatting policy, HTML sanitization if HTML allowed |
+| Username | May be Unicode or ASCII per product | Normalization, casefold, confusable/mixed-script rules, unique index |
+| Email address | IDNA domains; local-part per real mail ecosystem | Contract supporting SMTPUTF8, IDNA, and case policy |
+| Password/passphrase | May contain Unicode | **Invariant** exact-match/canonicalization protocol, hashing, never mutate input |
+| Slug/resource ID | May intentionally be ASCII-only | Pattern/opaque ID, do not infer "ASCII-only" for all text fields |
+| Filename | May contain Unicode | Path separators, reserved names, storage mapping, authorization |
+| Log/audit display | Unicode data without forging log structure | Structured logging, control-char escaping/Bidi visualization |
+| Search query | Free-form language, combining marks | Search normalization/index policy, query parameterization |
 
-**“Preserve” không đồng nghĩa cho mọi code point vào mọi field.** Nó đòi chính sách rõ ràng cho từng loại dữ liệu và bảo toàn **những gì contract công bố là được phép**.
+**"Preserve" does not mean letting every code point into every field.** It requires explicit policies per data kind and preserving **whatever the contract declares permitted**.
 
-### 1.3. Phòng injection không phải vấn đề “chữ lạ”
+### 1.3. Injection prevention is not a "foreign characters" problem
 
-Một chuỗi ASCII như `' OR 1=1 --` có thể nguy hiểm nếu được ghép thành SQL. Một chuỗi Unicode nhiều dấu không tự gây SQL injection chỉ vì có ký tự ngoài ASCII.
+An ASCII string like `' OR 1=1 --` can be dangerous if concatenated into SQL. A heavily accented Unicode string does not cause SQL injection merely because it has non-ASCII characters.
 
-Cốt lõi của injection: **dữ liệu không tin cậy bị diễn giải như cú pháp/lệnh/biểu thức ở sink**. Giải pháp chính là tách cấu trúc với dữ liệu và áp context-safe encoding, không đặt mọi trách nhiệm lên character allowlist.
+The core of injection is: **untrusted data is interpreted as syntax/commands/expressions at a sink**. The primary solution is separating structure from data and applying context-safe encoding, not offloading all responsibility onto character allowlists.
 
-## 2. Byte, code point, code unit và grapheme cluster
+## 2. Byte, Code Point, Code Unit, and Grapheme Cluster
 
-### 2.1. UTF-8 là một encoding, không phải một ký tự
+### 2.1. UTF-8 is an encoding, not a character
 
-Trong Unicode, ký tự có thể được biểu diễn bằng **code point**. UTF-8 chuyển các Unicode scalar values thành chuỗi bytes, một code point thường cần từ **1 đến 4 bytes**.
+In Unicode, characters are represented by **code points**. UTF-8 encodes Unicode scalar values into byte sequences, where one code point typically takes **1 to 4 bytes**.
 
-Ví dụ:
+Examples:
 
-| Văn bản | Ghi chú |
+| Text | Notes |
 |---|---|
 | `A` | 1 UTF-8 byte |
 | `é` (U+00E9) | 2 UTF-8 bytes |
 | `ệ` (U+1EC7) | 3 UTF-8 bytes |
 | `😀` (U+1F600) | 4 UTF-8 bytes |
 
-Con số này giả định **dạng code point được nêu**; cùng một văn bản nhìn giống nhau có thể dùng nhiều code points khác nhau qua combining marks.
+These counts assume the **stated code-point forms**; visually identical text may use multiple code points via combining marks.
 
-### 2.2. Code point chưa chắc là “một ký tự nhìn thấy”
+### 2.2. A code point is not necessarily "one visible character"
 
-“é” có thể được biểu diễn bằng:
+"é" can be represented as:
 
 ```text
 Precomposed: U+00E9  LATIN SMALL LETTER E WITH ACUTE
@@ -95,9 +95,9 @@ Decomposed:  U+0065  LATIN SMALL LETTER E
              U+0301  COMBINING ACUTE ACCENT
 ```
 
-Hai chuỗi có thể được render gần như giống nhau nhưng có **số code points, bytes và phép so sánh nhị phân khác nhau**.
+Two strings can render nearly identically while having **different code point counts, bytes, and binary comparisons**.
 
-Ví dụ Python:
+Python example:
 
 ```python
 a = "\u00E9"
@@ -108,20 +108,20 @@ assert len(a) == 1
 assert len(b) == 2
 ```
 
-Đây không phải một chuỗi “độc hại”; nó cho thấy cần định nghĩa rõ **so sánh, chuẩn hóa và lưu trữ**.
+This is not a "malicious" string; it demonstrates why **comparison, normalization, and storage** must be explicitly defined.
 
-### 2.3. Grapheme cluster là đơn vị người dùng thường cảm nhận
+### 2.3. Grapheme clusters are the unit users typically perceive
 
-Một **extended grapheme cluster** có thể gồm nhiều code points được hiển thị như một ký tự/symbol, ví dụ:
+An **extended grapheme cluster** can comprise multiple code points rendered as one character/symbol, such as:
 
-- `e` + dấu sắc combining.
-- Emoji với skin-tone modifier.
-- Emoji sequence ghép bằng **zero-width joiner** (ZWJ).
-- Cờ quốc gia gồm regional indicator symbols.
+- `e` + combining acute accent.
+- Emoji with skin-tone modifier.
+- Emoji sequence joined by **zero-width joiner** (ZWJ).
+- Country flags made of regional indicator symbols.
 
-Điều đó ảnh hưởng length limits, cursor movement, substring/truncation, input UI và SMS/push notifications. Không nên cắt chuỗi theo byte ở giữa UTF-8 sequence, hoặc theo code unit ở giữa surrogate pair/emoji sequence.
+This affects length limits, cursor movement, substring/truncation, UI inputs, and SMS/push notifications. Never slice strings by byte mid-UTF-8-sequence, or by code unit mid-surrogate-pair/emoji-sequence.
 
-### 2.4. JavaScript `length` đếm UTF-16 code units
+### 2.4. JavaScript `length` counts UTF-16 code units
 
 ```js
 console.log("A".length);       // 1
@@ -129,25 +129,25 @@ console.log("😀".length);      // 2
 console.log([... "😀"].length); // 1 code point
 ```
 
-`[...string]` dùng iteration theo Unicode code points (không nhất thiết grapheme clusters). Một emoji family ghép bằng ZWJ có thể vẫn là **nhiều code points nhưng một grapheme**.
+`[...string]` iterates over Unicode code points (not necessarily grapheme clusters). A ZWJ-joined family emoji can still be **multiple code points yet one grapheme**.
 
-### 2.5. Giới hạn nên theo đơn vị nào?
+### 2.5. Which unit should limits measure?
 
-| Mục đích | Đơn vị thích hợp để cân nhắc |
+| Purpose | Suitable unit to consider |
 |---|---|
-| HTTP payload/memory | Bytes sau đúng encoding |
+| HTTP payload/memory | Bytes in the proper encoding |
 | JSON parser / DB max bytes | Bytes, depth, node count |
-| UI “tối đa 40 ký tự hiển thị” | Grapheme clusters (với định nghĩa segmentation) |
-| Search token length | Code points/tokens theo search engine |
-| Fixed protocol identifier | Grammar + code points/bytes theo spec |
-| Field database VARCHAR | Phụ thuộc DB engine/collation và đơn vị length cụ thể |
-| Security processing quotas | Kết hợp bytes, code points, graphemes và runtime cost |
+| UI "max 40 visible characters" | Grapheme clusters (with defined segmentation) |
+| Search token length | Code points/tokens per search engine |
+| Fixed protocol identifier | Grammar + code points/bytes per spec |
+| Database `VARCHAR` field | Depends on DB engine/collation and specific length unit |
+| Security processing quotas | Combination of bytes, code points, graphemes, and runtime cost |
 
-Không giả định `length` của một runtime tương đương **số ký tự mà người dùng nhìn thấy** hoặc byte count ở network/database.
+Never assume one runtime's `length` equals **user-perceived characters** or byte counts in the network/database.
 
-## 3. Ví dụ tiếng Việt và Unicode hợp lệ cần được bảo toàn
+## 3. Examples of Vietnamese and Valid Unicode That Must Be Preserved
 
-Các chuỗi hợp lệ thường gặp:
+Common valid strings:
 
 ```text
 Nguyễn Thị Ánh
@@ -162,15 +162,15 @@ café
 é  (e + combining acute accent)
 ```
 
-Một hệ thống cố tình xóa mọi ký tự không thuộc `[A-Za-z0-9]` sẽ:
+A system that deliberately strips every character outside `[A-Za-z0-9]` will:
 
-1. Làm sai tên, mất dấu và nhiều ngôn ngữ.
-2. Phá cách viết của văn bản hoặc emoji.
-3. Có thể tạo **va chạm** giữa hai chuỗi vốn khác nhau.
-4. Gây mất tính toàn vẹn giữa input và output.
-5. **Không** thay prepared statements hay HTML-safe rendering.
+1. Corrupt names, lose diacritics, and break many languages.
+2. Break text formatting or emojis.
+3. Potentially create **collisions** between previously distinct strings.
+4. Violate integrity between input and output.
+5. **Fail** to replace prepared statements or HTML-safe rendering.
 
-### 3.1. Những biến đổi mất dữ liệu phổ biến
+### 3.1. Common lossy transformations
 
 ```python
 import re
@@ -178,100 +178,99 @@ import unicodedata
 
 name = "Nguyễn Thị Ánh"
 
-# Không nên coi đây là xử lý bảo mật chung.
+# Do not treat this as a general security control.
 ascii_only = name.encode("ascii", errors="ignore").decode("ascii")
 
-# Không nên áp dụng cho tên người nếu không có policy.
+# Do not apply to human names without an explicit policy.
 without_marks = "".join(
     c for c in unicodedata.normalize("NFD", name)
     if unicodedata.category(c) != "Mn"
 )
 
-# Đây là các biến đổi một chiều/mất thông tin,
-# không phải injection prevention.
+# These are one-way/lossy transformations,
+# not injection prevention.
 ```
 
-Có business use case cần **accent-insensitive search key** hoặc transliteration để tạo slug; hãy lưu **bản gốc** và tạo **derived key** riêng, không ghi đè tên hiển thị.
+Some business use cases need an **accent-insensitive search key** or transliteration to generate slugs; store the **original** and build a separate **derived key**, rather than overwriting the display name.
 
-### 3.2. Không kết luận mọi dấu combining là đáng ngờ
+### 3.2. Do not treat every combining mark as suspicious
 
-Combining marks là thành phần đúng của nhiều hệ chữ viết. Cấm mọi ký tự thuộc Unicode general category `Mn` có thể làm hỏng tiếng Việt dạng decomposed, tiếng Ả Rập và nhiều ngôn ngữ khác.
+Combining marks are legitimate components of many scripts. Banning all characters in Unicode general category `Mn` can break decomposed Vietnamese, Arabic, and many other languages.
 
-Với một **identifier có security semantics**, bạn có thể định nghĩa grammar và normalization chặt. Nhưng với **free text/display name**, chính sách như vậy có thể phá legitimate content.
+For an **identifier with security semantics**, you can define strict grammar and normalization. Yet for **free text/display names**, such a policy can break legitimate content.
 
-## 4. Unicode là dữ liệu; cú pháp thuộc về sink
+## 4. Unicode Is Data; Syntax Belongs to the Sink
 
-Một hệ thống thường xử lý cùng một string qua nhiều đích:
+A system often processes the same string across multiple destinations:
 
 ```mermaid
 flowchart TD
-    A["Tên gốc: Nguyễn Thị Ánh & Co."] --> B["JSON serializer"]
+    A["Original name: Nguyễn Thị Ánh & Co."] --> B["JSON serializer"]
     A --> C["SQL bound parameter"]
     A --> D["HTML text/attribute encoding"]
     A --> E["URL query serializer"]
     A --> F["Structured log field"]
     B --> G["UTF-8 JSON response"]
-    C --> H["Database lưu đúng giá trị"]
-    D --> I["UI hiển thị text, không tạo HTML code"]
-    E --> J["Query parameter, không sinh key mới"]
-    F --> K["Audit với control chars được xử lý"]
+    C --> H["Database stores exact value"]
+    D --> I["UI displays text, spawns no HTML code"]
+    E --> J["Query parameter, spawns no new keys"]
+    F --> K["Audit with control chars handled"]
 ```
 
-### 4.1. Không lưu “chuỗi đã escape cho mọi nơi”
+### 4.1. Do not store a "string escaped for everywhere"
 
-`&lt;`, `%26`, `\u0026`, `&#38;` có thể xuất hiện ở các dạng biểu diễn khác nhau của cùng một ý niệm về ký tự `&`/`<` trong các ngữ cảnh khác nhau. Nhưng **không tồn tại một dạng encoded duy nhất phù hợp với mọi sink**.
+`&lt;`, `%26`, `\u0026`, `&#38;` can appear as different representations of the same `&`/`<` characters across contexts. Yet **no single encoded form fits every sink**.
 
-Ví dụ dùng HTML-escaped display name làm dữ liệu gốc trong DB sẽ dẫn tới double escaping hoặc hiển thị `&amp;` thành text, trong khi raw text được gắn vào HTML source trực tiếp lại gây XSS.
+For instance, storing an HTML-escaped display name as canonical data in the DB leads to double escaping or displaying literal `&amp;`, while inserting raw text directly into HTML source causes XSS.
 
-### 4.2. Unicode hợp lệ có thể chứa dấu cú pháp
+### 4.2. Valid Unicode can contain syntax characters
 
-Một tên doanh nghiệp có `&` hoặc apostrophe `'`; một bình luận có dấu `<` và `>`. Trong HTML text, các ký tự này cần **HTML escaping hoặc text-node insertion**; trong SQL phải **bind parameters**, không xóa chúng khỏi dữ liệu gốc.
+A business name may contain `&` or an apostrophe `'`; a comment may contain `<` and `>`. In HTML text, these characters need **HTML escaping or text-node insertion**; in SQL they must use **bound parameters**, never stripping them from the original data.
 
 ```ts
-// Không dùng output transformation để chống SQL.
+// Do not use output transformations to defend SQL.
 const unsafe = "SELECT * FROM people WHERE name='" + name + "'";
 
-// Dùng placeholder đúng với database driver.
+// Use placeholders appropriate to the database driver.
 const rows = await db.query(
   "SELECT * FROM people WHERE name = $1 AND tenant_id = $2",
   [name, identity.tenantId]
 );
 ```
 
-Placeholder `$1`, `$2` ở đây là cú pháp của một loại SQL driver (ví dụ PostgreSQL); hãy dùng đúng dialect/API thực tế. **Prepared statement tách cấu trúc SQL khỏi Unicode text**, kể cả dấu nháy, emoji hoặc combining mark.
+`$1`, `$2` here follow the syntax of a specific SQL driver (e.g., PostgreSQL); use the actual dialect/API. **Prepared statements separate SQL structure from Unicode text**, including quotes, emojis, and combining marks.
 
-### 4.3. Output encoding diễn ra khi chạm sink
+### 4.3. Output encoding happens when touching the sink
 
 ```js
 // DOM-safe text:
 nameElement.textContent = userDisplayName;
 
-// Không nên ghép raw text thành HTML source.
+// Avoid concatenating raw text into HTML source.
 nameElement.innerHTML = "<span>" + userDisplayName + "</span>";
 ```
 
-`textContent` giữ dấu tiếng Việt/emoji như **text**, không compile nội dung thành HTML. Nếu ứng dụng chủ đích cho rich HTML, cần sanitizer với policy phù hợp, không phải xóa Unicode.
+`textContent` keeps Vietnamese diacritics/emojis as **text**, without compiling content as HTML. If the application intentionally supports rich HTML, use a policy-based sanitizer instead of stripping Unicode.
 
+## 5. Unicode Normalization: NFC, NFD, NFKC, and NFKD
 
-## 5. Unicode normalization: NFC, NFD, NFKC và NFKD
+**Unicode normalization** transforms code point sequences to a standard form per Unicode rules. It is useful for comparing equivalent representations, not a "malicious character filter."
 
-**Unicode normalization** biến đổi chuỗi code points về một dạng chuẩn theo quy tắc Unicode. Nó hữu ích để so sánh các cách biểu diễn tương đương, nhưng không phải một “bộ lọc ký tự độc hại”.
+### 5.1. Canonical equivalence: NFC and NFD
 
-### 5.1. Canonical equivalence: NFC và NFD
-
-Hai cách viết `é`:
+Two ways to write `é`:
 
 ```text
 NFC-like input: U+00E9          → é
 NFD-like input: U+0065 U+0301  → e + combining acute
 ```
 
-Về mặt **canonical equivalence**, hai chuỗi tương đương. Các dạng:
+Under **canonical equivalence**, both strings are equivalent. The forms:
 
-- **NFC:** canonical decomposition, rồi canonical composition.
-- **NFD:** canonical decomposition, không composition.
+- **NFC:** canonical decomposition, then canonical composition.
+- **NFD:** canonical decomposition, without composition.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import unicodedata
@@ -286,13 +285,13 @@ assert unicodedata.normalize("NFD", precomposed) == \
        unicodedata.normalize("NFD", decomposed)
 ```
 
-**NFC không phải luôn giữ nguyên chuỗi bytes**, dù nó bảo toàn canonical equivalence. Nếu yêu cầu audit byte-for-byte hoặc chữ ký trên raw input, phải nêu rõ nơi nào được phép normalize và chữ ký áp trên representation nào.
+**NFC does not always preserve the byte sequence**, even though it preserves canonical equivalence. If byte-for-byte auditing or signatures over raw input are required, state explicitly where normalization is allowed and which representation the signature covers.
 
-### 5.2. Compatibility equivalence: NFKC/NFKD có thể mất phân biệt
+### 5.2. Compatibility equivalence: NFKC/NFKD can lose distinctions
 
-**NFKC** và **NFKD** có thêm **compatibility decomposition**. Chúng có thể làm những ký tự có khác biệt trình bày/ngữ nghĩa được đưa về cùng chuỗi.
+**NFKC** and **NFKD** add **compatibility decomposition**. They can collapse characters with presentational/semantic differences into the same string.
 
-Ví dụ:
+Example:
 
 ```python
 import unicodedata
@@ -301,41 +300,41 @@ assert unicodedata.normalize("NFKC", "①") == "1"
 assert unicodedata.normalize("NFKC", "ﬁ") == "fi"
 ```
 
-Đây không phải hành vi phá mã hóa — nó là semantics của compatibility normalization — nhưng có thể **làm mất khác biệt mà một sản phẩm cần giữ**.
+This is not a bug—it is the semantics of compatibility normalization—yet it can **erase distinctions a product needs to keep**.
 
-Với một mã sản phẩm, tài liệu pháp lý, tên nghệ sĩ, ký hiệu toán hoặc văn bản tự do, không tự động chọn NFKC nếu không có đặc tả rõ.
+For product codes, legal documents, artist names, mathematical symbols, or free-form text, do not automatically pick NFKC without an explicit specification.
 
-### 5.3. Bảng quyết định sơ bộ
+### 5.3. Preliminary decision table
 
-| Dạng | Mục đích khái quát | Cân nhắc |
+| Form | General purpose | Considerations |
 |---|---|---|
-| `NFC` | Canonical equivalence + composition | Thường phù hợp cho text processing/search theo policy, nhưng **thay bytes** |
-| `NFD` | Canonical decomposition | Hữu ích cho pipeline phân tích/chuyển đổi, không mặc định là storage format |
-| `NFKC` | Compatibility folding + composition | Có thể biến đổi ký hiệu, typography; cần kiểm tra collisions |
-| `NFKD` | Compatibility decomposition | Có thể dùng cho derived search/transliteration key, không ghi đè dữ liệu gốc khi cần giữ |
+| `NFC` | Canonical equivalence + composition | Often suited for text processing/search per policy, though **alters bytes** |
+| `NFD` | Canonical decomposition | Useful for analysis/transform pipelines, not default storage format |
+| `NFKC` | Compatibility folding + composition | Can alter symbols and typography; check for collisions |
+| `NFKD` | Compatibility decomposition | Usable for derived search/transliteration keys; do not overwrite original data when preservation is needed |
 
-**Không có quy tắc “mọi input phải NFKC trước lưu”.** Quy tắc đúng phụ thuộc domain, yêu cầu so sánh và sự chấp thuận của sản phẩm.
+**There is no rule "every input must be NFKC before storage."** The right rule depends on domain, comparison needs, and product approval.
 
-### 5.4. Normalize một lần ở ranh giới được định nghĩa
+### 5.4. Normalize once at a defined boundary
 
-Một pipeline cần quyết định **từ đâu tới đâu** sử dụng NFC:
+A pipeline must establish **from where to where** NFC applies:
 
 ```text
 User text (Unicode)
   → UTF-8 strict decoding
   → Unicode scalar validation
-  → normalize NFC nếu field policy quy định
+  → normalize NFC if required by field policy
   → validate field schema/quota
-  → storage + comparison theo contract
+  → storage + comparison per contract
 ```
 
-Nếu backend kiểm tra username sau NFC nhưng database unique index dùng collation hoặc normalization khác, hai chuỗi có thể không được coi là cùng định danh. Ngược lại, nếu backend phân biệt và database gộp, user có thể gặp lỗi uniqueness hoặc lựa chọn nhầm account.
+If the backend checks a username after NFC while the database unique index uses a different collation or normalization, two strings may fail to match as the same identifier. Conversely, if the backend distinguishes them while the database merges them, users can hit uniqueness errors or select the wrong account.
 
-**Bất biến:** kiểm tra, lưu, lookup và so sánh định danh phải thống nhất trên **cùng một canonical key và policy**.
+**Invariant:** checking, storing, looking up, and comparing identities must agree on **the exact same canonical key and policy**.
 
-### 5.5. Normalization không làm input thành an toàn cho HTML/SQL
+### 5.5. Normalization does not make input safe for HTML/SQL
 
-Một chuỗi sau `NFC` hoặc `NFKC` vẫn có thể chứa dấu `<`, apostrophe, `&` hoặc từ khóa SQL. Normalization không thay:
+A string after `NFC` or `NFKC` can still contain `<`, apostrophes, `&`, or SQL keywords. Normalization does not replace:
 
 - HTML contextual escaping.
 - SQL parameterization.
@@ -343,59 +342,59 @@ Một chuỗi sau `NFC` hoặc `NFKC` vẫn có thể chứa dấu `<`, apostrop
 - URL query/path component encoding.
 - Template named variable binding.
 - LDAP/XPath safe APIs.
-- Phân quyền và giới hạn tài nguyên.
+- Authorization and resource limits.
 
-## 6. Bảo toàn bản gốc và tạo derived key khi cần so sánh
+## 6. Preserve the Original and Create Derived Keys When Comparison Is Needed
 
-Nhiều hệ thống có hai nhu cầu đồng thời:
+Many systems have two simultaneous needs:
 
-1. **Display value:** giữ chính tả, dấu, emoji và lựa chọn biểu diễn được phép của người dùng.
-2. **Comparison/index value:** chuẩn hóa để tìm kiếm, chống duplicates hoặc match một định danh theo quy ước.
+1. **Display value:** keep the user's spelling, diacritics, emojis, and permitted representational choices.
+2. **Comparison/index value:** normalize for searching, deduplication, or matching an identifier by convention.
 
-Thay vì ép chúng vào cùng một cột/string, hãy **lưu riêng theo mục đích**.
+Instead of forcing both into one column/string, **store separately by purpose**.
 
-### 6.1. Ví dụ thiết kế dữ liệu
+### 6.1. Data design example
 
 ```text
 display_name_original   = "Café & Trà"
-display_name_nfc        = NFC(display_name_original)  // nếu cần
+display_name_nfc        = NFC(display_name_original)  // if needed
 search_key              = domain_search_transform(display_name_original)
-account_username_key    = identifier_profile(username) // nếu sản phẩm có
+account_username_key    = identifier_profile(username) // if product has one
 ```
 
-Không nhất thiết phải lưu cả bốn field; đây là mô hình minh họa. Cần định nghĩa rõ field nào là **nguồn sự thật** và field nào là chỉ mục dẫn xuất có thể tái tạo.
+You do not necessarily need all four fields; this is an illustrative model. Define clearly which field is the **source of truth** and which are regenerable derived indexes.
 
-### 6.2. Accent-insensitive search khác dữ liệu gốc
+### 6.2. Accent-insensitive search differs from original data
 
-Một sản phẩm có thể cho người dùng tìm `Da Nang` và nhận kết quả `Đà Nẵng`, nhưng đó là **search feature**. Nó không có nghĩa hệ thống nên đổi display name `Đà Nẵng` thành `Da Nang` khi lưu.
+A product may let users search `Da Nang` and match `Đà Nẵng`, yet that is a **search feature**. It does not mean the system should change the stored display name `Đà Nẵng` to `Da Nang`.
 
-Các dạng search transformation có thể gồm:
+Search transformations may include:
 
-- NFC/case folding theo locale.
+- Locale-aware NFC/case folding.
 - Accent-insensitive indexing/collation.
-- Tokenization theo ngôn ngữ.
-- Transliteration có kiểm soát.
-- Synonyms/phonetic matching khi có nhu cầu.
+- Language-specific tokenization.
+- Controlled transliteration.
+- Synonyms/phonetic matching when needed.
 
-Các phép chuyển này có thể mất thông tin hoặc tạo collisions; không dùng search key làm authorization identity nếu policy không thiết kế vậy.
+These conversions can lose information or create collisions; never use a search key as an authorization identity unless explicitly designed for it.
 
-### 6.3. Derived key phải có version
+### 6.3. Derived keys must be versioned
 
-Unicode tables, normalization/case folding implementations và search libraries có thể thay đổi qua phiên bản. Đối với **identifier key/unique index** nhạy cảm, nên ghi nhận quy tắc và library/runtime version, có migration plan khi thay thuật toán.
+Unicode tables, normalization/case-folding implementations, and search libraries can evolve across versions. For sensitive **identifier keys/unique indexes**, record the rule and library/runtime version, with a migration plan when algorithms change.
 
-Cần test rằng cùng một username không thể được tạo dưới hai dạng tương đương và dẫn tới hai account trái chính sách. Đồng thời không “merge accounts” chỉ bằng normalized key nếu chưa kiểm tra ownership/authorization.
+Test that the same username cannot be registered in two equivalent forms resulting in two separate accounts against policy. Also never "merge accounts" solely by normalized key without verifying ownership/authorization.
 
-### 6.4. Một tên người có thể không cần canonical uniqueness
+### 6.4. Two people do not necessarily need canonical uniqueness on names
 
-Hai người hoàn toàn có thể cùng tên hoặc có tên hiển thị gần giống. Không áp chính sách username uniqueness, mixed-script hoặc anti-confusable quá mức lên display name chỉ để “an toàn”.
+Two people can easily share the same name or visually similar display names. Do not apply excessive username uniqueness, mixed-script, or anti-confusable rules to display names just to "be safe."
 
-**Bảo vệ identity fields khác bảo vệ display fields.**
+**Protecting identity fields differs from protecting display fields.**
 
-## 7. Case folding và thay đổi chữ hoa/thường
+## 7. Case Folding and Case Changes
 
-### 7.1. `lower()` không phải Unicode casefold hoàn chỉnh
+### 7.1. `lower()` is not complete Unicode casefolding
 
-Nhiều runtime hỗ trợ case conversion và Unicode case folding. Chúng khác nhau về mục đích và có thể có kết quả không giống nhau trên những ký tự đặc biệt.
+Many runtimes support case conversion and Unicode case folding. They differ in purpose and can yield different outputs on special characters.
 
 Python:
 
@@ -404,55 +403,55 @@ assert "Straße".lower() == "straße"
 assert "Straße".casefold() == "strasse"
 ```
 
-Nếu username comparison cần case-insensitive, phải định nghĩa **thuật toán/protocol**. Không tự thêm `lower()` vào những đường khác nhau và kỳ vọng mọi ngôn ngữ đều có semantics giống ASCII.
+If username comparison must be case-insensitive, define the **algorithm/protocol**. Do not scatter `lower()` across paths and expect every language to behave like ASCII.
 
-### 7.2. Case conversion phụ thuộc ngôn ngữ trong một số trường hợp
+### 7.2. Case conversion is locale-dependent in certain cases
 
-Các quy tắc viết hoa/chữ thường ở một số ngôn ngữ như tiếng Thổ Nhĩ Kỳ có đặc thù về chữ `I` và `i`. JavaScript `toLowerCase()` và `toLocaleLowerCase()` có thể khác nhau theo locale.
+Casing rules in some languages such as Turkish have special behavior around `I` and `i`. JavaScript `toLowerCase()` and `toLocaleLowerCase()` can differ by locale.
 
-Ví dụ:
+Example:
 
 ```js
 const text = "I";
 console.log(text.toLowerCase());          // "i"
-console.log(text.toLocaleLowerCase("tr")); // có thể trả "ı"
+console.log(text.toLocaleLowerCase("tr")); // may return "ı"
 ```
 
-Đối với **display text**, giữ bản gốc. Đối với **security identifier**, dùng một profile nhất quán đã định nghĩa thay vì phụ thuộc locale mặc định thay đổi theo máy chủ.
+For **display text**, keep the original. For **security identifiers**, use a defined consistent profile rather than depending on a host-dependent default locale.
 
-### 7.3. Không casefold dữ liệu bí mật tùy tiện
+### 7.3. Do not arbitrarily casefold secrets
 
-Với mật khẩu, recovery code, API key hoặc token, việc tự `trim`, `lower`, `casefold` hay NFKC trước hashing/verification có thể làm hai secret khác nhau thành cùng một credential, gây lỗi login và phá tính chính xác.
+For passwords, recovery codes, API keys, or tokens, automatically applying `trim`, `lower`, `casefold`, or NFKC before hashing/verification can collapse distinct secrets into the same credential, breaking logins and correctness.
 
-Một giao thức password có thể **quy định rõ** một normalization profile nào đó; nếu đã thiết kế vậy, client và server phải thống nhất và migration phải được đánh giá. **Không ngầm áp normalization mới lên hệ thống mật khẩu đang hoạt động**.
+A password protocol may **explicitly specify** a normalization profile; if designed that way, client and server must agree and migrations must be evaluated. **Never silently introduce new normalization into a live password system**.
 
-### 7.4. Cùng một chuỗi, nhiều cách so sánh
+### 7.4. Same string, multiple comparison modes
 
-Ví dụ:
+Example:
 
 ```text
-Display:          giữ nguyên input hợp lệ
-Search match:     locale-aware / accent-insensitive tùy product
-Username key:     documented casefold + normalization profile
-Password:         exact canonicalization protocol, nếu có
-Digital signature: canonical bytes theo signing spec
+Display:           preserve valid input
+Search match:      locale-aware / accent-insensitive per product
+Username key:      documented casefold + normalization profile
+Password:          exact canonicalization protocol, if any
+Digital signature: canonical bytes per signing spec
 ```
 
-Không dùng một `normalizeForSecurity()` chung cho mọi nơi.
+Do not use one generic `normalizeForSecurity()` everywhere.
 
-## 8. Strict UTF-8 decoding và dữ liệu Unicode không hợp lệ
+## 8. Strict UTF-8 Decoding and Invalid Unicode Data
 
-### 8.1. Bytes vào mạng cần quy tắc decoding rõ
+### 8.1. Network bytes need explicit decoding rules
 
-Một request HTTP có thể gửi malformed UTF-8 bytes. Nếu parser tự thay bằng U+FFFD mà security check dùng raw bytes hoặc decoder khác, các lớp có thể **hiểu khác nội dung**.
+An HTTP request can carry malformed UTF-8 bytes. If the parser silently substitutes U+FFFD while security checks inspect raw bytes or use another decoder, layers can **see different content**.
 
-Chính sách hợp lý cho JSON/UTF-8 API cần:
+A sound policy for JSON/UTF-8 APIs requires:
 
-1. Giới hạn request body bytes trước khi giữ toàn bộ dữ liệu.
-2. Kiểm tra Content-Type/charset theo hợp đồng.
-3. Decode UTF-8 với hành vi được định nghĩa rõ khi gặp malformed bytes.
-4. Parse JSON theo tiêu chuẩn và validate schema.
-5. Không fallback Latin-1/UTF-16/YAML chỉ vì parser UTF-8 lỗi.
+1. Cap request body bytes before holding all data.
+2. Check Content-Type/charset per contract.
+3. Decode UTF-8 with explicitly defined behavior on malformed bytes.
+4. Parse JSON per standard and validate schema.
+5. Never fall back to Latin-1/UTF-16/YAML simply because the UTF-8 parser failed.
 
 ### 8.2. Python: `errors="strict"`
 
@@ -468,12 +467,12 @@ assert decode_utf8_payload("Đà Nẵng".encode("utf-8")) == "Đà Nẵng"
 try:
     decode_utf8_payload(b"\xff")
 except UnicodeDecodeError:
-    pass  # Chuyển thành lỗi input 400 theo API contract.
+    pass  # Map to 400 input error per API contract.
 ```
 
-`errors="replace"` đôi khi hợp lý cho **hiển thị một nguồn dữ liệu hỏng** nếu ứng dụng cần không crash, nhưng nó có thể **mất thông tin** và không phù hợp với username, signature, object IDs hoặc dữ liệu đòi exact-match.
+`errors="replace"` can be reasonable for **best-effort display of corrupted sources** if crashing must be avoided, yet it **loses information** and is unsuitable for usernames, signatures, object IDs, or exact-match data.
 
-### 8.3. JavaScript: `TextDecoder` có chế độ fatal
+### 8.3. JavaScript: `TextDecoder` with `fatal` mode
 
 ```js
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -481,80 +480,79 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 const raw = new Uint8Array([0xC4, 0x90]); // Đ
 console.log(decoder.decode(raw)); // "Đ"
 
-// Malformed UTF-8 -> TypeError với fatal: true.
+// Malformed UTF-8 -> TypeError with fatal: true.
 const bad = new Uint8Array([0xFF]);
 try {
   decoder.decode(bad);
 } catch (error) {
-  // Trả lỗi input an toàn; không log raw secrets.
+  // Return safe input error; do not log raw secrets.
 }
 ```
 
-`TextDecoder` có thể dùng chế độ thay thế mặc định; `fatal: true` thích hợp khi contract cần reject invalid UTF-8. Trong Node.js, `Buffer.toString("utf8")` có thể thay invalid bytes bằng U+FFFD; không coi đó là strict decoder nếu data integrity quan trọng.
+`TextDecoder` defaults to replacement mode; `fatal: true` is appropriate when the contract requires rejecting invalid UTF-8. In Node.js, `Buffer.toString("utf8")` can replace invalid bytes with U+FFFD; do not treat it as a strict decoder when data integrity matters.
 
-### 8.4. JSON escape sequences và lone surrogates
+### 8.4. JSON escape sequences and lone surrogates
 
-JSON có escape như `"\\u00E9"` (văn bản hiển thị raw JSON escape), nhưng một số JSON parsers có thể cho ra code units hoặc strings chứa **unpaired surrogate** khi gặp escape không ghép đúng.
+JSON has escapes like `"\\u00E9"` (text showing raw JSON escape), yet some JSON parsers can emit code units or strings containing **unpaired surrogates** when encountering unmatched escapes.
 
 ```json
 {"name":"\uD800"}
 ```
 
-JSON parser có thể có hành vi khác nhau đối với mẫu này: từ chối, chấp nhận một string có lone surrogate, hoặc thay bằng replacement character khi re-encode. Không giả định vì `JSON.parse` thành công thì toàn bộ Unicode scalar values đều hợp lệ.
+JSON parsers can behave differently on this pattern: reject, accept a string containing a lone surrogate, or replace with a replacement character upon re-encoding. Do not assume that because `JSON.parse` succeeded, all Unicode scalar values are valid.
 
-Nếu API yêu cầu **valid Unicode scalar text**, validate chuỗi sau parse theo runtime, đặc biệt trước storage/signature/serializer và hệ thống dùng UTF-8 strict.
+If the API requires **valid Unicode scalar text**, validate strings post-parse per runtime, especially before storage/signatures/serializers and strict UTF-8 systems.
 
-### 8.5. UTF-8 BOM và charset
+### 8.5. UTF-8 BOM and charset
 
-Một JSON generator không nên thêm UTF-8 BOM. Một số JSON parsers có thể bỏ qua BOM, số khác không. Quy định và kiểm thử policy **đúng thư viện/phiên bản**; không diễn giải BOM như rủi ro injection tự thân.
+A JSON generator should not emit a UTF-8 BOM. Some JSON parsers ignore BOMs while others do not. Define and test policy on **the exact library/version**; do not treat BOM as an injection risk by itself.
 
-Không ép dữ liệu hợp lệ sang ASCII chỉ để tránh charset bugs. Dùng UTF-8 end-to-end (hoặc encoding protocol được tài liệu quy định), kiểm soát conversion một cách có chủ đích.
+Do not force valid data to ASCII just to dodge charset bugs. Use UTF-8 end-to-end (or a documented encoding protocol), controlling conversions deliberately.
 
-### 8.6. Noncharacters khác invalid UTF-8
+### 8.6. Noncharacters differ from invalid UTF-8
 
-Unicode có code points được gán mục đích đặc biệt hoặc bị dành riêng (như một số noncharacters). **Không tự đồng nhất mọi ký tự không nên xuất hiện trong một field với malformed UTF-8**. Một chuỗi có thể là Unicode scalar sequence hợp lệ về encoding nhưng bị **business schema** từ chối vì field đó có grammar chặt.
+Unicode assigns special-purpose or reserved code points (such as certain noncharacters). **Do not equate every character disallowed in a field with malformed UTF-8**. A string can be a valid Unicode scalar sequence by encoding yet be rejected by **business schema** because that field has a tight grammar.
 
-Chia lỗi thành:
+Separate errors into:
 
-- **Encoding error:** bytes không giải mã được theo charset đã định.
-- **Syntax error:** JSON/XML/... malformed.
-- **Unicode/text policy error:** dữ liệu chứa một scalar/code point không thuộc profile của field.
-- **Business validation error:** sai độ dài, format, ID ownership, permission.
+- **Encoding error:** bytes cannot decode under the declared charset.
+- **Syntax error:** malformed JSON/XML/...
+- **Unicode/text policy error:** data contains a scalar/code point outside the field's profile.
+- **Business validation error:** invalid length, format, ID ownership, permission.
 
-Việc chia lớp giúp tránh fallback decoder, tránh biến dữ liệu sai thành dữ liệu mới và trả error code phù hợp.
+Layering errors avoids decoder fallbacks, avoids mutating bad data into new data, and returns proper error codes.
 
+## 9. Unicode Confusables: Looking Identical Does Not Mean Same Character
 
-## 9. Unicode confusables: giống nhau về hình dạng chưa chắc là cùng ký tự
+**Confusables** are Unicode strings that can look identical in certain fonts/rendering contexts while using different code points. This is particularly relevant for **usernames, domains, package names, repository names, mentions, and trusted identifiers**.
 
-**Confusables** là những chuỗi Unicode có thể trông giống nhau trong một số font/rendering contexts dù dùng các code points khác nhau. Đây là vấn đề đặc biệt với **username, domain, package name, repository name, mention và các định danh được tin cậy**.
-
-### 9.1. Ví dụ hai chữ trông gần giống
+### 9.1. Example of two visually similar letters
 
 ```text
 Latin a:    a  U+0061
 Cyrillic а: а  U+0430
 ```
 
-Hai ký tự này **không phải** canonical equivalents. `NFC` hoặc `NFKC` không được xem là một giải pháp chung để nhận diện mọi confusables.
+These two characters are **not** canonical equivalents. `NFC` or `NFKC` cannot be treated as a general detector for all confusables.
 
-Một người có thể tạo username được render giống username của nhân viên khác trong giao diện. Nếu UX chỉ hiển thị text mà không có trust indicator, người dùng có thể bị đánh lừa. Nhưng với nhiều người dùng quốc tế, chữ Cyrillic là **hợp lệ**, không thể cấm bừa chỉ vì gần giống chữ Latin.
+Someone could register a username rendering like a staff member's username in the UI. If the UI displays plain text without trust indicators, users may be misled. Yet for many international users, Cyrillic letters are **legitimate** and cannot be banned wholesale just for resembling Latin letters.
 
-### 9.2. Giải pháp phân tầng theo field
+### 9.2. Tiered solutions by field
 
-| Field | Cách tiếp cận hợp lý |
+| Field | Reasonable approach |
 |---|---|
-| Tên hiển thị | Cho phép đa ngôn ngữ, encode đúng UI, có thể gắn verified identity rõ |
-| Username đăng nhập | Profile định danh, normalization/casefold, script/confusable policy theo sản phẩm |
-| Tên tổ chức được xác minh | Có quy trình verification, display name có badge/ID riêng |
-| Domain/URL | Parse và IDNA/canonical domain policy, hostname allowlist |
-| API key/token | Exact bytes/string theo protocol, không confusable folding |
-| Package/repository name | Quy tắc đặt tên theo ecosystem và cảnh báo confusable nếu cần |
+| Display name | Allow multilingual text, encode properly in UI, optionally attach explicit verified identity |
+| Login username | Identifier profile, normalization/casefold, product-specific script/confusable policy |
+| Verified organization name | Verification process, display name paired with dedicated badge/ID |
+| Domain/URL | Parse and IDNA/canonical domain policy, hostname allowlist |
+| API key/token | Exact bytes/string per protocol, no confusable folding |
+| Package/repository name | Ecosystem naming rules and confusable warnings if needed |
 
-Không dựa vào `lower()` hoặc `NFKC` như một “anti-spoofing algorithm” đầy đủ. Các tiêu chuẩn/hệ thống **Unicode Security Mechanisms (UTS #39)** cung cấp hướng phân tích identifier profile/confusables; việc áp dụng cần được đánh giá theo user population, phiên bản Unicode, script policy và UX.
+Do not rely on `lower()` or `NFKC` as a complete "anti-spoofing algorithm." Standards/frameworks like **Unicode Security Mechanisms (UTS #39)** provide guidance for identifier profiles/confusables; adoption must be evaluated by user population, Unicode version, script policy, and UX.
 
-### 9.3. Identifier collision: chặn lúc tạo, không sửa sau
+### 9.3. Identifier collisions: block at creation, do not fix later
 
-Nếu hai usernames ánh xạ cùng canonical key, phải kiểm tra **uniqueness** một cách transactionally:
+If two usernames map to the same canonical key, enforce **uniqueness** transactionally:
 
 ```text
 input username
@@ -564,55 +562,55 @@ input username
   -> account association
 ```
 
-Đừng tự merge hai account chỉ vì một phiên bản normalization mới xem chúng gần giống. Việc gộp/đổi identity cần quy trình migration, quyền sở hữu và xử lý xung đột.
+Never automatically merge two accounts just because a new normalization version views them as similar. Merging/renaming identities requires migration procedures, ownership verification, and conflict resolution.
 
-### 9.4. Visually confusing không tự đồng nghĩa phishing
+### 9.4. Visually confusing does not automatically mean phishing
 
-Một message chứa text đa ngôn ngữ hoặc fullwidth characters **không nhất thiết độc hại**. Kiểm tra chỉ nên nghiêm khi field tham gia **security-sensitive identity/route/host**. Với nội dung học tập, bình luận hoặc tên người, nên ưu tiên giữ nguyên, hiển thị rõ và tránh gán nhãn sai.
+A message containing multilingual text or fullwidth characters **is not necessarily malicious**. Strict restrictions belong on fields participating in **security-sensitive identity/routing/hosting**. For educational content, comments, or human names, prefer preserving text, rendering clearly, and avoiding false positives.
 
-## 10. Bidirectional text và control characters: bảo toàn có kiểm soát
+## 10. Bidirectional Text and Control Characters: Controlled Preservation
 
-Unicode hỗ trợ văn bản **trái sang phải (LTR)** và **phải sang trái (RTL)**, cùng các ký tự định hướng/isolates. Đây là nền tảng cho nhiều ngôn ngữ, không phải dấu hiệu tấn công tự thân.
+Unicode supports **left-to-right (LTR)** and **right-to-left (RTL)** text, along with directional marks/isolates. These are foundational for many languages, not attacks in themselves.
 
-### 10.1. Rủi ro hiển thị và log
+### 10.1. Display and logging risks
 
-Một chuỗi có **bidirectional control characters** có thể làm thứ tự hiển thị khác thứ tự code points trong editor, terminal, audit log hoặc code review. Điều này có thể khiến:
+A string with **bidirectional control characters** can make visual order differ from code-point order in editors, terminals, audit logs, or code reviews. This can cause:
 
-- Tên file hiển thị gây nhầm lẫn về đuôi file.
-- Nguồn code/log trông khác thực tế.
-- Một link hoặc username khó đọc đúng.
-- Analyst nhầm một field data với một phần cấu trúc log.
+- Filenames displaying misleading extensions.
+- Source code/logs appearing different from reality.
+- Links or usernames becoming hard to read accurately.
+- Analysts mistaking a data field for part of log structure.
 
-Trong khi đó, những ký tự điều khiển như newline/tab có thể hợp lệ trong **bình luận** nhưng không phù hợp với **username, header value hoặc single-line audit label**.
+Meanwhile, control characters like newlines/tabs can be valid in **comments** yet inappropriate in **usernames, header values, or single-line audit labels**.
 
-### 10.2. Không xóa toàn bộ mọi ký tự format
+### 10.2. Do not strip all format characters
 
-Unicode `Cf` (*format characters*) gồm nhiều ký tự có vai trò ngôn ngữ và hiển thị, như **ZWJ**, **ZWNJ**, bidirectional marks/isolates. Một regex xóa toàn bộ `Cf` có thể:
+Unicode `Cf` (*format characters*) includes many characters with linguistic and display roles, such as **ZWJ**, **ZWNJ**, and bidirectional marks/isolates. A regex stripping all `Cf` can:
 
-- Phá emoji sequence `👩‍💻`.
-- Thay đổi cách trình bày văn bản ở một số ngôn ngữ.
-- Làm mất thông tin về hướng văn bản.
-- Tạo va chạm giữa những strings trước đó khác nhau.
+- Break the emoji sequence `👩‍💻`.
+- Alter text rendering in several languages.
+- Lose text-direction information.
+- Create collisions between previously distinct strings.
 
-Không nên xem `\p{Cf}` hoặc mọi code point invisible đều có cùng rủi ro. Hãy xét **field context**, UI và security use case.
+Do not treat `\p{Cf}` or every invisible code point as carrying identical risk. Evaluate **field context**, UI, and security use cases.
 
-### 10.3. Có thể cần policy nghiêm hơn cho field nhạy cảm
+### 10.3. Stricter policies may be appropriate for sensitive fields
 
-Ví dụ một **opaque account ID** dùng grammar `[A-Za-z0-9_-]` có thể chủ đích từ chối toàn bộ Unicode. Điều đó không mâu thuẫn với Preserve legitimate Unicode: **ID token không phải free text**.
+For example, an **opaque account ID** with grammar `[A-Za-z0-9_-]` may intentionally reject all Unicode. That does not contradict Preserve legitimate Unicode: **an ID token is not free text**.
 
-Một username Unicode có thể dùng một **well-defined identifier profile**, giới hạn một số controls, bidi behavior và confusables; cần nêu chính sách, test và không áp nó sang display name.
+A Unicode username can use a **well-defined identifier profile**, restricting certain controls, bidi behavior, and confusables; document the policy, test it, and do not copy it onto display names.
 
-### 10.4. Hiển thị RTL an toàn trong HTML
+### 10.4. Safe RTL display in HTML
 
-Trong một HTML page có cả LTR và RTL content, dùng direction-aware elements/properties khi phù hợp để giảm **visual ordering confusion**:
+In an HTML page mixing LTR and RTL content, use direction-aware elements/properties where appropriate to reduce **visual ordering confusion**:
 
 ```html
-<p>Người gửi: <bdi dir="auto">اسم المستخدم</bdi></p>
+<p>Sender: <bdi dir="auto">اسم المستخدم</bdi></p>
 ```
 
-`bdi` và `dir="auto"` giúp isolate hướng hiển thị trong nhiều tình huống, **không phải HTML sanitizer**. Nếu user input được gắn vào text node, vẫn dùng DOM/text-node/HTML escaping; nếu vào `href` còn kiểm tra scheme/URL.
+`bdi` and `dir="auto"` help isolate display direction in many scenarios; they **are not an HTML sanitizer**. When inserting user input into a text node, still use DOM/text-node/HTML escaping; for `href`, still check scheme/URL.
 
-### 10.5. Log nên phân biệt data và cấu trúc
+### 10.5. Logs should separate data from structure
 
 ```python
 import json
@@ -625,35 +623,35 @@ event = {
 print(json.dumps(event, ensure_ascii=False))
 ```
 
-Structured JSON giúp không tự nối input vào một log line có delimiters tự do. Nhưng khi hiển thị log trong terminal/UI, cần xem control chars/Bidi indicators có nên được **escape/render visibly** để analyst đọc chính xác không. Không cần thay đổi bản gốc trong database; có thể áp một **log-display policy**.
+Structured JSON avoids concatenating input into free-form delimited log lines. However, when rendering logs in terminals/UIs, consider whether control chars/Bidi indicators should be **escaped/rendered visibly** so analysts read accurately. There is no need to alter the original in the database; apply a **log-display policy**.
 
-### 10.6. Control characters và protocol headers
+### 10.6. Control characters and protocol headers
 
-Đối với HTTP header, CSV, filenames, CLI arguments hoặc một field single-line, CR/LF/NUL có thể gây vấn đề cấu trúc hoặc interoperability. Định nghĩa rõ **field-specific validation** và dùng APIs không cho raw bytes làm syntax.
+For HTTP headers, CSV, filenames, CLI arguments, or single-line fields, CR/LF/NUL can cause structural or interoperability issues. Define **field-specific validation** clearly and use APIs that keep raw bytes from becoming syntax.
 
-Việc chặn CR/LF trong **HTTP header value** là hợp lý; việc chặn mọi newline trong **bình luận văn bản nhiều dòng** lại không hợp lý nếu tính năng cần xuống dòng.
+Blocking CR/LF in an **HTTP header value** is reasonable; blocking all newlines in a **multi-line text comment** is unreasonable if the feature needs line breaks.
 
-## 11. Emoji, ZWJ, variation selectors và text segmentation
+## 11. Emojis, ZWJ, Variation Selectors, and Text Segmentation
 
-Một emoji người nhìn như một biểu tượng có thể gồm:
+An emoji perceived by humans as one symbol may comprise:
 
 - Base emoji code point.
 - Skin-tone modifier.
 - Variation selector `U+FE0F`.
-- Zero-width joiner `U+200D` nối nhiều emoji.
-- Regional indicator sequence cho cờ.
+- Zero-width joiner `U+200D` joining multiple emojis.
+- Regional indicator sequence for flags.
 
-Do đó:
+Consequently:
 
 ```js
 const singleEmoji = "😀";
 const joinedEmoji = "👩‍💻";
 
 console.log(singleEmoji.length); // 2 UTF-16 code units
-console.log([...joinedEmoji].length); // Nhiều code points
+console.log([...joinedEmoji].length); // Multiple code points
 ```
 
-Nếu code dùng `slice(0, N)` trên UTF-16 string, nó có thể chia giữa surrogate pair hoặc giữa emoji sequence. Nếu code dùng `Array.from` theo code points, nó không phân tách một grapheme cluster hoàn chỉnh.
+If code uses `slice(0, N)` on a UTF-16 string, it can split inside a surrogate pair or emoji sequence. If code uses `Array.from` by code points, it fails to keep a complete grapheme cluster together.
 
 ### 11.1. JavaScript `Intl.Segmenter`
 
@@ -669,49 +667,49 @@ const text = "Xin chào 👩‍💻";
 console.log(countGraphemes(text));
 ```
 
-`Intl.Segmenter` phân đoạn grapheme theo thuật toán/Unicode data của runtime và locale; đó là công cụ phù hợp cho một số UI length limits. **Không giả định grapheme count đồng nghĩa bytes, display width, số ký tự SMS billing hay mức độ phức tạp render**.
+`Intl.Segmenter` segments graphemes per the runtime's algorithm/Unicode data and locale; it is an appropriate tool for some UI length limits. **Do not assume grapheme count equals bytes, display width, SMS billing character count, or rendering complexity**.
 
-### 11.2. Định nghĩa length policy minh bạch
+### 11.2. Define a transparent length policy
 
-Ví dụ input field tên hiển thị:
+Illustrative display-name input field policy:
 
 ```text
 Minimum: 1 grapheme cluster
 Maximum: 60 grapheme clusters
 Maximum UTF-8 bytes: 512
-Allow: đa ngôn ngữ, dấu câu có chủ đích, emoji nếu product hỗ trợ
-Reject: NUL và controls không phù hợp với field
+Allow: multilingual text, intentional punctuation, emojis if product supports
+Reject: NUL and controls inappropriate for the field
 ```
 
-Đây là **policy minh họa**, không phải chuẩn bắt buộc. Tùy sản phẩm, tên người có thể không cho emoji, hoặc độ dài tối đa khác. Đừng chỉ check `value.length <= 60` trong JS rồi gọi đó là 60 ký tự người dùng nhìn thấy.
+This is an **illustrative policy**, not a mandatory standard. Depending on the product, human names might disallow emojis or use a different max length. Do not check only `value.length <= 60` in JS and call it 60 user-visible characters.
 
-### 11.3. Không cắt giữa UTF-8 sequence
+### 11.3. Never slice mid-UTF-8-sequence
 
-Nếu lưu text dưới dạng UTF-8 bytes, không cắt theo byte index bất kỳ rồi decode lại với replacement chars. Khi truncate cho UI, nên dùng **grapheme-aware segmentation** và giới hạn tài nguyên riêng.
+If storing text as UTF-8 bytes, never slice at an arbitrary byte index and re-decode with replacement chars. When truncating for UI, use **grapheme-aware segmentation** alongside separate resource limits.
 
-Trong database, field size có thể bị hạn chế bởi bytes/characters tùy engine; cần test dữ liệu nhiều bytes UTF-8 để tránh lỗi lúc insert hoặc silent truncation.
+In databases, field sizes may be bounded by bytes or characters depending on the engine; test multi-byte UTF-8 data to avoid insert errors or silent truncation.
 
-### 11.4. Khi nào cần giữ variation selectors?
+### 11.4. When must variation selectors be preserved?
 
-Một ký tự với/không có variation selector có thể render text-style hoặc emoji-style khác nhau. Xóa các format code points để “sanitize” có thể làm mất ý định hiển thị. Nếu một sản phẩm không hỗ trợ emoji ở một **identifier**, hãy định nghĩa grammar; đừng biến display text thành một chuỗi “đã xóa invisibles” mà không thông báo.
+A character with or without a variation selector can render in text-style vs. emoji-style differently. Stripping format code points to "sanitize" can lose display intent. If a product disallows emojis in an **identifier**, define the grammar explicitly rather than silently turning display text into an "invisibles-stripped" string.
 
-## 12. Input validation nên đi cùng legitimate Unicode, không chống lại nó
+## 12. Input Validation Should Work With Legitimate Unicode, Not Against It
 
-### 12.1. Validator theo field, không theo “allowed Unicode toàn hệ thống”
+### 12.1. Per-field validators, not "system-wide allowed Unicode"
 
-Một validator cho **display name** có thể:
+A validator for **display name** might:
 
-1. Xác nhận input là string.
-2. Kiểm tra UTF-8/Unicode scalar policy của giao diện nhận dữ liệu.
-3. Áp NFC nếu sản phẩm muốn canonical display storage.
-4. Giới hạn bytes và grapheme clusters.
-5. Từ chối controls không phù hợp như NUL hoặc line breaks nếu field chỉ một dòng.
-6. Không cấm tiếng Việt, dấu câu, emoji/marks hợp lệ một cách tùy ý.
-7. Lưu bản gốc hoặc normalized value **theo contract**; không tự trim/transliterate nếu không mong muốn.
+1. Confirm input is a string.
+2. Check the interface's UTF-8/Unicode scalar policy.
+3. Apply NFC if the product specifies canonical display storage.
+4. Bound bytes and grapheme clusters.
+5. Reject inappropriate controls such as NUL or line breaks if single-line.
+6. Avoid arbitrarily banning Vietnamese, punctuation, or valid emojis/marks.
+7. Store the original or normalized value **per contract**; do not silently trim/transliterate unexpectedly.
 
-### 12.2. Các chuỗi “đáng ngờ” phải được hiểu theo sink
+### 12.2. "Suspicious" strings must be interpreted by sink
 
-Ví dụ:
+Examples:
 
 ```text
 Alice & Bob
@@ -721,24 +719,24 @@ Alice & Bob
 ' OR '1'='1
 ```
 
-Trong một **bình luận dạng text** hoặc search field, các chuỗi trên có thể được người dùng viết để **thảo luận về code/security**. Bảo vệ đúng là không diễn giải chúng thành HTML source, shell command hoặc SQL structure. Không cần xóa từng chuỗi chỉ vì trông giống cú pháp trong một ngôn ngữ khác.
+In a **plain-text comment** or search field, users may write these strings to **discuss code/security**. The right protection is never interpreting them as HTML source, shell commands, or SQL structure. There is no need to strip strings simply because they resemble syntax in another language.
 
-### 12.3. Khi nào allowlist ký tự là đúng?
+### 12.3. When is a character allowlist appropriate?
 
-Một số field **vốn có grammar chặt**:
+Some fields **inherently have tight grammars**:
 
 - UUID/resource ID.
 - ISO country code.
 - Enum/action name.
-- DNS hostname hoặc package identifier theo spec riêng.
+- DNS hostname or package identifier per spec.
 - Payment/reference token.
-- File extension allowlist hoặc route slug theo product contract.
+- File extension allowlist or route slug per product contract.
 
-Với các field đó, từ chối ký tự ngoài grammar là **validation có lý do nghiệp vụ**; không phải chính sách chung áp cho tên người, mô tả sản phẩm hoặc bình luận.
+For such fields, rejecting out-of-grammar characters is **business-justified validation**; it is not a blanket policy to impose on human names, product descriptions, or comments.
 
-### 12.4. Khi nào cần normalization trước validation?
+### 12.4. When is normalization needed before validation?
 
-Nếu một **identifier** được định nghĩa theo normalized form, hãy tạo canonical representation rồi kiểm tra grammar trên **giá trị được dùng thực sự**. Ví dụ NFKC có thể biến fullwidth ký tự thành ASCII syntax:
+If an **identifier** is defined in normalized form, produce the canonical representation and check grammar on **the value actually used**. For instance, NFKC can turn fullwidth characters into ASCII syntax:
 
 ```python
 import unicodedata
@@ -746,24 +744,23 @@ import unicodedata
 assert unicodedata.normalize("NFKC", "＜") == "<"
 ```
 
-Nếu security filter kiểm tra ký tự `<` **trước** NFKC nhưng downstream template engine nhận text **sau** NFKC, có thể xảy ra validation/interpretation mismatch. Giải pháp đúng là:
+If a security filter checks `<` **before** NFKC while a downstream template engine receives text **after** NFKC, a validation/interpretation mismatch can happen. The right solution is:
 
-- Tránh dùng input làm template source.
-- Ấn định transformation order.
-- Validate semantic grammar tại representation cuối.
-- Áp output encoding đúng sink.
-- Không dựa vào blacklist `<` để chống XSS.
+- Avoid using input as template source.
+- Fix transformation ordering.
+- Validate semantic grammar on the final representation.
+- Apply sink-appropriate output encoding.
+- Never rely on a `<` blacklist to stop XSS.
 
-**Normalization order quan trọng, nhưng normalization không tự ngăn injection.**
+**Normalization order matters, yet normalization alone does not stop injection.**
 
-### 12.5. Raw text storage và rich text storage
+### 12.5. Raw text storage and rich text storage
 
-Nếu sản phẩm chỉ cho bình luận plaintext, lưu string và render bằng text-safe API. Nếu cho **HTML/Markdown rich text**, hãy có parser/sanitizer với allowlist tags/attributes/URLs, hạn chế resource loading và output encoding phù hợp; việc cho phép Unicode không có nghĩa cho phép raw HTML/scripts.
+If the product permits only plain-text comments, store the string and render via a text-safe API. If permitting **HTML/Markdown rich text**, use a parser/sanitizer with tags/attributes/URLs allowlists, restrict resource loading, and encode output properly; permitting Unicode does not mean permitting raw HTML/scripts.
 
+## 13. Python: Validate Unicode Without Stripping Diacritics
 
-## 13. Python: validate Unicode mà không làm mất dấu
-
-Một API hồ sơ có thể cho tên hiển thị đa ngôn ngữ, tiếng Việt và emoji, nhưng từ chối control characters vì tên phải nằm trên một dòng. Giả sử **contract của field quyết định lưu NFC**:
+A profile API may allow multilingual display names, Vietnamese, and emojis, while rejecting control characters because names must fit on one line. Suppose **the field contract specifies storing NFC**:
 
 ```python
 import unicodedata
@@ -786,7 +783,7 @@ def validate_display_name(value: object) -> str:
 
     for char in normalized:
         if unicodedata.category(char) == "Cc":
-            # Chỉ đúng vì display name là một dòng.
+            # Valid only because display name is single-line.
             raise ValueError("Controls are not allowed")
 
     return normalized
@@ -796,15 +793,15 @@ assert validate_display_name("👩‍💻") == "👩‍💻"
 assert validate_display_name("e\u0301") == "\u00E9"
 ```
 
-Đây **không** phải bộ validator cho mọi field:
+This is **not** a universal validator for every field:
 
-- Chặn Unicode category `Cc` có lý do với single-line name, nhưng multiline comment có thể cần newline/tab.
-- Không xóa combining marks, ZWJ và emoji.
-- Giới hạn byte count, không tự áp số grapheme; nếu UX yêu cầu 60 graphemes, cần segmentation riêng.
-- NFC có thể thay byte representation nhưng giữ canonical equivalence. Một trường cần raw source exact bytes phải có contract khác.
-- Password, token và username có policy độc lập.
+- Blocking Unicode category `Cc` makes sense for single-line names, whereas multiline comments may need newlines/tabs.
+- Does not strip combining marks, ZWJ, and emojis.
+- Limits byte count, not automatically grapheme count; if UX specifies 60 graphemes, separate segmentation is needed.
+- NFC may alter byte representations while keeping canonical equivalence. Fields requiring exact raw source bytes need a different contract.
+- Passwords, tokens, and usernames have independent policies.
 
-### 13.1. JSON escape và lone surrogate
+### 13.1. JSON escapes and lone surrogates
 
 ```python
 import json
@@ -815,23 +812,23 @@ data = json.loads(body.decode("utf-8", errors="strict"))
 assert validate_display_name(data["name"]) == "Nguyễn Thị Ánh"
 ```
 
-JSON body có thể chứa **ASCII bytes** nhưng string sau parse có Unicode code points từ `\u` escapes. Vì vậy strict UTF-8 body decoder chưa bảo đảm mọi decoded string là Unicode scalar text hợp lệ; validator cần phát hiện lone surrogate nếu parser có thể giữ dạng đó.
+A JSON body may contain **ASCII bytes** yet the parsed string has Unicode code points from `\u` escapes. Thus a strict UTF-8 body decoder alone does not guarantee every decoded string is valid Unicode scalar text; validators must catch lone surrogates if the parser can retain them.
 
-### 13.2. Tránh silent data corruption
+### 13.2. Avoid silent data corruption
 
 ```python
 raw = b"Na\xffme"
 
-# Không dùng cho credential/identifier cần tính toàn vẹn.
+# Do not use for credentials/identifiers needing integrity.
 ignored = raw.decode("utf-8", errors="ignore")
 replaced = raw.decode("utf-8", errors="replace")
 ```
 
-`ignore` có thể mất ký tự, `replace` tạo U+FFFD. Những cách này có thể phù hợp để **hiển thị best-effort dữ liệu hỏng**, nhưng không phù hợp cho authentication, signed data hoặc identity equality. Với API JSON yêu cầu UTF-8 hợp lệ, trả lỗi input thay vì tự sửa bytes.
+`ignore` drops characters; `replace` inserts U+FFFD. These approaches may fit **best-effort display of corrupted data**, but are unsuitable for authentication, signed data, or identity equality. For JSON APIs requiring valid UTF-8, return an input error instead of silently repairing bytes.
 
-## 14. JavaScript/TypeScript: code points, graphemes và scalar validity
+## 14. JavaScript/TypeScript: Code Points, Graphemes, and Scalar Validity
 
-### 14.1. Kiểm tra surrogate pairs trước UTF-8 encoding
+### 14.1. Checking surrogate pairs before UTF-8 encoding
 
 ```ts
 function isWellFormedUtf16(input: string): boolean {
@@ -878,9 +875,9 @@ function normalizeName(input: unknown): string {
 }
 ```
 
-Ví dụ này giả định runtime hỗ trợ `Intl.Segmenter` và dùng Unicode data phù hợp. `TextEncoder` có thể thay lone surrogate bằng replacement character, nên hàm kiểm tra well-formed UTF-16 **trước**. Các JS runtimes mới có thể có `String.prototype.isWellFormed()`; chỉ dùng khi phiên bản thực hỗ trợ.
+This example assumes runtime support for `Intl.Segmenter` and appropriate Unicode data. `TextEncoder` can replace lone surrogates with replacement characters, so checking well-formed UTF-16 comes **first**. Newer JS runtimes may offer `String.prototype.isWellFormed()`; use it only when verified on the target version.
 
-### 14.2. JSON.parse thành công chưa chắc scalar string hợp lệ
+### 14.2. `JSON.parse` succeeding does not guarantee valid scalar strings
 
 ```js
 const value = JSON.parse('{"name":"\\ud800"}').name;
@@ -890,9 +887,9 @@ if (!isWellFormedUtf16(value)) {
 }
 ```
 
-JSON parser có thể nhận `\uD800` rồi trả về JS string chứa lone surrogate. Đối với field yêu cầu Unicode scalar text, cần thêm kiểm tra sau parse. Với một trường raw binary hoặc protocol-specific escape sequence, policy lại khác.
+JSON parsers can accept `\uD800` and return a JS string with a lone surrogate. For fields requiring Unicode scalar text, add post-parse verification. For raw binary or protocol-specific escape fields, policies differ.
 
-### 14.3. Output sang HTML và URL mà không xóa Unicode
+### 14.3. Outputting to HTML and URLs without stripping Unicode
 
 ```js
 const name = normalizeName(requestName);
@@ -905,16 +902,16 @@ const url = new URL("/search", window.location.origin);
 url.searchParams.set("q", name);
 
 link.href = url.toString();
-link.textContent = "Tìm kiếm";
+link.textContent = "Search";
 
 container.append(label, link);
 ```
 
-`textContent` giữ tên thành HTML text; `URLSearchParams` giữ nó thành query value. Không phải “normalizeName làm input an toàn trong mọi sink”: hai **output APIs đúng ngữ cảnh** mới xử lý các syntax boundaries.
+`textContent` keeps the name as HTML text; `URLSearchParams` keeps it as a query value. It is not that "`normalizeName` makes input safe in every sink": two **context-appropriate output APIs** handle the syntax boundaries.
 
-## 15. Java: UTF-8 strict decoder, Normalizer và JDBC binding
+## 15. Java: Strict UTF-8 Decoder, Normalizer, and JDBC Binding
 
-### 15.1. Decode malformed input bằng error, không thay bytes âm thầm
+### 15.1. Decode malformed input with errors, do not silently replace bytes
 
 ```java
 import java.nio.ByteBuffer;
@@ -940,9 +937,9 @@ final class TextInput {
 }
 ```
 
-Tùy API, `new String(bytes, StandardCharsets.UTF_8)` có thể thay malformed sequences bằng U+FFFD thay vì throw. Với exact-identity fields, phải chọn strict decoding và định nghĩa error handling.
+Depending on the API, `new String(bytes, StandardCharsets.UTF_8)` can replace malformed sequences with U+FFFD rather than throwing. For exact-identity fields, select strict decoding and define error handling.
 
-### 15.2. Java String length khác số code points
+### 15.2. Java `String.length` differs from code point count
 
 ```java
 String emoji = "😀";
@@ -952,9 +949,9 @@ int points = emoji.codePointCount(
 );                                           // 1 code point
 ```
 
-Code point count chưa phải extended grapheme count. Nếu UI giới hạn “số ký tự người dùng thấy”, dùng Unicode grapheme segmentation phù hợp thay vì `String.length()`.
+Code point count is still not extended grapheme count. If the UI caps "user-visible characters," use appropriate Unicode grapheme segmentation instead of `String.length()`.
 
-### 15.3. Không ghép tên Unicode vào SQL string
+### 15.3. Do not concatenate Unicode names into SQL strings
 
 ```java
 import java.sql.Connection;
@@ -979,24 +976,24 @@ void updateDisplayName(
 }
 ```
 
-Dùng bound parameters giúp giữ Unicode text là SQL data; ví dụ có profile ID và tenant constraint, nhưng production vẫn cần **authentication, authorization, transaction và kiểm tra số row bị cập nhật**. `Normalizer` không thay SQL binding.
+Using bound parameters keeps Unicode text as SQL data; the example includes profile ID and tenant constraints, yet production still needs **authentication, authorization, transactions, and affected-row checks**. `Normalizer` does not replace SQL binding.
 
-## 16. Database: lưu Unicode và dùng collation đúng mục đích
+## 16. Database: Store Unicode and Use Collations Appropriately
 
 ### 16.1. End-to-end charset
 
-Kiểm tra UTF-8 ở HTTP, JSON parser, application string, driver, database, export/import và response. Với PostgreSQL, xác minh database/client encoding và collation phù hợp. Với MySQL/MariaDB, `utf8mb4` hỗ trợ đủ UTF-8 4-byte như nhiều emoji; không tự giả định mọi legacy charset tên `utf8` có cùng capability.
+Verify UTF-8 across HTTP, JSON parser, application strings, drivers, database, export/import, and responses. In PostgreSQL, verify database/client encoding and appropriate collation. In MySQL/MariaDB, `utf8mb4` supports full 4-byte UTF-8 such as many emojis; never assume legacy charsets named `utf8` have the same capability.
 
-### 16.2. Collation có thể làm thay đổi equality
+### 16.2. Collation can alter equality
 
-Một database collation có thể case-insensitive, accent-insensitive hoặc locale-sensitive. Vì vậy:
+A database collation can be case-insensitive, accent-insensitive, or locale-sensitive. Therefore:
 
-- `"cafe"` và `"café"` có thể bằng nhau trong **một số** collation/indexes nhưng khác nhau ở binary comparison.
-- Ứng dụng chuẩn hóa username theo NFC rồi unique index so bằng collation khác có thể có lỗi collision/difference.
-- Search function có thể muốn accent-insensitive; **authorization** phải dùng stable opaque IDs và tenant scope, không lấy tên hiển thị/search result làm bằng chứng quyền.
-- Migration collation/Unicode version có thể đổi tập giá trị được xem là trùng; cần kiểm thử trước khi nâng cấp.
+- `"cafe"` and `"café"` can compare equal in **some** collations/indexes while differing in binary comparison.
+- An app normalizing usernames to NFC while a unique index uses a different collation can face collision/mismatch bugs.
+- Search features may want accent-insensitivity; **authorization** must use stable opaque IDs and tenant scopes, never using display names or search matches as proof of access.
+- Collation/Unicode version migrations can change which values count as duplicates; test before upgrading.
 
-### 16.3. JSON không cần xóa Unicode để “ASCII-safe”
+### 16.3. JSON does not need to strip Unicode to be "ASCII-safe"
 
 ```python
 import json
@@ -1010,15 +1007,15 @@ wire = json.dumps(value, ensure_ascii=False).encode("utf-8")
 assert json.loads(wire.decode("utf-8")) == value
 ```
 
-`ensure_ascii=True` cũng có thể preserve semantic value qua JSON `\u` escapes, dù bytes khác. **Đo round-trip data fidelity** thay vì chỉ kiểm xem output có literal Unicode hay không.
+`ensure_ascii=True` also preserves semantic values via JSON `\u` escapes, though bytes differ. **Measure round-trip data fidelity** rather than checking only whether output contains literal Unicode.
 
-### 16.4. Mojibake là lỗi charset mismatch
+### 16.4. Mojibake is a charset mismatch bug
 
-Dữ liệu hiển thị thành `Nguyá»…n` là dấu hiệu có thể đã giải mã UTF-8 bằng charset khác. Giải pháp là thống nhất encoding/decoding, không xóa dấu để “tránh lỗi”. Với JSON web API, dùng UTF-8 và serializer đúng contract.
+Data rendering as `Nguyá»…n` indicates UTF-8 may have been decoded under another charset. The fix is aligning encoding/decoding, not stripping diacritics to "avoid errors." For JSON web APIs, use UTF-8 and a contract-compliant serializer.
 
-## 17. Output encoding theo ngữ cảnh: giữ Unicode, chặn injection
+## 17. Contextual Output Encoding: Preserve Unicode, Block Injection
 
-### 17.1. HTML text và attribute
+### 17.1. HTML text and attributes
 
 ```python
 from html import escape
@@ -1028,9 +1025,9 @@ html_value = escape(text, quote=True)
 # O&#x27;Connor &amp; Nguyễn
 ```
 
-`html.escape` phù hợp HTML text/attribute scenarios tương ứng, nhưng **không** thay JavaScript/CSS escaping hay URL destination validation. Trong browser DOM, `textContent` là lựa chọn tự nhiên cho plaintext.
+`html.escape` suits corresponding HTML text/attribute scenarios, yet **does not** replace JavaScript/CSS escaping or URL destination validation. In the browser DOM, `textContent` is the natural choice for plain text.
 
-### 17.2. URL query value
+### 17.2. URL query values
 
 ```python
 from urllib.parse import urlencode
@@ -1039,21 +1036,21 @@ query = urlencode({"q": "cà phê & trà"})
 # q=c%C3%A0+ph%C3%AA+%26+tr%C3%A0
 ```
 
-Unicode text vẫn được bảo toàn theo UTF-8 URL encoding; dấu `&` không tự trở thành query separator. URL encoder không chống SSRF/open redirect nếu input là **full destination URL** do user chọn.
+Unicode text is preserved under UTF-8 URL encoding; `&` does not become a query delimiter. URL encoders do not prevent SSRF/open redirects if input is a user-chosen **full destination URL**.
 
-### 17.3. JSON, log và CSV
+### 17.3. JSON, logs, and CSV
 
-- **JSON:** dùng serializer; tránh xây string JSON bằng concatenate, không bỏ Unicode code points để trốn escaping.
-- **Structured log:** ghi fields rõ ràng; cân nhắc render control/Bidi characters theo policy trong log UI, đồng thời redaction PII/secrets.
-- **CSV/spreadsheet:** dùng CSV quoting/UTF-8 encoding và formula-injection policy; đừng coi Unicode normalization là chống spreadsheet formula execution.
-- **Markdown/HTML rich text:** chỉ compile/parse theo policy của sản phẩm; nếu cho HTML phải sanitize tags/attributes/URLs đúng ngữ cảnh.
-- **SQL/LDAP/XPath/OS command:** binding/executable argv theo sink; không dùng ASCII filtering làm substitute.
+- **JSON:** use serializers; avoid building JSON strings via concatenation, and never drop Unicode code points to avoid escaping.
+- **Structured logs:** write explicit fields; consider visibly escaping/rendering control/Bidi characters in log UIs per policy alongside PII/secret redaction.
+- **CSV/spreadsheets:** use CSV quoting/UTF-8 encoding and formula-injection policies; do not treat Unicode normalization as preventing spreadsheet formula execution.
+- **Markdown/rich HTML:** compile/parse strictly per product policy; if permitting HTML, sanitize tags/attributes/URLs contextually.
+- **SQL/LDAP/XPath/OS command:** sink-appropriate binding/executable argv; never use ASCII filtering as a substitute.
 
-### 17.4. Một data value có thể đi qua nhiều sinks
+### 17.4. One data value can pass through multiple sinks
 
 ```mermaid
 flowchart TD
-    A["Unicode name"] --> B["NFC theo field policy"]
+    A["Unicode name"] --> B["NFC per field policy"]
     B --> C["DB bound parameter"]
     B --> D["JSON serializer"]
     B --> E["URLSearchParams"]
@@ -1064,39 +1061,38 @@ flowchart TD
     F --> J["HTML text"]
 ```
 
-**Không lấy URL-encoded string để làm HTML escaping** và không lấy HTML-escaped string để làm SQL value transformation. Tính đúng đắn và bảo mật cùng dựa vào việc biết **ngôn ngữ/cú pháp tại sink**.
+**Never use a URL-encoded string as HTML escaping**, and never use an HTML-escaped string as a SQL value transformation. Both correctness and security depend on knowing **the language/syntax at the sink**.
 
+## 18. Pipeline Input → Processing → Output: Points That Can Lose Unicode
 
-## 18. Pipeline input → processing → output: những điểm có thể làm mất Unicode
+An API can accept valid data at the frontend yet corrupt it at another layer: reverse proxies, body decoders, schema coercion, ORMs, database collations, event queues, CSV exports, logging, or frontend renderers.
 
-Một API có thể nhận dữ liệu đúng ở frontend nhưng làm hỏng tại một tầng khác: reverse proxy, body decoder, schema coercion, ORM, database collation, event queue, CSV export, logging hoặc frontend renderer.
-
-### 18.1. Một luồng an toàn về mặt dữ liệu và bảo mật
+### 18.1. A data-safe and security-safe flow
 
 ```mermaid
 flowchart TD
     A["HTTP bytes"] --> B["Body-byte limit + Content-Type"]
-    B --> C["UTF-8 strict decoding"]
+    B --> C["Strict UTF-8 decoding"]
     C --> D["JSON parser / typed DTO"]
     D --> E["Field policy + scalar validity"]
-    E --> F["NFC nếu hợp đồng yêu cầu"]
-    F --> G["Canonical key riêng nếu cần"]
+    E --> F["NFC if required by contract"]
+    F --> G["Separate canonical key if needed"]
     F --> H["Bound DB write + authorization"]
-    G --> I["Unique/index check theo đúng collation"]
+    G --> I["Unique/index check per collation"]
     H --> J["Read Unicode data"]
     J --> K["JSON / DOM / URL output encoding"]
-    K --> L["UI hoặc client API"]
+    K --> L["UI or client API"]
 ```
 
-Tại mỗi bước cần trả lời:
+At every step, answer:
 
-1. Data đang được giữ dưới dạng **bytes**, Unicode text, canonicalized key hay encoded output?
-2. Có thay đổi biểu diễn theo cách **mất thông tin** không?
-3. Parser/validation/authorization và thực thi có dùng **cùng giá trị đã định nghĩa** không?
-4. Nếu data đi vào một ngôn ngữ khác, có tách nó khỏi **cú pháp thực thi** không?
-5. Khi xảy ra lỗi, hệ thống **reject** hay âm thầm thay text thành chuỗi khác?
+1. Is data currently held as **bytes**, Unicode text, a canonicalized key, or encoded output?
+2. Is representation changed in a **lossy** way?
+3. Do parsing, validation, authorization, and execution use **the exact defined value**?
+4. When data enters another language, is it kept separate from **executable syntax**?
+5. On error, does the system **reject** or silently mutate text into something else?
 
-### 18.2. Không normalize raw JSON trước parser nếu không có lý do protocol
+### 18.2. Do not normalize raw JSON before parsing without a protocol reason
 
 ```text
 JSON bytes
@@ -1106,13 +1102,13 @@ JSON bytes
   -> optional field-specific Unicode normalization
 ```
 
-Đây là một thứ tự dễ kiểm toán. Không tự chạy NFKC toàn bộ HTTP body trước parse; nó có thể thay đổi **JSON syntax characters, quoted literals hoặc chữ ký raw-body**. Từng field cần đúng policy riêng; một binary/string signature không nên bị viết lại cùng tên người.
+This is an auditable order. Never blindly run NFKC over the entire HTTP body before parsing; it can alter **JSON syntax characters, quoted literals, or raw-body signatures**. Each field needs its own policy; a binary/string signature must never be rewritten alongside a person's name.
 
-### 18.3. Chữ ký HMAC và byte preservation
+### 18.3. HMAC signatures and byte preservation
 
-Một webhook có thể được ký trên **raw request bytes**. Bất kỳ normalization, decoding/re-encoding hoặc JSON serialization lại **trước verify** đều có thể đổi bytes được ký.
+A webhook may be signed over **raw request bytes**. Any normalization, decoding/re-encoding, or JSON re-serialization **before verification** can alter the signed bytes.
 
-Luồng phải theo **provider signing contract**:
+The flow must match the **provider signing contract**:
 
 ```text
 bounded raw request bytes
@@ -1123,47 +1119,47 @@ bounded raw request bytes
   → side effect
 ```
 
-Nếu provider ký canonical JSON thay raw bytes, phải tuân thuật toán canonicalization tương ứng. **Không áp NFC/NFKC tùy tiện lên dữ liệu đã được ký** rồi kỳ vọng chữ ký vẫn hợp lệ.
+If the provider signs canonical JSON instead of raw bytes, follow the exact canonicalization algorithm. **Never arbitrarily apply NFC/NFKC to signed data** and expect the signature to stay valid.
 
-### 18.4. Event queue và “second-order” data corruption
+### 18.4. Event queues and "second-order" data corruption
 
-Một API có thể lưu bình luận Unicode đúng nhưng worker gửi email lại chuyển sang ASCII bằng `errors="ignore"`; hoặc một queue consumer deserialize khác charset, làm dữ liệu bị biến dạng.
+An API may store Unicode comments accurately while an email worker converts to ASCII using `errors="ignore"`; or a queue consumer deserializes with a different charset, distorting data.
 
-Kiểm tra:
+Check:
 
-- Producer và consumer thống nhất schema/encoding.
-- Dữ liệu qua queue/cache không tự được coi trusted.
-- Bản gốc/canonical key phân biệt theo contract.
-- Worker có resource limits, retries/dead-letter phù hợp.
-- Không ghi đè dữ liệu gốc chỉ vì một downstream system không hỗ trợ emoji.
-- Các service dùng shared identity canonicalization policy nếu liên quan quyền và uniqueness.
+- Producer and consumer agree on schema/encoding.
+- Data passing through queues/caches is never automatically trusted.
+- Originals/canonical keys are distinguished per contract.
+- Workers enforce resource limits, retries/dead-letter handling.
+- Never overwrite original data just because one downstream system lacks emoji support.
+- Services share an identity canonicalization policy when permissions and uniqueness depend on it.
 
-### 18.5. Tạo bản trình bày cho hệ thống legacy
+### 18.5. Generating representations for legacy systems
 
-Nếu một hệ thống legacy chỉ nhận ASCII hoặc một charset hạn chế, hãy cân nhắc:
+If a legacy system accepts only ASCII or a restricted charset, consider:
 
-- **Giữ bản Unicode gốc** ở hệ thống nguồn.
-- Tạo **derived export representation** riêng, có cảnh báo/tracking về khả năng mất dữ liệu.
-- Thử transliteration đúng nhu cầu, không coi là security sanitization.
-- Nếu mất dữ liệu không được phép, **từ chối export rõ ràng** thay vì âm thầm xóa ký tự.
-- Không lấy derived ASCII value thay làm canonical identity.
+- **Preserving the original Unicode** in the source system.
+- Building a separate **derived export representation**, with warnings/tracking for potential data loss.
+- Using transliteration suited to the need, never calling it security sanitization.
+- If data loss is unacceptable, **reject the export explicitly** rather than silently dropping characters.
+- Never treat the derived ASCII value as a canonical identity.
 
-## 19. Các anti-pattern phổ biến và cách sửa
+## 19. Common Anti-Patterns and Fixes
 
-### 19.1. ASCII allowlist để “chống SQL injection”
+### 19.1. ASCII allowlist to "prevent SQL injection"
 
 ```js
-// KHÔNG NÊN:
+// DO NOT:
 const safe = userName.replace(/[^A-Za-z0-9 ]/g, "");
 const sql = "SELECT * FROM users WHERE name = '" + safe + "'";
 ```
 
-Vừa mất dấu tên, vừa không thay prepared statement. **Sửa:** dùng field-specific validation và bound SQL parameter, giữ tên hợp lệ.
+Both strips diacritics from names and fails to replace prepared statements. **Fix:** use field-specific validation and bound SQL parameters, preserving valid names.
 
-### 19.2. Xóa combining marks để chống XSS
+### 19.2. Stripping combining marks to prevent XSS
 
 ```python
-# KHÔNG NÊN là cơ chế chống XSS tổng quát.
+# DO NOT use as a general XSS defense.
 value = unicodedata.normalize("NFD", value)
 value = "".join(
     c for c in value
@@ -1171,27 +1167,27 @@ value = "".join(
 )
 ```
 
-Đây là accent stripping/transformation mất dữ liệu, không phải HTML escaping. **Sửa:** giữ text được phép; khi render HTML, dùng HTML text/attribute encoding hoặc DOM text APIs.
+This is lossy accent stripping/transformation, not HTML escaping. **Fix:** keep permitted text; when rendering HTML, use HTML text/attribute encoding or DOM text APIs.
 
-### 19.3. Áp NFKC cho mọi input trước validation
+### 19.3. Applying NFKC to all inputs before validation
 
-Compatibility normalization có thể biến một số Unicode ký tự thành các ký tự cú pháp ASCII, ví dụ fullwidth `＜` thành `<`. Một check blacklist chạy **trước** biến đổi có thể không còn đúng.
+Compatibility normalization can turn certain Unicode characters into ASCII syntax characters, e.g., fullwidth `＜` into `<`. A blacklist check running **before** the transformation can become invalid.
 
-**Sửa:** đừng dựa blacklist ký tự để bảo vệ interpreter. Nếu identifier profile chọn NFKC, normalize theo contract rồi validate đúng representation; mọi sink vẫn dùng parameterization/encoding.
+**Fix:** never rely on character blacklists to protect interpreters. If an identifier profile picks NFKC, normalize per contract and validate the resulting representation; every sink still uses parameterization/encoding.
 
-### 19.4. Dùng `trim()` cho mọi trường
+### 19.4. Applying `trim()` to every field
 
-`trim` có thể là business choice hợp lý cho một số form fields, nhưng không phải Unicode preservation mặc định. Nó có thể thay dữ liệu hợp lệ ở start/end, ảnh hưởng secrets, signatures và exact-match IDs.
+`trim` can be a reasonable business choice for some form fields, yet is not default Unicode preservation. It can alter valid leading/trailing data, affecting secrets, signatures, and exact-match IDs.
 
-**Sửa:** field nào cần trim phải được công bố; với search query có thể muốn bỏ whitespace ngoài, nhưng với mật khẩu/code/token thường cần exact semantics theo protocol.
+**Fix:** declare explicitly which fields are trimmed; search queries may strip outer whitespace, while passwords/codes/tokens typically require exact protocol semantics.
 
-### 19.5. Dùng `String.length` để khống chế emoji
+### 19.5. Using `String.length` to limit emojis
 
-JavaScript UTF-16 length, code point count và grapheme cluster count khác nhau. Một UI policy “tối đa 20 ký tự” có thể từ chối emoji/combining marks vô lý nếu đo code units.
+JavaScript UTF-16 length, code point count, and grapheme cluster count differ. A UI policy of "max 20 characters" can unfairly reject emojis/combining marks if measuring code units.
 
-**Sửa:** xác định length units, dùng grapheme segmentation khi UI cần, giới hạn bytes và resource quotas riêng.
+**Fix:** define length units, use grapheme segmentation for UIs when needed, and enforce byte and resource quotas separately.
 
-### 19.6. Normalize sau khi đã kiểm tra username uniqueness
+### 19.6. Normalizing after checking username uniqueness
 
 ```text
 check duplicate on raw username
@@ -1199,37 +1195,37 @@ check duplicate on raw username
   -> store canonical key
 ```
 
-Nếu hai strings chuyển về cùng canonical key, thứ tự này có thể tạo collision. **Sửa:** canonicalize theo profile **trước khi kiểm tra uniqueness**, dùng atomic DB unique constraint và authorization trên stable account IDs.
+If two strings map to the same canonical key, this order can cause collisions. **Fix:** canonicalize per profile **before checking uniqueness**, enforce atomic DB unique constraints, and authorize using stable account IDs.
 
-### 19.7. Validate normalized value nhưng execute raw value
+### 19.7. Validating normalized value while executing raw value
 
 ```text
 security validator: NFC/NFKC(value)
 downstream sink:   original raw value interpreted again
 ```
 
-Hai lớp xử lý khác representation. **Sửa:** sau khi chọn canonical contract, chuyền chính object/field đã validate tới nơi sử dụng hoặc tái xác minh ở sink, không quay lại raw bytes một cách vô ý.
+Two layers process different representations. **Fix:** once a canonical contract is chosen, pass that exact validated object/field to consumers or re-verify at the sink, never inadvertently reverting to raw bytes.
 
-### 19.8. Bỏ mọi zero-width characters
+### 19.8. Stripping all zero-width characters
 
-Xóa toàn bộ `\p{Cf}` có thể phá emoji ZWJ, một số hệ chữ và tính đúng đắn văn bản. **Sửa:** nếu cần giới hạn Bidi controls để tránh giả mạo filename/identifier, dùng profile theo field và hiển thị rõ trong audit/editor; không biến điều đó thành “lọc Unicode toàn cục”.
+Deleting all `\p{Cf}` can break ZWJ emojis, certain scripts, and text correctness. **Fix:** if restricting Bidi controls to stop filename/identifier spoofing, use a per-field profile and clear rendering in audits/editors; do not turn it into a "global Unicode filter."
 
-### 19.9. Lưu output-encoded text làm dữ liệu gốc
+### 19.9. Storing output-encoded text as original data
 
 ```text
 Input text:  Nguyễn & Co.
 Stored:      Nguyá»…n &amp; Co.
 ```
 
-Chuỗi đã bị sai charset và HTML entity encoding tại storage. **Sửa:** lưu Unicode text hoặc canonical value đã định nghĩa, dùng output encoding **khi tới sink**.
+The string suffered both a charset mismatch and HTML entity encoding at storage. **Fix:** store Unicode text or a defined canonical value, applying output encoding **at the sink**.
 
-### 19.10. Dùng accent-insensitive match làm chứng minh quyền
+### 19.10. Using accent-insensitive matching as proof of permission
 
-Một search result phù hợp `cafe`/`café` không chứng minh đó là cùng người hoặc account. **Sửa:** mọi hành động nhạy cảm dùng stable resource IDs và object/tenant authorization.
+A search match linking `cafe`/`café` does not prove it is the same person or account. **Fix:** sensitive operations use stable resource/account IDs and object/tenant authorization.
 
-## 20. Case study: hồ sơ khách hàng tiếng Việt và emoji
+## 20. Case Study: Customer Profile with Vietnamese and Emojis
 
-Một ứng dụng cho khách hàng nhập:
+An application lets customers enter:
 
 ```text
 Display name:  Nguyễn Thị Ánh 👩‍💻
@@ -1237,24 +1233,24 @@ Organization:  Cà phê & Trà
 Comment:       Tôi đang học <script> trong khóa bảo mật.
 ```
 
-Dòng bình luận có chuỗi `<script>` được viết như **văn bản học tập**, không có ý định thực thi HTML. Ứng dụng cần giữ nguyên các dấu tiếng Việt, emoji và nội dung bình luận, đồng thời không làm cho chuỗi trở thành HTML source.
+The comment contains `<script>` written as **educational text**, with no intention to execute HTML. The app must preserve Vietnamese diacritics, emojis, and the comment content, without letting the string become HTML source.
 
-### 20.1. Thiết kế sai
+### 20.1. Flawed design
 
 ```js
-// KHÔNG NÊN:
+// DO NOT:
 const name = req.body.name.replace(/[^\x20-\x7E]/g, "");
 db.query("INSERT INTO profile(name) VALUES ('" + name + "')");
 profileElement.innerHTML = req.body.comment;
 ```
 
-Ba vấn đề độc lập:
+Three independent flaws:
 
-1. Regex ASCII làm mất tiếng Việt và emoji.
-2. SQL concatenation mở đường SQL injection dù có regex làm biến dạng input.
-3. `innerHTML` làm bình luận bị diễn giải như HTML source, có nguy cơ XSS.
+1. The ASCII regex strips Vietnamese diacritics and emojis.
+2. SQL concatenation opens SQL injection despite the input-mangling regex.
+3. `innerHTML` causes the comment to be interpreted as HTML source, creating XSS risk.
 
-### 20.2. Thiết kế đề xuất
+### 20.2. Recommended design
 
 ```mermaid
 flowchart TD
@@ -1269,7 +1265,7 @@ flowchart TD
     H --> I["DOM textContent"]
 ```
 
-**Ví dụ browser:**
+**Browser example:**
 
 ```js
 const profile = await fetch("/api/profile/me")
@@ -1283,95 +1279,94 @@ organizationNode.textContent = profile.organization;
 commentNode.textContent = profile.comment;
 ```
 
-**Ví dụ database:** backend sử dụng prepared statements với `displayName`, `organization` và `comment` là bound parameters; không tự chuyển văn bản thành SQL source.
+**Database example:** the backend uses prepared statements with `displayName`, `organization`, and `comment` as bound parameters, never turning text into SQL source.
 
-### 20.3. Search không được ghi đè tên gốc
+### 20.3. Search must not overwrite the original name
 
-Giả sử người dùng tìm `Nguyen Thi Anh` và muốn tìm `Nguyễn Thị Ánh`. Hệ thống có thể thêm **search key** accent-insensitive bên cạnh display name (nếu sản phẩm yêu cầu). Nhưng:
+Suppose a user searches `Nguyen Thi Anh` and expects to find `Nguyễn Thị Ánh`. The system can maintain an accent-insensitive **search key** alongside the display name (if required by the product). However:
 
-- Không tự sửa display name thành không dấu.
-- Không dùng search key làm ID đăng nhập hoặc quyền.
-- Không đổi canonicalization policy khi update runtime mà không test collisions.
-- Không dùng raw search string tạo dynamic SQL fragments.
+- Never overwrite the display name to strip diacritics.
+- Never use the search key as a login ID or permission.
+- Never change the canonicalization policy on runtime upgrades without testing collisions.
+- Never use raw search strings to build dynamic SQL fragments.
 
-### 20.4. Chữ ký và normalization
+### 20.4. Signatures and normalization
 
-Nếu app nhận thông tin khách hàng qua webhook có HMAC, phải xác minh signature trên bytes theo protocol **trước** khi normalize field. Nếu app phát hành signed profile export, chữ ký phải được tính/kiểm tra trên representation được định nghĩa.
+If the app receives customer details via an HMAC-signed webhook, verify the signature on bytes per protocol **before** normalizing fields. If the app issues a signed profile export, signatures must be computed/verified on the defined representation.
 
-### 20.5. Cách xác minh tính đúng đắn
+### 20.5. How to verify correctness
 
-Kiểm tra trước/sau các bước:
+Inspect before/after across stages:
 
-| Điểm đo | Điều phải được giữ |
+| Measurement point | What must be preserved |
 |---|---|
-| API body decode | UTF-8 hợp lệ, không replacement/truncation |
-| Display-name normalization | Canonical-equivalent text theo NFC policy |
-| Database storage | Dấu, emoji, combining marks được giữ theo contract |
-| Search index | Derived key đúng; không sửa bản gốc |
-| HTTP JSON response | Round-trip same semantic text |
-| Browser display | Văn bản được render, HTML code không execute |
-| Logs/audit | Không leak PII, không bị control chars giả mạo |
-| Authorization | Stable account/resource IDs, không dựa name search |
+| API body decode | Valid UTF-8, no replacement/truncation |
+| Display-name normalization | Canonical-equivalent text per NFC policy |
+| Database storage | Diacritics, emojis, combining marks kept per contract |
+| Search index | Accurate derived key; original unaltered |
+| HTTP JSON response | Round-trip identical semantic text |
+| Browser display | Text renders, HTML code never executes |
+| Logs/audit | No PII leaks, not forged by control chars |
+| Authorization | Stable account/resource IDs, not name-search based |
 
-**Kết luận case study:** Preserve Unicode đúng cách và phòng injection có thể thực hiện **cùng lúc**. Không cần chọn giữa giữ tên khách hàng và bảo vệ SQL/HTML — cần dùng đúng API ở các ranh giới.
+**Case study conclusion:** Proper Unicode preservation and injection prevention work **together**. You do not choose between preserving customer names and protecting SQL/HTML — use the right APIs at each boundary.
 
+## 21. Preserve Legitimate Unicode Test Matrix
 
-## 21. Ma trận kiểm thử Preserve legitimate Unicode
+A good test checks more than "server returned 200." Inspect **decoded content, canonicalization policy, database values, JSON responses, and UI output**. For rejected requests, verify **zero side effects**.
 
-Một bài test tốt không chỉ xác nhận “server trả 200”. Cần kiểm tra **nội dung sau decode, canonicalization policy, dữ liệu trong database, JSON response và UI output**. Với các request bị từ chối, xác nhận **không có side effect**.
-
-| Nhóm | Đầu vào | Kết quả mong đợi |
+| Category | Input | Expected outcome |
 |---|---|---|
-| Tiếng Việt dựng sẵn | `Nguyễn Thị Ánh` | Giữ dấu, round-trip qua DB/API |
-| Tiếng Việt decomposed | `e + U+0301` hoặc chuỗi tiếng Việt có combining marks | Theo field NFC policy; vẫn cùng nội dung canonical |
-| Tên có apostrophe | `O'Connor` | Không cắt dấu; prepared SQL |
-| Tên có ampersand | `Cà phê & Trà` | Không sinh query parameter/HTML entity ngoài ý định |
-| Bình luận có HTML syntax | `<script>alert(1)</script>` | Hiển thị như text, không execute |
-| Emoji đơn | `😀` | Lưu UTF-8 4-byte, không bị `?`/U+FFFD thay thế |
-| Emoji ghép ZWJ | `👩‍💻` | Giữ sequence, không xóa format char |
-| Emoji skin tone | Emoji + modifier | Không tách/mất modifier |
-| Cờ quốc gia | Regional indicator sequence | UI segmentation đúng |
-| RTL text | `مرحبًا` | Round-trip và hiển thị đúng hướng |
-| CJK text | `東京` | Round-trip, không ASCII transliteration |
-| Precomposed/decomposed | `é` vs `e\u0301` | NFC equality nếu field contract chọn NFC |
-| NFKC compatibility | `①` vs `1` | Không tự merge display data; derived key theo policy |
-| Fullwidth syntax | `＜` | Nếu NFKC được dùng, validate **sau** transform và encode theo sink |
-| Casefold | `Straße` | Derived key behavior theo profile, không đổi display |
-| Locale-specific casing | `I` trong Turkish locale | Case policy không phụ thuộc host locale tùy tiện |
-| Confusable username | Latin `a` vs Cyrillic `а` | Identifier policy/UX rõ; không coi NFC tự giải quyết |
-| Same display name | Hai người cùng tên | Không merge account; quyền theo stable ID |
-| Invalid UTF-8 bytes | `0xFF` độc lập | Strict decoder reject, không ignore/replace |
-| Truncated UTF-8 | Byte sequence thiếu continuation | Reject, không tự đoán encoding |
-| Overlong UTF-8 encoding | Invalid representation | Strict UTF-8 decoder từ chối |
-| JSON escaped surrogate | `\uD800` không ghép cặp | Từ chối nếu field yêu cầu Unicode scalar text |
-| Valid surrogate pair | Escape pair của emoji | Sau parse là scalar text hợp lệ và round-trip |
-| ASCII JSON escapes | `\\u1ec5` source | Decode ra code point đúng |
-| NUL in display name | `U+0000` | Reject nếu single-line field policy |
-| Tab/newline in comment | `\n`/`\t` | Giữ nếu comment schema cho phép; render an toàn |
-| Bidi controls | Text có directional controls | Theo field policy, log UI cần hiển thị không mơ hồ |
-| ZWJ in display | Emoji/Indic sequence | Không xóa bừa `Cf` |
-| Grapheme max | 60/61 graphemes | Chấp nhận/từ chối đúng ngưỡng UI |
-| UTF-8 byte max | Đủ/vượt 256 bytes | Kiểm tra bytes, không chỉ số code points |
-| Very long combining sequence | Nhiều combining marks | Parser/render resource limits, không DoS |
-| Extremely long input | Text vượt body/field quota | Từ chối sớm, không cấp phát không giới hạn |
-| SQL injection-like text | `' OR '1'='1` | Vẫn là data, bound SQL, không đổi query structure |
-| URL delimiters | `?`, `&`, `=`, `#` trong tên | Query serializer giữ chúng trong value |
-| HTML attribute | Tên chứa quote/markup | HTML attribute encoding hoặc DOM property |
-| JSON API | UTF-8 literal và `\u` escapes | Round-trip cùng semantic values |
-| DB collation | Accent/case variants | Uniqueness/search policy rõ; không dùng cho authz ngầm |
-| Webhook HMAC | JSON Unicode có escape/whitespace khác | Signature đúng byte representation contract |
-| CSV export | Tên Unicode + formula-like prefix | Encoding/CSV formula policy riêng |
-| Log controls | Newline/Bidi text | Structured logs, không làm giả event/field |
-| Queue worker | Gửi tên qua event | Producer/consumer thống nhất encoding |
-| Frontend render | Unicode text từ API | `textContent`/autoescape, không `innerHTML` |
-| Browser typing | IME composition tiếng Việt | Không normalize/truncate làm hỏng text giữa composition |
-| Client/server library upgrade | Unicode tables thay đổi | Regression tests, migration/version policy |
-| Cross-tenant ID | Tên hợp lệ nhưng record ngoài quyền | Object authorization từ chối |
-| Invalid input rejection | Bytes/schema invalid | Không ghi DB/queue, không gửi notification |
+| Precomposed Vietnamese | `Nguyễn Thị Ánh` | Diacritics preserved, round-trips through DB/API |
+| Decomposed Vietnamese | `e + U+0301` or Vietnamese with combining marks | Per field NFC policy; identical canonical content |
+| Name with apostrophe | `O'Connor` | Apostrophe intact; prepared SQL |
+| Name with ampersand | `Cà phê & Trà` | No unintended query param/HTML entity |
+| Comment with HTML syntax | `<script>alert(1)</script>` | Displayed as text, never executed |
+| Single emoji | `😀` | Stored as 4-byte UTF-8, no `?`/U+FFFD replacement |
+| ZWJ-joined emoji | `👩‍💻` | Sequence preserved, format chars not stripped |
+| Skin-tone emoji | Emoji + modifier | Modifier not split/lost |
+| Country flag | Regional indicator sequence | Accurate UI segmentation |
+| RTL text | `مرحبًا` | Round-trips and renders with proper direction |
+| CJK text | `東京` | Round-trips, no ASCII transliteration |
+| Precomposed/decomposed | `é` vs. `e\u0301` | NFC equality if field contract selects NFC |
+| NFKC compatibility | `①` vs. `1` | Display data not silently merged; derived keys per policy |
+| Fullwidth syntax | `＜` | If NFKC used, validate **after** transform and encode per sink |
+| Casefold | `Straße` | Derived key matches profile, display unchanged |
+| Locale-specific casing | `I` in Turkish locale | Case policy independent of host locale |
+| Confusable username | Latin `a` vs. Cyrillic `а` | Clear identifier policy/UX; do not assume NFC solves |
+| Same display name | Two users sharing a name | Accounts not merged; permissions via stable ID |
+| Invalid UTF-8 bytes | Standalone `0xFF` | Strict decoder rejects, no ignore/replace |
+| Truncated UTF-8 | Byte sequence missing continuation | Rejected, no encoding guessing |
+| Overlong UTF-8 encoding | Invalid representation | Strict UTF-8 decoder rejects |
+| JSON-escaped surrogate | Unpaired `\uD800` | Rejected if field requires Unicode scalar text |
+| Valid surrogate pair | Escaped emoji pair | Valid scalar text post-parse and round-trips |
+| ASCII JSON escapes | `\\u1ec5` source | Decodes to exact code point |
+| NUL in display name | `U+0000` | Rejected under single-line field policy |
+| Tab/newline in comment | `\n`/`\t` | Preserved if comment schema permits; rendered safely |
+| Bidi controls | Text with directional controls | Per field policy; log UI renders unambiguously |
+| ZWJ in display | Emoji/Indic sequence | `Cf` not indiscriminately stripped |
+| Grapheme max | 60/61 graphemes | Accepted/rejected at exact UI threshold |
+| UTF-8 byte max | At/over 256 bytes | Checks bytes, not only code point count |
+| Very long combining sequence | Many combining marks | Parser/render resource limits, no DoS |
+| Extremely long input | Text exceeding body/field quota | Rejected early without unbounded allocation |
+| SQL-injection-like text | `' OR '1'='1` | Stays data, bound SQL, query structure unchanged |
+| URL delimiters | `?`, `&`, `=`, `#` in name | Query serializer keeps them inside value |
+| HTML attribute | Name containing quotes/markup | HTML attribute encoding or DOM property |
+| JSON API | UTF-8 literals and `\u` escapes | Round-trips identical semantic values |
+| DB collation | Accent/case variants | Clear uniqueness/search policy; not implicit authz |
+| Webhook HMAC | Unicode JSON with differing escapes/whitespace | Signature matches protocol byte contract |
+| CSV export | Unicode name + formula-like prefix | Dedicated encoding/CSV formula policy |
+| Log controls | Newline/Bidi text | Structured logs, does not forge events/fields |
+| Queue worker | Name sent via event | Producer/consumer agree on encoding |
+| Frontend render | Unicode text from API | `textContent`/autoescape, no `innerHTML` |
+| Browser typing | Vietnamese IME composition | Normalization/truncation does not break mid-composition |
+| Client/server library upgrade | Unicode tables change | Regression tests, migration/version policy |
+| Cross-tenant ID | Valid name, unauthorized record | Object authorization denies |
+| Invalid input rejection | Invalid bytes/schema | No DB/queue writes, no notifications sent |
 
 ### 21.1. Golden test vectors
 
-Chuẩn bị bộ test vectors gồm:
+Prepare a suite of test vectors including:
 
 ```json
 [
@@ -1385,19 +1380,19 @@ Chuẩn bị bộ test vectors gồm:
 ]
 ```
 
-Các values là **minh họa**. Trong suite thực:
+These values are **illustrative**. In a real suite:
 
-- Định nghĩa expected **bytes** hoặc **NFC-equivalent output** theo từng field.
-- Kiểm tra cùng fixture qua API→database→worker→JSON→frontend nếu có.
-- Không tự biến text thành HTML trong snapshot tests.
-- Dùng fixture bổ sung cho malformed UTF-8 bytes/JSON escape lone surrogate vì chúng không nên nằm như Unicode literal hợp lệ trong cùng file JSON golden vectors.
-- Với usernames, thêm profile/collision/uniqueness tests riêng.
+- Define expected **bytes** or **NFC-equivalent outputs** per field.
+- Test the same fixtures across API→database→worker→JSON→frontend if applicable.
+- Do not convert text to HTML in snapshot tests.
+- Keep separate fixtures for malformed UTF-8 bytes/JSON-escaped lone surrogates since they should not reside as valid Unicode literals in the same JSON golden-vectors file.
+- For usernames, add dedicated profile/collision/uniqueness tests.
 
-## 22. Ví dụ kiểm thử tự động Python và JavaScript
+## 22. Automated Testing Examples in Python and JavaScript
 
-### 22.1. Python: canonical equivalence và display-name preservation
+### 22.1. Python: canonical equivalence and display-name preservation
 
-Các hàm sau giả định `validate_display_name` đã định nghĩa ở mục 13.
+These functions assume `validate_display_name` defined in Section 13.
 
 ```python
 import unicodedata
@@ -1425,9 +1420,9 @@ def test_distinct_display_names_are_not_merged():
     assert validate_display_name("①") != validate_display_name("1")
 ```
 
-Test cuối khẳng định **NFC không tự gộp compatibility characters**. Nếu sản phẩm định nghĩa NFKC cho **username**, phải test profile đó riêng; không lấy display-name behavior làm username specification.
+The final test confirms **NFC does not merge compatibility characters**. If the product specifies NFKC for **usernames**, test that profile separately; never take display-name behavior as a username specification.
 
-### 22.2. Python: strict decoder và JSON round-trip
+### 22.2. Python: strict decoder and JSON round-trip
 
 ```python
 import json
@@ -1453,7 +1448,7 @@ def test_json_escape_surrogate_not_accepted_as_name():
         validate_display_name(text)
 ```
 
-**Lưu ý:** `pytest` là test runner cần được cài trong môi trường; đây là code minh họa để đưa vào test suite sau, **không phải một test đã được chạy trong bước viết bài**.
+**Note:** `pytest` is a test runner that must be installed in the environment; this is illustrative code for adding to a test suite later, **not tests executed while authoring this document**.
 
 ### 22.3. JavaScript: code points, graphemes, valid scalar text
 
@@ -1482,9 +1477,9 @@ assert.equal(
 );
 ```
 
-Các hàm `isWellFormedUtf16` và `normalizeName` là các hàm minh họa ở mục 14. Cần chạy test trên Node/browser version thực tế để xác minh Unicode data và `Intl.Segmenter`.
+`isWellFormedUtf16` and `normalizeName` are the illustrative functions from Section 14. Run tests on the real Node/browser version to verify Unicode data and `Intl.Segmenter`.
 
-### 22.4. JavaScript: Unicode query value không tạo URL structure mới
+### 22.4. JavaScript: Unicode query value does not create new URL structure
 
 ```js
 import assert from "node:assert/strict";
@@ -1499,11 +1494,11 @@ assert.equal(url.searchParams.has("trà? #1"), false);
 assert.equal(url.searchParams.size, 1);
 ```
 
-Đây là **URL query serialization test**, không phải XSS/SSRF/SQL test. Một backend vẫn cần parse/validate query, dùng parameterized database access và kiểm tra quyền.
+This is a **URL query serialization test**, not an XSS/SSRF/SQL test. A backend must still parse/validate the query, use parameterized database access, and enforce permissions.
 
-### 22.5. Integration test kiểm tra không làm mất data
+### 22.5. Integration test verifying zero data loss
 
-Test backend thực:
+Testing the real backend:
 
 ```text
 POST /profile
@@ -1519,11 +1514,11 @@ Frontend text rendering
   expected = human-visible name with no HTML execution
 ```
 
-Đối với comment chứa `<script>` trong một khóa học bảo mật, test phải chắc chắn nó được **hiển thị như text**, không bị xóa mất hoặc bị thực thi. Với HTML-rich-comment feature, hợp đồng sanitizer có thể khác: test canonical rendered/sanitized representation theo yêu cầu.
+For a comment containing `<script>` in a security course, tests must confirm it is **displayed as text**, neither stripped nor executed. For a rich-HTML-comment feature, the sanitizer contract differs: test the canonical rendered/sanitized representation per requirements.
 
-### 22.6. Test Unicode identity collisions
+### 22.6. Testing Unicode identity collisions
 
-Nếu username dùng canonical key:
+If usernames use a canonical key:
 
 ```text
 Create username A
@@ -1532,186 +1527,176 @@ Create username B whose key is also K
   -> atomic uniqueness check must reject duplicate
 ```
 
-Nên test **concurrency** (hai requests đồng thời) để không có TOCTOU bug giữa “kiểm tra username còn trống” và “insert account”. Audit/migration không tự merge accounts khi Unicode library version thay đổi.
+Test **concurrency** (two simultaneous requests) to eliminate TOCTOU races between "check username available" and "insert account." Audits/migrations must not silently merge accounts when Unicode library versions change.
 
-### 22.7. Test invalid Unicode và side effects
+### 22.7. Testing invalid Unicode and side effects
 
-Khi nhận malformed bytes hoặc field chứa lone surrogate ngoài contract, test phải xác minh **không có DB writes, queue publishes hoặc notifications**. Server trả 400/422 là cần thiết nhưng chưa đủ nếu controller đã thực hiện side effect trước bước validate.
+When receiving malformed bytes or fields containing out-of-contract lone surrogates, tests must verify **zero DB writes, queue publishes, or notifications**. Returning 400/422 is necessary yet insufficient if the controller performed side effects prior to validation.
 
-### 22.8. Browser IME và normalization timing
+### 22.8. Browser IME and normalization timing
 
-Người dùng gõ tiếng Việt có thể dùng Input Method Editor/composition events. Nếu frontend normalize/truncate tại mỗi keystroke, ứng dụng có thể phá quá trình composition hoặc làm con trỏ nhảy.
+Vietnamese users often type using Input Method Editors/composition events. If the frontend normalizes/truncates on every keystroke, the application can break composition or jump the cursor.
 
-Thực hành:
+Practices:
 
-- Tôn trọng composition lifecycle.
-- Validate/truncate tại thời điểm phù hợp (sau composition hoặc khi submit theo UX).
-- Backend luôn enforce schema/byte limits độc lập với frontend.
-- Không coi client-side validation là một security boundary đáng tin.
+- Respect the composition lifecycle.
+- Validate/truncate at appropriate times (post-composition or on submit per UX).
+- Backend always enforces schema/byte limits independently of the frontend.
+- Never treat client-side validation as a trusted security boundary.
 
+## 23. Self-Assessment Exercises with Answers
 
-## 23. Bài tập tự đánh giá có đáp án
+### Exercise A — Strip diacritics to prevent SQL injection?
 
-### Bài A — Xóa dấu để chống SQL injection?
+A developer wants to apply regex `[^A-Za-z0-9 ]` to "sanitize" the name `Nguyễn Thị Ánh`.
 
-Một developer muốn áp regex `[^A-Za-z0-9 ]` để “sanitize” tên `Nguyễn Thị Ánh`.
+**Answer:** No. This corrupts names and does not replace SQL prepared statements. Use field-specific validation, UTF-8 handling, query parameterization, and authorization.
 
-**Đáp án:** Không. Cách này làm sai tên và không thay SQL prepared statements. Dùng field-specific validation, UTF-8 handling, query parameterization và authorization.
+### Exercise B — NFC and raw bytes
 
-### Bài B — NFC và raw bytes
+`"é"` (U+00E9) and `"e\u0301"` look alike yet are not byte-identical.
 
-`"é"` (U+00E9) và `"e\u0301"` có thể hiển thị giống nhau nhưng không byte-identical.
+**Answer:** They are canonical-equivalent; NFC aligns them to the same text representation. However, an HMAC/raw signature or exact-byte legal document may require preserving exact raw bytes. Choose a dedicated contract.
 
-**Đáp án:** Chúng canonical-equivalent; NFC có thể đưa về cùng text representation. Nhưng một HMAC/raw signature hoặc exact-byte legal document có thể đòi giữ đúng raw bytes. Phải chọn contract riêng.
-
-### Bài C — Tại sao NFKC cần thận trọng?
+### Exercise C — Why does NFKC need caution?
 
 ```python
 import unicodedata
 assert unicodedata.normalize("NFKC", "①") == "1"
 ```
 
-**Đáp án:** Compatibility normalization có thể làm mất những khác biệt mà nội dung gốc cần giữ và gây collision. Không áp NFKC cho mọi display text/secret. Nếu identifier profile chọn NFKC, document normalization, validate sau đó và test uniqueness.
+**Answer:** Compatibility normalization can erase distinctions the original content needed to keep and cause collisions. Do not apply NFKC to all display text/secrets. If an identifier profile chooses NFKC, document normalization, validate afterward, and test uniqueness.
 
-### Bài D — Unicode grapheme không phải UTF-16 length
+### Exercise D — Unicode graphemes are not UTF-16 length
 
 ```js
 "😀".length // 2
 ```
 
-**Đáp án:** `length` đếm UTF-16 code units, không phải graphemes. Sử dụng Unicode grapheme segmentation cho UI policy và giới hạn UTF-8 bytes độc lập.
+**Answer:** `length` counts UTF-16 code units, not graphemes. Use Unicode grapheme segmentation for UI policies and bound UTF-8 bytes independently.
 
-### Bài E — Xóa mọi invisible/format characters
+### Exercise E — Stripping all invisible/format characters
 
-**Đáp án:** Xóa toàn bộ `Cf` có thể phá emoji ZWJ và một số ngôn ngữ. Áp policy riêng cho username/path ID hoặc UI/log Bidi controls, không dùng blanket filter trên free text.
+**Answer:** Stripping all `Cf` can break ZWJ emojis and certain scripts. Apply targeted policies to usernames/path IDs or UI/log Bidi controls rather than blanket filters on free text.
 
-### Bài F — JSON decode thành lone surrogate
+### Exercise F — JSON decoding into a lone surrogate
 
-Một parser chấp nhận escaped `\uD800`.
+A parser accepts escaped `\uD800`.
 
-**Đáp án:** Nếu field yêu cầu Unicode scalar text, kiểm tra string sau parse. `TextEncoder`/UTF-8 serializer có thể thay hoặc reject lone surrogate theo runtime; không biến đổi âm thầm một identifier/secret.
+**Answer:** If the field requires Unicode scalar text, validate the string after parsing. `TextEncoder`/UTF-8 serializers may substitute or reject lone surrogates depending on runtime; never silently alter an identifier/secret.
 
-### Bài G — Invalid UTF-8 bị thay bằng U+FFFD
+### Exercise G — Invalid UTF-8 replaced by U+FFFD
 
-**Đáp án:** Với field exact-match/signature, thay bytes thành U+FFFD có thể thay identity. Dùng strict decoder, trả lỗi input; best-effort display của tài liệu hỏng cần workflow riêng.
+**Answer:** For exact-match/signature fields, replacing bytes with U+FFFD alters identity. Use a strict decoder and return an input error; best-effort display of corrupted documents requires a separate workflow.
 
-### Bài H — Confusable username
+### Exercise H — Confusable usernames
 
-Hai username chứa Latin `a` và Cyrillic `а` trông gần giống.
+Two usernames contain Latin `a` and Cyrillic `а`, looking nearly identical.
 
-**Đáp án:** NFC không tự giải quyết giả mạo. Identifier profile/UTS #39-inspired policy và UX xác minh có thể cần thiết; không áp cấm toàn bộ Cyrillic lên tên hiển thị.
+**Answer:** NFC does not automatically stop spoofing. Identifier profiles/UTS #39-inspired policies and verification UX may be required; do not ban all Cyrillic in display names.
 
-### Bài I — Bình luận có HTML source
+### Exercise I — Comment containing HTML source
 
-Người học viết `<script>alert(1)</script>` trong một bình luận plaintext.
+A student writes `<script>alert(1)</script>` in a plaintext comment.
 
-**Đáp án:** Lưu như data với SQL binding và render bằng `textContent`/HTML escaping. Không cần xóa nội dung để tránh XSS, cũng không được đưa vào `innerHTML` chưa sanitize.
+**Answer:** Store as data with SQL binding and render via `textContent`/HTML escaping. No need to strip content to prevent XSS, nor pass it into unsanitized `innerHTML`.
 
-### Bài J — Dấu `&` trong tên công ty
+### Exercise J — Ampersand in a company name
 
-`Cà phê & Trà` được dùng làm search query.
+`Cà phê & Trà` is used as a search query.
 
-**Đáp án:** Dùng `URLSearchParams.set("q", text)`/`urlencode`; không nối raw value tạo parameter mới. Backend vẫn phải validate, parameterize và áp quyền.
+**Answer:** Use `URLSearchParams.set("q", text)`/`urlencode`; never concatenate raw values to spawn new parameters. The backend must still validate, parameterize, and enforce permissions.
 
-### Bài K — Accent-insensitive search
+### Exercise K — Accent-insensitive search
 
-Search `Nguyen` trả về nhiều người tên `Nguyễn`.
+Searching `Nguyen` returns several people named `Nguyễn`.
 
-**Đáp án:** Đây là search matching, không phải xác minh danh tính. Các thao tác nhạy cảm dựa stable resource/account ID và tenant/role permission.
+**Answer:** That is search matching, not identity verification. Sensitive operations rely on stable resource/account IDs and tenant/role permissions.
 
-### Bài L — Webhook HMAC và Unicode normalization
+### Exercise L — Webhook HMAC and Unicode normalization
 
-Provider ký raw JSON rồi server chạy NFC/NFKC toàn body trước verify.
+A provider signs raw JSON, then the server runs NFC/NFKC on the whole body before verifying.
 
-**Đáp án:** Bytes đã được ký có thể đổi. Verify đúng provider byte/canonical contract trước, rồi mới parse/validate field text.
+**Answer:** Signed bytes may have changed. Verify the exact provider byte/canonical contract first, then parse/validate text fields.
 
-### Bài M — Password bị `trim()`
+### Exercise M — Password `trim()`
 
-Một team muốn `password.trim().normalize("NFKC")` trước hash.
+A team wants to run `password.trim().normalize("NFKC")` before hashing.
 
-**Đáp án:** Không tự áp nếu password protocol hiện tại không quy định. Nó có thể đổi credential, tạo collision và làm login cũ sai. Thiết kế/migrate credentials theo quy tắc bảo mật riêng.
+**Answer:** Never apply automatically if the active password protocol does not specify it. It can alter credentials, create collisions, and break existing logins. Design/migrate credentials under dedicated security rules.
 
-### Bài N — Collation nâng phiên bản
+### Exercise N — Collation version upgrade
 
-Unique index username trước đây phân biệt hai keys, nay collation mới coi bằng nhau.
+A username unique index previously distinguished two keys, yet the new collation equates them.
 
-**Đáp án:** Test collisions trước deploy, có migration và ownership review; không tự gộp hai accounts chỉ vì search/collation thay đổi.
+**Answer:** Test collisions before deployment, plan migrations and ownership reviews; never automatically merge two accounts simply because search/collation changed.
 
-### Bài O — Combining marks rất dài
+### Exercise O — Very long combining marks
 
-Một bình luận chứa hàng trăm nghìn combining marks đều là Unicode code points hợp lệ.
+A comment containing hundreds of thousands of combining marks consists entirely of valid Unicode code points.
 
-**Đáp án:** Hợp lệ về encoding không có nghĩa resource-safe. Cần byte/field/grapheme/node/render limits phù hợp, không cần cấm mọi combining mark để chống DoS.
+**Answer:** Encoding validity does not mean resource safety. Enforce appropriate byte/field/grapheme/node/render limits without banning all combining marks to stop DoS.
 
-## 24. Checklist code review: Preserve legitimate Unicode
+## 24. Code Review Checklist: Preserve Legitimate Unicode
 
-### Hợp đồng và dữ liệu
+### Contracts and data
 
-- [ ] Phân biệt free text, display name, username, token, password, path ID, search key và signed payload.
-- [ ] Không áp “ASCII sanitizer” cho mọi field chứa tên, tiếng Việt, bình luận hoặc ngôn ngữ quốc tế.
-- [ ] Định nghĩa đơn vị length: bytes, code points, UTF-16 units hay grapheme clusters.
-- [ ] UTF-8 decoder/parser có chính sách rõ với malformed bytes, không âm thầm `ignore`/`replace` ở identity fields.
-- [ ] JSON escapes và lone surrogates được kiểm tra khi yêu cầu Unicode scalar text.
-- [ ] NFC/NFD/NFKC/NFKD và casefold được dùng **theo field**, không như global security filter.
-- [ ] Nếu lưu NFC, hợp đồng cho phép chuyển canonical-equivalent bytes và test round-trip.
-- [ ] Derived search keys không ghi đè original display text trái contract.
-- [ ] Control/Bidi/zero-width policy phân biệt data hiển thị và identifiers nhạy cảm.
-- [ ] Emoji/ZWJ, combining marks, RTL, CJK và tiếng Việt được hỗ trợ ở những field cần thiết.
-- [ ] Có byte-size/field/resource quotas cho Unicode text dài hoặc combining sequences bất thường.
+- [ ] Distinguish free text, display names, usernames, tokens, passwords, path IDs, search keys, and signed payloads.
+- [ ] Do not apply an "ASCII sanitizer" to every field containing names, Vietnamese, comments, or international text.
+- [ ] Define length units: bytes, code points, UTF-16 units, or grapheme clusters.
+- [ ] UTF-8 decoders/parsers have explicit policies for malformed bytes, never silently `ignore`/`replace` on identity fields.
+- [ ] JSON escapes and lone surrogates are checked when Unicode scalar text is required.
+- [ ] NFC/NFD/NFKC/NFKD and casefolding are applied **per field**, not as a global security filter.
+- [ ] If storing NFC, the contract allows canonical-equivalent byte transformation and tests round-trips.
+- [ ] Derived search keys never overwrite original display text against the contract.
+- [ ] Control/Bidi/zero-width policies distinguish display data from sensitive identifiers.
+- [ ] Emoji/ZWJ, combining marks, RTL, CJK, and Vietnamese are supported in required fields.
+- [ ] Byte-size/field/resource quotas cover long Unicode text or unusual combining sequences.
 
-### Canonicalization, storage và định danh
+### Canonicalization, storage, and identity
 
-- [ ] Validation dựa representation **sẽ được dùng**, tránh check trước transform rồi execute dạng khác.
-- [ ] Create/compare/lookup/unique check dùng cùng identifier canonicalization profile.
-- [ ] Database collation/charset/ORM và API encoding hỗ trợ full Unicode; emoji 4-byte round-trip hoạt động.
-- [ ] Username uniqueness được enforce atomic trong DB, không chỉ check–then–insert dễ race.
-- [ ] Stable account/resource IDs và object-level authorization không dựa display name/search match.
-- [ ] Confusables/mixed scripts/IDNA được đánh giá khi field liên quan security identity.
-- [ ] Password/tokens/signed bytes không bị trim/casefold/NFKC tùy tiện.
-- [ ] Nâng Unicode tables, collation hoặc library có regression/migration plan.
-- [ ] Webhook/signature verification dùng đúng raw/canonical representation trước field-specific normalization.
+- [ ] Validation operates on **the representation actually used**, avoiding checking before a transform and executing another form.
+- [ ] Create/compare/lookup/uniqueness checks use the exact same identifier canonicalization profile.
+- [ ] Database collation/charset/ORM and API encoding support full Unicode; 4-byte emoji round-trips work.
+- [ ] Username uniqueness is enforced atomically in the DB, not via racy check-then-insert.
+- [ ] Stable account/resource IDs and object-level authorization never rely on display names/search matches.
+- [ ] Confusables/mixed scripts/IDNA are evaluated when fields involve security identities.
+- [ ] Passwords/tokens/signed bytes are not arbitrarily trimmed/casefolded/NFKC-normalized.
+- [ ] Upgrading Unicode tables, collations, or libraries has regression/migration plans.
+- [ ] Webhook/signature verification uses the exact raw/canonical representation before field-specific normalization.
 
-### Output encoding và injection prevention
+### Output encoding and injection prevention
 
-- [ ] SQL/NoSQL dùng parameter binding và allowlisted query structure, không nối Unicode data vào source.
-- [ ] HTML text dùng DOM `textContent` hoặc autoescape; attributes/URLs/JS/CSS có encoding đúng context.
-- [ ] `URLSearchParams`/`urlencode` dùng cho query value; full URL có destination/SSRF policy riêng.
-- [ ] Template source do ứng dụng kiểm soát; Unicode values được bind như data.
-- [ ] OS command dùng executable cố định/argv tách biệt, không dùng Unicode filtering thay shell safety.
-- [ ] JSON output dùng serializer, không xóa code points để làm ASCII.
-- [ ] CSV export có Unicode encoding/CSV quoting và formula-injection policy.
-- [ ] Structured logs có escaping/visualization cho controls/Bidi, redaction PII/secrets.
-- [ ] Rich text có sanitizer/format policy riêng, không xem Unicode-preserving = cho phép arbitrary HTML.
-- [ ] Không lưu HTML-escaped/URL-encoded string như original text nếu dữ liệu cần hiển thị đúng.
+- [ ] SQL/NoSQL use parameter binding and allowlisted query structures, never concatenating Unicode data into source.
+- [ ] HTML text uses DOM `textContent` or autoescaping; attributes/URLs/JS/CSS have context-appropriate encoding.
+- [ ] `URLSearchParams`/`urlencode` used for query values; full URLs have destination/SSRF policies.
+- [ ] Template sources are application-controlled; Unicode values are bound as data.
+- [ ] OS commands use fixed executables/separated argv, never using Unicode filtering instead of shell safety.
+- [ ] JSON output uses serializers without dropping code points to force ASCII.
+- [ ] CSV exports use Unicode encoding/CSV quoting and formula-injection policies.
+- [ ] Structured logs escape/visualize controls/Bidi and redact PII/secrets.
+- [ ] Rich text has its own sanitizer/format policy; Unicode-preserving does not mean allowing arbitrary HTML.
+- [ ] Do not store HTML-escaped/URL-encoded strings as original text when data must display accurately.
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Unit tests có tên tiếng Việt dựng sẵn và decomposed, emoji/ZWJ, RTL, CJK, punctuation.
-- [ ] Test NFC equivalence, NFKC compatibility collisions, casefold/locale-specific behavior.
-- [ ] Test malformed UTF-8, lone surrogate, control chars và byte/grapheme limits.
-- [ ] Test round-trip HTTP → parser → database → queue → JSON → UI.
-- [ ] Test signed payloads, URL encoding, HTML escaping, SQL binding với Unicode.
-- [ ] Test confusable identity/IDNA và Bidi rendering khi phù hợp sản phẩm.
-- [ ] Test browser IME composition, cursor/truncation và UTF-8 byte limits.
-- [ ] Khi input bị từ chối, xác minh không có DB/queue/network side effects.
-- [ ] Nâng runtime/Unicode data/collation phải chạy lại data fidelity và security regression tests.
-- [ ] Không tuyên bố “đã normalize/đã xóa dấu = chống injection” trong tài liệu hoặc code review.
+- [ ] Unit tests include precomposed and decomposed Vietnamese names, emoji/ZWJ, RTL, CJK, and punctuation.
+- [ ] Tests cover NFC equivalence, NFKC compatibility collisions, and casefold/locale-specific behaviors.
+- [ ] Tests cover malformed UTF-8, lone surrogates, control chars, and byte/grapheme limits.
+- [ ] Tests cover round-trips HTTP → parser → database → queue → JSON → UI.
+- [ ] Tests cover signed payloads, URL encoding, HTML escaping, and SQL binding with Unicode.
+- [ ] Tests cover confusable identities/IDNA and Bidi rendering where relevant to the product.
+- [ ] Tests cover browser IME composition, cursor/truncation, and UTF-8 byte limits.
+- [ ] When input is rejected, verify zero DB/queue/network side effects.
+- [ ] Runtime/Unicode data/collation upgrades rerun data fidelity and security regression tests.
+- [ ] Do not claim "normalized/stripped diacritics = injection prevented" in documentation or code reviews.
 
-## Ghi nhớ
+## Takeaways
 
-**Preserve legitimate Unicode là bảo toàn ý nghĩa và hình thức dữ liệu theo hợp đồng của từng field, xuyên suốt input → xử lý → lưu trữ → output.** Tiếng Việt có dấu, chữ không Latin, combining marks, emoji/ZWJ và văn bản RTL không phải dữ liệu xấu chỉ vì chúng nằm ngoài ASCII. Cấm hoặc xóa chúng một cách tổng quát thường làm hỏng dữ liệu mà không giải quyết nguồn gốc injection.
+**Preserve legitimate Unicode means preserving data meaning and form according to each field's contract, end-to-end across input → processing → storage → output.** Vietnamese diacritics, non-Latin scripts, combining marks, emoji/ZWJ, and RTL text are not bad data simply because they fall outside ASCII. Banning or stripping them globally corrupts data without fixing the root cause of injection.
 
-Dùng UTF-8 nhất quán, strict decoding khi cần toàn vẹn, và **NFC/NFKC/casefold chỉ theo chính sách đã định**. Display text, derived search key, username identifier, password và signed payload có những mục tiêu khác nhau. Khi so sánh identity, thống nhất canonicalization, collation, unique constraint và stable account IDs.
+Use UTF-8 consistently, strict decoding where integrity matters, and **NFC/NFKC/casefolding only per defined policy**. Display text, derived search keys, username identifiers, passwords, and signed payloads serve distinct purposes. When comparing identities, align canonicalization, collation, unique constraints, and stable account IDs.
 
-**Giữ dữ liệu là dữ liệu:** dùng SQL bound parameters, DOM text/HTML context escaping, URL component serializers, JSON serialization và structured logs. Normalization giúp nhất quán theo chính sách nhưng **không thay authorization hoặc output encoding**.
+**Keep data as data:** use SQL bound parameters, DOM text/HTML contextual escaping, URL component serializers, JSON serialization, and structured logs. Normalization brings consistency per policy, yet **never replaces authorization or output encoding**.
 
-**Bất biến cuối cùng:** Unicode hợp lệ phải được bảo toàn theo contract; đồng thời dữ liệu không tin cậy **không được đổi thành cú pháp thực thi, tài nguyên trái quyền hoặc identity khác** chỉ vì decoder, normalizer, parser, database hay renderer xử lý không nhất quán.
-
-
-
-
-
-
-
-
-
+**Final invariant:** Valid Unicode must be preserved per contract; simultaneously, untrusted data **must never become executable syntax, unauthorized resources, or another identity** due to inconsistent handling across decoders, normalizers, parsers, databases, or renderers.

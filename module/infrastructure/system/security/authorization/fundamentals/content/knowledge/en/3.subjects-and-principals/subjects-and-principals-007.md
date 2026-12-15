@@ -1,85 +1,85 @@
-# Delegated subject: chủ thể được đại diện trong yêu cầu ủy quyền
+# Delegated Subject: Represented Subjects in Authorization Requests
 
-Giả sử Lan đăng nhập vào một ứng dụng quản lý báo cáo và bấm **Xuất PDF**. Ứng dụng chuyển yêu cầu đến một dịch vụ tạo PDF. Dịch vụ này trực tiếp gọi API đọc báo cáo, nhưng người có quyền đối với báo cáo là **Lan**. Nếu API chỉ kiểm tra rằng “dịch vụ PDF đã đăng nhập” và cho dịch vụ đọc tất cả báo cáo, hệ thống có thể làm lộ dữ liệu của người dùng khác hoặc tenant khác.
+Suppose Lan logs into a reporting application and clicks **Export PDF**. The application forwards the request to a PDF generation service. This service directly calls the API to read the report, yet the person authorized for the report is **Lan**. If the API only checks that “the PDF service is logged in” and lets the service read all reports, the system could expose data belonging to other users or other tenants.
 
-Đây là bài toán **delegated subject**: một chủ thể được đại diện khi một chủ thể khác thực hiện hành động *thay mặt* họ. Trong mô hình phân quyền, cần biết **ai đang thực sự gọi**, **đang hành động thay mặt ai**, **được ủy quyền làm gì**, **trên tài nguyên nào** và **trong điều kiện nào**.
+This is the **delegated subject** problem: a subject is represented when another entity performs an action *on their behalf*. In an authorization model, you need to know **who is actually calling**, **on whose behalf they are acting**, **what they are delegated to do**, **on which resources**, and **under what conditions**.
 
-Tên gọi có thể khác giữa các nền tảng (delegated subject, represented user, on-behalf-of subject, effective subject). Bài này dùng **delegated subject** để chỉ danh tính được đại diện, còn **actor** để chỉ thực thể trực tiếp thực hiện lời gọi. Đây là quy ước để giải thích mô hình, không phải tên claim hay cấu trúc token bắt buộc của mọi hệ thống.
+Naming varies across platforms (delegated subject, represented user, on-behalf-of subject, effective subject). This lesson uses **delegated subject** to refer to the represented identity, and **actor** to refer to the entity directly making the call. This is a convention for explaining the model, not a mandatory claim name or token structure across all systems.
 
-## 1. Phân biệt principal, subject, actor và delegated subject
+## 1. Distinguishing Principal, Subject, Actor, and Delegated Subject
 
-**Authentication (xác thực)** chứng minh danh tính của thực thể gửi yêu cầu. **Authorization (phân quyền)** quyết định thực thể đó có được thực hiện một *action* trên một *resource* trong *context* hiện tại hay không.
+**Authentication** proves the identity of the entity sending a request. **Authorization** decides whether that entity is permitted to perform an *action* on a *resource* in the current *context*.
 
-| Thuật ngữ | Ý nghĩa trong tình huống xuất PDF | Câu hỏi cần trả lời |
+| Term | Meaning in the PDF Export Scenario | Question to Answer |
 | --- | --- | --- |
-| **Principal** | Một danh tính mà hệ thống có thể xác thực, như Lan hoặc dịch vụ PDF | Hệ thống đã xác thực danh tính nào? |
-| **Actor / calling principal** | Dịch vụ PDF đang gọi Reports API | Ai trực tiếp thực hiện lời gọi này? |
-| **Delegated subject** | Lan, người được dịch vụ đại diện trong yêu cầu | Lời gọi đang nhân danh ai? |
-| **Delegator** | Lan hoặc thành phần được phép cấp quyền đại diện thay Lan | Ai có thẩm quyền cấp ủy quyền? |
-| **Delegate / grantee** | Dịch vụ PDF, bên nhận quyền thực hiện tác vụ có giới hạn | Ai được trao khả năng hành động? |
-| **Resource** | Báo cáo R-17 thuộc tenant A | Đối tượng đang được truy cập là gì? |
-| **Action** | `report.read` hoặc `report.export` | Hành động nghiệp vụ nào đang diễn ra? |
-| **Context** | Tenant, thời hạn ủy quyền, trạng thái báo cáo, thời điểm, mức phân loại dữ liệu | Điều kiện nào quyết định quyền? |
+| **Principal** | An identity the system can authenticate, such as Lan or the PDF service | Which identity has the system authenticated? |
+| **Actor / calling principal** | The PDF service calling the Reports API | Who is directly making this call? |
+| **Delegated subject** | Lan, the person represented by the service in the request | On whose behalf is the call made? |
+| **Delegator** | Lan or a component authorized to grant representation on Lan's behalf | Who has authority to issue the delegation? |
+| **Delegate / grantee** | The PDF service, the party receiving scoped authority to perform a task | Who is granted the capability to act? |
+| **Resource** | Report R-17 belonging to tenant A | What object is being accessed? |
+| **Action** | `report.read` or `report.export` | What business operation is taking place? |
+| **Context** | Tenant, delegation expiration, report status, timestamp, data classification | What conditions determine permission? |
 
-**Subject** trong các hệ thống phân quyền có thể được hiểu là danh tính chính sách đang đánh giá. Ở yêu cầu thông thường, subject và actor có thể là cùng một người. Khi có ủy quyền, chính sách cần **cả danh tính người được đại diện lẫn danh tính actor**, không được nhập hai vai trò này thành một danh tính không rõ nguồn gốc.
+**Subject** in authorization systems can be understood as the identity the policy is evaluating. In ordinary requests, subject and actor may be the same person. When delegation is involved, policy needs **both the represented user's identity and the actor's identity**, and must never merge these two roles into an identity of unclear provenance.
 
-Ví dụ:
-
-```text
-Người được đại diện (delegated subject): Lan, user-42, tenant-A
-Người trực tiếp gọi (actor)           : pdf-service
-Action                                : report.read
-Resource                              : report R-17, tenant-A
-Giới hạn ủy quyền                    : chỉ R-17, read, trong 5 phút
-Kết quả                               : ALLOW hoặc DENY sau khi kiểm tra đủ điều kiện
-```
-
-Nếu Lan gọi API bằng chính phiên của mình, hệ thống không nhất thiết cần một bằng chứng ủy quyền riêng. Nếu dịch vụ PDF gọi thay Lan, cần cơ chế để Reports API nhận biết **mối quan hệ đại diện hợp lệ** và giới hạn của nó.
-
-## 2. Vì sao cần mô hình delegated subject?
-
-Mô hình này thường xuất hiện khi hệ thống phân phối công việc cho nhiều thành phần:
-
-- **Backend for Frontend (BFF)** gọi dịch vụ nghiệp vụ thay người dùng vừa đăng nhập.
-- **Microservice A** gọi **microservice B** để hoàn thành thao tác do người dùng khởi tạo.
-- **Tác vụ nền** tạo báo cáo, gửi thông báo hoặc xử lý tài liệu sau khi người dùng rời trang.
-- **Ứng dụng tích hợp** được người dùng chấp thuận cho đọc hoặc cập nhật một phạm vi dữ liệu.
-- **Trợ lý hoặc workflow tự động** thực hiện một tập action được cho phép thay tài khoản chủ sở hữu.
-
-Các trường hợp đó có chung một nguy cơ: actor có thể sở hữu tài khoản dịch vụ với quyền kỹ thuật rộng, trong khi người được đại diện chỉ có quyền trên một tập tài nguyên nhỏ.
-
-**Không được suy ra:** “actor đã được xác thực thành công” ⇒ “actor được làm mọi việc thay subject”. Xác thực dịch vụ chứng minh rằng lời gọi đến từ dịch vụ, không chứng minh dịch vụ được Lan ủy quyền, cũng không chứng minh Lan có quyền trên R-17.
-
-### Sự khác biệt giữa quyền của người dùng và quyền của dịch vụ
-
-Trong ví dụ, Reports API cần cân nhắc ít nhất ba lớp:
-
-1. **Quyền gốc của Lan:** Lan có `report.read` trên R-17 theo RBAC/ABAC và quyền ở cấp đối tượng hay không?
-2. **Phạm vi được giao:** Lan hoặc thành phần có thẩm quyền đã cho phép `pdf-service` đọc *R-17* để tạo PDF hay chưa, ủy quyền còn hiệu lực không?
-3. **Quyền hoạt động của actor:** `pdf-service` có được phép sử dụng API hoặc cơ chế ủy quyền này hay không?
-
-Một công thức tư duy:
+Example:
 
 ```text
-ALLOW khi:
-  actor được xác thực và có quyền gọi luồng delegated
-  AND có bằng chứng ủy quyền hợp lệ, đúng actor, action, resource và tenant
-  AND delegated subject hiện có quyền với action trên resource
-  AND mọi điều kiện nghiệp vụ/chính sách bắt buộc đều được đáp ứng
-Ngược lại: DENY hoặc không thực thi khi thiếu dữ liệu đánh giá.
+Represented user (delegated subject) : Lan, user-42, tenant-A
+Direct caller (actor)                : pdf-service
+Action                               : report.read
+Resource                             : report R-17, tenant-A
+Delegation bounds                    : only R-17, read, for 5 minutes
+Outcome                              : ALLOW or DENY after checking all conditions
 ```
 
-Không lấy **hợp (union)** quyền của actor và người dùng, vì như vậy một trong hai bên có thể vô tình mở rộng quyền cho bên kia. Đối với luồng đại diện có giới hạn, phạm vi hiệu lực phải nằm trong **giao của những quyền và điều kiện bắt buộc**.
+If Lan calls the API using her own session, the system does not necessarily need separate delegation proof. If the PDF service calls on Lan's behalf, a mechanism is needed so the Reports API recognizes the **valid representation relationship** and its limits.
 
-## 3. Biểu diễn lời gọi có ủy quyền
+## 2. Why Is the Delegated Subject Model Needed?
 
-Một yêu cầu thông thường có thể được mô hình hóa:
+This model commonly arises when a system distributes work across multiple components:
+
+- **Backend for Frontend (BFF)** calling business services on behalf of a logged-in user.
+- **Microservice A** calling **microservice B** to complete an operation initiated by a user.
+- **Background tasks** generating reports, sending notifications, or processing documents after the user leaves the page.
+- **Integrated applications** consented by a user to read or update a scoped set of data.
+- **Automated assistants or workflows** executing an allowed set of actions on behalf of an owner account.
+
+These cases share a common risk: the actor may hold a service account with broad technical privileges, while the represented user has permissions only over a small set of resources.
+
+**Never infer:** “actor authenticated successfully” ⇒ “actor may do everything on behalf of subject.” Service authentication proves the call came from the service; it neither proves Lan delegated authority to the service nor proves Lan has permission on R-17.
+
+### The Difference Between User Permissions and Service Permissions
+
+In the example, the Reports API must consider at least three layers:
+
+1. **Lan's underlying permissions:** Does Lan have `report.read` on R-17 according to RBAC/ABAC and object-level permissions?
+2. **Delegated scope:** Has Lan or an authorized component permitted `pdf-service` to read *R-17* to generate a PDF, and is the delegation still valid?
+3. **Actor's operational permissions:** Is `pdf-service` permitted to use this API or delegation mechanism?
+
+A mental formula:
+
+```text
+ALLOW when:
+  actor is authenticated and permitted to call the delegated flow
+  AND valid delegation proof exists matching actor, action, resource, and tenant
+  AND delegated subject currently has permission for action on resource
+  AND all required business/policy conditions are satisfied
+Otherwise: DENY or do not execute when evaluation data is missing.
+```
+
+Never take the **union** of the actor's and user's permissions, because doing so could inadvertently expand either party's privileges. For bounded representation flows, the effective scope must lie within the **intersection of the required permissions and conditions**.
+
+## 3. Representing a Delegated Call
+
+A standard request can be modeled as:
 
 ```text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 ```
 
-Để không mất thông tin về bên thực hiện, có thể mở rộng ngữ cảnh cho lời gọi delegated:
+To avoid losing information about the executing party, context can be extended for delegated calls:
 
 ```text
 authorize(
@@ -95,95 +95,95 @@ authorize(
 ) -> ALLOW | DENY
 ```
 
-Một cách khác là thiết kế API chính sách nhận `actor` và `delegatedSubject` dưới dạng hai tham số riêng. Điều quyết định là **không mất nguồn gốc của hai danh tính** khi request đi qua gateway, service trung gian và worker.
+Another approach is designing the policy API to take `actor` and `delegatedSubject` as two separate parameters. What is decisive is **never losing the provenance of both identities** as the request traverses gateways, intermediary services, and workers.
 
-Thông tin ủy quyền có thể nằm trong token được phát hành bởi bên đáng tin cậy, hoặc trong bản ghi ủy quyền phía server kèm định danh tham chiếu. Không mặc định rằng một trường `userId`, `onBehalfOf`, `X-User-Id` hay `tenantId` do client gửi là bằng chứng ủy quyền hợp lệ.
+Delegation information may live in a token issued by a trusted party, or in a server-side delegation record accompanied by a reference identifier. Never assume that a client-sent `userId`, `onBehalfOf`, `X-User-Id`, or `tenantId` field is valid proof of delegation.
 
-### Phân biệt với những cơ chế gần giống
+### Distinguishing from Similar Mechanisms
 
-| Mô hình | Ai thực hiện? | Quyền được xét theo ai? | Điểm cần lưu ý |
+| Model | Who Executes? | Whose Permissions Are Evaluated? | Points to Note |
 | --- | --- | --- | --- |
-| **Truy cập trực tiếp** | Lan | Lan | Xác thực phiên của Lan, kiểm tra quyền trên resource |
-| **Delegation / on-behalf-of** | Dịch vụ hoặc ứng dụng được giao | Quyền của Lan **và** giới hạn ủy quyền, điều kiện actor | Phải giữ quan hệ Lan → actor cùng phạm vi đã cho phép |
-| **Service-to-service độc lập** | Dịch vụ đồng bộ hệ thống | Chính sách riêng cho danh tính dịch vụ | Không giả định có người dùng đứng sau |
-| **Impersonation quản trị** | Nhân viên hỗ trợ hành động dưới danh nghĩa người khác | Theo chính sách impersonation đặc biệt | Cần ủy quyền rõ, giới hạn chặt và audit danh tính thật |
-| **Ownership transfer** | Chủ sở hữu mới | Quyền theo chính sách sở hữu mới | Là thay đổi quan hệ sở hữu, không nhất thiết là delegation |
+| **Direct access** | Lan | Lan | Authenticate Lan's session, check permissions on resource |
+| **Delegation / on-behalf-of** | Assigned service or app | Lan's permissions **and** delegation bounds, actor conditions | Must preserve the Lan → actor relationship along with permitted scope |
+| **Independent service-to-service** | System sync service | Dedicated policy for service identity | Do not assume a user stands behind it |
+| **Administrative impersonation** | Support staff acting under another's identity | Under special impersonation policy | Requires clear authorization, tight bounds, and auditing of real identity |
+| **Ownership transfer** | New owner | Permissions per new ownership policy | A change in ownership relationship, not necessarily delegation |
 
-Delegation không đồng nghĩa với chuyển giao toàn bộ vai trò, mật khẩu hay danh tính. Một người có thể ủy quyền **đọc một báo cáo** mà không ủy quyền **xóa báo cáo, mời thành viên hoặc thay đổi role**.
+Delegation is not synonymous with transferring an entire role, password, or identity. A user can delegate **reading one report** without delegating **deleting reports, inviting members, or changing roles**.
 
-## 4. Bằng chứng ủy quyền phải được giới hạn như thế nào?
+## 4. How Must Delegation Proof Be Constrained?
 
-Một cơ chế delegated subject an toàn nên trả lời được các câu hỏi sau:
+A secure delegated subject mechanism should answer the following questions:
 
-| Ràng buộc | Ví dụ | Rủi ro nếu thiếu |
+| Constraint | Example | Risk if Missing |
 | --- | --- | --- |
-| **Delegated subject** | `user-42` | Không biết hành động nhân danh ai |
-| **Actor / recipient** | Chỉ `pdf-service` | Dịch vụ khác có thể sử dụng quyền được cấp |
-| **Audience** (nơi tiếp nhận) | `reports-api` | Token dành cho API này bị dùng sai ở API khác |
-| **Actions / scopes** | `report.read`, không có `report.share` | Quyền làm việc nhỏ biến thành quyền quản trị |
-| **Resource** | Chỉ `report:R-17` | Quyền trên một báo cáo bị dùng để đọc báo cáo khác |
-| **Tenant** | Chỉ `tenant-A` | Truy cập vượt ranh giới tenant |
-| **Thời hạn** | Hiệu lực đến thời điểm xác định | Ủy quyền tồn tại lâu hơn nhu cầu |
-| **Trạng thái cấp quyền** | Grant chưa bị thu hồi | Vẫn dùng được quyền sau khi người dùng hủy cấp |
-| **Khả năng chuyển tiếp** | Không cho actor tự cấp quyền cho service thứ ba | Ủy quyền lan rộng qua nhiều dịch vụ |
+| **Delegated subject** | `user-42` | Unknown on whose behalf the action is performed |
+| **Actor / recipient** | Only `pdf-service` | Another service could use the granted authority |
+| **Audience** (receiving target) | `reports-api` | Token meant for one API is misused at another API |
+| **Actions / scopes** | `report.read`, no `report.share` | Narrow task permission turns into administrative access |
+| **Resource** | Only `report:R-17` | Permission on one report is used to read other reports |
+| **Tenant** | Only `tenant-A` | Access crosses tenant boundaries |
+| **Expiration** | Valid until a specific timestamp | Delegation persists longer than needed |
+| **Grant status** | Grant has not been revoked | Authority remains usable after user revokes grant |
+| **Forwardability** | Disallow actor from re-granting to a third service | Delegation spreads unchecked across multiple services |
 
-Các giới hạn này cần được **server kiểm tra**, dựa trên bằng chứng đã xác minh. OAuth 2.0 và các kiểu trao đổi token *on-behalf-of* là những lựa chọn triển khai; một số hệ thống dùng token ngắn hạn, một số lưu grant và cấp mã tham chiếu. Dù dùng công nghệ nào, không được biến scope trong token thành quyền tuyệt đối vượt qua chính sách tài nguyên ở server.
+These constraints must be **checked by the server**, based on verified proof. OAuth 2.0 and *on-behalf-of* token exchange patterns are implementation options; some systems use short-lived tokens, while others store grants and issue reference identifiers. Regardless of technology, never let scopes inside a token become absolute permissions that override server-side resource policies.
 
-Ví dụ, token cho phép `report.read` không chứng minh người dùng còn là thành viên tenant A. Membership có thể bị thu hồi sau lúc phát token. Nếu quyền thay đổi trong thời gian ủy quyền còn hiệu lực, chính sách cần quy định cách kiểm tra lại quyền hoặc thu hồi grant.
+For instance, a token allowing `report.read` does not prove the user is still a member of tenant A. Membership may be revoked after token issuance. If permissions change while a delegation remains valid, policy must specify how permissions are re-checked or grants revoked.
 
-### Ánh xạ scope với action nghiệp vụ
+### Mapping Scopes to Business Actions
 
-Một hệ thống có thể dùng scope `reports:read` ở lớp OAuth và action `report.read` ở lớp nghiệp vụ. Hai thứ có liên quan nhưng **không thay thế nhau**:
+A system might use scope `reports:read` at the OAuth layer and action `report.read` at the business layer. The two are related, yet **do not replace each other**:
 
-- Scope cho biết *kênh được phép yêu cầu loại thao tác nào*.
-- Authorization theo tài nguyên xác nhận *subject được làm action trên báo cáo cụ thể hay không*.
+- Scope states *what kind of operation the channel is allowed to request*.
+- Resource authorization confirms *whether the subject may perform the action on that specific report*.
 
-Nếu token có scope `reports:read`, Reports API vẫn phải Deny khi dữ liệu thuộc tenant khác hoặc subject không có quyền xem tài nguyên.
+Even if a token carries scope `reports:read`, the Reports API must still return Deny when data belongs to another tenant or the subject lacks permission to view the resource.
 
-## 5. Luồng xử lý từ người dùng đến service nhận ủy quyền
+## 5. Processing Flow from User to Delegated Service
 
-Ví dụ tạo PDF từ báo cáo R-17:
+Example of generating a PDF from report R-17:
 
 ```mermaid
 sequenceDiagram
     actor U as Lan
-    participant W as Ứng dụng
-    participant I as Bộ cấp ủy quyền
+    participant W as Application
+    participant I as Delegation Issuer
     participant P as PDF Service (actor)
     participant R as Reports API
-    U->>W: Yêu cầu tạo PDF cho R-17
-    W->>I: Yêu cầu cấp quyền giới hạn cho pdf-service
-    I-->>W: Bằng chứng ủy quyền có scope, resource, tenant, thời hạn
-    W->>P: Gửi tác vụ + bằng chứng phù hợp
-    P->>R: Gọi report.read cho R-17
-    R->>R: Xác thực actor và kiểm tra bằng chứng ủy quyền
-    R->>R: Kiểm tra quyền hiện tại của Lan trên R-17
-    alt Mọi điều kiện hợp lệ
-        R-->>P: Chỉ dữ liệu R-17 được phép đọc
-        P-->>W: PDF hoàn chỉnh
-        W-->>U: Trả kết quả
-    else Thiếu quyền hoặc bằng chứng không hợp lệ
-        R-->>P: Từ chối hoặc báo lỗi phù hợp
-        P-->>W: Tác vụ không thể hoàn tất
+    U->>W: Request PDF generation for R-17
+    W->>I: Request scoped authority for pdf-service
+    I-->>W: Delegation proof with scope, resource, tenant, expiration
+    W->>P: Dispatch task + appropriate proof
+    P->>R: Call report.read for R-17
+    R->>R: Authenticate actor and verify delegation proof
+    R->>R: Check Lan's current permissions on R-17
+    alt All conditions valid
+        R-->>P: Only permitted R-17 data
+        P-->>W: Completed PDF
+        W-->>U: Return result
+    else Missing permission or invalid proof
+        R-->>P: Deny or return appropriate error
+        P-->>W: Task cannot be completed
     end
 ```
 
-Để tránh nhầm lẫn, đây là **luồng logic**: ứng dụng có thể lấy token hoặc yêu cầu cấp quyền bằng cơ chế khác; không phải mọi thao tác của Lan đều phải hiển thị màn hình xin phép mới. Chỉ thành phần có thẩm quyền mới được phát hành bằng chứng delegation.
+To avoid confusion, this is a **logical flow**: the application may obtain tokens or request grants via other mechanisms; not every operation by Lan requires displaying a new consent screen. Only an authorized component may issue delegation proof.
 
-Tại Reports API, quy trình tối thiểu:
+At the Reports API, the minimum workflow is:
 
-1. Xác thực danh tính **actor** đang gọi bằng cơ chế tin cậy giữa các service.
-2. Xác minh bằng chứng delegation (chữ ký hoặc tra cứu server-side, issuer, audience, thời hạn, trạng thái, các trường cần thiết).
-3. Đối chiếu actor thực với actor được chỉ định trong grant; đối chiếu action, resource và tenant của yêu cầu.
-4. Nạp membership, vai trò, ownership và thuộc tính resource từ nguồn tin cậy, không tin giá trị do client tự khai.
-5. Đánh giá quyền hiện tại của delegated subject theo RBAC, ABAC, quyền đối tượng và tenant.
-6. Chỉ khi **ALLOW** mới đọc hoặc thay đổi dữ liệu; ghi audit với cả subject và actor.
+1. Authenticate the calling **actor** identity via a trusted service-to-service mechanism.
+2. Verify the delegation proof (signature or server-side lookup, issuer, audience, expiration, status, and required fields).
+3. Match the actual actor against the actor specified in the grant; match the request's action, resource, and tenant.
+4. Load membership, roles, ownership, and resource attributes from trusted sources, never trusting self-declared client values.
+5. Evaluate the delegated subject's current permissions via RBAC, ABAC, object-level, and tenant checks.
+6. Only on **ALLOW** read or mutate data; record an audit log with both subject and actor.
 
-Nếu bất kỳ bước bắt buộc nào không hoàn tất, hành động phải **không được thực thi**. Lỗi không truy xuất được chính sách có thể dẫn đến phản hồi lỗi dịch vụ; không nên khẳng định người dùng cố tình vượt quyền nếu nguyên nhân thực sự là hệ thống không đánh giá được.
+If any mandatory step fails to complete, the action must **not execute**. Failure to retrieve policy can lead to a service error response; do not claim the user attempted privilege escalation if the real cause is the system's inability to evaluate.
 
-## 6. Ví dụ quyết định quyền bằng TypeScript
+## 6. TypeScript Permission Decision Example
 
-Ví dụ sau tập trung vào logic authorization. Giả định các đối tượng đầu vào `actor` và `delegation` đã được xác minh ở lớp bảo mật, `membership`, `report` và trạng thái grant đã được tải từ phía server. **Không dùng type của TypeScript thay cho việc xác minh token hoặc kiểm tra dữ liệu lúc chạy**.
+The following example focuses on authorization logic. Assume the input objects `actor` and `delegation` have already been verified at the security layer, and `membership`, `report`, and grant status were loaded server-side. **Do not rely on TypeScript types instead of runtime token verification or data validation.**
 
 ```ts
 type Action = "report.read" | "report.export" | "report.share";
@@ -246,7 +246,7 @@ function authorizeDelegatedReport(input: {
     nowMs, grantStillActive,
   } = input;
 
-  // Actor thực phải có quyền gọi đường delegated.
+  // The actual actor must be permitted to invoke the delegated path.
   if (!actor.allowedToCallDelegatedReportsApi) {
     return deny("ACTOR_NOT_PERMITTED");
   }
@@ -260,7 +260,7 @@ function authorizeDelegatedReport(input: {
     return deny("DELEGATION_EXPIRED_OR_REVOKED");
   }
 
-  // Phạm vi delegate phải khớp cả action lẫn đối tượng.
+  // Delegation scope must match both action and target object.
   if (!delegation.actions.has(action)) {
     return deny("ACTION_OUTSIDE_DELEGATION");
   }
@@ -271,7 +271,7 @@ function authorizeDelegatedReport(input: {
     return deny("TENANT_OUTSIDE_DELEGATION");
   }
 
-  // Xét quyền hiện tại của user được đại diện trong chính tenant đó.
+  // Evaluate current permissions of the represented user in that tenant.
   if (
     !membership ||
     !membership.active ||
@@ -284,7 +284,7 @@ function authorizeDelegatedReport(input: {
     return deny("SUBJECT_LACKS_ACTION");
   }
 
-  // Chính sách bổ sung trên resource (ABAC và ownership).
+  // Additional resource policies (ABAC and ownership).
   if (action === "report.export") {
     if (report.state !== "ready") return deny("REPORT_NOT_READY");
     if (report.classification === "restricted") {
@@ -299,72 +299,72 @@ function authorizeDelegatedReport(input: {
 }
 ```
 
-Ví dụ minh họa không tự xác minh chữ ký, khóa công khai, issuer, tình trạng thu hồi token, trạng thái tài khoản service hay hiệu lực chính sách xuyên suốt một giao dịch. Các kiểm tra đó thuộc lớp xác thực, quản lý grant, chính sách và thực thi. Một ứng dụng thực tế cũng phải hạn chế action lạ ở ranh giới API, thay vì tin giá trị ép kiểu từ request thành `Action`.
+This illustrative snippet does not itself verify signatures, public keys, issuer, token revocation status, service account status, or policy validity across a transaction. Those checks belong to authentication, grant management, policy, and enforcement layers. A real application must also restrict unrecognized actions at the API boundary rather than trusting request strings cast into `Action`.
 
-### Phân tích kết quả
+### Analyzing Outcomes
 
-Giả sử Lan là `analyst` đang active tại tenant A; R-17 thuộc A, là `internal` và ở trạng thái `ready`. Grant cho `pdf-service` chỉ có action `report.read` trên R-17 trong 5 phút.
+Suppose Lan is an active `analyst` in tenant A; R-17 belongs to A, is `internal`, and is `ready`. The grant for `pdf-service` includes only action `report.read` on R-17 for 5 minutes.
 
-| Yêu cầu | Kết quả | Nguyên nhân |
+| Request | Result | Cause |
 | --- | --- | --- |
-| `pdf-service` đọc R-17 khi grant còn hiệu lực | **ALLOW** | Actor đúng, action đúng, report đúng và Lan có quyền |
-| `pdf-service` xuất R-17 với cùng grant | **DENY** | `report.export` ngoài phạm vi đã cấp, dù role Lan có thể export |
-| `pdf-service` đọc R-18 cũng thuộc A | **DENY** | Grant chỉ cho R-17 |
-| `pdf-service` đọc R-99 thuộc B | **DENY** | Vượt tenant và resource |
-| Dịch vụ khác dùng grant của `pdf-service` | **DENY** | Actor không khớp |
-| `pdf-service` đọc R-17 sau khi grant bị thu hồi | **DENY** | Grant không còn hiệu lực |
-| `pdf-service` đọc R-17 sau khi Lan bị xóa membership A | **DENY** | Lan không còn quyền gốc |
+| `pdf-service` reads R-17 while grant is valid | **ALLOW** | Right actor, right action, right report, and Lan has permission |
+| `pdf-service` exports R-17 with the same grant | **DENY** | `report.export` is outside granted scope, even though Lan's role can export |
+| `pdf-service` reads R-18 also in A | **DENY** | Grant covers only R-17 |
+| `pdf-service` reads R-99 in B | **DENY** | Exceeds tenant and resource |
+| Another service uses `pdf-service`'s grant | **DENY** | Actor mismatch |
+| `pdf-service` reads R-17 after grant is revoked | **DENY** | Grant no longer active |
+| `pdf-service` reads R-17 after Lan's membership in A is removed | **DENY** | Lan no longer holds underlying permission |
 
-Việc Lan có `report.export` **không** làm grant `report.read` mở rộng thành `report.export`. Ngược lại, nếu grant ghi `report.export` nhưng Lan không có quyền export trên R-17, kết quả cũng phải là Deny.
+Lan holding `report.export` **does not** expand a `report.read` grant into `report.export`. Conversely, if the grant lists `report.export` but Lan lacks export permission on R-17, the outcome must also be Deny.
 
-## 7. Multi-hop delegation và các tác vụ chạy nền
+## 7. Multi-Hop Delegation and Background Tasks
 
-Một yêu cầu có thể đi qua nhiều bước:
+A request may traverse multiple hops:
 
 ```text
 Lan -> Web App -> BFF -> Reports Service -> Export Worker
 ```
 
-Nếu mỗi service chỉ gắn một header `X-User-Id: user-42` rồi chuyển tiếp, service sau không thể biết header có được cấp bởi nguồn tin cậy hay đã bị thay đổi. Ngoài ra, mỗi service có thể vô tình truyền tiếp một token có phạm vi rộng cho thành phần không cần sử dụng.
+If each service merely attaches an `X-User-Id: user-42` header and forwards it, downstream services cannot tell whether the header came from a trusted source or was altered. Furthermore, each service might inadvertently forward a broad token to a component that should not hold it.
 
-Những nguyên tắc cần áp dụng:
+Principles to apply:
 
-- **Không tự động truyền mọi quyền qua chuỗi service.** Mỗi hop phải được phép gọi service đích theo đúng action và phạm vi; token hoặc grant phải được phát hành/trao đổi phù hợp với audience đích.
-- **Giảm quyền khi chuyển tiếp.** Nếu dịch vụ Reports cần đọc R-17 để tạo PDF, Export Worker không nên nhận quyền sửa dự án hoặc đọc mọi báo cáo.
-- **Giữ dấu vết chuỗi actor.** Audit cần biết Lan đã khởi tạo, BFF đã chuyển việc, Export Worker đã thực hiện. Không được thay thế hoàn toàn danh tính actor bằng danh tính Lan.
-- **Quy định rõ ủy quyền chuyển tiếp.** Một actor được ủy quyền không mặc nhiên có quyền tiếp tục cấp quyền cho actor khác.
+- **Do not automatically pass all permissions down the service chain.** Each hop must be permitted to call the target service for the right action and scope; tokens or grants must be issued/exchanged for the target audience.
+- **Attenuate permissions when forwarding.** If Reports Service needs to read R-17 to build a PDF, Export Worker should not receive permission to edit projects or read all reports.
+- **Preserve the actor chain trail.** Audits need to show Lan initiated, BFF forwarded, and Export Worker executed. Never completely replace the actor identity with Lan's identity.
+- **Define onward delegation explicitly.** An authorized actor does not automatically gain authority to re-delegate to further actors.
 
-### Khi job chạy sau vài giờ
+### When a Job Runs Hours Later
 
-Tác vụ nền tạo ra khó khăn về thời gian: Lan có thể bị thu hồi membership, báo cáo bị chuyển tenant, hoặc grant hết hạn trong lúc job còn chờ.
+Background tasks introduce timing challenges: Lan's membership may be revoked, the report moved to another tenant, or the grant expired while the job sits in a queue.
 
-Đối với tác vụ nhạy cảm, có thể lưu **job ID, người khởi tạo, actor dự kiến, resource, action và tham chiếu đến grant**; đến lúc chạy thì lấy bằng chứng phù hợp và **đánh giá lại những quyền cần còn hiệu lực**. Tránh lưu access token dài hạn trong queue, log hoặc nội dung job mà nhiều hệ thống có thể đọc.
+For sensitive tasks, store **job ID, initiator, intended actor, resource, action, and a grant reference**; at execution time, retrieve appropriate proof and **re-evaluate permissions that must remain active**. Avoid storing long-lived access tokens inside queues, logs, or job payloads readable by many systems.
 
-Nếu sản phẩm cho phép “đã chấp thuận tác vụ thì vẫn hoàn tất sau khi người dùng rời hệ thống”, đó phải là chính sách nghiệp vụ **được thiết kế rõ**, với giới hạn quyền, thời hạn, cơ chế thu hồi và log. Không coi job là tài khoản hệ thống có toàn quyền để vượt ranh giới tenant.
+If a product allows “an already approved task may complete after the user leaves the system,” that must be an **explicitly designed business policy**, with permission bounds, expiration, revocation mechanisms, and logging. Never treat a job as a full-privilege system account capable of crossing tenant boundaries.
 
-Khi thao tác kéo dài, cân nhắc kiểm tra lại quyền trước thời điểm đọc dữ liệu hoặc ghi kết quả. Đối với thuộc tính dễ đổi như owner, tenant hay trạng thái báo cáo, dùng giao dịch hoặc điều kiện cập nhật để tránh việc dữ liệu thay đổi sau lần kiểm tra quyền ban đầu.
+For long-running operations, consider re-checking permissions right before reading data or writing outputs. For mutable attributes like owner, tenant, or report state, use transactions or conditional updates to prevent data from changing between initial authorization and write time.
 
-## 8. Những lỗi bảo mật thường gặp
+## 8. Common Security Pitfalls
 
-| Lỗi thiết kế | Hậu quả | Cách xử lý |
+| Design Flaw | Consequence | Mitigation |
 | --- | --- | --- |
-| Tin `onBehalfOfUserId` từ JSON request | Client chỉ định bất kỳ người dùng nào để bị đại diện | Suy subject từ bằng chứng đã được server xác minh |
-| Chỉ xác thực token của service | Service có thể đọc toàn bộ tenant bằng quyền kỹ thuật | Kiểm tra cả subject, grant, action, resource và context |
-| Tin scope là toàn bộ quyết định | Đọc tài nguyên mà subject không còn có quyền | Kiểm tra quyền đối tượng, tenant và điều kiện mới nhất |
-| Dùng token không giới hạn audience | Token gửi nhầm sang API khác vẫn được chấp nhận | Kiểm tra audience đúng dịch vụ nhận |
-| Không gắn grant với actor | Actor khác có thể tái sử dụng ủy quyền | Ràng buộc actor, xác thực actor thực và hạn chế phát tán token |
-| Grant chỉ định tenant nhưng truy vấn không lọc tenant | IDOR/BOLA: đọc dữ liệu tenant khác | Truy vấn theo tenant và kiểm tra resource thực |
-| Dùng role hoặc tenant do client khai báo | Giả mạo membership hoặc quyền | Đọc membership từ kho tin cậy |
-| Dùng lại grant sau khi bị thu hồi | Quyền vẫn có hiệu lực ngoài ý muốn | Kiểm tra trạng thái, thời hạn, cơ chế thu hồi phù hợp |
-| Cho ủy quyền đi qua nhiều service không giới hạn | Quyền bị mở rộng qua các hop | Yêu cầu ủy quyền chuyển tiếp rõ, giảm phạm vi mỗi hop |
-| Job chạy với tài khoản toàn quyền | Các tác vụ nền vượt chính sách người dùng | Gắn task với subject, action, resource và kiểm tra lại quyền |
-| Audit chỉ có user hoặc chỉ có service | Không biết ai thực sự đã thao tác | Ghi cả subject, actor và chuỗi ủy quyền khi cần |
+| Trusting `onBehalfOfUserId` from request JSON | Client specifies any arbitrary user to represent | Derive subject from server-verified proof |
+| Authenticating only the service's token | Service can read entire tenants using technical privileges | Check subject, grant, action, resource, and context together |
+| Treating scope as the entire decision | Reads resources the subject no longer has access to | Check object permissions, tenant, and current conditions |
+| Using tokens without audience restrictions | Token sent to the wrong API is still accepted | Verify audience matches receiving service |
+| Not binding grant to actor | Another actor can reuse the delegation | Bind actor, authenticate real actor, and restrict token spread |
+| Grant specifies tenant but query omits tenant filter | IDOR/BOLA: reads another tenant's data | Filter queries by tenant and verify actual resource |
+| Using client-declared role or tenant | Spoofed membership or permissions | Read memberships from trusted store |
+| Reusing a grant after revocation | Permissions stay effective unintentionally | Check status, expiration, and proper revocation mechanisms |
+| Unbounded multi-hop delegation | Permissions widen across hops | Require explicit onward delegation, attenuate scope per hop |
+| Running jobs under a full-privilege account | Background tasks bypass user policies | Bind tasks to subject, action, resource, and re-check permissions |
+| Audit records only user or only service | Impossible to know who actually operated | Record both subject and actor, plus delegation chain when needed |
 
-Lưu ý phân biệt **delegation** với **impersonation**. Việc kỹ thuật viên hỗ trợ “đăng nhập như khách hàng” có thể làm mất dấu danh tính thật nếu chỉ ghi username khách hàng. Hệ thống hỗ trợ nên thể hiện rõ ai là actor, đang đại diện cho ai, được phép làm action nào và vì sao được cấp quyền, kèm quy trình phê duyệt và kiểm toán thích hợp.
+Be careful to distinguish **delegation** from **impersonation**. A support engineer “logging in as a customer” can erase accountability for the real identity if logs record only the customer's username. Support tooling should clearly capture who the actor is, whom they represent, which actions are permitted, and why access was granted, with appropriate approvals and auditing.
 
-## 9. Kiểm toán và quản lý grant
+## 9. Auditing and Grant Management
 
-Mỗi lần đánh giá delegated subject nên có khả năng giải thích được quyết định **ALLOW/DENY** mà không ghi thông tin bí mật. Một bản ghi audit có thể gồm:
+Every delegated subject evaluation should be able to explain its **ALLOW/DENY** decision without logging secret material. An audit record might include:
 
 ```json
 {
@@ -381,49 +381,49 @@ Mỗi lần đánh giá delegated subject nên có khả năng giải thích đ�
 }
 ```
 
-Ngoài các trường trên, hệ thống có thể lưu thời điểm, phiên bản policy và các actor trung gian theo nhu cầu điều tra. **Không ghi bearer token, mật khẩu, khóa bí mật hoặc nội dung dữ liệu nhạy cảm** vào log. Lý do chi tiết nên phục vụ kiểm toán ở server; phản hồi client không cần tiết lộ sự tồn tại của tài nguyên ngoài quyền.
+Beyond these fields, the system can record timestamp, policy version, and intermediate actors as needed for investigations. **Never log bearer tokens, passwords, secret keys, or sensitive data payloads.** Detailed reason codes should serve server-side auditing; client responses need not disclose the existence of unauthorized resources.
 
-Grant cũng có vòng đời: được cấp, sử dụng, hết hạn, thu hồi. Hệ thống nên xác định ai được cấp hoặc thu hồi grant, thay đổi quyền nào làm grant mất hiệu lực, cách phát hiện sử dụng bất thường và phạm vi dữ liệu audit được giữ lại.
+Grants also have a lifecycle: issued, used, expired, revoked. The system should define who may issue or revoke grants, which permission changes invalidate grants, how abnormal usage is detected, and what audit data is retained.
 
-### Các bài kiểm thử thiết yếu
+### Essential Test Cases
 
-| Test | Thay đổi một yếu tố | Kỳ vọng |
+| Test | Change One Factor | Expected |
 | --- | --- | --- |
-| 1 | Actor đúng, subject có quyền, grant hợp lệ và đúng R-17 | **ALLOW** |
-| 2 | Thay actor thành service khác | **DENY** |
-| 3 | Thay resource thành R-18 ngoài grant | **DENY** |
-| 4 | Thay tenant của resource sang B | **DENY** |
-| 5 | Thay action `report.read` thành `report.export` ngoài scope | **DENY** |
-| 6 | Thu hồi membership của subject | **DENY** |
-| 7 | Grant hết hạn hoặc bị thu hồi | **DENY** |
-| 8 | Subject vẫn có role nhưng resource bị phân loại `restricted` và action là export | **DENY** theo policy |
-| 9 | Không lấy được trạng thái grant do lỗi hệ thống | **Không thực thi**, phản hồi lỗi phù hợp |
-| 10 | Gọi API trực tiếp bằng header `X-User-Id` giả | **DENY** nếu không có bằng chứng hợp lệ |
-| 11 | Gọi qua BFF, worker, API bulk hoặc đường tải file | **Cùng chính sách** cho cùng action và resource |
+| 1 | Right actor, subject has permission, valid grant matching R-17 | **ALLOW** |
+| 2 | Change actor to another service | **DENY** |
+| 3 | Change resource to R-18 outside grant | **DENY** |
+| 4 | Change resource tenant to B | **DENY** |
+| 5 | Change action `report.read` to out-of-scope `report.export` | **DENY** |
+| 6 | Revoke subject's membership | **DENY** |
+| 7 | Grant expired or revoked | **DENY** |
+| 8 | Subject still has role but resource is `restricted` and action is export | **DENY** per policy |
+| 9 | Unable to fetch grant status due to system error | **Do not execute**, return appropriate error response |
+| 10 | Call API directly with forged `X-User-Id` header | **DENY** without valid proof |
+| 11 | Call via BFF, worker, bulk API, or file download path | **Same policy** for same action and resource |
 
-Nên kiểm thử **điểm vào thật của server**, không chỉ hàm `authorizeDelegatedReport`. Cần xác nhận khi Deny, service không gửi dữ liệu, không tạo file chứa dữ liệu bị cấm, không phát sự kiện làm việc tiếp và không ghi thay đổi một phần ngoài quyền.
+Test **actual server entry points**, not only the `authorizeDelegatedReport` function. Confirm that on Deny, the service sends no data, produces no files containing forbidden data, emits no downstream work events, and writes no partial out-of-scope mutations.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercise
 
-Ứng dụng doanh nghiệp có tenant A và B. Minh là `editor` của tenant A, được xem và sửa tài liệu D-10 thuộc A nhưng **không có quyền xóa**. Minh cấp cho `summarizer-service` quyền `document.read` trên **D-10** để tạo bản tóm tắt trong 10 phút.
+An enterprise app has tenants A and B. Minh is an `editor` in tenant A, allowed to view and edit document D-10 in A, but **lacks delete permission**. Minh grants `summarizer-service` `document.read` permission on **D-10** to generate a summary for 10 minutes.
 
-Hãy xác định actor, delegated subject, action, resource và quyết định trong từng yêu cầu:
+Identify the actor, delegated subject, action, resource, and decision for each request:
 
-| Tình huống | Quyết định và giải thích |
+| Scenario | Decision and Explanation |
 | --- | --- |
-| `summarizer-service` đọc D-10 trong thời hạn | **ALLOW** nếu Minh còn quyền đọc và các điều kiện khác hợp lệ |
-| `summarizer-service` sửa D-10 | **DENY**: Minh có quyền sửa nhưng grant chỉ có `document.read` |
-| `summarizer-service` đọc D-11 cũng thuộc A | **DENY**: ngoài phạm vi tài nguyên của grant |
-| `summarizer-service` đọc D-20 thuộc B | **DENY**: ngoài grant và sai tenant |
-| `summarizer-service` xóa D-10 | **DENY**: ngoài grant và Minh cũng không có quyền xóa |
-| Service khác dùng lại grant của `summarizer-service` | **DENY**: actor không khớp |
-| Job bắt đầu khi grant còn hạn nhưng thực thi sau 15 phút | **Không thực thi** nếu không có bằng chứng ủy quyền mới, hợp lệ |
-| Minh bị thu hồi membership A trước khi job đọc D-10 | **DENY** theo chính sách yêu cầu quyền hiện tại của Minh |
+| `summarizer-service` reads D-10 within validity window | **ALLOW** if Minh still has read permission and other conditions hold |
+| `summarizer-service` updates D-10 | **DENY**: Minh has update permission, but grant includes only `document.read` |
+| `summarizer-service` reads D-11 also in A | **DENY**: outside the grant's resource scope |
+| `summarizer-service` reads D-20 in B | **DENY**: outside grant and wrong tenant |
+| `summarizer-service` deletes D-10 | **DENY**: outside grant and Minh also lacks delete permission |
+| Another service reuses `summarizer-service`'s grant | **DENY**: actor mismatch |
+| Job starts while grant is valid, executes 15 minutes later | **Do not execute** without fresh, valid delegation proof |
+| Minh's membership in A is revoked before job reads D-10 | **DENY** per policy requiring Minh's current permission |
 
-**Câu hỏi mở:** Nếu `summarizer-service` cần gọi thêm `search-service` để đọc từng đoạn của D-10, cần cấp quyền thế nào?
+**Open question:** If `summarizer-service` must also call `search-service` to read sections of D-10, how should permissions be granted?
 
-Hướng xử lý: xác định actor mới và audience mới; chỉ cho phép action đọc các đoạn cần thiết thuộc D-10, trong tenant A và thời hạn ngắn; xác minh quyền chuyển tiếp nếu có; giữ thông tin Minh là delegated subject và ghi audit chuỗi xử lý. Không chuyển toàn bộ token có quyền rộng hay chấp nhận `userId` tự khai qua header.
+Approach: identify the new actor and new audience; allow only the action to read necessary sections of D-10 within tenant A for a short duration; verify onward delegation permission if applicable; preserve Minh as the delegated subject and audit the processing chain. Never forward a broad-permission token or accept a self-declared `userId` via headers.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Delegated subject** giúp mô hình hóa quyền khi một thực thể thực hiện công việc **thay mặt** một thực thể khác. Quyết định authorization phải xét **đồng thời** danh tính actor đã xác thực, người được đại diện, bằng chứng và phạm vi ủy quyền, action, resource, tenant và context. Chỉ cấp `ALLOW` khi mọi điều kiện cần thiết đều hợp lệ; nếu thiếu hoặc không xác minh được thì không thực thi. Thực thi tại server, giới hạn quyền tối thiểu, quản lý vòng đời grant và audit cả actor lẫn delegated subject là những biện pháp thiết yếu để tránh vượt quyền khi ủy quyền qua API, microservice và tác vụ nền.
+**Delegated subject** models permissions when one entity performs work **on behalf of** another entity. Authorization decisions must **simultaneously** examine the authenticated actor identity, represented user, delegation proof and scope, action, resource, tenant, and context. Grant `ALLOW` only when all required conditions are valid; if anything is missing or unverifiable, do not execute. Server-side enforcement, least-privilege scoping, grant lifecycle management, and auditing both actor and delegated subject are essential safeguards against privilege escalation across APIs, microservices, and background tasks.

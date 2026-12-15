@@ -1,131 +1,131 @@
-# Classification và access control
+# Classification and access control
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mối quan hệ giữa **phân loại dữ liệu (data classification)** và **kiểm soát truy cập (access control)**, phân biệt nhãn nhạy cảm với quyết định cấp phép cụ thể.
-- Chuyển một chính sách phân loại thành quy tắc cho các hành động đọc, sửa, tìm kiếm, xuất, tải xuống, chia sẻ và xóa dữ liệu.
-- Kết hợp mức phân loại với vai trò, nhu cầu công việc, quyền theo quan hệ, mục đích sử dụng, nhóm dự án, tenant và ngữ cảnh truy cập.
-- Xây dựng quy trình thực thi quyền nhất quán cho file, email, log, dữ liệu kiểm thử, bản sao, bản tóm tắt và nội dung phục vụ AI/RAG.
-- Kiểm thử các tình huống cấp quyền sai, bỏ lọt dữ liệu nhạy cảm, hạ nhãn trái phép và quyền còn tồn tại sau khi dữ liệu thay đổi.
+- Explain the relationship between **data classification** and **access control**, distinguishing sensitivity labels from specific authorization decisions.
+- Translate a classification policy into rules for reading, editing, searching, exporting, downloading, sharing, and deleting data.
+- Combine classification levels with roles, job duties, relationship-based access, processing purposes, project groups, tenants, and access contexts.
+- Build a consistent permission enforcement workflow across files, emails, logs, test data, copies, summaries, and AI/RAG content.
+- Test scenarios involving improper privilege grants, sensitive data leakage, unauthorized label downgrades, and stale permissions after data changes.
 
-Bài thuộc chương **Mối liên hệ** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Trọng tâm là kết nối việc kiểm kê và gắn nhãn nhạy cảm với giới hạn mục đích xử lý, phạm vi chia sẻ, masking, retention, xóa dữ liệu và bảo vệ dữ liệu trong toàn bộ vòng đời.
+This lesson belongs to the **Links** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The focus is connecting asset inventory and sensitivity labeling with purpose limitation, sharing scope, masking, retention, deletion, and data protection across the entire lifecycle.
 
-## 1. Nhãn phân loại không tự động cấp hay từ chối quyền
+## 1. Classification labels do not automatically grant or deny access
 
-**Data classification** trả lời câu hỏi: *Dữ liệu này cần được bảo vệ ở mức nào, vì sao và theo yêu cầu nào?*
+**Data classification** answers the question: *At what level must this data be protected, why, and under what requirements?*
 
-**Access control** trả lời câu hỏi: *Chủ thể cụ thể này có được thực hiện hành động cụ thể trên tài nguyên này, trong ngữ cảnh hiện tại, cho mục đích đã nêu hay không?*
+**Access control** answers the question: *Is this specific subject permitted to perform this specific action on this resource, in the current context, for the stated purpose?*
 
-Ví dụ, một file scan giấy tờ định danh có thể được đánh nhãn `RESTRICTED`. Nhãn này biểu thị cần áp dụng biện pháp bảo vệ nghiêm ngặt. Tuy nhiên, nhãn **chưa đủ** để xác định ai được xem file. Cần thêm ít nhất: người đang đăng nhập là ai, có được phân công xử lý hồ sơ không, thuộc đúng khách hàng/tenant không, được xem phần nào, đang thực hiện hành động gì và mục đích có hợp lệ hay không.
+For example, a scanned identity document file may be labeled `RESTRICTED`. That label indicates strict protective measures are required. However, the label **is not enough** to determine who can view the file. At minimum, you also need: who is logged in, whether they are assigned to the case, whether they belong to the right customer/tenant, which portion they may view, which action they are performing, and whether the purpose is valid.
 
-Một cách diễn đạt ngắn gọn:
+Put concisely:
 
-> **Classification cung cấp thuộc tính rủi ro cho dữ liệu; access control đánh giá quyền đối với một hành động cụ thể, dựa trên nhãn cùng những thuộc tính và chính sách khác.**
+> **Classification supplies risk attributes for data; access control evaluates permission for a specific action based on the label alongside other attributes and policies.**
 
-Mô hình hóa yêu cầu truy cập:
+Modeling an access request:
 
 ```text
 Decision = Policy(subject, resource, action, context, purpose)
 
-subject  : người dùng, dịch vụ hoặc tác nhân đang yêu cầu
-resource : file, bản ghi, đoạn văn, attachment, log, object, kết quả tìm kiếm
+subject  : requesting user, service, or actor
+resource : file, record, passage, attachment, log, object, search result
 action   : read, update, download, export, share, delete, index, train...
-context  : phiên đăng nhập, tenant, thiết bị, thời điểm, nguồn truy cập...
-purpose  : lý do nghiệp vụ được chấp nhận cho việc sử dụng dữ liệu
+context  : login session, tenant, device, time, access origin...
+purpose  : accepted business reason for using the data
 ```
 
-Một người có thể được phép **xem bản đã che định danh** nhưng không được phép **tải bản gốc**, hoặc được xem hồ sơ để hỗ trợ khách hàng nhưng không được dùng dữ liệu đó cho mục đích tiếp thị. Vì thế, quyền cần gắn với cả **hành động** và **mục đích**, thay vì chỉ phân loại thành “có quyền xem” hoặc “không có quyền xem”.
+A user may be allowed to **view a de-identified/masked copy** yet denied **downloading the original**, or allowed to view a record for customer support yet prohibited from using it for marketing. Therefore, permissions must bind to both **action** and **purpose**, rather than categorizing simply as "can view" or "cannot view."
 
-## 2. Những thành phần cần có trong quyết định truy cập
+## 2. Essential components in an access decision
 
-| Thành phần | Ví dụ thuộc tính | Ý nghĩa |
+| Component | Example attributes | Meaning |
 | --- | --- | --- |
-| **Subject** (chủ thể) | `user_id`, `service_id`, `role`, `department`, `clearance`, `tenant_id`, `assigned_cases` | Xác định danh tính, vai trò, giới hạn trách nhiệm và quan hệ với dữ liệu |
-| **Resource** (tài nguyên) | `classification`, `owner`, `tenant_id`, `compartment`, `purpose_tags`, `retention_state`, `version` | Xác định mức nhạy cảm, chủ sở hữu, phạm vi liên quan và tình trạng dữ liệu |
-| **Action** (hành động) | `list`, `search`, `read`, `edit`, `download`, `share`, `export`, `delete` | Một người có thể được phép hành động này nhưng bị từ chối hành động khác |
-| **Context** (ngữ cảnh) | Trạng thái MFA, thiết bị, mạng, mức rủi ro phiên, thời gian, kênh API | Điều kiện bổ sung cho thao tác nhạy cảm |
-| **Purpose** (mục đích) | Xử lý ticket, xác minh yêu cầu, kiểm toán, phân tích tổng hợp | Kiểm tra yêu cầu truy cập có phù hợp mục đích xử lý được cho phép |
+| **Subject** | `user_id`, `service_id`, `role`, `department`, `clearance`, `tenant_id`, `assigned_cases` | Identifies identity, role, responsibility boundaries, and relationship to data |
+| **Resource** | `classification`, `owner`, `tenant_id`, `compartment`, `purpose_tags`, `retention_state`, `version` | Identifies sensitivity level, owner, related scope, and data state |
+| **Action** | `list`, `search`, `read`, `edit`, `download`, `share`, `export`, `delete` | A user may be permitted one action while denied another |
+| **Context** | MFA status, device, network, session risk level, time, API channel | Additional conditions for sensitive operations |
+| **Purpose** | Ticket handling, request verification, audit, aggregated analytics | Verifies the access request aligns with approved processing purposes |
 
-**Nhãn phân loại** là một thuộc tính của resource. **Clearance** là một thuộc tính/chứng nhận thẩm quyền của subject, nếu tổ chức sử dụng cơ chế này. Không đánh đồng chúng: cùng có thẩm quyền xử lý dữ liệu mật không có nghĩa được đọc tất cả hồ sơ mật trong mọi phòng ban.
+**Classification label** is an attribute of the resource. **Clearance** is an authority attribute/credential of the subject, if the organization uses that mechanism. Do not conflate them: sharing authority to handle confidential data does not mean reading every confidential record across all departments.
 
-### Nguyên tắc cần áp dụng cùng nhau
+### Principles to apply together
 
-1. **Least privilege:** chỉ cấp hành động và phạm vi dữ liệu cần thiết cho công việc cụ thể.
-2. **Need to know:** chỉ truy cập tài nguyên có quan hệ thực tế với nhiệm vụ; cùng nhãn hoặc cùng chức danh chưa bảo đảm nhu cầu biết.
-3. **Deny by default:** nếu chưa có căn cứ cho phép, từ chối; đặc biệt khi file chưa phân loại hoặc thiếu thuộc tính quyền.
-4. **Separation of duties:** người yêu cầu chia sẻ/hạ nhãn không nhất thiết được tự phê duyệt chính yêu cầu đó.
-5. **Defense in depth:** kiểm tra cả API, dịch vụ, nơi lưu trữ, kết quả tìm kiếm và các đường xuất dữ liệu; không chỉ ẩn nút trên giao diện.
-6. **Traceability:** có thể xác định ai thay đổi nhãn, ai cho phép, chính sách nào được áp dụng và phiên bản dữ liệu nào chịu tác động.
+1. **Least privilege:** grant only the actions and data scope needed for a specific task.
+2. **Need to know:** access only resources actually connected to duties; same label or job title does not guarantee a need to know.
+3. **Deny by default:** if no allowance basis exists, deny—especially for unclassified files or missing permission attributes.
+4. **Separation of duties:** the requester of sharing/downgrading should not automatically self-approve that request.
+5. **Defense in depth:** enforce checks across APIs, services, storage, search results, and export paths; never merely hide UI buttons.
+6. **Traceability:** determine who changed a label, who authorized access, which policy applied, and which data version was affected.
 
-Các nguyên tắc này hỗ trợ nhau. Ví dụ, deny by default là quy tắc an toàn khi thiếu thông tin; least privilege xác định phạm vi quyền nên cấp khi thông tin đã đầy đủ.
+These principles reinforce one another. For instance, deny by default is the safe rule when information is missing; least privilege determines the scope to grant once information is complete.
 
-## 3. Từ mức phân loại đến các hành động được phép
+## 3. From classification level to permitted actions
 
-Giả sử tổ chức dùng bốn nhãn minh họa: `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`. Tên và thứ tự này chỉ là **ví dụ thiết kế**, phải được phê duyệt trong chính sách của từng tổ chức.
+Suppose an organization uses four illustrative labels: `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`. These names and ordering are **design examples** only and must be approved in each organization's policy.
 
-| Nhãn ví dụ | Đối tượng tiếp cận thông thường | Kiểm soát khi đọc/tải/xuất | Ví dụ dữ liệu |
+| Example label | Typical audience | Controls on read/download/export | Data example |
 | --- | --- | --- | --- |
-| `PUBLIC` | Người dùng được phép xem bản **đã phê duyệt công bố** | Vẫn cần kiểm soát tính toàn vẹn, phiên bản và quyền sửa | Trang giới thiệu sản phẩm đã phát hành |
-| `INTERNAL` | Nhân sự/hệ thống nội bộ có nhiệm vụ phù hợp | Xác thực, giới hạn khu vực làm việc và quyền tải xuống nếu cần | Quy trình vận hành chung |
-| `CONFIDENTIAL` | Nhóm, dự án hoặc người phụ trách đã được xác định | Phân quyền theo nhiệm vụ, hạn chế chia sẻ ngoài, kiểm soát export | Hợp đồng chưa công bố |
-| `RESTRICTED` | Người được ủy quyền cho nghiệp vụ cụ thể | Giới hạn theo hồ sơ/đối tượng, masking, điều kiện bổ sung cho export, giám sát truy cập | Hồ sơ định danh, khóa bí mật, bộ dữ liệu nhạy cảm cao |
+| `PUBLIC` | Users allowed to view **approved published** versions | Still requires integrity, versioning, and edit permission controls | Released product overview page |
+| `INTERNAL` | Internal staff/systems with matching duties | Authentication, workspace limits, and download permissions if needed | General operational procedures |
+| `CONFIDENTIAL` | Identified teams, projects, or owners | Task-based access control, limit external sharing, control exports | Unpublished contracts |
+| `RESTRICTED` | Personnel authorized for a specific business task | Record/object-level limits, masking, extra conditions for exports, access monitoring | Identity records, secret keys, high-sensitivity datasets |
 
-Bảng trên là **mẫu suy nghĩ về mức bảo vệ**, không phải một bảng ACL có thể tự động áp dụng cho mọi tổ chức. Một tài liệu `CONFIDENTIAL` của phòng tài chính không thể được đọc chỉ vì người dùng thuộc một phòng khác cũng có quyền truy cập tài liệu `CONFIDENTIAL`. Quyền phụ thuộc cả **ngữ cảnh và phạm vi công việc**.
+The table above is a **protection-level mental model**, not an ACL table automatically applicable to every organization. A finance department's `CONFIDENTIAL` document cannot be read merely because a user in another department also has access to `CONFIDENTIAL` documents. Access depends on both **context and work scope**.
 
-Có thể hình dung hai lớp điều kiện cần đồng thời thỏa:
+Two layers of conditions must be satisfied simultaneously:
 
 ```text
-Có đủ mức cho phép với nhãn của dữ liệu?
-             AND
-Có quyền, quan hệ, mục đích và điều kiện đối với thao tác này?
-             |
-          ALLOW / DENY
+Sufficient authorization level for the data's label?
+                     AND
+Permission, relationship, purpose, and conditions for this operation?
+                      |
+                 ALLOW / DENY
 ```
 
-Ví dụ, một nhân viên chăm sóc khách hàng được xem ticket mình phụ trách, nhưng không được liệt kê tất cả ticket của mọi khách hàng. Một người quản trị hạ tầng có thể quản lý cấu hình lưu trữ mà không cần quyền đọc nội dung hồ sơ khách hàng.
+For example, a customer care agent can view tickets assigned to them, yet cannot list all tickets across all customers. An infrastructure administrator can manage storage configuration without needing permission to read customer record contents.
 
-## 4. So sánh RBAC, ABAC, ReBAC và mô hình nhãn bắt buộc
+## 4. Comparing RBAC, ABAC, ReBAC, and mandatory label models
 
-**RBAC (Role-Based Access Control)** dựa trên vai trò: `support_agent` được gọi API xử lý ticket, `auditor` được xem bằng chứng kiểm toán. RBAC dễ quản trị ở quy mô vừa nhưng thường không đủ để phân biệt *ticket của ai*, *thuộc tenant nào* và *nội dung có nhãn gì*.
+**RBAC (Role-Based Access Control)** relies on roles: `support_agent` can call ticket-handling APIs, `auditor` can view audit evidence. RBAC is straightforward at moderate scale yet often cannot distinguish *whose ticket*, *which tenant*, or *what label the content carries*.
 
-**ABAC (Attribute-Based Access Control)** ra quyết định dựa trên thuộc tính của subject, resource, action và context. Ví dụ, một nhân viên chỉ đọc được tài liệu có `tenant_id` trùng với tenant của mình, nhãn trong phạm vi được ủy quyền, và mục đích phù hợp với chính sách.
+**ABAC (Attribute-Based Access Control)** decides based on attributes of subject, resource, action, and context. For instance, a staff member reads only documents whose `tenant_id` matches their tenant, whose label is within their authorized range, and whose purpose matches policy.
 
-**ReBAC (Relationship-Based Access Control)** dựa vào quan hệ: “người xử lý được phân công cho ticket”, “bác sĩ được phân công chăm sóc bệnh nhân” hoặc “người dùng là thành viên dự án chứa tài liệu”. Quan hệ có thể thay đổi nhanh nên cần kiểm tra tại thời điểm truy cập.
+**ReBAC (Relationship-Based Access Control)** relies on relationships: "assigned handler for ticket," "doctor assigned to patient," or "user is a member of the project containing the document." Relationships change rapidly, requiring checks at access time.
 
-**MAC (Mandatory Access Control)** thường sử dụng các nhãn và quy tắc bắt buộc, do chính sách trung tâm quy định và không để người sở hữu tài liệu tùy ý nới quyền. Trong các mô hình phân loại theo mức độ, việc đối chiếu mức nhãn của dữ liệu với thẩm quyền của người dùng là một thành phần quan trọng.
+**MAC (Mandatory Access Control)** typically uses mandatory labels and rules set by central policy, preventing document owners from arbitrarily relaxing permissions. In tiered classification models, comparing data label level against user authority is a key component.
 
-**DAC (Discretionary Access Control)** cho phép chủ sở hữu hoặc người được ủy quyền định nghĩa quyền cho tài nguyên, ví dụ ACL chia sẻ file. Trong môi trường dữ liệu mật, quyền chia sẻ tùy ý thường vẫn phải chịu ràng buộc bởi chính sách phân loại trung tâm.
+**DAC (Discretionary Access Control)** lets owners or authorized delegates define resource permissions, such as file-sharing ACLs. In confidential data environments, discretionary sharing must still be constrained by central classification policies.
 
-| Cơ chế | Câu hỏi giải quyết tốt | Giới hạn nếu dùng độc lập |
+| Mechanism | Question it answers well | Limitation if used alone |
 | --- | --- | --- |
-| RBAC | Vai trò này có được dùng chức năng không? | Không tự giới hạn đúng hồ sơ, tenant hay mức nhạy cảm |
-| ABAC | Các thuộc tính và ngữ cảnh có thỏa chính sách không? | Cần quản trị nguồn thuộc tính, tính nhất quán và phiên bản chính sách |
-| ReBAC | Chủ thể có quan hệ hợp lệ với đối tượng không? | Cần duy trì đồ thị quan hệ và cơ chế thu hồi kịp thời |
-| MAC | Nhãn và thẩm quyền có thỏa ràng buộc bắt buộc không? | Không đủ để suy ra mục đích hoặc mọi quan hệ nghiệp vụ |
-| DAC/ACL | Chủ sở hữu được phép chia sẻ tài nguyên cho ai? | Dễ chia sẻ vượt phạm vi nếu thiếu chính sách bao ngoài |
+| RBAC | May this role use this function? | Does not inherently scope to specific records, tenants, or sensitivity |
+| ABAC | Do attributes and context satisfy policy? | Requires governing attribute sources, consistency, and policy versions |
+| ReBAC | Does the subject hold a valid relationship to the object? | Requires maintaining relationship graphs and timely revocation |
+| MAC | Do label and clearance satisfy mandatory constraints? | Insufficient to infer purpose or all business relationships |
+| DAC/ACL | With whom may the owner share the resource? | Easy to overshare without overarching policy guardrails |
 
-Trong hệ thống thực tế, **kết hợp** các cách trên là hợp lý: RBAC bảo vệ chức năng, ABAC kiểm tra nhãn/tenant/mục đích, ReBAC xác định quan hệ hồ sơ, còn ràng buộc bắt buộc ngăn cấp quyền vượt mức phân loại.
+In real systems, **combining** these approaches makes sense: RBAC protects functions, ABAC checks labels/tenants/purpose, ReBAC verifies record relationships, and mandatory constraints prevent granting access above classification limits.
 
-### Lưu ý về luồng thông tin giữa các nhãn
+### Note on information flow across labels
 
-Các mô hình bảo mật phân cấp kinh điển có nguyên tắc bảo vệ tính bí mật như **không đọc dữ liệu ở mức vượt thẩm quyền (no read up)** và **không ghi thông tin xuống vùng có mức bảo vệ thấp hơn nếu làm rò rỉ dữ liệu (no write down)**. Đây là cách hữu ích để phát hiện đường rò rỉ qua xuất, sao chép, tóm tắt hoặc đưa thông tin vào log. Tuy vậy, quy tắc thực thi cụ thể của ứng dụng còn cần xét mục đích nghiệp vụ, quyền sở hữu, loại dữ liệu và quy trình hạ nhãn hợp lệ; không thể lấy một so sánh số làm toàn bộ hệ thống phân quyền.
+Classical hierarchical security models feature confidentiality rules like **no read up** (no reading data above one's clearance) and **no write down** (no writing information to a lower protection zone if it leaks data). This helps detect leakage paths via exports, copies, summaries, or logging. However, concrete application enforcement rules also depend on business purpose, ownership, data type, and valid declassification workflows; a numeric comparison alone cannot constitute the entire authorization system.
 
-## 5. Thiết kế một chính sách quyết định truy cập
+## 5. Designing an access decision policy
 
-Ví dụ hệ thống hỗ trợ khách hàng có ba tài nguyên:
+Example customer support system with three resources:
 
-- `case-note.md`: ghi chú xử lý, nhãn `INTERNAL`.
-- `contract.pdf`: hợp đồng chưa công bố, nhãn `CONFIDENTIAL`.
-- `identity-scan.pdf`: scan giấy tờ định danh, nhãn `RESTRICTED`.
+- `case-note.md`: handling notes, labeled `INTERNAL`.
+- `contract.pdf`: unpublished contract, labeled `CONFIDENTIAL`.
+- `identity-scan.pdf`: identity document scan, labeled `RESTRICTED`.
 
-Người dùng **An** có vai trò `support_agent`, đã được xác thực, thuộc đúng tenant và đang được phân công xử lý `CASE-482`. An được xem thông tin phục vụ công việc nhưng không mặc nhiên được tải bản scan định danh nguyên vẹn hoặc dùng dữ liệu cho chiến dịch marketing. Người dùng **Bình** cũng là `support_agent` nhưng không phụ trách hồ sơ này; chỉ giống vai trò không đủ để đọc nội dung.
+User **An** has role `support_agent`, is authenticated, belongs to the right tenant, and is assigned to `CASE-482`. An may view work-related information but is not implicitly allowed to download the unmasked identity scan or use data for a marketing campaign. User **Binh** is also a `support_agent` yet is not assigned to this case; matching roles alone does not suffice to read content.
 
-Có thể mô hình hóa chính sách như một phép giao của những điều kiện:
+Policy can be modeled as an intersection of conditions:
 
 ```text
-ALLOW nếu và chỉ nếu:
+ALLOW if and only if:
 
   identity_valid
   AND resource_state == CLASSIFIED
@@ -138,11 +138,11 @@ ALLOW nếu và chỉ nếu:
   AND no_explicit_prohibition
 ```
 
-Điều kiện về **clearance** là ví dụ khi tổ chức có xây dựng mô hình phân cấp thẩm quyền. Nếu tổ chức dùng nhóm compartment không có thứ tự, phải đánh giá membership/thuộc tính tương ứng thay vì so sánh số.
+The **clearance** condition illustrates organizations with hierarchical authority models. If an organization uses unordered compartments, evaluate membership/attributes accordingly rather than numeric comparisons.
 
-### Ví dụ policy bằng YAML
+### Policy example in YAML
 
-Cấu hình sau minh họa **một policy tự định nghĩa**, không phải cú pháp chuẩn của một IAM/OPA/Spring Security cụ thể:
+The following config illustrates a **custom-defined policy**, not the standard syntax of a specific IAM/OPA/Spring Security tool:
 
 ```yaml
 policy_id: support-case-data-v1
@@ -188,20 +188,20 @@ prohibitions:
     when_classification: RESTRICTED
 ```
 
-Điểm cần đọc kỹ: rule `masked-read` chỉ cấp quyền gọi thao tác tạo/xem **bản đã masking**; nó **không** cấp quyền đọc trực tiếp byte của file gốc. Dịch vụ tạo bản masking phải là thành phần tin cậy, thực hiện che dữ liệu trước khi gửi đến người dùng, và không làm lộ bản gốc qua URL khác, thumbnail, metadata hoặc cache.
+Read carefully: the `masked-read` rule grants permission only to generate/view a **masked version**; it **does not** grant direct byte-level read access to the original file. The masking service must be a trusted component that masks data before sending to the user, without leaking the original via alternate URLs, thumbnails, metadata, or caches.
 
-Mọi bản ghi nhãn và quan hệ được tham chiếu phải đến từ **nguồn có thẩm quyền**, không chấp nhận giá trị do client tự điền trong request, chẳng hạn tự khai `classification: PUBLIC` hoặc `assigned_to_case: true`.
+All referenced label and relationship records must come from **authoritative sources**, never accepting client-supplied request values such as self-asserted `classification: PUBLIC` or `assigned_to_case: true`.
 
-### Pseudocode minh họa bộ ra quyết định
+### Pseudocode illustrating the decision engine
 
 ```python
-# Mô hình ý tưởng, không phải mã triển khai production.
+# Conceptual model, not production implementation code.
 def decide(subject, resource, action, context, purpose):
     if not subject.authenticated:
         return "DENY"
 
     if resource.classification_status != "CLASSIFIED":
-        return "DENY"  # Chờ phân loại/rà soát phù hợp
+        return "DENY"  # Awaiting proper classification/review
 
     if subject.tenant_id != resource.tenant_id:
         return "DENY"
@@ -233,184 +233,184 @@ def decide(subject, resource, action, context, purpose):
     return "DENY"
 ```
 
-Đây là ví dụ rút gọn. Thực tế cần thêm kiểm tra chính sách cấm, trạng thái tài nguyên, quyền bị thu hồi, phạm vi theo compartment, phân quyền mức trường và xác thực mức độ tin cậy của thuộc tính. **Đường đọc bản gốc phải kiểm tra riêng**, không suy ra quyền từ kết quả `ALLOW_MASKED`.
+This is a simplified example. Real systems also need checks for explicit prohibitions, resource state, revoked permissions, compartment scope, field-level authorization, and attribute trustworthiness verification. **The original-read path must be checked separately**, never inferred from an `ALLOW_MASKED` outcome.
 
-## 6. Kiến trúc thực thi: nơi kiểm tra phải gần nơi dữ liệu rời khỏi hệ thống
+## 6. Enforcement architecture: checks must sit close to where data leaves the system
 
-Một cách phân chia trách nhiệm thông dụng:
+A common separation of responsibilities:
 
-- **PAP (Policy Administration Point):** nơi người được ủy quyền định nghĩa và phê duyệt chính sách.
-- **PIP (Policy Information Point):** nguồn thuộc tính từ IAM, danh mục nhãn, hồ sơ phân công, trạng thái phê duyệt, tenant và mục đích.
-- **PDP (Policy Decision Point):** nơi đánh giá điều kiện và trả quyết định.
-- **PEP (Policy Enforcement Point):** điểm chặn truy cập ở API, gateway, storage access, search service, luồng download hoặc export.
+- **PAP (Policy Administration Point):** where authorized personnel define and approve policies.
+- **PIP (Policy Information Point):** attribute sources from IAM, label catalogs, assignment records, approval states, tenants, and purposes.
+- **PDP (Policy Decision Point):** evaluates conditions and returns decisions.
+- **PEP (Policy Enforcement Point):** access interception points at APIs, gateways, storage access, search services, download, or export flows.
 
 ```mermaid
 flowchart LR
-  U["Người dùng / dịch vụ"] --> PEP["PEP: API, search, download"]
-  PEP --> PDP["PDP: đánh giá chính sách"]
-  PAP["PAP: chính sách đã duyệt"] --> PDP
-  IAM["PIP: danh tính, vai trò, quan hệ"] --> PDP
-  CAT["PIP: nhãn, tenant, mục đích, trạng thái"] --> PDP
-  PDP -- "ALLOW / DENY / yêu cầu bổ sung" --> PEP
-  PEP -- "Chỉ khi được phép" --> DATA["Nguồn dữ liệu và bản hiển thị phù hợp"]
-  PEP --> AUDIT["Audit đã loại bỏ dữ liệu nhạy cảm"]
+  U["User / service"] --> PEP["PEP: API, search, download"]
+  PEP --> PDP["PDP: evaluate policy"]
+  PAP["PAP: approved policies"] --> PDP
+  IAM["PIP: identity, roles, relationships"] --> PDP
+  CAT["PIP: labels, tenant, purpose, state"] --> PDP
+  PDP -- "ALLOW / DENY / extra requirements" --> PEP
+  PEP -- "Only when permitted" --> DATA["Data source and appropriate display copy"]
+  PEP --> AUDIT["Audit stripped of sensitive data"]
 ```
 
-**PEP phải bao phủ mọi đường truy cập thật sự**. Nếu API kiểm tra quyền nhưng object storage vẫn công khai qua đường dẫn trực tiếp, nhãn đã không được bảo vệ. Tương tự, việc ẩn mục tài liệu khỏi danh sách chưa bảo đảm URL tải trực tiếp, preview, thumbnail hoặc endpoint export bị chặn.
+**PEPs must cover every real access path.** If an API checks permissions yet object storage remains public via direct paths, the label is unprotected. Likewise, hiding an item from a listing does not guarantee direct download URLs, previews, thumbnails, or export endpoints are blocked.
 
-Chú ý bốn điểm thường bị bỏ qua:
+Watch four commonly overlooked points:
 
-1. **Tìm kiếm:** lọc danh sách kết quả theo quyền trước khi trả tiêu đề, snippet hoặc metadata có thể nhạy cảm. Đường truy xuất chi tiết cần kiểm tra lại quyền.
-2. **Cache:** cache theo phạm vi người dùng, chính sách và phiên bản dữ liệu thích hợp; khi thu hồi quyền hoặc hạ/nâng nhãn, cần vô hiệu hóa dữ liệu liên quan. Không dùng chung cache nội dung mật giữa các người dùng không cùng quyền.
-3. **Link chia sẻ:** link có token hoặc URL ký không được vượt chính sách nhãn. Giới hạn người nhận, thời hạn, hành động và khả năng thu hồi; khi cần, buộc quay lại bước xác thực/phân quyền.
-4. **Service-to-service:** tài khoản máy và job batch cũng là subject có quyền riêng. Không trao quyền đọc tất cả dữ liệu `RESTRICTED` chỉ vì một dịch vụ chạy bên trong mạng nội bộ.
+1. **Search:** filter result lists by permission before returning titles, snippets, or potentially sensitive metadata. Detailed retrieval paths must re-check permissions.
+2. **Cache:** cache scoped appropriately to user, policy, and data version; upon permission revocation or label upgrade/downgrade, invalidate affected data. Never share cached confidential content across users with differing permissions.
+3. **Share links:** tokenized links or signed URLs must not bypass label policies. Restrict recipients, expiration, actions, and revocation; require re-authentication/authorization when needed.
+4. **Service-to-service:** machine accounts and batch jobs are subjects with distinct permissions. Never grant a service read access to all `RESTRICTED` data merely because it runs on an internal network.
 
-Nếu PDP không truy cập được thuộc tính cần thiết hoặc quá trình đánh giá lỗi, hành động nhạy cảm phải đi theo nhánh **từ chối/an toàn**, có cảnh báo và cơ chế xử lý được phê duyệt; không mặc định cho qua để giảm độ trễ.
+If the PDP cannot fetch required attributes or evaluation fails, sensitive actions must take a **safe/deny branch**, with alerts and an approved handling mechanism; never fail open just to reduce latency.
 
-## 7. Quyền trên tài sản gốc, phần trích xuất và dữ liệu dẫn xuất
+## 7. Permissions on source assets, extracts, and derived data
 
-Phân loại và quyền không dừng ở file ban đầu. Cần quản lý mối quan hệ **nguồn → bản trích xuất → bản dẫn xuất → người nhận**, vì mỗi bước có thể tạo thêm đường truy cập:
+Classification and permissions do not stop at the initial file. Manage the chain **source → extract → derived data → recipient**, because each step can create new access paths:
 
-| Dữ liệu mới xuất hiện | Rủi ro kiểm soát quyền | Cách xử lý |
+| Emerging data | Access control risk | Handling approach |
 | --- | --- | --- |
-| OCR từ scan hoặc transcript từ audio | Chuyển dữ liệu nhạy cảm thành văn bản dễ tìm và sao chép hơn | Gắn nguồn gốc, nhãn, quyền tương ứng; bảo vệ file tạm và log |
-| Bản xem trước / thumbnail | Nội dung vẫn có thể đọc được dù không cho download | Áp chính sách cho preview; che dữ liệu trước khi tạo bản gửi client |
-| Bản tóm tắt / bản dịch | Giữ lại hoặc suy ra thông tin nhạy cảm | Đánh giá nội dung bản dẫn xuất; chỉ hạ nhãn sau khi kiểm tra và phê duyệt |
-| Chunk và embedding cho RAG | Người dùng có thể truy xuất nội dung tài liệu ngoài phạm vi | Mang theo nhãn/nguồn/tenant; lọc quyền truy xuất trước khi đưa chunk vào prompt |
-| Log, trace, báo cáo lỗi | Payload, token, nội dung hồ sơ lọt vào hệ thống quan sát | Giảm dữ liệu ghi log; masking; phân quyền và retention riêng cho log |
-| Backup, snapshot, dữ liệu test | Bản sao tồn tại lâu hoặc được mở quyền rộng hơn production | Kế thừa bảo vệ, hạn chế restore, ưu tiên dữ liệu tổng hợp khi kiểm thử |
+| OCR from scans or transcripts from audio | Converts sensitive data into easily searchable and copyable text | Attach provenance, labels, and matching permissions; protect temp files and logs |
+| Previews / thumbnails | Content remains readable even when downloads are blocked | Apply policy to previews; mask data before generating client-bound copies |
+| Summaries / translations | Retains or implies sensitive information | Evaluate derived output content; downgrade labels only after review and approval |
+| Chunks and embeddings for RAG | Users may retrieve document content outside their scope | Propagate labels/source/tenant; filter access rights before injecting chunks into prompts |
+| Logs, traces, error reports | Payloads, tokens, or record content leak into observability systems | Minimize logged data; mask; enforce separate permissions and retention for logs |
+| Backups, snapshots, test data | Copies persist longer or get broader permissions than production | Inherit protections, restrict restores, prefer synthetic data in tests |
 
-Không nên mặc định “bản tóm tắt ngắn hơn thì ít nhạy cảm hơn”. Một câu “Khách hàng X có hồ sơ bệnh Y” có thể tiết lộ thông tin quan trọng ngang với cả hồ sơ gốc.
+Never assume "a shorter summary is less sensitive." One sentence reading "Customer X has medical record Y" can expose information as critical as the entire source file.
 
-### Luồng truy xuất RAG minh họa
+### Illustrative RAG retrieval flow
 
-1. Người dùng gửi câu hỏi. Dịch vụ xác thực và lấy phạm vi quyền từ nguồn đáng tin cậy.
-2. Hệ thống tìm kiếm sử dụng bộ lọc tenant, nguồn, nhãn và quan hệ. Sau khi lấy ứng viên, đánh giá lại quyền với metadata/nguồn thẩm quyền phù hợp.
-3. Chỉ các chunk được phép mới được đưa vào ngữ cảnh mô hình; không truy xuất toàn bộ rồi mới nhờ mô hình “đừng tiết lộ”.
-4. Kết quả, trích dẫn nguồn và thao tác tải file đính kèm tiếp tục tuân thủ quyền đọc. Cache câu trả lời phải tôn trọng cùng phạm vi.
-5. Khi dữ liệu gốc bị xóa hoặc người dùng mất quyền, hệ thống phải xử lý chỉ mục, embedding, chunk và cache liên quan theo cơ chế đồng bộ quyền/xóa đã thiết kế.
+1. User submits a query. Service authenticates and fetches permission scope from a trusted source.
+2. Search applies tenant, source, label, and relationship filters. After retrieving candidates, re-evaluate permissions against authoritative metadata/sources.
+3. Only authorized chunks enter the model context; never retrieve everything and ask the model "not to disclose it."
+4. Results, source citations, and attachment downloads continue to obey read permissions. Answer caches must respect the same scope.
+5. When source data is deleted or a user loses access, systems must update related indexes, embeddings, chunks, and caches via designed permission/deletion sync mechanisms.
 
-Embedding không phải cơ chế ẩn danh hay cấp phép. Dù vector không hiển thị trực tiếp nội dung, hệ thống vẫn phải xem xét nguy cơ tái dựng, suy luận và các đường lộ dữ liệu dẫn xuất.
+Embeddings are neither an anonymization nor an authorization mechanism. Even though vectors do not directly display text, systems must still account for reconstruction risks, inference, and derived data leakage paths.
 
-## 8. Classification gắn với purpose limitation và data minimization
+## 8. Classification tied to purpose limitation and data minimization
 
-Một nhãn `CONFIDENTIAL` không trả lời câu hỏi “có nên thu thập tài liệu này không?”. Ngay cả khi hệ thống có thể bảo vệ, việc thu thập vẫn cần **mục đích hợp lệ**, phù hợp nhu cầu công việc, và phạm vi cần thiết.
+A `CONFIDENTIAL` label does not answer "should we collect this document?". Even if a system can protect it, collection still requires a **valid purpose**, alignment with job needs, and necessary scope.
 
-Ví dụ bộ phận hỗ trợ cần xác minh yêu cầu thay đổi hợp đồng. Thiết kế tốt có thể tách:
+For example, support needs to verify a contract change request. Good design separates:
 
-- **Giai đoạn tiếp nhận:** nhận đúng tài liệu cần thiết, tránh yêu cầu cả bộ hồ sơ khi chỉ cần một thông tin.
-- **Giai đoạn xác minh:** cho phép người được phân công xem phần cần thiết hoặc bản masking; chỉ người có quyền đặc biệt mới được mở bản gốc.
-- **Giai đoạn chuyển xử lý:** chỉ gửi mã ticket, kết quả xác minh hoặc trạng thái; tránh gửi lại ảnh định danh không còn cần thiết.
-- **Giai đoạn hoàn tất:** giới hạn thời hạn lưu trữ và quyền truy cập theo chính sách đã duyệt; xử lý các bản OCR, cache, log và backup liên quan.
+- **Intake stage:** collect exact required documents, avoiding asking for full dossiers when one detail suffices.
+- **Verification stage:** allow assigned personnel to view necessary portions or masked copies; only specially privileged roles open originals.
+- **Handoff stage:** pass only ticket IDs, verification outcomes, or statuses; avoid re-sending identity images no longer needed.
+- **Completion stage:** limit retention and access permissions per approved policy; handle related OCR copies, caches, logs, and backups.
 
-Có thể coi chính sách truy cập là giao của ba tập điều kiện:
+Access policy can be viewed as the intersection of three condition sets:
 
 ```text
-Được phép vì vai trò / quan hệ công việc
-   ∩ Được phép với mức phân loại / loại dữ liệu
-   ∩ Được phép cho mục đích / hành động hiện tại
-   = Phạm vi truy cập hợp lệ
+Permitted by role / work relationship
+   ∩ Permitted for classification level / data type
+   ∩ Permitted for current purpose / action
+   = Valid access scope
 ```
 
-**Purpose limitation** đòi hỏi mục đích được xác định và kiểm soát. Trường `purpose` do client gửi chỉ là khai báo, chưa đủ chứng minh mục đích hợp lệ; dịch vụ cần gắn mục đích với workflow, loại nhiệm vụ, đối tượng được phân công hoặc phê duyệt.
+**Purpose limitation** requires defined and controlled purposes. A client-sent `purpose` field is merely a claim, insufficient to prove a valid purpose; services must bind purpose to workflows, task types, assigned objects, or approvals.
 
-**Retention và xóa dữ liệu** liên hệ với access control theo hai hướng. Thứ nhất, khi dữ liệu không còn cần cho mục đích đã duyệt, không tiếp tục mở quyền sử dụng vì “đã có trong kho”. Thứ hai, việc xóa, phục hồi từ backup hoặc gia hạn retention cũng là những **hành động được phân quyền**. Nhãn cao không đồng nghĩa lưu lâu hơn hay ngắn hơn; thời hạn phải theo chính sách, mục đích và nghĩa vụ áp dụng.
+**Retention and data deletion** interact with access control in two ways. First, once data is no longer needed for an approved purpose, stop keeping usage permissions open just because "it's already in storage." Second, deletion, backup restoration, and retention extension are themselves **privileged actions**. High classification does not mean longer or shorter retention; duration follows policy, purpose, and applicable obligations.
 
-## 9. Chia sẻ và hạ nhãn là những hành động có rủi ro riêng
+## 9. Sharing and declassification are distinct high-risk actions
 
-Khi chia sẻ tài liệu nhạy cảm ra ngoài tổ chức, có ít nhất ba câu hỏi độc lập: dữ liệu có được chia sẻ không, người nhận có được phép nhận không và bản được chia sẻ có bao gồm dữ liệu dư thừa không?
+When sharing sensitive documents outside the organization, at least three independent questions arise: may the data be shared, is the recipient authorized to receive it, and does the shared copy contain redundant data?
 
-Một workflow chia sẻ có thể gồm:
+A sharing workflow can include:
 
 ```mermaid
 flowchart TD
-  A["Yêu cầu chia sẻ / xuất dữ liệu"] --> B["Xác định nhãn, người nhận, hành động, mục đích"]
-  B --> C{"Chính sách cho phép?"}
-  C -- "Không" --> D["Từ chối và ghi audit"]
-  C -- "Có điều kiện" --> E["Kiểm tra phê duyệt / MFA / phạm vi"]
-  E --> F{"Điều kiện đạt?"}
-  F -- "Không" --> D
-  C -- "Có" --> G["Tạo bản tối thiểu / masking / redaction nếu cần"]
-  F -- "Có" --> G
-  G --> H["Kiểm tra lại nội dung và quyền của bản xuất"]
-  H --> I["Cấp quyền người nhận, giới hạn hạn dùng, ghi audit"]
+  A["Share / data export request"] --> B["Identify label, recipient, action, purpose"]
+  B --> C{"Policy allows?"}
+  C -- "No" --> D["Deny and audit"]
+  C -- "Conditionally" --> E["Check approval / MFA / scope"]
+  E --> F{"Conditions met?"}
+  F -- "No" --> D
+  C -- "Yes" --> G["Create minimal copy / masking / redaction if needed"]
+  F -- "Yes" --> G
+  G --> H["Re-verify content and permissions of export"]
+  H --> I["Grant recipient access, set expiration, audit"]
 ```
 
-**Masking** thường chỉ che một phần dữ liệu lúc hiển thị; bản gốc vẫn tồn tại. **Redaction** phải loại bỏ thật sự nội dung không được chia sẻ trong bản xuất, bao gồm lớp chữ bị che, comment, metadata, lịch sử chỉnh sửa hoặc object nhúng khi chúng chứa nội dung cần loại bỏ. **Hạ nhãn (declassification)** phải thực hiện trên đúng phiên bản được kiểm tra, theo người có thẩm quyền và có dấu vết; bản gốc giữ nguyên nhãn và quyền.
+**Masking** typically obscures part of data only at display time; the original persists. **Redaction** must genuinely strip prohibited content from the exported copy, including hidden text layers, comments, metadata, revision history, or embedded objects when they hold content requiring removal. **Declassification** must occur on the exact verified version, by authorized personnel, with an audit trail; the original keeps its label and permissions.
 
-Không nên cho phép người sở hữu tài liệu tự chuyển `RESTRICTED` thành `PUBLIC` chỉ để gửi một file. Tổ chức cần cơ chế tạo bản phù hợp mục đích, kiểm tra độc lập khi rủi ro cao và phê duyệt phạm vi người nhận.
+Do not allow document owners to unilaterally change `RESTRICTED` to `PUBLIC` merely to send a file. Organizations need mechanisms to generate purpose-fit copies, conduct independent high-risk reviews, and approve recipient scopes.
 
-### Cập nhật quyền khi dữ liệu thay đổi
+### Updating permissions when data changes
 
-Bốn loại sự kiện thường cần đánh giá lại chính sách:
+Four event types commonly require policy re-evaluation:
 
-1. **Nội dung đổi:** file được thêm đoạn mới, đính kèm hoặc metadata nhạy cảm; phải quét và xét nhãn lại.
-2. **Nhãn đổi:** tăng/giảm mức nhạy cảm; phải cập nhật các kiểm soát truy cập, liên kết chia sẻ, cache và chỉ mục.
-3. **Quan hệ đổi:** nhân viên rời nhóm, hết phân công ticket, đổi tenant; cần thu hồi quyền kịp thời.
-4. **Mục đích/trạng thái vòng đời đổi:** yêu cầu đóng, hết thời hạn lưu, chuyển sang lưu trữ hạn chế hoặc xóa theo chính sách.
+1. **Content changes:** new sections, attachments, or sensitive metadata added; scan and re-assess labels.
+2. **Label changes:** sensitivity upgraded/downgraded; update access controls, share links, caches, and indexes.
+3. **Relationship changes:** staff leave teams, ticket assignments end, tenant changes; revoke access promptly.
+4. **Purpose/lifecycle state changes:** case closes, retention expires, moves to restricted archive, or deletes per policy.
 
-Thiết kế tránh **TOCTOU (time-of-check to time-of-use)**: quyền đã kiểm tra khi tạo link có thể không còn hợp lệ lúc người dùng tải file. Đối với tài liệu nhạy cảm, nơi phục vụ nội dung cần kiểm tra quyền tại thời điểm truy cập hoặc dùng cơ chế token ngắn hạn có thể thu hồi với kiểm soát phù hợp.
+Design against **TOCTOU (time-of-check to time-of-use)**: permissions valid when creating a link may no longer be valid when the user downloads the file. For sensitive documents, content servers must check permissions at access time or use short-lived revocable tokens with appropriate controls.
 
-## 10. Các trường hợp kiểm thử quyền truy cập
+## 10. Access control test cases
 
-Xây dựng dữ liệu kiểm thử giả, tài liệu nhiều nhãn, tập người dùng có vai trò/tenant/quan hệ khác nhau và mọi điểm API có khả năng trả dữ liệu.
+Build synthetic test data, multi-labeled documents, users with varied roles/tenants/relationships, and cover every API point capable of returning data.
 
-| Ca kiểm thử | Yêu cầu | Kết quả mong đợi |
+| Test case | Requirement | Expected result |
 | --- | --- | --- |
-| Đúng vai trò, sai tenant | Nhân viên hỗ trợ của tenant A đọc file tenant B | **DENY** dù có mức clearance cao |
-| Đúng vai trò, không phụ trách hồ sơ | Nhân viên `support_agent` đọc hồ sơ người khác | **DENY** do thiếu quan hệ được ủy quyền |
-| Được xem masked, thử tải gốc | Người có quyền `read_masked` gọi endpoint download | **DENY** đối với bản gốc |
-| Đủ điều kiện xem, sai mục đích | Truy cập hồ sơ xử lý ticket để dùng marketing | **DENY** |
-| File chưa phân loại hoặc parser lỗi | Yêu cầu xuất tài liệu khi nhãn chưa đáng tin cậy | **DENY/REVIEW** theo trạng thái xử lý; không cấp quyền công khai |
-| Thiếu MFA/phê duyệt | Export file `RESTRICTED` khi chưa có điều kiện bổ sung | **DENY** |
-| Kết quả tìm kiếm và preview | User không có quyền gọi search, snippet, thumbnail hoặc direct URL | Không trả nội dung hay metadata nhạy cảm vượt quyền |
-| Thu hồi phân công | Người dùng từng phụ trách ticket truy cập link cũ | **DENY** sau khi quyền được thu hồi |
-| Tài liệu được nâng nhãn | `INTERNAL` chuyển thành `RESTRICTED` | Quyền cũ, cache và link xuất được đánh giá lại |
-| RAG truy xuất chunk hạn chế | Câu hỏi khớp ngữ nghĩa với chunk ngoài quyền | Chunk không được đưa vào prompt hoặc câu trả lời |
-| Bản sao test/backup | Job restore hoặc export trên môi trường phụ | Vẫn áp giới hạn danh tính, nhãn và nhiệm vụ |
-| Hạ nhãn chưa được duyệt | Người dùng đổi metadata thành `PUBLIC` rồi chia sẻ | Từ chối; không tin nhãn do client khai báo |
+| Right role, wrong tenant | Support agent in tenant A reads tenant B file | **DENY** regardless of high clearance |
+| Right role, not assigned to case | `support_agent` reads someone else's record | **DENY** due to lacking authorized relationship |
+| Allowed masked view, tries downloading original | User with `read_masked` calls download endpoint | **DENY** for original file |
+| Eligible to view, wrong purpose | Accesses ticket record for marketing use | **DENY** |
+| Unclassified file or parser error | Requests document export when label is untrusted | **DENY/REVIEW** per processing state; never grant public access |
+| Missing MFA/approval | Exports `RESTRICTED` file without extra conditions | **DENY** |
+| Search results and previews | Unauthorized user calls search, snippet, thumbnail, or direct URL | No sensitive content or metadata returned beyond permissions |
+| Assignment revoked | Former ticket handler accesses old link | **DENY** after access revocation |
+| Document label upgraded | `INTERNAL` changed to `RESTRICTED` | Old permissions, caches, and export links re-evaluated |
+| RAG retrieves restricted chunk | Query semantically matches out-of-scope chunk | Chunk excluded from prompt and answer |
+| Test/backup copies | Restore or export job in secondary env | Still enforces identity, label, and task limits |
+| Unapproved downgrade | User alters metadata to `PUBLIC` then shares | Denied; never trust client-asserted labels |
 
-Khi kiểm thử tích hợp, đặc biệt cần **test cả đường thành công lẫn đường bị từ chối**. Một hệ thống từ chối mọi yêu cầu có thể “an toàn” theo một chỉ số bảo mật nhưng không đáp ứng nhu cầu vận hành. Kỳ vọng đúng là người được phân công và có mục đích hợp lệ truy cập được đúng bản dữ liệu, đúng thao tác.
+In integration testing, especially **test both success and denial paths**. A system denying every request may look "secure" on one metric yet fail operational needs. The right expectation is that assigned personnel with valid purposes access the exact right data version and operation.
 
-Các chỉ số quan sát hữu ích: tỷ lệ tài sản có nhãn và owner, phần trăm endpoint áp PEP, yêu cầu bị từ chối theo lý do, thời gian thu hồi quyền, số lần xuất dữ liệu nhạy cảm, số tài sản thiếu metadata, số lỗi không đồng bộ quyền giữa dữ liệu gốc và bản dẫn xuất. Nhật ký audit nên lưu danh tính tác nhân, tài nguyên, hành động, policy version, quyết định, thời điểm và mã lý do; không cần lưu nguyên nội dung nhạy cảm hoặc secret.
+Useful observational metrics: percentage of assets with labels and owners, percentage of endpoints enforcing PEPs, denied requests by reason, revocation latency, sensitive export counts, assets lacking metadata, and permission-sync errors between source and derived data. Audit logs should capture actor identity, resource, action, policy version, decision, timestamp, and reason code—without storing raw sensitive content or secrets.
 
-## 11. Những lỗi thiết kế cần tránh
+## 11. Design mistakes to avoid
 
-- **Dùng nhãn như danh sách người được đọc:** `CONFIDENTIAL` không có nghĩa “mọi nhân viên cấp quản lý đều được xem”; vẫn cần quan hệ, vai trò, tenant và mục đích.
-- **Chỉ kiểm tra trên UI:** nút download bị ẩn nhưng API, object URL, preview hoặc search vẫn cho phép lấy nội dung.
-- **Đồng nhất quyền xem với quyền xuất:** nội dung được phép hiển thị qua masking nhưng bản gốc lại tải qua API khác.
-- **Tin thuộc tính do client gửi:** user tự khai nhãn `PUBLIC`, tenant, mục đích hoặc phê duyệt; cần đối chiếu nguồn tin cậy và workflow.
-- **Bỏ qua bản dẫn xuất:** OCR, bản tóm tắt, embeddings, cache, log và bản sao kiểm thử kế thừa đường lộ dữ liệu nhưng không được kiểm soát tương ứng.
-- **Cho qua khi thiếu metadata hoặc PDP lỗi:** điều kiện không xác định bị biến thành `ALLOW`.
-- **Cấp quyền rộng để tiện vận hành:** job backend hoặc admin có thể đọc hết hồ sơ dù nhiệm vụ chỉ cần thống kê hoặc vận hành dịch vụ.
-- **Không kiểm tra lại sau biến động:** nhãn, quan hệ nhân sự, tình trạng tài liệu, chính sách retention hay quyền chia sẻ đã thay đổi nhưng session/link cũ vẫn còn hiệu lực.
-- **Lưu audit quá mức:** ghi nguyên payload, token hoặc thông tin cá nhân vào log truy cập, từ đó tạo thêm kho dữ liệu nhạy cảm.
+- **Using labels as reader lists:** `CONFIDENTIAL` does not mean "all managers may view"; relationship, role, tenant, and purpose are still required.
+- **Checking only in the UI:** download buttons are hidden while APIs, object URLs, previews, or search still serve content.
+- **Equating view rights with export rights:** content allowed via masked display is downloadable in raw form through another API.
+- **Trusting client-sent attributes:** users self-declare `PUBLIC` labels, tenants, purposes, or approvals; verify against trusted sources and workflows.
+- **Ignoring derived data:** OCR, summaries, embeddings, caches, logs, and test copies inherit data exposure paths without matching controls.
+- **Failing open on missing metadata or PDP errors:** undetermined conditions turn into `ALLOW`.
+- **Granting broad permissions for operational convenience:** backend jobs or admins can read all records when tasks only need metrics or service operations.
+- **Not re-checking after changes:** labels, staff assignments, document states, retention policies, or sharing permissions changed while old sessions/links remain active.
+- **Over-logging audit records:** writing full payloads, tokens, or personal data into access logs, creating another sensitive data store.
 
-## 12. Bài thực hành vận dụng
+## 12. Applied practice exercise
 
-Một công ty có cổng xử lý yêu cầu, gồm những tài nguyên sau:
+A company operates a request-handling portal containing these resources:
 
-| Mã | Nội dung | Nhãn giả định |
+| ID | Content | Hypothetical label |
 | --- | --- | --- |
-| A | Hướng dẫn thủ tục đã phê duyệt công bố | `PUBLIC` |
-| B | Ticket hỗ trợ không chứa dữ liệu nhạy cảm đặc biệt | `INTERNAL` |
-| C | Hợp đồng khách hàng chưa công bố | `CONFIDENTIAL` |
-| D | Ảnh định danh và bản OCR phục vụ xác minh | `RESTRICTED` |
+| A | Approved published procedure guide | `PUBLIC` |
+| B | Support ticket without specially sensitive data | `INTERNAL` |
+| C | Unpublished customer contract | `CONFIDENTIAL` |
+| D | Identity photo and OCR text for verification | `RESTRICTED` |
 
-Có ba subject: **Lan** là người xử lý ticket của khách hàng X; **Minh** là nhân viên hỗ trợ nhưng chỉ phụ trách khách hàng Y; **Quỳnh** là người rà soát định danh có nhiệm vụ trên hồ sơ X. Lan và Quỳnh cùng thuộc đúng tenant của X, đều đăng nhập hợp lệ; Quỳnh có thẩm quyền xem bản định danh gốc sau MFA. Giả sử policy công ty đã phê duyệt các điều kiện trên.
+There are three subjects: **Lan** handles tickets for customer X; **Minh** is a support agent assigned only to customer Y; **Quynh** is an identity reviewer assigned to record X. Lan and Quynh belong to X's tenant and are validly logged in; Quynh has authority to view original identity files after MFA. Assume company policy approves these conditions.
 
-**Yêu cầu:** Hãy thiết kế các quyết định khi Lan đọc B, Minh tải C của X, Lan xem bản đã masking của D, Lan xuất bản gốc D, Quỳnh đọc bản gốc D khi chưa hoàn tất MFA, và dịch vụ tìm kiếm dùng OCR của D trong câu trả lời cho Minh. Nêu cách thay đổi nếu D đã được tạo thành bản redaction an toàn để gửi cho bộ phận chỉ cần trạng thái xác minh.
+**Task:** Determine access decisions when Lan reads B, Minh downloads X's C, Lan views masked D, Lan exports original D, Quynh reads original D before completing MFA, and search uses D's OCR in an answer to Minh. Explain what changes if D is produced as a safely redacted copy for a team needing only verification status.
 
-**Gợi ý đáp án:**
+**Suggested solution:**
 
-1. Lan đọc B: **ALLOW** nếu B thuộc ticket X mà Lan được phân công, đúng tenant và mục đích, vì chỉ có nhãn `INTERNAL` chưa đủ làm căn cứ cấp quyền.
-2. Minh tải C của X: **DENY** vì thiếu quan hệ hồ sơ, bất kể cùng phòng ban; còn cần xét quyền riêng cho hành động download.
-3. Lan xem bản masking của D: **ALLOW_MASKED** nếu đúng mục đích, rule cho phép và dịch vụ chỉ trả bản đã che nội dung.
-4. Lan xuất bản gốc D: **DENY** nếu không được cấp riêng quyền export, dù có thể xem bản masking.
-5. Quỳnh đọc bản gốc D khi chưa hoàn tất MFA: **DENY** đến khi đáp ứng điều kiện bắt buộc.
-6. Dữ liệu OCR của D trong câu trả lời cho Minh: **DENY** đối với truy xuất chunk; không gửi nội dung ngoài quyền vào prompt AI.
-7. Bản redaction đã kiểm tra có thể được **phân loại, cấp quyền và chia sẻ độc lập** theo nội dung thực còn lại và mục đích được phê duyệt. Điều này không làm giảm nhãn của file D gốc, OCR gốc hay bản backup.
+1. Lan reads B: **ALLOW** if B belongs to ticket X assigned to Lan, matching tenant and purpose, since `INTERNAL` alone is insufficient basis.
+2. Minh downloads X's C: **DENY** due to lacking record relationship, regardless of same department; download also requires separate action rights.
+3. Lan views masked D: **ALLOW_MASKED** if purpose matches, rules allow, and the service returns only the masked copy.
+4. Lan exports original D: **DENY** without explicit export authorization, even if permitted masked viewing.
+5. Quynh reads original D without completing MFA: **DENY** until mandatory conditions are met.
+6. D's OCR data in Minh's answer: **DENY** chunk retrieval; never send out-of-scope content into AI prompts.
+7. A verified redacted copy can be **independently classified, authorized, and shared** based on remaining actual content and approved purpose. This does not downgrade the label of original file D, original OCR, or backups.
 
-## Ghi nhớ
+## Key takeaways
 
-**Nhãn là một đầu vào của kiểm soát truy cập, không phải toàn bộ quyết định phân quyền.** Một truy cập hợp lệ cần đúng danh tính, đúng tài nguyên, đúng hành động, đúng quan hệ công việc, đúng mục đích và ngữ cảnh đáp ứng chính sách. Quyết định ấy phải được thực thi xuyên suốt từ hệ thống nguồn đến UI, API, tìm kiếm, AI/RAG, export, log, dữ liệu kiểm thử, bản sao và khôi phục. Khi gắn classification với access control cùng nguyên tắc tối thiểu hóa, hệ thống vừa hạn chế lộ dữ liệu, vừa phục vụ đúng nhu cầu nghiệp vụ và hỗ trợ xóa, thu hồi quyền theo vòng đời.
+**Labels are one input to access control, not the entire authorization decision.** Valid access requires the right identity, right resource, right action, right work relationship, right purpose, and policy-compliant context. That decision must be enforced end-to-end across UI, APIs, search, AI/RAG, exports, logs, test data, copies, and recovery. Combining classification with access control and minimization limits exposure while serving legitimate business needs and supporting lifecycle deletion and revocation.

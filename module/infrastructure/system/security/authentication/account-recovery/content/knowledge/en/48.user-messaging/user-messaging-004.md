@@ -1,396 +1,396 @@
-# Security warning wording: viết cảnh báo bảo mật trong luồng khôi phục tài khoản
+# Security warning wording: writing security warnings in account recovery flows
 
-## 1. Cảnh báo phải giúp người dùng quyết định
+## 1. Warnings must help users make decisions
 
-Khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, người dùng thường đang thiếu thông tin và khó kiểm tra điều gì đã xảy ra. Một cảnh báo tốt cần giúp họ hiểu sự kiện, biết ảnh hưởng hiện tại và chọn hành động phù hợp.
+When losing a password, MFA, passkey, or authentication device, users often lack information and have difficulty checking what happened. A good warning needs to help them understand the event, know the current impact, and choose an appropriate action.
 
-Trong chương User Messaging của module khôi phục tài khoản, **security warning wording** là cách diễn đạt cảnh báo bảo mật dựa trên sự kiện và trạng thái mà hệ thống thực sự biết. Nội dung không chỉ là câu chữ trên giao diện: nó phải khớp với quyền hạn, vòng đời recovery và cơ chế xử lý phía máy chủ.
+In the User Messaging chapter of the account recovery module, **security warning wording** is how security warnings are phrased based on events and states the system actually knows. Content is not merely UI copy: it must match permissions, the recovery lifecycle, and server-side processing mechanisms.
 
-So sánh:
+Compare:
 
-> Nguy hiểm! Tài khoản của bạn đã bị hack. Nhấn ngay để cứu tài khoản!
+> Danger! Your account has been hacked. Click immediately to save your account!
 
-với:
+with:
 
-> Chúng tôi ghi nhận một yêu cầu thay phương thức xác thực lúc 15:20 ngày 23/11/2026, giờ Việt Nam. Yêu cầu này chưa được phê duyệt. Nếu bạn không thực hiện, hãy mở ứng dụng và vào Trung tâm bảo mật để kiểm tra.
+> We recorded a request to change your authentication method at 15:20 on 23/11/2026, Vietnam time. This request has not been approved. If you did not make it, open the app and go to Security Center to check.
 
-Câu thứ hai phân biệt được yêu cầu với thay đổi đã hoàn tất và đưa ra đường xử lý cụ thể. Nó chỉ phù hợp nếu trạng thái chưa phê duyệt và đường dẫn thao tác ấy có thật.
+The second phrasing distinguishes a request from a completed change and provides a concrete handling path. It is appropriate only if the unapproved state and that navigation path are real.
 
-Các tên như “Trung tâm bảo mật”, “Hoạt động bảo mật” và “Trợ giúp khôi phục” trong bài là thành phần giao diện giả định để minh họa. Khi áp dụng, phải thay bằng tính năng và đường điều hướng thực tế của sản phẩm.
+Names such as “Security Center”, “Security Activity”, and “Recovery Help” in this lesson are hypothetical UI components for illustration. When applying, replace them with the product's actual features and navigation paths.
 
-## 2. Phân biệt sự kiện, suy đoán và kết luận
+## 2. Distinguishing observed facts, speculation, and conclusions
 
-### 2.1. Nói điều đã được quan sát
+### 2.1. State what has been observed
 
-Hệ thống có thể biết:
+The system can know:
 
-- Một yêu cầu khôi phục đã được tạo.
-- Một mã đã được cấp hoặc một tác vụ gửi đã được ghi nhận.
-- Có lần nhập mã không hợp lệ.
-- Một passkey mới đã được đăng ký.
-- Một thay đổi mật khẩu đã hoàn tất.
-- Một yêu cầu đang chờ xác minh hoặc đã hết hiệu lực.
+- A recovery request was created.
+- A code was issued or a sending job was recorded.
+- An invalid code entry occurred.
+- A new passkey was registered.
+- A password change completed.
+- A request is pending verification or has expired.
 
-Những sự kiện này không đồng nghĩa hệ thống đã biết ai là người thực hiện.
+These events do not mean the system knows who performed them.
 
-Ví dụ, “Có yêu cầu từ mạng chưa từng được ghi nhận” không chứng minh có kẻ tấn công. “Có mã nhập sai” không chứng minh mật khẩu đã bị lộ.
+For example, “There is a request from a previously unrecorded network” does not prove there is an attacker. “An incorrect code was entered” does not prove the password was compromised.
 
-| Điều hệ thống biết | Cách diễn đạt phù hợp | Cách diễn đạt vượt quá bằng chứng |
+| What the system knows | Appropriate phrasing | Phrasing beyond the evidence |
 | --- | --- | --- |
-| Có yêu cầu recovery | “Một yêu cầu khôi phục đã được tạo” | “Có người đã chiếm tài khoản” |
-| IP chưa có trong lịch sử đủ điều kiện | “Yêu cầu đến từ một mạng chưa được ghi nhận trước đây” | “Tin tặc đang ở vị trí này” |
-| Mật khẩu đã thay đổi | “Mật khẩu của bạn đã được thay đổi” | “Tài khoản đã hoàn toàn an toàn” |
-| Đang xử lý thu hồi một số quyền truy cập | “Chúng tôi đang xử lý việc kết thúc các phiên liên quan” | “Mọi thiết bị đã bị đăng xuất” |
-| Kết quả xác minh chưa đủ điều kiện | “Chưa thể hoàn tất bằng chứng đã cung cấp” | “Bạn đang giả mạo chủ tài khoản” |
+| Recovery request exists | “A recovery request was created” | “Someone took over your account” |
+| IP not in eligible history | “Request came from a network not previously recorded” | “A hacker is at this location” |
+| Password changed | “Your password was changed” | “Your account is completely safe” |
+| Processing revocation of some access rights | “We are processing ending related sessions” | “All devices have been signed out” |
+| Verification result ineligible | “Unable to complete with the provided evidence” | “You are impersonating the account owner” |
 
-### 2.2. Mức độ cảnh báo phải theo tác động
+### 2.2. Warning severity must match impact
 
-Có thể phân biệt:
+You can distinguish:
 
-- **Thông tin**: một yêu cầu đã được tiếp nhận hoặc đang chờ.
-- **Cần chú ý**: có thay đổi cần người dùng nhận diện.
-- **Cần xử lý**: một thay đổi nhạy cảm đã xảy ra hoặc có căn cứ cần bảo vệ tài khoản.
+- **Informational**: a request was received or is pending.
+- **Attention needed**: a change occurred that the user needs to recognize.
+- **Action needed**: a sensitive change occurred or there are grounds requiring account protection.
 
-Nhãn và màu chỉ bổ trợ. Nội dung phải nói rõ sự kiện và hành động bằng chữ, để người dùng không phải suy ra mức độ từ màu đỏ hoặc biểu tượng.
+Labels and colors are only supportive. Content must clearly state the event and action in text, so users do not have to infer severity from red color or an icon.
 
-Không làm mọi thông báo đều mang giọng khẩn cấp. Nếu yêu cầu gửi mã và thay toàn bộ MFA đều có cùng mức cảnh báo, người dùng khó nhận ra tình huống cần ưu tiên.
+Do not give every message an urgent tone. If a code request and replacing all MFA carry the same warning level, users have difficulty spotting situations that need priority.
 
-## 3. Phân loại người nhận và ngữ cảnh hiển thị
+## 3. Classifying recipients and display contexts
 
-Một thông điệp phù hợp trong email đã đăng ký có thể không phù hợp trên endpoint công khai.
+A message appropriate in a registered email may not be appropriate on a public endpoint.
 
-| Ngữ cảnh | Nội dung có thể cung cấp theo quyền tương ứng | Rủi ro cần tránh |
+| Context | Content available per corresponding permissions | Risk to avoid |
 | --- | --- | --- |
-| Form recovery công khai | Hướng dẫn chung, phản hồi nhất quán | Tiết lộ tài khoản tồn tại hoặc cấu hình xác thực |
-| Màn hình của một yêu cầu đã có quyền truy cập phù hợp | Trạng thái và hành động trong phạm vi yêu cầu | Dùng quyền recovery để đọc hồ sơ ngoài phạm vi |
-| Phiên đăng nhập đã được xác thực phù hợp | Chi tiết hoạt động theo quyền người dùng | Coi mọi phiên cũ đều đáng tin cậy |
-| Email, SMS hoặc push thông báo | Sự kiện cần nhận diện và đường báo hoạt động không được phép | Lộ dữ liệu trên màn hình khóa hoặc kênh bị xâm phạm |
-| Nhân viên hỗ trợ | Thông tin cần cho tác vụ được giao | Đọc bí mật xác thực hoặc chi tiết không cần thiết cho người gọi |
+| Public recovery form | General guidance, consistent response | Disclosing account existence or authentication config |
+| Screen of a request with appropriate access permission | Status and actions within the request scope | Using recovery permission to read out-of-scope profile data |
+| Appropriately authenticated sign-in session | Activity details per user permissions | Treating all old sessions as trustworthy |
+| Email, SMS, or push notification | Event to recognize and path to report unauthorized activity | Leaking data on lock screen or compromised channel |
+| Support staff | Information needed for the assigned task | Reading authentication secrets or details unnecessary for the caller |
 
-OWASP khuyến nghị phản hồi nhất quán cho tài khoản tồn tại và không tồn tại trong bước yêu cầu đặt lại mật khẩu, đồng thời tránh chênh lệch thời gian phản hồi làm lộ thông tin. [Nguồn: OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends consistent responses for existing and non-existing accounts in password reset request steps, while avoiding response time differences that leak information. [Source: OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Ví dụ trên form công khai:
+Example on a public form:
 
-> Nếu thông tin bạn cung cấp phù hợp với một phương thức khôi phục được hỗ trợ, bạn sẽ nhận được hướng dẫn qua kênh đã đăng ký. Hãy kiểm tra hộp thư và thư rác.
+> If the information you provided matches a supported recovery method, you will receive instructions through your registered channel. Check your inbox and spam folder.
 
-Câu này không xác nhận tài khoản tồn tại và không khẳng định hệ thống đã giao thư thành công. Nó cần được dùng nhất quán, cùng hành vi API và cách hiển thị phù hợp.
+This sentence does not confirm account existence and does not claim the system successfully delivered an email. It must be used consistently alongside appropriate API behavior and presentation.
 
-Không thêm bên dưới một thông báo khác như “Tài khoản này chưa đăng ký MFA” hoặc “Chúng tôi đã gửi tới a***@example.com” nếu người xem chưa có quyền biết các thông tin đó. Một dòng phản hồi chung không bù được phần rò rỉ ở nơi khác.
+Do not add another message below such as “This account has not registered MFA” or “We sent to a***@example.com” if the viewer is not yet authorized to know that information. A generic response line does not compensate for leaks elsewhere.
 
-## 4. Cấu trúc của một cảnh báo có thể hành động
+## 4. Structure of an actionable warning
 
-Một cảnh báo về sự kiện tài khoản có thể được thiết kế thành năm phần:
+An account event warning can be designed in five parts:
 
-1. **Sự kiện**: hành động gì đã được yêu cầu hoặc đã xảy ra.
-2. **Thời điểm**: thời gian có múi giờ rõ ràng khi cần đối chiếu.
-3. **Ảnh hưởng**: điều gì đã thay đổi, điều gì còn đang chờ.
-4. **Nhánh nhận diện**: người nhận có thực hiện hay không.
-5. **Hành động**: bước tiếp theo cụ thể trong sản phẩm hoặc kênh hỗ trợ chính thức.
+1. **Event**: what action was requested or occurred.
+2. **Timestamp**: time with clear timezone when correlation is needed.
+3. **Impact**: what changed, what is still pending.
+4. **Recognition branch**: whether the recipient performed it or not.
+5. **Action**: concrete next step in the product or official support channel.
 
-Mẫu:
-
-```text
-Tiêu đề:
-[Sự kiện có thể nhận diện]
-
-Nội dung:
-[Sự kiện] được ghi nhận lúc [thời điểm và múi giờ].
-[Ảnh hưởng hoặc trạng thái được xác nhận].
-
-Nếu bạn thực hiện:
-[Hành động phù hợp, hoặc cho biết không cần làm thêm].
-
-Nếu bạn không thực hiện:
-[Đường xử lý thực tế].
-[Hướng dẫn bảo vệ mã hoặc bí mật, nếu liên quan].
-```
-
-Không phải thông điệp nào cũng cần đủ năm phần. SMS có thể cần ngắn hơn; một màn hình xác nhận có thể đã hiển thị thời gian ở phần khác. Tuy vậy, việc rút gọn không được làm mất phân biệt giữa yêu cầu đang chờ và thay đổi đã hoàn tất.
-
-NIST SP 800-63B-4 xem thông báo tài khoản là cách giúp người dùng phát hiện gian lận và yêu cầu hướng dẫn rõ ràng, gồm thông tin liên hệ, khi người nhận phủ nhận sự kiện. [Nguồn: NIST — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
-
-Thông báo cho biết “nếu không phải bạn” nhưng không có đường xử lý dùng được sẽ không hoàn thành mục tiêu này.
-
-## 5. Mẫu câu cho yêu cầu và mã khôi phục
-
-### 5.1. Yêu cầu đã được tạo nhưng chưa thay đổi tài khoản
-
-Trong một kênh có quyền nhận thông tin sự kiện:
-
-> Một yêu cầu khôi phục tài khoản được tạo lúc 15:20 ngày 23/11/2026, giờ Việt Nam. Yêu cầu này chưa làm thay đổi mật khẩu hoặc phương thức xác thực của bạn. Nếu bạn không thực hiện, hãy mở ứng dụng và kiểm tra Hoạt động bảo mật.
-
-Câu “chưa làm thay đổi” chỉ dùng khi hệ thống đã xác định đúng phạm vi và trạng thái tại thời điểm thông báo. Không dùng một mẫu chung nếu cùng loại sự kiện có thể được phát ra sau khi thay đổi đã hoàn tất.
-
-Nếu sản phẩm không có trang hoạt động bảo mật cho người đang bị khóa ngoài, phải đưa đường hỗ trợ khôi phục có thể tiếp cận mà không đòi phương thức họ đã mất.
-
-### 5.2. Mã chỉ dành cho thao tác do người dùng chủ động
-
-Ví dụ thông điệp chứa mã:
+Template:
 
 ```text
-Mã xác minh cho yêu cầu khôi phục của bạn: [mã].
+Subject:
+[Recognizable event]
 
-Chỉ nhập mã trong luồng khôi phục chính thức mà bạn đã chủ động mở.
-Không đọc hoặc gửi mã cho người khác, kể cả người tự xưng là hỗ trợ.
-Mã có hiệu lực đến [thời điểm, múi giờ].
+Body:
+[Event] was recorded at [time and timezone].
+[Confirmed impact or status].
+
+If you did this:
+[Appropriate action, or state no further action needed].
+
+If you did not do this:
+[Actual handling path].
+[Guidance on protecting codes or secrets, if relevant].
 ```
 
-Không viết “không bao giờ nhập mã ở bất kỳ đâu”, vì người dùng cần nhập mã vào giao diện hợp lệ. Cần phân biệt nhập trong luồng chính thức với gửi cho một người đang liên lạc.
+Not every message needs all five parts. SMS may need to be shorter; a confirmation screen may already display the time elsewhere. However, shortening must not erase the distinction between a pending request and a completed change.
 
-Hạn dùng phải được lấy từ dữ liệu máy chủ. Không viết cố định “10 phút” trong mẫu nếu chính sách hoặc thời điểm gửi khiến thông tin đó không còn đúng.
+NIST SP 800-63B-4 views account notifications as a way to help users detect fraud and requires clear instructions, including contact information, when the recipient repudiates the event. [Source: NIST — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
 
-Mã xuất hiện trên thông điệp là bí mật của bước tương ứng. Phần hướng dẫn không được yêu cầu người dùng chụp ảnh mã gửi cho hỗ trợ để xác nhận.
+A warning that says “if this wasn't you” without a usable handling path fails to fulfill this goal.
 
-### 5.3. Khi người nhận không yêu cầu mã
+## 5. Phrasing for recovery requests and codes
 
-Có thể dùng:
+### 5.1. Request created but account not yet changed
 
-> Nếu bạn không yêu cầu mã này, đừng nhập hoặc chia sẻ mã. Việc nhận mã không đồng nghĩa tài khoản đã được khôi phục. Nếu các yêu cầu tiếp tục xuất hiện hoặc bạn thấy thay đổi không nhận ra, hãy dùng mục Trợ giúp khôi phục trên ứng dụng hoặc website chính thức.
+In a channel authorized to receive event information:
 
-Câu này chỉ phù hợp khi việc cấp mã thực sự chưa tự hoàn tất recovery. Nó không tuyên bố không có rủi ro khác và không thay thế thông báo cho một thay đổi đã xảy ra.
+> An account recovery request was created at 15:20 on 23/11/2026, Vietnam time. This request has not changed your password or authentication methods. If you did not make it, open the app and check Security Activity.
 
-“Bạn có thể bỏ qua mã” có thể phù hợp trong một ngữ cảnh hẹp. Nhưng không dùng “cứ bỏ qua” cho mọi loại cảnh báo, đặc biệt khi mật khẩu hoặc MFA đã bị thay.
+The phrase “has not changed” is used only when the system has determined the exact scope and state at notification time. Do not use a generic template if the same event type can be emitted after changes have completed.
 
-## 6. Mẫu câu cho thay đổi đã hoàn tất
+If the product lacks a security activity page for locked-out users, it must provide an accessible recovery support path that does not require the method they lost.
 
-### 6.1. Mật khẩu đã thay đổi
+### 5.2. Codes are only for user-initiated actions
 
-Ví dụ:
-
-> Mật khẩu tài khoản của bạn đã được thay đổi lúc 15:28 ngày 23/11/2026, giờ Việt Nam. Nếu bạn thực hiện, hãy đăng nhập bằng mật khẩu mới qua ứng dụng hoặc website chính thức. Nếu bạn không thực hiện, hãy mở Trợ giúp khôi phục và chọn “Tôi không thực hiện thay đổi này”.
-
-Chỉ thêm thông tin như “các phiên trước đã kết thúc” khi backend xác nhận điều đó theo đúng phạm vi. Thay mật khẩu không tự chứng minh mọi refresh token, API key hoặc quyền ủy quyền đã mất hiệu lực.
-
-Nếu hệ thống còn đang thực hiện bước bảo vệ liên quan, nội dung cần phản ánh đúng việc đang xử lý và các hạn chế hiện tại. Không gửi thông báo “đã hoàn tất mọi biện pháp” chỉ vì tác vụ đã được đưa vào hàng đợi.
-
-### 6.2. Phương thức xác thực đã thay đổi
-
-Ví dụ:
-
-> Một phương thức xác thực mới đã được thêm vào tài khoản của bạn lúc 15:31 ngày 23/11/2026, giờ Việt Nam. Nếu bạn không thêm phương thức này, hãy kiểm tra trong Trung tâm bảo mật hoặc dùng Trợ giúp khôi phục nếu không đăng nhập được.
-
-Nếu hệ thống biết authenticator cụ thể bị thay thế, có thể mô tả bằng nhãn được kiểm soát và không chứa bí mật. Không đưa khóa riêng, seed TOTP, mã dự phòng hoặc dữ liệu cần giữ kín vào thông báo.
-
-Không khẳng định “mọi passkey cũ đã bị xóa” nếu chỉ một credential đã bị thu hồi. Phân biệt passkey, thiết bị và phiên đăng nhập cũng cần được giữ đúng theo dữ liệu sản phẩm.
-
-### 6.3. Không hướng dẫn hủy một sự kiện đã hoàn tất
-
-Một nút “Hủy yêu cầu” chỉ có ý nghĩa khi còn một yêu cầu có thể hủy. Sau khi thay đổi đã hoàn tất, hành động phù hợp có thể là báo sự kiện không được phép hoặc bắt đầu quy trình bảo vệ.
-
-Nội dung nên gọi đúng hành động:
-
-| Trạng thái | Nhãn có thể phù hợp |
-| --- | --- |
-| Yêu cầu còn chờ và có quyền hủy | “Hủy yêu cầu khôi phục” |
-| Thay đổi đã hoàn tất | “Báo thay đổi không phải của tôi” |
-| Người dùng cần xem thêm chi tiết | “Xem hoạt động bảo mật” |
-| Không đăng nhập được | “Mở trợ giúp khôi phục” |
-
-Báo thay đổi không được phép không đồng nghĩa hệ thống lập tức hoàn tác mọi thứ. Nếu còn cần xác minh, thông báo sau thao tác phải nói rõ điều đó.
-
-## 7. Thời gian chờ, hết hạn và giới hạn thử lại
-
-### 7.1. Đang chờ không đồng nghĩa chắc chắn được duyệt
-
-Một thông điệp phù hợp:
-
-> Yêu cầu của bạn đang chờ đánh giá. Bạn chưa thể thay phương thức xác thực ở bước này. Hãy xem trạng thái trong Trợ giúp khôi phục. Chúng tôi sẽ thông báo khi có kết quả hoặc cần thêm thông tin.
-
-Chỉ hứa “sẽ thông báo” nếu sản phẩm có quy trình thông báo bền vững tương ứng. Nếu có thời điểm dự kiến, cần phân biệt ước lượng với thời điểm chắc chắn.
-
-Không viết:
-
-> Đợi đủ 24 giờ là tài khoản sẽ được mở.
-
-nếu hết thời gian chỉ làm yêu cầu đủ điều kiện được đánh giá lại. Chờ lâu không tự tạo thêm bằng chứng quyền sở hữu.
-
-Có thể viết theo đúng cơ chế:
-
-> Bạn có thể kiểm tra bước tiếp theo từ 09:00 ngày 24/11/2026, giờ Việt Nam. Chúng tôi vẫn cần kiểm tra các điều kiện trước khi phê duyệt.
-
-Đây là ví dụ về diễn đạt, không phải quy định rằng mọi sản phẩm phải chờ đến mốc đó.
-
-### 7.2. Mã không còn dùng được
-
-Ví dụ trên màn hình đã có quyền xử lý yêu cầu:
-
-> Mã này không còn dùng được. Hãy yêu cầu mã mới từ luồng khôi phục chính thức và làm theo hướng dẫn hiện tại.
-
-Tùy quyền người xem và chính sách tiết lộ, hệ thống có thể cho biết rõ “đã hết hạn” hoặc “đã được sử dụng”. Không cần công khai mọi nguyên nhân nội bộ cho người chưa chứng minh được quyền đối với yêu cầu.
-
-Không viết “Mã của bạn sai” nếu hệ thống chỉ biết mã không còn hợp lệ vì đã hết thời gian. Câu chữ sai nguyên nhân có thể khiến người dùng thử đi thử lại không cần thiết.
-
-### 7.3. Đạt giới hạn thử lại
-
-Ví dụ:
-
-> Bạn đã thử nhiều lần. Hãy thử lại sau thời điểm được hiển thị hoặc dùng phương án khôi phục khác được hỗ trợ.
-
-Nếu hiển thị thời điểm thử lại, giá trị phải khớp với quyết định của máy chủ. Không dùng bộ đếm chạy cục bộ rồi mở nút khi backend vẫn từ chối.
-
-Thông báo cũng không nên tuyên bố “tài khoản đã bị khóa” nếu chỉ một phương thức hoặc một yêu cầu bị hạn chế. Phạm vi hạn chế cần được diễn đạt đúng để người dùng không hiểu rằng mọi đường truy cập đều mất.
-
-## 8. Nhánh “không phải tôi” phải có hành động thực tế
-
-Một cảnh báo không chỉ để người dùng đọc. Nó cần nối với quy trình nhận báo cáo và bảo vệ tài khoản.
-
-### 8.1. Đưa ra đường có thể đi được khi người dùng mất quyền truy cập
-
-Ví dụ:
-
-> Nếu bạn không thực hiện thay đổi này, hãy tự mở ứng dụng hoặc website chính thức và vào Trợ giúp khôi phục. Nếu còn đăng nhập được, bạn có thể kiểm tra Hoạt động bảo mật trong phần cài đặt tài khoản.
-
-Cách diễn đạt này có hai đường: còn phiên dùng được và không còn đăng nhập được. Nếu chỉ nói “đăng nhập rồi đổi mật khẩu” khi chính mật khẩu đã bị đổi trái phép, người dùng có thể không làm theo được.
-
-Thông tin hỗ trợ cần là kênh do sản phẩm kiểm soát và được duy trì. Không viết “liên hệ ngay với chúng tôi” mà không cho biết liên hệ bằng cách nào.
-
-### 8.2. Nói rõ kết quả của nút báo cáo
-
-Nếu nhấn nút mới chỉ gửi một báo cáo:
-
-> Chúng tôi đã nhận báo cáo. Báo cáo này chưa hoàn tất việc xác minh quyền sở hữu tài khoản. Hãy làm theo bước tiếp theo trong Trợ giúp khôi phục.
-
-Nếu hệ thống đã áp dụng biện pháp bảo vệ cụ thể, có thể nêu đúng biện pháp ấy. Không biến “đã nhận báo cáo” thành “đã chặn toàn bộ người lạ”.
-
-Tên nút không nên hứa điều hệ thống không thực hiện:
-
-| Tên gây hiểu nhầm | Lựa chọn theo hành vi thực tế |
-| --- | --- |
-| “Cứu tài khoản ngay” | “Báo hoạt động không được phép” |
-| “Đăng xuất tin tặc” khi chưa xác minh được actor | “Xem và kết thúc các phiên đăng nhập” nếu tính năng có thật |
-| “Hoàn tác tất cả” khi chỉ hủy được yêu cầu đang chờ | “Hủy yêu cầu đang chờ” |
-| “Xác nhận an toàn” khi chỉ đánh dấu đã đọc | “Tôi nhận ra hoạt động này” |
-
-### 8.3. Câu chữ không được thay thế kiểm soát backend
-
-Một liên kết trong thông báo không được dùng để thực hiện thay đổi nhạy cảm bằng GET chỉ vì nút có chữ “Bảo vệ tài khoản”. Công cụ xem trước hoặc quét liên kết có thể truy cập trước người dùng.
-
-Luồng báo cáo và hủy yêu cầu cần kiểm tra quyền, mục đích và trạng thái tương ứng. Một liên kết báo cáo có phạm vi hẹp không được tự trở thành quyền thay toàn bộ thông tin xác thực.
-
-Cũng cần cân nhắc lạm dụng: một người chỉ biết địa chỉ email của nạn nhân không nên dễ dàng dùng chức năng báo cáo để gây khóa tài khoản tùy ý. Quy trình bảo vệ phải dựa trên căn cứ và chính sách phù hợp với tác động.
-
-## 9. Viết cảnh báo không giống lời dụ dỗ lừa đảo
-
-### 9.1. Hướng dẫn người dùng tự tìm đến kênh chính thức
-
-Một thông báo an toàn có thể cho người dùng lựa chọn tự mở ứng dụng hoặc gõ địa chỉ website đã biết. Người dùng không nên phải tin mọi liên kết trong tin nhắn mới thực hiện được bước bảo vệ.
-
-Nếu dùng liên kết, tên miền đích và cách trình bày phải được kiểm soát. Không khuyến khích người dùng tin một tin nhắn chỉ vì có logo, tên người gửi hoặc câu “đã xác minh”. Những dấu hiệu ấy có thể bị sao chép.
-
-Không dùng URL rút gọn cho hành động nhạy cảm nếu nó làm người nhận không nhận ra nơi đến. Không đưa một địa chỉ lấy từ dữ liệu người dùng vào nút hỗ trợ mà không kiểm soát.
-
-### 9.2. Không tạo áp lực sai sự thật
-
-Tránh các mẫu:
-
-- “Bạn sẽ mất tài khoản vĩnh viễn trong 5 phút” khi không có quy tắc đó.
-- “Phải chuyển tiền để xác minh chủ sở hữu.”
-- “Gửi OTP để chúng tôi ngăn tin tặc.”
-- “Cài công cụ điều khiển máy để xử lý ngay.”
-- “Đừng liên hệ kênh khác, chỉ làm theo tin nhắn này.”
-
-Nội dung chính thức nên xác định chính xác hành động được hỗ trợ và không yêu cầu người dùng giao bí mật cho người đang liên lạc. Các cảnh báo về hậu quả cần có căn cứ, không dùng để thúc ép bấm nút.
-
-### 9.3. Không đổ lỗi cho người dùng
-
-Thay:
-
-> Bạn đã bất cẩn làm mất MFA.
-
-bằng:
-
-> Nếu bạn không còn dùng được phương thức xác thực này, hãy chọn một phương án khôi phục được hỗ trợ.
-
-Thay:
-
-> Bạn nhập sai quá nhiều nên chúng tôi nghi ngờ bạn.
-
-bằng:
-
-> Phương thức này đang được giới hạn sau nhiều lần thử. Hãy xem thời điểm thử lại hoặc chọn phương án khác được hỗ trợ.
-
-Giọng bình tĩnh giúp người dùng tập trung vào hành động. Nó không yêu cầu hệ thống tiết lộ điểm rủi ro, ngưỡng chặn hoặc quy tắc phát hiện nội bộ.
-
-## 10. Bảo vệ dữ liệu trong chính thông báo
-
-### 10.1. Chỉ đưa chi tiết giúp nhận diện sự kiện
-
-Có thể cần thời điểm, loại hành động và thông tin thiết bị ở mức phù hợp. Không cần đưa mọi chi tiết từ log.
-
-Những dữ liệu thường không nên xuất hiện trong cảnh báo thông thường gồm:
-
-- Mật khẩu hoặc mật khẩu mới.
-- TOTP seed, khóa riêng hoặc mã dự phòng.
-- Token phiên hoặc refresh token.
-- Toàn bộ số giấy tờ, địa chỉ hoặc hồ sơ xác minh.
-- Ghi chú điều tra nội bộ hoặc điểm rủi ro chi tiết.
-
-Một thông báo chứa mã hoặc liên kết recovery có mục đích giao bí mật riêng. Không tái sử dụng mẫu đó làm cảnh báo chung rồi để token lan sang các kênh không cần nhận.
-
-### 10.2. Vị trí mạng không phải vị trí vật lý đã được chứng minh
-
-Nếu hiển thị vị trí suy ra từ IP, cần mô tả là vị trí ước lượng. Tránh viết “người này đang ở địa chỉ...” khi hệ thống chỉ có dữ liệu định vị mạng.
-
-Tên thiết bị cũng có thể được người dùng hoặc máy khách đặt. Không cho một nhãn như “Hỗ trợ: gửi OTP tới số...” trở thành hướng dẫn đáng tin cậy trong thông báo.
-
-Dữ liệu động cần được escape hoặc mã hóa phù hợp với ngữ cảnh HTML, URL và văn bản. Việc dịch mẫu không loại bỏ nguy cơ chèn nội dung từ biến đầu vào.
-
-### 10.3. Màn hình khóa cần ít chi tiết hơn màn hình trong ứng dụng
-
-Một push có thể chỉ viết:
-
-> Có cập nhật về bảo mật tài khoản. Mở ứng dụng để xem chi tiết.
-
-Sau khi người dùng vào đúng ngữ cảnh được phép, giao diện mới hiển thị sự kiện cụ thể. Mức rút gọn phụ thuộc thiết kế sản phẩm và nhu cầu cảnh báo, nhưng không nên mặc định mọi người cầm thiết bị đều được đọc chi tiết recovery.
-
-Kênh nhận cảnh báo cũng cần được chọn theo chính sách tài khoản và tình trạng sự cố. Nội dung hay không khắc phục được việc chỉ gửi tới một địa chỉ vừa bị kẻ tấn công thay.
-
-## 11. Thời gian, ngôn ngữ và khả năng tiếp cận
-
-### 11.1. Giữ thời điểm rõ ràng
-
-“Vừa rồi” hoặc “hôm nay” dễ gây nhầm khi email đến trễ hoặc người dùng đổi múi giờ. Với sự kiện nhạy cảm, có thể dùng ngày, giờ và múi giờ cụ thể.
-
-Ví dụ:
+Example message containing a code:
 
 ```text
-15:20 ngày 23/11/2026, giờ Việt Nam (UTC+7)
+Verification code for your recovery request: [code].
+
+Enter this code only in the official recovery flow you actively opened.
+Do not read or send this code to anyone else, including someone claiming to be support.
+Code valid until [time, timezone].
 ```
 
-Nếu hiển thị giờ địa phương theo người dùng, cần có quy tắc chuyển đổi thống nhất và giữ timestamp chuẩn trong dữ liệu sự kiện. Không lấy đồng hồ trình duyệt làm nguồn xác định lúc thay đổi mật khẩu đã xảy ra.
+Do not write “never enter this code anywhere”, because users need to enter the code in the legitimate UI. Distinguish entering it in the official flow from sending it to someone contacting them.
 
-### 11.2. Dịch nghĩa nhưng giữ nguyên ngữ nghĩa bảo mật
+Expiration must come from server data. Do not hardcode “10 minutes” in a template if policy or send time makes that inaccurate.
 
-Các từ sau không thể hoán đổi tùy ý:
+A code appearing in a message is a secret for the corresponding step. Instructions must not tell users to take a screenshot of the code and send it to support for verification.
 
-| Ý nghĩa | Cần giữ khi dịch |
+### 5.3. When the recipient did not request a code
+
+You can use:
+
+> If you did not request this code, do not enter or share it. Receiving a code does not mean your account has been recovered. If requests keep appearing or you see unrecognized changes, use Recovery Help on the official app or website.
+
+This sentence is appropriate only when issuing a code truly has not itself completed recovery. It does not claim there is no other risk and does not replace notifications for a change that already occurred.
+
+“You can ignore this code” may fit in a narrow context. However, do not use “just ignore it” for all types of warnings, especially when a password or MFA has been changed.
+
+## 6. Phrasing for completed changes
+
+### 6.1. Password changed
+
+Example:
+
+> Your account password was changed at 15:28 on 23/11/2026, Vietnam time. If you made this change, sign in with your new password via the official app or website. If you did not, open Recovery Help and select “I did not make this change”.
+
+Add information such as “previous sessions have ended” only when the backend confirms it within the exact scope. Changing a password does not by itself prove all refresh tokens, API keys, or delegated permissions have been invalidated.
+
+If the system is still executing related protective steps, content must accurately reflect what is processing and current limitations. Do not send “all measures completed” just because the job was queued.
+
+### 6.2. Authentication method changed
+
+Example:
+
+> A new authentication method was added to your account at 15:31 on 23/11/2026, Vietnam time. If you did not add this method, check Security Center or use Recovery Help if you cannot sign in.
+
+If the system knows the specific authenticator replaced, it can describe it with a controlled label containing no secrets. Do not put private keys, TOTP seeds, backup codes, or confidential data into notifications.
+
+Do not assert “all old passkeys were deleted” if only one credential was revoked. Distinctions between passkey, device, and sign-in session must also be maintained accurately per product data.
+
+### 6.3. Do not instruct canceling a completed event
+
+A “Cancel request” button makes sense only when a cancelable request still exists. After a change completes, the appropriate action may be reporting an unauthorized event or starting a protection flow.
+
+Content should name the exact action:
+
+| State | Potentially suitable label |
 | --- | --- |
-| Requested | Đã có yêu cầu, chưa khẳng định được duyệt |
-| Pending | Còn điều kiện hoặc bước xử lý chưa hoàn tất |
-| Approved | Đã phê duyệt trong một phạm vi, chưa nhất thiết đã áp dụng |
-| Completed | Hành động tương ứng đã hoàn tất |
-| Revoked | Quyền hoặc phương thức trong phạm vi đã bị thu hồi |
-| Reported | Đã nhận báo cáo, chưa khẳng định sự cố đã được xác minh |
+| Request pending and cancelable | “Cancel recovery request” |
+| Change completed | “Report change not made by me” |
+| User needs more details | “View security activity” |
+| Unable to sign in | “Open recovery help” |
 
-Không dịch “yêu cầu đã được tiếp nhận” thành “tài khoản đã được khôi phục”. Không đổi “có thể cần thêm xác minh” thành “bạn chắc chắn sẽ được duyệt”.
+Reporting an unauthorized change does not mean the system immediately reverts everything. If verification is still needed, the post-action message must state that clearly.
 
-Mã xác minh, mã tham chiếu và liên kết không được tự biến đổi qua bản dịch. Với màn hình nhập mã, hướng dẫn cần thống nhất về ký tự được chấp nhận và định dạng hiển thị.
+## 7. Wait times, expiration, and retry limits
 
-### 11.3. Để người dùng đọc được hành động
+### 7.1. Pending does not guarantee approval
 
-Nên dùng câu ngắn, một hành động chính và tên nút rõ nghĩa. Không chỉ dựa vào chữ in hoa, màu sắc, âm thanh hoặc biểu tượng.
+An appropriate message:
 
-Màn hình cảnh báo cần có thứ tự đọc hợp lý và thông báo trạng thái mà công nghệ hỗ trợ có thể nhận biết. Không làm người dùng mất hướng khi lỗi xuất hiện ở nơi khác với trường đang thao tác.
+> Your request is pending evaluation. You cannot change your authentication method at this step yet. View status in Recovery Help. We will notify you when there is an outcome or more information is needed.
 
-Nếu có giới hạn thời gian, người dùng cần được biết cách yêu cầu bước mới hoặc chuyển sang phương án được hỗ trợ. Đếm ngược gây áp lực mà không có đường tiếp tục sẽ làm tăng lỗi thao tác.
+Promise “will notify” only if the product has a corresponding durable notification process. If there is an expected time, distinguish an estimate from a guaranteed timestamp.
 
-## 12. Giữ nội dung đồng bộ với trạng thái backend
+Do not write:
 
-Một mẫu câu đúng vẫn có thể trở nên sai khi chọn nhầm sự kiện hoặc gửi quá muộn.
+> Wait 24 hours and your account will be unlocked.
 
-### 12.1. Tách loại sự kiện khỏi đoạn văn tự do
+if the elapsed time only makes the request eligible for re-evaluation. Waiting long does not itself create additional proof of ownership.
 
-Có thể xây dựng hợp đồng thông điệp như sau:
+You can write accurately to the mechanism:
+
+> You can check the next step starting at 09:00 on 24/11/2026, Vietnam time. We still need to verify conditions before approval.
+
+This is a phrasing example, not a rule that every product must wait until that milestone.
+
+### 7.2. Code no longer usable
+
+Example on a screen authorized to handle the request:
+
+> This code can no longer be used. Request a new code from the official recovery flow and follow the current instructions.
+
+Depending on viewer permissions and disclosure policy, the system may clearly state “expired” or “already used”. There is no need to expose every internal cause to someone who has not proven authority over the request.
+
+Do not write “Your code is wrong” if the system only knows the code is no longer valid due to expiration. Misstating the cause can lead users to retry unnecessarily.
+
+### 7.3. Retry limit reached
+
+Example:
+
+> You have tried multiple times. Try again after the displayed time or use another supported recovery option.
+
+If displaying a retry time, the value must match the server's decision. Do not use a locally running timer and re-enable the button while the backend still rejects requests.
+
+The message should also not declare “account is locked” if only one method or one request is limited. The restriction scope must be phrased accurately so users do not assume all access paths are lost.
+
+## 8. The “not me” branch must have real actions
+
+A warning is not just for users to read. It needs to connect to a workflow that receives reports and protects the account.
+
+### 8.1. Provide a reachable path when users lose access
+
+Example:
+
+> If you did not make this change, independently open the official app or website and go to Recovery Help. If you can still sign in, you can check Security Activity in account settings.
+
+This phrasing offers two paths: still having a usable session and no longer being able to sign in. Saying only “sign in and change your password” when the password itself was changed without authorization leaves the user unable to comply.
+
+Support contact information must be a channel controlled and maintained by the product. Do not write “contact us immediately” without telling them how to make contact.
+
+### 8.2. State clearly what the report button does
+
+If clicking the button only submits a report:
+
+> We received your report. This report has not completed verifying account ownership. Follow the next steps in Recovery Help.
+
+If the system already applied a specific protective measure, state that exact measure. Do not turn “report received” into “all strangers blocked”.
+
+Button names should not promise actions the system does not perform:
+
+| Misleading label | Choice matching actual behavior |
+| --- | --- |
+| “Save account now” | “Report unauthorized activity” |
+| “Sign out hacker” when actor is unverified | “View and end sign-in sessions” if feature truly exists |
+| “Undo all” when only pending request is canceled | “Cancel pending request” |
+| “Confirm safe” when only marking as read | “I recognize this activity” |
+
+### 8.3. Wording must not replace backend controls
+
+A link in a notification must not be used to make sensitive changes via GET just because the button says “Protect account”. Link previewers or scanners may access it before the user.
+
+Report and cancellation flows must check corresponding permissions, purpose, and state. A narrowly scoped report link must not automatically become permission to change all authentication credentials.
+
+Abuse must also be considered: someone knowing only a victim's email address should not be able to easily use the report feature to arbitrarily lock the account. Protective processes must be based on evidence and policies commensurate with the impact.
+
+## 9. Writing warnings that do not look like phishing lures
+
+### 9.1. Guide users to find official channels themselves
+
+A safe notification can give users the option to open the app themselves or type a known website address. Users should not have to trust every link in a message just to take protective steps.
+
+If links are used, target domains and presentation must be controlled. Do not encourage users to trust a message simply because it has a logo, sender name, or “verified” label. Those cues can be copied.
+
+Do not use URL shorteners for sensitive actions if they prevent recipients from recognizing the destination. Do not put an address taken from user input into a support button without validation.
+
+### 9.2. Do not create false urgency
+
+Avoid patterns such as:
+
+- “You will permanently lose your account in 5 minutes” when no such rule exists.
+- “Transfer money to verify ownership.”
+- “Send the OTP so we can stop the hacker.”
+- “Install remote control software to fix immediately.”
+- “Do not contact other channels, only follow this message.”
+
+Official content should precisely identify supported actions and never ask users to hand secrets to a person contacting them. Warnings about consequences need factual grounds, not pressure to click a button.
+
+### 9.3. Do not blame the user
+
+Replace:
+
+> You carelessly lost your MFA.
+
+with:
+
+> If you can no longer use this authentication method, choose a supported recovery option.
+
+Replace:
+
+> You entered wrong too many times so we suspect you.
+
+with:
+
+> This method is temporarily limited after multiple attempts. Check the retry time or choose another supported option.
+
+A calm tone helps users focus on action. It does not require the system to disclose risk scores, blocking thresholds, or internal detection rules.
+
+## 10. Protecting data within the notification itself
+
+### 10.1. Include only details that help recognize the event
+
+Time, action type, and device info at an appropriate level may be needed. There is no need to include every detail from logs.
+
+Data that typically should not appear in general warnings includes:
+
+- Passwords or new passwords.
+- TOTP seeds, private keys, or backup codes.
+- Session tokens or refresh tokens.
+- Full ID document numbers, addresses, or verification files.
+- Internal investigation notes or detailed risk scores.
+
+A notification containing a recovery code or link has a separate secret-delivery purpose. Do not reuse that template as a general warning and let tokens leak to unintended channels.
+
+### 10.2. Network location is not proven physical location
+
+If showing location inferred from IP, describe it as an approximate location. Avoid writing “this person is at address…” when the system only has network geolocation data.
+
+Device names can also be set by the user or client. Do not allow a label like “Support: send OTP to number…” to become a trusted instruction in the notification.
+
+Dynamic data must be escaped or encoded appropriately for HTML, URL, and text contexts. Translating templates does not eliminate injection risks from input variables.
+
+### 10.3. Lock screens need fewer details than in-app screens
+
+A push notification might simply say:
+
+> Account security update available. Open the app to view details.
+
+Once the user enters the appropriate authorized context, the UI displays the specific event. The degree of reduction depends on product design and alerting needs, but one should not assume everyone holding a device should read recovery details.
+
+Alert channels also need to be chosen based on account policy and incident status. Good wording cannot fix sending alerts only to an address just changed by an attacker.
+
+## 11. Time, language, and accessibility
+
+### 11.1. Keep timestamps clear
+
+“Just now” or “today” easily causes confusion when emails arrive late or users change timezones. For sensitive events, use specific date, time, and timezone.
+
+Example:
+
+```text
+15:20 on 23/11/2026, Vietnam time (UTC+7)
+```
+
+If displaying local time per user, a consistent conversion rule is needed while keeping canonical timestamps in event data. Do not use the browser clock as the source of truth for when a password change occurred.
+
+### 11.2. Translate meaning while preserving security semantics
+
+The following terms cannot be swapped arbitrarily:
+
+| Meaning | Must preserve in translation |
+| --- | --- |
+| Requested | Request exists, approval not confirmed |
+| Pending | Conditions or processing steps remain incomplete |
+| Approved | Approved within a scope, not necessarily applied yet |
+| Completed | Corresponding action completed |
+| Revoked | Permission or method within scope revoked |
+| Reported | Report received, incident not yet confirmed verified |
+
+Do not translate “request received” as “account recovered”. Do not change “additional verification may be required” to “you will definitely be approved”.
+
+Verification codes, reference codes, and links must not be altered by translation. For code entry screens, instructions must be consistent on accepted characters and display format.
+
+### 11.3. Make actions readable for users
+
+Use short sentences, one primary action, and meaningful button names. Do not rely solely on uppercase text, color, sound, or icons.
+
+Warning screens need a logical reading order and status announcements perceivable by assistive technologies. Do not disorient users when errors appear away from the field being operated on.
+
+If there is a time limit, users need to know how to request a new step or switch to a supported option. Pressuring countdowns without a path forward will increase user errors.
+
+## 12. Keeping content synchronized with backend state
+
+An accurate message template can still become wrong if the wrong event is selected or it is sent too late.
+
+### 12.1. Separate event types from freeform paragraphs
+
+A message contract can be built as follows:
 
 ```json
 {
@@ -408,101 +408,101 @@ Có thể xây dựng hợp đồng thông điệp như sau:
 }
 ```
 
-Đây là schema minh họa. Các trường phải do máy chủ tạo và kiểm soát; máy khách không được tự chọn audience có quyền cao hơn hoặc template khẳng định thành công.
+This is an illustrative schema. Fields must be generated and controlled by the server; clients must not self-select a higher-privilege audience or a template asserting success.
 
-Nên chọn mẫu theo sự kiện, trạng thái và quyền người nhận. Không để một chuỗi lỗi kỹ thuật hoặc ghi chú tự do đi thẳng ra thông báo người dùng.
+Templates should be chosen by event, state, and recipient permissions. Do not let a technical error string or freeform note go straight to user notifications.
 
-### 12.2. Phân biệt lịch sử sự kiện với trạng thái hiện tại
+### 12.2. Distinguish event history from current state
 
-Giả sử yêu cầu được tạo lúc 15:20, bị hủy lúc 15:22, nhưng email tạo yêu cầu đến lúc 15:25.
+Suppose a request is created at 15:20 and canceled at 15:22, yet the creation email arrives at 15:25.
 
-Câu:
+The sentence:
 
-> Yêu cầu của bạn hiện đang chờ phê duyệt.
+> Your request is currently pending approval.
 
-có thể đã sai.
+may already be false.
 
-Câu mô tả lịch sử:
+A sentence describing history:
 
-> Một yêu cầu khôi phục được tạo lúc 15:20 ngày 23/11/2026, giờ Việt Nam. Hãy mở Trợ giúp khôi phục để xem trạng thái hiện tại.
+> A recovery request was created at 15:20 on 23/11/2026, Vietnam time. Open Recovery Help to view the current status.
 
-giữ được ý nghĩa của sự kiện. Nếu mẫu cần nêu trạng thái hiện tại, hệ thống phải có cách lấy lại trạng thái phù hợp trước khi gửi và xử lý trường hợp thông điệp đã lỗi thời.
+preserves the meaning of the event. If a template must state current status, the system must have a way to fetch the appropriate current status before sending and handle stale messages.
 
-Không thể bảo đảm một thông báo sẽ luôn mô tả hiện tại sau khi tới thiết bị. Vì vậy, nội dung nên xác định thời điểm sự kiện và dẫn người dùng đến nơi xem trạng thái mới nhất.
+It is impossible to guarantee a notification will always describe the present once it reaches a device. Therefore, content should establish the event time and direct users to where the latest status can be viewed.
 
-### 12.3. Không dùng trạng thái giao tin làm trạng thái recovery
+### 12.3. Do not use delivery status as recovery status
 
-`QUEUED`, `SENT` hoặc `DELIVERED` của thông báo khác với `APPROVED` hoặc `COMPLETED` của recovery.
+Notification `QUEUED`, `SENT`, or `DELIVERED` differs from recovery `APPROVED` or `COMPLETED`.
 
-- Đưa thư vào hàng đợi chưa có nghĩa người dùng đã nhận.
-- Provider nhận tác vụ chưa chứng minh đã giao thành công.
-- Giao thành công chưa chứng minh chủ tài khoản đã đọc.
-- Người dùng đọc cảnh báo chưa chứng minh họ chấp thuận thay đổi.
+- Placing an email in a queue does not mean the user received it.
+- Provider accepting the job does not prove successful delivery.
+- Successful delivery does not prove the account owner read it.
+- The user reading the warning does not prove they approved the change.
 
-Các thông điệp “đã gửi”, “đã xác minh” và “đã hoàn tất” cần nguồn sự thật riêng. Không đổi trạng thái nghiệp vụ chỉ để phù hợp với câu chữ đã viết trước.
+“Sent”, “verified”, and “completed” messages need separate sources of truth. Do not alter business state just to match pre-written copy.
 
-## 13. Ví dụ xuyên suốt: yêu cầu thay MFA không được nhận ra
+## 13. End-to-end example: unrecognized MFA change request
 
-Hà mất điện thoại nhưng còn một phương án recovery. Trong lúc cô đang xử lý, hệ thống ghi nhận một yêu cầu khác thay phương thức xác thực.
+Ha lost her phone, though she still has one recovery option. While she is handling it, the system records another request to change her authentication method.
 
-### Giai đoạn 1: Yêu cầu mới
+### Phase 1: New request
 
-Thông báo tới kênh được phép:
+Notification to an authorized channel:
 
-> Một yêu cầu thay phương thức xác thực được tạo lúc 15:20 ngày 23/11/2026, giờ Việt Nam. Nếu bạn không nhận ra yêu cầu này, hãy tự mở ứng dụng hoặc website chính thức và vào Trợ giúp khôi phục để kiểm tra.
+> A request to change your authentication method was created at 15:20 on 23/11/2026, Vietnam time. If you do not recognize this request, independently open the official app or website and go to Recovery Help to check.
 
-Không kết luận có tin tặc, không tiết lộ điểm rủi ro và không yêu cầu Hà gửi OTP cho nhân viên.
+Do not conclude there is a hacker, do not disclose risk scores, and do not ask Ha to send an OTP to staff.
 
-### Giai đoạn 2: Hà báo không thực hiện
+### Phase 2: Ha reports she did not make it
 
-Nếu hệ thống mới nhận báo cáo:
+If the system has only just received the report:
 
-> Chúng tôi đã nhận báo cáo về yêu cầu bạn không nhận ra. Hãy tiếp tục theo hướng dẫn trong Trợ giúp khôi phục. Chúng tôi sẽ chỉ xác nhận biện pháp bảo vệ khi bước tương ứng đã được thực hiện.
+> We received your report about the unrecognized request. Follow the instructions in Recovery Help. We will only confirm protective measures once the corresponding step has been executed.
 
-Trong sản phẩm thật, phần hứa thông báo hoặc bước tiếp theo phải khớp quy trình đang có. Không dùng câu này như vật thay thế cho một quy trình chưa tồn tại.
+In a real product, promised notifications or next steps must match existing workflows. Do not use this phrasing as a substitute for a process that does not exist.
 
-### Giai đoạn 3: Yêu cầu đã bị hủy
+### Phase 3: Request canceled
 
-Khi hủy thành công:
+Upon successful cancellation:
 
-> Yêu cầu khôi phục lúc 15:20 đã bị hủy. Yêu cầu đó không thể được tiếp tục. Hãy kiểm tra các hoạt động khác nếu bạn vẫn thấy thay đổi không nhận ra.
+> The recovery request at 15:20 has been canceled. That request can no longer proceed. Check other activity if you still see unrecognized changes.
 
-Chỉ khẳng định phạm vi của yêu cầu đã hủy, không tuyên bố toàn bộ tài khoản chắc chắn an toàn.
+Confirm only the scope of the canceled request; do not declare the entire account definitely safe.
 
-### Giai đoạn 4: Nếu thay đổi đã hoàn tất trước khi báo cáo
+### Phase 4: If the change already completed before the report
 
-Hệ thống phải dùng mẫu khác:
+The system must use a different template:
 
-> Thay đổi phương thức xác thực đã hoàn tất trước khi chúng tôi nhận báo cáo. Hãy tiếp tục quy trình bảo vệ tài khoản trong Trợ giúp khôi phục. Việc gửi báo cáo không tự hoàn tác thay đổi.
+> The authentication method change completed before we received your report. Continue the account protection workflow in Recovery Help. Submitting a report does not automatically revert the change.
 
-Hai tình huống không thể dùng chung thông báo “đã hủy yêu cầu”. Cách diễn đạt phải đi theo trạng thái thực tế và quyền xử lý còn khả dụng.
+The two situations cannot share the same “request canceled” notification. Phrasing must follow actual state and remaining available handling authority.
 
-## 14. Các lỗi diễn đạt thường gặp
+## 14. Common wording mistakes
 
-| Lỗi | Hậu quả | Cách sửa theo nguyên tắc |
+| Mistake | Consequence | Fix per principle |
 | --- | --- | --- |
-| Gọi một yêu cầu mới là “tài khoản bị chiếm” | Gây hoảng và nói quá bằng chứng | Mô tả sự kiện, tách khỏi suy đoán actor |
-| Nói “bỏ qua” cho thay đổi đã hoàn tất | Người dùng bỏ lỡ bước bảo vệ cần thiết | Cung cấp nhánh báo hoạt động không được phép |
-| Hứa “đã đăng xuất tất cả” khi mới đưa tác vụ vào hàng đợi | Tạo cảm giác an toàn sai | Chỉ xác nhận hiệu lực đã được kiểm chứng |
-| Nút “hoàn tác” chỉ gửi báo cáo | Người dùng tưởng thay đổi đã bị đảo ngược | Đặt tên đúng hành động và giải thích kết quả |
-| Hiển thị địa chỉ khôi phục trên form công khai | Tiết lộ sự tồn tại hoặc cấu hình tài khoản | Phản hồi chung ở ngữ cảnh chưa có quyền |
-| Yêu cầu liên hệ hỗ trợ nhưng không có đường dùng được | Người mất quyền truy cập bị kẹt | Chỉ dẫn kênh chính thức có thể tiếp cận |
-| Đưa IP thành vị trí vật lý chính xác | Người dùng hiểu sai mức chắc chắn | Ghi rõ vị trí ước lượng và giới hạn |
-| Dùng tên thiết bị làm hướng dẫn | Dữ liệu do người dùng đặt có thể chèn nội dung | Hiển thị như nhãn đã xử lý, không như chỉ thị |
-| Đếm ngược không khớp backend | Người dùng thử lại vẫn bị chặn | Lấy mốc thời gian từ trạng thái máy chủ |
-| Dịch “đã tiếp nhận” thành “đã hoàn tất” | Thay đổi ngữ nghĩa bảo mật | Giữ phân biệt trạng thái trong mọi ngôn ngữ |
-| Email trễ vẫn nói “hiện đang chờ” | Thông tin lỗi thời dẫn sai hành động | Ghi thời điểm sự kiện và đường xem trạng thái hiện tại |
-| Cảnh báo chỉ bằng màu hoặc biểu tượng | Người dùng khó nhận biết mức độ | Viết rõ sự kiện và hành động bằng chữ |
+| Calling a new request “account compromised” | Causes panic and overstates evidence | Describe the event, separate from actor speculation |
+| Saying “ignore” for a completed change | Users miss needed protective steps | Provide a branch to report unauthorized activity |
+| Promising “all signed out” when only queued | Creates false sense of security | Confirm only verified effects |
+| “Undo” button only sends a report | Users think the change was reversed | Name the exact action and explain the result |
+| Showing recovery address on public form | Reveals account existence or configuration | Generic response in unprivileged context |
+| Asking to contact support with no usable path | Locked-out users get stuck | Point to accessible official channels |
+| Presenting IP as exact physical location | Users misunderstand certainty | State approximate location and limits |
+| Using device name as instructions | User-supplied data can inject content | Display as sanitized label, not as directive |
+| Countdown mismatches backend | Users retry and still get blocked | Derive timestamps from server state |
+| Translating “received” as “completed” | Alters security semantics | Preserve state distinctions in all languages |
+| Delayed email still says “currently pending” | Stale info misleads actions | Record event time and link to view current state |
+| Warnings via color or icon only | Hard for users to recognize severity | Write out event and action clearly in text |
 
-## 15. Câu hỏi tự suy luận
+## 15. Questions for self-reflection
 
-1. Hệ thống ghi nhận một yêu cầu từ mạng mới. Vì sao chưa thể viết “kẻ tấn công đang đăng nhập”?
-2. Thông báo công khai và thông báo tới một kênh tài khoản được phép cần khác nhau ở điểm nào?
-3. Khi nào câu “nếu không phải bạn, có thể bỏ qua” phù hợp, và khi nào nó gây nguy hiểm?
-4. Nút “Hủy yêu cầu” có ý nghĩa gì khi thay đổi đã hoàn tất?
-5. Vì sao trạng thái giao email không thể dùng làm trạng thái phê duyệt recovery?
-6. Nếu cảnh báo đến trễ sau khi yêu cầu đã hủy, nội dung nào vẫn đúng?
-7. Một người không còn đăng nhập được cần đường nào để báo thay đổi không được phép?
-8. Những dữ liệu động nào có thể làm một cảnh báo hợp lệ trông giống hướng dẫn lừa đảo?
+1. The system records a request from a new network. Why can we not yet write “an attacker is signing in”?
+2. How must public notifications and notifications to an authorized account channel differ?
+3. When is “if this wasn't you, you can ignore this” appropriate, and when is it dangerous?
+4. What meaning does a “Cancel request” button have once a change has already completed?
+5. Why can email delivery status not be used as recovery approval status?
+6. If a warning arrives late after a request was canceled, what content remains accurate?
+7. What path does someone who can no longer sign in need to report an unauthorized change?
+8. What dynamic data can make a legitimate warning look like a phishing lure?
 
-Một cảnh báo bảo mật đáng tin cậy cần nói đúng điều hệ thống biết, mô tả đúng phạm vi tác động và hướng người dùng tới hành động thực hiện được. Câu chữ, trạng thái máy chủ và đường xử lý phải cùng diễn đạt một sự thật.
+A trustworthy security warning needs to state accurately what the system knows, describe the scope of impact properly, and guide users to actionable steps. Copy, server state, and handling paths must all express the same truth.

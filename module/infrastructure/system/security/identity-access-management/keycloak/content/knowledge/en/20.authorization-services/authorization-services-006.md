@@ -1,215 +1,215 @@
-# Resource-based permission và scope-based permission
+# Resource-Based Permissions and Scope-Based Permissions
 
-Trong Keycloak Authorization Services, policy mô tả điều kiện để cấp hoặc từ chối quyền, còn permission gắn các điều kiện đó với đối tượng cần bảo vệ. Hai loại permission quan trọng là **resource-based permission**, lấy tài nguyên làm phạm vi chính, và **scope-based permission**, cho phép phân biệt các scope như xem, sửa hoặc duyệt trên tài nguyên.
+In Keycloak Authorization Services, policies describe conditions for granting or denying access, while permissions attach those conditions to the protected targets. Two key permission types are **resource-based permission**, which takes resources as its primary scope, and **scope-based permission**, which distinguishes scopes such as view, update, or approve on a resource.
 
-Chọn đúng loại permission giúp mô hình phân quyền phản ánh yêu cầu nghiệp vụ. Một người được xem hợp đồng không nhất thiết được sửa hợp đồng; được sửa cũng không nhất thiết được duyệt. Nếu các hành động có điều kiện khác nhau, chỉ một quyết định chung cho tài nguyên thường chưa đủ thể hiện yêu cầu.
+Choosing the right permission type helps the authorization model reflect business requirements. Someone allowed to view a contract is not necessarily allowed to update it; someone allowed to update is not necessarily allowed to approve. If actions carry different conditions, a single generic decision per resource is usually insufficient to express the requirement.
 
-Bài học sử dụng một dịch vụ quản lý hợp đồng `contract-api`. Các ví dụ tập trung vào mô hình bảo mật và giao thức, áp dụng cho ứng dụng thuộc nhiều nền tảng, không phụ thuộc Java hoặc Spring.
+This lesson uses a contract management service `contract-api`. Examples focus on security modeling and protocols, applicable across platforms regardless of Java or Spring.
 
-## 1. Phân biệt resource, scope, policy và permission
+## 1. Distinguishing Resource, Scope, Policy, and Permission
 
-Trước khi so sánh hai loại permission, cần giữ rõ bốn khái niệm:
+Before comparing the two permission types, keep four concepts clear:
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question it answers | Example |
 |---|---|---|
-| Resource | Đang bảo vệ đối tượng nào? | Hợp đồng `271`, tài liệu hướng dẫn nội bộ |
-| Authorization scope | Quyền hoặc hành động nào trên đối tượng? | `view`, `update`, `approve` |
-| Policy | Điều kiện nào cần được đánh giá? | Chủ thể có role `contract-reader` |
-| Permission | Policy nào áp dụng cho resource hoặc scope nào? | Quyền `view` hợp đồng `271` gắn với policy dành cho người đọc |
+| Resource | Which object is being protected? | Contract `271`, internal handbook document |
+| Authorization scope | Which right or action on the object? | `view`, `update`, `approve` |
+| Policy | Which conditions need to be evaluated? | Subject has the `contract-reader` role |
+| Permission | Which policies apply to which resource or scope? | `view` permission on contract `271` bound to reader policy |
 
-Một role không tự gắn với mọi scope có tên tương tự. Đặt role là `contract-reader` và scope là `view` chưa tạo ra mối liên hệ phân quyền. Cần permission nối policy kiểm tra role với resource hoặc scope được bảo vệ.
+A role does not automatically bind to scopes of a similar name. Naming a role `contract-reader` and a scope `view` does not create an authorization link. A permission is required to connect the role-checking policy with the protected resource or scope.
 
-Tương tự, khai báo scope `approve` trên resource mới chỉ mô tả một khả năng cần bảo vệ. Nó chưa đồng nghĩa bất kỳ ai được truy cập resource đều có quyền duyệt theo ý định nghiệp vụ.
+Similarly, declaring the `approve` scope on a resource only describes a capability needing protection. It does not imply that anyone allowed to access the resource has approval permission per business intent.
 
 ```mermaid
 flowchart LR
-    R[Resource: hợp đồng 271] --> P[Permission]
-    S[Scope: view hoặc approve] --> P
-    P --> C[Policy và chiến lược kết hợp]
-    C --> D[Quyết định cho yêu cầu quyền]
-    D --> E[API thực thi trên đúng hợp đồng và hành động]
+    R[Resource: contract 271] --> P[Permission]
+    S[Scope: view or approve] --> P
+    P --> C[Policies and combination strategy]
+    C --> D[Decision for permission request]
+    D --> E[API enforces on exact contract and action]
 ```
 
-Tên resource, ID resource và URL nghiệp vụ là các giá trị khác nhau. Trong ví dụ, hợp đồng nghiệp vụ có ID `271`; resource tương ứng trong Keycloak có thể có một ID nội bộ khác. API cần quản lý việc ánh xạ giữa chúng.
+Resource name, resource ID, and business URL are distinct values. In the example, the business contract has ID `271`; the corresponding resource in Keycloak may have a different internal ID. The API needs to manage the mapping between them.
 
-## 2. Resource-based permission: gắn điều kiện với tài nguyên
+## 2. Resource-Based Permission: Binding Conditions to Resources
 
-Resource-based permission xác định một hoặc nhiều resource được bảo vệ bằng các policy liên quan. Nó phù hợp khi cần một điều kiện chung ở mức tài nguyên, hoặc muốn áp dụng cùng tập quy tắc cho các resource thuộc một loại. Keycloak cho phép chọn resource cụ thể hoặc dùng **Apply To Resource Type** để áp dụng cho các resource có type tương ứng. [Tài liệu resource-based permission](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/permission-create-resource.adoc) mô tả các trường cấu hình này.
+A resource-based permission specifies one or more resources protected by the associated policies. It fits when a common condition is needed at the resource level, or when you want to apply the same rule set to resources of a given type. Keycloak allows selecting specific resources or using **Apply To Resource Type** to apply to resources with the matching type. [Resource-based permission documentation](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/permission-create-resource.adoc) describes these configuration fields.
 
-### 2.1. Ví dụ một quyền chung cho tài liệu nội bộ
+### 2.1. Example of a General Permission for an Internal Document
 
-Giả sử một resource `employee-handbook` đại diện cho tài liệu hướng dẫn nội bộ, với yêu cầu đơn giản: nhân viên đang có quyền truy cập nội bộ được truy cập tài liệu này.
+Suppose a resource `employee-handbook` represents an internal guide with a simple requirement: employees with internal access rights may access this document.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 Resource: employee-handbook
 Policy: is-employee
 Permission: employee-handbook-access
-    Loại: resource-based
+    Type: resource-based
     Resource: employee-handbook
     Policy: is-employee
 ```
 
-Nếu tài liệu này chỉ có một mức truy cập cần kiểm soát, resource-based permission có thể biểu diễn yêu cầu rõ ràng. Không cần tạo hàng loạt scope nghiệp vụ nếu chúng không tạo ra khác biệt thực sự trong chính sách.
+If this document only has one access level to control, a resource-based permission can express the requirement cleanly. There is no need to create lots of business scopes if they introduce no real distinction in policy.
 
-Tuy nhiên, nếu sau này tài liệu có chức năng chỉnh sửa và xuất bản, quy tắc “nhân viên được truy cập tài liệu” không thể tự biểu diễn đầy đủ sự khác biệt giữa đọc, sửa và xuất bản. Khi đó cần thiết kế scope và permission phù hợp với các hành động mới.
+However, if the document later gains editing and publishing features, the rule "employees may access the document" cannot by itself express the full difference between reading, editing, and publishing. At that point, scopes and permissions matching the new actions should be designed.
 
-### 2.2. Áp dụng theo resource type
+### 2.2. Applying by Resource Type
 
-Giả sử nhiều resource có type `urn:contract-api:resource:contract`. Một typed resource permission có thể dùng type này làm phạm vi áp dụng, thay vì liệt kê từng resource.
+Suppose many resources have type `urn:contract-api:resource:contract`. A typed resource permission can use this type as its scope of application instead of listing each resource individually.
 
-Type là nhãn phân loại của resource trong mô hình Authorization Services. Nó không tự là tenant, chủ sở hữu hoặc điều kiện cô lập dữ liệu. Hai hợp đồng thuộc hai khách hàng khác nhau có thể cùng type; policy vẫn cần những điều kiện phù hợp nếu quyền phải khác nhau giữa khách hàng.
+Type is a classification label of a resource in the Authorization Services model. It is not by itself a tenant, owner, or data isolation condition. Two contracts belonging to different customers can share the same type; policies still need appropriate conditions if permissions must differ across customers.
 
-Quyền theo type còn ảnh hưởng đến resource mới mang cùng type. Khi tạo thêm hợp đồng và đăng ký resource tương ứng, cần biết các permission theo type nào sẽ tham gia đánh giá. Sự kế thừa phạm vi này giúp giảm thao tác quản trị, nhưng cũng có thể mở rộng tác động của một policy quá rộng.
+Typed permissions also affect new resources carrying the same type. When creating additional contracts and registering corresponding resources, you need to know which typed permissions will participate in evaluation. This scope inheritance reduces administrative work, but it can also amplify the impact of an overly broad policy.
 
-### 2.3. Giới hạn cần hiểu
+### 2.3. Limitations to Understand
 
-Resource-based permission không cung cấp một danh sách scope để thiết kế riêng điều kiện `view`, `update` và `approve` ngay trong permission đó. Nếu các hành động có yêu cầu khác nhau, hãy mô hình hóa sự khác nhau bằng scope-based permissions thay vì kỳ vọng tên của resource permission tạo ra phân quyền theo hành động.
+A resource-based permission does not provide a scope list for designing separate `view`, `update`, and `approve` conditions inside that same permission. If actions have different requirements, model that difference using scope-based permissions rather than expecting a resource permission's name to create per-action authorization.
 
-Không coi một grant ở mức tài nguyên như điều kiện nền luôn được AND với mọi quyền chi tiết khác. Khi có nhiều permission cùng tác động đến một yêu cầu, kết quả còn phụ thuộc cách kết hợp. Một quyền rộng và một quyền chi tiết không tự tạo thành cấu trúc cha-con có thứ tự ưu tiên.
+Do not treat a resource-level grant as a baseline condition that is always ANDed with every finer-grained permission. When multiple permissions affect a request, the outcome still depends on the combination strategy. A broad permission and a specific permission do not automatically form a parent-child priority hierarchy.
 
-## 3. Scope-based permission: phân biệt quyền trên cùng tài nguyên
+## 3. Scope-Based Permission: Distinguishing Permissions on the Same Resource
 
-Scope-based permission gắn policy với một hoặc nhiều authorization scope. Có thể chọn resource để giới hạn phạm vi vào các scope của resource đó. Nếu không chọn resource, phạm vi chọn scope không bị giới hạn vào một resource cụ thể; cần xem rõ các resource có thể bị tác động trong cùng resource server. [Tài liệu scope-based permission](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/permission-create-scope.adoc) mô tả sự khác biệt này.
+A scope-based permission binds policies to one or more authorization scopes. You can select resources to restrict the scope to those resources' scopes. If no resource is selected, the scope selection is not constrained to a specific resource; you must check which resources may be affected within the same resource server. [Scope-based permission documentation](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/permission-create-scope.adoc) describes this distinction.
 
-### 3.1. Ví dụ hợp đồng có ba hành động
+### 3.1. Example Contract with Three Actions
 
-Resource của hợp đồng `271` được gắn các scope:
+The resource for contract `271` has these scopes attached:
 
-- `view`: xem nội dung.
-- `update`: sửa nội dung theo giới hạn nghiệp vụ.
-- `approve`: duyệt hợp đồng.
+- `view`: view content.
+- `update`: edit content within business limits.
+- `approve`: approve the contract.
 
-Tạo các policy độc lập cho từng nhóm được phép, rồi nối bằng permission:
+Create independent policies for each permitted group, then link them via permissions:
 
-| Permission | Resource | Scope | Policy minh họa |
+| Permission | Resource | Scope | Illustrative policy |
 |---|---|---|---|
-| `contract-271-view` | Hợp đồng `271` | `view` | Có role `contract-reader` |
-| `contract-271-update` | Hợp đồng `271` | `update` | Có role `contract-editor` |
-| `contract-271-approve` | Hợp đồng `271` | `approve` | Có role `contract-approver` |
+| `contract-271-view` | Contract `271` | `view` | Has role `contract-reader` |
+| `contract-271-update` | Contract `271` | `update` | Has role `contract-editor` |
+| `contract-271-approve` | Contract `271` | `approve` | Has role `contract-approver` |
 
-Đây là ví dụ tập trung vào sự khác nhau giữa các hành động, giả sử phạm vi truy cập đối tượng đã được xác định cho môi trường minh họa. Trong hệ thống nhiều tenant hoặc có điều kiện theo chủ sở hữu, kiểm tra role đơn lẻ thường chưa đủ; cần bổ sung điều kiện cấp đối tượng từ dữ liệu đáng tin.
+This example focuses on the difference between actions, assuming object access scope is already established for the illustrative environment. In multi-tenant systems or those with owner-based conditions, single role checks are usually insufficient; object-level conditions from trusted data must be added.
 
-Với mô hình trên, chủ thể chỉ có `contract-reader` không được tự động có quyền sửa hoặc duyệt. Nếu muốn một nhóm được hưởng nhiều quyền, phải biểu diễn điều đó bằng policy, role mapping hoặc các permission tương ứng; tên nhóm không tự tạo quan hệ bao hàm giữa các scope.
+With the model above, a subject holding only `contract-reader` does not automatically receive update or approve permissions. If a group is meant to hold multiple permissions, that must be expressed through policies, role mappings, or corresponding permissions; group names do not automatically create containment relationships among scopes.
 
-### 3.2. Một permission chứa nhiều scope
+### 3.2. One Permission Containing Multiple Scopes
 
-Có thể chọn nhiều scope cho cùng một scope-based permission khi chúng dùng chung điều kiện. Ví dụ `view` và `download` đều chỉ cần cùng một tập policy dành cho người đọc.
+Multiple scopes can be selected for the same scope-based permission when they share the exact same condition. For instance, `view` and `download` both require only the same reader policy set.
 
-Điều đó không có nghĩa caller phải yêu cầu cả hai scope trong mọi lần gọi. Nó có nghĩa permission được thiết kế để quản lý các scope đã chọn theo cùng tập điều kiện. Nếu `download` sau này yêu cầu mức bảo vệ cao hơn, nên tách permission hoặc cấu trúc lại policy để mô hình phản ánh khác biệt đó.
+That does not mean the caller must request both scopes in every call. It means the permission is designed to govern the selected scopes under the same set of conditions. If `download` later requires higher protection, split the permission or restructure the policies so the model reflects that difference.
 
-Tránh gom `view`, `update`, `approve` vào một permission chỉ để giảm số dòng cấu hình nếu các hành động thực tế cần điều kiện khác nhau. Độ gọn của giao diện quản trị không nên làm mất ranh giới quyền.
+Avoid lumping `view`, `update`, and `approve` into one permission merely to reduce configuration lines if the actual actions need different conditions. Admin UI tidiness should not erase permission boundaries.
 
-### 3.3. Không chọn resource không có nghĩa tự động cấp mọi scope
+### 3.3. Omitting Resource Does Not Mean Automatically Granting All Scopes
 
-Trong scope-based permission, bỏ trống Resource làm mất sự giới hạn vào một resource cụ thể. Vẫn phải chọn những scope mà permission quản lý; thao tác này không có nghĩa mọi scope được cấp vô điều kiện.
+In a scope-based permission, leaving Resource blank removes restriction to a specific resource. You still must select the scopes the permission governs; this action does not mean all scopes are granted unconditionally.
 
-Điểm cần thận trọng là một scope như `view` có thể được dùng bởi nhiều resource trong cùng resource server. Permission chỉ giới hạn theo scope có thể tham gia đánh giá rộng hơn điều người cấu hình tưởng. Nếu yêu cầu là “được xem riêng hợp đồng 271”, cần giữ ràng buộc resource hoặc một thiết kế tương đương thể hiện đúng phạm vi.
+The caution here is that a scope like `view` can be used by many resources within the same resource server. A permission constrained only by scope may participate in evaluation more broadly than the configurator expects. If the requirement is "allowed to view only contract 271", keep the resource constraint or an equivalent design expressing the exact scope.
 
-## 4. So sánh để chọn đúng loại permission
+## 4. Comparing to Choose the Right Permission Type
 
-| Tiêu chí | Resource-based | Scope-based |
+| Criterion | Resource-based | Scope-based |
 |---|---|---|
-| Phạm vi chính | Resource cụ thể hoặc resource type | Một hay nhiều scope, có thể gắn resource cụ thể |
-| Mức chi tiết thể hiện trực tiếp | Quy tắc chung cho tài nguyên | Quy tắc riêng theo hành động hoặc phạm vi quyền |
-| Tình huống phù hợp | Một mức truy cập chung; quy tắc dùng chung cho loại tài nguyên | Xem, sửa, duyệt có điều kiện khác nhau |
-| Điều dễ bỏ sót | Quyền chung có thể quá rộng cho hành động nhạy cảm | Scope dùng chung có thể tác động đến nhiều resource |
-| Điều vẫn phải có | Policy đúng, phạm vi đúng, điểm thực thi tại ứng dụng | Policy đúng, resource/scope đúng, điểm thực thi tại ứng dụng |
+| Primary scope | Specific resource or resource type | One or more scopes, optionally bound to specific resources |
+| Granularity expressed directly | Common rule for the resource | Separate rules per action or permission scope |
+| Suitable scenario | Single common access level; shared rules for a resource type | View, update, approve have different conditions |
+| Easily overlooked risk | Common permission may be too broad for sensitive actions | Shared scope may affect multiple resources |
+| Still required | Correct policy, right scope, enforcement point in app | Correct policy, right resource/scope, enforcement point in app |
 
-Hai loại permission cùng sử dụng policy để đánh giá điều kiện. Resource-based không đồng nghĩa chỉ dùng RBAC; scope-based cũng không mặc nhiên là ABAC. Có thể sử dụng những loại policy phù hợp cho cả hai, tùy khả năng của cấu hình và dữ liệu đánh giá.
+Both permission types use policies to evaluate conditions. Resource-based does not mean RBAC-only; scope-based does not inherently mean ABAC. Appropriate policy types can be used for both, depending on configuration capabilities and evaluation data.
 
-Một cách lựa chọn thực tế:
+A practical selection approach:
 
-1. Liệt kê đối tượng cần bảo vệ.
-2. Liệt kê các hành động có ý nghĩa bảo mật khác nhau.
-3. Viết điều kiện cho từng đối tượng và hành động.
-4. Nếu chỉ cần một mức truy cập chung cho đối tượng, cân nhắc resource-based permission.
-5. Nếu hành động cần điều kiện riêng, ưu tiên mô hình scope-based rõ ràng.
-6. Nếu kết hợp cả hai, phải mô tả được phần giao nhau và cách tính kết quả.
+1. List the objects to protect.
+2. List the actions with distinct security significance.
+3. Write conditions for each object and action.
+4. If only one general access level is needed for the object, consider a resource-based permission.
+5. If actions require separate conditions, prefer an explicit scope-based model.
+6. If combining both, describe the intersection and how the result is computed.
 
-## 5. Hai lớp decision strategy cần phân biệt
+## 5. Two Layers of Decision Strategy to Distinguish
 
-Một permission có thể gắn nhiều policy. Đồng thời, một yêu cầu quyền có thể chịu tác động của nhiều permission. Vì vậy có ít nhất hai lớp kết hợp cần xem xét.
+A permission can attach multiple policies. At the same time, a permission request can be affected by multiple permissions. Hence there are at least two combination layers to examine.
 
-### 5.1. Kết hợp policy trong một permission
+### 5.1. Combining Policies Within a Permission
 
-Ví dụ quyền duyệt hợp đồng cần đồng thời:
+For example, contract approval permission requires both:
 
-- Có role `contract-approver`.
-- Thỏa điều kiện nghiệp vụ hoặc ngữ cảnh đã được cung cấp đáng tin.
+- Holding the `contract-approver` role.
+- Satisfying trusted business or contextual conditions.
 
-Nếu yêu cầu là cả hai điều kiện đều bắt buộc, chiến lược phải phản ánh AND này. Theo tài liệu Keycloak 26.2.5, các chiến lược ở permission gồm:
+If the requirement is that both conditions are mandatory, the strategy must reflect this AND. According to Keycloak 26.2.5 documentation, permission strategies include:
 
-| Chiến lược | Cách kết hợp kết quả policy |
+| Strategy | How policy results are combined |
 |---|---|
-| `Unanimous` | Tất cả policy phải cho kết quả dương tính |
-| `Affirmative` | Chỉ cần ít nhất một policy cho kết quả dương tính |
-| `Consensus` | Số kết quả dương tính phải lớn hơn số kết quả âm tính; hòa thì không cấp |
+| `Unanimous` | All policies must return a positive result |
+| `Affirmative` | Only at least one policy needs to return a positive result |
+| `Consensus` | Positive results must outnumber negative results; ties do not grant |
 
-Cách kết hợp được mô tả trong [Policy decision strategies](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/permission-decision-strategy.adoc).
+Combination behavior is described in [Policy decision strategies](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/permission-decision-strategy.adoc).
 
-Nếu cấu hình `Affirmative` cho hai điều kiện bắt buộc, người không thuộc nhóm duyệt vẫn có thể được cấp khi điều kiện còn lại cho kết quả dương tính. Vấn đề nằm ở logic kết hợp, không phải ở việc permission thuộc loại resource hay scope.
+If `Affirmative` is configured for two mandatory conditions, someone outside the approval group can still be granted permission when the remaining condition returns positive. The problem lies in the combination logic, not in whether the permission is resource-based or scope-based.
 
-### 5.2. Kết hợp nhiều permission cho cùng yêu cầu
+### 5.2. Combining Multiple Permissions for the Same Request
 
-Ở mức resource server, decision strategy quyết định cách kết hợp kết quả các permission liên quan. Với `Affirmative`, một permission cho phép có thể khiến yêu cầu được cấp dù có permission khác từ chối; với `Unanimous`, các permission liên quan phải cùng cho phép. [Cấu hình resource server](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/resource-server-enable-authorization.adoc) nêu rõ trường hợp xung đột này.
+At the resource server level, the decision strategy governs how results from related permissions are combined. With `Affirmative`, one permitting permission can make the request succeed even if another permission denies; with `Unanimous`, relevant permissions must all permit. [Resource server configuration](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/resource-server-enable-authorization.adoc) highlights this conflict case.
 
-Ví dụ hệ thống đồng thời có:
+Suppose the system simultaneously has:
 
 ```text
-P1: Resource-based permission rộng cho hợp đồng
-    Kết quả: cho phép
+P1: Broad resource-based permission for the contract
+    Result: permit
 
-P2: Scope-based permission cho approve
-    Kết quả: từ chối
+P2: Scope-based permission for approve
+    Result: deny
 ```
 
-Không được kết luận P2 tự động thắng vì nó “cụ thể hơn”. Cũng không mặc định mọi kết quả từ chối luôn có ưu tiên cao nhất. Phải xem những permission nào thực sự được đánh giá và strategy ở đúng lớp.
+Do not conclude P2 automatically wins because it is "more specific". Nor assume every deny result always takes highest priority. You must check which permissions are actually evaluated and the strategy at the exact layer.
 
-Một thiết kế dễ giải thích thường tránh tạo quyền rộng chồng lấn không cần thiết với các quyền nhạy cảm. Nếu một điều kiện bắt buộc phải áp dụng cho mọi thao tác, hãy đưa nó vào cấu trúc policy và permission có ngữ nghĩa rõ ràng, rồi kiểm chứng các trường hợp giao nhau. Không dựa vào trực giác về thứ tự các dòng trong giao diện.
+An easily explainable design typically avoids creating broad overlapping permissions over sensitive operations. If a mandatory condition must apply to every operation, place it inside a policy and permission structure with clear semantics, and verify overlapping cases. Do not rely on intuition about row ordering in the UI.
 
-## 6. Thiết lập ví dụ trên Admin Console
+## 6. Setting Up the Example in the Admin Console
 
-Tên tab hoặc nút có thể thay đổi theo phiên bản. Quy trình khái niệm cho `contract-api` gồm các bước sau.
+Tab or button names may change across versions. A conceptual workflow for `contract-api` consists of the following steps.
 
-### 6.1. Chuẩn bị mô hình
+### 6.1. Preparing the Model
 
-Trong client được dùng làm resource server, bật Authorization Services và chọn chế độ đánh giá phù hợp. Tạo các authorization scope `view`, `update`, `approve`, rồi gắn chúng vào resource của hợp đồng `271`.
+In the client used as the resource server, enable Authorization Services and choose the appropriate evaluation mode. Create authorization scopes `view`, `update`, and `approve`, then attach them to the resource for contract `271`.
 
-Tạo các policy kiểm tra role dùng trong ví dụ. Đặt tên policy theo điều kiện thực tế, chẳng hạn `has-contract-reader-role`, để người quản trị phân biệt điều kiện với permission gắn vào tài nguyên.
+Create the role-checking policies used in the example. Name policies after the actual condition, such as `has-contract-reader-role`, so administrators distinguish conditions from permissions attached to resources.
 
-Ghi rõ tên hiển thị và ID thật của resource. Không mặc định URL `/contracts/271` tự trở thành ID resource hoặc được Keycloak ánh xạ tự động trong mọi cách tích hợp.
+Document the display name and actual ID of the resource. Do not assume the `/contracts/271` URL automatically becomes the resource ID or is mapped automatically by Keycloak across all integration modes.
 
-### 6.2. Tạo resource-based permission khi yêu cầu ở mức resource
+### 6.2. Creating a Resource-Based Permission When Requirements Are Resource-Level
 
-Trong Permissions, chọn loại resource-based, chọn resource cần bảo vệ, chọn policy và decision strategy. Nếu dùng resource type, chọn type đúng và rà phạm vi những resource cùng type.
+Under Permissions, choose resource-based, select the resource to protect, choose the policy and decision strategy. If using a resource type, select the exact type and review the scope of resources sharing that type.
 
-Đối với bài học, có thể dùng resource tài liệu `employee-handbook` ở phần trước như ví dụ riêng. Tránh bật thêm một resource permission rộng cho hợp đồng trong khi đang kiểm chứng mô hình scope nếu không có mục đích rõ ràng cho phần giao nhau.
+For this lesson, the `employee-handbook` document resource from earlier can serve as a separate example. Avoid enabling an additional broad resource permission for contracts while verifying the scope model unless there is a clear purpose for the overlap.
 
-### 6.3. Tạo các scope-based permission cho hợp đồng
+### 6.3. Creating Scope-Based Permissions for the Contract
 
-Trong Permissions, chọn loại scope-based. Với từng quyền:
+Under Permissions, choose scope-based. For each permission:
 
-1. Đặt tên thể hiện resource hoặc phạm vi áp dụng và hành động.
-2. Chọn resource hợp đồng `271`.
-3. Chọn scope tương ứng, chẳng hạn `view`.
-4. Chọn policy kiểm tra điều kiện dành cho quyền này.
-5. Chọn decision strategy phù hợp nếu có nhiều policy.
+1. Give it a name indicating the resource or applicability scope and the action.
+2. Select the resource for contract `271`.
+3. Select the corresponding scope, e.g., `view`.
+4. Select the policy checking the condition for this permission.
+5. Choose the appropriate decision strategy if multiple policies exist.
 
-Lặp lại cho `update` và `approve`. Kiểm tra lại các permission đã tồn tại, đặc biệt quyền theo type hoặc các cấu hình rộng được tạo ban đầu, để biết chúng có cùng tác động vào yêu cầu hay không.
+Repeat for `update` and `approve`. Re-check existing permissions, especially typed permissions or broad configurations created initially, to see if they also affect the request.
 
-### 6.4. Dùng Evaluate để xem đúng câu hỏi phân quyền
+### 6.4. Using Evaluate to Inspect the Exact Authorization Question
 
-Trong Evaluate, cung cấp chủ thể và những dữ liệu ngữ cảnh cần thiết, rồi chọn resource cùng scope cụ thể. Không chỉ đánh giá resource chung nếu API thật sẽ hỏi `resource#approve`.
+In Evaluate, supply the subject and required context data, then select the specific resource and scope. Do not evaluate only the generic resource if the real API will query `resource#approve`.
 
-Xem các policy và permission đã tham gia, thay vì chỉ nhìn kết luận cuối. Nếu nhận kết quả ngoài dự kiến, danh sách này giúp tìm quyền rộng hoặc strategy không phù hợp.
+Inspect the participating policies and permissions rather than just looking at the final verdict. If an unexpected outcome appears, this list helps identify overly broad permissions or mismatched strategies.
 
-Evaluate hỗ trợ hiểu cấu hình trung tâm. Nó chưa chứng minh API đã gửi đúng câu hỏi, xác minh đúng token và chặn được thao tác thực tế.
+Evaluate helps understand the centralized configuration. It does not prove the API sends the right query, validates the token properly, or blocks real operations.
 
-## 7. Yêu cầu quyền bằng giao thức: resource đi cùng scope
+## 7. Requesting Permissions via Protocol: Resource Paired with Scope
 
-Keycloak Authorization Services cho phép yêu cầu quyền qua token endpoint với UMA grant. Ví dụ sau hỏi quyền `view` cho một resource đã xác định:
+Keycloak Authorization Services allow requesting permissions via the token endpoint with the UMA grant. The following example queries `view` permission for an identified resource:
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -221,9 +221,9 @@ curl --silent --show-error --fail-with-body \
   --data-urlencode 'response_mode=permissions'
 ```
 
-`SUBJECT_ACCESS_TOKEN` đại diện chủ thể cần được đánh giá. `KC_CONTRACT_RESOURCE_ID` là ID resource đã xác định theo ánh xạ phía máy chủ. `audience` chọn resource server có cấu hình quyền cần đánh giá.
+`SUBJECT_ACCESS_TOKEN` represents the subject to be evaluated. `KC_CONTRACT_RESOURCE_ID` is the resource ID determined via server-side mapping. `audience` selects the resource server holding the permission configuration to evaluate.
 
-Chế độ `permissions` trả các quyền được cấp, chẳng hạn:
+The `permissions` mode returns the granted permissions, such as:
 
 ```json
 [
@@ -234,87 +234,87 @@ Chế độ `permissions` trả các quyền được cấp, chẳng hạn:
 ]
 ```
 
-Ví dụ minh họa định dạng; giá trị ID thực tế phụ thuộc resource đã đăng ký. Cú pháp `permission`, UMA grant và các chế độ phản hồi được mô tả trong [Obtaining permissions](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-authorization-obtaining-permission.adoc).
+This example illustrates the format; actual ID values depend on the registered resource. The `permission` syntax, UMA grant, and response modes are described in [Obtaining permissions](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-authorization-obtaining-permission.adoc).
 
-Không suy ra `approve` từ kết quả có `view`. Khi hỏi nhiều quyền, cần kiểm tra đủ những resource và scope mà thao tác yêu cầu; một phản hồi HTTP thành công hoặc một danh sách không rỗng không chứng minh tất cả quyền được hỏi đều được cấp.
+Do not infer `approve` from a result containing `view`. When querying multiple permissions, verify all resources and scopes required by the operation; a successful HTTP response or a non-empty list does not prove all requested permissions were granted.
 
-Việc caller tự xin được một quyền cũng chưa thực hiện hành động nghiệp vụ. Điểm thực thi tại API phải xác minh và áp dụng quyền tương ứng cho request thật.
+A caller obtaining a permission on their own does not yet execute the business action. The enforcement point at the API must validate and apply the corresponding permission to the live request.
 
-## 8. Mapping ở API quyết định ý nghĩa của scope
+## 8. API Mapping Determines the Meaning of Scopes
 
-Scope chỉ có tác dụng khi ứng dụng kiểm tra đúng nó. Một mapping minh họa:
+A scope only has effect when the application checks it accurately. An illustrative mapping:
 
-| Request nghiệp vụ | Resource cần kiểm tra | Scope bắt buộc |
+| Business request | Resource to check | Required scope |
 |---|---|---|
-| `GET /contracts/271` | Resource của hợp đồng `271` | `view` |
-| `PATCH /contracts/271` | Resource của hợp đồng `271` | `update` |
-| `POST /contracts/271/approve` | Resource của hợp đồng `271` | `approve` |
+| `GET /contracts/271` | Resource of contract `271` | `view` |
+| `PATCH /contracts/271` | Resource of contract `271` | `update` |
+| `POST /contracts/271/approve` | Resource of contract `271` | `approve` |
 
-Đây là quy ước của ứng dụng, không phải mapping HTTP mặc định cho mọi tích hợp Keycloak. Cùng một method `POST` có thể đại diện tạo mới, tìm kiếm phức tạp, duyệt hoặc xuất bản; không nên gán mọi `POST` vào cùng một scope mà bỏ qua ý nghĩa nghiệp vụ.
+This is an application convention, not a default HTTP mapping for every Keycloak integration. The same `POST` method can represent creation, complex search, approval, or publishing; do not map every `POST` to the same scope while ignoring business semantics.
 
-PEP tại API hoặc thành phần máy chủ đáng tin cần bảo đảm:
+The PEP at the API or trusted server component must ensure:
 
-- Danh tính được lấy từ token đã xác minh, không từ một header caller tự khai.
-- Resource được giải từ đúng đối tượng sẽ bị đọc hoặc sửa.
-- Scope bắt buộc được chọn bởi chức năng máy chủ, không nhận nguyên từ caller.
-- Quyết định được kiểm tra trước tác động nghiệp vụ.
-- Trường hợp thiếu mapping, thiếu dữ liệu hoặc lỗi đánh giá không tự trở thành cho phép.
+- Identity is taken from a verified token, not a caller-supplied header.
+- The resource is resolved from the exact object to be read or modified.
+- The required scope is chosen by server functionality, not accepted verbatim from the caller.
+- The decision is checked prior to any business effect.
+- Missing mappings, missing data, or evaluation errors never turn into permits.
 
-Nếu API chỉ kiểm tra quyền trên một resource chung cho mọi hợp đồng, quyền `view` đó không tự ngăn truy cập sang hợp đồng khác tenant. Bảo vệ theo scope và bảo vệ theo đối tượng là hai chiều cần kết hợp.
+If the API only checks permission on a single generic resource for all contracts, that `view` permission will not prevent access to contracts of another tenant. Scope-based protection and object-based protection are two dimensions that must work together.
 
-## 9. Không nhầm authorization scope với các khái niệm gần tên
+## 9. Do Not Confuse Authorization Scopes with Similarly Named Concepts
 
-| Khái niệm | Ý nghĩa trong ngữ cảnh Keycloak | Điều không nên suy ra |
+| Concept | Meaning in Keycloak context | What not to infer |
 |---|---|---|
-| Authorization scope của resource server | Phạm vi quyền như `view`, `approve` dùng trong Authorization Services | Chỉ cần tên scope tồn tại là caller đã có quyền |
-| OAuth/OIDC scope trong yêu cầu token | Phạm vi giao thức hoặc quyền được yêu cầu theo cấu hình, như `openid` | Mọi chuỗi trong claim `scope` đều là quyền trên resource cụ thể |
-| Client scope | Nhóm cấu hình mapper và cơ chế scope liên quan đến client | Nó tự thay thế scope-based permission |
-| Role | Vai trò hoặc thuộc tính quyền có thể làm đầu vào policy | Role và authorization scope cùng tên sẽ tự được nối |
-| Permission được cấp | Kết quả cho một phạm vi tài nguyên/quyền theo mô hình đánh giá | Được cấp một permission là được làm mọi hành động |
+| Resource server authorization scope | Permission scope like `view`, `approve` used in Authorization Services | Simply having the scope name exist means the caller has permission |
+| OAuth/OIDC scope in token requests | Protocol scope or requested claims per configuration, such as `openid` | Every string in the `scope` claim is a permission on a specific resource |
+| Client scope | Group of mapper configurations and scope mechanisms tied to clients | Automatically replaces scope-based permissions |
+| Role | Role or permission attribute usable as a policy input | Roles and authorization scopes with the same name are automatically linked |
+| Granted permission | Outcome for a resource/permission scope per the evaluation model | Being granted one permission allows all actions |
 
-Đặc biệt, thêm `approve` vào một chuỗi request scope tùy ý không đủ tạo quyền duyệt hợp đồng. Hệ thống phải có mô hình permission đúng và điểm thực thi đọc kết quả theo hợp đồng đã thiết kế.
+In particular, adding `approve` to an arbitrary request scope string is not enough to create contract approval permission. The system must have the right permission model and an enforcement point reading results per the designed contract.
 
-## 10. Thiết kế trường hợp kiểm chứng có ý nghĩa
+## 10. Designing Meaningful Verification Test Cases
 
-Một ma trận hành vi giúp nhận diện sự khác biệt giữa hai loại permission. Với mô hình scope-based cho hợp đồng `271`, giả sử các policy chỉ dựa trên các role độc lập đã nêu và không có grant chồng lấn:
+A behavioral matrix helps surface the difference between the two permission types. With the scope-based model for contract `271`, assuming policies rely solely on the independent roles stated and there are no overlapping grants:
 
-| Chủ thể | `view` | `update` | `approve` |
+| Subject | `view` | `update` | `approve` |
 |---|---|---|---|
-| Chỉ có role người đọc | Cho phép | Từ chối | Từ chối |
-| Chỉ có role người sửa | Từ chối | Cho phép | Từ chối |
-| Chỉ có role người duyệt | Từ chối | Từ chối | Cho phép |
-| Có cả ba role | Cho phép | Cho phép | Cho phép |
-| Không có role liên quan | Từ chối | Từ chối | Từ chối |
+| Reader role only | Permit | Deny | Deny |
+| Editor role only | Deny | Permit | Deny |
+| Approver role only | Deny | Deny | Permit |
+| All three roles | Permit | Permit | Permit |
+| No relevant role | Deny | Deny | Deny |
 
-Ma trận này không giả định role người duyệt tự bao hàm role người đọc. Nếu nghiệp vụ cần quan hệ đó, phải cấu hình và mô tả rõ rồi cập nhật kết quả kỳ vọng.
+This matrix does not assume the approver role automatically implies the reader role. If the business requires that relationship, configure and document it explicitly and update expected outcomes.
 
-Ngoài các trường hợp thuận lợi, cần thiết kế kiểm chứng cho:
+Beyond happy paths, design verification for:
 
-- Cùng chủ thể và cùng scope nhưng đổi sang resource khác.
-- Cùng resource nhưng đổi từ `view` sang `approve`.
-- Resource mới mang type đã có typed permission.
-- Permission scope không chọn Resource trong khi nhiều resource dùng chung scope.
-- Resource-based permission cho phép trong lúc scope-based permission từ chối.
-- Chủ thể hoặc tài nguyên khác tenant khi hệ thống có đa tenant.
-- API nhận token hợp lệ nhưng không có permission phù hợp.
-- Policy đã thay đổi trong khi token hoặc cache vẫn chứa quyết định trước đó.
+- Same subject and same scope, switched to a different resource.
+- Same resource, switched from `view` to `approve`.
+- New resource carrying a type that already has a typed permission.
+- Scope permission with no Resource selected when multiple resources share the scope.
+- Resource-based permission permitting while scope-based permission denies.
+- Cross-tenant subjects or resources when the system is multi-tenant.
+- API receiving a valid token without the appropriate permission.
+- Policy changed while tokens or caches still hold previous decisions.
 
-Đây là kế hoạch kiểm chứng mô hình khi triển khai. Việc một màn hình cấu hình lưu thành công không chứng minh toàn bộ các hành vi này đúng.
+This is a model verification plan at deployment time. A configuration screen saving successfully does not prove all of these behaviors are correct.
 
-## 11. Cách tổ chức cấu hình khi số lượng tài nguyên tăng
+## 11. Organizing Configuration as Resource Counts Grow
 
-Tạo một bộ permission thủ công cho từng hợp đồng dễ hiểu ở quy mô nhỏ, nhưng có thể khó quản lý khi có hàng triệu đối tượng. Cần chọn độ hạt resource và cơ chế quản lý phù hợp với số lượng đối tượng, mức biến động và yêu cầu quyền riêng.
+Creating a manual set of permissions per contract is easy to understand at small scale, but can become hard to manage with millions of objects. Choose resource granularity and management mechanisms suited to object volume, churn rate, and per-object permission needs.
 
-Có thể cân nhắc permission theo type cho điều kiện dùng chung, scope-based permission cho sự khác biệt hành động và cơ chế quản lý resource tự động khi cần mức chi tiết từng đối tượng. Mỗi lựa chọn đều phải giữ được điều kiện tenant, chủ sở hữu hoặc quan hệ nghiệp vụ thực tế.
+Consider typed permissions for shared conditions, scope-based permissions for action differences, and automated resource management when per-object granularity is required. Every choice must preserve tenant, owner, or actual business relationship conditions.
 
-Không dùng typed resource permission như cách xóa bỏ mọi ràng buộc cấp đối tượng. Type giúp tái sử dụng quy tắc; dữ liệu đáng tin và policy đúng mới quyết định quy tắc có phân biệt từng đối tượng hay không.
+Do not use typed resource permissions as a way to erase all object-level constraints. Types help reuse rules; trustworthy data and accurate policies determine whether rules distinguish individual objects.
 
-Đặt tên scope ổn định theo hành động nghiệp vụ. Tên `approve` dễ giải thích hơn việc dùng chung `write` cho sửa, duyệt và hủy khi ba thao tác có yêu cầu khác nhau. Khi thêm scope mới hoặc thay đổi resource type, cần xem đó là thay đổi mô hình bảo mật và đánh giá lại các permission có phạm vi rộng.
+Name scopes stably after business actions. The name `approve` is easier to explain than reusing `write` for edit, approve, and cancel when the three operations have different requirements. When adding a new scope or changing a resource type, treat it as a security model change and re-evaluate broadly scoped permissions.
 
-Giữ lịch sử thay đổi policy, permission, scope và mapping tại API. Một sự cố cấp quyền quá mức có thể bắt nguồn từ cấu hình trung tâm hoặc từ việc API chuyển một endpoint sang kiểm tra sai scope.
+Keep change history for policies, permissions, scopes, and API mappings. An over-privileged access incident can stem from centralized configuration or from the API switching an endpoint to check the wrong scope.
 
-## 12. Nguyên tắc lựa chọn và thực thi
+## 12. Principles of Selection and Enforcement
 
-Resource-based permission phù hợp để biểu diễn điều kiện chung cho tài nguyên hoặc một nhóm resource theo type. Scope-based permission phù hợp khi quyền cần phân biệt theo hành động trên tài nguyên. Cả hai đều cần policy đúng, cách kết hợp rõ ràng và một điểm thực thi ở đường xử lý thật.
+Resource-based permissions fit well for expressing common conditions for a resource or a group of resources by type. Scope-based permissions fit when permissions must be distinguished by action on a resource. Both require accurate policies, clear combination rules, and an enforcement point on the live processing path.
 
-Thiết kế tốt cho phép giải thích một quyết định bằng bốn thông tin cụ thể: chủ thể nào, resource nào, scope nào và policy/permission nào đã tạo ra kết quả. Khi bốn yếu tố đó khớp với thao tác API thực tế, mô hình Authorization Services mới bảo vệ đúng phạm vi nghiệp vụ dự kiến.
+A good design lets you explain any decision using four concrete pieces of information: which subject, which resource, which scope, and which policy/permission produced the result. Only when those four factors match the actual API operation does the Authorization Services model protect the intended business scope.

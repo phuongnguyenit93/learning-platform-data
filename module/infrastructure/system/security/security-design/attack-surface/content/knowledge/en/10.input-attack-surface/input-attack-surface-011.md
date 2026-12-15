@@ -1,31 +1,31 @@
 # Environment input
 
-Ứng dụng không chỉ nhận dữ liệu từ HTTP request, biểu mẫu hoặc tệp. Khi một tiến trình khởi động, nó còn nhận nhiều giá trị từ môi trường thực thi: biến môi trường, tham số dòng lệnh, cấu hình triển khai, secret được inject, metadata của container và thiết lập do nền tảng cloud cung cấp. Những giá trị này quyết định ứng dụng kết nối tới đâu, dùng danh tính nào, ghi dữ liệu vào đâu và bật những chức năng nào.
+Applications do not receive data solely from HTTP requests, forms, or files. When a process starts, it also receives many values from its execution environment: environment variables, command-line arguments, deployment configurations, injected secrets, container metadata, and settings supplied by cloud platforms. These values dictate where the application connects, which identity it assumes, where it writes data, and which features are enabled.
 
-**Environment input (đầu vào môi trường)** là dữ liệu hoặc cấu hình được tiến trình nhận từ môi trường thực thi và dùng để điều khiển hành vi của ứng dụng. Nguồn phổ biến nhất là environment variables (biến môi trường), nhưng phạm vi còn có cấu hình runtime, tham số khởi chạy, file cấu hình được mount, metadata từ orchestrator và giá trị được truyền từ CI/CD hoặc nền tảng cloud.
+**Environment input** is data or configuration received by a process from its execution environment and used to control application behavior. The most common source is environment variables, though the scope also includes runtime configuration, startup arguments, mounted config files, orchestrator metadata, and values passed from CI/CD or cloud platforms.
 
-Các giá trị này thường được xem là cấu hình vận hành, nhưng chúng vẫn có thể bị thay đổi bởi người triển khai, tài khoản quản trị, pipeline, container orchestrator hoặc tiến trình cha. Nếu ứng dụng dùng chúng mà không xác định nguồn tin cậy, kiểu dữ liệu, giới hạn và quyền sở hữu, environment input có thể trở thành đường tấn công.
+These values are commonly treated as operational configuration, yet they can still be altered by deployers, administrative accounts, pipelines, container orchestrators, or parent processes. If an application consumes them without verifying trust origins, data types, bounds, and ownership, environment input can become an attack path.
 
-## 1. Environment input là gì?
+## 1. What is environment input?
 
-Mỗi tiến trình chạy trong một môi trường có nhiều thuộc tính. Ví dụ:
+Every process runs within an environment carrying multiple attributes. For example:
 
-- Tên môi trường triển khai như development, staging hoặc production.
-- Địa chỉ database, cache, message broker và dịch vụ bên ngoài.
-- Cổng lắng nghe, thư mục dữ liệu và đường dẫn tạm.
-- Tên dịch vụ, tenant mặc định hoặc feature flag.
-- Thời hạn timeout, số worker và giới hạn tài nguyên.
-- Danh tính workload, credential hoặc tham chiếu tới secret.
-- Cấu hình TLS, proxy, logging và telemetry.
-- Tùy chọn của runtime hoặc thư viện.
+- Deployment environment names such as `development`, `staging`, or `production`.
+- Addresses for databases, caches, message brokers, and external services.
+- Listening ports, data directories, and temporary paths.
+- Service names, default tenants, or feature flags.
+- Timeout durations, worker counts, and resource limits.
+- Workload identities, credentials, or references to secrets.
+- TLS, proxy, logging, and telemetry settings.
+- Runtime or library options.
 
-Các giá trị trên có thể được cung cấp qua biến môi trường, file cấu hình, command-line argument hoặc API metadata. Ứng dụng thường đọc chúng khi khởi động, đôi khi đọc lại trong lúc chạy.
+These values may be supplied via environment variables, config files, command-line arguments, or metadata APIs. Applications typically read them at startup, and occasionally reload them at runtime.
 
-### 1.1. Biến môi trường của tiến trình
+### 1.1. Process environment variables
 
-Environment variable là cặp tên và giá trị được lưu trong môi trường của một tiến trình. Khi một tiến trình tạo tiến trình con, nó thường truyền một bản sao môi trường cho tiến trình con, trừ khi chương trình chủ động thay đổi danh sách được truyền.
+An environment variable is a name-value pair stored in a process's environment. When a process spawns a child process, it typically passes a copy of its environment to the child unless the program explicitly filters what is inherited.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 APP_ENV=production
@@ -35,28 +35,28 @@ DATABASE_HOST=db.internal.example
 UPLOAD_ROOT=/srv/app/uploads
 ~~~
 
-Biến môi trường thuận tiện để tách cấu hình khỏi mã nguồn và cùng một artifact có thể chạy ở nhiều môi trường. Tuy nhiên, chúng không tự động trở thành dữ liệu đáng tin cậy hoặc nơi lưu secret an toàn.
+Environment variables are convenient for separating configuration from source code and running the same artifact across environments. However, they do not automatically constitute trusted data or secure secret storage.
 
-### 1.2. Environment input và cấu hình ứng dụng
+### 1.2. Environment input and application configuration
 
-Environment input là một trong các nguồn của application configuration. Một ứng dụng có thể lấy cấu hình từ:
+Environment input is one source of application configuration. An application may pull configuration from:
 
-| Nguồn | Ví dụ | Rủi ro cần quản lý |
+| Source | Example | Risks to manage |
 |---|---|---|
-| Biến môi trường | APP_PORT, DATABASE_HOST | Giá trị bị override hoặc lộ qua process inspection |
-| Command-line argument | --config, --mode | Lộ secret trong command history hoặc process listing |
-| File cấu hình | YAML, JSON, TOML | Quyền đọc/ghi, parser và nguồn phát hành |
-| Secret manager | Secret tham chiếu theo tên | Quyền truy cập, rotation và audit |
-| Container/orchestrator | ConfigMap, Secret, task definition | Quyền quản trị và phạm vi inject |
-| Cloud metadata | Workload identity, instance metadata | SSRF hoặc truy cập metadata ngoài phạm vi |
-| CI/CD pipeline | Build variables, deployment variables | Quyền pipeline, log và pull request không tin cậy |
-| Runtime defaults | HOME, PATH, TMPDIR | Giá trị kế thừa từ tiến trình cha hoặc host |
+| Environment variables | `APP_PORT`, `DATABASE_HOST` | Values overridden or leaked via process inspection |
+| Command-line arguments | `--config`, `--mode` | Secrets exposed in command history or process listings |
+| Configuration files | YAML, JSON, TOML | Read/write permissions, parsers, and release provenance |
+| Secret manager | Secrets referenced by name | Access permissions, rotation, and auditing |
+| Container/orchestrator | `ConfigMap`, `Secret`, task definitions | Administrative permissions and injection scope |
+| Cloud metadata | Workload identity, instance metadata | SSRF or out-of-scope metadata access |
+| CI/CD pipeline | Build variables, deployment variables | Pipeline permissions, logs, and untrusted pull requests |
+| Runtime defaults | `HOME`, `PATH`, `TMPDIR` | Values inherited from parent processes or hosts |
 
-Không nên gộp tất cả nguồn thành một khái niệm mơ hồ. Mỗi nguồn có ranh giới tin cậy, quyền truy cập, vòng đời và cách kiểm chứng khác nhau.
+Do not lump all sources into one vague concept. Each source has distinct trust boundaries, access permissions, lifecycles, and verification methods.
 
-## 2. Environment input nằm ở đâu trong attack surface?
+## 2. Where does environment input sit in the attack surface?
 
-Environment input có thể ảnh hưởng tới nhiều lớp của ứng dụng:
+Environment input can affect multiple layers of an application:
 
 ~~~mermaid
 flowchart TD
@@ -72,176 +72,176 @@ flowchart TD
   runtime --> external["External services / network"]
 ~~~
 
-Một giá trị môi trường có thể ảnh hưởng đến:
+An environment value can influence:
 
-- Endpoint và giao thức mà ứng dụng kết nối.
-- Danh tính hoặc credential dùng để truy cập dịch vụ.
-- Thư mục mà ứng dụng đọc hoặc ghi.
-- Module, thư viện hoặc executable được nạp.
-- Quyền và chức năng được bật.
-- Hành vi của shell, runtime và tiến trình con.
-- Log, telemetry và dữ liệu được gửi ra ngoài.
+- Endpoints and protocols the application connects to.
+- Identities or credentials used to access services.
+- Directories the application reads from or writes to.
+- Modules, libraries, or executables loaded.
+- Enabled privileges and features.
+- Behavior of shells, runtimes, and child processes.
+- Logs, telemetry, and outbound data.
 
-Vì vậy, kiểm kê attack surface cần ghi nhận cả nguồn cấu hình và nơi tiêu thụ giá trị, không chỉ ghi hostname hoặc API endpoint.
+Therefore, attack surface inventories must record both configuration sources and consumption points, rather than cataloging only hostnames or API endpoints.
 
-## 3. Nguồn gốc và ranh giới tin cậy
+## 3. Provenance and trust boundaries
 
-Trước khi sử dụng một biến môi trường, cần biết ai có thể đặt hoặc thay đổi nó.
+Before consuming an environment variable, determine who can set or alter it.
 
-### 3.1. Các nguồn có thể kiểm soát environment
+### 3.1. Sources capable of controlling the environment
 
-- Người vận hành máy chủ hoặc tài khoản có quyền quản trị.
-- Hệ thống init, service manager hoặc scheduler.
-- Docker image, entrypoint và container runtime.
-- Kubernetes manifest, ConfigMap, Secret và admission policy.
-- CI/CD workflow, runner và deployment environment.
-- Nền tảng serverless hoặc managed runtime.
-- Tiến trình cha tạo ứng dụng.
-- Script khởi động hoặc wrapper shell.
-- Người dùng có quyền gọi chức năng thay đổi cấu hình.
+- Host operators or accounts with administrative privileges.
+- Init systems, service managers, or schedulers.
+- Docker images, entrypoints, and container runtimes.
+- Kubernetes manifests, `ConfigMap`, `Secret`, and admission policies.
+- CI/CD workflows, runners, and deployment environments.
+- Serverless platforms or managed runtimes.
+- Parent processes spawning the application.
+- Startup scripts or shell wrappers.
+- Users authorized to invoke configuration-changing features.
 
-Một ứng dụng có thể chạy đúng khi được khởi động từ terminal của nhà phát triển nhưng có hành vi khác trong service manager hoặc container vì môi trường kế thừa khác nhau.
+An application may work properly when launched from a developer's terminal yet behave differently inside a service manager or container because the inherited environment differs.
 
-### 3.2. Không mặc định môi trường production là đáng tin
+### 3.2. Never assume production environments are inherently trusted
 
-Tên biến như APP_ENV=production chỉ là dữ liệu. Nếu người có quyền sửa deployment có thể đổi nó, ứng dụng không nên xem giá trị đó là bằng chứng về danh tính hoặc quyền quản trị.
+A variable such as `APP_ENV=production` is merely data. If someone with deployment modification access can change it, the application must not treat that value as proof of identity or administrative privilege.
 
-Tương tự, biến IS_ADMIN=true, TENANT_ID=..., USER_ROLE=admin hoặc TRUSTED_PROXY=true không thể thay thế cơ chế xác thực và authorization. Các giá trị này chỉ có thể dùng làm cấu hình khởi tạo trong phạm vi được quản trị và kiểm soát.
+Similarly, variables like `IS_ADMIN=true`, `TENANT_ID=...`, `USER_ROLE=admin`, or `TRUSTED_PROXY=true` cannot replace authentication and authorization mechanisms. Such values can serve only as startup configuration within a governed and controlled scope.
 
-### 3.3. Phân biệt cấu hình và dữ liệu của người dùng
+### 3.3. Separating configuration from user data
 
-Một số giá trị môi trường được quản trị viên thiết lập, nhưng sau đó có thể bị nối với dữ liệu người dùng. Ví dụ, biến UPLOAD_ROOT chứa thư mục gốc tin cậy, còn tên tệp đến từ request. Ứng dụng phải giữ ranh giới giữa hai nguồn: cấu hình root không được bị client ghi đè, và tên tệp không được phép chọn thư mục ngoài root.
+Some environment values are set by administrators yet subsequently combined with user data. For example, `UPLOAD_ROOT` holds a trusted root directory while file names arrive from requests. Applications must preserve the boundary between the two sources: root configuration must never be overridden by clients, and file names must never select directories outside the root.
 
-Nếu một biến môi trường được tạo từ dữ liệu của người dùng hoặc đối tác, nó vẫn mang mức tin cậy của nguồn ban đầu. Việc chuyển dữ liệu qua pipeline hoặc file cấu hình không tự làm dữ liệu trở nên đáng tin.
+If an environment variable is derived from user or partner data, it retains the trust level of its original source. Passing data through a pipeline or config file does not make it trusted.
 
-## 4. Quản lý cấu hình và thứ tự ưu tiên
+## 4. Configuration management and precedence
 
-Ứng dụng thường có nhiều nguồn cấu hình cùng lúc. Ví dụ, một giá trị có thể được định nghĩa trong file mặc định, file môi trường, biến môi trường, command-line argument và remote configuration.
+Applications typically combine multiple configuration sources simultaneously. For instance, a value may be defined in defaults, environment files, environment variables, command-line arguments, and remote configuration.
 
-Nếu thứ tự ưu tiên không rõ, một giá trị có thể bị ghi đè ngoài dự kiến.
+If precedence is unclear, a value can be overridden unexpectedly.
 
-### 4.1. Xác định precedence
+### 4.1. Define precedence
 
-Mỗi ứng dụng nên công bố thứ tự ưu tiên cấu hình, ví dụ:
+Every application should publish its configuration precedence order, for example:
 
-1. Giá trị mặc định an toàn trong ứng dụng.
-2. File cấu hình đã được quản lý và kiểm soát quyền.
-3. Biến môi trường của deployment.
-4. Tham số khởi chạy được phê duyệt.
-5. Remote configuration nếu có cơ chế xác thực và audit riêng.
+1. Safe in-application defaults.
+2. Managed, permission-controlled configuration files.
+3. Deployment environment variables.
+4. Approved startup arguments.
+5. Remote configuration if backed by dedicated authentication and auditing.
 
-Thứ tự thực tế có thể khác. Điều quan trọng là phải được tài liệu hóa, kiểm thử và hiển thị trong trạng thái cấu hình mà không tiết lộ secret.
+Actual order may vary. What matters is that it is documented, tested, and visible in configuration status without exposing secrets.
 
-### 4.2. Tránh fallback nguy hiểm
+### 4.2. Avoid dangerous fallbacks
 
-Nếu biến bắt buộc bị thiếu hoặc sai định dạng, ứng dụng nên dừng khởi động với thông báo an toàn thay vì âm thầm dùng giá trị mặc định yếu.
+If a mandatory variable is missing or malformed, the application should fail startup with a safe message instead of silently falling back to weak defaults.
 
-Ví dụ:
+Examples:
 
-- Không tự chuyển sang database production mặc định khi DATABASE_HOST bị thiếu.
-- Không tự bật debug mode khi APP_ENV không nhận diện được.
-- Không bỏ qua kiểm tra TLS khi CA bundle không đọc được.
-- Không cấp quyền rộng khi biến cấu hình role mapping không tồn tại.
-- Không dùng secret mẫu hoặc mật khẩu mặc định trong production.
+- Never default silently to a production database when `DATABASE_HOST` is missing.
+- Never automatically enable debug mode when `APP_ENV` is unrecognized.
+- Never skip TLS verification when the CA bundle cannot be read.
+- Never grant broad privileges when a role-mapping config variable is absent.
+- Never use sample secrets or default passwords in production.
 
-Fallback chỉ phù hợp khi giá trị mặc định an toàn, được công bố rõ và không làm thay đổi ranh giới bảo mật.
+Fallbacks are appropriate only when default values are safe, explicitly documented, and do not alter security boundaries.
 
-### 4.3. Kiểu dữ liệu và miền giá trị
+### 4.3. Data types and value domains
 
-Environment variable thường được truyền dưới dạng chuỗi. Ứng dụng cần parse và kiểm tra trước khi dùng:
+Environment variables are typically passed as strings. Applications must parse and validate them before use:
 
-- Boolean phải có quy ước rõ, tránh coi mọi chuỗi khác rỗng là true.
-- Số nguyên phải có giới hạn tối thiểu và tối đa.
-- URL phải kiểm tra scheme, host, port và path được phép.
-- Tên môi trường phải thuộc danh sách định nghĩa.
-- Đường dẫn phải được chuẩn hóa và giới hạn trong root tin cậy.
-- Danh sách scope hoặc role phải dùng allowlist.
-- Timeout và số worker cần có giới hạn chống cấu hình gây cạn tài nguyên.
+- Booleans must follow explicit rules; avoid treating any non-empty string as `true`.
+- Integers must enforce minimum and maximum bounds.
+- URLs must verify permitted schemes, hosts, ports, and paths.
+- Environment names must belong to a defined list.
+- Paths must be normalized and bounded within a trusted root.
+- Lists of scopes or roles must use allowlists.
+- Timeouts and worker counts need bounds preventing resource-exhaustion configs.
 
-Không nên dùng một chuỗi tùy ý để điều khiển cú pháp của một thành phần nhạy cảm.
+Never let an arbitrary string control the syntax of a sensitive component.
 
 ## 5. Environment variable poisoning
 
-Environment variable poisoning xảy ra khi kẻ tấn công có thể kiểm soát một hoặc nhiều biến môi trường và dùng chúng để thay đổi cách ứng dụng, runtime hoặc tiến trình con hoạt động.
+Environment variable poisoning occurs when an attacker can control one or more environment variables and use them to alter how the application, runtime, or child processes behave.
 
-Mức độ ảnh hưởng phụ thuộc vào quyền của người kiểm soát biến, cách tiến trình được khởi chạy và những biến mà runtime hoặc thư viện sử dụng.
+Impact depends on the privileges of the party controlling the variables, how processes are launched, and which variables the runtime or libraries inspect.
 
-### 5.1. PATH và lựa chọn executable
+### 5.1. PATH and executable selection
 
-Biến PATH ảnh hưởng đến nơi hệ thống tìm executable khi chương trình gọi một lệnh bằng tên thay vì đường dẫn đã xác định. Nếu PATH chứa thư mục không tin cậy hoặc thư mục có thể ghi bởi người dùng, tiến trình có thể gọi nhầm executable.
+`PATH` governs where the system searches for executables when a program invokes a command by name rather than explicit path. If `PATH` contains untrusted or user-writable directories, the process may execute the wrong binary.
 
-Biện pháp:
+Controls:
 
-- Dùng đường dẫn tuyệt đối tới executable đã được phê duyệt.
-- Nếu phải dùng PATH, tạo giá trị tối thiểu từ các thư mục quản trị tin cậy.
-- Không thêm thư mục upload, temporary hoặc working directory của người dùng vào PATH.
-- Kiểm tra quyền ghi của mọi thư mục trong PATH.
-- Không để dữ liệu request quyết định tên executable.
+- Use absolute paths to approved executables.
+- When `PATH` is required, construct a minimal value from trusted administrative directories.
+- Never include upload, temporary, or user working directories in `PATH`.
+- Check write permissions on every directory listed in `PATH`.
+- Never allow request data to choose executable names.
 
-### 5.2. Biến ảnh hưởng tới runtime và thư viện
+### 5.2. Variables affecting runtimes and libraries
 
-Một số biến môi trường có thể thay đổi cách runtime nạp module, thư viện hoặc tùy chọn khởi động. Ví dụ theo nền tảng và runtime:
+Certain environment variables can alter how runtimes load modules, libraries, or startup options. Examples by platform and runtime:
 
-| Biến | Ảnh hưởng có thể có | Rủi ro |
+| Variable | Potential effect | Risk |
 |---|---|---|
-| LD_PRELOAD | Nạp thư viện trước trên một số hệ Unix | Có thể thay đổi hành vi tiến trình |
-| DYLD_INSERT_LIBRARIES | Nạp thư viện động trên một số môi trường Apple | Có thể ảnh hưởng mã được nạp, tùy cơ chế bảo vệ hệ thống |
-| PYTHONPATH | Thay đổi vị trí tìm module Python | Có thể nạp module ngoài dự kiến |
-| NODE_OPTIONS | Thêm tùy chọn cho Node.js runtime | Có thể thay đổi hành vi khởi động hoặc debug |
-| JAVA_TOOL_OPTIONS | Cung cấp tùy chọn cho JVM | Có thể thay đổi cấu hình runtime |
-| RUBYOPT | Cung cấp tùy chọn khởi động Ruby | Có thể nạp hoặc cấu hình thành phần ngoài dự kiến |
+| `LD_PRELOAD` | Preloads shared libraries on some Unix systems | Can alter process behavior |
+| `DYLD_INSERT_LIBRARIES` | Loads dynamic libraries in some Apple environments | Can affect loaded code depending on OS protections |
+| `PYTHONPATH` | Changes Python module search paths | Can load unintended modules |
+| `NODE_OPTIONS` | Adds options for the Node.js runtime | Can alter startup or debug behavior |
+| `JAVA_TOOL_OPTIONS` | Supplies options to the JVM | Can alter runtime configuration |
+| `RUBYOPT` | Supplies Ruby startup options | Can load or configure unintended components |
 
-Danh sách này không có nghĩa mọi biến đều có thể bị khai thác trong mọi môi trường. Khả năng ảnh hưởng phụ thuộc runtime, phiên bản, quyền tiến trình và các cơ chế bảo vệ của hệ điều hành. Cần kiểm soát nguồn đặt biến và môi trường thực tế.
+This list does not imply every variable is exploitable in every environment. Actual impact depends on runtime, version, process privileges, and OS protections. Always control variable sources and verify the target environment.
 
-### 5.3. Biến proxy và chứng thư
+### 5.3. Proxy and certificate variables
 
-Các biến HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY hoặc biến chỉ định CA bundle có thể thay đổi đường đi của traffic và cách ứng dụng xác minh TLS.
+Variables such as `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, or CA bundle pointers can alter traffic routing and how the application verifies TLS.
 
-Nếu bị sửa, request có thể đi qua proxy không được phép hoặc bỏ qua proxy kiểm soát. Cấu hình CA không tin cậy có thể làm ứng dụng chấp nhận chứng thư không mong muốn hoặc không kết nối được dịch vụ.
+If altered, requests may traverse unauthorized proxies or bypass inspecting proxies. Untrusted CA configurations can cause applications to accept unwanted certificates or fail service connections.
 
-Biện pháp:
+Controls:
 
-- Quản lý proxy và CA từ nguồn triển khai có kiểm soát.
-- Kiểm tra host và scheme của endpoint quan trọng.
-- Không tắt xác minh TLS để xử lý lỗi chứng thư.
-- Giới hạn NO_PROXY theo danh sách rõ ràng.
-- Theo dõi thay đổi cấu hình outbound.
+- Manage proxy and CA settings from controlled deployment sources.
+- Verify host and scheme of critical endpoints.
+- Never disable TLS verification to work around certificate errors.
+- Scope `NO_PROXY` to an explicit list.
+- Monitor outbound configuration changes.
 
-### 5.4. Biến thư mục và tệp tạm
+### 5.4. Directory and temporary file variables
 
-HOME, TMPDIR, TEMP, TMP và các biến tương tự có thể ảnh hưởng đến nơi ứng dụng lưu cấu hình, cache hoặc tệp tạm.
+`HOME`, `TMPDIR`, `TEMP`, `TMP`, and similar variables can determine where an application stores configs, caches, or temporary files.
 
-Nếu thư mục được chọn có quyền quá rộng, bị người dùng khác ghi hoặc nằm trên filesystem không tin cậy, ứng dụng có thể đọc nhầm, ghi đè hoặc thực thi tệp ngoài dự kiến. Cần dùng thư mục tạm riêng, quyền hạn chế và API tạo tệp an toàn.
+If the selected directory has overly broad permissions, is writable by other users, or sits on an untrusted filesystem, the application may read wrong files, overwrite files, or execute unintended artifacts. Use dedicated temporary directories, restricted permissions, and safe file-creation APIs.
 
-## 6. Shell và tiến trình con
+## 6. Shells and child processes
 
-Một ứng dụng có thể gọi chương trình bên ngoài để xử lý ảnh, nén tệp, tạo báo cáo hoặc chạy tác vụ quản trị. Khi tạo tiến trình con, môi trường của tiến trình cha thường được kế thừa.
+An application may invoke external programs to process images, compress files, generate reports, or run administrative tasks. When spawning a child process, the parent environment is normally inherited.
 
-### 6.1. Rủi ro kế thừa toàn bộ môi trường
+### 6.1. Risk of inheriting the entire environment
 
-Nếu ứng dụng nhận nhiều biến môi trường không cần thiết rồi truyền nguyên môi trường đó cho tiến trình con, tiến trình con có thể nhận:
+If an application receives many unnecessary environment variables and passes the full environment to child processes, children may receive:
 
-- Credential database hoặc cloud.
-- Proxy hoặc CA configuration.
-- Biến runtime ảnh hưởng đến nạp module.
-- Đường dẫn thư mục tạm hoặc executable.
-- Thông tin tenant hoặc môi trường không liên quan.
+- Database or cloud credentials.
+- Proxy or CA configurations.
+- Runtime variables affecting module loading.
+- Temporary or executable directory paths.
+- Unrelated tenant or environment details.
 
-Tiến trình con có thể có mã nguồn, thư viện hoặc quyền khác với tiến trình cha. Không nên truyền toàn bộ môi trường một cách mặc định.
+Child processes may run different code, libraries, or privileges than the parent. Never pass the entire environment by default.
 
-### 6.2. Dùng danh sách môi trường tối thiểu
+### 6.2. Use a minimal environment allowlist
 
-Khi khởi chạy tiến trình con:
+When spawning a child process:
 
-- Chọn executable đã được phê duyệt bằng đường dẫn tuyệt đối.
-- Truyền một allowlist biến môi trường cần thiết.
-- Loại bỏ secret và biến runtime không liên quan.
-- Đặt working directory cố định, có quyền phù hợp.
-- Truyền dữ liệu qua argument hoặc stdin theo API an toàn.
-- Không ghép dữ liệu người dùng vào chuỗi lệnh shell.
-- Giới hạn thời gian, CPU, bộ nhớ và quyền của tiến trình con.
+- Specify an approved executable by absolute path.
+- Pass an allowlist of only required environment variables.
+- Strip secrets and unrelated runtime variables.
+- Set a fixed working directory with appropriate permissions.
+- Pass data via arguments or stdin using safe APIs.
+- Never concatenate user data into shell command strings.
+- Restrict child process timeout, CPU, memory, and privileges.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 child_environment = {
@@ -258,160 +258,160 @@ spawn(
 )
 ~~~
 
-Đây là minh họa thiết kế. Tên biến, đường dẫn và API thực tế phụ thuộc nền tảng. Điều quan trọng là chọn executable, argument, working directory và environment một cách tường minh.
+This is a design illustration. Exact variable names, paths, and APIs depend on the platform. The key principle is specifying executable, arguments, working directory, and environment explicitly.
 
-### 6.3. Shell expansion và command injection
+### 6.3. Shell expansion and command injection
 
-Giá trị môi trường có thể được mở rộng bởi shell hoặc script khởi động. Nếu script ghép biến vào câu lệnh mà không xử lý đúng, ký tự đặc biệt có thể bị diễn giải như cú pháp shell.
+Environment values can be expanded by shells or startup scripts. If a script interpolates variables into commands without proper handling, special characters can be interpreted as shell syntax.
 
-Biện pháp:
+Controls:
 
-- Tránh gọi shell nếu có API tạo tiến trình trực tiếp.
-- Truyền từng argument riêng biệt.
-- Không dùng eval hoặc cơ chế thực thi chuỗi lệnh được tạo động.
-- Dùng allowlist cho lựa chọn chương trình và chế độ.
-- Không xem việc quote một chuỗi là thay thế cho thiết kế argument an toàn.
-- Rà soát script entrypoint và wrapper khởi động.
+- Avoid invoking shells when direct process-creation APIs exist.
+- Pass individual arguments separately.
+- Never use `eval` or mechanisms executing dynamically constructed command strings.
+- Use allowlists for program and mode selections.
+- Never treat quoting a string as a substitute for safe argument design.
+- Audit entrypoint scripts and startup wrappers.
 
-## 7. Secret trong environment
+## 7. Secrets in the environment
 
-Nhiều nền tảng hỗ trợ inject secret dưới dạng environment variable. Cách này thuận tiện nhưng không bảo đảm secret được giữ bí mật trong mọi tình huống.
+Many platforms inject secrets as environment variables. While convenient, this does not guarantee secrets remain confidential in all scenarios.
 
-### 7.1. Những nơi secret có thể bị lộ
+### 7.1. Where secrets can leak
 
-- Log ứng dụng hoặc log khởi động.
-- Debug endpoint và trang hiển thị environment.
-- Process inspection hoặc công cụ chẩn đoán.
-- Crash dump, core dump và memory dump.
-- CI/CD job log và artifact.
-- Container inspect hoặc quyền exec của người có quyền quản trị.
-- Child process kế thừa môi trường.
-- Telemetry, error reporting hoặc support bundle.
-- File cấu hình được tạo từ biến môi trường.
+- Application logs or startup logs.
+- Debug endpoints and environment-inspection pages.
+- Process inspection or diagnostic tools.
+- Crash dumps, core dumps, and memory dumps.
+- CI/CD job logs and artifacts.
+- Container `inspect` or `exec` privileges held by administrators.
+- Child processes inheriting the environment.
+- Telemetry, error reporting, or support bundles.
+- Configuration files generated from environment variables.
 
-Khả năng đọc môi trường tiến trình phụ thuộc hệ điều hành, user, container boundary và quyền quản trị. Không nên giả định mọi người dùng đều đọc được, nhưng cũng không nên xem process environment là kho secret chuyên dụng.
+Ability to read process environments depends on the OS, user, container boundary, and administrative privileges. You should not assume every user can read them, nor should you treat process environments as dedicated secret vaults.
 
-### 7.2. Nguyên tắc quản lý secret
+### 7.2. Secret management principles
 
-- Ưu tiên workload identity hoặc secret manager cấp credential ngắn hạn.
-- Chỉ inject secret vào tiến trình thực sự cần.
-- Tách secret theo ứng dụng, môi trường và quyền.
-- Không commit secret vào source code, image hoặc file cấu hình công khai.
-- Không in toàn bộ environment trong log hoặc lỗi.
-- Giới hạn quyền truy cập process, container và debug tooling.
-- Xoay vòng secret và có quy trình thu hồi khẩn cấp.
-- Xóa hoặc vô hiệu secret khi workload ngừng hoạt động.
+- Prefer workload identities or secret managers issuing short-lived credentials.
+- Inject secrets only into processes that genuinely need them.
+- Isolate secrets by application, environment, and privilege.
+- Never commit secrets to source code, images, or public config files.
+- Never print entire environments in logs or error messages.
+- Restrict access to processes, containers, and debug tooling.
+- Rotate secrets and maintain emergency revocation procedures.
+- Delete or disable secrets when workloads are decommissioned.
 
-### 7.3. Secret file và secret manager
+### 7.3. Secret files and secret managers
 
-Một số nền tảng có thể mount secret vào file với quyền đọc hạn chế hoặc cho ứng dụng lấy secret qua API của secret manager. Cách này có thể giảm việc secret xuất hiện trong process environment hoặc command line, nhưng vẫn cần bảo vệ file, volume, API credential và memory khi ứng dụng sử dụng secret.
+Some platforms mount secrets as restricted-read files or let apps fetch secrets via a secret manager API. This reduces secret exposure in process environments or command lines, though files, volumes, API credentials, and memory still require protection while secrets are in use.
 
-Không có một cách lưu secret phù hợp cho mọi hệ thống. Hãy chọn theo threat model, khả năng rotation, audit, giới hạn truy cập và cách ứng dụng thực sự tiêu thụ credential.
+No single secret storage pattern fits every system. Choose based on threat model, rotation capability, auditing, access boundaries, and how the application actually consumes credentials.
 
-## 8. Environment input trong container và orchestrator
+## 8. Environment input in containers and orchestrators
 
-Container và orchestrator giúp triển khai nhất quán nhưng tạo thêm lớp cấu hình và quyền quản trị.
+Containers and orchestrators streamline deployment consistency while introducing additional configuration and privilege layers.
 
-### 8.1. Docker và container runtime
+### 8.1. Docker and container runtimes
 
-Environment có thể được truyền khi tạo container, khai báo trong image hoặc thiết lập qua entrypoint. Giá trị có thể bị override khi chạy container.
+Environments can be passed at container creation, baked into images, or set via entrypoints. Values can also be overridden at runtime.
 
-Rủi ro cần xem xét:
+Risks to consider:
 
-- Secret được đặt trực tiếp trong Dockerfile hoặc image layer.
-- Giá trị nhạy cảm được ghi vào build log.
-- Người có quyền inspect hoặc exec container có thể xem cấu hình.
-- Container chạy với quyền quá rộng hoặc mount host filesystem.
-- Entrypoint shell truyền toàn bộ môi trường cho child process.
-- Một biến cấu hình sai khiến ứng dụng lắng nghe trên interface hoặc cổng không mong muốn.
+- Secrets placed directly inside Dockerfiles or image layers.
+- Sensitive values printed into build logs.
+- Users with container `inspect` or `exec` rights viewing configurations.
+- Containers running with overly broad privileges or mounting host filesystems.
+- Shell entrypoints passing the entire environment to child processes.
+- A misconfigured variable causing the app to bind an unintended interface or port.
 
-Nên dùng image không chứa secret, cấu hình runtime từ nguồn quản lý, user không đặc quyền, filesystem read-only khi phù hợp và mount tối thiểu.
+Use secret-free images, managed runtime configuration, non-privileged users, read-only filesystems when suitable, and minimal mounts.
 
 ### 8.2. Kubernetes
 
-Kubernetes có thể đưa cấu hình vào container qua environment variable, ConfigMap, Secret, Downward API hoặc volume mount.
+Kubernetes can inject configuration into containers via environment variables, `ConfigMap`, `Secret`, Downward API, or volume mounts.
 
-Các điểm cần rà soát:
+Items to review:
 
-- RBAC: ai có thể đọc hoặc sửa ConfigMap, Secret và Pod specification?
-- Namespace: workload có thể truy cập secret của namespace khác không?
-- Service account: token có được mount khi workload không cần không?
-- Admission policy: có chặn cấu hình đặc quyền hoặc image không được phép không?
-- Secret encryption: dữ liệu secret có được bảo vệ ở nơi lưu trữ theo cấu hình cluster không?
-- Pod access: ai có quyền exec vào container hoặc tạo ephemeral container?
-- Rollout: thay đổi ConfigMap hoặc Secret có làm ứng dụng nạp lại giá trị không?
-- Logging: init container và entrypoint có in giá trị nhạy cảm không?
+- RBAC: who can read or modify `ConfigMap`, `Secret`, and Pod specifications?
+- Namespaces: can workloads access secrets in other namespaces?
+- Service accounts: are tokens mounted when workloads do not need them?
+- Admission policies: do they block privileged configurations or unapproved images?
+- Secret encryption: is secret data encrypted at rest per cluster configuration?
+- Pod access: who can `exec` into containers or spin up ephemeral containers?
+- Rollouts: do `ConfigMap` or `Secret` updates cause applications to reload values cleanly?
+- Logging: do init containers and entrypoints print sensitive values?
 
-Kubernetes Secret không tự động giải quyết mọi vấn đề quản lý secret. Cần kiểm soát quyền đọc, encryption at rest, audit, rotation và quyền của workload.
+Kubernetes `Secret` objects do not automatically solve secret management. You must still control read permissions, encryption at rest, auditing, rotation, and workload privileges.
 
-### 8.3. Serverless và managed runtime
+### 8.3. Serverless and managed runtimes
 
-Nền tảng serverless thường cung cấp biến môi trường cho function hoặc service. Người có quyền quản trị function có thể thay đổi cấu hình và đôi khi đọc được giá trị đã thiết lập.
+Serverless platforms typically provide environment variables for functions or services. Administrators managing functions can modify configurations and sometimes read configured values.
 
-Nên tách quyền deploy, quyền chỉnh cấu hình và quyền xem secret; giới hạn function role; tránh chia sẻ một bộ secret rộng giữa nhiều function; và theo dõi thay đổi cấu hình.
+Separate deployment rights, configuration editing rights, and secret viewing rights; scope function roles; avoid sharing one broad set of secrets across many functions; and monitor configuration changes.
 
-## 9. Environment input trong CI/CD
+## 9. Environment input in CI/CD
 
-Pipeline có thể cung cấp token registry, cloud credential, signing key, deploy key và nhiều biến điều khiển quá trình build hoặc release. Đây là một phần nhạy cảm của attack surface.
+Pipelines may provide registry tokens, cloud credentials, signing keys, deploy keys, and variables steering build or release stages. This is a sensitive part of the attack surface.
 
-### 9.1. Rủi ro từ pipeline
+### 9.1. Pipeline risks
 
-- Workflow của pull request không tin cậy có thể tiếp cận secret nếu policy cấp quyền sai.
-- Build script có thể in biến môi trường ra log.
-- Runner dùng chung có thể để lại dữ liệu giữa các job.
-- Artifact hoặc cache có thể chứa file cấu hình đã được render với secret.
-- Biến môi trường từ branch hoặc tag có thể thay đổi target deploy.
-- Token pipeline có thể có quyền rộng hoặc thời hạn dài.
+- Untrusted pull request workflows accessing secrets if grant policies are misconfigured.
+- Build scripts printing environment variables to logs.
+- Shared runners leaving residual data across jobs.
+- Artifacts or caches containing config files rendered with secrets.
+- Branch or tag environment variables altering deployment targets.
+- Pipeline tokens having overly broad permissions or long lifetimes.
 
-### 9.2. Kiểm soát pipeline
+### 9.2. Pipeline controls
 
-- Tách job chạy mã không tin cậy khỏi job có secret production.
-- Dùng runner cô lập hoặc ephemeral cho công việc nhạy cảm.
-- Cấp quyền theo job và thời gian ngắn nhất có thể.
-- Dùng OIDC/workload identity để lấy credential ngắn hạn khi nền tảng hỗ trợ.
-- Mask log chỉ là lớp hỗ trợ; không in secret ngay từ đầu.
-- Không đưa secret vào artifact, cache hoặc image.
-- Bắt buộc phê duyệt cho deployment production và thay đổi trust.
-- Kiểm soát nguồn của script build và action/plugin được gọi.
-- Audit thay đổi environment, variable group và protected environment.
+- Isolate jobs running untrusted code from jobs holding production secrets.
+- Use isolated or ephemeral runners for sensitive work.
+- Grant per-job permissions with the shortest viable lifetimes.
+- Use OIDC/workload identity to obtain short-lived credentials where supported.
+- Treat log masking as defense in depth; avoid printing secrets in the first place.
+- Never embed secrets inside artifacts, caches, or images.
+- Require approvals for production deployments and trust changes.
+- Control sources of build scripts and invoked actions/plugins.
+- Audit changes to environments, variable groups, and protected environments.
 
-## 10. Cấu hình không được dùng làm authorization
+## 10. Configuration must never serve as authorization
 
-Environment input có thể quyết định ứng dụng kết nối hoặc khởi động ra sao, nhưng không nên thay thế quyết định quyền của từng request.
+Environment input can decide how an application connects or boots, but should never replace per-request permission checks.
 
-Ví dụ, các biến sau không phải bằng chứng authorization:
+For example, variables like these are not authorization proof:
 
-- DEFAULT_ROLE=admin.
-- IS_TRUSTED=true.
-- CURRENT_TENANT=tenant-a.
-- DISABLE_AUTH=true.
-- INTERNAL_REQUEST=true.
+- `DEFAULT_ROLE=admin`.
+- `IS_TRUSTED=true`.
+- `CURRENT_TENANT=tenant-a`.
+- `DISABLE_AUTH=true`.
+- `INTERNAL_REQUEST=true`.
 
-Nếu cấu hình cho phép tắt authentication hoặc bật chế độ debug, cần giới hạn ai có quyền thay đổi và bảo đảm chế độ đó không thể được bật bởi request bên ngoài.
+If configuration allows disabling authentication or enabling debug mode, restrict who can change it and ensure external requests can never toggle those modes.
 
-Quyền truy cập nên được xác định từ danh tính đã xác thực, claims hoặc policy có nguồn tin cậy, membership hiện tại và quyền trên tài nguyên. Environment chỉ có thể thiết lập policy hoặc mapping khởi tạo trong một phạm vi quản trị rõ ràng.
+Access permissions should come from authenticated identities, trusted-source claims or policies, current memberships, and resource permissions. Environments can only establish initial policies or mappings within an explicit governance boundary.
 
-## 11. Thiết kế cấu hình an toàn
+## 11. Designing secure configuration
 
-### 11.1. Có schema cấu hình
+### 11.1. Maintain a configuration schema
 
-Định nghĩa cho mỗi biến:
+Define for every variable:
 
-- Tên và mục đích.
-- Kiểu dữ liệu.
-- Có bắt buộc hay không.
-- Giá trị mặc định an toàn.
-- Miền giá trị hoặc allowlist.
-- Mức độ nhạy cảm.
-- Nguồn được phép thiết lập.
-- Thành phần tiêu thụ.
-- Owner và quy trình thay đổi.
+- Name and purpose.
+- Data type.
+- Whether required.
+- Safe default value.
+- Value domain or allowlist.
+- Sensitivity classification.
+- Authorized setting sources.
+- Consuming components.
+- Owner and change workflow.
 
-### 11.2. Validate khi khởi động
+### 11.2. Validate on startup
 
-Nên parse và kiểm tra toàn bộ cấu hình quan trọng trước khi mở cổng hoặc nhận request. Nếu cấu hình không hợp lệ, ứng dụng nên dừng với thông báo chỉ ra tên biến và loại lỗi, không in giá trị nhạy cảm.
+Parse and verify all critical configuration before opening ports or accepting requests. If configuration is invalid, fail startup with a message identifying the variable name and error type without printing sensitive values.
 
-Ví dụ:
+Examples:
 
 ~~~text
 APP_ENV must be one of: development, staging, production
@@ -421,173 +421,173 @@ UPLOAD_ROOT must resolve within the configured storage boundary
 APP_DEBUG must be disabled in production
 ~~~
 
-Thông báo lỗi không nên chứa password, token, private key hoặc toàn bộ connection string.
+Error messages must never contain passwords, tokens, private keys, or full connection strings.
 
-### 11.3. Cấu hình bất biến trong vòng đời tiến trình
+### 11.3. Keep configuration immutable over the process lifetime
 
-Nếu có thể, đọc cấu hình một lần khi khởi động và coi nó là bất biến trong vòng đời tiến trình. Nếu cần cập nhật runtime, dùng cơ chế có xác thực, audit, version và quy trình rollback.
+Whenever possible, read configuration once at startup and treat it as immutable for the life of the process. If runtime updates are required, use authenticated, audited, versioned mechanisms with rollback procedures.
 
-Tránh để một phần hệ thống đọc lại biến môi trường trong lúc chạy còn phần khác dùng giá trị cũ, vì điều này có thể tạo trạng thái không nhất quán.
+Avoid having one part of a system re-read environment variables at runtime while another part holds stale values, as this can create inconsistent state.
 
-### 11.4. Tách cấu hình khỏi secret
+### 11.4. Separate configuration from secrets
 
-Không lưu mọi thứ trong một file hoặc một nhóm biến. Cấu hình thông thường và secret có yêu cầu quyền truy cập khác nhau. Tham chiếu secret theo định danh, lấy giá trị qua kênh được bảo vệ và chỉ giữ trong bộ nhớ khi cần.
+Do not store everything in one file or variable group. Ordinary configuration and secrets have different access requirements. Reference secrets by identifier, fetch values over protected channels, and retain them in memory only as needed.
 
-## 12. Inventory cho environment input
+## 12. Inventory for environment input
 
-Một inventory tốt nối được nguồn cấu hình với tiến trình và hành vi mà nó điều khiển.
+A strong inventory links configuration sources to processes and the behaviors they govern.
 
-Các trường nên ghi nhận:
+Fields to record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Variable/config key | Tên biến hoặc khóa cấu hình |
-| Description | Mục đích sử dụng |
-| Source | CI/CD, orchestrator, secret manager, host hoặc file |
-| Trust owner | Nhóm hoặc principal có quyền thay đổi |
-| Data type | Boolean, integer, URL, path, list hoặc secret reference |
-| Sensitivity | Public, internal, confidential hoặc secret |
-| Required/default | Có bắt buộc và mặc định là gì |
-| Validation | Schema, allowlist, range và normalization |
-| Consumer | Process, library, worker hoặc child process |
-| Security impact | Endpoint, identity, filesystem, network hoặc feature |
-| Propagation | Có được truyền sang child process/container không |
-| Rotation/update | Cách thay đổi và thu hồi |
-| Audit | Log thay đổi và bằng chứng |
-| Owner/review | Nhóm chịu trách nhiệm và ngày rà soát |
+| Variable/config key | Variable name or configuration key |
+| Description | Intended purpose |
+| Source | CI/CD, orchestrator, secret manager, host, or file |
+| Trust owner | Team or principal authorized to modify |
+| Data type | Boolean, integer, URL, path, list, or secret reference |
+| Sensitivity | Public, internal, confidential, or secret |
+| Required/default | Mandatory status and default value |
+| Validation | Schema, allowlist, range, and normalization |
+| Consumer | Process, library, worker, or child process |
+| Security impact | Endpoint, identity, filesystem, network, or feature |
+| Propagation | Whether inherited by child processes/containers |
+| Rotation/update | How changed and revoked |
+| Audit | Change logs and evidence |
+| Owner/review | Accountable team and review date |
 
-Ví dụ:
+Example:
 
-| Key | Nguồn | Consumer | Tác động | Kiểm soát |
+| Key | Source | Consumer | Impact | Controls |
 |---|---|---|---|---|
-| APP_ENV | Deployment | Application startup | Chọn profile cấu hình | Allowlist và audit |
-| DATABASE_HOST | Deployment config | Database client | Đích kết nối | Host allowlist và TLS |
-| DATABASE_SECRET_REF | Secret manager | Database client | Credential truy cập dữ liệu | Workload identity và rotation |
-| UPLOAD_ROOT | Runtime config | File service | Vùng đọc/ghi tệp | Root cố định và containment |
-| HTTPS_PROXY | Platform config | HTTP client | Đường đi outbound | Proxy được phê duyệt và audit |
-| PATH | Process launcher | Runtime / child process | Tìm executable | Giá trị tối thiểu, thư mục không ghi được |
-| PYTHONPATH | Runtime launcher | Python process | Tìm module | Không nhận từ nguồn không tin cậy |
+| `APP_ENV` | Deployment | Application startup | Selects configuration profile | Allowlist and auditing |
+| `DATABASE_HOST` | Deployment config | Database client | Connection destination | Host allowlist and TLS |
+| `DATABASE_SECRET_REF` | Secret manager | Database client | Data-access credential | Workload identity and rotation |
+| `UPLOAD_ROOT` | Runtime config | File service | File read/write zone | Fixed root and containment |
+| `HTTPS_PROXY` | Platform config | HTTP client | Outbound traffic path | Approved proxy and auditing |
+| `PATH` | Process launcher | Runtime / child process | Executable lookup | Minimal value, non-writable directories |
+| `PYTHONPATH` | Runtime launcher | Python process | Module lookup | Never accept from untrusted sources |
 
-Không đưa giá trị secret vào inventory. Ghi tham chiếu tới secret manager, owner và chính sách truy cập.
+Never record secret values in the inventory. Record references to the secret manager, owners, and access policies.
 
-## 13. Kiểm thử environment input
+## 13. Testing environment input
 
-Kiểm thử cần bao phủ cả giá trị hợp lệ, thiếu, sai kiểu, vượt giới hạn và bị thay đổi từ nguồn triển khai.
+Testing must cover valid values, missing values, wrong types, out-of-range values, and tampering via deployment sources.
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test matrix
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| Missing config | Biến bắt buộc không tồn tại | Khởi động thất bại an toàn |
-| Type validation | Boolean hoặc integer sai định dạng | Từ chối, không tự diễn giải mơ hồ |
-| Range | Port, timeout hoặc worker vượt giới hạn | Từ chối hoặc áp dụng giới hạn đã định |
-| URL | Scheme hoặc host ngoài allowlist | Không kết nối |
-| Path | Root nằm ngoài storage boundary | Từ chối cấu hình |
-| Precedence | Nhiều nguồn định nghĩa cùng key | Nguồn ưu tiên đúng tài liệu |
-| Debug | Debug bật ở production | Khởi động thất bại hoặc chặn theo policy |
-| Secret | Secret bị thiếu hoặc hết hạn | Không dùng credential mặc định |
-| Child process | Environment cha có biến không cần thiết | Child chỉ nhận allowlist |
-| PATH | Có thư mục không tin cậy trong PATH | Không gọi executable từ thư mục đó |
-| Runtime options | Biến runtime ngoài allowlist | Bị loại bỏ hoặc khởi động thất bại |
-| Proxy/TLS | Proxy hoặc CA bị thay đổi | Phát hiện và không hạ mức xác minh TLS |
-| Container | Người không có quyền sửa config/secret | RBAC từ chối |
-| CI/CD | Pull request không tin cậy yêu cầu secret production | Không cấp secret |
-| Logging | Khởi động lỗi khi secret có mặt | Log không chứa giá trị secret |
-| Reload | Config thay đổi giữa runtime | Chỉ áp dụng qua cơ chế được kiểm soát |
+| Missing config | Mandatory variable absent | Startup fails safely |
+| Type validation | Malformed boolean or integer | Rejected without ambiguous coercion |
+| Range | Port, timeout, or worker count exceeds bounds | Rejected or capped per spec |
+| URL | Scheme or host outside allowlist | Refuses connection |
+| Path | Root resolves outside storage boundary | Configuration rejected |
+| Precedence | Multiple sources define the same key | Precedence matches documentation |
+| Debug | Debug enabled in production | Startup fails or blocked per policy |
+| Secret | Secret missing or expired | No fallback to default credentials |
+| Child process | Parent environment holds extraneous variables | Child receives allowlist only |
+| `PATH` | Untrusted directory present in `PATH` | Does not invoke executable from that directory |
+| Runtime options | Runtime variable outside allowlist | Stripped or startup fails |
+| Proxy/TLS | Proxy or CA altered | Detected and TLS verification never downgraded |
+| Container | Unauthorized user edits config/secret | RBAC denies |
+| CI/CD | Untrusted pull request requests production secret | Secret withheld |
+| Logging | Startup fails while secret is present | Logs contain no secret values |
+| Reload | Config changes mid-runtime | Applied only through controlled mechanism |
 
-### 13.2. Kiểm thử tiến trình con
+### 13.2. Child process testing
 
-Tạo một tiến trình thử nghiệm chỉ ghi lại tên các biến được nhận, không ghi giá trị nhạy cảm. Xác minh child process chỉ nhận allowlist và không kế thừa credential hoặc biến runtime không cần thiết.
+Create a test process that logs only the names of received environment variables without printing sensitive values. Verify child processes receive only the allowlist and do not inherit credentials or unnecessary runtime variables.
 
-### 13.3. Kiểm thử cấu hình triển khai
+### 13.3. Deployment configuration testing
 
-Rà soát manifest, task definition, service unit, pipeline và secret reference. Xác minh người có quyền thay đổi cấu hình đã được giới hạn và mọi thay đổi quan trọng có audit.
+Review manifests, task definitions, service units, pipelines, and secret references. Verify configuration edit rights are restricted and critical changes generate audit logs.
 
-## 14. Logging và giám sát
+## 14. Logging and monitoring
 
-Không nên ghi toàn bộ environment để hỗ trợ debug. Log chỉ nên thể hiện trạng thái cấu hình cần thiết và che giá trị nhạy cảm.
+Never dump the entire environment for debugging. Logs should reflect only necessary configuration state while masking sensitive values.
 
-Nên ghi:
+Log:
 
-- Tên ứng dụng, phiên bản và environment đã được xác nhận.
-- Configuration version hoặc deployment revision.
-- Tên biến bị thiếu hoặc sai kiểu, không ghi giá trị secret.
-- Nguồn cấu hình hoặc identity đã thay đổi cấu hình.
-- Thay đổi endpoint, proxy, trust, debug hoặc storage root.
-- Sự kiện secret được cấp, rotation hoặc thu hồi.
-- Process tạo child process và nhóm biến được truyền theo policy.
-- Kết quả validation và lý do từ chối ở dạng an toàn.
+- Verified application name, version, and environment.
+- Configuration version or deployment revision.
+- Names of missing or mis-typed variables without secret values.
+- Configuration source or identity that modified settings.
+- Changes to endpoints, proxies, trust anchors, debug mode, or storage roots.
+- Secret issuance, rotation, or revocation events.
+- Processes spawning child processes and the variable groups passed per policy.
+- Validation outcomes and safe rejection reasons.
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- APP_DEBUG hoặc chế độ tương đương được bật ngoài kế hoạch.
-- Database, proxy hoặc endpoint outbound thay đổi bất thường.
-- PATH hoặc runtime options thay đổi ngoài deployment đã duyệt.
-- Secret được truy cập từ workload hoặc pipeline không thuộc owner.
-- Một process mới nhận quyền hoặc biến môi trường nhạy cảm.
-- CI/CD variable group hoặc protected environment bị thay đổi.
-- Container hoặc function được tạo với cấu hình khác baseline.
-- Secret xuất hiện trong log, artifact hoặc crash report.
+- `APP_DEBUG` or equivalent modes enabled unexpectedly.
+- Unusual changes to databases, proxies, or outbound endpoints.
+- `PATH` or runtime options modified outside approved deployments.
+- Secrets accessed by workloads or pipelines outside the owning team.
+- A new process receiving sensitive privileges or environment variables.
+- CI/CD variable groups or protected environments altered.
+- Containers or functions created with configurations differing from baseline.
+- Secrets appearing in logs, artifacts, or crash reports.
 
-## 15. Xử lý sự cố environment input
+## 15. Incident handling for environment input
 
-Khi phát hiện cấu hình môi trường bị sửa hoặc secret bị lộ:
+When tampered environment config or leaked secrets are detected:
 
-1. Xác định workload, process, deployment revision và nguồn cấu hình liên quan.
-2. Xác định ai hoặc principal nào có thể đặt biến và thời điểm thay đổi.
-3. So sánh cấu hình hiện tại với baseline đã được phê duyệt.
-4. Xác định biến ảnh hưởng tới identity, network, filesystem, runtime hoặc child process.
-5. Nếu secret có dấu hiệu bị lộ, thu hồi và rotation theo quy trình.
-6. Nếu endpoint hoặc proxy bị thay đổi, xác minh traffic đã đi tới đâu.
-7. Kiểm tra child process, module, executable và thư mục mà ứng dụng đã sử dụng.
-8. Khôi phục cấu hình đã xác minh và redeploy khi cần.
-9. Kiểm tra log, artifact, dump và hệ thống chẩn đoán có chứa secret không.
-10. Xác minh quyền thay đổi cấu hình và pipeline đã được thu hẹp.
-11. Cập nhật inventory, owner, bằng chứng và hành động phòng ngừa.
+1. Identify affected workloads, processes, deployment revisions, and config sources.
+2. Identify who or which principal could set variables and when the change occurred.
+3. Compare current configuration against the approved baseline.
+4. Identify variables affecting identity, networking, filesystem, runtime, or child processes.
+5. If secrets show signs of exposure, revoke and rotate them per procedure.
+6. If endpoints or proxies were altered, determine where traffic was routed.
+7. Inspect child processes, modules, executables, and directories used by the application.
+8. Restore verified configurations and redeploy as needed.
+9. Check logs, artifacts, dumps, and diagnostic systems for secret exposure.
+10. Confirm configuration and pipeline modification permissions have been tightened.
+11. Update inventory, owners, evidence, and preventive actions.
 
-Không chỉ sửa lại biến bị sai. Cần xác định đường nào cho phép thay đổi, liệu credential đã bị sử dụng hay chưa và có bản sao secret ở nơi khác không.
+Do not merely revert the wrong variable. Determine which path allowed the change, whether credentials were used, and whether copies of secrets exist elsewhere.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-- **Coi biến môi trường là đáng tin:** không xác định ai có thể đặt hoặc kế thừa biến.
-- **Lưu secret trực tiếp trong environment:** bỏ qua log, process inspection, dump và child process.
-- **Truyền toàn bộ environment cho tiến trình con:** làm lộ credential và cấu hình không cần thiết.
-- **Dùng biến môi trường để cấp quyền:** biến role hoặc tenant trở thành nguồn authorization không đáng tin.
-- **Không kiểm tra kiểu và miền giá trị:** giá trị sai làm thay đổi endpoint, timeout hoặc tài nguyên.
-- **Fallback sang cấu hình yếu:** ứng dụng vẫn chạy với secret mặc định hoặc debug mode.
-- **Tin PATH và thư mục tạm:** executable hoặc tệp có thể bị thay thế.
-- **Không kiểm soát runtime options:** module hoặc tùy chọn khởi động ngoài dự kiến được nạp.
-- **In toàn bộ environment khi debug:** tạo bản sao secret trong log.
-- **Dùng một bộ secret cho nhiều workload:** khó giới hạn và thu hồi khi một workload bị xâm phạm.
-- **Coi ConfigMap/Secret là an toàn mặc định:** bỏ qua RBAC, encryption, audit và quyền exec.
-- **Không audit CI/CD variable:** pipeline có thể thay đổi môi trường deploy mà không được phát hiện.
+- **Treating environment variables as inherently trusted:** failing to identify who can set or inherit variables.
+- **Storing secrets directly in the environment:** overlooking logs, process inspection, dumps, and child processes.
+- **Passing the full environment to child processes:** leaking credentials and unneeded config.
+- **Using environment variables to grant permissions:** turning roles or tenants into untrusted authorization sources.
+- **Skipping type and domain validation:** invalid values alter endpoints, timeouts, or resources.
+- **Falling back to weak configurations:** applications continuing with default secrets or debug mode.
+- **Trusting `PATH` and temporary directories:** executables or files may be substituted.
+- **Leaving runtime options uncontrolled:** unintended modules or startup flags get loaded.
+- **Printing the entire environment while debugging:** creating secret copies in logs.
+- **Sharing one secret set across many workloads:** complicates containment and revocation if one workload is compromised.
+- **Assuming `ConfigMap`/`Secret` is secure by default:** ignoring RBAC, encryption, auditing, and `exec` access.
+- **Failing to audit CI/CD variables:** pipelines can alter deployment environments undetected.
 
-## 17. Checklist thiết kế và vận hành
+## 17. Design and operations checklist
 
-Trước khi triển khai ứng dụng hoặc workload, hãy kiểm tra:
+Before deploying an application or workload, verify:
 
-- [ ] Đã kiểm kê biến môi trường và nguồn cấu hình runtime.
-- [ ] Mỗi key có owner, mục đích, kiểu, mức nhạy cảm và consumer.
-- [ ] Nguồn có quyền thay đổi cấu hình được xác định và giới hạn.
-- [ ] Thứ tự ưu tiên cấu hình được tài liệu hóa.
-- [ ] Giá trị được validate theo schema, allowlist và range.
-- [ ] Cấu hình bắt buộc thiếu hoặc sai làm ứng dụng dừng an toàn.
-- [ ] Debug, authentication và TLS không thể bị hạ mức bởi nguồn không tin cậy.
-- [ ] Environment không được dùng thay authorization của request.
-- [ ] Child process nhận allowlist environment tối thiểu.
-- [ ] Executable và working directory được xác định từ nguồn tin cậy.
-- [ ] Secret dùng workload identity hoặc secret manager khi phù hợp.
-- [ ] Secret không được in vào log, artifact, dump hoặc command history.
-- [ ] Container, orchestrator và CI/CD có RBAC, audit và isolation phù hợp.
-- [ ] Có quy trình rotation và thu hồi secret.
-- [ ] Có baseline và giám sát thay đổi cấu hình.
-- [ ] Có kiểm thử missing config, invalid value, precedence và propagation.
+- [ ] Environment variables and runtime configuration sources are inventoried.
+- [ ] Every key has an owner, purpose, type, sensitivity level, and consumer.
+- [ ] Sources authorized to modify configuration are identified and restricted.
+- [ ] Configuration precedence order is documented.
+- [ ] Values are validated against schemas, allowlists, and ranges.
+- [ ] Missing or invalid mandatory configuration causes safe startup failure.
+- [ ] Debug, authentication, and TLS cannot be downgraded by untrusted sources.
+- [ ] Environment settings do not substitute for request authorization.
+- [ ] Child processes receive a minimal environment allowlist.
+- [ ] Executables and working directories derive from trusted sources.
+- [ ] Secrets use workload identity or a secret manager where appropriate.
+- [ ] Secrets are never printed to logs, artifacts, dumps, or command history.
+- [ ] Containers, orchestrators, and CI/CD enforce RBAC, auditing, and isolation.
+- [ ] Secret rotation and revocation workflows exist.
+- [ ] Configuration baselines and change monitoring are active.
+- [ ] Tests cover missing config, invalid values, precedence, and propagation.
 
-## 18. Ví dụ thực hành: cấu hình service xử lý tệp
+## 18. Practical example: configuring a file-processing service
 
-Giả sử một service nhận tệp từ API, lưu vào object storage và gọi một chương trình chuyển đổi tài liệu.
+Suppose a service receives files via an API, saves them to object storage, and invokes a document conversion binary.
 
-Thiết kế cấu hình:
+Configuration design:
 
 ~~~text
 APP_ENV=production
@@ -599,38 +599,38 @@ OBJECT_STORE_CREDENTIAL_REF=secret://prod/file-worker
 CONVERTER_PATH=/usr/bin/approved-converter
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Deployment cung cấp các giá trị cấu hình đã được phê duyệt.
-2. Ứng dụng parse APP_ENV, APP_PORT và APP_LOG_LEVEL theo allowlist.
-3. UPLOAD_ROOT được resolve và xác minh nằm trong storage boundary đã định.
-4. Credential được lấy từ secret manager bằng workload identity.
-5. Object store host và bucket được kiểm tra theo cấu hình cho phép.
-6. Khi cần chuyển đổi tài liệu, worker tạo child process bằng executable tuyệt đối.
-7. Child process chỉ nhận biến môi trường cần thiết, không nhận credential của object storage nếu không cần.
-8. Log chỉ ghi deployment revision, kết quả validation và file ID; không ghi secret hoặc toàn bộ environment.
-9. Thay đổi cấu hình phải đi qua pipeline có phê duyệt và audit.
+1. Deployment supplies approved configuration values.
+2. Application parses `APP_ENV`, `APP_PORT`, and `APP_LOG_LEVEL` against allowlists.
+3. `UPLOAD_ROOT` is resolved and verified within the defined storage boundary.
+4. Credentials are retrieved from the secret manager using workload identity.
+5. Object store host and bucket are verified against permitted settings.
+6. When converting documents, the worker spawns a child process using the absolute executable path.
+7. The child process receives only required environment variables, omitting object storage credentials if unneeded.
+8. Logs record deployment revision, validation results, and file IDs; secrets and full environments are omitted.
+9. Configuration changes traverse an approved and audited pipeline.
 
-Kiểm thử:
+Testing:
 
-- Thiếu secret reference thì service không dùng credential mặc định.
-- Upload root nằm ngoài boundary thì service từ chối khởi động.
-- PATH bị thay đổi không làm chương trình gọi executable khác.
-- Child process không nhận secret storage.
-- APP_DEBUG không thể bật ở production.
-- Endpoint object storage ngoài allowlist không được chấp nhận.
-- Log và crash report không chứa giá trị secret.
+- Missing secret reference causes the service not to fall back to default credentials.
+- Upload root outside boundary causes the service to refuse startup.
+- Modified `PATH` does not cause the program to invoke a different executable.
+- Child process does not receive storage secrets.
+- `APP_DEBUG` cannot be enabled in production.
+- Object storage endpoints outside the allowlist are rejected.
+- Logs and crash reports contain no secret values.
 
-Ví dụ cho thấy environment input cần được quản lý từ nguồn cấp phát đến từng consumer, thay vì chỉ kiểm tra một lần lúc triển khai.
+This example demonstrates that environment input must be managed from provisioning source down to each consumer rather than checked once at deployment.
 
-## 19. Tự kiểm tra
+## 19. Self-check
 
-1. Environment input gồm những nguồn nào ngoài biến môi trường?
-2. Vì sao không nên xem APP_ENV hoặc IS_ADMIN là bằng chứng authorization?
-3. PATH và các biến runtime có thể ảnh hưởng tới tiến trình như thế nào?
-4. Vì sao child process chỉ nên nhận allowlist environment?
-5. Những nơi nào có thể làm lộ secret được inject qua environment?
-6. CI/CD và orchestrator cần kiểm soát quyền thay đổi cấu hình ra sao?
-7. Vì sao validation và precedence phải được xác định rõ khi khởi động?
+1. What sources of environment input exist beyond environment variables?
+2. Why should `APP_ENV` or `IS_ADMIN` not be treated as proof of authorization?
+3. How can `PATH` and runtime variables influence a process?
+4. Why should child processes receive only an environment allowlist?
+5. Where can secrets injected via environment variables leak?
+6. How must CI/CD and orchestrators restrict configuration modification privileges?
+7. Why must validation and precedence be clearly established at startup?
 
-Environment input là một phần của attack surface vì nó điều khiển cách ứng dụng khởi động, kết nối và thực hiện công việc. Khi tổ chức xác định nguồn tin cậy, quản lý precedence, validate cấu hình, giới hạn environment kế thừa, bảo vệ secret và audit thay đổi, các giá trị runtime sẽ được sử dụng trong phạm vi có kiểm soát.
+Environment input is part of the attack surface because it governs how an application boots, connects, and performs work. When organizations establish trusted origins, manage precedence, validate configuration, restrict inherited environments, protect secrets, and audit changes, runtime values operate within controlled boundaries.

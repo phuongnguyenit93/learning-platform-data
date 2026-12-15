@@ -1,83 +1,83 @@
-# Không ép quy tắc gây yếu
+# Do Not Enforce Rules That Weaken Passwords
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể thiết kế chính sách mật khẩu dễ sử dụng mà vẫn bảo vệ tài khoản. Bạn sẽ nhận biết những quy tắc hình thức thường khiến người dùng chọn mật khẩu dễ đoán, biết cách đặt yêu cầu về độ dài và danh sách mật khẩu bị cấm, hỗ trợ password manager và passphrase, cũng như thiết kế luồng đăng ký, đổi và đặt lại mật khẩu rõ ràng.
+After this lesson, you will be able to design password policies that are easy to use while still protecting accounts. You will recognize formalistic rules that often push users to choose predictable passwords, know how to set length requirements and blocklists, support password managers and passphrases, and design clear registration, change, and reset password flows.
 
-Trong module SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING, trải nghiệm người dùng là một phần của bảo mật lưu trữ mật khẩu. Password hashing mạnh giúp chống dò đoán ngoại tuyến sau khi dữ liệu bị lộ; chính sách và giao diện hợp lý giúp người dùng chọn, nhập và bảo vệ mật khẩu tốt hơn, giảm hành vi né tránh hoặc lặp lại mật khẩu.
+In the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module, user experience is part of password storage security. Strong password hashing protects against offline guessing after data exposure; sensible policies and interfaces help users choose, enter, and protect better passwords, reducing workarounds and password reuse.
 
-## 1. Vì sao quy tắc hình thức có thể làm mật khẩu yếu hơn?
+## 1. Why Can Formalistic Rules Make Passwords Weaker?
 
-Một chính sách mật khẩu thường gặp yêu cầu người dùng phải có chữ hoa, chữ thường, chữ số và ký tự đặc biệt, đồng thời đổi mật khẩu sau mỗi 30 hoặc 90 ngày. Những yêu cầu này trông có vẻ nghiêm ngặt, nhưng có thể khiến người dùng chọn mẫu dễ đoán hoặc lặp lại một quy tắc quen thuộc.
+A common password policy requires uppercase letters, lowercase letters, digits, and special characters, along with forcing password changes every 30 or 90 days. These requirements appear strict, but they can push users toward predictable patterns or familiar substitutions.
 
-Ví dụ, khi một mật khẩu hết hạn, người dùng có thể đổi từ Summer2025! sang Summer2026!. Họ đã tuân thủ yêu cầu đổi mật khẩu và ký tự đặc biệt, nhưng mật khẩu mới có thể đoán được từ mật khẩu cũ. Người dùng khác có thể ghi mật khẩu ra giấy, lưu trong file không bảo vệ hoặc dùng chung một mẫu cho nhiều dịch vụ vì khó nhớ nhiều chuỗi phức tạp.
+For example, when a password expires, a user might change `Summer2025!` to `Summer2026!`. They complied with the rotation and special-character requirements, yet the new password is predictable from the old one. Other users may write passwords on paper, store them in unprotected files, or reuse one pattern across multiple services because complex strings are hard to remember.
 
-Một chính sách tốt tập trung vào khả năng chống đoán và bảo vệ luồng xác thực. Độ dài, tính khó đoán, kiểm tra mật khẩu phổ biến hoặc đã bị lộ, giới hạn thử đăng nhập, MFA và password hashing phù hợp tạo ra lớp bảo vệ thực chất. Quy tắc về thành phần ký tự và lịch đổi định kỳ không nên được dùng như thước đo duy nhất của độ mạnh.
+A good policy focuses on resistance to guessing and protecting authentication flows. Length, unpredictability, common or breached password checks, sign-in attempt limits, MFA, and proper password hashing create real protection. Character composition rules and fixed-schedule rotation should not be treated as the primary measure of strength.
 
-| Quy tắc gây khó khăn | Hành vi người dùng có thể phát sinh | Cách thiết kế tốt hơn |
+| Friction-Inducing Rule | Likely User Behavior | Better Design |
 |---|---|---|
-| Bắt buộc có chữ hoa, chữ thường, số và ký tự đặc biệt | Thêm ký tự theo mẫu dễ đoán như chữ cái đầu viết hoa và số ở cuối | Khuyến khích mật khẩu dài, khó đoán; kiểm tra danh sách mật khẩu phổ biến và bị lộ |
-| Bắt buộc đổi mật khẩu theo lịch cố định | Thay một ký tự hoặc tăng số ở cuối chuỗi cũ | Chỉ yêu cầu đổi khi có dấu hiệu lộ, bị chiếm quyền hoặc có lý do rủi ro cụ thể |
-| Giới hạn mật khẩu quá ngắn | Không thể dùng passphrase dài hoặc mật khẩu do password manager tạo | Hỗ trợ mật khẩu dài và đặt giới hạn trên đủ rộng |
-| Cấm dán mật khẩu hoặc autofill | Người dùng phải gõ lại, dễ nhập sai và giảm khả năng dùng password manager | Hỗ trợ paste, autofill và password manager |
-| Từ chối khoảng trắng hoặc ký tự Unicode không có lý do | Người dùng phải biến đổi passphrase thành chuỗi khó nhớ | Hỗ trợ các ký tự hợp lệ và xử lý nhất quán |
-| Báo lỗi mơ hồ như “mật khẩu không hợp lệ” | Người dùng thử nhiều mẫu ngẫu nhiên hoặc bỏ cuộc | Giải thích rõ yêu cầu thực sự và cách sửa |
+| Mandatory uppercase, lowercase, digit, and special character | Adding characters in predictable patterns like capitalizing the first letter and appending digits at the end | Encourage long, unpredictable passwords; check against common and breached password lists |
+| Mandatory password rotation on a fixed schedule | Changing a single character or incrementing a number at the end of the old string | Require changes only when there are signs of compromise, account takeover, or specific risk triggers |
+| Overly short maximum password length | Cannot use long passphrases or passwords generated by a password manager | Support long passwords and set a generous upper bound |
+| Blocking password paste or autofill | Users must retype manually, make typos, and avoid password managers | Support paste, autofill, and password managers |
+| Rejecting spaces or Unicode characters without reason | Users must distort passphrases into hard-to-remember strings | Support valid characters and handle them consistently |
+| Vague errors like "invalid password" | Users try random patterns or give up | Clearly explain actual requirements and how to fix them |
 
-Các ví dụ trên không có nghĩa mọi quy tắc bổ sung đều vô ích trong mọi hệ thống. Tổ chức có thể có yêu cầu riêng theo mức rủi ro hoặc tiêu chuẩn áp dụng. Tuy nhiên, mỗi yêu cầu nên có căn cứ rõ ràng và được đánh giá tác động tới hành vi người dùng.
+These examples do not mean every additional rule is useless in every system. An organization may have specific requirements based on risk level or applicable standards. However, every requirement should have a clear rationale and be evaluated for its impact on user behavior.
 
-## 2. Ưu tiên độ dài và tính khó đoán
+## 2. Prioritize Length and Unpredictability
 
-Mật khẩu dài thường tạo không gian phỏng đoán lớn hơn, đặc biệt khi người dùng chọn cụm từ dài, ngẫu nhiên hoặc được password manager sinh. Độ dài cũng giúp passphrase dễ nhớ hơn so với một chuỗi ngắn chứa nhiều ký tự đặc biệt.
+Longer passwords generally create a larger guessing space, especially when users choose long random passphrases or password-manager-generated strings. Length also makes passphrases easier to remember than short strings packed with special characters.
 
-Một passphrase có thể gồm nhiều từ không liên quan, chẳng hạn một chuỗi từ được chọn ngẫu nhiên. Cụm từ lấy từ câu nói nổi tiếng, lời bài hát, tên sản phẩm, ngày sinh hoặc thông tin cá nhân có thể dễ đoán hơn vẻ ngoài của nó. Không nên đánh giá độ mạnh chỉ bằng số từ hoặc số ký tự; cần xét khả năng đoán và việc mật khẩu có xuất hiện trong các danh sách đã biết hay không.
+A passphrase can consist of multiple unrelated words, such as a randomly selected word sequence. Phrases taken from famous quotes, song lyrics, product names, birthdates, or personal details can be more predictable than they appear. Do not judge strength solely by word count or character count; consider guessability and whether the password appears in known lists.
 
-Khi thiết kế chính sách:
+When designing policy:
 
-- Đặt độ dài tối thiểu phù hợp với phương thức xác thực và tiêu chuẩn mà tổ chức áp dụng.
-- Cho phép mật khẩu dài; một giới hạn trên quá thấp có thể ngăn password manager tạo mật khẩu ngẫu nhiên.
-- Không áp đặt quy tắc thành phần ký tự như điều kiện bắt buộc chung.
-- Cho phép khoảng trắng và các ký tự mà hệ thống có thể xử lý an toàn, nhất quán.
-- Không âm thầm cắt ngắn mật khẩu khi nhận request.
-- Dùng danh sách chặn các mật khẩu phổ biến, dễ đoán hoặc đã xuất hiện trong dữ liệu rò rỉ.
-- Không buộc người dùng thay đổi mật khẩu theo lịch cố định nếu không có bằng chứng về nguy cơ.
+- Set a minimum length appropriate for the authentication method and standards adopted by your organization.
+- Allow long passwords; an overly low upper limit can prevent password managers from generating random passwords.
+- Do not impose character composition rules as a blanket mandatory condition.
+- Allow spaces and characters that the system can process safely and consistently.
+- Do not silently truncate passwords upon receiving a request.
+- Use a blocklist of common, predictable, or breached passwords.
+- Do not force users to change passwords on a fixed schedule without evidence of compromise.
 
-Một số tiêu chuẩn hiện hành đưa ra ngưỡng độ dài tối thiểu khác nhau tùy mật khẩu là yếu tố duy nhất hay được dùng cùng MFA. Vì vậy, hãy ghi rõ tiêu chuẩn và mô hình xác thực đang áp dụng trong chính sách. Nếu một hệ thống dùng mật khẩu làm yếu tố duy nhất, không được tùy tiện hạ ngưỡng chỉ để giảm số lần người dùng gặp lỗi. Khi chính sách thay đổi, đánh giá cả khả năng tương thích với tài khoản hiện tại và kế hoạch nâng cấp.
+Some current standards specify different minimum length thresholds depending on whether a password is the sole factor or used alongside MFA. Therefore, explicitly document the standard and authentication model applied in the policy. If a system uses passwords as the single factor, do not arbitrarily lower thresholds just to reduce user errors. When policies change, evaluate compatibility with existing accounts and upgrade plans.
 
-## 3. Chặn mật khẩu phổ biến và đã bị lộ
+## 3. Block Common and Breached Passwords
 
-Một mật khẩu có đủ chữ hoa, chữ số và ký tự đặc biệt vẫn có thể phổ biến hoặc đã xuất hiện trong các vụ rò rỉ. Ví dụ, thêm một số và ký tự dấu chấm than vào một từ thông dụng không biến nó thành mật khẩu khó đoán.
+A password with uppercase letters, digits, and special characters can still be common or appear in data breaches. For example, appending a digit and an exclamation mark to a common word does not make it unpredictable.
 
-Khi người dùng tạo hoặc đổi mật khẩu, hệ thống nên kiểm tra mật khẩu với danh sách chặn phù hợp. Danh sách có thể bao gồm:
+When users create or change a password, the system should check the password against an appropriate blocklist. The list may include:
 
-- Mật khẩu phổ biến và các biến thể rất dễ đoán.
-- Mật khẩu đã xuất hiện trong các bộ dữ liệu credential bị lộ mà tổ chức có thể kiểm tra hợp pháp.
-- Tên dịch vụ, tên công ty, tên đăng nhập hoặc các biến thể trực tiếp gắn với tài khoản.
-- Các mẫu mặc định hoặc mật khẩu khởi tạo thường bị bỏ quên.
+- Common passwords and highly predictable variants.
+- Passwords that appeared in leaked credential datasets that the organization can lawfully check.
+- Service names, company names, usernames, or direct account-linked variants.
+- Default patterns or initial passwords that are often left unchanged.
 
-Việc kiểm tra phải diễn ra ở phía máy chủ. Kiểm tra chỉ ở trình duyệt có thể bị bỏ qua bằng cách gọi API trực tiếp. Máy chủ cần áp dụng cùng chính sách cho đăng ký, đổi mật khẩu, reset và các luồng quản trị có đặt mật khẩu.
+Checks must run on the server side. Browser-only checks can be bypassed by calling the API directly. The server must apply the same policy across registration, password change, reset, and administrative password-setting flows.
 
-Nếu mật khẩu bị từ chối, giải thích lý do ở mức đủ giúp người dùng hành động, ví dụ: “Mật khẩu này quá phổ biến hoặc đã xuất hiện trong dữ liệu rò rỉ. Hãy chọn một cụm từ dài khác hoặc tạo mật khẩu mới bằng trình quản lý mật khẩu.” Không hiển thị danh sách nguồn rò rỉ, không xác nhận một địa chỉ email cụ thể có trong một bộ dữ liệu bị lộ và không ghi lại mật khẩu người dùng vừa nhập.
+If a password is rejected, explain the reason clearly enough for the user to act, for example: "This password is too common or has appeared in a data breach. Please choose another long passphrase or generate a new password using a password manager." Do not display breach source lists, do not confirm whether a specific email address appears in a leaked dataset, and do not log the password the user just entered.
 
-Nếu kiểm tra bằng dịch vụ bên ngoài, đánh giá cách gửi dữ liệu, quyền riêng tư, khả năng lưu trữ và điều khoản xử lý. Có thể dùng cơ chế tra cứu bảo vệ quyền riêng tư hoặc danh sách cục bộ được cập nhật theo quy trình. Không gửi mật khẩu rõ qua một API bên thứ ba chỉ để kiểm tra độ phổ biến.
+If checking via an external service, evaluate how data is transmitted, privacy guarantees, retention behavior, and processing terms. Privacy-preserving lookup mechanisms or locally maintained lists updated through controlled processes can be used. Do not send plaintext passwords to a third-party API solely to check popularity.
 
-## 4. Hỗ trợ password manager và passphrase
+## 4. Support Password Managers and Passphrases
 
-Password manager giúp tạo và lưu mật khẩu riêng cho từng dịch vụ. Việc cấm dán hoặc ngăn autofill có thể làm người dùng quay lại mật khẩu ngắn, lặp lại hoặc ghi ở nơi không an toàn.
+Password managers help generate and store unique passwords for every service. Blocking paste or interfering with autofill can push users back to short, reused passwords or storing secrets in unsafe places.
 
-Giao diện nên:
+The interface should:
 
-- Cho phép dán mật khẩu từ clipboard.
-- Hỗ trợ autofill và các thuộc tính autocomplete phù hợp cho trình duyệt.
-- Không chặn thao tác của password manager bằng JavaScript hoặc sự kiện bàn phím tùy biến.
-- Cho phép người dùng dùng passphrase có khoảng trắng.
-- Hiển thị tùy chọn xem/ẩn mật khẩu để người dùng kiểm tra lỗi gõ.
-- Dùng nhãn và thông báo rõ ràng cho trường mật khẩu hiện tại, mật khẩu mới và xác nhận mật khẩu.
-- Tránh xóa nội dung đã nhập khi có lỗi ở trường khác trong biểu mẫu.
+- Allow pasting passwords from the clipboard.
+- Support autofill and appropriate browser `autocomplete` attributes.
+- Avoid blocking password manager actions with JavaScript or custom keyboard event handlers.
+- Allow users to use passphrases containing spaces.
+- Provide a show/hide password option so users can check for typos.
+- Use clear labels and messages for current password, new password, and confirm password fields.
+- Avoid clearing entered values when another field in the form has an error.
 
-Ví dụ HTML minh họa cho các trường đăng ký:
+Illustrative HTML example for registration fields:
 
 ~~~html
-<label for="new-password">Mật khẩu</label>
+<label for="new-password">Password</label>
 <input
   id="new-password"
   name="new-password"
@@ -86,7 +86,7 @@ Ví dụ HTML minh họa cho các trường đăng ký:
   required
 />
 
-<label for="confirm-password">Nhập lại mật khẩu</label>
+<label for="confirm-password">Confirm password</label>
 <input
   id="confirm-password"
   name="confirm-password"
@@ -96,115 +96,115 @@ Ví dụ HTML minh họa cho các trường đăng ký:
 />
 ~~~
 
-Đây là ví dụ giao diện; máy chủ vẫn phải xác minh chính sách. Trường xác nhận mật khẩu giúp phát hiện lỗi gõ nhưng có thể gây khó khăn khi password manager tự điền. Nếu dùng trường xác nhận, hãy kiểm tra khả năng tương thích trên trình duyệt và thiết bị mục tiêu. Không yêu cầu người dùng gõ mật khẩu hai lần nếu thiết kế sản phẩm có cách xác nhận khác đáng tin cậy và dễ sử dụng hơn.
+This is a UI example; the server must still enforce policy. A password confirmation field helps catch typos but can introduce friction with password manager autofill. If you include a confirmation field, test compatibility across target browsers and devices. Do not require users to type a password twice if your product design offers a more reliable and usable confirmation mechanism.
 
-Tùy chọn hiện mật khẩu phải có nhãn truy cập được bằng trình đọc màn hình, trạng thái rõ ràng và không tự bật khi tải trang. Khi người dùng ẩn lại, trường vẫn giữ giá trị. Không gửi nội dung mật khẩu vào analytics, công cụ ghi phiên thao tác, log frontend hoặc báo cáo lỗi.
+The show-password option must have a screen-reader-accessible label, clear state, and must not default to visible on page load. When the user hides it again, the field must retain its value. Do not send password contents to analytics, session replay tools, frontend logs, or error reports.
 
-## 5. Xử lý độ dài, Unicode và khoảng trắng nhất quán
+## 5. Handle Length, Unicode, and Whitespace Consistently
 
-Một lỗi phổ biến là trình duyệt đếm số ký tự theo một cách trong khi máy chủ đếm theo số byte. Với tiếng Việt có dấu và các ngôn ngữ khác, một ký tự nhìn thấy có thể được biểu diễn bằng nhiều code point hoặc nhiều byte UTF-8. Nếu hai phía áp dụng cách đếm khác nhau, người dùng có thể thấy mật khẩu hợp lệ ở giao diện nhưng bị từ chối khi gửi.
+A common bug is the browser counting characters one way while the server counts bytes. For Vietnamese with diacritics and other languages, a single visible character may be represented by multiple code points or multiple UTF-8 bytes. If both sides count differently, users may see a password accepted in the UI but rejected on submission.
 
-Hệ thống cần định nghĩa rõ cách đo độ dài và áp dụng nhất quán. Nếu hỗ trợ Unicode, nên chuẩn hóa chuỗi theo NFC trước khi tạo hash và xác minh, đồng thời dùng cùng quy tắc ở mọi luồng. Không chuẩn hóa mật khẩu ở một bước nhưng lại bỏ qua ở bước khác. Mọi thay đổi cách chuẩn hóa cần được xem như thay đổi tương thích vì nó có thể khiến người dùng không xác minh được mật khẩu đã lưu.
+The system must clearly define how length is measured and apply it consistently. If Unicode is supported, normalize strings using NFC before hashing and verifying, and apply the exact same rule across all flows. Do not normalize a password in one step while skipping it in another. Any change to normalization must be treated as a compatibility-breaking change because it can prevent users from verifying stored passwords.
 
-Một số nguyên tắc triển khai:
+Implementation principles:
 
-- Hỗ trợ các ký tự mà hệ thống và thư viện có thể xử lý an toàn.
-- Xử lý khoảng trắng đầu/cuối theo một quy tắc rõ ràng; không tự ý trim mật khẩu nếu việc đó làm thay đổi đầu vào người dùng chọn.
-- Không chuyển chữ hoa thành chữ thường hoặc thay thế ký tự đặc biệt.
-- Xác định đơn vị đếm độ dài và dùng nhất quán giữa frontend, API và backend.
-- Cho phép mật khẩu dài đủ để password manager hoạt động; giới hạn trên phải được công bố và kiểm thử.
-- Nếu có giới hạn byte vì bảo vệ tài nguyên, thông báo rõ và từ chối toàn bộ đầu vào vượt giới hạn; không cắt chuỗi một cách im lặng.
+- Support characters that the system and libraries can handle safely.
+- Handle leading and trailing spaces according to a clear rule; do not arbitrarily trim passwords if doing so alters the input the user chose.
+- Do not convert uppercase to lowercase or substitute special characters.
+- Define the length measurement unit and use it consistently across frontend, API, and backend.
+- Allow passwords long enough for password managers to work; upper bounds must be documented and tested.
+- If there is a byte limit for resource protection, state it clearly and reject the entire input when exceeded; never silently truncate the string.
 
-Không để độ dài cực lớn khiến API tiêu tốn tài nguyên không kiểm soát. Đặt giới hạn hợp lý, kiểm tra sớm trước khi gọi password hashing tốn CPU/bộ nhớ, và bảo đảm giới hạn đủ rộng cho nhu cầu thực tế. Việc giới hạn phải nhất quán với thư viện, định dạng lưu trữ và chính sách xác thực.
+Do not allow unbounded lengths to cause uncontrolled API resource consumption. Set a reasonable bound, validate early before calling CPU/memory-intensive password hashing, and ensure the limit is wide enough for real-world usage. Limits must align with the hashing library, storage format, and authentication policy.
 
-## 6. Thiết kế thông báo lỗi hữu ích
+## 6. Design Helpful Error Messages
 
-Thông báo lỗi nên nói rõ người dùng cần làm gì tiếp theo. Tránh thông báo kỹ thuật, mã nội bộ hoặc quy tắc bí mật không cần thiết.
+Error messages should tell the user what to do next. Avoid technical messages, internal codes, or unnecessary hidden rules.
 
-| Tình huống | Thông báo nên dùng | Tránh dùng |
+| Situation | Recommended Message | Avoid |
 |---|---|---|
-| Mật khẩu quá ngắn | “Hãy dùng mật khẩu dài hơn theo yêu cầu hiển thị.” | “Invalid password format.” |
-| Mật khẩu nằm trong danh sách chặn | “Mật khẩu này quá phổ biến hoặc đã bị lộ. Hãy chọn mật khẩu khác.” | Hiển thị nguồn rò rỉ hoặc mật khẩu tương tự trong danh sách |
-| Hai trường không khớp | “Hai mật khẩu chưa khớp. Hãy kiểm tra lại.” | Xóa cả hai trường mà không giải thích |
-| Mật khẩu mới trùng mật khẩu hiện tại | “Hãy chọn mật khẩu mới khác mật khẩu hiện tại.” | Tiết lộ chi tiết trạng thái tài khoản cho người chưa xác thực |
-| Đăng nhập thất bại | “Thông tin đăng nhập không chính xác hoặc không thể xác minh lúc này.” | Nói rõ tài khoản có tồn tại hay không trước khi xác thực |
-| Yêu cầu reset bị giới hạn | “Nếu tài khoản phù hợp, hướng dẫn đặt lại sẽ được gửi. Vui lòng thử lại sau.” | Xác nhận email có đăng ký hay không |
+| Password too short | "Please use a longer password matching the displayed requirements." | "Invalid password format." |
+| Password on blocklist | "This password is too common or has been exposed. Please choose another password." | Showing breach sources or similar passwords from the list |
+| Fields do not match | "The two passwords do not match. Please check and try again." | Clearing both fields without explanation |
+| New password matches current password | "Please choose a new password different from your current password." | Exposing account status details to unauthenticated callers |
+| Sign-in failed | "Sign-in credentials are incorrect or cannot be verified right now." | Explicitly stating whether the account exists prior to authentication |
+| Reset request throttled | "If an eligible account exists, reset instructions will be sent. Please try again later." | Confirming whether the email is registered |
 
-Thông báo đăng nhập cần cân bằng giữa khả năng hỗ trợ và chống dò tài khoản. Nếu hệ thống trả “không tồn tại tài khoản” cho một email và “sai mật khẩu” cho email khác, kẻ tấn công có thể dùng giao diện để thu thập danh sách tài khoản. Dùng thông báo tổng quát cho các trạng thái mà người chưa xác thực không được phép phân biệt.
+Sign-in messages must balance helpfulness with anti-enumeration. If a system returns "account does not exist" for one email and "wrong password" for another, an attacker can use the UI to harvest account lists. Use generic messages for states that unauthenticated users must not be able to distinguish.
 
-Thông báo về chính sách mật khẩu có thể cụ thể hơn sau khi người dùng đã vào luồng đăng ký hoặc reset. Hiển thị yêu cầu trước khi gửi form, đánh dấu trường lỗi và giữ lại các trường không nhạy cảm để giảm thao tác lặp lại. Không bao giờ đưa giá trị mật khẩu vào thông báo lỗi hoặc URL.
+Messages about password policy can be more specific once the user is in a registration or reset flow. Display requirements before submission, highlight the invalid field, and preserve non-sensitive fields to reduce repetitive entry. Never include password values in error messages or URLs.
 
-## 7. Đổi mật khẩu khi có lý do rõ ràng
+## 7. Require Password Changes Only for Clear Reasons
 
-Đổi mật khẩu định kỳ không dựa trên dấu hiệu rủi ro có thể khiến người dùng chỉ thay đổi nhỏ, tạo ra chuỗi mật khẩu dễ đoán qua thời gian. Nên yêu cầu đổi khi có lý do cụ thể như:
+Periodic password rotation not grounded in risk signals can lead users to make tiny edits, creating predictable password sequences over time. Require changes only when there is a specific reason, such as:
 
-- Có bằng chứng hoặc nghi ngờ đáng tin cậy rằng mật khẩu bị lộ.
-- Tài khoản có dấu hiệu bị chiếm quyền.
-- Người dùng yêu cầu đổi mật khẩu.
-- Mật khẩu khởi tạo hoặc mật khẩu tạm thời cần được thay bằng bí mật do người dùng kiểm soát.
-- Có thay đổi trong đánh giá rủi ro hoặc yêu cầu tuân thủ được phê duyệt.
+- Credible evidence or suspicion that the password was exposed.
+- Signs of account compromise.
+- User-initiated password change.
+- Initial or temporary passwords that must be replaced by a user-controlled secret.
+- Approved changes in risk assessment or compliance requirements.
 
-Trong luồng đổi mật khẩu khi người dùng đã đăng nhập, yêu cầu xác minh phù hợp với mức rủi ro, chẳng hạn mật khẩu hiện tại hoặc step-up MFA. Sau khi đổi thành công, tạo hash mới với salt mới và chính sách hiện tại. Cập nhật credential theo transaction hoặc thao tác có điều kiện để tránh ghi đè thay đổi đồng thời.
+In a password-change flow while signed in, require verification commensurate with risk, such as the current password or step-up MFA. After a successful change, generate a new hash with a fresh salt under the current policy. Update credentials inside a transaction or conditional operation to prevent concurrent overwrites.
 
-Quyết định giữ hay thu hồi các phiên hiện tại cần được định nghĩa rõ. Nếu đổi mật khẩu do nghi ngờ tài khoản bị chiếm quyền, thu hồi các phiên và refresh token khác là biện pháp quan trọng. Nếu người dùng chỉ chủ động thay đổi mật khẩu trong điều kiện bình thường, sản phẩm có thể thông báo về các phiên còn hiệu lực hoặc yêu cầu đăng nhập lại theo chính sách rủi ro. Ghi nhận sự kiện đổi mật khẩu và kết quả thu hồi phiên nhưng không ghi mật khẩu cũ hoặc mới.
+Decisions on retaining or revoking active sessions must be clearly defined. If the password is changed due to suspected compromise, revoking other sessions and refresh tokens is an important control. If the user initiates a routine change under normal conditions, the product may notify about active sessions or require re-authentication according to risk policy. Log the password-change event and session revocation outcome without logging the old or new password.
 
-## 8. Thiết kế luồng đặt lại mật khẩu an toàn và dễ hiểu
+## 8. Design Secure and Usable Password Reset Flows
 
-Luồng reset thường là mục tiêu hấp dẫn vì có thể cho phép thay mật khẩu mà không cần biết mật khẩu hiện tại. Giao diện đơn giản cần đi kèm kiểm soát bảo mật ở backend.
+Reset flows are attractive targets because they can allow changing a password without knowing the current one. A simple UI must be backed by server-side security controls.
 
-Một luồng hợp lý gồm:
+A sound flow includes:
 
-1. Người dùng nhập địa chỉ hoặc định danh tài khoản cần khôi phục.
-2. Máy chủ trả thông báo không tiết lộ tài khoản có tồn tại hay không.
-3. Nếu tài khoản phù hợp, hệ thống gửi liên kết hoặc mã khôi phục dùng một lần qua kênh đã xác minh.
-4. Token reset có thời hạn, có entropy đủ cao, được lưu dưới dạng an toàn và chỉ dùng một lần.
-5. Trang reset cho phép tạo mật khẩu mới theo cùng chính sách đang áp dụng.
-6. Sau khi thành công, token reset bị vô hiệu hóa, mật khẩu được hash bằng chính sách hiện tại và sự kiện được ghi nhận.
-7. Hệ thống thông báo cho người dùng và áp dụng chính sách thu hồi phiên phù hợp.
+1. The user enters the recovery address or account identifier.
+2. The server returns a message that does not reveal whether the account exists.
+3. If an eligible account exists, the system sends a single-use recovery link or code via a verified channel.
+4. The reset token has a short lifetime, sufficient entropy, is stored securely, and is single-use.
+5. The reset page lets the user create a new password under the same active policy.
+6. Upon success, the reset token is invalidated, the password is hashed under the current policy, and the event is logged.
+7. The system notifies the user and applies the appropriate session revocation policy.
 
-Không yêu cầu người dùng trả lời câu hỏi bảo mật dựa trên thông tin cá nhân dễ tìm hoặc dễ đoán. Không gửi mật khẩu mới qua email hoặc tin nhắn. Không tự động đăng nhập người dùng sau reset nếu điều đó làm suy yếu quy trình xác minh; nếu có phiên mới, phải tạo theo luồng xác thực đã được kiểm soát.
+Do not ask users to answer security questions based on easily researched or guessable personal facts. Do not send new passwords via email or SMS. Do not automatically sign users in after a reset if doing so weakens the verification workflow; if a new session is issued, create it through a controlled authentication flow.
 
-Thông báo reset cần rõ ràng: liên kết hết hạn lúc nào, phải làm gì nếu không yêu cầu reset và cách liên hệ hỗ trợ. Không đưa token reset vào analytics hoặc log truy cập. Cấu hình referrer policy và các biện pháp phù hợp để token không bị chuyển tiếp sang bên thứ ba qua URL hoặc tài nguyên nhúng.
+Reset notifications should be clear: when the link expires, what to do if the user did not request a reset, and how to contact support. Do not put reset tokens in analytics or access logs. Configure referrer policies and appropriate controls so tokens are not leaked to third parties via URLs or embedded resources.
 
-## 9. Kết hợp chính sách với password hashing và bảo vệ đăng nhập
+## 9. Combine Policy With Password Hashing and Sign-In Protection
 
-Trải nghiệm người dùng tốt không thay thế các biện pháp ở backend. Sau khi mật khẩu được chọn, máy chủ phải tạo hash bằng thuật toán password hashing được phê duyệt, dùng salt riêng và tham số đã benchmark. Khi xác minh, dùng API verify của thư viện phù hợp; không tự so sánh chuỗi hash và không dùng SHA-256 đơn lẻ để lưu mật khẩu.
+Good user experience does not replace backend controls. Once a password is chosen, the server must hash it using an approved password hashing algorithm, a unique salt, and benchmarked parameters. On verification, use the appropriate library verify API; never compare hash strings manually and never use bare SHA-256 to store passwords.
 
-Khi người dùng nhập sai, hệ thống cần rate limit và giám sát để hạn chế brute force, password spraying và credential stuffing. Cân nhắc giới hạn theo tài khoản, nguồn, thiết bị và tín hiệu rủi ro, nhưng tránh khóa tài khoản cứng quá dễ bị lợi dụng để gây từ chối dịch vụ. MFA giúp giảm tác động khi mật khẩu bị lộ hoặc bị tái sử dụng.
+When users enter wrong credentials, the system needs rate limiting and monitoring to mitigate brute force, password spraying, and credential stuffing. Consider throttling by account, source, device, and risk signals, while avoiding hard account lockouts that are easily abused for denial of service. MFA helps reduce the impact of exposed or reused passwords.
 
-Khi người dùng tạo mật khẩu mới, có thể kiểm tra xem hash cũ có cần nâng cấp hay không sau lần xác minh thành công. Rehash chỉ thực hiện khi mật khẩu vừa nhập đã được xác minh; cập nhật hash và metadata chính sách cùng nhau. Nếu rehash thất bại, xử lý theo chính sách lỗi và không làm mất hash hiện tại.
+When users enter a valid password, you can check whether an old hash needs upgrading after successful verification. Rehash only when the entered password has been verified; update the hash and policy metadata together. If rehashing fails, handle it per error policy without losing the existing hash.
 
-Giao diện cũng cần tránh thu thập bí mật. Không gửi mật khẩu vào log, telemetry, crash report, analytics, session replay hoặc thông tin debug. Kiểm tra cả ứng dụng di động, trang web, SDK và hệ thống hỗ trợ khách hàng vì dữ liệu có thể bị ghi ở nhiều lớp.
+The UI must also avoid collecting secrets. Do not send passwords to logs, telemetry, crash reports, analytics, session replay, or debug traces. Audit mobile apps, web pages, SDKs, and customer support tooling because data can be captured across multiple layers.
 
-## 10. Ví dụ luồng đăng ký
+## 10. Registration Flow Example
 
-Một luồng đăng ký thân thiện có thể hiển thị yêu cầu ngắn gọn trước khi người dùng nhập mật khẩu:
+A friendly registration flow can display brief requirements before the user enters a password:
 
 ~~~text
-Tạo mật khẩu
+Create a password
 
-Dùng mật khẩu dài và khó đoán. Bạn có thể dùng một cụm từ hoặc
-tạo mật khẩu bằng trình quản lý mật khẩu.
+Use a long, hard-to-guess password. You can use a passphrase or
+generate one with a password manager.
 
-- Dùng ít nhất [ngưỡng theo chính sách] ký tự.
-- Có thể dùng khoảng trắng.
-- Không dùng mật khẩu phổ biến hoặc đã bị lộ.
-- Bạn có thể dán mật khẩu hoặc dùng tính năng tự điền.
+- Use at least [policy threshold] characters.
+- Spaces are allowed.
+- Do not use common or breached passwords.
+- You can paste your password or use autofill.
 
-[Mật khẩu ____________________] [Hiện]
+[Password ____________________] [Show]
 [                                      ]
-[Thanh đánh giá tùy chọn              ]
+[Optional strength indicator           ]
 
-[ Tạo tài khoản ]
+[ Create account ]
 ~~~
 
-Thanh đánh giá chỉ là gợi ý, không phải bằng chứng mật khẩu chống được mọi kiểu tấn công. Tránh các thang điểm đơn giản chỉ đếm chữ hoa, số và ký tự đặc biệt. Nếu dùng strength estimator, chọn công cụ có hiểu biết về từ điển, mẫu phổ biến và chuỗi dễ đoán; không gửi mật khẩu đến dịch vụ bên ngoài không được phê duyệt.
+A strength indicator is only a hint, not proof that a password resists all attacks. Avoid naive scoring scales that simply count uppercase letters, digits, and special characters. If using a strength estimator, choose a tool aware of dictionaries, common patterns, and predictable sequences; do not send passwords to unapproved external services.
 
-Khi form được gửi, backend kiểm tra độ dài, danh sách chặn, quy tắc chuẩn hóa và giới hạn đầu vào; sau đó tạo hash theo policy hiện tại. Nếu không đạt, trả về lỗi có thể hành động được mà không ghi giá trị mật khẩu vào log. Nếu đạt, lưu hash và metadata trong cùng transaction, rồi tạo tài khoản theo luồng thông thường.
+When the form is submitted, the backend checks length, blocklists, normalization rules, and input limits; then it computes the hash under the current policy. If validation fails, return an actionable error without logging the password value. If it passes, store the hash and metadata in the same transaction and create the account via the normal flow.
 
-## 11. Ví dụ kiểm tra phía máy chủ
+## 11. Server-Side Validation Example
 
-Pseudocode dưới đây minh họa thứ tự xử lý. Các hàm cần được thay bằng API thực tế của ứng dụng và thư viện đã được phê duyệt.
+The pseudocode below illustrates the order of operations. Replace the functions with your application's actual APIs and approved libraries.
 
 ~~~python
 def register_password(account_id, password):
@@ -229,65 +229,65 @@ def register_password(account_id, password):
     return success()
 ~~~
 
-Điểm cần lưu ý:
+Key points to note:
 
-- password_length_is_allowed phải dùng cách đếm và chuẩn hóa đã thống nhất.
-- password_is_blocklisted chạy ở server và không ghi mật khẩu vào log.
-- password_hasher.hash dùng thư viện password hashing chuyên dụng, salt riêng và tham số của policy.
-- credential_store.create lưu hash và mã chính sách một cách nguyên tử.
-- Các lỗi kỹ thuật được ghi nhận bằng mã lỗi đã chuẩn hóa; không ghi request body hoặc password.
+- `password_length_is_allowed` must use the agreed-upon counting and normalization rules.
+- `password_is_blocklisted` runs on the server and does not log the password.
+- `password_hasher.hash` uses a dedicated password hashing library, unique salt, and policy parameters.
+- `credential_store.create` persists the hash and policy identifier atomically.
+- Technical errors are recorded using standardized error codes; never log the request body or password.
 
-Pseudocode này không thể thay thế kiểm thử bảo mật. Cần kiểm tra các trường hợp Unicode, khoảng trắng, mật khẩu dài, paste/autofill, blocklist, rate limit và lỗi lưu trữ trong môi trường tương thích với production.
+This pseudocode cannot replace security testing. You must test Unicode cases, spaces, long passwords, paste/autofill, blocklists, rate limits, and storage errors in a production-representative environment.
 
-## 12. Kiểm thử trải nghiệm và khả năng tiếp cận
+## 12. Usability and Accessibility Testing
 
-Chính sách có thể an toàn về mặt kỹ thuật nhưng vẫn thất bại nếu người dùng không thể hoàn thành luồng. Kiểm thử nên có người dùng và thiết bị đại diện, gồm trình duyệt desktop, trình duyệt di động, trình đọc màn hình, bàn phím, password manager phổ biến và các ngôn ngữ được hỗ trợ.
+A policy can be technically sound yet still fail if users cannot complete the flow. Testing should include representative users and devices, covering desktop browsers, mobile browsers, screen readers, keyboards, popular password managers, and supported languages.
 
-| Hạng mục | Cách kiểm tra | Kết quả mong đợi |
+| Item | How to Test | Expected Result |
 |---|---|---|
-| Độ dài | Nhập mật khẩu ở ngưỡng tối thiểu, tối đa và ngay ngoài giới hạn | Thông báo chính xác, không cắt ngắn |
-| Passphrase | Nhập nhiều từ có khoảng trắng | Được xử lý nhất quán |
-| Unicode | Nhập tiếng Việt có dấu và ký tự ngoài ASCII | Frontend và backend đưa ra cùng kết quả |
-| Password manager | Tạo, tự điền và lưu mật khẩu | Không bị chặn hoặc làm sai giá trị |
-| Paste | Dán mật khẩu dài | Hoạt động bình thường |
-| Hiện/ẩn | Bật tắt chế độ xem mật khẩu bằng chuột và bàn phím | Có nhãn truy cập được, không mất giá trị |
-| Blocklist | Nhập mật khẩu phổ biến hoặc bị lộ trong môi trường test | Bị từ chối với hướng dẫn rõ |
-| Reset | Dùng token hết hạn hoặc đã sử dụng | Bị từ chối an toàn, có hướng dẫn yêu cầu liên kết mới |
-| Rate limit | Thử nhiều lần trong môi trường test | Có kiểm soát mà không khóa hàng loạt người dùng hợp lệ |
-| Telemetry | Kiểm tra log, analytics và crash report | Không có mật khẩu hoặc token |
+| Length | Enter passwords at minimum, maximum, and just outside bounds | Accurate message, no truncation |
+| Passphrase | Enter multiple words with spaces | Handled consistently |
+| Unicode | Enter Vietnamese diacritics and non-ASCII characters | Frontend and backend produce the same result |
+| Password manager | Generate, autofill, and save password | Not blocked or altered |
+| Paste | Paste a long password | Works normally |
+| Show/hide | Toggle password visibility with mouse and keyboard | Accessible label, no value loss |
+| Blocklist | Enter a common or breached password in a test environment | Rejected with clear guidance |
+| Reset | Use an expired or already used token | Rejected safely, with guidance to request a new link |
+| Rate limit | Make repeated attempts in a test environment | Controlled without mass-locking legitimate users |
+| Telemetry | Inspect logs, analytics, and crash reports | No passwords or tokens present |
 
-Kiểm tra nội dung thông báo bằng ngôn ngữ dễ hiểu, không phụ thuộc màu sắc để thể hiện lỗi, có liên kết nhãn với trường nhập và đưa focus tới lỗi đầu tiên khi cần. Không tự động xóa toàn bộ form sau một lỗi xác thực. Trên thiết bị di động, kiểm tra bàn phím phù hợp, khả năng paste và việc password manager có thể nhận diện đúng trường.
+Verify that message text uses plain language, does not rely solely on color to indicate errors, binds labels to inputs, and moves focus to the first error when needed. Do not automatically clear the entire form after a validation error. On mobile devices, test appropriate keyboards, paste support, and whether password managers correctly recognize fields.
 
-## 13. Tình huống thực hành: bỏ quy tắc ký tự và đổi định kỳ
+## 13. Practical Scenario: Removing Composition and Fixed-Rotation Rules
 
-Một dịch vụ đang áp dụng các quy tắc sau: tối thiểu 8 ký tự, bắt buộc chữ hoa, chữ thường, số và ký tự đặc biệt; người dùng phải đổi mật khẩu mỗi 60 ngày; không cho phép paste. Bộ phận hỗ trợ nhận thấy nhiều người dùng chỉ đổi số cuối khi mật khẩu hết hạn và thường xuyên yêu cầu reset.
+A service currently enforces these rules: minimum 8 characters, mandatory uppercase, lowercase, digit, and special character; users must change passwords every 60 days; paste is disabled. Support reports that many users simply increment the trailing number when passwords expire and frequently request resets.
 
-Khi đánh giá, hãy trả lời:
+When evaluating, answer:
 
-1. Quy tắc nào tạo thêm thao tác nhưng không chứng minh được khả năng chống đoán?
-2. Những hành vi nào cho thấy người dùng đang né chính sách?
-3. Có thể thay yêu cầu thành độ dài tối thiểu phù hợp, giới hạn trên đủ rộng và kiểm tra blocklist như thế nào?
-4. Làm thế nào để cho phép password manager, paste và passphrase mà vẫn bảo vệ API?
-5. Những tín hiệu nào sẽ kích hoạt yêu cầu đổi mật khẩu ngoài lịch định kỳ?
-6. Cần kiểm thử những gì trước khi bỏ quy tắc cũ để bảo đảm các tài khoản hiện tại vẫn đăng nhập được?
+1. Which rules add friction without demonstrating guessing resistance?
+2. Which behaviors show users are working around the policy?
+3. How can requirements be replaced with an appropriate minimum length, generous upper bound, and blocklist checks?
+4. How do you allow password managers, paste, and passphrases while still protecting the API?
+5. Which signals should trigger out-of-band password changes instead of a fixed schedule?
+6. What needs testing before removing old rules to ensure existing accounts can still sign in?
 
-Một kế hoạch cải tiến có thể gồm: bỏ yêu cầu thành phần ký tự bắt buộc; ngừng đổi định kỳ nếu không có dấu hiệu lộ; tăng giới hạn độ dài theo tiêu chuẩn đang áp dụng; bật paste và autofill; triển khai blocklist phía máy chủ; kiểm tra Unicode và cách đếm độ dài; thêm rate limit và MFA theo rủi ro; truyền thông cho người dùng về passphrase và password manager.
+An improvement plan might include: removing mandatory character composition rules; stopping fixed-schedule rotation unless there is evidence of compromise; updating length bounds according to current standards; enabling paste and autofill; implementing server-side blocklists; auditing Unicode and length counting; adding risk-based rate limiting and MFA; and communicating to users about passphrases and password managers.
 
-Sau khi phát hành, theo dõi tỷ lệ đăng ký thành công, lỗi xác thực do chính sách, số lần reset hỗ trợ, tỷ lệ mật khẩu bị blocklist từ chối và các chỉ số tấn công đăng nhập. Đánh giá cả phản hồi người dùng và tín hiệu bảo mật. Nếu số lần reset giảm nhưng credential stuffing tăng, cần xem lại blocklist, MFA, rate limit và các nguồn rủi ro khác thay vì khôi phục máy móc các quy tắc thành phần cũ.
+After release, monitor registration success rates, policy validation errors, support reset volume, blocklist rejection rates, and login attack metrics. Evaluate both user feedback and security signals. If resets drop while credential stuffing rises, review blocklists, MFA, rate limits, and other risk sources rather than mechanically restoring old composition rules.
 
-## 14. Checklist chính sách mật khẩu thân thiện
+## 14. User-Friendly Password Policy Checklist
 
-- [ ] Chính sách ưu tiên độ dài và tính khó đoán.
-- [ ] Không bắt buộc quy tắc thành phần ký tự chung nếu không có căn cứ cụ thể.
-- [ ] Không yêu cầu đổi mật khẩu định kỳ nếu không có dấu hiệu lộ hoặc lý do rủi ro.
-- [ ] Có danh sách chặn mật khẩu phổ biến, dễ đoán và đã bị lộ.
-- [ ] Cho phép passphrase, khoảng trắng, paste, autofill và password manager.
-- [ ] Hỗ trợ mật khẩu dài và không cắt ngắn đầu vào âm thầm.
-- [ ] Quy tắc Unicode, chuẩn hóa và đếm độ dài nhất quán ở frontend và backend.
-- [ ] Thông báo lỗi rõ ràng, không tiết lộ trạng thái tài khoản hoặc bí mật.
-- [ ] Luồng đổi và reset mật khẩu có xác minh, token dùng một lần và xử lý phiên phù hợp.
-- [ ] Backend tạo hash bằng thuật toán, salt và tham số được phê duyệt.
-- [ ] Log, analytics và telemetry không thu thập mật khẩu hoặc token.
-- [ ] Có kiểm thử khả năng tiếp cận, password manager, thiết bị di động và hành vi thực tế.
+- [ ] Policy prioritizes length and unpredictability.
+- [ ] No blanket character composition rules without specific justification.
+- [ ] No periodic password rotation without signs of exposure or risk triggers.
+- [ ] Blocklist checks cover common, predictable, and breached passwords.
+- [ ] Passphrases, spaces, paste, autofill, and password managers are allowed.
+- [ ] Long passwords are supported without silent input truncation.
+- [ ] Unicode, normalization, and length counting rules are consistent across frontend and backend.
+- [ ] Error messages are clear and do not leak account status or secrets.
+- [ ] Password change and reset flows have verification, single-use tokens, and proper session handling.
+- [ ] Backend hashes passwords with approved algorithms, unique salts, and tuned parameters.
+- [ ] Logs, analytics, and telemetry do not collect passwords or tokens.
+- [ ] Accessibility, password managers, mobile devices, and real-world behavior are tested.
 
-Một chính sách mật khẩu tốt giúp người dùng tạo và quản lý bí mật riêng cho từng dịch vụ, đồng thời giữ các kiểm soát mạnh ở backend. Khi bỏ những quy tắc hình thức không cần thiết, hỗ trợ passphrase và password manager, kiểm tra mật khẩu đã bị lộ, giới hạn thử đăng nhập và dùng password hashing phù hợp, hệ thống có thể giảm hành vi né tránh mà vẫn duy trì khả năng chống dò đoán ngoại tuyến.
+A good password policy helps users create and manage unique secrets per service while maintaining strong backend controls. By dropping unnecessary formalistic rules, supporting passphrases and password managers, checking breached passwords, rate-limiting login attempts, and using proper password hashing, a system can reduce user workarounds while preserving offline brute-force resistance.

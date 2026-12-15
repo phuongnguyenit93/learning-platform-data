@@ -1,206 +1,206 @@
 # Log management permission
 
-Log giúp điều tra lỗi, theo dõi vận hành và nối một thao tác đặc quyền với người thực hiện. Tuy nhiên, người có quyền quản lý log cũng có thể đọc dữ liệu nhạy cảm, xuất bằng chứng ra ngoài hoặc làm mất khả năng quan sát. Vì vậy, quyền quản lý log là một phần của quản lý đặc quyền ứng dụng, không chỉ là quyền sử dụng công cụ tìm kiếm.
+Logs aid troubleshooting, operational monitoring, and linking privileged operations to the actor. However, someone with log management permissions can also read sensitive data, export evidence externally, or eliminate observability. Therefore, log management permission is part of application privilege management, not merely permission to use a search tool.
 
-Một kỹ sư được phép restart ứng dụng không mặc nhiên được đọc toàn bộ log production. Một service cần gửi sự kiện vào hệ thống log cũng không cần quyền xóa index hay sửa thời hạn lưu. Tương tự, người điều tra một sự cố cần đọc bằng chứng nhưng thường không cần quyền thay đổi chính nơi bảo quản bằng chứng đó.
+An engineer permitted to restart an application is not implicitly allowed to read all production logs. A service needing to send events to the logging system also does not need permission to delete indices or alter retention periods. Similarly, someone investigating an incident needs to read evidence, yet normally does not need permission to modify the very place preserving that evidence.
 
-Bài học này xây dựng cách thiết kế, cấp và kiểm tra quyền quản lý log trong phạm vi Privileged Access Management (PAM). Các vai trò, API và chính sách dưới đây là ví dụ kiến trúc, không phải cú pháp cấu hình của một sản phẩm cụ thể.
+This lesson builds how to design, grant, and test log management permissions within Privileged Access Management (PAM). Roles, APIs, and policies below are architectural examples, not configuration syntax of a specific product.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền đọc log với quyền ghi, cấu hình, xuất, lưu giữ và hủy log.
-- Xác định ranh giới truy cập theo ứng dụng, môi trường, tenant, loại log và thời gian.
-- Cấp quyền điều tra tạm thời mà không trao quyền quản trị toàn bộ nền tảng log.
-- Tách danh tính phát sinh sự kiện, bộ thu thập, người vận hành và người phê duyệt.
-- Bảo vệ audit log của chính các thao tác quản trị log.
-- Kiểm tra quyền hiệu lực trên API, luồng log trực tiếp, job xuất dữ liệu và nơi lưu bản sao.
+- Distinguish log-read permissions from write, configuration, export, retention, and destruction permissions.
+- Define access boundaries by application, environment, tenant, log type, and time.
+- Grant temporary investigation permissions without handing over administrative control of the entire logging platform.
+- Separate event-generating identities, collectors, operators, and approvers.
+- Protect audit logs of log-administration operations themselves.
+- Verify effective permissions across APIs, live log streams, export jobs, and copy storage locations.
 
-## 2. Vì sao quyền log trở thành đặc quyền?
+## 2. Why do log permissions become privileged?
 
-Giả sử một nhóm hỗ trợ có tài khoản chung với quyền quản trị hệ thống log. Tài khoản được dùng cho ba công việc: xem lỗi đăng nhập, tải log để gửi điều tra và dọn dữ liệu cũ.
+Suppose a support group has a shared account with log-system administrative permissions. The account is used for three tasks: viewing login errors, downloading logs for investigation, and cleaning old data.
 
-Một credential như vậy có thể đồng thời:
+Such a credential can simultaneously:
 
-1. Đọc sự kiện của nhiều ứng dụng và nhiều tenant.
-2. Thu thập thông tin định danh, metadata nội bộ hoặc bí mật bị ghi nhầm.
-3. Thay bộ lọc để các sự kiện đăng nhập thất bại không còn được lưu.
-4. Giảm thời hạn lưu rồi khiến bằng chứng bị dọn sớm.
-5. Xóa dữ liệu hoặc tắt cảnh báo trước khi thực hiện một thay đổi khác.
+1. Read events across multiple applications and multiple tenants.
+2. Collect identifiers, internal metadata, or accidentally logged secrets.
+3. Alter filters so failed login events are no longer stored.
+4. Shorten retention periods, causing evidence to be purged early.
+5. Delete data or disable alerts before making another change.
 
-Nguy cơ không chỉ nằm ở lệnh xóa trực tiếp. Thay đổi tuyến gửi log, bộ biến đổi dữ liệu, quyền đọc hoặc khóa mã hóa cũng có thể khiến bằng chứng không còn sử dụng được.
+Risk does not lie solely in direct delete commands. Altering log routing, data transformers, read permissions, or encryption keys can also render evidence unusable.
 
-Trong PAM, cần xem xét cả hai hướng:
+In PAM, both directions must be examined:
 
-- **Bảo mật dữ liệu:** ai có thể quan sát và mang thông tin ra khỏi hệ thống?
-- **Bảo vệ bằng chứng:** ai có thể thay đổi cách tạo, thu thập, lưu giữ và kiểm tra log?
+- **Data confidentiality:** who can observe and take information out of the system?
+- **Evidence protection:** who can alter how logs are created, collected, retained, and inspected?
 
-Không thể giải quyết hai hướng này bằng một vai trò chung có tên `LogAdmin`.
+These two directions cannot be solved by a single generic role named `LogAdmin`.
 
-## 3. Phân loại dữ liệu trước khi cấp quyền
+## 3. Classify data before granting permissions
 
-Các loại log có mục đích và độ nhạy cảm khác nhau.
+Log types carry different purposes and sensitivities.
 
-| Loại dữ liệu | Ví dụ | Điều cần chú ý khi cấp quyền |
+| Data type | Example | What to watch when granting permissions |
 | --- | --- | --- |
-| Log ứng dụng | Lỗi xử lý job, timeout, mã tương quan | Có thể chứa định danh khách hàng hoặc dữ liệu nghiệp vụ |
-| Log truy cập | Chủ thể gọi API, tài nguyên, kết quả | Có thể lộ mô hình sử dụng, địa chỉ mạng và đường quản trị |
-| Audit log đặc quyền | Cấp quyền, đổi cấu hình, truy cập vault | Là bằng chứng về thay đổi quyền và hoạt động quản trị |
-| Log của nền tảng log | Đổi retention, sửa policy, xuất dữ liệu | Phải quan sát được người đang quản lý chính hệ thống log |
-| Dữ liệu chẩn đoán chi tiết | Stack trace, payload được ghi có kiểm soát | Phạm vi đọc thường cần hẹp hơn log vận hành thông thường |
-| Bản lưu và bản xuất | Archive, snapshot, kết quả điều tra | Có quyền và vòng đời riêng, dễ trở thành đường truy cập phụ |
+| Application logs | Job processing errors, timeouts, correlation IDs | May contain customer identifiers or business data |
+| Access logs | Principal calling API, resource, outcome | May expose usage patterns, network addresses, and admin paths |
+| Privileged audit logs | Permission grants, config changes, vault access | Evidence of permission changes and administrative activities |
+| Logging platform logs | Retention changes, policy edits, data exports | Must observe who is administering the logging system itself |
+| Detailed diagnostic data | Stack traces, controlled logged payloads | Read scope usually needs to be narrower than routine operational logs |
+| Archives and exports | Archives, snapshots, investigation outputs | Have separate permissions and lifecycles, easily becoming secondary access paths |
 
-Một trường tên `message` không làm dữ liệu bên trong trở nên ít nhạy cảm. Nội dung có thể chứa email, định danh phiên hoặc credential bị ứng dụng ghi sai.
+A field named `message` does not make the data inside less sensitive. Contents may include emails, session identifiers, or credentials mistakenly logged by applications.
 
-Phân loại nên dựa trên dữ liệu thực tế và tác động của việc lộ dữ liệu. Nếu chưa xác định được nội dung, không mặc định rằng tất cả thành viên nhóm phát triển đều được đọc toàn bộ log production.
+Classification should rely on actual data and exposure impact. If contents are unknown, do not assume all development team members may read all production logs.
 
-### 3.1. Giảm dữ liệu tại nguồn và phân quyền là hai lớp bổ sung
+### 3.1. Source data reduction and authorization are two complementary layers
 
-Ứng dụng cần tránh ghi password, access token, private key, session cookie và các bí mật khác. Cần hạn chế dữ liệu cá nhân hoặc nội dung nghiệp vụ không cần thiết cho mục đích quan sát.
+Applications must avoid logging passwords, access tokens, private keys, session cookies, and other secrets. Personal data or business contents unnecessary for observability should be limited.
 
-Tuy vậy, việc lọc dữ liệu không thay thế phân quyền. Bộ lọc có thể bỏ sót một định dạng mới; dữ liệu tưởng như không nhạy cảm cũng có thể trở nên nhạy cảm khi kết hợp nhiều nguồn.
+However, data filtering does not replace authorization. Filters can miss a new format; seemingly non-sensitive data can become sensitive when combining multiple sources.
 
-Ngược lại, phân quyền chặt không phải lý do để đưa secret vào log. Khi phát hiện secret đã bị ghi, cần xử lý credential liên quan và kiểm soát các bản sao theo quy trình ứng phó, thay vì chỉ thu hẹp quyền đọc rồi coi sự cố đã kết thúc.
+Conversely, tight authorization is no reason to put secrets into logs. When secrets are found logged, handle related credentials and control copies per incident response procedures, rather than merely narrowing read permissions and treating the incident as over.
 
-## 4. Lập danh mục hành động, không chỉ tên vai trò
+## 4. Inventory actions, not just role names
 
-Trước khi thiết kế role, hãy liệt kê các hành động hệ thống thực sự hỗ trợ.
+Before designing roles, list the actions the system actually supports.
 
-| Nhóm quyền | Hành động minh họa | Rủi ro chính |
+| Permission group | Illustrative actions | Primary risk |
 | --- | --- | --- |
-| Khám phá | Liệt kê nguồn, index, schema, dashboard | Lộ tên hệ thống, tenant hoặc cấu trúc dữ liệu |
-| Đọc | Tìm kiếm, đọc bản ghi, tail log trực tiếp | Truy cập dữ liệu ngoài nhiệm vụ |
-| Xuất | Tạo export, tải tệp, chia sẻ kết quả | Tạo bản sao nằm ngoài cơ chế thu hồi truy cập ban đầu |
-| Ghi | Gửi sự kiện, ghi batch, phát lại dữ liệu | Giả mạo, làm nhiễu hoặc gây quá tải bằng chứng |
-| Biến đổi và định tuyến | Sửa parser, redaction, filter, sink | Làm mất sự kiện hoặc đưa dữ liệu sang nơi khác |
-| Lưu giữ | Đổi retention, archive, lifecycle | Hủy bằng chứng sớm hoặc giữ dữ liệu quá phạm vi cần thiết |
-| Phá hủy | Xóa bản ghi, index, snapshot hoặc backup | Mất dữ liệu và khả năng điều tra |
-| Quản lý truy cập | Sửa role, grant, service account | Tự cấp quyền hoặc mở rộng người được tiếp cận |
-| Quản lý bảo vệ | Sửa hold, policy lưu giữ, quyền khóa mã hóa | Làm vô hiệu biện pháp bảo quản bằng chứng |
-| Cảnh báo và audit | Sửa rule, tắt giám sát, đổi audit destination | Che giấu việc sử dụng đặc quyền |
+| Discovery | List sources, indices, schemas, dashboards | Exposing system names, tenants, or data structures |
+| Read | Search, read records, live-tail logs | Accessing data outside assigned tasks |
+| Export | Create exports, download files, share results | Creating copies outside initial access-revocation mechanisms |
+| Write | Send events, batch write, replay data | Forging, polluting, or overloading evidence |
+| Transform and route | Edit parsers, redaction, filters, sinks | Dropping events or routing data elsewhere |
+| Retention | Change retention, archive, lifecycle | Prematurely destroying evidence or retaining data beyond needed scope |
+| Destruction | Delete records, indices, snapshots, or backups | Losing data and investigation capability |
+| Access management | Edit roles, grants, service accounts | Self-granting permissions or expanding reachable people |
+| Protection management | Edit holds, retention policies, encryption key permissions | Disabling evidence preservation measures |
+| Alerting and auditing | Edit rules, disable monitoring, change audit destinations | Concealing privilege usage |
 
-Tên gọi khác nhau giữa các nền tảng. Điều cần kiểm tra là tác dụng thực tế, bao gồm quyền được thừa hưởng từ nhóm, quyền quản trị cấp cao hơn và quyền đối với kho lưu trữ bên dưới.
+Names differ across platforms. What must be checked is actual effect, including permissions inherited from groups, higher-level administrative permissions, and permissions on underlying storage.
 
-Một tài khoản không có nút “Delete logs” vẫn có thể làm mất log nếu được xóa bucket, rút quyền truy cập khóa mã hóa hoặc sửa lifecycle của kho chứa.
+An account without a "Delete logs" button can still destroy logs if permitted to delete buckets, revoke encryption-key access, or alter storage lifecycles.
 
-## 5. Mô hình phạm vi truy cập
+## 5. Access scope model
 
-Một quyền đọc có ích cần mô tả nhiều hơn câu “được xem log”.
+A useful read permission needs to describe more than "allowed to view logs."
 
-Có thể biểu diễn quyết định truy cập như sau:
+An access decision can be expressed as:
 
 ```text
-Chủ thể đã xác thực
-  + hành động
-  + ứng dụng hoặc nguồn log
-  + môi trường và tenant
-  + loại dữ liệu, trường dữ liệu
-  + khoảng thời gian dữ liệu
-  + thời hạn quyền và điều kiện sử dụng
-  → cho phép hoặc từ chối
+Authenticated principal
+  + action
+  + application or log source
+  + environment and tenant
+  + data type, data fields
+  + data time window
+  + permission expiration and usage conditions
+  -> allow or deny
 ```
 
-Ví dụ:
+Example:
 
-> Kỹ sư trực được tìm kiếm log vận hành đã che dữ liệu nhạy cảm của billing-worker ở production trong khoảng dữ liệu liên quan đến incident được giao. Quyền có hiệu lực 45 phút; không bao gồm xuất tệp, audit log định danh hay sửa cấu hình.
+> An on-call engineer may search operational logs with sensitive data masked for `billing-worker` in production within the data window related to the assigned incident. Permission is valid for 45 minutes; excludes file export, identity audit logs, or configuration edits.
 
-Các giá trị thời gian trong ví dụ chỉ minh họa một grant cụ thể, không phải thời hạn chuẩn cho mọi tổ chức.
+Time values in the example only illustrate a specific grant, not standard durations for every organization.
 
-### 5.1. Phân biệt hai loại thời gian
+### 5.1. Distinguish two types of time
 
-**Thời gian dữ liệu** là khoảng thời điểm xảy ra các sự kiện được phép đọc.
+**Data time** is the timestamp range of events permitted to be read.
 
-**Thời hạn quyền** là khoảng thời gian chủ thể được sử dụng grant.
+**Permission duration** is how long the principal may use the grant.
 
-Một grant còn hiệu lực không có nghĩa người dùng được mở rộng truy vấn sang nhiều năm dữ liệu. Ngược lại, được đọc các sự kiện cũ không có nghĩa credential truy cập được tồn tại lâu dài.
+An active grant does not mean users can broaden queries across years of data. Conversely, being permitted to read old events does not mean access credentials should persist long-term.
 
-Nếu hệ thống thu thập có độ trễ, cần xác định chính sách sử dụng thời gian sự kiện hay thời gian tiếp nhận, và cách xử lý sự kiện tới muộn. Không để client tự đổi cách hiểu thời gian nhằm vượt giới hạn truy vấn.
+If the collection system has ingestion latency, define policy on using event time vs. ingest time, and how late-arriving events are handled. Do not let clients alter time interpretation to bypass query limits.
 
-### 5.2. Phạm vi phải được thực thi bằng dữ liệu tin cậy
+### 5.2. Scope must be enforced using trusted data
 
-Ứng dụng có thể gắn `tenant_id` vào sự kiện, nhưng cần xác định bên nào tạo và kiểm soát giá trị đó. Một trường tenant do client tùy ý gửi không tự tạo được ranh giới tin cậy.
+Applications may attach `tenant_id` to events, yet determine who creates and controls that value. A client-supplied tenant field does not by itself create a trust boundary.
 
-Trong hệ thống nhiều tenant, có thể cần tách dataset, kho lưu hoặc cơ chế phân quyền theo tài liệu mà nền tảng hỗ trợ. Nếu không bảo đảm được ranh giới ở mức yêu cầu, không dùng một bộ lọc giao diện để tuyên bố đã cách ly dữ liệu.
+In multi-tenant systems, separating datasets, storage, or authorization mechanisms per platform documentation may be required. If required boundaries cannot be guaranteed, do not use a UI filter to claim data is isolated.
 
-Việc ánh xạ nguồn log sang tenant và môi trường phải được bảo vệ. Sửa nhãn nguồn có thể ảnh hưởng quyền đọc ngay cả khi policy không đổi.
+Mapping log sources to tenants and environments must be protected. Editing source labels can affect read permissions even when policies remain unchanged.
 
-## 6. Tách danh tính theo chức năng
+## 6. Separate identities by function
 
-Một chuỗi log thông thường có nhiều principal:
+A typical logging chain has multiple principals:
 
 ```text
-Ứng dụng phát sinh sự kiện
+Event-generating application
           |
           v
-Bộ thu thập / cổng tiếp nhận
+Collector / intake gateway
           |
           v
-Kho log và lớp truy vấn
+Log store and query layer
           |
-          +--> Người vận hành đọc theo phạm vi
-          +--> Người điều tra đọc theo grant tạm thời
-          +--> Job xuất dữ liệu có danh tính riêng
+          +--> Operator reading within scope
+          +--> Investigator reading under temporary grant
+          +--> Export job with separate identity
 
-Audit của các thao tác quản lý
+Audit of management operations
           |
           v
-Đích giám sát có quyền quản trị tách biệt
+Monitoring destination with separated admin permissions
 ```
 
-### 6.1. Danh tính ghi của ứng dụng
+### 6.1. Application write identity
 
-Ứng dụng chỉ cần gửi dữ liệu tới nguồn hoặc luồng được giao. Nó thường không cần liệt kê toàn bộ index, đọc log ứng dụng khác, đổi retention hay quản lý role.
+An application only needs to send data to its assigned source or stream. It usually does not need to list all indices, read other applications' logs, change retention, or manage roles.
 
-Nếu collector chịu trách nhiệm tạo dataset, không vì vậy mà cấp quyền tạo và quản trị dataset cho mọi ứng dụng.
+If collectors are responsible for creating datasets, do not grant dataset creation and administration permissions to every application because of that.
 
-Credential ghi cần gắn với workload hoặc nhóm nguồn được xác định, có chủ sở hữu và cơ chế luân chuyển. Tránh một secret ghi chung cho mọi môi trường: một workload thử nghiệm bị xâm nhập không nên ghi vào nguồn audit production.
+Write credentials must bind to defined workloads or source groups, with owners and rotation mechanisms. Avoid one shared write secret across all environments: a compromised test workload should not write into production audit sources.
 
-### 6.2. Danh tính của collector
+### 6.2. Collector identity
 
-Collector có thể cần quyền đọc nguồn, gửi tới đích hoặc tạo cấu trúc lưu trữ cụ thể. Những quyền này phải được xem xét riêng.
+Collectors may need permissions to read sources, forward to destinations, or create specific storage structures. These permissions must be examined separately.
 
-Collector được phép nhận dữ liệu từ một nguồn không có nghĩa được sửa mọi sự kiện lịch sử. Nếu collector làm redaction hoặc định tuyến, quyền đổi cấu hình collector cũng là quyền nhạy cảm cần audit.
+A collector allowed to receive data from a source does not mean it may edit all historical events. If the collector performs redaction or routing, permission to edit collector configuration is also sensitive permission needing auditing.
 
-### 6.3. Danh tính của con người
+### 6.3. Human identities
 
-Người sử dụng log cần danh tính cá nhân hoặc cơ chế liên kết có thể quy trách nhiệm. Một tài khoản chung tên `ops-log` làm yếu khả năng phân biệt ai đã đọc hoặc thay đổi dữ liệu.
+Human log users need individual identities or mechanisms enabling attributable linkage. A shared account named `ops-log` weakens the ability to distinguish who read or modified data.
 
-Credential workload không nên trở thành đường tắt để con người vượt quy trình cấp quyền tạm thời. Nếu phải có ngoại lệ vận hành, ngoại lệ cần có phạm vi, thời hạn, người chịu trách nhiệm và bằng chứng sử dụng.
+Workload credentials should not become shortcuts for humans to bypass temporary access workflows. If operational exceptions must exist, exceptions need scope, expiration, accountable owners, and usage evidence.
 
-### 6.4. Credential trong vòng đời PAM
+### 6.4. Credentials in the PAM lifecycle
 
-Danh tính workload được nền tảng hỗ trợ có thể giảm nhu cầu giữ secret dài hạn. Khi phải sử dụng credential tĩnh, lưu ở kho bí mật phù hợp, hạn chế bên được đọc và thiết kế luân chuyển có kiểm tra.
+Platform-supported workload identities can reduce the need to store long-lived secrets. When static credentials must be used, store in appropriate secret vaults, restrict retrievers, and design verified rotation.
 
-Luân chuyển cần xác minh workload đã dùng credential mới, credential cũ được thu hồi theo kế hoạch và không có secret xuất hiện trong log triển khai. Không cấp thêm quyền quản trị log chỉ để một job dễ lấy credential hơn.
+Rotation must verify the workload uses the new credential, old credentials are revoked per plan, and no secrets appear in deployment logs. Do not grant extra log-admin permissions merely to make credential retrieval easier for a job.
 
-## 7. Ma trận quyền tham khảo
+## 7. Reference permission matrix
 
-Bảng dưới đây mô tả các vai trò chức năng. Nó không yêu cầu mỗi tổ chức phải tạo đúng số lượng role này.
+The table below describes functional roles. It does not require every organization to create this exact number of roles.
 
-| Chức năng | Quyền cần thiết | Quyền cần tách hoặc cấp riêng |
+| Function | Needed permissions | Permissions to separate or grant independently |
 | --- | --- | --- |
-| Application log writer | Gửi sự kiện vào đúng nguồn | Đọc lịch sử, sửa retention, xóa dữ liệu |
-| Người vận hành ứng dụng | Đọc log vận hành trong phạm vi được giao | Đọc dữ liệu nhạy cảm, xuất hàng loạt, sửa pipeline |
-| Người điều tra được phân công | Đọc nguồn và khoảng thời gian của vụ việc | Tự mở rộng grant, xóa bằng chứng, tự duyệt export |
-| Người thực hiện export | Tạo bản xuất theo phạm vi đã duyệt | Chọn nơi lưu tùy ý, chia sẻ công khai, xóa nguồn |
-| Người vận hành nền tảng log | Thay cấu hình kỹ thuật được giao | Đọc mọi nội dung, tự cấp quyền điều tra, tự bỏ hold |
-| Người quản lý lưu giữ | Thực thi chính sách retention đã duyệt | Tự quyết định xóa dữ liệu đang được bảo toàn |
-| Người kiểm toán | Đọc policy, grant và bằng chứng phù hợp | Sửa role, sửa audit, thay kết quả điều tra |
+| Application log writer | Send events to exact source | Read history, edit retention, delete data |
+| Application operator | Read operational logs within assigned scope | Read sensitive data, bulk export, edit pipeline |
+| Assigned investigator | Read case source and time window | Self-expand grants, delete evidence, self-approve exports |
+| Export executor | Generate exports per approved scope | Choose arbitrary storage, share publicly, delete source |
+| Log platform operator | Modify assigned technical configs | Read all content, self-grant investigation permissions, remove holds |
+| Retention manager | Enforce approved retention policies | Independently decide deletion of preserved data |
+| Auditor | Read policies, grants, and appropriate evidence | Edit roles, edit audit, alter investigation outcomes |
 
-Một nền tảng có thể gắn quyền đọc dữ liệu vào vai trò quản trị kỹ thuật. Khi đó, cần ghi nhận quyền hiệu lực này và chọn biện pháp phù hợp: tách miền quản trị, dùng công cụ quản trị hẹp hơn, giới hạn thời hạn hoặc giám sát bổ sung.
+A platform may attach data-read permissions to technical administrative roles. In that case, document this effective permission and choose appropriate controls: split admin domains, use narrower admin tools, limit duration, or add monitoring.
 
-Không ghi trong tài liệu rằng quản trị viên “không đọc được dữ liệu” nếu quyền trên hệ thống thực tế cho phép họ tự cấp hoặc sử dụng quyền đọc.
+Do not document that administrators "cannot read data" if system permissions actually allow them to self-grant or exercise read permissions.
 
-## 8. Quyền đọc log: nhiều hơn thao tác tìm kiếm
+## 8. Log read permissions: more than searching
 
-### 8.1. Áp dụng phạm vi ở phía server
+### 8.1. Apply scope server-side
 
-Một dashboard chỉ hiển thị nguồn billing không ngăn người dùng gọi API tìm kiếm nguồn payroll.
+A dashboard displaying only billing sources does not stop users from calling the API to search payroll sources.
 
-Quyết định phân quyền phải áp dụng tại ranh giới xử lý truy vấn hoặc hệ thống lưu trữ có khả năng thực thi tương ứng. Khi dùng một dịch vụ trung gian truy vấn bằng credential rộng, chính dịch vụ đó phải bảo đảm không biến thành công cụ đọc thay người không có quyền.
+Authorization decisions must apply at the query-processing boundary or storage system with corresponding enforcement capabilities. When using an intermediary service querying with broad credentials, that service itself must ensure it does not turn into a read tool for unauthorized users.
 
-Ví dụ API minh họa:
+Illustrative API example:
 
 ```text
 POST /log-search
@@ -214,151 +214,151 @@ POST /log-search
 }
 ```
 
-Server phải ánh xạ `source` tới dataset thực, đối chiếu principal, grant, khoảng dữ liệu và các trường được phép. Không chỉ tin tên nguồn mà client gửi.
+The server must map `source` to the actual dataset, reconciling principal, grant, data window, and permitted fields. Do not trust only the source name the client sent.
 
-Nếu dùng ngôn ngữ truy vấn linh hoạt, cần kiểm soát những cấu trúc có thể đọc nguồn khác, truy vấn con hoặc hàm truy cập dữ liệu bên ngoài phạm vi. Khi công cụ không bảo đảm được ranh giới bằng policy, nên cung cấp mẫu truy vấn hoặc giao diện hẹp hơn cho nhóm người dùng tương ứng.
+If using flexible query languages, control constructs that can read other sources, subqueries, or data-access functions outside scope. When tools cannot guarantee boundaries via policies, provide query templates or narrower interfaces for corresponding user groups.
 
-### 8.2. Kết quả dẫn xuất cũng có thể lộ dữ liệu
+### 8.2. Derived results can also expose data
 
-Quyền thống kê, xem số lượng, xem schema hoặc xem danh sách giá trị có thể tiết lộ thông tin ngay cả khi bản ghi gốc bị ẩn.
+Permissions for statistics, counts, schemas, or value lists can reveal information even when raw records are hidden.
 
-Ví dụ, quyền đếm theo email hoặc tên tenant có thể cho thấy một tài khoản đang tồn tại hay một sự kiện nhạy cảm đã xảy ra. Phạm vi dữ liệu cần áp dụng nhất quán cho truy vấn tổng hợp, gợi ý tìm kiếm và metadata có liên quan.
+For example, permission to count by email or tenant name can show whether an account exists or a sensitive event occurred. Data scope must apply consistently to aggregations, search suggestions, and related metadata.
 
-### 8.3. Phân trang không phải quyền mới
+### 8.3. Pagination is not a new permission
 
-Trang tiếp theo phải tiếp tục chịu ràng buộc của principal và phạm vi truy vấn ban đầu. Không để một cursor có thể dùng lại bởi người khác để đọc kết quả ngoài quyền.
+Subsequent pages must continue bearing the principal's constraints and initial query scope. Do not allow a cursor to be reused by someone else to read out-of-permission results.
 
-Đối với cache kết quả, cần phân tách theo ngữ cảnh quyền phù hợp và xử lý khi quyền thay đổi. Một kết quả được tạo bằng quyền cao không nên được trả cho người có cùng câu truy vấn nhưng quyền thấp hơn.
+For result caches, partition by appropriate permission context and handle permission changes. Results generated under high privilege should not be returned to someone issuing the same query with lower privilege.
 
-### 8.4. Tail log và kết nối dài hạn
+### 8.4. Live log tailing and long-lived connections
 
-Một kết nối mở trước khi grant hết hạn có thể tiếp tục truyền dữ liệu nếu hệ thống chỉ kiểm tra quyền lúc bắt đầu.
+A connection opened before a grant expires can continue streaming data if the system checks permissions only at connection start.
 
-Cần xác định cách thực thi thời hạn cho kết nối dài hạn: giới hạn thời lượng phiên, tái xác minh theo cơ chế hỗ trợ hoặc chủ động kết thúc khi quyền bị thu hồi. Nếu có độ trễ thu hồi, phải biết giới hạn thực tế và không mô tả nó là tức thời.
+Determine how expiration is enforced for long-lived connections: session duration limits, re-verification per supported mechanisms, or active termination upon permission revocation. If revocation latency exists, know actual limits and do not describe it as immediate.
 
-Đồng thời kiểm tra quyền với những nguồn mới được thêm vào luồng. Quyền theo dõi một nguồn không tự mở rộng sang tất cả nguồn xuất hiện sau đó.
+Also check permissions for newly added sources in the stream. Permission to follow one source does not automatically expand to all sources appearing afterward.
 
-## 9. Quyền ghi: bảo vệ nguồn gốc và chất lượng bằng chứng
+## 9. Write permissions: protecting evidence provenance and quality
 
-Quyền gửi log không chứng minh mọi nội dung được gửi đều đúng.
+Permission to send logs does not prove all sent content is truthful.
 
-Một ứng dụng bị xâm nhập có thể phát ra sự kiện giả, bỏ ghi hành động thật hoặc đặt thời gian sai. Vì vậy, log ứng dụng cần được đối chiếu với audit tại các ranh giới khác khi có thể, chẳng hạn hệ thống xác thực, cổng PAM hoặc tài nguyên đích.
+A compromised application can emit forged events, omit real actions, or set wrong timestamps. Thus, application logs should be reconciled against audits at other boundaries when possible, such as authentication systems, PAM portals, or target resources.
 
-### 9.1. Phân biệt dữ liệu do producer khai và dữ liệu do collector xác nhận
+### 9.1. Distinguish producer-asserted data from collector-verified data
 
-Có thể giữ riêng:
+Keep separate:
 
-- Định danh producer do kênh tiếp nhận đã xác thực xác định.
-- Thời điểm collector nhận sự kiện.
-- Thời điểm xảy ra do ứng dụng khai.
-- Principal thực hiện hành động theo ngữ cảnh của nguồn.
-- Mã tương quan với nguồn audit khác.
+- Producer identity determined by the authenticated intake channel.
+- Time the collector received the event.
+- Event occurrence time asserted by the application.
+- Principal performing the action per source context.
+- Correlation IDs with other audit sources.
 
-Không cho producer tùy ý thay các trường được hệ thống coi là metadata tin cậy. Nếu ứng dụng gửi một trường `actor`, cần biết đó là lời khai của ứng dụng hay danh tính đã được một ranh giới độc lập xác thực.
+Do not let producers arbitrarily alter fields the system treats as trusted metadata. If an application sends an `actor` field, know whether it is an application assertion or an identity verified by an independent boundary.
 
-### 9.2. Hạn chế ghi giả và làm nhiễu log
+### 9.2. Limiting log forgery and pollution
 
-Áp dụng schema, giới hạn kích thước và quota phù hợp. Theo dõi lượng dữ liệu bị từ chối, mất hoặc trễ để phát hiện sự cố thu thập.
+Apply appropriate schemas, size limits, and quotas. Monitor rejected, dropped, or delayed data volumes to detect collection issues.
 
-Định dạng có cấu trúc giúp phân biệt trường dữ liệu với cấu trúc bản ghi. Dữ liệu không tin cậy cần được mã hóa hoặc escape theo định dạng và giao diện hiển thị, tránh làm một chuỗi đầu vào trông như nhiều sự kiện hoặc một thông báo quản trị giả.
+Structured formats help separate data fields from record structure. Untrusted data must be encoded or escaped per format and display UI, avoiding an input string looking like multiple events or a fake administrative notice.
 
-Việc chuẩn hóa không nên âm thầm làm mất thông tin cần điều tra. Nếu giữ dữ liệu gốc ở một tầng riêng, tầng đó cũng cần quyền đọc và chính sách lưu giữ tương ứng.
+Normalization should not silently drop information needed for investigation. If keeping raw data in a separate tier, that tier also needs corresponding read permissions and retention policies.
 
-Quota giúp kiểm soát quá tải; nó không thay thế việc xác thực nguồn. Khi phải loại bỏ sự kiện, cần có tín hiệu về việc mất dữ liệu, không chỉ một dashboard tiếp tục hiển thị trạng thái bình thường.
+Quotas help control overload; they do not replace source authentication. When events must be dropped, emit signals about data loss rather than a dashboard continuing to show normal status.
 
-## 10. Quyền xuất dữ liệu
+## 10. Export permissions
 
-Xuất log tạo một đối tượng mới với vòng đời quyền riêng. Thu hồi quyền tìm kiếm trên nguồn không thu hồi được tệp mà người dùng đã tải về.
+Exporting logs creates a new object with its own permission lifecycle. Revoking search permission on the source does not revoke files a user already downloaded.
 
-Một quy trình xuất nên xác định:
+An export workflow should define:
 
-1. Chủ thể yêu cầu và lý do.
-2. Dataset, trường dữ liệu và khoảng thời gian.
-3. Số lượng hoặc giới hạn dữ liệu được phép.
-4. Người phê duyệt khi mức nhạy cảm yêu cầu.
-5. Danh tính thực thi job.
-6. Đích lưu được phép, người được tải và thời hạn tồn tại.
-7. Bằng chứng về việc tạo, tải, chia sẻ và hủy bản xuất.
+1. Requesting principal and reason.
+2. Dataset, data fields, and time range.
+3. Permitted data quantity or limits.
+4. Approver when sensitivity level requires.
+5. Job execution identity.
+6. Permitted storage destination, allowed downloaders, and retention duration.
+7. Evidence of creation, download, sharing, and export destruction.
 
-### 10.1. Không để job xuất mở rộng phạm vi
+### 10.1. Do not let export jobs expand scope
 
-Job không nên nhận một truy vấn tùy ý rồi chạy bằng credential toàn quyền.
+Jobs should not accept an arbitrary query and run it with all-privileged credentials.
 
-Yêu cầu đã được duyệt cần được ràng buộc với nội dung xuất cụ thể. Khi job bắt đầu sau một khoảng chờ, cần áp dụng chính sách rõ về thời hạn grant, việc thu hồi và hiệu lực phê duyệt; không mặc định quyền lúc gửi yêu cầu còn đúng tại mọi thời điểm sau đó.
+Approved requests must bind to specific export content. When jobs start after a wait, apply explicit policies on grant expiration, revocation, and approval validity; do not assume request-time permissions remain valid at every subsequent moment.
 
-Nếu người dùng sửa bộ lọc, nơi lưu hoặc loại dữ liệu, hệ thống phải xác định liệu đó có còn là yêu cầu đã duyệt hay cần duyệt lại.
+If users edit filters, storage locations, or data types, the system must determine whether it remains the approved request or requires re-approval.
 
-### 10.2. Kiểm soát endpoint tải và đối tượng lưu
+### 10.2. Control download endpoints and storage objects
 
-Người biết mã job không mặc nhiên được xem trạng thái hay tải tệp. API kết quả cần kiểm tra quyền trên đối tượng tương ứng.
+Someone knowing a job ID is not implicitly permitted to view status or download files. Result APIs must check permissions on corresponding objects.
 
-Một đường dẫn có chữ ký có thể cho phép người cầm đường dẫn truy cập trong thời hạn và điều kiện của nó. Nếu cần truy cập ràng buộc chặt với danh tính hoặc thu hồi theo từng người, phải chọn cơ chế phù hợp thay vì giả định đường dẫn có chữ ký đã đáp ứng điều đó.
+A signed URL can allow anyone holding the link to access within its duration and conditions. If access must bind tightly to identities or revoke per person, choose an appropriate mechanism rather than assuming signed URLs satisfy that.
 
-Kiểm tra cả bucket, thư mục chia sẻ, bản sao tải cục bộ và kênh chuyển giao. Không gửi log nhạy cảm qua nơi chia sẻ không nằm trong phạm vi đã được phép chỉ vì việc xuất ban đầu đã được duyệt.
+Check buckets, shared folders, local downloaded copies, and transfer channels. Do not send sensitive logs via unapproved sharing locations merely because initial export was approved.
 
-## 11. Quyền cấu hình pipeline và cảnh báo
+## 11. Pipeline and alerting configuration permissions
 
-Pipeline quyết định sự kiện nào đi đến đâu và dưới hình thức nào. Sửa pipeline có thể:
+Pipelines determine which events go where and in what form. Editing pipelines can:
 
-- Loại bỏ những sự kiện có mã lỗi cụ thể.
-- Chuyển log sang kho do một bên khác kiểm soát.
-- Bỏ redaction khiến dữ liệu nhạy cảm xuất hiện trong nguồn đọc rộng.
-- Gán sai nguồn hoặc tenant, từ đó ảnh hưởng phân quyền.
-- Thay timestamp hay parser khiến truy vấn điều tra bỏ sót sự kiện.
-- Làm giảm chất lượng hoặc dừng hoàn toàn cảnh báo.
+- Drop events carrying specific error codes.
+- Route logs to storage controlled by another party.
+- Remove redaction, causing sensitive data to appear in broadly read sources.
+- Mislabel sources or tenants, thereby affecting authorization.
+- Alter timestamps or parsers, causing investigative queries to miss events.
+- Degrade quality or stop alerts completely.
 
-Do đó, quyền cấu hình pipeline cần được quản lý như đặc quyền thay đổi ứng dụng hoặc hạ tầng.
+Therefore, pipeline configuration permissions must be governed like application or infrastructure change privileges.
 
-Thay đổi nên có chủ sở hữu, nội dung trước và sau, lý do, phê duyệt theo tác động và cách khôi phục. Kiểm tra bằng sự kiện thử nghiệm có kiểm soát để xác nhận tuyến mới thực sự nhận được log và không làm lộ dữ liệu.
+Changes should have owners, before-and-after content, justification, impact-based approval, and recovery plans. Verify with controlled test events to confirm the new route actually receives logs and does not leak data.
 
-Với rule cảnh báo, cần phân biệt quyền xem, quyền sửa điều kiện, quyền đổi nơi nhận và quyền tắt rule. Một người được xử lý cảnh báo không nhất thiết được thay đổi rule phát hiện hành vi của chính mình.
+For alert rules, distinguish view permissions, condition-edit permissions, destination-change permissions, and rule-disable permissions. Someone handling alerts does not necessarily get to alter rules detecting their own behavior.
 
-Nếu cần tạm im lặng cảnh báo trong bảo trì, giới hạn phạm vi và thời hạn; giữ audit về người thực hiện và tự khôi phục hoặc có cơ chế kiểm tra kết thúc theo thiết kế.
+If alerts must be silenced temporarily during maintenance, limit scope and duration; preserve audits of the actor and auto-restore or have termination verification mechanisms per design.
 
-## 12. Retention, xóa dữ liệu và bảo toàn bằng chứng
+## 12. Retention, deletion, and evidence preservation
 
-### 12.1. Retention là chính sách, không chỉ là dung lượng
+### 12.1. Retention is policy, not just storage capacity
 
-Thời hạn lưu cần gắn với mục đích sử dụng, độ nhạy cảm, nhu cầu điều tra và các yêu cầu áp dụng cho tổ chức. Không có một số ngày phù hợp cho mọi loại log.
+Retention durations must tie to usage purpose, sensitivity, investigative needs, and requirements applicable to the organization. There is no single day count fitting all log types.
 
-Một thời hạn quá ngắn có thể khiến bằng chứng biến mất trước khi phát hiện sự cố. Giữ mọi dữ liệu vô thời hạn cũng tạo thêm chi phí và phạm vi dữ liệu cần bảo vệ.
+Too short a period can make evidence vanish before incidents are detected. Keeping all data indefinitely also increases costs and data scope needing protection.
 
-Tách người quyết định chính sách khỏi principal thực thi dọn dữ liệu khi mức tác động yêu cầu. Job dọn dữ liệu chỉ nên có quyền cần thiết đối với tập dữ liệu và điều kiện được giao.
+Separate policy decision-makers from principals executing data cleanup when impact requires. Cleanup jobs should hold only permissions needed for assigned datasets and conditions.
 
-### 12.2. Quyền xóa phải được xem xét qua mọi đường
+### 12.2. Deletion permissions must be examined across all paths
 
-Không chỉ kiểm tra API xóa của ứng dụng. Cần xem xét:
+Do not check only the application's delete API. Examine:
 
-- Xóa dataset, index, bucket hoặc volume.
-- Sửa lifecycle để dữ liệu bị dọn sớm.
-- Xóa archive, snapshot hoặc backup.
-- Đổi quyền truy cập khiến dữ liệu không còn đọc được.
-- Tác động khóa mã hóa làm mất khả năng giải mã.
-- Xóa hoặc thay đổi metadata cần để truy vết dữ liệu.
+- Deleting datasets, indices, buckets, or volumes.
+- Editing lifecycles so data is purged early.
+- Deleting archives, snapshots, or backups.
+- Changing access permissions so data becomes unreadable.
+- Affecting encryption keys, losing decryptability.
+- Deleting or modifying metadata needed to trace data.
 
-Một lớp chặn xóa ở giao diện log không bảo vệ được dữ liệu nếu cùng principal có quyền phá hủy kho lưu bên dưới.
+A deletion block in the log UI does not protect data if the same principal holds permission to destroy underlying storage.
 
-### 12.3. Cơ chế lưu bất biến có giới hạn cụ thể
+### 12.3. Immutable storage mechanisms have concrete limits
 
-Một số hệ thống hỗ trợ lưu một lần, đọc nhiều lần hoặc khóa lưu giữ theo cấu hình. Cần kiểm tra cơ chế thực tế: đối tượng nào được bảo vệ, thời gian nào áp dụng, ai có quyền quản trị ngoại lệ và cấp quản trị nào còn tác động được.
+Some systems support write-once, read-many storage or configured retention locks. Verify actual mechanisms: which objects are protected, which periods apply, who holds exception admin permissions, and which admin tiers can still intervene.
 
-Không suy ra rằng bật một tính năng “immutable” khiến mọi bản sao không thể bị mất trong mọi tình huống.
+Do not infer that enabling an "immutable" feature makes every copy indestructible in every situation.
 
-Cũng cần kiểm tra tính đầy đủ của thu thập. Kho lưu không sửa được vẫn có thể chứa thiếu sự kiện nếu pipeline phía trước bị tắt.
+Also verify collection completeness. Uneditable storage can still miss events if upstream pipelines were turned off.
 
-### 12.4. Giữ dữ liệu phục vụ điều tra
+### 12.4. Retaining data for investigations
 
-Khi có yêu cầu bảo toàn dữ liệu, cần xác định tập dữ liệu, phạm vi thời gian, chủ sở hữu, cơ chế giữ và thẩm quyền kết thúc việc giữ.
+When data preservation requests exist, define datasets, time ranges, owners, hold mechanisms, and authority to release holds.
 
-Job retention thông thường phải tôn trọng trạng thái bảo toàn theo cơ chế được thiết kế. Tránh quy trình trong đó người bị điều tra có thể tự bỏ hold rồi xóa log.
+Routine retention jobs must respect hold statuses per designed mechanisms. Avoid workflows where individuals under investigation can self-release holds and delete logs.
 
-Việc xóa dữ liệu nhạy cảm bị ghi sai trong khi có yêu cầu bảo toàn cần được xử lý theo quy trình được ủy quyền. Không cho người vận hành tùy ý sửa bằng chứng để “làm sạch log”.
+Deleting accidentally logged sensitive data while under preservation requests must follow authorized workflows. Do not let operators arbitrarily edit evidence to "clean logs."
 
-## 13. Cấp quyền JIT/JEA cho điều tra
+## 13. JIT/JEA permissions for investigations
 
-Just-in-Time (JIT) giới hạn thời gian có đặc quyền. Just-Enough-Administration (JEA), trong phạm vi bài này, hướng đến chức năng quản trị vừa đủ cho nhiệm vụ.
+Just-in-Time (JIT) limits how long privileges exist. Just-Enough-Administration (JEA), within this lesson's scope, aims for administrative functions just sufficient for the task.
 
-Một grant điều tra minh họa có thể được mô tả như sau:
+An illustrative investigation grant can be described as:
 
 ```json
 {
@@ -376,211 +376,210 @@ Một grant điều tra minh họa có thể được mô tả như sau:
 }
 ```
 
-Đây là mô tả grant, không phải body mà client được tự khai rồi server tin.
+This is a grant description, not a body clients can self-assert and have the server trust.
 
-Server cần xác minh danh tính, hồ sơ phân công, phạm vi phê duyệt và policy hiện hành. Thời hạn phải được tính theo nguồn thời gian và cơ chế tin cậy của hệ thống, không theo đồng hồ do client quyết định.
+The server must verify identity, assignment records, approval scope, and current policies. Expiration must be calculated using system-trusted time sources and mechanisms, not client-controlled clocks.
 
-Quy trình có thể gồm:
+Workflows may include:
 
-1. Người điều tra yêu cầu quyền cho một vụ việc cụ thể.
-2. Hệ thống xác minh quyền yêu cầu và lấy phê duyệt nếu cần.
-3. Cấp grant hẹp hoặc phiên truy cập tạm thời.
-4. Kiểm tra grant khi sử dụng trên API thực tế.
-5. Hết hạn hoặc thu hồi quyền và xử lý phiên, job còn tồn tại.
-6. Đối chiếu hoạt động thực tế với mục đích đã được cấp.
+1. Investigator requests permission for a specific case.
+2. System verifies request permission and obtains approval if needed.
+3. Issue narrow grant or temporary access session.
+4. Check grant when used on real APIs.
+5. Expire or revoke permission and handle remaining sessions and jobs.
+6. Reconcile actual activity against granted purpose.
 
-Một ticket hợp lệ không thay thế quyền truy cập. Cũng không nên chỉ tìm chuỗi mã ticket trong phần lý do rồi coi yêu cầu đã được phê duyệt.
+A valid ticket does not replace access permissions. Nor should merely finding a ticket ID string in the reason field be treated as an approved request.
 
-Nếu hệ thống không thể xác minh grant, không tự mở rộng sang quyền quản trị chung. Cần có hành vi lỗi và đường khẩn cấp đã được thiết kế.
+If the system cannot verify a grant, do not fall back to general administrative permissions. Designed error behavior and emergency paths are needed.
 
-## 14. Audit quyền quản lý log
+## 14. Auditing log management permissions
 
-Chính hệ thống quản lý log cần ghi nhận những sự kiện như:
+The log management system itself must record events such as:
 
-- Cấp, gia hạn, thu hồi quyền hoặc thay đổi thành viên nhóm đặc quyền.
-- Thay policy, pipeline, nguồn thu thập hoặc đích lưu.
-- Đổi retention, trạng thái bảo toàn hoặc quyền khóa mã hóa.
-- Tạo và tải bản xuất.
-- Thực hiện thao tác xóa, kể cả yêu cầu bị từ chối.
-- Tắt, sửa hoặc đổi nơi nhận cảnh báo.
-- Sử dụng đường truy cập khẩn cấp.
-- Thay đổi cấu hình audit của chính nền tảng log.
+- Granting, extending, revoking permissions, or changing privileged group memberships.
+- Changing policies, pipelines, collection sources, or storage destinations.
+- Altering retention, hold status, or encryption key permissions.
+- Creating and downloading exports.
+- Executing delete operations, including denied requests.
+- Disabling, editing, or changing alert destinations.
+- Using emergency access paths.
+- Changing audit configuration of the logging platform itself.
 
-Một bản ghi audit hữu ích cần nối được principal yêu cầu, principal thực thi, hành động, tài nguyên, thời điểm, kết quả và mã tham chiếu cấp quyền hoặc thay đổi.
+A useful audit record must connect requesting principal, executing principal, action, resource, timestamp, outcome, and authorization or change reference IDs.
 
-Không lấy `actor` trong body làm danh tính đáng tin. Với tự động hóa, giữ cả danh tính workload và liên kết tới người hoặc quy trình đã khởi phát khi có thể.
+Do not take `actor` in the request body as trusted identity. For automation, preserve both workload identity and links to the initiating human or process when possible.
 
-### 14.1. Tách nơi giám sát khỏi quyền đang được giám sát
+### 14.1. Separate monitoring destination from monitored permissions
 
-Nếu một người có thể sửa cả dữ liệu log và toàn bộ audit về việc sửa log, khả năng phát hiện can thiệp sẽ yếu.
+If one person can edit both log data and all audits about log modification, tampering detection will be weak.
 
-Có thể gửi audit quản trị tới miền lưu trữ hoặc quản trị tách biệt, với quyền đọc và quyền thay đổi được thiết kế riêng. Mức tách biệt phải xét cả quyền cấp cao, credential, tài khoản nền tảng và hệ thống khóa; chỉ đổi tên bucket chưa đủ chứng minh độc lập.
+Administrative audits can be sent to a separate storage or administrative domain, with read and modification permissions designed independently. Separation must account for high-level permissions, credentials, platform accounts, and key systems; merely renaming a bucket does not prove independence.
 
-Không có thiết kế nào được xem là đáng tin chỉ vì sơ đồ có hai hộp. Cần kiểm tra principal thực tế có thể làm gì ở từng nơi.
+No design is trustworthy merely because a diagram has two boxes. Check what actual principals can do in each place.
 
-### 14.2. Không ghi audit bằng cách tạo thêm dữ liệu nhạy cảm
+### 14.2. Do not audit by creating additional sensitive data
 
-Truy vấn có thể chứa email, định danh khách hàng hoặc dữ liệu vụ việc. Audit truy vấn cần đủ để điều tra nhưng không nhất thiết sao chép nguyên mọi giá trị vào nguồn đọc rộng.
+Queries may contain emails, customer identifiers, or case data. Query audits need sufficiency for investigation without necessarily copying all values verbatim into broadly read sources.
 
-Có thể ghi nguồn, loại thao tác, khoảng thời gian, số lượng kết quả và tham chiếu tới hồ sơ truy vấn được bảo vệ. Việc lưu truy vấn đầy đủ hay bản biểu diễn đã lọc cần phù hợp mục đích và thiết kế điều tra.
+Record source, operation type, time range, result count, and references to protected query records. Whether to store full queries or sanitized representations must fit investigative purpose and design.
 
-### 14.3. Audit gặp lỗi
+### 14.3. When auditing fails
 
-Xác định trước hành vi cho từng nhóm thao tác. Ví dụ, thay role hoặc xóa bằng chứng có thể yêu cầu bản ghi bền vững trước khi tiếp tục; đọc log phục vụ một tình huống khẩn cấp có thể cần đường truy cập và cách bù audit được quản trị riêng.
+Pre-define behavior for each operation group. For instance, changing roles or deleting evidence may require durable recording before continuing; reading logs for emergencies may need controlled alternative access paths and audit compensation.
 
-Không áp dụng một quy tắc “bất kỳ log nào lỗi thì dừng toàn bộ ứng dụng” một cách máy móc. Cần phân biệt log nghiệp vụ, audit bắt buộc của hành động đặc quyền, cơ chế đệm, dung lượng còn lại và rủi ro của từng hành vi lỗi.
+Do not mechanically apply a "stop the entire application on any log error" rule. Distinguish business logs, mandatory audits of privileged actions, buffering mechanisms, remaining capacity, and risks of each failure behavior.
 
-Điều cần tránh là cho phép thay đổi đặc quyền không giới hạn trong khi mất toàn bộ dấu vết mà không ai biết.
+What must be avoided is permitting unlimited privileged changes while losing all trace without anyone knowing.
 
-## 15. Tình huống thực hành: điều tra lỗi thanh toán
+## 15. Practical exercise: investigating billing errors
 
-Một doanh nghiệp có:
+An enterprise has:
 
-- Ứng dụng billing và payroll ở production.
-- Log vận hành và audit cấp quyền trên cùng nền tảng tìm kiếm.
-- Collector riêng cho từng ứng dụng.
-- Một kho archive và một job dọn dữ liệu.
-- Nhóm trực hỗ trợ cần điều tra lỗi billing.
+- Billing and payroll applications in production.
+- Operational logs and permission-grant audits on the same search platform.
+- Separate collectors for each application.
+- An archive store and a data-cleanup job.
+- On-call support needing to investigate billing errors.
 
-Thiết kế ban đầu cấp cho nhóm trực role quản trị toàn bộ nền tảng log. Role này được đọc payroll, sửa collector, xuất dữ liệu và xóa index.
+The initial design grants on-call staff an admin role over the entire logging platform. This role can read payroll, edit collectors, export data, and delete indices.
 
-### 15.1. Xác định nhiệm vụ thật
+### 15.1. Identify the real task
 
-Nhiệm vụ là tìm các lỗi của billing trong cửa sổ sự cố và liên kết chúng với request liên quan. Phần lớn hoạt động chỉ cần log vận hành đã che dữ liệu nhạy cảm.
+The task is finding billing errors within the incident window and linking them to related requests. Most work only needs operational logs with sensitive data masked.
 
-Từ đó tách các nhu cầu:
+From there, separate needs:
 
-| Nhu cầu | Cách cấp quyền phù hợp với nhiệm vụ |
+| Need | Task-aligned permission approach |
 | --- | --- |
-| Xem lỗi billing | Quyền đọc đúng nguồn và khoảng dữ liệu |
-| Kiểm tra hành động đổi quyền | Grant riêng cho audit liên quan khi có căn cứ |
-| Lấy bản xuất phục vụ điều tra | Quy trình xuất riêng với đích lưu được kiểm soát |
-| Sửa cấu hình collector | Quy trình thay đổi của người vận hành pipeline |
-| Giữ bằng chứng khỏi bị dọn | Yêu cầu bảo toàn do người có thẩm quyền xử lý |
-| Dọn dữ liệu hết hạn | Job có quyền theo chính sách lưu giữ |
+| View billing errors | Read permission on exact source and data window |
+| Check permission-change actions | Separate grant for relevant audits when justified |
+| Obtain export for investigation | Separate export flow with controlled destination |
+| Edit collector configuration | Change workflow of pipeline operators |
+| Protect evidence from cleanup | Preservation request handled by authorized person |
+| Purge expired data | Job holding permissions per retention policy |
 
-### 15.2. Thiết kế đường thực thi
+### 15.2. Design execution paths
 
-Người trực đăng nhập bằng danh tính cá nhân và được cấp grant tạm thời cho billing. Query service áp dụng ràng buộc ở server và chỉ dùng quyền tới dataset cần thiết theo kiến trúc.
+On-call staff log in with individual identities and receive temporary grants for billing. The query service applies server-side constraints and uses permissions only to needed datasets per architecture.
 
-Nếu cần export, hệ thống tạo một yêu cầu khác. Người dùng không được sửa dataset hoặc chuyển tệp tới bucket tùy ý sau khi duyệt.
+If export is needed, the system creates another request. Users cannot alter datasets or send files to arbitrary buckets after approval.
 
-Collector billing dùng principal gửi log riêng. Người trực không nhận credential này. Job retention cũng dùng principal khác và không được tự bỏ trạng thái bảo toàn.
+The billing collector uses a separate log-writing principal. On-call staff do not receive this credential. The retention job also uses a different principal and cannot independently release holds.
 
-Audit quản trị được đưa tới nơi mà role vận hành thông thường không thể tự xóa bằng chứng sử dụng quyền của mình.
+Administrative audits go where routine operational roles cannot delete evidence of their own permission usage.
 
-### 15.3. Xử lý khi grant kết thúc
+### 15.3. Handling when a grant ends
 
-Hết thời hạn, truy vấn mới bị từ chối theo policy. Kết nối tail được kết thúc hoặc xử lý theo giới hạn phiên đã thiết kế.
+Upon expiration, new queries are denied per policy. Tail connections are closed or handled per designed session limits.
 
-Job export đang chờ được xử lý theo chính sách đã xác định, thay vì ngầm chạy tiếp bằng credential quản trị chung. Tệp đã tạo có quyền truy cập và vòng đời riêng; thu hồi grant đọc nguồn không được báo cáo nhầm là đã thu hồi mọi bản sao.
+Pending export jobs are handled per defined policy, rather than silently continuing with shared administrative credentials. Created files have separate access permissions and lifecycles; revoking source read grants must not be misreported as revoking all copies.
 
-## 16. Kiểm thử quyền hiệu lực
+## 16. Testing effective permissions
 
-Kiểm thử phải đi qua API và đường thực thi thực tế. Việc giao diện chỉ hiển thị một số nguồn là chưa đủ.
+Tests must pass through real APIs and execution paths. Having the UI display only certain sources is insufficient.
 
-| Tình huống kiểm tra | Kết quả cần chứng minh |
+| Test scenario | Outcome to prove |
 | --- | --- |
-| Người đọc billing truy vấn payroll bằng API | Bị từ chối hoặc không thể truy cập dữ liệu ngoài phạm vi |
-| Người có quyền staging chọn nguồn production | Không được sử dụng quyền staging để đọc production |
-| Admin tenant A đổi tenant trong request | Không đọc được dữ liệu tenant B |
-| Thay query để dùng nguồn khác hoặc truy vấn lồng | Ranh giới dữ liệu vẫn có hiệu lực |
-| Xem schema, aggregate hoặc gợi ý ngoài phạm vi | Không lộ dữ liệu qua đường dẫn xuất |
-| Dùng cursor hoặc mã job của người khác | Không chiếm được quyền đọc kết quả |
-| Grant hết hạn khi đang tail | Kết nối tuân thủ cơ chế hết hạn đã thiết kế |
-| Grant bị thu hồi khi export đang chờ | Job được kiểm tra hoặc hủy theo policy đã xác định |
-| Người đọc yêu cầu export qua endpoint trực tiếp | Không vượt được quyền xuất riêng |
-| Producer tự khai nguồn hoặc tenant khác | Không được dùng trường tự khai để vượt ranh giới ghi |
-| Producer gửi payload giống một bản ghi audit | Không được coi là audit của principal khác |
-| Người vận hành sửa filter để bỏ sự kiện nhạy cảm | Thay đổi cần quyền phù hợp và có audit |
-| Người đọc gọi API retention hoặc xóa index | Bị từ chối |
-| Job dọn dữ liệu gặp tập đang được bảo toàn | Tôn trọng cơ chế giữ dữ liệu |
-| Người quản trị sửa đích audit hoặc cảnh báo | Có kiểm soát và bằng chứng ngoài phạm vi tự che giấu tương ứng |
-| Dùng quyền kho lưu hoặc khóa để phá hủy gián tiếp | Quyền hiệu lực phù hợp với thiết kế bảo vệ |
-| Kho audit hoặc bộ kiểm tra grant lỗi | Không tự chuyển thành quyền quản trị rộng |
-| Người có đúng grant thực hiện truy vấn hợp lệ | Hoàn thành nhiệm vụ và có bằng chứng sử dụng |
+| Billing reader queries payroll via API | Denied or unable to access out-of-scope data |
+| Principal with staging permission selects production source | Staging permission cannot read production |
+| Tenant A admin swaps tenant in request | Cannot read tenant B data |
+| Alters query to use another source or subquery | Data boundaries remain in effect |
+| Views out-of-scope schemas, aggregates, or suggestions | No data leaked via derived paths |
+| Uses another person's cursor or job ID | Cannot hijack result read permission |
+| Grant expires while tailing | Connection obeys designed expiration mechanism |
+| Grant revoked while export is pending | Job checked or canceled per defined policy |
+| Reader requests export via direct endpoint | Cannot bypass separate export permission |
+| Producer self-asserts another source or tenant | Cannot use self-asserted field to cross write boundary |
+| Producer sends payload resembling an audit record | Not treated as another principal's audit |
+| Operator edits filter to drop sensitive events | Change requires appropriate permission and is audited |
+| Reader calls retention or index-delete API | Denied |
+| Cleanup job encounters preserved set | Respects data-hold mechanism |
+| Admin edits audit destination or alerts | Controlled with evidence outside corresponding self-concealment scope |
+| Uses storage or key permissions for indirect destruction | Effective permissions match protection design |
+| Audit store or grant checker fails | Does not auto-escalate to broad admin permission |
+| Principal with valid grant executes valid query | Completes task with usage evidence |
 
-Kiểm tra thêm đường truy cập qua CLI, API key, service account, công cụ hỗ trợ và phiên quản trị khẩn cấp nếu chúng tồn tại. Một API được bảo vệ tốt có thể bị bỏ qua nếu người dùng vẫn giữ credential trực tiếp tới kho dữ liệu.
+Also test access paths via CLI, API keys, service accounts, support tools, and emergency admin sessions if they exist. A well-protected API can be bypassed if users still hold direct credentials to the datastore.
 
-Các phép thử làm mất dữ liệu, đổi khóa hoặc thay retention phải sử dụng môi trường và đối tượng thử nghiệm được phép. Không xóa bằng chứng thật để chứng minh quyền xóa đã bị giới hạn.
+Tests that destroy data, alter keys, or change retention must use permitted test environments and objects. Do not delete real evidence merely to prove delete permissions were restricted.
 
-## 17. Triển khai từ quyền rộng sang quyền hẹp
+## 17. Transitioning from broad to narrow permissions
 
-### 17.1. Kiểm kê quyền hiệu lực
+### 17.1. Inventory effective permissions
 
-Lập danh sách principal, group, role, nguồn log, đường truy cập trực tiếp, nơi export và quyền đối với archive, backup, khóa mã hóa.
+List principals, groups, roles, log sources, direct access paths, export destinations, and permissions on archives, backups, and encryption keys.
 
-Phân biệt quyền được cấp trực tiếp, được thừa hưởng và có thể tự cấp qua vai trò quản trị. Một role có tên “read-only” không chứng minh principal chỉ đọc nếu còn có quyền ở lớp khác.
+Distinguish direct, inherited, and self-grantable permissions via administrative roles. A role named "read-only" does not prove a principal can only read if permissions remain at another layer.
 
-### 17.2. Gắn quyền với công việc đang làm
+### 17.2. Map permissions to active work
 
-Đối chiếu quyền với các nhiệm vụ: hỗ trợ ứng dụng, điều tra bảo mật, quản lý pipeline, vận hành lưu trữ và kiểm toán.
+Reconcile permissions against duties: application support, security investigation, pipeline management, storage operations, and auditing.
 
-Không thu hồi hàng loạt mà không biết đường thay thế cho tác vụ định kỳ hoặc ứng phó sự cố. Thiết kế grant hẹp, công cụ hỗ trợ và quy trình khẩn cấp trước khi đóng đường quyền rộng tương ứng.
+Do not revoke in bulk without knowing fallback paths for periodic tasks or incident response. Design narrow grants, support tools, and emergency workflows before closing corresponding broad permission paths.
 
-### 17.3. Thử nghiệm và quan sát
+### 17.3. Test and observe
 
-Thử trên phạm vi có kiểm soát, gồm cả tình huống hợp lệ và bị từ chối. Theo dõi tác vụ không hoàn thành, yêu cầu nâng quyền bất thường và sự cố mất dữ liệu thu thập.
+Test within controlled scope, including both valid and denied scenarios. Monitor incomplete tasks, unusual elevation requests, and collection data-loss incidents.
 
-Nếu có ngoại lệ chuyển đổi, ghi chủ sở hữu, phạm vi, ngày hết hiệu lực và điều kiện đóng. Không để ngoại lệ trở thành một tài khoản toàn quyền không có kế hoạch xử lý.
+If transition exceptions exist, record owner, scope, expiration date, and closure conditions. Do not let exceptions become all-privileged accounts with no remediation plan.
 
-### 17.4. Rà soát định kỳ
+### 17.4. Periodic review
 
-Rà soát người đổi nhóm, workload ngừng hoạt động, quyền không còn dùng, nguồn log mới và dữ liệu thay đổi độ nhạy cảm.
+Review personnel changing groups, decommissioned workloads, unused permissions, new log sources, and data changing sensitivity.
 
-Theo dõi cả chất lượng bằng chứng: độ trễ, khoảng trống thu thập, lỗi parser, log bị loại bỏ và khác biệt giữa nguồn với kho đích. Có quyền đúng nhưng mất sự kiện vẫn khiến điều tra thất bại.
+Also monitor evidence quality: latency, collection gaps, parser errors, dropped logs, and discrepancies between source and destination. Correct permissions with missing events still cause investigations to fail.
 
-## 18. Dấu hiệu cần điều tra
+## 18. Signs needing investigation
 
-Những hành vi sau có thể cần đối chiếu với lịch vận hành và vụ việc hợp lệ:
+The following behaviors may need reconciliation against operational schedules and valid cases:
 
-- Một principal bắt đầu đọc nhiều nguồn chưa từng sử dụng.
-- Truy vấn mở rộng mạnh về khoảng thời gian hoặc số lượng kết quả.
-- Nhiều lần thử đổi tenant, source hoặc mã job.
-- Export hàng loạt tới đích mới.
-- Thay retention ngay trước một thay đổi đặc quyền khác.
-- Tắt collector, parser, redaction hoặc cảnh báo ngoài lịch.
-- Thay quyền trên archive, backup hoặc khóa mã hóa.
-- Một workload chỉ ghi lại bắt đầu gọi API đọc hay quản trị.
-- Sử dụng tài khoản khẩn cấp nhưng thiếu hồ sơ hoặc đối chiếu sau sử dụng.
+- A principal begins reading many never-before-used sources.
+- Queries expand sharply in time range or result count.
+- Repeated attempts switching tenants, sources, or job IDs.
+- Bulk exports to new destinations.
+- Retention changed immediately before another privileged change.
+- Collectors, parsers, redaction, or alerts disabled off-schedule.
+- Permissions altered on archives, backups, or encryption keys.
+- A write-only workload starts calling read or administrative APIs.
+- Emergency accounts used without records or post-use reconciliation.
 
-Các tín hiệu này không tự chứng minh có tấn công. Chúng là điểm khởi đầu để kiểm tra danh tính, phạm vi được cấp, thay đổi liên quan và bằng chứng tại nhiều nguồn.
+These signals do not by themselves prove an attack. They are starting points to check identities, granted scope, related changes, and evidence across multiple sources.
 
-Khi nghi credential ghi hoặc truy vấn bị lộ, cần xem cả những nơi credential đã được dùng, dữ liệu có thể đã xuất và các job còn chờ. Thu hồi credential là một bước; nó không khôi phục bằng chứng đã xóa hay kéo lại tệp đã tải.
+When write or query credential compromise is suspected, check where the credential was used, data that could have been exported, and pending jobs. Revoking credentials is one step; it neither restores deleted evidence nor pulls back downloaded files.
 
-## 19. Bài tập tự áp dụng
+## 19. Self-practice exercise
 
-Bạn được giao thiết kế quyền log cho một ứng dụng có ba môi trường và nhiều tenant. Nhóm hỗ trợ cần tìm lỗi của tenant được phân công; nhóm bảo mật cần điều tra theo vụ việc; nhóm nền tảng quản lý pipeline.
+You are tasked with designing log permissions for an application with three environments and multiple tenants. Support needs to troubleshoot errors for assigned tenants; security needs case-based investigation; platform manages pipelines.
 
-Hãy mô tả:
+Describe:
 
-1. Những dữ liệu và hành động cần phân loại.
-2. Danh tính nào được ghi, đọc, xuất, đổi cấu hình và dọn dữ liệu.
-3. Cách server xác định tenant và môi trường đáng tin cậy.
-4. Hai giới hạn thời gian của một grant điều tra.
-5. Cách kiểm soát tail log, cursor và job export sau khi thu hồi.
-6. Người có thể thay retention, bỏ trạng thái bảo toàn và tác động khóa.
-7. Nơi ghi audit việc sử dụng đặc quyền quản lý log.
-8. Các phép thử trực tiếp có thể phát hiện đường vượt quyền.
+1. Which data and actions must be classified.
+2. Which identities may write, read, export, modify configs, and purge data.
+3. How the server reliably determines tenant and environment.
+4. Two time limits of an investigation grant.
+5. How to control live tailing, cursors, and export jobs after revocation.
+6. Who may change retention, release holds, and affect keys.
+7. Where audits of log management privilege usage are stored.
+8. Direct tests capable of detecting permission-bypass paths.
 
-Một đáp án tốt không chỉ có bảng role. Nó cần nối mỗi quyền với nhiệm vụ, ranh giới thực thi và bằng chứng kiểm tra.
+A good answer does not consist solely of a role table. It must connect each permission to tasks, enforcement boundaries, and verification evidence.
 
-Ví dụ, “nhóm hỗ trợ chỉ xem tenant được giao” chưa đủ. Cần giải thích nguồn ánh xạ phân công, nơi áp dụng phạm vi, cách xử lý aggregate và điều gì ngăn một request API sửa tenant.
+For example, "support views only assigned tenants" is insufficient. Explain the assignment mapping source, where scope applies, how aggregates are handled, and what prevents an API request from altering the tenant.
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion criteria
 
-Thiết kế quyền quản lý log đạt mục tiêu khi có thể chứng minh:
+Log management permission design meets objectives when it can be proven that:
 
-- Dữ liệu log và tác động quản trị đã được phân loại.
-- Quyền đọc, ghi, xuất, cấu hình, lưu giữ và phá hủy được xem xét riêng.
-- Principal có quyền vừa đủ cho ứng dụng, môi trường, tenant và nhiệm vụ.
-- Danh tính con người và workload có thể quy trách nhiệm, credential được quản lý theo vòng đời.
-- Phạm vi được thực thi tại API hoặc tầng dữ liệu phù hợp, bao phủ cả kết quả dẫn xuất.
-- Quyền tạm thời có cơ chế hết hạn và thu hồi được kiểm chứng với phiên dài hạn và job bất đồng bộ.
-- Bản xuất, archive và backup có quyền cùng vòng đời riêng.
-- Thay pipeline, retention, khóa, cảnh báo và audit không trở thành đường che giấu hoạt động.
-- Bằng chứng quản trị được bảo vệ trước chính những quyền đang được giám sát trong giới hạn thiết kế thực tế.
-- Kiểm thử chứng minh cả nhiệm vụ hợp lệ lẫn những yêu cầu vượt phạm vi.
+- Log data and administrative impacts are classified.
+- Read, write, export, configuration, retention, and destruction permissions are examined separately.
+- Principals hold just enough permission for applications, environments, tenants, and duties.
+- Human and workload identities are attributable, and credentials are lifecycle-managed.
+- Scope is enforced at appropriate APIs or data tiers, covering derived results as well.
+- Temporary permissions have verified expiration and revocation across long-lived sessions and async jobs.
+- Exports, archives, and backups have separate permissions and lifecycles.
+- Changing pipelines, retention, keys, alerts, and auditing cannot become activity-concealment paths.
+- Administrative evidence is protected from the very permissions being monitored within realistic design limits.
+- Testing proves both valid tasks and out-of-scope requests.
 
-Quản lý log trong PAM là quản lý khả năng quan sát và khả năng tác động vào bằng chứng. Quyền tốt giúp người được giao nhiệm vụ tìm được thông tin cần thiết, đồng thời giữ rõ ai đã tiếp cận dữ liệu, ai đã thay đổi hệ thống và bằng chứng nào còn lại để kiểm tra.
-
+Managing logs in PAM is managing observability and the ability to affect evidence. Sound permissions help assigned staff find needed information while keeping clear who accessed data, who modified the system, and what evidence remains for inspection.

@@ -1,107 +1,107 @@
-# Nguồn cấu hình bí mật hoặc vault được hỗ trợ
+# Supported Secret Configuration Sources and Vaults
 
-Keycloak cần nhiều bí mật để hoạt động: mật khẩu kết nối cơ sở dữ liệu, thông tin bind LDAP, mật khẩu SMTP hoặc client secret khi kết nối một nhà cung cấp danh tính bên ngoài. Chọn nơi lưu các giá trị này chỉ là một phần công việc. Người vận hành còn phải biết Keycloak đọc chúng bằng cơ chế nào, ở thời điểm nào và trong phạm vi nào.
+Keycloak needs many secrets to operate: database connection passwords, LDAP bind credentials, SMTP passwords, or client secrets when connecting to external identity providers. Choosing where to store these values is only part of the job. Operators must also know which mechanism Keycloak uses to read them, when it reads them, and within what scope.
 
-Trong chương **Khóa và bí mật**, bài này phân biệt nguồn cấu hình máy chủ với cơ chế vault ở cấp realm, giải thích các lựa chọn Keycloak cung cấp và cách nối chúng với hệ thống quản lý bí mật của hạ tầng. Nội dung áp dụng cho nền tảng quản lý danh tính tập trung nói chung, không đi vào lập trình Java, Spring hay triển khai SPI bằng một ngôn ngữ cụ thể.
+In the **Keys and Secrets** chapter, this article distinguishes server configuration sources from realm-level vault mechanisms, explains the options Keycloak provides, and shows how to connect them to infrastructure secret management systems. Content applies to centralized identity management platforms generally without diving into Java, Spring, or implementing an SPI in a specific language.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn cơ chế cung cấp secret theo thành phần thực sự sử dụng nó.
-- Phân biệt `keycloak.conf`, biến môi trường, nguồn cấu hình keystore và Vault SPI.
-- Nhận biết file vault và keystore vault tích hợp sẵn, cùng giới hạn của từng cơ chế.
-- Ánh xạ biểu thức `${vault.key}` sang đúng tên file hoặc alias theo realm.
-- Thiết kế việc cấp quyền, phân phối, thay đổi và khôi phục bí mật trên nhiều instance.
-- Kiểm chứng một tích hợp với kho bí mật bên ngoài thay vì suy ra khả năng hỗ trợ từ tên sản phẩm.
+- Choose a secret delivery mechanism based on the component actually consuming it.
+- Distinguish `keycloak.conf`, environment variables, config keystore sources, and Vault SPI.
+- Recognize built-in file vaults and keystore vaults, along with the limits of each mechanism.
+- Map `${vault.key}` expressions to the right filename or alias per realm.
+- Design secret authorization, distribution, rotation, and recovery across multiple instances.
+- Verify an integration with an external secret store rather than inferring support from product names.
 
-Phạm vi hỗ trợ thay đổi theo phiên bản Keycloak và bản phân phối. Khi triển khai, cần đối chiếu tài liệu của đúng phiên bản, các tùy chọn có trong `build --help`, `start --help` và các trường mà thành phần đó thực sự hỗ trợ. Ví dụ trong bài là các mảnh cấu hình minh họa, không phải cấu hình production hoàn chỉnh.
+Support scope varies by Keycloak version and distribution. During deployment, verify documentation for the exact version, options listed by `build --help` and `start --help`, and which fields a component actually supports. Examples in this article are illustrative snippets, not complete production configurations.
 
-## 2. Bốn câu hỏi trước khi chọn nguồn secret
+## 2. Four Questions Before Choosing a Secret Source
 
-Với mỗi bí mật, hãy xác định:
+For each secret, determine:
 
-1. **Ai sử dụng?** Máy chủ Keycloak khi khởi động, một thành phần của realm hay ứng dụng client bên ngoài?
-2. **Đọc bằng cơ chế nào?** Tùy chọn cấu hình máy chủ, tham chiếu Vault SPI hay logic của một tích hợp khác?
-3. **Đọc lúc nào?** Khi tiến trình khởi động, khi thành phần được tạo, khi mở kết nối hay ở một thao tác nghiệp vụ?
-4. **Ai được quyền thay đổi?** Quản trị hạ tầng, quản trị realm, nhóm sở hữu dịch vụ đích hay bộ điều khiển tự động?
+1. **Who uses it?** The Keycloak server at startup, a realm component, or an external client application?
+2. **Which mechanism reads it?** A server config option, a Vault SPI reference, or another integration's logic?
+3. **When is it read?** At process startup, when a component is created, when opening connections, or during a business operation?
+4. **Who is authorized to change it?** Infrastructure admins, realm admins, target-service owners, or automated controllers?
 
-Ví dụ, mật khẩu database cần sẵn sàng để máy chủ tạo kết nối. Trong khi đó, LDAP bind credential thuộc cấu hình một user federation provider trong realm. Cùng là chuỗi mật khẩu nhưng hai giá trị này đi qua hai đường phân giải khác nhau.
+For instance, the database password must be ready for the server to open connections. Meanwhile, an LDAP bind credential belongs to a user federation provider configuration in a realm. Both are password strings, yet they travel through two different resolution paths.
 
 ```text
-Kho quản lý bí mật của tổ chức
-    ├─ cơ chế phân phối cấu hình máy chủ
-    │      → biến môi trường / cấu hình / config keystore
-    │      → tùy chọn máy chủ, ví dụ db-password
+Organization's secret management store
+    ├─ server configuration delivery mechanism
+    │      → environment variables / config file / config keystore
+    │      → server options, e.g., db-password
     │
-    └─ cơ chế phân phối cho Vault SPI
-           → thư mục file / vault keystore
-           → tham chiếu trong trường được hỗ trợ của realm
+    └─ delivery mechanism for Vault SPI
+           → file directory / vault keystore
+           → referenced inside supported realm fields
 ```
 
-Không nên bắt đầu bằng câu “tất cả secret đều cho vào vault” mà chưa xác định nhánh nào cung cấp được giá trị cho thành phần đích.
+Do not start with "put every secret into the vault" before identifying which branch can actually supply the value to the target component.
 
-## 3. Các nguồn cấu hình máy chủ và thứ tự ưu tiên
+## 3. Server Configuration Sources and Precedence
 
-Keycloak cung cấp bốn nguồn cấu hình máy chủ. Thứ tự ưu tiên từ cao xuống thấp là tham số dòng lệnh, biến môi trường, file cấu hình và nguồn cấu hình keystore. Nếu một tùy chọn xuất hiện ở nhiều nguồn, nguồn có ưu tiên cao hơn quyết định giá trị. Cú pháp tương ứng có thể biểu diễn như bảng dưới. [Keycloak — Configuring sources](https://www.keycloak.org/server/configuration#_configuring_sources_for_keycloak).
+Keycloak provides four server configuration sources. Precedence from highest to lowest is command-line parameters, environment variables, configuration file, and config keystore source. When an option appears in multiple sources, the higher-precedence source decides the value. Corresponding syntax can be shown in the table below. [Keycloak — Configuring sources](https://www.keycloak.org/server/configuration#_configuring_sources_for_keycloak).
 
-| Nguồn | Tên của cùng một tùy chọn | Đặc điểm vận hành |
+| Source | Name of the same option | Operational characteristics |
 |---|---|---|
-| Dòng lệnh | `--db-password` | Dễ thấy trong lệnh khởi chạy và công cụ quản lý tiến trình |
-| Biến môi trường | `KC_DB_PASSWORD` | Thuận tiện cho runtime hoặc nền tảng điều phối cấp giá trị |
-| File cấu hình | `db-password` | Mặc định thường dùng `conf/keycloak.conf` |
-| Config keystore | `kc.db-password` | Giá trị nhạy cảm được lưu trong keystore cấu hình |
+| Command line | `--db-password` | Visible in launch commands and process management tools |
+| Environment variable | `KC_DB_PASSWORD` | Convenient for runtime or orchestration platforms injecting values |
+| Configuration file | `db-password` | Defaults typically to `conf/keycloak.conf` |
+| Config keystore | `kc.db-password` | Sensitive values stored inside a configuration keystore |
 
-### 3.1. Nguồn cấu hình không tự quyết định độ an toàn
+### 3.1. Configuration Source Does Not Alone Determine Security
 
-Biến môi trường không tự được mã hóa chỉ vì nó không nằm trong Git. Người có quyền phù hợp với tiến trình, container hoặc công cụ quản trị vẫn có thể đọc nó. File cấu hình cũng có thể an toàn hơn một lệnh chứa secret nếu file được cấp quyền hẹp và không bị sao chép vào image, log hoặc bản sao lưu ngoài kiểm soát.
+Environment variables are not automatically encrypted just because they stay out of Git. Anyone with appropriate access to processes, containers, or management tools can read them. A configuration file can be safer than a CLI command containing secrets if the file has narrow permissions and is excluded from images, logs, and uncontrolled backups.
 
-Ngược lại, tên “keystore” không làm biến mất vấn đề phân phối mật khẩu mở kho. Độ an toàn phụ thuộc vào cả vòng đời: tạo giá trị, phân phối, đọc, sử dụng trong bộ nhớ, thay đổi, thu hồi và xóa bản sao.
+Conversely, the word "keystore" does not eliminate the problem of distributing the keystore unlock password. Security depends on the entire lifecycle: value generation, distribution, reading, in-memory use, rotation, revocation, and copy cleanup.
 
-### 3.2. Xung đột nguồn là một nguyên nhân lỗi phổ biến
+### 3.2. Source Conflicts Are a Common Cause of Bugs
 
-Giả sử nhóm vận hành cập nhật mật khẩu trong config keystore nhưng một biến `KC_DB_PASSWORD` cũ vẫn tồn tại trong Deployment. Keycloak tiếp tục nhận giá trị từ biến môi trường có ưu tiên cao hơn. Việc “đã sửa trong kho” không chứng minh tiến trình đang dùng giá trị mới.
+Suppose operations updates a password in the config keystore while an old `KC_DB_PASSWORD` variable still lingers in the Deployment. Keycloak continues taking the value from the higher-precedence environment variable. Having "updated the store" does not prove the process uses the new value.
 
-Với một secret, nên có một nguồn có thẩm quyền và một đường cấp giá trị được ghi rõ. Khi chuyển nguồn, cần xóa hoặc vô hiệu hóa nguồn cũ đúng thời điểm và kiểm tra cấu hình khởi chạy thực tế mà không in secret.
+For a given secret, establish one authoritative source and one documented delivery path. When switching sources, remove or disable the old source at the right time and inspect actual startup configuration without printing secrets.
 
-Không giữ mật khẩu mặc định dự phòng trong cấu hình production để tiến trình vẫn chạy khi nguồn secret lỗi. Hành vi đó có thể che giấu sự cố phân phối và vô tình dùng thông tin xác thực không còn được kiểm soát.
+Never leave fallback default passwords in production configuration so processes still start when secret delivery fails. That masks distribution outages and silently uses uncontrolled credentials.
 
-## 4. Biến môi trường và file cấu hình
+## 4. Environment Variables and Configuration Files
 
-Biến môi trường phù hợp khi nền tảng triển khai đã có cơ chế cấp secret vào môi trường của tiến trình. Có thể dùng trực tiếp tên tùy chọn như `KC_DB_PASSWORD`, hoặc cấu hình file tham chiếu một biến môi trường theo cú pháp được hỗ trợ:
+Environment variables fit when the deployment platform injects secrets into the process environment. You can use option names directly such as `KC_DB_PASSWORD`, or have the config file reference an environment variable via supported syntax:
 
 ```properties
-# Mảnh keycloak.conf minh họa
+# Illustrative keycloak.conf snippet
 db=postgres
 db-url=jdbc:postgresql://database.internal:5432/keycloak
 db-username=keycloak_service
 db-password=${KEYCLOAK_DATABASE_PASSWORD}
 ```
 
-Trong ví dụ, hệ thống triển khai phải cấp `KEYCLOAK_DATABASE_PASSWORD` trước khi Keycloak khởi động. File chỉ chứa tên tham chiếu, nhưng giá trị thực vẫn tồn tại trong môi trường và bộ nhớ khi sử dụng.
+In this example, the deployment system must supply `KEYCLOAK_DATABASE_PASSWORD` before Keycloak starts. The file holds only the reference name, while the actual value still resides in the environment and memory at runtime.
 
-Hai loại biểu thức cần phân biệt:
+Distinguish two kinds of expressions:
 
-| Biểu thức | Ngữ cảnh |
+| Expression | Context |
 |---|---|
-| `${KEYCLOAK_DATABASE_PASSWORD}` | Phân giải thuộc tính cấu hình máy chủ từ biến môi trường |
-| `${vault.ldapBind}` | Phân giải secret qua Vault SPI tại một trường hỗ trợ của realm |
+| `${KEYCLOAK_DATABASE_PASSWORD}` | Resolves a server config property from an environment variable |
+| `${vault.ldapBind}` | Resolves a secret via Vault SPI in a supported realm field |
 
-Không thể thay mọi mật khẩu máy chủ bằng `${vault.tenBatKy}` rồi mặc định nó được Vault SPI xử lý. Ngược lại, một trường cấu hình realm không tự được quyền đọc mọi biến môi trường của máy chủ chỉ vì biểu thức có dạng `${...}`.
+You cannot replace every server password with `${vault.anyName}` and assume Vault SPI handles it. Conversely, a realm configuration field does not automatically gain access to arbitrary server environment variables merely because the syntax uses `${...}`.
 
-### Ký tự đặc biệt và nội dung nguyên vẹn
+### Special Characters and Intact Content
 
-Một secret có thể chứa `$`, dấu gạch chéo, dấu nháy hoặc ký tự xuống dòng. Chuỗi giá trị còn đi qua shell, YAML, bộ phân giải cấu hình và thư viện kết nối. Vì vậy cần kiểm thử việc bảo toàn giá trị ở đúng đường triển khai.
+A secret can contain `$`, slashes, quotes, or newlines. Value strings also pass through shells, YAML, config parsers, and connection libraries. Verify value preservation along the exact deployment path.
 
-Không sửa mật khẩu thật bằng cách xóa ký tự đặc biệt chỉ để tránh lỗi cấu hình. Hãy dùng quy tắc quote, escape hoặc cơ chế truyền giá trị literal được tài liệu của phiên bản hỗ trợ. Không bật shell tracing hoặc in toàn bộ môi trường để điều tra.
+Never alter real passwords by stripping special characters merely to dodge config errors. Use quoting, escaping, or literal passing mechanisms documented for your version. Never enable shell tracing or dump full environments while troubleshooting.
 
-Tương tự, không tự giả định mọi biến `KC_...` đều có biến thể `_FILE` để đọc secret từ đường dẫn. Chỉ dùng biến thể hoặc tùy chọn đọc file khi Keycloak hoặc lớp entrypoint đang dùng thực sự công bố khả năng đó.
+Similarly, do not assume every `KC_...` variable supports a `_FILE` variant to read secrets from paths. Use file-reading variants or options only when Keycloak or your specific entrypoint explicitly documents that support.
 
-## 5. Nguồn cấu hình keystore của máy chủ
+## 5. Server Config Keystore Source
 
-Config keystore là một nguồn cung cấp các tùy chọn nhạy cảm của máy chủ. Keycloak có các tùy chọn `config-keystore`, `config-keystore-password` và `config-keystore-type`; kiểu mặc định được tài liệu công bố là `PKCS12`. Entry cho mật khẩu database dùng tên `kc.db-password` và phải được tạo theo định dạng secret entry mà Keycloak yêu cầu. [Keycloak — Sensitive options using a KeyStore](https://www.keycloak.org/server/configuration#_setting_sensitive_options_using_a_java_keystore_file).
+Config keystore provides sensitive server options. Keycloak provides `config-keystore`, `config-keystore-password`, and `config-keystore-type`; the documented default type is `PKCS12`. The entry for the database password uses name `kc.db-password` and must be created in the secret-entry format required by Keycloak. [Keycloak — Sensitive options using a KeyStore](https://www.keycloak.org/server/configuration#_setting_sensitive_options_using_a_java_keystore_file).
 
-Ví dụ khởi chạy khi file kho đã được chuẩn bị, còn mật khẩu mở kho được runtime cấp qua biến cấu hình tương ứng:
+Example startup when the store file is prepared and the unlock password is provided by runtime config:
 
 ```bash
 bin/kc.sh start --optimized \
@@ -109,127 +109,127 @@ bin/kc.sh start --optimized \
   --config-keystore-type=PKCS12
 ```
 
-Mật khẩu mở kho có thể được cấp qua `KC_CONFIG_KEYSTORE_PASSWORD`. Lệnh trên không hiển thị hay gán giá trị secret đó. Các tùy chọn máy chủ khác, TLS và cấu hình build phải được chuẩn bị riêng.
+The unlock password can be supplied via `KC_CONFIG_KEYSTORE_PASSWORD`. The command above neither prints nor assigns that secret value. Other server options, TLS, and build settings must be prepared separately.
 
-Điều cần kiểm tra:
+Checks to perform:
 
-- File keystore được mount vào đúng đường dẫn trên mọi instance.
-- Tài khoản chạy Keycloak đọc được file; tài khoản không liên quan không được quyền đọc.
-- Mật khẩu mở kho được cấp bằng đường được quản trị, tách khỏi file kho ở mức phù hợp.
-- Alias dùng tên thuộc tính máy chủ, chẳng hạn `kc.db-password`, đúng với tùy chọn đích.
-- Không còn giá trị ghi đè từ CLI, environment hoặc file cấu hình.
+- Keystore file is mounted at the exact path on every instance.
+- The Keycloak service account can read the file; unrelated accounts have no read permission.
+- The unlock password is supplied via a governed path, separated appropriately from the keystore file.
+- Aliases match server property names, such as `kc.db-password`, matching the target option.
+- No overriding values remain from CLI, environment, or config files.
 
-### Config keystore khác vault keystore
+### Config Keystore Differs from Vault Keystore
 
-Hai cơ chế đều có thể dùng file PKCS12 nhưng khác công dụng và không gian tên:
+Both mechanisms can use PKCS12 files, yet serve different purposes and namespaces:
 
-| Thuộc tính | Config keystore | Vault keystore |
+| Property | Config keystore | Vault keystore |
 |---|---|---|
-| Người tiêu thụ | Cấu hình máy chủ | Trường realm có tích hợp vault |
-| Tùy chọn đường dẫn | `config-keystore` | `vault-file` |
-| Tùy chọn mật khẩu | `config-keystore-password` | `vault-pass` |
-| Ví dụ alias | `kc.db-password` | `learning_ldapBind` với resolver mặc định |
-| Cách tham chiếu | Theo tên thuộc tính máy chủ | `${vault.ldapBind}` trong realm tương ứng |
+| Consumer | Server configuration | Vault-integrated realm fields |
+| Path option | `config-keystore` | `vault-file` |
+| Password option | `config-keystore-password` | `vault-pass` |
+| Alias example | `kc.db-password` | `learning_ldapBind` with default resolver |
+| Reference syntax | By server property name | `${vault.ldapBind}` inside matching realm |
 
-Không đưa alias `kc.db-password` vào vault keystore rồi kỳ vọng tùy chọn `db-password` tự đọc nó. Cũng không dùng đường dẫn config keystore thay cho `vault-file` chỉ vì hai file có cùng phần mở rộng.
+Do not place alias `kc.db-password` into a vault keystore and expect option `db-password` to read it. Nor should you pass a config keystore path to `vault-file` merely because both files share an extension.
 
-## 6. Vault SPI tích hợp sẵn hỗ trợ những gì?
+## 6. What Does the Built-In Vault SPI Support?
 
-Keycloak có hai triển khai Vault SPI tích hợp sẵn: **file vault** và **keystore vault**. File vault đọc secret từ các file trong một thư mục; keystore vault đọc secret từ kho được bảo vệ bằng mật khẩu. Các giá trị lựa chọn tương ứng là `file` và `keystore`. [Keycloak — Using a vault](https://www.keycloak.org/server/vault).
+Keycloak includes two built-in Vault SPI implementations: **file vault** and **keystore vault**. File vault reads secrets from files in a directory; keystore vault reads secrets from a password-protected store. Corresponding option values are `file` and `keystore`. [Keycloak — Using a vault](https://www.keycloak.org/server/vault).
 
-Điều đó không có nghĩa tùy chọn `--vault` nhận tên bất kỳ của một sản phẩm quản lý secret. Tên “vault” trong Keycloak chỉ cơ chế tích hợp, không mặc định là kết nối trực tiếp đến HashiCorp Vault, AWS Secrets Manager, Azure Key Vault hoặc Google Secret Manager.
+That does not mean `--vault` accepts arbitrary product names of external secret managers. The word "vault" in Keycloak denotes the integration mechanism, not a built-in direct connection to HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, or Google Secret Manager.
 
-### Phạm vi trường được hỗ trợ
+### Supported Field Scope
 
-Các trường thường gặp có tích hợp vault gồm:
+Common fields with vault integration include:
 
-- Mật khẩu SMTP của realm.
-- LDAP bind credential của LDAP user federation.
-- Client secret của OIDC identity provider khi Keycloak đóng vai trò broker.
+- Realm SMTP password.
+- LDAP user federation bind credential.
+- OIDC identity provider client secret when Keycloak acts as a broker.
 
-Tài liệu Server Administration hiện hành còn nêu client secret của confidential OIDC client. Cần xác nhận điều này trên đúng phiên bản đang dùng, vì phạm vi trong các bản cũ và các trang hướng dẫn có thể khác nhau. Việc một ô có nhãn “Client Secret” không đủ để suy ra mọi loại client authenticator hay mọi luồng đều đọc Vault SPI. [Keycloak Server Administration — Using a vault to obtain secrets](https://www.keycloak.org/docs/latest/server_admin/#_vault-administration).
+Current Server Administration documentation also lists client secrets for confidential OIDC clients. Verify this on your exact version, as scope in older releases and guide pages can vary. Seeing a box labeled "Client Secret" does not automatically mean every client authenticator or flow reads Vault SPI. [Keycloak Server Administration — Using a vault to obtain secrets](https://www.keycloak.org/docs/latest/server_admin/#_vault-administration).
 
-Một số nhầm lẫn cần tránh:
+Confusions to avoid:
 
-| Đối tượng | Có tự chuyển sang Vault SPI chỉ vì bật vault không? |
+| Item | Automatically moved to Vault SPI just by enabling vault? |
 |---|---|
-| Mật khẩu kết nối database của máy chủ | Không; cần nguồn cấu hình máy chủ phù hợp |
-| Tất cả mật khẩu người dùng trong realm | Không; đây là dữ liệu credential với cơ chế lưu trữ riêng |
-| Mọi khóa riêng ký token của realm | Không; realm key provider là một cơ chế khác |
-| Tất cả client secret đã có trong database | Không có thao tác chuyển đổi hàng loạt tự động chỉ bằng việc bật provider |
-| Các trường realm có hỗ trợ tham chiếu vault | Chỉ dùng vault khi cấu hình tham chiếu đúng và provider phân giải được |
+| Server database connection password | No; needs appropriate server config source |
+| All user passwords in the realm | No; these are credential data with separate storage |
+| All realm token signing private keys | No; realm key providers are a separate mechanism |
+| Existing client secrets in the database | No automatic bulk migration just from enabling provider |
+| Realm fields supporting vault references | Uses vault only when references are configured properly and resolved by provider |
 
-Vault SPI giúp thay việc ghi giá trị trực tiếp ở điểm tích hợp bằng một tham chiếu. Nó không phải lớp mã hóa tổng quát cho mọi dữ liệu trong database Keycloak.
+Vault SPI lets you replace inline values at integration points with a reference. It is not a general encryption layer for all data inside Keycloak's database.
 
-## 7. File vault: ánh xạ realm và tên secret
+## 7. File Vault: Mapping Realms and Secret Names
 
-Để sử dụng file vault trong một bản build tối ưu hóa, bật provider ở giai đoạn build:
+To use file vault in an optimized build, enable the provider at build time:
 
 ```bash
 bin/kc.sh build --vault=file
 ```
 
-Khi chạy, cấu hình thư mục secret:
+At runtime, configure the secret directory:
 
 ```bash
 bin/kc.sh start --optimized --vault-dir=/run/keycloak-vault
 ```
 
-Đây là các mảnh lệnh; tùy chọn build khác và cấu hình runtime cần được cung cấp theo môi trường. Không chép secret vào image chỉ để thư mục tồn tại ở bước build.
+These are command fragments; other build options and runtime settings must be supplied per environment. Never copy secrets into the image merely so the directory exists during build.
 
-Với realm `learning`, tên logic `ldapBind` và resolver mặc định, cấu trúc minh họa là:
+For realm `learning`, logical key `ldapBind`, and default resolver, an illustrative layout is:
 
 ```text
 /run/keycloak-vault/
     learning_ldapBind
 ```
 
-Nội dung file `learning_ldapBind` là giá trị bind credential. Trong trường **Bind Credential** của LDAP provider thuộc realm `learning`, dùng:
+File `learning_ldapBind` holds the bind credential value. In the **Bind Credential** field of the LDAP provider in realm `learning`, enter:
 
 ```text
 ${vault.ldapBind}
 ```
 
-Realm được resolver đưa vào tên entry. Trong trường của realm, không lặp lại realm thành `${vault.learning_ldapBind}` nếu mục tiêu là đọc file `learning_ldapBind` bằng resolver mặc định. Đây là khác biệt giữa **tên logic trong biểu thức** và **tên vật lý sau phân giải**.
+The realm is injected into the entry name by the resolver. Inside the realm's field, do not repeat the realm as `${vault.learning_ldapBind}` if the goal is reading file `learning_ldapBind` with the default resolver. This is the distinction between the **logical name in the expression** and the **resolved physical name**.
 
-### Dấu gạch dưới và resolver
+### Underscores and Resolvers
 
-Resolver mặc định `REALM_UNDERSCORE_KEY` nối realm với key bằng một dấu `_`; các dấu `_` có sẵn trong từng thành phần được escape bằng cách nhân đôi. Ví dụ:
+The default `REALM_UNDERSCORE_KEY` resolver joins realm and key with a single `_`; existing `_` characters in either component are escaped by doubling. Example:
 
 ```text
 realm:          customer_east
-key logic:      ldap_bind
-biểu thức:      ${vault.ldap_bind}
-entry vật lý:   customer__east_ldap__bind
+logical key:    ldap_bind
+expression:     ${vault.ldap_bind}
+physical entry: customer__east_ldap__bind
 ```
 
-`KEY_ONLY` bỏ phần realm, làm giảm sự tách biệt theo tên. Thêm nó như resolver dự phòng có thể khiến nhiều realm đọc cùng một secret khi lookup theo realm thất bại. Chỉ dùng chủ đích khi đã đánh giá ranh giới truy cập. [Keycloak Server Administration — Key resolvers](https://www.keycloak.org/docs/latest/server_admin/#_vault-administration).
+`KEY_ONLY` drops the realm prefix, reducing name separation. Adding it as a fallback resolver can cause multiple realms to read the same secret if realm-scoped lookup fails. Use intentionally only after assessing access boundaries. [Keycloak Server Administration — Key resolvers](https://www.keycloak.org/docs/latest/server_admin/#_vault-administration).
 
-Quy ước tên không thay thế quyền hệ điều hành. Nếu cùng một tiến trình được phép đọc tất cả file trong thư mục, nó vẫn có khả năng truy cập các dữ liệu đó. Khi cần cách ly tenant mạnh hơn, phải đánh giá cả kiến trúc tiến trình, quyền quản trị và phạm vi mount.
+Naming conventions do not replace OS file permissions. If the same process can read all files in the directory, it can still access that data. When stronger tenant isolation is needed, evaluate process architecture, admin permissions, and mount scopes.
 
-### Thuộc tính an toàn của file vault
+### Security Properties of File Vault
 
-File vault không tự mã hóa nội dung file. Nếu file được tạo từ một kho quản lý secret đã mã hóa, secret vẫn xuất hiện dưới dạng đọc được tại điểm sử dụng.
+File vault does not automatically encrypt file contents. Even if files come from an encrypted secret manager, secrets appear readable at the point of consumption.
 
-Cần bảo vệ:
+Protect:
 
-- Quyền truy cập thư mục và file theo tài khoản chạy Keycloak.
-- Quyền ghi để ngăn thay credential hoặc thay đường dẫn bất hợp pháp.
-- Mount chỉ đọc cho container tiêu thụ nếu không cần ghi.
-- Các bản sao, snapshot ổ đĩa, công cụ thu thập chẩn đoán và bản sao lưu.
-- Nội dung nguyên vẹn, đặc biệt lỗi thêm newline khi tạo file từ lệnh shell.
+- Directory and file permissions scoped to the Keycloak service account.
+- Write permissions to prevent unauthorized credential or path modification.
+- Read-only mounts for consuming containers when writing is unnecessary.
+- Copies, volume snapshots, diagnostic collectors, and backups.
+- Content integrity, especially accidental trailing newlines when generating files via shell commands.
 
-Không dùng thao tác đọc và in file secret làm cách kiểm tra cấu hình. Có thể kiểm tra sự tồn tại, quyền, độ dài phù hợp và hoạt động kết nối đích mà không công bố giá trị.
+Never inspect configuration by reading and printing secret files. Check existence, permissions, expected length, and live target connections without exposing values.
 
-## 8. Keystore vault: thêm mật khẩu bảo vệ kho
+## 8. Keystore Vault: Adding a Store Unlock Password
 
-Một lựa chọn khác là build với:
+Another option is building with:
 
 ```bash
 bin/kc.sh build --vault=keystore
 ```
 
-Khi chạy, cấp đường dẫn và kiểu kho:
+At runtime, provide store path and type:
 
 ```bash
 bin/kc.sh start --optimized \
@@ -237,29 +237,29 @@ bin/kc.sh start --optimized \
   --vault-type=PKCS12
 ```
 
-Mật khẩu mở vault được cấp qua tùy chọn `vault-pass`, chẳng hạn bằng biến `KC_VAULT_PASS` từ runtime. Các tên tùy chọn và biến môi trường được công bố trong danh mục cấu hình Keycloak. [Keycloak — Vault configuration options](https://www.keycloak.org/server/all-config#category-vault).
+The vault unlock password is supplied via `vault-pass`, such as via runtime variable `KC_VAULT_PASS`. Option names and environment variables are published in Keycloak's configuration reference. [Keycloak — Vault configuration options](https://www.keycloak.org/server/all-config#category-vault).
 
-Alias bên trong kho tuân theo resolver, ví dụ `learning_ldapBind`; trường LDAP của realm vẫn dùng `${vault.ldapBind}`. Nội dung cần được tạo dưới dạng secret entry tương thích với provider, không phải một certificate entry chỉ có khóa công khai.
+Aliases inside the store follow the resolver, e.g., `learning_ldapBind`; the realm LDAP field still uses `${vault.ldapBind}`. Entries must be created as secret entries compatible with the provider, not public-key-only certificate entries.
 
-Keystore vault phù hợp khi cần bảo vệ tập secret trên đĩa bằng mật khẩu, nhưng vẫn phải trả lời:
+Keystore vault fits when secrets on disk require password protection, yet still requires answering:
 
-1. Ai giữ mật khẩu mở kho và cấp nó cho Keycloak?
-2. Người lấy được cả file và mật khẩu có thể làm gì?
-3. Ai tạo kho mới và xác minh alias không bị thiếu?
-4. Khi thay file kho, các instance đọc lại vào thời điểm nào?
-5. Cách khôi phục khi file hoặc mật khẩu mở kho bị mất là gì?
+1. Who holds the store unlock password and supplies it to Keycloak?
+2. What can someone gaining both file and password do?
+3. Who creates new stores and verifies no aliases are missing?
+4. When replacing the store file, when do instances reload it?
+5. How do you recover if the file or unlock password is lost?
 
-Không lưu mật khẩu mở kho ngay cạnh file trong cùng một gói triển khai không được bảo vệ rồi coi đó là hai lớp độc lập. Có thể dùng danh tính workload, hệ thống cấp secret hoặc cơ chế bảo vệ của nền tảng để cấp mật khẩu mở kho; cần ghi rõ ai có quyền truy cập từng phần.
+Never store the unlock password right next to the file in an unprotected deployment bundle and call them two independent layers. Workload identity, secret delivery systems, or platform protections can supply the unlock password; document clearly who can access each piece.
 
-File vault và keystore vault là các lựa chọn provider khác nhau trong ví dụ này. Không suy ra rằng chạy hai lệnh build liên tiếp sẽ tạo chuỗi fallback giữa hai kho. Nếu cần nhiều nguồn hoặc fallback, phải có cơ chế được hỗ trợ và chính sách rõ ràng.
+File vault and keystore vault are distinct provider choices in this example. Do not assume running two consecutive builds creates a fallback chain between stores. If multiple sources or fallbacks are needed, a supported mechanism and explicit policy are required.
 
-## 9. Kubernetes Secret và kho bí mật bên ngoài
+## 9. Kubernetes Secrets and External Secret Stores
 
-Kubernetes Secret có thể cấp dữ liệu thành biến môi trường hoặc thành file mount. Base64 trong trường `data` là biểu diễn dữ liệu, không phải cơ chế mã hóa bí mật. Cần quản trị RBAC, quyền tạo Pod và mã hóa lưu trữ của cụm theo chính sách hạ tầng. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes Secrets can inject data as environment variables or mounted files. Base64 in `data` fields is encoding, not secret encryption. Govern RBAC, Pod creation rights, and cluster encryption at rest per infrastructure policy. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-### 9.1. Cấp mật khẩu database qua biến môi trường
+### 9.1. Supplying Database Password via Environment Variable
 
-Ví dụ mảnh Pod specification dưới đây tham chiếu một Secret đã tồn tại:
+This Pod specification snippet references an existing Secret:
 
 ```yaml
 containers:
@@ -272,11 +272,11 @@ containers:
             key: password
 ```
 
-Đường đi ở đây là Kubernetes Secret → biến môi trường → nguồn cấu hình máy chủ. Không có tham chiếu Vault SPI trong ví dụ.
+The path here is Kubernetes Secret → environment variable → server configuration source. No Vault SPI reference appears in this example.
 
-### 9.2. Cấp LDAP bind credential qua file vault
+### 9.2. Supplying LDAP Bind Credential via File Vault
 
-Một mảnh cấu hình mount cho file vault có thể như sau:
+A file vault mount snippet may look like:
 
 ```yaml
 containers:
@@ -297,32 +297,32 @@ volumes:
           path: learning_ldapBind
 ```
 
-Image của container phải được build có file vault; mảnh YAML này không tự bật provider ở giai đoạn build. Cũng cần cấu hình quyền file và user/group đọc phù hợp với chính sách Pod thực tế.
+The container image must be built with file vault enabled; this YAML snippet does not enable the provider at build time. Also configure file permissions and reader user/group to match actual Pod security policy.
 
-Secret có key `ldapBind`, nhưng `items.path` ánh xạ thành tên file `learning_ldapBind`. Trường realm dùng `${vault.ldapBind}`. Ba tên này có vai trò riêng, không nhất thiết giống nhau.
+The Secret contains key `ldapBind`, while `items.path` maps it to filename `learning_ldapBind`. The realm field uses `${vault.ldapBind}`. These three names serve distinct roles and need not be identical.
 
-### 9.3. Kho bên ngoài có thể nối qua lớp phân phối
+### 9.3. External Stores Can Connect via a Delivery Layer
 
-Một hệ thống quản lý secret bên ngoài có thể cấp dữ liệu qua agent, sidecar, CSI driver, controller đồng bộ hoặc hệ thống triển khai. Khi đó cần phân biệt:
+An external secret manager can supply data via an agent, sidecar, CSI driver, sync controller, or deployment pipeline. In this pattern, distinguish:
 
 ```text
-Kho bí mật bên ngoài
-    → thành phần đồng bộ / cấp dữ liệu
-    → biến môi trường hoặc file mà Keycloak đọc được
-    → cơ chế gốc của Keycloak
+External secret store
+    → synchronization / delivery component
+    → environment variable or file readable by Keycloak
+    → native Keycloak mechanism
 ```
 
-Trong mô hình này, Keycloak không nhất thiết gọi API của kho bên ngoài. Khả năng xác thực với kho, refresh, cache và audit có thể thuộc thành phần phân phối.
+In this model, Keycloak does not necessarily call the external store's API. Store authentication, refresh, caching, and auditing may belong to the delivery component.
 
-Nếu dùng một provider mở rộng để gọi trực tiếp kho bên ngoài, đó là tích hợp khác: cần xác nhận nguồn cung cấp, phiên bản tương thích, vòng đời hỗ trợ và khả năng xử lý lỗi. Việc Keycloak có điểm mở rộng Vault SPI không chứng minh mọi provider bên thứ ba được dự án Keycloak hỗ trợ. [Keycloak Server Developer Guide — Vault SPI](https://www.keycloak.org/docs/latest/server_development/#_vault-spi).
+If using a custom provider calling an external store directly, that is a different integration: confirm provenance, version compatibility, support lifecycle, and error handling. Having a Vault SPI extension point in Keycloak does not prove every third-party provider is supported by the Keycloak project. [Keycloak Server Developer Guide — Vault SPI](https://www.keycloak.org/docs/latest/server_development/#_vault-spi).
 
-Bài học không yêu cầu viết provider. Khi lựa chọn giải pháp, ưu tiên bằng chứng về đường đọc secret và hành vi vận hành, thay vì chỉ tìm một tên sản phẩm giống “vault”.
+This lesson does not require writing providers. When selecting solutions, prioritize evidence of the secret-read path and operational behavior rather than matching a product name containing "vault".
 
-## 10. Khi dùng Keycloak Operator
+## 10. When Using Keycloak Operator
 
-Keycloak Operator có các trường tham chiếu Secret cho một số cấu hình, ví dụ mật khẩu database, TLS và các tùy chọn bổ sung. Khi có trường chính thức trong Custom Resource, dùng trường đó để Operator quản lý đầy đủ cấu hình.
+Keycloak Operator exposes Secret reference fields for several configurations, such as database passwords, TLS, and additional options. When an official Custom Resource field exists, use it so the Operator manages configuration completely.
 
-Ví dụ mảnh Keycloak CR:
+Example Keycloak CR snippet:
 
 ```yaml
 spec:
@@ -333,113 +333,113 @@ spec:
       key: password
 ```
 
-`additionalOptions` có thể dùng tham chiếu Secret cho tùy chọn không có trường chuyên biệt. Không đưa mọi cấu hình vào `spec.env`: một phần logic của Operator không đọc những giá trị này để ra quyết định. Operator cũng có cơ chế theo dõi Secret được tham chiếu và thực hiện rolling restart khi phát hiện thay đổi có ý nghĩa; cần kiểm tra hành vi của phiên bản Operator tương ứng. [Keycloak Operator — Advanced configuration](https://www.keycloak.org/operator/advanced-configuration).
+`additionalOptions` can use Secret references for options lacking dedicated fields. Do not put every setting into `spec.env`: part of Operator logic does not inspect those values for decisions. The Operator also watches referenced Secrets and triggers rolling restarts when meaningful changes occur; verify behavior for your Operator version. [Keycloak Operator — Advanced configuration](https://www.keycloak.org/operator/advanced-configuration).
 
-Không sửa trực tiếp Deployment do Operator sinh rồi coi đó là cấu hình lâu dài. Lần reconcile sau có thể ghi lại trạng thái theo CR. Tương tự, một thay đổi Secret ngoài đường tham chiếu mà Operator biết không tự được bảo đảm có cùng hành vi cập nhật.
+Never directly edit Operator-generated Deployments and treat edits as permanent configuration. Subsequent reconciles can overwrite state back to the CR. Likewise, changing a Secret outside reference paths known to the Operator is not guaranteed to trigger the same update behavior.
 
-## 11. Thay đổi secret không đồng nghĩa được đọc lại ngay
+## 11. Changing a Secret Does Not Mean Immediate Reload
 
-Quá trình đổi bí mật có nhiều mốc:
+Secret rotation spans multiple stages:
 
 ```text
-Giá trị mới được tạo
-    → dịch vụ đích chấp nhận
-    → hệ thống phân phối cập nhật
-    → file / environment / kho ở từng instance thay đổi
-    → Keycloak đọc giá trị mới
-    → kết nối hoặc thao tác mới dùng giá trị mới
-    → giá trị cũ bị thu hồi
+New value generated
+    → target service accepts it
+    → delivery system updates
+    → file / environment / store on each instance changes
+    → Keycloak reads the new value
+    → new connections or operations use the new value
+    → old value revoked
 ```
 
-Đối với secret được cấp thành biến môi trường, môi trường của tiến trình đã chạy không tự thay đổi khi đối tượng nguồn được sửa. Cần một lần tạo lại tiến trình hoặc cơ chế triển khai tương ứng.
+For secrets supplied as environment variables, a running process's environment does not change when the source object changes. Process recreation or an equivalent rollout mechanism is required.
 
-Kubernetes cập nhật Secret volume theo cơ chế nhất quán cuối cùng; mount qua `subPath` không nhận cập nhật tự động. Dù nội dung file đã đổi, vẫn cần biết thành phần Keycloak có đọc lại hay đang giữ giá trị hoặc kết nối cũ. [Kubernetes — Using Secrets as files](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+Kubernetes updates Secret volumes with eventual consistency; `subPath` mounts receive no automatic updates. Even once files change on disk, verify whether the Keycloak component re-reads them or keeps old values/connections cached. [Kubernetes — Using Secrets as files](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-Vì vậy không cam kết “xoay secret không cần restart” chỉ dựa vào việc vault nằm ngoài database. Hãy kiểm tra từng provider, phiên bản và nơi tiêu thụ. Khi chưa có bảo đảm đọc lại được tài liệu hóa, lên kế hoạch restart hoặc tạo lại thành phần theo cách đã kiểm chứng.
+Therefore, never promise "zero-restart secret rotation" solely because a vault lives outside the database. Check each provider, version, and consumer. Unless documented reload behavior is guaranteed, plan restarts or component recreation in a verified manner.
 
-### Kết nối đang mở có thể che giấu vấn đề
+### Open Connections Can Mask Problems
 
-Database hoặc LDAP connection pool có thể tiếp tục hoạt động trên những kết nối được xác thực trước đó. Bài kiểm tra ngay sau đổi mật khẩu vẫn thành công không chứng minh lần mở kết nối tiếp theo sẽ dùng credential mới.
+Database or LDAP connection pools can continue operating over previously authenticated connections. A passing check right after a password change does not prove the next new connection uses the new credential.
 
-Kế hoạch xác minh cần tạo một thao tác buộc kết nối hoặc xác thực mới trong môi trường thử nghiệm. Đo được thời điểm toàn bộ instance dùng phiên bản mới rồi mới thu hồi giá trị cũ, trừ khi ứng phó sự cố yêu cầu chặn ngay.
+Verification plans must force a fresh connection or authentication in a test environment. Measure when all instances use the new version before revoking the old value, unless incident response demands immediate blocking.
 
-## 12. Build, runtime và nguy cơ đưa secret vào image
+## 12. Build Time, Runtime, and the Risk of Baking Secrets into Images
 
-Chọn provider như `vault=file` là quyết định build trong mô hình tối ưu hóa. Đường dẫn mount và secret thực tế thuộc môi trường chạy. Tách hai thời điểm này giúp cùng một image đi qua các môi trường mà không chứa credential của môi trường đó.
+Selecting providers such as `vault=file` is a build-time decision in the optimized model. Mount paths and actual secrets belong to runtime. Separating these two stages lets the same image travel across environments without carrying environment-specific credentials.
 
-Một nguyên tắc quan trọng của Keycloak là build options được lưu dưới dạng văn bản rõ; không đặt dữ liệu nhạy cảm vào build options, kể cả khi nguồn đầu vào là keystore. Hãy cấp credential runtime bằng cơ chế cấu hình phù hợp. [Keycloak — Creating an optimized build](https://www.keycloak.org/server/configuration#_creating_an_optimized_keycloak_build).
+A critical Keycloak rule is that build options are persisted in plaintext; never place sensitive data in build options, even when the input source is a keystore. Supply runtime credentials via appropriate configuration mechanisms. [Keycloak — Creating an optimized build](https://www.keycloak.org/server/configuration#_creating_an_optimized_keycloak_build).
 
-Các đường dễ tạo bản sao ngoài dự kiến gồm:
+Common paths creating unintended copies include:
 
-- `COPY` file secret vào một layer container rồi xóa ở layer sau.
-- Gán secret trong Dockerfile hoặc biến build được ghi lại trong metadata.
-- In câu lệnh khởi động có giá trị secret trong log CI/CD.
-- Xuất toàn bộ môi trường hoặc cấu hình khi debug.
-- Đưa realm export, bản sao lưu hoặc artifact chẩn đoán vào nơi chia sẻ rộng.
+- `COPY`ing a secret file in one container layer and deleting it in a later layer.
+- Setting secrets in a Dockerfile or build arguments recorded in image metadata.
+- Printing startup commands containing secret values in CI/CD logs.
+- Dumping full environments or configs while debugging.
+- Placing realm exports, backups, or diagnostic artifacts in broadly readable locations.
 
-Lưu tham chiếu vault trong realm có thể giảm việc đặt giá trị trực tiếp tại trường đó, nhưng không làm mọi bản export an toàn tự động. Bản export có thể còn chứa dữ liệu nhạy cảm khác hoặc thông tin cấu trúc nội bộ. Cần bảo vệ artifact theo dữ liệu thực sự có trong nó.
+Storing vault references inside a realm can reduce inline secret placement in that field, yet does not make every export automatically safe. Exports may still hold other sensitive data or internal structural details. Protect artifacts according to the actual data inside them.
 
-## 13. Ranh giới quyền và tính sẵn sàng
+## 13. Permission Boundaries and Availability
 
-### 13.1. Quyền đọc và quyền thay đổi phải cùng được quản trị
+### 13.1. Read Access and Modification Access Must Both Be Governed
 
-Người có quyền đọc secret có thể sử dụng credential. Người có quyền ghi có thể thay đổi nơi Keycloak kết nối hoặc làm gián đoạn xác thực. Với mật khẩu của một tài khoản có quyền rộng, tác động có thể vượt xa chức năng đang sử dụng.
+Anyone able to read a secret can use the credential. Anyone able to write configuration can redirect where Keycloak connects or disrupt authentication. With passwords for overly privileged accounts, impact can exceed the intended feature.
 
-Do đó nên:
+Therefore:
 
-- Cấp tài khoản dịch vụ quyền tối thiểu ở database, LDAP hoặc SMTP đích.
-- Giới hạn secret mà từng deployment được mount hoặc lấy qua API.
-- Tách quyền quản trị nội dung secret khỏi quyền đọc secret khi nền tảng cho phép.
-- Ghi audit việc truy cập và thay đổi mà không ghi giá trị.
-- Định kỳ kiểm tra secret không còn sử dụng và đường cấp quyền cũ.
+- Grant service accounts least privilege on target databases, LDAP, or SMTP servers.
+- Restrict which secrets each deployment can mount or fetch via API.
+- Separate secret content management rights from secret read rights where platform allows.
+- Audit accesses and modifications without logging secret values.
+- Periodically audit unused secrets and stale access grants.
 
-Tham chiếu theo realm giúp tổ chức tên và hạn chế nhầm lẫn, nhưng không bảo vệ khỏi một quản trị viên hạ tầng đã có toàn quyền trên tiến trình hoặc filesystem.
+Per-realm references help organize names and curb mix-ups, yet do not protect against an infrastructure admin who holds full access to the process or filesystem.
 
-### 13.2. Kho ngoài là một phụ thuộc vận hành
+### 13.2. External Stores Are Operational Dependencies
 
-Nếu Keycloak phải gọi kho ngoài trong đường xử lý, độ trễ hoặc mất kết nối có thể ảnh hưởng đăng nhập, gửi mail hay kết nối LDAP. Nếu secret được đồng bộ thành file trước, cần biết file cũ có còn dùng được khi hệ thống đồng bộ mất kết nối hay không.
+If Keycloak calls an external store on the request path, latency or outages can affect logins, email delivery, or LDAP lookups. If secrets are pre-synced to files, know whether stale files remain usable if the sync agent loses connectivity.
 
-Với mọi mô hình, cần xác định:
+For every model, decide:
 
-| Câu hỏi | Quyết định cần có |
+| Question | Required decision |
 |---|---|
-| Chưa lấy được secret lúc khởi động | Có chặn readiness hoặc dừng khởi động không? |
-| Secret biến mất hoặc rỗng | Thành phần báo lỗi rõ hay vô tình thử xác thực rỗng? |
-| Kho ngoài lỗi tạm thời | Timeout, retry và backoff do ai quản lý? |
-| Có bản sao cục bộ | Thời hạn chấp nhận giá trị cũ là bao lâu? |
-| Hết hạn credential dịch vụ | Có thông báo trước và quy trình gia hạn không? |
-| Phải khôi phục sau sự cố | Có lấy được cả secret và thông tin mở kho không? |
+| Secret unavailable at startup | Block readiness or fail startup? |
+| Secret missing or empty | Component fails explicitly or accidentally tries empty auth? |
+| External store temporarily errors | Who governs timeout, retry, and backoff? |
+| Local copy exists | How long may old values remain acceptable? |
+| Service credential expires | Are advance alerts and renewal workflows in place? |
+| Recovery after disaster | Can both secrets and store unlock info be recovered? |
 
-Không xử lý lỗi lookup bằng cách chuyển sang mật khẩu hard-code dự phòng. Nếu một chức năng cần secret mà không có giá trị hợp lệ, chức năng đó phải thất bại có thể quan sát được. Đồng thời phân biệt lỗi phụ thuộc hạ tầng với lỗi người dùng nhập sai mật khẩu.
+Never handle lookup failures by falling back to a hardcoded password. If a feature needs a secret and has no valid value, that feature must fail observably. Simultaneously distinguish infrastructure dependency failures from users mistyping passwords.
 
-## 14. Chọn cơ chế theo nhu cầu
+## 14. Choosing Mechanisms by Need
 
-| Nhu cầu | Hướng lựa chọn | Điểm phải kiểm chứng |
+| Need | Selection direction | Points to verify |
 |---|---|---|
-| Mật khẩu database từ runtime | Biến môi trường, file cấu hình được bảo vệ hoặc config keystore | Thứ tự ưu tiên; restart; mở kết nối mới |
-| LDAP/SMTP secret được mount sẵn | File vault tại trường được hỗ trợ | Tên entry; quyền file; cách đọc lại |
-| Bí mật realm cần kho file được mã hóa | Keystore vault | Loại entry; alias; mật khẩu mở kho |
-| Quản lý deployment bằng Operator | Secret reference trong CR phù hợp | Phạm vi trường; reconcile; rolling restart |
-| Tổ chức đã có secret manager tập trung | Cấp env/file qua thành phần phân phối hoặc provider được thẩm định | Danh tính workload; phiên bản; audit; hành vi lỗi |
-| Yêu cầu mọi secret tự chuyển ra ngoài database | Cần kiểm kê từng loại dữ liệu và tích hợp | Không có kết luận chung chỉ từ việc bật Vault SPI |
+| Database password from runtime | Environment variable, protected config file, or config keystore | Precedence order; restarts; opening new connections |
+| Pre-mounted LDAP/SMTP secrets | File vault on supported fields | Entry naming; file permissions; reload behavior |
+| Realm secrets needing encrypted file store | Keystore vault | Entry type; aliases; unlock password |
+| Deployments managed by Operator | Secret references in appropriate CR fields | Field scope; reconciliation; rolling restarts |
+| Organization already runs central secret manager | Inject env/files via delivery component or vetted provider | Workload identity; versions; audit; failure modes |
+| Requirement to move all secrets out of database | Inventory each data type and integration | No blanket conclusion merely from enabling Vault SPI |
 
-Không cần dùng cùng một cơ chế cho mọi loại secret. Một hệ thống có thể dùng Operator Secret reference cho database và file vault cho LDAP. Điều cần giữ nhất quán là nguồn có thẩm quyền, ranh giới quyền và quy trình cập nhật.
+You do not need the same mechanism for every secret type. A system may use Operator Secret references for the database and file vault for LDAP. What must stay consistent are authoritative sources, permission boundaries, and update workflows.
 
-## 15. Thực hành kiểm chứng tích hợp
+## 15. Integration Verification Practice
 
-Trong realm và môi trường thử nghiệm, chọn một secret của chức năng cụ thể, chẳng hạn LDAP bind credential. Dùng tài khoản thử có quyền hẹp và giá trị có thể thay đổi an toàn.
+In a test realm and test environment, choose a specific feature secret, such as an LDAP bind credential. Use a narrowly scoped test account and safely changeable values.
 
-1. Xác định trường đó có hỗ trợ vault trên phiên bản đang dùng.
-2. Chọn file hoặc keystore provider, build đúng tùy chọn và triển khai artifact.
-3. Tạo entry theo realm và resolver, cấp secret bằng đường triển khai được quản trị.
-4. Cấu hình tham chiếu logic, ví dụ `${vault.ldapBind}`.
-5. Thực hiện thao tác kết nối thực sự để xác nhận secret được sử dụng.
-6. Thử tên entry sai hoặc quyền đọc thiếu, xác nhận chức năng không âm thầm dùng giá trị khác.
-7. Đổi secret cả ở dịch vụ đích và nguồn cấp theo quy trình có thứ tự.
-8. Kiểm tra tất cả instance, kể cả lần tạo kết nối mới và lần restart.
-9. Xác nhận log, manifest và artifact không chứa giá trị ngoài nơi được phép.
-10. Kiểm thử khôi phục file/kho, mật khẩu mở kho và cấu hình tham chiếu trong môi trường biệt lập.
+1. Confirm the field supports vault on the running version.
+2. Choose file or keystore provider, build with right flags, and deploy artifacts.
+3. Create entries per realm and resolver, delivering secrets via governed deployment paths.
+4. Configure logical references, e.g., `${vault.ldapBind}`.
+5. Execute actual connection operations to confirm the secret is used.
+6. Test wrong entry names or missing read permissions; confirm the feature does not silently use another value.
+7. Rotate the secret at both target service and secret source in proper sequence.
+8. Verify across all instances, including fresh connection creation and restarts.
+9. Confirm logs, manifests, and artifacts contain no values outside permitted places.
+10. Test recovering files/stores, unlock passwords, and reference configs in an isolated environment.
 
-Ghi lại bằng chứng bằng phiên bản secret hoặc mã định danh không nhạy cảm, thời điểm cập nhật, trạng thái từng instance và kết quả kết nối. Không dùng việc in giá trị secret làm bằng chứng.
+Record evidence via non-sensitive secret versions or identifiers, update timestamps, per-instance status, and connection outcomes. Never use printing secret values as evidence.
 
-Khi hoàn thành, đội vận hành cần mô tả được đường đi của từng bí mật từ nguồn đến nơi sử dụng, lý do cơ chế đó được hỗ trợ và cách hệ thống phản ứng khi không đọc được giá trị. Đó là điều làm cấu hình bí mật có thể quản trị, thay đổi và phục hồi trong một hệ thống Keycloak có nhiều realm và nhiều instance.
+Upon completion, operations must be able to trace each secret's path from source to consumer, why the mechanism is supported, and how the system reacts when values are unreadable. That is what makes secret configuration governable, rotatable, and recoverable across a multi-realm, multi-instance Keycloak deployment.

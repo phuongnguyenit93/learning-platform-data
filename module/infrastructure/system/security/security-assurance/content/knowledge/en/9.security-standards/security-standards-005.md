@@ -1,208 +1,208 @@
-# Chuẩn theo dữ liệu (Data-Based Security Standards) trong Security Assurance
+# Data-Based Security Standards in Security Assurance
 
-## 1. Vì sao security standard cần bắt đầu từ dữ liệu?
+## 1. Why should security standards start with data?
 
-Một hệ thống SaaS có thể chứa cùng lúc trang giới thiệu sản phẩm công khai, hồ sơ khách hàng, hóa đơn, bí mật tích hợp và báo cáo quản trị. Nếu tất cả được áp dụng cùng một nhóm quy tắc bảo mật, tổ chức có thể gặp hai sai lầm:
+A SaaS system can simultaneously hold public product marketing pages, customer profiles, invoices, integration secrets, and management reports. If all of them receive the exact same set of security rules, the organization faces two mistakes:
 
-- **Bảo vệ chưa đủ:** dữ liệu nhạy cảm bị đưa vào môi trường thử nghiệm, log hoặc kho phân tích có quyền truy cập rộng vì mọi nguồn dữ liệu được đối xử như nhau.
-- **Bảo vệ không phù hợp:** dành cùng chi phí, độ phức tạp và quy trình phê duyệt cho nội dung công khai và dữ liệu giao dịch quan trọng, trong khi những rủi ro thực sự khác nhau.
+- **Insufficient protection:** sensitive data lands in test environments, logs, or analytics warehouses with broad access because every data source is treated identically.
+- **Misaligned protection:** spending the same cost, complexity, and approval workflows on public content as on critical transaction data, even though actual risks differ.
 
-**Chuẩn theo dữ liệu** là cách tổ chức quy định **các yêu cầu bảo vệ tối thiểu cho dữ liệu dựa trên loại, độ nhạy, mục đích sử dụng, hậu quả khi bị xâm hại, vòng đời và bối cảnh xử lý**. Chuẩn trả lời:
+**Data-based security standards** define **minimum protection requirements for data based on its type, sensitivity, intended purpose, consequences of compromise, lifecycle, and processing context**. The standard answers:
 
-1. Dữ liệu nào thuộc phạm vi và ai chịu trách nhiệm phân loại?
-2. Các mức phân loại hoặc thuộc tính dữ liệu được định nghĩa như thế nào?
-3. Với từng nhóm dữ liệu, **điều gì bắt buộc** khi thu thập, lưu trữ, truy cập, chia sẻ, sao chép, sao lưu và xóa?
-4. Control nào phải bảo đảm từng yêu cầu, tại đâu và do ai vận hành?
-5. Phép kiểm tra và bằng chứng nào cho phép kết luận yêu cầu đã được đáp ứng?
-6. Khi dữ liệu, mục đích, hệ thống hoặc nghĩa vụ thay đổi, chuẩn được áp dụng và đánh giá lại ra sao?
+1. Which data is in scope and who is accountable for classification?
+2. How are classification tiers or data attributes defined?
+3. For each data group, **what is mandatory** during collection, storage, access, sharing, copying, backup, and deletion?
+4. Which control must guarantee each requirement, where, and operated by whom?
+5. Which tests and evidence allow concluding the requirement is satisfied?
+6. When data, purpose, systems, or obligations change, how is the standard reapplied and reassessed?
 
-Trong chương **Security standard** thuộc module **SECURITY_SECURITY_ASSURANCE**, trọng tâm không chỉ là viết quy tắc. Mục tiêu của module là **đánh giá có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật qua phân tích rủi ro, requirements, controls, kiểm thử, audit và khắc phục phát hiện. Vì thế chuẩn theo dữ liệu phải tạo được đường truy vết:
+In the **Security standard** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the focus goes beyond writing rules. The module aims at **evidence-based assessment** that the system satisfies security objectives via risk analysis, requirements, controls, testing, auditing, and finding remediation. Therefore, data-based standards must create a traceability trail:
 
-**Data asset → Phân loại/tác động → Yêu cầu bảo mật → Control → Kiểm chứng → Evidence → Phát hiện/quyết định rủi ro.**
+**Data asset → Classification/impact → Security requirement → Control → Verification → Evidence → Findings/risk decisions.**
 
-> Một nhãn “Confidential” trên bảng dữ liệu không tự bảo vệ dữ liệu. Nhãn chỉ có giá trị nếu được chuyển thành **quy tắc có thể triển khai, kiểm tra và thực thi** trên mọi đường dữ liệu liên quan.
+> A "Confidential" label on a database table does not protect data by itself. The label holds value only when translated into **implementable, testable, and enforceable rules** across every relevant data path.
 
-## 2. Phân biệt policy, standard, baseline, procedure và regulation
+## 2. Distinguishing policy, standard, baseline, procedure, and regulation
 
-Các khái niệm dưới đây thường bị dùng lẫn nhau:
+The concepts below are frequently used interchangeably:
 
-| Khái niệm | Vai trò | Ví dụ trong bảo vệ dữ liệu |
+| Concept | Role | Example in data protection |
 | --- | --- | --- |
-| **Security policy – Chính sách** | Nguyên tắc và nghĩa vụ cấp tổ chức, được phê duyệt bởi cấp có thẩm quyền. | “Dữ liệu nhạy cảm chỉ được xử lý cho mục đích được phép và phải được bảo vệ phù hợp với rủi ro.” |
-| **Security standard – Chuẩn nội bộ** | Các yêu cầu cụ thể, nhất quán, thường mang tính bắt buộc trong phạm vi được xác định. | “Dataset nhãn Restricted phải có quyền truy cập theo vai trò/ngữ cảnh, log hoạt động nhạy cảm và cơ chế kiểm tra định kỳ.” |
-| **Security baseline – Cấu hình/kiểm soát tối thiểu** | Bộ kiểm soát cơ sở để triển khai đồng nhất cho một loại tài sản hoặc mức nhạy cảm. | Baseline đối với object storage chứa dữ liệu Restricted: mặc định không công khai, mã hóa, logging, kiểm tra drift. |
-| **Procedure / runbook – Quy trình** | Ai làm gì, thứ tự nào, khi nào, theo cách nào. | Quy trình duyệt quyền truy cập, xoay vòng khóa, thu hồi quyền và xử lý yêu cầu xóa. |
-| **Guideline – Hướng dẫn** | Khuyến nghị hoặc phương án triển khai khi có nhiều lựa chọn hợp lệ. | Cách cấu hình mã hóa trên một nền tảng cloud cụ thể. |
-| **Regulation / legal obligation – Nghĩa vụ pháp lý** | Quy định bắt buộc theo phạm vi pháp luật có hiệu lực, không do tổ chức tự chọn. | Nghĩa vụ về dữ liệu cá nhân hoặc báo cáo sự cố khi thực sự áp dụng. |
-| **External standard / industry framework** | Chuẩn hoặc bộ yêu cầu bên ngoài, có thể được áp dụng theo chứng nhận, hợp đồng, ngành hoặc nghĩa vụ. | ISO/IEC 27001, ISO/IEC 27701, PCI DSS trong phạm vi liên quan. |
+| **Security policy** | Organization-level principles and obligations approved by proper authority. | "Sensitive data may only be processed for authorized purposes and must be protected commensurate with risk." |
+| **Security standard – Internal standard** | Specific, consistent, typically mandatory requirements within a defined scope. | "Datasets labeled Restricted must enforce role/context access control, log sensitive actions, and undergo periodic reviews." |
+| **Security baseline** | Baseline control set for uniform deployment across an asset class or sensitivity tier. | Baseline for object storage holding Restricted data: non-public by default, encrypted, logged, drift-checked. |
+| **Procedure / runbook** | Who does what, in what order, when, and how. | Process for approving access, rotating keys, revoking access, and handling deletion requests. |
+| **Guideline** | Recommendations or implementation options when multiple valid choices exist. | How to configure encryption on a specific cloud platform. |
+| **Regulation / legal obligation** | Mandatory rules under effective legal scope, not chosen voluntarily by the organization. | Obligations on personal data or breach reporting where actually applicable. |
+| **External standard / industry framework** | External standards or requirement sets applied via certification, contract, industry, or obligation. | ISO/IEC 27001, ISO/IEC 27701, PCI DSS within relevant scope. |
 
-**Không đồng nhất một chuẩn với việc đã được chứng nhận hay tuân thủ pháp luật.** Ví dụ ISO/IEC 27001 là chuẩn yêu cầu đối với hệ thống quản lý an toàn thông tin; PCI DSS là tập yêu cầu chuyên biệt bảo vệ dữ liệu thanh toán trong phạm vi áp dụng. Chỉ nhắc tên một framework trong chính sách không chứng minh hệ thống đã đáp ứng nó. Các phiên bản, nghĩa vụ và phạm vi áp dụng cụ thể phải được xác minh từ văn bản có hiệu lực và tư vấn chuyên môn tương ứng.
+**Do not equate a standard with being certified or legally compliant.** For example, ISO/IEC 27001 specifies requirements for an information security management system; PCI DSS is a specialized set of requirements protecting payment data within scope. Merely mentioning a framework in policy does not prove the system satisfies it. Exact editions, obligations, and applicability scopes must be verified from effective texts and appropriate specialist counsel.
 
-### Hai cách hiểu của “chuẩn theo dữ liệu”
+### Two meanings of "data-based standards"
 
-Trong quản trị bảo mật, cụm này có thể bao gồm hai lớp bổ trợ:
+In security governance, this phrase can encompass two complementary layers:
 
-1. **Data-centric internal standards:** chuẩn nội bộ thay đổi theo phân loại, loại dữ liệu và mức ảnh hưởng của từng data asset.
-2. **Data-type-specific obligations:** các bộ yêu cầu chuyên biệt do pháp luật, hợp đồng, quy tắc ngành hoặc cam kết với đối tác áp đặt đối với **một loại dữ liệu cụ thể**.
+1. **Data-centric internal standards:** internal standards varying by classification, data type, and impact level of each data asset.
+2. **Data-type-specific obligations:** specialized requirement sets imposed by law, contracts, industry rules, or partner commitments for **a specific category of data**.
 
-Tổ chức cần kết hợp hai lớp đó. **Chuẩn nội bộ không được hạ thấp yêu cầu bắt buộc**, nhưng cũng không nên giả định mọi dữ liệu thuộc cùng một quy định.
+Organizations must combine both layers. **Internal standards must not lower mandatory requirements**, yet should not assume all data falls under a single regulation.
 
-## 3. Định nghĩa tài sản dữ liệu và phạm vi áp dụng
+## 3. Defining data assets and applicability scope
 
-Muốn áp chuẩn, trước hết phải biết dữ liệu đang ở đâu. Một **data asset** có thể là bảng, collection, object, bộ dữ liệu, luồng event hoặc sản phẩm dữ liệu có mục đích và owner được xác định.
+Before applying standards, you must know where data resides. A **data asset** may be a table, collection, object, dataset, event stream, or data product with a defined purpose and owner.
 
-### Thông tin tối thiểu của data inventory
+### Minimum data inventory attributes
 
-| Thuộc tính | Câu hỏi quản trị | Ví dụ |
+| Attribute | Governance question | Example |
 | --- | --- | --- |
-| **Data asset ID / tên** | Đâu là định danh ổn định của tập dữ liệu? | CUSTOMER-CONTACT-001 |
-| **Data owner / steward** | Ai định nghĩa yêu cầu và ai duy trì metadata? | Customer Operations / Customer Data Steward |
-| **Mục đích sử dụng** | Vì sao thu thập, xử lý hoặc chia sẻ dữ liệu? | Hỗ trợ giao hàng và giải quyết yêu cầu khách hàng |
-| **Loại, trường, chủ thể** | Dữ liệu là gì; có dữ liệu cá nhân, thanh toán hay bí mật kinh doanh không? | Tên, email, số điện thoại, địa chỉ |
-| **Nhãn phân loại** | Độ nhạy và hậu quả CIA thế nào? | Confidential; tính bí mật cao, sẵn sàng trung bình |
-| **Nơi lưu và bản sao** | Dữ liệu nằm ở đâu, đi qua đâu? | CRM production, search index, cache, analytics, backup |
-| **Bên nhận và nhà cung cấp** | Ai xử lý dữ liệu bên ngoài hệ thống gốc? | Dịch vụ gửi thông báo, đơn vị vận chuyển |
-| **Controls và evidence** | Yêu cầu bảo vệ nào áp dụng, kiểm tra bằng gì? | AUTHZ-CUST-01, ENC-CUST-02, audit evidence |
-| **Retention và vòng đời** | Được lưu tới khi nào, xóa bằng cơ chế nào? | Lịch lưu được phê duyệt theo mục đích/nghĩa vụ |
-| **Phiên bản và trigger** | Khi nào dữ liệu hoặc bối cảnh thay đổi? | Thêm trường, đối tác, vùng lưu, mục đích mới |
+| **Data asset ID / name** | What is the dataset's stable identifier? | CUSTOMER-CONTACT-001 |
+| **Data owner / steward** | Who defines requirements and who maintains metadata? | Customer Operations / Customer Data Steward |
+| **Purpose of use** | Why is the data collected, processed, or shared? | Supporting delivery and resolving customer requests |
+| **Types, fields, subjects** | What is the data; does it include personal, payment, or trade-secret data? | Name, email, phone number, address |
+| **Classification label** | What is the sensitivity and CIA impact? | Confidential; high confidentiality, medium availability |
+| **Storage locations and copies** | Where does data sit and flow? | CRM production, search index, cache, analytics, backup |
+| **Recipients and vendors** | Who processes data outside the origin system? | Notification service, shipping carriers |
+| **Controls and evidence** | Which protection requirements apply and how are they verified? | AUTHZ-CUST-01, ENC-CUST-02, audit evidence |
+| **Retention and lifecycle** | How long is it kept and by what mechanism deleted? | Retention schedule approved per purpose/obligation |
+| **Version and triggers** | When does data or context change? | Added fields, partners, storage regions, new purposes |
 
-Các data asset nên gắn với **data lineage**: nguồn tạo → biến đổi → kho tạm → ứng dụng tiêu thụ → xuất/chia sẻ → bản sao lưu. Nếu chỉ gắn nhãn vào database gốc, file CSV xuất ra email hoặc object storage có thể không được áp cùng mức kiểm soát.
+Data assets should link to **data lineage**: origin → transformation → staging store → consuming app → export/sharing → backup copy. Labeling only the primary database leaves CSVs exported to email or object storage without equivalent controls.
 
-### Data owner khác system owner
+### Data owner vs. system owner
 
-**Data owner** chịu trách nhiệm giải trình về cách dữ liệu được phân loại, sử dụng, bảo vệ theo quyền được giao; **system owner** chịu trách nhiệm đối với dịch vụ xử lý dữ liệu; **control owner** chịu trách nhiệm về một security control. Ba vai trò có thể phối hợp trên cùng một dữ liệu nhưng không tự thay thế nhau. Chủ sở hữu dữ liệu không mặc nhiên là người có quyền thực thi truy vấn production hoặc phê duyệt mọi ngoại lệ pháp lý.
+The **Data owner** is accountable for how data is classified, used, and protected within delegated authority; the **system owner** is responsible for the service processing the data; the **control owner** is responsible for a security control. The three roles coordinate on the same data yet do not automatically replace one another. A data owner is not automatically authorized to run production queries or approve all legal exceptions.
 
-## 4. Phân loại theo độ nhạy và hậu quả CIA
+## 4. Classification by sensitivity and CIA impact
 
-Một cách thông dụng là dùng các lớp **Public – Internal – Confidential – Restricted**. Đây là **ví dụ phân loại nội bộ**, không phải một hệ nhãn bắt buộc với mọi tổ chức.
+A common scheme uses **Public – Internal – Confidential – Restricted**. This is an **internal classification example**, not a mandatory labeling scheme for every organization.
 
-| Lớp minh họa | Mô tả | Ví dụ | Hướng bảo vệ |
+| Illustrative tier | Description | Example | Protection direction |
 | --- | --- | --- | --- |
-| **Public – Công khai** | Được phê duyệt để công bố rộng rãi. | Bảng giá đã đăng, tài liệu quảng bá công khai. | Bảo vệ tính toàn vẹn, nguồn công bố và sẵn sàng phù hợp; không mặc định “không cần bảo mật”. |
-| **Internal – Nội bộ** | Chỉ phục vụ nội bộ hoặc bên được phép, hậu quả khi tiết lộ thường có giới hạn. | Quy trình vận hành, tài liệu dự án thông thường. | Kiểm soát truy cập cơ bản, hạn chế chia sẻ ra ngoài, bảo vệ lưu trữ phù hợp. |
-| **Confidential – Mật** | Tiết lộ hoặc sửa đổi có thể gây thiệt hại đáng kể. | Hồ sơ khách hàng, thông tin hợp đồng chưa công khai, báo cáo kinh doanh nhạy cảm. | Quyền tối thiểu, giới hạn chia sẻ, mã hóa phù hợp, audit hoạt động nhạy cảm và review. |
-| **Restricted – Hạn chế cao** | Tác động nghiêm trọng khi lộ, sửa sai hoặc mất; phạm vi và quy tắc sử dụng chặt. | Khóa ký quan trọng, dữ liệu đặc biệt nhạy cảm hoặc hồ sơ nghiệp vụ trọng yếu theo tiêu chí tổ chức. | Quyền chặt theo nhu cầu, tách nhiệm vụ, bảo vệ khóa, giám sát và kiểm chứng mức cao, xử lý ngoại lệ có thẩm quyền. |
+| **Public** | Approved for broad public release. | Published price list, public marketing docs. | Protect integrity, publication source, and appropriate availability; do not assume "no security needed." |
+| **Internal** | Internal or authorized-party use only; disclosure impact usually limited. | Operational procedures, routine project docs. | Basic access controls, restrict external sharing, appropriate storage protection. |
+| **Confidential** | Disclosure or modification may cause significant harm. | Customer records, non-public contracts, sensitive business reports. | Least privilege, sharing limits, appropriate encryption, auditing of sensitive actions, and reviews. |
+| **Restricted** | Severe impact if leaked, altered, or lost; strict scope and usage rules. | Critical signing keys, highly sensitive data, or mission-critical business records per org criteria. | Strict need-to-know access, separation of duties, key protection, high-assurance monitoring/verification, authorized exception handling. |
 
-**Mức nhạy cảm không chỉ là bí mật.** Một bảng giá đã công khai có thể có **Confidentiality thấp** nhưng **Integrity cao** nếu thay đổi sai gây thiệt hại lớn. Dữ liệu điều khiển thiết bị an toàn có thể có **Availability/Integrity rất cao** dù không chứa dữ liệu cá nhân.
+**Sensitivity is not solely confidentiality.** A published price list may have low **Confidentiality** yet high **Integrity** if tampered prices cause heavy losses. Safety-controller telemetry may have very high **Availability/Integrity** even with zero personal data.
 
-### Ma trận CIA có thể tách biệt với nhãn tổng
+### CIA matrix can be separate from the overall label
 
-Ví dụ một data asset được đánh giá như sau:
+Example assessment of data assets:
 
-| Data asset | Confidentiality | Integrity | Availability | Giải thích |
+| Data asset | Confidentiality | Integrity | Availability | Explanation |
 | --- | :---: | :---: | :---: | --- |
-| Trang giới thiệu công khai | Thấp | Trung bình | Trung bình | Nội dung công khai nhưng thay đổi trái phép gây hiểu nhầm và giảm uy tín. |
-| Hồ sơ liên hệ khách hàng | Cao | Cao | Trung bình | Lộ và thay đổi địa chỉ có hậu quả; một số chức năng có thể tạm gián đoạn. |
-| Trạng thái đơn/thanh toán | Trung bình–cao | Rất cao | Cao | Sai lệch và không sẵn sàng ảnh hưởng giao dịch và đối soát. |
-| Private signing key | Rất cao | Rất cao | Theo hệ thống sử dụng | Lộ khóa có thể giả chữ ký; sửa/mất khóa cũng gây hậu quả lớn. |
+| Public intro page | Low | Medium | Medium | Public content, yet unauthorized edits mislead and harm reputation. |
+| Customer contact record | High | High | Medium | Exposure or altered addresses carry consequences; some functions tolerate brief outages. |
+| Order/payment state | Medium–high | Very high | High | Tampering or unavailability disrupts transactions and reconciliation. |
+| Private signing key | Very high | Very high | Per consuming system | Key exposure enables forged signatures; alteration/loss also causes major harm. |
 
-Các mức trên chỉ để học. Tổ chức phải định nghĩa **tiêu chí hậu quả, ví dụ tham chiếu, quy tắc tổng hợp, thẩm quyền phê duyệt và chu kỳ xem lại**. Không nên chọn nhãn chỉ theo tên bảng hoặc theo cảm nhận của kỹ sư.
+These levels are for learning only. Organizations must define **impact criteria, reference examples, aggregation rules, approval authorities, and review cycles**. Labels should never be picked solely by table name or an engineer's intuition.
 
-### Phân loại phải xét ngữ cảnh và kết hợp dữ liệu
+### Classification must consider context and data aggregation
 
-Một trường có vẻ ít nhạy cảm có thể trở nên nhạy cảm khi liên kết với các nguồn khác. Báo cáo tổng hợp có thể làm lộ thông tin của một nhóm quá nhỏ; dữ liệu đã loại định danh trực tiếp vẫn có thể bị liên kết để nhận diện lại. Khi **tập dữ liệu được kết hợp, chuyển mục đích hoặc đưa sang môi trường có quyền khác**, Data owner cần đánh giá lại độ nhạy và mức kiểm soát.
+A seemingly low-sensitivity field can become sensitive when linked with other sources. Aggregate reports can expose a tiny group; data stripped of direct identifiers may still permit re-identification via linkage. When **datasets are combined, repurposed, or moved into an environment with different permissions**, the Data owner must re-evaluate sensitivity and control levels.
 
-## 5. Xây dựng baseline từ phân loại thay vì khẩu hiệu chung
+## 5. Building baselines from classification instead of generic slogans
 
-Chuẩn có thể tạo **ma trận yêu cầu tối thiểu** theo nhóm dữ liệu. Bảng dưới đây là mẫu định hướng, **không phải tiêu chuẩn bắt buộc hay mức tuân thủ pháp luật**. Các điều kiện cụ thể phải được phê duyệt trong chính sách của tổ chức.
+Standards can establish a **minimum requirement matrix** by data tier. The table below is an illustrative guide, **not a mandatory standard or legal compliance bar**. Concrete conditions must be approved in organizational policy.
 
-| Lĩnh vực | Public | Internal | Confidential | Restricted |
+| Domain | Public | Internal | Confidential | Restricted |
 | --- | --- | --- | --- | --- |
-| **Truy cập** | Công khai sau phê duyệt công bố; quyền sửa hạn chế. | Danh tính nội bộ/bên được phép. | Quyền tối thiểu, phân quyền theo vai trò/ngữ cảnh, review. | Quyền theo nhu cầu nghiêm ngặt, hạn chế đặc quyền và phê duyệt phù hợp. |
-| **Mã hóa/khóa** | Bảo vệ kênh và integrity phù hợp. | Mã hóa phù hợp nền tảng/đường truyền. | Mã hóa khi truyền/lưu theo tiêu chuẩn đã duyệt, quản lý khóa tách biệt. | Mã hóa và quyền khóa được kiểm soát chặt, kiểm chứng cả key lifecycle. |
-| **Logging** | Log thay đổi công bố và hành vi ảnh hưởng tính toàn vẹn. | Log truy cập/thay đổi theo rủi ro. | Audit các hành động nhạy cảm và truy xuất dữ liệu quan trọng. | Audit và giám sát chặt hơn, bảo vệ bằng chứng, review phù hợp rủi ro. |
-| **Chia sẻ** | Chỉ công bố phiên bản được phép. | Chia sẻ có giới hạn và đúng mục đích. | Phê duyệt bên nhận, trường dữ liệu, kênh và mục đích. | Chia sẻ theo quy trình hạn chế riêng; hạn chế sao chép và truy xuất. |
-| **Test/analytics** | Kiểm tra nguồn và tính toàn vẹn. | Dữ liệu giả lập nếu không cần dữ liệu thật. | Giảm thiểu, masking/pseudonymization khi phù hợp; kiểm chứng ở đích. | Ưu tiên synthetic; dùng dữ liệu thật chỉ khi được phê duyệt và kiểm soát đặc biệt. |
-| **Backup/khôi phục** | Phụ thuộc yêu cầu availability/integrity. | Theo BIA của dịch vụ. | Kết hợp yêu cầu bảo mật dữ liệu backup và phục hồi. | Diễn tập với phạm vi rủi ro cao, bảo vệ bản sao và khóa, kiểm tra integrity. |
-| **Retention/xóa** | Theo mục đích, hợp đồng và nghĩa vụ. | Lịch lưu được phê duyệt. | Giới hạn lưu giữ, xử lý bản sao và bằng chứng xóa. | Quản trị chặt thời hạn, ngoại lệ/hold, quyền xóa và dấu vết. |
+| **Access** | Public after publication approval; restricted write access. | Internal/authorized identities. | Least privilege, role/context authorization, reviews. | Strict need-to-know, restricted privileges, and formal approvals. |
+| **Encryption/keys** | Appropriate channel and integrity protection. | Platform/transport-appropriate encryption. | Encryption in transit/at rest per approved standard; separated key management. | Tightly controlled encryption and key access; verify full key lifecycle. |
+| **Logging** | Log publication changes and integrity-impacting actions. | Access/change logging per risk. | Audit sensitive actions and critical data retrievals. | Stricter auditing/monitoring, protected evidence, risk-aligned reviews. |
+| **Sharing** | Publish only authorized versions. | Bounded sharing for valid purposes. | Approve recipients, fields, channels, and purposes. | Dedicated restricted sharing workflow; limit copying and downloads. |
+| **Test/analytics** | Verify provenance and integrity. | Synthetic data unless real data required. | Minimize, mask/pseudonymize where appropriate; verify at target. | Prefer synthetic; real data only with special approval and safeguards. |
+| **Backup/recovery** | Depends on availability/integrity needs. | Per service BIA. | Combine backup data security and recovery requirements. | Drills with high-risk scope, protected copies/keys, integrity checks. |
+| **Retention/deletion** | Per purpose, contract, and obligations. | Approved retention schedule. | Limit retention; handle copies and deletion evidence. | Strict lifecycle governance, holds/exceptions, deletion permissions, and trails. |
 
-**Không được dùng bảng này như một checklist có/không thiếu ngữ cảnh.** Ví dụ dữ liệu Public vẫn cần backup nếu nó phục vụ quy trình thiết yếu; một bản ghi Confidential có thể cần phục hồi trong vài phút trong khi một bản ghi Restricted ít được truy cập có yêu cầu sẵn sàng khác. Baseline phải có **những phần bắt buộc chung** và **phần điều chỉnh theo tác động CIA, rủi ro và nghĩa vụ**.
+**Do not use this table as a context-free yes/no checklist.** For example, Public data still needs backups if it supports a vital process; a Confidential record might require minutes-level recovery while a rarely accessed Restricted record has different availability needs. Baselines require **common mandatory elements** plus **adjustments per CIA impact, risk, and obligations**.
 
-### Yêu cầu phải có tiêu chí kiểm chứng
+### Requirements must have verifiable criteria
 
-**Yêu cầu mơ hồ:** “Dữ liệu Restricted phải được bảo vệ tốt.”
+**Vague requirement:** "Restricted data must be well protected."
 
-**Yêu cầu kiểm chứng được:** “Tập dữ liệu thuộc phạm vi Restricted không được cấu hình truy cập công khai; mọi quyền đọc và xuất dữ liệu phải được cấp theo danh tính/quyền đã phê duyệt, có thời hạn hoặc được review theo quy tắc áp dụng; mọi thay đổi policy phải có audit event và phát hiện sai lệch.”
+**Verifiable requirement:** "In-scope Restricted datasets must not be configured for public access; all read and export permissions must be granted to approved identities/roles with expirations or reviews per applicable rules; all policy changes must emit audit events and trigger drift detection."
 
-Để hỗ trợ claim này cần **inventory tài sản, cấu hình quyền thực tế, test truy cập không có quyền, log thay đổi, hồ sơ phê duyệt và bằng chứng xử lý sai lệch**.
+Supporting this claim requires **asset inventory, effective permission configs, unauthorized access tests, change logs, approval records, and drift-handling evidence**.
 
-## 6. Chuẩn theo từng loại dữ liệu và nghĩa vụ chuyên biệt
+## 6. Standards by data type and specialized obligations
 
-Phân loại chung không thay thế các yêu cầu chuyên ngành hoặc nghĩa vụ riêng của một loại dữ liệu.
+General classification does not replace industry-specific requirements or obligations tied to a particular data category.
 
-| Loại dữ liệu/bối cảnh | Câu hỏi cần rà soát | Hệ quả đối với chuẩn nội bộ |
+| Data type/context | Questions to review | Impact on internal standard |
 | --- | --- | --- |
-| **Dữ liệu cá nhân** | Có dữ liệu liên quan tới cá nhân được nhận diện/có thể nhận diện không? Mục đích, quyền, chia sẻ và thời hạn nào áp dụng? | Cần phối hợp privacy/legal về mục đích xử lý, giới hạn truy cập, lưu giữ, bên nhận và quyền của chủ thể khi áp dụng. |
-| **Dữ liệu thanh toán** | Hệ thống có lưu, xử lý hoặc truyền dữ liệu tài khoản thanh toán thuộc phạm vi tiêu chuẩn/chương trình của bên liên quan không? | Đánh giá phạm vi áp dụng bộ yêu cầu thanh toán như PCI DSS khi liên quan, hạn chế data flow và tránh lưu dữ liệu không cần thiết. |
-| **Dữ liệu sức khỏe/y tế** | Có thông tin sức khỏe nhạy cảm và nghĩa vụ riêng theo địa bàn/ngành hay không? | Phân loại chặt, giới hạn mục đích/quyền, audit, lưu giữ và tư vấn chuyên môn pháp lý theo phạm vi. |
-| **Bí mật thương mại và tài sản trí tuệ** | Mức hậu quả nếu thiết kế, mô hình hoặc dữ liệu nghiên cứu bị sao chép trái phép? | Hạn chế tải/xuất hàng loạt, kiểm soát cộng tác với bên thứ ba, theo dõi thay đổi. |
-| **Khóa mật mã/secret/credential** | Lộ khóa có thể giả danh, giải mã hoặc truy cập tài nguyên khác không? | Không xử lý như dữ liệu nghiệp vụ thông thường; cần secret/key management chuyên biệt, quyền sử dụng hạn chế và vòng đời khóa. |
-| **Dữ liệu vận hành trọng yếu** | Sai lệch hoặc mất dữ liệu có gây gián đoạn chuỗi cung ứng, thanh toán hoặc ảnh hưởng an toàn không? | Integrity, khả năng phục hồi và đối soát có thể được ưu tiên cao hơn nhãn bí mật. |
+| **Personal data** | Is there data relating to identified/identifiable individuals? Which purposes, rights, sharing, and retention apply? | Coordinate with privacy/legal on processing purpose, access limits, retention, recipients, and data-subject rights as applicable. |
+| **Payment data** | Does the system store, process, or transmit payment account data within scope of stakeholder standards/programs? | Assess applicability of payment standards such as PCI DSS where relevant; constrain data flows and avoid unnecessary storage. |
+| **Health/medical data** | Is there sensitive health info with jurisdiction/sector-specific obligations? | Strict classification, purpose/access limits, auditing, retention, and legal advice per scope. |
+| **Trade secrets and IP** | What is the impact if designs, models, or research data are copied without authorization? | Restrict bulk downloads/exports, control third-party collaboration, track changes. |
+| **Cryptographic keys/secrets/credentials** | Could key exposure allow impersonation, decryption, or access to other resources? | Do not treat like ordinary business data; require dedicated secret/key management, restricted usage, and key lifecycles. |
+| **Critical operational data** | Would tampering or loss disrupt supply chains, payments, or safety? | Integrity, recovery, and reconciliation may outrank confidentiality labels. |
 
-Các tên như **ISO/IEC 27001**, **ISO/IEC 27701**, **PCI DSS** hoặc quy định về dữ liệu cá nhân chỉ giúp **nhận diện nguồn yêu cầu cần xem xét**; chúng không có cùng phạm vi và không tự động áp dụng cho mọi hệ thống. Việc xác định chính xác phiên bản, nghĩa vụ, điều khoản và bằng chứng tuân thủ phải theo văn bản hiện hành của tổ chức, hợp đồng và khu vực pháp lý liên quan.
+Names like **ISO/IEC 27001**, **ISO/IEC 27701**, **PCI DSS**, or personal data regulations only help **identify requirement sources to consider**; they do not share identical scopes and do not automatically apply to every system. Exact versions, obligations, clauses, and compliance evidence must be determined from the organization's current documents, contracts, and applicable jurisdictions.
 
-### Một tập dữ liệu chịu nhiều nguồn yêu cầu
+### One dataset subject to multiple requirement sources
 
-Nếu một file xuất chứa cả thông tin giao dịch và dữ liệu cá nhân, tổ chức phải xét:
+If an export file contains both transaction info and personal data, the organization must examine:
 
-1. Baseline nội bộ theo mức phân loại.
-2. Yêu cầu của hệ thống và hợp đồng với khách hàng.
-3. Nghĩa vụ pháp lý/chuyên ngành trong phạm vi thực sự áp dụng.
-4. Yêu cầu risk assessment bổ sung nếu hậu quả cao.
+1. Internal baseline by classification tier.
+2. System and customer contractual requirements.
+3. Actually applicable legal/industry obligations.
+4. Additional risk-assessment requirements if impact is high.
 
-Khi các yêu cầu có vẻ mâu thuẫn (ví dụ cần giữ dữ liệu để đáp ứng nghĩa vụ nhưng cũng phải giới hạn lưu giữ), **không tự chọn yêu cầu dễ nhất**. Cần làm rõ mục đích, cơ sở áp dụng, dữ liệu và thời hạn với bên được ủy quyền, rồi ghi quyết định và giới hạn.
+When requirements appear to conflict (e.g., retaining data for an obligation while minimizing retention), **do not pick the easiest requirement yourself**. Clarify purpose, applicability basis, data, and retention period with authorized parties, then record the decision and limits.
 
-## 7. Vòng đời dữ liệu: áp chuẩn ở mọi điểm
+## 7. Data lifecycle: enforcing standards at every point
 
-Dữ liệu thường di chuyển qua nhiều hệ thống và biến đổi định dạng. Một chuẩn theo dữ liệu cần được áp tại **đầu vào, khi lưu/truy cập, khi chuyển/chia sẻ, khi sao lưu và lúc xóa**.
+Data frequently traverses multiple systems and changes formats. A data-based standard must apply at **ingestion, storage/access, transfer/sharing, backup, and deletion**.
 
 ~~~mermaid
 flowchart LR
-    A["Thu thập / tạo"] --> B["Phân loại + Catalog"]
-    B --> C["Lưu / xử lý"]
-    C --> D["Sao chép / chia sẻ"]
-    D --> E["Lưu giữ / Archive"]
-    E --> F["Xóa / Hủy / Ẩn danh"]
+    A["Collection / creation"] --> B["Classification + Catalog"]
+    B --> C["Storage / processing"]
+    C --> D["Copying / sharing"]
+    D --> E["Retention / Archival"]
+    E --> F["Deletion / Destruction / Anonymization"]
     C --> G["Review + Evidence"]
     D --> G
     E --> G
     G --> B
 ~~~
 
-| Giai đoạn | Quy tắc theo dữ liệu cần trả lời | Bằng chứng phù hợp |
+| Stage | Data-based rules to answer | Suitable evidence |
 | --- | --- | --- |
-| **Thu thập/tạo** | Trường dữ liệu nào thật sự cần? Nguồn, mục đích và quyền sử dụng đã được xác định? | Schema, data inventory, đánh giá mục đích, thiết kế API/biểu mẫu. |
-| **Phân loại/catalog** | Nhãn và hậu quả CIA được duyệt chưa? Dữ liệu mới/biến đổi được gắn nhãn ra sao? | Catalog, quyết định owner, kiểm tra mẫu hoặc luật tự động. |
-| **Lưu trữ/xử lý** | Quyền, mã hóa, khóa, logging và toàn vẹn có đáp ứng baseline? | Config, IAM, encryption/KMS, tests phân quyền, audit log. |
-| **Sao chép/xuất/chia sẻ** | Bản sao có kế thừa yêu cầu? Bên nhận, mục đích, trường và thời hạn được phê duyệt? | Data transfer register, export tests, hợp đồng/quyết định, cấu hình đích. |
-| **Backup/khôi phục** | Bản sao có được bảo vệ, có thử restore đúng mục tiêu không? | Backup config, restore drill, đo RTO/RPO, đối soát dữ liệu. |
-| **Lưu giữ/archival** | Thời hạn, cấp lưu và các ngoại lệ/hold có đúng quy tắc? | Retention schedule, kết quả job, hồ sơ giữ bằng chứng. |
-| **Xóa/hủy/ẩn danh** | Dữ liệu nguồn, bản sao và bên nhận được xử lý đúng phạm vi nào? | Bản ghi yêu cầu, kết quả xóa, kiểm tra ở đích, giới hạn backup. |
+| **Collection/creation** | Which fields are genuinely needed? Are source, purpose, and usage rights defined? | Schemas, data inventory, purpose assessments, API/form designs. |
+| **Classification/catalog** | Are label and CIA impact approved? How is new/transformed data labeled? | Catalog, owner decisions, sample checks, or automated rules. |
+| **Storage/processing** | Do permissions, encryption, keys, logging, and integrity meet the baseline? | Configs, IAM, encryption/KMS, authorization tests, audit logs. |
+| **Copying/export/sharing** | Do copies inherit requirements? Are recipients, purposes, fields, and durations approved? | Data transfer register, export tests, contracts/decisions, target configs. |
+| **Backup/recovery** | Are copies protected; are restores tested against targets? | Backup configs, restore drills, RTO/RPO measurements, data reconciliation. |
+| **Retention/archival** | Do schedules, storage tiers, and holds/exceptions follow rules? | Retention schedules, job results, legal-hold records. |
+| **Deletion/destruction/anonymization** | Are source data, copies, and recipients handled within exact scope? | Request logs, deletion results, target checks, backup limitations. |
 
-### Nhãn có thể cần kế thừa hoặc được đánh giá lại
+### Labels may need inheritance or re-evaluation
 
-Khi dữ liệu Confidential được trích một số trường để làm báo cáo, **không mặc định** đầu ra trở thành Public. Cần xem xét thông tin còn lại, khả năng suy diễn và đối tượng sử dụng. Ngược lại, một tài liệu đã được duyệt công bố có thể thay đổi mức phân loại khi bản công khai được tạo theo quy trình được phép.
+When Confidential data has selected fields extracted into a report, the output does **not automatically** become Public. Remaining information, inference risks, and audience must be assessed. Conversely, a document approved for publication may change classification when a public edition is created under an authorized process.
 
-Quy tắc kế thừa không nhất thiết chỉ là “lấy nhãn cao nhất” trong mọi trường hợp; nếu muốn hạ nhãn sau biến đổi hoặc tổng hợp, phải có **tiêu chí chứng minh kết quả thực sự không còn các rủi ro tương ứng**, owner có thẩm quyền và bằng chứng kiểm chứng.
+Inheritance rules do not always mean "take the highest label" in all cases; to downgrade a label after transformation or aggregation, there must be **criteria proving the output no longer carries corresponding risks**, an authorized owner, and verification evidence.
 
-## 8. Chuẩn kiểm soát truy cập theo dữ liệu
+## 8. Data-based access control standards
 
-Quyền truy cập không nên chỉ dựa trên việc “đã đăng nhập” hoặc “nằm trong mạng nội bộ”. Chuẩn cần xác định **chủ thể, hành động, dữ liệu, mục đích và ngữ cảnh**.
+Access rights should never rely solely on "logged in" or "inside the internal network." Standards must define **subject, action, data, purpose, and context**.
 
-### Phân biệt Authentication, Authorization và mục đích
+### Distinguishing Authentication, Authorization, and purpose
 
-- **Authentication:** yêu cầu đến từ danh tính nào theo nguồn tin cậy?
-- **Authorization:** danh tính đó được thực hiện thao tác cụ thể trên tài nguyên nào?
-- **Purpose/need-to-know:** thao tác có phù hợp với mục đích được phê duyệt không?
-- **Accountability:** có thể biết ai yêu cầu, ai cấp, khi nào và kết quả thế nào không?
+- **Authentication:** Which identity originates the request according to a trusted source?
+- **Authorization:** Which specific actions may that identity perform on which resources?
+- **Purpose/need-to-know:** Does the operation align with an approved purpose?
+- **Accountability:** Can we tell who requested, who granted, when, and with what outcome?
 
-Ví dụ nhân viên support có thể xem địa chỉ giao hàng của đơn mình đang xử lý nhưng không có quyền **xuất toàn bộ hồ sơ khách hàng**. Một token hợp lệ không đồng nghĩa có quyền đọc mọi object hay bỏ qua tenant boundary.
+For example, support staff may view the delivery address of a ticket they are handling, yet lack permission to **export the entire customer database**. A valid token does not confer permission to read every object or cross tenant boundaries.
 
-### RBAC, ABAC và object-level authorization
+### RBAC, ABAC, and object-level authorization
 
-**RBAC** cấp quyền dựa trên vai trò; **ABAC** xét thuộc tính như phân loại dữ liệu, tenant, môi trường, mục đích, trạng thái phiên hoặc thiết bị; **object-level authorization** kiểm tra quyền trên từng đối tượng. Chúng có thể bổ trợ nhau.
+**RBAC** assigns permissions by role; **ABAC** evaluates attributes such as data classification, tenant, environment, purpose, session state, or device; **object-level authorization** checks permissions per object instance. They can complement one another.
 
-Ví dụ quy tắc ở mức khái niệm, **không phải policy engine chạy thực tế**:
+Conceptual rule example, **not an executable policy engine**:
 
 ~~~text
 ALLOW READ(customer_contact) IF
@@ -214,112 +214,112 @@ ALLOW READ(customer_contact) IF
 ELSE DENY
 ~~~
 
-Ký hiệu so sánh phân loại chỉ có nghĩa nếu tổ chức xác định **thứ tự nhãn và các điều kiện bổ sung**. Thực tế, kiểm tra “mức phân loại thấp hơn” **chưa đủ** để cấp quyền: vẫn phải ràng buộc tenant, đối tượng, hành động, mục đích và các hạn chế bắt buộc khác.
+The classification comparison symbol is meaningful only if the organization defines **label ordering and additional conditions**. In practice, checking "lower classification level" **is not enough** to grant access: tenant, object, action, purpose, and other mandatory restrictions must still bind.
 
-### Kiểm chứng chuẩn phân quyền
+### Verifying authorization standards
 
-Cần thử cả **tình huống hợp lệ** và **tình huống phải bị từ chối**:
+Test both **valid cases** and **cases that must be denied**:
 
-- Người dùng tenant A được đọc đúng đối tượng thuộc phạm vi A nhưng không được đọc đối tượng B.
-- Người có vai trò chỉ đọc không được sửa, xóa hoặc export.
-- Tài khoản dịch vụ chỉ có quyền cần cho job, không kế thừa quyền của operator vô hạn.
-- Quyền hết hạn hoặc bị thu hồi không còn cho phép truy cập qua session, cache, link tải hoặc API khác theo yêu cầu áp dụng.
-- Đường truy cập qua GraphQL, batch, file export, broker và object storage không bypass chính sách.
+- Tenant A user reads authorized objects within scope A, denied objects in B.
+- Read-only role cannot modify, delete, or export.
+- Service account holds only job-required permissions, not unbounded operator rights.
+- Expired or revoked permissions no longer permit access via sessions, caches, download links, or alternate APIs per applicable requirements.
+- Paths via GraphQL, batch, file exports, brokers, and object storage do not bypass policy.
 
-**Bằng chứng:** permission matrix được duyệt, cấu hình IAM, kết quả negative tests theo đối tượng/tenant, review quyền định kỳ, audit cấp/thu hồi quyền và bằng chứng deployment.
+**Evidence:** approved permission matrix, IAM configs, object/tenant negative test results, periodic access reviews, provisioning/revocation audits, and deployment evidence.
 
-## 9. Mã hóa, quản lý khóa và bảo vệ dữ liệu khi sử dụng
+## 9. Encryption, key management, and protecting data in use
 
-Chuẩn theo dữ liệu phải chỉ rõ **mã hóa bảo vệ rủi ro nào** và ai quản trị khóa, không chỉ yêu cầu “bật encryption”.
+Data-based standards must specify **which risk encryption mitigates** and who governs keys, rather than simply mandating "turn on encryption."
 
-### 9.1. Dữ liệu khi truyền (in transit)
+### 9.1. Data in transit
 
-Dữ liệu nhạy cảm qua mạng không đáng tin cần được bảo vệ bằng **giao thức và cấu hình được tổ chức duyệt**, xác minh peer khi phù hợp và hạn chế đường truyền không được phép. Với traffic nội bộ, phải đánh giá ranh giới tin cậy, không mặc định an toàn chỉ vì chạy cùng cluster.
+Sensitive data traversing untrusted networks must be protected with **organization-approved protocols and configurations**, peer verification where appropriate, and restrictions on disallowed paths. For internal traffic, assess trust boundaries rather than assuming safety merely from running in the same cluster.
 
-**Evidence:** cấu hình endpoints, kiểm thử đường truyền, chứng chỉ/khóa và quy trình thay đổi. Kiểm tra cả luồng event, backup, chuyển file cho đối tác và các đường phụ.
+**Evidence:** endpoint configurations, transport tests, certificates/keys, and change processes. Inspect event streams, backups, partner file transfers, and secondary paths too.
 
-### 9.2. Dữ liệu khi lưu (at rest)
+### 9.2. Data at rest
 
-Mã hóa cơ sở dữ liệu, volume hoặc object storage có thể giảm hậu quả khi mất phương tiện lưu trữ hoặc truy cập trái phép ở lớp nhất định. Tuy nhiên:
+Database, volume, or object-storage encryption can reduce impact when storage media is lost or unauthorized lower-layer access occurs. However:
 
-- Một ứng dụng có quyền giải mã vẫn có thể **trả dữ liệu cho người không có quyền** nếu authorization sai.
-- Mã hóa volume không ngăn người có quyền đọc database qua API hợp lệ.
-- Bản sao, snapshot, cache và file export có thể dùng lớp bảo vệ khác nếu không được quản trị.
+- An application authorized to decrypt can still **return data to an unauthorized user** if authorization fails.
+- Volume encryption does not stop an authorized user from querying the database via a valid API.
+- Copies, snapshots, caches, and export files may sit under different protection layers unless governed.
 
-Cần gắn yêu cầu mã hóa với **threat scenario**, dữ liệu và ranh giới thực tế.
+Encryption requirements must tie to **threat scenarios**, actual data, and real boundaries.
 
-### 9.3. Vòng đời khóa và secret
+### 9.3. Key and secret lifecycle
 
-Đối với dữ liệu có mức nhạy cảm cao, phải xét: quyền tạo/sử dụng/xoay vòng/thu hồi khóa, phân tách nhiệm vụ, kiểm toán thao tác với khóa, sao lưu/phục hồi khóa khi phù hợp, cách xử lý mất quyền truy cập và ảnh hưởng của việc xóa khóa. Một cấu hình “encrypted: true” chưa chứng minh **quyền giải mã** được kiểm soát.
+For high-sensitivity data, examine: permissions to create/use/rotate/revoke keys, separation of duties, auditing of key operations, key backup/recovery where appropriate, handling lost access, and impact of key deletion. A setting saying `"encrypted: true"` does not prove **decryption privileges** are controlled.
 
-### 9.4. Dữ liệu khi xử lý (in use)
+### 9.4. Data in use
 
-Dữ liệu thường cần xuất hiện ở dạng có thể xử lý trong bộ nhớ hoặc trong logic ứng dụng. Mã hóa khi lưu và khi truyền không tự bảo vệ dữ liệu khỏi bug tại endpoint, query sai quyền, dump bộ nhớ hoặc log lộ. Cần kiểm soát truy cập, hardening, data minimization, giới hạn quyền xử lý, kiểm thử logic nghiệp vụ và biện pháp bổ sung theo rủi ro.
+Data often must appear in processable form in memory or application logic. Encryption at rest and in transit does not protect data from endpoint bugs, poorly scoped queries, memory dumps, or log leaks. Access controls, hardening, data minimization, processing-privilege limits, business-logic testing, and risk-based extra measures are required.
 
-## 10. Masking, pseudonymization, tokenization và ẩn danh
+## 10. Masking, pseudonymization, tokenization, and anonymization
 
-Những thuật ngữ này liên quan nhưng không tương đương:
+These related techniques are not equivalent:
 
-| Kỹ thuật | Mục đích điển hình | Giới hạn |
+| Technique | Typical purpose | Limitations |
 | --- | --- | --- |
-| **Masking / che dữ liệu** | Loại bỏ hoặc thay một phần thông tin hiển thị/đầu ra. | Masking chỉ ở UI không bảo vệ bản gốc trong API, log hoặc database. |
-| **Pseudonymization / giả định danh** | Thay định danh trực tiếp bằng mã, giữ khả năng liên kết khi có thông tin bổ sung được bảo vệ. | Có thể vẫn nhận diện lại khi có bảng ánh xạ hoặc dữ liệu liên kết. |
-| **Tokenization** | Thay giá trị nhạy cảm bằng token, kiểm soát cơ chế ánh xạ hoặc sử dụng token. | Kho token/vault và API giải token trở thành tài sản cần bảo vệ. |
-| **Anonymization / ẩn danh** | Xử lý để dữ liệu không còn gắn được với cá nhân theo tiêu chí/bối cảnh liên quan. | Khả năng tái nhận diện phụ thuộc dữ liệu bổ sung, phương pháp và khả năng của bên nhận; không nên tuyên bố tuyệt đối khi chưa đánh giá. |
-| **Synthetic data** | Dùng dữ liệu được tạo ra cho kiểm thử/phân tích thay vì bản sao thật khi phù hợp. | Nếu tạo từ dữ liệu thật, vẫn phải kiểm tra nguy cơ ghi nhớ/tiết lộ; dữ liệu giả không luôn đại diện đầy đủ cho phân phối thực. |
+| **Masking** | Hide or replace part of displayed/output info. | UI-only masking does not protect underlying originals in APIs, logs, or databases. |
+| **Pseudonymization** | Replace direct identifiers with codes while retaining linkability via protected auxiliary info. | Can still be re-identified using mapping tables or linked datasets. |
+| **Tokenization** | Replace sensitive values with tokens, controlling mapping or token usage. | The token vault and detokenization API become critical assets needing protection. |
+| **Anonymization** | Process data so it can no longer be linked to individuals under relevant criteria/context. | Re-identification risk depends on auxiliary data, methods, and recipient capabilities; never claim absolute anonymity without assessment. |
+| **Synthetic data** | Use generated data for testing/analytics instead of real copies where suitable. | If generated from real data, check memorization/leakage risks; synthetic data may not mirror real distributions fully. |
 
-Ví dụ môi trường staging cần kiểm tra hiệu năng tìm kiếm khách hàng. Thay vì sao chép toàn bộ hồ sơ production, nhóm nên hỏi **có dùng dữ liệu synthetic được không**, chỉ giữ trường cần thiết hay không và nếu phải dùng dữ liệu thật thì điều kiện phê duyệt và kiểm chứng ra sao.
+For example, staging needs to performance-test customer search. Rather than copying all production profiles, ask **whether synthetic data suffices**, whether only necessary fields are kept, and if real data is required, what approvals and verification conditions apply.
 
-**Bằng chứng:** tài liệu phép biến đổi, sample kiểm chứng ở đầu ra, test trường nhạy cảm bị loại, review nguy cơ liên kết/tái nhận diện, cấu hình quyền ở môi trường đích.
+**Evidence:** transformation specs, output verification samples, tests ensuring sensitive fields are stripped, linkage/re-identification risk reviews, and target environment access configs.
 
-## 11. Chia sẻ dữ liệu, đối tác và shared responsibility
+## 11. Data sharing, partners, and shared responsibility
 
-Chuẩn theo dữ liệu phải **đi cùng dữ liệu khi vượt ranh giới hệ thống hoặc tổ chức**. Khi chia sẻ cho API bên thứ ba, kho phân tích, dịch vụ gửi email hoặc SaaS, các câu hỏi cần có:
+Data-based standards must **travel with data when crossing system or organizational boundaries**. When sharing with third-party APIs, analytics warehouses, email services, or SaaS, ask:
 
-1. Bên nhận là ai, có vai trò và mục đích xử lý đã được xác định không?
-2. Những trường dữ liệu nào thật sự cần chuyển, với thời gian sử dụng bao lâu?
-3. Data owner và bên privacy/legal có phải tham gia phê duyệt theo phạm vi không?
-4. Kênh truyền, danh tính nhận, quyền truy cập và khóa do ai quản lý?
-5. Bên nhận có thể sao chép, phân phối tiếp hoặc lưu dữ liệu ở nơi khác không?
-6. Log và evidence nào có thể chứng minh hoạt động chuyển, sử dụng và xóa?
-7. Khi phát hiện sự cố hoặc yêu cầu hủy dữ liệu, ai liên hệ và cơ chế kiểm tra kết quả là gì?
+1. Who is the recipient, and are their role and processing purpose defined?
+2. Which specific fields genuinely need transfer, and for how long?
+3. Must the Data owner and privacy/legal approve within scope?
+4. Who manages transport channels, receiving identities, access controls, and keys?
+5. Can the recipient copy, onward-transfer, or store data elsewhere?
+6. Which logs and evidence prove transfer, usage, and deletion activities?
+7. Upon incident discovery or deletion requests, who is contacted and how are results verified?
 
-### Cloud/SaaS không xóa trách nhiệm của bên sử dụng
+### Cloud/SaaS does not erase customer responsibility
 
-Nhà cung cấp có thể vận hành hạ tầng lưu trữ, tính sẵn sàng nền tảng và một số security controls; tổ chức sử dụng dịch vụ thường vẫn chịu trách nhiệm xác định **dữ liệu được tải lên, quyền truy cập, mục đích, thời hạn và cấu hình dịch vụ thuộc phần của mình**. Phải có **bản đồ trách nhiệm theo từng control** và người chịu trách nhiệm nội bộ kiểm tra thông tin nhà cung cấp.
+Providers may operate storage infrastructure, platform availability, and certain security controls; the consuming organization usually remains responsible for defining **uploaded data, access rights, purposes, retention, and customer-side service configurations**. Maintain a **per-control responsibility map** and an internal owner verifying vendor evidence.
 
-Hợp đồng, báo cáo đánh giá của bên thứ ba hoặc chứng nhận có thể là một nguồn evidence, nhưng phải kiểm tra **phạm vi, kỳ đánh giá, hệ thống và các ngoại lệ**; không thể thay thế mọi kiểm thử cấu hình do chính khách hàng thực hiện.
+Contracts, third-party audit reports, or certifications can serve as partial evidence, yet one must check **scope, assessment period, covered systems, and exceptions**; they cannot replace all customer-executed configuration tests.
 
-## 12. Retention, xóa và khả năng phục hồi theo yêu cầu dữ liệu
+## 12. Retention, deletion, and recovery aligned to data requirements
 
-Hai mục tiêu dễ xung đột là **không lưu dữ liệu quá lâu** và **có thể khôi phục dữ liệu khi gặp sự cố**. Chuẩn phải làm rõ từng loại dữ liệu, nghĩa vụ và vòng đời kỹ thuật.
+Two easily conflicting goals are **not keeping data too long** and **being able to recover data during incidents**. Standards must clarify each data type, obligation, and technical lifecycle.
 
 ### 12.1. Retention
 
-Data owner phối hợp pháp chế/privacy, records management và vận hành xác định **mục đích, nghĩa vụ, thời hạn, điều kiện archive, tình huống hold và cơ chế kết thúc lưu giữ**. Thời hạn retention không nên do developer tự chọn hoặc mặc định “vô hạn để phòng trường hợp cần”.
+Data owners coordinate with legal/privacy, records management, and operations to define **purpose, obligations, durations, archival rules, hold conditions, and end-of-retention mechanisms**. Retention periods should not be picked arbitrarily by developers or defaulted to "forever just in case."
 
-### 12.2. Xóa khỏi các bản sao
+### 12.2. Deletion across copies
 
-Khi xóa dữ liệu, cần xác định các điểm lưu: database, search index, cache, queue, warehouse, file export, bản sao đối tác, log, snapshot và backup. Không tự hứa “xóa ngay tất cả backup” nếu kiến trúc thực tế không hỗ trợ; có thể cần cơ chế hết hạn bản sao, ngăn phục hồi ngoài mục đích cho phép và quy trình xử lý khi restore, tương ứng nghĩa vụ áp dụng.
+When deleting data, identify storage points: databases, search indexes, caches, queues, warehouses, export files, partner copies, logs, snapshots, and backups. Never promise "immediate deletion from all backups" if architecture does not support it; copy expiration mechanisms, preventing unauthorized post-restore resurrection, and post-restore handling procedures aligned with obligations may be needed.
 
-### 12.3. Backup và restore
+### 12.3. Backup and restore
 
-Mã hóa backup và chạy job thành công **chưa chứng minh dữ liệu phục hồi được**. Cần:
+Encrypted backups and successful backup jobs **do not prove data is recoverable**. You need:
 
-- BIA và yêu cầu nghiệp vụ xác định mức mất dữ liệu/chậm phục hồi có thể chấp nhận.
-- Mục tiêu **RPO (Recovery Point Objective)** và **RTO (Recovery Time Objective)** cho kịch bản liên quan.
-- Diễn tập restore, đo thời gian, xác minh tính đầy đủ và toàn vẹn của dữ liệu phục hồi.
-- Kiểm tra quyền khôi phục, khả năng truy cập khóa, điểm lỗi chung và khả năng bị xóa bản sao trái phép.
+- BIA and business requirements defining acceptable data loss / recovery delay.
+- **RPO (Recovery Point Objective)** and **RTO (Recovery Time Objective)** targets for relevant scenarios.
+- Restore drills measuring time and verifying completeness and integrity of recovered data.
+- Checks on restore permissions, key availability, shared failure modes, and unauthorized copy deletion.
 
-Phân loại theo bí mật cần đi cùng phân tích integrity/availability; không thể thay thế BIA bằng cách chỉ nhìn nhãn “Restricted”.
+Confidentiality classification must pair with integrity/availability analysis; a "Restricted" label cannot substitute for a BIA.
 
-## 13. Từ chuẩn giấy tờ đến thực thi tự động
+## 13. From paper standards to automated enforcement
 
-Với quy mô nhiều tài sản, kiểm tra thủ công từng bucket, tài khoản, bảng và quyền là không đủ. **Policy-as-code** có thể biến một số yêu cầu thành kiểm tra máy đọc được trong CI/CD hoặc giám sát cấu hình production.
+At scale across many assets, manually inspecting every bucket, account, table, and permission is insufficient. **Policy-as-code** can turn selected requirements into machine-readable checks in CI/CD or production config monitoring.
 
-### Ví dụ điều khoản chuẩn dạng YAML
+### Example standard clause in YAML
 
-Mẫu sau **minh họa một mô hình nội bộ**, không phải cấu hình có thể nạp trực tiếp vào công cụ nào:
+The template below **illustrates an internal model**, not a config directly loadable into any specific tool:
 
 ~~~yaml
 standard_id: DATA-PROTECTION-01
@@ -363,77 +363,77 @@ reassessment_triggers:
   - "Change in applicable obligations"
 ~~~
 
-**Tính đúng đắn của schema và quy tắc triển khai** phải được kiểm tra. Một cấu hình chứa chuỗi “deny public access” nhưng không được pipeline áp dụng hoặc chỉ quét staging thì chưa chứng minh production phù hợp. Cần đối chiếu inventory, nguồn chính sách, phiên bản triển khai, kết quả kiểm tra và phản ứng khi phát hiện drift.
+**Schema accuracy and enforcement rules** must be verified. A config containing `"deny public access"` that is skipped by the pipeline or scanned only in staging does not prove production compliance. Reconcile inventories, policy sources, deployed versions, check results, and drift responses.
 
-### Công việc nào có thể tự động hóa?
+### Which tasks can be automated?
 
-| Hoạt động | Khả năng tự động hóa | Giới hạn |
+| Activity | Automation capability | Limitations |
 | --- | --- | --- |
-| Kiểm tra bucket không public. | Kiểm tra cấu hình cloud tại deploy và production. | Chưa chứng minh danh sách tất cả bucket đã đầy đủ hoặc các đường cấp quyền tạm đúng. |
-| Gắn nhãn tài sản và lọc dữ liệu nhạy cảm. | Scanner/classifier, metadata tagging, DLP rules. | Có false positive/false negative, đặc biệt dữ liệu phi cấu trúc và dữ liệu mới kết hợp. |
-| Rà quyền service account. | Tự động xuất ma trận quyền, phát hiện quyền rộng. | Chưa hiểu hết nhu cầu nghiệp vụ, cần owner xác nhận quyền tối thiểu. |
-| Kiểm tra mã hóa. | IaC policy và config scanning. | Chưa chứng minh quyền sử dụng khóa hoặc dữ liệu khi xử lý an toàn. |
-| Theo dõi audit event. | Event-schema test, collector monitoring, SIEM rule. | Không có alert chưa chứng minh không có sự cố; có thể mất nguồn log. |
-| Retention/xóa. | Job, lifecycle policy và kiểm tra các nơi lưu đã biết. | Bản sao ngoài inventory, bên thứ ba, hold và backup có thể cần quy trình riêng. |
+| Check non-public buckets. | Cloud config checks at deploy and production. | Does not prove bucket inventory is complete or temporary grants are valid. |
+| Tag assets and detect sensitive data. | Scanners/classifiers, metadata tagging, DLP rules. | False positives/negatives, especially on unstructured or newly joined data. |
+| Review service account rights. | Auto-export permission matrices, detect broad grants. | Lacks full business-need context; owner must confirm least privilege. |
+| Check encryption. | IaC policy and config scanning. | Does not prove key usage permissions or in-use data safety. |
+| Monitor audit events. | Event-schema tests, collector monitoring, SIEM rules. | Zero alerts does not prove zero incidents; log sources can drop. |
+| Retention/deletion. | Jobs, lifecycle policies, checks on known stores. | Uninventoried copies, third parties, holds, and backups may need separate workflows. |
 
-## 14. Assurance: chứng minh chuẩn theo dữ liệu thực sự được đáp ứng
+## 14. Assurance: proving data-based standards are genuinely met
 
-Một security standard chỉ có ý nghĩa vận hành khi có **kế hoạch đánh giá thiết kế và hiệu quả hoạt động**.
+A security standard carries operational meaning only with an **assessment plan for design and operating effectiveness**.
 
-**Design effectiveness:** Nếu control được triển khai đúng, thiết kế có giải quyết yêu cầu và rủi ro đã nêu không?
+**Design effectiveness:** If the control is implemented properly, does the design address the stated requirements and risks?
 
-**Operating effectiveness:** Control có hoạt động đúng, đủ phạm vi và đủ ổn định trong **thời kỳ được đánh giá** không?
+**Operating effectiveness:** Does the control operate accurately, with full scope, and consistently during the **assessed period**?
 
-Áp dụng mô hình **Claim – Argument – Evidence (CAE)**:
+Applying the **Claim – Argument – Evidence (CAE)** model:
 
-- **Claim:** “Các object chứa dữ liệu Restricted thuộc phạm vi production không bị truy cập công khai và chỉ chủ thể được phê duyệt mới có quyền đọc.”
-- **Argument:** “Mọi object được phát hiện bằng inventory, được áp baseline mặc định từ policy; quyền IAM và đường download được kiểm soát, các thay đổi policy bị phát hiện.”
-- **Evidence:** inventory đối chiếu với dữ liệu nhạy cảm, policy trên production, thử truy cập không có quyền, log thay đổi, báo cáo phát hiện drift, kết quả retest và các ngoại lệ đã phê duyệt.
+- **Claim:** "Production objects containing Restricted data within scope are inaccessible publicly, and only approved subjects hold read permissions."
+- **Argument:** "All objects are discovered via inventory and given default policy baselines; IAM rights and download paths are controlled, and policy changes are detected."
+- **Evidence:** inventory reconciled with sensitive data, production policies, unauthorized access probes, change logs, drift detection reports, retest results, and approved exceptions.
 
-### Ma trận requirements – controls – evidence
+### Requirements – controls – evidence matrix
 
-| Requirement | Security control | Thiết kế phép kiểm chứng | Evidence |
+| Requirement | Security control | Verification design | Evidence |
 | --- | --- | --- | --- |
-| **DATA-INV-01:** tài sản chứa dữ liệu nhạy cảm được nhận diện. | Data catalog + discovery + owner review. | Đối chiếu nguồn thực tế với catalog, lấy mẫu bản sao và nguồn phi cấu trúc. | Inventory, report discovery, danh sách khoảng trống. |
-| **DATA-CLASS-02:** phân loại được duyệt và cập nhật. | Data classification workflow. | Chọn mẫu data asset, kiểm tra quyết định owner và các sự kiện tái phân loại. | Hồ sơ phê duyệt, lịch sử nhãn, báo cáo review. |
-| **DATA-AUTHZ-03:** quyền đọc/xuất đúng đối tượng và mục đích. | IAM + object-level authorization. | Negative tests theo vai trò/tenant, kiểm tra quyền đã cấp/thu hồi. | Test report theo release, ma trận quyền, production config. |
-| **DATA-ENC-04:** dữ liệu được bảo vệ bằng mã hóa/khóa phù hợp. | Encryption + KMS/secret governance. | Kiểm tra cấu hình từng nơi lưu/luồng và quyền khóa, ngoại lệ. | Config snapshot, access test, key review. |
-| **DATA-LOG-05:** hành động nhạy cảm có audit trail. | Structured audit event + protected log pipeline. | Thử event thành công, bị từ chối và lỗi; đối chiếu nguồn–đích. | Event mẫu đã che bí mật, kiểm tra pipeline, log access. |
-| **DATA-SHARE-06:** dữ liệu chia sẻ đúng phạm vi. | Approval + transfer controls + data minimization. | Đối chiếu trường được duyệt với file/API thực tế, kiểm tra bên nhận. | Data transfer record, sample validation, contract/decision. |
-| **DATA-RET-07:** lưu giữ/xóa theo lịch. | Retention workflow + deletion verification. | Kiểm tra các bản sao, job, archive và ngoại lệ hold. | Job result, inventory, hồ sơ hold và kiểm tra đích. |
-| **DATA-REST-08:** dữ liệu trọng yếu phục hồi được. | Backup + independent restore exercises. | Thử restore theo kịch bản, đo RTO/RPO và tính nhất quán. | Restore drill, log, đối soát dữ liệu, issue tracker. |
+| **DATA-INV-01:** assets holding sensitive data identified. | Data catalog + discovery + owner reviews. | Reconcile real sources with catalog; sample copies and unstructured stores. | Inventory, discovery reports, gap lists. |
+| **DATA-CLASS-02:** classification approved and updated. | Data classification workflow. | Sample data assets, inspect owner decisions and reclassification events. | Approval records, label history, review reports. |
+| **DATA-AUTHZ-03:** read/export rights match object and purpose. | IAM + object-level authorization. | Role/tenant negative tests, inspect granted/revoked rights. | Release test reports, permission matrices, production configs. |
+| **DATA-ENC-04:** data protected by appropriate encryption/keys. | Encryption + KMS/secret governance. | Inspect configs across stores/flows, key access, and exceptions. | Config snapshots, access tests, key reviews. |
+| **DATA-LOG-05:** sensitive actions have audit trails. | Structured audit events + protected log pipeline. | Test success, denied, and error events; reconcile source-to-sink. | Redacted sample events, pipeline checks, log access reviews. |
+| **DATA-SHARE-06:** shared data matches scope. | Approvals + transfer controls + data minimization. | Compare approved fields against actual files/APIs; inspect recipients. | Data transfer records, sample validations, contracts/decisions. |
+| **DATA-RET-07:** retention/deletion per schedule. | Retention workflow + deletion verification. | Inspect copies, jobs, archives, and hold exceptions. | Job results, inventories, hold records, and target checks. |
+| **DATA-REST-08:** critical data is recoverable. | Backups + independent restore exercises. | Scenario-based restores, measure RTO/RPO and consistency. | Restore drills, logs, data reconciliation, issue tracker. |
 
-### Bằng chứng phải có nguồn gốc và giới hạn
+### Evidence must have provenance and limitations
 
-Một artifact tốt nên xác định **requirement/control ID, phạm vi tài sản, thời điểm, phiên bản, nguồn, người/công cụ thực hiện, phương pháp, kết quả và giới hạn**. Tuyên bố tự ký “đã bật mã hóa” chỉ là một đầu vào; không thay thế kiểm tra cấu hình và quyền khóa. Test trên staging không mặc nhiên chứng minh production. Báo cáo quét một tuần trước khi có tài khoản mới cần được xét lại.
+A good artifact identifies **requirement/control ID, asset scope, timestamp, version, source, performer/tool, method, result, and limitations**. A self-signed "encryption enabled" attestation is just one input; it does not replace checking configs and key access. Staging tests do not automatically prove production. A scan report from a week prior to adding new accounts requires reassessment.
 
-**Không có phát hiện không đồng nghĩa đã kiểm chứng hết**: cần phân biệt PASS, FAIL, NOT TESTED, NOT APPLICABLE (có lý do), EXCEPTION (được duyệt theo thẩm quyền) và EVIDENCE MISSING. Không được tự chuyển EVIDENCE MISSING thành PASS.
+**No findings does not mean everything was verified**: distinguish PASS, FAIL, NOT TESTED, NOT APPLICABLE (justified), EXCEPTION (approved under authority), and EVIDENCE MISSING. Never convert EVIDENCE MISSING into PASS.
 
-## 15. Tình huống xuyên suốt: chuẩn dữ liệu khách hàng trong SaaS
+## 15. End-to-end scenario: customer data standard in SaaS
 
-Một nền tảng quản lý đơn hàng có các tập dữ liệu:
+An order-management platform holds these datasets:
 
-1. **Product catalog công khai:** tên và mô tả sản phẩm.
-2. **Customer contact:** email, điện thoại, địa chỉ giao hàng.
-3. **Order transaction:** danh sách hàng, trạng thái đơn, tổng tiền.
-4. **Payment integration secrets:** bí mật gọi dịch vụ thanh toán.
-5. **Analytics export:** bản sao dữ liệu phục vụ phân tích.
+1. **Public product catalog:** product names and descriptions.
+2. **Customer contact:** email, phone, delivery address.
+3. **Order transaction:** item list, order status, totals.
+4. **Payment integration secrets:** secrets for calling the payment service.
+5. **Analytics export:** data copy for analytics.
 
-### 15.1. Nhận diện dữ liệu và quyết định chuẩn
+### 15.1. Data identification and standard decisions
 
-Data owner phối hợp nhóm ứng dụng và security xác định hậu quả CIA, mục đích, bản sao và luồng dữ liệu. Ví dụ:
+The Data owner collaborates with application and security teams to determine CIA impacts, purposes, copies, and data flows. Example:
 
-| Data asset | Nhãn minh họa | Mối quan tâm chính | Yêu cầu cần kiểm tra |
+| Data asset | Illustrative label | Primary concerns | Requirements to verify |
 | --- | --- | --- | --- |
-| Product catalog | Public | Integrity và availability. | Chỉ người được phép được sửa/công bố; theo dõi nguồn bản phát hành. |
-| Customer contact | Confidential | Confidentiality và integrity. | Tenant/object authorization, giới hạn export, truy vết và retention. |
-| Order transaction | Confidential | Integrity và availability; có thông tin nhạy cảm. | Kiểm soát cập nhật trạng thái, audit giao dịch, phục hồi/đối soát. |
-| Payment secrets | Restricted | Confidentiality và khả năng giả mạo dịch vụ. | Secret manager, quyền sử dụng, không log, kiểm soát xoay vòng. |
-| Analytics export | Phân loại lại có căn cứ | Rủi ro kết hợp/tái nhận diện và chia sẻ. | Giới hạn trường, xử lý định danh, kiểm tra ở đích và quyền truy cập. |
+| Product catalog | Public | Integrity and availability. | Only authorized personnel edit/publish; track release provenance. |
+| Customer contact | Confidential | Confidentiality and integrity. | Tenant/object authorization, export limits, audit trails, and retention. |
+| Order transaction | Confidential | Integrity and availability; contains sensitive info. | State-change controls, transaction audits, recovery/reconciliation. |
+| Payment secrets | Restricted | Confidentiality and service impersonation risk. | Secret manager, usage permissions, no logging, rotation controls. |
+| Analytics export | Justified reclassification | Linkage/re-identification and sharing risks. | Field limits, identifier handling, target checks, and access control. |
 
-Các nhãn là **giả định của bài học**, không phải kết luận về một sản phẩm thực. Dữ liệu payment card thực tế (nếu có) cần đánh giá phạm vi tiêu chuẩn thanh toán riêng; các bí mật tích hợp không được đồng nhất với dữ liệu thẻ.
+Labels are **lesson assumptions**, not conclusions about any real product. Actual payment card data (if present) requires separate payment-standard scoping; integration secrets must not be conflated with cardholder data.
 
-### 15.2. Vẽ data flow và ranh giới
+### 15.2. Mapping data flows and boundaries
 
 ~~~mermaid
 flowchart LR
@@ -450,159 +450,159 @@ flowchart LR
     POL -. "Rules & review" .-> EXT
 ~~~
 
-Đường **API → đối tác vận chuyển** cần xác định đúng trường dữ liệu; **event bus → analytics** cần kiểm tra dữ liệu được đưa vào event và biến đổi ở đích; **database → backup** cần kế thừa yêu cầu bảo vệ và khôi phục; **secret manager → API** cần kiểm soát danh tính dịch vụ và đường dùng khóa.
+The **API → shipping partner** path needs exact field scoping; **event bus → analytics** needs verifying what enters events and target transformations; **database → backup** needs inherited protection and recovery controls; **secret manager → API** needs service identity and key-usage controls.
 
-### 15.3. Threat scenario: export dữ liệu vượt mục đích
+### 15.3. Threat scenario: over-scoped data export
 
-Nhóm marketing đề xuất tải toàn bộ Customer Contact sang kho phân tích để tính tỷ lệ khách quay lại. Nhưng mục đích này có thể chỉ cần ID giả định danh và thông tin giao dịch tối thiểu.
+Marketing proposes loading all Customer Contact data into the analytics warehouse to compute repeat-purchase rates. Yet that purpose may only require pseudonymized IDs and minimal transaction info.
 
-**Kịch bản rủi ro:** luồng ETL sao chép cả email, địa chỉ, điện thoại và lịch sử mua hàng sang warehouse có quyền rộng, tạo khả năng lộ dữ liệu cá nhân vượt nhu cầu.
+**Risk scenario:** ETL copies email, address, phone, and purchase history into a broadly accessible warehouse, exposing personal data beyond need.
 
-**Security requirement:** “Chỉ các trường cần thiết cho mục đích phân tích được chuyển, với biến đổi và kiểm soát quyền đã được phê duyệt; các trường không được phép không xuất hiện trong dataset đích.”
+**Security requirement:** "Only fields required for the analytics purpose are transferred, with approved transformations and access controls; unapproved fields must not appear in the target dataset."
 
-**Controls:** schema allowlist, transformation/masking theo thiết kế đã được duyệt, kiểm tra quyền warehouse, log job, chính sách retention và phê duyệt của Data owner cùng bên chuyên trách khi áp dụng.
+**Controls:** schema allowlist, approved transformation/masking design, warehouse permission checks, job logs, retention policy, and approvals from the Data owner and specialist teams where applicable.
 
-### 15.4. Kiểm thử và phát hiện
+### 15.4. Testing and finding
 
-Nhóm assurance đối chiếu schema nguồn với dataset đích, chạy test với bản ghi synthetic đại diện, kiểm tra tài khoản không có quyền, kiểm tra job logs và kiểm tra quyền export. Kết quả phát hiện: **cột email vẫn xuất hiện do ETL lấy wildcard sau một lần cập nhật schema nguồn**.
+The assurance team reconciles source schemas with target datasets, tests with representative synthetic records, tests unauthorized accounts, inspects job logs, and reviews export permissions. Finding: **the email column still appears because ETL pulled a wildcard after a source schema update**.
 
-Phát hiện này cho thấy yêu cầu **data minimization chưa đạt**. Không thể kết luận “đã mã hóa warehouse nên compliant”; mã hóa at rest không chứng minh dữ liệu được thu thập/xử lý đúng phạm vi.
+This finding shows the **data minimization requirement failed**. One cannot conclude "warehouse is encrypted, so compliant"; at-rest encryption does not prove data is collected/processed within scope.
 
-### 15.5. Khắc phục và xác nhận
+### 15.5. Remediation and confirmation
 
-Engineering thay truy vấn wildcard bằng allowlist có kiểm soát phiên bản, bổ sung schema contract test, xử lý dữ liệu đã được chuyển trước đó theo quy trình và ghi ảnh hưởng. Data owner xác nhận mục đích/trường cần thiết, platform team điều chỉnh quyền kho dữ liệu và assessor kiểm thử lại trên phiên bản thực tế.
+Engineering replaces the wildcard query with a version-controlled allowlist, adds a schema contract test, handles previously transferred data per procedure, and records impact. The Data owner confirms required purpose/fields, platform adjusts warehouse permissions, and the assessor retests on the live version.
 
-**Evidence sau sửa:** schema diff, test report, đối chiếu dataset đã xử lý, cấu hình quyền và chính sách retention ở warehouse, hồ sơ xử lý bản sao cũ, các giới hạn chưa kiểm tra.
+**Post-fix evidence:** schema diff, test report, target dataset reconciliation, warehouse permission configs and retention policies, handling records for prior copies, and untested limitations.
 
-Nếu còn các bản sao ở đối tác hoặc backup chưa được xác minh, kết luận phải **giới hạn phạm vi** và chuyển phần còn lại thành phát hiện hoặc rủi ro cần quyết định theo thẩm quyền.
+If unverified copies remain at partners or in backups, conclusions must **limit scope** and convert remaining items into findings or risks for authorized decisions.
 
-## 16. Xử lý ngoại lệ và rủi ro còn lại
+## 16. Handling exceptions and residual risk
 
-Đôi khi hệ thống cũ không hỗ trợ đầy đủ tiêu chuẩn, một dữ liệu cần được chia sẻ tạm thời, hoặc có xung đột giữa yêu cầu nghiệp vụ và khả năng kỹ thuật. Cần **quy trình ngoại lệ minh bạch**, không âm thầm bỏ qua.
+Sometimes legacy systems cannot fully support a standard, data must be shared temporarily, or business needs conflict with technical capability. A **transparent exception workflow** is needed rather than quiet bypasses.
 
-Một ngoại lệ nên có:
+An exception should record:
 
-- **Requirement ID và data asset ID** bị ảnh hưởng, môi trường, thời hạn và bên nhận nếu có.
-- **Lý do** và nguy cơ khi không áp chuẩn, gồm hậu quả với confidentiality, integrity, availability và nghĩa vụ liên quan.
-- **Biện pháp bù đắp**: kiểm soát quyền chặt hơn, giới hạn scope, giám sát tạm, giảm thời gian tồn tại dữ liệu, hoặc kiến trúc thay thế.
-- **Owner khắc phục, kế hoạch và deadline**, tiêu chí kết thúc và kiểm tra lại.
-- **Data owner, control owner, risk owner** và người có thẩm quyền phê duyệt theo quy trình.
-- **Quyết định risk acceptance** có phạm vi, lý do, thời hạn, điều kiện xem lại và bằng chứng.
+- Affected **Requirement ID and data asset ID**, environment, duration, and recipient if any.
+- **Justification** and risks of non-compliance, including impact on confidentiality, integrity, availability, and obligations.
+- **Compensating measures**: stricter access controls, narrowed scope, temporary monitoring, shorter data lifespan, or alternative architecture.
+- **Remediation owner, plan, and deadline**, closure criteria, and retesting.
+- **Data owner, control owner, risk owner**, and workflow-authorized approver.
+- **Risk acceptance decision** with scope, rationale, expiration, review conditions, and evidence.
 
-**Không phải yêu cầu nào cũng có thể được miễn trừ.** Nếu một nghĩa vụ pháp lý hoặc hợp đồng bắt buộc áp dụng, một chữ ký nội bộ không tự tạo quyền bỏ qua. Cần phân biệt **current residual risk** (mức sau controls hiện hành) với **target residual risk** (mục tiêu sau kế hoạch chưa hoàn thành). Kế hoạch khắc phục chưa được kiểm chứng không làm giảm rủi ro hiện tại.
+**Not every requirement can be waived.** If a legal or contractual obligation mandates compliance, an internal signature does not grant authority to skip it. Distinguish **current residual risk** (level under active controls) from **target residual risk** (goal after an unfinished plan). Unverified remediation plans do not reduce current risk.
 
-## 17. Quản trị thay đổi và assurance liên tục
+## 17. Change management and continuous assurance
 
-Chuẩn theo dữ liệu không phải bảng phân loại được duyệt một lần rồi bỏ quên. Dữ liệu và hệ thống thay đổi liên tục, khiến **claim và evidence có thể hết hiệu lực**.
+Data-based standards are not one-time approved spreadsheets. Data and systems evolve continuously, causing **claims and evidence to expire**.
 
-Các trigger cần thiết:
+Required triggers:
 
-- Thêm trường dữ liệu nhạy cảm, mở endpoint hoặc tạo data product mới.
-- Thay đổi mục đích xử lý, kết hợp dataset, dùng dữ liệu cho AI/analytics hoặc chuyển sang môi trường test.
-- Tạo bản sao mới trong cache, warehouse, backup, file export hoặc bên thứ ba.
-- Thay IAM, key management, policy-as-code, cấu hình storage hoặc cơ chế logging.
-- Thay nhà cung cấp, khu vực lưu trữ, điều khoản hợp đồng hoặc nghĩa vụ áp dụng.
-- Phát hiện sai nhãn, công cụ DLP bỏ sót, data leakage, incident hoặc kết quả audit không đạt.
-- Owner chuyển vị trí, ngoại lệ hết hạn hoặc quy tắc retention bị thay đổi.
+- Adding sensitive fields, opening endpoints, or creating new data products.
+- Changing processing purposes, joining datasets, using data for AI/analytics, or copying to test environments.
+- Creating new copies in caches, warehouses, backups, file exports, or third parties.
+- Changing IAM, key management, policy-as-code, storage configs, or logging mechanisms.
+- Changing vendors, storage regions, contract terms, or applicable obligations.
+- Discovering mislabeling, DLP misses, data leakage, incidents, or failed audits.
+- Owner role changes, expired exceptions, or retention rule updates.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận diện dữ liệu + owner"] --> B["Phân loại, tác động CIA, obligations"]
+    A["Identify data + owner"] --> B["Classification, CIA impact, obligations"]
     B --> C["Security standard + requirements"]
-    C --> D["Controls trong design / deployment"]
-    D --> E["Test + audit + evidence"]
-    E --> F{"Đủ bằng chứng và đạt tiêu chí?"}
-    F -- "Không" --> G["Finding + remediation / risk decision"]
+    C --> D["Controls in design / deployment"]
+    D --> E["Testing + audit + evidence"]
+    E --> F{"Sufficient evidence and criteria met?"}
+    F -- "No" --> G["Finding + remediation / risk decision"]
     G --> D
-    F -- "Có, trong phạm vi" --> H["Ghi kết luận + residual risk"]
-    H --> I["Theo dõi thay đổi và reassessment"]
+    F -- "Yes, in scope" --> H["Record conclusion + residual risk"]
+    H --> I["Monitor changes and reassessment"]
     I --> A
 ~~~
 
-### Dùng thay đổi để kích hoạt kiểm chứng chọn lọc
+### Using changes to trigger targeted verification
 
-Không cần đánh giá lại mọi control khi chỉ sửa giao diện không liên quan. Nhưng nếu thêm một trường cá nhân vào event, cần rà **data classification, event payload, logging, warehouse, retention và bên nhận**. Phạm vi kiểm thử phải phù hợp với **đường dữ liệu bị ảnh hưởng**, không chỉ với file mã nguồn thay đổi.
+There is no need to re-evaluate every control for an unrelated UI tweak. Yet adding a personal field to an event requires checking **data classification, event payload, logging, warehouse, retention, and recipients**. Testing scope must match the **affected data path**, not merely the modified source file.
 
-### Các chỉ số theo dõi hữu ích
+### Useful tracking metrics
 
-| Chỉ số | Giá trị quản trị | Hạn chế |
+| Metric | Governance value | Limitation |
 | --- | --- | --- |
-| Tỷ lệ data asset quan trọng có owner và phân loại hiện hành. | Phát hiện tài sản không ai quản trị hoặc metadata cũ. | Nhãn được gán không chứng minh nhãn chính xác. |
-| Tỷ lệ bản sao/luồng dữ liệu được đưa vào lineage và baseline. | Phát hiện đường dữ liệu chưa có kiểm soát. | Inventory thiếu sẽ khiến mẫu số sai. |
-| Tỷ lệ controls có evidence đúng phiên bản/phạm vi. | Đo khả năng chứng minh yêu cầu. | Nhiều evidence không đồng nghĩa chất lượng cao. |
-| Số phát hiện quá hạn, ngoại lệ hết hạn và kết quả retest. | Theo dõi khả năng khắc phục. | Đóng ticket chưa chắc sửa đúng dữ liệu đã chia sẻ. |
-| Mức drift giữa chuẩn đã duyệt và cấu hình production. | Phát hiện sai lệch vận hành. | Scanner có thể bỏ sót nghiệp vụ, không chứng minh authorization đầu cuối. |
-| Số thay đổi data schema/đối tác chưa được đánh giá impact. | Phát hiện rủi ro mới xuất hiện. | Phụ thuộc khả năng quan sát luồng thay đổi. |
+| % of critical data assets with current owner and classification. | Spots unowned assets or stale metadata. | Having a label does not prove the label is accurate. |
+| % of copies/data flows covered in lineage and baselines. | Reveals ungoverned data paths. | Incomplete inventory skews the denominator. |
+| % of controls with version/scope-aligned evidence. | Measures ability to substantiate requirements. | High evidence volume does not equal high quality. |
+| Overdue findings, expired exceptions, and retest results. | Tracks remediation effectiveness. | Closing tickets may not fix already-shared copies. |
+| Drift between approved standard and production config. | Detects operational divergence. | Scanners may miss business logic and cannot prove end-to-end auth. |
+| Unassessed schema/partner changes. | Spots newly emerging risks. | Depends on visibility into change pipelines. |
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Mọi dữ liệu dùng cùng một chuẩn là đơn giản nhất.” | Yêu cầu cần điều chỉnh theo phân loại, tác động CIA, mục đích và nghĩa vụ để tránh thiếu hoặc thừa bảo vệ. |
-| “Nhãn Confidential nghĩa là đã mã hóa đúng.” | Nhãn chỉ mô tả yêu cầu; cần kiểm tra mã hóa, quyền khóa và bản sao thực tế. |
-| “Dữ liệu Public không cần security control.” | Tính toàn vẹn, nguồn công bố và sẵn sàng có thể rất quan trọng. |
-| “Dùng mã hóa thì không cần object-level authorization.” | Mã hóa không ngăn ứng dụng có quyền giải mã trả dữ liệu cho người không có quyền. |
-| “Pseudonymized đồng nghĩa đã ẩn danh.” | Dữ liệu vẫn có thể nhận diện lại qua bảng ánh xạ hoặc kết hợp nguồn khác. |
-| “Data owner duyệt thì mọi nghĩa vụ đều được miễn.” | Data owner chỉ quyết định trong thẩm quyền; pháp luật, hợp đồng và risk governance vẫn phải được tuân thủ. |
-| “Chạy scanner một lần là đủ kiểm tra baseline.” | Cần đối chiếu coverage, release, cấu hình production và theo dõi drift. |
-| “Có backup tức là đã đạt yêu cầu availability.” | Phải kiểm thử phục hồi, RTO/RPO và tính nhất quán trong kịch bản phù hợp. |
-| “Data đã xóa ở database thì không còn bản sao.” | Cần xét cache, export, warehouse, log, đối tác, backup và quy trình giữ/xóa. |
-| “Hợp đồng nhà cung cấp thay thế toàn bộ kiểm chứng.” | Phải xác định shared responsibility, phạm vi evidence của nhà cung cấp và cấu hình do khách hàng quản lý. |
-| “Policy-as-code triển khai thành công nghĩa là dữ liệu an toàn.” | Cần kiểm tra luật đúng, inventory đầy đủ, không bypass và có phép test theo nghiệp vụ. |
-| “Không có evidence cũng có thể ghi PASS vì chưa thấy incident.” | Thiếu bằng chứng là trạng thái cần xử lý, không phải kết quả kiểm tra đạt. |
+| "Using one standard for all data is simplest." | Requirements must reflect classification, CIA impact, purpose, and obligations to avoid under- or over-protection. |
+| "Confidential label means encryption is properly set up." | Labels only state requirements; actual encryption, key access, and copies must be verified. |
+| "Public data needs no security controls." | Integrity, publication provenance, and availability can still be critical. |
+| "With encryption, object-level authorization is unnecessary." | Encryption does not stop an authorized-to-decrypt app from returning data to unauthorized callers. |
+| "Pseudonymized equals anonymized." | Data can still be re-identified via mapping tables or joining other sources. |
+| "Data owner approval waives every obligation." | Data owners decide only within authority; laws, contracts, and risk governance still bind. |
+| "Running a scanner once suffices to check the baseline." | Must verify coverage, releases, production configs, and drift monitoring. |
+| "Having backups satisfies availability requirements." | Must test recovery, RTO/RPO, and consistency in suitable scenarios. |
+| "Deleted from DB means no copies remain." | Consider caches, exports, warehouses, logs, partners, backups, and retention/purge workflows. |
+| "Vendor contracts replace all verification." | Must define shared responsibility, vendor evidence scope, and customer-managed configs. |
+| "Policy-as-code deployed means data is secure." | Must verify rules are accurate, inventory complete, no bypasses, and business-level tests exist. |
+| "No evidence can still be marked PASS since no incident occurred." | Missing evidence is an unresolved state, never a passing check. |
 
-## 19. Checklist xây dựng chuẩn theo dữ liệu
+## 19. Checklist for building data-based standards
 
-1. **Data scope:** những tập dữ liệu, môi trường, bản sao, luồng và đối tác nào nằm trong phạm vi?
-2. **Ownership:** mỗi miền dữ liệu có Data owner, steward, system/control owner và đầu mối rủi ro rõ chưa?
-3. **Classification:** nhãn được định nghĩa theo hậu quả CIA, có cơ chế kết hợp dữ liệu và review khi thay đổi không?
-4. **Requirements:** với mỗi loại/mức dữ liệu có chuẩn truy cập, chia sẻ, mã hóa, logging, backup, retention và xóa đủ cụ thể không?
-5. **Applicable obligations:** pháp luật, hợp đồng, ngành và yêu cầu tổ chức có được xác định đúng phạm vi, phiên bản và người tư vấn không?
-6. **Data lineage:** các đường đi qua API, queue, ETL, log, cache, warehouse, object storage, backup và bên thứ ba có được tính không?
-7. **Controls:** quy tắc được triển khai ở điểm nào, bởi ai; có phần nào chỉ là kế hoạch chưa kiểm chứng?
-8. **Verification:** các negative tests, config checks, restore drills, access reviews và event tests có đúng yêu cầu không?
-9. **Evidence:** có bản phát hành, thời điểm, nguồn, phương pháp, kết quả, giới hạn và dữ liệu bảo vệ thích hợp không?
-10. **Findings/decisions:** sai lệch, ngoại lệ, khắc phục, retest và residual risk có owner, thẩm quyền, thời hạn không?
-11. **Continuous review:** thay đổi dữ liệu, mục đích, nhà cung cấp và kiến trúc có tự kích hoạt đánh giá lại phần liên quan không?
+1. **Data scope:** Which datasets, environments, copies, flows, and partners are in scope?
+2. **Ownership:** Does every data domain have clear Data owner, steward, system/control owners, and risk focal point?
+3. **Classification:** Are labels defined by CIA impact, with rules for data aggregation and change-driven reviews?
+4. **Requirements:** For each data type/tier, are access, sharing, encryption, logging, backup, retention, and deletion rules sufficiently concrete?
+5. **Applicable obligations:** Are legal, contractual, industry, and organizational rules scoped accurately by version and specialist counsel?
+6. **Data lineage:** Are paths through APIs, queues, ETL, logs, caches, warehouses, object storage, backups, and third parties accounted for?
+7. **Controls:** Where and by whom are rules enforced; which items remain untested plans?
+8. **Verification:** Do negative tests, config checks, restore drills, access reviews, and event tests align with requirements?
+9. **Evidence:** Are releases, timestamps, sources, methods, results, limitations, and evidence-data protections recorded?
+10. **Findings/decisions:** Do deviations, exceptions, fixes, retests, and residual risk have owners, authority, and deadlines?
+11. **Continuous review:** Do changes in data, purpose, vendors, and architecture automatically trigger reassessment of affected areas?
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-check exercises
 
-### Tình huống A — Bảng giá công khai bị sửa trái phép
+### Scenario A — Public price list modified without authorization
 
-Nhóm sản phẩm gán Public cho bảng giá nên không bật audit thay đổi hoặc bảo vệ quyền chỉnh sửa. Một tài khoản bị lộ có thể tăng giá tùy ý.
+A product team marks the price list Public and skips change auditing or edit-permission protections. A compromised account raises prices arbitrarily.
 
-**Gợi ý:** Nhãn Public chỉ có thể phản ánh yêu cầu về bí mật; **integrity** vẫn có thể cao. Cần chuẩn quyền sửa/công bố, review thay đổi, lịch sử phiên bản, kiểm tra nguồn và cảnh báo sai lệch. Đánh giá tác động nghiệp vụ trước khi chọn baseline.
+**Hint:** A Public label may reflect only confidentiality needs; **integrity** can still be high. Standards are needed for edit/publish permissions, change reviews, version history, provenance checks, and drift alerts. Assess business impact before picking baselines.
 
-### Tình huống B — Dữ liệu Confidential bị copy sang staging
+### Scenario B — Confidential data copied to staging
 
-Developer tải toàn bộ hồ sơ khách hàng từ production sang staging để test chức năng tìm kiếm; staging có nhiều người dùng và retention không rõ.
+Developers copy full customer profiles from production to staging to test search; staging has many users and unclear retention.
 
-**Gợi ý:** Kiểm tra liệu synthetic data có đủ không; nếu cần dữ liệu thật, phải phê duyệt mục đích và phạm vi, giảm thiểu hoặc xử lý định danh thích hợp, kiểm soát quyền staging, retention/xóa và kiểm chứng bản sao. Không tự hạ mức phân loại chỉ vì môi trường không phải production.
+**Hint:** Check whether synthetic data suffices; if real data is required, approve purpose and scope, minimize or appropriately de-identify, control staging access, enforce retention/purge, and verify copies. Never downgrade classification simply because an environment is non-production.
 
-### Tình huống C — Scanner báo tất cả object storage đều được mã hóa
+### Scenario C — Scanner reports all object storage is encrypted
 
-Nhóm cloud tuyên bố đã đáp ứng chuẩn bảo vệ Restricted. Tuy nhiên, một service account có quyền đọc mọi bucket và export dữ liệu ra ngoài.
+The cloud team claims compliance with Restricted protection standards. However, one service account can read every bucket and export data externally.
 
-**Gợi ý:** Mã hóa at rest chỉ đáp ứng một phần. Cần test IAM/object-level authorization, quyền export, key usage, logging và tính đúng đắn của data inventory. Báo cáo “encrypted” không chứng minh yêu cầu về phạm vi quyền.
+**Hint:** At-rest encryption satisfies only part of the requirement. Test IAM/object-level authorization, export rights, key usage, logging, and data inventory accuracy. An "encrypted" report does not prove permission scoping.
 
-### Tình huống D — Dữ liệu đã pseudonymize được chia sẻ cho đối tác
+### Scenario D — Pseudonymized data shared with a partner
 
-Đội phân tích thay email bằng ID mới nhưng vẫn giữ ngày sinh, vị trí chi tiết và bảng ánh xạ ở một dịch vụ nội bộ. Đội cho rằng dữ liệu đã ẩn danh hoàn toàn.
+Analytics replaces emails with new IDs while keeping dates of birth, precise locations, and the mapping table in an internal service, claiming the data is completely anonymous.
 
-**Gợi ý:** Phải phân biệt pseudonymization với anonymization, đánh giá khả năng liên kết/tái nhận diện và nghĩa vụ áp dụng. Cần xem mục đích chia sẻ, quyền nhận, retention, kiểm soát bảng ánh xạ và evidence về phương pháp biến đổi.
+**Hint:** Distinguish pseudonymization from anonymization; assess linkage/re-identification feasibility and applicable obligations. Examine sharing purpose, recipient rights, retention, mapping-table controls, and transformation evidence.
 
-### Tình huống E — Đã đổi chuẩn nhưng chưa đánh giá lại
+### Scenario E — Standard changed without reassessment
 
-Một API thêm trường thông tin nhạy cảm vào event gửi sang analytics. Tài liệu phân loại vẫn là Internal và CI/CD policy-as-code báo PASS vì chỉ kiểm tra bucket không public.
+An API adds a sensitive field to events sent to analytics. Classification docs still say Internal, and CI/CD policy-as-code reports PASS because it only checks non-public buckets.
 
-**Gợi ý:** Phải cập nhật data asset, event schema, lineage, độ nhạy ở đích, mục đích và controls. Test cấu hình bucket không đủ để chứng minh data minimization và authorization. Đây là **khoảng trống coverage** cần đánh giá và khắc phục.
+**Hint:** Update data asset, event schema, lineage, target sensitivity, purpose, and controls. Bucket config tests do not prove data minimization or authorization. This is a **coverage gap** needing assessment and remediation.
 
-### Tình huống F — Retention và backup mâu thuẫn
+### Scenario F — Retention and backups conflict
 
-Ứng dụng xóa hồ sơ tại database sau thời hạn được duyệt, nhưng snapshot có thể lưu lâu hơn và được phục hồi nguyên trạng. Có thể khẳng định đã xóa hết?
+The app deletes records from the database after the approved window, yet snapshots live longer and restore intact. Can complete deletion be claimed?
 
-**Gợi ý:** Chưa. Cần phân tích nghĩa vụ, thời hạn lưu backup, quyền restore, xử lý dữ liệu sau phục hồi và khả năng hủy theo thiết kế thực tế. Kết luận assurance phải ghi rõ phạm vi và giới hạn; không tự giả định xóa database là xóa mọi bản sao.
+**Hint:** Not yet. Analyze obligations, backup retention windows, restore permissions, post-restore data handling, and practical destruction capability by design. Assurance conclusions must state scope and limitations explicitly; never assume DB deletion removes all copies.
 
-## Kết luận
+## Conclusion
 
-**Chuẩn theo dữ liệu** làm cho bảo mật phản ánh **giá trị, mục đích, độ nhạy và hậu quả thực tế của từng loại dữ liệu**, thay vì chỉ áp một checklist công nghệ chung. Để chuẩn có giá trị, tổ chức cần data inventory và lineage đầy đủ, ownership rõ, phân loại có căn cứ CIA, yêu cầu kiểm soát đo được, nghĩa vụ đúng phạm vi, controls được triển khai xuyên vòng đời, và **bằng chứng kiểm chứng cả thiết kế lẫn hiệu quả vận hành**. Trong chương trình **SECURITY_SECURITY_ASSURANCE**, mỗi thay đổi dữ liệu hoặc luồng chia sẻ phải có khả năng truy ngược tới requirement, control, test, evidence, phát hiện và residual risk. Chính khả năng truy vết, kiểm tra và đánh giá lại liên tục mới cho phép kết luận một chuẩn bảo mật đã được đáp ứng trong phạm vi nào.
+**Data-based security standards** align security with the **actual value, purpose, sensitivity, and impact of each data category**, instead of forcing one generic technology checklist. To hold value, an organization needs complete data inventories and lineage, clear ownership, CIA-grounded classification, measurable control requirements, properly scoped obligations, controls enforced across the full lifecycle, and **evidence verifying both design and operating effectiveness**. In the **SECURITY_SECURITY_ASSURANCE** program, every data or sharing-flow change must remain traceable to requirements, controls, tests, evidence, findings, and residual risk. That continuous traceability, testing, and reassessment is what allows concluding within which scope a security standard is truly met.

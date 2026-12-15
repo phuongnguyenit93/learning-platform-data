@@ -1,203 +1,203 @@
-# End date: ngày kết thúc quan hệ nhân sự và tác động đến vòng đời danh tính IAM
+# End date: personnel relationship termination date and impact on the IAM identity lifecycle
 
-## 1. End date là gì?
+## 1. What is End date?
 
-Trong **nguồn dữ liệu nhân sự** (Human Resources Information System — HRIS), **end date** là thông tin về ngày kết thúc một quan hệ hoặc một giai đoạn công việc được hệ thống nhân sự quản lý. Tùy mô hình dữ liệu, trường này có thể là ngày kết thúc **hợp đồng lao động, quan hệ làm việc, đợt phân công, vị trí, dự án hoặc quyền bảo trợ cho nhà thầu**. Vì thế, chỉ nhìn thấy tên trường `endDate` chưa đủ để kết luận rằng mọi tài khoản của một người phải bị khóa.
+In **HR data sources** (Human Resources Information System — HRIS), **end date** is information about the date a relationship or work period managed by the HR system ends. Depending on the data model, this field may be the end date of an **employment contract, working relationship, assignment, position, project, or contractor sponsorship**. Therefore, seeing a field named `endDate` alone is not enough to conclude every account belonging to a person must be locked.
 
-Trong **Identity and Access Management (IAM)**, end date là một đầu vào quan trọng để kích hoạt thay đổi trong vòng đời **Joiner–Mover–Leaver (JML)**:
+In **Identity and Access Management (IAM)**, end date is a vital input for triggering changes in the **Joiner–Mover–Leaver (JML)** lifecycle:
 
-- **Joiner:** người sắp vào tổ chức có hợp đồng ngắn hạn hoặc chương trình thực tập đã biết trước ngày kết thúc; IAM cần dự kiến thời điểm hết quyền ngay từ khi cấp.
-- **Mover:** một phân công dự án hoặc vai trò kết thúc, trong khi quan hệ lao động vẫn tiếp tục; IAM cần thu hồi **quyền theo phân công** mà không vô hiệu hóa nhầm danh tính chính.
-- **Leaver:** quan hệ làm việc không còn hiệu lực; IAM cần thu hồi những đường truy cập dựa vào quan hệ đó theo thời điểm và chính sách được phê duyệt.
+- **Joiner:** an incoming worker with a short-term contract or internship has a known end date upfront; IAM must anticipate permission expiration right at initial grant.
+- **Mover:** a project assignment or role ends while the employment relationship continues; IAM must revoke **assignment-based access** without wrongly disabling the primary identity.
+- **Leaver:** the working relationship is no longer valid; IAM must revoke access paths derived from that relationship according to approved timing and policy.
 
-End date là **dữ liệu nghiệp vụ**, không phải bằng chứng rằng thao tác thu hồi đã được thực thi. Một bản ghi HR báo `endDate = 2026-11-30` và một ứng dụng vẫn chấp nhận token của người đó vào ngày 01/12 có thể cùng tồn tại khi quy trình IAM bị trễ hoặc chưa xử lý hết mọi đường truy cập.
+End date is **business data**, not proof that revocation has been executed. An HR record stating `endDate = 2026-11-30` and an application still accepting that person's token on 01/12 can coexist when IAM workflows are delayed or fail to cover every access path.
 
-**Mục tiêu học tập:** hiểu cách diễn giải end date theo đúng phạm vi, xác định thời điểm IAM phải xử lý, liên kết với IdP/SSO/SCIM và RBAC/ABAC, kiểm tra tài khoản dịch vụ và chứng minh quyền tồn dư đã được thu hồi.
+**Learning goal:** understand how to interpret end date within its proper scope, determine when IAM must act, link with IdP/SSO/SCIM and RBAC/ABAC, review service accounts, and prove residual access has been revoked.
 
-## 2. Phân biệt các ngày dễ nhầm với end date
+## 2. Distinguishing dates easily confused with end date
 
-Một hồ sơ nhân sự có thể chứa nhiều ngày. Cần xác định **đối tượng mà ngày đó áp dụng** trước khi dùng nó để cấp hoặc thu hồi quyền.
+An HR record may contain several dates. Identify **which object a date applies to** before using it to grant or revoke access.
 
-| Trường hoặc khái niệm | Ý nghĩa thường gặp | Hành động IAM cần cân nhắc |
+| Field or concept | Common meaning | IAM action to consider |
 | --- | --- | --- |
-| **Employment end date** | Ngày quan hệ lao động/hợp đồng kết thúc | Xét Leaver nếu không còn quan hệ làm việc hợp lệ khác |
-| **Contract end date** | Ngày hợp đồng cụ thể hết hiệu lực | Thu hồi quyền gắn hợp đồng, rà soát việc gia hạn hoặc hợp đồng khác |
-| **Assignment / project end date** | Ngày kết thúc phân công/vai trò/dự án | Thu hồi nhóm, entitlement và tài nguyên dự án; không mặc nhiên khóa tài khoản IdP |
-| **Last working day** | Ngày làm việc cuối cùng, có thể khác ngày chấm dứt pháp lý | Căn cứ nghiệp vụ có thể ảnh hưởng thời điểm cần chặn truy cập |
-| **Termination effective date** | Ngày quyết định kết thúc có hiệu lực theo HR | Dùng với chính sách để tính thời điểm thu hồi |
-| **Account expiration** | Mốc hệ thống tài khoản hết hiệu lực | Kết quả kỹ thuật được thiết lập từ chính sách, có thể khác ngày HR |
-| **Entitlement expiration** | Thời hạn của một quyền hoặc ngoại lệ riêng lẻ | Chỉ thu hồi quyền đó khi hết hạn |
-| **Leave start/end date** | Thời gian tạm nghỉ, chưa chắc kết thúc quan hệ làm việc | Áp dụng chính sách nghỉ/tạm dừng tương ứng |
-| **Record updated at** | Thời điểm HRIS sửa bản ghi | Giúp đối soát sự kiện, không tự xác định hiệu lực nghiệp vụ |
+| **Employment end date** | Date employment relationship/contract ends | Evaluate Leaver if no other valid working relationship remains |
+| **Contract end date** | Date a specific contract expires | Revoke contract-tied permissions; review renewal or other contracts |
+| **Assignment / project end date** | Date an assignment/role/project ends | Revoke project groups, entitlements, and resources; do not disable IdP account by default |
+| **Last working day** | Final day worked; may differ from legal termination date | Business fact that may affect when access needs to be blocked |
+| **Termination effective date** | Date termination decision takes effect per HR | Used with policy to calculate revocation timestamp |
+| **Account expiration** | Technical milestone when an account expires | Technical outcome set by policy; may differ from HR date |
+| **Entitlement expiration** | Duration of an individual permission or exception | Revoke only that permission upon expiration |
+| **Leave start/end date** | Temporary leave window; does not necessarily end employment | Apply corresponding leave/suspension policies |
+| **Record updated at** | Timestamp HRIS modified the record | Helps reconcile events; does not define business effective time |
 
-Ví dụ: Lan có hợp đồng lao động chưa xác định ngày kết thúc, nhưng được giao quản lý **Dự án Atlas đến 30/11**. End date của phân công Atlas chỉ nên dẫn tới rà soát/thu hồi quyền Atlas. Nếu coi đó là ngày kết thúc hợp đồng, IAM có thể khóa nhầm toàn bộ tài khoản làm việc của Lan.
+For example: Lan has an open-ended employment contract, yet is assigned to manage **Project Atlas until 30/11**. The end date of the Atlas assignment should only trigger reviewing/revoking Atlas permissions. Treating it as the contract end date could cause IAM to lock all of Lan's work accounts by mistake.
 
-Không có một cách đặt tên trường hoặc giá trị trạng thái thống nhất cho mọi HRIS. Một thiết kế tích hợp bắt buộc phải mô tả rõ **ngữ nghĩa** của từng trường, không suy đoán chỉ từ tên `endDate`.
+There is no uniform field naming or status vocabulary across all HRIS platforms. An integration design must explicitly document the **semantics** of each field rather than guessing from the name `endDate`.
 
-## 3. End date là ngày lịch hay thời điểm chính xác?
+## 3. Is End date a calendar date or an exact instant?
 
-Đây là rủi ro thường gặp nhất trong vận hành Leaver. Trường `endDate: "2026-11-30"` có dạng **date-only**: nó không chứa giờ và múi giờ. Để quyết định lúc nào tài khoản phải mất quyền, cần có **quy tắc hiệu lực được thống nhất**:
+This is the most common operational risk in Leaver handling. `endDate: "2026-11-30"` is **date-only**: it contains no hour or time zone. To decide when an account must lose access, agree on explicit **effective rules**:
 
-1. Ngày kết thúc có phải là **ngày cuối cùng còn được làm việc** (*inclusive*) không?
-2. Hay đó là **ngày đầu tiên không còn được phép làm việc** (*exclusive*)?
-3. Đồng hồ dùng **múi giờ của đơn vị tuyển dụng, địa điểm làm việc hay múi giờ chuẩn UTC**?
-4. Quyết định thu hồi có phải **ngay lập tức** vì nghỉ việc khẩn cấp không?
-5. Có ngoại lệ bàn giao được phê duyệt và thời hạn riêng không?
+1. Is the end date the **final day allowed to work** (*inclusive*)?
+2. Or is it the **first day no longer allowed to work** (*exclusive*)?
+3. Does the clock use the **hiring unit's time zone, work location time zone, or UTC**?
+4. Must revocation be **immediate** due to an urgent termination?
+5. Is there an approved handover exception with its own expiration?
 
-Hai cách diễn giải dẫn tới kết quả khác nhau:
+Two interpretations yield different results:
 
-| Quy ước của HRIS | Giá trị HR | Thời điểm mất quyền minh họa trong múi giờ Việt Nam |
+| HRIS convention | HR value | Illustrative access-loss time in Vietnam time zone |
 | --- | --- | --- |
-| **Ngày kết thúc là ngày cuối cùng được phép làm việc** | 30/11/2026 | Bắt đầu **01/12/2026 00:00 +07:00** |
-| **Ngày kết thúc là ngày đầu tiên không còn hiệu lực** | 30/11/2026 | Bắt đầu **30/11/2026 00:00 +07:00** |
+| **End date is the final permitted working day** | 30/11/2026 | Starting **01/12/2026 00:00 +07:00** |
+| **End date is the first day no longer valid** | 30/11/2026 | Starting **30/11/2026 00:00 +07:00** |
 
-Hai hàng trên là **hai chính sách khác nhau**, không phải hai cách viết tương đương. Ví dụ trong bài sẽ dùng quy ước **ngày cuối cùng còn hiệu lực, tính bao gồm ngày kết thúc**. Theo quy ước này:
+These two rows represent **two different policies**, not equivalent notations. Examples in this lesson follow the convention **final day still valid, inclusive of the end date**. Under this convention:
 
 ~~~text
 HR employmentEndDate = 2026-11-30
-HR businessTimeZone    = Asia/Ho_Chi_Minh
-Quy ước                = last-active-day-inclusive
-IAM revokeAt           = 2026-12-01T00:00:00+07:00
-Tương đương UTC        = 2026-11-30T17:00:00Z
+HR businessTimeZone  = Asia/Ho_Chi_Minh
+Convention           = last-active-day-inclusive
+IAM revokeAt         = 2026-12-01T00:00:00+07:00
+UTC equivalent       = 2026-11-30T17:00:00Z
 ~~~
 
-Đây là phép tính **minh họa** cho trường hợp đơn giản. Với tổ chức có nhiều múi giờ, lịch làm việc, quy tắc pháp lý hoặc ứng dụng cloud vận hành khác địa phương, cần lấy quy ước chính thức làm đầu vào. Không nên tự ghép `23:59:59` hoặc giả định ngày đó luôn là UTC. Đặc biệt, việc dùng “cuối ngày” với độ chính xác từng giây hoặc mili giây có thể tạo khoảng hở; mô hình **đầu khoảng thời gian không còn hiệu lực** thường rõ ràng hơn khi tính toán.
+This is an **illustrative** calculation for a simple case. Organizations spanning multiple time zones, work schedules, legal rules, or cloud apps operating outside local hours must take official conventions as input. Never concatenate `23:59:59` arbitrarily or assume the date is always UTC. In particular, using "end of day" with second or millisecond precision can leave gaps; modeling the **start of the non-valid period** is usually cleaner to compute.
 
-### Một date-only không nên được đổi thành timestamp một cách tùy tiện
+### A date-only value must not be converted to a timestamp arbitrarily
 
-Giá trị `2026-11-30` biểu diễn ngày lịch, còn `2026-11-30T00:00:00Z` là một thời điểm cụ thể. Chuyển trực tiếp từ dạng thứ nhất sang dạng thứ hai mà không có chính sách múi giờ có thể khiến tài khoản bị chặn sớm nhiều giờ. Hệ thống nên lưu **giá trị gốc và nguồn** đồng thời lưu **thời điểm đã suy diễn theo chính sách**, để kiểm toán có thể truy ngược quyết định.
+`2026-11-30` represents a calendar date, whereas `2026-11-30T00:00:00Z` is a specific instant. Converting directly from the first to the second without a time zone policy can block accounts hours too early. Systems should store both **the raw value and source** and the **policy-derived timestamp**, so audits can trace the decision backward.
 
-## 4. End date phải gắn với đúng thực thể
+## 4. End date must bind to the right entity
 
-Để tránh khóa nhầm hoặc bỏ sót, cần hiểu quan hệ giữa **person — employment/assignment — IAM identity — account — entitlement**.
+To avoid accidental locks or omissions, understand the relationships across **person — employment/assignment — IAM identity — account — entitlement**.
 
 ~~~mermaid
 flowchart TD
-    P["Person<br/>Con người"] --> E1["Employment A<br/>Quan hệ làm việc"]
-    P --> E2["Employment B<br/>Quan hệ làm việc khác, nếu có"]
-    E1 --> J["Assignment Atlas<br/>Có end date riêng"]
-    E1 --> I["IAM identity<br/>Danh tính số"]
+    P["Person<br/>Human individual"] --> E1["Employment A<br/>Working relationship"]
+    P --> E2["Employment B<br/>Other working relationship, if any"]
+    E1 --> J["Assignment Atlas<br/>Has separate end date"]
+    E1 --> I["IAM identity<br/>Digital identity"]
     E2 --> I
-    I --> A["Account tại IdP và ứng dụng"]
-    J -->|"căn cứ chính sách"| R["Entitlement Atlas"]
-    A -->|"sử dụng theo quyền thực tế"| T["Tài nguyên"]
+    I --> A["Accounts in IdP and apps"]
+    J -->|"policy basis"| R["Atlas Entitlement"]
+    A -->|"used per actual access"| T["Resources"]
     R --> T
 ~~~
 
-Một người có thể có nhiều hợp đồng, nhiều phân công, hoặc hai tư cách làm việc hợp lệ. Vì vậy cần làm rõ:
+One person may have multiple contracts, assignments, or valid working capacities. Clarify accordingly:
 
-- **End date của employment**: có còn quan hệ làm việc hợp lệ khác không? Nếu còn, quyền của quan hệ hết hạn phải được loại bỏ nhưng identity dùng chung có thể tiếp tục hợp lệ.
-- **End date của assignment**: chỉ rút những quyền phát sinh từ nhiệm vụ đã kết thúc; giữ lại quyền nền tảng nếu vẫn có căn cứ.
-- **End date của entitlement ngoại lệ**: đóng đúng phạm vi, không suy diễn rằng toàn bộ account hết hạn.
-- **End date của contractor sponsorship**: khi không còn sponsor/chủ quản hợp lệ, phải xử lý quyền theo chính sách đối tác; không chờ một employee record không tồn tại trong HRIS.
+- **End date of employment:** do other valid working relationships remain? If yes, permissions of the expired relationship must be removed while the shared identity may stay valid.
+- **End date of assignment:** withdraw only permissions arising from the ended task; retain baseline permissions if a valid basis remains.
+- **End date of entitlement exception:** close only that scope; never infer the entire account expired.
+- **End date of contractor sponsorship:** when no valid sponsor remains, handle permissions under partner policy; do not wait for a nonexistent HRIS employee record.
 
-Việc xác định đúng đối tượng phụ thuộc các mã định danh ổn định như `personId`, `workerId`, `employmentId`, `assignmentId`, `identityId`. Email, họ tên, username có thể thay đổi hoặc được tái sử dụng; không nên dùng riêng những giá trị này để nối hồ sơ nhân sự với tài khoản khi thu hồi quyền.
+Targeting the right object depends on stable identifiers such as `personId`, `workerId`, `employmentId`, `assignmentId`, and `identityId`. Emails, names, and usernames can change or be reused; never rely on those alone to join HR records with accounts when revoking access.
 
-## 5. Dữ liệu cần có khi tích hợp end date vào IAM
+## 5. Required data when integrating end date into IAM
 
-Một sự kiện hoặc snapshot về end date chỉ đủ tin cậy nếu hệ thống biết **nguồn có thẩm quyền, thực thể áp dụng, trạng thái phê duyệt và thời điểm hiệu lực**.
+An end date event or snapshot is trustworthy only if the system knows **the authoritative source, applicable entity, approval state, and effective time**.
 
-| Dữ liệu | Ví dụ minh họa | Tác dụng |
+| Data | Illustrative example | Purpose |
 | --- | --- | --- |
-| `workerId`, `employmentId` | `worker-510`, `emp-2026-19` | Xác định quan hệ làm việc chính xác |
-| `assignmentId` khi áp dụng cho dự án | `assignment-atlas-04` | Chỉ thu hồi phạm vi phân công liên quan |
-| `endDate` | `2026-11-30` | Giá trị ngày gốc đã được HR xác nhận |
-| `dateSemantics` | `last_active_day_inclusive` | Giải thích cách tính mốc thu hồi |
-| `businessTimeZone` | `Asia/Ho_Chi_Minh` | Chuyển ngày sang thời điểm thực thi |
-| `employmentStatus` | `active`, `terminated` | Đối chiếu trạng thái với end date |
-| `approvalStatus` | `approved` | Phân biệt dự thảo với quyết định chính thức |
-| `sourceSystem` | `example-hris` | Truy ra hệ thống có thẩm quyền |
-| `sourceVersion` và `eventId` | `21`, `event-902` | Ngăn lặp hoặc ghi đè bằng sự kiện cũ |
-| `recordedAt`, `effectiveAt` | Thời điểm nhập và thời điểm hiệu lực | Xác định độ trễ, xử lý thay đổi hồi tố |
-| `reasonCode` (nếu được phép) | Mã lý do nghiệp vụ ở mức tối thiểu | Định tuyến quy trình phù hợp, tránh phát tán chi tiết nhạy cảm |
+| `workerId`, `employmentId` | `worker-510`, `emp-2026-19` | Identify the exact working relationship |
+| `assignmentId` when scoped to a project | `assignment-atlas-04` | Revoke only the related assignment scope |
+| `endDate` | `2026-11-30` | Raw date value confirmed by HR |
+| `dateSemantics` | `last_active_day_inclusive` | Explains how to compute revocation cutoff |
+| `businessTimeZone` | `Asia/Ho_Chi_Minh` | Converts calendar date to execution timestamp |
+| `employmentStatus` | `active`, `terminated` | Reconciles status with end date |
+| `approvalStatus` | `approved` | Distinguishes drafts from official decisions |
+| `sourceSystem` | `example-hris` | Traces authoritative system |
+| `sourceVersion` and `eventId` | `21`, `event-902` | Prevents duplicates or overwrites by stale events |
+| `recordedAt`, `effectiveAt` | Entry time and effective time | Measures latency, handles retroactive changes |
+| `reasonCode` (if permitted) | Minimal business reason code | Routes appropriate workflow while avoiding sensitive detail leaks |
 
-Không phải tổ chức nào cũng cần từng trường trên trong cùng một event. Nếu thiếu thông tin đủ để xác định quyền thu hồi an toàn, cần **đưa vào hàng xử lý ngoại lệ**, làm rõ theo nguồn có thẩm quyền và áp dụng chính sách rủi ro; không tự giả định giờ, trạng thái hay mục tiêu tài khoản.
+Not every organization requires all fields above in a single event. When information needed to safely determine revocation scope is missing, **route to an exception queue**, clarify with the authoritative source, and apply risk policy; never guess hours, statuses, or target accounts.
 
-## 6. Từ end date trong HRIS đến quyết định deprovisioning
+## 6. From end date in HRIS to deprovisioning decisions
 
-Một luồng điển hình có thể được mô tả như sau:
+A typical flow can be described as follows:
 
 ~~~mermaid
 flowchart TD
-    H["HRIS: end date đã phê duyệt"] --> N["Kiểm tra ID, phiên bản, ngữ nghĩa ngày và timezone"]
-    N --> Q{"Kết thúc employment,<br/>assignment hay quyền ngoại lệ?"}
-    Q -->|"Employment"| E["Xác định các quan hệ làm việc còn hiệu lực"]
-    Q -->|"Assignment / quyền"| A["Xác định entitlement thuộc phạm vi hết hạn"]
-    E --> D["Tính tập quyền cần thu hồi theo chính sách JML"]
+    H["HRIS: approved end date"] --> N["Check IDs, version, date semantics, and timezone"]
+    N --> Q{"Ending employment,<br/>assignment, or exception?"}
+    Q -->|"Employment"| E["Identify remaining valid working relationships"]
+    Q -->|"Assignment / permission"| A["Identify entitlements within expired scope"]
+    E --> D["Compute access to revoke per JML policy"]
     A --> D
-    D --> P["Lập lịch hoặc thực thi thu hồi tại mốc hiệu lực"]
-    P --> I["IdP / provisioning / SCIM hoặc API đích"]
-    I --> V["Đối soát account, nhóm, ACL, session/token và quyền thực tế"]
-    V --> O{"Đã thu hồi đủ?"}
-    O -->|"Chưa"| X["Retry, cảnh báo, xử lý ngoại lệ"]
+    D --> P["Schedule or execute revocation at effective milestone"]
+    P --> I["IdP / provisioning / SCIM or target API"]
+    I --> V["Reconcile accounts, groups, ACLs, sessions/tokens, and actual access"]
+    V --> O{"Fully revoked?"}
+    O -->|"No"| X["Retry, alert, handle exceptions"]
     X --> V
-    O -->|"Rồi"| L["Ghi nhận kiểm toán và đóng yêu cầu"]
+    O -->|"Yes"| L["Record audit and close request"]
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. **Tiếp nhận:** lấy từ HRIS hoặc nguồn quản trị được chỉ định, xác minh chữ ký/kết nối và tình trạng phê duyệt nếu có.
-2. **Chuẩn hóa:** kiểm tra kiểu ngày, múi giờ, tính nhất quán với trạng thái, phiên bản và ID.
-3. **Liên kết:** tìm đúng employment/assignment và các danh tính, tài khoản liên quan.
-4. **Đánh giá chính sách:** xác định quyền được cấp theo quan hệ sắp kết thúc và quyền nào vẫn hợp lệ qua quan hệ khác.
-5. **Tính thời điểm:** chuyển end date theo quy tắc nghiệp vụ và xử lý yêu cầu khẩn cấp khi được phép.
-6. **Thực thi:** cập nhật IdP, nhóm/vai trò, ứng dụng đích, quyền trực tiếp và cơ chế phiên/token khi cần.
-7. **Đối soát:** chứng minh quyền đã bị thu hồi tại nơi thực thi; retry hoặc chuyển xử lý thủ công khi phát hiện chênh lệch.
-8. **Kiểm toán:** ghi căn cứ, quyết định, người phê duyệt (nếu có), mốc thời gian và kết quả thực tế.
+1. **Ingestion:** pull from HRIS or designated governance source; verify signatures/connections and approval status if present.
+2. **Normalization:** validate date format, time zone, consistency with status, version, and IDs.
+3. **Correlation:** locate the exact employment/assignment and linked identities/accounts.
+4. **Policy evaluation:** identify permissions granted via the ending relationship and those still valid through another relationship.
+5. **Timing calculation:** convert end date per business rules and handle authorized urgent requests.
+6. **Execution:** update IdP, groups/roles, target apps, direct permissions, and session/token mechanisms where needed.
+7. **Reconciliation:** prove permissions were revoked at enforcement points; retry or route to manual handling when discrepancies appear.
+8. **Auditing:** log basis, decision, approver (if any), timestamps, and actual outcomes.
 
-**Không nên đóng quy trình chỉ vì HRIS đã có end date hay SCIM trả về thông báo gửi thành công.** Cần xác nhận quyền cuối cùng ở ứng dụng hoặc tài nguyên đích.
+**Never close a workflow solely because HRIS has an end date or SCIM returned a send-success notice.** Confirm final permissions at the target application or resource.
 
-## 7. End date trong Joiner–Mover–Leaver
+## 7. End date in Joiner–Mover–Leaver
 
-### 7.1. Joiner: hợp đồng có hạn ngay từ đầu
+### 7.1. Joiner: fixed-term contracts from day one
 
-Giả sử nhà thầu bắt đầu ngày 01/11 và hợp đồng kết thúc sau ngày 30/11. IAM có thể tạo danh tính và tài khoản theo mốc bắt đầu, đồng thời **đặt lịch kết thúc quyền ngay khi phê duyệt cấp ban đầu**. Nếu tài khoản được tạo trước ngày làm việc đầu tiên, nó có thể ở trạng thái chưa được phép sử dụng cho đến khi điều kiện Joiner hoàn tất.
+Suppose a contractor starts on 01/11 with a contract ending after 30/11. IAM can create the identity and accounts at the start milestone while **scheduling access termination at initial grant approval**. If an account is pre-created before day one, it can remain disallowed until Joiner conditions complete.
 
-Việc biết end date sớm giúp tránh quyền vô thời hạn cho cộng tác viên, thực tập sinh và thành viên dự án ngắn hạn. Tuy nhiên, không nên nhầm hạn của **hợp đồng** với hạn của từng **quyền**: quyền truy cập dữ liệu nhạy cảm có thể cần thời hạn ngắn hơn, phê duyệt bổ sung và rà soát riêng.
+Knowing end date early prevents open-ended access for collaborators, interns, and short-term project members. However, do not confuse a **contract's** expiration with each **permission's** expiration: access to sensitive data may require shorter durations, extra approvals, and separate reviews.
 
-### 7.2. Mover: kết thúc phân công nhưng chưa rời tổ chức
+### 7.2. Mover: ending an assignment without leaving the organization
 
-Một kỹ sư hết nhiệm vụ ở Dự án Alpha ngày 30/11 và sang Dự án Beta từ 01/12. IAM cần:
+An engineer finishes work on Project Alpha on 30/11 and moves to Project Beta starting 01/12. IAM must:
 
-- Thu hồi quyền dự án Alpha theo mốc kết thúc phân công và ngoại lệ bàn giao hợp lệ.
-- Cấp quyền dự án Beta sau khi các điều kiện và phê duyệt cần thiết được đáp ứng.
-- Giữ tài khoản và quyền nền tảng nếu quan hệ lao động vẫn đang có hiệu lực.
-- Kiểm tra các quyền Alpha bị gán trực tiếp hoặc qua nhóm lồng nhau, không chỉ nhóm “Alpha Developers” chính.
+- Revoke Project Alpha access at the assignment end milestone and valid handover exceptions.
+- Grant Project Beta access once prerequisites and approvals are met.
+- Retain the account and baseline access if the employment relationship remains active.
+- Inspect Alpha permissions granted directly or via nested groups, not just the primary "Alpha Developers" group.
 
-Nếu chỉ thêm quyền Beta mà không xử lý **assignment end date** của Alpha, người dùng sẽ tích lũy quyền (*privilege accumulation*) và tăng bề mặt tấn công.
+Adding Beta access without processing Alpha's **assignment end date** causes *privilege accumulation* and expands attack surface.
 
-### 7.3. Leaver: end date của quan hệ làm việc
+### 7.3. Leaver: end date of the working relationship
 
-Khi quan hệ làm việc kết thúc, IAM cần xác định tất cả đường truy cập phát sinh từ quan hệ đó:
+When a working relationship ends, IAM must identify all access paths arising from that relationship:
 
-| Đối tượng | Hành động cần xem xét |
+| Object | Action to evaluate |
 | --- | --- |
-| **IAM identity** | Chuyển trạng thái thích hợp khi không còn quan hệ làm việc hợp lệ |
-| **Tài khoản IdP** | Vô hiệu hóa đăng nhập, thu hồi nhóm/role liên quan |
-| **Ứng dụng qua SCIM/API** | Vô hiệu hóa hoặc thu hồi account/nhóm/entitlement tùy khả năng ứng dụng |
-| **Tài khoản ứng dụng cục bộ** | Xử lý các account không đồng bộ qua IdP/SCIM |
-| **Session, token, API key** | Thu hồi hoặc giới hạn tiếp tục sử dụng theo cơ chế của từng sản phẩm |
-| **ACL và chia sẻ trực tiếp** | Loại bỏ các quyền không nằm trong nhóm trung tâm |
-| **Tài nguyên và workload do người đó quản lý** | Chuyển giao chủ sở hữu, rà soát đặc quyền, khóa và quy trình vận hành |
+| **IAM identity** | Transition to appropriate status when no valid working relationship remains |
+| **IdP account** | Disable sign-in, revoke related groups/roles |
+| **Apps via SCIM/API** | Disable or revoke accounts/groups/entitlements per app capability |
+| **Local app accounts** | Handle accounts not synced via IdP/SCIM |
+| **Sessions, tokens, API keys** | Revoke or restrict continued use per each product's mechanism |
+| **ACLs and direct shares** | Remove permissions outside central groups |
+| **Resources & workloads managed by user** | Transfer ownership, review privileges, keys, and operational workflows |
 
-End date là **tín hiệu**; quyết định xóa/vô hiệu hóa từng thực thể còn phụ thuộc chính sách tổ chức, nghĩa vụ lưu giữ hồ sơ và các quan hệ hợp lệ còn tồn tại. Đặc biệt cần phân biệt **vô hiệu hóa quyền** với **xóa vĩnh viễn bản ghi**: bản ghi danh tính hoặc lịch sử có thể cần giữ để phục vụ kiểm toán.
+End date is a **signal**; deciding to delete or disable each entity also depends on organizational policy, record retention obligations, and remaining valid relationships. Distinguish **disabling access** from **permanently deleting records**: identity records or history may need retention for audits.
 
-## 8. IdP, SSO, SCIM và giới hạn của một mốc end date
+## 8. IdP, SSO, SCIM, and the limits of an end date milestone
 
-Trong chuỗi IAM:
+Across the IAM chain:
 
-- **IdP (Identity Provider)** kiểm soát trạng thái và xác thực danh tính. Khi tới mốc thu hồi, IdP có thể chặn phiên đăng nhập mới và điều chỉnh nhóm/thuộc tính.
-- **SSO (Single Sign-On)** giảm số lần người dùng đăng nhập bằng nhiều tài khoản nhưng **không có nghĩa** mọi phiên trong ứng dụng tự kết thúc ngay khi trạng thái IdP đổi.
-- **SCIM (System for Cross-domain Identity Management)** hỗ trợ cập nhật, vô hiệu hóa tài khoản và thành viên nhóm trên ứng dụng có hỗ trợ. SCIM không bảo đảm xử lý mọi vai trò cục bộ, ACL, key hoặc phiên đã cấp.
-- **RBAC/ABAC** đánh giá vai trò và thuộc tính để xác định quyền. Việc một employment/assignment hết hạn phải được phản ánh trong **quyền hiệu lực**, không chỉ trên hồ sơ HR hoặc claim cũ.
+- **IdP (Identity Provider)** controls identity status and authentication. At the revocation milestone, the IdP can block new login sessions and adjust groups/attributes.
+- **SSO (Single Sign-On)** reduces repeated logins across accounts, yet **does not mean** all in-app sessions end immediately when IdP status changes.
+- **SCIM (System for Cross-domain Identity Management)** updates/disables accounts and group memberships on supported apps. SCIM does not guarantee handling every local role, ACL, key, or issued session.
+- **RBAC/ABAC** evaluates roles and attributes to determine access. An expired employment/assignment must be reflected in **effective permissions**, not merely HR files or old claims.
 
-Ví dụ, ở thời điểm mất quyền theo end date, IdP đã chuyển identity sang `disabled`, nhưng người dùng vẫn có session đang mở trong ứng dụng báo cáo. Nếu ứng dụng không đánh giá lại phiên và chưa thu hồi token, truy cập vẫn có thể tiếp diễn cho đến khi session/token hết hạn hoặc bị vô hiệu hóa tại ứng dụng. Quy trình Leaver cần biết khả năng revocation của từng hệ thống và đối soát phù hợp với yêu cầu rủi ro.
+For example, at the end-date access cutoff, the IdP transitions the identity to `disabled`, yet the user still has an open session in a reporting app. If the app does not re-evaluate sessions and tokens are not revoked, access can continue until the session/token expires or is invalidated in the app. Leaver workflows must account for each system's revocation capability and reconcile commensurate with risk requirements.
 
-**Điểm kiểm soát:** không suy diễn “`active = false` trong IdP” đồng nghĩa “không còn quyền ở mọi resource”. Cần xác minh tại hệ thống đích, đặc biệt với tài nguyên nhạy cảm, ứng dụng không liên kết hoặc credential máy.
+**Control point:** never infer "`active = false` in IdP" means "zero access across every resource." Verify at target systems, especially for sensitive resources, unfederated apps, or machine credentials.
 
-## 9. Ví dụ HR data và chính sách chuyển thành thời điểm thực thi
+## 9. Sample HR data and policy translation to execution time
 
-Dữ liệu dưới đây **chỉ minh họa**, không phải schema bắt buộc của HRIS, IdP hay SCIM:
+The data below is **illustrative only**, not a mandatory schema for HRIS, IdP, or SCIM:
 
 ~~~json
 {
@@ -215,20 +215,20 @@ Dữ liệu dưới đây **chỉ minh họa**, không phải schema bắt buộ
 }
 ~~~
 
-Ví dụ **chính sách nghiệp vụ**: ngày 30/11 là ngày cuối cùng quan hệ còn hiệu lực; từ 00:00 ngày kế tiếp theo `Asia/Ho_Chi_Minh`, quyền dựa trên quan hệ đó không còn hợp lệ. IAM diễn giải:
+Example **business policy**: 30/11 is the final valid day of the relationship; from 00:00 the next day in `Asia/Ho_Chi_Minh`, access based on that relationship is no longer valid. IAM interprets:
 
 ~~~text
-endDate của HR:           2026-11-30 (date-only)
+HR endDate:              2026-11-30 (date-only)
 effective cutoff:        2026-12-01T00:00:00+07:00
-cutoff theo UTC:         2026-11-30T17:00:00Z
-phạm vi:                 employmentId = emp-2026-19
-hành động dự kiến:       đánh giá các quan hệ còn hiệu lực,
-                         thu hồi quyền thuộc employment đã kết thúc,
-                         vô hiệu hóa identity nếu không có quan hệ hợp lệ khác
-bằng chứng hoàn tất:     trạng thái quyền tại các hệ thống đích
+UTC cutoff:              2026-11-30T17:00:00Z
+scope:                   employmentId = emp-2026-19
+planned actions:         evaluate remaining valid relationships,
+                         revoke access belonging to ended employment,
+                         disable identity if no other valid relationship exists
+completion evidence:     permission states at target systems
 ~~~
 
-Mã giả minh họa cách diễn giải, **không phải cú pháp API thực tế**:
+Pseudocode illustrating the interpretation, **not actual API syntax**:
 
 ~~~text
 onApprovedHrEvent(event):
@@ -254,78 +254,78 @@ onApprovedHrEvent(event):
     reconcileAtTargetSystemsAndAudit(event.eventId)
 ~~~
 
-Trong mã giả này, `ensureIdempotent`, `rejectIfStaleOrUntrusted` và `recalculateEffectiveAccess` biểu đạt **trách nhiệm thiết kế**: hệ thống thật cần triển khai theo mô hình dữ liệu, quy tắc phê duyệt và công cụ cung cấp quyền của tổ chức.
+In this pseudocode, `ensureIdempotent`, `rejectIfStaleOrUntrusted`, and `recalculateEffectiveAccess` express **design responsibilities**: production systems must implement them per the organization's data model, approval rules, and provisioning tools.
 
-## 10. Tình huống khó cần xử lý trước khi tự động hóa
+## 10. Challenging scenarios to resolve before automation
 
-### 10.1. End date còn để trống
+### 10.1. End date left blank
 
-`endDate = null` có thể nghĩa là **hợp đồng chưa có ngày kết thúc**, nhưng cũng có thể là **dữ liệu chưa nhập hoặc nguồn không hỗ trợ**. Không nên coi cả hai trường hợp là “quyền vĩnh viễn”. Cần dùng trạng thái, loại quan hệ làm việc, quy trình HR và yêu cầu rà soát định kỳ; tài khoản đối tác có thể bị giới hạn thời gian ngay cả khi HR không cung cấp end date.
+`endDate = null` may mean **an open-ended contract**, or it could mean **unentered data or an unsupported source**. Never treat both cases as "permanent access." Use status, working relationship type, HR processes, and periodic reviews; partner accounts can be time-limited even when HR supplies no end date.
 
-### 10.2. Gia hạn hoặc hủy ngày kết thúc
+### 10.2. Extending or canceling an end date
 
-HR có thể gia hạn hợp đồng từ 30/11 sang 31/12 hoặc hủy quyết định kết thúc. IAM phải hủy/điều chỉnh lịch thu hồi **dựa trên phiên bản và phê duyệt mới nhất**. Không được để một job cũ tiếp tục khóa nhầm tài khoản vào 01/12.
+HR may extend a contract from 30/11 to 31/12 or cancel a termination decision. IAM must cancel/adjust revocation schedules **based on the latest version and approval**. Never let an old job lock the account by mistake on 01/12.
 
-Nếu việc thu hồi **đã diễn ra**, việc kéo dài hợp đồng sau đó không nhất thiết cho phép khôi phục toàn bộ quyền cũ; cần đánh giá lại quyền hiện tại và điều kiện cấp theo chính sách.
+If revocation **has already occurred**, subsequently extending the contract does not necessarily permit restoring all prior permissions; current access and grant conditions must be re-evaluated per policy.
 
-### 10.3. Chấm dứt khẩn cấp
+### 10.3. Urgent termination
 
-Trường hợp nghiêm trọng có thể yêu cầu cắt quyền **ngay khi nhận lệnh được ủy quyền**, không đợi hết ngày hoặc batch định kỳ. Chính sách phải xác định nguồn tín hiệu, người được phép ra quyết định, phạm vi thu hồi, xử lý phiên/token và cách ghi lại thời điểm thực thi. Không để một `endDate` trong tương lai trì hoãn hành động khẩn cấp đã được phê duyệt.
+Severe cases may require cutting access **immediately upon receiving an authorized order**, without waiting for end of day or scheduled batches. Policies must define the signal source, authorized decision-makers, revocation scope, session/token handling, and how execution timestamps are recorded. Never let a future `endDate` delay an approved emergency action.
 
-### 10.4. HR nhập lùi ngày hoặc gửi sự kiện đến muộn
+### 10.4. HR backdates or delivers events late
 
-Nếu ngày kết thúc đã qua nhưng sự kiện tới IAM hôm nay, hệ thống cần phản ứng theo chính sách hiện hành và kiểm tra độ trễ. **Không ghi lùi thời điểm thực thi** để báo cáo như thể tài khoản đã bị khóa từ ngày HR ghi nhận. Cần giữ cả `businessEffectiveAt`, `receivedAt`, `executedAt` và bằng chứng từ hệ thống đích.
+If the end date has already passed when the event reaches IAM today, the system must react per current policy and check latency. **Never backdate execution timestamps** to report as if the account was locked on HR's recorded date. Preserve `businessEffectiveAt`, `receivedAt`, `executedAt`, and evidence from target systems.
 
-### 10.5. Sự kiện trùng hoặc đảo thứ tự
+### 10.5. Duplicate or out-of-order events
 
-Nguồn có thể gửi cùng một sự kiện nhiều lần hoặc một bản cập nhật cũ đến sau bản gia hạn mới. Dùng `eventId`, phiên bản nguồn, trạng thái có thẩm quyền và cơ chế **idempotency** để không tạo job thu hồi trùng hay ghi đè ngày mới bằng ngày cũ. Đối soát snapshot HRIS giúp phát hiện sự kiện bị thất lạc.
+Sources may deliver the same event multiple times, or an old update may arrive after a newer contract extension. Use `eventId`, source version, authoritative status, and **idempotency** so duplicate revocation jobs are not created and new dates are not overwritten by old ones. HRIS snapshot reconciliation helps catch lost events.
 
-### 10.6. Nghỉ việc rồi quay lại
+### 10.6. Leaving and returning (rehire)
 
-Với **rehire**, cần xác minh người và quan hệ tuyển dụng mới. Tài khoản cũ, nếu được phép tái sử dụng, phải được đánh giá lại phương thức xác thực, nhóm, role, entitlement, token và quyền chia sẻ trực tiếp. Không tự bật lại tất cả quyền từng có vì employee record mới trùng personId với đợt làm việc trước.
+For **rehires**, verify the person and new hiring relationship. If reusing an old account is permitted, re-evaluate authentication methods, groups, roles, entitlements, tokens, and direct shares. Never auto-enable all former permissions simply because the new employee record shares `personId` with the prior stint.
 
-### 10.7. Nhiều hợp đồng hoặc nhiều vai trò đồng thời
+### 10.7. Multiple concurrent contracts or roles
 
-Một người có thể kết thúc hợp đồng tại đơn vị A nhưng vẫn còn quan hệ hợp lệ tại B. IAM cần thu hồi đúng **quyền xuất phát từ hợp đồng A** và tính lại toàn bộ quyền hiệu lực. Nếu tất cả quan hệ hợp lệ đã hết, chính sách Leaver mới quyết định trạng thái identity tổng thể.
+Someone may end a contract in unit A while keeping a valid relationship in B. IAM must revoke strictly **permissions derived from contract A** and recompute all effective access. Only when all valid relationships end does Leaver policy decide overall identity status.
 
-### 10.8. Tài khoản cục bộ, service account và chủ sở hữu rời tổ chức
+### 10.8. Local accounts, service accounts, and departing owners
 
-Một nhân viên là owner của workload có thể nghỉ việc trong khi dịch vụ vẫn chạy hợp lệ. Không nên xóa workload identity tùy tiện theo end date của người đó. Thay vào đó, cần chuyển owner, xác nhận đội vận hành tiếp quản, rà soát role/secret của workload và thu hồi các đặc quyền cá nhân đã cấp cho người rời tổ chức.
+An employee who owns a workload may leave while the service keeps running legitimately. Never delete workload identities arbitrarily on that person's end date. Instead, transfer ownership, confirm an operations team takes over, review workload roles/secrets, and revoke personal privileges granted to the departing person.
 
-## 11. Đối soát quyền tồn dư sau end date
+## 11. Reconciling residual access after end date
 
-**Quyền truy cập tồn dư** (*residual access*) là khả năng truy cập còn tồn tại sau khi nhu cầu hoặc quan hệ làm việc hợp lệ đã kết thúc. Với end date, đây là vấn đề cần kiểm soát tới **tài nguyên thực tế**.
+**Residual access** is access capability that persists after legitimate business need or working relationships have ended. With end dates, this must be controlled down to **actual resources**.
 
-Các đường truy cập thường bị bỏ sót:
+Commonly missed access paths:
 
-| Đường truy cập | Vì sao có thể còn sau mốc kết thúc? | Cách xác minh |
+| Access path | Why might it survive past the end milestone? | How to verify |
 | --- | --- | --- |
-| Tài khoản IdP | Job khóa bị trễ, ID ánh xạ sai | Trạng thái IAM/IdP và kết quả thử xác thực hợp lệ theo quy trình |
-| Ứng dụng SaaS | Đồng bộ SCIM/API lỗi hoặc chưa hỗ trợ | Trạng thái account, nhóm và entitlement thực tế |
-| Tài khoản cục bộ | Không liên kết SSO/SCIM | Kiểm kê và đối soát tài khoản với identity |
-| Quyền chia sẻ trực tiếp | ACL không đi qua nhóm tập trung | Kiểm tra ACL, link chia sẻ và quyền hiệu lực |
-| Session và token | Token đã phát hành chưa bị thu hồi, cache hoặc phiên chưa hết hạn | Log xác thực, cơ chế thu hồi phiên/token, thời hạn còn lại |
-| Khóa API, SSH, credential máy | Credential tồn tại ngoài quy trình HR | Kiểm kê, thu hồi và thay credential theo chủ sở hữu |
-| Nhóm hoặc vai trò kế thừa | Còn đường quyền qua nhóm khác | Tính lại toàn bộ effective permission ở hệ thống đích |
+| IdP account | Delayed lock job, wrong ID mapping | IAM/IdP status and valid authentication check results per procedure |
+| SaaS applications | SCIM/API sync error or unsupported | Actual account, group, and entitlement states |
+| Local accounts | Not linked to SSO/SCIM | Inventory and reconcile accounts against identities |
+| Direct share permissions | ACLs bypassing central groups | Inspect ACLs, share links, and effective permissions |
+| Sessions and tokens | Issued tokens unrevoked, caches or unexpired sessions | Auth logs, session/token revocation mechanisms, remaining TTL |
+| API keys, SSH, machine creds | Credentials existing outside HR workflows | Inventory, revoke, and rotate credentials per owner |
+| Inherited groups or roles | Access path remains through another group | Recompute full effective permissions in target systems |
 
-Một báo cáo rà soát chỉ cho thấy “đã bỏ người dùng khỏi nhóm X” **không đủ** nếu người đó còn quyền qua nhóm Y hoặc ACL trực tiếp. Quy trình nên lưu bản chụp **quyền dự kiến** và đối chiếu với **quyền thực tế**, bao gồm ngoại lệ bàn giao còn hiệu lực.
+A review report showing only "removed user from group X" is **insufficient** if the person retains access via group Y or a direct ACL. Workflows should snapshot **expected permissions** and reconcile against **actual permissions**, including valid handover exceptions.
 
-### Chỉ số nên theo dõi
+### Metrics to monitor
 
-- **Time to revoke:** thời gian từ mốc phải thu hồi theo chính sách đến khi hệ thống đích xác nhận quyền thực tế đã bị chặn.
-- **Overdue leavers:** số quan hệ lao động hết hạn nhưng còn tài khoản hoặc quyền đang hoạt động không có căn cứ.
-- **Stale scheduled jobs:** số lịch thu hồi chưa cập nhật sau gia hạn, hủy hoặc thay đổi phiên bản HR.
-- **Orphan accounts:** tài khoản không ánh xạ được về người hoặc quan hệ làm việc có thẩm quyền.
-- **Residual entitlements:** số quyền vẫn có hiệu lực sau end date của assignment, employment hoặc ngoại lệ.
-- **Reconciliation failures:** số hệ thống chưa xác nhận kết quả thu hồi hoặc đang xử lý lỗi đồng bộ.
+- **Time to revoke:** time from policy-mandated revocation milestone until target systems confirm actual access is blocked.
+- **Overdue leavers:** expired working relationships still holding active accounts or permissions without basis.
+- **Stale scheduled jobs:** revocation schedules un-updated after extensions, cancellations, or HR version changes.
+- **Orphan accounts:** accounts that cannot be mapped back to an authoritative person or working relationship.
+- **Residual entitlements:** permissions remaining valid past the end date of an assignment, employment, or exception.
+- **Reconciliation failures:** systems that have not confirmed revocation outcomes or are facing sync errors.
 
-Không có một ngưỡng chấp nhận phù hợp mọi tổ chức; SLA thu hồi phải phản ánh độ nhạy của tài nguyên, loại danh tính và yêu cầu nội bộ.
+No single acceptance threshold fits every organization; revocation SLAs must reflect resource sensitivity, identity type, and internal requirements.
 
-## 12. Kiểm toán và bảo vệ dữ liệu nhân sự
+## 12. Auditing and protecting HR data
 
-End date liên quan đến trạng thái công việc của con người nên cần được xử lý với **nguyên tắc tối thiểu hóa dữ liệu**. IAM thường chỉ cần mã tham chiếu đáng tin cậy, loại quan hệ, trạng thái/phê duyệt cần thiết, ngày/thời điểm hiệu lực và nguồn sự kiện; không cần sao chép hồ sơ nhân sự đầy đủ sang mọi ứng dụng hoặc token SSO.
+End date pertains to a person's employment status and should follow **data minimization**. IAM typically requires only trusted reference IDs, relationship type, necessary status/approvals, effective dates/times, and event source; there is no need to copy full personnel files to every application or SSO token.
 
-Một dấu vết kiểm toán có thể ghi:
+An audit trail may record:
 
 ~~~json
 {
@@ -343,57 +343,57 @@ Một dấu vết kiểm toán có thể ghi:
 }
 ~~~
 
-Đây là ví dụ về **một hành động**, không phải bằng chứng rằng mọi hệ thống đã thu hồi xong. Nếu cần đóng Leaver, phải tổng hợp trạng thái các mục tiêu liên quan và ghi nhận lỗi/ngoại lệ còn mở. Audit nên giữ được:
+This exemplifies **one action**, not proof that all systems completed revocation. To close a Leaver, aggregate status across relevant targets and log any open errors/exceptions. Audits should preserve:
 
-- **Căn cứ nghiệp vụ:** nguồn có thẩm quyền, phiên bản, approval và nghĩa của end date.
-- **Quyết định IAM:** phạm vi quyền bị ảnh hưởng, quy tắc tính thời điểm và ngoại lệ.
-- **Bằng chứng kỹ thuật:** thời điểm gửi, kết quả từng hệ thống đích, retry và xác nhận quyền hiệu lực.
-- **Khả năng truy vết:** ai thay đổi end date hoặc phê duyệt ngoại lệ, khi nào và trên đối tượng nào.
+- **Business basis:** authoritative source, version, approval, and end date semantics.
+- **IAM decision:** affected access scope, time-calculation rules, and exceptions.
+- **Technical evidence:** dispatch times, per-target results, retries, and effective-access confirmations.
+- **Traceability:** who modified end date or approved exceptions, when, and on which object.
 
-Chỉ người có trách nhiệm được quyền đọc/sửa dữ liệu này; log không nên chứa giấy tờ cá nhân, thông tin chấm dứt hợp đồng chi tiết hoặc token. Thời gian lưu phải theo chính sách và nghĩa vụ áp dụng.
+Only authorized accountable personnel may read/edit this data; logs must not contain identity documents, detailed termination narratives, or tokens. Retention periods must follow applicable policies and obligations.
 
-## 13. Tình huống thực hành
+## 13. Practical scenario
 
-**Bối cảnh:** Hoàng là nhà thầu thuộc Dự án Nova với `employmentId = contract-44`. HR xác nhận **ngày cuối cùng còn hiệu lực là 30/11/2026** theo `Asia/Ho_Chi_Minh`. Hoàng sử dụng SSO để vào ứng dụng quản lý mã nguồn, có membership `nova-readers`, được chia sẻ trực tiếp một tài liệu và là người bảo trợ cho bot triển khai.
+**Context:** Hoang is a contractor on Project Nova with `employmentId = contract-44`. HR confirms the **final valid day is 30/11/2026** in `Asia/Ho_Chi_Minh`. Hoang uses SSO to access a source-code app, holds `nova-readers` membership, has a directly shared document, and sponsors a deployment bot.
 
-Ngày 23/11, HR xác nhận end date. Ngày 26/11, hợp đồng được gia hạn đến 15/12 và HR phát sự kiện mới. Tuy nhiên, một lịch deprovisioning cũ vẫn dự kiến chạy từ mốc 30/11.
+On 23/11, HR confirms the end date. On 26/11, the contract is extended to 15/12 and HR emits a new event. However, an old deprovisioning schedule remains queued for 30/11.
 
-**Yêu cầu xử lý đúng:**
+**Required handling:**
 
-1. Đối soát phiên bản nguồn và xác nhận sự kiện gia hạn là trạng thái mới nhất có thẩm quyền.
-2. Tính lại thời điểm kết thúc từ ngày **15/12** theo quy tắc **ngày cuối cùng còn hiệu lực**: mốc chặn theo ví dụ là **16/12 lúc 00:00 +07:00**.
-3. Hủy hoặc cập nhật job 30/11 để tránh khóa nhầm Hoàng trước thời hạn đã duyệt.
-4. Rà soát entitlement riêng lẻ: gia hạn hợp đồng **không mặc nhiên gia hạn** mọi quyền đặc biệt; mỗi quyền vẫn tuân theo chủ sở hữu/phê duyệt/hạn tương ứng.
-5. Khi đến mốc kết thúc hợp lệ, vô hiệu hóa/thu hồi các quyền thuộc hợp đồng, kiểm tra account ứng dụng, membership, chia sẻ trực tiếp, session/token và quyền đích.
-6. Chuyển giao trách nhiệm owner của bot triển khai và xem xét credential/role của bot theo quy trình workload.
-7. Ghi cả lịch cũ, sự kiện gia hạn, phiên bản HR, thời điểm thực thi cuối cùng và kết quả xác minh.
+1. Reconcile source version and confirm the extension event is the latest authoritative state.
+2. Recalculate end time from **15/12** under the **final active day** rule: the illustrative cutoff is **16/12 at 00:00 +07:00**.
+3. Cancel or update the 30/11 job to avoid wrongly locking Hoang before the approved deadline.
+4. Review individual entitlements: extending the contract **does not automatically extend** all special permissions; each permission still follows its respective owner/approval/expiration.
+5. When the valid cutoff arrives, disable/revoke contract-tied access, inspecting app accounts, memberships, direct shares, sessions/tokens, and target permissions.
+6. Transfer owner responsibility for the deployment bot and review bot credentials/roles under workload workflows.
+7. Record the old schedule, extension event, HR version, final execution timestamp, and verification outcome.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Nếu HR chỉ gửi `endDate: "2026-11-30"` mà không mô tả inclusive/exclusive, có nên tự đổi thành `2026-11-30T00:00:00Z` không? **Không**; phải xác định quy tắc nghiệp vụ và múi giờ.
-2. End date của phân công Dự án Nova có luôn buộc khóa IdP không? **Không**; nó có thể chỉ kết thúc quyền dự án, còn employment/identity vẫn hợp lệ.
-3. IdP đã bị khóa nhưng ứng dụng vẫn chấp nhận token cũ: đã hoàn tất thu hồi chưa? **Chưa**; phải xử lý khả năng phiên/token theo cơ chế đích và đánh giá quyền hiệu lực.
-4. Hợp đồng được gia hạn sau khi job khóa đã tạo thì sao? **Đối soát phiên bản mới nhất, tính lại chính sách và cập nhật/hủy job cũ**; không được để lịch lỗi thực thi.
-5. Owner của bot nghỉ việc, có xóa ngay bot không? **Không mặc nhiên**; cần chuyển owner, rà soát đặc quyền và bảo đảm quy trình thu hồi không gây gián đoạn ngoài yêu cầu.
+1. If HR sends only `endDate: "2026-11-30"` without stating inclusive/exclusive, should it automatically become `2026-11-30T00:00:00Z`? **No**; determine business rules and time zone.
+2. Does the end date of Project Nova's assignment always require locking the IdP? **No**; it may end only project access while employment/identity stays valid.
+3. IdP is locked yet an app still accepts an old token: is revocation complete? **No**; address session/token capabilities per target mechanism and check effective access.
+4. Contract is extended after a lock job was created—what should happen? **Reconcile the latest version, recalculate policy, and update/cancel the old job**; never let stale schedules execute.
+5. Bot owner leaves—should the bot be deleted immediately? **Not by default**; transfer owner, review privileges, and ensure revocation avoids unintended disruption.
 
-## 14. Checklist thiết kế quy trình sử dụng end date
+## 14. Checklist for designing workflows using end date
 
-Trước khi đưa một trường end date vào quy trình cấp/thu hồi tự động, đội HR, IAM và chủ hệ thống cần thống nhất:
+Before connecting an end date field to automated provisioning/revocation, HR, IAM, and system owners must agree on:
 
-| Câu hỏi thiết kế | Kết quả cần rõ |
+| Design question | Required clarity |
 | --- | --- |
-| End date áp dụng cho thực thể nào? | Employment, contract, assignment hay entitlement |
-| Nguồn nào có thẩm quyền sửa ngày này? | HRIS hoặc nguồn được phân quyền; tình trạng phê duyệt |
-| Date-only mang ý nghĩa gì? | Inclusive/exclusive, timezone, mốc cắt quyền chính xác |
-| Có sự kiện khẩn cấp hoặc khác ngày kết thúc không? | Quy tắc ưu tiên theo thẩm quyền và mức rủi ro |
-| Một person có nhiều quan hệ hợp lệ không? | Quy tắc tính lại identity và entitlement khi một quan hệ hết |
-| Hệ thống nào thực thi thu hồi? | IdP, SCIM, API, tài khoản cục bộ, ACL, token/credential |
-| Nếu HR thay đổi hoặc gia hạn thì sao? | Hủy/cập nhật lịch cũ, kiểm tra phiên bản, xử lý hồi tố |
-| Nếu một hệ thống đích lỗi thì sao? | Retry, cảnh báo, người xử lý, đối soát quyền hiệu lực |
-| Chứng minh hoàn tất như thế nào? | Audit từ nguồn HR đến quyền thực tế ở từng hệ thống |
+| Which entity does End date apply to? | Employment, contract, assignment, or entitlement |
+| Which source has authority to edit this date? | HRIS or delegated source; approval status |
+| What does date-only mean? | Inclusive/exclusive, time zone, exact access cutoff instant |
+| Can urgent or off-date events occur? | Priority rules by authority and risk level |
+| Can one person hold multiple valid relationships? | Rules for recalculating identity and entitlements when one ends |
+| Which systems enforce revocation? | IdP, SCIM, APIs, local accounts, ACLs, tokens/credentials |
+| What if HR changes or extends the date? | Cancel/update old schedules, version checks, retroactive handling |
+| What if a target system errors? | Retries, alerts, owner, effective-access reconciliation |
+| How is completion proven? | Audit from HR source through actual permissions in each system |
 
-## 15. Kết luận
+## 15. Conclusion
 
-**End date** là thuộc tính quan trọng của **nguồn dữ liệu nhân sự** để IAM xác định **khi nào một quan hệ làm việc, phân công hay quyền có thời hạn hết hiệu lực**. Dùng đúng end date đòi hỏi hiểu loại bản ghi, nguồn có thẩm quyền, quy tắc ngày lịch và múi giờ, thời điểm nghiệp vụ có hiệu lực và trạng thái phê duyệt. Trong mô hình **Joiner–Mover–Leaver**, end date giúp cấp quyền có thời hạn từ đầu, xử lý chuyển vai trò không để lại quyền cũ và thu hồi có kiểm chứng khi người dùng rời tổ chức.
+**End date** is a key **HR data source** attribute for IAM to determine **when a working relationship, assignment, or time-bound permission expires**. Using end date correctly requires understanding record type, authoritative sources, calendar-date and time-zone rules, business effective times, and approval states. In the **Joiner–Mover–Leaver** model, end date helps grant time-bound access upfront, process role transfers without leaving old permissions behind, and execute verifiable revocations when users leave.
 
-**HRIS cung cấp căn cứ, IAM quyết định theo chính sách, IdP/SSO/SCIM và các ứng dụng thực thi những phần việc của mình, còn kiểm toán phải xác nhận quyền hiệu lực cuối cùng.** Việc xử lý gia hạn, nhiều hợp đồng, sự kiện trễ, phiên/token, tài khoản dịch vụ và quyền chia sẻ trực tiếp là điều kiện cần để giảm quyền truy cập tồn dư.
+**HRIS supplies the basis, IAM decides per policy, IdP/SSO/SCIM and apps enforce their respective parts, and auditing must confirm final effective permissions.** Handling extensions, multiple contracts, late events, sessions/tokens, service accounts, and direct shares is essential to reducing residual access.

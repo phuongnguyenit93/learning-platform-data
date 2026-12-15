@@ -1,77 +1,77 @@
 # Token expiration event
 
-## 1. Sự kiện hết hạn trong luồng khôi phục tài khoản
+## 1. Expiration events in account recovery flows
 
-Token expiration event là sự kiện ghi nhận rằng một token khôi phục chưa được sử dụng đã đi qua thời hạn cho phép. Sự kiện giúp cập nhật tiến trình, dọn quyền tạm và cung cấp dấu vết vận hành cho các luồng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+A token expiration event is an event recording that an unused recovery token has passed its permitted lifetime. The event helps update progress, clean up temporary permissions, and provide an operational trail for lost-password, MFA, passkey, or authenticator device flows.
 
-Một yêu cầu khôi phục có thể tồn tại lâu hơn một token. Email đến chậm, người dùng chuyển thiết bị hoặc yêu cầu gửi lại đều có thể khiến token cũ hết hạn trong khi tài khoản vẫn hoạt động bình thường. Vì vậy, cần gắn sự kiện với đúng token và đúng lần phát hành, tránh diễn giải thành việc toàn bộ tài khoản bị vô hiệu.
+A recovery request can outlive a single token. Delayed emails, users switching devices, or resend requests can all cause an old token to expire while the account continues functioning normally. Therefore, bind the event to the specific token and issuance attempt, avoiding interpreting it as the entire account becoming disabled.
 
-OWASP yêu cầu token đặt lại mật khẩu dùng một lần và hết hạn sau khoảng thời gian phù hợp. Bài này triển khai ý tưởng hết hạn thành một thiết kế sự kiện; tên trạng thái, hợp đồng event và ví dụ thời gian bên dưới là lựa chọn minh họa của hệ thống. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP requires password reset tokens to be single-use and expire after an appropriate period. This lesson translates the expiration concept into an event design; state names, event contracts, and timing examples below are illustrative system choices. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-## 2. Thời hạn có hiệu lực độc lập với việc phát sự kiện
+## 2. Effective expiration is independent of event emission
 
-Giả sử token được cấp lúc `09:00:00Z`, có `expires_at = 09:10:00Z`. Quy ước khoảng hiệu lực là:
+Suppose a token is issued at `09:00:00Z` with `expires_at = 09:10:00Z`. The validity interval convention is:
 
 ```text
 issued_at <= server_now < expires_at
 ```
 
-Tại đúng `09:10:00Z`, token hết hiệu lực. Nếu tác vụ nền chỉ phát hiện lúc `09:10:12Z`, endpoint sử dụng token vẫn phải từ chối trong 12 giây đó. Không chờ event, tác vụ dọn dẹp hoặc việc xóa bản ghi để quyết định token có hợp lệ.
+At exactly `09:10:00Z`, the token becomes invalid. If a background job only detects this at `09:10:12Z`, the token usage endpoint must still reject it during those 12 seconds. Never wait for an event, cleanup job, or record deletion to decide whether a token is valid.
 
-Cần phân biệt ba mốc:
+Distinguish three timestamps:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| `expires_at` | Thời điểm quyền dùng token kết thúc theo chính sách đã cấp |
-| `recorded_at` | Thời điểm hệ thống ghi nhận chuyển trạng thái hết hạn |
-| `published_at` | Thời điểm event được chuyển ra kênh phân phối |
+| `expires_at` | Time the token's usage permission ends under the issued policy |
+| `recorded_at` | Time the system persisted the expiration state transition |
+| `published_at` | Time the event was dispatched to the distribution channel |
 
-`published_at` chậm thể hiện độ trễ vận hành; nó không kéo dài hiệu lực token. Bản ghi còn `ISSUED` trong cơ sở dữ liệu cũng không đủ chứng minh token còn dùng được: phải kiểm tra cả thời hạn và các ràng buộc khác.
+A late `published_at` reflects operational lag; it does not extend token validity. A record still marked `ISSUED` in the database also does not prove the token is usable: both expiration and other constraints must be checked.
 
-## 3. Mô hình trạng thái và phạm vi của event
+## 3. State model and event scope
 
-Một mô hình đơn giản cho mỗi token:
+A simple per-token model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> CONSUMED: sử dụng hợp lệ một lần
-    ISSUED --> EXPIRED: đã đến expires_at
-    ISSUED --> REVOKED: thu hồi bởi chính sách
-    ISSUED --> SUPERSEDED: thay bằng lần phát hành mới
+    ISSUED --> CONSUMED: valid single use
+    ISSUED --> EXPIRED: expires_at reached
+    ISSUED --> REVOKED: revoked by policy
+    ISSUED --> SUPERSEDED: replaced by new issuance
 ```
 
-Trong mô hình này, các trạng thái cuối không chuyển trở lại `ISSUED`. Token đã `CONSUMED` trước hạn không phát sinh thêm chuyển trạng thái `EXPIRED` khi đồng hồ đi qua `expires_at`. Thời hạn cũ vẫn được giữ để truy vết, nhưng kết quả vòng đời đã là sử dụng thành công.
+In this model, terminal states never transition back to `ISSUED`. A token already `CONSUMED` before its deadline does not produce another `EXPIRED` transition when the clock passes `expires_at`. The old deadline is retained for traceability, while the lifecycle outcome remains successful consumption.
 
-Nếu token hết hạn còn nằm ở `ISSUED`, tác vụ nền có thể chuẩn hóa thành `EXPIRED`. Trong khoảng chờ chuẩn hóa, endpoint vẫn từ chối dựa trên thời gian. Đây là khác biệt giữa hiệu lực quyền và trạng thái được lưu phục vụ xử lý.
+If an expired token still sits in `ISSUED`, a background job can normalize it to `EXPIRED`. During the window before normalization, endpoints still reject based on time. This is the difference between permission validity and stored status for processing.
 
-Event hết hạn chỉ mô tả đối tượng được nêu trong event. Một token đặt lại mật khẩu hết hạn không tự chứng minh rằng mật khẩu đã đổi, MFA đã được gỡ hoặc tài khoản bị chiếm đoạt. Những thay đổi đó cần quyết định và dấu vết riêng.
+An expiration event describes only the object named in the event. An expired password reset token does not by itself prove that the password changed, MFA was removed, or the account was compromised. Those changes require separate decisions and trails.
 
-## 4. Dữ liệu tối thiểu cần giữ
+## 4. Minimum data to retain
 
-Bản ghi token có thể gồm:
+A token record might include:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `token_id` | Định danh nội bộ, khác chuỗi bí mật người dùng nhận |
-| `token_digest` | Giá trị kiểm chứng token, không lưu token thô |
-| `recovery_request_id` | Gắn token với một tiến trình khôi phục |
-| `tenant_id`, `account_id` | Ràng buộc đúng miền và tài khoản |
-| `purpose` | Ví dụ `PASSWORD_RESET` hoặc `MFA_RECOVERY` |
-| `generation` | Phân biệt các lần cấp lại trong cùng tiến trình |
-| `issued_at`, `expires_at` | Mốc thời gian do máy chủ quyết định |
-| `status`, `version` | Trạng thái và phiên bản cho kiểm soát đồng thời |
-| `expired_recorded_at` | Mốc hệ thống thực sự ghi nhận hết hạn |
+| `token_id` | Internal identifier, distinct from the secret string the user receives |
+| `token_digest` | Token verification value; do not store the raw token |
+| `recovery_request_id` | Binds the token to a recovery process |
+| `tenant_id`, `account_id` | Binds the correct domain/tenant and account |
+| `purpose` | E.g., `PASSWORD_RESET` or `MFA_RECOVERY` |
+| `generation` | Distinguishes reissuances within the same process |
+| `issued_at`, `expires_at` | Server-determined timestamps |
+| `status`, `version` | Status and version for concurrency control |
+| `expired_recorded_at` | Time the system actually recorded expiration |
 
-`token_digest` cũng là dữ liệu nhạy cảm, không đưa vào event hoặc log. Digest đơn giản không đủ bảo vệ mã có ít entropy khỏi dò ngoại tuyến; cách kiểm chứng phải phù hợp với loại token. Phần xử lý hết hạn không thay thế kiểm tra bí mật, mục đích, số lần thử và ràng buộc tiến trình.
+`token_digest` is also sensitive data and must not be placed in events or logs. A simple digest is insufficient to protect low-entropy codes from offline guessing; verification must suit the token type. Expiration handling does not replace secret verification, purpose checks, attempt limits, and workflow bindings.
 
-Để dễ xử lý event cũ, thiết kế này giữ nguyên `expires_at` của một token sau khi cấp. Gửi lại sẽ tạo token với `token_id` hoặc `generation` mới. Nếu hệ thống cho sửa hạn, phải bổ sung phiên bản thời hạn để một lịch cũ không hết hạn nhầm phiên bản mới.
+To simplify handling stale events, this design keeps a token's `expires_at` immutable after issuance. Resending creates a token with a new `token_id` or `generation`. If the system permits modifying expiration, an expiration version must be added so an old schedule does not mistakenly expire a newer version.
 
-## 5. Kiểm tra tại endpoint sử dụng token
+## 5. Checks at the token usage endpoint
 
-Endpoint nhận token cần đọc trạng thái có thẩm quyền và kiểm tra thời hạn sát điểm quyết định sử dụng. Không dùng thời gian từ trình duyệt, đồng hồ đếm ngược trên giao diện hoặc timestamp do người gọi gửi làm nguồn quyết định.
+The token-receiving endpoint must read authoritative state and check expiration close to the usage decision point. Never use browser time, a UI countdown timer, or a caller-supplied timestamp as the decision source.
 
-Mã giả sau thể hiện thứ tự xử lý, không phải một API có thể chép chạy trực tiếp:
+The following pseudocode shows processing order, not an API to copy and run directly:
 
 ```text
 begin transaction
@@ -96,29 +96,29 @@ begin transaction
     return SUCCESS
 ```
 
-Nhánh hết hạn phải commit chuyển trạng thái cùng outbox trước khi trả kết quả thất bại đã kiểm soát. Nếu triển khai bằng exception khiến framework rollback toàn giao dịch, cả dấu vết hết hạn và outbox có thể mất. Điều đó không được làm endpoint chấp nhận token, nhưng sẽ ảnh hưởng việc ghi nhận và phát sự kiện.
+The expiration branch must commit the state transition together with the outbox before returning a controlled failure result. If implemented using an exception that causes the framework to roll back the whole transaction, both the expiration trail and outbox entry can be lost. That would not make the endpoint accept the token, but it would impair recording and event emission.
 
-Điểm quyết định cần được quy định rõ: ví dụ thời điểm kiểm tra cuối sau khi đã lấy khóa, ngay trước chuyển trạng thái có điều kiện. Yêu cầu đến trước hạn nhưng chờ khóa đến sau hạn phải bị từ chối. Một giao dịch đã tiêu thụ token hợp lệ tại điểm quyết định có thể hoàn tất commit ngay sau hạn theo hợp đồng này; cần giao dịch ngắn, không giữ khóa để chờ người dùng hay gọi dịch vụ ngoài.
+The decision point must be clearly defined: for instance, the final check timestamp after acquiring locks, right before the conditional state transition. A request arriving before the deadline that waits on a lock until after the deadline must be rejected. A transaction that already consumed a valid token at the decision point may finish committing slightly after the deadline under this contract; keep transactions short and never hold locks while waiting on users or calling external services.
 
-Nếu dùng PostgreSQL, `CURRENT_TIMESTAMP` và `now()` phản ánh lúc bắt đầu giao dịch; `statement_timestamp()` phản ánh lúc bắt đầu câu lệnh. `clock_timestamp()` phản ánh thời gian thực tại lần gọi. Vì vậy, thiết kế cần lấy mẫu thời gian phù hợp sau khi chờ khóa, tránh vô tình dùng mốc cũ. UTC giúp biểu diễn thống nhất, nhưng vẫn cần đồng bộ và theo dõi đồng hồ máy chủ. [Nguồn: PostgreSQL Date/Time Functions](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+If using PostgreSQL, `CURRENT_TIMESTAMP` and `now()` reflect transaction start time; `statement_timestamp()` reflects statement start time. `clock_timestamp()` reflects real wall-clock time at invocation. Therefore, the design needs to sample time appropriately after waiting on locks, avoiding accidentally using a stale timestamp. UTC provides consistent representation, but server clocks still require synchronization and monitoring. [Source: PostgreSQL Date/Time Functions](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Nếu không đọc được nguồn trạng thái có thẩm quyền, endpoint không thực hiện thay đổi tài khoản. Phản hồi lỗi tạm thời nên tách biệt nội bộ với kết quả token hết hạn để vận hành không hiểu nhầm sự cố hạ tầng thành hành vi người dùng.
+If the authoritative state source cannot be read, the endpoint performs no account changes. Transient error responses should be distinguished internally from expired-token results so operations do not mistake infrastructure incidents for user behavior.
 
-## 6. Phát hiện hết hạn bằng tác vụ nền
+## 6. Detecting expiration via background jobs
 
-Có ba cách thường kết hợp:
+Three approaches are commonly combined:
 
-| Cách | Đặc điểm | Điều cần bổ sung |
+| Approach | Characteristics | What must be added |
 | --- | --- | --- |
-| Phát hiện khi token được trình lên | Từ chối ngay tại endpoint | Tác vụ nền cho token không bao giờ được dùng |
-| Quét bản ghi đến hạn | Tìm `ISSUED` có `expires_at <= now` theo lô | Chỉ mục, giới hạn lô, theo dõi tồn đọng |
-| Lịch chạy hoặc thông điệp trì hoãn | Đánh thức gần thời điểm cần xử lý | Đọc lại trạng thái và quét đối soát khi lịch bị mất |
+| Detect when token is presented | Reject immediately at endpoint | Background job for tokens that are never used |
+| Scan due records | Find `ISSUED` with `expires_at <= now` in batches | Indexes, batch limits, backlog monitoring |
+| Scheduled jobs or delayed messages | Wake up near processing time | Re-read state and reconciliation scans if schedules are lost |
 
-Một lịch đến sớm chỉ là tín hiệu kiểm tra. Worker phải đọc lại `expires_at`, không chuyển sang `EXPIRED` chỉ vì nhận được thông điệp mang tên hết hạn. Nếu chưa đến hạn, đặt lại lịch hoặc để lần quét sau xử lý.
+An early trigger is only a signal to check. The worker must re-read `expires_at` and never transition to `EXPIRED` merely because it received a message labeled expiration. If not yet due, reschedule or leave it for the next scan.
 
-Một lịch đến muộn vẫn có thể ghi nhận hết hạn nếu token chưa đi vào trạng thái cuối khác. Nếu token đã dùng, bị thu hồi hoặc bị thay thế, worker bỏ qua chuyển trạng thái hết hạn. Không hồi sinh token khi thấy sự kiện cũ.
+A late trigger can still record expiration if the token has not entered another terminal state. If the token has already been used, revoked, or superseded, the worker skips the expiration transition. Never revive a token upon seeing an old event.
 
-Ví dụ chỉ mục phục vụ quét trên PostgreSQL:
+Example scan index on PostgreSQL:
 
 ```sql
 CREATE INDEX recovery_token_expiry_pending_idx
@@ -126,21 +126,21 @@ CREATE INDEX recovery_token_expiry_pending_idx
     WHERE status = 'ISSUED';
 ```
 
-Worker nên khóa một lô giới hạn, kiểm tra lại trạng thái, ghi chuyển trạng thái và outbox trong giao dịch ngắn. Nhiều worker có thể chia lô bằng khóa hàng hoặc cơ chế nhận việc có điều kiện; không để từng worker đọc cùng danh sách rồi cập nhật vô điều kiện. PostgreSQL cung cấp khóa hàng để ngăn các giao dịch khác đồng thời sửa hoặc xóa hàng đang bị khóa. [Nguồn: PostgreSQL Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+Workers should lock a bounded batch, re-check state, and record state transitions plus outbox entries in short transactions. Multiple workers can partition batches using row locks or conditional claiming; never let multiple workers read the same list and update unconditionally. PostgreSQL provides row-level locks to prevent other transactions from concurrently modifying or deleting locked rows. [Source: PostgreSQL Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-## 7. Ghi trạng thái và event bằng transactional outbox
+## 7. Writing state and events via transactional outbox
 
-Hai thao tác tách rời dễ tạo khoảng mất dữ liệu:
+Two separate operations easily create a data-loss gap:
 
 ```text
-Cập nhật EXPIRED thành công
-→ tiến trình dừng trước khi publish
-→ không có event cho consumer
+Update EXPIRED succeeds
+→ process stops before publish
+→ no event for consumers
 ```
 
-Đổi thứ tự cũng có vấn đề: publish trước rồi giao dịch cập nhật rollback sẽ tạo thông báo hết hạn không tương ứng với trạng thái đã commit.
+Reversing the order is also problematic: publishing first and then rolling back the update transaction produces an expiration notification that does not match committed state.
 
-Transactional outbox đưa hai bản ghi vào cùng một giao dịch:
+A transactional outbox puts both records into the same transaction:
 
 ```text
 begin transaction
@@ -155,13 +155,13 @@ relay reads committed outbox
 → mark delivery progress
 ```
 
-Nếu giao dịch rollback, cả chuyển trạng thái và outbox đều không được ghi nhận. Sau commit, relay có thể thử lại đến khi phân phối được. Relay có thể publish thành công rồi dừng trước khi lưu tiến độ, vì vậy consumer phải chịu được giao lại. Outbox không tự tạo bảo đảm xử lý đúng một lần trên toàn hệ thống.
+If the transaction rolls back, neither the state transition nor the outbox record is persisted. After commit, the relay can retry until delivered. The relay may publish successfully and crash before saving progress, so consumers must tolerate redelivery. An outbox does not by itself provide system-wide exactly-once processing guarantees.
 
-Khóa duy nhất như `(event_type, token_id, generation)` có thể chặn sinh hai event hết hạn cho cùng một vòng đời. Nó phải đi cùng chuyển trạng thái có điều kiện; chỉ chống trùng bản ghi event không đủ ngăn ghi đè `CONSUMED` thành `EXPIRED`.
+A unique constraint like `(event_type, token_id, generation)` can block generating two expiration events for the same lifecycle. It must accompany conditional state transitions; preventing duplicate event rows alone does not stop overwriting `CONSUMED` with `EXPIRED`.
 
-## 8. Hợp đồng event không mang bí mật
+## 8. Secret-free event contract
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -179,79 +179,79 @@ Ví dụ payload minh họa:
 }
 ```
 
-Event không chứa token thô, digest, liên kết khôi phục đầy đủ, mật khẩu, mã MFA hay tài liệu xác minh danh tính. Các định danh nội bộ vẫn cần phân quyền đọc và thời hạn lưu phù hợp. Consumer chỉ nhận những trường cần cho nhiệm vụ của nó.
+The event contains no raw token, digest, full recovery link, password, MFA code, or identity verification documents. Internal identifiers still require appropriate read permissions and retention limits. Consumers receive only the fields needed for their responsibilities.
 
-`expires_at` biểu thị thời điểm hết hiệu lực; `recorded_at` biểu thị lúc quan sát và lưu chuyển trạng thái. `aggregate_version` là phiên bản của token trong ví dụ này, không được đem so trực tiếp với phiên bản của cả tiến trình khôi phục hoặc một token khác.
+`expires_at` represents the expiration timestamp; `recorded_at` represents when the transition was observed and saved. `aggregate_version` is the token's version in this example and must not be directly compared against the version of the overall recovery process or another token.
 
-Consumer chỉ tiếp nhận event từ nguồn được xác thực và được phép phát loại sự kiện này. Một JSON có tên `RecoveryTokenExpired` từ người dùng không có giá trị như event nội bộ đã commit.
+Consumers accept events only from authenticated sources authorized to emit this event type. A JSON payload named `RecoveryTokenExpired` from a user carries no weight as an internal committed event.
 
-## 9. Consumer phải xử lý trùng, chậm và sai thứ tự
+## 9. Consumers must handle duplicates, delays, and out-of-order delivery
 
-Mỗi consumer giữ dấu đã xử lý theo `(consumer_name, event_id)`. Nếu cập nhật dữ liệu cục bộ, việc ghi dấu và thay đổi dữ liệu nên nằm trong cùng giao dịch. Nếu gọi dịch vụ ngoài, dùng khóa idempotency hoặc hàng đợi đầu ra phù hợp để tránh tạo tác dụng phụ lặp.
+Each consumer keeps a processed marker by `(consumer_name, event_id)`. If updating local data, recording the marker and mutating data should occur in the same transaction. If calling external services, use appropriate idempotency keys or outbound queues to avoid repeating side effects.
 
-Khi cập nhật tiến trình khôi phục, consumer còn phải kiểm tra đúng token và generation hiện hành. Dedupe theo `event_id` không giải quyết việc event hợp lệ của token cũ đến sau khi token mới đã được cấp.
+When updating recovery progress, consumers must also check the current token and generation. Deduplicating by `event_id` does not solve a valid event for an old token arriving after a new token has been issued.
 
-Ví dụ:
+Example:
 
 ```text
-09:00  cấp T1, generation 1
-09:05  cấp T2, generation 2; T1 thành SUPERSEDED
-09:10  lịch hết hạn của T1 được chạy
-09:12  người dùng trình T2 còn hạn
+09:00  issue T1, generation 1
+09:05  issue T2, generation 2; T1 becomes SUPERSEDED
+09:10  T1 expiration schedule runs
+09:12  user presents unexpired T2
 ```
 
-Worker nhìn thấy T1 đã `SUPERSEDED` nên không chuyển T1 sang `EXPIRED` trong mô hình trên. Nếu một event về T1 đã tồn tại từ trước khi T2 được cấp và đến consumer muộn, consumer chỉ cập nhật phạm vi T1, không đóng tiến trình đang dùng T2.
+The worker sees T1 is already `SUPERSEDED` and does not transition T1 to `EXPIRED` in the model above. If an event about T1 existed before T2 was issued and reaches the consumer late, the consumer updates only T1's scope and does not close the process currently using T2.
 
-Tương tự, consumer không suy rằng mọi phương thức khôi phục đều thất bại chỉ vì một token email hết hạn. Các bằng chứng độc lập hoặc yêu cầu hỗ trợ khác phải được xét theo chính sách riêng.
+Similarly, consumers do not infer that all recovery methods have failed merely because one email token expired. Independent evidence or other support requests must be evaluated under their own policies.
 
-## 10. Tranh chấp giữa sử dụng và hết hạn
+## 10. Contention between usage and expiration
 
-Giả sử endpoint và worker nền cùng xử lý một token sát hạn. Cả hai cần tuân theo cùng giao thức khóa hoặc cập nhật có điều kiện trên nguồn chuẩn.
+Suppose the endpoint and background worker process a token near expiration simultaneously. Both must follow the same locking protocol or conditional update on the authoritative source.
 
-| Trường hợp | Kết quả mong muốn |
+| Case | Desired outcome |
 | --- | --- |
-| Endpoint lấy khóa, kiểm tra còn hạn và tiêu thụ trước | Worker thấy `CONSUMED`, không ghi event hết hạn |
-| Worker lấy khóa sau hạn, chuyển `EXPIRED` trước | Endpoint thấy trạng thái cuối, không đổi tài khoản |
-| Endpoint đến trước hạn nhưng lấy khóa sau hạn | Kiểm tra lại thời gian và từ chối |
-| Worker được đánh thức trước hạn | Giữ token chưa hết hạn, lên lịch xử lý sau |
-| Hai worker cùng nhận một công việc | Chỉ một chuyển trạng thái thành công |
+| Endpoint acquires lock, checks unexpired, and consumes first | Worker sees `CONSUMED`, writes no expiration event |
+| Worker acquires lock after deadline, transitions `EXPIRED` first | Endpoint sees terminal state, makes no account change |
+| Endpoint arrives before deadline, acquires lock after deadline | Re-check time and reject |
+| Worker wakes up before deadline | Keep token unexpired, schedule later processing |
+| Two workers claim the same job | Only one state transition succeeds |
 
-Không giữ kết quả kiểm tra còn hạn ở một bước rồi thực hiện thay đổi bảo mật ở bước khác mà thiếu ràng buộc nguyên tử. Khi nhiều đối tượng phải khóa, cần thứ tự khóa thống nhất và xử lý retry có giới hạn cho xung đột giao dịch.
+Never retain an unexpired check result from one step and perform the security change in another step without an atomic binding. When multiple objects must be locked, enforce consistent lock ordering and bounded retries for transaction conflicts.
 
-Đối với khôi phục MFA hoặc đăng ký lại passkey, token còn hạn chỉ là một điều kiện đầu vào. Quyết định gỡ yếu tố cũ hay cho phép đăng ký yếu tố mới vẫn phải đáp ứng yêu cầu xác minh và đánh giá rủi ro của luồng đó.
+For MFA recovery or passkey re-registration, an unexpired token is only one input condition. Deciding to remove old factors or permit registering new ones must still satisfy that flow's verification and risk assessment requirements.
 
-## 11. Cache TTL và thông báo hết hạn
+## 11. Cache TTLs and expiration notifications
 
-Nếu token được cache, bản cache cần mang thời hạn và không được tạo đường đi cho phép bỏ qua trạng thái nguồn chuẩn. Cache thiếu dữ liệu không chứng minh rằng token đã hết hạn: bản ghi có thể bị loại bỏ, cache gặp lỗi hoặc chưa được nạp.
+If tokens are cached, cached entries must carry an expiration and must never create a bypass around the authoritative source state. A cache miss does not prove a token has expired: the entry may have been evicted, the cache may have failed, or it may not have been populated yet.
 
-Redis keyspace notifications dùng Pub/Sub; thông báo trong thời gian subscriber mất kết nối sẽ bị mất. Vì vậy, không dùng riêng kênh này làm nhật ký hết hạn bền vững hoặc làm điều kiện duy nhất để thu hồi quyền. Có thể dùng thông báo như tín hiệu đánh thức, sau đó đối soát với bản ghi có thẩm quyền. [Nguồn: Redis Keyspace Notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
+Redis keyspace notifications use Pub/Sub; notifications while a subscriber is disconnected are lost. Therefore, never rely solely on this channel as a durable expiration log or as the sole trigger to revoke permissions. Notifications can be used as a wake-up signal, followed by reconciliation against authoritative records. [Source: Redis Keyspace Notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
 
-Tác vụ xóa vật lý cần tách khỏi thời hạn quyền và quá trình phát event. Xóa token ngay khi đến hạn có thể làm mất dữ liệu để xác định generation, đối soát outbox hoặc giải thích lỗi cho vận hành. Thời gian giữ metadata được quyết định bởi nhu cầu truy vết và chính sách dữ liệu; giữ metadata không làm token có hiệu lực trở lại.
+Physical deletion jobs must be separated from permission expiration and event emission. Deleting a token immediately upon expiration can destroy data needed to determine generations, reconcile the outbox, or explain errors to operations. Metadata retention is governed by traceability needs and data policies; retaining metadata does not make the token valid again.
 
-## 12. Tác dụng phụ phù hợp trong account recovery
+## 12. Appropriate side effects in account recovery
 
-Một event hết hạn có thể đóng biểu mẫu của đúng token, hủy quyền tạm chỉ dành cho token đó, cập nhật tiến trình hoặc ghi chỉ số vận hành. Mọi thay đổi vẫn cần ràng buộc phạm vi và tính idempotent.
+An expiration event can close the form for that specific token, cancel temporary permissions exclusive to that token, update progress, or record operational metrics. All changes still require scope binding and idempotency.
 
-Cần tách token khỏi recovery session. Nếu trình token hợp lệ tạo một grant tạm cho bước tiếp theo, grant đó phải có mục đích, quyền và hạn riêng. Hệ thống phải chọn rõ grant bị giới hạn bởi hạn token gốc hay có thời hạn riêng được cấp hợp lệ. Kiểm tra quyền grant tại endpoint tương ứng; không chờ event bất đồng bộ để chặn một grant đã hết hạn.
+Separate the token from the recovery session. If presenting a valid token creates a temporary grant for the next step, that grant must have its own purpose, permissions, and lifetime. The system must explicitly decide whether the grant is capped by the original token's expiration or has its own validly issued lifetime. Enforce grant permissions at the target endpoint; do not wait for an async event to block an expired grant.
 
-Token đặt lại mật khẩu hết hạn không phải lý do tự động đăng xuất mọi phiên đăng nhập bình thường, khóa tài khoản hoặc gỡ MFA. Nếu bất kỳ ai cũng có thể yêu cầu gửi link rồi chờ link hết hạn, gắn các tác dụng phụ này vào event sẽ tạo cách gây gián đoạn cho chủ tài khoản.
+An expired password reset token is not a reason to automatically sign out all normal login sessions, lock the account, or remove MFA. If anyone can request a link and wait for it to expire, attaching such side effects to the expiration event creates a denial-of-service vector against the account owner.
 
-Không tự gửi lại token mỗi lần nhận event. Người dùng có thể nhận chuỗi email không mong muốn và kẻ tấn công có thể tạo tải lặp. Cấp lại cần hành động hoặc chính sách rõ ràng, giới hạn tần suất và một vòng đời mới.
+Do not automatically resend a token every time an expiration event is received. Users could receive unwanted email floods and attackers could generate repeated load. Reissuance requires an explicit action or policy, rate limiting, and a new lifecycle.
 
-## 13. Phản hồi người dùng và quan sát vận hành
+## 13. User feedback and operational observability
 
-Trang mở link có thể hiển thị: “Liên kết không còn sử dụng được. Vui lòng bắt đầu lại yêu cầu khôi phục.” Không đưa email, tên tài khoản hay thông tin token ra phản hồi để giải thích chi tiết. Chỉ có thể dùng thông báo cụ thể hơn khi ngữ cảnh đã đủ bảo đảm người xem được phép biết.
+The link landing page can display: "This link is no longer usable. Please start a new recovery request." Do not expose email addresses, account names, or token details in the response to explain details. More specific messages may be shown only when context sufficiently ensures the viewer is authorized to know.
 
-Đồng hồ đếm ngược trên giao diện giúp người dùng thao tác, nhưng máy chủ vẫn quyết định. Nếu biểu mẫu mở lúc còn hạn và gửi sau hạn, backend từ chối. Không gia hạn ngầm vì người dùng đã mở trang.
+A UI countdown timer helps the user act, but the server remains the decision-maker. If a form was opened while valid and submitted after expiration, the backend rejects it. Do not implicitly extend validity because the user already had the page open.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số chuyển trạng thái hết hạn thực sự, tách khỏi số lần trình token đã hết hạn.
-- Độ trễ ghi nhận: `recorded_at - expires_at`.
-- Tuổi bản ghi outbox chưa phân phối và số lần retry.
-- Độ trễ consumer, số event trùng và số event cũ bị bỏ qua theo generation.
-- Lỗi đọc nguồn chuẩn, sai lệch đồng hồ và lượng token đến hạn còn chờ xử lý.
+- Actual expiration state transitions, separate from attempts to present an already-expired token.
+- Recording lag: `recorded_at - expires_at`.
+- Age of undispatched outbox records and retry counts.
+- Consumer lag, duplicate events, and stale events skipped by generation.
+- Authoritative-store read errors, clock skew, and backlog of due tokens awaiting processing.
 
-Một token có thể bị trình lại hàng nghìn lần nhưng chỉ có một chuyển trạng thái hết hạn. Nếu trộn hai loại số liệu, vận hành sẽ khó phân biệt nhiều yêu cầu khôi phục bị bỏ dở với việc một token bị tự động thử lại.
+A single token might be presented thousands of times while having only one expiration state transition. Mixing these two metrics makes it hard for operations to distinguish many abandoned recovery requests from one token being retried automatically.
 
-Log nên ghi mã kết quả và correlation ID có kiểm soát, không ghi token, digest hoặc URL chứa token. Tránh dùng định danh tài khoản làm nhãn metric có số lượng giá trị lớn. Chính sách lưu và phân quyền log phải tính đến việc dữ liệu khôi phục có thể tiết lộ hành vi nhạy cảm của người dùng.
+Logs should record controlled result codes and correlation IDs without logging tokens, digests, or URLs containing tokens. Avoid using account identifiers as high-cardinality metric labels. Log retention and access policies must account for the fact that recovery data can reveal sensitive user behavior.

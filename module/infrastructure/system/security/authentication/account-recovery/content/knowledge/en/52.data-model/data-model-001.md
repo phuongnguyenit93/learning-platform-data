@@ -1,38 +1,38 @@
-# Recovery request entity trong mô hình dữ liệu khôi phục tài khoản
+# Recovery Request Entity in the Account Recovery Data Model
 
-## 1. Recovery request đại diện cho điều gì?
+## 1. What Does a Recovery Request Represent?
 
-**Recovery request** là thực thể biểu diễn một giao dịch khôi phục có mục đích, tài khoản đích, trạng thái và thời hạn rõ ràng. Nó ghi nhận quá trình hệ thống xem xét rồi thực hiện một tác vụ như đặt lại mật khẩu, thay phương thức MFA hoặc đăng ký lại passkey theo chính sách.
+A **recovery request** is the entity that represents a recovery transaction with a clear purpose, target account, status, and expiration window. It records the process by which the system reviews and then executes an action such as resetting a password, replacing an MFA method, or re-registering a passkey according to policy.
 
-Thực thể này giúp trả lời những câu hỏi mà một token đơn lẻ không thể trả lời đầy đủ:
+This entity helps answer questions that a single standalone token cannot fully answer:
 
-- Giao dịch đang nhắm đến tài khoản nào và tác vụ nào?
-- Những bằng chứng liên quan đã được kiểm tra tới đâu?
-- Yêu cầu còn được tiếp tục hay đã hết hạn, bị hủy hoặc bị từ chối?
-- Quyền thực hiện tác vụ đã được cấp chưa và còn hiệu lực không?
-- Tác vụ thực tế đã hoàn tất hay người dùng mới chỉ vượt qua một bước xác minh?
+- Which account and which action is the transaction targeting?
+- How far along has the verification of related evidence progressed?
+- Can the request still proceed, or has it expired, been cancelled, or been rejected?
+- Has authorization to perform the action been granted, and is it still valid?
+- Has the actual action completed, or has the user only passed one verification step?
 
-Một request có thể có nhiều lần gửi mã, nhiều thử thách hoặc một nhánh xem xét thủ công. Vì vậy, không nên đồng nhất “request được tạo”, “mã đã gửi”, “mã đúng” và “tài khoản được khôi phục” thành cùng một trạng thái.
+A single request may involve multiple code deliveries, multiple challenges, or a manual review branch. Therefore, "request created", "code sent", "code valid", and "account recovered" should not be conflated into the same state.
 
-Ví dụ, người dùng mất thiết bị MFA nhưng vẫn truy cập được email. Hệ thống có thể tiếp nhận yêu cầu, kiểm tra bằng chứng qua email rồi yêu cầu thêm bằng chứng khác. Một lần xác minh thành công chưa mặc nhiên cho phép bỏ MFA hoặc cấp session đầy đủ.
+For example, a user loses their MFA device but still has access to email. The system can accept the request, verify evidence via email, and then require additional evidence. A single successful verification does not implicitly allow bypassing MFA or issuing a full session.
 
-## 2. Ranh giới của thực thể
+## 2. Entity Boundaries
 
-Recovery request là đầu mối điều phối, không phải nơi chứa tất cả dữ liệu nhạy cảm của quy trình.
+The recovery request is the coordination hub, not the container for all sensitive data in the workflow.
 
-| Dữ liệu | Vị trí phù hợp |
+| Data | Appropriate Location |
 | --- | --- |
-| Tài khoản đích, mục đích, trạng thái, thời hạn tổng | Recovery request |
-| Mã gửi qua email hoặc SMS, token xác minh và số lần thử riêng | Thực thể thử thách liên kết với request |
-| Phương thức liên hệ đã xác minh | Thực thể liên hệ của tài khoản |
-| Mã dự phòng và trạng thái đã dùng | Kho lưu trữ mã dự phòng hoặc bằng chứng tương ứng |
-| Kết quả đánh giá hoặc phê duyệt có thẩm quyền | Bản ghi đánh giá, bằng chứng hoặc quyết định được liên kết |
-| Lịch sử chuyển trạng thái | Sự kiện audit riêng |
-| Công việc gửi thông báo | Bản ghi giao việc hoặc outbox phù hợp |
+| Target account, purpose, status, overall deadline | Recovery request |
+| Codes sent via email or SMS, verification tokens, and per-challenge attempt counts | Challenge entity linked to the request |
+| Verified contact methods | Account contact entity |
+| Backup codes and used status | Backup code store or corresponding evidence record |
+| Authoritative evaluation or approval result | Linked evaluation, evidence, or decision record |
+| State transition history | Separate audit event |
+| Notification delivery jobs | Appropriate dispatch record or outbox |
 
-Không đặt token dạng rõ, OTP, mật khẩu mới, khóa riêng passkey hay toàn bộ hồ sơ xác minh vào một cột JSON dùng chung của request. Những dữ liệu có vòng đời và quyền truy cập khác nhau cần được tách để kiểm soát riêng.
+Do not put plaintext tokens, OTPs, new passwords, passkey private keys, or entire verification dossiers into a shared JSON column on the request. Data with different lifecycles and access permissions must be separated for independent control.
 
-Một mô hình quan hệ khái quát:
+A conceptual relational model:
 
 ```mermaid
 erDiagram
@@ -42,102 +42,102 @@ erDiagram
     RECOVERY_REQUEST ||--o{ RECOVERY_EVENT : records
 ```
 
-Các tên trong sơ đồ và SQL của bài là mô hình minh họa. Trọng tâm là hợp đồng của request và các quan hệ cần bảo toàn, không phải cấu trúc có sẵn của một ứng dụng cụ thể.
+The names in the diagram and SQL in this article are illustrative models. The focus is on the request contract and the relationships that must be preserved, not the predefined structure of a specific application.
 
-## 3. Các nhóm trường cần thiết
+## 3. Essential Field Groups
 
-### 3.1. Định danh và phạm vi
+### 3.1. Identity and Scope
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `id` | Khóa duy nhất của request |
-| `account_id` | Tài khoản thực sự là đối tượng của giao dịch |
-| `purpose` | Tác vụ cụ thể được yêu cầu |
-| Tham chiếu đối tượng hoặc đề xuất tác vụ | Ràng buộc phương thức cần thay, đề xuất đăng ký hoặc đối tượng liên quan khi tác vụ yêu cầu |
-| `policy_version` | Phiên bản chính sách được ghi nhận để giải thích quyết định |
+| `id` | Unique key of the request |
+| `account_id` | The account that is actually the target of the transaction |
+| `purpose` | The specific action requested |
+| Target object or proposed action reference | Binds the method to replace, registration proposal, or related object when required by the action |
+| `policy_version` | The policy version recorded to explain the decision |
 
-`purpose` cần cụ thể, ví dụ `RESET_PASSWORD`, `REPLACE_MFA` hoặc `REGISTER_PASSKEY`. Không dùng một cờ `recovered=true` để đại diện cho mọi quyền thay đổi tài khoản.
+`purpose` must be specific, for example `RESET_PASSWORD`, `REPLACE_MFA`, or `REGISTER_PASSKEY`. Do not use a `recovered=true` flag to represent all account modification permissions.
 
-Trong mô hình tối giản của bài, một request có một tác vụ bất biến. Nếu hệ thống cho phép nhiều tác vụ trong cùng giao dịch, cần một mô hình scope và tiêu thụ quyền rõ ràng hơn; không mở rộng quyền chỉ bằng cách đổi nhãn giao diện.
+In the minimal model of this article, one request has one immutable action. If the system allows multiple actions within the same transaction, a clearer scope and authorization consumption model is needed; do not expand privileges merely by changing a UI label.
 
-Thay đổi tài khoản đích, mục đích hoặc đối tượng tác vụ sau khi đã có bằng chứng có thể làm bằng chứng không còn đúng ngữ cảnh. Cách an toàn là coi đó là giao dịch mới hoặc thực hiện một chuyển trạng thái được thiết kế riêng để thu hồi quyền cũ và đánh giá lại.
+Changing the target account, purpose, or action target after evidence already exists can invalidate the context of that evidence. The safe approach is to treat it as a new transaction or execute a dedicated state transition designed to revoke prior authorization and re-evaluate.
 
-### 3.2. Trạng thái và thời gian
+### 3.2. Status and Timestamps
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `status` | Trạng thái nghiệp vụ hiện tại |
-| `created_at` | Thời điểm tạo request |
-| `updated_at` | Thời điểm cập nhật gần nhất |
-| `expires_at` | Hạn cuối của giao dịch |
-| `authorized_at` | Thời điểm quyết định cho phép tác vụ được ghi nhận |
-| `authorization_expires_at` | Hạn của quyền thực hiện tác vụ |
-| `completed_at` | Thời điểm tác vụ được hoàn tất thành công |
-| `closed_at` | Thời điểm request đi vào trạng thái kết thúc |
+| `status` | Current business state |
+| `created_at` | Timestamp when the request was created |
+| `updated_at` | Timestamp of the most recent update |
+| `expires_at` | Overall deadline of the transaction |
+| `authorized_at` | Timestamp when the decision authorizing the action was recorded |
+| `authorization_expires_at` | Expiration time of the authorization to perform the action |
+| `completed_at` | Timestamp when the action was successfully completed |
+| `closed_at` | Timestamp when the request entered a terminal state |
 
-Thời gian cần có ngữ nghĩa thống nhất và được xử lý từ nguồn tin cậy phía server. Locale của người dùng chỉ phục vụ trình bày, không quyết định hiệu lực của request.
+Timestamps must have consistent semantics and be handled using a trusted server-side clock. The user's locale is only for presentation and does not determine request validity.
 
-Không dùng `updated_at` làm thời hạn trượt ngầm. Việc gửi lại mã, thêm sự kiện hoặc mở lại trang không tự gia hạn giao dịch.
+Do not use `updated_at` as an implicit sliding expiration. Resending a code, appending an event, or reopening a page must not automatically extend the transaction.
 
-### 3.3. Hai loại phiên bản khác nhau
+### 3.3. Two Different Types of Versions
 
-- `version` là phiên bản của chính bản ghi request, dùng phát hiện cập nhật đồng thời.
-- `account_security_version` là ảnh chụp một thế hệ an toàn của tài khoản tại thời điểm gắn request, nếu hệ thống sử dụng cơ chế này để vô hiệu hóa giao dịch cũ.
+- `version` is the version of the request record itself, used to detect concurrent updates.
+- `account_security_version` is a snapshot of an account's security generation at the time the request is bound, if the system uses this mechanism to invalidate older transactions.
 
-Hai trường không thay thế nhau. Request chưa bị cập nhật bởi luồng khác vẫn có thể không còn hợp lệ vì trạng thái an toàn của tài khoản đã thay đổi.
+These two fields do not replace each other. A request that has not been updated by another flow can still become invalid because the account's security state has changed.
 
-`policy_version` cũng không phải cam kết rằng một chính sách cũ luôn được áp dụng tới cuối. Một thay đổi an toàn có thể buộc thu hồi hoặc đánh giá lại các request đang mở theo quy tắc chuyển tiếp được thiết kế rõ ràng.
+Nor does `policy_version` guarantee that an old policy will always apply until the end. A security change may force open requests to be revoked or re-evaluated according to explicitly designed transition rules.
 
-## 4. Vòng đời: xác minh, cấp quyền và hoàn tất là các mốc riêng
+## 4. Lifecycle: Verification, Authorization, and Completion Are Separate Milestones
 
-Một bộ trạng thái minh họa:
+An illustrative set of statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `PENDING` | Request đã được tạo, chưa bắt đầu hoặc chưa hoàn tất quá trình xác minh |
-| `VERIFYING` | Đang thu thập và kiểm tra bằng chứng |
-| `REVIEW_REQUIRED` | Cần một quyết định xem xét có thẩm quyền |
-| `AUTHORIZED` | Đủ điều kiện thực hiện đúng tác vụ được yêu cầu trong thời hạn cho phép |
-| `COMPLETED` | Tác vụ đã được ghi nhận thành công cùng việc tiêu thụ quyền |
-| `REJECTED` | Hệ thống hoặc người có thẩm quyền từ chối tiếp tục |
-| `CANCELLED` | Giao dịch bị hủy theo một hành động được phép |
-| `EXPIRED` | Giao dịch đã được ghi nhận là hết hiệu lực do thời gian |
+| `PENDING` | Request has been created; verification has not started or is not yet complete |
+| `VERIFYING` | Collecting and checking evidence |
+| `REVIEW_REQUIRED` | Requires an authoritative review decision |
+| `AUTHORIZED` | Eligible to perform the exact requested action within the allowed window |
+| `COMPLETED` | Action has been successfully recorded along with authorization consumption |
+| `REJECTED` | System or authorized reviewer refused to proceed |
+| `CANCELLED` | Transaction was cancelled by an allowed action |
+| `EXPIRED` | Transaction has been recorded as expired due to time |
 
-Các trạng thái kết thúc là `COMPLETED`, `REJECTED`, `CANCELLED` và `EXPIRED`. Chúng không tự quay lại trạng thái mở. Muốn bắt đầu lại, tạo giao dịch mới theo chính sách.
+The terminal states are `COMPLETED`, `REJECTED`, `CANCELLED`, and `EXPIRED`. They do not automatically revert to an open state. To start over, create a new transaction according to policy.
 
-Không phải mọi request đều đi qua `REVIEW_REQUIRED`. Cũng không cho phép cập nhật `status` tùy ý chỉ vì giá trị mới thuộc danh sách enum. Một chuyển trạng thái còn cần trạng thái nguồn, bằng chứng, thời gian, actor và điều kiện chính sách phù hợp.
+Not every request goes through `REVIEW_REQUIRED`. Nor should `status` be updated arbitrarily just because the new value is in the enum list. A state transition also requires the appropriate source state, evidence, timing, actor, and policy conditions.
 
-Ví dụ:
+Example:
 
 ```text
 PENDING → VERIFYING → AUTHORIZED → COMPLETED
                  ↘ REVIEW_REQUIRED → AUTHORIZED
 
-Các trạng thái chưa kết thúc có thể đi tới
-REJECTED, CANCELLED hoặc EXPIRED khi điều kiện tương ứng được đáp ứng.
+Non-terminal states can transition to
+REJECTED, CANCELLED, or EXPIRED when the corresponding conditions are met.
 ```
 
-Kết quả “một mã đúng” thuộc bằng chứng hoặc thử thách. Chỉ tầng quyết định chính sách mới xác định tập bằng chứng hiện tại có đủ để chuyển request sang `AUTHORIZED` hay không.
+The result "a valid code" belongs to the evidence or challenge. Only the policy decision layer determines whether the current set of evidence is sufficient to transition the request to `AUTHORIZED`.
 
-## 5. Những bất biến cần bảo toàn
+## 5. Invariants to Preserve
 
-Một mô hình dữ liệu hữu ích cần chỉ rõ những điều không được phá vỡ:
+A useful data model must clearly specify what must never be broken:
 
-1. Request gắn với đúng tài khoản và một mục đích đã xác định.
-2. Thử thách, bằng chứng, phê duyệt và đối tượng tác vụ phải thuộc đúng ngữ cảnh request đó.
-3. Hạn request phải sau thời điểm tạo; hạn quyền tác vụ không vượt hạn request trong mô hình này.
-4. Trạng thái `AUTHORIZED` phải có quyết định cấp quyền và thời hạn tương ứng.
-5. `COMPLETED` chỉ được ghi khi tác vụ được bảo vệ thực sự thành công và quyền đã được tiêu thụ.
-6. Trạng thái kết thúc không thể bị một yêu cầu đến chậm ghi đè thành trạng thái mở.
-7. Mọi hành động nhạy cảm kiểm tra thời gian và điều kiện hiện tại, không chỉ đọc trường `status`.
+1. A request is bound to the exact account and a defined purpose.
+2. Challenges, evidence, approvals, and action targets must belong to that exact request context.
+3. The request expiration must be after the creation time; the action authorization expiration does not exceed the request expiration in this model.
+4. The `AUTHORIZED` state must have an authorization decision and a corresponding expiration window.
+5. `COMPLETED` is recorded only when the protected action has actually succeeded and the authorization has been consumed.
+6. A terminal state cannot be overwritten into an open state by a late-arriving request.
+7. Every sensitive operation checks current time and current conditions, not just reading the `status` field.
 
-Trong hệ thống nhiều tenant, quan hệ tài khoản và các thực thể liên quan cần giữ đúng tenant. Một khóa ngoại theo ID riêng lẻ không tự bảo đảm điều này nếu khóa và truy vấn của mô hình không ràng buộc tenant phù hợp.
+In a multi-tenant system, the relationship between the account and related entities must preserve the exact tenant. A foreign key on ID alone does not guarantee this if the model's keys and queries do not enforce appropriate tenant binding.
 
-Một request ID, kể cả ID khó đoán, chỉ xác định bản ghi. Nó không phải bằng chứng đủ để xem dữ liệu hoặc thực hiện khôi phục. Server vẫn cần kiểm tra ngữ cảnh hoặc credential hạn chế được thiết kế cho giao dịch đó.
+A request ID, even an unguessable ID, only identifies a record. It is not sufficient proof to view data or perform recovery. The server still needs to verify the context or restricted credential designed for that transaction.
 
-## 6. Ví dụ khung bảng PostgreSQL
+## 6. Illustrative PostgreSQL Table Skeleton
 
-Ví dụ sau giả định có bảng `account(id)`. Các bảng thử thách, bằng chứng và đối tượng tác vụ được mô hình riêng; chúng phải ràng buộc với cùng tài khoản và request. SQL tập trung vào trạng thái tổng, thời gian và phiên bản.
+The following example assumes an `account(id)` table exists. Challenge, evidence, and action target tables are modeled separately; they must be bound to the same account and request. The SQL focuses on overall state, timestamps, and versions.
 
 ```sql
 CREATE TABLE recovery_request (
@@ -200,17 +200,17 @@ CREATE TABLE recovery_request (
 );
 ```
 
-Các ràng buộc trên kiểm tra hình dạng và quan hệ tĩnh giữa các giá trị. Chúng không tự kiểm tra bằng chứng, actor được phép cập nhật hay toàn bộ đồ thị chuyển trạng thái.
+The constraints above check the shape and static relationships between values. They do not automatically validate evidence, authorized actors, or the entire state transition graph.
 
-Trong PostgreSQL, `CHECK` có thể được thỏa khi biểu thức trả về `NULL`; vì vậy, điều kiện bắt buộc có giá trị phải dùng `NOT NULL` hoặc kiểm tra `IS NOT NULL` rõ ràng. Xem [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
+In PostgreSQL, a `CHECK` constraint is satisfied if the expression evaluates to `NULL`; therefore, conditions requiring a value must use `NOT NULL` or explicit `IS NOT NULL` checks. See [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
 
-Không viết `CHECK (expires_at > now())` để kỳ vọng cơ sở dữ liệu tự đóng request khi thời gian trôi qua. Điều kiện hiệu lực theo thời gian phải được xét tại thao tác sử dụng; tác vụ nền chỉ giúp đồng bộ nhãn trạng thái và dọn dữ liệu.
+Do not write `CHECK (expires_at > now())` expecting the database to automatically close requests as time passes. Time-based validity conditions must be evaluated at the time of use; background jobs only help synchronize status labels and clean up data.
 
-## 7. Cập nhật đồng thời và yêu cầu đến chậm
+## 7. Concurrent Updates and Late-Arriving Requests
 
-Hai tab có thể cùng xác minh, một tác vụ nền có thể đóng request đúng lúc người dùng xác nhận, hoặc một yêu cầu cũ có thể được gửi lại sau khi request đã hoàn tất. Đọc trạng thái rồi ghi đè không điều kiện sẽ tạo nguy cơ mất cập nhật.
+Two tabs may verify at the same time, a background job may close a request right when the user confirms, or an old request may be replayed after the request has already completed. Reading state and then unconditionally overwriting it introduces the risk of lost updates.
 
-Một câu lệnh chuyển từ `PENDING` sang `VERIFYING` có thể dùng phiên bản kỳ vọng:
+A statement transitioning from `PENDING` to `VERIFYING` can use the expected version:
 
 ```sql
 UPDATE recovery_request
@@ -225,78 +225,78 @@ WHERE id = :request_id
 RETURNING id, status, version;
 ```
 
-Các tham số là giá trị bind, và `checked_at` phải đến từ nguồn thời gian tin cậy phía server gần thời điểm quyết định. Câu lệnh được gọi sau khi kiểm tra ngữ cảnh; `account_id` từ client không tự xác lập quyền.
+Parameters are bound values, and `checked_at` must come from a trusted server-side time source close to the decision point. The statement is called after verifying context; a client-supplied `account_id` does not establish authorization by itself.
 
-Không nhận được hàng trả về có thể do xung đột phiên bản, sai trạng thái, hết hạn hoặc không khớp ngữ cảnh. Tầng xử lý phải đọc lại trong phạm vi được phép rồi quyết định phản hồi hoặc thử lại; không bỏ điều kiện `version` để ép thành công.
+Receiving zero returned rows can be due to a version conflict, wrong state, expiration, or context mismatch. The handling layer must re-read within the allowed scope and decide whether to respond or retry; do not drop the `version` condition to force success.
 
-[PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) mô tả việc điều kiện `WHERE` của cập nhật được đánh giá lại trên phiên bản hàng mới trong các tình huống cạnh tranh ở Read Committed. Một `UPDATE` có điều kiện giúp gắn kiểm tra và thay đổi của một hàng vào cùng thao tác.
+[PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) describes how the `WHERE` condition of an update is re-evaluated against the new row version under concurrent modifications in Read Committed mode. A conditional `UPDATE` binds the check and mutation of a single row into the same operation.
 
-Tuy nhiên, chỉ một phiên bản của request không bảo vệ mọi quan hệ liên bảng. Khi quyết định phụ thuộc tài khoản, thử thách hoặc phê duyệt, phải chọn cơ chế giao dịch, khóa và kiểm tra đồng thời phù hợp với toàn bộ tập dữ liệu liên quan.
+However, a single version column on the request does not protect all cross-table relationships. When a decision depends on the account, challenges, or approvals, an appropriate transaction, locking, and concurrency control mechanism must be chosen for the entire related dataset.
 
-## 8. Hoàn tất request cùng tác vụ được bảo vệ
+## 8. Completing the Request Together with the Protected Action
 
-Sai lầm nghiêm trọng là đánh dấu `COMPLETED`, commit, rồi mới đổi mật khẩu. Nếu bước đổi mật khẩu thất bại, request nói rằng đã hoàn tất dù tác vụ chưa xảy ra. Làm ngược lại bằng hai commit riêng cũng có thể cho phép tác vụ đã xảy ra nhưng quyền vẫn dùng lại được.
+A critical mistake is marking `COMPLETED`, committing, and only then changing the password. If the password change step fails, the request claims it completed even though the action never happened. Doing the reverse in two separate commits can also allow the action to happen while the authorization remains reusable.
 
-Trong mô hình dữ liệu cùng một cơ sở dữ liệu giao dịch, có thể tổ chức bước cuối theo mã giả:
+In a data model sharing a single transactional database, the final step can be structured according to this pseudocode:
 
 ```text
 BEGIN TRANSACTION
 
-  Khóa tài khoản và request theo thứ tự thống nhất trong hệ thống
-  Đọc lại trạng thái và lấy mốc thời gian tin cậy sau khi chờ khóa
+  Lock account and request in a system-wide consistent order
+  Re-read state and obtain a trusted timestamp after acquiring locks
 
-  Kiểm tra:
-    - đúng tài khoản, purpose và đối tượng tác vụ
-    - request đang AUTHORIZED
-    - request và quyền tác vụ đều còn hạn
-    - account_security_version còn khớp thế hệ hiện tại
-    - bằng chứng, quyết định và các ràng buộc chưa bị thu hồi
+  Check:
+    - correct account, purpose, and action target
+    - request is currently AUTHORIZED
+    - both request and action authorization are still within validity window
+    - account_security_version still matches the current generation
+    - evidence, decision, and constraints have not been revoked
 
-  Thực hiện đúng tác vụ được cấp quyền
-  Tiêu thụ quyền và xử lý các bằng chứng dùng một lần theo chính sách
-  Cập nhật request thành COMPLETED, cùng completed_at và closed_at
-  Tăng version của request
-  Cập nhật thế hệ an toàn hoặc trạng thái session nếu chính sách yêu cầu
-  Ghi sự kiện audit và ý định gửi thông báo trong cùng giao dịch
+  Execute the exact authorized action
+  Consume authorization and handle single-use evidence per policy
+  Update request to COMPLETED, along with completed_at and closed_at
+  Increment request version
+  Update security generation or session state if policy requires
+  Record audit event and notification intent within the same transaction
 
 COMMIT
 ```
 
-Nếu một thay đổi quan trọng thất bại, rollback cả nhóm thay đổi. Không giữ trạng thái hoàn tất chỉ để giao diện trông thành công.
+If any critical change fails, roll back the entire group of changes. Do not keep a completed status just so the UI looks successful.
 
-`SELECT ... FOR UPDATE` là một công cụ khóa hàng có thể dùng trong kiểu xử lý này. Cần giữ giao dịch ngắn và thống nhất thứ tự khóa giữa các luồng. Xem [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html).
+`SELECT ... FOR UPDATE` is one row-locking tool that can be used in this style of processing. Keep transactions short and maintain a consistent lock order across all flows. See [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html).
 
-Không giữ khóa cơ sở dữ liệu trong khi chờ người dùng nhập mã hoặc chờ nhà cung cấp SMS trả kết quả. Việc gửi thông báo được giao sau commit qua cơ chế tin cậy phù hợp; lỗi chuyển phát không được đảo ngược một tác vụ đã hoàn tất rồi gửi lại tác vụ nhạy cảm tùy tiện.
+Do not hold database locks while waiting for a user to enter a code or waiting for an SMS provider to return a result. Notification delivery is dispatched after commit via an appropriate reliable mechanism; delivery failure must not roll back an already completed action or arbitrarily replay sensitive actions.
 
-Nếu tác vụ trải qua nhiều dịch vụ hoặc nhiều kho dữ liệu, một giao dịch local không thể bảo đảm nguyên tử cho tất cả. Khi đó cần mô hình điều phối và trạng thái thực hiện riêng; `COMPLETED` vẫn phải có định nghĩa dựa trên kết quả thực tế, không chỉ việc đã đẩy một message.
+If the action spans multiple services or multiple data stores, a local transaction cannot guarantee atomicity across all of them. In that case, a dedicated orchestration model and execution state are required; `COMPLETED` must still be defined based on actual outcome, not merely having pushed a message.
 
-## 9. Hết hạn, hủy và vô hiệu hóa yêu cầu cũ
+## 9. Expiration, Cancellation, and Invalidating Stale Requests
 
-`expires_at` quyết định hiệu lực tại thời điểm dùng, kể cả khi hàng vẫn còn mang trạng thái `VERIFYING` do tác vụ nền chưa chạy. Tương tự, quyền tác vụ có thể hết hạn trước thời hạn tổng của request.
+`expires_at` governs validity at the time of use, even if the row still carries status `VERIFYING` because a background job has not run yet. Similarly, action authorization can expire before the request's overall deadline.
 
-Một hệ thống có thể dùng `account_security_version` để vô hiệu hóa nhiều request cũ bằng cách tăng thế hệ an toàn của tài khoản. Muốn cơ chế có hiệu lực, tất cả đường cấp quyền và thực thi tác vụ liên quan phải so sánh thế hệ trong một cơ chế đồng thời phù hợp.
+A system can use `account_security_version` to invalidate multiple old requests by incrementing the account's security generation. For this mechanism to be effective, all authorization and action execution paths must compare the generation under an appropriate concurrency mechanism.
 
-Tăng một số trên tài khoản không tự thu hồi session hay token nếu các nơi sử dụng chúng không kiểm tra thế hệ hoặc không được tích hợp với cơ chế thu hồi. Cần xác định rõ phạm vi của từng loại phiên bản.
+Incrementing a number on the account does not automatically revoke sessions or tokens if the places consuming them do not check the generation or are not integrated with a revocation mechanism. The scope of each version type must be clearly defined.
 
-Khi hủy hoặc từ chối, lưu trạng thái kết thúc và nguyên nhân nội bộ ở mức cần thiết. Không biến một tín hiệu rủi ro chi tiết thành thông báo công khai giúp người tấn công biết cách tránh kiểm soát.
+When cancelling or rejecting, store the terminal state and internal reason at the level needed. Do not turn a detailed risk signal into a public message that helps attackers learn how to evade controls.
 
-Không tự gia hạn request bằng cách cập nhật `expires_at` mỗi lần gửi lại mã. Nếu sản phẩm cho gia hạn, phải có chính sách rõ ràng về giới hạn tổng, bằng chứng còn hiệu lực và thu hồi quyền đã cấp trước đó.
+Do not automatically extend a request by updating `expires_at` on every code resend. If the product allows extension, there must be a clear policy on total limits, still-valid evidence, and revocation of previously granted authorizations.
 
-## 10. Tạo request, chống gửi lặp và tránh dò tài khoản
+## 10. Request Creation, Deduplication, and Avoiding Account Enumeration
 
-Bảng minh họa yêu cầu `account_id` không rỗng, nên nó đại diện cho giao dịch nội bộ đã gắn được tài khoản đích. Nó không bắt buộc mọi yêu cầu công khai nhập một email bất kỳ đều phải sinh một hàng request có tài khoản thật.
+The illustrative table requires `account_id` to be non-null, so it represents an internal transaction already bound to a target account. It does not require every public request submitting an arbitrary email to generate a request row with a real account.
 
-Lớp tiếp nhận có thể xử lý hạn mức, ghi nhận việc tiếp nhận ở mức cần thiết và trả phản hồi công khai nhất quán mà không tạo tài khoản giả hoặc khóa ngoại vô nghĩa. Việc có tạo request nội bộ cho tài khoản tồn tại không được làm lộ sự tồn tại qua dữ liệu trả về hoặc hành vi dễ phân biệt.
+The intake layer can handle rate limits, record the submission as needed, and return a consistent public response without creating fake accounts or meaningless foreign keys. Whether an internal request is created for an existing account must not leak account existence via returned data or easily distinguishable behavior.
 
-Một ID của request nội bộ cũng không nên tự động xuất hiện trong mọi phản hồi công khai nếu sự xuất hiện hoặc khả năng tra cứu ID đó làm lộ tài khoản. Nếu có handle công khai, hợp đồng của handle phải được thiết kế cho ngữ cảnh đó.
+An internal request ID should also not automatically appear in every public response if the presence or queryability of that ID exposes the account. If a public handle exists, that handle's contract must be designed for that context.
 
-Gửi lại cùng một yêu cầu mạng cần được phân biệt với mở một giao dịch khôi phục mới. Có thể sử dụng khóa idempotency gắn với ngữ cảnh và fingerprint của thao tác, có thời hạn lưu rõ ràng. Khóa này giúp tránh tạo lặp, không chứng minh danh tính hoặc thay thế hạn mức.
+Retrying the same network request needs to be distinguished from opening a new recovery transaction. An idempotency key bound to the context and operation fingerprint, with a clear retention window, can be used. This key prevents duplicate creation; it does not prove identity or replace rate limits.
 
-Không đặt `UNIQUE(account_id, purpose)` rồi mặc định đó là chính sách đúng cho mọi hệ thống. Ràng buộc đó còn cấm cả lịch sử nhiều request đã đóng. Nếu chỉ cho một request đang hoạt động, cần mô hình trạng thái và điều phối đồng thời để thể hiện chính xác quy tắc này.
+Do not add `UNIQUE(account_id, purpose)` and assume it is the right policy for every system. That constraint also forbids a history of multiple closed requests. If only one active request is allowed, a state model and concurrency coordination are needed to express that rule accurately.
 
-## 11. Truy vấn, chỉ mục và quyền truy cập dữ liệu
+## 11. Queries, Indexes, and Data Access Permissions
 
-Hai nhu cầu truy vấn thường gặp là xem lịch sử theo tài khoản và tìm request đang mở cần xử lý thời hạn. Ví dụ chỉ mục minh họa:
+Two common query needs are viewing history by account and finding open requests that need expiration handling. Illustrative index examples:
 
 ```sql
 CREATE INDEX recovery_request_account_created_idx
@@ -309,25 +309,25 @@ CREATE INDEX recovery_request_open_expiry_idx
     );
 ```
 
-Predicate của chỉ mục theo trạng thái không cần chứa thời điểm hiện tại. Truy vấn của tác vụ nền bổ sung điều kiện `expires_at <= :checked_at`, còn việc cấp quyền vẫn kiểm tra thời hạn trực tiếp.
+A status-based index predicate does not need to include the current time. The background job's query adds `expires_at <= :checked_at`, while authorization checks evaluate expiration directly.
 
-Không coi số lượng request của một tài khoản là toàn bộ cơ chế chống lạm dụng. Yêu cầu cho định danh không tồn tại, nguồn gửi khác nhau hoặc giao dịch bị chặn trước khi tạo hàng vẫn cần được xử lý ở lớp thích hợp.
+Do not treat the number of requests per account as the entirety of abuse prevention. Requests for non-existent identifiers, varying source origins, or transactions blocked before row creation still need handling at the appropriate layer.
 
-API không nên serialize trực tiếp toàn bộ entity. DTO công khai cần giới hạn trường theo quyền xem; trạng thái nội bộ, policy version, tín hiệu đánh giá và thông tin tài khoản không mặc nhiên được phép trả cho người yêu cầu.
+The API should not directly serialize the entire entity. Public DTOs must restrict fields based on viewing permissions; internal statuses, policy versions, evaluation signals, and account details must not be returned to the requester by default.
 
-Audit nên ghi được hành động, kết quả, actor hoặc thành phần thực hiện và ngữ cảnh liên kết cần thiết. Không ghi token, OTP, mật khẩu hay mã dự phòng dạng rõ. Thông tin nhận dạng và dữ liệu đánh giá cần phân quyền, thời hạn lưu và xử lý khi xóa tài khoản theo chính sách của hệ thống.
+Auditing should record the action, outcome, actor or executing component, and necessary linked context. Do not log plaintext tokens, OTPs, passwords, or backup codes. Identifying information and evaluation data require access control, retention windows, and handling upon account deletion according to system policy.
 
-## 12. Tình huống vận dụng
+## 12. Operational Scenario
 
-Một request đặt lại mật khẩu đã được cấp quyền. Người dùng mở hai tab và cùng gửi mật khẩu mới. Cùng lúc, một thao tác an toàn trên tài khoản có thể làm request cũ không còn hợp lệ.
+A password reset request has been authorized. The user opens two tabs and submits a new password in both at the same time. Simultaneously, a security operation on the account may render the old request invalid.
 
-Với mô hình được ràng buộc đúng:
+With a properly constrained model:
 
-1. Mỗi lần gửi được kiểm tra lại ngữ cảnh, tác vụ, trạng thái, thời hạn và thế hệ an toàn.
-2. Luồng hoàn tất khóa hoặc điều phối các hàng liên quan theo cùng một quy tắc.
-3. Chỉ một lần thực thi hợp lệ có thể tiêu thụ quyền của request.
-4. Thay đổi mật khẩu và đánh dấu `COMPLETED` được commit như một nhóm thay đổi nhất quán.
-5. Tab còn lại không được dùng trạng thái đã đọc trước đó để ghi đè hoặc thực hiện tác vụ lần nữa.
-6. Nếu thao tác an toàn khác đã vô hiệu hóa quyền trước khi bước cuối được quyết định, request không được tiếp tục chỉ vì trước đó từng mang trạng thái `AUTHORIZED`.
+1. Each submission re-checks context, action, status, expiration, and security generation.
+2. The completion flow locks or coordinates the related rows under the same rule.
+3. Only one valid execution can consume the request's authorization.
+4. Changing the password and marking `COMPLETED` are committed as one consistent group of changes.
+5. The other tab cannot use previously read state to overwrite or execute the action a second time.
+6. If another security operation invalidated the authorization before the final step was decided, the request cannot proceed merely because it previously held the `AUTHORIZED` status.
 
-Recovery request entity cần thể hiện rõ **giao dịch nào, cho tài khoản nào, được phép làm gì, còn hiệu lực đến khi nào và tác vụ đã thực sự hoàn tất chưa**. Khi các ngữ nghĩa này được giữ nhất quán giữa dữ liệu, chuyển trạng thái và giao dịch ghi, hệ thống có nền tảng để khôi phục mật khẩu, MFA hoặc passkey mà không biến một dấu hiệu tiến độ thành quyền chiếm quyền truy cập tài khoản.
+The recovery request entity must clearly express **which transaction, for which account, what is permitted, until when it remains valid, and whether the action has actually completed**. When these semantics are kept consistent across data, state transitions, and write transactions, the system has a solid foundation for recovering passwords, MFA, or passkeys without turning a progress indicator into account takeover permission.

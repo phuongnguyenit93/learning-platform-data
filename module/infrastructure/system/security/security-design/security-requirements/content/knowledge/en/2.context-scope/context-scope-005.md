@@ -1,669 +1,669 @@
-# Xác định external dependency
+# Identifying External Dependencies
 
-## 1. Vì sao phải xác định phụ thuộc bên ngoài?
+## 1. Why Must External Dependencies Be Identified?
 
-Một dịch vụ có thể kiểm tra quyền rất chặt trong mã nguồn nhưng vẫn gặp sự cố bảo mật khi nhà cung cấp danh tính phát hành thông tin không phù hợp, thư viện cập nhật bị thay thế, kho log thu thập token hoặc bản sao lưu không thể giải mã sau sự cố.
+A service may enforce tight permission checks in its source code and still suffer a security incident if an identity provider issues inappropriate assertions, an updated library is swapped, a log store collects tokens, or a backup cannot be decrypted after an incident.
 
-Các thành phần này có một điểm chung: dịch vụ dựa vào chúng để thực hiện một phần chức năng, duy trì một thuộc tính bảo vệ hoặc phục hồi hoạt động. Nếu chỉ đặc tả bảo mật cho API và cơ sở dữ liệu của nhóm phát triển, nhiều giả định quan trọng sẽ bị bỏ ngoài phạm vi.
+These components share one trait: the service relies on them to perform part of its functionality, maintain a protection property, or recover operations. Specifying security solely for the development team's API and database leaves many critical assumptions outside scope.
 
-Trong chương **Bối cảnh và phạm vi**, xác định external dependency nhằm trả lời:
+In the **Context and Scope** chapter, identifying external dependencies aims to answer:
 
-- Hệ thống đang dựa vào những thành phần, dịch vụ hoặc tổ chức nào bên ngoài ranh giới đã chọn?
-- Dữ liệu, thông tin xác thực và quyền quyết định nào đi qua ranh giới đó?
-- Điều gì xảy ra nếu phụ thuộc không hoạt động, trả dữ liệu sai, thay đổi hoặc bị xâm phạm?
-- Bên nào chịu trách nhiệm thực hiện và chứng minh từng nghĩa vụ bảo mật?
+- Which components, services, or organizations outside the chosen boundary does the system rely on?
+- What data, credentials, and decision authority cross that boundary?
+- What happens if a dependency fails to operate, returns incorrect data, changes, or is compromised?
+- Which party is responsible for implementing and proving each security obligation?
 
-Kết quả mong đợi là **danh mục phụ thuộc có căn cứ, sơ đồ tương tác và các yêu cầu bảo mật liên kết được với rủi ro**. Đây không chỉ là danh sách tên nhà cung cấp.
+The expected output is an **evidenced dependency catalog, interaction diagram, and security requirements linked to risks**. It is not merely a list of vendor names.
 
-Các tình huống, mã định danh và ngưỡng trong bài là ví dụ giả định để học cách đặc tả, không mô tả một hệ thống thực tế đã được khảo sát.
+Scenarios, identifiers, and thresholds in this lesson are hypothetical examples for learning specification writing, not descriptions of an actually surveyed system.
 
-## 2. External dependency là gì?
+## 2. What Is an External Dependency?
 
-**External dependency — phụ thuộc bên ngoài** là thành phần, dịch vụ, nguồn dữ liệu, nền tảng hoặc năng lực do một bên khác quản lý mà hệ thống cần dựa vào, nằm ngoài ranh giới phân tích hoặc ranh giới kiểm soát đã xác định.
+An **external dependency** is a component, service, data source, platform, or capability managed by another party that the system relies upon, lying outside the defined analysis boundary or control boundary.
 
-“Bên ngoài” có ý nghĩa tương đối với ranh giới:
+“External” is relative to the boundary:
 
-- Dịch vụ danh tính do một nhóm khác trong cùng công ty quản lý có thể là external dependency của dịch vụ hóa đơn.
-- Một dịch vụ đám mây được thuê dùng có thể có cấu hình do nhóm ứng dụng quản lý, còn hạ tầng nền do nhà cung cấp quản lý.
-- Một thư viện chạy ngay trong tiến trình ứng dụng vẫn có nguồn cung và chuỗi cập nhật bên ngoài nhóm.
-- Một dịch vụ thuộc cùng tổ chức không tự trở thành đáng tin cho mọi dữ liệu và mọi hành động.
+- An identity service managed by another team in the same company can be an external dependency of the invoice service.
+- A rented cloud service may have configurations managed by the application team while the underlying infrastructure is managed by the provider.
+- A library running inside the application process still has a supply source and update chain external to the team.
+- A service within the same organization does not automatically become trusted for all data and all actions.
 
-### 2.1. Ranh giới hệ thống và ranh giới tin cậy
+### 2.1. System Boundary and Trust Boundary
 
-**Ranh giới hệ thống** xác định những thành phần đang được coi là phần bên trong của đối tượng phân tích.
+The **system boundary** identifies which components are treated as internal to the subject of analysis.
 
-**Ranh giới tin cậy** xuất hiện khi dữ liệu hoặc quyết định chuyển giữa các miền có giả định, danh tính, quyền hoặc cơ chế kiểm soát khác nhau.
+A **trust boundary** appears when data or decisions cross between domains with different assumptions, identities, permissions, or control mechanisms.
 
-Hai ranh giới có liên quan nhưng không luôn trùng nhau. Bên trong một hệ thống vẫn có thể có nhiều ranh giới tin cậy, chẳng hạn giữa tầng nhận yêu cầu công khai và tầng xử lý dữ liệu nhạy cảm.
+The two boundaries are related but do not always coincide. Inside a system there may still be multiple trust boundaries—for example, between a public request-intake tier and a tier processing sensitive data.
 
-Không nên dùng địa chỉ mạng làm tiêu chí duy nhất. “Ở cùng mạng riêng” không trả lời được ai vận hành thành phần, thành phần được cấp quyền gì và dữ liệu của nó được kiểm tra thế nào.
+Network address should not be used as the sole criterion. “On the same private network” does not answer who operates the component, what permissions it holds, or how its data is validated.
 
-### 2.2. Phụ thuộc, bên tương tác và tác nhân đe dọa
+### 2.2. Dependencies, Interacting Parties, and Threat Actors
 
-Không phải mọi đối tượng trong sơ đồ đều là dependency cùng một nghĩa.
+Not every entity on a diagram is a dependency in the same sense.
 
-| Đối tượng | Cách nhìn phù hợp |
+| Entity | Appropriate Perspective |
 | --- | --- |
-| Nhà cung cấp danh tính | Phụ thuộc nếu hệ thống dựa vào kết quả xác thực hoặc khóa xác minh của bên đó |
-| Khách hàng gọi API | Bên tương tác; yêu cầu đầu vào phải được kiểm tra |
-| Kẻ gửi yêu cầu giả mạo | Tác nhân đe dọa, không phải một dịch vụ hệ thống chủ động dựa vào |
-| Nhà cung cấp thanh toán gửi webhook | Vừa là phụ thuộc nghiệp vụ vừa là nguồn thông điệp đi vào hệ thống |
-| Nhóm vận hành dùng công cụ phục hồi | Phụ thuộc vận hành nếu khả năng phục hồi dựa vào công cụ hoặc năng lực đó |
+| Identity provider | Dependency if the system relies on authentication results or verification keys from that party |
+| Customer calling API | Interacting party; inbound requests must be validated |
+| Attacker sending forged requests | Threat actor, not a service the system actively relies on |
+| Payment provider sending webhooks | Both a business dependency and a source of inbound messages entering the system |
+| Operations team using recovery tools | Operational dependency if recovery capability relies on that tool or capability |
 
-Một đối tượng có thể giữ nhiều vai trò. Quan trọng là ghi rõ **hệ thống dựa vào điều gì ở đối tượng đó**, thay vì chỉ gắn một nhãn.
+An entity can hold multiple roles. What matters is stating clearly **what the system relies on that entity for**, rather than merely attaching a label.
 
-### 2.3. Phụ thuộc không có nghĩa là trao quyền vô hạn
+### 2.3. Depending Does Not Mean Granting Unlimited Authority
 
-Nếu dùng nhà cung cấp danh tính để xác nhận người dùng, hệ thống vẫn cần xác định thông tin nào được chấp nhận, cho ứng dụng nào và quyền nghiệp vụ nào do hệ thống tự quyết định.
+If using an identity provider to confirm users, the system must still define which claims are accepted, for which application, and which business permissions the system decides itself.
 
-Tin cậy một bên thực hiện một nhiệm vụ không có nghĩa chấp nhận mọi dữ liệu hoặc mọi yêu cầu từ bên đó. Đặc tả phải thể hiện phạm vi tin cậy cụ thể.
+Trusting a party to perform one task does not mean accepting all data or every request from that party. Specifications must express the specific scope of trust.
 
-## 3. Chọn ranh giới trước khi lập danh mục
+## 3. Choose the Boundary Before Building the Catalog
 
-Giả sử đang thiết kế bảo mật cho **dịch vụ hóa đơn nhiều tenant**. Mỗi tenant là một tổ chức khách hàng có phạm vi dữ liệu và quyền truy cập riêng.
+Suppose we are designing security for a **multi-tenant invoice service**. Each tenant is a customer organization with its own data scope and access permissions.
 
-Dịch vụ có các chức năng:
+The service provides these functions:
 
-- Người dùng đăng nhập rồi đọc hoặc phê duyệt hóa đơn.
-- Người có quyền yêu cầu thanh toán.
-- Hệ thống nhận thông báo trạng thái thanh toán.
-- Hệ thống gửi thông báo, ghi sự kiện kiểm toán và hỗ trợ phục hồi.
+- Users log in and read or approve invoices.
+- Authorized users request payment.
+- The system receives payment status notifications.
+- The system sends notifications, records audit events, and supports recovery.
 
-Quy ước phân tích trong ví dụ:
+Analysis conventions in the example:
 
-| Nội dung | Trong ranh giới ứng dụng | Ngoài ranh giới quản lý của nhóm ứng dụng |
+| Item | Inside Application Boundary | Outside Application Team's Management Boundary |
 | --- | --- | --- |
-| Mã API và xử lý nghiệp vụ | Có | Không |
-| Chính sách quyền đọc/phê duyệt hóa đơn | Có, do nhóm ứng dụng thực thi | Nguồn danh tính có thể thuộc nhóm khác |
-| Mô hình và truy vấn dữ liệu hóa đơn | Có | Nền tảng cơ sở dữ liệu có thể do nhóm nền tảng vận hành |
-| Kết quả thanh toán | Ứng dụng kiểm tra và cập nhật trạng thái | Nhà cung cấp thực hiện giao dịch |
-| Mã hóa dữ liệu bằng khóa được cấp | Ứng dụng gọi và kiểm soát phạm vi sử dụng | Dịch vụ quản lý khóa giữ một phần trách nhiệm |
-| Ghi sự kiện và tra cứu kiểm toán | Ứng dụng tạo sự kiện đúng nội dung | Nền tảng thu thập và lưu trữ có thể do nhóm khác quản lý |
+| API code and business processing | Yes | No |
+| Invoice read/approve authorization policies | Yes, enforced by application team | Identity source may belong to another team |
+| Invoice data model and queries | Yes | Database platform may be operated by platform team |
+| Payment outcomes | Application verifies and updates status | Provider executes transaction |
+| Encrypting data with provisioned keys | Application invokes and controls usage scope | Key management service holds part of responsibility |
+| Audit event recording and lookup | Application generates events with accurate content | Collection and storage platform may be managed by another team |
 
-Một thành phần có thể cần mô tả ở hai góc độ. Cơ sở dữ liệu là thành phần của kiến trúc ứng dụng, đồng thời năng lực vận hành cơ sở dữ liệu là phụ thuộc vào nhóm nền tảng. Nên liên kết hai góc nhìn, tránh ghi thành hai mục rời rạc rồi bỏ sót trách nhiệm ở giữa.
+One component may need to be described from two angles. The database is a component of the application architecture, while database operational capability is a dependency on the platform team. Link both views to avoid recording two disconnected entries and dropping responsibilities in between.
 
-### Sơ đồ bối cảnh minh họa
+### Illustrative Context Diagram
 
 ```mermaid
 flowchart LR
-    U[Người dùng]
-    I[Nhà cung cấp danh tính]
-    P[Nhà cung cấp thanh toán]
-    N[Dịch vụ thông báo]
-    L[Kho kiểm toán]
-    K[Dịch vụ quản lý khóa]
-    B[Dịch vụ sao lưu và phục hồi]
+    U[Users]
+    I[Identity provider]
+    P[Payment provider]
+    N[Notification service]
+    L[Audit store]
+    K[Key management service]
+    B[Backup and recovery service]
 
-    subgraph APP[Ranh giới ứng dụng hóa đơn]
-        A[API và xử lý nghiệp vụ]
-        D[Dữ liệu hóa đơn]
+    subgraph APP[Invoice application boundary]
+        A[API and business processing]
+        D[Invoice data]
         A --> D
     end
 
-    U -->|Yêu cầu API| A
-    I -->|Thông tin danh tính và khóa xác minh| A
-    A -->|Lệnh thanh toán| P
-    P -->|Webhook trạng thái| A
-    A -->|Yêu cầu gửi thông báo| N
-    A -->|Sự kiện đã chọn trường| L
-    A -->|Yêu cầu sử dụng khóa| K
-    D -->|Dữ liệu sao lưu| B
-    B -->|Dữ liệu phục hồi| D
+    U -->|API requests| A
+    I -->|Identity claims and verification keys| A
+    A -->|Payment command| P
+    P -->|Status webhook| A
+    A -->|Notification send request| N
+    A -->|Selected-field events| L
+    A -->|Key usage request| K
+    D -->|Backup data| B
+    B -->|Recovery data| D
 ```
 
-Sơ đồ tập trung vào tương tác logic. Nó chưa thể hiện đầy đủ đường cấp thông tin xác thực, DNS, thời gian, mạng hoặc chuỗi cung ứng phần mềm. Những phần đó cần được bổ sung khi xác định phụ thuộc theo từng giai đoạn hoạt động.
+The diagram focuses on logical interactions. It does not yet fully represent credential issuance paths, DNS, time, networking, or the software supply chain. Those items must be added when identifying dependencies across operational phases.
 
-## 4. Các nhóm phụ thuộc dễ bị bỏ sót
+## 4. Commonly Overlooked Dependency Categories
 
-### 4.1. Phụ thuộc khi hệ thống đang phục vụ
+### 4.1. Runtime Serving Dependencies
 
-| Nhóm | Ví dụ | Điều cần làm rõ về bảo mật |
+| Category | Examples | Security Clarifications Needed |
 | --- | --- | --- |
-| Danh tính và quyền | Nhà cung cấp danh tính, dịch vụ chính sách quyền | Thông tin nào được tin, phạm vi sử dụng và hiệu lực thu hồi |
-| Nghiệp vụ | Thanh toán, tra cứu khách hàng, ký tài liệu | Quyết định nào được ủy quyền, dữ liệu nào phải đối chiếu |
-| Dữ liệu và lưu trữ | Cơ sở dữ liệu quản lý, kho đối tượng, hàng đợi | Quyền truy cập, cách ly tenant, lưu giữ, mã hóa |
-| Truyền thông | Email, SMS, thông báo đẩy | Dữ liệu gửi ra, người nhận, chống lạm dụng |
-| Nền tảng | DNS, mạng, đồng hồ, chứng thư, quản lý khóa | Định danh đích, thời hạn, phụ thuộc khi khởi động hoặc xác minh |
-| Quan sát | Thu thập log, tracing, giám sát lỗi | Dữ liệu nhạy cảm, quyền truy xuất, tính toàn vẹn và độ đầy đủ |
+| Identity and authorization | Identity provider, policy decision service | Which assertions are trusted, usage scope, and revocation validity |
+| Business | Payments, customer lookup, document signing | Which decisions are delegated, which data must be reconciled |
+| Data and storage | Managed databases, object stores, queues | Access permissions, tenant isolation, retention, encryption |
+| Communications | Email, SMS, push notifications | Outbound data, recipients, abuse prevention |
+| Platform | DNS, network, clock, certificates, key management | Target identity, expiration, dependencies at startup or verification |
+| Observability | Log collection, tracing, error monitoring | Sensitive data, retrieval permissions, integrity, and completeness |
 
-Nền tảng thời gian có thể ảnh hưởng tới kiểm tra hết hạn và thứ tự sự kiện. DNS có thể ảnh hưởng tới đích kết nối. Không cần tạo một mục riêng cho mọi chi tiết, nhưng cần nhận diện khi một năng lực nền là giả định quan trọng của yêu cầu bảo mật.
+The time platform can affect expiration checks and event ordering. DNS can affect connection destinations. There is no need for a separate entry for every detail, yet a foundational capability must be identified whenever it is a critical assumption of a security requirement.
 
-### 4.2. Phụ thuộc khi xây dựng và phát hành
+### 4.2. Build and Release Dependencies
 
-Ứng dụng có thể không gọi một kho gói khi phục vụ người dùng, nhưng mã chạy trong sản xuất đã được tạo từ nội dung của kho đó.
+An application might never call a package repository while serving users, yet code running in production was built from that repository's contents.
 
-Các phụ thuộc thường gặp:
+Common dependencies:
 
-- Kho mã nguồn và nền tảng kiểm soát truy cập mã.
-- Thư viện, gói phần mềm, ảnh nền và kho chứa chúng.
-- Công cụ xây dựng, plugin và các bước trong quy trình CI/CD.
-- Dịch vụ ký hoặc xác minh nguồn gốc bản phát hành.
-- Kho lưu trữ artifact dùng để triển khai.
+- Source code repositories and code access-control platforms.
+- Libraries, software packages, base images, and registries hosting them.
+- Build tools, plugins, and steps in CI/CD workflows.
+- Services signing or verifying release provenance.
+- Artifact repositories used for deployment.
 
-**Artifact** ở đây là sản phẩm được tạo để phát hành, chẳng hạn gói ứng dụng hoặc ảnh container.
+An **artifact** here is a deliverable produced for release, such as an application package or container image.
 
-Rủi ro không chỉ là “không tải được thư viện”, mà còn là “triển khai nội dung không đúng với nguồn đã được chấp thuận”. Vì vậy, danh mục chỉ có các API gọi lúc chạy là chưa đủ cho phạm vi bao gồm vòng đời phát triển.
+The risk is not only “unable to download a library,” but also “deploying content that does not match an approved source.” Therefore, a catalog listing only runtime APIs is insufficient when scope includes the development lifecycle.
 
-### 4.3. Phụ thuộc vận hành và phục hồi
+### 4.3. Operational and Recovery Dependencies
 
-Một hệ thống có thể tiếp tục phục vụ khi kho sao lưu tạm thời gián đoạn, nhưng không thể phục hồi nếu mất kho dữ liệu chính.
+A system may keep serving during a temporary outage of the backup store, yet cannot recover if it loses the primary data store.
 
-Cần xét:
+Consider:
 
-- Quyền và tài khoản dùng khi xử lý sự cố.
-- Nguồn khóa và bí mật cần để đọc bản sao lưu.
-- Dịch vụ DNS, danh tính hoặc hạ tầng cần khi dựng lại.
-- Quy trình hỗ trợ và đầu mối của nhà cung cấp.
-- Nơi lưu cấu hình và tài liệu phục hồi.
-- Hệ thống tiếp nhận cảnh báo và người có trách nhiệm xử lý.
+- Permissions and accounts used during incident response.
+- Source of keys and secrets needed to read backups.
+- DNS, identity, or infrastructure services needed during rebuild.
+- Vendor support procedures and focal points.
+- Storage locations for configurations and recovery runbooks.
+- Alerting systems and responsible responders.
 
-Các phụ thuộc chỉ xuất hiện khi sự cố xảy ra vẫn thuộc phạm vi bảo mật nếu mục tiêu bao gồm khả năng phục hồi.
+Dependencies appearing only during incidents still belong in security scope if objectives include recoverability.
 
-### 4.4. Phụ thuộc trực tiếp và gián tiếp
+### 4.4. Direct and Transitive Dependencies
 
-**Trực tiếp:** ứng dụng gọi một API thanh toán.
+**Direct:** the application calls a payment API.
 
-**Gián tiếp:** SDK thanh toán kéo theo thư viện khác, hoặc nhà cung cấp sử dụng một dịch vụ con để xử lý dữ liệu.
+**Transitive:** the payment SDK pulls in other libraries, or the provider uses a sub-processor to process data.
 
-Không phải phụ thuộc gián tiếp nào cũng có thể được khảo sát tới cùng. Cần xác định độ sâu có ý nghĩa:
+Not every transitive dependency can be surveyed to the very end. Define meaningful depth:
 
-- Phụ thuộc nào có quyền thực thi mã hoặc truy cập bí mật?
-- Phụ thuộc nào nhận dữ liệu nhạy cảm?
-- Phụ thuộc nào có thể làm sai quyết định bảo mật hoặc nghiệp vụ?
-- Phụ thuộc nào tạo điểm lỗi chung cho nhiều dịch vụ?
-- Phần nào chưa có thông tin và ai chịu trách nhiệm xác minh?
+- Which dependencies can execute code or access secrets?
+- Which dependencies receive sensitive data?
+- Which dependencies can distort security or business decisions?
+- Which dependencies create a common point of failure across multiple services?
+- Which parts lack information and who is responsible for verifying them?
 
-Một khoảng chưa biết phải được ghi nhận là khoảng chưa biết. Không biến việc thiếu thông tin thành giả định “đã an toàn”.
+An unknown gap must be recorded as an unknown gap. Never turn missing information into an assumption that it is “already safe.”
 
-## 5. Quy trình nhận diện theo luồng nghiệp vụ và vòng đời
+## 5. Process for Identifying Dependencies by Business Flow and Lifecycle
 
-### Bước 1: Chọn một hành trình cụ thể
+### Step 1: Pick a Concrete Journey
 
-Ví dụ: “người dùng phê duyệt và thanh toán hóa đơn”.
+For example: “user approves and pays an invoice.”
 
-Liệt kê tài sản cần bảo vệ: nội dung hóa đơn, quyền phê duyệt, lệnh thanh toán, thông tin xác thực và dấu vết kiểm toán. Đặt câu hỏi từ lúc người dùng bắt đầu đến khi tác động cuối cùng được ghi nhận.
+List assets to protect: invoice contents, approval permissions, payment commands, credentials, and audit trails. Ask questions from the moment the user starts until the final effect is recorded.
 
-Cách này giúp tìm phụ thuộc theo vai trò thực tế, thay vì chỉ tìm tên sản phẩm trong một sơ đồ hạ tầng.
+This identifies dependencies by actual role rather than only looking up product names in an infrastructure diagram.
 
-### Bước 2: Theo dõi dữ liệu và quyết định qua từng bước
+### Step 2: Track Data and Decisions Across Each Step
 
-Với mỗi bước, xác định:
+At each step, determine:
 
-- Ai cung cấp đầu vào?
-- Thành phần nào xác minh danh tính và quyền?
-- Dữ liệu nào được gửi đi hoặc được lưu ngoài ranh giới?
-- Kết quả nào được dùng để thay đổi trạng thái nghiệp vụ?
-- Bí mật hoặc khóa nào được dùng?
-- Sự kiện nào được ghi để đối chiếu sau này?
+- Who supplies the input?
+- Which component verifies identity and permissions?
+- Which data is sent out or stored outside the boundary?
+- Which result is used to alter business state?
+- Which secrets or keys are used?
+- Which events are recorded for later reconciliation?
 
-Một kết quả từ bên ngoài có thể chỉ là dữ liệu tham khảo, hoặc có thể được dùng như bằng chứng cho một quyết định quan trọng. Hai vai trò cần mức bảo vệ khác nhau.
+An external result might be merely reference data, or it might be used as evidence for a critical decision. The two roles require different levels of protection.
 
-### Bước 3: Tìm cả kết nối đi ra và tương tác đi vào
+### Step 3: Find Both Outbound Connections and Inbound Interactions
 
-Đừng chỉ tìm các lệnh HTTP mà ứng dụng chủ động gửi.
+Do not look solely for HTTP calls actively initiated by the application.
 
-Cần xét webhook, thông điệp hàng đợi, tệp nhập, lịch đồng bộ, công cụ quản trị, mã JavaScript bên thứ ba chạy trong trình duyệt và liên kết tải dữ liệu.
+Examine webhooks, queue messages, imported files, sync schedules, admin tools, third-party JavaScript running in browsers, and data download links.
 
-Một webhook thanh toán có thể tạo tác động nghiệp vụ dù kết nối mạng được khởi tạo từ phía nhà cung cấp. Đây vẫn là tương tác với một external dependency quan trọng.
+A payment webhook can create business impact even though the network connection is initiated by the provider. That is still an interaction with a critical external dependency.
 
-### Bước 4: Mở rộng sang khởi động, xây dựng và phục hồi
+### Step 4: Expand to Startup, Build, and Recovery
 
-Hỏi thêm:
+Ask further:
 
-- Khi ứng dụng khởi động mới, nó cần đọc khóa, bí mật hoặc cấu hình từ đâu?
-- Khi phát hành, mã và công cụ đến từ nguồn nào?
-- Khi thành phần xác minh danh tính không còn liên lạc được, điều gì thay đổi?
-- Khi phục hồi từ bản sao lưu, có cần một tài khoản hoặc khóa đã mất cùng hệ thống chính không?
+- When the application starts fresh, where must it read keys, secrets, or configuration from?
+- During release, where do code and tools come from?
+- When the identity verification component becomes unreachable, what changes?
+- When recovering from backups, is an account or key required that was lost alongside the primary system?
 
-Một phụ thuộc không được gọi thường xuyên vẫn có thể quyết định việc hệ thống có hoạt động an toàn hay không.
+A dependency not invoked frequently can still determine whether the system operates securely.
 
-### Bước 5: Phân biệt bằng chứng và giả định
+### Step 5: Separate Evidence from Assumptions
 
-Trong một dự án thực, nguồn bằng chứng có thể gồm tài liệu kiến trúc, hợp đồng giao diện, cấu hình triển khai, danh mục thư viện, dữ liệu kết nối đã được thu thập hợp lệ và trao đổi với chủ sở hữu hệ thống.
+In a real project, evidence sources may include architecture documents, interface contracts, deployment configurations, dependency manifests, legitimately collected connection telemetry, and discussions with system owners.
 
-Những nguồn này bổ sung cho nhau:
+These sources complement one another:
 
-| Nguồn | Có thể cho biết | Giới hạn |
+| Source | What It Can Show | Limitations |
 | --- | --- | --- |
-| Sơ đồ kiến trúc | Thành phần dự kiến và luồng chính | Có thể thiếu tích hợp mới hoặc đường vận hành |
-| Cấu hình và mã tích hợp | Đích kết nối, thư viện, cách dùng | Có thể có nhánh chưa dùng hoặc cấu hình khác giữa môi trường |
-| Quan sát vận hành | Tương tác thực sự xuất hiện trong thời gian quan sát | Không chắc thấy luồng hiếm, phục hồi hoặc chức năng chưa được kích hoạt |
-| Hợp đồng và đầu mối | Trách nhiệm, khả năng hỗ trợ, nghĩa vụ dữ liệu | Không tự chứng minh triển khai thực tế đã đáp ứng |
+| Architecture diagrams | Intended components and primary flows | May omit recent integrations or operational paths |
+| Configuration and integration code | Connection targets, libraries, usage patterns | May contain unused branches or differ across environments |
+| Operational observation | Interactions that actually appeared during observation | May miss rare flows, recovery, or unactivated features |
+| Contracts and focal points | Responsibilities, support capability, data obligations | Do not by themselves prove actual deployment complies |
 
-Danh sách trên mô tả cách làm khi được khảo sát một hệ thống. Không có nghĩa chỉ một nguồn hoặc chỉ một lần quan sát là đủ để kết luận danh mục hoàn chỉnh.
+The list above describes how to work when surveying a system. It does not mean a single source or a single observation suffices to conclude the catalog is complete.
 
-### Bước 6: Gán chủ sở hữu và ưu tiên làm rõ
+### Step 6: Assign Owners and Prioritize Clarification
 
-Mỗi dependency cần người biết nó phục vụ việc gì và người chịu trách nhiệm theo dõi nghĩa vụ tương ứng.
+Every dependency needs someone who knows what it serves and someone accountable for tracking its corresponding obligations.
 
-Ưu tiên làm rõ phụ thuộc có ảnh hưởng tới quyền truy cập, tiền, dữ liệu nhạy cảm, thực thi mã, khóa hoặc phục hồi. Mức ưu tiên phải dựa trên tác động và khả năng xảy ra trong bối cảnh, không chỉ dựa trên việc nhà cung cấp nổi tiếng hay ít nổi tiếng.
+Prioritize clarifying dependencies that affect access permissions, money, sensitive data, code execution, keys, or recovery. Priority must reflect impact and likelihood in context, not merely how well-known or obscure a vendor is.
 
-### Bước 7: Liên kết với yêu cầu và kiểm chứng
+### Step 7: Link to Requirements and Verification
 
-Nếu nhận diện được một rủi ro nhưng chưa có nghĩa vụ cụ thể, danh mục vẫn chưa hoàn thành vai trò thiết kế bảo mật.
+If a risk is identified without concrete obligations, the catalog has not yet fulfilled its security design role.
 
-Ví dụ:
+For example:
 
-- Có nhà cung cấp danh tính → cần đặc tả điều kiện chấp nhận thông tin danh tính.
-- Có webhook → cần đặc tả xác thực nguồn, đối chiếu nội dung và chống xử lý lặp.
-- Có kho log bên ngoài → cần đặc tả dữ liệu được phép gửi và quyền truy xuất.
-- Có dịch vụ khóa → cần đặc tả quyền dùng khóa và hành vi khi không truy cập được khóa.
-- Có bản sao lưu → cần đặc tả điều kiện phục hồi gồm cả quyền và khóa.
+- Identity provider present → specify conditions for accepting identity assertions.
+- Webhooks present → specify source authentication, content reconciliation, and replay/duplicate prevention.
+- External log store present → specify allowed outbound data and retrieval permissions.
+- Key service present → specify key usage permissions and behavior when keys are unreachable.
+- Backups present → specify recovery conditions including permissions and keys.
 
-## 6. Ghi gì trong một hồ sơ dependency?
+## 6. What to Record in a Dependency Profile?
 
-Một hồ sơ đủ dùng có thể có các trường sau:
+A sufficient profile can include these fields:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 | --- | --- |
-| Mã và tên | Định danh ổn định để liên kết với rủi ro và yêu cầu |
-| Vai trò | Chức năng hoặc thuộc tính bảo vệ mà hệ thống dựa vào |
-| Giai đoạn sử dụng | Xây dựng, triển khai, khởi động, phục vụ, vận hành, phục hồi |
-| Chủ sở hữu | Bên cung cấp, đầu mối tích hợp, bên chịu trách nhiệm trong nội bộ |
-| Giao diện và chiều tương tác | API, webhook, hàng đợi, tệp, thư viện; đi vào hoặc đi ra |
-| Dữ liệu | Trường dữ liệu, phân loại nhạy cảm, tenant liên quan, nơi lưu tiếp |
-| Danh tính và quyền | Danh tính máy, bí mật, quyền được cấp, phạm vi ủy quyền |
-| Phạm vi tin cậy | Kết quả nào được sử dụng và kết quả nào vẫn cần kiểm tra |
-| Điều kiện vận hành | Giới hạn, độ trễ, phiên bản, cơ chế thay đổi và mức sẵn sàng cần thiết |
-| Kịch bản lỗi | Không phản hồi, phản hồi muộn, dữ liệu sai, bị xâm phạm, thay đổi giao diện |
-| Hành vi ứng dụng | Từ chối, chờ, thử lại, xếp hàng hoặc phục vụ phần chức năng xác định |
-| Yêu cầu và bằng chứng | Mã yêu cầu, tiêu chí chấp nhận, phép kiểm chứng dự kiến |
-| Khoảng chưa biết | Thông tin thiếu, người xác minh và thời điểm cần chốt |
+| ID and name | Stable identifier to link with risks and requirements |
+| Role | Function or protection property the system relies upon |
+| Usage phase | Build, deploy, startup, serving, operations, recovery |
+| Owner | Provider party, integration focal point, internal accountable party |
+| Interface and direction | API, webhook, queue, file, library; inbound or outbound |
+| Data | Data fields, sensitivity classification, affected tenants, downstream storage |
+| Identity and permissions | Machine identity, secrets, granted permissions, delegation scope |
+| Trust scope | Which outputs are relied upon and which still require validation |
+| Operating conditions | Limits, latency, versions, change mechanisms, and required availability |
+| Failure scenarios | Unresponsive, delayed response, bad data, compromise, interface change |
+| Application behavior | Deny, wait, retry, queue, or serve a defined subset of functionality |
+| Requirements and evidence | Requirement IDs, acceptance criteria, planned verification checks |
+| Unknown gaps | Missing information, verifier, and target date to finalize |
 
-Không ghi giá trị bí mật thật vào danh mục. Ghi loại thông tin xác thực, nơi quản lý và trách nhiệm luân chuyển ở mức cần thiết.
+Do not put real secret values in the catalog. Record credential types, management location, and rotation responsibilities at the necessary level of detail.
 
-### Hồ sơ minh họa cho nhà cung cấp thanh toán
+### Illustrative Profile for a Payment Provider
 
 ```text
-Mã: DEP-PAY-01
-Vai trò: Thực hiện giao dịch và thông báo trạng thái thanh toán
-Giai đoạn: Phục vụ và đối soát sau sự cố
-Chiều tương tác:
-  - Ứng dụng gửi lệnh thanh toán
-  - Nhà cung cấp gửi webhook
-  - Ứng dụng tra cứu trạng thái khi kết quả chưa xác định
+ID: DEP-PAY-01
+Role: Execute transactions and notify payment status
+Phase: Serving and post-incident reconciliation
+Interaction direction:
+  - Application sends payment commands
+  - Provider sends webhooks
+  - Application queries status when outcome is indeterminate
 
-Dữ liệu:
-  - Mã giao dịch nội bộ
-  - Số tiền, đơn vị tiền tệ
-  - Tham chiếu do nhà cung cấp cấp
-  - Chỉ các trường đã được chấp thuận cho mục đích thanh toán
+Data:
+  - Internal transaction ID
+  - Amount, currency
+  - Provider-issued reference
+  - Only fields approved for payment purposes
 
-Quyền:
-  - Danh tính máy chỉ được dùng cho tài khoản và chức năng cần thiết
-  - Webhook không được coi là một quyền phê duyệt hóa đơn
+Permissions:
+  - Machine identity usable only for necessary accounts and functions
+  - Webhooks must not be treated as invoice approval permission
 
-Rủi ro:
-  - Timeout nhưng giao dịch đã được thực hiện
-  - Webhook giả, gửi lại hoặc sai thứ tự
-  - Giao dịch hợp lệ nhưng thuộc sai tài khoản hoặc sai hóa đơn
+Risks:
+  - Timeout even though transaction was executed
+  - Forged, replayed, or out-of-order webhooks
+  - Valid transaction belonging to wrong account or wrong invoice
 
-Yêu cầu liên kết:
-  - SR-PAY-01: Kiểm tra nguồn và ràng buộc nghiệp vụ
-  - SR-PAY-02: Không tạo tác động trùng khi thử lại hoặc nhận lại
-  - SR-PAY-03: Giữ và đối soát trạng thái chưa xác định
+Linked requirements:
+  - SR-PAY-01: Verify source and business constraints
+  - SR-PAY-02: Do not create duplicate effects on retry or re-delivery
+  - SR-PAY-03: Preserve and reconcile indeterminate status
 
-Khoảng chưa biết:
-  - Cam kết xử lý khóa chống lặp và thời gian lưu khóa của nhà cung cấp
-  - Quy trình đổi thông tin xác thực webhook
+Unknown gaps:
+  - Provider's idempotency key guarantees and retention duration
+  - Webhook credential rotation procedure
 ```
 
-Hồ sơ không thay thế đặc tả yêu cầu. Nó cung cấp bối cảnh để các yêu cầu không bị viết dựa trên giả định ngầm.
+The profile does not replace the requirements specification. It provides context so requirements are not written on implicit assumptions.
 
-## 7. Phân tích rủi ro tại mỗi ranh giới phụ thuộc
+## 7. Analyzing Risks at Each Dependency Boundary
 
-Với từng dependency, có thể dùng các câu hỏi sau để chuyển từ danh mục sang mô hình đe dọa.
+For each dependency, use these questions to transition from the catalog to the threat model.
 
-### 7.1. Nếu không truy cập được thì điều gì bị ảnh hưởng?
+### 7.1. If Unreachable, What Is Affected?
 
-Phân biệt:
+Distinguish:
 
-- Không thể thực hiện chức năng nghiệp vụ.
-- Không thể xác thực một phiên mới.
-- Không thể đánh giá quyền cho thao tác nhạy cảm.
-- Không thể ghi dấu vết theo nghĩa vụ kiểm toán.
-- Không thể giải mã hoặc phục hồi dữ liệu.
+- Unable to perform a business function.
+- Unable to authenticate a new session.
+- Unable to evaluate permissions for a sensitive action.
+- Unable to record trails per audit obligations.
+- Unable to decrypt or restore data.
 
-Mỗi tình huống cần hành vi riêng. Kho thông báo gián đoạn không nhất thiết phải làm ngừng mọi thao tác đọc hóa đơn. Nhưng không có quyết định quyền hợp lệ thì API không được tự bỏ bước phân quyền để tiếp tục phục vụ.
+Each situation needs its own behavior. A notification service outage need not halt all invoice reads. Without a valid authorization decision, however, the API must not skip the authorization step just to keep serving.
 
-### 7.2. Nếu dữ liệu trả về sai hoặc bị thao túng thì sao?
+### 7.2. What If Returned Data Is Wrong or Tampered?
 
-“HTTP thành công” không đồng nghĩa “nội dung đủ điều kiện tạo tác động”.
+“HTTP success” does not equate to “content qualifies to trigger side effects.”
 
-Cần kiểm tra theo ngữ nghĩa:
+Validate semantically:
 
-- Kết quả thuộc đúng người dùng, tenant và đối tượng không?
-- Số tiền và đơn vị tiền tệ khớp giao dịch dự kiến không?
-- Trạng thái mới có hợp lệ so với trạng thái hiện tại không?
-- Dữ liệu đã cũ, trùng hoặc sai thứ tự có làm mở lại một thao tác đã kết thúc không?
-- Giá trị hoặc liên kết trong phản hồi có bị dùng để gọi một đích chưa được chấp thuận không?
+- Does the result belong to the rightful user, tenant, and object?
+- Do amount and currency match the intended transaction?
+- Is the new status valid relative to the current state?
+- Could stale, duplicate, or out-of-order data reopen a completed operation?
+- Could values or links in the response be used to call an unapproved destination?
 
-Định dạng hợp lệ là một điều kiện cần ở nhiều giao diện, nhưng không thay thế kiểm tra nghiệp vụ và quyền.
+Valid formatting is a necessary condition at many interfaces, yet does not replace business and permission checks.
 
-### 7.3. Nếu thông tin xác thực bị lộ thì phạm vi tác động là gì?
+### 7.3. If Credentials Leak, What Is the Blast Radius?
 
-Một khóa máy dùng chung cho mọi tenant và mọi thao tác có thể làm tăng phạm vi ảnh hưởng khi bị lộ.
+A single machine key shared across all tenants and all operations increases blast radius if exposed.
 
-Cần xác định quyền tối thiểu cần thiết, môi trường được phép dùng, nơi lưu bí mật, cách luân chuyển và khả năng thu hồi. Không đưa bí mật vào mã nguồn, hồ sơ dependency hoặc dữ liệu log.
+Define least privilege needed, permitted environments, secret storage, rotation, and revocation capabilities. Keep secrets out of source code, dependency profiles, and logs.
 
-Quyền gọi API nhà cung cấp cũng khác với quyền nghiệp vụ của người dùng. Máy chủ có khả năng thanh toán không có nghĩa mọi người dùng đều được yêu cầu nó thanh toán.
+Permission to call a provider's API also differs from a user's business permission. The server having payment capability does not mean every user is authorized to tell it to pay.
 
-### 7.4. Nếu nhà cung cấp hoặc chuỗi cung ứng bị xâm phạm thì sao?
+### 7.4. What If the Provider or Supply Chain Is Compromised?
 
-Cần xét khả năng:
+Consider the possibilities:
 
-- Mã thư viện chạy với quyền của ứng dụng.
-- Dữ liệu bị đọc hoặc gửi sang một bên khác.
-- Phản hồi có xác thực từ một bên đã bị xâm phạm nhưng chứa nội dung sai.
-- Thông tin xác thực tích hợp bị sử dụng ngoài mục đích.
-- Bản phát hành mới thay đổi hành vi hoặc quyền truy cập.
+- Library code runs with the application's privileges.
+- Data is read or sent to another party.
+- Authenticated responses arrive from a compromised party containing bad content.
+- Integration credentials are used beyond their intended purpose.
+- A new release alters behavior or access permissions.
 
-Biện pháp xác thực nguồn giúp biết bên nào gửi thông điệp; nó không bảo đảm mọi thông điệp từ bên đó đều đúng về nghiệp vụ. Phải giới hạn phạm vi tin cậy và tác động được phép.
+Source authentication establishes which party sent a message; it does not guarantee every message from that party is business-valid. Limit trust scope and permitted impact.
 
-### 7.5. Nếu phụ thuộc thay đổi hoặc chấm dứt thì sao?
+### 7.5. What If the Dependency Changes or Terminates?
 
-Một dependency có thể đổi giao diện, khóa, định dạng, vùng lưu dữ liệu hoặc mức hỗ trợ.
+A dependency may change interfaces, keys, formats, data storage regions, or support levels.
 
-Cần làm rõ cơ chế thông báo thay đổi, kiểm thử tương thích, thời hạn hỗ trợ và khả năng xuất dữ liệu hoặc chuyển đổi nếu nghiệp vụ cần. Những điểm này trở thành yêu cầu khi ảnh hưởng tới mục tiêu bảo vệ hoặc khả năng duy trì dịch vụ.
+Clarify change notification mechanisms, compatibility testing, support timelines, and data export or migration capabilities if business requires them. These become requirements when they affect protection objectives or service continuity.
 
-## 8. Từ dependency đến yêu cầu bảo mật có thể kiểm chứng
+## 8. From Dependencies to Verifiable Security Requirements
 
-Một mẫu lập luận hữu ích:
+A useful reasoning pattern:
 
-> Do hệ thống phụ thuộc vào **X** để thực hiện **Y**, tình huống **Z** có thể ảnh hưởng tới **tài sản A**. Vì vậy hệ thống hoặc bên chịu trách nhiệm phải đáp ứng **nghĩa vụ B**, được kiểm chứng bằng **bằng chứng C**.
+> Because the system depends on **X** to perform **Y**, scenario **Z** can affect **asset A**. Therefore the system or responsible party must satisfy **obligation B**, verified by **evidence C**.
 
-Không phải mỗi dependency chỉ có một yêu cầu. Một nhà cung cấp có thể cần các yêu cầu riêng về danh tính, quyền, dữ liệu, logging và phục hồi.
+Not every dependency has just one requirement. A single provider may need separate requirements for identity, authorization, data, logging, and recovery.
 
-### 8.1. Nhà cung cấp danh tính: giới hạn thông tin được tin
+### 8.1. Identity Provider: Bounding What Is Trusted
 
-**Rủi ro:** ứng dụng chấp nhận thông tin xác thực sai đích, sai nguồn hoặc không còn hiệu lực; hoặc dùng thông tin danh tính để suy ra quyền quá rộng.
+**Risk:** The application accepts credentials with wrong audience, wrong issuer, or expired validity; or uses identity claims to infer overly broad permissions.
 
-**SR-ID-01 — Điều kiện chấp nhận danh tính**
+**SR-ID-01 — Conditions for Accepting Identity**
 
-Ứng dụng chỉ được xây dựng ngữ cảnh người dùng từ thông tin xác thực đáp ứng đầy đủ các điều kiện của giao thức đã chọn: nguồn phát hành được chấp thuận, đích sử dụng phù hợp, hiệu lực thời gian và tính xác thực theo cấu hình tin cậy.
+The application shall construct a user context only from authentication credentials meeting all conditions of the chosen protocol: approved issuer, proper intended audience, time validity, and authenticity per trusted configuration.
 
-Với cơ chế token có chữ ký, chỉ kiểm tra chữ ký là chưa đủ. Cần kiểm tra các ràng buộc liên quan như bên phát hành, bên nhận và thời hạn theo thiết kế. Nguồn khóa xác minh cũng phải được xác định từ cấu hình tin cậy, không tùy ý lấy theo dữ liệu không tin cậy trong token.
+With signed tokens, checking only the signature is insufficient. Validate relevant constraints such as issuer, audience, and lifetime per design. Verification key sources must also come from trusted configuration, never fetched arbitrarily from untrusted data inside the token.
 
-**SR-ID-02 — Tách danh tính và quyền nghiệp vụ**
+**SR-ID-02 — Separating Identity and Business Permissions**
 
-Thông tin tenant và vai trò chỉ được sử dụng theo chính sách ánh xạ đã xác định. Trước khi đọc hoặc phê duyệt hóa đơn, ứng dụng phải kiểm tra quyền trên đúng hành động và đối tượng.
+Tenant and role claims shall be used solely according to defined mapping policies. Before reading or approving an invoice, the application shall check permissions on the exact action and object.
 
-**Kiểm chứng dự kiến:**
+**Planned Verification:**
 
-- Thông tin đúng nguồn và đúng đích được xử lý theo chính sách.
-- Sai nguồn, sai đích, hết hạn hoặc không xác minh được phải bị từ chối.
-- Chủ thể đã xác thực nhưng không có quyền trên hóa đơn không tạo được tác động.
-- Tình huống đổi khóa hoặc mất kết nối được thử theo chính sách đã đặc tả.
+- Credentials with valid issuer and audience are handled per policy.
+- Wrong issuer, wrong audience, expired, or unverifiable credentials are rejected.
+- Authenticated principals lacking permission on the invoice produce no effect.
+- Key rotation or connectivity loss scenarios are tested per specified policy.
 
-Việc nhà cung cấp danh tính tạm thời không truy cập được không có một cách xử lý chung cho mọi kiến trúc. Có hệ thống vẫn xác minh được token bằng khóa đã lưu hợp lệ; hệ thống khác cần kiểm tra trực tuyến. Phải quy định độ cũ, điều kiện sử dụng dữ liệu đã lưu và giới hạn thu hồi phù hợp, thay vì mặc định chấp nhận mọi phiên hoặc từ chối mọi chức năng.
+Temporary unreachability of the identity provider has no one-size-fits-all handling across architectures. One system can still validate tokens using validly cached keys; another requires online checks. Specify staleness bounds, conditions for using cached data, and appropriate revocation limits rather than blindly accepting every session or denying every feature.
 
-### 8.2. Nhà cung cấp thanh toán: xác thực nguồn và đối chiếu tác động
+### 8.2. Payment Provider: Source Authentication and Impact Reconciliation
 
-**Rủi ro:** webhook giả hoặc bị gửi lại làm hóa đơn đổi trạng thái; kết quả hợp lệ nhưng thuộc giao dịch khác; timeout dẫn tới thanh toán trùng.
+**Risk:** Forged or replayed webhooks alter invoice state; valid results belong to another transaction; timeouts lead to duplicate payments.
 
-**SR-PAY-01 — Điều kiện cập nhật trạng thái**
+**SR-PAY-01 — Conditions for Updating Status**
 
-Trước khi cập nhật trạng thái thanh toán, ứng dụng phải xác thực thông điệp bằng cơ chế nhà cung cấp hỗ trợ và đã được chấp thuận, đồng thời đối chiếu tài khoản nhận, tham chiếu giao dịch, hóa đơn, số tiền, đơn vị tiền tệ và chuyển trạng thái được phép.
+Before updating payment status, the application shall authenticate the message using an approved provider-supported mechanism and reconcile receiving account, transaction reference, invoice, amount, currency, and permitted state transitions.
 
-Nguồn thông điệp được xác thực không tự cấp quyền phê duyệt hóa đơn và không cho phép sửa nội dung hóa đơn tùy ý.
+An authenticated message source does not grant permission to approve invoices and does not allow arbitrary modification of invoice contents.
 
-**SR-PAY-02 — Không tạo tác động trùng**
+**SR-PAY-02 — No Duplicate Effects**
 
-Việc nhận lại thông điệp hoặc gửi lại yêu cầu cho cùng một giao dịch nghiệp vụ không được tạo thêm tác động thanh toán hoặc ghi nhận thanh toán trùng trong phạm vi hệ thống chịu trách nhiệm.
+Re-receiving messages or retrying requests for the same business transaction shall not create additional payment actions or duplicate payment records within the system's scope of responsibility.
 
-Yêu cầu này có thể cần khóa chống lặp được quản lý bền vững, ràng buộc nhất quán trong ứng dụng và cam kết xử lý của nhà cung cấp. Không chỉ thêm một header rồi giả định mọi tình huống đều được giải quyết.
+This requirement may need persistently managed idempotency keys, consistency constraints in the application, and provider processing guarantees. Do not just add a header and assume every scenario is solved.
 
-**SR-PAY-03 — Quản lý kết quả chưa xác định**
+**SR-PAY-03 — Managing Indeterminate Outcomes**
 
-Nếu lệnh thanh toán hết thời gian chờ sau khi đã gửi, ứng dụng phải giữ được trạng thái chưa xác định và thực hiện đối soát theo chính sách trước khi quyết định gửi một giao dịch mới.
+If a payment command times out after dispatch, the application shall preserve an indeterminate state and perform reconciliation per policy before deciding to send a new transaction.
 
-Timeout chỉ cho biết ứng dụng chưa nhận được kết quả trong thời hạn; không chứng minh nhà cung cấp chưa xử lý.
+A timeout indicates only that the application did not receive a result within the limit; it does not prove the provider did not process it.
 
-**Kiểm chứng dự kiến:**
+**Planned Verification:**
 
-- Webhook không xác thực được không làm đổi dữ liệu.
-- Webhook có nguồn hợp lệ nhưng sai số tiền hoặc sai tham chiếu bị từ chối theo chính sách.
-- Gửi lại cùng thông điệp không tạo tác động lặp.
-- Thông điệp sai thứ tự không đưa giao dịch về trạng thái không hợp lệ.
-- Giả lập mất phản hồi sau khi phía cung cấp đã xử lý để kiểm tra đối soát.
+- Unauthenticated webhooks do not alter data.
+- Validly sourced webhooks with mismatched amounts or references are rejected per policy.
+- Re-sending the same message produces no duplicate effect.
+- Out-of-order messages do not transition the transaction into invalid states.
+- Simulate response loss after provider processing to verify reconciliation.
 
-Các phép thử nên dùng môi trường và dữ liệu thử phù hợp, với khả năng mô phỏng các trạng thái cần kiểm chứng.
+Tests should use appropriate test environments and test data, with the ability to simulate required verification states.
 
-### 8.3. Kho log bên ngoài: xác định dữ liệu được phép rời hệ thống
+### 8.3. External Log Store: Defining Data Permitted to Leave the System
 
-**Rủi ro:** log chứa token, thông tin thanh toán hoặc dữ liệu hóa đơn vượt nhu cầu; người có quyền đọc log có phạm vi dữ liệu quá rộng.
+**Risk:** Logs contain tokens, payment details, or invoice data beyond need; people authorized to read logs have an overly broad data scope.
 
-**SR-LOG-01 — Giới hạn dữ liệu gửi đi**
+**SR-LOG-01 — Bounding Outbound Data**
 
-Ứng dụng chỉ được gửi các trường đã được chấp thuận cho từng loại sự kiện tới kho quan sát. Mật khẩu, token truy cập và các bí mật xác thực không được xuất hiện trong nội dung sự kiện, thuộc tính bổ sung hoặc dữ liệu lỗi gửi kèm.
+The application shall send only approved fields per event type to the observability store. Passwords, access tokens, and authentication secrets shall not appear in event payloads, extra attributes, or attached error data.
 
-Cần kiểm tra cả tracing, bản ghi lỗi và thông tin tự động thu thập bởi thư viện tích hợp. Việc mã ứng dụng không chủ động ghi token chưa chứng minh thư viện không ghi request hoặc header.
+Inspect tracing, error records, and data automatically captured by integration libraries. Application code not explicitly logging tokens does not prove a library isn't logging requests or headers.
 
-**SR-LOG-02 — Quyền truy xuất kiểm toán**
+**SR-LOG-02 — Audit Retrieval Permissions**
 
-Quyền đọc và xuất sự kiện kiểm toán phải theo vai trò và phạm vi đã định. Thời gian lưu và xóa phải có nguồn chính sách rõ ràng, áp dụng cho các bản sao nằm trong phạm vi kiểm soát hoặc nghĩa vụ hợp đồng.
+Permissions to read and export audit events shall follow defined roles and scope. Retention and deletion periods must have a clear policy source, applying to copies within control scope or contractual obligations.
 
-**Kiểm chứng dự kiến:** tạo dữ liệu thử chứa bí mật, kích hoạt các loại lỗi, kiểm tra dữ liệu thật sự được gửi và được lưu; thử quyền đọc/xuất bằng các vai trò liên quan.
+**Planned Verification:** Create test data containing secrets, trigger various errors, inspect data actually sent and stored; test read/export permissions across relevant roles.
 
-Một cam kết của nhà cung cấp về bảo mật hạ tầng không thay thế nghĩa vụ của ứng dụng về nội dung dữ liệu gửi ra.
+A provider's infrastructure security commitment does not replace the application's obligation regarding outbound data content.
 
-### 8.4. Quản lý khóa và sao lưu: kiểm tra cả đường phục hồi
+### 8.4. Key Management and Backups: Verifying the Recovery Path
 
-**Rủi ro:** bản sao lưu tồn tại nhưng không có quyền hoặc khóa để giải mã; khôi phục dữ liệu kéo theo quyền cũ đã bị thu hồi.
+**Risk:** Backups exist without permissions or keys to decrypt; restoring data brings back previously revoked permissions.
 
-**SR-REC-01 — Điều kiện phục hồi an toàn**
+**SR-REC-01 — Safe Recovery Conditions**
 
-Quy trình phục hồi phải khôi phục được dữ liệu và cấu hình trong phạm vi, có quyền sử dụng khóa cần thiết, đồng thời xác minh trạng thái quyền trước khi mở lại các thao tác nhạy cảm.
+The recovery procedure shall restore in-scope data and configurations, possess permission to use necessary keys, and verify permission states before reopening sensitive operations.
 
-Nếu đặt RPO và RTO, phải chỉ rõ kịch bản, điểm đo và phụ thuộc sẵn có:
+When setting RPO and RTO, specify scenarios, measurement points, and available dependencies:
 
-- **RPO:** mục tiêu điểm dữ liệu phục hồi, thường biểu diễn mức mất dữ liệu chấp nhận theo thời gian.
-- **RTO:** mục tiêu thời gian khôi phục chức năng trong phạm vi đã xác định.
+- **RPO:** recovery point objective, typically expressing acceptable data loss in terms of time.
+- **RTO:** target time to recover functionality within defined scope.
 
-Không dùng thời gian sao chép tệp để thay thế toàn bộ thời gian phục hồi nghiệp vụ.
+Do not substitute file-copy duration for full business recovery time.
 
-**Kiểm chứng dự kiến:** diễn tập phục hồi với các điều kiện truy cập thực tế đã định, xác minh khóa, dữ liệu, danh tính và quyền; ghi rõ phụ thuộc nào được giả lập hoặc vẫn hoạt động trong phép thử.
+**Planned Verification:** Run recovery drills under defined realistic access conditions, verifying keys, data, identities, and permissions; note which dependencies were simulated or remained live during the test.
 
-### 8.5. Chuỗi cung ứng phần mềm: kiểm soát đầu vào bản phát hành
+### 8.5. Software Supply Chain: Controlling Release Inputs
 
-**Rủi ro:** bản dựng dùng nội dung khác với nội dung được chấp thuận hoặc công cụ xây dựng có quyền truy cập bí mật quá rộng.
+**Risk:** Builds use unapproved content or build tools hold overly broad access to secrets.
 
-**SR-BUILD-01 — Đầu vào phát hành được nhận diện**
+**SR-BUILD-01 — Identifiable Release Inputs**
 
-Quy trình phát hành phải nhận diện được phiên bản và nội dung của các đầu vào nằm trong phạm vi kiểm soát, lấy từ nguồn được chấp thuận và xác minh theo cơ chế tin cậy đã thiết kế.
+The release process shall identify versions and contents of inputs within its control scope, obtain them from approved sources, and verify them using the designed trust mechanism.
 
-Một giá trị băm chỉ có ích khi giá trị kỳ vọng hoặc nguồn xác nhận của nó được quản lý đáng tin cậy. Tải một gói cùng một giá trị băm từ cùng nguồn chưa được xác thực không tự chứng minh nguồn gốc hợp lệ.
+A hash value is useful only when its expected value or verification source is managed trustworthily. Downloading a package and a hash from the same unverified source does not prove valid origin.
 
-**SR-BUILD-02 — Giới hạn quyền của bước xây dựng**
+**SR-BUILD-02 — Restricting Build Step Privileges**
 
-Các bước và công cụ chỉ được truy cập bí mật và tài nguyên cần cho nhiệm vụ của chúng. Cần phân biệt công việc xử lý mã chưa được tin cậy với công việc được cấp quyền phát hành.
+Steps and tools shall access only secrets and resources required for their tasks. Separate jobs processing untrusted code from jobs granted release privileges.
 
-**Kiểm chứng dự kiến:** đối chiếu đầu vào bản dựng, thử nội dung không khớp hoặc không được chấp thuận, rà soát quyền của từng bước và lưu bằng chứng phù hợp với bản phát hành.
+**Planned Verification:** Reconcile build inputs, test mismatched or unapproved content, review permissions of each step, and retain evidence tied to the release.
 
-## 9. Xác định hành vi khi dependency lỗi
+## 9. Defining Behavior When a Dependency Fails
 
-Có thể lập một bảng cho từng chức năng thay vì dùng một quy tắc cho toàn hệ thống.
+Build a per-function table rather than using one rule for the entire system.
 
-| Dependency gặp lỗi | Điều phải làm rõ | Hành vi minh họa phù hợp với phạm vi |
+| Failing Dependency | What Must Be Clarified | Illustrative Behavior Appropriate to Scope |
 | --- | --- | --- |
-| Dịch vụ đánh giá quyền không phản hồi | Có còn nguồn quyết định hợp lệ nào không? | Không cho phê duyệt khi không xác lập được quyền |
-| Nhà cung cấp thanh toán timeout | Giao dịch đã được nhận chưa? | Giữ trạng thái chưa xác định, đối soát trước khi tạo giao dịch mới |
-| Dịch vụ thông báo gián đoạn | Thông báo có là điều kiện hoàn tất nghiệp vụ không? | Có thể xếp hàng nếu chính sách cho phép và kiểm soát dữ liệu trong hàng |
-| Kho kiểm toán không nhận dữ liệu | Có lưu bền vững sự kiện ở nơi khác không? | Chỉ tiếp tục thao tác khi còn đáp ứng nghĩa vụ kiểm toán đã đặc tả |
-| Dịch vụ khóa không truy cập được | Chức năng nào thực sự cần khóa tại thời điểm này? | Dừng đường cần giải mã nếu không có cách dùng khóa hợp lệ; đánh giá riêng các đường còn lại |
-| Nguồn dữ liệu tham khảo gián đoạn | Dữ liệu cũ được dùng trong bao lâu và cho quyết định nào? | Chỉ dùng trong độ cũ và phạm vi đã được chấp thuận |
+| Authorization service unresponsive | Does any other valid decision source remain? | Disallow approvals when permissions cannot be established |
+| Payment provider times out | Was the transaction received? | Hold indeterminate state; reconcile before creating new transaction |
+| Notification service outage | Is notification a condition for business completion? | May queue if policy permits and data in queue is controlled |
+| Audit store rejects data | Are events persisted durably elsewhere? | Proceed only while specified audit obligations remain met |
+| Key service unreachable | Which functions actually require keys right now? | Halt decryption-dependent paths if no valid key usage exists; evaluate remaining paths separately |
+| Reference data source outage | How long may stale data be used and for which decisions? | Use only within approved staleness and scope |
 
-Các hành vi minh họa phải được điều chỉnh theo yêu cầu thật. “Fail closed” ở một điểm quyết định nhạy cảm không có nghĩa đóng toàn bộ hệ thống trong mọi sự cố. “Phục vụ suy giảm” cũng không có nghĩa tự bỏ nghĩa vụ bảo vệ.
+Illustrative behaviors must be tailored to real requirements. “Fail closed” at a sensitive decision point does not mean shutting down the entire system on every outage. “Degraded service” likewise does not mean dropping protection obligations.
 
-### Thử lại là một quyết định cần kiểm soát
+### Retries Are a Decision Needing Control
 
-Khi thêm retry, cần xác định:
+When adding retries, determine:
 
-- Thao tác có an toàn khi thực hiện lại không?
-- Bên cung cấp có hỗ trợ chống lặp và giữ khóa trong bao lâu?
-- Yêu cầu cũ còn có thể hoàn tất sau khi phía gọi đã bỏ chờ không?
-- Giới hạn số lần và thời gian thử lại là gì?
-- Dữ liệu hoặc bí mật có bị đưa thêm vào log khi thử lại không?
+- Is the operation safe to repeat?
+- Does the provider support idempotency and how long does it retain keys?
+- Can an old request still complete after the caller gives up waiting?
+- What are the retry count and time limits?
+- Does retrying introduce extra data or secrets into logs?
 
-Tăng số lần thử có thể cải thiện khả năng nhận phản hồi trong một số lỗi tạm thời, nhưng cũng có thể làm tăng tải hoặc tạo tác động trùng nếu thiết kế thiếu ràng buộc.
+Increasing retries can improve response rates during transient faults, yet can also amplify load or cause duplicate effects if design lacks constraints.
 
-## 10. Nhìn phụ thuộc như một đồ thị
+## 10. Viewing Dependencies as a Graph
 
-Danh sách riêng lẻ chưa cho thấy điểm lỗi chung và vòng phụ thuộc.
+Flat lists miss single points of failure and dependency cycles.
 
-### 10.1. Điểm lỗi chung
+### 10.1. Common Points of Failure
 
-Giả sử API, hệ thống cảnh báo và công cụ phục hồi đều sử dụng cùng một dịch vụ danh tính. Sự cố danh tính có thể vừa làm gián đoạn nghiệp vụ vừa ngăn người vận hành truy cập công cụ xử lý.
+Suppose the API, alerting system, and recovery tools all rely on the same identity service. An identity outage can simultaneously disrupt business operations and block operators from accessing response tools.
 
-Tương tự, hai đường cung cấp được gọi là “dự phòng” có thể vẫn dùng chung vùng hạ tầng, DNS, khóa hoặc tài khoản. Số lượng nhà cung cấp không tự chứng minh các đường độc lập.
+Similarly, two providers labeled “redundant” may still share the same infrastructure region, DNS, keys, or accounts. Provider count alone does not prove independent paths.
 
-Cần ghi các phụ thuộc chung liên quan tới kịch bản đang bảo vệ và xác minh giả định độc lập ở mức cần thiết.
+Record shared dependencies relevant to protected scenarios and verify independence assumptions as needed.
 
-### 10.2. Vòng phụ thuộc khi phục hồi
+### 10.2. Recovery Dependency Cycles
 
-Ví dụ:
+For example:
 
 ```text
-Muốn truy cập bản sao lưu -> cần tài khoản từ dịch vụ danh tính.
-Muốn phục hồi dịch vụ danh tính -> cần bản sao lưu.
-Muốn giải mã bản sao lưu -> cần khóa chỉ truy cập được qua dịch vụ danh tính.
+To access backups -> need account from identity service.
+To restore identity service -> need backups.
+To decrypt backups -> need key accessible only via identity service.
 ```
 
-Nếu không có đường khởi tạo và khôi phục quyền truy cập phù hợp, kế hoạch có thể không thực hiện được.
+Without an appropriate bootstrap and access-restoration path, the plan may be unexecutable.
 
-Yêu cầu phục hồi cần xác định cách phá vòng phụ thuộc: cơ chế truy cập khẩn cấp được kiểm soát, vật liệu phục hồi được bảo vệ hoặc một năng lực khởi tạo độc lập phù hợp với kiến trúc. Các cơ chế này vẫn cần phân quyền, kiểm toán và kiểm chứng, vì chúng có quyền rất nhạy cảm.
+Recovery requirements must define how to break cycles: a controlled emergency access mechanism, protected recovery material, or an independent bootstrap capability fitting the architecture. These mechanisms still need authorization, auditing, and verification because they carry highly sensitive privileges.
 
-### 10.3. Giới hạn của đánh giá chuỗi phụ thuộc
+### 10.3. Limits of Dependency-Chain Assessment
 
-Không thể mặc định nắm đầy đủ mọi nhà cung cấp con. Có thể cần thông tin từ nhà cung cấp, bằng chứng kiểm soát và điều khoản thông báo thay đổi.
+Full visibility into every sub-processor cannot be assumed. Vendor documentation, control attestations, and change notification clauses may be required.
 
-Phần chưa xác minh phải gắn với giả định và rủi ro còn lại. Một tài liệu đánh giá của bên cung cấp là đầu vào hữu ích, nhưng không chứng minh riêng tích hợp của ứng dụng đã sử dụng đúng quyền hoặc gửi đúng dữ liệu.
+Unverified parts must be paired with assumptions and residual risks. A vendor's assessment report is helpful input, yet does not prove the application's own integration uses the right permissions or sends the right data.
 
-## 11. Phân công trách nhiệm và quản lý phần chưa biết
+## 11. Allocating Responsibilities and Managing Unknowns
 
-“Bên cung cấp chịu trách nhiệm bảo mật” là một câu quá rộng. Nên tách theo nghĩa vụ.
+“The provider is responsible for security” is too broad. Break down by obligation.
 
-| Nghĩa vụ | Trách nhiệm ứng dụng | Trách nhiệm cần xác nhận ở bên cung cấp |
+| Obligation | Application Responsibility | Provider Responsibility to Confirm |
 | --- | --- | --- |
-| Xác thực kết nối và thông điệp | Cấu hình nguồn tin cậy, kiểm tra đúng, quản lý bí mật tích hợp | Cơ chế xác thực, đổi khóa, hành vi giao thức |
-| Giới hạn dữ liệu | Chọn trường, kiểm tra người nhận, giảm dữ liệu không cần thiết | Cách xử lý, lưu giữ, truy cập và xóa trong phạm vi dịch vụ |
-| Không tạo tác động lặp | Định danh giao dịch, quản lý trạng thái, xử lý nhất quán | Ngữ nghĩa chống lặp và cách tra cứu trạng thái |
-| Ghi kiểm toán | Tạo đúng sự kiện và trường, đối soát | Khả năng lưu, truy xuất và bảo vệ theo cam kết |
-| Phục hồi | Kịch bản, thứ tự, quyền, kiểm tra mở lại | Năng lực khôi phục thuộc phần cung cấp và hỗ trợ cần thiết |
+| Connection and message authentication | Configure trust roots, validate properly, manage integration secrets | Authentication mechanisms, key rotation, protocol behavior |
+| Data minimization | Select fields, verify recipients, trim unnecessary data | Processing, retention, access, and deletion within service scope |
+| No duplicate effects | Transaction identifiers, state management, consistent handling | Idempotency semantics and status lookup mechanisms |
+| Audit logging | Generate accurate events and fields, reconcile | Storage, retrieval, and protection capabilities per commitment |
+| Recovery | Scenarios, ordering, permissions, re-opening checks | Recovery capabilities provided and required support |
 
-Cam kết mức dịch vụ về tính sẵn sàng không tự chứng minh mọi nghĩa vụ bảo mật. Ví dụ, tỷ lệ hoạt động cao không chứng minh webhook đã được ràng buộc đúng hóa đơn hoặc log không chứa token.
+An availability SLA does not prove all security obligations. For instance, high uptime does not prove webhooks are bound to the right invoice or logs exclude tokens.
 
-### Quản lý một giả định
+### Managing an Assumption
 
-Có thể ghi:
+Record as:
 
 ```text
 ASM-PAY-01:
-  Giả định: Nhà cung cấp duy trì hiệu lực khóa chống lặp đủ lâu
-            cho toàn bộ khoảng thử lại và đối soát của ứng dụng.
-  Ảnh hưởng: Nếu sai, retry có thể tạo tác động trùng.
-  Người xác minh: Chủ sở hữu tích hợp thanh toán.
-  Bằng chứng cần có: Ngữ nghĩa giao diện được xác nhận và phép thử phù hợp.
-  Trạng thái: Chưa xác minh.
-  Yêu cầu liên quan: SR-PAY-02, SR-PAY-03.
+  Assumption: Provider preserves idempotency key validity long enough
+              for the application's entire retry and reconciliation window.
+  Impact: If false, retries may create duplicate effects.
+  Verifier: Payment integration owner.
+  Required evidence: Confirmed interface semantics and appropriate tests.
+  Status: Unverified.
+  Related requirements: SR-PAY-02, SR-PAY-03.
 ```
 
-Đến thời điểm quyết định phát hành, giả định quan trọng chưa được xác minh phải được đưa vào đánh giá. Không tự chuyển trạng thái thành đạt chỉ vì chưa xảy ra sự cố.
+At release decision time, critical unverified assumptions must enter review. Never flip status to passed merely because no incident has happened yet.
 
-Một ngoại lệ hoặc quyết định chấp nhận rủi ro cần người có thẩm quyền, phạm vi và thời hạn. Nó không làm cho yêu cầu chưa đáp ứng trở thành đã đáp ứng.
+An exception or risk-acceptance decision requires an authorized decision-maker, scope, and expiration. It does not turn an unmet requirement into a met one.
 
-## 12. Duy trì danh mục trong vòng đời phát triển
+## 12. Maintaining the Catalog Across the Development Lifecycle
 
-Danh mục external dependency cần được cập nhật khi thay đổi có thể ảnh hưởng tới phạm vi tin cậy:
+The external dependency catalog needs updating when changes can affect trust scope:
 
-- Thêm API, webhook, thư viện hoặc mã bên thứ ba.
-- Thay đổi quyền của tài khoản tích hợp.
-- Gửi thêm trường dữ liệu hoặc thêm nơi lưu dữ liệu.
-- Đổi cơ chế xác thực, khóa hoặc nguồn cấu hình.
-- Đổi nhà cung cấp, vùng triển khai hoặc đường dự phòng.
-- Thêm quy trình vận hành, xuất dữ liệu hoặc phục hồi.
-- Thay đổi chuỗi xây dựng và quyền phát hành.
+- Adding APIs, webhooks, libraries, or third-party code.
+- Changing permissions of integration accounts.
+- Sending additional data fields or adding data storage locations.
+- Changing authentication mechanisms, keys, or configuration sources.
+- Changing providers, deployment regions, or failover paths.
+- Adding operational, data export, or recovery procedures.
+- Changing the build chain and release permissions.
 
-Mỗi lần thay đổi, nên kiểm tra lại chuỗi liên kết:
+On every change, re-check the chain:
 
-**Dependency → dữ liệu và quyền tin cậy → kịch bản đe dọa → yêu cầu → thiết kế → bằng chứng.**
+**Dependency → trusted data and permissions → threat scenarios → requirements → design → evidence.**
 
-Ví dụ, đổi từ gửi email nội bộ sang một nhà cung cấp mới không chỉ là thay URL. Cần kiểm tra trường dữ liệu gửi, cách quản lý thông tin xác thực, người nhận, lưu giữ, log lỗi và cách xử lý khi gửi thất bại.
+For example, switching from internal email delivery to a new provider is not just changing a URL. Inspect outbound data fields, credential management, recipients, retention, error logs, and delivery failure handling.
 
-Không nhất thiết kiểm chứng lại mọi yêu cầu sau mọi thay đổi. Phạm vi kiểm chứng lại phải dựa trên nghĩa vụ và giả định thực sự bị ảnh hưởng.
+Re-verifying every requirement after every change is unnecessary. Re-verification scope should target obligations and assumptions actually affected.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Khoảng trống tạo ra | Cách làm rõ |
+| Misconception | Gap Created | How to Clarify |
 | --- | --- | --- |
-| “Cùng công ty nên là nội bộ và luôn tin cậy” | Bỏ qua khác biệt chủ sở hữu, quyền và nguồn dữ liệu | Chọn ranh giới kiểm soát và mô tả phạm vi tin cậy |
-| “Chỉ API gọi đi mới là dependency” | Bỏ webhook, tệp nhập và thông điệp đi vào | Theo dõi mọi chiều tương tác và tác động |
-| “Chỉ lúc chạy mới cần kiểm kê” | Bỏ chuỗi xây dựng, công cụ và đầu vào bản phát hành | Xét toàn bộ vòng đời trong phạm vi |
-| “Dùng HTTPS là đủ” | Nội dung vẫn có thể sai quyền, sai giao dịch hoặc bị gửi lại | Kiểm tra nguồn cùng ràng buộc nghiệp vụ |
-| “Nhà cung cấp xác thực rồi nên không cần phân quyền” | Danh tính được chấp nhận nhưng thao tác sai đối tượng | Quyết định quyền theo chủ thể, hành động và tài nguyên |
-| “Timeout nghĩa là chưa xử lý” | Thử lại có thể tạo thanh toán trùng | Giữ trạng thái chưa xác định và đối soát |
-| “Có hai nhà cung cấp nên không có điểm lỗi chung” | Cả hai có thể phụ thuộc cùng hạ tầng hoặc danh tính | Xem đồ thị và kịch bản lỗi chung |
-| “Có backup nên tự phục hồi được” | Thiếu khóa, quyền hoặc đường khởi tạo | Diễn tập cả chuỗi phục hồi |
-| “Hợp đồng đã có bảo mật nên ứng dụng đã đạt” | Nghĩa vụ tại điểm tích hợp chưa được thực thi | Phân công trách nhiệm và thu bằng chứng theo yêu cầu |
+| “Same company means internal and always trusted” | Ignores differences in owners, permissions, and data sources | Choose control boundaries and describe trust scope |
+| “Only outbound API calls are dependencies” | Misses webhooks, imported files, and inbound messages | Track all interaction directions and impacts |
+| “Only runtime needs inventorying” | Misses build chain, tools, and release inputs | Examine the entire in-scope lifecycle |
+| “HTTPS is enough” | Content can still have wrong permissions, wrong transaction, or be replayed | Check source alongside business constraints |
+| “Provider authenticated, so no authorization needed” | Identity accepted yet acts on wrong object | Decide permissions by principal, action, and resource |
+| “Timeout means unprocessed” | Retries can create duplicate payments | Preserve indeterminate state and reconcile |
+| “Two providers means no single point of failure” | Both may depend on same infrastructure or identity | Inspect dependency graph and common-failure scenarios |
+| “Having backups means self-recoverable” | Missing keys, permissions, or bootstrap path | Drill the entire recovery chain |
+| “Contract covers security so app passes” | Obligations at integration point are unimplemented | Allocate responsibilities and collect evidence per requirement |
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-### Bài 1: Tìm dependency theo vòng đời
+### Exercise 1: Finding Dependencies by Lifecycle
 
-Một ứng dụng:
+An application:
 
-- Xác thực qua dịch vụ danh tính của công ty.
-- Tải một thư viện từ kho gói khi xây dựng.
-- Gửi lỗi tới một dịch vụ quan sát.
-- Khôi phục dữ liệu bằng khóa được cấp qua hệ thống quản lý khóa.
+- Authenticates via the company identity service.
+- Downloads a library from a package registry during build.
+- Sends errors to an observability service.
+- Restores data using keys issued by a key management system.
 
-Hãy xác định giai đoạn phụ thuộc và một rủi ro cho từng thành phần.
+Identify the dependency phase and one risk for each component.
 
-**Gợi ý:** dịch vụ danh tính ảnh hưởng tới danh tính và truy cập; kho gói ảnh hưởng tới mã được phát hành; dịch vụ quan sát nhận dữ liệu có nguy cơ chứa bí mật; dịch vụ khóa có thể quyết định việc dữ liệu sao lưu có dùng được hay không.
+**Hint:** The identity service affects identity and access; the package registry affects released code; the observability service receives data at risk of containing secrets; the key service can determine whether backup data is usable.
 
-Cả bốn đều cần được xét nếu ranh giới bài toán bao gồm ứng dụng và vòng đời vận hành của nó, dù chỉ một số thành phần xuất hiện trong luồng xử lý API hằng ngày.
+All four must be examined if the problem boundary includes the application and its operational lifecycle, even though only some appear in daily API flows.
 
-### Bài 2: Phân biệt xác thực nguồn và quyền tạo tác động
+### Exercise 2: Distinguishing Source Authentication from Action Authority
 
-Nhà cung cấp thanh toán gửi webhook có nguồn được xác thực, nhưng số tiền khác với giao dịch đang chờ. Có được đánh dấu hóa đơn đã thanh toán không?
+A payment provider sends a webhook whose source is authenticated, yet the amount differs from the pending transaction. May the invoice be marked paid?
 
-**Gợi ý:** chưa đủ điều kiện. Cần đối chiếu giao dịch, tài khoản, hóa đơn, số tiền, đơn vị tiền tệ và chuyển trạng thái theo chính sách. Xác thực nguồn không thay thế kiểm tra nghiệp vụ.
+**Hint:** Insufficient grounds. Must reconcile transaction, account, invoice, amount, currency, and state transitions per policy. Source authentication does not replace business checks.
 
-### Bài 3: Làm rõ một yêu cầu còn mơ hồ
+### Exercise 3: Clarifying a Vague Requirement
 
-Câu ban đầu:
+Initial statement:
 
-> “Nếu dịch vụ bên ngoài lỗi thì hệ thống vẫn phải hoạt động.”
+> “If an external service fails, the system must still keep operating.”
 
-Hãy bổ sung:
+Add:
 
-1. Dependency và loại lỗi nào đang nói tới?
-2. Chức năng nào phải tiếp tục, chức năng nào có thể dừng?
-3. Nghĩa vụ bảo mật nào vẫn bắt buộc?
-4. Có được dùng dữ liệu đã lưu, xếp hàng hoặc thử lại không?
-5. Giới hạn thời gian, dung lượng và cách đối soát là gì?
-6. Phép thử nào xác nhận hành vi?
+1. Which dependency and failure type are meant?
+2. Which functions must continue and which may stop?
+3. Which security obligations remain mandatory?
+4. May cached data, queuing, or retries be used?
+5. What are the time, capacity, and reconciliation limits?
+6. Which tests confirm the behavior?
 
-**Gợi ý:** việc xếp hàng thông báo có thể phù hợp nếu nghiệp vụ cho phép; việc tự bỏ kiểm tra quyền để tiếp tục phê duyệt không đáp ứng nghĩa vụ phân quyền.
+**Hint:** Queuing notifications may fit if business allows; dropping permission checks to continue approvals fails authorization obligations.
 
-### Bài 4: Tìm vòng phụ thuộc phục hồi
+### Exercise 4: Finding Recovery Cycles
 
-Công cụ phục hồi, bản sao lưu và dịch vụ danh tính đều cần một tài khoản chỉ xác thực được qua dịch vụ danh tính chính. Dịch vụ đó đang mất dữ liệu.
+Recovery tools, backups, and the identity service all require an account authenticated solely through the primary identity service. That service has lost data.
 
-**Gợi ý:** cần một đường khởi tạo phục hồi đã được thiết kế và bảo vệ. Kiểm tra không chỉ tệp sao lưu mà cả quyền truy cập, khóa, tài liệu và thứ tự phục hồi. Cơ chế truy cập khẩn cấp phải có kiểm soát và bằng chứng kiểm chứng riêng.
+**Hint:** A designed and protected recovery bootstrap path is required. Verify not only backup files, but also access permissions, keys, documentation, and restore order. Emergency access mechanisms must have separate controls and verification evidence.
 
-## 15. Điều kiện để danh mục sẵn sàng dùng trong thiết kế
+## 15. Readiness Criteria for Design Use
 
-Một dependency đã được mô tả đủ để tiếp tục thiết kế khi nhóm trả lời được:
+A dependency is sufficiently described to proceed with design when the team can answer:
 
-- Nó nằm ngoài ranh giới nào và do ai quản lý?
-- Nó phục vụ chức năng hay thuộc tính bảo vệ nào?
-- Dữ liệu, danh tính, quyền và kết quả nào đi qua ranh giới?
-- Hệ thống tin vào điều gì, và vẫn phải kiểm tra điều gì?
-- Nếu không hoạt động, trả dữ liệu sai hoặc bị xâm phạm, tác động là gì?
-- Các đường xây dựng, khởi động và phục hồi liên quan đã được xét chưa?
-- Yêu cầu nào áp dụng cho ứng dụng và yêu cầu nào cần bên cung cấp thực hiện?
-- Bằng chứng nào đủ để kiểm chứng trong phạm vi đã định?
-- Phần chưa biết đã có người chịu trách nhiệm làm rõ chưa?
+- Which boundary does it lie outside and who manages it?
+- Which function or protection property does it serve?
+- Which data, identities, permissions, and results cross the boundary?
+- What does the system trust, and what must it still verify?
+- If unavailable, returning wrong data, or compromised, what is the impact?
+- Have related build, startup, and recovery paths been examined?
+- Which requirements apply to the application and which require provider execution?
+- What evidence suffices to verify within the defined scope?
+- Do unknown gaps have owners responsible for clarification?
 
-Xác định external dependency giúp làm lộ các giả định mà hệ thống đang dựa vào. Khi mỗi giả định được gắn với dữ liệu, quyền, tình huống lỗi và người chịu trách nhiệm, mục tiêu bảo mật có thể chuyển thành yêu cầu cụ thể và kiểm chứng được tại đúng ranh giới.
+Identifying external dependencies surfaces the assumptions the system relies upon. When each assumption is bound to data, permissions, failure scenarios, and accountable owners, security goals can become concrete requirements verifiable at the right boundary.

@@ -1,191 +1,191 @@
-# Development boundary: xác định ranh giới của môi trường phát triển
+# Development boundary: defining the boundaries of the development environment
 
-**Development boundary** là ranh giới xác định những con người, thiết bị, hệ thống, dữ liệu và quy trình được phép tham gia vào việc tạo, kiểm thử, đóng gói và chuyển giao phần mềm. Ranh giới này cho biết thành phần nào thuộc phạm vi phát triển, thành phần nào nằm ngoài phạm vi, và những điểm nào cho phép mã nguồn, dữ liệu, danh tính hoặc quyền đi từ miền này sang miền khác.
+The **development boundary** defines the people, devices, systems, data, and processes permitted to participate in creating, testing, packaging, and delivering software. This boundary shows which components belong within the development scope, which lie outside, and which points allow source code, data, identities, or permissions to cross from one domain to another.
 
-Trong quản lý bề mặt tấn công, môi trường phát triển cần được xem là một phần của hệ thống cần bảo vệ. Một thay đổi ở kho mã nguồn hoặc pipeline có thể trở thành mã chạy trong production. Một máy trạm lập trình bị chiếm quyền có thể làm lộ thông tin xác thực. Một dependency bên ngoài có thể được đưa vào bản build. Vì vậy, ranh giới phát triển không chỉ bao quanh IDE hay mạng của đội kỹ thuật; nó trải dọc theo chuỗi cung ứng phần mềm từ máy trạm đến môi trường chạy.
+In attack surface management, the development environment must be treated as part of the system requiring protection. A change in a source repository or pipeline can become code running in production. A compromised developer workstation can expose credentials. An external dependency can be pulled into a build. Therefore, the development boundary does not merely surround an IDE or an engineering team's network; it spans the software supply chain from workstation to runtime environment.
 
-Mục tiêu của việc xác định ranh giới là làm rõ:
+The goal of defining the boundary is to clarify:
 
-- Những tài sản và hoạt động nào thuộc phạm vi phát triển.
-- Ai hoặc thành phần nào được phép truy cập từng phần của phạm vi.
-- Dữ liệu, mã nguồn và artifact đi qua những điểm bàn giao nào.
-- Những kiểm soát nào phải được áp dụng tại mỗi ranh giới tin cậy.
-- Sự cố ở một miền có thể lan sang miền khác bằng đường nào.
+- Which assets and activities belong to the development scope.
+- Who or which components are permitted to access each part of the scope.
+- Which handoff points source code, data, and artifacts cross.
+- Which controls must be enforced at each trust boundary.
+- Through which paths an incident in one domain can propagate to another.
 
-## Development boundary gồm những gì?
+## What does the development boundary include?
 
-Một ranh giới phát triển thường bao gồm nhiều miền có mức độ tin cậy và quyền hạn khác nhau. Phạm vi thực tế phụ thuộc kiến trúc, cách tổ chức đội ngũ và mô hình triển khai, nhưng thường có các thành phần sau:
+A development boundary typically encompasses multiple domains with differing trust levels and privileges. Exact scope depends on architecture, team structure, and deployment model, but commonly includes the following components:
 
-| Miền | Tài sản và hoạt động điển hình | Điểm cần kiểm soát |
+| Domain | Typical assets and activities | Points to control |
 |---|---|---|
-| Thiết bị phát triển | Laptop, máy trạm, môi trường lập trình, công cụ debug, container phát triển | Đăng nhập thiết bị, cập nhật, mã hóa ổ đĩa, quyền cục bộ, secret lưu trên máy và kết nối từ xa |
-| Danh tính của đội phát triển | Tài khoản nhân viên, nhà thầu, tài khoản đặc quyền, khóa SSH, token truy cập | MFA, SSO, quyền theo vai trò, vòng đời tài khoản, thu hồi quyền và quản lý thông tin xác thực |
-| Kho mã nguồn | Repository, nhánh, pull request, issue, cấu hình repository và lịch sử thay đổi | Quyền đọc/ghi, bảo vệ nhánh, phê duyệt, xác minh người đóng góp và bảo vệ secret |
-| Hệ thống build và kiểm thử | CI runner, build agent, test runner, công cụ phân tích mã và môi trường kiểm thử | Mức cô lập, nguồn đầu vào, quyền của job, secret được cấp, quyền truy cập mạng và khả năng tái lập build |
-| Dependency và công cụ bên ngoài | Package registry, thư viện, image nền, plugin, SaaS và dịch vụ của nhà cung cấp | Nguồn gốc, phiên bản, tính toàn vẹn, giấy phép, quyền tích hợp và quy trình cập nhật |
-| Artifact và registry | Gói phần mềm, container image, file cài đặt, SBOM và metadata build | Quyền xuất bản, tính bất biến, chữ ký, nguồn gốc build, lưu giữ và kiểm tra trước khi sử dụng |
-| Triển khai và môi trường đích | Hệ thống release, tài khoản triển khai, staging, pre-production và production | Phân tách môi trường, quyền triển khai, phê duyệt, secret theo môi trường và khả năng rollback |
+| Development devices | Laptops, workstations, coding environments, debuggers, dev containers | Device login, patching, disk encryption, local privileges, locally stored secrets, and remote connections |
+| Engineering team identities | Employee accounts, contractors, privileged accounts, SSH keys, access tokens | MFA, SSO, role-based permissions, account lifecycle, access revocation, and credential management |
+| Source repositories | Repositories, branches, pull requests, issues, repository settings, and change history | Read/write permissions, branch protection, approvals, contributor verification, and secret protection |
+| Build and test systems | CI runners, build agents, test runners, code analysis tools, and test environments | Isolation level, input sources, job permissions, granted secrets, network access, and build reproducibility |
+| Dependencies and external tools | Package registries, libraries, base images, plugins, SaaS, and vendor services | Provenance, versions, integrity, licenses, integration permissions, and update workflows |
+| Artifacts and registries | Software packages, container images, installers, SBOMs, and build metadata | Publishing permissions, immutability, signatures, build provenance, retention, and pre-use checks |
+| Deployment and target environments | Release systems, deployment accounts, staging, pre-production, and production | Environment separation, deployment rights, approvals, per-environment secrets, and rollback capability |
 
-Phạm vi có thể kéo dài ra ngoài tổ chức. Ví dụ, nhà thầu có quyền ghi mã nguồn, nhà cung cấp quản lý runner, dịch vụ SaaS lưu repository hoặc package registry công cộng đều có thể nằm trên đường đi của mã và dữ liệu. Cần ghi nhận các phụ thuộc đó như một phần của bản đồ, kể cả khi tổ chức không trực tiếp quản trị hạ tầng của chúng.
+Scope can extend outside the organization. For example, contractors with repository write access, vendor-managed runners, SaaS repository hosting, or public package registries may all sit along the path of code and data. Record those dependencies as part of the map, even when the organization does not directly administer their infrastructure.
 
-## Ranh giới phát triển không chỉ là ranh giới mạng
+## The development boundary is not just a network boundary
 
-Một mạng nội bộ có thể chứa cả máy trạm, runner và hệ thống triển khai với quyền rất khác nhau. Ngược lại, các thành phần nằm ở nhiều mạng hoặc nhiều nhà cung cấp vẫn có thể thuộc cùng một chuỗi phát triển. Vì vậy, không thể chỉ dùng subnet, VPN hoặc firewall để xác định development boundary.
+An internal network can contain workstations, runners, and deployment systems with vastly different privileges. Conversely, components spanning multiple networks or vendors can still belong to the same development chain. Consequently, subnets, VPNs, or firewalls alone cannot define the development boundary.
 
-Hãy xem xét đồng thời bốn loại ranh giới:
+Examine four types of boundaries simultaneously:
 
-1. **Ranh giới tổ chức:** ai là nhân viên, nhà thầu, nhà cung cấp hoặc cộng tác viên; ai chịu trách nhiệm phê duyệt và vận hành từng thành phần.
-2. **Ranh giới danh tính và quyền:** danh tính nào có thể đọc mã, ghi nhánh, chạy workflow, xuất bản artifact hoặc triển khai vào môi trường đích.
-3. **Ranh giới kỹ thuật:** thiết bị, repository, runner, registry, tài khoản cloud và môi trường được kết nối với nhau qua giao thức hoặc cơ chế nào.
-4. **Ranh giới dữ liệu:** mã nguồn, secret, dữ liệu kiểm thử, dữ liệu khách hàng và artifact được tạo, lưu, truyền hoặc truy cập ở đâu.
+1. **Organizational boundary:** who are employees, contractors, vendors, or collaborators; who is accountable for approving and operating each component.
+2. **Identity and permission boundary:** which identities can read code, push to branches, run workflows, publish artifacts, or deploy to target environments.
+3. **Technical boundary:** through which protocols or mechanisms workstations, repositories, runners, registries, cloud accounts, and environments connect.
+4. **Data boundary:** where source code, secrets, test data, customer data, and artifacts are created, stored, transmitted, or accessed.
 
-Một thành phần có thể nằm trong phạm vi phát triển về mặt kỹ thuật nhưng do nhà cung cấp quản lý về mặt vận hành. Khi đó, bản đồ cần thể hiện cả thành phần, quyền tích hợp của tổ chức và trách nhiệm kiểm soát của nhà cung cấp. Không nên coi một dịch vụ là đáng tin chỉ vì nó được sử dụng thường xuyên hoặc được kết nối qua tài khoản công ty.
+A component may fall within development scope technically while being operated by a vendor operationally. In that case, the map must show the component, the organization's integration permissions, and the vendor's control responsibilities. Never treat a service as trustworthy solely because it is used frequently or connected via a corporate account.
 
-## Luồng tin cậy trong chuỗi phát triển
+## Trust flows in the development chain
 
-Sơ đồ sau mô tả một luồng phổ biến. Mỗi mũi tên là một điểm bàn giao cần được hiểu rõ về nguồn gửi, danh tính, dữ liệu và quyền thực thi.
+The following diagram depicts a common flow. Every arrow is a handoff point that must be clearly understood in terms of sender, identity, data, and execution privileges.
 
 ```mermaid
 flowchart LR
-    DEV[Máy trạm lập trình] -->|Commit / push| SCM[Kho mã nguồn]
+    DEV[Developer workstation] -->|Commit / push| SCM[Source repository]
     SCM -->|Pull request / merge| CI[CI runner]
-    DEP[Package registry / dependency] -->|Gói phụ thuộc| CI
-    CI -->|Build và test| ART[Artifact registry]
-    ART -->|Artifact đã xác minh| REL[Hệ thống release]
-    REL -->|Phê duyệt và triển khai| STG[Staging]
-    REL -->|Phê duyệt riêng| PROD[Production]
-    ID[Nhà cung cấp danh tính] -.-> DEV
+    DEP[Package registry / dependencies] -->|Dependency packages| CI
+    CI -->|Build and test| ART[Artifact registry]
+    ART -->|Verified artifact| REL[Release system]
+    REL -->|Approval and deployment| STG[Staging]
+    REL -->|Separate approval| PROD[Production]
+    ID[Identity provider] -.-> DEV
     ID -.-> SCM
     ID -.-> CI
     SEC[Secret manager] -.-> CI
     SEC -.-> REL
 ```
 
-Sơ đồ không có nghĩa mọi hệ thống phải dùng cùng một công cụ. Điều quan trọng là nhận diện các điểm chuyển đổi tin cậy:
+The diagram does not imply every system must use identical tooling. What matters is recognizing trust transition points:
 
-- Từ thiết bị sang repository: người dùng và thiết bị nào được phép gửi mã? Khóa hoặc token được bảo vệ ra sao?
-- Từ repository sang CI: thay đổi nào có thể kích hoạt workflow? Mã từ pull request bên ngoài có được chạy trong runner có secret hay quyền nhạy cảm không?
-- Từ dependency sang build: gói được lấy từ nguồn nào, có bị thay thế hoặc giả mạo không, và phiên bản có được khóa rõ ràng không?
-- Từ CI sang artifact registry: ai hoặc job nào có quyền xuất bản? Artifact có gắn với commit, quy trình build và kết quả kiểm tra cụ thể không?
-- Từ registry sang môi trường đích: hệ thống có triển khai đúng artifact đã được kiểm tra không? Quyền triển khai có tách khỏi quyền sửa mã không?
+- From device to repository: which users and devices may submit code? How are keys or tokens protected?
+- From repository to CI: which changes can trigger workflows? Can code from external pull requests run inside runners holding sensitive secrets or permissions?
+- From dependencies to build: from which sources are packages fetched, can they be substituted or spoofed, and are versions explicitly pinned?
+- From CI to artifact registry: who or which job holds publish rights? Are artifacts tied to specific commits, build processes, and check results?
+- From registry to target environment: does the system deploy the exact verified artifact? Are deployment permissions separated from code editing permissions?
 
-Mỗi điểm bàn giao cần có cơ chế xác minh tương ứng. Ví dụ, xác thực tài khoản không thay thế cho việc kiểm tra quyền trên repository; chữ ký artifact không tự chứng minh mã nguồn an toàn; phê duyệt pull request không đảm bảo runner đã được cô lập. Các kiểm soát bổ sung cho nhau để giảm khả năng một điểm bị chiếm quyền có thể tác động toàn bộ chuỗi.
+Each handoff point requires a corresponding verification mechanism. For example, account authentication does not replace repository authorization checks; artifact signatures do not prove source code is vulnerability-free; pull request approvals do not ensure runners are isolated. Controls reinforce one another to reduce the chance that compromising one point impacts the entire chain.
 
-## Cách xác định phạm vi development boundary
+## How to scope the development boundary
 
-### 1. Xác định mục tiêu và tài sản cần bảo vệ
+### 1. Define objectives and assets to protect
 
-Ghi rõ sản phẩm, repository, pipeline và môi trường triển khai thuộc phạm vi. Xác định tài sản quan trọng như mã nguồn, secret, khóa ký, artifact, dữ liệu kiểm thử, cấu hình cloud và quyền triển khai production.
+Clearly document in-scope products, repositories, pipelines, and deployment environments. Identify critical assets such as source code, secrets, signing keys, artifacts, test data, cloud configurations, and production deployment rights.
 
-Đối với từng tài sản, ghi nhận hậu quả nếu bị đọc, sửa, xóa hoặc làm gián đoạn. Ví dụ, lộ mã nguồn có thể làm lộ logic nghiệp vụ; lộ secret có thể cho phép truy cập tài nguyên; sửa pipeline có thể đưa mã không được phép vào bản phát hành.
+For each asset, record consequences if read, modified, deleted, or disrupted. For example, source code disclosure may expose business logic; secret leakage may enable resource access; pipeline tampering may inject unauthorized code into releases.
 
-### 2. Liệt kê các tác nhân và danh tính
+### 2. List actors and identities
 
-Liệt kê lập trình viên, reviewer, maintainer, quản trị viên repository, người vận hành CI/CD, nhà thầu, tài khoản dịch vụ và danh tính của nhà cung cấp. Với mỗi danh tính, xác định chủ sở hữu, mục đích, quyền, cách xác thực và quy trình thu hồi.
+List developers, reviewers, maintainers, repository administrators, CI/CD operators, contractors, service accounts, and vendor identities. For each identity, specify owner, purpose, permissions, authentication method, and revocation procedure.
 
-Đừng chỉ kiểm kê tài khoản con người. Runner, bot cập nhật dependency, ứng dụng OAuth, deploy key và service account đều có thể thực hiện hành động trong chuỗi phát triển. Một token của bot có quyền ghi vào repository hoặc phát hành package cũng là một điểm vào cần được quản lý.
+Do not inventory only human accounts. Runners, dependency update bots, OAuth apps, deploy keys, and service accounts can all perform actions in the development chain. A bot token with write access to a repository or package publishing rights is also an entry point requiring management.
 
-### 3. Vẽ các thành phần và điểm kết nối
+### 3. Map components and connection points
 
-Liệt kê thiết bị, repository, hệ thống quản lý danh tính, CI runner, package registry, artifact registry, secret manager và môi trường đích. Ghi rõ kết nối, giao thức, nguồn kích hoạt và dữ liệu đi qua mỗi kết nối.
+List devices, repositories, identity management systems, CI runners, package registries, artifact registries, secret managers, and target environments. Record connections, protocols, triggers, and data crossing each link.
 
-Đặc biệt chú ý các đường kết nối ít được nhìn thấy như webhook từ repository, plugin CI, runner tự lưu trữ, kết nối từ SaaS, cache dependency và tài khoản cloud được pipeline sử dụng.
+Pay special attention to less visible paths such as repository webhooks, CI plugins, self-hosted runners, SaaS integrations, dependency caches, and cloud accounts used by pipelines.
 
-### 4. Phân vùng theo mức độ tin cậy và quyền
+### 4. Partition by trust level and privilege
 
-Chia chuỗi phát triển thành các miền có kiểm soát phù hợp. Ví dụ, mã từ nhánh hoặc pull request chưa được tin cậy có thể chạy kiểm tra trong runner tạm thời với quyền hạn chế; workflow sau khi merge vào nhánh được bảo vệ có thể tạo artifact; triển khai production cần một bước phê duyệt và danh tính riêng.
+Divide the development chain into zones with matching controls. For instance, code from untrusted branches or pull requests can run checks inside ephemeral runners with restricted privileges; workflows after merging to protected branches can build artifacts; production deployment requires a separate approval step and dedicated identity.
 
-Ranh giới nên được đặt tại nơi có sự thay đổi về người thực hiện, nguồn dữ liệu, mức tin cậy hoặc quyền. Nếu một workflow có thể vừa nhận mã không đáng tin cậy vừa đọc secret production, đó là dấu hiệu cần xem lại cách phân vùng.
+Boundaries should sit where actor, data origin, trust level, or privilege changes. If a single workflow can both accept untrusted code and read production secrets, that signals a need to revisit partitioning.
 
-### 5. Ghi lại dữ liệu và quyền đi qua ranh giới
+### 5. Document data and permissions crossing boundaries
 
-Với mỗi điểm bàn giao, ghi rõ:
+For each handoff point, record:
 
-| Thuộc tính | Nội dung cần ghi |
+| Attribute | Content to record |
 |---|---|
-| Nguồn và đích | Thành phần nào gửi và thành phần nào nhận? |
-| Tác nhân | Người dùng, service account hay job nào khởi tạo? |
-| Dữ liệu | Mã nguồn, dependency, secret, artifact hay dữ liệu kiểm thử? |
-| Quyền | Đọc, ghi, chạy, ký, xuất bản hay triển khai? |
-| Kiểm soát | MFA, review, policy, sandbox, chữ ký, phê duyệt hoặc giới hạn mạng nào được áp dụng? |
-| Bằng chứng | Log, commit, build record, chữ ký hoặc ticket nào chứng minh hoạt động? |
+| Source and destination | Which component sends and which receives? |
+| Actor | Which user, service account, or job initiates? |
+| Data | Source code, dependencies, secrets, artifacts, or test data? |
+| Permissions | Read, write, execute, sign, publish, or deploy? |
+| Controls | Which MFA, review, policy, sandbox, signature, approval, or network limits apply? |
+| Evidence | Which logs, commits, build records, signatures, or tickets prove activity? |
 
-### 6. Xác minh phạm vi với chủ sở hữu
+### 6. Verify scope with owners
 
-Đối chiếu bản đồ với nhóm phát triển, vận hành, cloud, bảo mật và nhà cung cấp có liên quan. Xác nhận thành phần nào đang hoạt động, ai chịu trách nhiệm, kết nối nào còn cần thiết và giả định nào chưa được xác minh. Ghi rõ phần ngoài phạm vi cùng lý do và đầu mối chịu trách nhiệm.
+Reconcile the map with engineering, operations, cloud, security, and relevant vendor teams. Confirm which components are active, who is accountable, which connections remain needed, and which assumptions are unverified. Record out-of-scope parts along with rationale and accountable contacts.
 
-## Ví dụ: ranh giới giữa pull request và production
+## Example: boundary between pull requests and production
 
-Một nhóm phát triển ứng dụng web sử dụng repository Git, CI runner, registry container và tài khoản cloud để triển khai. Người đóng góp có thể tạo pull request; khi được review và merge, pipeline tạo image và phát hành lên staging. Một bước phê duyệt riêng cho phép triển khai lên production.
+An application team uses a Git repository, CI runners, a container registry, and a cloud account for deployment. Contributors can open pull requests; once reviewed and merged, the pipeline builds an image and publishes to staging. A separate approval step allows deploying to production.
 
-Ranh giới quan trọng nhất nằm giữa mã chưa được tin cậy và workflow có quyền truy cập secret hoặc tài nguyên nhạy cảm. Pull request từ fork có thể chứa thay đổi workflow hoặc mã kiểm thử do người gửi kiểm soát. Nếu job đó được cấp token có quyền ghi repository, secret triển khai hoặc quyền cloud rộng, mã trong pull request có thể sử dụng các quyền đó ngoài mục đích kiểm thử.
+The most critical boundary sits between untrusted code and workflows with access to secrets or sensitive resources. A pull request from a fork may contain workflow modifications or test code controlled by the submitter. If that job receives a token with repository write rights, deployment secrets, or broad cloud permissions, code inside the pull request can misuse those privileges outside testing intent.
 
-Một thiết kế có kiểm soát sẽ phân tách các bước:
+A well-controlled design separates the steps:
 
-1. Pull request chạy kiểm tra trong runner tạm thời, không có secret production và chỉ có quyền đọc cần thiết.
-2. Việc merge vào nhánh được bảo vệ yêu cầu review và các kiểm tra bắt buộc.
-3. Pipeline tin cậy tạo artifact, ghi nhận commit nguồn, dependency và kết quả build.
-4. Artifact được lưu trong registry với quyền xuất bản hạn chế và không bị thay đổi âm thầm sau khi phát hành.
-5. Staging và production sử dụng danh tính triển khai riêng; production yêu cầu phê duyệt theo chính sách.
-6. Nhật ký lưu lại ai hoặc workflow nào tạo artifact, phê duyệt và triển khai phiên bản đó.
+1. Pull requests run checks in ephemeral runners with no production secrets and only necessary read permissions.
+2. Merging into protected branches requires reviews and mandatory status checks.
+3. Trusted pipelines build artifacts, recording source commit, dependencies, and build outcomes.
+4. Artifacts are stored in a registry with restricted publish rights and cannot be silently altered after release.
+5. Staging and production use dedicated deployment identities; production requires policy-defined approvals.
+6. Audit logs capture which person or workflow built, approved, and deployed each version.
 
-| Ranh giới | Rủi ro cần xem xét | Kiểm soát phù hợp |
+| Boundary | Risks to evaluate | Appropriate controls |
 |---|---|---|
-| Người đóng góp → repository | Tài khoản bị chiếm quyền hoặc thay đổi không được xem xét | MFA, quyền tối thiểu, bảo vệ nhánh, review và log thay đổi |
-| Pull request → CI runner | Mã chưa tin cậy chạy trong môi trường có secret | Runner tạm thời, cô lập job, giới hạn token, không cấp secret nhạy cảm cho job không tin cậy |
-| Dependency → build | Gói bị thay thế, dependency không rõ nguồn | Khóa phiên bản, kiểm tra nguồn, rà soát lỗ hổng và chính sách dependency |
-| Build → artifact registry | Artifact giả mạo hoặc không truy được nguồn gốc | Quyền xuất bản hạn chế, metadata build, chữ ký và lưu trữ có kiểm soát |
-| Artifact → production | Triển khai sai phiên bản hoặc vượt quyền | Artifact bất biến, phê duyệt, danh tính triển khai riêng và audit log |
+| Contributor → repository | Account compromise or unreviewed changes | MFA, least privilege, branch protection, reviews, and change logs |
+| Pull request → CI runner | Untrusted code executing in an environment holding secrets | Ephemeral runners, job isolation, token scoping, no sensitive secrets in untrusted jobs |
+| Dependency → build | Substituted packages, dependencies of unclear provenance | Version pinning, source verification, vulnerability scanning, and dependency policies |
+| Build → artifact registry | Forged artifacts or untraceable provenance | Restricted publish permissions, build metadata, signatures, and controlled storage |
+| Artifact → production | Deploying wrong version or exceeding privileges | Immutable artifacts, approvals, dedicated deploy identities, and audit logs |
 
-Ví dụ này cho thấy development boundary là tập hợp nhiều ranh giới nhỏ. Bảo vệ một repository là chưa đủ nếu runner, registry hoặc quyền triển khai vẫn có thể bị lạm dụng để tác động production.
+This example demonstrates that the development boundary is a collection of smaller boundaries. Protecting a repository alone is insufficient if runners, registries, or deployment permissions can still be abused to affect production.
 
-## Kiểm soát cần gắn với từng miền
+## Controls to attach to each domain
 
-Các biện pháp sau giúp giới hạn khả năng một sự cố trong môi trường phát triển lan sang phần còn lại của hệ thống:
+The following measures help limit how far an incident in the development environment can spread to the rest of the system:
 
-- **Thiết bị và tài khoản:** yêu cầu thiết bị được quản lý, mã hóa ổ đĩa, cập nhật bảo mật, MFA và quyền quản trị cục bộ có kiểm soát. Thu hồi phiên và thông tin xác thực khi thiết bị hoặc tài khoản bị mất kiểm soát.
-- **Repository:** giới hạn quyền ghi, bảo vệ nhánh quan trọng, yêu cầu review độc lập cho thay đổi nhạy cảm, kiểm soát ứng dụng OAuth và quét secret trước khi mã được hợp nhất.
-- **CI/CD:** phân tách workflow tin cậy và không tin cậy, dùng runner tạm thời hoặc cô lập, giới hạn quyền token theo job, kiểm soát plugin và hạn chế kết nối ra ngoài khi không cần thiết.
-- **Secret:** lưu trong secret manager, cấp theo nhu cầu và theo môi trường, tránh ghi vào mã hoặc log, giới hạn thời hạn và luân chuyển khi có nghi ngờ lộ lọt.
-- **Dependency:** khóa phiên bản, kiểm tra nguồn gói, rà soát thay đổi bất thường, theo dõi lỗ hổng và lưu thông tin thành phần phần mềm (SBOM) khi phù hợp.
-- **Artifact:** gắn artifact với commit và build record, kiểm tra chữ ký hoặc attestation theo chính sách, giới hạn quyền ghi registry và thúc đẩy cùng một artifact đã xác minh qua các môi trường.
-- **Triển khai:** tách quyền phát triển khỏi quyền production, yêu cầu phê duyệt cho thay đổi có tác động lớn, sử dụng danh tính riêng cho deploy và ghi log các lần phát hành.
-- **Môi trường kiểm thử:** dùng dữ liệu tổng hợp hoặc đã được che giấu khi có thể; nếu cần dữ liệu thật, phải có mục đích, quyền truy cập, thời hạn lưu và biện pháp bảo vệ tương ứng.
+- **Devices and accounts:** require managed devices, disk encryption, security patching, MFA, and controlled local admin rights. Revoke sessions and credentials when devices or accounts are lost or compromised.
+- **Repositories:** restrict write permissions, protect critical branches, require independent reviews for sensitive changes, control OAuth apps, and scan for secrets before code merges.
+- **CI/CD:** separate trusted and untrusted workflows, use ephemeral or isolated runners, scope token permissions per job, govern plugins, and limit outbound network access when unnecessary.
+- **Secrets:** store in a secret manager, issue per-need and per-environment, avoid writing to code or logs, enforce lifetimes, and rotate upon suspected exposure.
+- **Dependencies:** pin versions, verify package sources, inspect anomalous changes, track vulnerabilities, and maintain software bills of materials (SBOMs) where appropriate.
+- **Artifacts:** bind artifacts to commits and build records, verify signatures or attestations per policy, restrict registry write access, and promote the same verified artifact across environments.
+- **Deployment:** separate development privileges from production privileges, require approvals for high-impact changes, use dedicated deploy identities, and log releases.
+- **Test environments:** use synthetic or masked data whenever possible; if real data is required, establish clear purpose, access controls, retention limits, and corresponding protections.
 
-Không phải mọi nhóm cần cùng một bộ công cụ. Điều cần bảo đảm là mỗi ranh giới có chủ sở hữu, quy tắc truy cập, cơ chế xác minh và bằng chứng đủ để điều tra khi xảy ra sự cố.
+Not every team needs the exact same toolset. What must be ensured is that each boundary has an owner, access rules, verification mechanisms, and sufficient evidence for incident investigations.
 
-## Duy trì ranh giới khi hệ thống thay đổi
+## Maintaining boundaries as the system changes
 
-Development boundary thay đổi khi tổ chức thêm repository, chuyển CI sang nhà cung cấp mới, cấp quyền cho nhà thầu, thay runner, bổ sung package registry hoặc tạo đường triển khai mới. Vì vậy, bản đồ phải được cập nhật cùng các thay đổi kiến trúc và quy trình.
+The development boundary shifts when organizations add repositories, migrate CI to a new provider, grant access to contractors, replace runners, add package registries, or introduce new deployment paths. Keep the map updated alongside architectural and process changes.
 
-Nên đánh giá lại ranh giới khi có các sự kiện như:
+Re-evaluate boundaries upon events such as:
 
-- Thêm hoặc loại bỏ người dùng, nhóm, nhà thầu hay nhà cung cấp có quyền truy cập.
-- Thay đổi quyền repository, ứng dụng OAuth, deploy key hoặc service account.
-- Thêm workflow, runner, plugin CI, nguồn dependency hoặc registry.
-- Thay đổi cách lưu secret, ký artifact hoặc phát hành phần mềm.
-- Tạo môi trường mới, kết nối staging với production hoặc thay đổi quyền cloud.
-- Phát hiện secret bị lộ, runner bị xâm nhập, dependency đáng ngờ hoặc thay đổi trái phép.
+- Adding or removing users, groups, contractors, or vendors with access.
+- Changing repository permissions, OAuth apps, deploy keys, or service accounts.
+- Adding workflows, runners, CI plugins, dependency sources, or registries.
+- Changing how secrets are stored, artifacts are signed, or software is released.
+- Creating new environments, connecting staging to production, or changing cloud permissions.
+- Discovering exposed secrets, compromised runners, suspicious dependencies, or unauthorized changes.
 
-Một bản ghi thay đổi nên có người yêu cầu, người phê duyệt, tài sản bị ảnh hưởng, ranh giới thay đổi, quyền hoặc dữ liệu mới được mở, biện pháp kiểm soát và ngày xác minh. Khi một thành phần bị ngừng sử dụng, cần thu hồi token, khóa, webhook, quyền tích hợp và tài nguyên liên quan; xóa một repository hoặc job khỏi danh sách chưa chắc đã đóng hết các đường truy cập.
+A change record should capture requester, approver, affected assets, changed boundaries, newly opened permissions or data, controls, and verification date. When decommissioning a component, revoke related tokens, keys, webhooks, integration rights, and resources; deleting a repository or job from a list may not close every access path.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Chỉ máy trạm lập trình mới thuộc môi trường phát triển.** Kho mã nguồn, runner, dependency, registry và quyền triển khai đều có thể tác động đến phần mềm được phát hành.
-- **Runner nằm trong mạng nội bộ nên mặc nhiên đáng tin.** Mã từ pull request hoặc dependency có thể là đầu vào chưa tin cậy; runner cần được cô lập theo nguồn kích hoạt và quyền được cấp.
-- **Mọi job CI đều cần cùng một secret.** Mỗi job chỉ nên nhận thông tin xác thực cần cho nhiệm vụ cụ thể; job kiểm tra mã không cần quyền triển khai production.
-- **Staging có thể dùng dữ liệu production mà không cần đánh giá.** Dữ liệu sao chép vẫn mang rủi ro riêng tư và có thể bị truy cập qua tài khoản hoặc công cụ kiểm thử.
-- **Artifact đã được ký thì chắc chắn an toàn.** Chữ ký giúp xác minh nguồn gốc và tính toàn vẹn theo một khóa tin cậy; nó không chứng minh mã không có lỗ hổng hoặc quy trình build không bị xâm phạm.
-- **Ranh giới chỉ cần vẽ một lần.** Quyền, nhà cung cấp, công cụ và pipeline thay đổi liên tục; bản đồ cũ có thể bỏ sót đường vào mới.
+- **Only developer workstations belong to the development environment.** Repositories, runners, dependencies, registries, and deployment rights can all affect released software.
+- **Runners on the internal network are implicitly trusted.** Pull request code or dependencies can be untrusted inputs; runners must be isolated according to trigger source and granted permissions.
+- **Every CI job needs the same secrets.** Each job should receive only the credentials required for its specific task; code-linting jobs do not need production deploy permissions.
+- **Staging can use production data without evaluation.** Copied data still carries privacy risks and can be accessed via test accounts or tools.
+- **A signed artifact is guaranteed safe.** Signatures verify provenance and integrity against a trusted key; they do not prove code lacks vulnerabilities or the build process was never compromised.
+- **Boundaries only need to be drawn once.** Permissions, vendors, tools, and pipelines change continuously; stale maps miss new entry paths.
 
-## Tự kiểm tra
+## Self-check
 
-1. Vì sao development boundary cần bao gồm cả CI runner và artifact registry?
-2. Những rủi ro nào xuất hiện khi pull request từ nguồn chưa tin cậy chạy trong job có quyền đọc secret?
-3. Phân biệt quyền ghi repository, quyền xuất bản artifact và quyền triển khai production. Vì sao nên tách chúng?
-4. Khi sử dụng nhà cung cấp CI/CD bên ngoài, cần ghi nhận những thành phần và trách nhiệm nào trong bản đồ ranh giới?
-5. Những thay đổi nào cần kích hoạt việc đánh giá lại development boundary?
+1. Why must the development boundary include CI runners and artifact registries?
+2. What risks emerge when pull requests from untrusted sources run in jobs with secret-read permissions?
+3. Distinguish repository write permissions, artifact publishing permissions, and production deployment permissions. Why should they be separated?
+4. When using an external CI/CD provider, which components and responsibilities must be recorded in the boundary map?
+5. Which changes should trigger a re-evaluation of the development boundary?
 
-## Kết luận
+## Conclusion
 
-Development boundary xác định phạm vi và các điểm chuyển giao tin cậy trong toàn bộ quá trình tạo và phát hành phần mềm. Muốn quản lý bề mặt tấn công của miền này, cần kiểm kê con người, thiết bị, danh tính, repository, runner, dependency, artifact và môi trường đích; sau đó làm rõ dữ liệu và quyền đi qua từng ranh giới. Việc phân tách quyền, cô lập đầu vào chưa tin cậy, bảo vệ secret, xác minh artifact và theo dõi thay đổi giúp hạn chế khả năng một sự cố ở khâu phát triển lan đến production.
+The development boundary defines the scope and trust handoff points across the entire software creation and release process. Managing this domain's attack surface requires inventorying people, devices, identities, repositories, runners, dependencies, artifacts, and target environments, then clarifying the data and permissions crossing each boundary. Separating privileges, isolating untrusted inputs, protecting secrets, verifying artifacts, and tracking changes help limit the ability of a development-stage incident to propagate into production.

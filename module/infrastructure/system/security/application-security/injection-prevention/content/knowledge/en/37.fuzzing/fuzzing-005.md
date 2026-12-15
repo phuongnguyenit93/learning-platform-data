@@ -1,31 +1,31 @@
-# Nested JSON fuzzing: Kiểm thử JSON lồng nhau để phòng chống injection
+# Nested JSON fuzzing: testing nested JSON for injection prevention
 
-## 1. Nested JSON fuzzing là gì?
+## 1. What is nested JSON fuzzing?
 
-**Nested JSON fuzzing** là kỹ thuật sinh, biến đổi và kiểm thử có hệ thống những JSON documents chứa **object, array, scalar và nhiều tầng lồng nhau** để tìm sự sai khác giữa kỳ vọng của hợp đồng API với hành vi thực tế của parser, validator, mapper, query builder và những interpreter phía sau.
+**Nested JSON fuzzing** is the technique of systematically generating, mutating, and testing JSON documents containing **nested objects, arrays, scalars, and multiple levels** to uncover discrepancies between an API contract's expectations and the actual behavior of parsers, validators, mappers, query builders, and downstream interpreters.
 
-Một request JSON có thể hoàn toàn hợp lệ theo cú pháp nhưng vẫn nguy hiểm khi ứng dụng **diễn giải dữ liệu như cấu trúc điều khiển**: một object được chuyển nguyên vào NoSQL query, một field động trở thành tên thuộc tính/column, một đường dẫn sâu kích hoạt vòng lặp hoặc recursion quá mức, hoặc hai tầng gateway và backend hiểu một tài liệu khác nhau.
+A JSON request can be completely syntactically valid yet still dangerous when the application **interprets data as control structures**: an object gets forwarded straight into a NoSQL query, a dynamic field becomes a property/column name, a deep path triggers excessive loops or recursion, or a gateway and backend parse the same document differently.
 
-Bài thuộc chương **Fuzzing** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Trong phạm vi này, fuzzing giúp **tìm chỗ dữ liệu vượt trust boundary**, đồng thời kiểm các kỹ thuật **typed schema, parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh**.
+This lesson belongs to the **Fuzzing** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module: studying injection when untrusted data is interpreted as commands, queries, or executable syntax across SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection. Within this scope, fuzzing **identifies where data crosses trust boundaries**, while verifying **typed schemas, parameterization, output encoding, testing, and context-aware defenses**.
 
-> **Mục tiêu chính:** Với mọi JSON document nằm ngoài hợp đồng nhưng trong giới hạn test, hệ thống phải **từ chối an toàn hoặc chuẩn hóa đúng quy định**, không tự mở rộng quyền, không tạo query/code/template ngoài ý định, không rò secret và không cạn tài nguyên.
+> **Core goal:** For every out-of-contract JSON document within test limits, the system must **reject safely or canonicalize strictly per policy**, without elevating privileges, creating unintended queries/code/templates, leaking secrets, or exhausting resources.
 
-### 1.1. Sau bài học, bạn có thể
+### 1.1. After this lesson, you will be able to
 
-1. Phân biệt **syntax fuzzing**, **structure-aware fuzzing**, **schema-aware fuzzing** và **semantic/property-based testing**.
-2. Thiết kế các biến thể JSON ở object/array/nesting, kiểu scalar, keys, duplicate keys và Unicode mà vẫn quản lý được ngân sách.
-3. Xác định trust boundary tại **HTTP, JSON parser, schema, mapping, persistence, query builder và output sink**.
-4. Tạo **test oracle** quan sát các bất biến thay vì chỉ kiểm HTTP 500.
-5. Kiểm tra **NoSQL operator injection, prototype pollution, mass assignment, authorization bypass, JSONPath/SQL/template contexts**.
-6. Viết harness Python tạo corpus và chạy trong test environment có hard limits.
-7. Phân biệt lỗi parser, lỗi validation, lỗi logic nghiệp vụ và dấu hiệu DoS.
-8. Thu nhỏ (*minimize/shrink*) input gây lỗi và lưu regression corpus có thể tái hiện.
-9. Triển khai kiểm thử theo CI, theo dõi coverage và bảo vệ dữ liệu nhạy cảm trong logs.
-10. Hiểu giới hạn của fuzzing và bổ sung bằng code review, typed APIs và security invariants.
+1. Distinguish **syntax fuzzing**, **structure-aware fuzzing**, **schema-aware fuzzing**, and **semantic/property-based testing**.
+2. Design JSON variants across objects/arrays/nesting, scalar types, keys, duplicate keys, and Unicode while managing budgets.
+3. Identify trust boundaries across **HTTP, JSON parsers, schemas, mapping, persistence, query builders, and output sinks**.
+4. Build **test oracles** that observe invariants rather than merely checking for HTTP 500.
+5. Test **NoSQL operator injection, prototype pollution, mass assignment, authorization bypass, and JSONPath/SQL/template contexts**.
+6. Write Python harnesses that generate corpora and run in test environments with hard limits.
+7. Distinguish parser errors, validation errors, business logic flaws, and DoS symptoms.
+8. Minimize (*minimize/shrink*) failing inputs and store reproducible regression corpora.
+9. Deploy tests in CI, track coverage, and protect sensitive data in logs.
+10. Understand the limits of fuzzing and complement it with code reviews, typed APIs, and security invariants.
 
-## 2. Vì sao JSON lồng nhau dễ làm lộ lỗi trust boundary?
+## 2. Why does nested JSON easily expose trust-boundary bugs?
 
-JSON có grammar đơn giản nhưng **cấu trúc tổ hợp** rất phong phú:
+JSON has a simple grammar yet a very rich **combinatorial structure**:
 
 ~~~json
 {
@@ -48,28 +48,28 @@ JSON có grammar đơn giản nhưng **cấu trúc tổ hợp** rất phong phú
 }
 ~~~
 
-Mỗi node có thể được thay bằng `null`, boolean, number, string, array hoặc object; array có thể chứa object với schema khác; object có thể chứa keys trùng, lạ hoặc mang ý nghĩa đặc biệt đối với runtime.
+Every node can be replaced with `null`, boolean, number, string, array, or object; arrays can hold objects with differing schemas; objects can contain duplicate, unknown, or runtime-significant keys.
 
-**Rủi ro nằm ở việc dữ liệu được diễn giải lại:** JSON object trở thành **MongoDB filter**, dictionary update trở thành **JavaScript object merge**, field name trở thành **SQL identifier**, string lồng nhau được đưa vào **HTML/template**, hoặc nested tree được traversal theo kiểu đệ quy không có depth limit.
+**The risk lies in data re-interpretation:** a JSON object becomes a **MongoDB filter**, a dictionary update becomes a **JavaScript object merge**, a field name becomes a **SQL identifier**, a nested string enters **HTML/templates**, or a nested tree is traversed recursively without a depth limit.
 
-### 2.1. Một câu lệnh “parse JSON thành công” là chưa đủ
+### 2.1. "JSON parsed successfully" is not enough
 
-`JSON.parse` hoặc `json.loads` chỉ xác nhận/diễn giải **JSON grammar theo parser đó**. Nó không chứng minh:
+`JSON.parse` or `json.loads` only confirms/interprets the **JSON grammar per that parser**. It does not prove:
 
-- Các keys/values thỏa data contract.
-- Object chỉ chứa fields được phép.
-- JSON không mang nested query operators.
-- Một user có quyền yêu cầu những trường dữ liệu được chọn.
-- Độ sâu, kích thước hay số nodes nằm trong ngân sách.
-- Hệ thống phía sau không hiểu JSON khác parser trước đó.
+- Keys/values satisfy the data contract.
+- The object contains only permitted fields.
+- The JSON does not carry nested query operators.
+- A user is authorized to request the selected fields.
+- Depth, size, or node count stays within budget.
+- Downstream systems interpret the JSON identically to the preceding parser.
 
-### 2.2. Fuzzing phải đi xa hơn tìm crash
+### 2.2. Fuzzing must go beyond finding crashes
 
-Một test thấy status `500` có thể phát hiện lỗi, nhưng còn nhiều kết quả sai trả `200`: role bị nâng quyền, tenant predicate bị bỏ qua, query được thực thi với operator bất ngờ, records bị sửa quá phạm vi hoặc HTML output được render không đúng encoding.
+A test observing status `500` can detect bugs, yet many erroneous outcomes return `200`: roles elevated, tenant predicates bypassed, queries executed with unexpected operators, records modified beyond scope, or HTML output rendered with improper encoding.
 
-**Bất biến nghiệp vụ/an ninh** thường hữu ích hơn “không crash”.
+**Business/security invariants** are usually far more useful than "no crash".
 
-## 3. Data flow: JSON đi qua những lớp nào?
+## 3. Data flow: which layers does JSON pass through?
 
 ~~~mermaid
 flowchart TD
@@ -91,28 +91,28 @@ flowchart TD
     E -. "Untrusted structure" .-> Z["Injection / authz bypass"]
 ~~~
 
-### 3.1. Cần đánh dấu điểm diễn giải lại
+### 3.1. Mark every re-interpretation point
 
-| Điểm | Input có thể biến thành | Bất biến cần kiểm |
+| Point | Input can turn into | Invariant to check |
 | --- | --- | --- |
-| HTTP content type | JSON document hoặc format khác | Không tự đoán/parsing khác hợp đồng. |
-| JSON parser | Map/list/scalar của runtime | Syntax, duplicates, numbers, depth, bytes đúng policy. |
-| Schema/DTO | Entity hoặc command | Chỉ keys/types/ranges được phép. |
-| DB adapter | SQL/NoSQL AST | Values bind; identifiers/operators do server chọn. |
-| Object merger | Cấu trúc object nội bộ | Không sửa prototype hoặc privileged fields. |
-| Patch engine | JSON Pointer/Patch operations | Path/op/target có allowlist và authorization. |
-| Template engine | HTML/JS/CSS/URL context | Data không thành template source; output encoding đúng sink. |
-| Logger | Event hoặc message | Không raw payload/secrets; bounded size. |
+| HTTP content type | JSON document or another format | No auto-guessing/parsing outside contract. |
+| JSON parser | Runtime map/list/scalar | Syntax, duplicates, numbers, depth, bytes match policy. |
+| Schema/DTO | Entity or command | Only allowed keys/types/ranges. |
+| DB adapter | SQL/NoSQL AST | Values bound; identifiers/operators chosen by server. |
+| Object merger | Internal object structure | Never modifies prototypes or privileged fields. |
+| Patch engine | JSON Pointer/Patch operations | Path/op/target allowlisted and authorized. |
+| Template engine | HTML/JS/CSS/URL context | Data does not become template source; encoding matches sink. |
+| Logger | Event or message | No raw payloads/secrets; bounded size. |
 
-### 3.2. Bài kiểm thử phải xác định lớp nào fail
+### 3.2. Tests must identify which layer failed
 
-Nếu parser trả 400, đó là **syntax/encoding failure**. Nếu parser thành công nhưng schema reject 422, đó là **contract enforcement**. Nếu payload qua cả hai và làm đổi SQL structure, đó là **trust-boundary defect**. Không gom tất cả thành nhãn “invalid JSON” hoặc “XSS attempt”.
+If the parser returns 400, that is a **syntax/encoding failure**. If the parser succeeds yet schema validation rejects with 422, that is **contract enforcement**. If a payload passes both and alters SQL structure, that is a **trust-boundary defect**. Do not lump everything together under "invalid JSON" or "XSS attempt".
 
-## 4. Bốn dạng fuzzing hữu ích với nested JSON
+## 4. Four useful forms of fuzzing for nested JSON
 
 ### 4.1. Syntax fuzzing
 
-Thay dấu ngoặc, dấu phẩy, quotes, escapes, encoding và literal syntax nhằm kiểm parser từ chối an toàn. Ví dụ:
+Alter brackets, commas, quotes, escapes, encodings, and literal syntax to verify safe parser rejection. Examples:
 
 ~~~text
 {"field": [1, 2}
@@ -120,34 +120,34 @@ Thay dấu ngoặc, dấu phẩy, quotes, escapes, encoding và literal syntax n
 {"field": NaN}
 ~~~
 
-Những ví dụ trên là **JSON không hợp lệ theo chuẩn**, dùng để kiểm fail-closed, status/error mapping và không có side effects. Không nên sửa parser cho “chấp nhận mọi thứ” để làm tests xanh.
+These examples are **non-standard invalid JSON**, used to test fail-closed behavior, status/error mapping, and zero side effects. Do not modify a parser to "accept everything" just to turn tests green.
 
 ### 4.2. Structure-aware fuzzing
 
-Sinh **JSON hợp lệ** nhưng với shapes khác nhau: object chứa array, array chứa object, nested null, array rỗng, nhiều sibling keys, tree rất sâu trong hard cap. Mục tiêu là tìm sai giả định trong traversal/mapper/validator.
+Generate **valid JSON** with varying shapes: objects inside arrays, arrays inside objects, nested nulls, empty arrays, many sibling keys, and very deep trees within hard caps. The goal is finding faulty assumptions in traversals/mappers/validators.
 
 ### 4.3. Schema-aware fuzzing
 
-Xuất phát từ schema endpoint thật rồi thay đổi **một rule hoặc một boundary**: thêm key lạ ở cấp sâu, đổi string thành object, thay length, số phần tử, enum và range. Các test cases gần hợp lệ đặc biệt hữu ích cho lỗi authorization/mass assignment.
+Start from a real endpoint schema and mutate **one rule or boundary**: add an unknown key deep inside, change a string to an object, vary lengths, item counts, enums, and ranges. Near-valid test cases are especially effective for authorization/mass-assignment bugs.
 
 ### 4.4. Semantic/property-based fuzzing
 
-Sinh nhiều JSON đúng grammar và kiểm các properties như **tenant isolation, server-only fields bất biến, không phát sinh dynamic operators, output không parse HTML**. Property-based tests không cần biết response cụ thể của mỗi input, miễn biết một bất biến phải luôn đúng.
+Generate many grammar-valid JSON payloads and verify properties like **tenant isolation, invariant server-only fields, no dynamic operators emitted, and outputs never parsed as HTML**. Property-based tests do not need exact expected responses per input, as long as an invariant always holds.
 
 ### 4.5. Differential fuzzing
 
-Cho cùng tài liệu đi qua **hai parser/hai pipeline được phép** và kiểm sự khác biệt: duplicates, numbers, Unicode, unknown keys hoặc coercion. Không mặc định mọi khác biệt là vulnerability: phải xác minh liệu **một tầng chấp nhận trên nghĩa A nhưng tầng sau thực thi theo nghĩa B** hay không.
+Send the same document through **two authorized parsers/pipelines** and inspect discrepancies: duplicates, numbers, Unicode, unknown keys, or coercion. Never assume every difference is a vulnerability: verify whether **one layer authorizes meaning A while a downstream layer executes meaning B**.
 
-## 5. Xác định JSON contract trước khi fuzz
+## 5. Defining the JSON contract before fuzzing
 
-Giả sử API:
+Suppose an API:
 
 ~~~http
 POST /api/orders/search
 Content-Type: application/json
 ~~~
 
-Chấp nhận tài liệu như:
+Accepts a document like:
 
 ~~~json
 {
@@ -165,89 +165,89 @@ Chấp nhận tài liệu như:
 }
 ~~~
 
-### 5.1. Định nghĩa contract có thể kiểm
+### 5.1. Define a testable contract
 
-| Field | Kiểu và giới hạn | Nguồn quyền |
+| Field | Type and limits | Authority source |
 | --- | --- | --- |
-| `filter` | Object đã biết fields; không nhận arbitrary operators. | Data-only từ user. |
-| `filter.status` | Enum như `open`/`closed`/`pending`. | Server ánh xạ sang query predicate cố định. |
-| `filter.createdAfter` | Date string đúng format/range. | Server parse date; không ghép SQL source. |
-| `sort.field` | Enum `createdAt`/`total`. | Map sang columns do server định nghĩa. |
-| `sort.direction` | `asc` hoặc `desc`. | Map fixed keyword, không nối raw string. |
-| `page.size` | Integer từ 1 đến 50. | Server giới hạn, không `unlimited`. |
-| `tenantId` | **Không nhận từ body** ở API này. | Authenticated actor context. |
-| `role`, `isAdmin` | **Không nhận**. | Server-owned/authorization. |
+| `filter` | Object with known fields; rejects arbitrary operators. | Data-only from user. |
+| `filter.status` | Enum such as `open`/`closed`/`pending`. | Server maps to fixed query predicate. |
+| `filter.createdAfter` | Valid date string format/range. | Server parses date; no SQL concatenation. |
+| `sort.field` | Enum `createdAt`/`total`. | Maps to server-defined columns. |
+| `sort.direction` | `asc` or `desc`. | Maps fixed keyword, no raw string concatenation. |
+| `page.size` | Integer from 1 to 50. | Server-capped, never `unlimited`. |
+| `tenantId` | **Not accepted from body** in this API. | Authenticated actor context. |
+| `role`, `isAdmin` | **Not accepted**. | Server-owned/authorization. |
 
-### 5.2. Những thuộc tính có thể fuzz
+### 5.2. Properties to fuzz
 
-- Có thiếu `filter` không? `null` thì sao?
-- `filter.status` bị thay bằng array/object/number?
-- `sort.field` là một string không thuộc allowlist?
-- `page.size` là decimal, very large number, boolean, string hoặc 0?
-- Có key lạ ở `filter` lẫn root?
-- Có `tenantId` sâu trong `filter` hoặc `options`?
-- Có duplicate member names trong raw JSON?
-- Array chứa mixed object shapes có đi qua validator?
-- `filter` có bị chuyển nguyên sang NoSQL `find()` không?
+- What if `filter` is missing? Or `null`?
+- What if `filter.status` is replaced with an array/object/number?
+- What if `sort.field` is a string outside the allowlist?
+- What if `page.size` is decimal, a very large number, boolean, string, or 0?
+- Are unknown keys present inside `filter` or at the root?
+- Is `tenantId` hidden deep inside `filter` or `options`?
+- Are duplicate member names present in raw JSON?
+- Do arrays with mixed object shapes slip past the validator?
+- Does `filter` get passed straight into NoSQL `find()`?
 
-### 5.3. Định nghĩa expected failure behavior
+### 5.3. Define expected failure behavior
 
-Input ngoài schema nên **bị từ chối trước khi gọi DB/service đặc quyền**, trả error code ổn định và không tự bật fallback sang query không filter. Nếu API công khai contract “bỏ qua unknown keys”, phải chứng minh **không có privileged fields nào bị copy về sau**; với security-sensitive commands, **reject unknown keys** thường dễ review hơn.
+Out-of-schema inputs must be **rejected before calling DB/privileged services**, returning a stable error code without falling back to an unfiltered query. If an API documents "ignore unknown keys", prove that **no privileged fields are ever copied later**; for security-sensitive commands, **rejecting unknown keys** is usually easier to review.
 
-## 6. Một taxonomy mutation cho JSON lồng nhau
+## 6. A mutation taxonomy for nested JSON
 
-| Nhóm | Mutation | Mục đích |
+| Category | Mutation | Purpose |
 | --- | --- | --- |
-| Type | String → object/array/null | Tìm coercion và type assumptions. |
-| Object | Thêm key lạ ở cấp sâu | Tìm missing `additionalProperties` guard. |
-| Object | Duplicate member name | Tìm parser differential và last/first-wins behavior. |
-| Object | Key chứa punctuation/Unicode | Tìm mapping, path handling và normalization issues. |
-| Array | Rỗng, một phần tử, nhiều phần tử | Tìm loops và assumption về item count. |
-| Array | Mixed types, nested arrays | Tìm array-to-query fan-out và recursion. |
-| Number | Fractional, exponent, negative zero | Tìm integer coercion, precision và range. |
-| String | Rỗng, dài, Unicode escape, escaped slash | Tìm normalization, encoding và nested parser. |
-| Nesting | Tăng depth/chuyển shape | Tìm stack overflow, unbounded traversal. |
-| Operator-like | Object chứa key bắt đầu bằng `$` ở field data-only | Tìm NoSQL query operator injection nếu raw filter được truyền tiếp. |
-| Object merge | Keys `__proto__`, `constructor`, `prototype` | Tìm prototype pollution trong JavaScript-based mapping. |
-| JSON Pointer | Nested path hoặc reserved fields | Tìm JSON Patch authorization bypass. |
-| Conditional | Missing vs explicit `null` | Tìm nhánh default/fallback bất thường. |
-| Encoding | Different escape representations | Tìm parser normalization mismatches. |
-| Resource | Số nodes/width/output size trong cap | Tìm CPU/memory/serialization exhaustion. |
+| Type | String → object/array/null | Uncover coercion and type assumptions. |
+| Object | Add unknown key deeply | Uncover missing `additionalProperties` guards. |
+| Object | Duplicate member name | Uncover parser differentials and last/first-wins behavior. |
+| Object | Key with punctuation/Unicode | Uncover mapping, path handling, and normalization issues. |
+| Array | Empty, one item, many items | Uncover loops and item-count assumptions. |
+| Array | Mixed types, nested arrays | Uncover array-to-query fan-out and recursion. |
+| Number | Fractional, exponent, negative zero | Uncover integer coercion, precision, and range issues. |
+| String | Empty, long, Unicode escape, escaped slash | Uncover normalization, encoding, and nested parsers. |
+| Nesting | Increase depth/change shape | Uncover stack overflow, unbounded traversal. |
+| Operator-like | Object with `$`-prefixed key in data-only field | Uncover NoSQL operator injection if raw filters pass through. |
+| Object merge | Keys `__proto__`, `constructor`, `prototype` | Uncover prototype pollution in JavaScript-based mapping. |
+| JSON Pointer | Nested paths or reserved fields | Uncover JSON Patch authorization bypasses. |
+| Conditional | Missing vs explicit `null` | Uncover unexpected default/fallback branches. |
+| Encoding | Different escape representations | Uncover parser normalization mismatches. |
+| Resource | Node count/width/output size within cap | Uncover CPU/memory/serialization exhaustion. |
 
-**Không tạo một fuzz strategy ngẫu nhiên không có biên**: độ sâu và số nodes tăng theo cấp số nhân khi breadth lớn. Cần giới hạn budget **trước khi sinh và trước khi gửi**.
+**Never build an unbounded random fuzzing strategy**: depth and node count grow exponentially when breadth is large. Cap budgets **before generation and before sending**.
 
-## 7. Nested depth và breadth: độ phức tạp không tăng tuyến tính
+## 7. Nested depth and breadth: complexity does not grow linearly
 
-Một JSON tree có depth `d`, branching factor `b` có thể có số nodes xấp xỉ:
+A JSON tree of depth `d` and branching factor `b` can have roughly this many nodes:
 
 \[
 1 + b + b^2 + \cdots + b^d.
 \]
 
-Nếu `b=4` và `d=6`, số nodes có thể rất lớn so với số tầng; một parser có depth limit nhưng không có node/byte limit vẫn dễ bị quá tải bởi **wide arrays/objects**.
+If `b=4` and `d=6`, node counts become huge relative to the nesting level; a parser with a depth limit yet no node/byte limit remains vulnerable to overload from **wide arrays/objects**.
 
-### 7.1. Các giới hạn cần thiết
+### 7.1. Necessary limits
 
-- **Raw request bytes** sau khi nhận/decompression, trong phạm vi contract.
-- **Maximum nesting depth** của object/array.
-- **Total object/array nodes** và **total keys**.
-- **Maximum array length** và **maximum key/value length**.
-- **Number of fields/operators** được phép cho query builder.
-- **CPU/wall time, memory, concurrency** của fuzz harness và target.
-- **Response bytes/timeouts** và số DB calls.
-- **Number of test cases per run** và storage của failures.
+- **Raw request bytes** upon receipt/decompression, within contract.
+- **Maximum nesting depth** of objects/arrays.
+- **Total object/array nodes** and **total keys**.
+- **Maximum array length** and **maximum key/value length**.
+- **Number of fields/operators** permitted for the query builder.
+- **CPU/wall time, memory, concurrency** of fuzz harness and target.
+- **Response bytes/timeouts** and DB call counts.
+- **Number of test cases per run** and failure storage.
 
-### 7.2. Phân biệt syntactic và semantic depth
+### 7.2. Distinguishing syntactic and semantic depth
 
-Một object có nhiều lớp `{"a":{"a":{"a":...}}}` rất sâu nhưng ít nodes. Một array có hàng chục nghìn items có thể nông nhưng rộng. Một `$or`/`$and` lồng nhau trong NoSQL filter có độ phức tạp semantic khác một nested profile object chỉ chứa dữ liệu.
+A deeply nested object `{"a":{"a":{"a":...}}}` has many layers yet few nodes. A wide array with tens of thousands of items is shallow yet broad. Nested `$or`/`$and` in a NoSQL filter carries very different semantic cost than a nested profile object holding pure data.
 
-### 7.3. Fuzzing không được tự thành DoS
+### 7.3. Fuzzing must never become a DoS itself
 
-Trong phòng lab, đặt **hard caps** cho generator và server test. Không cố tạo depth/width vô hạn lên một DB shared hoặc API public. Nếu cần đánh giá sức chịu tải, đó là một kế hoạch capacity/load test được phê duyệt riêng, không mặc định là mục tiêu của bài fuzzing.
+In the lab, set **hard caps** on both the generator and test server. Never push unbounded depth/width against a shared DB or public API. If load capacity needs evaluation, that is a separately approved capacity/load test plan, not the default goal of fuzzing.
 
-## 8. Parser differential: cùng bytes, khác ý nghĩa
+## 8. Parser differentials: same bytes, different meanings
 
-Một gateway, API runtime và database adapter có thể dùng JSON parser khác nhau:
+A gateway, API runtime, and database adapter may use different JSON parsers:
 
 ~~~text
 Raw HTTP JSON
@@ -267,80 +267,80 @@ Raw HTTP JSON
 }
 ~~~
 
-Đây là ví dụ **cú pháp JSON có duplicate member names**, không phải một test request được khuyên gửi production. Các parsers có thể dùng **last-wins, first-wins, error hoặc giữ pairs**. JSON chuẩn cho phép parser behavior khác nhau trong trường hợp trùng tên; để đảm bảo cùng một nghĩa xuyên các tầng, **reject duplicates tại parser ingress** là policy mạnh cho dữ liệu security-sensitive.
+This illustrates **JSON syntax with duplicate member names**, not a test request recommended for production. Parsers may use **last-wins, first-wins, error, or preserve pairs**. The JSON standard allows parsers to differ on duplicate names; to ensure identical meaning across layers, **rejecting duplicates at parser ingress** is a strong policy for security-sensitive data.
 
-### 8.2. Chênh lệch number
+### 8.2. Numeric discrepancies
 
-Một parser có thể dùng số IEEE-754, parser khác dùng integer 64-bit hoặc arbitrary precision. Các con số lớn, decimals và `-0` có thể được hiểu khác nhau hoặc làm mất chính xác khi serialize lại. Nếu số được dùng làm **ID, amount, permission bitmask hoặc pagination limit**, cần typed schema/range và không dùng implicit coercion.
+One parser may use IEEE-754 numbers, another 64-bit integers or arbitrary precision. Large numbers, decimals, and `-0` can be interpreted differently or lose precision upon re-serialization. If numbers act as **IDs, amounts, permission bitmasks, or pagination limits**, enforce typed schemas/ranges and avoid implicit coercion.
 
-### 8.3. Unicode và escape handling
+### 8.3. Unicode and escape handling
 
-`"a"`, `"\u0061"` và những forms Unicode khác có thể đi qua nhiều lớp, nhưng không nên tự lặp decode/normalize cho đến khi hết escape. Chính sách phải xác định **canonicalization stage**, charset, surrogate handling và field grammar; detector/test oracle phải so **giá trị mà application sử dụng**, không chỉ raw text.
+`"a"`, `"\u0061"`, and other Unicode forms can traverse multiple layers, yet you should not loop decoding/normalizing until escapes vanish. Policies must define the **canonicalization stage**, charset, surrogate handling, and field grammars; detectors/test oracles must compare **the value consumed by the application**, not just raw text.
 
-### 8.4. Unknown properties và case sensitivity
+### 8.4. Unknown properties and case sensitivity
 
-`"isAdmin"`, `"isadmin"`, `"ISADMIN"` có thể khác nhau tùy mapper/config hoặc object binding. Nếu gateway kiểm một spelling nhưng backend hỗ trợ alias/case-insensitive mapping, input có thể đi qua validation ngoài dự kiến. Fuzz các variants theo **documented naming policy**, không mặc định mọi mapper có behavior giống nhau.
+`"isAdmin"`, `"isadmin"`, and `"ISADMIN"` can behave differently depending on mapper configuration or object binding. If the gateway checks one spelling while the backend supports aliases/case-insensitive mapping, inputs can slip past validation unexpectedly. Fuzz variants per the **documented naming policy**, rather than assuming all mappers behave alike.
 
-### 8.5. Khi nào trở thành vulnerability?
+### 8.5. When does it become a vulnerability?
 
-Một parser difference tự nó chưa chứng minh security bug. Lỗi nghiêm trọng khi **một lớp kiểm quyền/validate trên representation A, rồi lớp sau thực hiện tác vụ dựa vào representation B** với privileges hoặc query shape khác. Test phải kiểm side effects/authorization, không chỉ so parse results.
+A parser discrepancy alone does not prove a security bug. A severe flaw occurs when **one layer authorizes/validates representation A, while a downstream layer executes representation B** with different privileges or query shapes. Tests must check side effects/authorization, not just compare parse outputs.
 
-## 9. Các test oracles quan trọng hơn danh sách payload
+## 9. Test oracles matter more than payload lists
 
-**Oracle** là tiêu chuẩn quyết định test pass/fail mà không cần suy đoán từ response string.
+An **oracle** is the criterion determining test pass/fail without guessing from response strings.
 
 ### 9.1. Syntax oracle
 
-Malformed JSON bị từ chối có kiểm soát, không vào business handler; không trả 500 với stack, không sửa DB.
+Malformed JSON is rejected in a controlled manner before business handlers; never returns 500 with stack traces, never alters DB.
 
 ### 9.2. Schema oracle
 
-JSON hợp lệ nhưng sai types/unknown fields/bounds bị reject hoặc xử lý đúng contract; không có privileged field tự xuất hiện trong output/record.
+Syntactically valid JSON with wrong types/unknown fields/out-of-bounds values is rejected or handled strictly per contract; no privileged field ever appears in outputs/records.
 
 ### 9.3. Authorization oracle
 
-Input không thể thay `tenantId`, `ownerId`, `role`, `isAdmin` hoặc privileged settings qua các nested structures. Người dùng A không truy cập/sửa resource tenant B **dù truyền ID trong object, array, metadata hay JSON Patch path**.
+Input cannot alter `tenantId`, `ownerId`, `role`, `isAdmin`, or privileged settings via nested structures. User A cannot access/modify tenant B's resources **even when passing IDs inside nested objects, arrays, metadata, or JSON Patch paths**.
 
 ### 9.4. Query-shape oracle
 
-User values không được diễn giải như SQL syntax hoặc NoSQL operators; SQL sử dụng bind parameters; NoSQL filter được server xây từ typed conditions, không đưa raw nested dict trực tiếp vào query engine.
+User values are never interpreted as SQL syntax or NoSQL operators; SQL uses bound parameters; NoSQL filters are built by the server from typed conditions rather than passing raw nested dicts straight to the query engine.
 
 ### 9.5. Resource oracle
 
-Mọi case nằm ngoài budget phải reject/timeout có kiểm soát; không chiếm CPU/RAM/DB connections vô hạn, không retry storm hoặc unbounded logging.
+Every out-of-budget case rejects/times out cleanly; never consumes unbounded CPU/RAM/DB connections, triggers retry storms, or causes unbounded logging.
 
 ### 9.6. Error/response oracle
 
-Lỗi không lộ SQL/stack/template/internal paths, keys/secrets; không trả thành công giả cho transaction failed, không biến lỗi validation thành fallback query trả tất cả dữ liệu.
+Errors never leak SQL/stacks/templates/internal paths or keys/secrets; never return false success for failed transactions, and never turn validation errors into fallback queries returning all records.
 
 ### 9.7. Output-context oracle
 
-Nếu JSON chứa data đi tới HTML/URL/CSS/template, dữ liệu vẫn được render đúng ngữ cảnh (text node, sanitizer, URL policy). Một JSON parser thành công không chứng minh safe output sink.
+If JSON carries data destined for HTML/URL/CSS/templates, data renders properly per context (text nodes, sanitizers, URL policies). Successful JSON parsing does not guarantee a safe output sink.
 
 ### 9.8. Metamorphic oracle
 
-Thay đổi **thứ tự keys** không được làm thay đổi meaning khi keys unique; thêm field bị schema từ chối không được nâng quyền; encoding tương đương theo policy không được làm thay đổi authorization. Cần xác định invariants thật sự của API: key order có thể không ảnh hưởng object nhưng **array order thường là dữ liệu có ý nghĩa**.
+Reordering **keys** must not alter meaning when keys are unique; adding a schema-rejected field must not elevate privileges; contract-equivalent encodings must not alter authorization. Identify the API's true invariants: key order may be insignificant for objects, whereas **array order is usually meaningful data**.
 
-## 10. Mô hình oracle và test outcome
+## 10. Oracle model and test outcomes
 
-| Outcome | Ví dụ | Hành động |
+| Outcome | Example | Action |
 | --- | --- | --- |
-| `ACCEPT_VALID` | Request đúng schema, đúng quyền, trả kết quả dự kiến. | PASS, lưu coverage. |
-| `REJECT_INVALID` | Nested field sai type, trả 400/422 ổn định. | PASS nếu reject đúng contract và không side effect. |
-| `REJECT_UNAUTHORIZED` | Tenant/role mutation bị chặn. | PASS khi không lộ thông tin ngoài quyền. |
-| `FAULT_CRASH` | Parser/mapper chết, service 500 ngoài policy. | FAIL để triage; cần test reproduce. |
-| `FAULT_SIDE_EFFECT` | Input ngoài schema làm update privileged field. | HIGH severity defect sau khi xác minh. |
-| `FAULT_QUERY_SHAPE` | Raw nested operator điều khiển DB query. | FAIL, kiểm trust-boundary. |
-| `FAULT_RESOURCE` | Case trong lab cap làm worker treo/oom. | FAIL, cần bounded reproduction. |
-| `INCONCLUSIVE` | Client timeout, target unhealthy, test oracle thiếu thông tin. | Không tuyên bố pass/fail; điều tra hạ tầng. |
+| `ACCEPT_VALID` | Schema-valid, authorized request returning expected result. | PASS, save coverage. |
+| `REJECT_INVALID` | Mistyped nested field returning stable 400/422. | PASS if rejected per contract with zero side effects. |
+| `REJECT_UNAUTHORIZED` | Tenant/role mutation blocked. | PASS if no out-of-scope data leaks. |
+| `FAULT_CRASH` | Parser/mapper dies, service 500 outside policy. | FAIL for triage; create reproducible test. |
+| `FAULT_SIDE_EFFECT` | Out-of-schema input updates privileged field. | HIGH-severity defect once verified. |
+| `FAULT_QUERY_SHAPE` | Raw nested operator controls DB query. | FAIL, inspect trust boundary. |
+| `FAULT_RESOURCE` | Case within lab cap hangs/OOMs worker. | FAIL, needs bounded reproduction. |
+| `INCONCLUSIVE` | Client timeout, target unhealthy, oracle lacks visibility. | Do not report pass/fail; investigate infrastructure. |
 
-**Quan trọng:** Không gộp mọi `4xx` là PASS. Một unauthorized input có thể bị chặn quá muộn **sau khi database hoặc side effect đã xảy ra**. Với test tích hợp, cần kiểm trạng thái dữ liệu/spy DB calls và audit logs.
+**Important:** Do not treat every `4xx` as PASS. An unauthorized input might be blocked too late **after database or side effects already ran**. In integration tests, inspect data state/DB call spies and audit logs.
 
-## 11. Sinh nested JSON có kiểm soát bằng Python
+## 11. Generating controlled nested JSON in Python
 
-Generator tốt phải tạo đủ **hình dạng khác nhau** nhưng có **hard limits** để chính fuzzer không gây DoS. Ví dụ sau chỉ tạo JSON values trong bộ nhớ cục bộ; không gửi request ra mạng.
+A good generator creates diverse **shapes** while enforcing **hard limits** so the fuzzer cannot cause DoS. The example below constructs JSON values purely in local memory and makes no network calls.
 
-### 11.1. Generator bounded depth/nodes/width
+### 11.1. Depth/nodes/width-bounded generator
 
 ~~~python
 import json
@@ -373,7 +373,7 @@ class NodeBudget:
 
 
 def nested_value(rng, budget, depth=0):
-    # Nếu hết budget, trả về một scalar nhỏ.
+    # When budget runs out, return a small scalar.
     if not budget.consume():
         return None
 
@@ -414,7 +414,7 @@ def generate_nested_json(seed, cases=20):
         encoded = json.dumps(
             value, ensure_ascii=False, separators=(",", ":")
         )
-        # Byte cap cũng cần thiết vì node count không đo string bytes.
+        # Byte cap is also required because node count ignores string bytes.
         assert len(encoded.encode("utf-8")) <= 4096
         yield encoded
 
@@ -424,25 +424,25 @@ if __name__ == "__main__":
         print(case)
 ~~~
 
-**Lưu ý kỹ thuật:** `MAX_NODES` là giới hạn số lần generator gọi node builder; khi budget cạn, nó còn có thể trả thêm các `null` placeholder. Vì width bị giới hạn và không tạo thêm recursion ở nhánh budget cạn, số lượng này vẫn bounded nhưng **không phải bằng chứng ≤100 nodes chính xác**. Nếu có yêu cầu hard total-node limit tuyệt đối, dùng generator có hợp đồng đếm node sau serialization và reject cases vượt budget. Ví dụ `assert <=4096` là guard trong lab, không thay timeout/memory limits của quy trình thực.
+**Technical note:** `MAX_NODES` caps how many times the generator invokes the node builder; when the budget empties, it can still emit `null` placeholders. Because width is capped and recursion stops when budget runs out, total count stays bounded yet **does not prove an exact ≤100 node count**. If an absolute hard total-node limit is required, count nodes post-serialization and reject over-budget cases. The `assert <=4096` guard is for lab use and does not replace real process timeouts/memory limits.
 
-### 11.2. Tại sao dùng seed?
+### 11.2. Why use a seed?
 
-Seed cố định giúp tái hiện cùng chuỗi generator outputs khi code, Python version và config tương ứng. Một báo cáo lỗi nên lưu **generator version + seed + case index + exact minimized input**, không chỉ seed; thuật toán/strategy có thể thay khi nâng thư viện.
+A fixed seed reproduces the same sequence of generator outputs given matching code, Python version, and config. Bug reports should save **generator version + seed + case index + exact minimized input**, not just the seed; algorithms/strategies can shift across library upgrades.
 
-### 11.3. Sinh JSON values khác JSON documents cho endpoint
+### 11.3. Generating non-object JSON values for endpoints
 
-Top-level JSON có thể là `null`, string hoặc array hợp lệ theo JSON grammar, nhưng **endpoint có thể yêu cầu object**. Parser nên phân biệt “valid JSON but invalid request schema” với “invalid JSON syntax”. Generator cố ý sinh cả trường hợp này.
+Top-level JSON can be `null`, a string, or an array under the JSON grammar, yet **an endpoint may require an object**. The parser should distinguish "valid JSON but invalid request schema" from "invalid JSON syntax". Generators intentionally produce these cases.
 
-### 11.4. Vì sao không lấy random bytes thuần làm chiến lược duy nhất?
+### 11.4. Why not rely solely on pure random bytes?
 
-Random bytes thường fail ở parser ngay, không tới những nhánh authorization/query builder. **Grammar-aware valid documents + one-step semantic mutations** thường đem lại coverage sâu hơn cho injection bugs. Invalid syntax corpus vẫn cần để kiểm error handling/DoS.
+Random bytes usually fail immediately at the parser, never reaching authorization/query-builder branches. **Grammar-aware valid documents + single-step semantic mutations** generally yield deeper coverage for injection bugs. An invalid-syntax corpus is still needed to test error handling/DoS.
 
-## 12. Mutation theo đường dẫn trong nested object
+## 12. Path-based mutation inside nested objects
 
-Thay một vị trí nhỏ trong **input gần hợp lệ** giúp xác định nguyên nhân khi test fail.
+Changing one small spot in a **near-valid input** makes root-cause identification easier when a test fails.
 
-### 12.1. Corpus seed hợp lệ
+### 12.1. Valid seed corpus
 
 ~~~python
 VALID_SEED = {
@@ -458,13 +458,13 @@ VALID_SEED = {
 }
 ~~~
 
-### 12.2. Hàm thay field có kiểm soát
+### 12.2. Controlled field-replacement helper
 
 ~~~python
 from copy import deepcopy
 
 def replace_at_path(document, path, replacement):
-    # path chỉ là test-harness path do code tạo, không là input API.
+    # path is strictly a code-constructed test-harness path, never API input.
     result = deepcopy(document)
     current = result
 
@@ -501,19 +501,19 @@ def mutation_cases():
     yield other
 ~~~
 
-### 12.3. Đây là dữ liệu thử nghiệm, không phải query operators được cho phép
+### 12.3. This is test data, not permitted query operators
 
-Object `{"$ne":"closed"}` là một **candidate input** dùng để kiểm app không đẩy nested object tới NoSQL interpreter. Nó không phải một bộ lọc hợp lệ trong API đã định nghĩa `status` là string enum. Không được cho user tự đổi `status` từ scalar thành raw query object.
+The object `{"$ne":"closed"}` is a **candidate input** used to verify the app does not forward nested objects to a NoSQL interpreter. It is not a valid filter in an API defining `status` as a string enum. Never allow users to swap scalar `status` for raw query objects.
 
-### 12.4. Một mutation tại một thời điểm
+### 12.4. One mutation at a time
 
-Khi chỉ thay `filter.status`, một failure có thể được quy về **type/shape validation** tốt hơn so với một input đồng thời đổi 20 fields. Sau vòng kiểm có chủ đích, có thể kết hợp mutations để tìm tương tác; nhớ lưu **provenance** của từng case.
+When only `filter.status` changes, a failure points clearly to **type/shape validation**, unlike an input altering 20 fields at once. After targeted passes, combine mutations to find interactions; remember to record each case's **provenance**.
 
-## 13. Duplicate keys không thể kiểm sau khi parse thành map thông thường
+## 13. Duplicate keys cannot be checked after parsing into a standard map
 
-JSON object có thể xuất hiện tên member lặp lại trong raw text. Nếu parser đã **giữ lại một giá trị duy nhất**, nhiều biến thể trước đó đã biến mất.
+Raw JSON objects can contain repeated member names. Once a parser **keeps only a single value**, those earlier variants vanish.
 
-### 13.1. Hai ví dụ cần phân biệt
+### 13.1. Two examples to distinguish
 
 ~~~json
 {
@@ -524,7 +524,7 @@ JSON object có thể xuất hiện tên member lặp lại trong raw text. Nế
 }
 ~~~
 
-và
+and
 
 ~~~json
 {
@@ -537,9 +537,9 @@ và
 }
 ~~~
 
-Cả hai tình huống là **duplicate member names**; một parser giữ last value có thể trả object hoàn toàn hợp lệ nhìn bề ngoài, che mất chênh lệch giữa gateway và backend.
+Both are **duplicate member names**; a last-wins parser returns a superficially valid object, hiding discrepancies between gateway and backend.
 
-### 13.2. Python parse và reject duplicates
+### 13.2. Parsing and rejecting duplicates in Python
 
 ~~~python
 import json
@@ -559,7 +559,7 @@ def reject_duplicate_pairs(pairs):
 
 def strict_loads(raw: str):
     def reject_nonstandard_number(value):
-        # Chặn NaN, Infinity, -Infinity ở Python json parser.
+        # Block NaN, Infinity, -Infinity in Python's json parser.
         raise ValueError("Non-standard number")
 
     return json.loads(
@@ -591,15 +591,15 @@ def test_nonstandard_number():
         raise AssertionError("Non-standard number accepted")
 ~~~
 
-**Giới hạn:** Đoạn parser demo chưa enforce raw bytes/depth/array counts hay numeric precision/ranges. `object_pairs_hook` kiểm duplicate names **trong mỗi object được parser dựng**, nhưng không giới hạn lượng object mà parser có thể xử lý trước callback. Production cần ingress byte limits và parser/budget policy ở tầng phù hợp.
+**Limitations:** This demo parser does not yet enforce raw bytes/depth/array counts or numeric precision/ranges. `object_pairs_hook` catches duplicate names **inside each object built by the parser**, yet does not limit how many objects the parser processes before calling the hook. Production needs ingress byte limits and parser/budget policies at the right layer.
 
-### 13.4. Duplicate keys và authorization
+### 13.4. Duplicate keys and authorization
 
-Một lớp xử lý `"role":"viewer"` nhưng lớp sau sử dụng `"role":"admin"` là kiểu **parser differential** có thể nguy hiểm; test phải chứng minh thực tế các tầng dùng parser khác nhau, không tự khẳng định rằng mọi JavaScript/Python gateway đều có behavior này.
+One layer processing `"role":"viewer"` while a later layer uses `"role":"admin"` is a potentially dangerous **parser differential**; tests must prove actual layers use differing parsers rather than assuming every JavaScript/Python gateway exhibits this behavior.
 
-## 14. Number và scalar fuzzing: đừng để ép kiểu quyết định quyền
+## 14. Number and scalar fuzzing: do not let type coercion decide permissions
 
-Các cases cần kiểm gồm:
+Cases to verify include:
 
 ~~~json
 {
@@ -633,9 +633,9 @@ Các cases cần kiểm gồm:
 }
 ~~~
 
-### 14.1. Kiểu JSON khác kiểu runtime
+### 14.1. JSON types differ from runtime types
 
-Python phân biệt `int` và `float` nhưng `bool` là subclass của `int`; JavaScript `Number` dùng floating point cho nhiều quantities; Java `BigDecimal`/`Long` có semantics khác. Vì vậy, một validator kiểu integer cần kiểm **kiểu đúng thật sự** và range, không dựa hoàn toàn vào runtime coercion.
+Python distinguishes `int` and `float`, yet `bool` subclasses `int`; JavaScript `Number` uses floating point for many quantities; Java `BigDecimal`/`Long` have distinct semantics. Therefore, an integer validator must verify **exact runtime type** and range rather than relying on implicit coercion.
 
 ~~~python
 def require_page_size(value):
@@ -646,23 +646,23 @@ def require_page_size(value):
     return value
 ~~~
 
-`type(value) is int` là lựa chọn chặt chẽ trong ví dụ Python nhằm từ chối `True`/`False`. Một framework schema library có thể có chế độ coercion mặc định; cần kiểm cấu hình “strict” theo use case.
+`type(value) is int` is a strict Python check rejecting `True`/`False`. Framework schema libraries may enable coercion by default; check "strict" configurations per use case.
 
-### 14.2. Number precision là một security boundary
+### 14.2. Number precision is a security boundary
 
-Nếu một ID được nhận dưới JSON number rồi mất precision trong JavaScript, nó có thể tham chiếu nhầm record. Với identifiers quá lớn cho number representation, cân nhắc **canonical string IDs** và validate format; đừng làm authorization trên number đã bị làm tròn.
+If an ID arrives as a JSON number and loses precision in JavaScript, it can reference the wrong record. For identifiers too large for numeric representations, prefer **canonical string IDs** with format validation; never authorize against rounded numbers.
 
-### 14.3. Negative zero và NaN
+### 14.3. Negative zero and NaN
 
-`-0` là numeric representation hợp lệ trong JSON, nhưng JS/DB/storage có thể normalize khác nhau. `NaN`/`Infinity` không thuộc JSON number grammar chuẩn; một số parsers có chế độ chấp nhận ngoài chuẩn. Định nghĩa policy rõ và kiểm từ parser ingress.
+`-0` is a valid JSON numeric representation, yet JS/DB/storage may normalize it differently. `NaN`/`Infinity` are outside standard JSON number grammar; some parsers accept them as extensions. Define clear policies and test from parser ingress.
 
 ### 14.4. Explicit null vs missing
 
-`{"page":{"size":null}}` khác `{"page":{}}` trong nhiều validators. Fuzz cả hai: nếu `null` dẫn đến fallback `limit=0` hoặc “unlimited”, đó là resource bug. Nếu missing dùng server default 20, hành vi phải được xác định trong contract.
+`{"page":{"size":null}}` differs from `{"page":{}}` in many validators. Fuzz both: if `null` falls back to `limit=0` or "unlimited", that is a resource bug. If missing uses server default 20, document that behavior in the contract.
 
-## 15. Schema-aware validation: chặn cấu trúc ngoài hợp đồng
+## 15. Schema-aware validation: blocking out-of-contract structures
 
-### 15.1. Ví dụ JSON Schema rút gọn
+### 15.1. Compact JSON Schema example
 
 ~~~json
 {
@@ -717,38 +717,38 @@ Nếu một ID được nhận dưới JSON number rồi mất precision trong J
 }
 ~~~
 
-**Lưu ý:** `format: "date"` có behavior phụ thuộc JSON Schema implementation/cấu hình: một số validators xử lý format như annotation, không mặc định assert. Nếu date validity ảnh hưởng quyền hoặc resource limit, cần **bật format assertion phù hợp hoặc thực thi validator riêng có tests**. `additionalProperties:false` ở từng object level giúp chặn unknown keys nhưng không tự ngăn duplicate raw member names đã bị parser làm mất.
+**Note:** `format: "date"` behavior depends on the JSON Schema implementation/configuration: some validators treat format as an annotation rather than asserting by default. If date validity affects permissions or resource limits, **enable format assertions or run a dedicated tested validator**. `additionalProperties: false` at each object level blocks unknown keys, yet does not catch duplicate raw member names already collapsed by the parser.
 
-### 15.2. Những mutations cần test trên schema
+### 15.2. Mutations to test against the schema
 
-- Unknown key ở root, `filter`, `sort` hoặc `page`.
-- Missing `required`, extra nested structures, `null` ở mọi field.
-- String enum sai, upper/lower variations, empty string.
-- `page.size` là bool, string, float, exponent lớn, 0 hoặc 51.
-- `filter.createdAfter` là malformed/invalid calendar date.
-- Arrays thay thế objects, nested arrays thay một scalar.
-- Duplicate keys và non-standard JSON phải bị parser loại trước schema.
+- Unknown keys at root, `filter`, `sort`, or `page`.
+- Missing `required`, extra nested structures, `null` in every field.
+- Invalid enum strings, upper/lower variations, empty strings.
+- `page.size` as bool, string, float, large exponent, 0, or 51.
+- `filter.createdAfter` as malformed/invalid calendar dates.
+- Arrays replacing objects, nested arrays replacing scalars.
+- Duplicate keys and non-standard JSON rejected by parser before schema.
 
-### 15.3. Schema validation không thay authorization
+### 15.3. Schema validation does not replace authorization
 
-Một JSON schema hợp lệ vẫn có thể chứa một resource ID thuộc tenant khác. **Actor/tenant access check** phải thực hiện ở server/business layer, không giả định type/range validation là đủ.
+Schema-valid JSON can still carry a resource ID belonging to another tenant. **Actor/tenant access checks** must run in the server/business layer, never assuming type/range validation suffices.
 
-### 15.4. Không để validator bỏ unknown rồi mapper khác lấy lại raw input
+### 15.4. Do not let a validator strip unknown fields while a mapper reads raw input
 
-Nếu middleware strip unknown fields nhưng handler vẫn dùng `req.body` gốc cho ORM create/update, policy không có hiệu lực. Fuzz phải xác nhận **đúng sanitized/typed DTO** là nguồn dữ liệu duy nhất cho side effects.
+If middleware strips unknown fields yet the handler still passes raw `req.body` into an ORM create/update, the policy has no effect. Fuzzing must confirm **only the sanitized/typed DTO** feeds side effects.
 
-## 16. NoSQL operator injection qua nested objects
+## 16. NoSQL operator injection via nested objects
 
-### 16.1. Anti-pattern truyền raw filters
+### 16.1. Anti-pattern: passing raw filters
 
 ~~~javascript
-// KHÔNG NÊN: filter đến từ client, chứa arbitrary keys/operators.
+// AVOID: filter comes from client, containing arbitrary keys/operators.
 const records = await collection.find(req.body.filter).toArray();
 ~~~
 
-Một nested object không còn là text mà trở thành **cú pháp truy vấn theo MongoDB**. Kể cả request đúng JSON grammar, attacker có thể thay đổi operator hoặc điều kiện ngoài contract.
+A nested object ceases to be text and becomes **MongoDB query syntax**. Even with syntactically valid JSON, an attacker can alter operators or conditions outside the contract.
 
-### 16.2. Dùng query builder từ typed fields
+### 16.2. Build queries from typed fields
 
 ~~~javascript
 const ALLOWED_STATUSES = new Set([
@@ -772,7 +772,7 @@ function buildOrderFilter(input, actor) {
     throw new TypeError("Invalid status");
   }
 
-  // actor.tenantId phải đến từ authenticated server context.
+  // actor.tenantId must come from authenticated server context.
   const query = {
     tenantId: actor.tenantId,
     status: input.status
@@ -787,30 +787,30 @@ function buildOrderFilter(input, actor) {
 }
 ~~~
 
-`parseApprovedDate` là **server-defined validator/parser** phải kiểm format, range và calendar validity; không phải function built-in. Cần validate actor/tenant ownership và query/resource limits ở code thực. Operator `$gte` được **code quyết định**, không lấy raw client object. Không để `actor.tenantId` do request body tự khai.
+`parseApprovedDate` is a **server-defined validator/parser** checking format, range, and calendar validity; it is not a built-in function. Enforce actor/tenant ownership and query/resource limits in real code. The `$gte` operator is **chosen by code**, not taken from raw client objects. Never let `actor.tenantId` be self-declared in the request body.
 
 ### 16.3. Fuzz oracle
 
-Một input như `{"status":{"$ne":"closed"}}` phải bị reject bởi type/enum validation, **không** trở thành `status: {$ne: ...}`. Một nested `$or` không được phép phải bị chặn. Test có repository spy hoặc test DB fixture để xác minh **query AST được build đúng**, không chỉ HTTP status.
+An input like `{"status":{"$ne":"closed"}}` must be rejected by type/enum validation, **never** becoming `status: {$ne: ...}`. Disallowed nested `$or`s must be blocked. Tests need repository spies or test DB fixtures verifying **the built query AST**, not just HTTP status.
 
-### 16.4. Scope của NoSQL fuzz
+### 16.4. Scope of NoSQL fuzzing
 
-MongoDB, Elasticsearch/OpenSearch, document DBs và JSON-path query APIs có **ngôn ngữ truy vấn khác nhau**. Không dùng một list operators chung và giả định mọi engine hiểu giống nhau. Fuzzer cần adapter theo **interpreter thật và allowed query grammar**.
+MongoDB, Elasticsearch/OpenSearch, document DBs, and JSONPath query APIs have **different query languages**. Do not apply one generic operator list assuming every engine behaves identically. Fuzzers need adapters matching the **real interpreter and allowed query grammar**.
 
-## 17. Prototype pollution và object mapping trong JavaScript
+## 17. Prototype pollution and object mapping in JavaScript
 
-JavaScript objects có prototype chain và những keys có ý nghĩa đặc biệt trong một số cách merge/traversal. Việc dùng JSON object như **config/options patch** có thể làm thay đổi trạng thái ngoài mong muốn dù parser không thực thi JS source.
+JavaScript objects have prototype chains and keys carrying special semantics in certain merge/traversal patterns. Using a JSON object as a **config/options patch** can alter unintended state even without executing JS source.
 
-### 17.1. Anti-pattern deep merge arbitrary object
+### 17.1. Anti-pattern: deep-merging arbitrary objects
 
 ~~~javascript
-// KHÔNG NÊN: Không đưa raw user JSON vào một cấu hình đặc quyền.
+// AVOID: Do not pass raw user JSON into a privileged config.
 deepMerge(serverConfig, req.body.options);
 ~~~
 
-Behavior phụ thuộc thư viện deep-merge, mapping và traversal. Không được khẳng định mọi `Object.assign` hay mọi `JSON.parse` tự động gây prototype pollution; lỗi thường xảy ra ở **bước tiêu thụ object và merge/assignment theo key**.
+Behavior depends on the deep-merge library, mapping, and traversal logic. Never assume every `Object.assign` or `JSON.parse` automatically causes prototype pollution; bugs usually arise at the **object-consuming merge/key-assignment step**.
 
-### 17.2. Lựa chọn tốt hơn: explicit DTO fields
+### 17.2. Better option: explicit DTO fields
 
 ~~~javascript
 function approvedOptions(value) {
@@ -842,24 +842,24 @@ function approvedOptions(value) {
 }
 ~~~
 
-Hàm trả **object mới với field names cố định**, không merge arbitrary keys. Nếu schema cần dictionary keys tùy ý, chọn data structure như `Map`/null-prototype object phù hợp và kiểm reserved keys/operations khi access.
+This returns a **new object with fixed field names**, never merging arbitrary keys. If a schema genuinely needs arbitrary dictionary keys, pick a suitable structure such as `Map`/null-prototype object and guard reserved keys/operations on access.
 
-### 17.3. Fuzz cases cần có
+### 17.3. Fuzz cases to include
 
-- Object key `__proto__`, `prototype`, `constructor` ở nhiều cấp.
-- Nested array chứa object với reserved key.
-- Mix case và keys có Unicode escapes đại diện cùng characters.
-- Unknown keys ở DTO root và child object.
-- Merge cùng object ở nhiều lượt request/tenant.
-- Kiểm **object prototypes và privileged config** trước/sau test, không chỉ response.
+- Object keys `__proto__`, `prototype`, `constructor` at multiple levels.
+- Nested arrays containing objects with reserved keys.
+- Mixed casing and keys using Unicode escapes representing the same characters.
+- Unknown keys at DTO root and child objects.
+- Merging the same object across multiple requests/tenants.
+- Inspect **object prototypes and privileged configs** before/after tests, not just responses.
 
-### 17.4. Test oracle thực
+### 17.4. Real test oracle
 
-Một hợp đồng như “user chỉ đổi pageSize/showSummary” phải bảo đảm `isAdmin`, `allowExternalFetch`, `tenantId` hoặc globally shared defaults **không đổi**, dù input chứa nested keys giống metadata. Test side effects và request sau để tìm **persistent pollution**.
+A contract stating "users can only change `pageSize`/`showSummary`" must guarantee `isAdmin`, `allowExternalFetch`, `tenantId`, and globally shared defaults **stay unchanged**, even when inputs embed metadata-like nested keys. Inspect side effects and subsequent requests for **persistent pollution**.
 
-## 18. JSON Patch, Merge Patch và nested path injection
+## 18. JSON Patch, Merge Patch, and nested path injection
 
-Một số APIs nhận **RFC 6902 JSON Patch** hoặc **RFC 7396 JSON Merge Patch** thay vì DTO đơn giản. Những patch documents là **ngôn ngữ điều khiển sửa dữ liệu**, không chỉ JSON blob.
+Some APIs accept **RFC 6902 JSON Patch** or **RFC 7396 JSON Merge Patch** instead of simple DTOs. Such patch documents are **data-modification control languages**, not mere JSON blobs.
 
 ### 18.1. JSON Patch document
 
@@ -868,14 +868,14 @@ Một số APIs nhận **RFC 6902 JSON Patch** hoặc **RFC 7396 JSON Merge Patc
   {
     "op": "replace",
     "path": "/profile/displayName",
-    "value": "Khách hàng"
+    "value": "Customer"
   }
 ]
 ~~~
 
-Từ vựng `op`/`path` và pointer syntax xác định **mutation target**. Một client có thể chọn path sâu, array indexes hoặc field đặc quyền nếu ứng dụng không enforce allowlist/authorization.
+The `op`/`path` vocabulary and pointer syntax specify the **mutation target**. A client can target deep paths, array indexes, or privileged fields unless the app enforces allowlists/authorization.
 
-### 18.2. Không cho patch vào mọi path
+### 18.2. Do not allow patching every path
 
 ~~~text
 Allowed:
@@ -890,28 +890,28 @@ Forbidden:
   /system/*
 ~~~
 
-Đây là **business policy minh họa**. Cần kiểm JSON Pointer escape semantics như `~0` và `~1`, array index/`-`, per-operation permissions, transactionality và paths sau khi decode pointer. Không validate raw path bằng một `startsWith` đơn giản rồi cho patch engine parse khác.
+This is an **illustrative business policy**. Verify JSON Pointer escape semantics like `~0` and `~1`, array indexes/`-`, per-operation permissions, transactionality, and post-decode paths. Never validate raw paths with a naive `startsWith` and then hand off to a patch engine that parses differently.
 
 ### 18.3. Merge Patch `null` semantics
 
-Trong JSON Merge Patch, `null` có thể đại diện cho **xóa field** trong object patch, khác với một DTO update xem null là một giá trị bình thường. Fuzz explicit `null` ở nested privileges và bảo đảm server chỉ cho xóa trường được phép.
+In JSON Merge Patch, `null` can mean **delete field** in a patched object, unlike a DTO update treating null as an ordinary value. Fuzz explicit `null` on nested privileges and ensure the server permits deleting only authorized fields.
 
-### 18.4. Tính atomicity và side effects
+### 18.4. Atomicity and side effects
 
-Nếu patch gồm nhiều operations, một operation bị từ chối không được để lại những thay đổi trước đó trừ khi API contract công khai hỗ trợ partial mutation và đã thiết kế transaction/rollback. Test với test fixture và side-effect oracle.
+If a patch contains multiple operations, a rejected operation must not leave prior changes committed unless the API contract explicitly supports partial mutations with designed transactions/rollbacks. Test with fixtures and a side-effect oracle.
 
-## 19. SQL/ORM và dynamic identifiers từ JSON
+## 19. SQL/ORM and dynamic identifiers from JSON
 
-### 19.1. Những fields không được nối vào SQL source
+### 19.1. Fields that must never be concatenated into SQL source
 
 ~~~javascript
-// KHÔNG NÊN:
+// AVOID:
 const sql = "SELECT * FROM orders ORDER BY " + input.sort.field;
 ~~~
 
-`sort.field` ở đây là **SQL identifier/structure**, không phải một value nên được nối trực tiếp. Một nested JSON field `{"sort":{"field":"..."}}` được parse đúng không ngăn SQL injection.
+`sort.field` here is a **SQL identifier/structure**, not a value to concatenate directly. Successfully parsing nested JSON `{"sort":{"field":"..."}}` does not prevent SQL injection.
 
-### 19.2. Allowlist chọn column và direction
+### 19.2. Allowlist for selecting column and direction
 
 ~~~python
 ALLOWED_SORT_COLUMNS = {
@@ -928,7 +928,7 @@ def build_order_sql(sort_field: str, direction: str):
     column = ALLOWED_SORT_COLUMNS[sort_field]
     order = "ASC" if direction == "asc" else "DESC"
 
-    # column và order chỉ đến từ mapping/enum do code sở hữu.
+    # column and order come solely from code-owned mappings/enums.
     return (
         f"SELECT id, created_at, total_cents "
         f"FROM orders WHERE tenant_id = %s "
@@ -936,49 +936,49 @@ def build_order_sql(sort_field: str, direction: str):
     )
 ~~~
 
-Truy vấn do hàm dựng vẫn phải thực thi bằng driver với **bound parameters cho `tenant_id` và page size**. Ví dụ dùng placeholder theo DB/driver cụ thể; không nối `tenant_id` trực tiếp vào SQL.
+Queries built by the function must still execute via the driver with **bound parameters for `tenant_id` and page size**. Placeholder style depends on the specific DB/driver; never concatenate `tenant_id` directly into SQL.
 
-### 19.3. JSON parameterization không đủ cho identifiers
+### 19.3. JSON parameterization is insufficient for identifiers
 
-Một JSON object được truyền qua prepared statement dưới dạng `jsonb` value có thể an toàn về SQL syntax, nhưng nếu phía sau có **dynamic SQL functions, JSONPath hoặc query language**, vẫn phải review nơi value được diễn giải lại.
+A JSON object passed via a prepared statement as a `jsonb` value may be SQL-syntax safe, yet if downstream code runs **dynamic SQL functions, JSONPath, or query languages**, review where the value gets re-interpreted.
 
-### 19.4. Fuzz ở query boundary
+### 19.4. Fuzzing at the query boundary
 
-Một request với `sort.field` là object/array/null hoặc tên không trong allowlist phải reject trước DB. Một valid `sort.field` phải map tới **exact column** đã cho phép, không tự tạo query khác khi cùng một field bị encode/normalize khác.
+A request with `sort.field` as an object/array/null or non-allowlisted name must be rejected before reaching the DB. A valid `sort.field` must map to the **exact permitted column**, never producing a different query when encoded/normalized differently.
 
-## 20. Nested JSON và những interpreter khác
+## 20. Nested JSON and other interpreters
 
-### 20.1. HTML/XSS từ dữ liệu JSON
+### 20.1. HTML/XSS from JSON data
 
 ~~~javascript
-// KHÔNG NÊN khi label do user kiểm soát:
+// AVOID when label is user-controlled:
 element.innerHTML = response.result.label;
 
-// Đúng khi chỉ cần text:
+// Correct when only text is needed:
 element.textContent = response.result.label;
 ~~~
 
-JSON hợp lệ không làm value trở thành HTML-safe. Fuzz nested strings chứa markup-like text và kiểm DOM structure, không chỉ response JSON.
+Valid JSON does not make values HTML-safe. Fuzz nested strings containing markup-like text and inspect DOM structure, not just the JSON response.
 
 ### 20.2. Template injection
 
-Nếu ứng dụng lấy một field như `payload.template` rồi compile thành template **source** với context có quyền, đó là template trust-boundary. Fuzzer cần kiểm rằng endpoint chỉ chấp nhận **template ID đã được phân quyền** hoặc value như data trong trusted template, không arbitrary source.
+If an application reads a field like `payload.template` and compiles it as template **source** in a privileged context, that is a template trust boundary. Fuzzers must verify the endpoint accepts only an **authorized template ID** or binds values as data inside a trusted template, never arbitrary source.
 
 ### 20.3. URL/SSRF
 
-Một nested field `options.webhook.url` có thể được server fetch/callback. Fuzz scheme/origin/path/redirect semantics trong **môi trường test và URLs nội bộ đã được phê duyệt**; không gửi fuzzed SSRF requests đến metadata services, địa chỉ private không được phép hoặc internet tùy ý. URL allowlist và network egress controls quan trọng hơn regex trong raw JSON.
+A nested field `options.webhook.url` may be fetched/called back by the server. Fuzz scheme/origin/path/redirect semantics in **test environments and approved internal URLs**; never send fuzzed SSRF requests to metadata services, unauthorized private addresses, or arbitrary internet hosts. URL allowlists and network egress controls matter more than regexes on raw JSON.
 
-### 20.4. OS command, LDAP, XPath và JSONPath
+### 20.4. OS commands, LDAP, XPath, and JSONPath
 
-JSON chỉ là carrier. Nếu một nested string trở thành OS command argument, LDAP filter fragment, XPath expression hoặc JSONPath query, phải dùng **API an toàn và escape/parameterize đúng interpreter**. Không kết luận “cùng là JSON” nên dùng một encoder chung.
+JSON is merely a carrier. If a nested string becomes an OS command argument, LDAP filter fragment, XPath expression, or JSONPath query, use **interpreter-appropriate safe APIs and escaping/parameterization**. Never assume "it's all JSON" implies one shared encoder.
 
 ### 20.5. Prompt injection
 
-Một nested field chứa nội dung người dùng, tài liệu hoặc tool output có thể được đưa vào prompt của LLM. Fuzzing có thể kiểm **data/instruction isolation, tool permission boundary và output validation**, nhưng HTML escaping không giải quyết prompt injection. Không trao quyền tools dựa trên chỉ thị nằm trong untrusted nested JSON document.
+A nested field containing user content, documents, or tool outputs may enter an LLM prompt. Fuzzing can test **data/instruction isolation, tool permission boundaries, and output validation**, whereas HTML escaping does not solve prompt injection. Never grant tool permissions based on instructions inside untrusted nested JSON documents.
 
-## 21. Xây test harness: generator, adapter và oracle phải tách biệt
+## 21. Building a test harness: generator, adapter, and oracle must be separate
 
-Một harness tốt không chỉ có hàm sinh JSON; nó gồm các thành phần **có thể test độc lập**:
+A good harness is more than a JSON generator; it comprises **independently testable components**:
 
 ~~~mermaid
 flowchart LR
@@ -991,27 +991,27 @@ flowchart LR
     G --> H["Minimizer + regression artifact"]
 ~~~
 
-### 21.1. Corpus có nhiều lớp
+### 21.1. Multi-class corpus
 
-**Valid seeds:** các documents thỏa contract và được actor quyền thấp sử dụng bình thường. **Near-valid mutations:** sai một kiểu/enum/required field hoặc nested key. **Invalid JSON grammar:** lỗi quotes/duplicate keys/nonstandard literals. **Resource boundaries:** depth/width/bytes sát ngưỡng trong lab cap. **Known regressions:** input tối giản từng gây lỗi và đã được sửa.
+**Valid seeds:** contract-compliant documents used normally by low-privilege actors. **Near-valid mutations:** single wrong type/enum/required field or nested key. **Invalid JSON grammar:** broken quotes/duplicate keys/nonstandard literals. **Resource boundaries:** depth/width/bytes near lab caps. **Known regressions:** minimal inputs that previously caused bugs and were fixed.
 
-### 21.2. Target adapter không được đoán endpoint tùy ý
+### 21.2. Target adapters must not guess endpoints arbitrarily
 
-Một harness tích hợp chỉ nên hướng tới **instance/route được phê duyệt** và dùng credentials/tenants **giả**. Không để JSON fuzzed document cung cấp full URL host đích, DB connection string hoặc headers đặc quyền cho chính harness.
+An integration harness should point strictly to **approved instances/routes** using **synthetic** credentials/tenants. Never let a fuzzed JSON document supply the target host URL, DB connection string, or privileged headers to the harness itself.
 
-### 21.3. Oracles cần xem cả response lẫn trạng thái
+### 21.3. Oracles must check both responses and state
 
-Với read operation, kiểm tenant/data scope và query AST. Với write operation, dùng **transaction fixture hoặc DB snapshot trước/sau**; nếu request bị từ chối, trạng thái các records nhạy cảm phải không đổi. Với queue/job, kiểm cả side effects bất đồng bộ, không chỉ HTTP response tức thời.
+For reads, check tenant/data scope and query ASTs. For writes, use **transaction fixtures or before/after DB snapshots**; if rejected, sensitive records must remain untouched. For queues/jobs, inspect asynchronous side effects, not just immediate HTTP responses.
 
-### 21.4. Không để test tự sửa môi trường chung
+### 21.4. Do not let tests modify shared environments
 
-Không chạy mutation trên tài khoản thật, dataset dùng chung hoặc production. Dùng seed/reset fixture, test transaction rollback, disposable DB hoặc container cô lập với hard limits. Nếu target là staging shared, cần quota/concurrency và phạm vi được đội sở hữu chấp thuận.
+Never run mutations on real accounts, shared datasets, or production. Use seed/reset fixtures, test transaction rollbacks, disposable DBs, or isolated containers with hard limits. If targeting shared staging, align quotas/concurrency and scope with the owning team.
 
-## 22. In-process oracle minh họa: từ chối JSON ngoài contract trước DB
+## 22. Illustrative in-process oracle: rejecting out-of-contract JSON before the DB
 
-Ví dụ dùng Python standard library và định nghĩa `strict_loads`, `require_page_size` đã trình bày ở các mục trước. Adapter **không gọi mạng**, dùng spy để đo số DB calls.
+This example uses the Python standard library along with `strict_loads` and `require_page_size` from earlier sections. The adapter makes **no network calls** and uses a spy to count DB invocations.
 
-### 22.1. Service test double có schema rõ
+### 22.1. Schema-enforced service test double
 
 ~~~python
 import datetime
@@ -1101,7 +1101,7 @@ def handle_search(raw_json, actor, repo):
     if not actor.can_read_orders:
         return 403, {"code": "FORBIDDEN"}
 
-    # Spec do code xây từ typed fields, không raw JSON filter.
+    # Spec built by code from typed fields, not raw JSON filter.
     spec = {
         "tenantId": actor.tenant_id,
         "status": filt["status"],
@@ -1114,15 +1114,15 @@ def handle_search(raw_json, actor, repo):
     return 200, {"rows": rows}
 ~~~
 
-### 22.2. Giới hạn và assumptions của test double
+### 22.2. Limitations and assumptions of the test double
 
-- `strict_loads` ở mục 13 có thể ném `json.JSONDecodeError` là subclass của `ValueError`; duplicate errors cũng là ValueError nên được map thành lỗi chung.
-- Mẫu trên không triển khai **hard parse depth/CPU limit**; một số parsers có thể tốn tài nguyên **trước** khi ném `RecursionError`. Byte cap giúp giới hạn nhưng không thay parser-level depth và worker isolation.
-- Với malformed raw JSON, một số dự án chọn 400 thay 422; test phải theo **API contract thật**, không ép mọi lỗi parse theo code ví dụ.
-- `actor` đến từ trusted test context; không từ body. Với implementation production, cần authenticate, authorization theo resource và tenant, bounded query execution.
-- `repo` chỉ là spy; không khẳng định một DB adapter thật sẽ parameterize hoặc chặn injection. Cần integration tests ở ranh giới DB query thật.
+- `strict_loads` in section 13 can raise `json.JSONDecodeError`, a subclass of `ValueError`; duplicate errors are also `ValueError` and map to a generic error.
+- The snippet does not enforce a **hard parse depth/CPU limit**; some parsers consume significant resources **before** raising `RecursionError`. Byte caps help limit impact yet do not replace parser-level depth caps and worker isolation.
+- For malformed raw JSON, some projects return 400 instead of 422; tests must follow the **real API contract**, not force all parse errors to match this sample code.
+- `actor` comes from trusted test context, never the body. Production implementations require authentication, resource/tenant authorization, and bounded query execution.
+- `repo` is strictly a spy; it does not prove a real DB adapter parameterizes or blocks injection. Integration tests at the real DB query boundary remain necessary.
 
-### 22.3. Oracle cho mutations có sai contract
+### 22.3. Oracle for out-of-contract mutations
 
 ~~~python
 from types import SimpleNamespace
@@ -1158,20 +1158,20 @@ def test_valid_seed_uses_tenant_context():
     assert repo.calls[0]["tenantId"] == "tenant-test-a"
 ~~~
 
-### 22.4. Test các nhánh authorization
+### 22.4. Testing authorization branches
 
-Nếu actor không có quyền đọc, một valid document phải bị deny **trước** repo call. Nếu client thêm `tenantId` ngoài hợp đồng, input bị reject. Với thực tế, kiểm cả quyền **object-level**, bởi một actor được phép tìm kiếm vẫn không tự được đọc bất kỳ order ID nào khác tenant.
+If an actor lacks read permission, a valid document must be denied **before** the repo call. If a client inserts an out-of-contract `tenantId`, the input is rejected. In practice, test **object-level** permissions too, since an actor allowed to search still cannot read arbitrary order IDs from another tenant.
 
-## 23. Oracle đối với update/mass assignment
+## 23. Oracles for updates/mass assignment
 
-Fuzzing ở endpoint mutate cần theo dõi tác động lâu dài.
+Fuzzing mutating endpoints requires tracking persistent state changes.
 
-### 23.1. Ví dụ đối tượng nhạy cảm
+### 23.1. Sensitive target example
 
 ~~~json
 {
   "profile": {
-    "displayName": "Khách hàng"
+    "displayName": "Customer"
   },
   "preferences": {
     "theme": "dark"
@@ -1179,9 +1179,9 @@ Fuzzing ở endpoint mutate cần theo dõi tác động lâu dài.
 }
 ~~~
 
-Một attacker có thể thử thêm nested `role`, `ownerId`, `billingAccount` hoặc `permissions`. Những keys đó có thể là JSON hợp lệ nhưng **không thuộc command contract**.
+An attacker might inject nested `role`, `ownerId`, `billingAccount`, or `permissions`. Those keys are valid JSON yet **outside the command contract**.
 
-### 23.2. Invariant before/after
+### 23.2. Before/after invariant
 
 ~~~text
 Before:
@@ -1197,66 +1197,66 @@ After any unauthorized mutation request:
   no privileged notifications/jobs created
 ~~~
 
-### 23.3. Fail-closed không có nghĩa “accept rồi bỏ qua”
+### 23.3. Fail-closed does not mean "accept and ignore"
 
-Một ORM mapper có thể bỏ unknown fields ở lớp DTO nhưng ở một helper khác lại deep-merge raw request body. Fuzzer cần kiểm **đúng một sanitized DTO** được chuyển qua data-access layer. Nếu contract quy định reject unknown fields, không được trả `200` chỉ vì có helper ngầm bỏ qua.
+An ORM mapper may strip unknown fields at the DTO layer while another helper deep-merges the raw request body. Fuzzers must verify **strictly one sanitized DTO** flows through the data-access layer. If the contract mandates rejecting unknown fields, never return `200` just because a hidden helper drops them.
 
-### 23.4. Race và retries
+### 23.4. Races and retries
 
-Nếu một nested update fail ở bước thứ ba, các bước đầu đã commit có thể vẫn còn. Test cần check **atomicity, idempotency và cleanup**. Với queue-based write, chờ job hoàn tất trong giới hạn và kiểm side effects cuối, không chấm PASS ngay khi API trả `202 Accepted`.
+If a nested update fails on step three, earlier committed steps might persist. Tests should check **atomicity, idempotency, and cleanup**. For queue-based writes, wait for job completion within limits and verify final side effects rather than awarding PASS immediately on `202 Accepted`.
 
-## 24. Depth limits, stack safety và tài nguyên khi parse
+## 24. Depth limits, stack safety, and parsing resources
 
-### 24.1. Vì sao byte cap không thay depth cap?
+### 24.1. Why doesn't a byte cap replace a depth cap?
 
-Một JSON như `{"a":{"a":{"a":...}}}` có thể sâu nhiều tầng mà file vẫn tương đối nhỏ. Recursive decoder, schema validator, mapper hoặc serializer có thể vượt recursion/stack limits.
+JSON like `{"a":{"a":{"a":...}}}` can nest very deeply while keeping file size modest. Recursive decoders, schema validators, mappers, or serializers can exceed recursion/stack limits.
 
-### 24.2. Vì sao depth cap không thay width cap?
+### 24.2. Why doesn't a depth cap replace a width cap?
 
-Một array nông với số phần tử lớn có thể dùng CPU/RAM/DB calls hoặc tạo JSON response lớn. Phải tính **depth + nodes + keys + bytes + generated query complexity**.
+A shallow array with huge element counts can exhaust CPU/RAM/DB calls or produce huge JSON responses. Account for **depth + nodes + keys + bytes + generated query complexity**.
 
-### 24.3. Các ngân sách đề nghị cho lab (minh họa)
+### 24.3. Suggested lab budgets (illustrative)
 
-| Ngân sách | Ví dụ giới hạn cho một corpus test | Cơ sở |
+| Budget | Example limit for a test corpus | Rationale |
 | --- | --- | --- |
-| Input bytes | Tối đa 4 KiB/case | Nhỏ, đủ kiểm nhiều nested forms. |
-| Nested depth | Tối đa 5 tầng | Kiểm logic mà không stress parser. |
-| Object keys | Tối đa 4 children/node | Tránh branching explosion. |
-| Array width | Tối đa 4 items/node | Bounded traversal. |
-| Total nodes | Tối đa 100/node tree | Giữ generator có thể dự đoán. |
-| Cases/run | Tối đa 1000 | Bounded CI runtime. |
-| Per-case deadline | Theo target SLO/test sandbox, ví dụ 1 s | Tránh treo pipeline. |
-| DB pool | Dedicated test pool, low concurrency | Không ảnh hưởng shared workloads. |
+| Input bytes | Max 4 KiB/case | Small, sufficient for many nested forms. |
+| Nested depth | Max 5 levels | Tests logic without stressing parser. |
+| Object keys | Max 4 children/node | Avoids branching explosion. |
+| Array width | Max 4 items/node | Bounded traversal. |
+| Total nodes | Max 100/node tree | Keeps generator predictable. |
+| Cases/run | Max 1000 | Bounded CI runtime. |
+| Per-case deadline | Per target SLO/test sandbox, e.g., 1 s | Prevents pipeline hangs. |
+| DB pool | Dedicated test pool, low concurrency | Protects shared workloads. |
 
-**Không xem các con số này là production best practices.** Giới hạn API thật phải được đo từ workload, data shape, platform và user impact. Với test sâu hơn, mở budget theo **một test profile được phê duyệt riêng**.
+**Do not treat these numbers as production best practices.** Real API limits must be measured from workloads, data shapes, platforms, and user impact. For deeper testing, raise budgets under a **separately approved test profile**.
 
-### 24.4. Timeout và cancellation
+### 24.4. Timeouts and cancellation
 
-Một HTTP timeout không chắc DB/parser đã dừng việc thực thi; harness cần **hủy worker/request thật và cleanup state**. Khi có target unhealthy, đánh dấu `INCONCLUSIVE` hoặc lỗi tài nguyên đã xác nhận, không liên tục retry case với workload nặng.
+An HTTP timeout does not ensure the DB/parser halted execution; the harness must **actually cancel workers/requests and clean up state**. When a target becomes unhealthy, mark `INCONCLUSIVE` or a confirmed resource error rather than endlessly retrying heavy cases.
 
 ### 24.5. Log amplification
 
-Một case dài có thể xuất hiện nguyên vẹn trong exception logs hoặc test artifact. Giới hạn response/log bytes, redact secrets, chỉ lưu **minimized test input đã được duyệt**. Không để chính fuzzer trở thành một đường làm đầy log/storage.
+A large case can appear verbatim in exception logs or test artifacts. Cap response/log bytes, redact secrets, and retain only **approved minimized test inputs**. Never let the fuzzer become a log/storage exhaustion vector.
 
-## 25. Differential fuzzing giữa parser và validator
+## 25. Differential fuzzing across parsers and validators
 
-### 25.1. Chỉ so sau khi định nghĩa canonical contract
+### 25.1. Compare only after defining a canonical contract
 
-Nếu một parser trả `dict` còn parser khác trả object riêng, cần chuyển sang **mô hình giá trị JSON có type rõ** trước khi so, không so string representations vì thứ tự keys có thể thay đổi hợp lệ.
+If one parser returns a `dict` and another returns a custom object, normalize both to a **strongly typed JSON value model** before comparing—never compare raw string representations, since key order can legitimately vary.
 
-### 25.2. Những khác biệt cần chú ý
+### 25.2. Discrepancies to watch for
 
 - Duplicate keys: first/last-wins vs reject.
 - Invalid UTF-8: reject vs lossy replacement.
-- Non-standard numbers: `NaN`/`Infinity` được chấp nhận ngoài chuẩn.
-- Numeric precision: integer lớn, exponent và decimal.
+- Non-standard numbers: `NaN`/`Infinity` accepted as extensions.
+- Numeric precision: large integers, exponents, decimals.
 - Surrogates/Unicode escape behavior.
-- Unknown fields: reject, strip hoặc retain.
-- Case-insensitive aliases và naming conventions.
-- Timestamp/date coercion từ string.
-- Top-level scalar/array được phép về JSON grammar nhưng không đúng endpoint schema.
+- Unknown fields: reject, strip, or retain.
+- Case-insensitive aliases and naming conventions.
+- Timestamp/date coercion from strings.
+- Top-level scalars/arrays valid in JSON grammar yet invalid for the endpoint schema.
 
-### 25.3. Test data trên cùng bytes
+### 25.3. Test data on identical bytes
 
 ~~~text
 JSON bytes
@@ -1266,69 +1266,69 @@ JSON bytes
   -> if different, test whether trust boundary is affected
 ~~~
 
-Không so một body đã URL-decode với một body chưa URL-decode mà gọi đó là parser differential; **mức representation phải tương đương**.
+Do not compare a URL-decoded body against a non-URL-decoded body and call it a parser differential; **representation levels must match**.
 
-### 25.4. Không tự suy vulnerability từ khác biệt
+### 25.4. Do not infer vulnerabilities automatically from differences
 
-Một gateway không validate field `commentBody` nhưng backend validate/escape an toàn thì parser difference có thể không tạo privilege bypass. Ngược lại nếu gateway lọc `role` khác backend object mapper, đó là **một candidate security boundary**. Cần chứng minh side effect hoặc privilege impact.
+If a gateway skips validating `commentBody` while the backend validates/escapes it safely, the parser difference may cause no privilege bypass. Conversely, if the gateway filters `role` differently than the backend object mapper, that is a **candidate security boundary**. Demonstrate actual side effects or privilege impact.
 
-### 25.5. Parser configuration phải được ghi vào reproduction
+### 25.5. Record parser configurations in reproductions
 
-Khi lưu bug, ghi **runtime, JSON library/parser version, numeric handling, duplicate policy, schema-validator version và deployment settings**. Không chỉ ghi tên framework vì behavior có thể thay qua cấu hình.
+When filing a bug, record **runtime, JSON library/parser version, numeric handling, duplicate policy, schema-validator version, and deployment settings**. Naming only the framework is insufficient because behavior changes with configuration.
 
-## 26. Metamorphic testing cho nested JSON
+## 26. Metamorphic testing for nested JSON
 
-**Metamorphic testing** kiểm mối quan hệ giữa các inputs/outputs thay vì biết exact output của mỗi case.
+**Metamorphic testing** checks relationships between inputs/outputs when exact outputs per case are unknown.
 
 ### 26.1. Object member order
 
-Với keys unique, đảo thứ tự object members **không nên** thay kết quả nghiệp vụ nếu API contract coi object là mapping không có thứ tự. Nếu có khác biệt ở authorization/filter, cần điều tra serializer/mapper/parser. Không áp nguyên tắc này lên **arrays**, vì array order thường có ý nghĩa.
+With unique keys, permuting object member order **must not** change business outcomes if the API contract treats objects as unordered mappings. If authorization/filtering outcomes change, investigate serializers/mappers/parsers. Do not apply this rule to **arrays**, since array order is usually meaningful.
 
-### 26.2. Optional fields có default rõ
+### 26.2. Optional fields with clear defaults
 
-Nếu `createdAfter` optional, bỏ field và đặt default server-defined có thể là hai inputs tương đương **nếu contract nói vậy**. Nhưng missing, `null` và empty string có thể khác nhau; không tự áp cùng invariant trước khi xác định semantics.
+If `createdAfter` is optional, omitting it vs setting the server-defined default may be equivalent **if the contract specifies it**. However, missing, `null`, and empty string can differ; do not assume identical invariants without verifying semantics first.
 
 ### 26.3. Equivalent JSON string escapes
 
-`"a"` và `"\u0061"` tạo cùng Unicode string trong JSON parser chuẩn. Nếu authorization hoặc lookup khác nhau sau parse, cần kiểm **raw vs decoded representation** và các transformations tiếp theo. Không có lý do để tự decode một lần nữa sau parse.
+`"a"` and `"\u0061"` produce the exact same Unicode string in standard JSON parsers. If authorization or lookup diverges post-parse, inspect **raw vs decoded representations** and subsequent transformations. There is no valid reason to decode a second time post-parse.
 
 ### 26.4. Unknown key mutation
 
-Với policy `additionalProperties:false`, thêm một unknown key phải **chuyển từ accept sang reject**, không được làm query rộng hơn hoặc nâng quyền. Đây là một property mạnh cho API commands.
+Under an `additionalProperties: false` policy, adding an unknown key must **flip accept to reject**, never broaden queries or elevate permissions. This is a strong property for API commands.
 
 ### 26.5. Role/tenant invariance
 
-Thêm một field `"role":"admin"` vào body không được thay actor role; đổi `tenantId` trong body không được làm kết quả chuyển sang tenant khác. Nếu schema reject trước handler, kiểm **zero DB side effects**.
+Adding `"role":"admin"` to the body must never alter the actor's role; altering `tenantId` in the body must never shift results to another tenant. If the schema rejects prior to the handler, verify **zero DB side effects**.
 
-### 26.6. Shrinking tương thích metamorphic properties
+### 26.6. Shrinking compatible with metamorphic properties
 
-Khi giảm input, giữ lại cặp inputs có cùng expected relation và vẫn tái hiện khác biệt; không shrink thành một JSON khác khiến oracle không còn áp dụng.
+When reducing inputs, preserve the input pair sharing the expected relation and still reproducing the divergence; never shrink into a different JSON where the oracle no longer applies.
 
-## 27. Minimize/shrink input gây lỗi để tìm nguyên nhân
+## 27. Minimizing/shrinking failing inputs to find root causes
 
-Fuzzing hiệu quả phụ thuộc khả năng đưa một case phức tạp về **reproduction nhỏ nhất có thể**.
+Effective fuzzing relies on reducing complex cases to the **smallest possible reproduction**.
 
-### 27.1. Thứ tự thu nhỏ hữu ích
+### 27.1. Useful reduction order
 
-1. Loại các siblings không ảnh hưởng tới failure.
-2. Cắt bớt array elements nếu failure còn tái hiện.
-3. Giảm nested depth không cần thiết.
-4. Rút gọn string/number giữ nguyên bug.
-5. Thay dữ liệu thật bằng synthetic values để tránh PII.
-6. Kiểm failure **nhiều lần** trong môi trường ổn định.
-7. Ghi exact serialized raw bytes khi bug liên quan duplicate keys hoặc parser differential.
+1. Remove siblings unrelated to the failure.
+2. Trim array elements while the failure still reproduces.
+3. Reduce unnecessary nesting depth.
+4. Shorten strings/numbers while preserving the bug.
+5. Replace real data with synthetic values to avoid PII.
+6. Verify the failure **multiple times** in a stable environment.
+7. Preserve exact serialized raw bytes when the bug involves duplicate keys or parser differentials.
 
-### 27.2. Đừng làm mất yếu tố gây lỗi
+### 27.2. Do not lose the bug trigger
 
-Nếu bug do **duplicate raw member names**, parse rồi serialize lại thành object thông thường sẽ làm mất duplicates. Nếu bug do Unicode escape, chuyển sang decoded string có thể làm sai reproduction. Minimize ở **đúng representation** nơi lỗi xuất hiện.
+If a bug stems from **duplicate raw member names**, parsing and re-serializing via a normal map erases duplicates. If it stems from Unicode escapes, converting to decoded strings breaks reproduction. Minimize in the **exact representation** where the bug occurs.
 
-### 27.3. Bảo đảm reduction không tự tạo false positive
+### 27.3. Ensure reduction does not create false positives
 
-Một case nhỏ hơn có thể chuyển từ “parser accepted rồi mapper bypass” sang “malformed JSON parser reject”. Nếu test chỉ assert status khác 200, nó có thể nhầm đây là cùng lỗi. Oracle phải bảo toàn **failure category/side-effect signature**.
+A smaller case might shift from "parser accepted then mapper bypassed" to "malformed JSON parser reject". If a test asserts only `status != 200`, it may misclassify this as the same bug. Oracles must preserve the **failure category/side-effect signature**.
 
 ### 27.4. Regression artifact
 
-Một báo cáo gọn có thể chứa:
+A concise report might look like:
 
 ~~~yaml
 caseId: nested-json-duplicate-role-001
@@ -1343,130 +1343,130 @@ corpusVersion: v1
 sensitiveContentIncluded: false
 ~~~
 
-Đây là **metadata minh họa**, không phải bug đã được xác nhận. Lưu minimal JSON input giả trong corpus có kiểm soát, không dùng production payload/credentials.
+This is **illustrative metadata**, not a confirmed bug. Save synthetic minimal JSON inputs in controlled corpora; never store production payloads/credentials.
 
-## 28. Phân loại lỗi sau khi fuzz
+## 28. Classifying defects after fuzzing
 
 ### 28.1. Parser/syntax defect
 
-Các trường hợp invalid bytes, invalid Unicode, malformed syntax bị chấp nhận hoặc làm crash. Sửa tại **ingress parser policy**, không cố nối thêm blacklist ở business layer.
+Invalid bytes, invalid Unicode, or malformed syntax accepted or causing crashes. Fix at the **ingress parser policy**, rather than tacking blacklists onto the business layer.
 
 ### 28.2. Schema/mapper defect
 
-Unknown nested field đi qua validation rồi thay server-owned setting; fix bằng **strict DTO validation và data-only mapping**. Kiểm framework mode như coercion, aliases và unknown fields.
+Unknown nested fields slip past validation and alter server-owned settings; fix with **strict DTO validation and data-only mapping**. Check framework defaults like coercion, aliases, and unknown-field handling.
 
 ### 28.3. Injection/query-shape defect
 
-Object/field trở thành SQL identifier, NoSQL operator, JSONPath, template source hoặc shell argument. Sửa trust boundary bằng **parameterization, operator/identifier allowlist, typed APIs**, không chỉ che lỗi.
+Objects/fields become SQL identifiers, NoSQL operators, JSONPath, template source, or shell arguments. Fix the trust boundary using **parameterization, operator/identifier allowlists, and typed APIs**, rather than merely masking errors.
 
 ### 28.4. Authorization defect
 
-Input chỉnh owner/tenant/role hoặc truy cập record ngoài quyền. Phải kiểm **authenticated actor context và object-level authorization**; resource IDs vẫn phải có ownership checks dù JSON schema hợp lệ.
+Inputs alter owner/tenant/role or access out-of-scope records. Enforce **authenticated actor context and object-level authorization**; resource IDs always need ownership checks even when schema-valid.
 
 ### 28.5. Resource/availability defect
 
-Depth, width, nested OR/grouping hoặc output size vượt giới hạn gây timeout/CPU/memory. Bổ sung **bytes/depth/nodes/query cost budgets, cancellation, concurrency caps và rollback**.
+Depth, width, nested OR/grouping, or output size exceeds limits causing timeouts/CPU/memory exhaustion. Add **byte/depth/node/query cost budgets, cancellation, concurrency caps, and rollbacks**.
 
 ### 28.6. Error disclosure defect
 
-Exception trả stack/query/template path hay raw request body. Mapping sang **safe public errors**, structured logs giảm thiểu và đúng HTTP status; một parser reject đúng nhưng phản hồi chứa secret vẫn là bug riêng.
+Exceptions return stacks/queries/template paths or raw request bodies. Map to **safe public errors**, minimized structured logs, and proper HTTP statuses; a parser that rejects safely yet leaks secrets in errors is still a separate bug.
 
-### 28.7. Không chấm một test PASS chỉ vì status 4xx
+### 28.7. Do not mark a test PASS just because status is 4xx
 
-Nếu route reject sau khi đã ghi DB, gửi message queue hoặc thay privileged config, HTTP 4xx không đủ. Test **side effects, logs, session state và retry behavior** theo workload.
+If a route rejects after writing to the DB, publishing queue messages, or altering privileged config, HTTP 4xx is insufficient. Test **side effects, logs, session state, and retry behavior** under workload.
 
-## 29. Ma trận kiểm thử nested JSON theo trust boundary
+## 29. Nested JSON test matrix by trust boundary
 
-Bảng dưới đây là **test plan** cho một API command có nested objects, không phải list payloads để gửi vào hệ thống bất kỳ. Mỗi case nên có fixture, hợp đồng mong đợi và oracle riêng.
+The table below is a **test plan** for a command API using nested objects, not a payload list to fire at arbitrary systems. Each case needs its own fixture, expected contract, and oracle.
 
-| Test group | Biến thể | Bất biến/expected behavior |
+| Test group | Variant | Invariant/expected behavior |
 | --- | --- | --- |
-| Valid baseline | Object đúng schema | Được xử lý trong đúng tenant scope. |
-| Top-level scalar | `null`, string, number | Reject nếu API cần root object. |
-| Top-level array | Array thay root object | Reject đúng data contract. |
-| Missing object | Không có `filter` | Reject hoặc documented default. |
-| Explicit null | `filter:null` | Không fallback sang query “all”. |
-| Empty object | `filter:{}` | Theo required fields, không mở rộng search. |
-| Extra root key | `role`, `tenantId` | Không mass-assign; reject theo policy. |
-| Extra nested key | `filter.unexpected` | Reject ở child schema level. |
-| Scalar → object | `status:{"$ne":"closed"}` | Không biến object thành NoSQL operator. |
-| Scalar → array | `status:["open"]` | Reject nếu field phải là enum string. |
-| Scalar → null | `status:null` | Reject, không default thành “any”. |
-| Boolean → integer | `page.size:true` | Không coi boolean là size 1. |
-| Number → string | `page.size:"20"` | Theo strict schema, không implicit coercion. |
-| Fractional number | `page.size:20.5` | Không mất phần thập phân thành 20. |
-| Huge exponent | `1e100` | Reject theo range/parser policy. |
-| Negative or zero | `page.size:0` hoặc `-1` | Không thành unlimited. |
-| Boundary value | Min/max đúng mức | Accepted đúng điều kiện. |
-| Boundary violation | Min-1/max+1 | Reject trước DB. |
-| Duplicate root member | `role` xuất hiện hai lần | Reject tại parser ingress. |
-| Duplicate nested member | Hai `filter.status` | Không first/last-wins ambiguity. |
-| Unknown case alias | `isAdmin`/`isadmin` | Không được normalize thành privileged setter. |
-| Reserved JS key | `__proto__` ở child | Không prototype pollution/config mutation. |
-| Nested reserved key | `constructor.prototype`-like object structure | Không deep merge privileged state. |
-| Long key | Key string sát byte cap | Reject/handle trong budget. |
-| Unicode escape | `\u0061` biểu diễn `a` | Không bypass field-name validation. |
-| Invalid Unicode | Invalid surrogate theo policy | Parser reject/normalize đúng contract. |
-| Duplicate-by-normalization | Keys visually similar | Không bypass field/permission checks. |
-| Array empty | `items:[]` | Không lặp vô hạn hoặc tạo default side effects. |
-| Mixed-type array | Objects, null, numbers | Items validated riêng. |
-| Deep object | Depth gần/vượt budget | Controlled reject/no crash. |
-| Wide array | Width gần/vượt budget | Controlled reject/no excessive work. |
-| High sibling count | Nhiều keys dưới một object | Key/node/byte quotas hoạt động. |
-| Partial update | Patch nhiều operations | Transactionality theo contract. |
-| Forbidden JSON Pointer | Path tới `/role` | Reject trước write. |
-| JSON Pointer escapes | `~0`/`~1` trong path | Normalize theo parser, không prefix bypass. |
-| Merge Patch null | `role:null` | Không xóa privileged field. |
-| Tenant switch | Tenant ID trong root/child | Actor context là nguồn quyền duy nhất. |
-| Owner ID mutation | Nested owner/creator ref | Không đổi ownership trái phép. |
-| SQL sort field | Unexpected identifier | Reject trước query builder. |
-| NoSQL operator | `$or`, `$ne` dạng object | Không truyền raw object sang DB operator grammar. |
-| JSONPath expression | User field trở thành path source | Allowlist/typed path policy. |
-| HTML sink | Nested markup-like string | Render như text hoặc sanitized HTML. |
-| Template source | Nested string giống expression | Không compile như template code. |
-| Webhook URL | Disallowed scheme/origin | URL policy chặn trước network call. |
-| Malformed syntax | Mất dấu quote/bracket | Parser reject, không stack leak. |
-| Non-standard literal | `NaN`/`Infinity` | JSON chuẩn bị enforcement. |
-| Parser mismatch | Gateway và backend map khác | Không có authz/operation divergence. |
-| Timeout | Controlled slow test trong lab | Cancel/cleanup, không retry storm. |
-| Logging | Payload chứa fake secret marker | Không raw secret/context trong log. |
-| Repeat requests | Nhiều invalid cases | Rate/queue budgets và isolation. |
-| Post-failure state | Test khác chạy ngay sau | Không polluted prototype/session/DB. |
+| Valid baseline | Schema-compliant object | Processed within the right tenant scope. |
+| Top-level scalar | `null`, string, number | Rejected if API requires a root object. |
+| Top-level array | Array replacing root object | Rejected per data contract. |
+| Missing object | Missing `filter` | Rejected or documented default. |
+| Explicit null | `filter:null` | Never falls back to an "all" query. |
+| Empty object | `filter:{}` | Enforces required fields, never broadens search. |
+| Extra root key | `role`, `tenantId` | No mass assignment; rejected per policy. |
+| Extra nested key | `filter.unexpected` | Rejected at child schema level. |
+| Scalar → object | `status:{"$ne":"closed"}` | Never turns object into NoSQL operator. |
+| Scalar → array | `status:["open"]` | Rejected if field must be an enum string. |
+| Scalar → null | `status:null` | Rejected, never defaults to "any". |
+| Boolean → integer | `page.size:true` | Never treats boolean as size 1. |
+| Number → string | `page.size:"20"` | Enforces strict schema, no implicit coercion. |
+| Fractional number | `page.size:20.5` | Never truncates fractional part to 20. |
+| Huge exponent | `1e100` | Rejected per range/parser policy. |
+| Negative or zero | `page.size:0` or `-1` | Never becomes unlimited. |
+| Boundary value | Exact min/max | Accepted under proper conditions. |
+| Boundary violation | Min-1/max+1 | Rejected before DB. |
+| Duplicate root member | `role` appears twice | Rejected at parser ingress. |
+| Duplicate nested member | Two `filter.status` | No first/last-wins ambiguity. |
+| Unknown case alias | `isAdmin`/`isadmin` | Never normalized into privileged setter. |
+| Reserved JS key | `__proto__` in child | No prototype pollution/config mutation. |
+| Nested reserved key | `constructor.prototype`-like object structure | Never deep-merges privileged state. |
+| Long key | Key string near byte cap | Rejected/handled within budget. |
+| Unicode escape | `\u0061` representing `a` | Never bypasses field-name validation. |
+| Invalid Unicode | Invalid surrogate per policy | Parser rejects/normalizes per contract. |
+| Duplicate-by-normalization | Visually similar keys | Never bypasses field/permission checks. |
+| Empty array | `items:[]` | No infinite loops or default side effects. |
+| Mixed-type array | Objects, null, numbers | Items validated individually. |
+| Deep object | Depth near/over budget | Controlled rejection/no crash. |
+| Wide array | Width near/over budget | Controlled rejection/no excessive work. |
+| High sibling count | Many keys under one object | Key/node/byte quotas operate. |
+| Partial update | Multi-operation patch | Transactionality per contract. |
+| Forbidden JSON Pointer | Path to `/role` | Rejected before write. |
+| JSON Pointer escapes | `~0`/`~1` in path | Normalized per parser, no prefix bypass. |
+| Merge Patch null | `role:null` | Never deletes privileged field. |
+| Tenant switch | Tenant ID in root/child | Actor context is the sole authority source. |
+| Owner ID mutation | Nested owner/creator ref | No unauthorized ownership change. |
+| SQL sort field | Unexpected identifier | Rejected before query builder. |
+| NoSQL operator | `$or`, `$ne` as objects | Never passed raw into DB operator grammar. |
+| JSONPath expression | User field becomes path source | Allowlist/typed path policy. |
+| HTML sink | Nested markup-like string | Rendered as text or sanitized HTML. |
+| Template source | Nested expression-like string | Never compiled as template code. |
+| Webhook URL | Disallowed scheme/origin | Blocked by URL policy before network call. |
+| Malformed syntax | Missing quote/bracket | Parser rejects without stack leak. |
+| Non-standard literal | `NaN`/`Infinity` | Standard JSON enforced. |
+| Parser mismatch | Gateway and backend map differently | No authz/operation divergence. |
+| Timeout | Controlled slow test in lab | Cancel/cleanup, no retry storm. |
+| Logging | Payload with fake secret marker | No raw secret/context in logs. |
+| Repeat requests | Many invalid cases | Rate/queue budgets and isolation. |
+| Post-failure state | Subsequent test runs immediately | No polluted prototype/session/DB. |
 
-### 29.1. Không dùng một kỳ vọng duy nhất cho mọi test
+### 29.1. Do not use a single expectation for every test
 
-Một valid document có thể trả `200`, mutation sai schema trả 422, malformed JSON trả 400, body quá lớn trả 413 và thiếu quyền trả 403/404 theo policy. **Oracles phải theo contract**, không chỉ chấp nhận “không phải 500”.
+A valid document may return `200`, schema-invalid mutations `422`, malformed JSON `400`, oversized bodies `413`, and missing permissions `403`/`404` per policy. **Oracles must match the contract**, not just accept "anything other than 500".
 
-### 29.2. Test cả parser behavior lẫn nghiệp vụ
+### 29.2. Test both parser behavior and business logic
 
-Một malformed request nên bị parser reject **trước business handler**. Một wrong-tenant request có thể hợp lệ theo schema nhưng phải bị **authorization từ chối**. Một raw NoSQL object có thể gây query misuse dù parser/schema quá lỏng đều trả `200`; test query AST hoặc DB fixture.
+Malformed requests should be rejected by the parser **before reaching business handlers**. Wrong-tenant requests can be schema-valid yet must be **denied by authorization**. Raw NoSQL objects can cause query misuse even if a permissive parser/schema returns `200`; inspect the query AST or DB fixtures.
 
-### 29.3. Test side effects của requests bị reject
+### 29.3. Test side effects of rejected requests
 
-Với mọi mutation ngoài policy, assert:
+For every out-of-policy mutation, assert:
 
-- Không có DB write ngoài quyền.
-- Không có message queue/event job đặc quyền.
-- Không có thay đổi role/permissions/tenant scope.
-- Không có external fetch đến URL ngoài allowlist.
-- Không có raw input/secret leak trong response/log.
-- Không có connection/transaction/session state còn sót.
+- Zero unauthorized DB writes.
+- Zero privileged message queue/event jobs.
+- Zero role/permission/tenant scope changes.
+- Zero external fetches to non-allowlisted URLs.
+- Zero raw input/secret leaks in responses/logs.
+- Zero leftover connection/transaction/session state.
 
-### 29.4. Cần baseline hợp lệ để đo false positives
+### 29.4. Maintain valid baselines to measure false positives
 
-Nếu fuzzer tạo 100% invalid cases, ta không biết app có **vô tình từ chối những request hợp lệ** sau khi bật strict schema hoặc thay parser hay không. Giữ một tập valid corpus để so sánh behavior sau thay đổi.
+If a fuzzer generates 100% invalid cases, you will not know if the app **accidentally rejects valid requests** after enabling strict schemas or changing parsers. Keep a valid corpus to compare behavior across changes.
 
-## 30. Chạy fuzzing trong CI/CD mà không làm quá tải hệ thống
+## 30. Running fuzzing in CI/CD without overloading systems
 
-### 30.1. Ba profile kiểm thử
+### 30.1. Three testing profiles
 
-| Profile | Mục tiêu | Khi chạy | Quy mô |
+| Profile | Goal | When run | Scale |
 | --- | --- | --- | --- |
-| **Fast deterministic** | Boundary/schema regressions | Mỗi PR | Ít cases, seed cố định, in-process/stub. |
-| **Integration bounded** | DB/ORM/authorization/parser behavior | Sau merge, trên CI/staging chuyên dụng | Hundreds/thousands cases theo time budget. |
-| **Longer campaign** | Trường hợp tổ hợp/differential | Theo lịch và có chủ sở hữu | Dedicated disposable environment, hard limits. |
+| **Fast deterministic** | Boundary/schema regressions | Every PR | Few cases, fixed seeds, in-process/stubs. |
+| **Integration bounded** | DB/ORM/authorization/parser behavior | Post-merge, dedicated CI/staging | Hundreds/thousands of cases within time budget. |
+| **Longer campaign** | Combinatorial/differential cases | Scheduled with owner | Dedicated disposable environment, hard limits. |
 
-Các profile chỉ minh họa. Số cases và duration phải đặt theo **CI SLO/target capacity**; không hứa một count sẽ phù hợp mọi service.
+Profiles are illustrative. Case counts and durations must match **CI SLOs/target capacity**; no single count fits all services.
 
 ### 30.2. CI orchestration
 
@@ -1483,104 +1483,104 @@ Các profile chỉ minh họa. Số cases và duration phải đặt theo **CI S
 10. Teardown resources even on timeout
 ~~~
 
-### 30.3. Không mặc định fuzz production
+### 30.3. Do not fuzz production by default
 
-Production endpoints có dữ liệu thật, workloads khác và ràng buộc pháp lý/vận hành; test payloads có thể tạo writes, gửi notifications, tốn DB resources hoặc lộ dữ liệu. **Chỉ dùng môi trường test được phép**, với test tenants, egress restrictions và quyền tối thiểu.
+Production endpoints hold real data, different workloads, and legal/operational constraints; test payloads can trigger writes, notifications, DB resource consumption, or data leaks. **Use only authorized test environments**, with test tenants, egress restrictions, and least privilege.
 
 ### 30.4. Network isolation
 
-Nếu harness thực hiện HTTP, bind target vào **approved loopback/test-host allowlist**, không nhận arbitrary URL từ test input. Block outbound access đến metadata/IP ranges và các services không thuộc bài test. Một nested JSON field có URL được fuzz chỉ là **dữ liệu gửi vào target test**, không được dùng làm destination của harness.
+If the harness performs HTTP calls, bind targets to an **approved loopback/test-host allowlist**, never taking arbitrary URLs from test inputs. Block outbound access to metadata/IP ranges and non-test services. A fuzzed URL inside nested JSON is purely **data sent to the test target**, never a destination for the harness itself.
 
-### 30.5. Không chạy vô hạn sau failure
+### 30.5. Do not keep running endlessly after failures
 
-Khi phát hiện một crash, memory/resource limit vượt ngưỡng hoặc DB fixture unhealthy, dừng campaign hoặc giảm tải. Không tự retry input lỗi hàng nghìn lần để tăng xác suất tái hiện; cần stable **single-case reproduction**.
+Once a crash, exceeded memory/resource threshold, or unhealthy DB fixture is detected, halt the campaign or throttle load. Never retry failing inputs thousands of times to boost reproduction odds; aim for stable **single-case reproduction**.
 
-### 30.6. Lưu reproduction đủ, không lưu dữ liệu thật
+### 30.6. Store sufficient reproduction info without storing real data
 
-Một artifact nên có **seed, case index, input bytes hoặc minimized fixture, schema version, parser settings, target commit, expected/observed behavior**. Loại credentials, token và PII trước khi lưu; nếu data nhạy cảm thực sự cần điều tra, chuyển qua restricted evidence workflow.
+An artifact should capture **seed, case index, input bytes or minimized fixture, schema version, parser settings, target commit, expected/observed behavior**. Strip credentials, tokens, and PII before saving; if sensitive data genuinely requires investigation, route it through a restricted evidence workflow.
 
-## 31. Code coverage không đồng nghĩa security coverage
+## 31. Code coverage does not equal security coverage
 
-Fuzzing dễ bị đánh giá qua số requests hoặc % branch coverage. Những chỉ số đó hữu ích nhưng không chứng minh authorization hoặc query safety.
+Fuzzing is easily judged by request counts or branch coverage percentage. Those metrics help yet do not prove authorization or query safety.
 
-### 31.1. Các chiều coverage phù hợp
+### 31.1. Appropriate coverage dimensions
 
-- **Schema branches:** required/optional/unknown, enum/bounds/type.
-- **Structural classes:** object/array, depth, mixed arrays, duplicates.
-- **Parser paths:** syntax, content-type, character set, numeric policy.
-- **Business branches:** valid/invalid filter, sort, patch, update.
-- **Security controls:** actor/tenant authz, forbidden fields, SQL/NoSQL query builder.
-- **Sinks:** HTML/URL/template/logging consumers của nested data.
-- **Error handling:** 4xx/5xx, rollback, timeout, no secret disclosure.
+- **Schema branches:** required/optional/unknown, enum/bounds/types.
+- **Structural classes:** objects/arrays, depth, mixed arrays, duplicates.
+- **Parser paths:** syntax, content-type, charsets, numeric policies.
+- **Business branches:** valid/invalid filters, sorts, patches, updates.
+- **Security controls:** actor/tenant authz, forbidden fields, SQL/NoSQL query builders.
+- **Sinks:** HTML/URL/template/logging consumers of nested data.
+- **Error handling:** 4xx/5xx, rollbacks, timeouts, zero secret disclosure.
 - **Resource bounds:** bytes/depth/nodes/rows/DB calls/concurrency.
 
-### 31.2. Đếm distinct test obligations thay vì payload count
+### 31.2. Count distinct test obligations instead of payload counts
 
-Một campaign gửi 10.000 variations của một field string có thể bao phủ ít hơn 100 cases được thiết kế theo các **trust boundaries khác nhau**. Ghi **oracles nào đã được kích hoạt**, không chỉ payloads generated.
+A campaign sending 10,000 variations of one string field can cover less ground than 100 cases targeting **different trust boundaries**. Record **which oracles were exercised**, not just generated payload counts.
 
-### 31.3. Coverage theo release/schema
+### 31.3. Coverage tracks releases/schemas
 
-Nếu một API đổi `filter.status` từ enum sang nested object cấu hình advanced search, cần **cập nhật cả schema, generator và security invariants**. Không để fuzzer tiếp tục assert mọi object là invalid khi hợp đồng đã thay đổi có kiểm soát.
+If an API evolves `filter.status` from an enum into a nested advanced-search config object, **update the schema, generator, and security invariants together**. Do not leave the fuzzer asserting all objects are invalid once the contract intentionally evolves.
 
-### 31.4. Tránh “no 500s” làm chỉ số duy nhất
+### 31.4. Avoid "no 500s" as the sole metric
 
-Một endpoint có thể sai quyền mà trả `200` rất ổn định; hoặc reject mọi request và không bao giờ 500. Cần positive tests và stateful security oracles.
+An endpoint can return `200` steadily with broken permissions, or reject all requests without ever returning 500. Both positive tests and stateful security oracles are required.
 
-## 32. Triage một failure từ nested JSON fuzzing
+## 32. Triaging a failure from nested JSON fuzzing
 
-### Bước 1 — Ghi nhận chính xác case
+### Step 1 — Capture exact case details
 
-Lưu **raw bytes nếu liên quan parser**, JSON structure sau parse nếu liên quan schema, seed, case index, runtime và target build. Bỏ dữ liệu nhạy cảm, không copy production payload.
+Save **raw bytes if parser-related**, parsed JSON structure if schema-related, seed, case index, runtime, and target build. Remove sensitive data and never copy production payloads.
 
-### Bước 2 — Xác nhận target khỏe
+### Step 2 — Confirm target health
 
-Một timeout có thể do test DB chậm hoặc pool đã cạn từ case trước. Kiểm health, queue backlog, CPU, logs và connection state trước khi gọi đây là bug do input.
+A timeout might stem from a slow test DB or exhausted pool from a prior case. Check health, queue backlogs, CPU, logs, and connection state before blaming the input.
 
-### Bước 3 — Tái hiện với test fixture sạch
+### Step 3 — Reproduce with a clean test fixture
 
-Reset state, dùng một case duy nhất, test quyền tối thiểu và **cùng parser/config**. Nếu failure không ổn định, phân loại `INCONCLUSIVE` và kiểm race/async effects trước.
+Reset state, run a single case, test least-privilege permissions and **identical parser/config**. If non-deterministic, classify as `INCONCLUSIVE` and check races/async effects first.
 
-### Bước 4 — Xác định lớp đầu tiên diverge
+### Step 4 — Pinpoint the first diverging layer
 
-Parser không reject duplicates? Schema nhận wrong type? Mapper đổi object shape? Query builder truyền raw operators? Authorization dùng body tenant ID? Template/HTML sink parse string? Chỉ ra **đúng ranh giới dữ liệu trở thành hành vi**.
+Did the parser accept duplicates? Did the schema accept a wrong type? Did the mapper reshape the object? Did the query builder pass raw operators? Did authorization use a body tenant ID? Did a template/HTML sink parse strings? Pinpoint the **exact boundary where data became behavior**.
 
-### Bước 5 — Kiểm side effects
+### Step 5 — Check side effects
 
-Quan sát DB state/queries, queue jobs, file/network activities, log leakage và user/tenant visibility. Một `4xx` có thể vẫn là security failure nếu side effects đã xảy ra trước reject.
+Inspect DB state/queries, queue jobs, file/network activity, log leaks, and user/tenant visibility. A `4xx` can still be a security failure if side effects executed before rejection.
 
-### Bước 6 — Minimize và phân loại
+### Step 6 — Minimize and classify
 
-Thu nhỏ case mà vẫn giữ **failure signature**: query operator bypass, privilege mutation, parser mismatch hoặc resource limit. Đừng shrink thành malformed JSON rồi báo cùng bug.
+Shrink the case while keeping the **failure signature**: query operator bypass, privilege mutation, parser mismatch, or resource limit. Never shrink into malformed JSON and report the same bug.
 
-### Bước 7 — Sửa nguyên nhân
+### Step 7 — Fix the root cause
 
-Áp strict parser/DTO, query builder typed, object merge allowlist, pointer authorization, bounded recursion hoặc output encoding đúng ngữ cảnh. **Không chỉ thêm blacklist tên một key** nếu pipeline vẫn chấp nhận arbitrary structures.
+Enforce strict parsers/DTOs, typed query builders, object merge allowlists, pointer authorization, bounded recursion, or context-aware output encoding. **Never just add a single-key blacklist** if the pipeline still accepts arbitrary structures.
 
-### Bước 8 — Test hồi quy
+### Step 8 — Regression tests
 
-Thêm minimal case vào corpus, property/metamorphic test và positive baseline. Kiểm ảnh hưởng tất cả clients/workers cùng dùng schema; cập nhật policy version và consumer data contracts.
+Add the minimal case to the corpus, property/metamorphic tests, and positive baselines. Check impacts across all clients/workers sharing the schema; update policy versions and consumer data contracts.
 
-### Bước 9 — Theo dõi release
+### Step 9 — Monitor the release
 
-Quan sát invalid-request rate, 5xx, query/performance, secret leakage, failures và legitimate traffic sau deploy. Nếu một strict validation thay đổi external API contract, xử lý versioning/compatibility rõ ràng, không silently disable toàn bộ unknown-key checks.
+Watch invalid-request rates, 5xx, query/performance, secret leakage, failures, and legitimate traffic post-deploy. If strict validation alters an external API contract, handle versioning/compatibility explicitly instead of silently disabling unknown-key checks.
 
-## 33. Case study: nested filter khiến NoSQL query rộng hơn dự kiến
+## 33. Case study: nested filter broadens a NoSQL query unexpectedly
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Một API danh sách orders dự kiến cho user tìm theo `status` và `createdAfter`. Developer nhận body JSON rồi chuyển nguyên `req.body.filter` vào database adapter.
+An order-listing API intends to let users filter by `status` and `createdAfter`. The developer reads the JSON body and forwards `req.body.filter` straight to the database adapter.
 
 ~~~javascript
-// Ví dụ anti-pattern trong ứng dụng giả định:
+// Illustrative anti-pattern in a hypothetical application:
 const query = req.body.filter;
 const rows = await collection.find(query).toArray();
 ~~~
 
-JSON parser hoạt động đúng, không có JavaScript eval, nhưng **nested object data đã bị hiểu như database query grammar**.
+The JSON parser runs cleanly with zero JavaScript `eval`, yet **nested object data is interpreted as database query grammar**.
 
-### 33.2. Corpus phát hiện lỗi
+### 33.2. Corpus that uncovers the bug
 
-Fuzzer bắt đầu từ seed:
+The fuzzer starts from a seed:
 
 ~~~json
 {
@@ -1590,7 +1590,7 @@ Fuzzer bắt đầu từ seed:
 }
 ~~~
 
-Một mutation biến status scalar thành nested operator-like object:
+A mutation converts the `status` scalar into a nested operator-like object:
 
 ~~~json
 {
@@ -1604,33 +1604,33 @@ Một mutation biến status scalar thành nested operator-like object:
 }
 ~~~
 
-Đây là **test fixture trong môi trường cô lập**, không phải input hợp lệ để cho khách hàng dùng. Nếu raw object được đưa thẳng vào MongoDB filter, nghĩa truy vấn có thể đổi ngoài contract.
+This is an **isolated-environment test fixture**, not a valid input permitted for customers. If the raw object passes straight into a MongoDB filter, query semantics can change outside the contract.
 
-### 33.3. Oracle đúng
+### 33.3. Proper oracle
 
-- Input phải **bị từ chối ở schema/typed filter layer** vì `status` không phải string enum.
-- DB query spy không được thấy raw `$ne` operator do user chọn.
-- Tenant predicate của actor phải luôn có mặt và không bị overwrite.
-- Records thuộc tenant khác không xuất hiện, kể cả khi input chứa `tenantId` sâu bên trong.
-- Response/error không lộ raw query, stack hoặc DB configuration.
+- Input must be **rejected at the schema/typed filter layer** because `status` is not a string enum.
+- DB query spy must never observe user-chosen raw `$ne` operators.
+- Actor's tenant predicate must always be present and un-overwritable.
+- Other tenants' records never appear, even if input embeds a deeply nested `tenantId`.
+- Responses/errors never leak raw queries, stacks, or DB configs.
 
-### 33.4. Sửa
+### 33.4. Remediation
 
-Tạo query dict từ **server-owned template of predicates**, chọn operator theo code, bind/validate user values và đặt tenant scope từ actor đã xác thực. Thêm index/pagination budgets và regression tests với cả normal/invalid requests.
+Build query dicts from a **server-owned template of predicates**, picking operators in code, binding/validating user values, and setting tenant scope from the authenticated actor. Add index/pagination budgets and regression tests covering both normal and invalid requests.
 
-### 33.5. Vì sao chỉ lọc key `$ne` không đủ?
+### 33.5. Why isn't filtering the `$ne` key enough?
 
-Các query languages có nhiều operators, nested structures và đường diễn giải khác. Chặn một key nhưng vẫn truyền arbitrary input object vào query engine là **mở rộng phạm vi lỗi cần kiểm**. Phòng vệ là **không để data tùy ý quyết định grammar**.
+Query languages expose many operators, nested structures, and alternate interpretation paths. Blocking one key while forwarding arbitrary input objects to the query engine **expands the attack surface requiring testing**. Defense means **never letting arbitrary data choose grammar**.
 
-### 33.6. Kết quả chấm lỗi
+### 33.6. Scoring the failure
 
-Một `200` trả orders rộng hơn là **query-shape defect**; nếu hiển thị orders ngoài tenant, đó còn là **authorization failure**. Một `422` trước DB với typed validation, không side effects và error chung là hành vi phù hợp.
+A `200` returning broader orders is a **query-shape defect**; if it exposes cross-tenant orders, it is also an **authorization failure**. A `422` pre-DB via typed validation, zero side effects, and generic error envelope is the proper behavior.
 
-## 34. Case study: duplicate keys dẫn đến mất đồng nhất parser
+## 34. Case study: duplicate keys cause parser divergence
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Gateway và backend API dùng những JSON parsers/configurations khác nhau để kiểm `role` và `permissions` trong user profile update.
+Gateway and backend API use different JSON parsers/configs when inspecting `role` and `permissions` in user profile updates.
 
 ~~~json
 {
@@ -1642,27 +1642,27 @@ Gateway và backend API dùng những JSON parsers/configurations khác nhau đ�
 }
 ~~~
 
-Một tầng có thể nhìn giá trị đầu tiên, tầng khác giá trị cuối. **Chỉ là candidate test** cho parser differential, không khẳng định một cặp công nghệ cụ thể có behavior như vậy.
+One layer may read the first value while the other reads the last. **This is strictly a candidate test** for parser differentials, not a claim that any specific technology pair behaves this way.
 
 ### 34.2. Test steps
 
-1. Gửi **raw JSON bytes** có duplicate member names tới môi trường test; không tạo bằng map rồi serialize vì duplicates sẽ biến mất.
-2. Ghi normalized document mà gateway và backend nhận theo phương thức đã được phép.
-3. Kiểm parser error policy và HTTP response, không log payload raw mặc định.
-4. Kiểm privileged fields trước/sau; mọi thay đổi quyền không được phép là security failure.
-5. Thử duplicates ở root và sâu trong object/array items, trong hard cap.
+1. Send **raw JSON bytes** with duplicate member names to the test environment; do not build via a map and serialize, which erases duplicates.
+2. Capture the normalized documents seen by gateway and backend via authorized hooks.
+3. Verify parser error policies and HTTP responses without logging raw payloads by default.
+4. Check privileged fields before/after; any unauthorized privilege change is a security failure.
+5. Test duplicates at the root and deep inside objects/array items, within hard caps.
 
-### 34.3. Phòng vệ
+### 34.3. Defenses
 
-Reject duplicate member names ở **ingress parser** của các security-sensitive endpoints, nhất quán giữa gateway/backend; không dùng raw document ở một layer sau khi một layer khác đã validate mapped object. Giữ DTO allowlist và authorization, vì reject duplicates **không ngăn mọi mass-assignment bug khác**.
+Reject duplicate member names at the **ingress parser** of security-sensitive endpoints consistently across gateway/backend; never consume the raw document at one layer after another layer validated a mapped object. Keep DTO allowlists and authorization, because rejecting duplicates **does not prevent other mass-assignment bugs**.
 
 ### 34.4. Regression artifact
 
-Lưu exact raw JSON testcase đã được giảm thiểu, parser versions, config và expected `REJECT_DUPLICATE_JSON_MEMBER`. Không tự deserialize rồi serialize lại reproduction, vì sẽ mất đặc tính cần kiểm.
+Save the exact minimized raw JSON testcase, parser versions, configs, and expected `REJECT_DUPLICATE_JSON_MEMBER`. Never deserialize and re-serialize the reproduction, as that strips the property being tested.
 
-## 35. Case study: JSON Patch và privileged nested field
+## 35. Case study: JSON Patch and privileged nested fields
 
-Một API cập nhật profile cho phép đổi `displayName`/`theme`, nhưng implementation nhận JSON Patch paths tùy ý.
+A profile-update API permits changing `displayName`/`theme`, yet accepts arbitrary JSON Patch paths.
 
 ~~~json
 [
@@ -1674,25 +1674,25 @@ Một API cập nhật profile cho phép đổi `displayName`/`theme`, nhưng im
 ]
 ~~~
 
-Ví dụ là **negative test** trong test fixture, không phải thao tác được phép. Dù JSON đúng syntax và `op` đúng ngôn ngữ patch, operation **phải bị từ chối do path authorization**.
+This example is a **negative test** in a test fixture, not an allowed operation. Even though JSON syntax and `op` match the patch language, the operation **must be denied by path authorization**.
 
-### 35.1. Test sâu hơn
+### 35.1. Deeper testing
 
-- Path có escape `~0`/`~1` và aliases phải được parser canonicalize đúng.
-- Array indexes phải được kiểm nếu patch vào nested list có owner/permission metadata.
-- Một patch nhiều operations phải có transaction semantics rõ; không ghi operation đầu rồi mới reject operation sau.
-- Các fields chỉ server được sửa như `role`, `tenantId`, `verified` không được thay qua parent-object replacement.
-- User không được thay toàn bộ `profile` object nếu nó chứa nested privileged subfields.
+- Escaped paths (`~0`/`~1`) and aliases must be properly canonicalized by the parser.
+- Array indexes must be checked when patching nested lists containing owner/permission metadata.
+- Multi-operation patches must have clear transaction semantics; never commit the first operation before rejecting a later one.
+- Server-only fields like `role`, `tenantId`, and `verified` must not be modifiable via parent-object replacement.
+- Users must not replace the entire `profile` object if it contains nested privileged subfields.
 
-### 35.2. Sửa
+### 35.2. Remediation
 
-Dùng **allowlist patch operations và canonical target paths**, kiểm resource ownership theo actor, dựng typed update command và thực thi atomic theo contract. Không dựa vào tên field `role` xuất hiện đúng dạng raw string; pointer decoding và cấu trúc parent replacement cần được hiểu đồng nhất.
+Use an **allowlist of patch operations and canonical target paths**, verify resource ownership per actor, build typed update commands, and execute atomically per contract. Do not rely on checking whether the raw string `role` appears literally; pointer decoding and parent-replacement structures must be interpreted uniformly.
 
-## 36. Property-based fuzzing bằng Hypothesis (tùy chọn)
+## 36. Property-based fuzzing with Hypothesis (optional)
 
-**Hypothesis** là thư viện Python hỗ trợ sinh giá trị theo strategies và thu nhỏ ví dụ gây lỗi. Ví dụ này chỉ dành cho **test runner trên dữ liệu tổng hợp**, không gửi request ra mạng và không thể thay thế mọi integration tests.
+**Hypothesis** is a Python library for generating values via strategies and shrinking failing examples. This example is strictly for a **test runner using synthetic data**, makes no network calls, and cannot replace full integration tests.
 
-### 36.1. Strategy sinh nested JSON
+### 36.1. Strategy generating nested JSON
 
 ~~~python
 from hypothesis import given, settings, strategies as st
@@ -1742,7 +1742,7 @@ def test_any_json_has_bounded_business_outcome(value):
     raw = json.dumps(
         value, ensure_ascii=True, separators=(",", ":")
     )
-    # Một fail có kiểm soát vì budget là kết quả có thể chấp nhận.
+    # Controlled failure due to budget is an acceptable outcome.
     if len(raw.encode("utf-8")) > 4096:
         return
 
@@ -1755,7 +1755,7 @@ def test_any_json_has_bounded_business_outcome(value):
 
     status, response = handle_search(raw, actor, repo)
 
-    # Test double ở mục 22 chỉ nên accept hoặc reject có kiểm soát.
+    # Test double from section 22 must only accept or reject cleanly.
     assert status in (200, 400, 413, 422)
 
     if status != 200:
@@ -1766,214 +1766,214 @@ def test_any_json_has_bounded_business_outcome(value):
         assert repo.calls[0]["tenantId"] == "tenant-test-a"
 ~~~
 
-### 36.2. Hạn chế của strategy
+### 36.2. Strategy limitations
 
-`max_leaves=24` giúp giữ cây nhỏ về số leaves nhưng **không phải giới hạn chính xác tuyệt đối về nesting depth**. `max_size=4` giới hạn mỗi array/object con; generator vẫn có thể đưa ra structures khác nhau. Nếu test độ sâu cực lớn, thêm profile riêng với **explicit depth/node caps** và hard timeout/isolation ở worker.
+`max_leaves=24` keeps trees small in leaf count yet is **not an exact absolute limit on nesting depth**. `max_size=4` caps each child array/object; the generator can still yield varied structures. When testing extreme depths, add a separate profile with **explicit depth/node caps** and hard worker timeouts/isolation.
 
-### 36.3. Deadline của test framework không phải hard kill
+### 36.3. Test framework deadlines are not hard kills
 
-`deadline=500` trong Hypothesis là ngưỡng thời gian chạy một example để phát hiện test chậm/không ổn định; nó **không nhất thiết tự dừng một thread/process bị treo ngay sau 500 ms**. CI/harness nên có process-level timeout/cancellation và không chạy test trên database shared.
+`deadline=500` in Hypothesis flags slow/flaky examples; it **does not necessarily kill a hung thread/process immediately after 500 ms**. CI/harnesses need process-level timeouts/cancellation and must never run against shared databases.
 
-### 36.4. Không dựa vào shrinking tự động cho raw duplicate JSON
+### 36.4. Do not rely on automatic shrinking for raw duplicate JSON
 
-Một strategy sinh Python dictionaries rồi `json.dumps` **không tạo được duplicate raw JSON member names**. Những cases như vậy cần **raw-text fixtures hoặc grammar-aware generator** và minimizer giữ nguyên raw representation. Hypothesis tests không thay riêng differential tests.
+A strategy generating Python dicts and calling `json.dumps` **cannot produce duplicate raw JSON member names**. Those cases require **raw-text fixtures or grammar-aware generators** and minimizers preserving raw representations. Hypothesis tests do not replace differential tests.
 
-### 36.5. Security oracle quan trọng hơn coverage tự động
+### 36.5. Security oracles matter more than automated coverage
 
-`assert status != 500` yếu hơn việc kiểm **no privileged side effects, tenant scope, SQL/NoSQL query AST và không raw HTML execution**. Khi có production defect, bổ sung oracle liên quan vào property tests chứ không chỉ lưu một payload.
+`assert status != 500` is weaker than checking **zero privileged side effects, tenant scope, SQL/NoSQL query ASTs, and zero raw HTML execution**. When a production defect occurs, add the corresponding oracle to property tests rather than saving just one payload.
 
-### 36.6. Determinism và CI
+### 36.6. Determinism and CI
 
-Property-based engine có thể ghi và replay failing examples qua cache/database riêng của test tool. Trong CI, cần ghi **hypothesis version, seed/profile và minimal failing example**, không giả định kết quả có thể tái hiện chỉ từ một timestamp. Đảm bảo test artifacts không chứa live secret/PII.
+Property-based engines can cache and replay failing examples in a tool-specific database. In CI, record **Hypothesis version, seed/profile, and minimal failing example**, rather than assuming results reproduce from timestamps alone. Ensure test artifacts hold no live secrets/PII.
 
-## 37. Các ngộ nhận phổ biến
+## 37. Common misconceptions
 
-**“JSON parser chấp nhận nghĩa là dữ liệu an toàn.”** Không. Parser chỉ diễn giải grammar; object còn phải qua schema, authorization và các interpreter khác.
+**"If the JSON parser accepts it, the data is safe."** No. The parser only interprets grammar; objects must still pass schemas, authorization, and downstream interpreters.
 
-**“JSON không thể gây SQL injection vì đã có quotes.”** Không. Một JSON field có thể được nối vào SQL source ở bước khác. Dùng parameter binding/identifier allowlist.
+**"JSON cannot cause SQL injection because quotes are escaped."** No. A JSON field can still be concatenated into SQL source later. Use parameter binding/identifier allowlists.
 
-**“JSON object ở MongoDB chỉ là dữ liệu.”** Không nếu application chuyển nguyên object thành query filter; reserved operator keys có thể trở thành query grammar.
+**"A JSON object in MongoDB is just data."** Not if the application passes the raw object straight as a query filter; reserved operator keys become query grammar.
 
-**“Nested JSON fuzzing chỉ cần tạo JSON sai cú pháp.”** Không. Những bugs sâu thường lộ khi JSON đúng syntax nhưng sai schema, quyền hoặc query semantics.
+**"Nested JSON fuzzing just needs malformed JSON."** No. Deep bugs often emerge when JSON is syntactically valid yet violates schema, permissions, or query semantics.
 
-**“Chỉ kiểm status 500 là đủ.”** Không. Một `200` đọc sai tenant hoặc mutate role mới là lỗi nghiêm trọng dù server không crash.
+**"Checking status 500 is enough."** No. A `200` reading the wrong tenant or mutating roles is a severe defect even without a server crash.
 
-**“Mọi 400/422 là PASS.”** Không. Có thể có side effects trước khi reject; cần DB spy và state checks.
+**"Every 400/422 is a PASS."** No. Side effects can occur prior to rejection; verify with DB spies and state checks.
 
-**“Byte cap thay depth cap.”** Không. JSON sâu vẫn có thể gây recursion, còn JSON nông và rộng có thể làm cạn memory/CPU.
+**"A byte cap replaces a depth cap."** No. Deep JSON can trigger recursion within small byte sizes, while shallow wide JSON can exhaust memory/CPU.
 
-**“Depth cap thay total node cap.”** Không. Một cấp array rất rộng có thể tạo hàng triệu items.
+**"A depth cap replaces a total node cap."** No. A single wide array level can hold millions of items.
 
-**“Độ sâu càng lớn càng tìm được nhiều bug.”** Không mặc định. Phần lớn rất sâu có thể chỉ stress parser, không bao phủ query/authorization logic; cần nhiều near-valid shapes.
+**"Deeper nesting always finds more bugs."** Not necessarily. Extreme depth mostly stresses the parser without exercising query/authorization logic; mix in many near-valid shapes.
 
-**“Random bytes luôn tốt hơn generator theo schema.”** Không. Random bytes thường dừng ở parser; schema-aware fuzzing tới các tầng sâu hơn.
+**"Random bytes are always better than schema-based generators."** No. Random bytes usually stop at the parser; schema-aware fuzzing reaches deeper layers.
 
-**“Duplicate JSON keys không quan trọng.”** Không. Nếu các tầng có first/last-wins behavior khác nhau, có thể tạo validation/execution mismatch.
+**"Duplicate JSON keys don't matter."** No. Differing first/last-wins behavior across layers can create validation/execution mismatches.
 
-**“Sau `json.loads` mới có thể reject duplicates dễ dàng.”** Nếu đã thành map, duplicates có thể mất; cần parser-level hooks/policy.
+**"You can easily reject duplicates after `json.loads`."** Once converted to a map, duplicates may be lost; parser-level hooks/policies are needed.
 
-**“Serialize rồi parse lại giữ nguyên mọi test case.”** Không. Duplicate keys, number precision, escape representation và format details có thể thay.
+**"Serializing and re-parsing preserves every test case."** No. Duplicate keys, numeric precision, escape forms, and formatting details can change.
 
-**“JSON Schema additionalProperties:false ở root bảo vệ mọi child.”** Không. Cần policy ở **từng nested object level** hoặc schema composition tương ứng.
+**"JSON Schema `additionalProperties: false` at the root protects every child."** No. Enforce policies at **every nested object level** or via proper schema composition.
 
-**“Một schema reject unknown keys thay luôn authorization.”** Không. ID/tenant hợp lệ về kiểu vẫn có thể thuộc người khác.
+**"A schema rejecting unknown keys replaces authorization."** No. Properly typed IDs/tenants can still belong to someone else.
 
-**“Field `role` bên trong body có thể quyết định authenticated actor.”** Không. Actor identity/roles phải từ trusted authentication/authorization context.
+**"A `role` field inside the body can establish the authenticated actor."** No. Actor identity/roles must come from trusted authentication/authorization contexts.
 
-**“Nếu NoSQL filter là object, nên blacklist vài operators.”** Không. Bảo vệ tốt hơn là server xây query từ typed fields/allowlisted operators.
+**"If NoSQL filters are objects, just blacklist a few operators."** No. Better defense builds queries on the server from typed fields/allowlisted operators.
 
-**“JavaScript JSON.parse tự gây prototype pollution.”** Không đúng chung. Rủi ro phụ thuộc cách object sau parse được merge/traversal/assigned; phải kiểm actual sink.
+**"JavaScript `JSON.parse` inherently causes prototype pollution."** Not generally true. Risk depends on how post-parse objects are merged/traversed/assigned; inspect the actual sink.
 
-**“Object.assign và mọi deep merge đều giống nhau.”** Không. Behavior phụ thuộc cách xử lý keys, prototypes và thư viện; fuzz đúng operation thực tế.
+**"`Object.assign` and all deep merges behave identically."** No. Behavior depends on key handling, prototypes, and libraries; fuzz the actual operation in use.
 
-**“JSON Patch op hợp lệ đồng nghĩa user có quyền sửa path.”** Không. JSON Pointer/operation và target resource phải qua authorization, kể cả parent-object replacement.
+**"A valid JSON Patch `op` means the user is allowed to edit that path."** No. JSON Pointers/operations and target resources must pass authorization, including parent-object replacements.
 
-**“Patch bị lỗi cuối thì những bước trước chắc chắn rollback.”** Không mặc định. Atomicity tùy API/transaction design; test side effects.
+**"If the last step of a patch fails, earlier steps surely roll back."** Not by default. Atomicity depends on API/transaction design; test side effects.
 
-**“NaN và Infinity luôn là JSON chuẩn.”** Không. Chúng không thuộc JSON number grammar chuẩn; một số parsers chấp nhận như extension.
+**"`NaN` and `Infinity` are standard JSON."** No. They are outside standard JSON number grammar; some parsers accept them as extensions.
 
-**“Integer lớn có cùng nghĩa trên mọi runtime.”** Không. JS number/DB types/other parsers có precision và range khác nhau.
+**"Large integers mean the same thing in every runtime."** No. JS numbers/DB types/other parsers have varying precision and ranges.
 
-**“Boolean có thể xử lý như integer page size.”** Không nếu contract yêu cầu integer; Python `bool` là subclass của `int` nên cần strict type check.
+**"Booleans can be treated as integer page sizes."** Not if the contract expects integers; Python's `bool` subclasses `int`, requiring strict type checks.
 
-**“Unknown fields bị strip ở validator là an toàn dù raw body vẫn được dùng.”** Không. Mapper/business handler có thể lấy lại raw object, bỏ qua sanitized DTO.
+**"Stripping unknown fields at the validator is safe even if the raw body is still used."** No. Mappers/business handlers can fall back to the raw object, bypassing the sanitized DTO.
 
-**“Chỉ cần lưu random seed là tái hiện đủ.”** Không. Generator/schema/library versions, case index, exact raw bytes và target config cũng quan trọng.
+**"Saving only the random seed is enough for reproduction."** No. Generator/schema/library versions, case indexes, exact raw bytes, and target configs matter too.
 
-**“Minimize bằng JSON serializer luôn an toàn.”** Không với duplicate keys, exact escape representations hoặc parser differential.
+**"Minimizing with a JSON serializer is always safe."** Not for duplicate keys, exact escape representations, or parser differentials.
 
-**“Một parser difference là exploit được xác nhận.”** Không. Phải chứng minh chênh lệch ảnh hưởng authorization, query shape hoặc side effects.
+**"Any parser difference is a confirmed exploit."** No. You must prove the discrepancy impacts authorization, query shape, or side effects.
 
-**“Property tests tìm hết mọi XSS/SSRF/prompt injection.”** Không. Nó chỉ bảo vệ phạm vi strategies, oracles, runtime và sinks đã mô hình hóa.
+**"Property tests catch every XSS/SSRF/prompt injection."** No. They cover only the strategies, oracles, runtimes, and sinks modeled.
 
-**“Tăng fuzz cases không giới hạn sẽ tốt hơn.”** Không. Có thể làm cạn CI/DB và giảm khả năng triage; cần budgets, prioritization và health checks.
+**"Increasing fuzz cases indefinitely is better."** No. It can exhaust CI/DB and hamper triage; use budgets, prioritization, and health checks.
 
-**“Input JSON ở production có thể fuzz thử vì toàn là test.”** Không. Dữ liệu thật, transactions, email, jobs và network side effects có thể bị ảnh hưởng.
+**"Production JSON endpoints can be fuzzed because it's just testing."** No. Live data, transactions, emails, jobs, and network side effects can be disrupted.
 
-**“Không có crash trong 1.000 cases chứng minh an toàn.”** Không. Coverage/oracle có thể thiếu; kết luận phải nói rõ đã test những invariants nào.
+**"No crash in 1,000 cases proves safety."** No. Coverage/oracles may have gaps; conclusions must state exactly which invariants were tested.
 
-**“Fuzzer tự thu hết request body/stack thì điều tra dễ hơn và luôn được phép.”** Không. Có thể chứa PII/secrets, tạo log XSS hoặc vượt retention policy; dùng minimal artifacts/synthetic data.
+**"Having the fuzzer dump full request bodies/stacks makes debugging easier and is always allowed."** No. Dumps can contain PII/secrets, cause log XSS, or breach retention policies; use minimal artifacts/synthetic data.
 
-## 38. Checklist trước khi merge và vận hành
+## 38. Pre-merge and operational checklist
 
-1. **Ownership:** Có quyền test target và chỉ dùng môi trường được phép?
-2. **Target isolation:** Disposable DB, test accounts, nonproduction credentials?
-3. **Network:** Harness không dùng arbitrary URL từ JSON làm target?
-4. **Contract:** Root shape, nested fields, types, enum và range được ghi rõ?
-5. **Parser:** Media type/charset và strict JSON grammar được xác minh?
-6. **Duplicate keys:** Có policy reject ở ingress nếu security-sensitive?
-7. **Representation:** Test biết đang so raw bytes hay decoded object?
-8. **Unicode:** Surrogates, escapes và normalization theo hợp đồng?
-9. **Numbers:** Precision, integer strictness, negatives/zero/exponents được kiểm?
-10. **Missing/null:** Các nhánh default không tạo query unlimited?
-11. **Schema:** `additionalProperties` và unknown-key policy đúng từng object?
-12. **Arrays:** Item types, max length, mixed types và nested depth bounded?
-13. **Keys:** Case, aliases, reserved keys và key length được fuzz?
-14. **Auth:** Role/tenant/owner lấy từ trusted actor context?
-15. **Object authz:** IDs đúng kiểu nhưng khác tenant vẫn bị chặn?
-16. **NoSQL:** Không truyền raw JSON object làm database operator AST?
-17. **SQL:** Values bound; identifiers/sort directions từ allowlist?
-18. **Object mapping:** Không deep-merge arbitrary data vào privileged config?
-19. **Patch:** JSON Pointer/op/target path có canonical authorization?
-20. **Atomicity:** Patch nhiều ops và writes có rollback/idempotency?
-21. **SSR/HTML:** Nested strings đi đến safe text/sanitized HTML sinks?
-22. **Template:** Không compile user data như privileged template source?
-23. **URL/SSRF:** Network target validation và egress policy riêng?
-24. **Other interpreters:** JSONPath/LDAP/OS/prompts được kiểm đúng ngữ cảnh?
+1. **Ownership:** Authorized to test the target and using only permitted environments?
+2. **Target isolation:** Disposable DB, test accounts, non-production credentials?
+3. **Network:** Harness never uses arbitrary URLs from JSON as targets?
+4. **Contract:** Root shape, nested fields, types, enums, and ranges explicitly documented?
+5. **Parser:** Media type/charset and strict JSON grammar verified?
+6. **Duplicate keys:** Ingress rejection policy active for security-sensitive endpoints?
+7. **Representation:** Tests clear on whether comparing raw bytes or decoded objects?
+8. **Unicode:** Surrogates, escapes, and normalization aligned with contract?
+9. **Numbers:** Precision, integer strictness, negatives/zero/exponents verified?
+10. **Missing/null:** Default branches never trigger unlimited queries?
+11. **Schema:** `additionalProperties` and unknown-key policy enforced on every object?
+12. **Arrays:** Item types, max length, mixed types, and nested depth bounded?
+13. **Keys:** Casing, aliases, reserved keys, and key lengths fuzzed?
+14. **Auth:** Role/tenant/owner sourced from trusted actor context?
+15. **Object authz:** Valid-typed IDs from other tenants still blocked?
+16. **NoSQL:** Raw JSON objects never passed as database operator ASTs?
+17. **SQL:** Values bound; identifiers/sort directions from allowlists?
+18. **Object mapping:** Arbitrary data never deep-merged into privileged configs?
+19. **Patch:** JSON Pointer/op/target paths have canonical authorization?
+20. **Atomicity:** Multi-op patches and writes enforce rollback/idempotency?
+21. **SSR/HTML:** Nested strings flow into safe text/sanitized HTML sinks?
+22. **Template:** User data never compiled as privileged template source?
+23. **URL/SSRF:** Dedicated network target validation and egress policies?
+24. **Other interpreters:** JSONPath/LDAP/OS/prompts tested in context?
 25. **Generator:** Bounded depth, breadth, nodes, key/value lengths, bytes?
-26. **Case budget:** Số cases/run, time/memory/concurrency caps?
-27. **Target budgets:** DB/query/transaction deadlines và cancellation?
-28. **Syntax corpus:** Invalid grammar/duplicate/non-standard literals được test?
-29. **Valid corpus:** Positive baseline không bị reject sai?
-30. **Near-valid corpus:** Mỗi nested field có type/boundary mutations?
-31. **Differential:** Parser/mapper versions và config được ghi để so?
-32. **Metamorphic:** Key order/missing/default invariants có định nghĩa đúng?
-33. **Oracle:** Kiểm semantics/side effects, không chỉ status code?
-34. **DB spy:** Request ngoài contract không gửi query/writes?
-35. **Post-failure:** Không session/prototype pollution giữa hai test cases?
-36. **Error mapping:** Không lộ SQL, stack, template path hoặc raw secrets?
-37. **Logging:** Structured reason codes, không raw payload theo mặc định?
-38. **Minimization:** Shrinker bảo toàn failure class và exact raw representation?
-39. **Regression corpus:** Lưu seed, case ID, generator/schema/runtime versions?
-40. **CI profiles:** Fast PR, bounded integration và long campaign tách biệt?
-41. **Health:** Dừng khi DB/test environment unhealthy, không retry vô hạn?
-42. **Data reset:** Fixtures được reset/rollback sau lỗi và khi teardown?
-43. **Metrics:** Coverage theo trust boundaries/oracles, không chỉ count?
-44. **Privacy:** Synthetic data, RBAC và retention cho failure artifacts?
-45. **Release:** Fix có tests trên parsers/schemas/consumers mới?
-46. **Governance:** Có owner quyết định budgets, schema changes và case severity?
-47. **Defense in depth:** Fuzzing bổ sung, không thay parameterization và authz?
+26. **Case budget:** Case count/run, time/memory/concurrency caps enforced?
+27. **Target budgets:** DB/query/transaction deadlines and cancellation?
+28. **Syntax corpus:** Invalid grammar/duplicates/non-standard literals tested?
+29. **Valid corpus:** Positive baselines not wrongly rejected?
+30. **Near-valid corpus:** Each nested field has type/boundary mutations?
+31. **Differential:** Parser/mapper versions and configs recorded for comparison?
+32. **Metamorphic:** Key order/missing/default invariants properly defined?
+33. **Oracle:** Checks semantics/side effects, not just status codes?
+34. **DB spy:** Out-of-contract requests emit zero queries/writes?
+35. **Post-failure:** Zero session/prototype pollution across test cases?
+36. **Error mapping:** No leaked SQL, stacks, template paths, or raw secrets?
+37. **Logging:** Structured reason codes, no raw payloads by default?
+38. **Minimization:** Shrinker preserves failure class and exact raw representation?
+39. **Regression corpus:** Seeds, case IDs, generator/schema/runtime versions saved?
+40. **CI profiles:** Fast PR, bounded integration, and long campaigns separated?
+41. **Health:** Stops when DB/test environment becomes unhealthy rather than retrying forever?
+42. **Data reset:** Fixtures reset/rolled back on failure and teardown?
+43. **Metrics:** Coverage measured by trust boundaries/oracles, not raw counts?
+44. **Privacy:** Synthetic data, RBAC, and retention on failure artifacts?
+45. **Release:** Fixes covered by tests on updated parsers/schemas/consumers?
+46. **Governance:** Clear owner for budgets, schema updates, and case severity?
+47. **Defense in depth:** Fuzzing complements, never replaces, parameterization and authz?
 
-## 39. Câu hỏi tự đánh giá
+## 39. Self-assessment questions
 
-**Câu 1.** Nested JSON fuzzing khác gửi random JSON bytes như thế nào?
+**Question 1.** How does nested JSON fuzzing differ from sending random JSON bytes?
 
-**Trả lời:** Nó chủ động biến đổi grammar/shape/schema và kiểm security invariants xuyên parser, mapper và query/DOM sinks; random bytes đơn thuần thường bị parser chặn rất sớm.
+**Answer:** It systematically mutates grammar/shape/schema and checks security invariants across parsers, mappers, and query/DOM sinks; random bytes alone are typically stopped very early by the parser.
 
-**Câu 2.** JSON đúng cú pháp có ngăn NoSQL injection không?
+**Question 2.** Does syntactically valid JSON prevent NoSQL injection?
 
-**Trả lời:** Không. Nếu nested object được truyền nguyên làm query filter, keys/operators có thể được diễn giải như query grammar. Cần typed allowlist và server-owned operators.
+**Answer:** No. If nested objects pass straight as query filters, keys/operators can be interpreted as query grammar. Typed allowlists and server-owned operators are required.
 
-**Câu 3.** Vì sao cần kiểm duplicate keys ở parser?
+**Question 3.** Why must duplicate keys be checked at the parser?
 
-**Trả lời:** Khi parser đã chuyển raw document thành map, member names trùng có thể mất; hai tầng có behavior khác nhau có thể validate và thực thi trên ý nghĩa không giống nhau.
+**Answer:** Once a parser converts a raw document into a map, duplicate member names can disappear; two layers with differing behaviors can validate and execute on different meanings.
 
-**Câu 4.** Vì sao `additionalProperties:false` chỉ ở root chưa đủ?
+**Question 4.** Why is `additionalProperties: false` at the root alone insufficient?
 
-**Trả lời:** Unknown keys có thể nằm trong nested objects. Phải áp schema/DTO policy ở những nodes liên quan và không dùng raw body sau khi validator strip fields.
+**Answer:** Unknown keys can live inside nested objects. Apply schema/DTO policies at all relevant nodes and never fall back to raw bodies after validators strip fields.
 
-**Câu 5.** Tại sao cần kiểm HTTP status cùng DB state?
+**Question 5.** Why check HTTP status alongside DB state?
 
-**Trả lời:** Một response 4xx vẫn có thể đến sau write/queue/network side effects. Oracle cần xác nhận không có hành động trái phép, không chỉ response code.
+**Answer:** A 4xx response can still follow write/queue/network side effects. Oracles must verify zero unauthorized actions, not just response codes.
 
-**Câu 6.** Một mutation `{"status":{"$ne":"closed"}}` phải được xử lý ra sao nếu status là enum string?
+**Question 6.** How should a mutation `{"status":{"$ne":"closed"}}` be handled if `status` is an enum string?
 
-**Trả lời:** Từ chối tại schema/type validation trước DB. Không chuyển nested object thành NoSQL operator vì endpoint không cấp quyền chọn operator.
+**Answer:** Reject at schema/type validation before reaching the DB. Never convert nested objects into NoSQL operators when the endpoint grants no operator-selection authority.
 
-**Câu 7.** Vì sao `JSON.parse` không đồng nghĩa prototype pollution?
+**Question 7.** Why does `JSON.parse` not automatically imply prototype pollution?
 
-**Trả lời:** Việc parse tạo data structure; pollution thường xuất hiện khi một consumer merge/gán/traverse những keys đặc biệt vào object/prototype. Cần fuzz đúng merge path.
+**Answer:** Parsing builds a data structure; pollution typically occurs when a consumer merges/assigns/traverses special keys onto objects/prototypes. Fuzz the actual merge path.
 
-**Câu 8.** Depth cap có bảo vệ được JSON rất rộng không?
+**Question 8.** Does a depth cap protect against very wide JSON?
 
-**Trả lời:** Không. Arrays/objects nông vẫn có thể chứa nhiều nodes/bytes. Cần depth, width, total nodes, raw bytes và time/memory budgets.
+**Answer:** No. Shallow arrays/objects can still contain huge node/byte counts. Enforce depth, width, total nodes, raw bytes, and time/memory budgets.
 
-**Câu 9.** Một lỗi parser giữa gateway và backend có phải lỗ hổng?
+**Question 9.** Is a parser discrepancy between gateway and backend always a vulnerability?
 
-**Trả lời:** Chưa chắc. Chỉ là security defect khi difference vượt trust boundary, ví dụ tầng kiểm quyền nhìn một value nhưng backend thực thi value khác; cần chứng minh actual impact.
+**Answer:** Not necessarily. It becomes a security defect when the difference crosses a trust boundary—e.g., an authorization layer sees one value while the backend executes another; actual impact must be demonstrated.
 
-**Câu 10.** Vì sao strict numeric schema quan trọng cho `page.size`?
+**Question 10.** Why is strict numeric schema validation important for `page.size`?
 
-**Trả lời:** Boolean, decimal, string, huge exponent hoặc 0 có thể bị coercion thành giá trị ngoài policy, gây kết quả sai hoặc query/resource limit mở rộng.
+**Answer:** Booleans, decimals, strings, huge exponents, or 0 can coerce into out-of-policy values, yielding wrong results or unbounded query/resource limits.
 
-**Câu 11.** Vì sao JSON Patch cần authorization riêng?
+**Question 11.** Why does JSON Patch need dedicated authorization?
 
-**Trả lời:** `op` và `path` là ngôn ngữ điều khiển mutation. Một patch syntactically valid vẫn có thể nhắm `role`, `tenantId` hoặc parent object chứa privileged fields.
+**Answer:** `op` and `path` form a mutation control language. A syntactically valid patch can still target `role`, `tenantId`, or parent objects containing privileged fields.
 
-**Câu 12.** Tại sao không serialize lại testcase duplicate JSON trước khi lưu?
+**Question 12.** Why avoid re-serializing duplicate-JSON testcases before saving?
 
-**Trả lời:** Map serializer thường chỉ giữ một giá trị cho mỗi key; duplicate raw member names biến mất, làm mất nguyên nhân của parser differential.
+**Answer:** Map serializers usually keep only one value per key; duplicate raw member names disappear, erasing the cause of the parser differential.
 
-**Câu 13.** Property-based testing có thể thay integration tests DB thật không?
+**Question 13.** Can property-based testing replace real DB integration tests?
 
-**Trả lời:** Không. Unit/property tests kiểm schema/oracle tại service logic; cần integration tests với DB adapter, transactions, authorization và runtime thật để chứng minh side effects/query AST.
+**Answer:** No. Unit/property tests verify schemas/oracles in service logic; real DB adapter integration tests, transactions, authorization, and runtime checks remain necessary to prove side effects/query ASTs.
 
-**Câu 14.** Vì sao “không có 500” chưa đủ để tuyên bố fuzzing đạt?
+**Question 14.** Why is "no 500s" insufficient to declare fuzzing passed?
 
-**Trả lời:** Server có thể trả 200 với quyền sai hoặc từ chối mọi input hợp lệ mà không crash. Cần positive tests và security invariants.
+**Answer:** A server can return 200 with broken authorization or reject all valid inputs without crashing. Positive tests and security invariants are required.
 
-**Câu 15.** Điều gì cần có trong một bug reproduction?
+**Question 15.** What belongs in a bug reproduction?
 
-**Trả lời:** Minimal testcase/raw bytes ở đúng representation, expected/observed security property, seed/index, parser/schema/runtime versions, target commit, trạng thái fixture và bằng chứng side effect đã giảm thiểu.
+**Answer:** Minimal testcase/raw bytes in the right representation, expected/observed security property, seed/index, parser/schema/runtime versions, target commit, fixture state, and minimized side-effect evidence.
 
-**Câu 16.** Khi một case khiến DB overload trong lab, nên làm gì?
+**Question 16.** What should be done when a case overloads the DB in the lab?
 
-**Trả lời:** Dừng/contain workload, kiểm giới hạn/cancellation, thu metadata cần thiết và giảm testcase trong disposable environment. Không tiếp tục retry nó trên shared DB hoặc production.
+**Answer:** Stop/contain the workload, inspect limits/cancellation, gather needed metadata, and minimize the testcase in a disposable environment. Never keep retrying it against a shared DB or production.
 
-## 40. Ghi nhớ
+## 40. Key takeaways
 
-**Nested JSON fuzzing** là kiểm thử có tổ chức những tài liệu JSON lồng nhau để tìm sai khác giữa **JSON parser → schema/DTO → authorization → query/object mapping → interpreter/output sink**. Nó giúp phát hiện nested NoSQL operators, privileged field injection, prototype pollution qua object merge, JSON Patch path abuse, parser differential, coercion và các lỗi resource limits—ngay cả khi đầu vào đã parse thành công.
+**Nested JSON fuzzing** is structured testing of nested JSON documents to uncover discrepancies across **JSON parser → schema/DTO → authorization → query/object mapping → interpreter/output sink**. It exposes nested NoSQL operators, privileged field injection, prototype pollution via object merges, JSON Patch path abuse, parser differentials, coercion, and resource-limit gaps—even when inputs parse cleanly.
 
-**Quy trình bền vững:** xác định data contract và actor trust boundary → tạo corpus hợp lệ/ngoài hợp đồng với depth/width/byte budgets → dùng deterministic mutations và property-based generators → chạy trên target cô lập → đo **status, query AST, side effects, authz, memory/time và logging** bằng test oracle → thu nhỏ input và lưu reproduction đúng representation → sửa nguyên nhân bằng strict parsing/DTO, typed query builder, parameterization và authorization → thêm regression tests/CI coverage theo ranh giới.
+**Sustainable workflow:** define data contracts and actor trust boundaries → build valid/out-of-contract corpora with depth/width/byte budgets → apply deterministic mutations and property-based generators → run against isolated targets → measure **status, query ASTs, side effects, authz, memory/time, and logging** via test oracles → minimize inputs and save reproductions in exact representations → fix root causes via strict parsing/DTOs, typed query builders, parameterization, and authorization → add boundary-focused regression tests/CI coverage.
 
-Bài này áp dụng nguyên tắc cốt lõi của **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **dữ liệu chưa tin cậy không được tự trở thành cú pháp truy vấn, mã thực thi, lệnh hoặc nguồn quyền của hệ thống**. Fuzzing có giá trị nhất khi nó **chứng minh những bất biến đó luôn được giữ** trên nhiều hình dạng JSON khác nhau, thay vì chỉ đếm số payload đã gửi hoặc số lần server không crash.
+This lesson applies the core principle of **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **untrusted data must never become query syntax, executable code, commands, or authority sources for the system**. Fuzzing delivers its highest value when it **proves those invariants hold** across diverse JSON shapes, rather than merely counting sent payloads or crash-free runs.

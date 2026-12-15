@@ -1,154 +1,154 @@
-# Bằng chứng SDLC: chứng minh phần mềm được phát triển và phát hành an toàn
+# SDLC evidence: proving software is developed and released securely
 
-## 1. Tại sao quy trình SDLC cần bằng chứng?
+## 1. Why does the SDLC need evidence?
 
-Một nhóm phát triển tuyên bố: “Chúng tôi luôn code review, chạy security scan và kiểm thử trước khi release”. Khi người đánh giá hỏi bản phát hành đang chạy có được review hay không, họ chỉ tìm thấy ảnh chụp dashboard xanh của một nhánh phát triển từ tháng trước. Ảnh chụp không cho biết commit nào đã được kiểm tra, công cụ dùng cấu hình gì, có cảnh báo nào bị bỏ qua, và bản build được triển khai có đúng là bản đã qua kiểm thử hay không.
+A development team declares: “We always run code reviews, security scans, and tests before releasing.” When an assessor asks whether the currently running release was reviewed, they find only a green dashboard screenshot of a dev branch from last month. The screenshot fails to show which commit was checked, which tool configuration ran, whether any alerts were suppressed, and whether the deployed build is actually the one tested.
 
-Tình huống này cho thấy sự khác biệt giữa **thực hiện hoạt động bảo mật** và **chứng minh hoạt động đó đã diễn ra, có hiệu quả đối với mục tiêu cần bảo vệ**.
+This gap highlights the difference between **performing security activities** and **proving those activities occurred and were effective for the protected target**.
 
-**Bằng chứng SDLC (Software Development Life Cycle evidence)** là tập hợp các bản ghi, kết quả kiểm tra, quyết định, cấu hình và artifact có thể truy vết trong suốt vòng đời phát triển phần mềm. Chúng cho phép người có trách nhiệm trả lời những câu hỏi như:
+**SDLC evidence (Software Development Life Cycle evidence)** is the collection of traceable records, verification outputs, decisions, configurations, and artifacts across the software development lifecycle. It enables accountable parties to answer questions such as:
 
-- Hệ thống có yêu cầu bảo mật nào, và chúng đến từ rủi ro nào?
-- Kiến trúc và các thay đổi quan trọng đã được đánh giá ra sao?
-- Mã nguồn được review và kiểm thử trên đúng phiên bản nào?
-- Dependency, secret, cấu hình và pipeline build đã được kiểm tra ở phạm vi nào?
-- Những finding nào còn mở? Ai quyết định xử lý hoặc chấp nhận rủi ro?
-- Artifact đang triển khai có thực sự được tạo từ mã, công cụ và quy trình đã được kiểm chứng?
-- Khi hệ thống thay đổi hoặc xuất hiện lỗ hổng mới, kết luận bảo đảm còn giá trị không?
+- Which security requirements does the system have, and which risks do they derive from?
+- How were the architecture and major changes evaluated?
+- On which exact version was source code reviewed and tested?
+- Within what scope were dependencies, secrets, configurations, and build pipelines inspected?
+- Which findings remain open? Who decided on remediation or risk acceptance?
+- Was the deployed artifact genuinely produced from verified code, tools, and processes?
+- When the system changes or new vulnerabilities emerge, do assurance conclusions still hold?
 
-Trong chương **Secure development** thuộc module **SECURITY_SECURITY_ASSURANCE**, bằng chứng SDLC kết nối phát triển an toàn với **security assurance**: đánh giá có căn cứ rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và controls đến kiểm thử, audit, xử lý finding và giám sát liên tục trong phát triển cũng như vận hành.
+Within the **Secure development** chapter of the **SECURITY_SECURITY_ASSURANCE** module, SDLC evidence connects secure development to **security assurance**: justified evaluation that the system satisfies security objectives, from risk analysis, requirements, and controls to testing, audits, finding resolution, and continuous monitoring across development and operations.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt hoạt động SDLC, artifact, evidence, assurance claim và quyết định chấp nhận rủi ro.
-2. Lập ma trận truy vết từ rủi ro, yêu cầu đến controls, kiểm thử và bằng chứng.
-3. Chọn evidence thích hợp cho các giai đoạn yêu cầu, thiết kế, lập trình, CI/CD, phát hành và vận hành.
-4. Đánh giá chất lượng evidence theo nguồn gốc, tính toàn vẹn, độ bao phủ, tính cập nhật và khả năng tái hiện.
-5. Thiết kế một hồ sơ release evidence cho hệ thống Java/Spring Boot nhiều tenant.
-6. Xử lý trường hợp evidence thiếu, sai phạm vi, lỗi thời hoặc mâu thuẫn với kết quả thực tế.
+1. Distinguish SDLC activities, artifacts, evidence, assurance claims, and risk acceptance decisions.
+2. Build a traceability matrix from risks and requirements to controls, tests, and evidence.
+3. Select appropriate evidence across requirements, design, coding, CI/CD, release, and operations phases.
+4. Evaluate evidence quality by provenance, integrity, coverage, freshness, and repeatability.
+5. Design a release evidence package for a multi-tenant Java/Spring Boot system.
+6. Handle missing, mis-scoped, stale, or contradictory evidence.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-|---|---|---|
-| **SDLC** | Vòng đời từ lập yêu cầu, thiết kế, phát triển, kiểm thử, phát hành đến vận hành và thay đổi | Quy trình phát hành một dịch vụ API |
-| **Security objective** | Kết quả bảo mật cần đạt | Không cho phép người dùng tenant A xem dữ liệu tenant B |
-| **Security requirement** | Điều kiện bảo mật cụ thể, kiểm chứng được | API phải kiểm tra cả quyền trên đối tượng và tenant |
-| **Security control** | Biện pháp nhằm ngăn ngừa, phát hiện hoặc xử lý rủi ro | Authorization ở service layer, negative integration tests |
-| **Assurance claim** | Luận điểm muốn chứng minh trong một phạm vi xác định | Mọi endpoint đọc kết quả trong release R đều thực thi kiểm tra tenant |
-| **Evidence** | Thông tin có nguồn gốc và phạm vi rõ, hỗ trợ hoặc bác bỏ claim | Test report, code review, policy/config, audit log |
-| **Finding** | Sai lệch hoặc điểm yếu được phát hiện trong quá trình kiểm chứng | API export không lọc tenant |
-| **Residual risk** | Rủi ro còn lại sau khi xem xét hiệu lực của controls | Khả năng có endpoint mới chưa được bao phủ |
-| **Release evidence package** | Tập hợp liên kết và metadata của bằng chứng liên quan đến một bản phát hành | Commit, build, SBOM, test, scan, approval, risk decision |
-| **Provenance** | Thông tin về nguồn gốc và cách artifact được tạo | Repo, commit, workflow, builder, thời điểm, artifact digest |
+| Concept | Meaning | Example |
+| --- | --- | --- |
+| **SDLC** | Lifecycle from requirements, design, development, testing, and release to operations and change | API service release workflow |
+| **Security objective** | Security outcome to achieve | Prevent tenant A users from viewing tenant B data |
+| **Security requirement** | Concrete, verifiable security condition | API must enforce both object-level and tenant authorization |
+| **Security control** | Safeguard designed to prevent, detect, or treat risk | Service-layer authorization, negative integration tests |
+| **Assurance claim** | Assertion to substantiate within a defined scope | Every result-reading endpoint in release R enforces tenant checks |
+| **Evidence** | Provenance- and scope-bound information supporting or refuting a claim | Test reports, code reviews, policies/configs, audit logs |
+| **Finding** | Deviation or weakness discovered during verification | Export API omits tenant filtering |
+| **Residual risk** | Risk remaining after accounting for control effectiveness | Possibility of an uncovered new endpoint |
+| **Release evidence package** | Aggregated links and metadata for evidence tied to a release | Commit, build, SBOM, tests, scans, approvals, risk decisions |
+| **Provenance** | Origin and construction metadata of an artifact | Repo, commit, workflow, builder, timestamp, artifact digest |
 
-**Evidence không nhất thiết phải là file đính kèm.** Một liên kết bất biến đến kết quả CI, bản ghi phê duyệt có audit trail hoặc tham chiếu đến artifact lưu trong kho kiểm soát truy cập đều có thể là evidence, miễn là người đánh giá có thể truy xuất và xác minh tính liên quan.
+**Evidence does not have to be a static file attachment.** An immutable link to CI results, an audit-trailed approval record, or a reference to an artifact in an access-controlled store all qualify as evidence, provided assessors can retrieve and verify relevance.
 
-**Có evidence không đồng nghĩa hệ thống an toàn tuyệt đối.** Bằng chứng luôn có phạm vi, thời gian và độ tin cậy nhất định. Chẳng hạn, một bài test thành công chứng minh hành vi trong điều kiện đã thử; nó không tự bảo đảm mọi luồng nghiệp vụ chưa kiểm tra cũng đúng.
+**Having evidence does not guarantee absolute security.** Evidence always carries bounded scope, timing, and reliability. A passing test proves behavior under tested conditions; it does not implicitly guarantee unverified business flows behave identically.
 
-### Phân biệt activity, artifact và evidence
+### Distinguishing activity, artifact, and evidence
 
-| Activity (hoạt động) | Artifact được tạo | Khi nào artifact trở thành evidence hữu ích? |
-|---|---|---|
-| Threat modeling | Sơ đồ luồng dữ liệu, danh sách threat | Có phạm vi/phiên bản, risk owner, quyết định và mapping đến yêu cầu |
-| Code review | Pull request, bình luận, approval | Gắn đúng diff, reviewer, tiêu chí review, thời điểm và kết quả |
-| Static analysis | Báo cáo SAST | Gắn commit, tool version, rule set, phát hiện, triage và giới hạn quét |
-| Integration test | Test result, log | Có expected/actual, dữ liệu và cấu hình test, build được kiểm tra |
-| Build release | Binary/container image | Có digest, nguồn code, toolchain và đường truy vết đến pipeline |
-| Risk acceptance | Biên bản quyết định | Chỉ rõ phạm vi, finding, chủ rủi ro, quyền phê duyệt, điều kiện và thời hạn |
+| Activity | Generated artifact | When does an artifact become useful evidence? |
+| --- | --- | --- |
+| Threat modeling | Data flow diagrams, threat lists | Carries scope/version, risk owners, decisions, and requirement mappings |
+| Code review | Pull requests, comments, approvals | Bound to exact diff, reviewers, review criteria, timestamps, and outcomes |
+| Static analysis | SAST reports | Bound to commit, tool version, ruleset, findings, triage, and scan limits |
+| Integration testing | Test results, logs | Records expected/actual, test data/configs, and tested build |
+| Build release | Binaries/container images | Carries digest, source origin, toolchain, and pipeline traceability |
+| Risk acceptance | Decision records | Specifies scope, finding, risk owner, approval authority, conditions, and expiry |
 
-Một danh sách “đã làm” chỉ là phát biểu về quy trình. Evidence cần giúp xác minh **đã làm trên đối tượng nào, bằng cách nào, kết quả ra sao và kết luận hợp lệ trong phạm vi nào**.
+A “completed” checklist is merely a process statement. Evidence must show **what target was examined, how, what resulted, and within what scope the conclusion holds**.
 
-## 3. Chuỗi truy vết làm nền tảng cho security assurance
+## 3. Traceability chain as the foundation of security assurance
 
-Bằng chứng SDLC nên được tổ chức theo chuỗi:
+SDLC evidence should follow the chain:
 
 **Risk scenario → Security objective → Requirement → Control → Claim → Verification activity → Evidence → Finding/decision → Monitoring.**
 
 ```mermaid
 flowchart TD
-    A["Risk: lộ kết quả học tập xuyên tenant"] --> B["Objective: tách biệt dữ liệu giữa các tenant"]
-    B --> C["Requirement: kiểm tra quyền đối tượng và tenant"]
-    C --> D["Control: policy ở backend và query có điều kiện tenant"]
-    D --> E["Claim: các API trong release R không trả dữ liệu ngoài quyền"]
-    E --> F["Verify: review + negative tests + kiểm tra cấu hình"]
+    A["Risk: cross-tenant grade disclosure"] --> B["Objective: isolate data across tenants"]
+    B --> C["Requirement: verify object and tenant permissions"]
+    C --> D["Control: backend policy and tenant-scoped queries"]
+    D --> E["Claim: APIs in release R return no unauthorized data"]
+    E --> F["Verify: review + negative tests + config checks"]
     F --> G["Evidence: PR, test report, build, deployment"]
-    G --> H{"Đạt tiêu chí?"}
-    H -->|Có| I["Ghi residual risk và quyết định phát hành"]
-    H -->|Chưa| J["Finding, owner, remediation, retest"]
+    G --> H{"Criteria met?"}
+    H -->|Yes| I["Record residual risk and release decision"]
+    H -->|No| J["Finding, owner, remediation, retest"]
     J --> F
-    I --> K["Giám sát và tái đánh giá khi thay đổi"]
+    I --> K["Monitor and reassess on change"]
     K --> A
 ```
 
-Mỗi mắt xích cần một định danh hoặc liên kết ổn định. Nếu chỉ có báo cáo SAST mà không biết requirement hay claim nào đang được kiểm chứng, rất khó kết luận hệ thống có đáp ứng mục tiêu bảo mật trọng yếu hay không.
+Every link needs a stable identifier or reference. A SAST report untethered from any requirement or claim cannot tell you whether the system meets critical security objectives.
 
-### Ma trận truy vết ví dụ
+### Example traceability matrix
 
-| ID | Risk/requirement | Control và claim | Evidence dự kiến | Điều kiện đạt |
-|---|---|---|---|---|
-| R-01 / REQ-01 | Không lộ dữ liệu học tập xuyên tenant | Kiểm tra tenant tại service/query; CLM-01 | Access matrix, review PR, test âm tính, config production | Mọi đường đọc dữ liệu thuộc phạm vi đều từ chối truy cập sai tenant |
-| R-02 / REQ-02 | Không để credential bị lộ trong repo/build | Secret management, secret scanning; CLM-02 | Rule/config scanner, PR scan, kiểm tra quyền CI | Không có secret có hiệu lực bị ghi ra artifact/log; finding được xử lý |
-| R-03 / REQ-03 | Hạn chế rủi ro dependency có lỗ hổng | SCA/SBOM, triage, patch; CLM-03 | Dependency graph, SBOM, scan, risk decision | Finding vượt ngưỡng được xử lý hoặc có quyết định ngoại lệ hợp lệ |
-| R-04 / REQ-04 | Artifact triển khai xuất phát từ build được phê duyệt | CI kiểm soát, provenance/digest; CLM-04 | Build record, source revision, artifact digest, deployment record | Digest triển khai trùng artifact đã kiểm tra và phê duyệt |
-| R-05 / REQ-05 | Có thể khôi phục sau sự cố mất dữ liệu | Backup, restore test, recovery policy; CLM-05 | Backup log, kết quả diễn tập phục hồi, biên bản review | Diễn tập đáp ứng mục tiêu phục hồi đã duyệt |
+| ID | Risk/requirement | Control and claim | Expected evidence | Pass criteria |
+| --- | --- | --- | --- | --- |
+| R-01 / REQ-01 | No cross-tenant learning data exposure | Tenant checks in service/queries; CLM-01 | Access matrix, PR reviews, negative tests, prod config | Every in-scope read path rejects wrong-tenant access |
+| R-02 / REQ-02 | No credentials leaked in repo/build | Secret management, secret scanning; CLM-02 | Scanner rules/configs, PR scans, CI privilege checks | Zero active secrets in artifacts/logs; findings handled |
+| R-03 / REQ-03 | Limit vulnerable dependency risk | SCA/SBOM, triage, patching; CLM-03 | Dependency graph, SBOM, scans, risk decisions | Above-threshold findings treated or covered by valid exceptions |
+| R-04 / REQ-04 | Deployed artifacts come from approved builds | Controlled CI, provenance/digest; CLM-04 | Build records, source revisions, artifact digests, deploy records | Deployed digest matches verified and approved artifact |
+| R-05 / REQ-05 | Recoverable after data loss incidents | Backups, restore tests, recovery policies; CLM-05 | Backup logs, restore drill outputs, review minutes | Drills meet approved recovery targets |
 
-Một control có thể đáp ứng nhiều yêu cầu; một yêu cầu thường cần nhiều control và phương pháp kiểm chứng. Không nên ép quan hệ một-một nếu làm mất các đường ảnh hưởng quan trọng.
+One control can serve multiple requirements; one requirement typically needs multiple controls and verification methods. Never force rigid one-to-one mappings if doing so obscures key impact paths.
 
-## 4. Evidence ở từng giai đoạn SDLC
+## 4. Evidence across SDLC phases
 
-### 4.1. Khởi tạo và phân tích yêu cầu
+### 4.1. Initiation and requirements analysis
 
-Ở giai đoạn đầu, câu hỏi là **cần bảo vệ cái gì, khỏi kịch bản nào và theo tiêu chí gì**.
+Early on, the questions are **what needs protection, against which scenarios, and by what criteria**.
 
-Evidence hữu ích:
+Useful evidence:
 
-- Danh mục tài sản, dữ liệu, người dùng và dịch vụ trọng yếu.
-- Phân loại dữ liệu, luồng xử lý và ranh giới tin cậy.
-- Risk register: kịch bản, likelihood/impact, chủ sở hữu, giả định và mức ưu tiên.
-- Yêu cầu bảo mật có thể kiểm chứng và liên kết tới user story/epic.
-- Yêu cầu pháp lý, hợp đồng hoặc chính sách nội bộ áp dụng cho phạm vi dự án.
-- Security acceptance criteria, đặc biệt cho các luồng xác thực, phân quyền và xử lý dữ liệu.
+- Inventories of critical assets, data, users, and services.
+- Data classifications, processing flows, and trust boundaries.
+- Risk register: scenarios, likelihood/impact, owners, assumptions, and priorities.
+- Verifiable security requirements linked to user stories/epics.
+- Legal, contractual, or internal policy obligations applicable to project scope.
+- Security acceptance criteria, especially for authentication, authorization, and data handling.
 
-Ví dụ requirement chưa đủ rõ: “API phải an toàn”.
+Vague requirement example: “The API must be secure.”
 
-Requirement có thể kiểm chứng:
+Verifiable requirement:
 
-> Với mọi API trả kết quả học tập, backend phải xác thực chủ thể, kiểm tra quyền đối với đối tượng dữ liệu và tenant; yêu cầu ngoài quyền phải bị từ chối mà không trả dữ liệu của tenant khác.
+> Across every API returning learning results, the backend must authenticate the subject and verify permissions on both the data object and tenant; unauthorized requests must be denied without returning data from other tenants.
 
-Evidence không chỉ là một trang mô tả. Cần biết yêu cầu được ai phê duyệt, thuộc phiên bản nào, và được kiểm chứng bởi test hoặc review nào.
+Evidence is more than a prose page. You need to know who approved the requirement, which version applies, and which tests or reviews verify it.
 
-### 4.2. Thiết kế và threat modeling
+### 4.2. Design and threat modeling
 
-Các quyết định kiến trúc cần được chứng minh có xét đến rủi ro:
+Architectural decisions must show risk consideration:
 
-- Sơ đồ context/data flow, thành phần, trust boundaries và các luồng đặc quyền.
-- Threat model có danh sách threat, giả định, biện pháp giảm thiểu và rủi ro chưa xử lý.
-- Architecture Decision Record (ADR) ghi lựa chọn, lý do, trade-off và người phê duyệt.
-- Security design review: phân quyền, xác thực, quản lý key/secret, mã hóa, logging, data retention.
-- Mapping giữa các threat và requirements/controls tương ứng.
-- Bằng chứng review khi thay đổi architecture, nhà cung cấp hoặc trust boundary.
+- Context/data-flow diagrams, components, trust boundaries, and privileged flows.
+- Threat models listing threats, assumptions, mitigations, and untreated risks.
+- Architecture Decision Records (ADRs) capturing choices, rationales, trade-offs, and approvers.
+- Security design reviews covering authorization, authentication, key/secret management, encryption, logging, and data retention.
+- Mappings connecting threats to corresponding requirements/controls.
+- Review evidence whenever architecture, vendors, or trust boundaries change.
 
-Ví dụ: ứng dụng dùng API gateway để xác thực token, nhưng kiểm tra tenant được thực hiện trong từng service. Tài liệu thiết kế phải giải thích **vì sao gateway không đủ**, ở lớp nào kiểm tra quyền đối tượng và làm sao tránh việc background job đi vòng qua lớp đó.
+Example: an application uses an API gateway for token validation, yet tenant checks live inside each service. Design docs must explain **why the gateway alone is insufficient**, which layer enforces object authorization, and how background jobs are prevented from bypassing that layer.
 
-Một sơ đồ đẹp không chứng minh kiến trúc đã được triển khai như thiết kế. Giai đoạn tiếp theo phải xác nhận bằng code, cấu hình và kiểm thử.
+A clean diagram does not prove the architecture was implemented as designed. Subsequent phases must verify via code, configuration, and testing.
 
-### 4.3. Phát triển và review mã nguồn
+### 4.3. Development and code review
 
-Evidence thường bao gồm:
+Evidence typically includes:
 
-- Thay đổi có PR/MR, liên kết issue/requirement, diff và lịch sử review.
-- Branch protection, yêu cầu reviewer và trạng thái kiểm tra bắt buộc.
-- Bản ghi review các luồng nhạy cảm: authorization, input validation, logging, cryptography, error handling.
-- Kết quả SAST, secret scan và các finding được triage.
-- Unit test, property-based test hoặc test negative path cho security requirement.
-- Tài liệu cấu hình và thay đổi dependency/BOM/lockfile.
+- Changes submitted via PR/MR linking issues/requirements, diffs, and review histories.
+- Branch protections, required reviewers, and mandatory check statuses.
+- Review records for sensitive flows: authorization, input validation, logging, cryptography, error handling.
+- SAST and secret scan outputs alongside triaged findings.
+- Unit tests, property-based tests, or negative-path tests for security requirements.
+- Configuration artifacts and dependency/BOM/lockfile diffs.
 
-Một PR có dấu “Approved” chỉ chứng minh có phê duyệt trong phạm vi workflow đã cấu hình. Để dùng làm evidence cho security claim, cần xác định reviewer đã xem **đúng commit/diff**, thay đổi nhạy cảm có tiêu chí review phù hợp, và không có commit mới làm mất hiệu lực phê duyệt.
+A PR marked “Approved” only proves approval under the configured workflow. To serve as evidence for a security claim, verify the reviewer inspected **the exact commit/diff**, sensitive edits followed matching review criteria, and no subsequent commit invalidated approval.
 
-**Ví dụ review phân quyền trong Java:**
+**Java authorization review example:**
 
 ```java
 @PreAuthorize("@accessPolicy.canReadResult(authentication, #tenantId, #resultId)")
@@ -159,88 +159,88 @@ public ResultDto getResult(String tenantId, UUID resultId) {
 }
 ```
 
-Đoạn code chỉ minh họa một control. Reviewer vẫn phải xác minh `accessPolicy` dựa trên danh tính và quyền đáng tin cậy, method security đã bật, không có luồng truy cập bypass, truy vấn lọc tenant đúng và các API export/batch có cùng yêu cầu. Evidence mạnh hơn khi có **code review gắn commit** và **test âm tính** cho các điều kiện truy cập trái phép.
+This snippet illustrates only one control. Reviewers must still confirm `accessPolicy` relies on trusted identity/permissions, method security is enabled, no bypass paths exist, queries filter tenants accurately, and export/batch APIs enforce the same rules. Evidence is stronger with **commit-bound code review** and **negative tests** for unauthorized conditions.
 
-### 4.4. Kiểm thử bảo mật
+### 4.4. Security testing
 
-Cần lưu kết quả theo loại phương pháp và mục tiêu kiểm tra:
+Retain results categorized by method and test objective:
 
-| Phương pháp | Có thể cung cấp evidence về | Giới hạn cần ghi rõ |
-|---|---|---|
-| **Unit test** | Logic validation, authorization policy, hàm xử lý dữ liệu | Không chứng minh toàn bộ luồng tích hợp hoặc cấu hình production |
-| **Integration/API test** | Quyền trên đối tượng, tenant boundary, authentication, lỗi nghiệp vụ | Phụ thuộc dữ liệu, cấu hình và phạm vi API được thử |
-| **SAST** | Mẫu code nguy hiểm theo tập rule, data flow có thể phân tích | Có false positive/negative; khó thay thế business logic review |
-| **SCA/dependency review** | Thành phần có lỗ hổng đã biết, tình trạng phiên bản, một phần nguồn gốc | Phụ thuộc chất lượng inventory, advisory và reachability |
-| **Secret scan** | Dấu hiệu secret lộ trong mã, lịch sử hoặc artifact được quét | Không bao phủ mọi secret và mọi nơi đã bị phát tán |
-| **DAST** | Hành vi ứng dụng đang chạy với các request/kịch bản đã thử | Chỉ bao phủ môi trường và đường đi được cấu hình |
-| **Fuzzing** | Phản ứng trước input bất thường, crash hoặc lỗi parser | Cần corpus, thời lượng và coverage thích hợp |
-| **Manual penetration test** | Kết hợp các đường tấn công, business logic và đánh giá theo ngữ cảnh | Phụ thuộc phạm vi, kỹ năng, thời gian; kết quả có tính thời điểm |
-| **Configuration/IaC review** | Quy tắc mạng, IAM, secret, TLS, cấu hình deployment | Không tự khẳng định runtime không drift |
-| **Resilience/restore test** | Khả năng khôi phục, xử lý sự cố, RTO/RPO trong điều kiện thử | Không bảo đảm mọi sự cố thực tế sẽ giống kịch bản |
+| Method | Can provide evidence on | Limitations to state explicitly |
+| --- | --- | --- |
+| **Unit tests** | Validation logic, authorization policies, data handlers | Does not prove full integration flows or production configs |
+| **Integration/API tests** | Object permissions, tenant boundaries, authentication, business errors | Depends on tested data, configs, and API scope |
+| **SAST** | Dangerous code patterns per ruleset, analyzable data flows | False positives/negatives; cannot replace business-logic review |
+| **SCA/dependency review** | Components with known flaws, versions, partial provenance | Depends on inventory, advisory, and reachability quality |
+| **Secret scans** | Signs of secrets leaked in scanned code, history, or artifacts | Does not cover all secrets or everywhere they spread |
+| **DAST** | Live app behavior under tested requests/scenarios | Covers only configured environments and crawled paths |
+| **Fuzzing** | Reactions to malformed inputs, crashes, or parser bugs | Needs appropriate corpora, runtimes, and coverage |
+| **Manual penetration testing** | Chained attack paths, business logic, contextual assessment | Bound by scope, skill, and time; point-in-time results |
+| **Configuration/IaC review** | Network rules, IAM, secrets, TLS, deployment configs | Does not prove runtime has not drifted |
+| **Resilience/restore tests** | Recovery capability, incident handling, RTO/RPO under test conditions | Does not guarantee real incidents match rehearsed scenarios |
 
-Với mỗi test, cần ghi **test ID, requirement/claim, bản build, môi trường, dữ liệu hoặc điều kiện, expected result, actual result và evidence**. Nếu kết quả thất bại, chính kết quả thất bại cũng là evidence và phải được quản lý như một finding.
+For every test, record **test ID, requirement/claim, build, environment, data/conditions, expected result, actual result, and evidence**. Failing outcomes are valuable evidence too and must be tracked as findings.
 
-### 4.5. CI/CD, build và artifact
+### 4.5. CI/CD, builds, and artifacts
 
-Các câu hỏi assurance quan trọng:
+Key assurance questions:
 
-- Mã nguồn nào đã tạo ra artifact?
-- Pipeline nào chạy, trên môi trường và toolchain nào?
-- Người nào hoặc cơ chế nào có quyền thay đổi pipeline/build?
-- Kết quả test/scan có thuộc đúng commit và đúng artifact không?
-- Artifact có bị sửa hoặc thay thế giữa kiểm thử và triển khai?
+- Which source code produced the artifact?
+- Which pipeline executed, on what environment and toolchain?
+- Who or what can modify pipelines/builds?
+- Do test/scan results belong to the exact commit and artifact?
+- Could the artifact have been modified or swapped between testing and deployment?
 
-Evidence có thể gồm commit SHA, workflow definition version, build/job ID, kết quả các gate, SBOM, provenance, artifact digest, chữ ký khi phù hợp, bản ghi approval và deployment manifest.
+Evidence includes commit SHAs, workflow definition versions, build/job IDs, gate outcomes, SBOMs, provenance, artifact digests, signatures where applicable, approval logs, and deployment manifests.
 
-**Digest** là một cách định danh nội dung artifact. So sánh digest giúp xác minh artifact được triển khai có cùng nội dung với artifact đã được phê duyệt. Nhưng digest không tự chứng minh build đáng tin hoặc mã nguồn không độc hại; cần liên kết với nguồn code, builder và policy.
+A **digest** identifies artifact content. Comparing digests verifies the deployed artifact matches the approved content. Yet a digest alone proves neither a trustworthy build nor benign source code; it must link back to source, builder, and policy.
 
-### 4.6. Phát hành và triển khai
+### 4.6. Release and deployment
 
-Trước release, bằng chứng nên giúp trả lời:
+Before releasing, evidence should answer:
 
-- Những kiểm tra bắt buộc nào đã hoàn tất và trên bản build nào?
-- Các finding trọng yếu đã được khắc phục và retest chưa?
-- Những ngoại lệ còn hiệu lực có owner, điều kiện và thẩm quyền không?
-- Hệ thống triển khai có dùng đúng artifact, cấu hình, secret reference và policy đã xét?
-- Ai đã phê duyệt phát hành, theo tiêu chí nào?
+- Which mandatory checks completed, and on which build?
+- Were critical findings fixed and retested?
+- Do active exceptions have owners, conditions, and proper authority?
+- Does deployment use the exact reviewed artifact, configs, secret references, and policies?
+- Who approved release, and against which criteria?
 
-Sau triển khai, có thể cần smoke test phân quyền, kiểm tra cấu hình quan trọng, thông tin digest đang chạy và kết quả health/security checks. Bằng chứng từ staging không tự động chứng minh production cấu hình giống hệt.
+Post-deployment, run authorization smoke tests, check critical configs, record running digests, and review health/security checks. Staging evidence does not automatically guarantee identical production configs.
 
-### 4.7. Vận hành và cải tiến
+### 4.7. Operations and continuous improvement
 
-SDLC không kết thúc tại thời điểm deploy. Evidence trong vận hành có thể bao gồm:
+SDLC does not stop at deploy. Operational evidence includes:
 
-- Audit log, alert và báo cáo giám sát theo risk.
-- Rà soát quyền và thay đổi vai trò, tài khoản đặc quyền.
-- Kết quả quét lại khi có advisory mới hoặc cấu hình thay đổi.
-- Báo cáo vulnerability management, sự cố, điều tra nguyên nhân gốc.
-- Diễn tập backup/restore, incident response và kiểm tra khả năng khôi phục.
-- Trạng thái remediation, kết quả retest, ngày đóng finding và risk review.
+- Risk-appropriate audit logs, alerts, and monitoring reports.
+- Access reviews and changes to roles and privileged accounts.
+- Re-scan results upon new advisories or configuration shifts.
+- Vulnerability management reports, incidents, and root-cause analyses.
+- Backup/restore drills, incident response exercises, and recovery checks.
+- Remediation statuses, retest results, finding closure dates, and risk reviews.
 
-Một lỗ hổng mới công bố có thể khiến evidence “SCA pass” từ lúc release không còn đủ để kết luận residual risk hiện tại thấp. Assurance cần được làm mới theo sự kiện và theo mức rủi ro.
+A newly disclosed flaw can invalidate a release-time “SCA pass” for concluding low current residual risk. Assurance must refresh on events and risk levels.
 
-## 5. Chất lượng bằng chứng: có file chưa chắc đã có assurance
+## 5. Evidence quality: having files does not equal assurance
 
-Các tiêu chí đánh giá evidence:
+Criteria for evaluating evidence:
 
-| Tiêu chí | Câu hỏi cần hỏi | Ví dụ evidence yếu |
-|---|---|---|
-| **Relevance — liên quan** | Bằng chứng có trực tiếp hỗ trợ claim hay requirement? | Dùng scan dependency để chứng minh tenant authorization |
-| **Coverage — bao phủ** | Có đủ API, vai trò, hành động, môi trường và thành phần? | Test một endpoint rồi kết luận toàn bộ API an toàn |
-| **Correctness — đúng đắn** | Phương pháp, dữ liệu và expected/actual có phù hợp? | Test 403 nhưng không kiểm tra tác vụ nền vẫn ghi dữ liệu |
-| **Freshness — cập nhật** | Có gắn với bản code, policy và cấu hình đang chạy? | Pen test của version cũ trước khi đổi identity provider |
-| **Provenance — nguồn gốc** | Ai/công cụ nào tạo, khi nào, từ đầu vào và bản build nào? | Báo cáo thủ công thiếu commit, người tạo và môi trường |
-| **Integrity — toàn vẹn** | Có cơ chế phát hiện thay đổi hoặc sửa sai trái phép? | File kết quả tùy ý ghi đè sau phê duyệt |
-| **Repeatability — tái thực hiện** | Người khác có thể chạy lại hoặc đối chiếu kết quả? | Chỉ ghi “test OK” không có điều kiện và test case |
-| **Independence — độc lập phù hợp** | Có mức review độc lập tương xứng rủi ro? | Control trọng yếu do một người tự triển khai, tự duyệt, tự chấp nhận |
-| **Availability — truy xuất** | Evidence còn tồn tại và có thể xem khi audit/sự cố? | Link tới job/log đã bị xóa do retention ngắn |
-| **Consistency — nhất quán** | Evidence và quyết định có mâu thuẫn hay thiếu liên kết? | Báo cáo SCA báo fail nhưng release note ghi “không có rủi ro” |
+| Criterion | Question to ask | Weak evidence example |
+| --- | --- | --- |
+| **Relevance** | Does evidence directly support the claim or requirement? | Using dependency scans to prove tenant authorization |
+| **Coverage** | Are APIs, roles, actions, environments, and components sufficiently covered? | Testing one endpoint and concluding the whole API is safe |
+| **Correctness** | Are methods, data, and expected/actuals sound? | Asserting 403 without checking background jobs still wrote data |
+| **Freshness** | Bound to currently running code, policies, and configs? | Old pentest predating an identity provider migration |
+| **Provenance** | Who/which tool produced it, when, from which inputs and build? | Manual report lacking commit, author, and environment |
+| **Integrity** | Are tampering or unauthorized edits detectable? | Results file freely edited after sign-off |
+| **Repeatability** | Can someone else re-run or reconcile results? | Writing “tested OK” with no conditions or test cases |
+| **Independence** | Review independence commensurate with risk? | Critical control built, verified, and self-approved by one person |
+| **Availability** | Does evidence persist and stay retrievable for audits/incidents? | Links to CI jobs/logs purged after short retention |
+| **Consistency** | Do evidence and decisions contradict or lack linkage? | SCA report fails while release notes claim “zero risks” |
 
-Không phải mọi loại evidence đều cần cùng mức độc lập, lưu trữ hoặc kiểm thử. Điều đó phụ thuộc mức độ nhạy cảm của tài sản, hậu quả khi control thất bại và độ bất định của kết luận.
+Not every evidence type needs identical independence, retention, or testing depth. Scale to asset sensitivity, control failure impact, and conclusion uncertainty.
 
-### Evidence “pass” cần metadata gì?
+### What metadata does “pass” evidence need?
 
-Một record hữu ích nên có các trường sau (tên trường chỉ minh họa):
+A sound record includes fields like these (field names illustrative):
 
 ```yaml
 evidence_id: "EV-AUTHZ-2026-011"
@@ -253,7 +253,7 @@ source:
   commit: "0123456789abcdef0123456789abcdef01234567"
 build:
   id: "ci-4821"
-  artifact_digest: "sha256:<digest-thuc-te>"
+  artifact_digest: "sha256:<actual-digest>"
 verification:
   method: "integration-test"
   test_suite: "TenantIsolationIT"
@@ -262,90 +262,90 @@ verification:
   actual: "All defined negative test cases passed"
   status: "PASS"
   executed_at: "2026-11-28T09:00:00+07:00"
-  tool_version: "<phien-ban-thuc-te>"
+  tool_version: "<actual-version>"
 artifact:
   uri: "artifact-store://ci-4821/tenant-isolation-report"
 review:
   reviewer: "security-reviewer"
   reviewed_at: "2026-11-28T09:15:00+07:00"
 limitations:
-  - "Chưa kiểm thử luồng export mới trên production"
+  - "New export flow on production not yet tested"
 ```
 
-Các giá trị commit, digest, URI, thời gian và service trong ví dụ là **giả định**, cần thay bằng giá trị thực của hệ thống. Bằng chứng vẫn có giới hạn: trạng thái PASS chỉ áp dụng cho bộ test và môi trường đã ghi nhận; nếu chưa kiểm thử export, không nên tuyên bố mọi đường đọc dữ liệu đều đã được chứng minh.
+Commit, digest, URI, timestamp, and service values above are **fictional** and must be replaced with real system values. Evidence still holds limits: PASS applies solely to the recorded test suite and environment; if exports remain untested, never claim all data read paths are proven.
 
-## 6. Mô hình assurance case: claim, argument và evidence
+## 6. Assurance case model: claim, argument, and evidence
 
-Một **assurance case** trình bày lập luận có cấu trúc về việc một mục tiêu được đáp ứng dựa trên bằng chứng. Cách diễn đạt nên tránh claim quá rộng.
+An **assurance case** presents a structured argument showing an objective is met based on evidence. Avoid overly broad claims.
 
-**Claim quá rộng:** “Ứng dụng an toàn”.
+**Overly broad claim:** “The application is secure.”
 
-**Claim có thể kiểm chứng:** “Trong release R, mọi API đọc kết quả học tập thuộc inventory đã phê duyệt đều từ chối yêu cầu truy cập xuyên tenant theo chính sách REQ-AUTHZ-01, tại cấu hình production đã xác minh”.
+**Verifiable claim:** “In release R, every learning-result read API in the approved inventory denies cross-tenant access requests per policy REQ-AUTHZ-01 under the verified production configuration.”
 
 ```text
 GOAL / CLAIM:
-  Release R kiểm soát truy cập kết quả học tập theo tenant
+  Release R enforces tenant-scoped access to learning results
   |
-  +-- ARGUMENT 1: Danh mục đường truy cập đã được xác định đủ phạm vi
-  |     +-- EVIDENCE: API inventory, DFD, review export/batch jobs
+  +-- ARGUMENT 1: Access path inventory covers scope adequately
+  |     +-- EVIDENCE: API inventory, DFD, export/batch job reviews
   |
-  +-- ARGUMENT 2: Thiết kế và code áp dụng kiểm soát quyền
-  |     +-- EVIDENCE: ADR, policy mapping, PR review, source inspection
+  +-- ARGUMENT 2: Design and code enforce authorization checks
+  |     +-- EVIDENCE: ADR, policy mappings, PR reviews, source inspection
   |
-  +-- ARGUMENT 3: Hành vi đã được kiểm chứng trên bản build R
-  |     +-- EVIDENCE: Negative integration tests, test report, build ID
+  +-- ARGUMENT 3: Behavior is verified on build R
+  |     +-- EVIDENCE: Negative integration tests, test reports, build ID
   |
-  +-- ARGUMENT 4: Artifact và cấu hình production khớp bản đã duyệt
-  |     +-- EVIDENCE: Image digest, deployment record, smoke test
+  +-- ARGUMENT 4: Production artifact and config match approved baseline
+  |     +-- EVIDENCE: Image digest, deployment record, smoke tests
   |
-  +-- ASSUMPTIONS: Inventory đầy đủ, identity provider hoạt động đúng
-  +-- LIMITATIONS: Chưa bao phủ một integration thử nghiệm chưa phát hành
+  +-- ASSUMPTIONS: Inventory is complete, identity provider works properly
+  +-- LIMITATIONS: Does not yet cover an unreleased experimental integration
 ```
 
-Nếu giả định không được kiểm chứng, hoặc inventory thiếu đường truy cập mới, phải bổ sung evidence hoặc thu hẹp claim. Đánh giá assurance cần chỉ rõ **điều đã chứng minh, điều có cơ sở suy luận và điều vẫn chưa biết**.
+If assumptions go unverified or the inventory misses a new path, gather extra evidence or narrow the claim. Assurance evaluations must separate **what is proven, what is reasonably inferred, and what remains unknown**.
 
-### Một evidence có thể hỗ trợ nhiều claim
+### One piece of evidence can support multiple claims
 
-Báo cáo tích hợp xác thực có thể hỗ trợ claim về phiên đăng nhập và token validation; báo cáo kiểm tra phân quyền có thể hỗ trợ claim về quyền đối tượng. Tuy nhiên, dùng lại evidence phải phù hợp từng claim. Không thể dùng kết quả test đăng nhập để tự suy ra quy tắc tenant isolation đã đúng.
+Authentication integration reports can support session and token-validation claims; authorization test reports support object-permission claims. Reuse evidence only where appropriate to each claim—never cite login test results to claim tenant isolation is sound.
 
-## 7. Evidence trong CI/CD: tự động hóa thu thập và liên kết
+## 7. Evidence in CI/CD: automating collection and linkage
 
-CI/CD là nơi thuận lợi để thu thập evidence có tính lặp lại. Một pipeline điển hình có thể:
+CI/CD enables repeatable evidence collection. A typical pipeline can:
 
-1. Nhận commit/PR và ghi nhận nguồn thay đổi.
-2. Resolve dependency graph; kiểm tra manifest, lockfile hoặc BOM.
-3. Chạy code quality, SAST, secret scanning và policy checks theo phạm vi.
-4. Chạy unit/integration/security regression tests.
-5. Build artifact có định danh và digest.
-6. Tạo SBOM và quét artifact hoặc container image cuối.
-7. Đối chiếu findings và exception với release policy.
-8. Lưu artifact/evidence có metadata và retention.
-9. Chuyển sang bước phê duyệt, ký/attest khi phù hợp và triển khai artifact đã được xét.
-10. Sau deploy, kiểm tra digest/cấu hình và các smoke tests quan trọng.
+1. Ingest commits/PRs and record change origins.
+2. Resolve dependency graphs; verify manifests, lockfiles, or BOMs.
+3. Run code quality, SAST, secret scanning, and policy checks within scope.
+4. Execute unit/integration/security regression tests.
+5. Build identified artifacts with digests.
+6. Generate SBOMs and scan final artifacts or container images.
+7. Reconcile findings and exceptions against release policies.
+8. Store artifacts/evidence with metadata and retention.
+9. Route to approval, signing/attestation where applicable, and deploy the assessed artifact.
+10. Post-deploy, verify digests/configs and critical smoke tests.
 
 ```mermaid
 flowchart TD
-    A["PR / commit"] --> B["Review và security requirements"]
+    A["PR / commit"] --> B["Reviews and security requirements"]
     B --> C["SAST / SCA / secret scan / tests"]
-    C --> D{"Gate đạt?"}
-    D -->|Không| E["Finding: triage, xử lý hoặc ngoại lệ"]
+    C --> D{"Gate passed?"}
+    D -->|No| E["Finding: triage, fix or exception"]
     E --> C
-    D -->|Có| F["Build artifact và tạo SBOM"]
+    D -->|Yes| F["Build artifact and generate SBOM"]
     F --> G["Artifact scan + provenance + digest"]
     G --> H["Release evidence package"]
-    H --> I{"Risk và approval hợp lệ?"}
-    I -->|Chưa| E
-    I -->|Có| J["Deploy đúng artifact được duyệt"]
+    H --> I{"Risk and approvals valid?"}
+    I -->|No| E
+    I -->|Yes| J["Deploy approved artifact"]
     J --> K["Smoke tests / drift monitoring"]
-    K --> L["Evidence vận hành và feedback"]
+    K --> L["Operational evidence and feedback"]
     L --> A
 ```
 
-Pipeline phải lưu được **trạng thái test thất bại và quá trình xử lý**, không chỉ ảnh chụp trạng thái cuối cùng. Nếu cho phép rerun, cần phân biệt kết quả các lần chạy và giải thích vì sao một lần thất bại được xử lý.
+Pipelines must preserve **failed test states and remediation history**, not merely final snapshots. Where reruns are permitted, distinguish individual run outcomes and explain why prior failures were resolved.
 
-### 7.1. Release gate cần điều kiện có thể xác minh
+### 7.1. Release gates require verifiable conditions
 
-Ví dụ chính sách release:
+Example release policy:
 
 ```text
 INPUT:
@@ -355,57 +355,57 @@ INPUT:
   security requirements / risk register / exception register
 
 REQUIRED:
-  - Review bắt buộc áp dụng cho commit C
-  - Security test suite quan trọng PASS trên artifact tương ứng
-  - SAST/SCA/secret scan hoàn thành trong phạm vi release
-  - Findings vượt ngưỡng được xử lý hoặc có exception hợp lệ
-  - Artifact digest D được ghi trong release evidence package
-  - Người có thẩm quyền phê duyệt theo chính sách
+  - Mandatory reviews applied to commit C
+  - Critical security test suite PASS on corresponding artifact
+  - SAST/SCA/secret scans completed within release scope
+  - Above-threshold findings treated or covered by valid exceptions
+  - Artifact digest D recorded in release evidence package
+  - Authorized approval per policy
 
 AFTER DEPLOYMENT:
-  - Digest đang chạy khớp D
-  - Security smoke tests đạt
-  - Monitoring và owner đã sẵn sàng
+  - Running digest matches D
+  - Security smoke tests pass
+  - Monitoring and owners are ready
 
 IF EVIDENCE IS MISSING:
-  - Đánh dấu trạng thái NOT_VERIFIED
-  - Chặn hoặc escalation theo policy và mức rủi ro
+  - Mark status NOT_VERIFIED
+  - Block or escalate per policy and risk level
 ```
 
-Đây là logic chính sách minh họa, không phải công cụ có thể chạy trực tiếp. Ngưỡng kiểm tra, ngoại lệ và cấp phê duyệt phải được tổ chức thiết lập dựa trên risk appetite, tính trọng yếu của hệ thống và nghĩa vụ liên quan.
+This illustrates policy logic, not a directly executable tool. Thresholds, exceptions, and approval tiers must be established by the organization based on risk appetite, system criticality, and obligations.
 
-### 7.2. Không chấp nhận kết quả từ nhánh hoặc artifact khác
+### 7.2. Reject results from different branches or artifacts
 
-Một lỗi assurance phổ biến là “test pass ở commit A nhưng deploy commit B”. Nếu B chứa thay đổi chưa kiểm tra, kết quả ở A không chứng minh B đạt yêu cầu. Cần liên kết:
+A common assurance mistake is “tests passed on commit A, deployed commit B.” If B contains untested edits, A's results do not prove B meets requirements. Link:
 
 **Source revision → CI run → test/scan evidence → built artifact digest → approval → deployed digest.**
 
-Đối với pipeline có nhiều bước và môi trường, nên xác định bước nào có thể tái sử dụng evidence và điều kiện nào bắt buộc chạy lại. Thay đổi source, dependency, build recipe, policy hoặc cấu hình liên quan có thể khiến evidence cũ mất hiệu lực.
+In multi-stage, multi-environment pipelines, define which evidence can be reused and what forces re-execution. Changes to source, dependencies, build recipes, policies, or relevant configs can invalidate prior evidence.
 
-## 8. Bằng chứng về nguồn gốc và tính toàn vẹn artifact
+## 8. Artifact provenance and integrity evidence
 
-**Software supply chain provenance** mô tả artifact được xây dựng từ đâu và bằng quy trình nào. Nó hỗ trợ kiểm tra chuỗi từ mã nguồn đến bản phát hành.
+**Software supply chain provenance** describes where and how an artifact was built, supporting verification from source code to release.
 
-Các thông tin có ích:
+Useful metadata:
 
-- Repository, commit/tag và hệ thống quản lý source.
-- Build definition, workflow và revision của cấu hình pipeline.
-- Builder/runner identity và toolchain khi có.
-- Inputs như dependency và các artifact build quan trọng.
-- Build invocation, kết quả, thời điểm và artifact digest.
-- Chính sách xác minh chữ ký/attestation hoặc provenance nếu được áp dụng.
+- Repository, commit/tag, and source control system.
+- Build definition, workflow, and pipeline configuration revision.
+- Builder/runner identity and toolchain where available.
+- Inputs such as dependencies and critical build artifacts.
+- Build invocation, outcome, timestamp, and artifact digest.
+- Signature/attestation or provenance verification policies if enforced.
 
-**SBOM** cho biết thành phần trong một phạm vi artifact; **provenance** cho biết nguồn gốc và cách artifact được tạo. Chúng bổ sung cho nhau: SBOM không tự chứng minh pipeline đáng tin, và provenance không tự chứng minh mọi dependency không có lỗ hổng.
+**SBOMs** describe components inside an artifact scope; **provenance** describes origin and build execution. They complement each other: an SBOM does not prove a trustworthy pipeline, and provenance does not prove dependencies have zero vulnerabilities.
 
-Các mô hình như **SLSA** cung cấp khái niệm về mức độ kiểm soát và khả năng kiểm chứng chuỗi build. Khi tham chiếu một mức hay chứng nhận, phải xác định phạm vi và yêu cầu thực tế, không suy ra một mức bảo đảm tổng quát cho toàn hệ thống.
+Models like **SLSA** offer concepts for build-chain controls and verifiability. When citing a level or attestation, specify exact scope and requirements rather than claiming blanket security for the whole system.
 
-### Kiểm tra integrity trong triển khai
+### Checking integrity at deployment
 
-Ví dụ với container image, một release record có thể lưu:
+For container images, a release record can capture:
 
 ```yaml
 release_id: "result-service-2026.11-demo"
-source_commit: "<commit-da-duyet>"
+source_commit: "<approved-commit>"
 ci_run: "<build-id>"
 image:
   reference: "registry.example/learning/result-service@sha256:<digest>"
@@ -423,37 +423,37 @@ deployment:
   security_smoke_test: "PASS"
 ```
 
-Mẫu trên là dữ liệu minh họa. Khi triển khai thực tế, cần xác minh chuỗi artifact và quyền truy cập các nguồn evidence; trường `observed_digest` phải được lấy từ trạng thái triển khai thay vì gõ lại từ ý định release.
+This template uses illustrative data. In production, verify artifact chains and access controls across evidence sources; `observed_digest` must be queried from live deployment state rather than copied from release intent.
 
-## 9. Ví dụ xuyên suốt: evidence cho phân quyền đa tenant trong Java/Spring Boot
+## 9. End-to-end example: multi-tenant authorization evidence in Java/Spring Boot
 
-Giả sử dịch vụ `result-service` của nền tảng học tập lưu kết quả bài kiểm tra cho nhiều trường hoặc doanh nghiệp. Các vai trò chính gồm người học, giảng viên và quản trị viên của từng tenant. Hệ thống dùng Spring Boot, cơ sở dữ liệu quan hệ và API xuất báo cáo.
+Suppose the learning platform's `result-service` stores exam results across multiple schools or enterprises. Key roles are learners, instructors, and tenant administrators. The stack uses Spring Boot, a relational database, and a report export API.
 
-### 9.1. Đặt rủi ro và mục tiêu
+### 9.1. Setting risks and objectives
 
-**Risk R-01:** người dùng tenant A sửa tham số `tenantId` hoặc `resultId` và truy cập kết quả thuộc tenant B do thiếu kiểm tra quyền ở một endpoint hoặc tác vụ export.
+**Risk R-01:** a tenant A user modifies `tenantId` or `resultId` parameters to access tenant B results due to missing authorization in an endpoint or export task.
 
-**Objective:** chỉ người có quyền hợp lệ được đọc/sửa kết quả của đúng tenant, lớp và đối tượng.
+**Objective:** only authorized users may read/modify results belonging to their rightful tenant, class, and object.
 
-**Requirement REQ-AUTHZ-01:** mỗi đường truy cập dữ liệu phải xác minh danh tính, quyền hành động, phạm vi tenant và quan hệ với đối tượng trước khi trả hoặc thay đổi dữ liệu.
+**Requirement REQ-AUTHZ-01:** every data access path must verify identity, action permissions, tenant scope, and object relationships prior to returning or mutating data.
 
-**Claim CLM-TENANT-01:** trong release R, các endpoint đọc/sửa/xuất kết quả thuộc inventory đã phê duyệt đều từ chối yêu cầu vượt phạm vi tenant.
+**Claim CLM-TENANT-01:** in release R, all result read/edit/export endpoints in the approved inventory deny out-of-tenant requests.
 
-### 9.2. Xác định evidence theo giai đoạn
+### 9.2. Defining evidence by phase
 
-| Giai đoạn | Evidence cụ thể | Nội dung chứng minh |
-|---|---|---|
-| Requirements | REQ-AUTHZ-01, access matrix theo vai trò/tenant | Quy tắc truy cập rõ và kiểm chứng được |
-| Design | DFD, threat model, ADR về kiểm tra quyền tại service và query | Những đường truy cập và trust boundary đã được phân tích |
-| Development | PR review của controller, service, repository và export job | Kiểm tra quyền được triển khai ở các đường quan trọng |
-| Testing | Integration tests cho role, tenant, object ID, export và batch | Hành vi cho phép/từ chối đúng trên build mục tiêu |
-| CI/CD | Commit, job, test report, image digest và scan report | Test và scan gắn với release artifact |
-| Deployment | Image digest thực tế, policy/config kiểm tra sau deploy | Bản triển khai khớp bản đã xét |
-| Operations | Audit log, phát hiện truy cập sai, access review và incident feedback | Control tiếp tục hoạt động và có giám sát |
+| Phase | Specific evidence | What it proves |
+| --- | --- | --- |
+| Requirements | REQ-AUTHZ-01, role/tenant access matrix | Access rules are explicit and verifiable |
+| Design | DFDs, threat models, ADRs on service/query permission checks | Access paths and trust boundaries were analyzed |
+| Development | PR reviews of controllers, services, repositories, and export jobs | Permission checks implemented on critical paths |
+| Testing | Integration tests across roles, tenants, object IDs, exports, and batches | Allow/deny behaviors accurate on target build |
+| CI/CD | Commits, jobs, test reports, image digests, and scan reports | Tests and scans bound to release artifact |
+| Deployment | Actual image digests, post-deploy policy/config checks | Deployed build matches assessed build |
+| Operations | Audit logs, unauthorized-access detections, access reviews, incident feedback | Controls stay active and monitored |
 
-### 9.3. Test âm tính là bằng chứng quan trọng
+### 9.3. Negative tests are critical evidence
 
-Ví dụ test integration cho API đọc kết quả:
+Example integration test for a result-reading API:
 
 ```java
 @Test
@@ -467,52 +467,52 @@ void learnerFromTenantACannotReadResultOfTenantB() throws Exception {
 }
 ```
 
-Đây là đoạn minh họa, giả định policy trả HTTP 403 khi không đủ quyền. Một hệ thống có thể chọn 404 nhằm tránh tiết lộ sự tồn tại của tài nguyên. Trong cả hai trường hợp, test cần xác minh **không có dữ liệu trái phép trong response hoặc side effect**, và không tồn tại endpoint thay thế bỏ qua kiểm soát.
+This illustrative snippet assumes policy returns HTTP 403 on insufficient permissions. Some systems return 404 to prevent resource-existence disclosure. Either way, tests must confirm **no unauthorized data appears in responses or side effects**, and no alternate endpoint bypasses controls.
 
-Test case cần bổ sung:
+Additional test cases needed:
 
-- Người học A đọc kết quả chính mình: allow.
-- Người học A đọc kết quả của người học khác trong cùng tenant khi không có quyền: deny.
-- Giảng viên A xem lớp được phân công: allow; lớp ngoài phân công: deny.
-- Giảng viên A thay cả `tenantId` và `resultId` để truy cập tenant B: deny.
-- Endpoint export/batch chỉ xuất dữ liệu trong phạm vi cho phép.
-- Tài khoản bị thu hồi quyền giữa phiên: request tiếp theo tuân theo thời hạn thu hồi đã định.
-- Các trường hợp null/missing ID, ID giả, resource không tồn tại và cache miss/hit không lộ dữ liệu.
+- Learner A reads own result: allow.
+- Learner A reads another learner's result in the same tenant without permission: deny.
+- Instructor A views assigned class: allow; unassigned class: deny.
+- Instructor A swaps both `tenantId` and `resultId` to reach tenant B: deny.
+- Export/batch endpoints export only permitted scope.
+- Account permissions revoked mid-session: subsequent requests honor defined revocation windows.
+- Null/missing IDs, forged IDs, nonexistent resources, and cache hits/misses leak no data.
 
-### 9.4. Ví dụ defect và chuỗi xử lý
+### 9.4. Example defect and treatment workflow
 
-Một test cho export báo FAIL: giảng viên tenant A có thể xuất kết quả thuộc tenant B. Kết quả FAIL **là evidence có giá trị**, cho thấy claim hiện chưa đạt.
+An export test reports FAIL: a tenant A instructor can export tenant B's results. A FAIL outcome **is valuable evidence**, proving the claim is not currently met.
 
-Quy trình:
+Workflow:
 
-1. Tạo finding `F-021` liên kết `R-01`, `REQ-AUTHZ-01` và `CLM-TENANT-01`.
-2. Ghi bản build, API, request, kết quả thực tế, phạm vi ảnh hưởng và tác động.
-3. Phân công chủ sửa lỗi; đánh giá mức nghiêm trọng và biện pháp giảm thiểu trước mắt.
-4. Sửa lọc tenant và review mọi đường export tương tự, không chỉ endpoint phát hiện.
-5. Thêm regression tests; chạy lại trên build mới.
-6. Quét và kiểm tra artifact mới; đối chiếu digest sau triển khai.
-7. Đánh giá residual risk, cập nhật evidence và chỉ đóng finding khi tiêu chí đóng đã được đáp ứng.
+1. Open finding `F-021` linked to `R-01`, `REQ-AUTHZ-01`, and `CLM-TENANT-01`.
+2. Record build, API, request, actual outcome, affected scope, and impact.
+3. Assign a remediation owner; assess severity and immediate mitigations.
+4. Fix tenant filtering and audit all sibling export paths, not just the reported endpoint.
+5. Add regression tests; re-run on the new build.
+6. Scan and inspect the new artifact; verify post-deployment digest.
+7. Assess residual risk, update evidence, and close the finding only after closure criteria are met.
 
-Nếu nhóm chỉ sửa mã nhưng chưa có retest, trạng thái phù hợp là **FIX_IMPLEMENTED / VERIFICATION_PENDING**, không phải VERIFIED. Nếu vẫn phải phát hành với rủi ro còn tồn tại, cần quyết định ngoại lệ đúng thẩm quyền với thời hạn, điều kiện giảm thiểu và lịch đánh giá lại.
+If the team fixed code without retesting, use **FIX_IMPLEMENTED / VERIFICATION_PENDING**—not VERIFIED. If shipping despite remaining risk, record an authorized exception with expiration, mitigating conditions, and reassessment date.
 
-## 10. Hồ sơ release evidence tối thiểu
+## 10. Minimum release evidence package
 
-Một release evidence package nên cho phép người đánh giá từ **release ID** đi ngược về source, yêu cầu và quyết định rủi ro.
+A release evidence package should let assessors trace backward from **release ID** to source, requirements, and risk decisions.
 
-| Nhóm thông tin | Nội dung tối thiểu | Mục đích |
-|---|---|---|
-| Release identity | Service, release ID, commit/tag, artifact digest, môi trường | Gắn evidence với đúng đối tượng |
-| Requirements/risk | Requirement IDs, risk IDs, phiên bản security baseline | Cho biết tiêu chí cần chứng minh |
-| Design/change | ADR, threat model delta, PRs, reviewer | Chứng minh thay đổi đã được xem xét |
-| Build provenance | Pipeline/run ID, builder, workflow version, input và output | Truy xuất nguồn gốc artifact |
-| Verification | Test suite, SAST/SCA/secret scan, manual review, scope, results | Đánh giá các claim |
-| Findings | Open/closed, severity, owner, status và retest evidence | Thể hiện khoảng trống chưa xử lý |
-| Exceptions | Quyết định risk acceptance, điều kiện, expiry, approver | Giải trình rủi ro còn lại |
-| Release approval | Phê duyệt của người/cơ chế có thẩm quyền | Ghi quyết định cho phép phát hành |
-| Deployment verification | Digest đã triển khai, config check, smoke tests | Đối chiếu giữa điều đã kiểm và điều đang chạy |
-| Monitoring | Alert, owner, lịch review, trigger làm mới evidence | Duy trì assurance sau phát hành |
+| Information group | Minimum content | Purpose |
+| --- | --- | --- |
+| Release identity | Service, release ID, commit/tag, artifact digest, environment | Binds evidence to the exact target |
+| Requirements/risks | Requirement IDs, risk IDs, security baseline version | States criteria to prove |
+| Design/changes | ADRs, threat model deltas, PRs, reviewers | Proves changes were reviewed |
+| Build provenance | Pipeline/run ID, builder, workflow version, inputs and outputs | Traces artifact origin |
+| Verification | Test suites, SAST/SCA/secret scans, manual reviews, scopes, results | Evaluates claims |
+| Findings | Open/closed, severity, owners, statuses, retest evidence | Exposes unresolved gaps |
+| Exceptions | Risk acceptance decisions, conditions, expiry, approvers | Explains residual risk |
+| Release approval | Sign-off by authorized person/mechanism | Records deployment authorization |
+| Deployment verification | Deployed digest, config checks, smoke tests | Reconciles what was tested vs what is running |
+| Monitoring | Alerts, owners, review cadence, evidence-refresh triggers | Sustains post-release assurance |
 
-### Một manifest release evidence minh họa
+### Illustrative release evidence manifest
 
 ```yaml
 release:
@@ -530,7 +530,7 @@ claims:
       - "artifact://ci-run-123/code-review-record"
     status: "VERIFIED_WITH_SCOPE"
     limitations:
-      - "Đối chiếu riêng cấu hình external export connector"
+      - "External export connector config reconciled separately"
 findings:
   open:
     - id: "F-022"
@@ -552,181 +552,181 @@ monitoring:
   next_review: "<approved-review-date>"
 ```
 
-Đây là một **mẫu dữ liệu giả định**, không phải evidence của hệ thống thực tế. Các URI và trạng thái phải dẫn đến hồ sơ tồn tại, có quyền truy cập phù hợp và có thể kiểm chứng. Trạng thái `APPROVED_WITH_CONDITIONS` chỉ hợp lệ nếu thẩm quyền, điều kiện phát hành, risk appetite và biện pháp giảm thiểu đã được xác nhận theo chính sách.
+This is a **fictional template**, not live system evidence. URIs and statuses must resolve to real, access-controlled, verifiable records. `APPROVED_WITH_CONDITIONS` is valid only when authority, release conditions, risk appetite, and mitigations are confirmed per policy.
 
-## 11. Ai tạo, ai đánh giá và ai sử dụng evidence?
+## 11. Who creates, evaluates, and uses evidence?
 
-| Vai trò | Trách nhiệm điển hình |
-|---|---|
-| **Product/service owner** | Xác định yêu cầu, phạm vi service và bảo đảm xử lý risk/finding của sản phẩm |
-| **Developer/engineering lead** | Tạo code, test, PR review, sửa finding, giữ liên kết đến build |
-| **Security/AppSec** | Hướng dẫn security requirements, phương pháp review, test và triage; đánh giá evidence |
-| **Platform/DevOps** | Bảo vệ CI/CD, artifact registry, triển khai, provenance, log và retention |
-| **QA/test engineer** | Thiết kế, thực hiện, duy trì và báo cáo test có thể tái hiện |
-| **Risk owner** | Quyết định hoặc đề xuất xử lý residual risk trong thẩm quyền |
-| **Release/change approver** | Xác nhận các gate và điều kiện phát hành theo chính sách |
-| **Audit/assurance độc lập** | Lấy mẫu evidence, đánh giá chất lượng kiểm soát và báo cáo khoảng trống |
+| Role | Typical responsibilities |
+| --- | --- |
+| **Product/service owner** | Defines requirements, service scope, and ensures product risks/findings are treated |
+| **Developer/engineering lead** | Creates code, tests, PR reviews, fixes findings, maintains build links |
+| **Security/AppSec** | Guides security requirements, review/test methods, triage; evaluates evidence |
+| **Platform/DevOps** | Secures CI/CD, artifact registries, deployments, provenance, logs, and retention |
+| **QA/test engineer** | Designs, executes, maintains, and reports repeatable tests |
+| **Risk owner** | Decides or proposes residual risk treatment within authority |
+| **Release/change approver** | Verifies gates and release conditions per policy |
+| **Independent audit/assurance** | Samples evidence, evaluates control quality, and reports gaps |
 
-Có thể dùng RACI để phân định người thực hiện (R), người chịu trách nhiệm cuối cùng (A), người được tham vấn (C) và được thông báo (I). Với control trọng yếu, nên có mức đánh giá độc lập phù hợp để tránh một cá nhân tự tạo, tự xác nhận và tự phê duyệt mọi phần của kết luận.
+A RACI matrix can delineate Responsible (R), Accountable (A), Consulted (C), and Informed (I). For critical controls, maintain appropriate independent assessment so one individual does not build, verify, and approve every part of a conclusion.
 
-**Một finding cần có owner; một exception cần có người có quyền chấp nhận rủi ro.** Việc security team ghi nhận “đã biết” không đồng nghĩa rủi ro đã được chấp nhận.
+**Findings need owners; exceptions need authorized risk acceptors.** The security team noting “acknowledged” does not mean risk was accepted.
 
-## 12. Khi bằng chứng bị thiếu, lỗi thời hoặc mâu thuẫn
+## 12. Handling missing, stale, or contradictory evidence
 
-| Tình huống | Rủi ro đối với kết luận | Hành động phù hợp |
-|---|---|---|
-| Không có test report cho commit đã phát hành | Không chứng minh code đang chạy được kiểm tra | Chạy kiểm chứng bổ sung hoặc chặn/escalation theo policy |
-| Scan pass nhưng advisory mới xuất hiện sau đó | Evidence cũ không phản ánh threat hiện tại | Tái scan artifact/SBOM, đánh giá reachability và risk |
-| Test pass ở staging, production dùng policy khác | Claim có thể không đúng ở môi trường đích | Kiểm tra config diff, smoke test và policy enforcement |
-| Artifact triển khai có digest khác artifact được duyệt | Mất liên kết giữa review và production | Dừng/điều tra thay đổi, xác minh provenance trước khi kết luận |
-| Finding đã đổi trạng thái “resolved” nhưng không có retest | Chưa chứng minh sửa lỗi có hiệu lực | Yêu cầu regression test và đối chiếu artifact |
-| Dashboard xanh nhưng raw report có lỗi bị suppression | Kết luận thiếu trung thực hoặc thiếu ngữ cảnh | Audit cấu hình suppression, exception và kết quả gốc |
-| Link evidence hết hạn, log đã bị xóa | Không thể kiểm toán hoặc điều tra | Cải thiện retention, kho lưu trữ và chính sách sao lưu |
-| Không biết owner/approver | Không có trách nhiệm giải trình | Xác định quyền và chủ sở hữu, review lại quyết định |
+| Situation | Impact on conclusion | Appropriate action |
+| --- | --- | --- |
+| Missing test report for released commit | Cannot prove running code was tested | Run supplemental verification or block/escalate per policy |
+| Scan passed, yet new advisory published later | Old evidence fails to reflect current threats | Re-scan artifact/SBOM, assess reachability and risk |
+| Staging tests pass, production uses different policy | Claim may fail in target environment | Inspect config diffs, smoke tests, and policy enforcement |
+| Deployed digest differs from approved digest | Breaks link between review and production | Halt/investigate change, verify provenance before concluding |
+| Finding marked “resolved” without retest | Fix effectiveness unverified | Require regression tests and reconcile against artifact |
+| Dashboard green while raw report suppresses flaws | Misleading conclusion lacking context | Audit suppression configs, exceptions, and raw reports |
+| Evidence links expired, logs purged | Unauditable and uninvestigable | Improve retention, storage repositories, and backup policies |
+| Missing owner/approver | No accountability | Assign authority and owners, re-review decisions |
 
-Khi thiếu bằng chứng, nên ghi **NOT_VERIFIED** hoặc **INSUFFICIENT_EVIDENCE** đối với claim liên quan. “Không có evidence chứng minh lỗi” không phải bằng chứng “không có lỗi”.
+When evidence is lacking, mark the relevant claim **NOT_VERIFIED** or **INSUFFICIENT_EVIDENCE**. “No evidence of flaws” is never evidence of “zero flaws.”
 
-### Tránh tạo evidence hình thức
+### Avoiding theater evidence
 
-- Chụp ảnh dashboard thay vì lưu result gắn commit/build.
-- Tự điền “PASS” thủ công khi không có job và kết quả kiểm thử.
-- Lưu nhiều bản báo cáo nhưng không xác định được bản nào áp dụng cho release.
-- Chỉ giữ kết quả scan xanh, xóa lịch sử các lần thất bại.
-- Cho phép suppression không có lý do, chủ sở hữu hoặc hạn.
-- Ghi “đã pen test” nhưng không có scope, phiên bản, phương pháp hoặc finding.
-- Dùng bảng checklist như bằng chứng hiệu lực mà không kiểm tra control thực tế.
+- Taking dashboard screenshots instead of storing commit/build-bound results.
+- Manually typing “PASS” without job runs or test outputs.
+- Saving multiple reports without tracking which applies to the release.
+- Keeping only green scan outputs and deleting failure histories.
+- Permitting suppressions without rationale, owner, or expiration.
+- Recording “pentested” without scope, version, method, or findings.
+- Treating checklist tables as proof of effectiveness without inspecting real controls.
 
-Hệ thống evidence nên khiến hành vi đúng dễ thực hiện: tự động thu thập metadata, liên kết artifact, chuẩn hóa trạng thái, yêu cầu giải thích khi bỏ qua gate và có thể truy xuất khi audit.
+Evidence systems should make the right path effortless: auto-capturing metadata, linking artifacts, standardizing statuses, requiring justification for gate bypasses, and remaining retrievable during audits.
 
-## 13. Bảo vệ và quản lý vòng đời evidence
+## 13. Protecting and managing the evidence lifecycle
 
-Evidence về bảo mật có thể chứa chi tiết kiến trúc, đường tấn công, thông tin người dùng hoặc log nhạy cảm. Vì vậy cần quản lý vừa để **truy vết**, vừa để **không tạo nguồn rò rỉ mới**.
+Security evidence can expose architecture details, attack paths, user info, or sensitive logs. Govern it for **traceability** without creating **new leak vectors**.
 
-### 13.1. Integrity và provenance
+### 13.1. Integrity and provenance
 
-- Gắn evidence với commit, run ID, artifact digest và phiên bản policy.
-- Hạn chế sửa/xóa hồ sơ đã phê duyệt; lưu audit trail khi cập nhật.
-- Kiểm soát quyền ghi vào kho build/release evidence và quyền ký/attest.
-- Nếu áp dụng chữ ký số hoặc attestation, xác minh danh tính người ký, phạm vi và cách bảo vệ khóa.
-- Có cơ chế phát hiện thay đổi ngoài dự kiến và đối chiếu bản triển khai.
+- Bind evidence to commits, run IDs, artifact digests, and policy versions.
+- Restrict editing/deleting approved records; audit any updates.
+- Control write permissions to build/release evidence stores and signing/attestation keys.
+- Where digital signatures or attestations apply, verify signer identity, scope, and key protection.
+- Monitor for unexpected modifications and reconcile deployed artifacts.
 
-Không nên nói “báo cáo được ký nên ứng dụng an toàn”. Chữ ký có thể chứng minh tính toàn vẹn hoặc nguồn gốc theo cơ chế tin cậy, nhưng không bảo đảm nội dung kiểm tra đầy đủ hay kết luận chính xác.
+Never say “the report is signed, so the app is secure.” Signatures verify integrity or origin under a trust mechanism, not test completeness or conclusion accuracy.
 
-### 13.2. Retention, access và privacy
+### 13.2. Retention, access, and privacy
 
-- Xác định loại evidence bắt buộc lưu và thời hạn theo mức rủi ro, yêu cầu pháp lý/hợp đồng và khả năng audit.
-- Phân quyền người tạo, người duyệt, người kiểm toán và người vận hành.
-- Không lưu mật khẩu, khóa bí mật, token còn hiệu lực hoặc dữ liệu cá nhân không cần thiết trong report.
-- Dùng dữ liệu test được làm giả hoặc giảm nhận diện khi phù hợp.
-- Bảo đảm link đến CI job, artifact registry hoặc ticket không mất trước thời hạn cần đối chiếu.
-- Có quy trình xử lý xóa/hết hạn khi yêu cầu retention và quyền riêng tư thay đổi.
+- Define mandatory evidence types and retention periods per risk, legal/contractual rules, and audit needs.
+- Segregate permissions across creators, reviewers, auditors, and operators.
+- Keep passwords, secret keys, active tokens, and unnecessary personal data out of reports.
+- Use synthetic or de-identified test data where appropriate.
+- Ensure links to CI jobs, artifact registries, and tickets survive the full audit retention window.
+- Handle deletion/expiration cleanly when retention and privacy rules shift.
 
-### 13.3. Tính liên tục và versioning
+### 13.3. Continuity and versioning
 
-Hồ sơ release nên có version hoặc snapshot để sau này xem lại **tại thời điểm phê duyệt đã biết điều gì**. Khi một advisory mới khiến risk thay đổi, không nên viết lại lịch sử rằng bản release ban đầu “đã fail”. Thay vào đó, tạo sự kiện/đánh giá mới liên kết đến bản release, ghi thời điểm phát hiện, bối cảnh mới và quyết định tiếp theo.
+Release records should be versioned or snapshotted to show **what was known at approval time**. When a new advisory alters risk later, never rewrite history to claim the original release “had failed.” Instead, log a new event/assessment linked to the release, capturing discovery timestamp, updated context, and follow-up decisions.
 
-## 14. Chỉ số đánh giá chất lượng evidence và hiệu quả chương trình
+## 14. Metrics for assessing evidence quality and program effectiveness
 
-| Chỉ số | Cách sử dụng | Cảnh báo diễn giải |
-|---|---|---|
-| **Requirement-to-test coverage** | Tỷ lệ requirement trọng yếu có test/review phù hợp | Có test ID không có nghĩa test đủ sâu |
-| **Claim evidence coverage** | Tỷ lệ claim trọng yếu có evidence hợp lệ, còn mới | Cần đánh giá phạm vi và độ tin cậy |
-| **Release traceability** | Tỷ lệ release liên kết được commit → CI → artifact → deploy | Chỉ số quy trình; chưa tự chứng minh security outcome |
-| **Evidence freshness** | Tuổi evidence so với code/config hiện hành | Phải xét trigger thay đổi, không chỉ ngày tháng |
-| **Critical finding verification** | Tỷ lệ finding nghiêm trọng được retest thành công | Tránh coi đóng ticket là verified |
-| **Open exception age** | Tuổi và số exception hết hạn | Ngoại lệ quá hạn cần escalation |
-| **Security gate bypass count** | Số lần bypass, lý do và thẩm quyền | Giảm số lần bằng cách ẩn bypass không cải thiện kiểm soát |
-| **Failed/re-run tests** | Tỷ lệ test thất bại và chạy lại, lý do | Quan tâm flaky tests và dấu hiệu bỏ qua lỗi |
-| **Artifact integrity mismatch** | Số lần digest triển khai khác bản được duyệt | Một lần mismatch nghiêm trọng có thể cần điều tra ngay |
-| **Audit sample exception rate** | Tỷ lệ mẫu evidence thiếu metadata hoặc không truy xuất được | Phụ thuộc phương pháp lấy mẫu và chất lượng review |
+| Metric | Usage | Interpretation cautions |
+| --- | --- | --- |
+| **Requirement-to-test coverage** | % critical requirements backed by appropriate tests/reviews | Having a test ID does not guarantee test depth |
+| **Claim evidence coverage** | % critical claims with valid, current evidence | Must assess scope and reliability |
+| **Release traceability** | % releases linking commit → CI → artifact → deploy | Process metric; does not by itself prove security outcomes |
+| **Evidence freshness** | Age of evidence relative to active code/configs | Must check change triggers, not calendar age alone |
+| **Critical finding verification** | % critical findings passing retest | Avoid equating closed tickets with verified fixes |
+| **Open exception age** | Age and count of expired exceptions | Overdue exceptions demand escalation |
+| **Security gate bypass count** | Number, rationale, and authority of bypasses | Hiding bypasses lowers counts without improving controls |
+| **Failed/re-run tests** | Rates and causes of test failures and reruns | Watch for flaky tests and masked bugs |
+| **Artifact integrity mismatch** | Count of deployed digests differing from approved digests | Even a single mismatch may warrant immediate investigation |
+| **Audit sample exception rate** | % sampled evidence missing metadata or unretrievable | Depends on sampling strategy and review rigor |
 
-**Đừng dùng số lượng báo cáo làm thước đo an toàn.** Chương trình tạo hàng nghìn artifact nhưng không truy vết được yêu cầu hoặc bản phát hành có thể cung cấp ít assurance hơn một chương trình có bộ evidence nhỏ, đầy đủ, cập nhật và kiểm chứng được.
+**Never use report volume as a safety metric.** A program churning out thousands of unlinked artifacts delivers less assurance than one maintaining a concise, complete, fresh, verifiable evidence set.
 
-## 15. Risk-based assurance: cần bằng chứng sâu đến đâu?
+## 15. Risk-based assurance: how deep must evidence go?
 
-Không phải thay đổi nào cũng cần pen test độc lập hoặc kiểm tra thủ công quy mô lớn. Chiều sâu assurance nên tương xứng với tài sản, tác động, bề mặt tấn công, độ mới của thay đổi và độ bất định.
+Not every change needs an independent pentest or massive manual inspection. Assurance depth should match assets, impact, attack surface, novelty, and uncertainty.
 
-| Thay đổi | Evidence thường cần |
-|---|---|
-| Cập nhật văn bản giao diện không ảnh hưởng xử lý dữ liệu | PR review, build/test nền và mapping release |
-| Thay đổi quyền người dùng hoặc policy tenant | Threat model delta, authorization review, negative tests, config verification |
-| Thêm endpoint export dữ liệu nhạy cảm | Access matrix, data flow, test quyền và giới hạn dữ liệu, audit logging, risk assessment |
-| Thay identity provider hoặc luồng token | Design review, token validation tests, MFA/session/revocation tests, deployment checks |
-| Thay dependency parser nhận dữ liệu không tin cậy | SCA, provenance review, regression/fuzz test phù hợp, artifact verification |
-| Thay CI/CD hoặc artifact registry | Review quyền build, provenance, credential scope, integrity checks và deployment traceability |
+| Change | Typical evidence needed |
+| --- | --- |
+| UI copy edit touching no data processing | PR review, baseline build/tests, and release mapping |
+| User permission or tenant policy change | Threat model delta, authorization review, negative tests, config verification |
+| Adding sensitive-data export endpoint | Access matrix, data flow, permission/data-limit tests, audit logging, risk assessment |
+| Changing identity provider or token flows | Design review, token validation tests, MFA/session/revocation tests, deploy checks |
+| Replacing a parser dependency taking untrusted inputs | SCA, provenance review, regression/fuzz tests, artifact verification |
+| Modifying CI/CD or artifact registries | Build privilege review, provenance, credential scope, integrity checks, deploy traceability |
 
-Với thay đổi nhỏ, vẫn cần bằng chứng nền tảng đủ để truy vết. Với thay đổi rủi ro cao, nên bổ sung reviewer độc lập, test chuyên sâu và kiểm tra production sau triển khai. Mọi kết luận cần ghi rõ còn những rủi ro và giả định nào chưa được chứng minh.
+Small changes still require baseline traceability evidence. High-risk changes warrant independent reviewers, deep testing, and post-deploy production checks. Every conclusion must record remaining unproven risks and assumptions.
 
-## 16. Checklist để thiết kế bộ evidence SDLC
+## 16. Checklist for designing an SDLC evidence suite
 
-### Phạm vi và yêu cầu
+### Scope and requirements
 
-- [ ] Đã xác định service, dữ liệu, môi trường, release và risk owner?
-- [ ] Có risk scenarios và security requirements cụ thể, kiểm chứng được?
-- [ ] Có truy vết requirement → control → claim → test/review?
-- [ ] Có ghi giả định, bề mặt tấn công và phạm vi chưa được kiểm tra?
+- [ ] Service, data, environment, release, and risk owner are identified?
+- [ ] Risk scenarios and concrete, verifiable security requirements exist?
+- [ ] Traceability connects requirement → control → claim → test/review?
+- [ ] Assumptions, attack surface, and uninspected scope are documented?
 
-### Thực hiện và thu thập
+### Execution and collection
 
-- [ ] PR/code review được gắn đúng commit và reviewer?
-- [ ] Build, test, SAST/SCA/secret scan và config checks có version, phạm vi, thời điểm?
-- [ ] Có test âm tính cho authorization, input và các luồng nghiệp vụ nhạy cảm?
-- [ ] SBOM/provenance và artifact digest được ghi theo release nếu cần?
-- [ ] Test fail, finding và exception được lưu, không bị ẩn bởi dashboard tổng hợp?
+- [ ] PR/code reviews bind to exact commits and reviewers?
+- [ ] Builds, tests, SAST/SCA/secret scans, and config checks record versions, scope, and timestamps?
+- [ ] Negative tests cover authorization, inputs, and sensitive business flows?
+- [ ] SBOMs/provenance and artifact digests are recorded per release where needed?
+- [ ] Failed tests, findings, and exceptions remain preserved rather than hidden by summary dashboards?
 
-### Release và vận hành
+### Release and operations
 
-- [ ] Findings vượt ngưỡng đã được xử lý hoặc chấp nhận đúng thẩm quyền?
-- [ ] Remediation có retest trên build mới, không chỉ có commit sửa?
-- [ ] Digest triển khai khớp artifact đã kiểm tra/phê duyệt?
-- [ ] Các kiểm tra liên quan đến cấu hình production đã được thực hiện?
-- [ ] Evidence có retention, quyền truy cập và khả năng truy xuất khi audit?
-- [ ] Có owner và trigger làm mới evidence khi code, policy, dependency hoặc threat thay đổi?
+- [ ] Above-threshold findings are resolved or accepted by proper authority?
+- [ ] Remediations include retests on new builds, not just fix commits?
+- [ ] Deployed digests match inspected/approved artifacts?
+- [ ] Production configuration checks have been performed?
+- [ ] Evidence enforces retention, access controls, and audit retrievability?
+- [ ] Owners and triggers exist to refresh evidence when code, policies, dependencies, or threats change?
 
-Checklist là công cụ nhắc việc; assurance claim chỉ có giá trị khi bằng chứng **đủ liên quan, có chất lượng và đúng phạm vi**.
+Checklists act as memory aids; assurance claims hold value only when evidence is **relevant, high quality, and properly scoped**.
 
-## 17. Bài tập tình huống
+## 17. Scenario exercise
 
-Một nhóm phát hành phiên bản R2 của nền tảng học tập. Trước khi phát hành, pipeline báo 120 unit tests pass, SAST không có finding cao và PR đã được phê duyệt. Tuy nhiên, R2 thêm endpoint export dữ liệu người học; ảnh chụp dashboard quét là của commit trước khi thêm endpoint, người phê duyệt không kiểm tra artifact digest, và không có test truy cập xuyên tenant cho API mới.
+A team releases version R2 of the learning platform. Pre-release, the pipeline reports 120 passing unit tests, zero high SAST findings, and an approved PR. However, R2 introduces a learner data export endpoint; the scan dashboard screenshot comes from a commit predating the new endpoint, approvers did not verify the artifact digest, and zero cross-tenant tests exist for the new API.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định ít nhất ba assurance claims có nguy cơ chưa được chứng minh.
-2. Chỉ ra evidence nào đã có nhưng không đủ để kết luận cho R2.
-3. Thiết kế test âm tính và review bổ sung cho endpoint export.
-4. Mô tả cách liên kết commit R2, build, test, SBOM, artifact digest và deployment.
-5. Đề xuất cách xử lý nếu release bắt buộc triển khai gấp nhưng chưa đủ evidence: chủ rủi ro, biện pháp giảm thiểu, quyền phê duyệt, thời hạn và điều kiện retest.
+1. Identify at least three assurance claims at risk of lacking proof.
+2. Point out existing evidence that is insufficient to draw conclusions for R2.
+3. Design negative tests and supplemental reviews for the export endpoint.
+4. Describe how to bind commit R2, build, tests, SBOM, artifact digest, and deployment.
+5. Propose handling if the release must ship urgently without sufficient evidence: risk owner, compensating controls, approval authority, expiration, and retest conditions.
 
-**Hướng đánh giá:** Kết quả unit test/SAST trên commit cũ không chứng minh endpoint mới an toàn. Cần đánh giá cả quyền tenant, đối tượng, vai trò, phạm vi export và tác động phụ; đối chiếu artifact được kiểm tra với bản triển khai. Nếu risk vượt ngưỡng hoặc không được chấp nhận, cần hạn chế tính năng hoặc dừng phát hành theo chính sách.
+**Evaluation guidance:** unit test/SAST results from an earlier commit do not prove the new endpoint is safe. Assess tenant, object, role, export scope, and side-effect rules; reconcile tested artifacts against deployed artifacts. If risk breaches thresholds or remains unaccepted, restrict the feature or halt the release per policy.
 
-## 18. Câu hỏi tự ôn tập
+## 18. Self-review questions
 
-1. Một hoạt động code review khác một bằng chứng code review có thể kiểm toán ở những điểm nào?
-2. Vì sao “SAST PASS” không đủ để chứng minh phân quyền đa tenant là đúng?
-3. Nếu test chạy trên commit A nhưng production triển khai commit B, cần bổ sung gì để tái lập chuỗi assurance?
-4. Khi nào một finding được xem là “fixed and verified”, và khi nào nên ghi “verification pending”?
-5. SBOM, provenance và artifact digest cung cấp các loại thông tin khác nhau ra sao?
-6. Nếu CI lưu kết quả quét chỉ trong bảy ngày nhưng audit diễn ra sau ba tháng, rủi ro nằm ở đâu?
-7. Hãy viết một claim có phạm vi rõ ràng và thiết kế ba evidence bổ trợ cho kiểm soát truy cập dữ liệu nhạy cảm.
-8. Những thay đổi nào trong vận hành có thể khiến evidence của release trước mất hiệu lực?
+1. How does a code review activity differ from auditable code review evidence?
+2. Why does “SAST PASS” fail to prove multi-tenant authorization is right?
+3. If tests ran on commit A yet production deployed commit B, what is required to restore the assurance chain?
+4. When is a finding marked “fixed and verified” versus “verification pending”?
+5. How do SBOMs, provenance, and artifact digests provide distinct types of information?
+6. If CI retains scan outputs for seven days while audits occur quarterly, where is the risk?
+7. Draft a clearly scoped claim and design three complementary evidence items for sensitive data access control.
+8. Which operational changes can invalidate evidence from a previous release?
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-- **Bằng chứng SDLC** là thông tin có thể truy vết và kiểm chứng về việc yêu cầu, controls, kiểm thử và quyết định bảo mật đã được thực hiện trên đối tượng xác định.
-- Evidence cần liên kết **risk → requirement → control → claim → verification → result → decision**, đồng thời gắn với commit, build, artifact và môi trường.
-- **Hoạt động đã làm** không đồng nghĩa **đã chứng minh đạt mục tiêu**; một báo cáo PASS luôn có phạm vi và giới hạn.
-- CI/CD hỗ trợ thu thập tự động, nhưng evidence cần provenance, integrity, coverage, freshness, retention và review phù hợp.
-- SAST, SCA, test, code review, thiết kế, provenance, SBOM và monitoring là những bằng chứng **bổ sung**, không thay thế lẫn nhau.
-- Finding cần owner, xử lý và retest; exception cần người chấp nhận rủi ro đúng thẩm quyền, điều kiện và hạn xem xét.
-- Assurance là vòng lặp **liên tục**: thay đổi code, cấu hình, dependency, threat hoặc môi trường có thể đòi hỏi bằng chứng mới.
+- **SDLC evidence** is traceable, verifiable information demonstrating that security requirements, controls, tests, and decisions were executed on an identified target.
+- Evidence must link **risk → requirement → control → claim → verification → result → decision**, bound to commit, build, artifact, and environment.
+- **Activities performed** do not equal **proven objective attainment**; every PASS report carries scope and limits.
+- CI/CD automates collection, yet evidence still requires provenance, integrity, coverage, freshness, retention, and appropriate review.
+- SAST, SCA, tests, code reviews, designs, provenance, SBOMs, and monitoring are **complementary**—not interchangeable.
+- Findings need owners, treatment, and retests; exceptions need authorized risk acceptors, conditions, and review deadlines.
+- Assurance is a **continuous** loop: changes to code, configs, dependencies, threats, or environments may demand fresh evidence.
 
-### Tài liệu tham khảo định hướng
+### Further reading and references
 
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** khung thực hành phát triển phần mềm an toàn và quản lý bằng chứng liên quan.
-- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** tham khảo controls và hoạt động đánh giá phù hợp với rủi ro.
-- **OWASP ASVS — Application Security Verification Standard:** gợi ý yêu cầu và tiêu chí kiểm chứng bảo mật ứng dụng.
-- **OWASP SAMM — Software Assurance Maturity Model:** tham khảo xây dựng và cải tiến hoạt động assurance trong vòng đời phần mềm.
-- **SLSA — Supply-chain Levels for Software Artifacts:** mô hình thực hành bảo vệ chuỗi build và provenance.
-- **CycloneDX / SPDX:** các định dạng trao đổi SBOM, hỗ trợ inventory và theo dõi thành phần.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** secure software development practice framework and associated evidence management.
+- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** reference for risk-appropriate controls and assessment activities.
+- **OWASP ASVS — Application Security Verification Standard:** suggested application security requirements and verification criteria.
+- **OWASP SAMM — Software Assurance Maturity Model:** reference for building and maturing software lifecycle assurance practices.
+- **SLSA — Supply-chain Levels for Software Artifacts:** practice model for securing build chains and provenance.
+- **CycloneDX / SPDX:** SBOM exchange formats supporting component inventories and tracking.
 
-Các framework trên là nguồn định hướng. Khi sử dụng, cần kiểm tra phiên bản và phạm vi áp dụng, xác định yêu cầu của tổ chức và thu thập bằng chứng thật từ hệ thống đang phát triển, phát hành và vận hành.
+These frameworks serve as reference guidance. When applying them, verify exact versions and applicable scopes, establish organizational requirements, and gather real evidence from systems under development, release, and operation.

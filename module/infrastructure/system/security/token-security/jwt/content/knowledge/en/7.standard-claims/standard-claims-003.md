@@ -1,12 +1,12 @@
-# `aud`: Đối tượng nhận JWT và dạng chuỗi hoặc mảng chuỗi
+# `aud`: JWT Audience and String vs. String Array Forms
 
-## 1. `aud` biểu thị điều gì?
+## 1. What Does `aud` Represent?
 
-Trong JSON Web Token (JWT), **`aud` (audience)** là *registered claim* xác định một hoặc nhiều **đối tượng nhận dự kiến** của token. Đối tượng nhận thường là một API, resource server, ứng dụng hoặc principal có trách nhiệm xử lý token, tùy giao thức sử dụng JWT.
+In a JSON Web Token (JWT), **`aud` (audience)** is a *registered claim* that identifies one or more **intended recipients** of the token. A recipient is typically an API, resource server, application, or principal responsible for processing the token, depending on the protocol using the JWT.
 
-Theo [RFC 7519, mục 4.1.3](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3), khi một JWT có claim `aud`, mỗi principal xử lý token phải xác định được chính mình trong audience. Nếu principal đó không được liệt kê trong `aud`, token phải bị từ chối.
+According to [RFC 7519, Section 4.1.3](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3), when a JWT contains an `aud` claim, each principal processing the token must identify itself in the audience. If that principal is not listed in `aud`, the token must be rejected.
 
-Ví dụ, access token được cấp để gọi `inventory-api` có thể mang:
+For example, an access token issued to call `inventory-api` might carry:
 
 ```json
 {
@@ -16,17 +16,17 @@ Ví dụ, access token được cấp để gọi `inventory-api` có thể mang
 }
 ```
 
-Giá trị `aud` cho biết token được phát hành với mục đích dành cho tài nguyên có định danh `https://api.example.com/inventory`. Một API thanh toán không được chấp nhận token này chỉ vì chữ ký hợp lệ hoặc vì token được phát hành bởi cùng một issuer.
+The `aud` value indicates that the token was issued for the resource identified as `https://api.example.com/inventory`. A payments API must not accept this token simply because the signature is valid or because the token came from the same issuer.
 
-`aud` giúp bên nhận trả lời câu hỏi: **“Token này có được cấp để sử dụng tại chính tài nguyên hoặc ứng dụng mà tôi đại diện không?”** Claim này là một phần của chính sách chấp nhận token, giúp ngăn việc sử dụng token ở sai dịch vụ (*token substitution* hoặc *cross-service token use*).
+`aud` helps the recipient answer the question: **"Was this token issued for use at the exact resource or application that I represent?"** This claim is part of the token acceptance policy and helps prevent a token from being used at the wrong service (*token substitution* or *cross-service token use*).
 
-## 2. Hai dạng hợp lệ của `aud`
+## 2. Two Valid Forms of `aud`
 
-RFC 7519 định nghĩa mỗi giá trị audience là một `StringOrURI`. Claim `aud` có thể được biểu diễn theo hai dạng JSON:
+RFC 7519 defines each audience value as a `StringOrURI`. The `aud` claim can be represented in two JSON forms:
 
-### Dạng 1: Một chuỗi
+### Form 1: A Single String
 
-Khi JWT chỉ có một audience, `aud` có thể là một chuỗi:
+When a JWT has only one audience, `aud` can be a single string:
 
 ```json
 {
@@ -34,11 +34,11 @@ Khi JWT chỉ có một audience, `aud` có thể là một chuỗi:
 }
 ```
 
-Đây là dạng phù hợp khi token chỉ dành cho một API hoặc một ứng dụng nhận cụ thể.
+This form is appropriate when the token is intended for only one specific API or receiving application.
 
-### Dạng 2: Mảng các chuỗi
+### Form 2: An Array of Strings
 
-Khi JWT có nhiều audience, `aud` được biểu diễn bằng một mảng chuỗi:
+When a JWT has multiple audiences, `aud` is represented as an array of strings:
 
 ```json
 {
@@ -49,61 +49,61 @@ Khi JWT có nhiều audience, `aud` được biểu diễn bằng một mảng c
 }
 ```
 
-Token này khai báo hai đối tượng nhận dự kiến. Mỗi đối tượng nhận khi xử lý token phải tìm thấy định danh của chính mình trong mảng; một dịch vụ không có tên trong mảng phải từ chối token.
+This token declares two intended recipients. Each recipient processing the token must find its own identifier in the array; a service not named in the array must reject the token.
 
-| Dạng JSON | Ý nghĩa | Cách kiểm tra tại bên nhận |
+| JSON form | Meaning | How the recipient checks |
 | --- | --- | --- |
-| `"aud": "inventory-api"` | Một audience | So sánh chuỗi với định danh audience của dịch vụ |
-| `"aud": ["inventory-api", "reporting-api"]` | Nhiều audience | Kiểm tra định danh dịch vụ có là một phần tử của mảng không |
-| `"aud": []` | Không liệt kê đối tượng nhận nào | Không có audience nào khớp; từ chối |
-| `"aud": 123` | Sai kiểu dữ liệu | Từ chối token không hợp lệ |
-| `"aud": {"name": "inventory-api"}` | Sai kiểu dữ liệu | Từ chối token không hợp lệ |
+| `"aud": "inventory-api"` | Single audience | Compare string against the service's audience identifier |
+| `"aud": ["inventory-api", "reporting-api"]` | Multiple audiences | Check whether the service's identifier is an element of the array |
+| `"aud": []` | No recipients listed | No audience matches; reject |
+| `"aud": 123` | Invalid data type | Reject invalid token |
+| `"aud": {"name": "inventory-api"}` | Invalid data type | Reject invalid token |
 
-Một ứng dụng nhận JWT nên xử lý đúng cả dạng chuỗi và mảng chuỗi nếu profile/giao thức mà nó hỗ trợ cho phép cả hai. Không được giả định `aud` luôn là mảng hoặc luôn là chuỗi. Một profile cụ thể có thể quy định chặt hơn; khi đó phải tuân thủ profile đó.
+An application receiving JWTs should properly handle both the string and array-of-strings forms if the profile or protocol it supports allows both. Do not assume `aud` is always an array or always a string. A specific profile may impose stricter rules; in that case, follow that profile.
 
-## 3. `StringOrURI` và phép so sánh audience chính xác
+## 3. `StringOrURI` and Exact Audience Comparison
 
-Mỗi audience là một giá trị `StringOrURI` theo [RFC 7519, mục 2](https://www.rfc-editor.org/rfc/rfc7519#section-2):
+Each audience is a `StringOrURI` value per [RFC 7519, Section 2](https://www.rfc-editor.org/rfc/rfc7519#section-2):
 
-- Giá trị được biểu diễn dưới dạng chuỗi JSON.
-- Chuỗi có thể là một URI hoặc một định danh dạng chuỗi khác.
-- Nếu chuỗi chứa dấu hai chấm (`:`), nó phải tuân theo cú pháp URI.
-- So sánh giá trị có phân biệt chữ hoa/chữ thường; không tự động chuẩn hóa trước khi so sánh.
+- The value is represented as a JSON string.
+- The string can be a URI or another string identifier.
+- If the string contains a colon (`:`), it must conform to URI syntax.
+- Value comparison is case-sensitive; do not automatically normalize before comparing.
 
-Giả sử API được cấu hình với audience kỳ vọng:
+Suppose an API is configured with the expected audience:
 
 ```text
 https://api.example.com/inventory
 ```
 
-| Giá trị trong token | Khớp? | Giải thích |
+| Value in token | Matches? | Explanation |
 | --- | --- | --- |
-| `https://api.example.com/inventory` | Có | Trùng khớp chính xác |
-| `https://api.example.com/inventory/` | Không | Có thêm dấu `/` cuối |
-| `https://API.example.com/inventory` | Không | Khác chữ hoa/chữ thường |
-| `http://api.example.com/inventory` | Không | Khác scheme |
-| `https://api.example.com/inventory-v2` | Không | Đường dẫn khác |
-| `https://api.example.com/inventory?mode=read` | Không | Có thêm query string |
-| `https://api.example.com.evil.test/inventory` | Không | Hostname khác |
+| `https://api.example.com/inventory` | Yes | Exact match |
+| `https://api.example.com/inventory/` | No | Extra trailing `/` |
+| `https://API.example.com/inventory` | No | Different letter casing |
+| `http://api.example.com/inventory` | No | Different scheme |
+| `https://api.example.com/inventory-v2` | No | Different path |
+| `https://api.example.com/inventory?mode=read` | No | Extra query string |
+| `https://api.example.com.evil.test/inventory` | No | Different hostname |
 
-Vì vậy, không dùng `startsWith`, `endsWith`, `contains`, so khớp gần đúng hoặc kiểm tra hostname một cách tùy tiện để xác nhận audience. Cũng không tự chuyển chữ thường, bỏ dấu `/`, giải mã URL hoặc chuẩn hóa URI trước khi so sánh. Định danh audience được các bên tích hợp thống nhất phải được giữ nguyên và so khớp chính xác.
+Therefore, do not use `startsWith`, `endsWith`, `contains`, fuzzy matching, or arbitrary hostname checks to validate the audience. Also do not lowercase values, strip `/`, URL-decode, or normalize URIs before comparing. The audience identifier agreed upon by integrating parties must be kept intact and matched exactly.
 
-`aud` không bắt buộc phải là URL có thể truy cập được qua mạng. Một hệ thống có thể dùng định danh như `inventory-api` hoặc một URI ổn định. Điều quan trọng là bên phát hành và bên nhận thống nhất cùng một định danh, đồng thời định danh đó được cấu hình trong chính sách tin cậy của bên nhận.
+`aud` does not have to be a network-reachable URL. A system may use an identifier like `inventory-api` or a stable URI. What matters is that the issuer and recipient agree on the same identifier, and that identifier is configured in the recipient's trust policy.
 
-## 4. Cách bên nhận xác định token có dành cho mình
+## 4. How the Recipient Determines Whether a Token Is Meant for It
 
-Mỗi API hoặc ứng dụng cần biết trước **audience identifier** mà nó đại diện. Giá trị này đến từ cấu hình triển khai hoặc hợp đồng tích hợp đã được quản lý, không lấy từ dữ liệu tùy ý trong request.
+Each API or application must know its **audience identifier** ahead of time. This value comes from deployment configuration or a managed integration contract, never from arbitrary request data.
 
-Quy tắc kiểm tra cơ bản:
+Basic validation rules:
 
-1. Xác minh cấu trúc và cơ chế bảo vệ mật mã của JWT theo profile đang dùng.
-2. Đọc claim `aud` từ claims đã xác minh.
-3. Xác nhận claim tồn tại nếu chính sách hoặc profile yêu cầu audience.
-4. Nếu `aud` là chuỗi, so sánh chính xác chuỗi đó với audience identifier kỳ vọng.
-5. Nếu `aud` là mảng, kiểm tra có phần tử chuỗi nào khớp chính xác với audience identifier kỳ vọng hay không.
-6. Từ chối nếu claim sai kiểu, thiếu khi bắt buộc, không có phần tử phù hợp hoặc vi phạm quy tắc riêng của profile.
+1. Verify the JWT structure and cryptographic protection according to the profile in use.
+2. Read the `aud` claim from the verified claims.
+3. Confirm the claim is present if policy or the profile requires an audience.
+4. If `aud` is a string, compare it strictly against the expected audience identifier.
+5. If `aud` is an array, check whether any string element exactly matches the expected audience identifier.
+6. Reject if the claim has the wrong type, is missing when required, has no matching element, or violates profile-specific rules.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 EXPECTED_AUDIENCE = "https://api.example.com/inventory"
@@ -132,15 +132,15 @@ function acceptRequest(token):
     if not audienceMatches(claims):
         reject("token was not issued for this recipient")
 
-    # Tiếp tục kiểm tra issuer, thời gian, loại token và quyền.
+    # Continue checking issuer, timestamps, token type, and permissions.
     acceptOnlyIfAllRemainingPolicyChecksPass(claims)
 ```
 
-Đây là giả mã mô tả chính sách, không phải API của một thư viện cụ thể. Ví dụ trên yêu cầu `aud` có mặt; đó là lựa chọn phù hợp với API cần audience restriction. RFC 7519 xem `aud` là claim tùy chọn ở cấp JWT tổng quát, nên một hệ thống không yêu cầu claim này phải xác định rõ chính sách khác của nó. Nếu giao thức hoặc profile quy định `aud` bắt buộc, thiếu claim phải dẫn đến từ chối.
+This is policy-illustrating pseudocode, not a specific library's API. The example requires `aud` to be present, which is an appropriate choice for an API needing audience restriction. RFC 7519 treats `aud` as an optional claim at the generic JWT level, so a system that does not require it must define its alternative policy clearly. If a protocol or profile mandates `aud`, a missing claim must result in rejection.
 
-## 5. Một audience khớp trong mảng có nghĩa gì?
+## 5. What Does a Matching Audience in an Array Mean?
 
-Theo quy tắc chung của RFC 7519, nếu một JWT chứa mảng audience, principal xử lý token phải được nhận diện trong danh sách đó. Ví dụ:
+Under the general rules of RFC 7519, if a JWT contains an audience array, the principal processing the token must be identified in that list. For example:
 
 ```json
 {
@@ -151,59 +151,59 @@ Theo quy tắc chung của RFC 7519, nếu một JWT chứa mảng audience, pri
 }
 ```
 
-- `inventory-api` có thể tiếp tục xử lý token nếu định danh kỳ vọng của nó là phần tử thứ nhất và các kiểm tra khác đều đạt.
-- `reporting-api` có thể tiếp tục xử lý token nếu định danh kỳ vọng của nó là phần tử thứ hai và các kiểm tra khác đều đạt.
-- `billing-api` không được xử lý token này nếu định danh của nó không có trong mảng.
+- `inventory-api` may continue processing the token if its expected identifier is the first element and all other checks pass.
+- `reporting-api` may continue processing the token if its expected identifier is the second element and all other checks pass.
+- `billing-api` must not process this token if its identifier is not in the array.
 
-Việc một phần tử khớp chỉ chứng minh token được khai báo dành cho đối tượng nhận đó. Nó **không tự cấp quyền** cho mọi thao tác và cũng không có nghĩa mọi dịch vụ cùng xuất hiện trong mảng phải chia sẻ cùng quyền truy cập.
+Matching an element only establishes that the token was declared for that recipient. It **does not by itself grant authorization** for all operations, nor does it mean all services listed together in the array share the same access permissions.
 
-Một số profile hoặc hệ thống có thể yêu cầu token chỉ có đúng một audience để giảm phạm vi sử dụng và rủi ro nhầm lẫn. Chính sách đó chặt hơn quy tắc chung của JWT và cần được áp dụng nhất quán ở bên phát hành lẫn bên nhận. Không được tự suy ra rằng mọi mảng nhiều audience đều hợp lệ với mọi giao thức.
+Some profiles or systems may require a token to have strictly one audience to reduce its blast radius and confusion risk. That policy is stricter than the general JWT rule and must be enforced consistently on both the issuer and recipient sides. Do not assume that multi-element audience arrays are valid in every protocol.
 
-## 6. Phân biệt `aud` với các claim và thông tin khác
+## 6. Distinguishing `aud` from Other Claims and Metadata
 
-`aud` thường xuất hiện cùng nhiều claim khác, nhưng mỗi claim trả lời một câu hỏi riêng:
+`aud` often appears alongside other claims, but each claim answers a distinct question:
 
-| Claim/thông tin | Câu hỏi | Ví dụ |
+| Claim / metadata | Question | Example |
 | --- | --- | --- |
-| `iss` | Ai phát hành token? | `https://identity.example.com/` |
-| `sub` | Token nói về chủ thể nào? | `user-7821` |
-| `aud` | Token dành cho đối tượng nhận nào? | `https://api.example.com/inventory` |
-| `scope` | Token cho phép những phạm vi thao tác nào theo giao thức/chính sách? | `inventory.read inventory.write` |
-| `client_id` | Ứng dụng client nào đã yêu cầu token trong một số profile OAuth? | `warehouse-portal` |
-| HTTP `Host` | Request hiện tại được gửi đến host nào? | `api.example.com` |
+| `iss` | Who issued the token? | `https://identity.example.com/` |
+| `sub` | Which subject is the token about? | `user-7821` |
+| `aud` | Who is the intended recipient of the token? | `https://api.example.com/inventory` |
+| `scope` | Which operation scopes does the token allow per protocol/policy? | `inventory.read inventory.write` |
+| `client_id` | Which client application requested the token in certain OAuth profiles? | `warehouse-portal` |
+| HTTP `Host` | Which host was the current request sent to? | `api.example.com` |
 
-Một vài điểm cần nhớ:
+Key points to remember:
 
-- **`iss` không thay thế `aud`:** cùng một issuer có thể cấp token cho nhiều API. API vẫn phải kiểm tra token có dành cho mình không.
-- **`sub` không thay thế `aud`:** xác định người dùng hoặc chủ thể không cho biết token được cấp để gọi dịch vụ nào.
-- **`scope` không thay thế `aud`:** token có scope `inventory.read` nhưng được cấp cho một API khác vẫn không được tự động chấp nhận tại `inventory-api`.
-- **`client_id` không đồng nghĩa với `aud`:** client là ứng dụng yêu cầu hoặc sử dụng token; audience là đối tượng nhận token. Hai giá trị có thể khác nhau.
-- **HTTP `Host` không xác nhận audience:** không lấy hostname trong request làm giá trị tin cậy để tự quyết định token có hợp lệ hay không. Dùng định danh audience đã được cấu hình cho tài nguyên.
+- **`iss` does not replace `aud`:** the same issuer can mint tokens for multiple APIs. An API must still verify the token is meant for it.
+- **`sub` does not replace `aud`:** identifying the user or subject does not indicate which service the token was issued to call.
+- **`scope` does not replace `aud`:** a token carrying `inventory.read` scope but issued for another API must not be accepted automatically at `inventory-api`.
+- **`client_id` is not synonymous with `aud`:** the client is the application requesting or using the token; the audience is the intended recipient of the token. The two values can differ.
+- **HTTP `Host` does not confirm audience:** do not treat the request hostname as a trusted value to decide whether a token is valid. Use the audience identifier configured for the resource.
 
-## 7. `aud` trong access token và ID token
+## 7. `aud` in Access Tokens vs. ID Tokens
 
-Ý nghĩa cụ thể của audience phụ thuộc vào giao thức hoặc profile tạo ra JWT.
+The exact semantics of the audience depend on the protocol or profile producing the JWT.
 
-### JWT access token
+### JWT Access Tokens
 
-Với access token, audience thường nhận diện **resource server hoặc API** mà client được phép gọi. Ví dụ, token dành cho `orders-api` không nên được chấp nhận tại `payments-api` chỉ vì cả hai API tin cùng một authorization server.
+For access tokens, the audience typically identifies the **resource server or API** that the client is permitted to call. For example, a token intended for `orders-api` should not be accepted at `payments-api` just because both APIs trust the same authorization server.
 
-[RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) quy định `aud` là claim bắt buộc trong profile access token của nó. Bên nhận access token phải xác minh audience theo định danh của resource server. Đây là ví dụ về profile cụ thể bổ sung yêu cầu chặt hơn so với JWT tổng quát.
+[RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) mandates `aud` as a required claim in its access token profile. Access token recipients must verify the audience against the resource server's identifier. This is an example of a specific profile adding stricter requirements than generic JWT.
 
-### OpenID Connect ID token
+### OpenID Connect ID Tokens
 
-Trong OpenID Connect, `aud` của ID token nhận diện **OAuth 2.0 client** mà ID token được phát hành cho. Client phải xác minh rằng client ID của chính nó nằm trong audience. Khi ID token có nhiều audience, OpenID Connect còn quy định các kiểm tra bổ sung, bao gồm việc sử dụng `azp` trong những trường hợp áp dụng.
+In OpenID Connect, the `aud` of an ID token identifies the **OAuth 2.0 client** to which the ID token was issued. The client must verify that its own client ID is present in the audience. When an ID token contains multiple audiences, OpenID Connect specifies additional checks, including the use of `azp` where applicable.
 
-Do đó, không nên áp dụng máy móc cách diễn giải `aud` của access token sang ID token hoặc ngược lại. Hãy xác định loại token và tuân theo đúng profile. Tham khảo [OpenID Connect Core, mục 2 và 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) để biết các quy tắc dành cho ID token.
+Therefore, do not mechanically apply access token `aud` interpretation to ID tokens or vice versa. Identify the token type and follow the corresponding profile. See [OpenID Connect Core, Sections 2 and 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) for the rules governing ID tokens.
 
-## 8. Rủi ro khi bỏ qua hoặc kiểm tra sai `aud`
+## 8. Risks of Ignoring or Mischecking `aud`
 
-Giả sử một tổ chức có hai API:
+Suppose an organization operates two APIs:
 
-- `orders-api` xử lý đơn hàng.
-- `payments-api` xử lý thanh toán.
+- `orders-api` handles orders.
+- `payments-api` handles payments.
 
-Authorization server cấp token riêng cho từng tài nguyên:
+The authorization server issues tokens scoped per resource:
 
 ```json
 {
@@ -214,86 +214,86 @@ Authorization server cấp token riêng cho từng tài nguyên:
 }
 ```
 
-Token trên được cấp cho `orders-api`. Nếu `payments-api` chỉ xác minh chữ ký và issuer rồi bỏ qua `aud`, API thanh toán có thể chấp nhận một token được cấp cho mục đích khác. Khi đó, token có thể bị sử dụng sai ngữ cảnh; các scope có tên tương tự hoặc quy tắc quyền không đồng nhất còn làm tăng nguy cơ truy cập ngoài dự kiến.
+The token above was issued for `orders-api`. If `payments-api` checks only the signature and issuer while ignoring `aud`, the payments API could accept a token issued for a different purpose. In that case, the token can be used out of context; similarly named scopes or inconsistent authorization rules further heighten the risk of unintended access.
 
-`payments-api` cần yêu cầu audience của chính nó, ví dụ `https://api.example.com/payments`. Token có audience `/orders` phải bị từ chối, dù chữ ký và issuer đều hợp lệ.
+`payments-api` must require its own audience, such as `https://api.example.com/payments`. Tokens carrying the `/orders` audience must be rejected even if both the signature and issuer are valid.
 
-### Các cách triển khai sai thường gặp
+### Common Implementation Mistakes
 
-| Cách làm sai | Rủi ro | Cách xử lý |
+| Anti-pattern | Risk | Mitigation |
 | --- | --- | --- |
-| Chỉ giải mã payload và đọc `aud` | Kẻ tấn công có thể tự tạo payload khai báo audience mong muốn | Xác minh bảo vệ mật mã trước khi tin claims |
-| Bỏ qua `aud` vì chữ ký hợp lệ | Token dành cho API khác có thể được dùng tại API hiện tại | Kiểm tra audience theo tài nguyên nhận |
-| Chỉ kiểm tra chuỗi con hoặc tiền tố | Audience giả có thể được coi là khớp | So sánh chính xác toàn bộ giá trị |
-| Chỉ hỗ trợ dạng mảng | Token có một audience ở dạng chuỗi bị xử lý sai hoặc từ chối nhầm | Hỗ trợ cả hai dạng nếu profile cho phép |
-| Chỉ hỗ trợ dạng chuỗi | Token có nhiều audience ở dạng mảng bị xử lý sai | Xử lý mảng và kiểm tra từng phần tử |
-| Ép kiểu số, object hoặc giá trị khác thành chuỗi | Dữ liệu sai định dạng có thể vượt qua kiểm tra không dự kiến | Kiểm tra kiểu dữ liệu nghiêm ngặt |
-| Tin audience lấy từ HTTP `Host` hoặc header do client gửi | Client có thể tác động đến định danh dùng để xác thực token | Dùng audience kỳ vọng từ cấu hình đáng tin cậy |
-| Coi audience là quyền truy cập | Token dành cho API vẫn có thể bị dùng vượt scope/role | Kiểm tra quyền độc lập sau audience |
-| Chấp nhận mọi audience chỉ vì đều thuộc cùng issuer | Token giữa các dịch vụ bị dùng thay thế cho nhau | Ràng buộc từng API với audience được phép |
+| Only decoding the payload and reading `aud` | An attacker can craft a payload declaring the desired audience | Verify cryptographic protection before trusting claims |
+| Skipping `aud` because the signature is valid | Tokens intended for another API can be replayed at this API | Validate audience against the receiving resource |
+| Checking only substring or prefix matches | Forged audiences can be treated as matches | Perform exact full-value comparisons |
+| Supporting only the array form | Single-audience string tokens are mishandled or wrongly rejected | Support both forms if allowed by the profile |
+| Supporting only the string form | Multi-audience array tokens are mishandled | Handle arrays and inspect each element |
+| Coercing numbers, objects, or other types to strings | Malformed data can slip past checks unexpectedly | Enforce strict data-type checks |
+| Trusting audience derived from HTTP `Host` or client-sent headers | Clients can influence the identifier used to validate the token | Use the expected audience from trusted configuration |
+| Treating audience as authorization | A token valid for the API can still exceed its scope/role | Check permissions independently after audience |
+| Accepting any audience from the same issuer | Tokens become interchangeable across services | Bind each API to its allowed audience(s) |
 
-## 9. Quy trình xử lý và kiểm tra tổng thể
+## 9. Overall Processing and Verification Flow
 
-Luồng dưới đây minh họa API kiểm tra một JWT access token có audience bắt buộc:
+The flow below illustrates an API validating a JWT access token with a mandatory audience:
 
 ```mermaid
 flowchart TD
-    A[Nhận JWT] --> B[Kiểm tra cấu trúc và xác minh bảo vệ mật mã]
-    B --> C{Token được xác minh?}
-    C -- Không --> X[Từ chối]
-    C -- Có --> D[Đọc claims đã xác minh]
-    D --> E{aud đúng kiểu và có mặt?}
-    E -- Không --> X
-    E -- Có --> F[So khớp chính xác audience kỳ vọng]
-    F --> G{Có audience khớp?}
-    G -- Không --> X
-    G -- Có --> H[Kiểm tra issuer và thời gian]
-    H --> I[Kiểm tra token type và quyền]
-    I --> J{Tất cả chính sách đạt?}
-    J -- Không --> X
-    J -- Có --> K[Chấp nhận token cho request]
+    A[Receive JWT] --> B[Check structure and verify cryptographic protection]
+    B --> C{Token verified?}
+    C -- No --> X[Reject]
+    C -- Yes --> D[Read verified claims]
+    D --> E{aud present and right type?}
+    E -- No --> X
+    E -- Yes --> F[Match expected audience exactly]
+    F --> G{Matching audience found?}
+    G -- No --> X
+    G -- Yes --> H[Check issuer and timestamps]
+    H --> I[Check token type and permissions]
+    I --> J{All policy checks pass?}
+    J -- No --> X
+    J -- Yes --> K[Accept token for request]
 ```
 
-Trình tự nội bộ có thể thay đổi theo thư viện hoặc giao thức, nhưng quyết định chấp nhận phải dựa trên claims đã được xác minh và chính sách rõ ràng. Một số thành phần có thể kiểm tra issuer, thời gian và audience trong cùng một bước xác minh token.
+The internal order may vary by library or protocol, but the acceptance decision must rest on verified claims and explicit policies. Some components may check issuer, timestamps, and audience within a single token-verification step.
 
-Với JWT có mã hóa (JWE), hệ thống cũng phải xử lý đúng bảo vệ mật mã và profile tương ứng trước khi sử dụng claims. Không được coi dữ liệu chỉ vừa giải mã là dữ liệu đã được xác thực.
+For encrypted JWTs (JWE), the system must also handle cryptographic protection and the corresponding profile properly before using claims. Never treat merely decrypted data as authenticated data.
 
-## 10. Kịch bản kiểm thử audience
+## 10. Audience Test Scenarios
 
-Giả sử API chỉ chấp nhận audience `https://api.example.com/inventory` và profile cho phép cả dạng chuỗi lẫn mảng.
+Suppose an API accepts only audience `https://api.example.com/inventory` and the profile allows both string and array forms.
 
-| Trường hợp | Kỳ vọng | Mục tiêu kiểm tra |
+| Case | Expected outcome | Test objective |
 | --- | --- | --- |
-| `aud` là chuỗi đúng chính xác | Chấp nhận bước audience | Dạng đơn hợp lệ |
-| `aud` là mảng có phần tử đúng chính xác | Chấp nhận bước audience | Dạng nhiều audience hợp lệ |
-| `aud` là mảng chỉ chứa audience API khác | Từ chối | Cách ly giữa các API |
-| `aud` là chuỗi gần giống, có thêm `/` | Từ chối | So sánh chính xác |
-| `aud` khác chữ hoa/chữ thường | Từ chối | Phân biệt chữ hoa/chữ thường |
-| `aud` thiếu trong token mà profile yêu cầu | Từ chối | Claim bắt buộc |
-| `aud` là số, object hoặc `null` | Từ chối | Kiểm tra kiểu dữ liệu |
-| `aud` là mảng rỗng | Từ chối | Không có recipient phù hợp |
-| `aud` là mảng có phần tử không phải chuỗi | Từ chối theo chính sách định dạng nghiêm ngặt | Không ép kiểu dữ liệu |
-| Audience đúng nhưng chữ ký không hợp lệ | Từ chối toàn bộ token | Không tin claims chưa xác minh |
-| Audience đúng nhưng token hết hạn | Từ chối toàn bộ token | Kiểm tra thời gian độc lập |
-| Audience đúng nhưng scope/role không đủ | Từ chối request | Audience không cấp quyền |
+| `aud` is the exact matching string | Pass audience check | Valid single-string form |
+| `aud` is an array containing the exact matching element | Pass audience check | Valid multi-audience form |
+| `aud` is an array containing only other APIs' audiences | Reject | Cross-API isolation |
+| `aud` is a nearly identical string with an extra `/` | Reject | Exact comparison |
+| `aud` differs in letter casing | Reject | Case sensitivity |
+| `aud` is missing when required by the profile | Reject | Mandatory claim |
+| `aud` is a number, object, or `null` | Reject | Data-type validation |
+| `aud` is an empty array | Reject | No matching recipient |
+| `aud` is an array containing a non-string element | Reject under strict format policy | No type coercion |
+| Correct audience, but invalid signature | Reject entire token | Never trust unverified claims |
+| Correct audience, but expired token | Reject entire token | Independent time validation |
+| Correct audience, but insufficient scope/role | Reject request | Audience does not grant permissions |
 
-Nếu hệ thống hỗ trợ nhiều audience, bổ sung kiểm thử để xác nhận mỗi API chỉ chấp nhận định danh của mình, và kiểm tra các giới hạn về số lượng audience nếu profile quy định.
+If the system supports multiple audiences, add tests confirming each API accepts only its own identifier, and verify any audience-count limits defined by the profile.
 
-## 11. Nguyên tắc cần ghi nhớ
+## 11. Key Principles to Remember
 
-1. `aud` xác định đối tượng nhận dự kiến của JWT; bên xử lý token phải được nhận diện trong audience khi claim này được sử dụng.
-2. `aud` có thể là một chuỗi `StringOrURI` hoặc một mảng các chuỗi `StringOrURI`.
-3. So sánh audience chính xác, có phân biệt chữ hoa/chữ thường; không tự chuẩn hóa URI hay dùng so khớp một phần.
-4. Định danh audience kỳ vọng phải đến từ cấu hình hoặc hợp đồng tích hợp đáng tin cậy.
-5. Xác minh bảo vệ mật mã và kiểm tra `aud` trên claims đã xác minh; không tin giá trị chỉ được đọc từ payload chưa xác thực.
-6. `aud` không thay thế `iss`, `sub`, thời hạn, token type, scope hoặc các kiểm tra quyền.
-7. Diễn giải `aud` theo đúng loại token và profile: access token thường hướng tới resource server, còn ID token của OpenID Connect hướng tới client.
+1. `aud` identifies the intended recipients of the JWT; the processing principal must be identified in the audience when this claim is used.
+2. `aud` can be a single `StringOrURI` string or an array of `StringOrURI` strings.
+3. Compare audience strictly and case-sensitively; do not normalize URIs or use partial matching.
+4. Expected audience identifiers must come from trusted configuration or integration contracts.
+5. Verify cryptographic protection and inspect `aud` on verified claims; never trust values merely read from an unauthenticated payload.
+6. `aud` does not replace `iss`, `sub`, lifetime, token type, scopes, or authorization checks.
+7. Interpret `aud` according to the token type and profile: access tokens typically target resource servers, whereas OpenID Connect ID tokens target clients.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- [RFC 7519 — JSON Web Token (JWT), mục 2 và 4.1.3](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa `StringOrURI` và claim `aud`.
-- [RFC 8725 — JSON Web Token Best Current Practices, mục 3.9](https://www.rfc-editor.org/rfc/rfc8725#section-3.9): yêu cầu xác minh audience phù hợp với từng ứng dụng.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): quy tắc audience trong profile JWT access token.
-- [OpenID Connect Core 1.0, mục 2 và 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): audience và các bước xác minh ID token.
+- [RFC 7519 — JSON Web Token (JWT), Sections 2 and 4.1.3](https://www.rfc-editor.org/rfc/rfc7519): definitions of `StringOrURI` and the `aud` claim.
+- [RFC 8725 — JSON Web Token Best Current Practices, Section 3.9](https://www.rfc-editor.org/rfc/rfc8725#section-3.9): requirement to validate application-specific audience.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): audience rules in the JWT access token profile.
+- [OpenID Connect Core 1.0, Sections 2 and 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): audience and ID token validation steps.
 
-**Kết luận:** `aud` cho biết JWT được dành cho đối tượng nhận nào. Bên nhận phải kiểm tra định danh của mình khớp chính xác với chuỗi hoặc một phần tử trong mảng audience theo đúng profile, sau đó tiếp tục xác minh các điều kiện bảo mật và quyền sử dụng token.
+**Conclusion:** `aud` specifies who a JWT is intended for. The recipient must verify that its own identifier matches the audience string or an element in the audience array exactly per the applicable profile, then continue validating all remaining security conditions and access permissions.

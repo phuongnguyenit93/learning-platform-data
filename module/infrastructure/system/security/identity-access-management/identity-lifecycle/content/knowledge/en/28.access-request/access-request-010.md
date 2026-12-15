@@ -1,123 +1,123 @@
-# Theo dõi request cấp quyền truy cập trong vòng đời danh tính IAM
+# Tracking Access Requests in the IAM Identity Lifecycle
 
-## 1. Theo dõi access request là gì?
+## 1. What Is Access Request Tracking?
 
-**Theo dõi access request (access request tracking)** là quá trình ghi nhận và quan sát **trạng thái, người chịu trách nhiệm, lịch sử phê duyệt, tiến độ thực thi và kết quả xác minh** của một yêu cầu cấp, thay đổi, gia hạn hoặc thu hồi quyền truy cập. Mục tiêu không chỉ là cho người dùng biết “ticket đang ở đâu”, mà còn cung cấp bằng chứng rằng **quyền được xử lý đúng người, đúng tài nguyên, đúng chính sách và đúng thời điểm**.
+**Access request tracking** is the process of recording and observing the **status, accountable owner, approval history, execution progress, and verification outcomes** of a request to grant, modify, renew, or revoke access. Its purpose goes beyond telling users "where the ticket is"—it supplies evidence that **access was processed for the right person, right resource, right policy, and right time**.
 
-Ví dụ: nhân viên Linh gửi yêu cầu được đọc báo cáo dự án P1. Quản lý đồng ý; chủ sở hữu dữ liệu phê duyệt; IAM gửi thao tác thêm nhóm qua SCIM; ứng dụng SaaS báo thành công; hệ thống đối soát thấy Linh thực sự có role `project_p1_viewer`. Những sự kiện đó **không xảy ra cùng lúc**, và mỗi mốc phải có trạng thái riêng.
+For example, employee Linh submits a request to read Project P1 reports. Her manager agrees; the data owner approves; IAM dispatches a SCIM group addition; the SaaS app reports success; and reconciliation confirms Linh actually holds `project_p1_viewer`. Those events **do not happen simultaneously**, and every milestone requires its own status.
 
-Trong **Identity and Access Management (IAM)** theo mô hình **Joiner–Mover–Leaver (JML)**, một request có thể xuất hiện khi:
+In **Identity and Access Management (IAM)** under the **Joiner–Mover–Leaver (JML)** model, requests arise during:
 
-- **Joiner:** cấp quyền nền hoặc quyền theo dự án cho nhân viên mới.
-- **Mover:** xin quyền mới khi thay vị trí, đồng thời gỡ quyền không còn cần.
-- **Leaver:** yêu cầu thu hồi quyền, chấm dứt account, session và credential.
-- **Ngoại lệ có hạn:** cấp quyền tạm thời phục vụ dự án, sự cố hay bàn giao.
-- **Kiểm toán:** xác minh ai đề nghị, ai phê duyệt, quyền đã tồn tại bao lâu và khi nào bị thu hồi.
+- **Joiner:** granting baseline or project access for new hires.
+- **Mover:** requesting new access on role transfer while removing obsolete access.
+- **Leaver:** requesting revocation, account termination, and session/credential cleanup.
+- **Time-bound exceptions:** granting temporary access for projects, incidents, or handovers.
+- **Audits:** verifying who requested, who approved, how long access lasted, and when it was revoked.
 
-**Nguyên tắc trung tâm:** *Approved* không có nghĩa *Provisioned*; *Provisioned* không có nghĩa *Verified*; và *Expired* trong ticket không có nghĩa quyền thực tế đã bị thu hồi.
+**Core Principle:** *Approved* does not mean *Provisioned*; *Provisioned* does not mean *Verified*; and *Expired* on a ticket does not mean actual permissions were revoked.
 
-## 2. Tại sao cần theo dõi request theo từng bước?
+## 2. Why Track Requests Step by Step?
 
-Một phiếu ghi đơn giản `status=DONE` không đủ giải thích những tình huống như:
+A simple `status=DONE` ticket cannot explain situations like:
 
-1. Quản lý phê duyệt nhưng chủ sở hữu tài nguyên chưa quyết định.
-2. Các bên đã duyệt nhưng SCIM connector bị lỗi.
-3. Connector báo HTTP 200 nhưng ứng dụng chưa cập nhật role.
-4. Quyền được cấp ở hai hệ thống, còn hệ thống thứ ba timeout.
-5. Request bị hủy nhưng job cấp quyền cũ vẫn chạy trong queue.
-6. Người dùng đã nghỉ việc nhưng yêu cầu cấp quyền cũ bị retry.
-7. Quyền tạm thời hết hạn song vẫn còn session/token và role local.
+1. Manager approved, yet the resource owner has not decided.
+2. Parties approved, yet the SCIM connector errored.
+3. Connector returned HTTP 200, yet the app has not updated roles.
+4. Access landed on two systems while the third timed out.
+5. Request was canceled, yet a stale provisioning job kept running in a queue.
+6. User resigned, yet an old access request got retried.
+7. Temporary access expired, yet sessions/tokens and local roles remained.
 
-Một quy trình tracking tốt phải trả lời **năm câu hỏi**:
+Good tracking answers **five questions**:
 
-| Câu hỏi | Câu trả lời hệ thống cần có |
+| Question | Answer the System Must Provide |
 |---|---|
-| **Ai yêu cầu?** | Requester, beneficiary, danh tính và nguồn có thẩm quyền |
-| **Yêu cầu gì?** | Resource, application, entitlement, scope, thời điểm và lý do |
-| **Ai được quyết định?** | Approver, policy, SoD, trạng thái phê duyệt |
-| **Đang ở bước nào?** | Workflow state, từng target state, owner và SLA |
-| **Đã có hiệu lực chưa?** | Trạng thái quyền thực tế và bằng chứng readback/reconciliation |
+| **Who requested?** | Requester, beneficiary, identity, and authoritative source |
+| **What was requested?** | Resource, application, entitlement, scope, timing, and rationale |
+| **Who decides?** | Approver, policy, SoD, approval status |
+| **Which step is it in?** | Workflow state, per-target states, owner, and SLA |
+| **Is it effective yet?** | Actual permission state and readback/reconciliation evidence |
 
-### 2.1. Trải nghiệm người dùng và kiểm soát bảo mật
+### 2.1. User Experience and Security Controls
 
-Người yêu cầu cần thấy tiến độ dễ hiểu: `Đang chờ quản lý`, `Đang cấp quyền`, `Đang xác minh` hoặc `Cần bổ sung thông tin`. Đội IAM cần sâu hơn: target ID, event ID, retry count, connector error, expiry và policy version.
+Requesters need clear progress labels: `Awaiting Manager`, `Provisioning`, `Verifying`, or `Needs More Info`. IAM teams need deeper telemetry: target IDs, event IDs, retry counts, connector errors, expirations, and policy versions.
 
-**Không nên hiển thị chi tiết bí mật nội bộ** như bearer token, password, session cookie, dữ liệu nhân sự nhạy cảm hoặc credential quản trị trong màn hình tracking.
+**Never display internal sensitive secrets**—such as bearer tokens, passwords, session cookies, sensitive HR details, or admin credentials—on tracking screens.
 
-## 3. Phân biệt request, approval, entitlement và task
+## 3. Distinguishing Requests, Approvals, Entitlements, and Tasks
 
-Một access request thường chứa nhiều đối tượng logic.
+An access request encompasses multiple logical objects.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Request** | Ý định nghiệp vụ cần phê duyệt/thực hiện | “Cấp quyền xem báo cáo P1 cho Linh” |
-| **Request item** | Một quyền hoặc đích cần xử lý | `reports-saas:project_p1_viewer` |
-| **Approval** | Quyết định của người có thẩm quyền | Data owner đồng ý đến 30/11 |
-| **Provisioning task** | Lệnh kỹ thuật thực thi quyền | SCIM PATCH add user vào Group P1 |
-| **Entitlement assignment** | Quyền gán trong IAM hoặc hệ thống đích | Linh có role `project_p1_viewer` |
-| **Effective access** | Quyền thực sự có thể sử dụng | API cho phép đọc báo cáo P1 |
-| **Verification evidence** | Bằng chứng target có trạng thái mong đợi | GET membership + role readback |
-| **Revocation task** | Lệnh chấm dứt quyền theo thời hạn/Leaver | Remove member và invalidate session |
-| **Audit event** | Dấu vết bất biến tương đối của chuyển trạng thái | `APPROVED` lúc 09:20 bởi owner |
+| **Request** | Business intent needing approval/execution | "Grant P1 report view to Linh" |
+| **Request item** | One permission or target to process | `reports-saas:project_p1_viewer` |
+| **Approval** | Decision from an authorized party | Data owner consents through Nov 30 |
+| **Provisioning task** | Technical command executing access | SCIM PATCH adding user to Group P1 |
+| **Entitlement assignment** | Permission assigned in IAM or target | Linh holds `project_p1_viewer` role |
+| **Effective access** | Actually usable permissions | API permits reading P1 reports |
+| **Verification evidence** | Proof the target holds desired state | GET membership + role readback |
+| **Revocation task** | Command terminating access on expiry/Leaver | Remove member and invalidate sessions |
+| **Audit event** | Immutable trace of state transitions | `APPROVED` at 09:20 by owner |
 
-**Request là một luồng công việc; entitlement là trạng thái quyền.** Một người có thể có entitlement từ nhiều nguồn khác nhau, và một request được hủy không nhất thiết đồng nghĩa có thể xóa mọi quyền liên quan nếu quyền ấy còn căn cứ hợp lệ khác.
+**A request is a workflow; an entitlement is a permission state.** A person can derive entitlements from multiple sources, and canceling one request does not automatically permit deleting shared access if another valid basis remains.
 
-### 3.1. Một request có thể gồm nhiều quyền
+### 3.1. One Request Can Cover Multiple Permissions
 
-Yêu cầu “tham gia dự án P1” có thể dẫn đến:
+A request to "join Project P1" may require:
 
-- Tài khoản ứng dụng quản lý dự án.
-- Nhóm xem tài liệu.
-- Role báo cáo chỉ đọc.
-- Membership vào tenant hợp tác.
-- Điều kiện MFA hoặc thiết bị phù hợp.
+- Project management app account.
+- Documentation viewer group.
+- Read-only reporting role.
+- Collaborator tenant membership.
+- Matching MFA or device requirements.
 
-Mỗi target nên có **task/trạng thái riêng**, thay vì đánh dấu tất cả hoàn thành chỉ vì một API trả thành công.
+Each target needs **its own task/status**, rather than marking everything complete when one API succeeds.
 
-## 4. Các loại request nên được phân loại
+## 4. Request Types to Categorize
 
-| Loại yêu cầu | Ý nghĩa | Điều tracking phải chú ý |
+| Request Type | Meaning | What Tracking Must Watch |
 |---|---|---|
-| **NEW_ACCESS** | Cấp quyền mới | Phê duyệt, ngày hiệu lực, phạm vi |
-| **MODIFY_ACCESS** | Điều chỉnh role hoặc scope | Cấp mới **và** thu hồi phần cũ |
-| **EXTEND_ACCESS** | Gia hạn quyền | Kiểm tra thời hạn, căn cứ mới và approval |
-| **REVOKE_ACCESS** | Thu hồi một entitlement | Mốc vô hiệu hóa và xác minh |
-| **DISABLE_ACCOUNT** | Khóa account | Không nhầm với delete và chấm dứt session |
-| **RESTORE_ACCESS** | Khôi phục quyền hợp lệ | Kiểm tra nguyên nhân khóa, proofing, SoD |
-| **TEMPORARY_PRIVILEGE** | Kích hoạt đặc quyền có hạn | PAM/JIT, MFA, approval, TTL |
-| **EMERGENCY_ACCESS** | Truy cập khẩn cấp | Guardrail, giám sát và hậu kiểm |
-| **BULK_ACCESS_CHANGE** | Thay đổi hàng loạt | Danh sách tác động, batch progress, blast radius |
-| **ACCESS_REVIEW_REMEDIATION** | Sửa quyền theo access review | Bằng chứng reviewer, thực thi/reconciliation |
+| **`NEW_ACCESS`** | Grant new access | Approval, effective date, scope |
+| **`MODIFY_ACCESS`** | Adjust role or scope | Grant new **and** revoke obsolete parts |
+| **`EXTEND_ACCESS`** | Extend existing access | Duration limits, fresh rationale, approval |
+| **`REVOKE_ACCESS`** | Revoke an entitlement | Cutoff milestone and verification |
+| **`DISABLE_ACCOUNT`** | Lock account | Do not confuse with deletion and session termination |
+| **`RESTORE_ACCESS`** | Restore valid access | Check lock reason, proofing, SoD |
+| **`TEMPORARY_PRIVILEGE`** | Activate time-bound privilege | PAM/JIT, MFA, approval, TTL |
+| **`EMERGENCY_ACCESS`** | Urgent access | Guardrails, monitoring, post-review |
+| **`BULK_ACCESS_CHANGE`** | Mass changes | Impact list, batch progress, blast radius |
+| **`ACCESS_REVIEW_REMEDIATION`** | Remediate per access review | Reviewer evidence, execution/reconciliation |
 
-Không gộp mọi hành động thành `GRANT`: **yêu cầu thu hồi** có độ ưu tiên và quy tắc SLA khác với yêu cầu cấp mới.
+Never lump every action into `GRANT`: **revocation requests** follow different priorities and SLA rules from new grants.
 
-## 5. Các bên tham gia và trách nhiệm
+## 5. Participants and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Requester** | Tạo yêu cầu, cung cấp lý do và theo dõi tiến độ |
-| **Beneficiary** | Người hoặc workload thực sự nhận/mất quyền |
-| **Manager** | Xác nhận nhu cầu công việc theo phạm vi được ủy quyền |
-| **Resource/Data Owner** | Quyết định quyền vào tài nguyên mình sở hữu |
-| **Application Owner** | Bảo đảm khả năng provision, kiểm tra role tại đích |
-| **IGA/IAM Workflow** | Điều phối policy, phê duyệt, SoD và trạng thái tổng |
-| **Security/PAM** | Phê duyệt hoặc giám sát quyền đặc quyền, ngoại lệ |
-| **Provisioning Connector** | Thực thi lệnh đến SCIM/API/directory/PAM |
-| **Reconciliation Service** | Đọc trạng thái thực tế, xác minh sai lệch |
-| **Auditor** | Kiểm tra bằng chứng và thời hạn theo quyền đọc được cấp |
+| **Requester** | Creates request, supplies rationale, tracks progress |
+| **Beneficiary** | Person or workload actually gaining/losing access |
+| **Manager** | Confirms business need within delegated authority |
+| **Resource/Data Owner** | Decides access to owned resources |
+| **Application Owner** | Ensures provisioning capability, verifies target roles |
+| **IGA/IAM Workflow** | Orchestrates policy, approvals, SoD, and overall state |
+| **Security/PAM** | Approves or monitors privileges and exceptions |
+| **Provisioning Connector** | Executes commands to SCIM/APIs/directories/PAM |
+| **Reconciliation Service** | Reads actual state, identifies discrepancies |
+| **Auditor** | Audits evidence and expirations per granted read permissions |
 
-### 5.1. Requester có thể khác beneficiary
+### 5.1. Requester Can Differ From Beneficiary
 
-Một quản lý có thể xin quyền cho nhân viên; một service owner có thể xin quyền cho bot. Mọi record cần phân biệt:
+A manager may request for an employee; a service owner may request for a bot. Every record must distinguish:
 
-- `requested_by`: ai gửi yêu cầu.
-- `subject_id` hoặc `beneficiary_id`: ai sẽ nhận hoặc mất quyền.
-- `approved_by`: ai ra quyết định.
-- `executed_by` hoặc `connector_id`: tác vụ nào thực thi.
+- `requested_by`: who submitted.
+- `subject_id` or `beneficiary_id`: who receives or loses access.
+- `approved_by`: who decided.
+- `executed_by` or `connector_id`: which task executed.
 
-**Không suy ra người gửi yêu cầu chính là người nhận quyền.** Nhầm lẫn này có thể dẫn đến cấp quyền sai hoặc che khuất trách nhiệm phê duyệt.
+**Never assume the requester is the beneficiary.** Conflating them causes misprovisioned access or obscures approval accountability.
 
-## 6. Kiến trúc theo dõi request trong IAM
+## 6. Request Tracking Architecture in IAM
 
 ```mermaid
 flowchart TD
@@ -140,113 +140,113 @@ flowchart TD
     EVT --> AUD
 ```
 
-**Các khối là vai trò logic**; một sản phẩm IGA có thể tích hợp portal, workflow và connector. Điều quan trọng là **event có liên kết được với một yêu cầu duy nhất** và trạng thái không bị thay bởi thao tác đồng thời không kiểm soát.
+**Blocks represent logical roles**; one IGA product may combine portal, workflow, and connectors. What matters is **correlating events to a single request** and protecting state from unguarded concurrent mutations.
 
-### 6.1. Ba lớp trạng thái nên tách
+### 6.1. Three Status Layers to Separate
 
-1. **Workflow status:** yêu cầu đang chờ gì và ai chịu trách nhiệm.
-2. **Fulfillment status:** các tác vụ provision/revoke ở từng target đã làm đến đâu.
-3. **Access status:** quyền thực tế có mặt/không còn, còn hạn hay chưa được xác minh.
+1. **Workflow status:** what the request awaits and who owns the next step.
+2. **Fulfillment status:** how provision/revoke tasks progressed per target.
+3. **Access status:** whether actual access exists/ceased, is unexpired, or remains unverified.
 
-Một dashboard có thể hiển thị nhãn thân thiện, nhưng **bên dưới không nên ép ba lớp này vào một boolean `approved` hoặc `done`**.
+Dashboards can present friendly labels, yet **underneath, never collapse these three layers into one `approved` or `done` boolean**.
 
-## 7. State machine cho access request
+## 7. Access Request State Machine
 
-Không có một bộ tên trạng thái bắt buộc cho mọi hệ thống. Mô hình sau là **tham chiếu**, có thể điều chỉnh theo loại request và khả năng sản phẩm.
+No single state-naming convention applies across all systems. The model below is a **reference**, adaptable to request types and product capabilities.
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Gửi yêu cầu
-    DRAFT --> CANCELLED: Người tạo hủy
-    SUBMITTED --> VALIDATING: Kiểm tra ngữ cảnh
-    VALIDATING --> NEEDS_INFO: Thiếu dữ liệu
-    NEEDS_INFO --> VALIDATING: Bổ sung
-    VALIDATING --> APPROVAL_PENDING: Đủ điều kiện
-    VALIDATING --> REJECTED: Vi phạm chính sách không thể chấp nhận
-    APPROVAL_PENDING --> APPROVED: Đủ approval
-    APPROVAL_PENDING --> REJECTED: Người duyệt từ chối
-    APPROVAL_PENDING --> CANCELLED: Hủy hợp lệ
-    APPROVED --> SCHEDULED: Chờ ngày hiệu lực
-    APPROVED --> FULFILLING: Đến hiệu lực
-    SCHEDULED --> FULFILLING: Đến ngày hiệu lực
-    FULFILLING --> VERIFYING: Đã áp dụng mọi task cần thiết
-    FULFILLING --> PARTIAL_FAILURE: Một phần lỗi
+    DRAFT --> SUBMITTED: Submit request
+    DRAFT --> CANCELLED: Creator cancels
+    SUBMITTED --> VALIDATING: Check context
+    VALIDATING --> NEEDS_INFO: Missing data
+    NEEDS_INFO --> VALIDATING: Supplemented
+    VALIDATING --> APPROVAL_PENDING: Eligible
+    VALIDATING --> REJECTED: Unacceptable policy violation
+    APPROVAL_PENDING --> APPROVED: Approvals met
+    APPROVAL_PENDING --> REJECTED: Reviewer denies
+    APPROVAL_PENDING --> CANCELLED: Valid cancellation
+    APPROVED --> SCHEDULED: Wait for effective date
+    APPROVED --> FULFILLING: Effective now
+    SCHEDULED --> FULFILLING: Effective date reached
+    FULFILLING --> VERIFYING: Mandatory tasks applied
+    FULFILLING --> PARTIAL_FAILURE: Partial error
     PARTIAL_FAILURE --> FULFILLING: Retry / remediation
-    VERIFYING --> FULFILLED_VERIFIED: Readback đạt
-    VERIFYING --> PARTIAL_FAILURE: Drift / chưa xác minh
-    FULFILLED_VERIFIED --> EXPIRY_DUE: Đến hạn thu hồi
-    EXPIRY_DUE --> REVOKING: Bắt đầu thu hồi
-    REVOKING --> REVOKED_VERIFIED: Readback thu hồi đạt
-    REVOKING --> PARTIAL_FAILURE: Revoke lỗi
+    VERIFYING --> FULFILLED_VERIFIED: Readback passed
+    VERIFYING --> PARTIAL_FAILURE: Drift / unverified
+    FULFILLED_VERIFIED --> EXPIRY_DUE: Expiry reached
+    EXPIRY_DUE --> REVOKING: Start revocation
+    REVOKING --> REVOKED_VERIFIED: Revocation readback passed
+    REVOKING --> PARTIAL_FAILURE: Revoke failed
     REJECTED --> [*]
     CANCELLED --> [*]
     REVOKED_VERIFIED --> [*]
 ```
 
-### 7.1. Phân biệt trạng thái kết thúc và trạng thái chưa đạt
+### 7.1. Distinguishing Final States From Incomplete States
 
-| Trạng thái | Được kết luận gì? | Chưa được kết luận |
+| State | What Is Proven? | What Is Not Yet Proven |
 |---|---|---|
-| `SUBMITTED` | Đã nhận yêu cầu | Có đủ thông tin hoặc quyền hợp lệ |
-| `APPROVAL_PENDING` | Đang chờ người duyệt | Sẽ được chấp thuận |
-| `APPROVED` | Đã đáp ứng chuỗi phê duyệt | Quyền đã cấp ở đích |
-| `SCHEDULED` | Có kế hoạch thực hiện lúc hiệu lực | Quyền đã active |
-| `FULFILLING` | Connector đang xử lý | Tất cả target đã áp dụng |
-| `VERIFYING` | Đang đọc lại quyền | Đã có bằng chứng cuối |
-| `FULFILLED_VERIFIED` | Quyền đã đúng theo phạm vi kiểm tra | Mọi token/phiên ở hệ thống khác đều đúng |
-| `PARTIAL_FAILURE` | Có target/task lỗi hoặc chưa chứng minh được | Toàn request vô hiệu |
-| `REVOKING` | Đang thu hồi | Quyền đã biến mất |
-| `REVOKED_VERIFIED` | Thu hồi đạt theo phạm vi bằng chứng | Mọi hệ thống nằm ngoài phạm vi đã được xử lý |
+| `SUBMITTED` | Request ingested | Complete info or valid access |
+| `APPROVAL_PENDING` | Awaiting reviewer | Whether it will be approved |
+| `APPROVED` | Approval chain satisfied | Access provisioned at target |
+| `SCHEDULED` | Planned for future effective time | Access currently active |
+| `FULFILLING` | Connectors executing | All targets applied |
+| `VERIFYING` | Reading back access | Final evidence obtained |
+| `FULFILLED_VERIFIED` | Access matches within tested scope | All tokens/sessions elsewhere match |
+| `PARTIAL_FAILURE` | Target/task failed or unproven | Entire request void |
+| `REVOKING` | Removing access | Access vanished |
+| `REVOKED_VERIFIED` | Revocation met within evidence scope | Out-of-scope systems handled |
 
-### 7.2. Workflow cấp và workflow thu hồi không bắt buộc chung một state machine
+### 7.2. Grant and Revoke Workflows Need Not Share One State Machine
 
-Đối với yêu cầu `REVOKE_ACCESS` riêng, hành trình có thể là `SUBMITTED → VALIDATED → REVOKING → REVOKED_VERIFIED`, không cần đi qua `APPROVED` nếu **chính sách cho phép workflow thu hồi theo sự kiện có thẩm quyền**. Đặc biệt, Leaver khẩn không nên chờ phê duyệt cấp quyền thông thường.
+For dedicated `REVOKE_ACCESS` requests, paths may run `SUBMITTED → VALIDATED → REVOKING → REVOKED_VERIFIED`, skipping `APPROVED` when **policy permits event-driven revocation**. Urgent Leavers should never wait on normal grant approvals.
 
-Đây là **mô hình thiết kế**, không phải danh sách trạng thái chuẩn của SCIM hoặc ITSM.
+This is a **design model**, not a standard SCIM or ITSM status list.
 
-## 8. Quy tắc chuyển trạng thái (transition invariants)
+## 8. Transition Invariants
 
-Một state machine tốt có các điều kiện không được vi phạm.
+A solid state machine enforces rules that must never break.
 
-| Chuyển trạng thái | Điều kiện tối thiểu |
+| State Transition | Minimum Conditions |
 |---|---|
-| `DRAFT → SUBMITTED` | Beneficiary, target, entitlement, lý do và phạm vi hợp lệ |
-| `SUBMITTED → VALIDATING` | Đã xác định requester/identity và tenant |
-| `VALIDATING → APPROVAL_PENDING` | Dữ liệu và policy đủ để quyết định, không có blocker |
-| `APPROVAL_PENDING → APPROVED` | Tất cả approval bắt buộc hợp lệ và còn hiệu lực |
-| `APPROVED → FULFILLING` | Ngày hiệu lực, trạng thái JML, policy và SoD vẫn hợp lệ |
-| `FULFILLING → VERIFYING` | Các task đã có kết quả áp dụng để readback |
-| `VERIFYING → FULFILLED_VERIFIED` | Đúng entitlement/subject/tenant ở các target cần thiết |
-| `EXPIRY_DUE → REVOKING` | Đến hạn hoặc có lệnh thu hồi hợp lệ |
-| `REVOKING → REVOKED_VERIFIED` | Quyền thực tế đã bị gỡ theo phạm vi kiểm tra |
-| Bất kỳ grant pending → `CANCELLED/SUPERSEDED` | Không còn được phép thực hiện grant; job liên quan đã bị chặn |
+| `DRAFT → SUBMITTED` | Valid beneficiary, target, entitlement, reason, and scope |
+| `SUBMITTED → VALIDATING` | Requester/identity and tenant resolved |
+| `VALIDATING → APPROVAL_PENDING` | Data and policy ready to decide, zero blockers |
+| `APPROVAL_PENDING → APPROVED` | All mandatory approvals valid and unexpired |
+| `APPROVED → FULFILLING` | Effective date, JML state, policy, and SoD remain valid |
+| `FULFILLING → VERIFYING` | Tasks yielded applied outcomes for readback |
+| `VERIFYING → FULFILLED_VERIFIED` | Exact entitlement/subject/tenant verified on required targets |
+| `EXPIRY_DUE → REVOKING` | Deadline arrived or valid revoke command issued |
+| `REVOKING → REVOKED_VERIFIED` | Actual access removed within verification scope |
+| Any pending grant → `CANCELLED`/`SUPERSEDED` | Grant disallowed; associated jobs blocked |
 
-**Không được nhảy từ `APPROVED` sang `FULFILLED_VERIFIED` chỉ vì một connector trả HTTP 200** nếu còn bước triển khai/đối soát chưa hoàn tất.
+**Never jump from `APPROVED` to `FULFILLED_VERIFIED` merely because a connector returned HTTP 200** while deployment or reconciliation remains incomplete.
 
-### 8.1. Tránh sử dụng status như cờ duy nhất
+### 8.1. Avoid Using Status as a Single Flag
 
-Một request có 3 target có thể có:
+A 3-target request can show:
 
-- Ứng dụng A: `VERIFIED`.
-- Ứng dụng B: `RETRY_PENDING`.
-- Ứng dụng C: `DENIED_BY_TARGET`.
+- App A: `VERIFIED`.
+- App B: `RETRY_PENDING`.
+- App C: `DENIED_BY_TARGET`.
 
-Request tổng có thể là `PARTIAL_FAILURE`, nhưng vẫn cần **giữ thông tin từng target**, không ghi lại các task đã thành công thành “failed”.
+Overall status may read `PARTIAL_FAILURE`, while retaining **per-target details** instead of rewriting succeeded tasks as "failed."
 
-## 9. Mô hình dữ liệu cần thiết để theo dõi request
+## 9. Data Model Required for Request Tracking
 
-Các bảng/tài nguyên logic thường gồm:
+Logical tables/resources typically include:
 
 - **AccessRequest:** request ID, type, requester, beneficiary, justification, desired effective time, expiration.
-- **RequestItem:** entitlement ID, target system, tenant, resource scope, cấp/thu hồi/gia hạn.
-- **ApprovalStep:** cấp phê duyệt, owner, thời gian, quyết định, delegation.
+- **RequestItem:** entitlement ID, target system, tenant, resource scope, grant/revoke/extend.
+- **ApprovalStep:** approval tier, owner, timestamp, decision, delegation.
 - **ExecutionTask:** connector, operation, target object ID, retry count, last error.
-- **VerificationRecord:** observed state, nguồn readback, thời điểm, phạm vi.
-- **RequestEvent:** chuyển trạng thái có timestamp và actor/cause.
-- **Exception:** blocker, owner, mức độ, hạn xử lý và kiểm soát bù.
+- **VerificationRecord:** observed state, readback source, timestamp, scope.
+- **RequestEvent:** timestamped state transitions with actor/cause.
+- **Exception:** blocker, owner, severity, remediation deadline, compensating control.
 
-### 9.1. Ví dụ request JSON
+### 9.1. Request JSON Example
 
 ```json
 {
@@ -256,7 +256,7 @@ Các bảng/tài nguyên logic thường gồm:
   "beneficiary_id": "I-1042",
   "source_relationship_id": "W-1042",
   "target_tenant": "tenant-company",
-  "justification": "Xem báo cáo dự án P1",
+  "justification": "View Project P1 reports",
   "submitted_at": "2026-11-23T02:15:00Z",
   "requested_effective_at": "2026-12-01T00:00:00Z",
   "expires_at": "2027-01-01T00:00:00Z",
@@ -277,97 +277,97 @@ Các bảng/tài nguyên logic thường gồm:
 }
 ```
 
-Toàn bộ ID, tổ chức và mốc thời gian là **dữ liệu giả định**. Không đưa password, PAT, access token, refresh token, private key hoặc credential vào request payload/audit.
+All IDs, organizations, and timestamps are **synthetic**. Never put passwords, PATs, access tokens, refresh tokens, private keys, or credentials into request payloads/audits.
 
-### 9.2. Phân biệt ba mốc thời gian
+### 9.2. Distinguish Three Timestamps
 
-- `requested_effective_at`: khi quyền được yêu cầu bắt đầu có hiệu lực.
-- `approved_at`: khi phê duyệt hoàn tất.
-- `applied_at` và `verified_at`: khi đích báo áp dụng và lúc được xác minh.
+- `requested_effective_at`: when access is requested to begin.
+- `approved_at`: when approval completed.
+- `applied_at` and `verified_at`: when the target reported application and when verified.
 
-Yêu cầu được duyệt ngày 23/11 nhưng có hiệu lực ngày 01/12 phải **giữ ở `SCHEDULED`**, không cấp role nghiệp vụ sớm.
+A request approved Nov 23 effective Dec 1 must **stay in `SCHEDULED`**, never provisioning business roles early.
 
-## 10. Request ID, correlation ID và idempotency key
+## 10. Request IDs, Correlation IDs, and Idempotency Keys
 
-Theo dõi phân tán cần định danh đúng ở nhiều lớp.
+Distributed tracking needs accurate identifiers across layers.
 
-| Định danh | Tác dụng | Ví dụ |
+| Identifier | Purpose | Example |
 |---|---|---|
-| `request_id` | Định danh yêu cầu nghiệp vụ | `AR-2026-01042` |
-| `item_id` | Định danh từng entitlement trong yêu cầu | `ARI-1042-1` |
-| `approval_step_id` | Xác định một cấp phê duyệt | `APR-511` |
-| `task_id` | Phân biệt tác vụ tới một target | `TASK-799` |
-| `correlation_id` | Nối log, event, connector và API | `trace-821` |
-| `idempotency_key` | Hạn chế xử lý lặp do retry | `ar-1042-grant-reports-p1-v3` |
-| `source_event_id` | Liên kết JML/HRIS/PAM event | `hr-mover-555` |
-| `source_version` | Phát hiện nguồn dữ liệu đã đổi | `version=37` |
-| `target_account_id` | Xác định account thực tế tại đích | `saas-user-1042` |
-| `policy_version` | Căn cứ phê duyệt/authorization | `IAM-ACCESS-V8` |
+| `request_id` | Identifies business request | `AR-2026-01042` |
+| `item_id` | Identifies each entitlement in request | `ARI-1042-1` |
+| `approval_step_id` | Identifies an approval step | `APR-511` |
+| `task_id` | Distinguishes tasks per target | `TASK-799` |
+| `correlation_id` | Correlates logs, events, connectors, APIs | `trace-821` |
+| `idempotency_key` | Prevents duplicate retry processing | `ar-1042-grant-reports-p1-v3` |
+| `source_event_id` | Links JML/HRIS/PAM events | `hr-mover-555` |
+| `source_version` | Detects updated source data | `version=37` |
+| `target_account_id` | Pinpoints actual target account | `saas-user-1042` |
+| `policy_version` | Approval/authorization policy basis | `IAM-ACCESS-V8` |
 
-### 10.1. Vì sao không dùng email làm khóa?
+### 10.1. Why Not Use Email as a Key?
 
-Email và username có thể đổi hoặc được tái sử dụng. Một người có thể có nhiều tài khoản SaaS, tenant và quan hệ hợp đồng. Dùng email làm idempotency key hoặc target ID duy nhất dễ gây **ghép nhầm người và cấp quyền cho tài khoản khác**.
+Emails and usernames change or get recycled. One person can hold multiple SaaS accounts, tenants, and contract relationships. Using email as an idempotency key or sole target ID risks **matching the wrong person and provisioning another account**.
 
-Nên dựa vào **identity ID ổn định, target ID đã đối soát và tenant** theo hợp đồng dữ liệu.
+Rely on **stable identity IDs, reconciled target IDs, and tenants** per data contract.
 
-### 10.2. Idempotency không đồng nghĩa chính sách luôn còn hiệu lực
+### 10.2. Idempotency Does Not Guarantee Policy Remains Valid
 
-Một tác vụ có idempotency key hợp lệ có thể đã **lỗi thời** sau Mover/Leaver. Trước retry grant cần kiểm tra trạng thái JML và policy **hiện tại**; không phát lại thao tác cũ chỉ vì key chưa được đánh dấu thành công.
+A task holding a valid idempotency key may be **obsolete** after Mover/Leaver. Before retrying grants, check **current** JML and policy status; never replay stale work merely because a key lacks completion.
 
-## 11. Theo dõi giai đoạn gửi và kiểm tra đầu vào
+## 11. Tracking Submission and Input Validation
 
-Khi người dùng gửi request, hệ thống cần lưu **snapshot ban đầu** và kiểm tra đầu vào trước khi yêu cầu phê duyệt.
+Upon submission, store an **initial snapshot** and validate inputs before requesting approvals.
 
-### 11.1. Dữ liệu tối thiểu
+### 11.1. Minimum Data
 
-1. Requester và beneficiary đúng danh tính.
-2. Entitlement/resource/tenant có trong catalogue được quản trị.
-3. Loại hành động: grant, revoke, change, extend.
-4. Lý do nghiệp vụ và nguồn quan hệ công việc.
-5. Ngày bắt đầu/kết thúc phù hợp quy tắc.
-6. Người/nhóm sở hữu quyền, luồng approver.
-7. Điều kiện approval/SoD và giới hạn đặc quyền.
-8. Chính sách áp dụng tại thời điểm gửi.
+1. Valid requester and beneficiary identities.
+2. Entitlement/resource/tenant in a governed catalog.
+3. Action type: grant, revoke, change, extend.
+4. Business justification and work-relationship source.
+5. Policy-compliant start/end dates.
+6. Owning person/group and approver flow.
+7. Approval/SoD prerequisites and privilege limits.
+8. Active policy at submission time.
 
-### 11.2. Khi dữ liệu thiếu
+### 11.2. When Data Is Missing
 
-Một request có thể chuyển `NEEDS_INFO` với:
+Transition to `NEEDS_INFO` specifying:
 
-- Trường cần bổ sung.
-- Người chịu trách nhiệm.
-- Hạn phản hồi.
-- Trạng thái SLA tạm dừng hay tiếp tục theo quy tắc.
-- Lịch sử thay đổi và lý do.
+- Missing fields.
+- Accountable party.
+- Response deadline.
+- Whether SLA pauses or continues per rules.
+- Change history and reasons.
 
-**Không sửa ngầm entitlement hoặc tăng phạm vi request** khi bổ sung thông tin. Nếu request đổi từ `report:read` sang `report:admin`, phải **đánh giá lại policy và phê duyệt**.
+**Never silently edit entitlements or widen request scope** while supplementing details. Changing `report:read` to `report:admin` requires **re-evaluating policy and approvals**.
 
-## 12. Theo dõi validation: quyền có hợp lệ về chính sách không?
+## 12. Tracking Validation: Is the Access Policy-Compliant?
 
-Validation trả lời “request có đủ điều kiện để đưa vào quy trình quyết định không?”, chưa phải phê duyệt cuối.
+Validation answers "does the request qualify to enter decision-making?", not final approval.
 
-Kiểm tra thường gồm:
+Checks typically cover:
 
-- Relationship status từ HRIS/VMS/sponsor.
-- Mã tài khoản/tenant và liên kết identity chính xác.
-- Entitlement có owner và scope hợp lệ.
-- Quyền đã tồn tại hay chưa, có bị trùng grant không.
-- Thời hạn yêu cầu và giới hạn tối đa.
-- **RBAC/ABAC/PBAC:** role, project, tenant, loại tài nguyên.
-- **Separation of Duties (SoD):** role hoặc giao dịch có xung đột không.
-- Dữ liệu nhạy cảm, vai trò đặc quyền hoặc yêu cầu MFA/JIT.
-- Đối tượng có bị khóa, bị thu hồi hoặc đã Leaver không.
+- Relationship status from HRIS/VMS/sponsor.
+- Account/tenant IDs and exact identity links.
+- Valid entitlement owner and scope.
+- Existing access vs. duplicate grant handling.
+- Requested duration and maximum caps.
+- **RBAC/ABAC/PBAC:** role, project, tenant, resource type.
+- **Separation of Duties (SoD):** conflicting roles or transactions.
+- Sensitive data, privileged roles, or MFA/JIT mandates.
+- Whether the subject is locked, revoked, or Leaver.
 
-### 12.1. Trùng quyền không nhất thiết là lỗi
+### 12.1. Duplicate Access Is Not Always an Error
 
-Nếu người dùng đã có đúng entitlement từ **một assignment khác còn hiệu lực**, request mới có thể được xử lý thành `ALREADY_ENTITLED` hoặc liên kết như căn cứ bổ sung theo thiết kế. Không cấp trùng rồi coi đó là hoàn tất nếu **scope, expiry hoặc nguồn quyền** thực tế khác mong muốn.
+If a user already holds the exact entitlement from **another active assignment**, handle the new request as `ALREADY_ENTITLED` or link as supplemental basis per design. Never blindly double-provision and mark complete if actual **scope, expiry, or grant source** differs from desired.
 
-### 12.2. Validation phải được đánh giá lại trước grant
+### 12.2. Revalidate Before Granting
 
-Một request có thể được gửi khi nhân viên active, nhưng tới ngày cấp quyền người đó đã nghỉ việc. Không dùng **snapshot status tại thời điểm submit** để bỏ qua kiểm tra JML hiện hành.
+An employee may be active at submission yet resign before provisioning day. Never use a **submission-time status snapshot** to skip live JML checks.
 
-## 13. Theo dõi approval theo nhiều cấp
+## 13. Tracking Multi-Tier Approvals
 
-Một request có thể cần approval từ quản lý, chủ sở hữu tài nguyên, bộ phận an ninh hoặc người phê duyệt đặc quyền.
+Requests may require approvals from managers, resource owners, security, or privileged approvers.
 
 ```mermaid
 sequenceDiagram
@@ -397,83 +397,83 @@ sequenceDiagram
     W-->>R: Status + permitted information
 ```
 
-### 13.1. Tuần tự và song song
+### 13.1. Sequential and Parallel
 
-- **Sequential approval:** quản lý quyết định trước, data owner quyết định sau.
-- **Parallel approval:** nhiều owner cùng nhận; policy quyết định cần **tất cả**, một số hay một người của nhóm chấp thuận.
-- **Conditional approval:** chỉ yêu cầu Security/PAM nếu role thuộc nhóm đặc quyền.
-- **Delegated approval:** người được ủy quyền quyết định thay approver vắng mặt.
+- **Sequential approval:** manager decides first, data owner second.
+- **Parallel approval:** multiple owners receive simultaneously; policy decides whether **all**, quorum, or any single member must approve.
+- **Conditional approval:** involves Security/PAM only when the role is privileged.
+- **Delegated approval:** authorized delegate decides for an absent approver.
 
-Đặc tả phải nêu rõ **ai được quyết định, ngưỡng cần đạt và khi nào một từ chối chấm dứt luồng**.
+Specifications must clarify **who can decide, thresholds, and when a rejection ends the flow**.
 
-### 13.2. SoD và self-approval
+### 13.2. SoD and Self-Approval
 
-Người yêu cầu quyền admin không nên tự phê duyệt cho chính mình nếu chính sách yêu cầu hai bên độc lập. Hệ thống phải kiểm tra danh tính thật của người duyệt, kể cả khi có delegation hoặc group approval; không chỉ so sánh tên hiển thị.
+Requesters seeking admin privileges must not self-approve when policy requires two independent parties. Verify actual approver identities—including under delegation or group approvals—rather than comparing display names.
 
-### 13.3. Approval có thời hạn
+### 13.3. Approval Expiration
 
-Một phê duyệt có thể hết giá trị nếu entitlement, beneficiary, tenant, scope hoặc rủi ro thay đổi. Nếu request được sửa đáng kể sau khi đã duyệt, cần **invalidate những approval liên quan và yêu cầu phê duyệt lại**, thay vì giữ `APPROVED` cho nội dung mới.
+Approvals lose validity if entitlement, beneficiary, tenant, scope, or risk changes. If a request undergoes material post-approval edits, **invalidate affected approvals and require re-approval** rather than preserving `APPROVED` for altered content.
 
-## 14. Ai đang giữ request và SLA của từng bước?
+## 14. Who Holds the Request and What Are Step SLAs?
 
-Một quy trình tracking cần xác định **current owner** và **deadline**. Ví dụ:
+Tracking must expose **current owner** and **deadline**. Example:
 
-| Giai đoạn | Owner chính | SLA tham khảo cần cấu hình |
+| Stage | Primary Owner | Configurable Reference SLA |
 |---|---|---|
-| Validation | IAM workflow hoặc team hỗ trợ | Thời gian từ submit đến có kết quả |
-| Manager approval | Quản lý được chỉ định | Hạn quyết định theo chính sách |
-| Resource owner approval | Data/Application owner | Hạn review quyền tài nguyên |
-| Privileged review | Security/PAM | Đánh giá SoD/MFA/JIT |
-| Provisioning | Connector/target owner | Thời gian áp dụng ở đích |
-| Verification | Reconciliation owner | Thời gian đối soát sau cập nhật |
-| Revocation | IAM/security và target owner | Thời gian quyền mất hiệu lực |
-| Exception remediation | Owner được gán | Hạn khắc phục theo mức rủi ro |
+| Validation | IAM workflow or support team | Submission to validation outcome |
+| Manager approval | Assigned manager | Policy decision deadline |
+| Resource owner approval | Data/Application owner | Resource review deadline |
+| Privileged review | Security/PAM | SoD/MFA/JIT evaluation |
+| Provisioning | Connector/target owner | Time to apply at target |
+| Verification | Reconciliation owner | Post-update reconciliation window |
+| Revocation | IAM/security and target owner | Time until access ceases |
+| Exception remediation | Assigned owner | Remediation deadline by risk tier |
 
-**Các giá trị SLA phải do tổ chức phê duyệt**; không có một con số tiêu chuẩn áp dụng cho mọi access request. Thường phải phân biệt cấp quyền thông thường với **thu hồi Leaver hoặc quyền đặc quyền rủi ro cao**.
+**SLA numbers must be organizationally approved**; no single figure fits all access requests. Typically separate routine grants from **Leaver revocations or high-risk privileges**.
 
-### 14.1. Các mốc đồng hồ
+### 14.1. Clock Milestones
 
-- `submitted_at`: bắt đầu theo dõi.
-- `stage_entered_at`: bước hiện tại bắt đầu.
-- `due_at`: hạn hoàn thành.
-- `paused_at` và `pause_reason`: nếu được phép tạm dừng.
-- `escalated_at`: đã chuyển cấp.
-- `completed_at`: kết thúc theo định nghĩa cụ thể.
+- `submitted_at`: tracking begins.
+- `stage_entered_at`: current step begins.
+- `due_at`: completion deadline.
+- `paused_at` and `pause_reason`: when pausing is permitted.
+- `escalated_at`: escalated timestamp.
+- `completed_at`: finished per explicit criteria.
 
-Không **tự dừng SLA** mỗi khi gán `NEEDS_INFO` để làm đẹp chỉ số. Phải có điều kiện tạm dừng và audit rõ ràng.
+Never **auto-pause SLAs** whenever setting `NEEDS_INFO` just to polish metrics. Enforce strict pause criteria and auditing.
 
-## 15. Nhắc việc, escalation và tránh spam
+## 15. Reminders, Escalation, and Avoiding Spam
 
-Khi request bị giữ quá lâu, workflow có thể:
+When requests stall too long, workflows can:
 
-1. Gửi nhắc việc tới approver hiện tại.
-2. Nếu quá hạn, thông báo người quản lý của approver hoặc owner được ủy quyền.
-3. Với quyền đặc quyền/Leaver, cảnh báo đến Security hoặc incident queue.
-4. Có cơ chế delegation/backup approver đã được phê duyệt.
-5. Ghi mốc escalation và người chịu trách nhiệm mới.
+1. Send reminders to the current approver.
+2. If overdue, notify the approver's manager or authorized backup owner.
+3. For privileged/Leaver tasks, alert Security or incident queues.
+4. Support pre-approved delegation/backup approvers.
+5. Log escalation timestamps and new accountable owners.
 
-### 15.1. Escalation không phải auto-approve
+### 15.1. Escalation Is Not Auto-Approval
 
-**Quá hạn không đồng nghĩa được phê duyệt.** Với access request cấp quyền, mặc định an toàn là **không cấp** nếu thiếu approval bắt buộc. Tổ chức có thể quy định các ngoại lệ, nhưng phải có policy cụ thể, owner và audit.
+**Overdue does not mean approved.** For grant requests, the safe default is **do not grant** without mandatory approval. Any policy exceptions require explicit rules, owners, and auditing.
 
-### 15.2. Thông báo theo sự kiện có ích
+### 15.2. Useful Event-Driven Notifications
 
-| Sự kiện | Người nhận | Thông tin phù hợp |
+| Event | Recipient | Appropriate Details |
 |---|---|---|
-| `REQUEST_SUBMITTED` | Requester/beneficiary | ID, phạm vi, trạng thái ban đầu |
-| `APPROVAL_REQUIRED` | Approver | Mục đích, role, scope, hết hạn |
-| `NEEDS_INFO` | Requester | Trường thiếu, owner, deadline |
-| `APPROVED` | Requester | Đã duyệt, **chưa hứa có quyền** |
-| `PROVISIONING_FAILED` | IAM/target owner | Task ID, lỗi đã redacted, mức ưu tiên |
-| `ACCESS_VERIFIED` | Beneficiary | Đích/role có hiệu lực và hạn dùng |
-| `EXPIRING_SOON` | Beneficiary/owner | Ngày hết hạn và cách gia hạn |
-| `REVOCATION_FAILED` | Security/owner | Quyền có thể còn sống, cần xử lý ngay |
+| `REQUEST_SUBMITTED` | Requester/beneficiary | ID, scope, initial state |
+| `APPROVAL_REQUIRED` | Approver | Purpose, role, scope, expiration |
+| `NEEDS_INFO` | Requester | Missing fields, owner, deadline |
+| `APPROVED` | Requester | Approved, **does not promise active access yet** |
+| `PROVISIONING_FAILED` | IAM/target owner | Task ID, redacted error, priority |
+| `ACCESS_VERIFIED` | Beneficiary | Active target/role and expiration |
+| `EXPIRING_SOON` | Beneficiary/owner | Expiration date and renewal instructions |
+| `REVOCATION_FAILED` | Security/owner | Access may remain live; act immediately |
 
-Tránh gửi người dùng những log lỗi chứa secret hoặc account ID nội bộ không cần thiết.
+Avoid sending users error logs containing secrets or unnecessary internal account IDs.
 
-## 16. Approved khác Provisioned và Verified
+## 16. Approved Differs From Provisioned and Verified
 
-Đây là phân biệt quan trọng nhất trong theo dõi access request.
+This is the single most critical distinction in access request tracking.
 
 ```text
 SUBMITTED
@@ -482,16 +482,16 @@ SUBMITTED
 APPROVED                  <- Business/SoD/owner decision
    |
    v
-PROVISIONING              <- Connector đang gửi action
+PROVISIONING              <- Connector dispatching action
    |
    v
-APPLIED                   <- Target xác nhận thay đổi
+APPLIED                   <- Target confirms mutation
    |
    v
 VERIFIED                  <- Readback/authorization evidence
    |
    v
-ACTIVE_UNTIL_EXPIRY       <- Quyền có hiệu lực trong thời hạn
+ACTIVE_UNTIL_EXPIRY       <- Access effective within window
    |
    v
 REVOKE_REQUESTED
@@ -500,30 +500,30 @@ REVOKE_REQUESTED
 REVOKED_VERIFIED
 ```
 
-### 16.1. HTTP thành công chưa đủ
+### 16.1. HTTP Success Is Not Enough
 
-Một SCIM PATCH cập nhật Group trả `200 OK` hoặc `204 No Content` theo khả năng provider chỉ chứng minh **API đã xử lý yêu cầu theo hợp đồng của nó**. Quyền thực tế có thể còn phụ thuộc role mapping, local group, session cache, token đã phát hành và đồng bộ bất đồng bộ.
+A SCIM PATCH updating a Group returning `200 OK` or `204 No Content` only proves **the API processed the request per its contract**. Effective access can still depend on role mapping, local groups, session caches, issued tokens, and async propagation.
 
-### 16.2. Không thông báo “đã có quyền” quá sớm
+### 16.2. Do Not Notify "Access Granted" Prematurely
 
-Khi `APPROVED`, portal nên thông báo **“Yêu cầu đã được duyệt, đang thực hiện cấp quyền”**. Chỉ sau `VERIFIED` trong phạm vi xác định mới nên thông báo **“Đã cấp quyền vào hệ thống X”**. Nếu còn target chưa đạt, hiển thị rõ phần hoàn thành và phần chưa.
+At `APPROVED`, portals should say **"Request approved; provisioning access."** Only after `VERIFIED` within scope should it announce **"Access granted in System X."** If targets remain incomplete, display succeeded vs. pending parts clearly.
 
-## 17. Theo dõi các task thực thi ở nhiều target
+## 17. Tracking Execution Tasks Across Multiple Targets
 
-Một request có thể có nhiều task; cần giữ **status, attempts và evidence riêng cho từng task**.
+A single request can spawn multiple tasks; track **status, attempts, and evidence per task**.
 
-Ví dụ yêu cầu vào dự án:
+Example project-onboarding request:
 
-| Task | Đích | Thao tác | Trạng thái | Lưu ý |
+| Task | Target | Operation | Status | Note |
 |---|---|---|---|---|
-| T1 | Directory | Add group `project-p1` | VERIFIED | Đọc lại membership |
-| T2 | Report SaaS | Gán role `p1-viewer` | APPLIED | Chưa đọc được role |
-| T3 | Wiki | Add viewer | RETRY_PENDING | API timeout |
-| T4 | IdP | Đánh giá MFA policy | NOT_APPLICABLE | Không cần thay đổi IdP |
+| T1 | Directory | Add group `project-p1` | `VERIFIED` | Membership read back |
+| T2 | Report SaaS | Assign role `p1-viewer` | `APPLIED` | Role not yet read back |
+| T3 | Wiki | Add viewer | `RETRY_PENDING` | API timeout |
+| T4 | IdP | Evaluate MFA policy | `NOT_APPLICABLE` | No IdP change needed |
 
-Trạng thái request tổng: **PARTIALLY_FULFILLED / VERIFYING** tùy mô hình. Không đánh dấu DONE cho cả request chỉ vì T1 thành công.
+Overall status: **`PARTIALLY_FULFILLED` / `VERIFYING`** per model. Never mark the entire request `DONE` just because T1 succeeded.
 
-### 17.1. Trạng thái task khuyến nghị
+### 17.1. Recommended Task States
 
 ```text
 QUEUED -> DISPATCHED -> ACKNOWLEDGED -> APPLIED -> VERIFYING -> VERIFIED
@@ -532,19 +532,19 @@ QUEUED -> DISPATCHED -> ACKNOWLEDGED -> APPLIED -> VERIFYING -> VERIFIED
                                FAILED       RETRY_PENDING     DRIFT_FOUND
 ```
 
-Với thao tác có hiệu lực theo lịch, thêm `SCHEDULED`. Với job bị hủy bởi Leaver/policy mới, thêm `SUPERSEDED` và đảm bảo **không được retry**.
+Add `SCHEDULED` for future-effective actions. For jobs canceled by Leaver/new policy, mark `SUPERSEDED` and ensure **they cannot retry**.
 
-### 17.2. Tách retry count khỏi trạng thái kinh doanh
+### 17.2. Separate Retry Count From Business Status
 
-Một task có `attempts=5` vẫn có thể hoàn tất thành công sau readback. Tuy nhiên cần lưu **lịch sử các lần thử**, response đã redacted và lý do retry để điều tra độ tin cậy của connector.
+A task with `attempts=5` can still succeed after readback. Store **attempt history**, redacted responses, and retry reasons to diagnose connector reliability.
 
-## 18. SCIM provisioning và readback
+## 18. SCIM Provisioning and Readback
 
-SCIM 2.0 thường hỗ trợ thao tác với tài nguyên `Users`, `Groups`; khả năng cụ thể tùy provider. Tracking phải phân biệt request IAM với thao tác SCIM.
+SCIM 2.0 typically supports `Users` and `Groups`; exact capabilities vary by provider. Tracking must distinguish IAM requests from SCIM operations.
 
-### 18.1. Ví dụ cấp quyền bằng Group membership
+### 18.1. Example: Provisioning via Group Membership
 
-Một task được duyệt cấp `project-p1-viewer` cho user `target-user-1042` có thể dùng:
+An approved task granting `project-p1-viewer` to `target-user-1042` may send:
 
 ```http
 PATCH /scim/v2/Groups/group-project-p1 HTTP/1.1
@@ -566,20 +566,20 @@ Content-Type: application/scim+json
 }
 ```
 
-Đây chỉ là ví dụ khi provider hỗ trợ `Groups` và PATCH. API có thể trả lỗi, phản hồi bất đồng bộ hoặc cập nhật không làm xuất hiện permission ngay tại ứng dụng.
+This applies only when the provider supports `Groups` and PATCH. The API may error, respond asynchronously, or update without immediately surfacing application permissions.
 
-### 18.2. Readback cần kiểm tra gì?
+### 18.2. What Must Readback Verify?
 
-- Group đúng `group-project-p1`, tenant đúng.
-- Member đúng **target user ID**, không chỉ email.
-- Mapping group → role ứng dụng còn hợp lệ.
-- Account chưa bị disable hoặc hết quyền theo policy.
-- Phạm vi `project:P1` và expiry không bị rộng hơn yêu cầu.
-- Nếu có quyền local ngoài SCIM, cần đối soát nguồn đó.
+- Exact Group `group-project-p1`, right tenant.
+- Member matches **target user ID**, not just email.
+- Group → app role mapping remains valid.
+- Account is not disabled or blocked by policy.
+- Scope `project:P1` and expiry do not exceed the request.
+- If local permissions exist outside SCIM, reconcile those sources.
 
-**Không giả định `GET /Groups` luôn đủ chứng minh quyền ứng dụng:** một số SaaS lưu role trực tiếp hoặc dùng cache riêng.
+**Never assume `GET /Groups` alone proves app permissions:** some SaaS apps store direct roles or use separate caches.
 
-### 18.3. Thu hồi theo đúng member
+### 18.3. Targeted Member Removal
 
 ```json
 {
@@ -593,51 +593,51 @@ Content-Type: application/scim+json
 }
 ```
 
-Tránh dùng `remove path=members` khi chỉ cần gỡ một người vì có thể tác động cả danh sách thành viên. Khi timeout, **đọc lại trạng thái** trước khi retry.
+Avoid `remove path=members` when removing a single user so you do not wipe the whole member list. Upon timeout, **read back state** before retrying.
 
-## 19. Tracking trong Joiner lifecycle
+## 19. Tracking in the Joiner Lifecycle
 
-**Joiner** thường kết hợp access request với auto-provisioning theo role nền.
+**Joiner** combines access requests with baseline role auto-provisioning.
 
-Quy trình minh họa:
+Illustrative flow:
 
-1. HRIS phát `JOINER_APPROVED` với `identity_id` và ngày bắt đầu.
-2. IAM xác minh danh tính, tạo account hoặc đối chiếu account đã tồn tại.
-3. IGA tính role nền từ assignment, nguồn và policy hiện hành.
-4. Những role mặc định hợp lệ có thể dùng **policy-driven approval** theo quy định; role nhạy cảm cần approval riêng.
-5. Request/task được lập cho từng ứng dụng.
-6. Nếu chưa tới ngày hiệu lực, request ở `SCHEDULED`.
-7. Đến ngày hợp lệ, connector provision tài khoản và entitlement.
-8. IdP/MFA hỗ trợ xác thực; ứng dụng thực thi quyền của chính nó.
-9. Readback và reconciliation xác minh quyền mới.
-10. Người dùng được thông báo **đã có quyền** khi kết quả thực sự đạt.
+1. HRIS emits `JOINER_APPROVED` with `identity_id` and start date.
+2. IAM verifies identity, creates accounts, or correlates existing ones.
+3. IGA computes baseline roles from assignment, source, and live policy.
+4. Valid default roles may use **policy-driven approval** per rules; sensitive roles need separate approval.
+5. Requests/tasks are created per application.
+6. Prior to effective date, requests stay `SCHEDULED`.
+7. On effective date, connectors provision accounts and entitlements.
+8. IdP/MFA supports authentication; apps enforce their own authorization.
+9. Readback and reconciliation verify new permissions.
+10. Notify user **access is ready** only once outcomes pass.
 
-### 19.1. Không cấp quyền vì pre-provision
+### 19.1. Do Not Grant Access via Pre-Provisioning
 
-Một account được tạo sớm để chuẩn bị email/thiết bị không tự động được truy cập dữ liệu production. Tracking phải tách **account created**, **account enabled**, **role granted** và **access verified**.
+An account created early for email/hardware prep does not automatically gain production data access. Tracking must separate **account created**, **account enabled**, **role granted**, and **access verified**.
 
-### 19.2. Joiner bị hủy
+### 19.2. Canceled Joiner
 
-Nếu ứng viên không gia nhập, task cấp quyền chưa chạy phải bị đánh dấu `SUPERSEDED/CANCELLED`. Nếu một account đã được provision, cần workflow thu hồi theo quy tắc. Không cho job cũ retry rồi cấp lại quyền sau hủy.
+If a candidate declines to join, unexecuted grant tasks must move to `SUPERSEDED`/`CANCELLED`. If an account already landed, run revocation workflows per rules. Block stale jobs from retrying and granting post-cancel.
 
-## 20. Tracking trong Mover lifecycle
+## 20. Tracking in the Mover Lifecycle
 
-**Mover** là thay đổi vai trò/phòng ban/dự án, có thể đòi **cấp quyền mới và thu hồi quyền cũ** trong cùng một tiến trình.
+**Mover** is a role/department/project change that can demand **granting new access and revoking old access** in one coordinated flow.
 
-Ví dụ người dùng đổi từ dự án P1 sang P2:
+Example user moving from Project P1 to P2:
 
-| Giai đoạn | Trước | Sau |
+| Stage | Before | After |
 |---|---|---|
-| Assignment HR | P1 | P2 |
+| HR assignment | P1 | P2 |
 | Desired role | `p1-viewer` | `p2-viewer` |
-| Grant task | Không | Thêm `p2-viewer` nếu được duyệt |
-| Revoke task | Không | Gỡ `p1-viewer` nếu hết căn cứ |
-| SoD | Vai trò P1 | Kiểm tra quyền chồng lấn P1/P2 |
-| Verification | Quyền P1 trước đây | P2 hiện hữu; P1 vắng mặt nếu phải thu hồi |
+| Grant task | None | Add `p2-viewer` if approved |
+| Revoke task | None | Remove `p1-viewer` if unjustified |
+| SoD | P1 roles | Check overlapping P1/P2 access |
+| Verification | Prior P1 access | P2 present; P1 absent if revoked |
 
-### 20.1. Không đánh dấu Mover xong khi chỉ grant thành công
+### 20.1. Do Not Mark Mover Complete When Only Granting Succeeded
 
-Một Mover cần **hai chiều**:
+Mover requires **both directions**:
 
 ```text
 desired_roles = roles_from_current_valid_assignments(identity)
@@ -647,141 +647,141 @@ grant_candidates = desired_roles - observed_roles
 revoke_candidates = observed_roles - desired_roles
 ```
 
-Nếu P2 đã cấp nhưng P1 còn tồn tại trái policy, request phải giữ trạng thái **PARTIAL_FAILURE/REVOKE_PENDING**. Không ghi hoàn thành chỉ vì người dùng đã mở được ứng dụng mới.
+If P2 is provisioned yet P1 lingers against policy, keep **`PARTIAL_FAILURE`/`REVOKE_PENDING`**. Never close as complete just because the user opened the new app.
 
-### 20.2. Handover có thời hạn
+### 20.2. Time-Bound Handover
 
-Nếu nghiệp vụ cho phép giữ quyền P1 thêm ba ngày, cần có **ngoại lệ được phê duyệt, `expires_at`, owner và task revoke đã lập lịch**. Tracking phải theo tới khi **gỡ quyền được xác minh**, không kết thúc vĩnh viễn sau approval.
+If business permits retaining P1 for three days, record an **approved exception, `expires_at`, owner, and scheduled revoke task**. Track until **revocation is verified**, never stopping permanently at approval.
 
-## 21. Tracking trong Leaver lifecycle
+## 21. Tracking in the Leaver Lifecycle
 
-**Leaver** là trường hợp tracking gắn trực tiếp với rủi ro **quyền truy cập tồn dư**. Một request khóa tài khoản có thể thành công ở IdP nhưng vẫn còn session SaaS, PAT, SSH key hoặc role gán trực tiếp.
+**Leaver** tracking ties directly to **residual access** risk. Account locking may succeed at the IdP while SaaS sessions, PATs, SSH keys, or direct roles persist.
 
-### 21.1. Các task thường cần theo dõi
+### 21.1. Typical Tasks to Track
 
-1. Nhận sự kiện Leaver có thẩm quyền và thời điểm hiệu lực.
-2. Disable IdP hoặc chặn xác thực mới.
-3. Thu hồi IdP session, refresh token theo khả năng.
-4. Disable/deprovision tài khoản đích qua SCIM/API.
-5. Gỡ group, role, direct entitlement.
-6. Xử lý phiên local, PAT, API key, SSH key, PAM lease.
-7. Kiểm tra tài khoản dịch vụ do người đó quản lý để **bàn giao owner**, không tự xóa workload.
-8. Đối soát quyền tại các target quan trọng.
-9. Mở incident/exception đối với quyền chưa thể thu hồi trong SLA.
+1. Ingest authoritative Leaver event and effective timestamp.
+2. Disable IdP or block new authentications.
+3. Revoke IdP sessions and refresh tokens as capable.
+4. Disable/deprovision target accounts via SCIM/APIs.
+5. Remove groups, roles, direct entitlements.
+6. Handle local sessions, PATs, API keys, SSH keys, PAM leases.
+7. Check service accounts managed by the user to **transfer ownership**, not blindly delete workloads.
+8. Reconcile access on critical targets.
+9. Open incidents/exceptions for rights unrevoked within SLA.
 
-### 21.2. Ưu tiên thu hồi không phụ thuộc approval cấp quyền
+### 21.2. Prioritize Revocation Without Waiting for Grant Approvals
 
-Đối với Leaver được xác minh, IAM thường có thể thực hiện **sự kiện lifecycle được ủy quyền** mà không đợi chuỗi phê duyệt cấp role thông thường. Dù vậy, vẫn phải kiểm tra **đúng identity, quan hệ và scope**: người có hợp đồng A kết thúc nhưng hợp đồng B còn hiệu lực có thể cần giữ các quyền thuộc B.
+For verified Leavers, IAM can typically execute **authorized lifecycle events** without normal role-grant approval chains. Still verify **exact identity, relationship, and scope**: someone ending Contract A while Contract B remains active may retain B-scoped permissions.
 
-### 21.3. Khi nào được đánh dấu Leaver verified?
+### 21.3. When Is Leaver Marked Verified?
 
-Khi đã có bằng chứng phù hợp theo từng phạm vi kiểm soát. Ví dụ:
+Once appropriate evidence passes per control scope. Example:
 
 - `IdP account disabled: VERIFIED`.
 - `SaaS role removed: VERIFIED`.
 - `PAM session terminated: VERIFIED`.
 - `Legacy SSH key removal: UNVERIFIED`.
 
-Yêu cầu tổng **chưa hoàn tất toàn bộ** nếu đường truy cập quan trọng vẫn `UNVERIFIED`; cần owner, deadline và kiểm soát bù.
+Overall status **is not fully complete** while critical paths remain `UNVERIFIED`; assign an owner, deadline, and compensating controls.
 
-## 22. Request thời hạn ngắn, gia hạn và expiration
+## 22. Short-Lived Requests, Renewals, and Expiration
 
-Một quyền tạm thời cần được theo dõi xuyên suốt **khi cấp lẫn khi thu hồi**.
+Temporary access must be tracked end-to-end across **both granting and revocation**.
 
-### 22.1. Vòng đời quyền có hạn
+### 22.1. Time-Bound Access Lifecycle
 
 ```mermaid
 flowchart LR
     A["Request + approval"] --> B["Scheduled start"]
     B --> C["Grant + verify"]
     C --> D["Active until expiry"]
-    D --> E{"Gia hạn được duyệt?"}
-    E -->|Có trước hạn| F["Reevaluate policy + new expiry"]
+    D --> E{"Renewal approved?"}
+    E -->|Yes pre-expiry| F["Reevaluate policy + new expiry"]
     F --> D
-    E -->|Không| G["Revoke at expiry"]
+    E -->|No| G["Revoke at expiry"]
     G --> H["Readback + revoked verified"]
 ```
 
-### 22.2. Không tự gia hạn
+### 22.2. Do Not Auto-Renew
 
-Nếu người dùng xin kéo dài quyền, quy trình `EXTEND_ACCESS` cần xét:
+If a user requests extending access, `EXTEND_ACCESS` must evaluate:
 
-- Quan hệ công việc còn hiệu lực.
-- Nhu cầu thật và thời gian cần thiết.
-- Tài nguyên/role có đổi không.
-- Người phê duyệt còn thẩm quyền không.
-- SoD, MFA, mức rủi ro hiện hành.
-- Hạn tối đa và chính sách JIT/PAM.
+- Active work relationship.
+- Genuine ongoing need and duration.
+- Whether resource/role changed.
+- Whether approver retains authority.
+- Live SoD, MFA, and risk tier.
+- Maximum duration and JIT/PAM policies.
 
-**Quyền hết hạn mà không có quyết định gia hạn hợp lệ phải được thu hồi theo policy.**
+**Expired rights lacking valid renewal approvals must be revoked per policy.**
 
-### 22.3. Expiry trong request khác expiry ở target
+### 22.3. Request Expiry Differs From Target Expiry
 
-Một trường `expires_at` trong IAM không bảo đảm ứng dụng SaaS có hỗ trợ expiry native. Khi target không hỗ trợ, IAM cần **lập tác vụ revoke**, giám sát và đọc lại kết quả. Nếu timer/job thất bại, vẫn phải phát hiện qua reconciliation.
+An IAM `expires_at` field does not guarantee the SaaS app supports native expiry. Where absent, IAM must **schedule revocation tasks**, monitor, and read back results. If timers/jobs fail, reconciliation must still catch them.
 
-## 23. Request đặc quyền và emergency access
+## 23. Privileged Requests and Emergency Access
 
-Yêu cầu `production_admin` hoặc `database_owner` có thể cần:
+Requests for `production_admin` or `database_owner` may need:
 
-- Approval nhiều bên theo SoD.
-- Step-up MFA hoặc xác thực phishing-resistant.
-- PAM/JIT thay vì standing privilege.
-- Ticket/mục đích sửa lỗi và phạm vi host/DB.
-- TTL ngắn, session brokering/recording theo chính sách.
-- Cảnh báo và hậu kiểm.
-- Tracking tới **khi quyền/credential/phiên mất hiệu lực**.
+- Multi-party approvals per SoD.
+- Step-up MFA or phishing-resistant auth.
+- PAM/JIT instead of standing privilege.
+- Fix ticket/purpose and host/DB scope.
+- Short TTL and session brokering/recording per policy.
+- Alerting and post-review.
+- Tracking until **permissions/credentials/sessions cease**.
 
-### 23.1. Mốc tracking cho PAM
+### 23.1. PAM Tracking Milestones
 
-| Mốc | Diễn giải |
+| Milestone | Explanation |
 |---|---|
-| `ELIGIBILITY_APPROVED` | Người dùng đủ điều kiện xin quyền, chưa active |
-| `CHECKOUT_REQUESTED` | Đã xin phiên/credential |
-| `ACTIVATED` | Privilege thực sự được kích hoạt |
-| `SESSION_OPENED` | Phiên truy cập bắt đầu |
-| `SESSION_CLOSED` | Broker báo phiên kết thúc |
-| `CREDENTIAL_ROTATED` | Secret đã được đổi ở đích theo cơ chế |
-| `PRIVILEGE_REVOKED_VERIFIED` | Quyền thực tế đã bị gỡ hoặc hết hiệu lực được kiểm tra |
+| `ELIGIBILITY_APPROVED` | User eligible to request privilege, not yet active |
+| `CHECKOUT_REQUESTED` | Session/credential requested |
+| `ACTIVATED` | Privilege actually activated |
+| `SESSION_OPENED` | Access session began |
+| `SESSION_CLOSED` | Broker reported session ended |
+| `CREDENTIAL_ROTATED` | Secret rotated at target per mechanism |
+| `PRIVILEGE_REVOKED_VERIFIED` | Actual permissions verified removed or expired |
 
-**Session closed không tự động nghĩa credential tĩnh từng bị tiết lộ đã mất hiệu lực.** Cần rotation/target revocation khi thích hợp.
+**Session closure does not automatically invalidate previously disclosed static credentials.** Rotate or revoke at the target where appropriate.
 
-### 23.2. Break-glass
+### 23.2. Break-Glass
 
-Emergency access phải dùng đường **được quản trị trước**, có giới hạn, audit, cảnh báo và review sau sự cố. Không biến việc “đang gấp” thành **auto-approve mọi quyền admin** hoặc bỏ điều kiện nhận dạng subject.
+Emergency access must use **pre-governed channels** with limits, auditing, alerts, and post-incident reviews. Never turn "urgent" into **auto-approving all admin rights** or skipping subject verification.
 
-## 24. Hủy request, thay đổi request và superseded job
+## 24. Canceling Requests, Request Edits, and Superseded Jobs
 
-Người gửi có thể muốn hủy hoặc sửa request khi nó đang ở các giai đoạn khác nhau.
+Senders may want to cancel or edit requests across stages.
 
-| Giai đoạn | Hành vi cần xem xét |
+| Stage | Behavior to Address |
 |---|---|
-| `DRAFT` | Có thể sửa/hủy theo quyền người tạo |
-| `APPROVAL_PENDING` | Hủy có thể chấm dứt approval chưa hoàn tất |
-| `APPROVED/SCHEDULED` | Hủy phải chặn job grant đã lên lịch |
-| `FULFILLING` | Có thể đã cấp một phần; cần kiểm tra và tạo revoke bù |
-| `FULFILLED_VERIFIED` | Không chỉ đặt ticket CANCELLED; cần request thu hồi |
-| `REVOKING` | Không được bỏ dở thu hồi do người dùng bấm “Cancel” trái policy |
+| `DRAFT` | Editable/cancelable per creator permissions |
+| `APPROVAL_PENDING` | Cancellation terminates unfinished approvals |
+| `APPROVED`/`SCHEDULED` | Cancellation must block scheduled grant jobs |
+| `FULFILLING` | May have partially landed; inspect and spawn compensating revoke |
+| `FULFILLED_VERIFIED` | Do not merely flip ticket to `CANCELLED`; needs revocation request |
+| `REVOKING` | Never abort revocation just because a user clicks "Cancel" against policy |
 
-### 24.1. Hủy request khác hoàn tác quyền
+### 24.1. Canceling Requests Differs From Reversing Access
 
-Nếu người dùng hủy sau khi SCIM đã thêm group, hệ thống phải xác định **căn cứ quyền còn tồn tại hay không**. Nếu quyền không còn lý do hợp lệ, tạo task revoke và verify. Nếu quyền thuộc request khác vẫn hợp lệ, không tự xóa nhầm.
+If a user cancels after SCIM added a group, determine **whether any basis remains**. If none, spawn and verify a revoke task. If another valid request backs the role, do not delete it mistakenly.
 
-### 24.2. Versioning thay đổi nội dung
+### 24.2. Versioning Content Edits
 
-Nếu requester đổi entitlement từ viewer sang admin:
+If a requester changes an entitlement from `viewer` to `admin`:
 
-- Tăng `request_version`.
-- Ghi lịch sử những field đã thay đổi.
-- Invalidate approval cũ không còn phù hợp.
-- Chạy lại validation/SoD.
-- Hủy task grant của version cũ nếu chưa thực thi.
-- Không coi một request mới là đã được approval dựa trên ID cũ.
+- Increment `request_version`.
+- Log changed fields.
+- Invalidate stale approvals.
+- Re-run validation/SoD.
+- Cancel old-version grant tasks if unexecuted.
+- Never treat a new request as approved via an old ID.
 
-## 25. Retry, idempotency và event đến sai thứ tự
+## 25. Retries, Idempotency, and Out-of-Order Events
 
-Hệ thống IAM gồm nhiều queue và API nên có thể gặp **timeout, duplicate event và event out-of-order**.
+IAM relies on multiple queues and APIs prone to **timeouts, duplicate events, and out-of-order delivery**.
 
-### 25.1. Ví dụ stale grant sau Leaver
+### 25.1. Example: Stale Grant After Leaver
 
 ```mermaid
 sequenceDiagram
@@ -804,26 +804,26 @@ sequenceDiagram
     IAM->>IAM: VERIFIED or escalation
 ```
 
-### 25.2. Retry an toàn cần gì?
+### 25.2. Requirements for Safe Retries
 
-1. **Idempotency key** xác định cùng một task, tránh gửi lặp không cần.
-2. **Source version** để nhận ra sự kiện cũ.
-3. **Policy version và desired state hiện hành** để quyết định có còn được thực thi không.
-4. **Readback trước retry** khi timeout không rõ request đã áp dụng hay chưa.
-5. Backoff có jitter, giới hạn lần thử và thời hạn.
-6. Quản lý trạng thái `RETRY_PENDING`, `FAILED`, `SUPERSEDED`.
-7. Không cấp lại quyền sau Leaver chỉ vì một task cũ còn trong queue.
-8. Audit cho lần thử và kết quả, không chứa credential.
+1. **Idempotency key** identifying the exact task, avoiding redundant sends.
+2. **Source version** detecting stale events.
+3. **Policy version and live desired state** deciding if execution remains allowed.
+4. **Readback before retry** when timeouts leave outcomes uncertain.
+5. Jittered backoff, attempt limits, and deadlines.
+6. Explicit `RETRY_PENDING`, `FAILED`, `SUPERSEDED` states.
+7. Never re-grant post-Leaver simply because an old task sat in a queue.
+8. Credential-free auditing of attempts and outcomes.
 
-### 25.3. Phân biệt retry kỹ thuật và mở lại phê duyệt
+### 25.3. Technical Retries vs. Re-Opening Approvals
 
-Một retry API cho **request đã được duyệt còn hợp lệ** có thể không cần người dùng gửi lại đơn. Nhưng nếu scope/role/beneficiary đã thay đổi, phải **đánh giá lại** theo chính sách, không giả định approval cũ vẫn có giá trị.
+An API retry for a **still-valid approved request** may not require user resubmission. Yet if scope/role/beneficiary changed, **re-evaluate** per policy rather than assuming old approvals hold.
 
-## 26. Event log và trạng thái tổng hợp
+## 26. Event Logs and Derived Aggregate State
 
-Trong các hệ thống lớn, có thể sử dụng **event log có kiểm soát** để lưu mọi chuyển trạng thái rồi tính **current state** từ lịch sử.
+Large systems may use **governed event logs** recording every state transition and deriving **current state** from history.
 
-Ví dụ chuỗi sự kiện:
+Example event stream:
 
 ```text
 2026-11-23T02:15Z REQUEST_SUBMITTED
@@ -838,34 +838,34 @@ Ví dụ chuỗi sự kiện:
 2027-01-01T00:01Z REVOCATION_VERIFIED
 ```
 
-### 26.1. Không ghi đè mất lịch sử
+### 26.1. Never Overwrite History
 
-Nếu admin đổi status từ `FAILED` sang `VERIFIED` mà không lưu ai đổi, vì sao và có bằng chứng gì, hệ thống **không đủ khả năng kiểm toán**. Nên ghi event/state transition có:
+If an admin flips `FAILED` to `VERIFIED` without recording who, why, and what evidence, the system **lacks auditability**. Log event/state transitions with:
 
-- Actor hoặc service identity.
-- Transition trước/sau.
-- Timestamp và correlation ID.
+- Actor or service identity.
+- Before/after transition.
+- Timestamp and correlation ID.
 - Policy/source version.
-- Lý do hoặc error code đã redacted.
-- Tham chiếu đến evidence và approval.
+- Reason or redacted error code.
+- References to evidence and approvals.
 
-### 26.2. Event log phải chống chỉnh sửa trái phép
+### 26.2. Protect Event Logs Against Tampering
 
-Tùy yêu cầu kiểm toán, có thể dùng append-only storage, quyền tách biệt, retention và khả năng phát hiện sửa đổi. Không cần khẳng định một event store cụ thể là “bất biến tuyệt đối”; trọng tâm là **bảo vệ integrity, truy vết lịch sử và khôi phục đúng trạng thái**.
+Per audit requirements, use append-only storage, segregated permissions, retention, and tamper detection. No need to claim any store is "mathematically immutable"; the core focus is **protecting integrity, historical traceability, and accurate state recovery**.
 
-## 27. Concurrency: hai người cùng sửa request
+## 27. Concurrency: Two Actors Modifying One Request
 
-Có thể xảy ra:
+Possible races:
 
-- Manager phê duyệt ngay khi requester hủy.
-- Data owner từ chối trong khi admin đang override.
-- Leaver đến đúng lúc worker chuẩn bị grant.
-- Hai connector cùng thêm/gỡ một group.
-- Một request extension đến khi revoke job vừa bắt đầu.
+- Manager approves just as requester cancels.
+- Data owner denies while admin overrides.
+- Leaver arrives just as worker provisions.
+- Two connectors simultaneously add/remove a group.
+- Extension request lands as revocation job starts.
 
-### 27.1. Optimistic concurrency
+### 27.1. Optimistic Concurrency
 
-Một request có thể có `request_version` hoặc revision number. Khi xử lý transition, chỉ chấp nhận cập nhật nếu version còn như đã đọc.
+Use `request_version` or revision numbers. Apply transitions only if the version matches what was read.
 
 ```text
 transition(requestId, expectedVersion, nextState):
@@ -883,38 +883,38 @@ transition(requestId, expectedVersion, nextState):
     saveStateAndOutboxAtomically(current, nextState)
 ```
 
-Đây là **mã giả**. Hệ thống thật cần transaction boundary, xử lý event publication, uniqueness và chống double-fulfillment.
+This is **pseudocode**. Production systems need transaction boundaries, event publication handling, uniqueness, and double-fulfillment guards.
 
-### 27.2. Transactional outbox
+### 27.2. Transactional Outbox
 
-Nếu database ghi request `APPROVED` nhưng publish event cấp quyền thất bại, workflow có thể đứng yên. **Transactional outbox** là một phương án lưu state change và outbox event trong cùng transaction, rồi publisher gửi event có retry, nhằm giảm mất đồng bộ.
+If the DB saves `APPROVED` yet publishing the provisioning event fails, the workflow stalls. A **transactional outbox** commits state changes and outbox events in one transaction, with a publisher retrying dispatch to reduce desynchronization.
 
-Outbox **không tạo exactly-once end-to-end** với SCIM/SaaS. Connector vẫn phải xử lý duplicate và idempotency.
+Outboxes **do not yield end-to-end exactly-once** with SCIM/SaaS. Connectors still require deduplication and idempotency.
 
-## 28. Eventual consistency và trạng thái không rõ
+## 28. Eventual Consistency and Unknown States
 
-Một target có thể cập nhật bất đồng bộ, IdP đồng bộ group chậm, hoặc API trả timeout sau khi đã áp lệnh.
+Targets may update asynchronously, IdPs may lag syncing groups, or APIs may time out after applying changes.
 
-### 28.1. Trạng thái UNKNOWN không phải FAILED
+### 28.1. UNKNOWN Is Not FAILED
 
-- `UNKNOWN`: chưa biết kết quả tại đích.
-- `FAILED`: đã có bằng chứng thao tác không thể áp dụng hoặc trạng thái sai.
-- `APPLIED`: đích báo áp dụng.
-- `VERIFIED`: có readback/bằng chứng phù hợp.
+- `UNKNOWN`: target outcome unconfirmed.
+- `FAILED`: evidence confirms operation failed or state is wrong.
+- `APPLIED`: target reported application.
+- `VERIFIED`: readback/evidence satisfies criteria.
 
-**Không lập tức retry vô hạn sau UNKNOWN**, vì có thể làm trùng grant hoặc tạo nhiều credential/token. Cần đọc lại và kiểm tra target ID.
+**Never retry infinitely right after `UNKNOWN`**, which can duplicate grants or mint extra credentials/tokens. Read back and verify target IDs.
 
-### 28.2. Đặt khoảng chờ theo năng lực đích
+### 28.2. Tune Polling to Target Capabilities
 
-Nếu SCIM provider cập nhật role sau một độ trễ, IAM có thể **poll readback với backoff và deadline** theo SLA. Không quy định cố định “chờ 5 giây là VERIFIED” nếu chưa có bằng chứng.
+If a SCIM provider propagates roles with lag, IAM can **poll readback with backoff and deadline** per SLA. Never hardcode "wait 5 seconds then mark `VERIFIED`" without evidence.
 
-### 28.3. Readback không làm ảnh hưởng production
+### 28.3. Readback Must Not Disrupt Production
 
-Không nên thử quyền `invoice:approve` bằng cách thực hiện **phê duyệt một hóa đơn thật**. Có thể dùng API readback entitlement, môi trường kiểm thử hoặc kiểm tra quyền dạng không gây side effect nếu target hỗ trợ. Đối với action nguy hiểm, test theo quy trình an toàn đã duyệt.
+Never test `invoice:approve` by **approving a live invoice**. Use entitlement readback APIs, test environments, or non-mutating permission checks if supported. For hazardous actions, follow approved safe test procedures.
 
-## 29. Reconciliation: từ request đến quyền hiệu lực
+## 29. Reconciliation: From Request to Effective Access
 
-Reconciliation so sánh **desired access** với **observed access** theo nguồn và policy.
+Reconciliation compares **desired access** against **observed access** per sources and policies.
 
 ```text
 Desired:
@@ -931,63 +931,63 @@ Result:
   open security remediation
 ```
 
-### 29.1. Không chỉ kiểm tra request của mình
+### 29.1. Inspect Beyond Requested Items
 
-Một người có thể có quyền ngoài request do:
+A user can gain out-of-band permissions via:
 
-- Direct grant tại SaaS.
-- Nested group.
-- Role còn sót sau Mover.
-- Tài khoản guest ở tenant khác.
-- PAT hoặc API key.
-- Credential đặc quyền trong vault.
-- Mapping RBAC/ABAC từ nhóm động.
+- Direct SaaS grants.
+- Nested groups.
+- Leftover roles post-Mover.
+- Guest accounts in other tenants.
+- PATs or API keys.
+- Vault privileged credentials.
+- Dynamic-group RBAC/ABAC mappings.
 
-Reconciliation nên phát hiện **quyền thực tế không có căn cứ** cả khi không có request mới nào được gửi.
+Reconciliation should detect **unjustified effective access** even when no new requests were submitted.
 
-### 29.2. Thu hồi không được xóa quyền còn căn cứ khác
+### 29.2. Revocation Must Preserve Valid Overlapping Access
 
-Nếu Linh có `project-p1-viewer` từ **hai assignment hợp lệ**, hết hạn một request không nhất thiết đồng nghĩa phải gỡ toàn bộ role. IAM cần đánh giá **toàn bộ nguồn quyền hiện hành**, nhất là khi entitlement được hợp nhất thành một membership.
+If Linh holds `project-p1-viewer` from **two valid assignments**, expiring one request does not automatically require stripping the whole role. Evaluate **all active grant sources**, especially when entitlements merge into one membership.
 
-## 30. Theo dõi trạng thái tài khoản và session ngoài request
+## 30. Tracking Account and Session State Beyond the Request
 
-**Theo dõi request cấp role** không chỉ là kiểm tra một group. Quyền sử dụng ứng dụng còn chịu ảnh hưởng:
+**Tracking role requests** goes beyond checking one group. Usable access also depends on:
 
-| Thành phần | Có thể ảnh hưởng thế nào |
+| Component | Potential Impact |
 |---|---|
-| **IdP session** | Người dùng đã xác thực, có thể đăng nhập SSO không hỏi lại |
-| **Application session** | Cookie/session local có thời hạn riêng |
-| **OIDC access/refresh token** | Có thể gọi API hoặc gia hạn token theo policy |
-| **SAML assertion** | Đã dùng để thiết lập phiên tại SP |
-| **RBAC local role** | Có thể còn dù group IdP đã gỡ |
-| **ABAC attributes** | Thuộc tính dự án/tenant có thể chậm cập nhật |
-| **PAM lease** | Đặc quyền tạm thời có thời hạn và cơ chế thu hồi riêng |
-| **API key/PAT** | Có thể không phụ thuộc phiên SSO |
-| **SSH key** | Có thể còn trên host sau khi account IdP khóa |
+| **IdP session** | User already authenticated; can SSO without re-prompting |
+| **Application session** | Local cookie/session with independent lifetime |
+| **OIDC access/refresh token** | Can call APIs or refresh tokens per policy |
+| **SAML assertion** | Already consumed to establish SP session |
+| **RBAC local role** | May persist after IdP group removal |
+| **ABAC attributes** | Project/tenant attributes may lag updating |
+| **PAM lease** | Temporary privilege with dedicated duration and revocation |
+| **API key/PAT** | Independent of SSO sessions |
+| **SSH key** | May remain on hosts after IdP account lock |
 
-**Disable IdP không tự động hủy mọi application session**, và SCIM PATCH không phải giao thức thu hồi token. Với Leaver hoặc quyền nhạy cảm, phải theo dõi **đúng loại credential và phạm vi revocation**.
+**Disabling IdP does not automatically kill all app sessions**, and SCIM PATCH is not a token revocation protocol. For Leavers or sensitive access, track **the exact credential type and revocation scope**.
 
-## 31. Audit trail và bằng chứng để truy vết
+## 31. Audit Trail and Traceability Evidence
 
-Một request hoàn chỉnh nên cho phép kiểm toán đi từ **lý do nghiệp vụ → policy/approval → tác vụ → trạng thái đích → thời điểm thu hồi**.
+A complete request lets auditors trace **business rationale → policy/approvals → execution tasks → target state → revocation time**.
 
-### 31.1. Metadata audit gợi ý
+### 31.1. Suggested Audit Metadata
 
-| Trường | Tác dụng |
+| Field | Purpose |
 |---|---|
-| `request_id`, `item_id`, `task_id` | Liên kết request đến thao tác kỹ thuật |
-| `actor_id`, `beneficiary_id` | Ai quyết định/được cấp |
-| `target_system`, `target_account_id` | Tài khoản và đích |
-| `entitlement_id`, `resource_scope` | Quyền và phạm vi |
-| `event_type`, `from_state`, `to_state` | Chuyển trạng thái |
-| `event_time`, `effective_at`, `expires_at` | Mốc nghiệp vụ và kỹ thuật |
-| `policy_version`, `source_version` | Căn cứ quyết định |
-| `approval_id`, `approver_id` | Bằng chứng approval |
-| `connector_operation_id` | Liên kết thao tác tới API/queue |
-| `verification_ref`, `verified_at` | Readback và phạm vi kiểm chứng |
-| `error_code`, `exception_owner` | Theo dõi lỗi và người chịu trách nhiệm |
+| `request_id`, `item_id`, `task_id` | Links request to technical operations |
+| `actor_id`, `beneficiary_id` | Who decided / who received |
+| `target_system`, `target_account_id` | Target system and account |
+| `entitlement_id`, `resource_scope` | Permission and scope |
+| `event_type`, `from_state`, `to_state` | State transition |
+| `event_time`, `effective_at`, `expires_at` | Business and technical timestamps |
+| `policy_version`, `source_version` | Decision basis |
+| `approval_id`, `approver_id` | Approval evidence |
+| `connector_operation_id` | Links operation to API/queue |
+| `verification_ref`, `verified_at` | Readback and verification scope |
+| `error_code`, `exception_owner` | Error and owner tracking |
 
-### 31.2. Ví dụ audit event
+### 31.2. Example Audit Event
 
 ```json
 {
@@ -1011,74 +1011,74 @@ Một request hoàn chỉnh nên cho phép kiểm toán đi từ **lý do nghi�
 }
 ```
 
-Không lưu full request headers có bearer token, session cookie hoặc dữ liệu nhạy cảm vào audit; chỉ lưu metadata/đối tượng tham chiếu đúng mục đích.
+Never store full request headers carrying bearer tokens, session cookies, or sensitive data in audit logs; log only purpose-bound metadata/reference IDs.
 
-## 32. Dashboard theo dõi request
+## 32. Request Tracking Dashboards
 
-Một dashboard nên phục vụ **hai nhóm người dùng** khác nhau: người xin quyền và đội vận hành.
+Dashboards should serve **two distinct audiences**: requesters and operations teams.
 
-### 32.1. Dashboard self-service
+### 32.1. Self-Service Dashboard
 
-Hiển thị theo quyền người xem:
+Display per viewer permissions:
 
-- ID yêu cầu và mô tả quyền.
-- Trạng thái dễ hiểu: chờ duyệt, đang thực hiện, cần bổ sung, thành công, có lỗi.
-- Người/cấp phê duyệt hiện tại **trong phạm vi được phép hiển thị**.
-- Mốc nộp, mốc dự kiến và ngày hết hạn.
-- Hành động hợp lệ: bổ sung thông tin, hủy yêu cầu chưa cấp, xin gia hạn.
-- Kết quả theo từng target nếu một request có nhiều đích.
+- Request ID and access description.
+- Clear status: awaiting approval, in progress, needs info, succeeded, errored.
+- Current approver/tier **within permitted visibility**.
+- Submission, expected, and expiration timestamps.
+- Valid actions: supply info, cancel unprovisioned request, request renewal.
+- Per-target outcomes for multi-target requests.
 
-### 32.2. Dashboard vận hành IAM
+### 32.2. IAM Operations Dashboard
 
-Có thể thêm:
+Can also surface:
 
-- Hàng đợi theo trạng thái và target.
-- SLA sắp quá hạn/quá hạn.
-- Error code và retry count theo connector.
-- Request `APPROVED` nhưng `NOT_PROVISIONED`.
-- Task `APPLIED` nhưng `UNVERIFIED`.
-- Quyền đã hết hạn nhưng chưa `REVOKED_VERIFIED`.
-- Leaver có bất kỳ target `ACTIVE/UNKNOWN` nào.
-- Approval delegation không hợp lệ hoặc SoD conflict.
-- Version drift giữa nguồn HRIS/IGA và hệ thống đích.
+- Queues by status and target.
+- Approaching/breached SLAs.
+- Error codes and retry counts per connector.
+- Requests `APPROVED` yet `NOT_PROVISIONED`.
+- Tasks `APPLIED` yet `UNVERIFIED`.
+- Expired rights not yet `REVOKED_VERIFIED`.
+- Leavers with any target `ACTIVE`/`UNKNOWN`.
+- Invalid approval delegations or SoD conflicts.
+- Version drift between HRIS/IGA sources and target systems.
 
-**Không hiển thị secret, token hoặc thông tin nhạy cảm chỉ vì người dùng có quyền xem dashboard**.
+**Never expose secrets, tokens, or sensitive HR info merely because a user can view a dashboard.**
 
-### 32.3. Các bộ lọc hữu ích
+### 32.3. Useful Filters
 
-`status`, `request_type`, `owner`, `target_system`, `tenant`, `risk_tier`, `overdue`, `expires_soon`, `JML_event_type` và `verification_status`.
+`status`, `request_type`, `owner`, `target_system`, `tenant`, `risk_tier`, `overdue`, `expires_soon`, `JML_event_type`, and `verification_status`.
 
-## 33. KPI và SLO nên đo
+## 33. KPIs and SLOs to Measure
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Submission-to-decision time** | Thời gian từ gửi yêu cầu tới quyết định duyệt/từ chối |
-| **Decision-to-provision time** | Thời gian từ approval đến target áp dụng |
-| **Provision-to-verify time** | Thời gian chờ bằng chứng readback |
-| **End-to-end fulfillment time** | Từ submit đến cấp quyền được xác minh |
-| **Approval backlog** | Số request chờ approver theo thời gian |
-| **SLA breach rate** | Tỷ lệ quá hạn theo loại request/rủi ro |
-| **Partial failure count** | Số request nhiều target chưa hoàn tất |
-| **Connector retry rate** | Mức độ lỗi kỹ thuật/tải của connector |
-| **Unverified entitlement count** | Số quyền đã báo áp dụng nhưng thiếu bằng chứng |
-| **Expiry revocation lag** | Độ trễ thu hồi sau ngày hết hạn |
-| **Leaver residual-access age** | Thời gian quyền có thể còn tồn tại sau Leaver |
-| **Reopened/superseded requests** | Yêu cầu cũ bị thay bởi trạng thái mới |
-| **SoD denial rate** | Số yêu cầu bị chặn do xung đột |
-| **Exception age** | Thời gian ngoại lệ còn chưa được xử lý |
-| **User notification timeliness** | Mức độ kịp thời của thông tin tiến độ |
+| **Submission-to-decision time** | Time from submit to approve/reject decision |
+| **Decision-to-provision time** | Time from approval to target application |
+| **Provision-to-verify time** | Wait time for readback evidence |
+| **End-to-end fulfillment time** | Submit to verified access |
+| **Approval backlog** | Requests waiting on approvers over time |
+| **SLA breach rate** | Overdue percentage by request type/risk |
+| **Partial failure count** | Unfinished multi-target requests |
+| **Connector retry rate** | Technical error/load frequency on connectors |
+| **Unverified entitlement count** | Applied rights lacking verification evidence |
+| **Expiry revocation lag** | Revocation delay past expiration date |
+| **Leaver residual-access age** | How long access could persist post-Leaver |
+| **Reopened/superseded requests** | Old requests superseded by newer states |
+| **SoD denial rate** | Requests blocked due to conflicts |
+| **Exception age** | Time unresolved exceptions stay open |
+| **User notification timeliness** | Timeliness of progress updates |
 
-### 33.1. Không tối ưu sai mục tiêu
+### 33.1. Do Not Optimize the Wrong Goal
 
-Rút ngắn thời gian phê duyệt bằng cách **auto-approve quyền đặc quyền** có thể làm KPI đẹp nhưng tăng rủi ro. Tương tự, đánh dấu `DONE` ngay sau HTTP 200 giúp fulfillment time giảm trên dashboard nhưng làm mất khả năng theo dõi quyền tồn dư.
+Shortening approval times by **auto-approving privileged rights** inflates KPIs while raising risk. Likewise, flipping to `DONE` right after HTTP 200 lowers dashboard fulfillment times while blinding residual-access tracking.
 
-SLO cần ưu tiên **quyền đúng, thu hồi đúng hạn và bằng chứng đáng tin** hơn số lượng ticket đóng.
+SLOs must prioritize **accurate permissions, timely revocation, and reliable evidence** over raw closed-ticket volume.
 
-## 34. API và event model để tra cứu trạng thái
+## 34. API and Event Model for Querying Status
 
-Trong một nền tảng tích hợp, UI thường dùng API để truy vấn request. Ví dụ sau là **hợp đồng minh họa**, không phải endpoint chuẩn SCIM hay một API sản phẩm cụ thể.
+In integrated platforms, UIs query requests via APIs. The example below is an **illustrative contract**, not a standard SCIM endpoint or specific vendor API.
 
-### 34.1. Tra cứu request
+### 34.1. Querying a Request
 
 ```http
 GET /api/access-requests/AR-2026-01042 HTTP/1.1
@@ -1087,7 +1087,7 @@ Authorization: Bearer <redacted-token>
 Accept: application/json
 ```
 
-Phản hồi có thể là:
+Possible response:
 
 ```json
 {
@@ -1115,21 +1115,21 @@ Phản hồi có thể là:
 }
 ```
 
-### 34.2. Event webhook
+### 34.2. Webhook Events
 
-Hệ thống có thể phát một event `ACCESS_REQUEST_STATUS_CHANGED` để thông báo UI hoặc service khác. Event nên mang:
+Systems can emit `ACCESS_REQUEST_STATUS_CHANGED` events to notify UIs or downstream services, carrying:
 
-- `event_id` ổn định để consumer xử lý lặp.
-- `request_id`, `item_id` và `request_version`.
+- Stable `event_id` for consumer idempotency.
+- `request_id`, `item_id`, and `request_version`.
 - `from_state`, `to_state`, `occurred_at`.
-- `correlation_id` và metadata tối thiểu.
-- Chữ ký/xác thực nguồn, cơ chế replay protection theo thiết kế.
+- `correlation_id` and minimal metadata.
+- Signatures/source auth and replay protection per design.
 
-**Không cho webhook tự trở thành nguồn phê duyệt hoặc cấp quyền** nếu chưa xác minh nguồn, signature, event ordering và policy. Consumer phải kiểm tra version, không chấp nhận event cũ ghi đè state mới.
+**Never let webhooks act as approval or granting authorities** without verified sources, signatures, ordering, and policy checks. Consumers must check versions and reject stale events overwriting newer states.
 
-## 35. Mã giả bộ điều phối theo dõi fulfillment
+## 35. Fulfillment Tracking Orchestrator Pseudocode
 
-Một cách suy nghĩ là mỗi task có target ID, desired state và nguồn có thẩm quyền.
+One way to model this is giving each task a target ID, desired state, and authoritative source.
 
 ```text
 function processAccessTask(taskId):
@@ -1172,160 +1172,160 @@ function processAccessTask(taskId):
     audit(task)
 ```
 
-Đây là **mã giả giải thích nguyên tắc**, không phải code sẵn có để triển khai. Với `REVOKE` trong quy trình Leaver, cần ưu tiên chính sách an toàn và không để một nhiệm vụ thu hồi bị bỏ qua chỉ vì một phép tính desired state thiếu nguồn.
+This is **conceptual pseudocode**, not production-ready code. For `REVOKE` in Leaver flows, prioritize fail-safe policies so revocation tasks are never skipped merely because desired-state calculation lacked a source.
 
-### 35.1. Những điều cần thêm khi triển khai thật
+### 35.1. Additions Needed for Production
 
-- Authorization của requester/approver/connector ở từng API.
-- Transaction, optimistic concurrency và transactional outbox.
-- Idempotency theo request item/target/operation/version.
-- Retry/backoff, rate limit và dead-letter queue.
-- Phân loại lỗi vĩnh viễn/tạm thời/không rõ kết quả.
-- Bảo vệ chống duplicate event và stale grant.
-- Quy tắc tổng hợp trạng thái theo nhiều task.
-- Giám sát, audit và privacy phù hợp.
+- Per-API authorization for requesters/approvers/connectors.
+- Transactions, optimistic concurrency, and transactional outboxes.
+- Idempotency keyed by request item/target/operation/version.
+- Retries/backoff, rate limiting, and dead-letter queues.
+- Classification of permanent, transient, and ambiguous errors.
+- Guards against duplicate events and stale grants.
+- Multi-task status aggregation rules.
+- Appropriate monitoring, auditing, and privacy controls.
 
-## 36. Ví dụ xuyên suốt: cấp quyền P1, chuyển dự án và nghỉ việc
+## 36. End-to-End Walkthrough: Granting P1, Project Transfer, and Resignation
 
-Giả sử **Linh** có `identity_id=I-1042`, đang làm ở dự án P1; công ty dùng HRIS, IAM/IGA, IdP/SSO, SCIM và ReportCenter.
+Suppose **Linh** holds `identity_id=I-1042`, works on Project P1, and the company runs HRIS, IAM/IGA, IdP/SSO, SCIM, and ReportCenter.
 
-### 36.1. Gửi request
+### 36.1. Submitting the Request
 
-Quản lý gửi `AR-2026-01042` xin role `project-p1-viewer` cho Linh, có hiệu lực ngày 01/12 và hết hạn 01/01. Portal ghi request, beneficiary, người gửi, scope, lý do và thời điểm.
+Her manager submits `AR-2026-01042` requesting `project-p1-viewer` for Linh, effective Dec 1 and expiring Jan 1. Portal records request, beneficiary, requester, scope, justification, and timestamps.
 
 **Tracking:** `SUBMITTED → VALIDATING`.
 
-### 36.2. Phê duyệt
+### 36.2. Approval
 
-Workflow kiểm tra Linh còn quan hệ hợp lệ, role có trong catalogue và không xung đột SoD. Manager và data owner duyệt.
+Workflow checks Linh's active relationship, catalog role, and zero SoD conflict. Manager and data owner approve.
 
-**Tracking:** approval steps `APPROVED`, overall `SCHEDULED` vì chưa tới ngày hiệu lực.
+**Tracking:** approval steps `APPROVED`, overall `SCHEDULED` since effective date has not arrived.
 
-### 36.3. Cấp quyền
+### 36.3. Provisioning
 
-Đúng ngày hiệu lực, IAM gửi SCIM PATCH thêm `target-user-1042` vào Group P1. Target xác nhận; reconciliation đọc lại role.
+On the effective date, IAM sends SCIM PATCH adding `target-user-1042` to Group P1. Target confirms; reconciliation reads back the role.
 
-**Tracking:** `FULFILLING → VERIFYING → FULFILLED_VERIFIED`. Linh nhận thông báo quyền P1 đã sẵn sàng, gồm ngày hết hạn.
+**Tracking:** `FULFILLING → VERIFYING → FULFILLED_VERIFIED`. Linh receives notification that P1 access is ready, including its expiration date.
 
 ### 36.4. Mover
 
-Đến giữa tháng, HRIS báo Linh chuyển sang P2. IAM tính quyền mới và thấy role P1 không còn căn cứ; tạo task revoke P1 và grant P2. API của Wiki P2 timeout sau khi có thể đã áp dụng.
+Mid-month, HRIS reports Linh moved to P2. IAM recomputes access and finds P1 no longer justified; creates P1 revoke and P2 grant tasks. P2 Wiki API times out after possibly applying.
 
-**Tracking:** P1 `REVOKED_VERIFIED`, P2 ReportCenter `VERIFIED`, Wiki `UNKNOWN/RETRY_PENDING`. Mover vẫn **PARTIAL_FAILURE** đến khi kiểm tra xong.
+**Tracking:** P1 `REVOKED_VERIFIED`, P2 ReportCenter `VERIFIED`, Wiki `UNKNOWN`/`RETRY_PENDING`. Mover stays **`PARTIAL_FAILURE`** until verified.
 
 ### 36.5. Leaver
 
-Linh nghỉ việc trước ngày quyền P2 hết hạn. IAM nhận Leaver, disable IdP, thu hồi các entitlement P2, xử lý token/phiên. Một SaaS legacy không có readback cho API key của Linh.
+Linh resigns before P2 expires. IAM ingests Leaver, disables IdP, revokes P2 entitlements, and handles tokens/sessions. A legacy SaaS app lacks readback for Linh's API key.
 
-**Tracking:** phần IdP và SCIM `VERIFIED`; API key legacy `UNVERIFIED`, mở exception có owner và SLA. Không báo offboarding đã xác minh hoàn toàn.
+**Tracking:** IdP and SCIM `VERIFIED`; legacy API key `UNVERIFIED`, opening an owned exception with SLA. Offboarding is not reported fully verified.
 
-### 36.6. Bài học
+### 36.6. Lesson
 
-Một request có thể đi qua **nhiều sự kiện nghiệp vụ và nhiều ứng dụng**. Nếu chỉ lưu trạng thái cuối `DONE`, không thể giải thích vì sao Linh có quyền P1, khi nào chuyển P2, ai duyệt, task nào lỗi và liệu quyền đã thật sự được thu hồi sau Leaver.
+A single request spans **multiple business events and applications**. Storing only final status `DONE` cannot explain why Linh held P1, when she moved to P2, who approved, which task failed, or whether access truly ceased post-Leaver.
 
-## 37. Các tình huống kiểm thử quan trọng
+## 37. Critical Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Requester xin quyền cho người khác | Lưu đúng requester và beneficiary, áp policy ủy quyền |
-| Yêu cầu thiếu target/entitlement | `NEEDS_INFO` hoặc từ chối theo validation |
-| User không còn active lúc submit | Không cấp quyền |
-| User active lúc approve nhưng Leaver trước grant | Job grant bị chặn/SUPERSEDED |
-| Manager tự xin và tự duyệt role cấm self-approval | SoD từ chối |
-| Data owner từ chối dù manager đã duyệt | Không provision nếu mọi approval bắt buộc chưa đạt |
-| Approver ủy quyền cho người không hợp lệ | Delegation bị từ chối |
-| Quyền đổi từ viewer sang admin sau approval | Approval cũ không còn dùng được |
-| Đến hạn nhưng approver chưa phản hồi | Escalate, **không auto-approve** |
-| Approval thành công nhưng SCIM lỗi | Request không thành FULFILLED_VERIFIED |
-| Một trong ba target timeout | Tách trạng thái target, overall partial |
-| SCIM PATCH thành công nhưng app role chưa có | `VERIFYING/UNVERIFIED` |
-| Không có quyền đọc target để verify | Đánh dấu UNVERIFIED, không đoán |
-| Deep target account mapping trùng email | Không cấp nhầm, yêu cầu đối chiếu ID |
-| Request có ngày hiệu lực tương lai | SCHEDULED, không cấp sớm |
-| Request tạm hết hạn | Tự tạo revoke task và verify |
-| Gia hạn không có approval hợp lệ | Không kéo dài quyền |
-| Hủy request trước grant | Hủy job pending và ngăn retry |
-| Hủy sau khi một target đã cấp | Tạo compensation/revoke có kiểm soát |
-| Requester sửa permission khi đang processing | Version/conflict và kiểm tra lại |
-| Queue gửi duplicate event | Idempotency ngăn xử lý lặp sai |
-| Timeout sau grant nhưng target đã cấp | Readback trước retry |
-| Stale Joiner grant chạy sau Leaver | SUPERSEDED, không cấp lại |
-| Mover có hai assignment hợp lệ | Không xóa quyền còn căn cứ |
-| Quyền đến từ nested/direct group | Reconciliation phát hiện effective access |
-| Leaver disable IdP nhưng PAT còn | Không coi revocation đã verified toàn bộ |
-| PAM JIT hết hạn nhưng session còn | Theo dõi terminate và revoke riêng |
-| Worker trả `APPLIED` cho task sai tenant | Verification từ chối |
-| Approver trong email bấm link cũ | Xác thực và kiểm tra request version |
-| Dashboard xem request của người khác không có quyền | Access control chặn |
-| Webhook status lặp/sai thứ tự | Consumer kiểm tra event ID/version |
-| Audit chứa bearer token hoặc mật khẩu | Redaction và kiểm tra bảo mật thất bại |
-| Kiểm thử API nguy hiểm bằng giao dịch thật | Không thực thi; dùng test an toàn |
-| Sự kiện revocation xảy ra đúng khi grant dispatch | Lock/version/recheck ngăn grant trái policy |
-| Connector bị rate limit | Backoff/Retry-After, giữ SLA và trạng thái |
-| Target xử lý async quá deadline | Cảnh báo owner và exception |
-| Reconciliation phát hiện role local ngoài request | Mở remediation theo nguồn quyền |
-| Request đã APPROVED nhưng bị DENY bởi policy mới | Re-evaluate, không ép grant bằng approval cũ |
+| Requester requests access for someone else | Stores exact requester and beneficiary; enforces delegation policy |
+| Request missing target/entitlement | `NEEDS_INFO` or validation denial |
+| User inactive at submission | Zero permissions granted |
+| User active at approval yet Leaver before grant | Grant job blocked/`SUPERSEDED` |
+| Manager self-requests and self-approves prohibited role | SoD rejects |
+| Data owner denies despite manager approval | No provisioning unless all mandatory approvals pass |
+| Approver delegates to ineligible person | Delegation rejected |
+| Permission edited from `viewer` to `admin` post-approval | Old approval invalidated |
+| Overdue with unresponsive approver | Escalates, **never auto-approves** |
+| Approval succeeds yet SCIM errors | Request does not reach `FULFILLED_VERIFIED` |
+| One of three targets times out | Target statuses separated; overall partial |
+| SCIM PATCH succeeds yet app role missing | `VERIFYING`/`UNVERIFIED` |
+| Lacks permission to read target for verification | Marked `UNVERIFIED`, never guessed |
+| Target account mapping matches multiple emails | Never mis-provisions; requires ID reconciliation |
+| Future-dated effective request | `SCHEDULED`, never provisioned early |
+| Temporary request expires | Spawns revocation task and verifies |
+| Renewal lacks valid approval | Access not extended |
+| Cancel request pre-grant | Cancels pending jobs and blocks retries |
+| Cancel after one target landed | Triggers controlled compensation/revocation |
+| Requester edits permission while processing | Version conflict triggers re-evaluation |
+| Queue delivers duplicate event | Idempotency stops erroneous re-processing |
+| Post-grant timeout after target succeeded | Readback before retrying |
+| Stale Joiner grant runs post-Leaver | `SUPERSEDED`, never re-grants |
+| Mover holds two valid assignments | Preserves validly backed access |
+| Access comes from nested/direct group | Reconciliation catches effective access |
+| Leaver disables IdP yet PAT persists | Does not mark revocation fully verified |
+| PAM JIT expires yet session stays open | Tracked for separate termination and revocation |
+| Worker returns `APPLIED` for wrong tenant | Verification rejects |
+| Approver clicks stale email link | Authenticated and checked against request version |
+| Dashboard queries unauthorized user's request | Blocked by access control |
+| Duplicate/out-of-order status webhooks | Consumer validates event ID/version |
+| Audit contains bearer tokens or passwords | Redacted; fails security check |
+| Testing risky APIs via live business actions | Never executed; use safe test paths |
+| Revocation event fires exactly at grant dispatch | Locks/versions/rechecks block policy-violating grant |
+| Connector hits rate limit | Backoff/`Retry-After`, maintains SLA and state |
+| Async target exceeds deadline | Alerts owner and opens exception |
+| Reconciliation finds out-of-band local role | Opens remediation by access source |
+| Request `APPROVED` yet `DENIED` by new policy | Re-evaluated; never forced via stale approval |
 
-## 38. Những sai lầm thường gặp
+## 38. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu `status=APPROVED` | Không biết quyền đã cấp chưa | Tách approval, fulfillment và verification |
-| Coi HTTP 2xx là hoàn thành | Bỏ qua role/cache/phiên chưa cập nhật | Readback và đối soát |
-| Một request nhiều target nhưng một status | Che giấu partial failure | Request item/task state riêng |
-| Không có owner cho bước đang chờ | Request treo không ai xử lý | SLA và escalation |
-| Quá hạn tự duyệt | Cấp quyền trái chính sách | Fail-closed và quy trình ngoại lệ |
-| Approval bị giữ sau khi scope đổi | Người duyệt không biết quyền mới | Version và reapproval |
-| Dùng email làm target ID | Cấp nhầm account | Stable identity và target mapping |
-| Retry grant cũ sau Leaver | Quyền tồn dư tái xuất hiện | Source version và desired-state recheck |
-| Chỉ thêm role khi Mover | Privilege creep | Theo dõi cả grant và revoke |
-| Xóa group khi một user cần revoke | Làm mất quyền người khác | Remove đúng membership |
-| Gia hạn bằng cách sửa `expires_at` lén | Bỏ qua phê duyệt | EXTEND_ACCESS riêng có audit |
-| Coi account disabled là mọi session vô hiệu | Token/PAT/SSH key còn sống | Tracking nhiều credential/target |
-| Coi ticket CANCELLED là quyền đã bị thu hồi | Quyền đã cấp vẫn còn | Compensation và verification |
-| Ghi đè event history khi sửa status | Mất bằng chứng kiểm toán | Audit events và versioning |
-| Dashboard lộ lý do nhạy cảm/credential | Rò dữ liệu | Phân quyền đọc và redaction |
-| Đo tốc độ bằng số ticket DONE | Khuyến khích đóng ticket sai | KPI theo VERIFIED và thời gian revocation |
-| Không theo dõi hành động emergency/PAM | Quyền admin tồn dư | JIT, TTL, session và credential lifecycle |
-| Reconcile từ một nguồn duy nhất | Bỏ sót direct grants | Nhiều nguồn observed access và ownership |
+| Storing only `status=APPROVED` | Unclear if access actually landed | Separate approval, fulfillment, and verification |
+| Treating HTTP 2xx as complete | Misses un-synced roles/caches/sessions | Readback and reconciliation |
+| Multi-target request sharing one status | Masks partial failures | Per-item/task statuses |
+| No owner for pending steps | Requests stall unaddressed | SLAs and escalation |
+| Auto-approving when overdue | Policy-violating grants | Fail closed and governed exception flow |
+| Retaining approval after scope edit | Reviewer blind to new permissions | Versioning and re-approval |
+| Using email as target ID | Provisioning wrong accounts | Stable identities and target correlation |
+| Retrying old grants post-Leaver | Residual access reappears | Source version and desired-state rechecks |
+| Only adding roles on Mover | Privilege creep | Track both grants and revocations |
+| Deleting whole group to revoke one user | Breaks other users' access | Remove exact membership |
+| Extending by quietly editing `expires_at` | Bypasses approval | Audited `EXTEND_ACCESS` workflow |
+| Treating disabled account as zero sessions | Tokens/PATs/SSH keys linger | Track multiple credential/target layers |
+| Treating `CANCELLED` ticket as revoked access | Granted permissions remain | Compensation and verification |
+| Overwriting event history on status edits | Destroys audit trail | Audit events and versioning |
+| Dashboard leaks sensitive reasons/credentials | Data exposure | Read access controls and redaction |
+| Measuring speed by `DONE` ticket count | Incentivizes premature closures | KPIs on `VERIFIED` and revocation lag |
+| Ignoring emergency/PAM actions | Residual admin access | JIT, TTL, session, and credential lifecycles |
+| Reconciling from one source only | Misses direct grants | Multiple observed access and ownership sources |
 
-## 39. Checklist thiết kế một hệ thống tracking
+## 39. Checklist for Designing a Tracking System
 
-Trước khi triển khai self-service access request, đội IAM có thể kiểm tra:
+Before rolling out self-service access requests, IAM teams can check:
 
-- **Identity:** requester và beneficiary có ID ổn định, đúng tenant, đúng quan hệ không?
-- **Catalogue:** entitlement, resource, scope, owner, hạn và mức rủi ro rõ chưa?
-- **Workflow:** state machine, transition guards và owner từng bước đã định nghĩa chưa?
-- **Approval:** tuyến quản lý, resource owner, SoD, delegation, expiry có kiểm soát không?
-- **Provisioning:** mỗi target có task ID, API, idempotency và mapping rõ không?
-- **Verification:** có GET/readback hoặc bằng chứng tương đương? Ai chịu trách nhiệm nếu không có?
-- **JML:** ngày hiệu lực, sự kiện Mover/Leaver, stale grant và multiple assignment được xử lý chưa?
-- **Expiration:** có lập lịch revoke và xác minh thu hồi không?
-- **SLA:** hạn giải quyết, escalation, ưu tiên Leaver và exception owner có rõ không?
-- **Security:** quyền đọc/sửa request, MFA/PAM, redaction, audit và chống self-approval đủ chưa?
-- **Operations:** có retry, dead-letter queue, outbox, version và monitoring không?
-- **Evidence:** có thể truy ra từ một request đến entitlement thực tế tại đích không?
+- **Identity:** Do requester and beneficiary have stable IDs, right tenants, and valid relationships?
+- **Catalog:** Are entitlements, resources, scopes, owners, durations, and risk tiers explicit?
+- **Workflow:** Are state machines, transition guards, and per-step owners defined?
+- **Approval:** Are manager chains, resource owners, SoD, delegation, and expiry controlled?
+- **Provisioning:** Does each target have task IDs, APIs, idempotency, and explicit mappings?
+- **Verification:** Is GET/readback or equivalent evidence available? Who owns gaps?
+- **JML:** Are effective dates, Mover/Leaver events, stale grants, and multi-assignments handled?
+- **Expiration:** Are revocations scheduled and verified upon expiry?
+- **SLAs:** Are resolution deadlines, escalations, Leaver priority, and exception owners clear?
+- **Security:** Are request read/write authz, MFA/PAM, redaction, auditing, and anti-self-approval solid?
+- **Operations:** Are retries, dead-letter queues, outboxes, versioning, and monitoring built in?
+- **Evidence:** Can any request trace cleanly to actual target entitlements?
 
-Checklist này cần được điều chỉnh theo mức nhạy cảm của ứng dụng và khả năng tích hợp của provider; không có một bộ workflow duy nhất phù hợp mọi tổ chức.
+Adapt this checklist to application sensitivity and provider integration depth; no single workflow fits every organization.
 
-## 40. Nguyên tắc cần ghi nhớ
+## 40. Key Principles to Remember
 
-**Theo dõi request là quá trình quản trị một yêu cầu từ lúc được nộp cho đến khi quyền được áp dụng, xác minh, hết hạn và thu hồi**. Những nguyên tắc quan trọng gồm:
+**Request tracking governs a request from submission through provisioning, verification, expiration, and revocation.** Essential principles:
 
-1. **Tách request, approval, task và entitlement:** một lời phê duyệt không đồng nghĩa quyền đã active.
-2. **Tách status theo lớp:** workflow, provisioning và quyền thực tế có thể khác nhau.
-3. **Theo dõi từng item/target:** không che giấu lỗi một phần trong request nhiều ứng dụng.
-4. **Gắn mọi bước với định danh ổn định:** request ID, item ID, correlation ID, identity ID, target ID, policy/source version.
-5. **Phê duyệt đúng người, đúng quyền:** quản lý, owner, SoD và ngoại lệ đặc quyền phải được kiểm soát.
-6. **Không auto-approve khi quá hạn:** escalation để giải quyết chờ đợi, không thay thế quyết định chính sách.
-7. **Không cấp trước ngày hiệu lực:** tạo account hoặc approve sớm không tự kích hoạt role.
-8. **Kết hợp JML:** Joiner cấp đúng lúc, Mover vừa cấp vừa thu hồi, Leaver ưu tiên chặn đường truy cập tồn dư.
-9. **Kiểm tra lại trước mỗi grant/retry:** tránh stale event sau Mover/Leaver và request đã bị sửa/hủy.
-10. **Đối soát quyền thực tế:** SCIM/API success chưa chứng minh local role, token và session đã đúng.
-11. **Theo dõi cả expiry và revocation:** quyền tạm thời không được sống mãi sau khi ticket hết hạn.
-12. **Duy trì audit đáng tin:** lưu ai quyết định, căn cứ gì, thay đổi nào, khi nào và được xác minh ở đâu.
-13. **Thiết kế retry và concurrency:** idempotency, optimistic version, outbox và readback khi kết quả chưa rõ.
-14. **Bảo vệ dữ liệu yêu cầu:** không lộ bí mật, không cho xem/sửa request trái quyền.
-15. **Đo kết quả thay vì chỉ số ticket:** theo dõi verified access, revocation lag, drift và SLA phù hợp.
+1. **Separate requests, approvals, tasks, and entitlements:** an approval does not mean access is active.
+2. **Separate status by layer:** workflow, provisioning, and actual access can diverge.
+3. **Track per item/target:** never mask partial failures in multi-app requests.
+4. **Bind every step to stable IDs:** request ID, item ID, correlation ID, identity ID, target ID, policy/source version.
+5. **Enforce authorized approvals:** managers, owners, SoD, and privileged exceptions must be governed.
+6. **Never auto-approve when overdue:** escalate to resolve queues rather than bypassing policy.
+7. **Never grant before effective date:** early account creation or approval does not activate roles early.
+8. **Integrate JML:** Joiner grants on time, Mover grants and revokes, Leaver prioritizes blocking residual paths.
+9. **Re-check before every grant/retry:** prevent stale Mover/Leaver events or edited/canceled requests from executing.
+10. **Reconcile actual access:** SCIM/API success does not verify local roles, tokens, and sessions.
+11. **Track both expiry and revocation:** temporary access must not live forever past ticket expiration.
+12. **Maintain trustworthy audits:** record who decided, on what basis, what changed, when, and where verified.
+13. **Design for retries and concurrency:** idempotency, optimistic versioning, outboxes, and readback on ambiguity.
+14. **Protect request data:** never expose secrets or allow unauthorized request viewing/editing.
+15. **Measure outcomes over ticket counts:** track verified access, revocation lag, drift, and risk-aligned SLAs.
 
-**Kết luận:** một quy trình Access Request chỉ thực sự đáng tin khi hệ thống biết **yêu cầu đang ở bước nào, ai chịu trách nhiệm, quyền nào đã thay đổi và bằng chứng nào chứng minh điều đó**. Gắn tracking với **HRIS, Joiner–Mover–Leaver, IdP, SSO, SCIM, RBAC/ABAC, PAM, audit và reconciliation** giúp cấp quyền đúng nhu cầu, thu hồi đúng thời điểm và giảm **quyền truy cập tồn dư**.
+**Conclusion:** An Access Request workflow is genuinely trustworthy only when the system knows **which step a request is in, who is accountable, which permissions changed, and what evidence proves it**. Connecting tracking with **HRIS, Joiner–Mover–Leaver, IdP, SSO, SCIM, RBAC/ABAC, PAM, auditing, and reconciliation** delivers accurate, timely access, enforces prompt revocation, and reduces **residual access**.

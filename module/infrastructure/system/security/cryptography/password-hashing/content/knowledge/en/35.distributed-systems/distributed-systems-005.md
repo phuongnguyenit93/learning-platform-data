@@ -1,133 +1,133 @@
-# Cache password verification
+# Caching Password Verification
 
-Một cụm xác thực có 12 instance phía sau load balancer. Người dùng đăng nhập bằng mật khẩu và MFA trên instance A, sau đó đổi mật khẩu trên instance B. Trong vài giây kế tiếp, instance C vẫn giữ password verifier cũ trong cache. Nếu instance C chấp nhận mật khẩu đã bị thay và cấp một phiên mới, **cache đã biến việc thu hồi credential thành một thao tác không đáng tin**. Nguy cơ còn nghiêm trọng hơn khi mật khẩu cũ đã bị lộ: kẻ tấn công có thể cố đăng nhập qua node chưa đồng bộ, dù thao tác đổi mật khẩu đã thành công trên cơ sở dữ liệu.
+An authentication cluster has 12 instances behind a load balancer. A user logs in with password and MFA on instance A, then changes their password on instance B. For the next few seconds, instance C still holds the old password verifier in its cache. If instance C accepts the replaced password and issues a new session, **the cache has turned credential revocation into an unreliable operation**. The risk is even greater if the old password was leaked: an attacker can try logging in through an unsynchronized node even after the password change succeeded in the database.
 
-**Cache password verification** không phải một thao tác kỹ thuật đơn giản kiểu “lưu kết quả `true` của hàm `verify()` vào Redis”. Cần phân biệt **cache bản ghi verifier**, **cache kết quả xác minh mật khẩu**, **cache trạng thái xác thực/phiên**, **cache metadata tài khoản** và **cache dữ liệu phục vụ rate limiting**. Mỗi loại có yêu cầu nhất quán, an toàn và vòng đời riêng. Đặc biệt, **không được lấy cache hit làm bằng chứng đủ để cấp session đăng nhập** khi credential hoặc các yếu tố xác thực có thể đã bị thay đổi.
+**Caching password verification** is not a simple technical step like "store `true` from `verify()` in Redis". You must distinguish **caching the verifier record**, **caching password verification results**, **caching authentication/session state**, **caching account metadata**, and **caching rate-limiting data**. Each has its own consistency, security, and lifecycle requirements. In particular, **never treat a cache hit as sufficient evidence to issue a login session** when credentials or authentication factors may have changed.
 
-Bài **“Cache password verification”** thuộc chương **Hệ thống phân tán**, module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module giúp nắm cách lưu/xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, work factor, nâng cấp hash và bảo vệ đăng nhập. Bài này tập trung vào **các quyết định cache trong hệ thống xác thực phân tán, đặc biệt là tính nhất quán sau đổi/reset mật khẩu, không lưu bí mật hoặc kết quả verify sai cách, bảo vệ KDF trước quá tải và tích hợp với session/MFA**.
+The article **"Caching Password Verification"** belongs to the **Distributed Systems** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module teaches how to store and verify passwords securely against offline guessing, distinguish password hashing from general encryption, compare Argon2id, bcrypt, scrypt, and PBKDF2, and apply salts, work factors, hash upgrades, and login protections. This article focuses on **caching decisions in distributed authentication systems—especially post-change/reset consistency, avoiding improper caching of secrets or verification results, protecting the KDF against overload, and integrating with sessions/MFA**.
 
-## 1. Cache giúp gì và tại sao bài toán khó?
+## 1. What Does Caching Help With, and Why Is the Problem Hard?
 
-Một lượt đăng nhập bằng password thường bao gồm:
+A password login typically involves:
 
 ```text
 Client
   -> HTTPS / ingress / WAF
   -> rate limiter / abuse checks
-  -> tìm account và credential record
-  -> đọc password verifier (algorithm, salt, cost, hash)
+  -> look up account and credential record
+  -> read password verifier (algorithm, salt, cost, hash)
   -> password KDF verify (Argon2id/scrypt/bcrypt/PBKDF2)
-  -> account state, forced-change, MFA hoặc step-up
-  -> tạo session hoặc từ chối
+  -> account state, forced-change, MFA, or step-up
+  -> create session or reject
 ```
 
-Cache có thể giảm **độ trễ truy vấn DB** hoặc tải đọc metadata, nhưng phần tốn chi phí nhất có thể là **password KDF** — chính nó được thiết kế để chậm/đòi bộ nhớ nhằm chống đoán offline. Một DB read mất 1–5 ms trong một môi trường và một phép Argon2id mất nhiều chục hoặc hàng trăm mili giây trong môi trường khác là **ví dụ giả định**, không phải con số benchmark chung. Do đó:
+Caching can reduce **DB query latency** or metadata read load, yet the most expensive step is often the **password KDF**—intentionally designed to be slow/memory-hard to resist offline guessing. A DB read taking 1–5 ms in one environment and an Argon2id call taking tens or hundreds of milliseconds in another are **hypothetical examples**, not universal benchmark figures. Therefore:
 
-- Cache bản ghi verifier **không loại bỏ** chi phí `verify()` nếu vẫn phải chạy KDF.
-- Cache kết quả `verify(password) == true` có thể “nhanh” hơn nhưng **rất nguy hiểm nếu không ràng buộc chặt với credential/version/account/session**, và thường không đáng thiết kế.
-- Cache session đã được xác thực đầy đủ là một bài toán **quản lý session/token**, không phải lý do để bỏ password KDF ở một lần đăng nhập mới.
-- Cache rate-limit counter có thể giúp chống abuse nhưng phải có **ngữ nghĩa nhất quán, TTL và fail mode rõ ràng**.
+- Caching the verifier record **does not eliminate** `verify()` cost if the KDF must still run.
+- Caching `verify(password) == true` may be "faster", yet is **very dangerous unless tightly bound to credential/version/account/session**, and is usually not worth designing.
+- Caching a fully authenticated session is a **session/token management** problem, not a reason to skip the password KDF on a fresh login.
+- Caching rate-limit counters helps curb abuse, provided **consistency semantics, TTLs, and failure modes** are explicit.
 
-**Tối ưu ưu tiên:** đo đúng bottleneck trước, kiểm soát số phép KDF đồng thời, tối ưu đường đọc DB và giảm việc xác minh lại không cần thiết do thiết kế endpoint, thay vì cố cache một câu trả lời bảo mật dưới dạng boolean.
+**Prioritized optimizations:** measure the true bottleneck first, bound concurrent KDF executions, optimize DB read paths, and eliminate redundant re-verifications caused by endpoint design—rather than trying to cache a security answer as a boolean.
 
-## 2. Năm thứ thường bị gọi chung là “password verification cache”
+## 2. Five Things Commonly Lumped Together as "Password Verification Cache"
 
-| Đối tượng cache | Ví dụ | Giá trị hiệu năng | Rủi ro chính | Khuyến nghị |
+| Cached Object | Example | Performance Value | Primary Risk | Recommendation |
 | --- | --- | --- | --- | --- |
-| **Credential/verifier record** | `argon2id PHC + input_policy + credential_version` | Giảm truy vấn DB ở một số thiết kế | Stale password, lộ hash để dò đoán offline | Chỉ khi có yêu cầu rõ, TTL/invalidation và **version freshness** |
-| **Kết quả password verification** | `password_ok=true` của account A | Tránh chạy KDF | Replay, bypass đổi/reset, nhầm context/credential | **Không cache xuyên request** cho quyết định login thông thường |
-| **Full authentication/session state** | Session ID và `auth_epoch` sau password + MFA | Tránh yêu cầu nhập password liên tục | Token/session cũ vẫn có quyền sau revoke | Dùng session service với revocation/epoch thực thi |
-| **Account/identity metadata** | Account lookup, role, status, security policy | Giảm DB read | Stale `disabled`, `force_change`, role, MFA requirement | Đặt freshness theo độ nhạy; không dùng stale state để cấp quyền |
-| **Rate-limit/abuse counters** | Số lần thử theo identifier và nguồn | Admission hiệu quả trên nhiều node | Counter mất, phân tán sai, bị bypass khi Redis lỗi | Atomic counters, multi-layer limit và chính sách lỗi |
+| **Credential/verifier record** | `argon2id PHC + input_policy + credential_version` | Reduces DB queries in some designs | Stale passwords, hash leaks for offline guessing | Only with clear justification, TTL/invalidation, and **version freshness** |
+| **Password verification result** | `password_ok=true` for account A | Avoids running KDF | Replay, bypassing change/reset, context/credential confusion | **Do not cache across requests** for normal login decisions |
+| **Full auth/session state** | Session ID and `auth_epoch` post-password + MFA | Avoids re-entering passwords continuously | Old tokens/sessions keep working post-revoke | Use a session service enforcing revocation/epochs |
+| **Account/identity metadata** | Account lookup, role, status, security policy | Reduces DB reads | Stale `disabled`, `force_change`, role, MFA requirement | Set freshness by sensitivity; never use stale state to grant access |
+| **Rate-limit/abuse counters** | Attempt counts per identifier and source | Effective multi-node admission | Lost counters, skewed distribution, bypass on Redis failure | Atomic counters, multi-layer limits, explicit failure policy |
 
-Phân biệt thêm: **cache dummy verifier** dùng cho tài khoản không tồn tại có thể là một cấu hình hằng có thời hạn dài, nhưng không phải credential của user. Dummy KDF vẫn tiêu RAM/CPU và phải chịu giới hạn trước KDF.
+Also distinguish: **caching a dummy verifier** for non-existent accounts may hold a long-lived static configuration, yet is not a user credential. Dummy KDFs still consume RAM/CPU and must be bounded pre-KDF.
 
-### Điều không nên cache
+### Things That Must Never Be Cached
 
-**Không cache plaintext password**, “mật khẩu đã normalize”, mã MFA, pepper, reset token, recovery code hoặc toàn bộ request body chỉ để giảm số phép hash. Đừng cache `SHA-256(password)` làm khóa truy vấn nhanh: nó tạo một **password-equivalent identifier** và kho dữ liệu có thể hỗ trợ dò đoán ngoại tuyến/đối chiếu mật khẩu phổ biến, đặc biệt nếu không có khóa bí mật và scope ràng buộc.
+**Never cache plaintext passwords**, "normalized passwords", MFA codes, pepper, reset tokens, recovery codes, or full request bodies just to save hash computations. Never cache `SHA-256(password)` as a fast lookup key: that creates a **password-equivalent identifier** whose store can enable offline guessing or common-password matching, especially without secret keys and strict scoping.
 
-Một chuỗi Argon2id verifier không phải plaintext nhưng **vẫn nhạy cảm**: ai sở hữu nó có thể dùng để thử đoán password offline. Đưa verifier sang một cache phân tán là **mở rộng nơi tồn tại của dữ liệu bảo mật**, không chỉ là tối ưu latency.
+An Argon2id verifier string is not plaintext, yet **remains sensitive**: anyone holding it can run offline password guessing. Putting verifiers into a distributed cache **expands where sensitive security data resides**, not merely lowering latency.
 
-## 3. Mô hình đe dọa trong hệ thống nhiều node
+## 3. Threat Model in a Multi-Node System
 
-Để chọn chiến lược cache cần liệt kê tình huống đối thủ có thể khai thác:
+To select a caching strategy, enumerate scenarios an adversary can exploit:
 
-| Nguy cơ | Ví dụ | Điều cần bảo vệ |
+| Threat | Example | What Must Hold |
 | --- | --- | --- |
-| **Stale credential** | Node A còn verifier password cũ sau khi user đổi ở node B | Không cấp session mới bằng credential bị thu hồi |
-| **Stale security state** | Cache còn `mfa_required=false` sau khi bật MFA | Không bỏ MFA do dữ liệu cũ |
-| **Stale forced-change flag** | Password bị lộ, DB đặt `password_change_required=true` nhưng cache giữ `false` | Không cho full access từ password bị lộ |
-| **Cache poisoning** | Cache key sai tenant/account, giá trị do client điều khiển | Không verify theo verifier của account khác |
-| **Cache exfiltration** | Redis snapshot/backup chứa hàng triệu PHC | Bảo vệ verifier như dữ liệu mật mã nhạy cảm |
-| **Rate-limit bypass** | Node A và B đếm riêng hoặc Redis lỗi thì bỏ limiter | Không mở brute-force online/KDF DoS |
-| **Replay positive result** | `verified=true` tồn tại lâu dù password đã đổi | Không lấy quyết định cache làm credential |
-| **Session/token stale** | JWT cũ còn hạn sau revoke | `auth_epoch` hoặc revocation check thực sự có hiệu lực |
-| **KDF resource exhaustion** | Bot spam nhiều account không tồn tại | Admission, concurrency/queue budget |
-| **TOCTOU** | Credential đổi giữa lúc verify đúng và cấp session | Kiểm tra version/epoch và ràng buộc session với trạng thái hiện hành |
+| **Stale credential** | Node A holds old verifier after user changed it on node B | Never issue new sessions from revoked credentials |
+| **Stale security state** | Cache holds `mfa_required=false` after MFA was enabled | Never skip MFA due to stale data |
+| **Stale forced-change flag** | Password leaked; DB sets `password_change_required=true`, cache holds `false` | Never grant full access from a compromised password |
+| **Cache poisoning** | Cache key missing tenant/account or client-controlled value | Never verify against another account's verifier |
+| **Cache exfiltration** | Redis snapshot/backup contains millions of PHCs | Protect verifiers like sensitive cryptographic data |
+| **Rate-limit bypass** | Nodes A and B count locally, or Redis failure drops limits | Never open online brute-force / KDF DoS |
+| **Replay positive result** | `verified=true` outlives password changes | Never treat a cached boolean as a credential |
+| **Stale session/token** | Old JWT stays valid past revocation | `auth_epoch` or revocation check actually enforced |
+| **KDF resource exhaustion** | Bot floods non-existent accounts | Admission control, concurrency/queue budgets |
+| **TOCTOU** | Credential changes between verification match and session issuance | Check version/epoch and bind sessions to current state |
 
-Một yêu cầu mới có thể đến bất kỳ node nào, theo các đường kết nối khác nhau và đúng lúc cache chưa được invalidated. Do đó **“eventually consistent sau vài giây” không phải mặc định phù hợp cho mọi quyết định cấp quyền**.
+A new request can hit any node, over different connection paths, right before a cache is invalidated. Hence **"eventually consistent after a few seconds" is not an appropriate default for every authorization decision**.
 
-## 4. Điểm xuất phát an toàn: không cache credential cho login nếu chưa cần
+## 4. Safe Starting Point: Do Not Cache Credentials for Login Unless Needed
 
-Trong nhiều ứng dụng, **đọc password verifier trực tiếp từ authoritative credential store** ở lần đăng nhập là lựa chọn đơn giản và an toàn nhất. Password KDF vốn đắt hơn một truy vấn DB được tối ưu trong nhiều môi trường; cần đo trước khi tăng độ phức tạp.
+In many applications, **reading password verifiers directly from the authoritative credential store** on login is the simplest and safest choice. Password KDFs are already far costlier than an indexed DB query in many environments; measure before adding complexity.
 
 ```mermaid
 flowchart TD
-    A[Login request đến bất kỳ node] --> B[Rate limiting phân tán và local KDF budget]
-    B --> C[Đọc credential từ authoritative DB]
-    C --> D[Validate thuật toán, PHC, cost, input policy]
-    D --> E[Verify password với salt + cost đã lưu]
+    A[Login request arrives at any node] --> B[Distributed rate limiting and local KDF budget]
+    B --> C[Read credential from authoritative DB]
+    C --> D[Validate algorithm, PHC, cost, input policy]
+    D --> E[Verify password with stored salt + cost]
     E --> F{MATCH?}
-    F -->|Không| G[Từ chối chung, không cấp session]
-    F -->|Có| H[Kiểm tra credential_version / auth_epoch / account state]
-    H --> I[MFA/step-up và forced-change]
-    I --> J{Đủ điều kiện?}
-    J -->|Không| K[Restricted context hoặc từ chối]
-    J -->|Có| L[Cấp session gắn auth_epoch]
+    F -->|No| G[Generic rejection, no session issued]
+    F -->|Yes| H[Check credential_version / auth_epoch / account state]
+    H --> I[MFA/step-up and forced-change]
+    I --> J{Conditions met?}
+    J -->|No| K[Restricted context or reject]
+    J -->|Yes| L[Issue session bound to auth_epoch]
 ```
 
-Trong sơ đồ này:
+In this flow:
 
-1. **Không có cache tích cực cho `verify()==true`**. Password được xác minh trên mỗi lần khởi tạo xác thực bằng mật khẩu.
-2. Đường kiểm tra account/security state phải dùng nguồn đủ mới theo chính sách. Nếu đọc replica không đồng bộ, **replica cũng có thể stale ngay cả khi không có Redis**.
-3. Mật khẩu đúng chỉ là một yếu tố; MFA, trạng thái account và các biện pháp chống account takeover vẫn được áp dụng.
-4. Nếu password bị đổi trong lúc login, phải xử lý **race cấp session** bằng cơ chế phiên bản/epoch và kiểm soát quyền sử dụng session, không chỉ bằng một lần SELECT ban đầu.
+1. **No positive caching of `verify()==true`**. Passwords are verified on every password-based auth initiation.
+2. Account/security state checks must use a source fresh enough per policy. If reading an asynchronous replica, **replicas can still be stale even without Redis**.
+3. A valid password is just one factor; MFA, account status, and anti-account-takeover controls still apply.
+4. If the password changes during login, handle **session issuance races** via version/epoch mechanisms and session usage controls, not just an initial `SELECT`.
 
-**Khuyến nghị:** bắt đầu từ kiến trúc này, đo DB/KDF latency và chỉ thêm cache verifier khi có bằng chứng rõ về lợi ích và có thể định nghĩa điều kiện freshness/revocation phù hợp.
+**Recommendation:** start with this architecture, measure DB/KDF latency, and add verifier caching only with clear proof of benefit and well-defined freshness/revocation guarantees.
 
-## 5. Vì sao không cache `verify(password)==true`?
+## 5. Why Not Cache `verify(password)==true`?
 
-Một anti-pattern:
+An anti-pattern:
 
 ```python
-# SAI: cache kết quả password verification làm quyết định đăng nhập.
+# WRONG: caching password verification results as login decisions.
 cache.set(f"password-ok:{account_id}", True, ex=300)
 
-# Request khác, hoặc request từ kẻ tấn công:
+# Another request, or an attacker's request:
 if cache.get(f"password-ok:{account_id}"):
-    issue_session(account_id)  # BYPASS password hiện tại và MFA!
+    issue_session(account_id)  # BYPASSES current password and MFA!
 ```
 
-Lỗi không chỉ là TTL dài 300 giây. Bản thân một boolean thiếu:
+The flaw is not merely the 300-second TTL. A boolean on its own omits:
 
-- **Password candidate cụ thể** đã được verify — lưu boolean theo account cho phép request khác dùng kết quả.
-- **Credential version** của lần verify — nếu password đổi, kết quả cũ không còn giá trị.
-- **Mục đích/đường xác thực** — login, step-up, reset, forced change là hành động khác nhau.
-- **Yếu tố MFA và authentication context** — password MATCH không phải full authentication.
-- **Yêu cầu một lần và thời hạn** — kết quả reuse không ràng buộc challenge/session.
-- **Kiểm tra trạng thái account hiện tại** — account bị khóa hay có sự kiện compromise phải được áp dụng.
+- **The specific candidate password** verified—keying a boolean by account lets another request reuse the outcome.
+- **The credential version** verified—if the password changes, old results are invalid.
+- **Authentication purpose/path**—login, step-up, reset, and forced change are distinct actions.
+- **MFA factors and auth context**—a password MATCH is not full authentication.
+- **Single-use and lifetime binding**—reused results are unbound to challenges/sessions.
+- **Current account state checks**—account locks or compromise events must still apply.
 
-Ngay cả nếu cache key gồm `HMAC(server_key, password)` thay vì hash nhanh công khai, kết quả `true` vẫn có nguy cơ stale, replay, cache-key leakage và tăng phạm vi secret; đồng thời phải quản lý HMAC key/rotation và sự liên kết với credential version. **Không tạo một lớp xác thực bí mật mới chỉ để tiết kiệm một lần Argon2id**, trừ khi có protocol được thiết kế/đánh giá chuyên sâu.
+Even if the cache key used `HMAC(server_key, password)` instead of a plain fast hash, a cached `true` still risks staleness, replay, cache-key leakage, and expanded secret scope—plus requiring HMAC key/rotation management and binding to credential versions. **Never invent a new secret verification layer solely to save one Argon2id call**, unless backed by deeply reviewed protocol design.
 
-### Cách xử lý yêu cầu lặp khi mạng lỗi
+### Handling Duplicate Requests During Network Faults
 
-Đừng giải bài toán retry bằng cache `password_ok=true` dùng chung. Nếu ứng dụng cần **idempotency** cho một giao dịch đăng nhập, hãy ràng buộc trạng thái vào **một authentication challenge hoặc flow ID ngẫu nhiên, TTL ngắn, client/session đã xác định, account, credential version và purpose**, và chỉ xử lý lại phản hồi của **đúng giao dịch ấy** trong giới hạn cho phép. Khi credential/epoch thay đổi, flow cũ phải bị từ chối.
+Do not solve retries with a shared `password_ok=true` cache. If the application needs **idempotency** for a login transaction, bind state to **a random, short-TTL authentication challenge or flow ID tied to the identified client/session, account, credential version, and purpose**, and replay only the response of **that exact transaction** within permitted bounds. When credentials/epochs change, reject old flows.
 
-**Không lấy kết quả của flow A để xác thực flow B** và không bỏ MFA trong một flow chỉ vì password từng khớp.
+**Never take flow A's outcome to authenticate flow B**, and never skip MFA in a flow simply because the password previously matched.
 
-## 6. Cache verifier: lợi ích thật và chi phí an ninh
+## 6. Caching Verifiers: Real Benefits and Security Costs
 
-Một bản ghi password verifier có thể chứa:
+A password verifier record may hold:
 
 ```text
 account_id
@@ -139,125 +139,125 @@ password_change_required = false
 updated_at
 ```
 
-**Không được trả trường `password_verifier` ra API profile hoặc log**; không lưu bản sao plaintext password. Nếu đưa bản ghi này sang Redis hoặc memory cache, hệ thống cần giải quyết **hai bài toán độc lập**:
+**Never return `password_verifier` in profile APIs or logs**; never store plaintext password copies. Moving this record into Redis or an in-memory cache requires solving **two independent problems**:
 
-1. **Bảo vệ dữ liệu:** ACL, TLS giữa client Redis–server, encryption/storage/backup policies, giới hạn tenant, không debug/snapshot không kiểm soát; giảm TTL và số nơi giữ verifier.
-2. **Bảo đảm tính mới:** invalidate khi change/reset/reissue/recovery/compromise, phân biệt phiên bản và xác minh trạng thái hiện hành trước khi cấp session.
+1. **Data protection:** ACLs, TLS between Redis client and server, encryption/storage/backup policies, tenant isolation, no unguarded debug/snapshots; minimize TTLs and places holding verifiers.
+2. **Freshness guarantees:** invalidate on change/reset/reissue/recovery/compromise, track versions, and verify current state before issuing sessions.
 
-**TTL không đồng nghĩa revocation.** Đặt `ex=30` chỉ có nghĩa bản ghi có thể stale tối đa khoảng 30 giây theo cơ chế TTL lý tưởng nếu không refresh/clock anomaly. Trong 30 giây ấy, một password cũ có thể vẫn verify đúng. Đối với quyền nhạy cảm, ngay cả vài giây không được chấp nhận theo policy.
+**TTL is not revocation.** Setting `ex=30` only means a record can be stale for up to ~30 seconds under ideal TTL mechanics without refreshes or clock anomalies. During those 30 seconds, an old password can still verify. For sensitive permissions, even a few seconds may violate policy.
 
-### Cache lookup là tối ưu, không phải authority bảo mật
+### Cache Lookups Are an Optimization, Not a Security Authority
 
-Một mô hình khả dụng nếu tổ chức **bắt buộc** cache verifier:
+A viable pattern if an organization **must** cache verifiers:
 
-- Cache là lớp đọc hiệu năng; **authoritative DB** quyết định credential/version/epoch.
-- Giá trị cache được gắn account/tenant, credential version, algorithm/input policy và TTL có giới hạn.
-- Khi đổi credential, transaction DB commit version mới và outbox event để xóa cache.
-- **Trước khi cấp phiên từ password MATCH**, hệ thống phải có cách chứng minh credential được verify vẫn là bản hiện hành theo yêu cầu nhất quán.
-- Nếu nguồn freshness/version **không thể kiểm tra**, **không fail-open** bằng cách tin bản cache cũ.
+- Cache is a performance read layer; the **authoritative DB** governs credentials/versions/epochs.
+- Cached values bind to account/tenant, credential version, algorithm/input policy, and bounded TTLs.
+- When changing credentials, the DB transaction commits the new version and emits an outbox event to delete cache entries.
+- **Before issuing a session from a password MATCH**, the system must prove the verified credential is still current per consistency requirements.
+- If the freshness/version source **cannot be checked**, **never fail open** by trusting stale cache.
 
-Lưu ý: kiểm tra version với primary DB cho mỗi login có thể làm **lợi ích tiết kiệm DB read nhỏ đi**. Điều đó không phải thất bại thiết kế; nó cho thấy verifier cache có thể **không đáng chi phí/phức tạp** trong đường login nhạy cảm. Không được đổi một bảo đảm an ninh thành một giả định “Redis chắc sẽ invalidate kịp”.
+Note: checking the version against the primary DB on every login can **shrink DB read savings**. That is not a design failure; it indicates verifier caching may **not be worth its cost/complexity** in sensitive login paths. Never trade a security guarantee for an assumption that "Redis will probably invalidate in time".
 
-## 7. Ví dụ thời gian: stale cache sau password change
+## 7. Timeline Example: Stale Cache After Password Change
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Auth node A
     participant B as Auth node B
     participant DB as Primary DB
     participant C as Shared cache
     participant X as Attacker/Node C
-    U->>A: Đăng nhập với mật khẩu cũ P0
-    A->>DB: Đọc verifier H0, version=7
+    U->>A: Log in with old password P0
+    A->>DB: Read verifier H0, version=7
     A->>C: Cache H0/v7
-    U->>B: Đổi mật khẩu hợp lệ sang P1
+    U->>B: Valid password change to P1
     B->>DB: Commit H1/version=8, auth_epoch=9
-    B-->>U: Đổi mật khẩu thành công
-    Note over C: Cache vẫn chứa H0/v7 vì event trễ
+    B-->>U: Password change succeeded
+    Note over C: Cache still holds H0/v7 due to delayed event
     X->>C: Lookup H0/v7
-    C-->>X: Verifier cũ
-    X->>X: Verify P0 MATCH theo H0
-    X->>DB: Kiểm tra version/epoch hiện hành
+    C-->>X: Old verifier
+    X->>X: Verify P0 MATCH against H0
+    X->>DB: Check current version/epoch
     DB-->>X: version=8, epoch=9
-    Note over X: Bắt buộc từ chối kết quả stale, không cấp full session
+    Note over X: Must reject stale result, do not issue full session
 ```
 
-Trong thực tế, đối tượng tấn công gửi request vào một auth node chứ không đọc cache trực tiếp; hình vẽ rút gọn để nhấn mạnh **cache hit + password MATCH vẫn có thể là bằng chứng đã hết hiệu lực**.
+In practice, attackers send requests through an auth node rather than reading caches directly; the diagram is simplified to emphasize that **a cache hit + password MATCH can still be invalid evidence**.
 
-### Các mức nhất quán liên quan
+### Relevant Consistency Levels
 
-| Mức | Điều được bảo đảm | Có phù hợp để chấp nhận password cũ sau reset? |
+| Level | What Is Guaranteed | Suitable for Accepting Old Passwords Post-Reset? |
 | --- | --- | --- |
-| **Eventual consistency** | Bản cập nhật sẽ đến các bản sao sau một khoảng không xác định | **Không**, nếu yêu cầu thu hồi ngay |
-| **TTL-based freshness** | Cache tự hết hạn sau một khoảng | Chỉ khi policy **chấp nhận rõ** cửa sổ stale ấy; thường không cho credential |
-| **Read-your-writes trong một phiên** | Người vừa đổi thường thấy dữ liệu mới của họ | Không bảo đảm **attacker trên node khác** không đọc stale |
-| **Version guard từ authority** | So credential version/epoch với trạng thái hiện hành | Có thể phát hiện stale, nhưng cần xử lý race giữa guard và cấp session |
-| **Transaction/linearizable decision path** | Quyết định credential/revocation có thứ tự tương thích commit | Phù hợp cho thao tác bảo mật cần hiệu lực ngay, tùy datastore |
+| **Eventual consistency** | Updates reach replicas after an unbounded delay | **No**, if immediate revocation is required |
+| **TTL-based freshness** | Cache expires after an interval | Only if policy **explicitly accepts** that stale window; rarely for credentials |
+| **Read-your-writes in one session** | User who changed data sees their update | Does not ensure **an attacker on another node** won't read stale state |
+| **Version guard from authority** | Compares credential version/epoch against current state | Detects staleness, yet still requires handling guard-to-issuance races |
+| **Transactional/linearizable decision path** | Credential/revocation decisions ordered cleanly with commits | Suitable for security operations needing immediate effect, depending on datastore |
 
-Không nên gọi Redis pub/sub hoặc cache invalidation “strongly consistent” chỉ vì chúng thường nhanh. Một message có thể đến trễ, thất lạc khi subscriber disconnect, hoặc đến sau bản cache được nạp lại từ replica stale.
+Never call Redis pub/sub or cache invalidation "strongly consistent" merely because it is usually fast. Messages can lag, be missed during subscriber disconnects, or arrive before a cache entry is repopulated from a lagging replica.
 
-## 8. Versioning: `credential_version` và `auth_epoch` làm gì?
+## 8. Versioning: What Do `credential_version` and `auth_epoch` Do?
 
-Hai phiên bản này liên quan nhưng **không hoàn toàn giống nhau**:
+These two versions are related yet **not identical**:
 
-| Trường | Khi nào thay đổi | Nó bảo vệ điều gì? |
+| Field | When It Changes | What It Protects |
 | --- | --- | --- |
-| `credential_version` | Verifier được thay: đổi/reset password, rehash hoặc migration | CAS, phát hiện bản ghi verifier stale |
-| `auth_epoch` hoặc `session_version` | Sự kiện yêu cầu hủy hoặc giảm quyền các phiên hiện có | Chặn token/session thuộc phiên bản xác thực đã bị thu hồi |
-| `factor_set_version` | MFA/passkey/recovery factor được thêm/xóa/thay | Phát hiện challenge/flow dựa trên factor cũ |
-| `security_event_id` | Cờ compromise/forced-change được đặt hoặc xử lý | Không cho tác vụ cũ xóa tín hiệu sự cố mới |
+| `credential_version` | Verifier replaced: password change/reset, rehash, or migration | CAS, detecting stale verifier records |
+| `auth_epoch` or `session_version` | Event requiring invalidation or downgrade of active sessions | Blocking tokens/sessions belonging to revoked auth epochs |
+| `factor_set_version` | MFA/passkey/recovery factor added/removed/changed | Detecting challenges/flows built on old factors |
+| `security_event_id` | Compromise/forced-change flags set or cleared | Preventing old tasks from clearing newer incident signals |
 
-**Đừng tăng `auth_epoch` tùy tiện khi chỉ nâng cost của cùng password** nếu điều đó buộc tất cả user đăng xuất mỗi lần lazy rehash mà không có chính sách. Ngược lại, với **đổi/reset password hoặc nghi chiếm quyền**, có thể cần tăng epoch để thu hồi phiên; chính sách này phải rõ và nhất quán.
+**Never increment `auth_epoch` indiscriminately when only raising the cost of the same password** if that logs out every user on lazy rehashes without policy justification. Conversely, on **password change/reset or suspected compromise**, advancing the epoch may be needed to revoke sessions; this policy must be clear and consistent.
 
-**Không dùng timestamp wall-clock duy nhất thay `credential_version`** nếu timestamp có thể trùng độ phân giải, lệch clock giữa node hoặc bị override. Số version tăng đơn điệu và DB transaction/CAS thường dễ lập luận hơn cho cạnh tranh cập nhật.
+**Never rely solely on wall-clock timestamps instead of `credential_version`** where timestamps risk coarse resolution, node clock skew, or overwrites. Monotonic version counters with DB transactions/CAS are easier to reason about under concurrent updates.
 
-### Sau khi kiểm tra version vẫn có race!
+### Races Still Exist After a Version Check!
 
 ```text
-T1: Node A verify P0/H0/version=7 -> MATCH.
-T2: Node A hỏi DB: version vẫn =7.
-T3: Node B đổi password -> H1/version=8, epoch=9 commit.
-T4: Node A cấp session theo version=7.
+T1: Node A verifies P0/H0/version=7 -> MATCH.
+T2: Node A asks DB: version is still 7.
+T3: Node B changes password -> H1/version=8, epoch=9 commits.
+T4: Node A issues session under version=7.
 ```
 
-Một SELECT tại T2 **không tự bảo đảm** rằng password vẫn là hiện hành tại T4. Cần một trong những phương án phù hợp: serializable/locked decision path, session issuance phối hợp transactional, hoặc **session/token gắn epoch và mọi lần dùng session đều được kiểm tra với trạng thái authoritative đủ mới**. Với phương án epoch, phiên vừa phát từ trạng thái cũ **phải vô hiệu ngay tại điểm kiểm tra quyền sau commit**; nếu resource servers vẫn tin bản epoch cache stale, lỗ hổng lại xuất hiện ở tầng session.
+A `SELECT` at T2 **does not by itself guarantee** the password remains current at T4. You need an appropriate mechanism: a serializable/locked decision path, transactionally coordinated session issuance, or **tokens/sessions bound to the epoch where every usage validates against a sufficiently fresh authoritative state**. Under the epoch approach, a session just issued from stale state **must fail at authorization checks post-commit**; if resource servers trust a stale epoch cache, the gap simply moves to the session layer.
 
-## 9. Invalidation khi đổi mật khẩu: không dựa vào một thông báo
+## 9. Invalidation on Password Change: Never Rely on a Single Notice
 
-Một triển khai thường muốn:
+A typical implementation aims for:
 
 ```text
 BEGIN TRANSACTION
-    verify quyền change/reset và current state
+    verify change/reset authorization and current state
     UPDATE credential -> H1, credential_version=v+1
-    UPDATE account auth_epoch=epoch+1 khi policy yêu cầu
-    consume reset grant và clear forced-change đúng event
+    UPDATE account auth_epoch=epoch+1 if policy requires
+    consume reset grant and clear forced-change matching event
     INSERT audit + outbox event
 COMMIT
 
-Sau commit:
+Post-commit:
     publish "credential-changed(account_id, new_version)"
     delete/invalidate Redis verifier cache
-    revoke refresh/session theo policy
-    notify user và monitor
+    revoke refresh/sessions per policy
+    notify user and monitor
 ```
 
-Trong mô hình outbox, việc **ghi event vào bảng outbox cùng transaction** giúp worker retry khi publish lỗi. Nhưng **outbox vẫn bất đồng bộ**: không thể tự bảo đảm các node không sử dụng H0 trong thời gian chờ message. Nếu yêu cầu chặn password cũ ngay sau commit, đường quyết định đăng nhập **phải kiểm tra authority/version hoặc có giao thức đồng bộ đáp ứng yêu cầu**.
+In an outbox model, **writing the event to an outbox table in the same transaction** lets workers retry failed publishes. Yet **outboxes remain asynchronous**: they cannot guarantee no node uses H0 while messages are in flight. If old passwords must be blocked immediately post-commit, the login decision path **must check the authority/version or use a synchronous protocol meeting that requirement**.
 
-Đặc biệt:
+Specifically:
 
-- **Delete sau commit:** giúp giảm thời gian stale, nhưng không phải guarantee hoàn toàn; request khác có thể nạp lại H0 từ replica chậm.
-- **Delete trước commit:** nếu transaction rollback, cache đã mất nhưng DB vẫn H0; thường ảnh hưởng hiệu năng hơn là sai xác thực, song không giải quyết race khi commit thành công.
-- **Pub/sub:** thường là tín hiệu tối ưu hóa invalidation, không phải nguồn chân lý.
-- **TTL:** là lưới an toàn cho cache rò rỉ invalidation, không là bằng chứng mạnh về quyền truy cập.
-- **Write-through:** ngay cả nếu cập nhật cache trong cùng request, **DB và Redis không nằm chung transaction** theo mặc định; cần thiết kế cho partial failure.
+- **Delete post-commit:** reduces stale windows, not an absolute guarantee; concurrent requests can still refill H0 from a lagging replica.
+- **Delete pre-commit:** if the transaction rolls back, cache was evicted while DB remains H0; mostly a performance hit, and still fails under post-commit fill races.
+- **Pub/sub:** usually an optimization signal for invalidation, not a source of truth.
+- **TTL:** a safety net for leaked invalidations, not strong proof of authorization.
+- **Write-through:** even updating cache in the same request, **DB and Redis do not share a transaction** by default; design for partial failures.
 
-Nếu không có chiến lược nhất quán đủ mạnh mà hệ thống yêu cầu thu hồi ngay, **không cache verifier trong đường login** là phương án đáng ưu tiên.
+Without a strong enough consistency strategy when immediate revocation is required, **skipping verifier caching in the login path** is strongly preferred.
 
-## 10. Redis cache key, TTL và cách tránh trộn tenant
+## 10. Redis Cache Keys, TTLs, and Preventing Tenant Mixing
 
-Một cache verifier (nếu được cho phép) cần key và value rõ ràng:
+A verifier cache (if permitted) needs explicit keys and values:
 
 ```text
 key:
@@ -272,63 +272,63 @@ value:
     cached_at
 
 TTL:
-    được chọn theo threat model/capacity
-    KHÔNG thay thế version freshness
+    chosen per threat model/capacity
+    DOES NOT replace version freshness
 ```
 
-Không lấy email do client nhập trực tiếp làm key không phân vùng tenant nếu có khả năng trùng, Unicode/case folding khác nhau hoặc cache poisoning. Account identity và tenant phải được chuẩn hóa, resolve theo server/repository trước khi truy cập credential. Key phải được bảo vệ khỏi thao tác cross-tenant; **account ID không phải một bằng chứng quyền**.
+Never use client-supplied emails directly as keys without tenant scoping if collisions, Unicode/case-folding differences, or cache poisoning are possible. Account identities and tenants must be normalized and resolved server-side via repositories before accessing credentials. Protect keys from cross-tenant operations; **an account ID is not an authorization proof**.
 
-### Các yêu cầu kỹ thuật
+### Technical Requirements
 
-1. **Không để client truy cập Redis credential namespace**. Chỉ auth service với service identity và ACL tối thiểu được đọc/ghi.
-2. **Không dùng cache value do client gửi** làm verifier đã lưu. Nhận từ trusted repository, kiểm soát serializer/schema.
-3. **Bảo vệ cache network, snapshot, swap/disk, backup và log**, đặc biệt khi chứa PHC verifier.
-4. **Giới hạn memory/eviction** để cache không làm Redis cạn bộ nhớ, kéo theo rate limiter/challenge store lỗi.
-5. **Không dùng shared key `password_ok:{email}`**; lưu boolean kết quả verify tạo đường bypass.
-6. **Không cho cache hoạt động như authoritative store khi DB lỗi** nếu điều đó làm mất khả năng xác nhận credential/epoch mới nhất.
-7. **Đừng tin TTL do client đề xuất**. TTL cấu hình ở server, có tiêu chí rủi ro và đo lường.
+1. **Never give clients access to the Redis credential namespace.** Only auth services with service identity and least-privilege ACLs may read/write.
+2. **Never trust client-supplied values** as stored verifiers. Load from trusted repositories with strict serializer/schema validation.
+3. **Protect cache networks, snapshots, swap/disk, backups, and logs**, especially when storing PHC verifiers.
+4. **Bound memory/eviction** so verifier caching cannot exhaust Redis memory and break rate limiters/challenge stores.
+5. **Never use shared `password_ok:{email}` keys**; caching verification booleans creates bypass paths.
+6. **Never let cache act as the authoritative store during DB outages** if doing so loses confirmation of current credentials/epochs.
+7. **Never trust client-suggested TTLs.** Configure TTLs server-side using risk criteria and measurements.
 
-**Thông thường tách namespace/instance theo độ nhạy và failure domain**: credential cache, rate limiter, session store và các cache nội dung công khai có nhu cầu ACL, persistence và eviction khác nhau. Không nhất thiết mỗi loại phải một cluster, nhưng tránh để eviction của catalog cache khiến toàn bộ rate-limit counters biến mất.
+**Ordinarily separate namespaces/instances by sensitivity and failure domain**: credential caches, rate limiters, session stores, and public content caches have differing ACL, persistence, and eviction needs. They need not always be separate clusters, yet eviction in a catalog cache must never wipe out all rate-limit counters.
 
-## 11. Kiến trúc có cache nhưng giữ authority khi login
+## 11. Cached Architecture That Preserves Authority at Login
 
-Nếu DB query thật sự là bottleneck, một hướng thỏa bảo đảm **credential freshness** là dùng cache như bản sao tối ưu và **version guard trên nguồn authoritative**. Hướng này đánh đổi thêm DB request nhỏ để tránh phải truyền PHC lớn mỗi lần:
+If DB queries truly are a bottleneck, one pattern maintaining **credential freshness** treats the cache as an optimized copy guarded by an **authoritative version check**. This trades a small DB read to avoid transferring large PHCs every time:
 
 ```mermaid
 flowchart TD
     A[Login request] --> B[Rate limit + KDF budget]
-    B --> C[Resolve account theo authority]
-    C --> D[Đọc metadata/version mới nhất từ primary]
-    D --> E[Lookup verifier cache theo account+version]
-    E --> F{Cache hit đúng version/schema?}
-    F -->|Có| G[Dùng verifier cached cho đúng version]
-    F -->|Không| H[Đọc verifier bản mới từ primary]
-    H --> I[Cache bằng key/version immutable, TTL ngắn]
+    B --> C[Resolve account at authority]
+    C --> D[Read latest metadata/version from primary]
+    D --> E[Lookup verifier cache by account+version]
+    E --> F{Cache hit with matching version/schema?}
+    F -->|Yes| G[Use cached verifier for exact version]
+    F -->|No| H[Read fresh verifier from primary]
+    H --> I[Cache under immutable versioned key, short TTL]
     I --> G
     G --> J[Validate format/cost + verify KDF]
-    J --> K{MATCH và version/epoch còn hợp lệ?}
-    K -->|Không| L[Từ chối/retry từ primary trong giới hạn]
-    K -->|Có| M[MFA + session issuance gắn epoch]
+    J --> K{MATCH and version/epoch still valid?}
+    K -->|No| L[Reject / bounded primary retry]
+    K -->|Yes| M[MFA + session issuance bound to epoch]
 ```
 
-Đường này **vẫn cần cơ chế chống race sau check** như đã phân tích: token/session gắn epoch và resource servers kiểm tra được epoch authoritative. Nếu chỉ kiểm tra version lúc đầu rồi không kiểm tra nữa, password có thể đổi trong khi Argon2id đang verify.
+This path **still requires post-check race protection** as analyzed earlier: bind tokens/sessions to epochs and enforce authoritative epoch checks on resource servers. Checking the version only at the start still leaves a race while Argon2id runs.
 
-### Caching theo version immutable
+### Caching by Immutable Version
 
-Một thiết kế giảm **stale overwrite** là lưu:
+One pattern preventing **stale overwrites** stores:
 
 ```text
 credential:{tenant}:{account}:v7 -> H0
 credential:{tenant}:{account}:v8 -> H1
 ```
 
-Khi quyền truy cập mới đã xác định current version =8 từ authority, node không được lấy value v7. Các key cũ có thể đợi TTL hết mà không ảnh hưởng **quyết định chính thức**, với điều kiện mọi luồng auth đều có version guard đúng. Nhưng key v7 vẫn chứa hash cũ trong cache, nên có **rủi ro dữ liệu tồn dư**; cân nhắc xóa ngay sau commit và TTL ngắn.
+Once access checks fetch `current version = 8` from the authority, nodes never fetch the v7 key. Old keys can expire via TTL without affecting **official decisions**, provided every auth path enforces the version guard. However, v7 keys still keep old hashes in cache, creating **residual data exposure**; delete promptly post-commit and keep TTLs short.
 
-**Không cố gắng tạo chứng cứ về current version từ cùng cache eventual-consistent** rồi coi đó là bảo đảm. Ví dụ lấy `credential:current-version` từ Redis stale và `credential:v7` từ cùng Redis sẽ dẫn tới cùng lỗi như caching toàn bản ghi.
+**Never obtain the "current version" from the same eventually consistent cache** and treat it as a guarantee. Reading `credential:current-version` from stale Redis and `credential:v7` from the same Redis recreates the exact bug of caching the whole record.
 
-## 12. Python minh họa: đọc verifier có version guard, không cache kết quả password
+## 12. Python Illustration: Reading Verifiers With a Version Guard, Never Caching Password Outcomes
 
-Đây là ví dụ **pseudocode tích hợp**, sử dụng những interface giả định `repo`, `verifier_cache`, `limiter`, `kdf_pool`, `session_service`. Nó thể hiện **ràng buộc an ninh** chứ không phải một endpoint copy–paste để triển khai production.
+This is **integration pseudocode** using hypothetical `repo`, `verifier_cache`, `limiter`, `kdf_pool`, and `session_service` interfaces. It demonstrates **security constraints**, not a copy-paste production endpoint.
 
 ```python
 from dataclasses import dataclass
@@ -369,7 +369,7 @@ class CredentialSnapshot:
     input_policy: str
 
 
-hasher = PasswordHasher()  # Production: inject policy được duyệt.
+hasher = PasswordHasher()  # Production: inject approved policy.
 
 
 def verify_password_with_cache_guard(
@@ -382,19 +382,19 @@ def verify_password_with_cache_guard(
     limiter,
     kdf_pool,
 ) -> tuple[PasswordStep, CurrentCredentialMeta | None]:
-    # account_id/tenant_id phải được resolve từ trusted identity store.
+    # account_id/tenant_id must be resolved from trusted identity store.
     if not limiter.allow_before_kdf(tenant_id, account_id):
         return PasswordStep.DENIED, None
 
-    # Phải đọc metadata/version với consistency đủ mạnh từ authority.
-    # Không nhận giá trị này từ Redis eventual hoặc replica lag.
+    # Metadata/version must be read with strong consistency from authority.
+    # Never read this from eventual Redis or lagging replicas.
     meta = repo.read_current_security_meta_from_primary(
         tenant_id, account_id
     )
     if meta is None or meta.account_status != "ACTIVE":
         return PasswordStep.DENIED, None
 
-    # Cache key bao gồm immutable credential version.
+    # Cache key includes immutable credential version.
     cache_key = (
         f"cred:v1:{meta.tenant_id}:{meta.account_id}:"
         f"{meta.credential_version}"
@@ -414,9 +414,9 @@ def verify_password_with_cache_guard(
             return PasswordStep.STALE, None
         verifier_cache.set(cache_key, snapshot, ttl_seconds=30)
 
-    # Policy phải được xác minh theo record: NFC/raw UTF-8/legacy.
-    # repo/services bên ngoài ví dụ phải giới hạn input và PHC m/t/p
-    # TRƯỚC khi chạy KDF; không pass-through verifier tampered.
+    # Policy must match record: NFC/raw UTF-8/legacy.
+    # External repo/services must bound input and PHC m/t/p
+    # BEFORE running KDF; never pass through tampered verifiers.
     if not repo.verifier_preflight_approved(snapshot):
         return PasswordStep.UNAVAILABLE, None
     try:
@@ -426,7 +426,7 @@ def verify_password_with_cache_guard(
     except ValueError:
         return PasswordStep.DENIED, None
 
-    # Bounded worker pool xử lý KDF, tránh KDF chạy vô hạn.
+    # Bounded worker pool runs KDF, preventing unbounded KDF execution.
     try:
         with kdf_pool.acquire():
             hasher.verify(snapshot.verifier_phc, prepared)
@@ -435,7 +435,7 @@ def verify_password_with_cache_guard(
     except (InvalidHashError, VerificationError):
         return PasswordStep.UNAVAILABLE, None
 
-    # CHECK LẠI version/epoch sau khi KDF có thể đã chạy lâu.
+    # RECHECK version/epoch after potentially slow KDF computation.
     latest = repo.read_current_security_meta_from_primary(
         tenant_id, account_id
     )
@@ -448,29 +448,29 @@ def verify_password_with_cache_guard(
     ):
         return PasswordStep.STALE, None
 
-    # MATCH là password step, KHÔNG phải full login.
-    # MFA/forced-change/session tiếp tục do orchestrator.
+    # MATCH is only the password step, NOT full login.
+    # MFA/forced-change/session continue in the orchestrator.
     return PasswordStep.MATCH, latest
 ```
 
-### Những giả định không thể bỏ qua
+### Non-Negotiable Assumptions
 
-- `read_current_security_meta_from_primary` phải cho độ mới phù hợp; nếu primary DB/authority không khả dụng, **fail closed** thay vì dùng metadata stale từ cache.
-- `read_credential_version_from_primary` cần bảo đảm bản ghi cùng account/version thật, không nạp từ replica lag. Metadata và credential snapshot lấy ở hai lần đọc có thể **bị race**; code xử lý bằng điều kiện phiên bản nhưng production có thể cần transaction/snapshot consistency phù hợp.
-- `verifier_cache` không lưu plaintext, password candidate, phiên MFA hoặc kết quả `MATCH`. Nó chỉ được dùng làm bản sao của verifier record.
-- `repo.verifier_preflight_approved` phải kiểm tra allowlist algorithm, PHC format, cost/resource bounds và kích thước trước Argon2id. `hasher.verify()` tự đọc salt và cost từ PHC, không cần sinh salt mới.
-- `repo.apply_stored_input_policy` phải dùng đúng normalization/encoding theo credential (ví dụ `utf8-nfc-v1`); không áp `strip()/lower()` tùy tiện.
-- `kdf_pool.acquire()` chỉ đại diện cho admission semaphore; **mọi** đường verify/dummy/hash/rehash phải chịu ngân sách KDF đồng thời thực sự.
-- `MATCH` sau check cuối vẫn có race với lần đổi password ở thời điểm tiếp theo. **Session service cần gắn token với epoch và resource server phải từ chối epoch cũ đủ nhanh**; không hiểu kết quả return là “được cấp full session”.
-- Ví dụ dùng `PasswordHasher()` mặc định cho tính gọn. Production phải **pin và benchmark cấu hình**, không phụ thuộc thay đổi default library trong các lần nâng cấp.
+- `read_current_security_meta_from_primary` must provide adequate freshness; if primary DB/authority is unavailable, **fail closed** rather than using stale cached metadata.
+- `read_credential_version_from_primary` must ensure the record matches the exact account/version without reading lagging replicas. Metadata and credential snapshot fetched in two reads can **race**; code handles this via version checks, though production may need proper transactional/snapshot consistency.
+- `verifier_cache` never stores plaintext, candidate passwords, MFA sessions, or `MATCH` outcomes. It acts purely as a copy of the verifier record.
+- `repo.verifier_preflight_approved` must check algorithm allowlists, PHC format, cost/resource bounds, and sizes prior to Argon2id. `hasher.verify()` extracts salt and cost from the PHC automatically without generating a new salt.
+- `repo.apply_stored_input_policy` must enforce the credential's exact normalization/encoding (e.g., `utf8-nfc-v1`); never arbitrarily call `strip()/lower()`.
+- `kdf_pool.acquire()` represents an admission semaphore; **every** verify/dummy/hash/rehash path must obey real concurrent KDF budgets.
+- `MATCH` after the final check can still race with a subsequent password change. **The session service must bind tokens to epochs, and resource servers must reject old epochs promptly**; never interpret the return value as "full session granted".
+- The example uses default `PasswordHasher()` for brevity. Production must **pin and benchmark configurations**, rather than relying on library defaults across upgrades.
 
-### Có nên đổi cache sang Redis distributed để chống stale?
+### Should We Switch Local Cache to Distributed Redis to Prevent Staleness?
 
-**Không đủ.** Chuyển từ local cache sang Redis dùng chung giúp các node thấy một giá trị chung, nhưng nếu Redis chưa nhận event sau commit thì **tất cả node cùng nhận giá trị cũ**. Strong consistency là thuộc tính của **giao thức quyết định quyền và authority**, không phải thuộc tính tự có vì cache tập trung.
+**Not sufficient.** Moving from local cache to shared Redis ensures nodes see a single shared copy, yet until Redis receives post-commit invalidation, **all nodes still see the old value**. Strong consistency is a property of the **authorization protocol and authority**, not an automatic property of a centralized cache.
 
-## 13. SQL và transactional outbox cho đổi/reset password
+## 13. SQL and Transactional Outbox for Password Change/Reset
 
-Thao tác đổi mật khẩu là nơi cần **ghi nhất quán** trước khi các cache phản ánh thay đổi. Ví dụ thiết kế PostgreSQL tối giản:
+Password changes require **consistent writes** before caches reflect updates. Minimal illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE password_credentials (
@@ -499,24 +499,24 @@ CREATE TABLE auth_outbox (
 );
 ```
 
-**Lưu ý:** schema này chưa có bảng account/tenant, reset grant, MFA factor, audit ACL, index phục vụ batch hay retention policy. Trong production phải có foreign keys/tenant binding, sự kiện duy nhất, giao thức phát event và phân quyền phù hợp. Bản ghi outbox chỉ nên chứa **metadata**, không chứa password rõ, verifier hoặc token phục hồi.
+**Note:** this schema omits account/tenant tables, reset grants, MFA factors, audit ACLs, batch indexes, and retention policies. Production requires foreign keys / tenant binding, unique constraints, event publishing protocols, and strict access controls. Outbox rows should contain **metadata only**, never plaintext passwords, verifiers, or recovery tokens.
 
-### Transaction đổi mật khẩu minh họa
+### Illustrative Password Change Transaction
 
 ```sql
--- Mã giả phối hợp nhiều câu lệnh trong MỘT transaction.
+-- Pseudocode coordinating statements inside ONE transaction.
 BEGIN;
 
--- Orchestrator đã xác minh quyền đổi/reset và password mới
--- đã được hash bằng KDF với salt mới, KHÔNG ghi plaintext vào DB.
+-- Orchestrator already verified change/reset authorization and
+-- hashed the new password with a KDF + fresh salt; NEVER write plaintext to DB.
 
 SELECT credential_version
 FROM password_credentials
 WHERE account_id = :authorized_account_id
 FOR UPDATE;
 
--- Phải kiểm tra version, recovery grant, account state, forced-change
--- event và chứng cứ hợp lệ TRONG transaction trước UPDATE.
+-- Must check version, recovery grant, account state, forced-change
+-- events, and valid proof INSIDE transaction prior to UPDATE.
 
 UPDATE password_credentials
 SET password_verifier = :new_verifier,
@@ -532,8 +532,8 @@ SET auth_epoch = auth_epoch + 1
 WHERE account_id = :authorized_account_id
 RETURNING auth_epoch;
 
--- Tiêu thụ grant/reset token đúng account/purpose và ghi audit/outbox
--- TRONG CÙNG transaction; kiểm tra row counts và rollback khi lỗi.
+-- Consume grant/reset token for exact account/purpose and record audit/outbox
+-- IN THE SAME transaction; check row counts and roll back on error.
 
 INSERT INTO auth_outbox (
     event_id, account_id, event_type, credential_version, auth_epoch
@@ -545,76 +545,76 @@ INSERT INTO auth_outbox (
 COMMIT;
 ```
 
-Nếu CAS/UPDATE trả **0 dòng**, rollback và **không dùng lại** proof/grant cũ như thể thao tác thành công. Sau commit, worker outbox có thể xóa các key verifier cache cũ, thu hồi refresh token và phát thông báo theo cơ chế idempotent. Nhưng **không phụ thuộc worker đã chạy thành công để chặn mật khẩu cũ**: phiên bản authoritative và session epoch vẫn phải kiểm soát quyết định bảo mật.
+If CAS/UPDATE returns **0 rows**, roll back and **never reuse** old proofs/grants as if the operation succeeded. Post-commit, an outbox worker can delete old verifier cache keys, revoke refresh tokens, and send notifications idempotently. Still, **never depend on the worker having run to block old passwords**: authoritative versions and session epochs must govern security decisions.
 
-### Cần quan tâm thứ tự lock
+### Lock Ordering Matters
 
-Nếu một transaction khóa `password_credentials` trước rồi `account_security_state`, trong khi giao dịch khác khóa ngược lại, có thể tạo deadlock khi tải cao. Tổ chức nên quy định **thứ tự lock nhất quán** và có retry an toàn cho lỗi transaction, nhưng **retry không được dùng lại một recovery grant đã tiêu thụ mà không kiểm tra lại** hoặc ghi đè credential mới.
+If one transaction locks `password_credentials` then `account_security_state`, while another locks in reverse order, deadlocks can occur under load. Standardize a **consistent lock order** with safe retries on transaction errors, ensuring **retries never reuse an already-consumed recovery grant without rechecking** or overwrite newer credentials.
 
-Với bản ghi verifier **lazy rehash do đăng nhập** (không phải đổi password thật), transaction thông thường chỉ CAS `password_verifier`, `input_policy`, `credential_version`. Không tự tăng `auth_epoch` hoặc `password_changed_at` trừ khi chính sách đã đánh giá yêu cầu; khác biệt này giúp không tự đăng xuất mọi người mỗi khi cập nhật work factor.
+For **lazy rehashes during login** (not real password changes), transactions normally CAS only `password_verifier`, `input_policy`, and `credential_version`. Never bump `auth_epoch` or `password_changed_at` unless policy requires it; this distinction prevents logging users out whenever work factors upgrade.
 
-## 14. Redis invalidation: pub/sub, streams, TTL và phiên bản
+## 14. Redis Invalidation: Pub/Sub, Streams, TTLs, and Versions
 
-Một hệ thống có thể kết hợp nhiều cách giảm độ trễ stale:
+Systems can combine several mechanisms to shrink stale windows:
 
-| Cơ chế | Ưu điểm | Giới hạn |
+| Mechanism | Benefit | Limitation |
 | --- | --- | --- |
-| `DEL key` sau password change | Đơn giản, loại bản ghi được biết | Không bao phủ cache local hoặc race nạp stale sau DEL |
-| Redis Pub/Sub | Gửi invalidation gần thời gian thực đến subscribers | Subscriber offline có thể bỏ lỡ message; không phải log bền vững |
-| Redis Streams/queue có consumer state | Có khả năng retry/ack theo thiết kế | Vẫn có lag/duplicate/reordering, không tự tạo transaction với DB |
-| Transactional outbox | DB change và ghi sự kiện cùng commit | Publish/consume sau commit vẫn asynchronous |
-| TTL ngắn | Giới hạn thời gian lưu các key không được xóa | Không chặn ngay cửa sổ stale |
-| Immutable key theo `credential_version` | Ngăn ghi đè key version mới bằng bản cũ | Cần current-version authority; key cũ vẫn chứa verifier |
-| Version/tombstone có tính đơn điệu | Có thể giúp bỏ event cũ đến trễ | Phải định nghĩa authority và xử lý lost updates |
+| `DEL key` after password change | Simple, removes known entries | Misses local caches and post-DEL stale refill races |
+| Redis Pub/Sub | Near real-time invalidation to subscribers | Offline subscribers miss messages; not a durable log |
+| Redis Streams / queues with consumer state | Supports retries/acks per design | Still has lag/duplicates/reordering; not transactional with DB |
+| Transactional outbox | DB change and event insert commit together | Post-commit publish/consume remains asynchronous |
+| Short TTL | Bounds lifetime of un-deleted keys | Does not immediately close stale windows |
+| Immutable keys by `credential_version` | Blocks stale entries from overwriting newer version keys | Needs authoritative current-version check; old keys still hold verifiers |
+| Monotonic versions/tombstones | Allows discarding late stale events | Requires defined authority and handling lost updates |
 
-### Race invalidate–populate
+### Invalidate–Populate Race
 
 ```text
-T1: Node A cache miss, đọc replica chậm -> H0/v7.
-T2: Node B đổi password ở primary -> H1/v8.
-T3: Worker nhận event v8, DEL key trong Redis.
-T4: Node A SET cache=H0/v7 sau khi worker DEL.
-T5: Node C tiếp tục nhận H0/v7 từ Redis cho đến TTL.
+T1: Node A cache misses, reads lagging replica -> H0/v7.
+T2: Node B changes password on primary -> H1/v8.
+T3: Worker gets v8 event, runs DEL key in Redis.
+T4: Node A executes SET cache=H0/v7 after worker's DEL.
+T5: Node C keeps getting H0/v7 from Redis until TTL expires.
 ```
 
-**Không giải được chỉ bằng “xóa cache nhanh hơn”.** Hướng xử lý có thể dùng immutable versioned keys và metadata current-version authoritative, compare-and-set theo version, đọc từ primary khi cần bảo đảm mới, hoặc **không cache verifier trong đường quyết định auth**.
+**Cannot be solved merely by "deleting cache faster".** Remedies include immutable versioned keys with authoritative current-version metadata, version-checked compare-and-set, reading from primary when freshness is required, or **not caching verifiers in auth decision paths**.
 
-Nếu dùng cache key không có version, cần hạn chế **stale fill** (không cho bản cũ ghi lại sau event mới). Redis Lua script hoặc CAS có thể kiểm tra version/tombstone trong **một transaction Redis**, nhưng nếu bản version bên Redis stale do mất sự kiện, nó vẫn không thành authority. **Đừng xem tính nguyên tử nội bộ Redis là nhất quán với DB transaction bên ngoài**.
+With unversioned cache keys, guard against **stale fills** (prevent old entries from overwriting newer events). Redis Lua scripts or CAS can check versions/tombstones within **one Redis transaction**, yet if Redis's version state lags due to lost events, it still is not an authority. **Never equate internal Redis atomicity with consistency against an external DB transaction.**
 
-## 15. Read replica và multi-region: replica cũng là cache theo nghĩa nhất quán
+## 15. Read Replicas and Multi-Region: Replicas Are Caches in Consistency Terms
 
-Trong hệ thống nhiều vùng, một cách tối ưu thường gặp là đọc password verifier từ read replica gần người dùng. Điều này có vẻ ít rủi ro hơn Redis, nhưng **replica có thể trễ so với primary**:
+In multi-region setups, a common optimization reads password verifiers from a read replica near the user. This feels less risky than Redis, yet **replicas can lag behind the primary**:
 
 ```text
 Region A primary:
-    Password P0 -> P1 đã commit, version=8, epoch=9.
+    Password P0 -> P1 committed, version=8, epoch=9.
 
 Region B replica:
-    Vẫn thấy verifier H0, version=7 trong 400 ms.
+    Still sees verifier H0, version=7 for 400 ms.
 
-Login từ Region B:
-    Verify P0 với H0 -> MATCH nếu không guard.
+Login from Region B:
+    Verifies P0 against H0 -> MATCH if unguarded.
 ```
 
-Không nên coi “đọc từ SQL” luôn mang tính nhất quán mạnh. Cần làm rõ:
+Never assume "reading from SQL" always implies strong consistency. Verify:
 
-- DB driver đọc **primary**, read replica, cache layer hay follower?
-- Có **read-after-write** hoặc **linearizable read** cho credential/security state trong môi trường này không?
-- Cross-region failover và topology split-brain có cho hai nguồn cùng nhận ghi password không?
-- Mức stale và độ trễ thay đổi trong quá trình mạng đứt/hàng đợi replication lớn thế nào?
-- Token được cấp ở region B có bị từ chối ngay khi region A commit auth epoch mới không?
+- Does the DB driver read the **primary**, a read replica, a cache layer, or a follower?
+- Are **read-after-write** or **linearizable reads** available for credential/security state in this environment?
+- Do cross-region failovers or split-brain topologies allow two sources to accept password writes?
+- How do staleness and lag behave during network partitions or replication backlogs?
+- Are tokens issued in region B rejected promptly once region A commits a new auth epoch?
 
-**Quy tắc:** các quyết định bảo mật cần hiệu lực thu hồi ngay phải được neo vào **authority có ngữ nghĩa nhất quán phù hợp**. Có thể sử dụng một home region/leader cho credential và security epoch, hoặc giao thức đồng bộ có kiểm chứng. Không tự hứa “toàn cầu thu hồi tức thì” với replication bất đồng bộ và token được xác minh offline ở mọi nơi.
+**Rule:** security decisions requiring immediate revocation must anchor to an **authority with matching consistency semantics**. You may designate one home region/leader for credentials and security epochs, or use a verified synchronous protocol. Never promise "global instant revocation" with asynchronous replication and everywhere-offline token verification.
 
-### Partition và lựa chọn an toàn
+### Partitions and Safe Choices
 
-Nếu region B mất kết nối tới authority nhưng vẫn giữ credential cache, có hai mục tiêu xung đột: **availability** và **không chấp nhận credential bị thu hồi**. Khi yêu cầu bảo mật đòi freshness, **không được fail-open từ cache cũ** chỉ để tiếp tục login. Có thể trả lỗi tạm thời, yêu cầu thử lại hoặc chuyển tới đường xác thực có authority sẵn sàng; cần tài liệu hóa quyết định availability/security cho từng loại tài khoản.
+If region B loses connectivity to the authority while holding cached credentials, two goals conflict: **availability** and **rejecting revoked credentials**. When security requires freshness, **never fail open from stale cache** merely to keep logins running. Return temporary errors, ask users to retry, or route to paths with an available authority; document availability/security trade-offs per account tier.
 
-## 16. Session cache và JWT: một vấn đề gần nhưng khác password verify
+## 16. Session Caches and JWTs: Related, Yet Distinct From Password Verification
 
-Sau khi password và MFA đã hoàn tất, hệ thống thường không muốn bắt người dùng chạy Argon2id trên mọi HTTP request. Đây là vai trò của **session/cookie hoặc access token**, không phải cache kết quả password để đăng nhập lần nữa.
+After password and MFA succeed, systems do not force users to run Argon2id on every HTTP request. That is the role of **sessions/cookies or access tokens**, not caching password verification outcomes to log in again.
 
-Ví dụ token phiên có thể mang:
+An illustrative session token may carry:
 
 ```json
 {
@@ -627,96 +627,96 @@ Ví dụ token phiên có thể mang:
 }
 ```
 
-Các con số timestamp chỉ là **ký hiệu minh họa**, không phải thời gian Unix có ý nghĩa cho production. Token phải được ký/xác minh theo giao thức được phê duyệt; đây không phải giấy phép để khách hàng tự gửi JSON rồi đăng nhập.
+These timestamp numbers are **illustrative placeholders**, not meaningful production Unix times. Tokens must be signed/verified per approved protocols; this is never license for clients to craft JSON and log in.
 
-Khi password đổi:
+When a password changes:
 
-1. Quyết định **session nào phải bị thu hồi** và khi nào `auth_epoch` tăng.
-2. Refresh token/session store được cập nhật hoặc thu hồi theo chính sách.
-3. Resource server phải kiểm tra token/session còn hợp lệ, bao gồm epoch/revocation khi cần.
-4. Nếu resource server cache epoch trong 60 giây, có thể tiếp tục chấp nhận token cũ trong cửa sổ đó. **Đừng tuyên bố thu hồi tức thì nếu kiến trúc chỉ bảo đảm eventual revocation**.
+1. Decide **which sessions must be revoked** and when `auth_epoch` increments.
+2. Update or revoke refresh tokens / session stores per policy.
+3. Resource servers must validate tokens/sessions, including epoch/revocation checks where required.
+4. If resource servers cache epochs for 60 seconds, they may accept old tokens within that window. **Never claim instant revocation if the architecture only guarantees eventual revocation.**
 
-**JWT stateless không tự bị hủy khi người dùng đổi mật khẩu.** Nếu resource server chỉ xác minh chữ ký và `exp`, token còn hạn vẫn có thể hoạt động đến expiry. Một giải pháp cần cân bằng TTL ngắn, introspection/state check, revocation list, epoch check và availability.
+**Stateless JWTs do not self-destruct when a user changes their password.** If resource servers only verify signatures and `exp`, unexpired tokens keep working until expiry. Solutions balance short TTLs, introspection/state checks, revocation lists, epoch checks, and availability.
 
-### Đổi mật khẩu và access token đang cấp
+### Password Changes and In-Flight Access Tokens
 
-Ngay cả khi password verify/epoch check diễn ra gần thời điểm cấp token, một password change có thể commit ngay sau đó. Việc **gắn phiên với epoch** giúp sau commit những request sử dụng token phiên bản cũ bị từ chối tại điểm kiểm tra quyền, với điều kiện epoch lookup thực sự đủ mới. Một cache epoch stale trên gateway sẽ tái tạo nguy cơ cũ trong lớp token.
+Even when password verification / epoch checks occur close to token issuance, a password change can commit right afterward. **Binding sessions to epochs** ensures requests using old-epoch tokens post-commit are rejected at authorization checks—provided epoch lookups are fresh enough. A stale epoch cache at the gateway recreates the exact same flaw in the token layer.
 
-## 17. MFA, step-up và password hashing là ba bước khác nhau
+## 17. MFA, Step-Up, and Password Hashing Are Three Separate Steps
 
-Cache password verifier hoặc kết quả password MATCH **không** được:
+Caching password verifiers or password MATCH results must **never**:
 
-- Biến `password_verified=true` thành `mfa_verified=true`.
-- Bỏ qua TOTP/passkey vì người dùng “vừa đăng nhập gần đây” nếu một hành động cần **step-up mới**.
-- Cho phép người có password đã lộ gỡ factor thứ hai qua đường reset yếu.
-- Dùng recovery token đúng email làm bằng chứng tự động đủ để bỏ mọi MFA khi policy yêu cầu factor độc lập.
-- Xóa `password_change_required` chỉ vì lazy rehash đã nâng Argon2id cost.
-- Bỏ qua kiểm tra phiên vừa bị thu hồi do incident hoặc account disable.
+- Turn `password_verified=true` into `mfa_verified=true`.
+- Skip TOTP/passkeys because the user "logged in recently" when an action requires **fresh step-up**.
+- Let someone holding a leaked password remove a second factor via weak reset paths.
+- Treat a valid email recovery token as automatic authorization to skip MFA when policy demands independent factors.
+- Clear `password_change_required` merely because a lazy rehash raised Argon2id cost.
+- Skip checking whether a session was just revoked due to an incident or disabled account.
 
-Một session full-access phải đại diện cho **toàn bộ authentication context** đã được kiểm tra: account, purpose, freshness, các factor đã hoàn thành, thời điểm step-up, security epoch và giới hạn scope. Cache session metadata chỉ được phép nếu sự nhất quán và revocation đúng với mức bảo đảm yêu cầu.
+A full-access session must represent **every verified authentication context element**: account, purpose, freshness, completed factors, step-up timestamps, security epoch, and scope limits. Caching session metadata is permitted only if consistency and revocation match required assurance.
 
-### Challenge/OTP store không phải password verifier cache
+### Challenge/OTP Stores Are Not Password Verifier Caches
 
-TOTP có thể yêu cầu chống dùng lại mã trong cùng time step; WebAuthn cần challenge/transaction state; reset token dùng một lần. Các state này có thể nằm trong Redis hoặc DB nhưng phải có **TTL, atomic consume và account/purpose binding**, không dùng cùng TTL/eviction semantics với credential verifier. Khi Redis lỗi, không mặc định bỏ OTP và chấp nhận password một mình.
+TOTP may require preventing code reuse within the same time step; WebAuthn needs challenge/transaction state; reset tokens are single-use. This state may live in Redis or a DB, yet requires **TTLs, atomic consumption, and account/purpose binding**—never sharing TTL/eviction semantics with credential verifiers. When Redis fails, never default to skipping OTPs and accepting passwords alone.
 
-## 18. Work factor, cache hit và ngân sách KDF
+## 18. Work Factors, Cache Hits, and KDF Budgets
 
-Password KDF như Argon2id/scrypt cố tình tiêu RAM. Nếu thiết kế cache khiến verifier đọc nhanh hơn nhưng số phép KDF không thay đổi, **chi phí RAM verify vẫn còn**:
+Password KDFs like Argon2id/scrypt intentionally consume RAM. If caching speeds up verifier reads while KDF call volume stays unchanged, **verification RAM costs remain**:
 
 ```text
-Memory cost một phép Argon2id: 64 MiB
-Số phép verify KDF đồng thời: 40
+Memory cost per Argon2id call: 64 MiB
+Concurrent KDF verifications: 40
 
-RAM làm việc ước tính:
-    40 × 64 MiB = 2560 MiB = 2,5 GiB
+Estimated working RAM:
+    40 × 64 MiB = 2560 MiB = 2.5 GiB
 ```
 
-Đây là **vùng nhớ thuật toán ước tính**, chưa tính process heap, DB client, thread stacks, cache client hoặc overhead hệ điều hành. Nếu 200 request cùng đến, một Redis cache hit không bảo vệ khỏi việc 200 phép Argon2id được chạy đồng thời.
+This is **estimated algorithmic working memory**, excluding process heaps, DB clients, thread stacks, cache clients, or OS overhead. If 200 requests arrive together, Redis cache hits do not stop 200 concurrent Argon2id calls from running.
 
-Các lớp bảo vệ cần có:
+Necessary protective layers:
 
-| Lớp | Thực thi | Vì sao cần |
+| Layer | Enforcement | Why Needed |
 | --- | --- | --- |
-| **Rate limit trước KDF** | Theo IP/prefix tin cậy, account/attempted identifier, tenant/global | Ngăn bot kích hoạt vô hạn phép KDF |
-| **KDF semaphore/worker pool** | Bounded concurrency theo RAM/CPU và tổng cụm | Tránh OOM và event-loop blocking |
-| **Queue có hạn** | Throttle/reject khi backlog tăng | Không giữ vô hạn password request trong memory |
-| **Kích thước input** | Giới hạn byte sau policy Unicode và request body | Ngăn payload cực lớn gây phí normalize/encode |
-| **Verifier preflight** | Allowlist algorithm/version, `m,t,p` hoặc `N,r,p`/iterations | Ngăn PHC tampered ép cấp phát RAM bất thường |
-| **Rehash quota** | Giảm lazy rehash khi tải cao theo policy | Ngăn verify + hash mới gây rehash storm |
-| **Metrics và load test** | p50/p95/p99, RAM peak, queue depth, KDF inflight | Chọn cost/concurrency có căn cứ |
+| **Pre-KDF rate limits** | By trusted IP/prefix, account/attempted identifier, tenant/global | Stops bots from triggering unbounded KDF runs |
+| **KDF semaphore / worker pool** | Bounded concurrency by RAM/CPU and cluster totals | Prevents OOM and event-loop blocking |
+| **Bounded queues** | Throttle/reject as backlog grows | Avoids holding unbounded password requests in memory |
+| **Input sizes** | Byte limits after Unicode policy and on request bodies | Stops huge payloads from costing normalization/encoding work |
+| **Verifier preflight** | Algorithm/version allowlist, `m,t,p` or `N,r,p`/iterations | Stops tampered PHCs from forcing huge RAM allocations |
+| **Rehash quotas** | Throttle lazy rehashes under high load per policy | Stops verify + new hash from causing rehash storms |
+| **Metrics and load tests** | p50/p95/p99, peak RAM, queue depth, KDF in-flight | Ground costs/concurrency in evidence |
 
-**Không dùng cache kết quả verify để tránh thiết kế concurrency KDF.** Nếu chỉ muốn giảm việc phải nhập password ở các request sau, sử dụng session an toàn và bảo vệ session theo chuẩn, không lưu Boolean `password_ok`.
+**Never cache verification outcomes to dodge KDF concurrency design.** To avoid re-entering passwords on subsequent requests, use secure sessions properly protected—never a cached `password_ok` boolean.
 
-### Rate limiting phân tán và tính nguyên tử
+### Distributed Rate Limiting and Atomicity
 
-Một limiter dùng Redis nên áp atomic increment/expiry hoặc thuật toán token bucket/sliding window được kiểm thử. Nếu mỗi node tự có bộ đếm 5 lần thử, một bot phân phối đều qua 12 node có thể thực hiện nhiều lần hơn giới hạn dự kiến. Ngược lại, một limiter toàn cụm quá chặt theo IP NAT chung có thể khóa người dùng hợp lệ.
+A Redis limiter should use atomic increments/expiries or tested token-bucket/sliding-window algorithms. If every node tracks a local 5-attempt counter, a bot spreading requests evenly across 12 nodes gets far more attempts than intended. Conversely, an overly strict cluster-wide limiter keyed solely on shared NAT IPs can lock out legitimate users.
 
-Một sự cố Redis không nên dẫn đến: `if redis_down: allow_every_login()`. Thiết kế một **degraded-mode policy** có giới hạn KDF cứng, request budget và phản hồi tạm thời phù hợp; với luồng reset/MFA nhạy cảm có thể phải từ chối cho tới khi store phục hồi.
+A Redis outage must never lead to `if redis_down: allow_every_login()`. Design a **degraded-mode policy** with hard KDF bounds, request budgets, and appropriate temporary responses; sensitive reset/MFA flows may need to reject until the store recovers.
 
-## 19. Cache và lazy rehash: tránh rollback verifier
+## 19. Caching and Lazy Rehashes: Avoiding Verifier Rollbacks
 
-Khi tăng memory cost Argon2id hoặc chuyển bcrypt/PBKDF2 sang Argon2id, một lần login đúng có thể tạo verifier mới. Nếu cache vẫn giữ H0 thì việc rehash cần cẩn trọng:
+When raising Argon2id memory cost or migrating bcrypt/PBKDF2 to Argon2id, a valid login can generate a new verifier. If caches still hold H0, rehashing requires care:
 
 ```text
 T0: DB H0/v10; cache H0/v10.
-T1: Node A đọc H0/v10 và verify MATCH.
-T2: Node B đổi password, DB H2/v11.
-T3: Node A hash lại password cũ thành H1.
+T1: Node A reads H0/v10 and verifies MATCH.
+T2: Node B changes password, DB H2/v11.
+T3: Node A rehashes old password into H1.
 
-SAI:
+WRONG:
     UPDATE password_credentials SET verifier=H1 WHERE account=A;
-    -> H2 bị ghi đè, password cũ sống lại!
+    -> H2 overwritten, old password comes back to life!
 
-ĐÚNG:
+RIGHT:
     UPDATE ... SET verifier=H1, version=11
     WHERE account=A AND version=10 AND verifier=H0;
-    -> 0 dòng; không ghi H1, invalidate cache stale.
+    -> 0 rows; H1 discarded, stale cache invalidated.
 ```
 
-### SQL CAS cho storage upgrade
+### SQL CAS for Storage Upgrades
 
 ```sql
--- Lazy rehash: chỉ chạy khi password đã verify MATCH.
+-- Lazy rehash: run only after password verified MATCH.
 UPDATE password_credentials
 SET password_verifier = :new_phc,
     input_policy = :new_input_policy,
@@ -727,327 +727,327 @@ WHERE account_id = :authorized_account_id
 RETURNING credential_version;
 ```
 
-**Không cập nhật `password_changed_at` trong lazy rehash** chỉ vì tăng `m` hay đổi thuật toán mà password thật không đổi. Không tự clear flag forced-change, không tự revoke mọi session nếu policy không yêu cầu, và không tự tăng `auth_epoch` gây logout không cần thiết.
+**Never update `password_changed_at` during a lazy rehash** merely for raising `m` or switching algorithms when the actual password did not change. Never auto-clear forced-change flags, auto-revoke all sessions unless policy demands it, or needlessly advance `auth_epoch` causing unwanted logouts.
 
-Trong cache:
+In caches:
 
-- Version v10 có thể giữ TTL còn lại, nhưng **không được dùng làm bằng chứng hiện hành** sau khi DB ở v11.
-- Eviction/invalidation là tối ưu; **CAS ở DB** chặn stale writer.
-- Nếu một node có PHC mới với `m=128MiB` nhưng node khác preflight chỉ cho `m<=64MiB`, login sẽ thất bại theo node. Rollout phải **cho mọi node verify được hash mới trước khi bật tạo hash mới**.
+- Version v10 may remain until TTL expires, yet **must never count as current proof** once the DB is at v11.
+- Eviction/invalidation is an optimization; **DB CAS** stops stale writers.
+- If one node writes a new PHC with `m=128MiB` while another's preflight allows only `m<=64MiB`, logins will fail by node. Rollouts must **enable every node to verify new hashes before enabling new hash creation**.
 
-**Đừng cache salt/derived hash ở định dạng khác rồi bỏ qua policy tạo verifier**. Nếu record legacy raw UTF-8 chuyển sang NFC sau verify, input_policy và hash phải được cập nhật nguyên tử bằng CAS.
+**Never cache salts/derived hashes in alternative formats bypassing verifier creation policy.** When a legacy raw UTF-8 record upgrades to NFC post-verify, `input_policy` and hash must update atomically via CAS.
 
-## 20. Pepper và cache: bí mật cấp hệ thống không được nhân bản tùy tiện
+## 20. Pepper and Caching: System Secrets Must Not Replicate Arbitrarily
 
-Pepper là bí mật tùy chọn có thể tham gia vào scheme password hashing, được quản lý ngoài DB (ví dụ secret manager/HSM) với quyền truy cập tối thiểu. Nếu service dùng pepper:
+Pepper is an optional secret participating in password hashing schemes, managed outside the DB (e.g., secret manager/HSM) with least-privilege access. If the service uses pepper:
 
-1. **Không lưu pepper trong Redis credential cache** cùng PHC.
-2. Không tạo một `pepper_cache` chung không kiểm soát quyền, dump và rotation.
-3. Không bỏ pepper khi secret manager lỗi rồi verify theo đường “không pepper”.
-4. Ghi rõ version/key ID và chuẩn hóa input để các node dùng chung scheme được phê duyệt.
-5. Có kế hoạch key rotation/availability; **đổi pepper khác với đổi salt hoặc cost**.
+1. **Never store pepper inside Redis credential caches** alongside PHCs.
+2. Never build a shared `pepper_cache` lacking access controls, dump protection, and rotation.
+3. Never drop pepper when the secret manager fails and verify via a "pepperless" path.
+4. Explicitly track key version/ID and input normalization so all nodes share the approved scheme.
+5. Plan key rotation/availability; **changing pepper differs from changing salts or costs**.
 
-Ví dụ lỗi:
+Buggy example:
 
 ```text
 if key_manager_unavailable:
-    verify_without_pepper(password, stored_hash)  # SAI: fail-open/downgrade
+    verify_without_pepper(password, stored_hash)  # WRONG: fail-open/downgrade
 ```
 
-Một cache pepper nội bộ memory có thể thuộc thiết kế KMS/HSM client trong các sản phẩm cụ thể, nhưng vòng đời/rotation và quyền truy cập phải được đánh giá; **không mặc định mở rộng bí mật sang mọi node vì muốn giảm network latency**.
+An in-memory pepper cache inside a specific KMS/HSM client design may exist in certain products, yet its lifecycle, rotation, and permissions must be evaluated; **never default to spreading secrets to every node merely to trim network latency**.
 
-## 21. Bảo vệ credential cache khỏi rò rỉ và cache poisoning
+## 21. Protecting Credential Caches From Leaks and Cache Poisoning
 
-Nếu thật sự cần giữ password verifier trong cache, phải xem đó là **dữ liệu mật mã nhạy cảm** dù hash không phải plaintext.
+If keeping password verifiers in cache is truly necessary, treat them as **sensitive cryptographic data** even though hashes are not plaintext.
 
-### Bảo vệ dữ liệu
+### Data Protection
 
-- Chỉ service có quyền mới được đọc/ghi key credential; dùng Redis ACL, TLS/mTLS khi cần, network segmentation và identity giữa service.
-- Cấu hình backup/snapshot/RDB/AOF/logging theo threat model; tránh lưu credential cache lâu hơn DB nguồn. Cần hiểu Redis persistence có thể giữ bản sao hash sau khi key đã hết TTL.
-- Không gửi full PHC qua error monitoring, distributed tracing, request-body capture hoặc debug endpoint.
-- Không cache plaintext password, normalized password, OTP, reset token, recovery code hoặc secret pepper.
-- Không đưa verifier vào một cache dùng chung với analytics/reporting hoặc tenant có quyền truy cập rộng.
-- Xác định TTL và memory eviction, tránh cache chứa bản ghi stale vô thời hạn vì bug refresh.
+- Only authorized services may read/write credential keys; enforce Redis ACLs, TLS/mTLS as needed, network segmentation, and service identity.
+- Configure backups/snapshots/RDB/AOF/logging per threat model; avoid retaining cached credentials longer than the source DB. Remember Redis persistence can keep hash copies after key TTLs expire.
+- Never include full PHCs in error monitoring, distributed tracing, request-body captures, or debug endpoints.
+- Never cache plaintext passwords, normalized passwords, OTPs, reset tokens, recovery codes, or secret pepper.
+- Never place verifiers in a cache shared with analytics/reporting or broadly accessible tenants.
+- Enforce TTLs and memory eviction so refresh bugs cannot keep stale records cached indefinitely.
 
-### Kiểm soát integrity
+### Integrity Controls
 
-- Cache key phải ràng buộc tenant/account/version; value cũng phải tự mô tả và được validate khi đọc.
-- Không tin client có thể sửa header, cookie hoặc query để chọn `credential_version`, algorithm, salt hay work factor.
-- Phân quyền write: chỉ auth/repository layer được populate cache từ authoritative source.
-- Phòng **stale event reorder**: không để invalidation v7 ghi đè state v8 hoặc tự đưa key v7 trở lại dùng làm current.
-- Nếu cache trả value sai schema, thiếu metadata, sai tenant hoặc không có khả năng kiểm tra freshness, **bỏ cache hit** và dùng authority, không fail-open.
+- Cache keys must bind tenant/account/version; values must also self-describe and be validated upon read.
+- Never trust clients modifying headers, cookies, or query params to pick `credential_version`, algorithm, salt, or work factor.
+- Restrict writes: only the auth/repository layer may populate caches from authoritative sources.
+- Prevent **stale event reordering**: never let a v7 invalidation overwrite v8 state or reinstate key v7 as current.
+- If cache returns a malformed schema, missing metadata, wrong tenant, or cannot verify freshness, **discard the cache hit** and query the authority—never fail open.
 
-**Kẻ tấn công lấy được Redis credential cache có thể có thêm một bản password verifier database để crack offline.** Việc dùng một KDF mạnh và salt riêng vẫn cần thiết, nhưng không xóa trách nhiệm giảm phạm vi lưu hash.
+**An attacker exfiltrating a Redis credential cache gains another password verifier database to crack offline.** Strong KDFs and unique salts remain essential, yet never remove the duty to minimize where hashes live.
 
-## 22. Tối ưu hiệu năng an toàn hơn cache kết quả verify
+## 22. Safer Performance Optimizations Than Caching Verification Outcomes
 
-Trước khi đầu tư vào một giao thức cache credential có nhiều điểm cần chứng minh, hãy xem các lựa chọn ít rủi ro:
+Before investing in a credential cache protocol with many proofs to uphold, review lower-risk alternatives:
 
-| Phương án | Khi nào hữu ích | Điều vẫn phải kiểm tra |
+| Option | When Helpful | What Still Requires Verification |
 | --- | --- | --- |
-| **Connection pooling cho DB** | DB connect/handshake là bottleneck | Độ mới đọc primary, transaction và timeout |
-| **Index/lookup tốt hơn cho account** | Query theo identifier chậm | Không lộ username/email trong index/cache tùy tiện |
-| **Giảm số query phụ không nhạy cảm** | Nhiều lần lấy profile/config lặp | Security state vẫn phải có freshness phù hợp |
-| **Coalesce cùng một request nội bộ** | Một request gọi cùng repository nhiều lần | Không chia sẻ `verified=true` giữa hai request |
-| **Bounded KDF pool và admission** | CPU/RAM bị quá tải bởi burst | Không giảm work factor mất kiểm soát |
-| **Session đã hoàn tất MFA** | Ứng dụng yêu cầu lại password trên mọi API | Revocation/epoch, cookie security, step-up |
-| **Read replica cho metadata ít nhạy cảm** | Profile/setting ít cần tức thì | Không dùng replica stale làm authority reset/MFA |
-| **Phân tách worker KDF** | Event loop bị chặn bởi hash đồng bộ | Không gửi plaintext qua queue bền vững, giới hạn RAM |
-| **Benchmark và chỉnh cost** | Latency vượt budget | Không hạ cost chỉ vì áp lực bot; cân bằng bảo mật/capacity |
-| **Giảm lazy rehash khi load cao** | Sau rollout work factor mới gây double KDF | Không dừng các yêu cầu thay password do lộ bí mật |
+| **DB connection pooling** | DB connects/handshakes bottleneck | Primary read freshness, transactions, and timeouts |
+| **Better account lookup indexing** | Queries by identifier are slow | Avoid exposing usernames/emails in arbitrary indexes/caches |
+| **Fewer redundant non-sensitive queries** | Repeated profile/config fetches | Security state still requires adequate freshness |
+| **Coalescing within one internal request** | One request calls the same repository repeatedly | Never share `verified=true` across requests |
+| **Bounded KDF pool and admission** | CPU/RAM overwhelmed by bursts | Never reduce work factors uncontrollably |
+| **MFA-completed sessions** | App re-prompts passwords on every API | Revocation/epochs, cookie security, step-up |
+| **Read replicas for low-sensitivity metadata** | Profile/settings tolerating slight lag | Never use stale replicas as reset/MFA authorities |
+| **Separate KDF workers** | Event loop blocked by synchronous hashing | Never push plaintext to durable queues; cap RAM |
+| **Benchmark and tune costs** | Latency exceeds budget | Never drop cost due to bot load; balance security/capacity |
+| **Throttle lazy rehashes under high load** | Post-work-factor-rollout double KDF | Never skip forced changes due to secret leaks |
 
-### Request-scoped memoization khác cache authentication
+### Request-Scoped Memoization Differs From Authentication Caching
 
-Một handler có thể đọc `CurrentCredentialMeta` một lần rồi truyền object đó giữa các hàm **trong cùng một request**. Đó là tối ưu truyền dữ liệu nội bộ, nhưng **không có nghĩa dữ liệu trở nên authoritative mãi cho đến cuối request**. Sau một phép KDF kéo dài, vẫn cần xét race với thay đổi credential/security epoch trước khi cấp quyền.
+A handler may read `CurrentCredentialMeta` once and pass that object between functions **within one request**. That optimizes internal data passing, yet **does not keep the data authoritative until the end of the request**. After a slow KDF call, still check for races with credential/security epoch changes before granting access.
 
-Nếu hai coroutine của cùng một request gọi lặp một phép verify giống nhau, có thể thiết kế **single-flight scoped bên trong request** để không chạy KDF hai lần; nhưng việc lưu plaintext candidate trong map, chia sẻ kết quả giữa request hoặc bỏ qua policy khác đều tạo rủi ro. Với đa số ứng dụng, đơn giản hóa orchestration để **mỗi password step chỉ gọi KDF một lần** dễ kiểm chứng hơn.
+If two coroutines in the same request call an identical verification, **request-scoped single-flight** can avoid running the KDF twice; however, storing plaintext candidates in maps, sharing outcomes across requests, or bypassing policy variants introduces risk. For most apps, simplifying orchestration so **each password step calls the KDF once** is easier to verify.
 
-### Cache “password verification success” ở đâu là hợp lý?
+### Where Does Caching "Password Verification Success" Make Sense?
 
-Sau khi authentication thành công, **session đã được phát có thể đại diện cho kết quả xác thực đầy đủ** trong một thời gian hữu hạn. Đó là session design với token/cookie, scope, MFA state, expiration và revocation, chứ không phải cache một kết quả hàm `verify()` có thể được dùng để khởi tạo những session mới bất kỳ.
+After authentication succeeds, **the issued session represents full authentication completion** for a bounded duration. That is session design—using tokens/cookies, scopes, MFA state, expirations, and revocation—not caching a `verify()` result to mint arbitrary new sessions later.
 
-## 23. Observability: đo cache hit không đủ để chứng minh an toàn
+## 23. Observability: Measuring Cache Hits Does Not Prove Security
 
-Một dashboard chỉ có `cache_hit_ratio=99%` có thể rất đẹp trong khi password cũ vẫn được chấp nhận ở một vùng sau reset. Cần metrics biểu diễn **tính đúng đắn và chi phí**, không chỉ throughput.
+A dashboard showing `cache_hit_ratio=99%` looks great even while old passwords remain accepted in one region after reset. Measure **correctness and cost**, not merely throughput.
 
-| Metric/sự kiện | Giá trị | Không thu thập |
+| Metric / Event | Value | Never Collect |
 | --- | --- | --- |
-| `verifier_cache_hit/miss` | Xem cache có thực sự giảm DB read | Plaintext/password candidate |
-| `stale_credential_detected` | Đếm trường hợp cached version cũ | Full PHC hoặc hash |
-| `credential_version_guard_latency_ms` | Chi phí freshness check | Token/session bí mật |
-| `auth_epoch_mismatch_total` | Đo phiên bị thu hồi đến gateway | Nội dung JWT đầy đủ |
-| `credential_invalidation_lag_ms` | Đo độ trễ event sau commit | Credential value |
-| `outbox_queue_lag` / `outbox_retry` | Phát hiện worker chậm/lỗi | Reset grant/OTP |
-| `rehash_cas_conflict_total` | Phát hiện race change/reset/rehash | Verifier cũ/mới |
-| `kdf_inflight` / `kdf_queue_depth` | Ngân sách CPU/RAM | Password trong queue snapshot |
-| `password_verify_duration_ms` theo policy | Benchmark Argon2id/legacy | Raw/normalized secret |
-| `rate_limit_denied_total` | Chống online abuse | Địa chỉ định danh rõ không có nhu cầu |
-| `redis_auth_error/unavailable` | Phát hiện failure domain | Redis payload nhạy cảm |
-| `login_after_reset_denied` | Kiểm tra rằng stale credential không tạo phiên | Nội dung password cũ |
+| `verifier_cache_hit/miss` | Shows whether cache actually reduces DB reads | Plaintext / candidate passwords |
+| `stale_credential_detected` | Counts stale cached versions caught | Full PHCs or hashes |
+| `credential_version_guard_latency_ms` | Cost of freshness checks | Secret tokens/sessions |
+| `auth_epoch_mismatch_total` | Measures revoked sessions hitting gateways | Full JWT contents |
+| `credential_invalidation_lag_ms` | Measures post-commit event lag | Credential values |
+| `outbox_queue_lag` / `outbox_retry` | Catches slow/failing workers | Reset grants / OTPs |
+| `rehash_cas_conflict_total` | Detects change/reset/rehash races | Old/new verifiers |
+| `kdf_inflight` / `kdf_queue_depth` | CPU/RAM budgets | Passwords in queue snapshots |
+| `password_verify_duration_ms` by policy | Benchmark Argon2id/legacy | Raw/normalized secrets |
+| `rate_limit_denied_total` | Curbing online abuse | Unneeded explicit identifiers |
+| `redis_auth_error/unavailable` | Identifies failure domains | Sensitive Redis payloads |
+| `login_after_reset_denied` | Confirms stale credentials cannot open sessions | Old password contents |
 
-**Các nhãn metrics phải hạn chế cardinality và dữ liệu cá nhân.** Không đưa `account_id` hoặc email làm nhãn Prometheus mặc định cho mỗi request; nếu cần điều tra account cụ thể, dùng audit store có ACL/retention phù hợp.
+**Metric labels must limit cardinality and personal data.** Never place `account_id` or email as default per-request Prometheus labels; use an audit store with proper ACLs/retention for account-specific investigations.
 
-### SLO gắn với bảo mật
+### Security-Linked SLOs
 
-Ví dụ các mục tiêu có thể xác định theo policy tổ chức:
+Example objectives defined per organizational policy:
 
-- “Không có trường hợp cấp full session bằng credential đã bị thu hồi, theo mô hình đồng bộ và test concurrency được phê duyệt.”
-- “Không có request KDF vượt ngân sách memory/CPU/concurrency được cấu hình.”
-- “Sau password reset, resource server thực thi `auth_epoch`/revocation theo cơ chế được mô tả, có test xác nhận.”
-- “Cache outage không chuyển hệ thống sang xác thực không cần password hoặc bỏ MFA.”
-- “Không có plaintext password/full PHC trong log/tracing.”
+- "Zero full sessions issued from revoked credentials under approved synchronization and concurrency test models."
+- "Zero KDF requests exceeding configured memory/CPU/concurrency budgets."
+- "Post password reset, resource servers enforce `auth_epoch`/revocation per documented mechanisms, verified by tests."
+- "Cache outages never downgrade the system to passwordless auth or skip MFA."
+- "Zero plaintext passwords or full PHCs in logs/tracing."
 
-Các mục tiêu này cần **được kiểm chứng** bằng test, audit và đo lường; không thể suy trực tiếp từ p99 latency hoặc cache hit ratio.
+These objectives must **be verified** via testing, audits, and telemetry; they cannot be inferred from p99 latency or cache hit ratios.
 
-## 24. Thiết kế triển khai và rollback
+## 24. Deployment and Rollback Design
 
-Nếu nhóm phát hiện credential DB read thật sự là nút thắt và đã chứng minh một chiến lược cache an toàn, nên rollout có thứ tự:
+If the team confirms credential DB reads are genuinely a bottleneck and proves a safe caching strategy, roll out in sequence:
 
-1. **Xác định contract nhất quán:** password change/reset, disable account và MFA recovery phải có hiệu lực khi nào? Có chấp nhận cửa sổ stale nào không?
-2. **Đo baseline không cache:** DB latency, Argon2id/scrypt cost, nguồn request, p95/p99, peak RAM và số lần query thực tế.
-3. **Định nghĩa authority và epoch:** primary credential store, nơi ghi `credential_version`, `auth_epoch` và quy tắc session consumption.
-4. **Xác định dữ liệu được phép cache:** tốt nhất metadata không nhạy cảm; nếu PHC, phải có phê duyệt bảo mật, ACL và TTL.
-5. **Triển khai version guard và fail-closed path trước:** test stale verifier, DB outage, Redis outage, event delivery trễ.
-6. **Canary ở một phần traffic/region**, đo stale detect, Redis/DB load, p99 và KDF inflight, không chỉ cache hits.
-7. **Chạy chaos/concurrency tests**, gồm cache poisoning, invalidation reorder, read replica lag, cross-region partition và race password reset–login.
-8. **Mở dần rollout** khi session epoch/revocation bảo đảm như thiết kế, và có giám sát các event bất thường.
-9. **Rollback an toàn:** tắt đọc verifier cache và chuyển về authoritative DB read. Không đổi parser/cost/algorithm của verifier hoặc cho session cũ bypass policy.
+1. **Define the consistency contract:** when must password changes, resets, account disables, and MFA revocations take effect? Is any stale window acceptable?
+2. **Measure cacheless baseline:** DB latency, Argon2id/scrypt cost, request sources, p95/p99, peak RAM, and actual query counts.
+3. **Define authority and epochs:** primary credential store, where `credential_version` and `auth_epoch` live, and session usage rules.
+4. **Define cacheable data:** ideally non-sensitive metadata; if caching PHCs, obtain security approval, ACLs, and TTLs.
+5. **Deploy version guards and fail-closed paths first:** test stale verifiers, DB outages, Redis outages, and delayed events.
+6. **Canary on a traffic/region slice**, measuring stale detections, Redis/DB load, p99, and KDF in-flight, not just cache hits.
+7. **Run chaos/concurrency tests**, including cache poisoning, reordered invalidations, read replica lag, cross-region partitions, and password-reset vs. login races.
+8. **Expand rollout** once session epoch/revocation holds as designed, monitoring anomalous events.
+9. **Safe rollback:** disable verifier cache reads and revert to authoritative DB reads. Never change verifier parsers/costs/algorithms or let old sessions bypass policy.
 
-### Rollback không nên để lại đường xác thực lạ
+### Rollbacks Must Not Leave Weird Auth Paths
 
-Nếu cache mới lỗi, rollback nên **chọn lại đường đọc verifier trực tiếp** và giới hạn tải theo khả năng DB. Không thay bằng:
+If a new cache fails, rollback should **revert to direct verifier reads** while shedding load within DB capacity. Never replace it with:
 
 ```python
-# SAI: fallback khi Redis lỗi.
+# WRONG: fallback when Redis fails.
 if cache_unavailable:
     return password_ok_from_last_attempt
 ```
 
-Nếu DB primary lỗi cùng lúc Redis còn bản ghi, chính sách phải quyết định có cho **đăng nhập mới** hay không theo yêu cầu bảo mật. Đối với hệ thống cần revoke ngay, **không nên cấp phiên mới từ bản verifier cũ không kiểm tra được**. Session đã phát từ trước có thể có chính sách availability khác, nhưng không được dùng nó để bypass credential/reset revocation.
+If the primary DB fails while Redis still holds entries, policy must govern whether **new logins** are allowed per security needs. For systems requiring immediate revocation, **do not issue new sessions from unverified cached verifiers**. Previously issued sessions may follow separate availability policies, yet never to bypass credential/reset revocations.
 
-## 25. Bộ kiểm thử tính nhất quán và bảo mật
+## 25. Consistency and Security Test Suite
 
-Kiểm thử nên chạy trên nhiều node, có công cụ mô phỏng độ trễ mạng và race, chứ không chỉ một hàm cache `get/set`.
-
-```text
-01. Cache miss -> đọc primary credential, verify KDF đúng.
-02. Cache hit cùng version -> vẫn chạy KDF, không dùng cached boolean.
-03. Cache hit verifier cũ sau password change -> phát hiện STALE.
-04. Password cũ sau reset đã commit -> không cấp full session.
-05. Password mới sau reset -> verify đúng trên mọi node được hỗ trợ.
-06. Cache hit đúng PHC nhưng account disabled -> không cấp session.
-07. Password-change-required flag vừa bật -> không bị stale cache bỏ qua.
-08. MFA vừa bật trên node khác -> password MATCH không tự bỏ MFA.
-09. Token/session epoch cũ -> resource server thực sự từ chối.
-10. JWT vẫn còn hạn nhưng epoch đã tăng -> không chấp nhận nếu policy revoke.
-11. Request login đang verify thì password reset commit -> phiên cũ không dùng được.
-12. Hai password reset đồng thời -> chỉ transaction hợp lệ commit.
-13. Lazy rehash với password change concurrent -> CAS không ghi đè.
-14. Invalidation bị trễ -> version guard vẫn từ chối H0.
-15. Pub/sub subscriber offline -> không làm cache stale thành authority.
-16. Redis DEL rồi stale SET từ replica -> không cấp phiên với version cũ.
-17. Event v9 đến trước v8 -> không rollback current-version metadata.
-18. Redis reconnect -> không tin cache cũ nếu freshness không kiểm chứng.
-19. Read replica lag sau reset -> không dùng làm primary auth authority.
-20. Cross-region partition -> theo policy không fail-open.
-21. Credential cache sai tenant/account -> reject, không verify nhầm.
-22. Cache value sai schema/PHC malformed -> fail closed.
-23. PHC m/t/p vượt budget -> chặn trước KDF, không OOM.
-24. KDF pool bão hòa -> bounded wait/reject, không mở worker vô hạn.
-25. Redis limiter unavailable -> fallback policy kiểm soát tải.
-26. Bot thử nhiều identifier không tồn tại -> giới hạn dummy KDF.
-27. Cache chứa full PHC -> ACL/backup/network được bảo vệ theo policy.
-28. Log, tracing, metrics -> không chứa plaintext, PHC, pepper, reset token.
-29. Cache eviction do memory pressure -> auth vẫn đúng qua authority.
-30. TTL hết hạn -> nạp bản hiện hành, không tái dùng event cũ.
-31. Logout hoặc revoke session -> cached session không còn quyền.
-32. MFA challenge/recovery code -> atomic single-use, không trộn cache boolean.
-33. Input Unicode legacy -> verify theo stored input_policy, không đổi ngầm.
-34. Bcrypt/PBKDF2 legacy -> dispatcher đúng algorithm, không fallback SHA-256.
-35. Rollback verifier cache -> login qua primary vẫn hoạt động.
-36. Multi-node canary -> cache correctness không lệ thuộc node may rủi.
-```
-
-### Cách kiểm thử race có thể tái hiện
-
-Một test tích hợp có thể dùng **barrier** giữa các bước:
+Tests should run across multiple nodes with tools simulating network delay and races, rather than testing a single `get/set` cache helper.
 
 ```text
-1. Tạo account với password P0, H0, version=7, epoch=8.
-2. Cho node A lookup verifier H0 từ cache, tạm dừng trước verify.
-3. Node B hoàn tất đổi sang P1: commit H1/version=8, epoch=9.
-4. Cho node A tiếp tục verify P0 (MATCH theo H0 cũ).
-5. Node A phải thấy version/epoch stale và KHÔNG cấp quyền.
-6. Nếu token v8 đã được tạo trước commit, resource server phải
-   từ chối sử dụng token sau khi epoch=9 có hiệu lực theo policy.
-7. Node C xác minh P1 thành công và hoàn tất MFA hợp lệ.
+01. Cache miss -> reads primary credential, KDF verifies properly.
+02. Cache hit matching version -> still runs KDF, never uses cached boolean.
+03. Cache hit stale verifier after password change -> detects STALE.
+04. Old password after committed reset -> never issues full session.
+05. New password after reset -> verifies accurately on all supported nodes.
+06. Cache hit valid PHC while account disabled -> no session issued.
+07. Password-change-required flag newly set -> not skipped by stale cache.
+08. MFA newly enabled on another node -> password MATCH does not skip MFA.
+09. Old token/session epoch -> resource servers actively reject.
+10. Unexpired JWT after epoch bumped -> rejected if policy revokes.
+11. Login verifying password while reset commits -> stale login cannot grant usable session.
+12. Two concurrent password resets -> at most one valid transaction commits.
+13. Lazy rehash concurrent with password change -> CAS never overwrites.
+14. Delayed invalidation -> version guard still rejects H0.
+15. Offline pub/sub subscriber -> never turns stale cache into authority.
+16. Redis DEL followed by stale SET from replica -> no session issued on old version.
+17. Event v9 arrives before v8 -> never rolls back current-version metadata.
+18. Redis reconnect -> never trusts old cache if freshness is unproven.
+19. Read replica lag after reset -> never acts as primary auth authority.
+20. Cross-region partition -> never fails open against policy.
+21. Credential cache mismatched tenant/account -> rejected, never misverified.
+22. Malformed cache schema/PHC -> fails closed.
+23. PHC m/t/p exceeds budget -> blocked pre-KDF, no OOM.
+24. KDF pool saturated -> bounded wait/reject, no unbounded workers.
+25. Redis limiter unavailable -> fallback policy bounds load.
+26. Bot floods non-existent identifiers -> dummy KDFs remain bounded.
+27. Cache holds full PHCs -> ACLs/backups/networks protected per policy.
+28. Logs, tracing, metrics -> zero plaintext, PHCs, pepper, reset tokens.
+29. Cache eviction under memory pressure -> auth stays accurate via authority.
+30. TTL expiry -> reloads current entry, never replays old events.
+31. Logout or session revocation -> cached session loses access.
+32. MFA challenges/recovery codes -> atomic single-use, never mixed with cached booleans.
+33. Legacy Unicode input -> verified per stored input_policy, never silently altered.
+34. Legacy bcrypt/PBKDF2 -> dispatched to exact algorithm, no SHA-256 fallback.
+35. Rollback verifier cache -> primary login path remains functional.
+36. Multi-node canary -> cache correctness does not rely on lucky node routing.
 ```
 
-**Không cần biết mật khẩu thật** để test: dùng password tổng hợp chỉ tồn tại trong môi trường test. Phải phân biệt sự cố user phải retry do race với **lỗi bảo mật** khi hệ thống cấp quyền từ credential đã bị thu hồi.
+### How to Make Race Tests Reproducible
 
-## 26. Tình huống thực tế
+An integration test can insert **barriers** between steps:
 
-### Tình huống A — Cache `password_ok` theo account
+```text
+1. Create account with password P0, H0, version=7, epoch=8.
+2. Have node A look up verifier H0 from cache and pause right before verify.
+3. Have node B complete password change to P1: commit H1/version=8, epoch=9.
+4. Let node A resume verifying P0 (MATCH against stale H0).
+5. Node A must detect stale version/epoch and ISSUE NO ACCESS.
+6. If a v8 token had already been created pre-commit, resource servers must
+   reject its use once epoch=9 takes effect per policy.
+7. Node C verifies P1 successfully and completes valid MFA.
+```
 
-Developer cache `password_ok:user42=true` sau khi user42 đăng nhập. Một request khác chỉ cần gửi `user42` là API thấy cache hit và cấp phiên.
+**No real passwords are needed** for testing: use synthetic test-only passwords. Distinguish UX races requiring user retry from **security bugs** where the system grants access from a revoked credential.
 
-**Phân tích:** kết quả verify thiếu candidate/context, bị replay và bypass password. **Xóa cơ chế này**; mỗi login bằng password phải verify candidate, hoặc sử dụng session đã xác thực với token và revocation độc lập.
+## 26. Real-World Scenarios
 
-### Tình huống B — Password reset nhưng Redis vẫn giữ verifier cũ
+### Scenario A — Caching `password_ok` by Account
 
-Người dùng reset P0 sang P1, DB đã cập nhật. Redis còn H0 và một node chưa nhận invalidation.
+A developer caches `password_ok:user42=true` after user42 logs in. Another request sending only `user42` hits the cache and receives a session.
 
-**Phân tích:** không được chỉ dựa vào TTL. Đường login phải xác minh credential version/epoch authoritative; trong trường hợp không bảo đảm freshness, đọc trực tiếp primary hoặc từ chối tạm thời.
+**Analysis:** verification results lack candidate/context binding, enabling replay and password bypass. **Delete this mechanism**; every password login must verify the candidate, or use authenticated sessions with independent tokens and revocation.
 
-### Tình huống C — Đã xóa cache nhưng stale fill ghi lại
+### Scenario B — Password Reset While Redis Still Holds Old Verifier
 
-Node A đọc H0 từ read replica trước khi reset, rồi treo. Node B reset và xóa cache. A tiếp tục ghi lại H0.
+User resets P0 to P1; DB updates. Redis still holds H0 on a node that missed invalidation.
 
-**Phân tích:** delete không giải quyết stale populate. Dùng immutable versioned keys + authority version hoặc transaction/conditional update, không cấp quyền từ dữ liệu stale.
+**Analysis:** never rely on TTL alone. The login path must verify authoritative credential versions/epochs; when freshness cannot be guaranteed, read the primary directly or reject temporarily.
 
-### Tình huống D — Redis dùng chung giữa rate limit và catalog
+### Scenario C — Cache Deleted, Then Repopulated by Stale Fill
 
-Catalog cache tăng đột biến làm Redis eviction nhiều key; bộ đếm thử password cũng biến mất. Bot có thể tiếp tục thử.
+Node A reads H0 from a read replica before reset, then stalls. Node B resets and deletes cache. A resumes and writes H0 back.
 
-**Phân tích:** tách failure domains/namespace/eviction theo mức nhạy cảm, bảo vệ limiter và bounded KDF pool. Không để cache nội dung công khai có quyền phá kiểm soát login.
+**Analysis:** deletes do not prevent stale populates. Use immutable versioned keys + authoritative versions or conditional/transactional updates, and never grant access from stale data.
 
-### Tình huống E — Session epoch bị cache quá lâu
+### Scenario D — Redis Shared Between Rate Limits and Catalog
 
-Đội auth tăng `auth_epoch` sau password reset, nhưng gateway cache epoch trong 5 phút. JWT cũ vẫn gọi API được.
+Catalog cache spikes trigger heavy Redis evictions; password attempt counters disappear too. Bots continue guessing.
 
-**Phân tích:** bảo đảm revoke thực tế chỉ mạnh bằng nơi gateway kiểm tra. Cần cơ chế authoritative hoặc bound được phê duyệt; không hứa logout tức thì nếu gateway vẫn chấp nhận epoch cũ.
+**Analysis:** separate failure domains, namespaces, and eviction policies by sensitivity; protect limiters and bounded KDF pools. Never let public content caches disrupt login controls.
 
-### Tình huống F — Một DB replica phục vụ login gần user
+### Scenario E — Session Epoch Cached Too Long
 
-Primary ở region A đã commit password mới; replica B trễ 700 ms. User gửi login tới region B bằng password cũ.
+Auth advances `auth_epoch` after password reset, yet the gateway caches epochs for 5 minutes. Old JWTs keep calling APIs.
 
-**Phân tích:** vấn đề stale không chỉ thuộc Redis; replica cũng là nguồn đọc thiếu freshness. Với bảo mật cần thu hồi ngay, dùng primary/strong-consistency authority cho quyết định cấp quyền.
+**Analysis:** revocation guarantees are only as strong as what the gateway checks. Use authoritative checks or approved bounds; never promise instant logout while gateways accept stale epochs.
 
-### Tình huống G — Cache hit tăng nhưng p99 không giảm
+### Scenario F — DB Replica Serves Logins Near Users
 
-Sau khi cache PHC, DB QPS giảm rõ nhưng login p99 gần như không đổi. Phép Argon2id vẫn chiếm phần lớn latency.
+Region A primary commits a new password; replica B lags 700 ms. User logs in to region B with the old password.
 
-**Phân tích:** cache không tối ưu đúng nút thắt và tạo thêm rủi ro chứa verifier. Có thể bỏ cache, tối ưu admission/KDF concurrency, profile DB và session architecture dựa trên dữ liệu thật.
+**Analysis:** staleness is not exclusive to Redis; replicas also lack immediate freshness. Where immediate revocation is required, anchor authorization decisions to primary/strongly consistent authorities.
 
-### Tình huống H — Lazy rehash lưu PHC cũ đè password mới
+### Scenario G — Cache Hit Rate Rises While p99 Stays Flat
 
-Node A verify H0 rồi tính H1 để tăng work factor; node B reset password thành H2. Node A ghi H1 không dùng CAS.
+After caching PHCs, DB QPS drops noticeably, yet login p99 barely moves. Argon2id still dominates latency.
 
-**Phân tích:** lỗi race độc lập với cache. Cần CAS theo credential version và old verifier, không ghi lại H1 nếu password mới đã commit.
+**Analysis:** caching optimized the wrong bottleneck while adding verifier-exposure risk. Consider removing the cache and optimizing admission/KDF concurrency, DB profiles, and session architecture using real measurements.
 
-### Tình huống I — Pepper bị lưu cùng Redis verifier
+### Scenario H — Lazy Rehash Overwrites New Password With Old PHC
 
-Để không phải gọi secret manager, app lưu pepper bên cạnh PHC trong Redis. Một backup Redis bị lộ.
+Node A verifies H0 and computes H1 to raise work factor; node B resets to H2. Node A writes H1 without CAS.
 
-**Phân tích:** đã gộp hai lớp bí mật vào cùng một failure domain. Pepper phải được quản lý riêng theo secret/HSM policy và rotation. Không cache pepper cạnh verifier.
+**Analysis:** a race independent of caching. Enforce CAS on credential version and old verifier; never write H1 once a new password has committed.
 
-### Tình huống J — Thêm MFA nhưng cache account state không cập nhật
+### Scenario I — Pepper Stored Alongside Verifiers in Redis
 
-Người dùng bật TOTP. Node A giữ `mfa_required=false` trong local cache một phút và chấp nhận password-only.
+To avoid calling the secret manager, the app stores pepper next to PHCs in Redis. A Redis backup leaks.
 
-**Phân tích:** trạng thái MFA là security state, không được coi như profile metadata eventual nếu policy yêu cầu hiệu lực ngay. Factor/version check cần nguồn đủ mới và session flow tương ứng.
+**Analysis:** two security layers were collapsed into one failure domain. Pepper must stay separate under secret/HSM policies and rotation. Never cache pepper beside verifiers.
 
-### Tình huống K — DoS từ dummy verifier sau tăng work factor
+### Scenario J — MFA Added While Account State Cache Stays Stale
 
-Để che account enumeration, API verify dummy Argon2id 128 MiB cho tất cả email không tồn tại. Bot gửi hàng nghìn identifier mới.
+User enables TOTP. Node A holds `mfa_required=false` in local cache for a minute and permits password-only login.
 
-**Phân tích:** cache dummy verifier không giảm memory cost tính lại; phải limit trước KDF, bounded worker budget, đo availability/timing và không cấp phát không giới hạn.
+**Analysis:** MFA status is security state, never eventually consistent profile metadata if policy requires immediate enforcement. Factor/version checks need fresh sources and matching session flows.
 
-### Tình huống L — Cache outage làm dịch vụ “bỏ kiểm tra password”
+### Scenario K — Dummy Verifier DoS After Raising Work Factor
 
-Khi Redis không thể kết nối, code fallback trả `verified=true` để giảm gián đoạn đăng nhập.
+To prevent account enumeration, the API runs dummy 128 MiB Argon2id verification on every unknown email. Bots flood thousands of fake identifiers.
 
-**Phân tích:** đây là fail-open nghiêm trọng. Chuyển sang đọc DB authoritative trong ngân sách hoặc từ chối tạm thời; không cho cache outage biến thành bypass authentication.
+**Analysis:** caching a dummy verifier does not reduce its compute memory cost; enforce pre-KDF limits, bounded worker budgets, availability/timing tests, and avoid unbounded allocations.
 
-## 27. Bảng kiểm kiến trúc trước production
+### Scenario L — Cache Outage Causes Service to "Skip Password Check"
 
-| Câu hỏi | Điều kiện đạt |
+When Redis disconnects, code falls back to `verified=true` to reduce login disruption.
+
+**Analysis:** severe fail-open bug. Fall back to authoritative DB reads within budget or reject temporarily; never turn cache outages into authentication bypasses.
+
+## 27. Pre-Production Architecture Checklist
+
+| Question | Passing Condition |
 | --- | --- |
-| Đã phân biệt credential cache, auth-result cache và session store chưa? | Không dùng `password_ok` cached để cấp session |
-| Có đo bottleneck DB so với password KDF không? | Biết lợi ích cache có đáng rủi ro hay không |
-| Password verifier được coi là dữ liệu nhạy cảm không? | ACL/TLS/backup/retention và không đưa vào log |
-| Có tránh lưu plaintext/normalized password/HMAC secret trong cache không? | Không tạo kho mật khẩu hoặc password-equivalent digest |
-| Có authoritative credential source rõ ràng không? | Không dựa eventual Redis làm current version |
-| Có `credential_version` cho mọi đổi/reset/rehash không? | Detect stale, CAS tránh overwrite |
-| Có `auth_epoch`/revocation cho session khi cần không? | Resource server từ chối token epoch cũ |
-| Có kiểm thử race verify–reset–issue token không? | Không cấp quyền từ credential đã stale |
-| Có đọc primary/strongly consistent source cho security state không? | Không nhầm read replica lag thành dữ liệu hiện hành |
-| Invalidation có outbox/retry/idempotency không? | Event chậm/lost không phá tính đúng đắn |
-| Có xử lý race DEL–SET và event out-of-order không? | Cache versioned/tombstone hoặc bỏ cache |
-| Có tách tenant/account/version trong cache key không? | Không cache poisoning/cross-tenant |
-| Có preflight algorithm/cost/input policy trước KDF không? | Không cho PHC tampered gây OOM |
-| Có rate limit và KDF worker cap theo cụm không? | Cache hit không đồng nghĩa resource protection |
-| Có dummy verifier strategy và limiter không? | Không lộ account hoặc gây KDF DoS |
-| Có bảo vệ MFA/forced-change/security event state không? | Password MATCH không tự bỏ MFA |
-| Có rehash CAS và không xóa cờ compromise không? | Storage upgrade không khôi phục mật khẩu cũ |
-| Có fail-closed khi Redis/DB/KMS unavailable không? | Không bỏ qua password, pepper, MFA hoặc epoch |
-| Có chaos test cross-region/replica lag không? | Biết ngữ nghĩa consistency khi network partition |
-| Có metrics stale, invalidation lag, epoch mismatch không? | Đo đúng tính nhất quán, không chỉ cache hit |
-| Có rollback về DB authoritative không? | Không giữ đường xác thực cache-only khi lỗi |
-| Có tài liệu hóa cửa sổ thu hồi phiên được bảo đảm không? | Không hứa tức thì nếu chỉ eventual |
+| Are credential cache, auth-result cache, and session store separated? | Cached `password_ok` never used to issue sessions |
+| Was DB bottleneck measured vs. password KDF? | Clear evidence whether cache benefit justifies risk |
+| Are password verifiers treated as sensitive data? | ACLs/TLS/backups/retention enforced and excluded from logs |
+| Are plaintext/normalized passwords and HMAC secrets kept out of caches? | No password store or password-equivalent digests created |
+| Is there an explicit authoritative credential source? | Eventual Redis never treated as current version authority |
+| Is `credential_version` enforced on every change/reset/rehash? | Stale reads caught, CAS prevents overwrites |
+| Are `auth_epoch`/revocations enforced on sessions when required? | Resource servers reject old-epoch tokens |
+| Have verify–reset–issue races been tested? | No access granted from stale credentials |
+| Are primary/strongly consistent reads used for security state? | Replica lag never mistaken for current state |
+| Does invalidation have outbox/retry/idempotency? | Delayed/lost events never break correctness |
+| Are DEL–SET races and out-of-order events handled? | Versioned/tombstoned cache or no cache |
+| Are tenant/account/version isolated in cache keys? | No cache poisoning or cross-tenant leaks |
+| Are algorithm/cost/input policies checked pre-KDF? | Tampered PHCs cannot trigger OOM |
+| Are rate limits and cluster KDF worker caps enforced? | Cache hits do not replace resource protection |
+| Are dummy verifier strategy and limits in place? | No account leaks or KDF DoS |
+| Are MFA/forced-change/security event states protected? | Password MATCH never skips MFA |
+| Does rehash use CAS and preserve compromise flags? | Storage upgrades never restore old passwords |
+| Does Redis/DB/KMS unavailability fail closed? | Never skips passwords, pepper, MFA, or epochs |
+| Were cross-region/replica lag chaos tests run? | Consistency semantics known under network partitions |
+| Are stale, invalidation lag, and epoch mismatch metrics tracked? | Consistency measured, not just cache hits |
+| Is rollback to authoritative DB available? | No cache-only auth path left active on faults |
+| Is the guaranteed session revocation window documented? | Never promises instant revocation if eventual |
 
-## 28. Ghi nhớ
+## 28. Takeaways
 
-- **Cache password verifier khác hoàn toàn cache kết quả xác minh password.** Kết quả `verify()==true` dùng lại giữa các request không phải bằng chứng đăng nhập hợp lệ; thường **không nên cache**.
-- **Password verifier vẫn là dữ liệu nhạy cảm**, dù salt không bí mật. Đưa PHC vào Redis mở rộng bề mặt lộ hash và dò đoán ngoại tuyến, cần bảo vệ ACL, network, log, snapshot và TTL.
-- **TTL và pub/sub không bảo đảm thu hồi ngay.** Sau đổi/reset password, cached verifier hoặc read replica có thể stale; khi cần bảo đảm tức thì phải dựa vào authority/version/epoch, không chỉ invalidation bất đồng bộ.
-- **Credential version bảo vệ tính nhất quán verifier; auth epoch bảo vệ session/token.** Một check trước khi phát token vẫn có race; nơi chấp nhận session phải thực thi revocation/epoch theo chính sách.
-- **Cache hit không bỏ được phép Argon2id/scrypt verify**. Salt, work factor và memory cost vẫn áp dụng; giới hạn KDF concurrency và rate limit trước KDF mới giảm online resource abuse.
-- **Rehash sau MATCH với salt mới và CAS**, không để stale login ghi đè password đã đổi hoặc xóa cờ forced-change. Thay hash cùng password đã lộ không làm nó bí mật trở lại.
-- **MFA, reset grant và session có vòng đời riêng.** Password MATCH không cho phép bỏ MFA hoặc cấp full session khi account đang bị hạn chế.
-- **Ưu tiên giải pháp ít phức tạp:** đọc verifier trực tiếp từ authoritative DB nếu chi phí chấp nhận được, tối ưu DB/admission/session trước; chỉ cache PHC khi có lý do đo được và mô hình nhất quán kiểm chứng được.
+- **Caching a password verifier is fundamentally different from caching a password verification result.** Reusing `verify()==true` across requests is not valid login evidence and normally **should not be cached**.
+- **Password verifiers remain sensitive data**, even though salts are not secret. Putting PHCs in Redis widens hash-leak and offline-guessing surfaces, requiring ACLs, network security, log sanitization, snapshot protection, and TTLs.
+- **TTLs and pub/sub do not guarantee immediate revocation.** After password change/reset, cached verifiers or read replicas can be stale; immediate guarantees require authority/version/epoch enforcement rather than asynchronous invalidation alone.
+- **Credential version protects verifier consistency; auth epoch protects sessions/tokens.** Checking right before token issuance can still race; token-accepting services must enforce revocation/epochs per policy.
+- **Cache hits do not bypass Argon2id/scrypt verification.** Salts, work factors, and memory costs still apply; bounding KDF concurrency and pre-KDF rate limiting are what curb online resource abuse.
+- **Rehash after MATCH with a fresh salt and CAS**, preventing stale logins from overwriting changed passwords or clearing forced-change flags. Re-hashing a leaked password does not make it secret again.
+- **MFA, reset grants, and sessions have distinct lifecycles.** Password MATCH never permits skipping MFA or issuing full sessions on restricted accounts.
+- **Prefer lower-complexity designs:** read verifiers straight from the authoritative DB when costs are acceptable, optimizing DB/admission/sessions first; cache PHCs only with measured justification and a verifiable consistency model.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): bảo vệ luồng đăng nhập, reauthentication, chống account enumeration và rate limiting.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password verifier, salt, pepper, Argon2id/scrypt/bcrypt/PBKDF2, nâng cấp hash.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session identifiers, session lifecycle, invalidation và bảo vệ cookie.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset token, một lần dùng, thu hồi phiên và recovery an toàn.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, step-up và yếu tố dự phòng.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): quản lý credential, verifier, authenticators và session.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): chi phí bộ nhớ, thời gian và parallelism của Argon2id.
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): memory-hard scrypt và tham số `N,r,p`.
-- [Redis Documentation — Pub/Sub](https://redis.io/docs/latest/develop/pubsub/): đặc điểm giao message và giới hạn khi subscriber mất kết nối.
-- [Redis Documentation — Streams](https://redis.io/docs/latest/develop/data-types/streams/): luồng sự kiện, consumer groups, acknowledgment và xử lý trễ/duplicate.
-- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): mức cô lập giao dịch, nhất quán read/lock và hành vi transaction.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `hash()`, `verify()` và `check_needs_rehash()`; salt và PHC verifier.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): protecting login flows, reauthentication, anti-enumeration, and rate limiting.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password verifiers, salts, pepper, Argon2id/scrypt/bcrypt/PBKDF2, and hash upgrades.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session identifiers, lifecycles, invalidation, and cookie protection.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset tokens, single-use, session revocation, and safe recovery.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, step-up, and backup factors.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): managing credentials, verifiers, authenticators, and sessions.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): memory cost, time cost, and parallelism in Argon2id.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): memory-hard scrypt and `N,r,p` parameters.
+- [Redis Documentation — Pub/Sub](https://redis.io/docs/latest/develop/pubsub/): message delivery characteristics and limits when subscribers disconnect.
+- [Redis Documentation — Streams](https://redis.io/docs/latest/develop/data-types/streams/): event streams, consumer groups, acknowledgments, and handling delays/duplicates.
+- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction isolation levels, read/lock consistency, and transaction behavior.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `hash()`, `verify()`, `check_needs_rehash()`, salts, and PHC verifiers.

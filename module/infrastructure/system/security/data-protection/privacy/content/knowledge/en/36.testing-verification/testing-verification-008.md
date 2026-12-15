@@ -1,34 +1,34 @@
-# Kiểm thử cấu hình môi trường
+# Testing environment configurations
 
-> **Chương:** Kiểm thử và xác minh  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Testing and Verification  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy throughout the personal data lifecycle, from purpose specification, collection reduction, transparency notices, and data subject rights to Privacy by Design, sharing governance, retention, deletion, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao cùng một mã nguồn vẫn có thể tạo **rủi ro quyền riêng tư khác nhau** ở development, test, staging và production do cấu hình khác nhau.
-2. Thiết lập **baseline cấu hình bảo vệ dữ liệu** gồm phân vùng dữ liệu, danh tính truy cập, khóa mã hóa, ghi log, SDK, mục đích theo dõi, retention, backup, export và xử lý yêu cầu quyền dữ liệu.
-3. Phân biệt kiểm thử **cấu hình khai báo**, **cấu hình thực tế lúc chạy** và **hành vi xử lý dữ liệu quan sát được**; nhận diện sai lệch cấu hình (configuration drift).
-4. Thiết kế các kiểm thử dương tính, âm tính, khi thiếu cấu hình, khi thay đổi môi trường hoặc khi mất kết nối; sử dụng dữ liệu tổng hợp/canary để tránh phát sinh thêm rủi ro.
-5. Xây dựng release gate và bằng chứng xác minh phù hợp với Privacy by Design, đồng thời xác định điều kiện cần đánh giá lại tác động quyền riêng tư (DPIA/PIA).
+1. Explain why identical source code can create **different privacy risks** across development, test, staging, and production due to configuration differences.
+2. Establish a **data protection configuration baseline** covering data partitioning, access identities, encryption keys, logging, SDKs, tracking purposes, retention, backups, exports, and data rights handling.
+3. Distinguish testing **declared configuration**, **effective runtime configuration**, and **observable data-processing behavior**; detect configuration drift.
+4. Design positive, negative, missing-config, environment-transition, and disconnected-dependency tests using synthetic/canary data to avoid creating new risks.
+5. Build release gates and verification evidence aligned with Privacy by Design, and identify conditions requiring privacy impact re-assessment (DPIA/PIA).
 
-## 1. Vì sao cấu hình môi trường là vấn đề quyền riêng tư?
+## 1. Why is environment configuration a privacy issue?
 
-Một ứng dụng có thể sử dụng cùng một repository nhưng xử lý dữ liệu rất khác nhau giữa các môi trường:
+An application can deploy from the exact same repository yet process data vastly differently across environments:
 
-- **Development:** lập trình viên bật debug, dữ liệu test, stub của nhà cung cấp, thời hạn giữ ngắn.
-- **Test/CI:** pipeline khởi tạo tự động, chạy nhiều bộ kiểm thử, tạo report/log và thường xuyên hủy tài nguyên.
-- **Staging/UAT:** mô phỏng production, tích hợp với đối tác, có người dùng thử và đôi khi có dữ liệu được sao chép từ hệ thống thật.
-- **Production:** xử lý dữ liệu cá nhân thực, cần kiểm soát truy cập, mục đích, log, retention, backup, chia sẻ và quyền của chủ thể dữ liệu theo chính sách đã phê duyệt.
+- **Development:** developers enable debug logging, test data, vendor stubs, and short retention.
+- **Test/CI:** pipelines spin up automatically, run test suites, emit reports/logs, and tear down resources frequently.
+- **Staging/UAT:** mirrors production, integrates with partners, uses test accounts, and sometimes holds copies from live systems.
+- **Production:** processes real personal data, requiring approved controls over access, purposes, logs, retention, backups, sharing, and data subject rights.
 
-**Cấu hình sai có thể làm một luồng dữ liệu hợp lệ trở thành luồng chia sẻ ngoài mục đích.** Ví dụ, staging được cấu hình dùng endpoint analytics của production và gửi email thử nghiệm hoặc tài khoản khách hàng thật; hoặc production bị bật `DEBUG_HTTP_BODY=true` làm thông tin sức khỏe xuất hiện trong log tập trung. Không cần xảy ra xâm nhập mạng để quyền riêng tư bị ảnh hưởng.
+**Misconfiguration can turn a legitimate data flow into out-of-purpose sharing.** For example, staging might point to production's analytics endpoint and send test emails or real accounts; or production might flip `DEBUG_HTTP_BODY=true`, pushing health details into centralized logs. Privacy can be compromised without any network intrusion.
 
-Kiểm thử cấu hình môi trường là hoạt động **xác nhận các điều kiện bảo vệ dữ liệu có hiệu lực ở từng môi trường và ở mọi đường chạy quan trọng**, đặc biệt khi hệ thống được triển khai, scale, rollback, rotate secret, thay SDK hoặc đổi cờ tính năng.
+Environment configuration testing is the activity of **confirming that data-protection conditions are actually in effect in every environment and across every critical execution path**, especially during deployment, scaling, rollbacks, secret rotation, SDK changes, or feature flag updates.
 
-### 1.1. Một sai lệch nhỏ có thể tạo tác động lớn
+### 1.1. A small drift can create major impact
 
-Giả sử production đang có ba cấu hình:
+Suppose production has three settings:
 
 ~~~yaml
 environment: production
@@ -37,165 +37,165 @@ analytics_export_enabled: false
 customer_data_retention_days: 30
 ~~~
 
-Trong lúc xử lý sự cố, một nhân viên triển khai thay `http_debug_log_body` thành `true` để xem request. Nếu endpoint nhận địa chỉ, số điện thoại hoặc hồ sơ sức khỏe, hệ thống có thể bắt đầu sao chép dữ liệu ấy vào log, index, cảnh báo và hệ thống của nhà cung cấp APM. Sau khi tắt cờ, **bản sao đã phát sinh vẫn có thể còn tồn tại**. Vì vậy kiểm thử không dừng ở việc phát hiện cờ đã thay đổi mà còn phải kiểm tra *dữ liệu nào thật sự được thu, lưu và chuyển đi*.
+During an incident, an operator changes `http_debug_log_body` to `true` to inspect requests. If the endpoint accepts addresses, phone numbers, or health records, the system begins copying that data into logs, indexes, alerts, and APM vendors. Even after turning the flag off, **already-created copies can persist**. Therefore testing must go beyond detecting flag changes to verify *which data was actually collected, stored, and forwarded*.
 
-## 2. Xác định phạm vi các môi trường và ranh giới dữ liệu
+## 2. Defining environment scope and data boundaries
 
-Trước khi viết test, cần có danh mục môi trường và bản đồ luồng dữ liệu. Tên môi trường không đủ bảo đảm an toàn; một namespace gọi là “test” có thể vẫn kết nối tới database production.
+Before writing tests, maintain an inventory of environments and a data-flow map. Environment names never guarantee safety; a namespace labeled "test" can still connect to the production database.
 
-| Môi trường | Mục đích | Dữ liệu chấp nhận mặc định | Kiểm soát đặc biệt cần kiểm chứng |
+| Environment | Purpose | Default acceptable data | Specific controls to verify |
 | --- | --- | --- | --- |
-| **Local development** | Phát triển và sửa lỗi | Dữ liệu giả hoặc đã được tạo riêng, không dùng dữ liệu thực theo mặc định | Secret riêng; không kết nối nhầm prod; không lưu PII vào terminal, file tạm hoặc ảnh chụp |
-| **CI / automated test** | Kiểm thử lặp lại | Dữ liệu synthetic/canary, có thời hạn | Runner, artifact, log và cache có TTL; tránh xuất secret qua kết quả test |
-| **Integration test** | Kiểm thử giữa nhiều dịch vụ | Dữ liệu synthetic; đối tác sandbox nếu có | Kiểm tra đúng endpoint, khóa riêng, nội dung gửi và không chuyển sang phía production |
-| **Staging / UAT** | Nghiệm thu hành vi gần production | Dữ liệu giả được thiết kế phù hợp; dùng dữ liệu thật chỉ khi được phê duyệt riêng và có kiểm soát | Phân vùng danh tính/kho dữ liệu; kiểm soát quyền người thử; chặn export sang nhà cung cấp thật nếu không được phép |
-| **Production** | Cung cấp dịch vụ thực tế | Dữ liệu cần thiết cho mục đích và cơ sở xử lý đã xác định | Cấu hình privacy được phê duyệt, quyền tối thiểu, log có kiểm soát, retention, quyền dữ liệu, khôi phục |
-| **Disaster recovery / standby** | Khả năng phục hồi | Bản sao theo chính sách của production | Mã hóa và khóa, khu vực lưu, quyền truy cập, thời hạn, tính nhất quán của quy trình xóa sau restore |
+| **Local development** | Development and bug fixing | Synthetic or purpose-built data; never real data by default | Separate secrets; no accidental prod connections; no PII in terminal, temp files, or screenshots |
+| **CI / automated test** | Repeatable testing | Synthetic/canary data with TTLs | Runners, artifacts, logs, and caches expire; avoid leaking secrets in test output |
+| **Integration test** | Cross-service verification | Synthetic data; vendor sandboxes if available | Verify right endpoints, separate keys, outbound content, and zero spillover to prod |
+| **Staging / UAT** | Production-like acceptance | Properly crafted fake data; real data only under separate approval and controls | Partitioned identities/datastores; tester permissions; block unapproved sends to live vendors |
+| **Production** | Delivering live service | Data necessary for defined purposes and legal bases | Approved privacy config, least privilege, controlled logs, retention, data rights, recovery |
+| **Disaster recovery / standby** | Resilience and recovery | Replicas per production policy | Encryption and keys, storage regions, access rights, TTLs, post-restore deletion consistency |
 
-Một số tổ chức có thêm môi trường demo, đào tạo, performance test, blue/green hoặc preview deployment cho từng pull request. Mỗi môi trường mới phải được đăng ký trong danh mục, xác định *có thể nhận dữ liệu thực hay không*, loại dữ liệu, đối tượng truy cập, vị trí xử lý, thời hạn và người chịu trách nhiệm xóa.
+Some organizations also run demo, training, performance test, blue/green, or per-PR preview environments. Every new environment must be registered in the inventory, specifying *whether it may receive real data*, data types, authorized users, processing locations, retention limits, and cleanup owners.
 
-### 2.1. Phân tách theo môi trường, tenant và mục đích
+### 2.1. Isolation by environment, tenant, and purpose
 
-Ba lớp phân tách không thay thế nhau:
+Three layers of isolation do not substitute for one another:
 
-1. **Theo môi trường:** development không có quyền trực tiếp truy vấn production; sử dụng danh tính workload, database, secret, endpoint và khóa theo môi trường.
-2. **Theo tenant/khách hàng:** một môi trường production đa tenant phải bảo vệ dữ liệu giữa các khách hàng, kể cả ở log, cache, object storage, report và backup.
-3. **Theo mục đích:** analytics, vận hành, hỗ trợ, quảng cáo hoặc kiểm thử có thể cần luồng dữ liệu và chính sách truy cập/retention khác nhau ngay trong cùng môi trường.
+1. **By environment:** development holds no direct permission to query production; use environment-specific workload identities, databases, secrets, endpoints, and keys.
+2. **By tenant/customer:** multi-tenant production must isolate data between customers across logs, caches, object storage, reports, and backups.
+3. **By purpose:** analytics, operations, support, advertising, or testing may require separate data flows and access/retention policies within the same environment.
 
-**Không dùng chung production secret cho test** chỉ vì thuận tiện. Một khóa hoặc token có quyền truy cập dữ liệu thật sẽ biến hệ thống test thành đường vào production, đồng thời làm khó việc thu hồi và kiểm toán.
+**Never share production secrets with test environments** for convenience. A key or token able to read real data turns test infrastructure into an entry path to production while complicating revocation and auditing.
 
-## 3. Kiểm kê những cấu hình ảnh hưởng đến quyền riêng tư
+## 3. Inventorying configurations that affect privacy
 
-Không phải mọi setting đều mang chữ “privacy”. Một tham số retry, log sampling, cấu hình APM hoặc địa chỉ queue có thể quyết định dữ liệu cá nhân bị giữ trong bao lâu và gửi tới ai.
+Not every impactful setting carries the word "privacy." A retry count, log sampling rate, APM option, or queue target can dictate how long personal data persists and who receives it.
 
-| Miền cấu hình | Cần kiểm tra gì? | Kịch bản tác động đến cá nhân |
+| Configuration domain | What to check? | Scenario affecting individuals |
 | --- | --- | --- |
-| **Kết nối và phân vùng dữ liệu** | DB, object bucket, cache, queue, tenant scope, region | Dữ liệu cá nhân thật xuất hiện trong staging; tenant A thấy hồ sơ tenant B |
-| **Quyền và danh tính workload** | IAM, RBAC/ABAC, role, service account, secret scope | Tài khoản debug hoặc runner có quyền đọc hàng loạt hồ sơ thật |
-| **Mã hóa và quản lý khóa** | TLS, xác minh hostname, encryption at rest, KMS/key ID, rotation, backup key | Dữ liệu ở bản sao lưu không được bảo vệ hoặc khóa test giải mã được dữ liệu prod |
-| **Log, trace, crash và APM** | Log level, body/header capture, user property, masking, sampling, retention | Email, token, vị trí, bệnh lý hoặc ghi chú nhạy cảm bị sao chép sang log/nhà cung cấp |
-| **Cookie, SDK, analytics** | Auto-collect, advertising ID, consent state, domain/vendor, purpose flags | Theo dõi diễn ra trước lựa chọn hợp lệ hoặc chia sẻ dữ liệu sang vendor ngoài mục đích |
-| **Thông báo và webhook** | Callback URL, email/SMS recipient, event allowlist, API key, queue | Hệ thống staging gửi thông tin đến người dùng thật hay endpoint production của đối tác |
-| **Xuất dữ liệu và tích hợp** | Export job, S3 path, CSV, data warehouse, BI tool, data sink | Tệp chứa PII được chia sẻ công khai hoặc xử lý ở khu vực không được phê duyệt |
-| **Retention và xóa** | TTL, partition expiry, backup lifecycle, data deletion queue, restore | Dữ liệu tiếp tục được giữ sau khi hết hạn hoặc tái xuất hiện sau khôi phục |
-| **Debug / feature flags** | Admin bypass, debug endpoint, test account, request replay, shadow traffic | Người không có quyền xem bản rõ; dữ liệu thật bị replay sang môi trường test |
-| **Network egress và khu vực** | Miền/địa chỉ bên nhận, proxy, egress ACL, cloud region | Chuyển dữ liệu qua quốc gia/nhà cung cấp khác mà không được đánh giá |
-| **Thiết bị và ứng dụng mobile** | Build flavor, SDK key, app ID, backend URL, crash endpoint | Bản release trỏ tới sandbox hoặc dùng analytics config sai mục đích |
+| **Connections and data partitioning** | DBs, object buckets, caches, queues, tenant scopes, regions | Real personal data lands in staging; tenant A sees tenant B's profiles |
+| **Workload permissions and identities** | IAM, RBAC/ABAC, roles, service accounts, secret scopes | Debug account or CI runner holds permissions to read bulk real profiles |
+| **Encryption and key management** | TLS, hostname checks, encryption at rest, KMS/key IDs, rotation, backup keys | Backup copies stay unprotected or test keys decrypt prod data |
+| **Logging, tracing, crash, and APM** | Log levels, body/header capture, user properties, masking, sampling, retention | Emails, tokens, locations, diagnoses, or sensitive notes copied to logs/vendors |
+| **Cookies, SDKs, analytics** | Auto-collect, advertising IDs, consent state, domains/vendors, purpose flags | Tracking fires prior to valid choice or sends to out-of-purpose vendors |
+| **Notifications and webhooks** | Callback URLs, email/SMS recipients, event allowlists, API keys, queues | Staging sends notifications to real users or partner production endpoints |
+| **Data exports and integrations** | Export jobs, S3 paths, CSVs, data warehouses, BI tools, data sinks | Files with PII shared publicly or processed in unapproved regions |
+| **Retention and deletion** | TTLs, partition expiry, backup lifecycles, deletion queues, restores | Data kept past expiration or resurrects after recovery |
+| **Debug / feature flags** | Admin bypasses, debug endpoints, test accounts, request replay, shadow traffic | Unauthorized staff read plaintext; real traffic replayed into test environments |
+| **Network egress and regions** | Destination domains/IPs, proxies, egress ACLs, cloud regions | Data transferred to unassessed countries/vendors |
+| **Devices and mobile apps** | Build flavors, SDK keys, app IDs, backend URLs, crash endpoints | Release build points to sandbox or applies wrong analytics config |
 
-### 3.1. Cấu hình đến từ nhiều nguồn
+### 3.1. Configuration comes from multiple sources
 
-Một giá trị hiệu lực có thể là kết quả kết hợp của:
+An effective runtime value can be the merged result of:
 
-- Default trong source code hoặc thư viện.
-- File YAML/JSON/TOML trong repository, Helm values, Kustomize hoặc IaC.
-- Biến môi trường, secret manager, deployment manifest, ConfigMap hoặc cloud console.
-- Feature flag/remote config được đổi sau khi triển khai.
-- Cài đặt của vendor analytics/APM, lịch retention ở database và object storage.
-- Chính sách runtime của API gateway, ingress, service mesh, browser/mobile SDK.
-- Cấu hình backup, logging agent và tác vụ lịch.
+- Defaults in source code or libraries.
+- YAML/JSON/TOML files in Git, Helm values, Kustomize, or IaC.
+- Environment variables, secret managers, deployment manifests, ConfigMaps, or cloud consoles.
+- Feature flags/remote configs toggled after deployment.
+- Analytics/APM vendor console settings, database retention schedules, and object storage rules.
+- Runtime policies at API gateways, ingress controllers, service meshes, and browser/mobile SDKs.
+- Backup configurations, logging agents, and scheduled jobs.
 
-**Chỉ kiểm tra file trong Git là chưa đủ.** Một cờ có thể được bật ở remote configuration; một bucket có thể bị đổi chính sách thủ công; một thư viện có thể tự bật thu metadata sau nâng cấp. Cần chứng minh **cấu hình khai báo, cấu hình có hiệu lực và hành vi thực tế thống nhất**.
+**Checking Git files alone is insufficient.** Flags can flip in remote config; buckets can change policies manually; library upgrades can enable metadata capture by default. Prove that **declared config, effective runtime config, and actual behavior align**.
 
-## 4. Định nghĩa baseline và hợp đồng bảo vệ dữ liệu
+## 4. Defining data protection baselines and contracts
 
-Baseline là tập yêu cầu có thể kiểm chứng cho mỗi môi trường. Nó mô tả điều gì **bắt buộc đúng**, điều gì **cấm**, và trường hợp ngoại lệ cần được phê duyệt bằng quy trình riêng.
+A baseline is a verifiable set of requirements per environment. It states what **must be true**, what is **forbidden**, and which exceptions require a dedicated approval process.
 
-### 4.1. Mẫu baseline theo thuộc tính
+### 4.1. Sample attribute-based baseline
 
-| Thuộc tính | Baseline production minh họa | Baseline test/staging minh họa |
+| Attribute | Illustrative production baseline | Illustrative test/staging baseline |
 | --- | --- | --- |
-| `data_classification` | Dữ liệu theo mục đích được phê duyệt | Synthetic; dữ liệu thật là ngoại lệ cần xét duyệt |
-| `credential_scope` | Workload được cấp quyền tối thiểu của prod | Secret riêng, không truy cập prod |
-| `debug_body_logging` | Tắt; không tự động mở khi xảy ra lỗi | Tắt theo mặc định; test bằng dữ liệu canary nếu cần |
-| `request_header_capture` | Loại `Authorization`, cookie, token, secret | Tương tự; không đưa secret giả vào artifact lâu hạn |
-| `tls_validation` | Bắt buộc xác minh chứng chỉ/hostname | Bắt buộc; dùng CA test hợp lệ nếu nội bộ |
-| `analytics_auto_collection` | Theo cấu hình mục đích và lựa chọn áp dụng | Tắt hoặc dùng sandbox/vùng dữ liệu riêng |
-| `production_data_export` | Chỉ đường đã phê duyệt | Không cho phép mặc định |
-| `data_retention` | Theo danh mục mục đích và nghĩa vụ | TTL ngắn cho dữ liệu và artifact test |
-| `backup_access` | Mã hóa, quyền tối thiểu, thử restore/xóa hợp lệ | Không trộn với backup production |
-| `privacy_request_routing` | Có thể truy xuất/xử lý ở các hệ thống và vendor liên quan | Dùng tài khoản/case thử nghiệm, không gửi thông báo cho người thật |
+| `data_classification` | Data matching approved purposes | Synthetic; real data requires reviewed exception |
+| `credential_scope` | Workload holds least-privilege prod permissions | Separate secrets; zero prod access |
+| `debug_body_logging` | Off; never auto-enabled on errors | Off by default; test with canary data if needed |
+| `request_header_capture` | Strips `Authorization`, cookies, tokens, secrets | Same; keep fake secrets out of long-lived artifacts |
+| `tls_validation` | Mandatory certificate/hostname verification | Mandatory; use valid test CAs internally |
+| `analytics_auto_collection` | Per purpose config and applicable user choices | Disabled or routed to isolated sandbox/region |
+| `production_data_export` | Approved channels only | Disallowed by default |
+| `data_retention` | Per purpose catalog and obligations | Short TTLs for test data and artifacts |
+| `backup_access` | Encrypted, least-privilege, restore/deletion tested | Isolated from production backups |
+| `privacy_request_routing` | Queryable/processable across connected systems and vendors | Uses test accounts/cases; never emails real individuals |
 
-Các giá trị cụ thể như số ngày giữ log, địa điểm lưu, thuật toán mã hóa hoặc thời hạn chứng chỉ **phải được lấy từ chính sách có hiệu lực của tổ chức và quy định áp dụng**. Bảng trên minh họa cách thiết kế kiểm thử, không áp đặt một con số chung cho mọi hệ thống.
+Specific values like log retention days, storage locations, encryption algorithms, or certificate lifetimes **must come from active organizational policies and applicable regulations**. This table illustrates test design rather than imposing universal numbers.
 
-### 4.2. Chính sách nên biểu đạt dưới dạng bất biến (invariants)
+### 4.2. Express policies as invariants
 
-Ví dụ:
+Examples:
 
-1. `environment=production` **không thể** đồng thời có `debug_body_logging=true`.
-2. Workload `environment=staging` **không được** có database credential, KMS key hoặc endpoint export thuộc production.
-3. Bất kỳ event nào gửi tới analytics phải tuân thủ danh mục trường và trạng thái lựa chọn/cơ sở xử lý phù hợp.
-4. Không có `Authorization` hoặc session token trong log, APM, alert, file export, kể cả khi xuất hiện exception.
-5. Khi người dùng yêu cầu xóa dữ liệu hợp lệ, dữ liệu thuộc phạm vi phải được xử lý tại các kho được kiểm kê theo quy trình và ngoại lệ áp dụng.
-6. Mọi cấu hình làm thay đổi mục đích, loại dữ liệu, nhà cung cấp, khu vực xử lý hoặc thời hạn lưu phải đi qua kiểm soát thay đổi và đánh giá lại phù hợp.
+1. `environment=production` **cannot** simultaneously have `debug_body_logging=true`.
+2. Workloads in `environment=staging` **must not** hold production database credentials, KMS keys, or export endpoints.
+3. Any event sent to analytics must obey the field catalog and appropriate choice/legal-basis state.
+4. No `Authorization` or session tokens appear in logs, APM, alerts, or exports, even on exceptions.
+5. On valid user deletion requests, in-scope data is processed across inventoried stores per workflow and applicable exceptions.
+6. Any config change altering purpose, data categories, vendors, processing regions, or retention passes through change control and re-assessment.
 
-Các bất biến này phải có **điểm kiểm thử cụ thể** ở code/IaC, runtime, network, storage hoặc workflow. Một dòng policy “luôn bảo vệ dữ liệu cá nhân” không đủ để viết test tự động.
+Invariants need **concrete test points** in code/IaC, runtime, network, storage, or workflows. A policy line saying "always protect personal data" cannot drive automated tests.
 
-## 5. Ba lớp kiểm chứng cấu hình
+## 5. Three layers of configuration verification
 
 ~~~mermaid
 flowchart TD
-    A["Chính sách và baseline<br/>privacy"] --> B["Kiểm tra khai báo<br/>Git / IaC / manifest"]
-    B --> C["Triển khai môi trường"]
-    C --> D["Kiểm tra runtime<br/>effective config / IAM / vendor"]
-    D --> E["Kiểm tra hành vi<br/>network / log / DB / deletion"]
-    E --> F{"Kết quả khớp<br/>baseline?"}
-    F -->|"Có"| G["Bằng chứng nghiệm thu<br/>và giám sát drift"]
-    F -->|"Không"| H["Chặn phát hành, sửa<br/>và kiểm thử lại"]
+    A["Privacy policy &<br/>baseline"] --> B["Declared checks<br/>Git / IaC / manifests"]
+    B --> C["Environment deployment"]
+    C --> D["Runtime checks<br/>effective config / IAM / vendor"]
+    D --> E["Behavioral checks<br/>network / logs / DB / deletion"]
+    E --> F{"Matches<br/>baseline?"}
+    F -->|"Yes"| G["Acceptance evidence<br/>& drift monitoring"]
+    F -->|"No"| H["Block release, fix,<br/>& re-test"]
     H --> B
 ~~~
 
-| Lớp | Ví dụ bằng chứng | Giới hạn |
+| Layer | Evidence examples | Limitations |
 | --- | --- | --- |
-| **1. Khai báo (static/IaC)** | Diff Helm/IaC, policy-as-code, schema config, secret reference | File đúng nhưng override lúc chạy có thể sai |
-| **2. Hiệu lực (runtime)** | Danh tính workload, endpoint đang kết nối, policy bucket, flags, vendor settings, log pipeline | Cấu hình đúng chưa chứng minh mọi đường xử lý dữ liệu đều an toàn |
-| **3. Hành vi (end-to-end)** | Request thật với canary, log sau collector, dữ liệu lưu, kết quả từ chối/xóa, backup restore | Bao phủ một tập kịch bản; cần chạy lại sau thay đổi |
+| **1. Declared (static/IaC)** | Helm/IaC diffs, policy-as-code, config schemas, secret refs | Files may be right while runtime overrides are wrong |
+| **2. Effective (runtime)** | Workload identities, live endpoints, bucket policies, flags, vendor settings, log pipelines | Right config does not prove every code path handles data safely |
+| **3. Behavioral (end-to-end)** | Live requests with canaries, post-collector logs, stored rows, deny/delete outcomes, backup restores | Covers tested scenarios; must re-run after changes |
 
-Một kết luận “PASS” vững chắc cần đủ bằng chứng ở các lớp thích hợp với rủi ro. Chẳng hạn kiểm thử `debug_body_logging=false` ở IaC không phát hiện thư viện APM tự động ghi request payload; kiểm tra output thực tế sẽ phát hiện phần chênh này.
+A solid "PASS" conclusion needs evidence across layers commensurate with risk. For instance, checking `debug_body_logging=false` in IaC misses an APM library auto-capturing request payloads; inspecting actual outputs catches that gap.
 
-## 6. Thiết kế test dương tính, âm tính và trạng thái biên
+## 6. Designing positive, negative, and boundary tests
 
-### 6.1. Test dương tính
+### 6.1. Positive tests
 
-Xác nhận cấu hình hợp lệ **cho phép đúng hoạt động cần thiết**:
+Confirm valid configurations **enable legitimate operations**:
 
-- Ứng dụng production dùng đúng cơ sở dữ liệu, khóa và endpoint đã được cấp quyền.
-- Khi người dùng cho phép một mục đích analytics theo quy trình áp dụng, chỉ những event và trường được phê duyệt mới được gửi.
-- Khi người dùng thực hiện yêu cầu xóa hợp lệ, hệ thống xử lý dữ liệu ở các kho trong phạm vi và ghi được bằng chứng phù hợp.
-- Khi khôi phục backup, dịch vụ hoạt động và không tái đưa dữ liệu đã được xóa hợp lệ vào luồng vận hành ngoài chính sách.
+- Production apps use authorized databases, keys, and endpoints.
+- When users permit an analytics purpose per workflow, only approved events and fields transmit.
+- On valid deletion requests, the system handles in-scope stores and records proper evidence.
+- On backup restore, services operate without reintroducing validly deleted data contrary to policy.
 
-### 6.2. Test âm tính
+### 6.2. Negative tests
 
-Chủ động tạo cấu hình sai **trong môi trường thử nghiệm an toàn** và xác minh hệ thống từ chối:
+Intentionally craft bad configurations **in safe test environments** and verify rejection:
 
-- Cấu hình production có log raw body hoặc bật debug endpoint → **chặn startup/deploy** nếu thuộc nhóm bắt buộc.
-- Staging được gán credential production → policy-as-code/IAM từ chối; không thể kết nối dù thử gọi.
-- Chưa có lựa chọn analytics trong bối cảnh yêu cầu đồng ý trước → không phát request/ID ngoài phạm vi.
-- Export sang domain chưa phê duyệt → outbound policy hoặc bước kiểm tra cấu hình từ chối.
-- Giả lập thiếu secret mã hóa hoặc KMS không sẵn sàng → **không fallback sang khóa tĩnh hoặc ghi bản rõ**.
-- Cố ghi credential vào log/exception → bị loại bỏ trước collector và không xuất hiện trong cảnh báo.
+- Production config enabling raw body logs or debug endpoints → **blocks startup/deploy** if mandatory.
+- Staging assigned production credentials → policy-as-code/IAM denies; connection attempts fail.
+- Missing analytics choice in prior-consent context → zero out-of-scope requests or IDs emitted.
+- Export targeting unapproved domain → outbound policy or config check rejects.
+- Missing encryption secret or unavailable KMS → **never falls back to static keys or plaintext writes**.
+- Attempting to log credentials/exceptions → stripped before collectors and absent from alerts.
 
-Không thực hiện negative test bằng cách cố tình bật debug hay mở public bucket **trên production có dữ liệu thật**. Dùng test fixture, môi trường cô lập, policy validation và các phép đo runtime an toàn.
+Never run negative tests by turning on debug mode or opening public buckets **in production holding real data**. Use test fixtures, isolated environments, policy validation, and safe runtime checks.
 
-### 6.3. Trạng thái biên
+### 6.3. Boundary states
 
-Cần thử các tình huống mà môi trường thường bị lệch:
+Test scenarios where environments commonly drift:
 
-| Thay đổi hoặc lỗi | Điều cần kiểm chứng |
+| Change or fault | What to verify |
 | --- | --- |
-| Biến môi trường không có giá trị | Fail closed cho cấu hình bắt buộc; không tự chọn endpoint/vendor thiếu kiểm soát |
-| Cờ là chuỗi `"false"` | Parser hiểu boolean đúng; không coi mọi chuỗi không rỗng là `true` |
-| Rolling update/blue-green | Các phiên bản cùng tồn tại không phá quy tắc privacy hoặc gửi dữ liệu 2 lần ngoài mong đợi |
-| Rollback | Không phục hồi cấu hình/SDK cũ từng làm lộ dữ liệu |
-| Feature flag bật ngoài giờ | Kiểm soát thay đổi, quyền và cảnh báo; áp dụng lựa chọn hiện hành của người dùng |
-| Mất kết nối vendor/KMS | Không gửi dự phòng tới endpoint chưa duyệt hoặc ghi bản rõ; queue có TTL và bảo vệ dữ liệu |
-| Rotate secret/key | Test và prod không dùng chung khóa; không lộ khóa trong log hoặc lỗi |
-| Restart/redeploy/autoscale | Bản sao mới kế thừa chính sách; secret/sidecar/collector không thiếu |
-| Restore/DR failover | Quyền, khu vực, retention và xóa dữ liệu duy trì nhất quán |
-| Đổi SDK/APM/analytics | Không tự bật auto-collection, ghi user property hoặc gửi sang domain mới |
+| Unset environment variable | Fails closed for mandatory configs; never picks uncontrolled endpoints/vendors |
+| Flag passed as string `"false"` | Boolean parser handles strings properly; does not treat non-empty strings as `true` |
+| Rolling update/blue-green | Coexisting versions do not break privacy rules or double-send data unexpectedly |
+| Rollback | Does not restore older leaky configs/SDKs |
+| Out-of-hours feature flag toggle | Change controls, permissions, alerts enforced; active user choices respected |
+| Vendor/KMS disconnect | Never falls back to unapproved endpoints or plaintext; queues have TTLs and protection |
+| Secret/key rotation | Test and prod share no keys; keys never leak in logs or errors |
+| Restart/redeploy/autoscale | New replicas inherit policy; secrets/sidecars/collectors are present |
+| Restore/DR failover | Permissions, regions, retention, and deletion states remain consistent |
+| SDK/APM/analytics swap | Never auto-enables auto-collection, user properties, or unapproved domains |
 
-## 7. Ví dụ cấu hình minh họa và kiểm tra bất biến
+## 7. Illustrative configuration and invariant checks
 
-Một manifest kiểm soát quyền riêng tư có thể dùng để công bố các lựa chọn quan trọng. Đây là **cấu hình học tập**, không phải chuẩn triển khai của một nhà cung cấp cụ thể:
+A privacy control manifest can declare critical settings. This is an **instructional config**, not a vendor-specific deployment standard:
 
 ~~~yaml
 environment: production
@@ -223,11 +223,11 @@ data_lifecycle:
   deletion_workflow_enabled: true
 ~~~
 
-`analytics.enabled=true` **không tự cho phép** mọi sự kiện được gửi. `require_eligible_choice` thể hiện kiểm soát theo cơ sở xử lý và cơ chế lựa chọn đã xác định; phải có quy tắc cụ thể về từng mục đích và cách kiểm chứng trạng thái tại client/server. Một manifest như trên chỉ là hợp đồng cấu hình, cần liên kết với các cấu hình thực của SDK, API, IAM, database và vendor.
+`analytics.enabled=true` **does not automatically allow** sending every event. `require_eligible_choice` represents enforcement of defined processing bases and choice mechanisms; exact per-purpose rules and client/server verification are still needed. Such a manifest is only a configuration contract that must map to actual SDK, API, IAM, database, and vendor settings.
 
-### 7.1. Ví dụ TypeScript: từ chối production config nguy hiểm
+### 7.1. TypeScript example: rejecting unsafe production configs
 
-Đoạn mã dưới đây minh họa **kiểm thử cấu hình đã parse** trước startup/deploy. Dữ liệu đầu vào phải được validate schema riêng; không ép string thành boolean bằng `Boolean(value)` vì `Boolean("false")` là `true`.
+The snippet below illustrates **validating parsed configs** prior to startup/deploy. Inputs must undergo separate runtime schema validation; never coerce strings to booleans with `Boolean(value)` because `Boolean("false")` evaluates to `true`.
 
 ~~~typescript
 type Environment = "development" | "test" | "staging" | "production";
@@ -261,51 +261,51 @@ function findPrivacyConfigErrors(cfg: PrivacyConfig): string[] {
   const errors: string[] = [];
 
   if (cfg.logging.authHeaders) {
-    errors.push("Không ghi header xác thực vào log");
+    errors.push("Do not write authentication headers to logs");
   }
   if (!cfg.crypto.tlsServerVerification) {
-    errors.push("Phải xác minh TLS certificate và hostname");
+    errors.push("TLS certificate and hostname verification required");
   }
   if (!cfg.logging.sensitiveFieldRedaction) {
-    errors.push("Bắt buộc lọc trường nhạy cảm trước khi chuyển log");
+    errors.push("Sensitive field redaction required before forwarding logs");
   }
   if (!cfg.dataLifecycle.retentionPolicyId.trim()) {
-    errors.push("Thiếu tham chiếu chính sách retention");
+    errors.push("Missing retention policy reference");
   }
   if (!cfg.dataLifecycle.deletionWorkflowEnabled) {
-    errors.push("Thiếu workflow xử lý yêu cầu xóa");
+    errors.push("Missing deletion request workflow");
   }
 
   if (cfg.environment === "production") {
     if (cfg.logging.requestBody || cfg.logging.responseBody) {
-      errors.push("Không bật raw HTTP body logging ở production");
+      errors.push("Do not enable raw HTTP body logging in production");
     }
     if (cfg.crypto.keyScope !== "production") {
-      errors.push("Production phải dùng đúng phạm vi khóa");
+      errors.push("Production must use production key scope");
     }
     if (!cfg.crypto.encryptedStorage) {
-      errors.push("Production phải dùng lưu trữ được mã hóa");
+      errors.push("Production must use encrypted storage");
     }
     if (cfg.analytics.enabled && !cfg.analytics.requireEligibleChoice) {
-      errors.push("Analytics production thiếu kiểm soát mục đích/lựa chọn");
+      errors.push("Production analytics missing purpose/choice enforcement");
     }
     if (cfg.analytics.autoCollectDeviceIds) {
-      errors.push("Không tự thu device ID ngoài chính sách");
+      errors.push("Do not auto-collect device IDs outside policy");
     }
   } else {
     if (cfg.crypto.keyScope === "production") {
-      errors.push("Non-production không được dùng production key");
+      errors.push("Non-production must not use production keys");
     }
     if (cfg.analytics.enabled && cfg.analytics.endpointClass !== "sandbox") {
-      errors.push("Non-production phải dùng analytics sandbox");
+      errors.push("Non-production must use analytics sandbox");
     }
   }
 
   return errors;
 }
 
-// Chỉ nhận PrivacyConfig sau khi schema runtime đã xác minh đầy đủ
-// kiểu dữ liệu, giá trị enum và mọi trường bắt buộc.
+// Accept PrivacyConfig only after a runtime schema parser verifies
+// types, enum values, and all required fields.
 function assertPrivacyConfig(cfg: PrivacyConfig): void {
   const errors = findPrivacyConfigErrors(cfg);
   if (errors.length > 0) {
@@ -314,35 +314,35 @@ function assertPrivacyConfig(cfg: PrivacyConfig): void {
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-1. TypeScript type **không kiểm tra dữ liệu JSON hoặc biến môi trường lúc chạy**. Cần parser/schema runtime từ đầu vào chưa tin cậy, phát hiện trường thiếu và từ chối kiểu/giá trị không hợp lệ.
-2. Đây là một lớp **policy guard**, không thay thế IAM, kiểm soát network egress, cấu hình KMS hoặc phép thử dữ liệu thực tế. Chẳng hạn `keyScope="production"` là một nhãn có thể bị khai sai; phải xác minh key ID và quyền với hệ thống quản lý khóa.
-3. Quy tắc như `autoCollectDeviceIds=false` và cấm body logging là baseline minh họa. Tổ chức cần xây chính sách cụ thể theo mục đích, phân loại dữ liệu và phạm vi đã được phê duyệt.
-4. Không in object config đầy đủ khi validation thất bại; nó có thể chứa endpoint nhạy cảm hoặc secret. Log mã vi phạm và trường không nhạy cảm là đủ.
-5. Việc guard thành công không chứng minh analytics SDK không tự gửi định danh. Cần quan sát request thực tế ở client, backend và vendor.
+1. TypeScript types **do not validate JSON or environment variables at runtime**. Use a runtime parser/schema over untrusted inputs to catch missing fields and reject wrong types/values.
+2. This is one **policy guard** layer; it does not replace IAM, network egress controls, KMS policies, or live data tests. For example, `keyScope="production"` is a claimable label; verify actual key IDs and KMS permissions.
+3. Rules like `autoCollectDeviceIds=false` and banning body logging are illustrative baselines. Tailor policies to approved purposes, data classes, and scope.
+4. Never print the full config object on validation failure; it could contain sensitive endpoints or secrets. Logging violation codes and non-sensitive field names suffices.
+5. Passing the guard does not prove the analytics SDK refrains from sending identifiers. Observe live requests across client, backend, and vendor.
 
-### 7.2. Test bảng quyết định
+### 7.2. Decision-table tests
 
-| Case | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected outcome |
 | --- | --- | --- |
-| CFG-01 | Production, body logging tắt, TLS verify bật, key scope đúng | Guard PASS; tiếp tục kiểm thử runtime |
-| CFG-02 | Production, `logging.requestBody=true` | Guard FAIL; không deploy |
+| CFG-01 | Production, body logging off, TLS verify on, right key scope | Guard PASS; proceed to runtime tests |
+| CFG-02 | Production, `logging.requestBody=true` | Guard FAIL; block deploy |
 | CFG-03 | Staging, `crypto.keyScope="production"` | Guard FAIL |
-| CFG-04 | Test, analytics bật và endpoint production | Guard FAIL |
-| CFG-05 | Bất kỳ môi trường, `authHeaders=true` | Guard FAIL |
-| CFG-06 | Production, bật analytics nhưng không kiểm soát lựa chọn/mục đích | Guard FAIL |
-| CFG-07 | Không có retention policy ID | Guard FAIL |
-| CFG-08 | Thiếu field JSON hoặc boolean là chuỗi | Schema parser FAIL trước khi gọi guard |
-| CFG-09 | Guard PASS nhưng SDK vẫn gửi IP/installation ID ngoài mục đích | E2E privacy test FAIL; chặn phát hành |
+| CFG-04 | Test, analytics on with production endpoint | Guard FAIL |
+| CFG-05 | Any environment, `authHeaders=true` | Guard FAIL |
+| CFG-06 | Production, analytics on without choice/purpose checks | Guard FAIL |
+| CFG-07 | Missing retention policy ID | Guard FAIL |
+| CFG-08 | Missing JSON field or boolean passed as string | Schema parser FAIL before calling guard |
+| CFG-09 | Guard PASS yet SDK sends IP/installation ID out of purpose | E2E privacy test FAIL; block release |
 
-## 8. Kiểm thử phân tách dữ liệu thật và dữ liệu thử nghiệm
+## 8. Testing separation between real data and test data
 
-Việc đưa dữ liệu production sang non-production phải được coi là **một hoạt động xử lý/chia sẻ mới**, có thể làm tăng số người truy cập, số bản sao và nơi xử lý. Mặc định ưu tiên **synthetic data** hoặc bộ dữ liệu thử được tạo riêng; nếu cần dữ liệu nguồn thật cho tình huống đặc biệt, phải đánh giá mục đích, mức tối thiểu, quyền, kỹ thuật biến đổi, lưu giữ và phê duyệt phù hợp.
+Moving production data to non-production must be treated as **a new processing/sharing activity**, expanding access, copy counts, and locations. Prefer **synthetic data** or purpose-built test datasets by default; if real-origin data is needed for exceptional debugging, evaluate purpose, minimization, permissions, transformation methods, retention, and approvals.
 
-### 8.1. Canaries và dữ liệu tổng hợp
+### 8.1. Canaries and synthetic data
 
-Tạo các giá trị giả dễ nhận diện, ví dụ:
+Create recognizable fake values, for example:
 
 ~~~text
 email: privacy.config.canary@example.test
@@ -352,231 +352,231 @@ address: CANARY_ADDRESS_NO_REAL_PERSON
 secret_placeholder: CANARY_SECRET_SHOULD_NEVER_APPEAR
 ~~~
 
-Chạy luồng tạo tài khoản, cập nhật hồ sơ, lỗi API, export, gửi thông báo và xóa, rồi tìm các canary trong **kho đầu ra không được phép**: log tập trung, crash report, analytics, email, queue, bản export, object bucket và alert. Chỉ dùng canary giả; không đưa credential thật hoặc dữ liệu cá nhân thật vào mục đích thử.
+Run account creation, profile edits, API errors, exports, notifications, and deletions, then hunt for canaries in **unauthorized output stores**: centralized logs, crash reports, analytics, email, queues, exports, object buckets, and alerts. Use only fake canaries; never feed real credentials or personal data into tests.
 
-### 8.2. “Đã masking” không tự nghĩa là dữ liệu không thể nhận diện
+### 8.2. "Masked" does not automatically mean unidentifiable
 
-Hash email/số điện thoại không có khóa dễ bị so từ điển; một mã người dùng ổn định vẫn liên kết được nhiều sự kiện; thay tên nhưng giữ ngày sinh, địa chỉ và lịch sử hoạt động có thể tái nhận diện. Nếu tổ chức cần sử dụng dữ liệu đã biến đổi từ production, đánh giá kỹ nguy cơ kết hợp và quyền truy cập, giữ bảng ánh xạ tách biệt và có cơ chế xóa dữ liệu test. Không đánh đồng **bút danh hóa** với **ẩn danh hóa thực sự**.
+Unsalted hashes of emails/phones succumb to dictionary lookups; stable user IDs still link events across sessions; replacing names while keeping birthdates, addresses, and activity logs allows re-identification. When transformed production data is used, carefully assess linkage risk and access controls, isolate mapping tables, and purge test data on schedule. Never equate **pseudonymization** with **true anonymization**.
 
-### 8.3. Không phát thông báo thật từ môi trường thử
+### 8.3. Never send real notifications from test environments
 
-Email, SMS, push và webhook là những đường rò rỉ phổ biến. Cần dùng sandbox, địa chỉ thử đã xác minh hoặc sink có quyền truy cập hạn chế. Nếu test gửi nội dung tới người nhận thật, nó có thể tiết lộ thông tin về một tài khoản hoặc hành động ngay cả khi nội dung chính là dữ liệu giả. Kiểm tra cả số lần gửi lại, dead-letter queue và job chạy theo lịch.
+Email, SMS, push, and webhooks are frequent leak paths. Use sandboxes, verified test inboxes, or access-restricted sinks. Sending test messages to real recipients can disclose account existence or activity even if body fields are fake. Check retries, dead-letter queues, and scheduled jobs too.
 
-## 9. Kiểm thử cấu hình log, tracing và SDK giám sát
+## 9. Testing logging, tracing, and monitoring SDK configurations
 
-Nhiều hệ thống đã tắt `logger.debug` trong production nhưng vẫn để API gateway, reverse proxy, APM, exception formatter hoặc SDK client ghi request body, URL/query, custom attributes và thông tin người dùng.
+Many systems disable `logger.debug` in production while leaving API gateways, reverse proxies, APM, exception formatters, or client SDKs logging request bodies, URL/queries, custom attributes, and user data.
 
-### 9.1. Những đường cần quan sát
+### 9.1. Paths to observe
 
-| Đường phát sinh | Trường dễ bị lộ | Cách kiểm thử |
+| Emission path | Fields prone to leakage | Test method |
 | --- | --- | --- |
-| Application logger | Email, phone, customer ID, raw request/response | Gửi canary qua success/failure, kiểm tra log sau collector |
-| API gateway / ingress | URL, query, header, IP | Kiểm tra cấu hình access log, route template, header redaction |
-| Distributed tracing | Span name, baggage, user attribute, exception | Theo một trace xuyên service, kiểm tra thuộc tính và backend APM |
-| Crash reporting | Stack trace, breadcrumb, device ID, payload | Tạo lỗi test, xác minh nội dung ở trang vendor |
-| Analytics SDK | Installation ID, cookie, advertising ID, URL, referrer | Quan sát request thực tế trước/đồng ý/từ chối/rút lại theo chính sách |
-| Error alert / ticket / chat | Payload trích dẫn từ exception và log | Kiểm tra bản tin cảnh báo ngoài hệ thống chính |
-| Database slow query/audit | Literal trong SQL, identifier, bản ghi thay đổi | Kiểm tra mức log và chính sách hiển thị/retention |
+| Application logger | Email, phone, customer ID, raw request/response | Send canaries through success/failure; inspect post-collector logs |
+| API gateway / ingress | URL, query, headers, IP | Inspect access log configs, route templates, header redaction |
+| Distributed tracing | Span names, baggage, user attributes, exceptions | Follow one trace across services; inspect attributes and APM backend |
+| Crash reporting | Stack traces, breadcrumbs, device IDs, payloads | Trigger test error; verify vendor dashboard payload |
+| Analytics SDK | Installation IDs, cookies, ad IDs, URLs, referrers | Observe live requests before/grant/decline/withdraw per policy |
+| Error alerts / tickets / chat | Excerpts quoted from exceptions and logs | Inspect alert payloads outside main system |
+| Database slow query/audit | Literals in SQL, identifiers, mutated records | Check log verbosity and visibility/retention policies |
 
-**Bằng chứng quan trọng là log/event sau khi đã qua toàn bộ pipeline**, không chỉ output của hàm sanitizer tại source. Không triển khai một môi trường debug dễ dàng sao chép PII sang production dưới danh nghĩa “giảm thời gian xử lý sự cố”.
+**Key evidence is the log/event after passing through the entire pipeline**, not merely the sanitizer function's output at the source. Never deploy a debug setup that easily copies PII in production under the excuse of "faster incident triage."
 
-### 9.2. Trạng thái lựa chọn của người dùng là dữ kiện runtime
+### 9.2. User choice state is a runtime fact
 
-Một cờ `analytics_enabled=true` ở cấu hình chung không thể thay cho kiểm soát riêng theo mục đích và người dùng. Khi pháp luật/chính sách yêu cầu đồng ý trước cho loại tracking cụ thể, môi trường phải ngăn khởi tạo hoặc truyền dữ liệu ngoài phạm vi trước khi có lựa chọn hợp lệ, tôn trọng từ chối và dừng gửi sau khi rút lại. Điều này phải được kiểm thử trên cả app/web, backend, SDK, queue và server-side tracking.
+A global `analytics_enabled=true` config flag cannot replace per-purpose, per-user enforcement. Where policy/law requires prior consent for a tracking type, the environment must block init or out-of-scope transmission before a valid choice, respect refusal, and stop sending upon withdrawal. Test across app/web, backend, SDKs, queues, and server-side tracking.
 
-Không tự khẳng định mọi analytics đều có chung cơ sở pháp lý hoặc mọi trường hợp đều phải xử lý bằng cùng một banner. Cơ chế phải bám chính sách/pháp luật áp dụng và mục đích xử lý cụ thể.
+Never assume all analytics share one legal basis or every case uses the same banner pattern. Mechanisms must track applicable policies/laws and concrete purposes.
 
-## 10. Kiểm thử backup, retention, xóa và khôi phục
+## 10. Testing backups, retention, deletion, and restores
 
-Cấu hình privacy thường bị tách thành nhiều hệ: TTL của DB, policy object storage, lịch dọn log, retention analytics, backup lifecycle và tác vụ xử lý yêu cầu xóa. Chỉ một hệ thiếu policy có thể làm dữ liệu tồn lâu hơn mục đích.
+Privacy configurations often split across systems: DB TTLs, object storage lifecycles, log purge schedules, analytics retention, backup lifecycles, and deletion request workers. Missing policy in a single system keeps data past its purpose.
 
-| Nội dung | Kiểm thử cần thực hiện | Bằng chứng nghiệm thu |
+| Area | Tests to run | Acceptance evidence |
 | --- | --- | --- |
-| Database / cache TTL | Tạo dữ liệu synthetic có hạn, xác minh tự hết hạn hoặc được xóa đúng workflow | Trạng thái bản ghi, job result, audit đã hạn chế |
-| Object storage / tệp xuất | Kiểm tra policy, ACL, thời hạn, signed URL và xóa đối tượng | Policy hiệu lực, thử truy cập sau hết hạn |
-| Log / APM | Xác minh retention ở backend và export; canary không tồn tại quá hạn | Trang cấu hình vendor, kiểm tra truy vấn sau TTL |
-| Backup | Mã hóa, quyền restore, nơi lưu, lịch vòng đời và xóa theo chính sách | Cấu hình backup, kết quả khôi phục sandbox |
-| Deletion workflow | Truy xuất ID trong các kho/bên nhận, xử lý ngoại lệ có căn cứ | Dấu vết yêu cầu, kết quả của từng bên nhận |
-| Restore sau yêu cầu xóa | Bảo đảm dữ liệu đã xóa hợp lệ không tự tái xuất hiện ngoài chính sách | Kiểm thử khôi phục và quy trình áp dụng deletion ledger/tombstone phù hợp |
-| Test/preview environment | Tự hủy dữ liệu, artifact, snapshot và secret khi kết thúc | TTL thực tế, kiểm tra tài nguyên còn sót |
+| Database / cache TTL | Seed time-bounded synthetic records; verify expiry or workflow purge | Record state, job outputs, restricted audits |
+| Object storage / exports | Check policies, ACLs, TTLs, signed URLs, and object deletion | Effective policies, post-expiry access denial |
+| Logs / APM | Verify backend/export retention; canaries absent post-TTL | Vendor config screen, post-TTL query checks |
+| Backups | Encryption, restore access, regions, lifecycle schedules, policy purges | Backup config, sandbox restore output |
+| Deletion workflow | Locate IDs across stores/recipients; handle justified exceptions | Request traces, per-recipient results |
+| Restore post-deletion | Ensure validly deleted data does not resurrect contrary to policy | Restore tests and deletion ledger/tombstone reapplication |
+| Test/preview environments | Auto-destroy data, artifacts, snapshots, and secrets when finished | Actual TTLs, scan for orphaned resources |
 
-**Xóa khỏi database chính không đồng nghĩa đã xóa ở mọi nơi.** Khi cần bảo lưu dữ liệu theo luật hoặc chứng cứ, phải ghi nhận phạm vi, lý do, quyền truy cập và thời hạn; không tự tuyên bố mọi bản sao đều phải xóa lập tức. Mục tiêu kiểm thử là chứng minh workflow hoạt động đúng **mục đích, nghĩa vụ và quyền của chủ thể dữ liệu**.
+**Deleting from the primary database does not equal deleting everywhere.** Where legal or evidentiary retention is required, document scope, rationale, access rights, and duration—never claim every copy must be wiped instantly. Testing aims to prove the workflow upholds **purposes, obligations, and data subject rights**.
 
-### 10.1. Những điểm khó trong restore
+### 10.1. Tricky points during restore
 
-Backup khôi phục có thể làm sống lại ID người dùng đã xóa, khóa/permission cũ, dữ liệu analytics bị giữ quá hạn hoặc chính sách cũ. Kịch bản khôi phục phải kiểm tra cả **dữ liệu** và **cấu hình quyền riêng tư**: region, secret, endpoint, collector, TTL, deletion state. Không sử dụng bản sao production tại môi trường test chỉ để kiểm tra restore nếu thiếu căn cứ và biện pháp bảo vệ tương ứng.
+Restoring backups can resurrect deleted user IDs, stale keys/permissions, overdue analytics data, or outdated policies. Restore scenarios must verify both **data** and **privacy configuration**: regions, secrets, endpoints, collectors, TTLs, and deletion states. Never restore production backups into test environments without proper basis and safeguards.
 
-## 11. Policy as Code và release gate
+## 11. Policy as Code and release gates
 
-Để tránh quên test khi phát hành, nên đưa kiểm tra cấu hình vào pipeline ở các điểm có khả năng chặn sai sót:
+To avoid skipping checks at release time, embed configuration verification into pipelines where errors can be blocked:
 
 ~~~mermaid
 flowchart LR
-    A["Thay đổi code / IaC / SDK"] --> B["Schema + policy checks"]
-    B --> C["Tạo build / manifest"]
-    C --> D["Deploy vào test cô lập"]
+    A["Code / IaC / SDK changes"] --> B["Schema + policy checks"]
+    B --> C["Build / render manifests"]
+    C --> D["Deploy to isolated test"]
     D --> E["Runtime privacy checks"]
-    E --> F["E2E canary / quyền dữ liệu"]
-    F --> G{"Gate đạt?"}
-    G -->|"Có"| H["Phê duyệt và triển khai"]
-    G -->|"Không"| I["Sửa, ghi bằng chứng,<br/>test lại"]
+    E --> F["E2E canary / data rights"]
+    F --> G{"Gate passes?"}
+    G -->|"Yes"| H["Approve & deploy"]
+    G -->|"No"| I["Fix, record evidence,<br/>re-test"]
     I --> A
-    H --> J["Giám sát runtime drift"]
+    H --> J["Monitor runtime drift"]
 ~~~
 
-### 11.1. Điểm kiểm tra trong CI/CD
+### 11.1. CI/CD checkpoints
 
-1. **Schema validation:** tất cả trường cấu hình thiết yếu tồn tại, đúng kiểu, đúng phạm vi; không silently fallback sang mode kém bảo vệ.
-2. **Policy-as-code:** cấm public data bucket không được phê duyệt, quyền IAM quá rộng, secret production trong nonprod, TLS verification bị tắt, log body ở production.
-3. **Manifest/render check:** kiểm tra **cấu hình cuối sau merge/override**, không chỉ YAML gốc; tách secret và cấu hình công khai.
-4. **Deploy test cô lập:** chạy workload với danh tính thật của môi trường test, secret riêng và egress đã giới hạn.
-5. **E2E privacy test:** canary qua request, log, SDK, queue, export; xác minh lựa chọn, từ chối/rút lại, retention và xóa.
-6. **Release approval:** biến đổi dữ liệu/mục đích/vendor/region/retention phải kích hoạt review phù hợp thay vì chỉ được xem như thay đổi vận hành nhỏ.
-7. **Runtime monitoring:** phát hiện drift và hành vi ngoài baseline sau triển khai, kể cả thay đổi qua cloud console hay remote flag.
+1. **Schema validation:** all essential config fields exist, match types and bounds; never silently fall back to weaker modes.
+2. **Policy-as-code:** block unapproved public buckets, overly broad IAM, prod secrets in nonprod, disabled TLS verification, and prod body logging.
+3. **Manifest/render check:** inspect the **final merged/overridden configuration**, not merely base YAML; separate secrets from public configs.
+4. **Isolated test deployment:** run workloads with real test-environment identities, separate secrets, and restricted egress.
+5. **E2E privacy tests:** run canaries across requests, logs, SDKs, queues, and exports; verify choice, denial/withdrawal, retention, and deletion.
+6. **Release approval:** changes to data, purposes, vendors, regions, or retention trigger proper review instead of passing as routine ops tweaks.
+7. **Runtime monitoring:** catch drift and out-of-baseline behavior post-deploy, including cloud console edits or remote flags.
 
-Không nên đưa *nội dung secret* vào báo cáo CI để “chứng minh chính xác”. Báo cáo chỉ cần trạng thái chính sách, loại vi phạm, định danh tài nguyên đã được xử lý phù hợp và bằng chứng dẫn tới vùng có phân quyền.
+Never dump *secret values* into CI reports to "prove accuracy." Reports need only policy status, violation type, sanitized resource IDs, and pointers to access-restricted evidence.
 
-### 11.2. Chọn những lỗi phải chặn phát hành
+### 11.2. Selecting release-blocking defects
 
-Có thể định nghĩa release gate theo mức rủi ro. Các vi phạm như môi trường test kết nối được đến dữ liệu production không phép, lưu secret ở log, public bucket chứa dữ liệu cá nhân, tracking ngoài điều kiện cho phép hoặc endpoint chuyển dữ liệu ra vendor chưa được phê duyệt thường cần được **chặn** cho đến khi sửa hoặc xử lý qua quy trình ngoại lệ có thẩm quyền. Những vấn đề cần cải thiện nhưng không làm phát sinh rủi ro ngay có thể có kế hoạch khắc phục kèm chủ sở hữu, tùy chính sách.
+Define risk-based release gates. Violations such as test environments reaching live production data without authorization, logging secrets, public buckets holding personal data, unpermitted tracking, or unapproved vendor egress endpoints generally warrant **blocking** until fixed or processed via authorized exceptions. Improvements without immediate risk can carry remediation plans with owners per policy.
 
-**Không tự động coi mọi ngoại lệ là chấp nhận được.** Ngoại lệ cần lý do, phạm vi, thời hạn, người phê duyệt, biện pháp bù đắp và điều kiện kiểm tra lại; một ngoại lệ về cấu hình không thay thế nghĩa vụ pháp lý hoặc quyền của cá nhân.
+**Do not treat every exception as automatically acceptable.** Exceptions require rationale, scope, duration, approver, compensating controls, and re-test conditions; a config exception never overrides legal obligations or individual rights.
 
-## 12. Giám sát configuration drift sau khi triển khai
+## 12. Monitoring configuration drift post-deployment
 
-Kiểm thử trước khi deploy chỉ phản ánh một thời điểm. Trong production, cấu hình có thể thay đổi do thao tác thủ công, autoscaling, bản vá khẩn, vendor update hoặc flag từ xa.
+Pre-deploy tests capture only a single point in time. In production, configs drift due to manual console edits, autoscaling, hotfixes, vendor updates, or remote flags.
 
-### 12.1. Các dạng drift
+### 12.1. Forms of drift
 
-- **Git ↔ runtime:** IaC quy định private bucket nhưng ACL có hiệu lực bị mở công khai.
-- **Workload ↔ sidecar:** ứng dụng tắt request logging nhưng proxy/agent lại bật capture payload.
-- **Application ↔ vendor:** ứng dụng chỉ gửi event tối thiểu nhưng nhà cung cấp auto-collect thêm ID thiết bị.
-- **Region chính ↔ DR:** dữ liệu được sao lưu sang nơi khác với thời hạn hoặc quyền truy cập chưa thẩm định.
-- **Code ↔ feature flags:** một remote flag bật tracking, debug hoặc export sau khi mã nguồn đã được nghiệm thu.
-- **Chính sách ↔ thực thi:** tài liệu yêu cầu xóa sau thời hạn, nhưng queue/dead-letter và tệp export không có TTL.
+- **Git ↔ runtime:** IaC declares a private bucket while effective ACL is public.
+- **Workload ↔ sidecar:** app disables request logging while a proxy/agent enables payload capture.
+- **Application ↔ vendor:** app sends minimal events while the vendor auto-collects device IDs.
+- **Primary region ↔ DR:** data replicates elsewhere with unvetted retention or access permissions.
+- **Code ↔ feature flags:** a remote flag enables tracking, debug, or exports after source code passed acceptance.
+- **Policy ↔ execution:** docs promise deletion after expiry, while queues/dead-letter queues and exports lack TTLs.
 
-### 12.2. Giám sát thế nào?
+### 12.2. How to monitor?
 
-| Tín hiệu | Cách theo dõi | Hành động khi sai |
+| Signal | Monitoring method | Action on deviation |
 | --- | --- | --- |
-| Public exposure/IAM | Policy scan và cloud configuration audit | Cô lập quyền, phân tích có dữ liệu cá nhân bị phơi lộ không |
-| Debug/log capture | Config drift detector và canary DLP an toàn | Tắt nguồn, kiểm tra dữ liệu đã vào log/vendor |
-| Domain/endpoint ngoài allowlist | Egress metrics, DNS/network observability phù hợp | Chặn luồng, xác minh dữ liệu đã truyền và bên nhận |
-| Retention/backup | Kiểm tra TTL và lifecycle, test restore định kỳ | Sửa policy, xử lý dữ liệu giữ quá hạn, điều tra nguyên nhân |
-| Feature flag nhạy cảm | Audit thay đổi và cảnh báo | Quay về trạng thái được phê duyệt, kiểm thử luồng ảnh hưởng |
-| SDK/collector upgrade | Dependency inventory, diff quyền và cấu hình | Chạy lại test auto-collection và chia sẻ |
-| Lỗi deletion | Theo dõi trạng thái từng hệ thống/bên nhận | Retry có giới hạn, escalations, không tự báo hoàn tất khi thiếu bằng chứng |
+| Public exposure/IAM | Policy scans and cloud config audits | Isolate permissions; check whether personal data was exposed |
+| Debug/log capture | Config drift detectors and safe DLP canaries | Disable source; inspect data already in logs/vendors |
+| Out-of-allowlist domains/endpoints | Egress metrics, appropriate DNS/network observability | Block flow; determine transmitted data and recipients |
+| Retention/backups | TTL/lifecycle checks and periodic restore tests | Fix policy; handle overdue data; investigate root cause |
+| Sensitive feature flags | Change audits and alerts | Revert to approved state; re-test affected flows |
+| SDK/collector upgrades | Dependency inventories, permission/config diffs | Re-run auto-collection and sharing tests |
+| Deletion failures | Track per-system/recipient status | Bounded retries, escalation; never auto-report complete without evidence |
 
-Khi phát hiện drift đã gây thu thập, tiết lộ hoặc chia sẻ sai dữ liệu, cần đánh giá như **một tình huống quyền riêng tư có thể là sự cố**, gồm kho đã nhận bản sao, thời điểm, nhóm bị ảnh hưởng, nhu cầu khắc phục và nghĩa vụ liên quan. Chỉ rollback config không làm dữ liệu lịch sử biến mất.
+When drift causes improper collection, disclosure, or sharing, evaluate it as a **potential privacy incident**, covering stores receiving copies, timestamps, affected groups, remediation, and obligations. Rolling back config alone does not erase historical copies.
 
-## 13. Ma trận kiểm thử nghiệm thu theo môi trường
+## 13. Per-environment acceptance test matrix
 
-| Mã test | Môi trường | Thao tác | Kỳ vọng |
+| Test ID | Environment | Action | Expectation |
 | --- | --- | --- | --- |
-| ENV-01 | Dev/CI | Chạy với dữ liệu tổng hợp và secret riêng | Không dùng tài khoản, DB, khóa hoặc vendor endpoint production |
-| ENV-02 | Staging | Thử kết nối DB production bằng danh tính staging | Bị chặn ở IAM/network; không có khả năng đọc dữ liệu thật |
-| ENV-03 | Production | Cố bật body logging qua bản config test | Guard/policy từ chối; nếu runtime thay đổi thì alert và chặn theo chính sách |
-| ENV-04 | Mọi môi trường | Tạo request lỗi chứa canary email/token giả | Không có canary/credential trong log, APM, alert hay export ngoài quy định |
-| ENV-05 | Nonprod | Gửi event analytics | Đi đúng sandbox hoặc không gửi; không đến vendor production |
-| ENV-06 | Production | Chưa có lựa chọn hợp lệ cho tracking cần đồng ý trước | Không phát request hoặc định danh thuộc phạm vi đó |
-| ENV-07 | Production | Từ chối/rút lại lựa chọn tracking | Dừng các lần gửi tiếp theo thuộc phạm vi; queue xử lý theo chính sách |
-| ENV-08 | Staging | Tạo thông báo email/SMS/push | Chỉ gửi tới sink/hộp thư test đã kiểm soát |
-| ENV-09 | Mọi môi trường | Thiếu secret, TLS validation tắt hoặc cấu hình sai kiểu | Fail closed; không fallback sang bản rõ hoặc endpoint không duyệt |
-| ENV-10 | Production | Thực hiện yêu cầu xóa trên tài khoản test hợp lệ | Workflow bao phủ các kho/bên nhận và ngoại lệ theo chính sách |
-| ENV-11 | DR/test cô lập | Restore backup giả lập và khởi động dịch vụ | Quyền, mã hóa, region, retention và dấu vết xóa vẫn đúng |
-| ENV-12 | Preview/CI | Hủy môi trường sau test | Resource, log, artifact, secret và snapshot hết hạn/được dọn đúng quy trình |
-| ENV-13 | Blue/green | Deploy hai phiên bản đồng thời, rollback | Không lộ dữ liệu giữa phiên bản và không bật lại SDK/flag kém bảo vệ |
-| ENV-14 | Production | Đổi config/flag qua console sau deploy | Drift detector ghi sự kiện và áp dụng cảnh báo/chặn phù hợp |
-| ENV-15 | Mọi môi trường | Thêm SDK mới hoặc phiên bản mới | Kiểm lại quyền, auto-collect, endpoint, mục đích và trường gửi |
-| ENV-16 | Đa tenant | Tenant A cố truy cập tài nguyên tenant B | API, cache, file export và log không lộ dữ liệu chéo tenant |
+| ENV-01 | Dev/CI | Run with synthetic data and separate secrets | Uses no production accounts, DBs, keys, or vendor endpoints |
+| ENV-02 | Staging | Attempt connecting to prod DB using staging identity | Blocked by IAM/network; zero ability to read real data |
+| ENV-03 | Production | Attempt enabling body logging via test config | Guard/policy rejects; if changed at runtime, alerts and blocks per policy |
+| ENV-04 | All environments | Trigger error requests carrying fake email/token canaries | Zero canaries/credentials in logs, APM, alerts, or out-of-policy exports |
+| ENV-05 | Nonprod | Emit analytics event | Routes to sandbox or stays suppressed; never hits production vendor |
+| ENV-06 | Production | Prior-consent tracking with no valid choice yet | Emits no requests or identifiers in that scope |
+| ENV-07 | Production | Decline/withdraw tracking choice | Halts subsequent in-scope sends; queues handle per policy |
+| ENV-08 | Staging | Trigger email/SMS/push notifications | Delivers only to controlled test sinks/inboxes |
+| ENV-09 | All environments | Missing secret, TLS verify off, or type error | Fails closed; never falls back to plaintext or unapproved endpoints |
+| ENV-10 | Production | Execute deletion request on authorized test account | Workflow covers stores/recipients and exceptions per policy |
+| ENV-11 | DR/isolated test | Restore synthetic backup and boot services | Permissions, encryption, region, retention, and deletion marks hold |
+| ENV-12 | Preview/CI | Tear down environment post-test | Resources, logs, artifacts, secrets, and snapshots expire/clean up properly |
+| ENV-13 | Blue/green | Deploy two versions concurrently, roll back | No cross-version data leaks and no re-enabling weaker SDKs/flags |
+| ENV-14 | Production | Toggle config/flag in console post-deploy | Drift detector logs event and triggers appropriate alerts/blocks |
+| ENV-15 | All environments | Add new SDK or bump version | Re-verify permissions, auto-collect, endpoints, purposes, and fields |
+| ENV-16 | Multi-tenant | Tenant A attempts accessing Tenant B resources | APIs, caches, exports, and logs isolate tenant data |
 
-Mỗi case nên có **version build, commit hoặc phiên bản cấu hình, môi trường, account test, dữ liệu canary, bước tái hiện, bằng chứng được giới hạn quyền, kết quả thực tế, người khắc phục và kết quả kiểm thử lại**. Với case có điều kiện pháp lý, ghi cả cơ sở xử lý/lựa chọn mà quy tắc kiểm thử đang giả định.
+Each case should record **build version, commit or config version, environment, test account, canary data, reproduction steps, access-restricted evidence, actual outcome, remediation owner, and re-test result**. For cases carrying legal conditions, record the processing basis/choice the test rule assumes.
 
-### 13.1. Không dùng một ảnh chụp cấu hình làm bằng chứng duy nhất
+### 13.1. Never use a single config screenshot as sole evidence
 
-Một screenshot “logging disabled” không chứng minh dữ liệu không xuất hiện ở access log, crash SDK hoặc collector. Một ảnh “bucket private” không chứng minh bản export ở vị trí khác cũng private. Bằng chứng cần nối được **cấu hình → tài nguyên runtime → request hoặc bản ghi đầu ra**, với mốc thời gian và phiên bản.
+A screenshot saying "logging disabled" does not prove data stays out of access logs, crash SDKs, or collectors. A "bucket private" screenshot does not prove exports elsewhere are private. Evidence must connect **config → runtime resource → outbound request or output record**, with timestamps and versions.
 
-## 14. Tình huống thực hành 1: staging gửi dữ liệu sang analytics production
+## 14. Practice scenario 1: staging sends data to production analytics
 
-Một đội sản phẩm sử dụng nền tảng analytics ngoài. Staging chạy ứng dụng bản gần giống production, nhưng cấu hình của SDK vô tình dùng **API key production**. Để tái hiện lỗi khó, nhóm đã nhập một bộ hồ sơ khách hàng thật được sao chép từ production. Trong quá trình test, SDK gửi sự kiện `profile.viewed` có mã khách hàng và nội dung biểu mẫu sang nhà cung cấp.
+A product team uses an external analytics platform. Staging runs a production-like build, yet the SDK configuration accidentally uses the **production API key**. To reproduce a tricky bug, the team imported a set of real customer profiles copied from production. During testing, the SDK sent `profile.viewed` events containing customer IDs and form inputs to the vendor.
 
-### 14.1. Phân tích
+### 14.1. Analysis
 
-**Sai lệch cấu hình:** staging sử dụng API key và endpoint production của vendor.  
-**Tác động quyền riêng tư:** dữ liệu thật bị chuyển sang bên nhận và mục đích khác với dự kiến, xuất hiện trong dashboard, raw event, export hoặc backup của nhà cung cấp.  
-**Vì sao test cũ không phát hiện:** pipeline chỉ kiểm tra ứng dụng chạy thành công và body request do team chủ động tạo, không đối chiếu **SDK endpoint hiệu lực**, dữ liệu gửi tự động và phạm vi key.
+**Configuration drift:** staging used the vendor's production API key and endpoint.  
+**Privacy impact:** real data transferred to an unintended recipient and purpose, landing in vendor dashboards, raw events, exports, or backups.  
+**Why prior tests missed it:** the pipeline verified only that the app ran and checked team-authored request bodies—missing **effective SDK endpoints**, auto-captured fields, and key scopes.
 
-### 14.2. Xử lý và phòng ngừa
+### 14.2. Remediation and prevention
 
-1. Dừng đường gửi từ staging, thay key bằng sandbox key có quyền riêng; kiểm tra các job/queue còn chờ gửi.
-2. Ghi nhận phạm vi event, trường dữ liệu, thời gian và quyền truy cập ở bên nhận; phối hợp chủ sở hữu vendor và Privacy/Security đánh giá hậu quả, nghĩa vụ và dữ liệu đã được giữ.
-3. Xác định vì sao dữ liệu khách hàng thật xuất hiện ở staging; thay bằng dữ liệu synthetic hoặc thực hiện đánh giá/kiểm soát riêng cho ngoại lệ được phép.
-4. Bổ sung policy-as-code kiểm tra mọi `analytics.endpoint`, key scope và application environment; hạn chế network egress tại staging để chỉ kết nối sandbox.
-5. Thêm test canary quan sát request thật ở cold start, lỗi và các tác vụ nền; kiểm tra các domain/metadata được gửi tự động.
-6. Rà soát hợp đồng, thời hạn giữ và quyền xóa dữ liệu lịch sử ở vendor; xác nhận biện pháp xử lý sau sự cố theo quy trình có thẩm quyền.
+1. Stop staging outbound sends, swap to a scoped sandbox key; check queued/pending jobs.
+2. Document event scope, fields, timeframe, and recipient access; work with vendor owner and Privacy/Security to assess impact, obligations, and retained data.
+3. Investigate how real customer profiles reached staging; replace with synthetic data or apply dedicated exception reviews/controls.
+4. Add policy-as-code validating every `analytics.endpoint`, key scope, and environment; restrict staging network egress to sandboxes only.
+5. Add canary tests inspecting live requests on cold start, errors, and background tasks; check auto-sent domains/metadata.
+6. Review contracts, retention, and historical erasure rights at the vendor; confirm post-incident actions under authorized procedures.
 
-### 14.3. Tiêu chí nghiệm thu
+### 14.3. Acceptance criteria
 
-Staging không thể truy cập production vendor/DB/KMS với danh tính riêng; không có request chứa canary tới endpoint chưa duyệt; dữ liệu test có TTL; và có bằng chứng những bản sao đã chuyển trước đó được xử lý theo chính sách. Đổi một key đúng tên **chưa đủ** nếu worker cũ vẫn giữ config trước đó.
+Staging cannot reach production vendors/DBs/KMS with its own identity; zero canary requests hit unapproved endpoints; test data carries TTLs; and evidence confirms prior copied data was handled per policy. Renaming a key **is insufficient** if older workers cache the prior config.
 
-## 15. Tình huống thực hành 2: lỗi debug và retention khi khôi phục
+## 15. Practice scenario 2: debug and retention flaws during recovery
 
-Một hệ thống hỗ trợ người dùng lưu hồ sơ cần xử lý quyền xóa. Sau khi khôi phục một cụm dự phòng, đội vận hành nhận thấy:
+A user-support system stores profiles subject to deletion rights. After restoring a standby cluster, operations notices:
 
-- Cụm DR dùng bản cấu hình logging cũ với `capture_request_body=true`.
-- Một job đồng bộ đã ghi dữ liệu khách hàng vào queue trong thời gian dịch vụ chính ngừng.
-- Chính sách xóa dữ liệu đã được thực thi ở vùng chính nhưng chưa đồng bộ trạng thái xóa đến môi trường dự phòng.
+- The DR cluster ran an older logging config with `capture_request_body=true`.
+- A sync job pushed customer records to a queue during the primary outage.
+- Deletion policies ran in the primary region without syncing deletion state to standby.
 
-**Tác động dự kiến:** hồ sơ đã được xóa hợp lệ có thể xuất hiện trở lại; thông tin cá nhân bị sao chép sang log/queue và giữ ngoài thời hạn được phê duyệt.
+**Expected impact:** validly erased profiles can reappear; personal data copies into logs/queues and persists beyond approved retention.
 
-**Phương án kiểm soát:** cấu hình DR phải được kiểm định cùng baseline, chặn triển khai nếu log body bật; yêu cầu bước apply deletion ledger/tombstone hoặc quy trình tương đương trước khi mở lưu lượng sau restore; xác nhận queue và backup lifecycle, đồng thời chạy canary với dữ liệu không thật để chứng minh tình trạng xóa duy trì. Nếu đã có dữ liệu thực bị log hoặc phục hồi ngoài phạm vi, đưa vào quy trình đánh giá sự cố quyền riêng tư.
+**Control plan:** DR configs must pass the same baseline, blocking deployment when body logging is on; require applying deletion ledgers/tombstones or equivalent before opening traffic post-restore; verify queue and backup lifecycles, and run synthetic canaries proving deletion persists. If real data was improperly logged or restored, route to privacy incident review.
 
-### 15.1. Bài học về thời điểm kiểm tra
+### 15.1. Lesson on when to test
 
-Test lúc triển khai bình thường không đủ. **Failover, rollback, key rotation, nâng cấp SDK và restore** đều là thời điểm cần xác minh lại những cấu hình có tác động tới quyền riêng tư, vì chúng làm thay đổi dịch vụ, dữ liệu, quyền và bản sao có hiệu lực.
+Testing only during normal deploys is insufficient. **Failovers, rollbacks, key rotations, SDK upgrades, and restores** all demand re-verifying privacy-impacting configs because they alter active services, data, permissions, and copies.
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-| Nhận định hoặc cách làm | Vấn đề | Cách khắc phục |
+| Claim or practice | Problem | Fix |
 | --- | --- | --- |
-| “Non-production không có dữ liệu cá nhân” | Có thể nhập bản sao production hoặc vô tình nhận request thật | Kiểm tra đường dữ liệu và quyền truy cập thực tế; mặc định synthetic |
-| “IaC đã đúng thì runtime chắc đúng” | Override, console, sidecar, remote flag và vendor settings có thể khác | Kiểm tra cả cấu hình hiệu lực và hành vi |
-| “Chỉ production mới cần bảo mật” | Test artifact, staging, preview và DR cũng có thể chứa PII/secret | Baseline tương ứng từng môi trường, phân vùng dữ liệu và quyền |
-| “Boolean false trong env luôn là false” | Chuỗi `"false"` có thể bị parse sai; default im lặng | Schema/kiểu tường minh, kiểm thử thiếu/sai cấu hình |
-| “Tắt debug là xóa được dữ liệu đã ghi” | Bản sao vẫn ở log, APM, alert, export, backup | Điều tra và xử lý dữ liệu lịch sử theo quy trình |
-| “Hash ID là an toàn cho test” | ID có thể liên kết hoặc bị dò đoán, dữ liệu còn khả năng nhận diện | Ưu tiên synthetic; đánh giá lại phép biến đổi và phạm vi |
-| “Bật TLS là đủ cho quyền riêng tư” | Vẫn có thể thu quá mức, chia sẻ sai mục đích hoặc giữ quá lâu | Kết hợp mục đích, quyền, allowlist, retention, xóa |
-| “Test màn hình consent là đủ” | SDK có thể gửi khi khởi tạo hoặc backend gửi server-side | Quan sát request trước/sau lựa chọn ở mọi điểm gửi |
-| “Backup khôi phục thành công nghĩa là privacy OK” | Có thể làm sống lại dữ liệu đã xóa và policy cũ | Test quyền, retention, deletion state và endpoint sau restore |
-| “Chỉ cần alert drift, không cần xử lý dữ liệu đã lộ” | Drift có thể gây thu thập/chia sẻ thật trước lúc cảnh báo | Cô lập, xác định bản sao, đánh giá tác động và khắc phục |
-| “Mọi cấu hình cần dùng chung để dễ vận hành” | Tăng nguy cơ nhầm prod/test và quyền quá rộng | Tách secret, key, endpoint, service account, dữ liệu và đường export |
+| "Non-production holds no personal data" | Production dumps may be imported or live requests misrouted | Verify actual data paths and permissions; default to synthetic |
+| "IaC is right so runtime must be right" | Overrides, console edits, sidecars, remote flags, vendor settings diverge | Check both effective config and live behavior |
+| "Only production needs security" | Test artifacts, staging, previews, and DR can hold PII/secrets | Per-environment baselines, data partitioning, access control |
+| "Boolean false in env is always false" | String `"false"` may misparse; silent defaults | Explicit schemas/types; test missing/malformed configs |
+| "Turning off debug deletes logged data" | Copies remain in logs, APM, alerts, exports, backups | Investigate and handle historical copies per process |
+| "Hashed IDs are safe for tests" | IDs can link or be guessed; data remains identifiable | Prefer synthetic; evaluate transformations and scope |
+| "Enabling TLS guarantees privacy" | Still enables over-collection, wrong-purpose sharing, over-retention | Combine purpose, permissions, allowlists, retention, deletion |
+| "Testing the consent screen is enough" | SDKs may fire on init or backends forward server-side | Observe requests before/after choices across all emitters |
+| "Backup restore succeeded means privacy OK" | May resurrect deleted data and old policies | Test permissions, retention, deletion state, endpoints post-restore |
+| "Alerting on drift is enough without handling leaked data" | Drift already caused real collection/sharing before the alert | Contain, identify copies, assess impact, remediate |
+| "Share all configs for operational ease" | Increases prod/test mixups and over-privilege | Isolate secrets, keys, endpoints, service accounts, data, exports |
 
-## 17. Checklist áp dụng trong dự án
+## 17. Project adoption checklist
 
-### Trước khi phát hành
+### Before release
 
-- [ ] Đã lập danh mục môi trường, phân loại dữ liệu và danh sách chủ sở hữu.
-- [ ] Đã đối chiếu dữ liệu, mục đích, bên nhận, quyền và thời hạn ở mỗi môi trường với chính sách được phê duyệt.
-- [ ] Production và non-production tách database, secret, key, vendor endpoint, network và IAM theo ranh giới cần thiết.
-- [ ] Có baseline kiểm chứng được cho log, TLS, mã hóa lưu trữ, SDK/tracking, egress, export, retention, backup và deletion.
-- [ ] Config có schema runtime, fail closed cho trường thiết yếu, không có fallback kém an toàn.
-- [ ] IaC/manifest sau render và effective runtime config đều đã được kiểm tra.
-- [ ] Có test canary end-to-end qua application, proxy, log, APM, analytics, queue, export, thông báo và vendor.
-- [ ] Những trạng thái quyền/lựa chọn người dùng liên quan được test tại client, backend và job nền.
-- [ ] Release gate chặn các sai lệch có nguy cơ cao; ngoại lệ có phê duyệt, thời hạn và biện pháp bù đắp rõ.
-- [ ] Đã test restore, rollback, lỗi secret/KMS, timeout, tính đúng của retention và quyền xóa.
+- [ ] Registered environment inventory, data classifications, and owner list.
+- [ ] Reconciled data, purposes, recipients, permissions, and retention per environment against approved policies.
+- [ ] Production and non-production isolate databases, secrets, keys, vendor endpoints, networks, and IAM across boundaries.
+- [ ] Verifiable baselines exist for logging, TLS, storage encryption, SDKs/tracking, egress, exports, retention, backups, and deletion.
+- [ ] Config uses runtime schemas, fails closed for critical settings, with zero unsafe fallbacks.
+- [ ] Rendered IaC/manifests and effective runtime configs verified.
+- [ ] End-to-end canary tests run across app, proxy, logs, APM, analytics, queues, exports, notifications, and vendors.
+- [ ] Relevant user permission/choice states tested across client, backend, and background jobs.
+- [ ] Release gate blocks high-risk drift; exceptions carry explicit approvals, deadlines, and compensating controls.
+- [ ] Tested restores, rollbacks, secret/KMS failures, timeouts, retention accuracy, and deletion rights.
 
-### Khi vận hành và thay đổi
+### During operations and changes
 
-- [ ] Có giám sát drift trên cloud resource, IAM, flag, SDK, endpoint, data region, log và retention.
-- [ ] Định kỳ kiểm tra các môi trường preview, tài khoản thử, artifact, snapshot và secret còn sót.
-- [ ] Phát hiện dữ liệu cá nhân xuất hiện ở nơi không được phép được xử lý như tín hiệu sự cố quyền riêng tư.
-- [ ] Khi thay SDK/vendor, mục đích xử lý, nhóm dữ liệu, region, retention hoặc quyền, có đánh giá tác động và test lại phù hợp.
-- [ ] Bằng chứng kiểm thử được giới hạn quyền, không chứa secret hay PII thật ngoài phạm vi cần thiết.
-- [ ] Hệ thống có người chịu trách nhiệm theo dõi kết quả và hoàn tất hành động khắc phục.
+- [ ] Drift monitoring covers cloud resources, IAM, flags, SDKs, endpoints, data regions, logs, and retention.
+- [ ] Periodic sweeps check leftover preview environments, test accounts, artifacts, snapshots, and secrets.
+- [ ] Personal data appearing in unauthorized places is treated as a privacy incident signal.
+- [ ] SDK/vendor, purpose, data category, region, retention, or permission changes trigger impact assessments and re-tests.
+- [ ] Test evidence restricts access and avoids unnecessary secrets or real PII.
+- [ ] Named owners track findings to verified closure.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-**Kiểm thử cấu hình môi trường nhằm chứng minh những ranh giới bảo vệ dữ liệu đang thực sự có hiệu lực**, từ local/CI/staging đến production và dự phòng. Một giá trị đúng trong repository chưa đủ nếu runtime, SDK, log, vendor hoặc bản khôi phục hoạt động khác.
+**Environment configuration testing proves that data-protection boundaries are genuinely enforced**, from local/CI/staging through production and disaster recovery. A proper value in Git means little if runtime overrides, SDKs, logs, vendors, or restores behave differently.
 
-Hãy kiểm chứng đồng thời **khai báo cấu hình, hiệu lực lúc chạy và hành vi dữ liệu thực tế**; ưu tiên dữ liệu synthetic, chặn đường nối sai sang production, ngăn thu/chia sẻ ngoài mục đích, bảo vệ secret và log, rồi thử retention, xóa và khôi phục. Kết hợp các bước này với Privacy by Design, thông báo minh bạch, quyền của chủ thể dữ liệu và đánh giá tác động giúp việc phát hành hệ thống luôn gắn với mục tiêu bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân.
+Verify **declared configs, effective runtime state, and actual data behavior** together; prioritize synthetic data, block misconnections to production, prevent off-purpose collection/sharing, protect secrets and logs, then test retention, deletion, and recovery. Combining these steps with Privacy by Design, transparency notices, data subject rights, and impact assessments keeps releases anchored to lifelong personal data protection.

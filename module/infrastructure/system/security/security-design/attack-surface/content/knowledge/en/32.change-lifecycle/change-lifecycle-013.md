@@ -1,108 +1,108 @@
-# Update inventory sau thay đổi: duy trì bản đồ bề mặt tấn công chính xác
+# Update inventory after change: maintaining an accurate attack surface map
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao inventory tài sản và bề mặt tấn công phải được cập nhật sau mỗi thay đổi có ảnh hưởng.
-- Phân biệt trạng thái tài sản dự kiến, trạng thái được triển khai và trạng thái quan sát thực tế.
-- Xác định các loại thay đổi cần kích hoạt cập nhật inventory.
-- Thiết kế quy trình thu thập delta, xác minh, phê duyệt và đồng bộ dữ liệu.
-- Duy trì liên kết giữa tài sản, owner, môi trường, điểm vào, luồng dữ liệu, identity, dependency và control.
-- Phát hiện tài sản mới, tài sản bị thay thế, cấu hình drift và tài nguyên mồ côi.
-- Tích hợp inventory update với CI/CD, Infrastructure as Code, cloud event và quy trình change management.
-- Xây dựng bằng chứng, audit trail, chỉ số chất lượng và quy trình xử lý sai lệch.
-- Xử lý thay đổi khẩn cấp mà vẫn bảo đảm khả năng truy vết và cập nhật inventory kịp thời.
+- Explain why asset and attack surface inventories must be updated after every impactful change.
+- Distinguish planned asset state, deployed state, and actual observed state.
+- Identify which change types must trigger an inventory update.
+- Design workflows for delta capture, verification, approval, and data synchronization.
+- Maintain links between assets, owners, environments, entry points, data flows, identities, dependencies, and controls.
+- Detect new assets, replaced assets, configuration drift, and orphaned resources.
+- Integrate inventory updates with CI/CD, Infrastructure as Code, cloud events, and change management workflows.
+- Establish evidence, audit trails, quality metrics, and discrepancy-handling processes.
+- Handle emergency changes while preserving traceability and timely inventory updates.
 
-## 2. Vì sao phải cập nhật inventory sau thay đổi?
+## 2. Why update inventory after changes?
 
-### 2.1. Inventory không phải danh sách tĩnh
+### 2.1. Inventory is not a static list
 
-Attack surface inventory là bản ghi có cấu trúc về tài sản, điểm vào, ranh giới tin cậy, luồng dữ liệu, danh tính, dependency và các quan hệ có ảnh hưởng đến khả năng bị tấn công của hệ thống.
+An attack surface inventory is a structured record of assets, entry points, trust boundaries, data flows, identities, dependencies, and relationships affecting a system's susceptibility to attack.
 
-Một hệ thống có thể thay đổi mỗi ngày:
+A system can change daily:
 
-- Thêm API hoặc endpoint mới.
-- Đưa service lên cloud hoặc chuyển vùng triển khai.
-- Mở ingress, thay đổi firewall hoặc DNS.
-- Tạo service account hoặc cấp role mới.
-- Thay database, bucket hoặc queue.
-- Thêm vendor, SaaS, webhook hoặc kết nối đối tác.
-- Cập nhật dependency, container image hoặc CI/CD workflow.
-- Thay đổi domain, certificate, route hoặc load balancer.
-- Ngừng một service nhưng chưa xóa tài nguyên phụ thuộc.
-- Chuyển owner hoặc trách nhiệm vận hành.
+- Adding new APIs or endpoints.
+- Moving services to the cloud or switching deployment regions.
+- Opening ingress, changing firewalls, or updating DNS.
+- Creating service accounts or granting new roles.
+- Changing databases, buckets, or queues.
+- Adding vendors, SaaS, webhooks, or partner connections.
+- Updating dependencies, container images, or CI/CD workflows.
+- Changing domains, certificates, routes, or load balancers.
+- Retiring a service without deleting dependent resources.
+- Transferring owners or operational accountability.
 
-Nếu inventory không theo kịp các thay đổi, đội bảo mật có thể đánh giá một bề mặt tấn công không còn tồn tại, đồng thời bỏ sót bề mặt mới.
+If inventory fails to keep pace with changes, security teams may assess an attack surface that no longer exists while missing new surfaces.
 
-### 2.2. Hệ quả của inventory lỗi thời
+### 2.2. Consequences of outdated inventory
 
-| Sai lệch | Hệ quả bảo mật |
+| Discrepancy | Security consequence |
 |---|---|
-| Service mới chưa được ghi nhận | Không có owner, phân loại hoặc kiểm soát phù hợp |
-| Endpoint cũ vẫn được ghi là hoạt động | Đánh giá sai phạm vi kiểm thử và exposure |
-| DNS hoặc ingress mới chưa cập nhật | Bỏ sót điểm vào Internet |
-| IAM role thay đổi nhưng inventory không đổi | Không nhìn thấy quyền mới và blast radius |
-| Data flow mới chưa ghi nhận | Bỏ sót luồng dữ liệu nhạy cảm |
-| Vendor mới chưa được liên kết | Không đánh giá dependency và trust boundary |
-| Service đã xóa nhưng secret còn tồn tại | Credential hoặc tài nguyên phụ vẫn có thể bị lạm dụng |
-| Owner đã thay đổi | Finding và incident không có người chịu trách nhiệm |
+| New service unrecorded | Lacks an owner, classification, or appropriate controls |
+| Old endpoint still marked active | Misjudges testing scope and exposure |
+| New DNS or ingress not updated | Misses Internet entry points |
+| IAM role changed while inventory unchanged | Fails to see new permissions and blast radius |
+| New data flow unrecorded | Misses sensitive data flows |
+| New vendor unlinked | Fails to evaluate dependencies and trust boundaries |
+| Service deleted while secrets persist | Credentials or secondary resources remain abusable |
+| Owner changed | Findings and incidents lack an accountable handler |
 
-### 2.3. Nguyên tắc cốt lõi
+### 2.3. Core principle
 
-Inventory phải phản ánh trạng thái thực tế, có nguồn gốc dữ liệu và thời điểm xác minh rõ ràng. Không được coi một thay đổi là hoàn tất chỉ vì deployment thành công hoặc change ticket đã đóng.
+Inventory must reflect actual state, with clear data provenance and verification timestamps. Never consider a change complete merely because deployment succeeded or the change ticket closed.
 
-Cần phân biệt ba trạng thái:
+Distinguish three states:
 
-1. **Planned state:** trạng thái dự kiến theo change request, thiết kế hoặc IaC.
-2. **Deployed state:** trạng thái được hệ thống triển khai ghi nhận.
-3. **Observed state:** trạng thái được quan sát từ cloud API, network discovery, DNS, runtime, scanner hoặc nguồn vận hành khác.
+1. **Planned state:** expected state per change request, design, or IaC.
+2. **Deployed state:** state recorded by the deployment system.
+3. **Observed state:** state observed from cloud APIs, network discovery, DNS, runtime, scanners, or other operational sources.
 
-Inventory đáng tin cậy phải đối chiếu cả ba trạng thái, giải thích khác biệt và ghi nhận bằng chứng.
+A reliable inventory must reconcile all three states, explain differences, and record evidence.
 
-## 3. Bối cảnh ví dụ
+## 3. Example scenario
 
-### 3.1. Hệ thống giả định
+### 3.1. Hypothetical system
 
-Công ty Northwind vận hành nền tảng quản lý đơn hàng trên cloud. Hệ thống gồm:
+Northwind operates an order management platform on the cloud. The system consists of:
 
 - Public API gateway.
-- Order service và customer service.
+- Order service and customer service.
 - Kubernetes cluster.
-- Database và object storage.
+- Database and object storage.
 - Message queue.
-- Identity provider và workload identity.
-- DNS, certificate và load balancer.
-- CI/CD pipeline và Infrastructure as Code.
-- Payment provider và email vendor.
-- Centralized logging và monitoring.
+- Identity provider and workload identities.
+- DNS, certificates, and load balancers.
+- CI/CD pipelines and Infrastructure as Code.
+- Payment provider and email vendor.
+- Centralized logging and monitoring.
 
-Inventory hiện tại ghi nhận một API public, hai service nội bộ và một database. Trong tháng gần đây, nhóm triển khai thêm:
+The current inventory records one public API, two internal services, and one database. Over the past month, the team additionally deployed:
 
-1. Một endpoint export đơn hàng.
-2. Một worker xử lý export bất đồng bộ.
-3. Một bucket lưu file export.
-4. Một service account cho worker.
-5. Một kết nối webhook tới vendor mới.
-6. Một route public qua API gateway.
+1. An order export endpoint.
+2. An async export worker.
+3. A bucket storing export files.
+4. A service account for the worker.
+5. A webhook connection to a new vendor.
+6. A public route via the API gateway.
 
-Change request được phê duyệt và deployment thành công, nhưng inventory không được cập nhật. Đội security tiếp tục kiểm thử theo sơ đồ cũ nên bỏ sót endpoint export, quyền đọc bucket và webhook mới.
+Change requests were approved and deployments succeeded, yet the inventory was never updated. The security team kept testing against the old diagram and missed the export endpoint, bucket read permissions, and new webhook.
 
-### 3.2. Mục tiêu quản lý thay đổi
+### 3.2. Change management objectives
 
-Sau mỗi thay đổi, Northwind cần trả lời:
+After every change, Northwind must answer:
 
-- Tài sản nào được tạo, thay đổi, thay thế hoặc ngừng hoạt động?
-- Điểm vào và đường kết nối nào được thêm hoặc loại bỏ?
-- Ai sở hữu tài sản và ai chịu trách nhiệm vận hành?
-- Dữ liệu nào được thu thập, xử lý, lưu trữ hoặc chia sẻ?
-- Identity nào được tạo và có quyền gì?
-- Control hiện tại có còn áp dụng đúng không?
-- Inventory đã phản ánh trạng thái thực tế chưa?
-- Có sai lệch nào cần xử lý hoặc chấp nhận tạm thời?
-- Bằng chứng nào chứng minh việc cập nhật đã hoàn tất?
+- Which assets were created, modified, replaced, or retired?
+- Which entry points and connections were added or removed?
+- Who owns the assets and who handles operations?
+- Which data is collected, processed, stored, or shared?
+- Which identities were created and what permissions do they hold?
+- Do existing controls still apply properly?
+- Does the inventory reflect the actual state?
+- Are there discrepancies requiring remediation or temporary acceptance?
+- What evidence proves the update is complete?
 
-### 3.3. Luồng cập nhật inventory
+### 3.3. Inventory update flow
 
 ~~~mermaid
 flowchart TD
@@ -121,456 +121,456 @@ flowchart TD
     L --> M[Monitor and schedule next review]
 ~~~
 
-Inventory update không chỉ là thao tác sửa một dòng dữ liệu. Đó là một bước kiểm soát trong vòng đời thay đổi, nối quyết định thiết kế với trạng thái triển khai và bằng chứng vận hành.
+An inventory update is not just editing a row of data. It is a control step in the change lifecycle linking design decisions to deployment state and operational evidence.
 
-## 4. Bước 1 — Xác định thay đổi nào phải kích hoạt cập nhật
+## 4. Step 1 — Identify which changes must trigger updates
 
-### 4.1. Thay đổi tài sản và kiến trúc
+### 4.1. Asset and architecture changes
 
-Kích hoạt cập nhật khi:
+Trigger an update when:
 
-- Tạo, xóa, đổi tên hoặc thay thế service.
-- Thêm hoặc bỏ workload, container, VM hoặc cluster.
-- Thay đổi cloud account, subscription, project hoặc region.
-- Thêm database, schema, bucket, queue hoặc cache.
-- Thay đổi kiến trúc phân vùng hoặc trust boundary.
-- Chuyển ứng dụng sang nền tảng hoặc nhà cung cấp khác.
-- Thêm replica, worker hoặc thành phần xử lý nền.
+- Creating, deleting, renaming, or replacing a service.
+- Adding or removing workloads, containers, VMs, or clusters.
+- Changing cloud accounts, subscriptions, projects, or regions.
+- Adding databases, schemas, buckets, queues, or caches.
+- Changing segmentation architecture or trust boundaries.
+- Moving an application to another platform or provider.
+- Adding replicas, workers, or background processing components.
 
-### 4.2. Thay đổi network và điểm vào
+### 4.2. Network and entry point changes
 
-Các thay đổi sau có thể trực tiếp làm tăng hoặc giảm attack surface:
+The following changes directly expand or reduce the attack surface:
 
-- Thêm hoặc bỏ public endpoint.
-- Thay đổi ingress, egress hoặc firewall rule.
-- Thêm load balancer, API gateway route hoặc reverse proxy.
-- Thay đổi DNS record, hostname hoặc domain.
-- Cấp, gia hạn, thay thế hoặc thu hồi certificate.
-- Thêm private link, peering, VPN hoặc service mesh route.
-- Mở port, protocol hoặc listener mới.
-- Thay đổi WAF, rate limit hoặc access gateway.
+- Adding or removing public endpoints.
+- Modifying ingress, egress, or firewall rules.
+- Adding load balancers, API gateway routes, or reverse proxies.
+- Changing DNS records, hostnames, or domains.
+- Issuing, renewing, replacing, or revoking certificates.
+- Adding private links, peering, VPNs, or service mesh routes.
+- Opening new ports, protocols, or listeners.
+- Modifying WAF, rate limits, or access gateways.
 
-### 4.3. Thay đổi identity và quyền
+### 4.3. Identity and permission changes
 
-Cập nhật inventory khi:
+Update inventory when:
 
-- Tạo hoặc xóa user, service account, workload identity.
-- Thay đổi role, permission, trust policy hoặc group membership.
-- Thêm federation hoặc external identity provider.
-- Thay đổi token audience, issuer hoặc lifetime.
-- Cấp credential cho vendor hoặc integration.
-- Thay đổi quyền truy cập secret, key hoặc certificate.
-- Thêm quyền quản trị hoặc quyền cross-account.
+- Creating or deleting users, service accounts, or workload identities.
+- Modifying roles, permissions, trust policies, or group memberships.
+- Adding federation or external identity providers.
+- Changing token audiences, issuers, or lifetimes.
+- Issuing credentials to vendors or integrations.
+- Changing access permissions to secrets, keys, or certificates.
+- Adding administrative or cross-account permissions.
 
-### 4.4. Thay đổi dữ liệu và dependency
+### 4.4. Data and dependency changes
 
-Các thay đổi cần xem xét:
+Changes to evaluate:
 
-- Thêm data store hoặc loại dữ liệu mới.
-- Thay đổi data classification hoặc retention.
-- Thêm data flow giữa service hoặc tenant.
-- Thêm webhook hoặc API tích hợp.
-- Thay vendor hoặc dependency quan trọng.
-- Thêm package, container base image hoặc build tool.
-- Thay đổi vị trí xử lý dữ liệu hoặc vùng lưu trữ.
-- Thêm export, backup, replication hoặc analytics pipeline.
+- Adding new data stores or data types.
+- Changing data classification or retention.
+- Adding data flows between services or tenants.
+- Adding webhooks or integration APIs.
+- Changing critical vendors or dependencies.
+- Adding packages, container base images, or build tools.
+- Changing data processing locations or storage regions.
+- Adding exports, backups, replication, or analytics pipelines.
 
-### 4.5. Thay đổi cấu hình và vận hành
+### 4.5. Configuration and operational changes
 
-Ví dụ:
+Examples:
 
-- Bật debug hoặc management endpoint.
-- Thay đổi authentication, authorization hoặc session policy.
-- Thay đổi logging, monitoring hoặc alert routing.
-- Thay đổi CI/CD workflow, runner hoặc deployment identity.
-- Thay đổi backup, recovery hoặc administrative access.
-- Thay đổi TTL, lifecycle rule hoặc auto-scaling.
-- Thay đổi feature flag làm mở chức năng hoặc route mới.
+- Enabling debug or management endpoints.
+- Changing authentication, authorization, or session policies.
+- Changing logging, monitoring, or alert routing.
+- Changing CI/CD workflows, runners, or deployment identities.
+- Changing backups, recovery, or administrative access.
+- Changing TTLs, lifecycle rules, or auto-scaling.
+- Changing feature flags that expose new functionality or routes.
 
-### 4.6. Ma trận trigger
+### 4.6. Trigger matrix
 
-| Loại thay đổi | Thành phần inventory cần xem lại | Mức ưu tiên ban đầu |
+| Change type | Inventory components to review | Initial priority |
 |---|---|---|
-| Public API mới | Endpoint, DNS, gateway, owner, auth, data flow | Cao |
-| Service nội bộ mới | Workload, identity, network, dependency | Cao |
-| IAM permission mới | Principal, role, resource scope, trust relationship | Cao |
-| Database hoặc bucket mới | Data asset, classification, access, retention | Cao |
-| Vendor integration mới | External dependency, data flow, credential, webhook | Cao |
-| Dependency patch | Software component, version, exposure và finding | Theo rủi ro |
-| Thay owner | Ownership, escalation và access review | Trung bình hoặc cao |
-| Xóa service | Route, DNS, identity, secret, storage và dependency phụ | Cao |
-| Thay đổi tài liệu không ảnh hưởng runtime | Metadata và liên kết tài liệu | Thấp |
+| New public API | Endpoint, DNS, gateway, owner, auth, data flow | High |
+| New internal service | Workload, identity, network, dependencies | High |
+| New IAM permission | Principal, role, resource scope, trust relationship | High |
+| New database or bucket | Data asset, classification, access, retention | High |
+| New vendor integration | External dependency, data flow, credentials, webhook | High |
+| Dependency patch | Software component, version, exposure, and findings | Risk-based |
+| Owner change | Ownership, escalation, and access review | Medium or high |
+| Service deletion | Routes, DNS, identities, secrets, storage, and sub-dependencies | High |
+| Docs change without runtime impact | Metadata and doc links | Low |
 
-Mức ưu tiên phải điều chỉnh theo độ nhạy dữ liệu, exposure, privilege, criticality và khả năng ảnh hưởng tới hệ thống khác.
+Priority must adjust based on data sensitivity, exposure, privilege, criticality, and potential impact on other systems.
 
-## 5. Bước 2 — Thiết lập baseline inventory
+## 5. Step 2 — Establish the baseline inventory
 
-### 5.1. Định nghĩa các loại bản ghi
+### 5.1. Define record types
 
-Một inventory có thể gồm các thực thể:
+An inventory may include these entities:
 
-- Asset: service, workload, database, storage, endpoint hoặc thiết bị.
-- Entry point: URL, IP, port, route, protocol hoặc listener.
-- Identity: user, service account, role, group hoặc workload identity.
-- Data asset: dataset, record class, bucket, queue hoặc backup.
-- Dependency: library, image, vendor, SaaS hoặc API bên ngoài.
-- Network path: ingress, egress, peering, VPN hoặc service-to-service.
-- Control: authentication, authorization, encryption, WAF, logging hoặc network policy.
-- Relationship: asset gọi asset khác, xử lý dữ liệu nào hoặc phụ thuộc identity nào.
+- Asset: service, workload, database, storage, endpoint, or device.
+- Entry point: URL, IP, port, route, protocol, or listener.
+- Identity: user, service account, role, group, or workload identity.
+- Data asset: dataset, record class, bucket, queue, or backup.
+- Dependency: library, image, vendor, SaaS, or external API.
+- Network path: ingress, egress, peering, VPN, or service-to-service.
+- Control: authentication, authorization, encryption, WAF, logging, or network policy.
+- Relationship: which asset calls another, processes which data, or depends on which identity.
 
-Không nên nhồi mọi thông tin vào một bản ghi service duy nhất nếu điều đó làm mất quan hệ và lịch sử thay đổi.
+Do not cram all information into a single service record if doing so loses relationships and change history.
 
-### 5.2. Trường dữ liệu tối thiểu
+### 5.2. Minimum data fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Asset ID | Định danh ổn định, duy nhất |
-| Name | Tên dễ hiểu |
-| Asset type | Service, API, database, identity, storage... |
+| Asset ID | Stable, unique identifier |
+| Name | Human-readable name |
+| Asset type | Service, API, database, identity, storage, etc. |
 | Environment | Development, test, staging, production |
-| Owner | Nhóm hoặc cá nhân chịu trách nhiệm |
-| Criticality | Mức độ quan trọng nghiệp vụ |
-| Data classification | Phân loại dữ liệu được xử lý |
-| Exposure | Public, private, internal hoặc restricted |
-| Location | Cloud account, region, cluster hoặc network zone |
-| Entry points | URL, IP, port, route hoặc protocol |
-| Dependencies | Các thành phần liên quan |
-| Identity | Principal và permission được sử dụng |
-| Controls | Control đang áp dụng |
+| Owner | Accountable team or individual |
+| Criticality | Business criticality level |
+| Data classification | Classification of processed data |
+| Exposure | Public, private, internal, or restricted |
+| Location | Cloud account, region, cluster, or network zone |
+| Entry points | URL, IP, port, route, or protocol |
+| Dependencies | Related components |
+| Identity | Principals and permissions used |
+| Controls | Applied controls |
 | Lifecycle state | Planned, active, retiring, retired |
-| Source of truth | Hệ thống cung cấp dữ liệu |
-| Last verified | Thời điểm xác minh gần nhất |
-| Evidence reference | Liên kết hoặc ID bằng chứng |
+| Source of truth | System supplying the data |
+| Last verified | Most recent verification timestamp |
+| Evidence reference | Link or ID of evidence |
 
-Tránh lưu secret value, private key hoặc dữ liệu nhạy cảm không cần thiết trong inventory. Dùng reference có kiểm soát tới secret manager hoặc hệ thống quản lý tương ứng.
+Avoid storing secret values, private keys, or unnecessary sensitive data in the inventory. Use controlled references to secret managers or corresponding management systems.
 
-### 5.3. Định danh ổn định và quản lý trùng lặp
+### 5.3. Stable identifiers and duplicate management
 
-- Dùng Asset ID ổn định thay vì chỉ dùng display name.
-- Ghi alias khi tài sản đổi tên.
-- Không tạo asset mới chỉ vì tag hoặc hostname thay đổi nếu đó vẫn là cùng tài sản.
-- Không gộp hai tài sản chỉ vì dùng chung hostname hoặc image.
-- Dùng provider resource ID hoặc identifier nội bộ phù hợp làm khóa đối chiếu.
-- Ghi rõ quan hệ replacement khi tài sản được thay thế.
-- Có quy tắc xử lý duplicate và bản ghi không đủ thông tin.
+- Use a stable Asset ID rather than relying solely on display names.
+- Record aliases when an asset is renamed.
+- Do not create a new asset solely because a tag or hostname changed if it remains the same asset.
+- Do not merge two assets merely because they share a hostname or image.
+- Use provider resource IDs or appropriate internal identifiers as reconciliation keys.
+- Explicitly record replacement relationships when an asset is replaced.
+- Define rules for handling duplicates and incomplete records.
 
-### 5.4. Trạng thái vòng đời
+### 5.4. Lifecycle states
 
-| Trạng thái | Ý nghĩa | Yêu cầu |
+| State | Meaning | Requirements |
 |---|---|---|
-| Proposed | Được đề xuất | Có change ID và owner dự kiến |
-| Approved | Được phê duyệt | Có scope và điều kiện triển khai |
-| Provisioning | Đang tạo | Theo dõi resource và deployment |
-| Active | Đang hoạt động | Có owner, control và verification |
-| Changing | Đang thay đổi | Theo dõi delta và trạng thái chuyển tiếp |
-| Retiring | Đang ngừng | Chặn điểm vào, xử lý dependency |
-| Retired | Đã ngừng | Xác minh không còn đường truy cập |
-| Exception | Ngoại lệ có kiểm soát | Có approver, expiry và biện pháp bù đắp |
-| Unknown | Chưa xác minh | Tạo finding và gán người xử lý |
+| Proposed | Proposed | Has change ID and prospective owner |
+| Approved | Approved | Has scope and deployment conditions |
+| Provisioning | Being created | Track resources and deployment |
+| Active | Operating | Has owner, controls, and verification |
+| Changing | Undergoing change | Track delta and transition state |
+| Retiring | Shutting down | Block entry points, handle dependencies |
+| Retired | Retired | Verify no access paths remain |
+| Exception | Controlled exception | Has approver, expiry, and compensating measures |
+| Unknown | Unverified | Create finding and assign handler |
 
-Không xóa lịch sử tài sản chỉ vì tài sản không còn hoạt động. Cần giữ trạng thái retired và bằng chứng phù hợp để truy vết.
+Do not delete asset history simply because an asset is no longer active. Retain the retired status and appropriate evidence for traceability.
 
-## 6. Bước 3 — Ghi nhận planned delta trước khi thay đổi
+## 6. Step 3 — Record the planned delta before change
 
-### 6.1. Delta là gì?
+### 6.1. What is a delta?
 
-Delta là phần khác biệt giữa trạng thái trước thay đổi và trạng thái dự kiến hoặc thực tế sau thay đổi.
+A delta is the difference between the pre-change state and the expected or actual post-change state.
 
-Một delta cần thể hiện:
+A delta must show:
 
-- Asset nào bị ảnh hưởng.
-- Thuộc tính nào thay đổi.
-- Giá trị trước và sau.
-- Quan hệ nào được thêm hoặc loại bỏ.
-- Lý do thay đổi.
-- Change ID và người yêu cầu.
-- Owner và approver.
-- Thời điểm dự kiến.
-- Rủi ro và control liên quan.
-- Cách xác minh và rollback.
+- Which assets are affected.
+- Which attributes change.
+- Before and after values.
+- Which relationships are added or removed.
+- Rationale for the change.
+- Change ID and requester.
+- Owner and approver.
+- Expected timing.
+- Related risks and controls.
+- Verification and rollback methods.
 
-### 6.2. Ví dụ delta
+### 6.2. Example delta
 
-| Asset | Thuộc tính | Trước thay đổi | Dự kiến sau thay đổi |
+| Asset | Attribute | Before change | Expected after change |
 |---|---|---|---|
-| Order API | Endpoint | GET /orders | Thêm POST /orders/export |
-| Export worker | Workload | Chưa tồn tại | Tạo worker riêng |
-| Export bucket | Storage | Chưa tồn tại | Bucket private |
-| Worker identity | Permission | Chưa tồn tại | Ghi export bucket, đọc order scope |
-| API gateway | Route | Không có export route | Thêm route yêu cầu authentication |
-| Vendor webhook | Integration | Chưa có | Thêm endpoint callback |
-| Network egress | Destination | Không có vendor route | Chỉ cho phép vendor endpoint cần thiết |
+| Order API | Endpoint | GET /orders | Add POST /orders/export |
+| Export worker | Workload | Does not exist | Create dedicated worker |
+| Export bucket | Storage | Does not exist | Private bucket |
+| Worker identity | Permission | Does not exist | Write export bucket, read order scope |
+| API gateway | Route | No export route | Add route requiring authentication |
+| Vendor webhook | Integration | None | Add callback endpoint |
+| Network egress | Destination | No vendor route | Allow only required vendor endpoint |
 
-### 6.3. Đánh giá tác động trước triển khai
+### 6.3. Pre-deployment impact assessment
 
-Hỏi các câu hỏi:
+Ask:
 
-- Thay đổi có tạo public entry point không?
-- Có thay đổi authentication hoặc authorization không?
-- Có mở quyền mới hoặc tăng privilege không?
-- Có dữ liệu mới hoặc luồng dữ liệu mới không?
-- Có thay đổi trust boundary hoặc network path không?
-- Có thêm dependency hoặc vendor không?
-- Có ảnh hưởng tới asset khác không?
-- Control hiện tại có đủ bao phủ trạng thái mới không?
-- Có cần security review, threat modeling hoặc kiểm thử bổ sung không?
+- Does the change create a public entry point?
+- Does it change authentication or authorization?
+- Does it open new permissions or increase privilege?
+- Is there new data or a new data flow?
+- Does it change trust boundaries or network paths?
+- Does it add dependencies or vendors?
+- Does it affect other assets?
+- Do existing controls adequately cover the new state?
+- Are additional security reviews, threat modeling, or tests required?
 
-### 6.4. Phân loại thay đổi
+### 6.4. Change classification
 
-Có thể dùng các nhóm:
+Use categories such as:
 
-- **Add:** tạo tài sản, điểm vào, identity hoặc quan hệ mới.
-- **Modify:** thay đổi thuộc tính hoặc control của tài sản hiện có.
-- **Replace:** thay tài sản cũ bằng tài sản mới.
-- **Move:** chuyển vùng, account, cluster hoặc provider.
-- **Connect:** thêm hoặc bỏ quan hệ giữa các thành phần.
-- **Retire:** ngừng hoạt động và thu hồi tài nguyên.
-- **Emergency:** thay đổi khẩn cấp theo quy trình ngoại lệ.
+- **Add:** create a new asset, entry point, identity, or relationship.
+- **Modify:** alter attributes or controls of an existing asset.
+- **Replace:** replace an old asset with a new asset.
+- **Move:** relocate region, account, cluster, or provider.
+- **Connect:** add or remove relationships between components.
+- **Retire:** shut down and decommission resources.
+- **Emergency:** urgent change under an exception workflow.
 
-Phân loại giúp xác định bộ kiểm tra cần chạy. Một thay đổi Replace thường phải kiểm tra cả tài sản mới và việc retire tài sản cũ.
+Classification determines which checks to run. A Replace change typically requires checking both the new asset and the retirement of the old asset.
 
-## 7. Bước 4 — Thu thập trạng thái sau triển khai
+## 7. Step 4 — Collect post-deployment state
 
-### 7.1. Nguồn dữ liệu
+### 7.1. Data sources
 
-Không phụ thuộc duy nhất vào ticket hoặc khai báo thủ công. Kết hợp nguồn phù hợp:
+Do not rely solely on tickets or manual declarations. Combine appropriate sources:
 
-| Nguồn | Dữ liệu có thể thu thập |
+| Source | Data collectible |
 |---|---|
-| Infrastructure as Code | Resource dự kiến, module, tag, network và IAM |
-| CI/CD deployment | Commit, artifact digest, target, rollout result |
-| Cloud inventory/API | Resource ID, location, public exposure, tags |
-| Kubernetes API | Namespace, workload, service, ingress, service account |
-| DNS provider | Record, hostname, TTL, target |
-| Network scanner | Host, port, protocol và dịch vụ quan sát được |
-| API gateway | Route, method, authentication và target |
-| IAM provider | Principal, group, role và policy |
-| Secret manager | Secret reference, owner và access policy |
-| SBOM/scanner | Package, version, image và dependency |
-| CMDB/asset platform | Owner, lifecycle và quan hệ tài sản |
-| Runtime telemetry | Service thực sự giao tiếp, endpoint và dependency |
+| Infrastructure as Code | Expected resources, modules, tags, networks, and IAM |
+| CI/CD deployment | Commits, artifact digests, targets, rollout results |
+| Cloud inventory/API | Resource IDs, locations, public exposure, tags |
+| Kubernetes API | Namespaces, workloads, services, ingresses, service accounts |
+| DNS provider | Records, hostnames, TTLs, targets |
+| Network scanner | Hosts, ports, protocols, and observed services |
+| API gateway | Routes, methods, authentication, and targets |
+| IAM provider | Principals, groups, roles, and policies |
+| Secret manager | Secret references, owners, and access policies |
+| SBOM/scanner | Packages, versions, images, and dependencies |
+| CMDB/asset platform | Ownership, lifecycle, and asset relationships |
+| Runtime telemetry | Actual communicating services, endpoints, and dependencies |
 
-Mỗi nguồn cần có phạm vi, độ tin cậy, độ trễ và giới hạn rõ ràng.
+Each source needs clear scope, reliability, latency, and limitations.
 
-### 7.2. Đối chiếu ba trạng thái
+### 7.2. Reconciling the three states
 
-Ví dụ:
+Example:
 
-| Thành phần | Planned | Deployed | Observed | Kết quả |
+| Component | Planned | Deployed | Observed | Result |
 |---|---|---|---|---|
-| Export route | Có | Có | Có | Khớp |
-| Worker identity | Có | Có | Có | Khớp |
-| Bucket public access | Tắt | Tắt | Tắt | Khớp |
-| Vendor egress | Allowlist | Allowlist | Có kết nối ngoài allowlist | Drift |
-| DNS cũ | Retire | Chưa xóa | Vẫn phân giải | Drift |
-| Owner tag | Team A | Team A | Thiếu tag | Incomplete |
+| Export route | Present | Present | Present | Match |
+| Worker identity | Present | Present | Present | Match |
+| Bucket public access | Disabled | Disabled | Disabled | Match |
+| Vendor egress | Allowlist | Allowlist | Connections outside allowlist | Drift |
+| Old DNS | Retire | Not deleted | Still resolving | Drift |
+| Owner tag | Team A | Team A | Missing tag | Incomplete |
 
-Không đánh dấu inventory chính xác nếu còn khác biệt chưa giải thích. Một trạng thái không quan sát được không đồng nghĩa với trạng thái an toàn hoặc không tồn tại.
+Never mark an inventory accurate while unexplained discrepancies remain. An unobserved state does not mean a safe or non-existent state.
 
-### 7.3. Thu thập theo sự kiện và quét định kỳ
+### 7.3. Event-driven collection and periodic scans
 
-- Event-driven update: nhận deployment event, cloud event, IAM change hoặc DNS change.
-- Scheduled discovery: quét định kỳ để phát hiện event bị bỏ lỡ.
-- Reconciliation: so sánh trạng thái nguồn với inventory.
-- Manual verification: dùng cho thay đổi khó quan sát tự động hoặc yêu cầu bằng chứng thủ công.
+- Event-driven updates: ingest deployment events, cloud events, IAM changes, or DNS changes.
+- Scheduled discovery: run periodic scans to catch missed events.
+- Reconciliation: compare source states against inventory.
+- Manual verification: use for changes hard to observe automatically or requiring manual evidence.
 
-Kết hợp các cơ chế này giúp giảm thời gian phát hiện drift và hạn chế phụ thuộc vào một nguồn duy nhất.
+Combining these mechanisms reduces drift detection time and limits reliance on a single source.
 
-## 8. Bước 5 — Cập nhật từng nhóm inventory
+## 8. Step 5 — Update each inventory group
 
-### 8.1. Asset và workload
+### 8.1. Assets and workloads
 
-Khi thêm hoặc thay đổi service:
+When adding or modifying a service:
 
-- Tạo hoặc cập nhật Asset ID.
-- Ghi tên, loại, version và environment.
-- Ghi owner và nhóm vận hành.
-- Liên kết repository, deployment và artifact digest.
-- Ghi cluster, namespace, account hoặc region.
-- Ghi criticality và data classification.
-- Cập nhật lifecycle state.
-- Ghi service dependency và quan hệ gọi.
+- Create or update Asset ID.
+- Record name, type, version, and environment.
+- Record owner and operations team.
+- Link repository, deployment, and artifact digest.
+- Record cluster, namespace, account, or region.
+- Record criticality and data classification.
+- Update lifecycle state.
+- Record service dependencies and calling relationships.
 
-### 8.2. Endpoint và network
+### 8.2. Endpoints and networks
 
-Khi thay đổi route hoặc network:
+When modifying routes or networks:
 
-- Cập nhật hostname, path, method, IP, port và protocol.
-- Ghi public/private exposure.
-- Liên kết API gateway, ingress và load balancer.
-- Cập nhật DNS record và certificate reference.
-- Ghi source và destination của ingress/egress.
-- Cập nhật firewall, security group hoặc NetworkPolicy reference.
-- Kiểm tra endpoint cũ đã bị loại bỏ hay chưa.
-- Xác minh không còn đường truy cập trực tiếp bỏ qua gateway.
+- Update hostname, path, method, IP, port, and protocol.
+- Record public/private exposure.
+- Link API gateway, ingress, and load balancer.
+- Update DNS records and certificate references.
+- Record ingress/egress sources and destinations.
+- Update firewall, security group, or NetworkPolicy references.
+- Verify whether old endpoints were removed.
+- Verify no direct access paths bypass the gateway.
 
-### 8.3. Identity và quyền
+### 8.3. Identities and permissions
 
-Khi thêm service account hoặc thay role:
+When adding service accounts or modifying roles:
 
-- Ghi principal ID và loại identity.
-- Ghi owner và mục đích.
-- Liên kết workload sử dụng identity.
-- Ghi resource scope và action được phép.
-- Ghi trust relationship và federation.
-- Ghi credential hoặc secret reference, không ghi giá trị.
-- Ghi thời hạn, rotation và trạng thái.
-- Xác minh permission thực tế so với permission dự kiến.
-- Gỡ quyền không còn cần thiết.
+- Record principal ID and identity type.
+- Record owner and purpose.
+- Link workloads using the identity.
+- Record resource scope and permitted actions.
+- Record trust relationships and federation.
+- Record credential or secret references, never values.
+- Record expiration, rotation, and status.
+- Verify actual permissions against expected permissions.
+- Remove permissions no longer needed.
 
-### 8.4. Data asset và data flow
+### 8.4. Data assets and data flows
 
-Khi thêm data store hoặc luồng dữ liệu:
+When adding data stores or data flows:
 
-- Ghi data owner và classification.
-- Xác định nguồn, đích và mục đích xử lý.
-- Ghi giao thức và cơ chế bảo vệ.
-- Ghi encryption và access control.
-- Ghi retention, backup và deletion policy.
-- Ghi vùng xử lý hoặc lưu trữ nếu có ý nghĩa.
-- Liên kết API, worker, queue và vendor tham gia.
-- Xác minh log, export và bản sao phát sinh.
+- Record data owner and classification.
+- Identify sources, destinations, and processing purposes.
+- Record protocols and protective mechanisms.
+- Record encryption and access controls.
+- Record retention, backup, and deletion policies.
+- Record processing or storage regions where meaningful.
+- Link participating APIs, workers, queues, and vendors.
+- Check generated logs, exports, and copies.
 
-### 8.5. Dependency và vendor
+### 8.5. Dependencies and vendors
 
-Khi thêm dependency:
+When adding dependencies:
 
-- Ghi vendor hoặc package.
-- Ghi version hoặc artifact digest.
-- Ghi nguồn cung cấp và repository.
-- Ghi chức năng, dữ liệu được trao đổi và quyền tích hợp.
-- Ghi endpoint, webhook và credential reference.
-- Ghi owner và quy trình cập nhật.
-- Ghi kết quả đánh giá bảo mật hoặc yêu cầu hợp đồng có liên quan.
-- Liên kết finding và kế hoạch xử lý nếu có.
+- Record vendor or package.
+- Record version or artifact digest.
+- Record supply source and repository.
+- Record function, exchanged data, and integration permissions.
+- Record endpoints, webhooks, and credential references.
+- Record owner and update process.
+- Record relevant security assessment results or contractual obligations.
+- Link findings and remediation plans if any.
 
-### 8.6. Controls và bằng chứng
+### 8.6. Controls and evidence
 
-Khi thay đổi control:
+When modifying controls:
 
-- Ghi control nào được thêm, sửa hoặc loại bỏ.
-- Ghi phạm vi tài sản được bảo vệ.
-- Ghi policy/version hoặc cấu hình tham chiếu.
-- Ghi trạng thái kiểm tra và thời điểm xác minh.
-- Ghi ngoại lệ và biện pháp bù đắp.
-- Liên kết evidence reference.
-- Xác định control nào không còn phù hợp với kiến trúc mới.
+- Record which controls were added, modified, or removed.
+- Record the scope of protected assets.
+- Record policy/version or reference configurations.
+- Record check status and verification timestamp.
+- Record exceptions and compensating measures.
+- Link evidence references.
+- Identify controls no longer suited to the new architecture.
 
-## 9. Bước 6 — Quản lý replacement, retirement và cleanup
+## 9. Step 6 — Manage replacement, retirement, and cleanup
 
-### 9.1. Không chỉ thêm tài sản mới
+### 9.1. Do not only add new assets
 
-Một thay đổi có thể tạo tài sản mới đồng thời khiến tài sản cũ trở nên dư thừa. Nếu chỉ thêm bản ghi mới mà không cập nhật bản ghi cũ, inventory sẽ phình to và không phản ánh chính xác attack surface.
+A change can create new assets while rendering old assets redundant. Adding new records without updating old ones bloats the inventory and misrepresents the attack surface.
 
-Ví dụ thay API gateway:
+Example of replacing an API gateway:
 
-1. Tạo gateway mới.
-2. Chuyển route và traffic.
-3. Xác minh authentication, WAF và logging.
-4. Ngừng route trên gateway cũ.
-5. Thu hồi credential và quyền quản trị cũ.
-6. Xóa DNS hoặc load balancer cũ khi không còn phụ thuộc.
-7. Đánh dấu gateway cũ là retired.
-8. Giữ liên kết replacement và bằng chứng.
+1. Create the new gateway.
+2. Migrate routes and traffic.
+3. Verify authentication, WAF, and logging.
+4. Decommission routes on the old gateway.
+5. Revoke old credentials and administrative permissions.
+6. Delete old DNS or load balancers once no dependencies remain.
+7. Mark the old gateway as retired.
+8. Retain replacement links and evidence.
 
-### 9.2. Checklist retirement
+### 9.2. Retirement checklist
 
-Trước khi đánh dấu tài sản retired, kiểm tra:
+Before marking an asset retired, verify:
 
-- Workload đã dừng hoặc không còn phục vụ traffic.
-- DNS và route đã được thu hồi.
-- Firewall rule và public IP không còn cần.
-- Identity, role và credential đã bị thu hồi.
-- Secret, certificate và key được xử lý theo policy.
-- Database, volume, bucket và backup được xử lý đúng retention.
-- Queue, webhook và scheduled job không còn gửi tới tài sản.
-- Monitoring alert và ownership mapping đã được cập nhật.
-- Dependency của tài sản khác đã được chuyển.
-- Evidence về trạng thái cuối cùng đã được lưu.
+- Workloads are stopped or no longer serving traffic.
+- DNS and routes are revoked.
+- Firewall rules and public IPs are no longer needed.
+- Identities, roles, and credentials are revoked.
+- Secrets, certificates, and keys are handled per policy.
+- Databases, volumes, buckets, and backups are handled per retention.
+- Queues, webhooks, and scheduled jobs no longer send to the asset.
+- Monitoring alerts and ownership mappings are updated.
+- Other assets' dependencies are migrated.
+- Evidence of final state is retained.
 
-### 9.3. Xử lý tài nguyên mồ côi
+### 9.3. Handling orphaned resources
 
-Tài nguyên mồ côi có thể gồm:
+Orphaned resources may include:
 
-- Public IP hoặc load balancer không có owner.
-- DNS record trỏ tới service đã xóa.
-- Service account không còn workload sử dụng.
-- Secret không có consumer hợp lệ.
-- Storage bucket không có owner.
-- Firewall rule cũ.
-- Certificate hoặc API key chưa thu hồi.
-- Webhook subscription còn hoạt động.
-- CI runner hoặc deployment token bị bỏ quên.
+- Public IPs or load balancers without owners.
+- DNS records pointing to deleted services.
+- Service accounts no longer used by workloads.
+- Secrets lacking valid consumers.
+- Storage buckets without owners.
+- Legacy firewall rules.
+- Unrevoked certificates or API keys.
+- Still-active webhook subscriptions.
+- Forgotten CI runners or deployment tokens.
 
-Không tự động xóa tài nguyên chỉ dựa vào việc không thấy trong một lần discovery. Cần xác minh owner, dependency, retention và tác động trước khi teardown.
+Do not automatically delete resources based solely on absence in a single discovery run. Verify ownership, dependencies, retention, and impact before teardown.
 
-## 10. Bước 7 — Thiết kế reconciliation và drift management
+## 10. Step 7 — Design reconciliation and drift management
 
-### 10.1. Drift là gì?
+### 10.1. What is drift?
 
-Drift là khác biệt giữa trạng thái được phê duyệt hoặc quản lý trong inventory với trạng thái triển khai hoặc quan sát thực tế.
+Drift is any difference between the approved or managed state in the inventory and the deployed or actually observed state.
 
-Các loại drift:
+Types of drift:
 
-- Resource drift: tài sản mới hoặc tài sản đã mất.
-- Configuration drift: thuộc tính hoặc policy thay đổi.
-- Relationship drift: kết nối hoặc dependency thay đổi.
-- Ownership drift: owner hoặc trách nhiệm không còn đúng.
-- Exposure drift: public/private status thay đổi.
-- Permission drift: quyền thực tế khác baseline.
-- Lifecycle drift: tài sản đã ngừng nhưng vẫn còn truy cập được.
+- Resource drift: new or missing assets.
+- Configuration drift: changed attributes or policies.
+- Relationship drift: changed connections or dependencies.
+- Ownership drift: inaccurate owner or accountability.
+- Exposure drift: changed public/private status.
+- Permission drift: actual permissions differing from baseline.
+- Lifecycle drift: retired asset remaining reachable.
 
-### 10.2. Phân loại drift
+### 10.2. Classifying drift
 
-| Loại | Ví dụ | Hành động |
+| Type | Example | Action |
 |---|---|---|
-| Expected | Thay đổi đã phê duyệt, đang triển khai | Liên kết change ID và theo dõi hoàn tất |
-| Unapproved | Mở public endpoint ngoài change | Điều tra và xử lý theo mức rủi ro |
-| Stale inventory | Cloud resource mới chưa có bản ghi | Xác định owner, bổ sung inventory |
-| Stale deployment | Inventory còn active nhưng workload đã mất | Xác minh và cập nhật lifecycle |
-| Unknown | Không rõ nguồn hoặc owner | Tạo finding, giữ trạng thái unknown |
-| Temporary exception | Diagnostic tạm thời | Theo dõi expiry và bằng chứng rollback |
+| Expected | Approved change currently deploying | Link change ID and track completion |
+| Unapproved | Public endpoint opened outside change | Investigate and remediate by risk level |
+| Stale inventory | New cloud resource missing a record | Identify owner, add to inventory |
+| Stale deployment | Inventory shows active yet workload gone | Verify and update lifecycle |
+| Unknown | Unclear source or owner | Create finding, keep unknown status |
+| Temporary exception | Temporary diagnostics | Track expiry and rollback evidence |
 
-### 10.3. Quy trình reconciliation
+### 10.3. Reconciliation workflow
 
-1. Thu thập snapshot từ các nguồn được phê duyệt.
-2. Chuẩn hóa identifier, tag, account và environment.
-3. Ghép bản ghi bằng Asset ID hoặc provider resource ID.
-4. So sánh thuộc tính và quan hệ.
-5. Phân loại delta và độ tin cậy.
-6. Xác định change ID hoặc nguồn thay đổi.
-7. Gán owner xử lý drift.
-8. Sửa inventory hoặc trạng thái thực tế theo quyết định được phê duyệt.
-9. Xác minh lại sau remediation.
-10. Ghi kết quả và evidence.
+1. Collect snapshots from approved sources.
+2. Normalize identifiers, tags, accounts, and environments.
+3. Match records using Asset ID or provider resource ID.
+4. Compare attributes and relationships.
+5. Classify delta and confidence.
+6. Identify change ID or source of change.
+7. Assign an owner to resolve drift.
+8. Fix inventory or actual state per approved decision.
+9. Re-verify after remediation.
+10. Record results and evidence.
 
-### 10.4. Không tự động hợp thức hóa mọi drift
+### 10.4. Never auto-legitimize all drift
 
-Discovery có thể nhìn thấy trạng thái mới, nhưng không có nghĩa trạng thái đó được phép. Không nên tự động ghi một public endpoint trái phép thành trạng thái hợp lệ chỉ vì scanner phát hiện nó.
+Discovery can observe a new state, which does not mean that state is permitted. Never automatically record an unauthorized public endpoint as valid simply because a scanner detected it.
 
-Cần tách hai hành động:
+Separate two actions:
 
-- **Record observation:** ghi nhận sự thật quan sát được, kể cả khi chưa được phê duyệt.
-- **Approve baseline:** xác định trạng thái được phép sau review.
+- **Record observation:** log the observed fact, even when unapproved.
+- **Approve baseline:** establish the permitted state after review.
 
-Inventory phải giữ được cả hai để không biến thay đổi trái phép thành baseline mới.
+Inventory must keep both separate to avoid turning unauthorized changes into the new baseline.
 
-## 11. Bước 8 — Tích hợp inventory update vào CI/CD và change management
+## 11. Step 8 — Integrate inventory updates into CI/CD and change management
 
-### 11.1. Điểm tích hợp
+### 11.1. Integration points
 
-- Pull request thay đổi IaC.
-- Pipeline tạo hoặc hủy resource.
-- Deployment event.
-- Cloud audit event.
-- IAM policy change.
-- API gateway configuration change.
-- DNS và certificate update.
-- Dependency/SBOM update.
-- Change ticket approval và closure.
+- IaC pull requests.
+- Resource creation or destruction pipelines.
+- Deployment events.
+- Cloud audit events.
+- IAM policy changes.
+- API gateway configuration changes.
+- DNS and certificate updates.
+- Dependency/SBOM updates.
+- Change ticket approvals and closures.
 - Scheduled discovery.
 
-### 11.2. Pipeline mẫu
+### 11.2. Sample pipeline
 
 ~~~mermaid
 flowchart TD
@@ -589,7 +589,7 @@ flowchart TD
     L --> M[Close change with evidence]
 ~~~
 
-### 11.3. Ví dụ metadata trong IaC
+### 11.3. Example metadata in IaC
 
 ~~~yaml
 metadata:
@@ -603,289 +603,289 @@ metadata:
   source_repository: order-platform-infra
 ~~~
 
-Đây là ví dụ metadata khái niệm. Tên trường và cách gắn tag phải được chuẩn hóa theo nền tảng thực tế. Không đưa secret value vào tag hoặc manifest.
+This is a conceptual metadata example. Field names and tagging conventions must be standardized per actual platform. Never place secret values in tags or manifests.
 
-### 11.4. Quality gate
+### 11.4. Quality gates
 
-Có thể yêu cầu pipeline dừng hoặc chuyển sang approval khi:
+Pipelines may pause or route to approval when:
 
-- Thiếu owner hoặc Asset ID.
-- Resource public không có justification.
-- Identity mới có quyền rộng ngoài policy.
-- Data store thiếu classification.
-- Endpoint mới không có authentication hoặc control phù hợp.
-- Vendor integration chưa được đánh giá.
-- Inventory delta không khớp với resource được triển khai.
-- Tài sản cũ chưa có kế hoạch retirement.
-- Có drift mức nghiêm trọng chưa được xử lý.
+- Owner or Asset ID is missing.
+- Public resource lacks justification.
+- New identity has permissions broader than policy.
+- Data store lacks classification.
+- New endpoint lacks authentication or appropriate controls.
+- Vendor integration has not been assessed.
+- Inventory delta mismatches deployed resources.
+- Legacy asset lacks a retirement plan.
+- High-severity drift remains unresolved.
 
-Không nên biến mọi sai lệch nhỏ thành blocker giống nhau. Quality gate cần dựa trên rủi ro, criticality và policy.
+Do not turn every minor discrepancy into an identical blocker. Quality gates must reflect risk, criticality, and policy.
 
-### 11.5. Thay đổi khẩn cấp
+### 11.5. Emergency changes
 
-Với emergency change:
+For emergency changes:
 
-- Ghi nhận người thực hiện và lý do.
-- Ghi asset và phạm vi bị tác động.
-- Lưu evidence từ thao tác thực tế.
-- Áp dụng control bù đắp phù hợp.
-- Cập nhật inventory ngay sau khi ổn định theo SLA nội bộ.
-- Tạo hậu kiểm và phê duyệt bổ sung.
-- Ghi expiry cho ngoại lệ tạm thời.
-- Không bỏ qua việc thu hồi quyền hoặc endpoint tạm.
+- Record the implementer and rationale.
+- Record affected assets and scope.
+- Retain evidence from actual operations.
+- Apply appropriate compensating controls.
+- Update inventory immediately after stabilization per internal SLA.
+- Conduct post-implementation review and supplemental approval.
+- Set expiry for temporary exceptions.
+- Do not skip revoking temporary permissions or endpoints.
 
-Emergency không phải lý do để bỏ qua audit trail.
+Emergencies are not a reason to skip audit trails.
 
-## 12. Bước 9 — Quản lý phiên bản và provenance của inventory
+## 12. Step 9 — Manage inventory versioning and provenance
 
-### 12.1. Lịch sử thay đổi
+### 12.1. Change history
 
-Mỗi lần cập nhật nên ghi:
+Each update should record:
 
 - Inventory revision ID.
-- Change ID hoặc event ID.
-- Actor hoặc automation identity.
+- Change ID or event ID.
+- Actor or automation identity.
 - Timestamp.
-- Asset ID và loại thay đổi.
-- Thuộc tính trước và sau.
-- Nguồn dữ liệu.
-- Mức độ tin cậy.
-- Approver hoặc reviewer.
+- Asset ID and change type.
+- Before and after attributes.
+- Data source.
+- Confidence level.
+- Approver or reviewer.
 - Evidence reference.
-- Trạng thái xác minh.
+- Verification status.
 
-### 12.2. Snapshot và event history
+### 12.2. Snapshots and event history
 
-Có thể kết hợp:
+Combine:
 
-- **Current snapshot:** trạng thái hiện tại để tìm kiếm và vận hành.
-- **Change event history:** các sự kiện thêm, sửa, xóa hoặc retire.
-- **Evidence store:** dữ liệu chứng minh từ deployment, cloud API, scan hoặc approval.
-- **Baseline version:** trạng thái được phê duyệt tại một thời điểm.
+- **Current snapshot:** current state for search and operations.
+- **Change event history:** add, modify, delete, or retire events.
+- **Evidence store:** proving data from deployments, cloud APIs, scans, or approvals.
+- **Baseline version:** approved state at a point in time.
 
-Không chỉ lưu snapshot mới nhất vì sẽ mất khả năng giải thích tại sao tài sản xuất hiện hoặc biến mất.
+Do not store only the latest snapshot, as you will lose the ability to explain why assets appeared or disappeared.
 
-### 12.3. Provenance và độ tin cậy
+### 12.3. Provenance and confidence
 
-Đánh dấu nguồn dữ liệu:
+Tag data sources:
 
-- IaC hoặc repository đã được review.
-- Deployment controller.
-- Cloud provider API.
-- Discovery scanner.
+- Reviewed IaC or repositories.
+- Deployment controllers.
+- Cloud provider APIs.
+- Discovery scanners.
 - Manual verification.
 - Vendor-provided evidence.
 
-Ghi thời điểm lấy dữ liệu và độ tin cậy. Dữ liệu thủ công có thể cần xác minh lại; discovery tự động cũng có thể nhầm do NAT, proxy, ephemeral resource hoặc quyền API không đầy đủ.
+Record retrieval timestamps and confidence. Manual data may require re-verification; automated discovery can also err due to NAT, proxies, ephemeral resources, or incomplete API permissions.
 
-### 12.4. Bảo vệ inventory
+### 12.4. Protecting the inventory
 
-Inventory có thể chứa topology, hostname, account, owner, dependency và thông tin về điểm yếu. Vì vậy:
+Inventories may contain topology, hostnames, accounts, owners, dependencies, and weakness details. Therefore:
 
-- Phân loại inventory theo độ nhạy cảm.
-- Giới hạn quyền đọc, sửa và export.
-- Audit thay đổi quan trọng.
-- Bảo vệ API và credential tích hợp.
-- Mã hóa khi lưu và truyền theo policy.
-- Có backup và khả năng phục hồi.
-- Không công khai inventory đầy đủ ra Internet.
-- Kiểm soát việc chia sẻ sơ đồ và report.
+- Classify inventory by sensitivity.
+- Restrict read, write, and export permissions.
+- Audit critical changes.
+- Protect integration APIs and credentials.
+- Encrypt at rest and in transit per policy.
+- Maintain backups and recovery capability.
+- Never expose the full inventory to the Internet.
+- Control sharing of diagrams and reports.
 
-## 13. Bước 10 — Xác minh chất lượng sau cập nhật
+## 13. Step 10 — Verify quality after updates
 
-### 13.1. Kiểm tra tính đầy đủ
+### 13.1. Completeness checks
 
-- Tài sản mới có Asset ID và owner chưa?
-- Endpoint có method, port, protocol và exposure chưa?
-- Identity có principal và permission scope chưa?
-- Data store có classification và retention chưa?
-- Dependency có version hoặc resource reference chưa?
-- Relationship có source và destination chưa?
-- Control có phạm vi và evidence chưa?
-- Tài sản bị thay thế đã có trạng thái retirement chưa?
+- Do new assets have an Asset ID and owner?
+- Do endpoints have method, port, protocol, and exposure?
+- Do identities have principal and permission scope?
+- Do data stores have classification and retention?
+- Do dependencies have versions or resource references?
+- Do relationships have sources and destinations?
+- Do controls have scope and evidence?
+- Do replaced assets have retired status?
 
-### 13.2. Kiểm tra tính chính xác
+### 13.2. Accuracy checks
 
-- Resource ID có khớp nguồn thực tế không?
-- Environment và location có đúng không?
-- Owner có xác nhận trách nhiệm không?
-- Public/private status có được kiểm chứng không?
-- Role có phản ánh permission thực tế không?
-- DNS và endpoint có còn hoạt động không?
-- Dependency có đúng version hoặc digest không?
-- Thời điểm last verified có hợp lệ không?
+- Do resource IDs match actual sources?
+- Are environments and locations accurate?
+- Have owners confirmed accountability?
+- Is public/private status verified?
+- Do roles reflect actual permissions?
+- Are DNS and endpoints still active?
+- Do dependencies match exact versions or digests?
+- Is the last verified timestamp valid?
 
-### 13.3. Kiểm tra tính nhất quán
+### 13.3. Consistency checks
 
-- Một asset có bị tạo thành nhiều bản ghi không?
-- Quan hệ service-to-service có hai chiều hợp lý không?
-- Parent và child có đúng không?
-- Tenant và environment có thống nhất không?
-- Asset retired có còn dependency active không?
-- Control được liên kết có thực sự bảo vệ endpoint đó không?
-- Change event và snapshot có cùng revision không?
+- Is one asset duplicated into multiple records?
+- Are service-to-service relationships bidirectionally sensible?
+- Are parent and child records accurate?
+- Are tenants and environments consistent?
+- Do retired assets still have active dependencies?
+- Do linked controls actually protect those endpoints?
+- Do change events and snapshots share the same revision?
 
-### 13.4. Tiêu chí hoàn tất
+### 13.4. Completion criteria
 
-Một change chỉ được coi là inventory-synchronized khi:
+A change is considered inventory-synchronized only when:
 
-1. Planned delta đã được ghi nhận.
-2. Trạng thái deployed và observed đã được thu thập.
-3. Sai lệch được giải thích hoặc chuyển thành finding.
-4. Asset, endpoint, identity, data flow và dependency liên quan đã được cập nhật.
-5. Owner và lifecycle state đã chính xác.
-6. Evidence và revision history được lưu.
-7. Không còn blocker theo policy hoặc có exception hợp lệ.
+1. Planned delta is recorded.
+2. Deployed and observed states are collected.
+3. Discrepancies are explained or converted into findings.
+4. Related assets, endpoints, identities, data flows, and dependencies are updated.
+5. Ownership and lifecycle states are accurate.
+6. Evidence and revision history are stored.
+7. No policy blockers remain, or valid exceptions exist.
 
-## 14. Case study: Northwind cập nhật inventory cho Export service
+## 14. Case study: Northwind updates inventory for Export service
 
-### 14.1. Thay đổi được đề xuất
+### 14.1. Proposed change
 
-Northwind cần thêm chức năng export đơn hàng. Kiến trúc mới gồm:
+Northwind needs to add an order export feature. The new architecture includes:
 
 - POST /orders/export.
 - Export worker.
 - Message queue.
 - Private export bucket.
-- Workload identity cho worker.
-- Vendor webhook thông báo hoàn tất.
+- Workload identity for the worker.
+- Vendor webhook notifying completion.
 
 ### 14.2. Planned delta
 
-| Thành phần | Thay đổi | Rủi ro cần đánh giá |
+| Component | Change | Risks to assess |
 |---|---|---|
-| Order API | Thêm export endpoint | Authentication, authorization, abuse |
-| Export worker | Tạo workload | Runtime identity, image, network |
-| Queue | Tạo queue mới | Producer/consumer permission |
-| Bucket | Tạo private storage | Public access, retention, signed URL |
-| Worker identity | Cấp quyền đọc và ghi | Least privilege, scope |
-| Vendor webhook | Thêm integration | Signature, replay, egress |
-| API gateway | Thêm route | Public exposure, rate limit |
+| Order API | Add export endpoint | Authentication, authorization, abuse |
+| Export worker | Create workload | Runtime identity, image, network |
+| Queue | Create new queue | Producer/consumer permissions |
+| Bucket | Create private storage | Public access, retention, signed URLs |
+| Worker identity | Grant read and write permissions | Least privilege, scope |
+| Vendor webhook | Add integration | Signature, replay, egress |
+| API gateway | Add route | Public exposure, rate limits |
 
-### 14.3. Kết quả quan sát sau deploy
+### 14.3. Post-deploy observations
 
-Discovery ghi nhận:
+Discovery records:
 
-- Endpoint export đã xuất hiện.
-- Worker và queue tồn tại.
-- Bucket có public access bị tắt.
-- Worker identity có quyền đọc một bucket khác ngoài dự kiến.
-- Egress tới vendor đúng allowlist.
-- DNS cũ của endpoint thử nghiệm vẫn tồn tại.
+- Export endpoint appeared.
+- Worker and queue exist.
+- Bucket has public access disabled.
+- Worker identity holds read permissions to an unexpected second bucket.
+- Egress to the vendor matches the allowlist.
+- Old DNS of a test endpoint still persists.
 
-Hai sai lệch cần được xử lý:
+Two discrepancies require resolution:
 
-1. Permission của worker rộng hơn planned delta.
-2. DNS record cũ chưa được thu hồi.
+1. Worker permissions are broader than the planned delta.
+2. Old DNS record was not revoked.
 
-### 14.4. Remediation và inventory update
+### 14.4. Remediation and inventory update
 
-- Thu hẹp permission của worker về đúng bucket và action cần thiết.
-- Xác minh worker vẫn xử lý export sau khi thu hẹp quyền.
-- Xóa DNS record cũ sau khi xác nhận không có dependency.
-- Cập nhật inventory về endpoint, worker, queue, bucket, identity và vendor.
-- Liên kết data flow từ Order API qua queue tới worker và bucket.
-- Ghi owner, classification, retention và control.
-- Ghi drift event, remediation evidence và revision mới.
+- Narrow worker permissions to the exact bucket and actions needed.
+- Verify the worker still processes exports after narrowing permissions.
+- Delete the old DNS record after confirming zero dependencies.
+- Update inventory for endpoint, worker, queue, bucket, identity, and vendor.
+- Link data flows from Order API through queue to worker and bucket.
+- Record owner, classification, retention, and controls.
+- Record drift event, remediation evidence, and new revision.
 
-### 14.5. Tiêu chí nghiệm thu
+### 14.5. Acceptance criteria
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
-| Export endpoint | Có inventory record và owner |
-| Worker identity | Chỉ có quyền cần thiết |
-| Bucket | Private, có retention và access policy |
-| Queue | Có producer/consumer relationship |
-| Vendor webhook | Có signature verification và replay control |
-| DNS cũ | Không còn phân giải tới endpoint đã retire |
-| Data flow | Source, processing và destination được liên kết |
-| Inventory revision | Có change ID, evidence và timestamp |
-| Drift | Không còn sai lệch chưa xử lý mức nghiêm trọng |
+| Export endpoint | Has inventory record and owner |
+| Worker identity | Holds only required permissions |
+| Bucket | Private, with retention and access policy |
+| Queue | Has producer/consumer relationships |
+| Vendor webhook | Has signature verification and replay controls |
+| Old DNS | No longer resolves to the retired endpoint |
+| Data flow | Source, processing, and destination linked |
+| Inventory revision | Has change ID, evidence, and timestamp |
+| Drift | No unresolved high-severity discrepancies remain |
 
-## 15. Chỉ số đánh giá
+## 15. Evaluation metrics
 
-| Chỉ số | Cách đo | Ý nghĩa |
+| Metric | How to measure | Meaning |
 |---|---|---|
-| Inventory coverage | Tài sản được ghi nhận / tài sản phát hiện được | Độ bao phủ |
-| Change synchronization rate | Change có inventory update đúng hạn / change cần cập nhật | Mức tuân thủ |
-| Mean inventory update time | Thời gian từ deploy tới inventory verified | Độ trễ |
-| Unowned asset count | Tài sản active không có owner | Trách nhiệm chưa rõ |
-| Unknown asset count | Tài sản phát hiện nhưng chưa xác định | Bề mặt chưa kiểm soát |
-| Drift backlog | Số drift chưa xử lý | Khối lượng sai lệch |
-| High-risk drift age | Tuổi của drift mức cao | Mức độ chậm remediation |
-| Retired asset residue | Tài nguyên phụ còn tồn tại sau retirement | Chất lượng cleanup |
-| Evidence completeness | Change có đủ evidence / change đã hoàn tất | Khả năng audit |
-| Duplicate asset rate | Bản ghi trùng / tổng bản ghi | Chất lượng dữ liệu |
+| Inventory coverage | Recorded assets / discovered assets | Coverage |
+| Change synchronization rate | Changes with timely inventory updates / changes requiring updates | Compliance |
+| Mean inventory update time | Time from deploy to inventory verified | Latency |
+| Unowned asset count | Active assets lacking an owner | Unclear accountability |
+| Unknown asset count | Discovered yet unidentified assets | Uncontrolled surface |
+| Drift backlog | Unresolved drift items | Discrepancy volume |
+| High-risk drift age | Age of high-risk drift | Remediation slowness |
+| Retired asset residue | Secondary resources persisting after retirement | Cleanup quality |
+| Evidence completeness | Changes with sufficient evidence / completed changes | Auditability |
+| Duplicate asset rate | Duplicate records / total records | Data quality |
 
-Mỗi chỉ số cần định nghĩa rõ mẫu số, phạm vi và thời điểm đo. Ví dụ inventory coverage không nên chỉ tính số record có tên; cần xác định tài sản thực tế nào thuộc phạm vi discovery và mức độ tin cậy của nguồn.
+Every metric must clearly define denominator, scope, and measurement timing. For example, inventory coverage should not count only named records; define which actual assets fall in discovery scope and source confidence levels.
 
-## 16. Checklist cập nhật inventory sau thay đổi
+## 16. Post-change inventory update checklist
 
-### Trước thay đổi
+### Before change
 
-- [ ] Change ID, mục đích và owner đã rõ.
-- [ ] Tài sản và quan hệ bị ảnh hưởng đã được xác định.
-- [ ] Planned delta ghi rõ add, modify, replace, connect hoặc retire.
-- [ ] Security impact đã được đánh giá.
-- [ ] Public exposure, identity, data flow và dependency đã được xem xét.
-- [ ] Owner, approver và verification criteria đã được xác định.
-- [ ] Rollback và emergency path đã được chuẩn bị.
+- [ ] Change ID, purpose, and owner are clear.
+- [ ] Affected assets and relationships are identified.
+- [ ] Planned delta explicitly lists add, modify, replace, connect, or retire.
+- [ ] Security impact is assessed.
+- [ ] Public exposure, identity, data flows, and dependencies are reviewed.
+- [ ] Owner, approver, and verification criteria are defined.
+- [ ] Rollback and emergency paths are prepared.
 
-### Sau thay đổi
+### After change
 
-- [ ] Deployed state đã được thu thập.
-- [ ] Observed state đã được đối chiếu.
-- [ ] Asset ID và metadata đã được cập nhật.
-- [ ] Endpoint, DNS, port và network path đã được cập nhật.
-- [ ] Identity, role và permission đã được xác minh.
-- [ ] Data asset, classification và data flow đã được cập nhật.
-- [ ] Dependency và vendor integration đã được cập nhật.
-- [ ] Control và evidence reference đã được liên kết.
-- [ ] Tài sản cũ và tài nguyên phụ đã được retirement hoặc xử lý.
-- [ ] Drift đã được phân loại và gán owner.
-- [ ] Revision history và audit trail đã được lưu.
-- [ ] Inventory quality check đã đạt hoặc có exception hợp lệ.
+- [ ] Deployed state is collected.
+- [ ] Observed state is reconciled.
+- [ ] Asset IDs and metadata are updated.
+- [ ] Endpoints, DNS, ports, and network paths are updated.
+- [ ] Identities, roles, and permissions are verified.
+- [ ] Data assets, classification, and data flows are updated.
+- [ ] Dependencies and vendor integrations are updated.
+- [ ] Controls and evidence references are linked.
+- [ ] Old assets and secondary resources are retired or handled.
+- [ ] Drift is classified and assigned an owner.
+- [ ] Revision history and audit trail are saved.
+- [ ] Inventory quality checks pass or valid exceptions exist.
 
-### Theo dõi sau cập nhật
+### Post-update monitoring
 
-- [ ] Scheduled discovery tiếp tục đối chiếu trạng thái.
-- [ ] Alert cho asset mới, public exposure và permission drift đã hoạt động.
-- [ ] Finding chưa xử lý có SLA và owner.
-- [ ] Exception có expiry và review date.
-- [ ] Inventory được bảo vệ theo mức độ nhạy cảm.
+- [ ] Scheduled discovery continues reconciling state.
+- [ ] Alerts for new assets, public exposure, and permission drift are active.
+- [ ] Unresolved findings have SLAs and owners.
+- [ ] Exceptions have expiry and review dates.
+- [ ] Inventory is protected according to sensitivity.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-**Bài tập 1 — API mới chưa có trong inventory**
+**Exercise 1 — New API missing from inventory**
 
-Một team triển khai endpoint public mới qua API gateway nhưng chỉ cập nhật tài liệu API. Hãy xác định delta cần ghi và bằng chứng cần thu thập.
+A team deploys a new public endpoint via the API gateway yet updates only the API documentation. Identify the delta to record and evidence to collect.
 
-Gợi ý: endpoint, method, hostname, gateway route, authentication, authorization, rate limit, owner, data flow, dependency và deployment evidence.
+Hint: endpoint, method, hostname, gateway route, authentication, authorization, rate limits, owner, data flows, dependencies, and deployment evidence.
 
-**Bài tập 2 — Thay service nhưng còn DNS cũ**
+**Exercise 2 — Service replaced yet old DNS remains**
 
-Một service được thay bằng workload mới. Deployment cũ đã dừng nhưng DNS và service account vẫn tồn tại. Hãy lập kế hoạch retirement và reconciliation.
+A service is replaced by a new workload. The old deployment stopped, yet DNS and the service account persist. Create a retirement and reconciliation plan.
 
-Gợi ý: xác minh traffic và dependency, thu hồi route, DNS, identity và secret, kiểm tra storage và queue, ghi trạng thái retired cùng evidence.
+Hint: verify traffic and dependencies, revoke routes, DNS, identity, and secrets, check storage and queues, record retired status and evidence.
 
-**Bài tập 3 — Drift ngoài change request**
+**Exercise 3 — Drift outside a change request**
 
-Cloud discovery phát hiện một bucket public nhưng không có change ID. Hãy phân biệt record observation với approve baseline và đề xuất xử lý.
+Cloud discovery finds a public bucket with no change ID. Distinguish recording an observation from approving a baseline and propose handling.
 
-Gợi ý: ghi nhận observed state, tạo finding, xác định owner và actor, đánh giá dữ liệu, hạn chế exposure theo quy trình, thu thập audit và không tự hợp thức hóa drift.
+Hint: record observed state, create a finding, identify owner and actor, assess data, restrict exposure per workflow, collect audits, and never auto-legitimize drift.
 
-**Bài tập 4 — Emergency change**
+**Exercise 4 — Emergency change**
 
-Trong incident, operator mở tạm một management endpoint để khôi phục dịch vụ. Hãy xác định thông tin cần ghi và cách chứng minh endpoint đã được đóng.
+During an incident, an operator temporarily opens a management endpoint to restore service. Specify what information to record and how to prove the endpoint was closed.
 
-Gợi ý: emergency change ID, owner, approver, scope, thời gian, control bù đắp, evidence, expiry, rollback và kiểm tra runtime sau khi đóng.
+Hint: emergency change ID, owner, approver, scope, timeframe, compensating controls, evidence, expiry, rollback, and runtime verification after closure.
 
-**Bài tập 5 — Ba trạng thái không khớp**
+**Exercise 5 — Mismatched three states**
 
-IaC khai báo một role chỉ đọc, deployment báo thành công, nhưng cloud API cho thấy role có thêm quyền ghi. Hãy xác định cách cập nhật inventory và xử lý.
+IaC declares a read-only role, deployment reports success, yet the cloud API shows the role has additional write permissions. Determine how to update inventory and resolve it.
 
-Gợi ý: giữ planned state và observed state riêng, ghi drift, xác định nguồn thay đổi, đánh giá blast radius, thu hẹp quyền, xác minh lại và lưu evidence.
+Hint: keep planned state and observed state separate, record drift, locate change source, assess blast radius, narrow permissions, re-verify, and store evidence.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Inventory chỉ có giá trị khi phản ánh đúng hệ thống đang vận hành. Mỗi thay đổi về service, endpoint, network, identity, dữ liệu, dependency hoặc control đều có thể làm thay đổi bề mặt tấn công và cần được ghi nhận có hệ thống. Quy trình hiệu quả bắt đầu từ planned delta, thu thập deployed và observed state, đối chiếu, xử lý drift, cập nhật quan hệ và lưu lịch sử cùng bằng chứng. Không được tự động hợp thức hóa thay đổi chưa phê duyệt hoặc xóa dấu vết tài sản đã retired. Kết hợp CI/CD, discovery, reconciliation, ownership và audit giúp inventory trở thành nguồn thông tin đáng tin cậy để ưu tiên bảo vệ, kiểm thử và ứng phó với thay đổi của hệ thống.
+An inventory is valuable only when it accurately reflects the operating system. Every change to services, endpoints, networks, identities, data, dependencies, or controls can alter the attack surface and must be systematically recorded. Effective workflows start with a planned delta, collect deployed and observed states, reconcile, resolve drift, update relationships, and store history with evidence. Never automatically legitimize unapproved changes or erase traces of retired assets. Combining CI/CD, discovery, reconciliation, ownership, and auditing turns the inventory into a trustworthy source for prioritizing protection, testing, and responding to system change.

@@ -1,218 +1,218 @@
-# Session rotation — Luân chuyển định danh phiên
+# Session Rotation — Rotating Session Identifiers
 
-Một ứng dụng tạo session khi khách mở trang đăng nhập. Sau khi người dùng nhập đúng mật khẩu và hoàn tất MFA, ứng dụng tiếp tục dùng nguyên session ID ban đầu. Nếu kẻ tấn công đã biết hoặc áp đặt được giá trị trước đăng nhập, giá trị đó có thể trở thành phương tiện sử dụng phiên đã xác thực của nạn nhân.
+An application creates a session when a visitor opens the login page. After the user enters the right password and completes MFA, the application keeps using the exact original session ID. If an attacker already knew or imposed that value before login, that value can become the means to use the victim's authenticated session.
 
-**Session rotation** là việc thay giá trị ràng buộc hoặc định danh bí mật của phiên bằng một giá trị mới, đồng thời kiểm soát hiệu lực của giá trị cũ và ngữ cảnh được chuyển tiếp. Trong bài này, trọng tâm là phiên web dùng cookie chứa session ID opaque và có trạng thái phía server.
+**Session rotation** is replacing a session's binding value or secret identifier with a new value, while controlling the validity of the old value and the context carried forward. In this lesson, the focus is web sessions using cookies containing opaque session IDs with server-side state.
 
-Trong IAM, rotation bảo vệ ranh giới giữa các mức xác thực và đặc quyền. Nó cần phối hợp với MFA, quản lý thời hạn, thu hồi phiên, SSO và phân quyền. Chỉ thay một chuỗi trên cookie chưa chứng minh rằng quyền truy cập cũ đã mất hiệu lực.
+In IAM, rotation protects boundaries between authentication and privilege levels. It must coordinate with MFA, lifetime management, session revocation, SSO, and authorization. Merely changing a string in a cookie does not prove old access privileges have lost validity.
 
-Sau bài học, người học có thể chọn thời điểm rotation, phân biệt nó với gia hạn hoặc xác thực lại, sử dụng cơ chế Servlet/Spring phù hợp và giải thích những lỗi khi nhiều request cạnh tranh.
+After this lesson, learners can choose when to rotate, distinguish rotation from renewal or reauthentication, use appropriate Servlet/Spring mechanisms, and explain bugs when multiple requests race.
 
-## 1. Rotation thay đổi gì, và điều gì cần giữ riêng?
+## 1. What Does Rotation Change, and What Must Stay Separate?
 
-Một phiên logic có thể có ngữ cảnh như chủ thể, tenant, thời điểm xác thực và hạn sử dụng. Session secret là giá trị client trình bày để sử dụng ngữ cảnh đó. Rotation có thể thay secret mà vẫn tiếp tục một phần ngữ cảnh phiên.
+A logical session may have context such as subject, tenant, authentication time, and expiration. The session secret is the value the client presents to use that context. Rotation can swap the secret while continuing part of the session context.
 
 ```text
-Trước rotation:
-    secret S0 → phiên logic L, thế hệ 0
+Before rotation:
+    secret S0 → logical session L, generation 0
 
-Sau rotation:
-    secret S1 → phiên logic L, thế hệ 1
-    secret S0 không còn được dùng theo hiệu lực đã quy định
+After rotation:
+    secret S1 → logical session L, generation 1
+    secret S0 is no longer usable per defined validity rules
 ```
 
-`S0`, `S1` và `L` chỉ là ký hiệu minh họa. Chúng không phải cách sinh giá trị thực. Một tham chiếu nội bộ ổn định như `L` cũng không được vô tình chấp nhận như bí mật thay cho `S1`.
+`S0`, `S1`, and `L` are illustrative symbols only. They are not how real values are generated. A stable internal reference like `L` must also never be accidentally accepted as a secret in place of `S1`.
 
-| Thao tác | Điều thay đổi | Điều không thể tự suy ra |
+| Operation | What Changes | What Cannot Be Automatically Inferred |
 | --- | --- | --- |
-| Session rotation | Secret/ID hoặc thế hệ ràng buộc phiên | Người dùng vừa xác thực lại |
-| Cập nhật hoạt động | Dữ liệu liên quan idle timeout | Được kéo dài giới hạn tổng tùy ý |
-| Reauthentication | Bằng chứng xác thực được cung cấp và kiểm tra lại | Mọi phiên khác cùng tài khoản được nâng mức |
-| Step-up | Ngữ cảnh đáp ứng yêu cầu xác thực mới hoặc mạnh hơn | Chỉ cần đổi ID là đạt MFA |
-| Logout/revocation | Phiên bị kết thúc trong phạm vi đã chọn | Chỉ thay ID hiện tại là đã thu hồi mọi bản sao |
-| Refresh token rotation | Refresh token OAuth được thay trong quy trình cấp token | Cookie phiên ứng dụng hoặc phiên IdP cũng đã đổi |
+| Session rotation | Secret/ID or session binding generation | User just reauthenticated |
+| Activity update | Idle timeout related data | Overall limit can be arbitrarily extended |
+| Reauthentication | Authentication evidence re-supplied and verified | All other sessions of the same account are elevated |
+| Step-up | Context meets new or stronger authentication requirements | Merely rotating ID satisfies MFA |
+| Logout/revocation | Session is ended within chosen scope | Rotating current ID revoked all copies |
+| Refresh token rotation | OAuth refresh token is replaced during token issuance | App session cookie or IdP session also rotated |
 
-RFC 9700 mô tả refresh token rotation như một cơ chế bảo vệ refresh token, bao gồm quan hệ giữa các giá trị kế tiếp để phát hiện dùng lại. Đây là đối tượng và quy trình khác với đổi session ID của một ứng dụng web. [Nguồn: RFC 9700, mục 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
+RFC 9700 describes refresh token rotation as a mechanism to protect refresh tokens, including lineage between successive values to detect reuse. That is a different object and process from rotating a web application's session ID. [Source: RFC 9700, Section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
 
-Một hệ thống có thể dùng cả hai, nhưng phải thực thi từng cơ chế ở đúng nơi. Đổi `JSESSIONID` không tự vô hiệu hóa refresh token đang được authorization server chấp nhận.
+A system may use both, yet must enforce each mechanism in the right place. Rotating `JSESSIONID` does not automatically invalidate refresh tokens accepted by the authorization server.
 
-## 2. Vì sao rotation quan trọng ở ranh giới đăng nhập?
+## 2. Why Is Rotation Important at the Login Boundary?
 
-### 2.1. Session fixation
+### 2.1. Session Fixation
 
-Trong session fixation, bên tấn công tìm cách làm nạn nhân sử dụng một ID mà họ đã biết trước khi nạn nhân được xác thực. Nếu ID giữ nguyên sau đăng nhập, bí mật đã biết đó có thể tiếp tục mang quyền mới.
+In session fixation, an attacking party tries to get the victim to use an ID they already knew before the victim authenticates. If the ID remains unchanged after login, that known secret can continue carrying the new privileges.
 
 ```mermaid
 sequenceDiagram
-    participant X as Bên tấn công
-    participant B as Trình duyệt nạn nhân
-    participant A as Ứng dụng
-    X->>B: Tìm cách áp đặt hoặc chia sẻ ID đã biết
-    B->>A: Truy cập trước đăng nhập với S0
-    B->>A: Hoàn tất xác thực theo policy
-    A->>A: Chuyển sang S1 và ngữ cảnh đã xác thực
-    A-->>B: Cấp cookie mới S1
-    X->>A: Thử sử dụng S0
-    A-->>X: Không cho S0 sử dụng quyền sau xác thực
+    participant X as Attacking Party
+    participant B as Victim Browser
+    participant A as Application
+    X->>B: Try to impose or share a known ID
+    B->>A: Pre-login access with S0
+    B->>A: Complete authentication per policy
+    A->>A: Switch to S1 and authenticated context
+    A-->>B: Issue new cookie S1
+    X->>A: Attempt to use S0
+    A-->>X: Disallow S0 from using post-auth privileges
 ```
 
-OWASP khuyến nghị đổi session ID sau thay đổi mức đặc quyền, đặc biệt trong quá trình đăng nhập, để chống session fixation. ID cũ không được tiếp tục dùng cho ngữ cảnh quyền đã thay đổi. [Nguồn: OWASP — Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change)
+OWASP recommends changing the session ID after privilege level changes, especially during login, to prevent session fixation. The old ID must not continue to be used for the changed privilege context. [Source: OWASP — Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change)
 
-Điểm quan trọng là ranh giới quyền. Nếu ứng dụng đổi cookie sang S1 nhưng vẫn cho S0 tìm tới cùng ngữ cảnh authenticated, rotation chưa cắt được đường truy cập bằng bí mật cũ.
+The key point is the privilege boundary. If the application switches the cookie to S1 yet still lets S0 resolve to the same authenticated context, rotation has not severed the access path using the old secret.
 
-### 2.2. Giới hạn trước session hijacking
+### 2.2. Limits Against Session Hijacking
 
-Rotation có thể làm một bản sao cũ hết giá trị sử dụng. Tuy nhiên, không nên hứa rằng đổi ID định kỳ sẽ loại bỏ mọi bên tấn công đang giữ phiên.
+Rotation can render an old copy unusable. However, one should not promise that periodic ID rotation will evict every attacker holding a session.
 
-Nếu bên tấn công vẫn đọc được cookie mới qua malware hoặc một đường rò rỉ tiếp diễn, họ có thể lấy S1. Nếu hệ thống cho bất kỳ bên nào giữ S0 tự đổi lấy S1, họ còn có thể đi theo chuỗi rotation mà không cần đánh cắp lại.
+If an attacker can still read the new cookie via malware or an ongoing leak path, they can obtain S1. If the system allows anyone holding S0 to exchange it for S1, they can even follow the rotation chain without stealing again.
 
-Khi nghi phiên đã bị chiếm, quyết định có thể cần thu hồi và xác thực lại bằng bằng chứng phù hợp. Rotation thuần túy không tạo ra bằng chứng mới về người đang kiểm soát phiên.
+When a session is suspected of compromise, decisions may require revocation and reauthentication with appropriate evidence. Pure rotation generates no fresh evidence of who controls the session.
 
-## 3. Chọn thời điểm rotation theo sự kiện
+## 3. Choosing Rotation Timing by Event
 
-| Sự kiện | Điều cần xem xét |
+| Event | Considerations |
 | --- | --- |
-| Chuyển từ anonymous sang authenticated | Cấp ràng buộc phiên mới sau các bước xác thực bắt buộc |
-| Hoàn tất MFA hoặc step-up | Tách ngữ cảnh trước đó khỏi ngữ cảnh có bằng chứng mới nếu thiết kế yêu cầu |
-| Chuyển vào hoặc rời chế độ đặc quyền | Kiểm soát ID, quyền và dữ liệu phiên tại ranh giới thay đổi |
-| Chuyển tài khoản, tenant hoặc chế độ impersonation | Làm sạch ngữ cảnh không được phép mang sang, không chỉ đổi ID |
-| Renewal định kỳ | Định nghĩa chu kỳ, chuyển giao, xử lý đồng thời và ID cũ |
-| Đổi mật khẩu hoặc reset MFA | Xác định phiên nào bị thu hồi/xác thực lại; không chỉ đổi phiên đang mở |
-| Logout | Kết thúc phiên và các ID liên quan; không tạo một thế hệ authenticated mới |
+| Transition from anonymous to authenticated | Issue new session binding after required authentication steps |
+| Completing MFA or step-up | Separate prior context from context with fresh evidence if design requires |
+| Entering or leaving privileged mode | Control ID, permissions, and session data at the change boundary |
+| Switching account, tenant, or impersonation mode | Scrub unauthorized carryover context, not just rotate ID |
+| Periodic renewal | Define interval, handoff, concurrency handling, and old ID |
+| Password change or MFA reset | Determine which sessions are revoked/reauthenticated; not just rotate open session |
+| Logout | End session and related IDs; do not create a new authenticated generation |
 
-Không nhất thiết mỗi sự kiện dùng cùng một hàm hoặc cùng chính sách. Ví dụ, một quy trình đăng nhập nhiều bước có thể có phiên giới hạn trước MFA. Bất kể có bao nhiêu lần thay ID, phiên đó vẫn không được gọi API cần MFA cho đến khi bằng chứng bắt buộc được kiểm tra.
+Not every event necessarily uses the same function or policy. For instance, a multi-step login flow may have a limited pre-MFA session. Regardless of how many times the ID rotates, that session must still not call APIs requiring MFA until required evidence is verified.
 
-Khi hạ quyền hoặc kết thúc impersonation, cũng cần kiểm soát ngữ cảnh được giữ lại. Chỉ đổi ID nhưng tiếp tục giữ các quyền cũ trong security context sẽ không thực hiện được quyết định hạ quyền.
+When downgrading privileges or ending impersonation, retained context must also be controlled. Rotating the ID while keeping old privileges in the security context fails to enforce the privilege-reduction decision.
 
-### Không rotation sau mọi request một cách mặc định
+### Do Not Rotate After Every Request by Default
 
-Một trang có thể gửi nhiều request song song. Thay ID ở mọi response có thể tạo nhiều thế hệ cạnh tranh, lỗi cookie đến không đúng thứ tự và tải ghi kho phiên lớn.
+A page may send many parallel requests. Changing the ID on every response can create competing generations, out-of-order cookie errors, and heavy session-store write load.
 
-Thiết kế cần có lý do cho thời điểm đổi: ranh giới xác thực, đặc quyền hoặc renewal theo policy. Số lần đổi nhiều không tự chứng minh mức bảo vệ cao hơn.
+The design needs reasons for when to rotate: authentication boundaries, privilege changes, or policy-based renewal. More frequent rotations do not automatically prove higher protection.
 
-## 4. Rotation không được xóa lịch sử thời gian xác thực
+## 4. Rotation Must Not Erase Authentication History
 
-Một ngữ cảnh minh họa có thể tách các mốc:
+An illustrative context may separate milestones:
 
 ```text
 logical_session_ref: internal-session-reference
 generation: 4
 subject_ref: internal-subject-reference
-authentication_time: thời điểm bằng chứng được xác minh
-last_activity_at: thời điểm hoạt động được policy công nhận
-last_rotation_at: thời điểm đổi ràng buộc phiên gần nhất
-overall_expires_at: hạn tổng được policy xác lập
+authentication_time: timestamp when evidence was verified
+last_activity_at: timestamp of policy-recognized activity
+last_rotation_at: timestamp of most recent session binding rotation
+overall_expires_at: overall deadline established by policy
 revoked_at: null
 ```
 
-Đổi `last_rotation_at` không có nghĩa được đổi `authentication_time`. Tương tự, tạo một record mới để chứa S1 không nên vô tình đặt lại mọi giới hạn như thể người dùng vừa đăng nhập.
+Updating `last_rotation_at` does not mean `authentication_time` may be updated. Similarly, creating a new record to hold S1 should not inadvertently reset all limits as if the user just logged in.
 
-NIST phân biệt timeout tổng và timeout không hoạt động; xác thực lại thành công có thể đặt lại cả hai theo quy tắc của hướng dẫn. Rotation của ID tự nó không phải sự kiện reauthentication. [Nguồn: NIST SP 800-63B-4 — Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication)
+NIST distinguishes overall timeout and inactivity timeout; successful reauthentication can reset both per the guideline's rules. ID rotation itself is not a reauthentication event. [Source: NIST SP 800-63B-4 — Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication)
 
-Ví dụ một sản phẩm quy định xác thực lại sau tối đa 8 giờ và renewal ID mỗi 30 phút. Đây là các tham số minh họa, không phải cấu hình chuẩn cho mọi ứng dụng.
-
-```text
-Giờ 0:    hoàn tất xác thực.
-Giờ 0,5:  đổi S0 → S1, chưa có bằng chứng xác thực mới.
-Giờ 1:    đổi S1 → S2, chưa có bằng chứng xác thực mới.
-Giờ 8:    vẫn phải thực thi yêu cầu xác thực lại theo policy.
-```
-
-Nếu mỗi lần đổi ID lại tính thêm 8 giờ mà không kiểm tra bằng chứng mới, renewal đã làm mất ý nghĩa giới hạn tổng. Một bên giữ được phiên có thể tiếp tục kéo dài truy cập.
-
-Thay `Max-Age` của cookie cũng không sửa được vấn đề này. Thời gian chấp nhận ngữ cảnh phải được verifier hoặc server thực thi, không chỉ do trình duyệt quyết định còn gửi cookie hay không.
-
-## 5. Thiết kế chuyển đổi ở kho phiên
-
-### 5.1. Những bất biến cần bảo toàn
-
-Với một cơ chế rotation tự xây cho phiên opaque, cần xác định các điều kiện như:
-
-- Secret mới được sinh bằng cơ chế ngẫu nhiên mật mã phù hợp, không dẫn xuất dễ đoán từ ID cũ.
-- Chỉ ngữ cảnh được phép mới được chuyển sang thế hệ mới.
-- ID cũ không tiếp tục truy cập quyền mới trái với chính sách chuyển giao.
-- Hạn tổng, dấu vết xác thực và trạng thái thu hồi không bị xóa do rotation.
-- Hai thao tác đồng thời không tạo các nhánh cùng có quyền ngoài thiết kế.
-- Logout hoặc thu hồi không bị một thao tác rotation đang chờ làm mất hiệu lực.
-
-Trong ứng dụng dùng framework/container, ưu tiên cơ chế mà framework cung cấp và hiểu rõ hợp đồng của nó. Các bất biến vẫn cần được xét ở những phần tích hợp như kho phiên chung, cache hoặc custom authentication.
-
-### 5.2. Mã giả cho một chuyển đổi có điều kiện
-
-Đây là mô hình tư duy cho kho phiên tùy chỉnh, không phải chỉ dẫn thay thế cơ chế nội bộ của Servlet container:
+For example, a product mandates reauthentication after at most 8 hours and ID renewal every 30 minutes. These are illustrative parameters, not a standard configuration for every application.
 
 ```text
-Xác định sự kiện được phép rotation và ngữ cảnh đã được xác minh.
-Chuẩn bị một secret mới bằng CSPRNG.
-
-Trong thao tác nguyên tử của kho phiên:
-    Đọc phiên logic và thế hệ được request trình bày.
-    Kiểm tra còn active, chưa hết hạn và chưa bị thu hồi.
-    Kiểm tra đúng thế hệ dự kiến và điều kiện của sự kiện.
-    Tạo binding mới gắn với ngữ cảnh được phép.
-    Tăng generation và kết thúc hiệu lực binding cũ theo policy.
-    Giữ các mốc thời gian không được phép đặt lại.
-    Lưu một chuyển trạng thái có kết quả xác định.
-
-Sau khi kho xác nhận thành công:
-    Trả cookie mới trên kênh phù hợp.
-    Không lộ secret trong log hoặc nội dung chẩn đoán.
+Hour 0:   authentication complete.
+Hour 0.5: rotate S0 → S1, no new authentication evidence.
+Hour 1:   rotate S1 → S2, no new authentication evidence.
+Hour 8:   must still enforce reauthentication requirement per policy.
 ```
 
-Nếu ghi S1 thành công nhưng response không đến client, client có thể mất khả năng tiếp tục bằng S0. Hệ thống cần một đường phục hồi có kiểm soát, chẳng hạn xác thực lại, thay vì tự làm S0 có hiệu lực vô hạn để tránh mọi lỗi trải nghiệm.
+If every ID rotation adds another 8 hours without checking fresh evidence, renewal defeats the overall limit. Anyone holding a session could keep extending access.
 
-Khi giữ tombstone hoặc lịch sử thế hệ để phát hiện dùng lại, không cần giữ nguyên plaintext secret trong log. Lịch sử nội bộ phải có giới hạn và không được trở thành một endpoint đổi ID cũ lấy ID mới.
+Changing cookie `Max-Age` also does not fix this issue. Context acceptance duration must be enforced by the verifier or server, not solely by whether the browser decides to keep sending the cookie.
 
-### 5.3. Chỉ đổi khóa tra cứu chưa đủ cho mọi kiến trúc
+## 5. Designing Transitions in the Session Store
 
-Trong cụm nhiều node, một node có thể còn cache S0 sau khi kho chính chuyển sang S1. Hệ thống phải biết node nào là nơi quyết định hiệu lực và cache được làm mới theo cách nào.
+### 5.1. Invariants to Preserve
 
-Sticky session có thể giúp định tuyến nhưng không tự chứng minh hiệu lực thu hồi trên node khác hoặc sau failover. Cần kiểm tra đường phục vụ thật, không chỉ nhìn thấy một record mới trong kho chính.
+With a custom-built rotation mechanism for opaque sessions, conditions such as the following must be defined:
 
-## 6. Java Servlet: getSession(true) khác changeSessionId()
+- New secret is generated by an appropriate cryptographic random mechanism, not predictably derived from the old ID.
+- Only permitted context is carried over to the new generation.
+- Old ID does not continue accessing new privileges contrary to handoff policy.
+- Overall limit, authentication trail, and revocation status are not cleared by rotation.
+- Two concurrent operations do not create branches that simultaneously hold unintended privileges.
+- Logout or revocation is not invalidated by a pending rotation operation.
 
-`HttpServletRequest.changeSessionId()` đổi ID của session hiện đang gắn với request. Phương thức có từ Servlet 3.1 và ném `IllegalStateException` nếu không có session. `getSession(true)` chỉ tạo mới khi cần; nếu session đã có, nó trả session đó. [Nguồn: Jakarta Servlet — HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletRequest.html#changeSessionId())
+In framework/container applications, prefer the mechanism provided by the framework and understand its contract. Invariants still require inspection at integration points such as shared session stores, caches, or custom authentication.
 
-Vì vậy, đoạn sau không bảo đảm rotation:
+### 5.2. Pseudocode for a Conditional Transition
+
+This is a mental model for custom session stores, not an instruction to replace the Servlet container's internal mechanism:
+
+```text
+Identify rotation-permitted event and verified context.
+Prepare a new secret using CSPRNG.
+
+In an atomic session-store operation:
+    Read logical session and generation presented by request.
+    Check still active, unexpired, and unrevoked.
+    Check expected generation and event conditions.
+    Create new binding attached to permitted context.
+    Increment generation and terminate old binding validity per policy.
+    Preserve timestamps not allowed to reset.
+    Persist a state transition with deterministic outcome.
+
+After store confirms success:
+    Return new cookie over appropriate channel.
+    Do not expose secrets in logs or diagnostic content.
+```
+
+If writing S1 succeeds yet the response fails to reach the client, the client may lose the ability to continue using S0. The system needs a controlled recovery path, such as reauthentication, rather than making S0 valid indefinitely to avoid any UX errors.
+
+When keeping tombstones or generation history to detect reuse, do not keep plaintext secrets in logs. Internal history must be bounded and must not become an endpoint that exchanges old IDs for new IDs.
+
+### 5.3. Rotating Only Lookup Keys Is Not Enough for Every Architecture
+
+In a multi-node cluster, one node may still cache S0 after the primary store switches to S1. The system must know which node is authoritative for validity and how caches are refreshed.
+
+Sticky sessions may assist routing but do not by themselves prove revocation validity on other nodes or after failover. Actual serving paths must be tested, not merely observing a new record in the primary store.
+
+## 6. Java Servlet: getSession(true) Differs from changeSessionId()
+
+`HttpServletRequest.changeSessionId()` rotates the ID of the session currently bound to the request. This method has existed since Servlet 3.1 and throws `IllegalStateException` if no session exists. `getSession(true)` only creates a new one when needed; if a session already exists, it returns that session. [Source: Jakarta Servlet — HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletRequest.html#changeSessionId())
+
+Therefore, the following snippet does not guarantee rotation:
 
 ```java
-// Có thể trả chính session cũ, với cùng ID.
+// May return the exact old session, with the same ID.
 request.getSession(true);
 ```
 
-Đoạn minh họa thao tác ID trong một luồng Servlet do ứng dụng quản lý:
+Illustrative snippet for ID handling in an application-managed Servlet flow:
 
 ```java
 import jakarta.servlet.http.HttpSession;
 
-// Giả định các bước xác thực bắt buộc đã được server kiểm tra.
-// Đoạn này chỉ minh họa cơ chế session, không triển khai đăng nhập.
+// Assumes required authentication steps have been verified by server.
+// This snippet only illustrates session mechanics, not login implementation.
 HttpSession existing = request.getSession(false);
 
 if (existing == null) {
-    request.getSession(true);  // Chưa có session: tạo ngữ cảnh mới.
+    request.getSession(true);  // No session yet: create new context.
 } else {
-    request.changeSessionId(); // Đã có session: đổi định danh.
+    request.changeSessionId(); // Session exists: rotate identifier.
 }
 ```
 
-Đừng gọi thêm đoạn này trong một success handler chỉ vì muốn “chắc hơn” khi framework đã xử lý rotation. Cần xác định thành phần sở hữu chuyển trạng thái để tránh đổi hai lần và làm sai các tích hợp theo dõi session ID.
+Do not additionally call this inside a success handler merely to "be extra sure" when the framework already handles rotation. Identify which component owns the state transition to avoid double rotation and breaking session-ID-tracking integrations.
 
-### Đổi ID không làm sạch mọi attribute
+### Rotating ID Does Not Scrub All Attributes
 
-`changeSessionId()` dùng session hiện có thay vì tạo một session sạch. Các dữ liệu được giữ lại vẫn cần đúng mức tin cậy.
+`changeSessionId()` reuses the existing session rather than creating a clean session. Retained data still requires an appropriate trust level.
 
-Ví dụ, lựa chọn ngôn ngữ có thể được chuyển tiếp nếu đã kiểm tra hợp lệ. Nhưng một attribute mang quyền, tenant hoặc trạng thái `mfaVerified` không được lấy từ dữ liệu anonymous tùy ý rồi giữ nguyên sau đăng nhập.
+For example, language preference can be carried forward if validated. However, an attribute carrying roles, tenant, or `mfaVerified` status must not be taken from arbitrary anonymous data and kept after login.
 
-Nếu ứng dụng chọn hủy session cũ và tạo session mới, cần quyết định danh sách dữ liệu được phép chuyển. Sao chép mọi attribute có thể kéo theo ngữ cảnh không phù hợp; không sao chép gì cũng có thể làm mất trạng thái nghiệp vụ cần thiết. Đây là quyết định ranh giới dữ liệu, không phải lựa chọn chỉ theo tên API.
+If the application chooses to destroy the old session and create a new one, decide the list of data allowed to transfer. Copying every attribute can drag along improper context; copying nothing can lose necessary business state. This is a data boundary decision, not a choice based solely on API names.
 
-Thao tác đổi ID cũng không tự thay thế quản lý principal, security context hoặc phân quyền tài nguyên. Những phần đó phải được thực hiện bởi luồng xác thực/phân quyền phù hợp.
+ID rotation also does not replace principal management, security context, or resource authorization. Those parts must be handled by the appropriate authentication/authorization flows.
 
-## 7. Spring Security: để chiến lược phiên làm đúng phần việc
+## 7. Spring Security: Let the Session Strategy Do Its Part
 
-Spring Security có cơ chế bảo vệ session fixation trong luồng đăng nhập. Tài liệu mô tả `changeSessionId`, `newSession` và `migrateSession` với cách xử lý session/attribute khác nhau. [Nguồn: Spring Security — Session Fixation Protection](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html#ns-session-fixation)
+Spring Security has built-in session fixation protection in login flows. Documentation describes `changeSessionId`, `newSession`, and `migrateSession` with differing session/attribute handling. [Source: Spring Security — Session Fixation Protection](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html#ns-session-fixation)
 
-Ví dụ sau minh họa lựa chọn `changeSessionId` trong cấu hình Servlet-based Spring Security. Đoạn bean được đặt trong lớp cấu hình phù hợp; nguồn tài khoản và các thành phần đăng nhập khác được cấu hình riêng.
+The following example illustrates choosing `changeSessionId` in Servlet-based Spring Security configuration. The bean is placed in an appropriate configuration class; account sources and other login components are configured separately.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -234,97 +234,97 @@ SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Cấu hình này thể hiện chiến lược ở luồng form login, chưa triển khai MFA, phân quyền chi tiết theo tài nguyên hoặc mọi sự kiện step-up của sản phẩm. Không suy ra rằng một custom controller tự gán authentication sẽ đi qua đủ cùng quy trình.
+This configuration expresses the strategy for the form login flow; it does not implement MFA, fine-grained resource authorization, or every product step-up event. Do not infer that a custom controller manually assigning authentication passes through the exact same process.
 
-Khi viết luồng xác thực tùy chỉnh, cần tích hợp cơ chế quản lý phiên và lưu security context theo đúng phiên bản framework. Chỉ gán principal trong một request rồi tự sửa cookie không bảo đảm trạng thái được khôi phục đúng ở request sau.
+When writing custom authentication flows, integrate the session management mechanism and persist the security context per the exact framework version. Merely setting a principal in one request and manually editing cookies does not guarantee state is properly restored on the next request.
 
-CSRF token cũng là artifact có vòng đời riêng. Việc giữ hay cấp lại nó trong chuyển trạng thái phụ thuộc cách framework quản lý. Cần để biểu mẫu nhận đúng trạng thái hiện hành; không tắt CSRF chỉ để khắc phục một lỗi sau rotation.
+CSRF tokens are also artifacts with their own lifecycle. Retaining or reissuing them during state transitions depends on how the framework manages them. Ensure forms receive the current state; do not disable CSRF just to fix an error after rotation.
 
-## 8. Request đồng thời và response đến sai thứ tự
+## 8. Concurrent Requests and Out-of-Order Responses
 
-### 8.1. Hai request cùng cố đổi S0
+### 8.1. Two Requests Simultaneously Trying to Rotate S0
 
-Một trình duyệt có thể gửi A và B cùng mang S0:
-
-```text
-A: đọc S0, generation 5, trạng thái active.
-B: đọc S0, generation 5, trạng thái active.
-A: muốn chuyển sang S1.
-B: muốn chuyển sang S2.
-```
-
-Nếu cả hai đều được ghi không có điều kiện, kho có thể giữ hai nhánh còn hiệu lực hoặc response cuối cùng có thể đặt cookie mà kho đã không còn chấp nhận.
-
-Một thiết kế tùy chỉnh có thể dùng compare-and-set theo generation và trạng thái, khóa phù hợp hoặc cơ chế tương đương để chỉ một chuyển đổi thắng. Bên còn lại cần có kết quả xác định; không tự khởi tạo lại một phiên authenticated từ snapshot cũ.
-
-Đối với sự kiện như hoàn tất MFA, phải kiểm soát cả việc tiêu thụ bằng chứng của sự kiện. Không chỉ để một cookie thắng trong khi cùng bằng chứng bị dùng để tạo nhiều ngữ cảnh đặc quyền khác nhau ngoài thiết kế.
-
-### 8.2. Response cũ ghi đè cookie mới
-
-Request B có thể bắt đầu trước rotation nhưng trả response sau A. Nếu B ghi lại cookie cũ hoặc xử lý một lỗi bằng cách xóa cookie mới một cách không phù hợp, người dùng có thể bị mất phiên.
-
-Cần kiểm thử thứ tự response và cách cookie được ghi ở container, proxy và code tùy chỉnh. Điều phối ở client có thể giúp giảm tranh chấp, nhưng quyết định hiệu lực vẫn phải được server bảo vệ vì client không phải nguồn tin cậy.
-
-Một lỗi UX không nên được sửa bằng cách làm mọi ID từng tồn tại đều tiếp tục truy cập được. Nếu cần hỗ trợ chuyển giao, phải có phạm vi và thời hạn rõ.
-
-## 9. Grace period và cuộc đua với logout
-
-### 9.1. Grace period không được mở đường tới quyền mới
-
-Renewal định kỳ có thể được thiết kế với một khoảng chuyển giao ngắn để xử lý các request đang bay. OWASP mô tả safety interval và cũng lưu ý cuộc đua khi bên giữ ID cũ lấy ID mới trước người dùng. [Nguồn: OWASP — Renewal Timeout](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renewal-timeout)
-
-Khi đánh giá cơ chế đó, cần trả lời:
-
-- S0 được chấp nhận để làm gì trong khoảng chuyển giao?
-- Ai được nhận S1 và cần bằng chứng nào ngoài việc biết S0?
-- Khi nào S0 bị loại bỏ chắc chắn?
-- Khoảng này có giữ được hạn tổng và trạng thái thu hồi không?
-
-Đặc biệt, S0 từ trước đăng nhập hoặc trước bước nâng mức không được tự đổi lấy S1 mang quyền mới chỉ bằng việc trình bày S0. Nếu làm vậy, ranh giới mà rotation cần bảo vệ đã bị nối lại.
-
-Khoảng chuyển giao còn là một giới hạn đối với tuyên bố bảo vệ. Trong thời gian S0 vẫn được chấp nhận, một bản sao S0 có thể còn giá trị theo phạm vi đó; không báo rằng bí mật cũ đã vô hiệu hóa hoàn toàn.
-
-### 9.2. Rotation không được làm sống lại phiên đã logout
-
-Xét chuỗi sự kiện:
+A browser may send A and B both carrying S0:
 
 ```text
-1. A đọc phiên active và chuẩn bị rotation.
-2. B thực hiện logout, đánh dấu phiên revoked.
-3. A tiếp tục ghi thế hệ mới từ dữ liệu đã đọc ở bước 1.
+A: reads S0, generation 5, active state.
+B: reads S0, generation 5, active state.
+A: wants to transition to S1.
+B: wants to transition to S2.
 ```
 
-Nếu bước 3 không kiểm tra trạng thái/version hiện hành, phiên đã bị kết thúc có thể được tạo lại. Một lần logout thành công khi đó không còn có ý nghĩa như người dùng mong đợi.
+If both are written unconditionally, the store might keep two valid branches or the last response might set a cookie the store no longer accepts.
 
-Một cách bảo vệ trong kho tùy chỉnh là cho rotation chỉ ghi khi phiên vẫn active và version vẫn khớp. Logout thay trạng thái/version khiến thao tác từ snapshot cũ thất bại. Không có đường lưu lại session nào được bỏ qua trạng thái kết thúc để tự phục hồi quyền.
+A custom design can use compare-and-set on generation and state, appropriate locking, or an equivalent mechanism so only one transition wins. The other side needs a deterministic outcome; never reinitialize an authenticated session from a stale snapshot.
 
-Phạm vi logout phải bao phủ các ID của cùng phiên logic theo thiết kế, gồm cả thế hệ còn được chấp nhận trong chuyển giao. Việc chỉ xóa một khóa hiện tại nhưng còn các alias hoặc request renewal đang có thể phát hành lại secret sẽ để lại đường truy cập.
+For events like completing MFA, event evidence consumption must also be controlled. Do not merely let one cookie win while the same evidence is reused to create multiple distinct privileged contexts contrary to design.
 
-## 10. Ranh giới với SSO, đặc quyền và sự cố
+### 8.2. Old Response Overwriting New Cookie
 
-### Phiên local và phiên IdP
+Request B may start before rotation yet return a response after A. If B rewrites the old cookie or handles an error by improperly deleting the new cookie, the user may lose their session.
 
-Một ứng dụng có thể đổi cookie phiên local sau khi nhận kết quả xác thực từ IdP. Việc này không đồng nghĩa cookie của IdP hay mọi ứng dụng SSO khác đều đã đổi.
+Test response ordering and how cookies are written across containers, proxies, and custom code. Client-side coordination can help reduce contention, yet validity decisions must still be protected by the server because the client is not a trusted source.
 
-Nếu policy yêu cầu bằng chứng mới, một lần nhận assertion hoặc response mới chưa tự chứng minh người dùng vừa nhập lại yếu tố. Ứng dụng cần đánh giá thông tin xác thực được issuer tin cậy cung cấp theo hợp đồng tích hợp, thay vì lấy thời gian rotation local làm thời gian xác thực.
+A UX bug should not be fixed by letting every ID that ever existed remain usable. If transition support is needed, it must have an explicit scope and duration.
 
-### Quyền RBAC/ABAC
+## 9. Grace Periods and Races with Logout
 
-Rotation không tự lấy lại quyền hiện hành từ nguồn policy. Nếu ứng dụng tiếp tục mang một bản sao vai trò đã cũ sang phiên mới, người dùng có thể vẫn giữ đặc quyền đã bị thu hồi.
+### 9.1. Grace Periods Must Not Open a Path to New Privileges
 
-Khi chuyển tenant hoặc chế độ quản trị, cần xác định những attribute nào được phép dùng lại và những quyền nào phải được đánh giá lại. Một session ID mới không biến dữ liệu quyền do client cung cấp thành đáng tin.
+Periodic renewal can be designed with a short handoff window to handle in-flight requests. OWASP describes a safety interval and also notes the race where a party holding the old ID obtains the new ID before the user. [Source: OWASP — Renewal Timeout](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renewal-timeout)
 
-### Reset credential và nghi chiếm quyền
+When evaluating that mechanism, answer:
 
-Sau đổi mật khẩu hoặc reset MFA, hệ thống có thể cần thu hồi nhiều phiên và artifact liên quan theo policy. Đổi ID của trình duyệt hiện tại không kết thúc các phiên trên thiết bị khác hoặc access token đã được phát hành.
+- What is S0 accepted for during the handoff window?
+- Who gets to receive S1, and what evidence is required beyond knowing S0?
+- When is S0 definitively eliminated?
+- Does this window preserve overall limits and revocation state?
 
-Nếu nghi secret phiên đã bị lấy, phải đánh giá nguyên nhân rò rỉ. Rotation sẽ không giải quyết việc proxy vẫn log cookie, script độc hại vẫn chạy hoặc một endpoint vẫn trả session secret trong response chẩn đoán.
+In particular, S0 from before login or before a privilege-elevation step must not be exchangeable for S1 carrying new privileges merely by presenting S0. Doing so reconnects the exact boundary rotation is meant to protect.
 
-Credential workload, khóa ký token và API key có vòng đời riêng. Không gọi việc đổi session cookie của con người là đã luân chuyển các bí mật đó.
+A handoff window is also a limit on protection claims. While S0 remains accepted, a copy of S0 can still hold value within that scope; do not claim the old secret has been completely invalidated.
 
-## 11. Kiểm toán mà không ghi lại bí mật phiên
+### 9.2. Rotation Must Not Revive a Logged-Out Session
 
-Một sự kiện rotation có thể chứa tham chiếu nội bộ ổn định và số thế hệ, thay vì session secret:
+Consider the event sequence:
+
+```text
+1. A reads active session and prepares rotation.
+2. B performs logout, marking session revoked.
+3. A proceeds to write new generation from data read in step 1.
+```
+
+If step 3 does not check current status/version, a terminated session can be recreated. A successful logout then no longer means what the user expects.
+
+One protection in a custom store is allowing rotation to write only when the session is still active and the version still matches. Logout changes status/version, causing the write from the stale snapshot to fail. No session-saving path should bypass terminated state to restore privileges.
+
+Logout scope must cover all IDs of the same logical session per design, including generations still accepted during handoff. Deleting only a current key while aliases or pending renewal requests can reissue secrets leaves an access path open.
+
+## 10. Boundaries with SSO, Privileges, and Incidents
+
+### Local Sessions and IdP Sessions
+
+An application may rotate its local session cookie after receiving an authentication result from the IdP. That does not mean the IdP's cookie or every other SSO application's cookie rotated.
+
+If policy requires fresh evidence, receiving a new assertion or response does not by itself prove the user just re-entered a factor. The application must evaluate authentication information provided by the trusted issuer per the integration contract, rather than treating local rotation time as authentication time.
+
+### RBAC/ABAC Permissions
+
+Rotation does not automatically re-fetch current permissions from the policy source. If the application keeps carrying a stale role snapshot into the new session, the user may retain revoked privileges.
+
+When switching tenants or admin mode, define which attributes may be reused and which permissions must be re-evaluated. A new session ID does not make client-supplied permission data trustworthy.
+
+### Credential Reset and Suspected Compromise
+
+After a password change or MFA reset, the system may need to revoke multiple related sessions and artifacts per policy. Rotating the current browser's ID does not end sessions on other devices or already-issued access tokens.
+
+If a session secret is suspected stolen, the leak cause must be evaluated. Rotation will not solve a proxy still logging cookies, a malicious script still running, or an endpoint still returning session secrets in diagnostic responses.
+
+Workload credentials, token signing keys, and API keys have separate lifecycles. Do not describe rotating a human's session cookie as having rotated those secrets.
+
+## 11. Auditing Without Logging Session Secrets
+
+A rotation event can contain stable internal references and generation numbers instead of session secrets:
 
 ```text
 event_type: SESSION_ROTATED
@@ -337,48 +337,48 @@ authentication_context_ref: verified-context-reference
 policy_version: session-policy-v2
 ```
 
-Không ghi S0, S1, toàn bộ header `Cookie` hoặc `Set-Cookie` vào log thông thường. Nếu dùng tham chiếu tương quan, phải bảo đảm tham chiếu đó không được chấp nhận như phương tiện đăng nhập.
+Do not write S0, S1, full `Cookie` headers, or `Set-Cookie` headers into routine logs. If using a correlation reference, ensure that reference is never accepted as a login credential.
 
-Metric có thể theo dõi rotation thành công, xung đột generation, dùng ID cũ và lỗi ghi kho. Nhãn nên là lý do và loại kết quả, không phải user ID hoặc secret phiên.
+Metrics can track successful rotations, generation conflicts, old ID usage, and store write errors. Labels should be reasons and outcome categories, not user IDs or session secrets.
 
-Một request dùng S0 sau rotation có thể là request đang bay hoặc một dấu hiệu dùng lại trái phép. Cần xét ngữ cảnh trước khi kết luận, đồng thời vẫn thực thi đúng hiệu lực đã quy định.
+A request using S0 after rotation may be an in-flight request or a sign of unauthorized reuse. Consider context before concluding, while still enforcing the prescribed validity rules.
 
-Nếu có cache hoặc nhiều vùng triển khai, cần quan sát thời gian hiệu lực thay đổi tới các verifier. Không thể suy ra cơ chế đã hoạt động ở mọi nơi chỉ từ một log `SESSION_ROTATED` trên node xử lý đăng nhập.
+If caches or multiple deployment regions exist, monitor how fast changes take effect at verifiers. One cannot conclude the mechanism works everywhere merely from seeing one `SESSION_ROTATED` log on the login-handling node.
 
-## 12. Các tình huống cần kiểm chứng
+## 12. Scenarios to Verify
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Target Outcome |
 | --- | --- |
-| Có session anonymous trước đăng nhập | Sau xác thực, ID trước đó không sử dụng được quyền mới |
-| Chỉ gọi `getSession(true)` khi session đã có | Không nhầm việc trả session cũ với rotation |
-| Đăng nhập thất bại | Không tạo phiên có quyền authenticated |
-| Còn chờ MFA | Mọi ID ở giai đoạn này vẫn chịu giới hạn trước MFA |
-| Step-up hoàn tất | Ngữ cảnh mới đúng bằng chứng, ID cũ không tự nhận quyền mới |
-| Attribute nhạy cảm tồn tại trước đăng nhập | Không được giữ như dữ liệu quyền đáng tin chỉ vì đã đổi ID |
-| Renewal nhiều lần nhưng không reauthentication | Hạn tổng và thời gian xác thực không bị kéo dài sai |
-| Hai request cùng rotation | Không tạo nhánh quyền hoặc cookie không xác định trái thiết kế |
-| Response cũ đến sau response rotation | Không vô tình ghi đè trạng thái mới bằng dữ liệu cũ |
-| Logout cạnh tranh với rotation hoặc session-save | Không tạo lại phiên authenticated sau logout |
-| ID cũ nằm trong grace period | Đúng phạm vi/hạn; không được leo sang quyền mới |
-| Node khác còn cache ID cũ | Hiệu lực kiểm tra phù hợp với cam kết của kiến trúc |
-| Cookie mới không đến client | Có kết quả và đường phục hồi xác định, không giữ ID cũ vô hạn |
-| Quyền tài khoản đã bị thu hồi | Rotation không phục hồi bản sao đặc quyền cũ |
-| Chỉ đổi cookie local trong SSO | Không tuyên bố mọi phiên IdP hoặc token đã bị đổi/thu hồi |
-| Bật trace, access log và xử lý lỗi | Không làm lộ các secret trước/sau rotation |
+| Anonymous session exists before login | After auth, prior ID cannot use new privileges |
+| Calling only `getSession(true)` when session exists | Do not mistake returning old session for rotation |
+| Login fails | No session with authenticated privileges is created |
+| Awaiting MFA | Any ID at this stage remains bound by pre-MFA restrictions |
+| Step-up completes | New context matches evidence; old ID does not inherit new privileges |
+| Sensitive attribute existed before login | Not retained as trusted permission data merely because ID rotated |
+| Multiple renewals without reauthentication | Overall limit and auth time are not improperly extended |
+| Two requests rotate concurrently | No unintended privilege branches or indeterminate cookies |
+| Old response arrives after rotation response | Does not inadvertently overwrite new state with old data |
+| Logout races with rotation or session-save | Does not recreate authenticated session after logout |
+| Old ID within grace period | Strict scope/limit; cannot escalate to new privileges |
+| Another node still caches old ID | Verification validity matches architectural guarantees |
+| New cookie fails to reach client | Deterministic outcome and recovery path, not keeping old ID indefinitely |
+| Account permissions were revoked | Rotation does not restore stale privilege snapshot |
+| Only rotating local cookie in SSO | Do not claim all IdP sessions or tokens rotated/revoked |
+| Tracing, access logs, and error handling enabled | Do not leak secrets before/after rotation |
 
-Các ca cạnh tranh phải đi qua cơ chế container/kho phiên thực tế. Một unit test chỉ kiểm tra rằng hai chuỗi ID khác nhau chưa chứng minh được khả năng chống fixation, thu hồi hoặc phục hồi phiên sau logout.
+Race cases must pass through actual container/session store mechanisms. A unit test merely checking that two ID strings differ does not prove fixation protection, revocation, or post-logout recovery safety.
 
-## 13. Tình huống tổng hợp
+## 13. Synthesis Scenario
 
-Một cổng quản trị có phiên anonymous để lưu ngôn ngữ giao diện. Người dùng hoàn tất đăng nhập và MFA. Hệ thống chuyển sang ràng buộc phiên mới, giữ dữ liệu giao diện hợp lệ nhưng tạo ngữ cảnh quyền từ kết quả xác thực đã kiểm tra.
+An administrative portal has an anonymous session storing UI language. A user completes login and MFA. The system transitions to a new session binding, keeping valid UI data while building the permission context from verified authentication results.
 
-Trong lúc trang mở nhiều request song song, policy định kỳ yêu cầu renewal ID. Cơ chế phiên bảo đảm một kết quả chuyển đổi xác định, không đặt lại thời điểm MFA và không kéo dài vô hạn hạn tổng.
+While the page has multiple parallel requests open, periodic policy requires ID renewal. The session mechanism ensures a deterministic transition outcome, does not reset the MFA timestamp, and does not infinitely extend the overall limit.
 
-Người dùng bấm logout khi một request renewal còn đang xử lý. Kho phiên đánh dấu kết thúc theo version hiện hành; request đang chờ không được ghi lại một thế hệ active từ dữ liệu cũ. Những ID có thể dùng cho cùng phiên logic cũng không tiếp tục phục vụ việc đổi lấy secret mới.
+The user clicks logout while a renewal request is still processing. The session store marks termination against the current version; the pending request cannot write back an active generation from stale data. Other IDs usable for the same logical session also cannot continue exchanging for new secrets.
 
-Thiết kế đúng cần kiểm soát cả ba phần: secret mới được cấp cho đúng ngữ cảnh, secret cũ mất đúng hiệu lực và mọi chuyển trạng thái tôn trọng thời hạn cũng như quyết định thu hồi. Đó là ý nghĩa thực tế của session rotation trong vòng đời truy cập IAM.
+A sound design must control all three parts: the new secret is issued for the right context, the old secret loses validity properly, and every state transition respects time limits and revocation decisions. That is the practical meaning of session rotation in the IAM access lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - [Jakarta Servlet 6.1 — HttpServletRequest.changeSessionId](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletRequest.html#changeSessionId())

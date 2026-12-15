@@ -1,229 +1,229 @@
-# Data quality rule: thiết kế, thực thi và quản trị quy tắc chất lượng dữ liệu
+# Data quality rules: designing, enforcing, and governing data quality rules
 
-## 1. Data quality rule là gì và vì sao quan trọng?
+## 1. What is a data quality rule and why does it matter?
 
-**Data quality rule** (quy tắc chất lượng dữ liệu) là một điều kiện **có định nghĩa, phạm vi, cách kiểm tra và phản ứng rõ ràng** để xác định liệu một giá trị, bản ghi, tập dữ liệu hoặc dòng xử lý có đáp ứng một yêu cầu chất lượng đã được thống nhất hay không. Quy tắc giúp chuyển nhận xét mơ hồ như “dữ liệu phải đúng” thành tiêu chí có thể **thực thi, đo lường, điều tra và cải tiến**.
+A **data quality rule** is a condition with **clearly defined logic, scope, verification method, and response** used to determine whether a value, record, dataset, or processing stream satisfies an agreed quality requirement. Rules turn vague remarks like "data must be right" into criteria that can be **enforced, measured, investigated, and improved**.
 
-Ví dụ, trong hệ thống giao hàng, yêu cầu “mã tỉnh phải đúng” có thể được tách thành các kiểm tra:
+For example, in a delivery system, "province code must be right" can be split into distinct checks:
 
-- **Hợp lệ về mã:** mã tỉnh nằm trong danh mục được chấp nhận tại phiên bản và thời điểm áp dụng.
-- **Đầy đủ theo điều kiện:** chỉ bắt buộc có địa điểm giao khi phương thức là giao tới địa chỉ vật lý.
-- **Nhất quán:** trạng thái DELIVERED phải tương thích với chuỗi sự kiện nghiệp vụ được chấp nhận.
-- **Kịp thời:** thông tin trạng thái dùng để điều phối không vượt ngưỡng độ trễ đã được owner phê duyệt.
-- **Chính xác theo thực tế:** địa điểm được khách chọn và dữ liệu bên vận chuyển nhận có khớp với nguồn được xác nhận hay không; không thể chứng minh chỉ bằng regex.
+- **Code validity:** the province code belongs to the approved catalog for the applicable version and timestamp.
+- **Conditional completeness:** a delivery location is required only when the method is physical address delivery.
+- **Consistency:** the DELIVERED status aligns with accepted business event sequences.
+- **Timeliness:** status information used for dispatch does not exceed the owner-approved latency threshold.
+- **Real-world accuracy:** whether the customer's chosen location and carrier's received data match the confirmed source—something regex alone cannot prove.
 
-Một quy tắc tốt không chỉ nêu phép kiểm tra mà còn làm rõ **vì sao cần kiểm tra, trường hợp nào không áp dụng, khi không đạt phải làm gì và ai chịu trách nhiệm**.
+A good rule states not only the check condition, but also **why it is checked, when it does not apply, what happens on failure, and who is accountable**.
 
-Trong chương **Accuracy và chất lượng**, bài tập trung vào thiết kế và quản trị các quy tắc này. Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chất lượng dữ liệu còn liên kết với **kiểm kê, phân loại, giới hạn thu thập/chia sẻ, masking, retention, xóa, log, bản sao và dữ liệu kiểm thử**. Dữ liệu sai có thể gây quyết định sai; nhưng cố “sửa” chất lượng bằng cách thu thập càng nhiều dữ liệu cá nhân càng tốt cũng là một sai lầm.
+In the **Accuracy and quality** chapter, this lesson focuses on designing and governing these rules. In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, data quality also connects with **inventory, classification, collection/sharing limits, masking, retention, deletion, logs, copies, and test data**. Bad data drives bad decisions; yet trying to "fix" quality by collecting as much personal data as possible is also a mistake.
 
-> **Nguyên tắc cốt lõi:** Data quality rule phải phục vụ một mục đích đã xác định, có tiêu chí đủ cụ thể để kiểm thử, dùng lượng dữ liệu tối thiểu cần thiết và có đường xử lý an toàn khi phát hiện vấn đề. Dữ liệu đạt kiểm tra định dạng **không đồng nghĩa** chắc chắn đúng với thế giới thực.
+> **Core principle:** A data quality rule must serve a defined purpose, carry testable criteria, use the minimum data necessary, and define a safe path when issues arise. Passing format checks **does not mean** data matches real-world truth.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt accuracy với validity, completeness, consistency, uniqueness, timeliness, integrity và các chiều chất lượng khác.
-2. Viết rule với **ID, mục đích, phạm vi, logic, ngoại lệ hợp lệ, mức độ ảnh hưởng, owner, hành động và phiên bản**.
-3. Triển khai rule ở API, database, pipeline, event, báo cáo và điểm chia sẻ mà không gây overcollection.
-4. Thiết kế phản ứng **accept, warn, reject, quarantine, reconcile, request correction hoặc escalate** phù hợp.
-5. Theo dõi tỷ lệ lỗi, độ bao phủ, false positive và chất lượng theo nhóm mà không ghi raw dữ liệu nhạy cảm vào hệ giám sát.
-6. Kết nối sửa dữ liệu với provenance, quyền, audit, retention, xóa và bản sao.
-7. Xây test matrix và tình huống áp dụng cho dữ liệu giao nhận hoặc đặt lịch.
+1. Distinguish accuracy from validity, completeness, consistency, uniqueness, timeliness, integrity, and other quality dimensions.
+2. Author rules with **ID, purpose, scope, logic, valid exceptions, impact severity, owner, action, and version**.
+3. Enforce rules across APIs, databases, pipelines, events, reports, and sharing boundaries without causing overcollection.
+4. Design appropriate responses: **accept, warn, reject, quarantine, reconcile, request correction, or escalate**.
+5. Track failure rates, coverage, false positives, and subgroup quality without writing raw sensitive data into monitoring systems.
+6. Connect data corrections to provenance, permissions, audits, retention, deletion, and copies.
+7. Build test matrices and applied scenarios for delivery or appointment data.
 
-## 2. Phân biệt các chiều chất lượng dữ liệu
+## 2. Distinguishing data quality dimensions
 
-Không nên dùng từ “accuracy” để gọi mọi trường hợp vượt validation. Các chiều có mục đích và phương pháp xác minh khác nhau.
+Do not use "accuracy" to describe every check that passes validation. Dimensions differ in purpose and verification methods.
 
-| Chiều chất lượng | Câu hỏi cốt lõi | Ví dụ và giới hạn |
+| Quality dimension | Core question | Example and limitation |
 | --- | --- | --- |
-| **Accuracy – độ chính xác** | Giá trị có phản ánh đúng đối tượng/sự kiện thực tế theo nguồn tham chiếu phù hợp không? | Địa chỉ giao đang lưu có thực sự là địa điểm người nhận chọn? Một chuỗi đúng định dạng chưa đủ trả lời. |
-| **Validity – tính hợp lệ** | Giá trị có tuân schema, miền giá trị, định dạng và quy tắc nghiệp vụ xác định không? | delivery_status thuộc tập trạng thái đã công bố. Trạng thái hợp lệ vẫn có thể sai với thực tế. |
-| **Completeness – tính đầy đủ** | Các trường/bản ghi cần cho mục đích đã có ở phạm vi áp dụng chưa? | Điểm giao được cung cấp khi giao tại nhà; không ép thu địa chỉ nhà cho nhận tại quầy. |
-| **Consistency – tính nhất quán** | Các giá trị/nguồn/phiên bản có mâu thuẫn theo quy tắc đã thống nhất không? | Tổng tiền tính từ chi tiết phù hợp định nghĩa nghiệp vụ; cần xét rounding và thời điểm. |
-| **Uniqueness – tính duy nhất** | Có bản ghi trùng về thực thể/sự kiện theo khóa nghiệp vụ được duyệt không? | Một external_order_ref chỉ là duy nhất **trong một tenant/nguồn** nếu đó là hợp đồng thực tế. |
-| **Timeliness – tính kịp thời** | Dữ liệu được cập nhật hoặc có mặt đúng lúc tác vụ cần không? | Trạng thái đơn không được cũ quá mức phục vụ điều phối, nếu rule có ngưỡng rõ. |
-| **Freshness – độ mới** | Khoảng thời gian từ mốc thay đổi/quan sát tới lúc sử dụng là bao lâu? | updated_at có thể mới nhưng dữ liệu nguồn đã lỗi thời; cần chọn mốc đúng. |
-| **Integrity – tính toàn vẹn/quan hệ** | Tham chiếu và chuyển trạng thái có hợp lệ, dữ liệu có bị mất/hỏng trái quy tắc? | shipment.order_ref trỏ tới đơn có quyền và cùng tenant; FK chỉ kiểm tra một phần. |
-| **Conformity/standardization** | Dữ liệu có theo chuẩn biểu diễn đã chọn không? | Mã tỉnh theo bảng danh mục có phiên bản; chuẩn hóa Unicode/định dạng ngày nếu cần. |
-| **Relevance/fitness for use** | Chất lượng có đủ cho một mục đích cụ thể, không đòi hỏi quá mức? | Báo cáo theo tỉnh không cần địa chỉ số nhà chính xác. |
+| **Accuracy** | Does the value reflect the real object/event per an appropriate reference? | Is the stored delivery address truly where the recipient chose? A validly formatted string cannot answer. |
+| **Validity** | Does the value obey schema, value domain, format, and defined business rules? | `delivery_status` belongs to published statuses. A valid status can still disagree with reality. |
+| **Completeness** | Are fields/records needed for the purpose present where applicable? | Drop location provided for home delivery; never force home addresses for counter pickup. |
+| **Consistency** | Do values/sources/versions contradict agreed rules? | Total computed from line items matches business rules; account for rounding and timing. |
+| **Uniqueness** | Are there duplicate entities/events per approved business keys? | An `external_order_ref` is unique **within a tenant/source** if that matches the real contract. |
+| **Timeliness** | Is data updated or available in time for the task? | Order status is not too stale for dispatch if the rule sets a clear threshold. |
+| **Freshness** | How much time elapsed since the change/observation until use? | `updated_at` may look recent while source content is outdated; choose the right anchor. |
+| **Integrity** | Are references and state transitions valid, free from improper loss/corruption? | `shipment.order_ref` points to an authorized order in the same tenant; FKs check only part of this. |
+| **Conformity/standardization** | Does data follow chosen representation standards? | Province codes match versioned catalog tables; Unicode/date normalization as needed. |
+| **Relevance/fitness for use** | Is quality sufficient for a specific purpose without demanding excess? | Province-level reports do not require exact street-number addresses. |
 
-**Không phải chiều nào cũng kiểm tra trên một trường riêng lẻ.** Một rule accuracy có thể cần xác minh với nguồn có thẩm quyền hoặc người chịu trách nhiệm; một rule uniqueness có thể cần nhìn theo tenant và khoảng thời gian; một rule timeliness cần quan sát sự kiện và thời điểm giao nhận.
+**Not every dimension checks a single isolated field.** An accuracy rule may require verifying against authoritative sources or accountable people; a uniqueness rule may span tenants and time windows; a timeliness rule must observe events and delivery timestamps.
 
-### Tính hợp lệ không bảo đảm tính chính xác
+### Validity does not guarantee accuracy
 
-Số điện thoại thử nghiệm “0000000000” có thể đáp ứng một biểu thức kiểm tra chữ số nhưng không phải số liên lạc thực tế. Một địa chỉ đúng cấu trúc vẫn có thể là địa chỉ cũ. Một mã đơn có prefix đúng vẫn có thể không tồn tại. Do vậy không được báo “dữ liệu chính xác 100%” chỉ vì tất cả các trường qua regex.
+A test phone number `"0000000000"` can pass a digit-format check yet fail as a real contact number. A well-structured address can still be outdated. An order code with the right prefix may not exist. Therefore, never report "100% accurate data" merely because every field passes regex.
 
-### Chất lượng luôn phụ thuộc use case
+### Quality always depends on use case
 
-Một trường trống có thể là lỗi trong use case A và hoàn toàn đúng trong use case B. Ví dụ, **home_address** không cần cho cuộc hẹn trực tuyến; nếu viết rule “mọi appointment đều phải có home_address”, quy tắc không nâng cao chất lượng mà buộc hệ thống **thu thập thông tin không cần thiết**.
+An empty field can be a bug in Use Case A and completely right in Use Case B. For example, **home_address** is unneeded for online appointments; writing a rule "every appointment must have home_address" does not raise quality—it forces the system to **collect unnecessary information**.
 
-## 3. Một data quality rule tốt gồm những thành phần nào?
+## 3. Components of a strong data quality rule
 
-Rule không chỉ là mệnh đề điều kiện. Nó còn là **hợp đồng chất lượng** giữa owner nghiệp vụ, steward và hệ thống thực thi.
+A rule is not just a boolean expression. It is a **quality contract** among business owners, stewards, and enforcement systems.
 
-| Thành phần | Nội dung cần ghi | Ví dụ minh họa |
+| Component | Required content | Illustrative example |
 | --- | --- | --- |
-| **rule_id** | Định danh ổn định không đổi theo tên hiển thị. | DQ-DELIVERY-ADDRESS-001 |
-| **rule_version** | Phiên bản ngữ nghĩa/logic áp dụng. | 3 |
-| **description** | Điều được kiểm soát bằng ngôn ngữ nghiệp vụ. | Đơn giao tại nhà phải có điểm giao đủ để thực hiện dịch vụ. |
-| **purpose_ref** | Tác vụ hoặc mục đích liên quan. | order.physical_delivery |
-| **asset/field scope** | Bảng, event, trường hoặc tập dữ liệu áp dụng. | delivery_request.delivery_location |
-| **applicability** | Điều kiện áp dụng; khi nào không áp dụng. | delivery_method = HOME_DELIVERY |
-| **expectation** | Điều kiện pass/fail được định nghĩa rõ. | Có địa điểm giao theo contract và reference thích hợp. |
-| **source/reference** | Nguồn danh mục hoặc bằng chứng để kiểm tra. | Address contract và mã tỉnh được duyệt phiên bản 5. |
-| **measurement** | Đơn vị đếm, mẫu số, mức độ tin cậy, cửa sổ. | Tỷ lệ bản ghi thuộc phạm vi thiếu vị trí giao. |
-| **severity** | Mức ảnh hưởng khi fail, không chỉ kiểu dữ liệu. | High đối với yêu cầu giao vật lý mới. |
-| **action** | Phản ứng tại từng điểm kiểm tra. | Reject request mới; review dữ liệu cũ. |
-| **owner/reviewer** | Ai xác định quy tắc, xử lý ngoại lệ và thay đổi. | Delivery Operations + Data Steward. |
-| **exceptions** | Tình huống hợp lệ khác thường, có hạn và chứng cứ. | Pickup flow không yêu cầu home_address. |
-| **audit/privacy** | Dấu vết tối thiểu, quyền, cách lưu sự kiện. | rule_id, record_ref, result, không log địa chỉ. |
-| **review triggers** | Thay schema, use case, danh mục, đối tác hay quy định. | Thêm phương thức giao mới. |
+| **rule_id** | Stable ID independent of display name. | DQ-DELIVERY-ADDRESS-001 |
+| **rule_version** | Version of semantics/logic applied. | 3 |
+| **description** | What is controlled in business language. | Home-delivery orders must carry a sufficient drop location to fulfill service. |
+| **purpose_ref** | Related task or purpose. | order.physical_delivery |
+| **asset/field scope** | Applicable table, event, field, or dataset. | delivery_request.delivery_location |
+| **applicability** | Activation condition; when it does not apply. | delivery_method = HOME_DELIVERY |
+| **expectation** | Clearly defined pass/fail condition. | Delivery location satisfies approved contract and references. |
+| **source/reference** | Reference catalog or evidence used to check. | Address contract and approved province codes v5. |
+| **measurement** | Counting unit, denominator, confidence, window. | Share of in-scope records missing delivery location. |
+| **severity** | Failure impact, not merely data type. | High for new physical delivery requests. |
+| **action** | Response at each enforcement point. | Reject new requests; review historical data. |
+| **owner/reviewer** | Who defines the rule, handles exceptions, and approves changes. | Delivery Operations + Data Steward. |
+| **exceptions** | Valid unusual cases with bounds and evidence. | Pickup flow does not require `home_address`. |
+| **audit/privacy** | Minimal trail, permissions, event storage rules. | `rule_id`, `record_ref`, `result`; never log addresses. |
+| **review triggers** | Changes to schemas, use cases, catalogs, partners, or regulations. | Adding a new delivery method. |
 
-Nếu một rule chỉ nói **“field phải hợp lệ”** mà không xác định “hợp lệ” là gì và làm gì khi fail, hai team có thể triển khai hai kết quả khác nhau mà đều cho rằng mình đúng.
+If a rule merely says **"field must be valid"** without defining "valid" or failure actions, two teams can implement opposite behaviors while both claiming compliance.
 
-### Ví dụ phát biểu rõ
+### Example of a clear statement
 
-**Chưa đạt:** “Không để dữ liệu giao hàng sai”.
+**Insufficient:** "Do not allow bad delivery data."
 
-**Có thể kiểm tra:** “Với yêu cầu tạo đơn có delivery_method = HOME_DELIVERY, delivery_location phải tồn tại, đáp ứng contract điểm giao đã duyệt, mã tỉnh được hỗ trợ tại thời điểm tạo và không chứa giá trị quá kích thước cho phép. Nếu thiếu trường, từ chối tạo lệnh giao với mã lỗi cố định; không ghi địa chỉ đầy đủ vào log. Với đơn lịch sử, ghi anomaly để reviewer sửa theo nguồn phù hợp, không tự bịa địa chỉ”.
+**Testable:** "For order-creation requests with delivery_method = HOME_DELIVERY, delivery_location must be present, satisfy the approved drop-location contract, use a province code supported at creation time, and stay within size bounds. If missing, reject order creation with a fixed error code; never log full addresses. For historical orders, record an anomaly for reviewer remediation from appropriate sources without fabricating addresses."
 
-Phát biểu trên kiểm tra được **validity và completeness có điều kiện**, chưa thể tự chứng minh **accuracy địa chỉ ngoài thực tế** nếu không có nguồn xác minh.
+That statement verifies **conditional validity and completeness**, though it cannot prove **real-world address accuracy** without a verification source.
 
-## 4. Rule phải xuất phát từ mục đích và dữ liệu tối thiểu
+## 4. Rules must derive from purpose and minimal data
 
-Một hướng làm sai là đội kỹ thuật liệt kê mọi trường trong database, sau đó yêu cầu **100% non-null, 100% valid** để dashboard trông sạch. Chính sách tốt bắt đầu từ **purpose-to-field mapping**:
+A flawed approach has engineering list every database column and demand **100% non-null, 100% valid** so dashboards look clean. Sound policy starts from **purpose-to-field mapping**:
 
-1. Mục đích xử lý nào cần kết quả chính xác đến mức nào?
-2. Người nhận/tác vụ nào phụ thuộc vào kết quả?
-3. Trường và bản ghi nào thật sự cần cho mục đích?
-4. Thiếu/sai trường có tác động gì tới người dùng và vận hành?
-5. Có thể loại bỏ field khỏi use case thay vì thu thêm để chữa “missing” không?
-6. Nguồn nào có thẩm quyền xác minh nếu giá trị có thể thay đổi theo thực tế?
-7. Kiểm tra ở điểm nào hạn chế việc dữ liệu sai lan rộng nhất?
+1. Which processing purpose requires how much accuracy?
+2. Which recipients/tasks depend on the output?
+3. Which fields and records are genuinely needed for the purpose?
+4. What harm do missing/wrong fields cause users and operations?
+5. Can the field be removed from the use case instead of collecting more to fix "missingness"?
+6. Which source holds authority to verify values that can change in reality?
+7. At which checkpoint can bad data be stopped earliest to limit spread?
 
-### Ma trận mục đích – chất lượng
+### Purpose–quality matrix
 
-| Use case | Dữ liệu thật sự cần | Rule phù hợp | Rule không nên áp toàn cục |
+| Use case | Data genuinely needed | Appropriate rule | Rule not to apply globally |
 | --- | --- | --- | --- |
-| Giao đơn vật lý tới nhà. | Điểm giao, mã đơn, thông tin liên hệ trong điều kiện cần. | Địa điểm có đủ trường cho phương thức giao; mã tỉnh hợp lệ; assignment nhất quán. | Mọi đơn phải có địa chỉ nhà, kể cả đơn nhận tại điểm. |
-| Thông báo giao dịch qua email. | Kênh email đã chọn, địa chỉ nhận nếu phù hợp, mã sự kiện. | Kiểm tra cấu trúc email; trạng thái kênh; không gửi nhầm người. | Mọi khách hàng phải cung cấp email cho mọi mục đích. |
-| Báo cáo giao đúng hạn theo tỉnh/tháng. | Mã tỉnh, kỳ báo cáo, kết quả giao. | Đơn vị đếm ổn định; mã tỉnh trong danh mục; độ trễ dữ liệu phù hợp. | Phải xác minh tên, số điện thoại và địa chỉ số nhà của mọi khách. |
-| Hỗ trợ khách hàng. | Ticket ref, loại yêu cầu, trạng thái, phần dữ liệu được phân công. | Không có mã trạng thái lạ; ticket thuộc đúng tenant; lịch sử theo thứ tự nghiệp vụ. | Bắt buộc người dùng gửi giấy tờ tùy thân cho mọi ticket thông thường. |
+| Physical home delivery. | Drop location, order code, contact info where needed. | Location has fields needed for delivery method; valid province code; consistent assignment. | Every order needs a home address, even pickup orders. |
+| Transactional email notifications. | Chosen email channel, recipient address if fit, event code. | Email structure check; channel state; prevent misdelivery. | Every customer must supply an email for all purposes. |
+| On-time delivery report by province/month. | Province code, reporting period, delivery outcome. | Stable counting unit; province code in catalog; fit data latency. | Must verify full names, phones, and street addresses of all customers. |
+| Customer support. | Ticket ref, request type, status, assigned data slice. | No unknown status codes; ticket in right tenant; business-ordered history. | Force users to submit identity docs for routine tickets. |
 
-**Data quality phục vụ “đúng và đủ”, không phải “càng nhiều càng tốt”.** Quy tắc có thể khiến hệ thống **không cần thu** một trường ngay từ đầu, thay vì tăng tỷ lệ hoàn thành bằng cách yêu cầu người dùng nhập thêm dữ liệu nhạy cảm.
+**Data quality serves "accurate and sufficient", not "as much as possible."** A rule can lead a system to **avoid collecting** a field upfront rather than boosting completion rates by prompting users for extra sensitive data.
 
-## 5. Quy tắc về schema, định dạng và miền giá trị
+## 5. Rules on schema, formatting, and value domains
 
-**Schema/format validation** thường là nơi dễ triển khai nhất, nhưng cũng là nơi dễ bị hiểu nhầm với accuracy.
+**Schema/format validation** is usually easiest to implement, yet easiest to confuse with accuracy.
 
-### 5.1. Kiểu và giới hạn giá trị
+### 5.1. Types and value bounds
 
-Ví dụ với một yêu cầu giao:
+Example for a delivery request:
 
-| Trường | Rule khả thi | Lưu ý |
+| Field | Viable rule | Caveats |
 | --- | --- | --- |
-| shipment_ref | Chuỗi theo contract, không rỗng, độ dài được giới hạn. | Đúng format chưa chứng minh shipment tồn tại hoặc thuộc quyền người gọi. |
-| delivery_method | Một trong các giá trị chính thức của schema version. | Enum mới cần quản lý version, không chặn sai consumer cũ một cách đột ngột. |
-| province_code | Có trong danh mục được duyệt tại thời điểm áp dụng. | Danh mục có thể đổi; cần giữ version hoặc hiệu lực thời gian. |
-| delivery_window_start | Kiểu timestamp hợp lệ với timezone/ngữ nghĩa được định nghĩa. | Parse thành công chưa bảo đảm thời điểm đúng với yêu cầu người dùng. |
-| customer_note | Có độ dài tối đa, encoding được xử lý an toàn. | Không biến trường free-text thành nơi thu dữ liệu nhạy cảm không cần. |
-| amount | Kiểu decimal/range theo nghiệp vụ. | Không dùng floating point cho mọi bài toán tiền; quy tắc làm tròn/phụ phí phải rõ. |
+| shipment_ref | String per contract, non-blank, bounded length. | Valid format proves neither shipment existence nor caller authority. |
+| delivery_method | One of official enum values in schema version. | Version new enums; never break old consumers abruptly. |
+| province_code | Exists in approved catalog at effective time. | Catalogs change; track versions or effective dates. |
+| delivery_window_start | Valid timestamp type with defined timezone/semantics. | Successful parsing does not guarantee the user meant that time. |
+| customer_note | Bounded max length, safe encoding. | Never turn free-text fields into channels collecting unneeded sensitive info. |
+| amount | Decimal/range per business rules. | Avoid floating point for money; specify rounding/surcharge rules. |
 
-### 5.2. Danh mục tham chiếu phải có version
+### 5.2. Reference catalogs must be versioned
 
-Một mã thuộc bảng reference hôm nay có thể đã đổi tên hoặc hết hiệu lực từ năm trước. Rule nên xác định nó kiểm tra với **danh mục nào, tại thời điểm nào**. Không nên thay đổi reference table rồi tự gắn nhãn “sai” cho toàn bộ dữ liệu lịch sử vốn hợp lệ tại thời điểm ghi.
+A code in today's reference table may have been renamed or retired last year. Rules should specify **which catalog and at what point in time** they check. Never mutate reference tables and retroactively mark valid historical records "wrong."
 
-### 5.3. Regex là lớp kiểm tra yếu
+### 5.3. Regex is a weak validation layer
 
-Regex giúp tìm dạng chữ/số, không xác minh người nhận, chủ sở hữu hoặc dữ kiện thực. Với email, một chuỗi đúng cú pháp chưa chắc mailbox tồn tại hoặc thuộc người dùng. Với số điện thoại, prefix/độ dài thay đổi theo quốc gia và loại dịch vụ; không nên áp một regex đơn giản cho mọi vùng địa lý rồi coi thất bại là gian lận.
+Regex matches character patterns; it verifies neither recipients, ownership, nor real-world facts. For emails, valid syntax proves neither mailbox existence nor user ownership. For phone numbers, prefixes/lengths vary across countries and services; avoid applying one simplistic regex globally and treating failures as fraud.
 
-### 5.4. Unicode và canonicalization
+### 5.4. Unicode and canonicalization
 
-Dữ liệu tên, địa chỉ, mã tham chiếu có thể có dấu tiếng Việt, khoảng trắng, ký tự kết hợp hoặc khác biệt chữ hoa/chữ thường. Cần xác định **loại trường nào được phép chuẩn hóa**, mức chuẩn hóa nào không làm thay đổi ý nghĩa, và giữ dấu vết sửa khi cần. Không tự loại dấu khỏi tên người như một bước “làm sạch” luôn đúng.
+Names, addresses, and references may contain Vietnamese diacritics, spaces, combining characters, or casing differences. Define **which field types allow normalization**, how much normalization preserves meaning, and keep edit trails where needed. Never strip diacritics from person names as an unconditional "cleanup."
 
-## 6. Completeness phải có điều kiện, không ép thu thập thừa
+## 6. Conditional completeness without forcing superfluous collection
 
-**Completeness** không phải “mọi cột đều khác NULL”. Quy tắc phải phân biệt **required**, **conditional**, **optional**, **derived** và **not-collected** theo mục đích.
+**Completeness** is not "every column is NOT NULL." Rules must distinguish **required**, **conditional**, **optional**, **derived**, and **not-collected** by purpose.
 
-### Ví dụ ba phương thức giao
+### Example across three delivery methods
 
-| Phương thức | delivery_address | pickup_point_ref | contact_phone |
+| Method | delivery_address | pickup_point_ref | contact_phone |
 | --- | --- | --- | --- |
-| **HOME_DELIVERY** | Có thể required theo contract. | Not applicable. | Conditional nếu kênh liên hệ qua số cần và được duyệt. |
-| **PICKUP_POINT** | Không yêu cầu địa chỉ nhà. | Required theo điểm lấy hàng đã chọn. | Tùy kênh/flow, không mặc định. |
-| **DIGITAL_DELIVERY** | Not collected trong flow giả định. | Not applicable. | Không cần cho giao kỹ thuật số theo flow giả định. |
+| **HOME_DELIVERY** | Potentially required per contract. | Not applicable. | Conditional if phone contact is needed and approved. |
+| **PICKUP_POINT** | Home address not required. | Required per selected pickup point. | Workflow/channel dependent, not default. |
+| **DIGITAL_DELIVERY** | Not collected in hypothetical flow. | Not applicable. | Unneeded for digital delivery in hypothetical flow. |
 
-Nếu người dùng chọn PICKUP_POINT mà hệ thống cảnh báo “missing delivery_address”, rule đã áp sai phạm vi.
+If a user picks PICKUP_POINT and the system flags "missing delivery_address", the rule applied the wrong scope.
 
-### Phân biệt trạng thái dữ liệu thiếu
+### Distinguishing missing-data states
 
-| Trạng thái | Ý nghĩa | Cách xử lý gợi ý |
+| State | Meaning | Suggested handling |
 | --- | --- | --- |
-| **NULL vì không áp dụng** | Field không có nghĩa trong use case. | Không tính là lỗi completeness. |
-| **NULL vì chưa được cung cấp** | Field có thể đang chờ người dùng/nguồn. | Pending hoặc yêu cầu khi thật sự cần. |
-| **UNKNOWN** | Thực thể chưa biết giá trị thực tế. | Có mã trạng thái rõ; không điền giá trị giả vào field chính. |
-| **WITHHELD/không được chia sẻ** | Giá trị có thể tồn tại nhưng bên nhận không có quyền. | Không coi là lỗi dữ liệu nguồn, không tìm cách vượt quyền. |
-| **NOT_AVAILABLE vì hệ thống lỗi** | Nguồn hoặc kết nối tạm thời không sẵn sàng. | Retry/reconcile có giới hạn, ghi trạng thái kỹ thuật. |
-| **EMPTY_STRING** | Có ký tự rỗng hoặc khoảng trắng. | Cần quy tắc chuẩn hóa rõ; không luôn tương đương NULL. |
+| **NULL because not applicable** | Field has no meaning in this use case. | Do not count as completeness failure. |
+| **NULL because not yet provided** | Field may await user/source input. | Pending or prompt only when genuinely needed. |
+| **UNKNOWN** | Real entity value is currently unknown. | Use explicit status code; never fill fake values into primary fields. |
+| **WITHHELD/unshared** | Value may exist yet recipient lacks permission. | Do not treat as source defect or bypass permissions. |
+| **NOT_AVAILABLE due to system error** | Source or link temporarily unavailable. | Bounded retry/reconcile, log technical status. |
+| **EMPTY_STRING** | Zero-length or whitespace string. | Needs clear normalization rule; not always equivalent to NULL. |
 
-Đặt một giá trị như **1900-01-01, N/A, 0000000000** vào trường thực thay cho dữ liệu chưa biết thường làm giảm tính chính xác, khiến báo cáo tưởng dữ liệu đã đủ. Nếu cần sentinel vì lý do kỹ thuật, phải có contract rõ, không coi nó là dữ liệu thật và có đường sửa phù hợp.
+Putting sentinel values like **1900-01-01, N/A, 0000000000** into real fields for unknown data degrades accuracy and fools reports into looking complete. If technical reasons force a sentinel, define a clear contract, never treat it as real data, and provide a correction path.
 
-### Mẫu denominator cho completeness
+### Denominator pattern for completeness
 
 ~~~text
-eligible_records = số bản ghi thuộc điều kiện áp dụng rule
-complete_records = số bản ghi eligible có giá trị đáp ứng điều kiện
+eligible_records = records within rule applicability conditions
+complete_records = eligible records satisfying the condition
 completeness_rate = complete_records / eligible_records
 ~~~
 
-Khi **eligible_records = 0**, kết quả nên là **NOT_APPLICABLE / NO_DATA** theo quy tắc báo cáo, không tự ghi 100% hoặc 0% mà không giải thích. Không cộng những bản ghi mà trường không cần vào mẫu số.
+When **eligible_records = 0**, return **NOT_APPLICABLE / NO_DATA** per reporting convention—never emit 100% or 0% unexplained. Never include records where the field is unneeded in the denominator.
 
-## 7. Uniqueness và kiểm soát bản ghi trùng
+## 7. Uniqueness and duplicate record controls
 
-**Uniqueness** yêu cầu xác định **khóa nghiệp vụ và phạm vi duy nhất**. Một order_ref có thể duy nhất trong tenant nhưng có thể trùng giữa các tenant hoặc giữa các hệ thống nguồn.
+**Uniqueness** requires specifying **business keys and uniqueness scopes**. An `order_ref` may be unique within a tenant yet collide across tenants or source systems.
 
-### Ba loại “trùng” khác nhau
+### Three distinct kinds of "duplication"
 
-1. **Trùng khóa kỹ thuật:** hai hàng có cùng primary key; database thường ngăn bằng constraint.
-2. **Trùng khóa nghiệp vụ:** hai sự kiện cùng external_order_ref thuộc cùng nguồn, có thể là gửi lại do retry.
-3. **Trùng thực thể theo tương đồng:** hai hồ sơ tên/địa chỉ giống nhau nhưng không chắc là cùng người. Đây là bài toán entity resolution với rủi ro kết luận sai.
+1. **Technical key duplicate:** two rows share a primary key; databases usually block via constraints.
+2. **Business key duplicate:** two events share an `external_order_ref` from the same source, possibly from a retry.
+3. **Entity similarity duplicate:** two profiles share similar names/addresses without certainty they are the same person. This is an entity-resolution problem carrying false-merge risk.
 
-### Rule cần rõ scope
+### Rules need explicit scope
 
 ~~~text
 Rule DQ-ORDER-UNIQUE-002
 Entity: order intake
 Unique key: (tenant_ref, source_system_ref, external_order_ref)
-Scope: mỗi nguồn tích hợp trong từng tenant
-Treatment of retry: idempotent replay trả kết quả trước nếu payload phù hợp
-Treatment of conflict: quarantine nếu cùng key nhưng dữ liệu khác
-Exception: theo hợp đồng nguồn và điều kiện nghiệp vụ đã duyệt
+Scope: per integration source within each tenant
+Treatment of retry: idempotent replay returns prior result if payload matches
+Treatment of conflict: quarantine if same key carries different data
+Exception: per source contract and approved business rules
 ~~~
 
-**Không tự dùng số điện thoại hoặc tên người để deduplicate hồ sơ**: một số có thể dùng chung trong gia đình, tên trùng là bình thường; merge sai có thể làm một người nhìn thấy đơn hoặc lịch sử của người khác.
+**Never use phone numbers or person names alone to deduplicate profiles**: numbers can be shared within households and identical names are normal; bad merges can expose one person's orders or history to another.
 
-### Thiết kế idempotency
+### Designing idempotency
 
-Với event/webhook, nhiều lần gửi cùng một business event có thể là **retry hợp lệ**, không nên luôn tạo bản ghi mới hoặc báo “khách bị trùng”. Cần dùng **event_id/idempotency key, nguồn, phiên bản và nội dung** phù hợp. Với hai payload khác nhau mang cùng một idempotency key, xử lý conflict/điều tra thay vì lấy bản ghi mới ghi đè không kiểm soát.
+For events/webhooks, multiple deliveries of the same business event can be **valid retries**, rather than creating new records or flagging "duplicate customers." Use appropriate **event_id/idempotency keys, source, version, and content**. When two differing payloads share an idempotency key, handle conflicts/investigate rather than letting newer arrivals overwrite unchecked.
 
-## 8. Consistency và các quy tắc liên trường/liên hệ thống
+## 8. Consistency and cross-field/cross-system rules
 
-Một giá trị có thể hợp lệ riêng lẻ nhưng mâu thuẫn với dữ liệu khác.
+A value can be valid individually yet contradict other data.
 
-### Những ví dụ kiểm tra có điều kiện
+### Conditional check examples
 
-| Rule | Điều kiện kỳ vọng | Rủi ro nếu hiểu sai |
+| Rule | Expected condition | Risk if misunderstood |
 | --- | --- | --- |
-| **delivery_window** | Với lịch giao có cả start/end, end phải sau start theo ngữ nghĩa timezone đã định. | Dữ liệu xuyên múi giờ dễ bị so sánh bằng chuỗi. |
-| **order status transition** | Chỉ cho chuyển trạng thái theo state machine đã phê duyệt. | Một event gửi trễ có thể không phản ánh trạng thái hiện tại. |
-| **shipment → order** | Shipment phải tham chiếu tới đơn tồn tại trong đúng tenant/phạm vi. | FK đơn giản thiếu tenant có thể liên kết chéo. |
-| **amount component** | Total khớp công thức nghiệp vụ sau thuế/khuyến mại/làm tròn đã định. | So sánh decimal trực tiếp mà bỏ rounding tạo false positive. |
-| **carrier assignment** | Carrier chỉ nhận các đơn đang được phân công. | Assignment thay đổi theo thời gian; không dùng snapshot lỗi thời. |
-| **event count** | Số event/bản ghi giữa các stage phù hợp sau khi tính retry, filter và late-arrival. | Không thể kỳ vọng mọi stage có cùng số hàng nếu có biến đổi hợp lệ. |
+| **delivery_window** | When start/end both exist, end follows start under defined timezone semantics. | Cross-timezone data breaks under naive string comparisons. |
+| **order status transition** | Allow transitions only per approved state machine. | Late-arriving events may not reflect current state. |
+| **shipment → order** | Shipment references an existing order in the right tenant/scope. | Simple FKs omitting tenant allow cross-tenant links. |
+| **amount component** | Total matches business formula after taxes/discounts/rounding. | Direct decimal equality ignoring rounding creates false positives. |
+| **carrier assignment** | Carrier sees only orders currently assigned to it. | Assignments change over time; never use stale snapshots. |
+| **event count** | Event/record counts align across stages after accounting for retries, filters, and late arrivals. | Never expect identical row counts across stages with valid transforms. |
 
-### Nguồn có thể khác nhau nhưng không nhất thiết sai
+### Differing sources are not necessarily wrong
 
-CRM ghi “khách đã đổi địa chỉ” lúc 10:01, hệ thống giao vận vẫn giữ địa chỉ của đơn đang giao vì **đơn đó phải giao theo điểm đã xác nhận lúc tạo**. Đây có thể là khác biệt **ngữ nghĩa và thời điểm**, không phải inconsistency cần ghi đè. Rule phải phân biệt **địa chỉ hồ sơ hiện tại** với **địa chỉ snapshot của đơn**.
+CRM records "customer changed address" at 10:01 while shipping keeps the active order's address because **that order must deliver to the point confirmed at creation**. That can be a **semantic and temporal difference**, not an inconsistency to overwrite. Rules must separate **current profile address** from **order snapshot address**.
 
 ### State machine
 
@@ -243,125 +243,125 @@ stateDiagram-v2
     CANCELLED --> [*]
 ~~~
 
-Sơ đồ **minh họa cho một workflow giả định**. Không áp máy móc trong mọi doanh nghiệp; nghiệp vụ hoàn/đổi/trả có thể thêm trạng thái hoặc nhánh riêng. Rule phải có version khi workflow thay đổi, và sự kiện đến không theo thứ tự cần được xử lý có chủ đích.
+This diagram **illustrates a hypothetical workflow**. Never apply it mechanically across every business; returns/exchanges/refunds add extra states or branches. Rules need versions whenever workflows change, and out-of-order events require intentional handling.
 
-## 9. Timeliness, freshness và dữ liệu đến muộn
+## 9. Timeliness, freshness, and late-arriving data
 
-**Timeliness** nói về khả năng có dữ liệu đúng lúc cần ra quyết định. **Freshness** thường đo tuổi của dữ liệu dựa trên một mốc; hai khái niệm liên quan nhưng khác nhau.
+**Timeliness** addresses having data available in time for decisions. **Freshness** typically measures data age from an anchor; related yet distinct concepts.
 
-### Ít nhất ba mốc thời gian cần phân biệt
+### Distinguish at least three timestamps
 
-- **event_occurred_at:** thời điểm sự kiện được ghi nhận là đã xảy ra.
-- **ingested_at:** thời điểm hệ thống nhận sự kiện.
-- **last_verified_at:** thời điểm giá trị được kiểm tra/xác nhận theo phương pháp đã xác định.
+- **event_occurred_at:** when the event was recorded as occurring.
+- **ingested_at:** when the system received the event.
+- **last_verified_at:** when the value was checked/confirmed per a defined method.
 
-Một event mới ingest hôm nay có thể mô tả việc đã xảy ra tuần trước. Nếu dùng ingested_at làm độ mới của địa chỉ khách, báo cáo có thể đánh giá sai.
+An event ingested today may describe something from last week. Using `ingested_at` as customer-address freshness misleads reports.
 
-### Quy tắc độ trễ minh họa
+### Illustrative latency rule
 
 ~~~text
 Rule DQ-STATUS-FRESH-003
-Purpose: giao diện điều phối gần thời gian thực
-Eligible: đơn đang trong giai đoạn giao
-Reference time: event_occurred_at với clock đã kiểm soát
+Purpose: near-real-time dispatch UI
+Eligible: orders currently in delivery stage
+Reference time: event_occurred_at with controlled clocks
 Measure: server_observed_at - event_occurred_at
-Target: không vượt ngưỡng do owner quyết định theo SLO
-Unknown clock/skew: đánh dấu UNKNOWN và điều tra, không tự sửa timestamp
-Action: warn hoặc hạn chế quyết định tự động nếu dữ liệu quá cũ
+Target: within owner-approved SLO threshold
+Unknown clock/skew: mark UNKNOWN and investigate, never auto-edit timestamps
+Action: warn or restrict automated decisions if data is overly stale
 ~~~
 
-Không có một ngưỡng **5 phút, 1 giờ hoặc 1 ngày** đúng cho mọi hệ thống. Báo cáo kế toán cuối tháng và điều phối xe theo thời gian thực cần mức timeliness khác nhau. Ngưỡng phải tính tới **độ trễ mạng, thiết bị offline, retry, backfill, kỳ báo cáo và chi phí kinh doanh**.
+No **5-minute, 1-hour, or 1-day** threshold fits every system. Month-end accounting reports and live vehicle dispatch require different timeliness. Thresholds must reflect **network lag, offline devices, retries, backfills, reporting cycles, and business cost**.
 
-### Không xóa dữ liệu đến muộn
+### Do not discard late-arriving data
 
-Khi event đến trễ, rule không nên mặc định hủy nó như “dữ liệu kém chất lượng”. Có thể phải **đưa vào backfill, reconciliation, correction hoặc một kỳ báo cáo được điều chỉnh**, theo chính sách. Cần lưu hai mốc thời gian khác nhau để phân biệt sự kiện thật và thời điểm xử lý.
+When events arrive late, rules should not drop them by default as "bad quality." They may need **backfill, reconciliation, correction, or restated reporting periods** per policy. Store both timestamps separately to distinguish real events from processing times.
 
-## 10. Accuracy: xác minh điều đúng ngoài thế giới thực
+## 10. Accuracy: verifying real-world truth
 
-Accuracy khó hơn validity vì **nguồn tham chiếu cũng có thể sai hoặc lỗi thời**. Một số trường cần xác minh trực tiếp từ người cung cấp, nguồn có thẩm quyền hoặc quy trình nghiệp vụ.
+Accuracy is harder than validity because **reference sources themselves can be wrong or outdated**. Some fields require confirmation from suppliers, authoritative sources, or business workflows.
 
-### Phương pháp đánh giá theo loại dữ liệu
+### Evaluation approaches by data type
 
-| Loại dữ liệu | Nguồn đối chiếu có thể phù hợp | Điều cần tránh |
+| Data type | Potentially suitable reference source | What to avoid |
 | --- | --- | --- |
-| Địa điểm giao đơn | Lựa chọn được xác nhận cho chính đơn hoặc quy trình đối chiếu được phép. | Tự đổi địa chỉ đơn đang giao theo địa chỉ hồ sơ mới mà không kiểm tra. |
-| Trạng thái giao hàng | Sự kiện xác nhận từ hệ thống giao vận được duyệt, có provenance. | Xem timestamp mới nhất luôn là sự thật nếu nguồn không đáng tin. |
-| Thông tin liên hệ | Kênh/xác nhận theo quy trình hợp lệ khi thật sự cần. | Gửi thử hàng loạt tin nhắn chỉ để xác minh số điện thoại không có mục đích. |
-| Mã hàng/cấu hình | Danh mục hoặc nguồn chủ được version hóa. | Tin tên hiển thị người dùng nhập hơn mã chuẩn mà không có quy tắc. |
-| Dữ liệu thống kê | Đơn vị đếm, điều kiện loại trừ và nguồn sự kiện được thống nhất. | Diễn giải khác nhau giữa các đội rồi gọi kết quả là “sai”. |
+| Order delivery location | Confirmed choice for that exact order or authorized reconciliation workflow. | Auto-changing active order address from new profile address unchecked. |
+| Delivery status | Confirmed events from approved shipping systems, with provenance. | Treating latest timestamp as truth when source is untrusted. |
+| Contact details | Valid workflow channel/confirmation when genuinely needed. | Mass-sending test messages just to verify numbers without purpose. |
+| SKU/configuration | Versioned catalog or master source. | Trusting user-entered display names over canonical codes without rules. |
+| Statistical metrics | Agreed counting units, exclusion rules, and event sources. | Different team interpretations calling each other's output "wrong." |
 
-### Source of truth không phải “một bảng tốt nhất” cho mọi câu hỏi
+### Source of truth is not "one best table" for every question
 
-Nguồn chuẩn phụ thuộc **thuộc tính, mục đích, thời điểm và trách nhiệm**. Địa chỉ khách dùng để cập nhật hồ sơ và địa chỉ giao đã chốt của một đơn có thể hợp lệ khác nhau. Một rule hợp lý cần chỉ rõ **thẩm quyền cho field, bản ghi, thời điểm** và cách giải quyết khi nguồn xung đột.
+Authoritative sources depend on **attribute, purpose, timestamp, and accountability**. A profile's current address and an order's locked address can validly differ. A sound rule specifies **authority per field, record, and timestamp** and how conflicts resolve.
 
-### Không tự sửa dữ liệu từ phỏng đoán
+### Do not auto-fix data by guessing
 
-Nếu hai địa chỉ khác nhau, hệ thống không nên chọn địa chỉ mới hơn chỉ vì có timestamp lớn hơn. Nếu rule phát hiện xung đột quan trọng, phản ứng có thể là **hold, yêu cầu xác minh, ghi provenance, hạn chế chia sẻ hoặc chuyển tới người phụ trách**. Tự động điền sai có thể làm giao nhầm hàng, sửa sai danh tính hoặc tiết lộ dữ liệu cho người khác.
+If two addresses disagree, never pick the newer one solely by timestamp. When rules detect high-stakes conflicts, responses can be **hold, request verification, record provenance, restrict sharing, or escalate to owners**. Bad auto-fills cause misdeliveries, corrupted identities, or third-party data leaks.
 
-## 11. Phân cấp mức độ ảnh hưởng và chọn phản ứng
+## 11. Severity tiers and choosing responses
 
-**Rule fail** là kết quả kiểm tra chất lượng; không mặc định đó là dấu hiệu tấn công, gian lận hoặc vi phạm pháp luật. Cần xét **mục đích, khả năng sửa, ảnh hưởng đến người dùng và nguy cơ dữ liệu lan rộng** để chọn hành động.
+A **rule failure** is a quality check result—not automatic evidence of an attack, fraud, or legal violation. Choose actions based on **purpose, remediability, user impact, and exposure spread risk**.
 
-| Phản ứng | Ý nghĩa | Tình huống minh họa |
+| Response | Meaning | Illustrative scenario |
 | --- | --- | --- |
-| **ACCEPT** | Tiếp tục khi rule đạt hoặc ngoại lệ hợp lệ. | Mã tỉnh đúng danh mục và đáp ứng điều kiện giao. |
-| **WARN / annotate** | Vẫn xử lý nhưng gắn cảnh báo/quality flag có kiểm soát. | Báo cáo bị trễ nhẹ và người dùng cần biết độ tươi. |
-| **REJECT** | Không chấp nhận input mới không đáp ứng điều kiện bắt buộc. | Ngày kết thúc trước ngày bắt đầu trong một booking mới. |
-| **QUARANTINE** | Giữ event/record ở vùng hạn chế để review/reprocess. | Partner gửi event không khớp contract; không đủ tin cậy để cập nhật trạng thái. |
-| **REQUEST CORRECTION** | Yêu cầu người có quyền/nguồn phù hợp xác minh hoặc sửa. | Địa điểm giao không đủ để hoàn thành phương thức giao đã chọn. |
-| **RECONCILE** | Đối soát giữa nguồn/phiên bản, tính tới dữ liệu đến muộn. | Hai pipeline có số lượng event khác nhau do retry. |
-| **ESCALATE** | Chuyển incident hoặc data steward xem xét. | Dữ liệu sai dẫn đến giao nhầm, lộ thông tin hoặc ảnh hưởng diện rộng. |
-| **BLOCK SHARING** | Không xuất/chia sẻ tập chưa đạt điều kiện được duyệt. | Dataset Confidential có nhãn/field contract không chắc chắn trước khi gửi đối tác. |
+| **ACCEPT** | Proceed when rule passes or valid exception holds. | Province code matches catalog and satisfies delivery conditions. |
+| **WARN / annotate** | Process while attaching controlled warning/quality flag. | Report slightly lagged and readers need freshness context. |
+| **REJECT** | Refuse new input failing mandatory conditions. | End date precedes start date on a new booking. |
+| **QUARANTINE** | Hold event/record in restricted zone for review/reprocessing. | Partner sends event failing contract; untrusted to update active state. |
+| **REQUEST CORRECTION** | Ask authorized person/appropriate source to verify or fix. | Drop location insufficient for selected delivery method. |
+| **RECONCILE** | Compare sources/versions accounting for late arrivals. | Two pipelines show differing event counts due to retries. |
+| **ESCALATE** | Route to incident or data steward review. | Bad data caused misdelivery, info leak, or widespread harm. |
+| **BLOCK SHARING** | Halt export/transfer of datasets failing approval criteria. | Confidential dataset with uncertain labels/field contract before partner send. |
 
-### Severity không phải hành động
+### Severity is not action
 
-Một rule có **severity high** có thể dẫn tới reject input mới, nhưng với dữ liệu lịch sử đang dùng cho điều tra có thể cần **quarantine hoặc gắn cờ** để không mất chứng cứ. Hành động phải được xác định theo **enforcement point và giai đoạn vòng đời**, không chỉ một enum toàn cục.
+A **high-severity** rule may reject new inputs, whereas for historical records under investigation it may require **quarantine or flagging** to preserve evidence. Actions must fit the **enforcement point and lifecycle stage**, not one global enum.
 
-### Tránh fail-open và fail-closed máy móc
+### Avoid mechanical fail-open and fail-closed
 
-Khi reference service không sẵn sàng, hệ thống nên có **trạng thái UNKNOWN/RETRY/HOLD** được định nghĩa, thay vì coi mọi bản ghi pass. Tuy nhiên, từ chối toàn bộ giao dịch khi một dịch vụ phụ không hoạt động cũng có thể gây tác hại. Cần phân loại **kiểm tra an toàn bắt buộc, kiểm tra chất lượng có thể trì hoãn và kiểm tra chỉ để quan sát** theo chính sách.
+When reference services are unavailable, systems should define **UNKNOWN/RETRY/HOLD** states rather than letting every record pass. Conversely, rejecting every transaction when an auxiliary service blinks can also cause harm. Classify **mandatory safety checks, deferrable quality checks, and observe-only checks** per policy.
 
-## 12. Quy tắc ở từng bước của vòng đời dữ liệu
+## 12. Rules across every stage of the data lifecycle
 
-Không nên dựa vào một lớp kiểm tra duy nhất. Một input hợp lệ lúc thu thập có thể trở nên lỗi thời, bị ghi đè sai hoặc được chia sẻ ngoài mục đích về sau.
+Never rely on a single check layer. Input valid at collection can grow stale, be wrongly overwritten, or be shared out of purpose later.
 
 ~~~mermaid
 flowchart TD
-    A["Purpose + data inventory + field mapping"] --> B["Rule registry có owner/version"]
-    B --> C["Form / API: validation tại điểm thu"]
-    C --> D["DB: constraint và quyền"]
+    A["Purpose + data inventory + field mapping"] --> B["Rule registry with owner/version"]
+    B --> C["Form / API: collection-time validation"]
+    C --> D["DB: constraints and permissions"]
     D --> E["Event / ETL / transformation"]
     E --> F["Quality gate: pass, warn, quarantine"]
-    F --> G["Dataset / report có quality metadata"]
+    F --> G["Dataset / report with quality metadata"]
     G --> H["Sharing policy + field/row minimization"]
-    H --> I["Bên nhận / ứng dụng"]
-    F -. "Rule outcome tối thiểu" .-> J[("DQ events / monitoring")]
-    D -. "Provenance và correction" .-> K[("Audit tối thiểu")]
-    I --> L["Retention / update / delete / downstream handling"]
-    L --> M["Review rule khi purpose/schema/nguồn đổi"]
+    H --> I["Recipients / applications"]
+    F -. "Minimal rule outcomes" .-> J[("DQ events / monitoring")]
+    D -. "Provenance and corrections" .-> K[("Minimal audit")]
+    I --> L["Retention / update / delete / downstream controls"]
+    L --> M["Review rules when purpose/schema/source changes"]
     M --> B
 ~~~
 
-### Điểm kiểm tra và mục tiêu
+### Checkpoints and objectives
 
-| Điểm | Kiểm tra thường phù hợp | Không nên làm |
+| Checkpoint | Typical checks | What not to do |
 | --- | --- | --- |
-| **Form/UI** | Giải thích field có điều kiện, định dạng rõ ràng, phản hồi hữu ích. | Bắt người dùng nhập thêm dữ liệu không cần chỉ để qua completeness. |
-| **Backend API** | Kiểm tra schema, quyền, purpose, điều kiện nghiệp vụ trước khi persist. | Chỉ dựa vào frontend hoặc dữ liệu client khai là đã được xác thực. |
-| **Database** | CHECK, NOT NULL có điều kiện hợp lý, UNIQUE, FK, transaction/constraint. | Coi constraint chứng minh mọi giá trị đúng ngoài thực tế. |
-| **Message broker** | Schema version, event_id, ordering và dedup theo contract. | Publish full entity chỉ để consumer tự loại trường sai. |
-| **ETL/ELT** | Rà sự nhất quán, null semantics, dữ liệu đến muộn, reconciliation. | Ghi đè raw source bằng phỏng đoán không có provenance. |
-| **BI/report** | Đơn vị đếm, dữ liệu thiếu, freshness và scope nhóm nhỏ. | Công bố KPI 100% quality dù chưa có nguồn xác minh accuracy. |
-| **External sharing** | Chặn dataset không đạt điều kiện chia sẻ, giới hạn field/row. | Gửi raw file rồi yêu cầu đối tác tự lọc dữ liệu xấu. |
-| **Retention/delete/restore** | Đối soát dữ liệu, quality flags và nguồn đã hết hạn. | Khôi phục bản cũ đã sai hoặc đã bị xóa rồi coi là hiện hành. |
+| **Form/UI** | Explain conditional fields, clear formats, helpful feedback. | Force users to input unneeded fields just to pass completeness. |
+| **Backend API** | Check schema, permissions, purpose, business rules before persisting. | Rely solely on frontend or trust client-asserted verification flags. |
+| **Database** | CHECK, sensible conditional NOT NULL, UNIQUE, FK, transactions/constraints. | Treat DB constraints as proving real-world accuracy. |
+| **Message broker** | Schema versions, `event_id`, ordering, and contract dedup. | Publish full entities just so consumers strip bad fields themselves. |
+| **ETL/ELT** | Consistency checks, null semantics, late data, reconciliation. | Overwrite raw sources with guesses lacking provenance. |
+| **BI/reporting** | Counting units, missingness, freshness, small-group scopes. | Publish 100% quality KPIs without accuracy verification sources. |
+| **External sharing** | Block datasets failing sharing criteria, limit fields/rows. | Send raw files and ask partners to filter bad records themselves. |
+| **Retention/delete/restore** | Reconcile expired data, quality flags, and sources. | Restore stale/wrong/deleted snapshots and treat as current. |
 
-**Quality gate phải biết khả năng thực thi thực tế.** Một pipeline ở chế độ monitor có thể ghi nhận dữ liệu lỗi nhưng không chặn transfer; không được báo “đã chặn toàn bộ dữ liệu sai” nếu chưa kiểm tra tại PEP.
+**Quality gates must reflect real enforcement capability.** A monitor-mode pipeline logs errors without blocking transfers; never report "all bad data blocked" unless verified at the PEP.
 
-## 13. Rule catalog và metadata có thể quản trị
+## 13. Rule catalogs and governable metadata
 
-Khi rule chỉ nằm rải rác trong Java, SQL, notebook và cronjob, các nhóm khó biết **quy tắc nào là nguồn chuẩn, phiên bản nào đang chạy và khi lỗi ai sửa**. Nên có một **rule catalog** với phiên bản, owner và liên kết tới các điểm thực thi.
+When rules live scattered across Java, SQL, notebooks, and cronjobs, teams struggle to know **which rule is authoritative, which version runs, and who fixes failures**. Maintain a **rule catalog** with versions, owners, and enforcement links.
 
-### YAML minh họa cho rule registry
+### Illustrative YAML for a rule registry
 
 ~~~yaml
 catalog_id: delivery_data_quality_rules
@@ -481,22 +481,22 @@ review_triggers:
   - retention_policy_change
 ~~~
 
-Đây là **định dạng tài liệu quản trị minh họa**, không phải cấu hình chạy trực tiếp của framework hay hệ thống DQ cụ thể. Các điều kiện như **approved_delivery_location_contract_satisfied** phải được định nghĩa thành logic kiểm tra rõ ràng trong thực thi, có test và người phê duyệt.
+This is an **illustrative governance doc format**, not direct runtime config for any specific framework or DQ tool. Conditions like **approved_delivery_location_contract_satisfied** must translate into clear executable validation logic with tests and approvers.
 
-### Không chỉ lưu pass/fail
+### Do not store only pass/fail
 
-Rule catalog và event nên phân biệt **PASS, FAIL, UNKNOWN, NOT_APPLICABLE, NOT_EVALUATED**; đặc biệt khi scan không hỗ trợ định dạng, reference source lỗi hoặc không có record thuộc phạm vi. Nếu không, tỷ lệ đạt có thể bị làm đẹp bằng cách tính UNKNOWN thành PASS.
+Rule catalogs and events should distinguish **PASS, FAIL, UNKNOWN, NOT_APPLICABLE, NOT_EVALUATED**—especially when scanners lack format support, reference sources fail, or zero records lie in scope. Otherwise pass rates look artificially inflated by counting UNKNOWN as PASS.
 
-## 14. SQL: constraints phòng ngừa lỗi và truy vấn đo chất lượng
+## 14. SQL: preventive constraints and quality measurement queries
 
-**Database constraints** hữu ích để bảo đảm một số bất biến ở gần dữ liệu, nhưng không bao phủ toàn bộ accuracy hoặc điều kiện xử lý.
+**Database constraints** help enforce invariants close to storage, yet cannot cover all accuracy or processing conditions.
 
-### 14.1. CHECK có điều kiện
+### 14.1. Conditional CHECK
 
-Ví dụ bảng được tạo mới cho một use case:
+Example table designed for a specific use case:
 
 ~~~sql
--- SQL minh họa theo cú pháp gần chuẩn; cần điều chỉnh theo DB thực tế.
+-- Illustrative near-standard SQL; adjust per target DBMS.
 CREATE TABLE delivery_requests (
     tenant_ref VARCHAR(64) NOT NULL,
     request_ref VARCHAR(64) NOT NULL,
@@ -520,9 +520,9 @@ CREATE TABLE delivery_requests (
 );
 ~~~
 
-Đây là **mô hình giả định chỉ có hai phương thức**. Nếu có phương thức mới hoặc cho phép các loại tọa độ/địa chỉ cấu trúc khác, rule cần được thay đổi có kiểm soát. CHECK không xác minh địa chỉ ngoài thực tế; schema còn phải kiểm tra quyền, purpose và giới hạn bản ghi.
+This is a **hypothetical two-method model**. Supporting new methods or structured coordinate addresses requires controlled rule evolution. CHECK does not verify real-world addresses; schemas still need permission, purpose, and record-scope enforcement.
 
-### 14.2. UNIQUE theo scope thật
+### 14.2. Scope-accurate UNIQUE
 
 ~~~sql
 CREATE TABLE partner_order_intake (
@@ -535,12 +535,12 @@ CREATE TABLE partner_order_intake (
 );
 ~~~
 
-Nếu một nguồn hợp lệ **tái sử dụng external_order_ref theo năm hoặc theo cửa hàng**, khóa trên có thể không đúng. Phải hiểu hợp đồng dữ liệu nguồn trước khi thêm constraint để tránh chặn nghiệp vụ hợp lệ.
+If a source validly **reuses `external_order_ref` per year or store**, the key above breaks. Understand source data contracts before adding constraints so valid business flows are not blocked.
 
-### 14.3. Tìm trường không đạt completeness theo điều kiện
+### 14.3. Finding conditional completeness failures
 
 ~~~sql
--- Dùng để phát hiện dữ liệu lịch sử hoặc giám sát sau ingestion.
+-- Used to detect historical defects or post-ingestion monitoring.
 SELECT
     COUNT(*) AS eligible_count,
     SUM(
@@ -556,9 +556,9 @@ WHERE delivery_method = 'HOME_DELIVERY'
   AND created_at < :to_time;
 ~~~
 
-Query chỉ trả **số lượng tổng hợp**, không đưa địa chỉ thô vào hệ giám sát. Nếu cần điều tra cụ thể, dùng luồng phân quyền riêng với **ID tham chiếu và trường tối thiểu**, không xuất toàn bộ bảng như một báo cáo DQ.
+The query returns **aggregated counts only**, keeping raw addresses out of monitoring. If specific investigations are needed, use a separate role-authorized flow with **reference IDs and minimal fields**—never export the entire table as a DQ report.
 
-### 14.4. Tìm khóa nghiệp vụ trùng trong dữ liệu đã ingest
+### 14.4. Finding duplicate business keys in ingested data
 
 ~~~sql
 SELECT
@@ -576,9 +576,9 @@ GROUP BY
 HAVING COUNT(*) > 1;
 ~~~
 
-**Bảng staging trong ví dụ không áp UNIQUE ngay từ đầu** để phục vụ quan sát/reconciliation. Kết quả có thể chứa mã tham chiếu liên kết với đối tượng, nên phải hạn chế quyền. Một số bản ghi trùng là **retry hợp lệ**; không tự xóa một bản chỉ từ COUNT > 1.
+**The staging table omits UNIQUE initially** to support observation/reconciliation. Output can still carry linkable reference codes, so restrict access. Some duplicates represent **valid retries**; never delete a row from `COUNT > 1` alone.
 
-### 14.5. Kiểm tra toàn vẹn tham chiếu theo tenant
+### 14.5. Checking tenant-scoped referential integrity
 
 ~~~sql
 SELECT COUNT(*) AS invalid_assignment_count
@@ -591,13 +591,13 @@ WHERE a.created_at >= :from_time
   AND s.shipment_ref IS NULL;
 ~~~
 
-LEFT JOIN giúp phát hiện assignment chưa có shipment tương ứng; cần biết liệu việc **shipment được tạo trễ** có được chấp nhận trong workflow hay không. Không gắn nhãn “giao sai” ngay khi đang có giao dịch bất đồng bộ chưa hoàn tất.
+`LEFT JOIN` spots assignments lacking matching shipments; verify whether **delayed shipment creation** is normal in the workflow. Never flag "bad delivery" immediately while an async transaction is still in flight.
 
-## 15. Java/Spring Boot: validation sát API và domain
+## 15. Java/Spring Boot: validation close to API and domain
 
-Trong một ứng dụng Java/Spring Boot, các annotation Bean Validation hỗ trợ rule **kiểu, phạm vi và tính bắt buộc đơn giản**. Rule liên trường và điều kiện nghiệp vụ cần logic tin cậy ở backend/domain.
+In Java/Spring Boot apps, Bean Validation annotations cover **type, range, and simple requiredness** rules. Cross-field and conditional business rules require trusted backend/domain logic.
 
-### 15.1. DTO minh họa có giới hạn
+### 15.1. Bounded illustrative DTO
 
 ~~~java
 package com.example.delivery;
@@ -613,9 +613,9 @@ public record DeliveryRequestDto(
 ) {}
 ~~~
 
-Lưu ý: **deliveryLocation** không được đánh dấu @NotBlank toàn cục, vì chỉ bắt buộc trong HOME_DELIVERY. Ví dụ bỏ qua token, thông tin cá nhân, tenant do client tự khai và các trường ngoài use case. Nếu nghiệp vụ có dữ liệu khác, cần cập nhật mapping được duyệt.
+Note: **deliveryLocation** is not globally annotated `@NotBlank`, since it is required only for `HOME_DELIVERY`. The example omits tokens, personal info, client-supplied tenants, and out-of-scope fields. If business data expands, update approved mappings.
 
-### 15.2. Validation theo điều kiện
+### 15.2. Conditional validation
 
 ~~~java
 package com.example.delivery;
@@ -657,9 +657,9 @@ public class DeliveryQualityRules {
 }
 ~~~
 
-Các kiểu ngoại lệ, danh mục thực tế, permission và source registry là thành phần cần bổ sung trong hệ thống thật. **Set của phương thức giao chỉ minh họa**; khi tích hợp đối tác hoặc đổi nghiệp vụ, nên dùng contract/version được quản trị. Đoạn code không xác minh địa chỉ đúng với thực tế hay người gọi có quyền tạo đơn.
+Exception types, real catalogs, permissions, and source registries must be supplied in actual systems. **The delivery method set is purely illustrative**; when adding partners or changing workflows, use governed contracts/versions. This snippet verifies neither real-world address accuracy nor caller creation authority.
 
-### 15.3. Service kiểm tra cả quyền lẫn chất lượng
+### 15.3. Service enforcing both authorization and quality
 
 ~~~java
 package com.example.delivery;
@@ -691,8 +691,8 @@ public class CreateDeliveryService {
         authorization.requireCanCreate(actor);
         qualityRules.validateForNewRequest(request);
 
-        // Chỉ lưu những field thuộc purpose đã duyệt.
-        // Tenant được lấy từ actor đáng tin, không lấy từ request tùy ý.
+        // Persist only fields belonging to approved purpose.
+        // Tenant comes from trusted actor, never arbitrarily from request.
         return repository.saveApprovedDelivery(
             actor.authorizedTenantRef(),
             request.requestRef(),
@@ -704,11 +704,11 @@ public class CreateDeliveryService {
 }
 ~~~
 
-**DeliveryAuthorization, DeliveryRepository, AuthenticatedActor, InvalidDeliveryDataException** là các kiểu giả định. Đây là mã **minh họa mô hình**, không phải project chạy độc lập. Tùy thiết kế, có thể cần transaction, uniqueness/idempotency, chống race, xử lý reference data và validation ở controller với **@Valid** để Bean Validation thật sự được gọi.
+**DeliveryAuthorization, DeliveryRepository, AuthenticatedActor, and InvalidDeliveryDataException** are hypothetical types. This is **illustrative model code**, not a standalone runnable project. Depending on design, you may also need transactions, uniqueness/idempotency, race protection, reference data checks, and controller `@Valid` so Bean Validation triggers.
 
-### 15.4. Không đưa raw input vào lỗi
+### 15.4. Keep raw inputs out of errors
 
-Phản hồi phù hợp có thể là:
+An appropriate error response looks like:
 
 ~~~json
 {
@@ -719,148 +719,148 @@ Phản hồi phù hợp có thể là:
 }
 ~~~
 
-Không đưa nguyên địa chỉ, số điện thoại hoặc chuỗi không hợp lệ vào exception, log hoặc ticket nếu không cần. Thông báo có thể giải thích cách sửa mà không nhân bản giá trị cá nhân.
+Never place raw addresses, phone numbers, or invalid strings into exceptions, logs, or tickets unnecessarily. Messages can guide remediation without duplicating personal values.
 
-## 16. Rule tại pipeline: pass, quarantine, correction và replay
+## 16. Pipeline rules: pass, quarantine, correction, and replay
 
-Trong một hệ thống có nhiều nguồn tích hợp, không phải dữ liệu lỗi nào cũng cần bị xóa hoặc trả lỗi ngay lập tức. Một pipeline cần phân tách **ingestion, kiểm tra, chuẩn hóa có kiểm soát, quarantine và publish**.
+In multi-source integration pipelines, defective records need not always be deleted or errored immediately. Separate **ingestion, checking, controlled normalization, quarantine, and publication**.
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn API / partner / event"] --> I["Ingestion có source version"]
+    S["API / partner / event source"] --> I["Ingestion with source version"]
     I --> V["Evaluate DQ rules"]
-    V --> D{"Kết quả"}
-    D -- "PASS" --> P["Publish projection phù hợp"]
-    D -- "WARN" --> W["Đánh dấu quality state và điều kiện dùng"]
-    D -- "FAIL / UNKNOWN" --> Q[("Quarantine hạn chế quyền")]
-    Q --> R["Owner review / nguồn xác minh"]
-    R --> C["Correction / reprocess có provenance"]
+    V --> D{"Outcome"}
+    D -- "PASS" --> P["Publish appropriate projection"]
+    D -- "WARN" --> W["Tag quality state and usage limits"]
+    D -- "FAIL / UNKNOWN" --> Q[("Restricted-access quarantine")]
+    Q --> R["Owner review / verified source"]
+    R --> C["Correction / reprocess with provenance"]
     C --> V
-    P --> O[("Dataset được quản trị")]
+    P --> O[("Governed dataset")]
     W --> O
-    V -. "Metadata tối thiểu" .-> A[("Rule outcome audit")]
+    V -. "Minimal metadata" .-> A[("Rule outcome audit")]
     O --> T["Retention / deletion / downstream controls"]
 ~~~
 
-### Quyết định xử lý cần rõ
+### Handling decisions must be explicit
 
-- **Reject ngay:** dữ liệu mới thiếu một điều kiện thực sự bắt buộc để tạo một giao dịch an toàn.
-- **Quarantine:** event tới từ đối tác chưa khớp schema, cần xác minh thay vì đưa thẳng vào bảng trạng thái hiện hành.
-- **Warn:** báo cáo có độ trễ ngoài SLO nhưng vẫn sử dụng được khi ghi rõ kỳ và thời điểm.
-- **Reprocess:** dữ liệu đến trễ hoặc sửa mapping; xử lý lại có idempotency và không nhân bản vô hạn.
-- **Correction:** giá trị mới có nguồn được xác minh, giữ provenance và quyền; không ghi đè bằng đoán mò.
+- **Reject immediately:** new data missing a truly mandatory condition for safe transaction creation.
+- **Quarantine:** partner event violating schema, needing verification before touching current-state tables.
+- **Warn:** report lagging past SLO yet still usable when clearly labeled with period and timestamp.
+- **Reprocess:** late data or fixed mapping; reprocess idempotently without unbounded duplication.
+- **Correction:** new value backed by verified source, provenance, and permissions; never overwrite by guessing.
 
-### Quarantine cũng là một kho dữ liệu cần bảo vệ
+### Quarantine is also a protected data store
 
-Một vùng cách ly có thể chứa **payload raw**, thậm chí dữ liệu nhạy cảm hơn dữ liệu sạch do lỗi định dạng. Nó cần **phân loại, quyền hẹp, giới hạn thời gian, theo dõi truy cập, xóa và xử lý bản sao**, không phải nơi lưu vô hạn để “debug sau”.
+A quarantine zone may hold **raw payloads**—potentially more sensitive than clean records due to formatting bugs. It needs **classification, narrow permissions, retention limits, access monitoring, deletion, and copy handling**, never an indefinite dumping ground to "debug later."
 
-Nếu không cần giữ raw payload để xử lý lỗi, hãy lưu **record_ref, rule_id và metadata** đủ truy vết thay vì chép cả hồ sơ. Nếu buộc phải lưu nội dung, phải có căn cứ nghiệp vụ, kiểm soát và lịch phù hợp.
+If raw payloads are unneeded to resolve errors, store **record_ref, rule_id, and metadata** sufficient for tracing rather than copying whole profiles. If content must be retained, enforce business basis, controls, and schedules.
 
-## 17. Version và schema evolution của data quality rule
+## 17. Versioning and schema evolution of data quality rules
 
-Rule có thể thay đổi khi thêm phương thức giao, cập nhật danh mục, đổi contract đối tác hoặc thêm trường trong schema. Không nên âm thầm áp rule mới lên dữ liệu lịch sử rồi kết luận quá khứ “sai” mà không xét hiệu lực.
+Rules evolve when adding delivery methods, updating catalogs, changing partner contracts, or adding fields. Never silently apply new rules to historical data and declare the past "wrong" without checking effective dates.
 
-### Các phiên bản cần phân biệt
+### Versions to distinguish
 
-| Phiên bản | Mục đích |
+| Version | Purpose |
 | --- | --- |
-| **Schema version** | Biết cấu trúc dữ liệu mà event/API phải tuân theo. |
-| **Rule version** | Biết logic pass/fail và các ngoại lệ ở thời điểm kiểm tra. |
-| **Reference dataset version** | Biết danh mục mã, mapping hoặc nguồn chuẩn đã dùng. |
-| **Asset/content version** | Biết chính xác tài sản/phiên bản nào được kiểm tra. |
-| **Processing/purpose policy version** | Biết quy tắc xử lý, phạm vi và trách nhiệm liên quan. |
-| **Workflow version** | Biết state transition nào hợp lệ trong giai đoạn nghiệp vụ. |
+| **Schema version** | Structure that events/APIs must conform to. |
+| **Rule version** | Pass/fail logic and exceptions at check time. |
+| **Reference dataset version** | Code catalogs, mappings, or master sources used. |
+| **Asset/content version** | Exact asset/version evaluated. |
+| **Processing/purpose policy version** | Processing rules, scope, and responsibilities. |
+| **Workflow version** | Valid state transitions at the business stage. |
 
-### Kế hoạch thay đổi một rule
+### Plan for changing a rule
 
-1. Owner đề nghị thay đổi và mô tả **lý do, use case và ảnh hưởng**.
-2. Xác định dữ liệu quá khứ có cần re-evaluate/backfill hay giữ kết quả theo rule cũ.
-3. Chuẩn bị **fixture và acceptance criteria** cho cả phiên bản cũ/mới.
-4. Đánh giá **false positive, false negative và ảnh hưởng người dùng** ở chế độ mô phỏng nếu phù hợp.
-5. Triển khai cùng version, ghi nhận điểm nào đang chạy phiên bản nào.
-6. Theo dõi lỗi và có rollback không làm phát tán dữ liệu chưa hợp lệ.
-7. Dừng hoặc hủy rule cũ khi các consumer và điều kiện phù hợp đã được cập nhật.
+1. Owner proposes change detailing **rationale, use cases, and impact**.
+2. Decide whether historical data needs re-evaluation/backfill or stays evaluated under the old rule.
+3. Prepare **fixtures and acceptance criteria** for both old/new versions.
+4. Assess **false positives, false negatives, and user impact** in shadow/simulation mode where fitting.
+5. Deploy alongside version metadata, tracking which checkpoints run which version.
+6. Monitor errors and prepare rollbacks that never emit invalid data.
+7. Retire old rules once consumers and conditions have migrated.
 
-**Không dùng kết quả PASS của rule v1 như bằng chứng tự động cho v3** nếu logic hoặc dữ liệu nền thay đổi. Khi sử dụng kết quả cũ để chia sẻ ra ngoài, cần xem policy có chấp nhận tình trạng cũ hay đòi revalidation.
+**Do not treat rule v1 PASS results as automatic proof for v3** if logic or underlying data shifted. When using older outcomes for external sharing, check whether policy accepts prior status or demands revalidation.
 
-## 18. Event ordering, idempotency và chính xác của trạng thái
+## 18. Event ordering, idempotency, and state accuracy
 
-Một trạng thái được xử lý từ event không thể đánh giá chỉ bằng tính đúng định dạng.
+State built from events cannot be judged by format validity alone.
 
-### Tình huống out-of-order
+### Out-of-order scenario
 
 ~~~text
-10:00 shipment IN_TRANSIT xảy ra ở hệ thống vận chuyển
-10:02 shipment DELIVERED xảy ra
-10:03 hệ thống trung tâm nhận DELIVERED
-10:04 hệ thống trung tâm nhận IN_TRANSIT do retry/trễ mạng
+10:00 shipment IN_TRANSIT occurs in carrier system
+10:02 shipment DELIVERED occurs
+10:03 central system receives DELIVERED
+10:04 central system receives IN_TRANSIT due to retry/network lag
 ~~~
 
-Nếu cập nhật theo **thời điểm nhận cuối cùng**, trạng thái có thể bị quay ngược IN_TRANSIT dù đã DELIVERED. Cần quy tắc xét **event version, ordering, nguồn và state machine**, không đơn giản “timestamp lớn nhất luôn đúng”.
+Updating by **last receipt time** can roll state backward to `IN_TRANSIT` after `DELIVERED`. Rules must inspect **event version, ordering, source, and state machine**, never simply "largest timestamp wins."
 
-### Một rule có thể cần các trường
+### Fields a rule may need
 
-- **event_id** để nhận diện replay/idempotency.
-- **shipment_ref + tenant_ref** để định danh đúng đối tượng.
-- **source_system_ref** để biết bên phát.
-- **event_occurred_at và ingested_at** để phân biệt thời điểm xảy ra và thời điểm tới.
-- **sequence/version** khi nguồn có bảo đảm thứ tự.
-- **status và workflow_version** để xác minh chuyển trạng thái.
+- **event_id** to detect replays/idempotency.
+- **shipment_ref + tenant_ref** to identify the exact object.
+- **source_system_ref** to identify the emitter.
+- **event_occurred_at and ingested_at** to separate occurrence time from arrival time.
+- **sequence/version** when sources guarantee ordering.
+- **status and workflow_version** to verify transitions.
 
-**Mỗi trường cần được chứng minh là cần thiết.** Không thêm email, điện thoại, địa chỉ vào event status chỉ để tăng chất lượng ordering. Nếu thiếu thông tin cần để phân xử, quy tắc có thể để **UNKNOWN và reconcile**, thay vì suy đoán.
+**Every field must be justified as necessary.** Never add emails, phones, or addresses to status events just to aid ordering. If information needed to arbitrate is missing, rules can mark **UNKNOWN and reconcile** rather than guessing.
 
-### At-least-once delivery không phải lỗi dữ liệu
+### At-least-once delivery is not a data bug
 
-Broker hoặc webhook có thể cung cấp ít nhất một lần, nên cùng event tới nhiều lần là bình thường. Rule dedup phải xét **event identity và ngữ nghĩa xử lý**. Xóa mọi bản ghi “giống nhau” mà không xem provenance có thể làm mất các sự kiện lặp lại hợp lệ.
+Brokers or webhooks may deliver at least once, making repeated arrival of the same event normal. Dedup rules must inspect **event identity and processing semantics**. Dropping all "similar" records without checking provenance can erase valid repeated events.
 
-## 19. Data quality và phân loại dữ liệu theo mức tác động
+## 19. Data quality and impact-based data classification
 
-Dữ liệu chất lượng kém có thể ảnh hưởng **confidentiality, integrity, availability** và quyền riêng tư; nhưng mức nghiêm trọng phụ thuộc nội dung và tác vụ.
+Poor data quality affects **confidentiality, integrity, availability**, and privacy; severity depends on content and task.
 
-| Tình huống | Hậu quả có thể có | Control liên quan |
+| Scenario | Potential consequence | Related control |
 | --- | --- | --- |
-| Địa chỉ giao sai và đơn được gửi nhầm. | Ảnh hưởng giao hàng, có thể tiết lộ thông tin người nhận. | Accuracy verification, assignment, giới hạn field chia sẻ, incident process. |
-| Carrier assignment sai tenant. | Đối tác nhìn thấy đơn không thuộc phạm vi. | Referential consistency + authorization theo object/tenant, default deny sharing. |
-| Trùng event giao thành công. | KPI đếm sai, job xử lý lặp. | Idempotency, uniqueness theo event ID, reconciliation. |
-| Dữ liệu kiểm thử dùng địa chỉ thật. | Bản sao dữ liệu nhạy cảm ở môi trường yếu hơn. | Test fixtures giả, classification, hạn chế nhân bản. |
-| Một user bị gắn sai customer_ref. | Liên kết nhầm hồ sơ, gây lộ hoặc sửa sai lịch sử. | Nguồn chuẩn, quyền, review thủ công khi ambiguity cao. |
-| Quarantine không giới hạn quyền. | Payload sai có thể chứa secret/PII và bị truy cập ngoài nhiệm vụ. | Quyền hẹp, retention, masking metadata, audit. |
-| Báo cáo bị thiếu một nguồn dữ liệu. | Chỉ số không đại diện đúng hoạt động. | Coverage/completeness theo nguồn và kỳ, gắn quality status. |
+| Wrong delivery address and misdelivered order. | Delivery disruption, potential recipient info disclosure. | Accuracy verification, assignment, sharing field limits, incident process. |
+| Wrong-tenant carrier assignment. | Partner views out-of-scope orders. | Referential consistency + object/tenant authorization, default-deny sharing. |
+| Duplicate delivery-success event. | Inflated KPIs, duplicate downstream jobs. | Idempotency, event-ID uniqueness, reconciliation. |
+| Test data uses real addresses. | Sensitive copies in weaker environments. | Synthetic test fixtures, classification, copy limits. |
+| User bound to wrong `customer_ref`. | Mixed records, exposing or corrupting histories. | Authoritative source, permissions, manual review on high ambiguity. |
+| Unrestricted quarantine access. | Bad payloads can hold secrets/PII exposed outside duties. | Narrow permissions, retention, metadata masking, audits. |
+| Report misses a data source. | Metrics misrepresent operations. | Source/period coverage/completeness, explicit quality status. |
 
-**Classification label không tự bảo đảm chất lượng**, cũng không chứng minh xử lý hợp lệ. Một bản ghi Restricted có thể sai; một record Public có thể không nên xuất vì chưa được kiểm tra đúng phiên bản phát hành. Cần cả **quality, authorization, purpose, DLP và minimization**.
+**Classification labels neither guarantee quality** nor prove valid processing. A Restricted record can be wrong; a Public record may still be unready to release if unverified under the right release version. **Quality, authorization, purpose, DLP, and minimization** are all needed.
 
 ### Aggregate impact
 
-Một tỷ lệ lỗi 0,1% có thể là rất lớn nếu áp lên hàng triệu người; một lỗi duy nhất có thể nghiêm trọng nếu là mã tài khoản đặc quyền hoặc điểm giao nhầm. Không chọn ngưỡng chỉ theo tỷ lệ tổng. Hãy xem **khối lượng, nhóm bị ảnh hưởng, tính nhạy cảm, khả năng lan rộng và chi phí sửa**.
+A 0.1% error rate can be huge across millions of users; a single bug can be severe if it involves privileged account codes or wrong drop locations. Never pick thresholds solely from overall rates. Assess **volume, affected groups, sensitivity, blast radius, and remediation cost**.
 
-## 20. Không đánh đổi minimization để đạt chỉ số chất lượng đẹp
+## 20. Never trade away minimization for pretty quality metrics
 
-Một chương trình chất lượng dữ liệu có thể vô tình thúc đẩy **overcollection**:
+A data quality program can accidentally incentivize **overcollection**:
 
-- Ép tất cả người dùng nhập số điện thoại để tăng completeness, dù chỉ một số luồng cần liên hệ qua số.
-- Thu ảnh giấy tờ hoặc địa chỉ đầy đủ để xác minh một báo cáo chỉ cần mã tỉnh.
-- Copy nguyên payload vào bảng DQ exceptions để reviewer dễ xem.
-- Gửi dữ liệu cá nhân sang bên thứ ba chỉ để kiểm tra định dạng/accuracy mà chưa xét mục đích và quyền.
-- Giữ dữ liệu lỗi vô hạn để có thể “sửa sau”.
-- Sao chép production snapshot sang staging để chạy rule.
+- Forcing every user to enter a phone number to raise completeness even when only some flows call users.
+- Collecting document photos or full addresses to validate a report needing only province codes.
+- Copying full payloads into DQ exception tables for reviewer convenience.
+- Sending personal data to third parties solely to validate formatting/accuracy without reviewing purpose and permissions.
+- Holding defective data forever "to fix later."
+- Copying production snapshots to staging to run rules.
 
-### Thực hiện DQ theo data minimization
+### Practicing DQ under data minimization
 
-1. **Chọn quy tắc đúng mục đích**, không áp yêu cầu toàn cục ngoài nhu cầu.
-2. **Kiểm tra tại nguồn nếu có thể**, trả kết quả pass/fail hoặc reason code thay vì truyền giá trị thô.
-3. **Dùng metadata/aggregate** để đo lỗi; mở quyền xem record chi tiết theo case có kiểm soát.
-4. **Không tạo thêm định danh mới** nếu một mã nội bộ có thể phục vụ việc đối soát.
-5. **Tách giá trị nguồn với evidence DQ**: audit chỉ giữ tham chiếu và kết quả khi đủ.
-6. **Chỉ kiểm tra thông tin cá nhân với nguồn hợp lệ**, tránh gọi dịch vụ ngoài không được phép.
-7. **Có retention/xóa** cho quarantine, dataset đã sửa, báo cáo lỗi và bản sao.
+1. **Scope rules by purpose**, avoiding global mandates beyond need.
+2. **Check at the source where possible**, returning pass/fail or reason codes rather than transmitting raw values.
+3. **Use metadata/aggregates** to measure errors; grant record-level views per controlled case.
+4. **Avoid minting new identifiers** when an internal code suffices for reconciliation.
+5. **Separate source values from DQ evidence**: audits retain references and outcomes when sufficient.
+6. **Verify personal info only against valid sources**, avoiding unapproved external calls.
+7. **Apply retention/deletion** to quarantine, remediated datasets, error reports, and copies.
 
-### Masking không đồng nghĩa sửa dữ liệu
+### Masking is not data correction
 
-Masking có thể giảm thông tin hiển thị cho reviewer hoặc người dùng, nhưng không làm giá trị sai trở thành đúng. Ngược lại, việc chuyển một giá trị đầy đủ thành **mã vùng** có thể làm nó phù hợp hơn cho báo cáo tổng hợp; cần hiểu đây là **transformation theo purpose**, không phải xác minh accuracy địa chỉ gốc.
+Masking reduces displayed details for reviewers or users, without turning wrong values into accurate ones. Conversely, generalizing a full address into a **province code** can make it fitter for summary reporting; understand that as a **purpose-scoped transformation**, not verification of original street accuracy.
 
-## 21. Correction: sửa đúng nguồn, giữ provenance và chống ghi đè mù
+## 21. Correction: fix the right source, preserve provenance, prevent blind overwrites
 
-Quy trình sửa dữ liệu tốt cần phân biệt **phát hiện lỗi, quyết định sửa, cập nhật nguồn và đồng bộ bản sao**. Nếu nguồn chuẩn bị sửa nhưng cache/report/export vẫn dùng giá trị cũ, chất lượng thực tế chưa được cải thiện end-to-end.
+Sound remediation distinguishes **error detection, fix decision, source update, and copy sync**. Fixing the authoritative source while caches/reports/exports keep stale values yields no end-to-end quality gain.
 
 ### Correction workflow
 
@@ -872,19 +872,19 @@ sequenceDiagram
     participant APP as Business Service
     participant OUT as Downstream Consumers
     DQ->>S: Rule fail + asset_ref + reason_code
-    S->>SRC: Kiểm tra với nguồn hợp lệ theo quyền
-    SRC-->>S: Bằng chứng và giá trị được xác nhận
-    S->>APP: Yêu cầu correction có owner/version
-    APP->>APP: Check permission, invariant và optimistic version
-    APP-->>S: Accepted hoặc conflict cần review
-    APP->>OUT: Publish correction event tối thiểu
+    S->>SRC: Check valid source per permissions
+    SRC-->>S: Evidence and confirmed value
+    S->>APP: Request correction with owner/version
+    APP->>APP: Check permissions, invariants, optimistic version
+    APP-->>S: Accepted or conflict needing review
+    APP->>OUT: Publish minimal correction event
     OUT-->>APP: Ack / reconciliation outcome
     APP->>DQ: Re-evaluate rule + quality state
 ~~~
 
-Mô hình là **ví dụ nghiệp vụ**, không giả định mọi hệ thống dùng cùng cách xác nhận. Những trường hợp không thể đối chiếu có thể cần trạng thái **unresolved**; không buộc hệ thống điền một giá trị giả để báo “100% accurate”.
+This model is a **business example**, not assuming every system verifies identically. Unreconcilable cases may need an **unresolved** status; never force dummy fills to report "100% accurate."
 
-### Evidence tối thiểu cho correction
+### Minimal correction evidence
 
 ~~~json
 {
@@ -901,62 +901,62 @@ Mô hình là **ví dụ nghiệp vụ**, không giả định mọi hệ thốn
 }
 ~~~
 
-Đây là dữ liệu giả; không lưu địa chỉ cũ/mới trực tiếp trong audit nếu **record reference + quyền truy cập nguồn** đã đủ. Nếu nghĩa vụ hoặc nghiệp vụ đòi giữ một bản lịch sử giá trị, phải có phạm vi, lý do, quyền và lịch riêng; không coi log là nơi chứa bản gốc vô hạn.
+This is synthetic data; do not store old/new addresses directly in audits when **record reference + source access controls** suffice. If obligations or business require keeping historical values, define separate scope, rationale, permissions, and schedules; never use logs as an unbounded source archive.
 
-### Race và lost update
+### Races and lost updates
 
-Nếu hai người cùng sửa một hồ sơ, **đọc rồi ghi** mà không kiểm soát version có thể ghi đè bản vừa được xác minh. Dùng optimistic concurrency, transaction hoặc cơ chế phù hợp; nếu có conflict, không lấy “bản có timestamp mới nhất” làm chân lý cho mọi loại field.
+If two people edit the same record concurrently, **read-modify-write** without version checks can overwrite a freshly verified fix. Use optimistic concurrency, transactions, or proper controls; on conflicts, never treat "latest timestamp" as truth for every field type.
 
-## 22. Quality metrics, SLO và cách đo không gây hiểu nhầm
+## 22. Quality metrics, SLOs, and non-misleading measurement
 
-Không thể quản trị DQ bằng một con số “data quality score” tổng hợp mà không biết từng chiều, tập dữ liệu và mẫu số.
+You cannot govern DQ using one composite "data quality score" without knowing individual dimensions, datasets, and denominators.
 
-### 22.1. Công thức cơ bản
+### 22.1. Basic formulas
 
-Với một rule có phạm vi rõ:
+For a rule with clear scope:
 
 ~~~text
-eligible = số đối tượng thuộc phạm vi rule
-evaluated = số đối tượng có thể đánh giá
-passed = số đối tượng evaluated đạt
-failed = số đối tượng evaluated không đạt
-unknown = eligible - evaluated  (sau khi loại Not Applicable đúng cách)
+eligible = objects within rule scope
+evaluated = objects able to be evaluated
+passed = evaluated objects passing
+failed = evaluated objects failing
+unknown = eligible - evaluated  (after properly excluding Not Applicable)
 
-pass_rate = passed / evaluated    (nếu evaluated > 0)
-coverage  = evaluated / eligible  (nếu eligible > 0)
+pass_rate = passed / evaluated    (if evaluated > 0)
+coverage  = evaluated / eligible  (if eligible > 0)
 failure_rate_among_evaluated = failed / evaluated
 ~~~
 
-Chỉ công bố pass_rate mà không có **coverage** có thể che việc phần lớn dữ liệu chưa được scan. Nếu **eligible = 0**, đánh dấu NOT_APPLICABLE hoặc NO_DATA theo quy ước, không chia cho 0. Nếu có một tập **not applicable**, nó phải được loại hợp lý khỏi eligible và theo dõi số lượng riêng khi cần.
+Publishing `pass_rate` without **coverage** can hide that most data went unscanned. If **eligible = 0**, mark `NOT_APPLICABLE` or `NO_DATA` per convention rather than dividing by 0. Any **not applicable** set must be cleanly excluded from `eligible` and tracked separately if needed.
 
-### 22.2. Những chỉ số cần theo dõi
+### 22.2. Metrics to track
 
-| Metric | Ý nghĩa | Không nên suy ra |
+| Metric | Meaning | What not to infer |
 | --- | --- | --- |
-| **Pass rate theo rule** | Phần dữ liệu đã đánh giá đáp ứng expectation. | Mọi giá trị đã chính xác ngoài thực tế. |
-| **Evaluation coverage** | Bao nhiêu đối tượng thuộc scope thực sự được kiểm tra. | Coverage cao nghĩa là logic đúng. |
-| **Unknown / unscannable** | Thiếu reference, lỗi nguồn, không đọc được định dạng. | Unknown là pass. |
-| **False positive** | Rule flag sai đối tượng hợp lệ theo tập đánh giá tham chiếu. | Có thể giảm bằng cách bỏ kiểm tra quan trọng mà không có thẩm định. |
-| **False negative** | Rule bỏ sót dữ liệu lỗi theo tập đánh giá tham chiếu. | Không đo được từ chỉ các record bị flag. |
-| **Age of unresolved issues** | Lỗi chưa được xử lý tồn tại bao lâu. | Mọi lỗi quá hạn phải tự sửa bằng suy đoán. |
-| **Correction recurrence** | Lỗi tương tự xuất hiện lại sau sửa. | Sửa record một lần đã khắc phục nguyên nhân nguồn. |
-| **Reference/schema drift** | Rule hoặc data khác danh mục/contract hiện hành. | Drift luôn là lỗi; có thể là thay đổi nghiệp vụ hợp lệ. |
-| **Downstream propagation** | Dữ liệu lỗi đã tới những hệ thống/người nhận nào. | Chỉ xử lý ở nguồn là đủ. |
-| **Privacy leakage in DQ logs** | Metadata và payload DQ có vô tình ghi raw PII/secret? | Cần lưu giá trị thật vào metric để đo. |
+| **Per-rule pass rate** | Share of evaluated data meeting expectations. | All values match real-world truth. |
+| **Evaluation coverage** | How much in-scope data was actually checked. | High coverage means rule logic is right. |
+| **Unknown / unscannable** | Missing references, source errors, unreadable formats. | Unknown equals pass. |
+| **False positive** | Rule wrongly flags valid items against reference benchmark. | Lowering it by dropping vital checks unreviewed. |
+| **False negative** | Rule misses defective data against reference benchmark. | Measurable solely from flagged records. |
+| **Age of unresolved issues** | How long open bugs persist. | Overdue bugs should be auto-fixed by guessing. |
+| **Correction recurrence** | Same defect reappearing post-fix. | Fixing a single row fixed the source root cause. |
+| **Reference/schema drift** | Rules or data diverging from current catalogs/contracts. | Drift is always an error; may be valid business change. |
+| **Downstream propagation** | Which systems/recipients received bad data. | Fixing only at the source suffices. |
+| **Privacy leakage in DQ logs** | Do DQ metadata/payloads accidentally log raw PII/secrets? | Must log real values inside metrics to measure. |
 
-### 22.3. Ngưỡng chỉ là kết quả quyết định nghiệp vụ
+### 22.3. Thresholds are business decisions
 
-Đặt **99% completeness** là SLO có thể phù hợp một tập dữ liệu, nhưng một lỗi 1% còn lại có thể ảnh hưởng đối tượng nhạy cảm. Một rule cấm **cross-tenant assignment** có thể cần hành vi chặn ngay cho từng sự kiện thay vì chấp nhận tỷ lệ lỗi nhỏ. Các giá trị mục tiêu phải được **owner xác nhận theo mức tác động**, đo và điều chỉnh; không có một tỷ lệ chuẩn áp cho mọi data quality rule.
+Setting **99% completeness** as an SLO may suit one dataset, yet the remaining 1% can hit sensitive subjects. A rule barring **cross-tenant assignment** may need immediate per-event blocking rather than tolerating a small error rate. Targets must be **owner-confirmed by impact**, measured, and tuned; there is no universal percentage across all quality rules.
 
-### 22.4. Tránh “metric gaming”
+### 22.4. Preventing "metric gaming"
 
-Nếu KPI tính số record non-null, đội phát triển có thể điền “N/A” vào mọi trường để đạt 100%. Nếu KPI tính số record không lỗi, có thể loại record khó khỏi mẫu số. Cần giám sát **eligible population, not applicable, unknown, input volume, change history và kết quả downstream** để tránh chỉ làm đẹp thống kê.
+If KPIs count non-null records, teams might fill `"N/A"` everywhere to hit 100%. If KPIs count error-free records, tough records might be excluded from the denominator. Monitor **eligible population, not applicable, unknown, input volume, change history, and downstream outcomes** to avoid cosmetic stats.
 
-## 23. Data quality rule liên kết với sharing và DLP
+## 23. Data quality rules linked with sharing and DLP
 
-Một dataset có thể đạt schema rule nhưng **không được phép chia sẻ** vì chưa có quyền, mục đích hoặc người nhận phù hợp. Ngược lại, một luồng chia sẻ được cho phép về quyền có thể cần **giữ lại** nếu dữ liệu không đủ chính xác cho hành động rủi ro cao.
+A dataset may pass schema rules yet **be disallowed from sharing** due to lacking permissions, purpose, or approved recipients. Conversely, a permission-authorized transfer may need **holding** if data lacks sufficient accuracy for high-risk actions.
 
-### Ví dụ hai tầng quyết định
+### Two-layer decision example
 
 ~~~text
 Step 1: Data quality gate
@@ -969,82 +969,82 @@ Only if both required conditions are met:
     Generate approved projection and transfer with controls.
 ~~~
 
-**Quality PASS không cấp quyền.** Một file chứa số điện thoại hợp lệ và địa chỉ đầy đủ vẫn không được gửi cho một bên nhận không có quyền. **DLP ALLOW không chứng minh accuracy**; một kênh bảo vệ tốt vẫn có thể chuyển địa chỉ sai.
+**Quality PASS does not grant permission.** A file with valid phone numbers and full addresses still cannot go to an unauthorized recipient. **DLP ALLOW does not prove accuracy**; a well-secured channel can still transmit a wrong address.
 
-### Tình huống chia sẻ dữ liệu giao vận
+### Delivery data sharing scenario
 
-Một carrier được duyệt cho một tập đơn; payload yêu cầu:
+An approved carrier serves a set of orders; payloads require:
 
-- order_ref khớp assignment của carrier;
-- delivery_method tương thích với field trong payload;
-- delivery_location đủ cho phương thức giao;
-- không chứa lịch sử mua, payment details hoặc ghi chú không cần;
-- trạng thái đơn không bị lấy từ event trễ mà chưa được reconciliation.
+- `order_ref` matches carrier assignment;
+- `delivery_method` aligns with payload fields;
+- `delivery_location` suffices for the delivery method;
+- no purchase history, payment details, or unneeded notes;
+- order status is not pulled from un-reconciled late events.
 
-Nếu một rule critical chưa đạt, hệ thống có thể **hold bản xuất của đơn liên quan**, không nhất thiết chặn tất cả đơn của mọi đối tác. Phải xử lý **đúng granularity**: chặn bản ghi lỗi nếu policy cho phép, thay vì mở toàn bộ hoặc đóng toàn bộ không cân nhắc.
+If a critical rule fails, the system can **hold that specific order's export** without blocking all orders for every partner. Act at the **right granularity**: block defective records where policy allows, rather than blindly opening all or shutting everything down.
 
-### Đừng để quality gate làm rò dữ liệu
+### Do not let quality gates leak data
 
-Thông báo “số điện thoại 091... của khách X bị sai” trong dashboard rộng hoặc email cảnh báo có thể tiết lộ thông tin. Dùng **rule_id, record_ref, nhóm lỗi và kênh review có quyền**; chỉ hiển thị giá trị thô cho người có nhu cầu được phê duyệt.
+Alerts saying "Customer X's phone 091... is wrong" on broad dashboards or emails expose personal info. Use **rule_id, record_ref, error category, and authorized review channels**; display raw values only to personnel with approved need.
 
-## 24. Audit, retention, xóa và khôi phục với dữ liệu chất lượng
+## 24. Audit, retention, deletion, and recovery for quality data
 
-**Data quality evidence** cũng là dữ liệu, đôi khi liên kết với cá nhân hoặc lộ nghiệp vụ. Nó cần kiểm kê, nhãn, quyền, owner và lịch lưu riêng.
+**Data quality evidence** is also data, sometimes linking to individuals or disclosing business operations. It requires inventory, labels, permissions, owners, and separate retention schedules.
 
-### Những bản sao phát sinh
+### Generated copies
 
-| Nơi tồn tại | Rủi ro | Kiểm soát |
+| Location | Risk | Control |
 | --- | --- | --- |
-| **DQ audit event** | Chứa record_ref, rule_id, thời gian có thể liên kết với cá nhân. | Metadata tối thiểu, quyền đọc, retention, bảo vệ tính toàn vẹn. |
-| **Quarantine** | Có thể giữ raw payload lỗi/secret/PII. | Chỉ lưu khi cần, phân quyền hẹp, expiry, review và xóa. |
-| **Repair worklist** | Ticket có thể sao chép giá trị và ảnh chụp. | Dùng tham chiếu; hạn chế attachment, phân quyền theo case. |
-| **Reprocessed event** | Có thể phát tán lại dữ liệu đã lỗi thời hoặc đã bị thu hồi quyền. | Idempotency, version, purpose/recipient re-check. |
-| **Analytics quality dashboard** | Nhóm nhỏ hoặc filter có thể suy ra thông tin. | Aggregation, giới hạn filter, quyền xem. |
-| **Backup/restore** | Khôi phục bản dữ liệu đã sửa/xóa hoặc reference cũ. | Reconciliation, chính sách phục hồi và xử lý hậu khôi phục. |
-| **Staging/test** | Bản copy dữ liệu sản xuất ngoài phạm vi. | Fixture nhân tạo, kiểm tra chuỗi đánh dấu giả. |
+| **DQ audit events** | Holds `record_ref`, `rule_id`, timestamps linkable to individuals. | Minimal metadata, read controls, retention, integrity protection. |
+| **Quarantine** | May retain raw defective payloads/secrets/PII. | Store only when needed, narrow access, expiry, review, and purge. |
+| **Repair worklists** | Tickets may copy values and screenshots. | Use references; restrict attachments, case-scoped access. |
+| **Reprocessed events** | May re-broadcast stale or permission-revoked data. | Idempotency, versioning, purpose/recipient re-checks. |
+| **Analytics quality dashboards** | Small groups or filters allow inference. | Aggregation, filter limits, view permissions. |
+| **Backups/restores** | Restores edited/deleted data or stale references. | Reconciliation, recovery policies, post-restore handling. |
+| **Staging/test** | Out-of-scope production copies. | Synthetic fixtures, check canary markers. |
 
-### Xóa dữ liệu không phải “lỗi chất lượng”
+### Data deletion is not a "quality defect"
 
-Nếu một trường được xóa theo retention hoặc yêu cầu xử lý hợp lệ, không nên để batch DQ coi nó là **missing cần phục hồi từ backup**. Rule phải biết **tình trạng vòng đời** và lý do hợp lệ của việc không tồn tại. Khôi phục dữ liệu đã được xử lý hết hạn chỉ để nâng completeness có thể đi ngược mục đích ban đầu.
+If a field was deleted per retention or valid processing requests, never let DQ batches flag it as **missing needing backup recovery**. Rules must understand **lifecycle states** and valid reasons for absence. Restoring expired data solely to lift completeness defeats the original purpose.
 
-### Chất lượng dữ liệu sau restore
+### Post-restore data quality
 
-Backup có thể mang dữ liệu, mapping hoặc quyền cũ. Sau khi restore, phải đánh giá **rule version, source version, quyền hiện hành, correction đã xảy ra, dữ liệu hết hạn và trạng thái event**. Không tự coi snapshot có timestamp mới nhất là dữ liệu đúng nhất; cần kiểm tra lineage và yêu cầu nghiệp vụ.
+Backups can carry stale data, mappings, or permissions. Post-restore, check **rule versions, source versions, active permissions, prior corrections, expired data, and event states**. Never treat the newest snapshot timestamp as automatically the truest data; verify lineage and business requirements.
 
-### Retention không có số ngày chung
+### Retention has no universal day count
 
-Thời hạn giữ evidence, quarantine, dữ liệu nghiệp vụ và backup có thể khác nhau vì mục đích/nghĩa vụ. Quyết định cần do owner và bộ phận phù hợp phê duyệt. **Không lấy lý do “có thể cần để cải thiện DQ” làm căn cứ giữ dữ liệu vô hạn**.
+Retention for evidence, quarantine, operational data, and backups differs by purpose and obligations. Owners and appropriate teams must approve decisions. **Never cite "might need it to improve DQ" as grounds for indefinite retention.**
 
-## 25. Bộ kiểm thử cho data quality rule
+## 25. Test suite for data quality rules
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Nhóm | Fixture/kịch bản | Kết quả mong đợi |
+| Group | Fixture/scenario | Expected outcome |
 | --- | --- | --- |
-| **Validity** | delivery_method là enum không hỗ trợ. | Trả mã lỗi được kiểm soát; không lưu dữ liệu trái contract. |
-| **Conditional completeness** | HOME_DELIVERY thiếu location. | Fail rule thích hợp trước persist; không log raw body. |
-| **Not applicable** | PICKUP_POINT không có home_address nhưng có pickup_point_ref hợp lệ. | Pass điều kiện tương ứng; không ép thu home_address. |
-| **Unknown** | Reference catalog tạm không khả dụng. | UNKNOWN/HOLD/RETRY theo rule; không báo PASS giả. |
-| **Reference version** | Mã từng hợp lệ ở thời điểm cũ. | Đánh giá với catalog hiệu lực phù hợp; không kết luận sai hàng loạt. |
-| **Uniqueness** | Hai tenant cùng external_order_ref. | Không gộp hai đơn thuộc tenant khác nhau. |
-| **Idempotency** | Cùng event_id gửi lại y hệt. | Không nhân đôi nghiệp vụ; xử lý retry hợp lệ. |
-| **Conflicting duplicate** | Cùng idempotency key nhưng payload khác. | Quarantine/điều tra, không ghi đè mù. |
-| **Accuracy source conflict** | Địa chỉ hồ sơ mới khác địa chỉ đã chốt của đơn. | Không tự thay địa chỉ đơn; có quy trình xác minh. |
-| **State transition** | DELIVERED rồi nhận IN_TRANSIT cũ. | Không rollback trạng thái sai; xử lý event trễ. |
-| **Clock skew** | event time ở tương lai bất thường. | Flag/UNKNOWN theo policy, không âm thầm sửa timestamp. |
-| **Cross-field consistency** | End trước start. | Fail theo contract thời gian; không tạo booking sai. |
-| **Aggregates** | Một đơn có nhiều event giao. | KPI không double count; định nghĩa đơn vị đếm rõ. |
-| **Authorization** | Caller thử sửa bản ghi ngoài tenant. | Không sửa dù dữ liệu mới qua validation. |
-| **Schema change** | Thêm trường mới vào DTO hoặc event. | Rule registry/contract test phát hiện thiếu mapping/review. |
-| **Overcollection** | Flow PICKUP gửi thêm birth_date hoặc home_address không cần. | Backend không lưu/chuyển trường thừa theo contract. |
-| **Log/trace** | Đầu vào chứa chuỗi đánh dấu giả. | Không xuất raw value vào log/ticket/dashboard. |
-| **Quarantine retention** | Record giả quá hạn quarantine. | Có xử lý theo lịch và ghi audit tối thiểu. |
-| **Correction race** | Hai reviewer sửa cùng phiên bản. | Có optimistic conflict/review, không lost update. |
-| **Backup restore** | Restore dữ liệu giả đã sửa/xóa. | Reconcile với policy hiện hành trước khi phục vụ. |
-| **Sharing quality gate** | Carrier có quyền nhưng một đơn có field critical UNKNOWN. | Không gửi đơn không đáp ứng rule bắt buộc; không lộ dữ liệu vào lỗi. |
-| **Evaluation coverage** | 100 record eligible, scanner chỉ xử lý 60. | Báo coverage 60%, không hiển thị “100% accurate”. |
+| **Validity** | `delivery_method` is unsupported enum. | Return controlled error code; persist nothing violating contract. |
+| **Conditional completeness** | `HOME_DELIVERY` lacks location. | Fail applicable rule before persisting; never log raw body. |
+| **Not applicable** | `PICKUP_POINT` lacks `home_address` yet has valid `pickup_point_ref`. | Pass relevant rule; do not force `home_address`. |
+| **Unknown** | Reference catalog temporarily unavailable. | UNKNOWN/HOLD/RETRY per rule; never report false PASS. |
+| **Reference version** | Code valid at an earlier historical point. | Evaluate against effective catalog; avoid mass false errors. |
+| **Uniqueness** | Two tenants share `external_order_ref`. | Do not merge two orders across tenants. |
+| **Idempotency** | Identical `event_id` redelivered verbatim. | No duplicated business state; valid retry handling. |
+| **Conflicting duplicate** | Same idempotency key yet differing payload. | Quarantine/investigate, never overwrite blindly. |
+| **Accuracy source conflict** | New profile address differs from locked order address. | Do not auto-change order address; run verification flow. |
+| **State transition** | `DELIVERED` followed by stale `IN_TRANSIT`. | No backward state regression; handle late events. |
+| **Clock skew** | Event time unusually in the future. | Flag/UNKNOWN per policy, never silently alter timestamps. |
+| **Cross-field consistency** | End precedes start. | Fail temporal contract; create no invalid booking. |
+| **Aggregates** | One order has multiple delivery events. | KPI avoids double counting; clear counting unit. |
+| **Authorization** | Caller tries editing out-of-tenant record. | Edit denied even if new data passes validation. |
+| **Schema change** | New field added to DTO or event. | Rule registry/contract test flags missing mapping/review. |
+| **Overcollection** | `PICKUP` flow sends unneeded `birth_date` or `home_address`. | Backend neither stores nor forwards superfluous fields. |
+| **Logs/traces** | Input holds synthetic canary markers. | Zero raw values in logs/tickets/dashboards. |
+| **Quarantine retention** | Synthetic records exceed quarantine expiry. | Scheduled disposal runs with minimal audit. |
+| **Correction race** | Two reviewers edit same version. | Optimistic conflict/review prevents lost updates. |
+| **Backup restore** | Restore synthetic data already corrected/deleted. | Reconcile against active policy before serving. |
+| **Sharing quality gate** | Authorized carrier yet order has critical field UNKNOWN. | Hold order failing mandatory rule; no data leaked in errors. |
+| **Evaluation coverage** | 100 eligible records, scanner reads only 60. | Report 60% coverage, never "100% accurate." |
 
-### Gherkin minh họa
+### Illustrative Gherkin
 
 ~~~gherkin
 Feature: Data quality rules for purpose-specific processing
@@ -1083,47 +1083,47 @@ Feature: Data quality rules for purpose-specific processing
     And the denial is recorded without raw customer values
 ~~~
 
-Đây là **tiêu chí nghiệm thu dự kiến**, không phải kết quả đã chạy trên một hệ thống thật. Kiểm tra nên sử dụng dữ liệu hoàn toàn giả, có thể cần xem **SQL thực thi, payload vào cache/event, log và trạng thái PEP**, không chỉ HTTP status hoặc một cờ pass trong response.
+These are **expected acceptance criteria**, not execution results from a real system. Testing should use entirely synthetic data and inspect **executed SQL, cache/event payloads, logs, and PEP states**, not just HTTP statuses or response pass flags.
 
-## 26. Tình huống xuyên suốt: sửa chất lượng dữ liệu giao hàng
+## 26. End-to-end scenario: fixing delivery data quality
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Một doanh nghiệp có các thành phần:
+An organization runs:
 
-- **Order Service** lưu thông tin đặt hàng và phương thức giao.
-- **Shipment Service** ghi nhận trạng thái, carrier assignment và thời điểm giao.
-- **Partner API** chuyển tập trường tối thiểu tới đối tác giao.
-- **Analytics** tính tỷ lệ giao đúng hạn theo tỉnh/tháng.
-- **Support** tiếp nhận yêu cầu sửa thông tin khi người dùng phát hiện sai.
+- **Order Service** storing order details and delivery methods.
+- **Shipment Service** recording statuses, carrier assignments, and delivery times.
+- **Partner API** sending minimal fields to delivery partners.
+- **Analytics** computing monthly on-time delivery rates by province.
+- **Support** handling correction requests when users report errors.
 
-Vấn đề xuất hiện:
+Issues arise:
 
-1. Một số đơn giao tại nhà thiếu location.
-2. Một số event tới hai lần do retry, số đơn DELIVERED trong báo cáo bị đếm trùng.
-3. Carrier A thấy assignment có shipment_ref thuộc tenant khác.
-4. Một số mã tỉnh cũ không còn trong bảng danh mục mới.
-5. Support nhận yêu cầu đổi địa chỉ hồ sơ sau khi đơn đã giao.
-6. Đối tác xin thêm lịch sử mua để “tăng chất lượng giao”.
+1. Some home-delivery orders lack locations.
+2. Some events arrive twice due to retries, double-counting DELIVERED orders in reports.
+3. Carrier A sees an assignment whose `shipment_ref` belongs to another tenant.
+4. Some older province codes no longer exist in the new catalog table.
+5. Support receives a request to change the profile address after an order delivered.
+6. A partner asks for purchase history to "improve delivery quality."
 
-### 26.2. Phân loại từng vấn đề
+### 26.2. Classifying each issue
 
-| Vấn đề | Chiều rule | Cách tiếp cận |
+| Issue | Rule dimension | Approach |
 | --- | --- | --- |
-| Thiếu điểm giao cho HOME_DELIVERY. | Conditional completeness. | Reject input mới; dữ liệu cũ review/quarantine tùy trạng thái đơn. |
-| Retry gây đếm trùng. | Idempotency, uniqueness, metric consistency. | Định nghĩa event identity và đơn vị đếm, reprocess có kiểm soát. |
-| Assignment chéo tenant. | Referential integrity, security-critical consistency. | Chặn chia sẻ, điều tra quy tắc liên kết và quyền. |
-| Mã tỉnh cũ không khớp danh mục mới. | Validity theo effective version. | Đối chiếu mã với danh mục hiệu lực tại thời điểm liên quan; không sửa lịch sử mù. |
-| Đổi địa chỉ hồ sơ sau khi đơn đã giao. | Accuracy theo object/time, provenance. | Tách profile address và order delivery snapshot; có đường sửa đúng phạm vi. |
-| Đối tác muốn lịch sử mua. | **Không phải nhu cầu DQ tự động hợp lệ.** | Xem xét purpose/recipient/field mapping; mặc định không mở rộng chia sẻ. |
+| Missing location on `HOME_DELIVERY`. | Conditional completeness. | Reject new inputs; review/quarantine historicals by order state. |
+| Retries causing double counting. | Idempotency, uniqueness, metric consistency. | Define event identity and counting units; controlled reprocessing. |
+| Cross-tenant assignment. | Referential integrity, security-critical consistency. | Block sharing; investigate linking logic and permissions. |
+| Old province codes missing in new catalog. | Effective-version validity. | Check codes against catalog effective at relevant time; never blindly rewrite history. |
+| Profile address edit post-delivery. | Object/time-scoped accuracy, provenance. | Separate profile address from order delivery snapshot; scoped edit path. |
+| Partner wants purchase history. | **Not an automatically valid DQ need.** | Review purpose/recipient/field mapping; default to no expansion. |
 
-### 26.3. Một quality rule cho báo cáo
+### 26.3. Quality rule for reporting
 
-Giả định mỗi shipment có nhiều event. KPI cần **mỗi đơn giao được tính một lần theo định nghĩa đã duyệt**, không phải đếm mỗi event DELIVERED.
+Suppose each shipment generates multiple events. The KPI needs **each delivery counted once per approved definition**, not counting every DELIVERED event.
 
 ~~~sql
--- Ví dụ giả định: shipment_facts có một hàng đã reconciliation
--- cho mỗi shipment theo đơn vị đếm của báo cáo.
+-- Hypothetical example: shipment_facts holds one reconciled row
+-- per shipment matching the report counting unit.
 SELECT
     province_code,
     report_month,
@@ -1138,46 +1138,46 @@ WHERE tenant_ref = :authorized_tenant
 GROUP BY province_code, report_month;
 ~~~
 
-Nếu nguồn thực tế chứa nhiều hàng trên mỗi shipment, **không được dùng trực tiếp COUNT(*)** trước khi xác định cách chọn một kết quả cuối theo event identity và trạng thái. Cần nêu rõ “COMPLETED” có nghĩa gì trong mô hình, các đơn chưa hoàn tất có nằm ở mẫu số không và có áp dụng quy tắc hủy/hoàn riêng không.
+If the actual source has multiple rows per shipment, **never run `COUNT(*)` directly** before defining how a single final outcome is selected by event identity and state. Define what `COMPLETED` means, whether incomplete orders enter the denominator, and separate cancel/refund rules.
 
-### 26.4. Quyết định chia sẻ
+### 26.4. Sharing decision
 
-Đối tác đã được phê duyệt có thể nhận **đơn đang được phân công + địa điểm giao cần thiết + trạng thái liên quan**. Nếu một đơn chưa qua rule dữ liệu bắt buộc, service có thể giữ đúng đơn đó và gửi hướng xử lý, thay vì gửi giá trị giả để “đạt SLA”. Tuy nhiên, không tự dừng toàn hệ thống vì một chỉ số báo cáo phụ bị trễ; mức ảnh hưởng và hành động phải phân biệt.
+Approved partners receive **assigned orders + needed drop location + relevant status**. If an order fails a mandatory data rule, the service can hold that specific order and emit remediation steps rather than filling fake values to "hit SLA." Still, do not halt the whole system because a secondary reporting metric lags; match impact severity to action.
 
-### 26.5. Bằng chứng cuối cùng
+### 26.5. Final evidence
 
-Đầu ra của một chu trình xử lý nên gồm **rule outcome, tập record bị ảnh hưởng theo mã tham chiếu, owner, trạng thái sửa, version và kết quả kiểm tra lại**, cùng thông tin cần thiết để đối soát downstream. Không cần phát hành bảng full customer profile để chứng minh đã sửa lỗi.
+Outputs of a remediation cycle should include **rule outcome, affected record references, owner, fix status, version, and re-verification results**, plus details needed for downstream reconciliation. Never publish full customer profile tables to prove a bug was fixed.
 
-## 27. Những anti-pattern thường gặp
+## 27. Common anti-patterns
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Accuracy = qua regex”. | Dữ liệu đúng định dạng nhưng sai với thực tế. | Tách validity với accuracy, có nguồn xác minh phù hợp. |
-| Mọi field đều NOT NULL. | Overcollection, sai ở use case không áp dụng. | Completeness theo purpose và điều kiện. |
-| Thêm sentinel N/A để nâng tỷ lệ. | Báo cáo chất lượng giả và dữ liệu không chính xác. | Phân biệt unknown/not applicable/withheld. |
-| Dùng COUNT(*) làm KPI mà không định nghĩa đơn vị đếm. | Retry và nhiều event làm sai chỉ số. | Quy định business key, state và reconciliation. |
-| Unique theo số điện thoại hoặc tên. | Gộp nhầm các cá nhân khác nhau. | Khóa phù hợp với nguồn/tenant, review entity resolution. |
-| Áp danh mục mới vào toàn bộ dữ liệu cũ. | Flag sai dữ liệu hợp lệ theo thời điểm. | Reference version/effective date và migration có kiểm soát. |
-| Lấy timestamp lớn nhất làm sự thật. | Event trễ hoặc clock skew ghi đè trạng thái đúng. | Workflow/version/provenance và xử lý out-of-order. |
-| Khi reference service lỗi thì PASS. | Dữ liệu chưa kiểm tra lọt vào xử lý/chia sẻ. | UNKNOWN, retry/hold hoặc safe fallback được duyệt. |
-| Rule fail là xóa record ngay. | Mất chứng cứ, hỏng nghiệp vụ và audit. | Reject/quarantine/correction theo vòng đời và severity. |
-| Auto-correct địa chỉ theo nguồn mới nhất. | Có thể giao nhầm hoặc sai snapshot đơn. | Xác định nguồn chuẩn theo field/object/time, xác minh khi cần. |
-| DQ dashboard ghi nguyên dữ liệu lỗi. | Tạo kho PII/secret không cần thiết. | Metadata, rule ID, reference và quyền review hẹp. |
-| Quarantine vô thời hạn. | Tích tụ dữ liệu nhạy cảm và bản lỗi. | Retention, owner, trạng thái xử lý và xóa. |
-| Copy production để kiểm tra DQ ở test. | Phát tán dữ liệu thật sang môi trường khác. | Tạo fixture dữ liệu giả, trường hợp biên có chủ đích. |
-| Chỉ đo pass rate, không đo coverage. | Chỉ scan 10% vẫn báo đạt cao. | Theo dõi eligible/evaluated/unknown/not applicable. |
-| Một global quality score cho mọi purpose. | Che rule critical và sự khác biệt tác động. | Rule-level metrics, severity và mục đích cụ thể. |
-| Khi rule đổi không có version. | Không tái hiện kết quả hoặc điều tra lịch sử. | Registry/version, rollout, review/backfill theo quyết định. |
-| Sửa nguồn nhưng quên cache/export/đối tác. | Dữ liệu sai tiếp tục được dùng downstream. | Data lineage, correction event, reconciliation và vòng đời. |
-| Dữ liệu đã xóa bị hệ DQ tự khôi phục. | Có thể trái retention/điều kiện xử lý. | Nhận biết lifecycle state, backup policy và quyền xóa. |
-| Quality PASS được coi là sharing ALLOW. | Dataset tốt vẫn có thể tới sai recipient. | DQ và authorization/DLP là hai cổng độc lập. |
-| Chọn ngưỡng cố định không xét ảnh hưởng. | Lỗi nghiêm trọng bị coi nhỏ hoặc lỗi nhẹ gây tắc nghẽn. | Severity, exposure, use case và SLO được owner phê duyệt. |
+| "Accuracy = passing regex." | Valid-format data disagrees with reality. | Separate validity from accuracy with appropriate verification sources. |
+| Every field `NOT NULL`. | Overcollection, breaks non-applicable use cases. | Conditional completeness by purpose. |
+| Adding `"N/A"` sentinels to boost ratios. | Fake quality reports and inaccurate data. | Separate unknown/not-applicable/withheld. |
+| Using `COUNT(*)` as KPI without defining unit. | Retries and multi-events distort metrics. | Define business keys, states, and reconciliation. |
+| Unique constraints on phone or name. | Wrongly merges distinct individuals. | Source/tenant-scoped keys, reviewed entity resolution. |
+| Applying new catalog to all old data. | Flags historically valid data wrongly. | Reference versions/effective dates and controlled migrations. |
+| Treating highest timestamp as truth. | Late events or clock skew overwrite right state. | Workflows/versions/provenance and out-of-order handling. |
+| Failing reference service treated as PASS. | Unchecked data enters processing/sharing. | UNKNOWN, retry/hold, or approved safe fallback. |
+| Rule fail immediately deletes record. | Loses evidence, breaks business and audits. | Reject/quarantine/correct per lifecycle and severity. |
+| Auto-correcting address from latest source. | Misdelivers or corrupts order snapshots. | Define authoritative source by field/object/time, verify when needed. |
+| DQ dashboards log raw defective values. | Creates unneeded PII/secret stores. | Metadata, rule IDs, references, narrow review permissions. |
+| Indefinite quarantine. | Accumulates sensitive data and defects. | Retention, owners, handling status, and deletion. |
+| Copying production to test DQ rules. | Spreads real data to weaker environments. | Build synthetic fixtures targeting intentional edge cases. |
+| Measuring pass rate without coverage. | Scanning 10% still reports high pass rate. | Track eligible/evaluated/unknown/not-applicable. |
+| One global quality score for all purposes. | Masks critical rules and impact differences. | Rule-level metrics, severity, and concrete purposes. |
+| Changing rules without versions. | Cannot reproduce results or audit history. | Registry/versions, rollouts, reviewed backfills. |
+| Fixing source yet forgetting caches/exports/partners. | Bad data keeps serving downstream. | Data lineage, correction events, reconciliation, lifecycle. |
+| DQ system restores lawfully deleted data. | Can breach retention/processing conditions. | Respect lifecycle states, backup policies, deletion rights. |
+| Quality PASS treated as sharing ALLOW. | Good dataset can still go to wrong recipient. | DQ and authorization/DLP are two independent gates. |
+| Fixed thresholds ignoring impact. | Severe bugs treated lightly or minor bugs block flow. | Owner-approved severity, exposure, use cases, and SLOs. |
 
-## 28. Bài tập thực hành: rule catalog cho hệ thống đặt lịch đa tenant
+## 28. Practice exercise: rule catalog for a multi-tenant booking system
 
-### 28.1. Đề bài
+### 28.1. Prompt
 
-Một nền tảng đặt lịch hỗ trợ nhiều tenant có các field:
+A multi-tenant booking platform has fields:
 
 ~~~text
 appointment_ref, tenant_ref, service_type, location_code,
@@ -1186,69 +1186,69 @@ customer_ref, contact_email, contact_phone,
 free_text_note, created_at, updated_at
 ~~~
 
-Nền tảng có ba mục đích:
+The platform serves three purposes:
 
-1. **P1 – Đặt lịch tại cơ sở:** chọn loại dịch vụ, điểm hẹn và khoảng giờ còn trống.
-2. **P2 – Nhắc lịch theo kênh đã chọn:** gửi thông báo qua ứng dụng/email/SMS khi điều kiện xử lý áp dụng được đáp ứng.
-3. **P3 – Báo cáo số lịch hoàn tất theo cơ sở/tuần:** chỉ cần dữ liệu tổng hợp để bố trí nhân lực.
+1. **P1 – In-person facility booking:** choose service type, location, and open time slot.
+2. **P2 – Reminders on chosen channel:** notify via app/email/SMS when applicable processing conditions hold.
+3. **P3 – Completed bookings report by location/week:** aggregates only for staffing allocation.
 
-Nhóm phát triển đề xuất “mọi lịch phải có cả email và phone, mọi field đều NOT NULL, ai không nhập địa chỉ thì coi chất lượng thấp; mỗi lần validation fail phải log toàn bộ body để debug; cứ có hai lịch cùng customer_ref thì xóa một; mọi dữ liệu cũ có status UNKNOWN phải sửa thành CONFIRMED”.
+Developers propose: "Every booking must have both email and phone, every field NOT NULL, anyone omitting address counts as low quality; every validation failure logs the full body to debug; if two bookings share `customer_ref`, delete one; fix all old `UNKNOWN` statuses to `CONFIRMED`."
 
-### 28.2. Yêu cầu
+### 28.2. Requirements
 
-1. Chỉ ra **ít nhất tám** vấn đề về tính đúng đắn, privacy, minimization và khả năng điều tra trong đề xuất.
-2. Viết **purpose-to-field mapping** cho P1/P2/P3, đánh dấu Required/Conditional/Optional/Derived/Not-collected.
-3. Xây **ít nhất sáu data quality rules** về validity, conditional completeness, consistency, uniqueness, timeliness và accuracy hoặc reconciliation.
-4. Với từng rule nêu **ID, scope, expectation, not-applicable, severity, action, owner và reference/version**.
-5. Thiết kế SQL hoặc validation giả để đảm bảo **appointment_end sau appointment_start** khi cả hai được cung cấp theo contract, nhưng không yêu cầu home_address cho use case không cần.
-6. Nêu cách phát hiện **duplicate booking** mà không gộp mọi lịch cùng customer_ref, và cách phân biệt retry/idempotency với hai lịch thật.
-7. Với event **APPOINTMENT_CONFIRMED** đến trễ sau **APPOINTMENT_CANCELLED**, mô tả xử lý theo workflow/version thay vì last-write-wins mù.
-8. Với báo cáo P3, nêu **đơn vị đếm**, bộ lọc tenant/cơ sở/tuần và cách không load contact_email/phone vào analytics.
-9. Thiết kế quarantine/audit chỉ lưu **reference và rule outcome** khi đủ; nêu quyền và retention.
-10. Viết ít nhất **tám ca kiểm thử** bao gồm NULL hợp lệ, invalid enum, cross-tenant, duplicate retry, event trễ, quality UNKNOWN, log leakage và schema change.
-11. Mô tả quy trình correction có provenance, owner và kiểm tra lại đối với một lịch bị gán nhầm cơ sở.
-12. Nêu khi nào dữ liệu quá hạn đã xóa **không được khôi phục chỉ để tăng completeness**.
+1. Identify **at least eight** flaws in correctness, privacy, minimization, and investigability in that proposal.
+2. Write a **purpose-to-field mapping** for P1/P2/P3 marking Required/Conditional/Optional/Derived/Not-collected.
+3. Build **at least six data quality rules** covering validity, conditional completeness, consistency, uniqueness, timeliness, and accuracy or reconciliation.
+4. For each rule specify **ID, scope, expectation, not-applicable, severity, action, owner, and reference/version**.
+5. Design SQL or validation logic ensuring **`appointment_end` follows `appointment_start`** when both are provided per contract, without demanding `home_address` for unneeded use cases.
+6. Explain how to detect **duplicate bookings** without merging all bookings for a `customer_ref`, and separate retry/idempotency from two genuine bookings.
+7. For a late `APPOINTMENT_CONFIRMED` arriving after `APPOINTMENT_CANCELLED`, describe workflow/version handling instead of blind last-write-wins.
+8. For P3 reporting, specify **counting unit**, tenant/location/week filters, and how analytics avoids loading `contact_email`/`phone`.
+9. Design quarantine/audit storing only **references and rule outcomes** when sufficient; define permissions and retention.
+10. Write at least **eight test cases** covering valid NULLs, invalid enums, cross-tenant, duplicate retries, late events, quality UNKNOWN, log leaks, and schema changes.
+11. Describe a correction workflow with provenance, owner, and re-verification for a booking assigned to the wrong location.
+12. State when expired deleted data **must not be restored merely to boost completeness**.
 
-### 28.3. Ma trận hướng giải rút gọn
+### 28.3. Condensed solution matrix
 
-| Trường | P1 đặt lịch | P2 nhắc lịch | P3 báo cáo |
+| Field | P1 booking | P2 reminders | P3 reporting |
 | --- | --- | --- | --- |
-| **appointment_ref** | Derived/required do hệ thống cấp. | Conditional để liên kết thông báo. | Có thể dùng nội bộ để tránh đếm trùng, không cần ở kết quả cuối. |
-| **service_type, location_code, time** | Required/conditional tùy loại lịch. | Chỉ các phần cần trong nội dung nhắc. | location_code + tuần (derived) là chiều tổng hợp. |
-| **contact_email** | Không bắt buộc nếu không cần cho việc đặt lịch. | Conditional khi chọn kênh email và điều kiện xử lý hợp lệ. | Not collected for this purpose. |
-| **contact_phone** | Không bắt buộc cho mọi lịch. | Conditional khi chọn SMS hoặc quy trình có nhu cầu được duyệt. | Not collected for this purpose. |
-| **free_text_note** | Optional/conditional nếu có nhu cầu mô tả cụ thể. | Không tự cần trong payload nhắc. | Không cần. |
-| **status** | Required/derived theo workflow. | Conditional theo loại thông báo. | Cần để xác định lịch hoàn tất theo định nghĩa. |
+| **appointment_ref** | Derived/required system-issued. | Conditional to link notification. | Usable internally to avoid double counting, unneeded in final output. |
+| **service_type, location_code, time** | Required/conditional per booking type. | Only parts needed in reminder content. | `location_code` + week (derived) as grouping dimensions. |
+| **contact_email** | Optional/unneeded if not required for booking. | Conditional when email chosen and valid processing conditions hold. | Not collected for this purpose. |
+| **contact_phone** | Not mandatory for all bookings. | Conditional when SMS chosen or approved flow requires. | Not collected for this purpose. |
+| **free_text_note** | Optional/conditional if specific note needed. | Not automatically needed in reminder payloads. | Unneeded. |
+| **status** | Required/derived per workflow. | Conditional per notification type. | Needed to identify completed bookings per definition. |
 
-**Ví dụ rule:** “Với appointment tại cơ sở đã chọn thời điểm bắt đầu và kết thúc, end phải sau start theo cùng ngữ nghĩa timezone; khi fail request mới, reject không persist và không log raw body”. “Với P2 qua email, contact_email chỉ cần nếu đã chọn email và điều kiện xử lý được phép; không áp rule này cho nhắc qua ứng dụng”. “Một appointment_ref duy nhất trong tenant; cùng customer_ref có thể có nhiều lịch hợp lệ”.
+**Example rules:** "For facility bookings specifying start and end times, end must follow start under identical timezone semantics; on failure for new requests, reject without persisting and log no raw body." "For P2 via email, `contact_email` is required only when email is selected and processing conditions permit; do not apply to in-app reminders." "`appointment_ref` is unique within a tenant; one `customer_ref` may have multiple valid bookings."
 
-**Hướng giải đầy đủ** cần đi từ requirement → rule catalog → enforcement → metric → correction → lifecycle. Không đánh đồng dữ liệu chất lượng cao với hồ sơ chứa nhiều thông tin cá nhân. Ngược lại, không cắt những trường thực sự cần để đặt lịch chính xác hoặc giữ toàn vẹn trạng thái.
+**A complete solution** flows from requirements → rule catalog → enforcement → metrics → corrections → lifecycle. Never equate high-quality data with profiles packed with personal details. Equally, never trim fields truly needed for accurate bookings or state integrity.
 
-## 29. Checklist trước khi phê duyệt data quality rule
+## 29. Pre-approval checklist for data quality rules
 
-1. **Có mục đích cụ thể không?** Rule phục vụ kết quả/tác vụ nào và ở tầng nào?
-2. **Đã phân biệt dimension chưa?** Accuracy, validity, completeness, uniqueness, consistency, timeliness hay integrity?
-3. **Scope đã rõ chưa?** Dataset, field, hàng, tenant, nguồn, thời gian và điều kiện áp dụng?
-4. **Có xác định not-applicable không?** Trường không cần cho use case không bị tính là lỗi?
-5. **Expectation kiểm thử được chứ?** Có công thức/điều kiện/nguồn tham chiếu cụ thể?
-6. **Reference có version và hiệu lực không?** Không đánh giá lịch sử bằng bảng danh mục không phù hợp?
-7. **Có owner/reviewer và rule_version không?** Khi logic đổi, ai phê duyệt?
-8. **Có phân biệt PASS/FAIL/UNKNOWN/NOT_APPLICABLE không?** Không “làm đẹp” pass rate vì thiếu coverage?
-9. **Severity phản ánh hậu quả thật không?** Có xét nhóm bị ảnh hưởng, nhãn, quyền và nghiệp vụ?
-10. **Action phù hợp từng điểm kiểm tra không?** Reject/quarantine/warn/correct/hold có làm mất dữ liệu hợp lệ không?
-11. **Đã kiểm tra authorization riêng chưa?** Dữ liệu đúng không tự cho đọc/sửa/chia sẻ?
-12. **Có tránh thu thập thừa không?** Không thêm trường nhạy cảm chỉ để đạt completeness?
-13. **Có quản lý source of truth và provenance không?** Không tự sửa từ timestamp mới nhất?
-14. **Có xử lý retry/out-of-order không?** Idempotency, dedup và workflow có version?
-15. **Có SQL/API/pipeline enforcement thật không?** Không chỉ rule trên tài liệu hoặc dashboard monitor?
-16. **Có kiểm thử SQL/schema/side effects không?** Dữ liệu lỗi không bị ghi vào cache/log/event ngoài mục đích?
-17. **Có test cross-tenant và field-level scope không?** Rule không làm lộ hồ sơ ngoài quyền?
-18. **Quarantine/audit có tối thiểu không?** Tránh raw payload; có quyền và thời hạn lưu?
-19. **Có correction và downstream reconciliation không?** Sửa nguồn có được truyền đúng và không ghi đè sai?
-20. **Retention/delete/backup được xét chưa?** Dữ liệu hết hạn không bị hệ thống DQ khôi phục tùy tiện?
-21. **Quality metrics có mẫu số đúng không?** Theo dõi eligible, evaluated, unknown, no-data và false positive?
-22. **Có rà khi thay schema, partner, reference hoặc mục đích không?** Test và policy theo version?
-23. **Có đường xử lý ngoại lệ rõ không?** Reviewer, lý do, expiry, hard rule và dấu vết?
-24. **Có kiểm chứng chất lượng cho mục đích sử dụng, không phải điểm số hình thức không?** Kết quả có giúp người dùng và hệ thống đúng hơn?
+1. **Is there a concrete purpose?** Which outcome/task does the rule serve, and at which layer?
+2. **Is the dimension clear?** Accuracy, validity, completeness, uniqueness, consistency, timeliness, or integrity?
+3. **Is scope explicit?** Dataset, field, rows, tenant, source, timeframe, and activation conditions?
+4. **Is not-applicable defined?** Are unneeded fields excluded from error counts?
+5. **Is the expectation testable?** Are formulas/conditions/references concrete?
+6. **Are references versioned and time-bound?** Historical data not judged against mismatched catalogs?
+7. **Are owner/reviewer and `rule_version` assigned?** Who approves logic changes?
+8. **Are PASS/FAIL/UNKNOWN/NOT_APPLICABLE separated?** Pass rates not inflated by missing coverage?
+9. **Does severity match real harm?** Considers affected groups, labels, permissions, and business impact?
+10. **Do actions fit each checkpoint?** Reject/quarantine/warn/correct/hold avoid losing valid data?
+11. **Is authorization checked independently?** Accurate data does not auto-grant read/edit/share?
+12. **Is overcollection avoided?** No extra sensitive fields demanded just to hit completeness?
+13. **Are source of truth and provenance managed?** No auto-fixing from latest timestamps alone?
+14. **Are retries/out-of-order handled?** Idempotency, dedup, and versioned workflows?
+15. **Is real SQL/API/pipeline enforcement present?** Not just documented rules or passive monitor dashboards?
+16. **Are SQL/schema/side effects tested?** Bad data never leaks into caches/logs/events out of purpose?
+17. **Are cross-tenant and field-level scopes tested?** Rules do not expose unauthorized records?
+18. **Are quarantine/audits minimal?** Raw payloads avoided; permissions and retention limits set?
+19. **Are corrections and downstream reconciliation covered?** Source fixes propagate properly without bad overwrites?
+20. **Are retention/deletion/backups considered?** Expired data not arbitrarily restored by DQ tools?
+21. **Do quality metrics use right denominators?** Track eligible, evaluated, unknown, no-data, and false positives?
+22. **Are reviews triggered on schema, partner, reference, or purpose shifts?** Versioned tests and policies?
+23. **Is there a clear exception path?** Reviewer, rationale, expiry, hard rules, and trails?
+24. **Is quality verified for actual fitness for use, not vanity scores?** Does the result make users and systems more accurate?
 
-**Data quality rule biến yêu cầu “dữ liệu đủ chính xác và đáng tin để sử dụng” thành một điều kiện có phạm vi, đo lường, chủ sở hữu, hành động và lịch sử rõ ràng.** Đối với mô hình phân loại và tối thiểu hóa, rule tốt phải **đúng mục đích, không buộc thu thập trường thừa, hạn chế dữ liệu trong log/quarantine, giữ provenance khi sửa và tôn trọng quyền chia sẻ, retention và xóa**. Khi kết hợp validation ở nguồn, constraints, reconciliation, kiểm thử và giám sát trung thực về coverage/unknown, hệ thống vừa nâng chất lượng dữ liệu vừa tránh tạo thêm rủi ro riêng tư trong chính quá trình cải thiện chất lượng.
+**Data quality rules turn "data sufficiently accurate and trustworthy to use" into conditions with clear scope, measurement, accountability, actions, and history.** Under classification and minimization models, sound rules must be **fit for purpose, avoid forcing excess fields, minimize data in logs/quarantine, preserve provenance on corrections, and respect sharing rights, retention, and deletion**. Combining source validation, constraints, reconciliation, testing, and honest reporting of coverage/unknowns improves data quality without creating new privacy risks along the way.

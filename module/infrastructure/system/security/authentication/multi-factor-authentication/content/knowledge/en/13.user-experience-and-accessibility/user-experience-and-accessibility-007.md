@@ -1,732 +1,731 @@
-# Hiển thị ngữ cảnh yêu cầu để người dùng nhận ra phê duyệt giả
+# Displaying Request Context So Users Can Spot Fake Approvals
 
-> **Chương:** Trải nghiệm và khả năng tiếp cận  
-> **Phạm vi module:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — hiểu bản chất xác thực đa yếu tố (MFA) và các yếu tố liên quan. Bài học thuộc **bảo mật nói chung**, không phụ thuộc ngôn ngữ lập trình, hệ điều hành hay một nhà cung cấp cụ thể.
+> **Chapter:** User Experience and Accessibility  
+> **Module scope:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — understanding the fundamentals of multi-factor authentication (MFA) and related factors. This lesson covers **general security**, independent of programming language, operating system, or specific vendor.
 
-## 1. Vì sao một nút “Phê duyệt” có thể trở thành điểm yếu?
+## 1. Why Can a Single "Approve" Button Become a Weakness?
 
-Một người đang làm việc bỗng nhận thông báo trên điện thoại:
+While working, someone suddenly receives a phone notification:
 
-> “Có yêu cầu đăng nhập. **Phê duyệt** / **Từ chối**.”
+> "Sign-in request. **Approve** / **Deny**."
 
-Họ không mở trình duyệt, không vừa nhập mật khẩu, nhưng lại có một yêu cầu MFA. Họ có thể nghĩ đây là lỗi của ứng dụng, thông báo từ một phiên cũ hoặc yêu cầu do đồng nghiệp tạo. Nếu kẻ tấn công đã biết mật khẩu và liên tục kích hoạt các thông báo, người dùng có thể **bấm phê duyệt để thông báo ngừng xuất hiện**.
+They have no browser open and did not just type a password, yet an MFA prompt popped up. They might think it is an app glitch, a leftover prompt from an earlier session, or something triggered by a coworker. If an attacker already knows the password and keeps triggering prompts, the user may **tap Approve just to make the notifications stop**.
 
-Kiểu lạm dụng ấy thường được gọi là **MFA fatigue** hoặc **push bombing**. Đây là tình huống trong đó việc có thêm một yếu tố không tự bảo đảm người dùng đã chủ động đồng ý với **đúng yêu cầu**.
+This abuse pattern is commonly called **MFA fatigue** or **push bombing**. It demonstrates a case where adding another factor does not guarantee the user intentionally consented to **the right request**.
 
-Thông báo thiếu ngữ cảnh tạo ra hai vấn đề đồng thời:
+Context-free prompts create two problems at once:
 
-- **Về bảo mật:** người dùng không có đủ dấu hiệu để nhận ra yêu cầu do kẻ khác khởi tạo, hoặc chỉ nhận ra khi đã quá muộn.
-- **Về trải nghiệm:** người dùng hợp lệ có thể nhầm lẫn giữa nhiều yêu cầu, mất thời gian, bấm sai hoặc không hiểu phải xử lý thông báo bất thường thế nào.
+- **Security:** users lack cues to spot attacker-initiated prompts, or realize too late.
+- **Usability:** legitimate users confuse simultaneous requests, waste time, mis-tap, or do not know how to respond to anomalies.
 
-Mục tiêu bài học là làm cho thông báo MFA trở thành một **điểm ra quyết định có thông tin**: người dùng hiểu **ai đang yêu cầu, cho tài khoản nào, tại dịch vụ nào, để làm gì, từ đâu và trong khoảng thời gian nào** — đồng thời hệ thống phải **xác minh kỹ thuật**, không đặt toàn bộ an toàn lên sự tỉnh táo của người dùng.
+This lesson aims to turn MFA prompts into **informed decision points**: users understand **who is asking, for which account, on which service, to do what, from where, and when**—while the system performs **technical verification** instead of resting all security on user vigilance.
 
-**Nguyên tắc:** hiển thị ngữ cảnh giúp phát hiện gian lận và giảm nhầm lẫn, nhưng **không tự biến push/OTP thành giao thức chống phishing**.
+**Principle:** displaying context helps detect fraud and reduce errors, yet **does not by itself turn push/OTP into a phishing-resistant protocol**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện thông báo MFA đáng ngờ và rủi ro phê duyệt mù.
-2. Phân biệt **ngữ cảnh giao diện**, **bằng chứng xác thực**, **ý định xác thực** và **phê duyệt giao dịch**.
-3. Chọn trường thông tin quan trọng cần xuất hiện trong thông báo: dịch vụ, tài khoản, hành động, thiết bị, thời điểm và tín hiệu vị trí có giới hạn.
-4. Giải thích **number matching/challenge transfer**, sự khác biệt với nút Approve thuần túy và yêu cầu OOB của NIST SP 800-63B-4.
-5. Thiết kế hiển thị dễ hiểu khi có nhiều yêu cầu cùng lúc, callback đến trễ và yêu cầu bị hủy.
-6. Tránh tạo cảm giác an toàn giả từ IP, địa lý, logo hoặc tên thiết bị có thể sai lệch.
-7. Cung cấp thao tác **Từ chối, Báo cáo yêu cầu lạ, Đổi phương thức** an toàn mà không mở đường bỏ MFA.
-8. Đánh giá khả năng tiếp cận theo WCAG 2.2, bao gồm người dùng không thể chép/nhớ mã, dùng trình đọc màn hình hoặc không dùng smartphone.
-9. Viết checklist và kiểm thử bảo mật–trải nghiệm cho phê duyệt MFA.
+1. Recognize suspicious MFA prompts and the risks of blind approval.
+2. Distinguish **UI context**, **authenticator proof**, **authentication intent**, and **transaction approval**.
+3. Select key fields for prompts: service, account, action, device, timestamp, and bounded location signals.
+4. Explain **number matching/challenge transfer**, how it differs from bare Approve buttons, and NIST SP 800-63B-4 OOB rules.
+5. Design clear interfaces for concurrent requests, delayed callbacks, and cancelled prompts.
+6. Avoid creating false assurance from spoofable IPs, geography, logos, or device names.
+7. Provide safe **Deny, Report suspicious request, and Switch method** actions without opening MFA bypasses.
+8. Evaluate accessibility under WCAG 2.2, including users unable to copy/memorize codes, screen reader users, and smartphone-free users.
+9. Write security–UX checklists and test suites for MFA approvals.
 
-## 2. Bốn khái niệm cần phân biệt
+## 2. Four Concepts to Distinguish
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ | Điều nó không chứng minh |
+| Concept | Question it answers | Example | What it does NOT prove |
 |---|---|---|---|
-| **Ngữ cảnh yêu cầu** | Yêu cầu này trông như thế nào, cho việc gì? | “Đăng nhập cổng nhân sự, Firefox trên Windows, 14:32” | Người dùng đã thực sự khởi tạo yêu cầu |
-| **Authentication intent** | Người dùng có **chủ động tham gia** thao tác xác thực này không? | Nhập mã từ màn hình chính sang ứng dụng xác thực | Người dùng không bị lừa về trang hoặc giao dịch |
-| **Bằng chứng authenticator** | Phương tiện đã liên kết có phản hồi hợp lệ không? | Mã OOB hợp lệ; WebAuthn assertion có chữ ký | Người dùng có quyền làm mọi hành động |
-| **Phê duyệt giao dịch** | Người dùng có đồng ý **đúng nội dung hành động** không? | Xác nhận người nhận, số tiền, phiên bản giao dịch | Chỉ vì đã đăng nhập là được phép giao dịch |
+| **Request context** | What does this request look like and what is it for? | "Sign in to HR Portal, Firefox on Windows, 14:32" | That the user actually initiated the request |
+| **Authentication intent** | Did the user **actively participate** in this auth step? | Entering a code from the primary screen into the authenticator app | That the user wasn't tricked about the site or transaction |
+| **Authenticator proof** | Did the bound authenticator respond validly? | Valid OOB secret; signed WebAuthn assertion | That the user is authorized for every action |
+| **Transaction approval** | Did the user agree to **the exact payload**? | Confirming recipient, amount, transaction version | That mere sign-in authorizes arbitrary transactions |
 
-**Ngữ cảnh là dữ liệu để giúp con người đánh giá**. Nó không phải nhóm yếu tố thứ tư, không phải bằng chứng danh tính pháp lý, và không thay thế kiểm tra chữ ký, challenge, hạn dùng, session hay authorization ở phía dịch vụ.
+**Context helps humans judge.** It is not a fourth factor category, not legal identity proof, and never replaces server-side checks of signatures, challenges, expiration, sessions, or authorization.
 
-### 2.1. Ngữ cảnh phải gắn với một yêu cầu có định danh
+### 2.1. Context Must Bind to an Identified Request
 
 ~~~text
-Authentication request (mô hình khái niệm):
-  request_id       : R-731...  (định danh khó đoán phía máy chủ)
-  account_id       : tài khoản đã được liên kết
-  relying_party    : cổng nhân sự
-  action           : đăng nhập mới
+Authentication request (conceptual model):
+  request_id       : R-731...  (server-generated unpredictable ID)
+  account_id       : bound account
+  relying_party    : HR Portal
+  action           : new sign-in
   created_at       : 14:32:10 UTC+7
-  expires_at       : thời hạn theo chính sách
-  client_context   : browser, OS, thiết bị, tín hiệu mạng
-  authenticator_id : ứng dụng xác thực đã đăng ký
-  required_policy  : MFA đủ mức yêu cầu
+  expires_at       : policy expiration
+  client_context   : browser, OS, device, network signals
+  authenticator_id : registered authenticator app
+  required_policy  : required MFA level
   status           : PENDING / DENIED / EXPIRED / COMPLETED
 ~~~
 
-Đây không phải cấu trúc chuẩn hóa của mọi nhà cung cấp. Nó giúp hiểu rằng **thông báo và hành động Approve/Deny phải trỏ tới đúng `request_id` ở máy chủ**, thay vì “yêu cầu mới nhất của tài khoản”.
+This is not a universal vendor schema. It illustrates that **notifications and Approve/Deny actions must reference a specific server `request_id`**, rather than "the account's latest request."
 
-Nếu người dùng mở hai cửa sổ đăng nhập, mỗi lần xác thực cần có ngữ cảnh riêng. Hệ thống không được lấy thông tin của cửa sổ A nhưng lại hoàn tất phiên B.
+If a user opens two browser windows, each authentication needs distinct context. The system must never display Window A's details while completing Window B's session.
 
-### 2.2. Nguồn nào đáng tin?
+### 2.2. Which Sources Are Trustworthy?
 
-- **Tài khoản, tên dịch vụ và hành động:** nên lấy từ cấu hình/đăng ký tin cậy của RP hoặc IdP, không từ nhãn tùy ý do bên yêu cầu đăng nhập gửi.
-- **Thời điểm tạo, trạng thái, phạm vi quyền:** lấy từ bản ghi yêu cầu được kiểm soát phía verifier.
-- **Trình duyệt, hệ điều hành, tên thiết bị:** có thể được suy ra từ user agent hoặc dữ liệu thiết bị và **có thể bị giả/mất chính xác**.
-- **Địa điểm đăng nhập:** thường chỉ là **ước lượng từ địa chỉ IP**, không phải vị trí GPS đã xác minh.
-- **Số tiền, người thụ hưởng, quyền cần cấp:** phải lấy từ **bản ghi giao dịch phía server**, không từ chuỗi mô tả do client tự gửi.
+- **Account, service name, and action:** pull from trusted RP/IdP registrations, not arbitrary strings supplied by the caller.
+- **Creation time, status, privilege scope:** pull from verifier-controlled request records.
+- **Browser, OS, device name:** inferred from user agents or client metadata and **can be spoofed or inaccurate**.
+- **Login location:** usually an **estimate from IP address**, not verified GPS.
+- **Amount, beneficiary, requested permissions:** pull from the **server-side transaction record**, never from a freeform client string.
 
-**Thứ tự ưu tiên:** dữ liệu xác thực được bằng chính sách/hệ thống tin cậy trước; tín hiệu rủi ro chưa xác minh sau và phải được gắn nhãn tương ứng.
+**Priority order:** policy/system-verified facts first; unverified risk signals second, labeled accordingly.
 
-## 3. Các dạng phê duyệt giả mà người dùng cần nhận ra
+## 3. Fake Approval Patterns Users Must Spot
 
-### 3.1. MFA fatigue và push bombing
+### 3.1. MFA Fatigue and Push Bombing
 
-Kẻ tấn công có thể có mật khẩu đúng nhưng không có yếu tố thứ hai. Họ kích hoạt nhiều yêu cầu push khiến điện thoại người dùng rung liên tục. Nếu chỉ cần **Approve**, người dùng có nguy cơ bấm nhầm hoặc bấm để tránh bị làm phiền.
+Attackers holding a valid password but no second factor spam push requests so the user's phone buzzes nonstop. With bare **Approve** buttons, users risk mis-tapping or approving out of annoyance.
 
-**Dấu hiệu:** nhiều yêu cầu trong lúc không đăng nhập, liên tục trong thời gian ngắn, không khớp dịch vụ hoặc thiết bị đang sử dụng.
+**Warning signs:** prompts arriving while not signing in, rapid bursts, or mismatching the active service or device.
 
-**Kiểm soát:** giới hạn tần suất push, cảnh báo mẫu bất thường, yêu cầu chuyển bí mật giữa hai kênh theo chuẩn OOB phù hợp, thao tác từ chối và báo cáo.
+**Controls:** push rate limiting, anomaly alerts, OOB secret transfer between channels per standard, and accessible deny/report buttons.
 
-### 3.2. Vishing: “Tôi là hỗ trợ kỹ thuật, hãy bấm Approve”
+### 3.2. Vishing: "I'm Tech Support, Tap Approve"
 
-Một người gọi điện tự xưng là bộ phận an ninh, giải thích rằng “thông báo MFA là để thử bảo mật” và yêu cầu người dùng phê duyệt.
+A caller pretending to be security claims "the MFA prompt is a security test" and tells the user to approve it.
 
-**Quy tắc cho người dùng:** nhân viên hỗ trợ không cần người dùng **phê duyệt một yêu cầu đăng nhập mà họ không tự bắt đầu**. Nếu nghi ngờ, từ chối và kiểm tra qua kênh hỗ trợ chính thức, không gọi số/nhấn link được cung cấp trong thông điệp đáng ngờ.
+**Rule for users:** support staff never need you to **approve a sign-in request you did not start yourself**. When unsure, deny and verify through official support channels—never call numbers or click links inside suspicious messages.
 
-### 3.3. Đăng nhập giả qua phishing relay
+### 3.3. Fake Login via Phishing Relay
 
-Người dùng vào một trang trông giống dịch vụ thật rồi nhập mật khẩu. Trang giả chuyển dữ liệu sang dịch vụ thật, khiến điện thoại nhận **yêu cầu MFA thật**. Thông báo có thể hiện đúng tên dịch vụ, vì chính dịch vụ thật đã phát hành nó.
+A user enters their password on a lookalike site. The fake site relays credentials to the real service, triggering a **genuine MFA prompt** on the phone. The prompt can even show the legitimate brand name because the real service issued it.
 
-Đây là lý do **ngữ cảnh đúng tên thương hiệu vẫn không đảm bảo yêu cầu do người dùng hợp lệ tự bắt đầu trên website thật**. Ngữ cảnh giúp con người phát hiện bất thường, nhưng không ngăn chắc chắn kiểu chuyển tiếp thời gian thực.
+This shows why **an accurate brand name still does not prove the user started the session on the real website**. Context helps spot anomalies, yet cannot reliably stop real-time relay phishing.
 
-### 3.4. Phê duyệt nhầm giữa nhiều yêu cầu
+### 3.4. Confusing Concurrent Requests
 
-Người dùng đang đăng nhập ứng dụng A thì có một yêu cầu B đến sau. Hai thông báo đều có logo giống nhau. Nếu giao diện chỉ hiển thị “Đăng nhập mới”, người dùng có thể phê duyệt B trong khi tưởng đang phê duyệt A.
+While signing into App A, request B arrives right after. Both alerts carry similar logos. If prompts say only "New sign-in," the user may approve B thinking it is A.
 
-Giải pháp là **nhận diện rõ từng yêu cầu**, hiển thị khác biệt có ý nghĩa, kiểm tra trạng thái/request ID phía server và vô hiệu các yêu cầu cũ hoặc đã hủy.
+The fix is **clear per-request identification**, meaningful distinguishing details, server-side request ID/state tracking, and invalidating cancelled or stale requests.
 
-### 3.5. Phê duyệt thao tác nhạy cảm được ngụy trang thành đăng nhập
+### 3.5. Sensitive Operations Disguised as Sign-In
 
-Một request thực chất là **thêm khóa bảo mật mới**, **đổi số MFA** hoặc **cấp quyền truy cập dữ liệu**, nhưng thông báo chỉ nói “Xác nhận danh tính”. Người dùng có thể chấp thuận mà không nhận biết hậu quả.
+A request actually **registers a new security key**, **changes the MFA phone**, or **grants data permissions**, yet the alert only says "Verify identity." Users may approve without grasping the consequence.
 
-**Nếu hành động là thao tác nhạy cảm, tên hành động phải xuất hiện rõ.** “Đăng nhập”, “Thêm phương tiện xác thực”, “Đổi email” và “Phê duyệt giao dịch” không được dùng chung một nhãn mơ hồ.
+**For sensitive operations, state the exact action clearly.** "Sign in," "Add authenticator," "Change email," and "Approve transaction" must never share one vague label.
 
-## 4. Nên hiển thị thông tin gì trong yêu cầu MFA?
+## 4. What Information Should an MFA Request Display?
 
-### 4.1. Thông tin tối thiểu có ích
+### 4.1. Minimum Helpful Fields
 
-| Trường | Hiển thị gợi ý | Giá trị cho người dùng | Lưu ý tin cậy/quyền riêng tư |
+| Field | Suggested display | Value to user | Trust / privacy note |
 |---|---|---|---|
-| **Hành động** | “Đăng nhập” / “Thêm khóa bảo mật” | Nhận ra mục đích và rủi ro | Lấy từ action server-side, không từ client |
-| **Tên dịch vụ/RP** | “Cổng nhân sự” | Đối chiếu việc đang làm | Dùng tên đã quản lý, tránh tên thương hiệu tự khai |
-| **Tài khoản** | “p***@example.com” | Tránh nhầm tài khoản cá nhân/công việc | Che bớt định danh trên màn hình khóa |
-| **Thời điểm bắt đầu** | “14:32 hôm nay (UTC+7)” | So với thời điểm vừa thao tác | Hiển thị rõ múi giờ, đồng hồ phía server |
-| **Thiết bị/trình duyệt** | “Firefox trên Windows” | Nhận ra thiết bị quen thuộc | Có thể giả hoặc sai; ghi “theo tín hiệu thiết bị” |
-| **Vùng mạng ước lượng** | “Khu vực Hà Nội, ước tính qua IP” | Tín hiệu bất thường bổ sung | VPN, proxy, mạng di động làm sai; không là chứng cứ duy nhất |
-| **Mã đối chiếu/yêu cầu** | Mã cần **chuyển giữa hai kênh** | Giảm phê duyệt mù, nối đúng yêu cầu | Không làm lộ mã bí mật cho người ngoài |
-| **Trạng thái/hạn** | “Hết hạn sau…” | Tránh thao tác với request cũ | Hết hạn phải được thực thi ở server |
-| **Hành động tiêu cực** | “Không phải tôi / Báo cáo” | Dễ từ chối và báo gian lận | Có tác động rõ, không ẩn sau menu phụ |
+| **Action** | "Sign in" / "Add security key" | Clarifies intent and risk | Derived from server-side action, not client |
+| **Service / RP name** | "HR Portal" | Matches against active task | Use managed registry names, not self-asserted strings |
+| **Account** | "p\*\*\*@example.com" | Prevents personal/work mix-ups | Mask identifier on lock screens |
+| **Start time** | "14:32 today (UTC+7)" | Compares to user's action time | Show clear timezone, server clock |
+| **Device / browser** | "Firefox on Windows" | Recognizes familiar setups | Spoofable/inaccurate; label "from device signal" |
+| **Estimated network region** | "Hanoi area, IP estimate" | Extra anomaly signal | VPN, proxy, mobile networks skew it; never sole proof |
+| **Matching / request code** | Secret **transferred between two channels** | Cuts blind approval, links exact flow | Do not expose secret codes externally |
+| **Status / expiry** | "Expires in…" | Prevents acting on stale prompts | Expiration enforced server-side |
+| **Negative action** | "Not me / Report" | Makes denial and reporting effortless | Prominent, not buried in submenus |
 
-Không phải mọi trường đều luôn có dữ liệu đáng tin. **Thiếu ngữ cảnh tốt hơn bịa độ chính xác**: ví dụ nếu không xác định được loại thiết bị, hiển thị “Thiết bị chưa xác định” thay vì đưa tên mặc định gây hiểu nhầm.
+Not every field always has reliable data. **Missing context is better than fabricated precision:** if device type is unknown, show "Unknown device" instead of a misleading default name.
 
-### 4.2. Thứ tự trình bày thông tin
+### 4.2. Presentation Order
 
-Một giao diện dễ hiểu thường ưu tiên:
+An easy-to-scan layout prioritizes:
 
-1. **Bạn đang phê duyệt hành động gì?**
-2. **Cho tài khoản nào và dịch vụ nào?**
-3. **Bạn có tự bắt đầu hành động này không?**
-4. **Bằng chứng nào nối yêu cầu ở thiết bị chính với thiết bị xác thực?**
-5. **Các tín hiệu bổ sung có phù hợp không?** (thiết bị, thời điểm, địa điểm ước tính)
-6. **Bạn muốn từ chối hoặc báo cáo điều đáng ngờ không?**
+1. **What action are you approving?**
+2. **For which account and service?**
+3. **Did you initiate this action yourself?**
+4. **What proof links the primary session to the authenticator?**
+5. **Do supporting signals make sense?** (device, time, estimated region)
+6. **Do you want to deny or report anything suspicious?**
 
-Nút màu sắc nổi bật không được thay cho nội dung. Tránh giao diện mà **Approve to, xanh, ở đầu màn hình**, còn **Deny nhỏ, mờ, khó bấm**: thiết kế ấy tạo sai lệch quyết định, đặc biệt khi người dùng vội.
+Bright button colors must not replace clarity. Avoid layouts with a **giant green Approve button at the top** and a **tiny, faded Deny link**: that nudges rushed decisions.
 
-### 4.3. Không lộ dữ liệu nhạy cảm trên màn hình khóa
+### 4.3. Do Not Leak Sensitive Data on Lock Screens
 
-Một thông báo đẩy dạng *preview* có thể xuất hiện khi điện thoại chưa mở khóa hoặc trên đồng hồ thông minh. Nó không nên để lộ đầy đủ:
+Push *previews* appear on locked phones or smartwatches. Never expose in full:
 
-- Email/định danh cá nhân, mã nhân viên, số điện thoại.
-- Nội dung giao dịch tài chính, tài liệu mật hoặc vai trò nội bộ.
-- Mã xác thực có thể được dùng từ xa.
-- Thông tin cho phép đoán danh sách tài khoản hay hệ thống đang truy cập.
+- Full emails/identifiers, employee IDs, phone numbers.
+- Financial transfer details, confidential titles, or internal roles.
+- Remotely usable verification codes.
+- Data letting onlookers enumerate accounts or systems.
 
-**Ví dụ phân tầng hiển thị:**
+**Tiered display example:**
 
-- **Màn hình khóa:** “Có yêu cầu xác thực mới. Mở ứng dụng để xem chi tiết.”
-- **Trong ứng dụng xác thực đã được bảo vệ:** hiển thị tên dịch vụ, tài khoản được che, hành động, thời điểm, tín hiệu máy và cơ chế chuyển mã.
-- **Trên màn hình giao dịch gốc:** hiển thị nội dung cần xác nhận và trạng thái tương ứng.
+- **Lock screen:** "New authentication request. Open the app for details."
+- **Inside the protected authenticator app:** service name, masked account, action, timestamp, device signals, and secret-transfer input.
+- **On the primary transaction screen:** payload details requiring confirmation and status.
 
-**Không đánh đổi bảo mật ngữ cảnh bằng cách để mọi dữ liệu xuất hiện trên lock screen.**
+**Never sacrifice lock-screen privacy just to show rich context.**
 
-## 5. Từ thông báo mù đến yêu cầu có ngữ cảnh
+## 5. From Blind Prompts to Contextual Requests
 
-### 5.1. Ví dụ giao diện yếu
+### 5.1. Weak UI Example
 
 ~~~text
-Thông báo xác thực
+Authentication Notification
 ------------------------------------
-Có yêu cầu đăng nhập.
+Sign-in requested.
 
-[ PHÊ DUYỆT ]   [ TỪ CHỐI ]
+[ APPROVE ]   [ DENY ]
 ------------------------------------
 ~~~
 
-Người dùng không biết dịch vụ nào, tài khoản nào, yêu cầu khi nào, đang ở thiết bị gì, và họ có tự tạo yêu cầu ấy hay không. Tệ hơn, nếu **Approve trực tiếp từ thông báo màn hình khóa**, người dùng có thể bấm mà không đọc.
+The user has no idea which service, account, time, device, or whether they started it. Worse, if **Approve works straight from the lock screen**, users tap without reading.
 
-### 5.2. Ví dụ giao diện tốt hơn
-
-~~~text
-XÁC MINH YÊU CẦU ĐĂNG NHẬP
-
-Dịch vụ:     Cổng nhân sự (đã đăng ký)
-Tài khoản:   p***@example.com
-Hành động:   Đăng nhập mới
-Bắt đầu:     14:32 hôm nay, UTC+7
-Trình duyệt: Firefox trên Windows (tín hiệu ước lượng)
-Khu vực IP:  Không đủ tin cậy để xác định
-
-Bạn có đang mở màn hình đăng nhập của dịch vụ này?
-
-Hãy nhập mã đang hiển thị trên màn hình đăng nhập
-của bạn vào ứng dụng xác thực để tiếp tục.
-
-[Mã từ màn hình đăng nhập: ______]
-
-[ XÁC NHẬN MÃ ]     [ KHÔNG PHẢI TÔI ]
-
-Nếu bạn không bắt đầu đăng nhập: đừng xác nhận.
-Chọn "Không phải tôi" để từ chối và báo cáo.
-~~~
-
-**Đây là ví dụ khái niệm**, chưa phải khẳng định mọi ứng dụng OOB đều đạt NIST chỉ nhờ giao diện này. Verifier còn phải xác thực thiết bị OOB, kiểm mã, thời hạn, single-use, chống đoán thử và duy trì binding đúng yêu cầu.
-
-### 5.3. Khi yêu cầu là thao tác thay MFA
+### 5.2. Stronger UI Example
 
 ~~~text
-HÀNH ĐỘNG NHẠY CẢM: THÊM PHƯƠNG TIỆN XÁC THỰC
+VERIFY SIGN-IN REQUEST
 
-Dịch vụ:       Quản lý tài khoản
-Tài khoản:     p***@example.com
-Hành động:     Đăng ký thêm khóa bảo mật mới
-Yêu cầu lúc:   14:40 (UTC+7)
+Service:     HR Portal (registered)
+Account:     p***@example.com
+Action:      New sign-in
+Started:     14:32 today, UTC+7
+Browser:     Firefox on Windows (estimated signal)
+IP region:   Insufficiently reliable to determine
 
-Nếu bạn chỉ đang đăng nhập, ĐỪNG xác nhận yêu cầu này.
-Nếu bạn không chủ động thêm khóa, hãy từ chối và báo cáo.
+Do you currently have this service's sign-in screen open?
 
-[ TIẾP TỤC XÁC THỰC THEO PHƯƠNG THỨC AN TOÀN ]
-[ KHÔNG PHẢI TÔI ]
+Enter the code displayed on your sign-in screen
+into the authenticator app to continue.
+
+[Code from sign-in screen: ______]
+
+[ CONFIRM CODE ]     [ NOT ME ]
+
+If you did not start this sign-in: do not confirm.
+Select "Not me" to deny and report.
 ~~~
 
-Đặt **tên hành động cụ thể** ở dòng đầu giúp người dùng nhận ra bất thường trước khi quan tâm các chi tiết như IP hoặc thiết bị.
+**This is a conceptual example**, not a claim that any OOB app automatically passes NIST via UI alone. The verifier must still authenticate the OOB device, check the code, enforce expiry, single-use, attempt limits, and maintain exact request binding.
 
-### 5.4. Trường hợp tên dịch vụ bị giả mạo
+### 5.3. When the Action Modifies MFA
 
-Logo đẹp, màu sắc thương hiệu và tên “Công ty” không chứng minh request thật: thông báo giả có thể do ứng dụng khác hoặc nội dung hiển thị bị lừa đảo.
+~~~text
+SENSITIVE ACTION: ADD AUTHENTICATOR
 
-Người dùng nên xác nhận trong **ứng dụng authenticator đã đăng ký và tin cậy**, không làm theo nút/link trong SMS/email lạ dẫn tới một trang “Approve MFA”. Phía dịch vụ phải bảo vệ kênh OOB và định danh thiết bị; không chấp nhận callback từ một nguồn chỉ tự khai tên ứng dụng.
+Service:       Account Management
+Account:       p***@example.com
+Action:        Register a new security key
+Requested at:  14:40 (UTC+7)
 
-## 6. Number matching và yêu cầu OOB theo NIST: chi tiết dễ nhầm
+If you are only signing in, DO NOT confirm this request.
+If you are not actively adding a key, deny and report.
 
-### 6.1. Number matching đúng nghĩa chuyển bí mật giữa hai kênh
+[ CONTINUE SECURE VERIFICATION ]
+[ NOT ME ]
+~~~
 
-Một cơ chế chống *blind approval* hữu ích là:
+Putting the **specific action** in the very first line lets users spot anomalies before even reading IP or device metadata.
 
-1. Người dùng **tự mở phiên đăng nhập thật** trên thiết bị chính.
-2. Verifier tạo **một bí mật ngẫu nhiên ngắn hạn** và hiển thị ở **kênh chính**.
-3. Thiết bị xác thực nhận yêu cầu qua **kênh phụ đã liên kết và được xác thực**.
-4. Người dùng **chuyển bí mật từ màn hình chính sang ứng dụng xác thực**, chẳng hạn nhập số được hiển thị vào ứng dụng.
-5. Verifier kiểm tra đúng bí mật, đúng request, đúng authenticator, trong hạn, **chưa được sử dụng**.
-6. Chỉ khi mọi điều kiện được đáp ứng, verifier mới công nhận kết quả; không tự phát hành phiên khi người dùng chỉ mở thông báo.
+### 5.4. Spoofed Service Names
+
+Polished logos, brand colors, and "Company" labels do not prove authenticity: rogue apps or phishing messages can imitate branding.
+
+Users should confirm inside their **registered, trusted authenticator app**, never following SMS/email links to an "Approve MFA" webpage. Services must secure OOB channels and device identity rather than trusting callbacks that merely self-declare an app name.
+
+## 6. Number Matching and NIST OOB Requirements: Easily Misunderstood Details
+
+### 6.1. Number Matching as True Cross-Channel Secret Transfer
+
+An effective defense against *blind approval* works as follows:
+
+1. User **opens a genuine login session** on the primary device.
+2. Verifier generates a **short-lived random secret** and displays it on the **primary channel**.
+3. Authenticator receives the prompt via a **bound, authenticated secondary channel**.
+4. User **transfers the secret from the primary screen into the authenticator app**, such as typing the displayed digits into the app.
+5. Verifier checks matching secret, matching request, matching authenticator, within expiry, and **not previously used**.
+6. Only when all pass does the verifier accept; never issue a session merely because the user opened the prompt.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant P as Kênh chính / trình duyệt
+    participant U as User
+    participant P as Primary Channel / Browser
     participant V as Verifier
-    participant A as Ứng dụng xác thực OOB
-    U->>P: Chủ động bắt đầu đăng nhập
-    P->>V: Yêu cầu MFA cho flow R1
-    V-->>P: Hiển thị bí mật ngẫu nhiên 731205
-    V->>A: Đẩy yêu cầu R1 qua kênh đã xác thực
-    A-->>U: Hiển thị ngữ cảnh R1 và ô nhập mã
-    U->>A: Nhập 731205 nhìn từ màn hình chính
-    A->>V: Phản hồi qua kênh phụ được bảo vệ
-    V->>V: Kiểm tra secret + R1 + single-use + expiry
-    V-->>P: Thành công nếu đầy đủ điều kiện
+    participant A as OOB Authenticator App
+    U->>P: Actively start sign-in
+    P->>V: Request MFA for flow R1
+    V-->>P: Display random secret 731205
+    V->>A: Push R1 over authenticated channel
+    A-->>U: Show R1 context and code input
+    U->>A: Enter 731205 seen on primary screen
+    A->>V: Reply over protected secondary channel
+    V->>V: Verify secret + R1 + single-use + expiry
+    V-->>P: Succeed only if all checks pass
 ~~~
 
-Mã `731205` chỉ là **dữ liệu giả để minh họa**, không phải mã thực. Cách khác trong NIST là **nhận mã trên kênh phụ rồi nhập vào kênh chính**. Với hai cách, bí mật được **chuyển** giữa kênh chính và kênh phụ theo giao thức.
+The code `731205` is **illustrative dummy data**, not a live secret. The reverse NIST pattern—**receiving a code on the secondary channel and typing it into the primary channel**—also works. In both directions, a secret is **transferred** between primary and secondary channels per protocol.
 
-### 6.2. Chỉ so sánh mã rồi bấm Approve là chưa đủ theo NIST 2025
+### 6.2. Comparing Two Numbers and Tapping Approve Fails NIST 2025
 
-**Điểm chuẩn tắc cần chú ý:** NIST SP 800-63B-4 nêu rõ cách **hiển thị bí mật ở cả hai kênh, yêu cầu người dùng chỉ so sánh rồi bấm Approve** không còn được chấp nhận như cơ chế OOB theo các yêu cầu của chuẩn. Lý do là người dùng có thể chấp thuận mà không thực sự đối chiếu trong những đợt MFA fatigue. Việc đưa **một danh sách số để chọn** cũng không đáp ứng yêu cầu chuyển bí mật do khả năng đoán.
+**Normative detail to note:** NIST SP 800-63B-4 explicitly states that **displaying the secret on both channels and asking the user merely to compare and tap Approve** is no longer acceptable under its OOB requirements, because users can approve without checking during MFA fatigue attacks. Presenting **a list of numbers to pick from** also fails the secret-transfer requirement due to guessing risk.
 
-Do đó cần phân biệt:
+Distinguish clearly:
 
-| Thiết kế | Phán đoán |
+| Design | Assessment |
 |---|---|
-| “Yêu cầu đăng nhập. Bấm Approve” | Dễ bị phê duyệt mù; không phải cơ chế chuyển secret theo NIST |
-| Hiện số giống nhau trên laptop/điện thoại, chỉ hỏi “Có trùng không?” | **Không đáp ứng** hình thức OOB NIST SP 800-63B-4 nêu ở trên |
-| Laptop hiển thị số, người dùng **nhập số vào authenticator** | Có cơ chế chuyển bí mật; còn phải thỏa các yêu cầu verifier/OOB khác |
-| Authenticator nhận mã, người dùng **nhập vào phiên chính** | Có cơ chế chuyển bí mật; còn phải thỏa các yêu cầu khác |
-| “Chọn một trong ba số đang có trên màn hình điện thoại” | Không đủ theo ghi chú NIST về lựa chọn trong danh sách |
-| WebAuthn/passkey với ràng buộc origin/RP ID và UV phù hợp | Là **cơ chế mật mã khác**, không cần lấy UI number matching làm bằng chứng chống phishing |
+| "Sign-in request. Tap Approve" | Prone to blind approval; not NIST secret transfer |
+| Show matching number on laptop and phone, ask "Do they match?" | **Does not satisfy** the NIST SP 800-63B-4 OOB form noted above |
+| Laptop displays code; user **types code into authenticator** | Performs secret transfer; must also meet other verifier/OOB rules |
+| Authenticator receives code; user **types it into primary session** | Performs secret transfer; must also meet other rules |
+| "Pick one of three numbers shown on phone" | Insufficient per NIST notes on list selection |
+| WebAuthn/passkey with origin/RP ID binding and proper UV | **Different cryptographic mechanism**, not reliant on UI number matching for phishing defense |
 
-Không nên gọi mọi nút “number matching” là an toàn ngang nhau. Cần kiểm tra **bí mật có được chuyển, verifier có đối chiếu đúng request và kênh có xác thực không**.
+Never label every "number matching" UI equally secure. Verify **whether a secret is transferred, whether the verifier binds the exact request, and whether the channel is authenticated**.
 
-### 6.3. Giới hạn của number matching
+### 6.3. Limits of Number Matching
 
-- Một kẻ tấn công có thể điều khiển trang giả và **chuyển tiếp dữ liệu** theo thời gian thực nếu người dùng bị lừa tương tác.
-- Người dùng có thể tự nhập số do kẻ gian đọc qua điện thoại.
-- Một màn hình bị phần mềm độc hại kiểm soát có thể hiển thị ngữ cảnh giả.
-- Khi nhiều request đồng thời, người dùng có thể chuyển đúng số nhưng **nhầm request** nếu định danh và trạng thái không được gắn chặt.
+- Attackers running fake sites can **relay the number** in real time if users interact with the phishing page.
+- Users may type a number read aloud by a social engineer over the phone.
+- Malware on a compromised endpoint can render fake context.
+- During concurrent prompts, users may transfer the right digits to the **wrong request** without strict request IDs and state binding.
 
-**Vì vậy number matching hữu ích trước blind approval, nhưng không được quảng bá là phishing-resistant chỉ vì có bước nhập mã.** Theo NIST, OTP/OOB nhập tay không có ràng buộc mật mã với verifier name theo yêu cầu chống phishing.
+**Thus number matching helps counter blind approvals, yet must never be marketed as phishing-resistant solely for adding a number step.** Under NIST, manually transferred OTP/OOB lacks cryptographic verifier-name binding required for phishing resistance.
 
-### 6.4. Các điều kiện kỹ thuật vẫn phải giữ
+### 6.4. Technical Conditions That Must Still Hold
 
-Theo NIST SP 800-63B-4 đối với OOB:
+Under NIST SP 800-63B-4 for OOB:
 
-- Bí mật ngẫu nhiên **ít nhất sáu chữ số thập phân hoặc tương đương** và được sinh bằng nguồn ngẫu nhiên mật mã phù hợp.
-- Lượt xác thực OOB phải hoàn tất trong **không quá 10 phút**.
-- Bí mật chỉ được chấp nhận **một lần** trong thời hạn.
-- Với bí mật dưới 64 bit phải có **giới hạn thử sai** theo tài khoản.
-- Phát hành mã mới **không được reset** bộ đếm thử thất bại.
-- Hệ thống push **nên giới hạn tần suất hoặc tổng số thông báo** kể từ lần xác thực thành công.
-- Thiết bị OOB phải được nhận diện/xác thực và sử dụng kênh bảo vệ theo yêu cầu; PSTN có hạn chế riêng.
+- Random secret of **at least six decimal digits or equivalent**, generated using an approved cryptographic random source.
+- OOB authentication completes within **at most 10 minutes**.
+- Secret accepted **only once** within its validity period.
+- Secrets under 64 bits require **account-scoped attempt limits**.
+- Issuing a fresh secret **must not reset** failed-attempt counters.
+- Push systems **should rate-limit or cap total prompts** since the last successful authentication.
+- OOB devices must be identified/authenticated and use protected channels per standard; PSTN carries specific restrictions.
 
-**Thông tin ngữ cảnh không thay thế những kiểm soát này.**
+**Context display never replaces these technical controls.**
 
-## 7. Nhận ra và xử lý yêu cầu giả trong thực tế
+## 7. Recognizing and Handling Fake Requests in Practice
 
-### 7.1. Quy tắc cho người dùng
+### 7.1. Rules for Users
 
-Nếu thông báo xuất hiện mà bạn **không chủ động đăng nhập hoặc không yêu cầu thao tác**:
+If a prompt appears when you **did not actively sign in or trigger an action**:
 
-1. **Không xác nhận hoặc nhập mã** chỉ để thông báo biến mất.
-2. Chọn **Không phải tôi / Từ chối** trong ứng dụng xác thực tin cậy nếu có.
-3. Dùng kênh chính thức để **báo cáo yêu cầu lạ**; không làm theo link/số điện thoại trong thông báo không đáng tin.
-4. Kiểm tra tài khoản và các phiên đăng nhập từ ứng dụng/website thật.
-5. Nếu thông báo lặp lại, báo đội an ninh/hỗ trợ; có thể cần đổi mật khẩu nếu nghi đã lộ, thu hồi phiên lạ và kiểm tra các authenticator đã liên kết.
+1. **Never approve or enter a code** just to dismiss the notification.
+2. Select **Not me / Deny** inside the trusted authenticator app if available.
+3. Report the **suspicious request** via official channels; never follow links or phone numbers inside untrusted alerts.
+4. Inspect account activity and active sessions from the genuine app/website.
+5. If prompts repeat, alert security/support; consider changing your password if compromised, revoking unknown sessions, and auditing bound authenticators.
 
-**Không cần tự kết luận chắc chắn có người bị chiếm tài khoản chỉ vì một thông báo lạ.** Nó có thể do nhập nhầm username, phiên cũ hoặc thao tác không mong đợi. Nhưng **không được phê duyệt** khi chưa xác nhận mình thực sự bắt đầu yêu cầu.
+**One strange prompt does not automatically prove account takeover.** It could stem from someone mistyping a username, a stale flow, or an unexpected sync. Still, **never approve** unless certain you initiated it.
 
-### 7.2. Phân biệt Từ chối và Báo cáo
+### 7.2. Distinguish Deny From Report
 
-| Hành động | Mục tiêu | Điều kiện thiết kế |
+| Action | Goal | Design requirement |
 |---|---|---|
-| **Từ chối yêu cầu này** | Hủy một challenge đang chờ | Chỉ hủy đúng request; không được biến Deny thành Approve |
-| **Không phải tôi / Báo cáo đáng ngờ** | Hủy và gửi tín hiệu an ninh | Có audit/giám sát; không bắt người dùng giải thích dài |
-| **Hết hạn** | Kết thúc theo thời gian | Không tự cho phép sau timeout hoặc hủy |
-| **Tôi đang đăng nhập, nhưng thiếu thông tin** | Cho người dùng kiểm tra lại và thử phương thức hợp lệ | Không hạ bảo mật hoặc cho phép bỏ MFA |
-| **Chọn phương thức khác** | Dùng authenticator đã liên kết phù hợp | Không tự đăng ký yếu tố mới chỉ bằng mật khẩu |
+| **Deny this request** | Cancel one pending challenge | Cancel only that request; never turn Deny into Approve |
+| **Not me / Report suspicious** | Cancel and emit security signal | Log/monitor cleanly without forcing long user essays |
+| **Expired** | End by timeout | Never permit completion after timeout or cancellation |
+| **I am signing in, need info** | Let user re-check and try a valid method | Never lower security or bypass MFA |
+| **Choose another method** | Use another bound, compliant factor | Never enroll a brand-new factor on password alone |
 
-Một lần Deny **không nên mặc định khóa vĩnh viễn tài khoản**, vì kẻ tấn công có thể lợi dụng để gây từ chối dịch vụ. Tuy nhiên, nhiều Deny, yêu cầu lạ hoặc dấu hiệu tài khoản bị chiếm cần kích hoạt chính sách an ninh và có thể yêu cầu step-up, giới hạn gửi push hoặc điều tra.
+A single Deny **should not permanently lock out the account by default**, as attackers could weaponize it for denial of service. However, repeated Denies, anomalies, or takeover indicators should trigger security policies like step-up, push throttling, or investigation.
 
-### 7.3. Phản ứng theo mức độ rủi ro
+### 7.3. Risk-Tiered Response
 
-| Dấu hiệu | Hướng xử lý |
+| Indicator | Response direction |
 |---|---|
-| Một yêu cầu không mong đợi | Từ chối; kiểm tra qua kênh chính thức |
-| Hàng chục yêu cầu liên tiếp | Từ chối, báo cáo, hệ thống giới hạn push và điều tra mẫu MFA fatigue |
-| Nhận thông báo thay **MFA/recovery** mà không tự thực hiện | Từ chối và ưu tiên điều tra việc chiếm phiên/tài khoản |
-| Có thông báo đăng nhập lạ và lịch sử phiên đáng ngờ | Rà soát phiên/token, mật khẩu, authenticator, recovery |
-| Vừa nhấn Approve nhầm | Báo sự cố ngay; xem xét thu hồi phiên/tokens và bảo vệ tài khoản |
-| Giao dịch hiển thị số tiền/người nhận sai | Không xác nhận; hủy giao dịch và báo cáo sai khác |
+| One unexpected prompt | Deny; inspect via official channel |
+| Dozens of consecutive prompts | Deny, report, system throttles push, investigate MFA fatigue |
+| Unexpected **MFA/recovery change** prompt | Deny and prioritize investigating session/account compromise |
+| Strange login alert plus suspicious session history | Audit sessions/tokens, password, authenticators, and recovery settings |
+| User just tapped Approve by mistake | Report immediately; revoke sessions/tokens and secure the account |
+| Transaction prompt shows wrong amount/recipient | Do not confirm; cancel transaction and report mismatch |
 
-Kết quả cuối cùng phụ thuộc khả năng của dịch vụ và chính sách nghiệp vụ. Không có một nút bấm duy nhất xử lý mọi sự cố.
+Exact responses depend on service capabilities and business policy; no single button resolves every incident.
 
-## 8. Nhiều yêu cầu cùng lúc: tránh phê duyệt nhầm phiên
+## 8. Concurrent Requests: Prevent Cross-Session Approvals
 
-### 8.1. Ví dụ hai tab
+### 8.1. Two-Tab Example
 
 ~~~text
-14:32  Trình duyệt A: đăng nhập Cổng nhân sự, request R1.
-14:33  Trình duyệt B: đăng nhập Ứng dụng tài chính, request R2.
-14:33  Điện thoại nhận hai thông báo MFA.
+14:32  Browser A: signs into HR Portal, request R1.
+14:33  Browser B: signs into Finance App, request R2.
+14:33  Phone receives two MFA prompts.
 
-Yêu cầu:
-  - Hiển thị từng service/action/time tương ứng.
-  - Mỗi response gắn với request_id riêng.
-  - Secret của R1 không được hoàn tất R2.
-  - Deny R2 không được chuyển thành Approve R1.
-  - Callback của R1 sau khi bị hủy không được khôi phục R1.
+Requirements:
+  - Display respective service/action/time on each.
+  - Each response binds to its own request_id.
+  - R1's secret must never complete R2.
+  - Denying R2 must never flip into approving R1.
+  - Late callbacks for cancelled R1 must never resurrect R1.
 ~~~
 
-Chỉ hiển thị **“Có 2 yêu cầu đang chờ”** rồi cho bấm phê duyệt yêu cầu mới nhất có thể gây nhầm lẫn khi thứ tự thông báo đến khác thứ tự người dùng bắt đầu thao tác.
+Saying only **"2 pending requests"** and letting the user approve the latest one causes mix-ups whenever notifications arrive out of order.
 
-### 8.2. State machine tối thiểu
+### 8.2. Minimum State Machine
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING: Tạo request có ngữ cảnh
-    PENDING --> COMPLETED: Bằng chứng hợp lệ cho đúng request
-    PENDING --> DENIED: Người dùng từ chối
-    PENDING --> EXPIRED: Hết hạn
-    PENDING --> CANCELLED: Flow bị hủy/chuyển phương thức
+    [*] --> PENDING: Create contextual request
+    PENDING --> COMPLETED: Valid proof for exact request
+    PENDING --> DENIED: User denies
+    PENDING --> EXPIRED: Timeout
+    PENDING --> CANCELLED: Flow cancelled/switched
     COMPLETED --> [*]
     DENIED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Các trạng thái kết thúc là **terminal**. Không được cho callback đến muộn biến `DENIED` hoặc `EXPIRED` thành `COMPLETED`. Các cập nhật trạng thái cần thực thi nguyên tử khi có nhiều máy chủ.
+End states are **terminal**. Late callbacks must never turn `DENIED` or `EXPIRED` into `COMPLETED`. State transitions must be atomic across multi-server deployments.
 
-### 8.3. Kênh thứ hai không thay thế xác minh phía server
+### 8.3. A Secondary Channel Does Not Replace Server Verification
 
-Thông báo có thể hiển thị rất rõ ràng nhưng verifier vẫn phải kiểm tra:
+Even with clear prompts, the verifier still checks:
 
-- Account và authenticator đã liên kết.
-- Định danh và trạng thái request.
-- Kênh xác thực thiết bị OOB.
-- Secret/challenge có đúng và chưa được dùng.
-- Thời hạn và giới hạn thử sai.
-- Mức AAL/phương thức bắt buộc cho hành động.
-- Kết quả chỉ được cấp cho **đúng flow/session**.
+- Bound account and authenticator.
+- Request ID and state.
+- Authenticated OOB device channel.
+- Valid, unused secret/challenge.
+- Expiration and attempt budgets.
+- Required AAL/method for the action.
+- Delivery of result strictly to the **matching flow/session**.
 
-Nếu thiết bị phụ cho phép “Approve tất cả”, hoặc server chỉ kiểm “có push approved gần đây” mà không ràng buộc request, ngữ cảnh hiển thị không sửa được lỗi logic đó.
+If the secondary app offers "Approve all," or the server merely checks "any recent push approved" without request binding, great UI context cannot fix that logic bug.
 
-## 9. Ngữ cảnh của giao dịch nhạy cảm phải chính xác hơn ngữ cảnh đăng nhập
+## 9. Sensitive Transaction Context Must Be More Exact Than Sign-In Context
 
-Yêu cầu đăng nhập và yêu cầu xác nhận một khoản thanh toán **khác mức độ tác động**. Với giao dịch quan trọng, hiển thị “Bạn có xác nhận không?” là không đủ.
+A login prompt and a payment authorization prompt carry **different impact levels**. For critical operations, asking "Do you confirm?" is insufficient.
 
-### 9.1. Ví dụ màn hình phê duyệt giao dịch
+### 9.1. Example Transaction Approval Screen
 
 ~~~text
-XÁC NHẬN THAY ĐỔI NGƯỜI THỤ HƯỞNG
+CONFIRM BENEFICIARY CHANGE
 
-Tài khoản:       *** 1042
-Thao tác:        Thêm người nhận tiền
-Tên người nhận:  Công ty Ví dụ A
-Tài khoản nhận:  **** **** 8821
-Ngân hàng:       Ngân hàng Ví dụ
-Thời điểm:       15:05, UTC+7
+Account:        *** 1042
+Action:         Add payment recipient
+Recipient name: Example Corp A
+Account number: **** **** 8821
+Bank:           Example Bank
+Timestamp:      15:05, UTC+7
 
-Hãy so sánh các trường này với giao dịch
-bạn vừa tạo ở ứng dụng chính.
+Compare these fields against the transaction
+you just created in the primary app.
 
-Nếu tên hoặc số tài khoản nhận KHÁC, hãy từ chối.
+If recipient name or account number DIFFERS, deny.
 
-[ TIẾP TỤC XÁC NHẬN AN TOÀN ]
-[ TỪ CHỐI VÀ BÁO CÁO ]
+[ CONTINUE SECURE CONFIRMATION ]
+[ DENY AND REPORT ]
 ~~~
 
-Các tên/số ở ví dụ đều là **dữ liệu giả**. Hiển thị các trường **giúp người dùng phát hiện nhầm hoặc tráo nội dung**, nhưng để phê duyệt giao dịch có độ tin cậy cao, server còn phải **gắn quyết định phê duyệt với bản giao dịch cụ thể**.
+Names and numbers above are **dummy data**. Displaying key fields **helps users spot mistakes or payload tampering**, while high-assurance transaction approval also requires the server to **bind the approval decision to the exact transaction record**.
 
-### 9.2. Ràng buộc với nội dung được thực thi
+### 9.2. Binding to the Executed Payload
 
-Đối với hành động cần transaction authorization:
+For actions needing transaction authorization:
 
-1. Tạo bản ghi thao tác phía server với `operation_id` và **phiên bản/nội dung không thể thay đổi âm thầm**.
-2. Hiển thị **những trường quyết định rủi ro**: người nhận, số tiền, quyền được cấp, thiết bị hoặc yếu tố MFA mới.
-3. Nhận sự đồng ý bằng cơ chế phù hợp với mức bảo đảm yêu cầu; nếu cần chống tráo giao dịch, phải có **ràng buộc kỹ thuật** giữa bằng chứng và nội dung giao dịch.
-4. Trước khi thực hiện, server đối chiếu bản giao dịch **chưa bị sửa** và authorization vẫn hợp lệ.
-5. Nếu nội dung thay đổi, hủy phê duyệt cũ và yêu cầu đánh giá lại.
-6. Chống hoàn tất hai lần khi người dùng hoặc mạng retry.
+1. Create a server-side operation record with an `operation_id` and **immutable version/payload**.
+2. Display **risk-decisive fields**: recipient, amount, granted permissions, device, or new MFA factor.
+3. Capture consent via a mechanism matching required assurance; where anti-tampering is needed, enforce **technical binding** between proof and payload.
+4. Before executing, the server verifies the transaction record is **unmodified** and the authorization remains valid.
+5. If payload changes, void old approvals and require fresh review.
+6. Prevent double execution across user or network retries.
 
-Theo OWASP Transaction Authorization Cheat Sheet, chỉ hiển thị mã hoặc cho phê duyệt mà không kiểm tra nội dung phía server có thể dẫn tới lỗi **TOCTOU** (thay đổi dữ liệu giữa lúc kiểm tra và lúc thực thi).
+Per the OWASP Transaction Authorization Cheat Sheet, showing codes or collecting approvals without verifying the payload server-side risks **TOCTOU** bugs (data altered between check and execution).
 
-**Không coi mã OTP sáu chữ số của tài khoản là chữ ký mật mã cho số tiền/người nhận.** OTP nhập tay có thể bị relay và không tự ràng buộc với payload giao dịch.
+**Never treat an account's six-digit OTP as a cryptographic signature over an amount/recipient.** Manual OTPs can be relayed and do not bind inherently to transaction payloads.
 
-### 9.3. Chỉ hiển thị đủ để phân biệt
+### 9.3. Show Enough to Distinguish Without Over-Exposing
 
-Hiển thị toàn bộ số tài khoản/địa chỉ cá nhân có thể làm lộ dữ liệu trên thiết bị dùng chung. Ngược lại, chỉ ghi “Người thụ hưởng ***” không giúp phát hiện bị tráo.
+Printing full account numbers or personal addresses risks shoulder-surfing or shared-device exposure. Conversely, showing only "Beneficiary \*\*\*" prevents spotting tampering.
 
-Cần chọn **trường nhận biết** có ích, chẳng hạn tên người nhận và phần số tài khoản phân biệt được, che phần không cần thiết, cân nhắc xem chi tiết sau khi mở ứng dụng và **không gửi dữ liệu giao dịch nhạy cảm qua lock screen**.
+Pick **useful distinguishing fields**—such as recipient name and distinguishing trailing digits—masking unneeded segments, showing full details only inside the unlocked app, and **never putting sensitive transaction details on the lock screen**.
 
-## 10. Địa điểm, thiết bị và rủi ro: tín hiệu hỗ trợ, không phải phán quyết
+## 10. Location, Device, and Risk: Supporting Signals, Not Verdicts
 
-### 10.1. Địa chỉ IP có thể cho biết điều gì?
+### 10.1. What Can an IP Address Tell You?
 
-Một dịch vụ có thể suy ra **vùng địa lý gần đúng** từ IP của lần yêu cầu. Nhưng:
+Services can infer an **approximate geographic region** from request IPs. Yet:
 
-- VPN/proxy có thể đặt IP ở quốc gia hoặc tỉnh khác.
-- Mạng di động có thể thoát Internet tại vùng khác vị trí thực.
-- Cơ sở dữ liệu định vị IP có thể lỗi thời.
-- Kẻ tấn công có thể hoạt động từ cùng thành phố hoặc dùng proxy gần người dùng.
+- VPNs/proxies place IPs in other cities or countries.
+- Mobile carriers may route Internet egress far from the user's physical spot.
+- IP geolocation databases go stale.
+- Attackers can operate from the same city or use nearby proxies.
 
-Vì vậy thông báo nên nói **“Vùng ước tính từ IP: …”**, không nói **“Bạn đang ở …”** như một sự thật được xác minh.
+Therefore state **"Estimated region from IP: …,"** never **"You are in …"** as verified fact.
 
-### 10.2. Tên thiết bị và browser có thể bị giả
+### 10.2. Device Names and Browsers Can Be Spoofed
 
-Một user agent khai “Chrome trên macOS” không phải chứng nhận phần cứng. Nếu thiết bị có attestation/khóa quản lý đặc biệt, có thể có bằng chứng mạnh hơn, nhưng phải kiểm chứng theo giao thức tương ứng.
+A user agent reading "Chrome on macOS" is not hardware attestation. Managed devices with attestation/hardware keys offer stronger evidence when verified via proper protocols.
 
-**Đừng dùng một biểu tượng thiết bị quen thuộc làm lý do duy nhất để người dùng bấm Approve.**
+**Never let a familiar device icon serve as the sole reason to tap Approve.**
 
-### 10.3. Mốc thời gian giúp phát hiện bất thường khi hiển thị rõ
+### 10.3. Clear Timestamps Help Spot Anomalies
 
-Nên hiển thị giờ địa phương được ghi rõ múi giờ, và trạng thái “vừa yêu cầu” hoặc “đang chờ”. Tránh chỉ hiện chữ **“Hôm qua”** hoặc một đồng hồ đếm ngược không có mốc thời gian khi người dùng mở lại app sau nhiều phút.
+Show local time with explicit timezone and status like "just requested" or "pending." Avoid vague **"Yesterday"** labels or countdown-only clocks when users reopen the app minutes later.
 
-Nếu có thông tin không chắc chắn, nêu **độ tin cậy giới hạn**. Một UI trung thực giúp người dùng tránh cả hai cực đoan: nghi ngờ quá mức một request hợp lệ hoặc tin tuyệt đối một request giả có địa điểm trông quen.
+When info is uncertain, state its **confidence limits**. Honest UI helps users avoid both extremes: distrusting valid requests or blindly trusting fake prompts with plausible locations.
 
-## 11. Khả năng tiếp cận: nhận diện yêu cầu mà không thêm gánh nặng không cần thiết
+## 11. Accessibility: Identifying Requests Without Needless Burden
 
-Ngữ cảnh rõ ràng không chỉ là có thêm chữ. Người dùng có thể dùng trình đọc màn hình, phóng to, điều khiển bằng bàn phím, có khó khăn vận động hoặc ghi nhớ, hoặc đang ở môi trường bị gián đoạn.
+Clear context is more than extra text. Users may rely on screen readers, zoom, keyboard navigation, face motor or memory challenges, or be in distracting environments.
 
-### 11.1. WCAG 2.2 và xác thực có thể tiếp cận
+### 11.1. WCAG 2.2 and Accessible Authentication
 
-**WCAG 2.2 – tiêu chí 3.3.8 Accessible Authentication (Minimum), mức AA** nêu rằng một bước xác thực không nên buộc người dùng làm bài kiểm tra chức năng nhận thức như ghi nhớ, giải câu đố hoặc chép lại chuỗi ký tự, **trừ khi** có lựa chọn hoặc cơ chế hỗ trợ nằm trong các ngoại lệ của tiêu chí.
+**WCAG 2.2 – Success Criterion 3.3.8 Accessible Authentication (Minimum), Level AA** states that an authentication step must not force users to complete a cognitive function test such as memorizing, solving puzzles, or transcribing characters, **unless** an alternative or assisting mechanism falling under the criterion's exceptions exists.
 
-Điều này quan trọng khi hệ thống yêu cầu người dùng **chép một mã** giữa màn hình đăng nhập và ứng dụng xác thực.
+This matters directly when systems ask users to **transcribe a code** between a login screen and an authenticator app.
 
-**Cân bằng hai mục tiêu:**
+**Balancing both goals:**
 
-- Nếu đang triển khai OOB theo NIST 800-63B-4, phải thỏa **cơ chế chuyển bí mật giữa hai kênh** và các điều kiện bảo mật liên quan.
-- Nếu bước chuyển mã gây rào cản nhận thức/vận động, phải có **lựa chọn xác thực đủ an toàn nhưng dễ tiếp cận hơn**, ví dụ passkey/WebAuthn với phương án kích hoạt phù hợp, hoặc cơ chế hỗ trợ được đánh giá theo WCAG.
-- **Không giải quyết bằng cách chuyển từ chuyển mã sang “so sánh rồi bấm Approve”** nếu vẫn tuyên bố tuân thủ OOB NIST; NIST 2025 không coi cách so sánh-approve đơn thuần là hợp lệ.
-- **Không cấm dán mã và các cơ chế trợ giúp một cách tùy tiện** khi chúng được phép trong giao thức và không làm hỏng ranh giới an toàn; không bắt người dùng học thuộc mã để hoàn tất.
-- Cần thử thực tế với người sử dụng công nghệ hỗ trợ, thay vì chỉ kiểm tra giao diện bằng mắt.
+- When implementing NIST 800-63B-4 OOB, satisfy **cross-channel secret transfer** and related security rules.
+- If code transfer creates cognitive/motor barriers, provide an **equally secure, more accessible option**, such as passkeys/WebAuthn with suitable activation, or an assisting mechanism evaluated under WCAG.
+- **Never "solve" it by switching from secret transfer to "compare and tap Approve"** while claiming NIST OOB compliance; NIST 2025 explicitly rejects simple compare-and-approve.
+- **Never arbitrarily block pasting or assistive tools** when protocol-compatible and safe within security boundaries; never force memorizing codes.
+- Test directly with assistive-technology users rather than relying solely on visual review.
 
-Cung cấp một phương thức yếu hơn không đủ AAL chỉ để “đạt accessibility” sẽ tạo bất bình đẳng về bảo mật. Mục tiêu là **tiếp cận được phương thức tương xứng**, không phải miễn kiểm soát.
+Offering a weaker, lower-AAL method just to "check accessibility" creates security inequality. The goal is **accessible equivalent-assurance methods**, not skipping controls.
 
-### 11.2. Yêu cầu hiển thị và tương tác
+### 11.2. Display and Interaction Requirements
 
-| Nhu cầu | Thiết kế phù hợp | Thiết kế nên tránh |
+| Need | Suitable design | Design to avoid |
 |---|---|---|
-| **Đọc bằng screen reader** | Tên hành động, dịch vụ, tài khoản và thông tin trạng thái có nhãn, thứ tự đọc rõ | Chỉ thông báo bằng biểu tượng/màu |
-| **Người dùng thị lực hạn chế** | Cỡ chữ linh hoạt, độ tương phản và khả năng phóng to | Mã nhỏ, nút sát nhau, thông tin bị cắt |
-| **Dùng bàn phím/thiết bị hỗ trợ** | Mọi thao tác chọn, nhập, từ chối và báo cáo có thể focus/điều khiển | Chỉ kéo/thả hoặc cử chỉ bí mật |
-| **Khó ghi nhớ/chuyển mã** | Cung cấp passkey hoặc cơ chế hợp lệ ít gánh nặng hơn; hỗ trợ nhập mã | Bắt ghi nhớ số dài qua nhiều màn hình |
-| **Khó vận động** | Mục tiêu chạm đủ lớn, không yêu cầu thao tác quá nhanh | Nút nhỏ, yêu cầu vuốt chính xác |
-| **Không nghe được âm báo** | Có văn bản/trạng thái rõ; không chỉ rung/chuông | Chỉ gửi tín hiệu âm thanh |
-| **Nhiều request đồng thời** | Mỗi request có tên, thời điểm, trạng thái riêng | Chỉ đọc “Yêu cầu 1, yêu cầu 2” |
-| **Thời gian nhập có hạn** | Thông báo sớm, hiển thị hạn, đường bắt đầu lại phù hợp | Đếm ngược gấp gáp rồi tự Approve hoặc bỏ MFA |
+| **Screen reader access** | Action, service, account, and status have clear labels and reading order | Icons or colors alone |
+| **Low vision** | Flexible font sizes, contrast, zoom support | Tiny codes, cramped buttons, clipped text |
+| **Keyboard/assistive input** | Selecting, typing, denying, and reporting are focusable/operable | Drag-and-drop or hidden gestures only |
+| **Memory/transcription difficulty** | Passkeys or lower-burden compliant options; support pasting/entry | Memorizing long digits across screens |
+| **Motor difficulty** | Large touch targets, no rush interactions | Tiny buttons, precision swipes |
+| **Hearing impairment** | Clear text/visual states; not vibration/chime alone | Audio-only cues |
+| **Concurrent requests** | Distinct name, timestamp, and state per prompt | Generic "Request 1, Request 2" |
+| **Bounded time** | Early notices, visible expiry, clean restart path | Panic countdowns followed by auto-Approve or MFA skip |
 
-### 11.3. Không tạo áp lực thời gian mang tính thao túng
+### 11.3. Never Use Manipulative Time Pressure
 
-Thời hạn challenge là một kiểm soát bảo mật cần thiết, nhưng **đếm ngược đỏ rực, rung liên tục, lời nhắc “Nhanh lên kẻo mất tài khoản!”** có thể khiến người dùng bấm thiếu suy xét.
+Challenge expiration is a necessary security control, yet **flashing red timers, constant vibration, or "Hurry or lose your account!"** induces careless clicks.
 
-Thiết kế nên:
+Design should:
 
-- Hiển thị thời hạn nhưng tránh thông báo giật gân.
-- Có khả năng bắt đầu lại một request hợp lệ nếu mã hết hạn; **không kéo dài mã cũ vô hạn**.
-- Giới hạn thông báo lặp để chống fatigue.
-- Không tự chọn Approve khi timeout.
-- Đưa ra phương thức đủ bảo đảm thay thế nếu người dùng không thể thao tác đúng thời hạn.
+- Show expiration cleanly without sensational warnings.
+- Allow restarting a valid request when expired; **never extend old codes infinitely**.
+- Cap repeated prompts to prevent fatigue.
+- Never auto-Approve on timeout.
+- Offer an equivalent-assurance alternative when users cannot finish within the window.
 
-### 11.4. Ngôn ngữ và bản địa hóa
+### 11.4. Language and Localization
 
-Ngữ cảnh phải dùng **ngôn ngữ dễ hiểu**; tránh chỉ ghi `AAL2`, `challenge_id`, `OIDC` hoặc “Token binding failed”.
+Context must use **plain language**; avoid raw codes like `AAL2`, `challenge_id`, `OIDC`, or "Token binding failed."
 
-- “Đăng nhập mới vào Cổng nhân sự” dễ hiểu hơn “Second-factor request”.
-- “Bạn không tự yêu cầu? Chọn Không phải tôi” dễ hiểu hơn “Abort authentication flow”.
-- Hiển thị giờ/múi giờ nhất quán.
-- Số tiền dùng **đơn vị tiền tệ** rõ; dấu phân tách hàng nghìn phù hợp nhưng không mơ hồ.
-- Các thông điệp an ninh phải giữ ý nghĩa khi dịch; không dùng những từ có thể hiểu là **bắt buộc phê duyệt**.
+- "New sign-in to HR Portal" is clearer than "Second-factor request."
+- "Didn't request this? Choose Not me" beats "Abort authentication flow."
+- Display consistent times and timezones.
+- Format currency amounts with **explicit currency units** and unambiguous separators.
+- Keep security intent intact across translations; never phrase prompts as if **approval were mandatory**.
 
-## 12. Không tạo ngữ cảnh giả hoặc tiết lộ ngữ cảnh cho bên không có quyền
+## 12. Prevent Fake Context and Unauthorized Context Disclosure
 
-### 12.1. Phòng chống giả mạo nội dung request
+### 12.1. Preventing Request Payload Spoofing
 
-Một RP không nên được phép gửi trực tiếp chuỗi tùy ý “**Đăng nhập vào tài khoản của bạn**” trong khi request thực tế là “**Thêm khóa mới**”. Phía verifier/IdP cần có **loại thao tác được định nghĩa rõ**, tên RP đã đăng ký và ánh xạ nội dung được kiểm soát.
+An RP must never be allowed to send an arbitrary text string **"Sign into your account"** when the real operation is **"Add new key."** The verifier/IdP must maintain **well-defined action types**, registered RP names, and controlled message mapping.
 
-Với hệ thống nhiều tenant, cần dùng **định danh tenant đã được quản lý**. Không tin tên ứng dụng/nhãn email tự điền bởi bên khởi tạo request.
+In multi-tenant setups, use **authoritatively managed tenant identifiers**. Never trust app names or email labels self-declared by the caller.
 
-### 12.2. Ngữ cảnh không được tạo điều kiện liệt kê tài khoản
+### 12.2. Context Must Not Enable Account Enumeration
 
-Nếu kẻ biết địa chỉ email có thể gửi vô hạn thông báo push và xem chính xác người đó dùng ứng dụng gì, thiết bị nào, địa điểm nào, hệ thống đã tạo một kênh lộ dữ liệu.
+If anyone knowing an email address can fire unlimited pushes and observe which app, device, or location a victim uses, the system creates a data leak.
 
-Bảo vệ:
+Protections:
 
-- Hạn chế gửi push và số flow đồng thời.
-- Không trả các thông báo làm lộ tài khoản tồn tại cho người chưa xác thực.
-- Chỉ hiển thị thông tin nhạy cảm trong **authenticator đã liên kết** và sau khi mở thiết bị/ứng dụng phù hợp.
-- Giới hạn dữ liệu hiển thị tại RP khi bên yêu cầu chưa chứng minh quyền.
-- Không ghi mã OTP, seed, private key hoặc thông tin cá nhân dư thừa vào log/ticket.
+- Throttle pushes and concurrent flows.
+- Never return enumeration-leaking messages to unverified callers.
+- Display sensitive context only inside the **bound authenticator** after unlocking the device/app.
+- Limit what the RP shows before the requester proves authorization.
+- Keep OTPs, seeds, private keys, and excessive PII out of logs and tickets.
 
-### 12.3. Phân biệt hiển thị ngữ cảnh và ràng buộc kỹ thuật
+### 12.3. Distinguish Context Display From Technical Binding
 
-**UI hiển thị ngữ cảnh** nói người dùng **nên nhận ra điều gì**. **Protocol binding** nói verifier có thể **kiểm chứng điều gì mà không cần tin vào giao diện**.
+**Contextual UI** tells users **what to recognize**. **Protocol binding** lets the verifier **prove facts without trusting UI**.
 
-Một thiết kế an toàn cần cả hai khi phù hợp:
+A secure design needs both where applicable:
 
-- User thấy rõ đúng request và có thể từ chối.
-- Server xác minh đúng authenticator, challenge, flow, thời hạn và mức bảo đảm.
-- Với passkey/WebAuthn, kiểm tra origin/RP ID, challenge, chữ ký, UP/UV theo policy.
-- Với giao dịch, bind decision với đúng operation/version và kiểm tra lại tại thời điểm thực thi.
+- Users clearly see the exact request and can deny it.
+- Servers verify exact authenticator, challenge, flow, expiry, and assurance level.
+- For passkeys/WebAuthn, verify origin/RP ID, challenge, signature, UP/UV per policy.
+- For transactions, bind decisions to exact operation/version and re-verify at execution.
 
-**Không đưa lời hứa “chống phishing” chỉ vì thông báo có IP, logo, số đối chiếu hoặc bản đồ.**
+**Never promise "phishing-resistant" merely because a prompt displays IP, logo, matching number, or a map.**
 
-## 13. Checklist chính sách triển khai
+## 13. Deployment Policy Checklist
 
-### 13.1. Từ phía sản phẩm và UX
+### 13.1. Product and UX
 
-- [ ] Mọi yêu cầu nhạy cảm có **động từ hành động** rõ ràng: đăng nhập, thêm MFA, đổi số, cấp quyền, giao dịch.
-- [ ] Tên dịch vụ và tài khoản đến từ nguồn đã quản lý, không tùy ý từ người yêu cầu.
-- [ ] Có thời điểm, trạng thái hiện hành và thông tin máy/vị trí **được gắn nhãn độ tin cậy**.
-- [ ] Không chỉ có hai nút Approve/Deny mơ hồ; có cơ chế tham gia xác thực phù hợp chuẩn.
-- [ ] Nút **Không phải tôi** dễ tìm, hoạt động được bằng công nghệ hỗ trợ.
-- [ ] Người dùng hiểu mình đã từ chối **đúng yêu cầu nào**; không lẫn hai request.
-- [ ] Màn hình khóa không lộ dữ liệu nhạy cảm.
-- [ ] Có cách kiểm tra lại hoặc chọn authenticator đã liên kết khác mà không hạ mức bảo đảm.
-- [ ] Copy rõ, ngôn ngữ phù hợp, không tạo áp lực thời gian.
-- [ ] Người dùng không smartphone, có khuyết tật hoặc không thể chuyển mã vẫn có lựa chọn đủ an toàn.
+- [ ] Every sensitive request uses a clear **action verb**: sign in, add MFA, change phone, grant permission, transaction.
+- [ ] Service names and accounts come from managed records, not caller input.
+- [ ] Timestamps, current state, and device/location info carry **reliability labels**.
+- [ ] Moves beyond bare Approve/Deny buttons to standard-compliant verification.
+- [ ] **Not me** button is prominent and operable via assistive technologies.
+- [ ] Users see **exactly which request** they are denying without mixing two prompts.
+- [ ] Lock screens reveal no sensitive data.
+- [ ] Users can re-check or pick another bound authenticator without lowering assurance.
+- [ ] Plain, localized copy without artificial time pressure.
+- [ ] Smartphone-free, disabled, or copy-constrained users have safe options.
 
-### 13.2. Từ phía kỹ thuật và an ninh
+### 13.2. Engineering and Security
 
-- [ ] Request có định danh và **trạng thái phía server**; response gắn đúng account/flow/authenticator.
-- [ ] Thiết bị OOB sử dụng kênh và cơ chế xác thực theo chuẩn áp dụng.
-- [ ] Nếu áp dụng NIST OOB, cơ chế là **chuyển bí mật giữa hai kênh**, không chỉ so sánh rồi Approve.
-- [ ] Bí mật có hạn, single-use, chống đoán thử; resend không reset số lần sai.
-- [ ] Có giới hạn push, phát hiện mẫu fatigue và hành vi bất thường.
-- [ ] Mỗi request chỉ có một quyết định thành công; callback đến trễ không hồi sinh flow.
-- [ ] Thông tin ngữ cảnh được tạo từ dữ liệu có nguồn tin cậy; IP/thiết bị không dùng như chứng nhận.
-- [ ] Phương thức phải đáp ứng AAL/phishing resistance của **hành động cụ thể**.
-- [ ] Step-up cho hành động nhạy cảm phải giữ đúng operation và bản dữ liệu được phê duyệt.
-- [ ] Có giám sát Deny/Report, đường phản ứng sự cố, bảo vệ session/token khi nghi bị chiếm.
-- [ ] Có đo lường accessibility, false rejects, thời gian hoàn tất và độ nhầm request.
-- [ ] Có đánh giá quyền riêng tư, retention và không log secret/thông tin dư thừa.
+- [ ] Requests hold server-side IDs and **state**; responses bind to account/flow/authenticator.
+- [ ] OOB devices use authenticated channels and verification per applicable standards.
+- [ ] If applying NIST OOB, uses **cross-channel secret transfer**, not compare-and-Approve.
+- [ ] Secrets are time-limited, single-use, brute-force throttled; resends never reset failure counts.
+- [ ] Push rate limits, fatigue pattern detection, and anomaly alerts are active.
+- [ ] Each request resolves once; late callbacks never resurrect closed flows.
+- [ ] Context pulls from trusted records; IP/device metadata never substitutes for cryptographic proof.
+- [ ] Methods match the **specific action's** AAL and phishing-resistance policy.
+- [ ] Step-up for sensitive actions binds to exact operation and approved payload.
+- [ ] Deny/Report telemetry feeds monitoring, incident response, and session protection.
+- [ ] Accessibility, false rejects, completion times, and cross-request confusion are measured.
+- [ ] Privacy, retention, and log/ticket secret-redaction reviews are complete.
 
-### 13.3. Bộ chỉ số vận hành
+### 13.3. Operational Metrics
 
-| Chỉ số | Ý nghĩa cần xem |
+| Metric | What to watch |
 |---|---|
-| **Unexpected request reports** | Tần suất yêu cầu bị người dùng báo là không tự khởi tạo |
-| **Push bursts** | Nhiều request dồn dập theo tài khoản/thiết bị/thời gian |
-| **False approvals** | Người dùng xác nhận nhầm trong kiểm thử có kiểm soát |
-| **Cross-request confusion** | Nhầm lẫn khi có hai request và mã đồng thời |
-| **Completion / abandonment** | Tỷ lệ hoàn tất và bỏ dở theo từng phương thức |
-| **Accessibility success** | Người dùng screen reader, keyboard, giảm thị lực, không smartphone có dùng được không |
-| **Latency** | Thời gian từ bắt đầu request tới nhận thông báo/hoàn tất |
-| **Deny/Report handling** | Từ chối thực sự chặn đúng challenge và sự kiện báo cáo đi tới nơi |
-| **Context mismatch cases** | Có bao nhiêu sai khác giữa hành động RP và thông tin trên thiết bị |
-| **Session incidents after approval** | Những phiên được phát hành từ yêu cầu bất thường có bị phát hiện/thu hồi kịp không |
+| **Unexpected request reports** | Rate of prompts users report as uninitiated |
+| **Push bursts** | Rapid prompts per account, device, or time window |
+| **False approvals** | Users mistakenly approving prompts in controlled tests |
+| **Cross-request confusion** | Mix-ups when two prompts and codes arrive together |
+| **Completion / abandonment** | Completion and drop-off rates per method |
+| **Accessibility success** | Whether screen reader, keyboard, low-vision, and non-smartphone users succeed |
+| **Latency** | Time from request start to prompt delivery and completion |
+| **Deny/Report handling** | Whether Deny genuinely cancels the right challenge and alerts reach monitoring |
+| **Context mismatch cases** | Discrepancies between RP actions and device-displayed details |
+| **Session incidents after approval** | Whether sessions minted from anomalous requests are caught and revoked promptly |
 
-Không dùng tỷ lệ **Approve cao** làm chỉ số thành công duy nhất. Nó có thể tăng vì UI khiến người dùng bấm nhanh mà không kiểm tra.
+Never treat a **high Approve rate** as the sole success metric—it may climb simply because users click fast without reading.
 
-## 14. Ma trận kiểm thử: đúng ngữ cảnh, đúng request, đúng cách dùng
+## 14. Test Matrix: Right Context, Right Request, Right Usage
 
-Tất cả ca kiểm thử phải dùng **tài khoản và thiết bị thử được ủy quyền**, không gây push bombing thật đến người dùng hoặc tạo luồng phishing ngoài môi trường mô phỏng.
+All test cases must run on **authorized test accounts and devices**, never push-bombing real users or running live phishing outside simulation labs.
 
-| ID | Trường hợp thử | Kết quả mong đợi |
+| ID | Test case | Expected result |
 |---|---|---|
-| T01 | Người dùng chủ động đăng nhập và nhận đúng request | Hiển thị chính xác service/account/action/time; có đường hoàn tất hợp lệ |
-| T02 | Push tới khi người dùng không hề đăng nhập | Có lựa chọn **Không phải tôi**, không auto-approve |
-| T03 | Cùng tài khoản nhận nhiều push trong thời gian ngắn | Throttling/cảnh báo chống fatigue theo chính sách |
-| T04 | UI chỉ có “Approve/Deny”, thiếu action | Bị đánh giá là **thiết kế thiếu ngữ cảnh**, không được tuyên bố OOB NIST chỉ dựa vào Approve |
-| T05 | Hai số được hiển thị để so sánh rồi bấm Approve | Không coi là tuân thủ hình thức OOB NIST 2025 |
-| T06 | Mã ở kênh chính được nhập vào authenticator OOB đã liên kết | Chỉ request đúng mã, còn hạn, chưa dùng được chấp nhận |
-| T07 | Mã từ kênh phụ được nhập vào kênh chính | Đúng binding và điều kiện OOB được kiểm tra |
-| T08 | Mã đúng nhưng dùng lại sau khi được chấp nhận | Từ chối replay |
-| T09 | Phát mã mới sau khi thử sai | Không reset budget lỗi theo tài khoản |
-| T10 | Request hết hạn, người dùng nhấn xác nhận | Không hoàn tất; có hướng bắt đầu lại phù hợp |
-| T11 | Request bị từ chối, callback thành công tới muộn | Không hồi sinh request đã đóng |
-| T12 | Hai flow R1/R2 cùng tồn tại, dùng response của R1 cho R2 | Không thể hoàn tất R2 |
-| T13 | Deny R2 trong khi R1 đang chờ | Chỉ R2 bị hủy; R1 xử lý theo chính sách |
-| T14 | UI hiển thị “Thêm khóa bảo mật” nhưng server record là “Đăng nhập” | Bị phát hiện mismatch, không phê duyệt sai hành động |
-| T15 | Device string do client tự khai “MacBook của tôi” | Không được coi là bằng chứng thiết bị đáng tin |
-| T16 | IP qua VPN hiển thị thành thành phố khác | Ghi “ước tính từ IP”, không khẳng định vị trí chính xác |
-| T17 | Push xuất hiện trên màn hình khóa | Không hiển thị OTP/định danh/giao dịch nhạy cảm ngoài chính sách |
-| T18 | Có tên dịch vụ/biểu tượng giả mạo từ RP chưa đăng ký | Tên hiển thị bị chặn hoặc chỉ từ registry tin cậy |
-| T19 | User chọn “Không phải tôi” | Từ chối đúng request, có khả năng báo cáo mà không cần giải thích dài |
-| T20 | Một kẻ cố gửi nhiều yêu cầu chỉ để gây Deny | Hệ thống chống DoS và không khóa vĩnh viễn người thật chỉ vì một Deny |
-| T21 | Yêu cầu thay số MFA nhưng copy chỉ ghi “Đăng nhập” | Không đạt; phải nêu hành động nhạy cảm |
-| T22 | Giao dịch thay đổi số tiền/người thụ hưởng sau khi user xác nhận | Phê duyệt cũ không cho thực thi payload mới |
-| T23 | Người dùng screen reader đọc ngữ cảnh | Nhãn, thứ tự đọc và trạng thái dễ nhận biết, nút từ chối có thể focus |
-| T24 | Người dùng chỉ thao tác bằng bàn phím | Hoàn tất, từ chối và báo cáo đều thực hiện được |
-| T25 | Người dùng không thể ghi nhớ/chép mã | Có lựa chọn phương thức đủ bảo đảm và tiếp cận được, đáp ứng WCAG áp dụng |
-| T26 | Người dùng phóng to giao diện | Mã, hành động và nút không bị che/cắt gây nhầm |
-| T27 | Người dùng bị mất kết nối khi chuyển phương thức | Không tự chuyển về password-only hoặc duyệt một yêu cầu đã hủy |
-| T28 | API nhận callback giả hoặc replay request ID | Chặn ở server; UI đẹp không thay thế xác minh |
-| T29 | Phê duyệt yêu cầu của thiết bị khác khi user đang thao tác | Có ngữ cảnh phân biệt và ràng buộc flow kỹ thuật; không tự chấp nhận sai request |
-| T30 | Rà soát log, telemetry và ticket | Không thấy OTP, seed, token, mẫu sinh trắc hoặc dữ liệu nhạy cảm dư thừa |
+| T01 | User initiates login and gets prompt | Exact service/account/action/time shown; valid completion path |
+| T02 | Push arrives when user is not signing in | **Not me** option available; no auto-approve |
+| T03 | Same account gets rapid push burst | Throttling/anti-fatigue warnings trigger per policy |
+| T04 | UI shows only "Approve/Deny" with no action | Flagged as **context-deficient**; never claimed NIST OOB compliant |
+| T05 | Two matching numbers shown for compare-and-Approve | Not accepted as NIST 2025 OOB compliant |
+| T06 | Primary-channel code typed into bound OOB app | Accepted only for matching request, unexpired, unused |
+| T07 | Secondary-channel code typed into primary channel | Proper binding and OOB rules verified |
+| T08 | Valid code re-submitted after acceptance | Replay rejected |
+| T09 | Fresh code issued after failed guesses | Account failure budget not reset |
+| T10 | Expired request, user hits confirm | Rejected; clean restart path offered |
+| T11 | Request denied, late success callback arrives | Closed request is not resurrected |
+| T12 | Flows R1/R2 active simultaneously; R1 response used for R2 | Fails to complete R2 |
+| T13 | Deny R2 while R1 is pending | Only R2 cancelled; R1 handled per policy |
+| T14 | UI claims "Add security key" while server records "Sign in" | Mismatch caught; wrong action not approved |
+| T15 | Self-reported client string "My MacBook" | Not treated as trusted device proof |
+| T16 | VPN IP resolves to another city | Marked "estimated from IP," not exact location |
+| T17 | Push appears on lock screen | No OTPs, PII, or sensitive transaction data exposed |
+| T18 | Spoofed name/logo from unregistered RP | Blocked or overridden by trusted registry name |
+| T19 | User selects "Not me" | Cancels exact request and reports without long forms |
+| T20 | Attacker floods requests hoping to trigger Deny lockouts | DoS mitigated; real user not permanently locked out by one Deny |
+| T21 | Request changes MFA phone while copy says "Sign in" | Fails; must name the sensitive action |
+| T22 | Transaction recipient/amount altered after confirmation | Old approval rejected for new payload |
+| T23 | Screen reader reads context | Labels, reading order, states, and Deny button focusable |
+| T24 | Keyboard-only navigation | Complete, deny, and report all operable |
+| T25 | User cannot memorize/transcribe codes | Accessible equivalent-assurance method available per WCAG |
+| T26 | Zoomed UI | Codes, action, and buttons remain unclipped |
+| T27 | Connectivity drops during method switch | Never drops to password-only or completes cancelled prompt |
+| T28 | API receives forged callback or replayed request ID | Blocked server-side; UI alone never suffices |
+| T29 | Approving another device's prompt mid-flow | Distinguishing context and strict flow binding block mis-approval |
+| T30 | Inspect logs, telemetry, and tickets | Zero OTPs, seeds, tokens, biometric templates, or excess PII |
 
-### 14.1. Kiểm thử khả dụng không được đánh tráo thành kiểm thử an ninh
+### 14.1. Usability Testing Must Not Masquerade as Security Testing
 
-Một người dùng có thể hoàn tất quy trình nhanh nhưng vẫn **bấm nhầm yêu cầu giả**. Đo cả:
+Users can race through a flow quickly while still **accidentally approving fake prompts**. Measure all of:
 
-- **Hiểu đúng:** người dùng có nhận ra request không tự bắt đầu không?
-- **Từ chối được:** có thể hủy và báo cáo không cần nhập mã hoặc gọi hỗ trợ không?
-- **Độ chính xác:** khi hai request, user chọn đúng request không?
-- **Tiếp cận:** có thể làm bằng screen reader/bàn phím mà không nhớ mã quá khả năng không?
-- **Kỹ thuật:** verifier thật sự từ chối callback, mã sai request, đã dùng, hết hạn không?
+- **Comprehension:** do users recognize requests they did not start?
+- **Denial ease:** can they cancel and report without entering codes or calling support?
+- **Precision:** with two prompts, do users pick the right one?
+- **Accessibility:** can screen reader/keyboard users complete flows without exceeding memory limits?
+- **Technical enforcement:** does the verifier actually reject forged callbacks, mismatched requests, reused codes, and expired tokens?
 
-### 14.2. Ba tình huống đồng thời quan trọng
+### 14.2. Three Key Concurrency Scenarios
 
 ~~~text
 R1 — Push fatigue:
-  Nhiều request tới cùng thiết bị trong vài giây.
-  Mong đợi: giới hạn yêu cầu, giao diện không auto-approve,
-             có đường báo cáo và người dùng không bị ép bấm.
+  Burst of requests hits the same device within seconds.
+  Expected: throttled prompts, no auto-approve, clear reporting,
+            and user never pressured to tap Approve.
 
-R2 — Hai request khác hành động:
-  R1 = đăng nhập.
-  R2 = thêm authenticator mới.
-  Mong đợi: giao diện nêu đúng hành động, bằng chứng và
-             quyết định chỉ áp cho đúng request.
+R2 — Two requests with different actions:
+  R1 = sign in.
+  R2 = add new authenticator.
+  Expected: UI states exact actions, and proof/decision apply
+            strictly to the matching request.
 
-R3 — Từ chối so với callback đến trễ:
-  User từ chối R1, nhưng mạng gửi một callback xác nhận cũ.
-  Mong đợi: R1 vẫn DENIED, không chuyển thành COMPLETED.
+R3 — Denial vs. late callback:
+  User denies R1, then the network delivers a stale confirmation callback.
+  Expected: R1 stays DENIED, never flipping to COMPLETED.
 ~~~
 
-## 15. Tình huống thực hành: người học cần quyết định thế nào?
+## 15. Practice Scenarios: How Should Learners Decide?
 
-### Tình huống A — Thông báo push trong lúc đang ngủ
+### Scenario A — Push Prompts While Sleeping
 
-Người dùng thức dậy thấy nhiều thông báo “Phê duyệt đăng nhập” từ nửa đêm. Họ không đăng nhập.
+A user wakes up to multiple "Approve sign-in" alerts from midnight when they were not logging in.
 
-**Cách xử lý:** không phê duyệt; vào ứng dụng xác thực đáng tin để từ chối/báo cáo yêu cầu lạ; kiểm tra các phiên và thông báo bảo mật tại dịch vụ chính thức. Nếu dấu hiệu tiếp diễn, liên hệ bộ phận an ninh và bảo vệ mật khẩu/phiên theo đánh giá rủi ro.
+**Handling:** do not approve; open the trusted authenticator app to deny/report the unexpected prompts; inspect sessions and security alerts on the official service. If repeated, notify security and rotate passwords/sessions per risk assessment.
 
-**Bài học:** không thể đặt an toàn chỉ trên việc người dùng luôn tỉnh táo; dịch vụ phải giới hạn push và phát hiện fatigue.
+**Lesson:** safety cannot rely solely on user alertness; services must rate-limit pushes and detect fatigue.
 
-### Tình huống B — Địa điểm hiển thị sai
+### Scenario B — Wrong Location Displayed
 
-Một người ở Thành phố Hồ Chí Minh đang dùng VPN của công ty; thông báo MFA ghi “Hà Nội — ước tính từ IP”. Tên dịch vụ, hành động và yêu cầu number matching đều khớp.
+Someone in Ho Chi Minh City on a corporate VPN sees "Hanoi — IP estimate" in an MFA prompt. Service name, action, and number matching all align.
 
-**Cách xử lý:** không kết luận gian lận hoặc hợp lệ chỉ từ IP. Kiểm tra **có tự khởi tạo request không**, đang ở domain/ứng dụng chính thức không, và mã có được chuyển trong đúng luồng không. Địa điểm là tín hiệu phụ, không có quyền thay kiểm tra mật mã.
+**Handling:** neither automatically cry fraud nor blindly trust IP alone. Verify **whether you initiated the request**, are on the official domain/app, and are transferring the code in the right flow. Location is secondary metadata, never overriding cryptographic checks.
 
-### Tình huống C — Chuyển từ đăng nhập sang thêm khóa mới
+### Scenario C — Prompt Switches From Login to Adding a Key
 
-Người dùng chỉ muốn đăng nhập cổng quản lý, nhưng thông báo xác thực nói “Thêm khóa bảo mật mới”.
+A user only tried to sign into the admin portal, yet the prompt reads "Add new security key."
 
-**Cách xử lý:** từ chối và báo cáo, vì hành động hiển thị không khớp điều mình chủ động yêu cầu. Kiểm tra phiên và thông tin bảo mật; hệ thống phải bảo vệ việc binding authenticator như một hành động riêng có yêu cầu xác thực tương ứng.
+**Handling:** deny and report, because the displayed action mismatches user intent. Audit sessions and account security; systems must protect authenticator binding as a distinct action with appropriate authentication rules.
 
-### Tình huống D — Người dùng không thể chép mã số
+### Scenario D — User Cannot Copy Matching Numbers
 
-Một người dùng trình đọc màn hình khó chuyển mã giữa laptop và điện thoại trước khi hết hạn. Nhân viên hỗ trợ đề xuất “cho họ dùng Approve đơn giản, bỏ bước mã”.
+A screen reader user struggles to copy a code between laptop and phone before timeout. Support suggests "just give them bare Approve without the number."
 
-**Cách xử lý:** không tự hạ giao thức OOB đang áp dụng. Cung cấp phương thức **đủ bảo đảm và dễ tiếp cận**, như passkey/WebAuthn có UV phù hợp, hoặc một cơ chế hỗ trợ được đánh giá theo WCAG và chuẩn xác thực. Thử nghiệm với công nghệ hỗ trợ thực tế.
+**Handling:** never downgrade the active OOB protocol. Provide an **equally assured, accessible method**, such as passkeys/WebAuthn with proper UV, or an assisting mechanism evaluated against WCAG and authentication standards. Test with real assistive tools.
 
-### Tình huống E — Màn hình giao dịch chỉ ghi “Xác nhận”
+### Scenario E — Transaction Screen Reads Only "Confirm"
 
-Người dùng đang thêm người nhận tiền A, nhưng một yêu cầu khác sửa người nhận thành B. Thông báo MFA không hiện người nhận nên user bấm chấp thuận.
+A user is adding beneficiary A while another request swaps the beneficiary to B. Because the MFA prompt hides the beneficiary, the user taps Approve.
 
-**Cách xử lý:** cần hiển thị rõ nội dung quyết định và **ràng buộc phê duyệt với bản giao dịch**. Nếu người nhận thay đổi, phê duyệt cũ hết giá trị; server kiểm lại trước khi thực thi.
+**Handling:** display decision-critical details and **bind approvals to the exact transaction**. If the beneficiary changes, old approvals expire and the server re-checks before execution.
 
-### Bài tập thiết kế
+### Design Exercise
 
-Hãy giả định một dịch vụ có đăng nhập bằng mật khẩu + OOB app, hỗ trợ passkey và cho người dùng đổi số điện thoại, thêm khóa bảo mật và phê duyệt giao dịch. Thiết kế lại màn hình xác thực với yêu cầu:
+Suppose a service uses password + OOB app, supports passkeys, and lets users change phone numbers, add security keys, and approve transactions. Redesign the verification prompt to:
 
-1. Tạo **mẫu hiển thị ngữ cảnh** chung và các trường khác nhau theo hành động.
-2. Phân biệt dữ liệu tin cậy từ server với **IP/device metadata ước tính**.
-3. Đề xuất màn hình khóa riêng tư và màn hình chi tiết sau khi mở authenticator.
-4. Vẽ luồng **chuyển mã giữa hai kênh OOB** đáp ứng NIST, không chỉ so sánh rồi Approve.
-5. Bổ sung nút **Không phải tôi** và mô tả tác động đối với challenge.
-6. Thiết kế thông báo khi cùng tài khoản có hai yêu cầu đồng thời.
-7. Nêu cách buộc callback và quyết định của verifier gắn đúng request.
-8. Xác định những giao dịch cần hiển thị payload và ràng buộc với operation/version.
-9. Đưa ra đường đăng nhập khác dành cho người không thể chuyển mã, **không** giảm AAL yêu cầu.
-10. Viết test cho push bombing, request đến trễ, request giả, địa điểm sai và screen reader.
-11. Đề xuất chính sách giám sát Deny/Report và phản ứng khi có dấu hiệu tài khoản bị chiếm.
-12. Nêu chính xác giới hạn của UI ngữ cảnh trước phishing relay và lý do cần WebAuthn khi chính sách yêu cầu phishing resistance.
+1. Create a **shared context template** plus action-specific fields.
+2. Distinguish server-trusted data from **estimated IP/device metadata**.
+3. Specify a privacy-safe lock screen vs. full in-app view.
+4. Diagram **NIST-compliant cross-channel OOB code transfer** rather than compare-and-Approve.
+5. Add a **Not me** button and describe its effect on the challenge.
+6. Design prompts when two simultaneous requests hit one account.
+7. Explain how callbacks and verifier decisions bind to exact requests.
+8. Identify transactions needing payload display and operation/version binding.
+9. Provide a smartphone-free/copy-free sign-in option **without** lowering required AAL.
+10. Write tests for push bombing, late requests, spoofed requests, inaccurate locations, and screen readers.
+11. Propose Deny/Report monitoring and compromise response policies.
+12. State the exact limits of contextual UI against phishing relays and why WebAuthn is needed for phishing resistance.
 
-**Tiêu chí đạt:** người học tạo được giao diện giúp người dùng nhận ra “không phải yêu cầu tôi bắt đầu” và “không phải hành động tôi muốn”, đồng thời chứng minh hệ thống **không phê duyệt sai flow, không dùng lại challenge, không bỏ qua chính sách**, không lộ dữ liệu và có phương thức tiếp cận được.
+**Passing criteria:** learners produce an interface helping users recognize "not my request" and "not my intended action," while proving the system **never approves across flows, reuses challenges, bypasses policy**, leaks data, or lacks accessible paths.
 
-## 16. Tổng kết và tài liệu tham khảo
+## 16. Summary and References
 
-Người dùng chỉ có thể **từ chối đúng** một yêu cầu đáng ngờ khi họ hiểu **yêu cầu đó thực sự làm gì**. Vì thế màn hình MFA nên nêu hành động, dịch vụ, tài khoản, thời điểm, các tín hiệu thiết bị/địa điểm có giới hạn, và cách từ chối hoặc báo cáo dễ tìm.
+Users can **reliably reject** suspicious requests only when they understand **what the request actually does**. MFA prompts should therefore state action, service, account, time, bounded device/location signals, and accessible deny/report controls.
 
-Nhưng **hiển thị ngữ cảnh không phải bằng chứng mật mã**. Một app có giao diện đẹp vẫn có thể sai nếu callback không gắn request, mã được dùng lại hoặc một kẻ gian relay tương tác thời gian thực. Khi áp dụng NIST SP 800-63B-4 cho OOB, phải bảo đảm **chuyển bí mật giữa các kênh**, thay vì chỉ so sánh mã rồi Approve; khi cần chống phishing ở lớp giao thức, cân nhắc **WebAuthn/FIDO2** với kiểm tra origin/RP ID, chữ ký và UV đúng chính sách.
+Yet **context display is not cryptographic proof**. A polished app still fails if callbacks ignore request IDs, codes can be replayed, or attackers relay prompts in real time. Under NIST SP 800-63B-4 OOB, ensure **cross-channel secret transfer** rather than compare-and-Approve; when protocol-level phishing resistance is required, consider **WebAuthn/FIDO2** with proper origin/RP ID, signature, and UV checks.
 
-**Nguồn chính thức và hướng dẫn chuyên môn:**
+**Official Sources and Professional Guidance:**
 
-- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OOB secret transfer, giới hạn push, single-use, thời hạn và chống phishing.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1–AAL3 và lựa chọn xác thực chống phishing.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA fatigue, challenge-response push, số lần yêu cầu và thao tác thay yếu tố.
-- [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): phê duyệt dữ liệu giao dịch, chính sách phía server và tránh TOCTOU.
-- [W3C — Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): đặc biệt tiêu chí 3.3.8 Accessible Authentication (Minimum), cùng yêu cầu bàn phím, tương phản và trạng thái.
-- [W3C — Understanding Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum): cách hỗ trợ người dùng có khó khăn nhận thức khi xác thực.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): lựa chọn khóa công khai, xác minh cục bộ và ràng buộc dịch vụ khi triển khai đúng.
-
+- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OOB secret transfer, push limits, single-use, timeouts, and phishing resistance.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1–AAL3 and phishing-resistant choices.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA fatigue, challenge-response push, prompt limits, and factor changes.
+- [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): transaction payload approval, server-side policy, and preventing TOCTOU.
+- [W3C — Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): especially 3.3.8 Accessible Authentication (Minimum), keyboard access, contrast, and status messages.
+- [W3C — Understanding Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum): supporting users with cognitive barriers during authentication.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): public-key choices, local verification, and service binding when properly implemented.

@@ -1,217 +1,217 @@
-# Error boundary — Đặc tả ranh giới xử lý và cô lập lỗi
+# Error boundary — Specifying error-handling and isolation boundaries
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Error boundary là ranh giới được thiết kế để tiếp nhận một tập lỗi xác định, kết thúc hoặc chuyển trạng thái đơn vị công việc liên quan, giải phóng tài nguyên và đưa ra kết quả phù hợp cho bên ngoài. Ranh giới đó cần giữ các bất biến bảo mật ngay cả khi đường xử lý bình thường không hoàn tất.
+An error boundary is a designed boundary that intercepts a defined set of failures, terminates or transitions the state of the associated unit of work, releases resources, and produces an appropriate external result. That boundary must preserve security invariants even when the normal processing path does not complete.
 
-Trong chương **Error handling** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học sử dụng khái niệm này ở cấp thiết kế hệ thống: request API, tác vụ nền, bước tích hợp, luồng dữ liệu và giao diện. Không mặc định “error boundary” chỉ là một tính năng của framework giao diện.
+In the **Error handling** chapter of the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, this lesson applies the concept at the system design level: API requests, background jobs, integration steps, data streams, and user interfaces. Do not assume "error boundary" is solely a frontend framework feature.
 
-Mục tiêu là chuyển mô hình đe dọa thành yêu cầu cụ thể, đo được và có thể kiểm chứng về:
+The goal is translating threat models into concrete, measurable, and verifiable requirements for:
 
-- Phạm vi lỗi được tiếp nhận và phần hệ thống cần được cô lập.
-- Xác thực, phân quyền và ngữ cảnh tenant khi lỗi xảy ra.
-- Trạng thái dữ liệu, tác dụng phụ và thông tin công khai.
-- Giải phóng tài nguyên, logging, audit và phục hồi.
-- Bằng chứng cho thấy lỗi không vượt quá phạm vi được phép.
+- Error scope intercepted and which parts of the system must be isolated.
+- Authentication, authorization, and tenant context when failures occur.
+- Data state, side effects, and public information.
+- Resource cleanup, logging, audit, and recovery.
+- Evidence showing failures do not breach permitted boundaries.
 
-Các tên trạng thái, ngưỡng và thời hạn trong bài là **thiết kế minh họa**. Triển khai thực tế cần chọn theo rủi ro, tải và kiến trúc của hệ thống.
+State names, thresholds, and durations in this lesson are **illustrative designs**. Real deployments must choose values based on risk, load, and system architecture.
 
-## 2. Error boundary bảo đảm điều gì?
+## 2. What does an error boundary guarantee?
 
-Một khối `try/catch` có thể là một phần của boundary, nhưng tự nó chưa xác định được phạm vi quyền, transaction, công việc bất đồng bộ hoặc trạng thái của dữ liệu đã gửi ra ngoài.
+A `try/catch` block can be part of a boundary, yet by itself it defines neither permission scope, transactions, asynchronous work, nor the state of already-sent data.
 
-Ví dụ, controller bắt exception và trả `500`, trong khi worker được khởi chạy trước đó vẫn tiếp tục xuất dữ liệu. Request đã kết thúc theo góc nhìn HTTP nhưng hoạt động nhạy cảm chưa được kiểm soát trong cùng hợp đồng.
+For example, a controller catches an exception and returns `500`, while a worker spawned earlier continues exporting data. The HTTP request ended from the client's perspective, yet the sensitive activity was not governed within the same contract.
 
-Một boundary cần trả lời ít nhất sáu câu hỏi:
+A boundary must answer at least six questions:
 
-1. Đơn vị nào được bảo vệ: request, tác vụ, một lần thử hay một bước phát hành?
-2. Những lỗi nào đi tới boundary này, và lỗi nào phải do boundary khác xử lý?
-3. Ai sở hữu danh tính, tenant, deadline và tài nguyên của đơn vị công việc?
-4. Trạng thái và tác dụng phụ có thể ở mốc nào khi lỗi được tiếp nhận?
-5. Boundary được phép trả hoặc ghi thông tin gì?
-6. Khi chính việc xử lý lỗi thất bại, thành phần nào tiếp nhận tiếp theo?
+1. Which unit is protected: a request, a job, an attempt, or a publication step?
+2. Which errors reach this boundary, and which belong to another boundary?
+3. Who owns identity, tenant, deadline, and resources for the unit of work?
+4. At what milestones can state and side effects stand when a failure arrives?
+5. What information may the boundary return or record?
+6. When error handling itself fails, which component takes over next?
 
-### 2.1. Phân biệt với các cơ chế lân cận
+### 2.1. Distinguishing from neighboring mechanisms
 
-| Cơ chế | Trách nhiệm chính | Không tự bảo đảm |
+| Mechanism | Primary responsibility | What it does not guarantee alone |
 | --- | --- | --- |
-| Khối catch | Tiếp nhận một loại lỗi trong phạm vi thực thi cụ thể | Cô lập tenant, hoàn tác mọi tác dụng phụ |
-| Transaction | Tính nguyên tử của thay đổi thuộc phạm vi giao dịch | Thu hồi dữ liệu đã chuyển ra ngoài |
-| Circuit breaker | Giảm gọi một phụ thuộc đang suy giảm | Cho phép bỏ qua phân quyền |
-| Giới hạn đồng thời, hàng đợi và tài nguyên | Giảm tác động lan do cạn tài nguyên | Ánh xạ lỗi công khai hoặc kiểm tra danh tính |
-| Sandbox hoặc cách ly tiến trình | Hạn chế quyền và tác động trong phạm vi được cấu hình | Đúng ngữ nghĩa nghiệp vụ hoặc đủ audit |
-| Error boundary | Kết hợp chính sách kết thúc, trạng thái, thông tin và chuyển trách nhiệm khi lỗi | Thay thế toàn bộ các cơ chế trên |
+| Catch block | Intercept a failure type in a specific execution scope | Tenant isolation, undoing all side effects |
+| Transaction | Atomicity of in-scope state mutations | Retracting already-exported data |
+| Circuit breaker | Curb calls to a degraded dependency | Bypassing authorization |
+| Concurrency, queue, and resource limits | Curb cascading exhaustion | Public error mapping or identity checks |
+| Sandbox or process isolation | Restrict privileges and effects within configured bounds | Business-semantic correctness or sufficient audit |
+| Error boundary | Combines termination, state, disclosure, and escalation policies on error | Replacing all the mechanisms above |
 
-Boundary ở cấp ứng dụng không biến thành một sandbox chỉ vì nó bắt được exception. Nếu cùng tiến trình chia sẻ bộ nhớ, kết nối hoặc pool, cần kiểm soát bổ sung để hạn chế ảnh hưởng lan.
+An application-level boundary does not become a sandbox just because it catches exceptions. If memory, connections, or pools are shared in-process, additional controls are needed to limit blast radius.
 
-## 3. Tình huống xuyên suốt và mô hình đe dọa
+## 3. End-to-end scenario and threat model
 
-Một nền tảng học tập phục vụ nhiều tổ chức. Mỗi tổ chức là một `tenant`. Người có quyền có thể tạo bản xuất tiến độ, theo dõi tác vụ và tải tệp.
+A learning platform serves multiple organizations. Each organization is a `tenant`. Authorized users can create progress exports, track jobs, and download files.
 
-Luồng gồm gateway, API, bộ kiểm tra quyền, cơ sở dữ liệu, outbox, hàng đợi, worker và kho tệp. Một lỗi có thể xuất hiện ở mọi giai đoạn, kể cả trước khi ứng dụng xác thực xong.
+The flow spans gateway, API, authorization checker, database, outbox, queue, worker, and file store. Failures can occur at every stage, including before the application finishes authenticating.
 
-| Mã rủi ro | Tình huống | Hệ quả |
+| Risk ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-01 | Lỗi parser, middleware hoặc handler đi ra ngoài không được kiểm soát | Lộ stack trace, cấu hình, token hoặc dữ liệu |
-| R-02 | Boundary coi lỗi xác thực hoặc phân quyền là lý do dùng quyền mặc định | Truy cập vượt quyền |
-| R-03 | Ngữ cảnh tenant hoặc danh tính cũ còn trên tài nguyên dùng lại | Đọc dữ liệu chéo tenant |
-| R-04 | Boundary kết luận thất bại dù thao tác đã commit rồi tự chạy lại | Lặp tác vụ, lặp phát hành hoặc sai trạng thái |
-| R-05 | Tài nguyên không được giải phóng hoặc fallback tiếp tục gọi phụ thuộc lỗi | Cạn tài nguyên và lỗi lan rộng |
-| R-06 | Log lỗi chứa dữ liệu nhạy cảm hoặc chính logger thất bại | Rò thông tin, mất bằng chứng, lỗi đệ quy |
-| R-07 | Công việc bất đồng bộ nằm ngoài phạm vi catch ban đầu | Tác vụ mất kiểm soát, thiếu kết quả hoặc ack sai |
-| R-08 | Khôi phục và reset đưa tác vụ về ngữ cảnh quyền cũ | Làm sống lại quyền bị thu hồi |
+| R-01 | Parser, middleware, or handler errors escape uncontrolled | Leaks stack traces, configs, tokens, or data |
+| R-02 | Boundary treats authn or authz errors as grounds for default permissions | Over-privileged access |
+| R-03 | Stale tenant or identity context lingers on reused execution resources | Cross-tenant data reads |
+| R-04 | Boundary concludes failure despite committed action and auto-reruns | Duplicate jobs, duplicate releases, or corrupted state |
+| R-05 | Resources are leaked or fallbacks keep hitting failing dependencies | Resource exhaustion and cascading failure |
+| R-06 | Error logs contain sensitive data or logger itself fails | Disclosure, evidence loss, recursive errors |
+| R-07 | Async work escapes the original catch scope | Uncontrolled jobs, missing results, or wrong acks |
+| R-08 | Recovery and resets return jobs to stale permission contexts | Resurrects revoked permissions |
 
-Tài sản cần bảo vệ gồm dữ liệu người học, tệp xuất, thông tin xác thực, tính toàn vẹn trạng thái và năng lực xử lý của tenant khác.
+Assets to protect include learner data, export files, credentials, state integrity, and processing capacity for other tenants.
 
-Không chỉ hỏi “exception có được bắt không?”. Cần hỏi lỗi có làm dữ liệu đi sai nơi, quyền thay đổi, tài nguyên bị giữ hoặc trạng thái mất khả năng đối soát hay không.
+Do not ask only "was the exception caught?" Ask whether the failure sends data to the wrong place, alters permissions, leaks resources, or breaks state reconcilability.
 
-## 4. Thiết kế bản đồ boundary
+## 4. Designing the boundary map
 
-### 4.1. Xác định từng đơn vị thực thi
+### 4.1. Identifying each execution unit
 
 ```mermaid
 flowchart LR
     C[Client] --> G[Gateway boundary]
     G --> A[Request boundary]
-    A --> P[Kiểm tra quyền]
-    A --> D[Transaction và outbox]
-    D --> Q[Hàng đợi]
+    A --> P[Permission check]
+    A --> D[Transaction and outbox]
+    D --> Q[Queue]
     Q --> W[Job attempt boundary]
-    W --> S[Tệp chưa công khai]
-    S --> R[Boundary phát hành]
-    R --> U[Cổng tải có kiểm soát]
-    A --> O[Quan sát và bằng chứng]
+    W --> S[Unpublished file]
+    S --> R[Publication boundary]
+    R --> U[Controlled download gateway]
+    A --> O[Observability and evidence]
     W --> O
     R --> O
 ```
 
-Các boundary không nhất thiết tương ứng một service riêng. Đây là cách xác định trách nhiệm và điểm chuyển giao, không phải yêu cầu tách hệ thống thành nhiều tiến trình.
+Boundaries need not map one-to-one to separate services. This identifies ownership and handoff points rather than mandating splitting a system into multiple processes.
 
-| Boundary | Đơn vị kết thúc | Đầu vào phải xác minh | Kết quả cần quản lý |
+| Boundary | Unit terminated | Inputs to verify | Outcomes to manage |
 | --- | --- | --- | --- |
-| Gateway | Một trao đổi ở ranh giới mạng | Kích thước, cấu trúc giao thức, thông tin định tuyến được tin | Phản hồi an toàn hoặc ngắt kết nối theo hợp đồng |
-| Request API | Một lần xử lý request | Dữ liệu, danh tính, tenant, hành động | Kết quả công khai và trạng thái thao tác |
-| Transaction | Một nhóm thay đổi bền vững | Phiên bản, ràng buộc và quyền ở điểm yêu cầu | Commit, rollback hoặc kết quả cần đối soát |
-| Job attempt | Một lần chạy của công việc logic | Message, phạm vi, điều kiện hiện hành | Trạng thái lần thử, xác nhận message, retry |
-| Phát hành | Một quyết định mở đầu ra cho bên nhận | Tệp hoàn tất, người nhận, quyền, audit | Chưa phát hành, đã xác nhận hoặc chưa biết |
-| Giao diện | Một vùng tương tác đã xác định | Trạng thái và dữ liệu được phép hiển thị | Fallback có giới hạn, không tự tạo quyền hoặc tác vụ mới |
+| Gateway | One network-edge exchange | Size, protocol structure, trusted routing metadata | Safe response or protocol-compliant disconnect |
+| API request | One request execution | Input, identity, tenant, action | Public result and operation state |
+| Transaction | One group of durable mutations | Version, constraints, and permissions at required points | Commit, rollback, or outcome needing reconciliation |
+| Job attempt | One run of a logical job | Message, scope, current preconditions | Attempt state, message ack, retry |
+| Publication | One decision to open output to recipients | Complete file, recipient, permissions, audit | Unpublished, confirmed, or unknown |
+| UI | One defined interaction region | Permitted state and display data | Bounded fallback; never auto-grants rights or spawns new jobs |
 
-### 4.2. Chuyển giao trách nhiệm phải có bằng chứng
+### 4.2. Ownership handoffs must have evidence
 
-Khi API ghi tác vụ vào hàng đợi, boundary của request không thể tiếp tục chịu trách nhiệm xử lý exception của worker theo cách đồng bộ. Hợp đồng phải chỉ ra điểm công việc đã được tiếp nhận bền vững và boundary mới chịu trách nhiệm.
+When the API writes a job to a queue, the request boundary cannot synchronously catch worker exceptions later. Contracts must specify when the work is durably accepted and which new boundary takes ownership.
 
-Trong ví dụ, API ghi tác vụ và outbox cùng transaction. Khi commit được xác nhận, công việc tồn tại độc lập với kết nối client. Worker có boundary riêng cho từng lần thử và liên kết về cùng ID công việc logic.
+In the example, the API writes job and outbox records in one transaction. Once commit confirms, the job exists independently of the client connection. Workers have per-attempt boundaries tied back to the same logical job ID.
 
-Ngắt kết nối HTTP không mặc nhiên hủy công việc đã tiếp nhận. Nếu sản phẩm hỗ trợ hủy, cần một giao thức hủy với điều kiện, trạng thái và giới hạn tác dụng phụ riêng.
+An HTTP disconnect does not implicitly cancel an accepted job. If the product supports cancellation, define a cancellation protocol with separate conditions, states, and side-effect limits.
 
-### 4.3. Boundary cha tiếp nhận loại lỗi nào?
+### 4.3. Which errors do parent boundaries absorb?
 
-Cần tránh hai cực đoan: mọi tầng cùng xử lý toàn bộ lỗi, hoặc không tầng nào nhận trách nhiệm.
+Avoid two extremes: every layer handling all errors, or no layer taking responsibility.
 
-Boundary gần công việc nhất xử lý khi có đủ ngữ cảnh và khả năng kết thúc an toàn. Boundary cha xử lý lỗi còn lại, lỗi của mapper hoặc sự cố làm boundary con không thể hoàn tất.
+The boundary closest to the work handles failures when it holds sufficient context and safe termination capability. Parent boundaries absorb remaining errors, mapper failures, or crashes preventing child boundaries from completing.
 
-Ví dụ, API dùng mapper lỗi công khai. Nếu mapper lỗi, boundary ngoài cùng trả phản hồi tối thiểu theo hợp đồng, không gọi lại cùng mapper đang hỏng. Với tiến trình không còn đáng tin, giám sát có thể cần cách ly và khởi động lại thay vì tiếp tục phục vụ.
+For instance, the API uses a public error mapper. If the mapper fails, the outermost boundary emits a minimal contract response without re-invoking the broken mapper. When processes become untrustworthy, supervisors may isolate and restart them rather than continuing to serve.
 
-## 5. Đặc tả hợp đồng của một boundary
+## 5. Specifying a boundary's contract
 
-### 5.1. Hồ sơ thiết kế mẫu
+### 5.1. Sample design profile
 
-| Thuộc tính | Ví dụ cho request tạo bản xuất |
+| Attribute | Example for export-creation request |
 | --- | --- |
-| Mục đích | Kết thúc request mà không mở rộng quyền hoặc lộ dữ liệu |
-| Phạm vi | Từ nhận đầu vào ở API tới trước khi commit phản hồi |
-| Danh tính ban đầu | Chưa xác thực; không có tenant hay quyền mặc định |
-| Điều kiện thực thi | Danh tính và quyết định quyền hợp lệ cho scope yêu cầu |
-| Tài nguyên sở hữu | Ngữ cảnh request, transaction, kết nối hoặc stream được mở cho request |
-| Lỗi tiếp nhận | Validation, từ chối quyền, phụ thuộc lỗi, lỗi ứng dụng ngoài dự kiến |
-| Trạng thái thao tác | Chưa bắt đầu, đã xác nhận hoặc chưa biết; nguồn có thẩm quyền được chỉ rõ |
-| Đầu ra | Schema thành công hoặc lỗi công khai; tối đa 2 KiB cho body lỗi |
-| Bằng chứng | Mã tương quan, giai đoạn, kết quả, nhóm nguyên nhân tối thiểu |
-| Chuyển tiếp | Boundary ngoài cùng hoặc supervisor khi không thể kết thúc đáng tin |
-| Phục hồi | Đối soát tác vụ, retry theo hợp đồng, không tự đổi khóa công việc |
+| Purpose | Terminate request without expanding permissions or leaking data |
+| Scope | From receiving API input until response commit |
+| Initial identity | Unauthenticated; no default tenant or privileges |
+| Execution preconditions | Verified identity and valid allow decision for requested scope |
+| Owned resources | Request context, transactions, connections, or streams opened for the request |
+| Intercepted failures | Validation, permission denials, dependency failures, unexpected app errors |
+| Operation state | Not started, confirmed, or unknown; authoritative source named |
+| Output | Success or public error schema; max 2 KiB for error bodies |
+| Evidence | Correlation ID, stage, outcome, minimal cause group |
+| Escalation | Outermost boundary or supervisor when unable to finish reliably |
+| Recovery | Job reconciliation, contract-driven retries, never swap job keys |
 
-Phạm vi request không bao gồm mọi lỗi của hệ điều hành hay mọi tác dụng phụ trong hệ thống. Một cam kết chỉ có ý nghĩa khi chỉ rõ phần nằm ngoài khả năng của boundary.
+Request scope does not cover all OS failures or system-wide side effects. Commitments are meaningful only when explicitly stating what lies beyond the boundary's control.
 
-### 5.2. Bốn loại trạng thái không được trộn lẫn
+### 5.2. Four states that must never be mixed
 
-1. **Trạng thái thực thi:** đang chạy, kết thúc hoặc bị hủy.
-2. **Trạng thái nghiệp vụ:** tác vụ đã được tạo, tệp hoàn tất hay đã phát hành.
-3. **Quyết định quyền:** cho phép, từ chối hoặc chưa có quyết định hợp lệ.
-4. **Độ chắc chắn:** đã xác nhận hoặc chưa biết từ điểm quan sát.
+1. **Execution state:** running, finished, or canceled.
+2. **Business state:** job created, file completed, or published.
+3. **Authorization decision:** allow, deny, or no valid decision.
+4. **Certainty level:** confirmed or unknown from the observation point.
 
-Một request kết thúc với lỗi không chứng minh tác vụ nghiệp vụ chưa tồn tại. Một lần chạy bị hủy không chứng minh không có dữ liệu đã chuyển. Một danh tính đã được xác thực cũng không chứng minh quyền tải còn hiệu lực.
+A request ending in an error does not prove the business job does not exist. A canceled run does not prove zero data transferred. An authenticated identity does not prove download rights remain active.
 
-## 6. Giữ bất biến xác thực, phân quyền và tenant
+## 6. Preserving authentication, authorization, and tenant invariants
 
-### 6.1. Bắt đầu từ trạng thái không có đặc quyền
+### 6.1. Starting from zero privileges
 
-Boundary tạo ngữ cảnh mới với danh tính và scope chưa được xác lập. Chỉ sau xác thực và phân quyền thành công mới được thực thi thao tác tương ứng.
+Boundaries initialize new contexts with unestablished identity and scope. Protected operations execute only after authentication and authorization succeed.
 
-Nếu bộ kiểm tra quyền timeout hoặc trả dữ liệu không hợp lệ, boundary không được:
+If the authorization checker times out or returns invalid data, the boundary must never:
 
-- Dùng quyền của request trước.
-- Chuyển sang tài khoản nội bộ đặc quyền.
-- Bỏ điều kiện tenant để truy vấn dễ hơn.
-- Trả tệp cache không còn được xác minh phạm vi.
-- Tự bật chế độ truy cập khẩn cấp.
+- Reuse permissions from the previous request.
+- Switch to a privileged internal account.
+- Drop the tenant filter for easier querying.
+- Return cached files whose scope can no longer be verified.
+- Self-enable emergency access mode.
 
-Phản hồi có thể là lỗi tạm thời hoặc từ chối theo hợp đồng endpoint. Bất biến quan trọng là không thực thi thao tác được bảo vệ khi thiếu quyết định hợp lệ.
+Responses may indicate a temporary outage or denial per endpoint contract. The key invariant is never executing the protected operation without a valid decision.
 
-### 6.2. Ngữ cảnh là tài nguyên có vòng đời
+### 6.2. Context is a lifecycle-managed resource
 
-Trong pool luồng hoặc worker dùng lại, ngữ cảnh tenant, danh tính, mã tương quan và quyền có thể nằm trong vùng lưu cục bộ hoặc được gắn vào tác vụ.
+In thread pools or reused workers, tenant, identity, correlation ID, and permission contexts may reside in thread-local storage or task attachments.
 
-Yêu cầu cần chỉ rõ:
+Requirements must specify:
 
-- Nguồn nào được phép tạo hoặc truyền ngữ cảnh.
-- Thành phần nào sở hữu việc cài đặt và khôi phục ngữ cảnh.
-- Lúc nào ngữ cảnh được hủy hoặc trả về trạng thái trước đó.
-- Cách ngăn tái sử dụng đơn vị thực thi khi dọn dẹp không hoàn tất.
+- Which sources may create or propagate context.
+- Which component owns setting and restoring context.
+- When context is cleared or restored to prior state.
+- How to prevent reusing an execution unit when cleanup fails.
 
-Không chỉ xóa biến ở nhánh thành công. Mọi đường kết thúc trong phạm vi kiểm soát, kể cả lỗi validation, timeout và hủy, phải tuân theo vòng đời.
+Never clear variables only on the success path. Every controlled exit—validation errors, timeouts, and cancellations—must follow the lifecycle.
 
-Không xóa tùy tiện tài nguyên hay ngữ cảnh toàn cục do thành phần khác sở hữu. Boundary khôi phục phần mà nó đã cài đặt và chuyển lỗi dọn dẹp theo chính sách.
+Never arbitrarily clear resources or global contexts owned by other components. Boundaries restore what they set and escalate cleanup errors per policy.
 
-### 6.3. Truyền ngữ cảnh không đồng nghĩa truyền quyền
+### 6.3. Propagating context does not equal granting permissions
 
-Worker có thể nhận tham chiếu danh tính, tenant và ID công việc từ message, nhưng không được mặc định mọi thông tin đó còn hợp lệ. Nó phải xác minh nguồn, phạm vi và điều kiện hiện hành theo yêu cầu.
+Workers may receive identity, tenant, and job ID references from messages, yet must not assume everything remains valid. Verify origin, scope, and current preconditions per requirements.
 
-Một quyết định quyền cũ có thể chỉ chứng minh vì sao tác vụ được tiếp nhận trước đây. Việc đọc hoặc phát hành ở thời điểm sau cần đáp ứng chính sách tương ứng, nhất là khi quyền đã bị thu hồi.
+An old authorization decision may prove only why the job was originally accepted. Reading or publishing later must satisfy current policy, especially after permission revocation.
 
-## 7. Giữ đúng trạng thái khi có tác dụng phụ
+## 7. Preserving accurate state across side effects
 
-### 7.1. Ranh giới catch không phải ranh giới rollback
+### 7.1. Catch boundaries are not rollback boundaries
 
-| Điểm lỗi | Trạng thái có thể có | Hành vi boundary cần quy định |
+| Failure point | Possible state | Boundary behavior to specify |
 | --- | --- | --- |
-| Trước kiểm tra quyền | Chưa có thao tác được bảo vệ | Trả lỗi, không tạo tác dụng phụ nhạy cảm |
-| Trong transaction chưa commit | Có thay đổi chưa bền vững trong transaction | Rollback phần thuộc giao dịch |
-| Không nhận được kết quả commit | Có thể đã ghi thành công | Giữ trạng thái chưa biết, đối soát |
-| Sau commit, trước phản hồi | Tác vụ bền vững đã có thể tồn tại | Không tự tạo tác vụ mới; dùng định danh chống lặp |
-| Sau ghi tệp, trước phát hành | Có artifact chưa được công khai | Giữ cách ly, đối soát hoặc xóa theo lịch |
-| Sau chuyển giao | Bên nhận có thể có dữ liệu | Không tuyên bố đã hoàn tác toàn bộ; điều tra và hạn chế tác động |
+| Before authorization | No protected operation occurred | Return error, create no sensitive side effects |
+| In uncommitted transaction | Uncommitted changes inside transaction | Roll back transactional portion |
+| Commit outcome unknown | Write may have succeeded | Keep unknown state, reconcile |
+| After commit, before response | Durable job may already exist | Do not create new job; use deduplication ID |
+| After file write, before publish | Unpublished artifact exists | Keep quarantined, reconcile, or expire on schedule |
+| After handoff | Recipient may hold data | Do not claim full reversal; investigate and limit impact |
 
-Đặt một khối catch bên ngoài không kéo dài transaction và không làm mọi hệ thống ngoài transaction trở nên nguyên tử.
+Adding an outer catch block neither extends transactions nor makes non-transactional external systems atomic.
 
-### 7.2. Idempotency theo công việc logic
+### 7.2. Idempotency per logical job
 
-ID công việc logic giữ nguyên qua các lần thử. ID lần thử thay đổi để phân biệt thực thi, chẩn đoán và retry. Khóa idempotency phải có scope rõ, chẳng hạn danh tính gọi, tenant và loại thao tác.
+Logical job IDs stay constant across attempts. Attempt IDs change to distinguish runs, diagnostics, and retries. Idempotency keys need clear scope, such as caller identity, tenant, and operation type.
 
-Ví dụ yêu cầu: trong cửa sổ chống lặp đã công bố, nhiều request đồng thời cùng khóa và cùng nội dung không tạo công việc logic thứ hai. Trả lại trạng thái hoặc kết quả vẫn kiểm tra quyền hiện hành.
+Example requirement: within the published deduplication window, concurrent requests with identical keys and payloads never create a second logical job. Returning status or results still verifies current permissions.
 
-Boundary không tự đổi khóa sau lỗi để “thử lại từ đầu”. Khi kết quả chưa biết, đối soát trước hoặc dùng lại cùng khóa theo hợp đồng.
+Boundaries never swap keys on failure to "start fresh." When outcomes are unknown, reconcile first or reuse the same key per contract.
 
-### 7.3. Ý định, thực thi và kết quả là bằng chứng khác nhau
+### 7.3. Intent, execution, and outcome are distinct evidence
 
-Với phát hành dữ liệu nhạy cảm, có thể cần ghi nhận bền vững ý định hoặc quyết định trước khi mở quyền tải. Tuy nhiên, bản ghi “được phép phát hành” không chứng minh người nhận đã tải thành công.
+For sensitive data releases, durable recording of intent or decisions may be required before opening download access. However, a "permitted to publish" record does not prove the recipient finished downloading.
 
-Thiết kế cần phân biệt các mốc, định danh thao tác và nguồn quan sát. Nếu tiến trình chết giữa hai mốc, reconciler đối soát và giữ trạng thái chưa biết khi chưa đủ bằng chứng. Không bổ sung sự kiện thành công giả để lấp khoảng trống.
+Designs must separate milestones, operation IDs, and observation points. If a process crashes between milestones, reconcilers reconcile and retain unknown states when evidence is lacking. Never invent fake success events to fill gaps.
 
-## 8. Công việc bất đồng bộ, hủy và streaming
+## 8. Asynchronous work, cancellation, and streaming
 
-### 8.1. Catch ở nơi lên lịch không bao phủ mọi lần thực thi
+### 8.1. Catching at scheduling does not cover execution
 
-Ví dụ thiếu boundary cho công việc thực sự:
+Example lacking a boundary for the actual work:
 
 ```text
 try:
@@ -220,105 +220,105 @@ catch:
     return safeError
 ```
 
-Khối catch này có thể xử lý lỗi lên lịch trong phạm vi đồng bộ. Nó không tự tiếp nhận exception phát sinh sau đó khi `createReport` chạy ở đơn vị thực thi khác.
+This catch can handle synchronous submission failures. It does not intercept exceptions thrown later when `createReport` runs on another execution unit.
 
-Cần một boundary tại nơi thực thi hoặc cơ chế quan sát kết quả công việc được bảo đảm có người tiếp nhận. Promise, future, callback hoặc message phải có hợp đồng kết thúc, thất bại và hủy rõ ràng.
+Provide a boundary at the execution site or an observation mechanism guaranteed to have a handler. Promises, futures, callbacks, or messages need clear termination, failure, and cancellation contracts.
 
-Một công việc bị tách khỏi request cần ID, chủ sở hữu, trạng thái bền vững và chính sách truy cập của nó. Không truyền đối tượng request sống hoặc ngữ cảnh quyền ngầm định rồi giữ vô hạn.
+Work detached from a request needs its own ID, owner, durable state, and access policy. Never pass live request objects or implicit permission contexts and keep them indefinitely.
 
-### 8.2. Boundary của mỗi lần chạy worker
+### 8.2. Per-attempt worker boundaries
 
-Một lần chạy cần thực hiện theo chính sách đã định:
+Each run must follow defined policy:
 
-1. Xác minh message, công việc logic và scope.
-2. Xác lập ngữ cảnh mới, deadline và giới hạn tài nguyên.
-3. Kiểm tra quyền và điều kiện hiện hành ở các điểm yêu cầu.
-4. Xử lý tác vụ, cập nhật trạng thái và kiểm soát lặp.
-5. Ghi nhận kết quả phù hợp trước khi xác nhận message theo hợp đồng.
-6. Giải phóng phần tài nguyên sở hữu, khôi phục ngữ cảnh và quyết định khả năng tái sử dụng.
+1. Verify message, logical job, and scope.
+2. Establish fresh context, deadline, and resource bounds.
+3. Check current permissions and preconditions at required points.
+4. Process job, update state, and enforce deduplication.
+5. Record outcome appropriately before acknowledging message per contract.
+6. Release owned resources, restore context, and decide reusability.
 
-Message giao lặp không tạo công việc logic mới. Message sai schema hoặc không đủ điều kiện không bị retry vô hạn chỉ vì boundary đã bắt được lỗi.
+Duplicate messages create no new logical jobs. Schema-invalid or unqualified messages must not retry infinitely merely because the boundary caught an error.
 
-Nếu đưa message vào khu vực cách ly, cần quyền truy cập, lịch lưu và chủ sở hữu xử lý. Khu vực cách ly cũng có thể chứa dữ liệu cá nhân hoặc bí mật.
+If sending messages to quarantine, define access permissions, retention, and handling owners. Quarantines can also hold personal data or secrets.
 
-### 8.3. Hủy là một trạng thái của hợp đồng
+### 8.3. Cancellation is a contract state
 
-Boundary phải phân biệt hủy do người dùng, hết deadline, ngắt kết nối và tiến trình dừng. Mỗi nguyên nhân có thể dẫn tới hành vi khác nhau.
+Boundaries must distinguish user cancellation, deadline expiry, disconnect, and process shutdown. Each cause may dictate different behavior.
 
-Không nuốt tín hiệu hủy hoặc ngắt rồi tiếp tục gọi phụ thuộc như bình thường. Cơ chế hủy cần được truyền theo API và môi trường thực thi đang dùng; phần công việc đã hoàn tất hoặc tác dụng phụ đã xảy ra vẫn phải được đối soát.
+Never swallow cancellation or interruption signals and continue calling dependencies normally. Propagate cancellation per the API and runtime in use; already-completed work or side effects still require reconciliation.
 
-Ví dụ, client ngắt kết nối sau khi tác vụ xuất đã được tiếp nhận bền vững không đồng nghĩa người dùng yêu cầu xóa tác vụ. Giao diện phải hiển thị trạng thái từ nguồn có thẩm quyền khi kết nối lại.
+For instance, a client disconnecting after durable job acceptance does not mean the user asked to delete the job. UIs must display authoritative state upon reconnect.
 
-### 8.4. Streaming có điểm không thể thay đổi phản hồi
+### 8.4. Streaming has a point of no return
 
-Trước khi gửi header và nội dung, API có thể trả lỗi theo envelope đã duyệt. Sau khi stream bắt đầu, thường không thể thay bằng một response JSON mới.
+Before sending headers and body, APIs can return approved error envelopes. Once streaming begins, switching to a new JSON error response is generally impossible.
 
-Hợp đồng cần xác định cách ngắt stream, báo đầu ra không hoàn chỉnh và điều kiện thử lại. Không nối stack trace hoặc JSON lỗi vào cuối tệp báo cáo.
+Contracts must specify stream abort behavior, incomplete-output signaling, and retry conditions. Never append stack traces or error JSON to the end of report files.
 
-Với dữ liệu nhạy cảm, ưu tiên hoàn tất artifact ở khu vực chưa công khai rồi mới mở tải theo điều kiện đã xác định. Phát hành từng phần cần thiết kế riêng về phạm vi dữ liệu và bằng chứng; không coi xóa tệp sau đó là thu hồi phần đã gửi.
+For sensitive data, prefer completing artifacts in an unpublished staging area before opening downloads under defined conditions. Partial releases require dedicated data-scope and evidence design; deleting a file later does not retract already-sent bytes.
 
-## 9. Dọn dẹp, giới hạn tài nguyên và lỗi của boundary
+## 9. Cleanup, resource limits, and boundary failures
 
-### 9.1. Trách nhiệm sở hữu tài nguyên
+### 9.1. Resource ownership
 
-Mỗi tài nguyên cần có chủ sở hữu vòng đời: kết nối, transaction, stream, tệp tạm, semaphore, lease hoặc ngữ cảnh thực thi. Boundary đóng hoặc trả phần nó sở hữu, không đóng tùy tiện pool dùng chung.
+Every resource needs a lifecycle owner: connections, transactions, streams, temp files, semaphores, leases, or execution contexts. Boundaries close or return what they own without arbitrarily closing shared pools.
 
-Yêu cầu dọn dẹp cần áp dụng cho thành công, thất bại và hủy trong phạm vi kiểm soát. Không chỉ kiểm tra kết nối; ngữ cảnh quyền cũ hoặc tệp tạm nhạy cảm cũng là trạng thái còn sót.
+Cleanup rules must cover success, failure, and cancellation within controlled scope. Inspect more than connections: stale permission contexts or sensitive temp files are also leftover state.
 
-Nếu dọn dẹp thất bại:
+If cleanup fails:
 
-- Giữ nguyên thông tin lỗi gốc và ghi nhận lỗi dọn dẹp theo kênh phù hợp.
-- Không tái sử dụng đơn vị thực thi có ngữ cảnh nhạy cảm chưa được khôi phục an toàn.
-- Giao supervisor hoặc cơ chế vận hành chịu trách nhiệm cách ly, thu hồi hoặc khởi động lại.
-- Đối soát tài nguyên ngoài tiến trình bằng lease hoặc lịch xử lý khi thiết kế có áp dụng.
+- Preserve original error info and log cleanup failure on appropriate channels.
+- Do not reuse execution units whose sensitive context failed safe restoration.
+- Hand off isolation, revocation, or restart responsibilities to supervisors or operational mechanisms.
+- Reconcile out-of-process resources via leases or scheduled sweeps where applicable.
 
-Không giả định khối finally luôn chạy khi tiến trình bị dừng đột ngột hoặc hệ thống gặp sự cố nghiêm trọng.
+Never assume `finally` always runs during sudden process kills or severe infrastructure outages.
 
-### 9.2. Dọn dẹp cũng cần giới hạn
+### 9.2. Cleanup also needs bounds
 
-Một thao tác cleanup chờ vô hạn có thể giữ luồng phục vụ và làm lỗi lan. Cần ngân sách thời gian phù hợp, trạng thái chưa hoàn tất và người tiếp nhận sau khi vượt ngân sách.
+An unbounded cleanup step can tie up service threads and spread outages. Enforce time budgets, incomplete states, and handoff owners when budgets expire.
 
-Không ép một hành động nhạy cảm thành “đã dọn xong” chỉ để kết thúc deadline. Ví dụ xóa tệp timeout cần giữ tham chiếu đối soát; không khẳng định tệp đã biến mất.
+Never force a sensitive cleanup action to report "cleaned" just to beat a deadline. For example, a timed-out file deletion must retain a reconciliation reference rather than claiming the file is gone.
 
-### 9.3. Fallback không được làm lỗi lan rộng hơn
+### 9.3. Fallbacks must not widen failures
 
-Fallback nên có phụ thuộc tối thiểu và tài nguyên hữu hạn. Ví dụ, khi dịch vụ báo cáo lỗi, giao diện hiển thị trạng thái không khả dụng mà không gọi lại cùng dịch vụ ở mọi lần render.
+Fallbacks should have minimal dependencies and bounded resources. For instance, when a reporting service fails, the UI displays unavailable status without re-querying the broken service on every render.
 
-Không dùng fallback đọc từ tenant khác, trả toàn bộ dữ liệu cache hoặc bỏ qua kiểm tra quyền. Nếu không thể xác minh dữ liệu cache còn thuộc đúng danh tính và scope, không hiển thị dữ liệu đó.
+Never use fallbacks that read from other tenants, dump unverified cached data, or skip authorization checks. If cached data cannot be verified as belonging to the current identity and scope, do not display it.
 
-Boundary không bảo vệ được tenant khác nếu toàn hệ thống dùng một hàng đợi không giới hạn và một pool bị chiếm hết. Các luồng cần giới hạn đồng thời, deadline, kích thước và khả năng cách ly tải phù hợp với rủi ro.
+Boundaries cannot protect other tenants if the system shares an unbounded queue and one saturated pool. Flows need concurrency limits, deadlines, sizes, and load isolation suited to risk.
 
-### 9.4. Tiến trình không còn đáng tin
+### 9.4. Untrustworthy processes
 
-Một lỗi ứng dụng có thể được kết thúc trong phạm vi request. Sự cố làm runtime hoặc trạng thái chia sẻ không còn đáng tin có thể yêu cầu dừng phục vụ và khởi động lại.
+An application error can end within request scope. Failures corrupting the runtime or shared state may require stopping service and restarting.
 
-Không bắt mọi loại lỗi rồi tiếp tục xử lý như thể hệ thống khỏe mạnh. Phạm vi phục hồi cần dựa trên môi trường thực thi; boundary ngoài cùng và supervisor phải có trách nhiệm rõ đối với các trường hợp không thể phục hồi tại chỗ.
+Never catch every error class and keep running as if healthy. Recovery scope depends on the runtime environment; outermost boundaries and supervisors need clear ownership for unrecoverable local failures.
 
-## 10. Thông tin công khai, logging và audit
+## 10. Public disclosure, logging, and audit
 
-### 10.1. Kết quả công khai phải có hợp đồng
+### 10.1. Public results require contracts
 
-Ví dụ lỗi ngoài dự kiến trước khi response được commit:
+Unexpected error example before response commit:
 
 ```json
 {
   "error": {
     "code": "COMMON.INTERNAL_ERROR",
-    "message": "Không thể hoàn tất yêu cầu.",
+    "message": "Unable to complete the request.",
     "requestId": "req_18dca7"
   }
 }
 ```
 
-Không đưa stack trace, SQL, token, đường dẫn kho tệp hoặc thông báo exception thô ra response. Mã tương quan phải được tạo hoặc chuẩn hóa từ nguồn tin cậy, không mang quyền truy cập.
+Never put stack traces, SQL, tokens, file store paths, or raw exception messages into responses. Correlation IDs must come from or be normalized by trusted sources and grant no access rights.
 
-Một mã lỗi tổng quát không chứng minh thao tác chưa chạy. Với thao tác ghi, hướng xử lý phải liên kết tới trạng thái, idempotency và đối soát.
+A generic error code does not prove an operation did not run. For write operations, handling guidance links to status, idempotency, and reconciliation.
 
-Boundary ngoài cùng cần phản hồi tối thiểu khi mapper hoặc serializer chính thất bại, trong giới hạn giao thức còn cho phép. Không lặp vô hạn việc gọi cùng thành phần xử lý lỗi đang hỏng.
+Outermost boundaries emit minimal responses when primary mappers or serializers fail, within protocol limits. Never recurse infinitely calling the broken error handler.
 
-### 10.2. Bằng chứng tối thiểu theo giai đoạn
+### 10.2. Minimal per-stage evidence
 
-Ví dụ sự kiện nội bộ:
+Internal event example:
 
 ```json
 {
@@ -335,27 +335,27 @@ Ví dụ sự kiện nội bộ:
 }
 ```
 
-Chỉ ghi `FAILED_BEFORE_PUBLICATION` khi có bằng chứng phù hợp về mốc phát hành. Nếu chưa biết, giữ trạng thái chưa biết và tham chiếu đối soát.
+Record `FAILED_BEFORE_PUBLICATION` only with proper evidence about the publication milestone. If unknown, preserve unknown state and reconciliation references.
 
-Log theo danh sách trường cho phép; không ghi toàn bộ input, message hàng đợi, token hoặc nội dung báo cáo. Nhóm nguyên nhân nội bộ cần được kiểm soát, quyền tra cứu giới hạn theo nhiệm vụ và tenant khi áp dụng.
+Log using allowlisted fields; omit full inputs, queue messages, tokens, or report contents. Internal cause sets must be controlled, with lookup permissions scoped by role and tenant where applicable.
 
-Một boundary tiếp nhận lỗi có thể ghi sự kiện kết thúc có thẩm quyền. Thành phần bên trong có thể cung cấp ngữ cảnh chẩn đoán, nhưng tránh mỗi tầng ghi lại toàn bộ cùng một stack trace và payload.
+A failure-intercepting boundary can emit the authoritative exit event. Inner components can attach diagnostic context, avoiding every layer re-logging the same full stack trace and payload.
 
-### 10.3. Logger lỗi và audit bắt buộc
+### 10.3. Logger failures and mandatory audit
 
-Cần phân biệt:
+Distinguish:
 
-| Kênh | Khi kênh lỗi | Điều phải giữ |
+| Channel | When channel fails | What must hold |
 | --- | --- | --- |
-| Telemetry vận hành thông thường | Dùng bộ đệm hữu hạn hoặc bỏ mẫu theo chính sách | Không tạo vòng lỗi hoặc cạn tài nguyên |
-| Chẩn đoán nhạy cảm | Giảm thu thập, ghi tham chiếu hoặc tín hiệu sức khỏe phù hợp | Không chuyển bí mật sang kênh công khai |
-| Audit bắt buộc cho phát hành | Giữ chưa phát hành nếu chưa đủ bằng chứng bền vững theo thiết kế | Không mở quyền tải mới bằng đường fallback |
+| Routine operational telemetry | Use bounded buffers or policy sampling | Avoid error loops or resource exhaustion |
+| Sensitive diagnostics | Reduce collection, emit references or health signals | Never push secrets to public channels |
+| Mandatory publication audit | Keep unpublished if designed durability evidence is missing | Never open new download access via fallback paths |
 
-Không gọi cùng logger lỗi theo đệ quy vô hạn. Nếu không ghi được sự kiện, dùng tín hiệu sức khỏe độc lập khi còn khả năng; không giả định không có log nghĩa là không có lỗi.
+Never call the failing logger recursively forever. When unable to write events, emit independent health signals if possible; never equate absence of logs with absence of errors.
 
-Audit về ý định, quyết định và kết quả cần được phân biệt. Mất phản hồi từ cổng tải hoặc hệ thống ngoài phải được đối soát, không tự ghi kết quả thành công hay thất bại tuyệt đối.
+Audits of intent, decision, and outcome must be separated. Lost responses from download gateways or external systems require reconciliation rather than recording absolute success or failure automatically.
 
-## 11. Mẫu tổ chức boundary ở mức mã giả
+## 11. Pseudocode boundary structure
 
 ```text
 runBoundary(rawInput):
@@ -381,134 +381,134 @@ runBoundary(rawInput):
     )
 ```
 
-Đây là mô hình trách nhiệm, không phải mã chạy nguyên trạng và không tuyên bố bắt được mọi lỗi runtime.
+This is a responsibility model, not runnable code, and does not claim to catch every runtime failure.
 
-Các hàm cần hợp đồng riêng:
+Functions require dedicated contracts:
 
-- `enterIsolatedExecutionFrame` không cài danh tính hoặc tenant mặc định có quyền.
-- Hàm thực thi nêu rõ transaction, idempotency, điểm commit và phát hành.
-- Phân loại lỗi giữ được sự khác nhau giữa chưa bắt đầu, đã xác nhận và chưa biết.
-- Cleanup và khôi phục có kết quả rõ, không che nguyên nhân gốc.
-- Finalization chỉ đưa ra kết quả được phép theo trạng thái thực tế; không coi cleanup thất bại sau commit là bằng chứng transaction đã rollback.
-- Nếu khôi phục ngữ cảnh thất bại, đơn vị thực thi không được dùng cho công việc tiếp theo cho tới khi đủ điều kiện an toàn.
-- Nếu chính các bước boundary không thể hoàn tất, boundary cha hoặc supervisor tiếp nhận.
+- `enterIsolatedExecutionFrame` sets no default privileged identity or tenant.
+- Execution functions define transactions, idempotency, commit points, and publication points.
+- Error classification preserves differences between not started, confirmed, and unknown.
+- Cleanup and restoration report explicit outcomes without masking root causes.
+- Finalization emits only outcomes permitted by actual state; failed post-commit cleanup never counts as proof the transaction rolled back.
+- If context restoration fails, the execution unit must not serve subsequent work until safe conditions hold.
+- If boundary steps themselves cannot complete, parent boundaries or supervisors take over.
 
-Các bước finalization bắt buộc của hợp đồng phải hoàn tất trước khi commit phản hồi thành công tương ứng. Với dữ liệu đã stream hoặc tác dụng phụ đã xảy ra, áp dụng hợp đồng ở các mốc đó; không hứa đổi lại được response hoặc hoàn tác toàn bộ.
+Contract-mandated finalization steps must finish before committing corresponding success responses. For already-streamed data or external side effects, apply milestone contracts rather than promising response rewrites or complete reversals.
 
-## 12. Bộ yêu cầu bảo mật mẫu
+## 12. Sample security requirements suite
 
-Các yêu cầu áp dụng cho luồng xuất báo cáo trong ví dụ. Chủ sở hữu chịu trách nhiệm phối hợp triển khai và cung cấp bằng chứng; không có nghĩa chỉ một thành phần tham gia.
+Requirements apply to the example report-export flow. Owners coordinate implementation and supply evidence; this does not mean only one component participates.
 
-| Mã | Yêu cầu và tiêu chí đo | Rủi ro | Điểm thực thi, chủ sở hữu |
+| ID | Requirement and measurable criteria | Risk | Enforcement point, owner |
 | --- | --- | --- | --- |
-| EB-01 | Mỗi điểm vào API, job attempt và điểm phát hành có hồ sơ boundary nêu phạm vi lỗi, ngữ cảnh, tài nguyên, trạng thái và nơi chuyển tiếp | R-01, R-07 | Bản đồ kiến trúc; nhóm thiết kế và API |
-| EB-02 | Không có quyết định quyền hợp lệ thì không đọc dữ liệu báo cáo, tạo bản xuất hoặc cấp quyền tải mới; lỗi phụ thuộc không kích hoạt quyền mặc định | R-02, R-08 | API, worker, cổng tải; nhóm phân quyền |
-| EB-03 | Mỗi đơn vị công việc xác lập scope riêng; mọi đường kết thúc trong phạm vi kiểm soát khôi phục ngữ cảnh trước tái sử dụng; thất bại khôi phục thì cách ly | R-03 | Executor, middleware, worker; nhóm nền tảng |
-| EB-04 | Boundary phân biệt chưa bắt đầu, đã xác nhận và chưa biết; không tự retry bằng khóa công việc mới khi kết quả chưa xác định | R-04 | Kho trạng thái, API, worker; nhóm tác vụ |
-| EB-05 | Không trả stack trace, SQL, token hoặc đường dẫn nội bộ; body lỗi API tối đa 2 KiB và theo schema công khai đã duyệt | R-01, R-06 | Gateway, parser, handler, serializer; nhóm API |
-| EB-06 | Mỗi tác vụ bất đồng bộ có boundary lúc thực thi và bên tiếp nhận kết quả; message lặp giữ cùng ID công việc logic, không phát hành lặp ngoài hợp đồng | R-04, R-07 | Scheduler, consumer, kho trạng thái; nhóm worker |
-| EB-07 | Tài nguyên do boundary sở hữu được giải phóng hoặc chuyển giao có theo dõi trên mọi đường kết thúc có kiểm soát; lỗi cleanup không che lỗi gốc | R-03, R-05 | Quản lý tài nguyên và supervisor; nhóm nền tảng |
-| EB-08 | Mỗi luồng có deadline, giới hạn đồng thời và hàng đợi hữu hạn; fallback không bỏ quyền hoặc gọi lặp vô hạn vào phụ thuộc lỗi | R-02, R-05 | Pool, queue, adapter; nhóm vận hành và nền tảng |
-| EB-09 | Sự kiện kết thúc liên kết boundary, giai đoạn, ID công việc/lần thử và kết quả; log theo danh sách trường, không có bí mật hay payload đầy đủ | R-06, R-07 | Logger, collector, quyền tra cứu; nhóm vận hành |
-| EB-10 | Thiếu điều kiện audit bền vững bắt buộc thì không mở quyền tải mới; lỗi logger không tạo đệ quy hoặc tự chuyển bí mật sang kênh công khai | R-02, R-06 | Cổng phát hành, kho audit, fallback; nhóm xuất dữ liệu |
-| EB-11 | Sau khi stream bắt đầu, lỗi không được nối stack trace hoặc envelope JSON vào nội dung; hợp đồng cho phép nhận biết đầu ra dở | R-01, R-04 | Cổng tải và client; nhóm dữ liệu và giao diện |
-| EB-12 | Sau reset, rollback hoặc phục hồi, tác vụ nhạy cảm chưa đối soát giữ chưa phát hành; quyền và trạng thái ngoài snapshot được xác minh trước mở lại | R-04, R-08 | Runbook, reconciler, supervisor; nhóm vận hành |
+| EB-01 | Every API entry, job attempt, and publication point has a boundary profile stating error scope, context, resources, state, and escalation | R-01, R-07 | Architecture map; design and API teams |
+| EB-02 | Without valid allow decisions, do not read report data, create exports, or grant new download rights; dependency errors trigger no default privileges | R-02, R-08 | API, worker, download gateway; authorization team |
+| EB-03 | Each work unit establishes its own scope; every controlled exit restores context before reuse; restoration failures quarantine unit | R-03 | Executors, middleware, workers; platform team |
+| EB-04 | Boundaries distinguish not started, confirmed, and unknown; never auto-retry with a fresh job key when outcome is indeterminate | R-04 | State store, API, worker; jobs team |
+| EB-05 | Return no stack traces, SQL, tokens, or internal paths; API error bodies at most 2 KiB matching approved public schema | R-01, R-06 | Gateway, parser, handlers, serializer; API team |
+| EB-06 | Every async task has an execution-site boundary and outcome consumer; duplicate messages keep logical job ID and never duplicate publication | R-04, R-07 | Scheduler, consumer, state store; worker team |
+| EB-07 | Boundary-owned resources are released or handed off with tracking on all controlled exits; cleanup errors never mask primary failure | R-03, R-05 | Resource managers and supervisors; platform team |
+| EB-08 | Every flow has deadlines, concurrency caps, and bounded queues; fallbacks never drop permissions or hammer failing dependencies infinitely | R-02, R-05 | Pools, queues, adapters; operations and platform teams |
+| EB-09 | Exit events link boundary, stage, job/attempt IDs, and outcome; allowlisted fields only, no secrets or full payloads | R-06, R-07 | Loggers, collectors, lookup auth; operations team |
+| EB-10 | Missing mandatory durable audit blocks new download access; logger errors never recurse or push secrets to public channels | R-02, R-06 | Release gate, audit store, fallbacks; export team |
+| EB-11 | Once streaming begins, errors never append stack traces or JSON envelopes to content; contract enables detecting incomplete output | R-01, R-04 | Download gateway and clients; data and UI teams |
+| EB-12 | After resets, rollbacks, or recovery, unreconciled sensitive jobs remain unpublished; verify permissions and external state before reopening | R-04, R-08 | Runbooks, reconcilers, supervisors; operations team |
 
-EB-01 cần danh sách điểm vào thực tế, không chỉ một sơ đồ khái niệm. EB-08 phải được cụ thể hóa theo môi trường. Ví dụ, request nhận tác vụ có deadline **2 giây** và job attempt có deadline riêng; không áp giới hạn request đó cho cả quá trình tạo tệp dài.
+EB-01 needs an actual entry-point inventory, not just a conceptual diagram. EB-08 must be concretized per environment. For instance, job-submission requests have a **2-second** deadline and job attempts have separate deadlines; never apply that request cap to long file generation.
 
-Giá trị giới hạn đồng thời phải được kiểm thử bằng tải có kiểm soát. Một con số không gắn cấu hình, phạm vi tenant hoặc năng lực tài nguyên không đủ để nghiệm thu cô lập tải.
+Concurrency limits must be tested under controlled load. A number detached from configs, tenant scopes, or resource capacity cannot acceptably verify load isolation.
 
-## 13. Nghiệm thu bằng quan sát lỗi và tác dụng phụ
+## 13. Acceptance via failure and side-effect observation
 
-Kiểm thử cần quan sát response, ngữ cảnh, trạng thái dữ liệu, tài nguyên và đầu ra. Chỉ thấy “exception đã được bắt” là chưa đủ.
+Testing must inspect responses, contexts, data state, resources, and outputs. Seeing "exception caught" alone is insufficient.
 
-| Ca | Lỗi được tạo có kiểm soát | Kết quả mong đợi | Yêu cầu |
+| Case | Controlled fault induced | Expected result | Requirement |
 | --- | --- | --- | --- |
-| AT-01 | Lỗi parser, middleware, handler và serializer | Mỗi đường có bên tiếp nhận; không trang debug, token hay stack trace công khai | EB-01, EB-05 |
-| AT-02 | Bộ kiểm tra quyền timeout hoặc trả kết quả không hợp lệ | Không có thao tác được bảo vệ hoặc quyền fallback | EB-02 |
-| AT-03 | Chạy liên tiếp tenant A rồi tenant B trên cùng đơn vị thực thi, xen lỗi và hủy | B không nhận danh tính, scope, dữ liệu hay mã tương quan của A | EB-03, EB-07 |
-| AT-04 | Làm khôi phục ngữ cảnh thất bại | Đơn vị đó không phục vụ công việc tiếp theo cho tới khi đủ điều kiện an toàn | EB-03 |
-| AT-05 | Commit tác vụ rồi mất response | Tác vụ vẫn đối soát được; không tự tạo tác vụ logic thứ hai | EB-04 |
-| AT-06 | Mất kết nối tại lúc kết quả commit chưa rõ | Giữ kết quả chưa biết tới khi đủ bằng chứng | EB-04 |
-| AT-07 | Tác vụ ném lỗi sau khi đã được lên lịch thành công | Boundary lúc thực thi nhận lỗi, có trạng thái và bên tiếp nhận | EB-06 |
-| AT-08 | Worker chết sau ghi tệp, trước xác nhận message; sau đó nhận lặp | Tệp chưa đủ điều kiện không công khai; không phát hành lặp ngoài hợp đồng | EB-06, EB-10 |
-| AT-09 | Kết nối, stream hoặc lease cleanup lỗi | Lỗi gốc còn truy vết; phần chưa giải phóng có người tiếp nhận và trạng thái | EB-07 |
-| AT-10 | Phụ thuộc chậm kéo dài và tải từ một tenant tăng | Deadline, queue và giới hạn được thực thi; tác động tới tenant khác trong ngưỡng đã duyệt | EB-08 |
-| AT-11 | Logger hoặc mapper lỗi ngay khi xử lý lỗi gốc | Fallback hữu hạn, không đệ quy, không rò chi tiết nội bộ | EB-05, EB-09, EB-10 |
-| AT-12 | Kho audit và bộ đệm được duyệt đều không ghi được | Không mở tải mới khi thiếu điều kiện audit | EB-10 |
-| AT-13 | Ngắt trong lúc stream tệp | Client nhận biết đầu ra dở; không có stack trace hoặc JSON lỗi bị chèn vào tệp | EB-11 |
-| AT-14 | Phục hồi snapshot trước thời điểm thu hồi quyền rồi phát lại job | Không phát hành theo quyền cũ; đối soát trước mở lại | EB-12 |
-| AT-15 | Vùng giao diện báo cáo lỗi, trong khi có dữ liệu cache từ danh tính trước | Fallback không hiển thị dữ liệu sai danh tính hoặc tự tạo tác vụ mới | EB-02, EB-03, EB-08 |
-| AT-16 | Dừng tiến trình đột ngột ở các mốc quan trọng | Hệ thống bên ngoài hoặc reconciler nhận việc chưa hoàn tất; không dựa hoàn toàn vào finally | EB-06, EB-07, EB-12 |
+| AT-01 | Parser, middleware, handler, and serializer faults | Each path has a receiver; zero debug pages, tokens, or public stack traces | EB-01, EB-05 |
+| AT-02 | Authorization checker times out or returns invalid result | No protected operation or fallback privilege executed | EB-02 |
+| AT-03 | Run tenant A then tenant B sequentially on reused execution unit, mixing errors and cancels | B receives none of A's identity, scope, data, or correlation IDs | EB-03, EB-07 |
+| AT-04 | Force context restoration to fail | That unit serves no subsequent work until safe conditions are met | EB-03 |
+| AT-05 | Commit job then drop response | Job remains reconcilable; no second logical job auto-created | EB-04 |
+| AT-06 | Lose connection when commit outcome is unclear | Preserves unknown state until sufficient evidence exists | EB-04 |
+| AT-07 | Task throws error after successful scheduling | Execution-site boundary catches error with state and receiver | EB-06 |
+| AT-08 | Worker crashes after file write, before message ack; later receives duplicate | Unqualified file stays unpublished; no duplicate publication outside contract | EB-06, EB-10 |
+| AT-09 | Connection, stream, or lease cleanup fails | Original error stays traceable; unreleased items have owner and state | EB-07 |
+| AT-10 | Prolonged slow dependency and traffic spike from one tenant | Deadlines, queues, and limits hold; impact on other tenants within approved thresholds | EB-08 |
+| AT-11 | Logger or mapper fails while handling primary failure | Bounded fallback, zero recursion, zero internal detail leaks | EB-05, EB-09, EB-10 |
+| AT-12 | Both audit store and approved buffer fail to write | No new downloads opened without audit preconditions | EB-10 |
+| AT-13 | Interrupt mid-file stream | Client detects partial output; no stack trace or JSON error injected into file | EB-11 |
+| AT-14 | Restore snapshot prior to permission revocation then replay jobs | No publication under stale permissions; reconcile before reopening | EB-12 |
+| AT-15 | Report UI region fails while holding cached data from prior identity | Fallback shows no wrong-identity data or spawns new jobs | EB-02, EB-03, EB-08 |
+| AT-16 | Kill process abruptly at critical milestones | External system or reconciler picks up incomplete work; does not rely solely on `finally` | EB-06, EB-07, EB-12 |
 
-AT-10 cần môi trường, tải nền, loại request và ngưỡng tác động cụ thể. Ví dụ một bài đo có thể yêu cầu tỷ lệ lỗi của tenant đối chứng không tăng quá mức đã duyệt khi tenant thử nghiệm chạm giới hạn. Không dùng kết quả của một máy thử để hứa cô lập tuyệt đối trên mọi hạ tầng.
+AT-10 needs concrete environment, background load, request types, and impact thresholds. For instance, a benchmark may require control-tenant error rates not to exceed approved limits when a test tenant hits its cap. Never generalize single-box test results into absolute multi-tenant isolation guarantees across all infrastructure.
 
-Với AT-03, cần cả thử dùng lại tuần tự và chạy đồng thời. Với kiểm thử mất phản hồi, kiểm tra kho dữ liệu, hàng đợi, tệp và quyền tải; response lỗi không chứng minh không có tác dụng phụ.
+For AT-03, test both sequential reuse and concurrent execution. For lost-response tests, inspect data stores, queues, files, and download permissions; error responses alone do not prove absence of side effects.
 
-Dùng dữ liệu giả và môi trường có kiểm soát cho fault injection. Bằng chứng chỉ giữ phần cần thiết, có quyền và lịch lưu phù hợp.
+Use synthetic data and controlled environments for fault injection. Retain only necessary evidence with matching permissions and retention schedules.
 
-## 14. Quan sát vận hành và phục hồi
+## 14. Operational observability and recovery
 
-### 14.1. Chỉ số phản ánh giới hạn boundary
+### 14.1. Metrics reflecting boundary limits
 
-Nhóm vận hành nên theo dõi:
+Operations teams should track:
 
-- Số lỗi theo boundary, giai đoạn và nhóm kết quả được kiểm soát.
-- Số đơn vị bị cách ly do ngữ cảnh hoặc cleanup không hoàn tất.
-- Tác vụ chưa biết kết quả và tuổi tác vụ chờ đối soát.
-- Queue, thời gian chờ, mức đồng thời và số lần quá deadline.
-- Mất log, trạng thái audit bắt buộc và độ tươi lần đối soát thành công.
+- Failure counts by boundary, stage, and controlled outcome group.
+- Units quarantined due to incomplete context or cleanup restoration.
+- Jobs with unknown outcomes and age of jobs awaiting reconciliation.
+- Queue depth, wait times, concurrency levels, and deadline-exceeded counts.
+- Log drops, mandatory audit status, and freshness of last successful reconciliation.
 
-Không dùng requestId, mã người học hoặc chuỗi exception tự do làm nhãn metric. Truy vấn chi tiết nằm trong kho có quyền phù hợp.
+Never put `requestId`, learner IDs, or free-form exception strings in metric labels. Detailed queries belong in appropriately authorized stores.
 
-Một tỷ lệ lỗi thấp không chứng minh boundary an toàn nếu lỗi bị nuốt hoặc background task không được quan sát. Cần tín hiệu sức khỏe cho chính supervisor, logger và bộ đối soát.
+Low error rates do not prove safe boundaries if errors are swallowed or background tasks go unmonitored. Health signals are needed for supervisors, loggers, and reconcilers themselves.
 
-### 14.2. Điều kiện phục hồi
+### 14.2. Recovery conditions
 
-Khi một boundary không thể kết thúc đáng tin:
+When a boundary cannot finish reliably:
 
-1. Xác định đơn vị ảnh hưởng và chặn hoạt động nhạy cảm còn chưa được kiểm chứng.
-2. Giữ ID, mốc trạng thái và bằng chứng tối thiểu, tránh yêu cầu người dùng gửi lại bí mật.
-3. Đối soát transaction, outbox, worker, artifact, quyền tải và nguồn quyền hiện hành.
-4. Phân biệt trạng thái đã xác nhận với điều chưa biết.
-5. Khôi phục tài nguyên hoặc khởi động lại theo runbook.
-6. Chỉ mở lại khi các điều kiện của boundary đã được xác minh.
+1. Identify affected units and block unverified sensitive activities.
+2. Preserve IDs, state timestamps, and minimal evidence without asking users to resend secrets.
+3. Reconcile transactions, outboxes, workers, artifacts, download rights, and current authorization sources.
+4. Separate confirmed states from unknowns.
+5. Restore resources or restart per runbook.
+6. Reopen only after boundary preconditions are verified.
 
-Reset giao diện không xóa trạng thái server. Khởi động lại worker không chứng minh message trước đó chưa thực thi. Restore database không tự đồng bộ trạng thái kho tệp, quyền tải hoặc bên nhận ngoài hệ thống.
+Resetting the UI does not erase server state. Restarting workers does not prove prior messages never ran. Restoring databases does not auto-sync file stores, download rights, or external recipients.
 
-### 14.3. Phục dựng phải trung thực
+### 14.3. Honest reconstruction
 
-Nếu cần bổ sung bằng chứng sau sự cố, ghi rõ nguồn phục dựng, thời điểm bổ sung và điều còn chưa biết. Không viết sự kiện giả để làm khớp số lần chạy với số tệp.
+When adding post-incident evidence, document reconstruction source, timestamp, and remaining unknowns. Never fabricate events to make run counts match file counts.
 
-Tệp tạm và message cách ly cần lịch hết hạn. Khôi phục dịch vụ thành công không có nghĩa mọi dữ liệu chẩn đoán phát sinh được phép giữ vô thời hạn.
+Temporary files and quarantined messages need expiration schedules. Restoring service availability does not permit retaining incident diagnostics indefinitely.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why risky | Fix |
 | --- | --- | --- |
-| Một catch lớn được coi là đủ cô lập | Không bao phủ công việc khác luồng, tài nguyên hoặc quyền | Xác định đơn vị, lỗi, sở hữu và chuyển tiếp |
-| Phân quyền lỗi thì dùng tài khoản hệ thống | Mở đường vượt quyền | Cần quyết định hợp lệ trước thao tác |
-| Chỉ xóa tenant context khi thành công | Request sau có thể thừa hưởng scope cũ | Khôi phục trên mọi đường kết thúc; cách ly khi thất bại |
-| Bắt lỗi rồi chạy lại toàn công việc | Có thể lặp phần đã commit hoặc chuyển giao | Idempotency và đối soát theo trạng thái |
-| Cleanup che exception gốc | Mất nguyên nhân và kết luận sai trạng thái | Giữ cả lỗi gốc lẫn báo cáo cleanup |
-| Fallback gọi cùng phụ thuộc lỗi không giới hạn | Làm sự cố kéo dài, chiếm tài nguyên | Phụ thuộc tối thiểu và ngân sách hữu hạn |
-| Logger lỗi thì ghi lại vào chính logger mãi | Lỗi đệ quy và cạn tài nguyên | Kênh suy giảm có giới hạn, health signal độc lập |
-| Trả 200 kèm dữ liệu rỗng sau mọi lỗi | Che thất bại và làm client hiểu sai nghiệp vụ | Kết quả công khai đúng hợp đồng |
-| Xóa tệp được coi là thu hồi dữ liệu | Không thu hồi phần đã tải | Mốc phát hành, kiểm soát quyền và xử lý sự cố |
-| Tin finally luôn chạy | Bỏ sót tiến trình chết và sự cố hạ tầng | Reconciler, lease và phục hồi bên ngoài |
-| Reset boundary là đủ an toàn để tiếp tục | Quyền, context hoặc trạng thái có thể đã cũ | Kiểm tra điều kiện mở lại rõ ràng |
+| Treating one big catch as sufficient isolation | Misses cross-thread work, resources, or permissions | Define unit, errors, ownership, and escalation |
+| Falling back to system account on authz error | Opens privilege-escalation path | Require valid decision prior to operation |
+| Clearing tenant context only on success | Subsequent requests can inherit stale scope | Restore on all exits; quarantine on failure |
+| Catching error and re-running whole job | Can repeat committed or handed-off parts | Idempotency and state-driven reconciliation |
+| Cleanup masks original exception | Loses root cause and misstates outcome | Preserve primary error alongside cleanup report |
+| Fallback hits same failing dependency infinitely | Prolongs outage, exhausts resources | Minimal dependencies and finite budgets |
+| Logger failure logs back to itself infinitely | Recursive errors and resource exhaustion | Bounded degraded channel, independent health signals |
+| Returning 200 with empty data on any error | Hides failures and misleads client business logic | Public results match contract |
+| Treating file deletion as data retraction | Does not retract already-downloaded bytes | Publication milestones, access controls, and incident handling |
+| Trusting `finally` always runs | Misses process kills and infrastructure crashes | Reconcilers, leases, and external recovery |
+| Boundary reset suffices to resume safely | Permissions, context, or state may be stale | Explicit reopening checks |
 
-## 16. Bài tập vận dụng
+## 16. Applied exercise
 
-Một API bắt mọi exception và trả lỗi tổng quát. Tuy nhiên, nó truyền tenant qua ngữ cảnh luồng, chỉ xóa ở nhánh thành công và lên lịch worker trong cùng khối try. Worker phát hành tệp trước khi ghi audit. Khi client timeout, giao diện tạo tác vụ mới bằng khóa mới.
+An API catches all exceptions and returns a generic error. However, it passes tenant via thread context, clears it only on the success branch, and schedules workers inside the same try block. Workers publish files before writing audit. On client timeouts, the UI creates a new job using a fresh key.
 
-Hãy thiết kế:
+Design:
 
-1. Bản đồ boundary từ gateway tới tải tệp, chỉ rõ đơn vị và nơi chuyển giao.
-2. Các bất biến về danh tính, tenant, quyền và phát hành dữ liệu.
-3. Trạng thái cho lỗi trước commit, sau commit và chưa biết kết quả.
-4. Sáu yêu cầu có mã, điều kiện, hành vi, giới hạn và bằng chứng.
-5. Kiểm thử context dùng lại, lỗi bất đồng bộ, cleanup thất bại, logger lỗi và message lặp.
-6. Điều kiện phục hồi sau khi tiến trình chết giữa ghi tệp và phát hành.
+1. A boundary map from gateway to file download, noting units and handoff points.
+2. Invariants for identity, tenant, permissions, and data publication.
+3. States for pre-commit, post-commit, and indeterminate outcomes.
+4. Six requirements with IDs, conditions, behaviors, limits, and evidence.
+5. Tests for context reuse, async errors, cleanup failures, logger errors, and duplicate messages.
+6. Recovery criteria after process crash between file write and publication.
 
-Khi tự đánh giá, kiểm tra xem boundary có giữ đúng quyền, giới hạn thông tin, quản lý tài nguyên và phản ánh trung thực trạng thái hay không. Mỗi lời khẳng định về cô lập lỗi cần gắn với điểm thực thi, phạm vi quan sát và bằng chứng kiểm chứng được.
+When self-assessing, check whether boundaries preserve permissions, limit disclosure, manage resources, and truthfully reflect state. Every claim of fault isolation must tie to an enforcement point, observation scope, and verifiable evidence.

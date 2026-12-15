@@ -1,25 +1,25 @@
-# Find shell invocation: tìm mọi điểm gọi shell và tiến trình hệ điều hành khi code review
+# Find shell invocation: locating every shell and OS process invocation in code review
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **tìm điểm gọi shell/process** là bước bắt buộc khi review rủi ro **OS command injection**, argument injection, path traversal và lạm dụng quyền thực thi.
-2. Phân biệt **shell invocation** với **direct process execution**, cũng như phân biệt lệnh do ứng dụng kiểm soát với executable, arguments và environment bị client tác động.
-3. Lập danh sách **sinks** trực tiếp và gián tiếp trong Node.js, Python, Java, Go, PHP, Ruby, .NET, scripts, build tooling, containers và CI/CD.
-4. Sử dụng phương pháp **search thô → phân loại kết quả → theo ngược dataflow → xác nhận behavior** mà không kết luận vội từ một từ khóa.
-5. Phát hiện shell invocation bị che khuất qua **wrapper/helper, framework plugin, build command, worker/queue, dependency, fallback path hoặc platform-specific behavior**.
-6. Phân tích các nguồn không đáng tin: HTTP input, message queues, database fields, filenames, webhook, environment, configuration và dữ liệu do tenant admin cung cấp.
-7. Hiểu vì sao **`shell: false` hoặc `shell=False` không đủ** khi executable, option, path hoặc capability của công cụ chưa được kiểm soát.
-8. Đánh giá **argv arrays, executable allowlists, `--` option terminator, path ownership, least privilege, cwd/env, timeout, output handling** và authorization.
-9. Ghi lại bằng chứng review gồm **call site, input provenance, target program, shell behavior, command/argument control, privileges và mitigation**.
-10. Thiết kế unit/integration tests để regression suite bắt được việc một sửa đổi vô tình đưa dữ liệu chưa tin cậy trở lại shell.
+1. Explain why **finding shell/process invocations** is a mandatory step when reviewing risks of **OS command injection**, argument injection, path traversal, and execution privilege abuse.
+2. Distinguish **shell invocation** from **direct process execution**, as well as application-controlled commands from executables, arguments, and environments influenced by clients.
+3. List direct and indirect **sinks** in Node.js, Python, Java, Go, PHP, Ruby, .NET, scripts, build tooling, containers, and CI/CD.
+4. Apply the methodology **broad search → classify results → trace dataflow backwards → confirm behavior** without jumping to conclusions from a single keyword.
+5. Detect shell invocations obscured through **wrappers/helpers, framework plugins, build commands, workers/queues, dependencies, fallback paths, or platform-specific behavior**.
+6. Analyze untrusted sources: HTTP input, message queues, database fields, filenames, webhooks, environment, configuration, and tenant-admin-supplied data.
+7. Understand why **`shell: false` or `shell=False` is insufficient** when executables, options, paths, or tool capabilities are uncontrolled.
+8. Evaluate **argv arrays, executable allowlists, `--` option terminators, path ownership, least privilege, cwd/env, timeouts, output handling**, and authorization.
+9. Document review evidence including **call site, input provenance, target program, shell behavior, command/argument control, privileges, and mitigation**.
+10. Design unit/integration tests so a regression suite catches changes that accidentally reintroduce untrusted data into a shell.
 
-## 1. Vì sao phải “Find shell invocation”?
+## 1. Why must we “Find shell invocation”?
 
-Trong một ứng dụng, OS command invocation là điểm mà chương trình **gọi một tiến trình khác** hoặc yêu cầu **một shell diễn giải lệnh**. Đây là **execution boundary** có đặc quyền riêng: chương trình con có thể đọc/ghi file, truy cập mạng, thực thi công cụ hệ thống, tạo thêm tiến trình hoặc in dữ liệu nhạy cảm.
+In an application, an OS command invocation is a point where the program **spawns another process** or asks **a shell to interpret a command**. This is a privileged **execution boundary**: the child process can read/write files, access the network, invoke system utilities, spawn further processes, or print sensitive data.
 
-Một hệ thống chống injection cần nhận diện **chính xác** những nơi có boundary này, vì code liên quan có thể nằm ngoài HTTP controller:
+An injection-prevention effort needs to identify **precisely** where this boundary exists, because relevant code often lives outside HTTP controllers:
 
 ```text
 HTTP request
@@ -39,53 +39,53 @@ Scheduled task
           -> image or archive utility
 ```
 
-Nếu chỉ tìm chuỗi `exec(` trong controller, bạn có thể bỏ sót một helper chạy shell bằng `spawn(..., {shell:true})`, một fallback ở Windows hoặc một `Makefile` được gọi từ CI.
+If you only search for `exec(` inside controllers, you may miss a helper invoking a shell via `spawn(..., {shell:true})`, a Windows fallback, or a `Makefile` invoked from CI.
 
-**Mục tiêu của bài:** thiết kế quy trình tìm kiếm **đủ độ phủ, có xác minh**, thay vì chỉ thuộc lòng danh sách các API nguy hiểm.
+**Goal of this lesson:** design a discovery workflow with **sufficient coverage and verification**, rather than merely memorizing a list of dangerous APIs.
 
-## 2. Định nghĩa: shell invocation, process invocation và command sink
+## 2. Definitions: shell invocation, process invocation, and command sink
 
-**Shell invocation:** một shell như `sh`, `bash`, `zsh`, `cmd.exe` hoặc `powershell.exe` nhận và diễn giải một command string/script. Shell có grammar riêng cho quoting, pipeline, redirection, substitution, variables và separators.
+**Shell invocation:** a shell such as `sh`, `bash`, `zsh`, `cmd.exe`, or `powershell.exe` receives and interprets a command string/script. A shell has its own grammar for quoting, pipelines, redirection, substitutions, variables, and separators.
 
-**Direct process invocation:** ứng dụng gọi executable với argv trực tiếp thông qua một API tạo process, không yêu cầu shell parse toàn bộ command line. Ví dụ Python `subprocess.run(["/usr/bin/tool", "--input", path], shell=False)`.
+**Direct process invocation:** the application invokes an executable with argv directly via a process-creation API, without asking a shell to parse the entire command line. For example, Python `subprocess.run(["/usr/bin/tool", "--input", path], shell=False)`.
 
-**Command sink:** điểm thực thi mà dữ liệu trở thành executable path, command text, option, argument, stdin protocol, environment hoặc file/config script được chương trình con đọc.
+**Command sink:** an execution point where data becomes an executable path, command text, option, argument, stdin protocol, environment, or config/script file read by the child process.
 
-| Đường gọi | Có shell diễn giải chuỗi? | Rủi ro chính cần review |
+| Call path | Does a shell interpret the string? | Primary risk to review |
 | --- | --- | --- |
-| `exec("tool " + value)` ở Node.js | Thông thường có shell | Shell syntax injection |
-| `spawn("tool", [value], {shell:false})` | Không dùng shell thông thường | Argument/option injection, program semantics |
-| `spawn("sh", ["-c", command])` | Có, do tự gọi shell | Shell syntax injection |
-| `subprocess.run(argv, shell=False)` ở Python | Thông thường không | Executable/argv/path/environment control |
-| `subprocess.run(command, shell=True)` | Có | Shell syntax injection |
-| `ProcessBuilder("sh","-c", command)` | Có, thông qua `sh` | Shell syntax injection |
-| `exec.Command("tool", value)` ở Go | Không tự mở shell | Argument semantics và executable control |
-| `docker run ... sh -c ...` | Có shell trong container | Container command, quoting, privilege boundaries |
+| `exec("tool " + value)` in Node.js | Normally uses a shell | Shell syntax injection |
+| `spawn("tool", [value], {shell:false})` | Normally no shell | Argument/option injection, program semantics |
+| `spawn("sh", ["-c", command])` | Yes, explicitly invokes shell | Shell syntax injection |
+| `subprocess.run(argv, shell=False)` in Python | Normally no | Executable/argv/path/environment control |
+| `subprocess.run(command, shell=True)` | Yes | Shell syntax injection |
+| `ProcessBuilder("sh","-c", command)` | Yes, via `sh` | Shell syntax injection |
+| `exec.Command("tool", value)` in Go | Does not open a shell automatically | Argument semantics and executable control |
+| `docker run ... sh -c ...` | Has a shell inside the container | Container command, quoting, privilege boundaries |
 
-**Không gán mọi direct process call là command injection.** Một call site có executable cố định, argv cố định, quyền tối thiểu và không nhận input ngoài có thể là legitimate operation. Nhưng mọi đường tạo process là **sink đáng inventory** để chứng minh phạm vi kiểm soát.
+**Do not label every direct process call as command injection.** A call site with a fixed executable, fixed argv, least privilege, and no external input can be a legitimate operation. However, every process-creation path is a **sink worth inventorying** to prove the scope of control.
 
-## 3. Hai câu hỏi mà reviewer phải tách riêng
+## 3. Two questions a reviewer must keep separate
 
-**Câu hỏi A — Có shell interpretation không?**
+**Question A — Is there shell interpretation?**
 
-- Caller có truyền một chuỗi lệnh tới shell API?
-- Có `sh -c`, `bash -lc`, `cmd /c`, `powershell -Command` hoặc tương đương?
-- API có tự khởi tạo shell vì option `shell=true` hoặc default?
-- Có shell script/Makefile/CI script làm tầng trung gian không?
+- Does the caller pass a command string to a shell API?
+- Is there `sh -c`, `bash -lc`, `cmd /c`, `powershell -Command`, or equivalent?
+- Does the API implicitly launch a shell due to `shell=true` or a default?
+- Is there a shell script/Makefile/CI script acting as an intermediary?
 
-**Câu hỏi B — Dù không có shell, input còn điều khiển capability nào?**
+**Question B — Even without a shell, what capabilities does input still control?**
 
-- Executable path hoặc subcommand?
-- Options bắt đầu bằng `-`, `--` hoặc dấu slash theo tool/OS?
-- File input/output path, directory, scheme URL hoặc network destination?
-- Environment variable, config file, working directory?
-- Arguments làm công cụ chạy script, truy cập tệp, upload hoặc xóa dữ liệu?
+- Executable path or subcommand?
+- Options starting with `-`, `--`, or slashes depending on tool/OS?
+- Input/output file path, directory, URL scheme, or network destination?
+- Environment variables, config files, working directory?
+- Arguments causing the tool to execute scripts, access files, upload, or delete data?
 
-Một reviewer chỉ check `shell:false` có thể bỏ qua việc client gửi `"--output=/etc/..."` tới một utility có quyền ghi file.
+A reviewer who only checks `shell:false` might overlook a client sending `"--output=/etc/..."` to a utility with file-write permissions.
 
-**Kết luận:** không có shell parser là giảm đáng kể bề mặt **shell metacharacter injection**, nhưng không phải bằng chứng rằng **mọi command invocation đều an toàn**.
+**Conclusion:** having no shell parser substantially reduces the **shell metacharacter injection** surface, but is not proof that **every command invocation is safe**.
 
-## 4. Mô hình trust boundary khi review command execution
+## 4. Trust boundary model when reviewing command execution
 
 ```mermaid
 flowchart TD
@@ -104,59 +104,59 @@ flowchart TD
     J -.-> I
 ```
 
-Phải xác định **nguồn** của từng thành phần và **điểm diễn giải** tiếp theo. Ví dụ cùng một chuỗi filename có thể:
+You must identify the **source** of each component and the **subsequent interpretation point**. For example, the same filename string might:
 
-1. Là dữ liệu HTTP ở controller.
-2. Được giải mã/chuẩn hóa thành path.
-3. Được nối vào một command string.
-4. Bị shell diễn giải như cú pháp.
-5. Hoặc nếu dùng argv, bị chương trình con diễn giải như **option**.
+1. Be HTTP data in a controller.
+2. Be decoded/normalized into a path.
+3. Be concatenated into a command string.
+4. Be interpreted by the shell as syntax.
+5. Or, if argv is used, be interpreted by the child program as an **option**.
 
-**Taint analysis** nên đánh dấu dữ liệu từ nguồn chưa tin cậy tới sink, đồng thời ghi rõ **biến đổi trung gian** như validation, mapping, escaping và authorization.
+**Taint analysis** should mark data from untrusted sources to the sink, while recording **intermediate transformations** such as validation, mapping, escaping, and authorization.
 
-## 5. Bản đồ source: dữ liệu chưa tin cậy xuất hiện ở đâu?
+## 5. Source map: where does untrusted data appear?
 
-Đừng chỉ tìm `req.body`. Những nguồn phổ biến:
+Do not search only for `req.body`. Common sources include:
 
-| Nguồn | Ví dụ | Lý do cần theo dấu |
+| Source | Examples | Why trace it |
 | --- | --- | --- |
-| **HTTP** | body/query/path/header/cookie | User tự chọn giá trị |
-| **GraphQL** | arguments/variables/nested input | Resolver có thể gọi helper thực thi |
-| **WebSocket/SSE** | messages, job commands | Không qua controller REST truyền thống |
-| **Queue** | import/export/render tasks | Payload có thể bị tạo từ request trước đó |
+| **HTTP** | body/query/path/header/cookie | User directly chooses values |
+| **GraphQL** | arguments/variables/nested input | Resolvers may call execution helpers |
+| **WebSocket/SSE** | messages, job commands | Bypasses traditional REST controllers |
+| **Queue** | import/export/render tasks | Payload may originate from an earlier request |
 | **Database** | saved filename/template/URL | Second-order command injection |
-| **File upload** | filename, archive entry, document metadata | Parser/tool có thể xử lý tùy nội dung |
-| **Environment** | `PATH`, `HOME`, locale, search paths | Có thể bị thay bởi deployment/job |
-| **Config/feature flags** | executable name, flags, script path | Có thể được chỉnh bởi admin hoặc external provider |
-| **Webhook** | URLs, repository refs, file names | Third-party content qua trust boundary |
-| **CI variables** | branch/tag/commit message | Nguồn từ VCS hoặc contributor |
-| **LLM/agent output** | tool request arguments | Text không đáng tin bị đưa vào action |
-| **Support/admin UI** | custom report/filter | Có phân quyền nhưng chưa chắc được chọn arbitrary command |
+| **File upload** | filename, archive entry, document metadata | Parsers/tools may process content-dependent paths |
+| **Environment** | `PATH`, `HOME`, locale, search paths | Can be altered by deployment/job config |
+| **Config/feature flags** | executable name, flags, script path | Editable by admins or external providers |
+| **Webhook** | URLs, repository refs, file names | Third-party content crosses trust boundary |
+| **CI variables** | branch/tag/commit message | Originates from VCS or contributors |
+| **LLM/agent output** | tool request arguments | Untrusted text fed into actions |
+| **Support/admin UI** | custom report/filter | Has permissions, yet should not arbitrarily choose commands |
 
-**“Đã lưu trong DB” không làm dữ liệu thành trusted.** Nếu user từng nhập filename và vài giờ sau worker nối filename đó vào shell script, rủi ro là **second-order injection**.
+**“Stored in the DB” does not make data trusted.** If a user entered a filename and hours later a worker concatenates that filename into a shell script, the risk is **second-order injection**.
 
-Ngược lại, hằng số được viết trong source code do tổ chức kiểm soát không tự trở thành attacker-controlled chỉ vì là string. Reviewer cần chứng cứ về provenance, không gắn nhãn tùy tiện.
+Conversely, constants written in organization-controlled source code do not automatically become attacker-controlled just because they are strings. Reviewers need evidence of provenance, not arbitrary labeling.
 
-## 6. Bước 1: lập phạm vi code review trước khi tìm
+## 6. Step 1: scope the code review before searching
 
-Bắt đầu từ một change request hoặc audit:
+Starting from a change request or audit:
 
-1. Xác định **service/repository, commit range, ngôn ngữ và runtime**.
-2. Liệt kê **entrypoints**: HTTP/API, queue workers, cron jobs, CLI commands, build/deploy pipeline.
-3. Xem những **shared libraries** và wrappers mà các entrypoints sử dụng.
-4. Phân biệt **production code** với test fixtures, mocks, generated docs và vendor dependencies.
-5. Kiểm tra **OS/container runtime** và các nền tảng được support (Linux/Windows/macOS).
-6. Xác định **execution identities**: user/container UID, service account, permissions, mounts, egress.
-7. Ghi lại giới hạn truy cập: code hoặc dependency chưa có source để review.
-8. Có phương pháp xác minh thay thế cho các thành phần chỉ có binary hoặc third-party API.
+1. Identify **service/repository, commit range, languages, and runtimes**.
+2. List **entrypoints**: HTTP/API, queue workers, cron jobs, CLI commands, build/deploy pipelines.
+3. Inspect **shared libraries** and wrappers used by those entrypoints.
+4. Separate **production code** from test fixtures, mocks, generated docs, and vendor dependencies.
+5. Check the **OS/container runtime** and supported platforms (Linux/Windows/macOS).
+6. Identify **execution identities**: user/container UID, service account, permissions, mounts, egress.
+7. Document access limits: code or dependencies whose source is unavailable for review.
+8. Establish alternative verification methods for binary-only or third-party API components.
 
-Trong một PR nhỏ, tập trung files thay đổi nhưng vẫn phải trace tới **command runner** có thể nằm ở thư viện chung không đổi. Trong audit toàn module, nên liệt kê tất cả sinks và owners.
+In a small PR, focus on changed files, yet still trace into **command runners** that may live in an unchanged shared library. In a full-module audit, inventory all sinks and owners.
 
-**Không kết luận “không có shell invocation” từ một lệnh search chạy trên vài file thay đổi.** Kết luận chính xác phải giới hạn theo phạm vi đã inspect.
+**Do not conclude “no shell invocations” from a search run on only a few changed files.** Any accurate conclusion must be bounded to the inspected scope.
 
-## 7. Bước 2: tìm API tạo process bằng tìm kiếm tĩnh
+## 7. Step 2: find process-creation APIs via static search
 
-Một chiến lược ban đầu là tìm theo **API family**, không chỉ một từ `exec`. Ví dụ lệnh `rg` dưới đây để **minh họa cách review ở repository có quyền**, không phải hướng dẫn chạy trực tiếp trên hệ thống chưa được phép:
+An initial strategy is searching by **API family**, not just the word `exec`. The example `rg` commands below are **to illustrate review techniques in an authorized repository**, not instructions to run directly against unauthorized systems:
 
 ```bash
 # Search broad candidates; review results manually.
@@ -170,30 +170,30 @@ rg -n --glob '!node_modules/**' --glob '!vendor/**' \
   'sh -c|bash -c|bash -lc|cmd /c|powershell.*-Command|shell\s*[:=]\s*true' .
 ```
 
-Kết quả `rg` chỉ là **candidate locations**. Có thể có text ở comment/documentation, hoặc một method `exec` là database API chứ không phải OS command.
+`rg` results are only **candidate locations**. Matches may be in comments/documentation, or an `exec` method may be a database API rather than an OS command.
 
-**Caveat:** Các regex search trên không thể bao hết aliases, reflection, dynamic imports, generated code, function wrappers hay syntax đặc thù. Globs loại `vendor` hoặc dependencies chỉ để tăng signal lúc đầu, **không có nghĩa dependencies được loại khỏi threat model**. Một vòng dependency review riêng vẫn cần thiết.
+**Caveat:** The regex searches above cannot cover aliases, reflection, dynamic imports, generated code, function wrappers, or specialized syntax. Globs excluding `vendor` or dependencies are only to raise initial signal; **they do not mean dependencies are excluded from the threat model**. A separate dependency review pass is still required.
 
-## 8. Các vòng search bổ sung giúp giảm false negatives
+## 8. Additional search passes to reduce false negatives
 
-Sau broad search, reviewer nên làm thêm:
+After a broad search, reviewers should also:
 
-- Search **imports** và **aliases**, ví dụ `const { exec: run } = require("node:child_process")`.
-- Search tên wrappers nội bộ: `CommandRunner`, `ProcessExecutor`, `runTool`, `executeProgram`.
+- Search **imports** and **aliases**, e.g., `const { exec: run } = require("node:child_process")`.
+- Search internal wrapper names: `CommandRunner`, `ProcessExecutor`, `runTool`, `executeProgram`.
 - Search **command strings**: `"sh"`, `"/bin/bash"`, `"cmd.exe"`, `"powershell.exe"`.
-- Search `-c`, `-Command`, `/c` **cùng ngữ cảnh** process APIs.
-- Search `package.json scripts`, `Makefile`, `Taskfile`, pipeline files, Dockerfile.
-- Search `shell:true`, `shell=True`, `UseShellExecute` và process-start options.
-- Search library methods có thể chạy external tools: image converters, archive helpers, Git wrappers, PDF renderers.
-- Search custom configuration cho binary/tool path, per-tenant scripts, command templates.
-- Search **error paths/retry paths**, vì fallback có thể gọi shell khi primary safe API không hoạt động.
-- Search test mocks có tên đúng target wrapper, từ đó lần tới implementation.
+- Search `-c`, `-Command`, `/c` **in the context of** process APIs.
+- Search `package.json scripts`, `Makefile`, `Taskfile`, pipeline files, `Dockerfile`.
+- Search `shell:true`, `shell=True`, `UseShellExecute`, and process-start options.
+- Search library methods that may invoke external tools: image converters, archive helpers, Git wrappers, PDF renderers.
+- Search custom configuration for binary/tool paths, per-tenant scripts, command templates.
+- Search **error paths/retry paths**, since fallbacks may invoke a shell when the primary safe API fails.
+- Search test mocks named after the target wrapper to trace back to the implementation.
 
-**Chiến lược ưu tiên:** từ những import/call sites chắc chắn là process API → trace các helper gọi tới chúng → kiểm tra dataflow từ nguồn untrusted. Tránh chỉ đọc 10.000 matches của từ `run` mà không phân loại.
+**Priority strategy:** start from imports/call sites that are definitely process APIs → trace helpers calling them → inspect dataflow from untrusted sources. Avoid reading 10,000 unclassified matches of the word `run`.
 
-## 9. Node.js: nhận diện các API của child_process
+## 9. Node.js: identifying child_process APIs
 
-Trong Node.js, nhóm APIs thường cần inspect:
+In Node.js, the API group typically needing inspection:
 
 ```javascript
 import {
@@ -207,32 +207,32 @@ import {
 } from "node:child_process";
 ```
 
-| API | Điểm review |
+| API | Review point |
 | --- | --- |
-| `exec(command)` / `execSync(command)` | Command string được shell chạy |
-| `execFile(file,args)` | Thường không dùng shell mặc định; xem `file`, `args`, options |
-| `execFileSync(file,args)` | Như `execFile`, còn block event loop |
-| `spawn(file,args)` | Mặc định không shell; kiểm `shell` option và argv |
-| `spawnSync(file,args)` | Tương tự `spawn`, đồng bộ |
-| `fork(modulePath,args)` | Tạo Node child process; không mặc định là shell nhưng module path, IPC và permission có ý nghĩa |
-| `promisify(exec)` | Wrapper async của API gốc; xem import/alias |
-| Helper bên ngoài như `execa` | Đọc phiên bản và options cụ thể, không giả định mọi method dùng cùng semantics |
+| `exec(command)` / `execSync(command)` | Command string executed by a shell |
+| `execFile(file,args)` | Usually no shell by default; check `file`, `args`, options |
+| `execFileSync(file,args)` | Like `execFile`, also blocks the event loop |
+| `spawn(file,args)` | No shell by default; check `shell` option and argv |
+| `spawnSync(file,args)` | Like `spawn`, synchronous |
+| `fork(modulePath,args)` | Creates a Node child process; not a shell by default, yet module path, IPC, and permissions matter |
+| `promisify(exec)` | Async wrapper around base API; check import/alias |
+| External helpers like `execa` | Read exact version and options; do not assume all methods share semantics |
 
-**Ví dụ shell injection risk:**
+**Shell injection risk example:**
 
 ```javascript
 import { exec } from "node:child_process";
 
-// Không an toàn nếu filename từ user có thể ảnh hưởng shell grammar.
+// Unsafe if filename from user can affect shell grammar.
 exec("convert-tool --input " + req.body.filename, callback);
 ```
 
-**Ví dụ direct process có cấu trúc argv rõ hơn:**
+**Direct process example with clearer argv structure:**
 
 ```javascript
 import { execFile } from "node:child_process";
 
-// approvedPath phải được authorize, resolved và kiểm path policy.
+// approvedPath must be authorized, resolved, and checked against path policy.
 execFile(
   "/opt/app/bin/convert-tool",
   ["--input", approvedPath],
@@ -241,118 +241,118 @@ execFile(
 );
 ```
 
-`execFile` không tự làm `approvedPath` an toàn. Tool vẫn có thể nhận URL/path/options có side effects, và output/stderr có thể nhạy cảm.
+`execFile` does not make `approvedPath` safe by itself. The tool can still accept URLs/paths/options with side effects, and output/stderr can be sensitive.
 
-## 10. Node.js: shell flag, alias và wrapper
+## 10. Node.js: shell flags, aliases, and wrappers
 
-Các đoạn đều phải được đánh dấu:
+All of these snippets must be flagged:
 
 ```javascript
-// Shell rõ ràng:
+// Explicit shell:
 spawn("convert-tool", [userValue], { shell: true });
 
-// Shell rõ qua executable:
+// Explicit shell via executable:
 spawn("/bin/sh", ["-c", "convert-tool " + userValue]);
 
-// Alias che đi điểm gọi:
+// Alias obscuring call site:
 import { exec as runCommand } from "node:child_process";
 runCommand(buildCommand(input));
 
-// Promisify không đổi semantics:
+// Promisify does not change semantics:
 import { promisify } from "node:util";
 const execAsync = promisify(exec);
 await execAsync("convert-tool " + input);
 ```
 
-Cần xác minh:
+Verify:
 
-1. `buildCommand` có dùng raw input từ đâu?
-2. `shell` option có bị truyền qua từ client/config không?
-3. `cwd` và `env` có bị điều khiển không?
-4. Executable path có cố định và trustable không?
-5. Với Windows, tool có là batch script `.bat`/`.cmd` yêu cầu shell path theo API/platform contract không?
-6. Có retry/fallback từ `execFile` sang `exec` sau lỗi không?
-7. `maxBuffer`, timeout và output redaction có phù hợp không?
-8. Caller được authorize chạy tool đó không?
+1. Where does `buildCommand` get raw input?
+2. Can the `shell` option be passed through from client/config?
+3. Are `cwd` and `env` controllable?
+4. Is the executable path fixed and trustable?
+5. On Windows, is the tool a `.bat`/`.cmd` batch script requiring a shell path per API/platform contract?
+6. Is there a retry/fallback from `execFile` to `exec` after an error?
+7. Are `maxBuffer`, timeout, and output redaction appropriate?
+8. Is the caller authorized to run that tool?
 
-**Không mặc định đồng nhất behavior Linux và Windows.** Trên Windows, việc chạy batch files và command-line quoting có các quy tắc khác. Reviewer cần test trên **target OS thực sự được hỗ trợ**.
+**Do not assume Linux and Windows behavior are identical.** On Windows, executing batch files and command-line quoting follow different rules. Reviewers must test on **the actual target OS supported**.
 
-## 11. Python: `subprocess`, `os.system` và họ `popen`
+## 11. Python: `subprocess`, `os.system`, and the `popen` family
 
-Python code có thể gọi process qua:
+Python code can spawn processes via:
 
 ```python
 import subprocess
 import os
 
-# Shell source; cần review chặt khi command từ input.
+# Shell source; review tightly when command comes from input.
 subprocess.run("tool --name " + name, shell=True)
 
-# Shell source do os.system xử lý.
+# Shell source handled by os.system.
 os.system("tool --name " + name)
 
-# Direct argv: tốt hơn về shell grammar, vẫn cần kiểm arguments.
+# Direct argv: better for shell grammar, still need to check arguments.
 subprocess.run(
     ["/usr/bin/tool", "--name", name],
     shell=False,
     check=True,
 )
 
-# Một helper khác tạo process:
+# Another helper creating a process:
 subprocess.Popen(
     ["/usr/bin/tool", "--name", name],
     shell=False,
 )
 ```
 
-Ngoài `run` và `Popen`, tìm:
+Besides `run` and `Popen`, search for:
 
 - `subprocess.call`, `subprocess.check_call`, `subprocess.check_output`.
 - `os.popen`, `os.system`.
-- `asyncio.create_subprocess_shell` và `asyncio.create_subprocess_exec`.
-- Legacy helpers hoặc wrappers tự định nghĩa.
-- Công cụ như `pexpect` và process managers nếu ứng dụng sử dụng.
-- Test/packaging scripts gọi shell khi app deploy.
+- `asyncio.create_subprocess_shell` and `asyncio.create_subprocess_exec`.
+- Legacy helpers or custom wrappers.
+- Tools such as `pexpect` and process managers if used by the application.
+- Test/packaging scripts invoking a shell during app deployment.
 
-**`shell=False` + argument list là hướng tốt**, nhưng nếu `argv[0]` do user chọn hoặc `argv` chứa một option nguy hiểm, rủi ro vẫn tồn tại. Cũng không nên tự suy từ một string `subprocess.run("tool", shell=False)` rằng Python sẽ gọi shell — semantics phụ thuộc platform, API và argument form.
+**`shell=False` + an argument list is the right direction**, but if `argv[0]` is chosen by the user or `argv` contains a dangerous option, risk remains. Also do not infer from a string `subprocess.run("tool", shell=False)` that Python will invoke a shell — semantics depend on platform, API, and argument form.
 
-## 12. Java: `Runtime.exec` và `ProcessBuilder`
+## 12. Java: `Runtime.exec` and `ProcessBuilder`
 
-Trong Java, `Runtime.getRuntime().exec(...)` và `ProcessBuilder` tạo child process.
+In Java, `Runtime.getRuntime().exec(...)` and `ProcessBuilder` spawn child processes.
 
 ```java
-// Direct process call; không mặc định là shell parse command string.
+// Direct process call; does not invoke a shell to parse command strings by default.
 Runtime.getRuntime().exec(
     new String[] {"/usr/bin/tool", "--name", name}
 );
 
-// ProcessBuilder với argv:
+// ProcessBuilder with argv:
 new ProcessBuilder("/usr/bin/tool", "--name", name)
     .start();
 
-// Shell invocation rõ ràng:
+// Explicit shell invocation:
 new ProcessBuilder(
     "/bin/sh", "-c", "tool --name " + name
 ).start();
 ```
 
-**Điểm rất dễ hiểu sai:** `Runtime.exec(String)` không tương đương tổng quát với `sh -c` trên Unix; nó tách command theo API Java, không áp tất cả shell expansion/redirection. Nhưng vẫn có rủi ro **argument splitting**, executable control và tool-specific option semantics.
+**Easily misunderstood point:** `Runtime.exec(String)` is not generally equivalent to `sh -c` on Unix; it splits the command per Java's API without applying all shell expansion/redirection. Still, risks exist around **argument splitting**, executable control, and tool-specific option semantics.
 
-Cần inspect:
+Inspect:
 
-- `ProcessBuilder.command(...)` được lấy từ đâu?
-- Có wrapper dùng `"sh","-c"` không?
-- Có `pb.environment()` bị thay bởi untrusted input không?
-- Có `pb.directory(...)` chứa path chưa authorize không?
-- Có `inheritIO()` làm rò stdout/stderr vào logs không?
-- Có `redirectOutput/redirectError` tới file do client chọn không?
-- Có `waitFor`/timeout/cancellation và descendant processes được quản lý không?
+- Where does `ProcessBuilder.command(...)` come from?
+- Is there a wrapper using `"sh","-c"`?
+- Is `pb.environment()` modified by untrusted input?
+- Does `pb.directory(...)` contain an unauthorized path?
+- Does `inheritIO()` leak stdout/stderr into logs?
+- Do `redirectOutput/redirectError` point to a client-chosen file?
+- Are `waitFor`/timeout/cancellation and descendant processes managed?
 
-**Không chỉ tìm `Runtime.exec`**. Nhiều codebase hiện đại dùng `ProcessBuilder` trong một dependency hoặc class helper có tên không liên quan shell.
+**Do not search only for `Runtime.exec`.** Many modern codebases use `ProcessBuilder` inside a dependency or helper class whose name does not mention shell.
 
-## 13. Go: `os/exec` và khi nào nó vẫn mở shell
+## 13. Go: `os/exec` and when it still opens a shell
 
-Trong Go, `os/exec` có `exec.Command`/`exec.CommandContext`:
+In Go, `os/exec` provides `exec.Command`/`exec.CommandContext`:
 
 ```go
 package tools
@@ -374,9 +374,9 @@ func Verify(ctx context.Context, approvedPath string) error {
 }
 ```
 
-Dấu `--` ở đây **phụ thuộc công cụ cụ thể**; reviewer phải xác nhận executable hỗ trợ option terminator và có behavior như kỳ vọng.
+The `--` here **depends on the specific tool**; reviewers must confirm the executable supports the option terminator and behaves as expected.
 
-Một shell invocation **do code tự yêu cầu**:
+A shell invocation **explicitly requested by code**:
 
 ```go
 cmd := exec.Command(
@@ -387,33 +387,33 @@ cmd := exec.Command(
 err := cmd.Run()
 ```
 
-Điểm review:
+Review points:
 
-- `exec.Command` tự nó **không chạy shell để parse metacharacters**.
-- `CommandContext` giúp liên kết cancellation nhưng cần test process cleanup, đặc biệt descendants.
-- Executable path không nên được client chọn.
-- `cmd.Env`, `cmd.Dir`, `cmd.Stdin`, `cmd.Stdout`, `cmd.Stderr` cần hợp đồng rõ.
-- Không gọi shell thông qua `"bash"` với args cố định rồi giả định an toàn nếu command string còn chứa raw values.
-- Output từ `CombinedOutput` hoặc errors cần được phân loại, không đưa thẳng vào HTTP/logs.
+- `exec.Command` by itself **does not run a shell to parse metacharacters**.
+- `CommandContext` binds cancellation, but process cleanup must be tested, especially for descendants.
+- Executable path should not be chosen by the client.
+- `cmd.Env`, `cmd.Dir`, `cmd.Stdin`, `cmd.Stdout`, `cmd.Stderr` need explicit contracts.
+- Do not invoke a shell via `"bash"` with fixed args and assume safety if the command string still contains raw values.
+- Output from `CombinedOutput` or errors must be classified rather than sent straight to HTTP/logs.
 
-## 14. Ruby, PHP và .NET: mở rộng sink inventory
+## 14. Ruby, PHP, and .NET: expanding the sink inventory
 
 **Ruby:**
 
 ```ruby
-# Cần review nếu input điều khiển command string.
+# Needs review if input controls command string.
 system("tool --name " + user_name)
 output = `tool --name dynamic`
 IO.popen(["/usr/bin/tool", "--name", user_name]) { |io| io.read }
 ```
 
-Dòng `output = ...` minh họa **Ruby backtick command execution**, được trình bày trong Markdown bằng ký hiệu inline thực thi như syntax Ruby. Khi review Ruby, còn tìm `Kernel.system`, `exec`, `spawn`, `Open3.capture3`, `IO.popen`, `%x`, và các wrappers.
+The line `output = ...` illustrates **Ruby backtick command execution**, rendered in Markdown using inline execution syntax as Ruby syntax. When reviewing Ruby, also search for `Kernel.system`, `exec`, `spawn`, `Open3.capture3`, `IO.popen`, `%x`, and wrappers.
 
 **PHP:**
 
 ```php
 <?php
-// Các API liên quan command execution:
+// APIs related to command execution:
 $output = shell_exec("tool --name " . $input);
 system("tool --name " . $input);
 exec("tool --name " . $input, $lines, $status);
@@ -422,7 +422,7 @@ $proc = proc_open($command, $descriptors, $pipes);
 ?>
 ```
 
-Một số PHP APIs xử lý command qua shell; với `proc_open`, behavior có thể thay theo **string vs array command** và runtime/platform. Review phiên bản thực tế, `escapeshellarg`/`escapeshellcmd` limitations, executable control và argument semantics.
+Several PHP APIs process commands via a shell; with `proc_open`, behavior can vary by **string vs. array command** and runtime/platform. Review the actual version, `escapeshellarg`/`escapeshellcmd` limitations, executable control, and argument semantics.
 
 **.NET:**
 
@@ -438,13 +438,13 @@ start.ArgumentList.Add(name);
 Process.Start(start);
 ```
 
-Trong .NET, `UseShellExecute` điều khiển cách khởi động/OS shell integration, nhưng **không nên suy từ một boolean rằng có một command string được shell parse như `sh -c` trên mọi platform**. Tìm cả `cmd.exe /c`, `powershell -Command`, `Process.Start`, `ProcessStartInfo.Arguments` so với `ArgumentList` và wrappers.
+In .NET, `UseShellExecute` controls startup/OS shell integration, but **you should not infer from a boolean alone whether a command string is parsed by a shell like `sh -c` across every platform**. Search for `cmd.exe /c`, `powershell -Command`, `Process.Start`, `ProcessStartInfo.Arguments` vs. `ArgumentList`, and wrappers.
 
-**Lưu ý:** Mỗi ngôn ngữ có quoting/splitting khác nhau. Một whitelist scanner không thay được việc đọc **đúng docs của API/version đang triển khai**.
+**Note:** Each language has different quoting/splitting rules. A scanner whitelist cannot replace reading **the exact documentation for the deployed API/version**.
 
-## 15. JavaScript/Python/Ruby aliases: search theo dataflow, không theo tên hàm
+## 15. JavaScript/Python/Ruby aliases: search by dataflow, not function name
 
-Một sink có thể được che bởi tên tùy ý:
+A sink can be masked by an arbitrary name:
 
 ```javascript
 import { execFile as launch } from "node:child_process";
@@ -459,43 +459,43 @@ export function makeThumbnail(path) {
 }
 ```
 
-Một search chỉ tìm `execFile(` **không phát hiện `launch(`**. Quy trình:
+A search looking only for `execFile(` **will not detect `launch(`**. Workflow:
 
-1. Tìm `child_process` import.
-2. Ghi lại alias `execFile → launch`.
-3. Tìm call sites của `launch`.
-4. Tìm exports và những service gọi `makeThumbnail`.
-5. Truy input `path` tới route/queue/DB.
-6. Kiểm path ownership, option semantics, working directory, output location.
-7. Kiểm runtime privileges và resource limits.
-8. Ghi sink trong inventory để regression tests.
+1. Find `child_process` imports.
+2. Record the alias `execFile → launch`.
+3. Find call sites of `launch`.
+4. Find exports and services calling `makeThumbnail`.
+5. Trace input `path` to route/queue/DB.
+6. Check path ownership, option semantics, working directory, output location.
+7. Check runtime privileges and resource limits.
+8. Record the sink in the inventory for regression tests.
 
-**Code review ở call graph level** quan trọng hơn số lượng kết quả từ `rg`. Với reflection/dynamic dispatch, có thể cần additional instrumentation hoặc test trên code path thực tế.
+**Call-graph-level code review** matters more than raw hit counts from `rg`. For reflection/dynamic dispatch, additional instrumentation or testing along actual code paths may be needed.
 
-## 16. Shell scripts, Makefile và các hệ thống build
+## 16. Shell scripts, Makefiles, and build systems
 
-Một invocation có thể nằm trong **tệp script**, không phải controller:
+An invocation can live inside a **script file**, not a controller:
 
 ```text
 HTTP/queue handler
-  -> npm script hoặc Make target
+  -> npm script or Make target
   -> .sh/.bat/.ps1 script
   -> /bin/sh, cmd.exe, PowerShell
-  -> utility thực thi
+  -> utility executed
 ```
 
-Những vị trí cần tìm:
+Locations to check:
 
-- `package.json` scripts và lifecycle hooks; npm/yarn/pnpm task runners.
+- `package.json` scripts and lifecycle hooks; npm/yarn/pnpm task runners.
 - `Makefile`/`GNUmakefile`/`Taskfile`/`justfile`.
 - Shell scripts `.sh`, `.bash`, `.zsh`; Windows `.bat`/`.cmd`; PowerShell `.ps1`.
-- Gradle/Maven/Ant tasks có API chạy process.
+- Gradle/Maven/Ant tasks that have process-execution APIs.
 - Git hooks, deployment/provisioning scripts.
 - Container entrypoints, scheduled jobs, CI/CD workflows.
 
-**Một file ở `tools/` hoặc `scripts/` vẫn thuộc threat model** nếu production worker gọi nó với dữ liệu bên ngoài. Ngược lại, một script tĩnh chạy ở build time không nhận input không tin cậy có thể có risk khác. Reviewer phải xác định **ai cấp dữ liệu và tiến trình có quyền gì**.
+**A file under `tools/` or `scripts/` is still in the threat model** if a production worker invokes it with external data. Conversely, a static script run at build time taking no untrusted input carries a different risk. Reviewers must determine **who supplies the data and what privileges the process holds**.
 
-## 17. Dockerfile: shell form khác exec form
+## 17. Dockerfile: shell form vs. exec form
 
 ```dockerfile
 # Shell form:
@@ -507,18 +507,18 @@ ENTRYPOINT ["/usr/local/bin/some-tool"]
 CMD ["--mode", "safe"]
 ```
 
-- `RUN` thường thực hiện ở build time, `CMD`/`ENTRYPOINT` thường định nghĩa lệnh chạy container.
-- Shell form có thể được truyền tới default shell, tùy platform/instruction.
-- Exec form không mặc nhiên cần shell, nhưng binary hoặc entrypoint script vẫn có thể gọi `sh -c` ở tầng sau.
-- `SHELL` có thể thay default shell.
-- CI build args và copied files có thể đến từ PR hoặc source không tin cậy.
-- Quyền của container phụ thuộc mounts, secrets, user/capabilities, network và runtime security config.
+- `RUN` typically executes at build time; `CMD`/`ENTRYPOINT` typically define the container run command.
+- Shell form can be passed to a default shell, depending on platform/instruction.
+- Exec form does not inherently require a shell, yet the binary or entrypoint script can still invoke `sh -c` at a later layer.
+- `SHELL` can change the default shell.
+- CI build args and copied files may originate from PRs or untrusted sources.
+- Container privileges depend on mounts, secrets, user/capabilities, network, and runtime security configuration.
 
-**`ENTRYPOINT ["sh","-c","..."]` là lời gọi shell**, kể cả khi viết bằng dạng JSON array. Container không tự bảo đảm an toàn nếu process còn có host mounts, secrets hoặc quyền quá rộng.
+**`ENTRYPOINT ["sh","-c","..."]` is a shell invocation**, even when written as a JSON array. A container does not guarantee safety on its own if the process has host mounts, secrets, or overly broad privileges.
 
-## 18. Kubernetes `command` và `args`
+## 18. Kubernetes `command` and `args`
 
-Trong Pod spec, `command`/`args` thường ánh xạ executable và argv:
+In a Pod spec, `command`/`args` usually map to executable and argv:
 
 ```yaml
 containers:
@@ -528,7 +528,7 @@ containers:
     args: ["--mode", "process"]
 ```
 
-Có thể chủ động gọi shell:
+It can also explicitly invoke a shell:
 
 ```yaml
 containers:
@@ -539,23 +539,23 @@ containers:
       - 'echo "starting"; /app/worker'
 ```
 
-Reviewer phải xem source của manifest: Helm values, config, CI variables, custom resource, tenant-specified job payload. Một controller nhận raw `command` từ client rồi tạo Pod có thể đã cấp **general-purpose execution capability**, không chỉ đơn giản là shell injection.
+Reviewers must examine manifest sources: Helm values, configs, CI variables, custom resources, tenant-specified job payloads. A controller accepting a raw `command` from a client and creating a Pod may have granted **general-purpose execution capability**, not merely simple shell injection.
 
-Cũng phải đánh giá Pod service account, mounts, secret access, namespace, security context, egress và log/artifact scope. Không chỉ đọc `command` rồi kết luận an toàn.
+Also evaluate the Pod service account, mounts, secret access, namespace, security context, egress, and log/artifact scope. Do not read `command` alone and declare it safe.
 
-## 19. CI/CD: template interpolation xảy ra trước khi shell parse
+## 19. CI/CD: template interpolation happens before shell parsing
 
-Một `run:` step của CI có thể được chuyển thành shell source. Ví dụ minh họa với GitHub Actions:
+A CI `run:` step can be turned into shell source. Illustrative example with GitHub Actions:
 
 ```yaml
-# KHÔNG AN TOÀN nếu branch name từ contributor được
-# chèn trực tiếp vào shell source trước khi thực thi.
+# UNSAFE if branch name from contributor is
+# inserted directly into shell source before execution.
 steps:
   - name: Print branch
     run: echo "${{ github.head_ref }}"
 ```
 
-Giá trị của `${{ github.head_ref }}` có thể đến từ nhánh PR không đáng tin. Với nhu cầu **in một chuỗi làm data**, có thể chuyển qua environment thay vì chèn thẳng vào shell script:
+The value of `${{ github.head_ref }}` can come from an untrusted PR branch. For **printing a string as data**, pass it through the environment instead of interpolating directly into the shell script:
 
 ```yaml
 steps:
@@ -566,32 +566,32 @@ steps:
       printf '%s\n' "$BRANCH_NAME"
 ```
 
-Nhưng điều đó **không** an toàn nếu script sau đó dùng `eval "$BRANCH_NAME"` hoặc biến này làm executable path, subcommand hay output path. Runner trên Windows và POSIX có shell/quoting khác nhau. Code review còn phải xác định workflows của PR không tin cậy có được phép truy cập **production secrets** không.
+However, this is **not** safe if the script subsequently runs `eval "$BRANCH_NAME"` or uses the variable as an executable path, subcommand, or output path. Windows and POSIX runners have different shells/quoting. Code review must also verify whether untrusted PR workflows are permitted to access **production secrets**.
 
-**Tìm cả hai nơi:** expression chèn vào shell source và những nơi giá trị được dùng lại trong scripts/commands.
+**Search both places:** expressions interpolated into shell source and places where values are reused inside scripts/commands.
 
-## 20. Makefile: nhiều lớp expansion
+## 20. Makefile: multiple expansion layers
 
 ```makefile
-# KHÔNG AN TOÀN nếu NAME bị user/CI điều khiển.
+# UNSAFE if NAME is controlled by user/CI.
 generate:
 	echo Generating $(NAME)
 ```
 
-`$(NAME)` là Make variable expansion; giá trị có thể xuất hiện trong recipe **trước khi shell parse**. GNU Make còn có `$(shell ...)` và nhiều functions khác.
+`$(NAME)` is Make variable expansion; the value appears in the recipe **before shell parsing**. GNU Make also has `$(shell ...)` and many other functions.
 
-Câu hỏi review:
+Review questions:
 
-1. `NAME` từ command line, environment hay file?
-2. Giá trị có trở thành shell source hoặc option?
-3. Một tầng template/Make đã expand **trước** khi shell quoting có hiệu lực?
-4. Target nào được caller phép chạy?
-5. Recipe có gọi script khác với credentials/permissions cao hơn?
-6. Có file include được sửa bởi untrusted contributor không?
+1. Does `NAME` come from the command line, environment, or a file?
+2. Does the value become shell source or an option?
+3. Did a template/Make layer expand **before** shell quoting takes effect?
+4. Which targets is the caller allowed to run?
+5. Does the recipe invoke another script with higher credentials/permissions?
+6. Is there an included file editable by untrusted contributors?
 
-**Đừng chỉ xem cặp dấu nháy trong source recipe.** Xác định thứ tự xử lý của từng parser để biết dữ liệu có giữ đúng ranh giới hay không.
+**Do not look only at pairs of quotes in the recipe source.** Determine the processing order of each parser to know whether data stays within its proper boundary.
 
-## 21. Nhiều lớp parser trên một đường dataflow
+## 21. Multiple parser layers on one dataflow path
 
 ```text
 JSON/YAML/JS string
@@ -603,79 +603,79 @@ JSON/YAML/JS string
   -> output
 ```
 
-Ví dụ:
+Example:
 
 ```javascript
-// KHÔNG AN TOÀN: filename chưa tin cậy thành shell source.
+// UNSAFE: untrusted filename becomes shell source.
 const cmd = "image-tool --input " + uploadedFilename;
 exec(cmd);
 ```
 
-**HTML escaping, URL encoding và JSON serialization không phải shell quoting**. Ngay cả khi loại shell khỏi đường thực thi, program vẫn có thể hiểu argv thành options hoặc network/file capabilities.
+**HTML escaping, URL encoding, and JSON serialization are not shell quoting.** Even when a shell is removed from the execution path, the program can still interpret argv as options or network/file capabilities.
 
-Câu hỏi then chốt: **“Parser tiếp theo là ai, và dữ liệu có quyền quyết định cú pháp của nó không?”**
+The key question: **“Who is the next parser, and can data dictate its syntax?”**
 
-## 22. Các construct shell cần chú ý
+## 22. Shell constructs to watch for
 
-| Nhóm | Ví dụ trừu tượng | Tác động |
+| Group | Abstract examples | Impact |
 | --- | --- | --- |
-| Separator | `;`, newline | Có thể tách commands |
-| Pipeline | `\|` | Nối streams/processes |
-| Redirection | `>`, `<`, `2>` | Đọc/ghi files |
-| Substitution | `$(...)`, backticks | Thực thi/truy xuất command output |
-| Variables | `$VAR`, `${VAR}` | Expansion thay arguments |
-| Globbing | `*`, `?` | Mở rộng paths |
-| Quoting | Single/double quotes, backslash | Thay cách shell tách words |
-| Control flow | `&&`, `\|\|` | Thực thi có điều kiện |
-| Windows syntax | `&`, `%VAR%` và operators | Phụ thuộc `cmd`/PowerShell |
+| Separator | `;`, newline | Can separate commands |
+| Pipeline | `\|` | Connects streams/processes |
+| Redirection | `>`, `<`, `2>` | Reads/writes files |
+| Substitution | `$(...)`, backticks | Executes/retrieves command output |
+| Variables | `$VAR`, `${VAR}` | Expansion alters arguments |
+| Globbing | `*`, `?` | Expands paths |
+| Quoting | Single/double quotes, backslash | Alters how shell splits words |
+| Control flow | `&&`, `\|\|` | Conditional execution |
+| Windows syntax | `&`, `%VAR%` and operators | Depends on `cmd`/PowerShell |
 
-Đây là **danh mục kiểm tra**, không phải danh sách blacklisting đầy đủ. Một input có dấu `;` không tự chứng minh exploitation; nhưng **nối raw input vào shell string** là một code pattern cần sửa.
+This is a **checklist**, not an exhaustive blacklisting guide. An input containing `;` does not prove exploitation by itself; however, **concatenating raw input into a shell string** is a code pattern that needs fixing.
 
-## 23. Không có shell vẫn có thể argument injection
+## 23. Argument injection can still happen without a shell
 
 ```javascript
 import { execFile } from "node:child_process";
 
-// Vẫn nguy hiểm nếu userArg được tool hiểu là option.
+// Still dangerous if userArg is interpreted as an option by the tool.
 execFile("/usr/bin/tool", [userArg], { shell: false });
 ```
 
-Nếu input có dạng bắt đầu bằng `-`, `--` hoặc prefix options mà tool hiểu, nó có thể đổi hành vi.
+If input starts with `-`, `--`, or option prefixes understood by the tool, it can change behavior.
 
-Cần:
+Required controls:
 
-- Fixed executable và flag names.
-- Typed values và allowlisted subcommands.
-- `--` để ngắt option parsing **chỉ khi tool thực sự hỗ trợ**.
-- Path/input ownership trước khi truyền argv.
-- Không cho client chọn arbitrary flags/output paths.
-- Test argv được tạo, gồm filenames bắt đầu bằng dấu trừ.
-- Không fallback qua shell vì một argument không hợp lệ.
+- Fixed executable and flag names.
+- Typed values and allowlisted subcommands.
+- `--` to end option parsing **only when the tool actually supports it**.
+- Path/input ownership checks before passing argv.
+- Do not let the client choose arbitrary flags/output paths.
+- Test generated argv, including filenames starting with a hyphen.
+- Do not fall back to a shell because an argument was rejected.
 
-**`shell:false` chỉ giải quyết một parser boundary**, không phải toàn bộ capability của chương trình con.
+**`shell:false` only addresses one parser boundary**, not the entire capability of the child program.
 
-## 24. Executable path injection và hijacking
+## 24. Executable path injection and hijacking
 
 ```javascript
-// KHÔNG AN TOÀN: caller chọn executable bất kỳ.
+// UNSAFE: caller chooses an arbitrary executable.
 execFile(req.body.tool, ["--help"], { shell: false });
 ```
 
-Một tên executable có thể bị điều khiển trực tiếp hoặc qua `PATH`, working directory, symlink, Windows search order, writable binary directory hoặc plugin install path.
+An executable name can be controlled directly or via `PATH`, working directory, symlinks, Windows search order, writable binary directories, or plugin install paths.
 
-Phòng vệ:
+Defenses:
 
-1. Dùng approved executable registry và absolute paths.
-2. Đảm bảo binary/script không writable bởi untrusted principals.
-3. Pin dependency/version/integrity theo threat model.
+1. Use an approved executable registry and absolute paths.
+2. Ensure binaries/scripts are not writable by untrusted principals.
+3. Pin dependencies/versions/integrity per threat model.
 4. Minimal `PATH`/environment.
-5. Kiểm quyền chạy tool dựa trên action và tenant.
-6. Xác định binary target sau symlink resolution và giảm path races.
-7. Không xem `shell:false` là an toàn nếu `argv[0]` vẫn do client chọn.
+5. Check permission to run the tool based on action and tenant.
+6. Verify binary target after symlink resolution and mitigate path races.
+7. Do not treat `shell:false` as safe if `argv[0]` is still chosen by the client.
 
-**Absolute path không giúp gì nếu executable tại đó có thể bị người tấn công sửa**.
+**An absolute path does not help if the executable at that path can be modified by an attacker.**
 
-## 25. Working directory và environment là input của process
+## 25. Working directory and environment are process inputs
 
 ```javascript
 spawn("/opt/app/bin/tool", fixedArgs, {
@@ -685,21 +685,21 @@ spawn("/opt/app/bin/tool", fixedArgs, {
 });
 ```
 
-Những trường cần xem:
+Fields to check:
 
-- `cwd` quyết định relative paths/config discovery.
-- `PATH` quyết định tìm executable.
+- `cwd` determines relative paths/config discovery.
+- `PATH` determines executable lookup.
 - `HOME`, temporary directories, proxy vars, locale.
-- Runtime module/library loading paths và startup hooks.
-- Credentials inherited từ parent process.
-- Tool-specific env vars thay output path và features.
-- Env từ tenant/admin có bị merge vào toàn bộ `process.env` không?
+- Runtime module/library loading paths and startup hooks.
+- Credentials inherited from the parent process.
+- Tool-specific env vars altering output paths and features.
+- Is env from tenant/admin merged into the full `process.env`?
 
-Nên dùng **minimal explicit environment**, workspace cô lập theo job/tenant và giới hạn filesystem/network. **Code review không được dừng ở `args`**.
+Use a **minimal explicit environment**, isolated per-job/tenant workspaces, and filesystem/network limits. **Code review must not stop at `args`.**
 
-## 26. Đường dẫn file: canonicalization không phải authorization
+## 26. File paths: canonicalization is not authorization
 
-Một tool có thể nhận đường dẫn do caller chọn:
+A tool might accept a caller-chosen path:
 
 ```python
 subprocess.run(
@@ -709,22 +709,22 @@ subprocess.run(
 )
 ```
 
-Dù không có shell, tool vẫn có thể đọc file ngoài quyền hoặc ghi kết quả sang chỗ không mong muốn. Checklist:
+Even without a shell, the tool can read files outside authorized scope or write results to unintended locations. Checklist:
 
-- File ID do server resolve từ object/tenant đã authorize hay nhận raw path?
-- Path có chứa `..`, absolute path, symlink, hardlink, archive entry?
-- Canonicalization có áp vào **cùng resource** sẽ được mở không?
-- Có **TOCTOU** khi symlink/path target đổi giữa check và use?
-- Tool có hiểu thêm secondary files, includes hoặc URL references trong nội dung file?
-- Output file có bị đặt bằng input từ client hoặc overwrite files khác?
-- Workspace, temp files, storage artifacts có phân vùng theo tenant/job không?
-- Runtime permissions có giảm blast radius nếu path validation lỗi không?
+- Is the file ID resolved by the server from an authorized object/tenant, or is a raw path accepted?
+- Does the path contain `..`, absolute paths, symlinks, hardlinks, archive entries?
+- Is canonicalization applied to **the exact same resource** that will be opened?
+- Is there **TOCTOU** when a symlink/path target changes between check and use?
+- Does the tool interpret secondary files, includes, or URL references inside file contents?
+- Can the output file be specified from client input or overwrite other files?
+- Are workspaces, temp files, and storage artifacts partitioned by tenant/job?
+- Do runtime permissions reduce blast radius if path validation fails?
 
-**`path.resolve` hay `os.path.normpath` không chứng minh quyền truy cập.** Chúng xử lý representation; phải có authorization trên object và filesystem access control.
+**`path.resolve` or `os.path.normpath` does not prove access rights.** They handle representation; you still need object authorization and filesystem access control.
 
-## 27. URL và network destination trong command arguments
+## 27. URLs and network destinations in command arguments
 
-Một utility có thể nhận URL:
+A utility might accept a URL:
 
 ```text
 Fixed downloader executable
@@ -733,38 +733,38 @@ Fixed downloader executable
   -> outbound network request
 ```
 
-Nếu program hỗ trợ fetch `file://`, truy cập metadata endpoints, internal IPs hoặc theo redirects, đó có thể là **SSRF/capability abuse** dù `shell:false` và argv array hoàn hảo.
+If the program supports fetching `file://`, accessing metadata endpoints, internal IPs, or following redirects, that can be **SSRF/capability abuse** even with `shell:false` and a perfect argv array.
 
 Review:
 
-1. Caller có quyền dùng feature không?
-2. URL scheme, host, port, IP/resolved destination được policy phê duyệt không?
-3. DNS rebinding và redirects có được xử lý không?
-4. Tool có gửi credentials/headers ra destination không?
-5. Network egress/egress proxy có giới hạn không?
-6. Request timeout, response bytes và download size bị chặn ở đâu?
-7. Có runtime sandbox và path/file output controls không?
+1. Is the caller authorized to use the feature?
+2. Are URL scheme, host, port, and IP/resolved destination approved by policy?
+3. Are DNS rebinding and redirects handled?
+4. Does the tool send credentials/headers to the destination?
+5. Are network egress/egress proxies restricted?
+6. Where are request timeout, response bytes, and download size capped?
+7. Are there runtime sandboxes and path/file output controls?
 
-**Không gộp mọi rủi ro của process vào nhãn command injection.** Phân loại chính xác giúp sửa đúng boundary: shell parsing, argument semantics hay network authorization.
+**Do not lump all process risks under the command injection label.** Accurate classification fixes the right boundary: shell parsing, argument semantics, or network authorization.
 
-## 28. stdout, stderr và output artifacts cũng cần xem
+## 28. stdout, stderr, and output artifacts also need inspection
 
-Sau khi tìm process sink, tiếp tục tìm **đầu ra**:
+After locating the process sink, continue tracing **outputs**:
 
-- stdout/stderr có được gửi trực tiếp vào HTTP/GraphQL response không?
-- Exception có chứa `cmd`, `args`, `stdout`, `stderr`, stack trace?
-- `stdio: "inherit"` hoặc `inheritIO` có đẩy secrets vào logs/CI?
-- Output có được đưa vào HTML/CSV/SQL/template/LLM một lần nữa?
-- Có `maxBuffer`/stream length cap, timeout, retries, cancellation?
-- Temp/result files có ACL, retention và cleanup không?
-- API job status/download có kiểm object-level authorization không?
-- Khi child fails, có fallback chạy shell hoặc log raw error không?
+- Are stdout/stderr sent directly in HTTP/GraphQL responses?
+- Do exceptions include `cmd`, `args`, `stdout`, `stderr`, stack traces?
+- Does `stdio: "inherit"` or `inheritIO` push secrets into logs/CI?
+- Is output fed back into HTML/CSV/SQL/templates/LLMs?
+- Are there `maxBuffer`/stream length caps, timeouts, retries, cancellation?
+- Do temp/result files have ACLs, retention, and cleanup?
+- Do job status/download APIs check object-level authorization?
+- When the child fails, does a fallback run a shell or log raw errors?
 
-**Giấu stderr không sửa command injection**: process có thể ghi/xóa file hoặc gọi mạng mà không in gì. Ngược lại, argv chuẩn vẫn có thể in bí mật ra log nếu output policy sai.
+**Hiding stderr does not fix command injection**: the process can write/delete files or make network calls without printing anything. Conversely, proper argv can still print secrets to logs if the output policy is wrong.
 
-## 29. Mỗi command invocation có nhiều đầu vào độc lập
+## 29. Each command invocation has multiple independent inputs
 
-Một process runner có thể nhận:
+A process runner might receive:
 
 ```typescript
 type CommandSpec = {
@@ -775,21 +775,21 @@ type CommandSpec = {
 };
 ```
 
-| Thành phần | Source nên cho phép | Anti-pattern |
+| Component | Allowed source | Anti-pattern |
 | --- | --- | --- |
-| `program` | Executable registry của server | `req.body.program` |
-| `args` | Fixed flags và validated values | Raw `req.body.args` không giới hạn |
-| `env` | Minimal env/approved keys | Merge raw client env |
-| `cwd` | Server-owned workspace | Raw path từ client |
-| `stdin` | Bounded protocol data | Arbitrary script forwarded tới interpreter |
-| `stdout/stderr` | Suppress hoặc bounded parser/logging | Forward diagnostics thẳng HTTP |
-| `result path` | Authorized object storage namespace | Client chọn arbitrary output file |
+| `program` | Server's executable registry | `req.body.program` |
+| `args` | Fixed flags and validated values | Unbounded raw `req.body.args` |
+| `env` | Minimal env/approved keys | Merging raw client env |
+| `cwd` | Server-owned workspace | Raw path from client |
+| `stdin` | Bounded protocol data | Arbitrary script forwarded to interpreter |
+| `stdout/stderr` | Suppress or bounded parser/logging | Forwarding diagnostics straight to HTTP |
+| `result path` | Authorized object storage namespace | Client chooses arbitrary output file |
 
-**Một schema có kiểu `program: string` không phải executable allowlist.** Nếu product cố ý cấp quyền chạy chương trình tùy ý, phải có threat model và sandboxing riêng, không coi đó là API upload thông thường.
+**A schema with `program: string` is not an executable allowlist.** If the product intentionally grants permission to run arbitrary programs, it needs a dedicated threat model and sandboxing, not a typical upload API.
 
-## 30. Trace source tới sink qua queue và helper
+## 30. Tracing source to sink across queues and helpers
 
-Ví dụ controller:
+Controller example:
 
 ```typescript
 router.post("/api/export", async (req, res) => {
@@ -817,7 +817,7 @@ async function handleExportJob(job) {
 Wrapper:
 
 ```javascript
-// KHÔNG AN TOÀN: raw values bị nối vào command string.
+// UNSAFE: raw values concatenated into command string.
 function makeReport(reportId, format, destination) {
   const cmd =
     "/opt/app/bin/render " + reportId +
@@ -836,13 +836,13 @@ req.body.destination -> queue.destination -> file destination
 execAsync(cmd)       -> Node exec         -> shell
 ```
 
-**Đây là second-order command injection candidate**: dữ liệu lưu ở queue rồi mới bị shell parse. Ngoài injection, phải kiểm export authorization và output file permissions.
+**This is a second-order command injection candidate**: data is stored in a queue and later parsed by a shell. Beyond injection, export authorization and output file permissions must be checked.
 
-Cách sửa: authenticated principal, report ID thuộc tenant, format enum, output path do server tạo, fixed executable/argv array, least-privilege worker và result artifact theo scope.
+Fix: authenticated principal, tenant-owned report ID, format enum, server-generated output path, fixed executable/argv array, least-privilege worker, and scoped result artifacts.
 
-## 31. Review helper/wrapper bằng contract rõ
+## 31. Reviewing helpers/wrappers with explicit contracts
 
-Một wrapper tốt cần có **API hẹp**:
+A good wrapper needs a **narrow API**:
 
 ```typescript
 type ConversionFormat = "pdf" | "png";
@@ -860,115 +860,115 @@ interface DocumentConverter {
 }
 ```
 
-Thay vì:
+Rather than:
 
 ```typescript
-// API quá mạnh, mọi caller có thể bypass controls:
+// Overly broad API; any caller can bypass controls:
 interface GeneralCommandRunner {
   run(commandText: string): Promise<string>;
 }
 ```
 
-Checklist của wrapper:
+Wrapper checklist:
 
-1. Executable cố định hoặc chọn từ approved enum.
-2. Arguments dùng typed builder, không nhận raw shell fragments.
-3. Object/file/tenant authorization trước execution.
-4. Option terminator và path policy cho executable cụ thể.
+1. Fixed executable or chosen from an approved enum.
+2. Arguments built via typed builder, never accepting raw shell fragments.
+3. Object/file/tenant authorization before execution.
+4. Option terminator and path policy for the specific executable.
 5. Explicit env/cwd/privilege settings.
-6. Timeout, output cap, CPU/RAM/disk/network budget.
-7. Generic public error; không leak `stderr`/`cmd`.
-8. Test thực sự verify **argv và không có shell**.
-9. Không có fallback sang `exec(command)`.
-10. Callers không thể bypass wrapper để chạy process trực tiếp.
+6. Timeout, output cap, CPU/RAM/disk/network budgets.
+7. Generic public error; never leak `stderr`/`cmd`.
+8. Tests actually verify **argv and no shell**.
+9. No fallback to `exec(command)`.
+10. Callers cannot bypass the wrapper to spawn processes directly.
 
-**Khi tìm thấy wrapper an toàn, vẫn phải kiểm các call sites.** Một wrapper nhận `approvedPath` nhưng thực chất caller truyền raw `req.body.path` thì contract chưa được thực thi.
+**When you find a safe wrapper, you must still inspect its call sites.** If a wrapper takes `approvedPath` yet the caller actually passes raw `req.body.path`, the contract is not enforced.
 
-## 32. Static search chưa đủ: semantic scan, AST và call graph
+## 32. Static search is not enough: semantic scan, AST, and call graphs
 
-Một grep/rg pattern thường có:
+A grep/rg pattern commonly yields:
 
 - **False positives:** `db.exec`, comments, test strings, security documentation.
-- **False negatives:** import aliases, wrapper indirection, reflection, dynamic import, generated code, dependency tool invocation, command templates.
+- **False negatives:** import aliases, wrapper indirection, reflection, dynamic imports, generated code, dependency tool invocations, command templates.
 
-Các phương pháp bổ sung:
+Complementary methods:
 
-- **Language-aware AST queries** cho import/call expressions.
-- **Static taint analysis** từ request/queue/config sources tới process sinks.
-- **Interprocedural call graph** để trace wrappers.
-- **CodeQL/Semgrep/linters** với rules cho ngôn ngữ/framework phiên bản phù hợp.
-- **Dependency/SBOM review** khi thư viện gọi external tools.
-- **Targeted instrumentation** ở process runner để xem code path thực tế trong test.
-- **Manual review** đối với dynamic dispatch, scripts, CI YAML và plugin integration.
+- **Language-aware AST queries** for import/call expressions.
+- **Static taint analysis** from request/queue/config sources to process sinks.
+- **Interprocedural call graph** to trace wrappers.
+- **CodeQL/Semgrep/linters** with rules for the appropriate language/framework version.
+- **Dependency/SBOM review** when libraries invoke external tools.
+- **Targeted instrumentation** in process runners to observe actual code paths during tests.
+- **Manual review** for dynamic dispatch, scripts, CI YAML, and plugin integrations.
 
-**Không báo “đã chứng minh không có shell invocation” chỉ vì static tool không tìm thấy issue**. Báo rõ coverage, exclusions và các vùng không thể phân tích.
+**Never claim “proven free of shell invocations” simply because a static tool found no issues.** Explicitly report coverage, exclusions, and unanalyzed regions.
 
-## 33. Triage một kết quả search trước khi kết luận
+## 33. Triaging a search result before concluding
 
-Với mỗi candidate:
+For each candidate:
 
-1. **Có thật là process execution API không?** `exec` có thể là SQL engine method.
-2. **Có được gọi ở runtime đang review không?** Test-only, migration-only hay production?
-3. **Đường execution reachable từ caller nào?** Public, authenticated, admin, background?
-4. **Shell có được sử dụng không?** Xem API/options/executable.
-5. **Input có thể ảnh hưởng gì?** Program, command source, flags, path, env, stdin?
-6. **Có validation/authorization ở trước đó?** Có thể bị bypass không?
-7. **Runtime privilege và side effects là gì?** File/network/secrets.
-8. **Có tests nào xác nhận contract?** Không chỉ comment “safe”.
-9. **Đầu ra và lỗi có lộ dữ liệu?**
-10. **Khả năng sửa và mức ưu tiên?** Loại shell hay tạo typed wrapper?
+1. **Is it truly a process execution API?** `exec` might be a SQL engine method.
+2. **Is it invoked in the runtime under review?** Test-only, migration-only, or production?
+3. **Who can reach the execution path?** Public, authenticated, admin, background?
+4. **Is a shell used?** Check API/options/executable.
+5. **What can input influence?** Program, command source, flags, path, env, stdin?
+6. **Is there prior validation/authorization?** Can it be bypassed?
+7. **What are runtime privileges and side effects?** Files/network/secrets.
+8. **Are there tests confirming the contract?** Not just a “safe” comment.
+9. **Do outputs and errors leak data?**
+10. **Fixability and priority?** Remove shell or introduce typed wrapper?
 
-Ghi trạng thái **confirmed risk / bounded risk / false positive with evidence / needs investigation**, tránh binary “safe/unsafe” khi thiếu dữ liệu.
+Record status as **confirmed risk / bounded risk / false positive with evidence / needs investigation**, avoiding binary “safe/unsafe” labels when data is missing.
 
-## 34. Đọc một dòng code: ví dụ phân loại chính xác
+## 34. Reading a line of code: accurate classification examples
 
-| Ví dụ | Nhận định sơ bộ | Cần kiểm tiếp |
+| Example | Preliminary assessment | Follow-up checks |
 | --- | --- | --- |
-| `exec("date")` | Shell invocation, không có input bên ngoài ở call site | Env, runtime, need for shell |
+| `exec("date")` | Shell invocation, no external input at call site | Env, runtime, need for shell |
 | `exec("date " + input)` | Shell injection candidate | Source, reachability, side effects |
 | `execFile("/bin/date", [])` | Direct process invocation | Binary integrity, options/env |
-| `spawn("sh", ["-c", command])` | Explicit shell invocation | Source `command` |
+| `spawn("sh", ["-c", command])` | Explicit shell invocation | Source of `command` |
 | `subprocess.run(argv,shell=False)` | Direct argv call | `argv[0]`, flags, paths |
 | `ProcessBuilder("sh","-c",str)` | Shell invocation | Provenance of `str` |
 | `exec.Command("git", args...)` | Direct process invocation | Untrusted subcommands/options and repo |
-| `db.exec(sql)` | Không là OS process sink chỉ vì tên `exec` | SQLi review riêng |
-| `eval(template)` | Code/template execution, không nhất thiết shell | Injection context riêng |
+| `db.exec(sql)` | Not an OS process sink just because of `exec` | Separate SQLi review |
+| `eval(template)` | Code/template execution, not necessarily shell | Separate injection context |
 | `docker exec container tool` | Process inside container | Authorization, container privileges |
-| `npm run build` | Chạy package script; có thể mở shell | package script, lifecycle hooks, CI |
+| `npm run build` | Runs package script; may open shell | package script, lifecycle hooks, CI |
 | `Process.Start(startInfo)` | OS process creation | `FileName`, arguments, shell behavior |
 | `fork(modulePath)` | Node child process | Module path/IPC/capabilities |
-| `subprocess.run(["sh","-c",cmd])` | Shell dù `shell=False` | Source `cmd` |
+| `subprocess.run(["sh","-c",cmd])` | Shell despite `shell=False` | Source of `cmd` |
 
-**Không suy diễn mức nghiêm trọng từ tên API đơn lẻ.** Một hardcoded process call có thể được chấp nhận, nhưng nó vẫn cần inventory và owner.
+**Do not infer severity from an API name alone.** A hardcoded process call may be acceptable, yet it still needs inventory tracking and an owner.
 
-## 35. Risk assessment theo source, sink và quyền
+## 35. Risk assessment by source, sink, and privileges
 
-Một cách xếp ưu tiên có căn cứ:
+Evidence-based prioritization:
 
-| Điều kiện | Ưu tiên điều tra |
+| Condition | Investigation priority |
 | --- | --- |
-| Public untrusted input → shell command string → privileged worker | Rất cao |
-| Tenant data stored → scheduled task → `sh -c` | Cao, second-order risk |
-| Authenticated user → arbitrary executable/args API | Cao, tùy isolation/authorization |
-| Fixed argv direct process, client-provided output path | Cao nếu path có thể ghi ngoài scope |
-| Fixed executable + typed enum + scoped workspace + least privilege | Thấp hơn, nhưng cần test |
-| Test-only process command trong isolated CI không có secrets | Đánh giá theo CI permissions |
-| Generated documentation chỉ chứa từ `exec` | False positive nếu không runtime reachable |
+| Public untrusted input → shell command string → privileged worker | Very high |
+| Stored tenant data → scheduled task → `sh -c` | High, second-order risk |
+| Authenticated user → arbitrary executable/args API | High, depending on isolation/authorization |
+| Fixed argv direct process, client-provided output path | High if path can write out of scope |
+| Fixed executable + typed enum + scoped workspace + least privilege | Lower, yet still needs tests |
+| Test-only process command in isolated CI without secrets | Assess per CI permissions |
+| Generated documentation merely containing `exec` | False positive if not runtime-reachable |
 
-Đánh giá cần bao gồm:
+Assessment should include:
 
-- Trust boundary và khả năng attacker chạm tới sink.
-- Attack surface availability, privileges và exposure.
-- Command side effects: đọc/ghi file, network, service management.
-- Tenant separation và shared worker resources.
-- Existing controls: typed argv, OS ACL, file sandbox, network egress, quotas.
-- Detection/monitoring có thể phát hiện nhưng **không thay prevention**.
+- Trust boundary and attacker reachability to the sink.
+- Attack surface availability, privileges, and exposure.
+- Command side effects: file read/write, network, service management.
+- Tenant separation and shared worker resources.
+- Existing controls: typed argv, OS ACLs, file sandbox, network egress, quotas.
+- Detection/monitoring can alert, yet **does not replace prevention**.
 
-**Chỉ vì một function cần admin role để gọi không có nghĩa arbitrary shell command là chấp nhận được**. Role phải được authorize trên đúng action/resource, và runtime phải theo principle of least privilege.
+**Just because a function requires an admin role does not make arbitrary shell commands acceptable.** The role must be authorized for the specific action/resource, and the runtime must follow the principle of least privilege.
 
-## 36. Safe refactor: chuyển shell string sang typed argv
+## 36. Safe refactoring: moving from shell string to typed argv
 
-Mã cũ:
+Old code:
 
 ```javascript
 import { exec } from "node:child_process";
@@ -983,7 +983,7 @@ function inspectUpload(rawPath) {
 }
 ```
 
-Hướng thay đổi (để review kiến trúc, không phải copy-run mọi môi trường):
+Target direction (for architectural review, not copy-paste across all environments):
 
 ```javascript
 import { execFile } from "node:child_process";
@@ -1004,11 +1004,11 @@ function inspectAuthorizedUpload(approvedAbsolutePath) {
       },
       (error, stdout) => {
         if (error) {
-          // Đừng trả exception chứa cmd/stderr cho client.
+          // Do not return exceptions containing cmd/stderr to client.
           reject(new Error("INSPECTION_FAILED"));
           return;
         }
-        // Parse theo output protocol; không forward raw stdout.
+        // Parse per output protocol; do not forward raw stdout.
         resolve(stdout);
       }
     );
@@ -1016,45 +1016,45 @@ function inspectAuthorizedUpload(approvedAbsolutePath) {
 }
 ```
 
-**Chưa đủ nếu `approvedAbsolutePath` chỉ là tên đẹp:** caller vẫn phải authorize file ID/tenant, tránh symlink/path races và đảm bảo executable hỗ trợ `--`. `stdout` chưa được parse/validate trong ví dụ: caller phải chuyển thành typed result (ví dụ MIME enum) trước khi công bố. Nên tách một parser và test nó.
+**Insufficient if `approvedAbsolutePath` is just a reassuring name:** the caller must still authorize file ID/tenant, prevent symlink/path races, and confirm the executable supports `--`. `stdout` is not parsed/validated in the example: the caller must convert it into a typed result (e.g., MIME enum) before publishing. Extract and test a dedicated parser.
 
-**Điểm review lớn:** loại bỏ việc dữ liệu user trở thành shell grammar, sau đó tiếp tục giới hạn option semantics, file scope, output và quyền.
+**Key review point:** eliminate user data becoming shell grammar, then continue restricting option semantics, file scope, output, and privileges.
 
-## 37. Những anti-pattern khi “vá nhanh” shell injection
+## 37. Anti-patterns when “quick-patching” shell injection
 
-- Dùng `value.replace(";", "")` rồi tiếp tục `exec("tool " + value)`.
-- HTML-escape hoặc URL-encode một argument rồi tin là shell-safe.
-- Gọi `sh -c` với một chuỗi mà mọi ký tự đặc biệt đã bị regex blacklist.
-- Đổi `exec` thành `spawn(...,{shell:true})` và tuyên bố đã dùng argv.
-- Dùng `escapeShellArg` mà không hiểu dialect/argument semantics, rồi vẫn cho user chọn option/subcommand.
-- Chấp nhận `../`/absolute path sau normalization chỉ vì không có dấu `;`.
-- Đưa secrets vào command line rồi log raw exception.
-- Coi container/sandbox là đủ dù worker chạy privileged.
-- Bỏ timeout/stream caps vì công cụ chạy nhanh trên sample nhỏ.
-- Kết luận “không có shell injection” nên bỏ kiểm tenant/object authorization.
+- Using `value.replace(";", "")` and continuing with `exec("tool " + value)`.
+- HTML-escaping or URL-encoding an argument and trusting it to be shell-safe.
+- Calling `sh -c` with a string whose special characters were regex-blacklisted.
+- Changing `exec` to `spawn(...,{shell:true})` and claiming argv is used.
+- Using `escapeShellArg` without understanding dialect/argument semantics, while still letting users choose options/subcommands.
+- Accepting `../`/absolute paths after normalization just because `;` is absent.
+- Passing secrets on the command line and then logging raw exceptions.
+- Treating a container/sandbox as sufficient while the worker runs privileged.
+- Skipping timeouts/stream caps because the tool runs fast on small samples.
+- Concluding “no shell injection” and therefore skipping tenant/object authorization checks.
 
-**Ưu tiên xóa shell interpreter khỏi đường dữ liệu nếu không cần**, không chỉ cố cải thiện quoting trên một chuỗi command phức tạp.
+**Prefer removing the shell interpreter from the data path when unnecessary**, rather than trying to polish quoting on a complex command string.
 
-## 38. Không phải lúc nào cũng bỏ được shell
+## 38. You cannot always remove the shell
 
-Có các trường hợp nghiệp vụ thực sự cần chạy shell scripts: build runner, automation agent hoặc deployment system. Khi đó cần **capability model rõ ràng**:
+Some business cases genuinely require running shell scripts: build runners, automation agents, or deployment systems. Those require an **explicit capability model**:
 
-1. Chỉ principal được cấp quyền mới có thể chạy action.
-2. Không nhận command string từ public input nếu feature không phải remote execution.
-3. Nếu thực sự cho arbitrary commands, dùng **isolated execution environment** có UID, namespaces/sandbox, filesystem mounts, network policy và time/resource caps.
-4. Không truyền production secrets không cần thiết.
-5. Có allowlist commands/jobs hoặc DSL thay vì full shell khi feasible.
-6. Không ghép untrusted values vào script source.
-7. Tách code/script được phê duyệt khỏi data inputs.
-8. Ghi audit ai chạy, action nào, kết quả và correlation ID với retention/access controls.
-9. Cấm cross-tenant runtime reuse nguy hiểm.
-10. Thiết kế cancellation, kill process tree và artifact cleanup.
+1. Only authorized principals may invoke the action.
+2. Do not accept command strings from public input if the feature is not remote execution.
+3. If arbitrary commands are truly permitted, use an **isolated execution environment** with UID, namespaces/sandbox, filesystem mounts, network policy, and time/resource caps.
+4. Do not pass unnecessary production secrets.
+5. Maintain an allowlist of commands/jobs or a DSL instead of full shell when feasible.
+6. Do not concatenate untrusted values into script source.
+7. Separate approved code/scripts from data inputs.
+8. Audit who ran what action, result, and correlation ID with retention/access controls.
+9. Prohibit dangerous cross-tenant runtime reuse.
+10. Design cancellation, process-tree termination, and artifact cleanup.
 
-Một developer tool nội bộ có thể được phép chạy scripts như feature có chủ đích, nhưng nó không nên vô tình được public API thừa hưởng quyền đó.
+An internal developer tool may intentionally run scripts as a feature, but public APIs must never inherit that capability accidentally.
 
-## 39. Thực thi script đã được phê duyệt vẫn cần input contract
+## 39. Running approved scripts still requires an input contract
 
-Ví dụ API chỉ cho chạy job cụ thể:
+Example API allowing only specific jobs:
 
 ```typescript
 type ApprovedJob =
@@ -1077,27 +1077,27 @@ function toWorkerCommand(job: ApprovedJob) {
 }
 ```
 
-**Chỉ là ví dụ typed mapping.** Trước khi chạy cần:
+**Typed mapping example only.** Before execution, ensure:
 
-- Authorize `documentId/imageId` trên tenant và action.
-- Validate `width` là integer trong range phù hợp.
-- Không để `documentId` trở thành option/path qua các parser khác.
-- Worker phải resolve ID tới server-owned scoped artifact.
-- Tool path được pin và không writable bởi untrusted users.
-- Job timeout, cancellation, resource limits và output policy.
+- Authorize `documentId/imageId` per tenant and action.
+- Validate `width` as an integer within an appropriate range.
+- Prevent `documentId` from becoming an option/path in downstream parsers.
+- The worker resolves the ID to a server-owned scoped artifact.
+- Tool path is pinned and not writable by untrusted users.
+- Job timeout, cancellation, resource limits, and output policy.
 
-Đây là cách **thu hẹp quyền năng**: thay một general shell runner bằng hai actions nghiệp vụ rõ ràng.
+This is **capability narrowing**: replacing a general shell runner with two explicit business actions.
 
-## 40. Code review finding: mẫu ghi bằng chứng cụ thể
+## 40. Code review finding: concrete evidence template
 
-Một finding chất lượng nên ghi:
+A quality finding should record:
 
 ```text
 Finding ID: CR-OS-001
 Category: Potential OS command injection
 
 Source:
-  HTTP request.body.filename, chưa xác minh tenant ownership
+  HTTP request.body.filename, tenant ownership unverified
 
 Propagation:
   controller -> conversionService -> queue payload
@@ -1107,10 +1107,10 @@ Sink:
   Node child_process.exec(commandText)
 
 Evidence:
-  raw filename được nối vào command string trước shell parse
+  raw filename concatenated into command string before shell parse
 
 Execution context:
-  worker dùng shared service identity, có access tới file workspace
+  worker uses shared service identity with access to file workspace
 
 Possible impact:
   command syntax change; file/network side effects;
@@ -1131,13 +1131,13 @@ Validation plan:
   ensure no unsafe fallback
 ```
 
-**Không cần đưa payload có khả năng gây hại hoặc secrets thật vào PR comment** để chứng minh risk. Đường dataflow và call site là bằng chứng kỹ thuật có ích hơn.
+**Do not put potentially harmful payloads or real secrets in PR comments** to prove risk. Dataflow paths and call sites are more useful technical evidence.
 
-Nếu call site chưa xác minh được source/reachability, ghi **“needs investigation”** cùng lý do, không đánh dấu “confirmed exploitable” chỉ dựa vào tên hàm.
+If you cannot confirm source/reachability at a call site, mark **“needs investigation”** with the reason rather than marking “confirmed exploitable” based solely on a function name.
 
-## 41. Unit test: assert execution contract, không chỉ output
+## 41. Unit test: assert execution contract, not just output
 
-Một hàm build command thuần giúp kiểm **program + argv + options** mà không thực sự tạo process:
+A pure command-builder function makes it easy to check **program + argv + options** without actually spawning a process:
 
 ```javascript
 function createFileInspectSpec(approvedPath) {
@@ -1160,7 +1160,7 @@ function createFileInspectSpec(approvedPath) {
 }
 ```
 
-**Giới hạn ví dụ:** `startsWith("/srv/jobs/")` chỉ là **format guard**, **không đủ** chống symlink traversal, race hoặc xác minh quyền trên filesystem. Production phải dùng server-owned artifact IDs, OS permissions và path/ownership policy.
+**Example limitation:** `startsWith("/srv/jobs/")` is only a **format guard**, **insufficient** against symlink traversal, races, or filesystem permission verification. Production must use server-owned artifact IDs, OS permissions, and path/ownership policies.
 
 Unit test:
 
@@ -1188,11 +1188,11 @@ test("unexpected path does not build a command", () => {
 });
 ```
 
-Unit test chứng minh **shape của command spec**, không chứng minh authorization, OS behavior hay một alternate code path không gọi `exec`. Cần thêm integration/authorization tests.
+Unit tests prove the **shape of the command spec**, not authorization, OS behavior, or that an alternate code path does not call `exec`. Additional integration/authorization tests are needed.
 
-## 42. Python mock test: bắt hồi quy từ argv sang shell
+## 42. Python mock test: catching regressions from argv to shell
 
-Helper dùng dependency injection:
+Helper using dependency injection:
 
 ```python
 import subprocess
@@ -1213,7 +1213,7 @@ def inspect_file(approved_path: str, run=subprocess.run):
     return result.stdout
 ```
 
-Mock test, **không tạo OS process**:
+Mock test, **spawning no OS process**:
 
 ```python
 import subprocess
@@ -1242,11 +1242,11 @@ def test_argv_is_not_shell_command():
     assert kwargs["stderr"] is subprocess.DEVNULL
 ```
 
-Chỉ kiểm **executable cố định, argv array, shell disabled và runtime options**. Helper chưa làm file authorization, stdout size cap hoặc DTO parsing; các bước đó thuộc domain/adapter production. Một PR đổi `shell=False` sang `shell=True` phải làm test thất bại.
+This only checks **fixed executable, argv array, shell disabled, and runtime options**. The helper does not yet perform file authorization, stdout size caps, or DTO parsing; those steps belong in the domain/production adapter. Any PR switching `shell=False` to `shell=True` must fail this test.
 
-## 43. Integration test với fake executable
+## 43. Integration testing with a fake executable
 
-Unit test có thể PASS dù wrapper production đi qua nhánh khác. Một integration test nên dùng **fake CLI do test sở hữu**, có output và exit code xác định:
+Unit tests can pass even if the production wrapper takes another branch. An integration test should use a **test-owned fake CLI** with deterministic output and exit code:
 
 ```text
 Authorized API request
@@ -1259,86 +1259,86 @@ Authorized API request
   -> assert public DTO, audit, cleanup
 ```
 
-Điều cần assert:
+What to assert:
 
-1. Chương trình được tạo đúng số lần quy định.
-2. Không xuất hiện shell layer ngoài ý muốn.
-3. Các values có spaces/quotes vẫn là **một argv item** khi contract cần.
-4. Không có extra options từ input.
-5. Không có executable path do client chọn.
-6. Runtime env không chứa production secrets.
-7. Working directory đúng workspace và file ownership.
-8. Deadline, output caps, cancellation và cleanup hoạt động.
-9. Unauthorized request không spawn process.
-10. Tenant A không đọc/ghi artifact thuộc B.
+1. The program is spawned the exact expected number of times.
+2. No unintended shell layer appears.
+3. Values with spaces/quotes remain **a single argv item** when required by the contract.
+4. No extra options originate from input.
+5. No client-chosen executable path is used.
+6. Runtime env contains no production secrets.
+7. Working directory matches workspace and file ownership.
+8. Deadlines, output caps, cancellation, and cleanup work.
+9. Unauthorized requests spawn no process.
+10. Tenant A cannot read/write artifacts belonging to B.
 
-**Không dùng shell để dựng fake tool nếu mục tiêu test là bảo đảm no-shell execution**. Dùng một test executable nhỏ phù hợp target OS, hoặc mock process creation ở adapter cộng với integration tests nền tảng.
+**Do not use a shell to build the fake tool if the test goal is ensuring no-shell execution.** Use a small test executable matching the target OS, or mock process creation at the adapter alongside platform integration tests.
 
-## 44. Ma trận kiểm thử shell/process boundaries
+## 44. Shell/process boundary test matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| S01 | Hành động hợp lệ | Approved program và argv |
-| S02 | Invalid input type | Reject trước process creation |
-| S03 | Empty argument | Theo business contract |
-| S04 | Spaces/newline trong data | Không thành shell grammar |
-| S05 | Quote characters | Không đổi argv splitting |
-| S06 | Semicolon/pipe-looking text | Không thành shell operators |
-| S07 | Command-substitution-looking data | Không thành command source |
-| S08 | Argument bắt đầu dấu trừ | Không biến thành option trái phép |
-| S09 | User tự chọn program path | Reject ngoài allowlist |
-| S10 | User chọn subcommand | Map enum hoặc reject |
-| S11 | Arbitrary env keys | Không merge raw env |
-| S12 | CWD ngoài workspace | Reject |
-| S13 | Path traversal | Không mở path ngoài scope |
-| S14 | Symlink tới file ngoài | Filesystem ownership/race controls |
-| S15 | Output path overwrite | Không ghi file ngoài quyền |
-| S16 | User A yêu cầu file B | Không tạo process |
-| S17 | Stored queue payload | Worker vẫn validate/authorize |
-| S18 | CI branch từ PR | Không inject shell source |
-| S19 | Make variable từ CI | Không arbitrary command |
-| S20 | Container shell wrapper | Inventory và review |
-| S21 | npm lifecycle hook | Quyền/inputs đúng policy |
-| S22 | Windows batch/PowerShell | Platform semantics được test |
-| S23 | `shell:true` sau refactor | Security test fail |
-| S24 | Retry fallback qua `exec` | Không xảy ra |
+| S01 | Valid action | Approved program and argv |
+| S02 | Invalid input type | Reject before process creation |
+| S03 | Empty argument | Per business contract |
+| S04 | Spaces/newlines in data | Does not become shell grammar |
+| S05 | Quote characters | Does not alter argv splitting |
+| S06 | Semicolon/pipe-looking text | Does not become shell operators |
+| S07 | Command-substitution-looking data | Does not become command source |
+| S08 | Argument starting with hyphen | Does not become unauthorized option |
+| S09 | User chooses program path | Reject outside allowlist |
+| S10 | User chooses subcommand | Map enum or reject |
+| S11 | Arbitrary env keys | Do not merge raw env |
+| S12 | CWD outside workspace | Reject |
+| S13 | Path traversal | Does not open paths out of scope |
+| S14 | Symlink to external file | Filesystem ownership/race controls |
+| S15 | Output path overwrite | Does not write files out of scope |
+| S16 | User A requests file B | No process spawned |
+| S17 | Stored queue payload | Worker still validates/authorizes |
+| S18 | CI branch from PR | Does not inject shell source |
+| S19 | Make variable from CI | No arbitrary command |
+| S20 | Container shell wrapper | Inventoried and reviewed |
+| S21 | npm lifecycle hook | Privileges/inputs match policy |
+| S22 | Windows batch/PowerShell | Platform semantics tested |
+| S23 | `shell:true` after refactor | Security test fails |
+| S24 | Retry fallback via `exec` | Does not occur |
 | S25 | Unknown executable | Safe error, no raw details |
-| S26 | Large stdout/stderr | Buffer cap và no leak |
+| S26 | Large stdout/stderr | Buffer cap and no leak |
 | S27 | Timeout | Termination/cleanup |
-| S28 | Client cancellation | Worker cancel theo policy |
-| S29 | Tool ghi temporary file | Scoped storage/cleanup |
-| S30 | Tool nhận URL | Destination/SSRF policy |
-| S31 | Writable binary path | Integrity/OS permission |
-| S32 | Unsafe `PATH` | Không binary hijack |
-| S33 | Output giống HTML | Render như text |
-| S34 | Output giống prompt instruction | Không nâng thành instruction |
-| S35 | Errors có `cmd`/`stderr` | Không public |
-| S36 | Log collector | Không thu secrets ngoài policy |
-| S37 | Untrusted CI job | Không có prod secrets |
-| S38 | Admin dùng normal feature | Action/resource authorization |
+| S28 | Client cancellation | Worker cancels per policy |
+| S29 | Tool writes temporary file | Scoped storage/cleanup |
+| S30 | Tool accepts URL | Destination/SSRF policy |
+| S31 | Writable binary path | Integrity/OS permissions |
+| S32 | Unsafe `PATH` | No binary hijacking |
+| S33 | HTML-like output | Rendered as text |
+| S34 | Prompt-instruction-like output | Not promoted to instruction |
+| S35 | Errors containing `cmd`/`stderr` | Not made public |
+| S36 | Log collector | Does not collect secrets out of policy |
+| S37 | Untrusted CI job | No prod secrets available |
+| S38 | Admin using normal feature | Action/resource authorization |
 | S39 | Child spawns descendants | Process-tree limits |
-| S40 | Process output → parser thứ hai | Contextual defense |
-| S41 | Dynamic import/helper alias | Sink có trong inventory |
+| S40 | Process output → second parser | Contextual defense |
+| S41 | Dynamic import/helper alias | Sink included in inventory |
 | S42 | Dependency upgrade | Regression test |
-| S43 | Queue retry sau revoke | Không chạy ngoài scope |
-| S44 | Unicode/path normalization | Đúng OS/locale semantics |
-| S45 | Concurrent tenants | Không vượt shared resource budget |
-| S46 | Script runtime bị sửa | Script integrity policy |
-| S47 | Tool nhận stdin protocol | Data không thành script |
-| S48 | Role thiếu quyền | Không retry elevated |
-| S49 | Endpoint có nhiều sinks | Test mọi branches |
-| S50 | Feature flag bật shell path | Covered by review/tests |
+| S43 | Queue retry after revocation | Does not run out of scope |
+| S44 | Unicode/path normalization | Matches OS/locale semantics |
+| S45 | Concurrent tenants | Does not exceed shared resource budget |
+| S46 | Modified runtime script | Script integrity policy |
+| S47 | Tool accepts stdin protocol | Data does not become script |
+| S48 | Underprivileged role | No elevated retry |
+| S49 | Endpoint with multiple sinks | All branches tested |
+| S50 | Feature flag enabling shell path | Covered by review/tests |
 
-Không dùng bảng này để chạy commands phá hoại lên hệ thống thật. **Fake executable và synthetic fixtures** đủ để đánh giá data/argv separation cùng giới hạn process trong test có quyền.
+Do not use this table to run destructive commands on real systems. **Fake executables and synthetic fixtures** are sufficient to evaluate data/argv separation and process bounds in authorized test environments.
 
-## 45. Case study: ứng dụng chuyển tài liệu SaaS đa tenant
+## 45. Case study: multi-tenant SaaS document conversion app
 
-Một SaaS cho người dùng upload tài liệu và chuyển thành PDF. API tạo queue job, worker chạy công cụ chuyển đổi.
+A SaaS lets users upload documents and convert them to PDF. The API creates a queue job, and a worker invokes the conversion tool.
 
-### 45.1. Phiên bản có rủi ro
+### 45.1. Risky version
 
 ```javascript
-// KHÔNG AN TOÀN:
+// UNSAFE:
 const cmd =
   "/opt/bin/convert-doc " + job.sourcePath +
   " --format " + job.format +
@@ -1347,20 +1347,20 @@ const cmd =
 await execAsync(cmd);
 ```
 
-Những vấn đề độc lập:
+Independent issues:
 
-1. `execAsync` thực thi **shell command string**.
-2. File path có thể không thuộc tenant của caller.
-3. `format` có thể thành option/command syntax.
-4. `destination` có thể làm overwrite tệp ngoài scope.
-5. Worker có thể chạy với credentials quá rộng.
-6. Không có giới hạn timeout/output/CPU/disk.
-7. Raw stderr/errors có thể vào job status hoặc logs.
-8. Queue payload có thể đến từ nhiều entrypoints không cùng validation contract.
+1. `execAsync` executes a **shell command string**.
+2. File path may not belong to the caller's tenant.
+3. `format` can become option/command syntax.
+4. `destination` can overwrite files out of scope.
+5. Worker may run with overly broad credentials.
+6. No timeout/output/CPU/disk limits.
+7. Raw stderr/errors can reach job status or logs.
+8. Queue payloads may come from multiple entrypoints with inconsistent validation contracts.
 
-**Lỗi dễ bị bỏ sót** nếu reviewer chỉ search trong controller: `child_process` import nằm ở shared conversion library.
+**Easily missed bug** if the reviewer only searches inside controllers: the `child_process` import sits in a shared conversion library.
 
-### 45.2. Cách review
+### 45.2. How to review
 
 ```text
 1. Inventory API + scripts + wrappers.
@@ -1373,7 +1373,7 @@ Những vấn đề độc lập:
 8. Build negative tests and agree remediation.
 ```
 
-### 45.3. Thiết kế đích
+### 45.3. Target design
 
 ```text
 Authenticate and authorize tenant/document/action
@@ -1388,7 +1388,7 @@ Authenticate and authorize tenant/document/action
   -> safe public status/error code
 ```
 
-Một skeleton:
+A skeleton:
 
 ```javascript
 import { execFile } from "node:child_process";
@@ -1424,137 +1424,137 @@ function runConversion(approvedInput, approvedOutput, format) {
 }
 ```
 
-Đây là **skeleton**: các biến `approvedInput/approvedOutput` phải đến từ trusted artifact service và filesystem authorization; flags/argument boundaries tùy executable. Timeout không nhất thiết dừng toàn bộ descendants; production cần OS-specific resource supervision.
+This is a **skeleton**: `approvedInput/approvedOutput` must come from a trusted artifact service and filesystem authorization; flag/argument boundaries depend on the executable. A timeout does not necessarily terminate all descendants; production needs OS-specific resource supervision.
 
 ### 45.4. Acceptance criteria
 
-- User A không chuyển dữ liệu tenant B.
-- No-shell contract được xác minh ở process adapter.
-- Không có raw options/executable/paths từ client.
-- Worker không chạy root/admin khi không cần.
-- Paths và artifacts scoped, không overwrite ngoài quyền.
-- stdout/stderr/exception không lộ qua API.
-- Process có quota/timeout/cancellation.
-- Fake CLI test xác minh argv/env/cwd.
-- Retry/fallback không dùng shell thiếu kiểm soát.
-- Dependency/runtime upgrades chạy lại regression suite.
+- User A cannot convert tenant B's data.
+- No-shell contract is verified at the process adapter.
+- No raw options/executables/paths from the client.
+- Worker does not run as root/admin when unnecessary.
+- Paths and artifacts are scoped, preventing out-of-scope overwrites.
+- stdout/stderr/exceptions are not leaked through the API.
+- Processes have quotas/timeouts/cancellation.
+- Fake CLI tests verify argv/env/cwd.
+- Retries/fallbacks do not invoke an uncontrolled shell.
+- Dependency/runtime upgrades re-run the regression suite.
 
-## 46. Second-order injection: dữ liệu đã lưu vẫn có thể đến shell
+## 46. Second-order injection: stored data can still reach a shell
 
-Một chuỗi được lưu trong database, queue hoặc file cấu hình không trở thành trusted chỉ vì đã được serialize:
+A string stored in a database, queue, or config file does not become trusted just because it was serialized:
 
 ```text
-User nhập filename/report title
+User enters filename/report title
   -> database stores data
-  -> scheduled export đọc field
-  -> script generator ghép field vào command
-  -> shell chạy trong worker quyền cao
+  -> scheduled export reads field
+  -> script generator concatenates field into command
+  -> shell runs in high-privilege worker
 ```
 
-Điểm reviewer cần theo dấu:
+What reviewers must trace:
 
-- Ai được phép tạo/sửa dữ liệu gốc?
-- Những jobs nào tiêu thụ dữ liệu đó?
-- Input validation ban đầu có đúng với **command context về sau** không?
-- Worker có revalidate/re-authorize theo policy hiện tại không?
-- Data có bị decode/normalize trước khi nối vào shell không?
-- Có đường fallback biến typed data thành raw command text không?
-- Job logs/artifacts có chứa command output nhạy cảm không?
+- Who is allowed to create/edit the original data?
+- Which jobs consume that data?
+- Does initial input validation match the **later command context**?
+- Does the worker revalidate/re-authorize under current policy?
+- Is data decoded/normalized before being concatenated into a shell?
+- Is there a fallback path turning typed data into raw command text?
+- Do job logs/artifacts contain sensitive command output?
 
-**Database storage/JSON serialization không phải sanitization**. Một script template, cron job hay ETL worker đọc dữ liệu cũ vẫn cần giữ đúng ranh giới data-versus-syntax.
+**Database storage/JSON serialization is not sanitization.** A script template, cron job, or ETL worker reading legacy data must still enforce the data-versus-syntax boundary.
 
-## 47. Dependencies và SDKs có thể gọi process ở tầng ẩn
+## 47. Dependencies and SDKs may invoke processes under the hood
 
-Một số thư viện xử lý ảnh, video, PDF, archive, Git/VCS, antivirus, OCR, test tooling hoặc code generation có thể dùng CLI tool bên ngoài.
+Libraries for image, video, PDF, archive, Git/VCS, antivirus, OCR, test tooling, or code generation may call external CLI tools.
 
-Các câu hỏi cần trả lời trước khi tin dependency:
+Questions to answer before trusting a dependency:
 
-1. Package/version cụ thể có gọi executable nào không?
-2. Có shell wrapper hay dùng argv trực tiếp?
-3. User data có trở thành command string, URL, input/output path hay flags không?
-4. Có giới hạn stdout/stderr, timeout, memory, process count không?
-5. Có hỗ trợ worker sandbox/isolated temp directory không?
-6. Error/callback có chứa raw tool output hoặc command line không?
-7. Có OS-specific fallback sang shell hoặc batch scripts không?
-8. Package hooks/install scripts có chạy trong CI với secrets không?
-9. Có security advisories và fixes liên quan không?
-10. Có thể thay bằng library/API không cần external process không?
+1. Does the specific package/version invoke any executable?
+2. Does it use a shell wrapper or direct argv?
+3. Can user data become a command string, URL, input/output path, or flags?
+4. Are stdout/stderr, timeout, memory, and process count bounded?
+5. Does it support worker sandboxes/isolated temp directories?
+6. Do errors/callbacks contain raw tool output or command lines?
+7. Are there OS-specific fallbacks to a shell or batch scripts?
+8. Do package hooks/install scripts run in CI with secrets?
+9. Are there relevant security advisories and fixes?
+10. Can it be replaced by a library/API requiring no external process?
 
-**Không gán lỗ hổng cho dependency chỉ từ tên thư viện.** Nếu source/behavior chưa được xác minh, ghi rõ **verification gap**, owner và kế hoạch kiểm tra ở adapter/test môi trường có quyền.
+**Do not assign vulnerabilities to a dependency solely from its library name.** If source/behavior is unverified, record a **verification gap**, owner, and test plan in an authorized adapter/test environment.
 
-## 48. Những ngộ nhận phổ biến
+## 48. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Tìm `exec(` là đủ” | Còn spawn, wrappers, aliases, scripts, CI, dependencies |
-| “`shell:false` là an toàn tuyệt đối” | Vẫn có option/path/executable/env/capability risks |
-| “Java `Runtime.exec(String)` chính là `sh -c`” | Semantics của Java API khác explicit shell |
-| “Go `exec.Command` luôn gọi shell” | Không tự gọi shell trừ khi executable là shell |
-| “Có dấu `;` là chắc chắn khai thác thành công” | Cần xác minh source, shell parsing và reachability |
-| “Không có ký tự lạ thì hết command injection” | Argument/path/privilege abuse còn tồn tại |
-| “HTML escape là đủ cho shell” | Encoding theo ngữ cảnh khác nhau |
-| “Chỉ có shell quoting mới sửa được lỗi” | Direct argv/typed API thường giảm rủi ro hơn |
-| “Dùng `--` là an toàn với mọi tool” | Phụ thuộc CLI parser và vị trí của option terminator |
-| “Absolute executable path là đủ” | Cần binary integrity, permissions và runtime restrictions |
-| “Path normalized nghĩa có quyền truy cập” | Canonicalization không thay authorization |
-| “CI là nội bộ nên không có untrusted data” | Branch, PR, commit, imported files có thể không tin cậy |
-| “Docker/Kubernetes đều chạy string qua shell” | Tùy shell/exec form và explicit interpreter |
-| “Trong container thì không có side effects nguy hiểm” | Mounts, secrets, egress và privileges quyết định |
-| “Parameterized SQL làm cả shell invocation an toàn” | Mỗi interpreter/sink có grammar riêng |
-| “Không log output thì command không có tác động” | Process có file/network/mutation side effects |
-| “Admin dùng app nên có quyền chạy arbitrary commands” | Action/resource authorization vẫn cần |
-| “Chỉ test controller là đủ” | Shared worker/retry/scheduled task còn sinks |
-| “Static scanner không báo nên code không gọi shell” | Scanner có coverage/alias/dynamic limitations |
-| “Dependency không import trong controller thì vô hại” | Internal SDK/tool có thể tạo process |
-| “Đổi `exec` sang `spawn` là đã sửa” | `spawn(...,{shell:true})` vẫn dùng shell |
-| “DB records luôn là trusted values” | Second-order command injection vẫn tồn tại |
+| “Searching for `exec(` is enough” | There are also spawn, wrappers, aliases, scripts, CI, dependencies |
+| “`shell:false` is completely safe” | Option/path/executable/env/capability risks still exist |
+| “Java `Runtime.exec(String)` is literally `sh -c`” | Java API semantics differ from an explicit shell |
+| “Go `exec.Command` always invokes a shell” | Does not invoke a shell unless the executable is a shell |
+| “A `;` character proves successful exploitation” | Must verify source, shell parsing, and reachability |
+| “No weird characters means no command injection” | Argument/path/privilege abuse still exists |
+| “HTML escape is enough for shell” | Context-specific encodings differ |
+| “Only shell quoting can fix the bug” | Direct argv/typed APIs usually reduce risk more effectively |
+| “Using `--` is safe for every tool” | Depends on the CLI parser and position of the option terminator |
+| “An absolute executable path is enough” | Binary integrity, permissions, and runtime restrictions are needed |
+| “Normalized path means authorized access” | Canonicalization does not replace authorization |
+| “CI is internal so there is no untrusted data” | Branches, PRs, commits, imported files can be untrusted |
+| “Docker/Kubernetes always run strings through a shell” | Depends on shell/exec form and explicit interpreters |
+| “Inside a container there are no dangerous side effects” | Mounts, secrets, egress, and privileges decide |
+| “Parameterized SQL makes shell invocations safe too” | Each interpreter/sink has its own grammar |
+| “Not logging output means the command has no impact” | Processes have file/network/mutation side effects |
+| “Admins use the app so they can run arbitrary commands” | Action/resource authorization is still required |
+| “Testing the controller alone is enough” | Shared workers/retries/scheduled tasks also hold sinks |
+| “Static scanner found nothing so code never invokes shell” | Scanners have coverage/alias/dynamic limitations |
+| “Dependency not imported in controller is harmless” | Internal SDKs/tools can spawn processes |
+| “Changing `exec` to `spawn` fixes it” | `spawn(...,{shell:true})` still invokes a shell |
+| “DB records are always trusted values” | Second-order command injection still exists |
 
-## 49. Checklist tổng hợp “Find shell invocation”
+## 49. Comprehensive “Find shell invocation” checklist
 
-1. Đã xác định repo/scope/commit range/runtime platforms và entrypoints chưa?
-2. Đã tìm imports/calls tới process APIs theo mọi ngôn ngữ trong scope chưa?
-3. Đã tìm `sh -c`, `bash -lc`, `cmd /c` và PowerShell execution flags chưa?
-4. Đã inspect Node `exec/execFile/spawn/fork`, Python `subprocess/os.system`, Java `ProcessBuilder/Runtime.exec`, Go `os/exec` chưa?
-5. Đã xem PHP/Ruby/.NET nếu hiện diện trong codebase chưa?
-6. Đã trace helpers, aliases, wrappers và call graph tới sink chưa?
-7. Đã rà scripts, Makefile, package scripts, Dockerfiles, entrypoints và CI jobs chưa?
-8. Đã đánh giá dependencies có thể tạo process nội bộ chưa?
-9. Đã phân biệt production, migration, CI-only, test fixture bằng evidence chưa?
-10. Đã trace source HTTP/queue/DB/file/config/env tới executable và argv chưa?
-11. Shell parser có được gọi trực tiếp/qua `shell:true` không?
-12. Có dữ liệu không tin cậy được nối vào command source không?
-13. Executable path có server-owned registry, integrity và OS permissions không?
-14. CLI arguments có fixed flags, typed values và option policy không?
-15. `--` có được dùng khi được tool hỗ trợ, đúng vị trí không?
-16. Caller có quyền lựa chọn subcommand/program ngoài contract không?
-17. `cwd`, `PATH`, env và runtime load paths được hạn chế không?
-18. Input/output files có object authorization, path safety và race controls không?
-19. Network destinations có SSRF protections và egress restrictions không?
-20. Process identity có least privilege, filesystem mounts và secrets tối thiểu không?
-21. Có stdout/stderr/exception bị gửi HTTP/log/APM không?
-22. Output artifacts/download APIs có tenant/field permissions không?
-23. Có timeout, CPU/RAM/disk/output/concurrency budgets không?
-24. Có cancellation và descendants cleanup đúng target OS không?
-25. Retry/fallback có thể đổi từ argv sang shell không?
-26. Có reflection/dynamic plugin/executable config chưa kiểm chứng không?
-27. CI có đưa PR/branch/commit text trực tiếp vào shell source không?
-28. Untrusted CI jobs có bị tách khỏi production secrets không?
-29. Có unit tests assert program, argv và shell option không?
-30. Có integration tests với fake CLI và target OS không?
-31. Có negative tests cho option-looking data, path và cross-tenant files không?
-32. Authorization denial có chứng minh **không tạo process** không?
-33. Timeout/output/error paths có test no-leak và cleanup không?
-34. Dependency/OS/runtime upgrades có chạy regression tests không?
-35. Findings có evidence source → propagation → sink → privilege → impact không?
-36. False positives/gaps chưa đủ dữ liệu có được ghi riêng không?
-37. Nếu output chuyển tiếp vào HTML/SQL/CSV/LLM, có review sink thứ hai không?
-38. Có logging/privacy policy và retention phù hợp không?
-39. Có owner được chỉ định cho mọi command runner và accepted risk không?
-40. Báo cáo có nói đúng **phạm vi đã xác minh**, không tuyệt đối hóa “đã quét mọi thứ” không?
+1. Have you identified repo/scope/commit range/runtime platforms and entrypoints?
+2. Have you searched imports/calls to process APIs across all in-scope languages?
+3. Have you searched for `sh -c`, `bash -lc`, `cmd /c`, and PowerShell execution flags?
+4. Have you inspected Node `exec/execFile/spawn/fork`, Python `subprocess/os.system`, Java `ProcessBuilder/Runtime.exec`, Go `os/exec`?
+5. Have you checked PHP/Ruby/.NET if present in the codebase?
+6. Have you traced helpers, aliases, wrappers, and call graphs to sinks?
+7. Have you scanned scripts, Makefiles, package scripts, Dockerfiles, entrypoints, and CI jobs?
+8. Have you assessed dependencies that may spawn internal processes?
+9. Have you distinguished production, migration, CI-only, and test fixtures with evidence?
+10. Have you traced HTTP/queue/DB/file/config/env sources to executables and argv?
+11. Is a shell parser invoked directly or via `shell:true`?
+12. Is untrusted data concatenated into command source?
+13. Does the executable path have a server-owned registry, integrity, and OS permissions?
+14. Do CLI arguments have fixed flags, typed values, and an option policy?
+15. Is `--` used where supported by the tool, in the right position?
+16. Can callers choose subcommands/programs outside the contract?
+17. Are `cwd`, `PATH`, env, and runtime load paths restricted?
+18. Do input/output files have object authorization, path safety, and race controls?
+19. Do network destinations have SSRF protections and egress restrictions?
+20. Does the process identity have least privilege, minimal filesystem mounts, and minimal secrets?
+21. Are stdout/stderr/exceptions sent to HTTP/logs/APM?
+22. Do output artifacts/download APIs enforce tenant/field permissions?
+23. Are there timeout, CPU/RAM/disk/output/concurrency budgets?
+24. Do cancellation and descendant cleanup match the target OS?
+25. Can retries/fallbacks switch from argv to a shell?
+26. Are there unverified reflection/dynamic plugin/executable configs?
+27. Does CI inject PR/branch/commit text directly into shell source?
+28. Are untrusted CI jobs isolated from production secrets?
+29. Do unit tests assert program, argv, and shell options?
+30. Are there integration tests with a fake CLI and target OS?
+31. Are there negative tests for option-like data, paths, and cross-tenant files?
+32. Does authorization denial prove **no process is spawned**?
+33. Do timeout/output/error paths test no-leak and cleanup?
+34. Do dependency/OS/runtime upgrades trigger regression tests?
+35. Do findings include evidence of source → propagation → sink → privilege → impact?
+36. Are false positives/gaps lacking data recorded separately?
+37. If output flows into HTML/SQL/CSV/LLM, is the secondary sink reviewed?
+38. Are appropriate logging/privacy policies and retention applied?
+39. Is an owner assigned for every command runner and accepted risk?
+40. Does the report state **the exact verified scope**, without claiming “everything was scanned”?
 
-## 50. Bài thực hành tự đánh giá
+## 50. Self-assessment exercise
 
-Một nhóm phát triển có hàm:
+A development team has the function:
 
 ```javascript
 import { spawn } from "node:child_process";
@@ -1571,26 +1571,26 @@ function exportReport(input) {
 }
 ```
 
-### Câu hỏi
+### Questions
 
-1. Tại sao `spawn` không khiến code này tự động an toàn?
-2. Input nào trở thành shell source?
-3. Input nào điều khiển working directory?
-4. `PATH` có thể ảnh hưởng executable được tìm thấy thế nào?
-5. Process permissions làm tăng/giảm blast radius ra sao?
-6. Nếu `reportId` đến từ queue, đó có phải trusted source không?
-7. Vì sao chỉ loại dấu `;` và dấu nháy không đủ?
-8. Đề xuất refactor về fixed executable/typed argv.
-9. Nêu ba test assertions bắt việc quay lại shell.
-10. Nếu report-tool truy cập mạng/ghi file, cần policy bổ sung nào?
+1. Why does `spawn` not make this code automatically safe?
+2. Which input becomes shell source?
+3. Which input controls the working directory?
+4. How can `PATH` affect the executable found?
+5. How do process permissions increase/decrease blast radius?
+6. If `reportId` comes from a queue, is it a trusted source?
+7. Why is merely stripping `;` and quotes insufficient?
+8. Propose a refactor to fixed executable/typed argv.
+9. Name three test assertions that catch reverting to a shell.
+10. If `report-tool` accesses the network/writes files, what additional policies are needed?
 
-### Gợi ý
+### Hints
 
-`spawn("sh", ["-c", ...])` **chủ động gọi shell**. `reportId` được nối vào command source; `directory` điều khiển `cwd`; `PATH` ảnh hưởng executable lookup. Queue data không tự trusted. Hướng sửa là authorize report ID/action/tenant, server-owned workspace, fixed executable + typed argv, minimal env, timeout/output limits, least privilege. Unit tests phải thấy **program không phải shell**, argv chính xác, unauthorized request không spawn process; integration test có fake tool và kiểm output artifacts.
+`spawn("sh", ["-c", ...])` **explicitly invokes a shell**. `reportId` is concatenated into command source; `directory` controls `cwd`; `PATH` affects executable lookup. Queue data is not inherently trusted. The fix is authorizing report ID/action/tenant, server-owned workspace, fixed executable + typed argv, minimal env, timeout/output limits, and least privilege. Unit tests must verify **the program is not a shell**, argv is exact, and unauthorized requests spawn no process; integration tests should use a fake tool and check output artifacts.
 
-## 51. Ghi nhớ
+## 51. Key takeaways
 
-**Find shell invocation** là quy trình kiểm kê và xác minh **mọi điểm mở shell hoặc tạo tiến trình**, không phải một lần tìm chuỗi `exec(`.
+**Find shell invocation** is the process of inventorying and verifying **every point that opens a shell or spawns a process**, not a one-off search for `exec(`.
 
 ```text
 1. Inventory sources, languages, runtime entrypoints
@@ -1605,15 +1605,8 @@ function exportReport(input) {
 10. Record evidence, residual risk and regression owner
 ```
 
-**Shell injection** xuất hiện khi dữ liệu không tin cậy bị diễn giải như **shell syntax**. **Argument injection** vẫn có thể xảy ra khi không có shell. **Executable hijacking, path traversal, SSRF, thiếu authorization và output leakage** là những rủi ro khác cần kiểm soát độc lập.
+**Shell injection** occurs when untrusted data is interpreted as **shell syntax**. **Argument injection** can still occur without a shell. **Executable hijacking, path traversal, SSRF, missing authorization, and output leakage** are separate risks requiring independent controls.
 
-Ưu tiên **safe process API, executable cố định, typed arguments, quyền theo action/object/tenant, least privilege và giới hạn tài nguyên**. Một grep không trả kết quả chưa chứng minh tất cả process sinks đã biến mất.
+Prefer **safe process APIs, fixed executables, typed arguments, action/object/tenant authorization, least privilege, and resource limits**. An empty grep result does not prove all process sinks are gone.
 
-Một code review thành công phải trả lời được: **Ai điều khiển dữ liệu? Dữ liệu đi qua parser nào? Tiến trình nào thực sự chạy? Bằng quyền gì? Tạo ra tác động nào? Và test nào sẽ báo lỗi nếu ranh giới đó bị phá trong tương lai?**
-
-
-
-
-
-
-
+A successful code review must answer: **Who controls the data? Which parser does it pass through? What process actually runs? With what privileges? What impact does it create? And which test will fail if that boundary is broken in the future?**

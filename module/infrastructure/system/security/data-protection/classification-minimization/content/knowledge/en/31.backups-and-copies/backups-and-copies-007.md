@@ -1,62 +1,62 @@
-# Test environment copy: kiểm soát bản sao dữ liệu trong dev, test, staging và CI
+# Test environment copy: controlling data copies across dev, test, staging, and CI
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **bản sao dữ liệu trong môi trường kiểm thử (test environment copy)** là một tài sản dữ liệu cần quản trị, ngay cả khi bản gốc production đã có classification, masking và kiểm soát truy cập.
-2. Phân biệt **synthetic data, curated fixtures, production-derived subset, sanitized copy, pseudonymized copy, anonymized dataset, full clone, backup restore và snapshot**; biết khi nào mỗi cách phù hợp.
-3. Áp dụng **mục đích cụ thể, tính cần thiết theo field/record, phạm vi actor, quyền phê duyệt, thời hạn và nơi nhận** trước khi trích xuất dữ liệu.
-4. Thiết kế pipeline **approved request → minimal extract → protected transformation → validation → isolated import → verify → delete**, tránh để raw production vượt qua boundary trước khi giảm dữ liệu.
-5. Xác định rủi ro tái nhận diện qua **quasi-identifiers, stable tokens, join/linkage, rare records, free text, metadata, hình ảnh, tệp đính kèm và dữ liệu đa phương thức**.
-6. Bảo vệ **secrets, access tokens, API keys, passwords, payment credentials, email/phone, webhooks, jobs, outbound connectors và service accounts** khỏi tác động thật khi chạy test.
-7. Kiểm kê bản sao trong **DB, object storage, backups, replicas, logs, cache, search, events, CI artifacts, developer laptops, AI/RAG, notebooks và các công cụ bên ngoài**.
-8. Thiết kế **data contract, transformation registry, deterministic ID mapping, referential integrity, privacy verification, environment IAM, retention, deletion và restore reconciliation**.
-9. Viết **YAML policy, SQL minh họa, Java/Spring Boot-style pseudocode, Mermaid, Gherkin, bộ negative/positive tests và runbook** cho quy trình sao chép có kiểm soát.
-10. Đọc kết quả kiểm thử một cách chính xác: **không phát hiện PII** hoặc **đã mask một số field** không tự chứng minh dữ liệu đã ẩn danh hay tất cả bản sao đã bị xóa.
+1. Explain why a **test environment copy** is a data asset requiring governance, even when the production source already enforces classification, masking, and access controls.
+2. Distinguish **synthetic data, curated fixtures, production-derived subsets, sanitized copies, pseudonymized copies, anonymized datasets, full clones, backup restores, and snapshots**; know when each fits.
+3. Enforce **specific purpose, field/record necessity, actor scope, approval authority, expiry, and destination** before extracting data.
+4. Design the pipeline **approved request → minimal extract → protected transformation → validation → isolated import → verify → delete**, keeping raw production data from crossing boundaries prior to reduction.
+5. Identify re-identification risks from **quasi-identifiers, stable tokens, joins/linkage, rare records, free text, metadata, images, attachments, and multimodal data**.
+6. Protect **secrets, access tokens, API keys, passwords, payment credentials, emails/phones, webhooks, jobs, outbound connectors, and service accounts** against real-world side effects during testing.
+7. Inventory copies across **DBs, object storage, backups, replicas, logs, caches, search, events, CI artifacts, developer laptops, AI/RAG, notebooks, and external tools**.
+8. Design **data contracts, transformation registries, deterministic ID mappings, referential integrity, privacy verification, environment IAM, retention, deletion, and restore reconciliation**.
+9. Write **YAML policies, illustrative SQL, Java/Spring Boot-style pseudocode, Mermaid diagrams, Gherkin, negative/positive test suites, and runbooks** for controlled copying.
+10. Interpret test results accurately: **no PII detected** or **certain fields masked** does not prove data is anonymized or all copies were deleted.
 
-> **Nguyên tắc:** Môi trường kiểm thử không tự có quyền nhận raw production data chỉ vì nó thuộc cùng tổ chức. Ưu tiên **synthetic data**, chỉ cân nhắc production-derived data khi có nhu cầu kiểm thử được chứng minh và phê duyệt. Một khi đã sao chép, bản sao cần **classification, purpose, access, retention, deletion, backup và audit** riêng.
+> **Principle:** Test environments do not automatically inherit rights to receive raw production data merely by belonging to the same organization. Prefer **synthetic data**; consider production-derived data only when testing necessity is proven and approved. Once copied, a copy needs its own **classification, purpose, access, retention, deletion, backups, and audit**.
 
-Bài thuộc chương **Backup và bản sao** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến mục đích sử dụng và phạm vi chia sẻ; người học thực hành masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Backups and copies** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing classification and data minimization policies from inventory and sensitivity labeling to defining purpose and sharing scope; learners practice masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data throughout the entire lifecycle.
 
-**Phạm vi và giới hạn:** Các chu kỳ, thủ tục approval và ví dụ kỹ thuật trong bài là minh họa. Không có một ngưỡng masking, TTL hoặc căn cứ xử lý áp dụng chung cho mọi ngành và khu vực. Khi quy trình liên quan dữ liệu cá nhân thực, phải xác định quy tắc pháp luật, hợp đồng, privacy/security review và nghĩa vụ với người liên quan theo bối cảnh.
+**Scope and limitations:** Durations, approval steps, and technical examples herein are illustrative. No single masking threshold, TTL, or processing basis fits all industries and jurisdictions. When workflows involve real personal data, determine legal rules, contracts, privacy/security reviews, and data subject obligations in context.
 
-## 1. “Test environment copy” là gì?
+## 1. What is a "Test environment copy"?
 
-**Test environment copy** là bất kỳ dữ liệu hoặc artifact nào có nguồn gốc từ hệ thống đang vận hành, được đưa sang môi trường dùng cho phát triển, kiểm thử, staging, thử nghiệm, điều tra hoặc đánh giá. Một bản copy có thể không phải là bản clone đầy đủ.
+A **test environment copy** is any data or artifact originating from a live operating system that is brought into an environment used for development, testing, staging, experimentation, investigation, or evaluation. A copy need not be a full clone.
 
-Ví dụ:
+Examples:
 
-- Database dump production được restore vào staging.
-- Một tập đơn hàng rút gọn được trích xuất cho integration tests.
-- CSV xuất từ production rồi đưa vào laptop developer để debug.
-- Tệp đính kèm ticket được đưa sang môi trường QA.
-- Bản snapshot Redis phục vụ performance testing.
-- Một tập query/response được lưu trong CI, APM hoặc notebook.
-- Embeddings/vector chunks hoặc model evaluation traces tạo từ hồ sơ thực.
+- A production database dump restored into staging.
+- A reduced set of orders extracted for integration tests.
+- A CSV exported from production and placed on a developer laptop for debugging.
+- Ticket attachments copied to a QA environment.
+- A Redis snapshot used for performance testing.
+- Query/response sets saved inside CI, APM, or notebooks.
+- Embeddings/vector chunks or model evaluation traces built from real records.
 
-### 1.1. Không chỉ có “bản sao database”
+### 1.1. Not only "database copies"
 
-Một request response được lưu vào test snapshot, một PDF đính kèm trong issue tracker hay một file log chứa email khách cũng là **bản sao thông tin** có thể cần bảo vệ.
+A request/response saved in a test snapshot, a PDF attached to an issue tracker, or a log file holding customer emails is also an **information copy** that may need protection.
 
-### 1.2. Các môi trường có tính chất khác nhau
+### 1.2. Environments carry different characteristics
 
-| Môi trường | Mục tiêu thường gặp | Rủi ro chính |
+| Environment | Common goal | Primary risks |
 |---|---|---|
-| Developer local | Debug và phát triển tính năng | Laptop, file tạm, backup cá nhân |
-| Unit tests | Kiểm tra logic trong bộ nhớ | Fixture bị đưa vào Git |
-| Integration tests | Tương tác database/broker/provider giả | Dump và artifacts còn sau run |
-| CI/CD | Kiểm tra mỗi commit/build | Logs, caches, report, quyền runner |
-| QA/Staging | Kiểm thử hệ thống gần production | IAM rộng, endpoint ngoài, copy lâu |
-| Performance/Load | Sinh tải với khối lượng lớn | Dùng dữ liệu thật không cần thiết |
-| Security testing | Đánh giá control/lỗi | Snapshot hoặc evidence rò rộng |
-| AI/ML evaluation | Đánh giá model/retrieval | Prompt, dataset, trace, embedding copies |
-| DR restore test | Xác minh phục hồi | Raw snapshot xuất vào môi trường ít quyền |
-| UAT/training | Người dùng thử workflow | Dữ liệu thực lộ cho người ngoài mục đích |
+| Developer local | Debugging and feature development | Laptops, temp files, personal backups |
+| Unit tests | In-memory logic checks | Fixtures committed into Git |
+| Integration tests | Interacting with mocked DBs/brokers/providers | Dumps and artifacts lingering post-run |
+| CI/CD | Checking every commit/build | Logs, caches, reports, runner privileges |
+| QA/Staging | Production-like system testing | Broad IAM, external endpoints, long-lived copies |
+| Performance/Load | High-volume load generation | Unneeded use of real data |
+| Security testing | Evaluating controls/defects | Snapshots or evidence leaking broadly |
+| AI/ML evaluation | Evaluating models/retrieval | Prompts, datasets, traces, embedding copies |
+| DR restore test | Verifying recovery | Raw snapshots exposed in lower-trust zones |
+| UAT/training | Users testing workflows | Real data exposed beyond purpose |
 
-Tên môi trường như staging hay sandbox **không tự mang bảo đảm bảo mật**. Phải xét thực tế IAM, network, region, logs, backup và người dùng có quyền.
+Environment names like `staging` or `sandbox` **carry no built-in security guarantees**. Inspect actual IAM, networks, regions, logs, backups, and authorized users.
 
-## 2. Bản sao thử nghiệm trong data lifecycle
+## 2. Test copies in the data lifecycle
 
 ~~~mermaid
 flowchart TD
@@ -75,91 +75,91 @@ flowchart TD
     J --> K["Verify artifacts, caches, backups, restore limitations"]
 ~~~
 
-### 2.1. Bản sao là một purpose và một storage asset
+### 2.1. A copy is both a purpose and a storage asset
 
-Một tổ chức có thể được phép sử dụng dữ liệu để xử lý đơn hàng, nhưng **không có nghĩa** được tạo toàn bộ hồ sơ khách cho bất kỳ đội phát triển nào. Purpose TEST_PAYMENT_RECONCILIATION khác PURPOSE_DELIVERY, nên field necessity và recipient cũng khác.
+An organization may be authorized to process data for order fulfillment, yet **not** to hand all customer profiles to any engineering team. `TEST_PAYMENT_RECONCILIATION` differs from `PURPOSE_DELIVERY`, so field necessity and recipients differ too.
 
-### 2.2. “Đã backup” không đồng nghĩa “được restore ở test”
+### 2.2. "Backed up" does not mean "restorable into test"
 
-Backup có thể được tạo để recovery. Việc restore sang staging cho mục đích debug là **một thao tác sử dụng và tạo bản sao mới**, cần đánh giá riêng về quyền và phạm vi.
+Backups exist for recovery. Restoring them to staging for debugging is **a new use and new copy-creation operation**, requiring separate permission and scope evaluation.
 
-### 2.3. Quản trị cả đường trở về
+### 2.3. Govern the outbound path as well
 
-Dữ liệu test có thể bị export ngược lên production, gửi email thật hoặc kích hoạt webhook. Biên **outbound** từ sandbox quan trọng tương đương biên **inbound**.
+Test data can be pushed back to production, trigger real emails, or fire webhooks. **Outbound** boundaries from sandboxes matter just as much as **inbound** ones.
 
-### 2.4. Lifecycle của bản sao không theo mặc định bản gốc
+### 2.4. Copy lifecycles do not default to the source's
 
-Một dataset test cần mục đích, người sở hữu, ngày tạo, hạn review, nơi lưu và cleanup riêng. Nếu raw source đủ điều kiện xóa, cần xem bản sao/derived artifacts có nằm trong scope delete/restriction hay không.
+A test dataset needs its own purpose, owner, creation date, review deadline, storage location, and cleanup. When the raw source becomes eligible for deletion, assess whether copies/derived artifacts fall within deletion/restriction scope.
 
-## 3. Phân biệt các loại dữ liệu thử nghiệm
+## 3. Distinguishing types of test data
 
-| Loại | Tạo từ đâu | Ưu điểm | Giới hạn/rủi ro |
+| Type | Origin | Advantage | Limitations/risks |
 |---|---|---|---|
-| **Synthetic** | Mô hình/quy tắc tự tạo | Không cần sao raw production | Có thể thiếu phân bố/edge cases thật |
-| **Curated fixtures** | Tình huống giả thủ công | Dễ hiểu, deterministic | Coverage hạn chế nếu ít cases |
-| **Generated at scale** | Data factory có constraints | Hữu ích performance/load | Độ thật của quan hệ/rare cases cần test |
-| **Production-derived subset** | Trích records/fields thực | Phản ánh edge cases | Vẫn có thể là personal data |
-| **Masked/sanitized copy** | Thay/xóa field từ nguồn thực | Giữ schema/quan hệ phần nào | Masking có thể reversible/linkable |
-| **Pseudonymized copy** | Thay direct IDs bằng alias/token | Hỗ trợ joins, giảm hiển lộ trực tiếp | Mapping/linkage còn tồn tại |
-| **Anonymized dataset** | Biến đổi nhằm giảm khả năng nhận diện | Có thể hỗ trợ một số phân tích | Cần đánh giá tái nhận diện trong bối cảnh |
-| **Full production clone** | Copy gần nguyên bản | Fidelity cao | Rủi ro cao, quyền và số bản copy tăng |
-| **Backup restore** | Snapshot/recovery artifact | Kiểm thử DR chính xác | Kéo theo secrets, PII, stale config |
-| **Replay events/logs** | Dữ liệu giao dịch/lịch sử | Tái hiện dòng thời gian | Có thể phát dữ liệu/triggers thật |
+| **Synthetic** | Rule/model generated | No raw production copying | May miss real distributions/edge cases |
+| **Curated fixtures** | Hand-crafted test cases | Easy to understand, deterministic | Limited coverage if few cases |
+| **Generated at scale** | Constrained data factory | Useful for performance/load | Realism of relations/rare cases needs testing |
+| **Production-derived subset** | Real records/fields extracted | Reflects edge cases | Can still be personal data |
+| **Masked/sanitized copy** | Real source fields replaced/removed | Preserves schema/relations partly | Masking can be reversible/linkable |
+| **Pseudonymized copy** | Direct IDs swapped for aliases/tokens | Supports joins, hides direct view | Mapping/linkage still exists |
+| **Anonymized dataset** | Transformed to cut identifiability | Supports certain analytics | Requires contextual re-identification review |
+| **Full production clone** | Near-exact copy | High fidelity | High risk, broad rights, copy multiplication |
+| **Backup restore** | Recovery snapshot/artifact | Accurate DR testing | Pulls in secrets, PII, stale configs |
+| **Replay events/logs** | Historical transactions | Replays timelines | May emit real payloads/triggers |
 
-### 3.1. Synthetic là lựa chọn mặc định
+### 3.1. Synthetic is the default choice
 
-Đối với unit/integration/contract tests, nhiều lỗi có thể tái hiện bằng dữ liệu giả có khóa/quan hệ và giá trị biên. **Không yêu cầu dữ liệu thật khi có thể tạo fixture đủ kiểm thử.**
+For unit/integration/contract tests, most defects reproduce cleanly with synthetic data having proper keys, relations, and boundary values. **Never request real data when fixtures suffice for verification.**
 
-### 3.2. Sanitized không đồng nghĩa anonymous
+### 3.2. Sanitized does not equal anonymous
 
-Ẩn email bằng dấu sao nhưng vẫn giữ địa chỉ hiếm, ngày sinh, lịch sử giao dịch và order ID ổn định có thể cho phép nhận diện khi join với nguồn khác.
+Masking emails with asterisks while keeping rare addresses, birthdates, transaction history, and stable order IDs can allow identification when joined against other sources.
 
-### 3.3. Pseudonymization không loại bỏ mọi nghĩa vụ
+### 3.3. Pseudonymization does not eliminate obligations
 
-Nếu mapping được giữ ở vault hoặc token ổn định có thể liên kết giữa datasets, bản sao vẫn có thể thuộc phạm vi bảo vệ dữ liệu cá nhân. Không tự nâng nhãn lên PUBLIC.
+If mappings live in a vault or stable tokens link across datasets, the copy can still fall under personal data protections. Never auto-upgrade labels to `PUBLIC`.
 
-### 3.4. Full clone cần xem như ngoại lệ có rủi ro cao
+### 3.4. Full clones must be high-risk exceptions
 
-Nếu một DR exercise thực sự đòi hỏi dữ liệu giống production, thiết kế **isolated recovery environment**, quyền, encryption, egress, retention và hủy bản restore; không lấy sự thuận tiện của team test làm lý do mặc định.
+If a DR exercise truly requires production-like data, engineer an **isolated recovery environment** with permissions, encryption, egress controls, retention, and restore disposal—never using test-team convenience as default justification.
 
-## 4. Bắt đầu từ mục tiêu kiểm thử
+## 4. Start from the test objective
 
-Trước khi tạo bản sao, viết một câu rõ: **Điều gì đang cần kiểm chứng mà dữ liệu giả không đáp ứng được?**
+Before creating a copy, write one clear sentence: **What needs verification that synthetic data cannot satisfy?**
 
-Ví dụ:
+Examples:
 
-- Test query planner với cardinality và skew tương tự dữ liệu thật.
-- Kiểm tra migration trên schema/constraint phức tạp.
-- Tái hiện lỗi từ một record có cấu trúc hiếm.
-- Kiểm thử hiệu năng với phân bố kích thước tệp.
-- Kiểm tra DR recovery time/consistency.
-- Đánh giá model fairness/accuracy theo khuôn khổ được phê duyệt.
+- Testing query planners against realistic cardinality and skew.
+- Checking migrations on complex schemas/constraints.
+- Reproducing a bug from a rare record structure.
+- Performance testing under realistic file-size distributions.
+- Verifying DR recovery time/consistency.
+- Evaluating model fairness/accuracy under an approved framework.
 
-### 4.1. Chọn mức fidelity tối thiểu
+### 4.1. Pick the minimum fidelity needed
 
-| Nhu cầu | Có thể dùng | Không cần mặc định |
+| Need | Suitable option | Not needed by default |
 |---|---|---|
-| Validate JSON schema | Synthetic fixtures | Customer profiles thật |
+| Validate JSON schema | Synthetic fixtures | Real customer profiles |
 | Test foreign keys | Synthetic relational graph | Full customer/order clone |
-| Load test | Generated scale/skew | Raw email/phone/address |
-| Reproduce rare bug | Sanitized minimal case | Dump toàn tenant |
-| Payment integration | Sandbox card/token hợp lệ cho test | Payment credentials thật |
-| Email workflow | Fake recipient + local catcher | Email khách production |
-| Geospatial algorithm | Synthetic coords hoặc generalized location | GPS history chính xác của người thật |
-| AI response test | Synthetic prompts và curated evals | Raw conversation history |
-| Disaster recovery | Controlled restore trong isolated environment | Restore trực tiếp vào staging mở public |
+| Load test | Generated scale/skew | Raw emails/phones/addresses |
+| Reproduce rare bug | Minimal sanitized case | Whole-tenant dump |
+| Payment integration | Valid sandbox cards/tokens for testing | Live payment credentials |
+| Email workflow | Fake recipients + local catcher | Production customer emails |
+| Geospatial algorithm | Synthetic coords or generalized zones | Exact GPS histories of real people |
+| AI response test | Synthetic prompts and curated evals | Raw conversation histories |
+| Disaster recovery | Controlled restore in isolated environment | Direct restore to public-facing staging |
 
-### 4.2. Không lấy “có thể cần về sau” làm purpose
+### 4.2. Never cite "might need it later" as a purpose
 
-Mỗi field được mang sang test phải có lý do theo mục tiêu hiện tại. Nếu công cụ cần chọn một số records để tái hiện lỗi, không trích 100% production chỉ để khỏi phân tích.
+Every field brought into testing must be justified by current goals. If tools need a handful of records to reproduce a bug, never extract 100% of production just to skip analysis.
 
-### 4.3. Ghi dữ kiện trước khi xin phép
+### 4.3. Document specifics before requesting approval
 
-Tối thiểu mô tả: feature/test, schema, data categories, volume, tenants, transformation plan, target environment, người truy cập, deadline và cleanup method.
+At minimum specify: feature/test, schema, data categories, volume, tenants, transformation plan, target environment, authorized users, deadline, and cleanup method.
 
-## 5. Ma trận field necessity theo use case
+## 5. Field necessity matrix by use case
 
-Giả sử hệ thống Order Platform chứa:
+Suppose the Order Platform contains:
 
 ~~~text
 order_id
@@ -178,73 +178,73 @@ delivery_assignment
 
 | Field | Contract test | Load test | Migration test | Support bug reproduction |
 |---|---|---|---|---|
-| order_id | Synthetic | Synthetic | Opaque remapped | Opaque remapped |
-| tenant_id | Synthetic A/B | Synthetic distribution | Remapped | Scoped synthetic tenant |
-| customer_id | Synthetic | Synthetic | Stable per dataset alias | Stable alias if necessary |
-| customer_email | Fake example.invalid | Fake | Omit/replace | Omit unless strictly needed |
-| recipient_phone | Fake placeholder | Fake | Omit/replace | Omit unless needed |
-| shipping_address | Fake address | Synthetic region | Generalize/replace | Only minimal representative case |
-| payment_reference | Sandbox reference | Synthetic | Replace | Fake test-only reference |
-| order_status | Known enums | Weighted generated data | Retain if necessary | Relevant status values |
-| product_group | Fake catalog | Distribution model | Retain/recode | Relevant category only |
-| support_note | Curated fake text | Synthetic text lengths | Remove/sanitize | Narrowly reviewed excerpt |
-| created_at | Synthetic timeline | Generated distribution | Coarsen/shift where allowed | Relative timestamp if adequate |
-| delivery_assignment | Synthetic relation | Generated graph | Remapped | Synthetic assigned/unassigned |
+| `order_id` | Synthetic | Synthetic | Opaque remapped | Opaque remapped |
+| `tenant_id` | Synthetic A/B | Synthetic distribution | Remapped | Scoped synthetic tenant |
+| `customer_id` | Synthetic | Synthetic | Stable per-dataset alias | Stable alias if necessary |
+| `customer_email` | Fake `example.invalid` | Fake | Omit/replace | Omit unless strictly needed |
+| `recipient_phone` | Fake placeholder | Fake | Omit/replace | Omit unless needed |
+| `shipping_address` | Fake address | Synthetic region | Generalize/replace | Minimal representative case only |
+| `payment_reference` | Sandbox reference | Synthetic | Replace | Fake test-only reference |
+| `order_status` | Known enums | Weighted generated data | Retain if necessary | Relevant status values |
+| `product_group` | Fake catalog | Distribution model | Retain/recode | Relevant category only |
+| `support_note` | Curated fake text | Synthetic text lengths | Remove/sanitize | Narrowly reviewed excerpt |
+| `created_at` | Synthetic timeline | Generated distribution | Coarsen/shift where allowed | Relative timestamp if adequate |
+| `delivery_assignment` | Synthetic relation | Generated graph | Remapped | Synthetic assigned/unassigned |
 
-Đây là **ma trận minh họa**. Các phép biến đổi có thể thay đổi ý nghĩa nghiệp vụ hoặc chất lượng phép đo, nên test owner phải kiểm tra fidelity.
+This is an **illustrative matrix**. Transformations can alter business semantics or measurement validity, so test owners must verify fidelity.
 
-### 5.1. Đơn vị giảm dữ liệu
+### 5.1. Dimensions of data reduction
 
-- **Field:** không thu email nếu chỉ cần status.
-- **Row:** chỉ lấy records đủ tái hiện.
-- **Tenant:** không trộn tất cả tenants.
-- **Time:** chỉ khoảng thời gian cần.
-- **Precision:** ngày/tháng thay timestamp chính xác nếu phù hợp.
-- **Relationship:** giữ FK cần, bỏ link ngoài mục đích.
-- **Volume:** số lượng đủ cho coverage, không mặc định toàn DB.
-- **Content:** thay free text bằng synthetic examples.
+- **Field:** omit email if only status is needed.
+- **Row:** extract only records needed to reproduce.
+- **Tenant:** never mix all tenants.
+- **Time:** restrict to needed timeframe.
+- **Precision:** day/month instead of exact timestamps where suitable.
+- **Relationship:** preserve required FKs, drop out-of-purpose links.
+- **Volume:** sufficient for coverage, never whole-DB by default.
+- **Content:** replace free text with synthetic examples.
 
-### 5.2. Khi cần giữ distribution
+### 5.2. When preserving distributions is needed
 
-Có thể dùng aggregate statistics được duyệt hoặc tạo synthetic dataset có distribution mô phỏng. Phải kiểm tra small groups, rare values và membership leakage; các histogram thống kê có thể tiết lộ nếu tập nhóm quá nhỏ.
+Use approved aggregate statistics or generate synthetic datasets matching distributions. Check small groups, rare values, and membership leakage; statistical histograms can still disclose when groups are too small.
 
-## 6. Data classification và môi trường nhận dữ liệu
+## 6. Data classification and receiving environments
 
-### 6.1. Nhãn nguồn không biến mất do copy
+### 6.1. Source labels do not vanish upon copying
 
-Các field như PERSONAL_CONTACT, PERSONAL_LOCATION, FINANCIAL_REFERENCE, SECRET và FREE_TEXT_POTENTIALLY_SENSITIVE cần được xử lý theo classification. Một bản copy chưa xác minh transformation vẫn phải được bảo vệ ở mức tương ứng với dữ liệu nguồn.
+Fields such as `PERSONAL_CONTACT`, `PERSONAL_LOCATION`, `FINANCIAL_REFERENCE`, `SECRET`, and `FREE_TEXT_POTENTIALLY_SENSITIVE` must follow classification rules. A copy whose transformation is unverified must stay protected at source-equivalent levels.
 
-### 6.2. Data label của output phải đánh giá lại
+### 6.2. Output dataset labels must be reassessed
 
-Sau khi được transform, classification của dataset test cần do owner/policy review, không tự gán PUBLIC chỉ vì đã chạy script masking.
+Post-transformation, test dataset classification requires owner/policy review—never auto-assigning `PUBLIC` merely because a masking script ran.
 
-### 6.3. Unknown fields không tự an toàn
+### 6.3. Unknown fields are not safe by default
 
-Khi schema có field mới, pipeline dùng SELECT * có thể chuyển trường đó sang test mà không chạy transformer. Cần **deny/hold unknown fields**, schema drift detection và approval trước khi thay đổi allowlist.
+When schemas add new fields, `SELECT *` pipelines can push them to test without running transformers. Enforce **deny/hold unknown fields**, schema drift detection, and approvals before altering allowlists.
 
-### 6.4. Bảo vệ cả metadata
+### 6.4. Protect metadata too
 
-File name, object key, exception stack, DB comments, column defaults, audit trail, tags và user references có thể chứa PII hoặc secrets. Data contract không chỉ là các cột phổ biến.
+Filenames, object keys, exception stacks, DB comments, column defaults, audit trails, tags, and user references can carry PII or secrets. Data contracts extend beyond regular table columns.
 
-### 6.5. Dữ liệu dẫn xuất có thể còn nhạy cảm
+### 6.5. Derived data can still be sensitive
 
-Risk scores, location clusters, purchase segments, embeddings và stable tokens có thể liên kết với cá nhân. Test environment copy phải bao gồm derived assets trong data map.
+Risk scores, location clusters, purchase segments, embeddings, and stable tokens can link back to individuals. Test environment copies must include derived assets in the data map.
 
-## 7. Approval và accountability trước khi copy
+## 7. Approval and accountability before copying
 
-Một quy trình có trách nhiệm thường phân biệt:
+Accountable workflows typically separate:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Requester/test owner | Mô tả bug/test, lý do cần dữ liệu |
-| Data owner | Phê duyệt field/row/purpose và tính cần thiết |
-| Privacy/security reviewer | Đánh giá rủi ro, re-identification, controls |
-| Source platform owner | Bảo vệ extraction boundary |
-| Transformation pipeline owner | Duy trì transform/validation rules |
-| Target environment owner | IAM, network, cleanup, backup, monitoring |
-| Auditor/incident responder | Evidence và xử lý sai phạm theo scope |
+| Requester/test owner | Describes bug/test and why data is needed |
+| Data owner | Approves fields/rows/purpose and necessity |
+| Privacy/security reviewer | Assesses risk, re-identification, controls |
+| Source platform owner | Protects extraction boundary |
+| Transformation pipeline owner | Maintains transform/validation rules |
+| Target environment owner | IAM, network, cleanup, backups, monitoring |
+| Auditor/incident responder | Evidence and scoped incident handling |
 
-### 7.1. Approval có phạm vi
+### 7.1. Scoped approval
 
 ~~~text
 request_id
@@ -261,52 +261,52 @@ cleanup_and_verification_owner
 exception_approval_reference
 ~~~
 
-Approval phải được ràng buộc với đúng dataset/version, không là quyền tạo vô hạn production clones.
+Approvals must bind to the exact dataset/version, never serving as carte blanche for unlimited production clones.
 
-### 7.2. Không cho một người tự xin, tự duyệt, tự phát full dump
+### 7.2. Never let one person request, approve, and issue a full dump
 
-Tách requester/approver/executor phù hợp rủi ro. Nếu dùng break-glass cho khẩn cấp, cần identity mạnh, scope, expiry, audit và post-review.
+Separate requester/approver/executor commensurately with risk. Emergency break-glass demands strong identity, scope, expiry, audits, and post-review.
 
-### 7.3. Clone không được bắt đầu chỉ vì có quyền DBA
+### 7.3. Cloning must not proceed solely due to DBA rights
 
-Admin source DB có thể backup vì availability, nhưng restore sang sandbox là một purpose/recipient mới. Quyền thao tác cơ sở dữ liệu không phải quyền tái sử dụng dữ liệu tùy mục đích.
+Source DB admins can take backups for availability, yet restoring into a sandbox introduces a new purpose/recipient. Database admin rights do not grant arbitrary data reuse rights.
 
-### 7.4. Khi không xác định được authority
+### 7.4. When authority is unclear
 
-Nếu purpose hoặc owner chưa rõ, hoãn extraction/review thay vì mặc định allow vì đó là môi trường nonproduction.
+If purpose or ownership is ambiguous, pause extraction for review rather than defaulting to allow just because the target is non-production.
 
-## 8. Threat model của test environment copy
+## 8. Threat model for test environment copies
 
-| Threat | Đường rò | Kiểm soát |
+| Threat | Leak path | Control |
 |---|---|---|
-| Full clone quá rộng | Đưa mọi khách sang staging | Minimal extract/synthetic first |
-| Raw data vượt boundary trước mask | Dump vào laptop rồi mới sanitize | Transform trong trusted source zone |
-| Email/phone thật còn trong DB | Sandbox gửi thông báo | Replace contacts + outbound block |
-| Production secrets | Ứng dụng test gọi được prod | Remove/rotate/re-provision secrets |
-| Public object storage | Dump/CSV mở qua URL | Private IAM, no public ACL |
-| CI artifacts | Report/screenshots chứa PII | Synthetic fixtures, artifact retention |
-| Stable pseudonyms | Join lại với source/other datasets | Domain-specific mapping, review |
-| Rare records | Tái nhận diện qua kết hợp | Suppress/generalize, risk assessment |
-| Unstructured free text | Regex bỏ sót | Content review/scan + synthetic replacements |
+| Overly broad full clone | Copies all customers into staging | Minimal extract/synthetic first |
+| Raw data crosses boundary before masking | Dumped to laptop before sanitizing | Transform inside trusted source zone |
+| Real emails/phones left in DB | Sandbox sends notifications | Replace contacts + block outbound |
+| Production secrets | Test app calls prod | Remove/rotate/re-provision secrets |
+| Public object storage | Dumps/CSVs open via URL | Private IAM, no public ACLs |
+| CI artifacts | Reports/screenshots hold PII | Synthetic fixtures, artifact retention |
+| Stable pseudonyms | Re-linked against source/other datasets | Domain-specific mappings, reviews |
+| Rare records | Re-identified via combinations | Suppress/generalize, risk assessments |
+| Unstructured free text | Missed by regexes | Content review/scans + synthetic replacements |
 | Hidden PDF/XLSX content | Metadata/layers/worksheets | Format-specific sanitization |
-| Webhook/email jobs | Gửi tới hệ thống thật | Kill switch, fake sinks, egress deny |
-| Backup/snapshot copy | Clone tạo các bản raw khác | Separate backup/restore policy |
-| Cross-tenant dev access | Team A đọc tenant B | Scoped access, isolation |
-| External vendor SaaS | Dùng dữ liệu test ngoài hợp đồng | Recipient review |
-| AI/evaluation traces | Prompt và embedding copies | Minimal synthetic data, AI inventory |
-| Data import ngược | Test data làm bẩn prod | Isolated credentials/network |
-| Retention không owner | Dataset tồn tại vô hạn | TTL/review + verified cleanup |
-| Stale restore | Hồi sinh records đã xóa | Current deletion ledger reconciliation |
+| Webhook/email jobs | Fire at live systems | Kill switches, fake sinks, egress deny |
+| Backup/snapshot copies | Clones spawn extra raw copies | Separate backup/restore policies |
+| Cross-tenant dev access | Team A reads tenant B | Scoped access, isolation |
+| External vendor SaaS | Test data sent outside contract | Recipient reviews |
+| AI/evaluation traces | Prompt and embedding copies | Minimal synthetic data, AI inventory |
+| Reverse data import | Test data pollutes prod | Isolated credentials/networks |
+| Ownerless retention | Datasets persist forever | TTL/review + verified cleanup |
+| Stale restores | Resurrects deleted records | Current deletion ledger reconciliation |
 
-### 8.1. Phân biệt leakage và business side effects
+### 8.1. Distinguish data leakage from business side effects
 
-Một sandbox có thể vừa rò dữ liệu, vừa gây tác động thật như gửi SMS, tạo giao dịch, gọi webhook vận hành, ghi ticket hoặc đồng bộ CRM. **Prevent outbound effects** là một phần không thể thiếu của môi trường thử nghiệm.
+A sandbox can simultaneously leak data and cause real-world harm—sending SMS, charging transactions, calling live webhooks, opening tickets, or syncing CRMs. **Preventing outbound side effects** is essential for test environments.
 
-### 8.2. Nguy cơ false confidence
+### 8.2. Risk of false confidence
 
-Một vài test regex không phát hiện email không có nghĩa dataset đã vô danh. Dữ liệu có thể bị encode, gắn ở JSON nested, PDF metadata hoặc nhận diện qua tổ hợp thuộc tính.
+A couple of regexes finding no emails do not prove a dataset is anonymous. Data may be encoded, nested in JSON, embedded in PDF metadata, or identifying via attribute combinations.
 
-## 9. Kiến trúc pipeline sao chép có kiểm soát
+## 9. Controlled copy pipeline architecture
 
 ~~~mermaid
 flowchart TD
@@ -327,31 +327,31 @@ flowchart TD
     L --> D["Deletion verification and restore safeguards"]
 ~~~
 
-### 9.1. Transform trước khi dữ liệu đến target
+### 9.1. Transform before data reaches the target
 
-Lý tưởng: extractor trong vùng production/trusted security domain chỉ xuất **approved sanitized representation**, không ghi raw dump tạm lên developer laptop hoặc CI runner.
+Ideally, an extractor inside the production/trusted security domain emits only an **approved sanitized representation**, never writing raw temp dumps onto developer laptops or CI runners.
 
-### 9.2. Không nhận dữ liệu nếu chưa có verdict
+### 9.2. Reject imports without a verdict
 
-Nếu validation chưa thể xác định dataset đạt yêu cầu, giữ artifact trong vùng cách ly có quyền chặt và retention riêng; không import thử rồi “xóa sau nếu lỗi”.
+If validation cannot confirm a dataset passes, hold the artifact inside an isolated restricted zone with separate retention; never import tentatively and "delete later if bad".
 
-### 9.3. Tách control plane và data plane
+### 9.3. Separate control plane and data plane
 
-- **Control plane:** request ID, approval, data category, transform version, manifest, outcomes.
-- **Data plane:** bytes của dataset, được bảo vệ và không công bố cho reviewer không có quyền.
-- **Evidence plane:** schema/check IDs, decisions, hashes/references với quyền/retention.
-- **Test runtime:** nơi import bản đã được duyệt, không mặc định có raw extraction privileges.
+- **Control plane:** request ID, approvals, data categories, transform versions, manifests, outcomes.
+- **Data plane:** dataset bytes, protected and hidden from unauthorized reviewers.
+- **Evidence plane:** schemas/check IDs, decisions, safe hashes/references with permissions/retention.
+- **Test runtime:** imports approved outputs without raw extraction rights by default.
 
-### 9.4. Cần kế hoạch quarantine thất bại
+### 9.4. Plan for quarantine on failure
 
-Nếu sanitizer crash hoặc chạy thiếu field, artifact raw/sanitized một phần vẫn có thể nằm trong temp bucket. Tạo **cleanup/incident procedure**, không chỉ try/finally trong một script.
+If a sanitizer crashes or misses a field, raw/partially sanitized artifacts can sit in temp buckets. Build **cleanup/incident procedures**, not just `try/finally` in one script.
 
-## 10. Extract tối thiểu từ source
+## 10. Minimal extraction from source
 
-### 10.1. Chỉ dùng các field cần
+### 10.1. Select only required fields
 
 ~~~sql
--- Minh họa cho một tập dữ liệu thử chuyển trạng thái đơn.
+-- Illustrative extract for testing order status transitions.
 SELECT
     order_id,
     order_status,
@@ -363,75 +363,75 @@ WHERE tenant_id = :verified_tenant_scope
   AND created_at < :approved_end;
 ~~~
 
-**Chú ý:** Query này vẫn chứa identifiers và timestamps; output chưa là dataset sanitized. Các tham số phải lấy từ approval/context đáng tin và transform/verification còn phải chạy.
+**Note:** This query still includes identifiers and precise timestamps; its output is not yet sanitized. Parameters must originate from trusted approvals/contexts, and transformations/verification must still run.
 
-### 10.2. Tránh SELECT *
+### 10.2. Avoid `SELECT *`
 
 ~~~sql
--- Không nên dùng cho một dataset chỉ cần status.
+-- Avoid this for a dataset needing only status.
 SELECT * FROM orders;
 ~~~
 
-Một field mới như customerNationalId, freeTextNote hay accessToken có thể được thêm vào entity và tự đi vào bản sao nếu pipeline không có allowlist.
+A newly added column such as `customerNationalId`, `freeTextNote`, or `accessToken` will silently flow into copies if pipelines lack allowlists.
 
-### 10.3. Hạn chế số records và sampling
+### 10.3. Limit record counts and sampling
 
-Sampling theo tỷ lệ không tự an toàn; một record hiếm trong mẫu nhỏ vẫn có thể tái nhận diện. Nếu cần test skew, tạo **synthetic distribution** hoặc review đặc tính nhạy cảm của tập mẫu.
+Percentage sampling is not automatically safe; rare records in small samples remain easy to re-identify. For skew testing, build **synthetic distributions** or review sensitive traits of the sample.
 
-### 10.4. Không export mọi tenant để test một bug
+### 10.4. Do not export all tenants to test one bug
 
-Một lỗi ở một luồng giao hàng có thể tái hiện bằng vài bản ghi synthetic/được transform, không cần trích dữ liệu của tất cả tenants.
+A bug in a single delivery flow reproduces with a few synthetic/transformed records, without pulling records from every tenant.
 
-### 10.5. Khi cần quan hệ nhiều bảng
+### 10.5. Multi-table relationships
 
-Extract phải xét FK, order/customer/ticket relations và field-level policy của từng bảng. Không cố giữ full CustomerEntity chỉ để foreign key còn join được.
+Extraction must respect FKs, order/customer/ticket links, and per-table field policies. Never retain full `CustomerEntity` rows solely so foreign keys still join.
 
-## 11. Biến đổi dữ liệu theo category và purpose
+## 11. Transforming data by category and purpose
 
-Không có một hàm mask áp dụng đúng cho email, địa chỉ, account number, ghi chú tự do, ảnh, timestamps và behavioral history. Nên có **transformation registry** theo field, dataset, category và mục tiêu test.
+No single mask function fits emails, addresses, account numbers, free-text notes, images, timestamps, and behavioral histories. Maintain a **transformation registry** keyed by field, dataset, category, and test goal.
 
-### 11.1. Các chiến lược
+### 11.1. Strategies
 
-| Dữ liệu | Chiến lược cân nhắc | Điểm cần kiểm chứng |
+| Data | Strategy to consider | What to verify |
 |---|---|---|
-| Customer email | Thay bằng địa chỉ giả có domain dành cho test | Không có email thật; không gửi ra internet |
-| Phone | Thay bằng số giả/định dạng giả do hệ thống test quy định | Không trùng thuê bao thật có thể liên hệ |
-| Shipping address | Địa chỉ synthetic hoặc vùng tổng quát | Không còn địa chỉ hiếm có thể nhận diện |
-| Name | Tên giả độc lập với người thật | Không lộ trong notes/filename |
-| Birth date/age | Chuyển sang age band nếu đủ | Không vô ý giữ ngày sinh chính xác |
-| Financial reference | Sandbox-only reference | Không có credential thanh toán thật |
-| Password hash | Không copy; cấp test account mới | Không reuse hash production |
-| Access/refresh token | Hủy bỏ/thay bằng fake nonfunctional token | Không kết nối lại prod |
-| IP/device IDs | Replace/generalize theo mục tiêu | Không giữ stable cross-domain linkage |
-| Geolocation | Synthetic coordinates hoặc coarsen | Không suy ra nơi cư trú thật |
-| Free text | Curated synthetic narrative hoặc review sâu | Không sót PII/secret trong text |
-| File binary | Synthetic artifact cùng type/size/features | Không còn metadata/embedded data |
-| Order status | Giữ enum/logic khi không nhạy cảm theo bối cảnh | Test state machine không bị phá |
-| Timestamps | Shift theo group hoặc generate, nếu phù hợp | Giữ ordering mà giảm uniqueness |
-| IDs/FKs | Dataset-scoped mapping | Quan hệ đúng, mapping không lộ |
-| Derived score | Recompute từ synthetic hoặc scope review | Không coi score vô hại |
+| Customer email | Replace with fake addresses under test-reserved domains | No real emails; none routed to internet |
+| Phone | Replace with test-designated fake numbers/patterns | Does not collide with reachable real subscribers |
+| Shipping address | Synthetic address or generalized region | No rare identifying addresses left |
+| Name | Fake names independent of real people | Not leaked in notes/filenames |
+| Birth date/age | Convert to age bands if adequate | Exact birthdates not accidentally kept |
+| Financial reference | Sandbox-only reference | No real payment credentials |
+| Password hash | Omit; provision fresh test accounts | Never reuse production hashes |
+| Access/refresh token | Strip/replace with fake nonfunctional tokens | Cannot authenticate back to prod |
+| IP/device IDs | Replace/generalize per goal | No stable cross-domain linkage left |
+| Geolocation | Synthetic coordinates or coarsened | Real home locations cannot be inferred |
+| Free text | Curated synthetic text or deep review | No leftover PII/secrets inside prose |
+| File binaries | Synthetic artifacts matching type/size/traits | No metadata/embedded hidden data left |
+| Order status | Keep enums/logic when non-sensitive in context | State machines stay intact |
+| Timestamps | Group-shift or generate where suitable | Preserves ordering while cutting uniqueness |
+| IDs/FKs | Dataset-scoped mapping | Relations intact, mapping unexposed |
+| Derived score | Recompute from synthetic or review scope | Never treat scores as harmless |
 
-### 11.2. Omit và replace thường mạnh hơn che một phần
+### 11.2. Omit and replace beat partial masking
 
-Nếu không cần email để test thanh toán, **không mang cột email sang**. Nếu test cần validation email, tạo email giả theo pattern; không chuyển email thật thành kiểu giữ chữ đầu/cuối.
+If payment tests do not need emails, **drop the email column**. If tests need email validation, generate pattern-valid fake addresses rather than keeping partial real emails with first/last characters visible.
 
-### 11.3. Masking là transformation, không luôn là deletion
+### 11.3. Masking is transformation, not necessarily deletion
 
-Ký tự dấu sao hoặc redaction ở UI không bảo đảm backing JSON, text layer, file metadata hay snapshots không còn original. Cần validation trên **artifact thực sự được chuyển**.
+Asterisks or UI redaction do not ensure backing JSON, PDF text layers, file metadata, or snapshots lack originals. Validate on the **actual transferred artifact**.
 
-### 11.4. Giữ tính hợp lệ nghiệp vụ
+### 11.4. Preserve business validity
 
-Thay cùng một customer ID bằng những ID khác nhau ở Orders và Tickets có thể phá FK. Ngược lại, giữ original ID có thể cho phép join với dữ liệu public hoặc production. Sử dụng **dataset-scoped deterministic mapping** khi thật sự cần quan hệ.
+Swapping the same customer ID for mismatched values in Orders and Tickets breaks FKs. Keeping original IDs risks joins against public or production data. Use **dataset-scoped deterministic mapping** when joins are truly necessary.
 
-### 11.5. Không biến dữ liệu giả thành dữ liệu có hiệu lực
+### 11.5. Never make fake data valid in live systems
 
-Ví dụ fake payment credential, phone và API token phải được thiết kế để **không thanh toán, không xác thực, không liên hệ người thật** trong các hệ thống ngoài. Tránh random số hợp format rồi vô tình trùng account/number thật.
+Fake payment credentials, phones, and API tokens must be crafted so they **cannot charge, authenticate, or contact real people** externally. Avoid random format-valid numbers that could collide with real accounts/phones.
 
-## 12. Pseudonymization và deterministic mapping
+## 12. Pseudonymization and deterministic mapping
 
-### 12.1. Vì sao cần ổn định trong một dataset?
+### 12.1. Why consistency within one dataset matters
 
-Một khách có order và ticket cần remap nhất quán để test join:
+A customer with orders and tickets needs consistent remapping to test joins:
 
 ~~~text
 Production:
@@ -441,7 +441,7 @@ Test dataset:
 test_customer_17 -> test_order_37, test_order_38 -> test_ticket_11
 ~~~
 
-Các aliases phải mới, chỉ dùng trong phạm vi test và không chứa original IDs.
+Aliases must be fresh, scoped strictly to that test dataset, and free of original IDs.
 
 ### 12.2. Mapping registry
 
@@ -455,45 +455,45 @@ created_at
 expiry_policy_reference
 ~~~
 
-**Cảnh báo:** Mapping bảng từ original ID sang test ID là dữ liệu có độ nhạy cao. Không chuyển mapping sang test zone trừ khi có căn cứ đặc biệt; ưu tiên thực hiện mapping trong vùng bảo vệ nguồn và chỉ export alias.
+**Warning:** The table mapping original IDs to test IDs is highly sensitive. Never transfer mappings into test zones without special justification; perform mapping inside the protected source boundary and export aliases only.
 
-### 12.3. Deterministic hash không tự ẩn danh
+### 12.3. Deterministic hashes are not automatic anonymization
 
-Hash không khóa của email/phone thường dễ bị đoán đối với domain giá trị hạn chế. HMAC với khóa được bảo vệ có thể giảm khả năng dò đoán nhưng output vẫn có khả năng liên kết và mapping policy cần được kiểm soát. **Không tuyên bố HMAC cho phép bỏ mọi kiểm soát dữ liệu cá nhân.**
+Unkeyed hashes of emails/phones are easily brute-forced over small domains. HMAC with protected keys deters guessing, yet outputs remain linkable and require mapping policy controls. **Never claim HMAC removes all personal data protections.**
 
 ### 12.4. Domain separation
 
-Nếu dùng pseudonyms ổn định toàn tổ chức, các nhóm có thể join datasets ngoài scope. Nên cân nhắc alias theo **dataset/purpose/recipient/tenant** để hạn chế linkability.
+Org-wide stable pseudonyms let teams join datasets beyond approved scope. Scope aliases per **dataset/purpose/recipient/tenant** to limit linkage.
 
-### 12.5. Referential integrity và uniqueness
+### 12.5. Referential integrity and uniqueness
 
-Mapping cần đảm bảo:
-- Same input key trong cùng namespace cho same output alias.
-- Different source entities không bị collision trong phạm vi test.
-- FK ở bảng con trỏ tới đúng parent alias.
-- Composite keys và multi-tenant IDs không bị trộn.
-- Mapping được kiểm tra trên dataset trước khi import.
+Mappings must ensure:
+- Same input key within a namespace maps to the same output alias.
+- Distinct source entities never collide within the test scope.
+- Child table FKs point to matching parent aliases.
+- Composite keys and multi-tenant IDs never bleed across boundaries.
+- Mappings are validated on the dataset prior to import.
 
-### 12.6. Rotate và delete mapping
+### 12.6. Rotate and delete mappings
 
-Mapping có thể cần tồn tại ngắn để tái tạo test hoặc phục vụ correction, nhưng không mặc định giữ vô hạn. Khi không cần, xóa theo retention policy, đồng thời đánh giá còn những derived aliases/linkage nào có thể tồn tại.
+Mappings may persist briefly for test reproducibility or corrections, never indefinitely by default. Delete per retention policy while assessing remaining derived aliases/linkage.
 
-## 13. Đánh giá khả năng tái nhận diện
+## 13. Assessing re-identification risk
 
-### 13.1. Direct vs quasi-identifiers
+### 13.1. Direct vs. quasi-identifiers
 
-- **Direct identifiers:** email, phone, tên, official ID.
-- **Quasi-identifiers:** tổ hợp tuổi, ZIP, nghề, vùng, thời gian hiếm.
-- **Sensitive attributes:** sức khỏe, tài chính, hành vi hoặc thuộc tính được phân loại.
+- **Direct identifiers:** email, phone, name, official ID.
+- **Quasi-identifiers:** combinations of age, ZIP, profession, region, rare timestamps.
+- **Sensitive attributes:** health, finance, behaviors, or classified traits.
 - **Linkability keys:** stable tokens, hashes, order IDs, device IDs.
 
-Xóa direct identifiers chưa đủ khi nhiều quasi-identifiers vẫn cùng mô tả một người hiếm gặp.
+Stripping direct identifiers fails when quasi-identifiers still single out a rare individual.
 
-### 13.2. Tập con nhỏ đôi khi nhạy cảm hơn
+### 13.2. Small subsets can be more sensitive
 
-Một bản sao chỉ có vài trường hợp hiếm, được chọn để debug, có thể rất dễ đối chiếu với sự kiện công khai hoặc log nội bộ. Không suy “dataset càng nhỏ càng anonymous”.
+A tiny slice picked for debugging rare bugs can be trivially matched against public events or internal logs. Never assume "smaller dataset means more anonymous".
 
-### 13.3. Mô hình kiểm tra rủi ro
+### 13.3. Risk assessment framework
 
 ~~~text
 Inputs:
@@ -511,138 +511,138 @@ Outputs:
   review and verification requirements
 ~~~
 
-Đây là framework đánh giá, không phải một công thức cho ra bảo đảm tuyệt đối.
+This is an evaluation framework, not a formula yielding absolute guarantees.
 
-### 13.4. K-anonymity và giới hạn
+### 13.4. K-anonymity and its limits
 
-Các kỹ thuật như k-anonymity có thể hữu ích khi thích hợp, nhưng không tự ngăn attribute disclosure, background knowledge, composition hay differencing. Không coi việc k đạt một ngưỡng bất kỳ là kết luận pháp lý chung.
+Techniques like k-anonymity help where suitable, yet do not prevent attribute disclosure, background-knowledge attacks, composition, or differencing. Never treat meeting an arbitrary `k` threshold as blanket legal compliance.
 
-### 13.5. Differential privacy nếu có
+### 13.5. Differential privacy where applicable
 
-Nếu chia sẻ statistics để sinh synthetic distribution, một cơ chế Differential Privacy cần xác định unit of protection, neighboring datasets, sensitivity, contribution bounds, privacy budget và composition. Thêm noise tùy ý không tương đương DP.
+If releasing statistics to drive synthetic distributions, a Differential Privacy mechanism must specify protection unit, neighboring datasets, sensitivity, contribution bounds, privacy budget, and composition. Adding arbitrary noise is not DP.
 
-### 13.6. Output nguy hiểm qua lần kết hợp
+### 13.6. Risky outputs via joins
 
-Một test dataset đã transform có thể được join với production customer list bởi developer có quyền cao. Cần cả **technical isolation, scoped aliases, policy và monitoring**, không chỉ transformation.
+A transformed test dataset could still be joined against production customer lists by privileged developers. Pair transformation with **technical isolation, scoped aliases, policies, and monitoring**.
 
-## 14. Giữ tính nhất quán của dữ liệu thử nghiệm
+## 14. Preserving test data consistency
 
-### 14.1. Tại sao không thay ngẫu nhiên từng field?
+### 14.1. Why not randomize each field independently?
 
-Một Order có shipping method STORE_PICKUP nhưng vẫn có address bắt buộc có thể làm test logic thất bại. Một PaymentRefund phải tham chiếu transaction đã tồn tại; nếu token random không liên kết, test trở nên vô ích.
+An Order with `shippingMethod=STORE_PICKUP` alongside a mandatory street address may break app logic. A `PaymentRefund` must point to an existing transaction; unlinked random tokens make tests useless.
 
-### 14.2. Quy tắc toàn vẹn
+### 14.2. Integrity rules
 
-| Quan hệ | Bất biến ví dụ |
+| Relationship | Example invariant |
 |---|---|
-| Order → Customer | Mỗi order được liên kết đúng một synthetic customer |
-| Order → OrderItems | orderId tồn tại; số lượng nhất quán |
-| Refund → Payment | Refund trỏ sandbox payment record hợp lệ |
-| Ticket → Order | Ticket tham chiếu đúng order alias |
-| Partner assignment | Partner đúng tenant và state |
-| Timestamp lifecycle | createdAt không sau completedAt khi business cấm |
-| Contact channel | Chỉ fake channel có khả năng test |
-| Geography | Region/zip/time-zone vẫn hỗ trợ scenario |
-| State machine | Không sinh trạng thái bất hợp lệ trừ negative test |
+| Order → Customer | Every order links to one valid synthetic customer |
+| Order → OrderItems | `orderId` exists; quantities consistent |
+| Refund → Payment | Refund points to valid sandbox payment record |
+| Ticket → Order | Ticket references valid order alias |
+| Partner assignment | Partner matches tenant and state |
+| Timestamp lifecycle | `createdAt` not after `completedAt` when forbidden by rules |
+| Contact channel | Only testable fake channels |
+| Geography | Region/zip/time-zone still support scenarios |
+| State machine | No invalid states except negative tests |
 
-### 14.3. Preserve distribution khi cần nhưng không giữ danh tính
+### 14.3. Preserve distributions when needed without keeping identities
 
-Với load testing có thể cần skew, số quan hệ, file sizes hoặc order items distribution. Có thể sinh graph synthetic dựa trên statistics đã được duyệt thay vì mang raw identifiers.
+Load tests may need skew, cardinality, file sizes, or order-item distributions. Generate synthetic graphs from approved summary statistics rather than carrying raw identifiers.
 
-### 14.4. Đừng giữ chính xác mọi timestamp nếu không cần
+### 14.4. Do not keep exact timestamps unnecessarily
 
-Timestamp rất cụ thể kết hợp vài thuộc tính có thể đủ nhận diện. Khi test chỉ cần relative ordering, có thể shift theo entity/group để giữ quan hệ thời gian, nhưng cần review tác động lên tính đúng và timezone logic.
+Exact timestamps combined with other fields can identify subjects. When tests only need relative ordering, shift timestamps per entity/group to retain sequence, verifying timezone and business logic still hold.
 
-### 14.5. Referential integrity test không phải privacy test
+### 14.5. Referential integrity tests are not privacy tests
 
-Một copy có FK hợp lệ vẫn có thể lộ PII. Và một dataset được mask mạnh nhưng phá FK có thể không đáp ứng mục tiêu kiểm thử. Phải có **privacy gate và fidelity gate độc lập**.
+A dataset with intact FKs can still leak PII. Conversely, heavily masked data with broken FKs may fail testing needs. Run **independent privacy gates and fidelity gates**.
 
-### 14.6. Nulls, duplicates, invalid values
+### 14.6. Nulls, duplicates, and invalid values
 
-Synthetic fixtures nên bao gồm null, missing, duplicate, Unicode, boundary lengths và erroneous states khi test yêu cầu; không vì dữ liệu sanitized đẹp hơn production mà bỏ sót lỗi cần phát hiện.
+Synthetic fixtures should include nulls, missing fields, duplicates, Unicode, boundary lengths, and malformed states as required; never mask out edge cases that hide real bugs.
 
-## 15. Free text, attachments và dữ liệu phi cấu trúc
+## 15. Free text, attachments, and unstructured data
 
-### 15.1. Field có tên vô hại vẫn có dữ liệu nhạy cảm
+### 15.1. Benign-looking field names can hold sensitive data
 
-Các field như message, note, description, filename, exceptionText và comments có thể chứa email, phone, address, password hoặc thông tin cá nhân do user nhập.
+Fields like `message`, `note`, `description`, `filename`, `exceptionText`, and `comments` routinely store user-entered emails, phones, addresses, passwords, or personal notes.
 
-### 15.2. Regex không đủ
+### 15.2. Regexes are insufficient
 
-Một detector nhận email theo pattern có thể bỏ sót tên riêng, địa chỉ viết bằng lời, tiếng Việt với dấu, dữ liệu có encoding và định danh domain-specific. Cần:
-- Loại bỏ hoàn toàn free text nếu không cần.
-- Thay bằng curated synthetic text.
-- Dùng detector đa phương pháp khi có căn cứ.
-- Human review theo quyền và phạm vi.
-- Kiểm tra false negatives với test set phù hợp.
+Pattern detectors miss proper names, prose addresses, diacritics, encoded payloads, and domain-specific IDs. Do:
+- Drop free text completely when unneeded.
+- Substitute curated synthetic prose.
+- Use multi-method detectors where justified.
+- Conduct authorized, scoped human review.
+- Validate false-negative rates against realistic test suites.
 
-### 15.3. PDF và spreadsheet
+### 15.3. PDFs and spreadsheets
 
-Tệp có thể giữ:
-- Text layer phía dưới ô che.
-- Metadata author/title/last editor.
-- Embedded attachment.
+Files can retain:
+- Text layers underneath black boxes.
+- Author/title/last-editor metadata.
+- Embedded attachments.
 - Comments/notes.
 - Hidden worksheets/columns.
-- Change tracking và revision.
-- Form values và annotations.
+- Change tracking and revisions.
+- Form values and annotations.
 
-Một file nhìn được che trong preview chưa chắc đã được **redact dữ liệu ở biểu diễn thực**.
+A document appearing redacted in preview is not necessarily **redacted in its underlying representation**.
 
-### 15.4. Ảnh, âm thanh và video
+### 15.4. Images, audio, and video
 
-Screenshot có thể chứa inbox/email hoặc biển số; ảnh có EXIF GPS; audio/video có lời nói nhạy cảm. Nếu test chỉ cần kích thước/định dạng, tạo synthetic media. Nếu cần test pipeline đa phương thức, thiết kế review theo file type và giới hạn thu thập.
+Screenshots may reveal inboxes/emails or license plates; photos hold EXIF GPS; audio/video capture spoken PII. When tests only need sizes/formats, generate synthetic media. When testing multimodal pipelines, review per file type and minimize collection.
 
 ### 15.5. Archives
 
-ZIP/TAR có thể chứa nested files, hidden artifacts hoặc path names nhạy cảm. Scan theo manifest và định dạng; áp giới hạn depth/size để tránh zip bomb. **Unscannable** là trạng thái chưa đủ thông tin, không phải CLEAN.
+ZIP/TAR archives can contain nested files, hidden artifacts, or sensitive path names. Inspect manifests and formats; cap depth/size against zip bombs. **Unscannable** means insufficient information, never CLEAN.
 
-### 15.6. Giữ file test đã duyệt
+### 15.6. Keep approved test files minimal
 
-Nếu bug thật chỉ xuất hiện trên một malformed PDF, có thể tạo một tệp synthetic tái hiện cấu trúc lỗi thay vì giữ toàn hợp đồng thật. Nếu không thể, dùng controlled enclave và chỉ những người có authority.
+If a real bug triggers only on a malformed PDF, craft a synthetic file reproducing that malformed structure rather than keeping an entire customer contract. If impossible, use a controlled enclave restricted to authorized personnel.
 
-## 16. Credentials, secrets và dữ liệu xác thực
+## 16. Credentials, secrets, and authentication material
 
-### 16.1. Không copy production secrets
+### 16.1. Never copy production secrets
 
-Các bản sao có thể chứa:
+Copies may inadvertently capture:
 
 - API keys, service credentials, connection strings.
 - Access/refresh tokens, sessions, cookies.
-- Password hashes và recovery material.
+- Password hashes and recovery material.
 - Certificate private keys.
 - OAuth client secrets.
 - HMAC/encryption keys.
 - Payment provider credentials.
 - Messaging platform tokens.
-- Signed download URLs còn hiệu lực.
-- Cloud metadata hoặc bootstrap credentials.
+- Unexpired signed download URLs.
+- Cloud metadata or bootstrap credentials.
 
-Không chỉ thay giá trị trong application.yml; secrets có thể nằm trong database, env vars, backup, user preferences, integration config và log.
+Do not swap only `application.yml` values; secrets hide inside databases, env vars, backups, user preferences, integration configs, and logs.
 
-### 16.2. Password hash không an toàn để mang sang test
+### 16.2. Production password hashes are unsafe in test
 
-Dù không có plaintext, hash production có thể bị brute-force hoặc reused trong test auth service, cho phép đăng nhập bằng credential thật nếu mật khẩu còn hiệu lực. Nên tạo test users mới với identity/test secrets riêng.
+Even without plaintext, production hashes can be brute-forced or replayed against test auth systems, enabling logins with real user passwords. Provision fresh test users with test-only secrets.
 
-### 16.3. Token phải không có hiệu lực
+### 16.3. Tokens must be nonfunctional
 
-Thay raw token bằng chuỗi giả dễ nhận biết, không thuộc issuer production và không thể dùng trên provider thật. Đừng dùng random string trùng chuẩn rồi vô tình được upstream chấp nhận.
+Replace raw tokens with clearly recognizable fake strings outside production issuers and rejected by live providers. Never generate random format-matching strings that could accidentally collide upstream.
 
-### 16.4. Key rotation khi có sự cố
+### 16.4. Key rotation on exposure
 
-Nếu một bản sao đã vô tình chứa active secret ở môi trường ngoài scope, xóa file không luôn đủ. Cần đánh giá **revoke/rotate**, phạm vi log/CI/backup, hoạt động truy cập và incident response.
+If an active secret accidentally landed in an out-of-scope copy, deleting the file is often insufficient. Evaluate **revoking/rotating**, checking logs/CI/backups, inspecting access history, and running incident response.
 
-### 16.5. Không sao chép định danh thiết bị/xác thực
+### 16.5. Never copy device/auth enrollments
 
-Production MFA enrollment, device tokens, security questions, trusted-device IDs và magic links không nên mang sang staging để test login. Xây dựng identity fixtures trong hệ thống giả hoặc IdP sandbox.
+Production MFA enrollments, device tokens, security questions, trusted-device IDs, and magic links should stay out of staging login tests. Build identity fixtures in mock providers or sandbox IdPs.
 
-### 16.6. Fake secrets không nên bị log tràn lan
+### 16.6. Avoid logging fake secrets excessively
 
-Dữ liệu giả vẫn cần dọn theo lifecycle, và log nên được giảm để tránh biến thói quen log raw credentials thành thiết kế production.
+Fake credentials still need lifecycle cleanup, and logging should stay minimized so raw credential logging habits never bleed into production designs.
 
-## 17. Tách môi trường và chặn tác động outbound
+## 17. Environment isolation and blocking outbound side effects
 
-### 17.1. Ranh giới tối thiểu
+### 17.1. Minimum boundaries
 
 ~~~mermaid
 flowchart LR
@@ -656,107 +656,107 @@ flowchart LR
     A -. "Denied by egress policy" .-> E["Production/external endpoints"]
 ~~~
 
-### 17.2. Egress deny-by-default
+### 17.2. Deny-by-default egress
 
-Chạy thử trên dữ liệu đã biến đổi vẫn có thể gây side effect. Nên chủ động chặn:
-- Email/SMS push ra bên ngoài.
-- Payments/refunds/settlements.
+Even transformed data can trigger side effects. Proactively block:
+- Outbound emails/SMS.
+- Live payments/refunds/settlements.
 - Production webhooks/CRM/ticket creation.
-- Partner API calls.
-- Cloud object sharing/public links.
-- AI/provider endpoints chưa được phê duyệt.
-- Data replication hoặc sync jobs ngược production.
+- Live partner API calls.
+- Public cloud object sharing/links.
+- Unapproved AI/provider endpoints.
+- Replication or sync jobs back toward production.
 
-### 17.3. Fake sinks hữu ích
+### 17.3. Fake sinks work well
 
-Có thể dùng local mail catcher, mock HTTP servers, payment sandbox, synthetic phone channels và internal queue. Nhưng phải cấu hình xác nhận **test client chỉ có credential và URL của test**, không dựa vào tên class.
+Use local mail catchers, mock HTTP servers, payment sandboxes, synthetic phone channels, and internal queues. Verify configurations ensure **test clients hold only test credentials and URLs**, rather than relying on class names.
 
-### 17.4. Không chỉ sửa DNS
+### 17.4. Never rely on DNS rewrites alone
 
-DNS rewrite có thể bị bypass bằng IP tĩnh, proxy, library riêng hoặc cached address. Network egress controls, IAM separation, credential scoping và end-to-end tests phải phối hợp.
+DNS overrides can be bypassed via static IPs, proxies, custom libraries, or cached lookups. Combine network egress controls, IAM separation, credential scoping, and end-to-end verification tests.
 
-### 17.5. Loại bỏ schedule và background jobs nguy hiểm
+### 17.5. Disable dangerous schedules and background jobs
 
-Sau restore clone, cron, CDC, billing scheduler, report exports, notification retry, cleanup hoặc customer sync có thể tự chạy. **Disable trước khi mở app/worker traffic**, review theo job inventory, rồi chỉ bật các jobs cần test với dữ liệu giả.
+After restoring a clone, cron jobs, CDC, billing schedulers, report exports, notification retries, cleanups, or customer syncs may auto-fire. **Disable them before starting app/worker traffic**, review against a job inventory, and re-enable only approved test jobs on fake data.
 
-### 17.6. Không để môi trường test gọi lại production
+### 17.6. Never let test call back to production
 
-Test DB credentials không nên có quyền ghi production; test workload identities, queues, object storage và webhooks phải tách. Tránh dùng production signing keys khiến staging token có hiệu lực ở production.
+Test DB credentials must lack production write access; separate test workload identities, queues, object storage, and webhooks. Never share production signing keys that make staging tokens valid in production.
 
-## 18. Database dump, snapshot và restore vào test
+## 18. Database dumps, snapshots, and restoring into test
 
-### 18.1. Backup phục vụ recovery khác test copy
+### 18.1. Recovery backups differ from test copies
 
-Một snapshot được tạo để DR không tự được phép restore thành môi trường test. Restore có thể mang theo **raw PII, roles, grants, secrets, triggers, service endpoints và data retention state**.
+A snapshot taken for DR is not automatically cleared for test restores. It can drag in **raw PII, roles, grants, secrets, triggers, service endpoints, and data retention states**.
 
-### 18.2. Các bước an toàn ở mức khái quát
+### 18.2. High-level safe steps
 
-1. Review thật sự cần snapshot thay synthetic không.
-2. Xác nhận owner và approval của source/target.
-3. Chuẩn bị isolated restore zone không có public ingress/egress.
-4. Disable app workers/integrations trước khi restore.
-5. Restore vào encrypted, access-restricted target.
-6. Chạy controlled transform/sanitization khi cần theo boundary.
-7. Revoke/replace secrets, tokens, permissions và outbound config.
-8. Validate privacy, schema/fidelity và effective IAM.
-9. Chỉ mở test access sau gate PASS.
-10. Quản lý backup/clone/tạm files và cleanup.
+1. Review whether a snapshot is truly needed over synthetic data.
+2. Confirm source/target owners and approvals.
+3. Prepare an isolated restore zone lacking public ingress/egress.
+4. Disable app workers/integrations before restoring.
+5. Restore into an encrypted, access-restricted target.
+6. Run controlled transformation/sanitization per boundary.
+7. Revoke/replace secrets, tokens, permissions, and outbound configs.
+8. Validate privacy, schema/fidelity, and effective IAM.
+9. Open test access only after gate PASS.
+10. Manage restore backups/clones/temp files and cleanup.
 
-**Ưu tiên:** Nếu thực hiện transformation ở trusted production zone trước transfer là khả thi, nên dùng luồng đó để raw không tới target. Nếu cần restore raw vào enclave để transform, enclave phải được quản lý như **nơi xử lý raw nhạy cảm**, không coi là staging thông thường.
+**Priority:** Where transforming inside the trusted production zone prior to transfer is feasible, prefer that flow so raw data never reaches the target. If raw data must enter an enclave for transformation, govern the enclave as a **sensitive raw-data zone**, never casual staging.
 
-### 18.3. Snapshot và incremental restore
+### 18.3. Snapshots and incremental restores
 
-Full snapshot có thể cần incremental logs/WAL/binlogs để nhất quán. Những log đó cũng chứa data changes, kể cả PII đã bị xóa sau snapshot. Quản lý authorization/retention và cleanup của artifacts phục hồi.
+Full snapshots may require incremental logs/WAL/binlogs for consistency. Those logs also capture mutations, including PII deleted post-snapshot. Govern authorization/retention and cleanup of all recovery artifacts.
 
-### 18.4. Không bỏ qua database grants
+### 18.4. Never overlook database grants
 
-Một clone có thể đem theo production roles, grant PUBLIC, superuser accounts, extensions, foreign data wrappers, scheduled jobs hoặc links sang database khác. Quét/cấu hình lại trước khi test access.
+A clone carries production roles, `PUBLIC` grants, superuser accounts, extensions, foreign data wrappers, scheduled jobs, or database links. Audit/reconfigure before granting test access.
 
-### 18.5. Database triggers và links
+### 18.5. Database triggers and external links
 
-Khi import, trigger có thể gọi external URL hoặc bảng ngoại. Đặt network/credential restrictions trước; không chỉ “tắt email job” mà quên database functions và event hooks.
+During import, triggers can call external URLs or remote tables. Enforce network/credential restrictions upfront; do not merely "stop the email worker" while forgetting DB functions and event hooks.
 
-### 18.6. Một restore không có hiệu lực vô hạn
+### 18.6. Test restores must not live forever
 
-Test dataset phải có approved expiry, backups/incrementals inventory và owner. Không giữ raw restore để “tiện khi cần lại”.
+Test datasets need approved expiry, backups/incrementals inventory, and owners. Never keep raw restores around "in case we need them again".
 
-## 19. Object storage, data lake và file-level copies
+## 19. Object storage, data lakes, and file-level copies
 
-### 19.1. Một bản copy có thể nhiều versions
+### 19.1. One copy can have many versions
 
-Object storage có thể bật versioning, replication, lifecycle, legal hold, thumbnails/preview hoặc CDN. Xóa current object pointer không nhất thiết xóa versions, replicas và backups.
+Object storage may enable versioning, replication, lifecycles, legal holds, thumbnails/previews, or CDNs. Deleting the current object pointer does not automatically delete versions, replicas, and backups.
 
-### 19.2. Metadata là dữ liệu
+### 19.2. Metadata is data
 
-Object key như customer-email/file-name, EXIF, tags, user metadata, access logs và manifest có thể tiết lộ thông tin. Sanitization phải xem cả nội dung lẫn metadata/ACL.
+Object keys like `customer-email/file-name`, EXIF, tags, user metadata, access logs, and manifests can expose sensitive details. Sanitization must inspect contents, metadata, and ACLs.
 
 ### 19.3. Export files
 
-Một CSV/XLSX/PDF được sinh từ data test cũng là bản sao downstream. Quản lý:
-- File contents và hidden elements.
-- Download links và expiry.
-- Egress/recipient.
+A CSV/XLSX/PDF generated from test data is a downstream copy. Manage:
+- File contents and hidden elements.
+- Download links and expirations.
+- Egress/recipients.
 - Retention/cleanup.
 - Index/search references.
-- Access logs không chứa giá trị nhạy cảm.
+- Access logs free of sensitive values.
 
-### 19.4. Prefix riêng không đủ
+### 19.4. A `/test/` prefix is insufficient
 
-Object path /test/ không tự private. Xác nhận bucket policy, access points, public access block, signed URLs, encryption/key policy và principal permissions.
+Object path `/test/` is not inherently private. Verify bucket policies, access points, public access blocks, signed URLs, encryption/key policies, and principal permissions.
 
-### 19.5. Shared workspace
+### 19.5. Shared workspaces
 
-Không đẩy raw dumps lên issue tracker, chat, shared drive hoặc personal bucket để tiện review. Khi cần trao đổi, dùng metadata/evidence an toàn hoặc approved secure review.
+Never drop raw dumps onto issue trackers, chat channels, shared drives, or personal buckets for debugging convenience. Share safe metadata/evidence or use approved secure enclaves.
 
-### 19.6. Small files cũng có rủi ro
+### 19.6. Small files still carry risk
 
-Một tệp nhỏ chứa một customer hiếm có thể nhạy cảm hơn một aggregate lớn. Volume không phải thước đo duy nhất.
+A tiny file holding one rare customer can be more sensitive than a large aggregate. Volume is not the sole risk measure.
 
-## 20. Streams, CDC, event replay và message brokers
+## 20. Streams, CDC, event replay, and message brokers
 
-### 20.1. Không replay production messages một cách mù
+### 20.1. Never blindly replay production messages
 
-Một event chứa shippingAddress, email, payment reference hoặc full CustomerEntity không được đưa thẳng vào test broker mở quyền. Nó cũng có thể kích hoạt consumer/webhook thực.
+Events holding `shippingAddress`, emails, payment references, or full `CustomerEntity` payloads must not feed an open test broker. They can also trigger live consumers/webhooks.
 
 ### 20.2. Sanitized event contract
 
@@ -770,112 +770,112 @@ Một event chứa shippingAddress, email, payment reference hoặc full Custome
 }
 ~~~
 
-Đây là synthetic payload; consumer phải có topic/identity test riêng. Không tự publish event cũ với id production nếu hệ thống có idempotency/deduplication dùng chung.
+This is a synthetic payload; consumers need separate test topics/identities. Never republish old events carrying production IDs if idempotency/deduplication stores are shared.
 
-### 20.3. CDC replication là bản copy liên tục
+### 20.3. CDC replication is continuous copying
 
-Nếu test nhận change stream từ production thì dữ liệu mới có thể liên tục chảy qua sau lần sanitize ban đầu. Cần:
-- Approval purpose/fields theo thời gian.
-- Transform từng event trong trusted boundary.
-- Schema drift gate.
+If test consumes a production change stream, fresh raw data flows continuously past initial sanitization. Enforce:
+- Ongoing purpose/field approvals.
+- Per-event transformation inside trusted boundaries.
+- Schema drift gates.
 - Policy change handling.
 - Outbound test-only destinations.
-- Retention và stop switch.
-- Delete/restriction event propagation.
+- Retention and kill switches.
+- Deletion/restriction event propagation.
 
-### 20.4. DLQ và retry payload
+### 20.4. DLQ and retry payloads
 
-Lỗi deserialize hoặc failed job có thể ghi nguyên event vào DLQ, logs hoặc dashboard. Test không nên vô tình giữ raw lại ở những hệ thống có IAM rộng.
+Deserialization errors or failed jobs can dump raw events into DLQs, logs, or dashboards. Tests must not inadvertently persist raw payloads in broadly accessible operational systems.
 
-### 20.5. Replay sau deletion
+### 20.5. Replay after deletion
 
-Một event cũ có thể hồi sinh bản ghi đã bị xóa nếu consumer không áp **current deletion/restriction ledger**. Khi restore/replay để test, cần reconcile chính sách hiện hành trước khi cho phép external access.
+Old events can resurrect deleted records if consumers fail to enforce the **current deletion/restriction ledger**. During test restores/replays, reconcile current policies before opening external access.
 
 ### 20.6. Consumer side effects
 
-Ngay cả sanitized event cũng có thể cập nhật order thực nếu test consumer dùng credential hoặc topic production. Cách ly **namespaces, accounts, brokers và network** chứ không chỉ thay nội dung.
+Even sanitized events can mutate real orders if test consumers use production credentials or topics. Isolate **namespaces, accounts, brokers, and networks**, not just payload contents.
 
-## 21. Cache, search index và bản sao không hiển thị
+## 21. Caches, search indexes, and invisible copies
 
-### 21.1. Cache copy tự hình thành sau import
+### 21.1. Caches populate automatically post-import
 
-Test app đọc data đã import và tạo Redis/Caffeine/HTTP cache, query cache hoặc browser storage. Các bản sao đó cần retention, deletion và scope riêng.
+Test apps reading imported data populate Redis/Caffeine/HTTP caches, query caches, or browser storage. These copies need dedicated retention, deletion, and scoping.
 
-### 21.2. Search index
+### 21.2. Search indexes
 
-Index/keyword/document store có thể giữ raw free text, snippets, metadata, embeddings. Xóa DB staging nhưng không xóa index thì PII có thể còn.
+Indexes/keyword/document stores can hold raw free text, snippets, metadata, and embeddings. Deleting staging DBs without purging search indexes leaves PII intact.
 
-### 21.3. Query cache và report cache
+### 21.3. Query caches and report caches
 
-Một report builder có thể lưu temporary table hoặc CSV trong warehouse, object storage và BI tool. Không coi test dataset đã cleanup nếu derived outputs còn bị truy cập.
+Report builders can persist temporary tables or CSVs inside warehouses, object stores, and BI tools. Never treat a test dataset as cleaned while derived outputs stay readable.
 
-### 21.4. Cache key và logs
+### 21.4. Cache keys and logs
 
-Không dùng email/phone/identifier thực làm key. Key names có thể nằm trong APM, metrics và snapshots. Ưu tiên opaque test references.
+Never use real emails/phones/identifiers as cache keys. Key names surface in APMs, metrics, and snapshots. Prefer opaque test references.
 
 ### 21.5. Offline client copies
 
-Trình duyệt hoặc mobile test device có thể giữ IndexedDB, service-worker CacheStorage hoặc local DB. Dọn khi có thể, nhưng **thiết bị offline/không quản lý có giới hạn xác minh**.
+Browsers or mobile test devices can cache data in IndexedDB, service-worker CacheStorage, or local DBs. Clean up where feasible, while recognizing **verification limits on offline/unmanaged devices**.
 
-### 21.6. Dữ liệu thực không nên đi vào hiệu năng instrumentation
+### 21.6. Real data should not enter performance instrumentation
 
-Một load test chỉ cần profile hình dạng traffic và key distributions, không cần trích raw customer address vào request tracing. Test logs cũng là copies và cần minimization.
+Load tests need traffic shape profiles and key distributions, not raw customer addresses captured inside request traces. Test logs are copies requiring minimization too.
 
-## 22. CI/CD artifacts và máy phát triển
+## 22. CI/CD artifacts and developer workstations
 
-### 22.1. Những nơi bản sao có thể tự xuất hiện
+### 22.1. Where copies appear silently
 
-- Repository và Git history.
-- CI workspace, build cache, test snapshots.
+- Repositories and Git history.
+- CI workspaces, build caches, test snapshots.
 - Unit/integration test logs.
-- Screenshots, video và browser traces.
+- Screenshots, videos, and browser traces.
 - Downloaded SQL dumps.
-- Test reports, coverage artifacts và failure attachments.
+- Test reports, coverage artifacts, and failure attachments.
 - Package/deployment artifacts.
-- Container images và layers.
-- Temporary files, shell history.
-- IDE local history và developer backup.
-- Shared debugger sessions hoặc remote desktop.
-- Ticket/issue comments khi paste sample.
+- Container images and layers.
+- Temporary files, shell histories.
+- IDE local history and developer backups.
+- Shared debugger sessions or remote desktops.
+- Ticket/issue comments pasting samples.
 
-### 22.2. Test fixture nên được phép commit vào Git?
+### 22.2. Should test fixtures be committed to Git?
 
-Có thể commit **synthetic fixtures đã kiểm chứng**, nhưng không commit raw production extract, test-only copy của real customer records, keys hoặc reversible mapping. Chạy secret scanning và review cả Git history; việc xóa file khỏi working tree không xóa history.
+**Verified synthetic fixtures** may be committed; never commit raw production extracts, test copies of real customer records, keys, or reversible mappings. Run secret scanning and inspect Git history; deleting a file from the working tree leaves history intact.
 
 ### 22.3. Runner isolation
 
-CI runner chạy cho pull request không tin cậy hoặc từ forks không nên có secret/data access tương tự protected deployment. Tách runner pools, credentials, network permissions và artifact scopes; tránh phục vụ dữ liệu nhạy cảm qua một job có code không được tin cậy.
+CI runners executing untrusted pull requests or forks must not hold the same secrets/data access as protected deployments. Separate runner pools, credentials, network permissions, and artifact scopes; never expose sensitive data to jobs running untrusted code.
 
-### 22.4. Ephemeral không tự đảm bảo an toàn
+### 22.4. Ephemeral does not guarantee safe erasure
 
-Một runner bị hủy sau job vẫn có thể đã upload artifacts, logs hoặc caches tới storage dài hạn. Cần dọn những bản sao ngoài process/container.
+A runner destroyed post-job may already have uploaded artifacts, logs, or caches to durable storage. Clean up copies outside the container/process too.
 
-### 22.5. Developer laptop
+### 22.5. Developer laptops
 
-Nếu business bắt buộc hỗ trợ một bản sao production-derived trên máy cá nhân, phải đánh giá device management, disk encryption, local admin, backups, screenshots, filesystem indexing, retention và khả năng xác minh xóa. Thông thường **isolated workspace có kiểm soát** sẽ phù hợp hơn.
+If business strictly requires a production-derived copy on a personal workstation, evaluate device management, disk encryption, local admin rights, backups, screenshots, filesystem indexing, retention, and deletion verification. Usually a **controlled isolated workspace** is far safer.
 
-### 22.6. Không in dataset khi test fail
+### 22.6. Do not print datasets on test failure
 
-Nếu assertion trên email/notes thất bại, framework có thể in cả response hoặc diff. Dùng synthetic test data, giới hạn diagnostics, không để raw production data trong report của CI.
+When assertions on emails/notes fail, frameworks may print full responses or diffs. Use synthetic test data, bound diagnostics, and keep raw production data out of CI reports.
 
-## 23. Logs, APM, telemetry và monitoring của môi trường test
+## 23. Logs, APM, telemetry, and test environment monitoring
 
-### 23.1. Một pipeline an toàn có thể bị lộ ở observability
+### 23.1. A safe pipeline can still leak in observability
 
-Ngay cả khi sanitizer cuối cùng tạo dataset đúng, trong giai đoạn extract/transform có thể có:
+Even when the final sanitizer produces a clean dataset, extraction/transformation stages may emit:
 
 - SQL bind parameter logs.
 - Debug body logging.
 - Exception stack traces.
 - Query traces, span attributes.
-- APM payload capture.
-- Crash dump hoặc memory snapshot.
+- APM payload captures.
+- Crash dumps or memory snapshots.
 - Security/DLP finding excerpts.
-- ETL error dumps và DLQ payloads.
+- ETL error dumps and DLQ payloads.
 
-**Monitoring provider cũng là recipient**, cần purpose/fields/retention và cấu hình phù hợp.
+**Monitoring providers are also recipients**, needing purpose/field/retention alignment and proper configuration.
 
-### 23.2. Evidence theo metadata
+### 23.2. Metadata-based evidence
 
 ~~~json
 {
@@ -891,65 +891,65 @@ Ngay cả khi sanitizer cuối cùng tạo dataset đúng, trong giai đoạn ex
 }
 ~~~
 
-Ví dụ synthetic. Việc secretsDetected bằng 0 chỉ cho biết detector/test scope không có finding, **không chứng minh không tồn tại secret ngoài khả năng phát hiện**.
+Synthetic example. `secretsDetected: 0` shows only that tested detectors found nothing within scope; **it does not prove zero secrets exist beyond detection limits**.
 
 ### 23.3. Log activation test
 
-Khi kiểm thử “raw marker không có trong logs”, phải xác nhận logs/collector **đang hoạt động và nhận một safe event**, nếu không kết quả âm tính có thể là false PASS.
+When testing "no raw marker in logs", verify that loggers/collectors are **actually running and receiving a safe canary event**; otherwise negative checks yield false PASSes.
 
-### 23.4. Retention của logs
+### 23.4. Log retention
 
-Logs có thể sống lâu hơn dataset test và ở vùng lưu khác. Khi cleanup copy, cần xem logs có raw, identifiers hoặc payloads thuộc phạm vi deletion/restriction.
+Logs often outlive test datasets in separate stores. When cleaning up copies, assess whether logs hold raw data, identifiers, or payloads within deletion/restriction scope.
 
-### 23.5. Không log mapping hoặc transform keys
+### 23.5. Never log mappings or transform keys
 
-Nếu deterministic token mapping/KMS secret được ghi trong log, lớp pseudonymization mất ý nghĩa bảo vệ. Audit chỉ cần reference, outcomes và phiên bản cấu hình.
+Logging deterministic token mappings or KMS secrets defeats pseudonymization. Audits need only references, outcomes, and config versions.
 
-## 24. AI/ML, RAG, embeddings và evaluation copies
+## 24. AI/ML, RAG, embeddings, and evaluation copies
 
-### 24.1. Test datasets cho AI có nhiều biểu diễn
+### 24.1. AI test datasets take multiple forms
 
-Một test run có thể tạo:
+A single test run can spawn:
 - Raw/curated prompts.
 - Retrieved document chunks.
-- Embeddings/vector index.
+- Embeddings/vector indexes.
 - Agent/tool call requests.
 - Model outputs.
 - Evaluation labels/annotations.
 - Conversation transcripts.
 - Cached completions.
 - Training/fine-tuning files.
-- Provider-side telemetry theo cấu hình.
+- Provider-side telemetry per configuration.
 
-Xóa một file đầu vào không tự xóa tất cả embeddings/traces hoặc model artifacts.
+Deleting an input file does not automatically remove embeddings/traces or model artifacts.
 
-### 24.2. Ưu tiên synthetic evaluation
+### 24.2. Prefer synthetic evaluation
 
-Khi kiểm tra tool calling, security boundary hoặc structured output, có thể tạo fake tickets và synthetic docs có marker. Tránh lấy hàng nghìn support conversations thật chỉ vì dễ dàng.
+When verifying tool calling, security boundaries, or structured outputs, craft fake tickets and synthetic marker docs. Avoid pulling thousands of real support conversations simply out of convenience.
 
-### 24.3. Data derived vẫn có khả năng liên kết
+### 24.3. Derived data stays linkable
 
-Embedding được sinh từ tài liệu nhạy cảm không mặc định vô danh. Vector store, metadata filters và source lineage cần giữ cách phân loại, quyền và deletion handling tương ứng.
+Embeddings derived from sensitive documents are not anonymous by default. Vector stores, metadata filters, and source lineage must maintain matching classification, access control, and deletion propagation.
 
 ### 24.4. RAG tenant isolation
 
-Một test dataset không nên khiến tenant A đọc docs của tenant B do index mới chứa documents từ clone production. Cần synthetic tenants và retrieval authorization ở **trước khi chunks vào prompt**.
+A test dataset must never let tenant A retrieve tenant B's docs due to a newly indexed production clone. Enforce synthetic tenants and retrieval authorization **before chunks enter prompts**.
 
-### 24.5. Tool egress và provider
+### 24.5. Tool egress and providers
 
-Một agent thử nghiệm có thể được nối với CRM/payment/email API thật. Tool gateway phải dùng **test-only credentials, deny-by-default egress, action/recipient scopes**, không tin prompt “đừng gửi email thật” như control đủ tin cậy.
+A test agent could wire into live CRM/payment/email APIs. Tool gateways must enforce **test-only credentials, deny-by-default egress, and action/recipient scopes**, never trusting prompts like "do not send real emails" as security controls.
 
-### 24.6. Model evaluation là purpose riêng
+### 24.6. Model evaluation is a separate purpose
 
-Dữ liệu hợp lệ cho support case thực không mặc nhiên được phép dùng trong AI training/evaluation. Trước khi tạo copy cần review purpose, provider, retention, data type và quyền người liên quan theo bối cảnh.
+Data valid for live support cases is not automatically approved for AI training/evaluation. Before copying, review purpose, provider, retention, data types, and data subject rights in context.
 
-### 24.7. Output chứa synthetic marker vẫn cần quản lý
+### 24.7. Outputs with synthetic markers still require governance
 
-Synthetic dataset không chứa thông tin khách thật nhưng prompts/logs có thể vô tình thêm secrets thật do tool config. Test boundary và monitoring trong evaluation pipeline.
+Even if datasets hold fake customers, prompts/logs can inadvertently pull real secrets from tool configs. Test boundaries and monitor evaluation pipelines.
 
-## 25. Retention và vòng đời của bản sao thử nghiệm
+## 25. Retention and lifecycle of test copies
 
-### 25.1. Bản sao phải có owner và hạn review
+### 25.1. Copies require owners and review deadlines
 
 ~~~text
 copy_reference
@@ -968,43 +968,43 @@ deletion_status
 verification_scope
 ~~~
 
-Không tự lưu email/phone gốc trong metadata registry.
+Never store original emails/phones inside the metadata registry.
 
-### 25.2. Retention là chính sách, không một con số cho mọi dataset
+### 25.2. Retention is policy-driven, not one number for all datasets
 
-Một unit-test fixture synthetic có thể được lưu trong Git lâu dài; một production-derived debug slice thường cần review chặt và thời hạn hẹp; một forensic/DR artifact có obligations khác. **Không chọn số ngày chung** chỉ vì tiện viết script.
+A synthetic unit-test fixture may stay in Git long-term; a production-derived debug slice needs tight review and short expiry; a forensic/DR artifact carries distinct obligations. **Never pick one global day count** merely for script convenience.
 
-### 25.3. Retention bắt đầu từ sự kiện phù hợp
+### 25.3. Trigger retention from appropriate events
 
-Có thể từ:
-- Test case hoàn tất.
-- Bug resolved.
-- Project closed.
-- Approval expired.
-- Dataset superseded.
-- Purpose ended.
-- Security restriction activated.
-- Reviewed retention trigger.
+Possible anchors:
+- Test case completion.
+- Bug resolution.
+- Project closure.
+- Approval expiry.
+- Dataset supersession.
+- End of purpose.
+- Security restriction activation.
+- Reviewed retention triggers.
 
-Cần xác định trigger/version và không tự reset retention mỗi lần dùng dataset.
+Define triggers/versions clearly, and never reset retention clocks on every dataset read.
 
 ### 25.4. Intermediate artifacts
 
-Extract tạm, transform staging, validation temp files và import snapshots có thể sống lâu hơn dataset đích nếu job crash. Cleanup phải bao phủ **success, fail, cancel, timeout và retry**.
+Temporary extracts, transform staging, validation temp files, and import snapshots can outlive target datasets on crashes. Cleanup must cover **success, failure, cancellation, timeout, and retry paths**.
 
-### 25.5. Không để tính bất biến phá deletion requirements
+### 25.5. Never let immutability break deletion obligations
 
-Một immutable backup có thể cần giữ theo mục đích recovery/preservation và không hỗ trợ xóa từng record ngay. Thiết kế hạn chế quyền/serving, backup retention và restore reconciliation; không tuyên bố toàn bộ bytes đã xóa khi chưa có.
+An immutable backup kept for recovery/preservation cannot immediately drop single records. Enforce access/serving restrictions, backup retention, and restore reconciliation; never claim all bytes vanished when they have not.
 
-### 25.6. Review định kỳ nhưng không hứa background tự chạy
+### 25.6. Periodic reviews without assuming magic automation
 
-Nếu hệ thống thực có scheduler, nó có thể rà expired copies, orphan artifacts và stuck workflows. Bài học yêu cầu thiết kế/triển khai scheduler; không coi chỉ có một trường review_due_at là cleanup đã xảy ra.
+Real systems need scheduled jobs scanning expired copies, orphaned artifacts, and stuck workflows. Lessons require building and operating schedulers; having a `review_due_at` column does not execute cleanup.
 
-## 26. Xử lý deletion/restriction từ production tới test copies
+## 26. Propagating production deletions/restrictions to test copies
 
-### 26.1. Source deletion có thể ảnh hưởng bản sao
+### 26.1. Source deletions can affect copies
 
-Một subject đã được dùng làm production-derived test data có thể có records/aliases trong staging, search, event cache, outputs và backup. Cần xác định bản copy còn thuộc phạm vi deletion/restriction theo data map và policy.
+Subjects included in production-derived test data may have records/aliases across staging, search, event caches, outputs, and backups. Determine via data maps and policies which copies fall under deletion/restriction scope.
 
 ### 26.2. Deletion propagation
 
@@ -1020,34 +1020,34 @@ flowchart TD
     B --> V["Verify per-target outcomes + report limitations"]
 ~~~
 
-### 26.3. Test synthetic copy không nhất thiết có direct subject link
+### 26.3. Pure synthetic copies lack direct subject links
 
-Một fully generated synthetic dataset không chứa dữ liệu nguồn có thể không cần deletion propagation theo subject production. Nhưng production-derived pseudonyms/tokens vẫn có thể liên kết; **không tự miễn trừ nếu chưa đánh giá**.
+Fully generated synthetic datasets without source records generally do not require subject-level deletion propagation. However, production-derived pseudonyms/tokens can still link; **never exempt without evaluation**.
 
-### 26.4. Khi một mục đích kết thúc nhưng lý do giữ khác còn
+### 26.4. When one purpose ends while another basis stays
 
-Có thể phải ngừng dùng bản sao cho regression testing dù original evidence được giữ cho legal hold. Giữ dữ liệu và quyền sử dụng là **hai quyết định độc lập**.
+Regression testing use may have to stop even while original evidence stays preserved under a legal hold. Retention and usage authorization are **two independent decisions**.
 
-### 26.5. Legal hold và forensic evidence
+### 26.5. Legal holds and forensic evidence
 
-Không xóa một original được bảo toàn có căn cứ chỉ vì test environment copy bị hủy. Tách preserved evidence khỏi temporary working copies; legal hold không cho phép mọi developer đọc raw.
+Never delete a justified preserved original simply because a test environment copy is disposed of. Separate preserved evidence from temporary working copies; holds do not give all developers raw read access.
 
-### 26.6. Evidence về phạm vi xóa
+### 26.6. Scoped deletion evidence
 
-Có thể báo: source copy, import DB, object storage, caches đã kiểm chứng; browser offline hoặc provider backup chưa thể xác minh, sẽ xử lý theo retention/điều kiện đã duyệt. Không khẳng định global wipe chỉ bằng SQL DELETE.
+One may report: source copies, import DBs, object storage, and caches verified; offline browsers or provider backups unverifiable now, handled per approved retention/conditions. Never claim global wipe from a single `SQL DELETE`.
 
-## 27. Backup/restore và copy resurrection
+## 27. Backup/restore and copy resurrection
 
-### 27.1. Khôi phục có thể tái tạo lỗi cũ
+### 27.1. Restoration can bring back old flaws
 
-Một snapshot tạo trước lúc dữ liệu bị xóa hoặc quyền bị hạn chế có thể chứa:
+A snapshot captured before deletions or permission tightenings may hold:
 - Raw PII.
 - Old privileged roles.
-- Active token/secret.
-- Public bucket ACL.
-- Email/webhook endpoints thật.
-- Stale records và search indexes.
-- Jobs bị disable trong current staging.
+- Active tokens/secrets.
+- Public bucket ACLs.
+- Live email/webhook endpoints.
+- Stale records and search indexes.
+- Jobs disabled in current staging.
 
 ### 27.2. Recovery gate
 
@@ -1062,21 +1062,21 @@ flowchart LR
     V --> O["Open controlled test use"]
 ~~~
 
-### 27.3. Restore metadata không tự nhận được policy mới
+### 27.3. Restored metadata does not auto-adopt current policies
 
-Nếu chỉ restore snapshot cũ rồi bật app, có thể hồi sinh tài khoản, tokens, deleted records và outbound connectors. Current approved policy, subject restrictions và config phải được áp trước khi traffic có quyền truy cập.
+Simply restoring an old snapshot and starting the app can resurrect accounts, tokens, deleted records, and live outbound connectors. Apply current approved policies, subject restrictions, and configs prior to opening traffic.
 
-### 27.4. RTO/RPO không đồng nghĩa privacy compliance
+### 27.4. RTO/RPO do not equal privacy compliance
 
-Một DR exercise đạt recovery time/data consistency nhưng có thể vẫn lộ dữ liệu nếu restore sai environment. Kiểm thử **availability và data protection** là hai nhóm tiêu chí độc lập.
+A DR drill hitting target recovery times and consistency can still leak data if restored into the wrong environment. **Availability testing and data protection testing** are separate criterion sets.
 
-### 27.5. Backup immutable và vendor copies
+### 27.5. Immutable backups and vendor copies
 
-Cần backup inventory, retention, right-to-restore, encryption/key scope, region và delete/hold exceptions. Không hứa granular deletion nếu backend không hỗ trợ.
+Track backup inventories, retention, restore rights, encryption/key scopes, regions, and delete/hold exceptions. Never promise granular deletion if the backend cannot perform it.
 
-## 28. SQL: ví dụ trích và thay định danh trong vùng tin cậy
+## 28. SQL: illustrative extraction and ID replacement inside a trusted zone
 
-### 28.1. Trích đúng subset theo approval
+### 28.1. Extract exact approved subset
 
 ~~~sql
 -- Example: execute only inside the approved trusted extraction zone.
@@ -1092,9 +1092,9 @@ WHERE o.tenant_id = :approved_tenant_scope
   AND o.created_at < :approved_end;
 ~~~
 
-Không tự export kết quả này; IDs và precise timestamps có thể vẫn là personal/linkable data.
+Never export this raw output directly; IDs and exact timestamps remain personal/linkable data.
 
-### 28.2. Mapping ID bằng bảng synthetic có quyền hẹp
+### 28.2. Narrow-access synthetic ID mapping table
 
 ~~~sql
 -- Illustrative structure held only in a protected transform zone.
@@ -1108,9 +1108,9 @@ CREATE TABLE test_id_mapping (
 );
 ~~~
 
-Một implementation có thể cấp random synthetic IDs qua trusted service, tạo mapping nhất quán ở nguồn, rồi chỉ xuất **synthetic_reference** sang target. Bảng mapping không nên nhập vào staging chung.
+An implementation may generate random synthetic IDs via a trusted service, build consistent mappings at source, and export only `synthetic_reference` to the target. Keep the mapping table out of shared staging.
 
-### 28.3. Phép JOIN sau remap
+### 28.3. JOIN after remapping
 
 ~~~sql
 -- Output table in a trusted transform schema; no raw contacts.
@@ -1130,13 +1130,13 @@ JOIN test_id_mapping mc
  AND mc.source_reference = o.customer_id;
 ~~~
 
-Đoạn code minh họa giả sử approved_order_subset đã được tạo có kiểm soát, mapping đủ và các cột quan hệ có quyền. **Không phải pipeline production hoàn chỉnh**; cần consistent transaction/snapshot, schemas, IAM, transform generation, validation và cleanup.
+This snippet assumes `approved_order_subset` was created safely, mappings are complete, and relational columns are authorized. **It is not a complete production pipeline**; real builds need consistent transactions/snapshots, schemas, IAM, transform generation, validation, and cleanup.
 
-### 28.4. Không dùng hash trực tiếp của email làm synthetic ID
+### 28.4. Never use direct email hashes as synthetic IDs
 
-Câu lệnh hash không khóa đơn giản có thể bị đối chiếu/dò đoán. Không bảo đảm tính ẩn danh chỉ nhờ hash. Nếu cần deterministic pseudonym, dùng phương án đã được privacy/security review, có domain separation và quản lý khóa riêng.
+Simple unkeyed hashes are trivial to look up or dictionary-match. Hashing alone never guarantees anonymity. Where deterministic pseudonyms are required, use privacy/security-reviewed methods with domain separation and dedicated key management.
 
-### 28.5. Test tính toàn vẹn
+### 28.5. Integrity check
 
 ~~~sql
 -- Test conceptual referential integrity after transformation.
@@ -1147,13 +1147,13 @@ LEFT JOIN test_customers c
 WHERE c.test_customer_ref IS NULL;
 ~~~
 
-Kết quả 0 chỉ chứng minh quan hệ FK theo test đó, không chứng minh thông tin nhạy cảm đã được loại.
+Returning 0 proves only FK consistency under that test, not that sensitive data was stripped.
 
-### 28.6. Test unknown schema fields
+### 28.6. Testing unknown schema fields
 
-Nếu nguồn thêm customerIdDocument hoặc rawDeviceSecret, extraction/transform registry phải fail review hoặc giữ lại trong trusted zone khi chưa có policy cho field. Tránh silent auto-export do wildcard query.
+If the source adds `customerIdDocument` or `rawDeviceSecret`, the extraction/transform registry must fail review or hold inside the trusted zone until a field policy exists. Prevent silent auto-exports from wildcard queries.
 
-## 29. Java/Spring Boot-style pipeline với gating
+## 29. Java/Spring Boot-style gated pipeline
 
 ### 29.1. Models
 
@@ -1175,7 +1175,7 @@ enum CopyGate {
 }
 ~~~
 
-### 29.2. Đầu vào được cấp theo trusted authority
+### 29.2. Inputs validated via trusted authority
 
 ~~~java
 // Conceptual pseudocode: real implementation must provide
@@ -1247,22 +1247,22 @@ public void transformApprovedCopy(CopyJob command) {
 }
 ~~~
 
-**Cảnh báo quan trọng:** Đoạn này là pseudocode, chưa runnable. Việc transform trả một object không đồng nghĩa không có raw temporary copies; ứng dụng thực phải thiết kế resource constraints, failure cleanup, immutable artifact reference, transactional outbox, idempotency, IAM, revalidation trước import và không log raw.
+**Important warning:** This is pseudocode, not runnable code. Returning a transformed object does not prove zero raw temporary copies exist; real apps must engineer resource caps, failure cleanup, immutable artifact refs, transactional outboxes, idempotency, IAM, pre-import revalidation, and raw-free logging.
 
-### 29.4. Egress phải được xác minh độc lập
+### 29.4. Verify egress independently
 
-Một sanitized dataset có thể import thành công rồi app staging dùng production SMTP key gửi email thật. **Copy gate PASS không thay egress gate**. Chạy test network/fake recipients và kiểm tra workload credential.
+A sanitized dataset may import cleanly yet staging uses a production SMTP key to email real users. **Passing the copy gate does not replace the egress gate.** Test network blocks/fake sinks and audit workload credentials.
 
-### 29.5. Không báo COMPLETED quá sớm
+### 29.5. Do not mark COMPLETED too early
 
-Response ACCEPTED/PENDING có nghĩa pipeline đang xử lý. Chỉ báo VERIFIED khi biết transformation, privacy/fidelity checks, target IAM, network/secret reset và artifacts cần xác minh đã đạt.
+An `ACCEPTED/PENDING` response means the pipeline is working. Report `VERIFIED` only after transformation, privacy/fidelity checks, target IAM, network/secret resets, and verifiable artifacts all pass.
 
-## 30. Policy-as-code YAML cho Test environment copy
+## 30. Policy-as-code YAML for Test environment copy
 
 ~~~yaml
 policy_id: TEST_ENVIRONMENT_COPY_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Backup và bản sao
+chapter: Backups and copies
 lesson: Test environment copy
 owner: data_platform_owner
 approval_state: NEEDS_REVIEW
@@ -1337,70 +1337,70 @@ review_triggers:
   - SECURITY_INCIDENT
 ~~~
 
-**Đây chỉ là cấu trúc minh họa, không phải policy đã được phê duyệt hoặc một runner hoạt động.** Các reference cần ánh xạ sang catalog và enforcement thực; không dùng NEEDS_REVIEW như điều kiện cho phép.
+**This is an illustrative structure only, not an approved policy or live runner.** References must map to real catalogs and enforcement; never use `NEEDS_REVIEW` as authorization to proceed.
 
-### 30.1. Fail closed với field mới
+### 30.1. Fail closed on new fields
 
-Nếu schema drift tạo unknown sensitive field, pipeline phải review trước import, không tự chuyển toàn bộ field bằng mapper chung.
+If schema drift introduces an unknown sensitive field, pause for review before importing rather than passing everything through a generic mapper.
 
-### 30.2. Tách policy decision khỏi actual outcome
+### 30.2. Separate policy decisions from actual outcomes
 
-Một policy ghi egress=DENIED nhưng test app vẫn có internet access hoặc production token thì enforcement chưa đạt. Chỉ tin kết quả khi có test network/IAM và evidence.
+A YAML saying `egress=DENIED` while the test app retains internet access or production tokens means enforcement is broken. Trust outcomes only with network/IAM tests and evidence.
 
-### 30.3. Policy version và dataset version
+### 30.3. Policy version and dataset version
 
-Manifest cần liên kết source snapshot/version, approved fields, sanitizer version, validator version, target environment và thời điểm tạo. Dataset đã transform theo rule cũ có thể phải rebuild/review khi policy thay đổi.
+Manifests should link source snapshot/version, approved fields, sanitizer version, validator version, target environment, and creation timestamp. Datasets transformed under older rules may need rebuilding/review after policy updates.
 
-## 31. Privacy validation và fidelity validation
+## 31. Privacy validation and fidelity validation
 
-### 31.1. Hai nhóm gate độc lập
+### 31.1. Two independent gate groups
 
-**Privacy:** dữ liệu không chứa thông tin ngoài mục đích, secrets và identifiers không được phép; không thể tái nhận diện dễ theo threat model; recipient/target có quyền.
+**Privacy:** data omits out-of-purpose info, secrets, and disallowed identifiers; resists re-identification per threat model; targets/recipients are authorized.
 
-**Fidelity:** dữ liệu còn đúng schema, relationship, business invariants, edge cases, distribution và performance characteristics cần kiểm chứng.
+**Fidelity:** data preserves schemas, relations, business invariants, edge cases, distributions, and performance traits needed for verification.
 
-Một dataset không thể import vì mất FK có thể đạt privacy nhưng thất bại về fidelity. Một bản clone chạy đầy đủ test có thể thất bại nghiêm trọng về privacy.
+A dataset failing FK checks might pass privacy yet fail fidelity. A full clone passing every test can catastrophically fail privacy.
 
-### 31.2. Kiểm tra cấu trúc
+### 31.2. Structural checks
 
-- Output schema đúng allowlist.
-- Không có unknown columns/properties.
-- Các cột nhạy cảm được omit/replace đúng rule.
-- FK/unique constraints và composite keys hợp lệ.
-- Không có raw original IDs không được duyệt.
-- Timestamps/date shifts nhất quán.
-- Empty/null/negative cases có khi cần.
-- Object/file metadata được kiểm tra theo type.
+- Output schema matches allowlist.
+- No unknown columns/properties.
+- Sensitive columns omitted/replaced per rule.
+- FKs, unique constraints, and composite keys valid.
+- No unapproved raw original IDs.
+- Timestamps/date shifts consistent.
+- Empty/null/negative edge cases included where required.
+- Object/file metadata inspected by type.
 
-### 31.3. Kiểm tra dữ liệu nhạy cảm
+### 31.3. Sensitive data checks
 
 - Controlled marker scanning.
-- Known secrets signature checks.
+- Known secret signature checks.
 - Direct identifier patterns.
-- Free-text sampling và review.
+- Free-text sampling and review.
 - Nested JSON/archives/files.
-- Re-identification/linkage assessment.
-- Cross-dataset joinability nếu có threat.
+- Re-identification/linkage assessments.
+- Cross-dataset joinability if within threat scope.
 
-**Negative scan không phải bằng chứng tuyệt đối**; cần xem recall, điểm mù, và kiểm soát nguồn.
+**Negative scans are never absolute proof**; factor in recall, blind spots, and source controls.
 
-### 31.4. Kiểm tra môi trường
+### 31.4. Environment checks
 
-- Test identities/roles, không production credentials.
-- Network egress đến prod hoặc external service bị chặn.
-- Fake mail/SMS/payment/webhook sinks hoạt động.
-- Storage private, ACL/keys đúng.
-- Backups/replicas/CI artifacts được quản lý.
-- Logs/APM không chứa raw.
-- Không cho phép import ngược production.
+- Test identities/roles, zero production credentials.
+- Network egress to prod or external providers blocked.
+- Fake mail/SMS/payment/webhook sinks active.
+- Storage private, ACLs/keys accurate.
+- Backups/replicas/CI artifacts governed.
+- Logs/APM free of raw data.
+- Reverse import to production disallowed.
 
-### 31.5. Kiểm tra performance sample
+### 31.5. Performance sample checks
 
-Một dataset dùng benchmark có thể giữ row count/size distribution nhưng được sinh hoàn toàn. Phải đánh giá skew, indexes, compression, query patterns và representativeness, không bảo đảm dataset giống production đến từng anomaly.
+A benchmark dataset may mimic row counts/size distributions while purely generated. Evaluate skew, indexes, compression, query patterns, and representativeness without promising exact anomaly-for-anomaly parity with production.
 
-## 32. Data manifest, provenance và bằng chứng
+## 32. Data manifests, provenance, and evidence
 
-### 32.1. Manifest mẫu
+### 32.1. Sample manifest
 
 ~~~json
 {
@@ -1427,99 +1427,99 @@ Một dataset dùng benchmark có thể giữ row count/size distribution nhưng
 }
 ~~~
 
-Synthetic example. Các references vẫn có thể là dữ liệu nội bộ cần IAM.
+Synthetic example. References remain internal data requiring IAM protection.
 
-### 32.2. Manifest không chứa raw dataset
+### 32.2. Manifests must not contain raw datasets
 
-Có thể lưu số lượng records, schema/version, counts, hashes/references phù hợp và test outcomes. Không đính vào manifest full CSV “để ai cần thì lấy”, cũng không nhúng secret/ID mapping.
+Store record counts, schemas/versions, safe hashes/references, and test outcomes. Never attach full CSVs "for convenience", nor embed secrets/ID mappings.
 
-### 32.3. Content hash và integrity
+### 32.3. Content hashes and integrity
 
-Hash có thể giúp xác minh đúng artifact/version, nhưng hash không phải proof anonymity. Nếu hash của file dễ đoán hoặc dataset có tính đặc trưng, nó có thể cho phép xác nhận sự hiện diện của nội dung; bảo vệ manifest/reference tương ứng.
+Hashes confirm exact artifacts/versions, not anonymity. Predictable file hashes or distinctive datasets can allow confirming presence; protect manifests/references appropriately.
 
-### 32.4. Phân biệt trạng thái
+### 32.4. Distinguishing states
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| REQUESTED | Mới có yêu cầu |
-| APPROVED_SCOPED | Owner đã cho phép phạm vi |
-| SYNTHETIC_GENERATING | Đang tạo dữ liệu giả |
-| EXTRACTING_PROTECTED | Đang trích tại boundary được bảo vệ |
-| TRANSFORM_PENDING | Chưa có verdict |
-| QUARANTINED | Một gate fail hoặc outcome unknown |
-| VERIFIED_FOR_IMPORT | Privacy/fidelity đủ cho import theo scope |
-| IMPORTED_RESTRICTED | Đã import, chỉ truy cập có kiểm soát |
-| TEST_ACTIVE | Đang dùng theo purpose |
-| CLEANUP_PENDING | Đã kết thúc nhiệm vụ, còn copies |
-| VERIFIED_DELETED_WITH_SCOPE | Các đích được kiểm chứng theo mức đã nêu |
-| PARTIAL/UNKNOWN | Có đích chưa xác minh, cần theo dõi |
+| REQUESTED | Request submitted |
+| APPROVED_SCOPED | Owner approved scope |
+| SYNTHETIC_GENERATING | Generating synthetic data |
+| EXTRACTING_PROTECTED | Extracting inside protected boundary |
+| TRANSFORM_PENDING | Verdict pending |
+| QUARANTINED | Gate failed or outcome unknown |
+| VERIFIED_FOR_IMPORT | Privacy/fidelity sufficient for scoped import |
+| IMPORTED_RESTRICTED | Imported under controlled access |
+| TEST_ACTIVE | In active use per purpose |
+| CLEANUP_PENDING | Purpose ended, copies remain |
+| VERIFIED_DELETED_WITH_SCOPE | Targets verified within declared scope |
+| PARTIAL/UNKNOWN | Some targets unverified; requires follow-up |
 
-### 32.5. Không đánh dấu VERIFIED chỉ vì job không lỗi
+### 32.5. Never mark VERIFIED merely because a job exited cleanly
 
-Một pipeline exit code 0 không chứng minh network egress an toàn, logs không raw hoặc data đã anonymized. Gate phải có **positive activation tests, field/record scans, environment checks và manual review** khi cần.
+A pipeline exit code of 0 does not prove safe network egress, raw-free logs, or anonymized data. Gates require **positive activation tests, field/record scans, environment checks, and manual reviews** where needed.
 
-## 33. Ma trận kiểm thử cho Test environment copy
+## 33. Test matrix for Test environment copy
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | Unit test chỉ cần JSON schema | Synthetic data, không production extract |
-| T02 | Request copy thiếu purpose/owner | Không bắt đầu extraction |
-| T03 | Request nhiều tenants hơn phạm vi | Reject hoặc giới hạn đúng approved scope |
-| T04 | Thêm field mới chứa PII vào source | Schema drift gate yêu cầu review |
-| T05 | Pipeline dùng wildcard SELECT | Gate phát hiện field ngoài allowlist |
-| T06 | Email/phone thật trong dataset | Omit/replace trước target transfer |
-| T07 | Password hashes trong DB dump | Không import; test identities mới |
-| T08 | Valid production OAuth token trong config | Remove/revoke/reprovision test-only |
-| T09 | Stable unkeyed email hash | Risk review, không tự coi anonymous |
-| T10 | IDs/FKs remap xuyên nhiều bảng | Đúng liên kết, không còn source IDs |
-| T11 | Duplicate và null business records | Fidelity tests vẫn bao phủ |
-| T12 | Rare geolocation + timestamps | Re-identification risk được đánh giá |
-| T13 | Free text chứa secret viết khác pattern | Không pass chỉ nhờ một regex |
-| T14 | PDF có text layer phía dưới ô đen | Sanitization fail nếu còn raw |
-| T15 | XLSX có hidden worksheet | Hidden content được phát hiện/xử lý |
-| T16 | Image có EXIF GPS | Metadata scrub hoặc dùng synthetic image |
-| T17 | Archive có nested file không scan được | UNKNOWN/QUARANTINE, không CLEAN |
-| T18 | Test environment có public bucket | Environment gate FAIL |
-| T19 | Test email job gọi recipient production | Egress gate chặn |
-| T20 | Test payment/refund dùng live key | Chặn, sandbox key only |
-| T21 | Restore clone mang production scheduled jobs | Jobs disabled trước access |
-| T22 | Dev có DB snapshot trên laptop ngoài quản lý | Quyền/copy policy chặn hoặc yêu cầu approved enclave |
-| T23 | CI job có production secret access | Test runner permission FAIL |
-| T24 | Test report in response chứa PII | Artifact/log policy FAIL |
-| T25 | Event replay tới production topic | Broker/identity/network ngăn |
-| T26 | CDC streaming có source field mới | Transform/schema gate theo event |
-| T27 | Search index giữ raw note | Index content nằm trong cleanup scope |
-| T28 | Cache/Redis snapshot còn data cũ | Inventory/retention có chủ sở hữu |
-| T29 | RAG embedding từ source nhạy cảm | Copy governance và retrieval scope |
-| T30 | AI tool gọi CRM/notification thật | Deny outside approved sandbox |
-| T31 | Cleanup test DB thành công nhưng export CSV còn | Không báo global DELETE_VERIFIED |
-| T32 | Legal hold trên original | Không xóa original trái hold; working copy vẫn hạn chế |
-| T33 | Restore snapshot trước deletion | Apply current restrictions trước serving |
-| T34 | Dataset hết approved purpose | Stop use + cleanup theo lifecycle |
-| T35 | Transform job crash giữa chừng | Raw temp artifacts được cô lập/cleanup |
-| T36 | Scanner/validator không hoạt động | Không báo PASS giả |
-| T37 | Developer sửa snapshot expected cho field mới | Review trước khi hợp thức hóa |
-| T38 | Test user khác tenant đọc dataset | Deny/segment đúng |
-| T39 | Có test email giả vẫn không gửi được | Positive assertion xác minh fake sink hoạt động |
-| T40 | Analytics/benchmark needs distribution | Synthetic fidelity được đánh giá |
-| T41 | Deleted source user có alias ở staging | Propagation/lifecycle review |
-| T42 | One test run creates multiple artifacts | Registry theo dõi từng downstream copy |
-| T43 | Copy được upload sang vendor SaaS | Recipient and retention approval required |
-| T44 | Missing backup/provider deletion evidence | Report DEFERRED/UNKNOWN, không overclaim |
+| T01 | Unit test needing JSON schema only | Synthetic data, no production extract |
+| T02 | Copy request missing purpose/owner | Extraction blocked |
+| T03 | Request spans more tenants than approved | Rejected or clipped to approved scope |
+| T04 | Source adds new PII field | Schema drift gate demands review |
+| T05 | Pipeline uses wildcard SELECT | Gate flags out-of-allowlist field |
+| T06 | Real email/phone in dataset | Omitted/replaced before target transfer |
+| T07 | Password hashes in DB dump | Blocked from import; fresh test identities |
+| T08 | Live production OAuth token in config | Removed/revoked/reprovisioned test-only |
+| T09 | Stable unkeyed email hash | Risk review; not auto-marked anonymous |
+| T10 | IDs/FKs remapped across tables | Valid links, zero source IDs left |
+| T11 | Duplicate and null business records | Fidelity tests cover edge cases |
+| T12 | Rare geolocation + timestamps | Re-identification risk evaluated |
+| T13 | Free text holds non-standard secret | Never passes via single regex alone |
+| T14 | PDF has text layer under black box | Sanitization fails if raw remains |
+| T15 | XLSX has hidden worksheet | Hidden content detected/handled |
+| T16 | Image holds EXIF GPS | Metadata scrubbed or synthetic image used |
+| T17 | Archive holds unscannable nested file | UNKNOWN/QUARANTINE, never CLEAN |
+| T18 | Test environment has public bucket | Environment gate FAILS |
+| T19 | Test email job calls production recipient | Egress gate blocks |
+| T20 | Test payment/refund uses live key | Blocked; sandbox keys only |
+| T21 | Restored clone carries prod scheduled jobs | Jobs disabled before access |
+| T22 | Dev keeps DB snapshot on unmanaged laptop | Copy/access policy blocks or mandates enclave |
+| T23 | CI job holds production secret access | Test runner permission FAILS |
+| T24 | Test failure report prints response PII | Artifact/log policy FAILS |
+| T25 | Event replayed to production topic | Broker/identity/network blocks |
+| T26 | CDC stream receives new source field | Per-event transform/schema gate |
+| T27 | Search index holds raw notes | Index content included in cleanup scope |
+| T28 | Cache/Redis snapshot holds stale data | Owned inventory/retention |
+| T29 | RAG embeddings from sensitive source | Copy governance and retrieval scope |
+| T30 | AI tool calls live CRM/notifications | Denied outside approved sandbox |
+| T31 | Test DB cleanup succeeds yet CSV export stays | Never report global DELETE_VERIFIED |
+| T32 | Legal hold on original | Original preserved; working copy still restricted |
+| T33 | Pre-deletion snapshot restored | Current restrictions applied before serving |
+| T34 | Dataset reaches end of approved purpose | Stop use + clean per lifecycle |
+| T35 | Transform job crashes mid-run | Raw temp artifacts isolated/cleaned |
+| T36 | Scanner/validator offline | Never emit false PASS |
+| T37 | Developer updates golden snapshot for new field | Reviewed before approval |
+| T38 | Wrong-tenant test user reads dataset | Denied/properly segmented |
+| T39 | Fake test email never actually delivers | Positive assertion confirms fake sink works |
+| T40 | Analytics/benchmark needs distribution | Synthetic fidelity verified |
+| T41 | Deleted source user keeps alias in staging | Propagation/lifecycle review |
+| T42 | One test run spawns multiple artifacts | Registry tracks each downstream copy |
+| T43 | Copy uploaded to vendor SaaS | Recipient and retention approvals required |
+| T44 | Missing backup/provider deletion evidence | Report DEFERRED/UNKNOWN; no overclaiming |
 
-### 33.1. Đừng đánh đồng số test với độ bao phủ
+### 33.1. Do not equate test count with coverage
 
-Hơn bốn mươi tình huống ở bảng không bảo đảm mọi dataset đã được bảo vệ. Cần biết **nguồn, môi trường, categories, data formats, recipients, copying paths, serializers và software versions** nào đã kiểm tra.
+Forty-plus table scenarios do not guarantee all datasets are safe. Track **which sources, environments, categories, formats, recipients, copy paths, serializers, and software versions** were tested.
 
-### 33.2. Positive tests quan trọng
+### 33.2. Positive tests matter
 
-Một hệ thống từ chối mọi import có thể “không lộ” nhưng không đáp ứng mục đích test. Cần xác minh synthetic/masked dataset đủ cho contract, migration, relationship và performance tests đã phê duyệt.
+A system rejecting every import leaks nothing yet breaks testing. Verify synthetic/masked datasets adequately run approved contract, migration, relational, and performance suites.
 
-### 33.3. Test source và sink activation
+### 33.3. Source and sink activation tests
 
-Nếu không có bản ghi đầu vào, không chạy worker, hoặc log collector bị tắt, test “không thấy marker” không có nhiều ý nghĩa. Seed synthetic marker, xác minh pipeline được kích hoạt rồi mới kiểm tra kết quả.
+If no input records existed, workers never ran, or log collectors were off, seeing "zero markers" means little. Seed synthetic markers, verify pipeline activation, and then inspect outputs.
 
-## 34. Gherkin cho pipeline copy an toàn
+## 34. Gherkin for safe copy pipelines
 
 ~~~gherkin
 Feature: Governed copies for test environments
@@ -1580,17 +1580,17 @@ Feature: Governed copies for test environments
     And unverified destinations are explicitly reported
 ~~~
 
-### 34.1. Gherkin là đặc tả, không phải bằng chứng chạy thật
+### 34.1. Gherkin is specification, not runtime proof
 
-Cần nối các steps vào extractor, validator, IAM, network egress proxy, object storage, DB, logs và deletion orchestrator. Không coi một file Gherkin được commit là chứng minh privacy controls có hiệu lực.
+Bind steps to real extractors, validators, IAM, network egress proxies, object storage, DBs, logs, and deletion orchestrators. A committed Gherkin file does not prove privacy controls work.
 
-### 34.2. Khóa quyền trước khi seed data
+### 34.2. Lock permissions before seeding data
 
-Test negative về outbound phải thực hiện trong controlled sandbox, dùng fake contacts/credentials, không cố gửi thông tin thật ra internet để “chứng minh có chặn”.
+Negative outbound tests must execute in controlled sandboxes using fake contacts/credentials—never try emailing real addresses on the internet just to "prove it gets blocked".
 
-## 35. Test harness và CI privacy gates
+## 35. Test harness and CI privacy gates
 
-### 35.1. Các lớp kiểm thử
+### 35.1. Testing layers
 
 ~~~mermaid
 flowchart TD
@@ -1606,95 +1606,95 @@ flowchart TD
     J --> K["Expiry/cleanup/restore regression tests"]
 ~~~
 
-### 35.2. Unit tests cho sanitizer
+### 35.2. Unit tests for sanitizers
 
-Dùng fixture synthetic có:
-- Direct identifier pattern.
+Use synthetic fixtures containing:
+- Direct identifier patterns.
 - Nested JSON.
-- Unicode và multiline free text.
-- Malformed/unsupported file.
-- Missing/new column.
+- Unicode and multiline free text.
+- Malformed/unsupported files.
+- Missing/new columns.
 - Mapping collisions.
-- FK orphan.
-- Null/empty/duplicate.
-- File metadata và hidden content.
-- Secret marker.
+- Orphan FKs.
+- Nulls/empties/duplicates.
+- File metadata and hidden content.
+- Secret markers.
 
-Expected kết quả phải đến từ **policy/fixtures độc lập**, không tính bằng chính sanitizer bị test.
+Expected outcomes must come from **independent policies/fixtures**, not computed by the sanitizer under test.
 
-### 35.3. Integration tests quan sát đúng boundary
+### 35.3. Integration tests observe exact boundaries
 
-Một test có thể bắt payload thực giữa trusted transform service và test storage, bảo đảm không có source marker/field cấm. Test logs, object metadata, archive và APM trong phạm vi, không chỉ SQL table.
+Capture real payloads between the trusted transform service and test storage to guarantee zero source markers/forbidden fields cross. Test logs, object metadata, archives, and APMs in scope—not just SQL tables.
 
 ### 35.4. Sandbox network tests
 
-Cho test workload gọi một fake external endpoint và xác minh:
-- Test fake sink cho phép.
-- Production destination bị chặn.
-- DNS/proxy/IP bypass trong threat model đã xét.
-- Không có live credential.
-- Logs an toàn.
+Have test workloads call a fake external endpoint and verify:
+- Fake test sinks succeed.
+- Production destinations are blocked.
+- DNS/proxy/IP bypass vectors in threat model are handled.
+- Zero live credentials present.
+- Safe logs emitted.
 
-Không chỉ assert biến cấu hình ENV=TEST.
+Never assert solely on `ENV=TEST`.
 
-### 35.5. Mutation testing để xem gate có đủ mạnh
+### 35.5. Mutation testing to verify gate strength
 
-Trong môi trường synthetic, thử cố tình:
-- Bỏ sanitizer của một field.
-- Thêm cột mới ngoài allowlist.
-- Bật webhook production URL giả.
-- Mở public ACL ở test bucket.
-- Cho worker có permission sai.
-- Lưu raw marker trong test report.
+Inside synthetic sandboxes, intentionally try:
+- Removing one field's sanitizer.
+- Adding an out-of-allowlist column.
+- Enabling a fake production webhook URL.
+- Opening a public ACL on the test bucket.
+- Giving workers excessive permissions.
+- Logging a raw marker in test reports.
 
-Nếu suite vẫn PASS, policy enforcement hoặc quan sát sink có thể thiếu. Không vô hiệu hóa control trên dữ liệu production.
+If the suite still passes, enforcement or sink visibility is missing. Never disable controls on live production data.
 
-### 35.6. Test retry và partial failure
+### 35.6. Test retries and partial failures
 
-Một pipeline có thể fail sau extract nhưng trước transform, hoặc sau transform nhưng trước target cleanup. Cần assertions về **isolated temp artifacts, idempotent retry, no double import và audit state**.
+Pipelines can fail post-extract before transform, or post-transform before target cleanup. Assert **isolated temp artifacts, idempotent retries, no double imports, and accurate audit states**.
 
-### 35.7. Không update snapshot tự động khi schema thay đổi
+### 35.7. Never auto-update snapshots on schema changes
 
-Một test fail vì response có field PII mới không nên được “sửa” bằng cách ghi đè golden file chưa review. Schema evolution phải trigger data classification và necessity reassessment.
+A test failing because a response gained a new PII field must never be "fixed" by overwriting unreviewed golden files. Schema evolution must trigger data classification and necessity reassessment.
 
-## 36. Metrics, coverage và bằng chứng vận hành
+## 36. Metrics, coverage, and operational evidence
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Synthetic-first adoption | Bao nhiêu test needs được đáp ứng bằng synthetic |
-| Production-derived copy requests | Khối lượng và lý do ngoại lệ |
-| Approved vs rejected copies | Quyết định theo data category/purpose |
-| Fields/rows extracted vs needed | Mức độ tối thiểu hóa |
-| Unknown field drift | Cột/field chưa có transformation policy |
-| Direct identifier findings | Phát hiện ở dataset đã transform |
-| Secret/credential findings | Live credential attempts trong test copies |
-| Re-identification risk reviews | Có review về rare/linkable records không |
-| Referential integrity pass rate | Dataset còn đủ dùng cho tests không |
-| Actual outbound blocked attempts | Tác động thật tới prod/external đã ngăn |
+| Synthetic-first adoption | Share of testing needs satisfied synthetically |
+| Production-derived copy requests | Volume and exception justifications |
+| Approved vs. rejected copies | Decisions by data category/purpose |
+| Fields/rows extracted vs. needed | Minimization efficiency |
+| Unknown field drift | Columns/fields lacking transform policy |
+| Direct identifier findings | Detections inside transformed datasets |
+| Secret/credential findings | Live credential sightings in test copies |
+| Re-identification risk reviews | Assessments of rare/linkable records |
+| Referential integrity pass rate | Datasets still usable for tests |
+| Actual outbound blocked attempts | Real prod/external side effects prevented |
 | IAM boundary violations | Wrong-tenant/unauthorized access |
-| Logs/artifacts raw markers | Lỗi secondary copying |
-| Orphan temp artifact count | Artifacts không có registry/owner |
-| Retention review backlog | Dataset quá hạn review/cleanup |
-| Verified deletion coverage | Đích/copies đã xác minh |
-| Backup restore reconciliation | Old snapshot có tái phục vụ data không |
-| Provider/recipient exceptions | Bên ngoài nhận test copy chưa review |
-| Unverified sinks | Gap chưa có evidence |
-| User/owner appeal outcomes | Tác động của chính sách tới test workflow |
+| Raw markers in logs/artifacts | Secondary copying bugs |
+| Orphan temp artifact count | Unregistered/ownerless artifacts |
+| Retention review backlog | Datasets past review/cleanup deadlines |
+| Verified deletion coverage | Verified destinations/copies |
+| Backup restore reconciliation | Whether old snapshots re-serve data |
+| Provider/recipient exceptions | Unreviewed external test-copy recipients |
+| Unverified sinks | Gaps lacking evidence |
+| User/owner appeal outcomes | Policy impact on test workflows |
 
-### 36.1. Denominator cho coverage
+### 36.1. Denominator for coverage
 
-Một metric “không phát hiện PII trên 100% 20 file đã quét” chỉ có ý nghĩa cho **20 file, format và scanners đã chạy**. Không suy toàn bộ staging, CI và developer machines đều an toàn.
+A metric like "zero PII found across 100% of 20 scanned files" covers only **those 20 files, formats, and executed scanners**. Never extrapolate safety to all staging, CI, and developer machines.
 
-### 36.2. Não trạng evidence
+### 36.2. Evidence maturity tiers
 
-Tách:
-- **Policy declared:** yêu cầu đã được viết.
-- **Implementation configured:** code/IAM/network hiện có.
-- **Execution observed:** test thực được chạy và collector active.
-- **Outcome verified:** behavior và data fields được xác minh.
-- **Residual gaps:** những nơi chưa quan sát hoặc hạn chế kỹ thuật.
+Separate:
+- **Policy declared:** requirements documented.
+- **Implementation configured:** code/IAM/networking provisioned.
+- **Execution observed:** real tests ran with active collectors.
+- **Outcome verified:** behavior and fields empirically verified.
+- **Residual gaps:** unobservable areas or technical constraints.
 
-### 36.3. Kết quả có phạm vi
+### 36.3. Scoped results
 
 ~~~json
 {
@@ -1715,121 +1715,121 @@ Tách:
 }
 ~~~
 
-Không hiển thị trạng thái COMPLETED_GLOBAL khi còn đích chưa thể kiểm chứng.
+Never report global `COMPLETED_GLOBAL` while unverified targets remain.
 
-### 36.4. Không dựa vào một chỉ số duy nhất
+### 36.4. Never rely on a single metric
 
-Một dataset đã loại mọi email vẫn có thể có raw address hoặc rare-event relationships. Một transform có FK đúng vẫn có thể dùng live password hashes. Báo cáo cần **nhiều chỉ tiêu và owner có khả năng xem xét**.
+A dataset stripped of all emails can still hold raw street addresses or identifying rare-event combinations. A transform with intact FKs may carry live password hashes. Reports require **multiple metrics reviewed by accountable owners**.
 
-## 37. Runbook vận hành một yêu cầu copy
+## 37. Operational runbook for a copy request
 
-### 37.1. Trước khi thực hiện
+### 37.1. Before execution
 
-1. Xác định test cần gì và tại sao synthetic chưa đủ.
-2. Liệt kê nguồn, field/record categories và data owner.
-3. Chọn extraction scope tối thiểu, target, người có quyền.
-4. Xem legal/privacy/security/contract conditions theo bối cảnh.
-5. Định nghĩa transformation registry và fidelity constraints.
-6. Xác định credential, webhook, jobs và egress risks.
-7. Chuẩn bị isolated target, IAM, encryption và fake sinks.
-8. Định nghĩa expiry, temp artifact cleanup và restore controls.
-9. Phê duyệt manifest/policy version trước extraction.
+1. Define what tests need and why synthetic data falls short.
+2. List sources, field/record categories, and data owners.
+3. Choose minimal extraction scope, target, and authorized principals.
+4. Review legal/privacy/security/contractual conditions in context.
+5. Define transformation registry rules and fidelity constraints.
+6. Identify credentials, webhooks, jobs, and egress risks.
+7. Provision isolated target, IAM, encryption, and fake sinks.
+8. Define expiry, temp artifact cleanup, and restore controls.
+9. Approve manifest/policy version before extracting.
 
-### 37.2. Trong quá trình
+### 37.2. During execution
 
-1. Bắt đầu bằng scoped extractor trong trusted boundary.
-2. Transform đúng phiên bản policy trước khi dữ liệu ra target.
-3. Giữ mapping source-to-test IDs trong protected area.
-4. Scan/validate field sets, free text, files và metadata.
-5. Test FK/business invariants và distribution cần thiết.
-6. Nếu fail/UNKNOWN thì quarantine, không import thử.
-7. Import bản được duyệt vào environment có quyền hạn hẹp.
-8. Replace production credentials và disable real integrations.
-9. Verify network egress, test identities và fake sinks.
-10. Ghi state/evidence an toàn, không log raw dataset.
+1. Start with a scoped extractor inside the trusted boundary.
+2. Transform under the exact policy version before leaving for target.
+3. Keep source-to-test ID mappings inside protected storage.
+4. Scan/validate field sets, free text, files, and metadata.
+5. Verify FKs/business invariants and needed distributions.
+6. On fail/UNKNOWN, quarantine rather than tentatively importing.
+7. Import approved outputs into a tightly permissioned environment.
+8. Replace production credentials and disable real integrations.
+9. Verify network egress, test identities, and fake sinks.
+10. Record safe states/evidence without logging raw datasets.
 
-### 37.3. Khi kết thúc
+### 37.3. Upon completion
 
-1. Stop jobs/consumers có thể sinh thêm copies.
-2. Remove dataset, temporary extraction artifacts và working copies đủ điều kiện.
-3. Revoke test download links, credentials và grants.
-4. Invalidate caches, search indexes, AI/vector stores theo scope.
-5. Cleanup CI artifacts, notebook/report outputs theo lifecycle.
-6. Reconcile backup/restore policy và legal holds.
-7. Verify per-target state; retry/raise incidents với những đích lỗi.
-8. Lưu minimal audit evidence và nêu phần chưa kiểm chứng.
+1. Stop jobs/consumers able to spawn further copies.
+2. Remove eligible datasets, temporary extraction artifacts, and working copies.
+3. Revoke test download links, credentials, and grants.
+4. Invalidate caches, search indexes, and AI/vector stores in scope.
+5. Clean up CI artifacts and notebook/report outputs per lifecycle.
+6. Reconcile backup/restore policies and legal holds.
+7. Verify per-target outcomes; retry/escalate incidents on failed targets.
+8. Preserve minimal audit evidence and document unverified gaps.
 
-### 37.4. Trường hợp cấp bách cần debug production
+### 37.4. Urgent production debugging exceptions
 
-Nếu sự cố nặng cần tái hiện trên dữ liệu có tính đặc trưng, có thể dùng **controlled enclave, scoped approval, temporary access và approved sanitized subset**. Emergency không mặc định cho phép download full production dump hoặc gửi qua chat.
+If a critical incident requires reproducing on distinctive real data, use a **controlled enclave, scoped approval, temporary access, and an approved sanitized subset**. Emergencies never grant blanket permission to download full production dumps or paste data into chats.
 
-## 38. Incident response khi dữ liệu production xuất hiện ở test
+## 38. Incident response when production data appears in test
 
-### 38.1. Các tín hiệu
+### 38.1. Signals
 
-- Scanner phát hiện production email/phone/secret trong staging.
-- CI log có raw PII/credential.
-- Email/SMS thật được gửi từ test.
-- Test job truy cập production API/DB.
-- Public test bucket có dump.
-- Developer laptop bị mất có dataset chưa được phê duyệt.
-- AI provider nhận raw prompt từ test dataset.
-- Old snapshot restore có record đã bị xóa.
+- Scanner detects production emails/phones/secrets in staging.
+- CI logs contain raw PII/credentials.
+- Real emails/SMS sent from test.
+- Test job queries production API/DB.
+- Public test bucket holds a dump.
+- Lost developer laptop held an unapproved dataset.
+- AI provider received raw prompts from a test dataset.
+- Old snapshot restore exposes previously deleted records.
 
-### 38.2. Quy trình khái quát
+### 38.2. High-level workflow
 
-1. Xác định **asset, category, environment, người có quyền, thời gian và recipient**.
-2. Chặn/giới hạn thêm access và outbound effects ngay trong phạm vi có thể.
-3. Thu hồi public link/credential, đánh giá rotate active secrets.
-4. Bảo toàn evidence phù hợp nhưng không nhân thêm raw PII vào ticket.
-5. Điều tra source, extract, transforms, CI logs, vendor, backups và downstream copies.
-6. Đánh giá nghĩa vụ thông báo/xử lý sự cố theo chính sách và điều kiện áp dụng.
-7. Cleanup/restrict copies, test restore reconciliation khi cần.
-8. Xem nguyên nhân: schema drift, approval, sanitation gap, wrong IAM, stale config.
-9. Thêm regression tests và kiểm tra hiệu lực controls.
-10. Báo cáo **confirmed exposure, prevented attempts, unknowns và residual risks**.
+1. Identify **asset, category, environment, authorized users, timeframe, and recipients**.
+2. Block/limit further access and outbound effects immediately where feasible.
+3. Revoke public links/credentials; assess rotating active secrets.
+4. Preserve proper evidence without multiplying raw PII inside tickets.
+5. Investigate sources, extracts, transforms, CI logs, vendors, backups, and downstream copies.
+6. Evaluate notification/incident duties per policy and applicable terms.
+7. Clean/restrict copies, testing restore reconciliation as needed.
+8. Identify root causes: schema drift, approval gaps, sanitization flaws, bad IAM, stale configs.
+9. Add regression tests and validate control effectiveness.
+10. Report **confirmed exposure, prevented attempts, unknowns, and residual risks**.
 
-### 38.3. Không coi “đã xóa file” là xử lý xong
+### 38.3. Do not treat "file deleted" as case closed
 
-Nếu dữ liệu đã được tải về, gửi email, lưu trong Git history hoặc CI artifacts, xóa một file trên staging không xóa các bản sao đó. Cần inventory và evidence theo từng đích.
+If data was downloaded, emailed, committed to Git history, or saved in CI artifacts, deleting a staging file leaves those copies intact. Inventory and verify per target.
 
-### 38.4. Credential exposure cần phản ứng riêng
+### 38.4. Secret exposure requires its own response
 
-Nếu token production bị lộ, việc sanitize file không vô hiệu hóa token. Có thể cần revoke/rotate và rà nhật ký sử dụng theo authority, không đưa secret vào báo cáo sự cố.
+If a live production token leaked, sanitizing the file does not invalidate the token. Revoke/rotate and audit usage logs per authority, without pasting secrets into incident reports.
 
-## 39. Case study: sao chép Order Platform sang QA
+## 39. Case study: copying the Order Platform to QA
 
-### 39.1. Bối cảnh
+### 39.1. Context
 
-Một nhóm QA cần kiểm thử nâng cấp schema cho Orders, Payments, Customer Support và Search. Production có hàng triệu đơn, đa tenant, email, số điện thoại, địa chỉ, payment references và free text.
+A QA team needs to test schema upgrades across Orders, Payments, Customer Support, and Search. Production holds millions of multi-tenant orders, emails, phones, addresses, payment references, and free text.
 
-### 39.2. Cách làm sai ban đầu
+### 39.2. Initial flawed approach
 
-- DBA restore toàn bộ production DB lên staging mở rộng quyền.
-- Ứng dụng staging vẫn dùng production SMTP token.
-- Order IDs và email được giữ nguyên để test FK.
-- Support notes chứa phone/address không qua transformer.
-- Object attachments và PDF metadata còn người thật.
-- CI report lưu toàn raw JSON khi validation fail.
-- AI Assistant index toàn tickets trong vector store.
-- S3 test bucket có public read permission.
-- Dataset bị giữ sau dự án, không có owner/expiry.
-- Restore snapshot cũ mang lại records đã xóa.
+- DBA restores the entire production DB to broadly accessible staging.
+- Staging app retains the live production SMTP token.
+- Order IDs and emails remain unmodified to keep FKs intact.
+- Support notes retain phones/addresses bypassing transformers.
+- Object attachments and PDF metadata keep real people.
+- CI reports dump full raw JSON on validation failures.
+- AI Assistant indexes all tickets into a vector store.
+- S3 test bucket carries public read permissions.
+- Datasets stay past project end with no owner/expiry.
+- Restoring old snapshots resurrects deleted records.
 
-### 39.3. Tách nhu cầu thật
+### 39.3. Separating true needs
 
-| Test | Dữ liệu cần | Cách tiếp cận |
+| Test | Data needed | Approach |
 |---|---|---|
-| Migration schema | Relations, constraints, null patterns | Synthetic relational graph và scoped sanitized sample nếu cần |
-| Query performance | Size, skew, cardinality | Generated scale/distribution, không raw PII |
+| Schema migration | Relations, constraints, null patterns | Synthetic relational graph + narrowly scoped sanitized sample if needed |
+| Query performance | Size, skew, cardinality | Generated scale/distributions, zero raw PII |
 | Payment behavior | State transitions, test tokens | Provider sandbox |
 | Email notifications | Templates, send-once semantics | Fake inbox and email identities |
-| Search | Query shapes, analyzer behavior | Synthetic names/notes và Unicode |
-| Attachments | Format, size, malformed cases | Synthetic PDFs/images |
+| Search | Query shapes, analyzer behavior | Synthetic names/notes and Unicode |
+| Attachments | Formats, sizes, malformed cases | Synthetic PDFs/images |
 | AI support | Retrieval, tool authorization | Synthetic tickets/docs across tenants |
 | DR restore | Recovery workflow | Isolated restore with privacy gate |
 
-### 39.4. Kiến trúc mục tiêu
+### 39.4. Target architecture
 
 ~~~mermaid
 flowchart TD
@@ -1846,90 +1846,90 @@ flowchart TD
     J --> K["Delete/restrict/reconcile and verify"]
 ~~~
 
-### 39.5. Mấu chốt thiết kế
+### 39.5. Key design points
 
-- Có thể preserve **schema, order-status distribution, FK structure** mà không preserve raw email/phone.
-- Dùng opaque dataset-scoped IDs, mapping chỉ trong trusted zone.
-- Không giữ stable aliases dùng across all QA datasets nếu không cần.
-- Thay user identities, secrets, integration credentials trước khi mở app.
-- Không để CDC từ production nạp raw fields sau lần sanitization.
-- QA artifacts gồm logs, CI, search, cache, AI và exports đều phải có owner.
-- Khi restore test, đối soát deletion ledger hiện hành trước khi mở serving.
+- Preserve **schemas, order-status distributions, and FK structures** without preserving raw emails/phones.
+- Use opaque dataset-scoped IDs, keeping mappings strictly inside the trusted zone.
+- Avoid stable aliases shared across all QA datasets when unneeded.
+- Swap user identities, secrets, and integration credentials before starting apps.
+- Prevent production CDC streams from feeding raw fields post-sanitization.
+- Assign owners to all QA artifacts: logs, CI, search, caches, AI, and exports.
+- Reconcile current deletion ledgers before serving test restores.
 
-### 39.6. Chỉ số thành công có thể kiểm tra
+### 39.6. Verifiable success criteria
 
-- Test cases về migration/functional vẫn chạy được.
-- Không phát hiện raw synthetic controlled markers ở approved target.
-- Field allowlists và data quality checks pass.
-- Production outbound destinations bị chặn qua network test.
-- Test-only emails được gửi tới fake sink.
-- No production secrets trong effective runtime.
-- Deletion/cleanup có per-target outcome.
-- Unknown backup/offline copies được ghi và xử lý theo lifecycle.
+- Migration/functional test cases execute cleanly.
+- Zero raw synthetic controlled markers found in approved targets.
+- Field allowlists and data quality checks pass.
+- Network tests confirm production outbound destinations are blocked.
+- Test-only emails land solely in fake sinks.
+- Zero production secrets in effective runtime.
+- Cleanup records per-target deletion outcomes.
+- Unknown backup/offline copies logged and governed by lifecycle.
 
-### 39.7. Không suy rằng QA xanh là tất cả an toàn
+### 39.7. Never assume green QA means everything is safe
 
-Một integration suite trên một dataset không chứng minh mọi QA artifacts, vendor providers và laptop đều sạch. Báo coverage theo **data asset/field/recipient/environment/format**.
+A passing integration suite on one dataset does not prove all QA artifacts, vendors, and laptops are clean. Report coverage by **data asset/field/recipient/environment/format**.
 
-## 40. Sai lầm thường gặp
+## 40. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Test cần dữ liệu thật để “giống production” | Full clone không cần | Synthetic-first assessment |
-| Dùng full DB dump cho bug một record | Blast radius lớn | Minimal scoped subset |
-| Download raw về laptop rồi mới mask | Raw đã vượt boundary | Transform trong trusted zone |
-| Mask email là anonymized | Re-identification còn | Risk-based review |
-| Hash email không khóa và ổn định | Dò đoán/cross-join | Scoped pseudonymization |
-| Giữ full original IDs để FK hợp lệ | Linkability | Dataset-specific mapping |
-| Đặt email giả nhưng vẫn gọi SMTP thật | Gây side effects | Test sinks + egress deny |
-| Chỉ thay application password | Secrets trong DB/backup còn | Credential inventory |
-| Restore rồi mới tắt scheduler | Jobs đã chạy | Isolate/disable trước traffic |
-| Object path có /test/ nên private | Public ACL vẫn mở | Effective IAM tests |
-| Sanitizer không biết field mới | Raw column bị lọt | Schema drift fail gate |
-| Regex không thấy PII nghĩa CLEAN | False negative | Multi-format checks |
-| Chỉ scan visible PDF content | Hidden metadata/text layer | Format-aware sanitization |
-| K-anonymity tùy ý là bảo đảm | Inference risk | Contextual threat assessment |
-| BI report aggregate mặc định anonymous | Small group inference | Disclosure review |
-| Test dataset được phép dùng mãi | Purpose creep/over-retention | Retention/owner |
-| Clean DB nhưng quên logs/artifacts | Secondary copies còn | Copy lineage |
-| Delete object pointer là xóa versions | Backups/replicas còn | Backend-aware lifecycle |
-| AI output không PII là prompt an toàn | Provider đã nhận raw | Context/tool gate |
-| Restore snapshot không reconcile | Dữ liệu bị xóa hồi sinh | Current restriction ledger |
-| CI test fake sink không active vẫn PASS | False confidence | Activation checks |
-| Privacy pass nhưng FK hỏng | Dataset không dùng được | Fidelity gate |
-| Fidelity pass nhưng secrets còn | Exposure | Independent privacy gate |
-| Gửi approval qua chat không scope | Không truy vết/version | Approved manifest |
-| Audit ghi raw để chứng minh | Audit thành kho PII | Safe evidence |
-| Một file copy nhỏ nên không đáng lo | Rare record identifying | Risk classification |
-| Test runner có production access | Supply-chain/PR risk | Isolate runner identities |
-| Không biết bản copy ở đâu thì coi đã xóa | Overclaim deletion | Explicit UNKNOWN |
-| Team test có admin nên được xem raw | Sai purpose/least privilege | Scoped roles |
-| Dùng staging restore để đào tạo | Secondary purpose không review | Purpose approval |
-| Tự publish test artifact lên vendor | Recipient mới | Sharing/data protection review |
+| Tests need real data to "look like production" | Unneeded full clones | Synthetic-first assessment |
+| Using full DB dump for single-record bug | Huge blast radius | Minimal scoped subset |
+| Downloading raw to laptop then masking | Raw crossed boundary | Transform inside trusted zone |
+| Masked email means anonymized | Re-identification remains | Risk-based reviews |
+| Unkeyed, stable email hash | Brute-forcing/cross-joins | Scoped pseudonymization |
+| Keeping full original IDs for FKs | Linkability | Dataset-specific mapping |
+| Fake emails while calling live SMTP | Real side effects | Test sinks + egress deny |
+| Changing only app passwords | DB/backup secrets persist | Credential inventory |
+| Restoring then disabling schedulers later | Jobs already fired | Isolate/disable before traffic |
+| Path `/test/` assumed private | Public ACL stays open | Effective IAM tests |
+| Sanitizer unaware of new field | Raw column leaks | Schema drift fail gates |
+| Regex finds zero PII means CLEAN | False negatives | Multi-format checks |
+| Scanning only visible PDF text | Hidden metadata/text layers | Format-aware sanitization |
+| Arbitrary k-anonymity is a guarantee | Inference risks persist | Contextual threat assessments |
+| BI aggregates assumed anonymous | Small-group inference | Disclosure reviews |
+| Test datasets reusable forever | Purpose creep/over-retention | Retention/owners |
+| Cleaning DB while forgetting logs/artifacts | Secondary copies persist | Copy lineage |
+| Deleting object pointer erases versions | Backups/replicas persist | Backend-aware lifecycles |
+| PII-free AI output means safe prompt | Provider received raw | Context/tool gates |
+| Snapshot restored without reconciliation | Deleted data resurrects | Current restriction ledgers |
+| CI fake sink test passes while sink inactive | False confidence | Activation checks |
+| Privacy passes yet FKs break | Unusable dataset | Fidelity gate |
+| Fidelity passes yet secrets remain | Exposure | Independent privacy gate |
+| Approval via chat without scope | Untraceable/unversioned | Approved manifests |
+| Audits log raw data as proof | Audit becomes PII store | Safe evidence |
+| Small copy file assumed harmless | Identifying rare records | Risk classification |
+| Test runners hold prod access | Supply-chain/PR risk | Isolate runner identities |
+| Unknown copy location treated as deleted | Overclaimed deletion | Explicit UNKNOWN |
+| Test admins granted raw access | Purpose/least-privilege violation | Scoped roles |
+| Using staging restores for training | Unreviewed secondary purpose | Purpose approvals |
+| Uploading test artifacts to vendors | Unreviewed new recipients | Sharing/protection reviews |
 
-## 41. Bài tập thực hành
+## 41. Hands-on exercise
 
-**Bài toán:** Một team được giao kiểm thử migration trên Orders, Customers và Tickets. Họ đề nghị restore toàn production database sang staging để đủ dữ liệu cho test. Hệ thống có object attachments, Kafka, Redis, Elasticsearch, AI Support và Notification.
+**Problem:** A team must test migrations on Orders, Customers, and Tickets. They propose restoring the entire production database to staging so tests have plenty of data. The system includes object attachments, Kafka, Redis, Elasticsearch, AI Support, and Notifications.
 
-### 41.1. Nhiệm vụ
+### 41.1. Tasks
 
-1. Viết rõ mục tiêu migration và xác định cần thật các loại dữ liệu nào.
-2. Đề xuất phương án synthetic-first với quan hệ Orders–Customers–Tickets.
-3. Lập field necessity matrix và classified data inventory.
-4. Xác định trường hợp đặc biệt nào có thể cần approved production-derived subset.
-5. Thiết kế mapping IDs ổn định trong một dataset nhưng không link với production.
-6. Chọn chiến lược thay email/phone/address/notes/payment reference.
-7. Bảo đảm FK, unique constraints, timestamps và state machine.
-8. Lập danh sách secrets, jobs, hooks, outbound connectors phải disable/replace.
-9. Thiết kế pipeline source-side transform và privacy/fidelity gates.
-10. Test public ACL, IAM và egress trước khi mở staging.
-11. Kiểm kê cache, search, AI, Kafka, attachments, logs và CI outputs.
-12. Thiết kế deletion/retention và restore reconciliation.
-13. Viết negative/positive tests và evidence có scope.
-14. Mô tả incident plan nếu staging từng gửi email thật.
-15. Giải thích giới hạn của một kết quả “no direct identifiers found”.
+1. State the exact migration goal and identify which data types are genuinely needed.
+2. Propose a synthetic-first approach preserving Orders–Customers–Tickets relationships.
+3. Build a field necessity matrix and classified data inventory.
+4. Identify narrow cases that might justify an approved production-derived subset.
+5. Design dataset-stable ID mappings that do not link back to production.
+6. Select replacement strategies for emails/phones/addresses/notes/payment references.
+7. Preserve FKs, unique constraints, timestamps, and state machines.
+8. List secrets, jobs, hooks, and outbound connectors to disable/replace.
+9. Design the source-side transform pipeline and privacy/fidelity gates.
+10. Test public ACLs, IAM, and egress prior to opening staging.
+11. Inventory caches, search, AI, Kafka, attachments, logs, and CI outputs.
+12. Design deletion/retention and restore reconciliation.
+13. Write negative/positive tests and scoped evidence.
+14. Draft an incident plan if staging ever sent real emails.
+15. Explain the limitations of a "no direct identifiers found" result.
 
-### 41.2. Một sketch lời giải
+### 41.2. Solution sketch
 
 ~~~text
 Purpose: migration compatibility + query performance
@@ -1946,73 +1946,73 @@ Restore: reconcile current deletions/restrictions before use
 Evidence: targets checked, versions, unknown copies and gaps
 ~~~
 
-### 41.3. Tiêu chí nghiệm thu
+### 41.3. Acceptance criteria
 
-- Có khả năng tái hiện test scenarios thật sự cần thiết.
-- Không mang raw production data nếu không có necessity/phê duyệt.
-- Dữ liệu transform trước boundary không tin cậy.
-- Không có live production integration effects.
-- Không có unknown source fields lọt qua pipeline.
-- Có re-identification review khi dữ liệu derived vẫn linkable.
-- Có retention và per-copy deletion evidence.
-- Có phân biệt verified, partial và unknown outcomes.
+- Supports genuinely required test scenarios.
+- Carries no raw production data without proven necessity/approval.
+- Transforms data before untrusted boundaries.
+- Produces zero live production integration side effects.
+- Blocks unknown source fields from slipping through pipelines.
+- Conducts re-identification reviews when derived data stays linkable.
+- Captures retention and per-copy deletion evidence.
+- Separates verified, partial, and unknown outcomes.
 
-## 42. Checklist triển khai Test environment copy
+## 42. Test environment copy implementation checklist
 
-- [ ] Mục đích test cụ thể được xác định và có owner.
-- [ ] Synthetic fixtures được ưu tiên và đánh giá trước production-derived data.
-- [ ] Có approval cho ngoại lệ cần dữ liệu nguồn thực.
-- [ ] Data inventory bao gồm DB, file, logs, cache, events, AI và backups.
-- [ ] Mỗi field/record/tenant có necessity, category và transformation rule.
-- [ ] Không dùng wildcard export/SELECT * ngoài phạm vi review.
-- [ ] Unknown schema fields bị chặn hoặc đưa vào review.
-- [ ] Transform diễn ra trong trusted boundary trước untrusted target.
-- [ ] Raw temporary dumps bị hạn chế quyền và cleanup cả failure paths.
-- [ ] Direct identifiers được omit/replace khi không cần.
-- [ ] Deterministic aliases được scoped theo dataset/purpose.
-- [ ] Mapping original-to-test ID không lưu rộng ở staging.
-- [ ] Hash/pseudonym không tự được coi anonymous.
-- [ ] Rare/quasi-identifier combinations có risk assessment.
-- [ ] Free text được thay bằng synthetic hoặc xử lý có review.
-- [ ] PDF/XLSX/ZIP/images và hidden metadata được kiểm tra theo format.
-- [ ] Credentials/tokens/password hashes/keys không được import để dùng.
-- [ ] Test accounts và test-only keys được cấp mới.
-- [ ] Egress tới production và external providers bị hạn chế.
-- [ ] Email/SMS/payment/webhooks dùng sandbox/fake sinks.
-- [ ] Jobs, schedulers, CDC, webhook listeners và retries được review trước khi chạy.
-- [ ] Target DB/objects có IAM, encryption và network isolation.
-- [ ] CI runners không mang production privileges không cần.
-- [ ] Git history/snapshots/test reports không chứa raw dữ liệu thật.
-- [ ] Privacy gate và fidelity gate độc lập đều được thực thi.
-- [ ] FK/unique/state invariants được xác minh sau remapping.
-- [ ] Log/APM collector và fake egress sinks có activation checks.
-- [ ] Có data manifest, policy/transform versions và approved recipients.
-- [ ] Dataset có retention/review owner, không giữ vô thời hạn.
-- [ ] Artifacts trong cache/search/event/AI/index/CI được quản lý riêng.
-- [ ] Delete/restrict requests có lineage và per-target outcomes.
-- [ ] Legal hold được đánh giá đúng; không cho dùng raw tự do.
-- [ ] Restore snapshot đối soát current restrictions và credential config.
-- [ ] Test mutation và error/failure paths trong môi trường synthetic.
-- [ ] Metrics nêu field/sink/environment coverage với mẫu số.
-- [ ] Residual risks và offline/unverified copies được báo rõ.
-- [ ] Có incident runbook nếu data hoặc secrets bị lộ.
-- [ ] Không suy “scanner không tìm thấy” thành kết luận vô danh tuyệt đối.
+- [ ] Specific test purpose defined with an owner.
+- [ ] Synthetic fixtures prioritized and assessed before production-derived data.
+- [ ] Approvals documented for exceptions requiring real source data.
+- [ ] Data inventory covers DBs, files, logs, caches, events, AI, and backups.
+- [ ] Every field/record/tenant has necessity, category, and transformation rules.
+- [ ] Wildcard exports/`SELECT *` disallowed outside review.
+- [ ] Unknown schema fields blocked or routed to review.
+- [ ] Transformations run inside trusted boundaries prior to untrusted targets.
+- [ ] Raw temp dumps access-restricted and cleaned on all failure paths.
+- [ ] Direct identifiers omitted/replaced when unneeded.
+- [ ] Deterministic aliases scoped per dataset/purpose.
+- [ ] Original-to-test ID mappings kept out of broad staging access.
+- [ ] Hashes/pseudonyms never assumed anonymous automatically.
+- [ ] Rare/quasi-identifier combinations risk-assessed.
+- [ ] Free text replaced synthetically or reviewed.
+- [ ] PDFs/XLSX/ZIP/images and hidden metadata format-checked.
+- [ ] Production credentials/tokens/password hashes/keys excluded from usable import.
+- [ ] Fresh test accounts and test-only keys provisioned.
+- [ ] Egress to production and external providers blocked.
+- [ ] Email/SMS/payment/webhooks routed to sandboxes/fake sinks.
+- [ ] Jobs, schedulers, CDC, webhook listeners, and retries reviewed before starting.
+- [ ] Target DBs/objects enforce IAM, encryption, and network isolation.
+- [ ] CI runners stripped of unneeded production privileges.
+- [ ] Git histories/snapshots/test reports hold zero real raw data.
+- [ ] Independent privacy gates and fidelity gates enforced.
+- [ ] FK/unique/state invariants verified post-remapping.
+- [ ] Log/APM collectors and fake egress sinks pass activation checks.
+- [ ] Data manifests, policy/transform versions, and approved recipients recorded.
+- [ ] Datasets carry retention/review owners, never kept indefinitely.
+- [ ] Artifacts across caches/search/events/AI/indexes/CI separately governed.
+- [ ] Delete/restrict requests trace lineage and per-target outcomes.
+- [ ] Legal holds properly scoped; no casual raw access granted.
+- [ ] Snapshot restores reconcile current restrictions and credential configs.
+- [ ] Mutation and error/failure paths tested synthetically.
+- [ ] Metrics report field/sink/environment coverage with denominators.
+- [ ] Residual risks and offline/unverified copies explicitly reported.
+- [ ] Incident runbooks ready for data or secret exposure.
+- [ ] Never equate "scanner found nothing" with absolute anonymity.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Test environment copy** là một giai đoạn tạo và sử dụng bản sao, không chỉ là thao tác kỹ thuật backup/restore. Nó có thể tạo **môi trường lưu trữ mới, người nhận mới, quyền truy cập mới, secret exposure và các bản sao thứ cấp**, ngay cả khi production đã được bảo vệ.
+A **test environment copy** is an act of copy creation and secondary processing, not merely a backup/restore technical command. It introduces **new storage environments, new recipients, new access paths, secret exposure, and secondary copies**, even when production itself is well-defended.
 
-Những điểm cần ghi nhớ:
+Key takeaways:
 
-1. **Synthetic-first:** Chỉ dùng dữ liệu nguồn thực khi đã chứng minh necessity và có phê duyệt theo phạm vi.
-2. **Transform before transfer:** Hạn chế raw vượt sang dev/test/CI, không để developer tự làm sanitizer trên một dump đã tải xuống.
-3. **Minimize field, row, tenant, time và relationship:** Đừng copy toàn bộ chỉ vì schema có nhiều bảng.
-4. **Pseudonymization không tự là anonymization:** Stable IDs, quasi-identifiers, rare records và derived features vẫn có thể linkable.
-5. **Giữ fidelity nhưng giảm exposure:** Test integrity/business distributions và privacy theo hai quality gates độc lập.
-6. **Loại production secrets và side effects:** Test-only identity, egress denial, fake email/SMS/payment/webhook và disabled background jobs.
-7. **Quản lý mọi bản sao:** DB restore, object versions, cache, search, Kafka/DLQ, logs/APM, CI, AI/RAG, backups và thiết bị offline.
-8. **Lifecycle có owner:** Dataset và artifacts cần purpose, retention, cleanup, deletion propagation và restore reconciliation.
-9. **Báo cáo có phạm vi:** Một scanner PASS hoặc SQL DELETE không chứng minh dữ liệu đã vô danh hoặc bị xóa khỏi mọi nơi.
-10. **Policy phải được thực thi:** Approval/YAML không thay IAM, network, code, negative tests và bằng chứng tại boundary thực.
+1. **Synthetic-first:** use real source data only with proven necessity and scoped approval.
+2. **Transform before transfer:** stop raw data from crossing into dev/test/CI; never leave developers to sanitize downloaded dumps.
+3. **Minimize fields, rows, tenants, time, and relationships:** do not copy everything just because schemas link tables.
+4. **Pseudonymization is not anonymization:** stable IDs, quasi-identifiers, rare records, and derived features stay linkable.
+5. **Preserve fidelity while cutting exposure:** enforce test integrity/distributions and privacy through two independent gates.
+6. **Eliminate production secrets and side effects:** test-only identities, egress denial, fake email/SMS/payment/webhooks, and disabled background jobs.
+7. **Govern every copy:** DB restores, object versions, caches, search, Kafka/DLQs, logs/APM, CI, AI/RAG, backups, and offline devices.
+8. **Owned lifecycles:** datasets and artifacts need purposes, retention, cleanup, deletion propagation, and restore reconciliation.
+9. **Scoped reporting:** passing scans or `SQL DELETE`s never prove total anonymity or global erasure everywhere.
+10. **Enforce policies in practice:** approvals/YAML never replace IAM, networking, code, negative tests, and boundary verification.
 
-**Ghi nhớ:** Trước khi sao chép một môi trường kiểm thử, hãy trả lời **“vì sao dữ liệu giả không đủ, những thông tin nào thực sự cần, ai được truy cập, phép biến đổi được kiểm chứng ở đâu, điều gì ngăn tác động thật, và khi mục đích kết thúc các bản sao sẽ biến mất hoặc bị hạn chế thế nào?”**. Một quy trình vững chắc phải làm rõ đồng thời **necessity, isolation, validation, retention và verification**, không chỉ sao chép được database.
+**Remember:** Before copying a test environment, answer **"why synthetic data falls short, which exact data is truly needed, who has access, where transforms are verified, what blocks real-world side effects, and how copies disappear or become restricted once the purpose ends?"**. A sound pipeline establishes **necessity, isolation, validation, retention, and verification** together, rather than merely cloning databases.

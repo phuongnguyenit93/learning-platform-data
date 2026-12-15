@@ -1,28 +1,28 @@
-# Authentication boundary
+# Authentication Boundary
 
-## 1. Authentication boundary là gì?
+## 1. What Is an Authentication Boundary?
 
-Trong **mô hình client–server**, *authentication boundary* (ranh giới xác thực) là điểm mà một request từ vùng **chưa được tin cậy** phải vượt qua bước kiểm tra danh tính trước khi hệ thống chấp nhận nó là request đến từ một principal đã xác thực. Với module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, bằng chứng xác thực là **chữ ký HMAC** trên một **canonical HTTP request**, được tính bằng shared secret mà client và server đã thỏa thuận.
+In the **client–server model**, the *authentication boundary* is the point where a request from an **untrusted** zone must pass identity verification before the system accepts it as originating from an authenticated principal. In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, authentication proof is an **HMAC signature** over a **canonical HTTP request**, computed using a shared secret agreed upon by client and server.
 
-Chẳng hạn, một đối tác dùng API chuyển khoản gửi `POST /public/v1/transfers` kèm `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `X-Signature`. Trước boundary, tất cả các header này **chỉ là dữ liệu do phía gọi tự khai**. Sau khi hệ thống kiểm tra khóa, chữ ký, thời gian và replay thành công, server mới được thiết lập một principal như `merchant-42` để xử lý request.
+For instance, a partner using a transfer API sends `POST /public/v1/transfers` with `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `X-Signature`. Before the boundary, all of these headers are **merely caller-asserted data**. Only after the system validates the key, signature, timestamp, and replay protection may the server establish a principal such as `merchant-42` to handle the request.
 
-Phân biệt ba ranh giới thường bị nhầm:
+Distinguish three commonly confused boundaries:
 
-| Ranh giới | Câu hỏi nó trả lời | Không tự bảo đảm |
+| Boundary | Question It Answers | What It Does Not Automatically Guarantee |
 | --- | --- | --- |
-| **TLS boundary** | Lưu lượng được mã hóa/xác thực kết nối tới endpoint TLS nào? | Client ứng dụng đã được xác thực bằng HMAC; người gọi có quyền chuyển tiền |
-| **Authentication boundary** | Bên gọi chứng minh được quyền sử dụng credential HMAC nào? | Credential đó được phép thực hiện mọi hành động |
-| **Authorization boundary** | Principal đã xác thực có được làm hành động này trên tài nguyên này không? | Request ban đầu thực sự được ký nếu authentication chưa được thực thi |
+| **TLS boundary** | Which TLS endpoint is receiving encrypted/authenticated traffic? | That the application client is authenticated via HMAC; that the caller is authorized to transfer funds |
+| **Authentication boundary** | Which HMAC credential has the caller proven possession of? | That the credential is permitted to perform every action |
+| **Authorization boundary** | Is the authenticated principal allowed to perform this action on this resource? | That the original request was truly signed if authentication was bypassed |
 
-Mục tiêu học tập của bài này là xác định nơi đặt authentication boundary, cách duy trì ranh giới qua **client → proxy/gateway → service**, cách dựng canonical request nhất quán với hợp đồng ký, và cách truyền **danh tính đã được kiểm tra** đến thành phần nghiệp vụ mà không mở đường cho giả mạo.
+The learning objective of this lesson is to determine where to place the authentication boundary, how to preserve the boundary across **client → proxy/gateway → service**, how to construct a canonical request consistent with the signing contract, and how to propagate the **verified identity** to business components without opening spoofing paths.
 
-## 2. Sơ đồ vùng tin cậy của HMAC request authentication
+## 2. Trust Zone Diagram for HMAC Request Authentication
 
 ```mermaid
 flowchart LR
-    subgraph U["Vùng ngoài: không tin cậy"]
-        C["API client / đối tác"]
-        A["Người có thể gửi request tùy ý"]
+    subgraph U["External zone: untrusted"]
+        C["API client / partner"]
+        A["Actor able to send arbitrary requests"]
     end
 
     subgraph E["Ingress / gateway"]
@@ -31,37 +31,37 @@ flowchart LR
         R["Routing / rewrite"]
     end
 
-    subgraph I["Vùng dịch vụ nội bộ"]
-        P["Verified principal\nqua kênh tin cậy"]
+    subgraph I["Internal service zone"]
+        P["Verified principal\nover trusted channel"]
         Z["Authorization"]
         B["Business operation"]
     end
 
     C -->|"HTTPS + signed request"| T
-    A -.->|"Có thể giả header"| T
+    A -.->|"May spoof headers"| T
     T --> H
-    H -->|"Reject nếu thất bại"| X["401 / từ chối"]
+    H -->|"Reject on failure"| X["401 / reject"]
     H -->|"Pass: authentication boundary"| R
     R --> P
     P --> Z
-    Z -->|"Được phép"| B
-    Z -->|"Không được phép"| F["403 / từ chối"]
+    Z -->|"Allowed"| B
+    Z -->|"Denied"| F["403 / reject"]
 ```
 
-Đường đi trên mô tả **phương án xác minh tại gateway**. Có thể đặt HMAC verification tại service thay vì gateway, nhưng lúc đó boundary nằm **sâu hơn** trong hệ thống và các thành phần đi trước vẫn phải xem request là **chưa xác thực**.
+The path above illustrates **verifying at the gateway**. HMAC verification can instead be placed at the service rather than the gateway, in which case the boundary sits **deeper** inside the system and upstream components must still treat the request as **unauthenticated**.
 
-Hai điểm cần nhớ:
+Two points to remember:
 
-1. **TLS termination không đồng nghĩa HMAC authentication.** HTTPS cho phép gateway nhận nội dung request qua kênh được bảo vệ; bản thân việc kết nối TLS thành công không chứng minh client biết shared secret.
-2. **Mạng nội bộ không tự biến header thành thông tin đáng tin.** Backend chỉ nên dùng danh tính đã được xác minh từ một nguồn có thể xác thực, chẳng hạn security context trong cùng tiến trình hoặc assertion nội bộ do gateway tin cậy phát hành qua kênh có xác thực.
+1. **TLS termination does not equal HMAC authentication.** HTTPS lets the gateway receive request contents over a protected channel; a successful TLS connection itself does not prove the client knows the shared secret.
+2. **An internal network does not automatically make headers trustworthy.** The backend should consume only a verified identity from an authenticatable source, such as an in-process security context or an internal assertion issued by a trusted gateway over an authenticated channel.
 
-Đặt một đường kẻ tưởng tượng ngay **trước** HMAC verifier. Mọi dữ liệu đến từ phía ngoài đường kẻ — method, URI, header, body, client ID, signature, forwarded headers — đều là input không tin cậy cho đến khi được kiểm tra.
+Draw an imaginary line directly **in front of** the HMAC verifier. Every piece of data crossing from outside that line—method, URI, headers, body, client ID, signature, forwarded headers—is untrusted input until verified.
 
-## 3. Dữ liệu phải vượt qua authentication boundary
+## 3. Data That Must Cross the Authentication Boundary
 
-Trong HMAC, boundary không được chỉ kiểm tra xem có header `X-Signature` hay không. Phải kiểm tra mối ràng buộc giữa **credential**, **request** và **thời điểm gửi**.
+With HMAC, the boundary must not merely check whether an `X-Signature` header exists. It must verify the binding between **credential**, **request**, and **submission time**.
 
-Một request minh họa:
+An illustrative request:
 
 ```http
 POST /public/v1/transfers?currency=VND HTTP/1.1
@@ -76,9 +76,9 @@ X-Signature: <base64url-hmac-sha256>
 {"transferId":"tr-19","amount":250000}
 ```
 
-Các giá trị trong dấu `<...>` là placeholder. Chúng **không phải chữ ký/timestamp có thể dùng trực tiếp**.
+Values inside `<...>` are placeholders. They are **not usable signatures or timestamps**.
 
-Hợp đồng canonicalization của **ví dụ bài học**:
+Canonicalization contract for this **lesson example**:
 
 ```text
 POST
@@ -92,57 +92,57 @@ x-nonce:<unique-random-nonce>
 <lowercase-hex-sha256-of-exact-body-bytes>
 ```
 
-Quy ước: các dòng nối bằng LF (`\n`), không có LF cuối; các tên header ký viết thường; method viết hoa; `raw path` và `raw query` lấy theo dạng đã thống nhất **tại ingress trước rewrite**; dòng cuối là SHA-256 hex chữ thường của **đúng byte body** sau khi HTTP transfer coding đã được loại bỏ theo hợp đồng, nhưng trước middleware thay đổi nội dung. Toàn chuỗi canonical được mã hóa UTF-8 trước khi tính `HMAC-SHA256(secret, canonicalBytes)`. Chữ ký được truyền dưới dạng Base64url theo quy tắc thống nhất.
+Conventions: lines joined by LF (`\n`), no trailing LF; signed header names lowercased; method uppercased; `raw path` and `raw query` captured in their agreed form **at ingress before rewrite**; the last line is lowercase hex SHA-256 of the **exact body bytes** after HTTP transfer codings are removed per contract, before any middleware alters content. The entire canonical string is UTF-8 encoded before computing `HMAC-SHA256(secret, canonicalBytes)`. The signature is transmitted as Base64url per the agreed rule.
 
-Đây chỉ là **một hợp đồng minh họa**. Trong hệ thống thực, cần quy định rõ case, whitespace, newline, percent encoding, dấu `/` cuối, query trùng tên, header trùng tên, body rỗng, encoding và những trường có ý nghĩa bảo mật. Client và verifier phải sử dụng **cùng một định nghĩa**, kể cả khi thư viện HTTP có quy tắc parse khác nhau.
+This is only **an illustrative contract**. Production systems must explicitly define casing, whitespace, newlines, percent-encoding, trailing `/`, duplicate query keys, duplicate headers, empty bodies, encodings, and security-relevant fields. Client and verifier must use **the exact same definition**, even when HTTP libraries have differing parsing rules.
 
-### Các điều kiện xác thực
+### Verification Conditions
 
-| Kiểm tra | Câu hỏi bảo mật | Nếu bỏ qua |
+| Check | Security Question | If Skipped |
 | --- | --- | --- |
-| **Client ID + Key ID** | Credential thuộc đúng client, môi trường và trạng thái còn hiệu lực? | Có thể trộn khóa giữa client, dùng khóa đã thu hồi hoặc quá hạn |
-| **Canonical request đầy đủ** | Chữ ký có ràng buộc method, URI/query, header quan trọng và body không? | Trường không được ký có thể bị thay đổi mà HMAC vẫn hợp lệ |
-| **Chữ ký HMAC** | Người gửi biết shared secret gắn với credential được phép? | Dữ liệu caller tự khai có thể bị coi là đã xác thực |
-| **Timestamp đã ký** | Request có nằm trong cửa sổ thời gian cho phép? | Chữ ký cũ có thể được phát lại rất lâu |
-| **Nonce đã ký** | Nonce của client đã được dùng trước đó chưa? | Một request có chữ ký hợp lệ có thể được gửi nhiều lần trong cửa sổ timestamp |
-| **Trạng thái thu hồi / rotation** | Phiên bản secret này còn được phép dùng? | Key bị lộ vẫn có thể ký request mới sau khi cần thu hồi |
+| **Client ID + Key ID** | Does the credential belong to the right client, environment, and active status? | Keys may be mixed across clients, or revoked/expired keys accepted |
+| **Complete canonical request** | Does the signature bind method, URI/query, critical headers, and body? | Unsigned fields can be modified while HMAC stays valid |
+| **HMAC signature** | Does the sender know the shared secret bound to an allowed credential? | Caller-claimed data may be treated as authenticated |
+| **Signed timestamp** | Is the request within the allowed time window? | Old signatures can be replayed far longer |
+| **Signed nonce** | Has the client's nonce been used previously? | A validly signed request can be re-sent repeatedly within the timestamp window |
+| **Revocation / rotation state** | Is this secret version still allowed? | Compromised keys can still sign new requests after revocation was needed |
 
-Nếu resource hoặc authorization phụ thuộc vào HTTP authority/`Host`, hợp đồng cũng phải ràng buộc authority đã chuẩn hóa thích hợp vào chữ ký hoặc có bảo vệ định tuyến tương đương. Nếu client có thể ký body nhưng thay đổi query chọn người nhận/loại tiền mà không đổi chữ ký, boundary đang bảo vệ **thiếu dữ liệu**.
+If resource selection or authorization depends on HTTP authority/`Host`, the contract must also bind an appropriately normalized authority into the signature or enforce equivalent routing protections. If a client can sign the body yet modify a query parameter selecting recipient/currency without breaking the signature, the boundary is protecting **too little data**.
 
-## 4. Quy trình vượt qua boundary
+## 4. Flow for Crossing the Boundary
 
 ```mermaid
 flowchart TD
-    A["Untrusted HTTP request"] --> B["Giới hạn size, parse nghiêm ngặt\nvà kiểm tra duplicate signed headers"]
-    B --> C["Đọc client ID + key ID"]
-    C --> D{"Tra credential đúng client,\nkey, môi trường, trạng thái?"}
-    D -- "Không" --> R["Từ chối xác thực"]
-    D -- "Có" --> E["Dựng canonical request\nđúng hợp đồng"]
-    E --> F{"HMAC hợp lệ\nso sánh an toàn?"}
-    F -- "Không" --> R
-    F -- "Có" --> G{"Timestamp còn hiệu lực?"}
-    G -- "Không" --> R
-    G -- "Có" --> H{"Claim nonce nguyên tử\nchưa từng dùng?"}
-    H -- "Không / lỗi store" --> R
-    H -- "Có" --> I["Tạo verified principal\ntrong trusted context"]
-    I --> J{"Authorization có cho phép\nresource + action?"}
-    J -- "Không" --> K["403 Forbidden"]
-    J -- "Có" --> L["Thực thi nghiệp vụ\ncó idempotency"]
+    A["Untrusted HTTP request"] --> B["Size limits, strict parsing\nand duplicate signed header check"]
+    B --> C["Read client ID + key ID"]
+    C --> D{"Lookup credential matching client,\nkey, environment, status?"}
+    D -- "No" --> R["Reject authentication"]
+    D -- "Yes" --> E["Build canonical request\nper contract"]
+    E --> F{"Valid HMAC\nsafe comparison?"}
+    F -- "No" --> R
+    F -- "Yes" --> G{"Timestamp still valid?"}
+    G -- "No" --> R
+    G -- "Yes" --> H{"Atomically claim nonce\nnever used before?"}
+    H -- "No / store error" --> R
+    H -- "Yes" --> I["Create verified principal\nin trusted context"]
+    I --> J{"Authorization allows\nresource + action?"}
+    J -- "No" --> K["403 Forbidden"]
+    J -- "Yes" --> L["Execute business logic\nwith idempotency"]
 ```
 
-Giải thích thứ tự:
+Explanation of ordering:
 
-- **Giới hạn và parse đầu vào:** từ chối request quá lớn, header ký bị lặp, header chứa CR/LF không hợp lệ, encoding mơ hồ hoặc canonicalization không xác định; xử lý lỗi theo cách không rò secret.
-- **Tra credential:** `clientId` và `keyId` ban đầu là dữ liệu tự khai, chỉ dùng để **tìm bản ghi**. Xác thực bản ghi thuộc đúng principal, phạm vi và trạng thái `ACTIVE` hoặc trạng thái rotation còn được phép. Không cho fallback tùy tiện sang mọi secret khác.
-- **Xác minh HMAC:** tính trên canonical bytes theo hợp đồng, giải mã signature có kiểm soát và so sánh bằng thao tác phù hợp nhằm tránh rò rỉ thời gian. Nếu HMAC không khớp thì **không** tạo principal.
-- **Chống replay:** timestamp và nonce phải nằm trong dữ liệu đã ký. Chỉ đánh dấu nonce đã dùng **sau khi chữ ký hợp lệ** để kẻ không có secret không thể chiếm nonce của client; thao tác claim nonce phải nguyên tử giữa các instance.
-- **Chuyển đổi niềm tin:** chỉ sau tất cả kiểm tra xác thực, verifier mới tạo `VerifiedPrincipal` từ **credential đã xác minh**. Một header `X-Client-Id` xuất hiện trên request chưa bao giờ tự mang ý nghĩa “đã xác thực”.
+- **Input limits and parsing:** reject oversized requests, duplicate signed headers, headers with invalid CR/LF, ambiguous encodings, or undefined canonicalization; handle errors without leaking secrets.
+- **Credential lookup:** `clientId` and `keyId` are initially self-declared data used only to **locate the record**. Verify the record belongs to the right principal, scope, and `ACTIVE` or permitted rotation state. Never fall back arbitrarily to any other secret.
+- **HMAC verification:** compute over canonical bytes per contract, decode the signature strictly, and compare using an appropriate timing-safe operation. If the HMAC mismatches, **never** create a principal.
+- **Replay protection:** timestamp and nonce must be inside the signed data. Mark the nonce used **only after the signature passes** so an adversary without the secret cannot burn the client's nonces; claiming must be atomic across instances.
+- **Trust transition:** only after all authentication checks pass does the verifier create `VerifiedPrincipal` from the **verified credential**. An `X-Client-Id` header on a request never implies “authenticated” by itself.
 
-Có thể từ chối sớm request có timestamp **sai định dạng** hoặc ngoài cửa sổ trước khi tính HMAC để tiết kiệm tài nguyên, nhưng không được sử dụng kết quả đó để trao quyền hay claim nonce. TTL của nonce phải bao phủ toàn bộ thời gian request có thể được chấp nhận, gồm sai lệch đồng hồ và độ trễ qua các vùng triển khai.
+Requests with **malformed** or out-of-window timestamps may be rejected early before computing HMAC to save resources, but never use that check to grant access or claim nonces. Nonce TTL must cover the entire window during which the request could be accepted, including clock skew and propagation delays across deployment zones.
 
-### Java: biểu diễn danh tính tại boundary
+### Java: Representing Identity at the Boundary
 
-Đoạn Java 17 bên dưới mô tả **hợp đồng giữa lớp xác thực và lớp nghiệp vụ**, không nhằm thay thế implementation HMAC đầy đủ. `RawHttpRequest` là dữ liệu chưa tin cậy; `Authenticator` phải thực hiện toàn bộ bước xác minh ở trên.
+The Java 17 snippet below describes the **contract between the authentication layer and the business layer**, not a replacement for a full HMAC implementation. `RawHttpRequest` is untrusted data; `Authenticator` must execute all verification steps above.
 
 ```java
 import java.time.Instant;
@@ -164,11 +164,11 @@ interface RawHttpRequest {
     String rawPath();
     String rawQuery();
     byte[] bodyBytes();
-    String singleHeader(String name); // reject nếu header ký bị lặp
+    String singleHeader(String name); // reject if signed header is duplicated
 }
 
 interface Authenticator {
-    // Ném AuthenticationException nếu HMAC/key/timestamp/nonce sai.
+    // Throws AuthenticationException if HMAC/key/timestamp/nonce fails.
     VerifiedPrincipal authenticate(RawHttpRequest request);
 }
 
@@ -188,68 +188,68 @@ final class TransferEndpoint {
     }
 
     void handle(RawHttpRequest untrustedRequest, String fromAccountId) {
-        // Chỉ authenticator có quyền tạo principal sau khi kiểm tra.
+        // Only the authenticator may construct a principal after checks.
         VerifiedPrincipal caller = authenticator.authenticate(untrustedRequest);
 
-        // Authentication thành công chưa có nghĩa caller được chuyển tiền.
+        // Successful authentication does not mean the caller may transfer.
         if (!authorizer.canTransfer(caller, fromAccountId)) {
             throw new SecurityException("Forbidden");
         }
 
-        // Tại đây mới kiểm tra idempotency và gọi use case nghiệp vụ.
+        // Only here check idempotency and invoke the business use case.
     }
 }
 ```
 
-Trong code thật, constructor của `VerifiedPrincipal` nên được giới hạn đường sử dụng bởi các thành phần tin cậy hoặc được quản lý qua security framework. Đơn thuần tạo một object có tên “Verified” **không tạo ra bằng chứng xác thực**. Mấu chốt là đường gọi tới nghiệp vụ chỉ nhận context do verifier gán thành công, không nhận principal deserialize từ body hoặc header của client.
+In production code, `VerifiedPrincipal`'s constructor should be restricted to trusted components or managed via a security framework. Merely naming an object “Verified” **creates no authentication proof**. What matters is that the business call path receives only a context populated by a successful verifier, never a principal deserialized from client body or headers.
 
-**Xác thực khác phân quyền:** HMAC có thể xác thực rằng request dùng credential của `merchant-42`, trong khi `merchant-42` vẫn không được phép chuyển tiền từ tài khoản không thuộc mình. Bước authorization phải kiểm tra principal, scope, hành động và tài nguyên (và có thể hạn mức, quy tắc phê duyệt) **sau** khi xác thực.
+**Authentication differs from authorization:** HMAC can verify that a request used `merchant-42`'s credential, while `merchant-42` is still forbidden from transferring funds out of an account it does not own. Authorization must verify principal, scope, action, and resource (plus quotas and approval rules if applicable) **after** authentication.
 
-## 5. Nên đặt HMAC verifier ở gateway hay service?
+## 5. Should the HMAC Verifier Sit at the Gateway or Service?
 
-Có ba kiểu tổ chức thường gặp; chọn một điểm chịu trách nhiệm xác thực chính và làm rõ ranh giới trước khi triển khai.
+Three organizational patterns are common; choose one primary owner for authentication and clarify the boundary before implementation.
 
-| Phương án | Authentication boundary | Lợi thế | Nghĩa vụ kỹ thuật |
+| Option | Authentication Boundary | Advantages | Technical Obligations |
 | --- | --- | --- | --- |
-| **Gateway xác minh HMAC** | Tại ingress/gateway, **trước** routing hoặc rewrite ảnh hưởng trường đã ký | Có thể từ chối request giả mạo sớm; chuẩn hóa chính sách xác thực cho nhiều service | Bảo vệ secret tại gateway; truyền verified principal an toàn; backend không tin header do client tự gửi; kiểm soát bypass |
-| **Service xác minh HMAC** | Tại mỗi service xác minh | Service tự kiểm tra credential và gắn principal; không phải dựa hoàn toàn vào assertion do gateway tạo | Bảo toàn đúng raw method/path/query/header/body qua proxy; đồng bộ key/nonce/revocation giữa service; kiểm soát đường ingress |
-| **Xác minh ở một tầng, kiểm tra quyền ở tầng khác** | HMAC tại gateway; authorization tại service | Tách rõ xác thực dùng chung và phân quyền theo tài nguyên | Có **kênh tin cậy** chở principal; service phải phát hiện assertion giả, cũ hoặc sai audience |
+| **Gateway verifies HMAC** | At ingress/gateway, **before** routing or rewrites affecting signed fields | Rejects forged requests early; standardizes auth policy across services | Protect secrets at gateway; propagate verified principal safely; backend distrusts client headers; block bypass paths |
+| **Service verifies HMAC** | At each verifying service | Service independently checks credentials and builds principal; avoids total reliance on gateway assertions | Preserve exact raw method/path/query/headers/body through proxies; sync keys/nonces/revocation across services; control ingress paths |
+| **Verify at one layer, authorize at another** | HMAC at gateway; authorization at service | Cleanly separates shared authentication from resource-level authorization | Require a **trusted channel** carrying the principal; service must detect forged, stale, or wrong-audience assertions |
 
-Không nên xác minh HMAC độc lập ở cả gateway và service rồi **mỗi nơi lại claim cùng một nonce**: verifier thứ hai có thể coi request hợp lệ là replay. Nếu muốn defense in depth, định nghĩa chính xác **tầng duy nhất sở hữu nonce**, cách chuyển kết quả xác thực có kiểm chứng hoặc dùng cơ chế xác thực **riêng** giữa gateway và service, thay vì lặp nguyên bước HMAC theo cách mâu thuẫn.
+Do not verify HMAC independently at both the gateway and service while **each claims the same nonce**: the second verifier would treat a valid request as a replay. If defense-in-depth is desired, designate **one single owner of the nonce**, propagate verifiable authentication results, or use a **separate** authentication mechanism between gateway and service rather than duplicating the exact HMAC check inconsistently.
 
-### Ví dụ gateway rewrite làm lệch chữ ký
+### Example: Gateway Rewrite Breaking Signatures
 
-Client gọi:
+Client calls:
 
 ```text
 POST /public/v1/transfers?currency=VND
 ```
 
-Gateway chuyển tiếp vào backend:
+Gateway forwards to backend:
 
 ```text
 POST /v1/transfers?currency=VND
 ```
 
-Nếu client ký `/public/v1/transfers` nhưng backend tạo canonical từ `/v1/transfers`, HMAC không khớp dù client có secret đúng. Cách thiết kế:
+If the client signs `/public/v1/transfers` while the backend builds the canonical request from `/v1/transfers`, the HMAC will mismatch even with the right secret. Design options:
 
-1. **Xác minh trước rewrite ở ingress:** gateway dựng canonical từ request bên ngoài, kiểm tra HMAC và chuyển trusted principal xuống service.
-2. **Xác minh tại service với hợp đồng rõ ràng:** bảo toàn dữ liệu đường dẫn gốc qua cơ chế nội bộ **chống giả mạo**, có xác thực nguồn, và chỉ dùng khi được tin cậy; đồng thời từ chối trường hợp gateway/ứng dụng có cách hiểu đường dẫn bất nhất.
-3. **Định nghĩa canonical ổn định giữa các tầng:** nếu hợp đồng ký sử dụng dạng path chuẩn hóa, phải công bố và kiểm thử chuẩn hóa đó tại client, gateway và verifier. Tránh suy ra lại “path gốc” từ `X-Forwarded-*` do client có thể tự gửi.
+1. **Verify before rewrite at ingress:** gateway constructs the canonical request from the external request, verifies HMAC, and passes the trusted principal down to the service.
+2. **Verify at the service with an explicit contract:** preserve the original path via an internal **tamper-resistant** mechanism with source authentication, used only when trusted; also reject cases where gateway and application disagree on path interpretation.
+3. **Define a stable canonical form across layers:** if the signing contract uses a normalized path form, publish and test that normalization across client, gateway, and verifier. Avoid reconstructing the “original path” from `X-Forwarded-*` headers that clients can inject themselves.
 
-Không dùng cách “nếu signature sai thì thử lần lượt tất cả dạng path và query” vì tạo nhiều cách hiểu request, khiến việc đánh giá tính toàn vẹn trở nên khó kiểm soát.
+Never use “if the signature fails, try all possible path and query variants,” as that creates multiple interpretations of a request and undermines integrity guarantees.
 
-### Header, query và body cũng có thể bị biến đổi
+### Headers, Queries, and Bodies Can Also Be Transformed
 
-- **Header:** reverse proxy có thể đổi chữ hoa/thường tên header, gộp header lặp, bỏ khoảng trắng hoặc thêm `X-Forwarded-*`. Hợp đồng phải quy định chính xác cách chuẩn hóa; với header ký bị lặp hoặc mơ hồ, nên từ chối.
-- **Query:** `a=1&b=2` và `b=2&a=1` có thể có nghĩa tương tự đối với một handler nhưng là chuỗi byte khác. Không tự sắp xếp hoặc decode theo suy đoán nếu hợp đồng không định nghĩa.
-- **Percent encoding:** `%2F` và `/`, `%2e` và `.` có thể bị các tầng giải mã khác nhau; kiểm tra chênh lệch giữa router và verifier. Nếu canonicalization ký raw request target, phải giữ raw đúng loại và ranh giới đã quy định.
-- **Body:** JSON parser có thể thay thứ tự field, whitespace, newline hoặc charset; middleware có thể giải nén body. Nếu hợp đồng ký body bytes thì verifier phải hash **đúng bytes được ký**. HTTP chunk framing không phải nội dung body sau transfer decoding; quy định rõ cách xử lý content coding như gzip.
-- **Authority/Host:** nếu host ảnh hưởng đến tenant, routing hoặc authorization, không được để host không ký làm thay đổi ý nghĩa của một request đã xác minh; đưa authority phù hợp vào hợp đồng hoặc giới hạn qua định tuyến được kiểm soát.
+- **Headers:** reverse proxies may change header-name casing, merge repeated headers, trim whitespace, or add `X-Forwarded-*`. The contract must specify exact normalization; reject duplicate or ambiguous signed headers.
+- **Queries:** `a=1&b=2` and `b=2&a=1` may mean the same to a handler yet are different byte strings. Never sort or decode speculatively unless defined by the contract.
+- **Percent-encoding:** `%2F` and `/`, `%2e` and `.` may be decoded differently across tiers; test discrepancies between router and verifier. If canonicalization signs the raw request target, preserve the exact raw form at the defined boundary.
+- **Body:** JSON parsers may alter field order, whitespace, newlines, or charset; middleware may decompress bodies. If the contract signs body bytes, the verifier must hash the **exact signed bytes**. HTTP chunked framing is not part of the body after transfer decoding; define handling for content codings like gzip explicitly.
+- **Authority/Host:** if host affects tenant, routing, or authorization, never let an unsigned host change the meaning of a verified request; include an appropriate authority in the contract or enforce via controlled routing.
 
-## 6. Làm sao chuyển verified principal qua boundary nội bộ?
+## 6. How to Pass the Verified Principal Across Internal Boundaries?
 
-Sau khi xác thực tại gateway, service cần biết **client nào đã được xác thực**, nhưng client ngoài mạng có thể tự gửi header như:
+After authenticating at the gateway, the service needs to know **which client was authenticated**, yet external clients may inject headers such as:
 
 ```http
 X-Verified-Client: admin-tenant
@@ -257,18 +257,18 @@ X-Authenticated: true
 X-Forwarded-User: superuser
 ```
 
-Nếu gateway chuyển nguyên các header đó và service tin chúng, attacker có thể vượt qua authentication boundary mà không có HMAC hợp lệ. Cần một trong những cách bảo đảm sau:
+If the gateway forwards those headers verbatim and the service trusts them, attackers can bypass the authentication boundary without a valid HMAC. Enforce one of the following guarantees:
 
-- **Trong cùng tiến trình:** lưu principal vào request/security context chỉ do middleware xác thực tạo. Handler không tin đối tượng/field do caller tự chọn.
-- **Gateway → service:** gateway **xóa/ghi đè** mọi header hoặc metadata danh tính từ bên ngoài trước khi gán kết quả. Kênh nội bộ phải xác thực nguồn (ví dụ mTLS cho service identities), giới hạn service được gọi trực tiếp và bảo đảm chỉ gateway được phép cấp thông tin principal.
-- **Assertion nội bộ có chữ ký:** gateway phát hành token ngắn hạn có issuer, audience, issued-at/expiry và identity đã xác minh; service kiểm tra chữ ký, audience, expiry và phạm vi trước khi dùng. Token này là **credential nội bộ khác**, cần quản lý khóa và chống lộ/replay phù hợp.
-- **Backend tự xác minh HMAC:** nếu service không có cơ chế tin cậy để nhận assertion từ gateway, service xác minh request HMAC tại boundary của chính nó. Điều này đòi hỏi bảo toàn canonical request qua các hop.
+- **In-process:** store the principal in a request/security context created solely by the authentication middleware. Handlers never trust objects/fields chosen by the caller.
+- **Gateway → service:** the gateway **strips/overwrites** all external identity headers or metadata before attaching the result. The internal channel must authenticate its source (e.g., mTLS for service identities), restrict direct access to the service, and ensure only the gateway may assert principals.
+- **Signed internal assertions:** the gateway issues a short-lived token containing issuer, audience, issued-at/expiry, and verified identity; the service checks signature, audience, expiry, and scope before using it. This token is **another internal credential** requiring proper key management and anti-leak/replay protection.
+- **Backend verifies HMAC itself:** if the service has no trusted mechanism to accept gateway assertions, the service verifies request HMAC at its own boundary. This requires preserving the canonical request across hops.
 
-**mTLS giữa gateway và service chứng minh danh tính workload/kênh nội bộ**, không tự chứng minh rằng `merchant-42` đã ký HTTP request ở phía ngoài. Trường hợp service chỉ cần tin kết quả authn của gateway, cần đồng thời bảo đảm: gateway thực sự xác minh HMAC, service chỉ nhận dữ liệu từ gateway đáng tin, dữ liệu principal không thể bị client giả và service vẫn thực thi authorization.
+**mTLS between gateway and service proves the internal workload/channel identity**, not that `merchant-42` signed the external HTTP request. Where a service relies on gateway authentication results, ensure simultaneously that the gateway actually verifies HMAC, the service accepts traffic only from trusted gateways, principal data cannot be spoofed by clients, and the service still enforces authorization.
 
-### Gắn identity đúng credential
+### Binding Identity to the Right Credential
 
-Ví dụ store có bản ghi:
+Suppose the store holds:
 
 ```text
 (clientId = merchant-42, keyId = key-2026-11)
@@ -278,33 +278,33 @@ Ví dụ store có bản ghi:
   env    = production
 ```
 
-Verifier tra đúng cặp `(merchant-42, key-2026-11)`, tính HMAC với secret của bản ghi, xác thực trạng thái và gắn principal `merchant-42` sau khi thành công. Nếu client khai `merchant-73` nhưng dùng secret `merchant-42`, verifier **không được** chọn secret chỉ dựa trên chữ ký rồi tin client ID tự khai. Client ID và key ID phải là thành phần trong canonical request và credential lookup phải ràng buộc chúng với owner.
+The verifier looks up the exact pair `(merchant-42, key-2026-11)`, computes HMAC with that record's secret, validates status, and attaches principal `merchant-42` on success. If a client claims `merchant-73` while using `merchant-42`'s secret, the verifier **must never** pick a secret solely by signature and trust the self-claimed client ID. Client ID and key ID must be part of the canonical request, and credential lookup must bind them to the owner.
 
-Nếu secret bị lộ, bên tấn công vẫn có thể tạo chữ ký hợp lệ **trong phạm vi credential đó** cho tới khi bị thu hồi; xác thực HMAC không thể phân biệt ai đang cầm cùng shared secret. Scope tối thiểu, authorization, hạn mức và revocation giúp giảm thiệt hại.
+If a secret leaks, an attacker can still produce valid signatures **within that credential's scope** until revoked; HMAC cannot tell who holds the same shared secret. Least-privilege scopes, authorization, quotas, and revocation limit blast radius.
 
-## 7. Những đường bypass authentication boundary
+## 7. Authentication Boundary Bypass Paths
 
-Bản thiết kế chỉ an toàn nếu **tất cả** đường tới nghiệp vụ nhạy cảm đều đi qua kiểm tra xác thực đúng.
+A design is secure only if **all** paths to sensitive business logic pass through proper verification.
 
-| Sai sót ở boundary | Điều kẻ tấn công có thể làm | Cách khắc phục |
+| Boundary Flaw | What an Attacker Can Do | Fix |
 | --- | --- | --- |
-| Gateway yêu cầu HMAC nhưng service mở cổng nội bộ/public có thể gọi thẳng | Bỏ qua gateway, gọi nghiệp vụ không xác thực | Giới hạn ingress tới service, xác thực service-to-service và kiểm tra boundary tại đúng entrypoint |
-| Backend tin `X-Verified-Client` từ request | Tự gán danh tính có quyền cao | Strip/overwrite header tại gateway, xác thực kênh/assertion và từ chối header nguồn ngoài |
-| HMAC chỉ ký body, không ký method/query/path | Đổi trường điều khiển hành vi mà chữ ký không đổi | Ký mọi thành phần ảnh hưởng ngữ nghĩa và quyền; đồng bộ canonicalization |
-| Gateway và service parse query/path khác nhau | Chữ ký ràng buộc một cách hiểu, backend thực thi cách hiểu khác | Chuẩn hóa thống nhất, từ chối encoding/query mơ hồ, kiểm thử qua proxy |
-| Không kiểm tra timestamp/nonce hoặc nonce lưu riêng từng instance | Replay request qua replica khác | Timestamp đã ký, nonce claim nguyên tử trên kho chia sẻ, TTL phù hợp |
-| Key đã thu hồi nhưng verifier dùng cache cũ | Tiếp tục chấp nhận chữ ký dùng secret bị lộ | Phân phối/invalidate trạng thái thu hồi kịp thời; fail-closed với endpoint nhạy cảm |
-| Có HMAC hợp lệ nhưng không kiểm tra quyền | Client vượt scope hoặc thao tác tài nguyên của người khác | Authorization dựa trên verified principal và resource/action sau authn |
-| Hai tầng cùng claim nonce không phối hợp | Request hợp lệ bị từ chối ở tầng sau | Phân định chủ sở hữu replay check; truyền assertion đã được xác minh qua kênh tin cậy |
-| Chỉ kiểm tra có signature header | Dữ liệu tự khai được coi là đã xác thực | Kiểm tra HMAC đúng secret, canonical request và key state; xử lý lỗi xác thực an toàn |
+| Gateway requires HMAC, but service exposes an internal/public port directly | Bypass gateway, call business logic unauthenticated | Restrict ingress to service, enforce service-to-service auth, check boundary at exact entrypoint |
+| Backend trusts `X-Verified-Client` from request | Self-assert high-privilege identity | Strip/overwrite headers at gateway, authenticate channel/assertion, reject external headers |
+| HMAC signs only body, not method/query/path | Alter behavior-controlling fields without breaking signature | Sign all components affecting semantics and permissions; align canonicalization |
+| Gateway and service parse query/path differently | Signature binds one interpretation, backend executes another | Unify normalization, reject ambiguous encoding/queries, test through proxy |
+| No timestamp/nonce check or per-instance nonce cache | Replay requests against another replica | Signed timestamp, atomic nonce claim in shared store, proper TTL |
+| Revoked key accepted via stale verifier cache | Continue accepting signatures using compromised secret | Propagate/invalidate revocation promptly; fail closed for sensitive endpoints |
+| Valid HMAC without permission checks | Client exceeds scope or accesses others' resources | Authorization based on verified principal and resource/action post-authn |
+| Two layers claim the same nonce without coordination | Legitimate requests rejected at second layer | Designate single replay-check owner; propagate verified assertions over trusted channel |
+| Checking only for presence of signature header | Self-claimed data treated as authenticated | Verify HMAC with right secret, canonical request, and key state; handle auth errors safely |
 
-Tách lỗi để dễ vận hành: request chưa được xác thực hoặc bằng chứng sai thường nhận HTTP `401 Unauthorized`; request đã xác thực nhưng không có quyền nhận `403 Forbidden`. Không đưa secret, toàn bộ canonical request nhạy cảm hoặc chi tiết tra cứu credential vào phản hồi lỗi.
+Separate errors for operability: unauthenticated requests or bad proofs typically receive HTTP `401 Unauthorized`; authenticated but unauthorized requests receive `403 Forbidden`. Never put secrets, full sensitive canonical requests, or credential lookup details in error responses.
 
-## 8. Thực hành thiết kế boundary với gateway và Java service
+## 8. Hands-on: Designing a Boundary with a Gateway and Java Service
 
-### Bối cảnh
+### Context
 
-Hệ thống có đường gọi:
+The system has this call path:
 
 ```text
 Partner app
@@ -319,66 +319,66 @@ API Gateway: verify HMAC, timestamp, nonce
 Transfer Service: authorize + idempotency + business logic
 ```
 
-Thiết lập hai client:
+Set up two clients:
 
-- `merchant-42`: scope `transfers:create`, chỉ được chuyển từ các tài khoản được gán.
-- `merchant-73`: scope `transfers:read`, không có quyền tạo chuyển khoản.
+- `merchant-42`: scope `transfers:create`, allowed to transfer only from assigned accounts.
+- `merchant-73`: scope `transfers:read`, lacks permission to create transfers.
 
-Mỗi client có secret riêng, key ID và trạng thái rotation riêng. Gateway và service đều phải biết contract về caller đã xác minh, nhưng service **không cần biết shared secret của đối tác** nếu tin một assertion nội bộ được bảo vệ từ gateway.
+Each client has its own secret, key ID, and rotation state. Both gateway and service must understand the verified-caller contract, though the service **does not need to know partner shared secrets** if it trusts a protected internal assertion from the gateway.
 
-**Bài thực hành 1 — Xác định boundary:** Đánh dấu bằng sơ đồ vị trí kết thúc TLS, nơi kiểm tra HMAC, nơi ghi nonce, nơi hình thành principal, nơi kiểm tra scope/resource, và chỗ gateway rewrite path. Giải thích vì sao backend không thể tin `X-Client-Id` của request ngoài nếu chưa có verification.
+**Exercise 1 — Map the boundary:** Mark on a diagram where TLS terminates, where HMAC is checked, where the nonce is recorded, where the principal is formed, where scope/resource checks run, and where the gateway rewrites the path. Explain why the backend cannot trust `X-Client-Id` from an external request without verification.
 
-**Bài thực hành 2 — Truy vết một request:**
+**Exercise 2 — Trace a request:**
 
-1. Client ký canonical request theo method `POST`, path bên ngoài `/public/v1/transfers`, query `currency=VND`, signed headers và hash body.
-2. Gateway đọc raw request, tra credential, kiểm tra signature, timestamp và claim nonce.
-3. Chỉ sau authn thành công, gateway rewrite path cho route nội bộ; gán trusted principal `merchant-42` vào security context hoặc internal assertion.
-4. Service xác thực nguồn identity nội bộ, kiểm tra scope `transfers:create`, quyền đối với tài khoản nguồn, rồi thực thi idempotency.
-5. Dùng log không lộ secret để theo dõi request ID, key ID, kết quả authn/authz và lý do bị từ chối.
+1. Client signs the canonical request with method `POST`, external path `/public/v1/transfers`, query `currency=VND`, signed headers, and body hash.
+2. Gateway reads the raw request, looks up the credential, verifies signature and timestamp, and claims the nonce.
+3. Only after authn succeeds does the gateway rewrite the path for the internal route and attach trusted principal `merchant-42` to the security context or internal assertion.
+4. Service authenticates the internal identity source, checks `transfers:create` scope and source-account ownership, then enforces idempotency.
+5. Use secret-free logs to trace request ID, key ID, authn/authz outcomes, and rejection reasons.
 
-**Bài thực hành 3 — Kiểm thử các ca tấn công:** Chạy thử với dữ liệu giả và môi trường lab:
+**Exercise 3 — Test attack cases:** Run tests using dummy data in a lab environment:
 
-| Test | Request / điều kiện | Kết quả mong đợi |
+| Test | Request / Condition | Expected Result |
 | --- | --- | --- |
-| 1. Hợp lệ | HMAC đúng, timestamp mới, nonce mới, quyền đủ | Đi qua authn và authz; nghiệp vụ thành công |
-| 2. Thiếu signature | Không có `X-Signature` | `401`, không tạo principal |
-| 3. Giả mạo principal | Gửi `X-Verified-Client: merchant-42` nhưng không có HMAC | `401` ở boundary; header tự khai bị loại bỏ |
-| 4. Body bị đổi | Giữ signature cũ, sửa `amount` | `401` do HMAC không khớp |
-| 5. Query bị đổi | Giữ signature, sửa `currency` | `401` nếu query đã ký đúng hợp đồng |
-| 6. Replay | Gửi lại y nguyên request hợp lệ, kể cả qua instance khác | Lần sau bị từ chối do nonce đã dùng |
-| 7. Timestamp quá hạn | Request ký đúng với timestamp cũ | `401` do cửa sổ thời gian |
-| 8. Khóa đã thu hồi | HMAC hợp lệ bằng secret cũ đã `REVOKED` | `401` từ mọi verifier, kể cả cache/replica |
-| 9. Gateway rewrite | Client ký path bên ngoài, gateway chuyển path nội bộ | Thành công nếu verify trước rewrite; không xác minh trên path bị đổi |
-| 10. Header lặp | Hai `X-Client-Id` hoặc `X-Signature` | Từ chối input mơ hồ, không chọn tùy tiện |
-| 11. Giả client khác | Dùng secret `merchant-42` nhưng khai `merchant-73` | `401`; credential lookup ràng buộc owner |
-| 12. Không đủ quyền | `merchant-73` ký đúng request tạo chuyển khoản | Qua authn rồi `403` ở authz |
-| 13. Gọi thẳng backend | Gọi service ngoài đường trusted gateway | Từ chối ở mạng/entrypoint hoặc thiếu internal authentication |
-| 14. Nonce trên nhiều instance | Hai request đồng thời cùng client/nonce | Tối đa một nonce claim thành công |
-| 15. Thu hồi khi cache lỗi | Một instance không nhận bản cập nhật key revoked | Phải từ chối hoặc bị loại khỏi đường phục vụ; không tiếp tục dùng dữ liệu cho phép cũ |
+| 1. Valid | Valid HMAC, fresh timestamp, fresh nonce, sufficient permissions | Passes authn and authz; business logic succeeds |
+| 2. Missing signature | No `X-Signature` | `401`, no principal created |
+| 3. Principal spoofing | Send `X-Verified-Client: merchant-42` without HMAC | `401` at boundary; self-asserted header stripped |
+| 4. Body tampered | Keep old signature, modify `amount` | `401` due to HMAC mismatch |
+| 5. Query tampered | Keep signature, modify `currency` | `401` when query is signed per contract |
+| 6. Replay | Resend identical valid request, including to another instance | Subsequent attempt rejected due to used nonce |
+| 7. Expired timestamp | Properly signed request with old timestamp | `401` due to time window |
+| 8. Revoked key | Valid HMAC with old `REVOKED` secret | `401` from all verifiers, including caches/replicas |
+| 9. Gateway rewrite | Client signs external path, gateway rewrites to internal path | Succeeds if verified pre-rewrite; never verify on altered path |
+| 10. Duplicate header | Two `X-Client-Id` or `X-Signature` headers | Ambiguous input rejected, never pick arbitrarily |
+| 11. Impersonate another client | Use `merchant-42`'s secret while claiming `merchant-73` | `401`; credential lookup enforces owner |
+| 12. Insufficient permissions | `merchant-73` properly signs transfer creation request | Passes authn then `403` at authz |
+| 13. Direct backend call | Hit service bypassing trusted gateway | Rejected at network/entrypoint or for missing internal auth |
+| 14. Multi-instance nonce race | Two concurrent requests with same client/nonce | At most one nonce claim succeeds |
+| 15. Revocation during cache failure | One instance misses revoked-key update | Must reject or be removed from serving; never rely on stale allow data |
 
-**Bài thực hành 4 — Bàn giao identity:** Viết hợp đồng nội bộ có ít nhất `clientId`, `keyId`, `scopes`, `authenticatedAt`, `issuer`, `audience` và `expiresAt` nếu dùng assertion có chữ ký. Nêu ai được phát hành, ai được chấp nhận, cách kiểm tra chữ ký, cách ngăn spoof header và giới hạn thời hạn. Nếu dùng cùng process, xác định security context do middleware đặt và nơi clear context sau request.
+**Exercise 4 — Identity handoff:** Write an internal contract containing at least `clientId`, `keyId`, `scopes`, `authenticatedAt`, `issuer`, `audience`, and `expiresAt` if using signed assertions. Specify who may issue, who may accept, how signatures are verified, how header spoofing is prevented, and lifetime bounds. If in-process, identify which middleware sets the security context and where it is cleared after the request.
 
-## 9. Vận hành và quan sát boundary
+## 9. Operating and Observing the Boundary
 
-Một số chỉ số cần quan sát ở **điểm xác thực**: số request HMAC thành công/thất bại, lỗi canonicalization, timestamp ngoài cửa sổ, nonce trùng, key không tồn tại/đã thu hồi, lỗi dịch vụ tra key/nonce và độ trễ xác minh. Theo dõi riêng `403` do authorization để tránh nhầm sự cố chính sách quyền với lỗi ký HMAC.
+Key metrics to monitor at the **authentication point**: HMAC pass/fail counts, canonicalization errors, out-of-window timestamps, duplicate nonces, nonexistent/revoked keys, key/nonce lookup errors, and verification latency. Track `403` authorization denials separately so permission policy issues are not confused with HMAC signing errors.
 
-Log phục vụ điều tra có thể chứa request ID, thời điểm server, endpoint đã xử lý, client ID/key ID sau khi kiểm tra, phiên bản chính sách, trạng thái authn/authz và kết quả. **Không log shared secret**, body nhạy cảm, toàn bộ request có thể replay hoặc nội dung internal assertion cần bảo vệ. Một chữ ký HMAC tự nó không tiết lộ secret; tuy nhiên **request đầy đủ kèm chữ ký hợp lệ** có thể bị phát lại nếu replay defense không đúng.
+Investigation logs may include request ID, server timestamp, handled endpoint, verified client ID/key ID, policy version, authn/authz status, and outcome. **Never log shared secrets**, sensitive bodies, complete replayable requests, or protected internal assertion payloads. An HMAC signature alone does not reveal the secret; however, **a complete request with a valid signature** can be replayed if replay defenses have gaps.
 
-Với **key rotation**, verifier ở boundary phải chọn secret theo key ID và trạng thái vòng đời; trong rotation định kỳ có thể có thời gian chuyển đổi được quy định. Khi secret **nghi bị lộ**, phải thu hồi phiên bản cũ ngay, đồng bộ trạng thái tới gateway/service và kiểm tra đường bypass. Thêm secret mới mà vẫn chấp nhận secret lộ sẽ không khắc phục vấn đề.
+For **key rotation**, boundary verifiers must select secrets by key ID and lifecycle status; scheduled rotation may allow a defined transition period. When a secret is **suspected compromised**, revoke the old version immediately, propagate state to gateways/services, and audit bypass paths. Adding a new secret while still accepting the leaked one does not fix the issue.
 
-Bảo đảm availability nhưng không hạ chuẩn: khi nonce store hoặc nguồn xác nhận trạng thái thu hồi không sẵn sàng, các endpoint nhạy cảm nên **fail-closed**, đồng thời trả lỗi phù hợp và có theo dõi vận hành. Không âm thầm biến request “không xác minh được” thành principal mặc định.
+Ensure availability without lowering standards: when the nonce store or revocation source is unavailable, sensitive endpoints should **fail closed**, returning appropriate errors and triggering operational alerts. Never silently downgrade an “unverifiable” request into a default principal.
 
-## 10. Checklist thiết kế authentication boundary
+## 10. Authentication Boundary Design Checklist
 
-- [ ] Xác định **đúng một nơi chịu trách nhiệm** xác minh request HMAC từ bên ngoài; mọi đường truy cập nghiệp vụ phải đi qua boundary có hiệu lực.
-- [ ] Phân biệt TLS termination, HMAC authentication và authorization; không coi kết nối nội bộ hoặc header tự khai là principal đã xác thực.
-- [ ] Có hợp đồng canonical request chính xác cho method, raw path, query, signed headers, body/hash body, encoding và xử lý duplicate/ambiguous inputs.
-- [ ] Key ID/client ID được ràng buộc đúng credential, môi trường, scope và trạng thái rotation/revocation; chỉ tra key hợp lệ theo owner.
-- [ ] Xác minh signature đúng secret, timestamp đã ký và nonce được claim nguyên tử qua các instance; không claim nonce trước chữ ký hợp lệ.
-- [ ] Gateway/reverse proxy được kiểm thử với path rewrite, query, percent encoding, header normalization, body transform và authority/routing.
-- [ ] Verified principal được tạo sau authn thành công và truyền qua security context hoặc kênh/assertion nội bộ có xác thực nguồn, chống spoofing.
-- [ ] Service kiểm tra quyền theo principal, scope, hành động và tài nguyên; áp dụng idempotency/hạn mức khi cần.
-- [ ] Có kiểm thử bypass gateway, header giả, replay đa instance, key đã thu hồi, stale cache và lỗi nguồn key/nonce.
-- [ ] Log/metrics hỗ trợ điều tra nhưng không tiết lộ secret hoặc dữ liệu nhạy cảm; lỗi xác thực không tiết lộ chi tiết credential.
+- [ ] Designate **one authoritative place** responsible for verifying external HMAC requests; all business access paths must traverse an enforced boundary.
+- [ ] Separate TLS termination, HMAC authentication, and authorization; never treat internal connections or self-asserted headers as authenticated principals.
+- [ ] Maintain an exact canonical request contract covering method, raw path, query, signed headers, body/body hash, encoding, and duplicate/ambiguous input handling.
+- [ ] Bind key ID/client ID strictly to credential, environment, scope, and rotation/revocation state; look up valid keys only by owner.
+- [ ] Verify signature with the exact secret, signed timestamp, and atomically claimed nonce across instances; never claim nonces before signature validation.
+- [ ] Test gateways/reverse proxies against path rewrites, queries, percent-encoding, header normalization, body transforms, and authority/routing.
+- [ ] Construct the verified principal only after authn succeeds and pass it via an in-process security context or source-authenticated, spoof-resistant internal channel/assertion.
+- [ ] Enforce service authorization by principal, scope, action, and resource; apply idempotency/quotas as needed.
+- [ ] Test gateway bypasses, spoofed headers, multi-instance replays, revoked keys, stale caches, and key/nonce store failures.
+- [ ] Ensure logs/metrics support investigation without leaking secrets or sensitive data, and authentication errors do not leak credential details.
 
-**Ý chính:** *Authentication boundary* là nơi một HTTP request còn không đáng tin được biến thành danh tính **đã kiểm chứng** thông qua HMAC và các điều kiện kèm theo. Boundary chỉ có ý nghĩa khi canonical request được bảo toàn đúng hợp đồng, mọi đường đi đều đi qua kiểm tra và principal sau xác thực được truyền an toàn tới lớp **phân quyền**.
+**Main Point:** The *authentication boundary* is where an untrusted HTTP request is transformed into a **verified identity** via HMAC and accompanying checks. The boundary is meaningful only when the canonical request is preserved per contract, every path passes through verification, and the post-authentication principal is securely handed off to **authorization**.

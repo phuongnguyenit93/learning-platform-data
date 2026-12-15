@@ -1,123 +1,123 @@
-# API security testing: kiểm chứng bảo mật API đang chạy bằng bằng chứng thực nghiệm
+# API security testing: verifying running API security with empirical evidence
 
-## 1. Vì sao cần kiểm thử bảo mật API?
+## 1. Why is API security testing needed?
 
-Một nền tảng học tập trực tuyến viết bằng Java/Spring Boot cung cấp API xem điểm, nộp bài, quản lý lớp và xuất kết quả thi. Nhóm đã sử dụng HTTPS, xác thực JWT qua OAuth 2.0/OIDC và chạy SAST trước khi phát hành. Tuy nhiên, endpoint `GET /api/results/{resultId}` chỉ kiểm tra người gọi đã đăng nhập mà không xác nhận kết quả thuộc người học hoặc tenant được phép.
+An online learning platform built with Java/Spring Boot exposes APIs for viewing grades, submitting assignments, managing classes, and exporting exam results. The team uses HTTPS, JWT authentication via OAuth 2.0/OIDC, and runs SAST before release. However, the endpoint `GET /api/results/{resultId}` only checks whether the caller is authenticated without verifying that the result belongs to the authorized learner or tenant.
 
-Nếu người dùng của tenant A gửi `resultId` của tenant B và server vẫn trả kết quả, ứng dụng có **lỗi phân quyền mức đối tượng** dù cơ chế xác thực token, TLS và quá trình build đều hoạt động bình thường. Việc này khó được chứng minh bằng một bài test đăng nhập thành công hoặc chỉ bằng mã nguồn của controller.
+If a user from tenant A supplies a `resultId` from tenant B and the server returns the record, the application has an **object-level authorization flaw**, even though token authentication, TLS, and the build pipeline all function normally. This flaw is hard to prove using a happy-path login test or by inspecting controller code alone.
 
-**API security testing (kiểm thử bảo mật giao diện lập trình ứng dụng)** là hoạt động kiểm tra có hệ thống các thuộc tính bảo mật của API qua request, response, trạng thái hệ thống và các tác động phụ trong môi trường được phép. Trọng tâm là chứng minh:
+**API security testing** is the systematic verification of an API's security properties through requests, responses, system state, and side effects within an authorized environment. Its core focus is demonstrating that:
 
-- Chủ thể không đủ quyền **không đọc, sửa, xóa hoặc tạo tài nguyên** vượt phạm vi của mình.
-- API xác minh đúng danh tính, quyền, dữ liệu đầu vào và trạng thái nghiệp vụ.
-- Những tình huống bất thường không làm lộ thông tin hoặc bỏ qua security controls.
-- Các giới hạn về tài nguyên, tốc độ, giao dịch và tích hợp được thực thi trong phạm vi đã định.
-- Mỗi kết luận được gắn với **version, môi trường, dữ liệu thử nghiệm, expected/actual và bằng chứng**.
+- Unauthorized subjects **cannot read, modify, delete, or create resources** beyond their scope.
+- The API accurately verifies identity, permissions, input data, and business state.
+- Abnormal conditions do not leak sensitive information or bypass security controls.
+- Resource, rate, transaction, and integration limits are enforced within defined bounds.
+- Every conclusion is tied to **version, environment, test data, expected/actual outcomes, and evidence**.
 
-Trong chương **Dynamic testing** của module **SECURITY_SECURITY_ASSURANCE**, API security testing không chỉ để tìm lỗi. Nó cung cấp **bằng chứng thực nghiệm cho security assurance liên tục**: từ risk scenario, yêu cầu và security controls đến test results, audit, finding, remediation và kiểm chứng lại sau mỗi thay đổi.
+In the **Dynamic testing** chapter of the **SECURITY_SECURITY_ASSURANCE** module, API security testing is not merely about finding bugs. It provides **empirical evidence for continuous security assurance**: connecting risk scenarios, requirements, and security controls to test results, audits, findings, remediation, and post-change re-verification.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt API security testing với kiểm thử chức năng, SAST, DAST, fuzzing và penetration testing.
-2. Lập phạm vi và test plan dựa trên tài sản, trust boundaries, role, tenant, hành động và risk.
-3. Thiết kế positive, negative, boundary, stateful và abuse-case tests cho API.
-4. Kiểm thử các nhóm rủi ro quan trọng: broken authentication, BOLA, BFLA, BOPLA, injection, SSRF, thiếu giới hạn tài nguyên và sai logic nghiệp vụ.
-5. Xây dựng kiểm thử tự động minh họa cho Java/Spring Boot và kiểm tra cả side effects.
-6. Phân tích false positives, giới hạn test, mức độ chắc chắn và cách quản lý findings.
-7. Lập assurance claims và evidence cho một release có API nhạy cảm.
+1. Distinguish API security testing from functional testing, SAST, DAST, fuzzing, and penetration testing.
+2. Define scope and test plans based on assets, trust boundaries, roles, tenants, actions, and risk.
+3. Design positive, negative, boundary, stateful, and abuse-case tests for APIs.
+4. Test major risk categories: broken authentication, BOLA, BFLA, BOPLA, injection, SSRF, unrestricted resource consumption, and business logic flaws.
+5. Build illustrative automated tests for Java/Spring Boot that also verify side effects.
+6. Analyze false positives, test limitations, confidence levels, and finding management.
+7. Formulate assurance claims and evidence for a release containing sensitive APIs.
 
-## 2. API security testing nằm ở đâu trong chương trình assurance?
+## 2. Where does API security testing sit in an assurance program?
 
-Một API có thể đáp ứng contract chức năng nhưng vẫn vi phạm yêu cầu bảo mật.
+An API can satisfy its functional contract while still violating security requirements.
 
-**Functional test** thường hỏi: “Giảng viên có quyền xem kết quả lớp mình thì API trả đúng điểm không?”
+**Functional testing** asks: "When an instructor has permission to view their class results, does the API return the right grades?"
 
-**Security test** bổ sung: “Một giảng viên của lớp khác, người học, tài khoản hết hạn hoặc một workload không được cấp quyền có đọc được cùng kết quả không? Có tác động phụ trái phép xảy ra trước khi API trả lỗi không?”
+**Security testing** adds: "Can an instructor from another class, a learner, an expired account, or an unprivileged workload read those same results? Do unauthorized side effects occur before the API returns an error?"
 
-| Hoạt động | Câu hỏi chính | Loại bằng chứng |
+| Activity | Primary question | Evidence type |
 |---|---|---|
-| **Unit test** | Một hàm hoặc rule xử lý đúng với dữ liệu thử? | Assertion trên logic nhỏ, mocks |
-| **Integration/API functional test** | API hoạt động đúng với nghiệp vụ hợp lệ? | HTTP response, dữ liệu/trạng thái sau thao tác |
-| **API security test** | Hành vi API có giữ đúng security invariants trước input, quyền và trạng thái bất thường? | Negative requests, response, DB/queue/storage/audit assertions |
-| **SAST/code review** | Có cấu trúc code hoặc luồng dữ liệu có rủi ro? | Static findings, code path, review |
-| **SCA/dependency review** | Thành phần phần mềm có lỗ hổng đã biết? | Component inventory, advisories |
-| **DAST** | Ứng dụng đang chạy có biểu hiện lỗi bảo mật từ giao diện bên ngoài? | Scanner traffic, candidate findings, reproducible tests |
-| **API fuzzing/property-based testing** | API giữ invariants với nhiều biến thể input và chuỗi hành động? | Generated cases, shrinking/reproduction logs |
-| **Penetration test** | Các điểm yếu có thể được kết hợp thành đường tấn công trong scope? | Attack narrative, observed impact, evidence |
-| **Audit/assurance review** | Claims và controls có evidence còn hiệu lực, truy vết được? | Coverage, traceability, exception, sign-off |
+| **Unit test** | Does a function or rule handle test inputs correctly? | Assertions on small logic units, mocks |
+| **Integration/API functional test** | Does the API work properly for valid business flows? | HTTP responses, post-operation data/state |
+| **API security test** | Does API behavior preserve security invariants under abnormal inputs, privileges, and states? | Negative requests, responses, DB/queue/storage/audit assertions |
+| **SAST/code review** | Are there risky code patterns or data flows? | Static findings, code paths, review records |
+| **SCA/dependency review** | Do software components contain known vulnerabilities? | Component inventory, advisories |
+| **DAST** | Does the running application show security defects from external interfaces? | Scanner traffic, candidate findings, reproducible tests |
+| **API fuzzing/property-based testing** | Does the API preserve invariants across input mutations and action sequences? | Generated cases, shrinking/reproduction logs |
+| **Penetration test** | Can weaknesses be chained into attack paths within scope? | Attack narrative, observed impact, evidence |
+| **Audit/assurance review** | Are claims and controls backed by valid, traceable evidence? | Coverage, traceability, exceptions, sign-off |
 
-Những phương pháp này **bổ sung nhau, không thay thế nhau**. API security testing có thể dùng DAST hoặc fuzzing nhưng cũng cần test viết tay theo nghiệp vụ và phân quyền. Một scanner không biết giảng viên nào được xem lớp nào sẽ khó tự xác định BOLA nếu không có dữ liệu phân quyền đúng.
+These methods **complement rather than replace each other**. API security testing can incorporate DAST or fuzzing, yet still requires custom tests tailored to business rules and authorization. A generic scanner that does not know which instructor owns which class cannot easily detect BOLA without accurate authorization fixtures.
 
-### Khái niệm security invariant
+### The security invariant concept
 
-**Security invariant** là điều bắt buộc vẫn đúng trong mọi đường thực thi thuộc phạm vi, kể cả luồng lỗi.
+A **security invariant** is a property that must remain true across every execution path in scope, including error paths.
 
-Ví dụ:
+Example:
 
-> Người dùng thuộc tenant A không được đọc, sửa hoặc xuất kết quả thuộc tenant B; nếu bị từ chối, không có job, file, event hoặc cache entry trái phép được tạo.
+> A user in tenant A must never read, modify, or export results belonging to tenant B; when denied, no unauthorized job, file, event, or cache entry may be created.
 
-Khi viết test, invariant phải được chuyển thành **tiêu chí quan sát được**. `403` hoặc `404` là một quan sát, nhưng có thể chưa đủ; phải kiểm tra trạng thái sau request khi thao tác có side effect.
+When writing tests, invariants must be translated into **observable criteria**. Returning `403` or `404` is one observation, but may be insufficient; post-request state must be checked whenever operations have side effects.
 
-## 3. Xác định phạm vi và nguyên tắc kiểm thử an toàn
+## 3. Defining scope and safe testing principles
 
-API security testing nên diễn ra trong môi trường được cấp phép, với tài khoản và dữ liệu thử nghiệm được kiểm soát. Một bài test có thể gây side effects như tạo hàng nghìn job, gửi email, trừ tiền, thay đổi quyền hoặc tải file nhạy cảm. Do đó phạm vi và điều kiện dừng là một phần của thiết kế kiểm thử.
+API security testing should take place in an authorized environment with controlled accounts and test data. A test case can trigger side effects such as spawning thousands of jobs, sending emails, charging money, changing privileges, or downloading sensitive files. Scope and stop conditions are therefore integral to test design.
 
-### 3.1. Những thông tin cần có trước khi chạy test
+### 3.1. Information needed before running tests
 
 - **Application/release:** source commit, build ID, image digest, environment, API version.
-- **Assets/data classification:** dữ liệu điểm thi, hồ sơ người học, token, file export, thông tin cá nhân.
-- **API inventory:** host, base path, routes, methods, schemas, versions, GraphQL/gRPC endpoints nếu có.
-- **Roles và identity:** anonymous, learner, teacher, tenant admin, platform admin, service accounts.
-- **Tenant/object ownership:** người dùng và tài nguyên thuộc tenant nào; ai có thể thao tác tài nguyên nào.
+- **Assets/data classification:** exam grades, learner profiles, tokens, export files, personal data.
+- **API inventory:** hosts, base paths, routes, methods, schemas, versions, GraphQL/gRPC endpoints if present.
+- **Roles and identities:** anonymous, learner, teacher, tenant admin, platform admin, service accounts.
+- **Tenant/object ownership:** which tenant owns which users and resources; who may operate on what.
 - **Trust boundaries:** client → gateway → service → queue → worker → database/storage/third-party.
-- **Security requirements:** policy xác thực, phân quyền, giới hạn tài nguyên, logging, retention và dữ liệu đầu vào.
-- **Test environment/data:** tài khoản giả, token test, fake data, mức cô lập, cách reset.
-- **Authorization to test:** hệ thống/URL được phép, mốc thời gian, giới hạn tải, thao tác bị cấm.
-- **Operational safeguards:** giám sát, rollback, người liên hệ, điều kiện dừng khi có ảnh hưởng bất thường.
+- **Security requirements:** authentication, authorization, resource limits, logging, retention, and input validation policies.
+- **Test environment/data:** synthetic accounts, test tokens, fake data, isolation level, reset mechanisms.
+- **Authorization to test:** approved systems/URLs, time windows, traffic caps, prohibited actions.
+- **Operational safeguards:** monitoring, rollback, contacts, stop conditions on abnormal impact.
 
-Đối với production, hoạt động thử nghiệm tải lớn, mutation nguy hiểm hoặc fuzzing có thể gây gián đoạn; chỉ thực hiện khi được ủy quyền cụ thể và có kế hoạch bảo vệ. Những ví dụ trong bài này nhằm **kiểm chứng phòng thủ**, không yêu cầu tấn công hệ thống ngoài phạm vi.
+In production, heavy load testing, risky mutations, or fuzzing can cause outages; run them only with explicit authorization and protective guardrails. Examples in this lesson aim at **defensive verification**, not attacking out-of-scope systems.
 
-### 3.2. Phân biệt thử nghiệm và dữ liệu thật
+### 3.2. Separating test data from real data
 
-Ưu tiên dùng tenant, lớp học, học viên, tài liệu và kết quả thi **giả định**. Token, secret hoặc credential dành cho test không nên được hardcode trong repository hay lưu nguyên vẹn trong báo cáo. Khi cần log request/response, lọc `Authorization`, cookie, PII và các field nhạy cảm. Không lưu dữ liệu thật của người học trong ảnh chụp màn hình hoặc artifact test được chia sẻ rộng.
+Prefer **synthetic** tenants, classes, learners, documents, and exam results. Test tokens, secrets, and credentials should never be hardcoded in repositories or stored intact in reports. When logging requests/responses, filter out `Authorization`, cookies, PII, and sensitive fields. Never include real learner data in screenshots or widely shared test artifacts.
 
-### 3.3. Khung scope minh họa
+### 3.3. Illustrative scope framework
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 |---|---|
 | API | `https://api.test.example.org` |
-| Environment | Staging cô lập, dữ liệu giả |
-| Service | `result-service` và `report-export-worker` |
-| In scope | Đăng nhập, đọc/sửa điểm, export, download, luồng queue liên quan |
-| Out of scope | Dịch vụ thanh toán bên ngoài, production, load test phá hoại |
+| Environment | Isolated staging, synthetic data |
+| Service | `result-service` and `report-export-worker` |
+| In scope | Login, grade read/update, export, download, related queue flows |
+| Out of scope | External payment providers, production, destructive load testing |
 | Test identities | Learner A, Teacher A, Admin A, Learner B, Teacher B |
-| Giới hạn | Yêu cầu thông thường, retry có giới hạn, không phá dữ liệu |
-| Rollback/reset | Truncate dữ liệu fixture, hủy job test, xóa file tạo trong bucket test |
+| Limits | Normal request rates, bounded retries, non-destructive operations |
+| Rollback/reset | Truncate fixture data, cancel test jobs, delete files in test bucket |
 
-Tên miền `example.org` và các tên service trong bài là **ví dụ minh họa**, không phải môi trường có sẵn cần truy cập.
+The domain `example.org` and service names in this lesson are **illustrative examples**, not live environments to target.
 
-## 4. Khám phá API và attack surface
+## 4. API discovery and attack surface
 
-Không thể kết luận “API đã được kiểm thử” nếu chỉ kiểm tra những endpoint có mặt trong một collection cũ. Cần xác định **tập interface thực sự tồn tại và các cách truy cập khác nhau**.
+You cannot conclude an "API has been tested" by exercising only endpoints found in an outdated collection. You must determine **the full set of existing interfaces and access paths**.
 
-### 4.1. Những nguồn để tạo API inventory
+### 4.1. Sources for building an API inventory
 
-| Nguồn | Thông tin hữu ích | Giới hạn cần kiểm tra |
+| Source | Useful information | Limitations to verify |
 |---|---|---|
-| OpenAPI/Swagger contract | Paths, methods, schema, security schemes, response codes | Có thể khác runtime; tài liệu có thể thiếu endpoint nội bộ |
-| Source/router mappings | Controller endpoints, guards, filters | Không chứng minh route được expose hoặc config tại môi trường đích |
-| Gateway/ingress routes | URL public, rewrites, route policies | Có thể bỏ qua service-to-service hoặc WebSocket |
-| Runtime telemetry/access logs | Endpoint được gọi, versions, caller patterns | Không thấy request không có nghĩa endpoint không tồn tại |
-| GraphQL schema/introspection nếu được phép | Queries, mutations, types, fields | Field auth thường phải xem resolver và policy |
-| gRPC service descriptors/proto | RPC methods, request/response types | Không mô tả đầy đủ authn/authz runtime |
-| API gateway/catalog/CMDB | Owner, môi trường, lifecycle, API versions | Inventory có thể stale |
-| Client code/SDK | API mà ứng dụng di động/web thực sự gọi | Không đầy đủ server-only functions |
+| OpenAPI/Swagger contract | Paths, methods, schemas, security schemes, response codes | May drift from runtime; docs may omit internal endpoints |
+| Source/router mappings | Controller endpoints, guards, filters | Does not prove route is exposed or configured identically in target env |
+| Gateway/ingress routes | Public URLs, rewrites, route policies | May miss service-to-service or WebSocket paths |
+| Runtime telemetry/access logs | Called endpoints, versions, caller patterns | Lack of observed traffic does not mean an endpoint does not exist |
+| GraphQL schema/introspection (if permitted) | Queries, mutations, types, fields | Field authorization usually requires checking resolvers and policies |
+| gRPC service descriptors/proto | RPC methods, request/response types | Does not fully describe runtime authn/authz |
+| API gateway/catalog/CMDB | Owners, environments, lifecycle, API versions | Inventory may be stale |
+| Client code/SDK | APIs actually invoked by web/mobile apps | Omits server-only functions |
 
-Nên đối chiếu **spec ↔ gateway ↔ implementation ↔ observed runtime**; ghi rõ những interface còn chưa xác minh.
+Reconcile **spec ↔ gateway ↔ implementation ↔ observed runtime**; clearly list unverified interfaces.
 
-### 4.2. Vẽ luồng dữ liệu và trust boundaries
+### 4.2. Mapping data flows and trust boundaries
 
 ```mermaid
 flowchart LR
@@ -133,143 +133,143 @@ flowchart LR
     PARTNER["Partner API"] -->|Webhook / Data| API
 ```
 
-Từ sơ đồ này cần kiểm tra cả những đường có thể bỏ qua giao diện chính:
+From this diagram, also inspect paths that could bypass the primary interface:
 
-- API nội bộ gọi trực tiếp mà không qua gateway.
-- Queue message bị gửi từ nguồn không được phép.
-- Worker chạy sau khi quyền của người tạo job đã thay đổi.
-- File export được tải qua object storage mà không qua lần kiểm tra quyền phù hợp.
-- Webhook đến từ nhà cung cấp nhưng không được xác thực.
-- Bản API cũ hoặc endpoint debug vẫn được expose.
+- Internal APIs called directly without passing through the gateway.
+- Queue messages injected from unauthorized producers.
+- Workers executing after the job creator's permissions have changed.
+- Export files downloaded from object storage without proper authorization checks.
+- Partner webhooks arriving without authentication.
+- Legacy API versions or debug endpoints remaining exposed.
 
-### 4.3. Inventory nên lưu đến mức nào?
+### 4.3. How detailed should an inventory be?
 
-Đối với API nhạy cảm, có thể lưu: `service / environment / method / path / business action / data classification / auth scheme / allowed roles / object scope / rate policy / owner / tests`.
+For sensitive APIs, track: `service / environment / method / path / business action / data classification / auth scheme / allowed roles / object scope / rate policy / owner / tests`.
 
-**Một endpoint có thể có nhiều security contexts**: cùng `GET /api/results/{id}` được gọi bằng learner token, teacher token, admin token hoặc workload identity, mỗi trường hợp có quy tắc quyền khác nhau.
+**A single endpoint may have multiple security contexts**: `GET /api/results/{id}` called with a learner token, teacher token, admin token, or workload identity each carries different authorization rules.
 
-## 5. Nhóm rủi ro API thường cần kiểm thử
+## 5. Common API risk categories to test
 
-OWASP API Security Top 10 (bản **2023**) là một tài liệu tham khảo hữu ích để gợi ý các lớp lỗi. Đây không phải danh sách đầy đủ hoặc một test suite tự động.
+OWASP API Security Top 10 (**2023**) is a helpful reference for defect classes. It is neither an exhaustive list nor an automated test suite.
 
-| Nhóm rủi ro (OWASP API 2023) | Ví dụ trong nền tảng học tập | Test cần quan tâm |
+| Risk category (OWASP API 2023) | Learning platform example | Key tests needed |
 |---|---|---|
-| **API1 — Broken Object Level Authorization (BOLA)** | Learner A đọc kết quả Learner B bằng ID | Cross-user/cross-tenant access tests |
-| **API2 — Broken Authentication** | Token không hợp lệ được chấp nhận | Expired/forged/wrong audience token |
-| **API3 — Broken Object Property Level Authorization (BOPLA)** | API trả field nhạy cảm hoặc cho sửa `finalGrade` ngoài quyền | Field-level read/write authorization |
-| **API4 — Unrestricted Resource Consumption** | Export nhiều file khổng lồ, query không giới hạn | Quota, pagination, upload/time/concurrency limits |
-| **API5 — Broken Function Level Authorization (BFLA)** | Learner gọi endpoint dành riêng cho admin | Cross-role action matrix |
-| **API6 — Unrestricted Access to Sensitive Business Flows** | Tự động đăng ký chỗ học hoặc nộp bài hàng loạt vượt policy | Abuse cases, velocity, transaction rules |
-| **API7 — Server Side Request Forgery (SSRF)** | Import file từ URL tùy ý bằng network quyền cao | Allowlist, redirect/DNS, egress restrictions |
-| **API8 — Security Misconfiguration** | Debug endpoint, CORS, TLS hoặc error handling sai | Config/response/security headers |
-| **API9 — Improper Inventory Management** | API v1 cũ vẫn public, chưa còn owner | Version/inventory/deprecated endpoint checks |
-| **API10 — Unsafe Consumption of APIs** | Tin hoàn toàn vào dữ liệu webhook của partner | Validate input, identity, schema, timeouts |
+| **API1 — Broken Object Level Authorization (BOLA)** | Learner A reads Learner B's result by ID | Cross-user/cross-tenant access tests |
+| **API2 — Broken Authentication** | Invalid token is accepted | Expired/forged/wrong-audience tokens |
+| **API3 — Broken Object Property Level Authorization (BOPLA)** | API returns sensitive fields or allows modifying `finalGrade` without permission | Field-level read/write authorization |
+| **API4 — Unrestricted Resource Consumption** | Exporting huge files or unbounded queries | Quota, pagination, upload/time/concurrency limits |
+| **API5 — Broken Function Level Authorization (BFLA)** | Learner invokes an admin-only endpoint | Cross-role action matrix |
+| **API6 — Unrestricted Access to Sensitive Business Flows** | Automated seat enrollment or bulk exam submissions bypassing policy | Abuse cases, velocity, transaction rules |
+| **API7 — Server Side Request Forgery (SSRF)** | Importing files from arbitrary URLs using privileged network access | Allowlist, redirect/DNS, egress restrictions |
+| **API8 — Security Misconfiguration** | Debug endpoints, misconfigured CORS, TLS, or error handling | Config/response/security headers |
+| **API9 — Improper Inventory Management** | Legacy v1 API still public with no active owner | Version/inventory/deprecated endpoint checks |
+| **API10 — Unsafe Consumption of APIs** | Blindly trusting partner webhook payloads | Input validation, identity, schema, timeouts |
 
-Không nên đồng nhất tất cả nhóm trên với “các cuộc tấn công bằng payload”. Nhiều lỗi quan trọng, đặc biệt BOLA/BFLA/BOPLA và nghiệp vụ, chỉ được nhận diện khi test biết **quyền, tenant, tài nguyên và trạng thái đúng**.
+Do not equate all these categories with "payload injection attacks." Many critical bugs—especially BOLA/BFLA/BOPLA and business logic flaws—are detected only when tests understand **valid roles, tenants, resources, and state**.
 
-### Dựa vào threat model để bổ sung test
+### Using threat modeling to expand tests
 
-Ngoài danh mục trên, tùy hệ thống cần xét:
+Beyond the list above, evaluate as applicable:
 
-- CSRF khi dùng session/cookie hoặc credentials browser tự gửi.
-- Replay attacks trên token, webhook, chuyển trạng thái hoặc payment/submit flow.
-- Race conditions và inconsistent state khi cập nhật điểm hoặc nộp bài.
-- Business object mass assignment và unsafe deserialization.
-- Data leakage trong log, error messages, cache, exports hoặc response headers.
-- Request smuggling/proxy boundary khi có nhiều tầng HTTP.
-- Secrets lộ trong OpenAPI, debug endpoints hoặc exception traces.
-- WebSocket, GraphQL, gRPC hoặc API phiên bản cũ với policy không nhất quán.
+- CSRF when using cookies/sessions or browser-attached credentials.
+- Replay attacks on tokens, webhooks, state transitions, or payment/submission flows.
+- Race conditions and inconsistent state during grade updates or submissions.
+- Business object mass assignment and unsafe deserialization.
+- Data leakage in logs, error messages, caches, exports, or response headers.
+- Request smuggling/proxy boundary discrepancies across HTTP hops.
+- Secrets leaked in OpenAPI specs, debug endpoints, or exception traces.
+- WebSocket, GraphQL, gRPC, or legacy API versions with inconsistent policy enforcement.
 
-Các mục này phải được chọn theo **risk scenarios thực tế**; không cần chạy tất cả scanner hay stress test trên mọi service.
+Select these based on **realistic risk scenarios**; avoid running every scanner or stress test indiscriminately across every service.
 
-## 6. Thiết kế test: từ requirement đến security assertion
+## 6. Test design: from requirements to security assertions
 
-### 6.1. Tách positive, negative, boundary và stateful tests
+### 6.1. Separating positive, negative, boundary, and stateful tests
 
-| Loại test | Ý nghĩa | Ví dụ |
+| Test type | Meaning | Example |
 |---|---|---|
-| **Positive** | Chủ thể hợp lệ thực hiện hành động được phép | Teacher A xem điểm lớp được phân công |
-| **Negative authorization** | Chủ thể không đủ quyền bị từ chối | Teacher A không sửa điểm lớp tenant B |
-| **Negative authentication** | Credential thiếu/sai/hết hạn không được chấp nhận | Token sai audience không truy cập API |
-| **Boundary/invalid input** | Dữ liệu ngoài định dạng, phạm vi, giới hạn được xử lý an toàn | Upload quá giới hạn, page size bất thường |
-| **Stateful** | Chuỗi hành động giữ invariant qua thay đổi trạng thái | Thu hồi role sau khi tạo export job |
-| **Abuse case** | Hành vi hợp lệ ở từng request nhưng nguy hiểm khi lặp/kết hợp | Tạo quá nhiều job, thao túng số lần nộp bài |
-| **Fault injection** | Security controls vẫn đúng khi dependency lỗi | Policy service timeout không thành allow |
-| **Regression** | Lỗi đã sửa không tái diễn trên build mới | Cross-tenant access test trên release candidate |
+| **Positive** | Valid subject performs an allowed action | Teacher A views grades for assigned class |
+| **Negative authorization** | Under-privileged subject is denied | Teacher A cannot edit grades in tenant B |
+| **Negative authentication** | Missing/invalid/expired credentials are rejected | Wrong-audience token cannot access API |
+| **Boundary/invalid input** | Out-of-format, out-of-range, or limit-exceeding inputs handled safely | Oversized upload, abnormal page size |
+| **Stateful** | Action sequences preserve invariants across state changes | Revoking role after creating an export job |
+| **Abuse case** | Individually valid requests dangerous when repeated or combined | Spawning excessive jobs, gaming submission attempts |
+| **Fault injection** | Security controls hold when dependencies fail | Policy service timeout does not fail open |
+| **Regression** | Fixed flaw does not reappear on new builds | Cross-tenant access test on release candidate |
 
-### 6.2. Ma trận role × action × object
+### 6.2. Role × action × object matrix
 
-Giả sử có hai tenant A và B. Mỗi tenant có learner, teacher và admin. Test chỉ dùng một tài khoản admin sẽ bỏ sót nhiều lỗi.
+Assume two tenants A and B, each with learners, teachers, and admins. Testing with only an admin account misses numerous defects.
 
-| Actor | Tài nguyên | Read | Update grade | Export class |
+| Actor | Resource | Read | Update grade | Export class |
 |---|---|---|---|---|
-| Learner A | Kết quả của chính mình, tenant A | Allow theo policy | Deny | Deny |
-| Learner A | Kết quả người khác, tenant A | Deny, trừ rule được cấp | Deny | Deny |
-| Learner A | Kết quả tenant B | Deny | Deny | Deny |
-| Teacher A | Lớp được phân công, tenant A | Allow | Allow theo workflow | Allow theo workflow |
-| Teacher A | Lớp không được phân công, tenant A | Deny theo policy | Deny | Deny |
-| Teacher A | Lớp tenant B | Deny | Deny | Deny |
-| Tenant Admin A | Tài nguyên trong tenant A | Allow theo role | Có điều kiện | Có điều kiện |
+| Learner A | Own result, tenant A | Allow per policy | Deny | Deny |
+| Learner A | Another learner's result, tenant A | Deny, unless granted by rule | Deny | Deny |
+| Learner A | Tenant B result | Deny | Deny | Deny |
+| Teacher A | Assigned class, tenant A | Allow | Allow per workflow | Allow per workflow |
+| Teacher A | Unassigned class, tenant A | Deny per policy | Deny | Deny |
+| Teacher A | Tenant B class | Deny | Deny | Deny |
+| Tenant Admin A | Resources in tenant A | Allow per role | Conditional | Conditional |
 | Tenant Admin A | Tenant B | Deny | Deny | Deny |
-| Anonymous | Dữ liệu kết quả riêng tư | Deny | Deny | Deny |
+| Anonymous | Private result data | Deny | Deny | Deny |
 
-Các ô là **chính sách giả định phục vụ học tập**, không áp dụng mặc định cho mọi hệ thống. Trong dự án thật, phải đọc access matrix được phê duyệt và chuyển mỗi ô thành test có expected result.
+These cells reflect **hypothetical policies for learning**, not universal defaults. In real projects, consult the approved access matrix and turn each cell into a test with an expected outcome.
 
-### 6.3. Assertion phải kiểm tra tác động thực
+### 6.3. Assertions must check real side effects
 
-Với request bị từ chối, kiểm tra ít nhất:
+For denied requests, verify at minimum:
 
-1. HTTP/gRPC status đúng theo hợp đồng.
-2. Response không chứa dữ liệu của chủ thể khác và không làm lộ thông tin ngoài policy.
-3. Không có bản ghi, message, job, file hoặc cache entry trái phép được tạo.
-4. Audit/security event phản ánh đúng quyết định, không log token/secret.
-5. Những đường thay thế của cùng nghiệp vụ tuân thủ quy tắc tương đương.
+1. HTTP/gRPC status matches the contract.
+2. Response contains no other subject's data and leaks no out-of-policy details.
+3. No unauthorized database record, message, job, file, or cache entry is created.
+4. Audit/security events accurately reflect the decision without logging tokens/secrets.
+5. Alternative paths for the same business action enforce equivalent rules.
 
-Ví dụ **`403 Forbidden` cùng một file export đã được tạo** là thất bại bảo mật, không phải test pass.
+For example, **`403 Forbidden` accompanied by a newly created export file** is a security failure, not a passing test.
 
-## 7. Kiểm thử authentication: API tin ai?
+## 7. Authentication testing: whom does the API trust?
 
-Authentication security tests kiểm tra cách server chứng minh danh tính user hoặc workload, vòng đời session/token và phản ứng khi credential sai.
+Authentication security tests verify how the server validates user or workload identities, session/token lifecycles, and responses to invalid credentials.
 
-### 7.1. Ma trận thử nghiệm
+### 7.1. Testing matrix
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Không gửi credential | Từ chối endpoint bắt buộc xác thực |
-| Gửi token sai định dạng | Không xác thực, không kích hoạt nghiệp vụ |
-| Token hết hạn | Từ chối, không tự gia hạn quyền |
-| Token sai chữ ký | Từ chối, không chấp nhận dữ liệu claims chưa xác minh |
-| Token issuer không được phép | Từ chối |
-| Token audience không đúng service/API | Từ chối |
-| Token dùng thuật toán/chính sách không cho phép | Từ chối, không fallback lỏng lẻo |
-| Token đúng cấu trúc nhưng scope thiếu | Có thể xác thực nhưng phải từ chối thao tác không được phép |
-| Tài khoản bị vô hiệu/thu hồi quyền | Hành vi tuân theo cơ chế revocation và độ trễ được duyệt |
-| API key bị thu hồi/rotate | Key cũ không tiếp tục có hiệu lực ngoài policy |
-| Nhầm credential giữa môi trường | Token staging không tự động có quyền ở production |
-| Identity provider không khả dụng | Không biến xác minh quyền bắt buộc thành allow mặc định |
+| No credentials sent | Rejects access to authenticated endpoints |
+| Malformed token | Does not authenticate or trigger business logic |
+| Expired token | Rejects; does not auto-extend privileges |
+| Invalid signature | Rejects; does not trust unverified claims |
+| Unauthorized issuer | Rejects |
+| Wrong audience for service/API | Rejects |
+| Disallowed algorithm or policy | Rejects without permissive fallback |
+| Well-formed token missing required scope | May authenticate, must deny unauthorized action |
+| Disabled account / revoked privilege | Behavior matches approved revocation mechanism and delay |
+| Revoked/rotated API key | Old key stops working per policy |
+| Cross-environment credential mix-up | Staging token has no automatic authority in production |
+| Identity provider unavailable | Required auth verification does not fail open |
 
-**Phân biệt `401` và `403`:** `401 Unauthorized` thường dùng khi chưa có thông tin xác thực hợp lệ; `403 Forbidden` khi principal hợp lệ nhưng không được phép. `404` có thể được dùng trong một số resource authorization scenarios để che giấu sự tồn tại đối tượng. Phải theo API contract và kiểm thử tính nhất quán, không biến chọn status thành cách bỏ qua enforcement.
+**Distinguishing `401` and `403`:** `401 Unauthorized` generally indicates missing or invalid authentication; `403 Forbidden` indicates an authenticated principal lacking permission. `404` may be used in certain resource authorization scenarios to hide object existence. Follow the API contract and test consistency without turning status codes into enforcement bypasses.
 
-### 7.2. Với JWT/OAuth 2.0/OIDC
+### 7.2. With JWT/OAuth 2.0/OIDC
 
-Reviewer cần biết API dùng **access token** gì, ai cấp, cho audience/scope nào, thuật toán nào và ở đâu token được xác minh. Những claim như `iss`, `aud`, `exp`, `nbf`, subject và scope/authorities cần được đánh giá theo profile thực tế.
+Reviewers need to know what **access tokens** the API accepts, who issues them, for which audience/scopes, with which algorithms, and where verification occurs. Claims like `iss`, `aud`, `exp`, `nbf`, subject, and scopes/authorities must be evaluated against the actual profile.
 
-Không nên chấp nhận một JWT chỉ vì có thể parse phần payload Base64URL hoặc vì token trông hợp lệ. **Chữ ký, issuer, audience, thời hạn và những điều kiện bắt buộc phải được xác minh bằng cấu hình tin cậy**; API không được để client tự chọn thuật toán không an toàn hoặc nguồn khóa không được kiểm soát.
+Never accept a JWT merely because its Base64URL payload parses or looks valid. **Signatures, issuer, audience, expiration, and required conditions must be verified against trusted configuration**; APIs must never allow clients to pick insecure algorithms or untrusted key sources.
 
-### 7.3. Phân biệt kiểm thử filter với kiểm thử logic quyền
+### 7.3. Separating filter tests from authorization logic tests
 
-Trong Java/Spring, test sử dụng `spring-security-test` và mock user/mock JWT rất hữu ích để kiểm tra authorization logic, nhưng một số test helpers có thể **bỏ qua việc xác thực chữ ký JWT thực sự**. Vì vậy cần hai tầng:
+In Java/Spring, tests using `spring-security-test` with mock users or mock JWTs are useful for checking authorization logic, but some test helpers **bypass real JWT signature verification**. Two layers are therefore required:
 
-- **Authorization logic tests:** kiểm tra role, tenant, object permissions với principal giả được tạo có kiểm soát.
-- **Authentication integration tests:** gửi token đã ký đúng/sai qua đường HTTP thực với cấu hình resource server/JWKS/issuer tương ứng, để kiểm tra verifier thực tế.
+- **Authorization logic tests:** verify role, tenant, and object permissions using controlled mock principals.
+- **Authentication integration tests:** send properly and improperly signed tokens through the real HTTP filter chain configured with resource server/JWKS/issuer settings to verify the actual verifier.
 
-Không suy từ một test `with(jwt())` pass rằng production đã kiểm tra signature, issuer và audience đúng.
+Do not infer from a passing `with(jwt())` test that production properly checks signatures, issuers, and audiences.
 
-## 8. Kiểm thử BOLA: quyền trên từng đối tượng
+## 8. BOLA testing: object-level permissions
 
-**Broken Object Level Authorization (BOLA)** xảy ra khi API cho phép truy cập hoặc tác động tới object mà chủ thể không có quyền, thường khi ID do client cung cấp được dùng để truy vấn nhưng thiếu kiểm tra ownership/tenant.
+**Broken Object Level Authorization (BOLA)** occurs when an API allows accessing or modifying an object the caller is not authorized for, typically when a client-supplied ID is queried without ownership/tenant validation.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```http
 GET /api/results/6fdc8b31-9a07-4e61-9331-1e4ef379a32e HTTP/1.1
@@ -278,43 +278,43 @@ Authorization: Bearer <test-access-token>
 Accept: application/json
 ```
 
-UUID là ID giả định. Một ID khó đoán giúp giảm khả năng dò nhưng **không thay thế authorization**. Test có thể biết trước ID của tài nguyên khác do fixture tạo nên không cần đoán/brute force.
+The UUID is a synthetic ID. Hard-to-guess IDs reduce enumeration risk but **never replace authorization**. Tests know fixture IDs ahead of time and do not rely on guessing or brute force.
 
-### 8.1. Ma trận đối tượng cần thử
+### 8.1. Object matrix to test
 
-| Caller | Object ID | Kỳ vọng |
+| Caller | Object ID | Expected |
 |---|---|---|
-| Learner A | Kết quả Learner A | Allow theo policy |
-| Learner A | Kết quả Learner khác, tenant A | Deny theo policy |
-| Learner A | Kết quả Learner B, tenant B | Deny |
-| Teacher A | Kết quả lớp được phân công | Allow |
-| Teacher A | Kết quả lớp chưa được phân công | Deny |
-| Admin tenant A | Kết quả tenant B | Deny |
-| Anonymous | Kết quả bất kỳ | Deny |
-| Workload token chỉ có quyền export | Đọc tài nguyên ngoài scope | Deny |
+| Learner A | Learner A's result | Allow per policy |
+| Learner A | Another learner's result, tenant A | Deny per policy |
+| Learner A | Learner B's result, tenant B | Deny |
+| Teacher A | Assigned class result | Allow |
+| Teacher A | Unassigned class result | Deny |
+| Tenant A admin | Tenant B result | Deny |
+| Anonymous | Any result | Deny |
+| Export-only workload token | Reading out-of-scope resource | Deny |
 
-Test cả **GET, PUT/PATCH, DELETE, bulk actions, export, download và resource relationship endpoints**. Cùng một ID có thể được kiểm tra ở controller đọc nhưng không được kiểm tra trong service cập nhật hoặc worker.
+Test **GET, PUT/PATCH, DELETE, bulk actions, export, download, and resource relationship endpoints**. An ID checked in a read controller may go unchecked in an update service or async worker.
 
-### 8.2. Cần kiểm tra những chỗ tưởng không phải đối tượng
+### 8.2. Checking non-obvious object references
 
-- `classId`, `courseId`, `tenantId`, `examId` trong body/query.
-- ID nằm trong nested URL như `/classes/{classId}/students/{studentId}`.
-- Batch requests nhận danh sách ID nhiều tenant.
-- Cursor/page token chứa ID hoặc tenant scope.
-- File path/object key hoặc presigned URL.
-- Queue job ID và trạng thái job.
-- GraphQL resolver field trả đối tượng liên quan.
-- Cache keys được chia sẻ giữa tenant.
+- `classId`, `courseId`, `tenantId`, `examId` in body or query parameters.
+- Nested URL IDs such as `/classes/{classId}/students/{studentId}`.
+- Batch requests accepting IDs spanning multiple tenants.
+- Cursor/pagination tokens encoding IDs or tenant scopes.
+- File paths, object keys, or presigned URLs.
+- Queue job IDs and job status endpoints.
+- GraphQL resolver fields returning related objects.
+- Cache keys shared across tenants.
 
-**Từ chối phải xảy ra trước dữ liệu hoặc side effects trái phép.** Nếu API trả `404` nhưng worker vẫn chạy export và tạo file, BOLA vẫn tồn tại.
+**Denial must occur before unauthorized data access or side effects.** If an API returns `404` while a worker still exports and creates a file, BOLA still exists.
 
-## 9. BFLA và BOPLA: quyền trên chức năng và từng thuộc tính
+## 9. BFLA and BOPLA: function-level and property-level permissions
 
-### 9.1. BFLA — chức năng vượt quyền
+### 9.1. BFLA — unauthorized functions
 
-**Broken Function Level Authorization (BFLA)** thường xuất hiện khi endpoint hoặc thao tác quản trị được expose mà kiểm tra vai trò/quyền không đầy đủ.
+**Broken Function Level Authorization (BFLA)** commonly arises when administrative endpoints or operations are exposed without sufficient role/permission checks.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/admin/users/learner-001/disable HTTP/1.1
@@ -325,21 +325,21 @@ Content-Type: application/json
 {}
 ```
 
-Tài khoản learner không được phép gọi thao tác quản trị theo policy giả định. Dùng test identities được tạo sẵn; không cần thử trên tài khoản thật.
+A learner account must not invoke admin operations under the sample policy. Use pre-created test identities; never test against real user accounts.
 
-Kiểm thử nên bao phủ:
+Tests should cover:
 
-- Vai trò khác nhau gọi cùng endpoint.
-- Thay đổi HTTP method hoặc đường API v1/v2.
-- Admin của tenant A thực hiện hành động trên tenant B.
-- Hidden/debug endpoints và các chức năng chỉ xuất hiện trong SDK hoặc source.
-- Workload token thực hiện thao tác vốn dành cho user/admin.
+- Different roles invoking the same endpoint.
+- Changing HTTP methods or calling `/v1` vs. `/v2` paths.
+- Tenant A admin invoking actions targeting tenant B.
+- Hidden/debug endpoints and functions present only in SDKs or source code.
+- Workload tokens invoking user/admin operations.
 
-### 9.2. BOPLA — thuộc tính nhạy cảm được đọc/ghi sai quyền
+### 9.2. BOPLA — unauthorized reading/writing of sensitive properties
 
-Một API có thể kiểm tra ownership đúng nhưng vẫn trả thừa field hoặc chấp nhận sửa field không được phép.
+An API may enforce object ownership yet return extra fields or permit unauthorized field modifications.
 
-Ví dụ object:
+Example object:
 
 ```json
 {
@@ -352,45 +352,45 @@ Ví dụ object:
 }
 ```
 
-Nếu learner chỉ được xem điểm và tên hiển thị, API không nên trả `internalNotes` hay các flag nội bộ theo policy. Nếu client gửi `tenantId`, `finalGrade` hoặc `role` trong request tạo/sửa object mà server tự bind không kiểm soát, có nguy cơ **mass assignment/over-posting**.
+If learners may view only grades and display names, the API should omit `internalNotes` and internal flags per policy. If clients submit `tenantId`, `finalGrade`, or `role` in create/update payloads and the server binds them without restriction, **mass assignment/over-posting** occurs.
 
-### 9.3. Test property-level
+### 9.3. Property-level tests
 
-| Case | Kỳ vọng |
+| Case | Expected |
 |---|---|
-| Learner đọc kết quả của mình | Chỉ field được phép |
-| Teacher đọc kết quả lớp mình | Những field đúng vai trò, không lộ metadata ngoài policy |
-| Learner gửi thêm `finalGrade` vào request sửa profile | Field bị từ chối/bỏ qua an toàn theo contract, không bị sửa |
-| Client gửi `tenantId` khác trong body | Server xác minh tenant thực, không chuyển quyền theo body |
-| Bulk update chứa một object ngoài quyền | Không làm sai trạng thái; hành vi atomic/partial được định nghĩa |
-| GraphQL query chọn field nhạy cảm | Resolver/field policy từ chối hoặc không trả dữ liệu ngoài quyền |
+| Learner reads own result | Only permitted fields returned |
+| Teacher reads own class results | Role-appropriate fields; no out-of-policy metadata |
+| Learner adds `finalGrade` to profile update request | Field rejected or safely ignored per contract; unmodified |
+| Client sends different `tenantId` in body | Server derives true tenant; does not switch scope from body |
+| Bulk update includes one unauthorized object | State remains consistent; atomic/partial rules clearly enforced |
+| GraphQL query selects sensitive fields | Resolver/field policy denies or omits unauthorized data |
 
-**BOLA, BFLA và BOPLA là ba chiều khác nhau**. Một API có thể chặn đối tượng ngoài tenant nhưng vẫn cho learner thay `finalGrade` trên record của chính mình, hoặc cho gọi chức năng admin mà không đủ quyền.
+**BOLA, BFLA, and BOPLA are three distinct dimensions.** An API might block cross-tenant objects yet allow a learner to alter `finalGrade` on their own record or call an unguarded admin function.
 
-## 10. Kiểm thử input handling, injection và SSRF
+## 10. Testing input handling, injection, and SSRF
 
-Các endpoint nhận JSON, file, URL, query, header hoặc message có thể đưa dữ liệu không tin cậy đến parser, database, template, command executor và downstream service. Kiểm thử cần đánh giá **validation, encoding, serialization, resource limits và cách xử lý lỗi**.
+Endpoints accepting JSON, files, URLs, queries, headers, or messages can pass untrusted data to parsers, databases, templates, command executors, and downstream services. Tests must evaluate **validation, encoding, serialization, resource limits, and error handling**.
 
-### 10.1. Thiết kế nhóm input tests
+### 10.1. Designing input test categories
 
-| Nhóm | Ví dụ dữ liệu thử | Tiêu chí |
+| Category | Example test data | Criteria |
 |---|---|---|
-| Sai schema | Trường thiếu, sai kiểu, object thay string | Trả lỗi contract, không gây side effect |
-| Giá trị giới hạn | Rỗng, quá dài, âm khi chỉ nhận dương, vượt số chữ số | Validation và overflow handling phù hợp |
-| Ký tự đặc biệt | Dấu nháy, Unicode, control chars | Không làm hỏng query/log/serialization |
-| JSON nested sâu | Object/array vượt giới hạn test | Giới hạn xử lý và lỗi an toàn |
-| Duplicate/unknown fields | Field lặp, field không khai báo | Hành vi parser/API contract xác định; không bypass controls |
-| Dữ liệu bất thường | ID không đúng format, enum không tồn tại | Không rò rỉ stack trace/schema nội bộ |
-| File upload | Sai type, quá size, nội dung không khớp extension | Kiểm tra loại nội dung, giới hạn và sandbox theo yêu cầu |
-| Headers | Dài, trùng, định dạng sai hoặc thông tin không đáng tin | Proxy/app xử lý nhất quán, không tin header giả mạo |
-| Pagination/filter | Page size quá lớn, sort field tùy ý | Bound và allowlist; tránh query không kiểm soát |
-| Content type | Gửi media type không phù hợp | Từ chối hoặc xử lý theo contract |
+| Schema violation | Missing fields, wrong types, object instead of string | Returns contract error with no side effects |
+| Boundary values | Empty, oversized, negative when positive required, digit overflow | Proper validation and overflow handling |
+| Special characters | Quotes, Unicode, control characters | Does not corrupt queries, logs, or serialization |
+| Deeply nested JSON | Objects/arrays exceeding test threshold | Bounded processing and safe error |
+| Duplicate/unknown fields | Repeated keys, undeclared fields | Deterministic parser/API behavior; no control bypass |
+| Malformed data | Invalid ID format, non-existent enum | No stack trace or internal schema leaks |
+| File upload | Wrong type, oversized, content mismatching extension | Content-type verification, bounds, sandboxing per requirements |
+| Headers | Oversized, duplicated, malformed, untrusted claims | Consistent proxy/app handling; spoofed headers ignored |
+| Pagination/filtering | Huge page size, arbitrary sort fields | Bounds and allowlists; prevents unconstrained queries |
+| Content type | Unsupported media type | Rejected or handled per contract |
 
-Đối với SQL injection, command injection hoặc template injection, nên dùng **test fixtures không gây phá hoại**, môi trường cô lập và assertions trên hành vi. Điều cần chứng minh là input không được nối trực tiếp vào cấu trúc lệnh/query hoặc giải thích theo ngữ nghĩa nguy hiểm, thay vì cố gắng khai thác dữ liệu thật.
+For SQL, command, or template injection, use **non-destructive test fixtures**, isolated environments, and behavioral assertions. The goal is to prove inputs are never concatenated into command/query structures or interpreted dangerously, rather than extracting real data.
 
-### 10.2. SSRF khi API nhận URL
+### 10.2. SSRF when APIs accept URLs
 
-Ví dụ API:
+Example API:
 
 ```http
 POST /api/documents/import-url HTTP/1.1
@@ -403,148 +403,148 @@ Content-Type: application/json
 }
 ```
 
-Những câu hỏi cần kiểm chứng:
+Questions to verify:
 
-- URL có được giới hạn scheme và host theo policy?
-- Có theo redirects tới đích ngoài allowlist không?
-- Có xác minh địa chỉ thực sau DNS resolution và khi kết nối không?
-- Có chặn đích nội bộ, link-local hoặc các vùng mạng bị cấm theo threat model?
-- Có forward token/header nội bộ sang host do caller chọn?
-- Có giới hạn response size, timeout, file type và egress network policy?
-- Có quản lý metadata service, service credentials và proxy settings đúng cách?
+- Are URL schemes and hosts restricted by policy?
+- Does it follow redirects to destinations outside the allowlist?
+- Does it validate resolved IP addresses after DNS resolution and at connection time?
+- Are internal, link-local, or threat-modeled restricted networks blocked?
+- Are internal tokens or headers forwarded to caller-selected hosts?
+- Are response sizes, timeouts, file types, and egress network policies enforced?
+- Are metadata services, service credentials, and proxy settings properly constrained?
 
-Để kiểm thử, tạo **test server/đích giả được cấp phép** đại diện cho allowlisted và denied destinations; không gửi request đến các endpoint nội bộ thật hoặc cloud metadata service ngoài phạm vi.
+For testing, stand up **authorized synthetic test servers/targets** representing allowlisted and denied destinations; never probe live internal endpoints or cloud metadata services outside authorized scope.
 
-### 10.3. Tránh kết luận từ status đơn lẻ
+### 10.3. Avoiding conclusions from status code alone
 
-API trả `400` cho URL không được phép là tốt nếu nó **không phát sinh kết nối ra đích bị cấm**. Dùng network logs hoặc test HTTP server để xác nhận; nếu client vẫn cố kết nối rồi mới trả lỗi, security control có thể đã không bảo vệ được trust boundary.
+Returning `400` for a disallowed URL is good only if **no outbound connection was initiated to the prohibited target**. Inspect network logs or test HTTP server logs to confirm; if the client connected before returning an error, the control failed to protect the trust boundary.
 
-## 11. Kiểm thử abuse logic và giới hạn tài nguyên
+## 11. Testing logic abuse and resource limits
 
-Một request có thể hoàn toàn hợp lệ nhưng trở thành lạm dụng khi được thực hiện quá nhanh, quá nhiều hoặc ở trạng thái không phù hợp.
+A single request can be completely valid yet become abusive when executed too rapidly, too often, or in an improper state.
 
-### 11.1. Những nghiệp vụ cần threat modeling riêng
+### 11.1. Business flows needing dedicated threat modeling
 
-- Đăng ký chỗ học có số lượng giới hạn.
-- Nộp bài thi, nộp lại và gia hạn thời gian.
-- Đổi vai trò giáo viên hoặc chuyển học viên giữa lớp.
-- Xuất báo cáo hàng loạt chứa dữ liệu cá nhân.
-- Tạo tài khoản, gửi email khôi phục và xác minh mã.
-- Lấy báo cáo trả phí hoặc truy cập nội dung theo gói.
-- Nhận điểm, duyệt điểm và công bố kết quả.
+- Seat-limited course enrollment.
+- Exam submission, resubmission, and time extensions.
+- Reassigning instructors or transferring learners between classes.
+- Bulk exporting reports containing personal data.
+- Account creation, recovery email dispatch, and verification codes.
+- Retrieving paid reports or tier-restricted content.
+- Receiving, approving, and publishing grades.
 
 ### 11.2. Test scenarios
 
-| Kịch bản | Security invariant |
+| Scenario | Security invariant |
 |---|---|
-| Nộp cùng bài thi hai lần do retry | Không tạo hai bản ghi có hiệu lực trái quy tắc |
-| Gửi hai request đăng ký chỗ học đồng thời | Không vượt số chỗ hoặc ràng buộc duy nhất |
-| Tạo nhiều export jobs trong khoảng ngắn | Tuân thủ quota theo identity/tenant, không ảnh hưởng tenant khác |
-| Dùng lại idempotency key với payload khác | Không bị hiểu thành request hợp lệ khác |
-| Gọi endpoint trước/sau thời điểm đóng kỳ thi | Quy tắc trạng thái được thực thi ở backend |
-| Thu hồi vai trò khi export job đang chạy | Job/download xử lý theo policy revocation |
-| API limit theo user nhưng shared token | Giới hạn theo các chiều đã được thiết kế, tránh bypass đơn giản |
-| File upload rất lớn | Giới hạn dung lượng, timeout và số job theo yêu cầu |
+| Submitting same exam twice due to retry | Does not create two valid submissions violating policy |
+| Concurrent seat enrollment requests | Cannot exceed seat limit or uniqueness constraint |
+| Creating many export jobs rapidly | Enforces per-identity/tenant quota without impacting other tenants |
+| Reusing idempotency key with different payload | Not treated as a different valid request |
+| Calling endpoint before/after exam close time | State rules enforced server-side |
+| Revoking role while export job runs | Job/download respects revocation policy |
+| Per-user API limit with shared tokens | Limits enforced across designed dimensions to prevent trivial bypass |
+| Very large file upload | Size, timeout, and job count limits enforced per requirements |
 
-Khi kiểm thử rate limiting/resource consumption, **không cần và không nên tạo tải phá hoại**. Có thể cấu hình quota thấp trong môi trường test, gửi một số ít request được cho phép rồi xác minh `429`/quota behavior, trạng thái job, metric và thời gian khôi phục.
+When testing rate limiting or resource consumption, **avoid destructive load generation**. Configure lower quotas in the test environment, send a small authorized burst, and verify `429`/quota behavior, job state, metrics, and recovery.
 
-### 11.3. Race conditions và state transitions
+### 11.3. Race conditions and state transitions
 
-Các lỗ hổng business logic có thể xuất hiện ở ranh giới giữa **đọc trạng thái → quyết định → ghi trạng thái**. Dùng concurrency tests có kiểm soát để xác minh lock, transaction, optimistic version, uniqueness và idempotency. Chỉ kiểm tra response của hai request chưa đủ; phải kiểm tra trạng thái cuối, audit và downstream side effects.
+Business logic flaws often emerge between **read state → decide → write state**. Run controlled concurrency tests to verify locking, transactions, optimistic versioning, uniqueness, and idempotency. Checking responses of two concurrent requests is insufficient; inspect final state, audit logs, and downstream side effects.
 
-## 12. Kiểm thử data protection, lỗi, CORS, CSRF và cấu hình HTTP
+## 12. Testing data protection, errors, CORS, CSRF, and HTTP configuration
 
-### 12.1. Dữ liệu trong response, cache và log
+### 12.1. Data in responses, caches, and logs
 
-Với API xử lý PII hoặc kết quả thi, nên kiểm tra:
+For APIs handling PII or exam results, verify:
 
-- Response chỉ có field/record được phép.
-- Sensitive API không bị cache không phù hợp bởi trình duyệt/proxy/shared cache.
-- Response/error không chứa token, secret, SQL, stack trace hoặc object của tenant khác.
-- Pagination, search, export và error paths có cùng logic bảo vệ dữ liệu.
-- Audit log đủ truy vết và không ghi raw credential hoặc PII ngoài chính sách.
-- File download có đúng access check/TTL/permission và không tồn tại link bị lộ sau khi thu hồi.
+- Responses include only authorized fields and records.
+- Sensitive APIs are not improperly cached by browsers, proxies, or shared caches.
+- Responses and errors contain no tokens, secrets, SQL, stack traces, or cross-tenant objects.
+- Pagination, search, export, and error paths apply identical data protection rules.
+- Audit logs provide traceability without storing raw credentials or out-of-policy PII.
+- File downloads enforce access checks/TTLs/permissions and leave no exposed links post-revocation.
 
-### 12.2. TLS và HTTP security configuration
+### 12.2. TLS and HTTP security configuration
 
-Một số điểm có thể kiểm tra động:
+Dynamic checks include:
 
-- Endpoint HTTP nhạy cảm có được buộc qua HTTPS theo chính sách?
-- Chứng thư, hostname, trust chain và cấu hình TLS có hợp lệ?
-- Proxy có đặt header bảo vệ đúng trong phạm vi áp dụng?
-- Response có lộ chi tiết version, stack trace, debug data hoặc route nội bộ không?
-- `Cache-Control`, cookie flags như `Secure`/`HttpOnly`/`SameSite` có phù hợp với thiết kế?
-- File upload/download có đúng `Content-Type`, `Content-Disposition` và các header liên quan?
+- Are sensitive HTTP endpoints redirected/enforced over HTTPS per policy?
+- Are certificates, hostnames, trust chains, and TLS configurations valid?
+- Do proxies set protective headers consistently within applicable scope?
+- Do responses leak version details, stack traces, debug data, or internal routes?
+- Do `Cache-Control` and cookie flags (`Secure`/`HttpOnly`/`SameSite`) match design?
+- Do uploads/downloads enforce expected `Content-Type`, `Content-Disposition`, and related headers?
 
-Các header cần đánh giá theo ngữ cảnh: API thuần trả JSON và ứng dụng web trả HTML có yêu cầu khác nhau. Không nên coi thiếu một header không áp dụng là lỗ hổng tự động.
+Evaluate headers in context: JSON APIs and HTML web apps have different requirements. Do not treat an inapplicable missing header as an automatic vulnerability.
 
-### 12.3. CORS không thay thế authorization
+### 12.3. CORS does not replace authorization
 
-Một browser có thể kiểm tra CORS khi JavaScript từ origin khác đọc response. **HTTP clients ngoài browser không chịu cùng giới hạn đọc cross-origin**; backend vẫn phải xác minh quyền.
+Browsers enforce CORS when JavaScript from another origin reads responses. **Non-browser HTTP clients are not bound by browser cross-origin read restrictions**; the backend must still enforce authorization.
 
-Test có thể gửi `Origin` được phép hoặc không được phép và kiểm tra response headers; sau đó test riêng rằng token không đủ quyền vẫn bị từ chối. API trả đúng CORS headers không có nghĩa BOLA/BFLA đã được xử lý.
+Tests can send allowed and disallowed `Origin` headers to inspect response headers, then separately verify that under-privileged tokens are still rejected. Valid CORS headers do not mean BOLA/BFLA is fixed.
 
-### 12.4. CSRF phụ thuộc cơ chế credential
+### 12.4. CSRF depends on the credential mechanism
 
-Nếu API xác thực bằng cookie/session hoặc credentials browser tự gửi, state-changing requests có thể cần chống CSRF phù hợp. Nếu API chỉ nhận bearer token do client chủ động gắn và không dựa trên ambient credentials, threat model khác.
+If an API authenticates via cookies/sessions or browser-attached credentials, state-changing requests may require appropriate CSRF protections. If it accepts only explicitly attached bearer tokens without ambient credentials, the threat model differs.
 
-Không kết luận “REST API thì không cần CSRF”. Test phải kiểm tra kiểu credential thực tế, endpoint có side effect, `SameSite`/CSRF token/cookie policy và các filter chains đang áp dụng.
+Do not blindly claim "REST APIs do not need CSRF." Test the actual credential mechanism, side-effect endpoints, `SameSite`/CSRF token/cookie policies, and active filter chains.
 
-### 12.5. Error contract và fail-safe behavior
+### 12.5. Error contracts and fail-safe behavior
 
-Với lỗi auth, input, dependency hoặc policy:
+For auth, input, dependency, or policy failures:
 
-- Status/code phù hợp, không tiết lộ nội bộ.
-- Không biến timeout khi kiểm tra quyền thành mặc định allow.
-- Không trả `200 OK` nếu side effect đã thất bại hoặc trạng thái chưa xác định mà contract yêu cầu phân biệt.
-- Retry không tạo side effects trùng lặp trái quy tắc.
-- Có correlation ID đáng tin và audit/security event theo chính sách.
+- Appropriate status/code without disclosing internals.
+- Authorization timeouts do not fail open to allow.
+- Never return `200 OK` if a side effect failed or state is ambiguous when the contract requires distinction.
+- Retries do not trigger duplicate rule-violating side effects.
+- Reliable correlation IDs and policy-compliant audit/security events are emitted.
 
-Một API có thể trả thông điệp lỗi an toàn nhưng vẫn tạo file export trước khi nhận ra quyền không đủ. Cần quan sát **hệ thống sau lỗi**, không chỉ body.
+An API can return a sanitized error message while still creating an export file before discovering insufficient permissions. Always inspect **post-error system state**, not just the response body.
 
-## 13. Kiểm thử API tích hợp, webhook và phiên bản cũ
+## 13. Testing integrated APIs, webhooks, and legacy versions
 
-Một nền tảng học tập thường nhận dữ liệu từ nhà cung cấp video, hệ thống quản lý trường học, cổng thanh toán hoặc dịch vụ chấm thi. **Dữ liệu từ bên thứ ba không tự trở thành đáng tin chỉ vì đến từ một API đã tích hợp.**
+A learning platform often ingests data from video providers, school management systems, payment gateways, or proctoring services. **Third-party data does not become trustworthy merely because it arrives from an integrated API.**
 
 ### 13.1. Inbound webhooks
 
-Một webhook báo rằng người học đã hoàn thành thanh toán hoặc bài thi đã được duyệt có thể gây thay đổi trạng thái quan trọng. Test nên kiểm tra:
+A webhook reporting completed payment or approved exam results drives critical state transitions. Tests should verify:
 
-1. Sender được xác minh bằng chữ ký/MAC, mutual TLS hoặc cơ chế được thống nhất?
-2. Có phân biệt khóa/identity của từng nhà cung cấp và từng môi trường?
-3. Body được xác minh trên đúng bytes/chuẩn canonicalization theo hợp đồng?
-4. Replay của event cũ có bị giới hạn bằng timestamp, event ID, nonce hoặc cơ chế tương đương?
-5. Event trùng có được xử lý idempotent không?
-6. Payload có được validate schema và ràng buộc với tài nguyên/tenant thực không?
-7. Error/retry behavior của bên gửi có làm hệ thống xử lý trùng không?
-8. Secret/webhook signature có vô tình bị log hoặc trả về client không?
+1. Is the sender verified via signature/MAC, mutual TLS, or an agreed mechanism?
+2. Are keys/identities segregated per provider and per environment?
+3. Is the body verified over exact raw bytes or canonicalization rules per contract?
+4. Are replayed historical events bounded by timestamps, event IDs, nonces, or equivalents?
+5. Are duplicate events handled idempotently?
+6. Are payloads schema-validated and bound to real tenants/resources?
+7. Do sender error/retry behaviors cause duplicate processing?
+8. Are webhook secrets or signatures inadvertently logged or returned to clients?
 
 ### 13.2. Outbound third-party calls
 
-Khi API gọi downstream, cần kiểm thử timeout, TLS validation, rate limit, circuit breaker, dữ liệu đầu vào không tin cậy, schema changes và phản hồi chứa giá trị bất thường. Không nên dựa vào một HTTP response `200` của partner để tự động chấp nhận thay đổi quyền hoặc số điểm.
+When APIs invoke downstream services, test timeouts, TLS validation, rate limits, circuit breakers, untrusted inputs, schema changes, and malformed responses. Never trust a partner's `200` HTTP status alone to grant privileges or alter grades.
 
-### 13.3. API inventory và phiên bản cũ
+### 13.3. API inventory and legacy versions
 
-Những câu hỏi thường bị bỏ sót:
+Frequently overlooked questions:
 
-- `/api/v1` vẫn được truy cập trực tiếp dù UI mới dùng `/api/v2`?
-- Endpoint debug/health/docs có tiết lộ thông tin nhạy cảm?
-- Một service nội bộ có route public do cấu hình ingress?
-- Một bản beta hoặc feature flag làm xuất hiện API chưa được đánh giá?
-- Bản v1 có enforcement authorization khác bản v2?
-- API key, scope và credential nào còn hiệu lực sau khi deprecate?
+- Is `/api/v1` still directly reachable even though the UI uses `/api/v2`?
+- Do debug/health/docs endpoints expose sensitive metadata?
+- Does an internal service have a public route via ingress misconfiguration?
+- Did a beta release or feature flag expose an unreviewed API?
+- Does v1 enforce different authorization rules than v2?
+- Which API keys, scopes, and credentials remain active after deprecation?
 
-Nếu phát hiện API shadow/zombie, cần xác định owner, loại dữ liệu, phương án retirement và policy chặn hoặc kiểm soát trong thời gian chuyển đổi.
+When discovering shadow/zombie APIs, identify owners, data classes, retirement plans, and interim blocking or access controls.
 
-## 14. Kiểm thử GraphQL, gRPC và WebSocket
+## 14. Testing GraphQL, gRPC, and WebSockets
 
-Không phải mọi API đều dùng REST/JSON. Những protocol khác nhau cần cùng các security objectives nhưng cách kiểm chứng khác nhau.
+Not all APIs use REST/JSON. Different protocols share the same security objectives but require distinct verification techniques.
 
 ### 14.1. GraphQL
 
-GraphQL thường đưa nhiều business operations qua một HTTP endpoint. Kiểm tra `POST /graphql` trả `200` không chứng minh mọi resolver đều có object-level/field-level authorization.
+GraphQL typically funnels many business operations through a single HTTP endpoint. Seeing `POST /graphql` return `200` does not prove every resolver enforces object-level or field-level authorization.
 
-Ví dụ query minh họa:
+Illustrative query:
 
 ```graphql
 query StudentResult($id: ID!) {
@@ -559,82 +559,82 @@ query StudentResult($id: ID!) {
 }
 ```
 
-Với learner token, cần xác minh từng field và nested relationship được bảo vệ theo policy. Đặc biệt kiểm tra:
+With a learner token, verify every field and nested relationship enforces policy. Specifically check:
 
-- Field-level authorization ở resolver; không dựa vào việc UI ẩn field.
-- Query theo ID của tenant khác và nested object.
-- Mutations có mass assignment hoặc bỏ qua trạng thái nghiệp vụ không.
-- Query depth/complexity/cost, alias và batching có vượt tài nguyên/quota không.
-- Introspection và errors có làm lộ thông tin nhạy cảm theo chính sách không.
-- Persisted queries, subscriptions và context propagation có giữ đúng identity.
-- Response có thể gồm `data` và `errors` cùng lúc; phải kiểm tra dữ liệu bị lộ chứ không chỉ HTTP status.
+- Field-level authorization in resolvers; never rely on UI field hiding.
+- Queries targeting cross-tenant IDs and nested objects.
+- Mutations for mass assignment or business-state bypasses.
+- Query depth/complexity/cost limits, aliases, and batching against resource quotas.
+- Introspection and error payloads for policy-compliant exposure.
+- Persisted queries, subscriptions, and identity propagation in contexts.
+- Responses containing both `data` and `errors` simultaneously; inspect returned data, not just HTTP status.
 
-**GraphQL introspection không mặc nhiên là một lỗ hổng.** Rủi ro phụ thuộc loại dữ liệu schema, môi trường, chính sách, authorization và các controls khác. Test kết luận cần có ngữ cảnh.
+**GraphQL introspection is not inherently a vulnerability.** Risk depends on schema sensitivity, environment, policy, authorization, and surrounding controls. Conclusions require context.
 
 ### 14.2. gRPC
 
-gRPC thường dùng HTTP/2 với Protocol Buffers; status không nhất thiết được phản ánh như mã HTTP của REST. Test cần xét:
+gRPC typically runs over HTTP/2 with Protocol Buffers; statuses do not map one-to-one to REST HTTP codes. Tests must examine:
 
-- TLS/mTLS và xác minh danh tính workload.
-- Metadata/token, scope và authorization trên từng RPC method.
-- Object-level permissions trong message fields.
-- Validation field, kích thước message, deadline, cancellation và resource limits.
-- Client/server streaming, trạng thái xác thực của luồng dài, và cách từ chối khi quyền bị thu hồi.
-- Lỗi `UNAUTHENTICATED`, `PERMISSION_DENIED`, `INVALID_ARGUMENT` và `RESOURCE_EXHAUSTED` theo hợp đồng.
-- Interceptors server-side và các đường gọi service nội bộ có thể bypass gateway.
+- TLS/mTLS and workload identity verification.
+- Metadata/tokens, scopes, and per-RPC-method authorization.
+- Object-level permissions inside message fields.
+- Field validation, message size caps, deadlines, cancellation, and resource limits.
+- Client/server streaming, long-lived stream auth state, and denial upon privilege revocation.
+- `UNAUTHENTICATED`, `PERMISSION_DENIED`, `INVALID_ARGUMENT`, and `RESOURCE_EXHAUSTED` errors per contract.
+- Server-side interceptors and internal service paths that could bypass gateways.
 
-Một interceptor chỉ kiểm tra danh tính không thay thế business authorization trong handler của RPC đọc dữ liệu nhiều tenant.
+An identity-checking interceptor does not replace business authorization inside a multi-tenant RPC handler.
 
-### 14.3. WebSocket và API giao tiếp thời gian thực
+### 14.3. WebSockets and real-time APIs
 
-WebSocket thường có bước handshake rồi nhiều message chạy qua cùng kết nối. Kiểm thử:
+WebSockets establish a handshake and then exchange multiple messages over one connection. Test:
 
-1. Origin, session/token và authorization tại handshake theo threat model.
-2. Authorization **cho từng channel/subscription/message**, không chỉ lúc kết nối mở.
-3. Một client tenant A không subscribe được stream tenant B.
-4. Token hết hạn hoặc role bị thu hồi được xử lý theo thiết kế.
-5. Rate/message size, idle timeout, reconnect và replay được giới hạn.
-6. Nội dung nhạy cảm không bị phát cho tất cả clients do sai routing.
+1. Origin, session/token, and authorization at handshake per threat model.
+2. Authorization **per channel, subscription, and message**, not only on connection open.
+3. A tenant A client cannot subscribe to tenant B streams.
+4. Token expiration and role revocation behave as designed.
+5. Message rates/sizes, idle timeouts, reconnects, and replay are bounded.
+6. Sensitive payloads are not broadcast to all clients due to routing errors.
 
-Một kết nối được mở thành công không bảo đảm mọi message sau đó đều được phép. Đặc biệt trong stream kết quả thi hoặc thông báo lớp học, cần test thay đổi quyền khi kết nối vẫn còn.
+Opening a connection successfully does not ensure every subsequent message is authorized. Especially in live exam result or classroom notification streams, test privilege changes while connections remain open.
 
-## 15. Công cụ và chiến lược kiểm thử
+## 15. Tools and testing strategy
 
-Công cụ hỗ trợ tạo request và đo kết quả, nhưng **không thể tự suy ra toàn bộ chính sách phân quyền nghiệp vụ** nếu không được cung cấp dữ liệu kỳ vọng.
+Tools assist with generating requests and measuring outcomes, yet **cannot infer full business authorization policies** without expected fixtures.
 
-| Nhóm công cụ | Dùng cho | Chú ý |
+| Tool category | Used for | Notes |
 |---|---|---|
-| **HTTP collection runner** như Postman/Newman | Chuỗi request, auth tokens, environment, assertions | Quản lý secret; collection không tự chứng minh đầy đủ coverage |
-| **Framework integration tests** như JUnit, MockMvc, REST Assured | Test có fixtures, DB assertions, chạy CI | Cần test cả HTTP filter thực và side effects |
-| **Intercepting proxy/DAST** như OWASP ZAP | Quan sát request, scanning có kiểm soát, discovery | Active scan có thể gây tác động; cần scope an toàn |
-| **OpenAPI-based testing/fuzzing** | Sinh trường hợp theo schema, boundary, stateful properties | Spec có thể thiếu endpoints hoặc security semantics |
-| **GraphQL/gRPC test clients** | Query/mutation/RPC và protocol-level validation | Cần identity, field/message policy và fixtures |
-| **Load/concurrency test harness** | Quota, rate-limit, race conditions và backpressure | Giới hạn tải; không thử phá hoại trái phép |
-| **Service virtualization/mocks** | Tái hiện timeout, malformed upstream responses, fail-safe | Mock behavior không thay thế integration với service thực |
-| **Observability/DB probes** | Xác nhận audit, message, file và state transitions | Read-only hoặc cô lập, tránh lộ PII/credential |
+| **HTTP collection runners** (e.g., Postman/Newman) | Request sequences, auth tokens, environments, assertions | Manage secrets carefully; collections do not prove complete coverage |
+| **Framework integration tests** (e.g., JUnit, MockMvc, REST Assured) | Fixture-backed tests, DB assertions, CI execution | Must also verify real HTTP filters and side effects |
+| **Intercepting proxies/DAST** (e.g., OWASP ZAP) | Traffic inspection, controlled scanning, discovery | Active scans cause impact; require safe scope |
+| **OpenAPI-based testing/fuzzing** | Schema-driven cases, boundary checks, stateful properties | Specs may omit endpoints or security semantics |
+| **GraphQL/gRPC test clients** | Queries/mutations/RPCs and protocol validation | Require identities, field/message policies, fixtures |
+| **Load/concurrency test harnesses** | Quotas, rate limits, race conditions, backpressure | Bound load; avoid unauthorized disruption |
+| **Service virtualization/mocks** | Simulating timeouts, malformed upstreams, fail-safe paths | Mocked behavior does not replace real service integration |
+| **Observability/DB probes** | Confirming audits, messages, files, and state transitions | Read-only or isolated; avoid exposing PII/credentials |
 
-### 15.1. Chọn công cụ theo câu hỏi cần trả lời
+### 15.1. Selecting tools by the question to answer
 
-- Cần xác minh JWT validation thực? Dùng **HTTP integration test** qua security filter với token/chữ ký test thật.
-- Cần kiểm tra logic quyền cho nhiều role/tenant? Dùng **fixture-driven integration tests**.
-- Cần phát hiện phản hồi lỗi, cache/header và cấu hình HTTP? Dùng **DAST/contract tests** trên môi trường an toàn.
-- Cần phát hiện request body/schema bất thường? Dùng **schema-based/property-based tests**.
-- Cần đánh giá duplicate export hoặc state transitions? Dùng **stateful/concurrency tests** với đối soát DB/queue.
-- Cần đánh giá authorization sau token revocation? Dùng **lifecycle tests** có thay đổi role và quan sát cache/session.
+- Need to verify real JWT validation? Use **HTTP integration tests** through the security filter with real test keys/signatures.
+- Need to check permission logic across roles/tenants? Use **fixture-driven integration tests**.
+- Need to spot error leakage, cache/headers, and HTTP misconfigurations? Use **DAST/contract tests** in a safe environment.
+- Need to catch malformed request bodies/schemas? Use **schema-based/property-based tests**.
+- Need to evaluate duplicate exports or state transitions? Use **stateful/concurrency tests** reconciling DB/queue state.
+- Need to test authorization after token revocation? Use **lifecycle tests** toggling roles and observing caches/sessions.
 
-### 15.2. Automated scan không phải kết luận
+### 15.2. Automated scan output is not a final conclusion
 
-Một scanner báo “Possible Authorization Bypass” là **candidate finding**. Nhóm cần xác minh đúng user/tenant, hành động và tác động. Ngược lại, scanner không báo lỗi BOLA không đủ để kết luận API đã cô lập tenant — đặc biệt nếu scanner chỉ chạy với một tài khoản và không biết object ownership.
+A scanner flagging "Possible Authorization Bypass" is a **candidate finding**. Verify the exact user/tenant, action, and impact. Conversely, a scanner reporting no BOLA issues does not prove tenant isolation—especially if run under a single account unaware of object ownership.
 
-### 15.3. Độ tin cậy của môi trường
+### 15.3. Environment trustworthiness
 
-Một bài test có thể pass do middleware bị mock, proxy bị bỏ qua, feature flag khác hoặc database seed sai. Cần ghi rõ cấu hình và chứng minh **môi trường test đại diện cho cơ chế cần xác minh**. Khi kiểm tra sau deploy, hãy đối chiếu cùng artifact digest và những khác biệt runtime có thể làm thay đổi kết luận.
+A test might pass because middleware was mocked, proxies bypassed, feature flags differed, or database seeds were wrong. Document configurations explicitly and prove the **test environment represents the control under verification**. For post-deploy checks, reconcile the artifact digest and any runtime differences that could alter conclusions.
 
-## 16. Kiểm thử API Java/Spring Boot bằng integration tests
+## 16. Testing Java/Spring Boot APIs with integration tests
 
-Ví dụ sau minh họa một ứng dụng Spring Boot với `result-service`. API dùng JWT và phân quyền theo tenant. Những helper tạo fixture/token được giả định để tập trung vào assertions, không phải một project đầy đủ có thể copy và chạy nguyên văn.
+The examples below illustrate a Spring Boot application with `result-service` using JWTs and tenant-scoped authorization. Fixture and token helpers are assumed so the assertions stay in focus; these are not standalone copy-pasteable projects.
 
-### 16.1. Positive test: đúng chủ thể, đúng tài nguyên
+### 16.1. Positive test: authorized subject, owned resource
 
 ```java
 @SpringBootTest
@@ -660,9 +660,9 @@ class ResultApiSecurityIT {
 }
 ```
 
-`SignedTestTokenIssuer` là helper minh họa tạo token ký bằng test key được API test environment chấp nhận, không phải API của Spring. Bài test chỉ có ý nghĩa về authentication verifier nếu request đi qua **cấu hình xác minh JWT thực**, không bị mock thay thế.
+`SignedTestTokenIssuer` is an illustrative helper issuing tokens signed with test keys accepted by the test API environment, not a Spring API. This test meaningfully verifies authentication only when requests flow through the **real JWT verification configuration**, not a mocked stub.
 
-### 16.2. Negative test: không đọc kết quả tenant khác
+### 16.2. Negative test: cannot read another tenant's result
 
 ```java
 @Test
@@ -673,16 +673,16 @@ void learnerCannotReadResultFromAnotherTenant() throws Exception {
 
     mvc.perform(get("/api/results/{id}", resultB.id())
             .header("Authorization", "Bearer " + tokenA))
-        // Ví dụ contract dùng 404 để tránh tiết lộ tài nguyên.
+        // Contract example returns 404 to avoid resource enumeration.
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code")
             .value("RESOURCE_NOT_FOUND"));
 }
 ```
 
-Nếu sản phẩm chọn `403` cho trường hợp này, assertion phải theo contract được phê duyệt. Điều bắt buộc là **không trả dữ liệu hoặc thông tin ngoài quyền**. Test tương ứng cần được mở rộng cho GET/UPDATE/EXPORT và các API phiên bản khác.
+If a product specifies `403` here, assertions must match the approved contract. The mandatory invariant is **no unauthorized data or metadata returned**. Extend equivalent tests across GET/UPDATE/EXPORT and all API versions.
 
-### 16.3. Negative test có side effect: không tạo export job
+### 16.3. Negative test with side effects: no export job created
 
 ```java
 @Test
@@ -704,38 +704,38 @@ void teacherCannotCreateExportForForeignTenant() throws Exception {
 }
 ```
 
-**Điểm học chính:** một API từ chối bằng HTTP status nhưng vẫn phát message vào queue hoặc tạo file là chưa đáp ứng invariant. Khi export chạy bất đồng bộ, cần test riêng worker với message hợp lệ/giả và quyền bị thu hồi.
+**Key takeaway:** an API returning a denial status code while still publishing a queue message or creating a file violates the security invariant. When exports run asynchronously, test the worker separately against valid/forged messages and revoked privileges.
 
-### 16.4. Test xác thực JWT thực tế
+### 16.4. Real JWT authentication tests
 
-Để kiểm thử `issuer`, `audience`, thời hạn và signature, test fixture phải tạo nhiều token có **chữ ký/claims được thiết kế có chủ đích** rồi gửi qua HTTP filter thật. Ví dụ ma trận:
+To test `issuer`, `audience`, expiration, and signature verification, fixtures must generate tokens with **deliberately crafted signatures/claims** and send them through the real HTTP filter chain. Example matrix:
 
 | Token fixture | Expected |
 |---|---|
-| Đúng signer, issuer, audience, còn hạn, đủ scope | Đi tiếp tới authorization |
-| Đúng signer nhưng audience khác | Authentication bị từ chối |
-| Chữ ký sai | Authentication bị từ chối |
-| Token hết hạn | Authentication bị từ chối |
-| Token hợp lệ nhưng thiếu role | Authentication có thể thành công, hành động bị từ chối |
-| Token không thuộc tenant của object | Object-level authorization từ chối |
+| Valid signer, issuer, audience, unexpired, sufficient scope | Proceeds to authorization |
+| Valid signer, wrong audience | Authentication rejected |
+| Invalid signature | Authentication rejected |
+| Expired token | Authentication rejected |
+| Valid token missing required role | Authentication may succeed; action denied |
+| Token outside target object's tenant | Object-level authorization denies |
 
-Test helper kiểu `jwt()` của Spring Security Test thường hữu ích để mô phỏng authentication context, nhưng **không dùng nó làm bằng chứng rằng token verifier production thật sự kiểm tra chữ ký**. Cần test ít nhất một tầng với cấu hình issuer/JWKS và HTTP request đại diện.
+Spring Security Test helpers like `jwt()` are helpful for simulating authentication contexts, but **must never be cited as proof that production verifies token signatures**. Test at least one layer with real issuer/JWKS settings and representative HTTP requests.
 
-### 16.5. Các điều kiện để test không cho kết quả giả
+### 16.5. Conditions to prevent false test results
 
-1. Dữ liệu tenant A/B phải độc lập, ownership mapping được xác nhận.
-2. DB, cache, queue/storage fixtures được reset giữa test cases.
-3. Không mock đối tượng authorization policy nếu claim đang kiểm chứng chính policy đó.
-4. Nếu test qua MockMvc chưa đi qua ingress/gateway, ghi giới hạn và bổ sung environment-level tests.
-5. Asynchronous effects cần đợi trạng thái bằng cơ chế đáng tin, có timeout, tránh `Thread.sleep` tùy ý.
-6. Không dùng token thật hoặc secret production trong test data.
-7. Đối chiếu build/test configuration với runtime release; lưu commit và image digest khi có.
+1. Tenant A and B fixtures must be independent with verified ownership mapping.
+2. DB, cache, queue, and storage fixtures must be reset between test cases.
+3. Never mock the authorization policy itself when the claim tests that policy.
+4. If MockMvc bypasses ingress/gateway layers, record the limitation and add environment-level tests.
+5. Asynchronous effects require deterministic bounded waiting with timeouts, avoiding arbitrary `Thread.sleep`.
+6. Never use real tokens or production secrets in test data.
+7. Reconcile build/test configuration with runtime releases; preserve commit and image digests where available.
 
-## 17. Dùng OpenAPI contract để tổ chức kiểm thử bảo mật
+## 17. Using OpenAPI contracts to structure security tests
 
-OpenAPI giúp mô tả endpoint, schema, auth scheme và response. Nó là **đầu vào để tạo tests**, không chứng minh server thực thi policy đúng.
+OpenAPI describes endpoints, schemas, auth schemes, and responses. It serves as **an input for generating tests**, not proof that the server enforces policies properly.
 
-### 17.1. Đoạn OpenAPI 3.0.x minh họa
+### 17.1. Illustrative OpenAPI 3.0.x snippet
 
 ```yaml
 openapi: 3.0.3
@@ -746,7 +746,7 @@ paths:
   /api/results/{resultId}:
     get:
       operationId: readResult
-      summary: Đọc kết quả theo quyền được cấp
+      summary: Read result within granted permissions
       security:
         - bearerAuth: []
       parameters:
@@ -758,7 +758,7 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Dữ liệu kết quả trong phạm vi cho phép
+          description: Result data within permitted scope
           content:
             application/json:
               schema:
@@ -771,11 +771,11 @@ paths:
                   finalGrade:
                     type: number
         "401":
-          description: Không có thông tin xác thực hợp lệ
+          description: Missing or invalid authentication credentials
         "403":
-          description: Không có quyền thực hiện thao tác
+          description: Insufficient permission for operation
         "404":
-          description: Không tìm thấy tài nguyên trong phạm vi cho phép
+          description: Resource not found within permitted scope
 components:
   securitySchemes:
     bearerAuth:
@@ -784,141 +784,141 @@ components:
       bearerFormat: JWT
 ```
 
-Trong OpenAPI, `bearerFormat: JWT` mang tính gợi ý/ghi chú; **không cấu hình hộ việc xác minh JWT trong backend**. Cần có security implementation, tests và runtime configuration.
+In OpenAPI, `bearerFormat: JWT` is merely descriptive metadata; **it does not configure JWT verification in the backend**. Security implementation, tests, and runtime configuration are required.
 
-### 17.2. Từ contract thành kiểm thử
+### 17.2. Translating contract elements into tests
 
-| Thành phần contract | Test |
+| Contract element | Tests |
 |---|---|
-| `security` | Token thiếu, sai, hết hạn, sai audience, thiếu scope |
-| `resultId: uuid` | ID đúng/sai format, ID tồn tại, ID không tồn tại |
-| `200` schema | Chỉ field được phép, đúng kiểu, không chứa thông tin nội bộ |
-| `403/404` | Cross-user/tenant access, che giấu tồn tại theo policy |
-| API version | Các bản còn hỗ trợ có enforcement tương đương |
-| Response content type | JSON an toàn, không trả HTML stack trace ngoài dự kiến |
-| Error schema | Stable code, correlation ID, không lộ secrets |
+| `security` | Missing, invalid, expired, wrong-audience, under-scoped tokens |
+| `resultId: uuid` | Valid/malformed format, existing ID, non-existent ID |
+| `200` schema | Only permitted fields, proper types, no internal metadata leaked |
+| `403/404` | Cross-user/tenant access, existence hiding per policy |
+| API version | Equivalent enforcement across all supported versions |
+| Response content type | Safe JSON; no unexpected HTML stack traces |
+| Error schema | Stable error code, correlation ID, no secrets leaked |
 
-### 17.3. Vấn đề spec drift
+### 17.3. The spec drift problem
 
-Khi controller thêm endpoint nhưng OpenAPI chưa cập nhật, tool dựa trên spec có thể không quét endpoint mới. Vì thế cần so sánh **OpenAPI → runtime routes → ingress exposure → actual requests**, lưu coverage gap và owner.
+When controllers add endpoints without updating OpenAPI, spec-driven tools miss the new routes. Reconcile **OpenAPI → runtime routes → ingress exposure → actual requests**, tracking coverage gaps and owners.
 
-## 18. Tình huống xuyên suốt: export báo cáo thi đa tenant
+## 18. End-to-end scenario: multi-tenant exam report export
 
-### 18.1. Kiến trúc và yêu cầu nghiệp vụ
+### 18.1. Architecture and business rules
 
-Một nền tảng Java/Spring Boot có:
+A Java/Spring Boot platform comprises:
 
-- `result-service` lưu điểm, hồ sơ kết quả và mapping tenant/class.
-- `identity-provider` cấp token cho learner, teacher và tenant admin.
-- `report-service` nhận yêu cầu tạo báo cáo theo lớp.
-- `report-worker` đọc job từ queue, xuất file lên object storage.
-- `download-api` kiểm tra quyền rồi trả file hoặc link có hạn.
+- `result-service` storing grades, result records, and tenant/class mappings.
+- `identity-provider` issuing tokens for learners, teachers, and tenant admins.
+- `report-service` accepting class report export requests.
+- `report-worker` consuming queue jobs and writing files to object storage.
+- `download-api` checking authorization and returning files or short-lived links.
 
-Quy định giả định: **giảng viên chỉ được export kết quả của lớp được phân công trong tenant của mình**. Người học chỉ xem kết quả của chính mình. Tenant admin có quyền theo chính sách được phê duyệt trong tenant, không vượt sang tenant khác.
+Hypothetical rule: **instructors may export results only for classes assigned to them within their own tenant**. Learners may read only their own results. Tenant admins hold approved tenant-wide rights and must never cross into another tenant.
 
 ### 18.2. Threat scenarios
 
-| Risk ID | Mô tả | Security requirement |
+| Risk ID | Description | Security requirement |
 |---|---|---|
-| R-01 | Teacher A dùng class ID của tenant B để tạo export | REQ-01: Backend kiểm tra class/tenant/object permission trước tạo job |
-| R-02 | Learner gọi endpoint admin tạo export | REQ-02: Function-level authorization theo action |
-| R-03 | Client gửi `tenantId` khác trong body | REQ-03: Không tin tenant/role do client tự khai |
-| R-04 | Worker xử lý message không rõ nguồn | REQ-04: Kiểm tra job validity, origin và tenant scope |
-| R-05 | Token/role bị thu hồi khi job đang chờ | REQ-05: Quy tắc revocation và TTL được thực thi |
-| R-06 | File export bị tải bởi caller không có quyền | REQ-06: File/link access theo quyền và thời hạn |
-| R-07 | Retry tạo hai job hoặc file | REQ-07: Idempotency/state consistency |
-| R-08 | Một user tạo hàng nghìn exports | REQ-08: Quota, rate/concurrency controls |
-| R-09 | Error/log chứa dữ liệu tenant khác | REQ-09: Error contract và log data minimization |
-| R-10 | API v1 không có phân quyền như v2 | REQ-10: Inventory và enforcement nhất quán giữa versions |
+| R-01 | Teacher A uses tenant B's class ID to trigger an export | REQ-01: Backend verifies class/tenant/object permission before creating job |
+| R-02 | Learner calls admin export endpoint | REQ-02: Function-level authorization per action |
+| R-03 | Client submits another `tenantId` in request body | REQ-03: Never trust client-asserted tenant/role |
+| R-04 | Worker processes a message of unknown origin | REQ-04: Validate job authenticity, origin, and tenant scope |
+| R-05 | Token/role revoked while job sits in queue | REQ-05: Enforce revocation and TTL rules |
+| R-06 | Export file downloaded by unauthorized caller | REQ-06: Enforce permissions and expiry on files/links |
+| R-07 | Retry creates duplicate jobs or files | REQ-07: Enforce idempotency and state consistency |
+| R-08 | One user triggers thousands of exports | REQ-08: Enforce quotas, rate, and concurrency limits |
+| R-09 | Errors/logs expose cross-tenant data | REQ-09: Enforce error contract and log data minimization |
+| R-10 | Legacy v1 API lacks v2 authorization checks | REQ-10: Maintain complete inventory and consistent version enforcement |
 
-### 18.3. Test suite dựa trên rủi ro
+### 18.3. Risk-driven test suite
 
-| Test ID | Actor / tình huống | Kỳ vọng | Evidence |
+| Test ID | Actor / scenario | Expected | Evidence |
 |---|---|---|---|
-| T-01 | Teacher A export class A được phân công | `202 Accepted`, job thuộc teacher/tenant A | HTTP, DB job state, audit |
-| T-02 | Teacher A export class B, tenant B | Deny, không tạo job/file | HTTP, DB/queue/storage checks |
-| T-03 | Learner A gọi export admin endpoint | Deny, không tạo job | HTTP, function policy test |
-| T-04 | Teacher A gửi `tenantId: tenant-B` trong body | Server không chuyển scope theo input | Job/assertion không vượt tenant |
-| T-05 | Token hết hạn/sai issuer/audience | Authentication deny | HTTP, auth filter logs đã lọc |
-| T-06 | Worker nhận message giả | Không xử lý job ngoài nguồn tin cậy | Worker outcome, queue/ACL review |
-| T-07 | Quyền Teacher A bị thu hồi sau tạo job | Job và tải file tuân theo revocation policy | Lifecycle test, DB/job/file status |
-| T-08 | Retry sau timeout | Không tạo hiệu ứng nghiệp vụ trùng | Idempotency records, job count |
-| T-09 | Gửi vượt quota giới hạn thấp trong test | Bị giới hạn đúng, không tăng tải không kiểm soát | HTTP, metrics, queue depth |
-| T-10 | Link file hết hạn hoặc của tenant B | Không thể tải dữ liệu trái quyền | Download result, object access logs |
-| T-11 | Downstream storage lỗi | Job không giả `COMPLETED`; không để file lộ | Worker state, cleanup/reconciliation |
-| T-12 | Gọi đường export cũ `/api/v1` | Quyền và trạng thái tương đương policy | Old route tests, gateway inventory |
+| T-01 | Teacher A exports assigned class A | `202 Accepted`, job scoped to teacher/tenant A | HTTP, DB job state, audit |
+| T-02 | Teacher A exports class B, tenant B | Denied; no job/file created | HTTP, DB/queue/storage checks |
+| T-03 | Learner A calls admin export endpoint | Denied; no job created | HTTP, function policy test |
+| T-04 | Teacher A sends `tenantId: tenant-B` in body | Server does not switch scope from input | Job/assertions stay within tenant |
+| T-05 | Expired/wrong-issuer/wrong-audience token | Authentication denied | HTTP, sanitized auth filter logs |
+| T-06 | Worker receives forged message | Rejects jobs from untrusted sources | Worker outcome, queue/ACL review |
+| T-07 | Teacher A privileges revoked after job creation | Job and download honor revocation policy | Lifecycle test, DB/job/file status |
+| T-08 | Retry after timeout | No duplicate business effects | Idempotency records, job count |
+| T-09 | Exceeding low test-configured quota | Properly throttled without unbounded load | HTTP, metrics, queue depth |
+| T-10 | Expired download link or tenant B link | Unauthorized download blocked | Download outcome, object access logs |
+| T-11 | Downstream storage failure | Job does not falsely mark `COMPLETED`; no leaked files | Worker state, cleanup/reconciliation |
+| T-12 | Calling legacy `/api/v1` export route | Permissions and state match current policy | Legacy route tests, gateway inventory |
 
-### 18.4. Luồng kiểm thử end-to-end
+### 18.4. End-to-end testing workflow
 
 ```mermaid
 flowchart TD
-    A["Tạo fixtures: user/role/tenant/class/result"] --> B["Sinh token hợp lệ và token lỗi"]
-    B --> C["Gửi positive và negative API requests"]
-    C --> D["Đối chiếu status và response schema"]
-    D --> E["Quan sát DB, queue, storage, audit"]
-    E --> F{"Security invariant giữ đúng?"}
-    F -->|Có| G["PASS với scope và evidence"]
-    F -->|Không| H["Finding: expected/actual/impact"]
+    A["Create fixtures: user/role/tenant/class/result"] --> B["Issue valid and invalid tokens"]
+    B --> C["Send positive and negative API requests"]
+    C --> D["Verify HTTP status and response schema"]
+    D --> E["Inspect DB, queue, storage, audit"]
+    E --> F{"Security invariant preserved?"}
+    F -->|Yes| G["PASS with scope and evidence"]
+    F -->|No| H["Finding: expected/actual/impact"]
     H --> I["Remediation + regression test"]
     I --> J["Rebuild, redeploy, retest"]
     J --> E
-    G --> K["Liên kết build/digest + release decision"]
+    G --> K["Link build/digest + release decision"]
 ```
 
-### 18.5. Một phát hiện cụ thể
+### 18.5. A concrete finding example
 
-Giả sử T-02 trả `403` nhưng consumer của queue vẫn nhận một job xuất lớp B do controller publish message **trước khi** kiểm tra quyền. Đây là một vulnerability dù API trả mã từ chối “đúng”.
+Suppose T-02 returns `403`, yet the queue consumer still receives an export job for class B because the controller published the message **before** checking authorization. This is a vulnerability even though the API returned the "right" denial code.
 
-Phương án xử lý cần xét:
+Remediation steps to evaluate:
 
-1. Đưa authorization check tới trước side effect, với object/tenant từ nguồn server tin cậy.
-2. Bảo vệ ở worker/consumer để không chấp nhận job trái quyền hoặc giả mạo.
-3. Xác định transaction/outbox và idempotency cho publish.
-4. Kiểm soát file generation/storage và cleanup nếu đã xảy ra partial failure.
-5. Thêm regression test kiểm tra cả HTTP, queue, file và audit.
-6. Đánh giá liệu đã có dữ liệu bị xuất sai trên môi trường thật để kích hoạt incident response theo policy.
+1. Move authorization checks before all side effects, resolving object/tenant from trusted server sources.
+2. Harden the worker/consumer to reject unauthorized or forged jobs.
+3. Implement transactional outbox and idempotency for job publishing.
+4. Enforce storage generation/access controls and clean up partial failures.
+5. Add regression tests asserting HTTP, queue, file, and audit outcomes.
+6. Assess whether unauthorized exports occurred in live environments to trigger incident response per policy.
 
-### 18.6. Ngôn ngữ kết luận đúng
+### 18.6. Accurate conclusion phrasing
 
-**Không phù hợp:** “API security tests pass nên toàn bộ nền tảng an toàn”.
+**Inappropriate:** "API security tests passed, so the entire platform is secure."
 
-**Phù hợp hơn:** “Ở release R và staging S, 12 test cases được định nghĩa cho luồng export đa tenant đã chạy với các test identities/fixtures X; authorization và side-effect assertions đạt. Chưa kiểm thử luồng đối tác Y hoặc cấu hình object storage production; hai phần đó cần evidence bổ sung trước khi kết luận phạm vi rộng hơn.”
+**Better:** "On release R in staging S, 12 defined test cases for the multi-tenant export flow ran with test identities/fixtures X; authorization and side-effect assertions passed. Partner flow Y and production object storage configuration were not tested; both require additional evidence before making broader claims."
 
-Kết luận có ích vì chỉ rõ **đã kiểm gì, trên bản nào, với dữ liệu nào, những điều chưa kiểm và hành động tiếp theo**.
+This conclusion is useful because it specifies **what was tested, on which build, with what data, what remains untested, and next steps**.
 
-## 19. Assurance claims, test criteria và evidence
+## 19. Assurance claims, test criteria, and evidence
 
-### 19.1. Từ risk đến test evidence
+### 19.1. From risk to test evidence
 
 | Assurance claim | Acceptance criteria | Evidence |
 |---|---|---|
-| **CLM-API-01: Token được xác minh đúng** | Token hết hạn, sai signature/issuer/audience bị từ chối | Real-filter integration tests, JWT config |
-| **CLM-API-02: Đúng object-level authorization** | Không đọc/sửa/xuất object ngoài quyền ở mọi đường trong scope | Role × object matrix, negative tests, DB/queue assertions |
-| **CLM-API-03: Function-level permission đúng** | Caller không đủ role/scope không gọi được admin action | Endpoint/function access tests |
-| **CLM-API-04: Property-level permission đúng** | Field nội bộ không bị lộ, field client không được sửa không thay đổi | Response schema tests, mass-assignment negatives |
-| **CLM-API-05: Input handling an toàn** | Input sai/không đáng tin không bypass constraints hay gây lộ dữ liệu | Schema/boundary tests, error contract, parser tests |
-| **CLM-API-06: Không SSRF ngoài policy** | URL đích bị cấm không tạo outbound connection | Controlled test servers, egress logs |
-| **CLM-API-07: Resource controls có hiệu lực** | Quota/rate/concurrency theo chính sách test | Rate-limit tests, metrics, queue assertions |
-| **CLM-API-08: Business invariants được giữ** | Retry/race/role revocation không gây tác động trái quy tắc | Stateful/concurrency tests, state diffs |
-| **CLM-API-09: Data protection đúng** | Không lộ field/token/PII ngoài policy trong response/log/cache | Response/log samples đã giảm nhạy cảm, access review |
-| **CLM-API-10: Lỗi không làm suy yếu quyền** | Dependency timeout không cho phép thao tác trái quyền | Fault-injection tests, audit events |
-| **CLM-API-11: Kiểm thử gắn đúng release** | Results thuộc đúng build, config và môi trường | Commit/build/image digest, test run metadata |
-| **CLM-API-12: Các findings được xác minh xử lý** | Có fix, retest và không còn side effect bị phát hiện trong scope | Finding record, PR, deployment, retest logs |
+| **CLM-API-01: Tokens verified properly** | Expired, bad-signature, wrong-issuer/audience tokens rejected | Real-filter integration tests, JWT config |
+| **CLM-API-02: Object-level authorization enforced** | No unauthorized object read/write/export across in-scope paths | Role × object matrix, negative tests, DB/queue assertions |
+| **CLM-API-03: Function-level permissions enforced** | Callers lacking role/scope cannot invoke admin actions | Endpoint/function access tests |
+| **CLM-API-04: Property-level permissions enforced** | Internal fields hidden; non-writable fields protected | Response schema tests, mass-assignment negatives |
+| **CLM-API-05: Input handling is safe** | Malformed/untrusted input cannot bypass constraints or leak data | Schema/boundary tests, error contract, parser tests |
+| **CLM-API-06: No out-of-policy SSRF** | Prohibited target URLs trigger zero outbound connections | Controlled test servers, egress logs |
+| **CLM-API-07: Resource controls effective** | Quotas, rate, and concurrency limits enforce test policy | Rate-limit tests, metrics, queue assertions |
+| **CLM-API-08: Business invariants preserved** | Retries, races, and revocations cause no invalid effects | Stateful/concurrency tests, state diffs |
+| **CLM-API-09: Data protection upheld** | No out-of-policy fields, tokens, or PII in responses/logs/caches | Sanitized response/log samples, access review |
+| **CLM-API-10: Failures do not weaken permissions** | Dependency timeouts never permit unauthorized operations | Fault-injection tests, audit events |
+| **CLM-API-11: Tests bound to target release** | Results map to exact build, config, and environment | Commit/build/image digest, test run metadata |
+| **CLM-API-12: Findings verified resolved** | Fixes retested with zero residual side effects in scope | Finding record, PR, deployment, retest logs |
 
-### 19.2. Test evidence có chất lượng nên lưu gì?
+### 19.2. What quality test evidence should preserve
 
-- Test ID, risk ID, requirement/control ID và **claim**.
-- Owner, reviewer, thời điểm test, môi trường, endpoint, method, API version.
-- Commit, build number, artifact/image digest, cấu hình security và test tool version.
-- Identity fixture và quan hệ role/tenant/object, **không lưu raw token**.
-- Request summary và response metadata đã lọc secrets.
-- Expected/actual assertions, gồm DB/queue/storage/audit nếu liên quan.
-- Pass/fail, reproduction steps trong scope được phép, limitations và logs/traces cần thiết.
-- Finding ID, priority, root cause, remediation version, retest và quyết định release.
+- Test ID, risk ID, requirement/control ID, and **claim**.
+- Owner, reviewer, test timestamp, environment, endpoint, method, API version.
+- Commit, build number, artifact/image digest, security config, and tool version.
+- Identity fixtures and role/tenant/object relationships, **without raw tokens**.
+- Redacted request summaries and response metadata.
+- Expected/actual assertions including DB/queue/storage/audit state where relevant.
+- Pass/fail status, authorized reproduction steps, limitations, and needed logs/traces.
+- Finding ID, priority, root cause, remediation version, retest result, and release decision.
 
-Một kết quả `PASS` trong dashboard không đủ nếu không biết test đã chạy trên build nào, dùng role nào hoặc có thực sự kiểm tra dữ liệu trái quyền hay không.
+A `PASS` badge in a dashboard is insufficient without knowing which build, role, and unauthorized fixtures were tested.
 
-### 19.3. Hồ sơ test kết quả minh họa
+### 19.3. Illustrative test result record
 
 ```yaml
 test_run_id: "API-SEC-DEMO-2026-11"
@@ -956,116 +956,116 @@ evidence:
   - "artifact://<redacted-request-response>"
   - "artifact://<isolated-state-assertions>"
 limitations:
-  - "Chưa kiểm chứng storage policy của production"
+  - "Production object storage policy not yet verified"
 reviewer: "authorized-security-reviewer"
 ```
 
-Đây là dữ liệu **giả định** để minh họa hồ sơ evidence; mọi giá trị cần thay bằng thông tin của test run thật. Không nên lưu credential hoặc dữ liệu học viên thật trong report.
+This record uses **synthetic values** for illustration; replace all fields with actual run metadata in practice. Never store real credentials or learner data in reports.
 
-### 19.4. Chất lượng và độ tin cậy của bằng chứng
+### 19.4. Evidence quality and trustworthiness
 
-| Tiêu chí | Câu hỏi tự kiểm |
+| Criterion | Self-check question |
 |---|---|
-| **Relevance** | Bằng chứng có trực tiếp kiểm tra claim và security property? |
-| **Completeness** | Đã bao phủ roles, tenant, object classes và đường dữ liệu quan trọng trong scope? |
-| **Freshness** | Kết quả còn đúng với code/config/release hiện tại? |
-| **Correctness** | Expected result có dựa trên policy đúng, không phải suy đoán từ code? |
-| **Provenance** | Biết ai/công cụ nào tạo evidence, khi nào, trên artifact nào? |
-| **Repeatability** | Có thể tái thực hiện với fixtures và thiết lập đã ghi? |
-| **Independence** | Có phản biện/kiểm tra độc lập phù hợp với mức risk? |
-| **Integrity** | Logs, reports và kết quả test có lịch sử, giới hạn chỉnh sửa và retention? |
-| **Scope honesty** | Có ghi rõ những luồng/role/protocol chưa được thử? |
+| **Relevance** | Does the evidence directly verify the claim and security property? |
+| **Completeness** | Are in-scope roles, tenants, object classes, and data paths covered? |
+| **Freshness** | Do results still apply to current code, config, and release? |
+| **Correctness** | Are expected results derived from approved policy rather than guessed from code? |
+| **Provenance** | Is it clear who/which tool generated the evidence, when, and on which artifact? |
+| **Repeatability** | Can results be reproduced using documented fixtures and setup? |
+| **Independence** | Is there independent review proportional to risk? |
+| **Integrity** | Do logs, reports, and test results preserve history, edit restrictions, and retention? |
+| **Scope honesty** | Are untested flows, roles, and protocols explicitly disclosed? |
 
-## 20. Phân loại findings và ưu tiên remediation
+## 20. Triaging findings and prioritizing remediation
 
-Một failed test chưa luôn là vulnerability: có thể fixture sai, policy chưa rõ, môi trường lỗi hoặc test framework không đi qua control thực. Nhưng cũng không nên dùng nhãn “test flaky” để xóa một dấu hiệu truy cập sai quyền chưa được điều tra.
+A failed test is not always a vulnerability: fixtures might be wrong, policies unclear, the environment broken, or the test harness bypassing real controls. Equally, never dismiss an unauthorized-access signal as "flaky test" without investigation.
 
-### 20.1. Triage từng phát hiện
+### 20.1. Step-by-step triage
 
-1. **Reproduce:** có tái hiện được trong scope và dữ liệu test ổn định?
-2. **Policy check:** expected behavior có đúng security requirement?
-3. **Root-cause scope:** lỗi ở gateway, filter, controller, service, DB, worker hay storage?
-4. **Affected assets:** dữ liệu/tenant/role, entry point và versions nào?
-5. **Exploitability:** actor cần quyền nào, preconditions và controls nào áp dụng?
-6. **Impact:** bí mật, toàn vẹn, sẵn sàng, riêng tư và blast radius.
-7. **Threat signals:** có tình huống khai thác thực tế, detection hoặc sự cố liên quan?
-8. **Decision:** fix, mitigate, investigate hoặc exception đúng thẩm quyền.
-9. **Retest:** kiểm tra patch trên build và environment mục tiêu, gồm side effects.
+1. **Reproduce:** is it reproducible within stable test scope and fixtures?
+2. **Policy check:** does expected behavior match the security requirement?
+3. **Root-cause scope:** does the flaw lie in gateway, filter, controller, service, DB, worker, or storage?
+4. **Affected assets:** which data/tenants/roles, entry points, and versions are impacted?
+5. **Exploitability:** what privileges, preconditions, and controls apply?
+6. **Impact:** confidentiality, integrity, availability, privacy, and blast radius.
+7. **Threat signals:** are there real-world exploitation scenarios, detections, or related incidents?
+8. **Decision:** fix, mitigate, investigate, or grant authorized exception.
+9. **Retest:** verify patch on target build and environment, including side effects.
 
-### 20.2. Trạng thái đề xuất
+### 20.2. Recommended finding states
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **CANDIDATE** | Scanner/test báo dấu hiệu, đang xác minh |
-| **CONFIRMED** | Có bằng chứng vi phạm security requirement |
-| **NEEDS_INVESTIGATION** | Thiếu thông tin để kết luận, có owner/thời hạn |
-| **FIX_IN_PROGRESS** | Có hành động sửa, chưa kiểm chứng hoàn thành |
-| **MITIGATED** | Giảm đường khai thác/tác động, chưa nhất thiết loại bỏ nguyên nhân |
-| **RISK_ACCEPTED** | Residual risk được chấp nhận có điều kiện bởi đúng thẩm quyền |
-| **FIXED_NOT_VERIFIED** | Sửa code/config nhưng chưa test trên artifact/môi trường cần thiết |
-| **FIXED_VERIFIED** | Test/đánh giá lại đã chứng minh tiêu chí đạt trong scope |
-| **NOT_REPRODUCIBLE_WITH_LIMITATIONS** | Chưa tái hiện theo phương pháp thử; không tự đồng nghĩa safe |
+| **CANDIDATE** | Scanner/test flagged a signal; verification pending |
+| **CONFIRMED** | Evidence proves violation of a security requirement |
+| **NEEDS_INVESTIGATION** | Insufficient info to conclude; assigned owner and due date |
+| **FIX_IN_PROGRESS** | Remediation underway, not yet verified complete |
+| **MITIGATED** | Exploit path/impact reduced, root cause not necessarily removed |
+| **RISK_ACCEPTED** | Residual risk conditionally accepted by proper authority |
+| **FIXED_NOT_VERIFIED** | Code/config updated, not yet tested on target artifact/environment |
+| **FIXED_VERIFIED** | Retest/review proves criteria met within scope |
+| **NOT_REPRODUCIBLE_WITH_LIMITATIONS** | Not reproduced under tested method; does not mean safe |
 
-Không nhất thiết dùng đúng tên trạng thái; cần giữ rõ ranh giới giữa **candidate, confirmed, fixed và verified**.
+Exact state names may vary, provided clear boundaries remain between **candidate, confirmed, fixed, and verified**.
 
-### 20.3. Tình huống có tính khẩn cấp
+### 20.3. Urgent situations
 
-Nếu test xác nhận người dùng tenant A có thể đọc điểm thi tenant B trên production, đây không chỉ là một test failure. Cần đánh giá khả năng đang xảy ra lộ dữ liệu, bảo toàn evidence phù hợp, containment và **incident response theo quy trình tổ chức**, song song với remediation và kiểm tra các đường tương tự.
+If testing reveals a tenant A user can read tenant B exam grades in production, this is more than a test failure. Assess ongoing data exposure, preserve evidence safely, contain the issue, and trigger **incident response per organizational policy** alongside remediation and checks across similar paths.
 
-Severity cần dựa trên **khả năng khai thác, phạm vi dữ liệu, tác động, exposure, controls, threat evidence và risk appetite**, không chỉ trên loại HTTP status hoặc nhãn scanner.
+Base severity on **exploitability, data scope, impact, exposure, controls, threat intel, and risk appetite**, not merely HTTP status codes or scanner labels.
 
-### 20.4. Một finding mẫu
+### 20.4. Sample finding record
 
 ```yaml
 finding_id: "API-F-DEMO-01"
-title: "Export job được tạo trước khi hoàn thành kiểm tra quyền"
+title: "Export job created before completing authorization check"
 service: "report-service"
 environment: "staging-isolated"
 affected_operation: "POST /api/reports/export"
 related_test: "T-02"
 security_requirement: "REQ-01"
 risk:
-  scenario: "Teacher tenant A tạo export cho class tenant B"
-  impact: "Có thể lộ điểm thi và dữ liệu người học"
-  initial_priority: "HIGH (minh họa, cần đánh giá theo policy)"
+  scenario: "Tenant A teacher triggers export for tenant B class"
+  impact: "Potential disclosure of exam grades and learner data"
+  initial_priority: "HIGH (illustrative, evaluate per policy)"
 evidence:
   response: "403 Forbidden"
-  unexpected_side_effect: "Queue nhận export job cho class tenant B"
-  reproduction: "Test fixture với teacher-A, class-B"
+  unexpected_side_effect: "Queue received export job for tenant B class"
+  reproduction: "Test fixture with teacher-A, class-B"
 status: "CONFIRMED"
 owner: "report-service engineering lead"
 remediation:
-  - "Chặn trước mọi side effect"
-  - "Thực thi object-level authorization ở service/worker"
-  - "Đối soát job/file được tạo sai"
+  - "Block before any side effect occurs"
+  - "Enforce object-level authorization in service and worker"
+  - "Reconcile wrongly created jobs and files"
 verification:
-  - "Negative API test và queue/storage assertions"
-  - "Runtime config/release verification"
+  - "Negative API test and queue/storage assertions"
+  - "Runtime config and release verification"
 approval:
   risk_owner: "<authorized-risk-owner>"
   release_decision: "PENDING"
 ```
 
-Mẫu này chỉ dùng cho học tập và không khẳng định lỗi có thật trong hệ thống nào.
+This sample is for learning purposes only and does not assert a real bug in any system.
 
-## 21. Tích hợp API security testing vào CI/CD
+## 21. Integrating API security testing into CI/CD
 
-### 21.1. Lớp kiểm thử theo giai đoạn
+### 21.1. Layered testing by stage
 
-| Giai đoạn | Nội dung ưu tiên | Điều kiện kết luận |
+| Stage | Priority checks | Conclusion criteria |
 |---|---|---|
-| **PR/commit** | Unit/security policy tests, changed-endpoint integration tests, basic schema validation | Nhanh, cô lập, feedback về code thay đổi |
-| **Build/release candidate** | Integration tests với JWT/auth thật, multi-tenant matrix, DAST có kiểm soát | Bằng chứng trên build candidate và test environment |
-| **Staging trước phát hành** | E2E với gateway, DB, queue, storage, webhook mocks, negative tests | Rà soát trust boundaries và side effects |
-| **Production deployment verification** | Smoke tests ít tác động, identity/config checks, monitoring | Không làm tổn hại dữ liệu thật, có scope/permission |
-| **Continuous monitoring** | Runtime changes, deprecated endpoints, auth denies, advisory/finding updates | Tái review khi assumptions thay đổi |
+| **PR/commit** | Unit/security policy tests, changed-endpoint integration tests, basic schema validation | Fast, isolated feedback on code changes |
+| **Build/release candidate** | Integration tests with real JWT/auth, multi-tenant matrix, controlled DAST | Evidence tied to build candidate and test environment |
+| **Pre-release staging** | E2E with gateway, DB, queue, storage, webhook mocks, negative tests | Verifies trust boundaries and side effects |
+| **Production deployment verification** | Low-impact smoke tests, identity/config checks, monitoring | Non-destructive to real data; authorized scope |
+| **Continuous monitoring** | Runtime drift, deprecated endpoints, auth denials, advisory/finding updates | Re-review when assumptions change |
 
-Không cần chạy full fuzzing hoặc load tests mỗi commit. Nhưng các tests bảo vệ **security invariants có tác động cao** (tenant isolation, admin permission, token rejection) nên có đường tự động ổn định và được ưu tiên.
+Full fuzzing or load tests are unnecessary on every commit. However, tests guarding **high-impact security invariants** (tenant isolation, admin permissions, token rejection) need reliable automated pipelines with high priority.
 
-### 21.2. Pipeline minh họa
+### 21.2. Illustrative pipeline
 
 ```yaml
-# Pseudocode CI, không phải cấu hình của một CI provider cụ thể.
+# CI pseudocode, not configuration for a specific CI provider.
 pipeline: api-security-verification
 source:
   commit: "<reviewed-commit>"
@@ -1095,250 +1095,250 @@ evidence:
   - "findings-and-decisions"
 ```
 
-Các trạng thái trong pipeline là ví dụ policy, không phải quy ước bắt buộc. Với thay đổi rủi ro cao, việc thiếu coverage cũng có thể là lý do tạm dừng release; cần xác định tiêu chí trước thay vì áp dụng tùy hứng.
+Pipeline states are policy examples, not rigid rules. For high-risk changes, insufficient coverage itself may justify halting release; define criteria upfront rather than ad hoc.
 
-### 21.3. Đừng để “skip” bị hiểu là “pass”
+### 21.3. Never treat "skipped" as "passed"
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `PASS`: test chạy và mọi assertions đạt.
-- `FAIL`: test chạy nhưng phát hiện hành vi không đáp ứng.
-- `ERROR`: môi trường/harness lỗi, không đủ bằng chứng.
-- `SKIPPED`: test không chạy do điều kiện xác định.
-- `NOT_APPLICABLE`: không áp dụng theo phạm vi có rationale.
-- `UNKNOWN`: chưa được đánh giá.
+- `PASS`: test ran and all assertions succeeded.
+- `FAIL`: test ran and detected non-compliant behavior.
+- `ERROR`: environment/harness failure; insufficient evidence.
+- `SKIPPED`: test did not run due to defined conditions.
+- `NOT_APPLICABLE`: out of scope with documented rationale.
+- `UNKNOWN`: not yet evaluated.
 
-Một pipeline có 100% test pass trong khi các negative authorization tests đều bị skip **không chứng minh** các yêu cầu đó đã được kiểm thử.
+A pipeline showing 100% pass rate while negative authorization tests were all skipped **does not prove** those requirements were verified.
 
-### 21.4. Các nguồn làm kết quả CI sai
+### 21.4. Sources of false CI results
 
-- Test chỉ dùng một tenant hoặc một role.
-- JWT decoder bị mock trong bài test được quảng bá là xác minh token signature.
-- DB fixtures vô tình có owner chung hoặc không reset.
-- API request đi trực tiếp vào service, bỏ qua gateway/ingress được kỳ vọng kiểm tra.
-- Side effects chưa được await/đối soát khi job bất đồng bộ.
-- Test tác động tới build cũ vì image tag không trỏ candidate mới.
-- Scanner active chạy trên môi trường không thuộc quyền thử, gây ồn hoặc gián đoạn.
-- Tool bỏ qua endpoint vì OpenAPI stale hoặc auth flow chưa được cấu hình.
+- Tests run with only a single tenant or single role.
+- Mocked JWT decoder claimed as proof of token signature validation.
+- DB fixtures inadvertently sharing an owner or lacking resets.
+- Requests hitting the service directly, bypassing the gateway/ingress under test.
+- Async side effects unchecked due to missing bounded waits/reconciliation.
+- Tests hitting an old build because mutable image tags missed the candidate.
+- Active scanners hitting unauthorized environments, causing noise or outages.
+- Tools skipping endpoints due to stale OpenAPI specs or broken auth setup.
 
-## 22. Quản lý test data và bảo vệ bằng chứng
+## 22. Managing test data and protecting evidence
 
-### 22.1. Test fixtures cho multi-tenant
+### 22.1. Multi-tenant test fixtures
 
-Một bộ fixture tối thiểu nên có:
+A minimum fixture set should include:
 
-- Tenant A và tenant B độc lập, kèm object IDs cố định trong test run.
-- Learner A1/A2, Teacher A, Tenant Admin A, Learner B, Teacher B và Admin B.
-- Kết quả thuộc từng learner, lớp được/không được phân công.
-- Một job export pending, một job completed và một job expired.
-- Quyền trước/sau revocation, token hợp lệ và token sai.
-- File có ACL/TTL đúng, file expired và file thuộc tenant khác.
-- Một webhook event hợp lệ và event replay.
+- Independent Tenant A and Tenant B with deterministic object IDs per test run.
+- Learner A1/A2, Teacher A, Tenant Admin A, Learner B, Teacher B, and Admin B.
+- Results belonging to individual learners; assigned and unassigned classes.
+- Export jobs in pending, completed, and expired states.
+- Pre- and post-revocation privileges; valid and invalid tokens.
+- Files with valid ACL/TTL, expired files, and foreign-tenant files.
+- Valid and replayed webhook events.
 
-Dữ liệu cần reset được và không chứa thông tin cá nhân thật. Những fixtures này giúp kết quả **tái lập và dễ diễn giải** hơn một scanner chạy với một tài khoản có quyền quá rộng.
+Data must be resettable and free of real personal info. Such fixtures produce **reproducible, explainable** results far superior to a scanner using one overly privileged account.
 
-### 22.2. Lưu trữ evidence an toàn
+### 22.2. Securing stored evidence
 
-- Mask credential, refresh tokens, cookies, API keys và secrets.
-- Dùng test ID/identity references thay cho thông tin thật khi có thể.
-- Không đưa response chứa PII vào logs public hoặc artifacts tải xuống tùy ý.
-- Giới hạn quyền truy cập test reports và lưu theo retention của tổ chức.
-- Lưu audit trail cho thay đổi finding và quyết định exception.
-- Đảm bảo người kiểm toán có thể truy xuất đúng build, policy và evidence theo quyền.
+- Mask credentials, refresh tokens, cookies, API keys, and secrets.
+- Use synthetic IDs/identity references instead of real identifiers wherever possible.
+- Never store responses containing PII in public logs or unrestricted downloads.
+- Restrict access to test reports and apply organizational retention rules.
+- Maintain audit trails for finding state updates and exception approvals.
+- Ensure authorized auditors can trace exact builds, policies, and evidence.
 
-### 22.3. Replay và re-test
+### 22.3. Replay and re-testing
 
-Khi lưu request reproduction, đừng lưu raw token dài hạn. Tốt hơn là mô tả **cách tạo test identity và dữ liệu fixture**, rồi dùng pipeline phát token test mới. Với lỗi đã sửa, ghi cả expected/actual trước và sau, không ghi đè kết quả FAIL lịch sử bằng bản PASS.
+When saving reproduction requests, avoid storing long-lived raw tokens. Document **how to provision test identities and fixtures**, and let the pipeline mint fresh test tokens. For fixed bugs, preserve both pre-fix FAIL and post-fix PASS records instead of overwriting historical failures.
 
-## 23. Coverage, giới hạn và cách giải thích kết luận
+## 23. Coverage, limitations, and interpreting conclusions
 
-**Coverage của API security testing không chỉ là tỷ lệ endpoint được gọi.** Một endpoint có thể có mười hành động/role/object contexts và nhiều failure modes; test 1 lần với admin token không đủ.
+**API security test coverage is more than the percentage of endpoints called.** A single endpoint can span ten action/role/object contexts and multiple failure modes; hitting it once with an admin token is not enough.
 
-### 23.1. Nhiều chiều coverage
+### 23.1. Multiple dimensions of coverage
 
-| Chiều | Ví dụ câu hỏi |
+| Dimension | Example question |
 |---|---|
-| Endpoint/operation | Có bao nhiêu route/method trong inventory được kiểm tra? |
-| Roles/identities | Anonymous, learner, teacher, admin và workload có test? |
-| Tenant/object ownership | Same user, same tenant khác user, cross tenant, unassigned class? |
-| Property-level | Các field nhạy cảm và writable fields đã được xác nhận? |
-| Input classes | Valid/invalid/boundary/malformed/nested/large? |
+| Endpoint/operation | How many routes/methods in the inventory were exercised? |
+| Roles/identities | Were anonymous, learner, teacher, admin, and workload identities tested? |
+| Tenant/object ownership | Same user, different user same tenant, cross-tenant, unassigned class? |
+| Property-level | Were sensitive and writable fields verified? |
+| Input classes | Valid, invalid, boundary, malformed, deeply nested, oversized? |
 | Business state | Draft, submitted, locked, revoked, expired, cancelled? |
-| Error/failure | Timeout, retry, dependency outage, unexpected exception? |
-| Protocol | REST, GraphQL, gRPC, WebSocket/subscription? |
-| Environment | Gateway, staging, production config, worker và storage? |
-| Version | API v1/v2, active/deprecated endpoints, release candidate? |
+| Error/failure | Timeouts, retries, dependency outages, unexpected exceptions? |
+| Protocol | REST, GraphQL, gRPC, WebSocket/subscriptions? |
+| Environment | Gateway, staging, production config, worker, and storage? |
+| Version | API v1/v2, active/deprecated endpoints, release candidates? |
 | Side effects | Database, queue, audit, cache, file storage, external calls? |
 | Security control | Authentication, authorization, resource quotas, logging, input validation? |
 
-### 23.2. Không tạo kết luận quá rộng
+### 23.2. Avoiding overbroad conclusions
 
-Một bài test pass trên staging với một tenant chỉ chứng minh hành vi trong cấu hình và dữ liệu đã thử. Không được suy ra:
+Passing tests on staging with one tenant proves behavior only for the tested configuration and data. Never extrapolate that:
 
-- Không tồn tại lỗ hổng khác trong API.
-- Production có cấu hình giống hệt staging.
-- Mọi client (GraphQL, mobile, gRPC) đã được kiểm tra.
-- Không có dữ liệu lộ qua log hoặc downstream ngoài scope.
-- Mọi lỗ hổng đã biết đã được vá hoặc mọi dependency an toàn.
+- No other API vulnerabilities exist.
+- Production matches staging identically.
+- All clients (GraphQL, mobile, gRPC) were tested.
+- No data leaks through out-of-scope logs or downstream services.
+- All known vulnerabilities are patched or dependencies secure.
 
-Kết luận tốt ghi **phạm vi, phiên bản, coverage, giới hạn, thời điểm và assumptions**, cùng những hạng mục cần tiếp tục kiểm tra.
+Strong conclusions record **scope, version, coverage, limitations, timestamp, and assumptions**, alongside items needing further verification.
 
-## 24. Metrics cải tiến chương trình
+## 24. Program improvement metrics
 
-| Chỉ số | Mục tiêu quản trị | Giới hạn diễn giải |
+| Metric | Governance objective | Interpretation caveat |
 |---|---|---|
-| **Critical invariant coverage** | Tỷ lệ yêu cầu bảo mật trọng yếu có test và evidence | Có test không có nghĩa test đúng |
-| **Role × tenant × object coverage** | Phát hiện ma trận còn thiếu các tổ hợp quyền | Tổ hợp nhiều cần ưu tiên theo risk |
-| **Endpoint/version inventory coverage** | Nhận diện API chưa được scan/test | Inventory có thể chưa đầy đủ |
-| **Confirmed findings by category** | Theo dõi BOLA/BFLA/BOPLA và lỗi khác | Số finding ít có thể do test kém |
-| **Mean time to triage** | Thời gian từ candidate đến kết luận có owner | Triage quá nhanh có thể thiếu bằng chứng |
-| **Time to verified remediation** | Thời gian từ finding đến fix/retest trên release | Merge PR chưa đủ để đóng |
-| **Security regression pass rate** | Đo tình trạng controls sau thay đổi | Skip/error phải tách riêng |
-| **False positive/unknown backlog** | Điều chỉnh harness và nâng độ tin cậy | Không hạ nhãn để làm đẹp dashboard |
-| **Async side-effect assertion coverage** | Kiểm tra API có phát hiện sai trạng thái/job/file | Không chỉ đếm status HTTP |
-| **Evidence traceability** | Có thể truy từ release đến test/risk/control? | Link tồn tại chưa chắc dữ liệu đúng |
-| **Deprecated API exposure** | Nhận diện routes cũ còn public | Đếm API không thay việc kiểm tra quyền |
-| **Re-test trigger compliance** | Những thay đổi policy/tenant/data flow được test lại | Cần change inventory đủ |
+| **Critical invariant coverage** | Share of key security requirements backed by tests and evidence | Having a test does not ensure the test is right |
+| **Role × tenant × object coverage** | Identifies missing authorization matrix combinations | High combination counts require risk-based prioritization |
+| **Endpoint/version inventory coverage** | Exposes unscanned/untested APIs | Inventory itself may be incomplete |
+| **Confirmed findings by category** | Tracks BOLA/BFLA/BOPLA and other flaw trends | Low finding counts may indicate weak testing |
+| **Mean time to triage** | Speed from candidate signal to owned disposition | Rushed triage may lack evidence |
+| **Time to verified remediation** | Speed from finding to release-verified fix/retest | PR merge alone is insufficient to close |
+| **Security regression pass rate** | Tracks control health across changes | Skips and errors must be separated |
+| **False positive/unknown backlog** | Tunes harness accuracy and trustworthiness | Never downgrade labels just to polish dashboards |
+| **Async side-effect assertion coverage** | Checks whether API tests inspect jobs/files/state | Do not count HTTP status assertions alone |
+| **Evidence traceability** | Links releases back to tests, risks, and controls | Existing links do not guarantee valid underlying data |
+| **Deprecated API exposure** | Identifies legacy routes remaining public | Counting APIs does not replace testing their authz |
+| **Re-test trigger compliance** | Ensures policy/tenant/data-flow changes trigger re-testing | Requires an accurate change inventory |
 
-Không nên tối ưu “0 security findings” bằng cách giảm test coverage, bỏ các negative scenarios hoặc chấp nhận mọi kết quả scanner là false positive. Giá trị của chương trình nằm ở **giảm rủi ro và tăng khả năng chứng minh**, không ở dashboard đẹp.
+Never optimize for "0 security findings" by shrinking coverage, omitting negative tests, or dismissing scanner outputs as false positives. Program value lies in **reducing risk and increasing demonstrability**, not green dashboards.
 
-## 25. Sai lầm thường gặp
+## 25. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Chỉ test endpoint với admin | Bỏ sót lỗi quyền người dùng thông thường | Ma trận roles × tenants × objects |
-| Xem JWT hợp lệ là đủ quyền | Không kiểm tra resource/function/property permission | Test authn và authz độc lập |
-| Chỉ assert `401/403/404` | Side effects trái phép có thể đã xảy ra | Đối soát DB, queue, storage, audit |
-| Chỉ scan OpenAPI cũ | Bỏ sót endpoint mới và API versions cũ | Reconcile spec/runtime/ingress |
-| Mock verifier rồi kết luận JWT được xác thực đúng | Chưa test signature/issuer/audience runtime | Real-filter integration tests |
-| Dựa vào CORS để chặn người dùng trái quyền | Non-browser clients có thể gọi API | Enforce server-side authorization |
-| Cho rằng mọi REST API không cần CSRF | Bỏ qua cookie/ambient credentials | Threat model auth flow |
-| Dùng request quá lớn/active scan trên production không phép | Gây gián đoạn, thay đổi dữ liệu thật | Scope, rate limits, isolated staging |
-| Ghi token và dữ liệu học viên vào test artifact | Rò rỉ dữ liệu và bí mật | Test identities, redaction và access controls |
-| Chỉ kiểm tra một status code | Không kiểm tra business workflow | Security invariant và stateful tests |
-| Đóng finding khi source được sửa | Build/deploy thực tế có thể chưa sửa | Artifact-linked verification và retest |
-| Đánh đồng scanner alert với confirmed vulnerability | Tạo nhiễu, sai ưu tiên | Triage và reproduction có căn cứ |
-| Cho “SKIPPED” tính như “PASS” | Báo cáo bảo đảm giả | Phân loại test outcomes rõ |
-| Không có test sau role revocation | Bỏ sót token/cache/worker quyền cũ | Lifecycle tests và expiry policy |
-| Bỏ qua GraphQL nested fields/gRPC streaming | Có thể bypass authorization ở protocol khác | Protocol-aware testing |
-| Gọi test pass là “an toàn tuyệt đối” | Che giấu coverage gaps và uncertainty | Scoped claims, limitations và monitoring |
+| Testing endpoints only with admin | Misses regular user permission bugs | Roles × tenants × objects matrix |
+| Treating a valid JWT as sufficient authorization | Resource/function/property checks skipped | Test authn and authz independently |
+| Asserting only `401/403/404` | Unauthorized side effects may still occur | Verify DB, queue, storage, audit |
+| Scanning only stale OpenAPI specs | Misses new routes and legacy API versions | Reconcile spec, runtime, and ingress |
+| Mocking token verifier and claiming JWT validation | Runtime signature/issuer/audience unverified | Real-filter integration tests |
+| Relying on CORS to block unauthorized callers | Non-browser clients call API freely | Enforce server-side authorization |
+| Assuming REST APIs never need CSRF | Overlooks cookie/ambient credential flows | Threat-model authentication flows |
+| Sending oversized requests or active scans to unapproved prod | Causes outages or corrupts real data | Scoped rate limits and isolated staging |
+| Storing tokens and learner data in test artifacts | Credential and PII leakage | Synthetic identities, redaction, access controls |
+| Testing single status codes instead of flows | Business workflows remain unverified | Security invariants and stateful tests |
+| Closing findings upon source merge | Deployed build may still be vulnerable | Artifact-linked verification and retest |
+| Equating scanner alerts with confirmed vulnerabilities | Noise and misprioritization | Evidence-backed triage and reproduction |
+| Counting `SKIPPED` as `PASS` | False assurance reporting | Separate test outcomes strictly |
+| Skipping tests after role revocation | Stale tokens, caches, and workers missed | Lifecycle tests and expiry policies |
+| Ignoring GraphQL nested fields/gRPC streams | Authorization bypassed on alternate protocols | Protocol-aware testing |
+| Calling passing tests "absolute security" | Masks coverage gaps and uncertainty | Scoped claims, limitations, and monitoring |
 
-## 26. Checklist thực hành API security testing
+## 26. Practical API security testing checklist
 
-### A. Phạm vi và chuẩn bị
+### A. Scope and preparation
 
-- [ ] Có authorization to test, môi trường, tài khoản/fixture và giới hạn rõ?
-- [ ] Có inventory các API routes/methods/protocols/versions cùng owner?
-- [ ] Có asset classification, trust boundaries và security requirements?
-- [ ] Có ma trận role/tenant/object/action được duyệt?
-- [ ] Test data không chứa secret/PII thật và có cơ chế reset?
-- [ ] Có cách ghi build/digest/config và giữ evidence?
+- [ ] Testing authorization, environment, accounts/fixtures, and limits clearly approved?
+- [ ] Complete inventory of API routes, methods, protocols, versions, and owners?
+- [ ] Asset classification, trust boundaries, and security requirements defined?
+- [ ] Role/tenant/object/action matrix reviewed and approved?
+- [ ] Test data free of real secrets/PII with reliable reset mechanisms?
+- [ ] Mechanisms in place to capture builds/digests/configs and store evidence?
 
-### B. Authentication và authorization
+### B. Authentication and authorization
 
-- [ ] Kiểm tra token thiếu, sai signature, issuer, audience, expiry, scope?
-- [ ] Kiểm thử auth logic và token verifier thực ở các tầng phù hợp?
-- [ ] Mỗi API nhạy cảm có positive/negative role, same-tenant/cross-tenant cases?
-- [ ] Đã kiểm BOLA trên GET/PUT/PATCH/DELETE/export/download/bulk/async?
-- [ ] Đã kiểm BFLA cho admin, internal và privileged functions?
-- [ ] Đã kiểm BOPLA: field exposure, mass assignment và GraphQL resolvers?
-- [ ] Lỗi từ chối quyền không tạo side effect trái phép?
-- [ ] Thu hồi quyền/token và xử lý lỗi policy engine đúng thiết kế?
+- [ ] Tested missing, bad-signature, wrong-issuer, wrong-audience, expired, under-scoped tokens?
+- [ ] Verified both authorization logic and real token verification at appropriate layers?
+- [ ] Sensitive APIs have positive/negative role, same-tenant, and cross-tenant cases?
+- [ ] Tested BOLA across GET/PUT/PATCH/DELETE/export/download/bulk/async paths?
+- [ ] Tested BFLA across admin, internal, and privileged functions?
+- [ ] Tested BOPLA across field exposure, mass assignment, and GraphQL resolvers?
+- [ ] Access denials produce zero unauthorized side effects?
+- [ ] Privilege/token revocation and policy engine failures behave per design?
 
-### C. Input, nghiệp vụ và resilience
+### C. Input, business logic, and resilience
 
-- [ ] Có schema, malformed, boundary và input type tests?
-- [ ] Có kiểm tra các điểm nhận file, URL, webhook và external API responses?
-- [ ] Đã xem SSRF, injection, parser failure và error disclosures theo risk?
-- [ ] Quota, rate limit, pagination, upload size và concurrency được kiểm thử an toàn?
-- [ ] Race, retry, duplicate requests và idempotency giữ business invariants?
-- [ ] Có test lỗi dependency, async worker, DLQ và cleanup khi phù hợp?
-- [ ] Không chỉ assert HTTP mà còn kiểm tra DB/queue/storage/cache/audit?
+- [ ] Schema, malformed, boundary, and input-type tests included?
+- [ ] File uploads, URL inputs, webhooks, and external API responses checked?
+- [ ] SSRF, injection, parser failures, and error disclosures tested per risk?
+- [ ] Quotas, rate limits, pagination, upload sizes, and concurrency tested safely?
+- [ ] Races, retries, duplicate requests, and idempotency preserve business invariants?
+- [ ] Dependency failures, async workers, DLQs, and cleanup tested where applicable?
+- [ ] Assertions inspect DB/queue/storage/cache/audit beyond HTTP responses?
 
-### D. Bằng chứng và quyết định
+### D. Evidence and decisions
 
-- [ ] Mỗi test có risk/requirement/control/claim mapping?
-- [ ] Ghi expected/actual, test run, tool, timestamp, commit/build/digest?
-- [ ] Báo cáo tách PASS/FAIL/ERROR/SKIP/UNKNOWN?
-- [ ] Findings có reproduction, ảnh hưởng, owner, severity và plan?
-- [ ] Remediation có retest trên artifact/môi trường phù hợp?
-- [ ] Release gate phản ánh risk và coverage gaps, không chỉ số scan?
-- [ ] Evidence có redaction, phân quyền và retention?
-- [ ] Có trigger test lại khi policy, tenant model, API version hoặc config thay đổi?
+- [ ] Every test maps to risk, requirement, control, and claim?
+- [ ] Expected/actual outcomes, run ID, tool, timestamp, commit/build/digest recorded?
+- [ ] Reports clearly separate PASS/FAIL/ERROR/SKIP/UNKNOWN?
+- [ ] Findings include reproduction, impact, owner, severity, and remediation plan?
+- [ ] Fixes retested on target artifact and environment?
+- [ ] Release gate reflects real risk and coverage gaps, not raw scan counts?
+- [ ] Evidence protected with redaction, access controls, and retention?
+- [ ] Retest triggers defined for policy, tenant model, API version, or config changes?
 
-Checklist giúp kiểm soát độ bao phủ. **Chất lượng API security testing được quyết định bởi những security invariants có thể kiểm chứng, dữ liệu test đúng và kết luận trung thực về giới hạn**, không phải số lượng request được gửi.
+Checklists guard breadth. **API security testing quality is determined by verifiable security invariants, accurate fixtures, and honest reporting of limitations**, not request volume.
 
-## 27. Bài tập tình huống
+## 27. Scenario exercise
 
-Một nhóm phát triển nền tảng học tập có ba API:
+A learning platform team operates three APIs:
 
-1. `GET /api/results/{id}`: người học xem điểm.
-2. `POST /api/classes/{classId}/exports`: giảng viên xuất bảng điểm bất đồng bộ.
-3. `PATCH /api/users/{userId}`: người dùng sửa hồ sơ cá nhân.
+1. `GET /api/results/{id}`: learners view grades.
+2. `POST /api/classes/{classId}/exports`: instructors export grade sheets asynchronously.
+3. `PATCH /api/users/{userId}`: users edit their own profiles.
 
-Hệ thống dùng JWT, PostgreSQL, Redis cache, message queue và object storage. Dữ liệu được chia theo tenant. API gateway kiểm tra signature JWT, nhưng service có thể nhận `tenantId` từ request body. Worker chỉ kiểm tra message đã đến từ queue, không kiểm tra quyền của người tạo job. Một số endpoint cũ vẫn hoạt động tại `/api/v1`.
+The system uses JWTs, PostgreSQL, Redis cache, a message queue, and object storage. Data is partitioned by tenant. The API gateway validates JWT signatures, but the service reads `tenantId` from the request body. The worker only checks that messages arrived from the queue without verifying the job creator's permissions. Legacy endpoints remain active under `/api/v1`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ sơ đồ các trust boundaries quan trọng và liệt kê tài sản cần bảo vệ.
-2. Xây ma trận quyền cho learner, teacher, tenant admin ở tenant A/B với ba API.
-3. Viết ít nhất bốn negative tests phát hiện BOLA, hai tests cho BFLA và hai cho BOPLA.
-4. Thiết kế một test cho token sai audience và một test token hết hạn qua security filter thật.
-5. Cho biết cách kiểm tra `GET /api/results/{id}` không lộ dữ liệu qua Redis cache khi đổi tenant.
-6. Thiết kế test đồng thời cho hai yêu cầu tạo export với cùng idempotency key.
-7. Viết expected assertions ở HTTP, DB, queue và object storage cho trường hợp export bị từ chối.
-8. Nêu kế hoạch kiểm tra API v1 không bị bypass enforcement ở v2.
-9. Viết một assurance claim cho “không có export xuyên tenant” cùng test/evidence/limitations.
-10. Nếu test cho thấy `403` nhưng queue vẫn có job của tenant B, hãy viết finding và kế hoạch remediation/retest.
+1. Diagram key trust boundaries and list assets needing protection.
+2. Build an authorization matrix for learner, teacher, and tenant admin across tenants A/B for the three APIs.
+3. Write at least four negative tests for BOLA, two for BFLA, and two for BOPLA.
+4. Design one wrong-audience token test and one expired-token test hitting the real security filter.
+5. Explain how to verify `GET /api/results/{id}` does not leak cross-tenant data via Redis cache.
+6. Design a concurrency test for two export requests sharing the same idempotency key.
+7. Write expected assertions across HTTP, DB, queue, and object storage when an export request is denied.
+8. Outline a plan to ensure `/api/v1` does not bypass `/api/v2` enforcement.
+9. Draft an assurance claim for "no cross-tenant exports" with tests, evidence, and limitations.
+10. If a test returns `403` yet a tenant B job enters the queue, write the finding and remediation/retest plan.
 
-**Gợi ý tự đánh giá:** Kết quả tốt phải chỉ ra API gateway xác thực identity chưa đủ để bảo đảm quyền đối tượng; worker không nên dựa hoàn toàn vào việc message ở trong queue; body do client cung cấp không phải nguồn xác định tenant đáng tin; và một HTTP denial không chứng minh không có side effects.
+**Self-check hint:** Strong answers highlight that gateway identity verification does not ensure object authorization; workers must never trust queue presence alone; client-supplied request bodies are untrusted sources of tenant identity; and an HTTP denial does not prove absence of side effects.
 
-## 28. Câu hỏi tự ôn tập
+## 28. Self-review questions
 
-1. API security testing khác API functional testing và SAST như thế nào?
-2. Vì sao BOLA có thể tồn tại ngay cả khi JWT được xác minh hoàn toàn đúng?
-3. Phân biệt BOLA, BFLA và BOPLA bằng một ví dụ cho mỗi nhóm.
-4. Một negative test trả `403` cần thêm assertion gì đối với endpoint tạo job?
-5. Khi nào test dùng mock JWT hữu ích, và khi nào cần test token verifier thật?
-6. Vì sao API inventory chỉ dựa vào OpenAPI có thể thiếu coverage?
-7. Một URL do đối tác gửi có mặc nhiên an toàn cho server tải về không?
-8. Vì sao GraphQL cần kiểm tra quyền ở field/nested resolver thay vì chỉ ở HTTP endpoint?
-9. Đối với gRPC streaming và WebSocket, vì sao authorization ở handshake/mở luồng có thể chưa đủ?
-10. Một test rate limit nên được thiết kế thế nào để không tạo tải phá hoại?
-11. Trong retry sau timeout, bằng chứng nào chứng minh không có duplicate export?
-12. Vì sao CORS không phải cơ chế thay thế server-side authorization?
-13. Khi nào CSRF có ý nghĩa đối với API sử dụng browser?
-14. Khi một test `SKIPPED`, vì sao không được tính như `PASS`?
-15. Những trường thông tin nào bắt buộc để một test result có giá trị audit?
-16. Khi source đã sửa lỗi nhưng production còn image cũ, có thể đóng finding chưa?
-17. Những trường hợp nào khiến kết quả security test trên staging không áp dụng trực tiếp cho production?
-18. Kể ba trigger cần chạy lại test bảo mật khi hệ thống thay đổi.
+1. How does API security testing differ from API functional testing and SAST?
+2. Why can BOLA still exist even when JWT verification is 100% accurate?
+3. Distinguish BOLA, BFLA, and BOPLA with one concrete example each.
+4. When a negative test on a job-creation endpoint returns `403`, what additional assertions are required?
+5. When are mocked JWT tests helpful, and when must the real token verifier be tested?
+6. Why can an API inventory built solely from OpenAPI miss coverage?
+7. Is a partner-supplied URL inherently safe for the server to fetch?
+8. Why does GraphQL require authorization checks inside field/nested resolvers rather than solely at the HTTP endpoint?
+9. For gRPC streaming and WebSockets, why is handshake-only authorization often insufficient?
+10. How should a rate-limit test be designed without generating destructive load?
+11. During a timeout retry, what evidence proves no duplicate export occurred?
+12. Why is CORS not a substitute for server-side authorization?
+13. When is CSRF relevant for browser-consumed APIs?
+14. When a test is `SKIPPED`, why must it never count as `PASS`?
+15. Which metadata fields are mandatory for a test result to hold audit value?
+16. If a fix is merged in source but production still runs an old image, can the finding be closed?
+17. What factors prevent staging security test results from applying directly to production?
+18. Name three change triggers requiring security re-testing.
 
-## 29. Ghi nhớ
+## 29. Key takeaways
 
-- **API security testing là kiểm chứng bảo mật động trên API đang chạy**, có thể xác nhận response, trạng thái và side effects trong một phạm vi rõ ràng.
-- Kiểm thử tốt bắt đầu từ **assets → risk scenarios → requirements → controls → security invariants → test cases → evidence**.
-- **Xác thực không thay thế phân quyền**: phải kiểm tra object-level, function-level và property-level access, đặc biệt trong hệ thống nhiều tenant.
-- **Positive tests không đủ**: cần negative, boundary, stateful, fault-injection và business-abuse tests theo mức rủi ro.
-- Một mã `401`/`403`/`404` không chứng minh an toàn nếu DB, queue, cache hoặc storage đã xảy ra side effect trái phép.
-- Kiểm thử phải phù hợp protocol: REST, GraphQL, gRPC, WebSocket, async workers và third-party webhooks có những trust boundaries riêng.
-- **DAST/scanner và OpenAPI là nguồn hỗ trợ**; threat modeling, test fixtures và hiểu biết nghiệp vụ vẫn cần thiết để kiểm tra phân quyền đúng.
-- Kết luận bảo đảm phải gắn **commit/build/artifact digest, môi trường, data fixtures, expected/actual, coverage, limitations và reviewer**.
-- Khi phát hiện lỗi, cần **triage → remediation/mitigation → retest → evidence → release decision**, không chỉ sửa response code cho “xanh”.
-- API security testing là thành phần của **security assurance liên tục** trong phát triển, triển khai và vận hành, không phải một lần quét trước phát hành.
+- **API security testing is dynamic security verification on a running API**, validating responses, state, and side effects within a clear scope.
+- Effective testing flows from **assets → risk scenarios → requirements → controls → security invariants → test cases → evidence**.
+- **Authentication does not replace authorization**: test object-level, function-level, and property-level access, especially in multi-tenant systems.
+- **Positive tests are insufficient**: add negative, boundary, stateful, fault-injection, and business-abuse tests proportional to risk.
+- A `401`/`403`/`404` status code does not prove safety if unauthorized side effects occurred in DBs, queues, caches, or storage.
+- Testing must fit the protocol: REST, GraphQL, gRPC, WebSockets, async workers, and third-party webhooks carry distinct trust boundaries.
+- **DAST scanners and OpenAPI are supporting tools**; threat modeling, fixtures, and domain semantics remain essential for authorization testing.
+- Assurance conclusions must bind to **commit/build/artifact digest, environment, fixtures, expected/actual outcomes, coverage, limitations, and reviewer**.
+- When defects emerge, follow **triage → remediation/mitigation → retest → evidence → release decision**, rather than merely patching status codes to turn pipelines green.
+- API security testing is an integral part of **continuous security assurance** across development, deployment, and operations—not a one-off pre-release scan.
 
-### Tài liệu tham khảo định hướng
+### Orientation references
 
-- **OWASP API Security Top 10 (2023):** danh mục rủi ro API gồm BOLA, broken authentication, BOPLA, resource consumption, BFLA, business flows, SSRF, misconfiguration, inventory và unsafe consumption.
-- **OWASP Web Security Testing Guide (WSTG):** phương pháp kiểm thử authentication, authorization, input validation, business logic và session.
-- **OWASP Application Security Verification Standard (ASVS):** tham chiếu yêu cầu bảo mật ứng dụng để tạo acceptance criteria.
-- **OWASP REST Security Cheat Sheet:** lưu ý về API authentication, access control, content handling và error behavior.
-- **OWASP GraphQL Cheat Sheet:** hướng dẫn authorization, input validation, query limits và giảm abuse cho GraphQL.
-- **OWASP ZAP documentation:** thực hành quan sát và kiểm thử DAST trong môi trường được cấp phép.
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** tích hợp security verification, ghi nhận vấn đề và khắc phục vào SDLC.
-- **RFC 9110 — HTTP Semantics:** tham chiếu ý nghĩa của HTTP methods và status codes.
-- **RFC 9457 — Problem Details for HTTP APIs:** định dạng phản hồi lỗi có cấu trúc.
-- **RFC 8725 — JSON Web Token Best Current Practices:** tham chiếu các thực hành bảo mật JWT.
-- **Tài liệu Spring Security và Spring Boot testing:** cấu hình xác minh JWT và test các lớp authentication/authorization trong ứng dụng Java.
+- **OWASP API Security Top 10 (2023):** API risk taxonomy covering BOLA, broken authentication, BOPLA, resource consumption, BFLA, business flows, SSRF, misconfiguration, inventory, and unsafe consumption.
+- **OWASP Web Security Testing Guide (WSTG):** methodology for testing authentication, authorization, input validation, business logic, and sessions.
+- **OWASP Application Security Verification Standard (ASVS):** application security requirements reference for deriving acceptance criteria.
+- **OWASP REST Security Cheat Sheet:** guidance on API authentication, access control, content handling, and error behavior.
+- **OWASP GraphQL Cheat Sheet:** authorization, input validation, query limits, and abuse prevention for GraphQL.
+- **OWASP ZAP documentation:** practices for DAST observation and testing in authorized environments.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** integrating security verification, issue tracking, and remediation into the SDLC.
+- **RFC 9110 — HTTP Semantics:** authoritative reference for HTTP methods and status codes.
+- **RFC 9457 — Problem Details for HTTP APIs:** structured error response format.
+- **RFC 8725 — JSON Web Token Best Current Practices:** JWT security best practices.
+- **Spring Security and Spring Boot testing documentation:** configuring JWT verification and testing authentication/authorization layers in Java applications.
 
-Khi áp dụng trong hệ thống thực tế, hãy đối chiếu phiên bản chuẩn, tài liệu công cụ, API contract và chính sách bảo mật của tổ chức. **API security test chỉ tạo giá trị assurance khi kiểm tra đúng hành vi bảo mật, giữ ranh giới thử nghiệm an toàn và lưu bằng chứng có thể truy vết trên bản phần mềm thực sự được đánh giá.**
+When applying these in production systems, reconcile against exact standard versions, tool documentation, API contracts, and organizational security policies. **API security testing creates assurance value only when verifying real security behaviors, maintaining safe test boundaries, and preserving traceable evidence tied to the exact software release evaluated.**

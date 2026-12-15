@@ -1,69 +1,69 @@
-# Impossible travel trong Risk-based access và vòng đời danh tính IAM
+# Impossible Travel in Risk-based Access and the IAM Identity Lifecycle
 
-## 1. Impossible travel là gì?
+## 1. What is Impossible travel?
 
-**Impossible travel** (*di chuyển bất khả thi*) là một tín hiệu rủi ro danh tính được suy ra khi **các hoạt động xác thực hoặc truy cập gắn với cùng một chủ thể** được ghi nhận từ **những vị trí địa lý khác nhau quá nhanh** so với khả năng di chuyển hợp lý của con người. Hệ thống thường dựa trên địa chỉ IP công khai, dịch vụ định vị IP, thời điểm sự kiện và lịch sử hoạt động để phát hiện bất thường.
+**Impossible travel** is an identity risk signal inferred when **authentication or access activities associated with the same subject** are recorded from **different geographic locations too rapidly** relative to plausible human travel speeds. Systems typically rely on public IP addresses, IP geolocation services, event timestamps, and activity histories to detect such anomalies.
 
-Ví dụ minh họa: một tài khoản nhân viên có đăng nhập tương tác từ mạng được định vị ở TP. Hồ Chí Minh lúc 09:00, rồi xuất hiện đăng nhập mới từ mạng được định vị ở một thành phố cách đó khoảng 1.000 km lúc 09:10. Nếu **cả hai vị trí đều chính xác, cùng một người đang hiện diện và timestamp phản ánh thời điểm xác thực**, vận tốc trung bình cần thiết là khoảng 6.000 km/h — không phù hợp với di chuyển thông thường. Tuy nhiên, có thể **người dùng ngồi yên và chuyển sang VPN có điểm thoát ở nước khác**. Vì vậy, detector chỉ tạo **risk signal cần phân tích**, không tự kết luận tài khoản đã bị xâm nhập.
+Illustrative example: an employee account shows an interactive sign-in from a network geolocated in Ho Chi Minh City at 09:00, followed by a new sign-in from a network geolocated in a city roughly 1,000 km away at 09:10. If **both locations are accurate, the same person is physically present, and timestamps reflect true authentication times**, the required average speed would be around 6,000 km/h—incompatible with ordinary travel. However, **the user may have stayed put and switched onto a VPN with an exit point in another country**. Thus, the detector produces only a **risk signal requiring analysis**, never an automatic conclusion of account compromise.
 
-Bài học thuộc chương **Risk-based access**, trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mục tiêu học tập của module là quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**: từ xác minh, cấp account/quyền tới rà soát, thay vai trò và thu hồi. Impossible travel liên kết với **IdP/SSO**, xác thực, **SCIM**, **RBAC/ABAC**, quản lý phiên/token, **PAM**, tài khoản dịch vụ và kiểm toán nhằm giảm **quyền truy cập tồn dư**.
+This lesson belongs to the **Risk-based access** chapter within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module focuses on **Joiner–Mover–Leaver (JML)** identity lifecycle management: from verification and account/permission provisioning to review, role transitions, and revocation. Impossible travel connects with **IdP/SSO**, authentication, **SCIM**, **RBAC/ABAC**, session/token management, **PAM**, service accounts, and auditing to reduce **residual access**.
 
-Sau bài này, bạn có thể:
-- Hiểu giới hạn của tín hiệu địa lý và tính một **vận tốc biểu kiến** từ hai hoạt động.
-- Phân biệt **đăng nhập thật, refresh token, session reuse, proxy/VPN và machine traffic**.
-- Thiết kế pipeline rủi ro dùng **nguồn đáng tin, danh tính ổn định, thời gian, network context và mức độ tin cậy của geolocation**.
-- Kết hợp tín hiệu với thiết bị, phương thức xác thực, session và quyền truy cập để chọn **Allow, Step-up, Hold, Deny hoặc Incident response** theo chính sách.
-- Kiểm thử false positives, đối phó giả mạo và liên kết cảnh báo với **Mover/Leaver, revoke session, audit và reconciliation**.
+After this lesson, you will be able to:
+- Understand the limits of geographic signals and compute an **apparent speed** from two events.
+- Distinguish **genuine logins, token refreshes, session reuse, proxies/VPNs, and machine traffic**.
+- Design a risk pipeline using **trusted sources, stable identities, time, network context, and geolocation confidence**.
+- Combine signals with devices, authentication methods, sessions, and access permissions to choose **Allow, Step-up, Hold, Deny, or Incident response** per policy.
+- Test false positives, counter spoofing, and link alerts with **Mover/Leaver, session revocation, auditing, and reconciliation**.
 
-> **Nguyên tắc:** Impossible travel là **bất thường dựa trên mô hình và dữ liệu quan sát**, không phải sự thật rằng một người đã ở hai nơi. Quyết định truy cập phải dựa trên **chất lượng tín hiệu, rủi ro của thao tác, chính sách và khả năng khắc phục**, không chỉ một con số km/h.
+> **Principle:** Impossible travel is a **model- and observation-based anomaly**, not a physical fact that one person was in two places. Access decisions must rest on **signal quality, operation risk, policy, and remediation options**, never a km/h figure alone.
 
-## 2. Phân biệt vị trí quan sát, vị trí thật và hành vi đáng ngờ
+## 2. Distinguishing observed location, real location, and suspicious behavior
 
-Một địa chỉ IP có thể chỉ ra **điểm thoát kết nối Internet**, không nhất thiết chỉ ra nơi thiết bị hoặc người dùng đang ngồi.
+An IP address may indicate an **Internet exit point**, not necessarily where the device or human user is sitting.
 
-| Khái niệm | Nguồn phổ biến | Ý nghĩa thực sự |
-| --- | --- | --- |
-| **Observed source IP** | Reverse proxy, IdP sign-in log, API gateway | IP mà dịch vụ tin cậy nhìn thấy cho kết nối |
-| **Geolocated IP** | IP intelligence provider | Ước lượng vị trí gắn với IP/prefix, có sai số và độ trễ |
-| **Device physical location** | Tín hiệu GPS/OS do ứng dụng có thẩm quyền thu thập | Có thể chính xác hơn nhưng vẫn cần consent, kiểm integrity và chống spoofing |
-| **Corporate egress location** | VPN, ZTNA/SASE, NAT gateway, secure web gateway | Nơi traffic thoát, không nhất thiết nơi nhân viên ở |
-| **Authentication location** | Vị trí suy ra từ IP của sự kiện login | Có thể khác vị trí lúc hành động tài nguyên xảy ra |
-| **Access location** | IP/token context tại resource server | Có thể là API gateway, service backend hoặc proxy |
-| **Known travel/remote-work context** | Lịch công tác, managed device, trusted network | Bằng chứng bổ sung, không mặc định là authority tuyệt đối |
-| **Impossible travel alert** | Risk engine kết hợp hai hay nhiều event | Đánh giá xác suất rủi ro, không phải phán quyết gian lận |
+| Concept | Common sources | Actual meaning |
+|---|---|---|
+| **Observed source IP** | Reverse proxy, IdP sign-in logs, API gateway | The IP seen by a trusted service for the connection |
+| **Geolocated IP** | IP intelligence provider | Estimated location tied to an IP/prefix, with error and lag |
+| **Device physical location** | GPS/OS signals collected by authorized apps | Can be more accurate, yet still needs consent, integrity checks, and anti-spoofing |
+| **Corporate egress location** | VPN, ZTNA/SASE, NAT gateway, secure web gateway | Where traffic exits, not necessarily where the employee is |
+| **Authentication location** | Location inferred from the login event's IP | Can differ from where resource actions later occur |
+| **Access location** | IP/token context at the resource server | Could be an API gateway, service backend, or proxy |
+| **Known travel/remote-work context** | Travel schedules, managed devices, trusted networks | Supporting evidence, not absolute authority by default |
+| **Impossible travel alert** | Risk engine combining two or more events | Risk probability estimate, not a verdict of fraud |
 
-### Không nhầm event của người dùng với request của máy
+### Do not confuse human events with machine requests
 
-Một browser của người dùng có thể đăng nhập IdP qua VPN, còn API calls của ứng dụng chạy từ cloud region khác. Ghép **IP login người** với **IP server-to-server request** rồi tính vận tốc có thể tạo cảnh báo vô nghĩa. Cần biết **actor, loại sự kiện, client và đường mạng**.
+A user's browser may sign into the IdP over a VPN while app API calls originate from another cloud region. Pairing a **human login IP** with a **server-to-server request IP** to calculate velocity creates meaningless alerts. Track **actor, event type, client, and network path**.
 
-### Không lạm dụng địa chỉ IP như định danh
+### Do not abuse IP addresses as identifiers
 
-IP có thể thay đổi khi thiết bị chuyển Wi-Fi sang 4G/5G, dùng IPv6 privacy address, CGNAT hoặc corporate proxy. **Một IP không đồng nghĩa một người**, và **một người không đồng nghĩa một IP**.
+IPs shift when devices move from Wi-Fi to 4G/5G, use IPv6 privacy addresses, CGNAT, or corporate proxies. **One IP does not equal one person**, and **one person does not equal one IP**.
 
-## 3. Risk-based access khác với chỉ kiểm password/MFA
+## 3. How Risk-based access differs from checking only passwords/MFA
 
-**Risk-based access** (còn gọi **adaptive access** trong nhiều sản phẩm) đánh giá bối cảnh đăng nhập và hành động để quyết định điều kiện xác thực hoặc truy cập phù hợp mức rủi ro.
+**Risk-based access** (also called **adaptive access** in many products) evaluates sign-in and action context to decide authentication or access conditions matching the risk level.
 
-| Lớp | Câu hỏi | Ví dụ tín hiệu |
-| --- | --- | --- |
-| **Authentication** | Chủ thể có chứng minh được danh tính? | Passkey, MFA, IdP assertion, device-bound credential |
-| **Session security** | Phiên còn hợp lệ và thuộc actor nào? | Session ID, auth_time, token audience/TTL, revoke state |
-| **Behavioral/geo risk** | Hoạt động có khác kỳ vọng? | Impossible travel, new device, new ASN, unusual time |
-| **Device/network posture** | Thiết bị/kết nối có đáng tin theo policy? | Device compliance, managed browser, proxy classification |
-| **Authorization** | Subject có quyền action–resource–tenant không? | RBAC role, ABAC attributes, resource owner, SoD |
-| **Lifecycle/JML** | Subject có còn đủ điều kiện truy cập? | Joiner effectiveAt, Mover role version, Leaver disable |
-| **Enforcement** | Điểm thực thi đã áp quyết định? | Allow, step-up, deny tại IdP/RP/API/PEP |
-| **Audit/reconciliation** | Quyết định có được ghi và quyền còn tồn dư? | Event lineage, readback, token/session status |
+| Layer | Question | Signal examples |
+|---|---|---|
+| **Authentication** | Did the subject prove identity? | Passkey, MFA, IdP assertion, device-bound credential |
+| **Session security** | Is the session still valid and whose is it? | Session ID, `auth_time`, token audience/TTL, revoke state |
+| **Behavioral/geo risk** | Does activity deviate from expectations? | Impossible travel, new device, new ASN, unusual time |
+| **Device/network posture** | Is the device/connection trustworthy per policy? | Device compliance, managed browser, proxy classification |
+| **Authorization** | Does the subject hold action–resource–tenant rights? | RBAC roles, ABAC attributes, resource owner, SoD |
+| **Lifecycle/JML** | Is the subject still eligible for access? | Joiner `effectiveAt`, Mover role version, Leaver disable |
+| **Enforcement** | Did the enforcement point apply the decision? | Allow, step-up, deny at IdP/RP/API/PEP |
+| **Audit/reconciliation** | Was the decision logged and is residual access gone? | Event lineage, readback, token/session status |
 
-**Impossible travel không cấp hoặc xóa quyền RBAC.** Một tài khoản có thể đã vượt qua MFA nhưng vẫn phải bị từ chối `payroll:export` do thiếu role, hoặc do tài khoản đã Leaver. Ngược lại, quyền có tồn tại cũng không có nghĩa một **đăng nhập rủi ro cao** luôn được tiếp tục nếu policy yêu cầu step-up hoặc chặn.
+**Impossible travel neither grants nor revokes RBAC permissions.** An account that passed MFA must still be denied `payroll:export` if lacking the role or already a Leaver. Conversely, holding a role does not mean a **high-risk login** proceeds unchecked if policy demands step-up or blocking.
 
-### Risk score là đầu vào, không phải permission
+### A risk score is an input, not a permission
 
-Một risk engine có thể trả `RISK_HIGH`. Đó không phải một role/entitlement; hệ thống cần chuyển tín hiệu thành **policy decision** với actor, resource, độ mới của sự kiện, phương thức xác thực hiện có và trạng thái lifecycle.
+A risk engine may return `RISK_HIGH`. That is not a role/entitlement; the system must translate signals into **policy decisions** factoring actor, resource, event freshness, current auth method, and lifecycle status.
 
-## 4. Từ hai sự kiện đến một tín hiệu Impossible travel
+## 4. From two events to an Impossible travel signal
 
-Một detector cơ bản nhận hai quan sát có thể tin cậy, cùng một user và có thứ tự thời gian rõ:
+A basic detector receives two trustworthy observations for the same user in clear chronological order:
 
 ```text
 Observation A
@@ -85,70 +85,70 @@ Elapsed time: 10 min = 1/6 h
 Apparent speed: 1000 / (1/6) = 6000 km/h
 ```
 
-Đây là **dữ liệu giả định**, không phải bản ghi từ người thật hay bản định vị địa lý có xác minh.
+This is **synthetic data**, not records from a real person or verified geolocation.
 
-### Những điều kiện thường bị quên
+### Frequently overlooked conditions
 
-1. `A` và `B` phải thuộc **cùng canonical identity**, không chỉ cùng email hiển thị.
-2. Hai bản ghi phải phản ánh **cùng loại hành vi có thể so sánh**, không trộn hoạt động API của backend.
-3. Timestamp phải là **event time đáng tin**; không tính bằng thời gian ingestion của queue.
-4. IP phải là **client source IP đã được proxy tin cậy xác định**; không lấy trực tiếp một header do client tùy ý gửi.
-5. Geo nên có **accuracy/confidence**; một IP được gắn quốc gia khác không tự là hai vị trí vật lý thật.
-6. Hai sự kiện có thể gắn **cùng session** hoặc hai sessions; mức nghi ngờ có thể khác nhau.
-7. Máy có thể dùng VPN/ZTNA, cloud proxy hoặc mobile egress ở nơi xa.
-8. Người dùng có thể **thực sự đi công tác**; không nên coi lịch sử truy cập một nơi là cấm truy cập nơi khác.
+1. `A` and `B` must belong to the **same canonical identity**, not merely the same display email.
+2. Both records must reflect **comparable behavior types**, avoiding mixing backend API activity.
+3. Timestamps must be **reliable event times**; never calculate using queue ingestion time.
+4. IPs must be **client source IPs resolved by trusted proxies**; never read unverified client-sent headers directly.
+5. Geo should carry **accuracy/confidence**; IPs tagged to different countries do not automatically mean two physical locations.
+6. The two events may share the **same session** or two sessions; suspicion levels can differ.
+7. Machines may use VPN/ZTNA, cloud proxies, or distant mobile egress.
+8. Users may **genuinely travel for work**; historical access in one place must not ban access elsewhere.
 
-## 5. Dữ liệu đầu vào tối thiểu và độ tin cậy
+## 5. Minimum input data and reliability
 
-| Trường | Vai trò | Lưu ý chất lượng |
-| --- | --- | --- |
-| `eventId` | Dedupe, correlation | Không dùng event text làm khóa |
-| `eventTime` (UTC) | Tính elapsed time | Xem clock skew và sự kiện đến muộn |
-| `ingestedAt` | Đo pipeline delay | Không thay eventTime |
-| `issuer` + `subject` | Correlate identity được chứng minh | Không so email đơn thuần |
-| `identityId` + `lifecycleGeneration` | Gắn account vào chu kỳ JML | Ngăn ghép với Rehire khác generation |
-| `eventType` | Login, token refresh, session action, API call… | Chỉ so cặp hợp ngữ nghĩa |
-| `clientId`, `applicationId` | Biết app và luồng SSO | SSO có thể phát nhiều events cho một login |
-| `sourceIp` + `ipProvenance` | Nguồn IP và vị trí | Proxy chain và header trust phải rõ |
-| `geoLat/geoLon` | Ước tính điểm trên Trái Đất | Có sai số; không mặc định GPS |
-| `geoConfidence` / `accuracyRadiusKm` | Khoảng bất định | Cách định nghĩa tùy provider |
-| `asn` / `networkType` | ISP, corporate VPN, proxy, cloud | Tag provider có thể thiếu/sai |
-| `deviceId` / `deviceTrust` | Correlate thiết bị | Device ID phải được cấp/kiểm tin cậy |
-| `sessionIdRef` / `authEventId` | Phân biệt một session hay nhiều login | Không log raw cookie/token |
-| `authMethods` / `assurance` | MFA, passkey, step-up | Lấy từ IdP đã xác minh |
-| `resource/action` | Đánh giá tác động | Một login thường và hành động admin khác risk |
-| `policyVersion` | Quy tắc đánh giá | Phục vụ audit/replay có kiểm soát |
+| Field | Role | Quality notes |
+|---|---|---|
+| `eventId` | Dedupe, correlation | Do not use event text as key |
+| `eventTime` (UTC) | Calculate elapsed time | Watch clock skew and late arrivals |
+| `ingestedAt` | Measure pipeline delay | Never replace `eventTime` |
+| `issuer` + `subject` | Correlate proven identity | Do not compare bare emails |
+| `identityId` + `lifecycleGeneration` | Bind account to JML cycle | Prevents merging across Rehire generations |
+| `eventType` | Login, token refresh, session action, API call… | Compare only semantically compatible pairs |
+| `clientId`, `applicationId` | Identify app and SSO flow | SSO can emit multiple events per login |
+| `sourceIp` + `ipProvenance` | IP source and placement | Proxy chain and header trust must be clear |
+| `geoLat/geoLon` | Point estimate on Earth | Has margin of error; not assumed GPS |
+| `geoConfidence` / `accuracyRadiusKm` | Uncertainty bounds | Definitions vary by provider |
+| `asn` / `networkType` | ISP, corporate VPN, proxy, cloud | Provider tags can be missing/wrong |
+| `deviceId` / `deviceTrust` | Correlate devices | Device ID must be issued/trust-verified |
+| `sessionIdRef` / `authEventId` | Separate single session vs multiple logins | Never log raw cookies/tokens |
+| `authMethods` / `assurance` | MFA, passkey, step-up | Sourced from verified IdP |
+| `resource/action` | Assess impact | Routine login vs admin action carry different risk |
+| `policyVersion` | Evaluation rules | Supports controlled audits/replays |
 
-**Một record không đủ thông tin không nên bị “bù” bằng dữ liệu đoán.** Ví dụ không có client IP thật thì gắn `ipConfidence=UNKNOWN` và đưa vào nhánh không đủ chứng cứ/điều tra.
+**An incomplete record must never be "filled in" with guessed data.** For instance, lacking a real client IP, mark `ipConfidence=UNKNOWN` and route to insufficient-evidence/investigation branches.
 
-## 6. Độ chính xác IP geolocation và nguồn sai lệch
+## 6. IP geolocation accuracy and sources of bias
 
-**IP geolocation là ước lượng**, có thể suy từ cơ sở dữ liệu routing, thông tin ISP, nơi đăng ký dải IP và các nguồn thống kê khác. Nó **không phải cảm biến vị trí vật lý của con người**.
+**IP geolocation is an estimate** inferred from routing databases, ISP details, IP range registrations, and statistical sources. It is **not a physical sensor tracking human position**.
 
-Những nguồn false positive phổ biến:
+Common sources of false positives:
 
-- **Corporate VPN**: đăng nhập 09:00 qua egress Singapore, 09:05 qua egress Việt Nam dù user không di chuyển.
-- **ZTNA/SASE/SWG**: traffic được đưa qua PoP khác nhau theo ứng dụng hoặc sự cố mạng.
-- **Mobile carrier/CGNAT**: IP đại diện cho gateway của nhà mạng, có thể được geolocate ở tỉnh/thành hoặc quốc gia khác.
-- **Cloud-hosted browser/VDI**: browser chạy ở datacenter, không phải laptop tại nhà.
-- **DNS/anycast/CDN và proxy**: kết nối ra Internet qua dịch vụ trung gian; IP cho biết egress chứ không phải actor.
-- **Database geolocation cũ**: IP/prefix vừa chuyển nhà mạng nhưng bản đồ chưa cập nhật.
-- **IPv6 và roaming**: thiết bị hoặc nhà mạng thay đổi địa chỉ/prefix và điểm thoát nhanh.
-- **Shared network**: nhiều nhân viên đi qua cùng NAT IP.
-- **Clock/timezone lỗi**: log nguồn ghi local time nhưng collector tưởng UTC, dẫn đến khoảng cách thời gian ảo.
-- **App/backend calls**: một request token từ máy chủ không có cùng ngữ nghĩa với interactive login của người dùng.
+- **Corporate VPN**: 09:00 login via Singapore egress, 09:05 via Vietnam egress without the user moving.
+- **ZTNA/SASE/SWG**: traffic routed across different PoPs per app or network event.
+- **Mobile carrier/CGNAT**: IP represents a carrier gateway, potentially geolocated in another province/city or country.
+- **Cloud-hosted browser/VDI**: browser runs in a datacenter, not the laptop at home.
+- **DNS/anycast/CDN and proxies**: connections exit via intermediary services; IP identifies egress rather than actor.
+- **Stale geolocation databases**: IP/prefix recently changed ISP hands before maps updated.
+- **IPv6 and roaming**: devices or carriers switch addresses/prefixes and exit points rapidly.
+- **Shared networks**: many staff share one NAT IP.
+- **Clock/timezone bugs**: source logs record local time while collectors assume UTC, creating phantom time gaps.
+- **App/backend calls**: server token requests carry different semantics than interactive human logins.
 
-Không phải mọi **VPN/proxy** đều an toàn: VPN do tổ chức quản trị có thể giải thích vị trí, còn residential proxy lạ có thể là dấu hiệu attacker. Việc gắn nhãn network phải dựa vào **nguồn có thẩm quyền và mức confidence**, không allowlist mọi ASN cloud.
+Not every **VPN/proxy** is safe: organization-managed VPNs explain shifts, whereas unfamiliar residential proxies may indicate attackers. Network labeling must rest on **authoritative sources and confidence**, never allowlisting every cloud ASN.
 
-### Khi chỉ có country-level location
+### When only country-level location exists
 
-Nếu provider chỉ tin được quốc gia hoặc có độ chính xác nhiều trăm km, không nên lấy **tọa độ trung tâm quốc gia** rồi suy ra một tốc độ chính xác từng km/h. Có thể **đánh giá vùng bất định**, hạ độ tin cậy hoặc tạm hoãn kết luận.
+If a provider is trustworthy only at country level or hundreds-of-km precision, never use **country centroid coordinates** to deduce exact km/h speeds. Instead **evaluate uncertainty zones**, lower confidence, or defer verdicts.
 
-## 7. Công thức khoảng cách và vận tốc biểu kiến
+## 7. Distance and apparent speed formulas
 
-Một mô hình hình học đơn giản có thể dùng **Haversine** để ước tính khoảng cách đường tròn lớn giữa hai tọa độ. Nó cho **khoảng cách ngắn gần đúng trên mặt cầu**, không phải tuyến đường người dùng thực sự đi.
+A simple geometric model can use **Haversine** to estimate great-circle distance between two coordinates. It yields **approximate shortest spherical distance**, not the route the user actually traveled.
 
-Với vĩ độ `φ`, kinh độ `λ` tính bằng radian và bán kính Trái Đất xấp xỉ `R = 6371 km`:
+With latitude `φ`, longitude `λ` in radians, and approximate Earth radius `R = 6371 km`:
 
 ```text
 dLat = phiB - phiA
@@ -162,20 +162,20 @@ elapsedHours = (eventTimeB - eventTimeA) / 3600000
 apparentKmh = distanceKm / elapsedHours
 ```
 
-**Phải kiểm soát đầu vào**: nếu `elapsedHours <= 0`, cùng event bị lặp, tọa độ lỗi hoặc clock không đáng tin, **không chia cho 0 rồi coi tốc độ vô hạn là bằng chứng**.
+**Validate inputs**: if `elapsedHours <= 0`, duplicate event, bad coordinates, or untrusted clocks, **never divide by zero and treat infinite speed as proof**.
 
-Ví dụ minh họa với khoảng cách 1.000 km và 10 phút:
-- `elapsedHours = 10 / 60 ≈ 0,1667`.
-- `apparentKmh ≈ 1000 / 0,1667 ≈ 6000 km/h`.
-- Đây là **vận tốc biểu kiến từ hai điểm geolocation**, không phải vận tốc thực của user.
+Illustrative example with 1,000 km and 10 minutes:
+- `elapsedHours = 10 / 60 ≈ 0.1667`.
+- `apparentKmh ≈ 1000 / 0.1667 ≈ 6000 km/h`.
+- This is **apparent speed between two geolocation points**, not true user speed.
 
-### Không biến threshold thành quy luật vật lý tuyệt đối
+### Do not turn thresholds into absolute laws of physics
 
-Một ngưỡng như `900 km/h` hoặc `1200 km/h` **chỉ là ví dụ cấu hình policy để thảo luận**, không phải tiêu chuẩn áp dụng toàn cầu. Có hành trình hàng không, thời gian chờ ở sân bay, sai số geolocation và nhiều kiểu egress. Khi xây detector thực, cần **đánh giá dữ liệu lịch sử, sai số và khả năng gây outage**, không dùng ngưỡng bừa như sự thật khách quan.
+A threshold like `900 km/h` or `1200 km/h` **is merely an illustrative policy setting for discussion**, not a universal global standard. Flights, layovers, geolocation error, and varied egress paths exist. In real detectors, **evaluate historical data, error bounds, and outage risks**, never treating arbitrary cutoffs as objective truth.
 
-## 8. Đưa độ bất định vào mô hình thay vì chỉ một con số
+## 8. Incorporating uncertainty instead of a single number
 
-Hai IP có thể được gắn tọa độ trung tâm, nhưng vị trí thực có thể nằm trong một **vùng sai số**. Để giảm false positive, detector có thể tính **một cận dưới thô** cho khoảng cách sau khi xét sai số:
+Two IPs may carry centroid coordinates while actual locations lie within **error zones**. To reduce false positives, detectors can compute a **rough lower bound** on separation after accounting for error:
 
 ```text
 centerDistanceKm = haversine(geoA.center, geoB.center)
@@ -186,70 +186,70 @@ deltaHours = (eventTimeB - eventTimeA) / 3600000
 minimumApparentKmh = minimumPlausibleSeparationKm / deltaHours
 ```
 
-Đây chỉ là **heuristic minh họa**. Các bán kính sai số của nhà cung cấp **không nhất thiết** là các ranh giới đảm bảo hay phân phối thống kê chuẩn; phép trừ bán kính không chứng minh một xác suất thực. Có thể chọn **ngưỡng confidence, loại mạng và mô hình phân phối sai số** tùy chất lượng provider.
+This is purely an **illustrative heuristic**. Provider error radii **are not necessarily** guaranteed bounds or standard statistical distributions; subtracting radii does not prove true probability. Choose **confidence thresholds, network types, and error models** matched to provider quality.
 
-### Ví dụ
+### Example
 
-- Hai vị trí trung tâm cách nhau 800 km.
-- Provider A ước lượng sai số 250 km; provider B ước lượng sai số 350 km.
-- Cận dưới sơ bộ chỉ còn `max(0, 800−250−350)=200 km`.
+- Two centroids are 800 km apart.
+- Provider A estimates 250 km error; provider B estimates 350 km error.
+- Preliminary lower bound drops to `max(0, 800 − 250 − 350) = 200 km`.
 
-Tốc độ từ **800 km** có thể rất đáng ngờ trong 10 phút, nhưng nếu định vị thực tế chỉ ràng buộc **200 km** thì detector không nên trình bày rằng khoảng cách chắc chắn là 800 km.
+Speed across **800 km** in 10 minutes looks stark, yet if positioning truly constrains separation to only **200 km**, the detector must not report 800 km as certain.
 
-**Nếu geolocation sai số quá lớn, label phù hợp là `GEO_LOW_CONFIDENCE`**, không phải tự động `ACCOUNT_COMPROMISED`.
+**When geolocation error is too wide, the right label is `GEO_LOW_CONFIDENCE`**, never automatically `ACCOUNT_COMPROMISED`.
 
-## 9. Correlation danh tính và session: ghép đúng các sự kiện
+## 9. Identity and session correlation: pairing the right events
 
-**Không chỉ so `username`.** Người dùng có thể đổi email, có account admin riêng hoặc được tuyển lại. Nhiều tenants có account trùng tên. Một event bị gán sai có thể tạo cảnh báo impossible travel cho hai người khác nhau.
+**Never match solely on `username`.** Users change emails, hold separate admin accounts, or get rehired. Different tenants share usernames. One misattributed event can fire impossible travel alerts across two distinct people.
 
-Các bước:
-1. Xác minh issuer/IdP có authority và subject ID ổn định.
-2. Resolve sang **canonical `identityId`** với `lifecycleGeneration`.
-3. Giữ riêng account bình thường và privileged account, nhưng biết chúng có thể thuộc cùng một người để phân tích risk.
-4. Xác định **auth transaction**, session ID reference và client app.
-5. Dedupe events do cùng một lần đăng nhập sinh ra ở nhiều RP/IdP.
-6. Chỉ ghép sự kiện có **cùng semantics** hoặc quy tắc hợp lệ để so.
-7. Kiểm timestamp/event order và tránh cross-tenant false correlation.
-8. Ghi lý do lựa chọn cặp A–B để auditor có thể tái kiểm tra.
+Steps:
+1. Verify authoritative issuer/IdP and stable subject ID.
+2. Resolve to **canonical `identityId`** with `lifecycleGeneration`.
+3. Keep regular and privileged accounts distinct, while linking them to the same human for risk analysis.
+4. Identify **auth transactions**, session ID references, and client apps.
+5. Deduplicate multiple events emitted across RPs/IdP from a single login.
+6. Pair only events with **comparable semantics** or valid comparison rules.
+7. Check timestamps/event ordering and prevent cross-tenant false correlation.
+8. Record why pair A–B was chosen so auditors can verify.
 
-### Cặp sự kiện đặc biệt
+### Special event pairs
 
-| Event A | Event B | Cách hiểu |
-| --- | --- | --- |
-| Interactive login A | Interactive login B | Cặp cơ bản cho human impossible travel |
-| Interactive login | SSO silent login tại RP khác | Có thể là cùng một IdP session qua proxy, không có di chuyển vật lý |
-| Interactive login | Refresh token request | Refresh có thể từ backend/refresh worker; cần phân biệt IP egress |
-| Interactive login | API request qua BFF | BFF IP thường không phải vị trí user |
-| Admin login | Privileged session activation | Cần xem actor, session và risk vì quyền cao |
-| User login | Service account API call | **Không** coi là cùng một người di chuyển |
-| Human access | Workload token issuance | **Không** suy vận tốc con người từ machine endpoint |
-| Event user cũ trước Leaver | Rehire cùng email | Không ghép khác lifecycle generation như một phiên liên tục |
+| Event A | Event B | How to interpret |
+|---|---|---|
+| Interactive login A | Interactive login B | Baseline pair for human impossible travel |
+| Interactive login | Silent SSO login at another RP | May be the same IdP session through a proxy, with no physical travel |
+| Interactive login | Refresh token request | Refresh may come from backend/refresh worker; separate egress IPs |
+| Interactive login | API call via BFF | BFF IP usually differs from user location |
+| Admin login | Privileged session activation | Inspect actor, session, and risk due to high privilege |
+| User login | Service account API call | **Do not** treat as the same person moving |
+| Human access | Workload token issuance | **Do not** infer human velocity from machine endpoints |
+| Pre-Leaver user event | Rehire with same email | Do not pair across lifecycle generations as one continuous session |
 
-## 10. Vì sao threshold cố định thường gây false positive?
+## 10. Why do fixed thresholds frequently cause false positives?
 
-Một quy tắc `distance > 500 km AND time < 30 phút` rất dễ áp dụng nhưng dễ sai vì:
-- Geolocation provider khác nhau cho cùng IP kết quả khác nhau.
-- Corporate VPN egress khiến một người “xuất hiện” ở nhiều nước trong vài phút.
-- Event có thể đến từ browser, mobile app, service backend, VDI.
-- Có thể có nhiều sign-ins thực từ cùng user khi dùng các thiết bị khác nhau.
-- Những event do IdP được ghi timestamp theo hệ thống khác hoặc được ingest trễ.
-- Có thể có travel hợp lệ, roaming, đường bay hoặc quốc gia biên giới.
-- Một attacker có thể dùng **proxy gần user** để tránh impossible travel hoàn toàn.
+A rule `distance > 500 km AND time < 30 minutes` is simple to write yet error-prone because:
+- Different geolocation providers map the same IP differently.
+- Corporate VPN egress makes one person "appear" in multiple countries within minutes.
+- Events originate from browsers, mobile apps, service backends, or VDI.
+- Legitimate multi-device logins happen simultaneously across user devices.
+- IdP events may be timestamped by varied systems or ingested late.
+- Legitimate flights, roaming, flight paths, and border regions occur.
+- Attackers can use **proxies near the user** to evade impossible travel entirely.
 
-### Cách hiệu chỉnh
+### How to calibrate
 
-Thiết kế **detection confidence** tách khỏi **business impact**:
-- **Geo confidence:** tọa độ đáng tin tới mức nào?
-- **Identity confidence:** có chắc hai event cùng actor/user session?
-- **Network explanation confidence:** IP thuộc VPN egress được quản trị hay proxy không rõ?
-- **Temporal confidence:** timestamp đúng và có đủ thời gian?
-- **Behavioral deviation:** thiết bị/ASN/method/session có mới, bất thường không?
-- **Resource impact:** chỉ xem trang thông tin hay thao tác cấp quyền admin/xuất dữ liệu?
-- **Mitigation confidence:** có MFA/passkey, device-bound credential và session revocation khả dụng không?
+Separate **detection confidence** from **business impact**:
+- **Geo confidence:** how reliable are the coordinates?
+- **Identity confidence:** are both events definitely the same actor/user session?
+- **Network explanation confidence:** is the IP a managed VPN egress or an unknown proxy?
+- **Temporal confidence:** are timestamps accurate with sufficient delta?
+- **Behavioral deviation:** are device/ASN/method/session new or unusual?
+- **Resource impact:** viewing an info page vs granting admin/exporting data?
+- **Mitigation confidence:** are MFA/passkeys, device-bound credentials, and session revocation available?
 
-Policy có thể dùng **ngưỡng phân tầng** và nhiều tín hiệu. Đừng tự biến một **risk score thống kê** thành khẳng định “99% chắc chắn attacker” nếu score không được hiệu chuẩn theo xác suất.
+Policies can use **tiered thresholds** and multiple signals. Never turn a **statistical risk score** into "99% certain attacker" unless calibrated to true probabilities.
 
-## 11. Kiến trúc Risk-based access cho Impossible travel
+## 11. Risk-based access architecture for Impossible travel
 
 ```mermaid
 flowchart LR
@@ -273,13 +273,13 @@ flowchart LR
     TUNE --> RISK
 ```
 
-**Tín hiệu không có giá trị nếu PEP không thực thi.** Nếu risk engine gửi `HIGH` tới log nhưng ứng dụng vẫn cấp session hoặc API vẫn Permit theo cache, không thể gọi là đã thực hiện adaptive access.
+**Signals have zero value if the PEP fails to enforce.** If the risk engine logs `HIGH` while the app still issues sessions or the API Permits via cache, adaptive access has not taken place.
 
-Một hệ thống hiện đại có thể đánh giá ở **lúc login**, **khi phát token**, **khi dùng session** hoặc **trước hành động nhạy cảm**. Khả năng và độ trễ khác nhau; phải ghi rõ khi nào chính sách được đánh giá và điểm enforcement nào thực hiện.
+Modern systems can evaluate at **login**, **token issuance**, **session usage**, or **prior to sensitive actions**. Capabilities and latencies vary; clearly document when policies evaluate and which enforcement point acts.
 
-## 12. JSON event minh họa: không chứa secret
+## 12. Illustrative event JSON: containing no secrets
 
-Ví dụ dưới đây mô tả một observation đã chuẩn hóa. Tọa độ là **điểm giả định**, chỉ để trình bày cấu trúc; không phải dữ liệu vị trí thật.
+The example below depicts a normalized observation. Coordinates are **hypothetical points** illustrating structure only; not real location data.
 
 ```json
 {
@@ -325,11 +325,11 @@ Ví dụ dưới đây mô tả một observation đã chuẩn hóa. Tọa độ
 }
 ```
 
-**`ipReference` không phải một địa chỉ IP để route**; đây là tham chiếu tới kho bảo mật có kiểm soát. Thực tế detector có thể cần địa chỉ IP đầy đủ để tra geolocation, nhưng evidence export cho auditor nên **redact/pseudonymize** theo mục tiêu. Đừng đưa raw access token, cookie, session bearer secret hoặc OTP vào audit event.
+**`ipReference` is not a routable IP address**; it references a controlled security vault. While detectors may need full IPs to query geolocation, evidence exported to auditors should **redact/pseudonymize** per purpose. Never place raw access tokens, cookies, session bearer secrets, or OTPs inside audit events.
 
-## 13. Ví dụ hành trình có cảnh báo và phân tích nguyên nhân
+## 13. Example alert journey and root-cause analysis
 
-Giả sử một nhân viên đăng nhập vào HR Portal qua IdP lúc 09:00 từ một IP được định vị ở **vùng A**, rồi đăng nhập tương tác vào Finance Portal lúc 09:08 từ IP được định vị ở **vùng B** cách khoảng 1.200 km.
+Suppose an employee signs into HR Portal via IdP at 09:00 from an IP located in **Region A**, then interactively signs into Finance Portal at 09:08 from an IP located in **Region B** roughly 1,200 km away.
 
 ```text
 09:00  Interactive sign-in A — region A, managed device D1
@@ -342,109 +342,109 @@ Giả sử một nhân viên đăng nhập vào HR Portal qua IdP lúc 09:00 t�
 09:11  Incident correlation with user and session inventory
 ```
 
-Cặp sự kiện này **đáng ưu tiên** vì không chỉ vị trí, mà còn **thiết bị mới và mạng chưa biết**. Nhưng điều tra vẫn cần kiểm **IP geolocation, source timestamps, session correlation và khả năng hai app đi qua egress khác nhau**.
+This pair **warrants priority** due not only to location, but also **new device and unfamiliar network**. Investigation must still verify **IP geolocation, source timestamps, session correlation, and whether the two apps route through separate egress paths**.
 
-### Kịch bản false positive với cùng người dùng
+### False-positive scenario with the same user
 
-Ngược lại:
-- 09:00 user tại văn phòng truy cập IdP qua **VPN corporate egress A**.
-- 09:08 VPN chuyển PoP sang **egress B** nhưng laptop/device ID, credential binding và IdP session giữ nguyên.
-- Geo map báo A–B cách 1.200 km.
+Conversely:
+- 09:00 user in office accesses IdP via **corporate VPN egress A**.
+- 09:08 VPN fails over PoP to **egress B** while laptop/device ID, credential binding, and IdP session stay unchanged.
+- Geo map reports A–B separated by 1,200 km.
 
-Trong kịch bản này, **vận tốc biểu kiến cao không tương ứng người dùng di chuyển**. Một risk engine chất lượng nên **hạ confidence hoặc classify known network transition**, không tự khóa toàn bộ tài khoản vì mỗi lần VPN failover.
+Here, **high apparent speed does not reflect user movement**. A quality risk engine should **lower confidence or classify a known network transition**, avoiding locking accounts on every VPN failover.
 
-## 14. Device signals, session continuity và authentication assurance
+## 14. Device signals, session continuity, and authentication assurance
 
-Để giảm cảnh báo sai, kết hợp những tín hiệu có thể xác minh:
+To cut false alerts, combine verifiable signals:
 
-| Tín hiệu | Gợi ý hữu ích | Không được hiểu quá mức |
-| --- | --- | --- |
-| **Managed device ID** | Cùng một thiết bị đã attested qua hai event | Device ID do client tự khai có thể giả |
-| **Device compliance** | Thiết bị còn được quản trị, posture đạt policy | Không chứng minh người cầm thiết bị đúng chủ |
-| **Passkey/WebAuthn** | Xác thực mạnh, một số credential có ràng buộc thiết bị | Không ngăn mọi session hijack sau login |
-| **MFA result** | Đã đáp ứng yêu cầu authentication tại mốc cụ thể | OTP/passkey không tự cấp authorization |
-| **Session continuity** | Hai event thuộc cùng RP/IdP session | Session bị chiếm vẫn có thể tạo hoạt động bất thường |
-| **New device/OS/client** | Bất thường nếu ngoài baseline | User có thể thay thiết bị hợp lệ |
-| **New ASN/network class** | Chuyển residential sang cloud/proxy | ASN là dấu hiệu, không phải danh tính attacker |
-| **Impossible travel + MFA fatigue** | Tín hiệu phối hợp nghiêm trọng hơn | Không gộp score một cách không giải thích |
-| **Admin action after login** | Tăng business impact | Cần RBAC/ABAC/PAM enforcement ở tài nguyên |
-| **Credential or token reuse** | Gợi ý session/token theft | Cần phân biệt refresh/roaming hợp lệ |
+| Signal | Useful clue | Avoid over-interpreting |
+|---|---|---|
+| **Managed device ID** | Same attested device across both events | Client-asserted device IDs are spoofable |
+| **Device compliance** | Device remains managed, posture passes policy | Does not prove the holder is the rightful owner |
+| **Passkey/WebAuthn** | Strong auth; some credentials are device-bound | Does not stop all post-login session hijacking |
+| **MFA result** | Met authentication requirement at that point | OTP/passkey does not grant authorization |
+| **Session continuity** | Both events share the same RP/IdP session | Hijacked sessions still generate unusual actions |
+| **New device/OS/client** | Unusual relative to baseline | Users legitimately replace devices |
+| **New ASN/network class** | Switch from residential to cloud/proxy | ASN is a clue, not an attacker's identity |
+| **Impossible travel + MFA fatigue** | Combined signal is far more severe | Do not blend scores without explanation |
+| **Admin action post-login** | Raises business impact | Requires RBAC/ABAC/PAM enforcement at resources |
+| **Credential or token reuse** | Hints at session/token theft | Distinguish legitimate refreshes/roaming |
 
-**Không phụ thuộc một định danh thiết bị do JavaScript tạo trên browser** như bằng chứng chắc chắn hai hoạt động từ cùng máy. Một tín hiệu thiết bị đáng tin thường cần **enrollment/attestation và bảo vệ khỏi tự khai** theo khả năng nền tảng.
+**Never rely on a JavaScript-generated browser device identifier** as conclusive proof that two activities came from the same machine. Trustworthy device signals require **enrollment/attestation and anti-spoofing** within platform capabilities.
 
-## 15. Rủi ro liên quan session cookie, access token và refresh token
+## 15. Risks involving session cookies, access tokens, and refresh tokens
 
-Impossible travel thường được áp trên **IdP sign-in logs**, nhưng truy cập trái phép có thể xảy ra **sau khi phiên đã tạo**.
+Impossible travel typically runs over **IdP sign-in logs**, yet unauthorized access happens **after sessions are created**.
 
-| Hoạt động | Có thể quan sát ở đâu? | Rủi ro và giới hạn |
-| --- | --- | --- |
-| **Interactive login** | IdP/RP auth logs | Phù hợp đánh giá vị trí người dùng nếu IP đáng tin |
-| **Silent SSO** | IdP hoặc RP auth transaction | Có thể là browser/session cũ, không phải user mới di chuyển |
-| **Refresh token exchange** | OAuth authorization server | IP có thể thuộc backend/BFF/thiết bị; không so trực tiếp nếu khác semantics |
-| **Access token use** | Resource server/API gateway | Địa chỉ có thể là API proxy, không phải user |
-| **Session cookie reuse** | RP session logs | Có thể báo chiếm phiên khi IP/device thay bất thường |
-| **API key/PAT use** | SaaS/cloud API | Là hoạt động principal kỹ thuật, không bắt buộc là human travel |
-| **mTLS service request** | Service mesh/API gateway | Là network placement/workload identity, không phải di chuyển con người |
+| Activity | Where observable? | Risks and limitations |
+|---|---|---|
+| **Interactive login** | IdP/RP auth logs | Suitable for assessing user location when IP is trusted |
+| **Silent SSO** | IdP or RP auth transactions | May reflect an existing browser/session rather than user travel |
+| **Refresh token exchange** | OAuth authorization server | IP may be backend/BFF/device; avoid direct comparison if semantics differ |
+| **Access token use** | Resource server/API gateway | Address may be API proxy, not user |
+| **Session cookie reuse** | RP session logs | Can reveal session theft if IP/device shifts oddly |
+| **API key/PAT use** | SaaS/cloud API | Technical principal activity, not necessarily human travel |
+| **mTLS service request** | Service mesh/API gateway | Network placement/workload identity, not human movement |
 
-**Một logout ở IdP không nhất thiết kết thúc mọi RP sessions hoặc token đã phát**. Khi cảnh báo là **session hijacking**, chỉ bắt user làm MFA ở phiên mới chưa chặn được bản sao cookie cũ nếu RP vẫn chấp nhận. Phải có **session revocation/token strategy** phù hợp với loại credential.
+**An IdP logout does not necessarily end all issued RP sessions or tokens.** When alerting on **session hijacking**, merely prompting MFA on a new session fails to stop a stolen cookie if the RP still accepts it. Deploy **session revocation/token strategies** matched to each credential type.
 
-### JWT và quyền tồn dư
+### JWTs and residual access
 
-Resource server có thể tiếp tục chấp nhận JWT đã ký tới `exp` nếu chỉ kiểm chữ ký và claim tĩnh. Cần biết introspection, denylist, session/entitlement version, TTL và policy runtime có hỗ trợ hay không. Đừng báo “đã chặn” khi mới phát notification mà API vẫn Permit.
+Resource servers keep accepting signed JWTs until `exp` if they validate only signatures and static claims. Know whether introspection, denylists, session/entitlement versioning, short TTLs, and runtime policies are supported. Never report "blocked" after emitting a notification while the API still Permits.
 
-## 16. Giới hạn baseline và các nhóm nguồn mạng tin cậy
+## 16. Baseline boundaries and trusted network groups
 
-**Baseline** nên là mô hình có kiểm soát, không phải một allowlist “người này luôn ở Việt Nam”.
+A **baseline** should be a controlled model, not an allowlist saying "this person is always in Vietnam."
 
-Một số nguồn hợp pháp nên xem xét:
-- **Known corporate VPN/SASE/ZTNA egress** được đội Network quản lý; có danh sách versioned, owner, thời hạn và xác nhận nguồn.
-- **Managed VDI/browser virtualization**: traffic đi ra từ region được quản trị, event user nên gắn device/VDI session.
-- **Mobile carriers/roaming**: IP egress không luôn ở đúng địa điểm user.
-- **Partner IdP/B2B access**: nguồn login và home tenant khác resource organization.
-- **Travel policy exceptions**: có phê duyệt và thời hạn, nhưng không cho phép bỏ qua credential compromise.
-- **High-risk hosting or anonymizing networks**: cloud proxy, Tor hoặc dịch vụ anonymization; dùng reputation có chất lượng.
+Legitimate sources to account for:
+- **Known corporate VPN/SASE/ZTNA egress** managed by Networking; maintain a versioned, owned, expiring, verified list.
+- **Managed VDI/browser virtualization**: traffic exits from managed regions; user events should link to device/VDI sessions.
+- **Mobile carriers/roaming**: egress IPs often differ from user whereabouts.
+- **Partner IdP/B2B access**: login origin and home tenant differ from the resource organization.
+- **Travel policy exceptions**: approved and time-bounded, yet never waiving credential compromise.
+- **High-risk hosting or anonymizing networks**: cloud proxies, Tor, or anonymizers; rely on quality reputation data.
 
-### Known network không được thành bỏ qua mọi rủi ro
+### Known networks must never skip all risk checks
 
-Nếu attacker chiếm một corporate VPN account hoặc xuất hiện từ egress đã allowlist, **impossible travel có thể không cảnh báo**. Do đó, chính sách chỉ nên **điều chỉnh trọng số geolocation**, còn **MFA, device trust, JML status, risk signals và resource authorization** vẫn phải được thực thi.
+If an attacker steals a corporate VPN account or exits via an allowlisted egress, **impossible travel may stay silent**. Policies should only **adjust geolocation weighting**, while **MFA, device trust, JML status, risk signals, and resource authorization** remain enforced.
 
 ### Baseline drift
 
-Khi công ty đổi VPN/SASE provider hoặc chuyển region của IdP, một batch false positives có thể tăng đột ngột. Ghi thay đổi hạ tầng, version network metadata và monitor precision sau rollout; không “chữa” bằng cách tắt toàn bộ geo risk detector vĩnh viễn.
+When the company swaps VPN/SASE providers or moves IdP regions, false positives can spike. Log infrastructure changes, version network metadata, and monitor post-rollout precision; never "fix" it by disabling geo risk detectors permanently.
 
-## 17. Risk score nhiều tín hiệu và chính sách ra quyết định
+## 17. Multi-signal risk scoring and decision policies
 
-Một risk engine có thể tính **độ bất thường** và **độ nghiêm trọng** riêng, sau đó áp policy theo loại tài nguyên.
+A risk engine can calculate **anomaly degree** and **severity** separately, then apply policies by resource type.
 
-| Trường hợp | Geo anomaly | Bối cảnh khác | Hành động tham khảo |
-| --- | --- | --- | --- |
-| VPN egress change có quản trị | Cao trên tọa độ | Same attested device, same session, verified egress | Log/suppress geo signal theo scope; vẫn enforce authz |
-| IP mới nhưng vị trí gần | Thấp | Managed device + passkey | Allow theo policy thông thường |
-| Hai nơi rất xa | Cao | New unmanaged device, unfamiliar ASN | Strong step-up, restrict risky action, triage |
-| Hai nơi xa + hành động cấp admin | Cao | Privileged role activation requested | Hold/deny privileged action, SOC/PAM escalation |
-| Location dữ liệu mơ hồ | Không chắc | No corroborating signal | Không kết luận compromise; thử bổ sung dữ liệu |
-| Leaver account đăng nhập | Không quan trọng | Lifecycle status=LEAVER | Deny theo lifecycle, không cần geo score |
-| Service Retired mint token | Không áp dụng human travel | Trust vẫn phát credentials | Deny/retire service principal theo JML |
-| Session token từ mạng khác | Có thể cao | Token cùng `sid` bị dùng đồng thời | Revoke/challenge theo session-theft policy |
-| Guest truy cập tenant hết sponsor | Không quan trọng | Local resource access hết hiệu lực | Deny entitlement dù home IdP login hợp lệ |
+| Scenario | Geo anomaly | Other context | Reference action |
+|---|---|---|---|
+| Managed VPN egress shift | High on coordinates | Same attested device, same session, verified egress | Log/suppress geo signal per scope; still enforce authz |
+| New IP yet nearby location | Low | Managed device + passkey | Allow under normal policy |
+| Two distant locations | High | New unmanaged device, unfamiliar ASN | Strong step-up, restrict risky actions, triage |
+| Two distant locations + admin grant | High | Privileged role activation requested | Hold/deny privileged action, SOC/PAM escalation |
+| Ambiguous location data | Uncertain | No corroborating signal | Do not conclude compromise; seek extra data |
+| Leaver account sign-in | Irrelevant | Lifecycle status=LEAVER | Deny per lifecycle; geo score unneeded |
+| Retired service mints token | Human travel inapplicable | Trust still issues credentials | Deny/retire service principal per JML |
+| Session token from new network | Potentially high | Same `sid` used concurrently | Revoke/challenge per session-theft policy |
+| Guest accesses tenant past sponsor | Irrelevant | Local resource access expired | Deny entitlement even if home IdP login succeeds |
 
-**Không có một bảng điểm cố định đạt chuẩn cho mọi tổ chức.** Threshold và phản ứng cần được version hóa, kiểm thử đối với **false positives, false negatives, tác động availability và nguy cơ dữ liệu**.
+**No single fixed point table fits every enterprise.** Thresholds and responses must be versioned and tested against **false positives, false negatives, availability impact, and data risk**.
 
-### Actions nên được mô tả rõ
+### Actions must be clearly defined
 
-- `ALLOW`: cấp phiên/truy cập nếu authentication, lifecycle và authorization đều hợp lệ.
-- `ALLOW_WITH_MONITORING`: cho truy cập trong phạm vi nhưng ghi tín hiệu rủi ro/giám sát.
-- `STEP_UP_REQUIRED`: yêu cầu authentication mạnh hoặc mới hơn, **không tự mở role**.
-- `RESTRICT_PRIVILEGED_ACTION`: giữ phiên cơ bản nhưng không cho thao tác có blast radius cao.
-- `HOLD_FOR_REVIEW`: chờ xử lý theo workflow/incident SLA khi policy cho phép.
-- `DENY`: từ chối request hoặc tạo session khi quy tắc rủi ro/lifecycle yêu cầu.
-- `REVOKE_AND_INVESTIGATE`: vô hiệu session/token có liên quan và mở incident khi đủ dấu hiệu.
+- `ALLOW`: grant session/access when authentication, lifecycle, and authorization all pass.
+- `ALLOW_WITH_MONITORING`: grant scoped access while logging risk/monitoring signals.
+- `STEP_UP_REQUIRED`: require stronger or fresher authentication, **never auto-granting roles**.
+- `RESTRICT_PRIVILEGED_ACTION`: preserve basic session while blocking high-blast-radius operations.
+- `HOLD_FOR_REVIEW`: await workflow/incident SLA resolution where policy allows.
+- `DENY`: reject requests or session creation when risk/lifecycle rules mandate.
+- `REVOKE_AND_INVESTIGATE`: invalidate associated sessions/tokens and open an incident when sufficiently evidenced.
 
-Đừng tự động khóa toàn bộ tài khoản vì **một GeoIP lookup thiếu tin cậy** nếu có giải pháp đánh giá rủi ro ít gây gián đoạn hơn mà vẫn bảo vệ resource.
+Never auto-lock entire accounts over **one unreliable GeoIP lookup** if less disruptive risk controls can protect the resource.
 
-## 18. Risk engine pseudocode: đánh giá hai sự kiện có kiểm soát
+## 18. Risk engine pseudocode: controlled two-event evaluation
 
-Giả mã này minh họa cách **tách event quality, geo anomaly, supporting signals và policy action**. Đây **không** phải thuật toán của một IdP cụ thể.
+This pseudocode shows how to **separate event quality, geo anomaly, supporting signals, and policy actions**. It is **not** a specific IdP's algorithm.
 
 ```text
 evaluateImpossibleTravel(candidateA, candidateB, requestedAction):
@@ -521,18 +521,18 @@ evaluateImpossibleTravel(candidateA, candidateB, requestedAction):
     return decision
 ```
 
-### Giới hạn của giả mã
+### Pseudocode limitations
 
-- `uncertaintyKm` không phải metadata có cùng semantics giữa mọi GeoIP provider.
-- Identity/session correlation phải chống **trộn người hoặc trộn egress của backend**.
-- `riskModel` cần calibration; scoring không đồng nghĩa xác suất chắc chắn attacker.
-- Policy engine cần kiểm **nguồn vòng đời hiện hành**; một Leaver bị disable không được Allow do geo score thấp.
-- Nếu dữ liệu không đủ, chuyển `INSUFFICIENT_DATA` chứ không suy ra `TRAVEL_CONFIRMED`.
-- Khi user đã có session, event này chưa tự revoke phiên; **enforcement** và runtime verification là các bước riêng.
+- `uncertaintyKm` does not carry uniform semantics across all GeoIP providers.
+- Identity/session correlation must prevent **mixing people or mixing backend egress**.
+- `riskModel` needs calibration; scoring never equals definite attacker probability.
+- The policy engine must check **current lifecycle state**; a disabled Leaver cannot be Allowed due to low geo score.
+- If data is lacking, yield `INSUFFICIENT_DATA` rather than `TRAVEL_CONFIRMED`.
+- Once a user already holds a session, this check alone does not revoke it; **enforcement** and runtime verification are separate steps.
 
-## 19. SQL minh họa: lấy cặp đăng nhập kế tiếp của cùng identity
+## 19. Illustrative SQL: pairing consecutive sign-ins of the same identity
 
-Trong một hệ thống đã chuẩn hóa sign-in events, có thể lấy các cặp đăng nhập liên tiếp rồi đưa vào geo/risk engine. Ví dụ SQL dưới đây là **giả định cho một schema nội bộ có dữ liệu đã được phép xử lý**, không phải truy vấn chạy được trên mọi IdP:
+In a system with normalized sign-in events, consecutive logins can be paired for geo/risk evaluation. The SQL below is **hypothetical for an authorized internal schema**, not runnable across all IdPs:
 
 ```sql
 WITH trusted_interactive_signins AS (
@@ -581,112 +581,112 @@ FROM paired
 WHERE previous_event_id IS NOT NULL;
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Truy vấn này **chưa tính Haversine, geo uncertainty hoặc risk score**. Nó chỉ dựng các cặp event để bộ xử lý chuyên trách đánh giá.
-- `PARTITION BY identity_id, lifecycle_generation` tránh ghép Rehire khác generation; trong môi trường nhiều issuer/tenant, mapping phải bảo đảm ổn định trước khi chạy.
-- Nếu `start_time_utc` cắt giữa hai lần login, event ngay trước đầu cửa sổ sẽ không có trong nguồn và cặp có thể **bị bỏ sót**. Cần lookback đủ theo policy và đánh dấu sampling window.
-- `LAG` trên events đã **lọc** có thể bỏ qua những event trung gian quan trọng như successful silent SSO, device migration hoặc session revocation. Pipeline nên giữ liên kết tới full event stream để giải thích.
-- Không dùng query này để **khóa tài khoản trực tiếp** chỉ vì xuất ra một cặp. Phải đánh giá nguồn, device/network context, quyền và policy enforcement.
-- Không gửi bảng chứa IP hoặc dữ liệu cá nhân cho nơi không có quyền. Có thể dùng protected references và audit access cho pipeline.
+- This query **does not compute Haversine, geo uncertainty, or risk scores**. It merely constructs event pairs for a dedicated processor.
+- `PARTITION BY identity_id, lifecycle_generation` prevents pairing Rehires across generations; in multi-issuer/tenant setups, verify stable mappings beforehand.
+- If `start_time_utc` cuts between two logins, the event just prior to the window is missing and pairs may be **missed**. Provide sufficient lookback per policy and track sampling windows.
+- `LAG` over **filtered** events can skip crucial intervening events like successful silent SSO, device migration, or session revocation. Keep links to the full event stream for explainability.
+- Never use this query to **lock accounts directly** simply because a pair emerged. Verify sources, device/network context, permissions, and policy enforcement.
+- Never expose tables holding IPs or personal data to unauthorized consumers. Use protected references and audit pipeline access.
 
-### Sự kiện đến muộn
+### Late-arriving events
 
-Nếu một login lúc 09:02 được ingest sau khi detector đã đánh giá cặp 09:00 và 09:10, hệ thống có thể cần **tính lại window**. Giữ `eventId`, source sequence và evaluation version; không phát nhiều incident giống nhau vì event queue retry.
+If a login at 09:02 ingests after the detector already evaluated the 09:00–09:10 pair, the system may need to **recompute the window**. Retain `eventId`, source sequence, and evaluation version, avoiding duplicate incidents on queue retries.
 
-## 20. Impossible travel tại IdP, RP và luồng OIDC/SSO
+## 20. Impossible travel across IdP, RP, and OIDC/SSO flows
 
-**IdP** thường là nơi quan sát login event xuyên nhiều ứng dụng; **Relying Party (RP)** có session riêng và có thể đưa ra chính sách truy cập mạnh hơn cho nghiệp vụ nhạy cảm.
+The **IdP** typically observes login events across many apps; **Relying Parties (RPs)** maintain local sessions and can impose stricter policies for sensitive workflows.
 
-### Ở IdP
+### At the IdP
 
-IdP có thể:
-1. Nhận authentication request và xác định account/tenant.
-2. Đánh giá IP, device, history và authentication method.
-3. Phát risk signal từ các sign-ins có thể so sánh.
-4. Yêu cầu MFA/step-up, challenge device hoặc deny login theo policy.
-5. Tạo session hoặc phát OIDC/SAML assertion/token khi đủ điều kiện.
-6. Ghi sự kiện decision/risk và session reference, không log secret.
+The IdP can:
+1. Receive authentication requests and identify accounts/tenants.
+2. Evaluate IP, device, history, and authentication methods.
+3. Emit risk signals across comparable sign-ins.
+4. Require MFA/step-up, device challenges, or deny logins per policy.
+5. Create sessions or issue OIDC/SAML assertions/tokens when eligible.
+6. Log decision/risk events and session references without secrets.
 
-**IdP `SUCCESS` không có nghĩa RP phải cấp mọi quyền.** RP vẫn phải kiểm assertion, map account, kiểm policy JML và entitlement của ứng dụng.
+**IdP `SUCCESS` does not require RPs to grant all permissions.** RPs must still validate assertions, map accounts, and enforce JML policies and app entitlements.
 
-### Ở OIDC RP
+### At an OIDC RP
 
-Một RP nhận Authorization Code Flow nên kiểm `state`/PKCE và validation ID token (`iss`, `aud`, `exp`, `nonce` khi sử dụng), rồi **tạo session riêng**. Nếu RP đòi authentication mới, có thể dùng các tham số giao thức như **`max_age`** khi OP hỗ trợ và RP xác minh `auth_time` tương ứng. Yêu cầu **mức bảo đảm** có thể gắn với `acr`/`amr` theo **contract và policy của OP**, không đoán MFA đã xảy ra chỉ vì thấy một trang login.
+An RP running Authorization Code Flow should validate `state`/PKCE and ID token claims (`iss`, `aud`, `exp`, `nonce` when used), then **create its own session**. If the RP needs fresh authentication, it may pass protocol parameters like **`max_age`** when supported by the OP and verify `auth_time` accordingly. **Assurance requirements** can bind to `acr`/`amr` per **OP contract and policy**, never guessing MFA happened just from seeing a login page.
 
-**`prompt=login` không tự biến xác thực yếu thành phishing-resistant MFA.** Cần xác định và xác minh phương thức thực sự đạt yêu cầu.
+**`prompt=login` does not turn weak auth into phishing-resistant MFA.** Explicitly specify and verify methods meeting requirements.
 
-### Ở SAML SP
+### At a SAML SP
 
-SP phải kiểm chữ ký, issuer, audience, recipient, điều kiện thời gian, InResponseTo/replay theo profile trước khi cấp session. Risk signal từ IdP có thể không có định dạng chung trong assertion của mọi sản phẩm; nếu SP cần quyết định riêng, phải có **đường nhận tín hiệu đáng tin và contract rõ**.
+The SP must validate signatures, issuer, audience, recipient, time conditions, and InResponseTo/replay per profile before issuing a session. IdP risk signals lack a universal assertion format across all products; if an SP needs its own decisions, ensure a **trusted signal channel and clear contract**.
 
-### Logout SSO là vấn đề riêng
+### SSO logout is a separate problem
 
-OIDC RP-Initiated/Front-/Back-Channel Logout hoặc SAML SLO **có thể** phối hợp kết thúc phiên khi được hỗ trợ và tích hợp đúng, nhưng **không thể mặc định logout IdP vô hiệu mọi SP/RP sessions tức thời**. Một quyết định `REVOKE_AND_INVESTIGATE` phải kiểm **những sessions/tokens thực sự đã bị chặn**.
+OIDC RP-Initiated/Front-/Back-Channel Logout or SAML SLO **can** coordinate session termination when supported and properly integrated, yet **cannot assume IdP logout kills every SP/RP session instantaneously**. A `REVOKE_AND_INVESTIGATE` decision must verify **which sessions/tokens were actually blocked**.
 
-## 21. Chọn step-up MFA phù hợp thay vì khóa account vô điều kiện
+## 21. Choosing appropriate step-up MFA instead of unconditional account locks
 
-Khi Impossible travel có độ tin cậy và rủi ro đủ cao, **step-up authentication** là một trong các hành động có thể dùng, đặc biệt trước hành động nhạy cảm.
+When Impossible travel carries sufficient confidence and risk, **step-up authentication** is one usable response, especially before sensitive actions.
 
-| Tình huống | Hành động hợp lý theo policy | Lưu ý |
-| --- | --- | --- |
-| Geo risk trung bình, session hợp lệ | Thêm monitoring hoặc yêu cầu freshness khi nhạy cảm | Không tạo ma sát cho mọi request |
-| Geo risk cao, device mới | Yêu cầu MFA mạnh/reauthentication, có thể hold thao tác đặc quyền | Đừng dựa OTP SMS nếu policy yêu cầu phishing-resistant |
-| Nghi session hijack | Revoke session bị nghi và yêu cầu login mới từ channel tin cậy | Step-up chỉ ở phiên mới không chặn cookie bị đánh cắp |
-| Account Leaver | Deny và deprovision | MFA không được override trạng thái Leaver |
-| Admin/PAM activation bất thường | Step-up và approval/JIT, hoặc deny theo rủi ro | Approval không thay SoD và role eligibility |
-| VPN corporate đã xác minh | Điều chỉnh geo signal, vẫn kiểm role/tenant | Không miễn mọi authentication/authorization |
-| High-value data export | Resource action policy có thể yêu cầu fresh proof | Kiểm action/resource ngoài geo anomaly |
+| Situation | Sensible policy action | Notes |
+|---|---|---|
+| Medium geo risk, valid session | Increase monitoring or demand freshness for sensitive steps | Avoid friction on every request |
+| High geo risk, new device | Require strong MFA/reauthentication; optionally hold privileged actions | Do not rely on SMS OTP if policy requires phishing-resistant |
+| Suspected session hijack | Revoke suspect session and force fresh login on trusted channel | Step-up on a new session won't stop stolen cookies |
+| Leaver account | Deny and deprovision | MFA must never override Leaver status |
+| Unusual Admin/PAM activation | Step-up plus approval/JIT, or deny per risk | Approval never replaces SoD or role eligibility |
+| Verified corporate VPN | Adjust geo signal; still check roles/tenants | Never waive all authentication/authorization |
+| High-value data export | Resource action policy can require fresh proof | Check action/resource beyond geo anomaly alone |
 
-### Yêu cầu step-up an toàn
+### Safe step-up requirements
 
-- Thông báo/challenge phải được tạo bởi **IdP hoặc RP tin cậy**, không bằng link lạ trong email/SMS theo mẫu dễ phishing.
-- Xác minh **đúng identity, session, authentication transaction và thời điểm**.
-- Kiểm chống MFA fatigue và push bombing; không dùng “user đã bấm approve” một cách mù quáng nếu có nhiều push bất thường.
-- Ưu tiên **phương thức chống phishing như WebAuthn/FIDO2 passkeys/security keys** khi phù hợp rủi ro và chính sách.
-- Sau khi MFA hoàn thành, vẫn cần kiểm **entitlement và lifecycle**, không auto cấp role admin.
-- Lưu **outcome/method/assurance reference**, không lưu OTP, password hoặc private key trong audit.
-- Nếu tài khoản nghi đã bị chiếm, **chỉ step-up có thể không đủ**; phải cân nhắc revoke phiên, reset authenticator, kiểm recovery methods và incident.
+- Prompts/challenges must originate from a **trusted IdP or RP**, never via suspicious email/SMS links prone to phishing.
+- Verify the **right identity, session, authentication transaction, and timestamp**.
+- Guard against MFA fatigue and push bombing; never blindly accept "user clicked approve" amid bursts of odd pushes.
+- Prefer **phishing-resistant methods like WebAuthn/FIDO2 passkeys/security keys** where risk and policy fit.
+- Once MFA finishes, still verify **entitlements and lifecycle**, never auto-granting admin roles.
+- Store **outcome/method/assurance references**, never OTPs, passwords, or private keys in audits.
+- If account takeover is suspected, **step-up alone may be insufficient**; consider revoking sessions, resetting authenticators, checking recovery methods, and opening an incident.
 
-### Không chặn người dùng hợp lệ không có đường phục hồi
+### Do not block legitimate users without a recovery path
 
-Rủi ro của policy gồm **account lockout, hỗ trợ bị quá tải và ngắt quy trình sản xuất**. Đối với nhiều use cases, có thể cho **read-only operations**, bắt step-up cho write/admin hoặc đưa vào review ngắn hạn thay vì khóa toàn bộ. Tuy nhiên, lựa chọn phải theo **mức rủi ro dữ liệu và hậu quả**, không chỉ trải nghiệm người dùng.
+Policy risks include **account lockouts, helpdesk overload, and halted production workflows**. For many use cases, allow **read-only operations**, require step-up for writes/admin, or route to short-term review instead of total locks. Base choices on **data risk and impact**, not user convenience alone.
 
-## 22. Joiner: baseline của danh tính mới và tín hiệu địa lý
+## 22. Joiner: new identity baselines and geographic signals
 
-Trong giai đoạn **Joiner**, người mới có ít lịch sử đăng nhập; “unusual country” hoặc “new device” có thể là **trạng thái bình thường của account mới**, không mặc định là attacker.
+During **Joiner**, new staff lack sign-in history; "unusual country" or "new device" can be a **normal onboarding state**, not an attacker by default.
 
-Các kiểm soát:
-1. Xác minh **identity proofing/enrollment** và source HRIS/contract có thẩm quyền.
-2. Account chỉ active theo **effective start date** và quyền được duyệt.
-3. IdP phát credential/MFA đúng người, kiểm đăng ký thiết bị hoặc authenticator.
-4. Đặt **baseline confidence thấp** khi chưa đủ lịch sử; dùng signals khác.
-5. Phân biệt initial enrollment, first login, password reset và silent SSO.
-6. Nếu invitation hoặc bootstrap credential bị lộ, xử lý **credential exposure**, không chỉ đánh dấu geo anomaly.
-7. Role birthright được cấp theo policy/role catalog; không vì risk score thấp mà cấp quyền cao.
-8. Nếu onboarding bị hủy, ngăn phát session/token mới và xử lý account/entitlements đã tạo.
+Controls:
+1. Verify **identity proofing/enrollment** and authoritative HRIS/contract sources.
+2. Accounts activate strictly per **effective start date** and approved rights.
+3. IdP issues credentials/MFA to the right person and verifies device/authenticator enrollment.
+4. Set **low baseline confidence** while history is thin; lean on other signals.
+5. Separate initial enrollment, first login, password resets, and silent SSO.
+6. If invitations or bootstrap credentials leak, handle as **credential exposure**, not merely a geo anomaly.
+7. Birthright roles are granted per policy/role catalog; never grant elevated roles from low risk scores.
+8. If onboarding cancels, prevent issuing new sessions/tokens and clean up created accounts/entitlements.
 
-### Ví dụ
+### Example
 
-Nhân viên mới ở môi trường làm việc từ xa có thể lần đầu login qua corporate VPN với egress ở quốc gia khác nơi đăng ký hợp đồng. Đây là trường hợp **cần kiểm device/identity binding**, không nên coi country mismatch một mình là xác nhận mạo danh.
+A remote Joiner may log in for the first time over a corporate VPN exiting in a different country than their HR contract country. This requires **checking device/identity bindings**, rather than treating a lone country mismatch as confirmed impersonation.
 
 ### JIT provisioning
 
-Một số RP tạo account lúc first SSO login theo **Just-in-Time provisioning**. Quy trình đó vẫn phải kiểm issuer/subject correlation, tenant, entitlement policy và eligibility. **Email được đánh dấu verified không chứng minh user là nhân viên hoặc có quyền Finance**.
+Some RPs create accounts on first SSO login via **Just-in-Time provisioning**. That flow still requires validating issuer/subject correlation, tenant, entitlement policies, and eligibility. **An email marked verified does not prove the user is an employee or holds Finance rights**.
 
-## 23. Mover: khi user đổi nơi làm việc, team, tenant hoặc quyền
+## 23. Mover: when users change work locations, teams, tenants, or roles
 
-**Mover** có thể đi kèm thay thành phố, quốc gia, văn phòng, team, legal entity hoặc chuyển sang làm remote. Nếu baseline cũ được xem là “địa điểm đúng duy nhất”, false positives có thể tăng sau chuyển đổi hợp lệ.
+A **Mover** can involve changing cities, countries, offices, teams, legal entities, or shifting to remote work. Treating old baselines as "the one true location" spikes false positives after legitimate transitions.
 
-Cần tách:
-- **Job/role change:** RBAC/ABAC entitlements cần `toGrant/toRevoke/toKeep`.
-- **Work-location change:** context để hiệu chỉnh geo baseline theo nguồn có thẩm quyền, không tự cấp role.
-- **Tenant/legal entity move:** resource access phải giới hạn tenant mới, gỡ tenant cũ đúng effectiveAt.
-- **Manager/owner change:** quyền phê duyệt và review routing cần cập nhật, ghi authority thời điểm quyết định.
-- **Device/network change:** onboarding thiết bị mới, VPN mới, policy của văn phòng mới.
-- **Session continuity:** RP session/JWT claims có thể lưu role cũ sau khi Mover.
+Separate:
+- **Job/role changes:** RBAC/ABAC entitlements require `toGrant/toRevoke/toKeep`.
+- **Work-location changes:** context to recalibrate geo baselines from authoritative sources, never auto-granting roles.
+- **Tenant/legal entity moves:** restrict resource access to the new tenant and remove the old tenant at `effectiveAt`.
+- **Manager/owner changes:** update approval rights and review routing, recording authority at decision time.
+- **Device/network changes:** new device onboarding, new VPN, new office policies.
+- **Session continuity:** RP sessions/JWT claims may retain old roles post-Mover.
 
-### Ví dụ privilege creep
+### Privilege creep example
 
 ```text
 Before Mover:
@@ -706,118 +706,118 @@ Expected:
   REEVALUATE sessions, tokens, PAM and direct grants
 ```
 
-**Không chỉ suppress Impossible travel vì user đã chuyển quốc gia.** Một event lạ vẫn cần authentication, device assurance và policy check. Và **đổi location không tự gỡ quyền cũ**; entitlement reconciliation là một workflow riêng.
+**Do not simply suppress Impossible travel because the user relocated.** An odd event still needs authentication, device assurance, and policy checks. And **location shifts do not automatically strip old roles**; entitlement reconciliation is a separate workflow.
 
-## 24. Leaver, suspension và rehire: lifecycle vượt lên trên geo score
+## 24. Leaver, suspension, and rehire: lifecycle overrides geo scores
 
-Khi người đã **Leaver** hoặc account bị suspend vì rủi ro, chính sách truy cập không được phụ thuộc vào việc có Impossible travel hay không.
+When someone becomes a **Leaver** or an account is suspended for risk, access policy must never hinge on whether Impossible travel fired.
 
-| Trạng thái JML | Nguyên tắc quyết định | Evidence liên quan |
-| --- | --- | --- |
-| **Pending Joiner** | Chưa full access trước `effectiveAt` theo policy | HRIS/contract start date và provisioning status |
-| **Active** | Risk-based access + authorization đang có | IdP auth, roles, sessions, risk |
-| **Mover** | Quyền hiện hành cập nhật; session và geo baseline được rà | HRIS event, role diff, readback |
-| **Suspended/Blocked** | Restrict/deny theo nguồn policy | Risk/incident decision, account state |
-| **Leaver** | Không cho login/authorization trái policy sau effective time | Deprovisioning, token/session revocation, runtime denial |
-| **Rehire** | Bắt đầu generation mới, kiểm entitlement lại | New lifecycle event, mapping và approval |
+| JML state | Decision principle | Related evidence |
+|---|---|---|
+| **Pending Joiner** | No full access before `effectiveAt` per policy | HRIS/contract start date and provisioning state |
+| **Active** | Risk-based access + active authorizations | IdP auth, roles, sessions, risk |
+| **Mover** | Current rights updated; sessions and geo baseline reviewed | HRIS event, role diff, readback |
+| **Suspended/Blocked** | Restrict/deny per policy source | Risk/incident decision, account state |
+| **Leaver** | No out-of-policy login/authorization post-effective time | Deprovisioning, token/session revocation, runtime denial |
+| **Rehire** | Starts new generation; re-evaluate entitlements | New lifecycle event, mapping, and approval |
 
-Một tài khoản đã Leaver có thể được attacker truy cập từ **cùng thành phố với chủ tài khoản**, nên Impossible travel không cảnh báo. Vì vậy **lifecycle deny** phải là một cổng kiểm soát độc lập.
+A Leaver account may be accessed by an attacker from **the exact same city as the former owner**, leaving Impossible travel silent. Hence **lifecycle deny** must be an independent control gate.
 
-### Event đến trễ
+### Late-arriving events
 
-Giả sử HRIS gửi Leaver version 52 lúc 10:00, rồi worker queue nhận một Mover version 49 lúc 10:02. Không được dùng event cũ để tái cấp role hoặc đánh dấu account Active. Risk engine và IAM orchestrator cần **source version, generation và idempotency**.
+Suppose HRIS sends Leaver version 52 at 10:00, then a worker queue processes Mover version 49 at 10:02. Never let the older event re-grant roles or mark the account Active. Risk engines and IAM orchestrators need **source version, generation, and idempotency**.
 
 ### Rehire
 
-Cùng email hoặc username có thể được dùng lại sau tái tuyển dụng. Một event geo cũ thuộc lifecycle generation trước **không nên tự đóng vai sự kiện cùng phiên** của user mới; đồng thời session/token/role cũ không được hồi sinh khi account được active lại.
+The same email or username may be reused upon rehire. Old geo events from a prior lifecycle generation **must not act as continuous session context** for the returning user; likewise old sessions/tokens/roles must never resurrect when the account reactivates.
 
-## 25. Service identity và machine traffic: khi nào không dùng Impossible travel?
+## 25. Service identities and machine traffic: when not to use Impossible travel
 
-Không phải mọi principal là con người di chuyển. **Service accounts, CI/CD jobs, Kubernetes workloads, cloud principals và API clients** có thể gọi endpoint ở nhiều region **cùng lúc** như một hành vi hoàn toàn hợp lệ.
+Not every principal is a traveling human. **Service accounts, CI/CD jobs, Kubernetes workloads, cloud principals, and API clients** legitimately call endpoints across multiple regions **simultaneously**.
 
-| Tình huống | Vì sao human travel detector sai? | Điều nên kiểm |
-| --- | --- | --- |
-| CI pipeline ở region A và B | Workload song song ở nhiều vùng | Issuer/subject/branch/environment trust |
-| Kubernetes autoscaling đa vùng | Pod thay IP hoặc node/cluster | Workload identity, service registry, namespace |
-| Cloud service-to-service call | Source IP là NAT gateway của cloud | IAM role, account/project, token audience |
-| Database replication | Tác vụ ở nhiều datacenter | Machine principal, certificate/trust policy |
-| API key được dùng bởi nhiều jobs | Không có một vị trí người sử dụng | Key sharing, service owner, observed resource actions |
-| Federated workload credential | Source issuer khác target cloud | Token subject/audience, STS session và role |
-| TLS/mTLS machine credential | Certificate có thể dùng ở nhiều endpoints | Certificate inventory, SAN/trust, key custody |
+| Scenario | Why human travel detectors fail | What to check instead |
+|---|---|---|
+| CI pipeline in Regions A and B | Parallel workloads across zones | Issuer/subject/branch/environment trust |
+| Multi-region Kubernetes autoscaling | Pods shift IPs or nodes/clusters | Workload identity, service registry, namespace |
+| Cloud service-to-service call | Source IP is cloud NAT gateway | IAM role, account/project, token audience |
+| Database replication | Multi-datacenter operations | Machine principal, certificate/trust policy |
+| API key used across multiple jobs | No single human operator position | Key sharing, service owner, observed resource actions |
+| Federated workload credential | Source issuer differs from target cloud | Token subject/audience, STS session, and role |
+| TLS/mTLS machine credential | Certificates usable from many endpoints | Certificate inventory, SAN/trust, key custody |
 
-**Không dùng “tốc độ di chuyển của user” để khóa workload production**. Đối với machine identities, tín hiệu tương tự có thể là **unusual deployment region, unexpected cloud account, new service principal, issuer/subject anomaly hoặc key use outside expected environment**. Đó là **workload access anomaly** cần chính sách riêng, không phải Impossible travel theo nghĩa con người.
+**Never use "user travel speed" to lock production workloads**. For machine identities, analogous signals are **unusual deployment region, unexpected cloud account, new service principal, issuer/subject anomaly, or key use outside expected environments**. That is a **workload access anomaly** requiring dedicated policy, not human Impossible travel.
 
-### Owner Leaver khác Service Retired
+### Owner Leaver differs from Service Retired
 
-Nếu kỹ sư quản trị một service nghỉ việc, phải chuyển ownership/credential custody và rà quyền cá nhân; **không tự xóa workload còn nhiệm vụ hợp lệ**. Khi service thực sự retired, gỡ **trust, role, credential/token và scheduled jobs**, đồng thời kiểm quyền thực tế đã Deny.
+If an engineer owning a service leaves, transfer ownership/credential custody and review personal access; **never automatically delete a workload with a valid duty**. When a service truly retires, remove **trust, roles, credentials/tokens, and scheduled jobs**, verifying effective access is Denied.
 
-## 26. Guest, contractor và B2B federation
+## 26. Guests, contractors, and B2B federation
 
-Một **guest** có thể xác thực tại **home IdP** nhưng truy cập **resource tenant** khác. Hai bên có thể thấy địa chỉ IP, country hoặc device khác nhau do federation, proxy và vị trí đặt dịch vụ.
+A **guest** may authenticate at a **home IdP** while accessing a different **resource tenant**. The two sides may observe different IPs, countries, or devices due to federation, proxies, and service placement.
 
-### Cần giữ ba identity contexts
+### Maintain three identity contexts
 
-1. **Home identity:** `(homeIssuer, homeSubject)` và authentication assurance do bên nguồn phát hành.
-2. **Resource identity:** guest/local account ID tại tenant đích, sponsor/contract và entitlement.
-3. **Observed request context:** nơi RP/API ở tenant đích thấy connection, session và token audience.
+1. **Home identity:** `(homeIssuer, homeSubject)` and home-issued authentication assurance.
+2. **Resource identity:** guest/local account ID at the target tenant, sponsor/contract, and entitlements.
+3. **Observed request context:** where target RP/API observes connections, sessions, and token audiences.
 
-Đừng ghép hai tài khoản khách chỉ theo email; mapping cần ổn định và được chứng thực. **Home IdP login PASS không tự chứng minh guest còn quyền ở resource tenant**. Khi sponsor/contract hết hạn, access phải bị Deny theo nguồn có thẩm quyền của tài nguyên.
+Do not link guest accounts by email alone; mappings must be stable and attested. **Home IdP login PASS does not prove the guest still holds permissions in the resource tenant**. When sponsor/contract expires, deny access per the resource's authoritative source.
 
-### False positives đặc trưng
+### Characteristic false positives
 
-Partner dùng cloud VDI ở region khác, traffic đi qua security proxy, hoặc người dùng truy cập nhiều tenants với **các route khác nhau**; có thể tạo hai country markers trong vài phút. Cần phân tích **flow và provenance**, không mặc định “partner account bị chiếm”.
+Partners using cloud VDI in other regions, traffic via security proxies, or users accessing multiple tenants over **divergent routes** can produce two country markers in minutes. Analyze **flow and provenance**, rather than assuming "partner account hijacked."
 
-### Phối hợp điều tra
+### Coordinated investigation
 
-Nếu risk cao, resource organization có thể chặn local session/grants và thông báo partner qua kênh được phê duyệt. **Không chia sẻ raw session token, dữ liệu vị trí không cần thiết hoặc security logs vượt thẩm quyền** giữa các tổ chức.
+When risk is high, the resource organization can block local sessions/grants and notify the partner through approved channels. **Do not share raw session tokens, unnecessary location data, or security logs exceeding authority** across organizations.
 
-## 27. Privileged access, PAM/PIM và SoD trong Impossible travel
+## 27. Privileged access, PAM/PIM, and SoD in Impossible travel
 
-Với admin, break-glass, payment approval hoặc production deployment, một anomaly có thể gây tác động lớn hơn login thông thường.
+For admin, break-glass, payment approvals, or production deployments, anomalies carry far larger impact than routine logins.
 
-| Tín hiệu hoặc sự kiện | Kiểm soát bổ sung |
-| --- | --- |
-| Impossible travel khi admin login | Fresh phishing-resistant MFA, managed device, incident triage |
-| Privileged role activation tại nơi bất thường | PAM/PIM approval, JIT duration, reason, SoD |
-| Admin session và sign-in nghi bị chiếm | Revoke privileged sessions/temporary cloud credentials khi cần |
-| Direct admin grant ngoài PAM | Discovery/reconciliation với cloud/SaaS resource policy |
-| Break-glass được dùng từ network lạ | Emergency playbook, independent audit, hậu kiểm |
-| Service principal có quyền impersonate admin | Trust/role constraint, không gán risk human travel giả |
-| Mover còn role create-payment và approve-payment | SoD analysis, không phụ thuộc geo score |
-| Leaver còn admin session | Urgent deprovision/session termination theo SLA |
+| Signal or event | Additional control |
+|---|---|
+| Impossible travel on admin login | Fresh phishing-resistant MFA, managed device, incident triage |
+| Privileged role activation from odd place | PAM/PIM approval, JIT duration, justification, SoD |
+| Suspected compromised admin session/login | Revoke privileged sessions/temporary cloud credentials as needed |
+| Direct admin grant outside PAM | Discovery/reconciliation with cloud/SaaS resource policies |
+| Break-glass used from unfamiliar network | Emergency playbook, independent audit, post-event review |
+| Service principal allowed to impersonate admin | Trust/role constraints; do not invent fake human travel risk |
+| Mover keeps both create-payment and approve-payment | SoD analysis independent of geo score |
+| Leaver retains admin session | Urgent deprovisioning/session termination per SLA |
 
-**PAM session recording** có thể cung cấp bằng chứng hành động, nhưng recording không nên được phân phối cho mọi nhân viên có quyền xem alert. Metadata, risk correlation và quyền xem recording phải được quản lý riêng.
+**PAM session recording** provides action evidence, yet recordings must not be accessible to everyone viewing alerts. Metadata, risk correlation, and recording access must be governed separately.
 
-### Step-up không thay thế entitlement
+### Step-up does not replace entitlement
 
-Nếu user không có role admin, việc hoàn thành passkey/MFA không tạo ra quyền admin. Ngược lại, một admin có role hợp lệ vẫn có thể bị **deny** vì device không đạt trust policy hoặc session bị nghi chiếm. Đây là hai điều kiện **authorization và authentication/risk** độc lập.
+If a user lacks an admin role, completing passkey/MFA does not create admin rights. Conversely, an entitled admin can still be **denied** because their device fails trust policy or the session looks hijacked. **Authorization and authentication/risk** are two independent checks.
 
-### Điều tra không được tự cấp quyền
+### Investigation must not self-grant permissions
 
-Một SOC analyst chỉ có quyền xem risk alert **không nhất thiết có quyền reset tất cả admin hoặc truy cập dữ liệu production**. Tác vụ containment phải chạy bằng role và approval thích hợp, ghi actor/audit đầy đủ, tránh self-approval và privilege escalation.
+A SOC analyst authorized to view risk alerts **is not automatically authorized to reset all admins or read production data**. Containment tasks must run under proper roles and approvals with full actor/audit trails, preventing self-approval and privilege escalation.
 
-## 28. Đánh giá rủi ro trong lúc phiên đang tồn tại
+## 28. Evaluating risk during an active session
 
-Nhiều hệ thống kiểm Impossible travel **khi login**, nhưng cuộc tấn công có thể xảy ra **sau đó** qua stolen cookie, access token hoặc remote session.
+Many systems check Impossible travel **at login**, yet attacks occur **afterward** via stolen cookies, access tokens, or remote sessions.
 
-Một thiết kế phòng thủ nhiều lớp:
-1. **Login-time policy:** đánh giá sign-in risk trước phát phiên/SSO assertion.
-2. **Token issuance/refresh policy:** đánh giá context khi cấp hoặc refresh token theo capability.
-3. **Session-time policy:** khi session IP/device thay đổi bất thường, có thể đánh risk và step-up.
-4. **Action-time authorization:** API/PEP kiểm subject, action, resource, tenant và JML/role state.
-5. **Privileged action freshness:** yêu cầu authentication gần đây hoặc PAM activation hợp lệ.
-6. **Event-driven revocation:** cảnh báo severity cao có thể kích hoạt revoke/deny có kiểm soát.
-7. **Continuous reconciliation:** xác minh target/session/token/role không còn quyền trái policy.
+A defense-in-depth design:
+1. **Login-time policy:** evaluate sign-in risk before issuing sessions/SSO assertions.
+2. **Token issuance/refresh policy:** evaluate context when minting or refreshing tokens per capabilities.
+3. **Session-time policy:** when session IP/device shifts oddly, score risk and prompt step-up.
+4. **Action-time authorization:** API/PEP checks subject, action, resource, tenant, and JML/role state.
+5. **Privileged action freshness:** demand recent authentication or valid PAM activation.
+6. **Event-driven revocation:** high-severity alerts trigger controlled revocation/denial.
+7. **Continuous reconciliation:** verify targets/sessions/tokens/roles hold no unauthorized access.
 
 ### Risk freshness
 
-Một risk signal từ tối qua **không nhất thiết** còn đủ để chặn một phiên mới sau khi chủ tài khoản đã được xác minh, nhưng cũng không nên bị bỏ qua nếu incident chưa đóng. Ghi **evaluatedAt, signal window, policyVersion, incident status và expiry** cho risk decision.
+A risk signal from last night **need not** block a new session indefinitely after the owner verified, yet must not be ignored if an incident remains open. Record **evaluatedAt, signal window, policyVersion, incident status, and expiry** on risk decisions.
 
-### Quyền hạn của PEP
+### Authority of the PEP
 
-Ứng dụng có thể gửi `riskLevel=HIGH` từ client; **không được tin trường đó như nguồn rủi ro chính thức**. PEP/PDP phải dùng service-to-service channel đã xác thực hoặc token/claim có nguồn đáng tin và tuổi phù hợp. Một attacker không được tự khai `risk=LOW` để bỏ qua kiểm soát.
+Apps may send `riskLevel=HIGH` from clients; **never trust that field as authoritative risk input**. PEPs/PDPs must use authenticated service-to-service channels or trustworthy, fresh claims/tokens. Attackers must never self-declare `risk=LOW` to skip controls.
 
-## 29. Playbook triage: từ cảnh báo đến quyết định có căn cứ
+## 29. Triage playbook: from alert to grounded decision
 
 ```mermaid
 flowchart TD
@@ -836,56 +836,56 @@ flowchart TD
     L --> A
 ```
 
-### Bước 1: xác minh dữ liệu
+### Step 1: verify data
 
-- Nguồn nào phát cả hai events, có được xác thực và schema đúng không?
-- Cùng identity thực sự không: `issuer/sub`, account IDs, lifecycle generation?
-- `eventTime` có đáng tin, UTC, bị queue replay/late arrival không?
-- IP ở proxy chain có được lấy từ **trusted ingress** không?
-- GeoIP dataset version/confidence/radius? Có dữ liệu mâu thuẫn từ nguồn khác?
-- Cả hai là **interactive human logins** hay một cái là refresh/API/backend activity?
+- Which sources emitted both events; are they authenticated and schema-valid?
+- Truly the same identity: `issuer/sub`, account IDs, lifecycle generation?
+- Reliable `eventTime` in UTC, free of queue replay/late arrival distortions?
+- Were IPs in proxy chains taken from **trusted ingress**?
+- GeoIP dataset version/confidence/radius? Any conflicting data from other sources?
+- Are both **interactive human logins**, or is one a refresh/API/backend call?
 
-### Bước 2: thu thập bối cảnh để phân loại
+### Step 2: gather classification context
 
-- Same/different managed device? Cùng trusted IdP session hay hai sessions?
-- Corporate VPN failover hoặc network maintenance có giải thích IP không?
-- ASN/residential/cloud/hosting và reputational signals đáng tin tới đâu?
-- Authentication method/assurance, step-up gần nhất, MFA challenge bất thường?
-- Có các thao tác cấp role, đọc secrets, chuyển tiền, export data hoặc thay trust policy gần thời điểm đó không?
-- Tài khoản thuộc employee/guest/admin/service? JML có event mới không?
-- Có user báo thiết bị mất, lộ credential, nhận MFA push lạ hay không?
+- Same or different managed device? Same trusted IdP session or two sessions?
+- Does corporate VPN failover or network maintenance explain the IPs?
+- How reliable are ASN/residential/cloud/hosting and reputation signals?
+- Authentication method/assurance, latest step-up, any odd MFA challenges?
+- Any role grants, secret reads, transfers, data exports, or trust edits around that time?
+- Employee/guest/admin/service account? Recent JML events?
+- Did the user report a lost device, leaked credential, or odd MFA pushes?
 
-### Bước 3: quyết định và kiểm chứng
+### Step 3: decide and verify
 
-- Phân loại `FALSE_POSITIVE/EXPLAINED`, `INDETERMINATE`, `SUSPICIOUS` hoặc `CONFIRMED_COMPROMISE` **với evidence**.
-- Nếu nghiêm trọng, triển khai containment theo quyền/incident policy; không chờ user tự logout.
-- Xác minh **session/token revocation và effective access**; chỉ một ticket `CLOSED` không chứng minh quyền đã bị chặn.
-- Sau triage, cập nhật **known egress metadata** hoặc risk policy nếu cần, nhưng giữ change approval và rollback.
+- Classify `FALSE_POSITIVE/EXPLAINED`, `INDETERMINATE`, `SUSPICIOUS`, or `CONFIRMED_COMPROMISE` **with evidence**.
+- If severe, contain per policy/authority; do not wait for the user to log out manually.
+- Verify **session/token revocation and effective access**; a `CLOSED` ticket alone proves no block.
+- Post-triage, update **known egress metadata** or risk policies if needed, preserving change approval and rollback.
 
-### Liên hệ với người dùng
+### Contacting the user
 
-Nên dùng **kênh tổ chức tin cậy** như app/IdP chính thức, helpdesk xác minh hoặc security notification theo chính sách. Không gửi một đường dẫn đăng nhập giả trong email rủi ro cao; nếu cần, hướng dẫn user vào ứng dụng đã biết để xác nhận.
+Use **trusted organizational channels** like official apps/IdP, verified helpdesk, or security notifications per policy. Never email strange login links in high-risk alerts; direct users into known apps to confirm if needed.
 
-## 30. Containment và residual access: đóng cảnh báo không phải đóng phiên
+## 30. Containment and residual access: closing an alert is not closing a session
 
-Nếu có căn cứ nguy cơ account/session compromise, hành động có thể gồm:
+When account/session compromise is substantiated, actions may include:
 
-| Thành phần | Containment phù hợp tùy mức rủi ro | Cần verify |
-| --- | --- | --- |
-| **IdP account** | Temporarily block risky sign-in, require reauth, disable theo incident | Login mới có thực sự bị chặn? |
-| **IdP session** | Revoke SSO session | RP sessions có còn active? |
-| **RP application** | Invalidate server-side session IDs | Stolen cookie có còn sử dụng được? |
-| **OAuth refresh token** | Revoke grant/token family theo issuer | Access tokens đã phát còn hạn không? |
-| **OAuth access token** | Introspection/revocation/denylist/short TTL theo capability | Resource server còn chấp nhận JWT không? |
-| **PAM/PIM** | Terminate privileged session/activation | Direct admin role và cloud temporary credentials? |
-| **SCIM/IGA** | Suspend/disable User hoặc revoke entitlements khi có thẩm quyền | Local account/direct grant/session? |
-| **Device** | Revoke device trust/certificate theo incident | Các sessions/credential từ thiết bị còn không? |
-| **Service/workload** | Gỡ trust/role nếu service bị chiếm/retired | Temporary sessions và scheduled grants? |
-| **API/PEP** | Deny target action/resource/identity khi phù hợp | Runtime denial ở scope liên quan? |
+| Component | Containment per risk level | What to verify |
+|---|---|---|
+| **IdP account** | Temporarily block risky sign-ins, force reauth, disable per incident | Are new logins actually blocked? |
+| **IdP session** | Revoke SSO session | Are RP sessions still active? |
+| **RP application** | Invalidate server-side session IDs | Can stolen cookies still be used? |
+| **OAuth refresh token** | Revoke grant/token family at issuer | Are issued access tokens still unexpired? |
+| **OAuth access token** | Introspection/revocation/denylist/short TTL per capability | Do resource servers still accept JWTs? |
+| **PAM/PIM** | Terminate privileged sessions/activations | Direct admin roles and temporary cloud credentials? |
+| **SCIM/IGA** | Suspend/disable User or revoke entitlements with authority | Local accounts/direct grants/sessions? |
+| **Device** | Revoke device trust/certificates per incident | Do sessions/credentials from that device remain? |
+| **Service/workload** | Strip trust/roles if compromised/retired | Temporary sessions and scheduled grants? |
+| **API/PEP** | Deny target actions/resources/identities as fitting | Runtime denial within relevant scope? |
 
-**Không tự động reset password hoặc disable mọi tài khoản chỉ vì GeoIP sai.** Tuy vậy, khi có **bằng chứng token bị chiếm, role admin bất thường hoặc user phủ nhận login**, cần containment phù hợp, không giảm mức sự cố chỉ vì user vừa hoàn thành MFA.
+**Never auto-reset passwords or disable all accounts just because GeoIP erred.** Yet when **token theft, odd admin roles, or user denial of login** is evidenced, contain promptly without downgrading severity simply because a user passed MFA.
 
-### Timeline revocation
+### Revocation timeline
 
 ```text
 T0  Risk signal detected
@@ -896,61 +896,61 @@ T4  Resource API/PEP denies previously allowed action
 T5  Audit confirms scope or marks remaining gaps
 ```
 
-**`T2` khác `T4`.** Với JWT tự chứa, role cache, đa region hoặc session tồn tại, quyền có thể còn sau thao tác revoke. Ghi `PARTIAL/UNKNOWN`, SLA, owner và compensating controls nếu không xác minh được mọi đường access.
+**`T2` differs from `T4`.** With self-contained JWTs, role caches, multi-region replication, or surviving sessions, access can outlive revocation calls. Record `PARTIAL/UNKNOWN`, SLAs, owners, and compensating controls when full verification is incomplete.
 
-### Kiểm chứng có phạm vi
+### Scoped verification
 
-Không thử gọi API phá hoại hoặc phát lại **token thực bị nghi đánh cắp** ngoài kênh kiểm thử được cấp quyền. Có thể dùng read-only policy simulation, target session status API, tài nguyên sandbox hoặc negative tests được phê duyệt. Luôn ghi **phạm vi test và giới hạn quan sát**.
+Never execute destructive APIs or replay **suspected stolen production tokens** outside authorized test harnesses. Use read-only policy simulations, target session-status APIs, sandbox resources, or approved negative tests. Always document **test scope and observation limits**.
 
-## 31. Threat model: attacker có thể né và lợi dụng detector như thế nào?
+## 31. Threat model: how attackers evade and exploit the detector
 
-Impossible travel là **một lớp phát hiện**, không phải biện pháp chống account takeover toàn diện.
+Impossible travel is **one detection layer**, not complete anti-account-takeover armor.
 
-| Kỹ thuật/tình huống | Detector có thể sai thế nào? | Phòng vệ bổ sung |
-| --- | --- | --- |
-| Attacker dùng residential proxy gần user | **False negative**: hai IP gần nhau | Device assurance, phishing-resistant MFA, session analysis |
-| Stolen cookie dùng cùng region | Không có cặp login mới | Session binding/revocation, high-value action policy |
-| Attacker điều khiển cloud-hosted browser | Geo thể hiện datacenter | Client posture, issuer/session evidence |
-| VPN routing hợp lệ đổi PoP | **False positive**: geo nhảy quốc gia | Verified corporate egress and context |
-| IP geolocation database sai | Cặp tính tốc độ ảo | Confidence/accuracy policy và provider version |
-| Header `X-Forwarded-For` không được bảo vệ | User có thể tự khai IP giả | Trusted proxy chain configuration |
-| Events đến sai thứ tự | Vận tốc biểu kiến vô hạn/không hợp lệ | eventTime UTC, source sequence/version |
-| Multi-tenant email trùng | Hai người bị ghép một user | `(issuer,sub)` + canonical ID |
-| Service traffic bị ghép với human sign-in | Cảnh báo giả từ cloud region | Event semantics và workload classification |
-| Alert flood/detection spam | SOC bỏ sót incident thật | Dedup, threshold, queue health, escalation |
-| Attack sau khi risk score được cache | Policy Allow trên snapshot cũ | Risk freshness và action-time PEP |
-| Stale token sau account revoke | API vẫn Permit | Revocation strategy, TTL và resource checks |
-| User bị ép approve MFA push | Step-up bị lợi dụng | Phishing-resistant methods, fatigue prevention |
-| Device compromise trên managed laptop | Device trust signal có thể vẫn xanh | Behavior, EDR/incident context, step-up |
+| Technique/situation | How the detector can fail | Complementary defenses |
+|---|---|---|
+| Attacker uses residential proxy near user | **False negative**: two IPs sit close | Device assurance, phishing-resistant MFA, session analysis |
+| Stolen cookie used in same region | No new login pair generated | Session binding/revocation, high-value action policy |
+| Attacker drives cloud-hosted browser | Geo shows datacenter | Client posture, issuer/session evidence |
+| Legitimate VPN routing switches PoP | **False positive**: geo hops countries | Verified corporate egress and context |
+| Faulty IP geolocation database | Pair produces phantom speed | Confidence/accuracy policy and provider versions |
+| Unprotected `X-Forwarded-For` header | User injects fake IP | Trusted proxy chain configuration |
+| Out-of-order events | Infinite/invalid apparent speed | UTC `eventTime`, source sequence/version |
+| Multi-tenant email collision | Two people merged into one user | `(issuer,sub)` + canonical ID |
+| Service traffic paired with human login | False alert from cloud region | Event semantics and workload classification |
+| Alert flooding/detection spam | SOC misses real incidents | Dedup, thresholds, queue health, escalation |
+| Attack post-cached risk score | Policy Allows on stale snapshot | Risk freshness and action-time PEPs |
+| Stale token post-account revocation | API keeps Permitting | Revocation strategy, TTL, and resource checks |
+| User coerced into approving MFA push | Step-up exploited | Phishing-resistant methods, fatigue prevention |
+| Device compromise on managed laptop | Device trust stays green | Behavior, EDR/incident context, step-up |
 
-**Không dùng danh sách network “quen” để miễn mọi xét duyệt.** Một kẻ có quyền dùng VPN doanh nghiệp cũng có thể xuất hiện từ egress tin cậy. **Không công bố cho client đầy đủ threshold và suppression rules** nếu điều đó tạo kênh né chính sách; cần vừa bảo đảm tính giải thích cho auditor, vừa bảo vệ logic chống abuse.
+**Never use a "familiar" network list to waive all scrutiny.** Someone holding corporate VPN access can also operate from trusted egress. **Do not expose full thresholds and suppression rules to clients** if that helps evade policies; balance auditor explainability with anti-abuse protection.
 
-### Chính sách rủi ro không thay quy tắc RBAC/ABAC
+### Risk policies do not replace RBAC/ABAC rules
 
-Một attacker không cần Impossible travel nếu account có **quyền vượt phạm vi** ngay từ đầu. Least privilege, SoD, object-level authorization và deprovisioning vẫn là lớp phòng thủ cốt lõi.
+An attacker needs no impossible travel if an account holds **excessive scope** from the start. Least privilege, SoD, object-level authorization, and deprovisioning remain core defenses.
 
-## 32. Audit evidence: chứng minh tín hiệu, quyết định và kết quả
+## 32. Audit evidence: proving signals, decisions, and outcomes
 
-Một cảnh báo Impossible travel đủ khả năng kiểm toán phải nối được **quan sát → enrichment → risk decision → enforcement → verification**.
+An auditable Impossible travel alert must connect **observation → enrichment → risk decision → enforcement → verification**.
 
-| Nhóm evidence | Trường nên lưu |
-| --- | --- |
+| Evidence group | Fields to store |
+|---|---|
 | **Detection** | Alert ID, detector/model version, event pair IDs |
-| **Identity** | Canonical identityId, issuer/subject reference, lifecycle generation |
-| **Source** | IdP/RP source IDs, eventTime, ingestion/source version |
-| **Network** | Protected IP references, network class, ASN, proxy-confidence |
+| **Identity** | Canonical `identityId`, issuer/subject reference, lifecycle generation |
+| **Source** | IdP/RP source IDs, `eventTime`, ingestion/source versions |
+| **Network** | Protected IP references, network class, ASN, proxy confidence |
 | **Geolocation** | Provider/version, location estimate, accuracy/confidence |
 | **Math/risk** | Distance, elapsed time, computed speed, adjusted uncertainty, rule version |
 | **Context** | Device refs, session refs, MFA/assurance, new ASN, known egress |
 | **Decision** | Policy ID/version, `ALLOW/STEP_UP/DENY`, decision time, actor |
 | **Enforcement** | IdP/RP/PEP action, operation ID, affected sessions/tokens |
 | **Verification** | Target readback, runtime Deny/Permit checks within authorized scope |
-| **Investigation** | Analyst decision, evidence limits, user confirmation reference nếu có |
-| **JML** | Current status/version, role/tenant policy, Mover/Leaver effectiveAt |
+| **Investigation** | Analyst decision, evidence limits, user confirmation reference if any |
+| **JML** | Current status/version, role/tenant policy, Mover/Leaver `effectiveAt` |
 | **Privacy** | Data classification, retention, access logs, redaction status |
 | **Closure** | Outcome, false-positive category, residual risk, owner/deadline |
 
-### JSON minh họa cho một quyết định
+### Illustrative decision JSON
 
 ```json
 {
@@ -989,251 +989,250 @@ Một cảnh báo Impossible travel đủ khả năng kiểm toán phải nối 
 }
 ```
 
-Các số liệu là **tình huống giả định**; `HIGH` là **phân loại risk policy**, không phải xác suất toán học attacker. `ENFORCEMENT_PENDING` không được biến thành `BLOCKED_CONFIRMED` cho tới khi điểm thực thi trả kết quả có thể kiểm chứng.
+Numbers are **hypothetical scenarios**; `HIGH` is a **risk policy tier**, not mathematical attacker probability. `ENFORCEMENT_PENDING` must never flip to `BLOCKED_CONFIRMED` until enforcement points return verifiable results.
 
-### Không sao chép bí mật
+### Never copy secrets
 
-Không ghi raw access token, refresh token, session cookie, mật khẩu, OTP, private key hoặc full IP khi không cần. Ngay cả protected references và device IDs cũng có thể là dữ liệu cá nhân/cơ sở hành vi, phải phân quyền và lưu giữ đúng mục đích.
+Never record raw access tokens, refresh tokens, session cookies, passwords, OTPs, private keys, or full IPs needlessly. Even protected references and device IDs can constitute personal/behavioral data requiring access controls and purpose-bound retention.
 
-## 33. Quyền riêng tư, công bằng, lưu giữ và giới hạn sử dụng dữ liệu
+## 33. Privacy, fairness, retention, and data-use boundaries
 
-Impossible travel dùng dữ liệu hành vi và vị trí suy đoán, có thể tạo **giám sát quá mức** nếu thiếu governance.
+Impossible travel consumes behavioral and inferred location data, risking **excessive surveillance** without governance.
 
-Các nguyên tắc:
+Principles:
 
-1. **Purpose limitation:** dữ liệu phục vụ bảo mật truy cập/điều tra theo mục đích được công bố và phê duyệt, không tự chuyển thành công cụ chấm công hoặc đánh giá năng suất.
-2. **Data minimization:** chỉ thu IP/device/location detail cần cho risk policy; xuất evidence đã che theo đối tượng nhận.
-3. **Access control:** security analysts/auditors được xem đúng incident và tenant; không public user travel timelines.
-4. **Retention:** xác định thời hạn cho raw events, normalized features, incidents, audit và legal hold theo chính sách/yêu cầu áp dụng.
-5. **Transparency và recourse:** có cơ chế để user báo **VPN, công tác hoặc false positive** qua kênh tin cậy, không bị buộc tự tiết lộ vị trí chính xác vượt cần thiết.
-6. **Bias assessment:** không dùng quốc gia/nơi xuất hiện làm lý do tự động phân biệt đối xử; chú ý remote/roaming/mobile users dễ bị cảnh báo sai.
-7. **Provider quality review:** GeoIP dataset có version, thay đổi và độ tin cậy; kiểm coverage theo vùng/mạng, không chỉ accuracy trung bình.
-8. **Secure analytics:** nguồn IP/raw device detail nên có encryption/access logging, chỉ truyền qua kênh quản trị.
-9. **Cross-border considerations:** guest/B2B và data residency có thể đòi đánh giá quy định/quyền riêng tư áp dụng.
-10. **No secret propagation:** logs/risk pipeline không trở thành điểm lộ credential thứ hai.
+1. **Purpose limitation:** data serves disclosed, approved access security/investigations, never silently repurposed for timekeeping or productivity scoring.
+2. **Data minimization:** collect only IP/device/location granularity needed for risk policy; redact exported evidence by audience.
+3. **Access control:** security analysts/auditors view only scoped incidents and tenants; never expose user travel timelines broadly.
+4. **Retention:** define timelines for raw events, normalized features, incidents, audits, and legal holds per policy/obligations.
+5. **Transparency and recourse:** let users report **VPNs, travel, or false positives** over trusted channels without forcing unnecessary exact coordinates.
+6. **Bias assessment:** never treat country/presence as grounds for automated discrimination; watch false-alert rates on remote/roaming/mobile users.
+7. **Provider quality review:** track GeoIP dataset versions, updates, and reliability; inspect coverage by region/network, not average accuracy alone.
+8. **Secure analytics:** encrypt and audit access to raw IP/device stores, transmitting strictly via managed channels.
+9. **Cross-border considerations:** guest/B2B and data residency may demand legal/privacy reviews.
+10. **No secret propagation:** logs/risk pipelines must never become secondary credential leak points.
 
-**Đừng dùng precision location/GPS một cách mặc định để “sửa” IP geolocation**. Nếu thiết kế thật sự cần dữ liệu vị trí thiết bị, phải có căn cứ pháp lý/chính sách, quyền và sự minh bạch phù hợp; GPS cũng có thể bị giả mạo hoặc không sẵn có.
+**Never turn on precision location/GPS by default to "fix" IP geolocation**. If a design genuinely requires device coordinates, obtain proper legal/policy basis, permissions, and transparency; GPS too can be spoofed or unavailable.
 
-### Hậu kiểm tác động lên người dùng
+### Reviewing user impact
 
-Nếu rule mới khiến nhiều nhân viên ở một quốc gia hoặc loại mạng liên tục bị khóa dù không có incident thật, cần **điều chỉnh chất lượng tín hiệu và chính sách**. Không coi số lần deny cao là minh chứng detector tốt.
+If a new rule repeatedly locks employees in a country or network class without real incidents, **re-tune signal quality and policies**. High deny counts are not proof of a good detector.
 
-## 34. KPI, hiệu chỉnh ngưỡng và chất lượng vận hành
+## 34. KPIs, threshold tuning, and operational quality
 
-| Chỉ số | Phải đo/giải thích gì? |
-| --- | --- |
-| **Impossible travel alerts per 1,000 logins** | Theo ứng dụng/tenant/device class, không chỉ tổng |
-| **Confirmed malicious share** | Tỷ lệ alert được xác minh là compromise trong mẫu có điều tra |
-| **False-positive rate** | Phân theo corporate VPN, mobile, VDI, roaming, guest |
-| **Signal precision/recall** | Chỉ tính nếu có ground truth đủ tin cậy; không tự bịa recall |
-| **Geo low-confidence rate** | Tỷ lệ event không đủ dữ liệu địa lý |
-| **Detection latency** | Từ eventTime đến risk signal; ảnh hưởng event late arrivals |
-| **Step-up success/failure** | Có bao nhiêu login/challenge được xử lý hợp lệ |
-| **User friction/outage** | Thời gian bị chặn sai, support tickets và work disruption |
-| **Privileged action protection** | High-risk admin actions có bị hold/step-up đúng policy? |
-| **Effective containment latency** | Từ quyết định tới API/session thực sự Deny |
-| **Residual token/session backlog** | Bao nhiêu incident còn `PARTIAL/UNKNOWN` |
-| **Known-network data freshness** | Corporate egress inventory và provider data đã cập nhật? |
-| **Identity mapping quality** | Events không map đúng identity/tenant/session bao nhiêu? |
-| **JML exception rate** | Leaver/Mover grants/sessions còn quyền dù geo risk thấp? |
-| **Audit completeness** | Có đủ event pair, decision, enforcement và verification? |
-| **Rule/model change impact** | Drift sau thay GeoIP database, threshold, policy hoặc VPN topology |
+| Metric | What to measure/explain |
+|---|---|
+| **Impossible travel alerts per 1,000 logins** | Segmented by app/tenant/device class, not aggregate alone |
+| **Confirmed malicious share** | Share of alerts verified as compromise among investigated samples |
+| **False-positive rate** | Segmented by corporate VPN, mobile, VDI, roaming, guest |
+| **Signal precision/recall** | Compute only with trustworthy ground truth; never fabricate recall |
+| **Geo low-confidence rate** | Share of events lacking sufficient geographic quality |
+| **Detection latency** | From `eventTime` to risk signal; affected by late arrivals |
+| **Step-up success/failure** | How many logins/challenges complete legitimately |
+| **User friction/outage** | Misblocked time, support tickets, and work disruption |
+| **Privileged action protection** | Were high-risk admin actions held/stepped-up per policy? |
+| **Effective containment latency** | From decision to actual API/session Deny |
+| **Residual token/session backlog** | How many incidents remain `PARTIAL/UNKNOWN` |
+| **Known-network data freshness** | Are corporate egress inventories and provider datasets current? |
+| **Identity mapping quality** | How many events fail mapping to exact identity/tenant/session? |
+| **JML exception rate** | Leaver/Mover grants/sessions retaining rights despite low geo risk? |
+| **Audit completeness** | Event pairs, decisions, enforcement, and verification all linked? |
+| **Rule/model change impact** | Drift after GeoIP database, threshold, policy, or VPN topology updates |
 
-### Cách tuning
+### Tuning methodology
 
-- Chạy rule ở **monitor mode** trên dữ liệu được phép, xác minh source và phân loại false positives.
-- Lấy mẫu **có stratification theo mạng/tenant/risk tier**, không chỉ chọn sự cố nổi bật.
-- So sánh **ngưỡng và supporting signals**, đo tác động user, không tối ưu cho số alert nhỏ nhất đơn thuần.
-- Với privileged accounts có thể chọn action chặt hơn, nhưng phải có quy trình **recovery và kiểm toán**.
-- Version policy, provider database và scoring; giữ khả năng rollback.
-- Review định kỳ known egress lists với network owner và expiry.
-- Khi incident được điều tra, đưa feedback vào detection tuning, tránh gắn nhãn “benign” tự động dựa user đã bấm nút.
-- Đo cả **effectiveness của enforcement**, không chỉ chất lượng detector.
+- Run rules in **monitor mode** over authorized data, verify sources, and categorize false positives.
+- Sample **stratified by network/tenant/risk tier**, not just dramatic incidents.
+- Compare **thresholds and supporting signals**, measuring user friction rather than minimizing alert counts blindly.
+- Stricter actions can apply to privileged accounts, backed by **recovery and audit workflows**.
+- Version policies, provider databases, and scoring; maintain rollback readiness.
+- Periodically review known egress lists with network owners and expiries.
+- Feed investigated incident conclusions into detection tuning, avoiding marking "benign" solely because a user clicked a prompt.
+- Measure **enforcement effectiveness**, not just detector accuracy.
 
-**Số `riskLevel=HIGH` không đại diện xác suất 90% hay 99%** trừ khi score được hiệu chuẩn và định nghĩa rõ. Dashboard nên thể hiện **confidence và lý do**, tránh false precision.
+**`riskLevel=HIGH` does not represent 90% or 99% probability** unless explicitly calibrated and defined. Dashboards should surface **confidence and rationale**, avoiding false precision.
 
-## 35. Ma trận kiểm thử Impossible travel và Risk-based access
+## 35. Test matrix for Impossible travel and Risk-based access
 
-Thực hành bằng **sandbox, danh tính tổng hợp và event giả lập đã được ủy quyền**, không tạo đăng nhập đáng ngờ trên account thật hoặc thử token bị nghi chiếm chỉ để có báo cáo.
+Exercise using **sandboxes, synthetic identities, and authorized simulated events**; never trigger suspicious logins on real accounts or replay suspected stolen tokens just for reports.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
-| --- | --- | --- |
-| IT-01 | Hai interactive logins cùng identity, cách xa trong thời gian ngắn | Tạo candidate theo ngưỡng và geo quality |
-| IT-02 | Hai event cùng `eventId` do queue retry | Dedupe, không phát hai alerts |
-| IT-03 | Email giống nhau nhưng `issuer/sub` khác | Không ghép hai users |
-| IT-04 | Cùng email, khác lifecycle generation | Không coi là liên tục của một session |
-| IT-05 | Event B có timestamp trước A do ingest trễ | Sắp theo eventTime/source version, không speed âm |
-| IT-06 | `deltaTime=0` do clock lỗi | `INSUFFICIENT_TEMPORAL_CONFIDENCE`, không chia 0 |
-| IT-07 | IP geolocation chỉ country-level | Không suy tọa độ chính xác giả |
-| IT-08 | Geo accuracy radius lớn hơn distance | Hạ confidence, tránh false positive chắc chắn |
-| IT-09 | Hai IP cùng corporate VPN egress family có xác minh | Điều chỉnh geo risk, không bỏ các controls khác |
-| IT-10 | VPN failover giữa hai quốc gia trong vài phút | False positive được phân loại có evidence |
-| IT-11 | Mobile carrier CGNAT đổi gateway nhanh | Nhận diện network pattern và giảm false alert |
-| IT-12 | VDI/cloud browser egress khác laptop | Tách network placement với user location |
-| IT-13 | IP từ untrusted `X-Forwarded-For` | Không tin header giả và không ghi geo sai |
-| IT-14 | Event interactive login so với backend refresh request | Không tính human travel nếu semantics khác |
-| IT-15 | Event user so với Kubernetes service account call | Không ghép thành một người |
-| IT-16 | Không tìm thấy source IP đáng tin | `INSUFFICIENT_DATA`, không auto compromise |
-| IT-17 | Two close IPs nhưng device mới + suspicious session reuse | Các risk signals khác vẫn hoạt động |
-| IT-18 | Attacker dùng residential proxy cùng vùng | Detector có thể không alert, device/behavior tests bảo vệ |
-| IT-19 | User passkey trên managed device, geo bất thường do proxy | Policy tránh deny quá mức nhưng vẫn kiểm context |
-| IT-20 | MFA push fatigue kèm geo anomaly | Escalate/contain theo policy |
-| IT-21 | User được step-up nhưng thiếu RBAC role | API vẫn Deny |
-| IT-22 | Admin role có nhưng geo risk HIGH và device không trusted | PAM/high-risk action bị hold/deny |
-| IT-23 | Session cookie bị lộ, IdP login không đổi | RP session anomaly/revocation được thử riêng |
-| IT-24 | JWT cũ vẫn còn `exp` sau revoke | Nhận diện residual access và mitigation |
-| IT-25 | RP logout nhưng OAuth refresh token còn active | Không kết luận all tokens revoked |
-| IT-26 | OIDC RP được IdP gửi login thành công nhưng account Leaver | RP từ chối theo lifecycle |
-| IT-27 | Leaver event đến sau login đang xử lý | Lifecycle fence/reconciliation chặn access |
-| IT-28 | Mover chuyển location, role cũ chưa revoke | Finding entitlement creep tách geo context |
-| IT-29 | Mover event cũ đến sau Leaver event mới | Version/generation ngăn tái cấp |
-| IT-30 | Rehire cùng email, sessions thế hệ cũ còn | Không phục hồi session/role cũ |
-| IT-31 | Joiner lần đầu login từ network chưa có baseline | Risk unknown, không tự kết luận attacker |
-| IT-32 | Guest home IdP dùng VDI khác vùng resource RP | Correlate federation và network path |
-| IT-33 | Guest sponsor hết hạn nhưng home IdP ACTIVE | Resource tenant Deny theo contract |
-| IT-34 | CI job đa vùng phát token song song | Không chạy human travel detector |
-| IT-35 | Workload Retired vẫn mint short-lived credential | Trust/role revocation policy chặn |
-| IT-36 | PAM session active sau role revoked | Privileged residual access flagged |
-| IT-37 | Risk event được gửi hai lần tới IdP/RP | Correlation và idempotency không double contain |
-| IT-38 | Rule nhận client-supplied riskLevel=LOW | Bỏ qua giá trị không tin cậy |
-| IT-39 | Model version thay khi incident đang mở | Audit giữ policy/model version mỗi decision |
-| IT-40 | Một event geolocation provider đổi dataset | Có thể giải thích drift/version |
-| IT-41 | Risk HIGH nhưng enforcement API timeout | `PARTIAL/UNKNOWN`, không `VERIFIED` |
-| IT-42 | Logout toàn bộ RP khi chỉ một session cần revoke | Policy scope kiểm tránh ngắt nhầm |
-| IT-43 | Reviewer xem alert tenant khác bằng ID đoán | Backend deny object-level access |
-| IT-44 | Raw access token/cookie bị ghi risk event | Redaction security test FAIL |
-| IT-45 | Timestamps từ timezones khác nhưng thiếu offset | Flag time-quality issue, không tạo speed ảo |
-| IT-46 | Alert được đánh benign không có source evidence | Quality workflow không tự đóng |
-| IT-47 | Corporate egress allowlist đã quá hạn | Không suppress tín hiệu bằng cấu hình cũ |
-| IT-48 | Risk engine không hoạt động khi user gọi admin API | Enforce fail-safe theo policy đã duyệt |
-| IT-49 | User thực sự đi công tác, device đã xác minh | Không khóa vô lý vì baseline cũ |
-| IT-50 | API policy chỉ kiểm `session=ACTIVE` không xét resource tenant | BOLA/ABAC test phát hiện |
-| IT-51 | Incident high-risk được xử lý nhưng old token vẫn Permit | Closure status PARTIAL và follow-up |
-| IT-52 | Không có audit ở một RP vì retention hết hạn | `EVIDENCE_GAP`, không “no misuse” |
+| ID | Scenario | Expected outcome |
+|---|---|---|
+| IT-01 | Two interactive logins, same identity, far apart in short time | Generates candidate per threshold and geo quality |
+| IT-02 | Two events with identical `eventId` from queue retry | Deduplicated; does not emit two alerts |
+| IT-03 | Identical email yet different `issuer/sub` | Does not merge two users |
+| IT-04 | Same email, different lifecycle generation | Not treated as continuous session |
+| IT-05 | Event B timestamp precedes A due to late ingest | Ordered by `eventTime`/source version; no negative speed |
+| IT-06 | `deltaTime=0` from clock bug | `INSUFFICIENT_TEMPORAL_CONFIDENCE`; no divide by zero |
+| IT-07 | IP geolocation is country-level only | Does not fabricate pinpoint coordinates |
+| IT-08 | Geo accuracy radius exceeds distance | Lowers confidence; avoids certain false positive |
+| IT-09 | Two IPs in verified corporate VPN egress family | Adjusts geo risk without dropping other controls |
+| IT-10 | VPN failover between two countries within minutes | Categorized as false positive with evidence |
+| IT-11 | Mobile carrier CGNAT switches gateways fast | Recognizes network pattern and dampens false alerts |
+| IT-12 | VDI/cloud browser egress differs from laptop | Separates network placement from user location |
+| IT-13 | IP from untrusted `X-Forwarded-For` | Ignores spoofed header and avoids bad geo |
+| IT-14 | Interactive login vs backend refresh request | Skips human travel calculation when semantics differ |
+| IT-15 | Human event vs Kubernetes service account call | Never merged as one person |
+| IT-16 | No trustworthy source IP found | `INSUFFICIENT_DATA`; no auto-compromise |
+| IT-17 | Two nearby IPs, yet new device + suspicious session reuse | Other risk signals still fire |
+| IT-18 | Attacker uses residential proxy in same region | Geo detector may stay quiet; device/behavior tests protect |
+| IT-19 | Passkey user on managed device, odd geo via proxy | Policy avoids over-blocking while checking context |
+| IT-20 | MFA push fatigue alongside geo anomaly | Escalates/contains per policy |
+| IT-21 | User passes step-up yet lacks RBAC role | API still Denies |
+| IT-22 | Holds admin role, yet HIGH geo risk and untrusted device | PAM/high-risk action held/denied |
+| IT-23 | Session cookie stolen while IdP login unchanged | RP session anomaly/revocation tested separately |
+| IT-24 | Old JWT remains within `exp` post-revoke | Identifies residual access and mitigation |
+| IT-25 | RP logout while OAuth refresh token stays active | Does not claim all tokens revoked |
+| IT-26 | OIDC RP gets IdP login success for Leaver account | RP denies per lifecycle |
+| IT-27 | Leaver event arrives mid-login | Lifecycle fence/reconciliation blocks access |
+| IT-28 | Mover changes location, old role unrevoked | Flags entitlement creep independently of geo context |
+| IT-29 | Stale Mover event arrives after newer Leaver event | Version/generation blocks re-provisioning |
+| IT-30 | Rehire with same email, prior-generation sessions remain | Old sessions/roles never restored |
+| IT-31 | Joiner first login from baselineless network | Risk unknown; do not assume attacker |
+| IT-32 | Guest home IdP uses VDI in different region than resource RP | Correlates federation and network path |
+| IT-33 | Guest sponsor expired while home IdP remains ACTIVE | Resource tenant Denies per contract |
+| IT-34 | Multi-region CI job mints tokens concurrently | Skips human travel detector |
+| IT-35 | Retired workload still mints short-lived credentials | Trust/role revocation policy blocks |
+| IT-36 | PAM session active after role revoked | Privileged residual access flagged |
+| IT-37 | Risk event delivered twice to IdP/RP | Correlation and idempotency prevent double containment |
+| IT-38 | Rule receives client-supplied `riskLevel=LOW` | Untrusted value ignored |
+| IT-39 | Model version changes during open incident | Audit preserves each decision's policy/model version |
+| IT-40 | Geolocation provider updates dataset | Drift/version explainable |
+| IT-41 | HIGH risk yet enforcement API times out | `PARTIAL/UNKNOWN`, never `VERIFIED` |
+| IT-42 | Global RP logout triggered when only one session needed revoke | Policy scope prevents accidental cutoff |
+| IT-43 | Analyst views other tenant's alert by guessing ID | Backend denies object-level access |
+| IT-44 | Raw access token/cookie logged in risk event | Redaction security test FAILs |
+| IT-45 | Timestamps from varied timezones lacking offset | Flags time-quality error; no phantom speed |
+| IT-46 | Alert marked benign lacking source evidence | Quality workflow blocks auto-closure |
+| IT-47 | Corporate egress allowlist expired | Stale config cannot suppress signals |
+| IT-48 | Risk engine down when user calls admin API | Enforces approved fail-safe policy |
+| IT-49 | User genuinely travels, verified device | Not unreasonably locked over old baseline |
+| IT-50 | API policy checks only `session=ACTIVE`, ignoring resource tenant | Caught by BOLA/ABAC test |
+| IT-51 | High-risk incident handled yet old token still Permits | Closure status PARTIAL with follow-up |
+| IT-52 | Missing RP audit due to expired retention | `EVIDENCE_GAP`, not "no misuse" |
 
-### Ba nhóm test phải tách
+### Three test groups to separate
 
-1. **Detection quality:** correlation, time, distance, geolocation và false positives.
+1. **Detection quality:** correlation, timing, distance, geolocation, and false positives.
 2. **Policy/enforcement:** step-up/deny/Allow, session/role/resource checks, multi-region consistency.
-3. **Lifecycle/audit:** JML, revocation, evidence completeness, privacy và incident closure.
+3. **Lifecycle/audit:** JML, revocation, evidence completeness, privacy, and incident closure.
 
-**Cảnh báo được phát ra không chứng minh attacker bị chặn.** Tương tự **một runtime negative test** chỉ chứng minh phạm vi API/role/session đã thử, không tự bao phủ mọi đường truy cập.
+**An emitted alert does not prove the attacker was blocked.** Likewise **one runtime negative test** verifies only the tested API/role/session scope, not every access path automatically.
 
-## 36. Tình huống end-to-end: dấu hiệu Impossible travel trước truy cập đặc quyền
+## 36. End-to-end scenario: Impossible travel signal before privileged access
 
-Một doanh nghiệp có HRIS, IdP dùng OIDC SSO, HR Portal, Finance API, PAM và IGA/SCIM. Nhân viên **Hà** có canonical `identityId=person-1042`, role `FINANCE_REPORT_READER` và có thể yêu cầu role quản trị đặc biệt qua PAM khi được phê duyệt.
+An enterprise operates HRIS, OIDC SSO IdP, HR Portal, Finance API, PAM, and IGA/SCIM. Employee **Ha** holds canonical `identityId=person-1042`, role `FINANCE_REPORT_READER`, and can request a privileged admin role via PAM when approved.
 
-### Giai đoạn A — Joiner và phiên hợp lệ
+### Phase A — Joiner and valid session
 
-HRIS xác nhận Hà đã đến ngày bắt đầu công việc. IGA cấp role thông thường theo policy. Hà đăng nhập HR Portal lúc 09:00 bằng passkey trên managed laptop D1. IdP tạo session có metadata, RP kiểm OIDC flow và cấp phiên cookie riêng.
+HRIS confirms Ha reached employment start date. IGA grants baseline roles per policy. Ha signs into HR Portal at 09:00 via passkey on managed laptop D1. IdP creates a session with metadata; the RP verifies the OIDC flow and sets its own session cookie.
 
-Cảnh báo `LOW` tại thời điểm này không tự cấp thêm quyền. Finance API vẫn kiểm **subject, action, resource, tenant, role và session validity**.
+A `LOW` status here grants no extra roles. Finance API still checks **subject, action, resource, tenant, role, and session validity**.
 
-### Giai đoạn B — Impossible travel candidate
+### Phase B — Impossible travel candidate
 
-09:08, có sign-in vào Finance Portal với cùng `issuer/sub` nhưng từ IP được định vị cách khoảng 1.200 km, trên device D2 chưa quản trị, ASN lạ. Geo risk engine tính vận tốc biểu kiến khoảng 9.000 km/h và đánh `HIGH` theo policy minh họa.
+At 09:08, a sign-in hits Finance Portal with the same `issuer/sub` from an IP geolocated ~1,200 km away, on unmanaged device D2 and an unfamiliar ASN. The geo risk engine calculates ~9,000 km/h apparent speed and marks `HIGH` under illustrative policy.
 
-**Chưa có kết luận compromise**: Security kiểm thời gian, GeoIP provider version, source proxy chain, device trust và khả năng VPN đổi egress.
+**No compromise verdict yet**: Security checks timestamps, GeoIP provider version, proxy chain, device trust, and whether a VPN shifted egress.
 
-### Giai đoạn C — Quyết định theo độ rủi ro của hành động
+### Phase C — Action-risk-based decision
 
-Risk policy cho phép portal **chặn đăng nhập mới của D2 chờ step-up và kiểm chứng**, đồng thời **không cho kích hoạt PAM role** từ D2. Hà được hướng dẫn xác nhận qua kênh IdP chính thức, không qua đường link lạ trong email.
+Risk policy lets the portal **block the new D2 login pending step-up and verification**, while **disallowing PAM role activation** from D2. Ha is directed to confirm via the official IdP channel, never a strange email link.
 
-Nếu D2 chỉ là **VDI được công ty triển khai hợp lệ** và mọi thông tin khớp, incident có thể phân loại `EXPLAINED_NETWORK_TRANSITION` với evidence và cập nhật metadata theo quy trình. Không để một nhân viên tự khai “đang dùng VPN” là đủ để mở toàn quyền.
+If D2 turns out to be a **legitimately deployed corporate VDI** matching all details, the incident can close as `EXPLAINED_NETWORK_TRANSITION` with evidence and controlled metadata updates. Never let an employee self-asserting "I'm on VPN" unlock full access.
 
-### Giai đoạn D — Nếu xác nhận là thiết bị lạ
+### Phase D — If confirmed as an unfamiliar device
 
-Giả sử Hà phủ nhận đã dùng D2 và logs cho thấy role admin từng được thử kích hoạt. Security áp playbook: chặn phiên D2, đánh giá account recovery/credential compromise, kiểm IdP/RP sessions, OAuth refresh/access tokens và PAM activation, đồng thời đối soát direct grants. **Không coi step-up thất bại là đủ bảo đảm token đã phát bị vô hiệu.**
+Suppose Ha denies using D2 and logs show an admin role activation attempt. Security executes its playbook: terminate D2's session, assess account recovery/credential compromise, inspect IdP/RP sessions, OAuth refresh/access tokens, and PAM activations, and reconcile direct grants. **Never treat a failed step-up as proof that already-issued tokens are dead.**
 
-### Giai đoạn E — Mover rồi Leaver
+### Phase E — Mover then Leaver
 
-Một tháng sau, Hà chuyển sang bộ phận khác. HRIS Mover cập nhật location context và team, còn IGA gỡ quyền Finance không còn cần. **Detector không được suppress role revocation** chỉ vì IP ở vùng mới hợp lệ.
+A month later, Ha transfers departments. HRIS Mover updates location context and team, while IGA revokes unneeded Finance rights. **The detector must never suppress role revocation** just because the IP looks valid in the new region.
 
-Sau đó khi Hà Leaver, tài khoản phải bị chặn theo lifecycle ngay cả khi login xuất hiện từ “vùng bình thường” và không có Impossible travel. Các RP/PAM sessions/credential cũ được xử lý theo deprovisioning và SLA, có readback/runtime evidence.
+Later, when Ha becomes a Leaver, the account must be blocked per lifecycle even if logins appear from a "normal region" with zero Impossible travel. Old RP/PAM sessions/credentials are handled per deprovisioning and SLAs, with readback/runtime evidence.
 
-### Giai đoạn F — Audit và học từ sự cố
+### Phase F — Auditing and learning from the incident
 
-Audit bundle liên kết **hai auth events → GeoIP version/confidence → device/ASN/session context → risk policy decision → action IdP/PAM → token/session readback → kết quả kiểm chứng**. Nếu một SaaS chưa hỗ trợ session revocation API, record phải là `PARTIAL` với deadline và compensating control.
+The audit bundle links **both auth events → GeoIP version/confidence → device/ASN/session context → risk policy decision → IdP/PAM actions → token/session readbacks → verification results**. If a SaaS lacks a session revocation API, mark `PARTIAL` with a deadline and compensating control.
 
-Từ incident, đội IAM cải thiện dữ liệu corporate VPN egress, đánh giá precision của detector và tăng bảo vệ khi có **new unmanaged device + privileged action**, không chỉ đơn giản tăng threshold km/h để giảm alert.
+From the incident, IAM improves corporate VPN egress inventories, evaluates detector precision, and tightens protections on **new unmanaged device + privileged action**, rather than blindly bumping km/h thresholds to cut alerts.
 
-**Bài học:** Impossible travel hữu ích khi đóng vai trò **tín hiệu cùng nhiều bằng chứng**, có enforcement thật và được nối với vòng đời danh tính; một tốc độ địa lý cao không tự đủ để kết luận người dùng bị xâm nhập.
+**Lesson:** Impossible travel adds value as **one signal among corroborating evidence**, paired with real enforcement and linked to the identity lifecycle; high apparent geographic speed alone never proves intrusion.
 
-## 37. Những hiểu lầm phổ biến
+## 37. Common misconceptions
 
-**1. “Hai IP ở hai nước trong 5 phút chắc chắn account bị hack.”** Có thể là VPN, NAT, proxy, VDI hoặc sai số geo.
+**1. "Two IPs in two countries in 5 minutes definitely means hacked account."** Could be VPN, NAT, proxy, VDI, or geo inaccuracy.
 
-**2. “IP geolocation là GPS chính xác.”** Đây là ước tính location của IP/egress; độ tin cậy khác nhau.
+**2. "IP geolocation is accurate GPS."** It estimates IP/egress location with varying reliability.
 
-**3. “Vận tốc lớn hơn ngưỡng là bằng chứng pháp lý.”** Threshold là heuristic kỹ thuật cần nguồn, confidence và giới hạn.
+**3. "Speed over threshold is forensic proof."** Thresholds are engineering heuristics needing source provenance, confidence, and bounds.
 
-**4. “Không có Impossible travel nghĩa account an toàn.”** Attacker có thể dùng proxy gần user, cookie đã lấy cắp hoặc cùng thiết bị bị chiếm.
+**4. "No Impossible travel means the account is safe."** Attackers use proxies near the user, stolen cookies, or the compromised machine itself.
 
-**5. “Mọi event đều dùng được cho tính travel.”** Backend refresh, service-to-service và user interactive login có semantics khác nhau.
+**5. "Every event works for travel calculations."** Backend refreshes, service-to-service calls, and human interactive logins have distinct semantics.
 
-**6. “Email giống nhau nghĩa cùng identity.”** Cần issuer/sub, canonical ID, tenant và lifecycle generation.
+**6. "Matching emails mean the same identity."** Use issuer/sub, canonical ID, tenant, and lifecycle generation.
 
-**7. “Corporate VPN luôn an toàn, có thể bỏ qua mọi tín hiệu.”** VPN account cũng có thể bị chiếm; chỉ nên điều chỉnh geo signal theo context.
+**7. "Corporate VPNs are always safe; skip all signals."** VPN accounts can be stolen too; only adjust geo weighting in context.
 
-**8. “Passkey/MFA thành công thì chắc chắn không cần risk policy.”** Session/device có thể bị chiếm; authentication assurance không thay authorization.
+**8. "Passkey/MFA passed means risk policy is unnecessary."** Sessions/devices can be hijacked; auth assurance never replaces authorization.
 
-**9. “Step-up xong là có quyền admin.”** Quyền admin cần role, scope, approval/SoD và PAM control.
+**9. "Step-up done means admin rights granted."** Admin rights need roles, scope, approval/SoD, and PAM controls.
 
-**10. “Risk score có thể thay RBAC/ABAC.”** Risk là điều kiện, role và resource authorization vẫn độc lập.
+**10. "Risk scores can replace RBAC/ABAC."** Risk is conditional; roles and resource authorization remain independent.
 
-**11. “Logout ở IdP sẽ tự đóng mọi phiên.”** RP sessions, refresh/access tokens và PAM có lifecycle riêng.
+**11. "IdP logout closes every session."** RP sessions, refresh/access tokens, and PAM have independent lifecycles.
 
-**12. “Đã revoke ở issuer thì API từ chối JWT ngay.”** Resource server có thể dùng token tự chứa tới `exp` nếu thiếu cơ chế khác.
+**12. "Issuer revocation makes APIs reject JWTs immediately."** Resource servers accepting self-contained tokens trust them until `exp` lacking extra checks.
 
-**13. “Người đổi văn phòng phải disable geo detector.”** Điều chỉnh baseline từ nguồn đáng tin; không tắt kiểm soát.
+**13. "Relocating staff requires disabling the geo detector."** Update baselines from trusted sources; never turn off controls.
 
-**14. “Leaver chỉ cần chờ phát hiện truy cập từ nơi bất thường.”** Lifecycle deny phải hoạt động ngay cả từ địa điểm quen thuộc.
+**14. "For Leavers, just wait for logins from odd places."** Lifecycle denials must trigger even from familiar locations.
 
-**15. “Machine identity ở hai region là impossible travel.”** Workload chạy đa vùng là thường; cần workload-specific anomalies.
+**15. "Machine identities in two regions are impossible travel."** Multi-region workloads are normal; use workload-specific anomalies.
 
-**16. “Đã có alert và ticket Closed thì kiểm soát hoạt động tốt.”** Cần chứng minh step-up, deny, revoke và audit scope.
+**16. "Alert fired and ticket Closed means controls work."** Verify step-ups, denies, revocations, and audit scopes.
 
-**17. “Dữ liệu vị trí càng chi tiết càng tốt.”** Thu thập quá mức tăng rủi ro quyền riêng tư; phải có mục đích và giới hạn.
+**17. "The finer the location data, the better."** Over-collection raises privacy risk; enforce purpose limits and bounds.
 
-**18. “Tỷ lệ cảnh báo thấp chứng minh detector chính xác.”** Có thể detector bỏ sót; cần đánh giá precision/coverage/ground truth phù hợp.
+**18. "Low alert rates prove high detector accuracy."** The detector might simply be blind; measure precision/coverage/ground truth appropriately.
 
-## 38. Checklist triển khai Impossible travel trong Risk-based access
+## 38. Implementation checklist for Impossible travel in Risk-based access
 
-1. **Phạm vi:** detector đang áp cho interactive human login, không nhầm machine/API/refresh traffic?
-2. **Source:** IdP/RP event producer, proxy chain và event timestamps có được xác thực?
-3. **Identity:** dùng `(issuer,sub)`, canonical ID, tenant và lifecycle generation, không dựa email đơn lẻ?
-4. **Event semantics:** cặp A/B có thể so được, có dedupe login/SSO events và late arrivals?
-5. **Time:** eventTime UTC, clock skew, source sequence và window lookback được quản lý?
-6. **Network provenance:** client IP lấy từ trusted ingress, bỏ qua forged forwarded headers?
-7. **GeoIP:** provider/data version, accuracy/confidence và cập nhật IP prefixes có được theo dõi?
-8. **Uncertainty:** distance/speed có xét vị trí bất định, không cho kết quả chính xác giả?
-9. **Threshold:** mức ngưỡng/logic được hiệu chỉnh theo risk và dữ liệu thực, không coi là quy luật cố định?
-10. **False positives:** corporate VPN, SASE, VDI, mobile CGNAT, roaming, shared NAT có được phân loại?
-11. **False negatives:** residential proxies, cùng region, cookie hijack và compromised device có được xử lý bằng tín hiệu khác?
-12. **Device:** managed device/attestation, new device và posture có nguồn đáng tin?
-13. **Session:** biết `sid`/session reference và phân biệt IdP vs RP sessions?
-14. **Token:** phân biệt access/ID/refresh token, audience và hiệu lực revocation?
-15. **SSO:** IdP/OP, OIDC RP và SAML SP có rõ những session và logout integrations đang hỗ trợ?
-16. **MFA:** step-up dùng phương thức phù hợp, có phishing-resistant khi risk yêu cầu, không bị push fatigue?
-17. **Risk score:** tách confidence, anomaly và business impact; model/policy version rõ?
-18. **Decision:** quy tắc Allow/Monitor/Step-up/Restrict/Hold/Deny được tài liệu hóa và thử trước deploy?
-19. **Enforcement:** IdP/RP/API/PAM PEP áp quyết định thực sự, không chỉ log alert?
-20. **Authorization:** action–resource–tenant/SoD được kiểm độc lập với geo score?
-21. **Joiner:** initial login/new device có baseline hợp lý, không mở role trước effectiveAt?
-22. **Mover:** work-location context thay đúng nguồn và role cũ được revoke, không tích lũy quyền?
-23. **Leaver/Rehire:** lifecycle deny và generation ngăn quyền/phiên cũ hồi sinh dù geo bình thường?
-24. **Guest/B2B:** home IdP, resource tenant, sponsor và proxy route được correlation đúng?
-25. **Service/NHI:** machine multi-region không bị khóa bằng human travel rule; có workload trust checks riêng?
-26. **Privileged:** admin/PAM/JIT có step-up, approval, SoD và active-session checks khi risk cao?
-27. **Containment:** có playbook IdP/RP session, refresh/access tokens, PAM và direct grant cho incident thật?
-28. **Residual access:** có readback và kiểm API Deny, ghi `PARTIAL/UNKNOWN` khi không đủ evidence?
-29. **Incident triage:** SOC có xem source quality, device/network và user confirmation qua kênh tin cậy?
-30. **Audit:** event pair, geo dataset, decision, policy version, actor/enforcement và verification liên kết?
-31. **Privacy:** không log raw credentials; IP/device/geo được minimization, access control và retention theo policy?
-32. **Monitoring:** có detection latency, false positives, detection gaps, support friction và effective revoke latency?
-33. **Drift:** thay GeoIP provider, VPN architecture hoặc threshold có impact analysis và rollback?
-34. **Testing:** đã có negative cases cho IP spoof, same-region attack, VDI, stale JWT, Mover/Leaver và role bypass?
-35. **Closure:** chỉ công bố `VERIFIED` cho phạm vi được chứng minh; các exceptions có owner, deadline và compensating controls?
+1. **Scope:** Is the detector scoped to interactive human logins, excluding machine/API/refresh traffic?
+2. **Source:** Are IdP/RP event producers, proxy chains, and timestamps authenticated?
+3. **Identity:** Uses `(issuer,sub)`, canonical ID, tenant, and lifecycle generation instead of email alone?
+4. **Event semantics:** Are A/B pairs comparable, deduplicating login/SSO events and handling late arrivals?
+5. **Time:** Are UTC `eventTime`, clock skew, source sequences, and lookback windows managed?
+6. **Network provenance:** Is client IP pulled from trusted ingress, ignoring forged forwarding headers?
+7. **GeoIP:** Are provider/data versions, accuracy/confidence, and IP prefix updates tracked?
+8. **Uncertainty:** Do distance/speed account for positional uncertainty without false precision?
+9. **Threshold:** Are thresholds/logic calibrated to risk and real data rather than fixed physical laws?
+10. **False positives:** Are corporate VPNs, SASE, VDI, mobile CGNAT, roaming, and shared NAT classified?
+11. **False negatives:** Are residential proxies, same-region attacks, cookie hijacks, and compromised devices covered by other signals?
+12. **Device:** Do managed devices/attestation, new devices, and posture have trusted sources?
+13. **Session:** Are `sid`/session refs tracked, separating IdP from RP sessions?
+14. **Token:** Are access/ID/refresh tokens, audiences, and revocation effectiveness distinguished?
+15. **SSO:** Are supported session and logout integrations clear across IdP/OP, OIDC RPs, and SAML SPs?
+16. **MFA:** Does step-up pick fitting methods—phishing-resistant when required—avoiding push fatigue?
+17. **Risk score:** Separates confidence, anomaly, and business impact with clear model/policy versions?
+18. **Decision:** Are Allow/Monitor/Step-up/Restrict/Hold/Deny rules documented and pre-tested?
+19. **Enforcement:** Do IdP/RP/API/PAM PEPs enforce decisions instead of just logging alerts?
+20. **Authorization:** Are action–resource–tenant/SoD checked independently of geo scores?
+21. **Joiner:** Do initial logins/new devices have sensible baselines without opening roles pre-`effectiveAt`?
+22. **Mover:** Does work-location context update via trusted sources while old roles revoke without accumulation?
+23. **Leaver/Rehire:** Do lifecycle denies and generations block old rights/sessions even under normal geo?
+24. **Guest/B2B:** Are home IdP, resource tenant, sponsor, and proxy paths correlated accurately?
+25. **Service/NHI:** Are multi-region machines spared human travel locks while covered by workload trust checks?
+26. **Privileged:** Do admin/PAM/JIT require step-up, approvals, SoD, and active-session checks on high risk?
+27. **Containment:** Are playbooks ready for IdP/RP sessions, refresh/access tokens, PAM, and direct grants during real incidents?
+28. **Residual access:** Are readbacks and API Deny checks performed, marking `PARTIAL/UNKNOWN` when evidence lacks?
+29. **Incident triage:** Does SOC verify source quality, device/network, and user confirmation via trusted channels?
+30. **Audit:** Are event pairs, geo datasets, decisions, policy versions, actor/enforcement, and verification linked?
+31. **Privacy:** Are raw credentials omitted, with IPs/devices/geo minimized, access-controlled, and retained per policy?
+32. **Monitoring:** Track detection latency, false positives, gaps, support friction, and effective revoke latency?
+33. **Drift:** Do GeoIP provider, VPN architecture, or threshold updates undergo impact analysis and rollback planning?
+34. **Testing:** Tested negative cases for IP spoofing, same-region attacks, VDI, stale JWTs, Mover/Leaver, and role bypasses?
+35. **Closure:** Mark `VERIFIED` strictly for proven scope, with owners, deadlines, and compensating controls for exceptions?
 
-**Impossible travel là một tín hiệu cảnh báo về địa điểm biểu kiến của các hoạt động xác thực, không phải phép đo vị trí con người và không phải bằng chứng chắc chắn tài khoản bị xâm nhập.** Một hệ thống **Risk-based access** có chất lượng phải ghép **danh tính ổn định, event time, độ tin cậy GeoIP, VPN/proxy context, device assurance, session/token state và mức độ rủi ro của tài nguyên** để quyết định **Allow, Step-up, Restrict, Deny hoặc Incident response** phù hợp. Khi nối với **IdP/SSO, SCIM, RBAC/ABAC, PAM, service identities, Joiner–Mover–Leaver, audit và reconciliation**, tổ chức vừa có thể phát hiện hành vi đáng ngờ vừa hạn chế false positives, bảo vệ quyền riêng tư và giảm **quyền truy cập tồn dư** sau thay đổi vai trò hoặc chấm dứt quan hệ.
-
+**Impossible travel is an alerting signal regarding apparent locations of authentication events—neither a physical measurement of human whereabouts nor definitive proof of account compromise.** A high-quality **Risk-based access** system combines **stable identities, event times, GeoIP reliability, VPN/proxy context, device assurance, session/token state, and resource risk** to drive appropriate **Allow, Step-up, Restrict, Deny, or Incident responses**. Connected with **IdP/SSO, SCIM, RBAC/ABAC, PAM, service identities, Joiner–Mover–Leaver, auditing, and reconciliation**, organizations catch suspicious activity while curbing false positives, protecting privacy, and shrinking **residual access** after role transitions or terminations.

@@ -1,141 +1,141 @@
-# Thiết bị truy cập — Đưa ngữ cảnh thiết bị vào quyết định phân quyền
+# Access Device — Bringing Device Context into Authorization Decisions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **thiết bị truy cập** là một phần của **context** trong authorization, nhưng không thay thế **authentication, role, quyền trên đối tượng hay tenant**.
-2. Phân biệt **device identity, device management, device compliance, device assurance, device posture** và **độ mới của bằng chứng**, tránh tin vào User-Agent, cookie hoặc device ID do client tự khai.
-3. Xây dựng policy kết hợp **RBAC + ABAC + quyền sở hữu + tenant + thiết bị**, phân biệt hành động ít rủi ro với thao tác nhạy cảm cần thiết bị đủ tin cậy hoặc xác thực bổ sung.
-4. Thiết kế luồng **PEP–PDP–PIP** tại server, xác minh nguồn dữ liệu thiết bị, liên kết bằng chứng với phiên/chủ thể, xử lý dữ liệu thiếu, lỗi và thay đổi trạng thái theo hướng **deny by default / fail closed**.
-5. Kiểm thử thiết bị mới, không được quản lý, không tuân thủ, hết hạn, bị thu hồi, token bị sao chép và ranh giới tenant; thiết lập audit và giám sát không thu thập dữ liệu cá nhân quá mức.
+1. Explain why the **access device** is part of **context** in authorization, yet does not replace **authentication, role, object-level permissions, or tenant**.
+2. Distinguish **device identity, device management, device compliance, device assurance, device posture**, and **evidence freshness**, avoiding trusting User-Agent, cookies, or client-declared device IDs.
+3. Build policies combining **RBAC + ABAC + ownership + tenant + device**, distinguishing low-risk actions from sensitive operations requiring a sufficiently trusted device or additional authentication.
+4. Design a server-side **PEP–PDP–PIP** flow, verify device data provenance, bind evidence to the session/subject, and handle missing data, errors, and state changes using **deny by default / fail closed**.
+5. Test new devices, unmanaged devices, non-compliant devices, expiration, revocation, copied tokens, and tenant boundaries; set up auditing and monitoring without collecting excessive personal data.
 
-## 1. Vì sao phân quyền cần biết thiết bị đang truy cập?
+## 1. Why Does Authorization Need to Know the Access Device?
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, một yêu cầu phân quyền được xét trên **subject – action – resource – context**. Subject là người hoặc service đang yêu cầu; action là thao tác; resource là đối tượng cần bảo vệ; context là các điều kiện liên quan đến request hiện tại.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, an authorization request is evaluated over **subject – action – resource – context**. The subject is the requesting user or service; the action is the operation; the resource is the protected object; and context consists of conditions tied to the current request.
 
-**Thiết bị truy cập** có thể là một thuộc tính ngữ cảnh quan trọng: cùng một nhân viên, cùng permission và cùng tài liệu, nhưng chính sách bảo mật có thể cho phép hành động khác nhau khi dùng **máy công ty được quản lý** so với **máy lạ chưa xác minh**.
+The **access device** can be an important context attribute: the same employee, with the same permission and document, may be allowed different actions by security policy when using a **managed corporate machine** versus an **unverified unfamiliar machine**.
 
-Ví dụ:
+Example:
 
-- Minh là `editor` active tại tenant `T-A`, sở hữu tài liệu `D-101` ở trạng thái `draft`.
-- Trên laptop công ty được quản lý và đang đạt chuẩn bảo mật, Minh được phép sửa nội dung tài liệu.
-- Trên thiết bị lạ, Minh có thể vẫn được đọc một tài liệu `normal` nếu policy cho phép, nhưng **không được export dữ liệu nhạy cảm** hoặc sửa tài liệu `restricted` khi chưa đáp ứng yêu cầu về thiết bị.
+- Minh is an active `editor` in tenant `T-A`, owning document `D-101` in `draft` status.
+- On a managed corporate laptop meeting security standards, Minh is allowed to edit document contents.
+- On an unfamiliar device, Minh may still read a `normal` document if policy allows, but **is not allowed to export sensitive data** or edit a `restricted` document until device requirements are satisfied.
 
-**Đăng nhập thành công không đồng nghĩa thiết bị đáng tin.** Một session hợp lệ có thể xuất hiện trên thiết bị cá nhân thiếu cập nhật, một trình duyệt không được quản lý hoặc sau khi token bị sao chép. Ngược lại, **thiết bị được quản lý không tự cấp quyền** cho người không có role, membership, ownership hay permission.
+**Successful login does not mean the device is trustworthy.** A valid session may appear on an unpatched personal device, an unmanaged browser, or after a token is copied. Conversely, **a managed device does not automatically grant permissions** to someone lacking the role, membership, ownership, or permission.
 
-### Cấu trúc một request
+### Structure of a Request
 
 ~~~text
-Subject:  user-minh (đã xác thực)
+Subject:  user-minh (authenticated)
 Action:   document.update
 Resource: document D-101 (tenant T-A, owner Minh, draft)
 Context:
-  membership: active editor tại T-A
-  device:     laptop được quản lý, compliant, bằng chứng còn hạn
-  step-up:    đạt nếu policy yêu cầu
+  membership: active editor in T-A
+  device:     managed laptop, compliant, unexpired evidence
+  step-up:    satisfied if policy requires
 
-=> Chỉ Permit khi TẤT CẢ điều kiện cần đều đúng.
+=> Permit ONLY when ALL required conditions are true.
 ~~~
 
-Context thiết bị nên **bổ sung** điều kiện hiện có, không xóa ranh giới quyền theo vai trò hoặc đối tượng.
+Device context should **supplement** existing conditions, never erase role-based or object-level permission boundaries.
 
-## 2. Phân biệt danh tính, trạng thái và độ tin cậy của thiết bị
+## 2. Distinguishing Device Identity, State, and Trustworthiness
 
-Không phải mọi tín hiệu về thiết bị đều có cùng ý nghĩa hoặc độ đảm bảo.
+Not all device signals carry the same meaning or level of assurance.
 
-| Khái niệm | Ý nghĩa | Điều **không** nên suy ra |
+| Concept | Meaning | What Should **Not** Be Inferred |
 | --- | --- | --- |
-| **Device identifier** | Định danh được hệ thống gán hoặc ghi nhận cho một thiết bị | Một chuỗi ID tự khai không chứng minh máy thuộc công ty |
-| **Device enrollment** | Thiết bị đã đăng ký với hệ thống quản lý hoặc kho thiết bị | Đã đăng ký không bảo đảm đang an toàn |
-| **Managed device** | Thiết bị chịu quản lý bằng MDM/UEM hoặc cơ chế phù hợp | “Managed” không chứng minh mọi cấu hình hiện tại đều đạt |
-| **Device compliance** | Thiết bị đáp ứng một bộ tiêu chí đã định tại thời điểm đánh giá | Compliance có thể đổi sau khi quyết định được cache |
-| **Device posture** | Tập tín hiệu trạng thái: phiên bản OS, mã hóa, khóa màn hình, EDR... | Chưa chắc mọi tín hiệu đều đáng tin hoặc cập nhật tức thời |
-| **Device attestation** | Bằng chứng có thể xác minh về một số thuộc tính/khóa/nền tảng thiết bị theo cơ chế hỗ trợ | Không mặc nhiên chứng minh mọi ứng dụng và dữ liệu trên máy an toàn |
-| **Device-bound credential** | Credential được ràng buộc với khóa hoặc thiết bị theo cơ chế cụ thể | Không tự chứng minh user có permission nghiệp vụ |
-| **Device trust/assurance** | Kết luận chính sách từ nhiều tín hiệu được xác thực | Không phải thuộc tính tuyệt đối “trusted mãi mãi” |
+| **Device identifier** | Identifier assigned or recorded by the system for a device | A self-declared ID string does not prove the machine belongs to the company |
+| **Device enrollment** | Device has registered with a management system or device inventory | Being enrolled does not guarantee it is currently safe |
+| **Managed device** | Device is administered via MDM/UEM or an appropriate mechanism | “Managed” does not prove all current settings meet standards |
+| **Device compliance** | Configuration/state satisfied a defined criteria set at evaluation time | Compliance can change after a decision is cached |
+| **Device posture** | Set of state signals: OS version, encryption, screen lock, EDR, etc. | Not all signals are necessarily trustworthy or instantaneously updated |
+| **Device attestation** | Verifiable evidence about certain device/key/platform properties per supported mechanism | Does not automatically prove every app and file on the machine is safe |
+| **Device-bound credential** | Credential bound to a key or device via a specific mechanism | Does not automatically prove the user has business permission |
+| **Device trust/assurance** | Policy conclusion drawn from multiple verified signals | Not an absolute property meaning “trusted forever” |
 
-**Trust** trong bài này không phải nhãn do client tự chọn. Nó phải được **suy ra bởi hệ thống có thẩm quyền**, với nguồn bằng chứng rõ ràng, phạm vi áp dụng và hạn sử dụng.
+**Trust** in this lesson is not a client-chosen label. It must be **derived by an authoritative system**, with clear evidence provenance, scope of applicability, and expiration time.
 
-### Một số tín hiệu posture
+### Selected Posture Signals
 
-| Tín hiệu | Ví dụ điều kiện | Lưu ý khi sử dụng |
+| Signal | Example Condition | Usage Notes |
 | --- | --- | --- |
-| Hệ điều hành | Phiên bản nằm trong tập được hỗ trợ, bản vá trong ngưỡng | Thông tin do browser tự báo không đủ chứng minh |
-| Mã hóa thiết bị | Full-disk encryption theo tiêu chuẩn tổ chức | Cần cơ chế quản lý/attestation để biết trạng thái đáng tin |
-| Khóa màn hình | PIN/passcode/biometric và timeout phù hợp | Chỉ là một yếu tố trong posture |
-| EDR/antimalware | Agent đang hoạt động và báo trạng thái hợp lệ | Agent có thể mất kết nối hoặc báo cáo chậm |
-| Root/jailbreak | Không phát hiện dấu hiệu bị can thiệp theo cơ chế hỗ trợ | Không thể bảo đảm phát hiện 100% |
-| Managed certificate | Chứng chỉ/khóa do tổ chức phát hành, còn hiệu lực | Phải kiểm tra thu hồi, ràng buộc khóa và chuỗi tin cậy |
-| Quản lý thiết bị | Thiết bị đang enrolled, không bị quarantine | Enrollment có thể bị thu hồi bất kỳ lúc nào |
-| Phiên thiết bị | Session được ràng buộc đúng device credential | Nếu token là bearer thuần túy, ràng buộc này có thể không tồn tại |
+| Operating system | Version within supported set, patch level within threshold | Browser-reported info is insufficient proof |
+| Device encryption | Full-disk encryption per organizational standards | Needs management/attestation mechanism for trustworthy status |
+| Screen lock | Appropriate PIN/passcode/biometric and timeout | Only one factor in posture |
+| EDR/antimalware | Agent running and reporting healthy status | Agent may disconnect or report with delay |
+| Root/jailbreak | No signs of tampering detected per supported mechanism | Cannot guarantee 100% detection |
+| Managed certificate | Organization-issued cert/key, currently valid | Must check revocation, key binding, and trust chain |
+| Device management | Device is enrolled and not quarantined | Enrollment can be revoked at any time |
+| Device session | Session properly bound to device credential | If token is pure bearer, this binding may not exist |
 
-**Không kiểm tra posture bằng cách đọc một header như `X-Device-Compliant: true` từ HTTP request.** Trừ khi header được xác lập bởi proxy tin cậy với ranh giới chống giả mạo được bảo đảm, client có thể tự gửi header đó.
+**Do not check posture by reading a header like `X-Device-Compliant: true` from an HTTP request.** Unless the header is set by a trusted proxy with a guaranteed anti-spoofing boundary, the client can send that header itself.
 
-## 3. Những tín hiệu nào không đủ để coi thiết bị đáng tin?
+## 3. Which Signals Are Insufficient to Consider a Device Trusted?
 
-### User-Agent và browser fingerprint
+### User-Agent and Browser Fingerprinting
 
-`User-Agent`, kích thước màn hình, phiên bản browser, thông số phần cứng từ JavaScript và browser fingerprint có thể hỗ trợ **phân tích rủi ro** hoặc nhận diện bất thường, nhưng phần lớn là dữ liệu client có thể thay đổi/giả mạo. Fingerprinting còn có rủi ro riêng tư.
+`User-Agent`, screen dimensions, browser version, hardware specs from JavaScript, and browser fingerprints can assist **risk analysis** or anomaly detection, yet are mostly client-modifiable/spoofable data. Fingerprinting also carries privacy risks.
 
-Không nên định nghĩa:
+Never define:
 
 ~~~ts
-// SAI: Chuỗi User-Agent không chứng minh máy được quản lý.
+// WRONG: User-Agent string does not prove the machine is managed.
 const trusted = request.headers.get("User-Agent")?.includes("Windows");
 if (trusted) return allowExport();
 ~~~
 
-### Cookie, device ID và địa chỉ IP
+### Cookies, Device IDs, and IP Addresses
 
-- Cookie `deviceId` có thể giúp tương quan phiên, nhưng bản thân nó không chứng minh thiết bị được quản lý hay compliant.
-- IP công ty, VPN hoặc địa chỉ mạng nội bộ có thể là một **tín hiệu ngữ cảnh**, không chứng minh danh tính hoặc posture thiết bị; NAT, proxy và đường truyền từ xa làm giảm giá trị suy luận.
-- MAC address phía client thường không có sẵn đáng tin cậy ở lớp web thông thường, và một chuỗi MAC được gửi lên cũng có thể bị giả mạo.
-- Một passkey/WebAuthn assertion chứng minh một thao tác xác thực liên quan tới credential đã đăng ký theo tính chất của cơ chế đó; **không tự động chứng minh laptop đang compliant với MDM**.
+- A `deviceId` cookie can help correlate sessions, yet itself does not prove the device is managed or compliant.
+- Corporate IPs, VPNs, or internal network addresses can be a **context signal**, not proof of identity or device posture; NAT, proxies, and remote connections reduce their inferential value.
+- Client-side MAC addresses are generally unavailable reliably at the standard web layer, and any submitted MAC string can be spoofed.
+- A passkey/WebAuthn assertion proves an authentication ceremony involving a registered credential according to that mechanism's properties; **it does not automatically prove the laptop is MDM-compliant**.
 
-### Credential bị sao chép
+### Copied Credentials
 
-Nếu ứng dụng dùng bearer token thuần túy, việc PDP từng Permit trên laptop công ty **không bảo đảm token đó chỉ có thể được sử dụng trên laptop ấy**. Muốn giảm rủi ro replay trên thiết bị khác, cần thiết kế **ràng buộc credential/kênh** (ví dụ mTLS sender-constrained token hoặc proof-of-possession như DPoP khi phù hợp) và kiểm tra tại server. Những cơ chế này cũng có giới hạn: việc chứng minh sở hữu khóa **không thay thế** kiểm tra posture, vai trò và resource.
+If an application uses plain bearer tokens, a PDP Permit issued on a corporate laptop **does not guarantee the token can be used only on that laptop**. To reduce replay risk on another device, design **credential/channel binding** (e.g., mTLS sender-constrained tokens or proof-of-possession like DPoP where appropriate) and verify it on the server. These mechanisms also have limits: proving key possession **does not replace** posture, role, and resource checks.
 
-**Kết luận:** một tín hiệu dễ giả mạo có thể phục vụ giám sát, nhưng không nên là **bằng chứng duy nhất** cho policy cho phép hành động nhạy cảm.
+**Conclusion:** an easily spoofed signal may aid monitoring, but should never be the **sole evidence** for policies permitting sensitive actions.
 
-## 4. Nguồn dữ liệu thiết bị và ranh giới tin cậy
+## 4. Device Data Sources and Trust Boundaries
 
-Trong hệ thống có PEP, PDP, PAP và PIP:
+In a system with PEP, PDP, PAP, and PIP:
 
-- **PEP:** API/service kiểm tra kết quả và chặn hành động thực tế.
-- **PDP:** đánh giá policy trên subject, action, resource và context.
-- **PAP:** quản lý chính sách thiết bị, phiên bản, phê duyệt và triển khai.
-- **PIP:** cung cấp dữ liệu đáng tin về role, tenant, owner, trạng thái và device posture.
+- **PEP:** API/service inspecting decisions and gating actual execution.
+- **PDP:** evaluates policies over subject, action, resource, and context.
+- **PAP:** manages device policies, versions, approvals, and rollouts.
+- **PIP:** provides trusted data on role, tenant, owner, status, and device posture.
 
-Một PIP về thiết bị có thể tích hợp **MDM/UEM, EDR, kho đăng ký thiết bị, dịch vụ attestation hoặc hệ thống quản lý chứng chỉ**. Mỗi nguồn có mức đảm bảo, độ trễ và quy tắc cập nhật riêng.
+A device PIP may integrate **MDM/UEM, EDR, device registries, attestation services, or certificate authorities**. Each source has its own assurance level, latency, and update rules.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as User trên thiết bị
+    participant U as User on device
     participant E as Server API / PEP
     participant I as Identity + Device PIP
     participant R as Resource DB
     participant D as PDP
     U->>E: Request + session/credential
-    E->>E: Authenticate actor và kiểm tra ràng buộc phiên
-    E->>R: Resolve document và tenant thật
+    E->>E: Authenticate actor and check session binding
+    E->>R: Resolve document and true tenant
     R-->>E: owner, status, classification, tenant
     E->>I: Load membership + verified device posture
     I-->>E: role, managed, compliant, evidence freshness
     E->>D: subject/action/resource/context
     D-->>E: Permit / Deny / Indeterminate + obligations
-    alt Permit cuối cùng đáng tin và obligations đạt
-        E->>R: Thực thi trong phạm vi và điều kiện ghi
-        E-->>U: Kết quả được phép
-    else Không có Permit đáng tin
-        E-->>U: Không thực thi; lỗi/từ chối phù hợp
+    alt Trusted final Permit and obligations met
+        E->>R: Execute within scope and write conditions
+        E-->>U: Permitted result
+    else No trusted Permit
+        E-->>U: Do not execute; appropriate error/denial
     end
 ~~~
 
-### Bằng chứng thiết bị phải gắn với ai và yêu cầu nào?
+### Who and What Request Must Device Evidence Bind To?
 
-Một bản ghi posture do hệ thống tin cậy tạo có thể có:
+A posture record produced by a trusted system may look like:
 
 ~~~json
 {
@@ -152,28 +152,28 @@ Một bản ghi posture do hệ thống tin cậy tạo có thể có:
 }
 ~~~
 
-Đây chỉ là **dạng dữ liệu minh họa**. Ứng dụng thật phải kiểm tra tính xác thực của nguồn, chữ ký/chứng chỉ hoặc kênh đáng tin, quyền phát hành, tenant, ràng buộc session/credential, thời hạn và cơ chế thu hồi. **JSON do browser tự gửi y nguyên các trường trên vẫn không phải bằng chứng đáng tin**.
+This is merely an **illustrative data shape**. A real application must verify source authenticity, signature/certificate or trusted channel, issuer authority, tenant, session/credential binding, expiration, and revocation mechanisms. **Identical JSON sent directly by a browser is still not trusted evidence.**
 
-Không phải mọi hệ sinh thái đều ràng buộc posture vào `boundSessionId`; có thể ràng buộc bằng khóa, chứng chỉ hoặc session family theo một hợp đồng cụ thể. Dù lựa chọn nào, phải tránh **dùng chứng nhận thiết bị của người khác hoặc request khác** để cho phép hành động hiện tại.
+Not every ecosystem binds posture to `boundSessionId`; binding can use a key, certificate, or session family under a concrete contract. Regardless of choice, prevent **using another person's or another request's device certification** to authorize the current action.
 
-## 5. Đặt yêu cầu về thiết bị theo mức nhạy cảm của action
+## 5. Setting Device Requirements by Action Sensitivity
 
-Một sai lầm thường gặp là đặt một nhãn `trustedDevice=true` làm điều kiện cho **mọi** tác vụ, hoặc ngược lại bỏ thiết bị khỏi mọi policy. Điều kiện hợp lý phụ thuộc giá trị dữ liệu, rủi ro hành động, khả năng vận hành và người dùng hợp lệ.
+A common mistake is making a `trustedDevice=true` flag required for **every** task, or conversely omitting device checks from all policies. Reasonable conditions depend on data value, action risk, operational feasibility, and legitimate users.
 
-Giả sử hệ thống quản lý tài liệu có các mức:
+Suppose a document management system has these tiers:
 
-| Action / resource | Yêu cầu quyền nghiệp vụ | Điều kiện thiết bị minh họa |
+| Action / Resource | Business Permission Requirement | Illustrative Device Condition |
 | --- | --- | --- |
-| `document.read` trên `normal` | Thành viên active đúng tenant | Có thể cho phép từ thiết bị chưa quản lý nếu policy của tenant cho phép |
-| `document.read` trên `restricted` | Chủ sở hữu hoặc grant phù hợp | Yêu cầu bằng chứng thiết bị được quản lý và compliant |
-| `document.update` trên `draft` | Editor active, owner và cùng tenant | Yêu cầu device assurance phù hợp và còn hạn |
-| `document.share` ra ngoài nhóm | Quyền chia sẻ riêng, người nhận hợp lệ | Thiết bị compliant, step-up và audit/phê duyệt nếu cần |
-| `report.export` dữ liệu nhạy cảm | Quyền export, lọc tập resource | Thiết bị compliant + step-up + kiểm soát dữ liệu xuất |
-| `role.grant`, `policy.manage` | Quyền quản trị rất hẹp | Bằng chứng thiết bị mạnh, step-up, audit và phê duyệt theo mức rủi ro |
+| `document.read` on `normal` | Active member of right tenant | May be permitted from unmanaged devices if tenant policy allows |
+| `document.read` on `restricted` | Owner or valid grant | Requires managed and compliant device evidence |
+| `document.update` on `draft` | Active editor, owner, and same tenant | Requires appropriate, unexpired device assurance |
+| `document.share` externally | Dedicated share permission, valid recipient | Compliant device, step-up, and audit/approval if needed |
+| `report.export` of sensitive data | Export permission, filtered resource set | Compliant device + step-up + exported data controls |
+| `role.grant`, `policy.manage` | Very narrow administrative rights | Strong device evidence, step-up, audit, and risk-based approval |
 
-Đây là **một chính sách ví dụ**, không phải bộ quy tắc bắt buộc cho mọi sản phẩm. Tổ chức có thể cho BYOD dùng một tập tác vụ thấp rủi ro, hoặc áp thêm biện pháp trên dữ liệu đặc biệt nhạy cảm.
+This is **an example policy**, not a mandatory rule set for every product. Organizations can let BYOD access a low-risk subset of tasks, or apply stricter controls on highly sensitive data.
 
-### Thiết bị là điều kiện bổ sung, không phải quyền độc lập
+### Device Is an Additional Condition, Not Standalone Permission
 
 ~~~text
 PERMIT document.update WHEN
@@ -186,79 +186,79 @@ PERMIT document.update WHEN
   AND device.managed == true
   AND device.compliant == true
   AND device.revoked == false
-  AND evidence còn hiệu lực
+  AND evidence is still valid
 
-DEFAULT: không thực thi.
+DEFAULT: do not execute.
 ~~~
 
-Laptop công ty đạt chuẩn **không cho phép** Minh sửa tài liệu của Hoa ở tenant khác. Và `editor` active, là owner **không đủ** để sửa trên thiết bị lạ nếu rule cho `document.update` có điều kiện device.
+A compliant corporate laptop **does not permit** Minh to edit Hoa's document in another tenant. And being an active `editor` and owner **is not enough** to edit on an unfamiliar device if the `document.update` rule includes a device condition.
 
-## 6. Deny, step-up, quarantine và các trạng thái chưa xác minh
+## 6. Deny, Step-Up, Quarantine, and Unverified States
 
-Không phải lúc nào cần từ chối tuyệt đối tất cả tính năng khi thiết bị chưa đủ tin cậy. Tuy nhiên, **phương án xử lý phải được mô tả tường minh trong policy** chứ không phải bỏ qua điều kiện.
+It is not always necessary to hard-deny every feature when a device is not trusted enough. However, **the handling strategy must be stated explicitly in policy** rather than ignoring the condition.
 
-| Tình huống | Hành vi an toàn cho action nhạy cảm | Có thể hỗ trợ người dùng thế nào? |
+| Situation | Safe Behavior for Sensitive Actions | How Can Users Be Assisted? |
 | --- | --- | --- |
-| Thiết bị chưa đăng ký | Không Permit theo rule yêu cầu managed | Hướng dẫn đăng ký, chuyển tới máy được quản lý |
-| Thiết bị managed nhưng không compliant | Không thực thi action nhạy cảm | Hiển thị hướng dẫn cập nhật/khắc phục |
-| Thiết bị bị thu hồi hoặc quarantine | Không dùng chứng nhận/phiên cũ để Permit | Khóa phiên, yêu cầu quy trình khôi phục được phê duyệt |
-| Bằng chứng posture hết hạn | Không dùng Permit phụ thuộc chứng nhận cũ | Yêu cầu kiểm tra mới qua nguồn tin cậy |
-| User chưa step-up | Không thực thi action yêu cầu step-up | Khởi tạo quy trình xác thực bổ sung |
-| Device PIP timeout | Không suy ra `compliant=true` | Báo lỗi tạm thời, retry có giới hạn hoặc luồng ít rủi ro **riêng biệt** |
-| BYOD hợp lệ cho tác vụ thông thường | Chỉ Permit các action mà policy cho phép BYOD | Cung cấp chức năng thấp rủi ro có giới hạn |
+| Unregistered device | Do not Permit under rule requiring managed | Enrollment instructions, switch to a managed machine |
+| Managed device but non-compliant | Do not execute sensitive action | Display update/remediation guidance |
+| Device revoked or quarantined | Do not use old certifications/sessions to Permit | Lock session, require approved recovery flow |
+| Posture evidence expired | Do not Permit using stale certification | Request fresh check via trusted source |
+| User has not completed step-up | Do not execute action requiring step-up | Initiate additional authentication flow |
+| Device PIP timeout | Do not infer `compliant=true` | Report temporary error, bounded retry, or **separate** low-risk flow |
+| Valid BYOD for routine tasks | Permit only actions policy allows for BYOD | Provide limited low-risk functionality |
 
-**Step-up không biến thiết bị không compliant thành compliant.** Nếu policy bắt buộc cả hai, người dùng phải thỏa **đồng thời**. Nếu chính sách cho phép *alternative control* (ví dụ phiên truy cập cô lập, chỉ xem không tải), đó phải là rule riêng có scope và nghĩa vụ rõ; không tự động được suy ra từ việc xác thực lại.
+**Step-up does not make a non-compliant device compliant.** If policy mandates both, the user must satisfy **both simultaneously**. If policy allows an *alternative control* (e.g., an isolated view-only session without downloads), that must be a separate rule with clear scope and obligations; never infer it automatically from re-authentication.
 
-### Đừng coi challenge là Permit
+### Never Treat a Challenge as Permit
 
-Một PDP/authorization server có thể trả tín hiệu yêu cầu `step_up_required` hoặc một obligation trước khi được quyền tiếp tục. **Action nhạy cảm phải dừng**; sau khi user hoàn tất step-up, PEP đánh giá lại với bằng chứng mới. Không chạy action trước rồi mới kiểm tra step-up.
+A PDP/authorization server may return a signal requiring `step_up_required` or an obligation before permission to proceed. **The sensitive action must halt**; after the user completes step-up, the PEP re-evaluates with the new evidence. Never run the action first and check step-up afterward.
 
-### Trạng thái thiết bị thay đổi theo thời gian
+### Device State Changes Over Time
 
-Một laptop compliant lúc 09:00 có thể mất compliance lúc 09:10 khi EDR bị tắt hoặc thiết bị bị báo mất. Vì thế policy cần:
+A laptop compliant at 09:00 can lose compliance at 09:10 when EDR is disabled or the device is reported lost. Therefore policies must:
 
-1. Xác định **thời gian tối đa chấp nhận bằng chứng cũ** theo action.
-2. Xác định nguồn và cách truyền **sự kiện thu hồi/quarantine**.
-3. Giới hạn cache và ràng buộc cache key đủ subject/device/session/tenant/action.
-4. Quyết định có cần tái đánh giá ở mỗi request, mỗi giao dịch, khi export chạy hoặc khi cấp signed URL không.
-5. Ghi nhận độ trễ đồng bộ và điều kiện hoạt động khi PIP/MDM không sẵn sàng.
+1. Define the **maximum acceptable age of stale evidence** per action.
+2. Identify the source and propagation path of **revocation/quarantine events**.
+3. Bound caching and include sufficient subject/device/session/tenant/action fields in cache keys.
+4. Decide whether re-evaluation is needed per request, per transaction, when an export runs, or when issuing signed URLs.
+5. Account for synchronization lag and behavior when PIP/MDM is unavailable.
 
-Không có cơ chế cache nào tự đảm bảo thu hồi **tức thời** trong mọi hệ phân tán. Rủi ro chấp nhận được phải được quy định, kiểm thử và giám sát.
+No caching mechanism guarantees **instantaneous** revocation across every distributed system. Acceptable risk must be specified, tested, and monitored.
 
-## 7. Mô hình policy: RBAC + ABAC + thiết bị + tenant + object
+## 7. Policy Model: RBAC + ABAC + Device + Tenant + Object
 
-Ví dụ chính sách:
+Example policy:
 
-- Người dùng phải được xác thực.
-- Membership phải `active` trong **tenant thật của tài liệu**.
-- `document.read` trên tài liệu `normal` được phép cho thành viên active theo role đã quy định; không cần managed device.
-- `document.read` trên tài liệu `restricted` yêu cầu owner active **và** thiết bị được quản lý/compliant.
-- `document.update` yêu cầu editor active, owner, tài liệu `draft` và thiết bị được quản lý/compliant; với tài liệu `restricted`, cần thêm step-up.
-- Mọi action khác bị từ chối nếu chưa có policy riêng.
+- The user must be authenticated.
+- Membership must be `active` in the **true tenant of the document**.
+- `document.read` on `normal` documents is allowed for active members per defined roles; no managed device required.
+- `document.read` on `restricted` documents requires active owner **and** a managed/compliant device.
+- `document.update` requires active editor, owner, `draft` document, and a managed/compliant device; for `restricted` documents, step-up is also required.
+- All other actions are denied unless an explicit policy exists.
 
-Đây là chính sách **được chọn cho ví dụ**, không phải mặc định của mọi doanh nghiệp.
+This policy is **chosen for the example**, not a universal default for every enterprise.
 
-### Phân biệt nguồn thuộc tính
+### Distinguishing Attribute Sources
 
-| Thuộc tính | Nguồn tin cậy | Không nên lấy từ |
+| Attribute | Trusted Source | Should Not Be Taken From |
 | --- | --- | --- |
-| `subject.id` | Session/token đã được xác minh | `userId` do client gửi |
-| `membership.role/status` | Tenant membership service/DB | `role=editor` trong body |
-| `resource.tenantId/ownerId/status` | Resource repository | `tenantId` hay `ownerId` tự khai |
-| `device.managed/compliant/revoked` | PIP đáng tin đã xác minh chứng cứ | Header `X-Device-Trusted` |
-| `device.boundSessionId` | Dịch vụ kiểm chứng credential/session | Cookie đặt tùy ý |
-| `context.stepUpVerified` | Authentication server sau challenge hợp lệ | Checkbox do giao diện gửi |
-| `context.now` | Đồng hồ server/nguồn đồng bộ thời gian | Timestamp browser tùy ý |
+| `subject.id` | Verified session/token | Client-submitted `userId` |
+| `membership.role/status` | Tenant membership service/DB | `role=editor` in body |
+| `resource.tenantId/ownerId/status` | Resource repository | Self-declared `tenantId` or `ownerId` |
+| `device.managed/compliant/revoked` | Trusted PIP verifying evidence | `X-Device-Trusted` header |
+| `device.boundSessionId` | Credential/session verification service | Arbitrarily set cookie |
+| `context.stepUpVerified` | Authentication server after valid challenge | UI-submitted checkbox |
+| `context.now` | Server clock/synchronized time source | Arbitrary browser timestamp |
 
-### Cần tránh trộn các lớp policy
+### Avoid Mixing Policy Layers Improperly
 
-Một policy RBAC trả `Permit` vì user có role editor **không tự động là Permit cuối cùng** nếu lớp device, tenant hoặc ownership còn phải xét. Nếu các rule được kết hợp ở nhiều PDP, phải xác định rõ thuật toán kết hợp và bảo đảm ràng buộc bắt buộc không bị một Permit rộng ghi đè.
+An RBAC policy returning `Permit` because a user has the editor role **is not automatically the final Permit** if device, tenant, or ownership layers still apply. If rules are combined across multiple PDPs, define the combining algorithm clearly and ensure mandatory constraints cannot be overridden by a broad Permit.
 
-Trong mô hình đơn giản, dễ bảo đảm nhất là chỉ trả `Permit` khi **phép giao của tất cả điều kiện bắt buộc** đều đúng; nếu thiếu một điều kiện thì không thực thi.
+In a simple model, the easiest guarantee is to return `Permit` only when the **intersection of all mandatory conditions** holds; if any condition is missing, do not execute.
 
-## 8. TypeScript: đánh giá thiết bị từ bằng chứng đã được xác minh
+## 8. TypeScript: Evaluating Device from Verified Evidence
 
-Ví dụ sau tách riêng **nguồn cung cấp dữ liệu thiết bị** và **hàm quyết định quyền**. Điều quan trọng là ứng dụng **không được parse một JSON posture từ browser rồi coi nó là trusted**. Adapter của PIP phải xác minh chữ ký/kênh và liên kết credential/thiết bị/phiên trước khi tạo `VerifiedDeviceContext`.
+The example below separates **the device data provider** from **the authorization decision function**. Crucially, the application **must not parse posture JSON from a browser and treat it as trusted**. The PIP adapter must verify signatures/channels and credential/device/session bindings before constructing `VerifiedDeviceContext`.
 
 ~~~ts
 type Action = "document.read" | "document.update";
@@ -284,8 +284,8 @@ type Document = {
   version: number;
 };
 
-// Chỉ được tạo từ adapter thiết bị đáng tin, sau kiểm chứng nguồn
-// chứng nhận và ràng buộc session/credential thực tế.
+// Constructed only by a trusted device adapter after verifying evidence
+// provenance and actual session/credential binding.
 type VerifiedDeviceContext = {
   deviceId: string;
   tenantId: string;
@@ -357,13 +357,13 @@ function decideDocumentAccess(input: {
     return deny("INVALID_TENANT_MEMBERSHIP");
   }
 
-  // Rule 1: đọc tài liệu normal trong tenant theo policy minh họa.
+  // Rule 1: read normal document in tenant per illustrative policy.
   if (action === "document.read" &&
       resource.classification === "normal") {
     return { effect: "Permit", ruleId: "read-normal.v1" };
   }
 
-  // Rule 2: đọc restricted phải là owner và thiết bị đạt chuẩn.
+  // Rule 2: reading restricted requires owner and compliant device.
   if (action === "document.read" &&
       resource.classification === "restricted") {
     if (resource.ownerId !== subject.id) {
@@ -375,7 +375,7 @@ function decideDocumentAccess(input: {
     return { effect: "Permit", ruleId: "read-restricted.v1" };
   }
 
-  // Rule 3: sửa phải là editor/owner/draft và thiết bị đạt chuẩn.
+  // Rule 3: update requires editor/owner/draft and compliant device.
   if (action === "document.update") {
     if (membership.role !== "editor") return deny("EDITOR_REQUIRED");
     if (resource.ownerId !== subject.id) return deny("NOT_OWNER");
@@ -394,30 +394,30 @@ function decideDocumentAccess(input: {
 }
 ~~~
 
-Hàm `decideDocumentAccess` thể hiện **ngữ nghĩa policy** cho dữ liệu đã được kiểm chứng; việc xác thực nguồn evidence phải diễn ra trước đó. Để code thật an toàn, lớp adapter cần validate schema ở runtime, reject thiếu trường/giá trị lạ và phân biệt **không có bằng chứng** với **PIP gặp lỗi** phục vụ telemetry. **Không được cho client tự tạo `VerifiedDeviceContext` chỉ vì TypeScript có kiểu này**.
+`decideDocumentAccess` expresses **policy semantics** over already-verified data; evidence source authentication must happen beforehand. For truly safe code, the adapter layer needs runtime schema validation, rejecting missing fields or unexpected values, and distinguishing **absent evidence** from **PIP error** for telemetry. **Clients must never be allowed to construct `VerifiedDeviceContext` merely because TypeScript defines that type.**
 
-`MAX_DEVICE_EVIDENCE_AGE_MS` chỉ là tham số minh họa, không phải chuẩn an toàn cho mọi action. Action nhạy cảm hơn có thể yêu cầu dữ liệu mới hơn, kiểm tra revocation tức thời theo khả năng hệ thống hoặc chặn khi không thể xác minh.
+`MAX_DEVICE_EVIDENCE_AGE_MS` is only an illustrative parameter, not a security standard for all actions. More sensitive actions may require fresher data, near-real-time revocation checks per system capabilities, or blocking when unverifiable.
 
-### Kiểm tra thời điểm và chống replay
+### Timestamp Verification and Anti-Replay
 
-Với bằng chứng thiết bị, cần xem ít nhất:
+For device evidence, verify at least:
 
-- **Issued/verified time:** không chấp nhận dữ liệu từ tương lai bất hợp lý hoặc quá cũ.
-- **Expiry:** không chấp nhận evidence hết hạn ngay cả khi trường `compliant=true`.
-- **Binding:** đối chiếu subject, session/credential, tenant, và device identity theo hợp đồng.
-- **Integrity:** bằng chứng phải được xác thực nguồn, không sửa được bởi bên không có thẩm quyền.
-- **Revocation:** xét trạng thái quarantine/mất thiết bị/thu hồi chứng chỉ trong giới hạn độ trễ đã định.
-- **Policy version:** nếu quy tắc compliance thay đổi, cache/đánh giá phải biết phiên bản nào còn chấp nhận.
+- **Issued/verified time:** reject data unreasonably in the future or too old.
+- **Expiry:** reject expired evidence even if `compliant=true`.
+- **Binding:** match subject, session/credential, tenant, and device identity per contract.
+- **Integrity:** evidence must have verified provenance and be unmodifiable by unauthorized parties.
+- **Revocation:** account for quarantine/lost device/certificate revocation within defined latency bounds.
+- **Policy version:** if compliance rules change, caches/evaluators must know which versions remain acceptable.
 
-Không dùng một Permit của tài liệu khác, tenant khác, actor khác hoặc thiết bị khác để thực hiện request hiện tại.
+Never use a Permit from another document, another tenant, another actor, or another device to execute the current request.
 
-## 9. Áp dụng tại server: PEP có trách nhiệm cuối cùng
+## 9. Server-Side Application: PEP Holds Final Responsibility
 
-Hàm policy không tự bảo vệ được dữ liệu nếu API vẫn gọi repository không qua PEP. Đoạn handler minh họa dưới đây sử dụng các hàm service giả định:
+A policy function cannot protect data on its own if the API still calls repositories without going through the PEP. The handler below uses hypothetical service functions:
 
 ~~~ts
 async function patchDocument(request: Request, documentId: string) {
-  // Các hàm auth/db/devicePip/response là API minh họa.
+  // auth/db/devicePip/response functions are illustrative APIs.
   const actor = await requireAuthenticatedSubject(request);
   const session = await verifiedSession(request, actor);
 
@@ -426,20 +426,20 @@ async function patchDocument(request: Request, documentId: string) {
   let device: VerifiedDeviceContext | null;
 
   try {
-    // Server lấy tenant và owner từ resource thật, không từ body.
+    // Server fetches tenant and owner from the true resource, not the body.
     document = await db.findDocumentById(documentId);
     if (!document) return notFound();
     membership = await db.findMembership(actor.id, document.tenantId);
 
-    // Device PIP tự xác minh nguồn và binding credential/session.
-    // Không truyền thẳng "managed=true" do client gửi vào policy.
+    // Device PIP verifies provenance and credential/session binding.
+    // Never pass client-sent "managed=true" straight into policy.
     device = await devicePip.loadVerifiedContext({
       subjectId: actor.id,
       tenantId: document.tenantId,
       sessionId: session.id
     });
   } catch {
-    // Thiếu dữ liệu thiết yếu -> không cho phép update.
+    // Missing essential data -> disallow update.
     return serviceUnavailable();
   }
 
@@ -452,7 +452,7 @@ async function patchDocument(request: Request, documentId: string) {
 
   const decision = decideDocumentAccess({
     subject: { id: actor.id, authenticated: true },
-    action: "document.update", // Action do server ánh xạ.
+    action: "document.update", // Server-mapped action.
     resource: document,
     membership,
     context
@@ -469,11 +469,11 @@ async function patchDocument(request: Request, documentId: string) {
 
   if (decision.effect !== "Permit") return forbidden();
 
-  // Chỉ field nội dung: không cho body đổi owner/tenant/status.
+  // Content fields only: disallow body from changing owner/tenant/status.
   const changes = validateEditableDocumentFields(request);
 
-  // Implementation phải ràng buộc lại role, owner, tenant, status,
-  // version trong thao tác ghi/transaction chống TOCTOU.
+  // Implementation must re-enforce role, owner, tenant, status,
+  // and version inside write/transaction to prevent TOCTOU.
   const updated = await db.updateAuthorizedDraftConditionally({
     documentId: document.id,
     verifiedTenantId: document.tenantId,
@@ -486,13 +486,13 @@ async function patchDocument(request: Request, documentId: string) {
 }
 ~~~
 
-**Lưu ý thực thi:** handler chỉ mô tả luồng. Sản phẩm thật phải có adapter thiết bị xác minh chứng cứ bằng kênh đáng tin (hoặc cơ chế ký/attestation phù hợp), kiểm tra ràng buộc với request, handle lỗi của `verifiedSession`, audit và transaction theo hướng không mở quyền. Nếu ghi audit là nghĩa vụ bắt buộc, cần bảo đảm ghi thành công trước khi action nhạy cảm được commit (hoặc dùng transaction/outbox nhất quán).
+**Implementation note:** this handler only illustrates the flow. Real production systems need a device adapter verifying evidence over a trusted channel (or proper signing/attestation), request binding checks, error handling on `verifiedSession`, auditing, and non-permissive transactions. If audit logging is a mandatory obligation, ensure the write succeeds before committing the sensitive action (or use a consistent transaction/outbox).
 
-### Từ Permit tới thao tác ghi vẫn có rủi ro TOCTOU
+### TOCTOU Risk Still Exists Between Permit and Write
 
-Giả sử policy cho Minh sửa `D-101` khi là owner và tài liệu còn draft. Một request khác có thể chuyển tài liệu sang approved hoặc thu hồi membership **sau thời điểm đánh giá**.
+Suppose policy allows Minh to edit `D-101` while he is owner and the document is still draft. Another request could transition the document to approved or revoke membership **after evaluation time**.
 
-Một phần điều kiện có thể được giữ tại lệnh ghi:
+Part of the conditions can be enforced in the write statement:
 
 ~~~sql
 UPDATE documents AS d
@@ -514,58 +514,58 @@ WHERE d.id = :document_id
 RETURNING d.id, d.version;
 ~~~
 
-Nếu 0 hàng được cập nhật, PEP không được trả thành công. Đồng thời, **điều kiện compliance của thiết bị không nằm trong SQL trên**: với action rủi ro cao cần xác định độ tươi bằng chứng ngay lúc commit hoặc cơ chế ràng buộc phiên/giao dịch theo yêu cầu. Một phép kiểm tra ở đầu request không bảo đảm posture sẽ mãi đúng khi job chạy lâu.
+If 0 rows are updated, the PEP must not return success. Meanwhile, **device compliance conditions are not in the SQL above**: for high-risk actions, evidence freshness must be determined at commit time or via session/transaction binding per requirements. A single check at the start of a request does not guarantee posture stays valid throughout a long-running job.
 
-## 10. Đọc, export và tác vụ nền: enforcement theo vòng đời dữ liệu
+## 10. Reads, Exports, and Background Tasks: Lifecycle Enforcement
 
-### Xem tài liệu trên thiết bị cá nhân
+### Viewing Documents on Personal Devices
 
-Giả sử policy cho BYOD đọc `normal` nhưng chỉ cho managed device đọc `restricted`. API `GET /documents/:id` cần kiểm tra **classification thật của tài liệu** và quyết định tương ứng. Không lấy toàn bộ dữ liệu rồi để UI ẩn tài liệu restricted.
+Suppose policy allows BYOD to read `normal` but only managed devices to read `restricted`. The `GET /documents/:id` API must check **the document's true classification** and decide accordingly. Never fetch all data and rely on the UI to hide restricted documents.
 
-Với `GET /documents`, hệ thống phải lọc tài liệu theo tenant, membership, quyền trên từng đối tượng và context thiết bị **trước phân trang, đếm, search hoặc aggregate**. Nếu có tài liệu restricted xen lẫn normal, danh sách có thể chỉ chứa phần tử đáp ứng rule hiện tại.
+For `GET /documents`, the system must filter documents by tenant, membership, object permissions, and device context **before pagination, counting, searching, or aggregation**. If restricted documents are mixed with normal ones, the list may include only items satisfying current rules.
 
-### Download và signed URL
+### Downloads and Signed URLs
 
-Cho phép `document.read` không tự mở `attachment.download`. Trước khi phát URL tải, cần kiểm tra action tải, file thật, tài liệu cha, tenant, device posture và thời hạn URL. URL đã phát hành có thể tiếp tục sử dụng đến khi hết hạn dù posture đổi, trừ khi kiến trúc có cơ chế thu hồi hoặc kiểm tra lại khi tải.
+Permitting `document.read` does not automatically open `attachment.download`. Before issuing a download URL, check the download action, the real file, parent document, tenant, device posture, and URL expiration. Issued URLs may continue working until expiry even if posture changes, unless the architecture has a revocation mechanism or re-checks on download.
 
-### Export hoặc báo cáo
+### Exports or Reports
 
-`report.export` thường có rủi ro lớn vì một yêu cầu có thể tạo file chứa hàng nghìn resource. Nếu policy yêu cầu thiết bị managed/compliant, hãy kiểm tra ở bước **tạo job**; đồng thời xác định chính sách **tái đánh giá khi worker chạy** và **khi user tải kết quả**. Job dùng service account không được bỏ qua quyền của subject yêu cầu.
+`report.export` typically carries high risk because one request can generate a file containing thousands of resources. If policy requires a managed/compliant device, check it at **job creation**; also define policies for **re-evaluating when the worker runs** and **when the user downloads the output**. Jobs running under a service account must never bypass the requesting subject's permissions.
 
-### Phiên đang mở và truy cập liên tục
+### Open Sessions and Continuous Access
 
-Một quyết định Permit cho request T1 không cấp Permit cho mọi request sau đó. Khi thiết bị bị mất compliance hoặc bị thu hồi:
+A Permit decision for request T1 does not grant Permit for all subsequent requests. When a device loses compliance or is revoked:
 
-- request mới phải đánh giá lại theo độ mới bằng chứng đã quy định;
-- phiên/credential cần cơ chế thu hồi tương ứng;
-- websocket hoặc long-running session có thể cần kiểm tra lại tại những thời điểm/nghiệp vụ quan trọng;
-- các job hoặc signed URL còn hiệu lực cần xử lý theo chính sách dữ liệu đã xác định.
+- new requests must re-evaluate according to defined evidence freshness;
+- sessions/credentials need corresponding revocation mechanisms;
+- WebSockets or long-running sessions may need re-checks at key points/operations;
+- still-valid jobs or signed URLs must be handled per defined data policy.
 
-## 11. Quản trị và bảo vệ dữ liệu thiết bị
+## 11. Governance and Protection of Device Data
 
-### Quyền riêng tư và BYOD
+### Privacy and BYOD
 
-Thông tin posture có thể chứa dữ liệu nhạy cảm về thiết bị cá nhân hoặc hành vi làm việc. Chỉ thu thập **tín hiệu tối thiểu cần thiết** để quyết định quyền:
+Posture data can contain sensitive details about personal devices or work behavior. Collect only the **minimum signals required** to make authorization decisions:
 
-- Ưu tiên thuộc tính tổng hợp như `managed`, `compliant` và thời điểm xác minh thay vì gửi toàn bộ danh sách ứng dụng, lịch sử duyệt web hoặc thông tin định vị.
-- Đặt thời hạn lưu và quyền xem log; không đưa toàn bộ posture cá nhân vào response API.
-- Phân biệt thiết bị công ty và BYOD, cung cấp mô tả minh bạch về những tín hiệu được dùng và mục đích xử lý.
-- Có quy trình sửa sai nếu thiết bị hợp lệ bị đánh dấu không compliant, hỗ trợ người dùng tiếp cận tính năng qua kênh ít rủi ro được policy cho phép.
+- Prefer aggregate attributes such as `managed`, `compliant`, and verification timestamp instead of shipping full app inventories, browsing histories, or location data.
+- Set retention periods and log access permissions; do not expose full personal posture details in API responses.
+- Distinguish corporate devices from BYOD, providing transparent descriptions of which signals are used and for what purpose.
+- Provide a remediation flow if a legitimate device is marked non-compliant, helping users access features through low-risk channels permitted by policy.
 
-### Đồng nhất chính sách và nguồn dữ liệu
+### Standardizing Policies and Data Sources
 
-Policy có thể định nghĩa `managed & compliant` nhưng MDM/UEM hoặc EDR khác nhau ở các hệ điều hành. Nhóm bảo mật cần đặc tả rõ:
+A policy may define `managed & compliant`, yet MDM/UEM or EDR implementations differ across operating systems. Security teams must specify clearly:
 
-- **Cấu hình baseline** và cách biểu diễn “compliant”.
-- Những tín hiệu nào có thể chứng minh trên từng nền tảng.
-- Chính sách áp dụng cho thiết bị không hỗ trợ attestation đầy đủ.
-- Thời gian hiệu lực, độ trễ cập nhật, điều kiện quarantine.
-- Người có quyền thay đổi baseline và quy trình audit các thay đổi đó.
-- Kịch bản chuyển tenant, thay chủ thiết bị hoặc mất thiết bị.
+- **Baseline configuration** and how “compliant” is defined.
+- Which signals are provable on each platform.
+- Policy applied to devices lacking full attestation support.
+- Validity duration, update lag, and quarantine conditions.
+- Who is authorized to change baselines and the audit process for those changes.
+- Scenarios involving tenant transfers, device ownership changes, or lost devices.
 
-Một cảnh báo từ EDR không nhất thiết ngay lập tức là bản án bảo mật cuối cùng; điều kiện deny/quarantine cần chính sách được review, nguồn dữ liệu đáng tin và kế hoạch xử lý sai lệch.
+An EDR alert is not necessarily an instant final security verdict; deny/quarantine conditions require reviewed policies, trusted data sources, and false-positive handling plans.
 
-### Audit một quyết định có thiết bị
+### Auditing a Device-Aware Decision
 
 ~~~json
 {
@@ -585,60 +585,60 @@ Một cảnh báo từ EDR không nhất thiết ngay lập tức là bản án 
 }
 ~~~
 
-Ví dụ chỉ lưu **tham chiếu thiết bị và tuổi bằng chứng** nếu cần điều tra; không ghi serial, token, khóa riêng, toàn bộ thông tin phần cứng hoặc dữ liệu cá nhân không cần thiết. Các reason nội bộ có thể hữu ích cho audit nhưng không nên tiết lộ cho client rằng tài liệu của tenant nào/owner nào tồn tại.
+This example stores only **a device reference and evidence age** when needed for investigation; do not log serial numbers, tokens, private keys, full hardware details, or unnecessary personal data. Internal reason codes can aid auditing, yet must not disclose to clients whether another tenant's or owner's document exists.
 
-## 12. Các lỗ hổng và lỗi thiết kế thường gặp
+## 12. Common Vulnerabilities and Design Mistakes
 
-| Sai lầm | Nguy cơ | Cách xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Tin `X-Device-Trusted: true` từ request | Giả mạo thiết bị compliant | Dùng nguồn PIP/attestation đáng tin |
-| Tin User-Agent là “laptop công ty” | Bypass policy bằng chuỗi do client kiểm soát | Không dùng UA làm bằng chứng cấp quyền |
-| Chỉ có cookie device ID | Sao chép cookie hoặc giả ID | Ràng buộc credential/khóa và xác minh nguồn |
-| Coi passkey là thiết bị compliant | Nhầm bằng chứng xác thực với posture | Đánh giá riêng management/compliance |
-| Chỉ kiểm tra mạng nội bộ/VPN | Tài khoản trên máy không an toàn vẫn được phép | Kết hợp subject/role/device posture/resource |
-| Dùng compliance cũ vô hạn | Tiếp tục cấp quyền sau revoke/quarantine | TTL, revocation, policy version |
-| Kiểm tra role mà bỏ tenant/owner | Cross-tenant, IDOR/BOLA | RBAC + tenant + object + context |
-| Chỉ kiểm tra thiết bị ở UI | API vẫn cho bypass | PEP server-side và các job liên quan |
-| PIP lỗi thì mặc định `compliant=true` | Fail-open khi dependency hỏng | Không thực thi action cần posture |
-| Cached Permit gắn sai subject/device | Token replay, cross-session reuse | Scope cache đầy đủ và kiểm tra binding |
-| Khi thiếu step-up vẫn thực thi | Vượt điều kiện policy | Challenge trước, đánh giá lại |
-| Export chỉ check lúc bấm nút | Job/tải file mở rộng quyền | Kiểm soát scope theo từng giai đoạn |
-| Thu thập toàn bộ dữ liệu BYOD | Xâm phạm quyền riêng tư | Data minimization và retention có kiểm soát |
-| Chặn mọi chức năng khi BYOD | Gây gián đoạn không cần thiết | Rule ít rủi ro tường minh, không phá rule nhạy cảm |
+| Trusting `X-Device-Trusted: true` from request | Spoofing a compliant device | Use trusted PIP/attestation sources |
+| Treating User-Agent as “corporate laptop” | Policy bypass via client-controlled string | Never use UA as authorization proof |
+| Relying solely on a device ID cookie | Cookie copying or ID spoofing | Bind credentials/keys and verify provenance |
+| Treating a passkey as a compliant device | Confusing authentication proof with posture | Evaluate management/compliance separately |
+| Checking only internal network/VPN | Accounts on insecure machines still allowed | Combine subject/role/device posture/resource |
+| Using stale compliance indefinitely | Continues granting access after revoke/quarantine | TTL, revocation, policy version |
+| Checking role while omitting tenant/owner | Cross-tenant, IDOR/BOLA | RBAC + tenant + object + context |
+| Checking device only in the UI | API remains bypassable | Server-side PEP and related jobs |
+| Defaulting `compliant=true` on PIP failure | Fail-open when dependency breaks | Do not execute actions requiring posture |
+| Cached Permit bound to wrong subject/device | Token replay, cross-session reuse | Fully scoped cache keys and binding checks |
+| Executing even when step-up is missing | Policy condition bypassed | Challenge first, re-evaluate |
+| Checking export only on button click | Job/file download expands permissions | Enforce scope across every stage |
+| Collecting full BYOD telemetry | Privacy violation | Data minimization and controlled retention |
+| Blocking all features for BYOD | Unnecessary disruption | Explicit low-risk rules without weakening sensitive rules |
 
-## 13. Ma trận kiểm thử thiết bị truy cập
+## 13. Access Device Testing Matrix
 
-Giả sử:
+Setup:
 
-- Minh có role `editor` active tại `T-A`, sở hữu `D-1` và `D-2`.
+- Minh has an active `editor` role in `T-A`, owning `D-1` and `D-2`.
 - `D-1`: `normal`, `draft`, tenant `T-A`.
 - `D-2`: `restricted`, `draft`, tenant `T-A`.
 - `D-3`: `normal`, `draft`, tenant `T-B`, owner Hoa.
-- Thiết bị `L-1` được quản lý và compliant, gắn đúng phiên của Minh, posture còn hạn.
-- Thiết bị `B-1` là BYOD chưa quản lý.
-- Thiết bị `L-2` được quản lý nhưng không compliant.
+- Device `L-1` is managed and compliant, bound to Minh's session, posture unexpired.
+- Device `B-1` is unmanaged BYOD.
+- Device `L-2` is managed but non-compliant.
 
-| Subject/action/resource/context | Quyết định kỳ vọng | Lý do |
+| Subject/Action/Resource/Context | Expected Decision | Reason |
 | --- | --- | --- |
-| Minh đọc `D-1` trên `B-1` | **Permit** theo policy minh họa | Tác vụ ít rủi ro, normal cùng tenant |
-| Minh đọc `D-2` trên `L-1` | **Permit** | Owner, tenant đúng, trusted device |
-| Minh đọc `D-2` trên `B-1` | **Deny** | Restricted yêu cầu managed/compliant |
-| Minh sửa `D-1` trên `L-1` | **Permit** | Editor, owner, draft, device đạt |
-| Minh sửa `D-1` trên `L-2` | **Deny** | Device không compliant |
-| Minh sửa `D-1` trên `B-1` | **Deny** | Thiếu bằng chứng managed/compliant |
-| Minh sửa `D-2` trên `L-1`, chưa step-up | **Deny/challenge** | Restricted update cần step-up |
-| Minh sửa `D-2` trên `L-1`, step-up hợp lệ | **Permit** | Tất cả điều kiện đã đạt |
-| Minh sửa `D-3` trên `L-1` | **Deny** | Device tốt không tạo quyền tenant khác |
-| Token Minh dùng trên thiết bị khác, không có binding hợp lệ | **Không thực thi** action nhạy cảm | Không chứng minh đúng thiết bị/phiên |
-| Client tự gửi `device.compliant=true` | **Không dùng làm căn cứ** | Thuộc tính giả mạo |
-| Bằng chứng `L-1` đã hết hạn | **Deny** action nhạy cảm | Freshness không đạt |
-| `L-1` bị revoke/quarantine | **Deny** khi trạng thái thu hồi có hiệu lực theo thiết kế | Không sử dụng chứng nhận cũ vượt chính sách |
-| Device PIP timeout khi Minh update | **Không thực thi**, lỗi tạm thời phù hợp | Không có quyết định đáng tin |
-| Resource chuyển sang approved sau Permit | **Không cập nhật**, conflict | Điều kiện tại điểm ghi không còn đúng |
+| Minh reads `D-1` on `B-1` | **Permit** per illustrative policy | Low-risk task, normal doc in same tenant |
+| Minh reads `D-2` on `L-1` | **Permit** | Owner, right tenant, trusted device |
+| Minh reads `D-2` on `B-1` | **Deny** | Restricted requires managed/compliant |
+| Minh updates `D-1` on `L-1` | **Permit** | Editor, owner, draft, compliant device |
+| Minh updates `D-1` on `L-2` | **Deny** | Device is not compliant |
+| Minh updates `D-1` on `B-1` | **Deny** | Missing managed/compliant evidence |
+| Minh updates `D-2` on `L-1`, no step-up | **Deny/challenge** | Restricted update requires step-up |
+| Minh updates `D-2` on `L-1`, valid step-up | **Permit** | All conditions satisfied |
+| Minh updates `D-3` on `L-1` | **Deny** | Good device does not create cross-tenant permission |
+| Minh's token used on another device without valid binding | **Do not execute** sensitive action | Fails to prove correct device/session |
+| Client sends `device.compliant=true` | **Do not use as basis** | Spoofed attribute |
+| Evidence for `L-1` has expired | **Deny** sensitive action | Freshness unmet |
+| `L-1` is revoked/quarantined | **Deny** once revocation takes effect per design | Do not use stale certification beyond policy |
+| Device PIP times out during Minh's update | **Do not execute**, appropriate temporary error | No trustworthy decision |
+| Resource transitions to approved after Permit | **Do not update**, conflict | Condition at write point no longer holds |
 
-### Test TypeScript cho hàm policy
+### TypeScript Tests for the Policy Function
 
-Đây là unit test minh họa dùng `node:test`. Giả định import các kiểu và hàm ở mục 8 trong dự án thật:
+These are illustrative unit tests using `node:test`. Assume the types and function from section 8 are imported in a real project:
 
 ~~~ts
 import test from "node:test";
@@ -696,13 +696,13 @@ function check(
   }).effect;
 }
 
-test("đọc normal hợp lệ ngay cả khi không có device managed", () => {
+test("reading normal is valid even without a managed device", () => {
   assert.equal(check("document.read", {
     ctx: { ...context, device: null }
   }), "Permit");
 });
 
-test("update phải có device compliant và chưa revoke", () => {
+test("update requires compliant and non-revoked device", () => {
   assert.equal(check("document.update"), "Permit");
   assert.equal(check("document.update", {
     ctx: { ...context, device: { ...device, compliant: false } }
@@ -712,7 +712,7 @@ test("update phải có device compliant và chưa revoke", () => {
   }), "Deny");
 });
 
-test("device evidence sai session, tenant hoặc hết hạn", () => {
+test("device evidence with wrong session, tenant, or expired", () => {
   for (const badDevice of [
     { ...device, boundSessionId: "S-OTHER" },
     { ...device, tenantId: "T-B" },
@@ -724,7 +724,7 @@ test("device evidence sai session, tenant hoặc hết hạn", () => {
   }
 });
 
-test("device tốt không bypass tenant hoặc owner", () => {
+test("good device cannot bypass tenant or owner", () => {
   assert.equal(check("document.update", {
     doc: { ...document, tenantId: "T-B" }
   }), "Deny");
@@ -733,7 +733,7 @@ test("device tốt không bypass tenant hoặc owner", () => {
   }), "Deny");
 });
 
-test("restricted yêu cầu device đáng tin và step-up khi update", () => {
+test("restricted requires trusted device and step-up when updating", () => {
   const restricted = {
     ...document, classification: "restricted" as const
   };
@@ -751,66 +751,66 @@ test("restricted yêu cầu device đáng tin và step-up khi update", () => {
 });
 ~~~
 
-**Giới hạn của unit test:** fake `VerifiedDeviceContext` không chứng minh adapter thiết bị thật xác minh chứng cứ đúng. Integration test phải giả lập **device assertion giả**, token bị replay, TLS/certificate lỗi, dữ liệu từ MDM/EDR stale hoặc sai tenant, và kiểm tra **không có data leak/side effect** khi không có Permit. Test một endpoint update không thay thế test export, file, WebSocket và worker.
+**Unit test limitations:** a fake `VerifiedDeviceContext` does not prove the real device adapter verifies evidence properly. Integration tests must simulate **forged device assertions**, replayed tokens, TLS/certificate errors, stale or wrong-tenant MDM/EDR data, and verify **no data leak/side effect** occurs without a Permit. Testing a single update endpoint does not replace testing exports, files, WebSockets, and workers.
 
-## 14. Những bài thực hành suy luận
+## 14. Reasoning Exercises
 
-### Bài 1 — Cùng role, khác thiết bị
+### Exercise 1 — Same Role, Different Device
 
-Minh là editor active, sở hữu tài liệu draft restricted. Khi đăng nhập từ laptop công ty, MDM xác nhận compliant và session vừa hoàn thành step-up. Minh chuyển qua trình duyệt trên máy gia đình và dùng lại một bearer token cũ.
+Minh is an active editor owning a restricted draft document. When logging in from a corporate laptop, MDM confirms compliance and the session just completed step-up. Minh switches to a browser on a home computer and reuses an old bearer token.
 
-**Câu hỏi:** Có nên Permit cập nhật từ máy gia đình vì token vẫn hợp lệ?
+**Question:** Should updates from the home computer be Permitted because the token is still valid?
 
-**Gợi ý:** Không nếu rule bắt buộc managed/compliant và credential/phiên không chứng minh đúng thiết bị hiện hành. Tính hợp lệ của token user chỉ chứng minh một phần authentication, không phải device assurance hoặc quyền trên action hiện tại. Cần ràng buộc chứng cứ hoặc từ chối action nhạy cảm.
+**Hint:** No, if rules require managed/compliant and the credential/session does not prove the current device. User token validity proves only part of authentication, not device assurance or permission on the current action. Evidence binding or denial of the sensitive action is required.
 
-### Bài 2 — Thiết bị compliant nhưng người dùng không phải owner
+### Exercise 2 — Compliant Device, Non-Owner User
 
-Lan dùng laptop compliant và có role editor của `T-A`, nhưng cố sửa tài liệu của Minh trong cùng tenant; policy chỉ cho phép owner update.
+Lan uses a compliant laptop and has the `editor` role in `T-A`, yet attempts to edit Minh's document in the same tenant; policy allows only the owner to update.
 
-**Câu hỏi:** Device posture có thể “bù” cho thiếu ownership không?
+**Question:** Can device posture “compensate” for missing ownership?
 
-**Gợi ý:** Không. Role, quan hệ đối tượng và thiết bị phải cùng đạt điều kiện. Một yếu tố tốt không thay thế các điều kiện còn thiếu.
+**Hint:** No. Role, object relationship, and device must all satisfy conditions. One passing factor never replaces missing conditions.
 
-### Bài 3 — Bằng chứng posture bị chậm
+### Exercise 3 — Delayed Posture Evidence
 
-MDM vừa đánh dấu `L-1` không compliant, nhưng PIP còn cache kết quả cũ trong vài phút. API export yêu cầu device compliant.
+MDM just marked `L-1` non-compliant, but the PIP still caches the old result for several minutes. The export API requires a compliant device.
 
-**Câu hỏi:** Thiết kế cần điều gì để giới hạn thời gian có thể tiếp tục export?
+**Question:** What does the design need to bound the window during which exports can continue?
 
-**Gợi ý:** TTL ngắn theo rủi ro, cập nhật/thu hồi cache, kiểm tra policy version/nguồn tin cậy, quy tắc không dùng evidence stale khi PIP lỗi, audit thời điểm quyết định. Không thể chỉ nhìn cờ `compliant` từ bản ghi cũ rồi coi là chắc chắn đúng mãi.
+**Hint:** Risk-appropriate short TTL, cache invalidation/refresh, checking policy version/trusted source, rules prohibiting stale evidence on PIP failure, and decision-time auditing. You cannot simply check `compliant` on an old record and assume it stays true forever.
 
-### Bài 4 — BYOD cho tác vụ ít rủi ro
+### Exercise 4 — BYOD for Low-Risk Tasks
 
-Đội sản phẩm muốn cho nhân viên dùng điện thoại cá nhân đọc thông báo công khai trong tenant, nhưng không muốn tải tài liệu restricted. Có nên tạo ngoại lệ “BYOD được bỏ qua authorization” không?
+The product team wants employees to use personal phones to read public announcements within the tenant, without downloading restricted documents. Should an exception “BYOD bypasses authorization” be created?
 
-**Gợi ý:** Không. Định nghĩa một **explicit allow** riêng cho loại resource/action ít rủi ro, vẫn kiểm tra membership và tenant; cấm đọc restricted/export nếu không có bằng chứng thiết bị tương ứng. Đây là cách mở trải nghiệm mà không fail-open.
+**Hint:** No. Define a separate **explicit allow** for that low-risk resource/action type while still checking membership and tenant; prohibit reading restricted/exporting without corresponding device evidence. This improves UX without failing open.
 
-### Bài 5 — Thiết bị bị đánh dấu sai
+### Exercise 5 — Device Misflagged
 
-Một nhân viên đang dùng máy công ty nhưng do sự cố đồng bộ, hệ thống báo không compliant.
+An employee is using a company laptop, but due to a sync issue, the system reports it as non-compliant.
 
-**Câu hỏi:** Làm thế nào vừa bảo mật vừa hỗ trợ công việc?
+**Question:** How can both security and work continuity be supported?
 
-**Gợi ý:** Với action có điều kiện thiết bị nghiêm ngặt, không Permit khi chưa có bằng chứng; đồng thời cung cấp hướng xử lý lỗi, đánh giá lại posture, hỗ trợ admin được kiểm soát hoặc lựa chọn tính năng ít rủi ro theo policy. Không trao quyền tạm thời bằng cách bỏ qua đánh giá.
+**Hint:** For actions with strict device conditions, do not Permit without evidence; meanwhile provide troubleshooting steps, posture re-evaluation, controlled admin support, or low-risk feature alternatives per policy. Never grant temporary access by skipping evaluation.
 
-## 15. Checklist khi triển khai context-aware access theo thiết bị
+## 15. Checklist for Implementing Device-Based Context-Aware Access
 
-- [ ] Xác định rõ action/resource nào cần managed/compliant device, không áp dụng một nhãn trust thiếu ngữ nghĩa.
-- [ ] Có tiêu chí posture và nguồn bằng chứng đáng tin cậy, cùng phiên bản chính sách.
-- [ ] Không tin User-Agent, fingerprint, cookie device ID hoặc header do client tự khai làm bằng chứng quyền.
-- [ ] Xác minh nguồn/chuỗi tin cậy, ràng buộc bằng chứng với subject/session/credential, tenant và thiết bị.
-- [ ] Phân biệt authentication, step-up, device assurance, RBAC, ownership và tenant isolation.
-- [ ] Có thời hạn evidence và quy tắc thu hồi/quarantine; cache không vượt giới hạn freshness.
-- [ ] Thiếu bằng chứng hoặc PIP lỗi không tạo Permit cho action có điều kiện thiết bị.
-- [ ] Trạng thái device không làm role của tenant này mở quyền ở tenant khác.
-- [ ] PEP tại server/enforcement layer chặn action trước khi ghi/trả dữ liệu/phát URL.
-- [ ] Kiểm tra list/search/export, attachment/signed URL, background job và phiên dài theo chính sách tương ứng.
-- [ ] Kiểm tra TOCTOU và sự kiện device/role/resource đổi sau quyết định.
-- [ ] Test replay token, session mismatch, wrong tenant, evidence expired, revoked và forged assertion.
-- [ ] Audit reason và độ mới bằng chứng ở mức tối thiểu; không thu thập/ghi log quá mức dữ liệu BYOD.
-- [ ] Có quy trình khắc phục thiết bị không compliant, hỗ trợ truy cập hợp lệ và review false positive.
-- [ ] Policy thay đổi phải qua review/rollout, có test hồi quy và phương án thu hồi/rollback an toàn.
+- [ ] Clearly define which actions/resources require managed/compliant devices; avoid meaningless global trust labels.
+- [ ] Establish posture criteria, trusted evidence sources, and policy versions.
+- [ ] Never trust User-Agent, fingerprints, device ID cookies, or client-declared headers as permission proof.
+- [ ] Verify provenance/trust chains and bind evidence to subject/session/credential, tenant, and device.
+- [ ] Distinguish authentication, step-up, device assurance, RBAC, ownership, and tenant isolation.
+- [ ] Define evidence lifetime and revocation/quarantine rules; caches must not exceed freshness bounds.
+- [ ] Missing evidence or PIP errors never produce a Permit for device-gated actions.
+- [ ] Device state must never let a role in one tenant unlock access in another tenant.
+- [ ] Server/enforcement-layer PEP blocks actions before writing/returning data/issuing URLs.
+- [ ] Verify list/search/export, attachments/signed URLs, background jobs, and long-lived sessions per policy.
+- [ ] Check TOCTOU and events where device/role/resource changes after decision time.
+- [ ] Test token replay, session mismatch, wrong tenant, expired evidence, revoked devices, and forged assertions.
+- [ ] Audit reasons and evidence freshness minimally; avoid over-collecting/logging BYOD data.
+- [ ] Have a remediation flow for non-compliant devices, support legitimate access, and review false positives.
+- [ ] Policy changes go through review/rollout with regression tests and safe revocation/rollback plans.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Thiết bị truy cập là thuộc tính ngữ cảnh, không phải giấy phép vượt qua các quy tắc phân quyền.** Một quyết định đúng cần đồng thời xét **subject, action, resource, tenant, role/quan hệ đối tượng và posture thiết bị**, với bằng chứng có **nguồn đáng tin, ràng buộc đúng phiên và độ mới phù hợp**. User-Agent, IP, cookie device ID hoặc một lần đăng nhập thành công không đủ để chứng minh thiết bị được quản lý và compliant. PEP tại server chỉ thực hiện action nhạy cảm khi có **Permit cuối cùng hợp lệ**, đáp ứng mọi obligation và điều kiện còn hiệu lực; khi thiếu dữ liệu quan trọng, hệ thống phải **deny by default / fail closed**. Chính sách BYOD và quyền riêng tư cần được thiết kế tường minh, để tăng khả năng sử dụng mà không làm mất bảo vệ tài nguyên hoặc ranh giới tenant.
+**Access device is a context attribute, not a license to bypass authorization rules.** A proper decision must jointly evaluate **subject, action, resource, tenant, role/object relationships, and device posture**, using evidence with **trusted provenance, proper session binding, and appropriate freshness**. User-Agent, IP, device ID cookies, or a successful login are insufficient to prove a device is managed and compliant. The server-side PEP executes sensitive actions only with a **valid final Permit**, fulfilling all obligations and still-valid conditions; when critical data is missing, the system must **deny by default / fail closed**. BYOD policies and privacy must be designed explicitly to improve usability without sacrificing resource protection or tenant boundaries.

@@ -1,15 +1,15 @@
-# Ba thành phần header, payload và signature của JWT dạng JWS Compact
+# The Three Parts of a JWS Compact JWT: Header, Payload, and Signature
 
-## 1. JWT dạng JWS Compact là gì?
+## 1. What Is a JWS Compact JWT?
 
-Trong chủ đề **Security - JSON Web Token (JWT)**, một JWT có thể được biểu diễn dưới dạng **JWS Compact Serialization**: một chuỗi gồm **ba phần**, ngăn cách bằng hai dấu chấm, thường được dùng để chuyển các thông tin định danh và quyền truy cập giữa các hệ thống.
+In **Security - JSON Web Token (JWT)**, a JWT can be represented using **JWS Compact Serialization**: a string consisting of **three parts**, separated by two dots, commonly used to transfer identity information and access permissions between systems.
 
 ~~~text
 <protected-header>.<payload>.<signature>
         (1)          (2)        (3)
 ~~~
 
-Công thức khái quát của trường hợp JWT thông thường có payload là JSON:
+The general formula for a typical JWT whose payload is JSON:
 
 ~~~text
 headerPart    = BASE64URL(UTF8(JSON(header)))
@@ -20,17 +20,17 @@ signaturePart = BASE64URL(SIGN_OR_MAC(signingInput, key, algorithm))
 token = headerPart + "." + payloadPart + "." + signaturePart
 ~~~
 
-**JWT** (JSON Web Token) là một định dạng mang các *claim*; **JWS** (JSON Web Signature) quy định cách bảo vệ tính toàn vẹn và xác thực nguồn phát hành của nội dung bằng chữ ký số hoặc mã xác thực thông điệp (MAC). Khi JWT dùng JWS Compact, kết quả có ba phần như trên. JWT cũng có thể dùng **JWE** (JSON Web Encryption) để mã hóa và dạng JWE Compact thường có **năm phần**. Vì vậy, quy tắc “JWT có ba phần” chỉ đúng trong phạm vi **JWT dạng JWS Compact** đang học.
+**JWT** (JSON Web Token) is a format carrying *claims*; **JWS** (JSON Web Signature) defines how to protect the integrity and authenticate the issuing source of content using a digital signature or a message authentication code (MAC). When a JWT uses JWS Compact, the result has three parts as shown above. A JWT can also use **JWE** (JSON Web Encryption) for encryption, and the JWE Compact form typically has **five parts**. Therefore, the rule "a JWT has three parts" only holds within the scope of **JWS Compact JWT** currently being studied.
 
-**Điểm cốt lõi:** phần header và payload chỉ được **mã hóa biểu diễn** bằng Base64url, không được giữ bí mật. Bất kỳ ai có chuỗi token đều có thể giải mã hai phần đó để đọc. Signature dùng để phát hiện thay đổi trái phép và xác minh bằng khóa phù hợp; nó **không mã hóa** payload và không ngăn người khác xem hoặc sao chép token.
+**Core takeaway:** the header and payload parts are only **representation-encoded** using Base64url, not kept secret. Anyone holding the token string can decode those two parts to read them. The signature is used to detect unauthorized tampering and verify with an appropriate key; it **does not encrypt** the payload and does not prevent others from viewing or copying the token.
 
-## 2. Nhìn toàn cảnh cấu trúc ba phần
+## 2. Overview of the Three-Part Structure
 
-| Phần | Nội dung sau khi giải mã | Vai trò | Có thể đọc nếu chỉ có token? |
+| Part | Content after decoding | Role | Readable with only the token? |
 | --- | --- | --- | --- |
-| **Header** (phần 1) | JSON mô tả cách bảo vệ JWS, nổi bật là thuật toán | Cho bên kiểm tra biết thông tin cần thiết để lựa chọn cách xác minh | Có |
-| **Payload** (phần 2) | Với JWT thông thường: JSON chứa các claim | Chuyển tải dữ kiện và ngữ cảnh định danh/ủy quyền | Có |
-| **Signature** (phần 3) | Byte chữ ký số hoặc MAC, sau khi giải Base64url | Ràng buộc header và payload với khóa đã dùng để ký | Không thể suy ra khóa hoặc nội dung bí mật chỉ bằng giải mã |
+| **Header** (part 1) | JSON describing how the JWS is protected, notably the algorithm | Tells the verifier the information needed to choose how to verify | Yes |
+| **Payload** (part 2) | For a typical JWT: JSON containing claims | Carries assertions and identity/authorization context | Yes |
+| **Signature** (part 3) | Digital signature or MAC bytes, after Base64url decoding | Binds the header and payload to the key used for signing | Cannot deduce the key or secret content simply by decoding |
 
 ~~~mermaid
 flowchart LR
@@ -38,27 +38,27 @@ flowchart LR
     C["Payload JSON / Claims"] --> D["Base64url"]
     B --> E["header.payload"]
     D --> E
-    E --> F["Ký / MAC bằng khóa tin cậy"]
+    E --> F["Sign / MAC with trusted key"]
     F --> G["Base64url(signature)"]
     E --> H["header.payload.signature"]
     G --> H
 ~~~
 
-Dấu chấm là **ký tự phân tách**; nó không nằm trong chuỗi Base64url của từng phần. Bộ giải mã cần kiểm tra cấu trúc, loại dữ liệu, giới hạn kích thước và định dạng trước khi dùng dữ liệu. Một chuỗi “trông giống JWT” chưa chứng tỏ nó hợp lệ.
+The dot is a **separator character**; it is not inside the Base64url string of each part. The decoder needs to validate structure, data types, size limits, and format before using the data. A string that "looks like a JWT" does not prove it is valid.
 
-### Base64url khác gì Base64 thông thường?
+### How Does Base64url Differ from Standard Base64?
 
-Base64url sử dụng bảng ký tự an toàn hơn khi truyền qua URL và các giao thức văn bản:
+Base64url uses a character set safer for transmission over URLs and text-based protocols:
 
-- Thay ký tự **+** bằng **-**, thay **/** bằng **_**.
-- Trong JWS Compact, **bỏ ký tự đệm =** ở cuối.
-- Hai phần đầu là byte văn bản JSON được chuyển sang chuỗi Base64url; phần thứ ba là **byte chữ ký/MAC** được chuyển sang Base64url.
+- Replaces **+** with **-**, replaces **/** with **_**.
+- In JWS Compact, **omits trailing = padding characters**.
+- The first two parts are JSON text bytes converted to a Base64url string; the third part is **signature/MAC bytes** converted to Base64url.
 
-**Giải mã Base64url chỉ là đọc biểu diễn dữ liệu, hoàn toàn không phải xác minh token.** Việc xác minh phải dùng thuật toán và khóa tin cậy.
+**Base64url decoding only reads the data representation; it is in no way token verification.** Verification must use an algorithm and a trusted key.
 
-## 3. Phần 1 — Header: mô tả cơ chế bảo vệ
+## 3. Part 1 — Header: Describing the Protection Mechanism
 
-Một protected header thường gặp:
+A common protected header:
 
 ~~~json
 {
@@ -67,22 +67,22 @@ Một protected header thường gặp:
 }
 ~~~
 
-Các tham số có ý nghĩa quan trọng:
+Parameters with important meanings:
 
-| Tham số | Vai trò | Điểm cần nhớ |
+| Parameter | Role | Key points to remember |
 | --- | --- | --- |
-| **alg** | Thuật toán bảo vệ JWS, chẳng hạn HS256, RS256, ES256 hoặc EdDSA | Thông tin trong token do người gửi cung cấp; hệ thống nhận phải đối chiếu với thuật toán đã được **cấu hình cho phép** |
-| **typ** | Gợi ý loại đối tượng, thường là JWT | Có thể vắng mặt; có giá trị phân biệt các loại token khi giao thức quy định, nhưng không thay thế bước xác minh |
-| **kid** | Định danh khóa, giúp tìm khóa tương ứng khi có nhiều khóa hoặc khi xoay khóa | Chỉ là **gợi ý chọn khóa**; không được dùng như đường dẫn, truy vấn hay nguồn khóa tùy ý do token chỉ định |
-| **cty** | Cho biết kiểu nội dung lồng bên trong khi dùng cấu trúc lồng nhau | Không cần trong trường hợp JWT đơn giản |
+| **alg** | JWS protection algorithm, such as HS256, RS256, ES256, or EdDSA | Information in the token is supplied by the sender; the receiving system must check it against algorithms **configured as allowed** |
+| **typ** | Object type hint, typically JWT | May be absent; useful for distinguishing token types when the protocol specifies, but does not replace the verification step |
+| **kid** | Key identifier, helping locate the corresponding key when multiple keys exist or during key rotation | Only a **key selection hint**; must not be used as an arbitrary path, query, or key source specified by the token |
+| **cty** | Indicates the nested inner content type when using nested structures | Not needed in simple JWT cases |
 
-Header của JWS còn có các tham số khác và cơ chế phần mở rộng như **crit**. Nếu gặp tham số bảo vệ bắt buộc mà hệ thống không hiểu hoặc không hỗ trợ, phải từ chối theo quy tắc của JWS.
+The JWS header also has other parameters and extension mechanisms such as **crit**. If an unsupported or unknown critical header parameter is encountered, the token must be rejected per JWS rules.
 
-Header không được xem là cấu hình đáng tin cậy. Ví dụ, kẻ tấn công có thể thay giá trị **alg** trong một chuỗi tự tạo; bên xác minh phải dùng chính sách thuật toán và loại khóa của **ứng dụng**, không tự động chấp nhận thuật toán mà token yêu cầu.
+The header must not be treated as trusted configuration. For example, an attacker can change the **alg** value in a self-crafted string; the verifier must enforce the **application's** algorithm and key-type policy, rather than automatically accepting the algorithm requested by the token.
 
-## 4. Phần 2 — Payload: tập hợp các claim
+## 4. Part 2 — Payload: The Set of Claims
 
-*Claim* là một phát biểu về chủ thể hoặc ngữ cảnh token. Payload của JWT thông thường là một **JWT Claims Set** dưới dạng JSON. Ví dụ:
+A *claim* is an assertion about a subject or token context. The payload of a typical JWT is a **JWT Claims Set** in JSON format. Example:
 
 ~~~json
 {
@@ -96,34 +96,34 @@ Header không được xem là cấu hình đáng tin cậy. Ví dụ, kẻ tấ
 }
 ~~~
 
-Trong ví dụ, **exp** cách **iat** 600 giây, tức khoảng 10 phút. Các con số là mốc thời gian ví dụ, không phải thời gian hiệu lực hiện tại.
+In the example, **exp** is 600 seconds after **iat**, meaning about 10 minutes. The numbers are example timestamps, not current validity times.
 
-Các claim phổ biến:
+Common claims:
 
-| Claim | Ý nghĩa | Lưu ý khi xác minh |
+| Claim | Meaning | Verification notes |
 | --- | --- | --- |
-| **iss** (*issuer*) | Đơn vị phát hành token | Phải khớp nhà phát hành mà hệ thống tin cậy |
-| **sub** (*subject*) | Chủ thể được mô tả, thường là mã người dùng hoặc dịch vụ | Không mặc nhiên là tên người dùng hay địa chỉ email; phải hiểu theo quy ước của nhà phát hành |
-| **aud** (*audience*) | Đối tượng/ứng dụng mà token hướng tới | Có thể là chuỗi hoặc mảng chuỗi; dịch vụ nhận phải kiểm tra mình thuộc đối tượng được phép |
-| **exp** (*expiration time*) | Thời điểm sau đó token không còn được chấp nhận | Theo định dạng **NumericDate**: số giây kể từ Unix epoch, không phải mili giây |
-| **nbf** (*not before*) | Thời điểm sớm nhất token được chấp nhận | Cần so sánh với thời gian hiện tại, có thể xét dung sai lệch đồng hồ nhỏ |
-| **iat** (*issued at*) | Thời điểm phát hành | Hỗ trợ đánh giá tuổi token; **không thay thế exp** |
-| **jti** (*JWT ID*) | Định danh duy nhất của token | Có thể hỗ trợ phát hiện phát lại hoặc thu hồi khi có cơ chế lưu trạng thái tương ứng |
-| **scope**, **role** | Quyền hoặc thông tin ứng dụng tự định nghĩa | Không phải bằng chứng cho quyền truy cập nếu chưa xác minh token và đối chiếu chính sách |
+| **iss** (*issuer*) | Token issuing entity | Must match an issuer trusted by the system |
+| **sub** (*subject*) | The subject being described, typically a user or service ID | Not inherently a username or email address; must be interpreted according to the issuer's convention |
+| **aud** (*audience*) | Target recipient/application the token is intended for | Can be a string or an array of strings; the receiving service must verify that it belongs to the allowed audience |
+| **exp** (*expiration time*) | Time after which the token is no longer accepted | Uses **NumericDate** format: seconds since the Unix epoch, not milliseconds |
+| **nbf** (*not before*) | Earliest time the token is accepted | Needs comparison with current time, optionally allowing a small clock skew tolerance |
+| **iat** (*issued at*) | Issuance time | Helps evaluate token age; **does not replace exp** |
+| **jti** (*JWT ID*) | Unique identifier of the token | Can assist with replay detection or revocation when corresponding state storage exists |
+| **scope**, **role** | Permissions or application-defined information | Not proof of access rights until the token is verified and checked against policy |
 
-Các claim như **iss**, **sub**, **aud**, **exp**, **nbf**, **iat** và **jti** được đăng ký trong đặc tả JWT; claim ứng dụng như **scope** do hệ thống quy định. Đặc tả JWT **không bắt buộc mọi token chứa toàn bộ claim trên**. Từng ứng dụng cần định nghĩa những claim nào bắt buộc, kiểu dữ liệu và giá trị nào hợp lệ.
+Claims such as **iss**, **sub**, **aud**, **exp**, **nbf**, **iat**, and **jti** are registered in the JWT specification; application claims such as **scope** are defined by the system. The JWT specification **does not require every token to contain all of these claims**. Each application needs to define which claims are mandatory, their data types, and which values are valid.
 
-Payload cũng có thể chứa dữ liệu nhạy cảm nếu người tạo thiết kế sai. Vì JWS không mã hóa, **không đặt mật khẩu, bí mật API, thông tin cá nhân nhạy cảm hoặc dữ liệu không muốn lộ** trong payload. Đưa ra quyết định ủy quyền chỉ từ trường **role** hoặc **scope** trước khi xác minh signature và các điều kiện hiệu lực là lỗi bảo mật.
+The payload can also contain sensitive data if the creator designs it improperly. Because JWS does not encrypt, **do not put passwords, API secrets, sensitive personal information, or data you do not want exposed** into the payload. Making authorization decisions solely from a **role** or **scope** field before verifying the signature and validity conditions is a security flaw.
 
-## 5. Phần 3 — Signature: bảo vệ toàn vẹn và nguồn phát hành
+## 5. Part 3 — Signature: Protecting Integrity and Issuing Source
 
-Signature được tạo từ **chính hai phần đã mã hóa** đứng trước nó, gồm cả dấu chấm nằm giữa:
+The signature is generated from **the exact two encoded parts** preceding it, including the dot in between:
 
 ~~~text
 signingInput = ASCII(BASE64URL(header) + "." + BASE64URL(payload))
 ~~~
 
-Với **HS256**, thao tác bảo vệ dùng HMAC-SHA-256 và một khóa bí mật dùng chung:
+With **HS256**, the protection operation uses HMAC-SHA-256 and a shared secret key:
 
 ~~~text
 macBytes     = HMAC-SHA-256(secretKey, signingInput)
@@ -131,24 +131,24 @@ signature    = BASE64URL(macBytes)
 compactJws   = headerPart + "." + payloadPart + "." + signature
 ~~~
 
-Với các thuật toán chữ ký số bất đối xứng, ví dụ **RS256**, **ES256** hoặc **EdDSA**, bên phát hành **ký bằng khóa riêng tư**, bên nhận **xác minh bằng khóa công khai** tương ứng. Cơ chế tính toán chữ ký khác HMAC, nhưng cấu trúc ba phần và nguyên tắc ký trên **signingInput** vẫn giữ nguyên.
+With asymmetric digital signature algorithms, such as **RS256**, **ES256**, or **EdDSA**, the issuer **signs with a private key**, and the recipient **verifies with the corresponding public key**. The signature computation differs from HMAC, but the three-part structure and the principle of signing over **signingInput** remain the same.
 
-| Thuật toán ví dụ | Kiểu bảo vệ | Khóa dùng để tạo | Khóa dùng để xác minh |
+| Example algorithm | Protection type | Key used to create | Key used to verify |
 | --- | --- | --- | --- |
-| **HS256** | MAC với HMAC-SHA-256 | Khóa bí mật dùng chung | Cùng khóa bí mật |
-| **RS256** | Chữ ký số RSA với SHA-256 | Khóa riêng tư | Khóa công khai |
-| **ES256** | Chữ ký số ECDSA với P-256 và SHA-256 | Khóa riêng tư | Khóa công khai |
-| **EdDSA** | Chữ ký số Edwards-curve (tùy khóa) | Khóa riêng tư | Khóa công khai |
+| **HS256** | MAC with HMAC-SHA-256 | Shared secret key | Same secret key |
+| **RS256** | RSA digital signature with SHA-256 | Private key | Public key |
+| **ES256** | ECDSA digital signature with P-256 and SHA-256 | Private key | Public key |
+| **EdDSA** | Edwards-curve digital signature (key-dependent) | Private key | Public key |
 
-Không nên nói rằng mọi signature đều “giải mã bằng public key”: **xác minh chữ ký** là một phép toán mật mã, và HS256 thậm chí không dùng cặp khóa công khai/riêng tư.
+Do not say that every signature is "decrypted with the public key": **signature verification** is a cryptographic operation, and HS256 does not even use a public/private key pair.
 
-Nếu thay đổi payload từ **orders:read** thành **orders:write**, chuỗi payloadPart đổi theo, khiến signingInput thay đổi. Signature cũ sẽ không còn xác minh được với khóa đúng. Tương tự, thay header cũng làm thay đổi dữ liệu đã được bảo vệ.
+If the payload is changed from **orders:read** to **orders:write**, the `payloadPart` string changes accordingly, causing `signingInput` to change. The old signature will no longer verify with the correct key. Similarly, changing the header also alters the protected data.
 
-Tuy nhiên, **signature hợp lệ chưa đồng nghĩa được phép truy cập**: token có thể hết hạn, dành cho một ứng dụng khác, bị thu hồi hoặc mang quyền không đủ cho hành động đang yêu cầu. Chữ ký cũng không chứng minh người đang gửi token chính là chủ thể được nhắc trong token; một token bị đánh cắp có thể bị sử dụng lại nếu không có biện pháp phù hợp.
+However, **a valid signature does not automatically mean access is permitted**: the token may be expired, intended for a different application, revoked, or carry insufficient permissions for the requested action. The signature also does not prove that the sender presenting the token is the subject named in the token; a stolen token can be replayed if appropriate countermeasures are absent.
 
-## 6. Ví dụ tách và đọc ba phần
+## 6. Example of Splitting and Reading the Three Parts
 
-Xét hai phần đầu của một JWT minh họa:
+Consider the first two parts of an illustrative JWT:
 
 ~~~text
 Header:
@@ -161,7 +161,7 @@ Signature:
 <base64url-cua-chu-ky-thuc-te>
 ~~~
 
-Chuỗi trên là **minh họa cấu trúc**, do chữ ký đang là placeholder nên **không phải JWT hợp lệ để xác minh**. Giải mã phần đầu và phần giữa thu được:
+The string above is a **structural illustration**; because the signature is a placeholder, it is **not a valid JWT for verification**. Decoding the first and middle parts yields:
 
 ~~~json
 {
@@ -178,81 +178,81 @@ Chuỗi trên là **minh họa cấu trúc**, do chữ ký đang là placeholder
 }
 ~~~
 
-Ví dụ này cho thấy người cầm token có thể thấy **sub**, **name**, **iat** mà không sở hữu khóa. Nếu chỉ đưa hai phần đầu vào công cụ giải mã JWT, công cụ có thể hiển thị JSON, nhưng **chưa thể xác nhận chữ ký** nếu không có khóa tin cậy và quy tắc kiểm tra tương ứng.
+This example shows that anyone holding the token can see **sub**, **name**, and **iat** without possessing the key. If you only paste the first two parts into a JWT decoder tool, the tool can display the JSON, but **cannot confirm the signature** without a trusted key and the corresponding validation rules.
 
-Khi xác minh, phải dùng **nguyên văn chuỗi headerPart và payloadPart nhận được** để tái tạo signingInput. Không parse JSON rồi tùy ý sắp xếp lại thuộc tính, thêm khoảng trắng hoặc serialize lại trước khi xác minh; cùng ý nghĩa JSON có thể tạo ra chuỗi byte khác và dẫn đến signature khác.
+When verifying, you must use **the exact received `headerPart` and `payloadPart` strings** to reconstruct `signingInput`. Do not parse the JSON and arbitrarily reorder properties, add whitespace, or re-serialize before verifying; equivalent JSON meanings can produce different byte sequences and lead to a different signature.
 
-## 7. Quy trình tạo và xác minh JWT dạng JWS Compact
+## 7. Flow for Creating and Verifying a JWS Compact JWT
 
-### Khi phát hành
+### On Issuance
 
-1. Xác định người phát hành, đối tượng nhận, thời hạn sống và các claim tối thiểu theo chính sách.
-2. Tạo header với thuật toán đã được hệ thống cho phép; chọn khóa đúng loại và mục đích.
-3. Chuyển header và payload thành byte UTF-8, sau đó Base64url không padding.
-4. Ghép hai phần bằng dấu chấm, ký hoặc tạo MAC trên đúng **signingInput**.
-5. Base64url các byte chữ ký/MAC và ghép thành chuỗi ba phần.
+1. Determine the issuer, target audience, lifetime, and minimum required claims according to policy.
+2. Create the header with an algorithm allowed by the system; select a key of the right type and purpose.
+3. Convert the header and payload into UTF-8 bytes, then Base64url-encode without padding.
+4. Join the two parts with a dot, and sign or generate a MAC over the exact **signingInput**.
+5. Base64url-encode the signature/MAC bytes and assemble the three-part string.
 
-### Khi tiếp nhận và sử dụng
+### On Receipt and Use
 
 ~~~mermaid
 flowchart TD
-    A["Nhận chuỗi token"] --> B{"Đúng định dạng 3 phần và giới hạn đầu vào?"}
-    B -- "Không" --> X["Từ chối"]
-    B -- "Có" --> C["Đọc protected header, chọn khóa từ nguồn tin cậy"]
-    C --> D{"Thuật toán, loại khóa và header được phép?"}
-    D -- "Không" --> X
-    D -- "Có" --> E{"Xác minh signature/MAC trên đúng 2 phần gốc?"}
-    E -- "Không" --> X
-    E -- "Có" --> F{"Claim hợp lệ: iss, aud, exp, nbf và yêu cầu ứng dụng?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Đánh giá quyền truy cập và các kiểm soát bổ sung"]
+    A["Receive token string"] --> B{"Valid 3-part format and within input limits?"}
+    B -- "No" --> X["Reject"]
+    B -- "Yes" --> C["Read protected header, select key from trusted source"]
+    C --> D{"Algorithm, key type, and header allowed?"}
+    D -- "No" --> X
+    D -- "Yes" --> E{"Verify signature/MAC on exact original 2 parts?"}
+    E -- "No" --> X
+    E -- "Yes" --> F{"Claims valid: iss, aud, exp, nbf, and app requirements?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Evaluate access permissions and additional controls"]
 ~~~
 
-Ở bước đọc header để chọn khóa, dữ liệu **vẫn chưa đáng tin**. Bộ kiểm tra cần có danh sách thuật toán được phép, khóa gắn với nhà phát hành tin cậy và quy tắc xử lý lỗi chặt chẽ. Không được lấy tùy ý đường dẫn, URL hoặc khóa được nhúng/gợi ý từ header làm nguồn tin cậy.
+At the step of reading the header to select a key, the data is **still untrusted**. The validator needs an allowlist of permitted algorithms, keys bound to a trusted issuer, and strict error-handling rules. Do not arbitrarily use paths, URLs, or embedded/suggested keys from the header as a trusted source.
 
-Sau xác minh mật mã, hệ thống còn cần kiểm tra các claim mà ngữ cảnh yêu cầu, chẳng hạn:
+After cryptographic verification, the system still needs to check the claims required by the context, such as:
 
-- **iss** là nhà phát hành được tin cậy và khóa xác minh thực sự thuộc về nhà phát hành đó.
-- **aud** chứa chính dịch vụ đang xử lý yêu cầu; không nhận token cấp cho một dịch vụ khác.
-- **exp** chưa qua và **nbf** đã đến thời điểm hiệu lực; cho phép lệch đồng hồ nhỏ nếu chính sách có quy định.
-- Các claim bắt buộc hiện diện và có kiểu dữ liệu hợp lệ; **scope/role** thực sự cho phép thao tác được yêu cầu.
-- Với trường hợp cần kiểm soát thu hồi, phát lại hoặc phiên đăng nhập, áp dụng các kiểm soát bổ sung như trạng thái phiên, danh sách thu hồi hoặc ràng buộc token với người sở hữu nếu hệ thống hỗ trợ.
+- **iss** is a trusted issuer and the verification key genuinely belongs to that issuer.
+- **aud** contains the exact service handling the request; do not accept a token issued for another service.
+- **exp** has not passed and **nbf** has reached its effective time; allow a small clock skew if defined by policy.
+- Required claims are present with valid data types; **scope/role** actually permits the requested operation.
+- When revocation, replay, or login session controls are needed, apply additional controls such as session state, revocation lists, or holder-of-key token binding if supported by the system.
 
-**Lưu ý về alg = none:** JWS/JWT có khái niệm token không được bảo vệ bằng chữ ký; khi đó phần signature có thể rỗng. Phần lớn quy trình xác thực dùng bearer token phải **từ chối** dạng này, trừ khi một giao thức đặc biệt cho phép rõ ràng và có bảo vệ thay thế. Đừng coi hai dấu chấm phân cách hay trường **typ: JWT** là bằng chứng về tính xác thực.
+**Note on `alg = none`:** JWS/JWT has the concept of an unsecured token without signature protection; in that case the signature part can be empty. Most bearer-token authentication flows must **reject** this form, unless a specialized protocol explicitly permits it with alternative protections. Never treat two dot separators or the **typ: JWT** field as proof of authenticity.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhận định sai | Hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Payload không đọc được vì đã encode.” | Base64url không mã hóa bí mật; có thể giải mã mà không cần khóa. |
-| “Có đủ ba phần nghĩa là token đáng tin.” | Phải xác minh chữ ký/MAC, thuật toán, khóa, các claim và chính sách ứng dụng. |
-| “Sửa role trong payload là được cấp quyền.” | Thay payload khiến chữ ký cũ không còn phù hợp; bên nhận chuẩn phải từ chối. |
-| “Signature bảo vệ token khỏi bị đánh cắp.” | Signature bảo vệ tính toàn vẹn và nguồn ký; việc sao chép/phát lại token là rủi ro riêng. |
-| “Token được ký là mãi mãi hợp lệ.” | Thời hạn, audience, issuer, thu hồi và quyền phải được kiểm tra theo ngữ cảnh. |
-| “Trường alg trong header quyết định tuyệt đối thuật toán xác minh.” | Chỉ chấp nhận các thuật toán đã cấu hình; cần loại khóa phù hợp để ngăn nhầm lẫn thuật toán. |
-| “JWT luôn có ba phần.” | JWT dạng JWS Compact có ba phần; JWT dạng JWE Compact thường có năm phần. |
+| "The payload cannot be read because it is encoded." | Base64url does not encrypt secrets; it can be decoded without a key. |
+| "Having all three parts means the token is trustworthy." | Must verify signature/MAC, algorithm, key, claims, and application policy. |
+| "Modifying role in the payload grants privileges." | Changing the payload invalidates the old signature; a compliant receiver must reject it. |
+| "The signature protects the token from theft." | The signature protects integrity and signing source; copying/replaying the token is a separate risk. |
+| "A signed token is valid forever." | Expiration, audience, issuer, revocation, and permissions must be checked by context. |
+| "The alg field in the header solely dictates the verification algorithm." | Only accept configured algorithms; require the matching key type to prevent algorithm confusion. |
+| "JWTs always have three parts." | JWS Compact JWTs have three parts; JWE Compact JWTs typically have five parts. |
 
-## 9. Tình huống thực tế
+## 9. Practical Scenario
 
-Một dịch vụ danh tính phát hành JWT dạng JWS Compact cho khách hàng truy cập API đơn hàng. Header chứa thuật toán ký được cho phép và có thể có **kid** để chọn khóa. Payload chứa **iss** của dịch vụ danh tính, **sub** của khách hàng, **aud** là API đơn hàng, **exp** và quyền **orders:read**.
+An identity service issues a JWS Compact JWT for a customer to access an orders API. The header contains an allowed signing algorithm and may include **kid** for key selection. The payload contains the identity service's **iss**, the customer's **sub**, **aud** set to the orders API, **exp**, and the **orders:read** permission.
 
-Khi nhận yêu cầu xem đơn hàng, API xác minh signature bằng khóa tin cậy; kiểm tra **iss**, **aud**, **exp** và quyền đọc trước khi trả dữ liệu phù hợp với khách hàng. Nếu người dùng tự đổi **orders:read** thành **orders:write** trong payload mà không có khóa ký, chữ ký sẽ không còn hợp lệ. Nếu một API khác nhận lại token này nhưng không thuộc **aud**, API đó phải từ chối ngay cả khi signature vẫn hợp lệ.
+Upon receiving a request to view orders, the API verifies the signature using a trusted key; it checks **iss**, **aud**, **exp**, and read permission before returning data belonging to the customer. If the user manually changes **orders:read** to **orders:write** in the payload without the signing key, the signature will no longer be valid. If a different API receives this token without being included in **aud**, that API must reject it even if the signature is valid.
 
-Trong quá trình triển khai, nên dùng kết nối bảo mật khi truyền JWT, hạn chế ghi nguyên token vào log, dùng thời hạn ngắn hợp lý và bảo vệ khóa ký. Các kiểm soát đó bổ sung cho cấu trúc ba phần, không thể thay thế việc xác minh JWS.
+During deployment, use a secure transport connection when transmitting JWTs, avoid logging raw tokens, use a reasonably short lifetime, and protect signing keys. Those controls complement the three-part structure and cannot replace JWS verification.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-1. Vì sao một người không có khóa ký vẫn có thể đọc **sub** hoặc **scope** từ JWT dạng JWS Compact?
-2. Thay một ký tự trong payloadPart làm ảnh hưởng đến signingInput và signature như thế nào?
-3. Sự khác biệt giữa MAC của **HS256** và chữ ký số của **RS256** về khóa xác minh là gì?
-4. Vì sao token có signature hợp lệ vẫn có thể bị từ chối do **aud**, **exp** hoặc **scope**?
-5. Khi có **kid** và **alg** trong header, vì sao bên nhận không thể tin tuyệt đối các giá trị này?
+1. Why can someone without the signing key still read **sub** or **scope** from a JWS Compact JWT?
+2. How does changing one character in `payloadPart` affect `signingInput` and the signature?
+3. What is the difference between **HS256** MAC and **RS256** digital signature regarding the verification key?
+4. Why can a token with a valid signature still be rejected due to **aud**, **exp**, or **scope**?
+5. When **kid** and **alg** are present in the header, why can the receiver not blindly trust these values?
 
-**Ghi nhớ:** JWT dạng JWS Compact được tổ chức thành **header.payload.signature**. Header diễn tả cơ chế bảo vệ; payload mang claim có thể đọc được; signature/MAC ràng buộc hai phần trước với khóa. Một hệ thống an toàn phải **xác minh mật mã rồi áp dụng đầy đủ chính sách sử dụng token** trước khi tin và dùng các claim.
+**Key takeaway:** A JWS Compact JWT is structured as **header.payload.signature**. The header describes the protection mechanism; the payload carries readable claims; the signature/MAC binds the first two parts to a key. A secure system must **perform cryptographic verification and apply full token usage policies** before trusting and using claims.
 
-### Tài liệu chuẩn để tra cứu thêm
+### Standard References for Further Reading
 
-- RFC 7515 — JSON Web Signature (JWS): định dạng Compact Serialization và quy trình ký/xác minh.
-- RFC 7519 — JSON Web Token (JWT): JWT Claims Set, các registered claims và cách biểu diễn JWT.
-- RFC 7518 — JSON Web Algorithms (JWA): các thuật toán ký/MAC phổ biến.
-- RFC 8725 — JSON Web Token Best Current Practices: nguyên tắc xác minh an toàn, hạn chế nhầm lẫn thuật toán và ngữ cảnh token.
+- RFC 7515 — JSON Web Signature (JWS): Compact Serialization format and signing/verification procedures.
+- RFC 7519 — JSON Web Token (JWT): JWT Claims Set, registered claims, and JWT representation.
+- RFC 7518 — JSON Web Algorithms (JWA): common signing/MAC algorithms.
+- RFC 8725 — JSON Web Token Best Current Practices: secure verification principles, mitigating algorithm confusion and token context issues.

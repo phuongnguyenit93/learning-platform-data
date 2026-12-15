@@ -1,54 +1,54 @@
-# Security group và stateful filtering trong bảo mật mạng cloud
+# Security Groups and Stateful Filtering in Cloud Network Security
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **security group**, **ingress**, **egress**, **stateful filtering**, **connection tracking** và ranh giới giữa chính sách mạng với xác thực ứng dụng.
-2. Mô tả vì sao luồng phản hồi của một kết nối đã được cho phép có thể được chấp nhận **không cần quy tắc mở cổng ngược tương ứng**, và phân biệt điều đó với một phiên kết nối mới theo chiều ngược lại.
-3. Thiết kế ma trận lưu lượng giữa **Internet/edge, ứng dụng, database, quản trị, monitoring, DNS và cloud services** theo nguyên tắc least privilege.
-4. Phân biệt **AWS EC2 security groups**, **Azure Network Security Groups (NSG)** và **Google Cloud VPC firewall rules** về phạm vi áp dụng, allow/deny, thứ tự ưu tiên và mặc định; không đánh đồng mọi sản phẩm là một.
-5. So sánh stateful filtering với **stateless network ACL**, routing table, NAT, cloud firewall cấp cao hơn và application authorization.
-6. Đánh giá rủi ro **outbound allow-all, kết nối đã được tracking, rule changes, IPv6, multi-NIC, load balancer, NAT, peering, VPN và Kubernetes**, cùng các đường bypass.
-7. Xây policy dưới dạng sơ đồ, ma trận và Infrastructure as Code (IaC), kiểm chứng bằng telemetry/flow logs, điều tra sự cố và thực hành **lab Python ngoại tuyến không tạo traffic mạng**.
+1. Explain **security groups**, **ingress**, **egress**, **stateful filtering**, **connection tracking**, and the boundary between network policy and application authentication.
+2. Describe why reply traffic for an already-allowed connection can be accepted **without needing a corresponding reverse port-open rule**, and distinguish that from a new connection initiated in the opposite direction.
+3. Design a traffic matrix across **Internet/edge, application, database, management, monitoring, DNS, and cloud services** following least privilege.
+4. Distinguish **AWS EC2 security groups**, **Azure Network Security Groups (NSG)**, and **Google Cloud VPC firewall rules** regarding enforcement scope, allow/deny, priority order, and defaults—without treating all products as identical.
+5. Compare stateful filtering with **stateless network ACLs**, routing tables, NAT, higher-level cloud firewalls, and application authorization.
+6. Assess risks of **outbound allow-all, already-tracked connections, rule changes, IPv6, multi-NIC, load balancers, NAT, peering, VPN, and Kubernetes**, along with bypass paths.
+7. Express policies as diagrams, matrices, and Infrastructure as Code (IaC), verify via telemetry/flow logs, investigate incidents, and practice an **offline Python lab generating zero network traffic**.
 
-## 1. Vì sao cần security group trong cloud?
+## 1. Why are security groups needed in the cloud?
 
-Một ứng dụng chạy trên máy ảo trong cloud thường có nhiều hướng lưu lượng:
+An application running on cloud VMs typically handles multiple traffic directions:
 
-- Người dùng Internet cần kết nối tới HTTPS ở edge/load balancer.
-- Edge cần kết nối tới cổng ứng dụng nội bộ.
-- Ứng dụng cần truy cập database, DNS, NTP hoặc dịch vụ quản lý secrets.
-- Monitoring cần kết nối tới endpoint metrics riêng.
-- Admin cần truy cập qua bastion, VPN hoặc ZTNA trong thời gian được cấp quyền.
-- Mọi thành phần có thể gửi lưu lượng phản hồi cho những kết nối đã được cho phép.
+- Internet users need to connect to HTTPS at the edge/load balancer.
+- The edge needs to connect to the internal application port.
+- The application needs to reach the database, DNS, NTP, or secrets management services.
+- Monitoring needs to reach dedicated metrics endpoints.
+- Admins need access via bastion, VPN, or ZTNA during authorized periods.
+- All components may send reply traffic for connections that have been permitted.
 
-Nếu **mở mọi cổng cho mọi nguồn** chỉ để dịch vụ chạy được, một ứng dụng bị xâm nhập có thể dễ dàng chuyển sang database, máy khác hoặc kênh quản trị. Một endpoint cloud vô tình có public IP có thể bị truy cập ngoài dự kiến.
+If **every port is opened to every source** just to get the service running, a compromised application can easily pivot to databases, other hosts, or administrative channels. A cloud endpoint accidentally assigned a public IP could also be reached unexpectedly.
 
-**Security group (SG)** là một cơ chế lọc lưu lượng ở cấp tài nguyên/interface hoặc vùng cloud cụ thể, thường có hành vi **stateful**: khi lưu lượng khởi tạo được phép, hệ thống theo dõi trạng thái tương ứng để cho phép lưu lượng phản hồi hợp lệ.
+A **Security Group (SG)** is a traffic filtering mechanism at the resource/interface level or specific cloud scope, typically **stateful**: once an initiating flow is permitted, the system tracks corresponding state to permit legitimate reply traffic.
 
-Trong module `SECURITY_NETWORK_SECURITY`, bài này thuộc chương **Bảo mật mạng cloud**, liên hệ với **phân đoạn, firewall, VPN, IDS/IPS, DNS security, network threat modeling và quản lý kết nối cloud**.
+Within the `SECURITY_NETWORK_SECURITY` module, this lesson belongs to the **Cloud Network Security** chapter and connects with **segmentation, firewalls, VPNs, IDS/IPS, DNS security, network threat modeling, and cloud connectivity management**.
 
-> **Nguyên tắc:** Một security group không tạo ra “mạng an toàn” chỉ vì nó được gắn vào instance. Phải biết **rule cho phép luồng mới nào, đường phản hồi được tracking ra sao, policy ở những tầng khác là gì và những kết nối thực tế có đi qua điểm thực thi hay không**.
+> **Principle:** A security group does not create a "secure network" merely by being attached to an instance. You must know **which new flows rules permit, how return paths are tracked, what policies exist at other layers, and whether actual connections traverse the enforcement point**.
 
-### 1.1. Thuật ngữ cốt lõi
+### 1.1. Core terminology
 
-| Thuật ngữ | Nghĩa trong bài | Nhầm lẫn cần tránh |
+| Term | Meaning in this lesson | Misconception to avoid |
 |---|---|---|
-| **Security group** | Tập luật kiểm soát luồng đến/đi cho tài nguyên được gắn policy | “SG tự xác thực người dùng” |
-| **Ingress / inbound** | Luồng đi **vào** tài nguyên/interface đang xét | “Inbound ở một server luôn là inbound của toàn VPC” |
-| **Egress / outbound** | Luồng đi **ra** tài nguyên/interface đang xét | “Mở egress chỉ là cho response” |
-| **Stateful filtering** | Dùng thông tin trạng thái luồng/phiên để xử lý packet thuộc luồng đã được phép | “Mọi packet có cùng IP đều mặc nhiên hợp lệ” |
-| **Connection tracking (conntrack)** | Cơ chế ghi nhận trạng thái luồng/chiều phản hồi theo quy tắc triển khai | “Theo dõi vô hạn thời gian, không có timeout” |
-| **5-tuple** | Protocol, source IP/port, destination IP/port | “Chỉ source IP đủ để xác định connection” |
-| **Ephemeral port** | Cổng nguồn thường do client chọn tạm thời | “Server phải mở inbound tất cả ephemeral port cho mọi client” |
-| **Stateless ACL** | Kiểm tra packet độc lập theo hướng và rule, không dựa trạng thái phiên | “ACL cũng tự cho phép response như SG” |
-| **Default deny** | Không có allow rule phù hợp thì từ chối theo cơ chế của lớp policy | “Mọi cloud mặc định cấm egress” |
-| **Least privilege** | Chỉ cho nguồn, đích, protocol, cổng và thời hạn thực sự cần | “Mở cả subnet để dễ vận hành” |
-| **Route table** | Quyết định next hop/đường dẫn mạng | “Có route nghĩa là được firewall cho phép” |
-| **NAT** | Dịch địa chỉ/cổng theo quy tắc gateway | “NAT tự là kiểm soát authorization” |
+| **Security group** | Rule set controlling inbound/outbound flows for resources attached to the policy | "SGs authenticate users automatically" |
+| **Ingress / inbound** | Flow entering the resource/interface under evaluation | "Inbound on one server always means inbound for the entire VPC" |
+| **Egress / outbound** | Flow leaving the resource/interface under evaluation | "Opening egress is only for responses" |
+| **Stateful filtering** | Uses flow/session state information to process packets belonging to an already-allowed flow | "Any packet with the same IP is automatically valid" |
+| **Connection tracking (conntrack)** | Mechanism recording flow/reply direction state per implementation rules | "Tracks infinitely with no timeouts" |
+| **5-tuple** | Protocol, source IP/port, destination IP/port | "Source IP alone suffices to identify a connection" |
+| **Ephemeral port** | Source port typically chosen temporarily by the client | "Servers must open all ephemeral ports inbound for every client" |
+| **Stateless ACL** | Evaluates packets independently by direction and rules without session state | "ACLs auto-allow responses just like SGs" |
+| **Default deny** | Flows lacking a matching allow rule are denied per policy layer mechanics | "Every cloud denies egress by default" |
+| **Least privilege** | Permit only strictly needed sources, destinations, protocols, ports, and durations | "Open the entire subnet for operational ease" |
+| **Route table** | Determines next hops/network paths | "Having a route means the firewall permits it" |
+| **NAT** | Translates addresses/ports per gateway rules | "NAT itself is an authorization control" |
 
-### 1.2. Security group không hoạt động độc lập
+### 1.2. Security groups do not operate in isolation
 
 ```mermaid
 flowchart LR
@@ -63,34 +63,34 @@ flowchart LR
     Z --> G
 ```
 
-Đây là sơ đồ logic; **không phải mọi gói tin đi qua các thành phần theo đúng thứ tự trong hình**. Load balancer có thể là proxy L7, network load balancer L4 hoặc sản phẩm managed với quy tắc data path khác nhau. Khi triển khai phải ghi rõ **route, NAT, SG/NSG/firewall, subnet ACL và listener cụ thể**.
+This is a logical diagram; **packets do not always traverse components in the exact order drawn**. A load balancer may be an L7 proxy, an L4 network load balancer, or a managed product with different data-path rules. When deploying, document **routes, NAT, SG/NSG/firewall, subnet ACLs, and specific listeners**.
 
-## 2. Stateful filtering thực sự làm gì?
+## 2. What does stateful filtering actually do?
 
-### 2.1. Ví dụ TCP giữa app và database
+### 2.1. TCP example between app and database
 
-Giả sử:
+Suppose:
 
 ```text
 APP  192.0.2.20:49152 -> DB 198.51.100.30:5432 TCP
 
-APP: client khởi tạo kết nối
-DB : server lắng nghe TCP/5432
+APP: client initiating connection
+DB : server listening on TCP/5432
 ```
 
-Khi chính sách cho phép kết nối **APP → DB TCP/5432**, cơ chế stateful có thể lưu metadata của luồng:
+When policy allows **APP → DB TCP/5432**, the stateful mechanism may store flow metadata:
 
 ```text
 Protocol: TCP
 Forward:  192.0.2.20:49152 -> 198.51.100.30:5432
 Reverse:  198.51.100.30:5432 -> 192.0.2.20:49152
-State:    thuộc connection đã được chấp nhận
-Timer:    theo định nghĩa của engine/implementation
+State:    belongs to an accepted connection
+Timer:    as defined by engine/implementation
 ```
 
-Packet phản hồi từ DB đến cổng nguồn tạm **49152** được coi là một phần của kết nối đang theo dõi, không tương đương việc DB được phép **tự khởi tạo kết nối bất kỳ** đến mọi cổng của APP.
+Return packets from the DB to temporary source port **49152** are treated as part of the tracked connection, which is not equivalent to allowing the DB to **initiate arbitrary new connections** to any port on APP.
 
-### 2.2. Luồng khởi tạo và luồng phản hồi
+### 2.2. Initiating flow and reply flow
 
 ```mermaid
 sequenceDiagram
@@ -98,164 +98,164 @@ sequenceDiagram
     participant SG as Stateful security controls
     participant D as DB 198.51.100.30:5432
     A->>SG: TCP SYN 49152 -> 5432
-    Note over SG: Kiểm tra egress APP / ingress DB theo sản phẩm
-    SG->>D: Cho phép packet khởi tạo
+    Note over SG: Checks APP egress / DB ingress per product
+    SG->>D: Permits initiating packet
     D->>SG: TCP SYN-ACK 5432 -> 49152
-    Note over SG: Khớp state của luồng đã được cho phép
-    SG->>A: Cho phép response hợp lệ
+    Note over SG: Matches state of permitted flow
+    SG->>A: Permits valid response
     A->>D: ACK + application data
-    D->>A: Response data thuộc cùng phiên
+    D->>A: Response data in same session
 ```
 
-Sơ đồ trình bày **lý luận chính sách**, không mô tả một bộ conntrack duy nhất gộp mọi firewall trên đường. Trong thực tế có thể có **nhiều thiết bị stateful độc lập**, mỗi lớp tự theo dõi trạng thái hoặc dùng cơ chế connection matching riêng.
+This diagram illustrates **policy reasoning**, not a single conntrack table spanning every firewall along the path. In reality, **multiple independent stateful devices** may exist, each maintaining its own state tracking or connection matching.
 
-### 2.3. Một kết nối mới theo hướng ngược lại vẫn cần rule
+### 2.3. A new connection in the reverse direction still needs a rule
 
-So sánh hai packet:
+Compare two packets:
 
 ```text
 A. DB 198.51.100.30:5432 -> APP 192.0.2.20:49152
-   Thuộc response của session APP -> DB đã được cho phép.
+   Belongs to response of the already-allowed APP -> DB session.
 
 B. DB 198.51.100.30:55000 -> APP 192.0.2.20:7000
-   Kết nối TCP mới từ DB -> APP, không phải response ở A.
+   New TCP connection from DB -> APP, not the response in A.
 ```
 
-**Stateful** không có nghĩa rule `APP → DB:5432` cho phép B. B phải đi qua policy cho **luồng mới**, và sẽ bị chặn nếu không có quyền phù hợp.
+**Stateful** does not mean rule `APP → DB:5432` permits B. B must pass policy evaluation for **new flows** and will be blocked without matching permission.
 
-### 2.4. UDP và ICMP cũng cần suy nghĩ theo state
+### 2.4. UDP and ICMP also require state-aware thinking
 
-TCP có flags và quá trình thiết lập/đóng kết nối; với UDP không có handshake ở tầng transport, nên nhiều bộ lọc stateful dựa vào **5-tuple, chiều phản hồi và idle timeout** để coi packet là thuộc luồng vừa phát sinh.
+TCP has flags and explicit connection setup/teardown; UDP has no transport handshake, so many stateful filters rely on **5-tuple, reply direction, and idle timeout** to recognize packets belonging to an active exchange.
 
-Một DNS query UDP/53 có thể được phép nhận response mà không mở inbound UDP toàn bộ. Tuy nhiên, không có chuyện một bản ghi trạng thái UDP tồn tại mãi; **timeout và cách nhận dạng reply tùy sản phẩm**.
+A DNS UDP/53 query can receive its response without opening all inbound UDP. However, UDP state entries do not live forever; **timeouts and reply matching vary by product**.
 
-ICMP/ICMPv6 có các thông điệp phản hồi/lỗi liên quan tới traffic khác; không được giả định mọi ICMP là “mới và bị chặn” hoặc tất cả ICMP đều được tự mở. Cần kiểm tra tài liệu của engine về **related traffic** và các thông điệp cần thiết cho Path MTU Discovery/Neighbor Discovery.
+ICMP/ICMPv6 includes error/feedback messages tied to other traffic; never assume all ICMP is "new and blocked" or that all ICMP is auto-opened. Check engine documentation for **related traffic** and messages required for Path MTU Discovery/Neighbor Discovery.
 
-## 3. Trạng thái kết nối: 5-tuple, thời hạn và thay đổi rule
+## 3. Connection state: 5-tuples, lifetimes, and rule changes
 
-### 3.1. Bảng trạng thái là tối ưu hóa có ngữ nghĩa bảo mật
+### 3.1. State tables are optimizations with security semantics
 
-Một engine có thể lưu:
+An engine may store:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| Protocol | TCP | Phân biệt TCP/UDP/ICMP |
-| Source IP/port | `192.0.2.20:49152` | Endpoint khởi tạo |
-| Destination IP/port | `198.51.100.30:5432` | Endpoint đích |
-| Reverse flow key | `198.51.100.30:5432 → 192.0.2.20:49152` | Hỗ trợ matching response |
-| State/phase | Established/tracked | Đánh giá theo engine |
-| Created/last_seen | UTC timestamp | Idle timeout và correlation |
-| Policy/context | SG/firewall/zone/ENI ID | Giúp debug và audit |
+| Protocol | TCP | Distinguishes TCP/UDP/ICMP |
+| Source IP/port | `192.0.2.20:49152` | Initiating endpoint |
+| Destination IP/port | `198.51.100.30:5432` | Target endpoint |
+| Reverse flow key | `198.51.100.30:5432 → 192.0.2.20:49152` | Supports response matching |
+| State/phase | Established/tracked | Evaluated by engine |
+| Created/last_seen | UTC timestamp | Idle timeout and correlation |
+| Policy/context | SG/firewall/zone/ENI ID | Aids debugging and auditing |
 
-Bảng này **mang tính khái niệm**, không phải schema log AWS/Azure/GCP. Một số provider chỉ xuất **flow logs ở mức aggregate**, không công khai toàn bộ conntrack entries.
+This table is **conceptual**, not an AWS/Azure/GCP log schema. Some providers export only **aggregated flow logs** without exposing raw conntrack tables.
 
-### 3.2. Idle timeout và resource limit
+### 3.2. Idle timeouts and resource limits
 
-Những yếu tố có thể làm kết nối bị ngắt:
+Factors that can drop an active connection:
 
-- Luồng không có traffic trong thời gian dài và **state bị timeout**.
-- Load balancer/NAT gateway/firewall có timeout thấp hơn ứng dụng.
-- Stateful engine đạt giới hạn tài nguyên tracking hoặc có sự cố.
-- Backend hoặc client đóng kết nối.
-- Routing/HA failover khiến chiều đi và chiều về không còn gặp cùng cơ chế tracking.
-- Thay policy hoặc thay network interface/instance ảnh hưởng đến state theo đặc điểm sản phẩm.
+- The flow stays idle too long and **state times out**.
+- A load balancer/NAT gateway/firewall has a shorter timeout than the application.
+- The stateful engine hits tracking capacity limits or faults.
+- Backend or client closes the connection.
+- Routing/HA failover causes forward and return paths to miss the same tracking context.
+- Rule edits or network interface/instance changes impact state depending on product behavior.
 
-**Không có một số timeout chuẩn chung** cho mọi SG, mọi giao thức và mọi cloud. Phải kiểm tra mô tả connection tracking và giá trị quan sát của provider, loại interface, platform và workload.
+**There is no single universal timeout** across every SG, protocol, and cloud. Check provider documentation and observed metrics for connection tracking by interface type, platform, and workload.
 
-### 3.3. Thay rule khi session đã tồn tại
+### 3.3. Changing rules while sessions already exist
 
-Một câu hỏi quan trọng:
+A critical question:
 
-> Nếu xóa rule allow tại 10:00, một kết nối TCP đã được cho phép từ 09:50 sẽ bị cắt ngay hay vẫn tiếp tục?
+> If an allow rule is deleted at 10:00, will a TCP connection permitted since 09:50 drop immediately or keep running?
 
-**Không thể khẳng định thống nhất cho mọi cloud firewall.** Nhiều engine stateful có thể giữ cho lưu lượng của kết nối đang tracking tiếp tục theo state hiện hữu, ít nhất trong một số điều kiện; nhưng hành vi khi thay rule, tracked/untracked connections, session timeout và HA tùy sản phẩm.
+**You cannot assert one uniform behavior across all cloud firewalls.** Many stateful engines allow packets of already-tracked connections to continue under existing state, at least under certain conditions; however, rule-change behavior, tracked vs. untracked flows, session timeouts, and HA depend on the product.
 
-Để **thu hồi truy cập khẩn cấp**:
+For **emergency access revocation**:
 
-1. Áp rule deny/loại allow đúng phạm vi.
-2. Xác minh **kết nối mới** không được mở.
-3. Đánh giá **kết nối đang mở** và hành vi conntrack theo provider.
-4. Nếu cần, xử lý session tại **ứng dụng, gateway, target service hoặc network controls** có khả năng terminate.
-5. Kiểm tra log/flow, bảo đảm không tạo collateral outage.
+1. Apply deny/remove allow rules at the right scope.
+2. Verify **new connections** cannot open.
+3. Evaluate **open existing connections** and provider conntrack behavior.
+4. Where needed, terminate sessions at the **application, gateway, target service, or network controls** capable of cutting active sessions.
+5. Check logs/flows, ensuring no collateral outage occurs.
 
-**Không dùng xóa rule như bằng chứng duy nhất rằng mọi session đang tồn tại đã chấm dứt.**
+**Do not treat rule deletion as sole proof that all existing sessions terminated.**
 
-### 3.4. Ngoại lệ của connection tracking
+### 3.4. Connection tracking exceptions
 
-Một số sản phẩm, đặc biệt AWS EC2 SG trong những cấu hình quy tắc rộng, có những phân loại **tracked và untracked flows** và các ngoại lệ cho kết nối dịch vụ hạ tầng được quản lý. Vì vậy không nên suy **mọi flow đều được tracking theo cùng một cách** chỉ từ nhãn “stateful”.
+Some products—notably AWS EC2 SGs under certain broad rule configurations—distinguish **tracked and untracked flows** and apply exceptions for managed infrastructure services. Never assume **every flow is tracked identically** simply from the label "stateful."
 
-Trong thực tế, tìm hiểu cả **connection tracking allowance, giới hạn, metrics, timeout configurability và ngoại lệ theo tài nguyên ENI/NAT/LB** của provider trước khi điều chỉnh policy quan trọng.
+In practice, check the provider's **connection tracking allowances, limits, metrics, timeout configurability, and ENI/NAT/LB exceptions** before tuning critical policies.
 
-## 4. Security group và stateless network ACL khác nhau
+## 4. Security groups and stateless network ACLs differ
 
-### 4.1. Luật stateless phải xét cả hai hướng
+### 4.1. Stateless rules must account for both directions
 
-Với **stateless network ACL**, mỗi packet được đối chiếu rule theo hướng, **không dựa vào thông tin session đã được chấp nhận**.
+With a **stateless network ACL**, every packet is matched against directional rules **without relying on accepted session state**.
 
-Ví dụ APP khởi tạo tới DB TCP/5432:
+For example, APP initiating to DB TCP/5432:
 
-- Outbound APP subnet → DB subnet TCP destination 5432 phải được phép.
-- Inbound DB subnet → APP subnet TCP destination **ephemeral port** của APP phải được phép để nhận phản hồi, nếu ACL kiểm tra tại ranh giới đó.
-- Chiều DB subnet cũng có inbound/outbound tương ứng.
-- Cổng ephemeral và NAT mapping phụ thuộc OS/client và hạ tầng.
+- Outbound APP subnet → DB subnet TCP destination 5432 must be permitted.
+- Inbound DB subnet → APP subnet TCP destination **APP's ephemeral port** must be permitted for replies, if an ACL inspects at that boundary.
+- The DB subnet side also requires matching inbound/outbound rules.
+- Ephemeral ports and NAT mappings depend on OS/client and infrastructure.
 
-**Mở ephemeral ports cho response trong ACL stateless không đồng nghĩa mở inbound mọi luồng trong SG stateful**, vì còn các điểm thực thi khác nhau.
+**Opening ephemeral ports for responses in a stateless ACL is not equivalent to opening all inbound flows in a stateful SG**, because enforcement points differ.
 
-### 4.2. So sánh tổng quát
+### 4.2. General comparison
 
-| Đặc điểm | Stateful SG/NSG/firewall | Stateless ACL |
+| Characteristic | Stateful SG/NSG/firewall | Stateless ACL |
 |---|---|---|
-| Phản hồi một luồng đã được phép | Có thể được chấp nhận theo state | Cần rule theo hướng packet tương ứng |
-| Luồng mới theo chiều ngược | Phải đáp ứng policy riêng | Phải đáp ứng rule chiều đó |
-| Đối tượng áp dụng | Tùy cloud: ENI/NIC/instance/VM | Thường tại subnet/boundary hoặc thiết bị |
-| Thứ tự/deny | **Phụ thuộc sản phẩm**, không phải luôn như nhau | Thường có thứ tự/priority hoặc cơ chế cụ thể |
-| Rule rộng | Có thể tạo tracked/untracked nuance | Mỗi packet match rule tại ranh giới |
-| Vận hành | Dễ định nghĩa app flows | Cần thiết kế request và return-path |
-| Hạn chế | State table, idle timeout, session behavior | Quản trị nhiều rule chiều ngược, ephemeral ports |
-| Phòng vệ | Phân đoạn theo workload/service | Ranh giới subnet hoặc lớp defense-in-depth |
+| Replies for an allowed flow | Can be accepted via state | Requires explicit rule matching reply packet direction |
+| New flow in reverse direction | Must satisfy separate policy | Must satisfy directional rule |
+| Attachment target | Cloud-dependent: ENI/NIC/instance/VM | Typically subnet/boundary or device |
+| Order/deny | **Product-dependent**, not uniform | Often ordered/numbered or prioritized explicitly |
+| Broad rules | May trigger tracked/untracked nuances | Each packet matches rules at boundary |
+| Operations | Easier to express app flows | Requires designing request and return paths |
+| Limitations | State table, idle timeout, session behavior | Managing reverse rules and ephemeral ports |
+| Defense role | Workload/service-level segmentation | Subnet boundary or defense-in-depth layer |
 
-**Quan trọng:** Trong AWS, **EC2 security groups là stateful, allow-only**, còn **VPC network ACL là stateless, có allow/deny và rule numbers**. Azure NSG và Google Cloud firewall có **tập thuộc tính/ưu tiên riêng**; không dùng các đặc tính của AWS NACL để suy về Azure NSG.
+**Important:** In AWS, **EC2 security groups are stateful and allow-only**, whereas **VPC network ACLs are stateless with allow/deny and rule numbers**. Azure NSGs and Google Cloud firewalls have their **own rule/priority semantics**; do not project AWS NACL properties onto Azure NSGs.
 
-### 4.3. Hai lớp có thể cùng cần chấp nhận traffic
+### 4.3. Two layers may both need to accept traffic
 
-Giả sử ở AWS:
+Suppose in AWS:
 
 ```text
 APP ENI SG egress: allow DB SG TCP/5432
 DB ENI SG ingress: allow APP SG TCP/5432
 
-Subnet NACL (nếu đã custom):
+Subnet NACL (if customized):
   APP subnet outbound -> DB:5432
   APP subnet inbound  <- DB reply ephemeral port
   DB subnet inbound   <- APP:5432
   DB subnet outbound  -> APP reply ephemeral port
 ```
 
-Đây là mô hình logic để thấy **hai loại policy độc lập**. Luật NACL thực tế dựa vào protocol/port/address CIDR và hướng trên **subnet boundary**, không dùng tham chiếu SG để match nguồn giống SG. Cần kiểm tra đường đi thực tế; một số traffic cùng subnet không đi qua kiểm tra NACL giống luồng qua subnet boundary.
+This logical model highlights **two independent policy layers**. Actual NACL rules match protocol/port/CIDR and direction on the **subnet boundary**, not SG references. Verify the real path; intra-subnet traffic does not traverse NACL subnet-boundary checks the same way cross-subnet traffic does.
 
-## 5. Phạm vi thực thi: cloud nào áp rule vào đâu?
+## 5. Enforcement scope: which cloud applies rules where?
 
-### 5.1. Bảng tổng quan theo nhà cung cấp
+### 5.1. Overview across providers
 
-| Nền tảng | Tên cơ chế | Đơn vị áp dụng thường gặp | Rule model điển hình |
+| Platform | Mechanism name | Typical attachment unit | Typical rule model |
 |---|---|---|---|
-| **AWS** | EC2 Security Group | Elastic Network Interface (ENI), được instance và một số tài nguyên dùng | **Stateful, allow-only**; nhiều SG hợp lại theo effective allow |
-| **Microsoft Azure** | Network Security Group (NSG) | Subnet và/hoặc NIC của VM, tùy thiết kế | **Stateful**, allow/deny theo priority; có default rules |
-| **Google Cloud** | VPC firewall rules / network firewall policies | VM interfaces/target instances theo VPC và policy scope | **Stateful**, allow/deny, priority và các cấp policy |
-| **Kubernetes/CNI** | NetworkPolicy hoặc network controls khác | Pod/workload và cluster data plane theo CNI | Không tự đồng nhất với SG cloud; semantics phụ thuộc controller/CNI |
+| **AWS** | EC2 Security Group | Elastic Network Interface (ENI), used by instances and supported resources | **Stateful, allow-only**; multiple SGs combine via effective allow |
+| **Microsoft Azure** | Network Security Group (NSG) | Subnet and/or VM NIC, depending on design | **Stateful**, allow/deny by priority; includes default rules |
+| **Google Cloud** | VPC firewall rules / network firewall policies | VM interfaces/target instances per VPC and policy scope | **Stateful**, allow/deny, priority, and policy tiers |
+| **Kubernetes/CNI** | NetworkPolicy or other network controls | Pods/workloads and cluster data plane per CNI | Not identical to cloud SGs; semantics depend on controller/CNI |
 
-Đây là **mô hình khái quát**. Provider có thể bổ sung firewall policy cấp tổ chức, load balancer, workload/endpoint, Kubernetes integration hoặc dịch vụ managed không dùng một loại SG chung. Cần đọc tài liệu của **dịch vụ và phiên bản đang dùng** trước khi deploy.
+This is a **conceptual model**. Providers may offer org-level firewall policies, load balancers, workload/endpoint controls, Kubernetes integrations, or managed services that do not use a single common SG construct. Read documentation for the **exact service and version** before deploying.
 
-### 5.2. Một VM có nhiều lớp policy
+### 5.2. A single VM faces multiple policy layers
 
 ```text
 Client
    |
-Cloud edge / DDoS / WAF / Load balancer (nếu có)
+Cloud edge / DDoS / WAF / Load balancer (if present)
    |
 VPC/VNet route / NAT / network firewall
    |
-Subnet policy / network ACL / NSG (tùy provider)
+Subnet policy / network ACL / NSG (provider-dependent)
    |
 NIC/ENI security group / VPC firewall enforcement
    |
@@ -264,27 +264,27 @@ Host firewall + operating system
 Application listener + identity authorization
 ```
 
-Sơ đồ cho biết **lớp cần kiểm tra**, không cam kết thứ tự xử lý packet giống nhau giữa mọi cloud. Một số managed LB có network path khác; một số policy không áp cho traffic đặc biệt. Cần xác minh bằng flow logs, route analysis, packet/host logs và document dịch vụ.
+This diagram lists **layers to inspect**, without guaranteeing identical packet-processing order across all clouds. Some managed LBs take distinct network paths; some policies exempt special traffic. Verify using flow logs, route analysis, packet/host logs, and service documentation.
 
 ## 6. AWS EC2 Security Groups
 
-### 6.1. Ngữ nghĩa cơ bản
+### 6.1. Core semantics
 
-Với EC2 SG thường dùng:
+For standard EC2 SGs:
 
-- SG được gắn vào **ENI**; tài nguyên có thể dùng nhiều SG tùy giới hạn nền tảng.
-- Rule **allow**, không có explicit deny trong EC2 SG.
-- Không dùng thứ tự priority giữa các rule SG.
-- Nếu có nhiều SG trên một ENI, **tập allow hiệu lực là hợp của các rule phù hợp**; một SG “hạn chế” không thể phủ định allow rộng của SG khác.
-- Inbound không có rule allow thì **luồng mới tương ứng bị chặn**.
-- Tình trạng outbound mặc định phụ thuộc **loại SG, cách tạo và công cụ IaC**, nên phải kiểm tra **effective egress**; nhiều SG mới có outbound allow-all ban đầu.
-- Lưu lượng phản hồi của các kết nối được phép có hành vi stateful, theo ngoại lệ/điều kiện connection tracking của AWS.
+- SGs attach to **ENIs**; a resource may attach multiple SGs within platform limits.
+- Rules are **allow-only**, with no explicit deny in EC2 SGs.
+- Rules do not use priority ordering among themselves.
+- When multiple SGs attach to one ENI, **the effective allow set is the union of matching rules**; a restrictive SG cannot override a broad allow in another SG.
+- Unmatched inbound results in **new flows being blocked**.
+- Default outbound state depends on **SG type, creation method, and IaC tooling**, so check **effective egress**; many new SGs start with allow-all outbound.
+- Return traffic for permitted connections behaves statefully, subject to AWS connection tracking exceptions and conditions.
 
-**Không gán SG cho một subnet theo cách gán AWS NACL.** SG và NACL có phạm vi và ngữ nghĩa khác nhau.
+**Do not attach an SG to a subnet the way an AWS NACL attaches.** SGs and NACLs have distinct scopes and semantics.
 
-### 6.2. Tham chiếu security group thay vì CIDR
+### 6.2. Referencing security groups instead of CIDRs
 
-Ví dụ quy tắc:
+Example rules:
 
 ```text
 APP SG inbound:
@@ -297,56 +297,56 @@ APP SG outbound:
   TCP/5432 to DB SG
 ```
 
-Tham chiếu SG giúp mô tả **nhóm ENI liên quan** mà không phải duy trì danh sách IP app thay đổi liên tục. Tuy vậy:
+SG references identify **related ENI groups** without maintaining shifting app IP lists. Still:
 
-- Phạm vi tham chiếu SG khác nhau theo **cùng VPC, peering, transit gateway và loại rule/điều kiện**; không suy có thể reference xuyên mọi network topology.
-- Một SG reference **không phải xác thực user/service account** và không tự chặn mọi lưu lượng từ một instance compromised trong nhóm đó.
-- Vẫn cần route tới đích, gateway/SG outbound phù hợp và bảo vệ layer 7.
-- Một rule tham chiếu SG khác **không làm gộp toàn bộ rule** của SG được tham chiếu vào policy hiện tại; nó là cách chọn nguồn/đích theo cơ chế provider.
+- SG reference support differs across **same VPC, peering, transit gateway, and rule types/conditions**; never assume references work across every network topology.
+- An SG reference **is not user/service-account authentication** and cannot stop arbitrary traffic from a compromised instance inside that group.
+- Routes to the destination, appropriate gateways/outbound SGs, and Layer 7 protections are still needed.
+- Referencing another SG **does not merge the referenced SG's rules** into your policy; it acts purely as a source/destination selector per provider mechanics.
 
-### 6.3. Inbound trống và outbound rộng
+### 6.3. Empty inbound and broad outbound
 
-Một SG trên private database có thể không mở ingress từ Internet, nhưng nếu egress `0.0.0.0/0` và `::/0` còn mở, ứng dụng bị xâm nhập có thể cố kết nối đến nhiều đích mà route cho phép.
+An SG on a private database might open zero Internet ingress, yet if `0.0.0.0/0` and `::/0` egress remain open, a compromised app can try reaching any destination permitted by routing.
 
-**Không thể suy “DB không có public IP nên egress an toàn”.** Nếu có NAT gateway, transit route, VPN hoặc VPC endpoint, lưu lượng có thể đi tới những đích không mong muốn. Cần xác định **đích hợp lệ** và egress filtering ở tầng thích hợp.
+**Never conclude "DB has no public IP so egress is safe."** With a NAT gateway, transit route, VPN, or VPC endpoint, traffic can reach unintended destinations. Define **valid destinations** and apply egress filtering at appropriate layers.
 
-Ngoài ra, các **dịch vụ hạ tầng đặc biệt** (ví dụ một số đường tới DNS resolver của VPC/metadata/managed infrastructure) có thể có ngoại lệ đối với SG hoặc cơ chế kiểm soát riêng. Không thiết kế “chặn tất cả DNS/metadata” chỉ bằng SG mà không kiểm chứng hỗ trợ của AWS.
+Additionally, **special infrastructure services** (such as VPC DNS resolvers, metadata, or managed infrastructure paths) may have SG exemptions or distinct controls. Never rely on SG rules alone to "block all DNS/metadata" without verifying AWS support.
 
-### 6.4. Gắn nhiều SG không làm tăng giới hạn theo kiểu deny override
+### 6.4. Attaching multiple SGs does not tighten via deny override
 
-Ví dụ ENI có:
+Suppose an ENI has:
 
 ```text
 SG-PROD: ingress TCP/8443 only from EDGE SG
 SG-DEBUG: ingress TCP/8443 from 0.0.0.0/0
 ```
 
-Rule hiệu lực **vẫn cho phép nguồn rộng** qua SG-DEBUG, nếu đường đi khác thỏa. Không có “SG-PROD deny” để phủ lên SG-DEBUG.
+Effective policy **still allows the broad source** via SG-DEBUG if the rest of the path holds. There is no "SG-PROD deny" to override SG-DEBUG.
 
-Vì vậy, khi điều tra exposure:
+Therefore, when investigating exposure:
 
-- Liệt kê **tất cả SG attached** trên ENI và rule của chúng.
-- Kiểm tra CIDR IPv4/IPv6 và referenced SG trên từng rule.
-- Theo dõi những thay đổi SG attachment và IAM cho phép sửa SG.
-- Không chỉ xem đúng một SG có tên “production-hardened”.
+- List **all attached SGs** on the ENI and their rules.
+- Inspect IPv4/IPv6 CIDRs and referenced SGs on every rule.
+- Monitor SG attachment changes and IAM permissions allowing SG edits.
+- Never inspect only a single SG named "production-hardened."
 
 ## 7. Azure Network Security Groups
 
-### 7.1. Stateful nhưng có priority và deny
+### 7.1. Stateful yet supports priorities and explicit deny
 
-Azure NSG thường bao gồm:
+Azure NSGs typically include:
 
-- **Inbound và outbound security rules**, với source/destination, port/protocol, action `Allow` hoặc `Deny`.
-- **Priority** theo quy tắc sản phẩm; rule có priority ưu tiên hơn sẽ được đánh giá theo thứ tự.
-- **Default security rules**, trong đó có những allow cho lưu lượng nội bộ VNet, Azure Load Balancer, outbound theo thiết kế và deny cuối.
-- NSG có thể gắn vào **subnet và NIC**; khi cả hai được dùng, lưu lượng phải vượt qua các kiểm soát liên quan ở đường đi.
-- Có **stateful flow records/connection behavior** cho lưu lượng đã được phép; thay rule không đồng nghĩa mọi phiên cũ bị cắt ngay lập tức.
+- **Inbound and outbound security rules**, with source/destination, port/protocol, and `Allow` or `Deny` action.
+- **Priorities** per product rules; lower-number/higher-priority rules evaluate in order.
+- **Default security rules**, including allows for intra-VNet traffic, Azure Load Balancer, outbound per design, and a trailing deny.
+- NSGs can attach to **subnets and NICs**; when both exist, traffic must satisfy applicable controls along the path.
+- **Stateful flow records/connection handling** for permitted flows; changing a rule does not necessarily terminate all existing sessions immediately.
 
-Không copy giả định của AWS “SG chỉ có allow” vào Azure NSG; **Azure có deny và priority**. Đồng thời, **NSG default rules có thể cho phép intra-VNet traffic rộng hơn dự kiến**, nên phải rà effective rules thay vì chỉ xem custom rules.
+Do not transfer AWS's "SG is allow-only" assumption to Azure NSGs; **Azure has explicit deny and priorities**. Furthermore, **default NSG rules can permit broader intra-VNet traffic than expected**, so inspect effective rules rather than custom rules alone.
 
-### 7.2. Ví dụ hiệu lực khi subnet + NIC NSG cùng tồn tại
+### 7.2. Effective outcome when subnet + NIC NSGs coexist
 
-Giả sử:
+Suppose:
 
 ```text
 Subnet NSG:
@@ -358,72 +358,72 @@ DB NIC NSG:
   Deny other DB ingress
 ```
 
-Để một luồng đến DB, cần kiểm tra **route** và các **NSG rules áp dụng**. Nếu một lớp deny, rule allow ở lớp còn lại **không tự vượt được deny**.
+For a flow to reach the DB, check **routes** and all **applicable NSG rules**. If either layer denies, an allow at the other layer **does not override the deny**.
 
-Ngược lại, khi custom rule không match, **default rules** có thể tiếp tục có hiệu lực. Một rule `DenyAllInBound` mặc định không có nghĩa nội bộ VNet bị deny nếu có allow mặc định ưu tiên hơn. Cần xem **effective security rules** và các virtual network/service tag liên quan.
+Conversely, when custom rules do not match, **default rules** remain active. A default `DenyAllInBound` rule does not mean intra-VNet traffic is denied if a higher-priority default allow applies. Inspect **effective security rules** and relevant virtual network/service tags.
 
-### 7.3. Service tags và Application Security Groups
+### 7.3. Service tags and Application Security Groups
 
-**Service tags** có thể đại diện tập địa chỉ của dịch vụ/hạ tầng Azure, được nền tảng quản lý theo đặc tả. **Application Security Groups (ASG)** giúp nhóm NIC theo ứng dụng để dùng trong rules phù hợp.
+**Service tags** represent platform-managed service/infrastructure IP ranges per specification. **Application Security Groups (ASGs)** group NICs by application role for use in rules.
 
-Cẩn trọng:
+Cautions:
 
-- Service tag không có nghĩa “mọi API cụ thể trong dịch vụ đều an toàn”.
-- ASG/NSG grouping không thay user identity và application authorization.
-- Một policy `AllowVirtualNetworkInBound` có thể quá rộng nếu VNet có nhiều workload/tier.
-- Rule priority, source/destination service tags, IPv6 và subnet/NIC associations phải được kiểm tra bằng công cụ hiệu lực thực tế.
+- A service tag does not mean "every API inside that service is trusted."
+- ASG/NSG grouping does not replace user identity and application authorization.
+- An `AllowVirtualNetworkInBound` rule can be overly broad if a VNet hosts multiple workloads/tiers.
+- Rule priorities, source/destination service tags, IPv6, and subnet/NIC associations must be checked using effective-rule tools.
 
 ## 8. Google Cloud VPC firewall rules
 
-### 8.1. Ngữ nghĩa cơ bản
+### 8.1. Core semantics
 
-Trong Google Cloud, firewall rules và network firewall policies thường có:
+In Google Cloud, firewall rules and network firewall policies typically include:
 
-- **Ingress/egress direction**, allow/deny, priority và tập mục tiêu.
-- Quy tắc **stateful**: lưu lượng phản hồi của một kết nối được cho phép thường được xử lý như related return traffic theo cơ chế provider.
-- **Implied ingress deny** và **implied egress allow** ở VPC network theo model cơ bản, trừ khi rule/policy cấp liên quan thay đổi kết quả.
-- Rule có thể dùng **network tags, service accounts hoặc tiêu chí target** phù hợp với loại policy, cùng IP ranges/protocols/ports.
-- Có thể tồn tại **hierarchical firewall policies, global/regional network firewall policies** và những quy tắc ưu tiên/phạm vi khác VPC firewall rules.
+- **Ingress/egress direction**, allow/deny, priority, and target sets.
+- **Stateful** behavior: return traffic for a permitted connection is normally handled as related return traffic per provider mechanics.
+- **Implied ingress deny** and **implied egress allow** in the basic VPC network model, unless higher-priority rules/policies alter the outcome.
+- Rules may target **network tags, service accounts, or policy-supported selectors**, alongside IP ranges/protocols/ports.
+- **Hierarchical firewall policies, global/regional network firewall policies**, and evaluation/scope precedence differing from standalone VPC firewall rules may apply.
 
-Không suy priority của một VPC rule có thể ghi đè **mọi** hierarchical policy ở cấp tổ chức/folder. Cách đánh giá và hành vi delegation của các tầng policy phải đối chiếu tài liệu của loại firewall policy đang dùng.
+Do not assume a VPC rule's priority can override **every** organization/folder-level hierarchical policy. Review evaluation order and delegation behavior in documentation for the exact firewall policy type in use.
 
-### 8.2. Rule cho phép và rule từ chối không đơn thuần cộng dồn
+### 8.2. Allow and deny rules do not merely stack additively
 
-Ví dụ:
+Example:
 
 ```text
-GCP ingress allow TCP/8443 từ subnet edge đến app targets.
-GCP ingress deny TCP/8443 từ vùng không được duyệt.
+GCP ingress allow TCP/8443 from edge subnet to app targets.
+GCP ingress deny TCP/8443 from unapproved zone.
 ```
 
-Kết quả phụ thuộc **priority, target matching, source selector và tầng policy**. Không lấy mô hình AWS SG union-of-allows để giải thích một GCP deny rule có precedence.
+The outcome depends on **priority, target matching, source selectors, and policy tier**. Do not apply AWS SG union-of-allows thinking to interpret a prioritized GCP deny rule.
 
-### 8.3. Tags/service accounts là selectors, không phải authorization ứng dụng
+### 8.3. Tags and service accounts are selectors, not app authorization
 
-Một VM được target bằng network tag `app-prod` vẫn có thể chạy mã độc khi bị compromise. Firewall cho phép dựa vào tag/service account **không thay ứng dụng xác minh user, request, role và dữ liệu được phép**.
+A VM targeted by network tag `app-prod` can still run malicious code if compromised. A firewall allowing traffic based on a tag/service account **does not replace app checks on users, requests, roles, and authorized data**.
 
-Cần bảo vệ IAM quyền thay network tags, service account assignment và firewall rules. **Một principal có quyền đổi tag/SA hoặc policy** có thể thay tập VM nhận rule, dù không đổi port.
+Protect IAM permissions to alter network tags, service account assignments, and firewall rules. **A principal able to swap tags/SAs or policies** can change which VMs receive a rule without ever changing a port.
 
-## 9. Bảng so sánh không được đánh đồng ba cloud
+## 9. Comparison table: do not equate the three clouds
 
-| Vấn đề | AWS EC2 SG | Azure NSG | Google Cloud VPC firewall |
+| Aspect | AWS EC2 SG | Azure NSG | Google Cloud VPC firewall |
 |---|---|---|---|
-| Cơ chế stateful | Có, với ngoại lệ theo connection tracking | Có, với hành vi flow theo NSG | Có, với state tracking theo cơ chế VPC firewall |
-| Rule cho phép/từ chối | **Allow-only** | **Allow và deny** | **Allow và deny** |
-| Rule priority/order | Không có thứ tự deny override | Có **priority** | Có **priority**, và nhiều tầng policy |
-| Đối tượng thường áp | **ENI** | **NIC/subnet** | **VM/network interface/targets** theo chính sách |
-| Nhiều rule/group | Union of allows trên SG attached | Effective rules qua association/priority | Effective policies/priority/target matching |
-| Egress mở mặc định | Nhiều SG mới có outbound allow-all, xem công cụ tạo | Default rules có thể allow outbound | Implied egress allow theo VPC model cơ bản |
-| Cô lập subnet riêng | NACL stateless độc lập | NSG có thể gắn subnet | VPC/firewall policy scope, subnet không tự là SG |
-| Nhóm nguồn/đích | CIDR, SG references và selector hỗ trợ | CIDR, service tags, ASGs theo khả năng | CIDR, network tags/SA và policy selectors |
-| Control IAM | EC2 SG/IAM API | Azure RBAC/Policy và NSG API | IAM firewall policy/tag/SA permissions |
-| Kiểm thử | SG effective rules + Flow Logs/Reachability Analyzer | Effective NSG rules + Network Watcher/flow diagnostics | Firewall Rules Logging + Connectivity Tests/flow logs |
+| Stateful mechanism | Yes, with connection tracking exceptions | Yes, with NSG flow handling | Yes, with VPC firewall state tracking |
+| Allow/deny rules | **Allow-only** | **Allow and deny** | **Allow and deny** |
+| Rule priority/order | No deny-override ordering | Has **priority** | Has **priority** and multiple policy tiers |
+| Typical attachment | **ENI** | **NIC/subnet** | **VMs/network interfaces/targets** per policy |
+| Multiple rules/groups | Union of allows across attached SGs | Effective rules via association/priority | Effective policies/priorities/target matching |
+| Default open egress | Many new SGs start allow-all outbound; check tooling | Default rules may allow outbound | Implied egress allow in base VPC model |
+| Separate subnet isolation | Independent stateless NACL | NSG can attach to subnet | VPC/firewall policy scope; subnets are not SGs |
+| Source/dest grouping | CIDRs, SG references, supported selectors | CIDRs, service tags, ASGs as supported | CIDRs, network tags/SAs, and policy selectors |
+| Control IAM | EC2 SG/IAM APIs | Azure RBAC/Policy and NSG APIs | IAM firewall policy/tag/SA permissions |
+| Testing | SG effective rules + Flow Logs/Reachability Analyzer | Effective NSG rules + Network Watcher/flow diagnostics | Firewall Rules Logging + Connectivity Tests/flow logs |
 
-**Các tên dịch vụ chẩn đoán và tính năng logging có thể thay đổi theo thời điểm hoặc loại resource.** Khi triển khai thật, kiểm tra tài liệu provider và công cụ đang được kích hoạt; bảng nêu mô hình phục vụ học tập, không bảo đảm tất cả tính năng dùng được với mọi subscription/region.
+**Diagnostic service names and logging features can change over time or by resource type.** In live deployments, verify current provider documentation and enabled tools; this table teaches the models without guaranteeing identical availability across every subscription/region.
 
-## 10. Thiết kế ma trận truy cập ba tầng
+## 10. Designing a three-tier access matrix
 
-Giả sử một ứng dụng quản lý đơn hàng chạy ở một VPC/VNet, với:
+Suppose an order-management application runs inside a VPC/VNet with:
 
 ```text
 Internet clients
@@ -438,199 +438,199 @@ DB zone (private database)
 
 Admin -> VPN/ZTNA -> Bastion -> MGMT zone
 APP -> DNS / NTP / approved cloud service endpoints
-Monitoring -> metrics endpoints theo chính sách
+Monitoring -> metrics endpoints per policy
 ```
 
-### 10.1. Tài nguyên minh họa
+### 10.1. Illustrative resources
 
-Dùng địa chỉ **dành cho tài liệu**:
+Using **documentation address blocks**:
 
-| Thành phần | Địa chỉ ví dụ | Port/chức năng |
+| Component | Example address | Port/function |
 |---|---|---|
 | Public edge | `203.0.113.10` | TCP/443 |
 | APP instance | `192.0.2.20` | TCP/8443 |
 | DB instance | `198.51.100.30` | TCP/5432 |
-| Bastion | `198.51.100.40` | TCP/443 qua gateway quản trị |
-| App admin interface | `192.0.2.21` | TCP/9443, chỉ từ bastion |
-| Internal metrics | `192.0.2.22` | TCP/9100, chỉ monitoring |
-| DNS resolver | `203.0.113.53` | UDP/TCP 53 nếu architecture yêu cầu |
+| Bastion | `198.51.100.40` | TCP/443 via management gateway |
+| App admin interface | `192.0.2.21` | TCP/9443, from bastion only |
+| Internal metrics | `192.0.2.22` | TCP/9100, monitoring only |
+| DNS resolver | `203.0.113.53` | UDP/TCP 53 if architecture requires |
 
-Đây **không phải IP có thể dùng trực tiếp làm production**, và `203.0.113.0/24`/`192.0.2.0/24`/`198.51.100.0/24` là dải tài liệu. Hệ thống thật phải dùng IPAM, routing, DNS, provider endpoints và security zones phù hợp.
+These **are not IPs usable directly in production**; `203.0.113.0/24`, `192.0.2.0/24`, and `198.51.100.0/24` are documentation ranges. Real systems must use proper IPAM, routing, DNS, provider endpoints, and security zones.
 
-### 10.2. Ma trận luồng được phép
+### 10.2. Permitted flow matrix
 
-| Nguồn | Đích | Giao thức/port | Chiều khởi tạo | Kỳ vọng |
+| Source | Destination | Protocol/port | Initiation direction | Expectation |
 |---|---|---|---|---|
-| Internet | Public LB | TCP/443 | Client → LB | Allow tại public listener + TLS/app security |
-| LB/EDGE | APP | TCP/8443 | Edge → APP | Allow có scope theo LB identity/source |
-| APP | DB | TCP/5432 | APP → DB | Allow chính xác nhóm APP đến DB |
-| APP | Approved DNS | UDP/TCP 53 | APP → resolver | Allow theo policy DNS |
-| APP | Approved cloud API | HTTPS/443 | APP → service endpoint | Allow đúng đích/service identity |
+| Internet | Public LB | TCP/443 | Client → LB | Allow at public listener + TLS/app security |
+| LB/EDGE | APP | TCP/8443 | Edge → APP | Allow scoped to LB identity/source |
+| APP | DB | TCP/5432 | APP → DB | Allow exact APP group to DB |
+| APP | Approved DNS | UDP/TCP 53 | APP → resolver | Allow per DNS policy |
+| APP | Approved cloud API | HTTPS/443 | APP → service endpoint | Allow exact target/service identity |
 | Monitoring | Metrics | TCP/9100 | Collector → instance | Allow monitoring source/role |
-| Authorized admin | Bastion | HTTPS/443 | Admin → bastion | Allow sau IdP/MFA/ZTNA |
-| Bastion | Admin API | TCP/9443 | Bastion → management | Allow JIT/role và TLS validation |
-| DB | APP cổng tùy ý | Bất kỳ kết nối mới | DB → APP | **Deny** |
-| Internet | APP private | Bất kỳ | Client → APP | **Deny** |
-| Guest/contractor | DB/MGMT | Bất kỳ | Không được duyệt | **Deny** |
-| APP | Internet mọi đích | Bất kỳ | APP → Internet | **Deny mặc định theo policy mục tiêu** |
+| Authorized admin | Bastion | HTTPS/443 | Admin → bastion | Allow post-IdP/MFA/ZTNA |
+| Bastion | Admin API | TCP/9443 | Bastion → management | Allow JIT/role and TLS validation |
+| DB | APP arbitrary port | Any new connection | DB → APP | **Deny** |
+| Internet | APP private | Any | Client → APP | **Deny** |
+| Guest/contractor | DB/MGMT | Any | Unauthorized | **Deny** |
+| APP | Internet any target | Any | APP → Internet | **Deny by default per target policy** |
 
-### 10.3. Return traffic không phải rule cho kết nối mới
+### 10.3. Return traffic is not a rule for new connections
 
-Với APP → DB TCP/5432, phản hồi DB → APP được stateful engine cho phép **trong phạm vi state tương ứng**, nếu không có lớp firewall stateless khác chặn.
+For APP → DB TCP/5432, the DB → APP reply is permitted by the stateful engine **within that tracked state**, assuming no stateless firewall layer blocks it.
 
-Tuy vậy:
+However:
 
-- **APP → DB:** kiểm tra cả egress APP và ingress DB khi các tài nguyên có SG/NSG tương ứng.
-- **DB → APP phản hồi:** cơ chế stateful có thể chấp nhận mà không có allow rule dành riêng cho đích ephemeral port.
-- **DB → APP kết nối mới:** vẫn phải thỏa outbound DB và inbound APP nếu chính sách yêu cầu.
-- **Application authorization:** dù TCP đã thông, DB vẫn phải xác thực tài khoản/service credentials đúng quyền.
+- **APP → DB:** verify both APP egress and DB ingress when resources carry respective SGs/NSGs.
+- **DB → APP reply:** stateful mechanics may accept it without a dedicated allow rule targeting the ephemeral port.
+- **DB → APP new connection:** must still satisfy DB outbound and APP inbound if policy intends to allow it.
+- **Application authorization:** even when TCP passes, the DB must still authenticate account/service credentials and enforce permissions.
 
-## 11. Ingress/egress: hướng nhìn theo từng interface
+## 11. Ingress/egress: direction depends on the interface's perspective
 
-### 11.1. Cùng một flow có thể inbound ở nơi này và outbound ở nơi khác
+### 11.1. The same flow can be inbound at one point and outbound at another
 
 ```text
 Client -> LB -> APP -> DB
 
-Client -> LB: inbound tại LB
-LB -> APP : outbound tại LB, inbound tại APP
-APP -> DB : outbound tại APP, inbound tại DB
-DB -> APP : response của APP -> DB (trong state)
-APP -> LB : response của LB -> APP (trong state tương ứng)
+Client -> LB: inbound at LB
+LB -> APP : outbound at LB, inbound at APP
+APP -> DB : outbound at APP, inbound at DB
+DB -> APP : response of APP -> DB (state-tracked)
+APP -> LB : response of LB -> APP (corresponding state)
 ```
 
-Không có một nhãn `ingress` hay `egress` duy nhất cho toàn đường đi; **mỗi tài nguyên có điểm nhìn riêng**. Ví dụ, packet đi từ APP qua transit gateway có thể được đánh giá tại APP ENI, subnet ACL, transit controls và firewall trung tâm tùy kiến trúc.
+There is no single `ingress` or `egress` label for the entire path; **each resource has its own perspective**. For example, a packet traveling from APP through a transit gateway may be evaluated at the APP ENI, subnet ACL, transit controls, and central firewall depending on architecture.
 
-### 11.2. Load balancer có thể đổi source identity
+### 11.2. Load balancers can change source identity
 
-Với reverse proxy L7, APP thường thấy kết nối TCP **từ LB/proxy**, không phải TCP socket trực tiếp từ người dùng Internet. Một LB L4 passthrough hoặc thiết kế preserved client IP có thể khác.
+With an L7 reverse proxy, APP typically sees a TCP connection **from the LB/proxy**, rather than a direct TCP socket from the Internet user. An L4 passthrough LB or preserved-client-IP mode behaves differently.
 
-Vì vậy không viết rule `APP ingress from Internet` để “cho LB hoạt động” khi có thể **allow đúng LB security group/health probe source** hoặc network identity theo sản phẩm. Phải xác định thực tế **source IP, source SG, SNAT và health check path**.
+Therefore, never write `APP ingress from Internet` just to "make the LB work" when you can **allow the exact LB security group/health probe source** or provider-supported network identity. Determine actual **source IPs, source SGs, SNAT, and health-check paths**.
 
-### 11.3. Return path và routing
+### 11.3. Return paths and routing
 
-Stateful filter không tạo route. Nếu DB response đi theo một đường khác không có phiên tương ứng, hoặc route/ACL/NAT không khớp, traffic có thể vẫn lỗi.
+A stateful filter does not create routes. If the DB response travels a different path lacking matching session state, or routes/ACLs/NAT diverge, traffic can still fail.
 
-Đặc biệt cần kiểm tra:
+Specifically inspect:
 
-- Multi-NIC và các bảng định tuyến khác nhau.
-- NAT gateway, transit gateway, network virtual appliance (NVA).
+- Multi-NIC hosts and distinct routing tables.
+- NAT gateways, transit gateways, network virtual appliances (NVAs).
 - VPN/Direct Connect/ExpressRoute/Cloud Interconnect.
-- Cross-VPC/VNet peering, private link và route propagation.
-- High availability/failover với state synchronization hoặc asymmetric path.
-- IPv4 và IPv6 có route/security rule riêng.
+- Cross-VPC/VNet peering, private links, and route propagation.
+- High availability/failover with state synchronization or asymmetric paths.
+- Independent IPv4 and IPv6 routes/security rules.
 
-## 12. Egress filtering và kiểm soát rò dữ liệu
+## 12. Egress filtering and controlling data exfiltration
 
-### 12.1. Outbound allow-all là một quyết định có rủi ro
+### 12.1. Outbound allow-all is a risky decision
 
-Một workload chỉ phục vụ ứng dụng nội bộ không nhất thiết cần kết nối tới **mọi IP/port Internet**. Nếu egress rộng, kẻ xâm nhập có thể lợi dụng workload để:
+An internal-only application workload rarely needs to connect to **every IP and port on the Internet**. If egress is wide open, an intruder can abuse the workload to:
 
-- Tải payload hoặc kết nối command-and-control.
-- Gửi dữ liệu ra endpoint không được duyệt.
-- Quét hoặc gọi các hệ thống nội bộ có route.
-- Truy cập cloud API khi credential/IAM cũng bị cấu hình quá quyền.
-- Gửi DNS/HTTPS qua kênh vượt khỏi monitoring mong đợi.
+- Download payloads or connect to command-and-control servers.
+- Send data to unapproved endpoints.
+- Scan or reach internal systems via existing routes.
+- Call cloud APIs when credentials/IAM are also over-privileged.
+- Tunnel DNS/HTTPS through channels outside expected monitoring.
 
-**SG là một lớp giảm bề mặt network**, không phải hệ thống Data Loss Prevention hoàn chỉnh. Với FQDN/URL-based policy, cần **egress proxy, cloud firewall có hỗ trợ domain filtering, DNS security hoặc application controls** tương ứng.
+**SGs are a network surface-reduction layer**, not a complete Data Loss Prevention system. For FQDN/URL-based policies, add **egress proxies, domain-capable cloud firewalls, DNS security, or application controls** as appropriate.
 
-### 12.2. DNS, HTTPS và dịch vụ cloud đặc biệt
+### 12.2. DNS, HTTPS, and special cloud services
 
-Nhu cầu egress hợp lệ có thể bao gồm:
+Legitimate egress needs may include:
 
-- DNS recursive resolver và private DNS zones.
+- Recursive DNS resolvers and private DNS zones.
 - NTP/time sync.
-- VPC endpoint/private endpoint tới secrets, storage, logs, package registry.
-- OCSP/CRL hoặc CA chain distribution khi TLS validation cần.
-- Container image registry, artifact repository, telemetry collector.
-- Service control plane cần cho identity/workload/cluster.
+- VPC endpoints/private endpoints to secrets, storage, logs, and package registries.
+- OCSP/CRL or CA chain distribution when TLS validation requires them.
+- Container image registries, artifact repositories, telemetry collectors.
+- Service control planes needed for identity/workloads/clusters.
 
-Một rule `TCP/443 tới 0.0.0.0/0` **không xác định được website/dịch vụ cụ thể**, vì hàng triệu endpoint dùng HTTPS/443. Ngược lại, chặn tất cả outbound 443 có thể làm mất đường lấy secret, cert hoặc telemetry.
+A rule allowing `TCP/443 to 0.0.0.0/0` **does not distinguish specific websites/services**, because millions of endpoints speak HTTPS/443. Conversely, blocking all outbound 443 can break secret, certificate, or telemetry retrieval.
 
-### 12.3. Không ngộ nhận SG kiểm soát mọi loại traffic
+### 12.3. Do not assume SGs control every traffic type
 
-Cloud provider có thể cho phép một số đường tới **resolver, metadata, DHCP, time sync hoặc hạ tầng quản lý** được xử lý theo cơ chế đặc biệt. Các mục tiêu này cần những biện pháp như **IMDS hardening, IAM, VPC endpoint policy, DNS firewall/resolver policy, host firewall và proxy** tùy dịch vụ.
+Cloud providers may handle certain paths to **VPC resolvers, metadata, DHCP, time sync, or management infrastructure** through special mechanisms. Such targets require **IMDS hardening, IAM, VPC endpoint policies, DNS firewall/resolver policies, host firewalls, and proxies** per service.
 
-Trước khi tuyên bố “SG egress deny bảo đảm không có network egress nào”, phải kiểm tra **các ngoại lệ chính thức của provider** và traffic thực.
+Before claiming "SG egress deny prevents all network egress," check **official provider exceptions** and live traffic.
 
-## 13. IPv6: không bỏ qua một nửa security boundary
+## 13. IPv6: do not overlook half of the security boundary
 
-### 13.1. IPv6 cho phép truy cập không cần NAT44
+### 13.1. IPv6 allows connectivity without NAT44
 
-Một instance có địa chỉ IPv6 global và route ra Internet có thể được tiếp cận theo IPv6 nếu có listener và policy cho phép. Chỉ mở/khóa rule IPv4 không bảo đảm IPv6 tương đương.
+An instance with a global IPv6 address and a route to the Internet can be reachable over IPv6 if a listener and policy permit it. Tightening or blocking IPv4 rules does not ensure equivalent IPv6 protection.
 
-Ví dụ:
+Example:
 
 ```text
-IPv4 ingress APP: chỉ 192.0.2.0/26 TCP/8443
+IPv4 ingress APP: only 192.0.2.0/26 TCP/8443
 IPv6 ingress APP: ::/0 TCP/8443
 ```
 
-Dù IPv4 chặt, rule IPv6 ở trên có thể quá rộng nếu APP có IPv6 reachable và các lớp khác cho phép. Hãy kiểm tra **CIDR IPv6, default route, egress-only internet gateway (nếu dùng), firewall/SG và host listener**.
+Even with strict IPv4, the IPv6 rule above can expose APP broadly if IPv6 is reachable and other layers allow it. Inspect **IPv6 CIDRs, default routes, egress-only Internet gateways (if used), firewalls/SGs, and host listeners**.
 
-### 13.2. ICMPv6 và network functionality
+### 13.2. ICMPv6 and network functionality
 
-Không chặn toàn bộ ICMPv6 để “làm cứng” cloud network. Các thông điệp ICMPv6 cần thiết cho **Neighbor Discovery, Router Advertisement (theo kiến trúc) và Path MTU Discovery**; hạ tầng cloud có thể xử lý một phần theo cách riêng.
+Do not block all ICMPv6 to "harden" a cloud network. ICMPv6 messages are essential for **Neighbor Discovery, Router Advertisements (per architecture), and Path MTU Discovery**; the cloud fabric may handle portions uniquely.
 
-Xây policy theo **loại thông điệp, source hợp lệ, chức năng và tài liệu provider**, không dùng blanket deny gây lỗi kết nối khó tìm.
+Build policies by **message type, valid source, function, and provider documentation**, rather than blanket-denying ICMPv6 and causing hard-to-trace connectivity failures.
 
 ### 13.3. Dual-stack acceptance tests
 
-- Truy cập hợp lệ qua IPv4 và IPv6 đều được xử lý theo mục tiêu.
-- Nguồn Internet không được phép tới private APP/DB qua cả hai IP family.
-- Không có rule IPv6 `::/0` ngoài yêu cầu được phê duyệt.
-- Phần mềm đang listen `0.0.0.0` hay `::`? Tùy OS có thể xuất hiện dual-stack behavior.
-- DNS A và AAAA trỏ đến những endpoint nào; có edge/region bị bỏ quên không?
-- Monitoring và flow logs bao phủ IPv6; không chỉ xem IPv4 rejected flows.
+- Authorized access succeeds over both IPv4 and IPv6 as intended.
+- Unauthorized Internet sources cannot reach private APP/DB over either IP family.
+- No unapproved `::/0` rules exist.
+- Is software listening on `0.0.0.0` or `::`? Dual-stack socket behavior varies by OS.
+- Which endpoints do DNS A and AAAA records point to; were any edges/regions missed?
+- Monitoring and flow logs cover IPv6 rather than inspecting IPv4 rejected flows alone.
 
-## 14. Rule scope: CIDR, nhóm nguồn và danh tính dịch vụ
+## 14. Rule scope: CIDRs, source groups, and service identities
 
-### 14.1. Định nghĩa nguồn càng hẹp càng tốt
+### 14.1. Define sources as narrowly as possible
 
-Thay vì:
+Instead of:
 
 ```text
 DB ingress TCP/5432: 0.0.0.0/0
 ```
 
-Nên định nghĩa:
+Define:
 
 ```text
-DB ingress TCP/5432: chỉ APP workloads được duyệt
-APP ingress TCP/8443: chỉ EDGE/LB đã xác định
-MGMT ingress TCP/9443: chỉ bastion hoặc admin access gateway
+DB ingress TCP/5432: only approved APP workloads
+APP ingress TCP/8443: only identified EDGE/LB
+MGMT ingress TCP/9443: only bastion or admin access gateway
 ```
 
-Có thể hiện thực bằng **SG references, ASG, network tags, service-account selectors hoặc IP ranges** tùy cloud; không áp một loại selector lên mọi sản phẩm.
+Implement via **SG references, ASGs, network tags, service-account selectors, or specific IP ranges** per cloud; do not force one selector type across all products.
 
-### 14.2. Nhóm động giúp vận hành nhưng không phải Zero Trust
+### 14.2. Dynamic groups help operations yet are not Zero Trust
 
-Nếu 500 app instances thay đổi IP theo autoscaling, một rule dùng **nhóm workload** giúp ít lệch cấu hình hơn danh sách IP tĩnh. Tuy nhiên:
+If 500 app instances rotate IPs via autoscaling, a rule using a **workload group** avoids stale static IP lists. However:
 
-- IAM quyền **gán tag/SG/ASG/service account** cần được bảo vệ.
-- Nếu workload được gắn nhầm vào nhóm tin cậy, network access có thể mở rộng.
-- Một app instance đã bị compromise vẫn thuộc nhóm cho phép.
-- Tại tầng ứng dụng vẫn phải kiểm tra **mTLS/workload identity, user authorization và truy cập dữ liệu**.
+- IAM permissions to **assign tags/SGs/ASGs/service accounts** must be protected.
+- If a workload is misassigned to a trusted group, network access expands.
+- A compromised app instance still belongs to the permitted group.
+- The application layer must still verify **mTLS/workload identity, user authorization, and data access**.
 
-### 14.3. Tránh chọn nhóm vì tên “internal”
+### 14.3. Never select groups by the label "internal"
 
-Tên security group như `trusted-internal` không có ngữ nghĩa bảo mật tự động. Hãy lưu **owner, resource scope, purpose, allowed ports, policy version và review date**. Không kết luận an toàn chỉ từ label.
+A security group named `trusted-internal` carries no automatic security semantics. Record **owner, resource scope, purpose, allowed ports, policy version, and review date**. Never infer safety from a label.
 
-## 15. Multi-tenant, multi-account, multi-VPC và hybrid cloud
+## 15. Multi-tenant, multi-account, multi-VPC, and hybrid cloud
 
-### 15.1. SG không xuyên qua mọi loại đường nối
+### 15.1. SGs do not span every type of link
 
-Một ứng dụng có thể dùng:
+An application may rely on:
 
-- VPC peering hoặc shared VPC.
-- Transit gateway/hub-and-spoke VNet.
-- Site-to-site VPN, leased line hoặc dedicated cloud interconnect.
-- PrivateLink/private endpoint.
-- Managed service endpoint hoặc proxy mesh.
+- VPC peering or shared VPCs.
+- Transit gateways/hub-and-spoke VNets.
+- Site-to-site VPNs, leased lines, or dedicated cloud interconnects.
+- PrivateLink/private endpoints.
+- Managed service endpoints or proxy meshes.
 
-Các đường này có **giới hạn riêng về SG references/identity, routing, NAT và firewall**. Rule nguồn ở một SG không mặc định áp được xuyên tài khoản, region, mạng peering hay một gateway bất kỳ.
+Each link carries **specific limits on SG references/identity, routing, NAT, and firewalls**. A source rule in one SG does not automatically work across accounts, regions, peered networks, or arbitrary gateways.
 
-### 15.2. Lớp policy để bảo vệ môi trường nhiều tài khoản
+### 15.2. Policy layers protecting multi-account environments
 
 ```mermaid
 flowchart TB
@@ -644,110 +644,110 @@ flowchart TB
     V3 --> BA["Bastion/PAM"]
 ```
 
-Không để VPC peering/route propagation vô tình tạo đường tới DB hoặc management khi application-level SG đang quá rộng. Bảo vệ theo **scope của từng tài nguyên** và theo **nguồn thực tế sau NAT/proxy**.
+Do not let VPC peering/route propagation inadvertently create a path to DB or management while application-tier SGs remain overly broad. Enforce **per-resource scoping** based on **real post-NAT/proxy sources**.
 
-### 15.3. Cross-account hoặc shared services
+### 15.3. Cross-account or shared services
 
-Mỗi shared service nên có:
+Every shared service should maintain:
 
-- Danh mục **consumer identities/network sources** được phê duyệt.
-- Allowed ports/protocols và hình thức xác thực ứng dụng.
-- Quản lý account ownership, IAM và khả năng revoke.
-- Flow logs/network telemetry có thể tương quan giữa hai tài khoản.
-- Thời hạn và chính sách rà soát exception.
-- Kịch bản incident nếu tài khoản consumer bị compromise.
+- An inventory of approved **consumer identities/network sources**.
+- Allowed ports/protocols and application authentication methods.
+- Account ownership, IAM controls, and revocation procedures.
+- Flow logs/network telemetry capable of cross-account correlation.
+- Exception expirations and review policies.
+- Incident playbooks if a consumer account is compromised.
 
-**Đặt ứng dụng trong private subnet vẫn chưa đủ** nếu VPN/transit/shared services cho nhiều nguồn reach và SG cho phép quá rộng.
+**Placing an app in a private subnet is insufficient** if VPNs/transit/shared services let numerous sources reach it and SGs are permissive.
 
-## 16. Load balancer, health checks và managed services
+## 16. Load balancers, health checks, and managed services
 
-### 16.1. Security group của LB không phải SG của backend
+### 16.1. LB security groups are not backend SGs
 
-Một cloud load balancer có thể có:
+A cloud load balancer typically involves:
 
-- Listener công cộng TCP/443, TLS termination và WAF.
-- Security controls riêng cho **frontend** và **backend**.
-- Health checks tới các target trên port/path khác với lưu lượng người dùng.
-- Các địa chỉ nguồn do cloud provider quản lý hoặc security group có thể tham chiếu theo dịch vụ.
-- SNAT/preserved client IP, với hành vi khác nhau theo loại LB và target.
+- A public TCP/443 listener, TLS termination, and WAF.
+- Separate security controls for **frontend** and **backend**.
+- Health checks targeting backends on ports/paths potentially distinct from user traffic.
+- Provider-managed source addresses or service-referencable security groups.
+- SNAT or preserved client IP behavior depending on LB type and target mode.
 
-Ví dụ:
+Example:
 
 ```text
 Internet → public LB TCP/443
 LB      → APP TCP/8443
-LB      → APP health TCP/8443 hoặc /health
+LB      → APP health TCP/8443 or /health
 APP     → LB response (tracked)
 ```
 
-Khi APP chỉ nên nhận request từ LB, rule `APP ingress 8443 from 0.0.0.0/0` thường quá rộng. Nhưng cũng không nên **đoán** dải IP health checker. Tùy provider/product, có thể cho phép LB SG, subnet/source ranges hoặc cơ chế khác. Cần đối chiếu tài liệu **đúng loại LB, target type và preserve-client-IP mode**.
+When APP should accept requests only from the LB, `APP ingress 8443 from 0.0.0.0/0` is far too broad. Neither should you **guess** health-checker IP ranges. Depending on provider/product, allow the LB SG, designated subnets/source ranges, or supported mechanisms. Check documentation for the **exact LB type, target type, and preserve-client-IP mode**.
 
-### 16.2. Phản hồi qua proxy khác phản hồi của kết nối Internet ban đầu
+### 16.2. Proxy responses differ from original Internet connection responses
 
-Với proxy L7, có **hai kết nối độc lập**:
+With an L7 proxy, there are **two independent connections**:
 
 ```text
-Kết nối #1: Client :random -> LB :443
-Kết nối #2: LB :random     -> APP :8443
+Connection #1: Client :random -> LB :443
+Connection #2: LB :random     -> APP :8443
 ```
 
-Stateful filtering được đánh giá cho từng kết nối ở điểm tương ứng. Luồng trả lời `APP → LB` là **response của #2**, không trực tiếp là response của #1.
+Stateful filtering evaluates each connection at its respective boundary. The reply `APP → LB` is the **response for #2**, not directly the response for #1.
 
-Đừng giả định source IP mà APP thấy là IP người dùng. Header `X-Forwarded-For`/`Forwarded` có thể được LB/proxy bổ sung cho logging/application logic, nhưng **không phải địa chỉ IP ở IP header** và không tự an toàn nếu client có thể giả mạo. Chỉ tin header từ các proxy hops đã được xác thực và kiểm soát.
+Do not assume the source IP APP sees is the end user's IP. Headers like `X-Forwarded-For`/`Forwarded` may be added by LBs/proxies for logging/app logic, yet **are not IP-header source addresses** and are unsafe if clients can spoof them. Trust headers only from authenticated, controlled proxy hops.
 
-### 16.3. Managed database, storage và private endpoints
+### 16.3. Managed databases, storage, and private endpoints
 
-Một RDS/managed SQL/private database có thể dùng network controls và resource-level access policy riêng. Muốn APP gọi được DB, cần kiểm tra:
+RDS/managed SQL/private databases may use dedicated network controls and resource-level access policies. For APP to reach the DB, verify:
 
-1. APP có route tới private endpoint?
-2. APP egress có cho đúng dịch vụ/port không?
-3. DB ingress có cho APP source/identity network không?
-4. Database có listener và TLS phù hợp?
-5. Database **user/application credentials** có đúng quyền không?
-6. DNS private zone có trả về endpoint dự kiến không?
-7. Endpoint service/cloud IAM có yêu cầu xác thực bổ sung không?
+1. Does APP have a route to the private endpoint?
+2. Does APP egress allow the exact service/port?
+3. Does DB ingress allow APP's network source/identity?
+4. Does the database have the right listener and TLS?
+5. Do database **user/application credentials** hold proper permissions?
+6. Does the private DNS zone return the intended endpoint?
+7. Do endpoint services/cloud IAM require extra authentication?
 
-Một TCP/5432 handshake thành công **không chứng minh** app account được đọc mọi bảng. Ngược lại, ứng dụng bị lỗi vì chứng thư DB hết hạn không được “sửa” bằng mở SG rộng hơn.
+A successful TCP/5432 handshake **does not prove** the app account can read every table. Conversely, an expired DB certificate failure must never be "fixed" by widening an SG.
 
-## 17. Kubernetes, containers và security group
+## 17. Kubernetes, containers, and security groups
 
-### 17.1. Cloud SG và Kubernetes NetworkPolicy không giống nhau
+### 17.1. Cloud SGs and Kubernetes NetworkPolicy are not the same
 
-Một workload Kubernetes có thể chịu:
+A Kubernetes workload may be governed by:
 
-- SG/NSG/firewall của **VM/node/ENI**.
-- Security controls riêng của **pod** khi provider/CNI hỗ trợ.
-- Kubernetes **NetworkPolicy** (nếu CNI thực sự thực thi).
-- Service mesh mTLS/authorization policy.
-- Ingress/Gateway API hoặc LoadBalancer Service.
-- Host firewall và application authorization.
+- **VM/node/ENI** SGs/NSGs/firewalls.
+- **Pod-level** security controls where supported by the provider/CNI.
+- Kubernetes **NetworkPolicy** (if actually enforced by the CNI).
+- Service mesh mTLS/authorization policies.
+- Ingress/Gateway API or LoadBalancer Services.
+- Host firewalls and application authorization.
 
-Một rule mở node `TCP/30000-32767` cho NodePort có thể mở một đường ngoài dự kiến tùy Service, cloud integration và routing. Không dùng số cổng NodePort mặc định làm giả định bất biến; phạm vi có thể cấu hình.
+A node rule opening `TCP/30000-32767` for NodePort can expose an unintended path depending on Service config, cloud integration, and routing. Never treat default NodePort ranges as immutable assumptions; ranges are configurable.
 
-### 17.2. Ví dụ khó: pod có hai đường ingress
+### 17.2. Tricky case: a pod with two ingress paths
 
 ```text
 External LB -> Service -> Pod:8080
 Internal Pod -> PodIP:8080
 ```
 
-Nếu bạn chỉ harden **SG của public load balancer**, pod khác trong cluster vẫn có thể tiếp cận trực tiếp service/pod theo network policy. Nếu chỉ cấu hình NetworkPolicy, traffic từ node/hostNetwork hoặc những trường hợp đặc biệt tùy CNI có thể không bị xử lý giống pod-to-pod thông thường.
+If you harden only the **public load balancer's SG**, other pods inside the cluster can still hit the service/pod directly depending on network policy. If you configure only NetworkPolicy, traffic from nodes/`hostNetwork` or CNI edge cases may bypass pod-to-pod rules.
 
-Cần xác định:
+Determine:
 
-- **CNI** có hỗ trợ ingress/egress NetworkPolicy không?
-- Policy áp vào pod nào bằng label selector?
-- **Egress DNS** tới cluster DNS có được phép?
-- Node IP/Pod IP và SNAT có đổi source mà SG nhìn thấy?
-- LB health probe/ingress controller có còn reach?
-- SG cho pod (nếu có) thực sự được gắn vào interface nào?
-- Cross-namespace, cross-cluster và multi-region có tuyến nào khác?
+- Does the **CNI** enforce ingress/egress NetworkPolicy?
+- Which pods does the policy select via label selectors?
+- Is **DNS egress** to cluster DNS permitted?
+- Do Node IPs/Pod IPs and SNAT alter the source IP seen by SGs?
+- Can LB health probes/ingress controllers still reach targets?
+- Which interfaces actually attach pod SGs (if supported)?
+- Are there cross-namespace, cross-cluster, or multi-region paths?
 
-### 17.3. NetworkPolicy minh họa không thay SG cloud
+### 17.3. Illustrative NetworkPolicy does not replace cloud SGs
 
 ```yaml
-# LAB EXAMPLE: phải có CNI hỗ trợ NetworkPolicy.
-# Chỉ minh họa lựa chọn pod và cổng ingress ứng dụng.
+# LAB EXAMPLE: requires a CNI that enforces NetworkPolicy.
+# Illustrates pod selection and application ingress port only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -769,23 +769,23 @@ spec:
           port: 8443
 ```
 
-**Giới hạn:** `podSelector` trong `from` ở ví dụ này chọn pod **cùng namespace** theo ngữ nghĩa Kubernetes. Nếu ingress gateway ở namespace khác, phải dùng namespace selector kết hợp đúng; đừng copy ví dụ rồi kết luận gateway đã được phép. Cần thêm egress policy, DNS exception, cloud SG và network path theo kiến trúc thực.
+**Limitation:** `podSelector` under `from` here matches pods **in the same namespace** under Kubernetes semantics. If the ingress gateway sits in another namespace, a combined namespace selector is required; never copy the example and assume a cross-namespace gateway is allowed. Add egress policies, DNS allowances, cloud SGs, and network paths per actual architecture.
 
-### 17.4. Service mesh không loại bỏ nhu cầu network filtering
+### 17.4. Service meshes do not eliminate network filtering
 
-mTLS giúp xác minh workload/service identity khi triển khai đúng, nhưng không tự ngăn một pod tiếp xúc TCP với mọi địa chỉ. Network segmentation **giảm attack surface trước lớp ứng dụng**, service mesh/app policy xử lý **authorization ở mức identity/request**.
+Properly deployed mTLS verifies workload/service identity, yet does not prevent a pod from making TCP contact with arbitrary addresses. Network segmentation **reduces attack surface ahead of the app layer**, while service mesh/app policies enforce **identity/request-level authorization**.
 
-**Defense in depth** nghĩa là khi một lớp bị lỗi hoặc certificate bị lộ, không mặc định cả mạng production đều mở.
+**Defense in depth** ensures that if one layer fails or a certificate leaks, the entire production network does not lie open.
 
-## 18. IaC cho AWS SG: mô tả chính sách bằng thay đổi có kiểm soát
+## 18. IaC for AWS SGs: expressing policy via controlled changes
 
-### 18.1. Ví dụ Terraform theo role
+### 18.1. Role-based Terraform example
 
-Các resource sau là **đoạn minh họa**, cần VPC và SG tham chiếu đã tồn tại, phù hợp Terraform AWS provider/version, có chủ sở hữu và pipeline review.
+The following resources are **illustrative snippets** requiring existing VPC and referenced SGs, aligned with Terraform AWS provider/version, ownership, and review pipelines.
 
 ```hcl
 # LAB ILLUSTRATION: aws_vpc.lab, aws_security_group.edge
-# và aws_security_group.db là dependencies giả định đã được quản lý.
+# and aws_security_group.db are assumed pre-managed dependencies.
 
 resource "aws_security_group" "app" {
   name        = "app-sg-lab"
@@ -798,7 +798,7 @@ resource "aws_security_group" "app" {
   }
 }
 
-# EDGE -> APP, chỉ TCP/8443
+# EDGE -> APP, TCP/8443 only
 resource "aws_vpc_security_group_ingress_rule" "app_from_edge" {
   security_group_id            = aws_security_group.app.id
   referenced_security_group_id = aws_security_group.edge.id
@@ -808,7 +808,7 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_edge" {
   description                  = "Only approved edge to app"
 }
 
-# APP -> DB, chỉ TCP/5432
+# APP -> DB, TCP/5432 only
 resource "aws_vpc_security_group_egress_rule" "app_to_db" {
   security_group_id            = aws_security_group.app.id
   referenced_security_group_id = aws_security_group.db.id
@@ -818,7 +818,7 @@ resource "aws_vpc_security_group_egress_rule" "app_to_db" {
   description                  = "Application to database"
 }
 
-# DB ingress chỉ từ APP.
+# DB ingress from APP only.
 resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
   security_group_id            = aws_security_group.db.id
   referenced_security_group_id = aws_security_group.app.id
@@ -829,29 +829,29 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
 }
 ```
 
-**Cẩn trọng với egress mặc định:** Terraform/provider và SG mới có thể tạo hoặc xử lý **default allow-all outbound** khác nhau theo hình thức khai báo và lifecycle. Không kết luận chỉ vì đoạn ví dụ có một egress rule là effective egress thực sự đã giới hạn. Phải kiểm tra **Terraform plan, AWS effective SG rules và những SG khác gắn cùng ENI**, rồi thiết kế quản lý rule nhất quán theo provider version.
+**Watch out for default egress:** Terraform/providers and new SGs may create or manage **default allow-all outbound** differently depending on resource syntax and lifecycle. Do not assume that having one egress rule here proves effective egress is restricted. Inspect the **Terraform plan, AWS effective SG rules, and any other SGs attached to the same ENI**, and manage rules consistently per provider version.
 
-Trong production còn cần những rule tối thiểu cho DNS, telemetry, secrets và runtime services nếu có. Không mở rộng ngầm mọi đích 443 để “sửa” dịch vụ.
+Production also requires minimal rules for DNS, telemetry, secrets, and runtime dependencies if applicable. Avoid implicitly opening all 443 destinations as a quick fix.
 
-### 18.2. Vì sao chỉ nhìn Terraform file chưa đủ?
+### 18.2. Why reading Terraform files alone is insufficient
 
-- Một admin có thể thêm SG rule qua console/API.
-- Một ENI có thể được gắn thêm SG khác không nằm trong module đang xem.
-- Một account khác/shared services có thể sở hữu rule/route liên quan.
-- IaC state có thể drift hoặc bị import sai.
-- Rule theo CIDR có thể mở rộng khi VPC/subnet thay đổi.
-- Cloud service có thể dùng **managed ENI/security controls** nằm ngoài phạm vi module IaC này.
+- An admin could add an SG rule manually via console/API.
+- Another SG outside the inspected module could be attached to the ENI.
+- Another account/shared service may own related rules/routes.
+- IaC state can drift or be imported inaccurately.
+- CIDR-based rules widen whenever VPCs/subnets change.
+- Cloud services may manage **ENIs/security controls** outside this IaC module.
 
-Cần kiểm tra **desired vs actual state**, IAM permissions, change logs và data path.
+Always compare **desired vs. actual state**, IAM permissions, change logs, and data paths.
 
-## 19. Policy ví dụ cho Azure và Google Cloud
+## 19. Policy examples for Azure and Google Cloud
 
-### 19.1. Azure NSG: ưu tiên allow cụ thể và deny rộng có chủ đích
+### 19.1. Azure NSG: prioritizing specific allows and intentional broad denies
 
-Một thiết kế có thể ghi policy logic:
+A design can express logical policy as:
 
 ```yaml
-# PSEUDOCODE: không phải Azure ARM/Bicep/CLI có thể deploy.
+# PSEUDOCODE: not deployable Azure ARM/Bicep/CLI.
 nsg: app-subnet-policy
 inbound:
   - priority: 200
@@ -881,137 +881,137 @@ outbound:
     port: Any
 ```
 
-Mục tiêu mô hình là **rule cụ thể được xét trước rule deny rộng**, không để default `AllowVnetInBound` vô tình mở ngang tier. Trong thực tế, phải xét đầy đủ **source/destination, address prefixes/ASGs, subnet/NIC NSG, priority, service tags, egress to Internet và default rules**.
+The intent is for **specific rules to evaluate before broad deny rules**, preventing default `AllowVnetInBound` from opening cross-tier access unintentionally. In real deployments, verify complete **source/destination prefixes/ASGs, subnet/NIC NSGs, priorities, service tags, Internet egress, and default rules**.
 
-**Không copy YAML này vào Azure.** Nó không chứa syntax đầy đủ và có thể chặn DNS, telemetry hoặc health checks nếu áp nguyên mẫu thiếu phân tích.
+**Do not copy this YAML into Azure.** It lacks valid syntax and would block DNS, telemetry, or health checks if applied blindly without dependency analysis.
 
-### 19.2. Google Cloud: target và priority
+### 19.2. Google Cloud: targets and priorities
 
-Ví dụ ý định:
+Example intent:
 
 ```text
 Network: production-vpc
-Targets: VM workloads thuộc nhóm APP được kiểm soát
+Targets: controlled APP workload VMs
 Ingress:
-  allow TCP/8443 từ edge CIDR hoặc nguồn được hỗ trợ
-  deny nguồn khác theo policy và precedence phù hợp
+  allow TCP/8443 from edge CIDR or supported source
+  deny other sources per policy and appropriate precedence
 
-Targets: VM workloads thuộc nhóm DB
+Targets: DB workload VMs
 Ingress:
-  allow TCP/5432 từ APP sources được phê duyệt
-  deny những kết nối mới không hợp lệ
+  allow TCP/5432 from approved APP sources
+  deny invalid new connections
 
 Egress:
-  hạn chế APP tới DB/DNS/cloud endpoints thực sự cần
-  chặn các đích khác ở lớp chính sách phù hợp
+  restrict APP to required DB/DNS/cloud endpoints
+  block other destinations at appropriate policy layer
 ```
 
-Điểm cần kiểm chứng là **rule targets, service account/tags, priority, policy hierarchy, implied rules và hiệu lực trên VM interface**. Một deny rule có priority thấp hơn allow rộng có thể không đạt ý định.
+Verify **rule targets, service accounts/tags, priorities, policy hierarchy, implied rules, and effective evaluation on VM interfaces**. A deny rule with lower precedence than a broad allow will not take effect as intended.
 
-### 19.3. Đặt policy ở đúng lớp thay vì thêm nhiều luật trùng nhau
+### 19.3. Place policies at the right layer instead of duplicating rules everywhere
 
-Không nhất thiết sao chép y nguyên cùng một tập rule vào **SG, NACL, cloud firewall, host firewall và service mesh**. Làm vậy dễ tạo lỗi vận hành khó chẩn đoán.
+Avoid mirroring the exact same rule set blindly across **SGs, NACLs, cloud firewalls, host firewalls, and service meshes**. Duplication makes operational debugging error-prone.
 
-Nên định nghĩa:
+Define clearly:
 
-- **Boundary:** mỗi lớp bảo vệ tài nguyên và hướng traffic nào?
-- **Owner:** ai được thay?
-- **Source of truth:** IaC/config version ở đâu?
-- **Observed state:** dùng công cụ nào chứng minh đúng?
-- **Failure mode:** nếu một lớp bị lỗi hoặc unavailable, lớp nào vẫn bảo vệ?
-- **Exception path:** khi phát sinh nhu cầu app mới, phê duyệt và kiểm thử thế nào?
+- **Boundary:** which assets and traffic direction does each layer protect?
+- **Owner:** who can modify it?
+- **Source of truth:** where is the versioned IaC/config?
+- **Observed state:** which tool verifies runtime truth?
+- **Failure mode:** if one layer fails or is unavailable, what still protects?
+- **Exception path:** how are new app needs approved and tested?
 
-## 20. Least privilege theo ingress và egress
+## 20. Least privilege for ingress and egress
 
-### 20.1. Tách rule theo mục đích thay vì “một rule cho mọi thứ”
+### 20.1. Separate rules by purpose instead of "one rule for everything"
 
-Một security group có nhiều cổng hợp lệ nhưng cần **owner và description theo từng luồng**:
+A security group may legitimately carry several ports, yet each flow needs an **owner and description**:
 
-| Flow ID | Source | Destination | Protocol/port | Owner | Tài liệu lý do |
+| Flow ID | Source | Destination | Protocol/port | Owner | Documented rationale |
 |---|---|---|---|---|---|
-| APP-001 | EDGE | APP | TCP/8443 | Application team | Public traffic qua proxy |
-| APP-002 | APP | DB | TCP/5432 | Data team | Query database |
-| APP-003 | APP | DNS | UDP/TCP 53 | Platform team | Resolver theo policy |
-| OPS-001 | Monitoring | Metrics | TCP/9100 | SRE | Thu thập metrics |
+| APP-001 | EDGE | APP | TCP/8443 | Application team | Public traffic via proxy |
+| APP-002 | APP | DB | TCP/5432 | Data team | Database queries |
+| APP-003 | APP | DNS | UDP/TCP 53 | Platform team | Resolver per DNS policy |
+| OPS-001 | Monitoring | Metrics | TCP/9100 | SRE | Metrics scraping |
 | SEC-001 | Bastion | Mgmt | TCP/9443 | Security ops | JIT management |
 | APP-004 | APP | Approved secrets endpoint | TCP/443 | Platform | Credential rotation |
 
-Quy trình review nên kiểm tra **source owner** và **destination owner**, không chỉ review port.
+Reviews should inspect both **source owner** and **destination owner**, not merely port numbers.
 
-### 20.2. Chế độ mặc định theo rủi ro
+### 20.2. Risk-based defaults
 
-- **Ingress production:** deny mặc định, allow những nguồn cần.
-- **Egress production nhạy cảm:** hạn chế theo đích/service; chấp nhận những ngoại lệ provider đã xác minh và áp kiểm soát bù.
-- **Management zone:** đường riêng qua bastion/ZTNA/PAM, không mở SSH/RDP/HTTPS admin chỉ vì máy có private IP.
-- **DB/data tier:** không public, ingress chỉ app/service hợp lệ, outbound tối thiểu.
-- **Monitoring:** chỉ đúng metrics endpoints, không tự được quyền đến admin API.
-- **Guest/BYOD/contractor:** không route thẳng vào production data tier chỉ vì đi qua VPN.
+- **Production ingress:** deny by default, allow only required sources.
+- **Sensitive production egress:** restrict by target/service; account for verified provider exceptions with compensating controls.
+- **Management zone:** dedicated path via bastion/ZTNA/PAM; never open SSH/RDP/HTTPS admin simply because a host holds a private IP.
+- **DB/data tier:** non-public, ingress restricted to valid app/service callers, minimal outbound.
+- **Monitoring:** exact metrics endpoints only; no implicit access to admin APIs.
+- **Guest/BYOD/contractor:** never route directly to production data tier solely because traffic enters over VPN.
 
-### 20.3. Quyền mạng khác quyền sử dụng dịch vụ
+### 20.3. Network access differs from service usage privileges
 
-Giả sử:
+Suppose:
 
 ```text
-SG allow APP -> DB TCP/5432
-DB user "order_api" chỉ có SELECT/INSERT trên bảng nghiệp vụ.
+SG allows APP -> DB TCP/5432
+DB user "order_api" holds only SELECT/INSERT on business tables.
 ```
 
-Nếu APP bị chiếm, SG giảm khả năng APP reach các tài nguyên khác. Tuy nhiên **DB vẫn phải tự thực thi authentication và authorization**, giới hạn secret và audit query. Không lấy SG làm thay thế Row Level Security, IAM, mTLS hoặc ứng dụng.
+If APP is compromised, the SG limits which other resources APP can reach. Yet **the DB must still enforce authentication and authorization**, scope secrets, and audit queries. Never use an SG as a substitute for Row Level Security, IAM, mTLS, or application logic.
 
-## 21. Security posture và kiểm soát thay đổi
+## 21. Security posture and change control
 
-### 21.1. Các nguy cơ vận hành phổ biến
+### 21.1. Common operational hazards
 
-| Nguy cơ | Hậu quả | Biện pháp |
+| Hazard | Consequence | Mitigation |
 |---|---|---|
-| SG ingress `0.0.0.0/0` tới DB/admin | Phơi bày dịch vụ ngoài dự kiến | Policy-as-code, restricted source rules |
-| Thêm `::/0` mà quên review IPv6 | Đường public IPv6 rộng | Dual-stack checks |
-| Egress allow-all vô tình tồn tại | Workload có nhiều đường ra | Egress policy + effective-rule audit |
-| SG mới được gắn thêm vào ENI | Mở rộng union-of-allows ở AWS | Inventory tất cả attached SG |
-| Azure NSG default VNet allow không được xét | Lateral traffic trong VNet | Effective NSG rules và explicit tier boundaries |
-| GCP allow rule priority vượt deny dự kiến | Deny không match | Policy hierarchy/priority review |
-| Tag/ASG/service account bị đổi | VM vào nhầm nhóm quyền | IAM và change audit |
-| Egress chặn DNS/NTP/secrets | Ứng dụng không khởi chạy | Dependency discovery, staged rollout |
-| Multi-NIC asymmetric route | Connection tracking/routing bất thường | Data path và route analysis |
-| Revocation chỉ xóa allow rule | Session cũ có thể tồn tại | Session containment tại điểm phù hợp |
-| Dùng IPv4 ping thay kiểm thử ứng dụng | Sai kết luận allow/deny | TCP/UDP/app probes và logs |
-| Cloud firewall logging không bật | Không có bằng chứng chặn | Telemetry coverage và sample phù hợp |
-| Chỉ kiểm tra primary region | Standby/DR có policy rộng hơn | HA/DR parity tests |
+| SG ingress `0.0.0.0/0` to DB/admin | Unintended service exposure | Policy-as-code, restricted source rules |
+| Adding `::/0` without IPv6 review | Broad public IPv6 path | Dual-stack checks |
+| Unintended allow-all egress | Workload has broad outbound reach | Egress policies + effective-rule audits |
+| Extra SG attached to ENI | Expands AWS union-of-allows | Inventory all attached SGs |
+| Unexamined Azure NSG default VNet allow | Intra-VNet lateral traffic | Effective NSG rules and explicit tier boundaries |
+| GCP allow rule priority beats expected deny | Deny fails to match | Policy hierarchy/priority review |
+| Tag/ASG/service account changed | VM lands in wrong permission group | IAM protections and change audits |
+| Egress blocks DNS/NTP/secrets | Application fails to start | Dependency discovery, staged rollout |
+| Multi-NIC asymmetric routing | Abnormal connection tracking/routing | Data-path and route analysis |
+| Revocation only deletes allow rule | Existing sessions may persist | Session containment at proper layer |
+| Using IPv4 ping instead of app testing | False allow/deny conclusions | TCP/UDP/app probes and logs |
+| Cloud firewall logging disabled | No evidence of blocks | Telemetry coverage and proper sampling |
+| Checking primary region only | Standby/DR carries broader policy | HA/DR parity tests |
 
-### 21.2. Quy trình thay đổi rule chuẩn
+### 21.2. Standard rule-change workflow
 
-1. **Ghi nhu cầu**: app nào cần flow nào, ai là owner, mức nhạy cảm.
-2. **Xác định đường đi**: source/destination thực, LB/NAT/route, SG/NSG/NACL, IPv4/IPv6.
-3. **Tạo rule hẹp nhất**: scope group/CIDR, protocol/port, hướng, expiry với rule tạm.
-4. **Review an ninh và vận hành**: IAM, segmentation, compliance, SLO, rollback.
-5. **Kiểm tra IaC** và effective-policy plan; không chạy apply từ laptop ngẫu nhiên.
-6. **Staging/canary** ở một tập workload hoặc environment nhỏ được phê duyệt.
-7. **Test allow và deny**: ứng dụng cần hoạt động, đường cấm phải thực sự bị chặn.
-8. **Triển khai dần** với health/flow monitoring và rollback.
-9. **Đối chiếu observed rules**, attached SG, routes và workload ownership.
-10. **Đóng ticket** kèm evidence, xóa exception khi hết hạn và cập nhật runbook.
+1. **Document requirement:** which app needs which flow, owner, and data sensitivity.
+2. **Trace path:** actual source/destination, LB/NAT/routes, SG/NSG/NACL, IPv4/IPv6.
+3. **Craft narrowest rule:** group/CIDR scope, protocol/port, direction, expiry for temporary rules.
+4. **Security and operational review:** IAM, segmentation, compliance, SLO, rollback.
+5. **Inspect IaC** and effective-policy plan; never run apply from an unreviewed local laptop.
+6. **Staging/canary** on a small approved workload set or environment.
+7. **Test allow and deny:** required app works, forbidden paths remain blocked.
+8. **Gradual rollout** with health/flow monitoring and rollback.
+9. **Reconcile observed rules**, attached SGs, routes, and workload ownership.
+10. **Close ticket** with evidence, retire expired exceptions, and update runbooks.
 
-**Một rule mới mở cổng 5432 có thể làm app “hết timeout”, nhưng không chứng minh rule đó đúng** nếu nguồn được chọn là `0.0.0.0/0`.
+**A new rule opening port 5432 might "fix timeouts," yet is wrong** if its source is `0.0.0.0/0`.
 
-## 22. Telemetry: dùng gì để biết traffic đã bị allow hay deny?
+## 22. Telemetry: what shows whether traffic was allowed or denied?
 
-### 22.1. Nguồn quan sát hữu ích
+### 22.1. Useful observation sources
 
-| Nguồn | Có thể chứng minh gì? | Giới hạn |
+| Source | What can it prove? | Limitations |
 |---|---|---|
-| **VPC/VNet flow logs** | Flow summary, 5-tuple, thời gian, một số quyết định accept/reject | Có thể aggregate/sample, không phải packet capture đầy đủ |
-| **SG/NSG/firewall rule inventory** | Desired/observed policy và associations | Không tự chứng minh runtime path/ứng dụng khỏe |
-| **Route analysis / connectivity diagnostics** | Khả năng reach và các lớp kiểm tra theo tool | Không thay application authentication |
-| **Host firewall logs** | Local drop/allow, process/listener context khi có | Thiếu cloud control plane context |
-| **Application/DB logs** | Login, authorization, transaction result | Lỗi app có thể xảy ra sau khi network đã allow |
-| **Load balancer logs** | Upstream status, health, source/proxy context | L7 proxy tạo connection riêng, không phải client TCP trực tiếp |
-| **DNS resolver logs** | Query, answer, scope và thời gian | Query không chứng minh TCP connection đã tạo |
-| **Cloud activity/audit logs** | Ai sửa SG/NSG/firewall, khi nào, API nào | Rule update event không đảm bảo client sessions đã dừng |
-| **NAT/Firewall appliance logs** | Translation và state; có thể thấy egress path | Không nhất thiết có ở native SG |
+| **VPC/VNet flow logs** | Flow summaries, 5-tuple, timestamps, some accept/reject actions | May aggregate/sample; not full packet capture |
+| **SG/NSG/firewall rule inventory** | Desired/observed policies and associations | Does not prove runtime path or app health |
+| **Route analysis / connectivity diagnostics** | Reachability and evaluated layers per tool | Does not replace application authentication |
+| **Host firewall logs** | Local drops/allows, process/listener context if enabled | Lacks cloud control-plane context |
+| **Application/DB logs** | Logins, authorization, transaction outcomes | App errors can happen after network allow |
+| **Load balancer logs** | Upstream status, health, source/proxy context | L7 proxies open separate connections, not direct client TCP |
+| **DNS resolver logs** | Queries, answers, scopes, timestamps | Query does not prove a TCP connection was formed |
+| **Cloud activity/audit logs** | Who edited SGs/NSGs/firewalls, when, which API | Rule update event does not prove client sessions stopped |
+| **NAT/Firewall appliance logs** | Translations and state; reveals egress paths | Not necessarily present on native SGs |
 
-Không dựa vào **một** nguồn duy nhất. Ví dụ flow `ACCEPT` nghĩa là một lớp policy cho phép packet/flow tương ứng trong dữ liệu log, **không đồng nghĩa người dùng đã được DB xác thực**.
+Never rely on **one** source alone. For example, a flow `ACCEPT` means one policy layer accepted the packet/flow in log scope—**not that the user authenticated to the DB**.
 
-### 22.2. Một event mẫu cho analyst
+### 22.2. Sample analyst event
 
 ```json
 {
@@ -1035,117 +1035,117 @@ Không dựa vào **một** nguồn duy nhất. Ví dụ flow `ACCEPT` nghĩa l�
 }
 ```
 
-Đây là sự kiện **giả lập**, không phải schema mặc định của AWS, Azure hoặc GCP. `rule_id` và `connection_state` chỉ hiển thị nếu telemetry thực có các trường đó; không tự khẳng định provider flow logs luôn có.
+This is a **simulated event**, not a default AWS, Azure, or GCP schema. `rule_id` and `connection_state` appear only if actual telemetry exports those fields; never assume provider flow logs always contain them.
 
-### 22.3. Các chỉ số quan trọng
+### 22.3. Key metrics
 
-- **Unapproved public ingress rules:** rule inbound nhạy cảm cho nguồn Internet.
-- **Overly broad egress:** số workload có outbound allow-all ngoài ngoại lệ.
-- **App-to-DB path coverage:** tỷ lệ đường hợp lệ có rule hẹp và kiểm thử thành công.
-- **SG/NSG/firewall policy drift:** observed khác IaC/source of truth.
-- **Temporary rule age:** rule tạm không có thời hạn hoặc đã quá hạn.
-- **Dual-stack parity:** các luồng IPv4 và IPv6 cùng mục tiêu được bảo vệ như nhau.
-- **Stale attachments:** instance/ENI/pod gắn group không còn owner.
-- **Conntrack pressure/idle timeout events:** khi provider có metrics hỗ trợ.
-- **Flow-log coverage:** subnet/VPC/region/instance có telemetry đáng tin.
-- **Denial false positives:** lưu lượng hợp lệ bị chặn sau rollout.
-- **New lateral movement paths:** những nguồn không được phép vẫn reach tier nhạy cảm.
-- **Change-to-observation latency:** rule cập nhật bao lâu mới có kết quả kiểm thử.
+- **Unapproved public ingress rules:** sensitive inbound rules permitting Internet sources.
+- **Overly broad egress:** workloads holding outbound allow-all outside approved exceptions.
+- **App-to-DB path coverage:** ratio of valid paths with narrow rules and passing tests.
+- **SG/NSG/firewall policy drift:** observed state diverging from IaC/source of truth.
+- **Temporary rule age:** temporary rules lacking expiry or past expiration.
+- **Dual-stack parity:** IPv4 and IPv6 flows sharing equivalent protection goals.
+- **Stale attachments:** instances/ENIs/pods attached to unowned groups.
+- **Conntrack pressure/idle timeout events:** where provider metrics support them.
+- **Flow-log coverage:** subnets/VPCs/regions/instances with reliable telemetry.
+- **Denial false positives:** valid traffic blocked post-rollout.
+- **New lateral movement paths:** unauthorized sources able to reach sensitive tiers.
+- **Change-to-observation latency:** time from rule update to verified test results.
 
-## 23. Troubleshooting khi luồng hợp lệ bị chặn
+## 23. Troubleshooting when legitimate flows are blocked
 
-### 23.1. Quy trình theo từng lớp
+### 23.1. Layer-by-layer procedure
 
-Giả sử APP không truy cập DB TCP/5432.
+Suppose APP cannot reach DB TCP/5432.
 
-1. **Xác định điểm nguồn**: instance/ENI/NIC/pod, địa chỉ thật, route, DNS, user/app.
-2. **Xác định đích**: hostname, A/AAAA, private endpoint, listener TCP/5432, service health.
-3. **Kiểm tra policy nguồn**: APP egress có cho DB TCP/5432 không?
-4. **Kiểm tra policy đích**: DB ingress có cho APP source đúng ngữ nghĩa provider không?
-5. **Kiểm tra các lớp trung gian**: NACL stateless, NSG subnet/NIC, cloud firewall, NVA, routing/NAT.
-6. **Đọc flow logs** ở nguồn/đích và route diagnostics theo quyền.
-7. **Xem host firewall** trên DB, process listener, TLS/authentication errors.
-8. **Kiểm tra return path** và conntrack state/timeout khi cần.
-9. **Kiểm tra IPv4/IPv6 khác nhau** nếu tên DNS trả cả A/AAAA.
-10. Chỉ thay **rule tối thiểu** theo evidence; nghiệm thu allow/deny và ghi change.
+1. **Identify source:** instance/ENI/NIC/pod, real address, routes, DNS, user/app.
+2. **Identify destination:** hostname, A/AAAA, private endpoint, TCP/5432 listener, service health.
+3. **Check source policy:** does APP egress allow DB TCP/5432?
+4. **Check destination policy:** does DB ingress allow APP's source under provider semantics?
+5. **Check intermediate layers:** stateless NACLs, subnet/NIC NSGs, cloud firewalls, NVAs, routing/NAT.
+6. **Read flow logs** at source/destination and route diagnostics per permissions.
+7. **Check host firewall** on DB, process listeners, TLS/authentication errors.
+8. **Check return path** and conntrack state/timeouts where applicable.
+9. **Check IPv4 vs. IPv6 differences** if DNS returns both A and AAAA.
+10. Apply only the **minimal evidence-backed fix**; verify allow/deny and record the change.
 
-### 23.2. Phân biệt các kiểu lỗi
+### 23.2. Distinguishing failure types
 
-| Triệu chứng | Chưa thể kết luận ngay | Các điểm cần xem |
+| Symptom | Do not jump to conclusions | Areas to inspect |
 |---|---|---|
-| TCP timeout | Không chắc do SG | Route, NACL, NSG, LB, host firewall, listener |
-| TCP connection refused | Không chắc SG deny | RST từ host/proxy, service không lắng nghe |
-| TCP established, TLS handshake fail | Không chắc network rule sai | Certificate, SNI, cipher, mTLS, app proxy |
-| HTTP 401/403 | Thường đã đến tầng ứng dụng | User/session authorization, WAF/gateway |
-| DB authentication failed | Network đã có thể thông | DB credentials/role, TLS |
-| Connection reset sau idle | Không mặc định SG đổi | NAT/LB/conntrack timeout, keepalive |
-| UDP request không thấy response | Có thể nhiều nguyên nhân | DNS/NTP service, timeout, ACL return path |
-| IPv4 OK, IPv6 FAIL | Không chỉ do DNS | IPv6 SG/route/listener/ICMPv6 policy |
-| Một node OK, node khác FAIL | Không nhất thiết app bug | SG attachment, zone/region, route, IAM |
-| Flow accepted nhưng app vẫn fail | ACCEPT không chứng minh app healthy | Host, TLS, DB auth, session token |
+| TCP timeout | Not necessarily SG | Routes, NACLs, NSGs, LBs, host firewalls, listeners |
+| TCP connection refused | Not necessarily SG deny | RST from host/proxy, service not listening |
+| TCP established, TLS handshake fails | Not necessarily wrong network rule | Certificates, SNI, ciphers, mTLS, app proxies |
+| HTTP 401/403 | Typically reached the application layer | User/session authorization, WAF/gateway |
+| DB authentication failed | Network may already be open | DB credentials/roles, TLS |
+| Connection reset after idle | Not necessarily SG changed | NAT/LB/conntrack timeouts, keepalive |
+| UDP request gets no response | Multiple possible causes | DNS/NTP services, timeouts, ACL return paths |
+| IPv4 OK, IPv6 FAIL | Not solely DNS | IPv6 SG/route/listener/ICMPv6 policies |
+| One node OK, another FAIL | Not necessarily an app bug | SG attachment, zone/region, routes, IAM |
+| Flow accepted yet app fails | ACCEPT does not prove app health | Host, TLS, DB auth, session tokens |
 
-**Không sửa bằng cách mở inbound toàn bộ VPC hoặc egress `0.0.0.0/0` chỉ vì không biết nguyên nhân.** Cần xem các lớp chính xác.
+**Never fix by opening inbound to the entire VPC or egress `0.0.0.0/0` just because the root cause is unknown.** Inspect the exact layers.
 
-### 23.3. Chú ý NACL stateless và ephemeral ports
+### 23.3. Stateless NACLs and ephemeral ports
 
-Nếu kết nối qua NACL stateless, có thể ingress DB/5432 đã được mở nhưng **reply packet tới cổng nguồn tạm** ở phía APP bị NACL chặn. Đừng mở SSH/database trên mọi port; phân tích **hướng request/response, ephemeral range, OS/client NAT và từng subnet ACL**.
+When traffic crosses a stateless NACL, DB/5432 ingress may be open while **reply packets returning to APP's temporary source port** are blocked by the NACL. Never open SSH/database ports across all ports; analyze **request/response direction, ephemeral ranges, OS/client NAT, and each subnet ACL**.
 
-## 24. Runbook khi phát hiện security group quá rộng
+## 24. Runbook when an overly broad security group is detected
 
-### Giai đoạn A — Xác nhận và đánh giá ảnh hưởng
+### Phase A — Confirm and assess impact
 
-1. Xác định rule cụ thể (provider, account/project/subscription, network, SG/NSG ID, direction, CIDR/selector, port).
-2. Liệt kê **tài nguyên/ENI/NIC/VM/pod** bị ảnh hưởng, cả primary/standby và vùng dự phòng.
-3. Kiểm tra **public IP/IPv6, route, NAT, LB, VPN, peering** để hiểu exposure thực tế.
-4. Xem rule mới xuất hiện khi nào, ai sửa, có change ticket/IaC không.
-5. Đối chiếu flow logs, app auth logs và threat signals; không suy **có rule rộng = đã bị xâm nhập**.
-6. Phân loại thành **exposure tiềm tàng**, **unauthorized connectivity confirmed** hoặc **compromise suspected/confirmed**.
+1. Identify the exact rule (provider, account/project/subscription, network, SG/NSG ID, direction, CIDR/selector, port).
+2. List affected **resources/ENIs/NICs/VMs/pods**, including primary/standby and DR regions.
+3. Inspect **public IPs/IPv6, routes, NAT, LBs, VPNs, peering** to determine real exposure.
+4. Check when the rule appeared, who edited it, and whether a change ticket/IaC commit exists.
+5. Correlate flow logs, app auth logs, and threat signals; do not assume **broad rule = compromised**.
+6. Classify as **potential exposure**, **unauthorized connectivity confirmed**, or **compromise suspected/confirmed**.
 
-### Giai đoạn B — Containment có kiểm soát
+### Phase B — Controlled containment
 
-7. Với rule quá rộng, ưu tiên giảm scope theo **nguồn/đích/port** tại đúng tài nguyên.
-8. Bảo đảm vẫn còn health check, DNS, telemetry và các kết nối hợp lệ theo SLA.
-9. Nếu resource đã bị compromise, kết hợp **host/app containment, credential/token revoke**, không chỉ thu hồi SG.
-10. Xác minh thay đổi rule có tác động tới **new connections** và **tracked existing sessions** như mục tiêu.
-11. Với AWS nhiều SG attached, phải kiểm tra **union-of-allows**; xóa một SG không đủ nếu SG khác vẫn mở.
-12. Với Azure/GCP, xem **priority, deny/allow và hierarchical policy**, không suy chỉ từ rule text.
-13. Đối với egress exfiltration, dùng network firewall/DNS/proxy/endpoint controls tùy loại đường và ngoại lệ provider.
-14. Ghi audit và bảo toàn evidence; không thay đổi quá rộng khiến gián đoạn toàn hệ thống.
+7. For overly broad rules, narrow scope by **source/destination/port** on the exact resource.
+8. Ensure health checks, DNS, telemetry, and legitimate SLA flows stay intact.
+9. If a resource is compromised, combine **host/app containment and credential/token revocation**, rather than updating SGs alone.
+10. Verify rule edits handle both **new connections** and **tracked existing sessions** as intended.
+11. In AWS with multiple attached SGs, check **union-of-allows**; removing one SG is insufficient if another remains open.
+12. In Azure/GCP, check **priority, deny/allow, and hierarchical policies**, rather than reading rule text in isolation.
+13. For egress exfiltration, apply network firewall/DNS/proxy/endpoint controls appropriate to the path and provider exceptions.
+14. Log audits and preserve evidence; avoid overly broad edits that trigger system-wide outages.
 
-### Giai đoạn C — Kiểm chứng và ngăn tái phát
+### Phase C — Verify and prevent recurrence
 
-15. Positive test từ đúng nguồn được phép, tới listener khỏe mạnh.
-16. Negative test từ nguồn bị cấm, cả IPv4/IPv6.
-17. Đối chiếu flow/firewall logs, host/app results và **effective rules**.
-18. Kiểm tra policy sau failover, autoscale, pod replacement hoặc IaC reconciliation.
-19. Sửa template/policy-as-code, thu hồi quyền IAM quá rộng và đặt guardrail.
-20. Đưa exception về đúng owner/TTL, cập nhật inventory và hậu kiểm.
+15. Positive test from the exact permitted source to a healthy listener.
+16. Negative test from forbidden sources across both IPv4/IPv6.
+17. Reconcile flow/firewall logs, host/app outcomes, and **effective rules**.
+18. Verify policies after failover, autoscaling, pod replacement, or IaC reconciliation.
+19. Fix templates/policy-as-code, revoke overly broad IAM permissions, and enforce guardrails.
+20. Bind any exceptions to owners/TTLs, update inventory, and perform post-change audits.
 
-**Không dùng kết quả “TCP timeout” đơn độc để tuyên bố containment đã thành công** khi không chắc destination listener còn hoạt động.
+**Never rely on "TCP timeout" alone to declare containment successful** unless you know the destination listener is still up.
 
-## 25. Lab ngoại tuyến: mô phỏng stateful return flow
+## 25. Offline lab: simulating stateful return flows
 
-Bài thực hành này **không mở socket, không tạo packet, không quét cloud và không thực hiện thay đổi firewall**. Nó chỉ tính kết quả trên dữ liệu giả định trong bộ nhớ.
+This exercise **opens no sockets, sends no packets, performs no cloud scans, and changes no firewalls**. It computes outcomes purely over simulated in-memory data.
 
-### 25.1. Giả thiết mô hình
+### 25.1. Model assumptions
 
-- Mỗi flow mới phải được **allow ở egress của nguồn và ingress của đích**.
-- Nếu flow đã được chấp nhận, một reverse 5-tuple khớp và chưa hết timeout có thể được phép như **tracked response**.
-- Không có route/NAT, TCP handshake state machine, ICMP related traffic hay nhiều chính sách provider.
-- TTL giả định **300 giây cho TCP**, **30 giây cho UDP**: là **giá trị lab**, không phải timeout mặc định của bất kỳ cloud nào.
-- Zones chỉ là nhãn trong mã; production phải xác minh identity/SG attachment ở PEP.
+- Every new flow must be **allowed on both source egress and destination ingress**.
+- Once a flow is accepted, a matching reverse 5-tuple that has not expired may be accepted as a **tracked response**.
+- Routes/NAT, TCP handshake state machines, ICMP related traffic, and multi-provider policies are omitted.
+- Simulated TTLs of **300 seconds for TCP** and **30 seconds for UDP** are **lab values**, not default timeouts for any real cloud.
+- Zones are purely code labels; production must verify identity/SG attachments at PEPs.
 
 ```text
 EDGE -> APP TCP/8443     ALLOW_NEW
 APP  -> DB  TCP/5432     ALLOW_NEW
 APP  -> DNS UDP/53       ALLOW_NEW
-DB   -> APP TCP response ALLOW_TRACKED_RESPONSE nếu khớp reverse
+DB   -> APP TCP response ALLOW_TRACKED_RESPONSE if reverse matches
 DB   -> APP TCP new      DENY_NEW
 GUEST-> DB  TCP/5432     DENY_NEW
-APP  -> DNS late reply   DENY_NEW sau timeout
+APP  -> DNS late reply   DENY_NEW after timeout
 ```
 
-### 25.2. Python có thể chạy hoàn toàn offline
+### 25.2. Standalone offline Python code
 
 ```python
 from dataclasses import dataclass
@@ -1160,7 +1160,7 @@ class Packet:
     dst_port: int
     protocol: str
 
-# Mỗi rule: (source zone, destination zone, protocol, dest port).
+# Each rule: (source zone, destination zone, protocol, dest port).
 INGRESS_ALLOW = {
     ("EDGE", "APP", "TCP", 8443),
     ("APP", "DB", "TCP", 5432),
@@ -1193,7 +1193,7 @@ def inspect(packet, now_seconds):
     if expires_at is not None:
         if now_seconds < expires_at:
             return "ALLOW_TRACKED_RESPONSE"
-        # State cũ đã hết hạn; không thể dùng để cho qua packet này.
+        # Expired state cannot be used to permit this packet.
         del tracked_reverse[key]
 
     rule = (
@@ -1239,7 +1239,7 @@ cases = [
     (guest_to_db, 4, "DENY_NEW"),
     (app_to_dns, 10, "ALLOW_NEW"),
     (dns_reply, 15, "ALLOW_TRACKED_RESPONSE"),
-    (dns_reply, 45, "DENY_NEW"),  # UDP state từ t=10 hết hạn t=40
+    (dns_reply, 45, "DENY_NEW"),  # UDP state from t=10 expired at t=40
 ]
 
 for packet, timestamp, expected in cases:
@@ -1249,307 +1249,307 @@ for packet, timestamp, expected in cases:
           packet.dst_zone, observed)
 ```
 
-Kết quả mong đợi: **bảy assertion đạt**. Phản hồi đúng reverse 5-tuple của APP→DB được phép, nhưng kết nối DB→APP mới bị chặn. Phản hồi DNS tới sau TTL giả định không còn được nhận như tracked response.
+Expected output: **seven assertions pass**. The valid reverse 5-tuple response for APP→DB is allowed, whereas a new DB→APP connection is blocked. A DNS reply arriving after the simulated TTL is no longer accepted as a tracked response.
 
-### 25.3. Những giới hạn cần hiểu
+### 25.3. Limitations to understand
 
-Mã lab cố ý đơn giản hóa:
+The lab code intentionally simplifies:
 
-- Không kiểm tra **TCP SYN/ACK/FIN/RST**; một packet bất kỳ khớp reverse 5-tuple được xem là reply.
-- Không xử lý **state refresh khi có traffic liên tục**, flow aging khác nhau hoặc NAT mapping.
-- Chưa có CIDR matching, SG union, NSG priority, GCP hierarchical policy, NACL hay cloud special cases.
-- Không có routing, load balancer, DNS resolution, TLS hay application authentication.
-- Không có concurrent sessions/connection tracking pressure/HA failover.
-- Không áp dụng mô hình đối với **ICMPv6/related errors**.
+- Does not validate **TCP SYN/ACK/FIN/RST**; any packet matching the reverse 5-tuple counts as a reply.
+- Does not handle **state refresh under active traffic**, varying flow aging, or NAT mappings.
+- Omits CIDR matching, SG union, NSG priorities, GCP hierarchical policies, NACLs, and cloud-specific exceptions.
+- Omits routing, load balancers, DNS resolution, TLS, and application authentication.
+- Omits concurrent sessions/connection tracking pressure/HA failover.
+- Does not model **ICMPv6/related errors**.
 
-Vì thế **lab chỉ dạy tư duy**, không thay thế hành vi bộ lọc thực hoặc chứng minh production an toàn.
+Hence **this lab teaches mental models**, not real filter behavior or production safety guarantees.
 
-### 25.4. Bài tập mở rộng
+### 25.4. Extension exercises
 
-1. Thêm một SG AWS khác gắn cùng APP và allow rộng; mô hình union-of-allows thay kết quả thế nào?
-2. Tạo NSG Azure có deny priority 100 và allow priority 200 cho cùng flow.
-3. Mô phỏng GCP VPC firewall với policy cấp tổ chức chặn trước allow VPC.
-4. Thêm IPv6 addresses trong flow keys và thử bị deny khi không có ingress IPv6.
-5. Thêm NACL stateless vào APP subnet, chủ động chặn return port 49152.
-6. Thêm rule egress APP→DB nhưng bỏ DB ingress, kiểm tra DENY_NEW.
-7. Thêm expiry cho rule tạm theo change ticket.
-8. Mô phỏng xóa rule trong lúc reverse flow đã được tracking; phân biệt **new vs existing**.
-9. Thêm NAT translation map và lưu ý 5-tuple trước/sau NAT khác nhau.
-10. Thêm policy cho APP→secret endpoint HTTPS nhưng không cho mọi Internet HTTPS.
-11. Tính telemetry coverage: flow nào có decision log, flow nào thiếu dữ liệu.
-12. Xây bộ test cho “deny DB→APP new” không làm hỏng “allow DB→APP response”.
+1. Add another AWS SG attached to APP with a broad allow; how does union-of-allows change the outcome?
+2. Model an Azure NSG with deny priority 100 and allow priority 200 for the same flow.
+3. Simulate a GCP VPC firewall where an org-level policy blocks ahead of a VPC allow.
+4. Add IPv6 addresses to flow keys and verify denial without IPv6 ingress.
+5. Add a stateless NACL to the APP subnet and explicitly block return port 49152.
+6. Add an APP→DB egress rule while omitting DB ingress; verify `DENY_NEW`.
+7. Add temporary rule expiry tied to a change ticket.
+8. Simulate deleting a rule while a reverse flow is already tracked; distinguish **new vs. existing**.
+9. Add a NAT translation map and observe differing pre/post-NAT 5-tuples.
+10. Add policy for APP→secret endpoint HTTPS without allowing all Internet HTTPS.
+11. Compute telemetry coverage: which flows have decision logs and which lack data.
+12. Write a test suite verifying "deny DB→APP new" without breaking "allow DB→APP response."
 
-## 26. Kiểm tra read-only trên môi trường được cấp quyền
+## 26. Read-only checks in authorized environments
 
-Các ví dụ chỉ nhằm **quan sát metadata và chính sách**, không tạo/thay/xóa rule, không chạy quét mạng. Dùng đúng account/subscription/project mà bạn **được cấp quyền**.
+These examples only **inspect metadata and policies** without creating/editing/deleting rules or scanning networks. Use only accounts/subscriptions/projects you are **authorized to access**.
 
 ### 26.1. AWS CLI
 
 ```bash
-# Thay SG_ID bằng id có thật trong tài khoản bạn được quản lý.
+# Replace SG_ID with a real ID in an account you manage.
 aws ec2 describe-security-groups --group-ids SG_ID
 
-# Liệt kê rule theo group id để kiểm tra ingress và egress.
+# List rules by group ID to check ingress and egress.
 aws ec2 describe-security-group-rules \
   --filters Name=group-id,Values=SG_ID
 ```
 
-Cần xem:
+Check:
 
-- SG nào **được gắn với ENI thực tế**; lệnh chỉ đọc một SG chưa phản ánh union của các SG khác.
-- Source/destination CIDR v4/v6, referenced SG, protocol và port.
-- Effective egress thực tế, không chỉ những rule trong một Terraform module.
-- Cloud audit logs ghi thay đổi gần đây.
+- Which SGs **are actually attached to the ENI**; inspecting one SG ignores union across other attached SGs.
+- IPv4/IPv6 source/destination CIDRs, referenced SGs, protocols, and ports.
+- Actual effective egress, not just rules inside one Terraform module.
+- Recent changes in cloud audit logs.
 
 ### 26.2. Azure CLI
 
 ```bash
-# Chỉ đọc cấu hình NSG đã được cấp quyền quan sát.
+# Read-only inspection of an authorized NSG configuration.
 az network nsg show \
   --resource-group RESOURCE_GROUP \
   --name NSG_NAME
 
-# Effective NSG rules trên NIC cụ thể (nếu tính năng hỗ trợ).
+# Effective NSG rules on a specific NIC (if feature is supported).
 az network nic list-effective-nsg \
   --resource-group RESOURCE_GROUP \
   --name NIC_NAME
 ```
 
-Cần đánh giá **priority, default rules, service tags, ASGs, subnet/NIC associations**. Rule bạn thấy trong một NSG chỉ là một phần của đường đi.
+Evaluate **priorities, default rules, service tags, ASGs, and subnet/NIC associations**. Rules visible inside a single NSG are only part of the path.
 
 ### 26.3. Google Cloud CLI
 
 ```bash
-# Chỉ đọc firewall rule inventory trong project được cấp quyền.
+# Read-only firewall rule inventory in an authorized project.
 gcloud compute firewall-rules list \
   --project=PROJECT_ID
 
-# Có thể cần xem thêm hierarchical/network firewall policies
-# theo cấu hình và quyền của tổ chức.
+# Also inspect hierarchical/network firewall policies
+# depending on organizational configuration and permissions.
 ```
 
-**Các lệnh có thể cần chọn project/region/permission và khác nhau theo phiên bản CLI/provider.** Không dùng kết quả liệt kê VPC rules để kết luận hierarchical rules hoặc target-specific policies đều đã được kiểm toán.
+**Commands may require project/region selection and specific permissions, and vary across CLI/provider versions.** Do not use VPC rule listing output to conclude hierarchical or target-specific policies have all been audited.
 
-### 26.4. Kiểm tra từ phía client trong lab
+### 26.4. Client-side testing in a lab
 
-Có thể dùng `curl` hoặc `nc` **chỉ tới endpoint cụ thể thuộc lab và có listener được kiểm chứng**, không quét toàn subnet.
+You may use `curl` or `nc` **strictly against a specific lab endpoint with a verified listener**, never scanning whole subnets.
 
 ```bash
-# Ví dụ read-only từ app instance trong lab:
+# Read-only checks from a lab app instance:
 ip route
 ip -6 route
 
-# Chỉ thử một service thuộc lab, không scan nhiều cổng:
+# Test one specific lab service only, never multi-port scan:
 nc -vz -w 3 198.51.100.30 5432
 
-# HTTP health endpoint của ứng dụng lab khi có:
+# Lab app HTTP health endpoint when present:
 curl --connect-timeout 3 --max-time 6 \
   https://app.lab.example.test/health
 ```
 
-Không có endpoint thật tại các địa chỉ/tên ví dụ nếu bạn chưa tạo lab. Một TCP success chỉ chứng minh **network connection**, không chứng minh DB/app authorization; timeout không mặc nhiên do SG.
+No real endpoint exists at these example addresses/names unless you built the lab. TCP success proves only **network connectivity**, not DB/app authorization; timeouts are not automatically SG blocks.
 
-## 27. Ma trận nghiệm thu kỹ thuật
+## 27. Technical acceptance matrix
 
-| Case | Điều kiện/đường kiểm tra | Kỳ vọng |
+| Case | Condition / test path | Expectation |
 |---|---|---|
-| Internet → public LB | HTTPS/443 đúng listener | Allow, TLS/app policy đúng |
+| Internet → public LB | HTTPS/443 on exact listener | Allow; valid TLS/app policies |
 | Internet → APP private | Direct to APP IP/port | Deny |
-| EDGE → APP | TCP/8443 qua LB path thực | Allow |
-| APP → DB | TCP/5432 bằng identity workload hợp lệ | Allow network; DB auth đánh giá riêng |
-| DB → APP tracked response | Reverse 5-tuple hợp lệ | Allow theo state |
-| DB → APP new connection | Reverse direction nhưng new 5-tuple | Deny nếu không có rule |
-| APP → DNS | Resolver/port hợp lệ | Allow, không buộc mở toàn egress |
-| APP → unknown Internet | Không có business requirement | Deny ở lớp policy thích hợp |
-| Guest/BYOD → DB | Không có role | Deny |
-| Authorized bastion → admin | MFA/JIT và route hợp lệ | Allow có điều kiện |
-| Direct admin from Internet | Không qua bastion/ZTNA | Deny |
-| Monitoring → metrics | Collector được duyệt | Allow read-only |
-| Monitoring → admin mutation | Không có đặc quyền | Deny tại management/app PEP |
-| AWS multiple SG | Một SG hẹp và một SG rộng gắn cùng ENI | Phát hiện union-of-allows rộng |
-| AWS NACL stateless | Return ephemeral port không có rule | Phát hiện đúng lỗi, không mở nhầm SG |
-| Azure priority | Deny ưu tiên hơn allow | Deny theo effective rules |
-| Azure subnet + NIC | Một NSG deny | Không bypass nhờ NSG khác allow |
-| Azure default VNet | Chưa có explicit segmentation | Phát hiện đường allow nội bộ quá rộng |
-| GCP VPC priority | Allow/deny overlap | Kết quả khớp precedence thực |
-| GCP hierarchical policy | Org/folder policy áp dụng | Không bị VPC rule bypass trái ý định |
-| IPv4 ingress | Rule chỉ cho EDGE | Deny nguồn khác |
-| IPv6 ingress | APP có IPv6 reachable | Dual-stack protection tương đương |
-| ICMPv6/PMTUD | Đường IPv6 hợp lệ | Không phá chức năng mạng cần thiết |
-| LB health check | Probe được duyệt | Backend healthy, không mở quá rộng |
-| L7 proxy source | APP nhìn thấy IP LB | Ingress dùng đúng nguồn/SG được hỗ trợ |
-| NAT/private endpoint | APP gọi service nội bộ | Route/SG/endpoint policy đúng |
-| VPN/transit | Remote không có quyền → DB | Không bypass phân đoạn |
-| Multi-NIC | Instance có 2 ENI và nhiều route | Effective SG/route đúng mỗi interface |
-| Conntrack timeout | Idle UDP/TCP trong lab | Behavior đúng mô hình/provider |
-| Rule revoke | Xóa allow khi session đã mở | New deny, xử lý existing riêng |
-| HA/failover | Node/firewall khác takeover | Policy và reachability không mở rộng |
-| Auto-scaling | Instance mới gắn đúng SG | Không mở all-IP ngoài ý định |
-| Kubernetes pod | Pod-to-pod không được phép | Deny bằng policy thực thi tương ứng |
-| Logging coverage | Flow bị reject hoặc accept | Có telemetry hoặc ghi rõ khoảng trống |
-| IaC drift | Manual SG change ngoài pipeline | Phát hiện và xử lý |
-| Rollback | Rule mới chặn app hợp lệ | Khôi phục đúng scope, không tạo wide-open rule |
+| EDGE → APP | TCP/8443 via real LB path | Allow |
+| APP → DB | TCP/5432 using valid workload identity | Network allow; DB auth evaluated separately |
+| DB → APP tracked response | Valid reverse 5-tuple | Allow by state |
+| DB → APP new connection | Reverse direction with new 5-tuple | Deny if no rule exists |
+| APP → DNS | Valid resolver/port | Allow without opening all egress |
+| APP → unknown Internet | No business requirement | Deny at appropriate policy layer |
+| Guest/BYOD → DB | No role | Deny |
+| Authorized bastion → admin | MFA/JIT and valid route | Conditional allow |
+| Direct admin from Internet | Bypassing bastion/ZTNA | Deny |
+| Monitoring → metrics | Approved collector | Read-only allow |
+| Monitoring → admin mutation | Lacks privilege | Deny at management/app PEP |
+| AWS multiple SGs | Narrow SG and broad SG on same ENI | Broad union-of-allows detected |
+| AWS stateless NACL | Missing return ephemeral port rule | Exact flaw identified rather than mis-opening SG |
+| Azure priority | Deny higher priority than allow | Deny per effective rules |
+| Azure subnet + NIC | One NSG denies | Cannot bypass via allow in the other NSG |
+| Azure default VNet | Missing explicit segmentation | Overly broad internal allow detected |
+| GCP VPC priority | Overlapping allow/deny | Outcome matches real precedence |
+| GCP hierarchical policy | Org/folder policy applied | Cannot be bypassed by VPC rules against intent |
+| IPv4 ingress | Rule allows EDGE only | Deny other sources |
+| IPv6 ingress | APP reachable via IPv6 | Equivalent dual-stack protection |
+| ICMPv6/PMTUD | Valid IPv6 path | Does not break required network functions |
+| LB health check | Approved probe | Backends healthy without opening too broadly |
+| L7 proxy source | APP sees LB IP | Ingress uses supported LB source/SG |
+| NAT/private endpoint | APP calls internal services | Routes/SGs/endpoint policies accurate |
+| VPN/transit | Unauthorized remote → DB | Does not bypass segmentation |
+| Multi-NIC | Instance with 2 ENIs and multiple routes | Effective SG/routes accurate per interface |
+| Conntrack timeout | Idle UDP/TCP in lab | Behavior matches model/provider |
+| Rule revoke | Delete allow while session open | New denied; existing handled separately |
+| HA/failover | Alternate node/firewall takes over | Policy and reachability do not widen |
+| Auto-scaling | New instance attaches right SG | Does not open all-IP unintentionally |
+| Kubernetes pod | Unauthorized pod-to-pod | Denied by active enforcement policy |
+| Logging coverage | Rejected or accepted flow | Telemetry exists or gaps documented |
+| IaC drift | Manual SG edit outside pipeline | Detected and remediated |
+| Rollback | New rule breaks valid app | Restores exact scope without wide-open rules |
 
-**PASS cho deny case cần bằng chứng** tại PEP, flow/route hoặc kết quả authorization, trong khi positive path vẫn khỏe. Nếu đích bị tắt, timeout không chứng minh rule đang deny.
+**PASS for deny cases requires evidence** at the PEP, flow/route layer, or authorization result while positive paths stay healthy. If the target is down, a timeout does not prove a deny rule works.
 
-## 28. Những hiểu nhầm thường gặp
+## 28. Common misunderstandings
 
-| Hiểu nhầm | Thực tế | Cách đúng |
+| Misunderstanding | Reality | Correct approach |
 |---|---|---|
-| “Stateful nghĩa là mọi reply đều được qua” | Chỉ traffic khớp state/conditions phù hợp | Hiểu 5-tuple, timeouts và ngoại lệ |
-| “Có ingress allow là app sẽ chạy” | Còn egress nguồn, route, NACL/NSG và service | Kiểm tra end-to-end |
-| “Mở inbound ephemeral ports cho SG” | SG stateful thường cho response tự động | Phân biệt với ACL stateless |
-| “SG deny được rule khác trong AWS” | AWS EC2 SG allow-only, union trên ENI | Xem tất cả attached SG |
-| “Azure NSG giống AWS SG hoàn toàn” | Azure NSG có deny/priority/default rules | Đọc effective NSG |
-| “GCP deny chắc chắn ghi đè mọi allow” | Còn priority, target và policy hierarchy | Kiểm tra precedence |
-| “Private subnet tự an toàn” | VPN/peering/transit/NAT/endpoint vẫn có path | Segmentation theo asset |
-| “Không có public IPv4 là không bị truy cập” | IPv6, VPN, private path, proxy exposure | Kiểm tra tất cả đường |
-| “Outbound allow-all không sao” | Compromised host có thể egress tùy route | Egress least privilege |
-| “SG chặn được mọi metadata/DNS” | Có provider special cases | Kiểm soát thêm IAM/DNS/host policy |
-| “Tag/service account tự xác thực workload hoàn toàn” | Tags/SA bị quản trị và workload có thể compromised | IAM bảo vệ selectors + app identity |
-| “Flow logs ACCEPT = DB auth OK” | Network allow khác app authorization | Correlate DB/app logs |
-| “Xóa rule ngắt mọi session ngay” | Existing state behavior có thể khác | Kiểm tra conntrack/PEP/app termination |
-| “LB inbound giống APP inbound” | Proxy tạo connection khác hoặc đổi source | Kiểm tra LB path thật |
-| “Chỉ cần kiểm tra IPv4” | IPv6 SG/route có thể rộng | Dual-stack policy tests |
-| “Health probes dùng nguồn Internet bất kỳ” | Probe sources/service ID theo product | Giới hạn đúng nguồn |
-| “NetworkPolicy giống cloud SG” | Scope, CNI và enforcement khác | Kiểm tra cả cloud và cluster |
-| “Mở SG là chữa được mọi TLS timeout” | TLS, DNS, host firewall, app health độc lập | Troubleshoot theo lớp |
-| “Một file IaC phản ánh mọi effective rule” | SG attachments/drift/cloud policy khác | Observed-state audit |
-| “Default egress giống mọi cloud” | Defaults và tool lifecycle khác nhau | Inspect actual rules |
+| "Stateful means every reply passes" | Only traffic matching tracked state/conditions | Understand 5-tuples, timeouts, and exceptions |
+| "Ingress allow means the app will work" | Source egress, routes, NACLs/NSGs, and services still matter | Verify end-to-end |
+| "Must open inbound ephemeral ports on stateful SGs" | Stateful SGs typically handle replies automatically | Distinguish from stateless ACLs |
+| "One SG can deny another SG's rule in AWS" | AWS EC2 SGs are allow-only, unioned per ENI | Inspect all attached SGs |
+| "Azure NSG is identical to AWS SG" | Azure NSGs have deny, priorities, and default rules | Read effective NSGs |
+| "GCP deny always overrides any allow" | Priorities, targets, and policy hierarchy matter | Check precedence |
+| "Private subnets are automatically secure" | VPN/peering/transit/NAT/endpoints still offer paths | Segment by asset |
+| "No public IPv4 means unreachable" | IPv6, VPNs, private paths, proxy exposure | Check every path |
+| "Outbound allow-all is harmless" | Compromised hosts can egress along routes | Least-privilege egress |
+| "SGs block all metadata/DNS" | Provider special cases exist | Add IAM/DNS/host controls |
+| "Tags/service accounts fully authenticate workloads" | Selectors can be reassigned and workloads compromised | Protect selectors via IAM + app identity |
+| "Flow logs ACCEPT = DB auth OK" | Network allow differs from app authorization | Correlate DB/app logs |
+| "Deleting a rule drops all sessions instantly" | Existing state behavior varies | Check conntrack/PEP/app termination |
+| "LB inbound equals APP inbound" | Proxies create separate connections or alter sources | Inspect actual LB path |
+| "Need to test IPv4 only" | IPv6 SGs/routes may be broad | Dual-stack policy tests |
+| "Health probes come from arbitrary Internet IPs" | Probe sources/service IDs depend on product | Restrict to exact probe sources |
+| "NetworkPolicy equals cloud SG" | Scopes, CNIs, and enforcement differ | Check both cloud and cluster |
+| "Opening SGs fixes every TLS timeout" | TLS, DNS, host firewalls, and app health are separate | Troubleshoot layer by layer |
+| "One IaC file shows all effective rules" | Attachments/drift/cloud policies may differ | Observed-state audit |
+| "Default egress is identical across clouds" | Defaults and tooling lifecycles differ | Inspect actual rules |
 
-## 29. Câu hỏi ôn tập và đáp án
+## 29. Review questions and answers
 
-**Câu 1 — Response hay connection mới?** APP kết nối DB TCP/5432 bằng cổng nguồn 49152. DB trả về từ TCP/5432 tới APP/49152. Cần mở inbound TCP/49152 riêng trên APP SG stateful không?
+**Question 1 — Response or new connection?** APP connects to DB TCP/5432 from source port 49152. DB replies from TCP/5432 to APP/49152. Do you need a separate inbound TCP/49152 rule on APP's stateful SG?
 
-**Đáp án:** Thông thường không, nếu response được bộ lọc nhận dạng là thuộc kết nối đã được phép và không có lớp stateless khác chặn. Đây **không** có nghĩa mọi DB→APP TCP/49152 đều được tự mở.
+**Answer:** Usually not, provided the filter recognizes the response as part of the allowed connection and no stateless layer blocks it. This **does not** mean all DB→APP TCP/49152 traffic is open.
 
-**Câu 2 — Luồng mới từ DB.** DB mở kết nối TCP mới tới APP/7000; chỉ có rule APP→DB/5432. Có được phép?
+**Question 2 — New flow from DB.** DB initiates a new TCP connection to APP/7000; only `APP→DB/5432` exists. Is it allowed?
 
-**Đáp án:** Không theo nguyên tắc least privilege. Đây không phải reverse flow của session trước; phải có rule cho kết nối mới nếu thực sự cần.
+**Answer:** Not under least privilege. This is not the reverse flow of the prior session; a dedicated rule is required for new connections if truly needed.
 
-**Câu 3 — AWS nhiều SG.** ENI có SG-A allow edge/8443 và SG-B allow `0.0.0.0/0` tới 8443. Rule hiệu lực thế nào?
+**Question 3 — Multiple AWS SGs.** An ENI has SG-A allowing edge/8443 and SG-B allowing `0.0.0.0/0` to 8443. What is the effective policy?
 
-**Đáp án:** AWS EC2 SG dùng **union-of-allows**; SG-B làm ingress rộng. SG-A không deny override SG-B.
+**Answer:** AWS EC2 SGs use **union-of-allows**; SG-B widens ingress. SG-A cannot deny-override SG-B.
 
-**Câu 4 — Azure NSG.** Một rule deny có priority cao hơn allow đến cùng đích/port. Kết quả theo mô hình NSG?
+**Question 4 — Azure NSG.** A deny rule has higher priority than an allow for the same target/port. What is the NSG outcome?
 
-**Đáp án:** Rule có priority ưu tiên hơn phù hợp sẽ quyết định, với điều kiện đánh giá đúng rule scope/default và cả subnet/NIC layers.
+**Answer:** The higher-priority matching rule wins, assuming rule scopes/defaults and both subnet/NIC layers are evaluated properly.
 
-**Câu 5 — GCP.** Một VPC firewall allow rule được tạo, nhưng hierarchical policy cấp tổ chức vẫn từ chối. Có thể sửa bằng cách tăng priority VPC rule không?
+**Question 5 — GCP.** A VPC firewall allow rule exists, yet an org-level hierarchical policy denies it. Can you fix that by raising the VPC rule's priority?
 
-**Đáp án:** Không mặc định. Phải hiểu **policy hierarchy và delegation**; VPC rule không thể tùy ý vượt tầng policy cấp trên.
+**Answer:** Not by default. Understand **policy hierarchy and delegation**; a VPC rule cannot arbitrarily override higher-tier policies.
 
-**Câu 6 — Egress allow-all.** DB ở private subnet, không có public IP, nhưng outbound allow-all. Có nghĩa không thể gửi dữ liệu ra ngoài?
+**Question 6 — Allow-all egress.** A DB sits in a private subnet with no public IP, yet has allow-all outbound. Does that mean it cannot send data out?
 
-**Đáp án:** Không. NAT/transit/VPN/private endpoints có thể tạo đường tới đích. Cần route analysis, egress policy, IAM, DNS và audit.
+**Answer:** No. NAT/transit/VPN/private endpoints can provide paths to destinations. Run route analysis, egress policies, IAM, DNS, and audits.
 
-**Câu 7 — SG so với NACL.** Vì sao NACL stateless cần cân nhắc ephemeral ports trong khi SG stateful thường không cần inbound rule riêng cho response?
+**Question 7 — SG vs. NACL.** Why must stateless NACLs account for ephemeral ports while stateful SGs usually do not need separate inbound response rules?
 
-**Đáp án:** NACL xét packet theo từng hướng mà không tự nhớ session; SG có state tracking. Hai lớp có thể cùng xử lý luồng nên NACL vẫn gây chặn reply.
+**Answer:** NACLs evaluate packets per direction without session memory; SGs track state. Both layers may evaluate the same flow, so a NACL can still block replies.
 
-**Câu 8 — TLS.** TCP từ APP tới DB được SG cho phép nhưng ứng dụng báo certificate mismatch. Có nên mở toàn TCP để sửa?
+**Question 8 — TLS.** APP→DB TCP is allowed by SG, yet the app reports a certificate mismatch. Should you open all TCP to fix it?
 
-**Đáp án:** Không. Lỗi liên quan xác minh TLS/hostname/CA; sửa PKI hoặc service identity chứ không mở SG rộng.
+**Answer:** No. The error involves TLS/hostname/CA verification; fix PKI or service identity instead of widening the SG.
 
-**Câu 9 — IPv6.** Ingress IPv4 của APP chỉ từ EDGE nhưng IPv6 `::/0` allow/8443. Kết luận?
+**Question 9 — IPv6.** APP IPv4 ingress allows only EDGE, yet IPv6 `::/0` allows 8443. Conclusion?
 
-**Đáp án:** Có nguy cơ exposure nếu APP IPv6 reachable. Cần bảo vệ dual-stack, kiểm tra listener, route và IPv6 policy.
+**Answer:** Exposure risk exists if APP IPv6 is reachable. Enforce dual-stack parity and inspect listeners, routes, and IPv6 policies.
 
-**Câu 10 — Load balancer.** APP nhận kết nối TCP từ IP LB, không phải IP client. Dùng IP nào để viết SG source?
+**Question 10 — Load balancer.** APP receives TCP connections from the LB's IP, not the client's IP. Which IP should SG source rules allow?
 
-**Đáp án:** Theo data path thực và khả năng của provider: có thể tham chiếu SG LB hoặc nguồn/health checker phù hợp. Không đoán từ header `X-Forwarded-For`.
+**Answer:** Follow the real data path and provider capabilities: reference the LB SG or appropriate probe/source ranges. Never rely on `X-Forwarded-For` headers for L3/L4 SGs.
 
-**Câu 11 — Rule revoke.** Xóa inbound allow nhưng client có TCP session established tiếp tục gửi dữ liệu. Có chắc cloud không áp rule mới?
+**Question 11 — Rule revocation.** You delete an inbound allow, yet a client with an established TCP session keeps sending data. Could the cloud still allow it?
 
-**Đáp án:** Chưa chắc. Stateful tracking có thể giữ existing flows theo điều kiện sản phẩm. Kiểm tra new connections, conntrack behavior và session revocation nếu là containment.
+**Answer:** Possibly. Stateful tracking can preserve existing flows depending on product mechanics. Verify new connections, conntrack behavior, and session termination during containment.
 
-**Câu 12 — Tags.** Một workload được gắn tag `trusted-app` nên rule GCP cho phép. Tag chứng minh app không bị compromise?
+**Question 12 — Tags.** A workload carries tag `trusted-app`, so a GCP rule permits it. Does the tag prove the app isn't compromised?
 
-**Đáp án:** Không. Tag là selector quản trị; cần bảo vệ quyền gán tag, kiểm soát workload identity và authorization trong ứng dụng.
+**Answer:** No. Tags are administrative selectors; protect tag-assignment permissions, enforce workload identity, and enforce application authorization.
 
-**Câu 13 — Monitoring.** Flow logs ghi ACCEPT cho TCP/443 tới database proxy, nhưng DB trả HTTP/403 hoặc TLS error. Network policy có “fail” không?
+**Question 13 — Monitoring.** Flow logs record ACCEPT on TCP/443 to a database proxy, yet the DB returns HTTP/403 or a TLS error. Did the network policy fail?
 
-**Đáp án:** Không thể kết luận. Network may be reachable; app authorization/TLS có thể deny. Cần phân biệt tầng và dựa vào app logs.
+**Answer:** Inconclusive as a failure. Network reachability may succeed while app authorization/TLS denies. Distinguish layers and check app logs.
 
-**Câu 14 — Multi-NIC.** Một EC2 instance có hai ENI. Xem SG của ENI thứ nhất có đủ để biết mọi đường inbound?
+**Question 14 — Multi-NIC.** An EC2 instance has two ENIs. Is checking the first ENI's SG enough to know all inbound paths?
 
-**Đáp án:** Không. SG attached và route trên **từng ENI** phải được kiểm tra, cùng các đường secondary/private/IPv6.
+**Answer:** No. Attached SGs and routes on **each ENI** must be inspected, along with secondary/private/IPv6 paths.
 
-**Câu 15 — DNS.** APP không resolve được DB sau khi siết egress. Chỉ mở TCP/5432 có đủ?
+**Question 15 — DNS.** APP cannot resolve the DB after tightening egress. Is opening TCP/5432 alone enough?
 
-**Đáp án:** Không nếu app cần DNS. Kiểm tra resolver, DNS path và provider special cases; mở đúng dịch vụ cần, không mở toàn Internet.
+**Answer:** Not if the app relies on DNS. Check the resolver, DNS path, and provider special cases; open only needed services rather than the entire Internet.
 
-**Câu 16 — Incident.** Phát hiện public SG allow SSH từ Internet. Việc đầu tiên có phải tắt mọi instance trong VPC?
+**Question 16 — Incident.** You discover a public SG allowing SSH from the Internet. Should the first step be shutting down all instances in the VPC?
 
-**Đáp án:** Không mặc định. Xác định tài nguyên gắn SG, route, public reachability và dấu hiệu truy cập, rồi containment scoped theo runbook; tắt hàng loạt có thể gây outage không cần.
+**Answer:** Not by default. Identify attached resources, routes, public reachability, and access signs, then perform scoped containment per runbook; mass shutdowns cause unnecessary outages.
 
-**Câu 17 — NodePort.** Khóa LB SG đã bảo vệ chắc chắn mọi pod backend không thể bị reach từ nguồn khác?
+**Question 17 — NodePort.** Does locking down the LB SG guarantee backend pods cannot be reached from elsewhere?
 
-**Đáp án:** Không. Còn node SG, NodePort, pod routing, CNI, NetworkPolicy, private/VPN paths và workload-to-workload traffic.
+**Answer:** No. Node SGs, NodePorts, pod routing, CNI, NetworkPolicy, private/VPN paths, and workload-to-workload traffic still matter.
 
-**Câu 18 — Egress proxy.** Vì sao SG allow TCP/443 tới Internet chưa đủ để chặn một domain độc hại trong HTTPS?
+**Question 18 — Egress proxy.** Why is an SG allowing TCP/443 to the Internet insufficient to block a malicious domain inside HTTPS?
 
-**Đáp án:** Rule ở L3/L4 không xác minh URL/domain hoặc nội dung HTTP theo mặc định. Cần DNS/egress proxy/firewall L7/app controls phù hợp.
+**Answer:** L3/L4 rules do not validate URLs/domains or HTTP payloads by default. Appropriate DNS/egress proxy/L7 firewall/app controls are required.
 
-**Câu 19 — Session timeout.** UDP reply đến sau idle timeout có được coi là traffic đã được tracking không?
+**Question 19 — Session timeout.** Is a UDP reply arriving after the idle timeout treated as tracked traffic?
 
-**Đáp án:** Không nếu state đã hết hạn và không có cơ chế khác cho phép; kết quả phụ thuộc engine/timeout. Lab minh họa sẽ deny reply muộn.
+**Answer:** Not once state expires without another permitting mechanism; exact behavior depends on the engine/timeout. The lab model denies late replies.
 
-**Câu 20 — Policy rollout.** Một rule allow app→DB rất hẹp nhưng deployment làm monitoring mất kết nối. Có nên đánh dấu hoàn tất vì database chạy?
+**Question 20 — Policy rollout.** A very narrow app→DB allow rule succeeds, yet deployment breaks monitoring connectivity. Should you mark it done because the database works?
 
-**Đáp án:** Chưa. Nghiệm thu bao gồm dependencies như metrics, logs, DNS và health. Bổ sung đường cần thiết có scope rồi kiểm thử allow/deny.
+**Answer:** Not yet. Acceptance covers dependencies like metrics, logs, DNS, and health checks. Add scoped paths for needed services and retest allow/deny.
 
-## 30. Checklist thiết kế và nghiệm thu
+## 30. Design and acceptance checklist
 
-- [ ] Có sơ đồ **source→destination**, data path, route, LB/NAT, SG/NSG/firewall, host và app PEP.
-- [ ] Inventory tài nguyên/ENI/NIC/VM/pod, owner, SG attachments, CIDR, IPv4/IPv6 và môi trường.
-- [ ] Hiểu **ingress/egress theo từng tài nguyên**, không gộp hướng cho toàn kiến trúc.
-- [ ] Phân biệt stateful return traffic với **new connections** theo chiều ngược.
-- [ ] Xác định conntrack idle timeout, capacity, exceptions và existing-session behavior theo provider.
-- [ ] AWS: xem **union** của tất cả EC2 SG, allow-only, NACL stateless và egress mặc định.
-- [ ] Azure: xem **NSG priority, allow/deny, default VNet rules, subnet + NIC effective rules**.
-- [ ] GCP: xem **VPC firewall priorities, targets, implied rules và hierarchical policies**.
-- [ ] Ingress production không có allow-all trừ business justification rõ và compensating controls.
-- [ ] Egress hạn chế theo đích dịch vụ/role, không mặc định allow Internet rộng.
-- [ ] App→DB rule chỉ đúng nguồn, đích, port và có cả egress nguồn + ingress đích khi cần.
-- [ ] DB/admin không public, có đường management riêng qua bastion/PAM/ZTNA.
-- [ ] DNS, NTP, cloud APIs, secrets, certificate checks, telemetry được allow đúng phạm vi.
-- [ ] SG references/ASG/tags/service accounts có IAM bảo vệ quyền thay đổi selector.
-- [ ] Không dùng SG như thay thế authentication, authorization, WAF, EDR hoặc app security.
-- [ ] Không nhầm stateless NACL với SG stateful; return ephemeral traffic được kiểm tra phù hợp.
-- [ ] IPv4 và IPv6 cùng có negative/positive tests và logging.
-- [ ] Load balancer source identity, health check, proxy/SNAT và backend route được xác minh.
-- [ ] NAT, peering, transit, VPN, private endpoints không tạo bypass ngoài ý định.
-- [ ] Kubernetes NodePort/Service/CNI/NetworkPolicy được kiểm thử bên cạnh cloud SG.
-- [ ] IaC review/guardrails phát hiện wildcard ingress, outbound allow-all và drift.
-- [ ] Mỗi exception có owner, port/protocol, purpose, change ticket, review date và expiry.
-- [ ] Telemetry/flow logs có độ phủ và retention phù hợp, nguồn dữ liệu được phân quyền.
-- [ ] Positive tests xác nhận luồng hợp lệ và application health vẫn hoạt động.
-- [ ] Negative tests xác nhận những nguồn/port bị cấm bị PEP chặn, không suy từ timeout đơn lẻ.
-- [ ] Kịch bản **rule revoke** kiểm tra cả new và existing connections.
-- [ ] Multi-NIC, HA/DR, autoscaling và multi-region không làm thay đổi security boundary.
-- [ ] Có runbook cloud network incident và phương án rollback scoped.
-- [ ] Dữ liệu log không để lộ credential/tokens, có đồng bộ UTC và correlation IDs.
-- [ ] Bước content QA chuyên môn được thực hiện ở giai đoạn riêng của quy trình xuất bản.
+- [ ] Maintain diagrams of **source→destination**, data paths, routes, LB/NAT, SG/NSG/firewall, host, and app PEPs.
+- [ ] Inventory resources/ENIs/NICs/VMs/pods, owners, SG attachments, CIDRs, IPv4/IPv6, and environments.
+- [ ] Evaluate **ingress/egress per resource**, never merging directions across the whole architecture.
+- [ ] Distinguish stateful return traffic from **new connections** in the reverse direction.
+- [ ] Identify conntrack idle timeouts, capacity, exceptions, and existing-session behavior per provider.
+- [ ] AWS: inspect the **union** of all EC2 SGs, allow-only rules, stateless NACLs, and default egress.
+- [ ] Azure: inspect **NSG priorities, allow/deny, default VNet rules, and subnet + NIC effective rules**.
+- [ ] GCP: inspect **VPC firewall priorities, targets, implied rules, and hierarchical policies**.
+- [ ] Production ingress avoids allow-all without clear business justification and compensating controls.
+- [ ] Egress is restricted by service target/role rather than defaulting to broad Internet allow.
+- [ ] App→DB rules match exact source, target, and port, covering both source egress and target ingress as needed.
+- [ ] DB/admin tiers are non-public, with dedicated management via bastion/PAM/ZTNA.
+- [ ] DNS, NTP, cloud APIs, secrets, certificate checks, and telemetry are appropriately scoped.
+- [ ] SG references/ASGs/tags/service accounts have IAM protecting selector modifications.
+- [ ] Never use SGs to replace authentication, authorization, WAF, EDR, or app security.
+- [ ] Never confuse stateless NACLs with stateful SGs; verify ephemeral return traffic properly.
+- [ ] Both IPv4 and IPv6 have negative/positive tests and logging.
+- [ ] Load balancer source identity, health checks, proxy/SNAT, and backend routes are verified.
+- [ ] NAT, peering, transit, VPNs, and private endpoints create no unintended bypasses.
+- [ ] Kubernetes NodePorts/Services/CNI/NetworkPolicy are tested alongside cloud SGs.
+- [ ] IaC reviews/guardrails catch wildcard ingress, allow-all outbound, and drift.
+- [ ] Every exception carries an owner, port/protocol, purpose, change ticket, review date, and expiry.
+- [ ] Telemetry/flow logs have proper coverage, retention, and restricted access.
+- [ ] Positive tests confirm valid flows and application health remain intact.
+- [ ] Negative tests confirm forbidden sources/ports are blocked by PEPs rather than inferred from isolated timeouts.
+- [ ] **Rule revocation** scenarios test both new and existing connections.
+- [ ] Multi-NIC, HA/DR, autoscaling, and multi-region preserve security boundaries.
+- [ ] Cloud network incident runbooks and scoped rollback plans exist.
+- [ ] Log data omits credentials/tokens, uses UTC sync, and includes correlation IDs.
+- [ ] Dedicated specialist content QA is performed at the publishing stage.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- [AWS — Security groups for your VPC](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html): mô hình EC2 SG, inbound/outbound và phạm vi áp dụng.
-- [AWS — Security group connection tracking](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-connection-tracking.html): stateful tracking, tracked/untracked flows, allowances và timeouts.
-- [AWS — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): phân biệt stateless subnet ACL và SG.
-- [Microsoft Learn — Network security groups](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview): Azure NSG, priority, stateful flow, default rules và subnet/NIC association.
-- [Microsoft Learn — Azure Network Watcher](https://learn.microsoft.com/en-us/azure/network-watcher/network-watcher-overview): chẩn đoán đường kết nối và network telemetry.
-- [Google Cloud — VPC firewall rules](https://cloud.google.com/firewall/docs/firewalls): rule targets, priorities, allow/deny, implied rules và trạng thái.
-- [Google Cloud — Firewall policies](https://cloud.google.com/firewall/docs/firewall-policies): policy hierarchy và phạm vi quản trị.
-- [Google Cloud — Connectivity Tests](https://cloud.google.com/network-intelligence-center/docs/connectivity-tests/concepts/overview): mô phỏng/kiểm tra khả năng kết nối theo đường mạng.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): nguyên tắc firewall policies và phân vùng.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): không mặc định tin mạng nội bộ, resource-specific authorization.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): kiểm soát truy cập, network boundary, logging và quản trị cấu hình.
-- [RFC 9293 — Transmission Control Protocol](https://www.rfc-editor.org/rfc/rfc9293): hành vi TCP và các khái niệm phiên/flags.
-- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP không có handshake như TCP.
-- [RFC 8200 — Internet Protocol, Version 6 (IPv6)](https://www.rfc-editor.org/rfc/rfc8200): IPv6 packet format và lưu lượng.
-- [RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls](https://www.rfc-editor.org/rfc/rfc4890): chọn lọc ICMPv6 phù hợp.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): phạm vi và phụ thuộc CNI của network filtering ở pod.
-- **Tài liệu sản phẩm CNI, cloud load balancer, managed database, IaC provider và network firewall đang sử dụng:** kiểm chứng phiên bản và tính năng thực tế trước khi triển khai.
+- [AWS — Security groups for your VPC](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html): EC2 SG model, inbound/outbound, and enforcement scope.
+- [AWS — Security group connection tracking](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-connection-tracking.html): stateful tracking, tracked/untracked flows, allowances, and timeouts.
+- [AWS — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): distinguishing stateless subnet ACLs from SGs.
+- [Microsoft Learn — Network security groups](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview): Azure NSGs, priorities, stateful flows, default rules, and subnet/NIC associations.
+- [Microsoft Learn — Azure Network Watcher](https://learn.microsoft.com/en-us/azure/network-watcher/network-watcher-overview): path diagnostics and network telemetry.
+- [Google Cloud — VPC firewall rules](https://cloud.google.com/firewall/docs/firewalls): rule targets, priorities, allow/deny, implied rules, and state.
+- [Google Cloud — Firewall policies](https://cloud.google.com/firewall/docs/firewall-policies): policy hierarchy and administrative scope.
+- [Google Cloud — Connectivity Tests](https://cloud.google.com/network-intelligence-center/docs/connectivity-tests/concepts/overview): simulating/verifying reachability along network paths.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policy principles and zoning.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): no implicit trust in internal networks, resource-specific authorization.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): access control, boundary protection, logging, and configuration management.
+- [RFC 9293 — Transmission Control Protocol](https://www.rfc-editor.org/rfc/rfc9293): TCP behavior and session/flag concepts.
+- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP lacks a TCP-style handshake.
+- [RFC 8200 — Internet Protocol, Version 6 (IPv6)](https://www.rfc-editor.org/rfc/rfc8200): IPv6 packet format and traffic handling.
+- [RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls](https://www.rfc-editor.org/rfc/rfc4890): selective ICMPv6 filtering.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): scope and CNI dependencies of pod-level network filtering.
+- **Documentation for active CNI, cloud load balancers, managed databases, IaC providers, and network firewalls:** verify exact versions and features prior to deployment.
 
-**Ghi nhớ:** **Stateful security group kiểm soát luồng khởi tạo và có thể cho phép phản hồi thuộc kết nối đã được chấp nhận mà không cần mở rule ngược dành cho kết nối mới.** Nhưng tính năng đó **không phải một lớp xác thực danh tính**, không tự tạo route, không thay stateless ACL, không bảo vệ toàn bộ egress và không có ngữ nghĩa đồng nhất ở mọi cloud. Muốn bảo mật mạng cloud hiệu quả phải phối hợp **ingress/egress least privilege, đúng phạm vi SG/NSG/firewall, quan sát conntrack, kiểm thử IPv4/IPv6, routing/LB/NAT, IAM và application authorization**.
+**Key takeaway:** **Stateful security groups govern initiating flows and can permit replies belonging to accepted connections without requiring reverse rules for new connections.** Yet that feature **is not an identity authentication layer**, does not create routes, does not replace stateless ACLs, does not automatically lock down all egress, and does not share identical semantics across clouds. Effective cloud network security requires combining **ingress/egress least privilege, exact SG/NSG/firewall scoping, conntrack awareness, IPv4/IPv6 testing, routing/LB/NAT verification, IAM, and application authorization**.

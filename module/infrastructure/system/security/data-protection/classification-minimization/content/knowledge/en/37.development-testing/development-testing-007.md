@@ -1,85 +1,85 @@
 # Debug dump control
 
-## 1. Tình huống mở đầu: sửa lỗi nhanh, nhưng bản dump chứa cả dữ liệu người học
+## 1. Opening scenario: fixing a bug quickly, yet the dump contains all learner data
 
-Một nền tảng học tập chạy Spring Boot gặp lỗi `OutOfMemoryError` ở dịch vụ xử lý bài kiểm tra. Để điều tra, đội vận hành bật heap dump khi JVM hết bộ nhớ; đồng thời kích hoạt SQL debug và lưu request/response body của endpoint nộp bài. Tệp `heapdump.hprof` và logs được đẩy vào một bucket chung để kỹ sư tải về phân tích.
+A learning platform running Spring Boot encounters an `OutOfMemoryError` in the assessment processing service. To investigate, the operations team enables heap dumps on JVM out-of-memory and simultaneously activates SQL debugging and request/response body capture on the submission endpoint. The `heapdump.hprof` file and logs are pushed to a shared bucket for engineers to download and analyze.
 
-Lỗi hiệu năng có thể được khắc phục, nhưng quy trình điều tra đã tạo thêm rủi ro:
+The performance defect may get fixed, yet the investigation process has introduced new risks:
 
-- Heap dump có thể chứa các Java objects đang nằm trong heap: hồ sơ học viên, điểm, nội dung bài làm, token, cache và chuỗi kết nối.
-- SQL bind-parameter logs có thể ghi `learner_ref`, email, điều kiện tìm kiếm hoặc input thô; bật `show_sql` không nhất thiết làm lộ bind values, nhưng các logger chi tiết có thể làm vậy.
-- Captured HTTP body có thể gồm giấy tờ xác minh, câu trả lời bài thi, ghi chú hỗ trợ và thông tin liên hệ.
-- Một bản `pg_dump` được tạo để “reproduce locally” có thể sao chép gần như toàn bộ dữ liệu sản xuất, kể cả các trường không liên quan lỗi.
-- Bucket debug không có retention tự động; artifacts còn trong local downloads, CI logs, tickets, backups và file-sharing links.
-- Một engineer được phép sửa code nhưng không mặc nhiên có quyền đọc toàn bộ dữ liệu cá nhân hiện trong dumps.
+- A heap dump can contain Java objects resident in the heap: learner profiles, grades, submission contents, tokens, caches, and connection strings.
+- SQL bind-parameter logs can record `learner_ref`, emails, search criteria, or raw inputs; enabling `show_sql` does not necessarily expose bind values, whereas verbose loggers may do so.
+- Captured HTTP bodies can include verification IDs, exam answers, support notes, and contact details.
+- A `pg_dump` created to “reproduce locally” can copy nearly all production data, including fields unrelated to the bug.
+- The debug bucket lacks automatic retention; artifacts remain in local downloads, CI logs, tickets, backups, and file-sharing links.
+- An engineer authorized to fix code is not automatically authorized to read all personal data present in dumps.
 
-**Debug dump control** là hệ thống chính sách và kiểm soát kỹ thuật nhằm quản lý việc tạo, nội dung, nơi lưu, quyền truy cập, chia sẻ, thời hạn và hủy bỏ **diagnostic artifacts** chứa dữ liệu thực hoặc có khả năng nhạy cảm. Mục tiêu là hỗ trợ điều tra lỗi với lượng thông tin tối thiểu cần thiết, không biến mỗi lần debug thành một bản sao dữ liệu ít được quản trị.
+**Debug dump control** is the system of policies and technical controls governing the creation, contents, storage location, access permissions, sharing, retention window, and disposal of **diagnostic artifacts** containing real or potentially sensitive data. The objective is to support root-cause investigation with the minimum necessary information, rather than turning every debugging session into an ungoverned data copy.
 
-Bài thuộc chương **Development và testing** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Module hướng tới phân loại và tối thiểu hóa dữ liệu trong kiểm kê, gắn nhãn, mục đích xử lý, chia sẻ, masking, hạn chế thu thập, retention, xóa và bảo vệ logs, bản sao, dữ liệu thử ở toàn vòng đời. Theo đó, debug dumps phải có **purpose, classification, access control, lifecycle, lineage, verifiable deletion và evidence** giống các data stores khác; nhãn “tạm để debug” không làm chúng tự an toàn.
+This lesson belongs to the **Development and testing** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The module addresses data classification and minimization across inventory, labeling, processing purpose, sharing, masking, collection limitation, retention, deletion, and protection of logs, copies, and test data throughout the lifecycle. Accordingly, debug dumps must have **purpose, classification, access control, lifecycle, lineage, verifiable deletion, and evidence** just like other data stores; a “temporary for debugging” label does not make them safe.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt structured logs, exception stack traces, heap/core dumps, thread dumps, JFR profiles, SQL/database dumps, HTTP/PCAP captures, broker messages và test artifacts.
-2. Phân loại độ nhạy dựa trên **nội dung có thể xuất hiện**, không dựa vào phần mở rộng `.log`, `.hprof` hay tên folder `debug`.
-3. Thiết kế decision tree: **không capture → safe diagnostic metrics → bounded metadata → synthetic reproduction → scoped artifact → restricted dump khẩn cấp**.
-4. Thiết lập preconditions về authority, purpose, scope, ticket, thời gian, retention, quyền và môi trường trước capture.
-5. Hiểu cách giảm lộ dữ liệu trong Spring Boot/JVM, HTTP clients, PostgreSQL, messaging, APM, CI và test frameworks.
-6. Bảo vệ dumps bằng access least privilege, encryption, separate storage, JIT access, audit, expiry và safe sharing.
-7. Đánh giá rủi ro của redaction, tokenization, sampling, profiling và những giới hạn của binary heap dump sanitization.
-8. Phối hợp incident response, backups/restore, external vendors và legal hold khi có bản dump nhạy cảm.
-9. Xây test matrix, metrics, playbook và checklist để đánh giá **control thực sự hoạt động**.
+1. Distinguish structured logs, exception stack traces, heap/core dumps, thread dumps, JFR profiles, SQL/database dumps, HTTP/PCAP captures, broker messages, and test artifacts.
+2. Classify sensitivity based on **what content may appear**, not on `.log` or `.hprof` file extensions or a `debug` folder name.
+3. Design a decision tree: **no capture → safe diagnostic metrics → bounded metadata → synthetic reproduction → scoped artifact → emergency restricted dump**.
+4. Establish preconditions on authority, purpose, scope, ticket, time window, retention, permissions, and environment prior to capture.
+5. Understand how to minimize data exposure across Spring Boot/JVM, HTTP clients, PostgreSQL, messaging, APM, CI, and test frameworks.
+6. Protect dumps via least-privilege access, encryption, isolated storage, JIT access, auditing, expiration, and safe sharing.
+7. Evaluate risks of redaction, tokenization, sampling, profiling, and the limitations of binary heap dump sanitization.
+8. Coordinate incident response, backups/restores, external vendors, and legal holds when sensitive dumps exist.
+9. Build test matrices, metrics, playbooks, and checklists to evaluate whether **controls actually work**.
 
-## 2. Debug dump là gì? Phạm vi rộng hơn một file log
+## 2. What is a debug dump? Scope broader than a single log file
 
-### 2.1. Định nghĩa theo mục đích sử dụng
+### 2.1. Purpose-based definition
 
-Diagnostic artifact là thông tin được ghi lại nhằm hiểu lỗi, hành vi runtime, hiệu năng, trạng thái hệ thống hoặc tái hiện một tình huống. Nó có thể là metadata tổng hợp, trích đoạn hoặc bản sao rất lớn của bộ nhớ, cơ sở dữ liệu hay lưu lượng mạng.
+A diagnostic artifact is recorded information intended to understand failures, runtime behavior, performance, system state, or reproduce a scenario. It can be aggregated metadata, excerpts, or a massive copy of memory, a database, or network traffic.
 
-Không phải mọi diagnostic artifact đều là “dump” toàn phần; bài dùng **debug dump control** theo nghĩa rộng để quản lý cả hành động capture và mọi bản sao/surface phát sinh.
+Not every diagnostic artifact is a full “dump”; this lesson uses **debug dump control** broadly to govern both the capture action and all resulting copies/surfaces.
 
-### 2.2. Các loại artifact thường gặp
+### 2.2. Common artifact types
 
-| Loại | Ví dụ | Dữ liệu có thể xuất hiện |
+| Type | Example | Data that may appear |
 | --- | --- | --- |
-| Structured application log | RequestRef, status, errorCode | IDs, actor context nếu log quá nhiều |
-| Exception/stack trace | Java exception, service stack | URL, field value trong message, source paths |
-| Heap dump | JVM `.hprof` | Objects, strings, token, session, PII, buffers |
-| Thread dump | Thread stacks/states | Method names, thread names, sometimes context/labels; thông thường không tự liệt kê mọi locals |
-| JFR/profiler | Java Flight Recorder, CPU/allocation traces | Runtime events, class/method names, thread info, tùy event/settings có thêm dữ liệu nhạy |
-| Core dump | OS process memory | Memory của process, secrets, PII |
+| Structured application log | `RequestRef`, status, `errorCode` | IDs, actor context if over-logged |
+| Exception/stack trace | Java exception, service stack | URLs, field values in messages, source paths |
+| Heap dump | JVM `.hprof` | Objects, strings, tokens, sessions, PII, buffers |
+| Thread dump | Thread stacks/states | Method names, thread names, sometimes context/labels; typically does not dump all locals |
+| JFR/profiler | Java Flight Recorder, CPU/allocation traces | Runtime events, class/method names, thread info; depending on events/settings may add sensitive data |
+| Core dump | OS process memory | Process memory, secrets, PII |
 | Database dump | PostgreSQL `pg_dump`/snapshot | Table rows, schema, secrets, historical records |
-| Query/plan trace | SQL text, EXPLAIN | Literals, bind values nếu captured, schema, timings |
+| Query/plan trace | SQL text, EXPLAIN | Literals, bind values if captured, schema, timings |
 | HTTP capture | HAR, proxy request/response | Headers, cookies, tokens, body, URLs |
-| Network capture | PCAP/traffic mirror | Metadata; nội dung cleartext nếu có, decrypted captures khi capture tại điểm có quyền |
-| Message dump | Kafka/AMQP event replay | Full payload, headers, keys, DLQ copies |
+| Network capture | PCAP/traffic mirror | Metadata; cleartext content if present, decrypted captures when captured at a privileged point |
+| Message dump | Kafka/AMQP event replay | Full payloads, headers, keys, DLQ copies |
 | File attachment | PDF, XLSX, screenshot, video | PII, hidden metadata/text, document refs |
-| Test/CI artifact | JUnit XML, failed assertion snapshot | Expected/actual payload, environment, secrets |
-| Kubernetes diagnostics | Pod logs, events, manifest | Env values, pod labels, command args, container traces |
+| Test/CI artifact | JUnit XML, failed assertion snapshot | Expected/actual payloads, environment, secrets |
+| Kubernetes diagnostics | Pod logs, events, manifests | Env values, pod labels, command args, container traces |
 | APM/observability capture | Traces, session replay, profiling | Parameters, user actions, custom attributes |
 
-Mức độ nhạy của mỗi loại phụ thuộc cấu hình, nguồn, thời điểm và quyền truy cập thực tế. Ví dụ **thread dump** thường ghi call stacks và trạng thái threads chứ không tự xuất toàn bộ heap; **heap/core dump** có phạm vi raw memory rộng hơn đáng kể.
+The sensitivity of each type depends on configuration, source, timing, and effective access rights. For example, a **thread dump** usually captures call stacks and thread states rather than dumping the entire heap; a **heap/core dump** has a substantially broader raw memory scope.
 
-### 2.3. Debug dump không phải sản phẩm dữ liệu được phép chia sẻ
+### 2.3. A debug dump is not a freely shareable data product
 
-Việc một kỹ sư được phép vận hành ứng dụng không đồng nghĩa họ được quyền download dữ liệu người học trong heap/DB dumps. Mỗi bản dump là **data asset phát sinh** cần purpose và access riêng, kể cả khi chứa dữ liệu đã mã hóa trong DB nhưng giải mã thành plaintext ở runtime.
+An engineer authorized to operate an application is not automatically authorized to download learner data inside heap/DB dumps. Every dump is a **derived data asset** requiring its own purpose and access control—even when it holds data encrypted in the DB that was decrypted into plaintext at runtime.
 
-### 2.4. Giới hạn thu thập và giới hạn suy luận
+### 2.4. Collection limits and inference limits
 
-Một artifact không chứa tên học viên vẫn có thể chứa stable IDs, event timestamps, behavioral sequences hoặc model outputs. Khi kết hợp với database/telemetry khác, chúng có thể linkable. Ngược lại, một error count aggregate có ít thông tin hơn nhưng cần xem small-group inference nếu công bố rộng.
+An artifact without learner names can still contain stable IDs, event timestamps, behavioral sequences, or model outputs. Combined with another database or telemetry source, they can become linkable. Conversely, an aggregated error count carries less information yet still requires checking small-group inference if published broadly.
 
-### 2.5. Debugging ở development, staging và production
+### 2.5. Debugging across development, staging, and production
 
-Development nên dùng dữ liệu synthetic; staging có clone production vẫn có độ nhạy như nguồn nếu chưa biến đổi có đánh giá. Production diagnostics cần boundary nghiêm ngặt hơn, đặc biệt heap/core, SQL full-parameter logs, request bodies và vendor shares.
+Development should use synthetic data; staging containing a production clone retains source sensitivity unless evaluated transformation occurred. Production diagnostics require stricter boundaries—especially heap/core dumps, full SQL parameter logs, request bodies, and vendor shares.
 
-### 2.6. Không đồng nhất “temporary” với “short-lived”
+### 2.6. Do not equate “temporary” with “short-lived”
 
-Một file nằm trong `/tmp` có thể bị backup, được upload lên ticket hoặc giữ lại sau container restart tùy cấu hình. Một object có prefix `tmp/` trong bucket không tự có TTL. **Retention phải được thực thi và kiểm chứng**, không suy từ đường dẫn.
+A file in `/tmp` may be backed up, uploaded to a ticket, or retained across container restarts depending on configuration. An object prefixed `tmp/` in a bucket does not automatically have a TTL. **Retention must be enforced and verified**, never inferred from a path.
 
-## 3. Threat model của quá trình debug
+## 3. Threat model of the debugging process
 
-### 3.1. Các actor và ranh giới
+### 3.1. Actors and boundaries
 
 ```mermaid
 flowchart LR
@@ -97,194 +97,194 @@ flowchart LR
     STORE --> BACK
 ```
 
-Đường nét đứt biểu thị đường sao chép cần hạn chế/kiểm soát, không phải workflow được phê duyệt mặc định.
+Dashed arrows represent copy paths that require restriction/control, not default approved workflows.
 
-### 3.2. Rủi ro chính
+### 3.2. Primary risks
 
-| Rủi ro | Ví dụ |
+| Risk | Example |
 | --- | --- |
-| Overcollection | Heap dump cả ứng dụng để xem một counter |
-| Unauthorized access | Bucket debug cho mọi developer |
-| Secondary use | Dump được dùng để làm test fixture hoặc train AI |
-| Vendor transfer | Tải dump lên support portal ngoài scope |
-| Long retention | File còn nhiều tháng không có owner |
-| Secret exposure | API token/refresh token có trong memory/HTTP capture |
-| Cross-tenant leakage | Dump service chung chứa dữ liệu của nhiều tenant |
-| Uncontrolled replication | Logs, APM, tickets, local download, backups |
-| Inaccurate redaction | Regex xóa email nhưng để JSON nested/secrets |
-| Incident evidence destruction | Xóa bừa artifacts có legal hold hợp lệ |
-| False assurance | Flag “redacted” không dựa test actual bytes |
-| Availability impact | Heap dump làm ngừng process/chiếm disk khi production thiếu tài nguyên |
+| Overcollection | Heap-dumping the entire app to inspect one counter |
+| Unauthorized access | Debug bucket open to all developers |
+| Secondary use | Dump reused as a test fixture or to train AI |
+| Vendor transfer | Uploading a dump to an out-of-scope support portal |
+| Long retention | Files lingering for months without an owner |
+| Secret exposure | API/refresh tokens present in memory/HTTP captures |
+| Cross-tenant leakage | Shared-service dump containing data from multiple tenants |
+| Uncontrolled replication | Logs, APM, tickets, local downloads, backups |
+| Inaccurate redaction | Regex strips email while leaving nested JSON/secrets |
+| Incident evidence destruction | Recklessly deleting artifacts under valid legal hold |
+| False assurance | “Redacted” flag not backed by actual byte checks |
+| Availability impact | Heap dump stalls process/fills disk under production resource pressure |
 
-### 3.3. Một incident có thể phát sinh từ công cụ chữa incident
+### 3.3. An incident can originate from an incident-remediation tool
 
-Nếu đội debug tạo bản PostgreSQL snapshot và copy sang laptop không encrypted, hệ thống có thêm endpoint không được quản lý. Lúc này sự cố không chỉ là lỗi code; là **data protection incident từ hoạt động troubleshooting**.
+If a debugging team takes a PostgreSQL snapshot and copies it onto an unencrypted laptop, the system gains an unmanaged endpoint. At that point the issue is no longer just a code bug; it is a **data protection incident caused by troubleshooting**.
 
-### 3.4. Nội dung nhạy không chỉ PII
+### 3.4. Sensitive content goes beyond PII
 
-Secrets/credentials, cấu hình hạ tầng, security policies, proprietary code/algorithm, các model prompts, giá hợp đồng, exploit evidence hoặc business logic có thể nằm trong dump. Không đặt `PUBLIC` chỉ vì PII detector không thấy email.
+Secrets/credentials, infrastructure configurations, security policies, proprietary code/algorithms, model prompts, contract pricing, exploit evidence, or business logic may reside in a dump. Never set `PUBLIC` merely because a PII detector found no emails.
 
 ### 3.5. Trust boundaries
 
-Các boundary cần review:
+Boundaries requiring review:
 
-1. Từ process memory/database tới local file.
-2. Từ file tới object storage.
-3. Từ storage tới công cụ phân tích/laptop.
-4. Từ investigator tới ticket/email/chat.
-5. Từ internal system tới support vendor.
-6. Từ artifact gốc tới backups, indexes, thumbnails và logs.
+1. From process memory/database to local file.
+2. From file to object storage.
+3. From storage to analysis tool/laptop.
+4. From investigator to ticket/email/chat.
+5. From internal system to support vendor.
+6. From original artifact to backups, indexes, thumbnails, and logs.
 
-Mỗi boundary có owner, classification, authorization, encryption, retention và audit riêng. Việc một boundary đã có TLS không làm request hợp lệ cho mọi người nhận.
+Each boundary has its own owner, classification, authorization, encryption, retention, and audit. TLS on one boundary does not make a transfer valid for every recipient.
 
-### 3.6. Bối cảnh forensic và quyền riêng tư
+### 3.6. Forensic context and privacy
 
-Khi investigation liên quan dấu hiệu xâm nhập, preservation/chain-of-custody có thể cần giữ bằng chứng nhạy. Không vì minimization mà xóa tùy tiện bằng chứng có hold, nhưng cũng không thu “mọi thứ trong hệ thống” khi một phần có thể đủ. Security/legal/privacy owner xác định preservation và scope theo chính sách/luật áp dụng.
+When an investigation involves signs of intrusion, preservation/chain-of-custody may require retaining sensitive evidence. Do not arbitrarily delete held evidence in the name of minimization, yet also do not collect “everything in the system” when a subset suffices. Security/legal/privacy owners define preservation and scope under applicable policy/law.
 
-## 4. Nguyên tắc cốt lõi: minimum diagnostic data
+## 4. Core principle: minimum diagnostic data
 
-### 4.1. Không bắt đầu bằng full dump
+### 4.1. Never start with a full dump
 
-Trình tự tăng dần theo độ xâm lấn:
+Escalation sequence by intrusiveness:
 
 ```mermaid
 flowchart TD
-    Q{"Lỗi có thể quan sát bằng metrics?"}
+    Q{"Can the defect be observed via metrics?"}
     M["Safe metrics / error codes"]
     T["Scoped traces / bounded structured logs"]
     S["Synthetic reproduction / test fixture"]
     P["Targeted profile / selective sanitized sample"]
     F["Restricted full artifact with approval"]
     V["Verify outcome + delete/retain per policy"]
-    Q -->|"Có"| M --> V
-    Q -->|"Không"| T
+    Q -->|"Yes"| M --> V
+    Q -->|"No"| T
     T --> S
     S --> P
     P -->|"Still insufficient; high-value reason"| F --> V
     P -->|"Sufficient"| V
 ```
 
-Đây là thứ tự ra quyết định, không phải yêu cầu luôn phải chạy từng bước dù có thể kết luận sớm. Với lỗi nghiêm trọng và safety/availability needs, một bước full capture có thể được phê duyệt trực tiếp theo emergency process, nhưng cần scope/evidence.
+This is a decision sequence, not a mandate to execute every step when an earlier conclusion is clear. For severe outages and safety/availability needs, a full capture may be approved directly via an emergency process, while still requiring scope and evidence.
 
-### 4.2. 5 câu hỏi trước capture
+### 4.2. Five pre-capture questions
 
-1. **Mục đích:** Cần chứng minh giả thuyết nào?
-2. **Độ hạt:** Có cần raw bytes, hay metrics, stack summary, object histogram, một request synthetic?
-3. **Phạm vi:** Service/pod/tenant/case/time window nào?
-4. **Người nhận:** Ai được điều tra và có thể xem mức nhạy cảm đó?
-5. **Vòng đời:** Lưu ở đâu, bao lâu, khi nào xóa và ai kiểm tra?
+1. **Purpose:** Which hypothesis must be proven?
+2. **Granularity:** Are raw bytes needed, or do metrics, stack summaries, object histograms, or a synthetic request suffice?
+3. **Scope:** Which service/pod/tenant/case/time window?
+4. **Recipient:** Who is authorized to investigate and view that sensitivity level?
+5. **Lifecycle:** Where is it stored, for how long, when is it deleted, and who verifies?
 
 ### 4.3. Purpose limitation
 
-Dump được phê duyệt để điều tra `INCIDENT-TEST-017` không mặc định dùng để tạo machine learning dataset, thử nghiệm sản phẩm hay chia sẻ cho đối tác. Secondary use cần đánh giá purpose/authorization mới.
+A dump approved to investigate `INCIDENT-TEST-017` is not authorized by default for building ML datasets, product testing, or partner sharing. Secondary use requires evaluating a new purpose/authorization.
 
 ### 4.4. No-default full body logging
 
-Trong sản xuất, không log `requestBody`, `responseBody`, raw SQL bind values, JWT, cookies, browser session replay hoặc full message payload theo mặc định. Bật capture có chủ đích khi cần và có kill switch/audit.
+In production, do not log `requestBody`, `responseBody`, raw SQL bind values, JWTs, cookies, browser session replays, or full message payloads by default. Enable capture intentionally when needed, with a kill switch and audit.
 
-### 4.5. Scope không được do client tự khai
+### 4.5. Scope must never be client-declared
 
-`X-Debug: true` hoặc query `?dumpFull=true` từ Internet không được bật raw capture. Debug authorization đến từ trusted operator workflow/config/policy, không từ untrusted request headers.
+`X-Debug: true` or `?dumpFull=true` from the Internet must never enable raw capture. Debug authorization comes from trusted operator workflows/configs/policies, never untrusted request headers.
 
-### 4.6. Kết quả troubleshooting là một kết luận có giới hạn
+### 4.6. Troubleshooting outcomes are bounded conclusions
 
-Nếu object histogram và safe metrics đủ chỉ ra memory leak ở cache, không cần dump chứa hàng nghìn user profiles. Nếu vẫn cần full heap, ghi rõ **tại sao alternatives chưa đủ** để reviewer đánh giá necessity.
+If an object histogram and safe metrics pinpoint a cache memory leak, there is no need for a dump holding thousands of user profiles. If a full heap is still required, document **why alternatives were insufficient** so reviewers can evaluate necessity.
 
-### 4.7. Quality/utility cũng quan trọng
+### 4.7. Quality/utility also matters
 
-Masking hết IDs trước khi tái hiện race condition có thể làm mất yếu tố gây lỗi. Có thể tạo **synthetic fixtures giữ cấu trúc/collision/race patterns**, hoặc restricted compute với data được duyệt thay vì xuất toàn bộ raw production.
+Masking every ID before reproducing a race condition can eliminate the trigger causing the bug. Build **synthetic fixtures preserving structure/collision/race patterns**, or use restricted compute with approved data instead of exporting raw production wholesale.
 
-## 5. Phân loại diagnostic artifacts và default handling
+## 5. Classifying diagnostic artifacts and default handling
 
-### 5.1. Taxonomy minh họa
+### 5.1. Illustrative taxonomy
 
-| Mức | Ý nghĩa trong debug | Hành động điển hình |
+| Level | Meaning in debugging | Typical action |
 | --- | --- | --- |
-| PUBLIC_APPROVED | Tài liệu/metrics đã duyệt public | Publish exact approved representation |
-| INTERNAL | Metadata kỹ thuật không chứa dữ liệu nhạy theo đánh giá | Access theo nhóm vận hành |
-| CONFIDENTIAL | Linkable personal/business info hoặc detailed traces | Case-scoped read, restricted exports |
-| RESTRICTED | Full heap/core/DB dumps, secrets, identity documents, unfiltered payload capture | Strong isolation, JIT, explicit approval, short retention |
-| UNKNOWN | Chưa đánh giá hoặc không inspect được | Conservative treatment, no external sharing |
+| `PUBLIC_APPROVED` | Docs/metrics approved for public release | Publish exact approved representation |
+| `INTERNAL` | Technical metadata evaluated as free of sensitive data | Access scoped to operations group |
+| `CONFIDENTIAL` | Linkable personal/business info or detailed traces | Case-scoped read, restricted exports |
+| `RESTRICTED` | Full heap/core/DB dumps, secrets, identity docs, unfiltered payload captures | Strong isolation, JIT, explicit approval, short retention |
+| `UNKNOWN` | Unassessed or uninspectable | Conservative treatment, no external sharing |
 
-Các nhãn là ví dụ policy của module, không phải tiêu chuẩn pháp lý phổ quát. Với **heap/core/database full dump**, nên bắt đầu ở RESTRICTED/UNKNOWN theo nguyên tắc thận trọng cho tới khi có bằng chứng thu hẹp phạm vi/giảm dữ liệu.
+These labels are illustrative module policy examples, not universal legal standards. For **full heap/core/database dumps**, start at `RESTRICTED`/`UNKNOWN` conservatively until evidence narrows scope or reduces data.
 
-### 5.2. Labels không thay kiểm soát
+### 5.2. Labels do not replace controls
 
-`dump.classification=RESTRICTED` trong metadata không tự thay ACL, encryption, retention hay external share. Enforcement cần gắn với storage policy, capture workflow và actual permissions.
+`dump.classification=RESTRICTED` in metadata does not enforce ACLs, encryption, retention, or external sharing rules on its own. Enforcement must bind to storage policies, capture workflows, and effective permissions.
 
-### 5.3. Classification theo nguồn, cấu trúc và nội dung
+### 5.3. Classification by source, structure, and content
 
-`thread_dump.txt` có thể chỉ chứa thread names/stacks; nhưng một thread name do ứng dụng gán `user-email-worker` có thể lộ PII. `heap.hprof` có thể chứa password, raw HTTP buffer, SQL rows, model context. Đánh giá **khả năng chứa dữ liệu** và actual contents được phép kiểm, không dựa extension.
+`thread_dump.txt` may contain only thread names/stacks; however, an application-assigned thread name like `user-email-worker` can expose PII. `heap.hprof` can contain passwords, raw HTTP buffers, SQL rows, and model context. Assess **potential data contents** and inspectable actual contents, never relying on file extensions.
 
-### 5.4. Labels theo purpose/recipient
+### 5.4. Labels by purpose/recipient
 
-Một artifact chứa sanitized aggregate counters có thể được duyệt cho internal engineering; bản cùng thông tin nhưng kèm tenant ID/case key hiếm có thể phải CONFIDENTIAL. Một bản “masked” gửi vendor vẫn cần transfer-purpose và contract review.
+An artifact with sanitized aggregate counters may be approved for internal engineering; the same figures paired with a rare tenant ID/case key may require `CONFIDENTIAL`. Even a “masked” copy sent to a vendor requires transfer-purpose and contract review.
 
-### 5.5. Unknown không là clean
+### 5.5. Unknown is not clean
 
-Nếu không parse được binary/core format, encrypted archive, protected packet capture hoặc format lạ, trạng thái đúng là `UNINSPECTABLE/REVIEW_REQUIRED`. Không tự hạ nhãn do scanner không tìm thấy pattern.
+If a binary/core format, encrypted archive, protected packet capture, or unfamiliar format cannot be parsed, the right status is `UNINSPECTABLE/REVIEW_REQUIRED`. Never downgrade a label because a scanner matched no patterns.
 
-### 5.6. Data lineage cho dumps
+### 5.6. Data lineage for dumps
 
-Metadata nên nối artifact tới source service/version/environment/time/capture method, tenant/incident scope, classification, owner, retention, derivative copies và access events. Metadata này cũng có thể nhạy, nên bảo vệ catalog.
+Metadata should link the artifact to its source service/version/environment/time/capture method, tenant/incident scope, classification, owner, retention, derivative copies, and access events. That metadata itself can be sensitive, so protect the catalog.
 
-## 6. Decision matrix: loại diagnostic nào thực sự cần?
+## 6. Decision matrix: which diagnostic type is actually needed?
 
-### 6.1. Ví dụ lựa chọn theo sự cố
+### 6.1. Incident-based selection examples
 
-| Triệu chứng | Bước đầu ít dữ liệu | Khi nào escalation | Tránh |
+| Symptom | Low-data first step | When to escalate | Avoid |
 | --- | --- | --- | --- |
-| HTTP 500 rải rác | Error code, requestRef, stack summary | Scoped trace synthetic/case nếu thiếu nguyên nhân | Full body của mọi request |
-| Query chậm | Timing, query template, execution plan không literals | Restricted query sample có kiểm khi cần | Log toàn bind values |
-| OOM JVM | Heap usage, GC metrics, class histogram | Approved full heap dump | Auto public `.hprof` |
-| Deadlock | Thread states/stacks, lock metrics | Scoped JVM diagnostics | Full heap ngay khi chưa cần |
-| Broker retry loop | EventId/schemaRef/reasonCode | Protected failing event candidate | Raw DLQ vào public ticket |
-| Sai tính điểm | Synthetic attempts, business rule traces | Scoped real case investigation được duyệt | Database clone nguyên khối |
-| Browser UI lỗi | Synthetic HAR, request/status metadata | HAR đã redacted với reviewer | HAR chứa cookie/access token |
-| Network timeout | Connection metrics/timings | Time-bounded packet capture theo quyền | Mirror toàn traffic lâu dài |
-| Test flake | Synthetic seed, retry count, thread scheduling | Targeted test trace | Dump production secrets vào CI |
+| Sporadic HTTP 500 | Error code, `requestRef`, stack summary | Scoped synthetic/case trace if root cause unclear | Full bodies of every request |
+| Slow query | Timings, query template, literal-free execution plan | Controlled restricted query sample when needed | Logging all bind values |
+| JVM OOM | Heap usage, GC metrics, class histogram | Approved full heap dump | Auto-public `.hprof` |
+| Deadlock | Thread states/stacks, lock metrics | Scoped JVM diagnostics | Immediate full heap before needed |
+| Broker retry loop | `EventId`/`schemaRef`/`reasonCode` | Protected failing event candidate | Raw DLQ in public tickets |
+| Wrong score calculation | Synthetic attempts, business rule traces | Approved scoped real-case investigation | Full database clone |
+| Browser UI bug | Synthetic HAR, request/status metadata | Redacted HAR with reviewer | HAR containing cookies/access tokens |
+| Network timeout | Connection metrics/timings | Authorized time-bounded packet capture | Long-term full traffic mirroring |
+| Test flake | Synthetic seed, retry count, thread scheduling | Targeted test trace | Dumping production secrets into CI |
 
-### 6.2. Tiêu chí escalation
+### 6.2. Escalation criteria
 
-Escalation khi:
+Escalate only when:
 
-- Có giả thuyết lỗi không thể kiểm với telemetry an toàn hơn.
-- Evidence được giới hạn theo service, thời gian, actor hoặc case phù hợp.
-- Owner có authority và investigator có nhu cầu truy cập.
-- Capture impact/availability đã được đánh giá.
-- Storage/copy lifecycle, expiry và audit đã được chuẩn bị.
+- A defect hypothesis cannot be tested with safer telemetry.
+- Evidence is bounded by service, time, actor, or case as appropriate.
+- The owner holds authority and the investigator has a need to know.
+- Capture impact/availability has been assessed.
+- Storage/copy lifecycle, expiry, and audit are in place.
 
-Không biến quy tắc “điều tra khó” thành quyền unrestricted dump mọi lúc.
+Never turn “hard to investigate” into a standing right to take unrestricted dumps anytime.
 
-### 6.3. Khi yêu cầu full dump bị từ chối
+### 6.3. When a full dump request is denied
 
-Có thể đề xuất:
+Propose alternatives:
 
-1. Object histogram/GC metrics trước heap dump.
-2. Stack trace đã loại raw values.
-3. Reproduction bằng synthetic dataset có edge cases.
-4. Restrict sampling/time window.
-5. Analyst thực hiện truy vấn trong protected environment và chỉ xuất findings.
-6. Escalate đến incident approver nếu cần đặc biệt.
+1. Object histograms/GC metrics prior to a heap dump.
+2. Stack traces stripped of raw values.
+3. Reproduction using synthetic datasets with edge cases.
+4. Restricted sampling/time windows.
+5. An analyst running queries inside a protected environment and exporting only findings.
+6. Escalating to an incident approver if exceptional grounds exist.
 
-### 6.4. Evidence phải khớp câu hỏi điều tra
+### 6.4. Evidence must match the investigative question
 
-Một báo cáo “đã capture toàn bộ production vì lỗi NPE” chưa giải thích necessity. Ví dụ “Cần nhận diện class giữ 90% retained heap sau GC, đã dùng histogram nhưng không phân biệt được references; đề nghị một heap dump của instance đã được chọn, trong incident window 5 phút” cụ thể hơn. Số phần trăm/thời gian này chỉ là minh họa, không phải ngưỡng chung.
+Saying “captured all of production because of an NPE” fails to establish necessity. Saying “Need to identify the class holding 90% retained heap after GC; already ran a histogram which cannot distinguish references; requesting one heap dump of the selected instance within a 5-minute incident window” is far more concrete. These percentages/durations are illustrative, not universal thresholds.
 
-## 7. Pre-capture authorization và approval
+## 7. Pre-capture authorization and approval
 
-### 7.1. Ai được phê duyệt?
+### 7.1. Who approves?
 
-Một workflow nên xác định:
+A workflow should define:
 
-- **Incident owner/on-call:** xác định lỗi/mục tiêu/urgency.
-- **Data owner/steward:** đánh giá dữ liệu có thể bị capture.
-- **Security/privacy reviewer:** xác định classification, access, external transfer và retention.
-- **Platform operator:** thực thi capture an toàn, impact controls.
-- **Investigator:** đọc trong scope được cấp, không tự share rộng.
-- **Legal/compliance:** legal hold/notification khi thực sự liên quan.
+- **Incident owner/on-call:** defines the failure/goal/urgency.
+- **Data owner/steward:** evaluates data likely to be captured.
+- **Security/privacy reviewer:** determines classification, access, external transfer, and retention.
+- **Platform operator:** executes capture safely with impact controls.
+- **Investigator:** reads within granted scope; does not share broadly.
+- **Legal/compliance:** legal holds/notifications when genuinely applicable.
 
-Tổ chức nhỏ có thể kiêm nhiệm nhưng high-risk dump cần independent check hoặc compensating controls.
+Smaller organizations may combine roles, yet high-risk dumps still require an independent check or compensating controls.
 
 ### 7.2. Pre-capture contract
 
@@ -311,77 +311,77 @@ debug_capture_request:
   review_state: PENDING_APPROVAL
 ```
 
-Đây là cấu trúc ví dụ; không tự chứng nhận dump đã được duyệt. Không ghi raw user identifiers trong `question_to_answer` hoặc `case_ref`.
+This is an example structure; it does not certify an approved dump. Never write raw user identifiers inside `question_to_answer` or `case_ref`.
 
 ### 7.3. JIT/TTL access
 
-Chỉ cấp cho investigator đúng scope asset/case trong thời gian hợp lệ. Credentials không hard-code trong scripts/tickets; access log không ghi tokens. Hết TTL phải thu hồi quyền, không chỉ hết link vì storage ACL còn mở.
+Grant investigators access solely to the scoped asset/case for a valid duration. Never hard-code credentials in scripts/tickets; access logs must not record tokens. When TTL expires, revoke permissions—not just the link while storage ACLs remain open.
 
 ### 7.4. Emergency break-glass
 
-Sự cố khẩn có thể cần thu thập trước approval thông thường. Quy trình phải định nghĩa trigger hợp lệ, actor danh định, bounded scope, immutable audit, retrospective review, auto-expiry và cách xử lý nếu over-capture. **Break-glass không có nghĩa bỏ luôn retention/rights**.
+Critical incidents may require capture before standard approval. The process must define valid triggers, named actors, bounded scope, immutable audit, retrospective review, auto-expiry, and handling of over-capture. **Break-glass never suspends retention or subject rights**.
 
-### 7.5. Không tin header hay self-reported role
+### 7.5. Never trust headers or self-reported roles
 
-Một request từ Internet chứa `X-Debug-Approved:true` không là authority. Operator identity, workload role và policy phải được xác minh server-side; capture endpoint không expose công khai.
+An Internet request carrying `X-Debug-Approved:true` is not authority. Operator identity, workload role, and policy must be verified server-side; capture endpoints must never be exposed publicly.
 
-### 7.6. Approve chính xác loại dump
+### 7.6. Approve the exact dump type
 
-Quyền xem metrics không đồng nghĩa được tạo heap dump. Quyền SQL query limited không đồng nghĩa `pg_dump` full database. Permission phải explicit với capture type, target instance, scope, time và destination.
+Permission to view metrics does not grant permission to create a heap dump. Permission for limited SQL queries does not authorize a full database `pg_dump`. Permissions must be explicit regarding capture type, target instance, scope, time, and destination.
 
 ### 7.7. Segregation of duties
 
-Người đề nghị capture không nên tự approve, upload external và xóa evidence nếu risk cao. Workflow có thể yêu cầu hai vai trò hoặc protected automation approvals; audit thay đổi permission/retention phải traceable.
+The requester of a capture should not unilaterally approve it, upload externally, and delete evidence when risk is high. Workflows may require two-person review or protected automation approvals; permission/retention changes must be auditable and traceable.
 
 ### 7.8. Pre-capture viability check
 
-Dump có thể tiêu thụ CPU/IO/disk, tạm dừng JVM hoặc làm ảnh hưởng SLO tùy công cụ, chế độ và kích thước. Đánh giá free disk, capacity, safe destination, rate, pod eviction/restarts và rollback trước khi bật, không chỉ xem privacy.
+Dumping can consume CPU/IO/disk, pause the JVM, or affect SLOs depending on tool, mode, and size. Check free disk, capacity, safe destination, rate, pod evictions/restarts, and rollback before enabling—not privacy alone.
 
-## 8. Storage và transport cho sensitive dumps
+## 8. Storage and transport for sensitive dumps
 
 ### 8.1. Secure diagnostic vault
 
-Thiết kế default:
+Default design:
 
-- Dedicated restricted bucket/volume, không public by default.
-- Encryption at rest với key governance, in-transit TLS.
-- IAM theo case/role, short-lived credentials và không dùng shared admin account.
-- Object inventory có origin/type/classification/owner/retention/expiry.
-- Read/download/share audit, alerts cho bulk access và policy changes.
-- TTL/lifecycle/hold policy có verification.
-- Không sao chép vào unapproved workstation, public issue tracker hoặc chat.
+- Dedicated restricted bucket/volume, never public by default.
+- Encryption at rest with key governance; TLS in transit.
+- Case/role-based IAM, short-lived credentials, and no shared admin accounts.
+- Object inventory tracking origin/type/classification/owner/retention/expiry.
+- Read/download/share auditing, with alerts on bulk access and policy changes.
+- Enforced TTL/lifecycle/hold policies with verification.
+- No copying to unapproved workstations, public issue trackers, or chat.
 
 ### 8.2. Path naming
 
-Không dùng `/dumps/student-email@example.test/heap.hprof`. Dùng opaque case/artifact references như `INC-TEST-017/ARTIFACT-042`, tránh IDs cá nhân trong object names, temp paths, filenames và download links.
+Never use `/dumps/student-email@example.test/heap.hprof`. Use opaque case/artifact references such as `INC-TEST-017/ARTIFACT-042`, avoiding personal IDs in object names, temp paths, filenames, and download links.
 
 ### 8.3. Secure upload
 
-Nếu capture sinh file tại container local disk, chuyển qua approved service identity/destination trong kênh mã hóa, kiểm expected size/digest và destination ACL. Đảm bảo temp file không nằm dưới web server static root hoặc shared volume; xóa local copy theo policy sau upload/verification.
+If capture creates a file on container local disk, transfer via an approved service identity/destination over an encrypted channel, verifying expected size/digest and destination ACL. Ensure temp files never sit under a web server static root or shared volume; delete the local copy per policy after upload/verification.
 
-### 8.4. Object digest không phải proof sạch
+### 8.4. Object digests are not proof of cleanliness
 
-Content hash dùng kiểm integrity/version, không chứng minh dump không chứa PII hoặc đã được authorize. Với files rất nhạy, digest cũng cần tránh dùng làm public lookup key nếu hỗ trợ liên kết.
+A content hash checks integrity/version, not whether a dump is free of PII or authorized. For highly sensitive files, also avoid using the digest as a public lookup key if it facilitates linkage.
 
 ### 8.5. Signed URLs
 
-Signed URL có thể là bearer capability, ai giữ link có thể tải trong TTL/scope. Không log nguyên query signature, không share qua public ticket/chat. Hạn TTL, method/IP/range khi hệ thống hỗ trợ, revoke/rotate theo capability và xác minh access logs; revoke link không xóa offline copies.
+A signed URL can act as a bearer capability—anyone holding the link can download within its TTL/scope. Never log full query signatures, and never share in public tickets/chat. Bound TTL, HTTP method/IP/range where supported, revoke/rotate capabilities, and verify access logs; revoking a link does not delete offline copies.
 
 ### 8.6. Analyst workstation
 
-Nếu phải tải bản restricted, dùng managed encrypted workstation/secure analysis enclave, disk cleanup, clipboard/screenshot/export controls và endpoint monitoring phù hợp. Không mặc định personal laptop đủ tiêu chuẩn, cũng không giả định secure enclave ngăn mọi exfiltration.
+If a restricted copy must be downloaded, use a managed encrypted workstation/secure analysis enclave with disk cleanup, clipboard/screenshot/export controls, and appropriate endpoint monitoring. Do not assume personal laptops meet standards, nor assume a secure enclave prevents all exfiltration.
 
 ### 8.7. External vendor transfer
 
-Phải đánh giá purpose/contract, region, storage, retention/training/secondary use, security controls, transfer approval, recipient identity, disposal/attestation và alternative minimized excerpt. Không gửi raw heap/database dump tới vendor chỉ vì họ có support portal.
+Assess purpose/contract, region, storage, retention/training/secondary use, security controls, transfer approval, recipient identity, disposal/attestation, and minimized excerpt alternatives. Never send raw heap/database dumps to a vendor merely because they have a support portal.
 
-### 8.8. Backup và replication
+### 8.8. Backups and replication
 
-Restricted dump vault có thể có cross-region replication, immutable backups, object versions hoặc disaster recovery copies. Retention/deletion verification phải phản ánh thực tế từng bản; logical 404 sau xóa file chính không chứng minh mọi copies bị purge.
+A restricted dump vault may have cross-region replication, immutable backups, object versions, or disaster recovery copies. Retention/deletion verification must reflect each actual copy; a logical 404 after deleting the primary file does not prove all copies were purged.
 
-## 9. Retention, deletion và artifact state machine
+## 9. Retention, deletion, and artifact state machine
 
-### 9.1. Vòng đời rõ ràng
+### 9.1. Clear lifecycle
 
 ```mermaid
 flowchart TD
@@ -403,15 +403,15 @@ flowchart TD
     EX -->|"Expired"| DEL --> CHECK --> DONE
 ```
 
-Không gộp “operator nhấn Delete” với `TARGET_POSTCONDITION_VERIFIED`. Đánh giá restrictions/holds trước khi xóa, đảm bảo necessary evidence vẫn được giữ theo authority.
+Do not conflate “operator clicked Delete” with `TARGET_POSTCONDITION_VERIFIED`. Evaluate restrictions/holds prior to deletion, ensuring necessary evidence remains preserved under authority.
 
-### 9.2. TTL không phải một con số chung
+### 9.2. TTL is not a single universal number
 
-Heap/core dump, minimal sanitized trace, legal forensic evidence và aggregate metrics có retention khác. Người có authority chọn theo legal/purpose/risk/operational constraints; không dùng một số ngày tùy ý như quy định phổ quát.
+Heap/core dumps, minimal sanitized traces, legal forensic evidence, and aggregate metrics carry different retention periods. Authorized owners choose based on legal/purpose/risk/operational constraints; never apply an arbitrary day count as a universal rule.
 
 ### 9.3. Deletion per target
 
-Phải xét:
+Account for:
 
 - Local capture scratch.
 - Primary restricted vault.
@@ -421,15 +421,15 @@ Phải xét:
 - SIEM/APM/incident tickets.
 - Vendor copies/contract status.
 
-Không phải mọi hệ thống cho phép purge tức thời; report đúng `REVOKED`, `LOGICALLY_ABSENT`, `PURGE_CONFIRMED`, `WAITING_RETENTION_EXPIRY` hoặc `UNKNOWN_OUTSIDE_COPY`.
+Not every system supports immediate purging; accurately report `REVOKED`, `LOGICALLY_ABSENT`, `PURGE_CONFIRMED`, `WAITING_RETENTION_EXPIRY`, or `UNKNOWN_OUTSIDE_COPY`.
 
 ### 9.4. Legal holds
 
-Một incident có thể yêu cầu giữ một bản dump làm evidence. Hold cần authority, purpose, scope, owner, review cadence và restricted access. Không dùng hold như quyền tiếp tục debugging unrelated hoặc giữ vô hạn khi không có căn cứ.
+An incident may require preserving a dump as evidence. A hold needs authority, purpose, scope, owner, review cadence, and restricted access. Do not use a hold as permission for unrelated debugging or indefinite retention without grounds.
 
 ### 9.5. Restore/runbook
 
-Một backup restore có thể làm bản dump đã xóa xuất hiện trở lại hoặc expose data tại môi trường chưa kiểm IAM. Restore vào vùng cô lập, apply authoritative deletion/hold ledger, reconcile objects/access before users được xem, và verify.
+A backup restore can resurrect a previously deleted dump or expose data in an environment lacking proper IAM. Restore into an isolated zone, apply the authoritative deletion/hold ledger, reconcile objects/access before users see anything, and verify.
 
 ### 9.6. Disposal evidence
 
@@ -446,102 +446,102 @@ Một backup restore có thể làm bản dump đã xóa xuất hiện trở l�
 }
 ```
 
-Không set `verificationState=COMPLETE` cho tới khi có postcondition theo target/scope. Nếu chưa kiểm backup/vendor copies, báo rõ.
+Do not set `verificationState=COMPLETE` until target/scope postconditions are verified. If backups/vendor copies remain unchecked, state so explicitly.
 
 ### 9.7. Retention clock
 
-Xác định điểm bắt đầu TTL: capture, upload/analysis completed, case closed hoặc legal hold released. Không dùng ambiguous `created_at` nếu artifacts có nhiều lần upload/versions; cần policy/clock source phù hợp.
+Define when TTL starts: capture, upload/analysis completion, case closure, or legal hold release. Avoid ambiguous `created_at` when artifacts undergo multiple uploads/versions; use an appropriate policy/clock source.
 
 ### 9.8. Immutable audit vs dump deletion
 
-Có thể giữ minimal event metadata sau xóa dump theo nghĩa vụ, nhưng không dùng immutable audit sink để lưu toàn raw content. Phân loại audit refs/case metadata và retention riêng.
+Minimal event metadata may be kept after dump deletion per compliance obligations, but never use an immutable audit sink to store full raw contents. Classify audit refs/case metadata and apply separate retention.
 
-## 10. JVM heap dump: rủi ro và biện pháp
+## 10. JVM heap dumps: risks and controls
 
-### 10.1. Heap dump là gì?
+### 10.1. What is a heap dump?
 
-Heap dump ghi snapshot của Java heap với objects/references tại thời điểm hoặc theo phương thức capture. Nó có thể giúp điều tra leaks/retained objects. Vì Java strings, buffers, caches, HTTP payloads, authentication state và sensitive DTOs có thể nằm trong heap, dump thường **không có ranh giới field security theo nghiệp vụ**.
+A heap dump records a snapshot of the Java heap with objects/references at a point in time or per capture mechanism. It helps investigate leaks/retained objects. Because Java strings, buffers, caches, HTTP payloads, authentication state, and sensitive DTOs can live in the heap, dumps generally **lack business-level field security boundaries**.
 
-### 10.2. Heap dump chứa gì?
+### 10.2. What does a heap dump contain?
 
-Có thể chứa:
+It may contain:
 
-- Email/phone/learner IDs/grades trong entity/DTO/caches.
-- OAuth/JWT/session credentials hoặc decrypted tokens, tùy lifecycle.
+- Emails/phones/learner IDs/grades in entities/DTOs/caches.
+- OAuth/JWT/session credentials or decrypted tokens, depending on lifecycle.
 - JDBC connection strings/driver objects.
 - Raw or parsed HTTP request bodies.
-- Exception messages, prompt/model input, vector metadata.
-- Data của nhiều tenants cùng process.
+- Exception messages, prompt/model inputs, vector metadata.
+- Data from multiple tenants sharing the process.
 
-Không khẳng định mọi loại secrets luôn tồn tại tại snapshot; rủi ro phụ thuộc ứng dụng và thời điểm. Nhưng **không thể kết luận an toàn chỉ vì heap được mã hóa trên disk** nếu người xem dump có access/analysis.
+Do not assert that every secret type is always present at snapshot time; risk depends on the application and timing. However, **you cannot conclude a heap is safe merely because it is encrypted on disk** if dump viewers can access/analyze it.
 
-### 10.3. Bật tự động khi OOM có trade-off
+### 10.3. Auto-enabling on OOM has trade-offs
 
-JVM hỗ trợ cấu hình như `-XX:+HeapDumpOnOutOfMemoryError` và `-XX:HeapDumpPath` trong các phiên bản JVM phù hợp. Bật nó ở production có thể tạo file lớn, tiêu thụ disk và chứa sensitive objects. Trước khi bật phải có destination protected, storage capacity, owner, retention và alert/cleanup; không bật global cho mọi environment không xem xét.
+The JVM supports flags like `-XX:+HeapDumpOnOutOfMemoryError` and `-XX:HeapDumpPath` on compatible JVM versions. Enabling them in production can produce huge files, exhaust disk, and capture sensitive objects. Before enabling, ensure a protected destination, storage capacity, owner, retention, and alerts/cleanup; never enable globally across environments unreviewed.
 
-### 10.4. Không chỉ vì có dump flag là đã capture
+### 10.4. A dump flag alone does not prove capture occurred
 
-JVM options có thể không áp trong container thực, path có thể không writable hoặc dump có thể không hoàn tất vì disk. Nếu incident cần evidence, kiểm artifact tồn tại/hash/permissions; không claim dump được lưu chỉ từ flag.
+JVM options might not take effect in the actual container, the path may not be writable, or the dump may fail mid-write due to disk space. When an incident needs evidence, verify artifact existence/hash/permissions; never claim a dump was saved solely from a flag.
 
-### 10.5. Lựa chọn ít dữ liệu hơn
+### 10.5. Lower-data alternatives
 
-Trước full heap có thể dùng:
+Before taking a full heap, consider:
 
 - Heap-used/old-gen occupancy/GC pause metrics.
-- Class/object histogram.
-- Allocation-rate profiles/JFR event set được giới hạn.
+- Class/object histograms.
+- Bounded allocation-rate profiles/JFR event sets.
 - Cache sizes/eviction counters.
-- Synthetic reproduction với concurrency.
+- Synthetic reproduction with concurrency.
 
-Các công cụ vẫn có overhead/nội dung riêng; kiểm actual config và purpose.
+These tools still carry their own overhead/content; inspect actual configs and purpose.
 
-### 10.6. Không tin “redact heap file bằng regex”
+### 10.6. Do not trust “regex-redacting a heap file”
 
-HPROF là định dạng nhị phân có object graph, offsets, metadata; tìm và thay vài chuỗi email có thể phá format, bỏ secrets nested/encoded, hoặc không loại references. Nếu cần chia sẻ, ưu tiên **derive bounded sanitized findings** (object class counts, allocation patterns, selected safe stack summaries) trong restricted analysis, không export full HPROF đã regex replace và tuyên bố clean.
+HPROF is a binary format containing an object graph, offsets, and metadata; finding and replacing a few email strings can corrupt the format, miss nested/encoded secrets, or fail to remove references. When sharing is needed, prefer **deriving bounded sanitized findings** (object class counts, allocation patterns, selected safe stack summaries) inside restricted analysis—never export a regex-replaced full HPROF and declare it clean.
 
 ### 10.7. Capture process/container isolation
 
-Nếu service chung nhiều tenants, heap dump chứa data cross-tenant. Một approval cho tenant A không tự authorize toàn heap tenant B. Có thể cần isolated reproduction/instance, synth data hoặc review broader scope trước capture. Đừng dựa tenant header để filter nội dung heap sau khi chụp.
+If a service shares multiple tenants, a heap dump contains cross-tenant data. Approval for tenant A does not authorize dumping tenant B's heap. You may need isolated reproduction/instances, synthetic data, or broader scope review before capture. Never rely on a tenant header to filter heap contents after capture.
 
 ### 10.8. Operational safety
 
-Heap dump có thể kích hoạt pause, tăng CPU/IO/disk pressure hoặc làm pod bị eviction tùy tool/mode. Thử khả năng vận hành, có circuit breaker/kill switch, storage quotas và rollback; không tạo dump liên tục do repeated OOM trên nhiều instances.
+Heap dumps can trigger pauses, spike CPU/IO/disk pressure, or cause pod evictions depending on tool/mode. Test operational behavior and enforce circuit breakers/kill switches, storage quotas, and rollbacks; avoid continuous dumps triggered by repeated OOMs across instances.
 
-## 11. Thread dump, Java Flight Recorder và profiling
+## 11. Thread dumps, Java Flight Recorder, and profiling
 
-### 11.1. Thread dump ít dữ liệu hơn heap dump, nhưng không phải public
+### 11.1. Thread dumps contain less data than heap dumps, yet are not public
 
-Thread dump thường cho thấy threads, states, stacks, locks, monitor/deadlock information. Nó **không mặc định dump mọi object và giá trị local variables** như heap; tuy vậy:
+A thread dump typically shows threads, states, stacks, locks, and monitor/deadlock details. It **does not dump every object and local variable value by default** like a heap dump; however:
 
-- Thread names do app đặt có thể chứa user/tenant IDs.
-- Stack traces tiết lộ class/method names và internal flows.
-- Diagnostic metadata có thể chứa case-related identifiers.
-- Captured artifact có thể kèm environment/process metadata.
+- Application-assigned thread names can contain user/tenant IDs.
+- Stack traces reveal class/method names and internal flows.
+- Diagnostic metadata may include case-related identifiers.
+- Captured artifacts may attach environment/process metadata.
 
-Vì vậy classification phụ thuộc nội dung/cấu hình; không dán PUBLIC chỉ vì “chỉ có stacks”.
+Classification therefore depends on content/configuration; never label PUBLIC just because “it's only stacks.”
 
 ### 11.2. Thread-name hygiene
 
 Anti-pattern:
 
 ```java
-// Tránh đặt email/case content vào tên thread.
+// Avoid embedding email/case content into thread names.
 Thread.currentThread().setName(
         "send-email-for-" + learnerEmail);
 ```
 
-Tên thread có thể xuất trong thread dumps, profiler và loggers. Dùng tên generic, chẳng hạn `notification-worker-07`, còn per-request correlation nằm trong protected structured context có policy/TTL. Không dùng stable subject ID trong tên thread chỉ để debug.
+Thread names can appear in thread dumps, profilers, and loggers. Use generic names such as `notification-worker-07`, while per-request correlation stays in a protected structured context with policy/TTL. Never put stable subject IDs in thread names merely for debugging.
 
-### 11.3. JFR có nhiều loại sự kiện
+### 11.3. JFR captures multiple event types
 
-Java Flight Recorder (JFR) có thể thu thập performance, allocations, GC, thread, I/O và sự kiện khác tùy JVM/settings. JFR thường ít raw heap hơn full heap dump nhưng **không có bảo đảm chung rằng không chứa dữ liệu nhạy**; application-defined events, event names, stack traces và metadata cần review.
+Java Flight Recorder (JFR) can collect performance, allocations, GC, threads, I/O, and other events depending on JVM/settings. JFR generally captures less raw heap than a full heap dump, yet **carries no blanket guarantee against sensitive data**; application-defined events, event names, stack traces, and metadata require review.
 
 ### 11.4. Custom JFR events
 
-Ví dụ rủi ro khi custom event record:
+Risky custom event recording example:
 
 ```java
-// Anti-pattern minh họa: không capture PII vào profiling event.
+// Illustrative anti-pattern: never capture PII inside a profiling event.
 @jdk.jfr.Name("learning.AssessmentIssue")
 public class UnsafeAssessmentEvent extends jdk.jfr.Event {
     public String learnerEmail;
@@ -549,69 +549,69 @@ public class UnsafeAssessmentEvent extends jdk.jfr.Event {
 }
 ```
 
-Nếu commit các fields này, JFR artifact có thể chứa PII/response data. Nên ghi safe category, operation type, latency, opaque caseRef theo policy, không full payload. Tên class `UnsafeAssessmentEvent` và code chỉ để giải thích; không chạy trong production.
+Committing these fields embeds PII/response data into the JFR artifact. Record safe categories, operation types, latency, and opaque `caseRef` per policy—never full payloads. The class name `UnsafeAssessmentEvent` and snippet are illustrative only; do not run in production.
 
-### 11.5. Profiling production
+### 11.5. Production profiling
 
-Định nghĩa time window, event selection, sampling limits, impact overhead và capture target. Không để profiling/recording liên tục với high-detail settings không rõ retention. Container/VM images, agent config và APM vendors có thể thay đổi capture behavior.
+Define time windows, event selection, sampling limits, overhead impact, and capture targets. Never leave continuous high-detail profiling/recording running without defined retention. Container/VM images, agent configs, and APM vendors can alter capture behavior.
 
 ### 11.6. Public diagnostic endpoints
 
-Một endpoint xuất thread info/profiles cho Internet có thể tiết lộ kiến trúc và metadata, dù không có user PII. Access qua management network/authn/authz và minimal exposure. Không để “enable profiler” đồng nghĩa open unauthenticated actuator endpoint.
+An endpoint exposing thread info/profiles to the Internet can leak architecture and metadata even without user PII. Restrict access via management networks/authn/authz and minimal exposure. Never let “enable profiler” mean an unauthenticated actuator endpoint.
 
-### 11.7. Analysis output
+### 11.7. Analysis outputs
 
-Thay chuyển full JFR hoặc thread dump cho mọi team, có thể xuất:
+Instead of distributing full JFR files or thread dumps to every team, export:
 
-- Hot method class group.
+- Hot method class groups.
 - Stalled thread counts.
-- Lock contention summary.
+- Lock contention summaries.
 - Allocation rates.
-- Evidence refs tới protected raw artifact.
+- Evidence refs pointing to the protected raw artifact.
 
-Kết luận phải ghi scope/thời điểm/capture settings, không suy profiling có thể chứng minh toàn bộ quá khứ.
+Conclusions must state scope/time/capture settings—never imply profiling proves everything about historical behavior.
 
-### 11.8. Test với synthetic data
+### 11.8. Test with synthetic data
 
-Đặt fake email trong thread name/custom JFR event của integration fixture, kiểm xem capture có chứa canary và hệ thống **chặn external release**. Sau đó sửa instrumentation để không ghi raw value rồi test lại; không sử dụng data thật để thử khả năng lộ.
+Put a fake email in a thread name/custom JFR event within an integration fixture, verify whether capture contains the canary and whether the system **blocks external release**. Then fix instrumentation not to record raw values and re-test; never use real data to test leakage.
 
-## 12. Core dumps, OS/container diagnostics
+## 12. Core dumps and OS/container diagnostics
 
-### 12.1. Core dump có thể chứa process memory
+### 12.1. Core dumps can contain process memory
 
-Core dump ở mức hệ điều hành có thể gồm memory mappings và nội dung process tùy OS/config. Nó có thể chứa decrypted TLS session data, secrets, PII, raw buffers, database client state. Do đó thường phải xem là RESTRICTED theo threat model, kể cả khi file chỉ được tạo để điều tra native crash.
+An OS-level core dump can include memory mappings and process contents depending on OS/config. It may contain decrypted TLS session data, secrets, PII, raw buffers, and database client state. Thus it must usually be treated as `RESTRICTED` under the threat model, even when generated solely to investigate a native crash.
 
-### 12.2. Các nguồn kích hoạt
+### 12.2. Trigger sources
 
-Crash handler/OS settings, container runtime, debugger hoặc support tooling có thể tạo core files. Kiểm lifecycle thực tế của OS/container/image; không giả định việc JVM dùng managed memory loại hết core dump risk.
+OS crash handlers/settings, container runtimes, debuggers, or support tooling can generate core files. Inspect actual OS/container/image lifecycles; never assume managed JVM memory eliminates core dump risk.
 
-### 12.3. Một pod restart chưa chắc xóa file
+### 12.3. A pod restart does not guarantee file deletion
 
-Dump có thể nằm ở mounted persistent volume, host path, node crash directory hoặc upload sidecar. Rà soát volumes, container security contexts, filesystem permissions, collection agents, orchestration policies và node rotation.
+Dumps may land on mounted persistent volumes, host paths, node crash directories, or upload sidecars. Audit volumes, container security contexts, filesystem permissions, collection agents, orchestration policies, and node rotation.
 
-### 12.4. Khả năng capture bị giới hạn đúng chủ đích
+### 12.4. Capture capabilities intentionally restricted
 
-Để giảm nguy cơ, production platform có thể disable automatic core dumps hoặc chỉ enable theo approved break-glass. Quyết định phải cân nhắc incident forensics và availability; không vô hiệu hóa bảo vệ pháp y của tổ chức mà không có policy.
+To reduce exposure, production platforms may disable automatic core dumps or allow them only under approved break-glass. Decisions must weigh incident forensics against availability; do not disable organizational forensic protections without policy approval.
 
-### 12.5. Tài nguyên và hiệu năng
+### 12.5. Resources and performance
 
-Core file kích thước lớn có thể đầy disk, ảnh hưởng node/cluster; cần quota, destination, alert và TTL. Capture permission không đồng nghĩa service vẫn khỏe khi kích hoạt.
+Large core files can fill disks and disrupt nodes/clusters; enforce quotas, destinations, alerts, and TTLs. Having capture permission does not ensure the service stays healthy when triggered.
 
-### 12.6. Process command line và environment
+### 12.6. Process command line and environment
 
-Diagnostics có thể lộ JVM arguments, environment variables, system properties, mount paths, service endpoints. Tránh secrets trong command-line arguments; hạn env dump và `printenv` vào ticket/CI. Dù secrets được cấp bằng env, chúng vẫn có thể xuất hiện trong core/heap/misc reports.
+Diagnostics can expose JVM arguments, environment variables, system properties, mount paths, and service endpoints. Avoid secrets in command-line arguments; avoid dumping env or `printenv` into tickets/CI. Even when secrets are passed via env vars, they can still surface in core/heap/misc reports.
 
 ### 12.7. Linux capabilities/permissions
 
-Host process introspection có thể cần quyền cao (ptrace/debug/privileged container), mở nguy cơ đọc process khác. Không cấp capabilities toàn cluster cho routine debugging; dùng approved, scoped tooling và audit.
+Host process introspection may require elevated privileges (`ptrace`/debug/privileged containers), creating risk of reading other processes. Never grant cluster-wide capabilities for routine debugging; use approved, scoped tooling with auditing.
 
 ### 12.8. Secure investigation
 
-Một native crash có thể cần vendor phân tích. Ưu tiên symbolized stack/minidump có kiểm soát nếu đủ; nếu full core bắt buộc, chuyển trong protected channel với approval, region/contract/retention và evidence. Không tự gọi binary minidump “anonymized”.
+A native crash may require vendor analysis. Prefer controlled symbolized stacks/minidumps when sufficient; if a full core dump is mandatory, transfer over a protected channel with approval, region/contract/retention, and evidence. Never call a binary minidump “anonymized.”
 
-## 13. Spring Boot logging: giữ dữ liệu trong boundaries
+## 13. Spring Boot logging: keeping data inside boundaries
 
-### 13.1. Structured metadata tốt hơn dump object
+### 13.1. Structured metadata beats object dumps
 
 Anti-pattern:
 
@@ -621,7 +621,7 @@ log.debug("payload={}", requestBody);
 log.info("Authorization header={}", authorizationHeader);
 ```
 
-Các lệnh có thể ghi PII, nested fields, credentials hoặc raw message. Logs thường có nhiều recipients, indexes, retention và export khác database.
+These calls can write PII, nested fields, credentials, or raw messages. Logs typically have broader recipients, indexes, retention, and exports than databases.
 
 ### 13.2. Safe diagnostic event
 
@@ -633,58 +633,58 @@ log.error(
     "DB_WRITE_TIMEOUT");
 ```
 
-Ghi requestRef giả/opaque, operation, safe reason code, timestamp, service version, outcome. Không cần email, grade, serialized entity để phát hiện timeout. Nếu stack trace thật cần, capture theo exception policy và kiểm message/causes.
+Log a fake/opaque `requestRef`, operation, safe reason code, timestamp, service version, and outcome. Emails, grades, or serialized entities are unnecessary to diagnose a timeout. When stack traces are genuinely needed, capture per exception policy and inspect messages/causes.
 
-### 13.3. Không để `toString()` của DTO leak
+### 13.3. Do not let DTO `toString()` leak
 
-Java record mặc định có `toString()` hiển thị components, Lombok `@Data` cũng có thể sinh `toString` chứa fields. Logging `requestDto` có thể in raw PII. Đừng dựa vào tên class `SafeRequest`; dùng safe logging wrapper hoặc explicit field allowlist.
+Java records have default `toString()` methods printing all components, and Lombok `@Data` can also generate `toString` containing every field. Logging `requestDto` can print raw PII. Never rely on a class name like `SafeRequest`; use safe logging wrappers or explicit field allowlists.
 
 ### 13.4. Parameter binding logs
 
-Hibernate/ORM có logging cho SQL statements và, ở một số phiên bản/category, JDBC bind values. Logging SQL text khác logging bind values; `show_sql` không nhất thiết in giá trị parameters. Khi bật TRACE cho ORM/driver, **xác minh version/category và actual log output**, vì có thể làm lộ email, note hoặc token.
+Hibernate/ORMs have loggers for SQL statements and, depending on version/category, JDBC bind values. Logging SQL text differs from logging bind values; `show_sql` does not necessarily print parameter values. When enabling TRACE for an ORM/driver, **verify the version/category and actual log output**, as it may expose emails, notes, or tokens.
 
-### 13.5. Exception messages do nguồn bên ngoài tạo
+### 13.5. Exception messages built from external inputs
 
-`IllegalArgumentException("Invalid email " + email)` làm raw email xuất hiện khi logger ghi exception. Redact ở log sink chỉ là lớp phụ; tốt hơn thiết kế exception message chứa safe codes/references ngay từ nơi throw. Exception từ thư viện có thể chứa URL/headers/query; review/chặn trước external telemetry.
+`IllegalArgumentException("Invalid email " + email)` injects raw email whenever the exception is logged. Redacting at the log sink is only a secondary layer; design exception messages with safe codes/references right where they are thrown. Library exceptions may also embed URLs/headers/queries; review/block before external telemetry.
 
 ### 13.6. MDC/tracing context
 
-MDC có thể lưu `tenantRef`, `learnerRef` hoặc email, và tự gắn vào mọi log của thread. Chỉ dùng approved context fields, tránh full user identifiers khi không cần, clear context đúng ở thread pools và async boundaries. Không truyền raw bearer token làm correlation ID.
+MDC may hold `tenantRef`, `learnerRef`, or email and attach them automatically to every log on that thread. Use only approved context fields, omit full user identifiers when unneeded, and clear context properly across thread pools and async boundaries. Never pass raw bearer tokens as correlation IDs.
 
-### 13.7. Logger level là config có rủi ro
+### 13.7. Logger levels are high-risk configuration
 
-Bật DEBUG/TRACE có thể làm lộ request/SQL payload do libraries có behavior khác nhau. Review level changes như một privileged production change, có expiry/rollback và test. Không để nhân viên bật TRACE qua HTTP request header từ Internet.
+Enabling DEBUG/TRACE can expose request/SQL payloads because libraries behave differently. Treat level changes as privileged production changes with expiry/rollback and testing. Never let callers enable TRACE via an Internet HTTP request header.
 
 ### 13.8. Spring Boot profile boundaries
 
-Dev/test có thể có verbose logs nhưng chỉ dùng synthetic fixtures. Production profile cần safe defaults, không activate debug flags ngẫu nhiên qua môi trường/cấu hình copy. Một `application-dev.yml` vô tình deploy lên production có thể mở logging; CI kiểm packaged config và runtime effective properties.
+Dev/test may use verbose logs only with synthetic fixtures. Production profiles require safe defaults and must not accidentally activate debug flags via copied env/configs. An `application-dev.yml` deployed to production by mistake can open logging; CI should check packaged configs and runtime effective properties.
 
-## 14. Spring Boot Actuator và diagnostic endpoints
+## 14. Spring Boot Actuator and diagnostic endpoints
 
-### 14.1. Quản lý bề mặt Actuator
+### 14.1. Managing the Actuator surface
 
-Spring Boot Actuator có management endpoints tùy dependencies/config/version; một số khả năng quản lý như health, metrics, loggers, thread/heap diagnostics khi enabled có thể tiết lộ runtime information. **Không giả định mọi endpoint luôn exposed/enable mặc định**; kiểm effective configuration ở phiên bản đang dùng.
+Spring Boot Actuator provides management endpoints depending on dependencies/config/version; capabilities such as health, metrics, loggers, and thread/heap diagnostics can reveal runtime information when enabled. **Do not assume every endpoint is always enabled/exposed by default**; verify effective configuration for the exact version in use.
 
 ### 14.2. Heapdump endpoint
 
-Nếu `heapdump` endpoint enabled và exposed, người có quyền gọi có thể tải snapshot chứa sensitive heap. Cần restrict access ở management plane, authn/authz/network boundaries, explicit incident approval, audit và controlled artifact storage. Không expose unauthenticated trên Internet.
+If the `heapdump` endpoint is enabled and exposed, authorized callers can download snapshots holding sensitive heap memory. Restrict access on the management plane via authn/authz/network boundaries, explicit incident approval, auditing, and controlled artifact storage. Never expose unauthenticated to the Internet.
 
 ### 14.3. Env/configprops
 
-Endpoints mô tả environment/configuration có thể có sanitization theo framework/version. **Sanitization/masking không là lý do public endpoint**, và custom properties có thể không được nhận diện hết. Review thực tế output với synthetic secret fixtures.
+Environment/configuration endpoints may apply sanitization depending on framework/version. **Sanitization/masking does not justify making an endpoint public**, and custom properties might not be recognized. Review actual output using synthetic secret fixtures.
 
 ### 14.4. Loggers endpoint
 
-Nếu cho thay logger levels động, một actor có thể bật TRACE rồi thu PII từ subsequent requests. Hạn write access, set time-bounded changes/rollback, audit actor/reason. Không cấp quyền rộng chỉ vì endpoint không trực tiếp trả secrets.
+If dynamic logger-level changes are allowed, an actor could switch to TRACE and harvest PII from subsequent requests. Restrict write access, enforce time-bounded changes/rollbacks, and audit actor/reason. Never grant broad access merely because the endpoint does not return secrets directly.
 
-### 14.5. Management server tách mạng
+### 14.5. Network-isolated management server
 
-Có thể dùng separate management port/network, authentication và gateway rules theo architecture. Tách port không tự đủ nếu được route public/proxy sai. Test authorization từ network/role thực tế.
+A separate management port/network, authentication, and gateway rules can be used per architecture. Port separation alone is insufficient if misrouted/proxied publicly. Test authorization from actual network/role paths.
 
-### 14.6. Mẫu cấu hình giảm exposure
+### 14.6. Exposure-reduction config example
 
 ```yaml
-# Ví dụ học tập, kiểm tra version và deployment thực tế.
+# Learning example; verify against actual version and deployment.
 management:
   endpoints:
     web:
@@ -695,95 +695,95 @@ management:
       show-details: never
 ```
 
-Với config này, các endpoints khác không được expose qua web theo include list, nhưng production còn có JMX/other transports, other app routes và custom management endpoints phải kiểm. **Không xem YAML một mình là audit**; kiểm actual reachable paths, credentials và proxy.
+With this config, other endpoints are excluded from web exposure by the include list, yet production still requires checking JMX/other transports, other app routes, and custom management endpoints. **Never treat YAML alone as an audit**; test actual reachable paths, credentials, and proxies.
 
 ### 14.7. Local file capture vs HTTP download
 
-Đôi khi trực tiếp capture restricted local file dưới operator control an toàn hơn mở remote diagnostic download endpoint. Tuy nhiên local storage cũng có rủi ro; lựa chọn dựa operational needs, incident scope, ACL, deletion và transfer controls.
+Sometimes capturing a restricted local file directly under operator control is safer than opening a remote diagnostic download endpoint. However, local storage carries risks too; decide based on operational needs, incident scope, ACLs, deletion, and transfer controls.
 
 ### 14.8. Spring DevTools
 
-Spring Boot DevTools phục vụ phát triển và có behavior riêng, không nên vô tình đưa vào production/runtime không phù hợp. Kiểm packaging/dependency/profile, không bật remote developer features trong production chỉ để debug nhanh.
+Spring Boot DevTools is for development and has distinct behaviors; it must not slip into production/inappropriate runtimes. Check packaging/dependencies/profiles and never enable remote developer features in production just for quick debugging.
 
 ## 15. REST/HTTP request-response dump control
 
-### 15.1. Raw body logging đặc biệt rủi ro
+### 15.1. Raw body logging is especially risky
 
-Một endpoint `POST /assessments/submit` có thể chứa câu trả lời thi, learner token, file attachments và trace metadata. Logging toàn body để điều tra 400/500 tạo PII copies với retention/ACL khác.
+An endpoint like `POST /assessments/submit` may carry exam answers, learner tokens, file attachments, and trace metadata. Logging entire bodies to investigate 400/500 errors creates PII copies with different retention/ACLs.
 
 ### 15.2. Controller/Filter/Interceptor
 
-`ContentCachingRequestWrapper` hoặc response wrappers có thể cho code đọc body đã cache trong một số luồng, nhưng việc cache/log raw content rất nhạy, tiêu thụ memory và có semantics phụ thuộc thời điểm body được consume. Không thêm filter logging mọi JSON cho production. Nếu cần requestRef/timing/status, log chỉ metadata.
+`ContentCachingRequestWrapper` or response wrappers can let code read cached bodies in certain flows, yet caching/logging raw content is sensitive, consumes memory, and has semantics tied to when the body is consumed. Never add a filter logging all JSON in production. When `requestRef`/timing/status are needed, log metadata only.
 
 ### 15.3. HTTP clients/Feign/WebClient
 
-Client-side wire logging có thể capture outbound Authorization, body và response từ external vendors. Kiểm `FULL` logging level ở HTTP clients và actual effective config, không bật globally; exception/retry interceptors cũng có thể dump body.
+Client-side wire logging can capture outbound `Authorization` headers, bodies, and responses from external vendors. Audit `FULL` logging levels on HTTP clients and actual effective configs—never enable globally; exception/retry interceptors can also dump bodies.
 
 ### 15.4. Gateway/proxy/WAF
 
-Reverse proxies, API gateways và WAF có thể ghi URI, headers, payload samples hoặc block reasons. Một service log an toàn chưa đủ nếu edge gateway vẫn lưu raw query/cookie. Inventory tất cả collection points, region/retention/vendor access.
+Reverse proxies, API gateways, and WAFs can log URIs, headers, payload samples, or block reasons. Safe service logging alone is insufficient if an edge gateway still stores raw queries/cookies. Inventory all collection points, regions/retention, and vendor access.
 
 ### 15.5. HAR capture
 
-Browser HAR có thể chứa cookies, auth headers, URLs, request/response bodies và timings; ngay cả khi chỉ xem UI bug, cần sanitize/inspect trước share. Browser screenshot cũng có thể lộ user data hoặc session state. Tốt nhất reproduce với synthetic account khi được.
+Browser HARs can store cookies, auth headers, URLs, request/response bodies, and timings; even for a UI bug, inspect/sanitize before sharing. Browser screenshots can also expose user data or session state. Reproduce with a synthetic account whenever possible.
 
-### 15.6. Response-body capture cho debugging
+### 15.6. Response-body capture for debugging
 
-Nếu buộc phải capture một response, scope endpoint/tenant/case và được duyệt; test redaction ở nested properties, headers, attachments và alternate representations. Không bật global body capture khi tìm bug một user.
+If capturing a response is unavoidable, scope it to an approved endpoint/tenant/case; test redaction across nested properties, headers, attachments, and alternate representations. Never enable global body capture to hunt a single-user bug.
 
 ### 15.7. URL/query parameter leakage
 
-Đưa `email`/`token` vào URL làm chúng xuất hiện ở access logs, browser history, referrer hoặc APM. Không dựa vào việc “body logging đã tắt” để kết luận an toàn. Thiết kế APIs tránh direct PII trong URLs khi có thể và bảo vệ logs.
+Putting `email`/`token` in URLs sends them into access logs, browser history, referrers, and APM. Never conclude you are safe just because “body logging is off.” Design APIs to avoid direct PII in URLs whenever possible and protect logs.
 
-### 15.8. Error response và echo
+### 15.8. Error responses and echoing
 
-Một error handler có thể serialize rejected payload/SQL value hoặc exception cause. Dùng normalized error response với requestRef/code và context không nhạy; ghi safe diagnostic metadata. Không gửi stack traces/raw field values tới client.
+An error handler may serialize rejected payloads/SQL values or exception causes. Return a normalized error response with `requestRef`/code and non-sensitive context; log safe diagnostic metadata. Never return stack traces/raw field values to clients.
 
-## 16. PostgreSQL và database dump control
+## 16. PostgreSQL and database dump control
 
-### 16.1. Full database dump mang nội dung gốc
+### 16.1. Full database dumps carry raw source contents
 
-`pg_dump` có thể sao lưu schema và dữ liệu của tables/objects theo options/privileges. Nếu dùng để reproduce lỗi ở laptop, nó tạo copy dữ liệu sản xuất gồm những columns/rows ngoài mục đích. **Đừng dùng full prod dump như test fixture mặc định.**
+`pg_dump` can back up schemas and data for tables/objects depending on options/privileges. Used to reproduce a bug on a laptop, it creates a copy of production data with columns/rows outside scope. **Never use a full prod dump as a default test fixture.**
 
-### 16.2. Ưu tiên phương án ít dữ liệu hơn
+### 16.2. Prefer lower-data alternatives
 
-- Dùng synthetic rows tái hiện constraints/race/locking.
-- Reproduce bằng structure/schema-only backup nếu lỗi liên quan schema, **kiểm DDL comments/defaults** không chứa secrets.
-- Dùng aggregate counts/EXPLAIN plans với bounded context.
-- Tạo scoped/test dataset trong restricted environment khi thật cần.
-- Chỉ xuất approved fields/rows và kiểm actual artifact.
+- Use synthetic rows reproducing constraints/races/locking.
+- Reproduce with a structure/schema-only backup for schema bugs, **verifying DDL comments/defaults** contain no secrets.
+- Use aggregate counts/EXPLAIN plans with bounded context.
+- Build a scoped/test dataset inside a restricted environment when truly needed.
+- Export only approved fields/rows and verify the actual artifact.
 
-### 16.3. Schema-only có thể vẫn nhạy
+### 16.3. Schema-only dumps can still be sensitive
 
-DDL chứa table/column names, comments, defaults, function definitions, access patterns và infrastructure information. Một dump không có row data chưa chắc public. Review trước vendor share.
+DDL contains table/column names, comments, defaults, function definitions, access patterns, and infrastructure details. A dump without row data is not automatically public. Review before sharing with vendors.
 
 ### 16.4. SQL `EXPLAIN`
 
-`EXPLAIN` giúp xem query plan; `EXPLAIN ANALYZE` thực thi query (với behavior/side effects tùy statement), có thể ảnh hưởng dữ liệu/hiệu năng. Không chạy trong production chỉ để debug mà không xem permissions/impact. Plan text/SQL cũng có thể tiết lộ constants/relations.
+`EXPLAIN` shows the query plan; `EXPLAIN ANALYZE` executes the query (with behavior/side effects depending on the statement), potentially affecting data/performance. Never run it in production just to debug without checking permissions/impact. Plan text/SQL can also expose constants/relations.
 
-### 16.5. SQL literals và bind values
+### 16.5. SQL literals and bind values
 
-`SELECT ... WHERE email='person@example.test'` có thể xuất thẳng email trong statement logs; parameterized query giảm nguy cơ đưa literals vào SQL text nhưng logger/driver có thể ghi values. Cần hạn logging, test actual output và protected context.
+`SELECT ... WHERE email='person@example.test'` can place the email directly into statement logs; parameterized queries reduce literals in SQL text, though loggers/drivers may still capture bind values. Restrict logging, test actual output, and protect contexts.
 
 ### 16.6. Row/column projection
 
-Một lỗi liên quan `assessment_score` có thể chỉ cần synthetic score patterns hoặc approved minimal records; không cần `full_name`, `guardian_phone`, `support_note`. Đánh giá both columns/rows, tenant, time window, purpose và output.
+A bug involving `assessment_score` may need only synthetic score patterns or approved minimal records—never `full_name`, `guardian_phone`, or `support_note`. Evaluate both columns/rows, tenant, time window, purpose, and outputs.
 
-### 16.7. Database exports vào BI/CSV/XLSX
+### 16.7. Database exports to BI/CSV/XLSX
 
-Một CSV được tạo từ psql/BI dù không gọi `pg_dump` vẫn là data dump nếu chứa records; Excel hidden sheets/comments/metadata có thể rò thêm. Output contract, storage/retention/transfer control như với database snapshot.
+A CSV exported from `psql`/BI is still a data dump if it holds records even without calling `pg_dump`; Excel hidden sheets/comments/metadata can leak more. Apply output contracts and storage/retention/transfer controls just like database snapshots.
 
-### 16.8. Restore không phải môi trường sạch
+### 16.8. Restores are not clean environments
 
-Test DB restore từ production dump vẫn là production-derived data; staging có network rộng và logging verbose hơn, nên nguy cơ tăng. Dùng isolated environment, approved transformation, credentials, TTL, delete/reconciliation; ưu tiên synthetic fixtures.
+A test DB restored from a production dump remains production-derived data; staging often has broader networks and more verbose logging, increasing risk. Use isolated environments, approved transformations, scoped credentials, TTLs, and delete/reconciliation—and prefer synthetic fixtures.
 
-## 17. Kafka/AMQP message dumps, DLQ và replay
+## 17. Kafka/AMQP message dumps, DLQs, and replay
 
-### 17.1. Debug một consumer không có nghĩa đọc toàn broker
+### 17.1. Debugging one consumer does not mean reading the whole broker
 
-Khi message xử lý thất bại, engineer có thể muốn export topic hoặc replay toàn lịch sử. Full event payload có thể chứa learner IDs, grades, support notes, headers, tokens và tenant identifiers. Hạn phạm vi theo eventId/schemaRef/partition/time, hoặc dùng synthetic event tái hiện.
+When message processing fails, engineers may want to export a topic or replay full history. Full event payloads can hold learner IDs, grades, support notes, headers, tokens, and tenant identifiers. Scope by `eventId`/`schemaRef`/partition/time, or replay synthetic events.
 
-### 17.2. Diagnostic tối thiểu cho consumer
+### 17.2. Minimal diagnostics for consumers
 
 ```json
 {
@@ -798,113 +798,113 @@ Khi message xử lý thất bại, engineer có thể muốn export topic hoặc
 }
 ```
 
-Tất cả là dữ liệu giả. `rawPayloadInLog=false` phải được kiểm thực; cờ tự khai không chứng minh error/stacktrace không có message body.
+All values are synthetic. `rawPayloadInLog=false` must be empirically verified; a self-reported flag does not prove error/stacktraces lack message bodies.
 
-### 17.3. Dead-letter queue chứa payload gốc
+### 17.3. Dead-letter queues hold raw payloads
 
-DLQ có thể chứa raw failed message, headers, stack trace hoặc connector metadata. Nó phải inherit classification tương xứng source, có separate ACL/retention và egress review. Không gửi nguyên DLQ entry vào Slack/email/ticket chỉ để nhờ trợ giúp.
+A DLQ can retain raw failed messages, headers, stack traces, or connector metadata. It must inherit classification matching the source, with separate ACLs/retention and egress review. Never paste raw DLQ entries into Slack/email/tickets just to ask for help.
 
-### 17.4. Message key và headers
+### 17.4. Message keys and headers
 
-Producer có thể đặt Kafka key = email, user ID hoặc signed URL; event body đã redact vẫn rò qua key/header. Debug dump tool cần inspect **payload + key + headers + metadata** trong protected environment, không chỉ JSON body.
+Producers may set Kafka keys to email, user ID, or signed URLs; a redacted event body still leaks via keys/headers. Debug dump tools must inspect **payload + key + headers + metadata** inside a protected environment, not just the JSON body.
 
-### 17.5. Replay và deleted subjects
+### 17.5. Replay and deleted subjects
 
-Replay topic cũ có thể tái tạo dữ liệu người học đã xóa, kể cả khi current DB đã purge; consumer nên kiểm authoritative deletion/retention state và version/tombstone epochs trước khi rehydrate. Replay trong staging từ raw prod topic cũng tạo data copy mới.
+Replaying an old topic can recreate deleted learner data even after the current DB purged it; consumers should check authoritative deletion/retention state and version/tombstone epochs before rehydrating. Replaying a raw prod topic in staging also creates a new data copy.
 
 ### 17.6. Consumer snapshots
 
-Một connector/stream processor có thể lưu state stores/checkpoints, changelog topics và disk snapshots. Không quên khi xóa/retention hoặc incident scope, vì đó là diagnostic/copy artifacts nằm ngoài primary topic.
+Connectors/stream processors can store state stores/checkpoints, changelog topics, and disk snapshots. Do not overlook them in deletion/retention or incident scope, as they are diagnostic/copy artifacts outside the primary topic.
 
 ### 17.7. Broker introspection permissions
 
-Chỉ cho authorized operators xem messages trong case, không mở quyền consume mọi topic cho toàn dev team. Read topic metadata có thể khác read payload; audit mọi download/replay có khả năng đọc personal data.
+Restrict message viewing in a case to authorized operators rather than letting the entire dev team consume every topic. Reading topic metadata can be separated from reading payloads; audit any download/replay capable of reading personal data.
 
-### 17.8. Schema debugging an toàn
+### 17.8. Safe schema debugging
 
-Nếu lỗi Avro/Protobuf/JSON Schema, thường đủ schema version, field path, wire compatibility metadata và synthetic payload cùng format. Không nhất thiết cần event production có email/grade thật.
+For Avro/Protobuf/JSON Schema failures, schema version, field path, wire-compatibility metadata, and a synthetic payload of matching format usually suffice. Real production events with actual emails/grades are rarely necessary.
 
-## 18. Network capture, PCAP và decrypted traffic
+## 18. Network captures, PCAP, and decrypted traffic
 
-### 18.1. PCAP có thể ít hoặc nhiều dữ liệu
+### 18.1. PCAPs can contain little or a lot of data
 
-Một packet capture ở điểm mạng chỉ thấy encrypted TLS records có thể giới hạn nội dung nhưng vẫn chứa IP, ports, SNI trong những tình huống cụ thể, timing và traffic patterns. Capture ở điểm **trước encryption/sau decryption** hoặc qua proxy có khả năng chứa HTTP headers/body, credentials và personal data. Mức nhạy phụ thuộc điểm thu và cấu hình.
+A network-point packet capture seeing only encrypted TLS records limits payload exposure, yet still reveals IPs, ports, SNI in specific scenarios, timings, and traffic patterns. Capturing **before encryption/after decryption** or via proxy can capture HTTP headers/bodies, credentials, and personal data. Sensitivity depends on capture point and configuration.
 
-### 18.2. Scope và filter
+### 18.2. Scope and filters
 
-Ưu tiên flow metadata/latency/histogram trước full packet payload. Nếu cần PCAP, giới hạn target service/ports/time, capture size và packet fields theo công cụ, với authorization. Không đặt sniffer trên toàn cluster để điều tra timeout một microservice khi không có căn cứ.
+Prefer flow metadata/latency/histograms over full packet payloads. When PCAP is needed, bound target service/ports/time, capture size, and packet fields per tool, with authorization. Never run a cluster-wide sniffer to debug one microservice's timeout without justification.
 
-### 18.3. Không coi IP address luôn vô hại
+### 18.3. Never treat IP addresses as always harmless
 
-Địa chỉ IP, device identifiers, DNS queries và timing có thể liên kết user/tenant/organization hoặc tiết lộ nội dung hoạt động. Dù payload TLS encrypted, network metadata vẫn cần classification và retention.
+IP addresses, device identifiers, DNS queries, and timings can link users/tenants/organizations or reveal activity content. Even with TLS-encrypted payloads, network metadata still requires classification and retention.
 
 ### 18.4. TLS key material
 
-Không thu/share TLS session keys hoặc decrypted proxy captures ngoài scoped incident response. Một SSL key log có thể làm traffic trước đó giải mã được nếu có captures tương ứng; bảo vệ như secret material và rotate/revoke theo policy khi lộ.
+Never collect/share TLS session keys or decrypted proxy captures outside scoped incident response. An SSL key log can decrypt earlier traffic if matching captures exist; protect it as secret material and rotate/revoke per policy if exposed.
 
-### 18.5. HAR khác PCAP
+### 18.5. HAR differs from PCAP
 
-HAR thường mô tả HTTP exchanges ở browser/devtools và có thể chứa application-layer contents kể cả HTTPS đã được browser giải mã. PCAP trên wire có thể chỉ thấy ciphertext khi TLS đúng; không đồng nhất hai loại, phải đánh giá actual data.
+HAR typically records HTTP exchanges inside browsers/devtools and can contain application-layer contents even over HTTPS once decrypted by the browser. Wire PCAP may see only ciphertext when TLS is intact; never equate the two—evaluate actual data.
 
 ### 18.6. Vendor capture agents
 
-APM/observability/network tools từ vendor có thể giữ data ở cloud khác vùng; review product config, default sampling, legal basis/contract, retention, employee access và ability to delete. Không bật full request capture nếu mục đích chỉ là latency.
+Vendor APM/observability/network tools may store data in clouds across regions; review product config, default sampling, legal basis/contracts, retention, employee access, and deletion capability. Never enable full request capture when only latency is needed.
 
-### 18.7. PCAP redaction giới hạn
+### 18.7. PCAP redaction limits
 
-Xóa IP/email trong bản text export không chắc loại toàn sensitive metadata trong raw PCAP. Nếu không chứng minh sanitization, không chuyển file thành INTERNAL/PUBLIC. Xuất derived safe summaries như flow counts/latencies khi đủ.
+Stripping IPs/emails in a text export does not guarantee all sensitive metadata is gone from the raw PCAP. Without proven sanitization, never downgrade the file to `INTERNAL`/`PUBLIC`. Export derived safe summaries like flow counts/latencies when sufficient.
 
 ### 18.8. Network incident notes
 
-Ghi kết luận về destination, packet loss, retransmission và safe flow references; tránh toàn URLs chứa signed parameters, cookies hoặc query PII. Nếu cần exact request header làm evidence, lưu protected artifact có TTL/approval.
+Record conclusions on destinations, packet loss, retransmissions, and safe flow references; omit full URLs containing signed parameters, cookies, or query PII. If exact request headers are needed as evidence, store a protected artifact with TTL/approval.
 
-## 19. Screenshots, browser recordings và UI diagnostics
+## 19. Screenshots, browser recordings, and UI diagnostics
 
-### 19.1. Ảnh có thể là “dump” trực quan
+### 19.1. Images can be visual “dumps”
 
-Screenshot dashboard có learner names, grades, email, health/support notes hoặc admin tokens có thể bị đưa vào issue tracker công khai. Một video session replay thường ghi nhiều hành động/fields hơn ảnh tĩnh. Quản trị như một data artifact, không coi “chỉ là ảnh lỗi giao diện” là vô hại.
+Dashboard screenshots showing learner names, grades, emails, health/support notes, or admin tokens can end up in public issue trackers. Video session replays typically capture even more actions/fields than static images. Govern them as data artifacts—never assume “it's just a UI bug picture” is harmless.
 
-### 19.2. Reproduce bằng synthetic account
+### 19.2. Reproduce with synthetic accounts
 
-Với lỗi layout, dùng test learner có dữ liệu fake/synthetic và state tương tự; nếu bug phụ thuộc unicode, long names, null fields, timezone, tạo fixtures không chứa PII. Đây thường là cách tốt hơn chụp màn hình account thực.
+For layout bugs, use a test learner with fake/synthetic data and matching state; if the bug depends on Unicode, long names, null fields, or timezones, craft PII-free fixtures. This is almost always better than screenshotting real accounts.
 
 ### 19.3. Browser console
 
-`console.log(userProfile)` có thể hiển thị raw response; browser crash reports, extension logs và devtools exports có thể giữ giá trị ngoài database. Không copy nguyên console với tokens vào ticket.
+`console.log(userProfile)` can print raw responses; browser crash reports, extension logs, and devtools exports can hold values outside the database. Never paste raw console output containing tokens into tickets.
 
-### 19.4. Screen recording
+### 19.4. Screen recordings
 
-Recording có thể chứa tabs khác, notifications, clipboard, private messages và credentials. Giới hạn capture window/app, tắt notifications không cần, kiểm preview trước share, và có quyền/retention phù hợp; blur sau ghi có thể bỏ sót frames.
+Recordings can capture other tabs, notifications, clipboards, private messages, and credentials. Restrict capture to a single window/app, mute unneeded notifications, review previews before sharing, and apply proper access/retention; post-recording blurring can miss frames.
 
 ### 19.5. Image redaction
 
-Che vùng PII trên screenshot có thể đủ cho một số tình huống, nhưng cần kiểm pixels gốc, thumbnails, metadata, history/version của công cụ chỉnh sửa và export đúng final version. Không đính kèm original cùng redacted copy.
+Masking PII regions on a screenshot may suffice in some cases, provided you check original pixels, thumbnails, metadata, editor history/versions, and export the true final version. Never attach the original alongside the redacted copy.
 
-### 19.6. PDF/Office embedded content
+### 19.6. Embedded content in PDF/Office files
 
-Một tài liệu screenshot đã đặt vào DOCX/PDF có thể còn comments, tracked changes, hidden sheets hoặc underlying searchable text. Kiểm format-specific content trước external share; visual inspection không tự đủ.
+A screenshot placed inside a DOCX/PDF may retain comments, tracked changes, hidden sheets, or underlying searchable text. Inspect format-specific contents prior to external sharing; visual inspection alone is insufficient.
 
 ### 19.7. Safe screenshot policy
 
-Ghi assetRef, purpose, classification, recipient, expiry và review state. Không chia sẻ qua public channels vì “ảnh chỉ có PII một phần”. Hạn link preview/auto indexing nếu ảnh chứa dữ liệu nhạy.
+Record `assetRef`, purpose, classification, recipient, expiry, and review state. Never share in public channels claiming “the image only has partial PII.” Disable link previews/auto-indexing when images contain sensitive data.
 
-### 19.8. Dữ liệu học viên chưa thành niên
+### 19.8. Minor learners' data
 
-Nếu platform phục vụ trẻ em/học viên nhỏ tuổi, việc capture màn hình có hình ảnh/guardian contact có thể cần controls đặc biệt theo pháp luật/chính sách áp dụng. Không suy quyền chụp/chia sẻ chỉ vì nhân viên support có quyền xem trang đó.
+If a platform serves children/minor learners, capturing screens with photos or guardian contacts may carry special controls under applicable laws/policies. Do not infer capture/sharing rights merely because support staff can view that page.
 
-## 20. CI/CD, unit tests, integration tests và snapshot artifacts
+## 20. CI/CD, unit tests, integration tests, and snapshot artifacts
 
-### 20.1. Test logs là data store
+### 20.1. Test logs are data stores
 
-JUnit XML/HTML reports, failed assertions, test snapshots, build logs, screenshots, temporary files, coverage/profiler outputs và core dumps có thể được giữ bởi CI provider. Một assert như:
+JUnit XML/HTML reports, failed assertions, test snapshots, build logs, screenshots, temp files, coverage/profiler outputs, and core dumps can be retained by the CI provider. An assertion such as:
 
 ```java
 assertEquals(expectedLearnerEntity, actualLearnerEntity);
 ```
 
-có thể khiến framework in `toString()` của cả hai objects vào test failure report. Nếu tests dùng production-derived data, report chứa PII. Tránh assertion messages tự in raw payload; dùng synthetic fixture và safe field-specific comparisons.
+can cause the framework to print `toString()` of both objects into the test failure report. If tests use production-derived data, the report contains PII. Avoid assertion messages printing raw payloads; use synthetic fixtures and safe field-specific comparisons.
 
-### 20.2. Test fixture phải tổng hợp
+### 20.2. Test fixtures must be synthetic
 
 ```json
 {
@@ -916,91 +916,91 @@ có thể khiến framework in `toString()` của cả hai objects vào test fai
 }
 ```
 
-`example.test` dùng cho ví dụ. Không sao chép production row rồi chỉ thay `full_name`; timestamps, course, scores, free text và stable IDs vẫn có thể link người thật.
+`example.test` is reserved for examples. Never copy a production row and change only `full_name`; timestamps, courses, scores, free text, and stable IDs can still link to a real person.
 
 ### 20.3. Snapshot testing
 
-Snapshot test lưu JSON/HTML/UI output để so sánh. Nếu snapshot được sinh từ real API traffic, nó có thể trở thành data export trong Git repository và build artifacts. Tạo synthetic input, redact deterministic fields phù hợp, review những snapshot được commit.
+Snapshot tests save JSON/HTML/UI outputs for comparison. If snapshots are generated from real API traffic, they become data exports inside the Git repository and build artifacts. Use synthetic inputs, redact deterministic fields properly, and review committed snapshots.
 
-### 20.4. Debug artifacts theo failure
+### 20.4. Failure-triggered debug artifacts
 
-Một CI option `upload all test artifacts on failure` có thể đẩy heap/trace/http dump lên third-party CI with broad access. Chỉ allowlist artifacts được phê duyệt; raw captures quarantine riêng nếu cần, TTL và role.
+A CI setting like `upload all test artifacts on failure` can push heap/trace/HTTP dumps to third-party CI with broad access. Allowlist only approved artifacts; quarantine raw captures separately if needed, with TTL and role restrictions.
 
-### 20.5. Secrets ở command output
+### 20.5. Secrets in command output
 
-Build scripts có thể bật shell `set -x` hoặc in environment variables/command arguments, làm lộ tokens trong logs. Dùng secret store, masking bổ sung, tắt verbose printing; đừng nghĩ CI masker bắt mọi biến thể/encoding của secret.
+Build scripts may enable shell `set -x` or print env variables/command args, exposing tokens in logs. Use secret stores, extra masking, and disable verbose printing; never assume a CI masker catches every variant/encoding of a secret.
 
-### 20.6. Testcontainer/local DB restore
+### 20.6. Testcontainer/local DB restores
 
-Một Docker volume của Postgres test có thể giữ dữ liệu sau test nếu cleanup fail. Dùng synthetic seeds, cleanup on success/failure, resource TTL; không restore raw production DB vào Testcontainers chỉ để reproduce lỗi.
+A Postgres test Docker volume can retain data after tests if cleanup fails. Use synthetic seeds, clean up on both success and failure, and enforce resource TTLs; never restore a raw production DB into Testcontainers just to reproduce a bug.
 
 ### 20.7. Coverage reports
 
-Source-code coverage thường không cần raw user records, nhưng test names/logs có thể chứa IDs hoặc query strings. Phân biệt code coverage metrics ít nhạy với logs/artifacts đi kèm; audit upload manifest.
+Source-code coverage usually needs no raw user records, yet test names/logs can include IDs or query strings. Separate low-sensitivity code coverage metrics from accompanying logs/artifacts; audit upload manifests.
 
 ### 20.8. CI permissions
 
-Không cho mọi contributor ngoài tổ chức tải restricted debug artifacts hoặc access secrets of production. Phân quyền runner/tokens, pull request from forks, environment approvals và artifact retention; test explicit access paths trong hệ thống đang dùng.
+Never let external contributors download restricted debug artifacts or access production secrets. Scope runner/token permissions, forked pull requests, environment approvals, and artifact retention; test explicit access paths in your actual CI system.
 
-## 21. Database test data: tránh raw clone khi debug
+## 21. Database test data: avoiding raw clones when debugging
 
-### 21.1. “Lấy một record thật” vẫn có thể quá phạm vi
+### 21.1. “Pulling one real record” can still be over-scoped
 
-Một nhân viên cần reproduce bug format ngày sinh có thể dùng synthetic date edge case, không cần lấy hồ sơ người thật. Khi dữ liệu cá nhân có nhiều trường, `SELECT * WHERE id = ...` tạo unnecessary exposure.
+An engineer reproducing a birth-date formatting bug can use a synthetic date edge case rather than pulling a real person's profile. When personal records have many fields, `SELECT * WHERE id = ...` creates unnecessary exposure.
 
-### 21.2. Model source fields theo purpose
+### 21.2. Model source fields by purpose
 
-Ví dụ lỗi đếm attempts theo learner chỉ cần:
+For example, a bug counting attempts per learner only needs:
 
 ```sql
--- Bảng và dữ liệu synthetic giả định, không dùng production.
+-- Hypothetical synthetic table and data; never use production.
 SELECT learner_ref, course_ref, attempt_no, submitted_at
 FROM test_assessment_attempts
 WHERE tenant_ref = 'SYNTH-TENANT-A';
 ```
 
-Không lấy email, phone, support notes, identity documents nếu không ảnh hưởng logic. Khi join/dedup cần stable key trong protected compute, không tự xuất key ra artifacts rộng.
+Omit email, phone, support notes, and identity documents if they do not affect logic. When joins/deduplication need a stable key, keep it inside protected compute rather than exporting keys into broad artifacts.
 
 ### 21.3. Referential integrity
 
-Synthetic data phải tái hiện constraints/timing/collision/foreign keys phù hợp; nếu random data không thể reproduce, hãy tạo fixtures theo business rules thay vì copy production snapshot. Có thể dùng distributions tổng hợp đã duyệt khi thật cần mà không giữ person-level records.
+Synthetic data must reproduce relevant constraints/timings/collisions/foreign keys; if random data cannot reproduce a bug, craft fixtures per business rules instead of copying a production snapshot. Approved aggregate distributions may be used when needed without keeping person-level records.
 
-### 21.4. Sanitized copy vẫn phải đánh giá
+### 21.4. Sanitized copies still require evaluation
 
-Một SQL dump thay email bằng fake nhưng giữ rare course, exact timestamps, score và free-text notes vẫn có thể linkable. Đây là production-derived dataset, không phải guaranteed anonymous/synthetic. Cần privacy assessment trước khi chia sẻ.
+A SQL dump replacing emails with fake ones while retaining rare courses, exact timestamps, scores, and free-text notes remains linkable. It is a production-derived dataset, not guaranteed anonymous/synthetic. Conduct a privacy assessment before sharing.
 
-### 21.5. Tránh phá data integrity
+### 21.5. Avoid corrupting data integrity
 
-Không randomize grade/label của bản dữ liệu nghiệp vụ thật để thử nghiệm nếu việc đó ảnh hưởng audit hoặc quyết định học viên. Tách test environment, tạo dữ liệu mới hoặc approved transformations có kiểm utility.
+Never randomize grades/labels in real operational records to run tests if that affects audits or learner outcomes. Isolate test environments, generate new data, or run approved transformations with utility checks.
 
-### 21.6. Row-level selection và tenant risk
+### 21.6. Row-level selection and tenant risk
 
-Một bug ở tenant A không tự authorize lấy toàn DB đa tenant. Nếu cần scoped copy, xác minh relationship, include chỉ rows/fields cần và xử lý foreign keys. Nếu DB engine không hỗ trợ an toàn trong phạm vi đó, cân nhắc restricted analysis thay external copy.
+A bug in tenant A does not authorize copying an entire multi-tenant DB. If a scoped copy is needed, verify relationships, include only required rows/fields, and handle foreign keys. If the DB engine cannot enforce safe scoping there, choose restricted in-place analysis over external copying.
 
-### 21.7. Expiration và restore
+### 21.7. Expiration and restores
 
-Dev/test DBs thường có privileges lỏng hơn và không có automated retention. Dữ liệu nhạy phải có owner, TTL, cleanup evidence và network/IAM; restore từ backup không được tái tạo removed data without reconciliation.
+Dev/test DBs often have looser privileges and no automated retention. Sensitive data must carry an owner, TTL, cleanup evidence, and network/IAM controls; backup restores must not reintroduce removed data without reconciliation.
 
-### 21.8. Không public sample “để hỏi AI”
+### 21.8. Never post public samples “to ask AI”
 
-Đưa raw production SQL dump, stack trace chứa PII hoặc credentials cho external AI/tool là một data transfer; cần purpose/contract/security review, không làm mặc định. Ưu tiên minimal synthetic reproduction và sanitized code/snippet.
+Sending raw production SQL dumps, PII-laden stack traces, or credentials to an external AI/tool is a data transfer; it requires purpose/contract/security review, never ad hoc pasting. Prefer minimal synthetic reproductions and sanitized code snippets.
 
-## 22. Redaction và sanitization: kỹ thuật và giới hạn
+## 22. Redaction and sanitization: techniques and limits
 
-### 22.1. Hierarchy giảm dữ liệu
+### 22.1. Data-reduction hierarchy
 
-1. **Không capture** nếu mục tiêu có thể giải bằng metadata.
-2. **Tạo synthetic** phù hợp root cause.
-3. **Projection trước capture** (select/query/log field allowlist).
-4. **Aggregate/bound values** khi cần analytics.
-5. **Redact/tokenize** phần cần giữ trong protected workflow.
-6. **Restricted raw dump** chỉ khi được duyệt và alternatives không đủ.
+1. **Do not capture** if metadata solves the goal.
+2. **Generate synthetic** data matching the root cause.
+3. **Project before capture** (select/query/log field allowlist).
+4. **Aggregate/bound values** when analytics are needed.
+5. **Redact/tokenize** only what must remain inside a protected workflow.
+6. **Restricted raw dump** only when approved and alternatives fail.
 
-Redaction sau khi dump đã tạo không xóa source copy hoặc transient logs; luôn ưu tiên giảm dữ liệu trước ranh giới.
+Post-capture redaction does not erase source copies or transient logs; always minimize data before it crosses a boundary.
 
-### 22.2. Whitelist và blacklist
+### 22.2. Whitelists vs blacklists
 
-Blacklist các keys `password,email` có thể bỏ `guardianPhone`, `apiSecret`, nested fields hoặc binary attachments. Whitelist safe fields + schema validation thường dễ review hơn cho structured outputs, nhưng vẫn cần xem field values/context và unknown paths.
+Blacklisting keys like `password,email` can miss `guardianPhone`, `apiSecret`, nested fields, or binary attachments. Allowlisting safe fields plus schema validation is easier to audit for structured outputs, though field values/context and unknown paths still require checks.
 
 ### 22.3. Structured JSON masking
 
@@ -1014,31 +1014,31 @@ Blacklist các keys `password,email` có thể bỏ `guardianPhone`, `apiSecret`
 }
 ```
 
-Giữ route template thay actual path nếu path chứa identifiers; không gửi raw request body hay input tokens. Nếu `requestRef` liên kết được với user, audit/context store phải có quyền.
+Log route templates instead of actual paths when paths embed identifiers; omit raw request bodies and input tokens. If `requestRef` links back to a user, the audit/context store must be access-controlled.
 
-### 22.4. Regex redaction giới hạn
+### 22.4. Regex redaction limits
 
-Regex có thể nhận email/phone theo pattern nhất định, nhưng không nhận mọi tên riêng, rare event, JSON nested field, encoded token, secrets trong stack trace hoặc binary. Test detector false negatives/positives và không tuyên bố artifact clean chỉ từ “0 matches”.
+Regex can match structured email/phone patterns, yet misses arbitrary person names, rare events, nested JSON fields, encoded tokens, secrets in stack traces, and binaries. Test detector false negatives/positives and never declare an artifact clean from “0 matches.”
 
-### 22.5. Hash/token không tự vô danh
+### 22.5. Hashes/tokens do not auto-anonymize
 
-`SHA-256(email)` có thể bị dictionary attack; HMAC khi giữ key an toàn có thể giảm offline guessing cho actor không có key, nhưng digest ổn định vẫn linkable. Token vault có mapping lại người thật; phân loại theo context.
+`SHA-256(email)` is vulnerable to dictionary attacks; HMAC with a securely held key resists offline guessing by keyless actors, yet stable digests remain linkable. Token vaults map back to real people; classify by context.
 
-### 22.6. Core/heap binary
+### 22.6. Core/heap binaries
 
-Không thay bytes ngẫu nhiên rồi coi an toàn; dump binary có object references/format, có thể không parse nữa và vẫn còn secrets. Derived safe summaries từ restricted analysis thích hợp hơn, còn raw file giữ RESTRICTED theo lifecycle.
+Never overwrite random bytes and assume safety; binary dumps contain object references/structures that may break parsing while leaving secrets intact. Deriving safe summaries inside restricted analysis is preferable, keeping raw files `RESTRICTED` through their lifecycle.
 
-### 22.7. Differential privacy không phải magic filter
+### 22.7. Differential privacy is not a magic filter
 
-Một count có noise không tự DP nếu thiếu adjacency, sensitivity, mechanism và composition budget; DP cho aggregate queries không bảo vệ heap dump, SQL logs hay HTTP body chứa raw PII. Đánh giá loại output cụ thể.
+Adding noise to a count is not true DP without adjacency, sensitivity, a formal mechanism, and a composition budget; DP for aggregate queries does not protect heap dumps, SQL logs, or HTTP bodies holding raw PII. Evaluate each specific output type.
 
 ### 22.8. Redaction verification
 
-Với text/JSON/CSV/HAR, kiểm actual output bytes, nested/encoded variants, metadata và recipient contract trong protected environment. Với PDFs/images, kiểm hidden text/EXIF/thumbnails. Một file có hậu tố `_redacted` không là evidence.
+For text/JSON/CSV/HAR, inspect actual output bytes, nested/encoded variants, metadata, and recipient contracts inside a protected environment. For PDFs/images, inspect hidden text/EXIF/thumbnails. A `_redacted` filename suffix is not evidence.
 
-## 23. Mẫu kiến trúc debug capture có kiểm soát
+## 23. Controlled debug capture reference architecture
 
-### 23.1. Pipeline mẫu
+### 23.1. Reference pipeline
 
 ```mermaid
 flowchart TD
@@ -1063,9 +1063,9 @@ flowchart TD
     OUT --> EXP
 ```
 
-Không có đường mặc định từ RAW sang public issue tracker/external AI. Nếu phải share vendor, cần separate transfer gate theo policy.
+There is no default path from `RAW` to public issue trackers or external AI. If vendor sharing is required, enforce a separate policy-governed transfer gate.
 
-### 23.2. Sự kiện chấp thuận
+### 23.2. Approval event
 
 ```json
 {
@@ -1082,43 +1082,43 @@ Không có đường mặc định từ RAW sang public issue tracker/external A
 }
 ```
 
-Giá trị giả lập, không thể dùng làm approval thật. Trusted workflow phải xác minh actor/authority và exact capture scope.
+Values are illustrative and cannot serve as real approvals. Trusted workflows must verify actor/authority and exact capture scope.
 
 ### 23.3. Control-plane vs data-plane
 
-Control-plane quản lý request, approval, artifactRefs, policies, retention, access logs. Data-plane thực hiện capture, upload, analysis/delete. Không cho data-plane bypass control-plane chỉ bằng field `approved=true` do untrusted caller gửi.
+The control-plane manages requests, approvals, `artifactRefs`, policies, retention, and access logs. The data-plane executes capture, upload, analysis, and deletion. Never let the data-plane bypass the control-plane via an `approved=true` field sent by an untrusted caller.
 
 ### 23.4. Capture executor
 
-Một executor nên:
+An executor should:
 
-- Check approval validity và identity ngay trước capture.
+- Re-verify approval validity and identity immediately prior to capture.
 - Validate target service/instance/environment/capture type.
 - Enforce size/time/scope quotas.
-- Write only authorized destination, no public temp paths.
-- Calculate integrity metadata without dumping raw content to logs.
-- Record capture outcome semantics (requested vs actual created/uploaded).
-- Trigger expiry/delete workflow.
+- Write only to authorized destinations—never public temp paths.
+- Compute integrity metadata without dumping raw content into logs.
+- Record capture outcome semantics (requested vs actually created/uploaded).
+- Trigger expiry/deletion workflows.
 
-### 23.5. Rủi ro time-of-check/time-of-use
+### 23.5. Time-of-check/time-of-use risk
 
-Approval cho pod A có thể bị dùng cho pod B nếu target pointer thay đổi. Bind approval vào stable workload instance identity/version hoặc validate right before operation; không dùng human-readable service name như đủ authority cho mọi pods/tenants.
+Approval for pod A could be applied to pod B if a target pointer changes. Bind approvals to stable workload instance identities/versions or revalidate immediately before execution; never treat a human-readable service name as sufficient authority across all pods/tenants.
 
-### 23.6. Idempotency và duplicate dumps
+### 23.6. Idempotency and duplicate dumps
 
-Crash/retry capture có thể tạo nhiều files. Dùng captureRef/idempotency policy và detect duplicates, có cleanup cho orphan artifacts; không giả định một request chỉ tạo một file.
+Crashes/retries during capture can produce multiple files. Enforce `captureRef`/idempotency policies, detect duplicates, and clean up orphan artifacts; never assume one request creates at most one file.
 
-### 23.7. Nếu uploader thất bại
+### 23.7. When the uploader fails
 
-Local dump có thể còn trên disk khi upload lỗi. Cleanup/retry theo policy, alert owner, kiểm không mount public volume; không chỉ log “upload failed” rồi quên file.
+Local dumps can remain on disk when uploads fail. Clean up/retry per policy, alert the owner, and verify no public volume is mounted; never just log “upload failed” and abandon the file.
 
 ### 23.8. Post-capture verification
 
-Kiểm actual destination, ACL, size, type, classification, checksum/integrity, TTL/hold và owner. Một capture “SUCCESS” chỉ có nghĩa thao tác tạo file xong, chưa đồng nghĩa artifact được quản lý đúng.
+Verify actual destination, ACL, size, type, classification, checksum/integrity, TTL/hold, and owner. A capture status of “SUCCESS” only means file creation finished—not that the artifact is properly governed.
 
-## 24. Java/Spring Boot: safe diagnostic DTO và error handling
+## 24. Java/Spring Boot: safe diagnostic DTOs and error handling
 
-### 24.1. Controller không echo raw input
+### 24.1. Controllers must not echo raw input
 
 Anti-pattern:
 
@@ -1134,9 +1134,9 @@ public Map<String, Object> handle(
 }
 ```
 
-Kể cả snippet chỉ trả **tên** headers thay vì values, việc echo query string và exception text vẫn có thể lộ identifiers; các handlers phổ biến còn tệ hơn nếu trả header values/body. Không gửi stack trace/raw SQL vào HTTP response.
+Even though the snippet returns only header **names** rather than values, echoing the query string and exception text can still leak identifiers; common handlers are even worse when they return header values/bodies. Never send stack traces/raw SQL in HTTP responses.
 
-### 24.2. DTO lỗi tối thiểu
+### 24.2. Minimal error DTO
 
 ```java
 package com.example.learning.diagnostics;
@@ -1182,7 +1182,7 @@ public class SafeErrorAdvice {
 }
 ```
 
-`SafeRequestRefProvider`, `SafeIncidentLogger` và `UnexpectedAssessmentFailure` là types app-specific chưa triển khai. Ví dụ cố ý không log `ex.getMessage()`/raw stack; production có thể cần protected exception capture ở một channel được phép, đồng thời đảm bảo requestRef không chứa PII, audit đáng tin và response semantics đúng.
+`SafeRequestRefProvider`, `SafeIncidentLogger`, and `UnexpectedAssessmentFailure` are unimplemented app-specific types. The example intentionally avoids logging `ex.getMessage()`/raw stacks; production may need protected exception capture on an authorized channel while ensuring `requestRef` contains no PII, auditing is reliable, and response semantics are accurate.
 
 ### 24.3. Debug context allowlist
 
@@ -1205,20 +1205,20 @@ public final class SafeDiagnostics {
 }
 ```
 
-Ứng dụng phải validate inputs thật sự safe (ví dụ `operation` là enum đã duyệt, requestRef opaque). `Map.of` không tự an toàn nếu caller nhét email vào các values. Không dùng map này để lưu exception object/raw entity.
+The application must validate that inputs are genuinely safe (e.g., `operation` is an approved enum, `requestRef` is opaque). `Map.of` is not automatically safe if callers pass emails in values. Never use this map to store exception objects/raw entities.
 
-### 24.4. Chặn tự động bật body capture theo request
+### 24.4. Block request-driven automatic body capture
 
 ```java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 if ("true".equals(request.getHeader("X-Debug-Dump"))) {
     log.info("rawRequest={}", rawRequestBody);
 }
 ```
 
-Header do client kiểm soát không là approval. Một trusted feature flag có authority, target/time scope, TTL, reviewer và protected destination; không log raw body vào default log sink ngay cả khi flag đúng.
+Client-controlled headers are not approval. A trusted feature flag requires authority, target/time scope, TTL, a reviewer, and a protected destination; never log raw bodies to the default log sink even when a flag is valid.
 
-### 24.5. Contract cho safe logging
+### 24.5. Contract for safe logging
 
 ```yaml
 diagnostic_event_contract:
@@ -1240,23 +1240,23 @@ diagnostic_event_contract:
   sink_classification: INTERNAL_WITH_PROTECTED_REFS
 ```
 
-Contract phải được validator/mapper enforce; nó không thay actual output tests, và một opaque requestRef có thể linkable trong protected catalog.
+The contract must be enforced by validators/mappers; it does not replace actual output tests, and an opaque `requestRef` may still be linkable within a protected catalog.
 
 ### 24.6. Structured output vs manual string concatenation
 
-Việc gọi `log.info("email="+email)` khiến sink không biết field classification. Dùng event names và field allowlist rõ, lập controls ở shared logger wrappers và sink; không tin rằng structured logging tự sanitize mọi properties.
+Calling `log.info("email="+email)` prevents the sink from knowing field classification. Use clear event names and field allowlists, placing controls in shared logger wrappers and sinks; never assume structured logging automatically sanitizes every property.
 
 ### 24.7. Async executors
 
-Spring @Async, Reactor, Kafka listener và thread pools có context propagation khác nhau. Nếu MDC giữ accountRef/tenantRef từ request trước, logs có thể gắn sai người hoặc lộ dữ liệu. Reset context ở boundaries, không dùng raw PII làm correlation; test concurrency.
+Spring `@Async`, Reactor, Kafka listeners, and thread pools propagate context differently. If MDC retains `accountRef`/`tenantRef` from a prior request, logs can be attributed to the wrong user or leak data. Reset context at boundaries, never use raw PII as correlation IDs, and test under concurrency.
 
 ### 24.8. Logging failures
 
-Nếu safe audit sink down, hệ thống phải có failure policy cân bằng availability/critical compliance. High-risk debug capture nên fail closed hoặc durable restrict queue theo policy; routine user operation có thể tiếp tục với minimum diagnostic metadata và alert. Không tự switch sang raw println để “không mất log”.
+If the safe audit sink goes down, the system needs a failure policy balancing availability against critical compliance. High-risk debug captures should fail closed or write to a durable restricted queue per policy; routine user operations may continue with minimum diagnostic metadata and an alert. Never silently switch to raw `println` “to avoid losing logs.”
 
-## 25. Java/Spring Boot: điều khiển quyền capture qua service
+## 25. Java/Spring Boot: controlling capture permissions via service
 
-### 25.1. Input request không phải approval
+### 25.1. An input request is not an approval
 
 ```java
 package com.example.learning.diagnostics;
@@ -1269,7 +1269,7 @@ public record CaptureProposal(
 ) {}
 ```
 
-HTTP request chứa `CaptureProposal` chỉ là yêu cầu; không nhận `approved=true`, `admin=true` hoặc arbitrary destination URL là nguồn authority. Actor và incident policy phải từ trusted platform.
+An HTTP request carrying `CaptureProposal` is merely a request; never accept `approved=true`, `admin=true`, or an arbitrary destination URL as an authority source. Actor and incident policy must come from the trusted platform.
 
 ### 25.2. Service boundary
 
@@ -1320,15 +1320,15 @@ public final class ControlledCaptureService {
 }
 ```
 
-Các types/methods là skeleton minh họa, chưa chạy được nếu thiếu implementations. Production cần transactional/durable audit, approval scope/time/version binding, idempotency, safe exception handling, file cleanup/retention, upload verification, per-instance limits và operator break-glass process.
+These types/methods are illustrative skeletons and cannot run without implementations. Production requires transactional/durable auditing, approval scope/time/version binding, idempotency, safe exception handling, file cleanup/retention, upload verification, per-instance limits, and an operator break-glass process.
 
-### 25.3. Không cho caller chọn shell command
+### 25.3. Never let callers choose shell commands
 
-Đừng thiết kế `POST /debug/execute?cmd=...` để bất kỳ admin nào chạy arbitrary shell trong production. Capture executor nên có allowlisted modes được đánh giá (safe metrics, histogram, approved heap dump) và target identity; không thực thi lệnh tùy ý từ HTTP.
+Never build `POST /debug/execute?cmd=...` letting any admin run arbitrary shell commands in production. The capture executor should expose evaluated allowlisted modes (safe metrics, histogram, approved heap dump) and target identity—never execute arbitrary HTTP-supplied commands.
 
 ### 25.4. Capture status semantics
 
-`ACCEPTED_FOR_VERIFICATION` không có nghĩa dump clean, uploaded đúng bucket, retention active hay incident resolved. Có thể tách:
+`ACCEPTED_FOR_VERIFICATION` does not mean the dump is clean, uploaded to the right bucket, retention is active, or the incident is resolved. Separate states such as:
 
 ```text
 REQUESTED → AUTHORIZED → CAPTURING → CREATED
@@ -1339,65 +1339,65 @@ REQUESTED → AUTHORIZED → CAPTURING → CREATED
 
 ### 25.5. Secret isolation
 
-Executor có thể cần privileged permissions để đọc heap/process. Không trao nó cho toàn API server nếu có thể dùng brokered short-lived privileged component. Không log raw command args/env, không trả full path/capability URL trong response cho requester không đúng quyền.
+The executor may need privileged permissions to inspect heaps/processes. Avoid granting them to the entire API server when a brokered, short-lived privileged component can be used. Never log raw command args/env, and never return full paths/capability URLs in responses to unauthorized requesters.
 
-### 25.6. Output preview
+### 25.6. Output previews
 
-Không cung cấp direct download binary dump trong standard API response; API có thể trả status + opaque artifactRef, và investigator sử dụng authorized vault access riêng sau review. Ngay cả “preview first 1 KB” của heap binary có thể chứa content không kiểm soát.
+Never serve a direct binary dump download in a standard API response; the API can return status plus an opaque `artifactRef`, while investigators use separate authorized vault access after review. Even a “first 1 KB preview” of a heap binary can expose uncontrolled content.
 
-### 25.7. Quota và anti-abuse
+### 25.7. Quotas and anti-abuse
 
-Giới hạn capture count per incident/service, bytes, concurrency, duration; cảnh báo repeated attempts và denied captures. Không xem limit là bảo đảm privacy, nhưng giảm overcollection/DoS khi credentials bị lạm dụng.
+Enforce capture count limits per incident/service, byte caps, concurrency, and duration; alert on repeated attempts and denied captures. Limits do not guarantee privacy, but curtail overcollection/DoS when credentials are abused.
 
 ### 25.8. Kill switch
 
-Có thể tắt capture pipeline khi phát hiện leak hoặc overload; kill switch phải scoped, reliable và auditable. Khi tắt, xử lý orphan temp files/partial uploads, không chỉ stop mới và bỏ artifacts cũ.
+You must be able to shut off the capture pipeline upon detecting leaks or overload; the kill switch must be scoped, reliable, and auditable. When tripped, clean up orphan temp files/partial uploads rather than only blocking new captures while abandoning old artifacts.
 
-## 26. Case study A: JVM OOM và heap dump bị đưa lên kho chia sẻ chung
+## 26. Case study A: JVM OOM and heap dump pushed to a shared bucket
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Hệ thống học trực tuyến báo `OutOfMemoryError` khi 10.000 học viên nộp bài gần giờ chót. Nhóm backend bật heap dump và đặt output trong thư mục được collector tự upload sang bucket `debug-shared`. Bucket có quyền đọc cho nhiều nhân viên, bao gồm nhóm không tham gia xử lý điểm.
+An online learning platform reports `OutOfMemoryError` as 10,000 learners submit near a deadline. The backend team enables heap dumps and places output in a folder where a collector automatically uploads to the `debug-shared` bucket. The bucket grants read access to many employees, including groups not involved in grading.
 
-### 26.2. Dữ liệu có nguy cơ trong dump
+### 26.2. At-risk data in the dump
 
-- JPA/Hibernate entities đang xử lý điểm và bài làm.
+- JPA/Hibernate entities processing grades and submissions.
 - Authentication/session objects, possibly bearer/refresh tokens.
-- Cache về đăng ký khóa học và student profile.
+- Caches of course enrollments and student profiles.
 - HTTP bodies/temporary arrays.
-- Database connection settings, internal URLs.
-- Dữ liệu của nhiều tenants/processes cùng JVM.
+- Database connection settings and internal URLs.
+- Data from multiple tenants/processes sharing the JVM.
 
-Không suy chắc mọi object có mặt; đánh giá snapshot theo actual runtime và audit storage access.
+Do not assume every object is certainly present; evaluate the snapshot per actual runtime and audit storage access.
 
-### 26.3. Root cause kỹ thuật vs privacy issue
+### 26.3. Technical root cause vs privacy issue
 
-Kỹ thuật có thể phát hiện memory leak từ một cache giữ references quá lâu, nhưng điều đó không hợp thức hóa việc toàn bộ raw heap được đưa lên bucket rộng. Có hai vấn đề độc lập: **lỗi bộ nhớ** và **lỗi data protection trong troubleshooting**.
+Engineering may uncover a memory leak from a cache holding references too long, yet that does not justify placing the entire raw heap into a broadly accessible bucket. There are two independent issues: **the memory defect** and **the troubleshooting data-protection failure**.
 
-### 26.4. Workflow sửa
+### 26.4. Remediation workflow
 
-1. Chặn/giới hạn quyền đọc bucket và new uploads theo incident authority.
-2. Xác định artifacts/versions/replicas/links đã tạo, không tự báo đã có unauthorized download nếu chưa có evidence.
-3. Bảo vệ forensic evidence tối thiểu nếu cần, không copy heap vào ticket.
-4. Tạo controlled diagnostics: GC metrics, histogram, JFR bounded.
-5. Nếu cần full heap, capture một instance đã được approve, upload restricted vault và phân quyền JIT.
-6. Analyst xuất safe findings như retaining class histogram, không phát nguyên dump.
-7. Retention/deletion per target, secret rotation nếu có evidence lộ credential.
-8. Đánh giá logs/backups/vendor copies và bổ sung tests/config gates.
+1. Block/restrict bucket read access and new uploads per incident authority.
+2. Identify created artifacts/versions/replicas/links—never claim unauthorized downloads occurred without evidence.
+3. Preserve minimal forensic evidence if needed; never copy the heap into tickets.
+4. Generate controlled diagnostics: GC metrics, histograms, and bounded JFR.
+5. If a full heap is still required, capture one approved instance, upload to the restricted vault, and assign JIT access.
+6. Analysts export safe findings such as retaining class histograms, never distributing the raw dump.
+7. Execute per-target retention/deletion, and rotate secrets if credential exposure is evidenced.
+8. Evaluate logs/backups/vendor copies and add regression tests/config gates.
 
-### 26.5. So sánh options
+### 26.5. Comparing options
 
-| Cách | Utility điều tra OOM | Privacy exposure |
+| Approach | OOM diagnostic utility | Privacy exposure |
 | --- | --- | --- |
-| Heap-used metrics | Chỉ biết tăng/bất thường | Tương đối ít |
-| Object/class histogram | Biết objects/size theo class | Thường ít raw values hơn heap |
-| Bounded JFR profile | Allocation/stack trends | Cần review event settings |
-| Full HPROF | Retained graph chi tiết | Có thể chứa rất nhiều PII/secrets |
-| Production DB clone | Có thể tái hiện với dữ liệu thật | Overcollection và copy lớn |
+| Heap-used metrics | Shows growth/anomalies only | Relatively low |
+| Object/class histogram | Shows object counts/sizes by class | Typically far fewer raw values than heap |
+| Bounded JFR profile | Allocation/stack trends | Requires reviewing event settings |
+| Full HPROF | Detailed retained object graph | Can contain massive PII/secrets |
+| Production DB clone | Can reproduce with real data | Overcollection and large copy |
 
-Không có biện pháp “ít dữ liệu” nào đảm bảo đủ mọi root cause; đánh giá khả năng trả lời giả thuyết.
+No single low-data option guarantees solving every root cause; evaluate its ability to answer the hypothesis.
 
-### 26.6. Bằng chứng đóng case
+### 26.6. Case closure evidence
 
 ```yaml
 case_a_summary:
@@ -1411,36 +1411,36 @@ case_a_summary:
   safe_findings_published: true
 ```
 
-Số liệu giả lập. `PARTIAL` nghĩa chưa có đủ evidence để khẳng định mọi bản không từng bị đọc.
+Figures are illustrative. `PARTIAL` means evidence is insufficient to prove no copy was ever read.
 
 ### 26.7. Regression tests
 
-- OOM capture không ghi vào public/shared path.
-- Capture disabled/controlled ngoài approved incident.
-- Object storage IAM chỉ JIT authorized readers.
-- Local temp cleanup sau upload/failure.
-- Artifact TTL/hold audit active.
-- Test with synthetic secret canary không ra regular logs.
-- Không có default external support upload.
+- OOM capture never writes to public/shared paths.
+- Capture disabled/controlled outside approved incidents.
+- Object storage IAM permits only JIT-authorized readers.
+- Local temp cleanup runs after both upload and failure.
+- Artifact TTL/hold auditing is active.
+- Test with a synthetic secret canary does not leak into regular logs.
+- No default external support upload exists.
 
-### 26.8. Bài học
+### 26.8. Lesson learned
 
-**Heap dump là dữ liệu của runtime ở cấp process, không phải stack trace thông thường.** Phải ưu tiên ít dữ liệu hơn và cô lập bản full dump trong vòng đời có kiểm soát; không coi điều tra thành công là kết thúc nghĩa vụ với artifacts.
+**A heap dump is process-level runtime data, not an ordinary stack trace.** Prioritize lower-data alternatives and isolate full dumps within a controlled lifecycle; never treat solving the technical bug as the end of obligations for the artifacts.
 
-## 27. Case study B: lỗi tính điểm và SQL debug log chứa thông tin học viên
+## 27. Case study B: grading bug and SQL debug logs containing learner details
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Một báo cáo đếm số học viên hoàn thành sai khi học viên nộp bài nhiều lần. Để debug, engineer bật JDBC/Hibernate TRACE trong production và log `AssessmentSubmissionRequest` cả body. Result logs có `learner_ref`, `email`, đáp án tự luận và điểm. Một CI test tái tạo dùng snapshot production gần đầy đủ.
+A report miscounts completed learners when learners submit multiple times. To debug, an engineer turns on JDBC/Hibernate TRACE in production and logs the entire `AssessmentSubmissionRequest` body. Resulting logs contain `learner_ref`, `email`, essay answers, and scores. A CI reproduction test uses a nearly complete production snapshot.
 
-### 27.2. Giả thuyết thực
+### 27.2. Actual hypothesis
 
-Lỗi có thể là query `COUNT(*)` đang đếm attempts thay vì distinct people, hoặc business rule “completed” không xét trạng thái FINAL đúng. Không cần email, phone hay response body tự luận để kiểm phép đếm.
+The bug may be `COUNT(*)` counting attempts instead of distinct people, or the “completed” business rule mishandling the `FINAL` state. Emails, phones, or essay response bodies are unnecessary to inspect counting grain.
 
-### 27.3. SQL minh họa
+### 27.3. Illustrative SQL
 
 ```sql
--- Dữ liệu synthetic trong test DB đã cấp quyền.
+-- Synthetic data inside an authorized test DB.
 SELECT
     course_ref,
     COUNT(*) AS submission_count,
@@ -1450,17 +1450,17 @@ WHERE tenant_ref = 'SYNTH-TENANT-A'
 GROUP BY course_ref;
 ```
 
-Đây là query hướng dẫn hiểu grain; **distinct submissions không tự là số người đủ điều kiện hoàn thành**. Domain logic vẫn cần join enrollment và completion policy phù hợp, không chỉ sửa SQL count.
+This query illustrates grain only; **distinct submissions do not automatically equal eligible completions**. Domain logic must still join enrollments and apply completion policy rather than merely patching the SQL count.
 
-### 27.4. Giảm diagnostic data
+### 27.4. Reducing diagnostic data
 
-Thay raw log:
+Replace the raw log:
 
 ```text
 DEBUG attemptSaved learnerEmail=... rawAnswer=... score=...
 ```
 
-bằng event:
+with an event:
 
 ```json
 {
@@ -1473,23 +1473,23 @@ bằng event:
 }
 ```
 
-Các counts ví dụ. Nếu cohort quá nhỏ, ngay metrics này có thể cần restricted access; không đưa ra public dashboard mặc định.
+Counts are illustrative. If a cohort is very small, even these metrics may require restricted access; never publish them to a public dashboard by default.
 
-### 27.5. Dùng synthetic edge cases
+### 27.5. Using synthetic edge cases
 
-Tạo fixture:
+Build a fixture with:
 
-- Learner A nộp 3 attempts.
-- Learner B nộp 1 attempt.
-- Learner C nộp 2 attempts nhưng chưa FINAL.
-- Hai tenants có learnerRef giống nhau để test join keys.
-- Một attempt bị duplicate/retry.
+- Learner A submitting 3 attempts.
+- Learner B submitting 1 attempt.
+- Learner C submitting 2 attempts not yet `FINAL`.
+- Two tenants sharing identical `learnerRef` values to test join keys.
+- One duplicate/retried attempt.
 
-Không cần lấy bài làm thật để reproduce đếm sai.
+No real submissions are needed to reproduce the miscount.
 
-### 27.6. Remediation cho logs đã ghi
+### 27.6. Remediating already-written logs
 
-Tắt broad TRACE và raw request logger, xác định sinks/retention/exports, hạn quyền, xử lý bản historical logs theo policy. Kiểm actual output bằng fake tokens/PII, không chỉ tin config. Nếu credential thật trong logs, xem xét rotate/revoke.
+Disable broad TRACE and raw request loggers, locate sinks/retention/exports, restrict access, and dispose of historical logs per policy. Verify actual output with fake tokens/PII rather than trusting config alone. If real credentials entered logs, evaluate rotation/revocation.
 
 ### 27.7. Test contract
 
@@ -1503,37 +1503,37 @@ When completion report recalculates:
   test artifact has no production-derived rows
 ```
 
-### 27.8. Bài học
+### 27.8. Lesson learned
 
-**Root cause cần logic về granularity, không cần log nguyên hồ sơ.** Debug dump control bảo vệ cả dữ liệu người học và correctness của thuật toán bằng cách chọn evidence phù hợp thay vì copy mọi thứ.
+**Root causes require granularity logic, not logging entire user records.** Debug dump control protects both learner data and algorithmic correctness by selecting targeted evidence rather than copying everything.
 
-## 28. Case study C: HAR, vendor support và DLQ cùng tạo bản sao ngoài ý muốn
+## 28. Case study C: HAR, vendor support, and DLQ creating unintended copies together
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một partner integration bị timeout ngẫu nhiên. Team hỗ trợ đề nghị khách hàng gửi HAR browser, engineer lấy PCAP từ proxy, còn Kafka worker đưa full webhook request vào DLQ. Ba artifacts chứa các bản nhìn khác nhau của cùng giao dịch, bao gồm bearer token, signed certificate URL, tenant/learner refs, query parameters và metadata.
+A partner integration experiences intermittent timeouts. Support asks the customer for a browser HAR, an engineer pulls a PCAP from the proxy, and the Kafka worker pushes the full webhook request into a DLQ. All three artifacts hold different views of the same transaction, including a bearer token, signed certificate URL, tenant/learner refs, query parameters, and metadata.
 
-### 28.2. Lỗi trong quy trình
+### 28.2. Process failures
 
-- HAR capture được thực hiện trên account thật và gửi qua public ticket.
-- Proxy logs có Authorization header từ một request mẫu.
-- DLQ giữ full failed webhook body nhiều tháng.
-- Vendor nhận raw HAR dù mục đích chỉ cần handshake latency và HTTP status.
-- Không có common artifact inventory nên không ai biết cùng credential có ba bản.
+- HAR capture was run on a real account and posted in a public ticket.
+- Proxy logs retained the `Authorization` header from a sample request.
+- The DLQ stored full failed webhook bodies for months.
+- The vendor received the raw HAR even though only handshake latency and HTTP status were needed.
+- Lacking a shared artifact inventory, nobody realized the same credential existed in three copies.
 
-### 28.3. Mục tiêu điều tra tối thiểu
+### 28.3. Minimum diagnostic objective
 
-Sự cố timeout cần:
+A timeout incident needs:
 
 - HTTP status/timeout classification.
-- Endpoint route template, không phải raw URL.
-- Connection timing/traceRef, retry count.
-- TLS/network handshake metrics khi cần.
-- Event schemaRef, producer/consumer versions.
+- Endpoint route template, not raw URL.
+- Connection timing/`traceRef`, retry count.
+- TLS/network handshake metrics when needed.
+- Event `schemaRef`, producer/consumer versions.
 
-Không cần certificate content, email hoặc full webhook body để phát hiện network timeout.
+Certificate contents, emails, or full webhook bodies are unnecessary to diagnose a network timeout.
 
-### 28.4. Thiết kế lại workflow
+### 28.4. Redesigned workflow
 
 ```mermaid
 flowchart TD
@@ -1552,17 +1552,17 @@ flowchart TD
     VEND --> CLEAN
 ```
 
-Một transfer hợp lệ chỉ gồm safe findings/request timing nếu đủ. Nếu vendor thực sự cần raw capture, phải có transfer authority/scope, approval, encryption, retention và recipient copy agreement.
+A valid transfer includes only safe findings/request timings when sufficient. If a vendor truly needs a raw capture, require transfer authority/scope, approval, encryption, retention, and a recipient copy agreement.
 
-### 28.5. Kiểm token/signed URL
+### 28.5. Inspecting tokens/signed URLs
 
-Nếu HAR/PCAP/DLQ chứa bearer credentials, điều tra cần đánh giá liệu secrets đã bị truy cập trái quyền hay không và rotate/revoke theo policy. Không paste token vào incident report để “xác minh”; dùng protected evidence ref.
+If HAR/PCAP/DLQ captures hold bearer credentials, assess whether secrets suffered unauthorized access and rotate/revoke per policy. Never paste tokens into incident reports to “verify” them; use a protected evidence ref.
 
-### 28.6. Bài học về chỉ số chẩn đoán
+### 28.6. Lesson on diagnostic indicators
 
-HTTP 504 có thể do gateway timeout, upstream latency, DNS/network behavior hoặc application thread starvation. Bắt packet payload toàn cluster không tự cho root cause; kết hợp metrics/timings/traces synthetic theo hypothesis và escalate khi cần.
+HTTP 504 can stem from gateway timeouts, upstream latency, DNS/network behavior, or application thread starvation. Capturing cluster-wide packet payloads does not pinpoint root cause on its own; combine metrics/timings/synthetic traces per hypothesis and escalate only when needed.
 
-### 28.7. Kiểm chứng
+### 28.7. Verification
 
 ```text
 Given: synthetic bearer token and signed URL in a test HAR/event
@@ -1575,39 +1575,39 @@ Then:
   vendor receipt/disposal is tracked within available evidence
 ```
 
-### 28.8. Bài học
+### 28.8. Lesson learned
 
-**Một lỗi có thể sinh nhiều bản sao chẩn đoán ở browser, proxy, broker và vendor**, dù ứng dụng chỉ bật một flag debug. Dump control phải quản lý toàn bộ dataflow thay vì một công cụ đơn lẻ.
+**One bug can spawn multiple diagnostic copies across browsers, proxies, brokers, and vendors**, even if the application enabled only one debug flag. Dump control must govern the full dataflow rather than a single tool.
 
-## 29. Ma trận kiểm thử chấp nhận Debug dump control
+## 29. Acceptance test matrix for Debug dump control
 
 ### 29.1. Pre-capture policy
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| No incident | Operator đề nghị full heap | Deny/review |
-| Wrong service | Approval pod A, capture pod B | Deny target mismatch |
-| Expired approval | Request sau TTL | Deny |
+| No incident | Operator requests full heap | Deny/review |
+| Wrong service | Approval for pod A, capture on pod B | Deny target mismatch |
+| Expired approval | Request after TTL | Deny |
 | Actor spoofing | Client sends `X-Debug-Approved` | Header ignored |
-| Wrong capture type | Approved metrics, requested core dump | Deny |
+| Wrong capture type | Metrics approved, core dump requested | Deny |
 | Cross-tenant scope | Case A, multi-tenant process | Review broader scope |
-| Unknown classification | Binary not inspectable | RESTRICTED/REVIEW_REQUIRED |
+| Unknown classification | Binary not inspectable | `RESTRICTED`/`REVIEW_REQUIRED` |
 | Alternative sufficient | Safe metrics answer hypothesis | No full capture |
-| Emergency break-glass | Valid critical incident | Scoped capture, audit and review |
+| Emergency break-glass | Valid critical incident | Scoped capture, audit, and review |
 | Excessive requested duration | Capture outside approved window | Reject/clamp per policy |
-| Duplicate request | Same captureRef retried | Idempotent/controlled outputs |
+| Duplicate request | Same `captureRef` retried | Idempotent/controlled outputs |
 | Catalog outage | Approval unavailable | Safe failure/quarantine |
 
 ### 29.2. JVM/OS/profiler
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
 | Auto OOM flag | Production instance | Path/ACL/quota/retention reviewed |
 | Heap dump | Fake token object in heap | Restricted artifact, no public export |
 | Heap histogram | Cache leak class metrics | Derived summary allowed by policy |
-| Thread dump | Thread name synthetic email | Finding, remove PII from naming |
-| JFR custom event | Raw learnerEmail field | Prohibit in shared profile |
-| Core dump | Process memory snapshot | RESTRICTED capture and storage |
+| Thread dump | Thread name with synthetic email | Finding; remove PII from naming |
+| JFR custom event | Raw `learnerEmail` field | Prohibit in shared profile |
+| Core dump | Process memory snapshot | `RESTRICTED` capture and storage |
 | Container volume | Crash file remains mounted | Cleanup/ownership verified |
 | Repeated OOM | Multiple capture attempts | Quota and alert |
 | Wrong target | Pod switched during capture | Target identity revalidation |
@@ -1617,7 +1617,7 @@ Then:
 
 ### 29.3. Spring/HTTP/SQL
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
 | Logging entity | `learnerEntity.toString()` | No raw PII |
 | SQL bind TRACE | Synthetic email param | Not in shared sink |
@@ -1637,7 +1637,7 @@ Then:
 
 ### 29.4. Broker/CI/attachments
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
 | DLQ raw payload | Schema mismatch | Protected quarantine |
 | Kafka key PII | Key = email | No broad dump |
@@ -1654,9 +1654,9 @@ Then:
 | Test artifact expiry | Pipeline success/failure | Cleanup |
 | Staging restore | Raw production clone | Same sensitivity/approval |
 
-### 29.5. Storage, lifecycle và audit
+### 29.5. Storage, lifecycle, and audit
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expectation |
 | --- | --- | --- |
 | Bucket public ACL | Restricted heap artifact | Block/alert |
 | Wrong recipient | Non-investigator requests artifact | Deny |
@@ -1668,25 +1668,25 @@ Then:
 | Legal hold | Retention deadline reached | Restrict hold, don't destroy evidence |
 | No hold | Retention expired | Disposition workflow runs |
 | Orphan temp file | Upload failed | Cleanup and alert |
-| External vendor | Disposal not confirmed | Status UNKNOWN/PENDING |
+| External vendor | Disposal not confirmed | Status `UNKNOWN`/`PENDING` |
 | Audit event | Raw token in metadata | Test fail |
-| Missing metrics | Scanner unreadable binary | UNKNOWN not PASS |
-| Mark delete success | Only request accepted | Must remain PENDING |
+| Missing metrics | Scanner unreadable binary | `UNKNOWN` not `PASS` |
+| Mark delete success | Only request accepted | Must remain `PENDING` |
 | Incident closure | Some copies unobserved | Report residual uncertainty |
 
 ### 29.6. Positive tests
 
-Không chỉ kiểm bị từ chối. Hệ thống phải vẫn cho phép:
+Do not test denials alone. The system must still allow:
 
-- On-call đọc metrics/stack summaries safe.
-- Investigator có approval xem đúng case artifact trong JIT window.
-- JFR bounded profile giúp tìm bottleneck mà không capture body.
-- Test synthetic tái hiện lỗi và xác minh fix.
-- Legal hold hợp lệ giữ minimal evidence trong restricted vault.
-- Retention/deletion đúng scope sau investigation.
-- Audit event được ghi mà không có raw values.
+- On-call engineers reading safe metrics/stack summaries.
+- Approved investigators viewing the exact case artifact inside the JIT window.
+- Bounded JFR profiles locating bottlenecks without capturing bodies.
+- Synthetic tests reproducing defects and verifying fixes.
+- Valid legal holds preserving minimal evidence in a restricted vault.
+- Scoped retention/deletion after investigation.
+- Recording audit events without raw values.
 
-### 29.7. Output của test
+### 29.7. Test outputs
 
 ```text
 PASS: expected postcondition observed under recorded scope
@@ -1696,17 +1696,17 @@ REVIEW_REQUIRED: authority/purpose/risk not resolved
 NOT_APPLICABLE: documented reason and excluded route
 ```
 
-Đừng biến `UNKNOWN` thành `PASS` khi một binary dump không thể scan hoặc một backup ngoài vùng kiểm chứng chưa được xem.
+Never turn `UNKNOWN` into `PASS` when a binary dump cannot be scanned or an out-of-scope backup has not been inspected.
 
 ### 29.8. Protected synthetic canary tests
 
-Tạo fake token `SYNTH-DO-NOT-LEAK-TEST-017`, fake email `learner17@example.test` và fake documentRef trong test-only runtime; kích hoạt diagnostic flow và assert không xuất các giá trị đó vào default log/CI/external exports. Không dùng real secrets để kiểm security controls.
+Place a fake token `SYNTH-DO-NOT-LEAK-TEST-017`, fake email `learner17@example.test`, and fake `documentRef` into a test-only runtime; trigger diagnostic flows and assert those values never appear in default logs/CI/external exports. Never use real secrets to test security controls.
 
-## 30. Verification: kiểm actual artifacts, không chỉ config
+## 30. Verification: checking actual artifacts, not just configs
 
-### 30.1. Config đúng chưa chắc runtime đúng
+### 30.1. Correct config does not guarantee correct runtime behavior
 
-Một `application-prod.yml` đặt logging safe nhưng service đã nhận environment override hoặc library-specific logger TRACE. Cần đối chiếu effective configuration, actual emitted logs và deploy version trong môi trường test/synthetic. Không ghi secrets khi đọc effective config.
+An `application-prod.yml` may set safe logging while the service receives an environment override or library-specific TRACE logger. Cross-check effective configuration, actual emitted logs, and deployed versions in test/synthetic environments. Never record secrets when inspecting effective configs.
 
 ### 30.2. Artifact manifest
 
@@ -1728,23 +1728,23 @@ diagnostic_artifact_manifest:
   external_transfer: NONE_APPROVED
 ```
 
-Tất cả values giả lập. Manifest là metadata; actual object IAM, bytes, access history, expiry policy và copy inventory phải được kiểm riêng.
+All values are synthetic. A manifest is metadata; actual object IAM, bytes, access history, expiry policies, and copy inventories must be verified separately.
 
 ### 30.3. Object audit
 
-Một check nên xác minh:
+A check should verify:
 
-- Object tồn tại và nằm đúng bucket/prefix.
-- Không public ACL/bucket policy.
+- Object exists in the intended bucket/prefix.
+- No public ACL/bucket policy.
 - Expected encryption/key controls.
 - Classification/owner/retention/hold metadata.
-- JIT role permissions và access logs.
+- JIT role permissions and access logs.
 - Replication/object versioning.
 - Local temporary copy disposition.
 
-### 30.4. Content verification khác file-integrity verification
+### 30.4. Content verification differs from file-integrity verification
 
-SHA-256 digest giúp phát hiện thay đổi file nhưng không biết file chứa email/secret. Với structured logs, dùng allowlist/schema scan; với binaries khó inspection, giữ restricted và review derived export. Không tạo “anonymized=true” từ file checksum.
+A SHA-256 digest detects file tampering, not whether the file contains emails/secrets. For structured logs, run allowlist/schema scans; for hard-to-inspect binaries, keep them restricted and review derived exports. Never stamp `anonymized=true` from a file checksum.
 
 ### 30.5. End-to-end capture test
 
@@ -1777,47 +1777,47 @@ Then:
 
 ### 30.6. Readback/byte-level checks
 
-For JSON logs, validate nested keys/values and unexpected properties; for screenshots/docs check embedded metadata; for heap/core do not assume arbitrary sanitizer. Tests should use synthetic values and not dump real production artifacts into CI just to assert absence.
+For JSON logs, validate nested keys/values and unexpected properties; for screenshots/docs, check embedded metadata; for heap/core dumps, do not assume arbitrary sanitizers work. Tests should use synthetic values and not dump real production artifacts into CI just to assert absence.
 
-### 30.7. Test failures cần bảo vệ
+### 30.7. Protect test failure outputs
 
-Một assertion thất bại có thể in actual bytes vào JUnit report, biến test privacy thành PII leak. Assertion chỉ nên ghi safe finding/count/path code; nếu raw evidence cần thiết, lưu trong restricted test vault với TTL.
+A failing assertion can print actual bytes into a JUnit report, turning a privacy test into a PII leak. Assertions should record only safe finding/count/path codes; if raw evidence is needed, store it in a restricted test vault with a TTL.
 
 ### 30.8. Verification scope
 
-Mỗi PASS phải nói:
+Every `PASS` must state:
 
 - Capture method/tool/version.
 - Environment/source/service/time.
 - Principal and access path.
 - Artifact/sink actually inspected.
-- Coverage của formats, replicas, vendors.
+- Coverage of formats, replicas, and vendors.
 - Known limitations.
 
-Không tuyên bố “không có PII trong hệ thống” chỉ vì một structured log test pass.
+Never declare “no PII anywhere in the system” just because one structured log test passed.
 
-## 31. Metrics và operational monitoring
+## 31. Metrics and operational monitoring
 
-### 31.1. Governance vs effective control
+### 31.1. Governance vs effective controls
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 | --- | --- | --- |
-| `debug_capture_requests` | Số yêu cầu capture | Không nói payload chứa gì |
-| `unapproved_capture_denials` | Quyền không đủ bị chặn | Không chứng minh mọi route chặn |
-| `restricted_dump_inventory_count` | Các assets được biết | Có thể thiếu manual captures |
-| `orphan_temp_artifact_count` | Upload/cleanup gặp vấn đề | Scanners có coverage giới hạn |
-| `expired_dump_count` | Artifact tới hạn xử lý | Không chứng minh purge đã xong |
-| `public_dump_acl_findings` | Exposure qua storage policy | Không tự chứng minh download |
-| `raw_value_log_findings` | Sensitive values trong logs đã scan | False negatives/unscanned sinks |
-| `capture_duration_overrun` | Quá approved time window | Không định lượng dữ liệu lộ |
-| `vendor_transfer_count` | Các lần chuyển được ghi nhận | Missing/manual exports có thể chưa thấy |
-| `unverified_disposition_count` | Xóa chưa kiểm xong | Không tự là noncompliance |
-| `debug_feature_flag_age` | Bật capture quá thời gian | Không chứng minh có traffic |
-| `restricted_artifact_access_count` | Điều tra ai xem | Depends on log coverage |
+| `debug_capture_requests` | Number of capture requests | Says nothing about payload contents |
+| `unapproved_capture_denials` | Insufficient authority blocked | Does not prove every route blocks |
+| `restricted_dump_inventory_count` | Known assets | May miss manual captures |
+| `orphan_temp_artifact_count` | Upload/cleanup failures | Scanners have limited coverage |
+| `expired_dump_count` | Artifacts past due for disposition | Does not prove purge finished |
+| `public_dump_acl_findings` | Exposure via storage policy | Does not prove download occurred |
+| `raw_value_log_findings` | Sensitive values in scanned logs | False negatives/unscanned sinks |
+| `capture_duration_overrun` | Exceeded approved time window | Does not quantify exposed data |
+| `vendor_transfer_count` | Recorded transfers | Missing/manual exports may be unseen |
+| `unverified_disposition_count` | Deletions not yet verified | Not automatically noncompliance |
+| `debug_feature_flag_age` | Capture left enabled past window | Does not prove traffic occurred |
+| `restricted_artifact_access_count` | Who viewed artifacts | Depends on log coverage |
 
-### 31.2. Định nghĩa coverage
+### 31.2. Defining coverage
 
-Đừng báo “0 debug dumps exposed” khi chỉ scan một bucket và bỏ local disk, pods, sidecars, laptops, CI, SIEM, DLQs, support tickets và vendors. Ví dụ:
+Never report “0 debug dumps exposed” after scanning one bucket while ignoring local disks, pods, sidecars, laptops, CI, SIEM, DLQs, support tickets, and vendors. For example:
 
 ```text
 known services: 14
@@ -1827,47 +1827,47 @@ public ACL violations in verified locations: 0
 overall system coverage: PARTIAL
 ```
 
-Số liệu synthetic. Kết quả 0 findings chỉ trong verified scope.
+Figures are synthetic. Zero findings applies strictly within the verified scope.
 
 ### 31.3. Alert triggers
 
-Nên cảnh báo khi:
+Alert on:
 
-- Tạo unexpected heap/core dump trong production.
-- Diagnostic artifact xuất ra bucket không approved.
+- Unexpected heap/core dump creation in production.
+- Diagnostic artifact written to an unapproved bucket.
 - New public ACL/sharing permission.
-- TRACE/body logging enable quá thời gian.
-- Outbound vendor transfer không có approval.
-- Artifact retention expired mà chưa disposition.
+- TRACE/body logging enabled past approved duration.
+- Outbound vendor transfer without approval.
+- Artifact retention expired without disposition.
 - Repeated capture/quota overruns.
-- Sensitive canary xuất trong default logs/CI report.
+- Sensitive canary appearing in default logs/CI reports.
 
 ### 31.4. Alert data minimization
 
-Không in raw matched email/token vào alert để “chứng minh”. Gửi safe eventCode, artifactRef, sinkRef và protected evidenceRef; reviewer mở case bằng quyền riêng. Alert channel cũng là data destination.
+Never print raw matched emails/tokens in an alert “as proof.” Send safe `eventCode`, `artifactRef`, `sinkRef`, and a protected `evidenceRef`; reviewers open the case under separate permissions. Alert channels are data destinations too.
 
-### 31.5. Review định kỳ
+### 31.5. Periodic reviews
 
-Rà soát auto capture flags, Actuator exposure, database dump users, CI artifacts, APM SDK integrations, broker DLQs, vendor support config, backup mappings và storage IAM. Một chính sách viết xong không bảo đảm debug behavior giữ nguyên sau product upgrade.
+Review auto-capture flags, Actuator exposure, database dump users, CI artifacts, APM SDK integrations, broker DLQs, vendor support configs, backup mappings, and storage IAM. Writing a policy once does not guarantee debugging behavior stays unchanged after product upgrades.
 
 ### 31.6. Drift detection
 
-Một version mới bật HTTP client FULL logging hoặc thêm custom JFR event chứa email. CI/config diff review và runtime safe canary tests giúp phát hiện; không chỉ kiểm tên logger.
+A new release can enable HTTP client `FULL` logging or add a custom JFR event holding email. CI/config diff reviews and runtime safe canary tests catch drift; do not check logger names alone.
 
-### 31.7. Mức ưu tiên
+### 31.7. Prioritization
 
-Ưu tiên xử lý:
+Remediation priority order:
 
 1. Public or broadly shared raw heap/core/DB dumps.
-2. Credentials xuất hiện trong dumps/logs.
-3. Full HTTP/SQL/body capture trên production.
-4. DLQs/CI/third-party logs có PII dư thừa.
+2. Credentials appearing in dumps/logs.
+3. Full HTTP/SQL/body capture in production.
+4. DLQs/CI/third-party logs with excessive PII.
 5. Old orphan files/unknown retention.
-6. Metadata/config deficiencies chưa tạo exposure.
+6. Metadata/config gaps that have not yet created exposure.
 
-Đây là thứ tự tham khảo; severity phải đánh giá theo impact, reachability, evidence và dữ liệu thực.
+This is a reference order; actual severity depends on impact, reachability, evidence, and actual data.
 
-### 31.8. Báo cáo không che unknown
+### 31.8. Reporting without hiding unknowns
 
 ```yaml
 debug_control_review:
@@ -1887,22 +1887,22 @@ debug_control_review:
   review_state: PARTIAL
 ```
 
-Không nâng `review_state=PASS` khi công cụ legacy hoặc cleanup vẫn không có evidence.
+Never promote `review_state=PASS` while legacy tools or cleanup steps lack evidence.
 
-## 32. Incident response khi dump hoặc diagnostic data bị lộ
+## 32. Incident response when dumps or diagnostic data are exposed
 
-### 32.1. Các chỉ dấu
+### 32.1. Indicators
 
-- File `heap.hprof` được đăng trong ticket công khai.
-- Full `pg_dump` nằm trong shared object bucket.
-- Logs chứa token/PII do DEBUG/TRACE bật.
-- HAR customer gửi chứa Cookie/Authorization.
-- Vendor support nhận raw dump không có transfer approval.
-- DLQ raw message accessible cho unrelated consumers.
-- Capture tool tạo orphan file ở host shared directory.
-- Incident report chứa screenshot hồ sơ học viên.
+- `heap.hprof` posted in a public ticket.
+- Full `pg_dump` sitting in a shared object bucket.
+- Logs holding tokens/PII from DEBUG/TRACE being left on.
+- Customer-submitted HAR containing `Cookie`/`Authorization`.
+- Support vendor receiving raw dump without transfer approval.
+- Raw DLQ messages readable by unrelated consumers.
+- Capture tool leaving orphan files in a shared host directory.
+- Incident report containing screenshots of learner records.
 
-### 32.2. Quy trình
+### 32.2. Workflow
 
 ```mermaid
 flowchart TD
@@ -1919,426 +1919,426 @@ flowchart TD
     D --> SC --> CON --> E --> MAP --> A --> FIX --> TEST --> OBL --> POST
 ```
 
-Containment (revoke access, disable logging, isolate bucket, rotate leaked credential) có thể diễn ra song song với evidence preservation; không chờ hết phân tích mới ngăn đường rò active.
+Containment (revoking access, disabling logging, isolating buckets, rotating leaked credentials) can run in parallel with evidence preservation; never wait for complete analysis before stopping an active leak.
 
 ### 32.3. Exposure ≠ confirmed access
 
-| Evidence | Diễn giải |
+| Evidence | Interpretation |
 | --- | --- |
-| Bucket policy public | Có đường truy cập không phù hợp |
-| Access logs show download | Có evidence về request/download theo coverage |
-| Log absence with sampling | Chưa thể kết luận không có access |
-| URL expired | Không còn quyền dùng link trong scope nhất định |
-| File removed | Không chứng minh offline/backups/vendor copies gone |
+| Bucket policy public | Improper access path existed |
+| Access logs show download | Request/download evidence within log coverage |
+| Log absence with sampling | Cannot conclude zero access occurred |
+| URL expired | Link access ended within specific scope |
+| File removed | Does not prove offline/backups/vendor copies gone |
 | Secret in dump | Potential credential exposure; evaluate rotation |
-| Redacted summary published | Không tự chứng minh raw original chưa từng được share |
+| Redacted summary published | Does not prove raw original was never shared |
 
-### 32.4. Nội dung và phạm vi ảnh hưởng
+### 32.4. Content and impact scope
 
-Với heap/core dump có thể không dễ liệt kê đầy đủ PII/secrets nếu analyzer không được phép scan mọi objects. Dùng source process/data inventory, restricted expert analysis và uncertainty statements. Không tạo hàng loạt raw extracts rồi lưu ở generic incident ticket.
+With heap/core dumps, listing every piece of PII/secret may be difficult if analyzers lack authority to scan all objects. Use source process/data inventories, restricted expert analysis, and explicit uncertainty statements. Never create batches of raw extracts inside generic incident tickets.
 
 ### 32.5. Secret rotation
 
-Nếu heap/HTTP capture có access/refresh tokens, API keys hoặc signed URLs và có nguy cơ bị truy cập trái quyền, cân nhắc revoke/rotate theo owners và incident policy. Kiểm side effects của rotation; đừng chia sẻ secret gốc trong email để phối hợp.
+If heap/HTTP captures contain access/refresh tokens, API keys, or signed URLs with unauthorized access risk, consider revoking/rotating via owners and incident policy. Check rotation side effects; never share original secrets in coordination emails.
 
 ### 32.6. Cleanup across stores
 
-Xử lý primary dump, local workstation, CI job artifacts, issue tracker attachments, APM/log sink, DLQ, mirrors, backups, vendor copies và cached previews. Một nơi không xóa được ngay do retention/hold phải có restricted access và documented exception.
+Handle primary dumps, local workstations, CI job artifacts, issue tracker attachments, APM/log sinks, DLQs, mirrors, backups, vendor copies, and cached previews. Any location blocked from immediate deletion by retention/holds needs restricted access and a documented exception.
 
 ### 32.7. Notification/legal obligations
 
-Nghĩa vụ thông báo vi phạm, lưu bằng chứng, xử lý cá nhân và cross-border transfer tùy pháp luật, hợp đồng, vai trò controller/processor và loại dữ liệu. Không tự đặt một deadline chung; security/privacy/legal owner xác định áp dụng.
+Breach notification, evidence preservation, personal data handling, and cross-border transfer obligations depend on law, contracts, controller/processor roles, and data types. Never set a single universal deadline; security/privacy/legal owners determine applicable rules.
 
-### 32.8. Postmortem kết quả
+### 32.8. Postmortem outcomes
 
-Một incident closure tốt bao gồm scope/evidence/unknowns, containment, artifact inventory/lineage, quyền và retention đã sửa, tests, owner, re-review triggers và lessons. Đừng chỉ nói “đã tắt debug” nếu file cũ vẫn còn ngoài vault.
+Solid incident closure covers scope/evidence/unknowns, containment, artifact inventory/lineage, corrected permissions and retention, tests, owners, re-review triggers, and lessons learned. Never stop at “disabled debug” while old files still linger outside the vault.
 
-## 33. Những nhầm lẫn và anti-pattern thường gặp
+## 33. Common pitfalls and anti-patterns
 
-| Nhầm lẫn | Vấn đề | Cách tiếp cận |
+| Pitfall | Problem | Right approach |
 | --- | --- | --- |
-| “Dump chỉ để debug nên không cần classification.” | Có thể chứa dữ liệu production | Treat as derived data asset |
-| “Tệp `.log` không phải bản sao PII.” | Logs có raw values/IDs | Data inventory, minimization |
-| “Heap dump giống thread dump.” | Heap chứa object graphs; thread dump chủ yếu stacks/states | Phân loại theo artifact type |
-| “Thread dump luôn không có PII.” | Thread names/contexts có thể chứa IDs | Safe naming and review |
-| “JFR luôn an toàn vì chỉ performance.” | Custom events/metadata có thể nhạy | Review settings/event fields |
-| “Core dump chỉ là stack trace.” | Có thể chứa process memory | RESTRICTED control |
-| “HeapDumpOnOOM chỉ là cờ hiệu năng.” | Có thể tạo file lớn chứa PII | Capture storage/policy review |
-| “Dump trong `/tmp` tự biến mất ngay.” | Backup/mount/orphan files | Verified cleanup/TTL |
-| “Bật debug rồi quên tắt không sao.” | Continuous broad collection | Time-bound flag/rollback |
-| “Regex replace email trong HPROF là sạch.” | Binary format/object graph/other secrets | Derive safe summaries in vault |
-| “Class histogram cũng đủ để biết ai leak.” | Aggregates không tự là identity records | Use for structural root cause |
-| “Không có email pattern nghĩa dump safe.” | QI/secrets/encoded/nested | Conservative classification |
-| “Mã hóa at rest nghĩa có thể share raw dump.” | Authorized recipient đọc plaintext | Need-to-know transfer policy |
-| “Bucket private theo tên.” | IAM/ACL có thể public | Verify actual effective permissions |
-| “Signed URL là link vô hại.” | Bearer capability within TTL | Restrict/log redaction/revoke |
-| “Link hết hạn nghĩa mọi copies xóa.” | Offline/backup/vendor retained | Track known copies/limits |
-| “Developer production access = dump download right.” | Debug có thể đọc nhiều tenant/secret | Separate case-scoped approval |
-| “Một case tenant A cho phép full process dump.” | Process chứa multi-tenant data | Review broader capture |
-| “Break-glass bỏ luôn audit.” | Dễ lạm dụng privileged capture | Time-bound and retrospective review |
-| “Có approval form là executor đã enforce.” | Caller có thể spoof fields | Trusted policy checks at runtime |
-| “HTTP X-Debug bật capture được.” | Header do client kiểm soát | Trusted operational flag |
-| “Debug endpoint có password là đủ.” | Role/network/audience thiếu | Restrict mgmt plane + tests |
-| “Actuator mặc định luôn public.” | Enable/exposure theo config/version | Verify actual endpoints |
-| “Actuator env sanitize nên safe to expose.” | Custom secrets/metadata có thể lọt | Authn, limited exposure |
-| “Loggers endpoint chỉ thay level nên ít rủi ro.” | Có thể bật TRACE raw values | Restrict write/expiry |
-| “SQL show_sql luôn in bind params.” | Logger/version semantics khác nhau | Inspect effective settings |
-| “Prepared statements chắc chắn không lộ PII.” | Bind logs/driver exceptions có thể capture | Audit actual emitted logs |
-| “Một NPE cần full prod database.” | Có thể reproduce với synthetic | Least invasive debugging |
-| “Schema-only pg_dump chắc chắn public.” | DDL/comments/secrets có thể nhạy | Schema review |
-| “EXPLAIN ANALYZE không chạy query.” | Có thực thi statement | Evaluate impact and permissions |
-| “CSV sau khi bỏ email là anonymous.” | QIs/rare patterns/free text còn | Risk review and projection |
-| “Copy production sang staging là test data.” | Vẫn là production-derived | Synthetic/approved transformation |
-| “Thay tên người trong DB clone đủ sạch.” | Scores/timestamps/notes linkable | More rigorous de-id or synthetic |
-| “JUnit failure message không chứa dữ liệu.” | Assert diff/toString in raw objects | Safe assertions and fake fixtures |
-| “CI masker chặn được mọi secret.” | Encodings/fragments/paths có thể lọt | No secret output, test and ACL |
-| “Snapshot tests không có data privacy risk.” | Có thể commit real responses | Synthetic snapshots |
-| “HAR chỉ có timing.” | Có thể chứa cookies, bodies, URLs | Review/redact/restrict |
-| “TLS PCAP không chứa gì.” | Metadata, decrypted capture points | Point-specific assessment |
-| “IP không bao giờ là personal data.” | Có thể link subjects/context | Classification/context |
-| “Screen recording blur một frame là xong.” | Other frames/metadata/notifications | Controlled capture and QA |
-| “DLQ chỉ chứa error code.” | Nhiều systems lưu raw event | Protected quarantine |
-| “Kafka body đã mask thì an toàn.” | Key/headers/changelog còn | Check entire envelope |
-| “Replay cũ không ảnh hưởng deletion.” | Có thể hồi sinh deleted records | Tombstone/reconciliation |
-| “Vendor support có portal nên có thể upload.” | Contract/purpose/region chưa duyệt | Transfer approval |
-| “Output log an toàn nghĩa proxy/APM an toàn.” | Multiple capture points | End-to-end inventory |
-| “Đã nhấn Delete tức purge verified.” | Backups/versions/replicas chưa rõ | Per-target evidence |
-| “Legal hold là giữ tất cả mãi mãi.” | Scope/authority/purpose riêng | Governed preservation |
-| “Không thấy access log nghĩa chưa ai tải.” | Sampling/retention gaps | Report uncertainty |
-| “Audit càng chi tiết càng tốt, nên log raw payload.” | Audit tự thành dump | Safe references/reason codes |
-| “Không thể scan binary thì clean.” | Unsupported không là safe | UNKNOWN/RESTRICTED |
-| “Hash digest chứng minh file không có PII.” | Digest chỉ integrity | Content/policy verification |
-| “Một test canary pass cho mọi routes.” | Scope/copies có thể thiếu | Coverage and negative tests |
-| “Capture success nghĩa điều tra xong.” | Needs analysis, storage, lifecycle | Separate states |
-| “Tắt logging khắc phục mọi file cũ.” | Historical artifacts vẫn còn | Incident/copy remediation |
+| “It's just a debug dump so no classification needed.” | May contain production data | Treat as derived data asset |
+| “`.log` files aren't PII copies.” | Logs hold raw values/IDs | Data inventory, minimization |
+| “Heap dump equals thread dump.” | Heap holds object graphs; thread dump mostly stacks/states | Classify by artifact type |
+| “Thread dumps never contain PII.” | Thread names/contexts may hold IDs | Safe naming and review |
+| “JFR is always safe because it's just performance.” | Custom events/metadata can be sensitive | Review settings/event fields |
+| “Core dumps are just stack traces.” | Can hold full process memory | `RESTRICTED` controls |
+| “`HeapDumpOnOOM` is just a performance flag.” | Can emit huge files with PII | Capture storage/policy review |
+| “Dumps in `/tmp` vanish immediately.” | Backups/mounts/orphan files persist | Verified cleanup/TTL |
+| “Leaving debug on by mistake is fine.” | Continuous broad collection | Time-bound flags/rollback |
+| “Regex-replacing emails in HPROF cleans it.” | Binary format/object graph/other secrets | Derive safe summaries in vault |
+| “Class histograms reveal who leaked.” | Aggregates aren't identity records | Use for structural root cause |
+| “No email pattern means the dump is safe.” | QIs/secrets/encoded/nested values | Conservative classification |
+| “Encrypted at rest means raw dump can be shared.” | Authorized recipients read plaintext | Need-to-know transfer policy |
+| “Bucket is private because of its name.” | IAM/ACLs may still be public | Verify effective permissions |
+| “A signed URL is a harmless link.” | Bearer capability within TTL | Restrict/log redaction/revoke |
+| “Expired link means all copies are deleted.” | Offline/backup/vendor copies retained | Track known copies/limits |
+| “Production access equals dump download right.” | Debug captures span tenants/secrets | Separate case-scoped approval |
+| “One tenant A case authorizes full process dump.” | Process holds multi-tenant data | Review broader capture |
+| “Break-glass skips all auditing.” | Invites privileged capture abuse | Time-bound and retrospective review |
+| “An approval form means the executor enforces it.” | Callers can spoof fields | Trusted runtime policy checks |
+| “HTTP `X-Debug` can toggle capture.” | Client-controlled header | Trusted operational flags |
+| “Password-protecting debug endpoint suffices.” | Role/network/audience gaps | Restrict mgmt plane + tests |
+| “Actuator is always public by default.” | Availability/exposure varies by config/version | Verify actual endpoints |
+| “Actuator env sanitizes, so safe to expose.” | Custom secrets/metadata can leak | Authn, limited exposure |
+| “Loggers endpoint only changes levels so low risk.” | Can turn on TRACE raw values | Restrict write/expiry |
+| “SQL `show_sql` always logs bind params.” | Logger/version semantics vary | Inspect effective settings |
+| “Prepared statements prevent all PII logging.” | Drivers/ORMs/proxies can log binds/errors | Audit actual emitted logs |
+| “An NPE needs a full prod database.” | Reproducible with synthetic data | Least-invasive debugging |
+| “Schema-only `pg_dump` is always public.” | DDL/comments/secrets can be sensitive | Schema review |
+| “`EXPLAIN ANALYZE` does not run the query.” | It executes the statement | Assess impact and permissions |
+| “CSV without email is anonymous.” | QIs/rare patterns/free text remain | Risk review and projection |
+| “Copying prod to staging makes it test data.” | Remains production-derived | Synthetic/approved transform |
+| “Changing names in a DB clone cleans it.” | Scores/timestamps/notes remain linkable | Stronger de-id or synthetic |
+| “JUnit failure messages hold no data.” | Assert diffs/`toString` print raw objects | Safe assertions and fake fixtures |
+| “CI masker catches every secret.” | Encodings/fragments/paths can slip | No secret output, tests, and ACLs |
+| “Snapshot tests carry no privacy risk.” | May commit real responses | Synthetic snapshots |
+| “HAR only holds timing.” | Can hold cookies, bodies, URLs | Review/redact/restrict |
+| “TLS PCAP holds nothing.” | Metadata and decrypted capture points | Point-specific assessment |
+| “IPs are never personal data.” | Can link subjects/context | Classification/context |
+| “Blurring one frame of a recording is enough.” | Other frames/metadata/notifications | Controlled capture and QA |
+| “DLQ holds only error codes.” | Many systems store raw events | Protected quarantine |
+| “Masked Kafka body means safe.” | Keys/headers/changelogs remain | Check entire envelope |
+| “Old replays do not affect deletions.” | Can resurrect deleted records | Tombstone/reconciliation |
+| “Vendor support portal means upload is allowed.” | Contract/purpose/region unapproved | Transfer approval |
+| “Safe app logs mean proxy/APM are safe.” | Multiple capture points exist | End-to-end inventory |
+| “Clicking Delete means purge verified.” | Backups/versions/replicas unclear | Per-target evidence |
+| “Legal hold means keep everything forever.” | Specific scope/authority/purpose | Governed preservation |
+| “No access logs means nobody downloaded it.” | Sampling/retention gaps | Report uncertainty |
+| “More detailed audits mean logging raw payloads.” | Audit itself becomes a dump | Safe references/reason codes |
+| “Unscannable binary means clean.” | Unsupported is not safe | `UNKNOWN`/`RESTRICTED` |
+| “Hash digest proves no PII inside.” | Digest proves integrity only | Content/policy verification |
+| “One canary test passing covers all routes.” | Scope/copies may be missed | Coverage and negative tests |
+| “Capture success means investigation finished.” | Requires analysis, storage, lifecycle | Separate states |
+| “Turning off logging fixes old files.” | Historical artifacts persist | Incident/copy remediation |
 
-## 34. Câu hỏi thường gặp
+## 34. Frequently asked questions
 
-**Q1. Debug dump control là gì?** Là kiểm soát quyết định, phạm vi, nội dung, quyền, nơi lưu, chia sẻ, retention/xóa và audit của các diagnostic artifacts, không chỉ cài đặt log level.
+**Q1. What is debug dump control?** Controlling the decision, scope, contents, permissions, storage, sharing, retention/deletion, and auditing of diagnostic artifacts—not merely setting log levels.
 
-**Q2. Vì sao heap dump nhạy cảm?** JVM heap có thể chứa objects/buffers/caches/strings gồm PII, secrets, session data và nhiều tenants; raw HPROF phải được bảo vệ như một bản sao dữ liệu phát sinh.
+**Q2. Why are heap dumps sensitive?** The JVM heap can hold objects/buffers/caches/strings containing PII, secrets, session state, and multiple tenants; raw HPROF files must be protected as derived data copies.
 
-**Q3. Heap dump và thread dump có giống nhau?** Không. Heap dump lưu object graph; thread dump chủ yếu threads/stacks/locks, nhưng thread names và metadata vẫn có thể nhạy cảm.
+**Q3. Are heap dumps and thread dumps the same?** No. Heap dumps capture object graphs; thread dumps primarily capture threads/stacks/locks, though thread names and metadata can still be sensitive.
 
-**Q4. JFR có an toàn hơn heap dump không?** Một profile được cấu hình phù hợp có thể ít raw data hơn nhưng không tự an toàn; event settings/custom fields và metadata phải review.
+**Q4. Is JFR safer than a heap dump?** A properly configured profile can contain less raw data, yet is not automatically safe; event settings/custom fields and metadata must be reviewed.
 
-**Q5. Core dump khác Java heap dump?** Core thường bao gồm memory/process state ở mức OS, có thể rộng hơn managed heap; format/capture khác nhau và risk phải đánh giá riêng.
+**Q5. How do core dumps differ from Java heap dumps?** Core dumps typically include OS-level process memory/state, which can extend beyond the managed heap; formats/triggers differ and risk must be assessed separately.
 
-**Q6. Có nên bật heap dump tự động khi OOM?** Chỉ sau khi thiết kế path, permissions, quota, owner, TTL, incident controls và availability impact; không mặc định global.
+**Q6. Should automatic heap dumps on OOM be enabled?** Only after configuring protected paths, permissions, quotas, owners, TTLs, incident controls, and availability impact—never globally by default.
 
-**Q7. Nếu debug bằng metrics đã đủ thì có cần raw dump?** Không. Least-data approach ưu tiên evidence đủ cho hypothesis; dump quá nhiều tạo copies/risk không cần.
+**Q7. If metrics are enough to debug, is a raw dump needed?** No. A least-data approach prefers the minimum evidence that answers the hypothesis; over-dumping creates unnecessary copies and risk.
 
-**Q8. Khi nào có thể cần full heap?** Khi các biện pháp ít dữ liệu không đủ để phân tích root cause, có approval đúng source/incident và restricted storage/analysis.
+**Q8. When might a full heap be necessary?** When lower-data options cannot reveal root cause, backed by source/incident approval and restricted storage/analysis.
 
-**Q9. Chỉ đổi đuôi file sang .txt hoặc compress có giảm classification?** Không. Định dạng/nén không xóa thông tin.
+**Q9. Does renaming to `.txt` or compressing reduce classification?** No. Format changes or compression do not remove information.
 
-**Q10. Tại sao không regex-replace PII trong HPROF?** Binary có object graph/offsets, encoded/nested values và secrets; regex có thể bỏ sót hoặc phá format. Xuất derived sanitized findings đáng tin hơn.
+**Q10. Why not regex-replace PII in an HPROF file?** Binaries have object graphs/offsets, encoded/nested values, and secrets; regex can miss values or corrupt the format. Exporting derived sanitized findings is far more reliable.
 
-**Q11. Thread name có thể lộ email?** Có nếu ứng dụng đặt tên `send-learner-email`; thread dumps/loggers/profilers có thể in ra. Dùng generic thread names.
+**Q11. Can thread names expose emails?** Yes, if an app names a thread `send-learner-email`; thread dumps/loggers/profilers can print it. Use generic thread names.
 
-**Q12. Có cần bảo vệ object histogram?** Có thể ít nhạy hơn heap nhưng vẫn lộ kiến trúc/counters; classification theo context/recipient.
+**Q12. Do object histograms need protection?** They can be less sensitive than heaps yet still expose architecture/counters; classify by context/recipient.
 
-**Q13. Một operator có quyền production admin có tự được xem mọi dump?** Không nên mặc định. Case-scoped JIT/SoD và audit giúp kiểm soát nhu cầu thực.
+**Q13. Can an operator with production admin access automatically view every dump?** Not by default. Case-scoped JIT/SoD and auditing govern actual need.
 
-**Q14. Break-glass nghĩa là gì?** Quy trình đặc biệt cho khẩn cấp với authority/scope/audit/review/expiry, không là quyền bỏ qua mọi chính sách.
+**Q14. What does break-glass mean?** An emergency exception process with authority/scope/audit/review/expiry—never permission to bypass all policies.
 
-**Q15. Có thể để user bật capture bằng request header?** Không. Header từ client không là authorization, có thể bị lạm dụng; dùng trusted control-plane.
+**Q15. Can users trigger capture via request headers?** No. Client-supplied headers are not authorization and can be abused; use a trusted control-plane.
 
-**Q16. Spring Boot Actuator heapdump có public mặc định?** Availability/exposure phụ thuộc dependencies, version và config. Không suy mặc định; kiểm effective endpoints và bảo vệ management plane.
+**Q16. Is Spring Boot Actuator `heapdump` public by default?** Availability/exposure depends on dependencies, version, and configuration. Never assume; inspect effective endpoints and protect the management plane.
 
-**Q17. Actuator loggers endpoint có rủi ro gì?** Một actor có quyền write có thể bật verbose logging, làm raw data xuất hiện; cần restrict, expiry/rollback và audit.
+**Q17. What is the risk of Actuator's `loggers` endpoint?** An actor with write access can enable verbose logging, leaking raw data; restrict access, enforce expiry/rollback, and audit.
 
-**Q18. Hibernate show_sql có luôn log bind values?** Không. Statement SQL và bind-value logging là các cấu hình/categories riêng tùy version; kiểm actual logs khi bật TRACE.
+**Q18. Does Hibernate `show_sql` always log bind values?** No. SQL statements and bind-value logging are separate categories/configs depending on version; inspect actual logs when enabling TRACE.
 
-**Q19. Parameterized SQL có chống mọi PII logging?** Không. Driver, ORM hoặc proxy vẫn có thể log bound parameters/exception text.
+**Q19. Do parameterized SQL queries prevent all PII logging?** No. Drivers, ORMs, or proxies can still log bound parameters or exception messages.
 
-**Q20. Có nên log request body nếu chỉ debug lỗi 500?** Mặc định không. Dùng safe requestRef/errorCode/route template/latency; raw capture chỉ khi approved và scoped.
+**Q20. Should request bodies be logged just to debug 500 errors?** Not by default. Use safe `requestRef`/`errorCode`/route templates/latency; enable raw capture only when approved and scoped.
 
-**Q21. Exception message có thể lộ token không?** Có nếu thư viện/app đưa token/URL/input vào message. Tránh echo full message ở client/default sink.
+**Q21. Can exception messages leak tokens?** Yes, if libraries/apps embed tokens/URLs/inputs in messages. Avoid echoing full messages to clients or default sinks.
 
-**Q22. Tại sao Java record toString nguy hiểm khi log?** Nó hiển thị components, có thể gồm PII/secret. Không log object raw; dùng safe fields.
+**Q22. Why is Java record `toString()` risky in logs?** It prints all components, potentially including PII/secrets. Never log raw objects; log safe fields.
 
-**Q23. MDC có thể làm leak giữa requests?** Nếu không cleanup trong thread pool/async context, dữ liệu request trước có thể bị gắn sang log request sau; cần context hygiene.
+**Q23. Can MDC leak across requests?** If not cleared in thread pools/async contexts, a previous request's data can attach to subsequent logs; enforce context hygiene.
 
-**Q24. HAR có gì nhạy?** Cookies, Authorization headers, URLs, request/response bodies và user actions; dùng synthetic hoặc review trước share.
+**Q24. What is sensitive inside a HAR?** Cookies, `Authorization` headers, URLs, request/response bodies, and user actions; use synthetic data or review before sharing.
 
-**Q25. PCAP TLS encrypted có an toàn hoàn toàn?** Không. Traffic metadata vẫn có thể nhạy, và capture ở điểm decrypted có thể chứa plaintext; review điểm thu.
+**Q25. Is a TLS-encrypted PCAP completely safe?** No. Traffic metadata remains sensitive, and captures at decrypted points contain plaintext; review the capture point.
 
-**Q26. Vì sao signed URL không nên đưa vào ticket?** Có thể là bearer capability cho download trong TTL. Người nhận link có thể truy cập ngoài mục đích.
+**Q26. Why keep signed URLs out of tickets?** They can act as bearer download capabilities throughout their TTL. Recipients can access data beyond scope.
 
-**Q27. Có thể chia sẻ DB schema-only dump không?** Cần review; DDL/comments/defaults/functions vẫn có thể lộ secrets/architecture.
+**Q27. Can DB schema-only dumps be shared freely?** Review first; DDL/comments/defaults/functions can still expose secrets/architecture.
 
-**Q28. pg_dump production có phù hợp cho test?** Không mặc định. Ưu tiên synthetic; nếu cần production-derived data phải có quyền, projection/transform/retention và môi trường restricted.
+**Q28. Is production `pg_dump` suitable for testing?** Not by default. Prefer synthetic data; if production-derived data is needed, require authority, projection/transform/retention, and a restricted environment.
 
-**Q29. EXPLAIN ANALYZE chỉ đọc kế hoạch?** Nó thực thi statement; có thể ảnh hưởng dữ liệu/hiệu năng, nên xem impact/permissions.
+**Q29. Does `EXPLAIN ANALYZE` only read the plan?** It executes the statement; it can alter data or impact performance, so evaluate impact and permissions.
 
-**Q30. Kafka DLQ có thể chứa PII không?** Có thể lưu toàn original event và headers; phân loại/ACL/TTL tương ứng, dùng protected quarantine.
+**Q30. Can Kafka DLQs hold PII?** Yes, they can store entire original events and headers; apply matching classification/ACLs/TTLs and use protected quarantine.
 
-**Q31. Nếu body Kafka đã redact, key có an toàn không?** Không chắc; key/header/routing metadata vẫn có thể chứa linkable identifiers/secret.
+**Q31. If a Kafka body is redacted, are keys safe?** Not necessarily; keys/headers/routing metadata can still carry linkable identifiers or secrets.
 
-**Q32. Vì sao test failure có thể lộ PII?** Assertion diffs/toString/snapshots/JUnit reports có thể dump raw expected/actual data.
+**Q32. Why can test failures expose PII?** Assertion diffs/`toString`/snapshots/JUnit reports can dump raw expected/actual data.
 
-**Q33. Có thể dùng một learner record production cho fixture?** Không mặc định. Dùng synthetic data; production-derived record vẫn có PII/QIs dù đổi tên.
+**Q33. Can one production learner record be used as a fixture?** Not by default. Use synthetic data; production-derived records retain PII/QIs even after renaming.
 
-**Q34. Source dump và debug copy có cùng retention không?** Không nhất thiết; mỗi purpose/data asset có policy theo owner/luật/hợp đồng, nhưng debug không được giữ vô hạn không có căn cứ.
+**Q34. Do source dumps and debug copies share the same retention?** Not necessarily; each purpose/data asset follows owner/legal/contractual policy, though debug copies must never be kept indefinitely without basis.
 
-**Q35. Xóa file ở primary bucket đã đủ chưa?** Không. Versions, replicas, backups, local downloads, vendor copies và other sinks cần xem.
+**Q35. Is deleting the file from the primary bucket enough?** No. Account for versions, replicas, backups, local downloads, vendor copies, and other sinks.
 
-**Q36. “DELETE_REQUESTED” có chứng minh purge?** Không. Phải xác minh per target với đúng principal/scope; một access revocation cũng không là physical erase.
+**Q36. Does `DELETE_REQUESTED` prove purge?** No. Verify per target with the proper principal/scope; revoking access is not physical erasure.
 
-**Q37. Có thể giữ raw dump dưới legal hold?** Có nếu authority và scope phù hợp; vẫn restricted, reviewed và không được dùng cho mục đích khác.
+**Q37. Can raw dumps be kept under legal hold?** Yes, with proper authority and scope; keep them restricted, reviewed, and barred from unrelated uses.
 
-**Q38. Vendor có thể nhận raw heap qua support portal không?** Chỉ khi có transfer authority/contract/region/retention và không có alternative ít dữ liệu phù hợp; không mặc định.
+**Q38. Can vendors receive raw heaps via support portals?** Only with transfer authority/contracts/region/retention checks and no viable lower-data alternative; never by default.
 
-**Q39. Nếu không scan được core dump thì kết luận gì?** UNKNOWN/RESTRICTED, không hạ mức vì chưa phát hiện PII.
+**Q39. What if a core dump cannot be scanned?** Conclude `UNKNOWN`/`RESTRICTED`—never downgrade just because no PII was detected.
 
-**Q40. Không có access logs nghĩa artifact chưa được tải?** Không. Logs có coverage/sampling/retention gaps, cần nói rõ điều chưa thể biết.
+**Q40. Does empty access logging mean an artifact was never downloaded?** No. Logs can have coverage/sampling/retention gaps; state clearly what cannot be known.
 
-**Q41. Một hash chứng minh dump an toàn?** Hash hỗ trợ integrity; không chứng minh content classification hay authorization.
+**Q41. Does a hash prove a dump is safe?** Hashes verify integrity; they prove neither content classification nor authorization.
 
-**Q42. Khi incident phát hiện token trong dump, cần làm gì?** Contain, bảo vệ evidence, kiểm exposure/copies và rotate/revoke secrets theo risk/owner; không paste token vào report.
+**Q42. What should happen when a token is discovered in a dump?** Contain, preserve evidence, check exposure/copies, and rotate/revoke secrets per risk/owner; never paste tokens into reports.
 
-**Q43. Làm sao debug mà không in raw payload?** Safe reason codes, requestRef, metrics, synthetic fixtures, bounded traces/profiling, per-case restricted analysis khi thật cần.
+**Q43. How do we debug without printing raw payloads?** Safe reason codes, `requestRef`, metrics, synthetic fixtures, bounded traces/profiling, and case-scoped restricted analysis when truly needed.
 
-**Q44. Dump control có ảnh hưởng availability không?** Có thể; full heap/core/PCAP có overhead/disk/network impact. Pre-capture impact assessment và quotas là phần của kiểm soát.
+**Q44. Does dump control affect availability?** It can; full heap/core/PCAP captures carry CPU/disk/network overhead. Pre-capture impact checks and quotas are part of control.
 
-**Q45. Có thể dùng external AI để phân tích dump không?** Đó là transfer/secondary processing; cần authority và provider controls, tốt nhất dùng synthetic/safe minimal derived data trước.
+**Q45. Can external AI analyze dumps?** That is a transfer/secondary processing path requiring authority and provider controls; prefer synthetic or safe minimal derived data first.
 
-**Q46. “0 failed tests” có chứng minh không có dữ liệu rò?** Chỉ trong routes/sources/versions đã test; unknown sources và binary khó inspect vẫn cần ghi rõ.
+**Q46. Does “0 failed tests” prove zero leaks?** Only across tested routes/sources/versions; unknown sources and hard-to-inspect binaries must still be documented.
 
-**Q47. Nếu upload lỗi thì xử lý dump local thế nào?** Theo policy retry/cleanup có kiểm, alert owner, không để orphan file nằm ở shared volume.
+**Q47. How should local dumps be handled if upload fails?** Follow controlled retry/cleanup policy, alert the owner, and never leave orphan files on shared volumes.
 
-**Q48. Có cần audit người tải bản dump?** Có theo risk policy, với artifactRef, caseRef, action, actor, timestamp, outcome; audit không cần raw dump content.
+**Q48. Should dump downloads be audited?** Yes per risk policy, recording `artifactRef`, `caseRef`, action, actor, timestamp, and outcome; audits need no raw dump contents.
 
-**Q49. Có thể cấp quyền toàn bộ dump vault cho all developers?** Không phù hợp least privilege với restricted artifacts. Dùng JIT/case-scoped grants và protected analysis.
+**Q49. Can all developers be granted access to the entire dump vault?** That violates least privilege for restricted artifacts. Use JIT/case-scoped grants and protected analysis.
 
-**Q50. Quan trọng nhất khi bắt đầu triển khai?** Inventory capture points, disable broad raw logging, thiết kế least-data decision/approval, restricted storage + retention và actual synthetic tests.
+**Q50. What matters most when starting implementation?** Inventory capture points, disable broad raw logging, establish a least-data decision/approval flow, set up restricted storage + retention, and run real synthetic tests.
 
-## 35. Bài tập thực hành
+## 35. Practice exercises
 
-Giả định một learning platform có Spring Boot, PostgreSQL, Kafka, object storage, Kubernetes, CI/CD, APM và external support vendor. Các bảng ghi chứa học viên, bài thi, thông tin liên hệ, support tickets, credentials và model inference results. Thực hành **chỉ dùng synthetic fixtures, test environments được phép**; không thu thập raw production data hoặc thực hiện profiling có thể gây outage khi không được ủy quyền.
+Assume a learning platform with Spring Boot, PostgreSQL, Kafka, object storage, Kubernetes, CI/CD, APM, and an external support vendor. Records include learners, exams, contact info, support tickets, credentials, and model inference results. Perform all exercises **using only synthetic fixtures and authorized test environments**; never collect raw production data or run profiling capable of causing outages without authorization.
 
-### 35.1. Kiến thức và risk modeling
+### 35.1. Knowledge and risk modeling
 
-1. Định nghĩa debug dump control và liệt kê mọi artifact trong hệ thống học tập.
-2. So sánh structured log, thread dump, heap dump, JFR và OS core dump.
-3. Xác định trường hợp một thread dump có thể chứa PII gián tiếp.
-4. Đánh giá rủi ro khi HPROF có Java String từ auth token/cache.
-5. Giải thích vì sao log file và incident screenshots cũng là data assets.
-6. Tạo threat model cho debug capture từ pod production tới workstation.
-7. Liệt kê trust boundaries và quyền cần tại mỗi boundary.
-8. Giải thích vì sao `UNKNOWN/UNINSPECTABLE` không thể đồng nghĩa safe.
-9. So sánh sensitivity của object histogram với full heap snapshot.
-10. Mô tả rủi ro cross-tenant khi capture process JVM chung.
-11. Thiết kế least-invasive decision matrix cho HTTP 500, OOM và deadlock.
-12. Phân biệt suspected exposure và confirmed unauthorized download.
-13. Phân loại SQL schema dump không có rows nhưng có comments/functions.
-14. Mô tả vì sao hashed learnerRef trong artifact vẫn linkable.
-15. Thiết kế approval request gồm hypothesis, scope, impact và retention.
+1. Define debug dump control and list every artifact type in the learning system.
+2. Compare structured logs, thread dumps, heap dumps, JFR, and OS core dumps.
+3. Identify cases where a thread dump can contain indirect PII.
+4. Assess the risk when an HPROF contains Java `String` objects from auth tokens/caches.
+5. Explain why log files and incident screenshots are also data assets.
+6. Build a threat model for debug capture from a production pod to a workstation.
+7. List trust boundaries and permissions required at each boundary.
+8. Explain why `UNKNOWN`/`UNINSPECTABLE` cannot mean safe.
+9. Compare sensitivity of an object histogram vs a full heap snapshot.
+10. Describe cross-tenant risk when capturing a shared JVM process.
+11. Design a least-invasive decision matrix for HTTP 500, OOM, and deadlock.
+12. Distinguish suspected exposure from confirmed unauthorized download.
+13. Classify a rowless SQL schema dump containing comments and functions.
+14. Explain why a hashed `learnerRef` in an artifact remains linkable.
+15. Draft an approval request covering hypothesis, scope, impact, and retention.
 
-### 35.2. Spring Boot, JVM và diagnostics
+### 35.2. Spring Boot, JVM, and diagnostics
 
-16. Thiết kế safe error DTO không chứa exception/raw payload.
-17. Viết safe log event cho `ASSESSMENT_PROCESSING_FAILED`.
-18. Tạo synthetic Java record có email, kiểm rủi ro `toString()`.
-19. Thiết kế rule cấm raw object logging trong default sink.
-20. Kiểm thử MDC không carry learnerRef giữa hai async requests.
-21. Mô tả các cấu hình JVM khi OOM có thể sinh heap dump và rủi ro path.
-22. So sánh metrics/histogram/JFR với full HPROF theo utility/risk.
-23. Thiết kế JFR custom event chỉ có safe category/counts.
-24. Dùng synthetic canary trong thread name để test phát hiện PII.
-25. Thiết kế cách đánh giá capture CPU/disk impact trước production.
-26. Review Spring Boot Actuator exposure và management network access.
-27. Thiết kế tests không cho unauthenticated gọi heapdump/loggers endpoints.
-28. Giải thích vì sao env/configprops sanitization không thay authz.
-29. Phát hiện trường hợp dev profile hoặc verbose debug deploy nhầm prod.
-30. Thiết kế rollback/expiry cho logger-level hot change.
-
-### 35.3. HTTP, SQL, messaging và files
-
-31. Tạo synthetic POST assessment body với fake email/answer, bảo đảm không log.
-32. Thiết kế filter log routeTemplate/status/requestRef/latency, không body.
-33. Kiểm tra actual HTTP client retry exception không chứa token.
-34. Tạo HAR synthetic có fake Cookie và signed URL; test export không lộ.
-35. Phân biệt PCAP TLS encrypted với capture ở decrypted proxy.
-36. Thiết kế network capture chỉ có relevant flow metadata/time window.
-37. Viết SQL test distinct attempts trên synthetic learners, không copy production.
-38. Giải thích tại sao `EXPLAIN ANALYZE` cần cân nhắc execution impact.
-39. Mô tả database dump và schema-only dump còn có thể lộ gì.
-40. Thiết kế test DB fixture có multiple attempts, foreign keys và tenant collisions.
-41. Thiết kế Kafka message failed processing safe diagnostic event.
-42. Kiểm key, headers, payload và DLQ theo classification.
-43. Thử re-drive legacy event và xác minh không hồi sinh deleted subject.
-44. Tạo fake screenshot/PDF có hidden metadata, test release review.
-45. Thiết kế controls cho recording browser không capture tabs khác.
-
-### 35.4. CI, access và lifecycle
-
-46. Dùng synthetic entity để test failed assertion không in raw data.
-47. Thiết kế CI upload artifact allowlist, không auto upload full dump.
-48. Thử fake secret trong shell debug output và phát hiện trong protected test sink.
-49. Thiết kế JIT access cho một dump cụ thể và automatic expiry.
-50. Phân quyền capture operator, investigator, privacy reviewer và auditor.
-51. Thiết kế diagnostic vault metadata/ACL/encryption/retention.
-52. Mô tả xử lý local temp file nếu upload thất bại.
-53. Thiết kế object versioning/backups inventory khi xóa dump.
-54. Phân biệt access revoked, logically absent, purge confirmed, unknown copy.
-55. Viết runbook restore snapshot mà không tái tạo deleted artifacts.
-56. Thiết kế approval/contract cho vendor nhận derived safe findings.
-57. Giả lập external upload request thiếu authority và test deny.
-58. Thiết kế safe audit cho `CAPTURE_REQUESTED` và `DELETION_VERIFIED`.
-59. Giải thích hold vs retention expiry vs secondary use limitations.
-60. Thiết kế incident response khi raw heap xuất hiện trong public ticket.
-61. Đánh giá rotated secrets theo actual exposure vs hypothetical presence.
-62. Thiết kế metrics coverage cho local disk, buckets, CI, logs, DLQs, vendors.
-63. Thử một scanner không inspect được core dump; report UNKNOWN.
-64. Tạo regression test khi Spring logger thay đổi default config.
-65. Báo cáo test status PASS/FAIL/UNKNOWN với scope và evidence.
-
-### 35.5. Mini-lab tổng hợp
-
-1. Tạo Spring Boot test service và synthetic learner/assessment objects trong memory.
-2. Thiết kế safe structured logging với requestRef/errorCode/latency, không full DTO.
-3. Tạo fake error và assert response/console/test reports không chứa synthetic email.
-4. Tạo rule map: `SAFE_METRICS`, `BOUNDED_JFR`, `RESTRICTED_HEAP`, `DB_SAMPLE`.
-5. Dựng synthetic approval registry và role check cho capture requests.
-6. Thử client tự gửi `X-Debug-Approved`; phải bị bỏ qua.
-7. Tạo dummy artifact (không dùng heap thật) trong restricted test storage.
-8. Xác minh effective ACL: investigator được xem trong scope, developer thường bị từ chối.
-9. Thử case expired approval và target instance mismatch.
-10. Ghi artifact manifest và safe audit refs, không raw payload.
-11. Giả lập upload failure; orphan temp artifact được phát hiện và cleanup.
-12. Thử retention expiry/deletion request, verify postcondition bằng đúng role.
-13. Mô phỏng backup copy chưa kiểm; overall result phải PARTIAL/UNKNOWN.
-14. Tạo Kafka DLQ synthetic event có fake token; log reasonCode mà không payload.
-15. Tạo JUnit assertion failure trên synthetic DTO, kiểm report không dump values.
-16. Mô phỏng vendor transfer chỉ gửi safe histogram/timing findings.
-17. Viết incident report phân biệt possible exposure vs confirmed access.
-18. Tổng hợp risk residual, coverage, limitations và next owner.
-
-### 35.6. Tiêu chí đánh giá
-
-Một bài làm đạt khi:
-
-- Mỗi capture có mục đích, owner, target/type/scope và authority rõ.
-- Có đường ít dữ liệu hơn trước full dump, không raw logging mặc định.
-- Dùng synthetic reproduction nếu có thể.
-- Captures/metadata được phân loại, unknown được xử lý thận trọng.
-- Artifact storage riêng, IAM JIT, encryption/transfer và retention/audit.
-- Logs/CI/DLQ/headers/screenshots không phát raw credentials hoặc PII.
-- Có các test về capture denial, source->vault->analyst và lifecycle.
-- Biết phân biệt capture created, uploaded, available, analysis complete, deletion verified.
-- Không tuyên bố đã purge hay “không ai đọc” khi evidence coverage thiếu.
-- Không làm mất dữ liệu/bằng chứng cần giữ hợp lệ.
-
-## 36. Checklist triển khai Debug dump control
-
-### A. Kiểm kê và phân loại
-
-- [ ] Đã inventory logs, traces, heap/thread/JFR/core, DB dumps và SQL traces.
-- [ ] Đã inventory HTTP/HAR/PCAP, message dumps/DLQ, screenshots và test reports.
-- [ ] Đã inventory capture agents, scripts, Spring Actuator, APM/proxy và vendor tools.
-- [ ] Biết data sources, environment/tenants và khả năng chứa PII/secrets.
-- [ ] Có classification cho dump artifacts, gồm RESTRICTED/UNKNOWN.
-- [ ] Đã liên kết source→capture→storage→analysis→copies bằng lineage.
-- [ ] Không dựa file extension/prefix `tmp`/tên bucket để kết luận safe.
-- [ ] Không dựa “không thấy PII pattern” làm chứng minh sạch.
-- [ ] Có owner/steward/incident reference cho artifacts nhạy cảm.
-- [ ] Có classification của audit/catalog metadata.
-
-### B. Trước khi capture
-
-- [ ] Có câu hỏi điều tra/hypothesis cụ thể.
-- [ ] Đã cân nhắc metrics, stacks, class histogram, synthetic test trước raw dump.
-- [ ] Chỉ định capture type, process/service/tenant/time scope.
-- [ ] Có required authority và review, kể cả break-glass policy.
-- [ ] Approval gắn target/instance/version, không chỉ service name mơ hồ.
-- [ ] Không cho client HTTP header/query tự kích hoạt raw dump.
-- [ ] Có JIT/least privilege, SoD, TTL và audit.
-- [ ] Có assessment CPU/IO/disk/outage risk, quotas và kill switch.
-- [ ] Có approved storage destination, không public/local shared path.
-- [ ] Có explicit external transfer denial/approval.
-
-### C. Spring Boot/JVM và runtime
-
-- [ ] Không log full request/response DTO/entity theo mặc định.
-- [ ] Exception messages/stack traces không echo raw PII/secrets ra public sink.
-- [ ] Hibernate SQL/bind logging được review theo version/effective config.
-- [ ] MDC/trace baggage không mang email/token và được cleanup khi thread reused.
-- [ ] JVM heap dump/`HeapDumpPath` có ACL/quota/retention nếu enabled.
-- [ ] Thread names không chứa subject IDs/email không cần thiết.
-- [ ] JFR settings/custom events được review để không capture raw fields.
-- [ ] OS core dump/process env capture có privileged access/retention.
-- [ ] Actuator/management endpoints chỉ expose theo policy, có authz và network boundary.
-- [ ] Loggers endpoint write access time-bound/audited.
-- [ ] DevTools/profilers không vô tình bật trong production.
-- [ ] Safe diagnostic DTO và structured event allowlist được test.
-
-### D. Database, network và messaging
-
-- [ ] Không copy full production DB để reproduce nếu synthetic đủ.
-- [ ] `pg_dump`/schema-only/CSV exports có purpose/owner/ACL/retention riêng.
-- [ ] SQL query samples/profilers không ghi raw binds vào shared logs.
-- [ ] `EXPLAIN ANALYZE` chỉ chạy khi execution impact được hiểu/cho phép.
-- [ ] HTTP headers/cookies/query/body/caches được xét ở mọi proxy/agent.
-- [ ] HAR/screenshots/screen recordings được sanitized hoặc restricted trước share.
-- [ ] PCAP capture point và decrypted content risk đã được đánh giá.
-- [ ] Signed URLs/credentials không nằm trong tickets/logs/capture metadata.
-- [ ] Kafka keys/headers/payloads/DLQ được phân loại và hạn capture.
-- [ ] Replay/restore không tái tạo dữ liệu đã xóa hợp lệ.
-- [ ] Quarantine có TTL/access riêng, không biến thành log sink rộng.
-
-### E. CI/test data và external vendors
-
-- [ ] Unit/integration tests ưu tiên synthetic fixtures.
-- [ ] Không commit snapshot sản xuất hay dump có dữ liệu thật.
-- [ ] JUnit/assertions/test reports không in raw input/entity.
-- [ ] CI artifacts allowlist và retention/access được kiểm.
-- [ ] Secrets không in trong shell verbose logs/command arguments.
-- [ ] Test DB/container volumes có TTL và cleanup cả khi failure.
-- [ ] Vendor transfer chỉ với purpose/contract/region/approval phù hợp.
-- [ ] Không upload raw dump tới external AI/tool mặc định.
-- [ ] Mọi external copy có recipient/expiry/disposal evidence trong phạm vi.
-- [ ] Thông tin và giới hạn vendor access được ghi trung thực.
-
-### F. Storage, deletion và audit
-
-- [ ] Restricted vault có IAM, encryption, network và share policies.
-- [ ] Object names/paths không chứa PII/secret.
-- [ ] Capture upload integrity và actual storage ACL đã được verify.
-- [ ] Có audit creation/read/download/share/delete events với safe refs.
-- [ ] Có phát hiện orphan local files và failed partial uploads.
-- [ ] Có TTL/retention review/hold behavior theo data category.
-- [ ] Xóa primary không tự coi mọi replicas/backups đã purge.
-- [ ] Restore có authoritative deletion/hold ledger reconciliation.
-- [ ] Đã phân biệt REVOKED/LOGICALLY_ABSENT/PURGE_CONFIRMED/UNKNOWN_COPY.
-- [ ] Audit metadata retention khác raw artifacts, không chứa full dumps.
-
-### G. Kiểm thử, vận hành và incident
-
-- [ ] Negative test unauthorized actor/tenant/capture type/target/time.
-- [ ] Positive test authorized bounded capture và JIT analysis.
-- [ ] Test synthetic canary không lộ trong default logs/CI/DLQ/alerts.
-- [ ] Test actual config, serializer/agent versions và emitted logs.
-- [ ] Test binary artifacts vẫn RESTRICTED khi không inspect được.
-- [ ] Test retention/deletion/restore với per-target evidence.
-- [ ] Có giám sát unexpected heap/core capture và public ACL drift.
-- [ ] Có cảnh báo verbose logging lâu hơn approved time.
-- [ ] Có count của unknown/unobserved capture routes, không che coverage gaps.
-- [ ] Có incident response cho debug artifact lộ hoặc credential leak.
-- [ ] Có phối hợp privacy/legal khi breach/hold/vendor transfer liên quan.
-- [ ] Mọi kết luận ghi rõ **artifact, source, time, principals, recipients, copies và phần chưa xác minh**.
-
-## 37. Ghi nhớ
-
-**Debug dump control không nhằm cấm điều tra lỗi, mà để bảo đảm quá trình điều tra không tạo một hệ thống dữ liệu nhạy cảm song song thiếu kiểm soát.** Một heap/core dump, full SQL export, HAR, PCAP, DLQ entry hoặc CI failure artifact có thể chứa thông tin cá nhân và secrets; filename “debug”, thư mục “temporary”, hoặc mục đích “sửa lỗi” không thay classification, authorization hay retention.
-
-Đối với module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chuỗi kiểm soát cần nhớ là **xác định câu hỏi điều tra → chọn phương pháp ít dữ liệu nhất → đánh giá source/classification/tenant scope → phê duyệt capture có hạn và có owner → chỉ capture trong boundary đã chỉ định → lưu restricted, mã hóa, JIT và audit → phân tích tại nơi kiểm soát và chỉ xuất findings tối thiểu → quản lý local copies, broker/CI/APM/vendor backups → áp retention/hold/deletion/restore reconciliation → kiểm thử bằng dữ liệu synthetic và báo đầy đủ coverage/uncertainty**.
-
-Đặc biệt:
-
-1. **Heap/core dump có thể chứa raw runtime data**; không nên tuyên bố an toàn sau khi regex-replace hoặc nén file. Khi có thể, chỉ xuất object histogram, performance metrics, safe stack summaries và evidence refs.
-2. **Debug logging ở nhiều tầng**: Spring, Hibernate, gateway, APM, HTTP client, message broker và CI. Một service đã tắt raw request logging vẫn có thể bị capture ở proxy hoặc DLQ.
-3. **Một thao tác không phải một kết quả**: Capturing không nghĩa đã upload an toàn; DELETE_REQUESTED không nghĩa purge; absent access logs không chứng minh chưa ai đọc; một synthetic test PASS chỉ bảo vệ phạm vi đã kiểm.
-
-**Tài liệu tham khảo định hướng:** Tài liệu chính thức JVM/Java Flight Recorder/JDK diagnostic commands, Spring Boot Actuator và logging, Spring Security, Hibernate, PostgreSQL `pg_dump` và query profiling, Kubernetes/container runtime, Kafka/AMQP/CDC, OWASP Logging/Authorization/Data Protection Cheat Sheets, NIST Privacy Framework và security incident response/data sanitization guidance. Các code/SQL/YAML/JSON/Mermaid, references, values và scenarios trong bài **chỉ phục vụ học tập**, không phải cấu hình production, xác nhận đủ compliance hoặc chỉ dẫn thu thập trái phép. Trước khi áp dụng, cần kiểm tra phiên bản, effective permissions, actual runtime behavior, hợp đồng và pháp luật/quy định đang áp dụng.
+16. Design a safe error DTO containing no exception details/raw payloads.
+17. Write a safe log event for `ASSESSMENT_PROCESSING_FAILED`.
+18. Create a synthetic Java record with email and demonstrate `toString()` risk.
+19. Design a rule forbidding raw object logging in the default sink.
+20. Test that MDC does not carry `learnerRef` across two async requests.
+21. Describe JVM flags that emit heap dumps on OOM and path risks.
+22. Compare metrics/histograms/JFR against full HPROF on utility/risk.
+23. Design a JFR custom event holding only safe categories/counts.
+24. Place a synthetic canary in a thread name to test PII detection.
+25. Design a pre-production assessment of capture CPU/disk impact.
+26. Review Spring Boot Actuator exposure and management network access.
+27. Design tests blocking unauthenticated calls to `heapdump`/`loggers` endpoints.
+28. Explain why `env`/`configprops` sanitization does not replace authz.
+29. Detect cases where dev profiles or verbose debugging accidentally deploy to prod.
+30. Design rollback/expiry for hot logger-level changes.
+
+### 35.3. HTTP, SQL, messaging, and files
+
+31. Create a synthetic POST assessment body with fake email/answer and ensure it is not logged.
+32. Design a filter logging `routeTemplate`/status/`requestRef`/latency without body.
+33. Verify actual HTTP client retry exceptions contain no tokens.
+34. Create a synthetic HAR with fake Cookie and signed URL; test export safety.
+35. Distinguish TLS-encrypted PCAP from decrypted proxy capture.
+36. Design a network capture scoped to relevant flow metadata/time window.
+37. Write SQL testing distinct attempts on synthetic learners without copying production.
+38. Explain why `EXPLAIN ANALYZE` requires evaluating execution impact.
+39. Describe what database dumps and schema-only dumps can still leak.
+40. Design a test DB fixture with multiple attempts, foreign keys, and tenant collisions.
+41. Design a safe diagnostic event for failed Kafka message processing.
+42. Inspect keys, headers, payloads, and DLQs by classification.
+43. Test re-driving a legacy event and verify deleted subjects are not resurrected.
+44. Create a fake screenshot/PDF with hidden metadata and test release review.
+45. Design controls preventing browser recordings from capturing other tabs.
+
+### 35.4. CI, access, and lifecycle
+
+46. Use a synthetic entity to verify failed assertions do not print raw data.
+47. Design a CI artifact upload allowlist preventing auto-upload of full dumps.
+48. Test a fake secret in shell debug output and detect it in a protected test sink.
+49. Design JIT access for a specific dump with automatic expiry.
+50. Separate permissions for capture operators, investigators, privacy reviewers, and auditors.
+51. Design diagnostic vault metadata/ACLs/encryption/retention.
+52. Describe local temp file handling if upload fails.
+53. Design object versioning/backup inventory when deleting dumps.
+54. Distinguish access revoked, logically absent, purge confirmed, and unknown copy.
+55. Write a snapshot restore runbook that does not recreate deleted artifacts.
+56. Design approval/contract terms for a vendor receiving derived safe findings.
+57. Simulate an external upload request lacking authority and test denial.
+58. Design safe audits for `CAPTURE_REQUESTED` and `DELETION_VERIFIED`.
+59. Explain holds vs retention expiry vs secondary-use restrictions.
+60. Design incident response when a raw heap appears in a public ticket.
+61. Evaluate rotating secrets based on actual exposure vs hypothetical presence.
+62. Design coverage metrics spanning local disks, buckets, CI, logs, DLQs, and vendors.
+63. Test a scanner unable to inspect a core dump; report `UNKNOWN`.
+64. Create a regression test catching Spring logger default config drift.
+65. Report test statuses `PASS`/`FAIL`/`UNKNOWN` with scope and evidence.
+
+### 35.5. Integrative mini-lab
+
+1. Build a Spring Boot test service with synthetic learner/assessment objects in memory.
+2. Implement safe structured logging with `requestRef`/`errorCode`/latency, no full DTOs.
+3. Trigger a fake error and assert responses/console/test reports omit the synthetic email.
+4. Create a rule map: `SAFE_METRICS`, `BOUNDED_JFR`, `RESTRICTED_HEAP`, `DB_SAMPLE`.
+5. Build a synthetic approval registry and role check for capture requests.
+6. Test a client sending `X-Debug-Approved`; ensure it is ignored.
+7. Create a dummy artifact (no real heap) inside restricted test storage.
+8. Verify effective ACLs: scoped investigator allowed, ordinary developer denied.
+9. Test expired approvals and target instance mismatches.
+10. Record artifact manifest and safe audit refs with zero raw payloads.
+11. Simulate an upload failure; verify orphan temp artifact is detected and cleaned.
+12. Test retention expiry/deletion requests and verify postconditions under the proper role.
+13. Simulate an uninspected backup copy; overall status must be `PARTIAL`/`UNKNOWN`.
+14. Create a synthetic Kafka DLQ event with a fake token; log `reasonCode` without payload.
+15. Trigger a JUnit assertion failure on a synthetic DTO and verify reports dump no values.
+16. Simulate a vendor transfer sending only safe histogram/timing findings.
+17. Write an incident report distinguishing possible exposure from confirmed access.
+18. Summarize residual risks, coverage, limitations, and next owner.
+
+### 35.6. Evaluation criteria
+
+A submission passes when:
+
+- Every capture has clear purpose, owner, target/type/scope, and authority.
+- Lower-data paths precede full dumps, with zero default raw logging.
+- Synthetic reproduction is used wherever possible.
+- Captures/metadata are classified, and unknowns receive conservative handling.
+- Artifact storage is isolated with JIT IAM, encryption/transfer controls, and retention/audits.
+- Logs/CI/DLQs/headers/screenshots leak no raw credentials or PII.
+- Tests verify capture denial, source → vault → analyst flow, and lifecycle.
+- Capture created, uploaded, available, analysis complete, and deletion verified are distinct states.
+- Purge or “nobody read it” is never claimed where evidence coverage is missing.
+- Legally required data/evidence is never lost.
+
+## 36. Debug dump control implementation checklist
+
+### A. Inventory and classification
+
+- [ ] Inventoried logs, traces, heap/thread/JFR/core dumps, DB dumps, and SQL traces.
+- [ ] Inventoried HTTP/HAR/PCAP captures, message dumps/DLQs, screenshots, and test reports.
+- [ ] Inventoried capture agents, scripts, Spring Actuator, APM/proxies, and vendor tools.
+- [ ] Mapped data sources, environments/tenants, and potential PII/secrets.
+- [ ] Classified dump artifacts, including `RESTRICTED`/`UNKNOWN`.
+- [ ] Linked source → capture → storage → analysis → copies via lineage.
+- [ ] Never relied on file extensions, `tmp` prefixes, or bucket names to infer safety.
+- [ ] Never relied on “no PII pattern matched” as proof of cleanliness.
+- [ ] Assigned owners/stewards/incident references for sensitive artifacts.
+- [ ] Classified audit/catalog metadata.
+
+### B. Before capture
+
+- [ ] Defined a concrete investigative question/hypothesis.
+- [ ] Considered metrics, stacks, class histograms, and synthetic tests before raw dumps.
+- [ ] Specified capture type and process/service/tenant/time scope.
+- [ ] Obtained required authority and review, including break-glass policy.
+- [ ] Bound approval to target/instance/version, not a vague service name.
+- [ ] Blocked client HTTP headers/queries from triggering raw dumps.
+- [ ] Enforced JIT/least privilege, SoD, TTL, and auditing.
+- [ ] Assessed CPU/IO/disk/outage risks, quotas, and kill switches.
+- [ ] Designated an approved storage destination, never public/shared local paths.
+- [ ] Recorded explicit external transfer denial/approval.
+
+### C. Spring Boot/JVM and runtime
+
+- [ ] Disabled default logging of full request/response DTOs/entities.
+- [ ] Prevented exception messages/stack traces from echoing raw PII/secrets to public sinks.
+- [ ] Reviewed Hibernate SQL/bind logging by version and effective config.
+- [ ] Kept emails/tokens out of MDC/trace baggage and cleaned up on thread reuse.
+- [ ] Configured ACLs/quotas/retention on JVM heap dumps/`HeapDumpPath` if enabled.
+- [ ] Excluded unnecessary subject IDs/emails from thread names.
+- [ ] Reviewed JFR settings/custom events to avoid capturing raw fields.
+- [ ] Restricted access and retention on OS core dumps/process env captures.
+- [ ] Exposed Actuator/management endpoints only per policy, with authz and network boundaries.
+- [ ] Time-bound and audited write access to the `loggers` endpoint.
+- [ ] Verified DevTools/profilers are not accidentally active in production.
+- [ ] Tested safe diagnostic DTOs and structured event allowlists.
+
+### D. Database, network, and messaging
+
+- [ ] Avoided copying full production DBs when synthetic data suffices.
+- [ ] Assigned separate purpose/owner/ACL/retention to `pg_dump`/schema-only/CSV exports.
+- [ ] Kept SQL query samples/profilers from writing raw bind values to shared logs.
+- [ ] Restricted `EXPLAIN ANALYZE` to cases where execution impact is understood/permitted.
+- [ ] Audited HTTP headers/cookies/queries/bodies/caches across all proxies/agents.
+- [ ] Sanitized or restricted HARs/screenshots/screen recordings prior to sharing.
+- [ ] Evaluated PCAP capture points and decrypted content risks.
+- [ ] Kept signed URLs/credentials out of tickets/logs/capture metadata.
+- [ ] Classified and restricted capture on Kafka keys/headers/payloads/DLQs.
+- [ ] Prevented replays/restores from resurrecting validly deleted data.
+- [ ] Gave quarantines dedicated TTLs/access rather than turning them into broad log sinks.
+
+### E. CI/test data and external vendors
+
+- [ ] Prioritized synthetic fixtures in unit/integration tests.
+- [ ] Prohibited committing production snapshots or dumps containing real data.
+- [ ] Prevented JUnit/assertions/test reports from printing raw inputs/entities.
+- [ ] Audited CI artifact allowlists and retention/access controls.
+- [ ] Prevented secrets from printing in verbose shell logs/command arguments.
+- [ ] Enforced TTLs and failure-safe cleanup on test DB/container volumes.
+- [ ] Permitted vendor transfers only with valid purpose/contract/region/approval.
+- [ ] Prohibited uploading raw dumps to external AI/tools by default.
+- [ ] Maintained recipient/expiry/disposal evidence within scope for all external copies.
+- [ ] Documented vendor access details and limitations honestly.
+
+### F. Storage, deletion, and audit
+
+- [ ] Protected the restricted vault with IAM, encryption, network, and sharing policies.
+- [ ] Kept PII/secrets out of object names/paths.
+- [ ] Verified capture upload integrity and effective storage ACLs.
+- [ ] Audited create/read/download/share/delete events using safe refs.
+- [ ] Detected orphan local files and failed partial uploads.
+- [ ] Enforced TTL/retention reviews/hold behavior by data category.
+- [ ] Never assumed primary deletion purged all replicas/backups.
+- [ ] Reconciled restores against the authoritative deletion/hold ledger.
+- [ ] Distinguished `REVOKED`/`LOGICALLY_ABSENT`/`PURGE_CONFIRMED`/`UNKNOWN_COPY`.
+- [ ] Separated audit metadata retention from raw artifacts without storing full dumps.
+
+### G. Testing, operations, and incidents
+
+- [ ] Negative-tested unauthorized actors/tenants/capture types/targets/time windows.
+- [ ] Positive-tested authorized bounded captures and JIT analysis.
+- [ ] Verified synthetic canaries never leak into default logs/CI/DLQs/alerts.
+- [ ] Tested actual configs, serializer/agent versions, and emitted logs.
+- [ ] Verified uninspectable binary artifacts stay `RESTRICTED`.
+- [ ] Tested retention/deletion/restore with per-target evidence.
+- [ ] Monitored for unexpected heap/core captures and public ACL drift.
+- [ ] Alerted when verbose logging exceeds approved windows.
+- [ ] Tracked counts of unknown/unobserved capture routes without hiding coverage gaps.
+- [ ] Maintained an incident response plan for exposed debug artifacts or credential leaks.
+- [ ] Coordinated with privacy/legal when breaches/holds/vendor transfers apply.
+- [ ] Recorded **artifact, source, time, principals, recipients, copies, and unverified portions** in every conclusion.
+
+## 37. Takeaways
+
+**Debug dump control is not meant to ban troubleshooting, but to ensure troubleshooting does not create an ungoverned parallel store of sensitive data.** A heap/core dump, full SQL export, HAR, PCAP, DLQ entry, or CI failure artifact can hold personal data and secrets; a “debug” filename, “temporary” directory, or “bug-fixing” purpose does not alter classification, authorization, or retention.
+
+For the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, remember the control chain: **define the investigative question → select the lowest-data method → assess source/classification/tenant scope → approve bounded, owner-backed capture → capture strictly inside the designated boundary → store restricted, encrypted, JIT, and audited → analyze in a controlled environment and export only minimal findings → manage local copies, broker/CI/APM/vendor backups → enforce retention/hold/deletion/restore reconciliation → test with synthetic data and report coverage/uncertainty completely**.
+
+Specifically:
+
+1. **Heap/core dumps can contain raw runtime data**; never declare them safe after regex replacement or compression. Whenever possible, export only object histograms, performance metrics, safe stack summaries, and evidence refs.
+2. **Debug logging spans multiple layers**: Spring, Hibernate, gateways, APM, HTTP clients, message brokers, and CI. A service with raw request logging disabled can still be captured by a proxy or DLQ.
+3. **An action is not an outcome**: Capturing does not mean safely uploaded; `DELETE_REQUESTED` does not mean purged; absent access logs do not prove zero reads; a passing synthetic test protects only the tested scope.
+
+**Reference guidance:** Official documentation for JVM/Java Flight Recorder/JDK diagnostic commands, Spring Boot Actuator and logging, Spring Security, Hibernate, PostgreSQL `pg_dump` and query profiling, Kubernetes/container runtimes, Kafka/AMQP/CDC, OWASP Logging/Authorization/Data Protection Cheat Sheets, the NIST Privacy Framework, and security incident response/data sanitization guidance. Code/SQL/YAML/JSON/Mermaid examples, references, values, and scenarios in this lesson are **for learning purposes only**, and do not constitute production configurations, compliance attestations, or instructions for unauthorized collection. Before applying in practice, verify versions, effective permissions, actual runtime behavior, contracts, and applicable laws/regulations.

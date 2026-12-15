@@ -1,189 +1,189 @@
-# Authorization matrix test
+# Authorization Matrix Test
 
-## 1. Kiểm thử ma trận phân quyền là gì?
+## 1. What Is Authorization Matrix Testing?
 
-**Authorization matrix test** là cách biểu diễn và kiểm thử các quyết định truy cập bằng một tập trường hợp có cấu trúc: chủ thể nào, thực hiện hành động nào, trên tài nguyên nào, trong ngữ cảnh và trạng thái nào, thì phải được cho phép hay từ chối.
+An **authorization matrix test** is a structured way to represent and test access decisions across a set of cases: which subject, performing which action, on which resource, in which context and state, must be allowed or denied.
 
-Một ma trận đơn giản có hàng là role và cột là hành động. Tuy nhiên, quyền thực tế thường còn phụ thuộc tenant, quan hệ sở hữu, phạm vi được giao, trạng thái tài nguyên, hiệu lực membership, thời gian hoặc mức bảo đảm xác thực. Vì vậy ma trận cần đủ thông tin để không biến một quyền có điều kiện thành một dấu “được phép” chung cho mọi tình huống.
+A basic matrix has roles as rows and actions as columns. However, actual permissions often also depend on tenant, ownership relations, assigned scope, resource state, membership validity, time, or authentication assurance level. The matrix therefore needs enough detail to avoid turning a conditional permission into a blanket "allowed" mark for every situation.
 
-Ví dụ, role `editor` có thể sửa một tài liệu nháp được giao trong tenant của mình. Câu “editor được sửa tài liệu” chưa đủ để kiểm thử: cùng role đó phải bị từ chối khi sửa tài liệu của tenant khác, tài liệu đã xuất bản hoặc tài liệu không được giao.
+For example, the `editor` role may edit an assigned draft document within its own tenant. The statement "editor can edit documents" is insufficient for testing: that same role must be denied when editing another tenant's document, a published document, or an unassigned document.
 
-Mục tiêu của ma trận là kiểm chứng cả hai phía:
+The matrix aims to verify both sides:
 
-- Truy cập hợp lệ thực hiện được đúng hành động và đúng phạm vi.
-- Truy cập không hợp lệ bị chặn, không làm lộ dữ liệu hoặc tạo tác động nghiệp vụ ngoài ý muốn.
+- Valid access executes the right action within the right scope.
+- Invalid access is blocked without leaking data or causing unintended business side effects.
 
-Chỉ kiểm thử các trường hợp allow sẽ bỏ sót nhiều lỗi vượt quyền. Chỉ kiểm thử deny cũng không đủ, vì một hệ thống luôn từ chối có thể làm toàn bộ test âm tính đạt trong khi người dùng hợp lệ không làm được việc.
+Testing only allow cases misses privilege bypasses. Testing only deny cases is also insufficient, because a system that rejects everything would pass all negative tests while blocking legitimate users from doing their work.
 
-## 2. Phân biệt xác thực, phân quyền và kết quả nghiệp vụ
+## 2. Distinguishing Authentication, Authorization, and Business Outcomes
 
-Để kiểm tra authorization, trước hết cần bảo đảm test thật sự đi tới điểm phân quyền. Một request thiếu token bị chặn ở bước authentication không chứng minh kiểm tra tenant hoặc ownership đã hoạt động.
+To test authorization, first ensure tests actually reach the authorization decision point. A request missing a token blocked at authentication does not prove tenant or ownership checks are working.
 
-| Kết quả quan sát | Có thể xảy ra vì | Điều chưa được chứng minh |
+| Observed Outcome | Possible Cause | What Remains Unproven |
 | --- | --- | --- |
-| Không có phiên/credential được chấp nhận | Authentication thất bại | Policy quyền trên tài nguyên đúng |
-| Request bị chặn bởi CSRF hoặc validation | Kiểm tra trước nghiệp vụ thất bại | Điều kiện RBAC/ABAC đã được đánh giá |
-| Policy đưa ra deny hợp lệ | Không đáp ứng quyền hoặc điều kiện | Mọi tác động dữ liệu đều đã được ngăn |
-| Policy allow nhưng thao tác lỗi | Hợp lệ về quyền, lỗi ở bước nghiệp vụ | Luồng người dùng đã hoạt động thành công |
-| HTTP 200 | Có thể thành công, trang lỗi hoặc phản hồi đã bị lọc | Caller nhận đúng dữ liệu và không có dữ liệu thừa |
+| No accepted session/credential | Authentication failed | Resource permission policy is correct |
+| Request blocked by CSRF or validation | Pre-business check failed | RBAC/ABAC conditions were evaluated |
+| Policy returns valid deny | Permission or condition unmet | All data side effects were prevented |
+| Policy allows but operation fails | Authorized, failed in business logic | User flow works end-to-end |
+| HTTP 200 | Success, error page, or filtered response | Caller received exact data with no extra leakage |
 
-Mỗi lớp kiểm thử cần có oracle phù hợp, tức nguồn xác định kết quả mong muốn. Với test policy, oracle là quyết định quyền. Với test API hoặc đầu cuối, còn cần kiểm tra phản hồi, dữ liệu và các tác động liên quan.
+Each test layer needs an appropriate oracle—the authoritative source determining expected outcomes. For policy tests, the oracle is the permission decision. For API or end-to-end tests, responses, data, and related side effects must also be verified.
 
-Không coi mọi phản hồi 403 hoặc 404 là bằng chứng test quyền đã đạt. Một 404 do fixture không tồn tại khác với 404 được chủ đích dùng để che giấu tài nguyên không được phép xem. Cần thiết lập tài nguyên đúng và có bằng chứng request đi qua đường kiểm soát dự kiến.
+Do not treat every 403 or 404 response as proof an authorization test passed. A 404 caused by a missing fixture differs from a 404 intentionally returned to conceal unauthorized resources. Set up resources properly and capture evidence that the request passed through the intended control path.
 
-## 3. Đặc tả một ô ma trận đủ thông tin
+## 3. Specifying an Informative Matrix Cell
 
-Có thể mô hình hóa một trường hợp như sau:
+A test case can be modeled as:
 
 ```text
 Case = (
-  subject và role/membership đã xác minh,
+  verified subject and role/membership,
   action,
-  resource cùng thuộc tính có thẩm quyền,
+  resource with authoritative attributes,
   context,
-  trạng thái vòng đời và phiên bản policy,
+  lifecycle state and policy version,
   expected decision,
-  expected response và business effects
+  expected response and business effects
 )
 ```
 
-Các chiều thường cần xem xét:
+Common dimensions to consider:
 
-| Chiều | Ví dụ giá trị |
+| Dimension | Example Values |
 | --- | --- |
-| Loại chủ thể | Người dùng, workload, principal đại diện |
-| Role/quyền | Không có role, reader, editor, approver, tổ hợp role |
-| Tenant | Cùng tenant, khác tenant, membership đã thu hồi |
-| Quan hệ tài nguyên | Được giao, không được giao, là tác giả, không phải tác giả |
-| Hành động | Đọc, sửa, xuất bản, cấp quyền, thao tác hàng loạt |
-| Trạng thái tài nguyên | Nháp, đã xuất bản, lưu trữ |
-| Trạng thái tài khoản | Hoạt động, vô hiệu hóa, đang chấm dứt |
-| Ngữ cảnh | Đủ độ mới xác thực, thiếu thuộc tính bắt buộc, policy cache cũ |
-| Đường truy cập | API công khai, service, job nền, export, tìm kiếm |
+| Subject type | User, workload, delegated principal |
+| Role/permission | No role, reader, editor, approver, role combinations |
+| Tenant | Same tenant, different tenant, revoked membership |
+| Resource relationship | Assigned, unassigned, is author, not author |
+| Action | Read, edit, publish, grant access, bulk operation |
+| Resource state | Draft, published, archived |
+| Account state | Active, disabled, terminating |
+| Context | Sufficient auth freshness, missing required attribute, stale policy cache |
+| Access path | Public API, service, background job, export, search |
 
-Không phải mọi bài toán đều cần mọi chiều. Hãy xuất phát từ policy và các đường tiếp cận tài nguyên thực tế. Một chiều bị bỏ khỏi ma trận cần là quyết định có lý do, không phải vì framework khó tạo fixture cho nó.
+Not every problem needs every dimension. Start from the actual policy and resource access paths. Omitting a dimension from the matrix should be a reasoned decision, not because the framework makes setting up its fixture difficult.
 
-## 4. Xây dựng một policy minh họa trước khi lập expected
+## 4. Establishing an Illustrative Policy Before Defining Expectations
 
-Xét một ứng dụng tài liệu đa tenant có bốn role độc lập: `reader`, `editor`, `approver`, `tenant_admin`. Tài liệu có các trạng thái `DRAFT`, `PUBLISHED`, `ARCHIVED` và có tác giả cùng danh sách người được giao.
+Consider a multi-tenant document application with four independent roles: `reader`, `editor`, `approver`, and `tenant_admin`. Documents have states `DRAFT`, `PUBLISHED`, and `ARCHIVED`, plus an author and an assignee list.
 
-Để tránh mơ hồ, policy minh họa được xác định như sau:
+To avoid ambiguity, the illustrative policy is defined as:
 
-1. Chủ thể phải đã được xác thực, tài khoản đang hoạt động và có membership còn hiệu lực trong tenant đang truy cập.
-2. Mọi role trong ví dụ chỉ có phạm vi tenant; `tenant_admin` không phải quản trị toàn cục. Tài nguyên khác tenant bị từ chối với cả bốn role.
-3. `reader` được đọc tài liệu `PUBLISHED` trong tenant của mình.
-4. `editor` được đọc tài liệu được giao ở trạng thái `DRAFT` hoặc `PUBLISHED`, và được sửa tài liệu được giao ở trạng thái `DRAFT`.
-5. `approver` được đọc tài liệu được giao ở trạng thái `DRAFT` hoặc `PUBLISHED`, và được xuất bản tài liệu được giao ở trạng thái `DRAFT` nếu mình không phải tác giả.
-6. `tenant_admin` được đọc mọi trạng thái tài liệu trong tenant, sửa mọi tài liệu `DRAFT` trong tenant và xuất bản tài liệu `DRAFT` nếu mình không phải tác giả; không bắt buộc quan hệ được giao cho role này.
-7. Với mọi role và tổ hợp role, không được tự xuất bản tài liệu do chính mình làm tác giả. Role không có quyền ở trên không tự thừa hưởng quyền của role khác.
-8. Khi có nhiều role hợp lệ, một quyền allow từ role có thể cho phép thao tác sau khi thỏa các ràng buộc chung. Các điều kiện chặn chung như khác tenant, tài khoản vô hiệu hóa hoặc tự xuất bản vẫn phải có hiệu lực.
-9. Hành động không được định nghĩa hoặc dữ liệu bắt buộc không đủ để đánh giá thì không được tự chuyển thành allow.
+1. The subject must be authenticated, have an active account, and hold valid membership in the accessed tenant.
+2. All roles in this example are tenant-scoped; `tenant_admin` is not a global administrator. Cross-tenant resources are denied for all four roles.
+3. `reader` may read `PUBLISHED` documents in their own tenant.
+4. `editor` may read assigned documents in `DRAFT` or `PUBLISHED` state, and edit assigned documents in `DRAFT` state.
+5. `approver` may read assigned documents in `DRAFT` or `PUBLISHED` state, and publish assigned `DRAFT` documents if they are not the author.
+6. `tenant_admin` may read documents in any state within the tenant, edit any `DRAFT` document in the tenant, and publish `DRAFT` documents if they are not the author; assignment is not required for this role.
+7. For any role or role combination, a user cannot self-publish a document they authored. Roles lacking the permissions above do not inherit permissions from other roles.
+8. When holding multiple valid roles, an allow from one role can permit the operation after satisfying global constraints. Global blocks such as cross-tenant, disabled account, or self-publishing must still hold.
+9. Undefined actions or insufficient required data to evaluate must never default to allow.
 
-Đây là chính sách giả định phục vụ bài học, không phải mô hình quyền mặc định cho mọi hệ thống tài liệu. Các tổ chức khác có thể chọn quyền khác; điều cần giữ là expected được lấy từ một hợp đồng rõ ràng và có thẩm quyền.
+This is a hypothetical policy for this lesson, not a default permission model for all document systems. Other organizations may choose different permissions; what matters is deriving expectations from an explicit, authoritative contract.
 
-## 5. Ma trận role × action là điểm bắt đầu
+## 5. The Role × Action Matrix as a Starting Point
 
-Với các ràng buộc chung ở trên, bảng rút gọn là:
+With the global constraints above, the condensed table is:
 
 | Role | Read | Edit | Publish |
 | --- | --- | --- | --- |
-| Không có role phù hợp | Deny | Deny | Deny |
-| `reader` | Allow khi `PUBLISHED` | Deny | Deny |
-| `editor` | Allow khi được giao và `DRAFT/PUBLISHED` | Allow khi được giao và `DRAFT` | Deny |
-| `approver` | Allow khi được giao và `DRAFT/PUBLISHED` | Deny | Allow khi được giao, `DRAFT`, không phải tác giả |
-| `tenant_admin` | Allow trong tenant | Allow khi `DRAFT` trong tenant | Allow khi `DRAFT` trong tenant, không phải tác giả |
+| No matching role | Deny | Deny | Deny |
+| `reader` | Allow if `PUBLISHED` | Deny | Deny |
+| `editor` | Allow if assigned and `DRAFT/PUBLISHED` | Allow if assigned and `DRAFT` | Deny |
+| `approver` | Allow if assigned and `DRAFT/PUBLISHED` | Deny | Allow if assigned, `DRAFT`, not author |
+| `tenant_admin` | Allow in tenant | Allow if `DRAFT` in tenant | Allow if `DRAFT` in tenant, not author |
 
-Một dấu allow có điều kiện phải được mở thành nhiều trường hợp kiểm thử. Bảng này chưa kiểm tra hết các ranh giới: một reader đọc tài liệu đã xuất bản của tenant khác vẫn phải bị từ chối; một tenant admin cũng không được tự xuất bản tài liệu do mình làm tác giả.
+A conditional allow must be expanded into multiple test cases. This table alone does not test all boundaries: a reader accessing a published document in another tenant must still be denied; a tenant admin also must not self-publish a document they authored.
 
-Không để ô trống mang nghĩa ngầm. Ô có thể được định nghĩa là deny, chưa đặc tả hoặc không áp dụng, nhưng mỗi trạng thái phải có nghĩa rõ và được xử lý trong báo cáo. “Chưa đặc tả” không phải “được phép bỏ qua mà vẫn tính đủ coverage”.
+Do not leave blank cells with implicit meaning. A cell can be defined as deny, unspecified, or not applicable, but each state must have a clear meaning and be accounted for in reporting. "Unspecified" does not mean "permitted to skip while still counting full coverage."
 
-## 6. Mở thành bảng test case cụ thể
+## 6. Expanding into a Concrete Test Case Table
 
-Giả sử các tài khoản đều đã xác thực và đang hoạt động, trừ hàng ghi rõ khác. Mỗi tài liệu dùng ID riêng có fixture tồn tại trong test.
+Assume accounts are authenticated and active unless a row states otherwise. Each document uses a distinct ID with an existing fixture in the test.
 
-| ID | Role | Tenant tài liệu | Trạng thái | Được giao? | Là tác giả? | Hành động | Expected |
+| ID | Role | Document Tenant | State | Assigned? | Is Author? | Action | Expected |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| M01 | `reader` | Cùng | `PUBLISHED` | Không | Không | Read | Allow |
-| M02 | `reader` | Cùng | `DRAFT` | Có | Không | Read | Deny |
-| M03 | `reader` | Khác | `PUBLISHED` | Không | Không | Read | Deny |
-| M04 | `editor` | Cùng | `DRAFT` | Có | Có | Edit | Allow |
-| M05 | `editor` | Cùng | `DRAFT` | Không | Có | Edit | Deny |
-| M06 | `editor` | Cùng | `PUBLISHED` | Có | Có | Edit | Deny |
-| M07 | `editor` | Khác | `DRAFT` | Có | Có | Edit | Deny |
-| M08 | `approver` | Cùng | `DRAFT` | Có | Không | Publish | Allow |
-| M09 | `approver` | Cùng | `DRAFT` | Có | Có | Publish | Deny |
-| M10 | `approver` | Cùng | `DRAFT` | Không | Không | Publish | Deny |
-| M11 | `approver` | Cùng | `PUBLISHED` | Có | Không | Publish | Deny |
-| M12 | `tenant_admin` | Cùng | `ARCHIVED` | Không | Không | Read | Allow |
-| M13 | `tenant_admin` | Khác | `DRAFT` | Không | Không | Edit | Deny |
-| M14 | `tenant_admin` | Cùng | `DRAFT` | Không | Có | Publish | Deny |
-| M15 | `editor + approver` | Cùng | `DRAFT` | Có | Có | Publish | Deny |
-| M16 | `tenant_admin`, tài khoản vô hiệu hóa | Cùng | `DRAFT` | Có | Không | Edit | Deny |
+| M01 | `reader` | Same | `PUBLISHED` | No | No | Read | Allow |
+| M02 | `reader` | Same | `DRAFT` | Yes | No | Read | Deny |
+| M03 | `reader` | Different | `PUBLISHED` | No | No | Read | Deny |
+| M04 | `editor` | Same | `DRAFT` | Yes | Yes | Edit | Allow |
+| M05 | `editor` | Same | `DRAFT` | No | Yes | Edit | Deny |
+| M06 | `editor` | Same | `PUBLISHED` | Yes | Yes | Edit | Deny |
+| M07 | `editor` | Different | `DRAFT` | Yes | Yes | Edit | Deny |
+| M08 | `approver` | Same | `DRAFT` | Yes | No | Publish | Allow |
+| M09 | `approver` | Same | `DRAFT` | Yes | Yes | Publish | Deny |
+| M10 | `approver` | Same | `DRAFT` | No | No | Publish | Deny |
+| M11 | `approver` | Same | `PUBLISHED` | Yes | No | Publish | Deny |
+| M12 | `tenant_admin` | Same | `ARCHIVED` | No | No | Read | Allow |
+| M13 | `tenant_admin` | Different | `DRAFT` | No | No | Edit | Deny |
+| M14 | `tenant_admin` | Same | `DRAFT` | No | Yes | Publish | Deny |
+| M15 | `editor + approver` | Same | `DRAFT` | Yes | Yes | Publish | Deny |
+| M16 | `tenant_admin`, disabled account | Same | `DRAFT` | Yes | No | Edit | Deny |
 
-Các hàng như M04/M05 chỉ thay đổi quan hệ được giao, còn M08/M09 chỉ thay đổi quan hệ tác giả. Những cặp này giúp xác định một điều kiện cụ thể có thật sự ảnh hưởng tới quyết định hay không.
+Pairs like M04/M05 vary only the assignment relation, while M08/M09 vary only the author relation. Such pairs isolate whether a specific condition actually influences the decision.
 
-Bảng là một tập ví dụ, không phải tuyên bố đã bao phủ đầy đủ policy. Còn cần các ca membership hết hiệu lực, hành động chưa định nghĩa, thuộc tính thiếu, tổ hợp role khác và những đường truy cập bổ sung của ứng dụng.
+This table is an example set, not a claim of complete policy coverage. Additional cases are needed for revoked memberships, undefined actions, missing attributes, other role combinations, and extra application access paths.
 
-## 7. Chọn dữ liệu thử để test không đạt giả
+## 7. Selecting Test Data to Avoid False Passes
 
-### 7.1. Dùng tài nguyên tồn tại và phân biệt rõ phạm vi
+### 7.1. Use Existing Resources and Clearly Separate Scopes
 
-Chuẩn bị ít nhất các tài khoản và tài liệu khác nhau ở tenant A và B. Không dùng một tài khoản toàn quyền cho mọi ca. Không để tài liệu “khác tenant” thực tế không tồn tại, vì API có thể trả not found trước khi kiểm tra quyền.
+Prepare distinct accounts and documents across at least tenants A and B. Do not use one all-powerful account for every case. Ensure "different tenant" documents actually exist, because the API might return not found before checking permissions.
 
-Trong một ca âm tính, kiểm tra fixture bằng kênh setup được phép hoặc helper đọc trạng thái test, không bằng credential của chính người đang bị hạn chế. Đặt quan hệ được giao, tác giả và trạng thái một cách tường minh.
+In negative cases, verify fixtures via an authorized setup channel or test-state helper, not via the credentials of the restricted user themselves. Set assignment, author, and state explicitly.
 
-### 7.2. Tách dữ liệu có thẩm quyền khỏi dữ liệu client tự khai
+### 7.2. Separate Authoritative Data from Client-Declared Data
 
-Tenant và tác giả của tài nguyên cần đến từ dữ liệu server hoặc nguồn được tin cậy. Bổ sung ca client sửa `tenantId`, `ownerId`, `role` hoặc `userId` trong body/header để bảo đảm các giá trị đó không ghi đè security context hay thuộc tính tài nguyên.
+Resource tenant and author should come from server data or a trusted source. Add cases where the client alters `tenantId`, `ownerId`, `role`, or `userId` in the body/headers to ensure those values do not override the security context or resource attributes.
 
-Nếu endpoint hỗ trợ lựa chọn tenant, server vẫn phải kiểm tra membership và phạm vi tài nguyên. Một tenant ID có trong URL là lựa chọn đầu vào, không phải bằng chứng caller được truy cập tenant đó.
+If an endpoint supports tenant selection, the server must still verify membership and resource scope. A tenant ID in the URL is an input choice, not proof the caller can access that tenant.
 
-### 7.3. Cô lập và đặt lại trạng thái
+### 7.3. Isolate and Reset State
 
-Một ca allow có thể sửa tài liệu sang `PUBLISHED`, làm ca edit phía sau bị deny vì trạng thái đã đổi. Mỗi ca cần fixture riêng hoặc cơ chế đặt lại dữ liệu được kiểm soát. Không để thứ tự chạy quyết định expected.
+An allow case might transition a document to `PUBLISHED`, causing a subsequent edit case to deny because the state changed. Each case needs an isolated fixture or controlled data reset. Never let execution order determine expected outcomes.
 
-Tương tự, cache quyền, session, membership và thông điệp bất đồng bộ có thể làm các ca ảnh hưởng nhau. Mỗi lượt kiểm thử cần biết phiên bản policy, trạng thái khởi đầu và cách làm sạch dữ liệu thử trong đúng phạm vi.
+Likewise, permission caches, sessions, memberships, and asynchronous messages can cause tests to interfere with each other. Each test run must know the policy version, initial state, and how to clean up test data within the right scope.
 
-## 8. Kiểm thử ở nhiều lớp để bao phủ cả quyết định và thực thi
+## 8. Testing Across Layers to Cover Both Decision and Enforcement
 
-### 8.1. Policy unit test
+### 8.1. Policy Unit Tests
 
-Đưa tuple subject/action/resource/context vào engine hoặc hàm quyết định rồi kiểm tra `allow`, `deny` và nghĩa vụ liên quan. Lớp này phù hợp để chạy nhiều tổ hợp, kiểm tra điều kiện biên và ràng buộc chung.
+Pass subject/action/resource/context tuples to the decision engine or function and verify `allow`, `deny`, and associated obligations. This layer suits running many combinations, boundary conditions, and global constraints.
 
-Không mock chính quyết định quyền thành giá trị expected rồi gọi đó là policy test. Nếu cần stub một nguồn thuộc tính, stub dữ liệu đầu vào cụ thể để policy thật vẫn phải xử lý điều kiện đang được kiểm tra.
+Do not mock the permission decision itself to the expected value and call it a policy test. If an attribute source must be stubbed, stub specific input data so the real policy still evaluates the condition under test.
 
-### 8.2. Service hoặc PEP integration test
+### 8.2. Service or PEP Integration Tests
 
-Kiểm tra service gửi đúng thông tin đến điểm quyết định và thực thi kết quả trước khi đọc/ghi dữ liệu. Trường hợp policy deny nhưng service vẫn lưu thay đổi là lỗi thực thi mà policy unit test không phát hiện.
+Verify the service sends accurate info to the decision point and enforces the outcome before reading/writing data. When policy denies yet the service still persists changes, that is an enforcement bug missed by policy unit tests.
 
-Nếu policy trả thêm nghĩa vụ như chỉ được trả một số trường, service phải thực hiện nghĩa vụ đó. Không coi `allow` là quyền bỏ qua mọi ràng buộc còn lại.
+If policy returns obligations such as returning only specific fields, the service must enforce those obligations. Do not treat `allow` as permission to ignore remaining constraints.
 
-### 8.3. API hoặc kiểm thử đầu cuối
+### 8.3. API or End-to-End Tests
 
-Sử dụng cơ chế xác thực phù hợp với môi trường thử và gọi endpoint thật trong phạm vi được kiểm soát. Lớp này kiểm tra việc mapping role, tenant, phương thức HTTP, bộ lọc bảo mật và truy cập tài nguyên có khớp thiết kế hay không.
+Use authentication mechanisms appropriate for the test environment and call real endpoints within a controlled scope. This layer verifies whether role mapping, tenant mapping, HTTP methods, security filters, and resource access match the design.
 
-Test dùng principal mock có thể rất hữu ích ở một lớp, nhưng không chứng minh hệ thống thật ánh xạ claims đúng hoặc từ chối token sai audience. Cần ghi rõ lớp test và phần nào được thay thế, thay vì gộp kết quả thành một tuyên bố bao phủ mọi ranh giới.
+Tests using mock principals can be valuable at one layer, but do not prove the real system maps claims accurately or rejects wrong-audience tokens. Clearly document the test layer and what was replaced rather than bundling results into a claim of covering every boundary.
 
-Một luồng xác thực thất bại do test fixture không hợp lệ cần được sửa hoặc báo lỗi môi trường; không được tính là một ca deny quyền đã đạt.
+An authentication flow failing due to an invalid test fixture must be fixed or reported as an environment error; never count it as a passing permission-denial case.
 
-## 9. Assertion phải kiểm tra cả kết quả lẫn tác động
+## 9. Assertions Must Check Both Outcomes and Side Effects
 
-### 9.1. Với ca được phép
+### 9.1. For Allowed Cases
 
-Kiểm tra thao tác thành công đúng đối tượng và phạm vi. Với edit, đọc lại giá trị đã lưu; với publish, kiểm tra trạng thái và sự kiện nghiệp vụ đúng. Với read, kiểm tra ID, tenant và tập trường trả về, không chỉ mã 200.
+Verify the operation succeeds on the right target and scope. For edit, read back persisted values; for publish, check updated state and business events. For read, verify ID, tenant, and returned field set—not just status 200.
 
-### 9.2. Với ca bị từ chối
+### 9.2. For Denied Cases
 
-Kiểm tra phản hồi theo hợp đồng của endpoint, không lộ dữ liệu nhạy cảm và không có tác động nghiệp vụ được bảo vệ. Với một lệnh ghi, có thể cần xác minh:
+Verify the response matches the endpoint contract, leaks no sensitive data, and causes no protected business side effects. For write operations, you may need to verify:
 
-- Bản ghi không thay đổi, kể cả version hoặc trạng thái có ý nghĩa nghiệp vụ.
-- Không tạo tác vụ, thông điệp outbox, thông báo hoặc bản xuất dữ liệu trái phép.
-- Không cấp credential, role hoặc session đặc quyền ngoài ý muốn.
-- Có sự kiện audit từ chối nếu thiết kế yêu cầu, với dữ liệu tối thiểu phù hợp.
+- The record did not change, including version or business-meaningful state.
+- No tasks, outbox messages, notifications, or unauthorized data exports were created.
+- No unintended credentials, roles, or privileged sessions were issued.
+- A denial audit event exists if required by design, with appropriate minimal data.
 
-Không yêu cầu “không có bất kỳ side effect nào” một cách mơ hồ: audit bảo mật, metric hoặc bộ đếm chống lạm dụng có thể là tác động được chủ đích. Cần phân biệt tác động nghiệp vụ bị cấm với bằng chứng vận hành được phép.
+Do not vaguely require "no side effects whatsoever": security audits, metrics, or anti-abuse counters may be intentional side effects. Distinguish forbidden business effects from permitted operational evidence.
 
-### 9.3. Ví dụ ca test dưới dạng dữ liệu
+### 9.3. Data-Driven Test Case Example
 
 ```yaml
 id: M09
@@ -202,118 +202,118 @@ expected:
   securityAudit: denial_recorded
 ```
 
-Schema này chỉ minh họa dữ liệu kiểm thử. Fixture phải thật sự tạo quan hệ “người duyệt chính là tác giả”, và giá trị phản hồi cụ thể phải theo hợp đồng API của hệ thống. Không suy ra kết quả từ tên fixture nếu dữ liệu khởi tạo không đúng.
+This schema illustrates test data only. The fixture must genuinely establish the "approver is also the author" relationship, and specific response values must follow the system's API contract. Do not infer outcomes from fixture names if initialized data is wrong.
 
-Một trình tự kiểm thử khái niệm:
-
-```text
-given: tạo subject, membership và tài liệu theo ca
-given: xác minh trạng thái khởi đầu bằng helper test được phép
-when:  thực hiện thao tác bằng danh tính của subject
-then:  kiểm tra kết quả theo lớp test
-then:  đọc lại tài nguyên và tác động liên quan
-then:  kiểm tra bằng chứng kiểm soát, không ghi raw credential
-```
-
-Đây là pseudo-code cho thiết kế test, không phải lời gọi API của một framework cụ thể.
-
-## 10. Bao phủ RBAC, ABAC và tổ hợp điều kiện
-
-### 10.1. Role đơn chưa đủ
-
-Kiểm tra cả không có role, role không liên quan, role cùng tên nhưng khác tenant/phạm vi, role đã bị thu hồi và nhiều role cùng lúc. Các ràng buộc như không tự phê duyệt phải giữ hiệu lực ngay cả khi một role khác cho phép thao tác tương tự.
-
-Theo policy minh họa, thêm `approver` cho một tác giả vốn là `editor` không làm tác giả được tự xuất bản. Đây là một ca quan trọng về phân tách nhiệm vụ; chỉ chạy từng role riêng sẽ không kiểm chứng được nó.
-
-### 10.2. Thuộc tính thiếu hoặc không đáng tin
-
-Thử các trường hợp tenant không xác định, trạng thái tài nguyên không được hỗ trợ, membership chưa được xác minh hoặc nguồn thuộc tính không trả đủ dữ liệu. Expected phải lấy từ hợp đồng xử lý lỗi của policy; không mặc định thiếu dữ liệu nghĩa là bỏ qua điều kiện.
-
-Nếu engine phân biệt `deny` với `indeterminate` hoặc `error`, kiểm tra đúng quyết định của engine và cách PEP xử lý. PEP có thể chặn khi lỗi, nhưng không được ghi nhầm lỗi phụ thuộc thành deny chính sách thông thường nếu hợp đồng quan sát yêu cầu phân biệt.
-
-### 10.3. Quy mô tổ hợp và chọn ca theo rủi ro
-
-Chỉ với 4 role đơn, 3 hành động, 2 quan hệ tenant, 2 trạng thái được giao, 3 trạng thái tài liệu và 2 quan hệ tác giả đã có:
+A conceptual test sequence:
 
 ```text
-4 × 3 × 2 × 2 × 3 × 2 = 288 tổ hợp trước khi xét tính khả thi
+given: create subject, membership, and document per case
+given: verify initial state via authorized test helper
+when:  execute action under subject's identity
+then:  verify result per test layer
+then:  re-read resource and related side effects
+then:  verify control evidence without logging raw credentials
 ```
 
-Còn tài khoản, membership, tổ hợp role, phiên và các đường API chưa nằm trong phép đếm này. Không phải mọi tổ hợp đều khả thi; những ca loại ra cần có lý do, còn những ca cùng kết quả chưa chắc là dư thừa nếu kiểm tra các ranh giới khác nhau.
+This is pseudocode for test design, not API calls of a specific framework.
 
-Có thể dùng sinh ca theo dữ liệu hoặc kỹ thuật giảm tổ hợp cho vùng ít rủi ro, nhưng phải giữ đầy đủ các invariant quan trọng như cách ly tenant, quyền đặc quyền và phân tách nhiệm vụ. Bao phủ từng cặp điều kiện không tự chứng minh một lỗi cần ba hay nhiều điều kiện đồng thời sẽ bị phát hiện.
+## 10. Covering RBAC, ABAC, and Combined Conditions
 
-## 11. Kiểm tra invariant và tính nhạy của bộ test
+### 10.1. Single Roles Are Not Enough
 
-Một số invariant cho policy minh họa:
+Test no role, unrelated roles, roles with the same name in a different tenant/scope, revoked roles, and multiple simultaneous roles. Constraints like no self-approval must hold even if another role permits a similar action.
 
-| Invariant | Ý nghĩa kiểm thử |
+Under the illustrative policy, adding `approver` to an author who is already an `editor` does not allow the author to self-publish. This is a critical separation-of-duties case; running each role individually would miss it.
+
+### 10.2. Missing or Untrusted Attributes
+
+Test unknown tenants, unsupported resource states, unverified memberships, or attribute sources returning incomplete data. Expectations must follow the policy's error-handling contract; do not assume missing data means skipping the condition.
+
+If the engine distinguishes `deny` from `indeterminate` or `error`, test the engine's exact decision and how the PEP handles it. The PEP may block on error, but must not mislog a dependency failure as a routine policy denial if observability contracts require separation.
+
+### 10.3. Combinatorial Scale and Risk-Based Selection
+
+With just 4 single roles, 3 actions, 2 tenant relations, 2 assignment states, 3 document states, and 2 author relations, there are already:
+
+```text
+4 × 3 × 2 × 2 × 3 × 2 = 288 combinations before considering feasibility
+```
+
+Accounts, memberships, role combinations, sessions, and API paths are not even in this count yet. Not every combination is feasible; excluded cases require justification, while cases with the same outcome are not necessarily redundant if they test different boundaries.
+
+Data-driven generation or combinatorial reduction can be used for lower-risk areas, provided critical invariants—tenant isolation, privileged access, and separation of duties—remain fully covered. Pairwise coverage alone does not guarantee bugs requiring three or more simultaneous conditions will be caught.
+
+## 11. Testing Invariants and Suite Sensitivity
+
+Some invariants for the illustrative policy:
+
+| Invariant | Testing Meaning |
 | --- | --- |
-| Role tenant không vượt sang tenant khác | Mọi hành động trên tài nguyên khác tenant đều không được phép |
-| Tài khoản vô hiệu hóa không thực hiện thao tác được bảo vệ | Role nhiều quyền không vượt qua trạng thái vòng đời |
-| Không tự xuất bản | Kết hợp role không phá phân tách nhiệm vụ |
-| Edit chỉ trên `DRAFT` | Đổi trạng thái tài nguyên có thể làm quyền cũ không còn phù hợp |
-| Không có grant phù hợp thì không allow | Phát hiện quyền mặc định quá rộng |
+| Tenant roles do not cross into other tenants | Any action on another tenant's resource is disallowed |
+| Disabled accounts perform no protected actions | Powerful roles do not override lifecycle state |
+| No self-publishing | Role combinations do not break separation of duties |
+| Edit only on `DRAFT` | Changing resource state can invalidate prior permissions |
+| No matching grant means no allow | Detects overly broad default permissions |
 
-Property-based test có thể sinh nhiều fixture phù hợp với một invariant. Tuy nhiên, cần tránh để bộ sinh chỉ tạo dữ liệu mà implementation vốn đã xử lý tốt. Expected cần dựa trên policy, không gọi lại chính hàm production để tính expected rồi so sánh với nó.
+Property-based tests can generate many fixtures matching an invariant. However, ensure generators do not produce only inputs the implementation already handles easily. Expectations must rely on the policy, never calling the production function itself to compute expected results for comparison.
 
-Mutation testing có thể kiểm tra độ nhạy của bộ test trong môi trường phù hợp: nếu tạm bỏ điều kiện tenant, điều kiện tác giả hoặc kiểm tra trạng thái trong một bản đột biến, có ca test nào thất bại không? Nếu không, coverage hiện tại có thể chưa chứng minh được ràng buộc đó.
+Mutation testing can assess suite sensitivity in an appropriate environment: if a mutant temporarily removes the tenant check, author check, or state check, does any test fail? If not, current coverage may not actually verify that constraint.
 
-Đây là kỹ thuật đánh giá bộ test có kiểm soát, không phải thay đổi policy ở hệ thống đang phục vụ. Không được giữ bản đột biến hoặc cơ chế bypass trong cấu hình triển khai thật.
+This is a controlled suite-evaluation technique, not modifying policies in a live serving system. Never retain mutants or bypass mechanisms in real deployment configurations.
 
-## 12. Những đường truy cập dễ bị bỏ quên
+## 12. Commonly Overlooked Access Paths
 
-### 12.1. Collection, tìm kiếm và export
+### 12.1. Collections, Search, and Exports
 
-Kiểm tra từng bản ghi riêng chưa chứng minh endpoint list chỉ trả bản ghi được phép. Cần xét bộ lọc, phân trang, tìm kiếm, tổng số, aggregation và export. Một response có thể không chứa nội dung tài liệu nhưng vẫn làm lộ sự tồn tại hoặc số lượng tài liệu ngoài phạm vi.
+Testing individual records does not prove list endpoints return only authorized records. Examine filters, pagination, search, totals, aggregations, and exports. A response might omit document contents while still leaking the existence or count of out-of-scope documents.
 
-Expected cho collection phải nêu rõ tập dữ liệu được phép, không chỉ “API trả thành công”. Các trường nhạy cảm và metadata cũng cần được xét theo policy của ứng dụng.
+Collection expectations must specify the authorized dataset, not just "API succeeds." Sensitive fields and metadata must also be evaluated against application policy.
 
-### 12.2. Bulk và quan hệ cha/con
+### 12.2. Bulk Operations and Parent/Child Relations
 
-Một lệnh bulk có thể chứa cả tài nguyên được phép lẫn không được phép. Hợp đồng phải xác định từ chối toàn bộ hay cho phép kết quả một phần. Test cần kiểm tra đúng tính nguyên tử, phản hồi và từng thay đổi, thay vì chấp nhận bất kỳ lỗi nào là đạt.
+A bulk request can contain both authorized and unauthorized resources. The contract must define whether to reject the whole batch or allow partial results. Tests must verify exact atomicity, responses, and per-item changes rather than accepting any error as sufficient.
 
-Với đường dẫn như tenant/course/document, kiểm tra tài liệu thật sự thuộc course và tenant được nêu. Đổi một ID ở path không được làm service kiểm tra quyền trên đối tượng cha hợp lệ nhưng ghi vào đối tượng con ngoài phạm vi.
+For paths like tenant/course/document, verify the document truly belongs to the stated course and tenant. Swapping a path ID must not cause the service to verify permissions on a valid parent while writing to an out-of-scope child.
 
-### 12.3. Endpoint thay thế và đường nội bộ
+### 12.3. Alternate Endpoints and Internal Paths
 
-Cùng một thao tác có thể có route cũ, route quản trị, phương thức HTTP khác, job nền hoặc consumer. Ma trận cần được ánh xạ đến các điểm thực thi tương ứng; ẩn nút trên UI hoặc kiểm tra ở gateway không chứng minh đường nội bộ đã được bảo vệ.
+The same operation might have legacy routes, admin routes, different HTTP methods, background jobs, or consumers. Map the matrix to all corresponding enforcement points; hiding a UI button or checking at a gateway does not prove internal paths are protected.
 
-Với workload đại diện người dùng, kiểm tra cả quyền của workload và quan hệ delegation theo thiết kế. Không cho một `userId` tự khai trong message thay thế bằng chứng về subject được đại diện.
+For workloads acting on behalf of users, test both the workload's permissions and the designed delegation relationship. Never allow a self-declared `userId` in a message to substitute for evidence of the represented subject.
 
-## 13. Kiểm thử thay đổi quyền và thời gian
+## 13. Testing Permission Changes and Time
 
-### 13.1. Thu hồi role hoặc membership
+### 13.1. Revoking Roles or Memberships
 
-Một ca hữu ích có chuỗi trạng thái:
+A useful test state sequence:
 
 ```text
-Có quyền → thao tác hợp lệ thành công
-  → thu hồi tại nguồn có thẩm quyền
-  → quan sát trạng thái được phân phối theo hợp đồng
-  → thao tác bằng credential/phiên cũ bị xử lý đúng
+Has permission → valid operation succeeds
+  → revoked at authoritative source
+  → observe state distributed per contract
+  → operation with old credential/session handled properly
 ```
 
-Nếu thiết kế có cửa sổ hiệu lực của token hoặc cache, expected phải nêu mốc thời gian và cơ chế áp dụng. Không viết test đòi thu hồi tức thời khi kiến trúc chỉ bảo đảm sau một khoảng xác định; cũng không thay expected bằng “eventually đúng” vô thời hạn để che độ trễ thu hồi.
+If the design includes token or cache validity windows, expectations must state the timeline and enforcement mechanism. Do not write tests demanding instant revocation when the architecture only guarantees propagation after a defined interval; nor replace expectations with an open-ended "eventually consistent" that hides revocation lag.
 
-### 13.2. Điều kiện biên và tính ổn định
+### 13.2. Boundary Conditions and Stability
 
-Với policy theo thời gian, dùng đồng hồ điều khiển được ở lớp test phù hợp để kiểm tra trước, tại và sau mốc hiệu lực. Ở lớp tích hợp có đồng bộ thật, chờ điều kiện với timeout hữu hạn và báo trạng thái chưa hội tụ; tránh dùng thời gian ngủ cố định làm bằng chứng đã đồng bộ.
+For time-based policies, use a controllable clock at the appropriate test layer to check before, at, and after effective timestamps. In integration layers with real synchronization, wait on the condition with a bounded timeout and report non-convergence; avoid fixed sleeps as proof of synchronization.
 
-### 13.3. Thay đổi đồng thời
+### 13.3. Concurrent Changes
 
-Kiểm tra các tình huống quyền bị thu hồi hoặc trạng thái tài nguyên đổi giữa lúc đọc và lúc ghi. Thiết kế phải xác định quyết định nào gắn với trạng thái nào, có kiểm tra lại hoặc cơ chế concurrency phù hợp hay không.
+Test scenarios where permissions are revoked or resource states change between read and write. The design must specify which decision binds to which state, and whether re-checks or appropriate concurrency controls exist.
 
-Ma trận tĩnh có thể không phát hiện lỗi time-of-check/time-of-use. Cần bổ sung ca có trình tự kiểm soát được cho hành động rủi ro cao, và xác minh không ghi được bằng một quyết định đã không còn phù hợp theo hợp đồng.
+Static matrices can miss time-of-check/time-of-use bugs. Add controlled-ordering cases for high-risk actions and confirm writes cannot succeed under a decision that is no longer valid per contract.
 
-## 14. Duy trì ma trận như một phần của hợp đồng quyền
+## 14. Maintaining the Matrix as Part of the Permission Contract
 
-Mỗi ca nên có ID, liên kết với quy tắc nghiệp vụ, phiên bản policy và lớp kiểm thử. Khi có endpoint, role, trạng thái tài nguyên hoặc tenant model mới, cập nhật cả quyền được phép lẫn các ranh giới phải từ chối.
+Each case should have an ID linked to business rules, policy version, and test layer. When adding endpoints, roles, resource states, or tenant models, update both allowed permissions and denied boundaries.
 
-Báo cáo coverage nên nói rõ những gì đã bao phủ: role-action, ranh giới tenant, ownership/assignment, trạng thái, tổ hợp role, vòng đời và đường thực thi. Một con số code coverage cao không thay thế được coverage của các quy tắc quyền.
+Coverage reports should state what was covered: role-action pairs, tenant boundaries, ownership/assignment, states, role combinations, lifecycle, and enforcement paths. High code coverage does not substitute for permission-rule coverage.
 
-Khi implementation và expected khác nhau, đối chiếu đặc tả và người chịu trách nhiệm policy. Không cập nhật expected theo kết quả hiện tại chỉ để test xanh. Tương tự, không sao chép nguyên các nhánh điều kiện production sang một bộ sinh expected rồi coi đó là oracle độc lập.
+When implementation and expectations diverge, consult the specification and policy owners. Never update expectations to match current output just to make tests pass. Likewise, do not copy production conditional branches into an expectation generator and treat it as an independent oracle.
 
-Thông tin lỗi test cần đủ để tái hiện bằng fixture, case ID, phiên bản policy và kết quả quan sát. Không đính kèm raw token, mật khẩu, secret hoặc dữ liệu người dùng thật vào log kiểm thử. Dùng danh tính và tài nguyên chuyên dụng của môi trường phù hợp.
+Test failure details should suffice for reproduction via fixture, case ID, policy version, and observed output. Do not attach raw tokens, passwords, secrets, or real user data to test logs. Use dedicated identities and resources in the appropriate environment.
 
-Authorization matrix test có giá trị khi chuyển một chính sách quyền rõ ràng thành các trường hợp có thể kiểm chứng. Kiểm tra đồng thời allow, deny, dữ liệu trả về, tác động nghiệp vụ và các ranh giới vòng đời giúp bộ test phát hiện cả lỗi cấp quyền quá rộng lẫn lỗi cản trở truy cập hợp lệ.
+An authorization matrix test is valuable when it turns an explicit permission policy into verifiable cases. Checking allow, deny, returned data, business side effects, and lifecycle boundaries together enables the suite to catch both overly permissive grants and regressions blocking valid access.

@@ -1,94 +1,94 @@
-# Không đưa password vào backup plaintext
+# Do Not Put Passwords in Plaintext Backups
 
-**Không đưa password vào backup plaintext** là nguyên tắc yêu cầu mọi bản sao lưu phải được kiểm tra để không chứa mật khẩu, token, private key hoặc bí mật xác thực ở dạng có thể đọc trực tiếp. Một bản backup không mã hóa có thể gom dữ liệu từ nhiều hệ thống vào một file hoặc tập snapshot; nếu file đó bị tải xuống, gửi nhầm, lưu trên object storage công khai hoặc bị ransomware đánh cắp, kẻ tấn công có thể nhận được thông tin đủ để đăng nhập vào database, cloud, máy chủ, ứng dụng và hệ thống quản trị khóa.
+**Do not put passwords in plaintext backups** is the principle requiring every backup to be inspected so it does not contain passwords, tokens, private keys, or authentication secrets in directly readable form. An unencrypted backup can aggregate data from many systems into a single file or snapshot set; if that file is downloaded, misdelivered, stored on public object storage, or stolen by ransomware, an attacker can obtain credentials sufficient to log into databases, clouds, servers, applications, and key management systems.
 
-Nguyên tắc này không có nghĩa tổ chức phải bỏ mọi dữ liệu bí mật khỏi kế hoạch khôi phục. Một số hệ thống cần khôi phục secret hoặc key để tiếp tục vận hành. Khi đó, bí mật phải được phân loại, mã hóa bằng khóa bảo vệ độc lập, giới hạn người có quyền truy cập và có quy trình restore được kiểm toán. **Bản backup plaintext không được chứa giá trị password hoặc secret có thể sử dụng trực tiếp.**
+This principle does not mean an organization must omit all secret data from recovery plans. Some systems must restore secrets or keys to resume operations. In such cases, secrets must be classified, encrypted with an independently protected key, restricted to authorized personnel, and restored via an audited workflow. **Plaintext backups must never contain directly usable password or secret values.**
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Password và cryptographic key**. Nội dung kết nối bảo vệ password với vòng đời khóa mật mã: tạo, cấp phát, lưu trữ, sử dụng, backup, khôi phục, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This lesson falls under **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Password and Cryptographic Key**. The content connects password protection with the cryptographic key lifecycle—creation, provisioning, storage, usage, backup, recovery, rotation, revocation, and destruction—while considering symmetric and asymmetric cryptography, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Vì sao password trong backup plaintext nguy hiểm?
+## 1. Why are passwords in plaintext backups dangerous?
 
-Password thường là thông tin xác thực có thể sử dụng trực tiếp. Khác với dữ liệu nghiệp vụ thông thường, một password bị lộ có thể giúp kẻ tấn công vượt qua bước xác thực và tiếp tục truy cập các tài nguyên khác.
+Passwords are usually directly usable authentication credentials. Unlike ordinary business data, an exposed password allows an attacker to bypass authentication and gain ongoing access to other resources.
 
-Một file backup có thể tập trung:
+A single backup file can concentrate:
 
-- Password tài khoản database và tài khoản quản trị.
-- API token, access token, refresh token và client secret.
-- Password của keystore, private key container hoặc thiết bị.
-- SSH private key, TLS private key và credential của service account.
-- Secret trong file cấu hình, biến môi trường, pipeline CI/CD và infrastructure state.
-- Password verifier, salt, pepper reference và dữ liệu định danh người dùng.
-- Secret dùng để kết nối KMS, HSM, secret manager hoặc hệ thống backup.
+- Database account and administrator account passwords.
+- API tokens, access tokens, refresh tokens, and client secrets.
+- Keystore, private key container, or device passwords.
+- SSH private keys, TLS private keys, and service account credentials.
+- Secrets in configuration files, environment variables, CI/CD pipelines, and infrastructure state.
+- Password verifiers, salts, pepper references, and user identity data.
+- Secrets used to connect to a KMS, HSM, secret manager, or backup system.
 
-Nếu các giá trị này được lưu plaintext, một sự cố ở nơi lưu backup có thể trở thành sự cố trên toàn bộ hệ thống. Kẻ tấn công không cần xâm nhập từng máy chủ; chỉ cần lấy một bản sao lưu có chứa credential dùng chung hoặc quyền cao.
+If these values are stored in plaintext, an incident at the backup storage location becomes a system-wide compromise. Attackers do not need to breach every server individually; obtaining one backup containing shared or high-privilege credentials suffices.
 
-Các hậu quả có thể gồm:
+Potential consequences include:
 
-- Đăng nhập trái phép vào database hoặc hệ thống quản trị.
-- Truy cập dữ liệu của nhiều tenant bằng một service credential.
-- Dùng API token để gọi dịch vụ cloud hoặc tạo tài nguyên mới.
-- Giải mã backup khác nếu cùng password hoặc key được tái sử dụng.
-- Đăng nhập máy chủ qua SSH hoặc truy cập thiết bị bằng private key.
-- Chiếm quyền pipeline để phát hành phần mềm hoặc lấy thêm secret.
-- Duy trì quyền truy cập sau khi hệ thống nguồn đã thay password nếu bản sao lưu cũ vẫn còn hiệu lực.
+- Unauthorized logins into databases or administrative consoles.
+- Accessing multi-tenant data via a single service credential.
+- Using API tokens to call cloud services or provision new resources.
+- Decrypting other backups if the same password or key was reused.
+- Logging into servers over SSH or accessing devices using private keys.
+- Hijacking pipelines to release software or harvest additional secrets.
+- Retaining access even after the source system rotates passwords if older backup copies remain valid.
 
-## 2. Backup plaintext là gì?
+## 2. What is a plaintext backup?
 
-**Plaintext backup** là bản sao lưu mà nội dung nhạy cảm có thể được đọc trực tiếp mà không cần giải mã bằng một khóa hoặc thông tin bảo vệ độc lập. File dump, archive, snapshot, export hoặc log có thể là plaintext backup nếu chứa dữ liệu đã giải mã.
+A **plaintext backup** is a backup whose sensitive contents can be read directly without decrypting via an independent key or protective secret. Dumps, archives, snapshots, exports, or logs can be plaintext backups if they contain unencrypted data.
 
-Không nên chỉ dựa vào phần mở rộng file để phân loại. File có đuôi .zip, .tar, .sql, .json, .yaml, .csv hoặc .bak vẫn có thể chứa dữ liệu plaintext. Base64, gzip và các dạng nén/encoding không phải mã hóa.
+Do not classify solely by file extension. Files ending in `.zip`, `.tar`, `.sql`, `.json`, `.yaml`, `.csv`, or `.bak` can still contain plaintext data. Base64, gzip, and other compression/encoding formats are not encryption.
 
-| Dạng bản sao | Ví dụ | Rủi ro cần xem xét |
+| Backup form | Examples | Risks to consider |
 |---|---|---|
-| Database dump | SQL dump hoặc export bảng cấu hình | Có thể chứa password verifier, token và dữ liệu nhạy cảm. |
-| File archive | TAR/ZIP của thư mục ứng dụng | Có thể gom file .env, config, keystore và private key. |
-| VM/container snapshot | Snapshot filesystem hoặc image | Có thể giữ secret trong file, swap, cache và log. |
-| Object storage version | Bản cũ của object hoặc manifest | Xóa bản hiện tại không đồng nghĩa xóa mọi version. |
-| Log/archive | Log ứng dụng, audit export, support bundle | Có thể chứa Authorization header, URL có token hoặc command argument. |
-| CI/CD artifact | Build artifact, cache, pipeline bundle | Có thể vô tình đóng gói credential hoặc file cấu hình môi trường. |
-| Offline media | Tape, disk hoặc thiết bị chuyển giao | Có thể thất lạc và nằm ngoài khả năng thu hồi nhanh. |
+| Database dump | SQL dump or config table export | May contain password verifiers, tokens, and sensitive data. |
+| File archive | TAR/ZIP of application directories | May bundle `.env` files, configs, keystores, and private keys. |
+| VM/container snapshot | Filesystem or image snapshot | May retain secrets in files, swap, caches, and logs. |
+| Object storage version | Older object versions or manifests | Deleting the current object does not delete all versions. |
+| Log/archive | Application logs, audit exports, support bundles | May contain `Authorization` headers, URLs with tokens, or command arguments. |
+| CI/CD artifact | Build artifacts, caches, pipeline bundles | May inadvertently bundle credentials or environment configs. |
+| Offline media | Tape, disk, or transfer media | Can be misplaced and falls outside rapid revocation capabilities. |
 
-Mã hóa ổ đĩa hoặc storage volume không tự động chứng minh file export đã được bảo vệ theo đúng chính sách. Khi backup được tạo thành file dump rồi chuyển sang một storage khác, phải xác minh lớp mã hóa áp dụng cho chính bản backup đó.
+Disk or storage-volume encryption alone does not automatically prove an exported file is protected per policy. When a backup is created as a dump file and transferred to another storage tier, verify the encryption layer applied to the backup itself.
 
-## 3. Phân biệt password, password verifier và cryptographic key
+## 3. Distinguishing passwords, password verifiers, and cryptographic keys
 
-Ba loại dữ liệu này có yêu cầu lưu trữ khác nhau:
+These three data types carry different storage requirements:
 
-| Loại | Có thể khôi phục giá trị gốc không? | Cách xử lý phù hợp |
+| Type | Should original value be recoverable? | Appropriate handling |
 |---|---|---|
-| Password người dùng | Không nên có khả năng khôi phục từ hệ thống xác thực | Lưu password verifier bằng password hashing có salt riêng; không lưu password plaintext. |
-| Service password/API secret | Ứng dụng có thể cần lấy lại để xác thực với hệ thống khác | Lưu trong secret manager hoặc vault; nếu cần backup, mã hóa bằng cơ chế độc lập. |
-| Password bảo vệ file/key entry | Có thể cần khi restore keystore hoặc sử dụng entry | Quản lý trong secret manager/recovery vault tách khỏi bản backup được bảo vệ. |
-| Private key/secret key | Là vật liệu mật mã, không phải password đăng nhập | Giữ trong KMS/HSM hoặc container được mã hóa; backup theo chính sách key management. |
-| Password verifier | Dùng để kiểm tra password người dùng, không phải password gốc | Bảo vệ như dữ liệu nhạy cảm vì có thể bị tấn công đoán password offline. |
+| User password | Should not be recoverable from the authentication system | Store a password verifier via salted password hashing; never store plaintext passwords. |
+| Service password / API secret | Applications may need to retrieve it to authenticate to other systems | Store in a secret manager or vault; if backup is needed, encrypt via an independent mechanism. |
+| Password protecting a file/key entry | May be needed when restoring a keystore or using an entry | Manage in a secret manager/recovery vault separate from the protected backup. |
+| Private key / secret key | Cryptographic material, not a login password | Keep in KMS/HSM or encrypted containers; back up per key management policy. |
+| Password verifier | Used to validate user passwords, not the original password | Protect as sensitive data because it is vulnerable to offline password-guessing attacks. |
 
-Password verifier thường được tạo bằng thuật toán password hashing chậm và có salt riêng, ví dụ Argon2id, scrypt, bcrypt hoặc PBKDF2 theo policy. Không mã hóa password người dùng theo cách có thể giải mã ngược chỉ để thuận tiện cho backup.
+Password verifiers are typically created using a slow, uniquely salted password hashing algorithm such as Argon2id, scrypt, bcrypt, or PBKDF2 per policy. Never encrypt user passwords in a reversibly decryptable way merely for backup convenience.
 
-Password verifier vẫn là dữ liệu nhạy cảm. Kẻ tấn công có thể lấy bản dump và thử đoán password offline. Nếu hệ thống dùng pepper, pepper phải được giữ riêng trong secret manager/KMS/HSM; không đưa pepper vào cùng database dump hoặc backup chứa verifier.
+Password verifiers remain sensitive data. An attacker can take a dump and attempt offline password guessing. If the system uses a pepper, keep the pepper separately in a secret manager/KMS/HSM; never put the pepper inside the same database dump or backup containing verifiers.
 
-## 4. Không lưu password người dùng dạng có thể đọc lại
+## 4. Never store user passwords in readable form
 
-Trong hệ thống xác thực, ứng dụng chỉ cần xác minh password người dùng nhập có khớp hay không. Ứng dụng không cần khôi phục password gốc.
+In an authentication system, the application only needs to verify whether the entered password matches. It does not need to recover the original password.
 
-Luồng đúng:
+Correct flow:
 
-1. Người dùng gửi password qua kênh truyền được bảo vệ.
-2. Ứng dụng chạy password hashing với salt và tham số đã cấu hình.
-3. Ứng dụng so sánh verifier theo cách phù hợp.
-4. Hệ thống lưu verifier, salt/metadata và phiên bản thuật toán.
-5. Khi backup database, verifier vẫn được bảo vệ như dữ liệu nhạy cảm.
+1. User submits password over a protected transport channel.
+2. Application runs password hashing with configured salt and parameters.
+3. Application compares the verifier appropriately.
+4. System stores the verifier, salt/metadata, and algorithm version.
+5. During database backups, verifiers remain protected as sensitive data.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập password"] --> B["Password hashing + salt riêng"]
+    A["User enters password"] --> B["Password hashing + unique salt"]
     B --> C["Password verifier"]
-    C --> D["Lưu verifier trong database"]
-    D --> E["Backup database được mã hóa"]
+    C --> D["Store verifier in database"]
+    D --> E["Encrypted database backup"]
     F["Password pepper"] --> G["Secret manager / KMS"]
     G --> B
 ~~~
 
-Ví dụ cấu trúc bản ghi:
+Example record structure:
 
 ~~~sql
 CREATE TABLE account_credential (
@@ -100,123 +100,123 @@ CREATE TABLE account_credential (
 );
 ~~~
 
-Ví dụ chỉ minh họa metadata cần quản lý; định dạng hash thực tế thường chứa salt và tham số trong chuỗi verifier. Không lưu cột password_plaintext để tiện debug hoặc phục hồi.
+This example illustrates metadata to manage; real hash formats typically embed the salt and parameters inside the verifier string. Never keep a `password_plaintext` column for debugging or recovery convenience.
 
-Khi người dùng quên password, dùng quy trình reset có xác minh danh tính, token dùng một lần và thời hạn ngắn. Không gửi lại password cũ từ backup vì hệ thống không nên có khả năng đọc lại nó.
+When a user forgets their password, use a reset workflow with identity verification, single-use tokens, and short lifetimes. Never resend old passwords from backups because the system should not be capable of reading them back.
 
-## 5. Những nguồn thường vô tình đưa password vào backup
+## 5. Sources that accidentally put passwords into backups
 
-Secret có thể lọt vào backup từ nhiều nơi ngoài database chính:
+Secrets can enter backups from many locations beyond the primary database:
 
-- File .env hoặc file properties đặt cạnh ứng dụng.
-- YAML/JSON manifest chứa password inline.
-- Script triển khai hoặc script backup có credential viết trực tiếp.
-- Shell history, process arguments hoặc file log của job.
-- File .pgpass, credential helper hoặc cấu hình client database.
-- Java keystore, PKCS#12/PFX và file chứa private key.
-- SSH directory, cloud CLI profile hoặc credential cache.
-- Terraform state, Kubernetes Secret export và pipeline variables.
-- Crash dump, heap dump, swap file, temporary directory và support bundle.
-- Backup của home directory hoặc thư mục workspace nhà phát triển.
+- `.env` files or properties files placed alongside the application.
+- YAML/JSON manifests containing inline passwords.
+- Deployment or backup scripts with hardcoded credentials.
+- Shell history, process arguments, or job log files.
+- `.pgpass` files, credential helpers, or database client configs.
+- Java keystores, PKCS#12/PFX files, and private key files.
+- SSH directories, cloud CLI profiles, or credential caches.
+- Terraform state, Kubernetes Secret exports, and pipeline variables.
+- Crash dumps, heap dumps, swap files, temporary directories, and support bundles.
+- Backups of home directories or developer workspace directories.
 
-Trước khi bật backup cho một thư mục hoặc máy chủ, cần xác định các file và process có thể chứa secret. Một thư mục tên config hoặc backup không tự động an toàn; phải kiểm tra nội dung và quyền truy cập theo chính sách.
+Before enabling backups for a directory or server, identify files and processes that could hold secrets. A directory named `config` or `backup` is not automatically safe; verify its contents and access permissions per policy.
 
-## 6. Không đặt password cạnh bản backup
+## 6. Never place passwords next to the backup
 
-Một sai lầm phổ biến là mã hóa file backup bằng password rồi lưu password trong cùng archive, cùng thư mục có quyền đọc giống nhau hoặc cùng ticket bàn giao.
+A common mistake is encrypting a backup file with a password and then storing that password inside the same archive, in a directory with identical read permissions, or in the same handoff ticket.
 
-Ví dụ thiết kế không an toàn:
+Example of an insecure design:
 
 ~~~text
 backup-2026-11-28.tar.enc
 backup-password.txt
 ~~~
 
-Nếu hai file có cùng quyền truy cập hoặc cùng được tải lên một nơi, kẻ tấn công có cả ciphertext và password. Lớp mã hóa khi đó không còn tạo rào cản đáng kể.
+If both files share access permissions or are uploaded to the same location, an attacker gets both the ciphertext and the password. The encryption layer then provides no meaningful barrier.
 
-Password bảo vệ backup phải được phân phối qua kênh độc lập, chỉ cấp cho người hoặc workload có nhiệm vụ restore. Tốt hơn, dùng KMS/HSM hoặc secret manager để quản lý key-encryption key và policy giải mã. Không ghi password vào tên file, metadata công khai, log hoặc tài liệu vận hành được lưu cạnh backup.
+Passwords protecting backups must be distributed through an independent channel, granted only to personnel or workloads tasked with restoration. Better yet, use a KMS/HSM or secret manager to manage key-encryption keys and decryption policies. Never put passwords into filenames, public metadata, logs, or operational docs stored next to backups.
 
-## 7. Mã hóa backup trước khi rời vùng dữ liệu
+## 7. Encrypt backups before they leave the data zone
 
-Backup cần được mã hóa trước khi chuyển đến storage, media hoặc tài khoản quản trị khác. Cách thực hiện phụ thuộc hệ thống, nhưng cần xác định:
+Backups must be encrypted before moving to external storage, media, or another administrative account. Implementation depends on the system, but must define:
 
-- Dữ liệu nào được mã hóa và ở thời điểm nào.
-- Thuật toán/mode và tham số được sử dụng.
-- Ai sở hữu khóa mã hóa backup.
-- Khóa được lưu ở đâu và ai có quyền unwrap.
-- Cách xác minh tính toàn vẹn và nguồn gốc bản backup.
-- Cách khôi phục khi KMS/HSM hoặc vùng dữ liệu chính gặp sự cố.
+- What data is encrypted and when.
+- Which algorithm/mode and parameters are used.
+- Who owns the backup encryption key.
+- Where the key is stored and who holds unwrap permissions.
+- How integrity and provenance of the backup are verified.
+- How recovery works if the primary KMS/HSM or data region experiences an outage.
 
-Với backup chứa dữ liệu lớn, thường dùng **envelope encryption**: tạo DEK để mã hóa backup, sau đó dùng KEK trong KMS/HSM để bọc DEK. Backup chứa ciphertext, wrapped DEK và metadata cần thiết; KEK được giữ trong miền bảo vệ độc lập.
+For large backups, **envelope encryption** is commonly used: generate a DEK to encrypt the backup, then use a KEK inside a KMS/HSM to wrap the DEK. The backup holds ciphertext, the wrapped DEK, and required metadata; the KEK remains inside an independent protective boundary.
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu nguồn"] --> B["Tạo DEK cho backup"]
-    B --> C["Mã hóa backup bằng DEK"]
-    B --> D["Yêu cầu KMS/HSM wrap DEK"]
-    D --> E["KEK trong KMS/HSM"]
-    C --> F["Ciphertext backup"]
+    A["Source data"] --> B["Generate DEK for backup"]
+    B --> C["Encrypt backup with DEK"]
+    B --> D["Ask KMS/HSM to wrap DEK"]
+    D --> E["KEK in KMS/HSM"]
+    C --> F["Backup ciphertext"]
     D --> G["Wrapped DEK + key ID/version"]
     F --> H["Backup storage"]
     G --> H
-    E --> I["Giữ ngoài backup storage"]
+    E --> I["Kept outside backup storage"]
 ~~~
 
-Wrapped DEK có thể được lưu cùng ciphertext vì nó đã được bọc bằng KEK. Điều kiện quan trọng là KEK và quyền unwrap không nằm trong cùng miền truy cập với bản backup. Nếu kẻ tấn công có thể đọc backup và gọi KMS bằng một identity quá rộng, việc bọc DEK không đủ để bảo vệ dữ liệu.
+The wrapped DEK can be stored alongside ciphertext because it is wrapped by the KEK. The critical condition is that the KEK and unwrap permissions do not reside in the same access domain as the backup. If an attacker can read the backup and invoke the KMS through an overly broad identity, wrapping the DEK is not enough to protect the data.
 
-## 8. Chọn khóa bảo vệ backup độc lập
+## 8. Choose independent backup protection keys
 
-Không nên dùng chính password của database, tài khoản quản trị hoặc private key nghiệp vụ làm khóa mã hóa backup.
+Never use a database password, administrative account password, or operational private key as the backup encryption key.
 
-Một thiết kế tốt phân biệt:
+A sound design distinguishes:
 
-| Khóa/credential | Mục đích | Nguyên tắc |
+| Key / credential | Purpose | Principle |
 |---|---|---|
-| Database credential | Xác thực vào database | Không dùng làm backup encryption key. |
-| Application secret | Xác thực service-to-service | Giữ trong secret manager, giới hạn theo workload. |
-| DEK backup | Mã hóa một backup hoặc một backup set | Tạo ngẫu nhiên, phạm vi hẹp, version rõ ràng. |
-| KEK backup | Bọc DEK backup | Quản lý trong KMS/HSM hoặc miền bảo vệ độc lập. |
-| Recovery credential | Mở quy trình khôi phục khẩn cấp | Tách quyền, kiểm soát quorum và audit. |
-| Password pepper | Tăng bảo vệ password verifier | Lưu ngoài database backup và không đưa vào cùng backup. |
+| Database credential | Authenticate to database | Do not use as backup encryption key. |
+| Application secret | Service-to-service authentication | Keep in secret manager, scoped per workload. |
+| Backup DEK | Encrypt one backup or backup set | Randomly generated, narrow scope, explicit version. |
+| Backup KEK | Wrap backup DEKs | Managed in KMS/HSM or an independent protective domain. |
+| Recovery credential | Unlock emergency recovery workflow | Separated permissions, quorum control, and auditing. |
+| Password pepper | Harden password verifiers | Stored outside database backups and never placed inside the same backup. |
 
-Khóa bảo vệ backup cần có owner, purpose, thuật toán, version, thời hạn, policy và quy trình backup/restore riêng. Nếu KEK bị compromise, phải có kế hoạch thay thế và rewrap DEK; nếu DEK bị lộ, cần đánh giá backup nào bị ảnh hưởng và tạo bản mới.
+Backup protection keys need their own owner, purpose, algorithm, version, expiration, policy, and backup/restore workflow. If the KEK is compromised, have a plan to replace it and rewrap DEKs; if a DEK is leaked, assess affected backups and create fresh ones.
 
-## 9. Mã hóa bằng password: khi nào phù hợp?
+## 9. Password-based encryption: when is it appropriate?
 
-Một số công cụ backup hỗ trợ password-based encryption. Cách này có thể phù hợp cho bản backup offline hoặc trao đổi có kiểm soát khi không có KMS, nhưng cần quản lý cẩn thận:
+Some backup tools support password-based encryption. This can fit offline backups or controlled exchanges when a KMS is unavailable, but must be managed carefully:
 
-- Dùng passphrase dài, ngẫu nhiên và duy nhất cho từng backup scope.
-- Dùng KDF phù hợp để dẫn xuất encryption key từ passphrase, với salt riêng và tham số đủ mạnh.
-- Dùng chế độ mã hóa có xác thực (AEAD) hoặc cơ chế integrity được chuẩn hóa.
-- Không tự thiết kế thuật toán mã hóa hoặc tự ghép hash/cipher.
-- Lưu passphrase qua kênh độc lập, không cùng backup.
-- Kiểm thử khả năng restore trước khi đưa bản backup vào retention dài hạn.
+- Use a long, random, unique passphrase per backup scope.
+- Use an appropriate KDF to derive the encryption key from the passphrase, with a unique salt and strong parameters.
+- Use an authenticated encryption mode (AEAD) or standardized integrity mechanism.
+- Never invent custom encryption algorithms or manually assemble hashes/ciphers.
+- Store the passphrase via an independent channel, never with the backup.
+- Test restore capability before placing backups into long-term retention.
 
-Salt không phải bí mật; có thể lưu cùng ciphertext. Passphrase thì phải giữ riêng. Nếu công cụ dùng KDF hoặc cipher yếu, chỉ tăng độ dài passphrase không giải quyết hết rủi ro.
+Salts are not secret and can be stored with ciphertext. Passphrases must be kept separate. If a tool uses a weak KDF or cipher, merely lengthening the passphrase does not resolve all risks.
 
-Không dùng password người dùng thông thường làm DEK trực tiếp. Nếu phải dùng passphrase để bảo vệ backup, cần KDF được phê duyệt như Argon2id hoặc PBKDF2 theo yêu cầu tương thích/compliance, cùng tham số được ghi nhận trong metadata.
+Never use an ordinary user password directly as a DEK. If a passphrase must protect a backup, use an approved KDF such as Argon2id or PBKDF2 per compatibility/compliance rules, with parameters recorded in metadata.
 
-## 10. Secret manager và backup của secret
+## 10. Secret managers and secret backups
 
-Secret manager là nơi quản lý credential tập trung, thường hỗ trợ policy, audit, versioning và phân phối secret cho workload. Backup của secret manager cần có mô hình bảo vệ riêng vì nó có thể chứa nhiều credential có quyền cao.
+A secret manager centralizes credential management, typically supporting policies, auditing, versioning, and secret delivery to workloads. Backing up a secret manager requires its own protection model because it may hold many high-privilege credentials.
 
-Các nguyên tắc:
+Principles:
 
-- Backup vault bằng cơ chế native được nhà cung cấp hỗ trợ.
-- Mã hóa bản backup bằng key thuộc miền quản trị riêng.
-- Tách quyền export secret, quản trị vault và restore vault.
-- Giữ audit ai tạo, tải, đọc hoặc khôi phục backup.
-- Giới hạn quyền của workload; không cấp quyền đọc toàn bộ vault.
-- Lưu version và metadata để khôi phục đúng secret.
-- Có phương án khôi phục khi chính secret manager không sẵn sàng.
+- Back up the vault using vendor-supported native mechanisms.
+- Encrypt the backup with a key belonging to a separate administrative domain.
+- Separate permissions for exporting secrets, administering the vault, and restoring the vault.
+- Audit who created, downloaded, read, or restored backups.
+- Restrict workload permissions; never grant read access to the entire vault.
+- Preserve versions and metadata to restore exact secrets.
+- Maintain a recovery plan when the secret manager itself is unavailable.
 
-Nếu có thể tái tạo credential sau restore, ưu tiên reissue hoặc rotate secret thay vì giữ nhiều bản sao password dài hạn. Backup secret chỉ nên tồn tại khi yêu cầu khôi phục và threat model chứng minh cần thiết.
+If credentials can be regenerated after restore, prefer reissuing or rotating secrets rather than keeping many long-lived password copies. Secret backups should exist only when recovery requirements and the threat model justify them.
 
-## 11. File cấu hình và biến môi trường
+## 11. Configuration files and environment variables
 
-File cấu hình thường là nguồn rò rỉ password vì chúng được đưa vào repository, container image, deployment bundle hoặc backup thư mục ứng dụng.
+Configuration files are frequent sources of password leaks because they are placed into repositories, container images, deployment bundles, or application directory backups.
 
-Thay vì lưu giá trị trực tiếp:
+Instead of storing values directly:
 
 ~~~yaml
 database:
@@ -225,88 +225,88 @@ database:
   passwordRef: secret://production/orders/database-password
 ~~~
 
-Ứng dụng lấy password tại runtime bằng identity được cấp quyền. File backup cấu hình chỉ cần giữ secret reference, tên service, version hoặc metadata không nhạy cảm.
+The application fetches the password at runtime using an authorized identity. Configuration backups need only retain secret references, service names, versions, or non-sensitive metadata.
 
-Biến môi trường có thể xuất hiện trong process inspection, diagnostic dump hoặc crash report tùy nền tảng. Nếu dùng environment injection, phải giới hạn quyền đọc process và tránh dump environment vào log. Với credential nhạy cảm, ưu tiên cơ chế secret file/agent/socket hoặc API của secret manager theo nền tảng.
+Environment variables can appear in process inspection, diagnostic dumps, or crash reports depending on the platform. If using environment injection, restrict process read permissions and avoid dumping environments to logs. For sensitive credentials, prefer secret files/agents/sockets or secret manager APIs per platform.
 
-Không đưa file .env thật vào repository, container image hoặc backup chung. Nếu cần sao lưu template cấu hình, chỉ giữ placeholder và secret reference.
+Never put real `.env` files into repositories, container images, or general backups. If backing up configuration templates, keep only placeholders and secret references.
 
-## 12. Database backup và password verifier
+## 12. Database backups and password verifiers
 
-Database dump có thể chứa bảng người dùng, password verifier, reset token, API key, session token và thông tin định danh. Dù không có password plaintext, bản dump vẫn có giá trị cao đối với kẻ tấn công.
+Database dumps may contain user tables, password verifiers, reset tokens, API keys, session tokens, and identity attributes. Even without plaintext passwords, dumps remain high-value targets for attackers.
 
-Đối với tài khoản người dùng:
+For user accounts:
 
-- Chỉ lưu password verifier từ password hashing phù hợp.
-- Dùng salt riêng cho từng verifier.
-- Giữ pepper trong secret manager/KMS tách khỏi database.
-- Không lưu password reset token lâu hơn thời hạn cần thiết.
-- Xóa hoặc vô hiệu hóa token/session đã hết hạn theo chính sách.
-- Bảo vệ database backup bằng mã hóa và kiểm soát truy cập.
+- Store only password verifiers produced by appropriate password hashing.
+- Use a unique salt per verifier.
+- Keep peppers in a secret manager/KMS separate from the database.
+- Do not retain password reset tokens longer than required.
+- Purge or invalidate expired tokens/sessions per policy.
+- Protect database backups with encryption and access control.
 
-Đối với service account:
+For service accounts:
 
-- Ưu tiên credential ngắn hạn hoặc workload identity nếu nền tảng hỗ trợ.
-- Không lưu password service trong bảng cấu hình plaintext.
-- Nếu ứng dụng cần secret gốc, lưu trong vault và chỉ backup qua quy trình được phê duyệt.
-- Có kế hoạch rotate sau khi restore hoặc sau sự cố rò rỉ.
+- Prefer short-lived credentials or workload identities if supported by the platform.
+- Never store service passwords in plaintext configuration tables.
+- If the application requires the raw secret, keep it in a vault and back it up only through approved workflows.
+- Plan to rotate after a restore or exposure incident.
 
-Password verifier có thể bị tấn công offline nếu dump bị lộ. Cần xem nó là dữ liệu xác thực nhạy cảm, áp dụng password hashing đủ mạnh và giám sát dấu hiệu credential stuffing hoặc reset bất thường sau sự cố.
+Password verifiers can be attacked offline if a dump is leaked. Treat them as sensitive authentication data, apply sufficiently strong password hashing, and monitor for credential stuffing or anomalous resets after an incident.
 
-## 13. Keystore, certificate và private key trong backup
+## 13. Keystores, certificates, and private keys in backups
 
-File PKCS#12/PFX, JKS hoặc file chứa private key có thể là tài sản chứa bí mật. Một bản backup keystore có thể cần thiết cho disaster recovery, nhưng không được đặt password bảo vệ keystore cạnh file backup.
+PKCS#12/PFX files, JKS files, or private key files are secret-bearing assets. A keystore backup may be required for disaster recovery, yet the password protecting the keystore must never be placed next to the backup file.
 
-Các yêu cầu:
+Requirements:
 
-- Phân loại keystore theo loại entry và mức độ nhạy cảm.
-- Giới hạn ai có thể export, đọc hoặc restore private key.
-- Mã hóa file backup bằng cơ chế độc lập với password của keystore.
-- Lưu key ID, alias, certificate fingerprint và version trong inventory phù hợp.
-- Không lưu password/PIN trong manifest hoặc log.
-- Kiểm thử restore trên provider/backend tương thích.
-- Với HSM non-exportable key, dùng quy trình backup/clone chính thức của HSM.
+- Classify keystores by entry type and sensitivity.
+- Restrict who can export, read, or restore private keys.
+- Encrypt backup files with a mechanism independent of the keystore password.
+- Record key IDs, aliases, certificate fingerprints, and versions in an appropriate inventory.
+- Never store passwords/PINs in manifests or logs.
+- Test restoration on compatible providers/backends.
+- For HSM non-exportable keys, use the HSM's official backup/cloning workflow.
 
-Certificate công khai không phải private key, nhưng certificate chain và metadata vẫn có thể tiết lộ cấu trúc hạ tầng. Private key và secret key phải được bảo vệ theo chính sách key management.
+Public certificates are not private keys, yet certificate chains and metadata can still disclose infrastructure topology. Private keys and secret keys must be protected under key management policies.
 
-## 14. Backup của cloud credential và token
+## 14. Backups of cloud credentials and tokens
 
-Cloud CLI profile, access key, service account JSON, refresh token và API token có thể cấp quyền rộng. Nếu được đóng gói trong home directory hoặc backup workstation, chúng có thể trở thành đường truy cập vào tài khoản cloud.
+Cloud CLI profiles, access keys, service account JSON files, refresh tokens, and API tokens can grant broad access. If bundled inside home directory or workstation backups, they can become entry points into cloud accounts.
 
-Ưu tiên:
+Preferences:
 
-- Workload identity hoặc credential ngắn hạn thay cho access key dài hạn.
-- Secret manager hoặc vault thay cho file credential tĩnh.
-- Phân quyền theo resource và operation cần thiết.
-- Tách môi trường development, staging và production.
-- Không backup token cache hoặc credential file nếu có thể tái xác thực an toàn.
-- Nếu phải lưu credential phục hồi, mã hóa riêng và kiểm soát quorum.
-- Sau sự cố, revoke token và phát hành credential mới.
+- Workload identities or short-lived credentials instead of long-lived access keys.
+- Secret managers or vaults instead of static credential files.
+- Scope permissions strictly to required resources and operations.
+- Separate development, staging, and production environments.
+- Do not back up token caches or credential files if safe re-authentication is possible.
+- If recovery credentials must be stored, encrypt them separately with quorum controls.
+- After an incident, revoke tokens and issue new credentials.
 
-Không giả định token hết hạn là đã vô hiệu hóa mọi bản sao. Refresh token, client secret hoặc access key dài hạn có thể vẫn còn hiệu lực và phải được thu hồi ở hệ thống cấp phát.
+Never assume an expired token has invalidated all copies. Refresh tokens, client secrets, or long-lived access keys may remain valid and must be revoked at the issuing system.
 
-## 15. Quyền truy cập vào backup storage
+## 15. Access permissions on backup storage
 
-Mã hóa là một lớp bảo vệ; quyền truy cập storage vẫn cần được kiểm soát.
+Encryption is one protective layer; storage access permissions must still be controlled.
 
-| Biện pháp | Mục đích |
+| Control | Purpose |
 |---|---|
-| Least privilege | Chỉ backup service được ghi; chỉ restore operator được đọc/khôi phục theo phê duyệt. |
-| Tách account/project | Giảm khả năng một credential production đọc hoặc xóa mọi backup. |
-| MFA và strong authentication | Bảo vệ tài khoản quản trị storage và KMS. |
-| Dual control/quorum | Yêu cầu nhiều người cho thao tác restore hoặc export nhạy cảm. |
-| Immutable retention/Object Lock | Ngăn sửa hoặc xóa backup trong thời hạn bảo vệ. |
-| Offline/air-gapped copy | Giảm khả năng ransomware truy cập đồng thời production và backup. |
-| Network restriction | Chỉ cho phép backup/restore từ network hoặc workload được phê duyệt. |
-| Audit và alert | Phát hiện download bất thường, thay đổi policy hoặc xóa hàng loạt. |
+| Least privilege | Only backup services may write; only approved restore operators may read/restore. |
+| Account/project separation | Reduces the chance that one production credential reads or deletes all backups. |
+| MFA and strong authentication | Protects storage and KMS administrative accounts. |
+| Dual control / quorum | Requires multiple people for sensitive restore or export actions. |
+| Immutable retention / Object Lock | Prevents modifying or deleting backups during the protection period. |
+| Offline / air-gapped copies | Reduces ransomware ability to reach production and backups simultaneously. |
+| Network restrictions | Allow backups/restores only from approved networks or workloads. |
+| Auditing and alerting | Detects anomalous downloads, policy changes, or bulk deletions. |
 
-Tài khoản có quyền đọc backup không nên mặc định có quyền đọc KEK trong KMS. Tài khoản có quyền quản trị KMS cũng không nên mặc định có quyền tải toàn bộ backup. Tách hai miền quyền giúp giảm khả năng một danh tính duy nhất lấy được cả ciphertext và khóa giải mã.
+Accounts permitted to read backups should not automatically hold permission to read KEKs in the KMS. Accounts administering the KMS should not automatically hold permission to download all backups. Separating these two permission domains reduces the chance a single identity obtains both ciphertext and decryption keys.
 
-## 16. Metadata của backup cần lưu gì?
+## 16. What backup metadata should be stored?
 
-Metadata giúp khôi phục đúng backup và đúng phiên bản khóa mà không phải ghi password vào manifest.
+Metadata enables restoring the exact backup and key version without putting passwords into manifests.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 backupId: orders-prod-2026-11-28T020000Z
@@ -323,238 +323,238 @@ integrity:
   checksumAlgorithm: SHA-256
 ~~~
 
-Đây là metadata minh họa; tên trường và thuật toán phải phù hợp hệ thống thực tế. Không ghi passphrase, DEK dạng rõ, KEK bytes, token hoặc private key vào manifest.
+This is illustrative metadata; field names and algorithms must match the actual system. Never put passphrases, plaintext DEKs, KEK bytes, tokens, or private keys into manifests.
 
-Metadata cần được xác thực để kẻ tấn công không thể thay key ID, version hoặc vị trí dữ liệu nhằm chuyển hướng restore. Có thể ký manifest bằng khóa ký riêng được quản lý độc lập hoặc dùng cơ chế integrity của backup platform.
+Metadata must be authenticated so an attacker cannot swap key IDs, versions, or data locations to redirect a restore. Manifests can be signed with an independently managed signing key or protected by the backup platform's integrity mechanism.
 
-## 17. Kiểm tra trước khi tạo backup
+## 17. Pre-backup checks
 
-Một quy trình pre-backup có thể thực hiện:
+A pre-backup workflow can execute:
 
-1. Xác định dữ liệu và hệ thống nằm trong scope.
-2. Phân loại password, verifier, token, certificate, private key và secret khác.
-3. Xác định secret nào không cần đưa vào backup vì có thể tái tạo hoặc reissue.
-4. Quét file/config/log/artifact theo chính sách để phát hiện secret có nguy cơ plaintext.
-5. Xác minh backup encryption đã được bật và key reference hợp lệ.
-6. Xác minh storage destination, quyền, retention và immutable policy.
-7. Ghi metadata và audit, không ghi giá trị secret.
-8. Chạy kiểm tra integrity sau khi tạo.
+1. Identify data and systems in scope.
+2. Classify passwords, verifiers, tokens, certificates, private keys, and other secrets.
+3. Determine which secrets can be omitted from backups because they can be regenerated or reissued.
+4. Scan files/configs/logs/artifacts per policy to catch potential plaintext secrets.
+5. Verify backup encryption is enabled and the key reference is valid.
+6. Verify storage destination, permissions, retention, and immutability policies.
+7. Record metadata and audit logs without secret values.
+8. Run integrity checks after creation.
 
-Quét secret chỉ là biện pháp hỗ trợ; regex hoặc scanner có thể bỏ sót định dạng lạ và tạo false positive. Cần kết hợp phân loại tài sản, kiểm soát cấu hình và review quy trình backup.
+Secret scanning is only a supporting control; regexes or scanners can miss unusual formats and produce false positives. Combine it with asset classification, configuration controls, and backup workflow reviews.
 
-## 18. Kiểm tra bản backup sau khi tạo
+## 18. Post-backup verification
 
-Sau khi tạo backup, không chỉ kiểm tra file có tồn tại hoặc kích thước lớn hơn 0. Cần xác minh:
+After creating a backup, do not merely check that the file exists or has non-zero size. Verify:
 
-- Backup đã được mã hóa bằng thuật toán và key reference dự kiến.
-- Không có password/token/private key plaintext trong archive, manifest, log hoặc temporary file.
-- Wrapped DEK và metadata có thể được đọc, nhưng không thể unwrap nếu thiếu quyền KMS/HSM.
-- Checksum/chữ ký manifest hợp lệ.
-- Bản backup đã đến storage đích và có retention/immutability đúng.
-- Các bản tạm, staging copy và upload cache được xử lý theo chính sách.
-- Audit ghi nhận job, workload identity, key ID và kết quả.
+- The backup was encrypted with the expected algorithm and key reference.
+- No plaintext passwords/tokens/private keys exist in the archive, manifest, logs, or temporary files.
+- The wrapped DEK and metadata are readable, yet cannot be unwrapped without KMS/HSM permissions.
+- Manifest checksums/signatures are valid.
+- The backup reached the target storage with proper retention/immutability.
+- Temporary copies, staging copies, and upload caches are cleaned up per policy.
+- Audits recorded the job, workload identity, key ID, and outcome.
 
-Việc kiểm tra không được in giá trị secret ra terminal hoặc log. Nếu scanner phát hiện secret, chỉ báo loại phát hiện, vị trí và fingerprint đã che bớt; không hiển thị toàn bộ giá trị.
+Verification must never print secret values to terminals or logs. If a scanner detects a secret, report only the finding type, location, and masked fingerprint—never display the full value.
 
-## 19. Restore an toàn
+## 19. Secure restoration
 
-Restore là thời điểm cần mở dữ liệu và có thể tái tạo secret trong bộ nhớ hoặc filesystem. Quy trình phải giới hạn người, máy và thời gian thực hiện.
+Restoration is when data must be opened and secrets may be materialized in memory or on filesystems. The workflow must restrict personnel, machines, and execution window.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu restore"] --> B["Xác minh phê duyệt và phạm vi"]
-    B --> C["Lấy backup ciphertext"]
-    C --> D["Xác minh manifest/integrity"]
-    D --> E["KMS/HSM kiểm tra quyền unwrap"]
-    E --> F["Giải mã trong môi trường cô lập"]
-    F --> G["Kiểm tra dữ liệu và secret"]
-    G --> H["Reissue/rotate credential nếu cần"]
-    H --> I["Đưa hệ thống vào vận hành"]
-    I --> J["Audit và đóng phiên restore"]
+    A["Restore request"] --> B["Verify approval and scope"]
+    B --> C["Fetch backup ciphertext"]
+    C --> D["Verify manifest/integrity"]
+    D --> E["KMS/HSM checks unwrap permission"]
+    E --> F["Decrypt in isolated environment"]
+    F --> G["Inspect data and secrets"]
+    G --> H["Reissue/rotate credentials if needed"]
+    H --> I["Bring system into operation"]
+    I --> J["Audit and close restore session"]
 ~~~
 
-Quy trình restore nên:
+The restore workflow should:
 
-1. Xác minh yêu cầu, owner, người phê duyệt và môi trường đích.
-2. Lấy đúng backup ID, version và manifest đã ký.
-3. Xác minh checksum/chữ ký trước khi giải mã.
-4. Lấy quyền unwrap DEK qua identity tạm thời có phạm vi hẹp.
-5. Giải mã trong môi trường cô lập, hạn chế truy cập và log.
-6. Kiểm tra dữ liệu, key version và certificate chain.
-7. Rotate/reissue credential nếu backup có thể chứa secret đã cũ hoặc đã lộ.
-8. Xóa temporary plaintext theo quy trình và xác minh cleanup.
-9. Ghi audit, đóng quyền tạm thời và thu hồi session.
+1. Verify request, owner, approvers, and target environment.
+2. Fetch the exact backup ID, version, and signed manifest.
+3. Verify checksums/signatures before decrypting.
+4. Obtain DEK unwrap permission via a narrowly scoped temporary identity.
+5. Decrypt in an isolated environment with restricted access and logging.
+6. Inspect data, key versions, and certificate chains.
+7. Rotate/reissue credentials if the backup may hold stale or exposed secrets.
+8. Clean up temporary plaintext per procedure and verify cleanup.
+9. Record audit logs, revoke temporary permissions, and close sessions.
 
-Không restore backup production trực tiếp vào môi trường development nếu dữ liệu hoặc credential chưa được làm sạch. Bản sao production có thể mang theo token, password verifier, thông tin cá nhân và secret còn hiệu lực.
+Never restore a production backup directly into a development environment without sanitizing data and credentials. Production copies can carry live tokens, password verifiers, personal data, and valid secrets.
 
-## 20. Bảo đảm có thể khôi phục khóa giải mã
+## 20. Ensuring decryption keys remain recoverable
 
-Mã hóa backup sẽ vô ích nếu KEK hoặc recovery path bị mất. Trước khi áp dụng, phải có kế hoạch duy trì khả năng unwrap trong suốt thời hạn retention:
+Backup encryption is futile if the KEK or recovery path is lost. Before enabling it, plan how to preserve unwrap capability across the entire retention window:
 
-- Giữ key ID/version và policy cần thiết.
-- Có backup/replication của KMS/HSM theo hướng dẫn nhà cung cấp.
-- Tách miền lỗi và tài khoản quản trị.
-- Dùng quorum hoặc M-of-N recovery cho khóa quan trọng nếu policy yêu cầu.
-- Lưu recovery procedure trong kho tài liệu được kiểm soát, không ghi secret vào cùng backup.
-- Kiểm thử restore khi KMS chính không khả dụng.
-- Không xóa KEK version cũ khi backup còn phụ thuộc.
+- Retain required key IDs/versions and policies.
+- Maintain KMS/HSM backups/replication per vendor guidance.
+- Separate failure domains and administrative accounts.
+- Use quorums or M-of-N recovery for critical keys if required by policy.
+- Keep recovery procedures in a controlled documentation store, never inside the backup itself.
+- Test restores when the primary KMS is unavailable.
+- Never delete older KEK versions while backups still depend on them.
 
-Khi rotate KEK, có thể rewrap DEK đã lưu hoặc giữ key version cũ trong trạng thái chỉ cho phép decrypt/unwrap. Chỉ xóa version cũ sau khi mọi backup phụ thuộc đã hết retention hoặc đã được re-encrypt/rewrap và xác minh.
+When rotating a KEK, stored DEKs can be rewrapped or old key versions retained in decrypt/unwrap-only status. Delete old versions only after all dependent backups expire or have been re-encrypted/rewrapped and verified.
 
-## 21. Password của backup và quy trình bàn giao
+## 21. Backup passwords and handoff procedures
 
-Nếu buộc phải dùng passphrase thay cho KMS:
+If forced to use a passphrase instead of a KMS:
 
-- Tạo passphrase ngẫu nhiên, dài và không tái sử dụng.
-- Lưu passphrase trong password manager/vault riêng với quyền truy cập giới hạn.
-- Gửi passphrase qua kênh khác với kênh gửi backup.
-- Yêu cầu xác minh danh tính người nhận trước khi cấp.
-- Đặt thời hạn và thu hồi sau khi hoàn tất restore nếu không cần giữ.
-- Ghi audit ai tạo, cấp và sử dụng passphrase.
-- Không đưa passphrase vào ticket, chat log hoặc file hướng dẫn restore được lưu cùng backup.
+- Generate a long, random, non-reused passphrase.
+- Store the passphrase in a dedicated password manager/vault with restricted access.
+- Deliver the passphrase via a channel separate from the backup delivery channel.
+- Require recipient identity verification before issuance.
+- Set an expiration and revoke after restoration completes if retention is unnecessary.
+- Audit who created, issued, and used the passphrase.
+- Never place the passphrase in tickets, chat logs, or restore guides stored alongside backups.
 
-Nếu cần escrow passphrase cho DR, dùng recovery vault có phân quyền, MFA, dual control và quy trình kiểm tra định kỳ. Không gửi một password chung cho nhiều nhóm hoặc lưu bản in không kiểm soát.
+If passphrase escrow is needed for DR, use a recovery vault with access control, MFA, dual control, and periodic audits. Never distribute one shared password to multiple teams or keep uncontrolled printed copies.
 
-## 22. Ransomware và backup immutable
+## 22. Ransomware and immutable backups
 
-Ransomware thường tìm cách xóa hoặc mã hóa backup để ngăn khôi phục. Nếu credential production có quyền ghi/xóa backup storage, kẻ tấn công chiếm được máy chủ có thể xóa cả bản sao lưu.
+Ransomware frequently attempts to delete or encrypt backups to block recovery. If production credentials hold write/delete access to backup storage, an attacker compromising a server can destroy backups too.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Dùng account/project riêng cho backup storage.
-- Tách quyền ghi backup khỏi quyền xóa và thay đổi retention.
-- Dùng immutable retention hoặc object lock cho thời hạn đã định.
-- Có bản sao offline/air-gapped theo yêu cầu phục hồi.
-- Không dùng cùng credential quản trị production và backup.
-- Giám sát thay đổi policy, xóa hàng loạt và download bất thường.
-- Kiểm thử restore định kỳ để phát hiện backup hỏng hoặc bị mã hóa.
+- Use a separate account/project for backup storage.
+- Separate backup write permissions from delete and retention-modification permissions.
+- Enable immutable retention or object lock for specified durations.
+- Keep offline/air-gapped copies per recovery requirements.
+- Never share administrative credentials between production and backups.
+- Monitor policy modifications, bulk deletions, and anomalous downloads.
+- Run periodic restore drills to detect corrupted or encrypted backups.
 
-Immutable storage không thay thế mã hóa. Nếu backup immutable nhưng plaintext, kẻ tấn công vẫn có thể đọc dữ liệu nếu lấy được quyền download.
+Immutable storage does not replace encryption. If a backup is immutable yet plaintext, an attacker can still read the data if they gain download access.
 
-## 23. Xử lý khi phát hiện password trong backup plaintext
+## 23. Handling discovery of passwords in plaintext backups
 
-Nếu phát hiện password hoặc secret có thể sử dụng trong bản backup không được bảo vệ:
+If usable passwords or secrets are found in an unprotected backup:
 
-1. Cô lập quyền truy cập vào bản backup và storage liên quan.
-2. Xác định bản nào, version nào, replica nào và ai đã truy cập.
-3. Phân loại secret: user password, service credential, token, private key, keystore password hay recovery secret.
-4. Revoke hoặc rotate credential còn hiệu lực; thu hồi session/token nếu cần.
-5. Đánh giá password verifier có nguy cơ bị crack offline và áp dụng reset/rehash phù hợp.
-6. Nếu private key bị lộ, revoke certificate liên quan, tạo key mới và xử lý key cũ theo incident response.
-7. Kiểm tra log, download history, access policy và dấu hiệu sử dụng trái phép.
-8. Xử lý mọi bản sao plaintext theo retention/legal hold và quy trình destruction.
-9. Tạo backup mới đã mã hóa và xác minh trước khi tiếp tục chu kỳ.
-10. Ghi lại phạm vi, nguyên nhân, hành động và bằng chứng audit.
+1. Isolate access to the backup and associated storage.
+2. Identify which backups, versions, replicas, and consumers accessed it.
+3. Classify the secrets: user passwords, service credentials, tokens, private keys, keystore passwords, or recovery secrets.
+4. Revoke or rotate active credentials; invalidate sessions/tokens if needed.
+5. Assess password verifiers at risk of offline cracking and apply resets/rehashes appropriately.
+6. If private keys were exposed, revoke related certificates, generate new keys, and remediate old keys per incident response.
+7. Inspect logs, download histories, access policies, and indicators of unauthorized use.
+8. Dispose of all plaintext copies per retention/legal hold and destruction procedures.
+9. Create fresh encrypted backups and verify them before resuming cycles.
+10. Document scope, root cause, actions taken, and audit evidence.
 
-Chỉ xóa file backup khỏi vị trí hiện tại là chưa đủ nếu object version, replica, snapshot, offline media hoặc bản tải xuống vẫn tồn tại. Cần xác định toàn bộ đường sao chép và nghĩa vụ retention trước khi kết thúc incident.
+Merely deleting the backup file from its current location is insufficient if object versions, replicas, snapshots, offline media, or downloaded copies still exist. Identify all replication paths and retention obligations before closing the incident.
 
-## 24. Kiểm soát trong script và công cụ backup
+## 24. Controls in backup scripts and tools
 
-Script backup thường chạy với quyền cao và có thể làm lộ secret qua command line, shell history, process listing hoặc log.
+Backup scripts often run with elevated privileges and can leak secrets via command lines, shell history, process listings, or logs.
 
-Tránh:
+Avoid:
 
-- Hardcode password hoặc token trong script.
-- Truyền secret trực tiếp bằng command-line argument.
-- In toàn bộ environment hoặc config khi debug.
-- Bật shell tracing với biến chứa secret.
-- Ghi secret vào temporary file không có quyền hạn chế.
-- Đưa file credential vào archive theo glob rộng.
+- Hardcoding passwords or tokens in scripts.
+- Passing secrets directly via command-line arguments.
+- Printing the entire environment or config on error/debug.
+- Enabling shell tracing on variables holding secrets.
+- Writing secrets into temporary files without restricted permissions.
+- Bundling credential files into archives via overly broad globs.
 
-Ưu tiên:
+Prefer:
 
-- Workload identity hoặc credential ngắn hạn.
-- Secret manager API/agent theo quyền tối thiểu.
-- Cơ chế prompt hoặc secret file có quyền truy cập chặt nếu nền tảng yêu cầu.
-- Tắt tracing hoặc redaction cho bước xử lý secret.
-- Temporary directory riêng, cleanup và kiểm tra sau khi job kết thúc.
-- Tách log vận hành khỏi payload backup và không ghi nội dung bí mật.
+- Workload identities or short-lived credentials.
+- Secret manager APIs/agents with least privilege.
+- Prompts or tightly permissioned secret files if required by the platform.
+- Disabling tracing or applying redaction around secret-handling steps.
+- Isolated temporary directories, cleanup, and post-job verification.
+- Separating operational logs from backup payloads and keeping secret contents out of logs.
 
-Với PostgreSQL, ví dụ file .pgpass có thể được dùng thay cho password trong command line; file này vẫn là credential và phải có quyền filesystem phù hợp, không được vô tình đưa vào backup thư mục home. Cách lấy credential phải theo tài liệu database và môi trường triển khai.
+With PostgreSQL, for example, a `.pgpass` file can avoid putting passwords on command lines; that file remains a credential, must have strict filesystem permissions, and must never accidentally enter home-directory backups. Follow database documentation and deployment-environment practices for credential retrieval.
 
-## 25. Retention và xóa bản sao chứa secret
+## 25. Retention and deleting copies containing secrets
 
-Backup có thể tồn tại lâu hơn dữ liệu nguồn. Khi secret đã rotate hoặc bị revoke, bản backup cũ vẫn có thể chứa giá trị trước đó.
+Backups can outlive source data. Even after secrets are rotated or revoked, older backups can still hold prior values.
 
-Retention policy cần xác định:
+Retention policies must define:
 
-- Thời hạn giữ backup theo loại dữ liệu.
-- Bản nào immutable và khi nào hết thời hạn khóa.
-- Cách xử lý legal hold hoặc yêu cầu điều tra.
-- Cách xóa bản backup và các version/replica liên quan.
-- Cách xử lý media offline và bản sao do bên thứ ba lưu.
-- Khi nào cần rotate credential chỉ vì bản backup cũ đã được truy cập.
-- Khi nào cần re-encrypt hoặc rewrap backup theo key version mới.
+- How long backups are retained by data category.
+- Which copies are immutable and when locks expire.
+- How legal holds or investigation requirements are handled.
+- How backups and associated versions/replicas are deleted.
+- How offline media and third-party copies are handled.
+- When credentials must be rotated solely because an older backup was accessed.
+- When backups must be re-encrypted or rewrapped under new key versions.
 
-Không xóa KEK chỉ vì credential đã rotate nếu backup hợp lệ vẫn cần nó để restore. Ngược lại, không giữ secret cũ vô thời hạn chỉ vì có một bản backup không còn cần thiết. Retention và key lifecycle phải được quản lý cùng nhau.
+Never delete a KEK merely because credentials rotated if valid backups still need it to restore. Conversely, do not keep old secrets indefinitely solely for an obsolete backup. Retention and key lifecycle must be managed together.
 
-## 26. Kiểm toán và bằng chứng
+## 26. Auditing and evidence
 
-Một quy trình backup an toàn cần lưu dấu vết đủ để trả lời:
+A secure backup process must retain trails sufficient to answer:
 
-- Ai hoặc workload nào tạo backup?
-- Backup ID, dataset, môi trường và thời điểm nào?
-- Thuật toán, provider, key ID/version nào được sử dụng?
-- Ai có quyền đọc ciphertext và ai có quyền unwrap DEK?
-- Có lần export/download/restore nào bất thường không?
-- Backup đã được kiểm tra integrity và restore drill chưa?
-- Temporary plaintext đã được cleanup chưa?
-- Credential nào đã được rotate sau sự cố?
+- Who or which workload created the backup?
+- Which backup ID, dataset, environment, and timestamp?
+- Which algorithm, provider, and key ID/version were used?
+- Who may read ciphertext and who may unwrap the DEK?
+- Were there any anomalous exports, downloads, or restores?
+- Has the backup passed integrity checks and restore drills?
+- Was temporary plaintext cleaned up?
+- Which credentials were rotated after an incident?
 
-Audit log phải được bảo vệ chống sửa đổi và lưu theo chính sách. Không ghi password, token, private key bytes, DEK dạng rõ hoặc nội dung nhạy cảm. Có thể ghi key ID, principal, operation, thời điểm, kết quả và request ID.
+Audit logs must be tamper-protected and retained per policy. Never log passwords, tokens, private key bytes, plaintext DEKs, or sensitive contents. Log key IDs, principals, operations, timestamps, outcomes, and request IDs.
 
-## 27. Ví dụ thực tế: backup ứng dụng bán hàng
+## 27. Real-world example: e-commerce application backup
 
-Một ứng dụng bán hàng có database, API service, TLS certificate và kết nối tới cổng thanh toán. Backup hàng đêm cần khôi phục dữ liệu và cấu hình khi trung tâm dữ liệu gặp sự cố.
+An e-commerce application has a database, API services, TLS certificates, and payment-gateway integrations. Nightly backups must restore data and configs during a data-center outage.
 
-Thiết kế:
+Design:
 
-1. Database lưu password verifier của người dùng, không lưu password plaintext.
-2. Service credential và API token được quản lý trong secret manager; backup cấu hình chỉ giữ secret reference.
-3. TLS private key nằm trong HSM hoặc keystore được bảo vệ; quy trình DR dùng backup chính thức của backend.
-4. Job backup xác thực bằng workload identity có quyền đọc dữ liệu cần thiết.
-5. Backup được mã hóa bằng DEK riêng cho backup set; DEK được KMS/HSM wrap bằng KEK backup.
-6. Ciphertext và wrapped DEK được lưu trong tài khoản backup tách biệt, có immutable retention.
-7. KMS policy chỉ cho phép restore role được phê duyệt unwrap DEK.
-8. Restore diễn ra trong môi trường cô lập, kiểm tra integrity rồi reissue/rotate credential cần thiết trước khi mở traffic.
-9. Audit ghi backup ID, key version, principal, operation và kết quả.
+1. The database stores user password verifiers, never plaintext passwords.
+2. Service credentials and API tokens are managed in a secret manager; configuration backups retain only secret references.
+3. TLS private keys reside in an HSM or protected keystore; DR follows the backend's official backup workflow.
+4. The backup job authenticates via a workload identity with read permission strictly for required data.
+5. Backups are encrypted using a dedicated backup-set DEK; the KMS/HSM wraps the DEK using a backup KEK.
+6. Ciphertext and wrapped DEKs are stored in a separate backup account with immutable retention.
+7. KMS policies permit only approved restore roles to unwrap DEKs.
+8. Restores run in an isolated environment, verifying integrity and reissuing/rotating needed credentials before opening traffic.
+9. Audits record backup ID, key version, principal, operation, and outcome.
 
-Nếu một nhân viên tải nhầm file backup, người đó chỉ nhận ciphertext và metadata không chứa password. Nếu kẻ tấn công chiếm storage account, họ vẫn cần quyền unwrap trong miền KMS riêng. Nếu KMS chính gặp sự cố, quy trình DR dùng replica/recovery quorum đã được diễn tập.
+If an employee accidentally downloads a backup file, they receive only ciphertext and password-free metadata. If an attacker compromises the storage account, they still lack unwrap permissions in the separate KMS domain. If the primary KMS fails, DR uses rehearsed replica/recovery quorums.
 
-## 28. Checklist trước khi đưa backup vào production
+## 28. Pre-production backup checklist
 
-Trước khi bật lịch backup, hãy xác nhận:
+Before enabling backup schedules, confirm:
 
-- [ ] Đã phân loại password, verifier, token, private key, secret key và credential.
-- [ ] Không có password hoặc secret sử dụng trực tiếp trong backup plaintext.
-- [ ] Password người dùng được lưu dưới dạng verifier bằng password hashing phù hợp.
-- [ ] Pepper và secret manager credential được giữ ngoài database backup.
-- [ ] File cấu hình chỉ chứa secret reference hoặc placeholder.
-- [ ] Log, shell history, environment dump và temporary file không làm lộ secret.
-- [ ] Keystore/PFX/private key được phân loại và backup theo policy riêng.
-- [ ] Backup được mã hóa trước khi rời vùng dữ liệu nguồn.
-- [ ] DEK/KEK được tách biệt; KEK nằm trong KMS/HSM hoặc miền bảo vệ độc lập.
-- [ ] Password bảo vệ backup không được lưu cạnh backup.
-- [ ] Storage account, IAM, MFA, dual control và immutable retention được cấu hình.
-- [ ] Metadata có key ID/version và integrity protection, không chứa secret.
-- [ ] Restore đã được kiểm thử cùng key recovery path.
-- [ ] Có kế hoạch rotate/revoke khi backup bị lộ.
-- [ ] Có retention và destruction cho mọi version, replica và media.
-- [ ] Audit ghi đủ principal, operation, key version và kết quả mà không lộ bí mật.
+- [ ] Passwords, verifiers, tokens, private keys, secret keys, and credentials are classified.
+- [ ] No usable passwords or secrets exist in plaintext backups.
+- [ ] User passwords are stored as verifiers via appropriate password hashing.
+- [ ] Peppers and secret manager credentials are kept outside database backups.
+- [ ] Configuration files contain only secret references or placeholders.
+- [ ] Logs, shell history, environment dumps, and temporary files do not leak secrets.
+- [ ] Keystores/PFX files/private keys are classified and backed up under separate policies.
+- [ ] Backups are encrypted before leaving the source data zone.
+- [ ] DEKs and KEKs are separated; KEKs reside in a KMS/HSM or independent protective boundary.
+- [ ] Passwords protecting backups are never stored alongside backups.
+- [ ] Storage accounts, IAM, MFA, dual control, and immutable retention are configured.
+- [ ] Metadata includes key ID/version and integrity protection, with no secrets.
+- [ ] Restores have been tested alongside the key recovery path.
+- [ ] A rotate/revoke plan exists if a backup is exposed.
+- [ ] Retention and destruction policies cover all versions, replicas, and media.
+- [ ] Audits capture principal, operation, key version, and outcome without exposing secrets.
 
-## 29. Checklist khi restore
+## 29. Restore checklist
 
-Trước và sau mỗi lần restore:
+Before and after every restore:
 
-- [ ] Yêu cầu restore có owner, lý do, phạm vi và phê duyệt.
-- [ ] Backup ID, version, manifest và checksum/chữ ký đã được xác minh.
-- [ ] Người thực hiện dùng identity riêng, MFA và quyền tạm thời.
-- [ ] KMS/HSM chỉ unwrap đúng key version và backup scope.
-- [ ] Dữ liệu được giải mã trong môi trường cô lập.
-- [ ] Không ghi password, token hoặc key bytes vào log.
-- [ ] Secret được kiểm kê; credential không còn hợp lệ được revoke/rotate.
-- [ ] Dữ liệu production không được đưa vào môi trường dev/test khi chưa sanitize.
-- [ ] Temporary plaintext và session được cleanup.
-- [ ] Quyền tạm thời được thu hồi và audit hoàn tất.
+- [ ] Restore request has an owner, reason, scope, and approval.
+- [ ] Backup ID, version, manifest, and checksums/signatures are verified.
+- [ ] Operator uses a dedicated identity, MFA, and temporary permissions.
+- [ ] KMS/HSM unwraps only the exact key version and backup scope.
+- [ ] Data is decrypted inside an isolated environment.
+- [ ] No passwords, tokens, or key bytes are written to logs.
+- [ ] Secrets are inventoried; stale credentials are revoked/rotated.
+- [ ] Production data is never placed into dev/test environments unsanitized.
+- [ ] Temporary plaintext and sessions are cleaned up.
+- [ ] Temporary permissions are revoked and audit records finalized.
 
-Không đưa password vào backup plaintext là yêu cầu bảo vệ cả dữ liệu lẫn đường truy cập vào hệ thống. Hãy lưu password người dùng dưới dạng verifier, giữ service secret trong vault, mã hóa backup bằng khóa độc lập và bảo đảm quyền restore được kiểm soát. Một bản backup chỉ thực sự hữu ích khi vừa bảo vệ được bí mật trong thời gian lưu giữ, vừa có key recovery path đã được kiểm thử khi cần khôi phục.
+Keeping passwords out of plaintext backups protects both data and system entry points. Store user passwords as verifiers, keep service secrets in vaults, encrypt backups with independent keys, and enforce controlled restore permissions. A backup is truly useful only when it both protects secrets during retention and has a tested key recovery path when restoration is needed.

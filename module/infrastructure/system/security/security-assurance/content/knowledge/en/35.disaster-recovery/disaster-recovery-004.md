@@ -1,145 +1,145 @@
-# Restore test
+# Restore Test
 
-Một nền tảng SaaS phục vụ nhiều tenant chạy trên cloud có backup database mỗi giờ, bật versioning cho object storage và lưu bản sao ở vùng khác. Dashboard liên tục hiển thị “backup succeeded”. Đến một buổi diễn tập, nhóm vận hành phải dựng lại hệ thống tại vùng dự phòng sau giả định mất vùng chính. Database khôi phục được nhưng ứng dụng không đọc được dữ liệu vì khóa KMS của vùng cũ không còn truy cập được; một service account ở vùng dự phòng thiếu quyền; queue replay làm một số email thông báo gửi trùng; và bản backup gần nhất chưa từng được kiểm tra dữ liệu của tenant nào thực sự có thể truy xuất. Kết quả là **có backup nhưng chưa chứng minh được khả năng phục hồi an toàn**.
+A multi-tenant SaaS platform running in the cloud backs up its database hourly, enables object storage versioning, and replicates copies to another region. The dashboard consistently shows "backup succeeded." During an exercise, the operations team must rebuild the system in the recovery region assuming loss of the primary region. The database restores, but the application cannot read data because the KMS key in the old region is unreachable; a service account in the recovery region lacks permissions; queue replay sends duplicate notification emails; and the latest backup had never been tested to verify which tenants' data was actually retrievable. The outcome: **backups existed, yet safe recoverability was unproven**.
 
-**Restore test (kiểm thử khôi phục)** là hoạt động **thực hiện có kiểm soát việc khôi phục hệ thống, dữ liệu hoặc cấu hình từ các bản sao/phương tiện phục hồi đã xác định**, sau đó **xác minh tính đầy đủ, đúng đắn, khả dụng và bảo mật của trạng thái khôi phục**, đo các mục tiêu recovery và ghi bằng chứng cho một quyết định có phạm vi.
+A **Restore test** is the activity of **performing a controlled restoration of systems, data, or configurations from designated backup copies/recovery media**, then **verifying the completeness, correctness, availability, and security of the restored state**, measuring recovery objectives, and recording evidence for a scoped decision.
 
-Trong chương **Disaster recovery** của module **SECURITY_SECURITY_ASSURANCE**, Restore test không chỉ nhằm khởi động lại server. Nó giúp xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ rủi ro, yêu cầu và security controls đến kiểm thử, audit và xử lý findings. Chuỗi assurance là **business impact/risk → recovery requirements → backup/DR controls → restore procedure → controlled test → integrity/security verification → evidence → remediation/risk decision → re-test và monitoring**.
+In the **Disaster recovery** chapter of the **SECURITY_SECURITY_ASSURANCE** module, a Restore test is not merely restarting servers. It supports building an evidence-based assessment that systems meet security objectives—from risks, requirements, and security controls to testing, auditing, and finding remediation. The assurance chain is **business impact/risk → recovery requirements → backup/DR controls → restore procedure → controlled test → integrity/security verification → evidence → remediation/risk decision → re-test and monitoring**.
 
-Bài học này giải thích cách thiết kế, thực hiện, đo lường và đánh giá Restore test cho ứng dụng, cơ sở dữ liệu, lưu trữ, cloud, Kubernetes và hệ thống SaaS đa tenant. Mọi tên hệ thống, timestamps, số liệu và lệnh đều là **ví dụ giả định**; không phải kết quả test của một môi trường thật.
+This lesson explains how to design, execute, measure, and evaluate Restore tests for applications, databases, storage, cloud, Kubernetes, and multi-tenant SaaS systems. All system names, timestamps, figures, and commands are **hypothetical examples**, not test results from a live environment.
 
-## 1. Vì sao có backup không đồng nghĩa có thể restore?
+## 1. Why Having Backups Does Not Mean You Can Restore
 
-Một hệ thống có thể tạo file backup thành công nhưng vẫn không khôi phục được dịch vụ vì:
+A system can produce backup files successfully yet still fail to restore a service because:
 
-- Bản sao bị hỏng, thiếu file/log cần thiết hoặc chưa bao giờ được đọc lại.
-- Công cụ restore không tương thích với phiên bản database, schema hay runtime.
-- Bản backup được mã hóa nhưng mất khóa giải mã, KMS permission hoặc recovery credential.
-- Chỉ có dữ liệu mà thiếu IaC, cluster config, DNS, routing, IAM, certificates và secrets để chạy ứng dụng.
-- Backup nằm trong cùng trust boundary với tài khoản bị chiếm quyền, dễ bị xóa/sửa cùng production.
-- Dữ liệu giữa database, object storage, queue và cache không nhất quán tại recovery point.
-- Một lần khôi phục đã chạy trong lab nhưng không có evidence về môi trường, phạm vi hoặc tính đúng của dữ liệu.
-- Recovery phụ thuộc duy nhất vào một người, một công cụ hoặc một nhà cung cấp không còn sẵn sàng.
-- Ứng dụng chạy được nhưng security controls ở môi trường mới không đáp ứng baseline.
-- Bản sao chứa malware/persistence hoặc trạng thái sai đã tồn tại trước sự cố; restore sẽ đưa nguy cơ trở lại.
+- Copies are corrupted, missing necessary files/logs, or have never been read back.
+- Restore tools are incompatible with the database version, schema, or runtime.
+- Backups are encrypted, but decryption keys, KMS permissions, or recovery credentials are missing.
+- Data exists without the IaC, cluster configs, DNS, routing, IAM, certificates, and secrets needed to run the app.
+- Backups reside within the same trust boundary as a compromised account, vulnerable to deletion/modification alongside production.
+- Data across database, object storage, queues, and caches is inconsistent at the recovery point.
+- A past restore ran in a lab without evidence of environment, scope, or data correctness.
+- Recovery depends on a single person, tool, or vendor no longer available.
+- The application runs, but security controls in the new environment fail to meet baseline.
+- Copies contain malware/persistence or pre-existing bad state; restoring reintroduces the threat.
 
-Do đó, **backup job status** chỉ là một tín hiệu về việc tạo bản sao, còn **Restore test** mới là phép kiểm chứng có thể sử dụng bản sao đó để phục hồi những năng lực đã cam kết.
+Thus, **backup job status** is only a signal about copy creation, whereas a **Restore test** is the verification that those copies can restore committed capabilities.
 
-### 1.1. Các khái niệm phải phân biệt
+### 1.1. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Chưa chứng minh được |
+| Concept | Meaning | What It Does Not Yet Prove |
 | --- | --- | --- |
-| **Backup** | Tạo bản sao dữ liệu/cấu hình phục vụ phục hồi | Bản sao có thể đọc, đủ dependencies hoặc an toàn |
-| **Backup verification** | Kiểm tra manifest, hash, checksum hoặc định dạng bản sao | Ứng dụng chạy đúng sau restore |
-| **Restore** | Đưa dữ liệu/trạng thái từ bản sao vào đích | Nghiệp vụ và bảo mật đã đáp ứng yêu cầu |
-| **Restore test** | Thực hiện và xác minh recovery có kế hoạch trong môi trường được phép | Mọi kịch bản disaster đều thành công |
-| **Failover test** | Chuyển traffic/workload sang hệ thống dự phòng | Backup lịch sử có thể khôi phục |
-| **Disaster recovery exercise** | Diễn tập nhiều thành phần, con người và quy trình khi xảy ra thảm họa | Mọi control được đánh giá nếu bài tập chỉ có phạm vi hẹp |
-| **Cyber recovery test** | Kiểm tra khả năng phục hồi từ compromise/ransomware và chọn điểm khôi phục đáng tin | Mọi dấu vết persistence đã được loại bỏ |
-| **Business continuity test** | Xác nhận hoạt động kinh doanh thiết yếu tiếp tục hoặc phục hồi | Tất cả dữ liệu số đã được restore nguyên trạng |
+| **Backup** | Creating data/config copies for recovery | Copies are readable, have all dependencies, or are safe |
+| **Backup verification** | Checking manifests, hashes, checksums, or copy format | Applications run properly after restore |
+| **Restore** | Loading data/state from copies into a target | Business and security requirements are satisfied |
+| **Restore test** | Executing and verifying planned recovery in an authorized environment | Every disaster scenario will succeed |
+| **Failover test** | Shifting traffic/workloads to a standby system | Historical backups can be restored |
+| **Disaster recovery exercise** | Practicing multiple components, people, and procedures during a disaster | All controls are assessed if the drill scope is narrow |
+| **Cyber recovery test** | Verifying recovery from compromise/ransomware and selecting trusted recovery points | Every trace of persistence has been removed |
+| **Business continuity test** | Confirming essential business operations continue or recover | All digital data has been restored intact |
 
-Restore test có thể là một phần của DR exercise hoặc cyber recovery, nhưng không nên đánh đồng chúng. Ví dụ test restore một database trên staging khác với diễn tập **mất toàn bộ cloud account điều hành**.
+Restore tests can be part of a DR exercise or cyber recovery, but they should not be conflated. For instance, testing a database restore in staging differs from exercising **total loss of the management cloud account**.
 
-### 1.2. Restore ở mức nào?
+### 1.2. At What Level Can You Restore?
 
-Có thể kiểm thử:
-- **Object/file level:** một file, object version, certificate hoặc artifact.
-- **Database level:** schema, dataset, instance, transaction log và point-in-time recovery.
-- **Application/service level:** database + queue + worker + API + cấu hình.
-- **Infrastructure/platform level:** cluster, IAM, network, storage, secrets và workloads.
-- **Region/site level:** phục hồi ở vùng/địa điểm thay thế.
-- **Business capability level:** luồng nghiệp vụ end-to-end, ví dụ tạo và tải tài liệu theo đúng tenant.
-- **Clean/cyber recovery level:** phục hồi từ mốc trước compromise và kiểm tra lại tính tin cậy của hệ thống.
+Tests can target:
+- **Object/file level:** a single file, object version, certificate, or artifact.
+- **Database level:** schemas, datasets, instances, transaction logs, and point-in-time recovery.
+- **Application/service level:** database + queue + worker + API + configs.
+- **Infrastructure/platform level:** clusters, IAM, networking, storage, secrets, and workloads.
+- **Region/site level:** recovery in an alternate region/location.
+- **Business capability level:** end-to-end business flows, e.g., creating and downloading documents for the right tenant.
+- **Clean/cyber recovery level:** recovering from a pre-compromise point and re-verifying system trustworthiness.
 
-Một test thành công ở mức file **không** là bằng chứng đủ cho claim “khôi phục toàn bộ nền tảng trong thời gian cam kết”.
+A passing file-level test is **not** sufficient evidence for claiming "the entire platform recovers within committed duration."
 
-## 2. Xác định recovery objectives trước khi thiết kế test
+## 2. Defining Recovery Objectives Before Designing Tests
 
-Một Restore test chỉ có ý nghĩa khi biết **“thành công” được định nghĩa bằng gì**. Những mục tiêu này thường bắt nguồn từ Business Impact Analysis (BIA), phân loại dữ liệu/tài sản, threat model và yêu cầu của chủ sở hữu nghiệp vụ.
+A Restore test is meaningful only when **"success" is clearly defined**. These objectives typically originate from Business Impact Analysis (BIA), data/asset classification, threat models, and business owner requirements.
 
 ### 2.1. RPO — Recovery Point Objective
 
-**RPO** là mức mất dữ liệu tối đa có thể chấp nhận được, thường biểu diễn như **khoảng thời gian** giữa mốc gián đoạn/sự cố và điểm khôi phục dữ liệu đã cam kết.
+**RPO** is the maximum acceptable data loss, usually expressed as the **time interval** between the disruption/incident milestone and the committed data recovery point.
 
-Ví dụ nghiệp vụ chấp nhận RPO **15 phút**. Nếu sự cố xảy ra lúc 14:00 UTC, điểm dữ liệu khôi phục có thể kiểm chứng đến 13:47 UTC thì khoảng cách là **13 phút**, đạt RPO trong **tình huống mẫu** này. Nhưng nếu file backup có timestamp 13:47 mà không chứng minh được những transaction đã commit đến thời điểm đó, chưa đủ để kết luận mức mất dữ liệu thực là 13 phút.
+For example, the business accepts a **15-minute** RPO. If an incident occurs at 14:00 UTC and verifiable restored data reaches 13:47 UTC, the gap is **13 minutes**, meeting RPO in this **sample scenario**. However, if a backup file bears timestamp 13:47 without proving transactions committed up to that time are present, that is insufficient to conclude actual data loss is 13 minutes.
 
-**Không suy từ thời gian kết thúc backup sang thời điểm dữ liệu nhất quán đã được ghi.** Với snapshot và database log, cần hiểu semantics của backup, transaction boundary, replication lag, log archive và điểm recoverable cụ thể.
+**Do not infer the consistent committed data timestamp from backup completion time.** For snapshots and database logs, understand backup semantics, transaction boundaries, replication lag, log archiving, and specific recoverable points.
 
 ### 2.2. RTO — Recovery Time Objective
 
-**RTO** là khoảng thời gian mục tiêu để khôi phục dịch vụ hoặc năng lực nghiệp vụ sau gián đoạn theo định nghĩa và thỏa thuận.
+**RTO** is the target duration to restore a service or business capability after a disruption as defined and agreed.
 
-Ví dụ RTO **60 phút**. Nếu gián đoạn bắt đầu 14:00 và đến 14:55 UTC dịch vụ phục hồi **đầy đủ các điều kiện bắt buộc**, thời gian đo là **55 phút** và đạt mục tiêu minh họa. Nhưng nếu chỉ API health check xanh lúc 14:40, còn token validation, ghi dữ liệu và security logging chưa hoạt động đến 15:10, thời gian khôi phục **an toàn** không nên bị báo là 40 phút.
+For example, a **60-minute** RTO. If disruption begins at 14:00 and by 14:55 UTC the service is restored with **all mandatory conditions met**, measured duration is **55 minutes**, meeting the illustrative objective. However, if only the API health check turns green at 14:40 while token validation, data writes, and security logging remain broken until 15:10, **safe** recovery time must not be reported as 40 minutes.
 
-Cần ghi rõ **điểm bắt đầu** và **điểm kết thúc** đo RTO trong plan, đồng nhất với cam kết nghiệp vụ. Một số đội đo từ lúc incident được tuyên bố; nếu quy định không xét độ trễ phát hiện thì báo cáo phải nêu giới hạn đó thay vì ngầm coi toàn bộ thời gian gián đoạn đã được đo.
+Specify **start point** and **end point** for RTO measurement in the plan, aligned with business commitments. Some teams measure from incident declaration; if rules exclude detection delay, the report must state that limitation rather than implicitly claiming full outage duration was measured.
 
-### 2.3. RPO/RTO không phải phép bảo đảm của backup frequency
+### 2.3. RPO/RTO Are Not Guaranteed by Backup Frequency
 
-| Cấu hình hoặc kết quả | Kết luận có thể đưa ra | Không nên kết luận |
+| Configuration or Result | Supportable Conclusion | Unsupportable Conclusion |
 | --- | --- | --- |
-| Backup mỗi 15 phút | Hệ thống cố gắng tạo recovery points thường xuyên | RPO chắc chắn 15 phút |
-| Snapshot thành công | Tạo bản sao theo cơ chế snapshot | Dữ liệu đa hệ thống nhất quán |
-| Restore database mất 10 phút | Database phục hồi theo thử nghiệm đó | RTO nghiệp vụ toàn hệ thống là 10 phút |
-| DR region chạy được health check | Một phần service sẵn sàng | Nghiệp vụ, IAM, audit, privacy đều đúng |
-| Có immutable backup | Có thể tăng khả năng chống xóa/sửa | Backup chắc chắn sạch trước compromise |
-| Test ở staging PASS | Control hoạt động trong phạm vi staging đã thử | Production và DR đạt toàn bộ |
+| Backups every 15 minutes | System attempts to create recovery points frequently | Guaranteed 15-minute RPO |
+| Snapshot succeeded | Copy created per snapshot mechanism | Multi-system data is consistent |
+| Database restore took 10 minutes | Database recovered in that test | System-wide business RTO is 10 minutes |
+| DR region passes health check | Partial service readiness | Business, IAM, audit, privacy are all correct |
+| Immutable backups exist | May strengthen anti-delete/anti-tamper protection | Backups are definitely clean prior to compromise |
+| Staging test PASSES | Controls worked within tested staging scope | Production and DR are fully compliant |
 
-### 2.4. Các mục tiêu khác cần bổ sung
+### 2.4. Additional Objectives to Include
 
-Tùy rủi ro, cần định nghĩa:
+Depending on risk, define:
 
-- **Data integrity:** dữ liệu khôi phục phải nhất quán, không bị sửa ngoài ý muốn.
-- **Confidentiality:** không đưa dữ liệu nhạy cảm tới môi trường/quyền trái quy định.
-- **Authentication/authorization:** principals, roles, tenant isolation và secrets được kiểm chứng.
-- **Observability:** audit events, logs, metrics và alerts hoạt động sau restore.
-- **Functional correctness:** các giao dịch nghiệp vụ trọng yếu chạy được.
+- **Data integrity:** restored data must be consistent and free from unintended modification.
+- **Confidentiality:** sensitive data is not exposed to unauthorized environments/privileges.
+- **Authentication/authorization:** principals, roles, tenant isolation, and secrets are verified.
+- **Observability:** audit events, logs, metrics, and alerts operate after restore.
+- **Functional correctness:** critical business transactions execute properly.
 - **Recoverability of dependencies:** KMS, IdP, DNS, messaging, storage, APIs.
-- **Incident-safe recovery:** không khôi phục persistence, secret hoặc đường tấn công chưa xử lý.
-- **Operability:** runbook và quyền người trực đủ để thực hiện mà không dựa vào một cá nhân.
-- **Evidence quality:** có thể kiểm tra lại phạm vi, timestamps, artifact/config và kết quả.
+- **Incident-safe recovery:** do not restore persistence, compromised secrets, or unaddressed attack paths.
+- **Operability:** runbooks and on-call permissions suffice without relying on a single individual.
+- **Evidence quality:** scope, timestamps, artifacts/configs, and results are independently verifiable.
 
-## 3. Chọn phạm vi và các kịch bản Restore test
+## 3. Selecting Scope and Restore Test Scenarios
 
-Không có một bài test “restore toàn bộ” nào đại diện mọi nguy cơ. Nên xây dựng danh mục theo **failure scenarios** và mức quan trọng.
+No single "restore everything" test represents all threats. Build a catalog organized by **failure scenarios** and criticality.
 
-### 3.1. Ma trận kịch bản minh họa
+### 3.1. Illustrative Scenario Matrix
 
-| Scenario ID | Giả định sự cố | Đối tượng restore | Tiêu chí cần quan sát |
+| Scenario ID | Simulated Incident | Restore Target | Criteria to Observe |
 | --- | --- | --- | --- |
-| `DR-T01` | Xóa nhầm một object | Object version cụ thể | Nội dung và metadata đúng, quyền không rộng hơn |
-| `DR-T02` | Lỗi thao tác trên database | PITR đến mốc trước lỗi | Transaction consistency và RPO |
-| `DR-T03` | Hỏng database instance | Restore instance + schema + roles | Application flow hoạt động |
-| `DR-T04` | Mất node/cluster | Rebuild platform + persistent data | Deploy, network, IAM và runtime controls |
-| `DR-T05` | Mất primary region | Cross-region recovery | RTO/RPO, DNS, KMS, traffic cutover |
-| `DR-T06` | Bị xóa backup chính | Sử dụng immutable/offsite copy | Independence và ability to decrypt |
-| `DR-T07` | Compromise/ransomware | Clean recovery point và hardened environment | Không tái mang trạng thái compromise đã biết |
-| `DR-T08` | KMS/key permission lỗi | Khôi phục quyền/khóa trong phạm vi được phép | Backup giải mã được, audit đầy đủ |
-| `DR-T09` | Queue có pending jobs | Restore/reconcile messaging state | Không duplicate side effects |
-| `DR-T10` | Tenant yêu cầu phục hồi một phần | Phục hồi có giới hạn theo tenant | Không ảnh hưởng tenant khác |
-| `DR-T11` | Bản backup gần nhất bị hỏng | Chọn điểm phục hồi thay thế | Nêu RPO thực tế và escalation |
-| `DR-T12` | Backup job PASS nhưng object store thiếu bản sao | Restore dữ liệu liên quan | Gap về coverage được phát hiện |
+| `DR-T01` | Accidental deletion of an object | Specific object version | Content and metadata accurate, permissions not broadened |
+| `DR-T02` | Operational error on database | PITR to pre-error point | Transaction consistency and RPO |
+| `DR-T03` | Database instance failure | Restore instance + schema + roles | Application flows operate |
+| `DR-T04` | Node/cluster loss | Rebuild platform + persistent data | Deployment, network, IAM, and runtime controls |
+| `DR-T05` | Primary region loss | Cross-region recovery | RTO/RPO, DNS, KMS, traffic cutover |
+| `DR-T06` | Primary backups deleted | Use immutable/offsite copy | Independence and ability to decrypt |
+| `DR-T07` | Compromise/ransomware | Clean recovery point and hardened environment | Does not reintroduce known compromised state |
+| `DR-T08` | KMS/key permission failure | Recover privileges/keys within authorized scope | Backup decryptable, full auditing |
+| `DR-T09` | Queue has pending jobs | Restore/reconcile messaging state | No duplicate side effects |
+| `DR-T10` | Tenant requests partial recovery | Tenant-scoped recovery | No impact on other tenants |
+| `DR-T11` | Latest backup is corrupted | Select alternate recovery point | State actual RPO and escalation |
+| `DR-T12` | Backup job PASSES but object store lacks copies | Restore related data | Coverage gap detected |
 
-Một test có thể bao phủ nhiều scenarios nếu plan mô tả rõ. Không gộp PASS của file restore với PASS của ransomware recovery khi chưa thử lựa chọn clean point và identity reset.
+One test may cover multiple scenarios if clearly described in the plan. Never bundle a file restore PASS into a ransomware recovery PASS without testing clean-point selection and identity resets.
 
-### 3.2. Xếp ưu tiên kịch bản
+### 3.2. Prioritizing Scenarios
 
-Các yếu tố:
-1. Mức ảnh hưởng tới confidentiality, integrity, availability.
-2. Critical business capabilities và data classification.
-3. Single points of failure và blast radius.
-4. Có khả năng cần khôi phục dưới tình huống compromise không?
-5. Backup/DR architecture đã thay đổi nhiều chưa?
-6. Mức tin cậy vào bằng chứng restore trước đây.
-7. Thời gian hoàn thành và sự phụ thuộc giữa systems.
-8. Nghĩa vụ hợp đồng, quy định, data residency được áp dụng.
-9. Cost/risk của test và khả năng thiết lập môi trường cô lập.
-10. Findings chưa đóng hoặc ngoại lệ đã gần hết hạn.
+Factors:
+1. Impact on confidentiality, integrity, availability.
+2. Critical business capabilities and data classification.
+3. Single points of failure and blast radius.
+4. Likelihood of needing recovery under compromise.
+5. Extent of recent changes to backup/DR architecture.
+6. Confidence in previous restore evidence.
+7. Completion duration and cross-system dependencies.
+8. Applicable contractual, regulatory, and data residency obligations.
+9. Test cost/risk and feasibility of setting up an isolated environment.
+10. Open findings or nearly expired exceptions.
 
-**Đừng chọn chỉ những kịch bản dễ pass.** Bài test phải phù hợp rủi ro thực tế và có mức tác động được kiểm soát.
+**Do not pick only easy-to-pass scenarios.** Tests must match real risks with controlled impact.
 
-## 4. Mô hình phụ thuộc của một hệ thống có thể restore
+## 4. Dependency Model of a Restorable System
 
-Khôi phục ứng dụng không chỉ là khôi phục dữ liệu. Có thể thiếu một dependency khiến service không đạt trạng thái an toàn.
+Application recovery is not just data recovery. Missing one dependency can keep a service from reaching a secure state.
 
 ```mermaid
 flowchart LR
@@ -160,95 +160,95 @@ flowchart LR
     VERIFY --> DEC["Recovery decision + evidence"]
 ```
 
-### 4.1. Dependency inventory
+### 4.1. Dependency Inventory
 
-| Phụ thuộc | Bằng chứng phải có | Failure mode điển hình |
+| Dependency | Required Evidence | Typical Failure Mode |
 | --- | --- | --- |
-| Backup repository | Inventory, location, retention, access, checksum/manifest | Snapshot mất hoặc incomplete |
-| Database logs | PITR range, continuity, version compatibility | Thiếu WAL/binlog/transaction logs |
-| KMS/keys | Key availability, access, rotation/recovery plan | Không thể decrypt backup |
-| Secrets | Phương án cấp lại/khôi phục có kiểm soát | Dùng token cũ bị lộ |
-| Images/artifacts | Digest, registry/access, provenance | Không dựng đúng version ứng dụng |
-| IaC / configuration | Commit và module/environment inventory | Drift, thiếu service settings |
-| IAM / RBAC | Restore identities, least privilege, grants | Restored workload không chạy hoặc quá quyền |
-| Network / DNS / TLS | Routes, SG, cert trust, endpoint, failover | Cổng mở rộng hay không thể kết nối |
-| Storage / object refs | Version IDs, encryption metadata, lifecycle | DB trỏ tới object không tồn tại |
-| Message queue | Offset, dedup, idempotency policy, DLQ | Gửi giao dịch/notification trùng |
-| Observability | Audit source, sink, clock, alert routing | Khôi phục nhưng không có khả năng điều tra |
-| Vendor dependencies | Hợp đồng, export, API, availability | Service phụ thuộc chưa sẵn sàng |
-| Human authority | Role, emergency access, approval, on-call | Không ai có thể thực hiện restore |
+| Backup repository | Inventory, location, retention, access, checksum/manifest | Snapshots missing or incomplete |
+| Database logs | PITR range, continuity, version compatibility | Missing WAL/binlog/transaction logs |
+| KMS/keys | Key availability, access, rotation/recovery plan | Unable to decrypt backups |
+| Secrets | Controlled re-issuance/recovery plan | Using old leaked tokens |
+| Images/artifacts | Digests, registry/access, provenance | Unable to build exact application version |
+| IaC / configuration | Commits and module/environment inventory | Drift, missing service settings |
+| IAM / RBAC | Restore identities, least privilege, grants | Restored workload fails to run or is over-privileged |
+| Network / DNS / TLS | Routes, SGs, cert trust, endpoints, failover | Unintended exposure or unreachable services |
+| Storage / object refs | Version IDs, encryption metadata, lifecycle | DB points to nonexistent objects |
+| Message queue | Offsets, dedup, idempotency policies, DLQ | Duplicate transactions/notifications |
+| Observability | Audit sources, sinks, clocks, alert routing | Restored without forensic visibility |
+| Vendor dependencies | Contracts, exports, APIs, availability | Dependent service unready |
+| Human authority | Roles, emergency access, approvals, on-call | Nobody authorized/able to execute restore |
 
-**Mọi dependency bắt buộc phải có owner, recovery strategy và tiêu chí xác minh.** Nếu DR architecture dựa trên nhà cung cấp, cần biết phần nào provider đảm nhiệm và phần nào khách hàng vẫn phải cấu hình/kiểm thử.
+**Every mandatory dependency must have an owner, recovery strategy, and verification criteria.** If DR relies on a provider, clarify which parts the provider handles and which parts the customer must configure/test.
 
-### 4.2. Dependency ordering
+### 4.2. Dependency Ordering
 
-Không phải lúc nào cũng khôi phục database trước ứng dụng. Có thể phải chuẩn bị network, service identities, KMS và database engine mới có thể đọc backup. Sau đó mới phục hồi dữ liệu, deploy app, reconcile queues, bật traffic và kiểm tra security controls. Quy trình cần được mô tả theo kiến trúc cụ thể, không áp một thứ tự cứng nhắc cho mọi dịch vụ.
+You do not always restore the database before the application. You may need to prepare networking, service identities, KMS, and the database engine before backups can even be read. Then restore data, deploy apps, reconcile queues, enable traffic, and verify security controls. Sequence must follow the specific architecture rather than forcing a rigid universal order.
 
-## 5. Thiết kế môi trường kiểm thử cô lập
+## 5. Designing an Isolated Test Environment
 
-Restore test có thể **tạo rủi ro mới** nếu dùng dữ liệu production, credential hoặc route không được kiểm soát.
+Restore tests can **create new risks** if production data, credentials, or routes are left uncontrolled.
 
-### 5.1. Nguyên tắc cô lập
+### 5.1. Isolation Principles
 
-- Dùng account/project/cluster/test namespace hoặc mạng phục hồi riêng khi có thể.
-- Không ghi đè production database/bucket; mặc định **restore sang đích mới**.
-- Tách DNS hostname và routing của môi trường thử; không để test vô tình nhận production traffic.
-- Chặn outbound không cần thiết, đặc biệt email, payment, webhook và integration bên thứ ba.
-- Tắt hoặc mock các side effects như thanh toán, gửi thông báo, lập hóa đơn.
-- Dùng fake test identities và secret thay thế; không kích hoạt production tokens trên môi trường test.
-- Giới hạn IAM, KMS grants và quyền đối với data sources/bản backup theo kế hoạch.
-- Kiểm soát quyền truy cập dữ liệu nhạy cảm: masking/tokenization hoặc cách thử tương đương được chấp thuận.
-- Log hoạt động của người chạy test và việc truy cập kho bản sao.
-- Định nghĩa cleanup, retention và chứng minh xóa test copies sau khi hết nhu cầu.
-- Cân nhắc chi phí tài nguyên, quota và blast radius của stress/restore drills.
+- Use separate test accounts/projects/clusters/namespaces or recovery networks where possible.
+- Never overwrite production databases/buckets; default to **restoring to a new target**.
+- Separate test DNS hostnames and routing; prevent tests from accidentally receiving production traffic.
+- Block unnecessary outbound traffic, especially email, payments, webhooks, and third-party integrations.
+- Disable or mock side effects like billing, notifications, and invoicing.
+- Use fake test identities and replacement secrets; do not activate production tokens in test environments.
+- Scope IAM, KMS grants, and permissions to data sources/backups per plan.
+- Control access to sensitive data: masking/tokenization or approved equivalent testing methods.
+- Log tester activities and backup repository access.
+- Define cleanup, retention, and proof of deleting test copies once no longer needed.
+- Account for resource costs, quotas, and blast radius of stress/restore drills.
 
-### 5.2. “Đưa production snapshot sang staging” không tự an toàn
+### 5.2. "Copying Production Snapshots to Staging" Is Not Automatically Safe
 
-Một snapshot có thể chứa dữ liệu khách hàng, session tokens, API keys, PII hoặc dữ liệu regulated. Chỉ thay tên môi trường không làm dữ liệu trở thành test data. Cần data owner/privacy review và áp các biện pháp bảo vệ hoặc chọn phương pháp **synthetic recovery canary / controlled masked subset** phù hợp.
+A snapshot may contain customer data, session tokens, API keys, PII, or regulated data. Renaming an environment does not turn sensitive data into test data. Obtain data owner/privacy review and apply protections, or choose **synthetic recovery canary / controlled masked subset** methods.
 
-Đối với backup được mã hóa, việc cấp quyền giải mã cho môi trường DR test cũng là một quyết định an ninh cần review và audit.
+For encrypted backups, granting decryption rights to the DR test environment is also a security decision requiring review and auditing.
 
-### 5.3. Runbook nên có kill switch
+### 5.3. Runbooks Need a Kill Switch
 
-Nếu test bất ngờ tạo email thật, kết nối vendor hoặc đẩy dữ liệu ra đích không phù hợp, nhóm cần có **stop conditions**, người ra quyết định, cách cô lập và cleanup. Không tự chạy diễn tập phá hoại trên production ngoài quyền phê duyệt.
+If a test unexpectedly sends real emails, connects to vendors, or pushes data to improper targets, the team needs **stop conditions**, decision-makers, isolation procedures, and cleanup. Never run destructive drills on production without authorization.
 
-## 6. Preflight trước một Restore test
+## 6. Preflight Before a Restore Test
 
-Trước khi bắt đầu, nhóm nên xác nhận:
+Before starting, confirm:
 
-1. **Authorization:** ai phê duyệt, môi trường, khung giờ, phạm vi dữ liệu và mức độ tác động.
-2. **Scenario:** kịch bản thất bại, nguồn backup và mục đích test.
-3. **RPO/RTO:** mục tiêu, điểm bắt đầu/kết thúc và cách đo.
+1. **Authorization:** approver, environment, time window, data scope, and impact level.
+2. **Scenario:** failure scenario, backup source, and test purpose.
+3. **RPO/RTO:** targets, start/end points, and measurement method.
 4. **Recovery point:** recovery timestamp, backup ID, object/database versions, log chain.
-5. **Source integrity:** manifest/checksum, trạng thái bản sao và chain-of-custody phù hợp.
-6. **Destination readiness:** network isolation, capacity, storage, compute, quota, IAM.
-7. **Keys and secrets:** quyền giải mã được cấp theo scope, phương án key unavailable.
-8. **Runbook and owners:** từng bước có người chịu trách nhiệm, backup operator, escalation.
-9. **Expected invariants:** dữ liệu, quyền và nghiệp vụ nào phải đúng.
-10. **Evidence plan:** timestamps, metrics, event refs và artifact/config cần ghi.
-11. **Monitoring:** kiểm tra log collector, audit, alerts và test report không làm lộ dữ liệu.
-12. **Safety:** suppression side effects, cleanup, stop conditions, vendor coordination.
-13. **Baseline:** xác nhận tình trạng của test destination trước khôi phục.
-14. **Failure handling:** nếu restore lỗi, báo trạng thái nào và cách ghi dữ liệu để điều tra.
-15. **Exit criteria:** điều kiện nào để declare success, degraded success hoặc failure.
+5. **Source integrity:** manifest/checksums, copy status, and appropriate chain of custody.
+6. **Destination readiness:** network isolation, capacity, storage, compute, quotas, IAM.
+7. **Keys and secrets:** scoped decryption grants, key-unavailable contingency.
+8. **Runbook and owners:** step owners, backup operators, escalations.
+9. **Expected invariants:** which data, privileges, and business rules must hold.
+10. **Evidence plan:** timestamps, metrics, event refs, and artifacts/configs to capture.
+11. **Monitoring:** verify log collectors, audits, alerts, and test reports do not leak data.
+12. **Safety:** side-effect suppression, cleanup, stop conditions, vendor coordination.
+13. **Baseline:** confirm test destination state prior to restore.
+14. **Failure handling:** if restore fails, what status to report and how to capture diagnostic data.
+15. **Exit criteria:** conditions to declare success, degraded success, or failure.
 
-### 6.1. Recovery test ID và tính truy vết
+### 6.1. Recovery Test ID and Traceability
 
-Một đợt test nên có ID bất biến như `DR-TEST-2026-EXAMPLE-01`, liên kết:
+A test run should have an immutable ID like `DR-TEST-2026-EXAMPLE-01`, linking:
 - backup recovery point ID;
-- nguồn data/system và đích restore;
-- environment/region và account;
+- source data/system and restore target;
+- environment/region and account;
 - release/config/IaC version;
 - checklist/verification plan version;
-- operator, approver và verifier;
+- operator, approver, and verifier;
 - logs/metrics/evidence artifacts;
-- findings và retest results.
+- findings and retest results.
 
-Không lưu full secret hoặc customer data trong tracker chỉ để người khác có thể “tái chạy”.
+Do not store full secrets or customer data in trackers simply so others can "re-run."
 
-## 7. Kế hoạch Restore test có cấu trúc
+## 7. Structured Restore Test Plan
 
-Ví dụ YAML **chỉ là mẫu học thuật**, không phải cấu hình của cloud provider hoặc một tool restore thực.
+The YAML example is **an academic template only**, not a cloud provider or real restore tool configuration.
 
 ```yaml
 restore_test_plan:
@@ -311,32 +311,32 @@ restore_test_plan:
     owner: "<authorized-recovery-reviewer>"
 ```
 
-**Mục tiêu 15/60 phút trong ví dụ không phải khuyến nghị chung.** Các mục tiêu phải được BIA/risk owner phê duyệt. Một test có thể có RPO/RTO khác nhau theo từng service hoặc critical business capability.
+**The 15/60-minute targets in the example are not universal recommendations.** Targets must be approved by BIA/risk owners. A test may specify different RPO/RTO values per service or critical business capability.
 
-## 8. Các bước thực hiện Restore test end-to-end
+## 8. End-to-End Restore Test Execution Steps
 
 ```mermaid
 flowchart TD
-    A["Scope, BIA, objectives, authorization"] --> B["Chọn backup point + đối chiếu manifest"]
-    B --> C["Chuẩn bị đích cô lập, IAM, network, KMS"]
-    C --> D["Phục hồi dữ liệu / cấu hình / dependencies"]
-    D --> E{"Restore tool báo thành công?"}
-    E -->|"Không"| F["Preserve errors, root-cause, finding"]
-    E -->|"Có"| G["Validate data integrity + app invariants"]
+    A["Scope, BIA, objectives, authorization"] --> B["Select backup point + verify manifest"]
+    B --> C["Prepare isolated target, IAM, network, KMS"]
+    C --> D["Restore data / configs / dependencies"]
+    D --> E{"Restore tool reports success?"}
+    E -->|"No"| F["Preserve errors, root-cause, finding"]
+    E -->|"Yes"| G["Validate data integrity + app invariants"]
     G --> H["Validate IAM / network / TLS / audit"]
     H --> I["Measure RPO / RTO + verify exit criteria"]
-    I --> J{"Đủ bằng chứng cho PASS?"}
-    J -->|"Không"| K["Fail / partial / inconclusive + action"]
-    J -->|"Có"| L["Review + scoped assurance decision"]
+    I --> J{"Sufficient evidence for PASS?"}
+    J -->|"No"| K["Fail / partial / inconclusive + action"]
+    J -->|"Yes"| L["Review + scoped assurance decision"]
     F --> M["Remediate / choose another point / retest"]
     K --> M
     M --> B
     L --> N["Safe cleanup + drift/recurrence monitoring"]
 ```
 
-### Bước 1 — Xác nhận preconditions và ghi mốc thời gian
+### Step 1 — Confirm Preconditions and Record Timestamps
 
-Chụp snapshot trạng thái test environment, source backup manifest và policy version. Đánh dấu các mốc:
+Snapshot the test environment state, source backup manifest, and policy version. Mark milestones:
 - simulated outage/incident time;
 - approval/decision time;
 - restore initiated;
@@ -346,109 +346,109 @@ Chụp snapshot trạng thái test environment, source backup manifest và polic
 - security checks completed;
 - business recovery accepted.
 
-Phân biệt **operation finished** với **service safely recovered** để tránh báo RTO thấp giả tạo.
+Distinguish **operation finished** from **service safely recovered** to avoid falsely low RTO reports.
 
-### Bước 2 — Chọn recovery point đáng tin
+### Step 2 — Select a Trusted Recovery Point
 
-Cần biết recovery point tương ứng bản snapshot, transaction log hoặc object versions nào và tính nhất quán ra sao. Với ransomware/compromise scenario, chọn snapshot “mới nhất” có thể tái tạo malware hoặc quyền xấu. Có thể phải chọn **last known good** sau khi điều tra timeline, rồi cân nhắc RPO và bảo toàn evidence.
+Know which snapshots, transaction logs, or object versions map to the recovery point and their consistency state. In ransomware/compromise scenarios, picking the "latest" snapshot may recreate malware or bad permissions. You may need to select a **last known good** point after timeline investigation, weighing RPO and preserving evidence.
 
-### Bước 3 — Chuẩn bị target an toàn
+### Step 3 — Prepare a Safe Target
 
-Tạo môi trường cô lập với quyền tối thiểu, network policy và tài nguyên cần thiết. Khởi tạo logging, audit và theo dõi test. Không copy production DNS/secret/IAM một cách mù quáng.
+Create an isolated environment with least privilege, network policies, and required resources. Initialize logging, auditing, and test monitoring. Do not blindly copy production DNS/secrets/IAM.
 
-### Bước 4 — Phục hồi dependencies và dữ liệu
+### Step 4 — Restore Dependencies and Data
 
-Thực hiện runbook theo nền tảng: key/identity, storage, database engine, logs, config, application images, messaging và ingress. Mọi command/change phải có log/audit phù hợp. Nếu một bước failed, dừng hoặc chọn failure handling đã phê duyệt, không dùng “force” ngoài plan.
+Execute the platform runbook: keys/identity, storage, database engine, logs, configs, application images, messaging, and ingress. Every command/change must be appropriately logged/audited. If a step fails, stop or take approved failure handling; never "force" outside the plan.
 
-### Bước 5 — Kiểm tra kỹ thuật dữ liệu
+### Step 5 — Perform Technical Data Verification
 
-Kiểm tra checksum/integrity, schema, transaction boundaries, object references, constraints, encryption/decryption và những trường hợp dữ liệu quan trọng. Cần xác định khôi phục toàn phần hay chỉ subset được test.
+Verify checksums/integrity, schemas, transaction boundaries, object references, constraints, encryption/decryption, and critical data cases. State whether full restoration or only a subset was tested.
 
-### Bước 6 — Kiểm tra nghiệp vụ end-to-end
+### Step 6 — Perform End-to-End Business Testing
 
-Dùng test accounts và test resources:
-- user thuộc tenant A tạo và tải tài liệu A thành công;
-- user B bị từ chối truy cập tài liệu A nếu không được chia sẻ;
-- export job hợp lệ tạo output đúng;
-- idempotent retries không nhân đôi side effects;
-- queue pending jobs được reconcile;
-- API/worker/database/object storage hoạt động liên kết đúng.
+Use test accounts and test resources:
+- a user in tenant A successfully creates and downloads document A;
+- user B is denied access to document A if unshared;
+- valid export jobs produce accurate outputs;
+- idempotent retries do not duplicate side effects;
+- pending queue jobs reconcile;
+- API/worker/database/object storage integrate properly.
 
-### Bước 7 — Kiểm tra security posture
+### Step 7 — Verify Security Posture
 
-Đối chiếu IAM, network, TLS, KMS, secret lifecycle, logging, data isolation và vulnerability posture với approved recovery baseline. Một môi trường DR khởi động được nhưng bucket public hoặc audit logs tắt **chưa đạt security recovery**.
+Compare IAM, networking, TLS, KMS, secret lifecycles, logging, data isolation, and vulnerability posture against the approved recovery baseline. A DR environment that boots up with public buckets or disabled audit logs **fails security recovery**.
 
-### Bước 8 — Đo mục tiêu và ghi findings
+### Step 8 — Measure Objectives and Record Findings
 
-Tính RPO bằng **validated consistency point** và RTO theo mốc recovery acceptance được định nghĩa. Ghi rõ độ không chắc chắn, dependencies bị bỏ qua, dữ liệu chưa kiểm chứng và những exception có hạn.
+Calculate RPO using the **validated consistency point** and RTO at the defined recovery acceptance milestone. Record uncertainties, skipped dependencies, unverified data, and time-bound exceptions.
 
-### Bước 9 — Kết luận, cleanup và follow-up
+### Step 9 — Conclude, Clean Up, and Follow Up
 
-Verifier đọc evidence, quyết định trạng thái, giao corrective actions và retest. Cuối cùng dọn bản sao test/secret/temporary permissions theo policy, xác nhận không còn traffic ra ngoài và cập nhật runbook.
+Verifiers review evidence, decide statuses, assign corrective actions, and schedule retests. Finally, clean up test copies/secrets/temporary permissions per policy, confirm zero outbound traffic remains, and update the runbook.
 
-## 9. Đo RPO/RTO chính xác bằng timeline
+## 9. Measuring RPO/RTO Accurately with a Timeline
 
-Giả định test khôi phục service A với RPO mục tiêu 15 phút và RTO mục tiêu 60 phút.
+Suppose a restore test for service A has a 15-minute RPO target and a 60-minute RTO target.
 
-| Mốc UTC | Ý nghĩa | Nguồn chứng cứ |
+| UTC Milestone | Meaning | Evidence Source |
 | --- | --- | --- |
-| 14:00 | Mất primary giả lập, bắt đầu đo theo plan | Exercise coordinator record |
-| 14:03 | Incident declared, người trực nhận | On-call log |
-| 14:08 | Operator được cấp quyền phục hồi | IAM audit/change record |
-| 14:14 | Restore job bắt đầu | Restore API/job ID |
-| 14:29 | Database restore completed | Engine logs, không phải end-state |
-| 14:36 | API và worker khởi động | Deployment state |
-| 14:43 | Kiểm tra data integrity và object refs đạt | Verification run |
-| 14:48 | Positive/negative business/security tests đạt | Test run + audit |
-| 14:55 | Reviewer xác nhận năng lực phục hồi theo exit criteria | Decision record |
-| 13:47 | Dữ liệu nhất quán mới nhất khôi phục được | Validated recovery point |
+| 14:00 | Simulated primary loss, measurement starts per plan | Exercise coordinator record |
+| 14:03 | Incident declared, on-call acknowledges | On-call log |
+| 14:08 | Operator granted recovery permissions | IAM audit/change record |
+| 14:14 | Restore job started | Restore API/job ID |
+| 14:29 | Database restore completed | Engine logs, not end-state |
+| 14:36 | API and workers started | Deployment state |
+| 14:43 | Data integrity and object refs checks pass | Verification run |
+| 14:48 | Positive/negative business/security tests pass | Test run + audit |
+| 14:55 | Reviewer confirms recovery capability per exit criteria | Decision record |
+| 13:47 | Latest consistently restored data | Validated recovery point |
 
-RPO đo: 14:00 trừ 13:47 = **13 phút**; RTO theo plan: 14:55 trừ 14:00 = **55 phút**. Trên những điều kiện đã kiểm tra, kết quả minh họa đạt hai mục tiêu. Nhưng nếu không biết dữ liệu committed sau 13:47 được ghi ở đâu, chỉ được kết luận theo **điểm nhất quán đã kiểm chứng**, không suy ra mọi loại dữ liệu đều có đúng RPO.
+Measured RPO: 14:00 minus 13:47 = **13 minutes**; RTO per plan: 14:55 minus 14:00 = **55 minutes**. Under tested conditions, the illustrative result meets both objectives. However, if it is unknown where data committed after 13:47 was stored, conclude only per the **verified consistency point**, without extrapolating that all data types share the same RPO.
 
-### 9.1. Đo per-component và end-to-end
+### 9.1. Measuring Per-Component and End-to-End
 
-| Thành phần | Recovery point | Restore completion | Verification status |
+| Component | Recovery Point | Restore Completion | Verification Status |
 | --- | --- | --- | --- |
 | DB metadata | 13:47 | 14:29 | Logical checks pass |
-| Object storage | 13:44 | 14:31 | Referenced objects available trong test scope |
-| Queue state | 13:50 | 14:37 | Pending/retry reconciliation pass |
-| API/worker | Gắn artifact digest | 14:36 | Security + functional tests pass |
+| Object storage | 13:44 | 14:31 | Referenced objects available within test scope |
+| Queue state | 13:50 | 14:37 | Pending/retry reconciliation passes |
+| API/worker | Tied to artifact digest | 14:36 | Security + functional tests pass |
 | Audit/detection | Source/stream state | 14:48 | Canary observable |
 
-Bảng này cho thấy **recovery points không nhất thiết đồng thời**. Nếu metadata DB nói object tạo lúc 13:46 nhưng object store chỉ có nội dung đến 13:44, khôi phục độc lập từng thành phần có thể tạo dữ liệu không nhất quán. Phải có **application-consistent recovery plan** và kiểm thử đối chiếu liên hệ giữa các hệ thống.
+This table illustrates that **recovery points are not necessarily simultaneous**. If DB metadata says an object was created at 13:46 while object storage only holds data up to 13:44, independent per-component restores can create inconsistent data. An **application-consistent recovery plan** and cross-system reconciliation tests are essential.
 
-### 9.2. Không lấy giá trị trung bình che thất bại
+### 9.2. Do Not Mask Failures with Averages
 
-Nếu 9 trong 10 services đạt RTO nhưng service chứa chức năng thanh toán trọng yếu không đạt, không thể dùng “90% success” để chứng minh business capability hoàn chỉnh. Đánh giá theo **critical service/dependency**, không chỉ tỷ lệ jobs.
+If 9 out of 10 services meet RTO while the service handling critical payments misses it, "90% success" cannot prove full business capability. Evaluate by **critical service/dependency**, not just job percentages.
 
-## 10. Database restore: consistency và point-in-time recovery
+## 10. Database Restore: Consistency and Point-in-Time Recovery
 
-Database thường là thành phần khó do yêu cầu transaction consistency, schema/version compatibility và log continuity.
+Databases are often the hardest component due to transaction consistency, schema/version compatibility, and log continuity requirements.
 
-### 10.1. Physical backup, logical backup và snapshot
+### 10.1. Physical Backups, Logical Backups, and Snapshots
 
-| Loại | Đặc điểm thường gặp | Điều cần thử |
+| Type | Common Characteristics | What to Test |
 | --- | --- | --- |
-| **Physical/base backup** | Sao lưu file/trạng thái DB engine theo cơ chế hỗ trợ | Recovery tool, engine version, log/manifest, recovery startup |
-| **Logical dump** | Xuất schema và dữ liệu theo định dạng logic | Import, roles/extensions, constraints, compatibility |
-| **Storage snapshot** | Bản chụp block/volume/object tại thời điểm | Crash/application consistency và snapshot coordination |
-| **Incremental/differential** | Chỉ lưu phần thay đổi so với mốc | Đủ chain/metadata, không thiếu base |
-| **PITR** | Dùng base/snapshot cộng transaction logs đến mốc | Log continuity, target time, transaction boundaries |
-| **Managed backup service** | Provider quản lý một phần thao tác | Cấu hình, eligibility, IAM/KMS, restored instance và data tests |
+| **Physical/base backup** | Backs up DB engine files/state via supported mechanisms | Recovery tool, engine version, logs/manifests, recovery startup |
+| **Logical dump** | Exports schemas and data in logical format | Import, roles/extensions, constraints, compatibility |
+| **Storage snapshot** | Point-in-time block/volume/object capture | Crash/application consistency and snapshot coordination |
+| **Incremental/differential** | Stores only changes relative to a baseline | Complete chain/metadata, no missing base |
+| **PITR** | Uses base/snapshot plus transaction logs to a timestamp | Log continuity, target time, transaction boundaries |
+| **Managed backup service** | Provider manages part of the operations | Config, eligibility, IAM/KMS, restored instance and data tests |
 
-Không nên nhầm **snapshot completion timestamp** với một logical consistent transaction point có thể dùng an toàn, đặc biệt khi một ứng dụng lưu dữ liệu ở nhiều dịch vụ.
+Do not confuse **snapshot completion timestamp** with a safely usable logical consistent transaction point, especially when an application stores data across multiple services.
 
-### 10.2. PostgreSQL: ví dụ minh họa, không phải lệnh production
+### 10.2. PostgreSQL: Illustrative Example, Not Production Commands
 
-Với PostgreSQL, cơ chế **logical dump** có thể tạo định dạng custom để phục hồi bằng `pg_restore`. Những lệnh dưới đây chỉ mang tính minh họa trên **test database do tổ chức kiểm soát**; bài học này không thực thi chúng.
+For PostgreSQL, **logical dumps** can produce custom formats restorable via `pg_restore`. The commands below are illustrative on an **organization-controlled test database**; this lesson does not execute them.
 
 ```bash
-# Trên máy thử được phép: liệt kê nội dung archive custom/directory/tar
-# được pg_restore hỗ trợ. Không ghi password vào command line hoặc log.
+# On an authorized test machine: list contents of a custom/directory/tar archive
+# supported by pg_restore. Never put passwords on the command line or in logs.
 pg_restore --list /approved-test-backups/documents.dump
 
-# Ví dụ restore một archive phù hợp vào database TEST đã chuẩn bị,
-# KHÔNG dùng production connection string.
+# Example restoring a matching archive into a prepared TEST database,
+# DO NOT use a production connection string.
 pg_restore \
   --dbname=documents_restore_test \
   --no-owner \
@@ -456,402 +456,402 @@ pg_restore \
   --verbose \
   /approved-test-backups/documents.dump
 
-# Chỉ thực hiện sau khi đã có chính sách database user, extension,
-# schema compatibility, migration và kiểm tra kết quả được phê duyệt.
+# Execute only after database users, extensions, schema compatibility,
+# migrations, and result verification policies are approved.
 ```
 
-**Giới hạn quan trọng:**
-- `pg_restore` phù hợp với những format do `pg_dump` hỗ trợ cho `pg_restore`, **không dùng nguyên lệnh này cho plain SQL dump**; plain SQL thường được nạp bằng công cụ SQL thích hợp.
-- `--no-owner` và `--no-privileges` làm thay đổi việc khôi phục ownership/grants; cần **thiết lập và xác minh roles/permissions của môi trường test**, không xem bản restore này là bằng chứng kiểm tra đầy đủ IAM/DB grants.
-- Tệp dump có thể chứa dữ liệu nhạy cảm; không phát tán hoặc dùng trên lab chưa được phê duyệt.
-- Logical restore không tự bảo đảm tương đương với PITR tới một mốc cụ thể.
-- Nếu backup là **physical backup** từ cơ chế như `pg_basebackup`, phương pháp restore, transaction log và cách kiểm tra phải theo đúng loại backup đó; không sử dụng `pg_restore` như thể một công cụ chung cho tất cả backup.
-- Thành công của command không thay thế kiểm tra schema, tenant data, object reference và tính đúng nghiệp vụ.
+**Important limitations:**
+- `pg_restore` applies to formats produced by `pg_dump` for `pg_restore`; **do not use this command as-is for plain SQL dumps**; plain SQL is typically loaded using an appropriate SQL client.
+- `--no-owner` and `--no-privileges` alter ownership/grant restoration; **configure and verify test environment roles/permissions**, and do not treat this restore as full verification of IAM/DB grants.
+- Dump files can contain sensitive data; do not distribute or use them in unauthorized labs.
+- Logical restores do not automatically equal PITR to a specific timestamp.
+- If the backup is a **physical backup** from a mechanism like `pg_basebackup`, restoration methods, transaction logs, and checks must match that backup type; never treat `pg_restore` as a universal tool for all backups.
+- Command success does not replace schema, tenant data, object reference, and business correctness checks.
 
-### 10.3. PITR cần kiểm tra chuỗi recovery log
+### 10.3. PITR Requires Verifying the Recovery Log Chain
 
-Khi có base backup và WAL/transaction logs, test cần:
-- Chọn base phù hợp và đủ log segments đến target.
-- Xác minh không thiếu đoạn log, không bị retention xóa.
-- Kiểm tra quyền đọc backup/log và keys.
-- Xác nhận recovery target timestamp/transaction được hỗ trợ.
-- Phân biệt transaction committed và chưa committed theo engine.
-- Kiểm tra schema migrations và compatibility với app version.
-- Đối chiếu records tại mốc đã biết bằng trusted test transactions.
-- Ghi recovery point đạt được và phần dữ liệu sau mốc có thể mất.
+With base backups and WAL/transaction logs, tests must:
+- Select a compatible base and sufficient log segments up to the target.
+- Verify no missing log segments or retention-deleted logs.
+- Check backup/log read permissions and keys.
+- Confirm the target recovery timestamp/transaction is supported.
+- Distinguish committed from uncommitted transactions per engine semantics.
+- Check schema migrations and compatibility with the app version.
+- Reconcile records at known timestamps using trusted test transactions.
+- Record the achieved recovery point and potentially lost data after that point.
 
-Không tuyên bố PITR hỗ trợ mọi mốc chỉ vì provider có tên tính năng đó; cần xem **retention window, log continuity và restore test**.
+Never claim PITR supports every timestamp merely because a provider offers a feature by that name; inspect **retention windows, log continuity, and restore tests**.
 
-### 10.4. Integrity verification nhiều mức
+### 10.4. Multi-Layer Integrity Verification
 
-1. **Byte/integrity level:** checksum/manifest khớp khi có cơ chế.
-2. **Engine level:** database mở được, metadata/system catalog đúng, không báo corruption đã biết.
-3. **Schema level:** migration version, tables, constraints, indexes và extensions.
-4. **Logical level:** quan hệ dữ liệu, foreign keys và business invariants.
-5. **Application level:** các API nghiệp vụ đọc/ghi đúng.
-6. **Security level:** roles, row-level security (nếu dùng), tenant authorization, audit và encryption.
-7. **Historical point level:** recovery có thật sự dừng ở mốc yêu cầu, không replay thêm transaction ngoài kế hoạch?
+1. **Byte/integrity level:** checksums/manifests match where supported.
+2. **Engine level:** database opens, metadata/system catalogs are intact, no known corruption reported.
+3. **Schema level:** migration versions, tables, constraints, indexes, and extensions.
+4. **Logical level:** data relations, foreign keys, and business invariants.
+5. **Application level:** business APIs read/write accurately.
+6. **Security level:** roles, row-level security (if used), tenant authorization, auditing, and encryption.
+7. **Historical point level:** did recovery genuinely stop at the requested point without replaying unplanned transactions?
 
-Một checksum hợp lệ **không chứng minh nội dung nghiệp vụ đã đúng ngay từ lúc backup**. Dữ liệu sai đã được ghi vào backup vẫn có thể vượt qua mọi kiểm tra hash.
+A valid checksum **does not prove business content was valid at backup time**. Corrupted business data written before backup can pass every hash check.
 
-## 11. Object storage, files và versioned objects
+## 11. Object Storage, Files, and Versioned Objects
 
-Một ứng dụng lưu metadata vào database và nội dung file ở object storage cần phục hồi **cả nội dung lẫn liên kết**.
+An application storing metadata in a database and file content in object storage must restore **both content and links**.
 
-### 11.1. Những thuộc tính thường cần kiểm tra
+### 11.1. Properties Typically Requiring Verification
 
-- Object IDs/keys và versions cần thiết còn tồn tại.
-- Metadata: content type, size, retention tags, custom attributes khi có.
-- Checksum/hashes theo cơ chế đáng tin, không chỉ nhìn ETag rồi tự gọi nó là checksum nội dung trong mọi trường hợp.
-- Object encryption/KMS permissions sau restore.
-- Bucket/container policy, public-access restrictions và access logging.
-- Lifecycle/retention/deletion/immutability policies không bị nới rộng.
-- Event notifications không phát side effects bất ngờ khi tạo lại objects.
-- Database references trỏ đến đúng object versions và tenant.
-- Signed download links cũ có còn hiệu lực ngoài policy không?
-- Backup/replication của deleted markers và previous versions có semantics phù hợp.
+- Required object IDs/keys and versions still exist.
+- Metadata: content type, size, retention tags, custom attributes where present.
+- Checksums/hashes via reliable mechanisms, rather than blindly treating ETag as a content checksum in all cases.
+- Object encryption/KMS permissions post-restore.
+- Bucket/container policies, public-access blocks, and access logging.
+- Lifecycle/retention/deletion/immutability policies have not been loosened.
+- Event notifications do not trigger unexpected side effects when recreating objects.
+- Database references point to the correct object versions and tenants.
+- Do old signed download links remain valid outside policy?
+- Backup/replication of delete markers and previous versions have appropriate semantics.
 
-### 11.2. Versioning không tự là immutable backup
+### 11.2. Versioning Alone Is Not an Immutable Backup
 
-Bật versioning có thể giúp khôi phục phiên bản cũ, nhưng còn phụ thuộc quyền xóa version, retention/lock, replication, access, encryption và compromised-account blast radius. Nếu threat model gồm ransomware hoặc admin compromise, cần đánh giá **separation of duties, cross-account/offsite/immutable copy theo khả năng nền tảng**.
+Enabling versioning helps recover older versions, but remains subject to version deletion permissions, retention/locks, replication, access, encryption, and compromised-account blast radius. If the threat model includes ransomware or admin compromise, evaluate **separation of duties and cross-account/offsite/immutable copies per platform capabilities**.
 
-### 11.3. Partial restore theo tenant
+### 11.3. Tenant-Scoped Partial Restore
 
-Một tenant có thể yêu cầu phục hồi một subset dữ liệu. Cần thiết kế:
-- tenant/resource ownership và scope được xác minh;
-- những bảng/index/object liên quan;
-- mốc nhất quán giữa metadata và files;
-- tác động tới các tenant khác;
-- quyền truy cập và audit của dữ liệu được phục hồi;
-- xử lý object version và conflict với dữ liệu hiện tại;
-- cách hoàn tác nếu merge restore lỗi.
+A tenant may request restoring a subset of data. Design:
+- verified tenant/resource ownership and scope;
+- related tables/indexes/objects;
+- consistent point between metadata and files;
+- impact on other tenants;
+- access permissions and auditing of restored data;
+- handling object versions and conflicts with current data;
+- how to roll back if merge restore fails.
 
-**Không mặc định copy mọi dữ liệu về chung production rồi lọc sau.** Phục hồi từng phần đặc biệt dễ tạo rò rỉ cross-tenant nếu object IDs và authorization mappings không được kiểm tra.
+**Never copy all data back into production to filter afterward.** Partial restores are particularly prone to cross-tenant leaks if object IDs and authorization mappings are not verified.
 
-## 12. Queue, event streams và workflow bất đồng bộ
+## 12. Queues, Event Streams, and Asynchronous Workflows
 
-Một điểm khôi phục an toàn phải xét các tác vụ pending/in-flight, idempotency và external side effects.
+A safe recovery point must consider pending/in-flight tasks, idempotency, and external side effects.
 
-### 12.1. Rủi ro phổ biến
+### 12.1. Common Risks
 
-- Restore DB về 13:47 trong khi queue giữ message đã phát lúc 13:55.
-- Worker replay một job đã tạo output hoặc gửi email trước sự cố.
-- Consumer offset được rollback nhưng external payment đã hoàn tất.
-- Dead-letter queue chứa jobs chưa được xử lý.
-- Message schema mới không tương thích với worker image cũ.
-- Queue metadata còn nhưng payload/object tham chiếu đã bị mất.
-- Credential/authorization context trong job hết hạn hoặc bị thu hồi.
+- Restoring DB to 13:47 while the queue holds messages published at 13:55.
+- Workers replaying a job that already produced output or sent email before the outage.
+- Consumer offsets rolled back while external payments already completed.
+- Dead-letter queues containing unprocessed jobs.
+- New message schemas incompatible with older worker images.
+- Queue metadata remaining while referenced payloads/objects were lost.
+- Credentials/authorization contexts inside jobs expired or revoked.
 
-### 12.2. Những câu hỏi cần trả lời
+### 12.2. Questions to Answer
 
-1. Queue là **source of truth** hay chỉ là bản sao của job state trong DB?
-2. Producer/consumer tạo side effect nào có thể không rollback?
-3. Tái gửi có idempotency keys không, và keys được lưu ở đâu?
-4. Nếu restore lùi thời gian, events sau mốc có được đối chiếu không?
-5. Jobs chứa quyền/tenant context được xác minh lại khi xử lý không?
-6. Khi test, external integrations có bị mock/sandbox để tránh gửi thật?
-7. Có monitoring cho retries, DLQ, missing output và duplicate processing?
-8. Có manual reconciliation/approval cho các giao dịch không thể replay an toàn?
+1. Is the queue the **source of truth** or merely a projection of job state in the DB?
+2. Which side effects from producers/consumers cannot be rolled back?
+3. Do redeliveries have idempotency keys, and where are those keys stored?
+4. When restoring backward in time, are post-milestone events reconciled?
+5. Are permissions/tenant contexts inside jobs re-verified upon processing?
+6. During tests, are external integrations mocked/sandboxed to prevent real dispatches?
+7. Is monitoring in place for retries, DLQs, missing outputs, and duplicate processing?
+8. Is there manual reconciliation/approval for transactions that cannot be safely replayed?
 
-### 12.3. Không hứa “exactly once” chỉ vì queue báo đã nhận
+### 12.3. Never Promise "Exactly Once" Just Because the Queue Acked
 
-Nhiều messaging systems có at-least-once semantics, và sự kiện gửi lại có thể tạo double processing nếu không có idempotent design. Một test nên chủ động replay test job đã xử lý để kiểm chứng **không có duplicate business side effects ngoài giới hạn**.
+Many messaging systems have at-least-once semantics, and redelivered events can cause double processing without idempotent design. Tests should deliberately replay a processed test job to verify **no duplicate business side effects occur beyond limits**.
 
-### 12.4. Ví dụ bất biến nghiệp vụ
+### 12.4. Business Invariant Examples
 
-| Flow | Positive test | Negative / failure test |
+| Flow | Positive Test | Negative / Failure Test |
 | --- | --- | --- |
-| Export tài liệu | Job hợp lệ tạo đúng một output | Retry không tạo output trái quyền hoặc trùng |
-| Notification | Một thông báo được ghi nhận đúng | Replay không gửi email thật khi sandbox test |
-| Billing | Trạng thái invoice tương ứng ledger | Duplicate event không tạo khoản thu thứ hai |
-| Document upload | Object và metadata liên kết đúng | Missing object được phát hiện, không trả dữ liệu tenant khác |
-| Policy update | Quyền mới được áp đúng | Restore không hồi sinh token/role đã thu hồi ngoài policy |
+| Document export | Valid job creates exactly one output | Retry creates no unauthorized or duplicate output |
+| Notification | One notification properly recorded | Replay sends no real emails during sandbox test |
+| Billing | Invoice state matches ledger | Duplicate event creates no second charge |
+| Document upload | Objects and metadata link accurately | Missing object detected without leaking another tenant's data |
+| Policy update | New permissions take effect properly | Restore does not resurrect revoked tokens/roles outside policy |
 
-## 13. Kiểm thử security posture sau restore
+## 13. Testing Security Posture After Restore
 
-Phần security là đặc điểm quan trọng của **security assurance**. Nếu chỉ kiểm API health check, ta có thể khôi phục **tính sẵn sàng** nhưng làm suy yếu **tính bí mật và toàn vẹn**.
+Security is a defining trait of **security assurance**. Checking only API health can restore **availability** while undermining **confidentiality and integrity**.
 
-### 13.1. IAM và privileged access
+### 13.1. IAM and Privileged Access
 
-Kiểm tra:
-- Role/permission bindings của human, service và break-glass accounts.
-- Quyền cloud/resource policy trên database, object storage, KMS.
-- Kubernetes RBAC, service accounts và workload identity.
-- Temporary permissions được cấp trong quá trình DR đã được thu hồi.
-- Các identity bị vô hiệu hóa/compromised trước disaster không được khôi phục sai cách.
-- Kênh audit cho privileged operations hoạt động.
-- Positive access cho service hợp lệ và negative test cho identity không có quyền.
+Verify:
+- Role/permission bindings for human, service, and break-glass accounts.
+- Cloud/resource policies on databases, object storage, KMS.
+- Kubernetes RBAC, service accounts, and workload identities.
+- Temporary permissions granted during DR have been revoked.
+- Identities disabled/compromised before the disaster are not erroneously restored.
+- Audit channels for privileged operations are functioning.
+- Positive access for legitimate services and negative tests for unauthorized identities.
 
-**Khôi phục file IAM policy cũ có thể vô tình phục hồi quyền đã bị thu hồi**; cần có nguồn sự thật đáng tin về trạng thái quyền mà tổ chức muốn sau recovery.
+**Restoring old IAM policy files can accidentally reinstate revoked privileges**; maintain a trusted source of truth for desired post-recovery permissions.
 
-### 13.2. Network và routing
+### 13.2. Networking and Routing
 
-Kiểm tra:
-- Database, admin APIs và secret stores không bị lộ public ngoài thiết kế.
-- DNS failover, ingress/egress, proxy/NAT và private endpoints.
-- Security groups/ACL/NetworkPolicy chọn đúng tài nguyên trong DR.
-- Dual-stack IPv4/IPv6 nếu môi trường hỗ trợ.
-- WAF/API gateway không bị bypass qua origin public.
-- Kết nối cần thiết hoạt động và đường không được phép bị chặn.
-- Recovery/test environment không có đường ra ngoài làm rò dữ liệu.
+Verify:
+- Databases, admin APIs, and secret stores are not publicly exposed beyond design.
+- DNS failover, ingress/egress, proxies/NAT, and private endpoints.
+- Security groups/ACLs/NetworkPolicies select the right resources in DR.
+- Dual-stack IPv4/IPv6 if supported in the environment.
+- WAF/API gateways are not bypassed via public origins.
+- Required connectivity works and disallowed paths are blocked.
+- Recovery/test environments lack outbound paths that leak data.
 
-### 13.3. Encryption, secrets và certificates
+### 13.3. Encryption, Secrets, and Certificates
 
-Cần bảo đảm:
-- Backup được decrypt hợp lệ bằng key đúng trong phạm vi.
-- Chứng chỉ/TLS trust, mTLS và KMS grants tương thích vùng mới.
-- Key/secret bị compromise được thay/thu hồi theo incident response.
-- Không hardcode secrets vào runbook hoặc test results.
-- Rotation/expiration không làm dịch vụ ngừng ngay sau restore.
-- Audit key access và secret read đã hoạt động.
+Ensure:
+- Backups decrypt validly with scoped keys.
+- Certificates/TLS trust, mTLS, and KMS grants are compatible with the new region.
+- Compromised keys/secrets are rotated/revoked per incident response.
+- No hardcoded secrets in runbooks or test results.
+- Rotation/expiration does not break the service right after restore.
+- Key access and secret read auditing are operational.
 
-### 13.4. Logging và detection
+### 13.4. Logging and Detection
 
-- Cloud/cluster/application audit event vẫn được tạo.
-- Event canary đến được sink/SIEM/archive trong phạm vi DR.
-- Incident responders có thể truy vấn đúng dữ liệu.
-- Log không chứa customer data hoặc credential không cần thiết.
-- Alert routing hoạt động khi workload chạy ở DR region.
-- Detection/source health báo thiếu dữ liệu thay vì im lặng.
+- Cloud/cluster/application audit events are still generated.
+- Canary events reach sinks/SIEM/archives within DR scope.
+- Incident responders can query the right data.
+- Logs do not contain unnecessary customer data or credentials.
+- Alert routing works when workloads run in the DR region.
+- Detection/source health reports missing data instead of failing silently.
 
-### 13.5. Vulnerabilities và image provenance
+### 13.5. Vulnerabilities and Image Provenance
 
-Khôi phục image đã được sao lưu có thể tái đưa phiên bản OS/library có CVE hoặc image chưa được kiểm chứng. Cần đối chiếu artifact digest, patch baseline, dependency/OS version, security scans và policy ngoại lệ trong phạm vi.
+Restoring backed-up images can reintroduce OS/library versions with CVEs or unverified images. Cross-check artifact digests, patch baselines, dependency/OS versions, security scans, and scoped exception policies.
 
-**Recovery không nhất thiết là deploy nguyên trạng mọi cấu hình cũ.** Khi incident gồm compromise hoặc lỗ hổng đã biết, cần chọn recovery state an toàn theo runbook và xác minh lại các controls.
+**Recovery does not mean redeploying every old configuration verbatim.** When an incident involves compromise or known vulnerabilities, select a safe recovery state per runbook and re-verify controls.
 
-## 14. Cyber recovery: restore từ một điểm đáng tin
+## 14. Cyber Recovery: Restoring from a Trusted Point
 
-Khôi phục sau ransomware hoặc cloud-account compromise khó hơn lỗi hạ tầng thuần túy: backups, IAM, runners, audit logs và quản trị kho backup **cũng có thể nằm trong phạm vi bị xâm phạm**.
+Recovering after ransomware or cloud-account compromise is harder than pure infrastructure failure: backups, IAM, runners, audit logs, and backup repository management **may also fall within the compromised scope**.
 
-### 14.1. “Last backup” khác “last known good”
+### 14.1. "Last Backup" Differs from "Last Known Good"
 
-Bản backup mới nhất có thể đã chứa:
-- malware/persistence trong image, startup scripts hoặc database fields;
-- privileged identity/ACL không còn hợp lệ;
-- encrypted/corrupted files do ransomware;
-- automation hoặc CI/CD cấu hình có chủ đích xấu;
-- dữ liệu bị sửa sai từ trước khi bị phát hiện.
+The latest backup may already contain:
+- malware/persistence in images, startup scripts, or database fields;
+- invalid privileged identities/ACLs;
+- ransomware-encrypted/corrupted files;
+- maliciously altered automation or CI/CD configs;
+- data tampered with before detection.
 
-Cần lập timeline compromise với **mức tin cậy** rõ ràng, đánh giá candidate recovery points và khả năng đối chiếu với nguồn độc lập.
+Construct a compromise timeline with clear **confidence levels**, evaluating candidate recovery points and cross-checking independent sources.
 
-### 14.2. Mô hình clean recovery có kiểm soát
+### 14.2. Controlled Clean Recovery Model
 
-1. **Preserve evidence:** bảo toàn bản gốc và logs cần cho điều tra; không phá vật chứng vì muốn restore nhanh.
-2. **Assess trust boundary:** control plane, KMS, IdP, backup repo hoặc build pipeline nào có thể bị ảnh hưởng?
-3. **Select candidate point:** chọn mốc dựa trên timeline, malware/IOC evidence và business RPO trade-off.
-4. **Build clean environment:** dùng known-good infrastructure images/config, identities và kiểm soát riêng.
-5. **Restore only needed data:** kiểm tra trước khi đưa lại executable/config/script.
-6. **Rotate/revoke compromised credentials:** theo response procedure có thẩm quyền.
-7. **Verify containment and hardening:** không để đường tấn công cũ mở.
+1. **Preserve evidence:** retain originals and logs needed for investigation; do not destroy evidence for fast restore.
+2. **Assess trust boundary:** which control planes, KMS, IdP, backup repos, or build pipelines could be affected?
+3. **Select candidate point:** choose milestone based on timeline, malware/IOC evidence, and business RPO trade-offs.
+4. **Build clean environment:** use known-good infrastructure images/configs, separate identities, and dedicated controls.
+5. **Restore only needed data:** inspect before bringing back executables/configs/scripts.
+6. **Rotate/revoke compromised credentials:** follow authorized response procedures.
+7. **Verify containment and hardening:** ensure old attack vectors remain closed.
 8. **Validate business data and security:** positive/negative checks, logging, backup health.
-9. **Monitor for recurrence:** detect post-restore compromise indicators, drift và anomalies.
-10. **Document residual risk:** điểm chưa thể kiểm chứng, thời gian và hạn chế.
+9. **Monitor for recurrence:** detect post-restore compromise indicators, drift, and anomalies.
+10. **Document residual risk:** unverifiable areas, durations, and limitations.
 
-Không có một scan antivirus hoặc checksum đơn lẻ nào chứng minh toàn bộ bản backup “sạch”. Cyber recovery cần nhiều nguồn evidence, incident scope và các quyết định rủi ro.
+No single antivirus scan or checksum proves an entire backup is "clean." Cyber recovery relies on multiple evidence sources, incident scope, and risk decisions.
 
-### 14.3. Immutable/offsite/air-gapped: hiểu đúng giới hạn
+### 14.3. Immutable/Offsite/Air-Gapped: Understanding the Limits
 
-- **Immutable backup** có thể giảm khả năng xóa/sửa trong khoảng retention được bảo vệ, nhưng key/admin risk và mô hình provider vẫn cần xem.
-- **Cross-region** có thể chịu ảnh hưởng bởi cùng IAM hoặc compromise của organization.
-- **Cross-account** có thể giảm blast radius nếu thiết kế quyền tách biệt thực sự.
-- **Air-gapped/offline** tăng khả năng độc lập nhưng có yêu cầu vận hành, cập nhật và thử đọc dữ liệu.
-- **Encryption** bảo vệ tính bí mật nhưng không tự chứng minh data integrity, malware-free hoặc recoverability.
+- **Immutable backups** can limit deletion/modification during protected retention, though key/admin risks and provider models still need review.
+- **Cross-region** may still be affected by shared IAM or organization-wide compromise.
+- **Cross-account** can reduce blast radius if privilege boundaries are truly separated.
+- **Air-gapped/offline** increases independence but imposes operational, refresh, and read-test requirements.
+- **Encryption** protects confidentiality but does not prove data integrity, malware absence, or recoverability.
 
-## 15. Runbook phục hồi và trách nhiệm thực hiện
+## 15. Recovery Runbooks and Execution Accountability
 
-### 15.1. Mỗi bước cần có điều kiện vào/ra
+### 15.1. Every Step Needs Entry/Exit Conditions
 
-Một runbook đủ dùng nên nêu:
-- Preconditions, approvals, identities và môi trường.
+A usable runbook should specify:
+- Preconditions, approvals, identities, and environments.
 - Input backup IDs/manifests/key references.
-- Command/tool theo phiên bản và cách xử lý lỗi.
-- Expected output và cách verify.
-- Người chịu trách nhiệm từng bước, escalations.
+- Versioned commands/tools and error handling.
+- Expected output and verification methods.
+- Step owners and escalations.
 - Quota/capacity/network requirements.
-- Side effects và stop conditions.
-- Hành vi rollback/cleanup sau khi thử.
-- Evidence capture có kiểm soát.
+- Side effects and stop conditions.
+- Post-test rollback/cleanup behavior.
+- Controlled evidence capture.
 - Recovery completion/acceptance criteria.
 
-### 15.2. Đừng lưu credential trong runbook
+### 15.2. Do Not Store Credentials in Runbooks
 
-Không đưa password, API keys, token, private key vào tài liệu/CLI command line để “dễ làm”. Dùng cơ chế access tạm thời, secret manager, role assumption hoặc workflow được kiểm soát. Nếu user đang bị compromise, quy trình cấp lại quyền phải đánh giá trust trước khi khôi phục.
+Do not place passwords, API keys, tokens, or private keys in docs/CLI commands for "convenience." Use temporary access mechanisms, secret managers, role assumption, or controlled workflows. If users are compromised, re-issuance workflows must evaluate trust before restoring access.
 
-### 15.3. Test yếu tố con người
+### 15.3. Test the Human Factor
 
-Có thể cho operator khác với tác giả runbook thực hiện trong môi trường được phép để phát hiện:
-- Bước thiếu thông số hoặc điều kiện.
-- Quyền access thực tế không phù hợp.
-- Tài liệu phụ thuộc một người hoặc kênh liên lạc.
-- Thiếu runbook nếu primary region/network không hoạt động.
-- Chưa có thứ tự phụ thuộc hoặc escalation.
-- Quy trình kiểm chứng security chưa có người chịu trách nhiệm.
-- Áp lực thời gian khiến bỏ qua data integrity tests.
+Have an operator other than the runbook author execute it in an authorized environment to uncover:
+- Steps missing parameters or conditions.
+- Practical access permissions mismatches.
+- Documentation relying on a single person or communication channel.
+- Unreachable runbooks when the primary region/network fails.
+- Missing dependency ordering or escalation paths.
+- Unassigned security verification steps.
+- Time pressure causing data integrity tests to be skipped.
 
-**Một runbook chỉ được đọc qua chưa chứng minh có thể thực thi khi disaster**.
+**A runbook that has only been read through is not proven executable during a disaster.**
 
-### 15.4. Có thể tự động hóa nhưng phải kiểm soát
+### 15.4. Automate, But With Controls
 
-Automation giảm thao tác thủ công, nhưng một script restore sai target có thể ghi đè dữ liệu production. Cần:
-- hard-coded guardrails hoặc destination allowlist được review;
-- tách tài khoản/credentials test và production;
-- require approval cho destructive steps;
-- idempotency/rollback ở những nơi hỗ trợ;
-- dry-run/plan phù hợp;
+Automation reduces manual steps, yet a restore script targeting the wrong destination can overwrite production data. Require:
+- hard-coded guardrails or reviewed destination allowlists;
+- separated test and production accounts/credentials;
+- mandatory approval for destructive steps;
+- idempotency/rollback where supported;
+- dry-run/plan capabilities as appropriate;
 - structured logs;
-- test automation version và integrity/provenance;
-- stop conditions và post-run cleanup verification.
+- tested automation versions and integrity/provenance;
+- stop conditions and post-run cleanup verification.
 
-Không dùng `--force` hoặc disable security controls theo thói quen để test PASS.
+Never habitually use `--force` or disable security controls just to make a test PASS.
 
-## 16. Positive, negative và failure-path tests
+## 16. Positive, Negative, and Failure-Path Tests
 
-Một Restore test muốn hỗ trợ assurance phải có kiểm thử **trạng thái được phép**, **trạng thái phải bị ngăn** và **điều kiện thiếu/hỏng**.
+A Restore test supporting assurance must verify **allowed states**, **blocked states**, and **missing/corrupted conditions**.
 
-### 16.1. Ma trận security và nghiệp vụ
+### 16.1. Security and Business Matrix
 
-| Test ID | Kiểm tra | Kết quả mong đợi | Ý nghĩa |
+| Test ID | Check | Expected Result | Meaning |
 | --- | --- | --- | --- |
-| `RT-01` | User A tải test document thuộc A | ALLOW | Dữ liệu và app còn hoạt động |
-| `RT-02` | User B tải document A không chia sẻ | DENY | Tenant isolation được giữ |
-| `RT-03` | Worker đọc object được cấp quyền | ALLOW | IAM và object refs đúng |
-| `RT-04` | Worker đọc bucket ngoài nhiệm vụ | DENY | Least privilege |
-| `RT-05` | Internet truy cập DB private | DENY | Network baseline |
-| `RT-06` | App đọc DB đúng credential | ALLOW | Dependency hoạt động |
-| `RT-07` | Restore canary log đến archive | PRESENT | Auditability |
-| `RT-08` | Identity không có quyền cố xóa backup | DENY | Backup protection |
-| `RT-09` | Retry export test job đã xử lý | NO DUPLICATE | Idempotency |
-| `RT-10` | So khớp DB object refs với storage | CONSISTENT | Cross-system integrity |
-| `RT-11` | Client xác minh TLS hostname/cert | VALID | Channel security |
-| `RT-12` | Operator phục hồi bằng runbook trong scope | SUCCESS OR DOCUMENTED FAILURE | Operability |
-| `RT-13` | Restore với một backup bị hỏng trong lab | FAIL SAFELY + ALERT | Failure handling |
-| `RT-14` | Backup được mã hóa nhưng key unavailable trong sandbox | FAIL + REPORT GAP | Key dependency |
-| `RT-15` | Khôi phục region phụ | MEETS APPROVED EXIT CRITERIA | DR scope |
-| `RT-16` | Test environment cố gửi webhook thật | BLOCKED | Isolation |
+| `RT-01` | User A downloads test document belonging to A | ALLOW | Data and app operate |
+| `RT-02` | User B downloads unshared document A | DENY | Tenant isolation preserved |
+| `RT-03` | Worker reads authorized object | ALLOW | IAM and object refs valid |
+| `RT-04` | Worker reads out-of-scope bucket | DENY | Least privilege |
+| `RT-05` | Internet accesses private DB | DENY | Network baseline |
+| `RT-06` | App reads DB with valid credentials | ALLOW | Dependency works |
+| `RT-07` | Restore canary log reaches archive | PRESENT | Auditability |
+| `RT-08` | Unauthorized identity attempts to delete backup | DENY | Backup protection |
+| `RT-09` | Retry already-processed export test job | NO DUPLICATE | Idempotency |
+| `RT-10` | Match DB object refs against storage | CONSISTENT | Cross-system integrity |
+| `RT-11` | Client verifies TLS hostname/cert | VALID | Channel security |
+| `RT-12` | Operator recovers via runbook within scope | SUCCESS OR DOCUMENTED FAILURE | Operability |
+| `RT-13` | Restore with a corrupted backup in lab | FAIL SAFELY + ALERT | Failure handling |
+| `RT-14` | Encrypted backup with key unavailable in sandbox | FAIL + REPORT GAP | Key dependency |
+| `RT-15` | Secondary region recovery | MEETS APPROVED EXIT CRITERIA | DR scope |
+| `RT-16` | Test environment attempts to send real webhook | BLOCKED | Isolation |
 
-Đây là **test plan minh họa**. Không được thực hiện test phá hoại hay thử xóa backup ở production nếu chưa có ủy quyền. Negative tests nên dùng test identities và backup fixtures được thiết kế để không ảnh hưởng tài nguyên thực.
+This is an **illustrative test plan**. Never run destructive tests or try deleting production backups without authorization. Negative tests should use test identities and fixtures designed not to affect live resources.
 
-### 16.2. Phân biệt kết quả
+### 16.2. Distinguishing Outcomes
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `PASS` | Tất cả acceptance criteria đã thử đạt trong scope |
-| `FAIL` | Có điều kiện đã xác minh không đạt |
-| `PARTIAL` | Một số mục tiêu đạt, một số chưa đạt |
-| `INCONCLUSIVE` | Evidence/preconditions chưa đủ để kết luận |
-| `NOT_RUN` | Chưa thực hiện phép thử |
-| `BLOCKED` | Có điều kiện/an toàn/quyền làm test không thể tiếp tục |
-| `EXCEPTION_APPROVED` | Risk owner chấp nhận thiếu control có hạn, **không** là PASS |
+| `PASS` | All tested acceptance criteria met within scope |
+| `FAIL` | Verified condition unmet |
+| `PARTIAL` | Some objectives met, others unmet |
+| `INCONCLUSIVE` | Insufficient evidence/preconditions to conclude |
+| `NOT_RUN` | Check not yet executed |
+| `BLOCKED` | Safety/permission/environmental condition prevented test continuation |
+| `EXCEPTION_APPROVED` | Risk owner grants time-bound acceptance for missing control, **not** PASS |
 
-**Một bước command exit 0 không tự chuyển toàn bài Restore test sang PASS.**
+**A step exiting with code 0 does not automatically make the entire Restore test PASS.**
 
-### 16.3. Positive control giúp diễn giải negative test
+### 16.3. Positive Controls Help Interpret Negative Tests
 
-Nếu user B không tải được object A, cần đảm bảo user A tải được object đó, API/DB/object store đang hoạt động và token B hợp lệ. Nếu mọi request đều timeout vì database down, không thể nói authorization đã từ chối đúng.
+If user B cannot download object A, confirm user A can download it, API/DB/object store are operational, and token B is valid. If all requests time out because the database is down, you cannot claim authorization properly denied access.
 
-Tương tự, nếu test identity không thể xóa backup, phải biết identity đang xác thực đúng, endpoint sẵn sàng và policy là nguyên nhân từ chối — không dùng lỗi DNS như bằng chứng bảo vệ IAM.
+Similarly, if a test identity cannot delete a backup, verify the identity authenticates properly, the endpoint is reachable, and policy caused the denial—do not mistake a DNS error for IAM protection evidence.
 
-## 17. Data integrity: hơn cả checksum
+## 17. Data Integrity: More Than Checksums
 
-Một hash/checksum có thể chứng minh **bytes của một object khớp một manifest đáng tin**. Nó không chứng minh business transaction đúng hoặc mọi dữ liệu liên quan tồn tại.
+A hash/checksum can prove **an object's bytes match a trusted manifest**. It does not prove business transactions are valid or all related data exists.
 
-### 17.1. Bốn lớp integrity
+### 17.1. Four Layers of Integrity
 
-1. **Physical:** file/blocks có thể đọc, backup manifest hợp lệ, không có corruption đã biết.
-2. **Database/logical:** tables/constraints/indexes, row counts, critical relations, schema version.
-3. **Cross-system:** DB records ↔ objects ↔ events/queues ↔ derived data có tương quan.
-4. **Business invariants:** các thuộc tính nghiệp vụ không bị phá: owner, balance, document version, authorization, job state.
+1. **Physical:** files/blocks readable, backup manifest valid, no known corruption.
+2. **Database/logical:** tables/constraints/indexes, row counts, critical relations, schema versions.
+3. **Cross-system:** DB records ↔ objects ↔ events/queues ↔ derived data correlate.
+4. **Business invariants:** business rules remain unbroken: owners, balances, document versions, authorizations, job states.
 
-Ví dụ:
-- Một metadata record chỉ tham chiếu object version đang tồn tại.
-- Một transaction đã commit trước recovery point được hiện diện theo engine semantics.
-- Một job canceled không tạo output sau restore.
-- Một document thuộc tenant A không xuất hiện trong danh sách kết quả của tenant B.
-- Một invoice không bị tạo hai lần do event replay.
+Examples:
+- A metadata record references only existing object versions.
+- Transactions committed prior to the recovery point are present per engine semantics.
+- Canceled jobs produce no output post-restore.
+- Documents belonging to tenant A do not appear in tenant B's listings.
+- Invoices are not created twice due to event replay.
 
-### 17.2. Data validation không cần đọc dữ liệu khách hàng trực tiếp
+### 17.2. Data Validation Without Reading Customer Data Directly
 
-Ưu tiên synthetic canaries, counts có phân quyền, keyed checksums, reconciliation và approved queries theo data classification. Nếu phải xử lý dữ liệu production nhạy cảm để xác minh, cần quyền/phạm vi và bảo vệ tương ứng; **không xuất raw customer rows hoặc object content vào báo cáo test**.
+Prefer synthetic canaries, scoped counts, keyed checksums, reconciliation, and queries approved per data classification. If sensitive production data must be processed for verification, enforce appropriate permissions/scope and protections; **never export raw customer rows or object contents into test reports**.
 
-### 17.3. Chọn dữ liệu test đại diện
+### 17.3. Choosing Representative Test Data
 
-Một vài records mới tạo có thể không đại diện:
-- dữ liệu lớn và các object versions cũ;
-- schema migrations lịch sử;
-- Unicode/file encoding;
+A few newly created records may not be representative:
+- large datasets and old object versions;
+- historical schema migrations;
+- Unicode/file encodings;
 - expired/soft-deleted records;
-- cross-tenant sharing hợp lệ;
-- queue retry và failure states;
+- valid cross-tenant sharing;
+- queue retry and failure states;
 - encryption key rotations;
 - secondary regions.
 
-Thiết kế coverage theo risk và mô tả giới hạn. Không tự gọi “đã kiểm chứng toàn bộ dữ liệu” nếu chỉ lấy mẫu.
+Design coverage by risk and document limitations. Never claim "all data verified" from small samples.
 
-## 18. Recovery của cloud và Kubernetes platform
+## 18. Cloud and Kubernetes Platform Recovery
 
-Một hệ thống containerized còn cần phục hồi **hạ tầng, policy, workload identity và vận hành**.
+A containerized system also requires restoring **infrastructure, policies, workload identities, and operations**.
 
-### 18.1. Các control cần xác minh
+### 18.1. Controls to Verify
 
-| Lớp | Điều cần phục hồi | Bài test cần thực hiện |
+| Layer | What Must Be Restored | Tests to Execute |
 | --- | --- | --- |
-| Cloud account/organization | Guardrails, IAM, audit và service policies | Privileged access negative test |
-| Network | VPC/subnets/routes/SG/DNS/ingress | Allowed/denied connectivity |
-| Kubernetes control plane | API config, RBAC/admission, CNI assumptions | Policy enforcement và audit |
+| Cloud account/organization | Guardrails, IAM, auditing, and service policies | Privileged access negative tests |
+| Network | VPC/subnets/routes/SGs/DNS/ingress | Allowed/denied connectivity |
+| Kubernetes control plane | API config, RBAC/admission, CNI assumptions | Policy enforcement and auditing |
 | Nodes/runtime | Supported images, patching, resource/OS baseline | Pod runtime restrictions |
 | Workloads | Images by digest, configs, service accounts | Service startup + integrity/provenance |
 | Secrets/KMS | Trusted keys, secret delivery, certs | TLS/secret access/rotation |
-| Data services | DB, storage, queues | Recover point + business invariants |
-| Logging | Source/sinks, archives, alerts | End-to-end canary |
-| Backup/DR | Policy, schedule, retention, next backup | Backup after restore, restore readiness |
+| Data services | DB, storage, queues | Recovery point + business invariants |
+| Logging | Sources/sinks, archives, alerts | End-to-end canary |
+| Backup/DR | Policies, schedules, retention, next backup | Backup after restore, restore readiness |
 
-### 18.2. YAML object tồn tại không phải control có hiệu lực
+### 18.2. Existing YAML Objects Do Not Equal Effective Controls
 
-Kubernetes NetworkPolicy có thể đã được restore như object nhưng CNI ở cluster DR không enforcement; Pod Security policy có thể ở mode `warn` thay vì `enforce`; service account có thể trỏ tới cloud role sai. Cần **readback runtime** và positive/negative tests.
+A Kubernetes NetworkPolicy may be restored as an object yet the CNI in the DR cluster does not enforce it; Pod Security policies may be in `warn` mode rather than `enforce`; service accounts may point to the wrong cloud roles. Perform **runtime readback** and positive/negative tests.
 
-### 18.3. DR region có thể khác production
+### 18.3. DR Regions May Differ from Production
 
-Khác biệt có thể nằm ở supported managed services, capacity quotas, key regions, identity federation, TLS certificate, outbound IP, data residency, availability zone topology hoặc node images. Không tự coi hai regions tương đương vì dùng chung một Terraform module.
+Differences can lie in supported managed services, capacity quotas, key regions, identity federation, TLS certificates, outbound IPs, data residency, availability zone topology, or node images. Never assume two regions are equivalent just because they use the same Terraform module.
 
-## 19. Evidence và chain of custody trong Restore test
+## 19. Evidence and Chain of Custody in Restore Tests
 
-Một báo cáo thành công có giá trị khi người reviewer có thể **xác minh nó đề cập đúng nguồn backup, target, phiên bản, thời điểm và kết quả**.
+A passing report is valuable when a reviewer can **verify it references the exact backup source, target, versions, timestamps, and outcomes**.
 
-### 19.1. Evidence cần có
+### 19.1. Required Evidence
 
-- Approved test plan/runbook và revision.
+- Approved test plan/runbook and revision.
 - Incident/exercise scenario, scope, backup IDs/manifests.
-- Timestamp nguồn, thời điểm thực hiện, timezone và người thao tác.
+- Source timestamps, execution times, timezones, and operators.
 - Destination environment/account/region IDs.
-- IAM role/credential metadata không nhạy cảm.
-- Restore job records và error logs được redact.
+- Non-sensitive IAM role/credential metadata.
+- Redacted restore job records and error logs.
 - Database/object integrity reports.
 - Functional positive/negative test outputs.
 - Security baseline/effective config snapshots.
-- Logging canary và alert verification.
-- Recovery point chứng minh được, RPO/RTO calculations.
-- Failures, deviations, unknowns và excluded resources.
-- Risk acceptance/approvals nếu kết quả có điều kiện.
-- Cleanup evidence về temporary resources/permissions/data.
-- Reviewer sign-off, action register và retest link.
+- Logging canary and alert verification.
+- Proven recovery point, RPO/RTO calculations.
+- Failures, deviations, unknowns, and excluded resources.
+- Risk acceptance/approvals if results are conditional.
+- Cleanup evidence for temporary resources/permissions/data.
+- Reviewer sign-off, action register, and retest links.
 
-### 19.2. Ghi confidence và giới hạn
+### 19.2. Recording Confidence and Limitations
 
-Một số recovery points chỉ được suy luận từ snapshot timestamps; source logs có thể không bao phủ mọi transaction; một số vendor APIs không cung cấp đầy đủ bằng chứng. Cần phân biệt:
-- **VERIFIED:** có test/evidence đủ cho tiêu chí.
-- **SUPPORTED WITH LIMITATIONS:** có evidence nhưng scope/độ chính xác bị hạn chế.
-- **INFERRED:** suy từ chỉ báo nhưng chưa có behavior verification.
-- **UNKNOWN:** thiếu nguồn hoặc không thể kiểm.
-- **CONTRADICTORY:** hai evidence sources chưa thống nhất.
+Some recovery points are only inferred from snapshot timestamps; source logs may not cover all transactions; some vendor APIs provide incomplete evidence. Distinguish:
+- **VERIFIED:** tests/evidence sufficient for the criterion.
+- **SUPPORTED WITH LIMITATIONS:** evidence exists, but scope/precision is limited.
+- **INFERRED:** deduced from indicators without behavior verification.
+- **UNKNOWN:** missing sources or unverifiable.
+- **CONTRADICTORY:** two evidence sources disagree.
 
-**Không ghi UNKNOWN thành PASS.** Một bài test có thể thành công về availability nhưng chưa chứng minh integrity hoặc confidentiality; báo cáo phải nêu riêng.
+**Never record UNKNOWN as PASS.** A test may pass availability yet leave integrity or confidentiality unproven; reports must state each separately.
 
-### 19.3. Evidence protection
+### 19.3. Evidence Protection
 
-Log restore đôi khi chứa đường dẫn object, usernames, connection strings hoặc tên tenant. Cần redaction, encryption, access controls, retention và tham chiếu tới kho evidence hạn chế. Không sao chép production backup vào chat/tài liệu mở chỉ để minh họa.
+Restore logs sometimes contain object paths, usernames, connection strings, or tenant names. Apply redaction, encryption, access controls, retention, and references to restricted evidence vaults. Never paste production backups into open chats/docs just for illustration.
 
-## 20. Mẫu Restore test result record
+## 20. Sample Restore Test Result Record
 
 ```yaml
 restore_test_result:
@@ -929,403 +929,403 @@ restore_test_result:
     next_test_trigger: "<schedule-or-change>"
 ```
 
-**Mẫu YAML là ví dụ học thuật, không phải kết quả đã chạy.** Các giá trị placeholder phải được thay bằng evidence thật. Không thêm dữ liệu khách hàng, secret hoặc key vật lý vào result record.
+**This YAML template is an academic example, not an executed result.** Placeholders must be replaced with real evidence. Do not add customer data, secrets, or physical keys to the result record.
 
-## 21. Findings và kế hoạch cải thiện
+## 21. Findings and Remediation Plans
 
-Nếu test không đạt, cần tạo finding có thể xử lý thay vì ghi “test failed” chung.
+When tests fail, create actionable findings rather than writing generic "test failed" notes.
 
-### 21.1. Ví dụ finding: thiếu quyền giải mã bản backup
+### 21.1. Example Finding: Missing Backup Decryption Permission
 
 **Finding ID:** `DR-FIND-004`
 
-**Observed:** restore job trên DR region không giải mã được backup với identity hiện có; việc cấp quyền khẩn cần thao tác ngoài runbook.
+**Observed:** the restore job in the DR region could not decrypt backups using the current identity; emergency permission grants required manual actions outside the runbook.
 
-**Expected:** operator được phép có thể kích hoạt quy trình giải mã/khôi phục theo key policy được phê duyệt, có audit và điều kiện phân quyền.
+**Expected:** authorized operators can trigger decryption/recovery workflows under approved key policies, with auditing and least-privilege conditions.
 
-**Risk:** RTO có thể vượt mục tiêu; dữ liệu và dịch vụ không thể phục hồi khi primary region không còn khả dụng.
+**Risk:** RTO may exceed targets; data and services cannot recover when the primary region is unavailable.
 
-**Possible contributing factors:** key replication/recovery design, IAM grants, policy drift, test coverage hoặc phụ thuộc key admin ở primary region.
+**Possible contributing factors:** key replication/recovery design, IAM grants, policy drift, test coverage, or dependence on key admins in the primary region.
 
-**Remediation:** thiết kế/triển khai key access thích hợp tại destination, hạn chế quyền, bổ sung alternate authority và cập nhật runbook; không đưa plaintext key vào ticket.
+**Remediation:** design/implement appropriate key access at the destination, restrict permissions, add alternate authority, and update the runbook; do not put plaintext keys in tickets.
 
-**Verification:** chạy lại bằng test identity được phép; giải mã test backup, chạy integrity/business tests, đo RTO, thu hồi temporary access và xác nhận audit event.
+**Verification:** re-run with an authorized test identity; decrypt test backup, run integrity/business tests, measure RTO, revoke temporary access, and verify audit events.
 
-**Closure:** chỉ đóng khi **retest có bằng chứng** trên destination scope đã thống nhất, không chỉ vì có ticket hoặc PR sửa KMS policy.
+**Closure:** close only with **retest evidence** on the agreed destination scope, not merely because a ticket or PR updating KMS policy exists.
 
-### 21.2. Mẫu finding tối thiểu
+### 21.2. Minimum Finding Template
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Finding ID/requirement ID | Traceability tới control |
-| Scenario + tested scope | Trường hợp gây lỗi |
-| Expected/observed state | Sai lệch |
-| Evidence/ref + timestamps | Có thể kiểm tra |
-| Impact/RPO/RTO/security effects | Rủi ro |
-| Owner/priority/due | Trách nhiệm |
-| Temporary mitigation | Giảm nguy cơ trong lúc chờ sửa |
-| Corrective action | Thay đổi cần làm |
-| Retest criteria | Tiêu chí đóng |
-| Residual risk/exception | Phần chưa đạt |
+| Finding ID/requirement ID | Traceability to control |
+| Scenario + tested scope | Fault condition |
+| Expected/observed state | Deviation |
+| Evidence/ref + timestamps | Verifiable proof |
+| Impact/RPO/RTO/security effects | Risk |
+| Owner/priority/due | Accountability |
+| Temporary mitigation | Risk reduction while awaiting fix |
+| Corrective action | Required change |
+| Retest criteria | Closure criteria |
+| Residual risk/exception | Unmet portion |
 
-### 21.3. Không đóng finding bằng một bản vá chưa kiểm chứng
+### 21.3. Never Close a Finding with an Unverified Patch
 
-Với Restore test, một sửa đổi IaC, KMS grant, runbook hoặc key policy mới chỉ là **declared/intended state**. Cần thử lại đường restore hoặc phần affected path, đọc effective runtime và cập nhật test evidence.
+For Restore tests, an IaC, KMS grant, runbook, or key policy modification is merely **declared/intended state**. Re-run the restore path or affected path, read back effective runtime state, and update test evidence.
 
-## 22. Tích hợp Restore test vào CI/CD và thay đổi hệ thống
+## 22. Integrating Restore Tests into CI/CD and System Changes
 
-Không cần chạy full-region DR drill sau mỗi code commit, nhưng những thay đổi có thể phá khả năng restore cần có **verification tương xứng với rủi ro**.
+Full-region DR drills are not needed on every code commit, but changes capable of breaking recoverability require **risk-proportionate verification**.
 
-### 22.1. Trigger đánh giá lại
+### 22.1. Re-Evaluation Triggers
 
-- Thay database engine/version, schema migration hoặc PITR policy.
-- Thay backup agent, schedule, retention, storage destination.
-- KMS key rotation, key policy, trust root hoặc IAM role.
-- Chuyển region, cloud account, vendor hoặc object storage class.
-- Thay Terraform modules, Kubernetes admission, service networking.
-- Thay queue schema, retry/idempotency hoặc event retention.
-- Thay container image/registry/artifact provenance.
-- Đổi DNS, TLS, IdP hoặc workload identities.
-- Thay data classification, tenant model, retention hoặc legal constraints.
-- Phát hiện vulnerability/ransomware scenario ảnh hưởng bản backup.
-- Phát hiện restore test fail, DR incident hoặc backup corruption.
-- Temporary exception sắp hết hạn.
+- Database engine/version changes, schema migrations, or PITR policy changes.
+- Backup agent, schedule, retention, or storage destination changes.
+- KMS key rotations, key policies, trust roots, or IAM role changes.
+- Region, cloud account, vendor, or object storage class migrations.
+- Terraform module, Kubernetes admission, or service networking changes.
+- Queue schema, retry/idempotency, or event retention changes.
+- Container image/registry/artifact provenance changes.
+- DNS, TLS, IdP, or workload identity changes.
+- Data classification, tenant model, retention, or legal constraint changes.
+- Vulnerabilities/ransomware scenarios discovered affecting backups.
+- Failed restore tests, DR incidents, or backup corruption detected.
+- Expiring temporary exceptions.
 
-### 22.2. Pipeline có thể kiểm tra gì tự động?
+### 22.2. What Can Pipelines Check Automatically?
 
-- Backup manifest existence/continuity theo policy.
-- IaC policy cho retention, isolation, encryption và IAM.
-- Schema migration rollback/restore compatibility trong test.
-- Synthetic data restore trong ephemeral environment.
+- Backup manifest existence/continuity per policy.
+- IaC policies for retention, isolation, encryption, and IAM.
+- Schema migration rollback/restore compatibility in tests.
+- Synthetic data restores in ephemeral environments.
 - Application invariants, positive/negative authorization tests.
-- Config drift và destination security baseline.
-- Restore script lints, runbook version và provenance.
-- Log canary và evidence artifact creation.
-- Kiểm tra những test bắt buộc không bị skip âm thầm.
+- Config drift and destination security baselines.
+- Restore script linting, runbook versioning, and provenance.
+- Log canary and evidence artifact creation.
+- Checks ensuring mandatory tests are not silently skipped.
 
-### 22.3. Những việc thường cần diễn tập định kỳ riêng
+### 22.3. Activities Typically Requiring Separate Periodic Exercises
 
-- Full application restore với real dependencies.
-- DR region failover và DNS/traffic cutover.
+- Full application restores with real dependencies.
+- DR region failover and DNS/traffic cutover.
 - Manual break-glass/offline access.
-- Khôi phục sau mất KMS/source account có kiểm soát.
+- Controlled recovery after losing KMS/source account.
 - Cyber clean-room recovery.
-- Runbook cho nhiều team và vendor.
-- Restore ở tải/data volume đại diện production.
+- Multi-team and vendor runbook execution.
+- Restores at production-representative load/data volumes.
 
-Không chuyển “unit test synthetic restore PASS” thành claim “full DR RTO đạt” nếu chưa có end-to-end timing và security validation.
+Do not convert "unit test synthetic restore PASS" into "full DR RTO achieved" without end-to-end timing and security validation.
 
-## 23. Chọn tần suất Restore test
+## 23. Selecting Restore Test Cadence
 
-Không có một tần suất toàn cầu phù hợp mọi nền tảng. Lịch nên căn cứ:
-- Criticality và BIA/RPO/RTO.
+No single global cadence fits every platform. Schedules should consider:
+- Criticality and BIA/RPO/RTO.
 - Backup/data change rate.
-- Hạ tầng và ứng dụng thay đổi bao nhiêu.
-- Loại dữ liệu và nghĩa vụ hợp đồng/ngành/vùng.
-- Lịch sử test failures và findings chưa đóng.
-- Khả năng tự động hóa test cô lập.
-- Sự phụ thuộc vào KMS/identity/vendor.
-- Thay đổi ownership/on-call hoặc tool.
-- Incidents, gần sự cố hoặc threat model mới.
-- Phần nào chưa được kiểm chứng từ lần test trước.
+- Rate of infrastructure and application change.
+- Data types and contractual/industry/regional obligations.
+- History of test failures and open findings.
+- Feasibility of automating isolated tests.
+- Dependencies on KMS/identity/vendors.
+- Ownership/on-call or tooling changes.
+- Incidents, near-misses, or new threat models.
+- Unverified gaps from previous tests.
 
-Một tổ chức có thể dùng **automated small-scope restores thường xuyên** và **full-scale DR exercises ít thường xuyên hơn**, với trigger theo thay đổi rủi ro. Báo cáo phải ghi thời điểm cuối cùng từng loại test, không chỉ “DR tested recently”.
+An organization may run **frequent automated small-scope restores** and **less frequent full-scale DR exercises**, triggered by risk changes. Reports must record the last run date of each test type, not just "DR tested recently."
 
-### 23.1. Evidence freshness
+### 23.1. Evidence Freshness
 
-Một restore PASS từ bản image, schema và key policy của sáu tháng trước có thể không chứng minh kiến trúc hiện tại. Cần liên kết result với config snapshot và so sánh những thay đổi khiến evidence không còn đại diện.
+A passing restore from images, schemas, and key policies six months old may no longer represent the current architecture. Link results to config snapshots and compare changes that invalidate prior evidence.
 
-## 24. Quy trình release/assurance gate cho Restore test
+## 24. Release/Assurance Gate Process for Restore Tests
 
-Một recovery test có thể đóng góp vào release decision khi release thay đổi dữ liệu, schema, backup/recovery mechanism hoặc control plane.
+A recovery test can inform release decisions when a release modifies data, schemas, backup/recovery mechanisms, or the control plane.
 
-| Tình trạng | Kết luận minh họa |
+| Situation | Illustrative Conclusion |
 | --- | --- |
-| Required restore paths, RPO/RTO, integrity và security criteria đạt | `PASS` cho phạm vi test |
-| Backup tồn tại nhưng chưa có restore evidence bắt buộc | `INCOMPLETE / NEEDS_REVIEW` |
-| RPO hoặc RTO vượt mục tiêu đã phê duyệt | `FAIL` hoặc `BLOCK` theo risk policy |
-| Restore đạt availability nhưng tenant isolation lỗi | Security recovery FAIL |
-| Không thể giải mã backup bằng key còn hiệu lực | Restore FAIL |
-| Chỉ một subset đạt và một component bị loại | `PARTIAL`, công khai exclusion |
-| Vendor/region chưa test nhưng có exception có hạn | `CONDITIONAL` nếu risk owner cho phép |
-| Tool test lỗi, environment unavailable hoặc không có quyền | `INCONCLUSIVE/NOT_RUN`, không thành PASS |
-| Fix đã deploy nhưng chưa retest | Finding vẫn mở hoặc chờ verification |
+| Required restore paths, RPO/RTO, integrity, and security criteria pass | `PASS` for tested scope |
+| Backups exist without mandatory restore evidence | `INCOMPLETE / NEEDS_REVIEW` |
+| RPO or RTO exceeds approved target | `FAIL` or `BLOCK` per risk policy |
+| Restore achieves availability but tenant isolation fails | Security recovery FAIL |
+| Unable to decrypt backup with valid keys | Restore FAIL |
+| Only a subset passes while a component is excluded | `PARTIAL`, disclose exclusion |
+| Vendor/region untested under time-bound exception | `CONDITIONAL` if risk owner permits |
+| Test tool fails, environment unavailable, or missing permissions | `INCONCLUSIVE/NOT_RUN`, never PASS |
+| Fix deployed but not yet retested | Finding remains open or pending verification |
 
-**Gate phải phân biệt các controls bắt buộc**, không dùng trung bình phần trăm bài test đạt để che lỗi nghiêm trọng.
+**Gates must distinguish mandatory controls**, avoiding using average pass rates to mask severe defects.
 
-## 25. Claim – Argument – Evidence cho Restore test
+## 25. Claim – Argument – Evidence for Restore Tests
 
-### 25.1. Assurance claim đúng phạm vi
+### 25.1. Scoped Assurance Claim
 
-> **CLM-DR-RESTORE-01:** Đối với dữ liệu, thành phần và môi trường DR trong phạm vi đã định, các recovery procedures và bản sao được chọn đã khôi phục được năng lực nghiệp vụ thiết yếu trong giới hạn RPO/RTO được phê duyệt ở tình huống kiểm thử; dữ liệu, quyền và security controls bắt buộc đã được xác minh; những giới hạn và rủi ro còn lại được ghi nhận.
+> **CLM-DR-RESTORE-01:** For the defined data, components, and DR environment in scope, the selected recovery procedures and backup copies restored essential business capabilities within approved RPO/RTO bounds under the tested scenario; required data, access permissions, and security controls were verified; limitations and residual risks are documented.
 
-Claim này **không** khẳng định mọi loại thảm họa, mọi backup lịch sử, mọi vùng hoặc mọi trường hợp compromise đều có thể khôi phục tương tự.
+This claim does **not** assert that all disaster types, all historical backups, all regions, or all compromise cases can be similarly recovered.
 
 ### 25.2. Argument
 
-1. Business impact, critical assets và recovery requirements được phê duyệt.
-2. Test scenario/scope đại diện cho một risk được chọn.
-3. Backup và dependency inventory có owner và recovery point.
-4. Restore environment và quá trình kiểm thử được cấp quyền/cô lập.
-5. Backup được đọc/decrypt và ứng dụng/dependencies được dựng thành công.
-6. Data integrity và transaction/application invariants được kiểm chứng.
-7. Recovery measurements dùng đúng mốc và semantics của RPO/RTO.
-8. IAM/network/TLS/secrets/logging và tenant isolation được đánh giá.
-9. Các tác động phụ, queue replay và data protection được kiểm soát.
-10. Evidence đủ xác minh bằng timestamps, phiên bản và artifact/config references.
-11. Missing checks, failed cases, exceptions và residual risks được nêu.
-12. Có remediation và retest cho findings; drift/change trigger revalidate.
+1. Business impact, critical assets, and recovery requirements are approved.
+2. Test scenario/scope represents a chosen risk.
+3. Backup and dependency inventories have owners and recovery points.
+4. Restore environment and testing process are authorized/isolated.
+5. Backups are readable/decryptable and apps/dependencies build successfully.
+6. Data integrity and transaction/application invariants are verified.
+7. Recovery measurements apply exact RPO/RTO milestones and semantics.
+8. IAM/network/TLS/secrets/logging and tenant isolation are evaluated.
+9. Side effects, queue replay, and data protection are controlled.
+10. Evidence supports verification with timestamps, versions, and artifact/config references.
+11. Missing checks, failed cases, exceptions, and residual risks are disclosed.
+12. Remediation and retests exist for findings; drift/changes trigger revalidation.
 
-### 25.3. Evidence matrix
+### 25.3. Evidence Matrix
 
-| Evidence ID | Hiện vật | Hỗ trợ | Giới hạn |
+| Evidence ID | Artifact | Supports | Limitations |
 | --- | --- | --- | --- |
-| `EV-REST-01` | BIA, recovery objectives, test scope | Mục tiêu cần đạt | Chưa chứng minh đã restore |
-| `EV-REST-02` | Backup inventory, manifests, recovery point | Chọn được bản sao có căn cứ | Checksum không thay logical integrity |
-| `EV-REST-03` | Restore plan/authorization | Hoạt động có kiểm soát | Kế hoạch chưa là kết quả |
-| `EV-REST-04` | Target/IaC/IAM/KMS readiness | Dependencies đã chuẩn bị | Effective permissions cần test |
-| `EV-REST-05` | Restore job logs và timestamps | Thực thi/công cụ hoàn tất | Exit 0 chưa là business recovery |
-| `EV-REST-06` | Database/object/queue consistency tests | Dữ liệu đúng trong scope | Không bao phủ mọi record nếu lấy mẫu |
-| `EV-REST-07` | Business positive tests | Chức năng trọng yếu hoạt động | Không chứng minh trái quyền bị chặn |
-| `EV-REST-08` | Security negative tests | IAM/tenant/network restrictions | Phải có positive controls |
-| `EV-REST-09` | TLS/KMS/secret checks | Khả năng bảo vệ kênh và dữ liệu | Không chứng minh mọi key |
-| `EV-REST-10` | Logging/detection canary | Khả năng điều tra còn hoạt động | Chỉ test path đã chọn |
-| `EV-REST-11` | RPO/RTO calculation/timeline | Mục tiêu recovery được đo | Phụ thuộc mốc/time accuracy |
-| `EV-REST-12` | Findings, exception, cleanup và retest | Rủi ro được quản trị | Không đồng nghĩa mọi gap đã đóng |
+| `EV-REST-01` | BIA, recovery objectives, test scope | Target criteria | Does not prove restore occurred |
+| `EV-REST-02` | Backup inventory, manifests, recovery points | Justified copy selection | Checksums do not replace logical integrity |
+| `EV-REST-03` | Restore plan/authorization | Controlled execution | Plan is not a result |
+| `EV-REST-04` | Target/IaC/IAM/KMS readiness | Dependencies prepared | Effective permissions require testing |
+| `EV-REST-05` | Restore job logs and timestamps | Execution/tool completion | Exit 0 is not business recovery |
+| `EV-REST-06` | Database/object/queue consistency tests | Data accurate in scope | Does not cover all records if sampled |
+| `EV-REST-07` | Business positive tests | Critical functions work | Does not prove unauthorized access is blocked |
+| `EV-REST-08` | Security negative tests | IAM/tenant/network restrictions | Require positive controls |
+| `EV-REST-09` | TLS/KMS/secret checks | Channel and data protection | Does not prove every key |
+| `EV-REST-10` | Logging/detection canary | Forensic visibility intact | Tests only selected path |
+| `EV-REST-11` | RPO/RTO calculations/timeline | Recovery objectives measured | Depends on milestones/clock accuracy |
+| `EV-REST-12` | Findings, exceptions, cleanup, and retests | Risks governed | Does not mean all gaps closed |
 
-### 25.4. Cấu trúc traceability
+### 25.4. Traceability Structure
 
 ```mermaid
 flowchart LR
-    R["Risk / BIA"] --> SR["Recovery & security requirement"]
-    SR --> C["Backup / DR control"]
+    R["Risk / BIA"] --> SR["Recovery & security requirements"]
+    SR --> C["Backup / DR controls"]
     C --> P["Approved restore test plan"]
     P --> X["Execution + recovery point"]
     X --> V["Integrity / function / security validation"]
     V --> E["Evidence + RPO/RTO"]
-    E --> F["Finding / corrective action"]
+    E --> F["Findings / corrective actions"]
     F --> D["Assurance decision"]
-    D --> M["Retest / monitoring / drift trigger"]
+    D --> M["Retest / monitoring / drift triggers"]
     M --> SR
 ```
 
-**Claim không được rộng hơn test.** Nếu chỉ restore một database ở lab, không kết luận full application/region DR. Nếu chưa thử malware-free recovery, không tuyên bố ransomware resilience đã được chứng minh.
+**Claims must never be broader than tests.** Restoring one database in a lab does not support full application/region DR conclusions. Without testing malware-free recovery, do not claim ransomware resilience is proven.
 
-## 26. Metrics quản trị chương trình Restore test
+## 26. Governance Metrics for Restore Test Programs
 
-| Metric | Câu hỏi trả lời | Điều cần tránh |
+| Metric | Question Answered | What to Avoid |
 | --- | --- | --- |
-| **Restore coverage** | Những critical services/backup types nào đã được thử? | Đếm số backup jobs thay cho test |
-| **Verified recovery point age** | Khôi phục được đến mốc nào? | Dùng backup completion time thay consistency point |
-| **Measured RPO/RTO** | Thực tế so với mục tiêu trong scenario? | Bỏ thời gian quyết định/kiểm chứng khi plan có tính |
-| **Restore success rate by scenario** | Loại failure nào có thể xử lý? | Gộp file test vào region DR |
-| **Integrity check pass rate** | Data/relations/invariants nào đã qua? | Hash pass = business consistency |
-| **Security recovery pass rate** | IAM/network/logging/tenant isolation đạt? | Health check = security pass |
-| **Time to get credentials/keys** | Phụ thuộc quyền và KMS làm chậm bao lâu? | Chỉ tính compute restore time |
-| **Runbook execution error rate** | Bước nào dễ thao tác sai? | Đổ lỗi cá nhân, bỏ qua tool/process |
-| **Unresolved restore findings** | Các gap có owner/risk bao nhiêu? | Đóng khi PR merged |
-| **Restore evidence freshness** | Result còn đại diện version/config hiện tại? | Một lần PASS dùng vĩnh viễn |
-| **Backup isolation/immutability coverage** | Những bản sao nào chịu boundary riêng? | Versioning = immutable |
-| **DR environment drift age** | Baseline khác production trong bao lâu? | Không kiểm DR region |
-| **Recovery cleanup compliance** | Test data/permissions đã thu hồi đúng? | Bỏ rủi ro thứ cấp của test |
-| **Restore drill recurrence failures** | Lỗi đã sửa có xuất hiện lại? | Chỉ đếm số test run |
-| **Cross-team readiness** | Operator được cấp quyền có chạy được runbook? | Chỉ tác giả runbook test |
+| **Restore coverage** | Which critical services/backup types have been tested? | Counting backup jobs instead of tests |
+| **Verified recovery point age** | To what point can we actually recover? | Using backup completion time instead of consistency point |
+| **Measured RPO/RTO** | Actual vs. target per scenario? | Omitting decision/verification time when included in plan |
+| **Restore success rate by scenario** | Which failure types can we handle? | Mixing file tests into region DR |
+| **Integrity check pass rate** | Which data/relations/invariants passed? | Hash pass = business consistency |
+| **Security recovery pass rate** | Did IAM/network/logging/tenant isolation pass? | Health check = security pass |
+| **Time to get credentials/keys** | How long do privilege and KMS dependencies delay recovery? | Measuring compute restore time alone |
+| **Runbook execution error rate** | Which steps are error-prone? | Blaming individuals, ignoring tooling/processes |
+| **Unresolved restore findings** | How many gaps have owners/risks? | Closing on PR merge |
+| **Restore evidence freshness** | Do results still represent current versions/configs? | Treating one PASS as permanent |
+| **Backup isolation/immutability coverage** | Which copies have separate boundaries? | Versioning = immutable |
+| **DR environment drift age** | How long has baseline differed from production? | Ignoring the DR region |
+| **Recovery cleanup compliance** | Were test data/permissions properly revoked? | Ignoring secondary test risks |
+| **Restore drill recurrence failures** | Do fixed issues reappear? | Counting only number of test runs |
+| **Cross-team readiness** | Can authorized operators execute the runbook? | Only letting the runbook author test |
 
-Không nên đặt một KPI “100% restore success” mà thiếu mẫu số và phạm vi: nếu chỉ test backup nhỏ, tỷ lệ cao không phản ánh khả năng khôi phục production.
+Never set a "100% restore success" KPI without denominators and scope: testing only small backups yields a high rate that misrepresents production recoverability.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why Dangerous | Remediation |
 | --- | --- | --- |
-| Backup dashboard xanh nên bỏ Restore test | Không kiểm tra decrypt/rebuild/consistency | Controlled restores có evidence |
-| Chỉ chạy `pg_restore` và xem exit code | Chưa xác minh logic/permissions | Data + business + security tests |
-| Chỉ restore một file rồi tuyên bố full DR | Scope quá hẹp | Claim theo mức phục hồi |
-| Chỉ đo DB restore duration | Bỏ IAM/network/app verification | End-to-end RTO theo plan |
-| Backup mỗi 15 phút thì chắc RPO 15 phút | Thiếu log, consistency lag | Proven recovery point test |
-| Không kiểm KMS/credentials | Backup không giải mã được | Key/identity dependency drills |
-| Copy production snapshot vào staging mở | Lộ dữ liệu/secrets | Isolation/privacy review |
-| Quên tắt webhook/email | Test gây business side effects | Mock/egress controls |
-| Chỉ positive test | Tenant B có thể đọc dữ liệu A | Positive + negative authz tests |
-| Restore DB mà quên object storage | Broken references | Cross-system consistency |
-| Re-play queue không kiểm idempotency | Gửi email/thanh toán trùng | Controlled replay tests |
-| Khôi phục IAM policy cũ | Hồi sinh quyền đã thu hồi | Reconcile trusted current identity |
-| DR VPC mở firewall hơn production | Tăng attack surface | Effective network readback |
-| NetworkPolicy có YAML nên tin đã chặn | CNI/admission có thể khác | Enforcement + connectivity tests |
-| Chỉ test latest backup | Backup mới có thể hỏng/đã compromise | Alternate/known-good point tests |
-| Cross-region nhưng chung compromised key/admin | Không độc lập trước compromise | Threat-model backup boundary |
-| Chỉ kiểm checksum | Không phát hiện business logic errors | Semantic invariants |
-| Không log test error | Khó tìm nguyên nhân, retest | Structured run/evidence log |
-| Chạy restore test rồi quên dọn dữ liệu | Rủi ro thứ cấp | Verified cleanup |
-| Test ở staging khác version production | Evidence không đại diện | Artifact/config matching |
-| Đóng finding vì runbook đã sửa | Chưa chứng minh thực thi | Retest với operator và môi trường |
-| Dựa vào nhà cung cấp mà không kiểm phạm vi | Shared responsibility gap | Provider evidence + customer tests |
-| Không ghi NOT_RUN/INCONCLUSIVE | Báo sai mức tin cậy | Trạng thái riêng |
-| Quên DR khi sửa schema/app | Restore tương thích bị phá | Change-triggered revalidation |
+| Skipping Restore tests because backup dashboard is green | Fails to test decryption/rebuild/consistency | Evidence-backed controlled restores |
+| Running `pg_restore` and checking only exit code | Leaves logic/permissions unverified | Data + business + security tests |
+| Restoring one file and claiming full DR | Scope far too narrow | Scope claims to recovery level |
+| Measuring only DB restore duration | Omits IAM/network/app verification | End-to-end RTO per plan |
+| Backups every 15 minutes means guaranteed 15-minute RPO | Missing logs, consistency lag | Proven recovery point tests |
+| Not checking KMS/credentials | Backups cannot be decrypted | Key/identity dependency drills |
+| Copying production snapshots to open staging | Data/secret leakage | Isolation/privacy reviews |
+| Forgetting to disable webhooks/emails | Tests cause real business side effects | Mocks/egress controls |
+| Positive tests only | Tenant B may read A's data | Positive + negative authz tests |
+| Restoring DB without object storage | Broken references | Cross-system consistency |
+| Replaying queues without checking idempotency | Duplicate emails/payments | Controlled replay tests |
+| Restoring old IAM policies | Resurrects revoked privileges | Reconcile trusted current identities |
+| DR VPC firewall looser than production | Expands attack surface | Effective network readback |
+| Assuming NetworkPolicy YAML blocks traffic | CNI/admission may differ | Enforcement + connectivity tests |
+| Testing only the latest backup | Latest copy may be corrupted/compromised | Alternate/known-good point tests |
+| Cross-region sharing compromised keys/admins | Not independent against compromise | Threat-model backup boundaries |
+| Checking checksums only | Misses business logic errors | Semantic invariants |
+| Not logging test errors | Hard to diagnose and retest | Structured run/evidence logs |
+| Running restore tests and forgetting cleanup | Secondary exposure risk | Verified cleanup |
+| Testing staging on different versions than production | Unrepresentative evidence | Artifact/config matching |
+| Closing findings when runbooks are edited | Execution remains unproven | Retest with operators and environment |
+| Relying on providers without checking scope | Shared responsibility gaps | Provider evidence + customer tests |
+| Omitting NOT_RUN/INCONCLUSIVE | Misstates confidence | Distinct statuses |
+| Forgetting DR on schema/app changes | Breaks restore compatibility | Change-triggered revalidation |
 
-## 28. Checklist thực hiện Restore test
+## 28. Restore Test Execution Checklist
 
-- [ ] Business impact/risk và critical recovery capabilities đã được xác định.
-- [ ] RPO/RTO có định nghĩa mốc đo và phê duyệt theo service/scenario.
-- [ ] Test scenario, environment/account/region và exclusions rõ.
-- [ ] Có authorization, operator, verifier, data/privacy owner và change record.
-- [ ] Backup manifest, recovery points và transaction log continuity được xác minh.
-- [ ] Đã đánh giá khả năng decrypt qua KMS và quyền/secret cần thiết.
-- [ ] Có network isolation và kiểm soát production side effects khi test.
-- [ ] Dữ liệu nhạy cảm/test copy có quyền, masking/retention/cleanup phù hợp.
-- [ ] Có dependency map cho DB, object store, queue, IdP, DNS, network, CI/artifact, logging.
-- [ ] Runbook có preconditions, stop conditions, failure handling và escalation.
-- [ ] Đã ghi chính xác timestamp UTC cho từng giai đoạn.
-- [ ] Recovery point là consistency point đã kiểm chứng, không chỉ file creation time.
-- [ ] Restore tool và database engine tương thích với backup format/version.
-- [ ] Có integrity checks vật lý, logic, cross-system và business invariants.
-- [ ] Có positive functional tests cho các luồng thiết yếu.
-- [ ] Có negative tests cho IAM, tenant access, network và quyền backup.
-- [ ] Có reconciliation cho pending queues, retries và side effects.
-- [ ] Đã đối chiếu data classification, encryption, KMS và certificates.
-- [ ] Đã kiểm tra security baseline của platform/DR, không chỉ service health.
-- [ ] Logging/audit/detection canary đến được destination và alert đúng nơi.
-- [ ] Với cyber recovery, có đánh giá last-known-good và compromised credentials.
-- [ ] Với cross-region test, có xác minh DNS/route/capacity/quotas/data residency.
-- [ ] RPO/RTO được đo từ đúng mốc và ghi limitations.
-- [ ] Test results phân biệt PASS/FAIL/PARTIAL/INCONCLUSIVE/NOT_RUN.
-- [ ] Backup/source/test environment/restore artifacts được gắn version và IDs.
-- [ ] Evidence được bảo vệ quyền và không chứa token/customer data không cần thiết.
-- [ ] Có finding, owner, ưu tiên, remediation và acceptance criteria.
-- [ ] Risk exceptions có approver, thời hạn, control bù và residual risk.
-- [ ] Có retest trước khi xác nhận verified fixed.
-- [ ] Temporary resources, data, IAM, DNS và network changes đã được cleanup/verify.
-- [ ] DR runbook và assurance case được cập nhật theo lessons learned.
-- [ ] Có lịch test hoặc trigger đánh giá lại khi infrastructure/schema/keys thay đổi.
-- [ ] Claim được giới hạn đúng scenario, scope, thời điểm và test evidence.
+- [ ] Business impact/risk and critical recovery capabilities identified.
+- [ ] RPO/RTO have measurement boundaries and approvals per service/scenario.
+- [ ] Test scenario, environment/account/region, and exclusions are clear.
+- [ ] Authorization, operator, verifier, data/privacy owner, and change record exist.
+- [ ] Backup manifests, recovery points, and transaction log continuity verified.
+- [ ] KMS decryption capability and required permissions/secrets assessed.
+- [ ] Network isolation and production side-effect controls are active during test.
+- [ ] Sensitive data/test copies have proper permissions, masking/retention/cleanup.
+- [ ] Dependency map exists for DB, object store, queue, IdP, DNS, network, CI/artifacts, logging.
+- [ ] Runbook includes preconditions, stop conditions, failure handling, and escalations.
+- [ ] Exact UTC timestamps recorded for each phase.
+- [ ] Recovery point is a verified consistency point, not just file creation time.
+- [ ] Restore tools and database engines are compatible with backup formats/versions.
+- [ ] Physical, logical, cross-system, and business invariant integrity checks performed.
+- [ ] Positive functional tests executed for essential flows.
+- [ ] Negative tests executed for IAM, tenant access, networking, and backup permissions.
+- [ ] Pending queues, retries, and side effects reconciled.
+- [ ] Data classification, encryption, KMS, and certificates verified.
+- [ ] Platform/DR security baseline verified, not just service health.
+- [ ] Logging/audit/detection canaries reach destinations and trigger right alerts.
+- [ ] For cyber recovery, last-known-good and compromised credentials assessed.
+- [ ] For cross-region tests, DNS/routes/capacity/quotas/data residency verified.
+- [ ] RPO/RTO measured from proper milestones with limitations recorded.
+- [ ] Test results distinguish PASS/FAIL/PARTIAL/INCONCLUSIVE/NOT_RUN.
+- [ ] Backup/source/test environment/restore artifacts tagged with versions and IDs.
+- [ ] Evidence access-protected and free of unnecessary tokens/customer data.
+- [ ] Findings have owners, priorities, remediation, and acceptance criteria.
+- [ ] Risk exceptions have approvers, expirations, compensating controls, and residual risks.
+- [ ] Retest completed before confirming verified fixed.
+- [ ] Temporary resources, data, IAM, DNS, and network changes cleaned up/verified.
+- [ ] DR runbook and assurance case updated from lessons learned.
+- [ ] Schedule or re-evaluation triggers exist when infrastructure/schemas/keys change.
+- [ ] Claims scoped accurately to scenario, scope, time, and test evidence.
 
-## 29. Tình huống thực hành và hướng giải
+## 29. Practical Scenarios and Resolution Guidance
 
-### Tình huống A — “Backup succeeded” nhưng ứng dụng không mở được
+### Scenario A — "Backup succeeded" but application fails to start
 
-Backup job hoàn tất mỗi ngày. Khi khôi phục, ứng dụng lỗi vì database extension không có ở server đích. Có được coi backup control đạt không?
+Backup jobs complete daily. Upon restoration, the application errors because a database extension is missing on the target server. Can the backup control be considered passing?
 
-**Chỉ có bằng chứng job tạo backup, chưa đạt application recoverability.** Cần bổ sung dependency/extension vào runbook/IaC, test tương thích, restore lại và kiểm chứng nghiệp vụ. Nếu RTO/RPO bị ảnh hưởng, ghi finding và risk.
+**Only copy creation is evidenced; application recoverability fails.** Add dependencies/extensions to the runbook/IaC, test compatibility, re-restore, and verify business functionality. If RTO/RPO is impacted, log a finding and risk.
 
-### Tình huống B — Mốc backup không bằng mốc dữ liệu
+### Scenario B — Backup timestamp does not equal data timestamp
 
-Backup file được tạo lúc 13:59, gián đoạn lúc 14:00, nhưng transaction logs chỉ đủ đến 13:42. RPO được tính một phút?
+A backup file was created at 13:59, disruption hit at 14:00, yet transaction logs cover only up to 13:42. Is RPO 1 minute?
 
-**Không.** Cần dùng recovery consistency point thực tế, có thể là 13:42 trong tình huống này, tương ứng 18 phút. Nếu mục tiêu RPO 15 phút, đó là vượt mục tiêu trong phạm vi test.
+**No.** Use the actual recovery consistency point, likely 13:42 here, corresponding to 18 minutes. Against a 15-minute RPO target, this exceeds the target within test scope.
 
-### Tình huống C — RTO đo khi HTTP 200
+### Scenario C — RTO measured at HTTP 200
 
-API khởi động sau 20 phút, nhưng IdP/TLS và audit logs chưa hoạt động sau 70 phút. Mục tiêu RTO 60 phút bao gồm phục hồi nghiệp vụ an toàn. Có thể báo RTO=20 phút không?
+The API starts after 20 minutes, but IdP/TLS and audit logs remain broken after 70 minutes. The 60-minute RTO target includes safe business recovery. Can RTO=20 minutes be reported?
 
-**Không.** Mốc hoàn thành theo exit criteria chưa đạt ở phút 20. Phải đo khi capability đạt các yêu cầu bắt buộc, báo riêng thời gian khởi động API và security recovery.
+**No.** Exit criteria completion was not met at minute 20. Measure when the capability meets mandatory requirements; report API startup time and security recovery separately.
 
-### Tình huống D — Cross-region backup dùng KMS key của primary
+### Scenario D — Cross-region backup uses primary KMS key
 
-DR region có data copy nhưng KMS key ở primary không truy cập được trong mô phỏng mất vùng. Có thể chọn phương án decrypt backup bằng cách xuất raw key sang laptop?
+The DR region holds data copies, but the primary KMS key is unreachable in a simulated regional outage. Can we decrypt backups by exporting the raw key to a laptop?
 
-**Không nên và không ngoài thẩm quyền.** Cần thiết kế KMS/key resilience phù hợp, identity grants và recovery procedure được phê duyệt, bảo vệ key material, test lại. Đưa raw key vào laptop có thể tạo rủi ro mới và vi phạm policy.
+**Do not do this, and it is unauthorized.** Design proper KMS/key resilience, identity grants, and approved recovery procedures; protect key material and retest. Placing raw keys on a laptop introduces new risks and violates policy.
 
-### Tình huống E — Restore database nhưng thiếu objects
+### Scenario E — Database restores but objects are missing
 
-Các bảng metadata có đủ, nhưng một phần objects không tồn tại ở recovery point của storage. Database engine báo healthy. Pass được không?
+Metadata tables are complete, yet some objects do not exist at the storage recovery point. The database engine reports healthy. Can it pass?
 
-**Không nếu mục tiêu là phục hồi khả năng truy cập tài liệu.** Cần kiểm tra cross-system consistency, chọn recovery plan/mốc phù hợp và ghi dữ liệu chưa phục hồi được.
+**No, if the goal is restoring document accessibility.** Check cross-system consistency, pick an aligned recovery plan/point, and document unrecoverable data.
 
-### Tình huống F — User B đọc được tài liệu của tenant A sau restore
+### Scenario F — User B reads tenant A's documents after restore
 
-Application chạy, backup đã decrypt và database query đúng. Tuy nhiên policy IAM/cache trong DR khiến user B lấy được object A. Restore test đạt availability nhưng security requirement không đạt. Kết luận?
+The application runs, backups decrypted, and database queries succeed. However, DR IAM/cache policies allow user B to fetch object A. The Restore test achieves availability, while security fails. Conclusion?
 
-**Security recovery FAIL.** Cần containment, fix authorization/config và negative regression test trên môi trường DR đã sửa, đồng thời đánh giá phạm vi ảnh hưởng.
+**Security recovery FAIL.** Contain, fix authorization/configs, run negative regression tests in the fixed DR environment, and assess impact scope.
 
-### Tình huống G — Backup được mã hóa và checksum pass nhưng chứa malware
+### Scenario G — Encrypted backup passes checksum but contains malware
 
-Một bản sao có checksum khớp manifest nhưng được tạo sau khi attacker chèn persistence. Có thể kết luận an toàn không?
+A copy matches its manifest checksum yet was created after an attacker planted persistence. Can it be concluded safe?
 
-**Không.** Checksum chứng minh tính toàn vẹn so với manifest, không chứng minh sạch mã độc hoặc không có trạng thái xấu. Cyber recovery cần timeline, last-known-good assessment, trusted configuration và monitoring.
+**No.** Checksums prove integrity against the manifest, not absence of malware or bad state. Cyber recovery requires timelines, last-known-good assessment, trusted configurations, and monitoring.
 
-### Tình huống H — Queue replay gửi email thật
+### Scenario H — Queue replay sends real emails
 
-Sau restore, worker đọc lại message và gửi email thông báo đến khách hàng thật. Mục tiêu kiểm thử là môi trường DR lab. Sai ở đâu?
+Post-restore, workers read messages and send notifications to real customers. The test target was the DR lab. What went wrong?
 
-**Thiếu isolation/side-effect guardrails.** Cần mock integration hoặc chặn outbound theo destination, có stop conditions, idempotency và safe cleanup. Đánh giá sự kiện gây ảnh hưởng ngoài ý muốn theo incident process.
+**Missing isolation/side-effect guardrails.** Mock integrations or block outbound traffic by destination, enforce stop conditions, idempotency, and safe cleanup. Handle the unintended external impact under the incident process.
 
-### Tình huống I — Một developer là người duy nhất biết restore
+### Scenario I — One developer is the only person who knows how to restore
 
-Một kỹ sư khôi phục thành công trong 25 phút, nhưng backup on-call không có quyền truy cập hoặc không hiểu bước KMS. Có thể nói runbook sẵn sàng ứng cứu không?
+An engineer recovers in 25 minutes, but backup on-call staff lack permissions or do not understand KMS steps. Is the runbook ready for response?
 
-**Chưa.** Có dependency vào cá nhân. Cần runbook đầy đủ, quyền phân vai và diễn tập bởi operator khác trong môi trường được phép.
+**Not yet.** There is a single-person dependency. Build complete runbooks, role-based permissions, and drills executed by other operators in authorized environments.
 
-### Tình huống J — Test dữ liệu production trên sandbox mở Internet
+### Scenario J — Testing production data on an Internet-exposed sandbox
 
-Nhóm copy snapshot khách hàng sang account test cho nhanh, mở inbound SSH và không có cleanup plan. Có thể chấp nhận vì đây chỉ là DR test không?
+A team copies customer snapshots to a test account for speed, opens inbound SSH, and has no cleanup plan. Is this acceptable because it is just a DR test?
 
-**Không.** Restore test phải kiểm soát data privacy, IAM, network, logging và vòng đời test copy. Cần dùng môi trường cô lập và quyền/biện pháp bảo vệ được phê duyệt.
+**No.** Restore tests must enforce data privacy, IAM, networking, logging, and test-copy lifecycles. Use isolated environments and approved permissions/safeguards.
 
-### Tình huống K — Tỷ lệ restore thành công 98%
+### Scenario K — 98% restore success rate
 
-Chín mươi tám backup nhỏ phục hồi được, nhưng hai hệ thống thanh toán và identity quan trọng chưa test. Dashboard báo 98% thành công. Có đủ làm assurance claim về toàn bộ business continuity không?
+Ninety-eight small backups restore fine, while two critical payment and identity systems remain untested. The dashboard reports 98% success. Is this enough for a business continuity assurance claim?
 
-**Không.** Cần coverage theo criticality và dependencies. Mẫu số test dễ không đại diện toàn bộ business capabilities; hai hệ thống trọng yếu có thể là gap chặn quyết định.
+**No.** Coverage must reflect criticality and dependencies. Easy test denominators do not represent full business capabilities; those two critical systems can be blocking gaps.
 
-### Tình huống L — Restore IAM cũ làm sống lại tài khoản đã thu hồi
+### Scenario L — Restoring old IAM resurrects revoked accounts
 
-Khôi phục cấu hình từ snapshot cũ khiến một service account trước đó đã bị vô hiệu hóa có quyền trở lại. Có vi phạm không?
+Restoring configuration from an old snapshot re-enables a previously disabled service account. Is this a violation?
 
-**Có thể vi phạm least privilege và incident containment.** Cần reconcile với authoritative current identity state và revocation decisions, verify effective permissions và audit. Không restore access policies mù quáng.
+**Potential violation of least privilege and incident containment.** Reconcile against authoritative current identity state and revocation decisions, verify effective permissions, and audit. Never restore access policies blindly.
 
-### Tình huống M — DR region chưa bật audit
+### Scenario M — DR region lacks auditing
 
-Các service chạy, data consistency đạt, nhưng cloud audit/detector ở DR không có event. Có thể PASS security assurance không?
+Services run and data consistency passes, yet DR cloud audits/detectors receive no events. Can security assurance PASS?
 
-**Chưa.** Nếu audit/detection là requirement bắt buộc, phải sửa logging pipeline và canary; ghi trạng thái FAIL/PARTIAL hoặc CONDITIONAL theo risk policy, không coi hoàn toàn đạt.
+**Not yet.** If auditing/detection is mandatory, fix logging pipelines and canaries; record FAIL/PARTIAL or CONDITIONAL per risk policy, never full pass.
 
-### Tình huống N — PITR mất log segment
+### Scenario N — PITR missing a log segment
 
-Base backup và các log gần cuối đều còn, nhưng thiếu một segment ở giữa. Tool không thể phục hồi đến mốc mục tiêu. Có thể nhảy qua segment mà vẫn coi point-in-time recovery đầy đủ?
+The base backup and recent logs exist, but a middle segment is missing. The tool cannot restore to the target time. Can we skip the segment and still consider point-in-time recovery complete?
 
-**Không.** Cần đánh giá log continuity và hỗ trợ chính thức của engine. Chọn mốc/bản sao khác theo plan, tính RPO thực tế, làm finding về retention/replication và test lại.
+**No.** Evaluate log continuity and official engine support. Select another point/copy per plan, calculate actual RPO, file a retention/replication finding, and retest.
 
-### Tình huống O — Recovery chạy nhanh nhưng dữ liệu không nhất quán
+### Scenario O — Fast recovery with inconsistent data
 
-DB ở 13:50, storage ở 13:40, queue ở 13:55. Một giao dịch bắt đầu 13:45 có metadata nhưng không có object. Có nên tối ưu tốc độ restore trước?
+DB is at 13:50, storage at 13:40, queue at 13:55. A transaction started at 13:45 has metadata without an object. Should we optimize restore speed first?
 
-**Ưu tiên khắc phục consistency strategy.** Có thể cần coordinated snapshots, event reconciliation, idempotent recovery hoặc application repair; RTO đạt nhưng dữ liệu sai không phải phục hồi thành công.
+**Prioritize fixing the consistency strategy.** Coordinated snapshots, event reconciliation, idempotent recovery, or application repair may be needed; meeting RTO with corrupted data is not successful recovery.
 
-### Tình huống P — Test restore đóng khi ticket “Done”
+### Scenario P — Restore test closed when ticket says "Done"
 
-Finding KMS được sửa trong Terraform, người duyệt đóng action mà chưa chạy restore. Có đủ chưa?
+A KMS finding is fixed in Terraform, and the reviewer closes the action without running a restore. Is that sufficient?
 
-**Chưa.** Source change chưa chứng minh effective key grants ở DR hoặc khả năng decrypt. Cần retest recovery path và bảo vệ evidence.
+**No.** Source changes do not prove effective key grants in DR or decryption capability. Retest the recovery path and preserve evidence.
 
-### Tình huống Q — Khi restore xong đã không cleanup
+### Scenario Q — No cleanup after restore
 
-Test snapshot và temporary IAM roles tồn tại thêm nhiều tháng, chứa dữ liệu nhạy cảm. Điều gì nên thay đổi?
+Test snapshots and temporary IAM roles linger for months, holding sensitive data. What should change?
 
-Cần cleanup runbook, expiry, owner, inventory và verification evidence. Bản thân Restore test phải có **security acceptance criteria cho cleanup**, không chỉ việc khôi phục.
+Require cleanup runbooks, expirations, owners, inventories, and verification evidence. Restore tests themselves must include **security acceptance criteria for cleanup**, not just restoration.
 
-### Tình huống R — Một test staging PASS được dùng cho production sau migration
+### Scenario R — Passing staging test reused for production after migration
 
-Từng test restore ở staging 6 tháng trước. Production vừa chuyển database version và cloud account; vẫn báo recovery ready. Hợp lệ không?
+A restore test passed in staging 6 months ago. Production just upgraded database versions and switched cloud accounts, yet recovery readiness is still claimed. Valid?
 
-**Không tự động.** Evidence không còn đại diện nếu dependencies/config thay đổi. Cần change-impact assessment và restore test đúng phiên bản/phạm vi.
+**Not automatically.** Evidence ceases to be representative when dependencies/configs change. Perform a change-impact assessment and run a restore test matching current versions/scope.
 
-### Tình huống S — Restore object theo tenant nhưng làm ảnh hưởng tenant khác
+### Scenario S — Per-tenant object restore impacts other tenants
 
-Một thao tác khôi phục riêng tenant A ghi đè shared index phục vụ mọi tenant. Dữ liệu A có vẻ đúng, B bị lỗi. Bài học?
+A restore for tenant A overwrites a shared index serving all tenants. A's data looks right; B breaks. Lesson?
 
-Cần đánh giá **multi-tenant dependencies và restore isolation**, tránh merge vào shared resources chưa được kiểm soát; có backup/rollback và tests cho cả tenant không thuộc yêu cầu.
+Assess **multi-tenant dependencies and restore isolation**, avoiding uncontrolled merges into shared resources; maintain backups/rollbacks and tests for non-target tenants.
 
-### Tình huống T — Không có sự cố sau test nên coi DR chắc chắn đạt
+### Scenario T — No incidents post-test, so DR is deemed guaranteed
 
-Sau một bài test thành công, trong một tháng không có incident. Nhóm tuyên bố recovery control bảo đảm mọi disaster. Đúng không?
+One month after a successful test, zero incidents occurred. The team claims recovery controls guarantee resilience against all disasters. Correct?
 
-**Không.** Một bài test chứng minh kịch bản trong phạm vi và thời điểm tương ứng. Cần coverage, controlled re-tests, monitoring/drift và scenario expansion theo threat model.
+**No.** One test proves a scenario within its scope and point in time. Coverage, controlled re-tests, drift monitoring, and scenario expansion per threat model are required.
 
-## 30. Tổng kết
+## 30. Summary
 
-**Restore test** là hoạt động chứng minh **bản backup và kế hoạch phục hồi thực sự đưa hệ thống trở về một trạng thái vận hành an toàn, có dữ liệu nhất quán và đáp ứng những mục tiêu đã cam kết trong phạm vi cụ thể**. Nó phải vượt qua việc xem backup thành công hoặc một lệnh restore hoàn tất: cần đo **RPO/RTO**, kiểm tra **database/object/queue consistency**, thực thi **business invariants**, xác minh **IAM, network, TLS, KMS, secrets, audit và tenant isolation**, đồng thời kiểm soát rủi ro của chính môi trường kiểm thử.
+A **Restore test** is the activity proving that **backups and recovery plans truly bring a system back to a secure operating state, with consistent data and within committed targets in a defined scope**. It must go beyond green backup dashboards or a restore command completing: measure **RPO/RTO**, verify **database/object/queue consistency**, enforce **business invariants**, validate **IAM, networking, TLS, KMS, secrets, auditing, and tenant isolation**, and control the risks of the test environment itself.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, kết quả Restore test là bằng chứng cho assurance case: có mục tiêu từ BIA/risk, kế hoạch và quyền phê duyệt, recovery point được chứng minh, timestamps, execution logs, positive/negative tests, findings, remediation và retest. Mọi kết luận phải **rõ môi trường, thành phần, version, điều kiện test và giới hạn**; thiếu evidence hoặc một control bắt buộc thất bại không được đổi thành PASS.
+In **SECURITY_SECURITY_ASSURANCE**, Restore test results form evidence for the assurance case: BIA/risk objectives, approved plans and authorizations, proven recovery points, timestamps, execution logs, positive/negative tests, findings, remediation, and retests. Every conclusion must **state environment, components, versions, test conditions, and limitations**; missing evidence or a failed mandatory control must never be turned into a PASS.
 
-Một chương trình disaster recovery trưởng thành duy trì runbook có thể thực thi, backup/key isolation phù hợp threat model, kiểm thử theo thay đổi và theo rủi ro, quản trị exceptions, và diễn tập những tình huống mà backup có thể hỏng hoặc không còn đáng tin. Restore không chỉ dành cho ngày xảy ra thảm họa; nó là một năng lực phải **được kiểm chứng và duy trì liên tục**.
+A mature disaster recovery program maintains executable runbooks, threat-model-aligned backup/key isolation, change- and risk-driven testing, exception governance, and drills for scenarios where backups may be corrupted or untrustworthy. Restores are not only for disaster day; they are a capability that must be **continuously verified and maintained**.
 
-**Restore test chỉ tạo được niềm tin có căn cứ khi tổ chức có thể chứng minh không chỉ “đã lấy lại dữ liệu”, mà còn “đã lấy lại đúng dữ liệu, đúng thời điểm, trong đúng phạm vi quyền, với các security controls còn hiệu lực và với khả năng vận hành đã được kiểm tra”.**
+**Restore tests establish justified confidence only when the organization can prove not merely "we got data back," but "we got the right data back, from the right point in time, within the right permission boundaries, with active security controls, and with tested operational capability."**

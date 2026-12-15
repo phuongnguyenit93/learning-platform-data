@@ -1,26 +1,26 @@
-# Replay database: lưu và chặn request HMAC bị phát lại bằng ghi nhận nonce nguyên tử
+# Replay database: storing and blocking replayed HMAC requests with atomic nonce recording
 
-> **Chương:** Replay protection  
-> **Bài học:** Replay database  
-> **Bối cảnh module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — xác thực HTTP request bằng HMAC với shared secret, ký canonical request gồm method, URI, signed headers và/hoặc body. Bài này đi sâu vào **replay database**: nơi lưu dấu nonce đã dùng, tính duy nhất khi có nhiều verifier, TTL theo timestamp, vận hành và kiểm thử qua proxy/gateway. Nội dung cũng chỉ rõ ranh giới với key rotation, retry/idempotency và authorization.
+> **Chapter:** Replay protection  
+> **Lesson:** Replay database  
+> **Module context:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — HTTP request authentication via HMAC with shared secrets, signing canonical requests covering method, URI, signed headers, and/or body. This lesson dives into the **replay database**: storing used nonce records, multi-verifier uniqueness, timestamp-based TTL, operations, and proxy/gateway testing. It also clarifies boundaries with key rotation, retries/idempotency, and authorization.
 
-## 1. Replay database là gì?
+## 1. What is a replay database?
 
-**Replay database** là thành phần lưu trạng thái để server biết **một bằng chứng xác thực/request đã được sử dụng hay chưa**. Trong mô hình HMAC HTTP API có nonce, nó thường là một **kho khóa đã dùng**:
+A **replay database** is a stateful component that tells the server **whether an authentication proof/request has already been used**. In a nonce-based HMAC HTTP API, it is typically a **store of spent keys**:
 
 ```text
-key:      (credentialId, nonce)
-value:    claimedAt, expiresAt, optional request metadata
+key:       (credentialId, nonce)
+value:     claimedAt, expiresAt, optional request metadata
 operation: insert-if-absent, atomic
 ```
 
-Khi một request HMAC hợp lệ đến:
+When a valid HMAC request arrives:
 
-- Nếu `(credentialId, nonce)` chưa được claim trong khoảng hiệu lực, server **ghi nhận nguyên tử** và có thể tiếp tục authorization.
-- Nếu cùng khóa đã được claim, server **từ chối replay**, kể cả khi HMAC vẫn đúng.
-- Nếu không thể kiểm tra/ghi nhận do kho bị lỗi, server **fail closed** với endpoint yêu cầu chống replay: không bỏ qua kho để xử lý request.
+- If `(credentialId, nonce)` has not yet been claimed within its validity period, the server **atomically records it** and may proceed to authorization.
+- If the same key has already been claimed, the server **rejects the replay**, even when the HMAC remains valid.
+- If checking/recording fails because the store is unavailable, the server **fails closed** on endpoints requiring replay protection: never bypass the store to process the request.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 POST /v1/payments?orderId=42 HTTP/1.1
@@ -34,143 +34,143 @@ X-Signature: v1=<BASE64URL_HMAC_TAG>
 {"amount":100000,"currency":"VND"}
 ```
 
-`<BASE64URL_HMAC_TAG>` chỉ là placeholder; các giá trị thời gian/nonce là fixture để học, **không** phải request production có thể tái sử dụng.
+`<BASE64URL_HMAC_TAG>` is only a placeholder; the timestamp/nonce values are learning fixtures, **not** reusable production requests.
 
-**Câu hỏi cốt lõi:** Server đã nhìn thấy và chấp nhận nonce `87a3...` của credential `merchant-a-k2` chưa? **HMAC thuần túy không trả lời được**, vì với cùng signing input và secret, HMAC luôn tạo cùng tag.
+**Core question:** Has the server already seen and accepted nonce `87a3...` for credential `merchant-a-k2`? **Pure HMAC cannot answer this**, because given identical signing inputs and secret, HMAC always produces the exact same tag.
 
-### Khi nào cần replay database?
+### When is a replay database needed?
 
-Nó đặc biệt quan trọng với những thao tác mà **phát lại nguyên request cũ** có thể gây tác động: thanh toán, tạo lệnh chuyển khoản, kích hoạt tài khoản, sửa hạn mức hoặc gọi API write nhạy cảm. Replay database không phải một đặc tính tự có của mọi giao thức HMAC; đây là **lựa chọn chống phát lại** khi contract dùng nonce và server có yêu cầu chặn request lặp.
+It is especially critical for operations where **replaying an old verbatim request** causes impact: payments, transfer creation, account activation, limit edits, or sensitive write APIs. A replay database is not an inherent property of every HMAC protocol; it is an **anti-replay design choice** when the contract uses nonces and the server must block duplicate requests.
 
-Nếu hệ thống có phương thức chống replay khác (ví dụ sequence number có state trên từng credential), thành phần lưu trạng thái có thể không gọi là “nonce database”. Nguyên tắc không đổi: **một request đã được sử dụng không được chấp nhận lại trong phạm vi nó còn có thể hợp lệ**.
+If a system uses another anti-replay mechanism (e.g., per-credential stateful sequence numbers), the stateful component may not be called a "nonce database." The invariant stays the same: **an already used request must not be accepted again while it could still appear valid**.
 
-## 2. HMAC, timestamp, nonce và replay database làm các việc khác nhau
+## 2. HMAC, timestamps, nonces, and the replay database do different jobs
 
-| Thành phần | Kiểm soát điều gì? | Không tự đảm bảo |
+| Component | What does it control? | What does it not guarantee? |
 | --- | --- | --- |
-| `HMAC-SHA256` | Tính xác thực/toàn vẹn của các **byte được ký** bằng shared secret. | Không nhớ request đã được dùng. |
-| `X-Timestamp` đã ký | Giới hạn request hợp lệ trong một **cửa sổ thời gian**. | Không chặn replay trong cửa sổ ấy. |
-| `X-Nonce` đã ký | Định danh một lần sử dụng trong phạm vi hợp đồng. | Không chặn lặp nếu server không lưu. |
-| **Replay database** | Chỉ cho **một atomic claim** thành công cho một replay key. | Không tự xác thực HMAC, không cấp quyền, không đảm bảo giao dịch đúng một lần. |
-| **Idempotency store** | Tránh thực hiện lại **cùng thao tác nghiệp vụ** khi có retry hợp lệ. | Không thay credential authentication hoặc chống phát lại nguyên request. |
-| **Authorization** | Quyết định principal đã xác thực có quyền trên action/resource. | Không bảo đảm chữ ký đúng hoặc nonce chưa dùng. |
+| `HMAC-SHA256` | Authenticity/integrity of **signed bytes** via shared secret. | Does not remember prior request usage. |
+| Signed `X-Timestamp` | Bounds request validity to a **time window**. | Does not prevent replays within that window. |
+| Signed `X-Nonce` | Identifies a single use within the contract scope. | Does not block repeats unless the server stores it. |
+| **Replay database** | Permits only **one successful atomic claim** per replay key. | Does not verify HMAC, grant permissions, or ensure exactly-once transactions. |
+| **Idempotency store** | Prevents re-executing **the same business operation** across valid retries. | Does not replace credential authentication or verbatim replay blocking. |
+| **Authorization** | Decides whether the authenticated principal has access to the action/resource. | Does not guarantee a valid signature or fresh nonce. |
 
-Một attacker không có secret có thể **sao chép** nguyên request và chữ ký còn hạn. Attacker không cần đoán nonce mới. Một replay database đúng thiết kế vẫn từ chối bản sao vì nonce đã được claim.
+An attacker without the secret can **copy** the exact request and still-valid signature. The attacker does not need to guess a fresh nonce. A properly designed replay database still rejects the copy because the nonce was already claimed.
 
-**Hai định nghĩa cần tách:**
+**Two definitions to separate:**
 
-- *Client nonce uniqueness:* sinh nonce ngẫu nhiên đủ lớn để việc trùng một cách vô ý cực hiếm.
-- *Server nonce uniqueness:* một record có cùng scope **không thể được ghi nhận thành công hai lần đồng thời** trong thời gian request có thể được chấp nhận.
+- *Client nonce uniqueness:* generating random nonces large enough that accidental collisions are negligible.
+- *Server nonce uniqueness:* a record in the same scope **cannot be successfully inserted twice concurrently** during the time the request can be accepted.
 
-Client có thể tạo nonce bằng `SecureRandom` 16 byte (128 bit) rồi biểu diễn bằng 32 ký tự hex chữ thường. Nhưng chỉ **unique constraint hoặc atomic conditional write** của replay database mới cưỡng chế server-side uniqueness.
+The client may generate a 16-byte (128-bit) nonce with `SecureRandom` and format it as 32 lowercase hex chars. Yet only the replay database's **unique constraint or atomic conditional write** enforces server-side uniqueness.
 
-## 3. Luồng xác minh và vị trí của database
+## 3. Verification flow and the database's position
 
 ```mermaid
 sequenceDiagram
-    participant C as Client HMAC
+    participant C as HMAC Client
     participant G as Gateway/Ingress
     participant V as HMAC Verifier
     participant K as Credential Registry
     participant D as Replay Database
     participant A as Authorization
     participant B as Business Handler
-    C->>C: Sinh timestamp + nonce, ký canonical request
+    C->>C: Generate timestamp + nonce, sign canonical request
     C->>G: HTTP request + keyId + timestamp + nonce + tag
-    G->>V: Request tại trust boundary
+    G->>V: Request at trust boundary
     V->>V: Reject malformed/duplicate/oversized
-    V->>K: Tra credential theo keyId
+    V->>K: Lookup credential by keyId
     K-->>V: ACTIVE principal + secret
-    V->>V: Dựng lại canonical request + so HMAC bytes
-    V->>V: Kiểm timestamp freshness
-    V->>D: INSERT nonce nếu chưa tồn tại (atomic)
-    alt Nonce mới, claim thành công
+    V->>V: Rebuild canonical request + compare HMAC bytes
+    V->>V: Check timestamp freshness
+    V->>D: INSERT nonce if absent (atomic)
+    alt Fresh nonce, claim succeeds
         D-->>V: INSERTED
         V->>A: Principal, action, resource
         A-->>V: Authorized
-        V->>B: Thực thi với request đã được xác minh
-    else Nonce đã tồn tại
+        V->>B: Execute with verified request
+    else Nonce already exists
         D-->>V: DUPLICATE
         V-->>C: Reject replay
-    else Không thể quyết định
+    else Indeterminate
         D-->>V: Unavailable/timeout
         V-->>C: Fail closed
     end
 ```
 
-Vị trí của **atomic claim** là phần quan trọng:
+The position of the **atomic claim** is critical:
 
-1. Kiểm HTTP grammar, kích thước, signed headers và chính sách endpoint.
-2. Tra credential đáng tin, kiểm credential còn hiệu lực và thuật toán/version được phép.
-3. Tự dựng canonical request từ **method/URI/header/body thực nhận**, tính HMAC và so tag.
-4. Kiểm timestamp đã ký còn trong freshness window.
-5. **Sau khi HMAC + freshness đúng**, claim `(credentialId, nonce)` bằng **một thao tác nguyên tử** trong replay database.
-6. Chỉ claim thành công mới được đi tiếp tới authorization và business logic; **không tạo business side effect trước khi claim**.
+1. Check HTTP grammar, size limits, signed headers, and endpoint policy.
+2. Look up the trusted credential, verify it is active, and verify allowed algorithm/version.
+3. Reconstruct the canonical request from **actual received method/URI/headers/body**, compute HMAC, and compare tags.
+4. Check that the signed timestamp is inside the freshness window.
+5. **After HMAC + freshness succeed**, claim `(credentialId, nonce)` with **one atomic operation** in the replay database.
+6. Proceed to authorization and business logic only when the claim succeeds; **never create business side effects before claiming**.
 
-Có thể kiểm **cú pháp** timestamp/nonce trước HMAC để giảm tải, nhưng không được **ghi nonce** khi chữ ký chưa được chứng minh đúng.
+Timestamp/nonce **syntax** may be checked before HMAC to shed load, yet **nonces must never be recorded** until the signature is proven valid.
 
-### Vì sao không claim trước HMAC?
+### Why not claim before HMAC?
 
-Giả sử request của client thật dùng nonce `N`. Attacker không có secret nhưng biết hoặc đoán giá trị `N`, rồi gửi một tag giả cùng nonce ấy. Nếu server ghi nonce **trước** khi verify HMAC, nonce bị “chiếm” và request hợp lệ sau đó sẽ bị từ chối. Đây là **nonce poisoning/DoS logic**.
+Suppose a legitimate client's request uses nonce `N`. An attacker without the secret learns or guesses `N` and submits a forged tag with that nonce. If the server writes the nonce **before** verifying HMAC, the nonce is "occupied" and the subsequent legitimate request gets rejected. This is **nonce poisoning / logical DoS**.
 
-Vì vậy replay database nên phục vụ những request **đã qua xác thực mật mã**, không phải nơi hứng mọi nonce mà Internet khai báo.
+Hence the replay database should serve requests **that have passed cryptographic authentication**, not act as a sink for every nonce claimed from the Internet.
 
-## 4. Khóa duy nhất trong replay database: lưu theo scope nào?
+## 4. Unique key in the replay database: which scope to store?
 
-Chọn scope là một quyết định giao thức, không đơn giản là chọn một cột làm primary key.
+Choosing scope is a protocol decision, not simply picking a column for a primary key.
 
-Một contract minh họa dùng:
+An illustrative contract uses:
 
 ```text
 replayKey = (credentialIdentity, nonce)
 ```
 
-Trong API mà mỗi `X-Key-Id` ánh xạ duy nhất một credential, đã được HMAC bảo vệ và không có alias, `credentialIdentity` có thể chính là `keyId` chuẩn hóa.
+In an API where each `X-Key-Id` maps uniquely to a single credential, is HMAC-protected, and has no aliases, `credentialIdentity` can be the normalized `keyId`.
 
-| Phạm vi uniqueness | Ưu điểm | Rủi ro/điều kiện |
+| Uniqueness scope | Advantages | Risks/conditions |
 | --- | --- | --- |
-| `(keyId, nonce)` | Dễ triển khai với credential registry rõ ràng. | Cùng secret hoặc cùng credential có nhiều key ID alias có thể tạo namespace không mong muốn. |
-| `(stableCredentialId, nonce)` | Tách ID nội bộ đáng tin khỏi text key ID do caller gửi. | Registry phải gán identity ổn định và gắn với secret/version. |
-| `(principalId, nonce)` | Nonce dùng một lần trên toàn principal. | Các thiết bị/client khác nhau cùng principal có thể va chạm ngoài ý muốn; cần rõ scope. |
-| `(tenantId, credentialId, nonce)` | Hữu ích nếu credential ID không duy nhất toàn hệ thống. | Tenant phải lấy từ registry đã xác minh, không từ header tự khai chưa tin. |
-| `nonce` toàn cục | Mô hình uniqueness rộng. | Không nhất thiết cần; tăng write contention/collision giữa các client. |
+| `(keyId, nonce)` | Simple to implement with an explicit credential registry. | Same secret or credential having multiple key ID aliases can create unintended namespaces. |
+| `(stableCredentialId, nonce)` | Decouples trusted internal ID from caller-sent key ID text. | Registry must assign stable identities bound to secrets/versions. |
+| `(principalId, nonce)` | Nonce single-use across the whole principal. | Different devices/clients sharing a principal might collide unexpectedly; requires clear scope. |
+| `(tenantId, credentialId, nonce)` | Useful when credential IDs are not globally unique. | Tenant must come from the verified registry, not an untrusted self-declared header. |
+| Global `nonce` | Broad uniqueness model. | Often unnecessary; raises write contention/collisions across clients. |
 
-**Đề xuất:** dùng **stable credential identity** từ registry làm khóa namespace, cộng nonce canonical. Không coi một trường `X-Tenant-Id` tùy ý là cách chia namespace đáng tin.
+**Recommendation:** use a **stable credential identity** from the registry as the namespace key, plus the canonical nonce. Never treat an arbitrary `X-Tenant-Id` header as a trustworthy namespace separator.
 
-### Không đưa body hash hoặc timestamp vào replay key khi contract quy định nonce dùng một lần
+### Do not include body hash or timestamp in the replay key when the contract specifies single-use nonces
 
-Sai với semantics “một nonce trên mỗi credential”:
+Incorrect for "one nonce per credential" semantics:
 
 ```text
 replayKey = (credentialId, nonce, bodyHash)
 replayKey = (credentialId, nonce, timestamp)
 ```
 
-Một caller có secret có thể ký **body hoặc timestamp mới nhưng giữ nonce cũ**. Nếu hash/timestamp là một phần của database key, hệ thống coi đó là record khác và để nonce được dùng nhiều lần.
+A caller with the secret could sign a **new body or timestamp while reusing an old nonce**. If hash/timestamp is part of the database key, the system treats it as a distinct record and lets the nonce be reused.
 
-Đúng cho contract này:
+Correct for this contract:
 
 ```text
 UNIQUE (credential_id, nonce_hex)
 ```
 
-Body digest, request fingerprint, key ID và timestamp vẫn nên có trong **HMAC signing input**, nhưng database uniqueness **không phụ thuộc** body/timestamp ngoài scope đã chọn.
+Body digest, request fingerprint, key ID, and timestamp still belong in the **HMAC signing input**, yet database uniqueness **does not depend** on body/timestamp outside the chosen scope.
 
-### Có nên lưu hash của nonce không?
+### Should you store a hash of the nonce?
 
-Có thể dùng digest đã chuẩn hóa của `credentialIdentity + nonce` làm storage key để giảm lộ dữ liệu hoặc giới hạn ký tự, nhưng cần cân nhắc domain separation, encoding không nhập nhằng và collision model. Với **nonce 128 bit random, không bí mật**, lưu hex canonical đã validate thường đơn giản và dễ vận hành hơn.
+You can use a standardized digest of `credentialIdentity + nonce` as the storage key to reduce data exposure or restrict characters, provided domain separation, unambiguous encoding, and collision modeling are addressed. With **128-bit random, non-secret nonces**, storing validated canonical hex is usually simpler and easier to operate.
 
-**Không dùng hash “đã mã hóa” làm bằng chứng HMAC**: replay database chỉ lưu trạng thái, còn verifier phải kiểm HMAC bằng secret theo registry.
+**Never use a "hashed" value as HMAC proof**: the replay database stores state only, while the verifier checks HMAC with the registry secret.
 
-## 5. Mô hình record: những cột thực sự cần
+## 5. Record model: columns actually needed
 
-Một record replay tối thiểu có ba nhóm thông tin:
+A minimal replay record has three pieces of information:
 
-- **Khóa duy nhất**: `credential_id` + `nonce_hex`.
-- **Thời điểm được claim**: `first_seen_at` phục vụ điều tra/giám sát.
-- **Thời điểm có thể dọn**: `expires_at` theo freshness policy, **không phải TTL tùy tiện từ khi nhận**.
+- **Unique key**: `credential_id` + `nonce_hex`.
+- **Claim time**: `first_seen_at` for investigation/monitoring.
+- **Cleanup eligibility time**: `expires_at` per freshness policy, **not an arbitrary TTL from receipt time**.
 
-Một mô hình PostgreSQL minh họa:
+An illustrative PostgreSQL model:
 
 ```sql
 CREATE TABLE hmac_replay_nonce (
@@ -186,42 +186,42 @@ CREATE TABLE hmac_replay_nonce (
         CHECK (nonce_hex ~ '^[0-9a-f]{32}$')
 );
 
--- Cần tạo quy trình cleanup riêng cho record hết hạn.
--- Index này hỗ trợ tìm dữ liệu hết hạn, nhưng phát sinh overhead ghi.
+-- Separate cleanup process needed for expired records.
+-- This index helps locate expired data, though it adds write overhead.
 CREATE INDEX idx_hmac_replay_nonce_expiry
     ON hmac_replay_nonce (expires_at);
 ```
 
-Đây là **DDL PostgreSQL**, không phải cú pháp SQL đa hệ quản trị. Với throughput cao, cần tính tới partitioning, index bloat, vacuum, WAL, HA và cleanup; không copy schema vào production mà chưa sizing.
+This is **PostgreSQL DDL**, not cross-RDBMS SQL syntax. For high throughput, account for partitioning, index bloat, vacuuming, WAL, HA, and cleanup; never copy a schema to production without sizing.
 
-### Có nên thêm trường `status`?
+### Should a `status` column be added?
 
-Có hệ thống muốn phân biệt `CLAIMED`, `PROCESSING`, `COMPLETED`, `FAILED`. Cần xác định rõ **hợp đồng replay** trước khi thêm:
+Some systems want to distinguish `CLAIMED`, `PROCESSING`, `COMPLETED`, `FAILED`. Clarify the **replay contract** before adding it:
 
-- Một nonce **đã claim** phải **không được claim lần hai** trong thời gian nó có hiệu lực, kể cả business processing sau đó thất bại.
-- Nếu cho phép “release nonce” sau business fail, attacker hoặc client có thể phát lại **cùng request**; tính dùng một lần không còn được bảo đảm.
-- Trạng thái xử lý nghiệp vụ, kết quả retry và transaction là trách nhiệm của **idempotency store/workflow state**, không nên gộp vào cơ chế nonce nếu không có thiết kế chính thức.
+- A **claimed** nonce must **not be claimed a second time** during its validity span, even if downstream business processing fails.
+- Allowing a "nonce release" on business failure lets attackers or clients replay **the exact same request**; single-use guarantees break.
+- Business execution states, retry outcomes, and transactions belong to the **idempotency store / workflow state**, not the nonce mechanism unless explicitly designed.
 
-Đối với bài học này, record không có cờ `completed`; **row tồn tại nghĩa là nonce đã được sử dụng**.
+For this lesson, records have no `completed` flag; **row presence means the nonce has already been used**.
 
-### Bảo vệ thông tin lưu trữ
+### Protecting stored data
 
-Nonce **không phải secret**, nhưng metadata kết hợp `credentialId`, IP, thời điểm, path và correlation ID có thể nhạy cảm. Không lưu shared secret hoặc raw full signature trong replay database. Quản lý quyền đọc/ghi, backup, logs, retention và mã hóa at-rest theo chính sách tổ chức.
+Nonces **are not secrets**, yet metadata combining `credentialId`, IP, timestamps, paths, and correlation IDs can be sensitive. Never store shared secrets or full raw signatures in the replay database. Manage read/write access, backups, logs, retention, and encryption at rest per organizational policy.
 
-## 6. Ghi nhận nguyên tử: không `SELECT` rồi `INSERT` theo hai bước rời
+## 6. Atomic recording: never `SELECT` then `INSERT` in two steps
 
-Cách sai:
+Flawed pattern:
 
 ```text
 Instance A: SELECT ... WHERE key=K -> none
 Instance B: SELECT ... WHERE key=K -> none
 Instance A: INSERT key=K -> succeeds
-Instance B: INSERT key=K -> succeeds (nếu không có unique constraint)
+Instance B: INSERT key=K -> succeeds (without a unique constraint)
 Instance A: ACCEPT
 Instance B: ACCEPT
 ```
 
-Hai request giống hệt có thể đến cùng lúc qua hai verifier instances. Nếu tính duy nhất chỉ là `SELECT` rồi `INSERT` không có ràng buộc transaction/uniqueness, cả hai có thể cho request đi tiếp.
+Two identical requests can arrive simultaneously at two verifier instances. If uniqueness relies on `SELECT` followed by `INSERT` without transaction/uniqueness enforcement, both can proceed.
 
 ### 6.1. PostgreSQL: `INSERT ... ON CONFLICT DO NOTHING`
 
@@ -239,17 +239,17 @@ VALUES (
 ON CONFLICT (credential_id, nonce_hex) DO NOTHING;
 ```
 
-Trong JDBC, các marker `:credential_id` là **pseudocode cho parameter bind**, không phải dấu `?` của `PreparedStatement`. Query JDBC thật sử dụng placeholder `?`.
+In JDBC, `:credential_id` markers are **parameter-binding pseudocode**, not `PreparedStatement`'s `?` placeholders. Real JDBC queries use `?` placeholders.
 
-Kết quả cần đọc chính xác:
+Read the result accurately:
 
-- **1 row inserted:** claim thành công, record mới.
-- **0 row inserted do conflict:** nonce đã tồn tại, reject replay.
-- **SQLException/timeout/unknown transaction outcome:** không biết chắc đã ghi hay chưa → **fail closed**, không trả ACCEPT.
+- **1 row inserted:** claim succeeded, fresh record.
+- **0 rows inserted due to conflict:** nonce already exists, reject replay.
+- **SQLException/timeout/unknown transaction outcome:** uncertain whether written → **fail closed**, never return ACCEPT.
 
-**Không nuốt SQLException và coi như “nonce chưa được dùng”.** Cũng không cần chạy một `SELECT` trước insert; **unique constraint + atomic insert** là nguồn quyết định.
+**Never swallow `SQLException` and assume "nonce unused."** Likewise, no `SELECT` is needed before inserting; **unique constraint + atomic insert** is the arbiter.
 
-### 6.2. JDBC Java 17: repository minh họa
+### 6.2. Java 17 JDBC: illustrative repository
 
 ```java
 import java.sql.Connection;
@@ -267,9 +267,9 @@ public final class JdbcReplayRepository {
     }
 
     /**
-     * Gọi CHỈ SAU HMAC + freshness pass.
-     * @return true nếu insert mới; false nếu record đã tồn tại.
-     * @throws SQLException nếu database không quyết định được.
+     * Call ONLY AFTER HMAC + freshness pass.
+     * @return true if newly inserted; false if record already exists.
+     * @throws SQLException if the database cannot decide.
      */
     public boolean claim(
             String credentialId, String nonceHex, long expiresAtEpoch)
@@ -304,45 +304,45 @@ public final class JdbcReplayRepository {
 }
 ```
 
-**Điều kiện áp dụng code JDBC:**
+**Conditions for applying this JDBC code:**
 
-- Cần PostgreSQL driver, `DataSource` và database được cấu hình; đoạn này **không phải chương trình runnable độc lập chỉ với JDK**.
-- Với `autoCommit=true` như nhiều pool mặc định, lệnh insert hoàn tất tại transaction riêng. Nếu dùng transaction do framework quản lý, **chỉ coi claim bền vững khi commit thành công**; không cho business side effect bên ngoài transaction trước khi biết transaction đã commit theo policy.
-- Khi request dùng transaction bao cả nonce claim và business write, rollback làm claim cũng biến mất. Nếu đây không phải semantics mong muốn, phải quyết định tách transaction/đảm bảo retry qua idempotency. Không tự đánh đồng database commit với việc payment tới hệ thống ngoài đã diễn ra.
-- `expiresAtEpoch` phải được tính từ signed timestamp và freshness policy trước khi gọi, **không lấy `now+300` mặc định**.
-- Kết quả update count và tính chất isolation phụ thuộc driver/DB, cần chạy integration test trên phiên bản database dùng thật.
-- Nếu timeout sau khi DB đã commit, ứng dụng có thể không biết claim đã tồn tại hay chưa. **Không cho request đi tiếp khi outcome chưa rõ**.
+- Requires a PostgreSQL driver, `DataSource`, and configured database; this snippet is **not a standalone JDK-only runnable program**.
+- With `autoCommit=true` as in many pools, the insert commits in its own transaction. When using framework-managed transactions, **treat the claim as durable only after commit succeeds**; prevent external business side effects before commit per policy.
+- If a transaction wraps both nonce claim and business write, a rollback also removes the claim. If that is not the desired semantics, separate the transactions and handle retries via idempotency. Never equate a local database commit with an external payment call having taken place.
+- `expiresAtEpoch` must be computed from the signed timestamp and freshness policy before calling, **never defaulted to `now+300`**.
+- Update counts and isolation guarantees depend on the driver/DB; run integration tests against the actual database version used.
+- If a timeout occurs after the DB already committed, the application may not know whether the claim persisted. **Never let the request proceed when the outcome is unknown**.
 
-### 6.3. Tạo lập TTL trong database quan hệ
+### 6.3. Implementing TTL in a relational database
 
-PostgreSQL **không tự xóa row theo `expires_at`** chỉ vì có index. Cần một quy trình cleanup có kiểm soát:
+PostgreSQL **does not auto-delete rows by `expires_at`** merely because an index exists. A controlled cleanup process is required:
 
 ```sql
--- Ví dụ logic dọn theo thời gian phía database.
+-- Example database-side time-based cleanup logic.
 DELETE FROM hmac_replay_nonce
 WHERE expires_at < clock_timestamp();
 ```
 
-Với lưu lượng lớn, **không** nên chạy một DELETE không giới hạn trên bảng lớn trong giờ cao điểm. Dùng batch/partition/retention worker, giám sát dead tuples/WAL và giới hạn transaction. Dọn hết hạn chỉ an toàn nếu expiry thật sự nằm **sau mốc cuối cùng request đó có thể được chấp nhận** với clock skew/margin được thiết kế.
+Under heavy traffic, **avoid** running unbounded `DELETE`s on large tables during peak hours. Use batching/partitioning/retention workers, monitor dead tuples/WAL, and bound transaction sizes. Expiration cleanup is safe only if expiry truly lies **past the latest time that request could ever be accepted**, accounting for designed clock skew/margins.
 
-Có thể partition table theo thời gian để drop dữ liệu theo lô, nhưng **unique constraints qua partition** cần được thiết kế cẩn thận. Nếu partition theo thời gian và unique key vô tình trở thành `(credential, nonce, day)`, **một nonce có thể được claim ở hai partition khác nhau** trong cùng freshness window gần ranh giới ngày. Không được đổi phạm vi uniqueness ngầm khi tối ưu dữ liệu.
+Time-based table partitioning allows batch drops, yet **unique constraints across partitions** require careful design. If partitioning by time forces the unique key to become `(credential, nonce, day)`, **one nonce can be claimed in two separate partitions** near day boundaries within the same freshness window. Never weaken uniqueness scope silently while optimizing storage.
 
-## 7. Redis cũng có thể làm replay database
+## 7. Redis can also serve as a replay database
 
-“Replay database” không nhất thiết là hệ SQL. Redis thường được sử dụng vì thao tác claim atomically với TTL gọn:
+A "replay database" does not have to be SQL. Redis is commonly used because its atomic claim with TTL is concise:
 
 ```text
 SET hmac:replay:<credentialId>:<nonceHex> 1 NX EX <ttlSeconds>
 ```
 
-Ký hiệu `<...>` là placeholder. Ý nghĩa:
+Angle brackets `<...>` denote placeholders. Meaning:
 
-- `NX`: chỉ đặt key nếu **chưa tồn tại**.
-- `EX <ttlSeconds>`: đặt expiry ngay trong **cùng thao tác atomic**.
-- Trả về thành công (`OK`) → request được claim; không thành công vì key đã có (`nil/null` theo client) → replay.
-- Network error, timeout hoặc kết quả không xác định → **fail closed**.
+- `NX`: set only if the key **does not exist yet**.
+- `EX <ttlSeconds>`: set expiration inside the **same atomic operation**.
+- Success (`OK`) → request claimed; failure because key exists (`nil/null` depending on client) → replay.
+- Network error, timeout, or indeterminate result → **fail closed**.
 
-Tránh:
+Avoid:
 
 ```text
 GET key
@@ -351,151 +351,151 @@ if absent:
     EXPIRE key 300
 ```
 
-Đây là **check-then-act race**. Nếu SET và EXPIRE tách rời, có thể tạo key không TTL khi process crash hoặc có thể cùng ACCEPT giữa hai node.
+This is a **check-then-act race**. Splitting `SET` and `EXPIRE` can leave TTL-less keys on process crash or let two nodes both ACCEPT.
 
-### Redis: nhanh không đồng nghĩa luôn bền vững khi failover
+### Redis: fast does not automatically mean durable on failover
 
-Một lệnh `SET NX EX` atomic **trên authoritative Redis instance** không tự bảo đảm:
+An atomic `SET NX EX` **on an authoritative Redis instance** does not by itself guarantee:
 
-- Dữ liệu được ghi đủ bền trước khi phản hồi.
-- Replica đã nhận claim trước khi failover.
-- Hai region với Redis riêng không đồng thời chấp nhận cùng replay key.
-- TTL không bị hết hạn sớm do wall clock/expiry policy sai.
-- Bộ nhớ không bị eviction xóa nonce còn hiệu lực.
+- Writes are durably persisted before acknowledging.
+- Replicas received the claim prior to failover.
+- Two regions with separate Redis clusters cannot concurrently accept the same replay key.
+- TTLs do not expire early due to wall-clock/expiry issues.
+- Memory eviction never drops still-valid nonces.
 
-Vì vậy cần chọn kiến trúc theo threat model: mức rủi ro của một replay lọt qua, vùng triển khai, khả năng mất commit lúc failover, chính sách eviction, latency, kích thước và chi phí.
+Choose architecture according to the threat model: impact of a slipped replay, deployment regions, commit loss on failover, eviction policies, latency, footprint, and cost.
 
-**Không dùng Redis cache eventual-consistent theo vùng như thể đó là một unique constraint toàn cục** khi request có thể đến nhiều vùng đồng thời.
+**Do not treat a regionally eventually-consistent Redis cache as a global unique constraint** when requests can hit multiple regions concurrently.
 
-### PostgreSQL hay Redis?
+### PostgreSQL or Redis?
 
-| Tiêu chí | PostgreSQL unique row | Redis `SET NX EX` |
+| Criterion | PostgreSQL unique row | Redis `SET NX EX` |
 | --- | --- | --- |
-| Điều kiện atomic cơ bản | Unique constraint + insert. | `SET NX` trên một primary. |
-| Expiry | Cleanup/partition tự quản lý. | TTL gắn trực tiếp vào key. |
-| Durable commit | Có cơ chế WAL/transaction tùy cấu hình. | Phụ thuộc persistence, replication và failover policy. |
-| Latency/write throughput | Cần đo index/transaction/WAL. | Thường phù hợp thao tác key ngắn, cần đo memory và HA. |
-| Multi-region | Cần authoritative DB topology/consistency. | Cần authoritative routing hoặc giao thức consistency được bảo đảm. |
-| Audit/debug | SQL có thể dễ truy vấn record/metadata. | Key-value tối giản, audit thường phải kết hợp telemetry. |
-| Dữ liệu hết hạn | Phải dọn không làm phá uniqueness. | TTL tự hết, nhưng phải dự phòng drift và eviction. |
-| Khi store lỗi | **Fail closed**. | **Fail closed**. |
+| Baseline atomicity | Unique constraint + insert. | `SET NX` on one primary. |
+| Expiry | Self-managed cleanup/partitioning. | Built-in key TTL. |
+| Durable commit | WAL/transactions depending on config. | Depends on persistence, replication, and failover policy. |
+| Latency/write throughput | Benchmark indexes/transactions/WAL. | Often suits short-lived keys; benchmark memory and HA. |
+| Multi-region | Needs authoritative DB topology/consistency. | Needs authoritative routing or guaranteed consistency protocol. |
+| Audit/debug | SQL readily queries records/metadata. | Minimal key-value; auditing usually relies on telemetry. |
+| Expired data | Must clean up without breaking uniqueness. | Auto-expires, yet requires drift and eviction safeguards. |
+| On store failure | **Fail closed**. | **Fail closed**. |
 
-Lựa chọn phụ thuộc yêu cầu latency, durability, compliance, lưu lượng, key distribution, khả năng vận hành và ảnh hưởng nếu một replay được chấp nhận. Không có lựa chọn nào miễn kiểm thử concurrency và failover.
+The choice depends on latency, durability, compliance, throughput, key distribution, operability, and the impact of a missed replay. Neither option exempts you from concurrency and failover testing.
 
-## 8. Tính thời gian giữ record: tránh TTL quá ngắn
+## 8. Computing record retention: avoiding too-short TTLs
 
-**Sai TTL** là một lỗi bảo mật nghiêm trọng vì database có thể “quên” nonce trong khi request **vẫn đủ mới** để được xác minh.
+**Wrong TTL** is a serious security bug because the database can "forget" a nonce while the request remains **fresh enough** to verify.
 
-Định nghĩa:
+Definitions:
 
-- `T`: timestamp trong request, đã được HMAC bảo vệ, đơn vị UTC epoch seconds.
-- `N`: thời điểm server kiểm freshness.
-- `P`: khoảng cho phép request **trễ/cũ** (past window).
-- `F`: khoảng cho phép timestamp **đi trước** server (future window).
+- `T`: request timestamp, HMAC-protected, in UTC epoch seconds.
+- `N`: server freshness check time.
+- `P`: allowed **past/late** window.
+- `F`: allowed **future** lead tolerance.
 
-Freshness hợp lệ khi:
+Freshness is valid when:
 
 \[
 N - P \le T \le N + F
 \]
 
-Suy ra khoảng mà một request với timestamp cố định `T` có thể được nhận hợp lệ:
+Hence the range when a request with fixed timestamp `T` can be accepted validly:
 
 \[
 T - F \le N \le T + P
 \]
 
-Vậy **mốc muộn nhất** mà một replay còn có thể lọt freshness check là `T+P`. Database phải giữ record đến **sau mốc này** với margin phù hợp:
+Thus the **latest point** a replay can still pass freshness is `T+P`. The database must retain the record **past this point** with an adequate margin:
 
 \[
 \mathrm{expiresAt} = T + P + \mathrm{safetyMargin}
 \]
 
-Khi ghi vào store có TTL tính từ hiện tại:
+When writing to a store taking relative TTL from now:
 
 \[
 \mathrm{ttlSeconds} = \mathrm{expiresAt} - N
 \]
 
-### Ví dụ với cửa sổ ±300 giây
+### Example with a ±300-second window
 
 ```text
 Signed timestamp T = 1767225600
 Past window P      = 300 seconds
 Future window F    = 300 seconds
 
-Request có thể hợp lệ khi:
+Request can be valid when:
   T - 300 <= N <= T + 300
 
-Nếu nhận sớm ở N = T - 300:
+If received earliest at N = T - 300:
   (T + 300) - (T - 300) = 600 seconds
 
-TTL 300 giây kể từ lúc claim sớm sẽ hết ở N = T:
-  nhưng request vẫn hợp lệ thêm 300 giây.
+A 300s TTL from earliest claim expires at N = T:
+  yet the request stays valid for 300 more seconds.
 ```
 
-Với margin 60 giây, record nên tồn tại tới ít nhất `T+360`. Tại lần nhận sớm nhất, TTL tương ứng **660 giây**.
+With a 60-second margin, the record should survive until at least `T+360`. At earliest receipt, the corresponding TTL is **660 seconds**.
 
-### Trường hợp freshness bất đối xứng
+### Asymmetric freshness case
 
 ```text
 P = 180 seconds
 F = 30 seconds
 T = 1767225600
 
-Chấp nhận từ N = T-30 đến N = T+180
-Khoảng chấp nhận toàn phần = 210 giây
-Record cần giữ tới ít nhất T+180 (+ margin)
+Accepted from N = T-30 to N = T+180
+Full acceptance span = 210 seconds
+Record must be kept until at least T+180 (+ margin)
 ```
 
-**Đừng nhầm P và F:** past window `P` quyết định **thời điểm nhận muộn nhất**; future window `F` quyết định **thời điểm nhận sớm nhất**.
+**Do not mix up P and F:** past window `P` sets the **latest acceptance time**; future window `F` sets the **earliest acceptance time**.
 
-### Kiểm đồng hồ và expiration source
+### Clock monitoring and expiration source
 
-Nếu database clock khác verifier clock, expiry có thể đến sớm so với một verifier đang chậm. Các node/regions phải được đồng bộ và có một giới hạn skew đáng tin; safety margin dựa trên số đo/threat model chứ không phải hằng số ngẫu nhiên. Nếu clock jump/drift vượt giả định, nên fail closed hoặc cô lập node cho tới khi thời gian ổn định.
+If the database clock diverges from the verifier clock, expiration can happen early relative to a slower verifier. Nodes/regions must be synchronized with a trusted skew bound; base safety margins on measurements and threat models rather than guesswork. If clock jumps/drift exceed assumptions, fail closed or isolate the node until time stabilizes.
 
-**Không dùng `System.nanoTime()` để tạo Unix timestamp**. `nanoTime` đo khoảng thời gian nội bộ JVM, không gắn với mốc UTC.
+**Never use `System.nanoTime()` for Unix timestamps**. `nanoTime` measures internal JVM intervals unrelated to UTC epoch.
 
-## 9. Ước lượng dung lượng và chiến lược retention
+## 9. Capacity estimation and retention strategy
 
-Tính sơ bộ số record còn hiệu lực:
+Rough estimate of active records:
 
 \[
 \text{activeRecords} \approx \text{validSignedRequestsPerSecond} \times \text{averageRetentionSeconds}
 \]
 
-Ví dụ, dịch vụ nhận **5.000 request HMAC hợp lệ/giây**, mỗi nonce tồn tại trung bình **600 giây**:
+For example, a service receiving **5,000 valid HMAC requests/second**, each nonce retained on average **600 seconds**:
 
 ```text
 5,000 records/second × 600 seconds = 3,000,000 active records
 ```
 
-Con số đó **chưa** tính overhead index, allocator, metadata, replication, backup hay write amplification. Nếu chạy ở tốc độ này, lựa chọn SQL/Redis cần benchmark thực tế và quy trình cleanup/partition rõ ràng.
+This figure **excludes** index overhead, allocators, metadata, replication, backups, or write amplification. At this rate, SQL/Redis choices require realistic benchmarks and clear cleanup/partitioning plans.
 
-### Dung lượng database ảnh hưởng bảo mật như thế nào?
+### How does database capacity affect security?
 
-- Nếu store đầy và tự **evict nonce còn hiệu lực**, replay có thể lọt qua.
-- Nếu retention quá dài, chi phí tăng và áp lực tài nguyên có thể làm verifier từ chối request hợp lệ.
-- Nếu cleanup dùng clock hoặc partition boundary sai, record bị xóa trước khi hết freshness.
-- Nếu API cho request chưa xác minh ghi nonce, attacker không có secret có thể làm đầy kho.
+- If the store fills up and **evicts live nonces**, replays can slip through.
+- If retention is excessive, costs climb and resource exhaustion can reject valid requests.
+- If cleanup uses wrong clocks or partition boundaries, records vanish before freshness ends.
+- If the API lets unverified requests write nonces, attackers without secrets can fill the store.
 
-Đưa **claim sau HMAC**, dùng rate limits, giới hạn kích thước request, quota credential, giám sát dung lượng và **fail closed** khi store không còn đảm bảo uniqueness. Không tự chuyển sang cho phép request không kiểm replay để giảm áp lực hệ thống.
+Place **claims after HMAC**, enforce rate limits, request size limits, credential quotas, capacity monitoring, and **fail closed** when uniqueness can no longer be guaranteed. Never switch to skipping replay checks to relieve load.
 
-## 10. Java 17+: mô phỏng replay database và verifier HMAC
+## 10. Java 17+: simulating a replay database and HMAC verifier
 
-Ví dụ sau là chương trình **có thể chạy độc lập trên Java 17+**, không phụ thuộc PostgreSQL/Redis. Nó cho thấy chính xác **hợp đồng của replay database** trước khi thay bằng repository production:
+The following example is a **standalone runnable Java 17+ program** requiring no PostgreSQL or Redis. It demonstrates the exact **replay database contract** before swapping in a production repository:
 
-- `ReplayStore.claim` trả **true** nếu record mới được claim, **false** nếu đã dùng.
-- `LocalAtomicStore` dùng `ConcurrentHashMap.compute` tạo một atomic claim trong **một JVM**, có expiry theo timestamp.
-- Verifier tính HMAC-SHA256 trên method, authority, URI, Content-Type, key ID, timestamp, nonce và SHA-256 raw body.
-- Signature là `v1=` + **43 ký tự Base64URL không padding** (tag HMAC-SHA256 đầy đủ 32 byte).
-- Credential registry kiểm ACTIVE; replay claim diễn ra **sau HMAC và freshness**, trước authorization.
-- Test từ chối tag sai, nonce trùng, timestamp đã hết hạn, key bị revoke, store unavailable và principal không đủ quyền.
-- Test concurrency cho hai threads cùng claim một replay key và phép tái sử dụng nonce sau expiry trong store **với nhận xét policy đi kèm**.
+- `ReplayStore.claim` returns **true** if a new record is claimed, **false** if already used.
+- `LocalAtomicStore` uses `ConcurrentHashMap.compute` for an atomic claim within **one JVM**, with timestamp-based expiry.
+- The verifier computes HMAC-SHA256 over method, authority, URI, Content-Type, key ID, timestamp, nonce, and SHA-256 of raw body.
+- Signature is `v1=` + **43 unpadded Base64URL chars** (full 32-byte HMAC-SHA256 tag).
+- The credential registry checks ACTIVE status; replay claim occurs **after HMAC and freshness**, before authorization.
+- Tests reject invalid tags, duplicate nonces, expired timestamps, revoked keys, unavailable store, and unauthorized principals.
+- Tests concurrency with two threads claiming the same replay key and nonce reuse after store expiry **with an accompanying policy caveat**.
 
-### 10.1. Hợp đồng `REPLAY-DB-V1` của ví dụ
+### 10.1. Example `REPLAY-DB-V1` contract
 
-Endpoint cố định:
+Fixed endpoint:
 
 ```text
 POST https://api.example.test/v1/payments?orderId=42
@@ -505,16 +505,16 @@ X-Timestamp: 1767225600
 X-Nonce: 87a3d56ea72d40af89f5b68cb3e831d4
 ```
 
-Chỉ chấp nhận:
+Accepts only:
 
 - Method `POST`, authority `api.example.test`, path `/v1/payments`, query `orderId=42`.
-- `application/json` và body raw bytes tối đa 64 KiB.
-- Key ID ASCII giới hạn, timestamp 10–11 chữ số epoch seconds không leading zero, nonce đúng **32 hex lowercase**.
-- Chuỗi canonical nối bằng LF, **không có LF cuối**, body SHA-256 biểu diễn hex chữ thường.
-- HMAC-SHA256, full tag, Base64URL no padding.
-- Freshness `P=F=300` giây; record expiry `T + P + 60`.
-- Replay key `(keyId, nonce)`, với giả định mỗi key ID ánh xạ một credential riêng.
-- Không định nghĩa cơ chế header duplicate ở trong record; **HTTP adapter phải reject duplicate trước khi tạo request model**.
+- `application/json` and raw body bytes up to 64 KiB.
+- Bounded ASCII key ID, 10–11 digit epoch-seconds timestamp without leading zeros, nonce of exact **32 lowercase hex chars**.
+- Canonical string joined with LF, **no trailing LF**, body SHA-256 in lowercase hex.
+- HMAC-SHA256, full tag, unpadded Base64URL.
+- Freshness `P=F=300` seconds; record expiry `T + P + 60`.
+- Replay key `(keyId, nonce)`, assuming each key ID maps to a distinct credential.
+- Duplicate headers are not handled inside the record; **the HTTP adapter must reject duplicates before creating the request model**.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -896,35 +896,35 @@ public final class ReplayDatabaseDemo {
 }
 ```
 
-Chạy sau khi lưu đúng tên `ReplayDatabaseDemo.java` trên JDK 17+:
+Run after saving as `ReplayDatabaseDemo.java` on JDK 17+:
 
 ```bash
 javac ReplayDatabaseDemo.java
 java ReplayDatabaseDemo
 ```
 
-### Code minh họa **không chứng minh** những gì?
+### What does the illustrative code **not prove**?
 
-1. `LocalAtomicStore` chỉ atomic trong **một process**, không chia sẻ giữa service instances/regions, không bền vững sau restart và không có cleanup.
-2. Replay key demo dựa vào `keyId`, với giả định registry ánh xạ key ID duy nhất. Production nên dùng **stable credential identity** đã kiểm chứng.
-3. HTTP adapter thật phải reject duplicate `X-Nonce`/`X-Signature`, malformed URI/query/headers, unsupported content coding và body vượt hạn **trước** khi cấp request model cho verifier.
-4. `Predicate<String>` chỉ minh họa authorization. Business thật phải kiểm principal, action, resource/tenant và điều kiện liên quan.
-5. Request trong code dùng fixed endpoint và JSON raw bytes; không phải canonicalizer HTTP tổng quát và không kiểm proxy/gateway thực.
-6. `Clock.fixed` dùng cho test. Production cần đồng bộ, giám sát clock và xử lý clock skew.
-7. Mã không tự cung cấp idempotency transaction, event outbox, payment side effects hoặc secret manager; chúng cần thiết kế/test riêng.
+1. `LocalAtomicStore` is atomic only within **one process**, not shared across service instances/regions, not durable across restarts, and has no cleanup.
+2. The demo replay key relies on `keyId`, assuming the registry maps unique key IDs. Production should use a verified **stable credential identity**.
+3. Real HTTP adapters must reject duplicate `X-Nonce`/`X-Signature`, malformed URI/query/headers, unsupported content encodings, and oversized bodies **before** handing the request model to the verifier.
+4. `Predicate<String>` only illustrates authorization. Real business logic must check principal, action, resource/tenant, and relevant rules.
+5. Requests in the code use a fixed endpoint and raw JSON bytes; this is not a general HTTP canonicalizer and does not test real proxies/gateways.
+6. `Clock.fixed` is for testing. Production needs clock sync, monitoring, and skew handling.
+7. The code does not provide idempotency transactions, event outboxes, payment side effects, or a secret manager; those need dedicated design and testing.
 
-**Không khẳng định code đã được chạy trong môi trường production** chỉ vì nó có thể biên dịch. Unit test cần bổ sung integration test trên **DB driver, transaction manager, cluster và gateway thật**.
+**Never claim code is production-ready** simply because it compiles. Unit tests must be supplemented by integration tests against the **real DB driver, transaction manager, cluster, and gateway**.
 
-## 11. Concurrent requests: các race phải được thử
+## 11. Concurrent requests: races must be tested
 
-Một replay database không chỉ cần một unit test chạy tuần tự:
+A replay database needs more than sequential unit tests:
 
 ```text
 verify(request) -> ACCEPT
 verify(request) -> REPLAY
 ```
 
-Nó còn phải đứng vững khi hai requests tới cùng lúc:
+It must also hold up when two requests arrive simultaneously:
 
 ```mermaid
 sequenceDiagram
@@ -941,18 +941,18 @@ sequenceDiagram
     B-->>B: Reject replay
 ```
 
-**Kết quả mong đợi:** Chính xác **một claim mới thành công**; mọi request không claim được phải **không tạo side effect**. Nếu hai instance cùng ACCEPT, điều tra:
+**Expected outcome:** Exactly **one new claim succeeds**; every request that fails to claim must **produce no side effects**. If two instances both ACCEPT, investigate:
 
-- Cả hai có đang dùng cùng replay DB/namespace không?
-- Có dùng `SELECT` rồi `INSERT` ngoài transaction/constraint không?
-- Có ghi vào hai region không đồng bộ eventual-consistent không?
-- Database dùng replica read mà không ghi vào authoritative primary không?
-- Một đường đi qua gateway có bỏ qua claim không?
-- Key có chứa bodyHash/timestamp/route tạo hai replay keys khác nhau không?
+- Are both pointing at the same replay DB/namespace?
+- Is code using `SELECT` then `INSERT` outside a transaction/constraint?
+- Are writes going to two asynchronously replicated regions?
+- Is the database querying a read replica instead of writing to the authoritative primary?
+- Is some route through the gateway bypassing the claim?
+- Does the key include bodyHash/timestamp/route creating two distinct replay keys?
 
-### Crash sau khi claim
+### Crash after claim
 
-Có thể xảy ra:
+This can happen:
 
 ```text
 HMAC verified
@@ -960,34 +960,34 @@ HMAC verified
     -> process crashes before business transaction
 ```
 
-Retry **nguyên request** sẽ bị đánh dấu replay. Đây là hành vi đúng với “nonce chỉ một lần”, nhưng có thể làm client không biết transaction đã hoàn thành chưa.
+Retrying the **verbatim request** will be flagged as replay. That is proper behavior for "single-use nonces," yet the client may not know whether the transaction finished.
 
-Không giải quyết bằng cách **xóa nonce vừa claim để retry nguyên request**, vì như vậy có thể cho replay lọt qua khi business side effect đã xảy ra. Thay vào đó dùng **retry với nonce mới** và **Idempotency-Key có scope/fingerprint**, theo kiến trúc nghiệp vụ.
+Do not solve this by **deleting the claimed nonce to allow verbatim retries**, as doing so can let replays slip through when business side effects already occurred. Instead, use **retries with a fresh nonce** and a scoped/fingerprinted **Idempotency-Key**, per business architecture.
 
-### Nếu replay claim và business transaction dùng cùng DB?
+### What if replay claim and business transaction share the same DB?
 
-Có thể thiết kế transaction bao cả hai, nhưng phải định nghĩa rõ:
+A single transaction can wrap both, provided semantics are clearly defined:
 
-- Nếu rollback toàn transaction, claim cũng biến mất → liệu retry nguyên request được phép trong hợp đồng không?
-- Nếu commit claim trước business, request có thể đã claim nhưng chưa tạo giao dịch.
-- Nếu business gửi event/network call ngoài DB transaction trước commit, việc rollback không thu hồi side effect.
+- If the whole transaction rolls back, the claim vanishes too → is re-sending the exact same request permitted under the contract?
+- If the claim commits before business work, the request may be claimed without creating the transaction.
+- If business logic sends external events/network calls outside the DB transaction before commit, rollbacks cannot undo those external side effects.
 
-**Không hứa “exactly once” chỉ nhờ một unique constraint nonce.** Với thanh toán hoặc workflow bất đồng bộ, có thể cần transactional outbox, idempotency state machine, reconciliation và cơ chế retry an toàn.
+**Never promise "exactly once" solely from a nonce unique constraint.** For payments or asynchronous workflows, transactional outboxes, idempotency state machines, reconciliation, and safe retry mechanisms may be required.
 
-## 12. Multi-instance, multi-region, HA và failover
+## 12. Multi-instance, multi-region, HA, and failover
 
-### 12.1. Mọi instance phải nhìn thấy cùng quyết định claim
+### 12.1. Every instance must observe the same claim decision
 
-Nếu mỗi verifier giữ `HashSet` local:
+If each verifier holds a local `HashSet`:
 
 ```text
-Instance A: nonce N chưa có -> ACCEPT
-Instance B: nonce N chưa có -> ACCEPT
+Instance A: nonce N absent -> ACCEPT
+Instance B: nonce N absent -> ACCEPT
 ```
 
-Cùng request sẽ được chấp nhận hai lần. `ConcurrentHashMap.putIfAbsent` chỉ giải quyết concurrency **bên trong một JVM**, không giải quyết hệ phân tán.
+The same request will be accepted twice. `ConcurrentHashMap.putIfAbsent` solves concurrency **inside one JVM**, not across distributed systems.
 
-### 12.2. Hai region ghi độc lập cũng có thể cùng accept
+### 12.2. Two regions writing independently can also both accept
 
 ```mermaid
 flowchart LR
@@ -998,47 +998,47 @@ flowchart LR
     D1 -. "eventual replication" .-> D2
 ```
 
-Nếu replication chưa tới, cả hai region có thể claim thành công. Với yêu cầu chống replay mạnh, cần **một authoritative decision** có tính nhất quán phù hợp hoặc phân vùng request sao cho cùng replay key chỉ có một điểm quyết định có thể kiểm chứng.
+If replication has not arrived yet, both regions can claim successfully. For strong replay protection, you need **one authoritative decision** with appropriate consistency, or request partitioning so each replay key has a single verifiable decision point.
 
-Một số mô hình khả thi:
+Possible models:
 
-- **Single authoritative store** với routing, circuit breaker và fail-closed khi không liên lạc được.
-- **Partition ownership theo credential** với cơ chế chuyển quyền/fencing an toàn, không có hai leader đồng thời.
-- **Database có giao thức consensus/strong consistency** đáp ứng yêu cầu, dù đổi lại latency và complexity.
+- **Single authoritative store** with routing, circuit breakers, and fail-closed behavior when unreachable.
+- **Per-credential partition ownership** with safe handover/fencing so two leaders never operate concurrently.
+- **Consensus/strongly consistent database** meeting requirements, trading off latency and complexity.
 
-Không có lựa chọn nào tự được đảm bảo chỉ vì nhãn “multi-region” hoặc “HA” trong tên dịch vụ.
+No option is automatically guaranteed merely because "multi-region" or "HA" appears in a service's name.
 
-### 12.3. Failover và lost writes
+### 12.3. Failover and lost writes
 
-Một primary có thể trả claim success rồi fail trước khi replica nhận record. Sau failover, database mới **không còn biết nonce đã được claim**; request cũ có thể bị chấp nhận lại.
+A primary may report claim success and then fail before replicas receive the record. After failover, the new database **no longer knows the nonce was claimed**; old requests can be accepted again.
 
-Test vận hành phải xác định durability/ack semantics của database và thời điểm trả ACCEPT. Nếu không đạt mức bảo đảm theo threat model, cần đổi kiến trúc hoặc **fail closed trong giai đoạn trạng thái replay không đáng tin**.
+Operational tests must determine the database's durability/acknowledgment semantics and when ACCEPT is returned. If the threat model's guarantees are not met, change the architecture or **fail closed while replay state is untrusted**.
 
-### 12.4. Khi timeout sau write
+### 12.4. Timeouts after writes
 
-DB có thể commit record nhưng response timeout. Verifier **không được tự coi đây là “chưa có record” rồi cho request đi tiếp**.
+The DB may commit a record while the response times out. Verifiers **must never treat this as "record absent" and let the request proceed**.
 
-- Nếu kết quả claim không xác định → **không thực thi business**.
-- Nếu client retry nguyên request, có thể bị REPLAY vì DB đã ghi; đây là kết quả chấp nhận được của at-most-once claim.
-- Client có thể gửi request mới nonce mới với idempotency key cũ và kiểm business state.
+- If claim outcome is unknown → **do not execute business logic**.
+- If the client retries verbatim, it may receive REPLAY because the DB did write; that is an acceptable outcome of at-most-once claims.
+- The client can send a fresh request with a new nonce and the old idempotency key and inspect business state.
 
-Phân biệt việc replay database **đã claim** với giao dịch nghiệp vụ **đã thành công**.
+Distinguish the replay database **having claimed** from the business transaction **having succeeded**.
 
-## 13. Ranh giới giữa replay database và idempotency database
+## 13. Boundary between the replay database and the idempotency database
 
-Đây là khác biệt quan trọng nhất với các API POST.
+This is the most important distinction for POST APIs.
 
 | Replay database | Idempotency database |
 | --- | --- |
-| Key thường là `(credentialId, nonce)`. | Key thường là `(principal/tenant, operation, Idempotency-Key)`. |
-| Chống **phát lại cùng attempt đã ký**. | Chống **thực thi lặp cùng ý định nghiệp vụ** qua nhiều attempts hợp lệ. |
-| Ghi sau HMAC/freshness, trước side effect. | Thường phối hợp transaction/business state. |
-| Record chỉ tồn tại trong freshness retention. | Retention theo đặc tính nghiệp vụ và SLA retry. |
-| Duplicate → reject replay. | Duplicate phù hợp fingerprint → có thể trả kết quả cũ. |
-| Không hiểu `amount` hay `orderId`. | Thường kiểm request fingerprint/action/resource. |
-| Không đảm bảo exactly-once payment. | Hỗ trợ idempotent business, vẫn cần transaction/outbox khi cần. |
+| Key is usually `(credentialId, nonce)`. | Key is usually `(principal/tenant, operation, Idempotency-Key)`. |
+| Prevents **replaying the same signed attempt**. | Prevents **re-executing the same business intent** across multiple valid attempts. |
+| Written after HMAC/freshness, before side effects. | Typically coordinated with transactions/business state. |
+| Records survive only for freshness retention. | Retention reflects business needs and retry SLAs. |
+| Duplicate → reject replay. | Duplicate matching fingerprint → may return prior result. |
+| Unaware of `amount` or `orderId`. | Often verifies request fingerprint/action/resource. |
+| Does not guarantee exactly-once payment. | Supports idempotent business logic, still needing transactions/outbox as appropriate. |
 
-### Ví dụ timeout sau khi tạo thanh toán
+### Example timeout after creating a payment
 
 ```text
 Attempt 1:
@@ -1053,47 +1053,47 @@ Attempt 2:
   X-Nonce: N2
   X-Timestamp: T2
   HMAC: HMAC(K, canonical request including N2)
-  Business result: return existing payment, not create another
+  Business result: return existing payment, do not create another
 ```
 
-Nonce `N2` mới nên **không** bị replay database từ chối. Idempotency store mới biết đây là cùng thao tác có thể trả lại kết quả trước đó. `Idempotency-Key` và các trường nghiệp vụ liên quan cần được ký hoặc ràng buộc tương đương theo contract.
+Fresh nonce `N2` should **not** be rejected by the replay database. The idempotency store recognizes the same operation and returns the earlier result. `Idempotency-Key` and relevant business fields must be signed or equivalently bound per contract.
 
-Nếu cùng idempotency key nhưng body/payment recipient khác, ứng dụng phải **reject conflict**, không tái sử dụng kết quả không đúng request.
+If the same idempotency key is sent with a different body/payment recipient, the application must **reject the conflict**, never reusing a mismatched result.
 
-**Không chọn replay key = Idempotency-Key.** Một idempotency key được phép tái sử dụng trên những retry hợp lệ; nonce theo hợp đồng lại phải là giá trị dùng một lần.
+**Never set replay key = Idempotency-Key.** An idempotency key is meant to be reused across legitimate retries; a nonce by contract must be single-use.
 
-## 14. Key rotation và namespace trong replay database
+## 14. Key rotation and namespaces in the replay database
 
-Ví dụ credential đổi:
+Example credential transition:
 
 ```text
-merchant-a-k1 -> secret K1, đang bị thu hồi
+merchant-a-k1 -> secret K1, being revoked
 merchant-a-k2 -> secret K2, ACTIVE
 ```
 
-Với replay scope theo `keyId`:
+With replay scoped by `keyId`:
 
-- Cùng nonce text `N` ở k1 và k2 là hai database keys khác nhau.
-- Request mang k2 phải **được ký bằng K2**, có key ID k2 trong signed headers.
-- Request mang k1 đã revoked phải bị từ chối **trước claim** dù tính HMAC với K1 có thể ra tag đúng.
-- Đổi key không nhất thiết đổi grammar nonce, expiry formula hay signature encoding nếu signing contract giữ nguyên.
-- Cần tính đến những request hợp lệ đang bay trong **overlap window**: credential policy quyết định k1 có được chấp nhận tới thời điểm nào.
+- The same nonce text `N` under k1 and k2 produces two distinct database keys.
+- Requests carrying k2 must **be signed with K2**, with key ID k2 in signed headers.
+- Requests carrying revoked k1 must be rejected **before claiming**, even if computing HMAC with K1 matches.
+- Rotating keys need not alter nonce grammar, expiry formulas, or signature encoding if the signing contract stays unchanged.
+- Account for valid in-flight requests during the **overlap window**: credential policy dictates until when k1 remains accepted.
 
-### Tránh lỗi alias
+### Avoiding alias bugs
 
-Nếu k1 và k2 thực chất là **hai alias cho cùng một credential/secret** và cùng logical request được xác minh dưới cả hai, hai namespace `(keyId,nonce)` có thể vô tình cho phép “replay xuyên alias”. Một thiết kế thận trọng sử dụng `stableCredentialIdentity` từ registry sau xác thực để xác định replay key.
+If k1 and k2 are actually **two aliases for the same credential/secret** and the same logical request verifies under both, two `(keyId,nonce)` namespaces could inadvertently allow "cross-alias replay." A conservative design uses `stableCredentialIdentity` from the registry post-authentication to build the replay key.
 
-Không cho client tự chỉ định `credentialIdentity` ngoài chữ ký hoặc tự thử mọi secret cho tới khi HMAC khớp. **Identity cho database key phải đến từ credential đã được xác minh**, không đến từ body/header chưa đáng tin.
+Never let the client specify `credentialIdentity` outside the signature, or try every secret until an HMAC matches. **Database key identity must come from the verified credential**, not untrusted bodies/headers.
 
-### Thu hồi key không có nghĩa xóa replay records ngay
+### Key revocation does not mean deleting replay records immediately
 
-Nếu một key đã bị revoke, mọi request của nó bị từ chối theo credential policy. Nhưng việc **xóa sớm replay records** liên quan key ấy cần cân nhắc trường hợp credential được phục hồi, rollback cấu hình hoặc key alias chuyển đổi. Không nên xóa dữ liệu chống replay đang có hiệu lực chỉ để “dọn cho gọn” khi trạng thái credential thay đổi, trừ khi có quy trình migration/retention đã thiết kế.
+If a key is revoked, all its requests are rejected per credential policy. However, **early deletion of replay records** tied to that key requires caution regarding credential reinstatement, config rollbacks, or key alias changes. Avoid deleting live anti-replay state merely to "tidy up" upon credential state changes unless a designed migration/retention process exists.
 
-Java `Mac.reset()` **không thay secret**; rotation dùng `Mac.init(newKey)` hoặc `Mac` mới.
+Java's `Mac.reset()` **does not swap secrets**; rotation uses `Mac.init(newKey)` or a new `Mac` instance.
 
-## 15. Proxy/gateway: chọn **một** điểm claim có thẩm quyền
+## 15. Proxy/gateway: choose **one** authoritative claim point
 
-Một request HMAC có thể qua:
+An HMAC request can flow through:
 
 ```mermaid
 flowchart LR
@@ -1104,54 +1104,54 @@ flowchart LR
     A --> B["Business service"]
 ```
 
-### Mô hình A: Gateway xác minh HMAC và claim nonce
+### Model A: Gateway verifies HMAC and claims the nonce
 
-Gateway là **authoritative verifier**:
+The gateway is the **authoritative verifier**:
 
-1. Kiểm HTTP raw path/query/signed headers/body đúng trước rewrite.
-2. Tra credential, verify HMAC, freshness và claim nonce trong shared replay DB.
-3. Gán principal qua kênh nội bộ đã xác thực nguồn (ví dụ mTLS/trusted service boundary).
-4. Backend **không claim lại cùng nonce như một request Internet mới**; nó tin bằng chứng nội bộ đúng cách và tiếp tục authorization.
+1. Validate exact raw HTTP path/query/signed headers/body before rewrites.
+2. Look up credential, verify HMAC, freshness, and claim the nonce in the shared replay DB.
+3. Attach principal over an authenticated internal channel (e.g., mTLS/trusted service boundary).
+4. The backend **does not re-claim the same nonce as a fresh Internet request**; it trusts the verified internal assertion appropriately and runs authorization.
 
-Bắt buộc chặn gọi trực tiếp backend và **strip/overwrite** các header principal do client tự gửi, như `X-Authenticated-Client`.
+Block direct backend access and **strip/overwrite** client-sent principal headers such as `X-Authenticated-Client`.
 
-### Mô hình B: Service xác minh HMAC và claim nonce
+### Model B: Service verifies HMAC and claims the nonce
 
-Gateway phải giữ nguyên signing input hoặc chuyển dữ liệu original request được bảo vệ đúng trust boundary. Service tự verify và claim nonce. Nó không tin `X-Original-URI` hay `X-Forwarded-*` do caller có thể kiểm soát nếu gateway chưa lọc/chứng thực.
+The gateway must preserve signing inputs or forward protected original request data across the trust boundary. The service verifies and claims the nonce itself. It never trusts caller-controlled `X-Original-URI` or `X-Forwarded-*` unless sanitized/authenticated by the gateway.
 
-**Lỗi kiến trúc:** Gateway và service **đều claim cùng nonce** trên cùng replay database mà không có delegation semantics. Gateway claim thành công, service thấy duplicate và từ chối mọi request hợp lệ. Phải định nghĩa **một authoritative claim point** hoặc giao thức xác minh nội bộ khác, không sửa bằng cách bỏ replay database.
+**Architectural bug:** Both gateway and service **claim the same nonce** in the same replay database without delegation semantics. The gateway claims successfully, the service sees a duplicate, and every valid request fails. Define **one authoritative claim point** or a distinct internal verification protocol—never "fix" it by removing the replay database.
 
-### Những biến đổi cần kiểm
+### Transformations to verify
 
-| Tình huống qua gateway | Nguy cơ | Kết quả mong đợi |
+| Gateway scenario | Risk | Expected outcome |
 | --- | --- | --- |
-| Gateway xóa `X-Nonce` | Signing input mất dữ liệu. | Reject/fail closed. |
-| Gateway thay nonce hoặc timestamp | HMAC client không khớp. | Reject, không sửa signed metadata âm thầm. |
-| Header nonce bị lặp, tên khác case | Có thể gây first/last parser differential. | Reject duplicate tại ingress. |
-| Gateway rewrite URI/query sau client ký | Canonical request khác. | Verify ở điểm đúng hoặc dùng mapping được bảo vệ. |
-| Proxy parse/re-serialize JSON | Raw body digest thay đổi. | HMAC mismatch trừ khi contract khác được thiết kế rõ. |
-| Proxy chuyển HTTP/1.1 sang HTTP/2 | Header framing/case khác. | Canonicalize HTTP semantics đúng, không ký raw framing. |
-| Hai region riêng nhận replay | Có thể cùng claim. | Authoritative consistent store/routing, test failover. |
-| Gateway verify rồi service claim lại | Từ chối nhầm request hợp lệ. | Chọn một claim boundary. |
-| Backend nhận `X-Authenticated-Client` từ Internet | Identity spoofing. | Strip/overwrite, mạng nội bộ có authentication. |
+| Gateway strips `X-Nonce` | Signing input loses data. | Reject/fail closed. |
+| Gateway modifies nonce or timestamp | Client HMAC mismatches. | Reject, never silently alter signed metadata. |
+| Duplicate nonce headers with differing case | Can trigger first/last parser differentials. | Reject duplicates at ingress. |
+| Gateway rewrites URI/query after client signing | Canonical request diverges. | Verify at proper point or use protected mapping. |
+| Proxy parses/re-serializes JSON | Raw body digest changes. | HMAC mismatch unless explicitly contracted otherwise. |
+| Proxy converts HTTP/1.1 to HTTP/2 | Header framing/casing changes. | Canonicalize HTTP semantics properly, never sign raw framing. |
+| Two separate regions receive replays | Both may claim. | Authoritative consistent store/routing, test failover. |
+| Gateway verifies then service re-claims | Falsely rejects valid requests. | Pick one claim boundary. |
+| Backend accepts `X-Authenticated-Client` from Internet | Identity spoofing. | Strip/overwrite, authenticate internal network. |
 
-## 16. HTTP response, logging và giới hạn tài nguyên
+## 16. HTTP responses, logging, and resource limits
 
-### Phân loại lỗi nội bộ
+### Internal error classification
 
-| Tình huống | Quyết định | Response công khai có thể áp dụng |
+| Scenario | Decision | Applicable public response |
 | --- | --- | --- |
-| Thiếu/sai nonce grammar, duplicate header | Malformed request | 400 hoặc lỗi 4xx theo contract. |
-| Secret/key không tồn tại, đã revoke, tag sai | Authentication failure | 401 hoặc mã xác thực theo scheme. |
-| Timestamp quá cũ/tương lai | Freshness failure | Lỗi xác thực phù hợp, có thể gộp bên ngoài. |
-| Atomic insert báo duplicate | Replay rejected | Lỗi xác thực/replay theo policy; không tạo side effect. |
-| Database timeout/unavailable | Verification unavailable | 503 hoặc lỗi dịch vụ phù hợp, **fail closed**. |
-| Principal không có quyền | Authorization denied | Thường 403. |
-| Idempotency key trùng nhưng fingerprint khác | Business conflict | Có thể 409. |
+| Missing/malformed nonce grammar, duplicate headers | Malformed request | 400 or 4xx error per contract. |
+| Nonexistent/revoked secret/key, bad tag | Authentication failure | 401 or scheme-appropriate auth error. |
+| Timestamp too old or too far in future | Freshness failure | Appropriate auth error, may be grouped externally. |
+| Atomic insert reports duplicate | Replay rejected | Auth/replay error per policy; no side effects. |
+| Database timeout/unavailable | Verification unavailable | 503 or appropriate service error, **fail closed**. |
+| Principal lacks permission | Authorization denied | Usually 403. |
+| Duplicate idempotency key, differing fingerprint | Business conflict | Possibly 409. |
 
-**HTTP 401** gắn với cơ chế HTTP authentication và `WWW-Authenticate` theo chuẩn. API dùng custom `X-Signature` cần định nghĩa response/challenge policy rõ ràng; không giả định mọi custom header tự là một chuẩn `Authorization` scheme.
+**HTTP 401** is tied to standard HTTP authentication and `WWW-Authenticate`. APIs using custom `X-Signature` headers must define an explicit response/challenge policy; never assume any custom header automatically acts as a standard `Authorization` scheme.
 
-Bên ngoài có thể dùng thông điệp không tiết lộ tồn tại của key, trạng thái nonce/credential hoặc sai byte HMAC. Bên trong cần reason codes đủ chính xác:
+Externally, return messages that do not reveal key existence, nonce/credential status, or HMAC byte mismatches. Internally, keep accurate reason codes:
 
 ```text
 malformed_nonce
@@ -1164,131 +1164,131 @@ forbidden_resource
 idempotency_conflict
 ```
 
-### Metrics vận hành
+### Operational metrics
 
-Theo dõi:
+Track:
 
 - `replay_claim_inserted_total`, `replay_claim_duplicate_total`.
-- `replay_claim_unavailable_total` và latency theo percentile.
-- Số records còn hiệu lực, số row cleanup/expired, TTL distribution.
-- Clock skew giữa verifier, DB và các regions.
-- Số request HMAC hợp lệ theo credential class, lưu lượng đột biến.
-- Số lỗi failover/partition và tỷ lệ phát lại sau retry.
-- Business side-effect count, idempotency conflict và transaction retry.
+- `replay_claim_unavailable_total` and latency percentiles.
+- Live record counts, cleaned/expired row counts, TTL distribution.
+- Clock skew across verifiers, DB, and regions.
+- Valid HMAC request counts per credential class and traffic spikes.
+- Failover/partition errors and post-retry replay rates.
+- Business side-effect counts, idempotency conflicts, and transaction retries.
 
-**Không log secret, raw full HMAC tag hoặc body nhạy cảm.** Cân nhắc mask keyId/nonce, tránh ghi đủ chi tiết để tạo lại request chưa hết hạn; lưu correlation ID và metadata không nhạy cảm theo chính sách truy cập/retention.
+**Never log secrets, raw full HMAC tags, or sensitive bodies.** Consider masking keyId/nonce and avoid logging enough detail to reconstruct still-unexpired requests; retain correlation IDs and non-sensitive metadata per access/retention policies.
 
-### Rate limits và khả năng chống DoS
+### Rate limits and DoS resilience
 
-Nonce store thường chịu **write trên mọi request HMAC hợp lệ**. HMAC invalid thì **không ghi**. Giới hạn kích thước URI/headers/body, parse cost, số lượng request theo key/principal và tổng capacity để người nắm credential không gây bão ghi. Khi không thể đảm bảo replay uniqueness, **không evict record active và cho request tiếp tục** chỉ để hệ thống “còn chạy”.
+The nonce store usually takes a **write on every valid HMAC request**. Invalid HMACs **must not write**. Bound URI/header/body sizes, parsing cost, per-key/principal request rates, and total capacity so a credential holder cannot trigger a write storm. When replay uniqueness cannot be guaranteed, **never evict active records and let requests pass** just to keep the system "up."
 
-## 17. Ma trận kiểm thử replay database
+## 17. Replay database test matrix
 
-Bộ test cần có cả unit tests, **database integration tests với driver thật**, concurrency tests qua nhiều verifier và chaos/failover tests trên môi trường được phép.
+The test suite should include unit tests, **database integration tests with the real driver**, multi-verifier concurrency tests, and chaos/failover tests in permitted environments.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Request HMAC đúng, timestamp tươi, nonce mới. | Insert record thành công; request tiếp tục authorization. |
-| 2 | Gửi lại nguyên request khi timestamp còn hạn. | Conflict/duplicate; reject replay. |
-| 3 | Cùng credential+nonce, body khác nhưng ký lại bằng secret đúng. | Reject vì replay key không chứa body hash. |
-| 4 | Cùng credential+nonce, timestamp mới và HMAC mới. | Reject vì replay key không chứa timestamp. |
-| 5 | Cùng credential, nonce mới, tag đúng. | Claim được nếu các điều kiện khác đạt. |
-| 6 | Cùng nonce text, hai credential độc lập với secret đúng. | Theo `(credential,nonce)` scope, mỗi credential claim một lần. |
-| 7 | Hai key ID alias cùng một credential. | Test namespace ổn định, không tạo replay bypass. |
-| 8 | HMAC tag sai nhưng nonce mới. | Reject HMAC, **không ghi record**. |
-| 9 | Sau tag sai, gửi request hợp lệ cùng nonce chưa claim. | Có thể claim thành công. |
-| 10 | Timestamp quá cũ với HMAC đúng. | Reject freshness, không ghi nonce. |
-| 11 | Timestamp quá xa tương lai với HMAC đúng. | Reject freshness, không ghi nonce. |
-| 12 | Signed nonce bị sửa nhưng giữ tag cũ. | HMAC mismatch. |
-| 13 | Nonce thiếu/sai hex/length/whitespace. | Reject malformed. |
-| 14 | Hai `X-Nonce` khác case tên field. | Reject duplicate ở HTTP adapter. |
-| 15 | Hai threads cùng claim một nonce trên một store atomic. | Chính xác một inserted, một duplicate. |
-| 16 | Hai JVM cùng DB primary claim một nonce. | Một insert thành công, một unique conflict. |
-| 17 | Hai service instances dùng local `HashSet` riêng. | Test phát hiện thiết kế sai: có thể cùng accept. |
-| 18 | DB chỉ dùng `SELECT` rồi `INSERT` không unique. | Concurrency test phát hiện race. |
-| 19 | PostgreSQL `ON CONFLICT DO NOTHING` dưới tải concurrent. | Exactly one committed insert đối với key khi không lỗi hạ tầng. |
-| 20 | JDBC SQLException hoặc transaction timeout. | Fail closed, không trả ACCEPT. |
-| 21 | DB commit claim rồi response bị timeout. | Không suy đoán nonce chưa claim; fail closed. |
-| 22 | DB process crash sau claim nhưng trước business write. | Retry bằng nonce mới/idempotency; không mở lại nonce cũ tùy tiện. |
-| 23 | Unique constraint bị thiếu sau migration. | Deployment/integration test fail trước production. |
-| 24 | Nonce record bị dọn trong freshness window. | Test phát hiện replay có thể lọt; sửa TTL/cleanup. |
-| 25 | Nonce được claim tại `T-F`, replay gần `T+P`. | Record vẫn tồn tại; reject replay. |
-| 26 | Window đối xứng ±300s, TTL 300s từ claim sớm nhất. | Test phải phát hiện TTL quá ngắn. |
-| 27 | Window bất đối xứng `P=180,F=30`. | Expiry theo `T+P+margin`, không theo `T+F`. |
-| 28 | Clock server khác DB clock vượt margin. | Reject/cô lập node hoặc xử lý fail closed theo time policy. |
-| 29 | Redis `SET NX EX` cùng key từ hai clients. | Một success, một key-exists. |
-| 30 | Redis dùng `GET` rồi `SET`. | Race test chứng minh không đảm bảo atomic. |
-| 31 | Redis SET thành công nhưng EXPIRE lỗi khi gọi tách rời. | Test phát hiện key không TTL; dùng một atomic command. |
-| 32 | Redis eviction xóa record chưa hết hạn. | Không được để replay được accept; policy fail closed/capacity. |
-| 33 | Redis failover làm mất acknowledged write. | Chaos test đánh giá durability/replay risk. |
-| 34 | PostgreSQL replica lag, app đọc replica để check nonce. | Không dùng read-replica check thay authoritative unique insert. |
-| 35 | Two-region eventual replication claim cùng key. | Test phát hiện double-accept; cần single authority/consistency. |
-| 36 | Region partition khỏi authoritative store. | Fail closed, không dùng cache local như fallback. |
-| 37 | HTTP gateway xác minh/claim, service claim lại cùng nonce. | Kiến trúc test phát hiện double-claim không đúng boundary. |
-| 38 | Gateway xóa/rewrite nonce, timestamp hoặc signed headers. | Signature mismatch/contract reject. |
-| 39 | Proxy sửa query/path/body sau khi ký. | Reject hoặc verify tại trust boundary tương ứng. |
-| 40 | Key ID đổi nhưng tag giữ cũ. | Authentication failure, không đổi replay namespace để bypass. |
-| 41 | Key revoked dù tag với key cũ tính đúng. | Reject credential, không tiếp tục claim. |
-| 42 | HMAC đúng nhưng principal không có quyền với resource. | Authorization deny, không có side effect. |
-| 43 | Retry POST nonce mới, cùng idempotency key/body. | Business không thực hiện hai lần. |
-| 44 | Retry POST cùng idempotency key nhưng body khác. | Business idempotency conflict. |
-| 45 | Hai attempt mới có nonce khác nhưng cùng ý định thanh toán. | Replay DB không chặn; idempotency store mới xử lý. |
-| 46 | Stream body bị cắt/oversized trước HMAC. | Reject, không ghi nonce hoặc side effect. |
-| 47 | Tốc độ request invalid signature tăng mạnh. | Không làm phình nonce store do claim sai thứ tự; rate limits hoạt động. |
-| 48 | Storage gần đầy hoặc cleanup quá chậm. | Monitoring/capacity alert; không xóa record còn hạn. |
-| 49 | Transactional outbox lỗi sau replay claim. | Không báo exactly-once; cơ chế retry/idempotency hợp lệ. |
-| 50 | HTTP/1.1 ↔ HTTP/2 qua proxy với signed metadata giữ nguyên. | Request hợp lệ qua đúng verifier; replay bị chặn toàn cluster. |
+| 1 | Valid HMAC, fresh timestamp, unused nonce. | Insert succeeds; request proceeds to authorization. |
+| 2 | Verbatim request replayed while timestamp is valid. | Conflict/duplicate; reject replay. |
+| 3 | Same credential+nonce, different body, validly re-signed. | Reject because replay key excludes body hash. |
+| 4 | Same credential+nonce, new timestamp and new HMAC. | Reject because replay key excludes timestamp. |
+| 5 | Same credential, fresh nonce, valid tag. | Claim succeeds if other rules pass. |
+| 6 | Same nonce text, two independent credentials with valid secrets. | Under `(credential,nonce)` scope, each credential claims once. |
+| 7 | Two key ID aliases for the same credential. | Test stable namespace without replay bypass. |
+| 8 | Invalid HMAC tag with unused nonce. | Reject HMAC, **do not insert record**. |
+| 9 | After invalid tag, valid request with the same unclaimed nonce. | May claim successfully. |
+| 10 | Expired timestamp with valid HMAC. | Reject freshness, do not record nonce. |
+| 11 | Far-future timestamp with valid HMAC. | Reject freshness, do not record nonce. |
+| 12 | Signed nonce altered while keeping old tag. | HMAC mismatch. |
+| 13 | Missing/invalid hex/wrong length/whitespace nonce. | Reject malformed. |
+| 14 | Two `X-Nonce` headers differing in field-name case. | Reject duplicate at HTTP adapter. |
+| 15 | Two threads claim the same nonce on an atomic store. | Exactly one inserted, one duplicate. |
+| 16 | Two JVMs claim the same nonce on the same DB primary. | One insert succeeds, one unique conflict. |
+| 17 | Two service instances using separate local `HashSet`s. | Test exposes flawed design: both may accept. |
+| 18 | DB uses `SELECT` then `INSERT` without uniqueness. | Concurrency test exposes race. |
+| 19 | PostgreSQL `ON CONFLICT DO NOTHING` under concurrent load. | Exactly one committed insert per key absent infra failures. |
+| 20 | JDBC `SQLException` or transaction timeout. | Fail closed, never return ACCEPT. |
+| 21 | DB commits claim then response times out. | Never assume nonce unclaimed; fail closed. |
+| 22 | DB process crashes after claim before business write. | Retry with fresh nonce/idempotency; never casually reopen old nonce. |
+| 23 | Unique constraint missing after migration. | Deployment/integration test fails before production. |
+| 24 | Nonce record cleaned up inside freshness window. | Test exposes replay gap; fix TTL/cleanup. |
+| 25 | Nonce claimed at `T-F`, replayed near `T+P`. | Record still exists; reject replay. |
+| 26 | Symmetric ±300s window, 300s TTL from earliest claim. | Test must detect too-short TTL. |
+| 27 | Asymmetric window `P=180,F=30`. | Expiry uses `T+P+margin`, not `T+F`. |
+| 28 | Server clock differs from DB clock beyond margin. | Reject/isolate node or fail closed per time policy. |
+| 29 | Redis `SET NX EX` on same key from two clients. | One success, one key-exists. |
+| 30 | Redis uses `GET` then `SET`. | Race test proves non-atomicity. |
+| 31 | Redis `SET` succeeds yet separate `EXPIRE` fails. | Test catches TTL-less key; use one atomic command. |
+| 32 | Redis eviction drops unexpired record. | Must not let replay pass; capacity/fail-closed policy. |
+| 33 | Redis failover loses acknowledged write. | Chaos test assesses durability/replay risk. |
+| 34 | PostgreSQL replica lag while app reads replica to check nonce. | Never use read-replica checks in place of authoritative unique inserts. |
+| 35 | Two-region eventual replication claims same key. | Test exposes double-accept; needs single authority/consistency. |
+| 36 | Region partitioned from authoritative store. | Fail closed, never fall back to local cache. |
+| 37 | HTTP gateway verifies/claims, service re-claims same nonce. | Architecture test catches misconfigured double-claim boundary. |
+| 38 | Gateway removes/rewrites nonce, timestamp, or signed headers. | Signature mismatch/contract rejection. |
+| 39 | Proxy alters query/path/body after signing. | Reject or verify at the proper trust boundary. |
+| 40 | Key ID altered while keeping old tag. | Authn failure, never switch replay namespace to bypass. |
+| 41 | Revoked key even with valid tag under old key. | Reject credential, do not proceed to claim. |
+| 42 | Valid HMAC yet principal lacks resource permission. | Authorization denies, zero side effects. |
+| 43 | Retry POST with fresh nonce, same idempotency key/body. | Business logic does not execute twice. |
+| 44 | Retry POST with same idempotency key yet different body. | Business idempotency conflict. |
+| 45 | Two fresh attempts with distinct nonces for same payment intent. | Replay DB allows; idempotency store handles deduplication. |
+| 46 | Streamed body truncated/oversized before HMAC. | Reject, write neither nonce nor side effects. |
+| 47 | Spike in invalid-signature requests. | Does not bloat nonce store due to bad ordering; rate limits hold. |
+| 48 | Storage nearly full or cleanup lagging. | Monitoring/capacity alerts; never delete unexpired records. |
+| 49 | Transactional outbox fails after replay claim. | Never claim exactly-once; valid retry/idempotency recovery. |
+| 50 | HTTP/1.1 ↔ HTTP/2 across proxy preserving signed metadata. | Valid requests pass right verifier; replays blocked cluster-wide. |
 
-### Assertions cần có ngoài HTTP status
+### Assertions beyond HTTP status codes
 
-Không đủ nếu test chỉ thấy `401` hay `409`. Hãy assert:
+Merely asserting `401` or `409` is not enough. Assert:
 
-- Một record claim mới được **commit đúng một lần**.
-- Request duplicate không tạo thêm payment, event hoặc message.
-- Tag sai và timestamp hết hạn **không** ghi nonce.
-- Khi hai instance nhận cùng key, đúng **một** node có cơ hội tiếp tục xử lý.
-- Khi DB unavailable, không có code path fallback sang ACCEPT.
-- Hạn dùng record lớn hơn thời điểm muộn nhất timestamp còn valid.
-- Principal/tenant của request đã xác minh, không lấy từ header do caller tự gắn.
-- Retry hợp lệ dùng nonce mới nhưng không tạo tác động trùng nhờ idempotency.
+- One new claim record is **committed exactly once**.
+- Duplicate requests produce no extra payments, events, or messages.
+- Invalid tags and expired timestamps write **zero** nonces.
+- When two instances receive the same key, **exactly one** node proceeds.
+- When DB is unavailable, no code path falls back to ACCEPT.
+- Record expiration exceeds the latest time the timestamp remains valid.
+- Request principal/tenant comes from verified credentials, not caller-attached headers.
+- Valid retries with fresh nonces produce no duplicate effects thanks to idempotency.
 
-## 18. Checklist triển khai replay database
+## 18. Replay database implementation checklist
 
-### Trước khi code
+### Before coding
 
-1. Chốt signing contract: nonce/timestamp/key ID **được HMAC ký** cùng method/URI/headers/body cần bảo vệ.
-2. Chốt nonce grammar (ví dụ 128 bit random, 32 hex lowercase) và generation policy phía SDK.
-3. Chốt **stable credential namespace** và alias/rotation behavior.
-4. Chốt freshness `P/F`, giờ UTC epoch seconds, clock skew budget và mốc kiểm timestamp.
-5. Chốt expiry `T+P+margin` và retention/cleanup strategy.
-6. Chốt consistency, durability và routing khi có nhiều verifier/region.
-7. Chốt một **authoritative claim point** tại gateway hoặc service.
-8. Chốt xử lý DB unavailable, timeout/ambiguous result và yêu cầu fail closed.
+1. Lock down the signing contract: nonce/timestamp/key ID **HMAC-signed** alongside protected method/URI/headers/body.
+2. Lock down nonce grammar (e.g., 128-bit random, 32 lowercase hex) and SDK generation rules.
+3. Lock down **stable credential namespaces** and alias/rotation behavior.
+4. Lock down freshness `P/F`, UTC epoch seconds, clock skew budget, and timestamp check point.
+5. Lock down expiry `T+P+margin` and retention/cleanup strategy.
+6. Lock down consistency, durability, and routing across multiple verifiers/regions.
+7. Lock down **one authoritative claim point** at gateway or service.
+8. Lock down DB unavailability handling, timeout/ambiguous outcomes, and fail-closed rules.
 
-### Trước khi production
+### Before production
 
-1. Chạy golden HMAC vectors và canonical request tests độc lập giữa client/server.
-2. Kiểm unique constraint hoặc atomic NX có hiệu lực **trên DB thật**.
-3. Chạy concurrent races từ nhiều instances và multiple regions.
-4. Kiểm cleanup/TTL ở điểm đầu và cuối freshness window, kể cả clock drift.
-5. Kiểm database failover, network partition và lost acknowledgments.
-6. Kiểm request đi qua proxy/gateway giữ đúng signed input.
-7. Kiểm business authorization và idempotency với retry thật.
-8. Quan sát metrics, alerts, quota, security logs và quyền DB.
-9. Không cho business side effects trước khi replay claim/authorization hoàn thành.
-10. Định kỳ review khi thêm key aliases, thay signing version hoặc mở rộng regions.
+1. Run cross-language golden HMAC vectors and canonical request tests.
+2. Verify unique constraints or atomic `NX` enforcement **on the real DB**.
+3. Run concurrent race tests across multiple instances and multiple regions.
+4. Test cleanup/TTL at both ends of the freshness window, including clock drift.
+5. Test database failovers, network partitions, and lost acknowledgments.
+6. Test requests passing through proxies/gateways preserving signed inputs.
+7. Test business authorization and idempotency under real retries.
+8. Verify metrics, alerts, quotas, security logs, and DB permissions.
+9. Ensure zero business side effects before replay claim/authorization completes.
+10. Re-review periodically when adding key aliases, changing signing versions, or expanding regions.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài tập A — Viết JDBC replay repository
+### Exercise A — Writing a JDBC replay repository
 
-Từ schema PostgreSQL, viết `claim(credentialId, nonce, expiry)` bằng `PreparedStatement` và `INSERT ... ON CONFLICT DO NOTHING`.
+From the PostgreSQL schema, implement `claim(credentialId, nonce, expiry)` using `PreparedStatement` and `INSERT ... ON CONFLICT DO NOTHING`.
 
-**Tiêu chí đạt:** 1 inserted = mới, 0 rows = replay, SQLException = fail closed; test concurrent JDBC sessions cùng credential/nonce chỉ một commit thành công.
+**Pass criteria:** 1 inserted = fresh, 0 rows = replay, `SQLException` = fail closed; concurrent JDBC sessions using the same credential/nonce yield only one committed insert.
 
-### Bài tập B — Tính TTL cho cửa sổ bất đối xứng
+### Exercise B — Calculating TTL for an asymmetric window
 
-Giả sử:
+Given:
 
 ```text
 T = 1767225600
@@ -1297,112 +1297,112 @@ F = 30 seconds
 margin = 30 seconds
 ```
 
-Request có thể được nhận sớm nhất khi `N=T-30` và muộn nhất `N=T+180`. Expiry record tối thiểu:
+The request can arrive earliest at `N=T-30` and latest at `N=T+180`. Minimum record expiry:
 
 ```text
 expiresAt = T + P + margin = 1767225810
-TTL nếu claim sớm nhất N = T-30:
+TTL if claimed earliest at N = T-30:
   (T+180+30) - (T-30) = 240 seconds
 ```
 
-Không dùng `now+P` như công thức chung cho mọi timestamp.
+Never use `now+P` as a universal formula for all timestamps.
 
-### Bài tập C — Kiểm thử multi-region
+### Exercise C — Multi-region testing
 
-Đặt hai verifier tại hai region có thể nhận cùng signed request trong 1 ms. Thực hiện test đối chiếu:
+Deploy two verifiers in two regions capable of receiving the same signed request within 1 ms. Run comparative tests for:
 
-- Hai cache local chỉ eventual-replicate.
-- Một authoritative store có atomic constraint và consistency phù hợp.
-- Store mất kết nối từ một region.
-- Failover ngay sau một claim đã được báo thành công.
+- Two local caches using eventual replication only.
+- One authoritative store with atomic constraints and proper consistency.
+- Store connectivity loss from one region.
+- Failover immediately after an acknowledged claim.
 
-**Tiêu chí đạt:** trong mọi tình huống được cho phép phục vụ, không thể có hai request cùng replay key được ACCEPT; khi không thể bảo đảm, phải fail closed.
+**Pass criteria:** under every permitted serving condition, two requests with the same replay key can never both be ACCEPTED; when guarantees cannot hold, fail closed.
 
-### Bài tập D — Tách replay và idempotency
+### Exercise D — Separating replay and idempotency
 
-Mô phỏng POST thanh toán đã commit nhưng response bị thất lạc.
+Simulate a committed payment POST whose response was lost.
 
-- Retry **nguyên nonce** → replay database reject.
-- Retry bằng **nonce mới và signature mới**, giữ `Idempotency-Key` cũ đã ký → replay database cho claim, idempotency store trả kết quả cũ.
-- Retry cùng idempotency key nhưng body amount khác → idempotency conflict.
-- Client A ký hợp lệ nhưng target resource B → authorization deny.
+- Retry with **same nonce** → replay database rejects.
+- Retry with **fresh nonce and fresh signature**, preserving signed old `Idempotency-Key` → replay database allows claim, idempotency store returns prior result.
+- Retry with same idempotency key yet different body amount → idempotency conflict.
+- Client A validly signs targeting resource B → authorization denies.
 
-**Tiêu chí đạt:** có assertions riêng cho HMAC, freshness, replay, authorization và business idempotency.
+**Pass criteria:** separate assertions for HMAC, freshness, replay, authorization, and business idempotency.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** HMAC-SHA256 và timestamp hợp lệ có đủ để chặn phát lại nguyên request không?
+**Question 1.** Are valid HMAC-SHA256 and a valid timestamp enough to stop verbatim request replays?
 
-*Đáp án:* Không. HMAC xác minh tính đúng của các byte đã ký, timestamp giới hạn thời gian. Trong cửa sổ đó, request cũ vẫn có tag đúng. Cần replay database ghi nhận nonce đã dùng.
+*Answer:* No. HMAC verifies integrity of signed bytes and timestamps bound time. Within that window, an old request still has a valid tag. A replay database is needed to record spent nonces.
 
-**Câu 2.** Vì sao `(credentialId, nonce)` thường phù hợp hơn chỉ lưu nonce toàn cục?
+**Question 2.** Why is `(credentialId, nonce)` usually better than storing nonces globally?
 
-*Đáp án:* Mỗi credential có namespace riêng, tránh cạnh tranh và collision giữa các client độc lập. Nhưng credential identity phải đến từ registry đã xác thực; alias cùng credential cần chính sách riêng.
+*Answer:* Each credential gets its own namespace, avoiding contention and collisions across independent clients. However, credential identity must come from the verified registry; aliases of the same credential need explicit policy.
 
-**Câu 3.** Có nên thêm body hash vào replay key để nhận biết hai request khác nhau không?
+**Question 3.** Should body hash be added to the replay key to distinguish two different requests?
 
-*Đáp án:* Không nếu hợp đồng quy định một nonce chỉ dùng một lần cho credential. Thêm body hash cho phép tái sử dụng nonce với body khác và tag mới.
+*Answer:* No, if the contract specifies one nonce per use per credential. Adding body hash allows reusing the same nonce with a different body and fresh tag.
 
-**Câu 4.** Tại sao không được dùng `SELECT` rồi `INSERT` không có unique constraint?
+**Question 4.** Why must you never use `SELECT` then `INSERT` without a unique constraint?
 
-*Đáp án:* Hai request concurrent có thể cùng đọc “chưa tồn tại” rồi cùng ghi. Cần một **atomic insert-if-absent** và uniqueness constraint ở store có thẩm quyền.
+*Answer:* Two concurrent requests can both read "absent" and both insert. You need an **atomic insert-if-absent** and uniqueness constraint at the authoritative store.
 
-**Câu 5.** PostgreSQL `ON CONFLICT DO NOTHING` trả zero rows nghĩa là gì?
+**Question 5.** What does PostgreSQL `ON CONFLICT DO NOTHING` returning zero rows mean?
 
-*Đáp án:* Với unique key được định nghĩa đúng, insert không thêm row vì record đã tồn tại. Verifier phải từ chối replay, không cho phép request vì query không ném exception.
+*Answer:* With a properly defined unique key, insert added no row because the record already exists. The verifier must reject the replay rather than letting the request pass just because no exception was thrown.
 
-**Câu 6.** Vì sao Redis `GET`/`SET`/`EXPIRE` tách rời là nguy hiểm?
+**Question 6.** Why are separate Redis `GET`/`SET`/`EXPIRE` commands dangerous?
 
-*Đáp án:* Có race giữa kiểm và ghi; nếu process lỗi giữa SET và EXPIRE thì record có thể thiếu TTL. Dùng thao tác `SET ... NX EX` atomic với expiry.
+*Answer:* There is a race between check and write; if the process crashes between `SET` and `EXPIRE`, the record may lack a TTL. Use atomic `SET ... NX EX` with expiration.
 
-**Câu 7.** Với freshness ±300 giây, TTL cố định 300 giây kể từ lần claim có luôn đủ không?
+**Question 7.** With a ±300-second freshness window, is a fixed 300-second TTL from claim time always enough?
 
-*Đáp án:* Không. Timestamp có thể hợp lệ từ `T-300` đến `T+300`. Nonce claim sớm cần được giữ gần 600 giây, cộng safety margin.
+*Answer:* No. A timestamp can be valid from `T-300` to `T+300`. A nonce claimed early must survive nearly 600 seconds, plus a safety margin.
 
-**Câu 8.** Nếu replay database timeout sau khi gửi lệnh insert, có nên coi nonce chưa được dùng không?
+**Question 8.** If the replay database times out after sending the insert command, should the nonce be treated as unused?
 
-*Đáp án:* Không. Insert có thể đã commit nhưng acknowledgment bị mất. Kết quả không xác định phải fail closed; retry dùng nonce mới và idempotency nếu cần.
+*Answer:* No. The insert may have committed while the acknowledgment was lost. Indeterminate outcomes must fail closed; retry with a fresh nonce and idempotency if needed.
 
-**Câu 9.** `ConcurrentHashMap.compute` trên một JVM có chặn được replay qua hai pods không?
+**Question 9.** Does `ConcurrentHashMap.compute` in one JVM stop replays across two pods?
 
-*Đáp án:* Không. Nó chỉ atomic trong một process. Các pods phải dùng authoritative shared store với consistency phù hợp.
+*Answer:* No. It is atomic only within a single process. Pods must use an authoritative shared store with suitable consistency.
 
-**Câu 10.** Gateway và service cùng claim nonce từ cùng một request đã ký có vấn đề gì?
+**Question 10.** What goes wrong if both gateway and service claim the nonce from the same signed request?
 
-*Đáp án:* Claim lần hai bị coi replay, có thể làm tất cả request hợp lệ thất bại. Phải thiết kế một authoritative claim boundary hoặc delegation tin cậy.
+*Answer:* The second claim is flagged as a replay, potentially breaking all valid requests. Design a single authoritative claim boundary or trusted delegation.
 
-**Câu 11.** Nếu key bị revoke, replay database còn cần kiểm nonce không?
+**Question 11.** If a key is revoked, does the replay database still need to check nonces?
 
-*Đáp án:* Không được bỏ credential policy: key revoked phải bị từ chối trước khi claim. Dữ liệu nonce của key cũ vẫn cần retention/migration policy, không xóa bừa khi đổi key.
+*Answer:* Never skip credential policy: revoked keys must be rejected prior to claiming. Old keys' nonce data still needs retention/migration rules rather than arbitrary deletion upon rotation.
 
-**Câu 12.** Replay database có đảm bảo exactly-once payment không?
+**Question 12.** Does a replay database guarantee exactly-once payments?
 
-*Đáp án:* Không. Nó chỉ cưỡng chế một nonce được claim một lần trong window. Crash, retry hợp lệ với nonce mới và external side effects cần idempotency, transactions/outbox và reconciliation riêng.
+*Answer:* No. It only enforces claiming each nonce once per window. Crashes, legitimate fresh-nonce retries, and external side effects still require dedicated idempotency, transactions/outbox, and reconciliation.
 
-**Câu 13.** HMAC đúng và replay database cho claim có chứng minh client được quyền với tenant B không?
+**Question 13.** Do valid HMAC and a successful replay-database claim prove a client is authorized for tenant B?
 
-*Đáp án:* Không. Authorization phải kiểm principal, action và resource riêng; nonce dùng một lần không cấp quyền.
+*Answer:* No. Authorization must evaluate principal, action, and resource separately; a single-use nonce grants no permissions.
 
-**Câu 14.** Vì sao không nên lưu nonce từ request có chữ ký sai?
+**Question 14.** Why should you never record nonces from requests with invalid signatures?
 
-*Đáp án:* Attacker không có secret có thể làm đầy store hoặc chiếm nonce của request hợp lệ. Chỉ claim sau HMAC và freshness pass.
+*Answer:* An attacker without the secret could fill the store or occupy legitimate requests' nonces. Claim only after HMAC and freshness pass.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): cơ chế MAC có khóa, không tự có replay memory.
-- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer vectors cho HMAC-SHA256.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP method, field semantics và request interpretation.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): path/query, percent-encoding trong canonical request.
-- [RFC 4648 — Base16, Base32, and Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): hex và Base64URL cho nonce/signature.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn signature base/covered components, **khác** custom `REPLAY-DB-V1`.
-- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): atomic insert với unique conflict.
-- [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): unique/primary key constraint.
-- [Redis — SET command](https://redis.io/docs/latest/commands/set/): `NX` và TTL trong cùng một thao tác.
-- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): tính HMAC-SHA256.
-- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): hash body, so raw tag.
-- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic compute trong **một JVM**.
-- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): thời điểm kiểm freshness và test với fixed time.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): keyed MAC mechanism without built-in replay memory.
+- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer vectors for HMAC-SHA256.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, field semantics, and request interpretation.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): path/query and percent-encoding in canonical requests.
+- [RFC 4648 — Base16, Base32, and Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): hex and Base64URL for nonces/signatures.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): standard signature base/covered components, **distinct** from custom `REPLAY-DB-V1`.
+- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): atomic insert on unique conflicts.
+- [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): unique/primary key constraints.
+- [Redis — SET command](https://redis.io/docs/latest/commands/set/): `NX` and TTL in one operation.
+- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): computing HMAC-SHA256.
+- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): body hashing, raw tag comparison.
+- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic `compute` within **one JVM**.
+- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): freshness clock and fixed-time tests.
 
-**Ghi nhớ:** **Replay database không chỉ là một cache nhớ nonce**. Nó là nguồn quyết định **atomic, nhất quán và có thời hạn đúng** để mỗi nonce trong phạm vi credential chỉ được claim thành công một lần khi request còn hợp lệ. Hãy ký nonce/timestamp cùng canonical HTTP request bằng HMAC, **verify HMAC và freshness trước khi ghi**, dùng unique constraint hoặc atomic `SET NX`, giữ record ít nhất tới `T+P+margin`, và **fail closed** khi kết quả database không rõ. Qua nhiều instance/gateway/region phải có một điểm claim có thẩm quyền; key rotation, idempotency và **authorization** là các lớp kiểm soát riêng.
+**Remember:** A **replay database is not merely a cache remembering nonces**. It is an **atomic, consistent, properly bounded** decision source ensuring each nonce within a credential's scope is successfully claimed at most once while the request stays valid. Sign nonces/timestamps inside the canonical HTTP request via HMAC, **verify HMAC and freshness before writing**, use unique constraints or atomic `SET NX`, retain records until at least `T+P+margin`, and **fail closed** when database outcomes are unknown. Across instances/gateways/regions, designate one authoritative claim point; key rotation, idempotency, and **authorization** remain distinct control layers.

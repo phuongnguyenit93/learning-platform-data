@@ -1,222 +1,222 @@
-# Đánh giá SSRF surface
+# Assessing SSRF Surface
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài thực hành này, người học có thể:
+After this hands-on practice, learners can:
 
-- Giải thích Server-Side Request Forgery (SSRF) và vì sao chức năng gửi request từ server tạo thêm attack surface.
-- Tìm các điểm nhận URL hoặc tham số có thể điều khiển đích kết nối trong ứng dụng và dịch vụ nền.
-- Lập bản đồ source, sink, trust boundary, network egress và tài nguyên có thể tiếp cận.
-- Đánh giá rủi ro từ redirect, DNS resolution, IPv4/IPv6, parser khác biệt, giao thức và xử lý response.
-- Xác minh SSRF an toàn bằng mock endpoint và hệ thống thử nghiệm được cấp phép.
-- Đề xuất kiểm soát ở ứng dụng, network, cloud metadata, identity và monitoring.
+- Explain Server-Side Request Forgery (SSRF) and why server-initiated requests expand the attack surface.
+- Locate URL inputs or parameters capable of controlling connection targets in applications and background services.
+- Map sources, sinks, trust boundaries, network egress, and reachable resources.
+- Assess risks from redirects, DNS resolution, IPv4/IPv6, parser differentials, protocols, and response handling.
+- Safely verify SSRF using mock endpoints and authorized test environments.
+- Propose controls across application, network, cloud metadata, identity, and monitoring layers.
 
-## 1. Tình huống thực hành
+## 1. Practice Scenario
 
-Một nền tảng thương mại điện tử cho phép người dùng nhập URL ảnh sản phẩm để backend tải ảnh, chuẩn hóa kích thước rồi lưu vào object storage. Một chức năng khác tạo PDF từ URL, còn dịch vụ hỗ trợ có tính năng xem trước liên kết. Nhóm phát triển cho rằng các chức năng này chỉ tải nội dung web công khai.
+An e-commerce platform lets users enter a product image URL for the backend to download, resize, and store in object storage. Another feature generates PDFs from URLs, while the support service provides link previews. The development team assumes these features fetch only public web content.
 
-Trong review kiến trúc, nhóm an ninh phát hiện backend chạy trong private subnet, có quyền truy cập database, object storage, secret manager và cloud metadata endpoint. Bộ tải URL tự động theo redirect, chấp nhận nhiều scheme và không giới hạn địa chỉ đích. Dịch vụ preview còn có thể truy cập từ worker nội bộ.
+During an architecture review, the security team discovers the backend runs in a private subnet with access to databases, object storage, the secret manager, and the cloud metadata endpoint. The URL fetcher automatically follows redirects, accepts multiple schemes, and places no limits on destination addresses. The preview service is also reachable from internal workers.
 
-Nhóm cần xác định các chức năng nào tạo SSRF surface, tài nguyên nào có thể bị tiếp cận từ tiến trình tải URL, và những kiểm soát nào cần được kiểm chứng. Bài thực hành tập trung vào lập bản đồ và đánh giá phòng thủ, sử dụng mock endpoint và môi trường thử nghiệm.
+The team needs to identify which features introduce SSRF surface, which resources the URL-fetching process can reach, and which controls require verification. This practice focuses on mapping and defensive assessment using mock endpoints and a test environment.
 
-## 2. SSRF là gì?
+## 2. What Is SSRF?
 
-Server-Side Request Forgery (SSRF) là tình huống ứng dụng bị khiến gửi request từ phía server tới một đích do người gọi tác động hoặc lựa chọn. Request có thể đi qua mạng, danh tính và quyền của server đang thực hiện nó.
+Server-Side Request Forgery (SSRF) occurs when an application is induced to send a server-side request toward a destination influenced or chosen by the caller. The request traverses the network, identity, and privileges of the server executing it.
 
-SSRF xuất hiện khi ứng dụng nhận URL, hostname, địa chỉ IP hoặc tham số định tuyến từ nguồn không đáng tin rồi dùng chúng để kết nối mà không kiểm soát đầy đủ đích đến. Kẻ tấn công có thể lợi dụng vị trí mạng của server để tiếp cận dịch vụ mà máy khách bên ngoài không thể kết nối trực tiếp.
+SSRF arises when an application accepts a URL, hostname, IP address, or routing parameter from an untrusted source and uses it to connect without adequately constraining the destination. An attacker can leverage the server's network position to reach services that external clients cannot connect to directly.
 
-SSRF không chỉ là việc đọc URL. Một request có thể:
+SSRF is not limited to reading URLs. A request can:
 
-- Gửi dữ liệu tới một endpoint bên ngoài.
-- Gọi dịch vụ nội bộ hoặc management API.
-- Tiếp cận metadata service của cloud.
-- Kích hoạt hành động qua webhook hoặc API có quyền của workload.
-- Tạo request tới một dịch vụ khác với phương thức, header hoặc body do ứng dụng kiểm soát.
-- Làm lộ trạng thái, nội dung response, thời gian phản hồi hoặc tín hiệu kết nối.
+- Transmit data to an external endpoint.
+- Invoke internal services or management APIs.
+- Reach cloud metadata services.
+- Trigger actions via webhooks or APIs carrying the workload's privileges.
+- Craft requests to another service with application-controlled methods, headers, or bodies.
+- Leak status, response contents, timing signals, or connection outcomes.
 
-Mức độ tác động phụ thuộc vào nguồn điều khiển URL, khả năng kết nối của server, danh tính mà server sử dụng, quyền của dịch vụ đích và dữ liệu được trả về hoặc gửi đi.
+Impact depends on how much of the URL is caller-controlled, the server's network connectivity, the identity the server uses, the target service's privileges, and what data is returned or sent out.
 
-## 3. SSRF surface: tìm source và sink
+## 3. SSRF Surface: Finding Sources and Sinks
 
-Để đánh giá SSRF, xác định **source** (dữ liệu có thể ảnh hưởng tới đích request) và **sink** (thành phần thực hiện kết nối). Sau đó lần theo dữ liệu qua parser, queue, worker, proxy và thư viện HTTP.
+To assess SSRF, identify **sources** (inputs able to influence request destinations) and **sinks** (components executing outbound connections). Then trace the data through parsers, queues, workers, proxies, and HTTP libraries.
 
-### 3.1. Source thường gặp
+### 3.1. Common Sources
 
-- URL ảnh, avatar, logo hoặc tài liệu do người dùng nhập.
-- Chức năng import dữ liệu từ URL hoặc tải file từ nguồn bên ngoài.
-- Trình tạo PDF, screenshot, thumbnail, video preview hoặc tài liệu.
-- Link unfurl, rich preview, metadata extraction hoặc crawler.
-- Webhook tester, URL health check, integration setup hoặc callback validation.
-- Chức năng proxy, fetch, mirror, translation hoặc download service.
-- Tham số redirect, callback URL, image URL hoặc feed URL.
-- URL nằm trong file cấu hình, manifest, message queue hoặc job do người dùng khởi tạo.
-- Nội dung được lưu trước đó rồi worker xử lý sau (second-order SSRF).
+- User-supplied image, avatar, logo, or document URLs.
+- Import-from-URL features or external file ingestion.
+- PDF generators, screenshotters, thumbnailers, video previews, or document renderers.
+- Link unfurlers, rich previews, metadata extractors, or crawlers.
+- Webhook testers, URL health checks, integration setups, or callback validators.
+- Proxy, fetch, mirror, translation, or download services.
+- Redirect parameters, callback URLs, image URLs, or feed URLs.
+- URLs embedded in config files, manifests, message queues, or user-triggered jobs.
+- Previously stored content processed later by workers (second-order SSRF).
 
-### 3.2. Sink thường gặp
+### 3.2. Common Sinks
 
-- HTTP client, URL fetcher, browser automation hoặc headless browser.
-- Image/PDF/media processing library có khả năng tải remote resource.
-- XML parser, document converter hoặc package manager có thể tải external entity/resource.
-- Webhook dispatcher, health checker, integration connector hoặc proxy service.
-- Worker, scheduled job hoặc serverless function thực hiện outbound request.
-- SDK của cloud hoặc dịch vụ bên thứ ba sử dụng endpoint do cấu hình ảnh hưởng.
+- HTTP clients, URL fetchers, browser automation, or headless browsers.
+- Image/PDF/media processing libraries capable of fetching remote resources.
+- XML parsers, document converters, or package managers able to load external entities/resources.
+- Webhook dispatchers, health checkers, integration connectors, or proxy services.
+- Workers, scheduled jobs, or serverless functions making outbound requests.
+- Cloud or third-party SDKs whose endpoints are influenced by configuration inputs.
 
-### 3.3. Các đường dữ liệu cần vẽ
+### 3.3. Data Flows to Diagram
 
-Ví dụ một luồng tải ảnh:
+Example image-fetching flow:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|imageUrl| API[API tiếp nhận ảnh]
-    API --> V[Kiểm tra URL và policy]
-    V --> Q[Queue xử lý ảnh]
-    Q --> W[Worker tải ảnh]
-    W --> E[DNS / Network egress]
-    E --> D[Đích HTTP/HTTPS]
-    W --> P[Image processor]
-    P --> S[(Object storage)]
-    W --> L[Audit log]
+    U[User] -->|imageUrl| API[Image Ingestion API]
+    API --> V[URL and Policy Validation]
+    V --> Q[Image Processing Queue]
+    Q --> W[Image Fetch Worker]
+    W --> E[DNS / Network Egress]
+    E --> D[HTTP/HTTPS Target]
+    W --> P[Image Processor]
+    P --> S[(Object Storage)]
+    W --> L[Audit Log]
 ```
 
-Sơ đồ thực tế cần bổ sung DNS resolver, proxy, firewall, route, workload identity, secret, redirect handler, nơi lưu response và hệ thống quan sát. Nếu URL được xử lý qua queue, source và sink có thể nằm ở hai service khác nhau; cần truy vết correlation ID để không bỏ sót.
+Real-world diagrams must add DNS resolvers, proxies, firewalls, routes, workload identities, secrets, redirect handlers, response storage locations, and observability systems. If URLs pass through queues, source and sink may reside in separate services; trace correlation IDs to avoid missing links.
 
-## 4. Chức năng nào cần được kiểm kê?
+## 4. Which Features Need Inventorying?
 
-| Chức năng | Dữ liệu điều khiển đích | Thành phần cần kiểm tra |
+| Feature | Destination-Controlling Input | Components to Inspect |
 |---|---|---|
-| Tải ảnh từ URL | URL ảnh, hostname, port | HTTP client, image decoder, redirect handler |
-| Tạo PDF từ URL | URL trang hoặc resource nhúng | Headless browser, renderer, CSS/image/font fetcher |
-| Preview liên kết | URL bài viết hoặc trang web | Link unfurl service, metadata extractor |
-| Import từ URL | URL file, feed hoặc manifest | Downloader, archive processor, parser |
-| Webhook | Callback URL hoặc endpoint đối tác | Dispatcher, retry worker, signing/authentication |
-| Health check | Hostname/URL kiểm tra | Scheduler, probe service, monitoring agent |
-| Proxy/fetch API | URL và một số header/method | Proxy handler, URL parser, network policy |
-| Document conversion | External resource trong tài liệu | XML/HTML parser, converter, font/image loader |
-| Integration setup | Base URL hoặc endpoint tùy chỉnh | Connector, OAuth callback, service SDK |
-| Scheduled job | URL được lưu trong cấu hình hoặc record | Job scheduler, worker, secret và egress policy |
+| Fetch image from URL | Image URL, hostname, port | HTTP client, image decoder, redirect handler |
+| Generate PDF from URL | Page URL or embedded resources | Headless browser, renderer, CSS/image/font fetcher |
+| Link preview | Article or webpage URL | Link unfurl service, metadata extractor |
+| Import from URL | File, feed, or manifest URL | Downloader, archive processor, parser |
+| Webhooks | Callback URL or partner endpoint | Dispatcher, retry worker, signing/authentication |
+| Health checks | Target hostname/URL | Scheduler, probe service, monitoring agent |
+| Proxy/fetch API | URL and selected headers/methods | Proxy handler, URL parser, network policy |
+| Document conversion | External resources inside documents | XML/HTML parser, converter, font/image loader |
+| Integration setup | Custom base URL or endpoint | Connector, OAuth callback, service SDK |
+| Scheduled jobs | URL stored in config or database record | Job scheduler, worker, secrets, and egress policy |
 
-Không chỉ kiểm tra endpoint công khai. Một request có thể được tạo từ tác vụ nền, event consumer, plugin hoặc thao tác quản trị. Tìm mọi nơi server chủ động kết nối tới địa chỉ do người dùng, đối tác hoặc dữ liệu nhập vào ảnh hưởng.
+Do not inspect only public endpoints. Outbound requests can originate from background tasks, event consumers, plugins, or administrative actions. Locate everywhere the server actively connects to an address influenced by users, partners, or external inputs.
 
-## 5. Xác định tài nguyên có thể tiếp cận
+## 5. Identifying Reachable Resources
 
-SSRF trở nên nghiêm trọng khi tiến trình tải URL có thể kết nối tới vùng mạng hoặc dịch vụ có quyền cao. Lập danh sách đích theo từng môi trường:
+SSRF becomes severe when the URL-fetching process can reach high-privilege network zones or services. List reachable destinations per environment:
 
-- Internet công cộng và domain của đối tác.
-- Private subnet, service nội bộ, database, cache và message broker.
-- VPN, peering, transit gateway, service mesh và Kubernetes service network.
-- Loopback, localhost, link-local và địa chỉ gắn với host/container.
-- Cloud metadata service và API điều khiển tài nguyên.
-- Management plane như Kubernetes API, CI/CD, secret manager và dashboard vận hành.
-- Dịch vụ nội bộ chỉ có thể truy cập từ một workload hoặc security group cụ thể.
+- Public Internet and partner domains.
+- Private subnets, internal services, databases, caches, and message brokers.
+- VPNs, peering, transit gateways, service meshes, and Kubernetes service networks.
+- Loopback, localhost, link-local, and host/container-bound addresses.
+- Cloud metadata services and resource control-plane APIs.
+- Management planes such as Kubernetes APIs, CI/CD, secret managers, and ops dashboards.
+- Internal services reachable only from specific workloads or security groups.
 
-Vẽ đường đi từ worker tới từng vùng, ghi DNS resolver, route, proxy, egress firewall, security group, NetworkPolicy và danh tính được dùng. Một private IP không nhất thiết có thể truy cập từ mọi worker; ngược lại, một worker có quyền rộng có thể đi qua nhiều trust boundary.
+Map paths from the worker to each zone, documenting DNS resolvers, routes, proxies, egress firewalls, security groups, NetworkPolicies, and identities used. A private IP is not necessarily reachable from every worker; conversely, an overprivileged worker can cross multiple trust boundaries.
 
-### 5.1. Cloud metadata và workload identity
+### 5.1. Cloud Metadata and Workload Identities
 
-Một số nền tảng cloud cung cấp metadata endpoint để workload lấy thông tin môi trường hoặc credential gắn với instance. Nếu một SSRF có thể gọi metadata endpoint và đọc response, tác động phụ thuộc cấu hình metadata, cơ chế token, quyền IAM và phạm vi credential được cấp.
+Some cloud platforms expose metadata endpoints allowing workloads to fetch environment info or instance-bound credentials. If an SSRF can invoke the metadata endpoint and read responses, impact depends on metadata config, token mechanisms, IAM permissions, and issued credential scopes.
 
-Đánh giá cần xác minh:
+Assessment must verify:
 
-- Workload có cần truy cập metadata service không?
-- Có thể tắt hoặc giới hạn metadata access cho workload không cần dùng không?
-- Cơ chế bắt buộc token hoặc phiên metadata có được bật không?
-- Credential được cấp có scope tối thiểu, audience và thời hạn phù hợp không?
-- Có giới hạn hop, network namespace hoặc đường truy cập từ container không?
-- Audit log có ghi nhận việc sử dụng danh tính và API cloud sau đó không?
+- Does the workload actually need access to the metadata service?
+- Can metadata access be disabled or restricted for workloads that do not need it?
+- Are mandatory metadata token or session mechanisms enabled?
+- Do issued credentials have minimal scopes, audiences, and lifetimes?
+- Are hop limits, network namespaces, or container access paths restricted?
+- Do audit logs record subsequent identity usage and cloud API calls?
 
-Không kiểm thử bằng cách đọc credential thật từ metadata service. Dùng mock metadata endpoint hoặc môi trường kiểm thử với danh tính không có quyền nhạy cảm; xác minh cấu hình bằng cloud policy và log được cấp phép.
+Never test by reading real credentials from the metadata service. Use mock metadata endpoints or test environments with non-sensitive identities; verify configs using approved cloud policies and logs.
 
-### 5.2. IPv4, IPv6 và địa chỉ đặc biệt
+### 5.2. IPv4, IPv6, and Special-Purpose Addresses
 
-Policy đích phải xét cả IPv4 và IPv6. Một bộ lọc chỉ kiểm tra IPv4 có thể bỏ qua IPv6, IPv4-mapped IPv6 hoặc cách biểu diễn địa chỉ không chuẩn. Cần dùng thư viện IP chuẩn để parse và phân loại địa chỉ; tránh tự viết regex để nhận diện private address.
+Destination policies must evaluate both IPv4 and IPv6. Filters checking only IPv4 can miss IPv6, IPv4-mapped IPv6, or non-standard address representations. Use standard IP libraries to parse and classify addresses; avoid writing custom regexes to detect private addresses.
 
-Đánh giá các nhóm địa chỉ không nên được truy cập từ một URL do người dùng điều khiển, tùy kiến trúc:
+Evaluate address groups that should not be reachable from user-controlled URLs, depending on architecture:
 
-- Loopback và localhost.
+- Loopback and localhost.
 - Private IPv4 ranges.
 - Link-local IPv4/IPv6.
-- Unique local IPv6 và địa chỉ nội bộ tương đương.
-- Multicast, unspecified, reserved và broadcast.
-- IPv4-mapped IPv6 và các dạng biểu diễn địa chỉ tương đương.
-- Dải mạng metadata hoặc control plane do nền tảng sử dụng.
+- Unique local IPv6 and equivalent internal addresses.
+- Multicast, unspecified, reserved, and broadcast.
+- IPv4-mapped IPv6 and equivalent address notations.
+- Platform-specific metadata or control-plane ranges.
 
-Danh sách dải địa chỉ cần được quản lý bằng thư viện và policy cập nhật. Không dựa vào một danh sách tĩnh thiếu IPv6 hoặc dải đặc thù của nền tảng.
+Address blocklists must be maintained through libraries and updated policies. Never rely on static lists omitting IPv6 or platform-specific ranges.
 
-## 6. Các biến thể SSRF và đường vòng phổ biến
+## 6. SSRF Variants and Common Bypasses
 
-### 6.1. Direct SSRF và blind SSRF
+### 6.1. Direct SSRF and Blind SSRF
 
-**Direct SSRF** xảy ra khi ứng dụng trả nội dung response hoặc thông tin đích về cho người gọi. **Blind SSRF** xảy ra khi ứng dụng gửi request nhưng không trả nội dung response trực tiếp; tín hiệu có thể chỉ xuất hiện qua thời gian, log, callback hoặc side effect.
+**Direct SSRF** occurs when the application returns response contents or target details to the caller. **Blind SSRF** occurs when the application sends the request without returning the response body directly; signals may surface only via timing, logs, callbacks, or side effects.
 
-Không có response body không đồng nghĩa không có SSRF. Với blind SSRF, cần kiểm tra log outbound, DNS query, callback từ hệ thống thử nghiệm do tổ chức kiểm soát và trạng thái xử lý của worker.
+Lack of a response body does not mean no SSRF exists. For blind SSRF, inspect outbound logs, DNS queries, callbacks to organization-controlled test endpoints, and worker processing states.
 
-### 6.2. Redirect
+### 6.2. Redirects
 
-Một URL public có thể trả redirect tới một địa chỉ khác. Nếu ứng dụng chỉ kiểm tra URL ban đầu rồi tự động theo redirect, request tiếp theo có thể vượt qua policy.
+A public URL may return a redirect to a different address. If the application validates only the initial URL and automatically follows redirects, subsequent requests can bypass policy.
 
-Kiểm soát cần xem xét:
+Controls to examine:
 
-- Tắt tự động follow redirect khi không cần.
-- Nếu cho phép redirect, kiểm tra lại từng đích sau mỗi bước.
-- Giới hạn số lần redirect và số lần đổi scheme/host/port.
-- Không chuyển tiếp Authorization, Cookie hoặc header nhạy cảm sang host khác.
-- Kiểm tra lại DNS và IP của mỗi đích mới.
+- Disable automatic redirect following when unneeded.
+- If redirects are permitted, re-validate every destination at each hop.
+- Cap redirect counts and scheme/host/port changes.
+- Never forward `Authorization`, `Cookie`, or sensitive headers to another host.
+- Re-verify DNS and IPs for every new target.
 
-### 6.3. DNS rebinding và thay đổi kết quả phân giải
+### 6.3. DNS Rebinding and Resolution Shifts
 
-Hostname có thể phân giải thành một IP khi validation diễn ra rồi trả về IP khác khi client kết nối. Nếu ứng dụng kiểm tra DNS một lần nhưng thư viện HTTP tự phân giải lại, policy có thể bị vượt qua.
+A hostname may resolve to one IP during validation and return another IP when the client connects. If the application checks DNS once while the HTTP library re-resolves separately, policies can be bypassed.
 
-Thiết kế cần kiểm tra kết quả phân giải ngay trước khi kết nối và bảo đảm kết nối thực tế tới địa chỉ đã được kiểm tra. Khi có nhiều A/AAAA record, đánh giá tất cả theo policy; từ chối nếu có địa chỉ không được phép. Cần giữ đúng hostname cho TLS certificate validation và SNI trong khi kiểm soát địa chỉ kết nối, theo cơ chế được thư viện HTTP hỗ trợ.
+Designs must inspect resolution results immediately before connecting and ensure the actual connection goes to the validated address. When multiple A/AAAA records exist, evaluate all against policy; reject if any address is disallowed. Preserve the proper hostname for TLS certificate validation and SNI while pinning the connection address, using mechanisms supported by the HTTP library.
 
-### 6.4. Parser và canonicalization khác biệt
+### 6.4. Parser and Canonicalization Differentials
 
-Các thư viện có thể hiểu URL khác nhau về userinfo, port, dấu chấm, encoding, IPv6 literal, scheme hoặc ký tự phân cách. Một lớp validation và một HTTP client khác parser có thể tạo ra kết quả không nhất quán.
+Libraries can interpret URLs differently regarding userinfo, ports, trailing dots, encoding, IPv6 literals, schemes, or delimiters. Validation layers and HTTP clients using different parsers produce inconsistent outcomes.
 
-Biện pháp:
+Mitigations:
 
-- Dùng một URL parser chuẩn và một policy module thống nhất.
-- Chỉ chấp nhận scheme cần thiết, thường là HTTP/HTTPS.
-- Chuẩn hóa hostname bằng thư viện phù hợp và so sánh chính xác theo policy.
-- Parse port rõ ràng; chỉ cho phép port cần thiết.
-- Từ chối userinfo, control character, hostname mơ hồ và định dạng không hỗ trợ.
-- Không tự giải mã/encode nhiều lần hoặc dùng regex đơn giản để quyết định host.
+- Use a single standard URL parser and unified policy module.
+- Accept only required schemes, typically HTTP/HTTPS.
+- Normalize hostnames with proper libraries and compare strictly against policy.
+- Parse ports explicitly; allow only necessary ports.
+- Reject userinfo, control characters, ambiguous hostnames, and unsupported formats.
+- Never decode/encode repeatedly or rely on simple regexes to determine hosts.
 
-### 6.5. Scheme và giao thức ngoài HTTP
+### 6.5. Non-HTTP Schemes and Protocols
 
-Một số thư viện hỗ trợ scheme hoặc protocol handler ngoài HTTP/HTTPS. Nếu chức năng chỉ cần tải trang web, không nên cho phép các scheme không cần thiết như file, FTP, gopher hoặc handler đặc thù khác. Tắt protocol không sử dụng ở thư viện và runtime.
+Some libraries support schemes or protocol handlers beyond HTTP/HTTPS. If a feature only needs to fetch web pages, disallow unnecessary schemes such as `file`, `FTP`, `gopher`, or custom handlers. Disable unused protocols in libraries and runtimes.
 
-### 6.6. Second-order SSRF
+### 6.6. Second-Order SSRF
 
-URL có thể được lưu trong database, message, ticket hoặc cấu hình rồi được worker xử lý sau. Endpoint tiếp nhận ban đầu có thể không thực hiện request nên kiểm tra tại API layer chưa đủ.
+A URL may be saved in a database, message, ticket, or configuration and fetched later by a worker. The initial ingestion endpoint may not make outbound requests, making API-layer checks alone insufficient.
 
-Theo dõi provenance của URL qua queue và storage. Worker phải áp dụng lại policy trước khi kết nối, kể cả khi dữ liệu đã được ghi bởi một chức năng khác hoặc do quản trị viên tạo.
+Track URL provenance across queues and storage. Workers must re-apply destination policy prior to connecting, even when data was written by another feature or an administrator.
 
-## 7. Đánh giá URL validation và allowlist
+## 7. Evaluating URL Validation and Allowlists
 
-### 7.1. Ưu tiên allowlist đích
+### 7.1. Prioritize Destination Allowlists
 
-Nếu chức năng chỉ cần tải từ một số host đối tác, dùng allowlist hostname chính xác và port cần thiết. Allowlist nên gắn với tenant hoặc integration cụ thể nếu mỗi khách hàng có endpoint riêng.
+If a feature only needs to fetch from specific partner hosts, enforce an exact hostname and port allowlist. Bind allowlists to specific tenants or integrations when each customer uses dedicated endpoints.
 
-Không dùng kiểm tra chuỗi kiểu “URL chứa `trusted.example`” vì hostname khác có thể chứa chuỗi đó. Không chấp nhận wildcard rộng nếu nghiệp vụ không cần. Với subdomain được phép, xác định ranh giới domain bằng parser và quy tắc DNS rõ ràng.
+Never use substring checks such as "URL contains `trusted.example`" because unrelated hostnames can embed that string. Avoid broad wildcards unless required by business logic. For permitted subdomains, enforce domain boundaries using parsers and explicit DNS rules.
 
-### 7.2. Kiểm tra trước khi kết nối
+### 7.2. Pre-Connection Validation Steps
 
-Một policy kiểm tra đích nên thực hiện:
+A destination policy check should execute:
 
-1. Parse URL bằng thư viện chuẩn.
-2. Xác nhận scheme thuộc allowlist.
-3. Xác nhận hostname hợp lệ và không có userinfo hoặc phần mơ hồ.
-4. Xác nhận port thuộc danh sách cho phép.
-5. Kiểm tra hostname theo allowlist hoặc chính sách tên miền.
-6. Resolve toàn bộ A/AAAA record và phân loại từng IP.
-7. Từ chối địa chỉ loopback, private, link-local, metadata, multicast, reserved hoặc dải bị cấm theo policy.
-8. Kết nối tới địa chỉ đã xác minh; kiểm tra địa chỉ peer thực tế nếu thư viện hỗ trợ.
-9. Giữ TLS certificate validation và hostname verification.
-10. Kiểm tra lại từng redirect và giới hạn số lần chuyển hướng.
+1. Parse the URL using a standard library.
+2. Confirm the scheme is on the allowlist.
+3. Confirm the hostname is valid with no userinfo or ambiguous parts.
+4. Confirm the port is on the permitted list.
+5. Check the hostname against the allowlist or domain policy.
+6. Resolve all A/AAAA records and classify every IP.
+7. Reject loopback, private, link-local, metadata, multicast, reserved, or policy-blocked ranges.
+8. Connect to a verified address; verify actual peer address if supported by the library.
+9. Enforce TLS certificate validation and hostname verification.
+10. Re-validate every redirect and cap redirect counts.
 
-Đây là các bước logic. Cách triển khai phụ thuộc HTTP client và network stack. Không tách validation khỏi kết nối nếu không thể bảo đảm đích được kiểm tra chính là đích được kết nối.
+These are logical steps. Implementation details depend on the HTTP client and network stack. Never decouple validation from connection establishment unless guaranteed that the checked target is the exact target connected to.
 
-### 7.3. Pseudocode kiểm soát
+### 7.3. Control Pseudocode
 
 ```text
 function fetchExternalResource(rawUrl, actor):
@@ -244,166 +244,166 @@ function fetchExternalResource(rawUrl, actor):
     return storeValidatedContent(response.body)
 ```
 
-Pseudocode chỉ mô tả nguyên tắc. `validatedAddresses`, peer verification, TLS hostname verification và xử lý redirect cần được hiện thực bằng API được thư viện hỗ trợ. Nếu không thể ràng buộc kết nối với địa chỉ đã kiểm tra, hãy dùng egress proxy có policy và không dựa vào validation ở ứng dụng đơn lẻ.
+This pseudocode illustrates principles only. `validatedAddresses`, peer verification, TLS hostname verification, and redirect handling must use APIs supported by the chosen library. If connections cannot be pinned to validated addresses, route traffic through a policy-enforcing egress proxy rather than relying solely on in-app validation.
 
-### 7.4. Kiểm soát response
+### 7.4. Response Controls
 
-Ngay cả khi đích được phép, response vẫn có thể gây rủi ro. Giới hạn:
+Even when destinations are permitted, responses can pose risks. Constrain:
 
-- Kích thước response và kích thước sau giải nén.
-- Thời gian kết nối, thời gian đọc và tổng thời gian xử lý.
-- Số redirect, số lần retry và số request đồng thời.
-- Content type và định dạng thực tế của file.
-- Số pixel, số trang, độ sâu archive và tài nguyên phụ được renderer tải.
-- Header và cookie được giữ lại; không chuyển credential từ request gốc sang đích khác.
-- Nội dung trả về cho người dùng; không tiết lộ response nội bộ hoặc header hạ tầng.
+- Response size and decompressed size.
+- Connection timeout, read timeout, and total processing time.
+- Redirect counts, retries, and concurrent requests.
+- Content type and actual file format.
+- Pixel counts, page counts, archive depth, and secondary resources fetched by renderers.
+- Retained headers and cookies; never forward credentials from the incoming request to external targets.
+- Content returned to users; never expose internal responses or infrastructure headers.
 
-## 8. Kiểm soát ở network và cloud
+## 8. Network and Cloud Controls
 
-Kiểm soát ứng dụng cần được hỗ trợ bởi network egress policy. Đặt worker tải URL trong subnet hoặc workload zone riêng, không có đường trực tiếp tới management plane, database hoặc metadata nếu chức năng không cần.
+Application controls must be backed by network egress policies. Place URL-fetching workers in dedicated subnets or workload zones lacking direct paths to management planes, databases, or metadata when unneeded.
 
-Các biện pháp cần xem xét:
+Measures to examine:
 
-- Egress proxy bắt buộc, có allowlist host/port và logging.
-- Firewall/security group chỉ cho phép đích cần thiết.
-- NetworkPolicy hoặc service mesh egress policy cho workload.
-- Chặn truy cập tới loopback, link-local, private network và metadata theo kiến trúc.
-- Tách worker xử lý URL khỏi workload có quyền cao.
-- Dùng workload identity có scope tối thiểu và không gắn secret không cần thiết.
-- Giới hạn metadata access và yêu cầu cơ chế token của nền tảng.
-- Tách môi trường production, staging và sandbox.
-- Bảo đảm DNS resolver và proxy không thể bị client tùy ý thay đổi.
+- Mandatory egress proxies enforcing host/port allowlists and logging.
+- Firewalls/security groups permitting only required destinations.
+- NetworkPolicies or service mesh egress policies for workloads.
+- Blocking access to loopback, link-local, private networks, and metadata per architecture.
+- Isolating URL-fetching workers from high-privilege workloads.
+- Assigning least-privilege workload identities with no unnecessary secrets attached.
+- Restricting metadata access and requiring platform token mechanisms.
+- Separating production, staging, and sandbox environments.
+- Ensuring DNS resolvers and proxies cannot be arbitrarily overridden by clients.
 
-Không cho rằng chặn một IP metadata là đủ. Có thể tồn tại nhiều địa chỉ, endpoint, IPv6 path hoặc proxy route. Dùng tài liệu nền tảng và policy tập trung để xác định toàn bộ đường metadata/control plane.
+Do not assume blocking one metadata IP suffices. Multiple addresses, endpoints, IPv6 paths, or proxy routes may exist. Consult platform documentation and centralized policies to cover all metadata/control-plane paths.
 
-## 9. Kiểm thử SSRF an toàn
+## 9. Safe SSRF Testing
 
-### 9.1. Chuẩn bị môi trường
+### 9.1. Preparing the Environment
 
-Kiểm thử trong môi trường staging hoặc lab được cấp phép, với:
+Test in an authorized staging or lab environment equipped with:
 
-- Một mock HTTP endpoint do nhóm kiểm soát để ghi nhận request đến.
-- Một mock endpoint đại diện cho vùng bị cấm, không kết nối tới dịch vụ nội bộ thật.
-- DNS zone thử nghiệm có thể thay đổi A/AAAA record có kiểm soát.
-- Tài khoản kiểm thử không có quyền production.
-- Log của ứng dụng, DNS, proxy và firewall.
-- Giới hạn thời gian, số request và điều kiện dừng.
+- A team-controlled mock HTTP endpoint logging incoming requests.
+- A mock endpoint representing forbidden zones without connecting to real internal services.
+- A test DNS zone allowing controlled changes to A/AAAA records.
+- Test accounts lacking production privileges.
+- Application, DNS, proxy, and firewall logs.
+- Time limits, request caps, and stop conditions.
 
-Không dùng cloud metadata endpoint thật, database production, Kubernetes API production hoặc IP nội bộ không thuộc phạm vi để xác minh SSRF.
+Never use real cloud metadata endpoints, production databases, production Kubernetes APIs, or out-of-scope internal IPs to verify SSRF.
 
-### 9.2. Ma trận kiểm thử
+### 9.2. Test Matrix
 
-| Ca kiểm thử | Đầu vào trong lab | Kết quả mong đợi |
+| Test Case | Lab Input | Expected Outcome |
 |---|---|---|
-| Host allowlisted | URL tới mock host hợp lệ | Request thành công theo giới hạn |
-| Host không allowlisted | URL tới mock host ngoài allowlist | Bị từ chối trước khi kết nối |
-| Scheme không hỗ trợ | Scheme ngoài HTTP/HTTPS | Bị từ chối ở bước parse |
-| Port không cho phép | Port không nằm trong policy | Bị từ chối |
-| Private destination giả lập | DNS lab trả địa chỉ thuộc dải bị cấm trong môi trường cô lập | Không có kết nối tới địa chỉ bị cấm |
-| IPv6 | AAAA record trong lab | Áp dụng cùng policy như IPv4 |
-| Nhiều DNS record | Một record được phép, một record bị cấm | Từ chối theo policy toàn bộ kết quả |
-| Redirect | Mock host redirect sang mock destination bị cấm | Redirect bị chặn sau khi kiểm tra lại đích |
-| DNS thay đổi | Record đổi giữa thời điểm validation và kết nối trong lab | Kết nối vẫn bị ràng buộc với địa chỉ đã xác minh hoặc bị từ chối |
-| Response lớn | Mock endpoint trả body vượt giới hạn | Dừng tải, giải phóng tài nguyên và ghi log |
-| Timeout | Mock endpoint phản hồi chậm | Hết thời gian theo cấu hình, không giữ worker vô hạn |
-| Second-order | URL lưu trong job rồi worker xử lý | Worker thực hiện cùng policy trước khi kết nối |
-| Header/cookie | Request có thông tin xác thực giả lập | Không chuyển credential sang host khác |
+| Allowlisted host | URL to valid mock host | Request succeeds within limits |
+| Non-allowlisted host | URL to mock host outside allowlist | Rejected prior to connection |
+| Unsupported scheme | Scheme other than HTTP/HTTPS | Rejected during parsing |
+| Disallowed port | Port outside policy | Rejected |
+| Simulated private destination | Lab DNS returns forbidden-range IP inside isolated env | No connection to forbidden address |
+| IPv6 | AAAA record in lab | Same policy enforced as IPv4 |
+| Multiple DNS records | One allowed record, one forbidden record | Entire result rejected per policy |
+| Redirect | Mock host redirects to forbidden mock target | Redirect blocked after re-validating target |
+| DNS shift | Record changes between validation and connection in lab | Connection stays bound to validated IP or is rejected |
+| Large response | Mock endpoint returns oversized body | Download aborted, resources freed, event logged |
+| Timeout | Mock endpoint responds slowly | Times out per config without hanging worker |
+| Second-order | URL stored in job and processed by worker | Worker enforces same policy before connecting |
+| Headers/cookies | Request carries mock credentials | Credentials not forwarded to another host |
 
-### 9.3. Bằng chứng cần thu thập
+### 9.3. Evidence to Collect
 
-- Request ID, actor, feature và worker xử lý.
-- URL đã chuẩn hóa ở dạng đã che dữ liệu nhạy cảm.
-- Kết quả policy: allow/deny và lý do tổng quát.
-- DNS answer đã kiểm tra, loại địa chỉ và thời điểm.
-- Địa chỉ peer thực tế hoặc log của egress proxy.
-- Redirect count, scheme, port, timeout và byte count.
-- Kết quả mock endpoint và trạng thái side effect.
-- Không ghi token, cookie, secret hoặc response body nhạy cảm.
+- Request ID, actor, feature, and handling worker.
+- Normalized URL with sensitive parameters redacted.
+- Policy decision: allow/deny and high-level reason.
+- Checked DNS answers, address classifications, and timestamps.
+- Actual peer address or egress proxy logs.
+- Redirect count, scheme, port, timeouts, and byte counts.
+- Mock endpoint results and side-effect status.
+- Never log tokens, cookies, secrets, or sensitive response bodies.
 
-## 10. Giám sát và phát hiện SSRF
+## 10. Monitoring and Detecting SSRF
 
-Theo dõi request outbound từ worker và service có chức năng fetch. Cảnh báo khi:
+Monitor outbound requests from workers and fetch-capable services. Alert when:
 
-- Một workload bắt đầu kết nối tới private, loopback, link-local hoặc metadata range.
-- Egress tới port hoặc protocol không nằm trong baseline.
-- Hostname đích mới xuất hiện hoặc tần suất request tăng đột biến.
-- Một worker tạo nhiều DNS query, redirect hoặc lỗi kết nối bất thường.
-- Có request từ dịch vụ xử lý URL tới management plane hoặc data plane không liên quan.
-- Response size, timeout, retry hoặc concurrency tăng bất thường.
-- Một tenant liên tục yêu cầu fetch tới nhiều hostname khác nhau.
+- A workload begins connecting to private, loopback, link-local, or metadata ranges.
+- Egress hits ports or protocols outside baseline.
+- New target hostnames appear or request rates spike abruptly.
+- A worker generates abnormal DNS queries, redirects, or connection failures.
+- URL-fetching services issue requests toward unrelated management or data planes.
+- Response sizes, timeouts, retries, or concurrency spike abnormally.
+- A tenant repeatedly requests fetches across numerous distinct hostnames.
 
-Log nên có actor, tenant, feature, destination hostname đã chuẩn hóa, resolved IP đã được phân loại, policy decision, request ID và thời gian. Giảm thiểu dữ liệu URL nếu query string có thể chứa token hoặc thông tin cá nhân.
+Logs should include actor, tenant, feature, normalized destination hostname, classified resolved IP, policy decision, request ID, and timestamp. Minimize URL logging if query strings may contain tokens or PII.
 
-Kết hợp log ứng dụng với DNS, proxy, firewall, cloud flow log và audit log. Một request có thể bị chặn ở network trước khi ứng dụng nhận được response; chỉ nhìn HTTP error có thể không giải thích được nguyên nhân.
+Correlate application logs with DNS, proxy, firewall, cloud flow logs, and audit logs. Requests may be dropped at the network layer before reaching the app; HTTP errors alone may fail to reveal the root cause.
 
-## 11. Đánh giá rủi ro và ưu tiên
+## 11. Risk Assessment and Prioritization
 
-| Mức độ | Điều kiện tham khảo | Hướng xử lý |
+| Severity | Reference Conditions | Handling Direction |
 |---|---|---|
-| Nghiêm trọng | SSRF có thể tiếp cận metadata/management plane và có bằng chứng lấy được credential hoặc thực hiện hành động đặc quyền | Kích hoạt ứng phó sự cố, cô lập worker, thu hồi credential và truy vết quyền/dữ liệu |
-| Cao | URL do người dùng điều khiển có thể tới private service, database, admin API hoặc endpoint chứa dữ liệu nhạy cảm | Chặn đường egress, sửa validation và network policy, retest toàn bộ source/sink |
-| Trung bình | Có thể gọi đích public tùy ý, theo redirect hoặc tải response không giới hạn | Dùng allowlist, giới hạn scheme/port/redirect/size/timeout và monitoring |
-| Thấp | Chức năng fetch bị giới hạn nhưng inventory, logging hoặc owner chưa đầy đủ | Hoàn thiện tài liệu, log, owner và kiểm thử hồi quy |
+| Critical | SSRF reaches metadata/management plane with evidence of credential theft or privileged action | Trigger incident response, isolate worker, revoke credentials, trace privileges/data |
+| High | User-controlled URL reaches private services, databases, admin APIs, or endpoints holding sensitive data | Block egress paths, fix validation and network policy, retest all sources/sinks |
+| Medium | Can call arbitrary public targets, follow redirects, or download unbounded responses | Enforce allowlists, restrict schemes/ports/redirects/size/timeouts, add monitoring |
+| Low | Fetching is constrained, yet inventory, logging, or ownership is incomplete | Complete documentation, logging, ownership, and regression tests |
 
-Đánh giá theo khả năng tiếp cận thực tế, quyền của worker, độ nhạy cảm của đích, khả năng đọc response hoặc tạo side effect và độ tin cậy của bằng chứng. Không kết luận tác động chỉ từ việc URL được chấp nhận nếu chưa xác minh kết nối và quyền.
+Assess based on actual reachability, worker privileges, target sensitivity, ability to read responses or trigger side effects, and evidence confidence. Never conclude impact solely because a URL was accepted without verifying connectivity and privileges.
 
-## 12. Ví dụ review kiến trúc
+## 12. Architecture Review Example
 
-Nhóm rà soát ba chức năng:
+A team reviews three features:
 
-| Chức năng | Hiện trạng | Phát hiện | Hướng khắc phục |
+| Feature | Current State | Findings | Remediation Direction |
 |---|---|---|---|
-| Tải ảnh | Chấp nhận URL bất kỳ, tự theo redirect, worker cùng subnet với API | SSRF surface rộng; redirect và egress chưa giới hạn | Tách worker, allowlist theo nhu cầu, kiểm tra DNS/IP/redirect, egress proxy và giới hạn response |
-| Tạo PDF | Headless browser tải CSS, font và ảnh từ URL trong HTML | Resource phụ có thể tạo request ngoài URL gốc | Chạy browser sandbox, chặn network mặc định, proxy có policy và giới hạn resource phụ |
-| Preview liên kết | Chỉ trả title/description, không trả body nhưng worker có outbound rộng | Blind SSRF vẫn có thể tạo kết nối tới vùng nội bộ | Egress deny-by-default, mock-based test, log DNS/proxy và chặn private/metadata |
+| Fetch image | Accepts any URL, auto-follows redirects, worker shares subnet with API | Broad SSRF surface; redirects and egress unrestricted | Isolate worker, allowlist per need, validate DNS/IP/redirects, egress proxy, cap responses |
+| Generate PDF | Headless browser loads CSS, fonts, and images from URLs inside HTML | Sub-resources can trigger requests beyond original URL | Run browser sandboxed, block network by default, policy-enforcing proxy, limit sub-resources |
+| Link preview | Returns only title/description, omits body, yet worker has broad outbound access | Blind SSRF can still probe or reach internal zones | Egress deny-by-default, mock-based tests, log DNS/proxy, block private/metadata |
 
-Sau khi sửa, nhóm cần kiểm tra cả API tiếp nhận, worker, browser renderer, retry job và các đường gọi nội bộ. Nếu chỉ thêm validation ở controller nhưng worker vẫn nhận URL từ queue mà không kiểm tra, second-order SSRF vẫn còn.
+Post-fix, the team must test ingestion APIs, workers, browser renderers, retry jobs, and internal call paths. Adding validation solely in the controller while workers pull raw URLs from queues leaves second-order SSRF intact.
 
-## 13. Checklist đánh giá SSRF surface
+## 13. SSRF Surface Assessment Checklist
 
-- [ ] Inventory mọi chức năng nhận URL, hostname, IP hoặc tham số định tuyến.
-- [ ] Tìm cả source đồng bộ, queue, scheduled job và second-order input.
-- [ ] Xác định HTTP client, browser, parser, converter và worker thực hiện kết nối.
-- [ ] Vẽ đường mạng tới Internet, private subnet, metadata, management plane và data plane.
-- [ ] Ghi workload identity, secret, role và quyền cloud của tiến trình.
-- [ ] Dùng URL parser chuẩn; giới hạn scheme, hostname và port.
-- [ ] Ưu tiên allowlist hostname chính xác khi nghiệp vụ cho phép.
-- [ ] Kiểm tra tất cả A/AAAA record và địa chỉ peer thực tế.
-- [ ] Kiểm tra lại từng redirect; không chuyển credential sang host khác.
-- [ ] Xử lý DNS rebinding và parser/canonicalization khác biệt.
-- [ ] Giới hạn response size, content type, timeout, retry và concurrency.
-- [ ] Chặn egress tới vùng nội bộ/metadata không cần thiết bằng network policy.
-- [ ] Tách worker fetch khỏi workload có quyền cao.
-- [ ] Kiểm thử bằng mock endpoint và danh tính lab không có quyền nhạy cảm.
-- [ ] Thu thập log ứng dụng, DNS, proxy, firewall và cloud flow.
-- [ ] Retest cả source, sink, worker, redirect và second-order path.
+- [ ] Inventory all features accepting URLs, hostnames, IPs, or routing parameters.
+- [ ] Locate synchronous sources, queues, scheduled jobs, and second-order inputs.
+- [ ] Identify HTTP clients, browsers, parsers, converters, and workers initiating connections.
+- [ ] Map network paths to Internet, private subnets, metadata, management plane, and data plane.
+- [ ] Document workload identities, secrets, roles, and cloud privileges of processes.
+- [ ] Use standard URL parsers; restrict schemes, hostnames, and ports.
+- [ ] Prioritize exact hostname allowlists where business logic allows.
+- [ ] Validate all A/AAAA records and actual peer addresses.
+- [ ] Re-validate every redirect; never forward credentials to other hosts.
+- [ ] Mitigate DNS rebinding and parser/canonicalization differentials.
+- [ ] Cap response size, content type, timeouts, retries, and concurrency.
+- [ ] Block egress to unnecessary internal/metadata zones via network policy.
+- [ ] Isolate fetch workers from high-privilege workloads.
+- [ ] Test using mock endpoints and lab identities lacking sensitive permissions.
+- [ ] Collect application, DNS, proxy, firewall, and cloud flow logs.
+- [ ] Retest sources, sinks, workers, redirects, and second-order paths.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-**Chỉ kiểm tra URL ban đầu.** Redirect hoặc DNS thay đổi có thể đưa request tới đích khác. Kiểm tra từng bước và ràng buộc kết nối với IP đã xác minh.
+**Validating only the initial URL.** Redirects or DNS shifts can send requests elsewhere. Re-validate every hop and bind connections to verified IPs.
 
-**Chỉ chặn một vài chuỗi IP bằng regex.** IPv6, biểu diễn IP khác nhau và parser khác biệt có thể tạo đường vòng. Dùng parser chuẩn và thư viện phân loại địa chỉ.
+**Blocking a few IP strings via regex.** IPv6, alternative IP notations, and parser differentials create bypasses. Use standard parsers and address-classification libraries.
 
-**Cho rằng blind SSRF không nguy hiểm.** Request vẫn có thể chạm dịch vụ nội bộ hoặc tạo side effect dù response không trả về người dùng.
+**Assuming blind SSRF is harmless.** Requests can still hit internal services or trigger side effects even without returning responses to callers.
 
-**Chỉ bảo vệ API đầu vào.** Worker, queue, browser renderer hoặc job định kỳ có thể thực hiện request sau đó. Policy phải được áp dụng tại sink.
+**Guarding only the ingress API.** Workers, queues, browser renderers, or scheduled jobs may execute requests later. Enforce policy at the sink.
 
-**Dựa hoàn toàn vào allowlist ở ứng dụng.** Network egress rộng vẫn làm tăng tác động khi validation bị lỗi. Kết hợp application policy với egress control.
+**Relying solely on application allowlists.** Broad network egress amplifies impact whenever validation fails. Combine application policies with egress controls.
 
-**Dùng worker có quyền cloud quá rộng.** SSRF có thể tận dụng quyền của workload. Tách worker và giảm quyền IAM/secret xuống mức cần thiết.
+**Running workers with broad cloud privileges.** SSRF can leverage workload privileges. Isolate workers and minimize IAM/secret permissions.
 
-**Kiểm thử trên metadata hoặc production thật.** Việc đó có thể làm lộ credential hoặc tác động hệ thống. Dùng mock endpoint, lab và danh tính không có quyền nhạy cảm.
+**Testing against real metadata or production targets.** This risks leaking credentials or impacting systems. Use mock endpoints, labs, and non-sensitive identities.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Source và sink trong một SSRF flow là gì? Vì sao cần truy vết qua queue?
-2. Vì sao một dịch vụ internal có thể trở thành đích của request từ Internet thông qua SSRF?
-3. Blind SSRF khác direct SSRF như thế nào và cần loại bằng chứng nào để xác minh?
-4. Vì sao cần kiểm tra cả A và AAAA record cũng như từng redirect?
-5. DNS rebinding có thể làm validation và kết nối thực tế khác nhau ra sao?
-6. Những kiểm soát nào cần áp dụng cho worker tải URL ngoài URL validation?
-7. Làm thế nào để kiểm thử SSRF mà không truy cập metadata hoặc dịch vụ production thật?
+1. What are source and sink in an SSRF flow? Why must flows be traced through queues?
+2. How can an internal service become the target of an Internet-originated request via SSRF?
+3. How does blind SSRF differ from direct SSRF, and what evidence is needed to confirm it?
+4. Why must both A and AAAA records as well as every redirect be validated?
+5. How can DNS rebinding cause validation and actual connection targets to diverge?
+6. Which controls must apply to URL-fetching workers beyond URL validation?
+7. How do you test for SSRF without touching real metadata or production services?
 
-## Kết luận
+## Conclusion
 
-Đánh giá SSRF surface bắt đầu bằng việc tìm mọi chức năng khiến server tạo request từ URL hoặc dữ liệu định tuyến có thể bị điều khiển. Cần lần theo source tới sink, xác định mạng và danh tính của worker, kiểm tra redirect, DNS, IPv4/IPv6, parser, response và tác vụ bất đồng bộ. Allowlist, validation nhất quán, egress control, worker ít quyền, giới hạn response và kiểm thử bằng mock endpoint giúp giảm khả năng một chức năng fetch trở thành đường vào private network hoặc cloud management plane.
+Assessing SSRF surface begins with locating every feature where servers initiate requests from controllable URLs or routing data. Trace sources to sinks, map worker networks and identities, and inspect redirects, DNS, IPv4/IPv6, parsers, responses, and async tasks. Allowlists, consistent validation, egress controls, least-privilege workers, response caps, and mock-endpoint testing reduce the risk of fetch features becoming entry paths into private networks or cloud management planes.

@@ -1,159 +1,159 @@
-# Repudiation và audit trong threat modeling mạng
+# Repudiation and Auditing in Network Threat Modeling
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Repudiation** (chối bỏ hành động) trong mô hình **STRIDE**, phân biệt với giả mạo danh tính (Spoofing), sửa đổi dữ liệu (Tampering) và khái niệm *non-repudiation* trong mật mã.
-2. Lập sơ đồ luồng chứng cứ đi qua VPN, firewall, proxy, bastion, dịch vụ đám mây và ứng dụng để tìm các vị trí có nguy cơ mất khả năng quy trách nhiệm.
-3. Thiết kế **audit trail** trả lời được “ai, làm gì, khi nào, ở đâu, trên đối tượng nào, kết quả ra sao” và hiểu giới hạn của địa chỉ IP, NAT, TLS và tài khoản dùng chung.
-4. Đề xuất kiểm soát giúp log đáng tin cậy: định danh mạnh, đồng bộ thời gian, chuyển log an toàn, chống sửa/xóa, kiểm soát truy cập, giám sát thiếu log và quản lý vòng đời chứng cứ.
-5. Phân tích sự kiện mạng dựa trên nhiều nguồn, đánh giá độ tin cậy của bằng chứng và chỉ ra các kết luận **chưa thể** rút ra từ dữ liệu hiện có.
+1. Explain **Repudiation** in the **STRIDE** model, distinguishing it from identity impersonation (Spoofing), data modification (Tampering), and the cryptographic concept of *non-repudiation*.
+2. Map evidence flows across VPNs, firewalls, proxies, bastions, cloud services, and applications to locate points at risk of losing accountability.
+3. Design an **audit trail** answering "who, did what, when, where, on which object, with what outcome," and understand the limitations of IP addresses, NAT, TLS, and shared accounts.
+4. Propose controls that keep logs trustworthy: strong identity, time synchronization, secure log transport, tamper/deletion protection, access control, missing-log monitoring, and evidence lifecycle management.
+5. Analyze network events from multiple sources, assess evidence reliability, and explicitly note conclusions that **cannot yet** be drawn from existing data.
 
-## 1. Repudiation nghĩa là gì?
+## 1. What Does Repudiation Mean?
 
-**Repudiation** là tình huống một chủ thể thực hiện hoặc bị cho là đã thực hiện hành động, sau đó **phủ nhận** hành động đó, trong khi hệ thống không có bằng chứng đủ tin cậy để xác minh. Trong threat modeling, đây là một trong sáu nhóm mối đe dọa của **STRIDE**:
+**Repudiation** is a situation where an actor performs or is alleged to have performed an action and later **denies** it, while the system lacks sufficiently trustworthy evidence to verify what happened. In threat modeling, it is one of the six threat categories in **STRIDE**:
 
-| Nhóm STRIDE | Câu hỏi gợi mở trong môi trường mạng |
+| STRIDE category | Prompting question in a network environment |
 |---|---|
-| **S**poofing | Có thể dùng định danh, token, địa chỉ hoặc thiết bị giả để truy cập không? |
-| **T**ampering | Có thể sửa lưu lượng, cấu hình, bản ghi hay bằng chứng không? |
-| **R**epudiation | Sau một thay đổi hoặc truy cập, có thể xác minh **chủ thể và hành động** đã xảy ra không? |
-| **I**nformation Disclosure | Có dữ liệu nhạy cảm bị lộ qua traffic, log hoặc hệ thống quan sát không? |
-| **D**enial of Service | Có thể làm gián đoạn dịch vụ hoặc cả hệ thống thu log không? |
-| **E**levation of Privilege | Có thể có được quyền vượt mức đã cấp không? |
+| **S**poofing | Can forged identities, tokens, addresses, or devices be used for access? |
+| **T**ampering | Can traffic, configurations, records, or evidence be modified? |
+| **R**epudiation | After a change or access, can **the actor and action** be verified to have occurred? |
+| **I**nformation Disclosure | Can sensitive data leak via traffic, logs, or observability systems? |
+| **D**enial of Service | Can services or the log-collection system itself be disrupted? |
+| **E**levation of Privilege | Can privileges be gained beyond what was granted? |
 
-Ví dụ: firewall bị chỉnh sửa để mở truy cập từ Internet vào một máy chủ nội bộ. Một quản trị viên nói: “Tôi không thay rule đó”. Nếu chỉ có bản cấu hình hiện tại, không có sự kiện **ai xác thực, thay đổi rule nào, từ phiên nào, khi nào và hệ thống ghi nhận kết quả gì**, đội vận hành khó xác minh lời phủ nhận.
+Example: a firewall is edited to open Internet access to an internal server. An administrator says: "I did not change that rule." If only the current configuration exists—without events showing **who authenticated, which rule changed, from which session, when, and what outcome the system recorded**—operations teams struggle to verify the denial.
 
-Repudiation không nhất thiết chứng minh người phủ nhận nói dối. Dữ liệu có thể thiếu do sự cố, log bị xóa, tài khoản bị đánh cắp, đồng hồ sai hoặc hành động được thực hiện qua tài khoản dùng chung. Threat modeling tìm cách **giảm sự mơ hồ**, đồng thời tránh kết luận vượt quá bằng chứng.
+Repudiation does not necessarily mean the denying party is lying. Data may be missing due to an outage, deleted logs, a stolen account, clock skew, or actions executed through a shared account. Threat modeling seeks to **reduce ambiguity** while avoiding conclusions that go beyond the evidence.
 
-### 1.1. Audit, accountability và non-repudiation
+### 1.1. Audit, Accountability, and Non-Repudiation
 
-- **Audit logging**: ghi lại các sự kiện quan trọng theo cấu trúc phù hợp với mục tiêu điều tra hoặc tuân thủ.
-- **Audit trail**: chuỗi bản ghi có thể nối với nhau để tái dựng các bước dẫn đến một trạng thái hoặc quyết định.
-- **Accountability** (khả năng quy trách nhiệm): liên hệ một hành động với định danh hoặc phiên đã được kiểm chứng, cùng quy trình giám sát và trách nhiệm tương ứng.
-- **Non-repudiation** (chống chối bỏ, theo nghĩa mật mã): cơ chế bằng chứng giúp một bên độc lập kiểm chứng một thao tác đã được ký hoặc xác nhận bởi khóa tương ứng. **Chữ ký số** có thể hỗ trợ mạnh, nhưng cần cả quản lý khóa, xác minh danh tính, chính sách chứng thư và chuỗi chứng cứ; bản thân chữ ký không chứng minh người sở hữu hợp pháp đã trực tiếp thao tác nếu khóa hoặc thiết bị đã bị xâm phạm.
+- **Audit logging:** recording significant events in a structure suitable for investigation or compliance.
+- **Audit trail:** a chain of records that can be linked together to reconstruct the steps leading to a state or decision.
+- **Accountability:** tying an action to a verified identity or session, backed by corresponding oversight processes and responsibility.
+- **Non-repudiation** (in the cryptographic sense): an evidence mechanism enabling an independent party to verify that an operation was signed or confirmed by the corresponding key. **Digital signatures** can provide strong support, yet still require key management, identity verification, certificate policies, and a chain of custody; a signature alone does not prove the rightful owner personally pressed the keys if the key or device was compromised.
 
-Một log có dòng `user=admin` **không tự chứng minh** cá nhân quản trị đã thực hiện thao tác. Tương tự, HMAC dùng **khóa đối xứng chia sẻ** giúp phát hiện sửa đổi, nhưng người cùng nắm khóa có thể tạo MAC; nó không cung cấp bằng chứng chống chối bỏ độc lập theo cách một chữ ký số được quản lý đúng có thể hỗ trợ.
+A log line stating `user=admin` **does not prove** which individual administrator performed the action. Likewise, HMAC uses a **shared symmetric key** to detect modification, yet any party holding the key can produce the MAC; it does not provide independent non-repudiation the way a properly managed digital signature can support.
 
-## 2. Vì sao Repudiation đặc biệt khó trong mạng?
+## 2. Why Is Repudiation Especially Hard in Networks?
 
-Trong hệ thống nhiều lớp, lưu lượng không còn mang cùng một định danh từ đầu đến cuối:
+In multi-layered systems, traffic does not carry the same identity from end to end:
 
-- **NAT/PAT** thay đổi IP và cổng nguồn; nhiều thiết bị có thể dùng chung một IP public.
-- **VPN/ZTNA** có thể gắn phiên với người dùng và thiết bị, nhưng một địa chỉ IP trong tunnel không tự chứa danh tính đó.
-- **Reverse proxy/load balancer** kết thúc kết nối phía client và tạo kết nối mới đến backend; backend có thể chỉ thấy IP của proxy.
-- **Bastion/jump host** có thể đại diện nhiều phiên quản trị; nếu dùng tài khoản hệ điều hành dùng chung, log ở máy đích có thể không phân biệt người thao tác.
-- **Container, Kubernetes, cloud network** có IP và workload ngắn hạn; IP hoặc pod có thể bị tái sử dụng sau khi triển khai lại.
-- **TLS, mTLS, QUIC** bảo vệ nội dung trên đường truyền nhưng thiết bị quan sát trung gian không nhất thiết đọc được yêu cầu ứng dụng hoặc danh tính bên trong.
-- **Sampling, mất gói, timeout và clock drift** làm audit trail thiếu hoặc sai thứ tự.
+- **NAT/PAT** rewrites source IPs and ports; many devices may share one public IP.
+- **VPN/ZTNA** can bind sessions to users and devices, yet a tunnel IP address does not inherently carry that identity downstream.
+- **Reverse proxies/load balancers** terminate client connections and open new connections to backends; backends may see only the proxy's IP.
+- **Bastion/jump hosts** can broker multiple administrative sessions; if shared OS accounts are used, target-host logs may not distinguish operators.
+- **Containers, Kubernetes, and cloud networks** have ephemeral IPs and workloads; IPs or pods can be reused after redeployment.
+- **TLS, mTLS, and QUIC** protect content in transit, meaning intermediate observers do not necessarily see application requests or inner identities.
+- **Sampling, packet drops, timeouts, and clock drift** cause incomplete or out-of-order audit trails.
 
-Vì vậy, **IP + port + timestamp** là dữ liệu hỗ trợ tương quan, **không phải bằng chứng độc lập về danh tính một con người**. Cần nối thông tin từ lớp xác thực, điểm thực thi chính sách, thiết bị mạng và ứng dụng.
+Therefore, **IP + port + timestamp** is supporting correlation data, **not standalone proof of a human's identity**. Information must be stitched across authentication layers, policy enforcement points, network devices, and applications.
 
-### 2.1. Ví dụ luồng quản trị thay đổi firewall
+### 2.1. Example Administrative Flow Modifying a Firewall
 
-Giả sử nhân viên vận hành đăng nhập từ máy cá nhân được quản lý, đi qua VPN, vào bastion, rồi chỉnh chính sách firewall qua hệ thống quản trị mạng.
+Suppose an operations engineer logs in from a managed personal laptop, passes through a VPN, enters a bastion, and edits firewall policy via a network management system.
 
 ```mermaid
 flowchart LR
-    U["Người vận hành\n+ thiết bị"] --> I["IdP / MFA"]
+    U["Operator\n+ device"] --> I["IdP / MFA"]
     U --> V["VPN / ZTNA"]
-    I -. "Quyết định xác thực" .-> V
+    I -. "Auth decision" .-> V
     V --> B["Bastion"]
-    B --> C["Control plane\nfirewall"]
+    B --> C["Firewall\ncontrol plane"]
     C --> F["Firewall policy"]
-    V -. "Session audit" .-> L["Bộ thu audit tập trung"]
+    V -. "Session audit" .-> L["Central audit collector"]
     I -. "Auth event" .-> L
     B -. "Command/session audit" .-> L
     C -. "Change audit" .-> L
-    L --> S["Kho lưu có kiểm soát\nchống sửa/xóa"]
-    S --> R["Điều tra / đối soát"]
+    L --> S["Controlled storage\ntamper/delete protected"]
+    S --> R["Investigation / reconciliation"]
 ```
 
-Các **trust boundary** cần kiểm tra là: thiết bị người dùng ↔ hệ thống nhận dạng; Internet ↔ VPN/ZTNA; vùng VPN ↔ bastion; bastion ↔ control plane; nguồn phát log ↔ bộ thu; bộ thu ↔ kho lưu; kho lưu ↔ người điều tra.
+**Trust boundaries** to check include: user device ↔ identity system; Internet ↔ VPN/ZTNA; VPN zone ↔ bastion; bastion ↔ control plane; log producers ↔ collector; collector ↔ store; store ↔ investigator.
 
-Mọi boundary đều có câu hỏi: **ai có thể tạo/sửa/xóa sự kiện, hệ thống nhận biết nguồn gửi như thế nào, và bản ghi có còn đáng tin sau khi một thành phần bị xâm nhập hay không?**
+Every boundary raises the questions: **who can create/modify/delete events, how does the system authenticate the sender, and do records remain trustworthy if one component is compromised?**
 
-## 3. Threat modeling Repudiation theo từng bước
+## 3. Step-by-Step Repudiation Threat Modeling
 
-### Bước 1: Xác định hành động phải quy trách nhiệm
+### Step 1: Identify Actions Requiring Accountability
 
-Không phải mọi packet đều cần audit. Ưu tiên các thao tác có ảnh hưởng an ninh hoặc có thể dẫn đến tranh chấp:
+Not every packet needs auditing. Prioritize security-sensitive or potentially disputed operations:
 
-- Đăng nhập/đăng xuất quản trị, xác thực thất bại, cấp hoặc thu hồi phiên VPN/ZTNA.
-- Thêm, sửa, xóa rule firewall/ACL, định tuyến, NAT, DNS, VPN hoặc cấu hình IDS/IPS.
-- Cấp, nâng, sử dụng hoặc thu hồi quyền; thay đổi certificate, khóa hoặc tài khoản dịch vụ.
-- Truy cập dữ liệu nhạy cảm, xuất dữ liệu, kết nối tới vùng mạng cần kiểm soát.
-- Bật/tắt audit, thay đổi chính sách retention, xóa sự kiện hoặc vô hiệu hóa collector.
-- Thực hiện deployment hoặc thay đổi chính sách mạng trong Kubernetes/cloud control plane.
+- Administrative logins/logouts, failed authentications, granting or revoking VPN/ZTNA sessions.
+- Adding, modifying, or deleting firewall/ACL rules, routing, NAT, DNS, VPN, or IDS/IPS configurations.
+- Granting, elevating, using, or revoking privileges; rotating certificates, keys, or service accounts.
+- Accessing sensitive data, exporting data, connecting to restricted network zones.
+- Enabling/disabling auditing, changing retention policies, deleting events, or disabling collectors.
+- Executing deployments or changing network policies in Kubernetes/cloud control planes.
 
-Với mỗi thao tác, cần xác định **đơn vị hành động**: một thay đổi rule gồm nhiều lệnh API phải có một change ID/transaction ID chung để liên hệ tất cả sự kiện.
+For each operation, define the **unit of action**: a rule change spanning multiple API commands should share a common change ID/transaction ID linking all events.
 
-### Bước 2: Lập bản đồ định danh và nguồn chứng cứ
+### Step 2: Map Identities and Evidence Sources
 
-| Điểm quan sát | Bằng chứng thường có | Giới hạn cần ghi nhận |
+| Observation point | Typical evidence | Limitations to note |
 |---|---|---|
-| Identity Provider (IdP) | User ID, phương thức xác thực, MFA, thiết bị, thời gian | Tài khoản hoặc phiên có thể bị chiếm đoạt; login không chứng minh hành động tiếp theo |
-| VPN/ZTNA | Session ID, user/device, IP tunnel được cấp, bắt đầu/kết thúc | IP có thể được cấp lại; một số log thiếu cổng NAT |
-| DHCP / NAT / firewall | Lease, ánh xạ IP:port và thời gian, quyết định allow/deny | NAT log có thể bị thiếu; clock drift gây tương quan sai |
-| Bastion / PAM | Người dùng, mục tiêu truy cập, session, lệnh/phiên được kiểm soát | Không phải mọi cách truy cập đều được ghi; recording có thể chứa bí mật |
-| Proxy / API gateway | Client identity đã xác thực, route, request ID, HTTP method, status | Header client tự gửi như `X-Forwarded-For` không đáng tin nếu chưa được proxy tin cậy chuẩn hóa |
-| Ứng dụng / control plane | Action, resource, actor đã xác thực, before/after, outcome | Nếu app đã bị chiếm quyền, log cục bộ có thể bị giả hoặc bỏ qua |
-| DNS / IDS / IPS / flow logs | Truy vấn tên miền, alert, 5-tuple, bytes, thời gian | Alert có false positive; NetFlow/VPC Flow Logs không chứa đầy đủ nội dung yêu cầu ứng dụng |
-| SIEM / log archive | Chuỗi sự kiện nhiều nguồn, trạng thái ingest, bằng chứng bất biến | Vẫn chịu rủi ro mất log trước khi ingest, quyền quản trị quá rộng, retention sai |
+| Identity Provider (IdP) | User ID, auth method, MFA, device, timestamp | Account or session can be hijacked; login does not prove subsequent actions |
+| VPN/ZTNA | Session ID, user/device, assigned tunnel IP, start/end | IPs can be reassigned; some logs lack NAT ports |
+| DHCP / NAT / firewall | Leases, IP:port mappings over time, allow/deny decisions | NAT logs may be missing; clock drift causes wrong correlation |
+| Bastion / PAM | User, target accessed, session, controlled commands/sessions | Not all access paths may be routed through it; recordings may contain secrets |
+| Proxy / API gateway | Authenticated client identity, route, request ID, HTTP method, status | Client-sent headers like `X-Forwarded-For` are untrusted unless normalized by a trusted proxy |
+| Application / control plane | Action, resource, authenticated actor, before/after, outcome | If the app is compromised, local logs can be forged or bypassed |
+| DNS / IDS / IPS / flow logs | Domain queries, alerts, 5-tuple, bytes, timestamps | Alerts have false positives; NetFlow/VPC Flow Logs lack full app request payloads |
+| SIEM / log archive | Cross-source event chains, ingest status, immutable evidence | Still vulnerable to pre-ingest log loss, overly broad admin rights, bad retention |
 
-**5-tuple** là `source IP`, `source port`, `destination IP`, `destination port`, `transport protocol`. Nó rất hữu ích để ghép nối phiên mạng, nhưng không gắn trực tiếp với một cá nhân.
+A **5-tuple** consists of `source IP`, `source port`, `destination IP`, `destination port`, and `transport protocol`. It is very helpful for matching network sessions, yet does not bind directly to an individual person.
 
-### Bước 3: Đặt câu hỏi “chối bỏ” tại trust boundary
+### Step 3: Ask "Repudiation" Questions at Trust Boundaries
 
-| Kịch bản đe dọa | Vì sao việc chối bỏ có thể thành công? | Kiểm soát đề xuất |
+| Threat scenario | Why repudiation could succeed | Recommended controls |
 |---|---|---|
-| Người quản trị thay rule rồi phủ nhận | Chỉ còn config cuối; không có `actor_id` hoặc change audit | Admin ID riêng, MFA, change ID, audit ở control plane, phê duyệt đối với thay đổi nhạy cảm |
-| Dùng tài khoản `admin` chia sẻ qua SSH | Server chỉ thấy username chung | Truy cập qua bastion/PAM gắn phiên với user cá nhân; hạn chế shared accounts |
-| Kẻ xâm nhập xóa log trên host | Host lưu log và log bị sửa dưới cùng quyền root | Forward sớm qua kênh xác thực tới kho khác quyền; cảnh báo ngừng gửi log |
-| Kẻ tấn công gửi log giả về collector | Collector tin dữ liệu từ client bất kỳ | Xác thực mTLS/khóa nguồn, phân quyền theo producer, kiểm tra schema và dấu vết ingest |
-| Thay đổi qua API nhưng không có request ID | Không nối được API call với change record | Sinh ID tại gateway/ứng dụng tin cậy và truyền xuyên dịch vụ |
-| NAT làm hàng trăm máy dùng chung IP public | Không có mapping IP:port theo khoảng thời gian | Lưu mapping NAT/lease với timestamp chính xác, bảo vệ retention |
-| Workload cloud bị xóa sau sự cố | IP ngắn hạn được tái sử dụng; audit chỉ ghi IP | Ghi workload ID, namespace, service account, cloud resource ID và deployment revision |
+| Admin changes rule and denies it | Only final config remains; no `actor_id` or change audit | Individual admin IDs, MFA, change ID, control-plane audit, approvals for sensitive changes |
+| Shared `admin` account used over SSH | Server only logs generic username | Access via bastion/PAM tying sessions to individual users; restrict shared accounts |
+| Intruder deletes logs on host | Host holds logs modifiable under same root privilege | Forward early over authenticated channel to separate-privilege store; missing-log alerts |
+| Attacker injects fake logs into collector | Collector trusts data from any client | Authenticate sources via mTLS/keys, authorize per producer, validate schema and ingest trails |
+| Change made via API lacks request ID | Cannot link API call to change record | Generate ID at trusted gateway/app and propagate across services |
+| NAT puts hundreds of hosts behind one public IP | Missing IP:port mappings by time range | Store NAT/lease mappings with accurate timestamps; protect retention |
+| Cloud workload deleted after incident | Ephemeral IP reused; audit logged only IP | Log workload ID, namespace, service account, cloud resource ID, and deployment revision |
 
-**Ranh giới thiết kế:** audit giúp tăng khả năng phát hiện và xác minh sự kiện; không mặc định ngăn một người đã được cấp quyền thực hiện thay đổi. Với thao tác quan trọng, kết hợp **phân quyền tối thiểu, phê duyệt, giám sát và khả năng rollback**.
+**Design boundary:** auditing improves detection and event verification; it does not by default stop an already-authorized person from making a change. For critical operations, combine **least privilege, approvals, monitoring, and rollback capability**.
 
-### Bước 4: Đánh giá rủi ro và giả định tin cậy
+### Step 4: Assess Risk and Trust Assumptions
 
-Có thể dùng một ma trận đơn giản:
+A simple matrix can help:
 
-| Đối tượng và tình huống | Tác động | Khả năng xảy ra | Ưu tiên minh họa |
+| Subject and scenario | Impact | Likelihood | Illustrative priority |
 |---|---|---|---|
-| Xóa toàn bộ audit của firewall đang vận hành | Cao: không truy vết thay đổi trọng yếu | Trung bình nếu quyền log admin bị chia sẻ | Cao |
-| Thiếu correlation ID cho API thay đổi ACL | Trung bình–cao: khó chứng minh chuỗi thao tác | Cao nếu hệ thống không sinh ID | Cao |
-| Một vài flow sample không có payload | Thấp–trung bình nếu đã có change audit ứng dụng | Thường gặp theo đặc tính telemetry | Trung bình |
-| Clock lệch 2 phút giữa VPN và bastion | Trung bình–cao: tương quan nhầm phiên | Phụ thuộc vận hành đồng bộ giờ | Cao khi điều tra nhạy cảm |
+| Deletion of all active firewall audit logs | High: cannot trace critical changes | Medium if log admin rights are shared | High |
+| Missing correlation ID on ACL-modifying API | Medium–high: hard to prove operation chain | High if system does not generate IDs | High |
+| A few sampled flows lack payload | Low–medium if app change audit exists | Common given telemetry characteristics | Medium |
+| 2-minute clock skew between VPN and bastion | Medium–high: miscorrelates sessions | Depends on time-sync operations | High during sensitive investigations |
 
-Đây là ví dụ **xếp mức tương đối**; cần hiệu chỉnh theo tài sản, tác nhân, thời gian khôi phục, nghĩa vụ điều tra và các kiểm soát hiện có. Với mỗi rủi ro, ghi lại **bằng chứng cần thiết, cách bảo vệ, chủ sở hữu và tiêu chí kiểm thử**.
+These are **relative rankings**; calibrate them to assets, actors, recovery times, investigative obligations, and existing controls. For each risk, document **needed evidence, protections, owner, and test criteria**.
 
-## 4. Thiết kế audit event có giá trị điều tra
+## 4. Designing Investigation-Grade Audit Events
 
-Một bản ghi tốt cần phân biệt **sự kiện xảy ra ở nguồn** với **lúc hệ thống thu log tiếp nhận** và nguồn đã xác thực của bản ghi.
+A good record distinguishes **when the event occurred at the source** from **when the log pipeline ingested it** and the authenticated source of the record.
 
-### 4.1. Bộ trường tối thiểu
+### 4.1. Minimum Field Set
 
-| Nhóm | Trường gợi ý | Giải thích |
+| Group | Suggested fields | Explanation |
 |---|---|---|
-| Định danh sự kiện | `event_id`, `event_type`, `schema_version` | ID duy nhất, loại sự kiện, phiên bản cấu trúc |
-| Thời gian | `occurred_at`, `ingested_at` | Theo UTC có timezone; phát hiện trễ hoặc clock drift |
-| Chủ thể | `actor.id`, `actor.type`, `auth_session_id` | Danh tính đã xác thực hoặc service principal; tránh dùng display name làm khóa |
-| Thiết bị / nguồn | `device_id`, `source.ip`, `source.port` | Ngữ cảnh kết nối, **không đồng nghĩa định danh con người** |
-| Hành động | `action`, `resource.id`, `change_id` | Hành vi và đối tượng ảnh hưởng |
-| Kết quả | `outcome`, `reason_code` | Phân biệt requested, denied, succeeded, failed |
-| Tương quan | `request_id`, `trace_id`, `vpn_session_id` | Liên kết với nguồn log khác |
-| Nguồn bằng chứng | `producer.id`, `collector.id` | Nguồn phát/thu có thể kiểm chứng qua hệ thống ingest |
-| Kiểm soát quyền | `authorization.policy_id`, `approval_id` | Chính sách và phê duyệt dùng để quyết định |
+| Event identity | `event_id`, `event_type`, `schema_version` | Unique ID, event type, structure version |
+| Timing | `occurred_at`, `ingested_at` | In UTC with timezone; detects lag or clock drift |
+| Actor | `actor.id`, `actor.type`, `auth_session_id` | Authenticated identity or service principal; avoid display names as keys |
+| Device / source | `device_id`, `source.ip`, `source.port` | Connection context, **not equivalent to human identity** |
+| Action | `action`, `resource.id`, `change_id` | Behavior and affected object |
+| Outcome | `outcome`, `reason_code` | Distinguish requested, denied, succeeded, failed |
+| Correlation | `request_id`, `trace_id`, `vpn_session_id` | Links across independent log sources |
+| Evidence provenance | `producer.id`, `collector.id` | Producer/collector verifiable through ingest system |
+| Access control | `authorization.policy_id`, `approval_id` | Policy and approval governing the decision |
 
-Không phải trường nào cũng có ở tất cả sự kiện. Thiếu trường thì **đánh dấu rõ null/unknown**, không tự bịa danh tính, IP hay kết quả. Hệ thống cũng nên định nghĩa event catalog và mức độ bắt buộc theo từng loại hành động.
+Not every field appears in every event. When missing, **explicitly mark null/unknown**—never fabricate identities, IPs, or outcomes. Systems should also define an event catalog and required fields per action type.
 
-### 4.2. Ví dụ bản ghi thay đổi rule firewall
+### 4.2. Example Firewall Rule Change Record
 
-Các địa chỉ dưới đây thuộc dải dành cho tài liệu; dữ liệu chỉ minh họa.
+Addresses below come from documentation ranges; data is illustrative only.
 
 ```json
 {
@@ -191,57 +191,57 @@ Các địa chỉ dưới đây thuộc dải dành cho tài liệu; dữ liệu
 }
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-- `actor.id` là định danh từ **hệ thống xác thực đáng tin**, được kiểm tra ở control plane, không lấy thẳng từ dữ liệu do client tự khai.
-- `source.ip` có thể là IP đã qua VPN/proxy/NAT. Muốn liên kết đến thiết bị/người dùng, phải tra log mapping và phiên tương ứng.
-- `outcome=succeeded` nên có nghĩa cụ thể: request được chấp nhận, cấu hình đã ghi hay **đã thực thi trên thiết bị**? Nếu đó là các bước riêng, ghi **các sự kiện riêng**.
-- `changed_fields`/phiên bản cấu hình hỗ trợ đối chiếu thay đổi nhưng tránh log thông tin bí mật hay toàn bộ cấu hình nhạy cảm.
-- `ingested_at` do pipeline tiếp nhận tạo; có ích để so sánh với `occurred_at`, nhưng không chứng minh tuyệt đối đồng hồ nguồn là đúng.
+- `actor.id` is an identifier from a **trusted authentication system**, verified at the control plane—not taken directly from client-supplied data.
+- `source.ip` may reflect VPN/proxy/NAT translation. Linking it to a device/user requires consulting corresponding mapping logs and sessions.
+- `outcome=succeeded` should have a precise meaning: request accepted, configuration saved, or **enforced on the device**? If those are separate steps, emit **separate events**.
+- `changed_fields` / config versions aid change reconciliation, while avoiding logging secrets or entire sensitive configurations.
+- `ingested_at` is generated by the ingestion pipeline; helpful to compare against `occurred_at`, though it does not strictly prove the source clock was accurate.
 
-### 4.3. Tránh ghi lộ bí mật và dữ liệu cá nhân
+### 4.3. Avoid Exposing Secrets and Personal Data
 
-**Không ghi** password, API key, session cookie, bearer token, khóa riêng, nội dung MFA hoặc toàn bộ payload nhạy cảm chỉ để “có thêm bằng chứng”. Với bản ghi command/session, cần có quy tắc che dữ liệu nhạy cảm. Khi cần chi tiết, dùng tham chiếu bất biến, bản diff được lọc, hoặc kho chứng cứ hạn chế truy cập.
+**Do not log** passwords, API keys, session cookies, bearer tokens, private keys, MFA codes, or full sensitive payloads just to "have extra evidence." For command/session logs, apply masking rules for sensitive data. When detail is required, use immutable references, filtered diffs, or access-restricted evidence stores.
 
-Áp dụng phân quyền theo vai trò, ghi lại cả **ai đã đọc/xuất/xóa audit**, chính sách retention, xóa đúng hạn và hạn chế tìm kiếm theo dữ liệu cá nhân. Thời gian lưu phụ thuộc rủi ro và quy định áp dụng; **không tự đặt một thời hạn chung cho mọi hệ thống**.
+Enforce role-based access control, log **who read/exported/deleted audit records**, apply retention policies, delete on schedule, and limit searches by personal data. Retention periods depend on risk and applicable regulations; **do not invent one universal retention period for all systems**.
 
-## 5. Bảo vệ tính toàn vẹn và tính sẵn có của audit trail
+## 5. Protecting Audit Trail Integrity and Availability
 
-Audit có thể bị vô hiệu khi người tạo hành động cũng có quyền sửa hoặc xóa bản ghi. Một pipeline điển hình:
+Auditing can be neutralized when the party performing an action also holds permissions to alter or delete records. A typical pipeline:
 
 ```text
 [IdP / VPN / Firewall / Bastion / API / Cloud audit]
                      |
-             [Agent hoặc native export]
+             [Agent or native export]
                      |
-           [Collector xác thực nguồn]
+         [Source-authenticating collector]
                      |
-         [Queue/buffer + kiểm tra schema]
+         [Queue/buffer + schema validation]
                      |
-      [Kho log tách quyền + kiểm soát retention]
+     [Privilege-separated log store + retention]
                      |
-    [Kiểm tra toàn vẹn / SIEM / cảnh báo / điều tra]
+    [Integrity checks / SIEM / alerts / investigation]
 ```
 
-### 5.1. Biện pháp bảo vệ theo vòng đời log
+### 5.1. Safeguards Across the Log Lifecycle
 
-| Giai đoạn | Kiểm soát | Điều cần kiểm thử |
+| Stage | Control | What to test |
 |---|---|---|
-| Sinh sự kiện | Mọi hành động quan trọng đều có audit; event ID và session ID | Sự kiện thành công/thất bại có đều được ghi không? |
-| Đồng bộ thời gian | NTP hoặc dịch vụ đồng bộ giờ được bảo vệ, ghi UTC có offset rõ ràng | Clock drift có vượt ngưỡng; log thiếu timezone có bị từ chối không? |
-| Chuyển tải | Kênh xác thực và bảo vệ như TLS/mTLS; xác minh producer | Nguồn giả có gửi thành công không; khi đứt mạng thì xử lý thế nào? |
-| Tiếp nhận | Xác thực, kiểm tra schema, thêm ingest time, giới hạn quyền ghi | Có nhận biết replay, duplicate, out-of-order và log bị bỏ không? |
-| Lưu trữ | Kho riêng quyền, append-only/immutable retention nếu có, hạn chế xóa | Quản trị viên nguồn có xóa hoặc thay log đã lưu không? |
-| Kiểm chứng | Hash, chữ ký hoặc chuỗi hash khi phù hợp; quản lý khóa độc lập | Có phát hiện log bị sửa/xóa/chèn, kể cả khi mất một đoạn? |
-| Giám sát | Heartbeat nguồn, cảnh báo gap, ingest lag, giảm đột ngột sản lượng log | Khi collector hết đĩa/ngừng chạy, ai nhận cảnh báo? |
-| Điều tra | Lưu dấu ai truy xuất/xuất bằng chứng, chain of custody | Có truy được bản gốc, người truy cập, mốc thời gian và checksum không? |
-| Kết thúc vòng đời | Retention, legal hold khi được yêu cầu, xóa theo chính sách | Có phát hiện xóa trái phép và bảo đảm xóa hợp lệ đúng hạn? |
+| Event generation | Every critical action audited; event ID and session ID | Are both succeeded and denied/failed events logged? |
+| Time sync | NTP or protected time service, UTC with explicit offset | Does clock drift exceed thresholds; are timezone-less logs rejected? |
+| Transport | Authenticated and protected channel like TLS/mTLS; verify producer | Can a spoofed source inject logs; what happens on network outage? |
+| Ingestion | Authenticate, validate schema, add ingest time, restrict write scope | Are replays, duplicates, out-of-order, and dropped logs detected? |
+| Storage | Privilege-separated store, append-only/immutable retention if available, restrict delete | Can source admins alter or delete stored logs? |
+| Verification | Hashes, signatures, or hash chains where appropriate; independent key management | Are edits/deletes/insertions detected, even if a segment is lost? |
+| Monitoring | Source heartbeats, gap alerts, ingest lag, sudden volume drops | If a collector fills disk or stops, who gets alerted? |
+| Investigation | Record who accessed/exported evidence, chain of custody | Can original copies, accessors, timestamps, and checksums be traced? |
+| End of lifecycle | Retention, legal hold when required, policy-driven deletion | Is unauthorized deletion detected while valid scheduled deletion completes on time? |
 
-**Append-only** giúp hạn chế sửa dữ liệu cũ; **immutable storage/WORM** giúp hạn chế xóa/sửa trong thời gian khóa. Tuy nhiên không cơ chế nào tự giải quyết trường hợp sự kiện **chưa từng được sinh hoặc chưa đến collector**. Phải giám sát sự vắng mặt của log và tính đầy đủ của chuỗi sự kiện.
+**Append-only** restricts modifying old data; **immutable storage/WORM** restricts deletion/modification during the lock window. However, neither mechanism resolves cases where an event **was never generated or never reached the collector**. Monitor for missing logs and sequence completeness.
 
-### 5.2. Ví dụ chuỗi hash để phát hiện sửa đổi
+### 5.2. Example Hash Chain to Detect Tampering
 
-Một hệ thống có thể tạo chuỗi:
+A system may generate a chain:
 
 ```text
 H0 = hash("audit-stream" || stream_id || epoch_id)
@@ -251,55 +251,55 @@ H3 = hash(H2 || canonical(event3))
 ...
 ```
 
-`canonical(event)` biểu thị cách mã hóa bản ghi **xác định, nhất quán**; `||` là phép nối byte. Tạo bản ghi checkpoint định kỳ (ví dụ H3) và **ký số hoặc neo checkpoint tại hệ thống độc lập**. Nhờ đó, thay đổi bản ghi cũ sẽ làm sai chuỗi khi xác minh; kẻ có quyền sửa cả chuỗi không thể dễ dàng hợp thức hóa thay đổi nếu checkpoint gốc đã được bảo vệ ở ngoài quyền kiểm soát của họ.
+`canonical(event)` denotes a **deterministic, consistent** record encoding; `||` is byte concatenation. Periodically emit a checkpoint (e.g., H3) and **digitally sign or anchor the checkpoint in an independent system**. Consequently, altering an older record breaks verification of the chain; an actor capable of rewriting the entire chain cannot easily legitimize tampering if the original checkpoint is protected outside their control.
 
-Các giới hạn bắt buộc nêu rõ:
+Mandatory caveats to state:
 
-- Chỉ hash một file log rồi lưu hash **cùng nơi và cùng quyền** không chống lại kẻ có thể thay cả hai.
-- Chống sửa đổi không đồng nghĩa chứng minh tính **đầy đủ**. Cần sequence number, heartbeat, checkpoint và theo dõi các khoảng trống.
-- Hash chain không chứng minh bản ghi lúc sinh là trung thực; phải có nguồn log đủ tin cậy và định danh được kiểm chứng.
-- Chữ ký số cần quản lý khóa, xoay vòng, thu hồi, bảo vệ khóa riêng, thời gian và quy trình xác minh; không mặc định có giá trị chứng cứ pháp lý trong mọi hoàn cảnh.
+- Hashing a log file and storing the hash **in the same place under the same privilege** does not resist an actor able to alter both.
+- Tamper detection does not prove **completeness**. Sequence numbers, heartbeats, checkpoints, and gap monitoring are required.
+- A hash chain does not prove records were truthful when generated; trustworthy log sources and verified identities are still required.
+- Digital signatures require key management, rotation, revocation, private key protection, timestamping, and verification procedures; do not assume automatic legal admissibility in every jurisdiction.
 
-## 6. Tương quan bằng chứng: từ IP đến hành động
+## 6. Correlating Evidence: From IP to Action
 
-Giả sử lúc **11:15:02 ICT (04:15:02 UTC)** có sự kiện mở rule firewall. Người điều tra muốn kiểm tra một giả thuyết: hành động này có liên quan đến phiên VPN `vpn-session-036` hay không?
+Suppose at **11:15:02 ICT (04:15:02 UTC)** a firewall rule is opened. An investigator wants to test a hypothesis: was this action linked to VPN session `vpn-session-036`?
 
-**Quy trình đọc bằng chứng**:
+**Evidence-reading workflow**:
 
-1. Từ **control plane**, lấy sự kiện `firewall.rule.updated`, `event_id`, `change_id`, `actor.id`, `auth_session_id`, thời gian và trạng thái thực thi.
-2. Từ **IdP**, tìm `auth_session_id`: định danh được xác thực, thời điểm xác thực, MFA, thiết bị, kết quả quyết định truy cập.
-3. Từ **VPN/ZTNA**, tìm `vpn_session_id`, mapping địa chỉ tunnel theo **khoảng thời gian**, account/device và thời gian session kết thúc.
-4. Từ **bastion/proxy**, nối request/command/session ID với thao tác gửi tới control plane; kiểm tra bộ lọc proxy và danh tính client thực sự được xác thực.
-5. Từ **NAT/firewall/flow logs**, ghép `protocol`, IP:port nguồn và đích, thời gian phù hợp; nếu có NAT, tra **mapping đúng thời điểm** và không coi mỗi IP public là một thiết bị.
-6. Từ **change management**, đối chiếu approval, người phê duyệt, ticket và phiên bản cấu hình trước/sau.
-7. Kiểm tra **ingest lag**, lệch giờ, log bị thiếu, tính toàn vẹn/checkpoint và vị trí lưu bản gốc.
-8. Báo cáo **điều đã quan sát**, **giả thuyết hợp lý** và **điều chưa đủ bằng chứng** thành các phần riêng.
+1. From the **control plane**, fetch the `firewall.rule.updated` event, `event_id`, `change_id`, `actor.id`, `auth_session_id`, timestamps, and enforcement status.
+2. From the **IdP**, look up `auth_session_id`: authenticated identity, authentication time, MFA, device, access decision outcome.
+3. From **VPN/ZTNA**, look up `vpn_session_id`, tunnel IP mapping over the **time window**, account/device, and session end time.
+4. From **bastion/proxy**, link request/command/session IDs to operations sent to the control plane; check proxy filtering and the truly authenticated client identity.
+5. From **NAT/firewall/flow logs**, match `protocol`, source/dest IP:port, and matching times; if NAT is present, inspect **exact-time mappings** rather than treating every public IP as one device.
+6. From **change management**, reconcile approvals, approvers, tickets, and before/after config versions.
+7. Check **ingest lag**, clock skew, missing logs, integrity/checkpoints, and original storage locations.
+8. Report **direct observations**, **plausible hypotheses**, and **insufficiently supported claims** in separate sections.
 
-Ví dụ kết luận hợp lý: “Hệ thống control plane ghi nhận thay đổi `chg-2047` qua phiên đã xác thực `iam-session-719`, liên kết với VPN `vpn-session-036`; bản ghi cấu hình xác nhận phiên bản tăng từ v182 lên v183. Chưa đủ dữ liệu độc lập để khẳng định cá nhân sở hữu tài khoản trực tiếp thao tác tại bàn phím”.
+Example sound conclusion: "The control plane recorded change `chg-2047` under authenticated session `iam-session-719`, linked to VPN `vpn-session-036`; config records confirm version incremented from v182 to v183. Independent evidence is insufficient to confirm the account owner physically typed at the keyboard."
 
-### 6.1. Tương quan thời gian phải có sai số
+### 6.1. Time Correlation Must Allow Tolerance
 
-Giả sử log VPN có lệch thời gian tối đa ±3 giây và log bastion ±2 giây. Khi ghép sự kiện theo timestamp cần chọn **cửa sổ có giải thích được** (bao gồm sai số và độ trễ thực tế), không ép các timestamp bằng nhau tuyệt đối. Nếu lệch giờ không rõ hoặc log chỉ ghi đến phút, đánh dấu tương quan độ tin cậy thấp hơn.
+Suppose VPN logs have up to ±3 seconds clock skew and bastion logs have ±2 seconds. When joining events by timestamp, pick an **explainable window** (covering skew and actual latency) instead of forcing exact equality. If skew is unknown or logs only have minute resolution, mark the correlation with lower confidence.
 
-**Thời gian sự kiện** (`occurred_at`) và **thời gian nhận được** (`ingested_at`) cần được giữ riêng. Log có thể được buffer và gửi đến SIEM muộn nhiều phút mà sự kiện vẫn xảy ra đúng thời điểm nguồn ghi.
+Keep **event time** (`occurred_at`) and **receipt time** (`ingested_at`) separate. Logs may be buffered and arrive at the SIEM minutes late while the event still occurred at the source-recorded time.
 
-## 7. Audit và phát hiện dấu hiệu che giấu hành động
+## 7. Auditing and Detecting Signs of Concealment
 
-Audit vừa hỗ trợ điều tra sau sự cố vừa có thể phát hiện các thao tác có dấu hiệu muốn xóa dấu vết.
+Audits support both post-incident investigation and detection of attempts to erase traces.
 
-| Tín hiệu | Cách phát hiện | Cần đối chiếu |
+| Signal | How to detect | What to cross-check |
 |---|---|---|
-| Hệ thống dừng đẩy log | Heartbeat mất, ingest rate về 0, tăng ingest lag | Bảo trì, lỗi đường truyền, collector quá tải |
-| Audit configuration bị thay đổi | Event tắt log, đổi retention, giảm log level | Change approval, quyền người thao tác, lịch vận hành |
-| Xóa hoặc sửa đối tượng log | Storage audit, checkpoint/hash validation | Chính sách xóa hợp lệ, thời hạn retention |
-| Thay đổi firewall ngoài khung bảo trì | So `change_id` với ticket/approval và lịch thay đổi | Thay đổi khẩn cấp đã được ủy quyền |
-| Tài khoản dùng chung thay đổi nhiều thiết bị | Cùng principal, nhiều session/điểm truy cập, bất thường giờ | Hoạt động automation, NAT/proxy |
-| Chuỗi thao tác thiếu bước | Có `change_applied` nhưng thiếu `change_requested` hoặc phê duyệt | Thiếu log, ingest lag, đường đi bỏ qua workflow |
+| System stops shipping logs | Lost heartbeat, ingest rate drops to 0, rising ingest lag | Maintenance, network outages, overloaded collectors |
+| Audit configuration altered | Events disabling logs, changing retention, lowering log level | Change approvals, operator privileges, maintenance windows |
+| Log objects deleted or edited | Storage audit, checkpoint/hash validation failures | Valid deletion policies, retention expiry |
+| Firewall changes outside maintenance window | Compare `change_id` against tickets/approvals and schedules | Authorized emergency changes |
+| Shared account changes multiple devices | Same principal, multiple sessions/locations, odd hours | Automation tasks, NAT/proxies |
+| Operation chain missing steps | `change_applied` present without `change_requested` or approval | Dropped logs, ingest lag, workflow bypasses |
 
-Ví dụ quy tắc giám sát ở mức ý tưởng:
+Conceptual monitoring rule example:
 
 ```sql
--- Pseudocode SQL: tên bảng/trường phụ thuộc nền tảng log thực tế.
+-- Pseudocode SQL: table/column names depend on the actual log platform.
 SELECT change_id, COUNT(*) AS applied_events
 FROM audit_events
 WHERE event_type = 'firewall.rule.updated'
@@ -311,104 +311,104 @@ WHERE event_type = 'firewall.rule.updated'
 GROUP BY change_id;
 ```
 
-Kết quả là **danh sách cần kiểm tra**, không phải kết luận gian lận. Một số thay đổi tự động/khẩn cấp có thể hợp lệ theo chính sách khác; nếu có exception, nên ghi rõ `exception_id`, người phê duyệt và hiệu lực thay vì bỏ qua audit.
+The output is a **list for review**, not proof of malfeasance. Some automated/emergency changes may be valid under a separate policy; if exceptions exist, record `exception_id`, approver, and expiry rather than disabling auditing.
 
-### 7.1. Audit coverage quan trọng hơn số lượng log
+### 7.1. Audit Coverage Matters More Than Log Volume
 
-Có nhiều packet capture hoặc flow log không bảo đảm truy vết được thao tác thay rule. Bắt gói mạng thường không nhìn thấy nội dung đã mã hóa trong TLS; một packet “allow TCP/443” không nói được API nào đã thực thi. Vì vậy cần **audit ở lớp quyết định nghiệp vụ** (control plane/ứng dụng), rồi dùng network telemetry làm chứng cứ hỗ trợ.
+Having massive packet captures or flow logs does not guarantee traceability of rule changes. Network captures generally cannot inspect TLS-encrypted payloads; a packet showing "allow TCP/443" does not reveal which API executed. Therefore, capture **audits at business decision points** (control plane/applications), using network telemetry as supporting corroboration.
 
-Ngược lại, chỉ có audit ứng dụng cũng có điểm mù nếu ứng dụng bị xâm nhập. Tương quan **nguồn độc lập** (IdP, bastion, firewall/NAT, application audit, cloud control plane, storage audit) giúp tăng khả năng kiểm chứng.
+Conversely, application audits alone have blind spots if the application is compromised. Correlating **independent sources** (IdP, bastion, firewall/NAT, app audit, cloud control plane, storage audit) strengthens verifiability.
 
-## 8. Thực hành threat modeling: thay đổi ACL cloud
+## 8. Hands-On Threat Modeling: Cloud ACL Change
 
-**Bối cảnh:** Một kỹ sư dùng SSO và MFA, truy cập cloud console từ mạng doanh nghiệp. Người này có quyền sửa Network Security Group (NSG/security group). Sau đó phát hiện rule mới cho phép truy cập SSH từ nguồn quá rộng. Đội vận hành cần xác định liệu thay đổi có được phê duyệt và ai đã kích hoạt nó.
+**Context:** An engineer uses SSO and MFA, accessing the cloud console from the corporate network. They hold permissions to edit Network Security Groups (NSGs/security groups). Later, a new rule is discovered allowing SSH from an overly broad source. Operations needs to confirm whether the change was approved and who triggered it.
 
-### 8.1. Tài sản, hành động và ranh giới
+### 8.1. Assets, Actions, and Boundaries
 
-- **Tài sản**: security group/NSG, instance nội bộ, bản ghi audit, tài khoản cloud và phiên SSO.
-- **Hành động nhạy cảm**: thêm/sửa/xóa ingress rule, thay cấu hình logging, xóa audit object.
-- **Ranh giới tin cậy**: thiết bị → SSO/IdP → console/API → cloud control plane → data plane; control plane → audit log service → log archive.
+- **Assets:** security group/NSG, internal instances, audit records, cloud accounts, and SSO sessions.
+- **Sensitive actions:** add/edit/delete ingress rules, modify logging config, delete audit objects.
+- **Trust boundaries:** device → SSO/IdP → console/API → cloud control plane → data plane; control plane → audit log service → log archive.
 
-### 8.2. Các câu hỏi phải trả lời trước khi chốt thiết kế
+### 8.2. Questions to Answer Before Finalizing Design
 
-1. Mọi lệnh cập nhật ingress rule đều phát sinh **control-plane event** chứa resource ID, principal ID, thời gian, kết quả và request ID không?
-2. SSO session có thể nối chắc với cloud assumed role/service principal, device và MFA event không? Có người dùng chung role/session mà không truy ra nguồn không?
-3. Ai có quyền vô hiệu hóa audit hoặc xóa bản ghi? Có thể tách quyền sửa hạ tầng và quyền quản lý log không?
-4. Log có được chuyển sang tài khoản/kho lưu độc lập, có hạn chế sửa/xóa, retention và cảnh báo khoảng trống không?
-5. Có phân biệt thao tác **đã được API chấp nhận** với cấu hình **đã có hiệu lực** trên resource không?
-6. Trong trường hợp khóa hoặc token bị đánh cắp, log còn chứng minh được điều gì và cần dữ liệu bổ sung nào?
+1. Does every ingress rule update emit a **control-plane event** with resource ID, principal ID, timestamp, outcome, and request ID?
+2. Can the SSO session be reliably joined to the assumed cloud role/service principal, device, and MFA event? Can multiple people share a role/session without attribution?
+3. Who can disable auditing or delete records? Can infrastructure edit rights be separated from log management rights?
+4. Are logs shipped to an independent account/archive with edit/delete restrictions, retention, and gap alerts?
+5. Is **API acceptance** distinguished from **effective enforcement** on the resource?
+6. If keys or tokens are stolen, what can logs still prove and what supplementary data is needed?
 
-### 8.3. Bảng yêu cầu bảo mật và tiêu chí nghiệm thu
+### 8.3. Security Requirements and Acceptance Criteria Table
 
-| Yêu cầu | Ví dụ kiểm thử | Tiêu chí chấp nhận |
+| Requirement | Example test | Acceptance criterion |
 |---|---|---|
-| Định danh người thay đổi | Tạo thay đổi từ hai tài khoản có quyền tương tự | Audit có **principal ID riêng** và phiên xác thực tương ứng |
-| Ghi nhận thay đổi | Thêm rồi khôi phục một ingress rule trong môi trường test | Có event cho mỗi lần thay đổi, object ID, request ID, outcome, before/after hoặc version tham chiếu |
-| Chống sửa/xóa | Dùng quyền vận hành thông thường thử sửa/xóa log đã lưu | Hành động bị chặn hoặc được phát hiện; không làm mất dấu bản gốc |
-| Phát hiện log bị ngừng | Tạm ngừng agent/export trong lab đã cho phép | Có cảnh báo khoảng trống/heartbeat theo SLO đã định |
-| Tương quan | Truy từ change ID đến IdP, control plane, network session | Có thể tái dựng chuỗi sự kiện kèm sai số thời gian được ghi nhận |
-| Quyền riêng tư | Kiểm tra payload log sau bài test | Không chứa password, token, khóa riêng hoặc dữ liệu ngoài mục đích audit |
+| Identify modifier | Perform change from two accounts with similar privileges | Audit captures **distinct principal IDs** and matching auth sessions |
+| Record changes | Add then revert an ingress rule in a test environment | Events exist for each change with object ID, request ID, outcome, before/after or version ref |
+| Tamper/delete protection | Attempt to edit/delete stored logs using normal ops rights | Action blocked or detected; original copy remains intact |
+| Missing-log detection | Temporarily pause agent/export in authorized lab | Gap/heartbeat alert triggers within defined SLO |
+| Correlation | Trace from change ID to IdP, control plane, and network session | Full event chain reconstructed with documented clock tolerance |
+| Privacy | Inspect log payloads after testing | No passwords, tokens, private keys, or non-audit sensitive data |
 
-**Dư rủi ro:** ngay cả khi đủ các kiểm soát trên, session bị chiếm đoạt hoặc thiết bị quản trị bị điều khiển từ xa vẫn có thể khiến log gắn chính xác với **tài khoản** nhưng không khẳng định được **con người** trực tiếp ra lệnh. Đánh dấu rủi ro này trong báo cáo, bổ sung phòng vệ thiết bị, xác thực chống phishing, phê duyệt hai người hoặc kiểm soát phiên cho các thay đổi đặc biệt nhạy cảm.
+**Residual risk:** even with all controls above, a hijacked session or remote-controlled admin device can still cause logs to attribute actions accurately to the **account** without proving the **human** directly issued the command. Flag this risk in reports and add endpoint defenses, phishing-resistant auth, two-person approval, or session controls for ultra-sensitive changes.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Cách làm thiếu tin cậy | Hệ quả | Cách cải thiện |
+| Unreliable practice | Consequence | Improvement |
 |---|---|---|
-| Chỉ log IP nguồn | Dễ nhầm người dùng sau NAT, proxy, VPN | Ghép danh tính được xác thực, session ID, mapping và time window |
-| Chỉ log thành công | Không thấy dò quyền, thay đổi bị từ chối hoặc hành động đáng ngờ | Ghi sự kiện denied/failed theo schema rõ ràng |
-| Tin mọi `X-Forwarded-For` | Client có thể tự giả mạo header | Chỉ tin header do proxy tin cậy thiết lập; có danh sách proxy được phép |
-| Log chỉ nằm trên thiết bị bị điều tra | Người có quyền cao có thể xóa/sửa dấu vết | Forward nhanh sang kho độc lập, có kiểm soát bất biến và cảnh báo mất nguồn |
-| Đồng bộ giờ không nhất quán | Ghép nhầm thứ tự và chủ thể | Đồng bộ giờ đáng tin, lưu UTC và đo clock drift |
-| Thu toàn bộ payload để “điều tra cho dễ” | Lộ thông tin cá nhân, bí mật hoặc dữ liệu khách hàng | Thu vừa đủ, che nhạy cảm, phân quyền, giới hạn retention |
-| Chỉ lưu checksum cạnh log | Kẻ có quyền sửa log có thể thay luôn checksum | Checkpoint và khóa/neo bằng chứng ngoài cùng ranh giới quyền |
-| Coi alarm IDS là bằng chứng quyết định | False positive có thể gây quy kết sai | Đối soát packet/flow, host, IdP, app audit và giả thuyết khác |
-| Không theo dõi tính đầy đủ | Thấy log còn lại và tưởng tất cả sự kiện đều đã lưu | Sequence/heartbeat/gap alert, kiểm tra ingest end-to-end |
-| Gán mọi thao tác từ role dùng chung cho một người | Không thể phân biệt session, automation và người sử dụng | Per-user session, JIT/PAM, session recording được bảo vệ |
+| Logging only source IP | Easy misattribution behind NAT, proxies, VPNs | Join authenticated identity, session ID, mappings, and time windows |
+| Logging only successes | Misses privilege probing, denied edits, suspicious attempts | Log denied/failed events with explicit schemas |
+| Trusting all `X-Forwarded-For` headers | Clients can forge headers | Trust headers only from listed trusted proxies |
+| Keeping logs only on the investigated host | High-privilege actors can erase/edit traces | Forward promptly to separate-privilege immutable store with missing-source alerts |
+| Inconsistent time sync | Misordered events and mismatched actors | Sync time reliably, store UTC, measure clock drift |
+| Capturing full payloads "for easy investigation" | Leaks PII, secrets, or customer data | Collect minimally, redact secrets, restrict access, limit retention |
+| Storing checksums next to logs | Anyone able to edit logs can recompute checksums | Anchor checkpoints and keys outside the same privilege boundary |
+| Treating IDS alarms as conclusive proof | False positives cause misattribution | Corroborate with packets/flows, hosts, IdP, app audit, and alternate hypotheses |
+| Not tracking completeness | Seeing remaining logs and assuming all events arrived | Sequence numbers/heartbeats/gap alerts, end-to-end ingest checks |
+| Attributing shared-role actions to one person | Cannot separate sessions, automation, and users | Per-user sessions, JIT/PAM, protected session recording |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Hai kỹ sư dùng chung tài khoản `netadmin` để SSH vào router. Router lưu timestamp và lệnh cấu hình. Audit này đã ngăn được Repudiation chưa?
+**Question 1.** Two engineers share the `netadmin` account to SSH into a router. The router saves timestamps and config commands. Has this audit prevented Repudiation?
 
-**Gợi ý trả lời:** Chưa đủ. Nó ghi nhận lệnh của tài khoản `netadmin`, nhưng thiếu bằng chứng độc lập về cá nhân đã dùng tài khoản tại thời điểm đó. Cần danh tính riêng, MFA, PAM/bastion gắn session và log router được bảo vệ.
+**Suggested answer:** Insufficient. It records commands under `netadmin` but lacks independent evidence of which individual used the account at that time. Require individual identities, MFA, session-binding PAM/bastion, and protected router logs.
 
-**Câu 2.** Log firewall ghi `src_ip=203.0.113.7`, `dst_port=443` cho một truy cập đáng ngờ. Có thể kết luận nhân viên A thực hiện truy cập vì A từng có IP đó không?
+**Question 2.** A firewall log records `src_ip=203.0.113.7`, `dst_port=443` for suspicious access. Can we conclude employee A made the request because A previously held that IP?
 
-**Gợi ý trả lời:** Không. Cần kiểm tra thời gian chính xác, NAT/PAT và DHCP lease, VPN session, proxy, user authentication và khả năng IP được cấp lại. Một địa chỉ IP có thể đại diện nhiều thiết bị hoặc nhiều phiên.
+**Suggested answer:** No. Check exact timing, NAT/PAT and DHCP leases, VPN sessions, proxies, user authentication, and IP reassignment. One IP address can represent many devices or sessions.
 
-**Câu 3.** Hệ thống dùng hash chain cho log nhưng lưu checkpoint cùng kho với log, mọi admin đều có quyền ghi đè. Kẻ tấn công xóa vài sự kiện rồi tính lại toàn bộ hash. Lỗi ở đâu?
+**Question 3.** A system uses a log hash chain but stores checkpoints in the same store as the logs, where all admins have overwrite permissions. An attacker deletes several events and recomputes all hashes. Where is the flaw?
 
-**Gợi ý trả lời:** Thiếu **neo tin cậy độc lập** và tách quyền. Cần đưa checkpoint/ chữ ký vào hệ thống ngoài khả năng thay đổi của cùng actor; bổ sung số thứ tự và giám sát thiếu log.
+**Suggested answer:** Missing **independent trust anchor** and privilege separation. Move checkpoints/signatures outside the same actor's control; add sequence numbers and missing-log monitoring.
 
-**Câu 4.** VPN báo đăng nhập thành công lúc 10:00, bastion báo phiên quản trị lúc 09:59:58. Có phải bằng chứng bastion bị truy cập trước VPN?
+**Question 4.** VPN logs successful login at 10:00; bastion logs an admin session at 09:59:58. Is that proof the bastion was accessed before the VPN?
 
-**Gợi ý trả lời:** Chưa chắc. Cần kiểm tra timezone, sai số đồng hồ, `occurred_at` so với `ingested_at`, độ phân giải timestamp và session IDs. Thứ tự timestamp chưa được chuẩn hóa không đủ để xác nhận quan hệ nhân quả.
+**Suggested answer:** Not necessarily. Check timezones, clock skew, `occurred_at` vs. `ingested_at`, timestamp granularity, and session IDs. Unnormalized timestamps cannot establish causality.
 
-**Câu 5.** Một thay đổi network ACL được ghi nhận trong cloud audit là `succeeded`; không có log flow tới máy chủ phía sau. Có thể kết luận chưa có lưu lượng nào lợi dụng rule mới không?
+**Question 5.** A network ACL change appears in cloud audit as `succeeded`; no flow logs show traffic to the backend server. Can we conclude no traffic abused the new rule?
 
-**Gợi ý trả lời:** Không. Flow log có thể sampling, ghi chậm, bị tắt, giới hạn retention hoặc chỉ ghi một phần lưu lượng. Cần xác minh cấu hình logging, nơi thu, phạm vi quan sát, log máy chủ/ứng dụng và thời gian rule có hiệu lực.
+**Suggested answer:** No. Flow logs may be sampled, delayed, disabled, retention-limited, or record only subsets of traffic. Verify logging configs, collection points, visibility scope, host/app logs, and when the rule took effect.
 
-## 11. Checklist khi duyệt thiết kế
+## 11. Design Review Checklist
 
-- [ ] Xác định rõ mọi **hành động có thể bị chối bỏ** và mức tác động nếu không truy vết được.
-- [ ] Mỗi hành động nhạy cảm có audit tại **điểm quyết định/áp dụng**, không chỉ ở tầng packet.
-- [ ] Chủ thể được gắn với **định danh xác thực riêng**, phiên, thiết bị và quyền thực tế.
-- [ ] Log có **thời gian chuẩn**, event/request/change ID, resource, outcome và nguồn phát.
-- [ ] Có thể ghép IdP, VPN, bastion, proxy, NAT/firewall, ứng dụng/cloud audit theo thời điểm.
-- [ ] Kênh ingest xác thực nguồn; log tập trung được bảo vệ khỏi sửa/xóa bởi cùng chủ thể vận hành.
-- [ ] Có cơ chế **phát hiện mất log**, ingest lag, clock drift và thay đổi chính sách audit.
-- [ ] Chuỗi chứng cứ và thao tác truy xuất được ghi lại; kết luận phân biệt rõ **quan sát và suy luận**.
-- [ ] Dữ liệu log được tối thiểu hóa, che bí mật, phân quyền và lưu/xóa theo chính sách được phê duyệt.
-- [ ] Kiểm thử thực tế cả trường hợp hợp lệ, bị từ chối, mất kết nối, tài khoản bị chiếm đoạt và cố tình xóa log.
+- [ ] Identified all **repudiable actions** and impact if untraceable.
+- [ ] Every sensitive action audited at **decision/enforcement points**, not just packet layer.
+- [ ] Actors bound to **individual authenticated identities**, sessions, devices, and effective privileges.
+- [ ] Logs include **standardized UTC time**, event/request/change IDs, resource, outcome, and producer.
+- [ ] IdP, VPN, bastion, proxy, NAT/firewall, and app/cloud audits can be correlated in time.
+- [ ] Ingest channel authenticates producers; central logs protected from edit/delete by operational actors.
+- [ ] Mechanisms detect **missing logs**, ingest lag, clock drift, and audit policy changes.
+- [ ] Chain of custody and log access are audited; conclusions separate **observations from inferences**.
+- [ ] Log data minimized, secrets masked, access controlled, and retained/deleted per approved policy.
+- [ ] Tested valid flows, denied flows, disconnects, compromised accounts, and deliberate log-deletion attempts.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- **Microsoft STRIDE**: khung phân loại Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service và Elevation of Privilege.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): các nguyên tắc thu thập, phân tích và lưu giữ log.
-- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): nhóm kiểm soát **AU (Audit and Accountability)**, cùng các nhóm liên quan đến truy cập, nhận dạng và toàn vẹn hệ thống.
-- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): định dạng syslog và cấu trúc thông điệp.
-- [RFC 5425 — Transport Layer Security (TLS) Transport Mapping for Syslog](https://www.rfc-editor.org/rfc/rfc5425): truyền syslog qua TLS.
-- [RFC 5848 — Signed Syslog Messages](https://www.rfc-editor.org/rfc/rfc5848): một cách tiếp cận xác thực và kiểm tra toàn vẹn thông điệp syslog.
-- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): cách biểu diễn timestamp có timezone rõ ràng.
+- **Microsoft STRIDE**: taxonomy covering Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, and Elevation of Privilege.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): principles for collecting, analyzing, and retaining logs.
+- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): **AU (Audit and Accountability)** control family and related access, identification, and system integrity controls.
+- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): syslog format and message structure.
+- [RFC 5425 — Transport Layer Security (TLS) Transport Mapping for Syslog](https://www.rfc-editor.org/rfc/rfc5425): transporting syslog over TLS.
+- [RFC 5848 — Signed Syslog Messages](https://www.rfc-editor.org/rfc/rfc5848): an approach to authenticating and integrity-checking syslog messages.
+- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): unambiguous timezone-aware timestamp representation.
 
-**Nguyên tắc cốt lõi:** thiết kế để **tái dựng được hành động từ nhiều nguồn bằng chứng có giới hạn tin cậy đã biết**. Audit tốt giúp xác minh sự kiện và trách nhiệm vận hành; nó không cho phép suy diễn chắc chắn danh tính con người chỉ từ IP, tài khoản hoặc một dòng log đơn lẻ.
+**Core principle:** design to **reconstruct actions from multiple evidence sources with known trust boundaries**. Good auditing helps verify events and operational accountability; it never justifies inferring human identity with certainty from a single IP, account name, or isolated log line.

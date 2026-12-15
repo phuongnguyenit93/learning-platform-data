@@ -1,199 +1,199 @@
-# Key separation
+# Key Separation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **key separation (tách biệt khóa mật mã)** và vì sao các dữ liệu/hoạt động khác nhau không nên mặc định dùng một khóa có phạm vi truy cập, mục đích và vòng đời chung.
-- Phân biệt **mã hóa dữ liệu**, **xác thực toàn vẹn bằng MAC/HMAC**, **chữ ký số**, **khóa cho phiên giao tiếp**, **pseudonymization**, **tokenization**, **hash** và **key derivation**; không tái sử dụng cùng khóa bí mật cho các mục đích mật mã không tương thích.
-- Thiết kế ranh giới khóa theo **môi trường, tenant, nhóm dữ liệu, mục đích, dịch vụ, bên nhận và vòng đời**, cân bằng giới hạn tác động khi lộ khóa với chi phí KMS/IAM/vận hành.
-- Giải thích quan hệ **Data Encryption Key (DEK)**, **Key Encryption Key (KEK)**, khóa gốc/KMS/HSM và **envelope encryption**; hiểu tại sao phân tách khóa vẫn cần **authorization theo record/field/purpose**.
-- Mô tả **AEAD (Authenticated Encryption with Associated Data)**, nonce/IV, AAD, key ID/version, wrapped DEK và metadata tối thiểu cần để giải mã an toàn.
-- Thiết kế **rotation, rewrap, re-encryption, revoke, incident response và khôi phục backup**; tránh kết luận thiếu căn cứ rằng đổi khóa, xóa mapping hoặc xóa một key reference đã xóa hoàn toàn dữ liệu.
-- Thực hành triển khai ở mức minh họa bằng **Java/Spring Boot, AES-GCM và một giao diện KMS giả định**, cùng YAML policy, SQL metadata, sơ đồ, threat model và test matrix.
-- Liên hệ key separation với **data classification, minimization, masking, chia sẻ cho đối tác, retention, xóa, log, backup và dữ liệu kiểm thử** trong toàn bộ vòng đời.
+- Explain **key separation** and why different datasets/operations should not default to sharing a single key with unified access scopes, purposes, and lifecycles.
+- Distinguish **data encryption**, **integrity authentication via MAC/HMAC**, **digital signatures**, **transport session keys**, **pseudonymization**, **tokenization**, **hashing**, and **key derivation**; never reuse the same secret key across incompatible cryptographic purposes.
+- Design key boundaries by **environment, tenant, data group, purpose, service, recipient, and lifecycle**, balancing compromise blast radius against KMS/IAM/operational cost.
+- Explain the relationship among **Data Encryption Keys (DEK)**, **Key Encryption Keys (KEK)**, root/KMS/HSM keys, and **envelope encryption**; understand why separated keys still require **record/field/purpose authorization**.
+- Describe **AEAD (Authenticated Encryption with Associated Data)**, nonces/IVs, AAD, key IDs/versions, wrapped DEKs, and minimal metadata needed for safe decryption.
+- Design **rotation, rewrap, re-encryption, revocation, incident response, and backup recovery**; avoid unsupported claims that rotating keys, deleting mappings, or deleting a key reference erases all data.
+- Practice illustrative implementations using **Java/Spring Boot, AES-GCM, and a hypothetical KMS interface**, alongside YAML policies, SQL metadata, diagrams, threat models, and test matrices.
+- Connect key separation with **data classification, minimization, masking, partner sharing, retention, deletion, logs, backups, and test data** across the entire lifecycle.
 
-## 1. Key separation là gì?
+## 1. What Is Key Separation?
 
-**Key separation** là nguyên tắc **không sử dụng chung một khóa bí mật hoặc một miền quyền sử dụng khóa cho các công việc, đối tượng hay ranh giới cần bảo vệ khác nhau**, trừ khi đã có lý do kỹ thuật và quản trị được xem xét.
+**Key separation** is the principle of **not sharing a single secret key or key-usage permission domain across tasks, objects, or protection boundaries that need isolation**, unless justified by reviewed technical and governance reasons.
 
-Ví dụ, hệ thống thương mại điện tử có:
+For instance, an e-commerce platform handles:
 
-- Số điện thoại và địa chỉ người nhận để **giao hàng**.
-- Mã giao dịch phục vụ **thanh toán/đối soát**.
-- Dữ liệu sự kiện phục vụ **phân tích vận hành**.
-- Mapping giữa pseudonym và danh tính thật dùng cho **tái nhận diện có quyền**.
-- Dữ liệu **production** và dữ liệu **staging/test**.
-- Nhiều **tenant hoặc đối tác** được phân quyền khác nhau.
+- Recipient phone numbers and addresses for **delivery**.
+- Transaction IDs for **payments/reconciliation**.
+- Event data for **operational analytics**.
+- Mappings between pseudonyms and real identities for **authorized re-identification**.
+- **Production** data and **staging/test** data.
+- Multiple **tenants or partners** with distinct authorizations.
 
-Nếu mọi dữ liệu dùng **một khóa AES dùng chung** được mọi service biết hoặc có quyền giải mã, một lần lộ khóa hoặc cấp quyền nhầm có thể mở rộng tác động ra ngoài mục đích ban đầu. Nếu dùng các khóa/miền quyền tách biệt phù hợp, việc một bên được phép giải mã địa chỉ của vận đơn thuộc tenant A **không tự tạo khả năng** giải mã hồ sơ thanh toán hoặc dữ liệu tenant B.
+If every dataset shares **one common AES key** known to or decryptable by all services, one key leak or misgranted role spreads blast radius far beyond the original purpose. With properly separated keys/permission domains, an entity allowed to decrypt shipping addresses for Tenant A **does not gain the capability** to decrypt payment records or Tenant B's data.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, tách khóa là **một lớp bảo vệ của dữ liệu thật sự cần giữ hoặc chia sẻ**. Nó không hợp thức hóa việc thu thập thừa, giữ quá lâu, mở quyền sai hoặc sao chép raw dữ liệu vào log.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, key separation is **one protection layer for data that truly must be retained or shared**. It does not legitimize excess collection, over-retention, wrong permissions, or logging raw data.
 
-> **Nguyên tắc:** **Không cần dữ liệu thì đừng thu/đừng chia sẻ. Nếu cần dữ liệu, chọn đúng ranh giới quyền và khóa; không dùng mã hóa làm lý do giữ lại mọi bản sao.**
+> **Principle:** **If data is unneeded, do not collect or share it. When data is needed, choose exact permission and key boundaries; never use encryption as an excuse to keep every copy.**
 
-### 1.1. Bốn câu hỏi khi thiết kế
+### 1.1. Four Design Questions
 
-1. **Khóa bảo vệ dữ liệu nào?** Một field, object, dataset, tenant, environment hay một họ dữ liệu?
-2. **Ai cần dùng khóa để thực hiện hành động gì?** Encrypt, decrypt, wrap, unwrap, sign, verify hay MAC?
-3. **Nếu một khóa hoặc identity bị lộ, những gì còn có thể bị ảnh hưởng?** Đây là *blast radius* thực tế.
-4. **Khóa và bản mã đi tới đâu trong vòng đời?** API, queue, export, cache, log, backup, đối tác, test và thời điểm hết mục đích.
+1. **Which data does the key protect?** A field, object, dataset, tenant, environment, or data family?
+2. **Who needs to use the key, and for which operation?** Encrypt, decrypt, wrap, unwrap, sign, verify, or MAC?
+3. **If one key or identity is compromised, what else is exposed?** That is the real *blast radius*.
+4. **Where do keys and ciphertexts travel across the lifecycle?** APIs, queues, exports, caches, logs, backups, partners, tests, and end-of-purpose.
 
-Một thiết kế chỉ ghi “AES-256 enabled” mà không trả lời các câu hỏi này chưa thể đánh giá sự tách biệt.
+A design saying only "AES-256 enabled" cannot be evaluated for separation without answering these questions.
 
-### 1.2. Key separation có hai mặt
+### 1.2. Two Sides of Key Separation
 
-**Tách biệt vật liệu mật mã:** những mục đích hoặc miền cần cách ly dùng **các khóa khác nhau**, hoặc subkeys được dẫn xuất đúng cách bằng KDF đã được thiết kế cho domain separation.
+**Cryptographic material separation:** isolated purposes or domains use **distinct keys**, or subkeys properly derived via a KDF designed for domain separation.
 
-**Tách biệt quyền sử dụng khóa:** một principal có thể được phép gọi KMS `Encrypt` nhưng **không được `Decrypt`**; một workload có thể dùng một KEK nhưng không được dùng KEK của tenant/môi trường khác.
+**Key usage permission separation:** a principal may call KMS `Encrypt` yet **cannot call `Decrypt`**; a workload can use one KEK without accessing KEKs of other tenants/environments.
 
-Chỉ tạo nhiều alias trong cùng KMS mà mọi service đều có quyền `kms:Decrypt` trên tất cả alias có thể tạo **tách biệt trên giấy, không tách biệt quyền thực tế**. Ngược lại, chỉ giới hạn IAM mà dùng cùng một plaintext key xuất ra nhiều ứng dụng cũng làm yếu sự cách ly khi ứng dụng bị chiếm quyền.
+Creating multiple aliases inside one KMS while granting every service `kms:Decrypt` across all aliases creates **separation on paper, not real permission isolation**. Conversely, restricting IAM while exporting the same plaintext key into multiple apps weakens isolation upon app compromise.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts That Must Be Distinguished
 
-| Khái niệm | Công dụng | Ví dụ | Điều không nên suy ra |
+| Concept | Purpose | Example | What Must Not Be Inferred |
 |---|---|---|---|
-| **Encryption key** | Mã hóa/giải mã dữ liệu theo thuật toán cụ thể | DEK cho AES-GCM | Không tự bảo vệ khi plaintext đã ra khỏi ranh giới |
-| **DEK – Data Encryption Key** | Mã hóa dữ liệu ở cấp object/nhóm dữ liệu | DEK ngẫu nhiên cho một file export | Không nhất thiết là key gốc nằm trong KMS |
-| **KEK – Key Encryption Key** | Bao bọc/mã hóa khóa khác | KEK quản lý trong KMS/HSM | Không nên dùng trực tiếp làm DEK nếu kiến trúc chọn envelope |
-| **Root/master key** | Cấp trên trong cây khóa hoặc hệ quản lý | Key hierarchy được kiểm soát | Không tự cấp quyền mọi ứng dụng giải mã |
-| **HMAC key** | Tạo MAC xác thực tính toàn vẹn/nguồn gốc theo secret | HMAC-SHA-256 cho token nội bộ phù hợp | Không phải khóa để encrypt/decrypt nội dung |
-| **Signing private key** | Tạo chữ ký số | Khóa ký một loại assertion | Không được dùng tùy tiện như khóa mã hóa |
-| **Public verification key** | Xác minh chữ ký tương ứng | Khóa công khai của bên ký | Không chứa quyền ký thay người phát |
-| **TLS/session key** | Bảo vệ kênh giao tiếp | Khóa phiên của kết nối TLS | Không thay encryption at rest hoặc object permissions |
-| **Password hash salt** | Tham số không bí mật chống trùng/tiền tính trong password hashing | Salt riêng cho mật khẩu | Không phải encryption key hay pepper |
-| **Pepper** | Bí mật tùy chọn trong một thiết kế password hashing | Secret được quản lý tách DB | Không thay thuật toán password hashing chuyên dụng |
-| **KDF/HKDF** | Dẫn xuất khóa có miền ngữ cảnh từ key material thích hợp | Subkey có `info="purpose:..."` | Không làm entropy tăng khi đầu vào yếu |
-| **Key ID/alias/version** | Tham chiếu đến khóa và trạng thái lifecycle | `kms://prod/tenant-a/contact/v3` | Bản thân ID không phải secret hoặc bằng chứng được phép |
-| **AAD – Associated Authenticated Data** | Ràng buộc metadata với bản mã AEAD | Tenant/asset/schema version | Không được mã hóa bí mật bởi AEAD chỉ vì là AAD |
-| **Pseudonym/token** | Giảm tiếp xúc với định danh trong workflow | ID scope theo mục đích | Không mặc định là ẩn danh hoặc tự bảo đảm authorization |
+| **Encryption key** | Encrypts/decrypts data per specific algorithm | DEK for AES-GCM | Does not protect plaintext once outside boundaries |
+| **DEK – Data Encryption Key** | Encrypts data at object/data-group level | Random DEK for an export file | Not necessarily the root key inside KMS |
+| **KEK – Key Encryption Key** | Wraps/encrypts other keys | KEK governed inside KMS/HSM | Should not act directly as a DEK when envelope design applies |
+| **Root/master key** | Top tier in a key tree or management hierarchy | Controlled key hierarchy | Never grants every app automatic decryption rights |
+| **HMAC key** | Generates MAC authenticating integrity/origin via secret | HMAC-SHA-256 for suitable internal tokens | Not a key to encrypt/decrypt content |
+| **Signing private key** | Generates digital signatures | Key signing an assertion type | Never arbitrarily reused as an encryption key |
+| **Public verification key** | Verifies matching signatures | Signer's public key | Holds no signing authority on behalf of issuer |
+| **TLS/session key** | Protects communication channels | Session key for a TLS connection | Does not replace encryption at rest or object permissions |
+| **Password hash salt** | Non-secret param preventing duplicates/precomputation in password hashing | Per-password salt | Not an encryption key or pepper |
+| **Pepper** | Optional secret in a password hashing design | Secret governed separately from DB | Does not replace dedicated password hashing algorithms |
+| **KDF/HKDF** | Derives context-scoped keys from suitable key material | Subkey with `info="purpose:..."` | Never increases entropy of weak inputs |
+| **Key ID/alias/version** | Reference to a key and lifecycle state | `kms://prod/tenant-a/contact/v3` | ID itself is neither secret nor proof of authorization |
+| **AAD – Associated Authenticated Data** | Binds metadata to AEAD ciphertext | Tenant/asset/schema version | Not encrypted confidentially by AEAD merely by being AAD |
+| **Pseudonym/token** | Curbs identifier exposure in workflows | Purpose-scoped ID | Not anonymous by default and does not ensure authorization |
 
-### 2.1. Encryption, hashing và tokenization không giống nhau
+### 2.1. Encryption, Hashing, and Tokenization Are Distinct
 
-- **Encryption** cho phép giải mã khi có khóa phù hợp; cần giới hạn nơi dữ liệu được giải mã.
-- **Hash** là phép một chiều, không dùng để lấy lại plaintext; hash không khóa của email/điện thoại có thể bị đoán hoặc đối chiếu từ không gian giá trị nhỏ.
-- **HMAC** dùng khóa bí mật để tạo giá trị kiểm chứng; nếu dùng cho mã định danh giả theo scope, vẫn phải đánh giá linkability và quyền với key.
-- **Tokenization** thay giá trị bằng token, thường có **mapping vault** hoặc phương pháp sinh token; việc truy ngược mapping vẫn là hành động cần quyền/audit.
-- **Masking** chỉ giới hạn phần hiển thị; bản rõ có thể vẫn ở API, storage, cache hoặc log.
+- **Encryption** allows decryption with matching keys; restrict where decryption occurs.
+- **Hashing** is one-way, not meant to recover plaintext; unkeyed hashes of emails/phones can be guessed or matched across small domains.
+- **HMAC** uses a secret key to produce verifiable values; even for scoped pseudonyms, evaluate linkability and key access.
+- **Tokenization** substitutes tokens for values, usually backed by a **mapping vault** or generation scheme; resolving mappings remains a privileged, audited action.
+- **Masking** restricts display only; plaintext may still live in APIs, storage, caches, or logs.
 
-Cùng một **dữ liệu đã được mã hóa** vẫn có thể bị chia sẻ quá rộng, không phù hợp mục đích hoặc giữ lâu hơn cần thiết. Key separation chỉ xử lý một phần rủi ro.
+Even **properly encrypted data** can be over-shared, used out of purpose, or over-retained. Key separation addresses only part of the risk.
 
-### 2.2. Domain separation khác data isolation
+### 2.2. Domain Separation Differs from Data Isolation
 
-**Cryptographic domain separation** giúp hạn chế việc một khóa hoặc kết quả mật mã của domain A bị dùng lẫn sang B. Nhưng nếu ứng dụng sau giải mã **trả nhầm plaintext của tenant B** do sai object-level authorization, việc có nhiều DEK **không tự ngăn** lỗi đó khi ứng dụng có quyền giải mã cả hai tenant.
+**Cryptographic domain separation** stops keys or cryptographic outputs from Domain A being mixed into Domain B. Yet if an app **returns Tenant B's plaintext to Tenant A** due to broken object authorization after decryption, holding separate DEKs **does not stop** the bug when the app holds decrypt rights for both tenants.
 
-Do vậy một thiết kế đúng cần **key separation + IAM/KMS permissions + object/row/field authorization + purpose limitation + audit**.
+Thus, proper designs combine **key separation + IAM/KMS permissions + object/row/field authorization + purpose limitation + audits**.
 
-## 3. Tại sao dùng chung khóa có rủi ro?
+## 3. Why Sharing Keys Is Risky
 
-### 3.1. Mở rộng tác động khi secret lộ
+### 3.1. Widening Exposure When Secrets Leak
 
-Một key được nhúng vào cấu hình và chia cho Checkout, Shipping, BI và Support tạo ra nhiều điểm có thể lộ: environment variables, debug endpoint, core dump, snapshot, CI logs, operator console hoặc máy developer.
+A single key embedded in configs shared across Checkout, Shipping, BI, and Support creates numerous leak points: environment variables, debug endpoints, core dumps, snapshots, CI logs, operator consoles, or developer laptops.
 
-Nếu key bị lộ, mọi ciphertext mã hóa bằng key ấy có thể nằm trong phạm vi rủi ro, kể cả dữ liệu **đã xuất từ lâu**, nếu bản mã còn tồn tại và không có lớp bảo vệ bổ sung.
+If compromised, all ciphertext encrypted under that key enters exposure scope—including **long-exported data** if copies remain unprotected elsewhere.
 
-### 3.2. Phân quyền dùng key không đúng nhu cầu
+### 3.2. Over-Permissioning Key Usage Beyond Need
 
-BI chỉ cần số lượng đơn theo tuần. Nếu cấp BI quyền giải mã cùng key dùng cho địa chỉ và thanh toán, BI có thể có khả năng kỹ thuật vượt nhu cầu dù UI hiện chỉ số tổng hợp.
+BI needs weekly order counts. Granting BI rights to decrypt the same key guarding addresses and payments gives BI technical capabilities exceeding its task even if the UI displays only aggregates.
 
-**Biện pháp ưu tiên:** không đưa raw contact/transaction vào BI nếu có thể tổng hợp ở nguồn. Nếu BI thực sự cần dữ liệu được bảo vệ, cấp quyền đúng purpose/field, không tái sử dụng service principal của hệ thống giao hàng.
+**Preferred control:** keep raw contacts/transactions out of BI by aggregating at the source. If BI truly needs protected data, grant scoped purpose/field rights rather than reusing Shipping's service principal.
 
-### 3.3. Dùng chung key làm rotation phức tạp
+### 3.3. Shared Keys Complicate Rotation
 
-Một lần nghi lộ khóa buộc nhiều hệ thống cùng chuyển khóa, khởi động migration và duy trì các phiên bản cũ. Việc xóa khóa cũ có thể làm mất khả năng khôi phục dữ liệu còn được phép giữ.
+A single suspected leak forces every connected system to rekey, trigger migrations, and track legacy versions. Deleting old keys can break recovery for unrelated retained data.
 
-Tách theo phạm vi hợp lý giúp **rotation/revocation có thể khoanh vùng**.
+Reasonable scoping makes **rotation/revocation containable**.
 
-### 3.4. Cùng key dùng cho nhiều thuật toán
+### 3.4. Reusing One Key Across Algorithms
 
-Không nên dùng cùng chuỗi secret cho AES-GCM, HMAC, một cơ chế ký độc lập và token định danh mà không có domain separation được thiết kế kỹ lưỡng. Mỗi thuật toán có yêu cầu riêng về cấu trúc/độ dài khóa, reuse và proof assumptions.
+Never reuse the same secret byte string for AES-GCM, HMAC, an independent signing scheme, and identity tokens without careful domain separation. Each algorithm carries distinct key-structure/length rules, reuse constraints, and security proofs.
 
-**Nguyên tắc thực hành:** sinh khóa độc lập bằng CSPRNG hoặc dẫn xuất subkey qua KDF chuẩn với ngữ cảnh phân biệt; không tự cắt chuỗi secret theo cách tùy ý.
+**Practical rule:** generate independent keys with CSPRNG or derive subkeys via a standard KDF with distinct context; never slice secret strings arbitrarily.
 
-### 3.5. Mã hóa rồi log plaintext vẫn là lộ
+### 3.5. Encrypting Storage Then Logging Plaintext Still Leaks
 
-Một trường đã mã hóa ở database có thể bị ghi bản rõ khi service decrypt rồi serialize vào log, APM, exception, CSV hoặc event. Việc tách khóa không bảo vệ **các bản plaintext bên ngoài boundary**. Phải thiết kế **không tạo bản sao không cần** trước.
+A DB-encrypted field still exposes plaintext when a service decrypts and serializes it into logs, APMs, exceptions, CSVs, or events. Key separation does not protect **plaintext copies outside the boundary**. Design to **avoid creating unneeded copies** first.
 
-## 4. Các chiều tách khóa quan trọng
+## 4. Important Dimensions of Key Separation
 
-| Chiều | Ranh giới cần xét | Ví dụ thiết kế | Rủi ro khi trộn |
+| Dimension | Boundary to Assess | Design Example | Risk When Mixed |
 |---|---|---|---|
-| **Environment** | Production / staging / test / dev | Key hierarchy và IAM riêng | Test workload giải mã production |
-| **Tenant/customer boundary** | Tenant A / B | KEK hoặc key scope per tenant khi phù hợp | Compromise của một tenant ảnh hưởng tenant khác |
-| **Purpose** | Fulfillment / analytics / support | Key hoặc decrypt grant theo purpose | Dùng key giao hàng để profiling |
-| **Data category** | Contact / payment / credentials / mapping | Policy/key domain riêng cho dữ liệu rủi ro khác | Một service giải mã nhiều loại ngoài nhiệm vụ |
-| **Service/workload** | Shipping / Payment / BI | Service identity và grant khác nhau | Key share qua nhiều ứng dụng |
-| **Cryptographic use** | AEAD / HMAC / signing / wrapping | Key material hoặc KDF subkey tách | Cross-protocol key reuse |
-| **Recipient/vendor** | Carrier A / Carrier B | Per-recipient encryption/access khi cần | Một partner dùng key của partner khác |
-| **Lifecycle** | Active / archived / revoked / rotated | Key version và migration policy | Không biết bản nào còn giải mã được |
-| **Region/account** | Trust boundary vận hành | KMS/IAM theo account/region theo threat model | Quyền xuyên vùng, lỗi DR |
-| **Sensitivity/impact** | Dữ liệu định danh cao / aggregate | Key granularity và quyền theo risk | Cấp cùng quyền cho dữ liệu quá khác nhau |
+| **Environment** | Production / staging / test / dev | Separate key hierarchies and IAM | Test workloads decrypting production |
+| **Tenant/customer boundary** | Tenant A / B | Per-tenant KEKs or key scopes when fitting | One tenant's compromise impacting others |
+| **Purpose** | Fulfillment / analytics / support | Keys or decrypt grants by purpose | Shipping keys reused for profiling |
+| **Data category** | Contacts / payments / credentials / mappings | Dedicated policies/key domains per risk | One service decrypting unrelated data types |
+| **Service/workload** | Shipping / Payment / BI | Distinct service identities and grants | Keys shared across applications |
+| **Cryptographic use** | AEAD / HMAC / signing / wrapping | Separated key material or KDF subkeys | Cross-protocol key reuse |
+| **Recipient/vendor** | Carrier A / Carrier B | Per-recipient encryption/access as needed | Partner reading another partner's exports |
+| **Lifecycle** | Active / archived / revoked / rotated | Key versions and migration policies | Losing track of what remains decryptable |
+| **Region/account** | Operational trust boundaries | Account/region KMS/IAM per threat model | Cross-region over-privilege, DR errors |
+| **Sensitivity/impact** | High-identification data / aggregates | Key granularity and permissions by risk | Identical access for vastly different risk levels |
 
-### 4.1. Không phải mọi chiều đều cần một khóa vật lý mới
+### 4.1. Not Every Dimension Needs a Separate Physical Key
 
-Tạo một key cho **mỗi field × tenant × service × ngày × đối tác** có thể dẫn đến số lượng khóa khó quản lý, chi phí, vấn đề latency, retention và disaster recovery.
+Minting keys for **every field × tenant × service × day × partner** produces unmanageable key counts, costs, latency, retention overhead, and DR fragility.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Ranh giới mật mã thật**: cần key material hoặc KEK khác để hạn blast radius.
-- **Ranh giới quyền**: có thể cần IAM/ABAC và encryption context cho cùng KMS root nếu kiến trúc/đe dọa cho phép.
-- **Ranh giới dữ liệu**: field projection hoặc không chia sẻ có thể loại hoàn toàn nhu cầu key ở bên nhận.
-- **Ranh giới lifecycle**: một DEK cho object/nhóm record có thể giúp xử lý xóa và backup khác nhau.
+- **True cryptographic boundaries**: require distinct key material or KEKs to bound blast radius.
+- **Permission boundaries**: may use IAM/ABAC and encryption context under one KMS root if architecture/threats allow.
+- **Data boundaries**: field projections or omitting data can remove any need for keys at recipients.
+- **Lifecycle boundaries**: per-object/record-group DEKs ease selective deletion and backup governance.
 
-Quyết định granularity phải dựa vào **threat model, số lượng object, access patterns, khả năng rotate/revoke, retention và yêu cầu khôi phục**.
+Base granularity on **threat models, object counts, access patterns, rotation/revocation capability, retention, and recovery requirements**.
 
-### 4.2. Không dựa duy nhất vào tên alias
+### 4.2. Never Rely Solely on Alias Names
 
-Một alias `tenant-a-secret` không chứng minh chỉ tenant A có thể dùng key. Cần kiểm tra chính sách IAM/KMS grant, workload identity, key policy, encryption context (nếu dịch vụ hỗ trợ), request logs và **negative test cross-tenant**.
+An alias `tenant-a-secret` proves nothing if IAM/KMS grants let every service decrypt it. Verify IAM/KMS grants, workload identities, key policies, encryption contexts (where supported), request logs, and **cross-tenant negative tests**.
 
-### 4.3. Không suy rằng cùng data label ⇒ cùng key
+### 4.3. Same Data Label Does Not Imply Same Key
 
-Hai bảng cùng `RESTRICTED` nhưng thuộc **hai mục đích và hai tenant** có thể cần tách khóa. Ngược lại, dữ liệu `CONFIDENTIAL` của một dataset lớn có thể dùng envelope encryption với một KEK đúng scope và **DEK riêng theo object** để kiểm soát hiệu quả.
+Two tables both labeled `RESTRICTED` across **two purposes and two tenants** may need separate keys. Conversely, a large `CONFIDENTIAL` dataset may use envelope encryption with one scoped KEK and **per-object DEKs** effectively.
 
-Classification giúp ưu tiên bảo vệ; không tự thay thế quyết định phạm vi khóa.
+Classification prioritizes protection; it never replaces key-scope engineering.
 
-## 5. Chọn độ hạt key: field, record, object, dataset hay tenant?
+## 5. Choosing Key Granularity: Field, Record, Object, Dataset, or Tenant?
 
-| Phạm vi | Lợi ích | Giới hạn/chi phí | Khi cần xem xét |
+| Scope | Benefits | Limits/Costs | When to Consider |
 |---|---|---|---|
-| **Một key cho toàn ứng dụng** | Rất đơn giản | Blast radius lớn, rotation khó | Thường không phù hợp cho nhiều domain nhạy cảm |
-| **Per environment** | Không cho test mặc nhiên decrypt prod | Chưa tách tenant và purpose | Gần như luôn là boundary quan trọng |
-| **Per data category/purpose** | Hạn quyền theo nghiệp vụ | Phức tạp nếu record có nhiều purpose | Contact vs payment vs mapping |
-| **Per tenant KEK** | Khoanh phạm vi giữa tenant | Nhiều key/grants, DR/rotation khó hơn | Multi-tenant có yêu cầu cách ly |
-| **Per dataset KEK** | Dễ quản trị domain lớn | Không tách được object bằng KEK alone | Analytics dataset có quyền đồng nhất |
-| **Per object/record DEK** | Giới hạn phạm vi DEK, hỗ trợ re-encrypt/xóa chọn lọc | Metadata/wrapped DEK nhiều, KMS usage | File export, hồ sơ/record cần lifecycle riêng |
-| **Per field DEK** | Tách field nhạy cảm theo quyền khác nhau | Query/rotation/consistency phức tạp | Các field có quyền/retention khác hẳn |
-| **Per recipient encryption** | Bên nhận chỉ giải mã phần được cấp | Key exchange và revoke bản đã nhận khó | Export/offline delivery có ranh giới rõ |
-| **Derived subkeys theo scope** | Giảm quản trị nhiều random keys | Phụ thuộc KDF/secret root và context uniqueness | Domain separation có thiết kế được review |
+| **One app-wide key** | Very simple | Huge blast radius, hard rotation | Rarely fits multi-domain sensitive data |
+| **Per environment** | Blocks test from decrypting prod | Does not isolate tenants or purposes | Almost always a vital boundary |
+| **Per data category/purpose** | Limits privileges by business role | Complex if records serve multiple purposes | Contacts vs. payments vs. mappings |
+| **Per-tenant KEK** | Isolates blast radius across tenants | More keys/grants, harder DR/rotation | Multi-tenant apps needing isolation |
+| **Per-dataset KEK** | Simple governance for big datasets | Doesn't isolate objects via KEK alone | Homogeneous-access analytics datasets |
+| **Per-object/record DEK** | Bounds DEK scope, aids selective re-encrypt/erasure | Higher metadata/wrapped DEK count, KMS load | Exports, files/records needing isolated lifecycles |
+| **Per-field DEK** | Separates fields with distinct permissions | Complex queries/rotation/consistency | Fields with starkly different rights/retention |
+| **Per-recipient encryption** | Recipients decrypt only their grants | Harder key exchange and post-delivery revocation | Exports/offline deliveries with clear boundaries |
+| **Scoped derived subkeys** | Cuts management of many random keys | Relies on KDF/root secret and context uniqueness | Reviewed domain-separation designs |
 
-### 5.1. Mô hình mẫu cho e-commerce
+### 5.1. Illustrative E-Commerce Model
 
-- **Production và staging** có key hierarchy độc lập.
-- **Contact data** và **payment/transaction secrets** không dùng chung một DEK.
-- **Mapping vault** dùng key policy riêng, rất ít service có `Decrypt`.
-- **Carrier A** chỉ được lấy contact của đơn mình được phân công; BI **không có quyền decrypt contact**.
-- **Mỗi object export** có DEK ngẫu nhiên; wrapped DEK thuộc KEK có scope của workflow được duyệt.
-- **Backup** bảo vệ key/restore theo governance riêng; không đưa key plaintext vào backup của ứng dụng.
+- **Production and staging** run independent key hierarchies.
+- **Contact data** and **payment/transaction secrets** never share DEKs.
+- **Mapping vaults** enforce dedicated key policies with very few `Decrypt` services.
+- **Carrier A** receives contacts strictly for assigned orders; BI holds **no contact decrypt rights**.
+- **Each export object** uses a random DEK wrapped under a KEK scoped to the approved workflow.
+- **Backups** govern keys/restores separately; never embed plaintext keys in app backups.
 
-Đây là một thiết kế tham khảo, không bắt buộc mọi hệ thống phải tạo KEK riêng cho mọi tenant. Phải xem số tenant, data isolation, quotas, latency và rủi ro khi một workload được phép dùng nhiều key.
+This is a reference design, not a mandate to give every tenant a dedicated KEK. Weigh tenant count, isolation needs, quotas, latency, and risks of workloads accessing multiple keys.
 
-## 6. DEK, KEK, root key và envelope encryption
+## 6. DEK, KEK, Root Keys, and Envelope Encryption
 
-### 6.1. Tầng khóa
+### 6.1. Key Tiers
 
-Trong **envelope encryption**:
+In **envelope encryption**:
 
-1. Tạo **DEK ngẫu nhiên** có entropy và độ dài thích hợp để mã hóa dữ liệu bằng AEAD.
-2. Dùng **DEK** mã hóa plaintext thành ciphertext cùng nonce/tag và AAD phù hợp.
-3. Dùng **KEK được bảo vệ bởi KMS/HSM** để *wrap* (bao bọc) DEK; tránh để KEK plaintext đi vào service nếu nền tảng cho phép.
-4. Lưu **ciphertext, wrapped DEK, nonce, key ID/version, thuật toán và metadata AAD/schema** theo storage contract.
-5. Khi đọc, service đã xác thực/được phân quyền gọi KMS để **unwrap** DEK hoặc sử dụng một API cryptographic tương đương, sau đó giải mã trong ranh giới được bảo vệ và chỉ trả projection cần thiết.
+1. Generate a **random DEK** of proper entropy and length to AEAD-encrypt data.
+2. Encrypt plaintext with **DEK**, producing ciphertext, nonce/tag, and matching AAD.
+3. Use a **KMS/HSM-protected KEK** to *wrap* the DEK, keeping plaintext KEKs out of services where platform-supported.
+4. Store **ciphertext, wrapped DEK, nonce, key ID/version, algorithm, and AAD/schema metadata** per storage contract.
+5. On read, authenticated/authorized services call KMS to **unwrap** the DEK (or equivalent crypto API), decrypt within protected boundaries, and return needed projections only.
 
 ```mermaid
 flowchart LR
-    P[Plaintext cần xử lý] --> E[AEAD Encrypt]
-    R[DEK ngẫu nhiên riêng object] --> E
-    R --> W[KMS: wrap DEK bằng KEK]
+    P[Plaintext to process] --> E[AEAD Encrypt]
+    R[Object-specific random DEK] --> E
+    R --> W[KMS: wrap DEK with KEK]
     W --> K[(Wrapped DEK)]
     E --> C[(Ciphertext + nonce + tag)]
     M[Key ID / version + AAD metadata] --> C
@@ -204,117 +204,117 @@ flowchart LR
     D --> U[KMS unwrap DEK]
     D --> V[AEAD verify + decrypt]
     U --> V
-    V --> Q[Only approved field projection]
+    V --> Q[Approved field projection only]
 ```
 
-Sơ đồ giản lược: trong AEAD, tag có thể được **gộp vào ciphertext** tùy API. Dữ liệu plaintext và DEK sau unwrap tồn tại trong memory của workload tại một thời điểm; KMS không thể ngăn workload đã được cấp quyền sử dụng plaintext sai mục đích nếu app authorization yếu.
+Simplified diagram: in AEAD, tags may be **appended to ciphertext** depending on APIs. Plaintext and unwrapped DEKs briefly live in workload memory; KMS cannot prevent an authorized workload from misusing plaintext if app authorization is weak.
 
-### 6.2. Vì sao không mã hóa toàn bộ dữ liệu trực tiếp bằng root key?
+### 6.2. Why Not Encrypt All Data Directly with Root Keys?
 
-- Root/KEK cần hạn quyền, không nên đi qua mọi application instance.
-- Envelope hỗ trợ **DEK per object** và quản lý nhiều object mà không cần gọi KMS trên mọi byte dữ liệu.
-- Có thể **rewrap DEK** khi KEK đổi mà không nhất thiết giải mã/ghi lại toàn bộ object.
-- Có thể tách **khóa dữ liệu theo object** khỏi **khóa quản trị bao bọc**.
+- Root/KEK keys must stay tightly restricted and never touch every app instance.
+- Envelopes enable **per-object DEKs** across vast object counts without calling KMS for every byte.
+- **DEKs can be rewrapped** upon KEK rotation without decrypting/rewriting every object.
+- Separates **per-object data keys** from **wrapping governance keys**.
 
-Tuy nhiên, không mặc định gọi “envelope” là an toàn nếu service ghi DEK vào log, dùng nonce sai hoặc được cấp `Unwrap` cho mọi object ngoài scope.
+Still, calling something "envelope encryption" provides no safety if services log DEKs, reuse nonces, or hold `Unwrap` permissions across out-of-scope objects.
 
-### 6.3. KMS/HSM là ranh giới bảo vệ khóa, không phải phép miễn kiểm soát
+### 6.3. KMS/HSM Protects Keys, Not Application Permissions
 
-Một KMS/HSM có thể quản lý key material và thực hiện thao tác theo identity/policy, nhưng:
+A KMS/HSM protects key material and executes operations per identity/policy, yet:
 
-- Ứng dụng vẫn có thể **đọc plaintext sau decrypt**.
-- Credential IAM bị lạm dụng có thể cho gọi `Decrypt` ngoài nhu cầu.
-- Một alias/key policy sai có thể cho cross-tenant hoặc cross-environment access.
-- Cache DEK hoặc plaintext trong process có thể bị lộ.
-- Backups và exports có thể tạo bản sao nằm ngoài việc KMS quản lý.
+- Applications still **read plaintext after decryption**.
+- Compromised IAM credentials can invoke `Decrypt` out of necessity.
+- Bad alias/key policies can enable cross-tenant or cross-environment access.
+- Process caches of DEKs or plaintext can leak.
+- Backups and exports create copies outside KMS governance.
 
-Key separation cần **cùng authorization theo data object và operational controls**.
+Key separation requires **object-level data authorization and operational controls**.
 
-## 7. Ranh giới sử dụng khóa theo purpose
+## 7. Key Usage Boundaries by Purpose
 
-### 7.1. Purpose không phải chỉ một nhãn client gửi
+### 7.1. Purpose Is Not Just a Client-Supplied Label
 
-Nếu client đặt header `purpose=P-SUPPORT`, server không được tự tin rằng caller đã được phép giải mã contact chỉ vì chuỗi đúng với registry. Cần gắn:
+If a client sends header `purpose=P-SUPPORT`, the server must not trust that string alone to decrypt contacts. Bind:
 
-- Danh tính người/workload đã xác thực.
-- Role/scope và delegation hoặc case thực tế.
-- Dữ liệu/tenant/object và nhóm trường được phép.
-- Purpose từ policy/workflow đáng tin.
-- Key operation `Encrypt/Decrypt/Unwrap/Sign` cần thiết.
-- Thời điểm, trạng thái tài sản, retention/hold và giới hạn export.
+- Verified user/workload identity.
+- Roles/scopes and active delegations or cases.
+- Authorized data/tenants/objects and field subsets.
+- Purposes from trusted policies/workflows.
+- Required key operation (`Encrypt/Decrypt/Unwrap/Sign`).
+- Timestamps, asset states, retention/holds, and export caps.
 
-### 7.2. Thí dụ phân chia purpose
+### 7.2. Purpose Separation Examples
 
-| Workload | Được phép dùng gì? | Không được mặc định |
+| Workload | Permitted Usage | Should Not Be Default |
 |---|---|---|
-| **Checkout** | Encrypt contact khi lưu đơn, write theo scope | Bulk decrypt mọi đơn cũ |
-| **Shipping** | Decrypt contact của shipment đã phân công | Payment card/credentials, marketing dataset |
-| **Payment** | Key riêng cho dữ liệu giao dịch cần thiết | Decrypt địa chỉ các khách không liên quan |
-| **BI Aggregator** | Nhận raw tối thiểu trong một vùng có quyền rồi xuất aggregate; hoặc chỉ nhận aggregate | Decrypt contact và mapping vault toàn bộ |
-| **Support** | Decrypt field theo một case đã phân quyền | Bulk export tất cả tenant |
-| **Mapping Vault** | Quản lý token↔identity và key riêng | Cho mọi analyst đọc mapping |
-| **Log/Tracing** | Ghi metadata/error code tối thiểu | Decrypt payload để ghi nguyên bản |
-| **Carrier A** | Chỉ nhận dữ liệu đủ cho đơn được phân công | Có khóa dài hạn giải mã mọi tenant/đối tác |
+| **Checkout** | Encrypt contacts on order save, write within scope | Bulk decrypt all past orders |
+| **Shipping** | Decrypt contacts for assigned shipments | Payment cards/credentials, marketing datasets |
+| **Payment** | Separate keys for needed transaction data | Decrypting unrelated customer addresses |
+| **BI Aggregator** | Process minimal raw inside an authorized zone and emit aggregates, or consume aggregates only | Decrypting contacts and full mapping vaults |
+| **Support** | Decrypt fields per authorized case | Bulk exporting all tenants |
+| **Mapping Vault** | Manage token↔identity and dedicated keys | Letting every analyst read mappings |
+| **Log/Tracing** | Write minimal metadata/error codes | Decrypting payloads to log raw data |
+| **Carrier A** | Receive data strictly for assigned orders | Long-lived keys decrypting all tenants/partners |
 
-**Không cố giải bài toán “BI phải thấy metric” bằng cách đưa key decrypt của Shipping sang BI.** Hãy thay luồng dữ liệu bằng aggregate/projection nếu có thể.
+**Never solve "BI needs metrics" by handing Shipping's decrypt key to BI.** Replace the flow with source aggregates/projections whenever possible.
 
-### 7.3. Một key có thể bảo vệ nhiều record nhưng caller vẫn cần object auth
+### 7.3. One Key May Protect Many Records Yet Callers Need Object Auth
 
-Có quyền gọi KEK cho category contact không đồng nghĩa caller được xem **mọi khách trong category**. Tại backend cần object-level checks: order belongs to tenant, shipment assigned to recipient, field allowed for purpose.
+Permission to call a contact-category KEK does not grant access to **every customer in that category**. Enforce object-level checks in backends: order belongs to tenant, shipment assigned to recipient, field allowed for purpose.
 
-Nếu không, KMS policy per-category chỉ giảm blast radius giữa categories, không giảm rò rỉ **giữa các record cùng category**.
+Otherwise, per-category KMS policies cut cross-category blast radius while failing to stop leaks **across records in the same category**.
 
-## 8. Tách biệt khóa theo tenant và môi trường
+## 8. Separating Keys by Tenant and Environment
 
-### 8.1. Production và staging/test
+### 8.1. Production vs. Staging/Test
 
-**Không sao chép khóa production và quyền decrypt production sang staging/test chỉ để chạy tích hợp.** Môi trường test thường có developer, CI jobs, logging và snapshot lifecycle khác.
+**Never copy production keys or production decrypt permissions into staging/test just for integration testing.** Test environments involve different developers, CI jobs, logging, and snapshot lifecycles.
 
-Hướng thiết kế:
+Design approach:
 
-- KMS/key policy, workload identities và data sources **tách theo môi trường**.
-- Test dùng **synthetic fixtures** và test-only keys.
-- CI không có quyền `Decrypt` production.
-- Bản production đã biến đổi dùng cho test nếu thật sự cần phải có đánh giá nguy cơ tái nhận diện, quyền, TTL và ngoại lệ.
-- Khi kiểm tra restore/migration, dùng vùng cách ly và quy trình cấp quyền có audit.
+- Isolate KMS/key policies, workload identities, and data sources **by environment**.
+- Tests use **synthetic fixtures** and test-only keys.
+- CI holds zero production `Decrypt` permissions.
+- Any transformed production copy used exceptionally in test requires re-identification risk evaluation, permissions, TTLs, and exception approvals.
+- Restores/migrations tested in isolated zones with audited grants.
 
-Một key alias đặt tên `test-key` nhưng trỏ tới production material hoặc có shared grants **không phải tách biệt thực chất**.
+A key alias named `test-key` pointing to production material or sharing grants **is not real separation**.
 
-### 8.2. Multi-tenant
+### 8.2. Multi-Tenant
 
-Có thể chọn:
+Options:
 
-- **KEK riêng mỗi tenant**, DEK riêng theo object/record.
-- **KEK theo nhóm tenant** cộng encryption context và IAM/ABAC chặt, nếu threat model chấp nhận.
-- **Tách toàn bộ key/account/region** cho tenant có yêu cầu cách ly cao.
+- **Dedicated KEK per tenant**, distinct DEKs per object/record.
+- **KEKs per tenant group** paired with encryption contexts and strict IAM/ABAC if threat models permit.
+- **Full key/account/region isolation** for tenants with strict isolation requirements.
 
-Không nên kết luận một chiến lược luôn an toàn nhất. Cần xét **số tenant, khả năng KMS key/quota, blast radius, quyền của backend multi-tenant, backup/restore và yêu cầu thu hồi**.
+Never assume one strategy is universally safest. Weigh **tenant counts, KMS key/quota limits, blast radius, multi-tenant backend privileges, backups/restores, and revocation needs**.
 
-### 8.3. Cross-tenant decryption phải có negative test
+### 8.3. Cross-Tenant Decryption Requires Negative Tests
 
-Một service đúng workload identity nhưng nhận `tenant_id=B` từ client không được decrypt record B nếu caller thuộc A.
+A valid multi-tenant service receiving client-supplied `tenant_id=B` must fail to decrypt B's record when the caller belongs to A.
 
-**AAD với tenant ID giúp phát hiện ciphertext bị di chuyển sang context khác**, nhưng không thay authorization. Nếu cùng workload có cả key và bản mã của B, ứng dụng vẫn cần kiểm tra tenant/record/purpose trên server trước decrypt.
+**Tenant IDs in AAD catch ciphertext moved across contexts**, yet do not replace authorization. When one workload accesses keys and ciphertexts for B, servers must enforce tenant/record/purpose checks before decryption.
 
-### 8.4. Region và disaster recovery
+### 8.4. Regions and Disaster Recovery
 
-Key hoặc KMS replica ở vùng dự phòng tạo ranh giới mới. Phải biết:
+Backup-region keys or KMS replicas establish new boundaries. Verify:
 
-- Key replication có đưa cùng key material tới vùng khác không?
-- Ai được quyền kích hoạt và dùng DR keys?
-- Có thể restore ciphertext mà không có key tương ứng không?
-- Khi revoke/rotate ở nguồn, DR site có cập nhật policy/version không?
-- Bản sao ở DR có retention/deletion states phù hợp không?
+- Does key replication move identical key material across regions?
+- Who can activate and use DR keys?
+- Can ciphertexts restore without matching keys?
+- When revoking/rotating at source, do DR sites update policies/versions?
+- Do DR copies obey matching retention/deletion states?
 
-Không coi “backup encrypted” là đủ nếu quyền restore/decrypt tại DR quá rộng.
+Do not assume "encrypted backup" suffices if DR restore/decrypt permissions are overly broad.
 
-## 9. Phân tách key usage: encryption, MAC, signing và wrapping
+## 9. Separating Key Usage: Encryption, MAC, Signing, and Wrapping
 
-### 9.1. Không dùng một key cho mọi thuật toán
+### 9.1. Never Use One Key Across Different Algorithms
 
-Ngay cả khi đều dùng “256-bit secret”, key cho AES-GCM không nên mặc định tái sử dụng làm HMAC key, signing key hoặc deterministic pseudonym salt. Mỗi mục đích cần key material tách biệt hoặc subkey từ KDF được thiết kế chính xác.
+Even when both require "256-bit secrets," AES-GCM keys must never double as HMAC keys, signing keys, or deterministic pseudonym salts. Each cryptographic use requires independent key material or properly domain-separated KDF subkeys.
 
-Ví dụ domain labels của KDF:
+Example KDF domain labels:
 
 ```text
 context="app:v1/prod/tenant-a/contact/aead"
@@ -322,48 +322,48 @@ context="app:v1/prod/tenant-a/identity-pseudonym/hmac"
 context="app:v1/prod/tenant-a/event-integrity/hmac"
 ```
 
-Đây là **nhãn domain ví dụ**, không phải bí mật và không tự bảo đảm an toàn. Một thiết kế dẫn xuất cần thuật toán KDF phù hợp (chẳng hạn HKDF với đầu vào bí mật có entropy đủ), salt/info được chuẩn hóa, xác định version và bảo vệ root key. Không dùng `SHA256(tenantId + password)` để làm khóa AES.
+These are **illustrative domain labels**, not secrets and not security guarantees alone. Proper derivation requires a vetted KDF (like HKDF over high-entropy secret inputs), canonicalized salts/info, versioning, and root key protection. Never compute `SHA256(tenantId + password)` as an AES key.
 
-### 9.2. MAC và chữ ký số khác nhau về trust model
+### 9.2. MACs and Digital Signatures Have Different Trust Models
 
-HMAC dùng **cùng secret** để tạo và xác minh MAC: ai biết secret có thể tạo MAC hợp lệ. Chữ ký số dùng private key để ký, public key để xác minh, phù hợp khi nhiều bên cần verify mà **không được có quyền ký**.
+HMAC uses the **same secret** to create and verify MACs: anyone holding the secret can forge valid MACs. Digital signatures sign with private keys and verify with public keys, fitting when many parties verify **without holding signing rights**.
 
-Không đưa private signing key sang mọi consumer “để họ verify”; chỉ cung cấp public verification key theo cơ chế tin cậy.
+Never distribute private signing keys to consumers "so they can verify"; distribute public verification keys via trusted mechanisms.
 
-### 9.3. KEK không phải HMAC key
+### 9.3. A KEK Is Not an HMAC Key
 
-Một key quản lý bởi KMS dùng để wrap DEK có policy và mục đích riêng. Không cố dùng output wrapping như mã định danh pseudonym hay làm MAC của application request.
+KMS keys wrapping DEKs carry dedicated policies and purposes. Never repurpose wrapping outputs as pseudonym IDs or request MACs.
 
-### 9.4. Data key rotation và TLS key rotation độc lập
+### 9.4. Data Key Rotation and TLS Key Rotation Are Independent
 
-TLS session keys thường có lifecycle và giao thức khác với DEK lưu dữ liệu. Đổi chứng chỉ TLS không tự đổi dữ liệu mã hóa at rest; đổi DEK không bảo vệ thông tin đã rò qua HTTP logging.
+TLS session keys follow protocols and lifecycles distinct from stored DEKs. Rotating TLS certificates never re-encrypts data at rest; rotating DEKs never hides data already leaked in HTTP logs.
 
-## 10. AEAD, nonce và AAD khi tách khóa
+## 10. AEAD, Nonces, and AAD Under Separated Keys
 
-### 10.1. Nên sử dụng authenticated encryption
+### 10.1. Use Authenticated Encryption
 
-Với dữ liệu ứng dụng, một thuật toán AEAD chuẩn như **AES-GCM** (khi dùng đúng) cung cấp **mã hóa và kiểm tra tính toàn vẹn**. Chỉ encrypt mà không xác thực có thể gây vấn đề với sửa bản mã.
+For application data, standard AEAD like **AES-GCM** (properly used) delivers **encryption and integrity checks**. Unauthenticated encryption leaves ciphertexts open to undetected modification.
 
-Thông số phổ biến của AES-GCM:
+Common AES-GCM parameters:
 
-- Khóa AES có độ dài được nền tảng hỗ trợ; ví dụ **256 bit** khi chính sách yêu cầu.
-- Nonce/IV phải tuân yêu cầu thuật toán; **12 byte (96 bit)** là lựa chọn phổ biến cho GCM.
-- Authentication tag thường **128 bit** khi dùng Java `GCMParameterSpec(128, iv)`.
-- **Nonce không được lặp cho cùng key.** Nếu dùng random nonce, cần phân tích xác suất va chạm theo số lần mã hóa với một key và đặt giới hạn/rotation phù hợp.
-- Không bao giờ dùng cùng cặp **(key, nonce)** cho hai plaintext khác nhau.
-- AAD phải được **tái tạo đúng byte sequence** khi giải mã.
+- Platform-supported AES key sizes, e.g., **256 bits** when required by policy.
+- Algorithm-compliant nonces/IVs; **12 bytes (96 bits)** is standard for GCM.
+- **128-bit** authentication tags via Java `GCMParameterSpec(128, iv)`.
+- **Nonces must never repeat under the same key.** With random nonces, assess collision probabilities against per-key encryption counts and enforce caps/rotation.
+- Never reuse the same **(key, nonce)** pair across two distinct plaintexts.
+- Reconstruct **exact AAD byte sequences** on decryption.
 
-Các giá trị trên là minh họa cho API cụ thể, không thay tài liệu thuật toán và chính sách an ninh được phê duyệt.
+Parameters are illustrative for specific APIs; follow official algorithm specs and approved security policies.
 
-### 10.2. Fresh DEK giảm rủi ro dùng lại nonce
+### 10.2. Fresh DEKs Curb Nonce Reuse Risk
 
-Một DEK ngẫu nhiên riêng cho **mỗi object/operation** giúp dễ quản lý phạm vi nonce hơn so với một key tĩnh mã hóa hàng triệu object. Dù vậy vẫn cần sinh IV đúng, không reuse khi re-encrypt cùng DEK và đánh giá các giới hạn thuật toán.
+A random DEK per **object/operation** simplifies nonce bounding compared to one static key encrypting millions of objects. Still generate IVs properly, never reuse IVs when re-encrypting under the same DEK, and respect algorithm limits.
 
-**Không dùng timestamp, counter không bền, user ID hoặc hash từ plaintext làm nonce** nếu không có thiết kế bảo đảm duy nhất trong key scope. Tránh viết crypto tự chế.
+**Never use timestamps, volatile counters, user IDs, or plaintext hashes as nonces** without proven uniqueness across the key scope. Avoid custom crypto.
 
-### 10.3. AAD ràng buộc metadata, nhưng không bí mật
+### 10.3. AAD Binds Metadata Without Secrecy
 
-Ví dụ AAD gồm:
+Example AAD:
 
 ```text
 format_version=2
@@ -375,23 +375,23 @@ object_ref=SHIP-TEST-007
 field_ref=recipient_phone
 ```
 
-Khi decrypt với AAD khác, AEAD tag verification sẽ thất bại nếu metadata đã được dùng nhất quán. Tuy nhiên AAD có thể xuất hiện ở cleartext trong metadata; không đặt secret hoặc dữ liệu cá nhân không cần vào đó.
+Decryption with mismatched AAD fails AEAD tag checks when metadata is consistently bound. However, AAD can appear in cleartext metadata; omit secrets and unneeded personal data.
 
-**Không tin AAD do client tùy ý khai** mà không đối chiếu với identity, object và policy đã xác thực.
+**Never trust caller-supplied AAD** without verifying against authenticated identities, objects, and policies.
 
-### 10.4. AAD không tự giới hạn quyền
+### 10.4. AAD Does Not Restrict Authorization
 
-Nếu service có key, biết bản mã và metadata đúng, nó có khả năng decrypt dù caller bên ngoài không được phép; AAD chỉ kiểm tra ràng buộc mật mã. Cần authorization và policy ở backend trước khi unwrap/decrypt.
+If a service holds keys, ciphertexts, and metadata, it can decrypt even for unauthorized external callers; AAD checks cryptographic binding only. Enforce backend authorization prior to unwrapping/decrypting.
 
-### 10.5. Canonicalization và tương thích phiên bản
+### 10.5. Canonicalization and Version Compatibility
 
-Các hệ thống có thể serialize AAD khác nhau: thứ tự field, Unicode, dấu phân cách, chữ hoa, timezone. Vì AEAD dùng **byte sequence**, khác một byte có thể làm giải mã thất bại.
+Systems may serialize AAD differently: field order, Unicode forms, delimiters, casing, timezones. Since AEAD hashes **exact byte sequences**, a single differing byte breaks decryption.
 
-Nên dùng **versioned canonical encoding** (ví dụ UTF-8 với cấu trúc xác định), lưu contract/version rõ và test backward compatibility. Không ghép giá trị không phân tách theo kiểu `"a"+"bc"` và `"ab"+"c"` cùng ra `"abc"`.
+Use **versioned canonical encodings** (e.g., deterministic UTF-8 structures), record contract/version clearly, and test backward compatibility. Never concatenate unseparated fields where `"a"+"bc"` collides with `"ab"+"c"`.
 
-## 11. Java AES-GCM: mã hóa field với DEK tạm thời
+## 11. Java AES-GCM: Field Encryption with Ephemeral DEKs
 
-Đoạn mã sau minh họa **phép mã hóa dữ liệu** với AES-GCM và **DEK ngẫu nhiên sinh mới mỗi lần**. Nó **không** triển khai phần KMS wrapping và access control; phần đó nằm ở tầng service tiếp theo.
+This snippet illustrates **data encryption** with AES-GCM and a **fresh random DEK per call**. It **omits** KMS wrapping and access control, which live in outer service layers.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -410,7 +410,7 @@ public final class AesGcmFieldCrypto {
 
     public record EncodedCiphertext(byte[] iv, byte[] ciphertextWithTag) {}
 
-    // Lấy DEK từ KMS generate-data-key API hoặc CSPRNG được phê duyệt.
+    // Obtain DEK from KMS generate-data-key API or an approved CSPRNG.
     public byte[] newDataKey() {
         byte[] key = new byte[KEY_LENGTH_BYTES];
         secureRandom.nextBytes(key);
@@ -452,27 +452,27 @@ public final class AesGcmFieldCrypto {
         }
     }
 
-    // Bản gọi phải xóa buffer chứa DEK khi không còn cần
-    // và tránh copy/serialize/decode thành String.
+    // Callers must clear DEK buffers when no longer needed
+    // and avoid copying/serializing/decoding into Strings.
     public static void clearKey(byte[] dek) {
         if (dek != null) Arrays.fill(dek, (byte) 0);
     }
 }
 ```
 
-### 11.1. Giới hạn bảo mật của ví dụ
+### 11.1. Security Limitations of the Example
 
-- Hàm tạo DEK sinh ngẫu nhiên ở application. Trong sản phẩm thực tế nên cân nhắc **KMS GenerateDataKey**, wrapping bằng KMS/HSM và chính sách xuất khóa thích hợp; không lưu DEK plaintext vào DB/log.
-- Ví dụ **không quản lý nonce reuse across retries nếu caller dùng lại DEK**. Cần thiết kế one-DEK-per-object/operation hoặc counter/uniqueness được bảo đảm theo key scope.
-- `canonicalAad` phải là byte sequence được tạo **từ context đã xác thực ở backend**, không phải raw JSON từ client.
-- Không bao giờ bắt lỗi tag `AEADBadTagException` rồi trả ciphertext cũ hoặc plaintext fallback.
-- Một array `byte[]` được zeroize là nỗ lực hạn chế lưu memory; JVM có thể còn bản copy ở các đối tượng/buffer khác. Tránh chuyển DEK thành `String` và tránh heap dump/log.
-- Không truyền **raw key bytes** qua API hoặc cấu hình; dùng KMS access thích hợp.
-- Không xem ví dụ này là thư viện mã hóa hoàn chỉnh: cần format/version storage, authorization, key lifecycle, exception mapping, security review và integration tests.
+- `newDataKey` generates random bytes in-app. Real deployments should consider **KMS GenerateDataKey**, KMS/HSM wrapping, and proper export restrictions; never store plaintext DEKs in DBs/logs.
+- The snippet **does not guard against nonce reuse across retries if callers reuse DEKs**. Enforce one-DEK-per-object/operation or deterministic per-key uniqueness counters.
+- `canonicalAad` must be built **from backend-verified context**, never raw client JSON.
+- Never catch `AEADBadTagException` and return stale ciphertext or fallback plaintext.
+- Zeroing `byte[]` limits memory exposure best-effort; JVMs may keep copies in other objects/buffers. Avoid converting DEKs to `String` and protect heap dumps/logs.
+- Never transmit **raw key bytes** via APIs or configs; use proper KMS access.
+- Do not treat this snippet as a full crypto library: format/version storage, authorization, key lifecycles, exception mapping, security reviews, and integration tests are required.
 
-### 11.2. Cách tạo AAD an toàn hơn nối chuỗi tự do
+### 11.2. Safer AAD Construction Than Naive Concatenation
 
-Nên có một **schema ổn định** để encode AAD gồm version, tenant, asset và object scope với length-prefix hoặc một canonical serialization được kiểm chứng. Ví dụ:
+Use a **stable schema** encoding version, tenant, asset, and object scope via length-prefixing or vetted canonical serialization. Example:
 
 ```text
 AAD(v2):
@@ -484,22 +484,22 @@ AAD(v2):
   length-prefixed("field", "recipient_phone")
 ```
 
-Đây là pseudocode encoding, không phải chuỗi literal đưa vào cipher. Khi đọc, service phải tái tạo **chính xác byte array** đã dùng lúc mã hóa.
+This is encoding pseudocode, not literal strings fed to a cipher. On reads, reconstruct the **exact byte array** used during encryption.
 
-## 12. Tích hợp Spring Boot với KMS và authorization
+## 12. Integrating Spring Boot with KMS and Authorization
 
-### 12.1. Ranh giới trách nhiệm
+### 12.1. Responsibility Boundaries
 
-- **Controller/API:** nhận request, xác thực caller và validate input, không lộ nguyên entity.
-- **Authorization service:** kiểm tra object/tenant/field/purpose; không lấy quyền từ metadata client chưa xác minh.
-- **Policy/key resolver:** xác định key scope, key ID/version từ registry/KMS policy.
-- **KMS adapter:** tạo/wrap/unwrap DEK bằng identity và context đã duyệt.
-- **Crypto service:** AEAD encrypt/decrypt, không log key/plaintext.
-- **Repository:** lưu ciphertext, wrapped DEK và metadata cần thiết.
-- **Audit:** ghi identity, purpose, asset, key operation/ref, outcome **không chứa secret**.
-- **Lifecycle service:** rewrap/rotate/revoke/deletion theo scope và chính sách được phê duyệt.
+- **Controller/API:** receives requests, authenticates callers, validates inputs; never leaks raw entities.
+- **Authorization service:** verifies object/tenant/field/purpose; never derives rights from unverified client metadata.
+- **Policy/key resolver:** resolves key scopes and IDs/versions from trusted registries/KMS policies.
+- **KMS adapter:** generates/wraps/unwraps DEKs with approved identities and contexts.
+- **Crypto service:** AEAD encrypt/decrypt without logging keys/plaintext.
+- **Repository:** persists ciphertexts, wrapped DEKs, and necessary metadata.
+- **Audit:** records identity, purpose, asset, key operation/ref, and outcome **without secrets**.
+- **Lifecycle service:** executes rewrap/rotation/revocation/deletion per approved scope and policy.
 
-### 12.2. Pseudocode quy trình mã hóa
+### 12.2. Encryption Flow Pseudocode
 
 ```text
 encryptField(authenticatedWorkload, tenantRef, objectRef, field, plaintext):
@@ -517,7 +517,7 @@ encryptField(authenticatedWorkload, tenantRef, objectRef, field, plaintext):
         minimize plaintext lifetime and copies
 ```
 
-### 12.3. Pseudocode quy trình giải mã
+### 12.3. Decryption Flow Pseudocode
 
 ```text
 decryptField(authenticatedWorkload, tenantRef, objectRef, field, purpose):
@@ -534,17 +534,17 @@ decryptField(authenticatedWorkload, tenantRef, objectRef, field, purpose):
         auditMetadata(operation="DECRYPT", purpose, asset, outcome, keyRef)
 ```
 
-Đây là **pseudocode**. Một KMS API có thể dùng tên khác, chỉ hỗ trợ những thuật toán/encryption-context nhất định hoặc quản lý DEK theo cách khác. Không hardcode vendor-specific parameters mà chưa kiểm tra contract hiện hành của nền tảng.
+This is **pseudocode**. Actual KMS APIs vary in method names, supported algorithms/encryption-context rules, and DEK handling. Check exact platform contracts before hardcoding vendor parameters.
 
-### 12.4. KMS context chỉ đáng tin khi KMS thực thi ràng buộc
+### 12.4. KMS Context Is Trustworthy Only When KMS Enforces Constraints
 
-Một số hệ KMS hỗ trợ `encryption context` làm AAD hoặc điều kiện policy. Nếu ứng dụng chỉ đính kèm một field `purpose=P-DELIVERY` nhưng IAM cho decrypt mọi context, ranh giới purpose chưa được thực thi bằng KMS.
+Some KMSs accept `encryption context` as AAD or policy conditions. If an app attaches `purpose=P-DELIVERY` yet IAM allows decrypting any context, purpose isolation is not enforced by KMS.
 
-**Key policy, caller identity, policy context và application object authorization** phải nhất quán. Không công khai các giá trị encryption-context có khả năng tiết lộ danh tính nếu có thể dùng opaque references.
+**Key policies, caller identities, policy contexts, and app object authorization** must align. Avoid exposing identifying encryption-context values where opaque references work.
 
-## 13. Format lưu bản mã và metadata tối thiểu
+## 13. Ciphertext Storage Formats and Minimal Metadata
 
-### 13.1. Một encrypted object minh họa
+### 13.1. Illustrative Encrypted Object
 
 ```json
 {
@@ -562,78 +562,78 @@ Một số hệ KMS hỗ trợ `encryption context` làm AAD hoặc điều ki�
 }
 ```
 
-Đây là **cấu trúc giả lập**, không thể đem giải mã; các placeholder không phải base64 hợp lệ. Tên key URL minh họa có thể lộ cấu trúc nội bộ, cần cân nhắc quyền xem metadata.
+This is a **mock structure**, undecryptable; placeholders are not valid base64. Illustrative key URLs may reveal internal structure, so restrict metadata read access.
 
-### 13.2. Những thông tin cần được bảo vệ
+### 13.2. Information Requiring Protection
 
-- `wrapped_dek` không phải DEK plaintext; vẫn cần bảo vệ vì khi kết hợp với KMS privileges có thể hỗ trợ giải mã.
-- `kek_ref`, version và metadata có thể tiết lộ tenant, data categories, workflow hoặc customer relationship.
-- `object_ref` có thể nhận diện gián tiếp.
-- IV và ciphertext không cần bí mật như DEK nhưng **không được coi là dữ liệu không cần kiểm soát**; rủi ro từ khả năng suy luận metadata/khôi phục vẫn phải xem.
-- AAD schema/version phải được kiểm tra tính nhất quán và integrity; phần AAD được xác thực bởi tag khi giải mã đúng.
+- `wrapped_dek` is not a plaintext DEK, yet still needs protection since paired with KMS privileges it enables decryption.
+- `kek_ref`, versions, and metadata can reveal tenants, data categories, workflows, or customer relationships.
+- `object_ref` may identify indirectly.
+- IVs and ciphertexts aren't secret like DEKs, yet **still require governance** for metadata inference and recovery risks.
+- AAD schemas/versions require consistency and integrity checks; AAD bytes are tag-authenticated when decrypted properly.
 
-### 13.3. Không lưu khóa dưới dạng plaintext cạnh ciphertext
+### 13.3. Never Store Plaintext Keys Next to Ciphertext
 
-Không đặt `data_key` hoặc `master_password` trong cùng record, application properties, backup hoặc log để “khôi phục dễ”. Một key được “mã hóa” bằng key hardcode trong source code cũng không tạo ranh giới quản trị có ý nghĩa.
+Never keep `data_key` or `master_password` in the same record, `application.properties`, backups, or logs for "easy recovery." A key "encrypted" with a key hardcoded in source code creates no meaningful governance boundary.
 
-### 13.4. Metadata cần versioning
+### 13.4. Metadata Needs Versioning
 
-Vì thuật toán, key scope, AAD canonicalization và policy có thể đổi, phải lưu đủ thông tin để giải mã **dữ liệu lịch sử còn được phép giữ**. Không dùng một alias luôn trỏ latest mà không biết object được mã hóa theo version nào.
+Because algorithms, key scopes, AAD canonicalization, and policies evolve, store enough metadata to decrypt **historical data still permitted for retention**. Never point a single `latest` alias blindly without recording which version encrypted each object.
 
-### 13.5. Chỉ lưu thông tin phục vụ xử lý, không dùng metadata như hồ sơ
+### 13.5. Store Only Operational Metadata, Not Behavioral Profiles
 
-Nếu audit/registry lưu mọi `object_ref`, key ID, thời gian decrypt và người truy cập, nó có thể trở thành một tập hành vi có khả năng liên kết cao. **Metadata của encryption cũng cần phân loại, truy cập và retention**.
+If audits/registries log every `object_ref`, key ID, decrypt timestamp, and accessor, they form a highly linkable behavioral profile. **Encryption metadata itself needs classification, access control, and retention.**
 
-## 14. IAM, key policy và separation of duties
+## 14. IAM, Key Policies, and Separation of Duties
 
-### 14.1. Mã hóa tách khóa phải đi cùng tách quyền
+### 14.1. Key Separation Requires Permission Separation
 
-Một kiến trúc có năm KEK nhưng tất cả workload đều có quyền `Decrypt` với mọi KEK vẫn có **blast radius rất rộng**. Bên cạnh key material, hãy thiết kế **policy theo danh tính có thể xác thực và thao tác cụ thể**.
+An architecture with five KEKs where every workload holds `Decrypt` across all five still has a **huge blast radius**. Pair key separation with **policies scoped by verified identity and exact operation**.
 
-Các quyền quan trọng cần phân biệt:
+Critical operations to separate:
 
-- **Create/GenerateDataKey:** tạo DEK hoặc bản mã theo scope được duyệt.
-- **Encrypt/Wrap:** mã hóa dữ liệu hoặc bọc DEK.
-- **Decrypt/Unwrap:** giải mã hoặc lấy lại DEK; đây thường là quyền có rủi ro cao.
-- **Rewrap/ReEncrypt:** đổi key wrapping hoặc chuyển key domain theo workflow.
-- **Rotate/Enable/Disable/ScheduleDeletion:** quản trị vòng đời key.
-- **Change key policy/grants:** sửa ai được dùng khóa.
-- **Read key metadata/audit:** xem trạng thái và lịch sử, không mặc định có khả năng giải mã.
-- **Export key material:** nếu nền tảng cho phép, phải được đánh giá cực kỳ hạn chế; nhiều thiết kế nên dùng key không xuất được.
+- **Create/GenerateDataKey:** creates DEKs or ciphertexts within approved scope.
+- **Encrypt/Wrap:** encrypts data or wraps DEKs.
+- **Decrypt/Unwrap:** decrypts or recovers DEKs; typically the highest-risk operation.
+- **Rewrap/ReEncrypt:** shifts key wrapping or key domains within workflows.
+- **Rotate/Enable/Disable/ScheduleDeletion:** administers key lifecycles.
+- **Change key policy/grants:** modifies who can use keys.
+- **Read key metadata/audit:** inspects states and history without default decryption capability.
+- **Export key material:** where supported, strictly restrict; prefer non-exportable keys.
 
-Không phải KMS nào cũng có tên operation y như trên. Điều cần giữ là **sự khác nhau giữa quyền tạo bản mã, quyền giải mã và quyền quản trị**.
+Not every KMS shares these exact operation names. Preserve the **separation between ciphertext-creation rights, decryption rights, and key-administration rights**.
 
-### 14.2. Ma trận role mẫu
+### 14.2. Sample Role Matrix
 
-| Vai trò/workload | Encrypt/Wrap | Decrypt/Unwrap | Quản trị key/grant | Xem key/audit |
+| Role/Workload | Encrypt/Wrap | Decrypt/Unwrap | Key/Grant Admin | View Keys/Audits |
 |---|---|---|---|---|
-| Checkout Writer | Chỉ key domain contact được duyệt | Không mặc định | Không | Metadata của chính flow |
-| Shipping Worker | Nếu nghiệp vụ cần | Contact theo tenant/assignment/purpose | Không | Audit liên quan đã hạn quyền |
-| Payment Worker | Key domain giao dịch riêng | Chỉ giao dịch thuộc scope | Không | Metadata riêng |
-| BI Aggregator | Chỉ khi cần trong vùng được duyệt | Không mặc định contact/raw payment | Không | Thống kê hoạt động |
-| Mapping Vault | Token-domain crypto theo policy | Chỉ mapping có quyền | Không trực tiếp sửa grants | Audit re-identification có quyền |
-| KMS Admin | Không mặc định cần | Không mặc định cần | Theo quy trình phê duyệt | Key metadata |
-| Security/Privacy Reviewer | Không | Không | Review, không tự cấp cho mình | Bằng chứng metadata đúng case |
-| SRE/DR Operator | Quyền vận hành giới hạn | Chỉ khi phục hồi được duyệt | Thao tác cấp quyền riêng | Logs/health metadata |
-| Test/CI | Chỉ test keys | Không được decrypt production | Không trên production | Test metadata |
+| Checkout Writer | Approved contact key domain only | Not by default | No | Flow-own metadata |
+| Shipping Worker | If workflow needs | Contact per tenant/assignment/purpose | No | Scoped relevant audits |
+| Payment Worker | Separate transaction key domain | Scoped transactions only | No | Dedicated metadata |
+| BI Aggregator | Only if needed inside authorized zone | No contact/raw payment by default | No | Operational stats |
+| Mapping Vault | Token-domain crypto per policy | Authorized mappings only | Cannot directly edit grants | Authorized re-ID audits |
+| KMS Admin | Not needed by default | Not needed by default | Per approval workflow | Key metadata |
+| Security/Privacy Reviewer | No | No | Reviews; cannot self-grant | Case-scoped metadata evidence |
+| SRE/DR Operator | Bounded ops permissions | Approved recovery only | Separate grant actions | Health/ops metadata |
+| Test/CI | Test keys only | Cannot decrypt production | None in production | Test metadata |
 
-**Quyền thực tế phải tính theo tổng các policy/grants/roles**, bao gồm role inheritance, emergency permissions, cross-account grants, assumable roles và break-glass; không chỉ đọc một IAM policy file.
+**Effective permissions equal the union of all policies/grants/roles**, including role inheritance, emergency roles, cross-account grants, assumable roles, and break-glass—never trust a single IAM policy file alone.
 
-### 14.3. Không để người quản trị tự cấp quyền giải mã dữ liệu
+### 14.3. Prevent Administrators from Self-Granting Data Decryption
 
-Một admin KMS có quyền đổi key policy và cũng có quyền decrypt mọi tenant có thể tạo rủi ro đáng kể. Tùy threat model, áp dụng **separation of duties**: người quản lý key lifecycle, người phê duyệt grant, người sử dụng key và người review audit là các vai trò được phân quyền khác nhau.
+A KMS admin able to rewrite key policies and decrypt every tenant poses major risk. Depending on threat model, enforce **separation of duties**: key lifecycle admins, grant approvers, key users, and audit reviewers belong to separate roles.
 
-Đối với thao tác nhạy cảm như **cấp cross-account decrypt, key export, disable/destroy key, thay trust policy**, cân nhắc phê duyệt, ghi bằng chứng, hạn thời gian và cảnh báo theo mức rủi ro.
+Sensitive actions like **cross-account decrypt grants, key exports, key disable/destroy, and trust policy edits** warrant approvals, evidence logging, expirations, and risk-proportionate alerts.
 
-### 14.4. Grants tạm thời phải hết hạn
+### 14.4. Temporary Grants Must Expire
 
-Support Agent được mở dữ liệu một case không nên có quyền decrypt vô hạn trên toàn bộ key domain. Có thể cấp **scoped, time-bound access** khi nền tảng hỗ trợ và cưỡng chế scope ở application/authorization layer.
+Support agents opening one case should never keep indefinite decrypt access across the entire key domain. Grant **scoped, time-bound access** where supported, enforced at the app/authorization layer.
 
-Phải thu hồi cả grant, role, service account, cached credential, export permission và bản sao đã tạo khi workflow kết thúc theo chính sách.
+Revoke grants, roles, service accounts, cached credentials, export rights, and generated copies once workflows finish per policy.
 
-### 14.5. Kiểm toán việc dùng khóa mà không lộ plaintext
+### 14.5. Auditing Key Operations Without Exposing Plaintext
 
-Một bản audit event có thể ghi:
+An audit event can record:
 
 ```json
 {
@@ -651,305 +651,305 @@ Một bản audit event có thể ghi:
 }
 ```
 
-Audit này **không chứa DEK, KEK, full plaintext, raw ciphertext dump hoặc secret context**. `object_scope_ref` có khả năng liên kết cá nhân, vì thế bản thân audit phải được bảo vệ. Đừng chỉ audit KMS: một ứng dụng đã cache plaintext có thể đọc lại mà **không phát sinh KMS decrypt** nữa.
+This audit **contains no DEKs, KEKs, full plaintext, raw ciphertext dumps, or secret contexts**. `object_scope_ref` remains linkable, so protect the audit log itself. Do not rely solely on KMS audits: an app caching plaintext can serve reads without **generating new KMS decrypt events**.
 
-## 15. Key rotation, rewrap và re-encryption
+## 15. Key Rotation, Rewrapping, and Re-Encryption
 
-**Rotation** là thay khóa hoặc phiên bản khóa theo quy trình; mục tiêu có thể là giảm thời gian một key material được dùng cho mã hóa mới, đáp ứng chính sách, khoanh vùng nguy cơ hoặc phản ứng khi nghi lộ.
+**Rotation** replaces keys or key versions procedurally to limit active encryption lifetimes, satisfy policies, contain risks, or respond to suspected leaks.
 
-Cần phân biệt ba hoạt động:
+Distinguish three operations:
 
-| Hoạt động | Thay gì? | Có phải mã hóa lại dữ liệu gốc? | Lưu ý |
+| Operation | What Changes? | Re-Encrypt Original Data? | Notes |
 |---|---|---|---|
-| **Đổi alias/key version cho dữ liệu mới** | Cấu hình sử dụng key hiện hành | Không nhất thiết | Data cũ vẫn có key version riêng |
-| **Rewrap DEK** | Bản wrapped DEK từ KEK cũ sang KEK mới | Thường **không** cần decrypt/re-encrypt toàn bộ payload | Bảo vệ DEK ở mức wrap, không tự khắc phục DEK đã lộ |
-| **Re-encrypt với DEK mới** | Ciphertext, nonce/tag và wrapped DEK | **Có** | Cần đọc plaintext trong vùng an toàn, migration/audit |
-| **Revoke/disable key** | Khả năng thực hiện crypto operation | Không tự đổi ciphertext | Có thể mất khả năng đọc dữ liệu hợp lệ |
-| **Destroy key material** | Khả năng phục hồi DEK/KEK (nếu đúng phạm vi) | Không phải thao tác overwrite dữ liệu | Crypto-erasure có điều kiện và giới hạn |
+| **Switch alias/key version for new writes** | Active key selection config | Not necessarily | Legacy data keeps its own key version |
+| **Rewrap DEK** | Wrapped DEK moved from old KEK to new KEK | Usually **no** full payload decrypt/re-encrypt | Updates DEK wrapping; does not fix an exposed DEK |
+| **Re-encrypt with new DEK** | Ciphertext, nonce/tag, and wrapped DEK | **Yes** | Reads plaintext inside secure boundary; migration/audit |
+| **Revoke/disable key** | Ability to invoke crypto operations | Leaves ciphertext unchanged | Can break valid data readability |
+| **Destroy key material** | Ability to recover DEK/KEK (within exact scope) | Does not overwrite data bytes | Crypto-erasure is conditional and bounded |
 
-### 15.1. Khi nào rewrap là đủ?
+### 15.1. When Does Rewrapping Suffice?
 
-Nếu **KEK cũ chỉ cần thay vì chu kỳ vận hành** và không có dấu hiệu DEK/plaintext đã lộ, một hệ có thể dùng KMS rewrap wrapped DEKs để giảm chi phí đọc/ghi payload.
+If an **old KEK rotates on an operational schedule** with zero signs of DEK/plaintext compromise, KMS rewrapping cuts payload read/write costs.
 
-Tuy nhiên nếu **KEK cũ đã bị lộ thực sự** và attacker có các wrapped DEKs cũ, chỉ rewrap ở server **không thể làm bản wrapped DEK mà attacker đã lấy trở nên vô dụng**. Khi đánh giá sự cố, cần biết attacker có những gì, KMS policy, các bản backup và mức độ lộ thực tế.
+However, if the **old KEK actually leaked** and attackers hold old wrapped DEKs, server-side rewrapping **cannot invalidate wrapped DEKs the attacker already copied**. Incident assessments must examine what attackers captured, KMS policies, backups, and real exposure.
 
-### 15.2. Khi nào cần re-encrypt?
+### 15.2. When Is Re-Encryption Required?
 
-Nếu **DEK hoặc plaintext thực sự có nguy cơ lộ**, tạo DEK mới và mã hóa lại dữ liệu còn được phép giữ có thể là một bước trong kế hoạch ứng phó. Nhưng re-encrypt **không thu hồi được những bản plaintext hoặc ciphertext+DEK attacker đã sao chép**; cần xử lý sự cố, downstream và nghĩa vụ liên quan.
+If **DEKs or plaintext risk exposure**, generating new DEKs and re-encrypting retained data is part of remediation. Still, re-encryption **cannot revoke plaintext or ciphertext+DEKs attackers already copied**; handle incident obligations, downstream systems, and stakeholders separately.
 
-### 15.3. Quy trình migration phiên bản khóa
+### 15.3. Key Version Migration Workflow
 
-1. **Inventory:** xác định asset, key IDs, wrapped DEKs, môi trường, tenant, purpose, backup, export và owner.
-2. **Threat/risk assessment:** rotation định kỳ hay có nghi vấn compromise? Key material nào có thể đã lộ?
-3. **Chọn chiến lược:** đổi key cho dữ liệu mới, rewrap, re-encrypt hoặc cô lập/thu hồi theo scope.
-4. **Phê duyệt:** xác minh service roles, retention, hold, availability và người có thẩm quyền.
-5. **Tạo key mới trong KMS:** chính sách/grants đúng mục đích; test negative cross-tenant và cross-purpose.
-6. **Định nghĩa format/version:** lưu key ref, thuật toán, AAD encoding và migration marker.
-7. **Dry-run/kiểm thử synthetic:** kiểm tra tính toàn vẹn, latency, retry, rollback và lỗi key không có quyền.
-8. **Triển khai theo lô:** hạn concurrency, rate, KMS quotas và giám sát.
-9. **Dual-read có kiểm soát trong giai đoạn chuyển đổi:** giải mã dữ liệu cũ bằng key tương ứng khi còn được phép; mọi **ghi mới** chuyển sang key version mới theo policy.
-10. **Xác minh coverage:** object count, error rates, backups, consumers, exports và dữ liệu bị bỏ sót.
-11. **Rút quyền cũ theo quyết định được duyệt:** không disable/destroy khi còn dữ liệu cần restore hoặc đã có ngoại lệ.
-12. **Ghi lại residual risk:** những bản mã cũ, bản copy ngoài hệ thống và khía cạnh chưa xác minh.
+1. **Inventory:** locate assets, key IDs, wrapped DEKs, environments, tenants, purposes, backups, exports, and owners.
+2. **Threat/risk assessment:** routine rotation or suspected compromise? Which key material may be exposed?
+3. **Select strategy:** switch new writes, rewrap, re-encrypt, or isolate/revoke per scope.
+4. **Approvals:** check service roles, retention, holds, availability, and authorities.
+5. **Provision new KMS keys:** scoped policies/grants; run cross-tenant and cross-purpose negative tests.
+6. **Define formats/versions:** record key refs, algorithms, AAD encodings, and migration markers.
+7. **Dry-run/synthetic tests:** validate integrity, latency, retries, rollbacks, and unauthorized-key errors.
+8. **Batched rollout:** bound concurrency, rates, KMS quotas, and monitoring.
+9. **Controlled dual-read during transition:** decrypt legacy data with matching valid keys; direct **all new writes** to the new key version per policy.
+10. **Verify coverage:** object counts, error rates, backups, consumers, exports, and skipped items.
+11. **Retire legacy rights per approved decision:** never disable/destroy while data still requires recovery or holds apply.
+12. **Document residual risks:** old ciphertexts, external copies, and unverified areas.
 
-### 15.4. Không rollback phép mã hóa như rollback config
+### 15.4. Do Not Roll Back Encryption Like Simple Config
 
-Một record đã được re-encrypt với key mới có thể không đọc được bằng service chỉ biết key cũ. Key lifecycle và schema rollout phải được **điều phối với DB, consumer, backup và DR**, có idempotency và khả năng phát hiện trạng thái partial.
+Records re-encrypted under new keys become unreadable to old services knowing only legacy keys. Coordinate key lifecycles and schema rollouts across **DBs, consumers, backups, and DR**, using idempotency and partial-state tracking.
 
-Không coi alias `latest` đủ để giải mã mọi ciphertext lịch sử. Đừng xóa key cũ trước khi có quyết định theo quyền và bằng chứng coverage.
+Never assume a `latest` alias decrypts all historical ciphertexts. Never delete legacy keys before authorized coverage verification.
 
-### 15.5. Thứ tự sự kiện và concurrency
+### 15.5. Event Ordering and Concurrency
 
-Một worker retry migration version 2 sau khi dữ liệu đã nâng version 3 có thể **ghi đè bản mã mới**. Dùng optimistic locking/compare-and-set hoặc transaction/metadata version theo store; xử lý duplicate jobs một cách idempotent.
+A worker retrying a v2 migration after data updated to v3 can **overwrite fresh ciphertext**. Use optimistic locking/compare-and-set or store-level versioning transactions, handling duplicate jobs idempotently.
 
-Lỗi `KMS unavailable` không được dẫn đến fallback “ghi plaintext để tạm vận hành”. Cần cơ chế chờ/cách ly phù hợp rủi ro và xử lý sự cố rõ.
+`KMS unavailable` errors must never trigger fallback to "write plaintext temporarily." Define risk-matched queuing/isolation and incident handling.
 
-## 16. Revoke, disable, destroy và giới hạn của crypto-erasure
+## 16. Revoking, Disabling, Destroying, and Crypto-Erasure Limits
 
-### 16.1. Revoke quyền khác destroy key
+### 16.1. Revoking Permissions Differs from Destroying Keys
 
-- **Revoke access:** gỡ grant/policy để identity không còn gọi key; không xóa key/ciphertext.
-- **Disable key:** ngăn operation trong KMS cho key ở phạm vi áp dụng; có thể ngăn giải mã cả dữ liệu còn hợp lệ.
-- **Rotate:** thay key được dùng cho dữ liệu mới hoặc migration; bản ciphertext cũ vẫn cần key cũ nếu chưa re-encrypt/rewrap.
-- **Destroy key:** loại bỏ key material theo cơ chế của nền tảng; có thể làm các bản mã tương ứng không còn giải được **nếu không có bản key hoặc plaintext khác**.
+- **Revoke access:** removes grants/policies so identities can no longer call keys; keeps keys and ciphertexts intact.
+- **Disable key:** blocks KMS operations within scope; can block reads of valid retained data.
+- **Rotate:** switches keys for new writes or migrations; legacy ciphertexts still need old keys until re-encrypted/rewrapped.
+- **Destroy key:** eliminates key material per platform semantics; can render matching ciphertexts undecryptable **provided no alternate keys or plaintext copies exist**.
 
-Một `key_ref` bị xóa khỏi database **không phải bằng chứng key material đã bị hủy**.
+Deleting a `key_ref` from a database **is not proof key material was destroyed**.
 
-### 16.2. Crypto-erasure có điều kiện
+### 16.2. Conditional Crypto-Erasure
 
-**Cryptographic erasure** có thể làm dữ liệu không thể giải mã bằng cách phá hủy **khóa duy nhất cần thiết** để giải mã, khi có thể chứng minh:
+**Cryptographic erasure** makes data undecryptable by destroying **the sole required keys**, provided you can prove:
 
-- Dữ liệu chỉ còn tồn tại ở dạng ciphertext được bảo vệ đúng.
-- Không còn **DEK plaintext**, key backups, cached decrypted copies hoặc recovery material có thể giải mã.
-- Khóa bị hủy có **scope khớp chính xác** với dữ liệu muốn xử lý.
-- Không có bản plaintext trong log, export, vendor, queue, cache, snapshot test hoặc cơ chế khác.
-- Hệ thống đã tính tới replicas, disaster recovery và key escrow theo chính sách.
+- Data persists strictly as properly protected ciphertext.
+- Zero **plaintext DEKs**, key backups, cached decrypted copies, or recovery material remain capable of decrypting.
+- Destroyed keys **scope strictly** to the data targeted for disposal.
+- Zero plaintext exists in logs, exports, vendors, queues, caches, test snapshots, or elsewhere.
+- Replicas, disaster recovery, and key escrow align with policy.
 
-Nếu một KEK dùng chung cho hàng triệu object thì **hủy KEK để xóa một record** có thể làm mất quyền đọc của những dữ liệu khác còn cần hợp lệ. Khi cần erasure chọn lọc, thiết kế key granularity từ đầu quan trọng hơn một câu “hủy khóa là xong”.
+If a shared KEK protects millions of objects, **destroying it to erase one record** destroys access to unrelated valid records. Upfront key granularity matters far more than claiming "delete the key and you're done."
 
-### 16.3. Hủy khóa có thể không giải quyết dữ liệu đã chia sẻ
+### 16.3. Key Destruction May Not Address Shared Data
 
-Carrier nhận bản rõ tên và địa chỉ để giao đơn. Hủy DEK ở source **không xóa bản CSV, email, cache hoặc backup của Carrier**. Cần quản trị recipient, hợp đồng, permitted use, retention và cách xử lý bản đã nhận theo điều kiện áp dụng.
+A carrier received plaintext names and addresses to deliver parcels. Destroying source DEKs **does not delete CSVs, emails, caches, or backups held by the carrier**. Manage recipients, contracts, permitted uses, retention, and disposal per applicable terms.
 
-### 16.4. Key retention không tự có một số ngày cố định
+### 16.4. Key Retention Has No Single Fixed Day Count
 
-Key material cần tồn tại đủ để giải mã những dữ liệu **còn được phép giữ và phục hồi**, nhưng phải được bảo vệ và loại bỏ khi không còn mục đích theo chính sách. Không áp một mốc xóa khóa chung mà không xem data lifecycle, backup, nghĩa vụ và khả năng phục hồi.
+Key material must persist long enough to decrypt data **still under valid retention and recovery**, yet stay protected and be retired once policy purposes end. Never apply uniform key-deletion timers ignoring data lifecycles, backups, obligations, and recoverability.
 
-### 16.5. Xóa record nhưng giữ audit metadata
+### 16.5. Deleting Records While Keeping Audit Metadata
 
-Một workflow xóa có thể giữ **job reference, asset ref đã giảm khả năng liên kết, policy version, action, outcome, target** để chứng minh đúng quy trình. Không lưu lại full plaintext hoặc DEK trong audit trail vì như thế làm mất ý nghĩa minimization.
+Deletion workflows may keep **job references, de-linked asset refs, policy versions, actions, outcomes, and targets** to prove execution. Never store full plaintext or DEKs in audit trails, which defeats minimization.
 
-## 17. Tách khóa và retention của dữ liệu
+## 17. Key Separation and Data Retention
 
-### 17.1. Gắn key scope với data lifecycle
+### 17.1. Binding Key Scope to Data Lifecycle
 
-Một bảng mapping:
+Mapping example:
 
-| Asset | Purpose | Key domain mẫu | Retention/deletion cần xem |
+| Asset | Purpose | Sample Key Domain | Retention/Deletion Concerns |
 |---|---|---|---|
-| Shipping contact | Giao đơn | `prod/contact/tenant-a` | Workflow vận đơn, bản copy, đối tác |
-| Payment transaction | Thanh toán/đối soát | `prod/payment/tenant-a` | Schedule/nghĩa vụ theo bối cảnh |
-| BI raw events | Phân tích có scope | `prod/analytics-raw` | Chuyển aggregate, xử lý raw khi hết nhu cầu |
-| BI aggregate | Metric vận hành | Không mặc định cần cùng key raw | Cần đánh giá mức nhận diện còn lại |
-| Mapping vault | Re-identification có quyền | `prod/identity-vault` | Key và mapping lifecycle độc lập |
-| Debug/observability | Chẩn đoán lỗi | Domain bảo vệ log nếu có dữ liệu nhạy cảm | Ưu tiên không log raw payload |
-| Export cho đối tác | Mục đích chia sẻ xác định | Key scope per export/recipient khi cần | Expiry và bản đã tải/đối tác |
-| Backup/DR | Khôi phục | Backup encryption + key recovery policy | Restore và deletion reconciliation |
-| Synthetic test | Kiểm thử | `test/synthetic` | Không dùng production keys |
+| Shipping contact | Parcel delivery | `prod/contact/tenant-a` | Delivery workflow, copies, partners |
+| Payment transaction | Payment/reconciliation | `prod/payment/tenant-a` | Contextual schedules/obligations |
+| BI raw events | Scoped analytics | `prod/analytics-raw` | Convert to aggregates; purge raw once unneeded |
+| BI aggregates | Ops metrics | Needs no raw key by default | Assess residual identifiability |
+| Mapping vault | Authorized re-identification | `prod/identity-vault` | Independent key and mapping lifecycles |
+| Debug/observability | Troubleshooting | Protected log domain if sensitive | Prioritize zero raw payload logging |
+| Partner exports | Defined sharing purpose | Per-export/recipient key scope if needed | Expiry and downloaded/partner copies |
+| Backup/DR | Recovery | Backup encryption + key recovery policy | Restores and deletion reconciliation |
+| Synthetic tests | Testing | `test/synthetic` | Zero production keys |
 
-Đây là cấu hình **tham khảo**, không phải danh sách key phải tạo nguyên xi. Cần tách **policy về thời gian lưu dữ liệu** khỏi **policy về thời gian còn hoạt động của key** nhưng liên kết chúng để tránh xóa sớm hoặc giữ khóa không cần.
+This is an **illustrative config**, not a mandatory literal key list. Separate **data retention duration policies** from **key active duration policies**, yet link them to prevent premature key loss or unnecessary key hoarding.
 
-### 17.2. Một dữ liệu có nhiều purpose
+### 17.2. Single Datasets Serving Multiple Purposes
 
-Một đơn có thể còn cần **mã giao dịch đối soát** sau khi **thông tin liên hệ tác nghiệp giao hàng** hết nhu cầu. Nếu cả record được mã hóa bằng **một DEK duy nhất** và không thể xóa chọn lọc, muốn loại contact nhưng giữ transaction có thể phải **tách field/record/re-encrypt** theo thiết kế.
+An order may retain **reconciliation transaction IDs** after **operational delivery contacts** expire. If one record uses a **single DEK** barring selective deletion, removing contacts while keeping transactions may require **splitting fields/records/re-encrypting** by design.
 
-Không dùng lý do “một field còn nghĩa vụ giữ” để tiếp tục cho mọi role decrypt toàn bộ hồ sơ.
+Never cite "one field still has a retention obligation" to let every role keep decrypting the entire record.
 
-### 17.3. Key separation có thể hỗ trợ xóa chọn lọc, không thay xóa
+### 17.3. Key Separation Supports Selective Deletion Without Replacing It
 
-DEK riêng theo object/field giúp cô lập phạm vi xử lý khi lifecycle khác nhau. Nhưng phải kiểm tra metadata, ciphertext, bản sao, cached plaintext, mapping và backup. Việc xóa DEK phải có **quy trình hợp lệ**, không tự coi là xóa toàn bộ dữ liệu.
+Per-object/field DEKs isolate lifecycles, yet still require checking metadata, ciphertexts, copies, cached plaintext, mappings, and backups. DEK deletion requires a **valid workflow**, never automatically equaling full data erasure.
 
-### 17.4. Legal hold
+### 17.4. Legal Holds
 
-Một hold có cơ sở, xác minh theo workflow có quyền, có thể tạm dừng xử lý xóa cho những record cụ thể. Điều này không mặc định cho mọi service quyền decrypt dữ liệu bị giữ.
+Valid, authorized holds pause deletion for specific records. Holds do not automatically grant every service decrypt rights on held data.
 
-Phải quản trị **hold scope, role, thời hạn review, key availability và release workflow**, tránh key bị hủy khi dữ liệu vẫn cần giữ hoặc key được giữ vĩnh viễn chỉ vì hold không rõ scope.
+Govern **hold scopes, roles, review dates, key availability, and release workflows** so keys aren't destroyed while held—nor retained forever under vague holds.
 
-## 18. Log, cache, queue và các bản copy ngoài ranh giới khóa
+## 18. Logs, Caches, Queues, and Copies Outside Key Boundaries
 
-### 18.1. Application logs và APM
+### 18.1. Application Logs and APMs
 
-Nếu app decrypt số điện thoại để tạo yêu cầu giao hàng rồi ghi:
+If an app decrypts a phone number for shipping and logs:
 
 ```java
 log.info("sending shipment: {}", fullShippingRequest);
 ```
 
-thì collector đã có bản plaintext, bất kể DB dùng KMS. Cần:
+the log collector now holds plaintext regardless of DB KMS protection. Enforce:
 
-- Không log full DTO/request/response.
-- Structured logs với `event_code`, `asset_ref`, `request_ref` có kiểm soát, `outcome`.
-- Không log raw KMS response, wrapped DEK dump, credential hoặc secret.
-- Kiểm tra middleware, SQL parameter logging, tracing baggage, exception và crash dump.
-- Retention/role riêng cho log, index, archive và vendor APM.
+- Zero logging of full DTOs/requests/responses.
+- Structured logs with `event_code`, `asset_ref`, controlled `request_ref`, and `outcome`.
+- Never log raw KMS responses, wrapped DEK dumps, credentials, or secrets.
+- Audit middleware, SQL parameter logging, tracing baggage, exceptions, and crash dumps.
+- Dedicated retention/roles for logs, indexes, archives, and vendor APMs.
 
-### 18.2. Cache plaintext
+### 18.2. Plaintext Caches
 
-Cache bản rõ có thể làm mất lợi ích kiểm soát KMS theo từng lần đọc: service có thể đọc cache mà không gọi decrypt và KMS audit.
+Plaintext caches bypass per-read KMS checks: services read cached data without hitting KMS decrypt or audits.
 
-Nếu cache thực sự cần:
+When caches are genuinely required:
 
-- Giới hạn theo tenant/object/field/purpose và quyền.
-- TTL ngắn tương xứng, không dùng cache key chứa PII/secret.
-- Invalidate khi permission, retention, deletion hoặc identity mapping thay đổi.
-- Audit data access ở application boundary, không chỉ KMS calls.
-- Bảo vệ cache/heap dump/replica, không tự đồng bộ bản rõ sang test.
+- Scope by tenant/object/field/purpose and permissions.
+- Set short matching TTLs; omit PII/secrets from cache keys.
+- Invalidate when permissions, retention, deletions, or identity mappings change.
+- Audit data reads at app boundaries, not just KMS calls.
+- Protect cache/heap dumps/replicas; never sync plaintext caches to test.
 
-### 18.3. Queue, retry và DLQ
+### 18.3. Queues, Retries, and DLQs
 
-Một event chứa raw contact đi qua message broker có thể tồn tại ở retry buffer, DLQ, worker logs và consumer storage. Nếu thiết kế cho phép, chỉ phát **tham chiếu và event metadata**, consumer đã phân quyền gọi service để lấy field cần khi xử lý.
+Events carrying raw contacts sit in retry buffers, DLQs, worker logs, and consumer stores. Where architecture permits, emit only **references and event metadata**, letting authorized consumers fetch needed fields at execution time.
 
-Nếu cần gửi payload, mã hóa theo **recipient/purpose key domain** phù hợp, giới hạn consumer access, data classification và retention của message. Không đẩy DEK plaintext kèm event.
+When payloads must travel, encrypt under matching **recipient/purpose key domains**, restricting consumer access, classification, and message retention. Never emit plaintext DEKs in events.
 
-### 18.4. Object storage, export và temporary files
+### 18.4. Object Storage, Exports, and Temporary Files
 
-Một object mã hóa tại storage có thể trở thành plaintext khi server tạo CSV tạm hoặc người dùng tải về. Phải kiểm soát:
+Encrypted storage objects become plaintext when servers write temp CSVs or users download files. Control:
 
-- Recipient và purpose.
-- Field/row scope, thời gian link tải và số bản copy.
-- File temp, object key, download logs, email attachment.
-- Storage lifecycle, versioning, snapshot, archive và access grants.
-- Bên nhận có được mã hóa lại dưới key riêng và giữ theo policy nào.
+- Recipients and purposes.
+- Field/row scopes, download link lifetimes, and copy counts.
+- Temp files, object keys, download logs, email attachments.
+- Storage lifecycles, versioning, snapshots, archives, and grants.
+- Whether recipients re-encrypt under own keys and how they govern retention.
 
-Không dùng **storage encryption at rest** như lý do để cấp quyền `GetObject` cho mọi role.
+Never use **storage encryption at rest** to justify granting `GetObject` to every role.
 
-## 19. Backup, DR và key recovery
+## 19. Backups, DR, and Key Recovery
 
-### 19.1. Các vấn đề khó
+### 19.1. Hard Problems
 
-Một backup có thể chứa:
+Backups may hold:
 
-- Ciphertext ứng dụng.
-- Wrapped DEKs và key references.
-- Database metadata như AAD schema/version.
-- Một số plaintext trong log hoặc temp files nếu thiết kế lỗi.
-- Policy/hold/deletion states ở thời điểm snapshot.
+- Application ciphertexts.
+- Wrapped DEKs and key references.
+- DB metadata like AAD schemas/versions.
+- Stray plaintext in logs or temp files if poorly designed.
+- Policy/hold/deletion states as of the snapshot.
 
-Khả năng phục hồi phụ thuộc không chỉ bản backup có tồn tại mà còn **còn key/quyền/metadata cần thiết để decrypt đúng dữ liệu**.
+Recoverability depends not only on backup files existing, but on **retaining the keys/permissions/metadata needed to decrypt accurately**.
 
-### 19.2. Quy trình restore mẫu
+### 19.2. Sample Restore Workflow
 
 ```mermaid
 flowchart TD
-    A[Snapshot được chọn theo quyền] --> B[Restore vùng cách ly]
-    B --> C[Kiểm tra integrity + key refs + algorithm/AAD versions]
-    C --> D[Kiểm tra quyền truy cập và KMS grants]
+    A[Authorized snapshot selection] --> B[Restore in isolated zone]
+    B --> C[Verify integrity + key refs + algorithm/AAD versions]
+    C --> D[Check access rights and KMS grants]
     D --> E[Reapply retention/deletion/correction states]
-    E --> F[Kiểm tra tenants, recipients, index, cache, replay]
-    F --> G{Data + policy validation đạt?}
-    G -->|Không| H[Giữ cách ly / khắc phục]
-    G -->|Có| I[Chỉ cấp quyền phục vụ đúng scope]
-    I --> J[Audit restore và review]
+    E --> F[Check tenants, recipients, indexes, caches, replays]
+    F --> G{Data + policy validation pass?}
+    G -->|No| H[Keep isolated / remediate]
+    G -->|Yes| I[Grant serving rights strictly in scope]
+    I --> J[Audit restore and review]
 ```
 
-Không nhất thiết DR phải copy master key plaintext từ production. Chọn cơ chế KMS multi-region, escrow hoặc recovery đã được phê duyệt theo yêu cầu availability; giới hạn những principal có thể dùng recovery keys.
+DR need not copy raw master keys out of production. Pick approved multi-region KMS, escrow, or recovery mechanisms matching availability requirements, restricting principals allowed to invoke recovery keys.
 
-### 19.3. Failure modes
+### 19.3. Failure Modes
 
-| Failure | Hậu quả | Phòng ngừa/kiểm chứng |
+| Failure | Consequence | Prevention/Verification |
 |---|---|---|
-| Backup còn nhưng key đã bị hủy sớm | Không thể khôi phục dữ liệu còn hợp lệ | Key lifecycle mapping tới retention |
-| Key còn nhưng AAD/schema version mất | Không giải mã được hoặc giải mã nhầm context | Versioned metadata và restore test |
-| DR role có `Decrypt` mọi tenant | Vùng recovery thành điểm rò lớn | IAM scope, grant review, negative tests |
-| Snapshot cũ restore quyền đã bị thu hồi | Data access sai sau phục hồi | Reapply policy/identity state |
-| Snapshot cũ hồi sinh dữ liệu đã xóa | Sai retention/deletion | Restore reconciliation |
-| Backup chứa plaintext log cũ | Key separation không bao phủ bản copy | Minimization và xử lý bản raw tồn đọng |
-| Đổi KEK nhưng quên old wrapped DEKs | Migration partial | Coverage inventory, dual-read có kiểm soát |
+| Backups exist yet keys destroyed early | Cannot recover valid retained data | Link key lifecycles to retention |
+| Keys exist yet AAD/schema version lost | Undecryptable or mis-bound context | Versioned metadata and restore tests |
+| DR role holds `Decrypt` across all tenants | Recovery zone becomes massive leak point | IAM scoping, grant reviews, negative tests |
+| Old snapshot restores revoked rights | Unauthorized post-restore access | Reapply current policy/identity states |
+| Old snapshot resurrects deleted data | Violates retention/deletion | Restore reconciliation |
+| Backup holds old plaintext logs | Key separation bypassed by copies | Minimization and legacy raw cleanup |
+| KEK rotated yet old wrapped DEKs missed | Partial migration | Coverage inventories, controlled dual-read |
 
-### 19.4. Không hứa crypto-erasure tuyệt đối từ backup
+### 19.4. Never Promise Absolute Crypto-Erasure from Backups
 
-Việc một key bị disable hoặc một ciphertext bị xóa ở DB không chứng minh đã xóa tất cả plaintext và key copies ở backup, DR, vendor hoặc test. Mức đảm bảo cần được **xác minh trên kiến trúc thực** và mô tả trung thực các giới hạn.
+Disabling a key or deleting DB ciphertext does not prove all plaintext and key copies vanished from backups, DR, vendors, or tests. Verify assurances against **live architecture** and report limitations honestly.
 
-## 20. Chia sẻ cho đối tác và mã hóa theo recipient
+## 20. Partner Sharing and Per-Recipient Encryption
 
-### 20.1. Không chia sẻ key production cho vendor để họ đọc dữ liệu
+### 20.1. Never Share Production Keys with Vendors to Read Data
 
-Một phương án sai là gửi key dùng giải mã **toàn bộ contact database** cho Carrier A để họ xử lý file được phép nhận.
+Handing Carrier A a key capable of decrypting the **entire contact database** to process assigned files is flawed.
 
-Thay vào đó, có thể:
+Instead:
 
-- Cung cấp **payload tối thiểu** qua API đã xác thực, bảo vệ đường truyền.
-- Mã hóa **mỗi file export** bằng DEK riêng, chỉ wrap cho recipient theo thỏa thuận.
-- Dùng cơ chế trao đổi/key distribution phù hợp nền tảng và đối tác, với identity và key ownership rõ.
-- Giảm field/row scope và tạo audit/retention riêng cho bản được chuyển.
-- Không cho recipient có quyền giải mã bản của recipient khác nếu thiết kế yêu cầu cô lập.
+- Deliver **minimal payloads** via authenticated APIs over protected transit.
+- Encrypt **each export file** with its own DEK wrapped exclusively for the contracted recipient.
+- Use platform- and partner-fitting key exchange/distribution with clear identities and key ownership.
+- Minimize field/row scopes and apply dedicated audits/retention to transfers.
+- Prevent recipients from decrypting files meant for other recipients when isolation is needed.
 
-**Không phải mọi tích hợp đều cần encryption at application layer** nếu TLS, storage encryption và bảo vệ bên nhận đã phù hợp threat model; nhưng bất kỳ lựa chọn nào cũng phải đánh giá các bản rõ ở nơi nhận.
+**Not every integration needs app-layer encryption** if TLS, storage encryption, and recipient safeguards satisfy the threat model; every choice must still assess plaintext copies at recipients.
 
-### 20.2. Recipient key rotation và offboarding
+### 20.2. Recipient Key Rotation and Offboarding
 
-Thu hồi public key của recipient hoặc ngừng cấp file mới **không xóa những plaintext đã được họ giải mã**. Phải có quy trình contract/permitted-use, onward sharing, expiry, deletion/correction và xác minh trong phạm vi có thể.
+Revoking a recipient's public key or halting new exports **does not delete plaintext already decrypted by them**. Enforce contractual permitted-use, onward-sharing bans, expirations, deletion/correction workflows, and verification where feasible.
 
-### 20.3. Double encryption không tự tăng privacy
+### 20.3. Double Encryption Does Not Automatically Improve Privacy
 
-Mã hóa hai lớp nhưng trao cả hai key cho cùng một workload hoặc export trọn hồ sơ ngoài mục đích có thể không tạo thêm bảo vệ đáng kể. Ưu tiên **không chia sẻ, giảm field, row, recipient và thời gian** trước khi thêm lớp mật mã.
+Double-encrypting data while handing both keys to the same workload or exporting full profiles out of purpose adds little real protection. Prioritize **omitting sharing, trimming fields, rows, recipients, and durations** before adding cryptographic layers.
 
-### 20.4. Phân tách trách nhiệm bên gửi và bên nhận
+### 20.4. Separating Sender and Recipient Accountability
 
-Sender chịu trách nhiệm giới hạn dữ liệu, xác thực người nhận và quản trị transfer; recipient chịu trách nhiệm lưu và sử dụng trong phạm vi được phép theo vai trò/thỏa thuận. Bằng chứng từ **sender transfer success** không chứng minh recipient đã xóa mọi bản sao.
+Senders govern data minimization, recipient verification, and transfer controls; recipients govern storage and permitted use under their roles/agreements. **Sender transfer-success logs** never prove recipients erased copies.
 
-## 21. Key separation trong pseudonymization và dữ liệu phân tích
+## 21. Key Separation in Pseudonymization and Analytics
 
-### 21.1. Tách key để tránh linkability ngoài purpose
+### 21.1. Separate Keys to Prevent Out-of-Purpose Linkage
 
-Một hệ thống dùng cùng HMAC key cho `customer_id` trong **shipping, analytics, marketing và vendor exports** sẽ tạo token ổn định dễ liên kết giữa các mục đích, ngay cả khi tên/email không hiện diện.
+Using one HMAC key for `customer_id` across **shipping, analytics, marketing, and vendor exports** creates stable tokens linking behavior across purposes even without names/emails.
 
-Một giải pháp có thể dùng:
+Remediation options:
 
-- Subkey hoặc HMAC key **theo purpose/tenant/recipient/time window** được thiết kế đúng.
-- Mapping vault tách quyền và retention.
-- Không cấp key mapping cho analyst nếu họ chỉ cần aggregate.
-- Giới hạn join/row scope, kiểm tra các thuộc tính hiếm.
-- Deletion/correction workflow cho token và datasets liên quan.
+- Properly designed subkeys or HMAC keys **per purpose/tenant/recipient/time window**.
+- Role- and retention-isolated mapping vaults.
+- Withhold mapping keys from analysts needing aggregates only.
+- Bound join/row scopes and check rare attributes.
+- Deletion/correction workflows for tokens and linked datasets.
 
-**Pseudonymized data vẫn có thể là dữ liệu cá nhân hoặc có thể liên kết**, tùy bối cảnh và nguồn bổ sung. Key separation giảm một số nguy cơ nhưng không tự tạo tính ẩn danh.
+**Pseudonymized data remains potentially personal or linkable** depending on context and auxiliary sources. Key separation mitigates risks without automatically achieving anonymity.
 
-### 21.2. Deterministic encryption cần thận trọng
+### 21.2. Caution with Deterministic Encryption
 
-Nếu ứng dụng dùng deterministic encryption để so sánh bằng nhau, cùng plaintext có thể sinh cùng ciphertext/token, từ đó lộ **mẫu lặp/frequency** hoặc tạo khả năng join ngoài mục đích.
+Deterministic encryption for equality matching yields identical ciphertexts/tokens for identical plaintexts, leaking **repetition/frequency patterns** or enabling unintended joins.
 
-Không tự thay AES-GCM bằng cách dùng nonce cố định để có ciphertext xác định; reuse nonce với GCM **nguy hiểm**. Nếu có yêu cầu tìm kiếm hoặc equality matching, phải chọn thiết kế chuyên biệt đã được review, đánh giá leak patterns, key separation và data minimization.
+Never abuse AES-GCM with a fixed nonce for deterministic output; GCM nonce reuse is **catastrophic**. If search or equality matching is needed, pick a vetted specialized scheme reviewing leak patterns, key separation, and minimization.
 
-### 21.3. Analytics tốt hơn với aggregate khi có thể
+### 21.3. Analytics Works Better with Aggregates When Possible
 
-Nếu mục đích là “tỷ lệ giao đúng hạn theo tuần”, **BI không cần key để decrypt số điện thoại từng khách**. Có thể tổng hợp trong vùng nguồn có quyền và chỉ chuyển carrier code, period, counts.
+For "weekly on-time delivery rate," **BI needs no key to decrypt individual customer phones**. Aggregate inside an authorized source boundary and transmit only carrier codes, periods, and counts.
 
-Đừng làm phức tạp hóa bằng một kho raw encrypted mà mọi analyst có quyền decrypt chỉ vì metric cần aggregate.
+Never build an encrypted raw store granting every analyst decrypt rights just to compute aggregates.
 
-## 22. Threat modeling cho key separation
+## 22. Threat Modeling Key Separation
 
-### 22.1. Những threat cần kiểm tra
+### 22.1. Threats to Verify
 
-| ID | Kịch bản | Điểm yếu | Hướng kiểm soát |
+| ID | Scenario | Vulnerability | Control Direction |
 |---|---|---|---|
-| `K-01` | Test service đọc ciphertext production | Dùng chung key/grant cross-env | KMS hierarchy và workload IAM riêng |
-| `K-02` | Tenant A decrypt dữ liệu tenant B | Shared role + thiếu object-level auth | Tenant scope, KMS policy, negative tests |
-| `K-03` | Shipping decrypt payment data | One global key hoặc all-keys grant | Key domain per purpose/category |
-| `K-04` | Lộ DEK qua log/heap dump | Debug raw key/plaintext | Không log secrets, giảm lifetime, ops hardening |
-| `K-05` | Nonce bị dùng lại với cùng GCM key | Retry/counter/IV lỗi | Fresh DEK/nonce uniqueness design |
-| `K-06` | Metadata/AAD bị tráo scope | Không bind tenant/asset/field | Authenticated context và server authorization |
-| `K-07` | KMS grant quá rộng hoặc role giả | Identity/permission drift | Least privilege, policy review, monitor |
-| `K-08` | Key cũ bị disable trước khi rewrap | Incomplete key inventory | Migration validation, rollback plan trước destructive step |
-| `K-09` | Khóa mapping dùng cho cả analytics và vendor | Global pseudonym stable | Scoped keys, mapping control |
-| `K-10` | Crypto-erasure nhầm key dùng chung | Không đúng granularity | Per-object key planning, impact analysis |
-| `K-11` | Vendor giữ file plaintext sau offboarding | Khóa sender không ảnh hưởng bản copy | Sharing lifecycle, contract, confirmation |
-| `K-12` | DR restore ciphertext nhưng thiếu key/AAD | Key recovery không được test | Restore drills và versioned metadata |
-| `K-13` | Admin có quyền tự cấp decrypt cho mình | Thiếu separation of duties | Dual control/review, audit key policy changes |
-| `K-14` | Ứng dụng fail-open sang plaintext khi KMS lỗi | Fallback không an toàn | Reject/queue/circuit breaker theo policy |
-| `K-15` | SQL/BI export bản rõ ngoài purpose | Chỉ bảo vệ at rest | Field/row/purpose projection và audit |
-| `K-16` | Old key material ở backup/test | Copy inventory không đầy đủ | Retention, environment isolation, key inventory |
+| `K-01` | Test service reads prod ciphertext | Cross-env shared keys/grants | Separate KMS hierarchies and workload IAM |
+| `K-02` | Tenant A decrypts Tenant B data | Shared role + missing object auth | Tenant scoping, KMS policies, negative tests |
+| `K-03` | Shipping decrypts payment data | One global key or all-keys grant | Key domains per purpose/category |
+| `K-04` | DEK leaked in logs/heap dumps | Debugging raw keys/plaintext | Never log secrets, shorten lifetimes, ops hardening |
+| `K-05` | Nonce reused under same GCM key | Retry/counter/IV bugs | Fresh DEKs / uniqueness designs |
+| `K-06` | Metadata/AAD context swapped | Missing tenant/asset/field binding | Authenticated context and server authorization |
+| `K-07` | Over-broad KMS grants or spoofed roles | Identity/permission drift | Least privilege, policy reviews, monitoring |
+| `K-08` | Old key disabled pre-rewrap | Incomplete key inventory | Migration checks, rollback plans before destructive steps |
+| `K-09` | Mapping key shared across analytics and vendors | Stable global pseudonyms | Scoped keys, mapping controls |
+| `K-10` | Crypto-erasure targets shared key | Wrong granularity | Per-object key planning, impact analysis |
+| `K-11` | Vendor keeps plaintext post-offboarding | Source keys don't touch external copies | Sharing lifecycles, contracts, confirmations |
+| `K-12` | DR restores ciphertext missing keys/AAD | Untested key recovery | Restore drills and versioned metadata |
+| `K-13` | Admin can self-grant decrypt rights | Missing separation of duties | Dual control/reviews, key policy change audits |
+| `K-14` | App fails open to plaintext on KMS error | Unsafe fallback | Policy-approved reject/queue/circuit breakers |
+| `K-15` | SQL/BI exports raw out of purpose | At-rest protection only | Field/row/purpose projections and audits |
+| `K-16` | Legacy key material in backups/tests | Incomplete copy inventories | Retention, env isolation, key inventories |
 
-### 22.2. Risk register mẫu
+### 22.2. Sample Risk Register
 
 ```yaml
 risk_id: KEYSEP-TEST-012
@@ -993,131 +993,131 @@ review_triggers:
   - backup_restore_change
 ```
 
-Đây là dữ liệu học tập, không kết luận có lỗ hổng thật. **Đánh giá rủi ro phải dựa vào key/grant inventory, data flows và thực thi**, không chỉ vào tên role.
+This is educational data, not a finding of an actual vulnerability. **Risk evaluations must inspect key/grant inventories, data flows, and live execution**, not role names alone.
 
-## 23. Kiểm thử key separation end-to-end
+## 23. End-to-End Key Separation Testing
 
-Không chỉ test “ciphertext giải mã được”, mà phải test **không giải mã được khi sai key/context/quyền**, lifecycle và các bản copy.
+Test not only "ciphertext decrypts," but **that decryption fails on wrong keys/contexts/permissions**, across lifecycles and copies.
 
-### 23.1. Test matrix
+### 23.1. Test Matrix
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Outcome |
 |---|---|---|
-| **Round trip** | Encrypt/decrypt đúng DEK + AAD | Plaintext khớp với fixture |
-| **Wrong DEK** | Giải mã với key khác | Xác thực AEAD thất bại, không trả plaintext |
-| **Wrong AAD** | Đổi tenant/asset/field trong AAD | Tag validation fail |
-| **AAD order/version** | Serialize khác thứ tự/encoding | Phát hiện/không silent decrypt sai |
-| **Tampered ciphertext** | Sửa một byte ciphertext/tag | Fail closed, không fallback |
-| **Nonce uniqueness** | Mã hóa nhiều object trong key scope | Không reuse pair key+nonce theo thiết kế |
-| **Cross-environment** | Staging gọi key production | KMS/IAM từ chối |
-| **Cross-tenant** | Actor tenant A yêu cầu B | Object/tenant + KMS policy ngăn |
-| **Wrong purpose** | BI yêu cầu decrypt shipping contact | Không được quyền dù có ciphertext |
-| **Wrong algorithm use** | Dùng HMAC key như AES key | Bị chặn bởi key registry/design |
-| **Key ID spoofing** | Client chỉ định alias key khác | Server policy không tin claim tùy ý |
-| **Unauthorized unwrap** | Service chỉ có Encrypt gọi Unwrap | Từ chối và audit |
-| **KMS policy drift** | Grant mới mở rộng key usage | CI/review/monitor phát hiện |
-| **Per-object DEK** | Hai object độc lập | Không dùng chung DEK khi policy yêu cầu |
-| **Rewrap** | Chuyển KEK V2→V3 | Payload giữ nguyên, decrypt với new wrap chính xác |
-| **DEK rotation** | Re-encrypt bằng DEK mới | IV/tag/metadata mới, dữ liệu đọc đúng |
-| **Old key retirement** | Còn object dùng key V1 | Không xóa sớm; coverage finding |
-| **Compromised DEK scenario** | DEK bị giả định lộ | Kế hoạch re-encrypt và residual risk rõ |
-| **KMS outage** | KMS không phục vụ | Không ghi plaintext hoặc fail-open |
-| **Retry/out-of-order** | Migration V2 retry sau V3 | Version check, không rollback |
-| **Bad wrapped DEK** | Ciphertext key blob bị hỏng | Fail closed, không biến thành public/null |
-| **Log/APM** | Fixture marker giả đi qua error path | Không raw key/plaintext vào logs |
-| **Cache** | Decrypt rồi đổi quyền | Cache invalidated hoặc luôn reauthorize |
-| **Export** | Partner A nhận file B | Không decrypt hoặc đọc ngoài recipient |
-| **Pseudonym scope** | Cùng subject hai purpose | Không dùng chung token nếu policy yêu cầu tách |
-| **Staging/test** | Test fixtures với test KMS | Không dùng production material |
-| **Backup restore** | Restore old snapshot | Đọc được data hợp lệ và reconcile deletion |
-| **Crypto-erasure** | Xóa một object theo key granularity | Không ảnh hưởng object còn giữ hợp lệ |
-| **Hold/revocation** | Hold đúng scope; revoke role | Lifecycle tuân quyết định, hạn quyền |
-| **Audit completeness** | Key operation và data read từ cache | Có evidence đúng boundary, không log secret |
+| **Round trip** | Encrypt/decrypt matching DEK + AAD | Plaintext matches fixture |
+| **Wrong DEK** | Decrypt with another key | AEAD verification fails; zero plaintext |
+| **Wrong AAD** | Alter tenant/asset/field in AAD | Tag validation fails |
+| **AAD order/version** | Altered serialization order/encoding | Detected; no silent mis-decryption |
+| **Tampered ciphertext** | Flip one ciphertext/tag byte | Fails closed; zero fallback |
+| **Nonce uniqueness** | Encrypt multiple objects in key scope | No key+nonce reuse per design |
+| **Cross-environment** | Staging calls production key | Rejected by KMS/IAM |
+| **Cross-tenant** | Tenant A actor requests B | Blocked by object/tenant + KMS policies |
+| **Wrong purpose** | BI asks to decrypt shipping contact | Denied despite holding ciphertext |
+| **Wrong algorithm use** | Use HMAC key as AES key | Blocked by key registry/design |
+| **Key ID spoofing** | Client specifies different key alias | Server ignores arbitrary caller claim |
+| **Unauthorized unwrap** | Encrypt-only service calls Unwrap | Denied and audited |
+| **KMS policy drift** | New grant broadens key usage | Caught by CI/review/monitoring |
+| **Per-object DEK** | Two independent objects | Do not share DEKs when policy requires |
+| **Rewrap** | Transition KEK V2→V3 | Payload unchanged; decrypts accurately with new wrap |
+| **DEK rotation** | Re-encrypt with new DEK | Fresh IV/tag/metadata; data reads cleanly |
+| **Old key retirement** | Objects still rely on V1 key | Not deleted early; coverage finding raised |
+| **Compromised DEK scenario** | Simulated DEK exposure | Re-encrypt plan and residual risks clear |
+| **KMS outage** | KMS unavailable | No plaintext writes or fail-open |
+| **Retry/out-of-order** | V2 migration retried after V3 | Version checks block rollback overwrite |
+| **Bad wrapped DEK** | Corrupted wrapped key blob | Fails closed; never defaults to public/null |
+| **Log/APM** | Synthetic marker through error path | Zero raw keys/plaintext in logs |
+| **Cache** | Decrypt then revoke rights | Cache invalidated or always reauthorized |
+| **Exports** | Partner A receives Partner B file | Lacks keys/channels to decrypt out of recipient |
+| **Pseudonym scope** | Same subject across two purposes | Distinct tokens when policy separates |
+| **Staging/test** | Test fixtures against test KMS | Zero production material |
+| **Backup restore** | Restore legacy snapshot | Valid data readable; deletions reconciled |
+| **Crypto-erasure** | Delete one object per key granularity | Unrelated retained objects unaffected |
+| **Hold/revocation** | Scoped holds; role revocations | Lifecycle obeys decisions; permissions limited |
+| **Audit completeness** | Key ops and cached data reads | Evidence covers boundaries without logging secrets |
 
-### 23.2. Kiểm chứng trên từng boundary
+### 23.2. Verify Across Every Boundary
 
-- **Unit test:** encrypt/decrypt đúng/sai AAD, tag failure, key length, metadata format.
-- **Integration test:** KMS IAM, key grants, key disabled, error/retry và environment separation.
-- **Authorization test:** actor/tenant/object/purpose, export, decrypt, mapping vault và direct storage path.
-- **Data-flow test:** event consumer, cache, log, APM, file export, vendor, staging.
-- **Lifecycle test:** rotate/rewrap/re-encrypt, old key, retention, hold, deletion/restore.
-- **Operational test:** backup restore, KMS outage/rate limit, audit gap, policy drift.
+- **Unit tests:** valid/invalid AAD encrypt/decrypt, tag failures, key lengths, metadata formats.
+- **Integration tests:** KMS IAM, key grants, disabled keys, errors/retries, env separation.
+- **Authorization tests:** actor/tenant/object/purpose, exports, decrypts, mapping vaults, direct storage paths.
+- **Data-flow tests:** event consumers, caches, logs, APMs, file exports, vendors, staging.
+- **Lifecycle tests:** rotation/rewrap/re-encryption, legacy keys, retention, holds, deletion/restores.
+- **Operational tests:** backup restores, KMS outages/throttling, audit gaps, policy drift.
 
-Sử dụng **dữ liệu synthetic**, không cố tình lộ DEK/credentials thật để “chứng minh test”.
+Use **synthetic data**—never intentionally leak real DEKs/credentials to "prove a test."
 
-### 23.3. Không xem một test thành công là đủ
+### 23.3. A Single Passing Test Is Never Enough
 
-Một unit test AES-GCM PASS không chứng minh IAM đúng, tenant không bị lẫn, đối tác xóa bản cũ hoặc log không có plaintext. Bằng chứng phải chỉ rõ **môi trường, version, key domain, phạm vi, điểm chưa kiểm tra và owner**.
+A passing AES-GCM unit test does not prove IAM is right, tenants are isolated, partners purged old copies, or logs stay clean. Evidence must note **environment, versions, key domains, scope, untested gaps, and owners**.
 
-## 24. Chỉ số vận hành và giám sát
+## 24. Operational Metrics and Monitoring
 
-| Chỉ số | Dùng để đánh giá | Tránh |
+| Metric | What It Measures | Avoid |
 |---|---|---|
-| `key_scope_coverage` | Asset nhạy cảm đã có key policy phù hợp? | Chỉ đếm key tồn tại |
-| `cross_domain_grants` | Workload nào có quyền trên nhiều domain? | Gắn nhãn “an toàn” nếu chỉ tên alias khác |
-| `decrypt_operations_by_purpose` | Decrypt có tương xứng workflow? | Ghi object/subject ID làm metric label |
-| `failed_decrypt_context_checks` | Sai AAD/tenant/purpose bao nhiêu? | Log raw input/ciphertext vào metric |
-| `key_version_skew` | Object còn wrapped bằng key cũ? | Tự destroy old key khi còn data hợp lệ |
-| `rotation_backlog` | Bao nhiêu object chưa rewrap/reencrypt? | Coi zero backlog khi đã bỏ sót assets |
-| `kms_access_denials` | IAM/grant hoặc caller bất thường? | Không phân biệt lỗi config và thử sai |
-| `key_policy_change_events` | Thay grants/key state không qua review? | Chỉ xem KMS audit mà quên IAM role trust |
-| `raw_secret_log_findings` | Logs có plaintext/DEK/credential không? | Lưu chính secret trong finding |
-| `restore_key_mismatch` | Snapshot không đọc được vì key/schema? | Bỏ qua DR trong coverage |
-| `crypto_erasure_scope_findings` | Key destruction ảnh hưởng ngoài record định xóa? | Tự khẳng định xóa mọi bản copy |
-| `vendor_plaintext_copy_findings` | Bản export ngoài KMS có lifecycle? | Đồng nhất sender key revoke với vendor deletion |
+| `key_scope_coverage` | Sensitive assets holding proper key policies? | Merely counting existing keys |
+| `cross_domain_grants` | Workloads accessing multiple domains? | Labeling "safe" based on alias names alone |
+| `decrypt_operations_by_purpose` | Do decrypts match workflow volume? | Putting object/subject IDs in metric labels |
+| `failed_decrypt_context_checks` | Wrong AAD/tenant/purpose counts? | Logging raw inputs/ciphertexts in metrics |
+| `key_version_skew` | Objects still wrapped by old keys? | Auto-destroying old keys with valid data |
+| `rotation_backlog` | Unrewrapped/unre-encrypted objects? | Reporting zero backlog while missing assets |
+| `kms_access_denials` | Anomalous IAM/grants or callers? | Failing to separate config errors from probing |
+| `key_policy_change_events` | Unreviewed grant/key-state edits? | Watching KMS audits while ignoring IAM role trust |
+| `raw_secret_log_findings` | Plaintext/DEKs/credentials in logs? | Storing the secret inside the finding |
+| `restore_key_mismatch` | Snapshots unreadable due to keys/schemas? | Dropping DR from coverage |
+| `crypto_erasure_scope_findings` | Key destruction affecting non-target records? | Claiming all copies erased automatically |
+| `vendor_plaintext_copy_findings` | External exports lacking lifecycles? | Equating sender key revocation with vendor deletion |
 
-### 24.1. Detection không làm lộ dữ liệu
+### 24.1. Detection Must Not Leak Data
 
-Audit events và metrics nên ghi **key ID đã giảm lộ thông tin, actor/workload, purpose, operation, outcome, count và policy version**, không chứa plaintext, full ciphertext, DEK bytes hay secret metadata. Sử dụng role/case scope khi cần truy vấn chi tiết.
+Audit events and metrics should log **privacy-safe key IDs, actors/workloads, purposes, operations, outcomes, counts, and policy versions**—never plaintext, full ciphertexts, DEK bytes, or secret metadata. Restrict detailed queries by role/case scope.
 
-### 24.2. Cần review key inventory định kỳ
+### 24.2. Review Key Inventories Periodically
 
-Một key không dùng trong nhiều tháng có thể vẫn cần cho backup hoặc ciphertext lịch sử. Một key được gọi liên tục có thể là hoạt động hợp lệ của worker hoặc dấu hiệu quyền rộng bất thường. Quyết định phải dựa **purpose, data inventory, lifecycle và bằng chứng**, không chỉ tần suất sử dụng.
+A key unused for months may remain vital for backups or legacy ciphertexts. A constantly invoked key may reflect legitimate worker traffic or overly broad access. Decisions require **purpose, data inventory, lifecycle, and evidence**, not call frequency alone.
 
-## 25. Case study: tách khóa cho giao hàng, thanh toán và BI
+## 25. Case Study: Key Separation Across Delivery, Payments, and BI
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Một nền tảng bán hàng có:
+A commerce platform operates:
 
-- **Checkout API:** nhận thông tin giao hàng và trạng thái đơn.
-- **Order DB:** lưu contact và một số dữ liệu giao dịch.
-- **Shipping Worker:** lấy địa chỉ và điện thoại cho vận đơn được phân công.
-- **Payment Service:** xử lý giao dịch/đối soát.
-- **BI:** thống kê số đơn giao thành công.
-- **Support Tool:** xử lý một case khách hàng cụ thể.
-- **Carrier A/B:** nhận payload đã được duyệt để giao đơn.
-- **Log/Trace/Backup/Staging:** các bản sao và luồng vận hành.
+- **Checkout API:** captures delivery info and order status.
+- **Order DB:** stores contacts and certain transaction records.
+- **Shipping Worker:** fetches addresses and phones for assigned shipments.
+- **Payment Service:** processes transactions/reconciliation.
+- **BI:** computes successful delivery counts.
+- **Support Tool:** handles individual customer cases.
+- **Carriers A/B:** receive approved payloads to deliver orders.
+- **Logs/Traces/Backups/Staging:** operational copies and workflows.
 
-Thiết kế ban đầu dùng một `APP_ENCRYPTION_KEY` cho cả contact, payment metadata và mapping pseudonym; mọi ứng dụng đọc key từ cùng environment variable. Ở staging cũng có bản sao cấu hình production để test.
+The initial design uses a single `APP_ENCRYPTION_KEY` for contacts, payment metadata, and pseudonym mappings; every app reads it from the same environment variable. Staging copies production config for testing.
 
-### 25.2. Nguy cơ của kiến trúc cũ
+### 25.2. Risks of the Legacy Architecture
 
-1. Lộ environment variable của BI có thể ảnh hưởng cả dữ liệu Shipping/Payment.
-2. Test workload có khả năng decrypt production nếu có ciphertext tương ứng.
-3. Support chỉ cần một case nhưng key cho phép giải mã mọi record về mặt mật mã.
-4. Một lần rotation đòi hỏi migration nhiều domain, tăng blast radius vận hành.
-5. Không phân biệt key dùng encryption với HMAC pseudonym; có nguy cơ cross-purpose linkage.
-6. Audit chỉ biết “app used key”, không biết actor/tenant/object/purpose.
-7. Nếu log đã chứa bản rõ, việc rotate key không xử lý bản sao ấy.
-8. Carrier được gửi CSV raw và không có lifecycle review.
+1. Exposing BI's env var compromises Shipping and Payment data.
+2. Test workloads can decrypt production ciphertexts if obtained.
+3. Support handles one case yet the key cryptographically unlocks every record.
+4. Rotating forces simultaneous multi-domain migrations, inflating operational blast radius.
+5. Encryption keys aren't separated from HMAC pseudonym keys, risking cross-purpose linkage.
+6. Audits show only "app used key," hiding actor/tenant/object/purpose.
+7. Once plaintext enters logs, rotating keys never fixes those log copies.
+8. Carriers receive raw CSVs lacking lifecycle reviews.
 
-### 25.3. Thiết kế mục tiêu
+### 25.3. Target Design
 
-| Miền dữ liệu | Data access cần | Key architecture đề xuất | Kiểm soát quan trọng |
+| Data Domain | Needed Data Access | Proposed Key Architecture | Critical Controls |
 |---|---|---|---|
-| Contact giao nhận | Shipping theo assignment; Support theo case | KEK contact theo ranh giới cần cách ly; DEK per object/file | Object/tenant auth, per-purpose projection |
-| Transaction/Payment | Payment workload theo transaction | Key domain payment riêng | Không cấp cho Shipping/BI |
-| Identity mapping | Vault có quyền tái nhận diện | HMAC/crypto keys tách riêng | Limit detokenization + audit |
-| BI metrics | Counts/period/carrier | Không nhận raw contact nếu không cần | Aggregate tại source |
-| Carrier exports | Field tối thiểu cho assigned shipment | DEK per export/recipient hoặc API có bảo vệ | Không cấp key DB production |
-| Operational log | Error code/request ref | Hạn raw data ở nguồn, mã hóa log theo policy nếu cần | Retention và access control |
-| Backup/DR | Khôi phục dữ liệu còn hợp lệ | Recovery policy cùng key refs/version cần thiết | Isolation, restore reconciliation |
-| Staging/Test | Synthetic shipments | Key hierarchy riêng test | Không dùng production grants |
+| Delivery contacts | Shipping per assignment; Support per case | Contact KEK per isolation boundary; per-object/file DEKs | Object/tenant auth, per-purpose projections |
+| Transactions/Payments | Payment workload per transaction | Dedicated payment key domain | Withhold from Shipping/BI |
+| Identity mappings | Vault authorized for re-identification | Separate HMAC/crypto keys | Restrict detokenization + audits |
+| BI metrics | Counts/periods/carriers | Never receive raw contacts if unneeded | Source aggregation |
+| Carrier exports | Minimal fields for assigned shipments | Per-export/recipient DEK or protected APIs | Withhold production DB keys |
+| Operational logs | Error codes/request refs | Strip raw at source; encrypt logs per policy if needed | Retention and access controls |
+| Backups/DR | Valid data recovery | Recovery policies preserving needed key refs/versions | Isolation, restore reconciliation |
+| Staging/Test | Synthetic shipments | Dedicated test key hierarchy | Zero production grants |
 
-Đây không phải quyết định key vật lý bắt buộc cho mọi tenant; lựa chọn thực tế dựa trên yêu cầu, số tenant, KMS quotas và threat model.
+Exact physical key layouts depend on requirements, tenant counts, KMS quotas, and threat models rather than being fixed per tenant universally.
 
-### 25.4. Luồng sau khi thiết kế lại
+### 25.4. Redesigned Flow
 
 ```mermaid
 flowchart TD
@@ -1140,183 +1140,181 @@ flowchart TD
     E[Synthetic Test Data] --> X[Staging with Test Keys]
 ```
 
-Sơ đồ không có nghĩa Checkout và Shipping có cùng quyền decrypt hoặc cùng key: **crypto service phải resolve context và kiểm tra authority** cho từng caller. Đồng thời, KMS không thể thay object authorization ở Shipping.
+This diagram does not imply Checkout and Shipping share decrypt permissions or keys: **the crypto service must resolve contexts and verify authority** per caller. Furthermore, KMS never replaces object authorization inside Shipping.
 
-### 25.5. Một vận đơn xuyên suốt
+### 25.5. End-to-End Shipment Trace
 
-Giả sử `SHIP-TEST-007` chứa liên hệ giả lập:
+Suppose `SHIP-TEST-007` holds mock contacts:
 
-1. Checkout đã xác thực caller, kiểm tra field cần và **không thu thêm ngày sinh/marketing score**.
-2. Crypto service tạo DEK ngẫu nhiên và mã hóa trường contact bằng AEAD; metadata bind đúng environment/tenant/object/field.
-3. KMS wrap DEK dưới key domain contact được duyệt; DB lưu ciphertext/wrapped DEK/nonce/format version.
-4. Shipping Worker muốn đọc đơn phải kiểm tra **carrier assignment** và purpose ở server.
-5. KMS chỉ được gọi sau khi quyền được xác minh; service decrypt vào memory, tạo **Shipping DTO** với field tối thiểu.
-6. Carrier A nhận thông tin của đơn đang được phân công; Carrier B không được đọc bản này.
-7. BI nhận chỉ số theo tuần/carrier, không nhận plaintext contact hoặc quyền key domain contact.
-8. App audit ghi `actor/purpose/asset/action/outcome/key_ref`, không ghi số điện thoại.
-9. Khi workflow kết thúc, lifecycle đánh giá retention, bản sao cache/queue/export/vendor và backup.
-10. Rotation hoặc deletion chỉ được xử lý theo policy version, hold và key scope; **không hủy KEK chung chỉ vì một đơn đến hạn**.
+1. Checkout authenticates the caller, checks required fields, and **avoids collecting birth dates/marketing scores**.
+2. Crypto service generates a random DEK and AEAD-encrypts contact fields; metadata binds environment/tenant/object/field.
+3. KMS wraps the DEK under the approved contact key domain; DB stores ciphertext/wrapped DEK/nonce/format version.
+4. Shipping Worker reading the order must pass **carrier assignment** and purpose checks server-side.
+5. KMS is called only after authorization passes; service decrypts in memory and builds a minimal **Shipping DTO**.
+6. Carrier A receives assigned order details; Carrier B cannot read it.
+7. BI receives weekly/carrier counts without plaintext contacts or contact-domain key rights.
+8. App audit logs `actor/purpose/asset/action/outcome/key_ref` without phone numbers.
+9. When the workflow ends, lifecycle checks retention, caches/queues/exports/vendors, and backups.
+10. Rotation or deletion follows policy versions, holds, and key scopes; **never destroy a shared KEK simply because one order expired**.
 
-### 25.6. Tình huống nghi lộ khóa
+### 25.6. Suspected Key Compromise Scenario
 
-Một CI job cũ bị phát hiện có credential cho key domain contact production. Không nên chỉ chạy “rotate all” rồi tuyên bố an toàn.
+An old CI job is found holding credentials for the production contact key domain. Never simply run "rotate all" and declare safety.
 
-Cần:
+Actions:
 
-- Khoanh **credential có quyền gì**, key IDs, thời điểm và workloads.
-- Thu hồi/grant sửa theo incident workflow; bảo toàn audit evidence.
-- Xác định phạm vi ciphertext, wrapped DEKs, các bản plaintext có thể đã lộ.
-- Đánh giá **rewrap hay re-encrypt** tùy vật liệu khóa bị lộ, không nhầm hai thao tác.
-- Kiểm tra test/staging, logs, backup, cache, exports và các bên đã nhận.
-- Kiểm thử quyền IAM/KMS sau remediation và migration coverage.
-- Quản lý quyền, retention, nghĩa vụ và hậu quả với người liên quan theo bối cảnh.
-- Báo residual risk về những bản dữ liệu/bản mã không thể thu hồi.
+- Scope **which permissions the credential held**, key IDs, timeframes, and workloads.
+- Revoke/remediate grants per incident workflows while preserving audit evidence.
+- Determine affected ciphertexts, wrapped DEKs, and potentially exposed plaintext copies.
+- Decide **rewrap vs. re-encrypt** based on which key material leaked without conflating them.
+- Inspect test/staging, logs, backups, caches, exports, and external recipients.
+- Test IAM/KMS permissions post-remediation and migration coverage.
+- Manage stakeholder permissions, retention, obligations, and impact contextually.
+- Report residual risks for unrecoverable data copies/ciphertexts.
 
-Một lần đổi key không sửa được **lỗi dữ liệu đã bị xem trái phép hoặc gửi sai nơi**.
+Key rotation alone never undoes **unauthorized past viewing or misdelivery**.
 
-## 26. Bài thực hành: thiết kế Key separation cho ứng dụng Spring Boot
+## 26. Practical Exercise: Designing Key Separation for a Spring Boot Application
 
-**Tình huống:** Một nền tảng SaaS có ba tenant, service Checkout, Shipping, Payment, BI, Support và một mapping vault. Dữ liệu contact, transaction, pseudonym mapping đang được mã hóa bằng một khóa AES global lấy từ `application.yml`. Staging dùng bản sao production DB, log hiện ghi raw exception; carrier nhận CSV có thể tải lại vô hạn. Tổ chức cần giảm khả năng lộ chéo tenant/purpose và có quy trình key rotation/retention đáng tin.
+**Scenario:** A multi-tenant SaaS runs three tenants across Checkout, Shipping, Payment, BI, Support, and a mapping vault. Contacts, transactions, and pseudonym mappings are all encrypted with one global AES key from `application.yml`. Staging uses a production DB clone; logs capture raw exceptions; carriers receive indefinitely downloadable CSVs. The organization needs to curb cross-tenant/purpose exposure and establish reliable key rotation/retention.
 
-### 26.1. Nhiệm vụ
+### 26.1. Tasks
 
-1. Liệt kê asset, data categories, classification, purpose, owner, những nơi có bản rõ/bản mã và các bản sao.
-2. Xác định threat model: actor nào có thể lấy ciphertext, key, wrapped DEK hoặc plaintext? Những trust boundaries nào bị vượt?
-3. Chỉ ra **vì sao global AES key là blast-radius risk**; phân biệt key material với IAM permissions.
-4. Đề xuất **key hierarchy** gồm environment, KEK domains và DEK granularity; giải thích tại sao không cần tạo key cho mọi tổ hợp nếu không có lợi ích.
-5. Vẽ envelope encryption DFD; xác định khi nào application được dùng DEK plaintext.
-6. Thiết kế AAD schema/version với tenant, asset, field, object và purpose có thẩm quyền.
-7. Đề xuất identity/KMS permission matrix cho Checkout, Shipping, Payment, BI, Support, Vault, SRE và CI.
-8. Chỉ ra vì sao BI nên dùng **aggregate** thay vì được cấp key decrypt toàn bộ contact.
-9. Thiết kế format object: algorithm, key ID/version, wrapped DEK, nonce, ciphertext/tag, AAD schema.
-10. Mô tả **rotation định kỳ**, rewrap, re-encrypt khi DEK bị lộ và trạng thái migration partial.
-11. Phân tích key destruction để xóa **một** record khi KEK đang bảo vệ nhiều record; đề xuất granularity hoặc xử lý khác.
-12. Đề xuất offboarding Carrier A, xử lý CSV đã tải, TTL, onward sharing và key recipient riêng nếu cần.
-13. Đề xuất cách **loại raw payload khỏi log/APM**, quản lý buffer/cache, queue, DLQ và debug/test.
-14. Thiết kế backup/DR restore để không mất dữ liệu hợp lệ hoặc hồi sinh record đã xóa.
-15. Viết ít nhất **12 test cases** cho cross-tenant, wrong AAD, tampered ciphertext, wrong role, KMS outage, rotation, restore, log leak.
-16. Viết risk register có likelihood/impact định tính, control owner, evidence, residual risks và review triggers.
+1. Inventory assets, data categories, classifications, purposes, owners, plaintext/ciphertext locations, and copies.
+2. Define the threat model: which actors can grab ciphertexts, keys, wrapped DEKs, or plaintext? Which trust boundaries are crossed?
+3. Explain **why a global AES key poses a blast-radius risk**; separate key material from IAM permissions.
+4. Design a **key hierarchy** covering environments, KEK domains, and DEK granularity; explain why creating keys for every combination without benefit is unnecessary.
+5. Draw an envelope encryption DFD; specify when applications handle plaintext DEKs.
+6. Design an AAD schema/version binding authoritative tenant, asset, field, object, and purpose.
+7. Propose an identity/KMS permission matrix for Checkout, Shipping, Payment, BI, Support, Vault, SRE, and CI.
+8. Show why BI should use **aggregates** rather than receiving keys to decrypt all contacts.
+9. Design the object envelope format: algorithm, key ID/version, wrapped DEK, nonce, ciphertext/tag, AAD schema.
+10. Describe **scheduled rotation**, rewrapping, re-encryption on DEK compromise, and partial migration states.
+11. Analyze destroying keys to erase **one** record when a KEK protects many; propose suitable granularity or alternatives.
+12. Design Carrier A offboarding covering downloaded CSVs, TTLs, onward sharing, and per-recipient keys if needed.
+13. Show how to **remove raw payloads from logs/APMs**, governing buffers/caches, queues, DLQs, and debug/test.
+14. Design backup/DR restores avoiding loss of valid data or resurrection of deleted records.
+15. Write at least **12 test cases** covering cross-tenant, wrong AAD, tampered ciphertext, wrong roles, KMS outages, rotation, restores, and log leaks.
+16. Build a risk register with qualitative likelihood/impact, control owners, evidence, residual risks, and review triggers.
 
-### 26.2. Gợi ý lời giải
+### 26.2. Solution Guidance
 
-Một thiết kế khả thi:
+A viable design:
 
-- **Prod/staging tách KMS/IAM và dữ liệu**; staging dùng synthetic records.
-- **Contact, payment, mapping vault** có những crypto domains khác nhau.
-- **DEK ngẫu nhiên theo object/file** và wrapped DEK bảo vệ bởi KEK có scope phù hợp; application không lưu DEK plaintext.
-- **Shipping** chỉ có quyền dùng crypto domain cần thiết sau khi xác thực assigned shipment; **BI** dùng aggregate và không có quyền decrypt contact.
-- **Support** đọc theo case và quyền object/field; role support không có bulk export hoặc mọi tenant.
-- **HMAC pseudonym** dùng key riêng theo scope; không cùng key AES.
-- **Audit** ghi key operation, actor, purpose, scope, outcome; không raw key/plaintext.
-- **Retention/backup** có metadata version, restore reconciliation và kế hoạch xử lý copies.
-- **Rotation** tách rõ rewrap với re-encrypt; không destroy old key trước khi có bằng chứng.
+- **Prod/staging isolate KMS/IAM and data**; staging runs synthetic records.
+- **Contacts, payments, and mapping vault** operate in separate crypto domains.
+- **Per-object/file random DEKs** wrapped under scoped KEKs; apps never persist plaintext DEKs.
+- **Shipping** uses needed crypto domains only after verifying assigned shipments; **BI** consumes aggregates with zero contact decrypt rights.
+- **Support** reads per case and object/field authorization without bulk exports or cross-tenant access.
+- **HMAC pseudonyms** use dedicated scoped keys, separate from AES keys.
+- **Audits** record key operations, actors, purposes, scopes, and outcomes without raw keys/plaintext.
+- **Retention/backups** maintain version metadata, restore reconciliation, and copy cleanup plans.
+- **Rotation** cleanly separates rewrap from re-encrypt; legacy keys stay until verified safe to retire.
 
-### 26.3. Ma trận kiểm thử mẫu
+### 26.3. Sample Test Matrix
 
-| Test | Fixture/action | Kỳ vọng |
+| Test | Fixture/Action | Expectation |
 |---|---|---|
-| Key separation | Contact blob với Payment key | AEAD/KMS không decrypt |
-| Tenant boundary | Tenant A xin record B | Deny ở authorization, KMS scope đúng |
-| Wrong purpose | BI muốn phone cho metric | Không được key/decrypt, chỉ aggregate |
-| AEAD tampering | Sửa ciphertext/tag | Fail closed, không trả plaintext |
-| Wrong AAD | Thay tenant/field/object | Verify thất bại |
-| Nonce handling | Mã hóa/retry nhiều record | Không reuse key+nonce |
-| Key rotation | Rewrap thành V3 | V3 decrypt đúng, old version chỉ theo migration |
-| Key compromise | Giả lập lộ DEK object | Re-encrypt plan, không chỉ rewrap |
-| KMS outage | Encrypt/decrypt service lỗi | Không ghi hoặc trả plaintext fallback |
-| Log minimization | Marker giả ở DTO/error | Không xuất hiện ở app/gateway/APM |
-| Staging | CI job đọc prod key | Bị từ chối |
-| Backup/DR | Restore snapshot V2 | Key refs/AAD có sẵn, xử lý deletion state |
-| Crypto-erasure | Một record đến hạn | Không hủy key cần cho record khác |
-| Export | Carrier B mở file của A | Không có quyền/kênh phù hợp |
-| Offboarding | Carrier A hết hợp đồng | Dừng luồng, quản trị copies theo quy trình |
-| Role privilege | KMS Admin tự cấp decrypt | Có control/review hoặc bị chặn theo thiết kế |
+| Key separation | Contact blob with Payment key | AEAD/KMS refuses decryption |
+| Tenant boundary | Tenant A requests B's record | Denied by authz; KMS scope enforced |
+| Wrong purpose | BI requests phone for metrics | No keys/decryption; aggregates only |
+| AEAD tampering | Alter ciphertext/tag | Fails closed; zero plaintext |
+| Wrong AAD | Swap tenant/field/object | Verification fails |
+| Nonce handling | Encrypt/retry many records | Zero key+nonce reuse |
+| Key rotation | Rewrap to V3 | V3 decrypts cleanly; old versions migration-scoped |
+| Key compromise | Simulate exposed object DEK | Re-encrypt plan rather than rewrap alone |
+| KMS outage | Service encrypt/decrypt fails | Never falls back to plaintext |
+| Log minimization | Synthetic marker in DTO/errors | Absent from app/gateway/APM logs |
+| Staging | CI job accesses prod key | Denied |
+| Backup/DR | Restore V2 snapshot | Key refs/AAD intact; deletion states reconciled |
+| Crypto-erasure | One record expires | Keys for unrelated retained records untouched |
+| Exports | Carrier B opens A's file | Lacks keys/channels |
+| Offboarding | Carrier A contract ends | Flows halted; copies governed per procedure |
+| Role privileges | KMS Admin self-grants decrypt | Controlled/reviewed or blocked by design |
 
-### 26.4. Tiêu chí tự đánh giá
+### 26.4. Self-Evaluation Criteria
 
-Bài làm đạt khi:
+A complete solution:
 
-- **Không cần dữ liệu thì giảm/xóa luồng**, không giải quyết bằng cách thêm key.
-- Có **ranh giới key material và IAM** theo purpose/environment/tenant hợp lý.
-- Dùng **AEAD đúng**, quản lý nonce, AAD, version và metadata.
-- Có **object/field authorization độc lập với KMS**.
-- Phân biệt **rewrap vs re-encrypt vs revoke vs destroy**.
-- Có kế hoạch **retention, backup/restore, vendor, log, staging và incident**.
-- Không tự nhận việc crypto-erasure hay xóa nguồn là xóa mọi copy.
-- Có **negative tests**, evidence và owner ngoài happy path encrypt/decrypt.
+- **Drops or shrinks unneeded flows**, rather than patching them with extra keys.
+- Establishes justified **key material and IAM boundaries** by purpose/environment/tenant.
+- Applies **proper AEAD**, managing nonces, AAD, versions, and metadata.
+- Enforces **object/field authorization independent of KMS**.
+- Distinguishes **rewrap vs. re-encrypt vs. revoke vs. destroy**.
+- Plans **retention, backups/restores, vendors, logs, staging, and incidents**.
+- Never claims crypto-erasure or source deletion erases every external copy.
+- Includes **negative tests**, evidence, and owners beyond happy-path encrypt/decrypt.
 
-## 27. Sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| “Đã bật AES-256 nên không cần tách khóa.” | Một key leak tác động nhiều domain | Threat model + key scopes |
-| “Nhiều alias nghĩa là nhiều khóa độc lập.” | Alias có thể cùng key/grants | Kiểm tra key material và policy thực |
-| “KMS bảo vệ mọi plaintext.” | App sau decrypt vẫn có bản rõ | AuthZ, DTO, cache/log controls |
-| “Một key cho cả AES, HMAC và signing.” | Cross-protocol key reuse | Independent keys hoặc KDF chuẩn theo domain |
-| “SHA256(password + tenant) là DEK đủ mạnh.” | Secret entropy thấp, không có KDF phù hợp | CSPRNG/KMS hoặc KDF chuyên dụng đúng |
-| “Client gửi purpose nên được decrypt.” | Purpose spoofing | Server policy + identity/record check |
-| “AAD bảo đảm tenant isolation thay IAM.” | Workload vẫn có thể giải mã data có context đúng | Tenant/object auth + KMS constraints |
-| “Dùng GCM với nonce cố định giúp tìm kiếm.” | Reuse nonce cực kỳ rủi ro | AEAD đúng, thiết kế search riêng được review |
-| “Nonce là secret nên phải giữ cùng key.” | Nhầm tính chất IV | Nonce uniqueness + format/version |
-| “Ciphertext ở DB nghĩa là log không thể lộ.” | Plaintext xuất hiện sau decrypt | Không raw logging/APM |
-| “BI muốn metric nên cần key contact.” | Over-access và profiling | Aggregate ở nguồn |
-| “Key admin đồng nghĩa phải có quyền decrypt.” | Thiếu separation of duties | Vai trò key lifecycle riêng |
-| “Role tách nhưng mọi service dùng cùng principal.” | KMS không phân biệt caller | Workload identity và grants riêng |
-| “Per-tenant KEK tự ngăn lỗi IDOR.” | Backend có thể có grant cho nhiều tenant | Object-level authorization |
-| “Dùng chung key prod/test để test thật hơn.” | Staging compromise ảnh hưởng prod | Synthetic data + test keys |
-| “Rewrap giải quyết mọi lần lộ khóa.” | Old DEK/ciphertext đã copy vẫn rủi ro | Đánh giá compromise, re-encrypt khi cần |
-| “Đổi KMS alias là đổi mọi ciphertext.” | Data cũ vẫn tham chiếu key version cũ | Migration inventory và validation |
-| “Xóa key ref là crypto-erasure.” | Key material/copy còn | Erasure evidence và đúng granularity |
-| “Hủy KEK chung để xóa một user.” | Làm mất dữ liệu khác còn hợp lệ | Per-object lifecycle và scope review |
-| “Backup đã mã hóa nên giữ khóa vĩnh viễn.” | Over-retention và quyền recovery rộng | Policy theo purpose và DR |
-| “Rotation xong là xóa old key ngay.” | Không restore/decrypt được data cũ | Coverage và approval trước destroy |
-| “Fail-open plaintext khi KMS lỗi.” | Lộ dữ liệu đúng lúc control không hoạt động | Queue/reject/fallback an toàn đã duyệt |
-| “Vendor nhận file mã hóa thì không cần retention.” | Vendor có thể giải mã/tạo copy | Sharing lifecycle/contract/offboarding |
-| “Pseudonym giống anonymous.” | Stable token và mapping còn | Scope key, linkability review |
-| “Mọi field nhãn RESTRICTED phải dùng cùng KEK.” | Trộn purpose/tenant | Key policy theo threat model |
-| “Cryptographic separation thay cho minimization.” | Vẫn thu/giữ/chia sẻ dữ liệu thừa | Loại luồng dữ liệu không cần trước |
+| "AES-256 is on, so no key separation needed." | Single key leak hits multiple domains | Threat modeling + key scoping |
+| "Multiple aliases means independent keys." | Aliases can share key material/grants | Inspect actual keys and policies |
+| "KMS protects all plaintext." | Post-decrypt apps hold plaintext | AuthZ, DTOs, cache/log controls |
+| "One key for AES, HMAC, and signing." | Cross-protocol key reuse | Independent keys or reviewed KDF domain separation |
+| "`SHA256(password + tenant)` makes a strong DEK." | Low entropy, weak derivation | Standard CSPRNG/KMS or proper KDF |
+| "Client sent purpose, so allow decrypt." | Purpose spoofing | Server policies + identity/record checks |
+| "AAD guarantees tenant isolation replacing IAM." | Workloads can still decrypt matching contexts | Tenant/object auth + KMS constraints |
+| "Fixed-nonce GCM enables searching." | Nonce reuse breaks security severely | Proper AEAD + reviewed search design |
+| "Nonces are secret so store alongside keys." | Misunderstands IV properties | Nonce uniqueness + format/version |
+| "DB ciphertext prevents log leaks." | Plaintext surfaces post-decryption | Never log raw/APM bodies |
+| "BI wants metrics so give it the contact key." | Over-access and profiling | Source aggregation |
+| "Key admins automatically need decrypt rights." | Breaks separation of duties | Separate key lifecycle roles |
+| "Roles separated yet services share one principal." | KMS cannot distinguish callers | Per-workload identities and grants |
+| "Per-tenant KEK prevents IDOR automatically." | Backend may hold grants for all tenants | Object-level authorization |
+| "Share prod/test keys for realistic testing." | Staging compromise hits production | Synthetic data + test keys |
+| "Rewrapping fixes every key compromise." | Copied old DEKs/ciphertexts stay exposed | Assess compromise; re-encrypt if needed |
+| "Swapping KMS alias updates all ciphertexts." | Old records still point to old key versions | Migration inventory and validation |
+| "Deleting `key_ref` is crypto-erasure." | Key material/copies remain | Erasure evidence and right granularity |
+| "Destroy shared KEK to erase one user." | Destroys other valid data | Per-object lifecycles and scope reviews |
+| "Encrypted backups mean keep keys forever." | Over-retention and broad recovery access | Purpose- and DR-based policies |
+| "Delete old keys immediately after rotation." | Breaks legacy restores/decrypts | Coverage checks and destruction approvals |
+| "Fail open to plaintext on KMS outage." | Leaks data exactly when controls fail | Approved queuing/rejection/fallbacks |
+| "Vendor received encrypted file so no retention needed." | Vendor may decrypt/copy | Sharing lifecycles/contracts/offboarding |
+| "Pseudonyms equal anonymous." | Stable tokens and mappings remain | Key scoping, linkability reviews |
+| "All RESTRICTED fields must share one KEK." | Mixes purposes/tenants | Threat-model-driven key policies |
+| "Cryptographic separation replaces minimization." | Still collects/keeps/shares excess data | Cut unneeded data flows first |
 
-## 28. Checklist triển khai Key separation
+## 28. Key Separation Implementation Checklist
 
-- [ ] Có purpose, data inventory, data categories và classification cho từng crypto domain.
-- [ ] Đã lập threat model nêu **key compromise blast radius**, actors và trust boundaries.
-- [ ] Đã xác định cái gì cần mã hóa, cái gì nên **không thu/không lưu/không chia sẻ**.
-- [ ] Phân biệt encryption keys, DEKs, KEKs, HMAC/signing keys, TLS keys và token mapping.
-- [ ] Không dùng cùng key material cho các thuật toán/mục đích khác nhau nếu không có KDF/domain separation đã review.
-- [ ] Key hierarchy tách production, staging, test và CI.
-- [ ] Đã xem tách key theo tenant, purpose, data category, service và recipient với granularity phù hợp.
-- [ ] Có kế hoạch DEK granularity giúp rotate/revoke/delete mà không ảnh hưởng dữ liệu ngoài scope.
-- [ ] Không mặc định một key per field nếu lợi ích không tương xứng chi phí; quyết định có bằng chứng.
-- [ ] KEK/root được bảo vệ bởi KMS/HSM hoặc cơ chế được phê duyệt, không hardcode/plaintext shared config.
-- [ ] Có workload identity riêng và IAM/grants tối thiểu cho Encrypt/Decrypt/Wrap/Unwrap.
-- [ ] KMS Admin, security reviewer, app user và key lifecycle operator được tách trách nhiệm theo risk.
-- [ ] Đã test cross-tenant, cross-environment, wrong purpose và grant escalation.
-- [ ] API kiểm tra actor/tenant/object/field/purpose **trước khi decrypt**.
-- [ ] Không dùng client-provided key ID, purpose, tenant hoặc hold flag làm nguồn quyền cuối cùng.
-- [ ] Dùng AEAD phù hợp, xử lý nonce/IV uniqueness theo key scope và tag verification fail closed.
-- [ ] AAD ràng buộc context cần thiết, có encoding/version ổn định và được lấy từ nguồn đáng tin.
-- [ ] Bản mã lưu wrapped DEK, key ref/version, IV, ciphertext/tag, AAD/schema metadata đủ để restore.
-- [ ] Không lưu DEK/KEK plaintext cạnh ciphertext, trong log, API response, env config, repository hoặc ticket.
-- [ ] Có kế hoạch giảm đời sống plaintext/DEK trong memory, cache, debug và crash dump.
-- [ ] Audit key operations và data access bằng metadata, không key/plaintext.
-- [ ] BI/analytics ưu tiên projection và aggregate, không được cấp decrypt key ngoài nhu cầu.
-- [ ] Tokenization/pseudonymization dùng key scope riêng, hạn khả năng cross-purpose join.
-- [ ] Có quy trình rotation phân biệt key cho dữ liệu mới, rewrap, DEK re-encryption và revoke.
-- [ ] Migration có inventory, dry-run, concurrency/version checks, retry/idempotency và backup coverage.
-- [ ] Không disable/destroy old key trước khi xác minh dữ liệu còn được phép giữ và DR restore.
-- [ ] Crypto-erasure được đánh giá theo **khóa riêng, bản copy và key backups**, không suy từ một API call.
-- [ ] Retention, hold, correction, deletion và key lifecycle được liên kết bởi policy/version và owner.
-- [ ] Log, tracing, cache, queue/DLQ, export, warehouse và vendor không chứa plaintext ngoài mục đích.
-- [ ] Chia sẻ đối tác không cấp production master key; có recipient-specific controls khi cần.
-- [ ] Offboarding gồm ngừng cấp quyền và quản trị bản copy đã nhận.
-- [ ] Backup/DR có key metadata, recovery policy, quyền theo vùng và restore reconciliation.
-- [ ] Staging/test sử dụng synthetic fixtures và key riêng, không backup/copy production material mặc định.
-- [ ] Có kế hoạch KMS outage/rate limits không fail-open sang plaintext hoặc cấp quyền rộng.
-- [ ] Có kiểm thử cả happy path, tampering, wrong key/AAD, tenant/purpose, rotation, restore và sự cố.
-- [ ] Metrics/audit về key usage không lưu subject ID/secret thành nhãn có cardinality lớn.
-- [ ] Mỗi risk/control có owner, trạng thái kiểm chứng, policy version và trigger review.
-- [ ] Không tự khẳng định encryption tự đáp ứng mọi nghĩa vụ pháp lý hoặc xóa mọi bản sao.
+- [ ] Purposes, data inventories, categories, and classifications exist per crypto domain.
+- [ ] Threat model documents **key compromise blast radius**, actors, and trust boundaries.
+- [ ] Identified what needs encryption vs. what should **not be collected/stored/shared**.
+- [ ] Clearly separated encryption keys, DEKs, KEKs, HMAC/signing keys, TLS keys, and token mappings.
+- [ ] Same key material never reused across algorithms/purposes without reviewed KDF/domain separation.
+- [ ] Key hierarchies isolate production, staging, test, and CI.
+- [ ] Evaluated splitting keys by tenant, purpose, data category, service, and recipient at balanced granularity.
+- [ ] DEK granularity supports rotation/revocation/deletion without harming out-of-scope data.
+- [ ] Avoided defaulting to one key per field without cost-justified evidence.
+- [ ] KEKs/roots protected by KMS/HSM or approved mechanisms; zero hardcoded/shared plaintext configs.
+- [ ] Distinct workload identities with least-privilege IAM/grants for Encrypt/Decrypt/Wrap/Unwrap.
+- [ ] KMS Admins, security reviewers, app users, and key lifecycle operators separated by risk.
+- [ ] Tested cross-tenant, cross-environment, wrong purpose, and grant escalation.
+- [ ] APIs verify actor/tenant/object/field/purpose **before decrypting**.
+- [ ] Client-supplied key IDs, purposes, tenants, or hold flags never trusted as final authority.
+- [ ] Approved AEAD used with per-key nonce/IV uniqueness and fail-closed tag checks.
+- [ ] AAD binds required context with stable versioned encoding from trusted sources.
+- [ ] Ciphertext envelopes record wrapped DEK, key ref/version, IV, ciphertext/tag, and AAD/schema metadata for recovery.
+- [ ] Plaintext DEKs/KEKs never sit next to ciphertext or enter logs, API responses, env configs, repos, or tickets.
+- [ ] Plans limit plaintext/DEK lifetimes in memory, caches, debug output, and crash dumps.
+- [ ] Key operations and data reads audited via metadata without keys/plaintext.
+- [ ] BI/analytics favor projections and aggregates without unneeded decrypt keys.
+- [ ] Tokenization/pseudonymization uses dedicated key scopes curbing cross-purpose joins.
+- [ ] Rotation workflows separate new-write keys, rewraps, DEK re-encryptions, and revocations.
+- [ ] Migrations include inventories, dry-runs, concurrency/version checks, idempotent retries, and backup coverage.
+- [ ] Old keys never disabled/destroyed before confirming valid retained data and DR restores.
+- [ ] Crypto-erasure assessed across **isolated keys, copies, and key backups**, not inferred from one API call.
+- [ ] Retention, holds, corrections, deletions, and key lifecycles linked by policies/versions and owners.
+- [ ] Logs, tracing, caches, queues/DLQs, exports, warehouses, and vendors kept free of out-of-purpose plaintext.
+- [ ] Partner sharing avoids production master keys, using recipient-specific controls where needed.
+- [ ] Offboarding halts access and governs previously delivered copies.
+- [ ] Backups/DR maintain key metadata, recovery policies, regional permissions, and restore reconciliation.
+- [ ] Staging/test use synthetic fixtures and dedicated keys rather than production clones by default.
+- [ ] KMS outage/rate-limit plans avoid falling back to plaintext or widening permissions.
+- [ ] Tests cover happy paths, tampering, wrong keys/AAD, tenants/purposes, rotation, restores, and incidents.
+- [ ] Key-usage metrics/audits avoid high-cardinality subject IDs or secrets as labels.
+- [ ] Every risk/control has an owner, verification state, policy version, and review triggers.
+- [ ] Never claim encryption alone satisfies all legal obligations or deletes all copies.
 
-**Ghi nhớ:** **Key separation là việc thiết kế các miền vật liệu khóa và quyền sử dụng khóa để một lần lộ hoặc cấp quyền sai không tự mở rộng sang các dữ liệu, tenant, mục đích và môi trường khác.** Nó cần **DEK/KEK envelope encryption, KMS IAM, authenticated encryption/AAD, key metadata/versioning và rotation có kiểm chứng**. Nhưng mã hóa chỉ bảo vệ phần dữ liệu còn nằm trong boundary thích hợp: kết quả bền vững phải kết hợp **không thu thừa, giới hạn field/row/purpose, bảo vệ plaintext trong log/cache/export, quản trị vendor/backup/test, retention và xóa toàn vòng đời**.
-
-
+**Key takeaway:** **Key separation designs cryptographic material domains and key-usage permission boundaries so one exposure or misgranted privilege cannot spill into unrelated datasets, tenants, purposes, or environments.** It requires **DEK/KEK envelope encryption, KMS IAM, authenticated encryption/AAD, versioned key metadata, and verified rotation**. Yet encryption protects only data remaining within proper boundaries: lasting results combine **zero overcollection, field/row/purpose limits, plaintext protection in logs/caches/exports, vendor/backup/test governance, retention, and full-lifecycle deletion**.

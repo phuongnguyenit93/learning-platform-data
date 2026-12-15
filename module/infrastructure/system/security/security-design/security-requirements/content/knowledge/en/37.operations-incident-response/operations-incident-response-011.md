@@ -1,416 +1,416 @@
-# Post-incident review: chuyển bài học sau sự cố thành yêu cầu bảo mật
+# Post-incident review: turning post-incident lessons into security requirements
 
-## 1. Mục tiêu của đánh giá sau sự cố
+## 1. Purpose of post-incident reviews
 
-**Post-incident review**, viết tắt là PIR, là hoạt động xem xét có cấu trúc sau một sự cố nhằm hiểu điều đã xảy ra, tác động, những điều kiện góp phần và các thay đổi cần thực hiện. Trong vòng đời yêu cầu bảo mật, giá trị quan trọng của PIR là biến bằng chứng vận hành thành yêu cầu, thiết kế, kiểm thử và trách nhiệm cải tiến cụ thể.
+**Post-incident review**, abbreviated as PIR, is a structured post-incident review activity aimed at understanding what happened, impact, contributing conditions, and changes to execute. In the security requirements lifecycle, the key value of a PIR is turning operational evidence into concrete requirements, designs, tests, and improvement accountability.
 
-Một dịch vụ đã hoạt động lại vẫn có thể còn đường lạm dụng, thiếu khả năng quan sát hoặc phụ thuộc ứng cứu thủ công. Nếu báo cáo chỉ ghi “đã khắc phục” mà không chỉ ra phạm vi và bằng chứng, tổ chức có thể phát hành lại cùng điều kiện dẫn tới sự cố.
+A service already back in operation may still retain abuse paths, lack observability, or rely on manual emergency workarounds. If a report merely writes "remediated" without showing scope and evidence, the organization can re-release the exact conditions that led to the incident.
 
-PIR cần giúp người đọc trả lời:
+A PIR needs to help readers answer:
 
-1. Điều gì đã được xác nhận, điều gì còn là giả thuyết?
-2. Những dữ liệu, khách hàng và chức năng nào đã hoặc có thể bị ảnh hưởng?
-3. Vì sao kiểm soát phòng ngừa, phát hiện, ứng phó hoặc phục hồi chưa đạt mục tiêu?
-4. Yêu cầu nào thiếu, mơ hồ, chưa triển khai hoặc chưa được kiểm chứng đủ?
-5. Ai thực hiện thay đổi, bằng chứng nào cho thấy thay đổi có hiệu lực và phần rủi ro nào còn lại?
+1. What has been confirmed, and what remains a hypothesis?
+2. Which data, customers, and functions were or could have been affected?
+3. Why did prevention, detection, response, or recovery controls miss their targets?
+4. Which requirements were missing, ambiguous, unimplemented, or insufficiently verified?
+5. Who executes changes, what evidence shows changes took effect, and what residual risk remains?
 
-Sau bài học, người học có thể chuẩn bị một PIR, xây dựng dòng thời gian, phân tích yếu tố góp phần, chuyển phát hiện thành yêu cầu đo được và theo dõi hành động tới lúc được xác minh. Các thời hạn và tình huống trong bài là giả định học tập, không phải quy định áp dụng chung.
+After this lesson, learners can prepare a PIR, build a timeline, analyze contributing factors, convert findings into measurable requirements, and track actions until verified. Deadlines and scenarios in this lesson are learning assumptions, not universally applicable rules.
 
-## 2. Xác định phạm vi và trạng thái hoàn tất
+## 2. Defining scope and completion state
 
-### 2.1. Phân biệt các hoạt động liên quan
+### 2.1. Distinguishing related activities
 
-| Hoạt động | Câu hỏi chính | Đầu ra điển hình |
+| Activity | Core question | Typical outputs |
 | --- | --- | --- |
-| Ứng phó trực tiếp | Làm gì để giới hạn thiệt hại và khôi phục hoạt động? | Quyết định, hành động, trạng thái hiệu lực |
-| Điều tra | Bằng chứng cho thấy điều gì và còn thiếu gì? | Hiện vật, dòng thời gian, nhận định có mức chắc chắn |
-| Phân tích nguyên nhân và yếu tố góp phần | Những điều kiện nào cho phép sự cố xảy ra hoặc kéo dài? | Quan hệ giữa thiết kế, thực thi, vận hành và quyết định |
-| PIR | Cần học và thay đổi gì trong hệ thống cùng cách làm việc? | Báo cáo, yêu cầu cập nhật, hành động, người chịu trách nhiệm |
-| Xác minh khắc phục | Thay đổi đã xử lý vấn đề trong phạm vi nào? | Kết quả kiểm thử, diễn tập và đánh giá rủi ro cập nhật |
+| Direct response | What to do to limit damage and restore operations? | Decisions, actions, effectiveness states |
+| Investigation | What does evidence show and what is still missing? | Artifacts, timeline, findings with certainty levels |
+| Root cause and contributing-factor analysis | Which conditions enabled the incident to occur or persist? | Relationships across design, execution, operations, and decisions |
+| PIR | What must be learned and changed in systems and ways of working? | Report, updated requirements, actions, accountable owners |
+| Remediation verification | Within what scope did changes resolve the issue? | Test results, drills, and updated risk assessments |
 
-Các hoạt động có thể chồng lấn. Không cần chờ biết mọi chi tiết mới ghi nhận bài học ban đầu. Những phần chưa rõ phải giữ trạng thái mở, cùng người xác minh và điều kiện cập nhật.
+Activities can overlap. There is no need to wait for every detail before recording initial lessons. Unclear items must remain open with a verifier and update criteria.
 
-### 2.2. Đóng sự cố khác với đóng hành động cải tiến
+### 2.2. Closing an incident differs from closing improvement actions
 
-Có thể đã ngừng thiệt hại đang tiếp diễn và mở lại dịch vụ trong phạm vi được duyệt, trong khi thay đổi dài hạn vẫn chưa hoàn tất. Khi đó hồ sơ cần thể hiện riêng:
+Ongoing harm may already be stopped and the service reopened within approved scope while long-term changes remain incomplete. When so, records must show separately:
 
-- Trạng thái ứng phó và phạm vi đang hoạt động.
-- Trạng thái báo cáo PIR, phần đã thống nhất và phần còn cần điều tra.
-- Trạng thái từng yêu cầu hoặc hành động khắc phục.
-- Rủi ro tồn dư, biện pháp tạm thời và ngoại lệ còn hiệu lực nếu có.
+- Response state and currently active scope.
+- PIR report status, agreed portions, and parts still needing investigation.
+- Status of each requirement or remediation action.
+- Residual risks, temporary measures, and active exceptions if any.
 
-Một cuộc họp đã diễn ra không chứng minh các hành động đã hoàn tất. Một ticket được đóng cũng không tự chứng minh thuộc tính bảo vệ đã đạt trên môi trường cần đánh giá.
+Having held a meeting does not prove actions are complete. A closed ticket also does not prove protection properties pass in the target evaluation environment.
 
-### 2.3. Chọn sự kiện cần PIR theo tiêu chí rõ
+### 2.3. Selecting events needing PIR by clear criteria
 
-Tổ chức có thể ưu tiên sự cố tác động lớn, sự cố lặp lại, gần gây tổn thất nghiêm trọng hoặc tình huống làm sai một giả định thiết kế quan trọng. Một sự cố ít ảnh hưởng nhưng bộc lộ đường vượt ranh giới nhiều khách hàng vẫn có thể cần đánh giá sâu.
+Organizations may prioritize high-impact incidents, recurring incidents, near-misses with severe potential loss, or situations invalidating a key design assumption. A low-impact incident revealing a multi-customer boundary bypass may still warrant deep review.
 
-Tiêu chí nên nêu ai khởi tạo, ai điều phối, khi nào bắt đầu và cách xử lý phần chưa đủ dữ liệu. Ví dụ, nhóm có thể chọn tạo bản ghi sơ bộ trong 3 ngày làm việc sau khi trạng thái ứng phó đã ổn định. Giá trị đó chỉ có nghĩa khi mốc “ổn định” và trách nhiệm được xác định.
+Criteria should specify who initiates, who facilitates, when to begin, and how to handle incomplete data. For example, a team may choose to create a draft record within 3 business days after response status stabilizes. That value holds meaning only when "stabilized" and accountability are defined.
 
-Không trì hoãn biện pháp bảo vệ cấp thiết chỉ để chờ cuộc họp PIR. Những thay đổi thực hiện sớm cần được ghi nhận và kiểm chứng, rồi đưa vào đánh giá chung.
+Do not delay urgent protective measures solely to wait for a PIR meeting. Changes executed early must be recorded and verified, then brought into the overall review.
 
-## 3. Chuẩn bị dữ liệu và người tham gia
+## 3. Preparing data and participants
 
-### 3.1. Gói đầu vào cần thiết
+### 3.1. Required input package
 
-| Đầu vào | Mục đích | Điều cần kiểm tra |
+| Input | Purpose | What to check |
 | --- | --- | --- |
-| Hồ sơ ứng phó và quyết định | Hiểu ai biết gì và đã hành động thế nào | Mốc tiếp nhận, chuyển cấp, người nhận trách nhiệm và phạm vi hành động |
-| Dữ liệu điều tra | Làm căn cứ cho nhận định | Nguồn, toàn vẹn, độ bao phủ và giới hạn quy kết |
-| Kiến trúc, cấu hình, phiên bản | Hiểu đường đi thực tế tại thời điểm sự cố | Không dùng cấu hình hiện tại thay cho lịch sử mà không xác minh |
-| Yêu cầu bảo mật đang áp dụng | So mục tiêu với điều đã xảy ra | Nguồn, phiên bản, tham số và phạm vi |
-| Kết quả kiểm thử và diễn tập trước đó | Biết điều gì đã được kiểm chứng, điều gì bị bỏ sót | Phiên bản, môi trường, đường chạy và giới hạn kết luận |
-| Báo cáo tác động | Đánh giá tổn thất và phục hồi | Tác động thực tế, tiềm tàng, chưa xác định và căn cứ |
-| Biện pháp tạm thời, ngoại lệ | Biết trạng thái hiện tại | Phạm vi, hạn dùng, người duyệt và rủi ro còn lại |
+| Response records and decisions | Understand who knew what and how they acted | Intake, escalation, ownership acknowledgment, and action scope milestones |
+| Investigative data | Ground conclusions | Sources, integrity, coverage, and attribution limits |
+| Architecture, configs, versions | Understand actual paths at incident time | Do not substitute current config for history without verifying |
+| Applicable security requirements | Compare objectives against what happened | Sources, versions, parameters, and scope |
+| Prior test and drill results | Know what was verified vs. missed | Versions, environments, execution paths, and conclusion limits |
+| Impact report | Assess loss and recovery | Actual, potential, undetermined impact, and basis |
+| Temporary measures, exceptions | Know current state | Scope, expiration, approvers, and remaining risk |
 
-Không cần đưa mọi hiện vật thô vào bản báo cáo được chia sẻ rộng. Báo cáo nên dùng tham chiếu tới nơi lưu được kiểm soát và dữ liệu đủ cho người có quyền kiểm tra kết luận.
+Not every raw artifact belongs in broadly shared reports. Reports should reference controlled storage locations and sufficient data for authorized reviewers to inspect conclusions.
 
-### 3.2. Thành phần có thể giải thích và nhận trách nhiệm
+### 3.2. Participants able to explain and accept accountability
 
-Nên có người điều phối, người ghi nhận, đại diện nhóm ứng phó, phát triển, vận hành, bảo mật, kiểm thử và nghiệp vụ hoặc dữ liệu liên quan. Khi phụ thuộc nhà cung cấp, cần người có thể làm rõ cam kết và thực tế tích hợp.
+Include a facilitator, note-taker, and representatives from response, development, operations, security, testing, and relevant business or data teams. When vendor-dependent, include someone able to clarify commitments and integration realities.
 
-Người điều phối giữ phạm vi và giúp phân biệt sự thật với diễn giải. Người có thẩm quyền quyết định về rủi ro hoặc ưu tiên cần tham gia ở điểm phù hợp; sự đồng thuận trong phòng họp không tự tạo thẩm quyền miễn trừ một yêu cầu bắt buộc.
+The facilitator holds scope and helps separate facts from interpretations. Authorized decision makers for risk or priority need to participate at appropriate points; room consensus does not create authority to waive a mandatory requirement.
 
-### 3.3. Ghi bối cảnh thông tin tại thời điểm quyết định
+### 3.3. Recording information context at decision time
 
-Một quyết định trong sự cố được đưa ra với thông tin, thời gian và quyền hạn cụ thể. PIR cần hiểu bối cảnh đó trước khi đánh giá. Tránh dùng những điều chỉ biết sau điều tra để mặc định người trực đã phải biết từ đầu.
+Decisions during an incident are made with specific information, time, and authority. PIRs must understand that context before evaluating. Avoid using facts learned only post-investigation to assume responders should have known from the start.
 
-Tập trung vào những điều kiện có thể cải tiến: thông tin thiếu, giao diện gây nhầm, công cụ không thể hiện hiệu lực, quyền chưa rõ hoặc quy trình khiến chuyển cấp chậm. Trách nhiệm với hành động cải tiến vẫn phải cụ thể, có người thực hiện và người xác minh.
+Focus on improvable conditions: missing info, confusing UIs, tools not showing effectiveness, unclear permissions, or workflows slowing escalation. Accountability for improvement actions must still be concrete, with executors and verifiers.
 
-## 4. Điều phối một buổi PIR có đầu ra rõ
+## 4. Facilitating a PIR session with clear outputs
 
-Một lịch 90 phút minh họa có thể dùng khi người tham gia đã đọc bản sơ bộ:
+An illustrative 90-minute agenda usable when participants have read the draft:
 
-| Thời gian | Hoạt động | Đầu ra cần có |
+| Time | Activity | Required output |
 | --- | --- | --- |
-| 0–10 phút | Chốt mục tiêu, phạm vi và tác động đang biết | Danh sách câu hỏi và phần chưa thống nhất |
-| 10–25 phút | Đi qua dòng thời gian và bằng chứng | Mốc đã xác nhận, mốc ước lượng và khoảng trống |
-| 25–45 phút | Phân tích đường gây hại và yếu tố góp phần | Các quan hệ có căn cứ, giả thuyết cần kiểm tra |
-| 45–60 phút | Xem phòng ngừa, phát hiện, ứng phó và phục hồi | Khả năng đã hoạt động và khoảng trống cụ thể |
-| 60–80 phút | Chuyển phát hiện thành yêu cầu và hành động | Tiêu chí chấp nhận, người phụ trách và ưu tiên |
-| 80–90 phút | Chốt quyết định, rủi ro còn lại và theo dõi | Phạm vi đồng thuận, việc mở và mốc cập nhật |
+| 0–10 min | Confirm objective, scope, and currently known impact | List of questions and unresolved points |
+| 10–25 min | Walk through timeline and evidence | Confirmed milestones, estimated milestones, and gaps |
+| 25–45 min | Analyze harm paths and contributing factors | Grounded relationships, hypotheses needing testing |
+| 45–60 min | Review prevention, detection, response, and recovery | Capabilities that worked and specific gaps |
+| 60–80 min | Convert findings into requirements and actions | Acceptance criteria, owners, and priorities |
+| 80–90 min | Finalize decisions, residual risks, and tracking | Agreed scope, open items, and update milestones |
 
-Thời lượng cần điều chỉnh theo quy mô sự cố. Nếu xuất hiện tranh luận không thể giải quyết bằng dữ liệu đang có, ghi hai cách giải thích, bằng chứng cần phân biệt và người xác minh. Không ép đồng thuận để hoàn tất biên bản.
+Duration must adjust to incident scale. If a dispute arises that current data cannot resolve, record both interpretations, distinguishing evidence needed, and a verifier. Do not force consensus merely to finish minutes.
 
-Người tham gia nên có cơ hội nêu quan sát trước khi thảo luận kết luận. Khi cuộc trao đổi chuyển thành nhận xét chung về năng lực cá nhân, quay về hành vi, thông tin và điều kiện hệ thống có thể kiểm chứng.
+Participants should get a chance to share observations before discussing conclusions. When discussion shifts to general remarks about personal competence, steer back to observable behaviors, information, and verifiable system conditions.
 
-## 5. Xây dựng dòng thời gian có nguồn và mức chắc chắn
+## 5. Building a timeline with sources and certainty levels
 
-### 5.1. Mỗi mốc cần nói rõ đang đo điều gì
+### 5.1. Each milestone must clarify what it measures
 
-Phân biệt thời điểm hoạt động được nguồn ghi, thời điểm cảnh báo phát sinh, thời điểm tiếp nhận ứng phó, xác nhận trách nhiệm, quyết định, gửi lệnh, xác minh hiệu lực và mở lại. Những mốc này phục vụ các chỉ số khác nhau.
+Distinguish time activity was recorded at source, alert generation time, response intake time, ownership acknowledgment, decisions, command sends, effectiveness verification, and reopening. These milestones serve different metrics.
 
-Một hàng dòng thời gian nên có thời điểm, sự kiện, nguồn bằng chứng, mức chắc chắn, phạm vi và nhận xét. Nếu có chuẩn hóa thời gian, giữ dấu thời gian gốc cùng cách chuyển đổi và bất định liên quan.
+A timeline row should contain timestamp, event, evidence source, certainty level, scope, and notes. If normalizing times, keep original timestamps alongside conversion method and uncertainty.
 
-Chuyển về UTC giúp biểu diễn nhất quán nhưng không tự sửa đồng hồ sai. Nếu không biết độ lệch đủ rõ, không suy quan hệ nhân quả từ chênh lệch nhỏ giữa hai nguồn.
+Converting to UTC ensures consistent display without fixing bad clocks. Without sufficient skew info, do not infer causality from tiny differences between two sources.
 
-### 5.2. Ví dụ dòng thời gian
+### 5.2. Example timeline
 
-Giả sử tài khoản hỗ trợ có hoạt động đáng ngờ trong luồng xuất báo cáo. Yêu cầu hiện hành quy định thu hồi quyền phải phản ánh tại mọi yêu cầu tải mới trong tối đa 60 giây kể từ khi thay đổi được ghi nhận tại nguồn quyền. Các mốc dưới đây được biểu diễn theo UTC và đã được đối chiếu trong phạm vi bài học.
+Suppose a support account shows suspicious activity in report exports. Current requirements mandate permission revocation must reflect on all new download requests within at most 60 seconds from when the change is recorded at the permission source. Milestones below are expressed in UTC and reconciled within the lesson's scope.
 
-| Mốc | Quan sát | Ý nghĩa và giới hạn |
+| Milestone | Observation | Meaning and limits |
 | --- | --- | --- |
-| 09:00 | Có giao dịch tạo báo cáo cần điều tra | Là mốc hoạt động biết được; chưa khẳng định là lúc chiếm tài khoản bắt đầu |
-| 09:04 | Quy tắc tạo cảnh báo | Không gọi chênh lệch 4 phút là toàn bộ thời gian phát hiện xâm nhập nếu chưa biết điểm bắt đầu |
-| 09:05 | Hệ thống ứng phó tiếp nhận cảnh báo | Mốc cho mục tiêu nhận trách nhiệm theo quy định nội bộ |
-| 09:12 | Người trực nhận trách nhiệm | 7 phút từ tiếp nhận tới nhận trách nhiệm |
-| 09:14:00 | Nguồn quyền ghi nhận thu hồi thành công | Bắt đầu giới hạn hiệu lực thu hồi 60 giây |
-| 09:14:20 | API từ chối yêu cầu mới của tài khoản | Chứng minh hiệu lực ở API đã kiểm tra, chưa bao phủ đường khác |
-| 09:34 | Nguồn cấp nội dung ghi nhận một URL cũ vẫn cho phép giao dịch tải mới | Có bằng chứng vi phạm giới hạn trên đường trực tiếp |
-| 09:36 | Đường tải trực tiếp được vô hiệu hóa theo quyết định | Lệnh đã thực hiện, cần xác minh hiệu lực |
-| 09:37 | Kiểm tra xác nhận các đường trong danh sách ứng cứu từ chối tải mới | Là mốc xác minh theo phạm vi đã kiểm tra, không tự chứng minh mọi đường chưa biết đều đã bị chặn |
+| 09:00 | Report creation transaction needing investigation | Known activity milestone; does not claim when account compromise began |
+| 09:04 | Rule generates alert | Do not call 4-minute gap total intrusion detection time if start is unknown |
+| 09:05 | Response system receives alert | Milestone for responsibility acknowledgment target per internal rules |
+| 09:12 | On-call responder accepts responsibility | 7 minutes from intake to ownership acknowledgment |
+| 09:14:00 | Permission source records revocation success | Starts 60-second revocation effectiveness limit |
+| 09:14:20 | API denies new requests from account | Proves effectiveness at tested API, does not cover other paths |
+| 09:34 | Content delivery source records an old URL still permitting a new download transaction | Evidence of limit violation on direct path |
+| 09:36 | Direct download path disabled per decision | Command executed, effectiveness needs verification |
+| 09:37 | Checks confirm paths on response checklist deny new downloads | Verification milestone within checked scope; does not prove all unknown paths are blocked |
 
-Từ bảng, không được báo “thu hồi hoàn tất trong 20 giây” cho toàn yêu cầu. API đã đạt sớm, nhưng đường tải trực tiếp còn vi phạm. Nếu phạm vi xác minh đầy đủ của yêu cầu được hoàn tất lúc 09:37, cần giải thích cách xác định đủ phạm vi, không chỉ lấy mốc đó làm kết luận mặc định.
+From the table, do not report "revocation completed in 20 seconds" for the full requirement. The API met it early, yet the direct download path still violated it. If full-scope verification finished at 09:37, explain how full scope was determined rather than treating that timestamp as an automatic blanket conclusion.
 
-### 5.3. Giữ cả phần thiếu dữ liệu
+### 5.3. Retaining missing-data portions too
 
-Nếu thiếu log một khoảng trước 09:00, ghi rõ không thể dùng mốc 09:00 để loại trừ hoạt động sớm hơn. Nếu chỉ có sự kiện từ máy chủ, nêu chính xác máy chủ ghi nhận cấp hoặc truyền gì; không tự suy ra người nhận đã đọc và sử dụng toàn bộ dữ liệu.
+If logs are missing for an interval before 09:00, state clearly that 09:00 cannot rule out earlier activity. If only server events exist, state exactly what the server recorded serving or transferring; do not infer the recipient read and used all data.
 
-Một dòng thời gian tốt giúp người đọc thấy căn cứ và giới hạn. Nó không cần tạo cảm giác mọi giây đều đã được biết chính xác.
+A good timeline shows readers grounds and limitations. It need not create the illusion every second is precisely known.
 
-## 6. Phân tích nguyên nhân và yếu tố góp phần
+## 6. Analyzing root causes and contributing factors
 
-### 6.1. Tách tác nhân kích hoạt khỏi điều kiện cho phép
+### 6.1. Separating triggering events from enabling conditions
 
-Tác nhân kích hoạt là sự kiện làm đường gây hại diễn ra, chẳng hạn việc một thông tin truy cập bị sử dụng. Các điều kiện góp phần có thể nằm ở thiết kế, triển khai, kiểm thử, quan sát hoặc tổ chức ứng cứu.
+The trigger is the event making the harm path run, such as a credential being used. Contributing conditions may sit in design, implementation, testing, observability, or response organization.
 
-Trong ví dụ, việc tài khoản bị nghi chiếm đoạt không giải thích đầy đủ vì sao URL vẫn hoạt động sau thu hồi. Cần xem cơ chế URL, phạm vi yêu cầu, ngân sách thời gian, kiểm thử và công cụ xác minh hiệu lực.
+In the example, the suspected account compromise does not fully explain why URLs still worked post-revocation. Inspect URL mechanisms, requirement scope, time budgets, testing, and effectiveness verification tools.
 
 ```mermaid
 flowchart TD
-    A[URL được cấp trước thu hồi] --> B[Đường trực tiếp không kiểm tra quyền hiện hành]
-    B --> C[Yêu cầu tải mới vẫn được cho phép]
-    D[Yêu cầu chỉ được diễn giải ở API] --> E[Thiết kế bỏ đường cấp nội dung trực tiếp]
+    A[URL issued prior to revocation] --> B[Direct path does not check current permissions]
+    B --> C[New download requests still permitted]
+    D[Requirement interpreted only at API] --> E[Design omitted direct content delivery path]
     E --> B
-    F[Kiểm thử thu hồi chỉ gọi API] --> G[Khoảng trống không bị phát hiện trước phát hành]
+    F[Revocation tests only called API] --> G[Gap undetected before release]
     G --> C
-    H[Runbook xác nhận khóa tài khoản nhưng không kiểm tra URL] --> I[Hiệu lực cô lập bị đánh giá thiếu phạm vi]
+    H[Runbook checks account lock without checking URLs] --> I[Isolation effectiveness assessed too narrowly]
     I --> C
 ```
 
-Sơ đồ thể hiện giả thuyết quan hệ cần được đối chiếu với bằng chứng. Không phải mọi nhánh trong sơ đồ đều được coi là nguyên nhân đã xác nhận ngay khi vẽ ra.
+The diagram shows hypothesized relationships needing verification against evidence. Not every branch in a diagram is treated as a confirmed cause merely upon drawing it.
 
-### 6.2. Không ép mọi sự cố về một nguyên nhân duy nhất
+### 6.2. Do not force every incident into a single root cause
 
-Một sự cố thường có nhiều điều kiện tương tác. Nhãn “lỗi con người”, “thiếu đào tạo” hoặc “lỗi cấu hình” quá rộng nếu không giải thích được vì sao kiểm soát không ngăn, không phát hiện hoặc không giới hạn hậu quả.
+An incident usually involves interacting conditions. Labels like "human error," "lack of training," or "misconfiguration" are too broad unless explaining why controls failed to prevent, detect, or bound consequences.
 
-Có thể dùng chuỗi câu hỏi vì sao để đào sâu, nhưng không cần đủ một số câu cố định và không dừng ở câu trả lời thuận tiện. Mỗi mối liên hệ cần căn cứ, giả định hoặc phép kiểm tra tiếp theo.
+"Why" chains can dig deeper without requiring a fixed number of whys or stopping at a convenient answer. Each link needs basis, assumptions, or follow-up checks.
 
-Ví dụ, “người trực không thu hồi URL” cần tiếp tục được làm rõ: công cụ có khả năng đó không, runbook có liệt kê URL không, người trực có quyền không và có biết đường đó tồn tại không? Những câu trả lời khác nhau dẫn tới thay đổi khác nhau.
+For instance, "responder did not revoke URLs" needs further clarification: did tools support it, did runbooks list URLs, did the responder have permission, and did they know that path existed? Different answers lead to different changes.
 
-### 6.3. Phân loại khoảng trống trong vòng đời yêu cầu
+### 6.3. Classifying gaps in the requirements lifecycle
 
-| Loại khoảng trống | Biểu hiện | Hướng xử lý |
+| Gap type | Symptom | Handling direction |
 | --- | --- | --- |
-| Thiếu yêu cầu | Không có cam kết về hiệu lực thu hồi trên đường trực tiếp | Bổ sung yêu cầu cùng phạm vi và mốc đo |
-| Yêu cầu mơ hồ | Ghi “khóa ngay” nhưng không nêu điểm hoàn tất | Làm rõ chủ thể, đường áp dụng và giới hạn |
-| Thiết kế chưa bao phủ | Có yêu cầu toàn luồng nhưng thiếu cơ chế tại kho tệp | Sửa kiến trúc hoặc bỏ đường vi phạm |
-| Triển khai hoặc cấu hình sai | Thiết kế đúng nhưng một điểm không dùng cấu hình đã duyệt | Sửa và xác minh cấu hình thực tế |
-| Xác minh thiếu | Có ca API nhưng không thử URL đã cấp | Mở rộng tiêu chí và dữ liệu thử |
-| Vận hành không duy trì | Thay đổi thêm đường mới nhưng không cập nhật runbook và kiểm thử | Gắn đánh giá tác động vào quản lý thay đổi |
+| Missing requirement | No commitment for revocation effectiveness on direct paths | Add requirement with scope and measurement milestones |
+| Ambiguous requirement | Says "lock immediately" without stating completion point | Clarify principal, applicable paths, and limits |
+| Design lacks coverage | End-to-end requirement exists yet file store lacks mechanism | Fix architecture or remove violating path |
+| Wrong implementation or config | Design right yet one point omits approved config | Fix and verify actual configuration |
+| Insufficient verification | API test cases exist yet pre-issued URLs untested | Expand criteria and test data |
+| Operations not maintained | Change added new path without updating runbooks and tests | Tie impact assessment into change management |
 
-Một sự cố có thể thuộc nhiều loại. Phân loại nhằm chọn hành động, không phải chỉ gắn nhãn cho báo cáo.
+An incident can span multiple types. Classification guides action choice, not merely labeling reports.
 
-### 6.4. Kiểm tra giả thuyết bằng đối chiếu và tái hiện
+### 6.4. Testing hypotheses via reconciliation and reproduction
 
-Tái hiện trong môi trường thử có thể cho thấy một thiết kế cho phép đường lạm dụng và giúp đánh giá phương án sửa. Tuy nhiên, tái hiện hiện tại không tự chứng minh đường đó đã xảy ra trong quá khứ nếu thiếu dữ liệu tương ứng.
+Reproducing in a test environment can show a design permits an abuse path and help evaluate fixes. However, current reproduction does not by itself prove that path happened in the past without corresponding historical data.
 
-Với giả thuyết “kiểm tra quyền tại cổng tải sẽ chặn giao dịch sau thu hồi”, cần xác minh các điều kiện: không còn đường bỏ qua cổng, nguồn quyền có hiệu lực đúng hạn và lỗi phụ thuộc được xử lý phù hợp. Không chỉ thay một thành phần rồi suy ra toàn bộ rủi ro đã được loại bỏ.
+For the hypothesis "checking permissions at download gateway blocks post-revocation transactions," verify conditions: no paths bypass the gateway, permission source takes effect on time, and dependency failures are handled properly. Never swap one component and deduce all risk is eliminated.
 
-## 7. Đánh giá tác động và rủi ro còn lại
+## 7. Assessing impact and residual risk
 
-### 7.1. Tách tác động thực tế, tiềm tàng và chưa biết
+### 7.1. Separating actual, potential, and unknown impact
 
-Trong ví dụ, nhóm có thể xác nhận hai giao dịch cấp nội dung báo cáo sau thời điểm thu hồi từ các nguồn đã đối chiếu. Phạm vi dữ liệu thực sự được cấp cần căn cứ vào báo cáo, nguồn truyền và ý nghĩa từng sự kiện; không chỉ đếm mã thành công.
+In the example, the team may confirm two report content-delivery transactions after revocation from reconciled sources. Actual delivered data scope must rest on reports, transfer sources, and each event's meaning; do not merely count success codes.
 
-Nếu cùng thiết kế áp dụng cho nhiều tổ chức, đó là phạm vi có thể bị ảnh hưởng cần đánh giá. Nó không tự chứng minh mọi tổ chức đã bị truy cập. Phần chưa đủ log cần được trình bày là chưa xác định, cùng hành động điều tra tiếp theo.
+If the same design applies to multiple organizations, that is potentially affected scope needing assessment. It does not prove every organization was accessed. Portions lacking logs must be presented as undetermined alongside follow-up investigative actions.
 
-Các chiều tác động có thể gồm dữ liệu bị tiết lộ hoặc thay đổi, gián đoạn dịch vụ, công việc phục hồi, ảnh hưởng người dùng và khả năng quy trách nhiệm. Tránh dùng một con số duy nhất che các chiều rất khác nhau.
+Impact dimensions may include disclosed or altered data, service disruption, recovery work, user impact, and accountability. Avoid using one single number hiding widely differing dimensions.
 
-### 7.2. Phục hồi dịch vụ không đảo ngược mọi hậu quả
+### 7.2. Restoring services does not reverse all consequences
 
-Chặn URL mới và mở lại chức năng trên thiết kế đã sửa có thể ngừng đường gây hại. Nó không lấy lại được dữ liệu đã tải về. Phục hồi từ bản sao cũng không xóa hậu quả của việc tiết lộ dữ liệu trước đó.
+Blocking new URLs and reopening functions on a fixed design can stop the harm path. It does not retrieve downloaded data. Restoring from backup also does not erase consequences of earlier data disclosure.
 
-Nếu sự cố không cần khôi phục dữ liệu từ bản sao, không tự báo đạt mục tiêu điểm phục hồi. Các mục tiêu về dữ liệu và thời gian chỉ được đánh giá trên kịch bản, mốc đo và phạm vi đã đặc tả.
+If the incident needed no database restore from backup, do not claim RPO target compliance. Data and timing targets apply only against specified scenarios, milestones, and scopes.
 
-### 7.3. Cập nhật rủi ro tồn dư bằng hiện trạng đã xác minh
+### 7.3. Updating residual risk with verified reality
 
-Sau biện pháp tạm thời, mô tả đường gây hại còn lại, điều kiện và hiệu lực đã được kiểm tra. Tách mức rủi ro hiện tại khỏi mức mục tiêu sau thay đổi chưa hoàn tất.
+After temporary measures, describe remaining harm paths, conditions, and verified effectiveness. Separate current risk level from target risk pending incomplete changes.
 
-Nếu còn khoảng trống, cần phương án xử lý hoặc quyết định chấp nhận đúng thẩm quyền, cùng phạm vi, thời hạn và điều kiện xem lại. Một cuộc họp PIR không tự miễn trừ nghĩa vụ bắt buộc đã được xác nhận. Những vấn đề về nghĩa vụ và thông báo cần người có trách nhiệm xác định theo bối cảnh áp dụng.
+If gaps remain, remediation plans or properly authorized acceptance decisions are required with scope, expiration, and review conditions. A PIR meeting does not waive confirmed mandatory obligations. Questions of obligations and notifications require responsible roles to decide per applicable context.
 
-## 8. Chuyển phát hiện thành yêu cầu đo được
+## 8. Converting findings into measurable requirements
 
-### 8.1. Từ nhận xét tới cam kết bắt buộc
+### 8.1. From observations to mandatory commitments
 
-Nhận xét “thu hồi chưa triệt để” cần được chuyển thành yêu cầu có chủ thể, đối tượng, phạm vi, thời gian và hành vi lỗi. Nhận xét “thiếu log” cần nói rõ thiếu thông tin nào để trả lời câu hỏi nào.
+An observation like "revocation incomplete" must become a requirement with principal, target, scope, timing, and error behavior. An observation like "missing logs" must state which info is missing to answer which questions.
 
-| Phát hiện | Yêu cầu cần làm rõ hoặc bổ sung | Tiêu chí chấp nhận chính |
+| Finding | Requirement to clarify or add | Key acceptance criteria |
 | --- | --- | --- |
-| URL cũ vẫn tải sau thu hồi | SR-REV-01: mọi đường cấp nội dung phản ánh thay đổi trong giới hạn đã chốt | Tải mới bằng URL cũ bị từ chối tại và sau hạn hiệu lực |
-| Worker dùng quyền lúc tạo tác vụ | SR-JOB-02: đánh giá điều kiện thực thi tại thời điểm được yêu cầu quy định | Thu hồi trong lúc chờ không bị bỏ qua do danh tính worker có quyền rộng |
-| Không nối được người yêu cầu và tài nguyên | SR-AUD-03: sự kiện liên hệ chủ thể, tổ chức sở hữu, tác vụ và điểm tải | Truy được chuỗi qua các lớp bằng dữ liệu thử, không ghi bí mật |
-| Runbook chỉ kiểm tra khóa tài khoản | SR-IR-04: xác minh hiệu lực trên danh sách đường truy cập thuộc phạm vi | Thất bại một đường được báo là cô lập chưa hoàn tất |
-| Đường tải mới không qua đánh giá yêu cầu | SR-CHG-05: thay đổi điểm cấp dữ liệu phải được đánh giá tác động tới yêu cầu liên quan | Có ánh xạ, tiêu chí và bằng chứng phù hợp trước khi cho phép phát hành |
+| Old URLs still download post-revocation | SR-REV-01: all content delivery points reflect changes within agreed limit | New downloads with old URLs denied at and after effectiveness limit |
+| Worker uses permissions from task creation | SR-JOB-02: evaluate execution conditions at specified required times | Revocation while queued is not bypassed due to broad worker identity |
+| Cannot link requester and resource | SR-AUD-03: events link principal, owning org, task, and download point | Trace across layers with test data, without logging secrets |
+| Runbook checks only account lock | SR-IR-04: verify effectiveness across in-scope access path list | Failure on one path reports isolation incomplete |
+| New download path skipped requirement review | SR-CHG-05: changes to data delivery points must assess impact on related requirements | Mapping, criteria, and appropriate evidence exist before release approval |
 
-Đây là các định danh minh họa. Trong dự án thực tế, giữ định danh theo quy tắc quản lý yêu cầu và phiên bản đang áp dụng.
+These are illustrative identifiers. In real projects, follow active requirement management and versioning rules.
 
-### 8.2. Ví dụ đặc tả lại yêu cầu thu hồi
+### 8.2. Example of respecifying a revocation requirement
 
 ```text
-Yêu cầu: SR-REV-01, bản sửa đổi mới
+Requirement: SR-REV-01, new revision
 
-Khi thay đổi thu hồi quyền được ghi nhận thành công tại nguồn có thẩm quyền,
-mọi điểm cấp nội dung trong phạm vi phải từ chối yêu cầu tải mới của chủ thể
-không còn đủ quyền trong tối đa 60 giây.
+When a permission revocation change is successfully recorded at the authoritative
+source, all in-scope content delivery endpoints must deny new download requests
+by the now-insufficient principal within at most 60 seconds.
 
-Phạm vi bao gồm đường truy cập được cấp trước thay đổi, cache và các điểm
-cấp dữ liệu trực tiếp. Khi không xác minh được quyền còn hiệu lực, yêu cầu
-tải mới phải bị từ chối theo chính sách đã chốt.
+Scope covers access paths issued prior to the change, caches, and direct
+data delivery points. When valid permission cannot be verified, new download
+requests must be denied per agreed policy.
 
-Việc ngắt luồng đang mở và xử lý dữ liệu đã tải không được suy ra từ cam kết
-trên; nếu có mục tiêu liên quan, phải được đặc tả riêng.
+Terminating open streams and handling already-downloaded data are not inferred
+from the commitment above; any related goals must be specified separately.
 ```
 
-Tiêu chí cần bao phủ URL cũ, phiên cũ, cache, các đường trực tiếp và lỗi nguồn quyền. Trước hạn 60 giây, hệ thống được phép từ chối sớm; không viết ca thử bắt buộc phải tiếp tục cho phép tới sát hạn.
+Criteria must cover old URLs, old sessions, caches, direct paths, and permission source failures. Before the 60-second limit, the system may deny early; never write tests demanding continued allowance right up to the limit.
 
-Giới hạn 60 giây không được dành toàn bộ cho một cache rồi bỏ qua độ trễ lan truyền hoặc đường truy cập khác. Ngân sách thời gian của thiết kế phải tương thích với cam kết đầu cuối.
+The 60-second limit must not be consumed entirely by one cache while ignoring propagation delay or other paths. The design's time budget must fit the end-to-end commitment.
 
-### 8.3. Giữ yêu cầu độc lập với lựa chọn công cụ khi phù hợp
+### 8.3. Keeping requirements tool-agnostic when appropriate
 
-“Mua thêm công cụ” hoặc “thêm dashboard” là phương án triển khai, chưa nói rõ mục tiêu nào được đáp ứng. Yêu cầu cần mô tả quyết định hoặc thông tin bắt buộc; thiết kế sau đó chỉ ra công cụ thực hiện.
+"Buy another tool" or "add a dashboard" are implementation options, not statements of which objective is met. Requirements must describe mandatory decisions or information; design then specifies implementing tools.
 
-Đào tạo, cập nhật tài liệu và nhắc nhở có thể cần thiết, nhưng nếu đường kỹ thuật vẫn cho phép vi phạm thì phải xử lý phần đó. Không đóng vấn đề thiết kế chỉ bằng một buổi phổ biến lại quy trình.
+Training, doc updates, and reminders may be necessary, yet if technical paths still allow violations, address that part. Never close a design flaw solely with a process refresher session.
 
-## 9. Lập hành động có người phụ trách và bằng chứng đóng
+## 9. Defining actions with owners and closure evidence
 
-### 9.1. Mỗi hành động cần một đầu ra có thể đánh giá
+### 9.1. Every action needs an evaluable output
 
-Một bản ghi hành động nên có định danh, phát hiện nguồn, rủi ro, yêu cầu liên quan, phạm vi, người chịu trách nhiệm chính, người xác minh, thời hạn, phụ thuộc, tiêu chí hoàn tất và nơi lưu bằng chứng.
+An action record should include ID, source finding, risk, related requirement, scope, primary owner, verifier, deadline, dependencies, completion criteria, and evidence storage location.
 
-Nếu giao cho một nhóm, vẫn cần người hoặc vai trò cụ thể điều phối để tránh không ai nhận trách nhiệm. Nếu công việc bị chặn bởi bên khác, ghi phụ thuộc và điều kiện chuyển cấp, không chỉ đổi ngày hết hạn.
+If assigned to a team, a specific coordinating person or role is still needed to avoid nobody owning it. If blocked by another party, record dependencies and escalation criteria rather than merely pushing out due dates.
 
-### 9.2. Ví dụ danh sách hành động
+### 9.2. Example action list
 
-| Hành động | Đầu ra | Người phụ trách minh họa | Điều kiện hoàn tất |
+| Action | Output | Illustrative owner | Completion criteria |
 | --- | --- | --- | --- |
-| A-01 | Bỏ hoặc kiểm soát đường tải trực tiếp không phản ánh thu hồi | Nhóm ứng dụng | Thiết kế được đánh giá và kiểm thử trên mọi đường thuộc phạm vi đạt |
-| A-02 | Bổ sung ca URL cũ, cache và lỗi nguồn quyền | Nhóm kiểm thử | Ca liên kết đúng phiên bản yêu cầu, có kết quả theo bản dựng và cấu hình |
-| A-03 | Hoàn thiện dấu vết người khởi tạo, worker và tài nguyên | Nhóm ứng dụng, nền tảng | Truy lại được chuỗi hành động thử và không ghi dữ liệu cấm |
-| A-04 | Cập nhật runbook cùng bước xác minh hiệu lực | Nhóm vận hành | Người trực thực hiện được trong diễn tập, thể hiện trạng thái thành công một phần |
-| A-05 | Bổ sung đánh giá tác động khi thay điểm cấp nội dung | Chủ quy trình phát triển | Quy trình và ví dụ thay đổi cho thấy yêu cầu, thiết kế, kiểm thử được cập nhật |
+| A-01 | Remove or control direct download path ignoring revocation | Application team | Design reviewed and tests across all in-scope paths pass |
+| A-02 | Add cases for old URLs, caches, and permission source failures | Testing team | Cases linked to exact requirement version, results tied to build and config |
+| A-03 | Complete trails for initiator, worker, and resource | App & platform teams | Test action chain traceable and logs contain no forbidden data |
+| A-04 | Update runbook with effectiveness verification steps | Operations team | On-call executes in drill, surfaces partial success states |
+| A-05 | Add impact assessment when changing content delivery points | Dev process owner | Workflow and change examples show requirements, design, and tests updated |
 
-Trong hồ sơ thật, các thời hạn, tên phụ trách và nơi lưu bằng chứng phải được điền. Bảng minh họa không thay cho cam kết đã được giao nhận.
+In real records, deadlines, owner names, and evidence locations must be populated. The illustrative table does not replace delivered commitments.
 
-### 9.3. Ưu tiên theo tác động và đường gây hại
+### 9.3. Prioritizing by impact and harm paths
 
-Xem yêu cầu bắt buộc, khả năng tiếp diễn, phạm vi dữ liệu, biện pháp tạm thời, thời gian thực hiện và phụ thuộc. Có thể cần giữ giới hạn chức năng cho tới khi sửa và xác minh được đường vi phạm.
+Consider mandatory requirements, likelihood of continuation, data scope, temporary measures, execution time, and dependencies. Functional limits may need to stay until violating paths are fixed and verified.
 
-Không ưu tiên chỉ theo việc dễ đóng hoặc dễ trình bày trong báo cáo. Một lỗi phân quyền còn mở có thể quan trọng hơn nhiều việc tài liệu đã xong. Nếu không thể hoàn tất trong hạn, phải có quyết định về phạm vi vận hành và rủi ro, thay vì im lặng dời mốc.
+Do not prioritize solely by what is easy to close or present in reports. An open authorization bug can matter far more than finished documentation. If unable to finish on time, make operational scope and risk decisions rather than silently moving milestones.
 
-### 9.4. Đóng bằng kết quả, giữ lịch sử chưa đạt
+### 9.4. Closing by outcomes, retaining failed history
 
-“Mã đã gộp”, “đã triển khai” và “đã xác minh” là các trạng thái khác nhau. Chỉ đóng theo tiêu chí đã thống nhất, với bằng chứng đúng phiên bản và môi trường cần đánh giá.
+"Code merged," "deployed," and "verified" are distinct states. Close only per agreed criteria with evidence matching target version and environment.
 
-Nếu một phép kiểm tra thất bại, ghi phần chưa đạt và việc tiếp theo. Không xóa kết quả cũ rồi chỉ giữ lần chạy xanh. Nếu tiêu chí cần đổi, phải đánh giá lại yêu cầu và căn cứ, không đổi chỉ để hợp thức hóa triển khai.
+If a check fails, record unmet parts and next steps. Never delete old results to keep only the green run. If criteria must change, re-evaluate requirements and basis rather than altering criteria merely to legitimize deployment.
 
-## 10. Cấu trúc báo cáo PIR có thể sử dụng lại
+## 10. Reusable PIR report structure
 
-Một cấu trúc gọn có thể gồm:
+A concise structure may include:
 
-1. **Tóm tắt:** loại sự cố, phạm vi, trạng thái hiện tại và quyết định quan trọng.
-2. **Tác động:** điều đã xác nhận, tác động tiềm tàng, phần chưa biết và căn cứ.
-3. **Dòng thời gian:** mốc, nguồn, độ chắc chắn và cách đo.
-4. **Đường gây hại:** tài sản, chủ thể, điều kiện và điểm kiểm soát liên quan.
-5. **Yếu tố góp phần:** phân biệt kết luận với giả thuyết, ghi nguồn hỗ trợ.
-6. **Khả năng ứng phó:** điều đã hoạt động, điều bị chặn và giới hạn phối hợp.
-7. **Thay đổi yêu cầu:** bản sửa đổi, thiết kế và tiêu chí xác minh cần cập nhật.
-8. **Hành động:** người phụ trách, thời hạn, phụ thuộc và điều kiện đóng.
-9. **Rủi ro còn lại:** biện pháp tạm thời, ngoại lệ và người quyết định.
-10. **Theo dõi:** phần điều tra còn mở, mốc cập nhật và điều kiện kết thúc từng phần.
+1. **Summary:** incident category, scope, current state, and key decisions.
+2. **Impact:** confirmed facts, potential impact, unknowns, and basis.
+3. **Timeline:** milestones, sources, certainty, and measurement method.
+4. **Harm paths:** assets, principals, conditions, and related control points.
+5. **Contributing factors:** distinguish conclusions from hypotheses, record supporting sources.
+6. **Response capabilities:** what worked, what was blocked, and coordination limits.
+7. **Requirement changes:** revisions, designs, and verification criteria needing updates.
+8. **Actions:** owners, deadlines, dependencies, and closure criteria.
+9. **Residual risk:** temporary measures, exceptions, and decision makers.
+10. **Tracking:** open investigative items, update milestones, and per-part exit conditions.
 
-Báo cáo nên đủ rõ cho người chưa tham gia sự cố. Các từ “đã an toàn”, “đã xử lý triệt để” hoặc “không bị ảnh hưởng” cần được thay bằng kết luận có phạm vi và bằng chứng nếu chưa có cơ sở cho nhận định rộng.
+Reports should be clear enough for people uninvolved in the incident. Words like "safe," "thoroughly resolved," or "unaffected" should be replaced by scoped, evidence-backed conclusions when broad claims lack grounds.
 
-Giữ phiên bản, người rà soát và lịch sử sửa. Nếu thay đổi kết luận sau khi có bằng chứng mới, nêu điều đã đổi và lý do. Không ghi đè lịch sử theo cách làm người đọc không biết nhận định nào từng được dùng để ra quyết định.
+Maintain versions, reviewers, and edit history. If changing conclusions after new evidence arrives, state what changed and why. Do not overwrite history in ways hiding which judgment drove past decisions.
 
-Thông tin nhạy cảm nên đặt trong phần hoặc kho được kiểm soát; bản chia sẻ rộng có thể lược bớt theo mục đích. Bản lược bớt vẫn cần giữ ý nghĩa và giới hạn kết luận, không biến phần chưa biết thành không có ảnh hưởng.
+Sensitive info should reside in controlled sections or stores; broadly shared editions can redact per purpose. Redacted editions must preserve meaning and conclusion limits without turning unknowns into zero impact.
 
-## 11. Đưa kết quả trở lại vòng đời yêu cầu
+## 11. Feeding results back into the requirements lifecycle
 
-### 11.1. Giữ truy vết hai chiều
+### 11.1. Maintaining bidirectional traceability
 
 ```text
-Bằng chứng sự cố
-  -> Phát hiện PIR và yếu tố góp phần
-  -> Rủi ro hoặc giả định cần cập nhật
-  -> Yêu cầu bảo mật và phiên bản mới
-  -> Thiết kế, cấu hình, quy trình hoặc công việc triển khai
-  -> Tiêu chí chấp nhận, kiểm thử và diễn tập
-  -> Bằng chứng hiệu lực
-  -> Đánh giá rủi ro tồn dư và quyết định vận hành
+Incident evidence
+  -> PIR findings and contributing factors
+  -> Risks or assumptions needing updates
+  -> Security requirements and new versions
+  -> Design, config, process, or implementation work
+  -> Acceptance criteria, tests, and drills
+  -> Effectiveness evidence
+  -> Residual risk evaluation and operational decisions
 ```
 
-Từ yêu cầu mới cần tìm được phát hiện và mục tiêu bảo vệ. Từ một phát hiện cần biết hành động nào xử lý và trạng thái xác minh ra sao. Nếu một hành động không liên hệ được với vấn đề cần giải quyết, cần làm rõ giá trị trước khi coi đó là khắc phục sự cố.
+From a new requirement, trace back to findings and protection goals. From a finding, know which actions address it and verification status. If an action cannot link to a problem needing resolution, clarify its value before calling it incident remediation.
 
-### 11.2. Cập nhật các giả định kiến trúc
+### 11.2. Updating architectural assumptions
 
-Ví dụ, trước sự cố nhóm giả định mọi dữ liệu đều đi qua API kiểm tra quyền. Khi có URL trực tiếp, giả định đó không còn đúng. Cần sửa mô hình luồng dữ liệu, ranh giới tin cậy và những đánh giá từng dựa trên giả định cũ.
+For instance, pre-incident the team assumed all data flowed through permission-checking APIs. Once direct URLs existed, that assumption broke. Update data-flow models, trust boundaries, and assessments previously built on the old assumption.
 
-Một thay đổi có thể ảnh hưởng nhiều yêu cầu: cổng tải mới liên quan tới phân quyền, độ trễ thu hồi, audit, khả dụng và phục hồi. Không chỉ thêm một ca kiểm thử cho lỗi cụ thể rồi bỏ qua các phụ thuộc mới.
+One change can impact multiple requirements: a new download gateway affects authorization, revocation latency, audits, availability, and recovery. Do not merely add one test case for the specific bug while ignoring new dependencies.
 
-### 11.3. Mở rộng kiểm tra theo phạm vi có căn cứ
+### 11.3. Expanding checks within grounded scope
 
-Nếu nhiều chức năng dùng cùng thành phần cấp nội dung, cần đánh giá những chức năng có chung điều kiện gây lỗi. Việc rà soát mở rộng nên có danh sách và tiêu chí, tránh vừa bỏ sót phần dùng chung vừa mở thành cuộc kiểm tra không có điểm kết thúc.
+If multiple functions share the same content delivery component, assess functions sharing the flaw condition. Expansion reviews need a list and criteria, avoiding both missing shared parts and turning into endless audits.
 
-Kết quả có thể là một số nơi đã đáp ứng và một số nơi cần thay đổi. Không tự sao chép kết luận của một chức năng sang toàn hệ thống nếu cấu hình hoặc đường truy cập khác nhau.
+Outcomes may be some places pass while others need changes. Never copy one function's conclusion across the whole system when configs or access paths differ.
 
-### 11.4. Xem lại yêu cầu vận hành và phục hồi
+### 11.4. Reviewing operational and recovery requirements
 
-PIR có thể phát hiện đường khẩn cấp không hoạt động, người dự phòng không có quyền, log không đủ hoặc phục hồi làm xuất hiện lại quyền cũ. Các vấn đề đó cần yêu cầu riêng và diễn tập phù hợp.
+PIRs may reveal non-working emergency paths, unpermissioned backups, insufficient logs, or recovery resurrecting old permissions. These issues need separate requirements and suitable drills.
 
-Ví dụ, sau phục hồi, nguồn quyền hiện hành phải được đối chiếu trước khi mở lại cấp dữ liệu. Một bản sao cũ có thể chứa quyền từng hợp lệ nhưng đã bị thu hồi. Kiểm thử phục hồi cần dữ liệu trạng thái này, không chỉ kiểm tra dịch vụ khởi động được.
+For example, post-recovery, current authoritative permissions must be reconciled before reopening data delivery. An old backup may contain once-valid yet later-revoked permissions. Recovery tests need this state data rather than checking only whether services boot.
 
-## 12. Theo dõi chất lượng cải tiến
+## 12. Tracking improvement quality
 
-### 12.1. Dùng chỉ số có ý nghĩa và phạm vi
+### 12.1. Using meaningful, scoped metrics
 
-| Chỉ số | Câu hỏi hỗ trợ | Giới hạn diễn giải |
+| Metric | Supporting question | Interpretation limits |
 | --- | --- | --- |
-| Phát hiện quan trọng chưa có người phụ trách | Vấn đề nào chưa được nhận trách nhiệm? | Có người nhận chưa chứng minh có tiến triển |
-| Hành động quá hạn hoặc bị chặn | Phụ thuộc hoặc quyết định nào cần chuyển cấp? | Không chỉ đổi ngày để làm hết quá hạn |
-| Hành động có tiêu chí chấp nhận phù hợp | Công việc có thể được xác minh không? | Có một dòng tiêu chí chưa chắc đủ phạm vi |
-| Hành động đã được xác minh bằng bằng chứng hiện hành | Thay đổi nào đã chứng minh hiệu lực trong phạm vi? | Tỷ lệ tổng không thay mức quan trọng của việc còn mở |
-| Giả định chưa được xác nhận | Kết luận nào còn phụ thuộc điều chưa biết? | Không đóng giả định chỉ vì đã qua thời gian |
-| Ngoại lệ sắp hết hạn | Phạm vi nào sắp mất cơ sở tiếp tục vận hành? | Không tự gia hạn khi chưa đánh giá lại |
+| Key findings without owner | Which issues still lack accountability? | Having an owner does not yet prove progress |
+| Overdue or blocked actions | Which dependencies or decisions need escalation? | Do not merely shift dates to clear overdue status |
+| Actions with suitable acceptance criteria | Can work be verified? | One criterion line may not cover full scope |
+| Actions verified with current evidence | Which changes proved effectiveness in scope? | Overall rate does not replace importance of open items |
+| Unconfirmed assumptions | Which conclusions still rely on unknowns? | Do not close assumptions merely due to elapsed time |
+| Expiring exceptions | Which scopes are about to lose operational basis? | Do not auto-renew without re-evaluation |
 
-Số cuộc họp hoặc số trang báo cáo không tự thể hiện chất lượng học được. Số sự cố được báo nhiều hơn có thể phản ánh quan sát tốt hơn; số sự cố bằng không cũng có thể đi cùng thiếu phát hiện. Cần xem cách thu dữ liệu trước khi diễn giải xu hướng.
+Meeting counts or report page counts do not measure learning quality. More reported incidents may reflect better observability; zero incidents may accompany missing detection. Inspect data collection before interpreting trends.
 
-### 12.2. Không coi hoàn tất nhiều việc nhỏ là giảm hết rủi ro
+### 12.2. Do not treat finishing many small tasks as removing all risk
 
-Giả sử một PIR có năm hành động, trong đó bốn việc tài liệu đã xong còn sửa đường tải trực tiếp chưa đạt. Tỷ lệ hoàn tất 80% không chứng minh phần rủi ro chính đã được xử lý.
+Suppose a PIR has five actions where four doc tasks finished while fixing the direct download path failed. An 80% completion rate does not prove the core risk was handled.
 
-Theo dõi nên hiển thị các khoảng trống quyết định điều kiện phát hành hoặc vận hành. Nếu có báo cáo theo trọng số, phải công khai cách tính và giới hạn; không gọi kết quả đó là phần trăm rủi ro đã loại bỏ.
+Tracking should highlight gaps determining release or operational conditions. If using weighted reporting, publish calculation methods and limits; never call that result percentage of risk eliminated.
 
-### 12.3. Khi nào đánh giá lại một PIR đã bàn giao?
+### 12.3. When to re-evaluate a handed-off PIR?
 
-- Có bằng chứng mới làm thay đổi tác động hoặc giải thích nguyên nhân.
-- Biện pháp tạm thời không còn hiệu lực hoặc ngoại lệ hết hạn.
-- Hành động khắc phục không đạt tiêu chí hoặc tạo rủi ro mới.
-- Kiến trúc, nguồn quyền, điểm cấp dữ liệu hoặc mô hình trực thay đổi.
-- Sự cố hoặc tình huống gần xảy ra cho thấy cùng điều kiện vẫn tồn tại.
+- New evidence alters impact or causal explanation.
+- Temporary measures lose effectiveness or exceptions expire.
+- Remediation actions fail criteria or introduce new risks.
+- Architecture, permission sources, data delivery points, or on-call models change.
+- An incident or near-miss shows the same condition persists.
 
-Không nhất thiết tổ chức lại toàn bộ cuộc họp cho mọi thay đổi nhỏ. Có thể cập nhật phần bị ảnh hưởng, nhưng phải giữ lịch sử và người chịu trách nhiệm quyết định.
+Reconvening the entire meeting is unnecessary for minor changes. Affected sections can be updated while preserving history and accountable decision makers.
 
-## 13. Những lỗi thường làm PIR không tạo ra cải tiến
+## 13. Mistakes that keep PIRs from driving improvement
 
-| Biểu hiện | Vấn đề | Cách sửa |
+| Symptom | Problem | Fix |
 | --- | --- | --- |
-| Báo cáo chỉ có dòng thời gian | Biết sự kiện nhưng chưa biết cần thay đổi gì | Liên hệ yếu tố góp phần với yêu cầu và hành động |
-| Dừng ở “lỗi con người” | Không giải thích điều kiện hệ thống và thông tin tại thời điểm đó | Phân tích quyền, công cụ, thiết kế, tín hiệu và quy trình |
-| Ép một nguyên nhân duy nhất | Bỏ tương tác giữa nhiều lớp kiểm soát | Ghi các quan hệ có bằng chứng và giả thuyết riêng |
-| Đánh giá quyết định bằng thông tin biết sau | Không phản ánh bối cảnh ứng phó thực tế | Ghi điều người thực hiện biết, chưa biết và được phép làm |
-| Mọi hành động là nhắc nhở hoặc đào tạo | Có thể giữ nguyên đường kỹ thuật gây vi phạm | Sửa yêu cầu, thiết kế và kiểm thử theo phần thiếu |
-| Đóng sự cố là đóng mọi công việc | Làm mất rủi ro và thay đổi chưa hoàn tất | Tách trạng thái ứng phó, PIR và hành động |
-| Ticket đóng nên coi kiểm soát đạt | Nhầm hoàn thành công việc với bằng chứng hiệu lực | Đòi tiêu chí và kết quả đúng phiên bản, phạm vi |
-| Không nêu phần chưa biết | Người đọc suy ra ảnh hưởng đã được loại trừ | Ghi khoảng trống, tác động tới kết luận và việc xác minh |
-| Đổi yêu cầu để khớp bản sửa | Có thể làm yếu bảo vệ mà không được đánh giá | Đánh giá tác động và phê duyệt thay đổi đúng thẩm quyền |
-| Công bố toàn bộ dữ liệu điều tra | Tạo thêm rủi ro và vượt phạm vi người nhận | Phân quyền, tham chiếu kho bằng chứng và bản chia sẻ phù hợp |
-| Lặp lại cùng sự cố nhưng chỉ thêm ticket mới | Không xem hiệu lực khắc phục cũ | So giả định, bằng chứng và điều kiện áp dụng trước đây |
-| Không có mốc theo dõi | Hành động dễ mất người nhận hoặc hết hạn | Gắn chủ trách nhiệm, hạn và điều kiện chuyển cấp |
+| Report has only a timeline | Knows events yet not what must change | Link contributing factors to requirements and actions |
+| Stopping at "human error" | Fails to explain system conditions and info at that time | Analyze permissions, tools, design, signals, and processes |
+| Forcing one single root cause | Misses interactions across control layers | Record evidence-backed relationships and separate hypotheses |
+| Judging decisions with hindsight | Fails to reflect real response context | Record what actors knew, didn't know, and were permitted to do |
+| All actions are reminders or training | May leave violating technical paths intact | Fix requirements, designs, and tests per missing parts |
+| Closing incident closes all work | Loses incomplete risks and changes | Separate response state, PIR, and action tracking |
+| Ticket closed so control assumed passing | Confuses task completion with effectiveness evidence | Require criteria and outcomes for exact version and scope |
+| Omitting unknowns | Readers infer impact was ruled out | Record gaps, impact on conclusions, and verification items |
+| Changing requirements to match fix | May weaken protection unassessed | Assess impact and approve changes under proper authority |
+| Publishing full investigation data | Creates added risk and exceeds audience scope | Restrict permissions, reference evidence stores, and share suited editions |
+| Same incident repeats yet only adds new ticket | Ignores effectiveness of old fixes | Compare prior assumptions, evidence, and application conditions |
+| No tracking milestones | Actions easily lose owners or expire | Bind owners, deadlines, and escalation triggers |
 
-## 14. Thực hành và điều kiện bàn giao
+## 14. Practice and handoff criteria
 
-### 14.1. Bài tập xây dựng PIR
+### 14.1. PIR construction exercise
 
-Một ứng dụng nhiều tổ chức dùng token lưu quyền trong cache. Khi nhân viên hỗ trợ hết hạn quyền, giao diện chặn thao tác nhưng API phụ vẫn cho đọc dữ liệu. Người trực đã thu hồi quyền ở nguồn và ghi nhận hoàn tất; sau đó mới phát hiện API phụ. Log có khoảng trống nên chưa biết toàn bộ tài nguyên đã được cấp. Nhóm đã chặn API phụ và muốn mở lại bằng một thiết kế mới.
+A multi-organization application uses tokens caching permissions. When a support staff member's permissions expire, the UI blocks actions yet a secondary API still allows reading data. The on-call responder revoked permissions at the source and recorded completion; only later was the secondary API discovered. Logs have gaps so all delivered resources are unknown. The team blocked the secondary API and wants to reopen using a new design.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định phạm vi PIR, trạng thái hiện tại và điều còn chưa biết.
-2. Lập dòng thời gian phân biệt lệnh thu hồi với xác minh hiệu lực.
-3. Ghi tác động xác nhận, tiềm tàng và chưa xác định, cùng nguồn hỗ trợ.
-4. Vẽ các yếu tố góp phần ở yêu cầu, kiến trúc, triển khai, kiểm thử và runbook.
-5. Tách kết luận đã có căn cứ khỏi giả thuyết cần tái hiện hoặc điều tra thêm.
-6. Viết yêu cầu đo được cho hiệu lực thu hồi, phạm vi API và quan sát.
-7. Tạo ít nhất ba hành động với người phụ trách, tiêu chí chấp nhận và bằng chứng đóng.
-8. Nêu điều kiện mở lại, biện pháp tạm thời và rủi ro cần người có thẩm quyền quyết định.
-9. Chỉ ra các chức năng dùng chung thành phần cần được đánh giá tác động.
-10. Viết cách theo dõi mà không dùng tỷ lệ ticket hoàn tất làm tỷ lệ giảm rủi ro.
+1. Define PIR scope, current state, and unknowns.
+2. Build a timeline distinguishing revocation command from effectiveness verification.
+3. Record confirmed, potential, and undetermined impacts with supporting sources.
+4. Map contributing factors across requirements, architecture, deployment, testing, and runbooks.
+5. Separate grounded conclusions from hypotheses needing reproduction or further investigation.
+6. Write measurable requirements for revocation effectiveness, API scope, and observability.
+7. Create at least three actions with owners, acceptance criteria, and closure evidence.
+8. State reopening conditions, temporary measures, and risks needing authorized decisions.
+9. Identify functions sharing components that need impact assessment.
+10. Write a tracking method without using ticket completion rate as risk reduction rate.
 
-Một bài làm đạt cần cho người đọc đi từ bằng chứng tới phát hiện, yêu cầu và điều kiện xác minh. Việc chỉ đề xuất “cập nhật tài liệu và đào tạo lại” chưa đủ nếu API phụ vẫn có thể cấp dữ liệu ngoài quyền.
+A passing solution lets readers trace from evidence to findings, requirements, and verification conditions. Proposing only "update docs and retrain" is insufficient while the secondary API can still deliver out-of-scope data.
 
-### 14.2. Điểm kiểm tra khi bàn giao
+### 14.2. Handoff checkpoints
 
-- Phạm vi, trạng thái ứng phó và phần công việc còn mở đã được phân biệt.
-- Dòng thời gian có nguồn, mốc đo và mức chắc chắn.
-- Tác động thực tế, tiềm tàng và chưa biết được ghi riêng.
-- Phân tích giữ bối cảnh quyết định và không ép mọi vấn đề về một nhãn nguyên nhân.
-- Các yếu tố góp phần liên hệ được với khoảng trống trong vòng đời yêu cầu.
-- Yêu cầu mới hoặc sửa đổi có phạm vi, điều kiện, tham số và tiêu chí rõ.
-- Hành động có người phụ trách, thời hạn, phụ thuộc và điều kiện đóng bằng chứng.
-- Biện pháp tạm thời, ngoại lệ và rủi ro tồn dư có quyết định đúng thẩm quyền.
-- Thiết kế, mô hình đe dọa, kiểm thử, runbook và diễn tập được cập nhật khi liên quan.
-- Báo cáo và dữ liệu điều tra được chia sẻ theo quyền, có lịch sử phiên bản.
-- Có mốc theo dõi và điều kiện mở lại đánh giá khi thông tin thay đổi.
+- Scope, response state, and open work are distinguished.
+- Timeline has sources, measurement milestones, and certainty levels.
+- Actual, potential, and unknown impacts are recorded separately.
+- Analysis preserves decision context and avoids forcing issues into one cause label.
+- Contributing factors link to gaps in the requirements lifecycle.
+- New or revised requirements have clear scope, conditions, parameters, and criteria.
+- Actions have owners, deadlines, dependencies, and evidence closure criteria.
+- Temporary measures, exceptions, and residual risks have authorized decisions.
+- Designs, threat models, tests, runbooks, and drills are updated when relevant.
+- Reports and investigative data are shared by permission, with version history.
+- Tracking milestones and triggers exist to re-open reviews when info changes.
 
-Một PIR hữu ích tạo ra những thay đổi có thể kiểm chứng và giữ được trách nhiệm tới lúc chúng có hiệu lực. Bài học sau sự cố trở thành năng lực bảo vệ khi nó được đưa vào yêu cầu, thiết kế, kiểm thử và vận hành, với bằng chứng đủ phạm vi cho quyết định tiếp theo.
+A useful PIR creates verifiable changes and holds accountability until they take effect. Post-incident lessons become protective capability when embedded into requirements, design, testing, and operations, with adequately scoped evidence for subsequent decisions.

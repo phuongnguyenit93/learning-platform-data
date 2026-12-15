@@ -1,238 +1,238 @@
-# Client scope và role scope ảnh hưởng token máy với máy
+# How Client Scopes and Role Scopes Affect Machine-to-Machine Tokens
 
-Một service account có role đúng nhưng token vẫn thiếu quyền là tình huống thường gặp khi tích hợp máy với máy. Chiều ngược lại cũng nguy hiểm: workload chỉ cần đọc dữ liệu nhưng token lại mang nhiều role hơn dự kiến vì phạm vi phát hành quá rộng.
+A service account having the right role yet still missing permissions in its token is a common issue in machine-to-machine integrations. The reverse is also dangerous: a workload only needs to read data, yet its token carries more roles than intended because the issuance scope is too broad.
 
-Trong Keycloak, cần phân biệt role của service account, role scope mapping, client scope, protocol mapper và chuỗi `scope` trong OAuth. Các thành phần này phối hợp để quyết định token được phát hành có nội dung gì. Không thành phần nào tự thay thế việc API xác minh token và thực thi quyền.
+In Keycloak, you must distinguish service account roles, role scope mappings, client scopes, protocol mappers, and the OAuth `scope` string. These components work together to determine what an issued token contains. None of them replaces the API verifying the token and enforcing permissions.
 
-Bài học tập trung vào luồng Client Credentials, áp dụng cho mọi nền tảng ứng dụng sử dụng Keycloak.
+This lesson focuses on the Client Credentials flow and applies to any application platform using Keycloak.
 
-## 1. Năm khái niệm cần tách riêng
+## 1. Five Concepts to Separate
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 |---|---|---|
-| Role gán cho service account | Danh tính máy đang có những quyền role nào? | `billing-api:invoice-read` |
-| Role scope mapping | Những role nào được phép tham gia phạm vi phát hành token của client? | Cho phép `invoice-read`, không mở toàn bộ role |
-| Client scope | Nhóm cấu hình nào được áp dụng cho client và yêu cầu token? | Một nhóm mapper cùng role scope cho tích hợp hóa đơn |
-| Protocol mapper | Dữ liệu nào được đưa vào claim nào? | Phát role vào `resource_access` hoặc thêm audience |
-| OAuth `scope` | Bên gọi yêu cầu phạm vi nào theo hợp đồng của authorization server? | `scope=billing-export` |
+| Roles assigned to service account | Which role permissions does the machine identity hold? | `billing-api:invoice-read` |
+| Role scope mapping | Which roles are permitted in the client's token issuance scope? | Allow `invoice-read`, do not open all roles |
+| Client scope | Which configuration bundle is applied to the client and token request? | A bundle of mappers and role scopes for billing integration |
+| Protocol mapper | Which data is placed into which claim? | Emit role into `resource_access` or add audience |
+| OAuth `scope` | Which scope does the caller request under the authorization server's contract? | `scope=billing-export` |
 
-Một client scope trong Keycloak có thể chứa mapper và role scope mapping. Nó không chỉ là một chuỗi được đưa vào claim `scope`.
+A Keycloak client scope can contain mappers and role scope mappings. It is not merely a string inserted into the `scope` claim.
 
-Một role có tên `invoice-read` cũng không tự biến thành một OAuth scope cùng tên. Nếu API dùng scope để quyết định quyền, ý nghĩa đó phải được cấu hình và thống nhất rõ ràng.
+Nor does a role named `invoice-read` automatically turn into an OAuth scope of the same name. If an API uses scopes to make authorization decisions, that meaning must be explicitly configured and agreed upon.
 
-### 1.1. Vì sao sự phân biệt này quan trọng?
+### 1.1. Why This Distinction Matters
 
-Giả sử token endpoint trả access token thành công nhưng API báo thiếu `invoice-read`. Nguyên nhân có thể là:
+Suppose the token endpoint successfully returns an access token, but the API reports `invoice-read` is missing. Possible causes include:
 
-- Role chưa được gán cho service account.
-- Role bị loại khỏi phạm vi phát hành.
-- Client scope chứa cấu hình cần thiết chưa được áp dụng.
-- Mapper phát role không hoạt động trên access token.
-- API đọc claim khác với claim được phát hành.
-- Token có role nhưng audience không phù hợp.
+- The role has not been assigned to the service account.
+- The role is excluded from the issuance scope.
+- The client scope containing the needed configuration has not been applied.
+- The role-emitting mapper does not apply to access tokens.
+- The API reads a different claim than the one emitted.
+- The token has the role, but its audience is inappropriate.
 
-Thêm một chuỗi vào tham số `scope` không tự giải quyết tất cả các nguyên nhân trên.
+Adding a string to the `scope` parameter does not automatically fix all of the above causes.
 
-## 2. Danh tính trong luồng Client Credentials
+## 2. Identity in the Client Credentials Flow
 
-Với Client Credentials, bên gọi xác thực client của nó với Keycloak. Token được phát hành cho danh tính service account liên quan, không sử dụng role của một người dùng đang ngồi trước trình duyệt.
+With Client Credentials, the caller authenticates its client with Keycloak. The token is issued for the associated service account identity, not using the roles of a user sitting in front of a browser.
 
 ```mermaid
 flowchart LR
-    C[Client của workload] -->|Client authentication| K[Keycloak]
-    S[Service account và role được cấp] --> K
-    P[Client scope, role scope và mapper] --> K
+    C[Workload client] -->|Client authentication| K[Keycloak]
+    S[Service account and granted roles] --> K
+    P[Client scopes, role scopes, and mappers] --> K
     K --> T[Access token]
-    T --> A[API xác minh và thực thi quyền]
+    T --> A[API verifies and enforces permissions]
 ```
 
-Do đó, khi kiểm tra role, phải mở đúng role mapping của service account. Gán role cho một người dùng quản trị có cùng tên hoặc cho tài khoản của người vận hành không cấp quyền cho job máy.
+Therefore, when checking roles, you must inspect the service account's role mappings. Assigning a role to an admin user with a similar name or to an operator's account does not grant permissions to the machine job.
 
-Client ID dùng để xin token và client đại diện cho API nhận token cũng cần được phân biệt. Ví dụ `report-job` là bên gọi, còn `billing-api` là tài nguyên đích.
+The Client ID used to request tokens and the client representing the receiving API must also be distinguished. For example, `report-job` is the caller, while `billing-api` is the target resource.
 
-## 3. Giao giữa quyền đã cấp và phạm vi phát hành
+## 3. Intersection of Granted Permissions and Issuance Scope
 
-Khi Full Scope Allowed bị tắt và sử dụng cơ chế role mapping chuẩn, một mô hình khái niệm cho các role hiệu lực là:
+When Full Scope Allowed is disabled and standard role mapping is used, a conceptual model for effective roles is:
 
 ```text
-R_danh_tinh = các role hiệu lực mà service account có
+R_identity = effective roles held by the service account
 
-R_pham_vi = các role được phép bởi role scope mapping của client
-            và những client scope thực sự được áp dụng
+R_scope    = roles permitted by the client's role scope mapping
+             and the client scopes actually applied
 
-R_hieu_luc = R_danh_tinh ∩ R_pham_vi
+R_effective = R_identity ∩ R_scope
 ```
 
-Composite role cần được tính theo các role hiệu lực mà nó bao gồm. Không chỉ so tên role được nhìn thấy ở một màn hình gán quyền trực tiếp.
+Composite roles must be evaluated according to the effective roles they encompass. Do not compare only the role names visible on a direct assignment screen.
 
-Role scope là giới hạn phát hành, không phải thao tác cấp role mới cho service account. Nếu service account không có `invoice-write`, thêm role đó vào role scope không tự tạo quyền `invoice-write` cho danh tính máy.
+Role scope is an issuance boundary, not an action that grants new roles to the service account. If the service account lacks `invoice-write`, adding that role to role scope does not create `invoice-write` permission for the machine identity.
 
-### 3.1. Ví dụ đơn giản
+### 3.1. Simple Example
 
-Giả sử:
+Suppose:
 
 ```text
-Service account có:
+Service account has:
   billing-api:invoice-read
   billing-api:invoice-export
 
-Role scope cho phép:
+Role scope allows:
   billing-api:invoice-read
   billing-api:invoice-write
 ```
 
-Phần giao là:
+The intersection is:
 
 ```text
 billing-api:invoice-read
 ```
 
-`invoice-export` bị giới hạn bởi phạm vi phát hành. `invoice-write` không được cấp cho danh tính nên không thể xuất hiện nhờ role scope chuẩn.
+`invoice-export` is restricted by the issuance scope. `invoice-write` is not granted to the identity, so it cannot appear via standard role scope.
 
-Sau bước này, mapper vẫn quyết định các role hiệu lực được biểu diễn thế nào trong token. Có role hiệu lực không đồng nghĩa mọi loại token đều tự có cùng claim role.
+After this step, mappers still determine how effective roles are represented inside the token. Having an effective role does not mean every token type automatically receives the same role claim.
 
-### 3.2. Role scope mapping có tính cộng phạm vi
+### 3.2. Role Scope Mappings Are Additive
 
-Các role scope được áp dụng thường góp thêm vào tập role được phép, không phải mỗi scope là một lớp phủ định độc lập.
+Applied role scopes generally add to the set of allowed roles, rather than each scope acting as an independent negation layer.
 
-Nếu role `invoice-export` đã được cho phép trực tiếp trên client, việc không yêu cầu một optional client scope cũng chứa role đó chưa chắc loại được nó. Nó vẫn có đường vào phạm vi từ cấu hình trực tiếp.
+If the `invoice-export` role is already allowed directly on the client, omitting an optional client scope that also contains that role will not remove it. It still has an entry path into scope from the direct configuration.
 
-Vì vậy, muốn biết vì sao một role xuất hiện, phải tìm mọi nguồn cho phép nó: client, các client scope áp dụng và composite role liên quan.
+Therefore, to know why a role appears, you must check all sources that allow it: the client, applied client scopes, and related composite roles.
 
-## 4. Client scope mặc định và tùy chọn
+## 4. Default and Optional Client Scopes
 
-Một client scope có thể được liên kết với client theo cách mặc định hoặc tùy chọn.
+A client scope can be linked to a client as default or optional.
 
-| Kiểu liên kết | Cách được áp dụng | Hệ quả |
+| Link Type | How It Is Applied | Consequence |
 |---|---|---|
-| Default | Được đưa vào tập cấu hình áp dụng theo cơ chế của Keycloak mà không cần bên gọi yêu cầu tên scope đó mỗi lần | Không thể coi việc bỏ tên khỏi request là đã tắt scope mặc định |
-| Optional | Bên gọi yêu cầu qua tham số `scope`, và scope phải hợp lệ, được liên kết cùng đáp ứng điều kiện áp dụng | Không phải tên scope bất kỳ đều có thể tự yêu cầu |
+| Default | Included in the applied configuration per Keycloak's mechanism without the caller requesting that scope name each time | Cannot treat omitting the name from the request as disabling the default scope |
+| Optional | Caller requests via the `scope` parameter, and the scope must be valid, linked, and meet application conditions | Not any arbitrary scope name can be self-requested |
 
-Một số client scope có role scope mapping được dùng để kiểm tra chủ thể có được sử dụng scope đó hay không. Cần đánh giá cả điều kiện này đối với service account, thay vì coi danh sách tên optional scope là tập luôn hoạt động với mọi danh tính.
+Some client scopes have role scope mappings used to check whether the principal is eligible to use that scope. This condition must also be evaluated for the service account, rather than treating the optional scope list as always active for every identity.
 
-### 4.1. Bên gọi không thể tự tạo client scope
+### 4.1. Callers Cannot Invent Client Scopes
 
-Một request có:
+A request with:
 
 ```text
 grant_type=client_credentials&scope=administration-all
 ```
 
-không tự tạo một client scope mới hoặc cấp quyền quản trị. Scope phải được authorization server hiểu và cho phép theo cấu hình.
+does not create a new client scope or grant administrative permissions. The scope must be understood and permitted by the authorization server per configuration.
 
-Cách trả lỗi hoặc phản ánh scope không có hiệu lực cần được kiểm tra trên phiên bản cùng cấu hình triển khai. Tiêu chí bảo mật là một chuỗi do bên gọi gửi không được tự mở rộng quyền ngoài chính sách.
+How errors are returned or invalid scopes reflected must be tested on the deployed version and configuration. The security criterion is that a string sent by the caller must never expand permissions beyond policy.
 
-### 4.2. Optional không phải một ranh giới bí mật
+### 4.2. Optional Is Not a Secret Boundary
 
-Nếu một optional scope được cấp cho client và service account đủ điều kiện sử dụng, workload có credential của client có thể yêu cầu nó. Không dựa vào giả định rằng mã chương trình thông thường sẽ không gửi tên scope nhạy cảm.
+If an optional scope is assigned to a client and the service account is eligible to use it, a workload holding the client credentials can request it. Do not rely on the assumption that normal application code will refrain from sending sensitive scope names.
 
-Khi đánh giá mức quyền tối đa của một danh tính máy, phải xét toàn bộ các scope nó có thể yêu cầu, không chỉ token mà job đang dùng ở thời điểm kiểm tra.
+When evaluating the maximum privilege of a machine identity, examine all scopes it can request, not just the token the job happens to use at inspection time.
 
-## 5. Full Scope Allowed tác động thế nào?
+## 5. How Does Full Scope Allowed Affect This?
 
-Full Scope Allowed làm thay đổi cách giới hạn role scope. Khi cho phép đầy đủ phạm vi role, token có thể đưa vào nhiều role mà service account đang có, tùy mapper và cấu hình liên quan, thay vì chỉ phần được giới hạn như trong ví dụ giao tập hợp.
+Full Scope Allowed changes how role scopes are bounded. When full role scope is allowed, tokens can include many roles the service account holds, depending on mappers and related settings, rather than only the narrowed subset shown in the intersection example.
 
-Tùy chọn này không tự gán thêm role mà service account chưa có. Nhưng nó có thể làm một role được cấp cho mục đích khác cũng xuất hiện trong token hiện tại.
+This option does not assign roles the service account lacks. However, it can cause a role granted for another purpose to appear in the current token as well.
 
-### 5.1. Ví dụ quyền bị phát hành rộng hơn dự kiến
+### 5.1. Example of Permissions Issued Broader Than Expected
 
-Service account có:
+A service account has:
 
 ```text
 invoice-read
 invoice-export
 ```
 
-Người quản trị muốn token thông thường chỉ có `invoice-read`, còn `invoice-export` chỉ xuất hiện khi yêu cầu optional scope tương ứng.
+The administrator wants normal tokens to contain only `invoice-read`, with `invoice-export` appearing only when the corresponding optional scope is requested.
 
-Nếu Full Scope Allowed vẫn cho phép toàn bộ role và mapper phát role tương ứng đang hoạt động, `invoice-export` có thể xuất hiện mà không cần optional scope đó làm cổng giới hạn.
+If Full Scope Allowed still permits all roles and the role-emitting mapper is active, `invoice-export` can appear without that optional scope acting as a gating boundary.
 
-Muốn đạt mô hình thu hẹp theo yêu cầu, cần kiểm tra đồng thời:
+To achieve the intended narrowing model, simultaneously check:
 
 - Full Scope Allowed.
-- Role scope mapping trực tiếp trên client.
-- Role scope của các scope mặc định và tùy chọn.
-- Mapper đang phát role.
-- Role hiệu lực của service account, bao gồm composite role.
+- Direct role scope mappings on the client.
+- Role scopes of default and optional scopes.
+- Mappers emitting roles.
+- Effective roles of the service account, including composite roles.
 
-Không chỉ nhìn một optional scope rồi kết luận role đã được bảo vệ bởi việc phải yêu cầu scope.
+Do not inspect only an optional scope and conclude the role is gated behind requesting that scope.
 
-## 6. Mapper quyết định token biểu diễn dữ liệu ra sao
+## 6. Mappers Decide How Tokens Represent Data
 
-Sau khi xác định tập dữ liệu và role hiệu lực, protocol mapper quyết định claim được phát hành.
+After determining effective data and roles, protocol mappers decide which claims are issued.
 
-Ví dụ:
+Example:
 
 ```text
-Role hiệu lực billing-api:invoice-read
-  → Mapper role
-  → resource_access.billing-api.roles chứa invoice-read
+Effective role billing-api:invoice-read
+  → Role mapper
+  → resource_access.billing-api.roles contains invoice-read
 ```
 
-Nếu mapper không được áp dụng cho access token, role có thể không xuất hiện ở vị trí API mong đợi. Nếu mapper dùng tên claim khác, API cần hợp đồng tương ứng.
+If the mapper is not applied to access tokens, the role may not appear where the API expects it. If the mapper uses a different claim name, the API needs the matching contract.
 
-Trong nhiều cấu hình, các mapper role được nhóm trong một client scope dùng chung. Nếu nhóm đó không được áp dụng, chỉ gán role hoặc role scope sẽ chưa đủ để tạo claim mong muốn.
+In many configurations, role mappers are grouped inside a shared client scope. If that group is not applied, assigning roles or role scopes alone will not produce the desired claims.
 
-### 6.1. Không coi role scope là bộ lọc cho mọi claim tùy ý
+### 6.1. Do Not Treat Role Scope as a Filter for Arbitrary Claims
 
-Cơ chế giao role áp dụng cho việc đánh giá role chuẩn. Một mapper tùy chỉnh, mapper hardcode hoặc thuộc tính khác được ứng dụng hiểu là quyền có thể tạo dữ liệu cấp quyền theo đường khác.
+The role intersection mechanism applies to standard role evaluation. A custom mapper, hardcoded mapper, or another attribute interpreted by the application as a permission can produce authorization data through a different path.
 
-Ví dụ, nếu một mapper phát claim `can_approve=true` từ một thuộc tính không được kiểm soát, việc role scope chỉ cho phép `invoice-read` không tự loại claim đó.
+For example, if a mapper emits claim `can_approve=true` from an uncontrolled attribute, restricting role scope to `invoice-read` does not strip that claim.
 
-Khi đánh giá quyền tối thiểu, kiểm tra mọi claim mà API sử dụng để cấp quyền, không chỉ các mảng role mặc định.
+When auditing least privilege, inspect all claims the API uses to grant access, not only default role arrays.
 
-### 6.2. Claim `scope` không phải bản kê mọi mapper đã chạy
+### 6.2. The `scope` Claim Is Not an Inventory of Executed Mappers
 
-Một client scope có thể có cấu hình quyết định tên của nó có được đưa vào chuỗi `scope` trong token hay không. Vì vậy:
+A client scope can have a setting controlling whether its name is included in the token's `scope` string. Thus:
 
 ```text
-Không thấy tên client scope trong claim scope
-  ≠ Chắc chắn client scope không được áp dụng
+Not seeing the client scope name in the scope claim
+  ≠ Certainty that the client scope was not applied
 ```
 
-Ngược lại, thấy tên scope chưa chứng minh mọi role hoặc mọi claim mong đợi đã được phát hành. Phải kiểm tra token thực tế và điều kiện của từng mapper.
+Conversely, seeing the scope name does not prove all expected roles or claims were issued. Inspect the actual token and each mapper's conditions.
 
-## 7. Ví dụ cấu hình thu hẹp token theo nhu cầu
+## 7. Example of Narrowing Tokens to Fit Needs
 
-Giả sử `report-job` cần đọc hóa đơn thường xuyên và thỉnh thoảng cần xuất dữ liệu. Nó không được ghi hoặc xóa hóa đơn.
+Suppose `report-job` needs to read invoices regularly and occasionally export data. It must not write or delete invoices.
 
-### 7.1. Quyền của service account
+### 7.1. Service Account Permissions
 
 ```text
-Client bên gọi: report-job
-Service account có:
+Caller client: report-job
+Service account has:
   billing-api:invoice-read
   billing-api:invoice-export
 
-Không có:
+Does not have:
   billing-api:invoice-write
   billing-api:invoice-delete
 ```
 
-Tắt Full Scope Allowed cho mô hình thu hẹp này. Không thêm role scope trực tiếp khác làm mở lại quyền ngoài ý định.
+Disable Full Scope Allowed for this narrowing model. Do not add other direct role scopes that unintentionally reopen permissions.
 
-### 7.2. Các client scope tự định nghĩa
+### 7.2. Custom Client Scopes
 
-| Client scope minh họa | Liên kết | Role scope mapping | Cấu hình bổ sung |
+| Illustrative Client Scope | Link | Role Scope Mapping | Additional Configuration |
 |---|---|---|---|
-| `m2m-base` | Default | Không dùng để mở thêm role nghiệp vụ | Mapper phát role theo mô hình đã chọn và audience `billing-api` |
-| `billing-read` | Default | `billing-api:invoice-read` | Cho phép tên scope xuất hiện trong claim `scope` theo cấu hình |
-| `billing-export` | Optional | `billing-api:invoice-export` | Cho phép tên scope xuất hiện trong claim `scope` theo cấu hình |
-| `billing-write` | Optional, chỉ để minh họa kiểm thử âm | `billing-api:invoice-write` | Không cấp role này cho service account |
+| `m2m-base` | Default | Not used to open extra business roles | Role-emitting mapper per chosen model and `billing-api` audience |
+| `billing-read` | Default | `billing-api:invoice-read` | Allow scope name in `scope` claim per configuration |
+| `billing-export` | Optional | `billing-api:invoice-export` | Allow scope name in `scope` claim per configuration |
+| `billing-write` | Optional, for negative testing illustration only | `billing-api:invoice-write` | Do not grant this role to the service account |
 
-Các tên trong bảng không phải scope có sẵn bắt buộc của Keycloak. Đây là cấu hình ví dụ cần được tạo và kiểm thử theo khả năng phiên bản.
+The names in the table are not mandatory built-in Keycloak scopes. This is an example configuration to be created and tested per version capabilities.
 
-Trong cấu hình sản xuất, không cần liên kết `billing-write` nếu client không có nhu cầu đó. Dòng này chỉ giúp minh họa rằng scope được biết đến không tự cấp role còn thiếu.
+In production configuration, there is no need to link `billing-write` if the client has no such need. That row serves only to illustrate that a known scope does not manufacture a missing role.
 
-### 7.3. Token khi không yêu cầu optional scope
+### 7.3. Token When Not Requesting the Optional Scope
 
-Request body rút gọn:
+Abbreviated request body:
 
 ```text
 grant_type=client_credentials
 ```
 
-Client authentication được thực hiện riêng bằng cơ chế đã cấu hình, qua HTTPS. Với hợp đồng ví dụ, tập claim mong đợi có dạng:
+Client authentication is performed separately via the configured mechanism over HTTPS. Under the example contract, the expected claim set looks like:
 
 ```json
 {
@@ -246,17 +246,17 @@ Client authentication được thực hiện riêng bằng cơ chế đã cấu 
 }
 ```
 
-Đây là phần dữ liệu được trích ra để minh họa; token thực tế còn cần issuer, subject, thời hạn, chữ ký hoặc cơ chế xác minh phù hợp.
+This is extracted data for illustration; real tokens also require issuer, subject, expiration, signature, or an appropriate verification mechanism.
 
-### 7.4. Token khi yêu cầu quyền xuất dữ liệu
+### 7.4. Token When Requesting Export Permission
 
-Request body rút gọn:
+Abbreviated request body:
 
 ```text
 grant_type=client_credentials&scope=billing-export
 ```
 
-Các claim mục tiêu:
+Target claims:
 
 ```json
 {
@@ -270,43 +270,43 @@ Các claim mục tiêu:
 }
 ```
 
-Thứ tự role hoặc tên scope không nên là điều kiện nghiệp vụ; xử lý chúng như các tập giá trị theo hợp đồng.
+The ordering of roles or scope names should not be a business condition; handle them as sets of values per contract.
 
-### 7.5. Yêu cầu scope ghi dữ liệu
+### 7.5. Requesting Write Data Scope
 
-Nếu bên gọi yêu cầu `billing-write`, điều đó không được làm xuất hiện role `invoice-write` vì service account không có role đó. Scope có thể không có hiệu lực hoặc request được xử lý theo chính sách lỗi của cấu hình thực tế; cần quan sát cả response lẫn token.
+If the caller requests `billing-write`, that must not cause the `invoice-write` role to appear because the service account lacks that role. The scope may have no effect or the request may be handled according to the actual configuration's error policy; observe both the response and the token.
 
-Tiêu chí cốt lõi là API không chấp nhận thao tác ghi khi bằng chứng quyền không đủ. Đừng chỉ kiểm tra token endpoint có trả lỗi hay không.
+The core criterion is that the API must not accept write operations when permission evidence is insufficient. Do not check only whether the token endpoint returns an error.
 
-## 8. Audience và role scope có liên quan nhưng không đồng nhất
+## 8. Audience and Role Scope Are Related, Not Identical
 
-Audience xác định tài nguyên mà token dự kiến được sử dụng. Role scope giới hạn role có thể được phát hành. Một token có role đúng nhưng audience sai vẫn cần bị API từ chối.
+Audience identifies the resource where the token is intended to be used. Role scope restricts which roles may be issued. A token with the right role but the wrong audience must still be rejected by the API.
 
-Keycloak có thể thêm audience qua mapper cấu hình rõ ràng hoặc cơ chế phân giải audience dựa trên role, nếu mapper tương ứng được áp dụng. Không giả định gán một client role bất kỳ sẽ luôn tự tạo audience mong muốn.
+Keycloak can add audience via an explicitly configured mapper or a role-based audience resolution mechanism, if the corresponding mapper is applied. Do not assume assigning any client role will always produce the desired audience automatically.
 
-Ví dụ cần phân biệt:
-
-```text
-resource_access.billing-api.roles có invoice-read
-```
-
-và:
+Example distinction:
 
 ```text
-aud có billing-api
+resource_access.billing-api.roles contains invoice-read
 ```
 
-API cần kiểm tra theo hợp đồng cả hai phần khi chúng được sử dụng. `azp` hoặc client ID bên gọi không thay thế audience.
+versus:
 
-### 8.1. Thu hẹp audience cũng quan trọng
+```text
+aud contains billing-api
+```
 
-Một token mang nhiều audience có thể được chấp nhận ở nhiều API hơn dự định. Nếu một job chỉ gọi `billing-api`, cân nhắc chỉ phát audience cần thiết và tách danh tính khi các đường gọi có ranh giới quyền khác nhau.
+The API must verify both parts per contract when they are used. `azp` or the caller's client ID does not replace audience.
 
-Thêm audience không cấp role nghiệp vụ, nhưng mở rộng tập resource server có thể coi mình là bên nhận hợp lệ. Vì vậy, audience mapper cũng cần được rà soát cùng role mapper.
+### 8.1. Narrowing Audience Also Matters
 
-## 9. Composite role và quyền phát sinh gián tiếp
+A token carrying multiple audiences can be accepted at more APIs than intended. If a job only calls `billing-api`, consider emitting only the needed audience and separating identities when call paths have different permission boundaries.
 
-Service account có thể được gán một composite role như:
+Adding an audience does not grant business roles, but it expands the set of resource servers that may consider themselves valid recipients. Therefore, audience mappers must also be reviewed alongside role mappers.
+
+## 9. Composite Roles and Indirectly Derived Permissions
+
+A service account may be assigned a composite role such as:
 
 ```text
 report-operator
@@ -314,24 +314,24 @@ report-operator
   └─ billing-api:invoice-export
 ```
 
-Một thay đổi ở composite có thể làm tập role hiệu lực thay đổi mà người vận hành không sửa trực tiếp service account.
+A change in the composite can alter the effective role set without operators directly editing the service account.
 
-Tương tự, composite trong role scope có thể mở thêm phạm vi. Khi đánh giá token, cần mở rộng cả hai phía:
+Similarly, composites in role scopes can widen the permitted scope. When evaluating a token, expand both sides:
 
 ```text
-Role hiệu lực của danh tính
-Role hiệu lực được phạm vi cho phép
+Identity's effective roles
+Effective roles allowed by scope
 ```
 
-Không dùng một composite quản trị rộng cho job chỉ vì trong đó có role cần dùng. Một thay đổi hợp lệ cho nhóm quản trị có thể vô tình tác động đến danh tính máy.
+Do not use a broad administrative composite for a job just because it contains a needed role. A valid change for an admin group can unintentionally affect machine identities.
 
-Các composite cùng client scope dùng chung nên có chủ sở hữu và quy trình đánh giá ảnh hưởng trước khi sửa.
+Shared composites and shared client scopes should have owners and an impact-assessment process before modification.
 
-## 10. Client scope dùng chung làm tăng phạm vi ảnh hưởng của thay đổi
+## 10. Shared Client Scopes Increase the Blast Radius of Changes
 
-Một client scope có thể được gắn cho nhiều client. Sửa mapper, audience hoặc role scope trong cấu hình dùng chung có thể thay token của nhiều workload cùng lúc.
+A client scope can be attached to multiple clients. Editing mappers, audiences, or role scopes in a shared configuration can alter tokens for many workloads simultaneously.
 
-Ví dụ:
+Example:
 
 ```text
 m2m-common
@@ -340,143 +340,143 @@ m2m-common
   → partner-export
 ```
 
-Nếu thêm một thuộc tính nhạy cảm hoặc một audience vào `m2m-common`, cả ba client có thể chịu ảnh hưởng theo cách scope được áp dụng.
+If a sensitive attribute or an audience is added to `m2m-common`, all three clients may be affected depending on how the scope is applied.
 
-Một quy trình thay đổi nên trả lời:
+A change workflow should answer:
 
-1. Những client nào đang liên kết scope này?
-2. Liên kết là default hay optional?
-3. Service account nào đủ điều kiện sử dụng?
-4. Những claim, role và audience nào thay đổi?
-5. API nào có thể nhận hoặc diễn giải token khác đi?
+1. Which clients link this scope?
+2. Is the link default or optional?
+3. Which service accounts are eligible to use it?
+4. Which claims, roles, and audiences change?
+5. Which APIs might receive or interpret the token differently?
 
-Không đánh giá thay đổi chỉ bằng một token của client đang được sửa.
+Do not evaluate a change using only a token from the single client being worked on.
 
-## 11. Quy trình chẩn đoán khi token thiếu role
+## 11. Diagnostic Workflow When a Token Is Missing a Role
 
-Đi từ nguồn quyền đến nơi thực thi:
+Trace from permission source to enforcement point:
 
-### Bước 1: Kiểm tra đúng principal
+### Step 1: Verify the Correct Principal
 
-Xác nhận request thực sự dùng `client_credentials` và client authentication của đúng workload. Kiểm tra subject, issuer và client liên quan trong token bằng công cụ an toàn.
+Confirm the request actually uses `client_credentials` and the right workload's client authentication. Inspect subject, issuer, and associated client in the token using a safe tool.
 
-Không mở role mapping của một người dùng thông thường rồi coi đó là role của service account.
+Do not open a regular user's role mappings and mistake them for the service account's roles.
 
-### Bước 2: Kiểm tra role hiệu lực
+### Step 2: Check Effective Roles
 
-Xác nhận service account có role trực tiếp hoặc thông qua composite. Phân biệt realm role và client role, cùng client sở hữu role.
+Confirm the service account has the role directly or through a composite. Distinguish realm roles from client roles, and identify the client owning the role.
 
-Hai client có thể đều có role tên `read`; đó không phải một role duy nhất trên toàn realm.
+Two clients can both have a role named `read`; that is not a single realm-wide role.
 
-### Bước 3: Kiểm tra phạm vi phát hành
+### Step 3: Check Issuance Scope
 
-Xem Full Scope Allowed, role scope trực tiếp và các client scope default hoặc optional thực sự áp dụng. Tìm cả các đường cấp phạm vi gián tiếp qua composite.
+Inspect Full Scope Allowed, direct role scopes, and the default or optional client scopes actually applied. Look for indirect scoping paths via composites as well.
 
-### Bước 4: Kiểm tra mapper
+### Step 4: Check Mappers
 
-Mapper phát role có nằm trong tập cấu hình áp dụng không? Nó có phát vào access token không? Tên claim và cấu trúc có đúng hợp đồng API không?
+Is the role-emitting mapper included in the applied configuration set? Does it emit into access tokens? Do claim name and structure match the API contract?
 
-Nếu scope có điều kiện áp dụng theo role, xác nhận service account thỏa điều kiện đó.
+If a scope has a role-based application condition, confirm the service account satisfies it.
 
-### Bước 5: Xin token mới
+### Step 5: Request a New Token
 
-Một token đã ký không tự cập nhật sau khi sửa role hoặc mapper. Dùng token mới để kiểm tra cấu hình mới; không chỉ giải mã lại token cũ.
+A signed token does not update itself after roles or mappers are edited. Use a newly issued token to verify the new configuration; do not just re-decode an old token.
 
-### Bước 6: Kiểm tra tại API
+### Step 6: Check at the API
 
-Nếu token đã đúng mà vẫn bị từ chối, kiểm tra audience, issuer, thời hạn và cách API đọc role hoặc scope. Không cấp thêm quyền để che một lỗi đọc sai claim.
+If the token is already right yet still rejected, check audience, issuer, expiration, and how the API reads roles or scopes. Do not grant extra permissions to mask a claim-parsing bug.
 
-## 12. Quy trình chẩn đoán khi token có quá nhiều quyền
+## 12. Diagnostic Workflow When a Token Has Too Many Permissions
 
-Khi một role ngoài ý định xuất hiện, kiểm tra theo thứ tự:
+When an unintended role appears, check in order:
 
-- Service account có role đó trực tiếp hay qua composite nào?
-- Full Scope Allowed có mở toàn bộ phạm vi không?
-- Role scope trực tiếp trên client có cho phép role đó không?
-- Scope mặc định nào đang mở phạm vi?
-- Optional scope nào đã được yêu cầu và có hiệu lực?
-- Một composite trong role scope có chứa role đó không?
-- Mapper nào đang phát claim mà API hiểu là quyền?
+- Does the service account have that role directly or via any composite?
+- Is Full Scope Allowed opening the entire scope?
+- Does a direct role scope on the client allow that role?
+- Which default scope opens that scope?
+- Which optional scope was requested and took effect?
+- Does a composite in the role scope contain that role?
+- Which mapper is emitting a claim the API interprets as a permission?
 
-Không chỉ xóa tên role khỏi một scope nếu role vẫn có đường được cho phép từ nơi khác. Cần kiểm tra token mới sau thay đổi và chạy lại các trường hợp phải bị từ chối.
+Do not merely delete the role name from one scope if the role still has an allowed path from elsewhere. Inspect a new token after changes and re-run cases that must be denied.
 
-Với claim tùy chỉnh, kiểm tra cả nguồn dữ liệu và quyền sửa thuộc tính. Role scope không bảo vệ một claim cấp quyền được tạo qua một đường không dựa trên role chuẩn.
+For custom claims, inspect both the data source and attribute modification rights. Role scope does not guard an authorization claim produced via a path outside standard roles.
 
-## 13. Ma trận kiểm thử cần có
+## 13. Required Test Matrix
 
-| Trường hợp | Điều cần chứng minh |
+| Case | What Needs to Be Proven |
 |---|---|
-| Không yêu cầu optional scope | Chỉ có quyền theo cấu hình mặc định và phạm vi đã chọn |
-| Yêu cầu optional scope được cấp | Nhận thêm đúng quyền hoặc claim tương ứng |
-| Yêu cầu scope chưa liên kết | Không mở quyền ngoài chính sách |
-| Scope cho phép role nhưng service account thiếu role | Không tự sinh role còn thiếu |
-| Service account có role nhưng role scope loại trừ | Role không được phát qua mapper role chuẩn của mô hình |
-| Bật Full Scope Allowed trong môi trường thử | Hiểu rõ phần quyền được phát rộng thêm |
-| Bỏ mapper role khỏi tập áp dụng | Hiểu rõ role hiệu lực và claim thực tế khác nhau thế nào |
-| Tên scope không được đưa vào claim `scope` | Không kết luận sai rằng scope không áp dụng |
-| Audience thiếu hoặc sai | API từ chối token |
-| Thay composite hoặc scope dùng chung | Đánh giá được các client bị ảnh hưởng |
-| Token cũ sau khi gỡ quyền | Hành vi phù hợp chính sách token và thu hồi đã xác định |
-| Cùng role nhưng tenant khác | API vẫn kiểm tra phạm vi tài nguyên |
+| Not requesting optional scope | Has only permissions per default configuration and selected scope |
+| Requesting granted optional scope | Receives the exact corresponding additional permissions or claims |
+| Requesting unlinked scope | Does not open permissions beyond policy |
+| Scope allows role but service account lacks role | Does not manufacture the missing role |
+| Service account has role but role scope excludes it | Role is not emitted via the model's standard role mapper |
+| Enabling Full Scope Allowed in test environment | Clear understanding of the additional permissions emitted |
+| Removing role mapper from applied set | Clear understanding of how effective roles and actual claims differ |
+| Scope name omitted from `scope` claim | Do not misdiagnose that the scope was not applied |
+| Missing or wrong audience | API rejects the token |
+| Changing composite or shared scope | Affected clients are evaluated |
+| Old token after permission removal | Behavior matches defined token and revocation policy |
+| Same role but different tenant | API still checks resource scope |
 
-Phép thử cuối cùng phải gọi đúng endpoint API, bao gồm thao tác bị cấm. Chỉ nhìn XML hoặc JSON của token chưa chứng minh API thực thi chính sách đúng.
+The final test must call the actual API endpoints, including forbidden operations. Looking at token XML or JSON alone does not prove the API enforces policy correctly.
 
-## 14. Quyền tối đa của credential cần được đánh giá riêng
+## 14. Maximum Credential Privilege Must Be Evaluated Separately
 
-Workload thường chỉ xin scope đọc không có nghĩa credential của nó chỉ có quyền đọc. Nếu credential có thể xin optional scope xuất dữ liệu, người giữ credential có thể khai thác quyền đó.
+A workload normally requesting only a read scope does not mean its credential has only read privileges. If the credential can request an export optional scope, anyone holding the credential can exploit that permission.
 
-Khi cần ranh giới mạnh hơn giữa hai loại thao tác, cân nhắc client và service account riêng:
+When a stronger boundary is needed between two operation types, consider separate clients and service accounts:
 
 ```text
 report-reader
-  → chỉ đọc
+  → read-only
 
 report-exporter
-  → quyền xuất đã được phê duyệt riêng
+  → separately approved export permission
 ```
 
-Quyết định tách cần dựa vào chủ sở hữu, môi trường chạy, mức nhạy cảm và quy trình vận hành. Optional scope hữu ích để tạo token có phạm vi hẹp theo yêu cầu; nó không tự tạo một bước phê duyệt con người hay một bí mật thứ hai.
+The decision to split should be based on owner, runtime environment, sensitivity, and operational workflow. Optional scopes are useful for producing narrowly scoped tokens on demand; they do not create a human approval step or a second secret.
 
-Cũng cần giới hạn token theo tenant hoặc tài nguyên tại API khi có yêu cầu. Role scope chủ yếu làm việc với role, không tự lọc hàng dữ liệu trong cơ sở dữ liệu ứng dụng.
+Tokens must also be restricted by tenant or resource at the API when required. Role scopes operate primarily on roles and do not automatically filter rows in an application database.
 
-## 15. Thay đổi scope và thu hồi quyền
+## 15. Scope Changes and Permission Revocation
 
-Sửa role mapping, client scope hoặc mapper chủ yếu ảnh hưởng đến các token được phát hành theo cấu hình mới. Access token đã phát hành không tự bị sửa claim.
+Editing role mappings, client scopes, or mappers primarily affects tokens issued under the new configuration. Already-issued access tokens do not have their claims rewritten.
 
-Nếu API xác minh token tự chứa cục bộ và token vẫn còn hạn, quyền cũ có thể tiếp tục được chấp nhận theo chính sách hiện có. Cần xác định thời hạn token cùng cơ chế thu hồi hoặc kiểm tra quyền hiện hành phù hợp cho thao tác nhạy cảm.
+If the API validates self-contained tokens locally and the token remains unexpired, old permissions may continue to be accepted under existing policy. Define appropriate token lifetimes and runtime revocation or permission checks for sensitive operations.
 
-Khi một scope dùng chung vô tình phát hành quyền quá rộng, quy trình xử lý cần gồm:
+When a shared scope accidentally issues overly broad permissions, the remediation workflow should include:
 
-1. Chặn cấu hình cấp quyền sai cho token mới.
-2. Xác định các client và token có thể bị ảnh hưởng.
-3. Đánh giá credential, workload cùng cửa sổ sử dụng token.
-4. Thực hiện biện pháp giới hạn token cũ theo khả năng hệ thống.
-5. Kiểm tra API và dữ liệu đã được truy cập.
+1. Block the misconfigured permission issuance for new tokens.
+2. Identify potentially affected clients and tokens.
+3. Assess credentials, workloads, and the token usage window.
+4. Apply measures to restrict old tokens per system capabilities.
+5. Audit APIs and data that were accessed.
 
-Không coi xóa một optional scope khỏi client là đã làm mọi token cũ mất quyền tức thời.
+Do not assume removing an optional scope from a client immediately strips permissions from all existing tokens.
 
-## 16. Tình huống thực tế
+## 16. Practical Scenario
 
-Một job có service account được cấp `invoice-read` và `invoice-export`. Nhóm tích hợp tạo optional scope `billing-export`, nghĩ rằng token mặc định chỉ có quyền đọc. Tuy nhiên, API nhận token mặc định vẫn thấy cả hai role.
+A job had a service account granted `invoice-read` and `invoice-export`. The integration team created an optional scope `billing-export`, thinking the default token would have only read permission. However, the API receiving the default token still saw both roles.
 
-Điều tra cho thấy Full Scope Allowed đang mở toàn bộ role và mapper phát role vẫn hoạt động. Optional scope chưa trở thành giới hạn phát hành như nhóm kỳ vọng.
+Investigation showed Full Scope Allowed was opening all roles and the role-emitting mapper remained active. The optional scope was not acting as an issuance boundary as the team expected.
 
-Họ tắt Full Scope Allowed cho mô hình này, rà soát role scope trực tiếp cùng các scope mặc định, giữ role đọc ở phạm vi mặc định và role xuất ở optional scope. Sau đó họ xin token mới với và không với `scope=billing-export`, xác minh tập role cùng audience và gọi thử API đọc, xuất, ghi.
+They disabled Full Scope Allowed for this model, reviewed direct role scopes and default scopes, kept the read role in the default scope, and placed the export role in the optional scope. Next, they requested new tokens with and without `scope=billing-export`, verified the role set and audience, and test-called the read, export, and write APIs.
 
-Quyền ghi vẫn bị từ chối vì service account không có role ghi. Nhóm cũng ghi nhận rằng credential của job có khả năng xin quyền xuất; nếu cần tách người vận hành hoặc môi trường thực thi, họ sẽ dùng một client riêng thay vì chỉ dựa vào tên optional scope.
+Write permission remained denied because the service account lacked the write role. The team also noted that the job's credential had the capability to request export permission; if they ever need to separate operators or execution environments, they will use a separate client rather than relying solely on optional scope names.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-Một thiết kế token máy với máy rõ ràng cần có:
+A clear machine-to-machine token design needs:
 
-- Danh sách role hiệu lực của service account.
-- Tập role scope từ client, các scope áp dụng và composite liên quan.
-- Quyết định rõ về Full Scope Allowed.
-- Phân biệt scope mặc định, tùy chọn và điều kiện được áp dụng.
-- Hợp đồng mapper cho role, audience và claim cấp quyền khác.
-- Bằng chứng token mới có đúng tập quyền trong từng request scope.
-- API kiểm tra issuer, audience, thời hạn, quyền và tài nguyên.
-- Đánh giá mức quyền tối đa của credential cùng ảnh hưởng đến client dùng chung.
-- Chính sách đối với token đã phát hành khi quyền thay đổi.
+- A list of effective roles of the service account.
+- The role scope set from the client, applied scopes, and related composites.
+- An explicit decision on Full Scope Allowed.
+- Separation of default scopes, optional scopes, and applied conditions.
+- A mapper contract for roles, audience, and other authorization claims.
+- Evidence that new tokens carry the exact permission set per scope request.
+- API checks for issuer, audience, expiration, permissions, and resources.
+- Assessment of maximum credential privilege and impact on shared clients.
+- A policy for already-issued tokens when permissions change.
 
-Client scope và role scope giúp Keycloak kiểm soát cách quyền của danh tính máy được biểu diễn trong token. Khi hiểu rõ các lớp này, người thiết kế có thể phát hành token đủ cho công việc, kiểm tra được nguyên nhân thiếu quyền và tránh mở rộng quyền ngoài ý định.
+Client scopes and role scopes allow Keycloak to control how a machine identity's permissions are represented in tokens. When these layers are understood, designers can issue tokens sufficient for the job, diagnose missing permissions, and prevent unintended privilege expansion.

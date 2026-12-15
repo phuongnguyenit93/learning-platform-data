@@ -1,76 +1,76 @@
-# Release evidence: xây dựng bộ bằng chứng bảo đảm cho mỗi lần phát hành
+# Release Evidence: Building an Assurance Evidence Package for Every Release
 
-## 1. Release evidence là gì?
+## 1. What Is Release Evidence?
 
-**Release evidence** là tập **bản ghi, kết quả kiểm thử, dữ liệu nguồn, tài liệu phê duyệt và chứng cứ thực thi** được liên kết với **một bản phát hành cụ thể** để người có thẩm quyền đánh giá liệu bản phát hành đó đã đáp ứng các điều kiện bảo mật, chất lượng và vận hành được phê duyệt hay chưa.
+**Release evidence** is the collection of **records, test results, source data, approval documents, and execution proofs** linked to **a specific release** so that an authorized decision-maker can assess whether that release satisfies approved security, quality, and operational conditions.
 
-Một bộ bằng chứng phát hành có giá trị không chỉ trả lời “pipeline có màu xanh không?” mà phải trả lời rõ hơn:
+A valuable release evidence package answers more than “is the pipeline green?”; it must clearly answer:
 
-- **Phát hành cái gì?** Mã nguồn, artifact, container image, cấu hình, dữ liệu và thành phần phụ thuộc nào thực sự được đưa đi?
-- **Xây dựng như thế nào?** Job, runner, toolchain, dependency, tham số và chính sách nào tạo ra artifact?
-- **Đã kiểm tra điều gì?** Những thử nghiệm và scan nào có kết quả gì, đúng trên artifact và phạm vi nào?
-- **Ai quyết định?** Phê duyệt được đưa ra theo đúng thẩm quyền, đối tượng và thời điểm không?
-- **Đã triển khai ở đâu?** Môi trường, account, cluster, region, tenant và phiên bản đang chạy có khớp bản đã kiểm tra không?
-- **Sau phát hành ra sao?** Đã xác nhận chức năng, security controls, telemetry, rollback và những rủi ro còn lại chưa?
+- **What is being released?** Which source code, artifacts, container images, configurations, data, and dependencies are actually being delivered?
+- **How was it built?** Which job, runner, toolchain, dependencies, parameters, and policies produced the artifact?
+- **What was verified?** Which tests and scans ran with what results, on which exact artifact, and within what scope?
+- **Who decided?** Were approvals issued under the right authority, for the right subject, and at the right time?
+- **Where was it deployed?** Do the target environment, account, cluster, region, tenant, and running version match the evaluated build?
+- **What happened post-release?** Have functionality, security controls, telemetry, rollback readiness, and residual risks been confirmed?
 
-Ví dụ, một bản phát hành ứng dụng học trực tuyến có log `build succeeded` nhưng container được deploy được build lại từ nhánh khác sau kiểm thử. Kết quả CI trước đó **không tự chứng minh** container đang chạy là bản đã được đánh giá. Cần nối **source revision → build run → artifact digest → test result → decision → deployment → runtime verification**.
+For example, an e-learning release has a `build succeeded` log, but the deployed container was rebuilt from a different branch after testing. Prior CI results **do not prove** the running container is the evaluated build. You must connect **source revision → build run → artifact digest → test result → decision → deployment → runtime verification**.
 
-Trong chương **Release assurance** của module **SECURITY_SECURITY_ASSURANCE**, việc xây dựng release evidence là một kỹ năng trung tâm để **đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**, từ phân tích rủi ro, yêu cầu, security controls, kiểm thử và audit đến khắc phục finding. Bài học tập trung vào **thiết kế, thu thập, đánh giá và duy trì tính tin cậy** của chứng cứ phát hành, không chỉ lập một checklist để lưu trữ.
+In the **Release assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, building release evidence is a core skill for **evidence-based assessment that the system meets security objectives**, from risk analysis, requirements, security controls, testing, and audit through finding remediation. This lesson focuses on **designing, collecting, evaluating, and preserving the trustworthiness** of release evidence, rather than merely assembling an archival checklist.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt release artifact, release evidence, approval, attestation, test result và kết luận assurance.
-2. Xây dựng **release evidence contract** quy định nguồn, định danh, phạm vi, phiên bản, thời điểm, tiêu chí và người chịu trách nhiệm.
-3. Truy vết artifact từ source tới build, scan, kiểm thử, phê duyệt, triển khai và giám sát sau release.
-4. Xác minh các giới hạn của hash, chữ ký số, provenance, SBOM và scanner report.
-5. Thiết kế chính sách phát hành theo rủi ro, xử lý missing/failed evidence, ngoại lệ và emergency release.
-6. Kiểm tra thực tế tính đầy đủ, toàn vẹn, khả năng tái lập và giá trị kết luận của gói chứng cứ.
+1. Distinguish release artifacts, release evidence, approvals, attestations, test results, and assurance conclusions.
+2. Build a **release evidence contract** specifying sources, identifiers, scope, versions, timestamps, criteria, and owners.
+3. Trace an artifact from source through build, scans, tests, approvals, deployment, and post-release monitoring.
+4. Verify the limitations of hashes, digital signatures, provenance, SBOMs, and scanner reports.
+5. Design risk-based release policies handling missing/failed evidence, exceptions, and emergency releases.
+6. Practically inspect completeness, integrity, reproducibility, and evidentiary value of an evidence package.
 
-## 2. Release evidence là một phần của lập luận assurance
+## 2. Release Evidence Is Part of an Assurance Argument
 
-Một **assurance claim** cho release có thể là:
+An **assurance claim** for a release might read:
 
-> “Phiên bản `order-api@2.8.0` được triển khai tới production trong phạm vi đã xác định, tương ứng với artifact đã được tạo bằng quy trình build được kiểm soát, đã hoàn thành các phép kiểm tra bắt buộc và được cho phép phát hành theo chính sách có hiệu lực.”
+> “Version `order-api@2.8.0` deployed to production within the defined scope corresponds to an artifact produced by a controlled build process, passed all mandatory checks, and was authorized for release under active policy.”
 
-Đây là **tuyên bố cần hỗ trợ**, không tự động là sự thật vì xuất hiện trong release note. Một lập luận điển hình có các điều kiện:
+This is a **claim requiring support**, not automatically true because it appears in release notes. A typical argument includes these supporting conditions:
 
-| Điều kiện cần hỗ trợ | Câu hỏi | Evidence chủ yếu |
+| Condition to Support | Question | Primary Evidence |
 |---|---|---|
-| **Đúng nguồn** | Artifact đến từ revision và repository được duyệt? | Commit ID, merge history, source provenance |
-| **Đúng quá trình build** | Build chạy trong workflow được kiểm soát? | CI run ID, workflow ref, builder identity, provenance |
-| **Đúng artifact** | Artifact được test có phải artifact được phát hành? | Digest, artifact registry, attestation subject |
-| **Đủ kiểm tra** | Test/scan bao phủ yêu cầu bảo mật và điều kiện release? | Test reports, scan results, policy evaluation |
-| **Quyết định hợp lệ** | Đúng người/quy tắc cho đúng bản và scope? | Approval event, risk tier, conditions |
-| **Triển khai đúng đích** | Runtime có chạy digest và config đã cho phép? | Deployment audit, runtime inventory, config snapshot |
-| **Theo dõi sau phát hành** | Không có vi phạm guardrail hoặc hậu quả chưa được xử lý? | Canary metrics, telemetry, validation, incidents |
-| **Quản lý giới hạn** | Các gap/exception đã được ghi và giải quyết đúng thẩm quyền? | Exception register, finding, risk decision |
+| **Right source** | Did the artifact come from an approved revision and repository? | Commit ID, merge history, source provenance |
+| **Right build process** | Did the build run inside a controlled workflow? | CI run ID, workflow ref, builder identity, provenance |
+| **Right artifact** | Is the tested artifact the exact artifact being released? | Digest, artifact registry, attestation subject |
+| **Sufficient checks** | Do tests/scans cover security requirements and release conditions? | Test reports, scan results, policy evaluation |
+| **Valid decision** | Right person/rules for the exact version and scope? | Approval event, risk tier, conditions |
+| **Right deployment target** | Does runtime run the authorized digest and config? | Deployment audit, runtime inventory, config snapshot |
+| **Post-release tracking** | No unaddressed guardrail breaches or adverse consequences? | Canary metrics, telemetry, validation, incidents |
+| **Limitation management** | Are gaps/exceptions recorded and resolved with proper authority? | Exception register, findings, risk decisions |
 
-Những evidence này phải được kết nối bằng **ID, phiên bản và mối quan hệ nhân quả**, không chỉ bỏ chung một thư mục.
+These pieces of evidence must be linked by **IDs, versions, and causal relationships**, not merely dumped into a shared folder.
 
-### 2.1. Phân biệt các loại kết quả
+### 2.1. Distinguishing Result States
 
-- **Evidence available:** dữ liệu hoặc tài liệu đã được thu thập.
-- **Evidence valid:** chứng cứ có nguồn và phạm vi đáng tin, không mâu thuẫn điều kiện bắt buộc.
-- **Test passed:** một phép thử cụ thể đạt tiêu chí trên input/version xác định.
-- **Release authorized:** quyết định cho phép phát hành đúng scope và thời điểm.
-- **Release deployed:** đã có sự kiện triển khai artifact vào một môi trường.
-- **Release verified:** trạng thái triển khai và hậu quả được đánh giá theo yêu cầu sau deploy.
-- **Release assurance supported:** toàn bộ claim cần thiết có đủ cơ sở, ngoại lệ và giới hạn được công khai.
+- **Evidence available:** data or records have been collected.
+- **Evidence valid:** evidence comes from a trustworthy source and scope without contradicting mandatory conditions.
+- **Test passed:** a specific check met its criteria on defined inputs/version.
+- **Release authorized:** decision permitting release for an exact scope and time.
+- **Release deployed:** a deployment event delivered the artifact into an environment.
+- **Release verified:** post-deploy state and effects were evaluated against requirements.
+- **Release assurance supported:** all required claims have adequate basis, with exceptions and limitations disclosed.
 
-Không dùng trạng thái `approved` của ticket để suy ra tất cả test đã đạt. Không dùng trạng thái `deployed` để suy ra bản đang chạy an toàn; cũng không vì có mọi file trong manifest mà tự kết luận kiểm soát hiệu quả.
+Do not use a ticket's `approved` status to infer all tests passed. Do not use `deployed` status to infer the running build is secure; nor assume controls are effective simply because every file listed in a manifest is present.
 
-## 3. Chuỗi truy vết của một bản phát hành
+## 3. Traceability Chain of a Release
 
-Một sơ đồ tổng quan:
+An overview diagram:
 
 ```mermaid
 flowchart LR
     S["Source revision + reviews"] --> B["Build run + provenance"]
     B --> A["Artifact + immutable digest"]
-    A --> T["Tests, scans và SBOM"]
+    A --> T["Tests, scans and SBOM"]
     T --> G{"Release policy/gate"}
     G -->|Pass + authorization| D["Deployment event"]
-    G -->|Fail/unknown| H["Block hoặc exception theo thẩm quyền"]
+    G -->|Fail/unknown| H["Block or exception per authority"]
     D --> R["Runtime version + config"]
     R --> V["Post-release verification"]
     V --> C["Assurance conclusion + evidence archive"]
@@ -78,37 +78,37 @@ flowchart LR
     F --> C
 ```
 
-Các cạnh là **liên kết cần chứng minh**, không phải giả định. Ví dụ:
+Edges represent **links that must be proven**, not assumed. For example:
 
-- Từ `source_revision` tới `build_run`: build log hoặc provenance phải gắn đúng nguồn.
-- Từ `build_run` tới `artifact_digest`: output digest phải thuộc run, không chỉ là tag `latest`.
-- Từ `artifact_digest` tới `scan_report`: scanner phải phân tích đúng subject hoặc có giải thích về phương pháp mapping.
-- Từ `approval` tới `deployment`: quyết định phải hợp lệ với bản, scope và thời điểm triển khai.
-- Từ `deployment` tới `runtime`: phải có kiểm tra trạng thái thực, không chỉ dựa trên request tới orchestrator.
+- From `source_revision` to `build_run`: build logs or provenance must bind to the exact source.
+- From `build_run` to `artifact_digest`: the output digest must belong to the run, not just a `latest` tag.
+- From `artifact_digest` to `scan_report`: the scanner must analyze the exact subject or document its mapping method.
+- From `approval` to `deployment`: the decision must be valid for the version, scope, and deployment time.
+- From `deployment` to `runtime`: actual state checks are required, not just an orchestrator request.
 
-Một lỗ hổng giữa hai cạnh có thể làm giảm assurance của cả release dù những bản ghi riêng lẻ đều hợp lệ.
+A break between any two edges can undermine assurance for the entire release even if individual records appear valid.
 
-## 4. Định danh release: tag, version và digest không giống nhau
+## 4. Release Identifiers: Tag, Version, and Digest Are Not the Same
 
-Một release thường có nhiều định danh:
+A release typically has several identifiers:
 
-| Định danh | Thường dùng để | Giới hạn |
+| Identifier | Typically Used For | Limitations |
 |---|---|---|
-| **Product version** | Giao tiếp với người dùng và quản lý tương thích | Có thể được build lại với artifact khác |
-| **Release ID** | Nhóm các artifact/config/change trong một đợt | Cần mapping sang từng thành phần |
-| **Git tag/branch** | Tham chiếu nguồn thuận tiện | Có thể bị sửa nếu không bảo vệ; không đại diện toàn bộ build input |
-| **Commit SHA** | Chỉ một revision trong hệ thống quản lý phiên bản | Không tự chứng minh builder, dependencies hoặc artifact output |
-| **Build run ID** | Truy vết một lần chạy pipeline | Một run có thể tạo nhiều outputs |
-| **Artifact digest** | Định danh nội dung artifact qua hàm băm | Không tự chứng minh nội dung an toàn hoặc được build từ nguồn nào |
-| **Container image tag** | Địa chỉ dễ đọc trong registry | Có thể được gán lại; cần resolve sang digest |
-| **Deployment ID** | Định danh một hành động rollout | Có thể triển khai nhiều artifact hoặc một phần thành công |
-| **Runtime revision** | Điều thực sự đang chạy tại một thời điểm | Có thể khác trạng thái yêu cầu khi rollout chưa xong |
+| **Product version** | Communicating with users and managing compatibility | Can be rebuilt into different artifacts |
+| **Release ID** | Grouping artifacts/configs/changes in one release | Must map to each individual component |
+| **Git tag/branch** | Convenient source reference | Mutable unless protected; does not represent all build inputs |
+| **Commit SHA** | Pointing to a revision in version control | Does not prove builder, dependencies, or artifact output |
+| **Build run ID** | Tracing a single pipeline execution | One run can produce multiple outputs |
+| **Artifact digest** | Identifying artifact contents via cryptographic hash | Does not prove contents are safe or built from a specific source |
+| **Container image tag** | Human-readable registry address | Can be reassigned; must resolve to digest |
+| **Deployment ID** | Identifying a rollout action | Can deploy multiple artifacts or succeed partially |
+| **Runtime revision** | What is actually running at a point in time | Can differ from requested state during incomplete rollout |
 
-**Một release ID có thể cần một manifest nhiều thành phần**: backend image, frontend assets, migration scripts, IaC revision, policy bundle, feature flags và cấu hình runtime. Không giả định “một phiên bản ứng dụng = một file”.
+**One release ID may require a multi-component manifest**: backend image, frontend assets, migration scripts, IaC revision, policy bundle, feature flags, and runtime config. Never assume “one application version = one file”.
 
-### 4.1. Ví dụ định danh tối thiểu
+### 4.1. Minimal Identifier Example
 
-Một gói chứng cứ có thể ghi:
+An evidence package might record:
 
 - `release_id: REL-2026-044`
 - `service_id: learning-order-api`
@@ -119,309 +119,309 @@ Một gói chứng cứ có thể ghi:
 - `target_environment: production`
 - `release_policy_version: release-policy-v5`
 
-Các giá trị trên chỉ minh họa cấu trúc; `<digest>` là **placeholder, không phải digest thực**. Khi thu thập evidence thật, phải lưu digest đã tính và có khả năng đối chiếu trực tiếp với registry/runtime.
+These values illustrate structure only; `<digest>` is a **placeholder, not a real digest**. When collecting real evidence, store computed digests and cross-check them directly against the registry and runtime.
 
-## 5. Release evidence khác Change approval thế nào?
+## 5. How Does Release Evidence Differ from Change Approval?
 
-**Change approval** tập trung vào **quyết định cho phép thay đổi**; **release evidence** là **bộ chứng cứ toàn diện cho một bản phát hành**.
+**Change approval** focuses on the **authorization decision for a change**; **release evidence** is the **comprehensive evidentiary package for a release**.
 
-Một release có thể gồm nhiều change requests; một change request có thể cần nhiều deployment ở các region, tenant hoặc đợt canary. Vì vậy:
+One release may comprise multiple change requests; one change request may require multiple deployments across regions, tenants, or canary stages. Therefore:
 
-- Approval phải gắn với **đúng phạm vi và artifact**; có phê duyệt không thay thế security tests.
-- Release evidence bao gồm **provenance, build integrity, test results, dependency evidence, approval, execution và post-release validation**.
-- Nếu deployment không khớp version đã phê duyệt, release evidence phải ghi sai lệch chứ không sửa lại bản ghi duyệt cho trùng.
-- Một lần rollback hoặc hotfix có thể là **release event mới** với yêu cầu evidence thích hợp; không mặc định kế thừa trọn gói approval của bản trước.
+- Approvals must bind to the **exact scope and artifact**; having approval does not replace security tests.
+- Release evidence includes **provenance, build integrity, test results, dependency evidence, approvals, execution, and post-release validation**.
+- If deployment does not match the approved version, release evidence must record the discrepancy rather than editing the approval record to match.
+- A rollback or hotfix can constitute a **new release event** with appropriate evidence requirements; do not assume full inheritance of a prior version's approval.
 
-Đặc biệt, **release được phép** và **release đủ assurance** có thể là hai trạng thái riêng. Có thể một bản emergency được triển khai theo quyền khẩn đã định nghĩa, nhưng một số phép thử chưa kịp chạy; hồ sơ cần thể hiện phần chưa biết, rủi ro và kế hoạch hoàn tất xác minh.
+Notably, **authorized release** and **sufficiently assured release** can be distinct states. An emergency release may deploy under pre-defined emergency authority while certain tests remain pending; the record must expose unknowns, risks, and the plan to complete verification.
 
-## 6. Thiết kế release evidence contract
+## 6. Designing a Release Evidence Contract
 
-**Evidence contract** là đặc tả các bằng chứng **bắt buộc hoặc điều kiện** cho từng loại release, với định nghĩa trường, nguồn, tần suất, phương pháp kiểm tra và tiêu chí sử dụng.
+An **evidence contract** specifies **mandatory or conditional** evidence per release type, defining fields, sources, cadence, verification methods, and acceptance criteria.
 
-| Trường trong contract | Nội dung |
+| Contract Field | Content |
 |---|---|
-| `release_id` | Định danh release và mối liên hệ change/deployment |
+| `release_id` | Release identifier and change/deployment relationships |
 | `scope` | Service, repo, artifact, environment, region, tenant, data |
-| `release_type` | Planned, standard, emergency, hotfix, rollback, config-only... |
-| `risk_tier` | Mức rủi ro theo policy có hiệu lực |
-| `required_claims` | Các phát biểu phải được hỗ trợ trước/sau deploy |
+| `release_type` | Planned, standard, emergency, hotfix, rollback, config-only, etc. |
+| `risk_tier` | Risk tier under active policy |
+| `required_claims` | Propositions that must be supported pre-/post-deploy |
 | `required_evidence_items` | Source/build/test/scan/approval/deploy/monitoring |
-| `authoritative_sources` | Hệ thống nguồn chính và cách truy xuất |
-| `subject_binding` | Khóa liên kết bằng chứng tới artifact/diff/version |
-| `temporal_semantics` | As-of, thời kỳ, expiry, thời gian test và cutoff |
-| `acceptance_rules` | Pass/fail/inconclusive, ngưỡng và điều kiện chặn |
+| `authoritative_sources` | Primary source systems and retrieval methods |
+| `subject_binding` | Keys linking evidence to artifact/diff/version |
+| `temporal_semantics` | As-of, period, expiry, test timing, and cutoff |
+| `acceptance_rules` | Pass/fail/inconclusive, thresholds, and blocking conditions |
 | `quality_requirements` | Completeness, provenance, signature verification, data lag |
-| `exception_process` | Thẩm quyền, hạn, rủi ro, bù trừ và retest |
-| `owners` | Người tạo bằng chứng, reviewer, release authority, risk owner |
-| `retention_and_access` | Nơi lưu, hạn, phân quyền, bảo mật và audit trail |
-| `review_triggers` | Khi code/config, pipeline, dependency hoặc scope đổi |
+| `exception_process` | Authority, expiry, risk, compensating controls, and retest |
+| `owners` | Evidence producer, reviewer, release authority, risk owner |
+| `retention_and_access` | Storage, retention, RBAC, confidentiality, and audit trail |
+| `review_triggers` | When code/config, pipeline, dependencies, or scope change |
 
-Không nhất thiết có hàng trăm item cho mọi thay đổi; contract nên **risk-based và có phần bắt buộc tối thiểu**. Những phần không áp dụng phải có căn cứ và thẩm quyền, không mặc định `N/A` vì công cụ không xuất được.
+Not every change needs hundreds of items; the contract should be **risk-based with a mandatory baseline**. Non-applicable items require justification and authority, never defaulting to `N/A` simply because a tool cannot export them.
 
-### 6.1. Bộ yêu cầu nền tảng thường có
+### 6.1. Common Baseline Requirements
 
-Một bộ evidence cơ bản có thể gồm:
+A foundational evidence set often includes:
 
-1. Định danh chính xác release và artifact được deploy.
-2. Source revision và lịch sử review phù hợp.
-3. Build run và provenance/builder theo mức bảo đảm yêu cầu.
-4. Test outcomes và coverage theo policy.
-5. Security scans và cách xử lý phát hiện trọng yếu.
-6. Dependency/SBOM hoặc thông tin thành phần theo yêu cầu áp dụng.
-7. Phê duyệt/decision có thẩm quyền và các exception hợp lệ.
-8. Deployment audit, runtime version, post-deploy checks.
-9. Findings, rollback/recovery và kết quả sau phát hành.
-10. Manifest, metadata nguồn, retention và khả năng tái kiểm toán.
+1. Exact identification of the release and deployed artifacts.
+2. Source revision and appropriate review history.
+3. Build run and provenance/builder meeting the required assurance level.
+4. Test outcomes and coverage per policy.
+5. Security scans and dispositions for critical findings.
+6. Dependency/SBOM or component inventory per applicable requirements.
+7. Authorized approvals/decisions and valid exceptions.
+8. Deployment audit, runtime version, and post-deploy checks.
+9. Findings, rollback/recovery, and post-release outcomes.
+10. Manifest, source metadata, retention, and re-auditability.
 
-Đây là **khung gợi ý**; tổ chức cần điều chỉnh theo threat model và nghĩa vụ, không gắn nhãn một danh sách cố định là “bộ bằng chứng bắt buộc cho mọi hệ thống”.
+This is a **suggested framework**; organizations must tailor it to their threat model and obligations, rather than labeling a fixed list as “mandatory evidence for every system”.
 
-## 7. Evidence tại tầng source control
+## 7. Evidence at the Source Control Layer
 
-Với release dựa trên code, cần xác định **đúng nguồn được đưa vào build**:
+For code-based releases, verify the **exact source fed into the build**:
 
-- Repository và tổ chức sở hữu, URL hoặc định danh nội bộ đã kiểm soát.
-- Commit ID đầy đủ, tag và lịch sử bảo vệ tag/branch.
-- Pull request hoặc change set, author/reviewer, bản diff đã review.
-- Review status, checks bắt buộc, branch protection có hiệu lực tại thời điểm merge.
-- Các commit bổ sung sau review, cách invalidate approval.
-- Thay đổi đặc quyền như CI workflow, policy evaluator, deployment manifest, secrets references.
-- Thành phần sinh tự động hoặc lấy từ upstream không nằm trong repo chính.
-- Quyền push, merge và quyền admin sửa quy tắc review.
+- Repository and owning organization, URL, or controlled internal identifier.
+- Full commit ID, tags, and branch/tag protection history.
+- Pull request or change set, author/reviewer, and reviewed diff.
+- Review status, required checks, and branch protection active at merge time.
+- Additional commits after review and how approvals are invalidated.
+- Privileged changes such as CI workflows, policy evaluators, deployment manifests, and secret references.
+- Auto-generated components or upstream pulls outside the primary repo.
+- Push, merge, and admin permissions capable of modifying review rules.
 
-Ví dụ, báo cáo scan trên commit `A` không tự áp dụng cho release từ commit `B` nếu B có thay đổi dependencies hoặc build scripts. Kể cả khi mã nguồn ứng dụng giống nhau, một workflow đã đổi có thể thay đổi toolchain và output.
+For instance, a scan report on commit `A` does not automatically apply to a release from commit `B` if B modifies dependencies or build scripts. Even when application source is identical, a modified workflow can change the toolchain and output.
 
-### 7.1. Source review không chứng minh toàn bộ artifact
+### 7.1. Source Review Does Not Prove the Entire Artifact
 
-Commit hash nhận diện **nội dung trong repository**, không chứng minh:
+A commit hash identifies **content in the repository**, not:
 
-- Các package tải khi build đúng phiên bản đã dự kiến.
-- Build chạy trên runner đáng tin.
-- Một binary blob trong dependency cache không bị thay.
-- Artifact chưa bị thay giữa build và release.
-- Deploy thực sự chạy artifact đã được review.
+- That packages fetched during the build matched intended versions.
+- That the build executed on a trusted runner.
+- That a binary blob in the dependency cache was not altered.
+- That the artifact was not swapped between build and release.
+- That deployment actually runs the reviewed artifact.
 
-Vì vậy source evidence là **một mắt xích**, không phải kết luận supply-chain integrity cuối cùng.
+Source evidence is therefore **one link**, not a final conclusion on supply-chain integrity.
 
-## 8. Build evidence và provenance
+## 8. Build Evidence and Provenance
 
-**Build provenance** mô tả **artifact được tạo từ nguồn nào, bằng quy trình và môi trường gì, bởi thực thể nào, với input và output nào**. Nó giúp người đánh giá truy vết từ sản phẩm được phát hành về quá trình tạo ra nó.
+**Build provenance** describes **which source an artifact came from, via which process and environment, by which entity, and with which inputs and outputs**. It lets reviewers trace from a released product back to its creation process.
 
-Thông tin có giá trị:
+Valuable metadata includes:
 
-| Nhóm | Metadata |
+| Group | Metadata |
 |---|---|
 | **Identity** | Pipeline/project ID, builder identity, run ID |
-| **Source** | Repository, revision, nhánh/tag và policy để lấy nguồn |
+| **Source** | Repository, revision, branch/tag, and source retrieval policy |
 | **Invocation** | Workflow version, build parameters, trigger, actor |
 | **Materials** | Dependencies, base images, build tools, configuration inputs |
-| **Environment** | Runner type, isolation/trust boundary, quyền và secrets handling |
-| **Outputs** | Artifact IDs, digests, target registry và publish event |
+| **Environment** | Runner type, isolation/trust boundary, privileges, and secrets handling |
+| **Outputs** | Artifact IDs, digests, target registry, and publish event |
 | **Timestamp** | Build start/end, provenance emission time |
-| **Integrity/authenticity** | Signature/attestation và dữ liệu để xác minh người ký |
-| **Policy** | Quy tắc builder được tin cậy, nguồn được phép và điều kiện gate |
+| **Integrity/authenticity** | Signature/attestation and data to verify the signer |
+| **Policy** | Rules for trusted builders, allowed sources, and gate conditions |
 
-Một CI log ghi “build from branch main” thường kém tin cậy hơn một record có **commit bất biến và output digest** gắn với một builder identity có thể xác minh. Tuy nhiên, **provenance được tạo bởi một runner có thể bị kẻ tấn công điều khiển** vẫn có giới hạn; độ tin cậy phải xét cả **nơi sinh provenance, quyền ký, khả năng sửa log và bảo vệ pipeline**.
+A CI log saying “build from branch main” is far less trustworthy than a record with an **immutable commit and output digest** tied to a verifiable builder identity. Still, **provenance generated by a runner that an attacker can control** remains limited; trust depends on **where provenance is generated, signing privileges, log mutability, and pipeline protection**.
 
-### 8.1. Source-to-artifact là quan hệ cần kiểm chứng
+### 8.1. Source-to-Artifact Is a Relationship Requiring Verification
 
-Một claim ví dụ:
+An example claim:
 
-> “Image `sha256:...` trong registry được tạo bởi pipeline cho phép từ commit S, với các input và policy đã được phê duyệt.”
+> “Image `sha256:...` in the registry was produced by an authorized pipeline from commit S, with approved inputs and policies.”
 
-Các phép kiểm tra tương ứng:
+Corresponding verification checks:
 
-1. Chữ ký/attestation có subject là **digest đang định phát hành**.
-2. Builder identity thuộc danh sách được tổ chức tin cậy.
-3. Workflow và source revision đúng rule.
-4. Input quan trọng được ghi và không có dependence không kiểm soát trái policy.
-5. Provenance được phát hành cùng thời điểm build hoặc có chứng cứ nguồn phù hợp.
-6. Registry không thay subject giữa lúc duyệt và triển khai.
+1. Signature/attestation subject matches the **digest proposed for release**.
+2. Builder identity belongs to the organization's trusted list.
+3. Workflow and source revision comply with rules.
+4. Key inputs are recorded with no policy-violating uncontrolled dependencies.
+5. Provenance was emitted at build time or backed by matching source proof.
+6. Registry did not swap the subject between approval and deployment.
 
-**Build reproducibility** (khả năng tạo lại cùng output từ các input/điều kiện xác định) là một thuộc tính có giá trị nhưng **không phải điều kiện mặc định của mọi release**. Một số build có timestamp, metadata hoặc nguồn không hoàn toàn deterministic. Khi yêu cầu reproducibility, phải định nghĩa phạm vi và cách đối chiếu, không tự coi hai build khác digest là bằng chứng tấn công.
+**Build reproducibility** (recreating identical output from defined inputs/conditions) is valuable, though **not a default requirement for all releases**. Some builds include timestamps, metadata, or non-deterministic inputs. When requiring reproducibility, define its scope and comparison method rather than assuming any digest difference proves an attack.
 
-## 9. Artifact digest, checksum và chữ ký số
+## 9. Artifact Digests, Checksums, and Digital Signatures
 
-Ba khái niệm có vai trò khác nhau:
+These three mechanisms serve distinct roles:
 
-| Cơ chế | Có thể hỗ trợ | Không tự chứng minh |
+| Mechanism | What It Supports | What It Does Not Prove on Its Own |
 |---|---|---|
-| **Hash/checksum** | Hai bản dữ liệu có cùng nội dung khi so theo hàm băm phù hợp | Ai tạo file, nguồn code, kiểm thử và tính an toàn |
-| **Digital signature** | Một thực thể nắm khóa đã ký dữ liệu/subject; hỗ trợ phát hiện sửa đổi | Người ký đã review đúng nội dung hoặc ký trong hệ thống đáng tin |
-| **Signed attestation** | Một chủ thể tuyên bố metadata về subject theo định dạng có kiểm chứng | Mọi trường metadata đều đúng nếu nguồn sinh có thể bị chiếm |
+| **Hash/checksum** | Two byte sequences match under an appropriate hash function | Who created the file, source code, tests, or safety |
+| **Digital signature** | An entity holding a key signed the data/subject; aids tamper detection | That the signer reviewed the content or signed on a trusted system |
+| **Signed attestation** | An actor states metadata about a subject in a verifiable format | That all metadata fields are true if the generator could be compromised |
 
-Để kiểm chứng chữ ký hoặc attestation phải xem **đúng subject digest, identity/key, trust root, chính sách chấp nhận, thời điểm và trạng thái chứng thực**. Chữ ký hợp lệ bởi một khóa không thuộc trust policy không nên được coi là pass.
+Verifying a signature or attestation requires checking the **exact subject digest, identity/key, trust root, acceptance policy, timestamp, and verification status**. A valid signature from a key outside the trust policy must not count as a pass.
 
-Nếu lưu `image:app:latest`, tag có thể bị thay; nên resolve và đối chiếu **image digest**. Nếu release cần nhiều artifact, mỗi artifact có digest và evidence riêng.
+Storing `image:app:latest` allows the tag to move; resolve and compare the **image digest**. If a release spans multiple artifacts, each artifact has its own digest and evidence.
 
-### 9.1. Ví dụ kiểm tra checksum đơn giản
+### 9.1. Simple Checksum Verification Example
 
-Trên môi trường có công cụ `sha256sum`, có thể tính hash file:
+In an environment with `sha256sum`, you can compute a file hash:
 
 ```bash
 sha256sum dist/order-api.jar
 ```
 
-Trên PowerShell, có thể dùng:
+On PowerShell, you can use:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath ".\dist\order-api.jar"
 ```
 
-Hai lệnh chỉ **tính hash của file đang có**. Chúng không xác minh nguồn, không quét mã độc, không xác thực release authorization. Để kiểm tra integrity, phải so hash với **giá trị chuẩn được lưu và bảo vệ độc lập**, không chỉ tính một hash rồi tự cho rằng file hợp lệ.
+Both commands only **compute the hash of the file on disk**. They do not verify provenance, scan for malware, or authenticate release authorization. To verify integrity, compare the hash against an **authoritative reference value stored and protected independently**, rather than computing a hash and assuming the file is valid.
 
-## 10. Software Bill of Materials (SBOM) và dependency evidence
+## 10. Software Bill of Materials (SBOM) and Dependency Evidence
 
-**SBOM** là danh mục thành phần phần mềm và quan hệ phụ thuộc trong một sản phẩm/build theo phạm vi và định dạng đã định. Những định dạng thường gặp là **SPDX** và **CycloneDX**; lựa chọn tùy công cụ, nghĩa vụ và nhu cầu đối chiếu.
+An **SBOM** is an inventory of software components and dependency relationships in a product/build within a defined scope and format. Common formats are **SPDX** and **CycloneDX**; selection depends on tooling, obligations, and matching needs.
 
-Các câu hỏi assurance quan trọng:
+Key assurance questions:
 
-- SBOM có gắn với **đúng artifact digest/build** hay chỉ là danh sách dependencies từ repository?
-- Có cả direct, transitive dependencies và thành phần thực sự được đóng gói không?
-- Có bao phủ base image, runtime libs, native binaries, vendored code hoặc dynamic-loaded components cần thiết?
-- Thành phần có định danh và version đủ để đối chiếu cảnh báo không?
-- SBOM sinh khi nào, bằng công cụ nào, và có thể kiểm tra provenance không?
-- Có trường hợp thiếu/unknown component được báo minh bạch không?
-- Khi một dependency được cập nhật sau build, SBOM cũ có còn áp dụng?
+- Is the SBOM bound to the **exact artifact digest/build**, or merely a list of repository dependencies?
+- Does it include direct, transitive dependencies, and actually packaged components?
+- Does it cover base images, runtime libs, native binaries, vendored code, or dynamically loaded components as required?
+- Do components have sufficient identifiers and versions to match advisories?
+- When and by which tool was the SBOM generated, and can its provenance be verified?
+- Are missing/unknown components disclosed transparently?
+- If a dependency updates post-build, does the old SBOM still apply?
 
-**SBOM không phải scan report và cũng không phải danh sách lỗ hổng đã xử lý.** Một SBOM đầy đủ giúp quan sát thành phần; việc đánh giá CVE, exploitability, license/usage hoặc nghĩa vụ khác cần quy trình và dữ liệu bổ sung.
+**An SBOM is neither a scan report nor a list of remediated vulnerabilities.** A complete SBOM provides component visibility; assessing CVEs, exploitability, license/usage, or other obligations requires additional processes and data.
 
-### 10.1. Dependency lock file chưa phải toàn bộ SBOM
+### 10.1. A Dependency Lockfile Is Not a Full SBOM
 
-Một lock file hỗ trợ việc ghi phiên bản dependency được resolver chọn, nhưng có thể không thấy thư viện đã được build sẵn trong base image hoặc binary độc lập. Một SBOM chỉ chạy trên source có thể thiếu runtime components; ngược lại, phân tích binary/image có thể không đủ metadata để nhận diện tất cả package. Có thể cần kết hợp các nguồn và ghi **phạm vi/giới hạn**.
+A lockfile records versions selected by a resolver, yet may miss libraries pre-installed in a base image or standalone binaries. A source-only SBOM can miss runtime components; conversely, binary/image analysis may lack metadata to identify every package. Multiple sources may need to be combined, with **scope and limitations** documented.
 
-## 11. Evidence cho security testing
+## 11. Evidence for Security Testing
 
-Release evidence phải thể hiện **test nào đã chạy, trên input/version nào, điều kiện nào và kết quả gì**.
+Release evidence must show **which tests ran, on which inputs/version, under what conditions, and with what results**.
 
-| Loại test | Claim thường hỗ trợ | Evidence mong đợi | Giới hạn |
+| Test Type | Claim Usually Supported | Expected Evidence | Limitations |
 |---|---|---|---|
-| **Unit tests** | Logic đơn vị đáp ứng các trường hợp kiểm thử | Test runner result, commit/artifact ref | Không đủ chứng minh an toàn end-to-end |
-| **Integration tests** | Các thành phần liên hệ đúng | Run ID, môi trường, fixtures, kết quả | Có thể khác production |
-| **Authentication/authorization tests** | Quyền truy cập đúng role và chính sách | Positive/negative results, identity scope | Dễ bỏ qua đường API/legacy |
-| **SAST** | Phân tích tĩnh phát hiện một số mẫu lỗi trong source | Tool/version, rule set, report, finding disposition | False positive/false negative; không bao phủ mọi hành vi |
-| **DAST/API testing** | Kiểm tra hành vi runtime ở endpoint thuộc scope | Target build/version, URL scope, result | Có thể thiếu endpoint hoặc yêu cầu auth phức tạp |
-| **SCA/dependency scanning** | Đánh giá thành phần theo cơ sở dữ liệu phát hiện | SBOM/dependency set, tool/db timestamp, findings | Không chứng minh exploitability của mọi finding |
-| **Container/IaC scanning** | Kiểm tra image/config/policy | Digest/manifest, rules, severity | Snapshot có thể lệch runtime |
-| **Secret scanning** | Tìm dấu hiệu secret bị lộ trong scope | Rule scope, finding review, result | Không bảo đảm không còn secret ở nơi không quét |
-| **Threat-based security tests** | Kiểm tra đường tấn công cụ thể | Threat ID, test case, evidence và limits | Chỉ hỗ trợ kịch bản đã thử |
-| **Performance/resilience tests** | Độ ổn định, tải, failure handling | Workload profile, metrics, test environment | Không tự chứng minh mọi production condition |
+| **Unit tests** | Unit logic meets test cases | Test runner result, commit/artifact ref | Insufficient for end-to-end security |
+| **Integration tests** | Components interact properly | Run ID, environment, fixtures, results | May differ from production |
+| **Authentication/authorization tests** | Access adheres to roles and policies | Positive/negative results, identity scope | Easy to miss legacy/alternate API paths |
+| **SAST** | Static analysis finds specific bug patterns in source | Tool/version, rule set, report, finding disposition | False positives/negatives; does not cover all behaviors |
+| **DAST/API testing** | Runtime behavior on in-scope endpoints | Target build/version, URL scope, result | May miss endpoints or complex auth flows |
+| **SCA/dependency scanning** | Evaluates components against advisory databases | SBOM/dependency set, tool/db timestamp, findings | Does not prove exploitability of all findings |
+| **Container/IaC scanning** | Checks images/configs/policies | Digest/manifest, rules, severity | Snapshot may drift from runtime |
+| **Secret scanning** | Detects potential exposed secrets in scope | Rule scope, finding review, result | Does not guarantee zero secrets in unscanned areas |
+| **Threat-based security tests** | Exercises specific attack paths | Threat ID, test case, evidence, and limits | Supports only tested scenarios |
+| **Performance/resilience tests** | Stability, load, failure handling | Workload profile, metrics, test environment | Does not prove all production conditions |
 
-Một bản scan với `0 critical` không có nghĩa **không có lỗ hổng nghiêm trọng**. Cần xem coverage, dữ liệu scanner, exclusions, suppression, run failure và thời gian cập nhật. Một lần chạy `success` có thể chỉ có nghĩa **công cụ hoàn thành**, không phải “mọi finding đã được xử lý”.
+A scan showing `0 critical` does not mean **there are no critical vulnerabilities**. Inspect coverage, scanner database freshness, exclusions, suppressions, run failures, and timestamps. A run status of `success` may simply mean **the tool finished executing**, not “all findings are resolved”.
 
-### 11.1. Mapping test với requirement
+### 11.1. Mapping Tests to Requirements
 
-Ví dụ requirement: “Không có đường API quản trị production cho phép một danh tính ngoài role được duyệt thực hiện thao tác thay đổi cấu hình.”
+Example requirement: “No production administrative API route allows an identity outside approved roles to modify configuration.”
 
-Evidence mạnh hơn khi có:
+Stronger evidence includes:
 
-1. Danh mục API thuộc scope và phương thức yêu cầu quyền.
-2. Positive test cho danh tính được cấp quyền.
-3. Negative test cho danh tính không được phép.
-4. Test quyền thừa hoặc tenant cross-boundary theo threat model.
-5. API/build version và policy configuration.
-6. Kết quả thực tế, test ID, thời gian, môi trường và giới hạn.
-7. Test sau release nếu config/proxy/runtime ảnh hưởng enforcement.
+1. Inventory of in-scope APIs and permission-requiring methods.
+2. Positive tests for authorized identities.
+3. Negative tests for unauthorized identities.
+4. Over-privilege or cross-tenant boundary tests per the threat model.
+5. API/build version and policy configuration.
+6. Actual results, test ID, timestamp, environment, and limitations.
+7. Post-release tests when config/proxy/runtime affects enforcement.
 
-Một bộ unit test authentication toàn pass nhưng chưa thử endpoint đặc quyền **không đủ** cho claim cụ thể này.
+An authentication unit test suite passing 100% without probing privileged endpoints is **insufficient** for this specific claim.
 
-## 12. Vulnerability evidence và quyết định về findings
+## 12. Vulnerability Evidence and Finding Decisions
 
-Release không phải lúc nào cũng yêu cầu “không còn bất kỳ finding nào”. Điều kiện quyết định phải dựa trên **chính sách rủi ro có hiệu lực**, yêu cầu nghĩa vụ và cách xử lý phát hiện.
+Releases do not always require “zero findings”. Decision criteria must rely on **active risk policy**, obligation requirements, and finding disposition.
 
-Mỗi finding quan trọng nên có:
+Every significant finding should record:
 
-- Finding ID, loại, asset/component/version, artifact digest hoặc scope.
-- Severity và **căn cứ xếp mức**, kết hợp exposure, tài sản, khả năng khai thác và hậu quả khi thích hợp.
-- Nguồn scan, phiên bản tool/database, mốc phát hiện.
-- Trạng thái: open, fixed, false positive có kiểm chứng, not applicable có căn cứ, exception hợp lệ hoặc cần điều tra.
-- Owner, hạn, liên kết remediation, cách kiểm thử lại.
-- Kết quả kiểm tra trên **artifact phát hành**, không chỉ bản source trước đó.
-- Quyết định khi finding còn tồn: release block, giảm phạm vi, kiểm soát bù, hoãn, hoặc chấp nhận rủi ro đúng thẩm quyền nếu được phép.
+- Finding ID, type, affected asset/component/version, artifact digest, or scope.
+- Severity and **rating rationale**, combining exposure, asset, exploitability, and impact where appropriate.
+- Scan source, tool/database version, detection timestamp.
+- Status: open, fixed, verified false positive, justified not applicable, valid exception, or under investigation.
+- Owner, due date, remediation link, and retest method.
+- Verification results on the **release artifact**, not just earlier source.
+- Disposition if the finding remains open: block release, narrow scope, compensating controls, defer, or risk-accept with proper authority if permitted.
 
-Không tự coi một **false positive** chỉ vì nhóm phát triển viết comment “không khai thác được”. Phải có phân tích, evidence và reviewer phù hợp. Tương tự, “scanner không thấy” khác “đã test đường khai thác trong điều kiện thực”.
+Never treat a finding as a **false positive** merely because developers comment “not exploitable”. Analysis, evidence, and appropriate review are required. Likewise, “scanner found nothing” differs from “the exploit path was tested under real conditions”.
 
-### 12.1. Freshness và thay đổi cơ sở dữ liệu vulnerability
+### 12.1. Freshness and Vulnerability Database Updates
 
-Một image không đổi digest nhưng **kết quả scan có thể thay đổi** khi cơ sở dữ liệu lỗ hổng cập nhật. Release evidence phải ghi `scanned_at`, nguồn dữ liệu/rules và policy thời điểm đánh giá. Với artifact có tuổi cao hoặc bản phát hành kéo dài, có thể cần **re-scan** trước deploy hoặc giám sát sau release theo rủi ro.
+An image's digest stays fixed, yet **scan results can change** as vulnerability databases update. Release evidence must capture `scanned_at`, data/rule sources, and active policy at evaluation time. For aged artifacts or prolonged releases, a **re-scan** before deploy or post-release monitoring may be needed based on risk.
 
-Kết quả scan cũ không phải chứng cứ vô thời hạn rằng image hiện không có rủi ro đã biết.
+An old scan result is not perpetual evidence that an image is free of known risks.
 
-## 13. Evidence cho container, IaC và cấu hình runtime
+## 13. Evidence for Containers, IaC, and Runtime Configuration
 
-Không phải toàn bộ thay đổi có trong source binary. Release có thể đổi:
+Not all changes live in the source binary. A release can change:
 
-- Container base image, entrypoint, runtime user, filesystem permission.
-- Kubernetes Deployment, Service, admission policies, RBAC, secret refs.
-- Terraform/IaC module, security group, DNS, load balancer, routes.
+- Container base image, entrypoint, runtime user, filesystem permissions.
+- Kubernetes Deployments, Services, admission policies, RBAC, secret refs.
+- Terraform/IaC modules, security groups, DNS, load balancers, routes.
 - Feature flags, environment variables, config maps, runtime overrides.
-- Datastore migration, retention, replication, backup schedule.
-- IAM bindings, service account roles và trust relationships.
-- WAF/SIEM/EDR policies ảnh hưởng bảo vệ dịch vụ.
+- Datastore migrations, retention, replication, backup schedules.
+- IAM bindings, service account roles, and trust relationships.
+- WAF/SIEM/EDR policies protecting the service.
 
-Các evidence item nên bao gồm:
+Evidence items should cover:
 
-| Hạng mục | Evidence cần chú ý |
+| Item | Evidence to Focus On |
 |---|---|
-| **IaC plan/diff** | Nội dung thay đổi, resource ID, account, policy validation |
-| **IaC apply** | Người thực thi, target, kết quả, thực tế được apply |
-| **Kubernetes manifest** | Manifest hoặc revision đã chấp thuận, admission result |
-| **Image** | Digest đã quét, registry, chính sách ký/provenance |
-| **Runtime configuration** | Snapshot nguồn có thể truy vết sau rollout |
-| **IAM** | Role delta, người phê duyệt, grant event |
-| **Network** | Source/destination/cổng, kiểm tra negative path |
-| **Secrets** | Ref tới secret manager, quyền và rotation; không lưu secret value |
-| **Telemetry** | Collector, các event bắt buộc, rule health và retest |
+| **IaC plan/diff** | Change content, resource IDs, account, policy validation |
+| **IaC apply** | Executor, target, result, what was actually applied |
+| **Kubernetes manifest** | Approved manifest or revision, admission result |
+| **Image** | Scanned digest, registry, signing/provenance policy |
+| **Runtime configuration** | Traceable source snapshot post-rollout |
+| **IAM** | Role delta, approver, grant event |
+| **Network** | Source/destination/ports, negative path checks |
+| **Secrets** | References to secret manager, permissions, and rotation; never store secret values |
+| **Telemetry** | Collector, required events, rule health, and retest |
 
-**Planned state** khác **applied state**. Terraform plan có thể được duyệt, nhưng apply trên workspace khác hoặc resource thay đổi giữa plan/apply có thể tạo kết quả ngoài dự định. Cần gắn kết quả thực thi với plan, trạng thái và policy.
+**Planned state** differs from **applied state**. A Terraform plan may be approved, yet applying to a different workspace or resource drift between plan and apply can yield unintended results. Link execution outcomes to the plan, state, and policy.
 
-## 14. Database migration và data release evidence
+## 14. Database Migration and Data Release Evidence
 
-Với release thay đổi dữ liệu, bằng chứng “unit tests passed” thường không đủ. Các rủi ro gồm **mất dữ liệu, sai thứ tự giao dịch, gián đoạn, rò rỉ hoặc không thể rollback**.
+For data-altering releases, “unit tests passed” is rarely enough. Risks include **data loss, transaction misordering, downtime, leakage, or inability to roll back**.
 
-Bộ evidence gợi ý:
+Suggested evidence set:
 
-1. **Migration ID, script digest và thứ tự chạy**; mapping sang service/version và schema mục tiêu.
-2. **Data impact assessment:** bảng, trường, loại dữ liệu, số bản ghi dự kiến, tác động riêng tư.
-3. **Pre-migration validation:** schema hiện tại, constraints, backup/restore readiness.
-4. **Compatibility test:** triển khai tuần tự app/database, khả năng đọc/ghi qua giai đoạn chuyển tiếp.
-5. **Rollback/roll-forward plan:** ranh giới dữ liệu có thể đảo ngược, thời gian và điều kiện kích hoạt.
-6. **Execution audit:** script đã chạy, actor, thời gian, database ID, count/transaction status.
-7. **Post-migration reconciliation:** tổng số bản ghi, checksum logic/consistency, kiểm tra dữ liệu trọng yếu.
-8. **Error/exception evidence:** record thất bại, xử lý duplicate, missing data và remediation.
+1. **Migration ID, script digest, and execution order**; mapped to service/version and target schema.
+2. **Data impact assessment:** tables, fields, data types, estimated row counts, privacy impact.
+3. **Pre-migration validation:** current schema, constraints, backup/restore readiness.
+4. **Compatibility tests:** staged app/database rollout, read/write compatibility during transition.
+5. **Rollback/roll-forward plan:** reversible data boundary, timeframe, and trigger conditions.
+6. **Execution audit:** executed script, actor, timestamp, database ID, row counts/transaction status.
+7. **Post-migration reconciliation:** total row counts, logical/consistency checksums, critical data checks.
+8. **Error/exception evidence:** failed records, duplicate handling, missing data, and remediation.
 
-Một migration `DROP COLUMN` có thể không đảo ngược được chỉ bằng rollback code ứng dụng. Release authority phải biết **hậu quả của một rollback giả định** và có biện pháp phục hồi/roll-forward phù hợp.
+A `DROP COLUMN` migration may not be reversible via application code rollback alone. The release authority must know the **consequences of a hypothetical rollback** and have suitable recovery/roll-forward measures.
 
-Nếu dữ liệu nhạy cảm xuất hiện trong migration logs, evidence phải được **tối thiểu hóa và bảo vệ**, không đẩy nguyên trạng vào hệ thống ticket hoặc kho artifact mở rộng.
+If sensitive data appears in migration logs, evidence must be **minimized and protected**, never pushed raw into broad-access ticketing systems or artifact stores.
 
-## 15. Release approval và quyết định phát hành
+## 15. Release Approval and Release Decisions
 
-Một **release decision** nên được đưa ra từ trạng thái **evidence readiness**, khác với việc người duyệt nhìn tên release và nhấn Approve.
+A **release decision** should be made from **evidence readiness**, unlike an approver looking only at a release name and clicking Approve.
 
-Một quyết định tốt xác định:
+A sound decision specifies:
 
-- Phạm vi: release ID, artifact digests, môi trường, region/tenant, change IDs.
-- Policy và các điều kiện bắt buộc theo risk tier.
-- Danh sách test/scan và kết quả đã review, trường hợp bị chặn.
-- Finding/exception còn mở và rủi ro còn lại.
-- Kế hoạch triển khai, canary/rollback, điều kiện dừng.
-- Người duyệt, thẩm quyền, SoD và thời điểm.
-- Thời hạn hiệu lực và trigger duyệt lại nếu code/config/artifact thay đổi.
+- Scope: release ID, artifact digests, environment, region/tenant, change IDs.
+- Policy and mandatory conditions by risk tier.
+- Reviewed tests/scans and results, plus blocked items.
+- Open findings/exceptions and residual risks.
+- Deployment plan, canary/rollback, and stop criteria.
+- Approvers, authority, SoD, and timestamps.
+- Validity expiry and re-approval triggers if code/config/artifact changes.
 
-**Phê duyệt bản A không tự bao phủ bản B.** Nếu dependency bị cập nhật, build lại image hoặc thay config có tác động, hệ thống cần đánh giá lại những evidence liên quan. Một quyết định không gắn digest có thể bị sử dụng cho artifact khác.
+**Approving build A does not cover build B.** If a dependency updates, an image rebuilds, or impactful config changes, related evidence must be re-evaluated. A decision not bound to a digest can be misapplied to a different artifact.
 
-**Emergency/hotfix** có thể theo đường rút gọn đã được phê duyệt trước trong chính sách. Nhưng phải ghi **điều kiện khẩn, quyền quyết định, bằng chứng tối thiểu, mục thiếu và lịch retrospective review/retest**, không tạo approval “lùi giờ” để giả quy trình bình thường.
+**Emergency/hotfix** releases may follow a policy-preapproved streamlined path. Even then, record the **emergency conditions, decision authority, minimum evidence, omitted items, and schedule for retrospective review/retest**, rather than backdating approvals to mimic a standard flow.
 
-## 16. Policy gate: chỉ cho phép release khi điều kiện được chứng minh
+## 16. Policy Gate: Allowing Release Only When Conditions Are Proven
 
-Một release gate phù hợp nên làm rõ các **invariants**:
+A proper release gate enforces clear **invariants**:
 
-- Artifact đã được định danh và source/build provenance đạt chính sách.
-- Security checks bắt buộc đã **thực sự chạy trên subject cần phát hành**.
-- Kết quả test còn hiệu lực theo source/artifact/config đã đánh giá.
-- Findings vượt mức được phép đã được xử lý hoặc có quyết định hợp lệ theo nguồn yêu cầu.
-- Release authorization áp dụng đúng artifact digest, scope, environment, thời điểm.
-- Nhà phát hành/deployer có quyền phù hợp và không thể tự bỏ qua gate không để lại dấu vết.
-- Khi evidence không có, thất bại hoặc không xác minh được, **không tự đánh dấu pass**.
+- Artifact is identified and source/build provenance satisfies policy.
+- Mandatory security checks **actually ran on the release subject**.
+- Test results remain valid for the evaluated source/artifact/config.
+- Findings exceeding thresholds are resolved or validly dispositioned per requirements.
+- Release authorization applies to the exact artifact digest, scope, environment, and time.
+- The releaser/deployer has proper permissions and cannot bypass the gate untraceably.
+- When evidence is absent, failed, or unverifiable, **do not auto-mark pass**.
 
 ```text
 function releaseGate(manifest, subject, target, context):
@@ -442,193 +442,193 @@ on failed_requirement_or_unknown:
     return DENY_OR_APPROVED_EXCEPTION_PATH
 ```
 
-Đây là **pseudocode minh họa**, không phải thư viện hay API đã được kiểm thử. Trong triển khai thật, cần xử lý **atomicity, thời điểm kiểm tra ngay trước deploy, race conditions, signer trust, quyền sửa policy và các đường deploy ngoài pipeline**.
+This is **illustrative pseudocode**, not a tested library or API. Real implementations must address **atomicity, just-before-deploy evaluation, race conditions, signer trust, policy modification permissions, and out-of-band deploy paths**.
 
-Nếu policy cho phép phê duyệt có điều kiện, gate chỉ nên mở khi **các điều kiện của quyết định đã được thỏa** hoặc đường ngoại lệ có hiệu lực; không chỉ kiểm tra trạng thái ticket là `approved`.
+If policy permits conditional approval, the gate should open only when **decision conditions are satisfied** or a valid exception path applies—not merely by checking that a ticket status is `approved`.
 
-## 17. Chống TOCTOU và đổi artifact sau khi kiểm tra
+## 17. Preventing TOCTOU and Post-Check Artifact Swaps
 
-**TOCTOU (time-of-check to time-of-use)** xảy ra khi trạng thái hoặc đối tượng tại thời điểm kiểm tra **khác** trạng thái hoặc đối tượng được sử dụng lúc triển khai.
+**TOCTOU (time-of-check to time-of-use)** occurs when the state or subject at verification time **differs** from what is used at deployment time.
 
-Các kịch bản:
+Scenarios:
 
-1. Test image tag `v2`, sau đó tag được trỏ sang digest khác.
-2. Scanner chạy với build A, release job build lại từ cùng branch sau khi dependency thay.
-3. Approval được cấp cho manifest revision 10, pipeline deploy revision 11.
-4. IaC plan được duyệt nhưng tài nguyên drift trước `apply`.
-5. Security gate pass trước khi một exception hết hạn.
-6. Feature flag hoặc runtime config bị thay ngay sau deploy.
+1. Testing image tag `v2`, after which the tag is repointed to a different digest.
+2. Scanner runs on build A; the release job rebuilds from the same branch after a dependency changed.
+3. Approval granted for manifest revision 10, pipeline deploys revision 11.
+4. IaC plan approved, but resources drift before `apply`.
+5. Security gate passes before an exception expires.
+6. Feature flag or runtime config is altered right after deploy.
 
-Biện pháp phù hợp:
+Appropriate controls:
 
-- **Promote cùng artifact digest đã test**, hạn chế rebuild giữa môi trường.
-- Xác minh chữ ký/provenance/scan **theo subject digest**, không chỉ tên tag.
-- Bind decision với manifest, config, môi trường và scope.
-- Kiểm tra điều kiện có hiệu lực ngay trước deploy, có log kiểm chứng.
-- Ghi deployment audit và so runtime digest/config sau rollout.
-- Theo dõi drift hoặc thay đổi ngoài pipeline, đặc biệt với quyền và security controls.
+- **Promote the exact tested artifact digest**, minimizing rebuilds between environments.
+- Verify signatures/provenance/scans **by subject digest**, not tag name alone.
+- Bind decisions to the manifest, config, environment, and scope.
+- Re-check active conditions immediately before deploy with verification logs.
+- Record deployment audits and compare runtime digests/configs post-rollout.
+- Monitor drift or out-of-band changes, especially for privileges and security controls.
 
-Ngay cả khi artifact digest không đổi, **thay feature flag, secret reference hoặc external service dependency** vẫn có thể đổi hành vi hệ thống. Contract phải mô tả ranh giới của cái được approval và cái còn phải xác minh lúc runtime.
+Even when the artifact digest stays fixed, **changing feature flags, secret references, or external service dependencies** still alters system behavior. The contract must delineate what the approval covers and what remains to be verified at runtime.
 
-## 18. Deployment evidence: từ intent tới trạng thái thực tế
+## 18. Deployment Evidence: From Intent to Actual State
 
-Một deployment record nên có:
+A deployment record should capture:
 
-| Trường | Lý do |
+| Field | Rationale |
 |---|---|
-| `deployment_id` | Định danh rollout, bao gồm retry và partial results |
-| `release_id`, `change_id` | Liên kết release và authorization |
+| `deployment_id` | Identifies the rollout, including retries and partial results |
+| `release_id`, `change_id` | Links release and authorization |
 | `environment`, `target_ids` | Cloud account, cluster, region, namespace, tenant |
-| `started_at`, `completed_at` | Thời điểm thực thi, chuẩn hóa UTC |
-| `actor` / `workload_identity` | Người hoặc job triển khai, thẩm quyền |
-| `artifact_digests` | Các outputs triển khai thực, không chỉ tag |
-| `config_revision` | Manifest/IaC/feature flags và version policy |
+| `started_at`, `completed_at` | Execution timestamps, standardized in UTC |
+| `actor` / `workload_identity` | Deploying person or job and authority |
+| `artifact_digests` | Actual deployed outputs, not just tags |
+| `config_revision` | Manifest/IaC/feature flags and policy version |
 | `deployment_method` | Pipeline, manual, blue-green, canary, rollback |
-| `status`, `errors` | Thành công, thất bại một phần, retry hoặc hủy |
-| `post_deploy_checks` | Kết quả smoke, bảo mật và dữ liệu |
-| `audit_source` | Log từ orchestrator/cloud/registry và query |
-| `observed_runtime_state` | Những gì đang chạy sau rollout |
+| `status`, `errors` | Success, partial failure, retry, or aborted |
+| `post_deploy_checks` | Smoke, security, and data check outcomes |
+| `audit_source` | Orchestrator/cloud/registry logs and query |
+| `observed_runtime_state` | What is actually running post-rollout |
 
-Nếu hệ thống deployment trả `success` nhưng một số replica còn image cũ, kết luận “100% phiên bản mới đã chạy” là quá mức. Cần đối chiếu **actual runtime inventory**; tỷ lệ rollout, canary và phần chưa quan sát được phải được nêu rõ.
+If the deployment tool returns `success` while some replicas still run an old image, claiming “100% new version running” overstates reality. Reconcile **actual runtime inventory**; rollout percentages, canaries, and unobserved portions must be explicitly reported.
 
-### 18.1. Population deployment
+### 18.1. Deployment Population
 
-Muốn kiểm tra **mọi release production có evidence**, đừng bắt đầu từ danh sách release ticket. Bắt đầu từ **population deployment thực tế** từ CI/CD, Kubernetes/cloud audit, IAM/config change, registry pulls và các nguồn độc lập phù hợp. Sau đó đối chiếu từng event với release ID và manifest. Nếu tồn tại deployment không có release record, đây có thể là **bypass hoặc evidence gap**, cần điều tra.
+To verify that **all production releases have evidence**, do not start from the list of release tickets. Start from the **actual deployment population** derived from CI/CD, Kubernetes/cloud audits, IAM/config changes, registry pulls, and suitable independent sources. Then match each event to a release ID and manifest. Any deployment lacking a release record is a potential **bypass or evidence gap** requiring investigation.
 
-## 19. Post-release evidence và xác minh ở runtime
+## 19. Post-Release Evidence and Runtime Verification
 
-Một artifact đã qua CI vẫn có thể tạo rủi ro khi chạy trong production:
+An artifact that passed CI can still introduce risk in production:
 
-- Permission runtime rộng hơn cấu hình test.
-- Secrets hoặc môi trường không đúng như dự kiến.
-- Network policy được áp dụng khác IaC plan.
-- Logging collector/alert bị lỗi sau rollout.
-- Database migration thành công về câu lệnh nhưng dữ liệu nghiệp vụ sai.
-- Canary tốt, nhưng tải thực tế hoặc một region khác gặp lỗi.
-- Công cụ deployment hoàn thành nhưng dịch vụ chưa đạt readiness về bảo mật hoặc chức năng.
+- Runtime permissions broader than test configuration.
+- Secrets or environment variables different from expected.
+- Network policy applied differently from the IaC plan.
+- Logging collector/alerts failing post-rollout.
+- Database migration succeeding syntactically while corrupting business data.
+- Canary looks good, yet real load or another region fails.
+- Deployment tool completes, yet the service lacks security or functional readiness.
 
-Các nhóm post-release evidence:
+Post-release evidence categories:
 
-| Nhóm | Chứng cứ phù hợp | Claim giới hạn |
+| Category | Appropriate Evidence | Bounded Claim |
 |---|---|---|
-| **Version integrity** | Runtime digest/config snapshot | Đúng artifact/config tại thời điểm quan sát |
-| **Functional health** | Smoke tests, SLO checks, canary outcomes | Chức năng được thử hoạt động trong điều kiện đo |
-| **Security posture** | IAM/policy snapshot, config drift, network checks | Guardrails được áp dụng cho scope đã quan sát |
-| **Telemetry** | Log ingestion, detection rule health, synthetic events | Có năng lực quan sát theo kịch bản được kiểm tra |
-| **Data integrity** | Migration reconciliation, domain checks | Dữ liệu đạt các tiêu chí đã định |
-| **Dependency health** | Database, queue, KMS, third-party connectivity | Phụ thuộc cần thiết hoạt động trong cửa sổ kiểm tra |
-| **Operational handoff** | Runbook, on-call, rollback readiness | Đội vận hành có cơ sở phản ứng sau phát hành |
-| **Finding tracking** | Exceptions, bugs, incidents, retests | Sai lệch được ghi và có owner |
+| **Version integrity** | Runtime digest/config snapshot | Exact artifact/config at observation time |
+| **Functional health** | Smoke tests, SLO checks, canary outcomes | Tested functions work under measured conditions |
+| **Security posture** | IAM/policy snapshot, config drift, network checks | Guardrails enforced for observed scope |
+| **Telemetry** | Log ingestion, detection rule health, synthetic events | Observability operational for tested scenarios |
+| **Data integrity** | Migration reconciliation, domain checks | Data meets defined criteria |
+| **Dependency health** | Database, queue, KMS, third-party connectivity | Necessary dependencies active in check window |
+| **Operational handoff** | Runbooks, on-call, rollback readiness | Ops team equipped for post-release response |
+| **Finding tracking** | Exceptions, bugs, incidents, retests | Deviations logged with owners |
 
-**Không có incident sau một giờ** không chứng minh bản phát hành không có lỗi bảo mật. Cần ghi cửa sổ quan sát và giới hạn khả năng phát hiện.
+**Zero incidents after one hour** does not prove a release has no security flaws. Record the observation window and detection limitations.
 
-## 20. Canary, progressive delivery và quyết định dừng
+## 20. Canary, Progressive Delivery, and Stop Decisions
 
-Với release rủi ro cao, tổ chức có thể dùng canary, blue-green hoặc triển khai theo giai đoạn để **giảm blast radius**. Evidence nên liên kết:
+For high-risk releases, organizations may use canary, blue-green, or phased rollouts to **limit blast radius**. Evidence should link:
 
-1. Artifact digest duy nhất hoặc mapping chính xác giữa các stage.
-2. Nhóm người dùng/traffic/region canary, thời gian và đặc điểm tải.
-3. Chỉ số trước/sau, error budget, latency, security telemetry.
-4. Những kiểm thử bắt buộc cho auth, data integrity và security controls.
-5. Quy tắc **promote, hold, abort hoặc rollback** đã được duyệt.
-6. Người hoặc automation đưa ra quyết định với lý do và audit event.
-7. Kết quả sau khi mở rộng traffic, không chỉ kết quả ở canary.
+1. Unique artifact digest or exact cross-stage mapping.
+2. Canary user/traffic/region cohort, duration, and load profile.
+3. Before/after metrics, error budget, latency, and security telemetry.
+4. Mandatory tests for auth, data integrity, and security controls.
+5. Approved rules for **promote, hold, abort, or rollback**.
+6. Human or automated decision-maker with rationale and audit event.
+7. Outcomes after expanding traffic, not merely canary results.
 
-Ví dụ, một canary 5% traffic không có lỗi **không tự chứng minh** các đường dành riêng cho administrator hoặc khách hàng ở region khác đã được kiểm tra. Cần xác định **điều kiện canary đủ đại diện** cho risk scenario nào, và cần test riêng cho đường không được kích hoạt trong canary.
+For instance, a 5% traffic canary without errors **does not prove** that administrator-only paths or customers in other regions were tested. Define **what makes a canary representative** for specific risk scenarios, and run separate tests for paths unexercised in the canary.
 
-### 20.1. Guardrails không chỉ là chỉ số hiệu năng
+### 20.1. Guardrails Are More Than Performance Metrics
 
-Một rollout có thể được dừng vì:
+A rollout can be halted due to:
 
-- Tăng lỗi xác thực hoặc từ chối quyền bất thường.
-- Sự kiện audit bắt buộc biến mất.
-- Dữ liệu migration lệch checkpoint.
-- Policy IAM/network bị nới sai phạm vi.
-- Canary xuất hiện vi phạm dữ liệu hoặc cảnh báo bảo mật nghiêm trọng.
-- Không thể xác minh runtime digest đúng subject.
+- Spike in authentication failures or anomalous permission denials.
+- Disappearance of mandatory audit events.
+- Migration data diverging from checkpoints.
+- IAM/network policy widened outside scope.
+- Data violation or critical security alert in the canary.
+- Inability to verify the runtime digest matches the subject.
 
-Quy tắc dừng phải liên kết với mức rủi ro và thẩm quyền, không chỉ dùng `HTTP 200` làm dấu hiệu thành công.
+Stop rules must align with risk level and authority, never using `HTTP 200` alone as a success sign.
 
-## 21. Rollback, recovery và evidence sau thất bại
+## 21. Rollback, Recovery, and Post-Failure Evidence
 
-Rollback là **một hành động thay đổi** cần có evidence. “Rollback successful” chỉ có ý nghĩa nếu người đánh giá biết trạng thái sau đó.
+Rollback is a **change action** requiring evidence. “Rollback successful” is meaningful only when the reviewer knows the resulting state.
 
-Các bằng chứng gợi ý:
+Suggested evidence:
 
-- Trigger và sự kiện quyết định rollback, người có quyền và thời gian.
-- Artifact và config trước/sau; digest nào đang chạy.
-- Dữ liệu nào có thể phục hồi, bước nào bất khả nghịch.
-- Trạng thái kết nối downstream, queue, cache và message replay.
-- Kết quả kiểm thử chức năng và bảo mật trên bản được khôi phục.
-- Việc thu hồi quyền, secrets hoặc kết nối được thêm ở release lỗi.
-- Incident/postmortem liên kết với release và các finding cần khắc phục.
-- Quyết định phát hành lại và yêu cầu evidence mới.
+- Rollback trigger and decision event, authorized person, and timestamp.
+- Before/after artifacts and configs; which digest is now running.
+- Which data could be restored and which steps were irreversible.
+- Status of downstream connections, queues, caches, and message replays.
+- Functional and security test outcomes on the restored version.
+- Revocation of permissions, secrets, or connections added by the failed release.
+- Linked incident/postmortem and findings requiring remediation.
+- Re-release decision and new evidence requirements.
 
-Đặc biệt với **database migration**, rollback ứng dụng không tự đưa schema/dữ liệu về trạng thái trước. Nếu đã có giao dịch sau khi thay schema, cần chiến lược rollback/roll-forward hoặc khôi phục nhất quán theo RPO/RTO và nghiệp vụ.
+Especially with **database migrations**, rolling back the application does not automatically revert the schema or data. If transactions occurred after schema changes, you need a rollback/roll-forward or consistent restore strategy matching RPO/RTO and business needs.
 
-Một failed release vẫn phải được **lưu bằng chứng**. Xóa deployment fail khỏi lịch sử để chỉ còn thành công sẽ làm sai population của chương trình assurance.
+A failed release must still **retain its evidence**. Deleting failed deployments from history so only successes remain distorts the assurance program's population.
 
-## 22. Emergency release và hotfix evidence
+## 22. Emergency Release and Hotfix Evidence
 
-Một emergency release có thể cần triển khai khi lỗ hổng đang bị khai thác hoặc dịch vụ đang gặp sự cố nặng. Chính sách nên xác định từ trước **đường khẩn được phép** và **bộ evidence tối thiểu không được bỏ**.
+An emergency release may be required when a vulnerability is actively exploited or a service suffers a severe outage. Policy should define in advance the **permitted emergency pathway** and the **non-negotiable minimum evidence set**.
 
-Ví dụ tối thiểu theo một chính sách giả định:
+Minimum example under a hypothetical policy:
 
-| Điều kiện | Evidence cần |
+| Condition | Required Evidence |
 |---|---|
-| Tình huống thực sự khẩn | Incident ID, severity, impact, người tuyên bố emergency |
-| Ai có quyền triển khai | Actor, emergency authority, sự kiện cấp quyền, expiry |
-| Artifact nào | Source ref, build provenance tối thiểu, digest và nơi lưu |
-| Rủi ro đã biết | Kiểm thử khả thi, limitations, threat và rollback readiness |
-| Quyết định | Mốc, người duyệt/đường khẩn theo policy, lý do |
-| Thực thi | Deployment event, runtime digest, health/security checks |
-| Hậu kiểm | Review theo hạn, missing tests được chạy lại, finding và remediation |
+| Truly urgent situation | Incident ID, severity, impact, person declaring emergency |
+| Deployment authority | Actor, emergency authority, authorization event, expiry |
+| Which artifact | Source ref, minimal build provenance, digest, and storage |
+| Known risks | Feasible tests, limitations, threats, and rollback readiness |
+| Decision | Timestamp, approver/emergency path per policy, rationale |
+| Execution | Deployment event, runtime digest, health/security checks |
+| Post-check | Time-bound review, deferred tests executed, findings, and remediation |
 
-**Bộ evidence tối thiểu không có nghĩa “tự động compliant”.** Nó giúp quyết định khẩn có thể truy vết và giới hạn; những yêu cầu bắt buộc bị trì hoãn cần có owner, thời hạn, quyết định đúng thẩm quyền và kiểm thử lại.
+**A minimum evidence set does not mean “automatically compliant”.** It keeps emergency decisions traceable and bounded; deferred mandatory requirements need an owner, deadline, authorized decision, and retesting.
 
-Không tạo approval lùi ngày để biến hậu kiểm thành pre-deploy approval. Khi policy cho phép retrospective review, hãy thể hiện đúng **nhánh emergency** và thời điểm thực tế.
+Never backdate approvals to disguise a post-release review as a pre-deploy approval. When policy permits retrospective review, record the actual **emergency branch** and real timestamps.
 
-## 23. Bảo vệ gói release evidence và provenance
+## 23. Protecting the Release Evidence Package and Provenance
 
-Release evidence có thể chứa sơ đồ kiến trúc, thông tin dependency, lỗ hổng, quyền, cấu hình, dữ liệu thử hoặc log nhạy cảm. Cần bảo đảm:
+Release evidence may contain architecture diagrams, dependency details, vulnerabilities, permissions, configs, test data, or sensitive logs. Ensure:
 
-- **Access control:** người tạo, reviewer, auditor, release authority và người vận hành có quyền phù hợp.
-- **Separation of duties:** không để người bị đánh giá tự xóa/sửa tất cả evidence và rule kiểm tra.
-- **Integrity:** versioning, hash, append-only/immutable retention khi phù hợp, audit log việc thay đổi.
-- **Confidentiality:** mã hóa, data minimization, redaction có lý do; không đặt secrets/token/key vào artifact report.
-- **Availability:** lưu trong kho có backup/recovery đáp ứng mục tiêu audit, không phụ thuộc duy nhất vào runner tạm.
-- **Retention:** theo chính sách, nghĩa vụ hợp đồng/pháp lý và incident hold khi có căn cứ.
-- **Provenance:** ai tạo, công cụ/version, phương pháp, input/subject, timestamp, chính sách được dùng.
-- **Auditability:** evidence IDs và manifest nhất quán, có cách đối chiếu record gốc.
+- **Access control:** appropriate permissions for producers, reviewers, auditors, release authorities, and operators.
+- **Separation of duties:** the assessed party cannot unilaterally delete/alter all evidence and checking rules.
+- **Integrity:** versioning, hashes, append-only/immutable retention where appropriate, and modification audit logs.
+- **Confidentiality:** encryption, data minimization, justified redaction; never put secrets/tokens/keys in artifact reports.
+- **Availability:** stored in backed-up storage meeting audit objectives, not solely on ephemeral runners.
+- **Retention:** aligned with policy, contractual/legal obligations, and justified incident holds.
+- **Provenance:** creator, tool/version, method, input/subject, timestamp, and policy used.
+- **Auditability:** consistent evidence IDs and manifest, reconcilable with source records.
 
-**Một hash lưu cùng file do cùng người có thể sửa cả hai** không phải bằng chứng độc lập mạnh. Khi độ đảm bảo yêu cầu cao, cần cơ chế nguồn/signer/retention phù hợp để giảm nguy cơ sửa đồng thời artifact và chứng cứ.
+**A hash stored alongside a file where the same actor can alter both** is not strong independent proof. When higher assurance is required, use appropriate origin/signer/retention controls to mitigate simultaneous tampering of artifact and evidence.
 
-Không cần lưu **toàn bộ dữ liệu khách hàng thực** để chứng minh data migration. Có thể lưu row counts, checksum/phép đối chiếu theo tập, ID đã mã hóa phù hợp và kết quả test có kiểm soát; tránh để evidence trở thành điểm rò rỉ mới.
+You do not need to store **full real customer datasets** to prove data migration. Store row counts, set checksums/reconciliations, properly masked/pseudonymized IDs, and controlled test outputs; avoid turning evidence into a new leak vector.
 
-## 24. Release evidence manifest: gắn các phần lại với nhau
+## 24. Release Evidence Manifest: Tying Everything Together
 
-Một **evidence manifest** là chỉ mục mô tả **các subject, evidence item, relation và kết quả kiểm tra**. Manifest giúp reviewer không phải đoán file `scan-final-2.json` tương ứng release nào.
+An **evidence manifest** is an index describing **subjects, evidence items, relationships, and check outcomes**. It saves reviewers from guessing which release `scan-final-2.json` belongs to.
 
-Các quan hệ điển hình:
+Typical relationships:
 
-| Thành phần | Liên kết bắt buộc |
+| Component | Mandatory Linkage |
 |---|---|
-| Release ID | Service và phạm vi triển khai |
-| Source revision | Build run và review |
-| Build run | Artifact digest và builder identity |
-| Artifact digest | SBOM, scan/test subject và signature/attestation |
-| Approval | Release policy, risk tier, subject, target và validity |
-| Deployment | Artifact digest, target và execution actor |
-| Runtime observation | Deployment, thời gian, state và config |
-| Finding/exception | Test/scan result, owner, risk decision và expiry |
-| Post-release checks | Deployment ID và claim đã thử |
+| Release ID | Service and deployment scope |
+| Source revision | Build run and review |
+| Build run | Artifact digest and builder identity |
+| Artifact digest | SBOM, scan/test subject, and signature/attestation |
+| Approval | Release policy, risk tier, subject, target, and validity |
+| Deployment | Artifact digest, target, and execution actor |
+| Runtime observation | Deployment, timestamp, state, and config |
+| Finding/exception | Test/scan result, owner, risk decision, and expiry |
+| Post-release checks | Deployment ID and verified claims |
 | Archive | Evidence URI, digest/verification status, retention |
 
-Một manifest tốt **chỉ là chỉ mục**; không tự thay thế validation logic, nguồn record hoặc chữ ký. Những tham chiếu bị hỏng và evidence không thể mở lại phải được coi là **data-quality gap**.
+A good manifest is **only an index**; it does not replace validation logic, authoritative records, or signatures. Broken references and inaccessible evidence must be treated as **data-quality gaps**.
 
-## 25. YAML mẫu: release evidence bundle
+## 25. Sample YAML: Release Evidence Bundle
 
-Ví dụ này là **mẫu học tập cho hệ thống quản trị release**, không phải định dạng chuẩn bắt buộc hay cấu hình có thể chạy trực tiếp. Các ID, digest giả và thời gian đều minh họa. Trạng thái cố ý để `pending` vì chưa có chứng cứ thực.
+This example is an **educational template for release governance**, not a mandatory standard format or directly runnable config. IDs, dummy digests, and timestamps are illustrative. Statuses are intentionally `pending` since no real evidence exists.
 
 ```yaml
 release_evidence_bundle:
@@ -710,34 +710,34 @@ governance:
   manifest_review_status: pending
 ```
 
-Trong thực tế, trường `digest` phải chứa **giá trị hợp lệ từ registry/đối tượng thực**. Trường `unresolved_findings: []` trong ví dụ **không chứng minh rằng không có finding** khi scans còn chờ review. Cần phân biệt “chưa thu thập” với “đã kiểm tra và xác nhận không có”.
+In practice, `digest` must hold a **valid value from the registry/actual object**. The `unresolved_findings: []` field in the example **does not prove there are no findings** while scans remain pending review. Distinguish “not yet collected” from “verified none present”.
 
-### 25.1. Vì sao không chỉ dùng `all_green: true`?
+### 25.1. Why Not Just Use `all_green: true`?
 
-Một biến tổng hợp làm mất thông tin:
+A single aggregate flag loses critical context:
 
-- Ai kiểm tra từng evidence item?
-- Test chạy trên build nào, scan dựa vào SBOM nào?
-- Ngoại lệ có được phép theo nghĩa vụ?
-- Môi trường production có còn cùng artifact/config?
-- Có thêm finding sau evidence cutoff?
-- Review có độc lập với người vận hành pipeline không?
+- Who inspected each evidence item?
+- Which build did tests run on, and which SBOM did scans use?
+- Are exceptions permitted under obligations?
+- Does production still run the same artifact/config?
+- Did new findings emerge after the evidence cutoff?
+- Was the review independent from the pipeline operator?
 
-Gói evidence cần giữ **kết quả con, tiêu chí kết luận và những phần chưa biết**, ngay cả khi có dashboard trạng thái tổng hợp.
+The evidence package must retain **sub-results, decision criteria, and unknowns**, even when an overview dashboard shows summary statuses.
 
-## 26. Machine-readable attestation và cách kiểm tra
+## 26. Machine-Readable Attestations and Verification
 
-Một **attestation** là phát biểu có cấu trúc về một subject được một chủ thể đưa ra; có thể có chữ ký hoặc các cơ chế bảo vệ tính xác thực. Với release assurance, nội dung cần phân biệt:
+An **attestation** is a structured statement about a subject issued by an actor; it may carry a signature or authenticity protections. For release assurance, distinguish:
 
-- **Subject:** artifact digest nào?
-- **Predicate/type:** phát biểu về build provenance, scan result hay deployment?
-- **Issuer/identity:** hệ thống nào đưa ra chứng nhận?
-- **Timestamp:** phát biểu cho lần chạy nào?
-- **Input:** nguồn, materials, workflow và kết quả nào được xét?
-- **Signature/trust:** cơ chế xác minh và những identity được phép.
-- **Policy:** quy tắc đánh giá predicate có đủ thẩm quyền và đúng phiên bản không?
+- **Subject:** which artifact digest?
+- **Predicate/type:** statement about build provenance, scan result, or deployment?
+- **Issuer/identity:** which system issued the statement?
+- **Timestamp:** which run does it describe?
+- **Inputs:** which sources, materials, workflows, and results were evaluated?
+- **Signature/trust:** verification mechanism and permitted identities.
+- **Policy:** rules checking whether the predicate has proper authority and version.
 
-Ví dụ dữ liệu JSON rút gọn **không phải chuẩn định dạng attestation**:
+Abbreviated JSON data example (**not a formal attestation standard**):
 
 ```json
 {
@@ -756,168 +756,168 @@ Ví dụ dữ liệu JSON rút gọn **không phải chuẩn định dạng atte
 }
 ```
 
-Trường `signature_verification: not_performed` cho thấy **có JSON không đồng nghĩa đã xác thực**. Một người có thể tạo file JSON mô tả “trusted-ci-builder” mà không có quyền của builder thật. Cần xác minh nguồn phát hành, chữ ký, identity và subject.
+The `signature_verification: not_performed` field shows that **having JSON does not mean it is verified**. Anyone could craft a JSON claiming “trusted-ci-builder” without holding the real builder's authority. You must verify the issuing source, signature, identity, and subject.
 
-### 26.1. Signed provenance không chứng minh code không chứa bug
+### 26.1. Signed Provenance Does Not Prove Bug-Free Code
 
-Một signed build attestation có thể hỗ trợ rằng **builder được xác nhận đã tạo artifact theo một quá trình**, nhưng vẫn cần test và security review. Một quy trình build đáng tin có thể tạo ra artifact có lỗi logic hoặc dependency dễ bị khai thác. Do đó, **supply-chain integrity** và **security functionality** là các phần khác nhau của assurance claim.
+A signed build attestation can support that a **verified builder produced the artifact via a defined process**, yet tests and security reviews remain necessary. A trusted build process can still produce an artifact with logic flaws or vulnerable dependencies. Thus, **supply-chain integrity** and **security functionality** are distinct parts of the assurance claim.
 
-## 27. Kiểm tra chất lượng release evidence
+## 27. Checking Release Evidence Quality
 
-Một reviewer có thể dùng các tiêu chí:
+A reviewer can apply these criteria:
 
-| Thuộc tính | Cách kiểm tra | Dấu hiệu thiếu |
+| Attribute | Verification Method | Signs of Deficiency |
 |---|---|---|
-| **Completeness** | Tất cả claim bắt buộc có evidence theo contract? | Thiếu deployment hoặc scan của một component |
-| **Relevance** | Evidence kiểm tra đúng release/requirement? | Unit tests không đụng auth vẫn được dùng cho auth claim |
-| **Subject binding** | Artifact/test/approval/deploy cùng digest hoặc mapping có giải thích? | Report chỉ ghi branch `main` |
-| **Authenticity** | Nguồn và identity có thể xác minh? | JSON tự tạo tuyên bố builder tin cậy |
-| **Integrity** | Không có sửa file âm thầm; có version/audit trail? | Bản report thay đổi nhưng không lưu lịch sử |
-| **Timeliness** | Scan/test/approval đúng bản và cutoff, không quá cũ? | Dùng scan của image trước nhiều lần update |
-| **Reliability** | Tool/version, input, method, trust boundary phù hợp? | Pipeline có thể bỏ qua test không để log |
-| **Population coverage** | Đủ artifact, region, tenant, config, deploy events? | Chỉ kiểm tra một instance nhưng kết luận toàn hệ thống |
-| **Reproducibility** | Có query, run ID, source và bước tái kiểm chứng? | Screenshot không có tenant/version |
-| **Independence** | Reviewer và người sửa guardrail có tách vai trò phù hợp? | Người deploy tự sửa kết quả và duyệt |
-| **Confidentiality** | Bằng chứng được bảo vệ, tối thiểu hóa dữ liệu? | Lưu access token trong log scan |
-| **Actionability** | Finding/unknown có owner và kế hoạch xử lý? | Report đỏ nhưng không có remediation |
+| **Completeness** | Do all mandatory claims have evidence per contract? | Missing deployment record or scan for a component |
+| **Relevance** | Does evidence test the right release/requirement? | Unit tests unrelated to auth used for an auth claim |
+| **Subject binding** | Do artifact/test/approval/deploy share the same digest or explained mapping? | Report cites only branch `main` |
+| **Authenticity** | Are origin and identity verifiable? | Self-generated JSON claiming a trusted builder |
+| **Integrity** | No silent file tampering; versioning/audit trail present? | Report altered without revision history |
+| **Timeliness** | Scans/tests/approvals match current build and cutoff, not stale? | Using a scan from an image several updates old |
+| **Reliability** | Appropriate tool/version, inputs, method, trust boundary? | Pipeline can skip tests without logging |
+| **Population coverage** | Covers all artifacts, regions, tenants, configs, deploy events? | Checking one instance and concluding for the whole system |
+| **Reproducibility** | Queries, run IDs, sources, and re-verification steps present? | Screenshot missing tenant/version |
+| **Independence** | Appropriate role separation between reviewer and guardrail editor? | Deployer edits results and self-approves |
+| **Confidentiality** | Evidence protected and data-minimized? | Access tokens stored in scan logs |
+| **Actionability** | Findings/unknowns have owners and action plans? | Red report with no remediation |
 
-Có thể phân loại trạng thái từng item:
+Each item can be classified by status:
 
-- `accepted_for_testing`: đủ điều kiện dùng làm đầu vào kiểm thử.
-- `supplement_required`: thiếu trường, nguồn hoặc phạm vi có thể bổ sung.
-- `rejected_invalid`: không đúng subject, không xác thực được hoặc mâu thuẫn nghiêm trọng.
-- `not_applicable`: có căn cứ không thuộc scope.
-- `pending`: chưa nhận hoặc chưa đánh giá.
+- `accepted_for_testing`: qualified for use as evaluation input.
+- `supplement_required`: missing fields, sources, or scope that can be supplemented.
+- `rejected_invalid`: wrong subject, unverifiable, or severe contradiction.
+- `not_applicable`: substantiated basis for being out of scope.
+- `pending`: not yet received or evaluated.
 
-**Accepted evidence không đồng nghĩa control passed**. Khi một scan hợp lệ phát hiện lỗ hổng bị chặn theo policy, nó vẫn có thể là **bằng chứng hợp lệ cho kết quả fail**.
+**Accepted evidence does not mean the control passed.** When a valid scan detects a policy-blocking vulnerability, it serves as **valid evidence for a fail result**.
 
-## 28. Những lỗi release evidence thường gặp
+## 28. Common Release Evidence Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng tag `latest` làm định danh duy nhất | Không biết artifact nào đã test | Lưu digest, build run và runtime mapping |
-| Rebuild sau scan/approval | Evidence không còn gắn với artifact phát hành | Promote cùng digest hoặc đánh giá lại |
-| Chỉ có CI màu xanh | Không rõ test chạy gì, có bypass không | Lưu test run, rules, failures và conditions |
-| Lấy SBOM từ source rồi khẳng định đủ runtime | Thiếu base image/native components | Định nghĩa SBOM scope và đối chiếu artifact |
-| Dùng `0 critical` từ scanner để nói “an toàn” | False negatives và gaps bị che | Kiểm tra coverage, data freshness và threat tests |
-| Chỉ có approval ticket | Không chứng minh artifact hoặc deploy được duyệt | Bind approval với digest, scope và time |
-| Không lấy population deployment | Release ngoài pipeline không được thấy | Reconcile cloud/orchestrator/CI logs |
-| Bỏ qua config/feature flag | Runtime khác bản đã test | Snapshot, policy và drift monitoring |
-| Không có post-release validation | Không biết actual state sau deploy | Runtime verify và canary security checks |
-| Lưu secret trong test evidence | Tạo rủi ro rò rỉ mới | Secret redaction, reference và RBAC |
-| Người tạo artifact tự kiểm chứng toàn bộ | Thiếu độc lập theo risk tier | Independent reviewer và log nguồn |
-| Ngoại lệ không có hạn hoặc thẩm quyền | Lỗ hổng tồn tại mãi | Exception workflow, expiry, retest |
-| Ghi đè bản report sau khi finding xuất hiện | Mất audit trail | Versioned records, immutable retention phù hợp |
-| Đổi release status thành `passed` khi dữ liệu thiếu | Assurance giả | Unknown/inconclusive và data gap |
-| Không kiểm tra rollback sau migration | Không thể phục hồi dữ liệu | Test restore/roll-forward và điều kiện rollback |
-| Không có cách mở lại evidence kỳ cũ | Audit không tái kiểm toán được | Manifest, retention, provenance và access |
+| Using `latest` tag as sole identifier | Unknown which artifact was tested | Store digest, build run, and runtime mapping |
+| Rebuilding after scan/approval | Evidence no longer bound to released artifact | Promote same digest or re-evaluate |
+| Having only green CI | Unclear which tests ran or if bypassed | Store test runs, rules, failures, and conditions |
+| Generating source SBOM and claiming runtime coverage | Misses base image/native components | Define SBOM scope and reconcile with artifact |
+| Using `0 critical` from scanner to claim “safe” | False negatives and gaps masked | Check coverage, data freshness, and threat tests |
+| Having only an approval ticket | Does not prove artifact or deploy was authorized | Bind approval to digest, scope, and time |
+| Not collecting deployment population | Out-of-band releases go unseen | Reconcile cloud/orchestrator/CI logs |
+| Ignoring configs/feature flags | Runtime differs from tested build | Snapshots, policies, and drift monitoring |
+| Lacking post-release validation | Actual post-deploy state unknown | Runtime verification and canary security checks |
+| Storing secrets in test evidence | Creates a new leakage risk | Secret redaction, references, and RBAC |
+| Artifact creator self-verifies everything | Lacks independence per risk tier | Independent reviewer and source logs |
+| Exceptions lacking expiry or authority | Vulnerabilities persist indefinitely | Exception workflow, expiry, retest |
+| Overwriting report when a finding appears | Audit trail lost | Versioned records, immutable retention where appropriate |
+| Changing release status to `passed` when data is missing | False assurance | Unknown/inconclusive and data gap |
+| Not testing rollback after migration | Unable to recover data | Test restore/roll-forward and rollback conditions |
+| Unable to reopen past-period evidence | Unauditable in future audits | Manifest, retention, provenance, and access |
 
-## 29. Kiểm thử hệ thống release evidence
+## 29. Testing the Release Evidence System
 
-Bản thân pipeline evidence và gate cần được **kiểm thử như một security control**. Một số tình huống:
+The evidence pipeline and gate themselves must be **tested like a security control**. Example scenarios:
 
-| Tình huống | Đầu vào thử | Kết quả kỳ vọng |
+| Scenario | Test Input | Expected Outcome |
 |---|---|---|
-| **Valid normal release** | Artifact và approvals khớp, checks đủ | Gate allow, lưu full audit |
-| **Missing test report** | Không có auth test bắt buộc | Deny hoặc đúng đường ngoại lệ có thẩm quyền |
-| **Scanner error** | Tool chạy lỗi, không tạo kết quả | `unknown`, không mặc định pass |
-| **Wrong artifact** | Scan trên digest A, deploy digest B | Reject subject mismatch |
-| **Tampered attestation** | Payload đổi sau ký | Signature/trust validation fail |
-| **Untrusted signer** | Chữ ký hợp lệ nhưng identity không thuộc allowlist | Không được coi là approved evidence |
-| **Stale approval** | Approval cũ trước thay diff/release policy | Re-review theo rule |
-| **Missing SBOM component** | Base image không được liệt kê khi policy yêu cầu | Evidence gap; điều tra và bổ sung |
-| **Bypass CI** | Cloud admin deploy trực tiếp | Deny khi có preventive control, hoặc detect và finding |
-| **Unknown deployment** | Event có thật nhưng không có release ID | Không được loại khỏi population |
-| **Emergency path** | Incident hợp lệ, bằng chứng tối thiểu | Đúng đường khẩn, hạn và hậu kiểm |
-| **False emergency** | Release thường gắn nhãn emergency | Bị phát hiện, không hợp thức hóa |
-| **Config drift** | Runtime policy khác manifest sau rollout | Fail verification/alert và action |
-| **Partial rollout** | 80% pod digest mới, 20% cũ | Báo trạng thái thực, không gọi triển khai hoàn tất toàn phần |
-| **Storage access loss** | Evidence archive không mở được | Data-quality incident, không giả đủ chứng cứ |
-| **Rollback** | Quay về artifact cũ nhưng schema mới | Test compatibility/integrity, không giả phục hồi xong |
-| **Invalid exception** | Expired hoặc approver sai thẩm quyền | Reject và escalation |
+| **Valid normal release** | Matching artifact and approvals, complete checks | Gate allows; full audit stored |
+| **Missing test report** | Mandatory auth test missing | Deny or route through authorized exception path |
+| **Scanner error** | Tool errors and produces no result | `unknown`, never default pass |
+| **Wrong artifact** | Scan on digest A, deploy digest B | Reject subject mismatch |
+| **Tampered attestation** | Payload altered post-signing | Signature/trust validation fails |
+| **Untrusted signer** | Valid signature, identity not in allowlist | Must not count as approved evidence |
+| **Stale approval** | Old approval predating diff or release policy change | Re-review per rules |
+| **Missing SBOM component** | Base image omitted when policy requires it | Evidence gap; investigate and supplement |
+| **CI bypass** | Cloud admin deploys directly | Deny via preventive control, or detect and raise finding |
+| **Unknown deployment** | Real event lacking a release ID | Must not be excluded from population |
+| **Emergency path** | Valid incident, minimum evidence | Follows emergency path, expiry, and post-check |
+| **False emergency** | Normal release tagged emergency | Detected, not legitimized |
+| **Config drift** | Runtime policy differs from manifest post-rollout | Fail verification / alert and action |
+| **Partial rollout** | 80% pods new digest, 20% old | Report actual state; do not call deployment 100% complete |
+| **Storage access loss** | Evidence archive inaccessible | Data-quality incident; do not assume complete evidence |
+| **Rollback** | Revert to old artifact against new schema | Test compatibility/integrity; do not assume recovery complete |
+| **Invalid exception** | Expired or wrong approver authority | Reject and escalate |
 
-Test case nên có `test_id`, policy version, input subject, expected/actual, thời điểm, nguồn kết quả, owner và bằng chứng. Các test phá hoại hoặc bypass phải chạy trong môi trường/điều kiện được phê duyệt, tránh vô tình gây sự cố production.
+Test cases should specify `test_id`, policy version, input subject, expected/actual, timestamp, result source, owner, and evidence. Destructive or bypass tests must run only in approved environments/conditions to avoid accidental production incidents.
 
-## 30. Release evidence theo mức rủi ro và loại bản phát hành
+## 30. Release Evidence by Risk Level and Release Type
 
-Một tổ chức nên có **baseline tối thiểu** và tăng yêu cầu theo risk tier.
+An organization should establish a **minimum baseline** and scale requirements by risk tier.
 
-| Release profile | Bằng chứng cần chú ý thêm | Những thứ không nên bỏ |
+| Release Profile | Additional Evidence to Emphasize | Never Omit |
 |---|---|---|
-| **Low-risk UI/config** | Diff, chức năng chính, phạm vi không ảnh hưởng dữ liệu/quyền | Subject ID, source, decision và deployment trace |
-| **Application/API production** | Security tests, dependency/scan, runtime validation | Artifact binding và finding disposition |
-| **IAM/network/security-policy** | Quyền/trust/network delta, negative tests, độc lập phê duyệt | Kiểm tra actual config và đường bypass |
-| **Sensitive-data migration** | BIA, data impact, backup, reconciliation, rollback | Dữ liệu và schema post-deploy evidence |
-| **Critical payment/availability** | Resilience, DR, canary, recovery, business-owner sign-off | RTO/RPO và business validation theo scope |
-| **Third-party/SaaS config** | Shared responsibility, vendor evidence, data flow/permission changes | Căn cứ source và actual tenant config |
-| **Emergency/hotfix** | Incident ID, authority, minimal tests và retrospective | Audit trace, subject digest và time |
-| **Rollback** | Recovered artifact/config, compatibility, hậu quả dữ liệu | Định danh trạng thái thực và post-checks |
+| **Low-risk UI/config** | Diff, core functionality, scope excluding data/privileges | Subject ID, source, decision, and deployment trace |
+| **Production application/API** | Security tests, dependency/scans, runtime validation | Artifact binding and finding disposition |
+| **IAM/network/security-policy** | Privilege/trust/network delta, negative tests, independent approval | Actual config verification and bypass paths |
+| **Sensitive-data migration** | BIA, data impact, backup, reconciliation, rollback | Post-deploy data and schema evidence |
+| **Critical payment/availability** | Resilience, DR, canary, recovery, business-owner sign-off | RTO/RPO and in-scope business validation |
+| **Third-party/SaaS config** | Shared responsibility, vendor evidence, data flow/permission changes | Source basis and actual tenant config |
+| **Emergency/hotfix** | Incident ID, authority, minimal tests, and retrospective | Audit trace, subject digest, and timestamps |
+| **Rollback** | Recovered artifact/config, compatibility, data consequences | Identification of actual state and post-checks |
 
-Nếu một nghĩa vụ bắt buộc yêu cầu một bằng chứng cụ thể, không thể bỏ chỉ vì release được nhóm dự án phân loại `low`. Risk tier nội bộ **không sửa điều khoản pháp lý/hợp đồng**.
+If a mandatory obligation requires specific evidence, it cannot be omitted merely because a project team classified the release as `low`. Internal risk tiers **do not alter legal/contractual terms**.
 
-## 31. Case study: bản phát hành API đặt hàng và artifact bị thay
+## 31. Case Study: Order API Release and Swapped Artifact
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Một nền tảng học tập phát hành `order-api@2.8.0` để thay cơ chế ủy quyền đơn hàng. Các thành phần: backend image, IAM service role, database migration và policy giám sát giao dịch. Release được phân loại **high risk** vì ảnh hưởng thanh toán và dữ liệu khách hàng.
+A learning platform is releasing `order-api@2.8.0` to update order authorization. Components include: backend image, IAM service role, database migration, and transaction monitoring policy. The release is classified **high risk** because it affects payments and customer data.
 
-Quy trình dự kiến:
+Planned workflow:
 
-1. PR được review ở commit `A`.
-2. CI build image digest `D1`.
-3. Security tests và dependency scan chạy trên `D1`, các finding được review.
-4. Release authority phê duyệt `D1` cùng scope production region A.
-5. Pipeline promote `D1`, chạy migration đã duyệt, xác minh runtime và audit.
+1. PR reviewed at commit `A`.
+2. CI builds image digest `D1`.
+3. Security tests and dependency scan run on `D1`; findings reviewed.
+4. Release authority approves `D1` for production region A scope.
+5. Pipeline promotes `D1`, runs approved migration, and verifies runtime and audit.
 
-### 31.2. Sự kiện thực tế giả định
+### 31.2. Hypothetical Actual Events
 
-Sau bước 3, một build job chạy lại từ branch đã cập nhật dependency. Nó tạo **digest `D2`** nhưng release ticket vẫn có trạng thái `Approved`. Tag `2.8.0` được trỏ sang `D2`, pipeline deploy theo tag. Dashboard CI hiển thị các test của `D1` màu xanh.
+After step 3, a build job reruns from the branch after a dependency update. It produces **digest `D2`**, yet the release ticket stays `Approved`. Tag `2.8.0` is updated to point to `D2`, and the pipeline deploys by tag. The CI dashboard displays `D1` tests as green.
 
-| Evidence | Thu thập được | Đánh giá |
+| Evidence | Collected | Evaluation |
 |---|---|---|
-| PR review | Commit A đã được review | Chưa đủ cho dependency thay đổi sau đó |
-| Build run | D1 và D2 là hai outputs khác nhau | Cần xác định input/provenance của D2 |
-| Security scan | Report gắn với D1 | Không thể tự sử dụng cho D2 |
-| Release approval | Phê duyệt subject D1 | Không bao phủ D2 nếu không có review lại |
-| Deployment audit | Registry/orchestrator xác nhận D2 | Bằng chứng cho subject thực |
-| Runtime verification | Pod đang chạy D2 | Nhấn mạnh mismatch, không làm scan D1 hợp lệ |
-| Data migration | Có log thực thi script | Cần test consistency và version mapping |
+| PR review | Commit A reviewed | Insufficient for subsequent dependency change |
+| Build run | D1 and D2 are distinct outputs | Must identify D2's inputs/provenance |
+| Security scan | Report bound to D1 | Cannot automatically apply to D2 |
+| Release approval | Approved subject D1 | Does not cover D2 without re-review |
+| Deployment audit | Registry/orchestrator confirms D2 | Evidence of actual subject |
+| Runtime verification | Pod runs D2 | Highlights mismatch; does not validate D1 scans |
+| Data migration | Script execution log exists | Needs consistency and version mapping tests |
 
-**Kết luận assurance:** Release evidence **không hỗ trợ claim bản D2 đã được kiểm tra và cho phép đúng quy trình**. Việc có một bản scan màu xanh và một approval là không đủ vì chúng thuộc **subject D1**.
+**Assurance conclusion:** Release evidence **does not support the claim that D2 was properly tested and authorized**. Having a green scan and an approval is insufficient because they belong to **subject D1**.
 
-### 31.3. Xử lý và phòng ngừa tái diễn
+### 31.3. Remediation and Recurrence Prevention
 
-- Đánh giá ngay tác động bảo mật của D2 và quyết định containment/rollback theo thẩm quyền.
-- Lưu các record D1 và D2 nguyên trạng; không sửa lại kết quả scan/approval.
-- Yêu cầu test, scan, review và authorization mới **cho đúng D2** khi cần tiếp tục dùng.
-- Cấu hình gate so `approved_digest == deploy_digest`, chặn tag mutable không được xác minh.
-- Thêm kiểm soát khi build/release parameters thay đổi sau evidence cutoff.
-- Kiểm tra các bản release khác để xác định pattern, risk owner và finding.
-- Retest negative: thay tag sang D2 sau khi D1 đã được duyệt, gate phải từ chối.
-- Giám sát runtime và data integrity để đánh giá hậu quả đã xảy ra.
+- Immediately assess D2's security impact and decide containment/rollback under proper authority.
+- Preserve D1 and D2 records intact; never edit scan/approval outcomes.
+- Require new tests, scans, reviews, and authorization **for exact digest D2** if its use continues.
+- Configure the gate to enforce `approved_digest == deploy_digest`, blocking unverified mutable tags.
+- Add controls when build/release parameters change after the evidence cutoff.
+- Audit other releases to check for systemic patterns, assign a risk owner, and raise a finding.
+- Negative retest: point tag to D2 after D1 approval; the gate must deny.
+- Monitor runtime and data integrity to evaluate actual impact.
 
-### 31.4. Tính rủi ro của “có đủ file” nhưng thiếu liên kết
+### 31.4. The Risk of “Having All the Files” Without Linkage
 
-Giả sử kho evidence có 8 file: PR screenshot, CI log, scan report, SBOM, approval email, deployment log, runtime dashboard và test report. **Cả 8 file đều tồn tại**, nhưng nếu không có ID/digest nối chúng tới cùng một bản, tổ chức vẫn không thể kết luận D2 đạt điều kiện. **Completeness về số file** khác **completeness của lập luận và đường truy vết**.
+Suppose the evidence repository holds 8 files: PR screenshot, CI log, scan report, SBOM, approval email, deployment log, runtime dashboard, and test report. **All 8 files exist**, yet without IDs/digests tying them to the same build, the organization cannot conclude D2 meets requirements. **File-count completeness** differs from **completeness of the argument and traceability chain**.
 
-## 32. Chỉ số đánh giá chương trình release assurance
+## 32. Metrics for Evaluating a Release Assurance Program
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 |---|---|---|
-| **Evidence completeness by release** | Tỷ lệ release có đủ item bắt buộc | Cần kiểm tra subject binding, không chỉ count |
-| **Verified provenance coverage** | Tỷ lệ artifact có provenance được xác minh | Chữ ký/provenance không chứng minh không có bug |
-| **Artifact mismatch rate** | Số release có scan/approval khác digest deploy | Có thể tăng khi phát hiện tốt hơn |
-| **Unknown deployment backlog** | Deployment không có release ID/evidence | Không nên xóa khỏi mẫu số |
-| **Security gate failures** | Số trường hợp policy từ chối | Có thể là gate hoạt động tốt, không tự đồng nghĩa chất lượng tệ |
-| **Blocking finding escape** | Finding vượt điều kiện chính sách nhưng vẫn release | Phân tích nguyên nhân và ngoại lệ thực |
-| **Exception aging** | Thời gian các release exception tồn tại | Cần mức rủi ro và deadline |
-| **Post-release verification coverage** | Tỷ lệ rollout thực có checks phù hợp | Tách từng region/tenant và partial |
-| **Time-to-evidence** | Độ trễ từ release đến khi gói chứng cứ đủ | Không khuyến khích bỏ checks để nhanh |
-| **Rollback verification failures** | Tình huống recovery không đạt | Không tự coi rollback event là recovery |
-| **Evidence reproducibility** | Khả năng reviewer khác tìm và kiểm lại source/query | Nguồn bị xóa có thể gây gap |
-| **Release traceability gaps** | Cạnh source→build→artifact→deploy thiếu liên kết | Phải ưu tiên trên hệ thống quan trọng |
+| **Evidence completeness by release** | Share of releases with all mandatory items | Must check subject binding, not just file count |
+| **Verified provenance coverage** | Share of artifacts with verified provenance | Signatures/provenance do not prove bug-free code |
+| **Artifact mismatch rate** | Releases where scanned/approved digest differs from deployed digest | May rise as detection improves |
+| **Unknown deployment backlog** | Deployments lacking release ID/evidence | Must not be excluded from denominator |
+| **Security gate failures** | Cases rejected by policy | Can indicate effective gates, not necessarily worse code |
+| **Blocking finding escape** | Policy-violating findings that still released | Analyze root cause and actual exceptions |
+| **Exception aging** | Duration release exceptions remain open | Requires risk levels and deadlines |
+| **Post-release verification coverage** | Share of real rollouts with appropriate checks | Separate by region/tenant and partial rollouts |
+| **Time-to-evidence** | Lag from release to complete evidence bundle | Should not incentivize dropping checks for speed |
+| **Rollback verification failures** | Recovery attempts failing validation | Do not equate rollback event with recovery |
+| **Evidence reproducibility** | Ability for another reviewer to locate and re-verify source/queries | Deleted sources create gaps |
+| **Release traceability gaps** | Missing links on source→build→artifact→deploy | Prioritize on critical systems |
 
-Một công thức mô tả:
+An illustrative formula:
 
 \[
 \mathrm{VerifiedEvidenceCoverage}
@@ -925,52 +925,52 @@ Một công thức mô tả:
 {\mathrm{All\ confirmed\ in\text{-}scope\ release\ events}}\times100\%.
 \]
 
-Điều kiện là **mẫu số** phải lấy từ các release/deployment events được xác định bằng nguồn đủ tin cậy. Nếu một phần deployment không quan sát được, phải báo **unknown coverage** riêng.
+A key condition is that the **denominator** must come from release/deployment events identified via sufficiently trusted sources. If part of the deployment population is unobservable, report **unknown coverage** separately.
 
-### 32.1. Ví dụ phân tích số liệu
+### 32.1. Numerical Analysis Example
 
-Giả sử tháng này có **120 deployment events** thuộc scope:
+Suppose this month had **120 in-scope deployment events**:
 
-- **108** có đầy đủ bộ evidence gắn đúng digest và được kiểm chứng.
-- **6** có bằng chứng mismatch hoặc điều kiện bắt buộc chưa đạt.
-- **6** thiếu một hoặc nhiều nguồn nên **inconclusive**.
+- **108** have complete evidence packages bound to exact digests and verified.
+- **6** have evidence mismatches or failed mandatory conditions.
+- **6** are missing one or more sources, hence **inconclusive**.
 
-Tỷ lệ bằng chứng đã xác minh đủ là `108/120 = 90%`; tỷ lệ `unknown = 6/120 = 5%`. **6 event fail không được gộp chung với 6 unknown**. Nếu một số event không có release record do direct cloud deployment, phải điều tra thêm chứ không giảm mẫu số để báo tỷ lệ cao hơn.
+Verified complete evidence rate is `108/120 = 90%`; `unknown = 6/120 = 5%`. **The 6 failed events must not be merged with the 6 unknowns**. If some events lacked release records due to direct cloud deployments, investigate further rather than shrinking the denominator to report a higher rate.
 
-Con số 90% **không chứng minh 90% hệ thống an toàn**. Nó phản ánh độ phủ bằng chứng đủ theo contract và việc đối chiếu được xác nhận tại một kỳ.
+The 90% figure **does not prove the system is 90% secure**. It reflects contract-defined evidence completeness and confirmed reconciliation over a period.
 
-## 33. Bài thực hành: thiết kế evidence bundle cho release ứng dụng học tập
+## 33. Hands-On Exercise: Designing an Evidence Bundle for a Learning Application Release
 
-**Bối cảnh giả định:** nền tảng học trực tuyến có frontend, API khóa học, dịch vụ thanh toán, IdP, database và hai SaaS tích hợp. Release mới bổ sung phân quyền giáo viên và thay migration schema của đơn hàng. CI build container image và deploy tới hai production regions.
+**Hypothetical scenario:** an online learning platform includes a frontend, course API, payment service, IdP, database, and two SaaS integrations. A new release adds teacher permissions and modifies the order schema migration. CI builds container images and deploys to two production regions.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết **top-level assurance claim** của bản release; nêu version, region, thời điểm và mục tiêu bảo mật.
-2. Xác định **mọi release subjects**: backend/frontend images, migration scripts, IaC, IAM policy và feature flags.
-3. Thiết kế **release evidence contract** phân theo low/high-risk với các trường cần thiết.
-4. Vẽ sơ đồ nguồn → build → digest → tests/scan/SBOM → approval → deploy → runtime; đánh dấu nơi có thể xảy ra TOCTOU.
-5. Viết manifest cho mỗi artifact với `source_revision`, `build_run_id`, `digest`, `test_refs`, `scan_refs`, `approval_ref`, `deployment_id`.
-6. Thiết kế negative tests cho endpoint quyền giáo viên và kiểm thử data migration, kể cả rollback không thể đảo ngược.
-7. Nêu cách **xác minh provenance hoặc attestation** (subject, signer identity, trust policy, thời gian), phân biệt với hash.
-8. Thiết kế gate từ chối khi scan của digest A được dùng để deploy digest B; ghi evidence cho kết quả từ chối.
-9. Xác định nguồn deployment population độc lập với release tracker; xét cloud console, emergency và config-only changes.
-10. Thiết kế canary và hậu kiểm: runtime digest, authz tests, dữ liệu giao dịch, log source health, conditions để hold/rollback.
-11. Giả sử 120 events có 108 đủ evidence, 6 fail, 6 unknown. Tính số liệu và diễn giải giới hạn; không coi các trường hợp thiếu evidence là pass.
-12. Viết một **finding** khi team dùng tag mutable và approval không gắn digest; nêu root cause, mức rủi ro, owner, action và retest.
-13. Tạo quy trình **emergency hotfix** khi một lỗi auth bị khai thác: bằng chứng tối thiểu, actor có thẩm quyền, hậu kiểm và xử lý tests chưa kịp chạy.
-14. Nêu cách bảo vệ evidence (không lưu token), retention và cấp quyền reviewer/auditor.
-15. Viết báo cáo assurance một trang với các nhóm: claim, scope, bằng chứng đủ, limitations, exceptions, decision, post-release checks và next actions.
+1. Write the **top-level assurance claim** for the release, stating version, regions, timeframe, and security objectives.
+2. Identify **all release subjects**: backend/frontend images, migration scripts, IaC, IAM policies, and feature flags.
+3. Design a **release evidence contract** split by low/high-risk with required fields.
+4. Draw the source → build → digest → tests/scans/SBOM → approval → deploy → runtime diagram; mark where TOCTOU can occur.
+5. Write a manifest for each artifact with `source_revision`, `build_run_id`, `digest`, `test_refs`, `scan_refs`, `approval_ref`, and `deployment_id`.
+6. Design negative tests for the teacher-permission endpoint and data migration tests, including irreversible rollback.
+7. Explain how to **verify provenance or attestations** (subject, signer identity, trust policy, timestamp), contrasting with hashes.
+8. Design a gate that rejects deploying digest B using digest A's scan; log evidence for the rejection.
+9. Identify deployment population sources independent of the release tracker; account for cloud console, emergency, and config-only changes.
+10. Design canary and post-release checks: runtime digest, authz tests, transaction data, log source health, and hold/rollback conditions.
+11. Given 120 events with 108 complete evidence, 6 fail, and 6 unknown, calculate metrics and explain limitations; do not treat missing evidence as pass.
+12. Write a **finding** when a team uses mutable tags and digest-less approvals; state root cause, risk level, owner, action, and retest.
+13. Create an **emergency hotfix** procedure for an actively exploited auth bug: minimum evidence, authorized actors, post-checks, and handling deferred tests.
+14. Describe evidence protection (no stored tokens), retention, and reviewer/auditor access permissions.
+15. Write a one-page assurance report covering: claim, scope, sufficient evidence, limitations, exceptions, decision, post-release checks, and next actions.
 
-**Tiêu chí đạt:** người kiểm tra độc lập có thể **xác định chính xác artifact đang chạy, truy nguồn xây dựng, chứng minh test/scan/approval áp dụng cho cùng subject, biết phạm vi và kết quả triển khai, đánh giá dữ liệu thiếu và tái hiện kết luận**. Nếu có subject mismatch hoặc đường deployment chưa được đối chiếu, không được tuyên bố tất cả phát hành đã được bảo đảm.
+**Passing criteria:** an independent reviewer can **identify the exact running artifact, trace its build origin, prove tests/scans/approvals apply to the same subject, see deployment scope and outcomes, evaluate missing data, and reproduce the conclusion**. If a subject mismatch or unreconciled deployment path exists, do not claim all releases are assured.
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-**Release evidence là bằng chứng được liên kết có chủ đích với một bản phát hành, giúp kiểm tra từ nguồn, build và artifact tới quyết định, triển khai và trạng thái chạy thực tế.** Giá trị của nó không nằm ở số file đính kèm mà ở **tính đúng đối tượng, đáng tin của nguồn, độ đầy đủ, chất lượng phép kiểm tra và khả năng tái kiểm toán**.
+**Release evidence is evidence intentionally linked to a specific release, enabling verification from source, build, and artifact through decision, deployment, and actual runtime state.** Its value lies not in the number of attached files, but in **subject accuracy, source trustworthiness, completeness, test quality, and re-auditability**.
 
-Chuỗi cốt lõi:
+Core chain:
 
-**Source revision → build provenance → artifact digest → SBOM + security tests/scans → findings/exception decision → release authorization → deployment events → runtime verification → archive và remediation.**
+**Source revision → build provenance → artifact digest → SBOM + security tests/scans → findings/exception decision → release authorization → deployment events → runtime verification → archive and remediation.**
 
-Trong **SECURITY_SECURITY_ASSURANCE**, câu hỏi phải luôn là: **“Bằng chứng này hỗ trợ chính xác claim nào, trên artifact nào, trong scope và thời kỳ nào, do nguồn nào tạo, ai đã kiểm tra và còn giới hạn gì?”** Một file được ký không chứng minh ứng dụng không có lỗi; một CI xanh không chứng minh deployment đúng bản; một approval không thay thế kiểm thử; và một release thành công về vận hành không được tự coi là đã đáp ứng mọi yêu cầu bảo mật.
+In **SECURITY_SECURITY_ASSURANCE**, the guiding question must always be: **“Which exact claim does this evidence support, for which artifact, within what scope and period, produced by which source, verified by whom, and with what remaining limitations?”** A signed file does not prove bug-free software; a green CI does not prove the right build was deployed; an approval does not replace testing; and an operationally successful release cannot automatically be assumed to meet all security requirements.
 
-Khi có gap, cần **phân biệt fail với inconclusive, bảo lưu finding, giao owner, kiểm tra lại sau khắc phục và giữ lịch sử** để chương trình release assurance liên tục có giá trị thực tế.
+When gaps appear, **distinguish fail from inconclusive, preserve findings, assign owners, retest after remediation, and retain history** so the release assurance program maintains real ongoing value.

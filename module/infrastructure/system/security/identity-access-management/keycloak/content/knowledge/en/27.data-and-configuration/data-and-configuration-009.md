@@ -1,399 +1,399 @@
-# Dữ liệu người dùng, phiên và yêu cầu riêng tư
+# User Data, Sessions, and Privacy Requirements
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Keycloak tập trung nhiều thông tin nhạy cảm: danh tính, credential, quan hệ tổ chức, phiên đăng nhập và hoạt động xác thực. Việc tập trung giúp quản lý truy cập nhất quán, đồng thời tạo trách nhiệm xác định rõ dữ liệu được thu thập, chia sẻ, giữ lại và xóa ở đâu.
+Keycloak centralizes highly sensitive information: identities, credentials, organizational relationships, login sessions, and authentication activity. Centralization enables consistent access management while creating the responsibility to clearly determine where data is collected, shared, retained, and deleted.
 
-Bài học thuộc chương **Dữ liệu và cấu hình**, giúp bạn:
+This lesson belongs to the **Data and Configuration** chapter and helps you:
 
-- Lập bản đồ dữ liệu người dùng, phiên, token và sự kiện trong hệ thống Keycloak.
-- Phân biệt thời gian hiệu lực xác thực với thời gian lưu dữ liệu.
-- Giảm dữ liệu hồ sơ và claim được chia sẻ cho ứng dụng.
-- Thiết kế quy trình tiếp nhận yêu cầu truy cập, sửa hoặc xóa dữ liệu theo chính sách áp dụng.
-- Phối hợp Keycloak với LDAP, IdP ngoài, ứng dụng, log và backup.
-- Kiểm chứng việc hạn chế truy cập và xử lý dữ liệu thay vì chỉ nhìn một nút xóa tài khoản.
+- Map user data, sessions, tokens, and events in a Keycloak system.
+- Distinguish authentication validity duration from data retention duration.
+- Minimize profile data and claims shared with applications.
+- Design workflows for handling requests to access, rectify, or erase data per applicable policy.
+- Coordinate Keycloak with LDAP, external IdPs, applications, logs, and backups.
+- Verify access restrictions and data handling rather than merely looking at a delete-account button.
 
-Ví dụ sử dụng một nền tảng học tập đa tenant với học viên, giảng viên và nhân viên hỗ trợ. Nội dung tập trung kiến trúc, bảo mật và vận hành chung, độc lập ngôn ngữ/framework. Yêu cầu pháp lý và thời hạn cụ thể phải được xác định theo phạm vi hoạt động, vai trò của tổ chức và quy trình riêng tư đã được phê duyệt.
+Examples use a multi-tenant learning platform with learners, instructors, and support staff. The content focuses on general architecture, security, and operations, independent of language/framework. Specific legal requirements and retention periods must be determined according to operating scope, organizational role, and approved privacy procedures.
 
-## 1. Bắt đầu bằng bản đồ dữ liệu
+## 1. Start with a Data Map
 
-### 1.1. Một người có nhiều bản biểu diễn
+### 1.1. One Person Has Multiple Representations
 
-Một học viên có thể có:
+A learner may have:
 
-- Hồ sơ local trong Keycloak.
-- Tài khoản nguồn trong LDAP hoặc IdP ngoài.
-- Quan hệ liên kết giữa tài khoản nguồn và tài khoản broker.
-- Phiên SSO, client session, offline grant và token tại ứng dụng.
-- Hồ sơ học tập, hóa đơn hoặc nội dung do người đó tạo trong các dịch vụ nghiệp vụ.
-- Dấu vết trong user events, admin events, log proxy, SIEM và hệ thống hỗ trợ.
-- Bản sao trong export, snapshot và backup.
+- A local profile in Keycloak.
+- A source account in LDAP or an external IdP.
+- Federated identity links between source accounts and brokered accounts.
+- SSO sessions, client sessions, offline grants, and tokens in applications.
+- Learning records, invoices, or user-generated content in business services.
+- Traces in user events, admin events, proxy logs, SIEM, and support systems.
+- Copies in exports, snapshots, and backups.
 
-Xóa hoặc sửa một bản không tự chứng minh các bản còn lại đã được xử lý.
+Deleting or modifying one representation does not prove the rest have been handled.
 
 ```mermaid
 flowchart LR
-    S[LDAP / IdP nguồn] --> K[Keycloak]
-    K --> A[Ứng dụng / API]
-    K --> E[Sự kiện / Log / SIEM]
-    K --> B[Database backup / Export]
-    A --> D[Dữ liệu nghiệp vụ]
-    A --> L[Log và backup ứng dụng]
+    S[Source LDAP / IdP] --> K[Keycloak]
+    K --> A[Applications / APIs]
+    K --> E[Events / Logs / SIEM]
+    K --> B[Database backups / Exports]
+    A --> D[Business data]
+    A --> L[Application logs and backups]
 ```
 
-Mỗi mũi tên cần có mục đích, dữ liệu được truyền, bên nhận, quyền đọc và chính sách lưu phù hợp.
+Every arrow needs a defined purpose, transmitted data, recipient, read permissions, and appropriate retention policy.
 
-### 1.2. Các nhóm dữ liệu cần kiểm kê
+### 1.2. Data Categories to Inventory
 
-| Nhóm | Ví dụ | Vấn đề cần quản lý |
+| Category | Examples | Governance Issues |
 |---|---|---|
-| Hồ sơ | Username, email, tên, ngôn ngữ, thuộc tính tùy chỉnh | Tính cần thiết, nguồn sở hữu, quyền xem/sửa |
-| Quan hệ truy cập | Role, group, tenant, membership | Thẩm quyền cấp, độ chính xác, dữ liệu có thể suy ra tổ chức |
-| Credential | Dữ liệu xác thực mật khẩu, OTP, recovery, WebAuthn metadata | Bảo vệ nghiêm ngặt, không xuất nhầm, vòng đời thu hồi |
-| Liên kết danh tính | IdP alias, external subject, liên kết tài khoản | Khả năng tương quan một người giữa hệ thống |
-| Phiên | Thời điểm, client liên quan, trạng thái, thông tin nguồn theo cấu hình | Thời hạn, nơi lưu và người được quan sát |
-| Token/assertion | Subject, email, role, tenant và claim được mapper thêm | Ai nhận, thời hạn, sao chép và log ngoài ý muốn |
-| Sự kiện/audit | Đăng nhập, thất bại, thay đổi hồ sơ, hành động quản trị | Mục đích an ninh, retention và truy cập |
-| Bản sao | Realm export, database backup, snapshot, dump | Phạm vi dữ liệu, bảo vệ, phục hồi và lịch hết hạn |
+| Profile | Username, email, name, locale, custom attributes | Necessity, authoritative source, view/edit permissions |
+| Access relationships | Roles, groups, tenant, memberships | Granting authority, accuracy, data inferring organizational ties |
+| Credentials | Password auth data, OTP, recovery, WebAuthn metadata | Strict protection, no accidental export, revocation lifecycle |
+| Identity links | IdP alias, external subject, account links | Ability to correlate a person across systems |
+| Sessions | Timestamps, involved clients, state, source info per config | Lifetimes, storage locations, and who can observe |
+| Tokens/assertions | Subject, email, roles, tenant, and mapper-added claims | Recipients, lifetimes, copying, and unintended logging |
+| Events/audit | Logins, failures, profile edits, administrative actions | Security purpose, retention, and access control |
+| Copies | Realm exports, database backups, snapshots, dumps | Data scope, protection, restoration, and expiration schedule |
 
-Hash mật khẩu, subject hoặc một mã định danh thay email không tự làm dữ liệu trở thành ẩn danh. Nếu còn có khả năng liên kết với người hoặc tài khoản, cần xem xét nó trong mô hình dữ liệu cá nhân của tổ chức.
+Password hashes, subjects, or surrogate identifiers replacing email do not automatically render data anonymous. If the ability to link back to a person or account remains, evaluate it within the organization's personal data model.
 
-## 2. Mục đích xử lý phải rõ trước khi chọn thời hạn
+## 2. Processing Purpose Must Be Clear Before Choosing Retention
 
-### 2.1. Thu thập vừa đủ
+### 2.1. Collect Only What Is Sufficient
 
-Keycloak cần dữ liệu để xác thực, liên kết danh tính và cấp quyền. Nó không nhất thiết cần toàn bộ hồ sơ học tập, giấy tờ, thông tin sức khỏe hoặc lịch sử hành vi của sản phẩm.
+Keycloak needs data to authenticate, link identities, and authorize access. It does not necessarily need complete academic transcripts, identity documents, health information, or product behavioral histories.
 
-Với mỗi thuộc tính, hỏi:
+For each attribute, ask:
 
 ```text
-Dùng cho quyết định xác thực/phân quyền nào?
-Client hoặc đội vận hành nào thực sự cần?
-Nguồn nào có thẩm quyền cập nhật?
-Có thể dùng tham chiếu thay vì sao chép dữ liệu chi tiết không?
-Khi mục đích kết thúc, xử lý giá trị và bản sao thế nào?
+Which authentication/authorization decision uses it?
+Which client or operations team genuinely needs it?
+Which source has authority to update it?
+Can a reference be used instead of copying detailed data?
+When the purpose ends, how are the value and copies handled?
 ```
 
-Không lưu dữ liệu nhạy cảm vào một custom attribute chỉ vì thao tác thêm field dễ. Một thuộc tính có thể đi vào token, event representation, export hoặc các tích hợp sau này nếu cấu hình thay đổi.
+Do not store sensitive data in a custom attribute simply because adding fields is easy. An attribute can flow into tokens, event representations, exports, or future integrations if settings change.
 
-### 2.2. Xác định yêu cầu riêng tư trong bối cảnh áp dụng
+### 2.2. Define Privacy Requirements in the Applicable Context
 
-Một khung thường gặp gồm giới hạn mục đích, giảm thiểu dữ liệu, độ chính xác, thời hạn lưu, an toàn và trách nhiệm giải trình. Khi GDPR áp dụng, Điều 5 và các điều về quyền của chủ thể dữ liệu là nguồn tham chiếu chính thức; quyền xóa có điều kiện và ngoại lệ, không phải lệnh xóa mọi bản ghi trong mọi trường hợp. Xem [Regulation (EU) 2016/679 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679).
+A common framework includes purpose limitation, data minimization, accuracy, storage limitation, security, and accountability. Where GDPR applies, Article 5 and articles on data subject rights serve as official references; the right to erasure has conditions and exceptions, rather than being an unconditional command to erase every record in all cases. See [Regulation (EU) 2016/679 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679).
 
-Không coi một cấu hình Keycloak là bằng chứng tự động đáp ứng mọi quy định. Chủ sở hữu dữ liệu và nhóm phụ trách riêng tư cần xác định mục đích, căn cứ, thời hạn, trường hợp giữ lại và người nhận phù hợp với hoạt động thực tế.
+Do not treat a Keycloak configuration as automatic compliance proof for every regulation. Data owners and privacy teams must define purposes, legal bases, durations, retention exceptions, and recipients matching real operations.
 
-Trong nền tảng học tập, dữ liệu danh tính đăng nhập và dữ liệu chứng nhận/kết quả học tập có thể có mục đích lưu khác nhau. Cần thiết kế ranh giới thay vì buộc mọi dữ liệu dùng chung một nút “xóa tài khoản”.
+In a learning platform, login identity data and certification/academic result records may have distinct retention purposes. Design clear boundaries rather than forcing all data behind a single "delete account" button.
 
-## 3. Phiên, token và lịch sử là các vòng đời khác nhau
+## 3. Sessions, Tokens, and History Have Distinct Lifecycles
 
-### 3.1. Phân biệt những gì đang tồn tại
+### 3.1. Distinguish What Exists
 
-| Thành phần | Vai trò | Khi hết hạn/kết thúc chưa chứng minh điều gì? |
+| Component | Role | What Expiration/Termination Does Not Prove |
 |---|---|---|
-| Authentication session | Trạng thái của quá trình xác thực đang diễn ra | Không chứng minh hồ sơ hoặc sự kiện đã bị xóa |
-| User SSO session | Ghi nhớ lần đăng nhập và các client tham gia | Không xóa dữ liệu ứng dụng hoặc mọi token đã phát hành |
-| Client session | Trạng thái liên quan ứng dụng trong phiên | Không tự xóa bản sao claim tại client |
-| Access token | Mang quyền/claim cho bên nhận trong thời hạn | Hết hiệu lực không làm chuỗi token biến mất khỏi log/cache/backup |
-| Refresh token | Cho phép lấy token mới theo chính sách | Không phải bản sao đầy đủ của dữ liệu người dùng |
-| Offline access | Cho phép truy cập theo vòng đời offline được cấp | Không mặc định kết thúc theo logout trình duyệt |
-| User/admin events | Lịch sử hoạt động phục vụ mục đích đã chọn | Không tự hết hạn theo session timeout |
+| Authentication session | State of an in-progress authentication | Does not prove profiles or events were deleted |
+| User SSO session | Remembers login and participating clients | Does not delete application data or all issued tokens |
+| Client session | Application-linked state within a session | Does not automatically delete cached claim copies at the client |
+| Access token | Carries permissions/claims for recipients within validity | Expiration does not remove the token string from logs/caches/backups |
+| Refresh token | Permits obtaining new tokens per policy | Not a full copy of user data |
+| Offline access | Permits access per granted offline lifecycle | Does not automatically end on browser logout |
+| User/admin events | Activity history serving selected purposes | Does not automatically expire with session timeout |
 
-Tài liệu quản trị Keycloak mô tả phiên, timeout và offline access trong [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/). Cần xem cả override của client và cấu hình realm, không chỉ một con số SSO timeout.
+Keycloak administration docs describe sessions, timeouts, and offline access in the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/). Review client-level overrides as well as realm settings, not just a single SSO timeout number.
 
-### 3.2. Không giả định phiên chỉ nằm trong bộ nhớ
+### 3.2. Do Not Assume Sessions Live Only in Memory
 
-Các phiên bản và tính năng Keycloak có cách lưu trạng thái khác nhau. Hướng dẫn hiện hành mô tả phiên người dùng được lưu bền mặc định, cùng các chế độ và thay đổi theo release. Xem [Keycloak: Configuring distributed caches](https://www.keycloak.org/server/caching).
+Keycloak versions and features differ in how state is stored. Current guidance describes user sessions as persisted by default, along with modes and changes by release. See [Keycloak: Configuring distributed caches](https://www.keycloak.org/server/caching).
 
-Vì vậy, restart cụm không phải quy trình xóa phiên hoặc dữ liệu riêng tư. Cũng không được suy dữ liệu đã mất chỉ vì cache trên một node không còn entry.
+Therefore, restarting the cluster is not a procedure for deleting sessions or private data. Nor should data be assumed gone merely because one node's cache lacks an entry.
 
-Bản đồ dữ liệu cần ghi trạng thái nào ở database, cache, client và nguồn ngoài với cấu hình đang triển khai thực tế.
+The data map must document which state lives in databases, caches, clients, and external sources under the deployed configuration.
 
-### 3.3. Logout không đồng nghĩa thu hồi mọi access token
+### 3.3. Logout Does Not Mean Revoking All Access Tokens
 
-Một API xác minh JWT cục bộ có thể tiếp tục chấp nhận access token còn hạn nếu không có cơ chế thu hồi bổ sung được tích hợp. Đăng xuất tại Keycloak cũng không tự xóa hồ sơ ở ứng dụng.
+An API verifying JWTs locally may continue accepting unexpired access tokens unless an additional revocation mechanism is integrated. Logging out at Keycloak also does not automatically erase application profiles.
 
-Keycloak lưu ý thao tác sign out all active sessions không tự thu hồi các access token còn hiệu lực trong mọi kiểu client. Cần kiểm tra cơ chế logout/revocation thực tế của từng bên nhận; xem [Keycloak: Managing user sessions](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak notes that signing out all active sessions does not automatically revoke valid access tokens across all client types. Verify actual logout/revocation mechanics for each relying party; see [Keycloak: Managing user sessions](https://www.keycloak.org/docs/latest/server_admin/).
 
-Đối với một yêu cầu ngừng truy cập hoặc sự cố tài khoản, cần tách kế hoạch kết thúc phiên, xử lý refresh/offline access và hiệu lực access token tại API. Đối với yêu cầu xóa dữ liệu, còn cần xử lý dữ liệu lưu và các bản sao.
+For access termination requests or account incidents, plan session termination, refresh/offline access handling, and API access token validity separately. For data erasure requests, also address stored data and copies.
 
-## 4. Giảm dữ liệu chia sẻ qua token và giao thức
+## 4. Minimize Data Shared via Tokens and Protocols
 
-### 4.1. Chỉ đưa claim cần thiết cho đúng client
+### 4.1. Include Only Necessary Claims for the Right Client
 
-Ví dụ:
+Example:
 
-| Client | Dữ liệu có thể cần | Dữ liệu cần hỏi lại vì sao phải nhận |
+| Client | Data Likely Needed | Data to Question Why It Must Receive |
 |---|---|---|
-| Portal học viên | Subject, tên hiển thị, ngôn ngữ | Mã nhân sự nội bộ hoặc ghi chú hỗ trợ |
-| API khóa học | Subject, quyền và tenant đã được quản lý | Địa chỉ nhà hoặc thông tin liên hệ chi tiết |
-| Hệ thống báo cáo | Định danh phù hợp và quyền tác vụ | Toàn bộ group và mọi thuộc tính hồ sơ |
-| Backoffice | Dữ liệu đúng chức năng quản trị | Credential và dữ liệu tenant ngoài phạm vi |
+| Learner portal | Subject, display name, locale | Internal HR ID or support notes |
+| Course API | Subject, permissions, and managed tenant | Home address or detailed contact info |
+| Reporting system | Appropriate identifier and task permissions | All groups and all profile attributes |
+| Backoffice | Data matching administrative functions | Credentials and out-of-scope tenant data |
 
-Protocol mapper và client scope phải được kiểm kê. Một scope mặc định gắn cho mọi client có thể làm dữ liệu đi rộng hơn dự kiến. Không dùng mapper “xuất mọi thuộc tính” như cách mặc định để hỗ trợ ứng dụng mới.
+Protocol mappers and client scopes must be inventoried. A default scope attached to every client can broadcast data more widely than intended. Never use an "export all attributes" mapper by default to support new applications.
 
-### 4.2. JWT ký không mặc định là dữ liệu được mã hóa
+### 4.2. Signed JWTs Are Not Encrypted Data by Default
 
-Một token có chữ ký vẫn có thể được bên cầm token đọc nội dung, tùy định dạng/cơ chế bảo vệ đang dùng. Không đặt dữ liệu vào claim với kỳ vọng nó bí mật chỉ vì chuỗi trông khó đọc.
+A signed token can still be read by anyone holding it, depending on the format/protection in use. Never place data in claims expecting confidentiality just because the string looks unreadable.
 
-Mỗi lần token được gửi tới ứng dụng, dữ liệu có thể được sao chép vào session, log hoặc kho phân tích của ứng dụng đó. Giảm claim tại nguồn giúp giảm phạm vi bản sao, nhưng không xử lý hồi tố những bản đã được phát hành.
+Every time a token is sent to an application, its data may be copied into that application's sessions, logs, or analytics stores. Minimizing claims at the source limits future copies, though it does not retroactively purge copies already issued.
 
-### 4.3. Quyền User Profile không thay chính sách xuất dữ liệu
+### 4.3. User Profile Permissions Do Not Replace Export Policies
 
-Ẩn một thuộc tính khỏi màn hình hồ sơ không tự bảo đảm nó vắng trong token, UserInfo hoặc SAML assertion. Cần kiểm tra riêng quyền quản lý hồ sơ và các mapper xuất dữ liệu.
+Hiding an attribute from the profile screen does not guarantee its absence from tokens, UserInfo, or SAML assertions. Check profile management permissions and data-exporting mappers separately.
 
-Ngược lại, cho người dùng xem một thuộc tính không có nghĩa họ được sửa nó. Các giá trị ảnh hưởng quyền như tenant, trạng thái nhân viên hoặc entitlement cần nguồn cấp đáng tin cậy, dù có thể được hiển thị để người dùng hiểu tài khoản của mình.
+Conversely, letting users view an attribute does not mean they may edit it. Permission-affecting values such as tenant, employee status, or entitlements require trusted authoritative sources, even if displayed so users understand their account.
 
-## 5. Retention: lập lịch cho từng lớp dữ liệu
+## 5. Retention: Schedule Each Data Layer
 
-### 5.1. Một bảng retention cần nhiều hơn con số ngày
+### 5.1. A Retention Table Needs More Than Day Counts
 
-| Nhóm dữ liệu | Mục đích | Điểm bắt đầu tính | Hành động khi hết hạn | Chủ sở hữu |
+| Data Group | Purpose | Clock Start Point | Action at Expiration | Owner |
 |---|---|---|---|---|
-| Phiên hoạt động | Duy trì đăng nhập hợp lệ | Theo idle/max và chính sách client | Kết thúc phiên theo cơ chế hỗ trợ | Nhóm danh tính |
-| Offline grant | Tác vụ được ủy quyền dài hạn | Theo vòng đời grant và hoạt động | Thu hồi/hết hạn theo chính sách | Nhóm danh tính + client |
-| User events | Phát hiện và điều tra an ninh | Thời điểm sự kiện | Xóa/hết hạn theo chính sách | Nhóm an ninh |
-| Admin events | Trách nhiệm quản trị | Thời điểm thao tác | Xử lý theo lịch/ngoại lệ được duyệt | Nhóm vận hành |
-| Log/SIEM | Quan sát và điều tra | Thời điểm thu thập | Xóa/giảm nhận dạng theo mục đích | Đơn vị nhận log |
-| Export tạm | Xử lý yêu cầu hoặc migration | Khi tạo/hoàn thành công việc | Hủy bản tạm theo lịch | Người thực hiện |
-| Backup | Khôi phục sự cố | Điểm sao lưu | Hết hạn và tiêu hủy theo vòng đời | Nhóm database/backup |
+| Active sessions | Maintain valid logins | Per idle/max and client policy | End session via supported mechanism | Identity team |
+| Offline grants | Long-lived delegated tasks | Per grant lifecycle and activity | Revoke/expire per policy | Identity + client teams |
+| User events | Security detection and investigation | Event timestamp | Delete/expire per policy | Security team |
+| Admin events | Administrative accountability | Action timestamp | Handle per schedule/approved exception | Operations team |
+| Logs/SIEM | Observability and investigation | Collection timestamp | Delete/de-identify per purpose | Log-receiving unit |
+| Temporary exports | Request handling or migration | Upon job creation/completion | Destroy temporary copies on schedule | Executor |
+| Backups | Incident recovery | Backup point | Expire and destroy per lifecycle | Database/backup team |
 
-Thời hạn phải có lý do và khả năng thực thi. Không có một giá trị mặc định phù hợp cho mọi hệ thống hay mọi loại dữ liệu.
+Retention periods must have rationale and enforceability. No single default fits every system or every data type.
 
-### 5.2. Event expiration không quản lý mọi bản sao
+### 5.2. Event Expiration Does Not Manage All Copies
 
-Keycloak cho phép cấu hình lưu user events, loại sự kiện và thời gian lưu tương ứng. Hướng dẫn thao tác nằm trong [Keycloak: Auditing user events](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak lets you configure user event storage, event types, and retention durations. Operational guidance resides in [Keycloak: Auditing user events](https://www.keycloak.org/docs/latest/server_admin/).
 
-Thời gian hết hạn tại Keycloak không tự áp dụng cho log proxy, event listener gửi ra ngoài, SIEM hoặc backup database. Nếu có admin event representation, cần đánh giá dữ liệu hồ sơ có thể xuất hiện trong nội dung đó.
+Keycloak expiration settings do not automatically apply to proxy logs, outbound event listeners, SIEMs, or database backups. If admin event representations are enabled, evaluate what profile data may appear inside their payloads.
 
-Không xóa toàn bộ events của realm để xử lý yêu cầu của một người khi chưa xác định phạm vi và yêu cầu giữ lại. Một thao tác quá rộng có thể làm mất bằng chứng cần thiết của các đối tượng khác.
+Never wipe all realm events to fulfill one person's request before determining scope and retention obligations. Overly broad deletion can destroy necessary evidence concerning other subjects.
 
-### 5.3. Retention phải có kiểm chứng và ngoại lệ
+### 5.3. Retention Needs Verification and Exceptions
 
-Theo dõi việc job cleanup thực sự chạy và dữ liệu cũ không còn trong hệ thống hoạt động ngoài chính sách. Những dữ liệu phải giữ theo một quyết định có thẩm quyền cần có phạm vi, người chịu trách nhiệm và thời điểm rà soát.
+Verify that cleanup jobs actually run and old data does not linger in active systems outside policy. Data retained under an authoritative decision needs clear scope, accountable owner, and review schedule.
 
-Giữ vô thời hạn vì “có thể cần sau này” không phải mô hình mục đích rõ ràng. Xóa tất cả không phân biệt cũng có thể phá yêu cầu điều tra hoặc nghĩa vụ lưu trữ hợp lệ. Thiết kế cần thể hiện quyết định, thay vì để dung lượng ổ đĩa quyết định vòng đời dữ liệu.
+Keeping data indefinitely "in case we need it later" is not a clear purpose model. Deleting everything indiscriminately can also violate investigative needs or valid retention obligations. Design should reflect deliberate policy rather than letting disk capacity dictate data lifecycles.
 
-## 6. Tiếp nhận yêu cầu về dữ liệu người dùng
+## 6. Receiving User Data Requests
 
-### 6.1. Xác minh danh tính với lượng dữ liệu tối thiểu
+### 6.1. Verify Identity with Minimal Data
 
-Một yêu cầu lấy dữ liệu có thể trở thành đường chiếm đoạt thông tin nếu chỉ dựa vào email tự nhận. Cần xác minh người yêu cầu và thẩm quyền phù hợp, đồng thời tránh thu thập thêm giấy tờ không cần thiết.
+A data access request can become an information-theft vector if based solely on a claimed email address. Verify the requester and appropriate authority while avoiding collecting unnecessary extra documents.
 
-Với nền tảng đa tenant, xác định đúng realm/issuer và định danh tài khoản. Email hoặc tên có thể thay đổi, trùng hoặc được tái sử dụng. Giữ khóa đối chiếu nội bộ đúng ngữ cảnh, không tìm rồi xóa mọi tài khoản có chuỗi email giống nhau.
+In multi-tenant platforms, identify the exact realm/issuer and account identifier. Emails or names can change, collide, or be recycled. Keep internal correlation keys context-bound; never search and delete every account matching an email string.
 
-### 6.2. Phân loại yêu cầu
+### 6.2. Classify Requests
 
-| Loại yêu cầu | Câu hỏi kỹ thuật |
+| Request Type | Technical Questions |
 |---|---|
-| Truy cập/bản sao dữ liệu | Dữ liệu của người này nằm ở đâu và có dữ liệu người khác lẫn trong không? |
-| Sửa/cập nhật | Nguồn nào có thẩm quyền, có bị LDAP/IdP ghi đè lại không? |
-| Xóa | Phạm vi nào được xóa, phạm vi nào có căn cứ giữ và xử lý truy cập ra sao? |
-| Hạn chế/ngừng một mục đích | Có thể tách xử lý mục đích đó khỏi chức năng đăng nhập không? |
-| Rút một ủy quyền | Consent/grant nào, client nào và dữ liệu ngoài hệ thống nào cần phối hợp? |
-| Chuyển giao dữ liệu nếu áp dụng | Định dạng, phạm vi và điều kiện nào đã được xác định? |
+| Access/data copy | Where does this person's data reside, and is another person's data mixed in? |
+| Rectification/update | Which source is authoritative; will LDAP/IdP overwrite it? |
+| Erasure | Which scope is erased, which has retention grounds, and how is access handled? |
+| Restriction/stop one purpose | Can processing for that purpose be separated from login functionality? |
+| Withdraw consent/delegation | Which consents/grants, clients, and external data need coordination? |
+| Data portability if applicable | Which format, scope, and conditions have been defined? |
 
-Không suy rằng mọi trường hợp đều có cùng quyền, cùng hạn xử lý hoặc cùng cách xác minh. Phần kỹ thuật phải thực hiện theo quyết định đã được người phụ trách chính sách xác định.
+Do not assume every case shares the same rights, deadlines, or verification rules. Technical execution must follow decisions established by policy owners.
 
-### 6.3. Theo dõi tiến độ có thể kiểm toán
+### 6.3. Auditable Progress Tracking
 
-Một hồ sơ yêu cầu nên có:
+A request record should include:
 
 ```text
-Mã yêu cầu, loại yêu cầu và phạm vi đã xác nhận
-Cách xác minh và kết quả, không lưu dư credential
-Realm/issuer và định danh đối tượng
-Hệ thống/nơi lưu liên quan và chủ sở hữu
-Quyết định xử lý hoặc ngoại lệ có thẩm quyền
-Các hành động, kết quả và lỗi cần xử lý tiếp
-Bằng chứng giao dữ liệu/xóa/hạn chế theo phạm vi
-Thời điểm hoàn thành và lịch xử lý bản sao còn lại
+Request ID, request type, and confirmed scope
+Verification method and outcome, without storing excess credentials
+Realm/issuer and subject identifier
+Involved systems/stores and owners
+Processing decision or authoritative exception
+Actions taken, outcomes, and errors needing follow-up
+Evidence of scoped delivery/erasure/restriction
+Completion timestamp and schedule for remaining copies
 ```
 
-Hồ sơ yêu cầu cũng chứa dữ liệu cá nhân. Nó cần quyền truy cập và retention riêng, không trở thành một kho danh tính thứ hai lưu vĩnh viễn.
+Request records also contain personal data. They require separate access controls and retention, rather than becoming a second permanent identity store.
 
-## 7. Cung cấp dữ liệu mà không xuất nhầm bí mật
+## 7. Delivering Data Without Accidentally Exporting Secrets
 
-### 7.1. Không dùng raw export làm gói trả lời mặc định
+### 7.1. Never Use Raw Exports as the Default Response Package
 
-Realm export, Admin API response, database dump và log có mục đích khác nhau. Chúng có thể chứa cấu hình client, dữ liệu người khác hoặc vật liệu nhạy cảm ngoài phạm vi yêu cầu.
+Realm exports, Admin API responses, database dumps, and logs serve different purposes. They may contain client configurations, other people's data, or sensitive material outside request scope.
 
-Cần tạo một gói dữ liệu theo phạm vi đã phê duyệt, gồm những trường cần cung cấp và thông tin giải thích phù hợp. Tránh vô tình gửi password hash, OTP seed, recovery secret, token đang dùng hoặc private key trong một bản xuất kỹ thuật.
+Assemble a data package matching the approved scope, containing required fields and clear explanations. Avoid accidentally sending password hashes, OTP seeds, recovery secrets, active tokens, or private keys in a technical export.
 
-Nếu cần mô tả credential, dữ liệu metadata như loại phương thức, nhãn hoặc thời điểm có thể phục vụ một mục đích nhất định mà không lộ vật liệu xác thực. Phạm vi chính xác phải được xác định trong quy trình, không để người vận hành tự gửi toàn bộ row.
+If credentials must be described, metadata such as method type, label, or timestamp may serve a specific purpose without exposing authentication secrets. Exact scope must be defined in procedure rather than letting operators dump entire rows.
 
-### 7.2. Bảo vệ kênh giao và bản tạm
+### 7.2. Protect Delivery Channels and Temporary Copies
 
-- Chỉ người được phép tạo và tải gói dữ liệu.
-- Xác minh người nhận trước khi gửi.
-- Dùng kênh có bảo vệ phù hợp, thời hạn truy cập và kiểm soát tải nếu thiết kế cần.
-- Không gửi bearer token hoặc liên kết quản trị làm cách truy cập dữ liệu.
-- Hủy file tạm, bản làm việc và bản sao trong ticket theo lịch.
+- Only authorized personnel may generate and download the data package.
+- Verify the recipient before delivery.
+- Use an appropriately protected channel, access expiration, and download controls if design requires.
+- Never send bearer tokens or admin links as the data access mechanism.
+- Destroy temporary files, working copies, and ticket copies on schedule.
 
-Không cần đưa gói dữ liệu vào log để chứng minh đã giao. Giữ metadata và mã tương quan an toàn cho audit.
+Do not place the data package into logs to prove delivery. Keep safe metadata and correlation IDs for audit.
 
-### 7.3. Export không bao phủ mọi trạng thái
+### 7.3. Exports Do Not Cover Every State
 
-Hướng dẫn Keycloak nêu giới hạn của realm import/export; một số dữ liệu như events và persisted sessions không được export theo cơ chế đó. Xem [Importing and exporting realms](https://www.keycloak.org/server/importExport).
+Keycloak documentation notes limitations of realm import/export; certain data such as events and persisted sessions are not exported through that mechanism. See [Importing and exporting realms](https://www.keycloak.org/server/importExport).
 
-Do vậy, có một file realm JSON không chứng minh đã thu thập đầy đủ dữ liệu của một người; cũng không chứng minh backup/restore bao phủ mọi trạng thái. Quy trình riêng tư cần dựa vào bản đồ dữ liệu, không chỉ một loại artifact.
+Thus, having a realm JSON file does not prove all of a person's data was collected; nor does it prove backup/restore covers every state. Privacy workflows must rely on the data map, not just one artifact type.
 
-## 8. Sửa dữ liệu phải theo nguồn sở hữu
+## 8. Rectifying Data Must Follow the Authoritative Source
 
-### 8.1. Tài khoản local
+### 8.1. Local Accounts
 
-Với dữ liệu local, dùng chức năng được hỗ trợ và quyền tối thiểu. Các trường định danh/liên hệ có thể cần xác minh lại hoặc ảnh hưởng đăng nhập/liên kết tài khoản; không coi đổi email tương đương đổi tên hiển thị.
+For local data, use supported functions and least privilege. Identifier/contact fields may require re-verification or affect login/account linking; do not treat changing an email as equivalent to changing a display name.
 
-Kiểm tra protocol mapper, client cache và dữ liệu ứng dụng sẽ cập nhật khi nào. Token đã cấp chứa giá trị cũ không tự thay nội dung sau một lần sửa hồ sơ.
+Check protocol mappers, client caches, and when application data refreshes. Previously issued tokens holding old values do not update themselves after a profile edit.
 
-### 8.2. LDAP và IdP ngoài
+### 8.2. LDAP and External IdPs
 
-Nếu nguồn sở hữu là LDAP hoặc IdP, sửa local có thể bị đồng bộ ghi đè ở lần đăng nhập sau. Một trường local chỉ đọc tại Keycloak cũng có thể sửa được bởi chủ thể khác ở nguồn.
+If LDAP or an IdP is authoritative, local edits may be overwritten at the next sync or login. A field read-only in Keycloak may still be editable by another principal at the source.
 
-Cần ghi rõ nơi yêu cầu được thực thi, nơi nào là bản sao và cách kiểm tra sau đồng bộ. Không báo đã sửa hoàn toàn chỉ vì một trang Admin Console hiển thị giá trị mới trong vài phút.
+Document where changes are executed, which stores are replicas, and how to verify post-sync. Do not report a fix complete merely because an Admin Console page displays the new value for a few minutes.
 
-### 8.3. Tránh tạo quyền ngoài ý muốn
+### 8.3. Prevent Unintended Privilege Creation
 
-Yêu cầu sửa dữ liệu không cho phép người dùng tự đổi tenant, role hoặc trạng thái đặc quyền. Có thể hiển thị giá trị và tiếp nhận phản hồi, nhưng thay đổi cần được nguồn có thẩm quyền xác nhận.
+Data rectification requests must not allow users to alter their own tenant, roles, or privilege status. Values may be displayed and feedback accepted, but changes require confirmation by the authoritative source.
 
-Tầng backend hỗ trợ hồ sơ không được chuyển toàn bộ JSON của người yêu cầu sang Admin API bằng một service account rộng quyền. Cần allowlist và kiểm tra đối tượng/hành động phù hợp từng loại yêu cầu.
+A backend supporting profile updates must never forward arbitrary user JSON to the Admin API via a broad-privilege service account. Enforce allowlists and validate targets/actions per request type.
 
-## 9. Xóa hoặc hạn chế dữ liệu là quy trình nhiều hệ thống
+## 9. Erasing or Restricting Data Is a Multi-System Workflow
 
-### 9.1. Đừng đồng nhất disable, logout và delete
+### 9.1. Do Not Equate Disable, Logout, and Delete
 
-| Thao tác | Mục đích chính | Không tự chứng minh |
+| Action | Primary Purpose | What It Does Not Automatically Prove |
 |---|---|---|
-| Disable tài khoản | Ngăn một số đường đăng nhập theo chính sách | Dữ liệu đã xóa hoặc token cũ bị mọi API từ chối ngay |
-| Logout/revoke session | Kết thúc phiên/ủy quyền trong phạm vi cơ chế | Hồ sơ/log/backup đã bị xóa |
-| Xóa tài khoản qua chức năng hỗ trợ | Xử lý đối tượng người dùng theo provider và phiên bản | Dữ liệu nguồn/ứng dụng/SIEM/backup đã được xử lý |
-| Giảm nhận dạng | Giảm khả năng liên kết trong phạm vi thiết kế | Tự động đạt ẩn danh không thể đảo ngược |
+| Disable account | Blocks certain login paths per policy | Data deleted or old tokens immediately rejected by all APIs |
+| Logout/revoke sessions | Ends sessions/grants within mechanism scope | Profiles/logs/backups deleted |
+| Delete account via supported function | Handles user object per provider and version | Source/application/SIEM/backup data handled |
+| De-identify | Reduces linkability within designed scope | Automatically achieves irreversible anonymization |
 
-Không thực hiện sửa/xóa trực tiếp bảng nội bộ như một đường xử lý thông thường. Nó có thể bỏ qua provider, cache, quan hệ dữ liệu và audit.
+Never edit/delete internal tables directly as a routine processing path. Doing so can bypass providers, caches, data relationships, and audits.
 
-### 9.2. Thứ tự xử lý tham khảo
+### 9.2. Reference Processing Order
 
-1. Xác nhận đối tượng, phạm vi, quyết định xóa/hạn chế và những dữ liệu cần giữ có lý do.
-2. Phối hợp nguồn danh tính để tránh tái tạo hoặc tiếp tục cấp quyền ngoài ý định.
-3. Xử lý phiên, refresh/offline access và quyền truy cập theo nhu cầu đã xác định.
-4. Thực hiện hành động trên Keycloak bằng cơ chế được hỗ trợ, với quyền và audit phù hợp.
-5. Phối hợp dữ liệu ứng dụng, log, SIEM, export và hệ thống ngoài trong phạm vi.
-6. Áp dụng lịch/biện pháp đối với backup và dữ liệu phải giữ lại.
-7. Kiểm chứng kết quả, thử tái đồng bộ/tái đăng nhập theo thiết kế và ghi phần còn lại.
+1. Confirm subject, scope, erasure/restriction decision, and data retained with justification.
+2. Coordinate with the identity source to avoid re-creation or unintended ongoing grants.
+3. Handle sessions, refresh/offline access, and access privileges as required.
+4. Execute the action in Keycloak using supported mechanisms with appropriate permissions and auditing.
+5. Coordinate application data, logs, SIEM, exports, and external systems within scope.
+6. Apply schedules/measures for backups and retained data.
+7. Verify results, test re-sync/re-login per design, and record remaining items.
 
-Đây là khung kỹ thuật, không phải một thứ tự bắt buộc cho mọi trường hợp. Một số hệ thống cần giữ mapping tối thiểu trong lúc điều phối để biết bản ghi nào thuộc người yêu cầu; cần bảo vệ mapping và xử lý nó theo chính sách.
+This is a technical framework, not a rigid universal sequence. Some systems need to hold a minimal mapping during orchestration to locate the requester's records; protect that mapping and dispose of it per policy.
 
-### 9.3. Ngăn tài khoản tái xuất hiện từ federation
+### 9.3. Prevent Accounts from Reappearing via Federation
 
-Nếu tài khoản LDAP/IdP vẫn hoạt động và provisioning vẫn cấp lại, xóa local có thể chỉ có tác dụng tạm thời. Lần đồng bộ hoặc đăng nhập sau có thể tạo một bản biểu diễn mới.
+If an LDAP/IdP account stays active and provisioning keeps recreating it, local deletion may only be temporary. The next sync or login can create a fresh representation.
 
-Ngược lại, hành vi xóa qua Keycloak đối với người dùng federation có thể phụ thuộc provider, chế độ và quyền. Không mặc định nó chỉ xóa local hoặc luôn xóa cả nguồn. Thử bằng tài khoản chuyên dùng và đối chiếu tài liệu của tích hợp đang triển khai.
+Conversely, deleting a federated user via Keycloak may depend on the provider, mode, and permissions. Do not assume it always deletes only locally or always deletes at the source. Test with a dedicated test account and consult docs for the deployed integration.
 
-Cần một quyết định lifecycle thống nhất giữa các bên: ngừng provision, ngừng truy cập hoặc xử lý bản ghi nguồn theo phạm vi được phép. Tránh tạo một danh sách chặn chứa dư dữ liệu và lưu mãi mà không có mục đích/thời hạn rõ.
+Agree on a unified lifecycle decision across parties: stop provisioning, revoke access, or handle source records within permitted scope. Avoid creating a blocklist holding excess personal data indefinitely without clear purpose/expiration.
 
-### 9.4. Dữ liệu nghiệp vụ có quan hệ tham chiếu
+### 9.4. Business Data with Foreign-Key References
 
-Ứng dụng có thể tham chiếu subject vào khóa học, bình luận, chứng chỉ hoặc giao dịch. Xóa user Keycloak không tự quyết định phải xóa, giảm nhận dạng hay giữ từng bản ghi nghiệp vụ.
+Applications may reference subjects in courses, comments, certificates, or transactions. Deleting a Keycloak user does not automatically dictate whether each business record is deleted, de-identified, or retained.
 
-Chủ sở hữu nghiệp vụ và riêng tư cần định nghĩa cách xử lý, giữ tính toàn vẹn và giới hạn truy cập. Không tái gán nội dung của người cũ cho một người mới chỉ vì email được tái sử dụng.
+Business and privacy owners must define handling rules, preserving integrity and limiting access. Never reassign a former user's content to a new person merely because an email address was reused.
 
-## 10. Log, backup và nguy cơ dữ liệu quay lại
+## 10. Logs, Backups, and Data Resurrection Risks
 
-### 10.1. Các hệ thống nhận log có trách nhiệm riêng
+### 10.1. Log-Receiving Systems Have Separate Responsibilities
 
-Nếu Keycloak gửi sự kiện tới SIEM, request xóa tại Keycloak không tự gọi quy trình xóa ở SIEM. Tương tự, reverse proxy có thể ghi IP/URL và ứng dụng có thể ghi claim.
+If Keycloak forwards events to a SIEM, a deletion request in Keycloak does not automatically invoke deletion in the SIEM. Similarly, reverse proxies may log IPs/URLs and applications may log claims.
 
-Cần danh sách bên nhận, khóa đối chiếu được bảo vệ và cơ chế xử lý theo chính sách từng kho. Không để một event listener trở thành kênh xuất toàn bộ hồ sơ ngoài mục đích.
+Maintain a list of recipients, protected correlation keys, and policy-compliant handling per store. Never let an event listener become an unintended full-profile export channel.
 
-### 10.2. Backup không phải datastore hoạt động bình thường
+### 10.2. Backups Are Not Normal Active Datastores
 
-Với backup, xác định chính sách hết hạn, giới hạn truy cập, điều kiện khôi phục và cách xử lý các yêu cầu đã hoàn thành trước khi restore. Không hứa “đã xóa khỏi mọi backup” nếu thực tế chỉ xóa row trong database đang chạy.
+For backups, define expiration policies, access restrictions, restore conditions, and how completed requests are handled prior to restoration. Never promise "deleted from all backups" if in reality only rows in the active database were deleted.
 
-Nếu phải giữ bản sao trong một thời hạn đã được duyệt, cần ghi rõ phạm vi và biện pháp ngăn dùng nó cho mục đích khác. Quyết định pháp lý/chính sách cần có thẩm quyền, không do tiện ích backup tự quyết.
+If backups must be retained for an approved period, clearly document scope and safeguards preventing reuse for other purposes. Legal/policy decisions require proper authority, not backup utilities deciding unilaterally.
 
-### 10.3. Phục hồi có thể làm sống lại dữ liệu đã xử lý
+### 10.3. Restores Can Revive Processed Data
 
-Giả sử hôm nay đã hoàn thành một yêu cầu, ngày mai phục hồi snapshot của tuần trước. Tài khoản, phiên hoặc dữ liệu cũ có thể quay lại theo nội dung backup.
+Suppose a request completes today, and tomorrow last week's snapshot is restored. Old accounts, sessions, or data may return via backup contents.
 
-Runbook restore cần bước đối chiếu các quyết định lifecycle/riêng tư còn hiệu lực và áp dụng lại xử lý trước khi mở dịch vụ theo thiết kế. Danh sách đối chiếu cũng phải tối thiểu, có quyền và thời hạn, không trở thành một kho lưu vĩnh viễn mọi người từng yêu cầu xóa.
+Restore runbooks need a step reconciling active lifecycle/privacy decisions and re-applying processing before opening service per design. That reconciliation list must itself be minimal, access-controlled, and time-bound—not a permanent archive of everyone who ever requested deletion.
 
-Thử diễn tập bằng dữ liệu tổng hợp: tạo tài khoản, thực hiện quy trình, restore bản cũ vào môi trường cách ly và kiểm tra bước ngăn tái xuất hiện hoạt động.
+Rehearse with synthetic data: create an account, run the workflow, restore an older backup in an isolated environment, and verify the reappearance-prevention step works.
 
-## 11. Phân quyền và khả năng quan sát
+## 11. Authorization and Observability
 
-### 11.1. Chỉ cấp quyền dữ liệu cần thiết
+### 11.1. Grant Only Needed Data Access
 
-Nhân viên hỗ trợ có thể cần xem trạng thái tài khoản hoặc phiên, nhưng không cần mọi thuộc tính hay khả năng impersonation. Tác vụ xử lý riêng tư cần quyền đủ dùng và có audit, tránh dùng credential quản trị toàn hệ thống cho mọi bước.
+Support staff may need to view account or session status, without needing all attributes or impersonation capability. Privacy processing tasks need sufficient scoped permissions and auditing, avoiding system-wide admin credentials for every step.
 
-Với đa tenant, kiểm tra người thực hiện không đọc hoặc xử lý dữ liệu của tenant khác. User ID trong request không tự chứng minh actor có quyền thao tác lên đối tượng đó.
+In multi-tenant setups, verify actors cannot read or process another tenant's data. A user ID in a request does not prove the actor is authorized to act on that subject.
 
-### 11.2. Chỉ số hữu ích mà không thành hệ thống theo dõi dư thừa
+### 11.2. Useful Metrics Without Building Excessive Tracking
 
-Có thể theo dõi:
+Track:
 
-- Số yêu cầu đang mở/hoàn thành theo nhóm và thời gian xử lý.
-- Job cleanup/retention thành công hay thất bại.
-- Tuổi bản export tạm và số bản quá lịch.
-- Phạm vi kho dữ liệu đã đối chiếu và bước còn thiếu.
-- Restore drill và kết quả áp dụng lại quyết định lifecycle.
+- Open/completed requests by category and processing duration.
+- Cleanup/retention job successes and failures.
+- Age of temporary exports and overdue counts.
+- Reconciled datastore scope and pending steps.
+- Restore drills and lifecycle re-application outcomes.
 
-Không dùng email, token hay dữ liệu cá nhân làm nhãn metrics. Không cần sao chép toàn bộ hồ sơ vào dashboard để biết một yêu cầu đã xử lý xong.
+Never use emails, tokens, or personal data as metric labels. Do not copy full profiles onto dashboards just to know a request finished.
 
-## 12. Ma trận nghiệm thu riêng tư
+## 12. Privacy Acceptance Matrix
 
-Dùng tài khoản và dữ liệu thử được kiểm soát. Không xóa tài khoản thật chỉ để chứng minh quy trình.
+Use controlled test accounts and data. Never delete real user accounts merely to prove the workflow.
 
-| Phép thử | Bằng chứng cần có |
+| Test | Required Evidence |
 |---|---|
-| Lập bản đồ một tài khoản local | Tìm đúng hồ sơ, phiên, client liên quan và kho sự kiện |
-| Tài khoản federation | Xác định nguồn, bản local, mapper và nguy cơ re-provision |
-| Thu thập bản sao dữ liệu | Đúng đối tượng, không lẫn người khác hoặc vật liệu xác thực |
-| Sửa dữ liệu local/nguồn | Sau login và sync, giá trị vẫn đúng theo thẩm quyền |
-| Logout/revoke | Hiểu giới hạn access token và offline access tại từng client |
-| Xóa/hạn chế | Hệ thống hoạt động và ứng dụng xử lý đúng phạm vi |
-| Token/claim tối thiểu | Mỗi client chỉ nhận dữ liệu cần thiết |
-| Event/log retention | Dữ liệu quá lịch được xử lý ở từng kho, không chỉ Keycloak |
-| Đa tenant | Actor A không truy cập hoặc xử lý người của B ngoài thẩm quyền |
-| Export tạm | Kênh giao, quyền tải và hủy bản tạm hoạt động |
-| Restore bản cũ | Không mở lại tài khoản/dữ liệu trái quyết định còn hiệu lực |
-| Trường hợp có dữ liệu phải giữ | Có quyết định, phạm vi truy cập và lịch rà soát rõ |
+| Map a local account | Locate exact profile, sessions, involved clients, and event stores |
+| Federated account | Identify source, local record, mappers, and re-provision risk |
+| Collect data copy | Accurate subject, no mixed third-party data or auth secrets |
+| Rectify local/source data | After login and sync, values match authoritative source |
+| Logout/revoke | Understand access token and offline access limits per client |
+| Erase/restrict | Active system and applications handle within scope |
+| Minimal tokens/claims | Each client receives only required data |
+| Event/log retention | Expired data handled across all stores, not just Keycloak |
+| Multi-tenant | Actor A cannot access or process Tenant B users out of authority |
+| Temporary exports | Delivery channel, download rights, and scheduled destruction work |
+| Old backup restore | Does not reopen accounts/data violating active decisions |
+| Retained data cases | Clear decision, access scope, and review schedule |
 
-Một phép thử đạt cần đối chiếu trạng thái trước/sau và quyền thực tế. Một thông báo “user deleted” chưa thay thế được kết quả ở các hệ thống liên quan.
+A passing test requires comparing before/after states and actual permissions. A "user deleted" message does not replace results in connected systems.
 
-## 13. Bài tập tình huống
+## 13. Case Study Exercise
 
-Một học viên yêu cầu xử lý dữ liệu của mình theo quy trình riêng tư của tổ chức. Hệ thống dùng LDAP, Keycloak, portal và SIEM. Người vận hành xóa user trong Keycloak rồi báo hoàn thành. Tuy nhiên:
+A learner requests data handling under the organization's privacy workflow. The system uses LDAP, Keycloak, a portal, and a SIEM. An operator deletes the user in Keycloak and marks it complete. However:
 
-- Tài khoản nguồn vẫn được provision.
-- Portal giữ hồ sơ và các token trong session của nó.
-- SIEM giữ sự kiện theo chính sách riêng.
-- Có file export ở thư mục chia sẻ.
-- Backup tuần trước có tài khoản và các trạng thái cũ.
+- The source account remains provisioned.
+- The portal retains the profile and tokens in its sessions.
+- The SIEM retains events under its own policy.
+- An export file sits in a shared folder.
+- Last week's backup still holds the account and old states.
 
-**Yêu cầu:** chỉ ra phần chưa được xác định và đề xuất quy trình có bằng chứng.
+**Task:** Point out what remains undefined and propose an evidence-backed workflow.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Trước hết xác nhận quyết định xử lý áp dụng loại dữ liệu nào, dữ liệu nào có lý do giữ và phạm vi hệ thống. Không tự kết luận mọi thông tin học tập đều phải xóa hoặc đều phải giữ.
-2. Phối hợp nguồn LDAP/provisioning để tài khoản không tự xuất hiện trở lại ngoài ý định. Kiểm tra hành vi provider trước thao tác nguồn.
-3. Xử lý phiên/token/ủy quyền theo nhu cầu, đồng thời phối hợp portal về dữ liệu nghiệp vụ và bản sao claim.
-4. Gửi yêu cầu phù hợp tới chủ sở hữu SIEM/log theo chính sách, xử lý file export và kênh chia sẻ.
-5. Ghi lịch và biện pháp cho backup, bổ sung đối chiếu trong runbook restore.
-6. Kiểm thử bằng dữ liệu thử tương ứng và lưu metadata kết quả, không giữ dư hồ sơ trong ticket.
+1. First confirm which data types the handling decision covers, which have retention grounds, and system scope. Do not assume all learning records must be deleted or all must be kept.
+2. Coordinate with LDAP/provisioning so the account does not reappear unintentionally. Check provider behavior before acting at the source.
+3. Handle sessions/tokens/grants as needed, while coordinating with the portal on business data and cached claim copies.
+4. Submit appropriate requests to SIEM/log owners per policy, and handle export files and shared storage.
+5. Document schedules and safeguards for backups, adding reconciliation into restore runbooks.
+6. Test with representative test data and store outcome metadata without keeping excess profiles inside tickets.
 
-Mẫu bản ghi kiểm kê cho một tập dữ liệu:
+An inventory record template for a dataset:
 
 ```text
-Tên dữ liệu và mục đích:
-Nguồn có thẩm quyền:
-Nơi lưu hoạt động / cache / log / backup:
-Định danh dùng đối chiếu và phạm vi issuer/realm/tenant:
-Ai được xem, sửa, xuất và xử lý:
-Client/hệ thống nhận bản sao:
-Vòng đời phiên/token liên quan:
-Retention và sự kiện bắt đầu tính:
-Cách xử lý yêu cầu và ngoại lệ có thẩm quyền:
-Cách ngăn tái tạo hoặc phục hồi ngoài ý định:
-Bằng chứng kiểm thử và chủ sở hữu:
+Data name and purpose:
+Authoritative source:
+Active storage / cache / log / backup locations:
+Correlation identifier and issuer/realm/tenant scope:
+Who may view, edit, export, and process:
+Clients/systems receiving copies:
+Related session/token lifecycles:
+Retention period and clock-start event:
+Request handling and authoritative exceptions:
+Safeguards against unintended re-creation or resurrection:
+Test evidence and owner:
 ```
 
-Quản lý riêng tư trong hệ thống danh tính đòi hỏi theo dõi cả **dữ liệu**, **quyền truy cập** và **bản sao theo thời gian**. Keycloak cung cấp các chức năng quản lý hồ sơ và phiên, còn quy trình hoàn chỉnh phải nối chúng với nguồn danh tính, ứng dụng, log và phục hồi của toàn hệ thống.
+Managing privacy in an identity system requires tracking **data**, **access permissions**, and **copies over time**. Keycloak provides profile and session management features, while a complete workflow connects them to identity sources, applications, logs, and recovery across the entire system.

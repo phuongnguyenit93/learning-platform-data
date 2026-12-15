@@ -1,152 +1,152 @@
-# Use key permission: Phân quyền sử dụng khóa mật mã
+# Use key permission: Cryptographic key usage authorization
 
-**Use key permission** là quyền cho phép một danh tính hoặc ứng dụng thực hiện một thao tác mật mã cụ thể bằng một khóa. Quyền này có thể cho phép mã hóa, giải mã, ký số, xác minh chữ ký, tạo MAC, wrap hoặc unwrap khóa. Nó cần được giới hạn theo khóa, mục đích, danh tính gọi và ngữ cảnh sử dụng.
+**Use key permission** is the authorization allowing an identity or application to perform a specific cryptographic operation with a key. This permission may allow encrypting, decrypting, digital signing, verifying signatures, generating MACs, wrapping, or unwrapping keys. It must be constrained by key, purpose, calling identity, and usage context.
 
-Có một khóa hợp lệ trong KeyStore hoặc biết alias của khóa không đồng nghĩa với việc mọi ứng dụng đều được phép sử dụng khóa đó. Quyền đọc tệp, quyền lấy key handle, quyền gọi thao tác mật mã và quyền quản trị vòng đời là những lớp kiểm soát khác nhau. Một hệ thống quản lý khóa an toàn phải xác định rõ ai được dùng khóa nào, để làm gì, trong môi trường nào và trong khoảng thời gian nào.
+Having a valid key in a KeyStore or knowing a key's alias does not mean every application is permitted to use that key. File read permissions, permission to obtain a key handle, permission to invoke cryptographic operations, and lifecycle administration permissions are distinct control layers. A secure key management system must clearly define who can use which key, for what purpose, in which environment, and during what timeframe.
 
-Trong module quản lý khóa mật mã, phân quyền sử dụng khóa bảo vệ key material khỏi truy cập trái phép và giới hạn tác động khi một tài khoản hoặc workload bị xâm nhập. Nó cũng giúp phân tách quyền vận hành: ứng dụng có thể được phép ký bằng khóa nhưng không được xuất khóa riêng, thay đổi policy hoặc hủy khóa.
+In the cryptographic key management module, key usage authorization protects key material from unauthorized access and limits impact when an account or workload is compromised. It also helps separate operational permissions: an application may be permitted to sign with a key without being allowed to export the private key, modify policies, or destroy the key.
 
-## 1. Use key permission là gì?
+## 1. What is use key permission?
 
-Use key permission là tập quyền gắn với thao tác được thực hiện trên một khóa. Thay vì cấp quyền chung chung như “được truy cập khóa”, chính sách cần chỉ rõ thao tác nào được phép và danh tính nào được thực hiện thao tác đó.
+Use key permission is the set of permissions tied to operations performed on a key. Instead of granting vague permissions like “access key,” policies must specify exactly which operations are allowed and which identities may perform them.
 
-Ví dụ:
+Examples:
 
-- Dịch vụ thanh toán được phép ký giao dịch bằng khóa ký của dịch vụ.
-- Dịch vụ xác minh được phép đọc khóa công khai và xác minh chữ ký, nhưng không được ký.
-- Dịch vụ lưu trữ được phép yêu cầu KMS giải mã DEK cho đúng tenant và đúng mục đích.
-- Dịch vụ báo cáo chỉ được mã hóa dữ liệu đầu ra bằng khóa được chỉ định, không được giải mã dữ liệu khác.
-- Nhóm vận hành được phép xem trạng thái và yêu cầu rotate khóa, nhưng không được export private key.
+- The payment service is allowed to sign transactions using the service's signing key.
+- The verification service is allowed to read the public key and verify signatures, but not sign.
+- The storage service is allowed to ask the KMS to decrypt DEKs for the right tenant and right purpose.
+- The reporting service may only encrypt output data with a designated key, not decrypt other data.
+- The operations team is allowed to view status and request key rotation, but not export private keys.
 
-Quyền sử dụng nên gắn với danh tính đã xác thực như service identity, workload identity, người dùng hoặc role. Không nên cấp quyền chỉ dựa trên tên ứng dụng do caller tự khai báo; danh tính phải được xác minh bằng cơ chế tin cậy.
+Usage permissions should be tied to authenticated identities such as service identities, workload identities, users, or roles. Do not grant permissions based solely on an application name self-asserted by the caller; identity must be verified using a trusted mechanism.
 
-## 2. Các nhóm quyền trên một khóa
+## 2. Permission categories on a key
 
-Một khóa có thể hỗ trợ nhiều thao tác. Key policy nên phân biệt quyền sử dụng dữ liệu (data plane) với quyền quản trị khóa (control plane).
+A key can support multiple operations. Key policies should distinguish data-plane usage permissions from control-plane administration permissions.
 
-### Quyền thao tác mật mã
+### Cryptographic operation permissions
 
-| Quyền | Ý nghĩa | Ví dụ sử dụng |
+| Permission | Meaning | Usage example |
 |---|---|---|
-| Encrypt | Mã hóa dữ liệu bằng khóa. | Dịch vụ ghi dữ liệu mới vào kho lưu trữ. |
-| Decrypt | Giải mã dữ liệu đã được mã hóa. | Dịch vụ đọc hồ sơ hoặc mở DEK. |
-| Sign | Tạo chữ ký số bằng khóa ký, thường là khóa riêng. | Dịch vụ ký token, hóa đơn hoặc artifact. |
-| Verify | Xác minh chữ ký bằng khóa công khai. | API gateway kiểm tra token hoặc chữ ký webhook. |
-| Generate MAC | Tạo mã xác thực thông điệp bằng khóa bí mật. | Xác thực thông điệp giữa hai dịch vụ. |
-| Verify MAC | Kiểm tra MAC. | Xác minh dữ liệu nhận được. |
-| Wrap | Bọc một khóa khác bằng khóa wrapping/KEK. | Bảo vệ DEK trước khi lưu hoặc truyền. |
-| Unwrap | Mở gói một khóa đã được wrap. | Lấy DEK để giải mã dữ liệu. |
-| Derive | Dẫn xuất khóa con hoặc bí mật theo cơ chế được phép. | Tạo khóa theo ngữ cảnh hoặc phiên. |
-| Export | Xuất key material khỏi ranh giới bảo vệ. | Di chuyển khóa theo quy trình đặc biệt. |
+| Encrypt | Encrypt data using the key. | Service writing new data into storage. |
+| Decrypt | Decrypt already-encrypted data. | Service reading records or unwrapping DEKs. |
+| Sign | Create digital signatures using a signing key, typically a private key. | Service signing tokens, invoices, or artifacts. |
+| Verify | Verify signatures using a public key. | API gateway verifying tokens or webhook signatures. |
+| Generate MAC | Generate message authentication codes using a secret key. | Authenticating messages between two services. |
+| Verify MAC | Verify a MAC. | Verifying received data. |
+| Wrap | Wrap another key using a wrapping key/KEK. | Protecting DEKs before storage or transmission. |
+| Unwrap | Unwrap a wrapped key. | Obtaining a DEK to decrypt data. |
+| Derive | Derive child keys or secrets via permitted mechanisms. | Generating context- or session-specific keys. |
+| Export | Export key material outside the protection boundary. | Migrating keys under special workflows. |
 
-Không phải thuật toán hoặc loại khóa nào cũng hỗ trợ tất cả thao tác. Ví dụ, khóa công khai thường được dùng để xác minh chữ ký hoặc mã hóa; khóa riêng tương ứng được dùng để ký hoặc giải mã theo thuật toán. Khóa AES có thể được dùng cho encrypt/decrypt hoặc wrap nếu được tạo cho mục đích phù hợp.
+Not every algorithm or key type supports all operations. For example, public keys are typically used to verify signatures or encrypt; corresponding private keys are used to sign or decrypt depending on the algorithm. AES keys can be used for encrypt/decrypt or wrap if created for the appropriate purpose.
 
-### Quyền quản trị vòng đời
+### Lifecycle administration permissions
 
-| Quyền quản trị | Ý nghĩa |
+| Administrative permission | Meaning |
 |---|---|
-| View metadata | Xem alias, key ID, thuật toán, trạng thái, phiên bản và thời hạn. |
-| Create/Generate | Tạo khóa mới. |
-| Import | Đưa key material vào hệ thống nếu policy cho phép. |
-| Change policy/Grant | Sửa quyền hoặc cấp quyền cho danh tính khác. |
-| Rotate | Tạo phiên bản mới và chuyển hệ thống sang dùng phiên bản đó. |
-| Disable/Enable | Tạm ngừng hoặc kích hoạt lại việc sử dụng khóa. |
-| Revoke | Thu hồi khóa, chứng thư hoặc quyền sử dụng theo cơ chế của hệ thống. |
-| Backup/Restore | Tạo hoặc phục hồi bản sao khóa theo quy trình được phê duyệt. |
-| Destroy | Hủy khóa hoặc key material theo chính sách. |
+| View metadata | View alias, key ID, algorithm, state, version, and expiration. |
+| Create/Generate | Create a new key. |
+| Import | Bring key material into the system if allowed by policy. |
+| Change policy/Grant | Edit permissions or grant access to another identity. |
+| Rotate | Create a new version and transition the system to use it. |
+| Disable/Enable | Temporarily pause or re-enable key usage. |
+| Revoke | Revoke keys, certificates, or usage permissions per system mechanisms. |
+| Backup/Restore | Create or restore key backups per approved workflows. |
+| Destroy | Destroy keys or key material per policy. |
 
-Quyền quản trị có thể gián tiếp mở rộng quyền sử dụng. Ví dụ, người có quyền thay đổi key policy có thể cấp quyền decrypt cho chính mình. Vì vậy, quyền grant, policy update, import, export và destroy thường cần được giới hạn chặt hơn quyền xem metadata hoặc thực hiện một thao tác mật mã đã định trước.
+Administrative permissions can indirectly expand usage permissions. For instance, someone with permission to change a key policy can grant decrypt access to themselves. Therefore, grant, policy update, import, export, and destroy permissions generally need tighter restrictions than viewing metadata or performing a predefined cryptographic operation.
 
-## 3. Phân quyền theo nguyên tắc least privilege
+## 3. Authorization under the principle of least privilege
 
-**Least privilege** yêu cầu mỗi danh tính chỉ nhận những quyền tối thiểu cần để hoàn thành nhiệm vụ. Với khóa mật mã, nên áp dụng nguyên tắc này ở nhiều chiều:
+**Least privilege** requires each identity to receive only the minimum permissions necessary to complete its task. For cryptographic keys, apply this principle across multiple dimensions:
 
-- **Theo khóa:** chỉ cấp quyền trên key ID hoặc nhóm khóa cần thiết.
-- **Theo thao tác:** chỉ cho phép encrypt, sign hoặc decrypt khi nhiệm vụ thực sự cần.
-- **Theo danh tính:** ràng buộc với service account, workload identity hoặc người dùng đã xác thực.
-- **Theo môi trường:** tách khóa và quyền của development, test, staging và production.
-- **Theo tenant/dữ liệu:** giới hạn quyền theo tenant, phân loại dữ liệu hoặc encryption context.
-- **Theo thời gian:** quyền tạm thời có thời hạn và tự hết hiệu lực khi hoàn tất tác vụ.
-- **Theo điều kiện:** yêu cầu nguồn gọi, trạng thái workload, phê duyệt hoặc ngữ cảnh hợp lệ.
+- **By key:** grant access only on needed key IDs or key groups.
+- **By operation:** allow encrypt, sign, or decrypt only when actually required by the task.
+- **By identity:** bind to authenticated service accounts, workload identities, or users.
+- **By environment:** separate keys and permissions for development, test, staging, and production.
+- **By tenant/data:** restrict permissions by tenant, data classification, or encryption context.
+- **By time:** temporary permissions have expiration and auto-expire upon task completion.
+- **By condition:** require valid call source, workload posture, approval, or context.
 
-Ví dụ, một dịch vụ chỉ ghi dữ liệu có thể cần quyền encrypt nhưng không cần decrypt. Một dịch vụ chỉ kiểm tra chữ ký có thể dùng public key mà không được truy cập private key. Một dịch vụ xử lý hồ sơ của tenant A không nên được phép dùng khóa của tenant B.
+For example, a write-only service might need `encrypt` without needing `decrypt`. A signature-checking service can use the public key without accessing the private key. A service processing tenant A's records should not be permitted to use tenant B's keys.
 
-Không cấp quyền wildcard trên toàn bộ khóa hoặc mọi thao tác nếu ứng dụng chỉ cần một tập nhỏ. Quyền rộng làm tăng blast radius khi token, máy chủ hoặc tài khoản dịch vụ bị xâm nhập.
+Do not grant wildcard permissions across all keys or all operations if the application only needs a small subset. Broad permissions increase blast radius when a token, host, or service account is compromised.
 
-## 4. Danh tính, role và mô hình cấp quyền
+## 4. Identities, roles, and authorization models
 
-Quyền sử dụng khóa thường được quyết định từ danh tính caller kết hợp với policy. Có một số mô hình phổ biến:
+Key usage permissions are typically determined from caller identity combined with policy. Several common models exist:
 
 ### RBAC – Role-Based Access Control
 
-RBAC gán quyền cho role, sau đó gán người dùng hoặc workload vào role. Ví dụ:
+RBAC assigns permissions to roles, then assigns users or workloads to roles. Examples:
 
-- **payment-signer:** chỉ được ký bằng khóa của dịch vụ thanh toán.
-- **document-reader:** được decrypt các DEK thuộc nhóm hồ sơ được giao.
-- **key-auditor:** chỉ được xem metadata và audit log.
-- **key-operator:** được rotate hoặc disable theo quy trình, không được export key material.
+- **payment-signer:** allowed only to sign using the payment service's key.
+- **document-reader:** allowed to decrypt DEKs belonging to assigned record groups.
+- **key-auditor:** allowed only to view metadata and audit logs.
+- **key-operator:** allowed to rotate or disable per workflow, not export key material.
 
-RBAC dễ quản trị khi tổ chức có vai trò ổn định. Tuy nhiên, role quá rộng hoặc có quá nhiều thành viên sẽ làm giảm hiệu quả least privilege.
+RBAC is easy to administer when organizational roles are stable. However, overly broad roles or roles with too many members undermine least privilege.
 
 ### ABAC – Attribute-Based Access Control
 
-ABAC quyết định quyền dựa trên thuộc tính của principal, khóa và request. Thuộc tính có thể gồm:
+ABAC decides permissions based on attributes of the principal, key, and request. Attributes can include:
 
-- Principal: service identity, team, workload, tenant hoặc environment.
-- Resource: key ID, key purpose, classification, owner hoặc trạng thái.
-- Action: encrypt, decrypt, sign, rotate hoặc destroy.
-- Context: thời gian, nguồn gọi, workload attestation, request purpose hoặc encryption context.
+- Principal: service identity, team, workload, tenant, or environment.
+- Resource: key ID, key purpose, classification, owner, or state.
+- Action: encrypt, decrypt, sign, rotate, or destroy.
+- Context: time, caller source, workload attestation, request purpose, or encryption context.
 
-Ví dụ, chỉ cho phép service identity của ứng dụng đơn hàng gọi decrypt trên khóa của tenant tương ứng khi request có encryption context khớp tenant và môi trường production. ABAC linh hoạt nhưng policy cần được kiểm thử để tránh điều kiện thiếu hoặc biểu thức quá rộng.
+For example, allow only the order application's service identity to call `decrypt` on the corresponding tenant's key when the request carries an encryption context matching the tenant and production environment. ABAC is flexible, though policies must be tested to avoid missing conditions or overly broad expressions.
 
-### ACL, resource policy và grant
+### ACLs, resource policies, and grants
 
-Một hệ thống có thể dùng danh sách quyền trên từng khóa (ACL), resource policy gắn với key, hoặc grant tạm thời cho một principal. Grant hữu ích khi cần cấp quyền giới hạn trong một tác vụ, nhưng phải có thời hạn, phạm vi thao tác và quy trình thu hồi rõ ràng.
+A system may use per-key access control lists (ACLs), resource policies attached to keys, or temporary grants for a principal. Grants are useful when scoped permissions are needed for a task, but must have clear expiration, operation scope, and revocation workflows.
 
-Dù dùng mô hình nào, policy nên mặc định từ chối (deny by default), chỉ mở quyền cần thiết và có cách thể hiện explicit deny cho thao tác bị cấm. Phải hiểu thứ tự đánh giá giữa identity policy, resource policy, organization policy, permission boundary và grant của nền tảng đang dùng.
+Regardless of the model used, policies should default to deny (`deny by default`), open only needed permissions, and have a way to express explicit deny for prohibited operations. Always understand evaluation order across identity policies, resource policies, organization policies, permission boundaries, and grants on the platform in use.
 
-## 5. Tách quyền sử dụng khóa khỏi quyền quản trị khóa
+## 5. Separating key usage permissions from key administration permissions
 
-Một thiết kế an toàn thường chia thành hai nhóm:
+A secure design typically divides into two groups:
 
-**Data plane** xử lý các thao tác mật mã phục vụ nghiệp vụ: encrypt, decrypt, sign, verify, MAC, wrap và unwrap. Các ứng dụng chạy thường xuyên thường chỉ cần một phần nhỏ của nhóm này.
+**Data plane** handles cryptographic operations serving business functions: encrypt, decrypt, sign, verify, MAC, wrap, and unwrap. Routine running applications typically need only a small subset of this group.
 
-**Control plane** quản lý tài sản khóa: tạo, import, thay policy, cấp grant, rotate, disable, backup, restore và destroy. Các thao tác này thường do nhóm bảo mật hoặc vận hành khóa thực hiện qua quy trình được phê duyệt.
+**Control plane** manages key assets: create, import, modify policies, issue grants, rotate, disable, backup, restore, and destroy. These operations are typically executed by security or key operations teams through approved workflows.
 
-| Vai trò | Quyền phù hợp | Quyền cần hạn chế |
+| Role | Appropriate permissions | Permissions to restrict |
 |---|---|---|
-| Ứng dụng mã hóa | Encrypt với khóa của ứng dụng/tenant. | Grant, export, destroy, đổi policy. |
-| Dịch vụ ký | Sign bằng khóa ký được chỉ định. | Export private key, tạo grant, thay mục đích khóa. |
-| Dịch vụ xác minh | Verify bằng public key. | Sign, decrypt bằng khóa riêng hoặc khóa đối xứng. |
-| Dịch vụ giải mã | Decrypt/unwrap trong phạm vi dữ liệu được giao. | Quản trị key policy và cấp quyền cho caller khác. |
-| Key operator | Tạo, rotate, disable hoặc restore theo phê duyệt. | Tự ý dùng khóa để đọc dữ liệu nghiệp vụ hoặc export key. |
-| Security administrator | Quản lý policy và phê duyệt grant. | Thực hiện đơn phương thao tác phá hủy không có kiểm soát. |
-| Auditor | Xem metadata và audit event. | Encrypt/decrypt/sign, thay policy hoặc destroy. |
+| Encrypting application | Encrypt using application/tenant keys. | Grant, export, destroy, policy changes. |
+| Signing service | Sign with designated signing keys. | Export private keys, create grants, change key purpose. |
+| Verification service | Verify using public keys. | Sign, decrypt with private or symmetric keys. |
+| Decrypting service | Decrypt/unwrap within assigned data scope. | Administer key policies and grant permissions to other callers. |
+| Key operator | Create, rotate, disable, or restore upon approval. | Arbitrarily use keys to read business data or export keys. |
+| Security administrator | Manage policies and approve grants. | Unilaterally execute destructive operations without controls. |
+| Auditor | View metadata and audit events. | Encrypt/decrypt/sign, modify policies, or destroy. |
 
-Việc tách vai trò giảm nguy cơ một tài khoản vừa tạo khóa, tự cấp quyền, sử dụng khóa để truy cập dữ liệu rồi xóa dấu vết. Với thao tác nhạy cảm như export hoặc destroy, có thể yêu cầu dual control, quorum hoặc phê duyệt độc lập.
+Separating roles reduces the risk of a single account creating keys, self-granting permissions, using keys to access data, and erasing traces. For sensitive operations such as export or destroy, dual control, quorum, or independent approval may be required.
 
-## 6. Quyền theo mục đích sử dụng và loại khóa
+## 6. Permissions by usage purpose and key type
 
-Khóa nên được tạo với mục đích rõ ràng. Không nên dùng cùng một khóa cho nhiều mục đích không liên quan chỉ vì thuật toán hỗ trợ.
+Keys should be created with an explicit purpose. Never reuse a single key across unrelated purposes merely because the algorithm supports it.
 
-| Loại khóa | Quyền thường cần | Quyền nên hạn chế |
+| Key type | Typically needed permissions | Permissions to restrict |
 |---|---|---|
-| AES data encryption key | Encrypt/decrypt dữ liệu thuộc phạm vi được giao. | Export, dùng làm MAC key, chia sẻ giữa tenant. |
-| Key Encryption Key (KEK) | Wrap/unwrap DEK theo policy. | Dùng mã hóa trực tiếp dữ liệu nghiệp vụ hoặc export. |
-| RSA/EC signing private key | Sign theo thuật toán và mục đích đã định. | Decrypt nếu không cần, export private key, thay policy. |
-| Public verification key | Verify chữ ký; đọc public key nếu cần. | Không có private operation; kiểm tra nguồn gốc và tính toàn vẹn. |
-| TLS private key | Thực hiện thao tác handshake/ký phù hợp với chứng thư. | Dùng cho ký nghiệp vụ không liên quan hoặc export. |
-| HMAC key | Tạo/kiểm tra MAC trong giao thức được chỉ định. | Dùng làm khóa AES hoặc chia sẻ cho bên không cần quyền xác thực. |
+| AES data encryption key | Encrypt/decrypt data within assigned scope. | Export, use as MAC key, share across tenants. |
+| Key Encryption Key (KEK) | Wrap/unwrap DEKs per policy. | Direct business data encryption or export. |
+| RSA/EC signing private key | Sign per defined algorithm and purpose. | Decrypt if unneeded, export private key, modify policy. |
+| Public verification key | Verify signatures; read public key if needed. | No private operations; verify provenance and integrity. |
+| TLS private key | Perform handshake/signing operations matching the certificate. | Use for unrelated business signing or export. |
+| HMAC key | Generate/verify MACs in designated protocols. | Use as AES key or share with parties not needing authentication rights. |
 
-Nếu một khóa được phép dùng cho nhiều thao tác, cần có lý do thiết kế và policy thể hiện rõ. Tách khóa theo purpose giúp giới hạn tác động khi một ứng dụng hoặc giao thức bị xâm nhập.
+If a key is allowed for multiple operations, there must be a clear design justification reflected in policy. Separating keys by purpose limits blast radius when an application or protocol is compromised.
 
-## 7. Use key permission trong Java
+## 7. Use key permission in Java
 
-Java KeyStore API cung cấp cơ chế nạp và truy cập mục khóa, nhưng **KeyStore không phải một hệ thống phân quyền hoàn chỉnh cho từng thao tác nghiệp vụ**. Khả năng gọi getKey hoặc dùng PrivateKey còn phụ thuộc quyền đọc tệp, mật khẩu, danh tính tiến trình, provider và nơi lưu khóa.
+The Java KeyStore API provides mechanisms to load and access key entries, but **KeyStore is not a complete authorization system per business operation**. The ability to call `getKey` or use a `PrivateKey` also depends on file read permissions, passwords, process identity, providers, and where keys are stored.
 
-Nếu khóa riêng được xuất vào heap JVM, bất kỳ mã nào trong tiến trình có thể truy cập đối tượng đó đều có thể cố gắng dùng nó theo quyền của tiến trình. Việc đặt alias khó đoán hoặc giấu tên khóa không thay thế authorization. Nếu cần kiểm soát theo từng thao tác và từng caller, hãy thực thi quyền tại KMS/HSM hoặc một dịch vụ ký/giải mã có xác thực và policy ở phía server.
+If a private key is exported onto the JVM heap, any code in the process able to reach that object can attempt to use it with the process's privileges. Choosing hard-to-guess aliases or hiding key names does not replace authorization. When per-operation and per-caller control is required, enforce permissions at a KMS/HSM or a signing/decryption service with server-side authentication and policies.
 
-### Ví dụ dùng khóa cục bộ trong JCA
+### Example using a local key in JCA
 
 ~~~java
 import java.security.PrivateKey;
@@ -161,9 +161,9 @@ public byte[] sign(byte[] message, PrivateKey privateKey)
 }
 ~~~
 
-Đoạn mã minh họa thao tác ký. Nếu PrivateKey là khóa phần mềm có thể xuất, việc kiểm soát ai được gọi phương thức sign chủ yếu phải được thực hiện ở tầng ứng dụng và hệ điều hành. Nếu PrivateKey là handle do provider HSM cung cấp, provider có thể chuyển thao tác ký vào thiết bị; HSM có thể áp dụng policy riêng. Không được giả định chỉ dùng JCA là tự có phân quyền theo principal.
+This snippet illustrates signing. If `PrivateKey` is an exportable software key, controlling who can call the `sign` method must primarily occur at the application and OS layers. If `PrivateKey` is a handle supplied by an HSM provider, the provider can delegate signing to the device; the HSM can enforce its own policies. Never assume using JCA alone automatically enforces per-principal authorization.
 
-### Ví dụ gọi dịch vụ ký có authorization phía server
+### Example calling a signing service with server-side authorization
 
 ~~~java
 public interface SigningService {
@@ -188,72 +188,72 @@ public byte[] signInvoice(
 }
 ~~~
 
-Đây là giao diện minh họa do ứng dụng định nghĩa. Trong triển khai thật, danh tính caller phải được xác minh bằng token/chứng thư hoặc workload identity; server/KMS phải tự đánh giá policy dựa trên danh tính đã xác thực. Không tin một trường principal hoặc role do caller tự gửi trong RequestContext nếu trường đó chưa được ràng buộc với thông tin xác thực.
+This is an illustrative application-defined interface. In real implementations, caller identity must be verified via tokens/certificates or workload identity; the server/KMS must independently evaluate policies based on the authenticated identity. Never trust a `principal` or `role` field self-submitted by the caller in `RequestContext` unless that field is bound to authentication credentials.
 
-Authorization phải được kiểm tra cho từng thao tác nhạy cảm tại ranh giới tin cậy. Không dựa vào một lần kiểm tra ở giao diện người dùng hoặc một biến boolean trong client, vì caller có thể bỏ qua client và gọi API trực tiếp.
+Authorization must be verified for each sensitive operation at a trust boundary. Do not rely on a single UI check or a client-side boolean flag, because callers can bypass the client and invoke APIs directly.
 
-## 8. X.509 KeyUsage khác với quyền truy cập khóa
+## 8. X.509 KeyUsage is different from key access permissions
 
-Chứng thư X.509 có extension **KeyUsage** và **ExtendedKeyUsage (EKU)** để mô tả những mục đích mật mã mà khóa công khai trong chứng thư được phép phục vụ theo chính sách PKI.
+X.509 certificates have **KeyUsage** and **ExtendedKeyUsage (EKU)** extensions describing the cryptographic purposes for which the public key in the certificate is permitted under PKI policy.
 
-Ví dụ KeyUsage có các bit:
+For example, KeyUsage has bits such as:
 
-- digitalSignature
-- contentCommitment (nonRepudiation)
-- keyEncipherment
-- dataEncipherment
-- keyAgreement
-- keyCertSign
-- cRLSign
+- `digitalSignature`
+- `contentCommitment` (`nonRepudiation`)
+- `keyEncipherment`
+- `dataEncipherment`
+- `keyAgreement`
+- `keyCertSign`
+- `cRLSign`
 
-EKU có thể chỉ định mục đích như serverAuth, clientAuth, codeSigning hoặc emailProtection.
+EKU can specify purposes such as `serverAuth`, `clientAuth`, `codeSigning`, or `emailProtection`.
 
-Các extension này giúp bên xác minh đánh giá chứng thư có phù hợp với mục đích đang dùng hay không. Chúng **không tự cấp quyền truy cập cho một process hoặc user**. Một chứng thư có digitalSignature không có nghĩa mọi ứng dụng trên máy đều được phép ký bằng private key tương ứng. Quyền gọi thao tác ký vẫn phải được kiểm soát bởi KMS/HSM, hệ điều hành, provider hoặc dịch vụ ký.
+These extensions help verifiers assess whether a certificate fits the intended purpose. They **do not grant access permissions to a process or user**. A certificate having `digitalSignature` does not mean every application on a machine is permitted to sign with the corresponding private key. Permission to invoke signing must still be controlled by the KMS/HSM, operating system, provider, or signing service.
 
-Ngược lại, policy KMS cho phép một principal gọi sign cũng không thay thế việc kiểm tra chứng thư và mục đích sử dụng theo PKI. Cần áp dụng đồng thời:
+Conversely, a KMS policy allowing a principal to call `sign` does not replace certificate and PKI usage validation. Enforce simultaneously:
 
-1. Authorization: caller có quyền gọi thao tác trên key ID này không?
-2. Key policy/algorithm constraints: khóa có được phép dùng cho thao tác và thuật toán đó không?
-3. Certificate validation: chứng thư, chuỗi tin cậy, thời hạn, KeyUsage/EKU và danh tính có hợp lệ không?
+1. Authorization: does the caller have permission to invoke the operation on this key ID?
+2. Key policy/algorithm constraints: is the key permitted for that operation and algorithm?
+3. Certificate validation: are the certificate, trust chain, validity period, KeyUsage/EKU, and identity valid?
 
-## 9. Quyền truy cập theo ngữ cảnh và tenant
+## 9. Contextual and tenant-based access permissions
 
-Trong hệ thống nhiều tenant, chỉ kiểm tra quyền trên key ID có thể chưa đủ. Request cần gắn với ngữ cảnh dữ liệu để tránh dùng một quyền decrypt hợp lệ cho dữ liệu của tenant khác.
+In multi-tenant systems, checking permissions on the key ID alone can be insufficient. Requests must be bound to data context to avoid exercising a valid decrypt permission on another tenant's data.
 
-Một số thuộc tính có thể được ràng buộc:
+Attributes that can be bound include:
 
-- Tenant ID hoặc customer ID.
-- Environment như production hoặc staging.
-- Application ID và workload identity đã xác thực.
-- Data classification hoặc purpose.
-- Encryption context/AAD đi cùng bản mã.
-- Resource path hoặc loại dữ liệu.
-- Thời điểm, nguồn gọi và trạng thái phê duyệt.
+- Tenant ID or customer ID.
+- Environment such as production or staging.
+- Application ID and authenticated workload identity.
+- Data classification or purpose.
+- Encryption context/AAD accompanying the ciphertext.
+- Resource path or data type.
+- Time, call source, and approval status.
 
-Ví dụ, một dịch vụ xử lý hồ sơ chỉ được gọi decrypt khi key thuộc tenant tương ứng và encryption context có tenant ID khớp với bản ghi. Encryption context cần được xác thực bởi cơ chế mật mã như AEAD hoặc được KMS ràng buộc theo semantics của dịch vụ; chỉ thêm một trường metadata không được xác thực là chưa đủ.
+For example, a record processing service may only call `decrypt` when the key belongs to the corresponding tenant and the encryption context has a tenant ID matching the record. Encryption context must be authenticated by cryptographic mechanisms such as AEAD or bound by the KMS per service semantics; merely adding an unauthenticated metadata field is insufficient.
 
-Không để caller tự chọn tùy ý key ID, tenant hoặc context mà không kiểm tra quyền. Server cần xác định phạm vi từ danh tính đã xác thực và dữ liệu nghiệp vụ, rồi kiểm tra policy trước khi thực hiện thao tác.
+Do not let callers arbitrarily pick key ID, tenant, or context without authorization checks. The server must derive scope from authenticated identity and business data, then check policy before executing operations.
 
-## 10. Quy trình cấp và thu hồi quyền sử dụng
+## 10. Provisioning and revoking usage permissions
 
-Một quy trình cấp quyền nên có các bước:
+A permission provisioning workflow should include these steps:
 
-1. **Xác định nhu cầu:** ứng dụng hoặc nhóm nêu rõ key ID/purpose, thao tác cần dùng, dữ liệu và thời hạn.
-2. **Xác minh chủ sở hữu:** xác định owner của khóa và owner của workload.
-3. **Đánh giá phạm vi:** chỉ định principal, operation, environment, tenant và điều kiện.
-4. **Phê duyệt:** yêu cầu phê duyệt độc lập cho quyền decrypt diện rộng, sign quan trọng, export hoặc thay policy.
-5. **Cấp quyền:** cập nhật IAM/key policy hoặc tạo grant có giới hạn.
-6. **Kiểm thử:** xác nhận thao tác được phép thành công và thao tác ngoài phạm vi bị từ chối.
-7. **Theo dõi:** ghi nhận grant, người phê duyệt, thời điểm, quyền và mục đích.
-8. **Rà soát/thu hồi:** loại bỏ quyền khi workload đổi vai trò, ngừng hoạt động hoặc hết thời hạn.
+1. **Identify need:** application or team states key ID/purpose, needed operations, data, and duration.
+2. **Verify owners:** identify the key owner and workload owner.
+3. **Assess scope:** specify principal, operation, environment, tenant, and conditions.
+4. **Approve:** require independent approval for broad decrypt, critical signing, export, or policy modifications.
+5. **Provision:** update IAM/key policy or create a scoped grant.
+6. **Test:** confirm allowed operations succeed and out-of-scope operations are denied.
+7. **Track:** record grant, approver, timestamp, permissions, and purpose.
+8. **Review/revoke:** remove permissions when workloads change roles, decommission, or expire.
 
-Quyền tạm thời nên có TTL và cơ chế tự thu hồi. Quyền dài hạn cần được rà soát định kỳ, nhất là quyền decrypt, sign, export và quản trị policy.
+Temporary permissions should have TTLs and auto-revocation mechanisms. Long-term permissions must be reviewed periodically, especially decrypt, sign, export, and policy-management permissions.
 
-Khi thu hồi quyền, cần xem xét propagation delay, token hoặc grant đã phát hành, cache authorization và session đang hoạt động. Không nên tuyên bố quyền đã mất hiệu lực tức thì nếu nền tảng có độ trễ lan truyền. Với sự cố khẩn cấp, cần có cơ chế disable key hoặc chặn principal ở lớp thực thi, đồng thời xác minh backend đã áp dụng thay đổi.
+When revoking permissions, account for propagation delay, issued tokens or grants, authorization caches, and active sessions. Do not claim permissions took effect instantaneously if the platform has propagation latency. For emergencies, have mechanisms to disable the key or block the principal at the enforcement layer, and verify the backend applied the change.
 
-## 11. Mẫu policy minh họa
+## 11. Illustrative policy template
 
-Mẫu sau mô tả ý tưởng phân quyền ở mức logic. Đây không phải cú pháp của một nhà cung cấp KMS cụ thể:
+The template below illustrates permission concepts at a logical level. This is not the syntax of a specific KMS provider:
 
 ~~~yaml
 key_id: payments-signing-v3
@@ -293,67 +293,67 @@ administration:
     - destroy
 ~~~
 
-Mẫu thể hiện nguyên tắc: invoice API được ký, verifier chỉ xác minh, auditor chỉ xem metadata/log, còn quyền quản trị được giao cho nhóm riêng. Trong triển khai thật, cần ánh xạ principal sang danh tính đã xác thực, xác định cách đánh giá điều kiện và dùng cú pháp policy được KMS/HSM hỗ trợ.
+The template demonstrates the principle: invoice API can sign, verifier can only verify, auditors can only view metadata/logs, and administration permissions are assigned to separate groups. In real implementations, map principals to authenticated identities, define condition evaluation behavior, and use policy syntax supported by the KMS/HSM.
 
-## 12. Giám sát và audit việc sử dụng khóa
+## 12. Monitoring and auditing key usage
 
-Audit log cần cho biết ai đã yêu cầu thao tác nào trên khóa nào, vào thời điểm nào và kết quả ra sao. Các trường thường hữu ích:
+Audit logs must show who requested which operation on which key, at what time, and with what outcome. Commonly useful fields:
 
-- Principal hoặc workload identity đã xác thực.
-- Key ID và phiên bản khóa.
-- Operation: encrypt, decrypt, sign, verify, wrap, unwrap, export hoặc admin action.
-- Thời điểm, nguồn gọi, request ID và môi trường.
-- Context/tenant đã được che hoặc chuẩn hóa phù hợp.
-- Kết quả allow/deny và lý do policy ở mức không tiết lộ dữ liệu nhạy cảm.
-- Grant hoặc approval ID nếu thao tác cần phê duyệt.
+- Authenticated principal or workload identity.
+- Key ID and key version.
+- Operation: encrypt, decrypt, sign, verify, wrap, unwrap, export, or admin action.
+- Timestamp, caller source, request ID, and environment.
+- Appropriately masked or canonicalized context/tenant.
+- Allow/deny decision and policy reason at a level that does not disclose sensitive data.
+- Grant or approval ID if the operation requires approval.
 
-Không ghi plaintext, private key, DEK, password, token hoặc toàn bộ request chứa bí mật vào log. Audit log nên được bảo vệ khỏi sửa đổi, có quyền đọc riêng và được chuyển tới hệ thống giám sát độc lập.
+Do not log plaintext, private keys, DEKs, passwords, tokens, or full requests containing secrets. Audit logs should be protected from modification, have dedicated read permissions, and be shipped to an independent monitoring system.
 
-Theo dõi các dấu hiệu bất thường:
+Monitor for anomalous signals:
 
-- Một principal đột ngột gọi decrypt hoặc sign với tần suất tăng cao.
-- Một workload yêu cầu khóa của tenant khác.
-- Nhiều lần bị từ chối do policy hoặc thử key ID không thuộc phạm vi.
-- Quyền export, policy update hoặc destroy được sử dụng ngoài lịch thay đổi.
-- Một khóa được gọi từ môi trường hoặc danh tính chưa từng xuất hiện.
-- Grant tồn tại lâu hơn thời hạn dự kiến hoặc không được thu hồi.
+- A principal suddenly calling `decrypt` or `sign` at elevated frequency.
+- A workload requesting another tenant's key.
+- Repeated policy denials or attempts on out-of-scope key IDs.
+- Export, policy update, or destroy permissions used outside change schedules.
+- A key called from an environment or identity never seen before.
+- Grants persisting longer than expected duration or unrevoked.
 
-Audit chỉ có giá trị nếu có quy trình rà soát và phản ứng. Đặt cảnh báo theo mức độ rủi ro, điều tra sự kiện, lưu bằng chứng và cập nhật policy khi phát hiện quyền thừa.
+Audits are valuable only with review and response workflows. Configure alerts by risk level, investigate events, retain evidence, and update policies when excess permissions are discovered.
 
-## 13. Các sai lầm thường gặp
+## 13. Common mistakes
 
-**Cấp quyền trên toàn bộ key store.** Một ứng dụng chỉ cần một khóa nhưng được đọc mọi alias hoặc gọi mọi thao tác. Hãy giới hạn theo key ID, purpose và operation.
+**Granting permissions on the entire key store.** An application needs only one key yet can read every alias or invoke every operation. Restrict by key ID, purpose, and operation.
 
-**Cho ứng dụng quyền quản trị để tiện triển khai.** Ứng dụng nghiệp vụ thường không cần tạo, export, grant, đổi policy hoặc destroy khóa. Tách data plane và control plane.
+**Giving applications administrative permissions for deployment convenience.** Business applications typically do not need to create, export, grant, modify policies, or destroy keys. Separate data plane and control plane.
 
-**Cho rằng alias bí mật là authorization.** Alias chỉ là tên tra cứu. Biết alias không nên đủ để sử dụng khóa; hệ thống phải xác thực caller và kiểm tra policy.
+**Assuming a secret alias is authorization.** An alias is only a lookup name. Knowing an alias should never suffice to use a key; the system must authenticate callers and check policies.
 
-**Cho rằng KeyUsage thay thế IAM.** KeyUsage/EKU ràng buộc mục đích chứng thư trong PKI, không xác định process nào được quyền gọi private key.
+**Assuming KeyUsage replaces IAM.** KeyUsage/EKU constrains certificate purpose in PKI, not which processes are permitted to call a private key.
 
-**Cho phép decrypt quá rộng.** Quyền decrypt có thể làm lộ toàn bộ dữ liệu mà khóa bảo vệ. Giới hạn theo tenant, resource, context và workload; cân nhắc tách khóa.
+**Allowing overly broad decrypt.** Decrypt permissions can expose all data protected by the key. Restrict by tenant, resource, context, and workload; consider separating keys.
 
-**Cho phép export private key mặc định.** Export tạo bản sao key material nằm ngoài ranh giới bảo vệ. Chỉ cho phép khi có nhu cầu được phê duyệt, quy trình truyền và lưu trữ an toàn.
+**Allowing private key export by default.** Export creates copies of key material outside the protection boundary. Permit only when an approved need, secure transport, and secure storage process exist.
 
-**Không thu hồi grant cũ.** Workload đổi vai trò hoặc ngừng hoạt động nhưng quyền vẫn còn. Rà soát quyền theo vòng đời danh tính và tài sản.
+**Failing to revoke old grants.** Workloads change roles or shut down while permissions remain. Review permissions alongside identity and asset lifecycles.
 
-**Tin vào authorization ở client.** Kiểm tra quyền chỉ ở UI hoặc trong mã client có thể bị bỏ qua. Thực thi policy tại KMS/HSM hoặc dịch vụ tin cậy phía server.
+**Trusting client-side authorization.** Permission checks only in the UI or client code can be bypassed. Enforce policies at the KMS/HSM or a trusted server-side service.
 
-**Không kiểm tra quyền sau khi đổi policy.** Policy mới có thể vô tình mở rộng hoặc chặn thao tác. Kiểm thử cả trường hợp allow và deny trước khi triển khai.
+**Not testing permissions after policy changes.** New policies might inadvertently broaden or block operations. Test both allow and deny cases before deployment.
 
-## 14. Checklist triển khai Use key permission
+## 14. Use key permission implementation checklist
 
-- [ ] Mỗi khóa có owner, purpose, algorithm, version và classification rõ ràng.
-- [ ] Principal được xác thực bằng danh tính tin cậy; không dùng tên do caller tự khai báo.
-- [ ] Quyền được cấp theo key ID, operation, environment và tenant cần thiết.
-- [ ] Default deny; chỉ cấp thao tác tối thiểu.
-- [ ] Data plane tách khỏi control plane.
-- [ ] Quyền export, grant, policy change, disable và destroy được kiểm soát riêng.
-- [ ] Dùng RBAC/ABAC/ACL phù hợp và kiểm tra thứ tự đánh giá policy.
-- [ ] Có dual control hoặc phê duyệt độc lập cho thao tác rủi ro cao.
-- [ ] Authorization được thực thi tại ranh giới tin cậy, không chỉ ở client.
-- [ ] X.509 KeyUsage/EKU được kiểm tra riêng với IAM/KMS authorization.
-- [ ] Quyền tạm thời có TTL; quyền dài hạn được rà soát định kỳ.
-- [ ] Audit log ghi principal, key ID, operation, kết quả và approval nhưng không chứa key material.
-- [ ] Đã kiểm thử cả allow, deny, revoke, policy propagation và tình huống khẩn cấp.
+- [ ] Every key has a clear owner, purpose, algorithm, version, and classification.
+- [ ] Principals are authenticated with trusted identities; self-asserted caller names are not used.
+- [ ] Permissions are granted strictly by required key ID, operation, environment, and tenant.
+- [ ] Default deny; grant only minimum operations.
+- [ ] Data plane is separated from control plane.
+- [ ] Export, grant, policy change, disable, and destroy permissions are controlled separately.
+- [ ] Appropriate RBAC/ABAC/ACL is used and policy evaluation order is verified.
+- [ ] Dual control or independent approval exists for high-risk operations.
+- [ ] Authorization is enforced at a trust boundary, not solely on the client.
+- [ ] X.509 KeyUsage/EKU is validated separately from IAM/KMS authorization.
+- [ ] Temporary permissions have TTLs; long-term permissions are reviewed periodically.
+- [ ] Audit logs record principal, key ID, operation, outcome, and approval without containing key material.
+- [ ] Allow, deny, revocation, policy propagation, and emergency scenarios have been tested.
 
-Use key permission xác định ai được thực hiện thao tác nào trên một khóa trong ngữ cảnh cụ thể. Khi quyền được ràng buộc theo danh tính, key ID, purpose, operation và tenant, ứng dụng chỉ có khả năng cần thiết để hoàn thành nhiệm vụ. Kết hợp least privilege, tách quyền sử dụng khỏi quản trị, kiểm soát export và audit độc lập giúp giảm rủi ro lộ khóa cũng như hạn chế tác động khi một workload bị xâm nhập.
+Use key permission defines who is allowed to perform which operation on a key in a specific context. When permissions are bound by identity, key ID, purpose, operation, and tenant, applications hold only the capabilities needed to fulfill their tasks. Combining least privilege, separating usage from administration, controlling export, and independent auditing reduces key exposure risk as well as limits impact when a workload is compromised.

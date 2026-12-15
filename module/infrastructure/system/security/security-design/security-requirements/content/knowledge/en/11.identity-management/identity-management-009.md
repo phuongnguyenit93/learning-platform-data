@@ -1,175 +1,175 @@
 # Role review
 
-## 1. Role review kiểm tra điều gì?
+## 1. What does a role review check?
 
-Role review là hoạt động xem xét một vai trò có còn phù hợp với công việc, mức rủi ro và cơ cấu tổ chức hay không. Hoạt động này cần trả lời đồng thời hai câu hỏi: **vai trò được thiết kế có đúng không** và **những identity đang có vai trò đó có còn cần quyền không**.
+Role review is the activity of assessing whether a role remains suitable for job duties, risk levels, and organizational structure. This activity must answer two questions simultaneously: **is the role definition designed properly** and **do identities holding that role still need the permissions**.
 
-Một vai trò ban đầu chỉ cho phép xem hồ sơ có thể dần được bổ sung quyền xuất dữ liệu, chỉnh sửa thông tin và phê duyệt giao dịch. Tên vai trò vẫn là `support-agent`, nhưng ảnh hưởng bảo mật đã khác xa thiết kế ban đầu. Ngược lại, vai trò vẫn hợp lý nhưng một nhân viên đã chuyển bộ phận vẫn giữ vai trò cũ. Rà soát riêng danh sách thành viên sẽ bỏ sót vấn đề thứ nhất; rà soát riêng định nghĩa vai trò sẽ bỏ sót vấn đề thứ hai.
+A role initially permitting only profile viewing may gradually acquire data-export, record-editing, and transaction-approval privileges. The role name remains `support-agent`, yet its security impact has drifted far from original design. Conversely, a role remains reasonable yet an employee who transferred departments still holds it. Reviewing only member lists misses the first issue; reviewing only role definitions misses the second.
 
-Trong đặc tả yêu cầu bảo mật, viết “định kỳ rà soát role” chưa đủ. Cần xác định đối tượng rà soát, dữ liệu đầu vào, người được quyết định, thời hạn, cách xử lý khi không có phản hồi và bằng chứng cho thấy thay đổi quyền đã có hiệu lực.
+In security requirements specifications, writing "periodically review roles" is insufficient. Define review targets, input data, decision makers, deadlines, non-response handling, and evidence showing permission changes took effect.
 
-| Đối tượng rà soát | Câu hỏi chính | Ví dụ phát hiện |
+| Review target | Primary question | Example finding |
 |---|---|---|
-| Định nghĩa vai trò | Tập quyền và phạm vi tài nguyên có còn đúng nhiệm vụ không? | Vai trò hỗ trợ có quyền xóa dữ liệu không cần thiết |
-| Điều kiện được cấp vai trò | Những tiêu chí nào cho phép identity nhận vai trò? | Quy tắc cấp tự động vẫn dựa trên mã phòng ban đã ngừng sử dụng |
-| Thành viên và từng lần cấp quyền | Identity này còn cần vai trò trong phạm vi hiện tại không? | Nhân viên chuyển nhóm vẫn truy cập tenant cũ |
-| Quan hệ kế thừa và cấp gián tiếp | Vai trò có mang theo quyền ngoài dự kiến không? | Một nhóm lồng nhau dẫn đến quyền quản trị |
-| Quyền hiệu lực | Sau khi tổng hợp các đường cấp quyền, identity thực sự làm được gì? | Bỏ một role nhưng quyền xuất dữ liệu vẫn đến từ nhóm khác |
+| Role definition | Do permission sets and resource scopes still fit the duty? | Support role holds unnecessary data-deletion privilege |
+| Role eligibility conditions | Which criteria allow an identity to receive the role? | Auto-grant rules still rely on a retired department code |
+| Members and individual grants | Does this identity still need the role in current scope? | Transferred employee still accesses old tenant |
+| Inheritance and indirect grants | Does the role carry unintended permissions? | A nested group leads to administrative privileges |
+| Effective permissions | After aggregating all grant paths, what can the identity actually do? | Removing one role leaves data-export permission via another group |
 
-Rà soát quyền truy cập của từng identity thường được gọi là access review hoặc access recertification. Role review bao gồm phần giao nhau này nhưng còn xem xét bản thân mô hình vai trò. Phạm vi của mỗi đợt phải ghi rõ để tránh hiểu rằng xác nhận thành viên đồng nghĩa với xác nhận toàn bộ thiết kế quyền.
+Reviewing each identity's access is commonly called an access review or access recertification. Role review includes this intersection while also examining the role model itself. Each campaign's scope must be explicitly documented to avoid interpreting member confirmation as endorsing the entire permission design.
 
-## 2. Từ rủi ro đến yêu cầu rà soát
+## 2. From risks to review requirements
 
-Lý do thực hiện role review không chỉ là hoàn thành một thủ tục. Mỗi yêu cầu nên nối được với rủi ro và kết quả kiểm chứng.
+Conducting role reviews is not merely fulfilling a formality. Each requirement should connect to a risk and a verifiable outcome.
 
-| Rủi ro | Yêu cầu cần đặc tả | Bằng chứng mong đợi |
+| Risk | Requirement to specify | Expected evidence |
 |---|---|---|
-| Tích lũy quyền sau nhiều lần chuyển việc | Rà soát khi thay đổi chức vụ, bộ phận hoặc quan hệ hợp đồng | Sự kiện thay đổi nhân sự gắn với hồ sơ quyết định |
-| Vai trò mở rộng quá mức | Rà soát thay đổi tập quyền, phạm vi tài nguyên và quan hệ kế thừa | Chênh lệch giữa phiên bản vai trò trước và sau |
-| Người dùng giữ quyền đặc biệt không còn cần thiết | Từng lần cấp quyền đặc biệt phải có lý do, người phê duyệt và thời hạn | Hồ sơ cấp quyền và kết quả xác nhận hoặc thu hồi |
-| Một người vừa tạo vừa phê duyệt giao dịch | Đánh giá xung đột phân tách nhiệm vụ trên quyền hiệu lực | Kết quả kiểm tra xung đột và quyết định xử lý |
-| Chủ sở hữu vai trò đã nghỉ việc | Phát hiện vai trò không còn người chịu trách nhiệm và chuyển xử lý | Chủ sở hữu hợp lệ hoặc trạng thái chờ xử lý có hạn |
-| Quyết định thu hồi không được thực thi | Đóng hạng mục chỉ sau khi xác nhận thay đổi tại hệ thống đích | Kết quả đối soát sau thu hồi |
+| Privilege accumulation across job transfers | Review upon role, department, or contract changes | HR change event linked to decision record |
+| Overly broad role expansion | Review changes to permission sets, resource scopes, and inheritance | Diff between previous and current role versions |
+| Users keeping special privileges no longer needed | Every special grant requires reason, approver, and expiration | Grant record and confirmation or revocation outcome |
+| Same person both creates and approves transactions | Evaluate separation-of-duties conflicts on effective permissions | Conflict check results and remediation decision |
+| Role owner departed | Detect ownerless roles and route for handling | Valid owner or time-bound pending-handling state |
+| Revocation decisions unexecuted | Close items only after confirming changes at target systems | Post-revocation reconciliation results |
 
-Không nên quy định cùng một chu kỳ cho mọi vai trò chỉ để dễ quản lý. Vai trò quản trị hệ thống, thao tác tài chính hoặc đọc dữ liệu nhạy cảm thường cần được xem xét chặt hơn vai trò xem thông tin công khai. Chu kỳ cụ thể là quyết định dựa trên rủi ro của hệ thống, không phải một hằng số áp dụng cho mọi tổ chức.
+Do not mandate one uniform cadence for every role solely for administrative ease. System administration, financial operations, or sensitive data-reading roles typically require tighter scrutiny than public-info viewing roles. Specific cadences are risk-based system decisions, not constants applied to every organization.
 
-Ngoài lịch định kỳ, có thể kích hoạt rà soát theo sự kiện: thay đổi người quản lý, chuyển bộ phận, kết thúc dự án, thay đổi quyền trong vai trò, phát hiện sử dụng bất thường hoặc thay đổi chủ sở hữu tài nguyên. Việc khóa tài khoản khi nghỉ việc và xử lý quyền khẩn cấp phải có luồng riêng đủ nhanh; không chờ đến đợt rà soát kế tiếp.
+Beyond periodic schedules, event-driven triggers may launch reviews: manager changes, department transfers, project closures, role permission edits, anomalous usage detection, or resource owner changes. Locking departing accounts and handling emergency privileges must have dedicated fast paths rather than waiting for the next review cycle.
 
-## 3. Phạm vi và dữ liệu đầu vào
+## 3. Scope and input data
 
-### 3.1. Định danh đầy đủ một lần cấp quyền
+### 3.1. Fully identifying a permission grant
 
-Tên vai trò không đủ để định danh một quyền cần rà soát. `tenant-admin` tại tenant A khác với cùng vai trò tại tenant B; quyền có thời hạn khác với quyền thường trực.
+Role name alone cannot identify a permission needing review. `tenant-admin` in tenant A differs from the same role in tenant B; time-bound privileges differ from standing privileges.
 
-Một hạng mục rà soát nên tham chiếu tối thiểu:
+A review item should reference at minimum:
 
-- ID ổn định và loại identity: nhân viên, đối tác, service account hoặc workload.
-- ID vai trò, phiên bản định nghĩa và chủ sở hữu vai trò.
-- Hệ thống đích, tenant, môi trường và phạm vi tài nguyên.
-- ID của lần cấp quyền, nguồn cấp trực tiếp hoặc gián tiếp, thời điểm cấp và thời điểm hết hạn nếu có.
-- Lý do nghiệp vụ, người phê duyệt ban đầu và hồ sơ yêu cầu cấp quyền liên quan.
-- Người chịu trách nhiệm hiện tại và thời điểm quan sát dữ liệu.
+- Stable ID and identity type: employee, partner, service account, or workload.
+- Role ID, definition version, and role owner.
+- Target system, tenant, environment, and resource scope.
+- Grant ID, direct or indirect granting source, grant timestamp, and expiration if any.
+- Business justification, original approver, and linked access request record.
+- Current accountable person and data observation timestamp.
 
-Phải sử dụng ID ổn định thay vì chỉ tên hiển thị hoặc email. Việc đổi tên tài khoản không được làm mất liên kết lịch sử; một tài khoản mới tái sử dụng email cũ không được kế thừa quyết định dành cho identity trước đó.
+Use stable IDs instead of solely display names or emails. Account renames must not break historical links; a new account reusing an old email must not inherit decisions meant for the prior identity.
 
-### 3.2. Tách quyền được gán khỏi quyền hiệu lực
+### 3.2. Separating assigned permissions from effective permissions
 
-Quyền có thể đến từ vai trò được gán trực tiếp, nhóm lồng nhau, vai trò cha, chính sách theo thuộc tính hoặc cơ chế ủy quyền. Ngược lại, điều kiện tenant, thời gian, phạm vi dữ liệu và quy tắc từ chối có thể giới hạn quyền.
+Permissions may come from directly assigned roles, nested groups, parent roles, attribute-based policies, or delegation mechanisms. Conversely, tenant conditions, time windows, data scopes, and deny rules may restrict permissions.
 
-Vì vậy, không được mặc định quyền hiệu lực luôn bằng phép hợp đơn giản của mọi quyền được gán. Nó phụ thuộc quy tắc đánh giá chính sách của từng hệ thống. Khi hệ thống không thể tính chính xác quyền hiệu lực, giao diện phải biểu thị giới hạn đó và cung cấp đường kiểm tra bổ sung; không trình bày dữ liệu suy đoán như kết luận đầy đủ.
+Therefore, never assume effective permissions always equal a simple union of all assigned roles. They depend on each system's policy evaluation rules. When the system cannot compute exact effective permissions, interfaces must display that limitation and offer supplementary inspection paths rather than presenting guessed data as complete conclusions.
 
-Ví dụ, nhân viên An có `support-export` trực tiếp và còn nằm trong nhóm `regional-ops` cũng cho phép xuất dữ liệu. Thu hồi `support-export` chỉ loại bỏ một đường cấp quyền. Nếu mục tiêu quyết định là “An không được xuất dữ liệu khách hàng”, cần xác định và xử lý mọi đường cấp quyền liên quan trong phạm vi được phê duyệt.
+For example, employee An holds `support-export` directly and belongs to `regional-ops`, which also permits data export. Revoking `support-export` removes only one granting path. If the decision objective is "An may no longer export customer data," all related granting paths within approved scope must be identified and handled.
 
-### 3.3. Xác định độ đầy đủ và độ mới của dữ liệu
+### 3.3. Assessing data completeness and freshness
 
-Người xét duyệt cần biết dữ liệu được thu thập lúc nào, từ nguồn nào và có thiếu hệ thống đích nào không. Hồ sơ rà soát nên lưu phiên bản chính sách, mốc chụp dữ liệu và trạng thái đồng bộ của các nguồn liên quan.
+Reviewers must know when data was collected, from which sources, and whether any target system is missing. Review records should store policy versions, data snapshot timestamps, and sync statuses of relevant sources.
 
-Nếu connector chỉ trả về một phần danh sách thành viên hoặc không đọc được quan hệ nhóm, đợt rà soát không được kết luận “không có quyền dư thừa” dựa trên tập dữ liệu đó. Hạng mục phải được đánh dấu thiếu dữ liệu, chuyển người xử lý hoặc chờ thu thập lại theo thời hạn đã quy định.
+If a connector returns only a partial member list or fails to read group relationships, the campaign must not conclude "no excess permissions" from that dataset. Items must be flagged incomplete, routed to handlers, or held for re-collection within a defined deadline.
 
-Quyền phát sinh sau thời điểm chụp cần được đưa vào phần chênh lệch để rà soát bổ sung hoặc một đợt mới. Quyền đã hết hạn hoặc đã bị thu hồi trong lúc chờ quyết định cần được đối soát, tránh áp dụng lại kết luận cũ lên một lần cấp quyền mới.
+Permissions granted post-snapshot need capturing as deltas for supplemental review or a fresh wave. Permissions expired or revoked while awaiting decisions must be reconciled so stale conclusions are not reapplied to newer grants.
 
-## 4. Ai được quyết định?
+## 4. Who gets to decide?
 
-Người quản lý trực tiếp có thể biết nhân viên cần làm công việc gì nhưng không hiểu hết ảnh hưởng của từng permission. Chủ sở hữu vai trò hiểu thiết kế quyền nhưng có thể không biết nhân viên đã chuyển dự án. Chủ sở hữu dữ liệu biết mức nhạy cảm và phạm vi sử dụng. Với quyền có rủi ro cao, có thể cần quyết định của nhiều bên.
+Line managers know what job an employee does yet may not understand the blast radius of individual permissions. Role owners understand permission design yet may not know an employee switched projects. Data owners know data sensitivity and usage scope. High-risk privileges may require multi-party decisions.
 
-| Trách nhiệm | Nội dung cần xác nhận |
+| Accountability | What must be confirmed |
 |---|---|
-| Người quản lý hoặc người phụ trách nghiệp vụ | Identity còn làm nhiệm vụ cần quyền này không? |
-| Chủ sở hữu vai trò | Tập quyền có phù hợp mục đích và nguyên tắc tối thiểu quyền không? |
-| Chủ sở hữu tài nguyên hoặc dữ liệu | Việc truy cập có phù hợp phạm vi dữ liệu và mục đích sử dụng không? |
-| Bộ phận quản trị truy cập | Quyết định đã được thực thi và đối soát chưa? |
-| Bộ phận kiểm soát bảo mật | Ngoại lệ, xung đột nhiệm vụ và bằng chứng có được xử lý đúng chính sách không? |
+| Manager or business lead | Does the identity still perform duties requiring this permission? |
+| Role owner | Does the permission set fit its purpose and least-privilege principles? |
+| Resource or data owner | Is access appropriate for the data scope and intended purpose? |
+| Access governance team | Were decisions executed and reconciled? |
+| Security control team | Were exceptions, duty conflicts, and evidence handled per policy? |
 
-Không nhất thiết mọi hạng mục đều cần tất cả các bên. Đặc tả phải nêu rõ vai trò nào có quyền quyết định, khi nào cần thêm phê duyệt, và ai chịu trách nhiệm nếu các bên không thống nhất.
+Not every item needs every party. Specifications must state which role holds decision authority, when extra approvals apply, and who resolves disagreements.
 
-Các ràng buộc chống xung đột lợi ích cũng phải cụ thể. Một người không được tự xác nhận quyền đặc biệt của mình. Người được ủy quyền không được nhận quyền xét duyệt ngoài phạm vi đã giao. Nếu người xét duyệt nghỉ việc, vắng mặt hoặc chính họ là đối tượng rà soát, hệ thống phải chuyển đến người thay thế độc lập theo chính sách.
+Anti-conflict-of-interest constraints must also be concrete. One must not self-certify their own special privileges. Delegates must not review outside delegated scope. If a reviewer leaves, is absent, or is themselves the review subject, the system must route to an independent alternate per policy.
 
-Tài khoản dịch vụ cần chủ sở hữu nghiệp vụ hoặc kỹ thuật còn hiệu lực. Việc workload vẫn phát sinh lưu lượng chỉ chứng minh quyền đang được sử dụng, không chứng minh quyền đó là cần thiết hoặc được phép.
+Service accounts need an active business or technical owner. That a workload still generates traffic proves only that the privilege is used, not that it is necessary or authorized.
 
-## 5. Kết quả rà soát và vòng đời xử lý
+## 5. Review outcomes and processing lifecycle
 
-Một hạng mục có thể dẫn đến các quyết định khác nhau:
+An item may lead to different decisions:
 
-- **Giữ nguyên:** nhu cầu, phạm vi và điều kiện cấp quyền vẫn hợp lệ.
-- **Thu hẹp:** giảm phạm vi tenant, tài nguyên, thao tác hoặc chuyển thành quyền có thời hạn.
-- **Thu hồi:** nhu cầu không còn hoặc không có căn cứ cấp quyền hợp lệ.
-- **Yêu cầu bổ sung thông tin:** chưa đủ dữ liệu để quyết định; đây không phải kết quả đã xác nhận quyền.
-- **Ngoại lệ có thời hạn:** chấp nhận tạm thời một rủi ro cụ thể với người chịu trách nhiệm và biện pháp kiểm soát đi kèm.
+- **Retain:** need, scope, and grant conditions remain valid.
+- **Narrow:** reduce tenant, resource, or action scope, or convert to time-bound access.
+- **Revoke:** need no longer exists or lacks valid grant basis.
+- **Request more info:** insufficient data to decide; this is not a confirmed retention outcome.
+- **Time-bound exception:** temporarily accept a specific risk with an accountable owner and accompanying controls.
 
-Không phản hồi không được tự động hiểu là “giữ nguyên”. Với từng loại quyền, chính sách cần chỉ rõ thời hạn nhắc việc, thời điểm chuyển cấp và hành động khi quá hạn. Một số quyền có thể bị thu hồi hoặc tạm khóa theo chính sách đã phê duyệt; quyền có nguy cơ làm gián đoạn dịch vụ cần phương án chuyển đổi phù hợp. Không chọn một hành vi tự động chung cho mọi quyền mà chưa phân tích tác động.
+Non-response must never default automatically to "retain." For each permission category, policy must specify reminder deadlines, escalation points, and overdue actions. Some permissions may be revoked or temporarily locked per approved policy; service-disrupting privileges need suitable transition plans. Never pick one blanket automatic behavior for all privileges without impact analysis.
 
-Có thể mô hình hóa vòng đời như sau:
+The lifecycle can be modeled as:
 
 ```mermaid
 flowchart TD
-    A[Thu thập dữ liệu và xác định phạm vi] --> B{Dữ liệu đủ và còn phù hợp?}
-    B -->|Chưa đủ| C[Bổ sung dữ liệu hoặc chuyển xử lý]
+    A[Collect data and define scope] --> B{Data complete and still relevant?}
+    B -->|Insufficient| C[Supplement data or escalate handling]
     C --> B
-    B -->|Đủ| D[Người có thẩm quyền xét duyệt]
-    D --> E{Quyết định}
-    E -->|Giữ nguyên| F[Ghi nhận căn cứ và kỳ rà soát tiếp]
-    E -->|Thu hẹp hoặc thu hồi| G[Thực thi tại hệ thống đích]
-    E -->|Ngoại lệ| H[Phê duyệt rủi ro và đặt hạn hết hiệu lực]
-    G --> I[Đối soát quyền sau thay đổi]
-    I --> J{Đạt trạng thái yêu cầu?}
-    J -->|Chưa đạt| K[Thử lại hoặc chuyển cấp xử lý lỗi]
+    B -->|Sufficient| D[Authorized reviewer evaluates]
+    D --> E{Decision}
+    E -->|Retain| F[Record justification and next review cycle]
+    E -->|Narrow or revoke| G[Execute at target systems]
+    E -->|Exception| H[Approve risk and set expiration deadline]
+    G --> I[Reconcile permissions post-change]
+    I --> J{Desired state reached?}
+    J -->|Not reached| K[Retry or escalate error handling]
     K --> G
-    J -->|Đạt| L[Đóng hạng mục với bằng chứng]
+    J -->|Reached| L[Close item with evidence]
 ```
 
-Đợt rà soát có thể dùng trạng thái khác trong triển khai, nhưng phải tách được **đã ra quyết định**, **đang thực thi**, **thực thi lỗi** và **đã xác nhận kết quả**. Một nút “Hoàn thành” trên giao diện không thay thế được bằng chứng thay đổi quyền tại nơi thực thi.
+Campaign implementations may use different state names, provided they separate **decision made**, **executing**, **execution failed**, and **outcome verified**. A "Done" button in the UI cannot replace evidence of permission changes at enforcement points.
 
-## 6. Viết yêu cầu có thể kiểm chứng
+## 6. Writing verifiable requirements
 
-Các con số dưới đây là ví dụ của một hệ thống giả định, cần điều chỉnh theo rủi ro và khả năng vận hành thực tế. Chúng không phải thời hạn chuẩn cho mọi hệ thống.
+Numbers below exemplify a hypothetical system and require adjustment against real risk and operational capacity. They are not universal standard deadlines.
 
-| ID | Yêu cầu mẫu | Cách kiểm chứng dự kiến |
+| ID | Sample requirement | Expected verification approach |
 |---|---|---|
-| RR-01 | Hệ thống phải tạo hạng mục rà soát cho mọi lần cấp vai trò quản trị còn hiệu lực trong tập hệ thống đích đã đăng ký, với chu kỳ tối đa 30 ngày. | Đối chiếu danh sách lần cấp quyền tại các hệ thống đích với danh sách hạng mục và lịch sử tạo đợt. |
-| RR-02 | Mỗi hạng mục phải hiển thị nguồn cấp, phạm vi tenant, phiên bản vai trò và mốc thu thập dữ liệu trước khi cho phép xác nhận giữ quyền. | Kiểm tra hạng mục có quyền trực tiếp, quyền qua nhóm và dữ liệu nguồn bị thiếu. |
-| RR-03 | API quyết định phải từ chối tự phê duyệt quyền quản trị của chính identity đang xét duyệt, kể cả qua thao tác hàng loạt. | Gửi yêu cầu trực tiếp và yêu cầu hàng loạt từ identity có xung đột. |
-| RR-04 | Người xét duyệt phải cung cấp căn cứ nghiệp vụ khi giữ quyền đặc biệt; nhận xét rỗng không được chấp nhận. | Gửi quyết định thiếu căn cứ và xác nhận hệ thống trả lỗi mà không đổi trạng thái. |
-| RR-05 | Quyết định phải gắn với ID lần cấp quyền và phiên bản dữ liệu đã xem; khi tập quyền hoặc phạm vi liên quan thay đổi, hệ thống phải yêu cầu xem lại trước khi chấp nhận quyết định. | Thay đổi quyền giữa lúc mở màn hình và lúc gửi quyết định. |
-| RR-06 | Trong điều kiện vận hành bình thường, quyền quản trị trực tuyến thuộc phạm vi hỗ trợ phải bị từ chối không muộn hơn 15 phút sau quyết định thu hồi; hạng mục chỉ được đóng khi có kết quả đối soát. | Đo từ thời điểm chấp nhận quyết định đến kiểm tra quyền tại điểm thực thi, gồm cache và phiên hiện hữu. |
-| RR-07 | Nếu hệ thống đích không xác nhận thu hồi trong 15 phút, hạng mục phải ở trạng thái chưa hoàn tất và phát cảnh báo cho nhóm trực; lỗi connector không được chuyển thành thành công. | Mô phỏng timeout, mất kết nối và phản hồi lỗi từ hệ thống đích. |
-| RR-08 | Ngoại lệ phải có người chấp nhận rủi ro, lý do, phạm vi, biện pháp bù và thời điểm hết hạn; ví dụ chính sách của hệ thống chỉ cho phép tối đa 7 ngày cho loại quyền này. | Tạo ngoại lệ thiếu trường, vượt hạn và đến thời điểm hết hiệu lực. |
-| RR-09 | Kết quả quyết định và thực thi phải được ghi lại với người thực hiện, đối tượng, thời gian, căn cứ và mã liên kết; người xét duyệt thông thường không được sửa lịch sử đó. | Đối chiếu quyết định với bằng chứng thực thi và thử thao tác sửa lịch sử bằng quyền xét duyệt. |
+| RR-01 | System must generate review items for all active admin role grants across registered target systems at least every 30 days. | Reconcile target system grant lists against review item lists and campaign creation logs. |
+| RR-02 | Each item must display granting source, tenant scope, role version, and data collection timestamp before permitting retention confirmation. | Test items with direct permissions, group-derived permissions, and missing source data. |
+| RR-03 | Decision API must reject self-approval of admin permissions for the reviewing identity itself, including via bulk operations. | Send direct and bulk requests from a conflicted identity. |
+| RR-04 | Reviewers must provide business justification when retaining special privileges; empty comments must be rejected. | Submit decision lacking justification and confirm error returned without changing state. |
+| RR-05 | Decisions must bind to grant ID and viewed data version; if relevant permission sets or scopes change, require re-review before accepting decision. | Modify permissions between opening the screen and submitting the decision. |
+| RR-06 | Under normal operations, online admin permissions in supported scope must be denied no later than 15 minutes post-revocation decision; items close only upon reconciliation. | Measure from decision acceptance to permission checks at enforcement points, including caches and active sessions. |
+| RR-07 | If a target system does not confirm revocation within 15 minutes, item stays incomplete and alerts on-call; connector failures never flip to success. | Simulate timeouts, disconnects, and error responses from target systems. |
+| RR-08 | Exceptions require risk acceptor, justification, scope, compensating controls, and expiration; e.g., system policy allows max 7 days for this privilege type. | Create exceptions missing fields, exceeding cap, and reaching expiration timestamp. |
+| RR-09 | Decision and execution results must record actor, subject, timestamp, rationale, and correlation ID; standard reviewers cannot edit that history. | Reconcile decisions against execution evidence and attempt editing history using reviewer privileges. |
 
-Yêu cầu về thời gian cần xác định rõ thời điểm bắt đầu, thời điểm kết thúc và phạm vi áp dụng. Nếu một hệ thống chỉ có thể vô hiệu hóa token bằng cách chờ hết hạn dài hơn 15 phút, không thể tuyên bố đáp ứng RR-06 chỉ vì đã xóa role trong cơ sở dữ liệu. Cần thay đổi cơ chế thực thi hoặc đặc tả một giới hạn khác cùng xử lý rủi ro được phê duyệt.
+Timing requirements must specify start time, end time, and scope. If a system can invalidate tokens only by waiting out expirations exceeding 15 minutes, it cannot claim compliance with RR-06 solely by deleting the role in a database. Change the enforcement mechanism or specify a different bound with approved risk treatment.
 
-## 7. Thu hồi quyền phải đi đến điểm thực thi
+## 7. Permission revocation must reach enforcement points
 
-Role review thường phát hiện đúng vấn đề nhưng thất bại ở bước áp dụng. Có thể tồn tại nhiều lớp cần xử lý:
+Role reviews often pinpoint problems accurately yet fail at execution. Multiple layers may need handling:
 
-1. Nguồn quản trị quyền, như hệ thống quản lý identity hoặc danh mục nhóm.
-2. Hệ thống đích giữ bản sao thành viên và quyền ứng dụng.
-3. Cache quyết định phân quyền tại ứng dụng, gateway hoặc dịch vụ trung gian.
-4. Phiên đăng nhập, access token, refresh token và thông tin xác thực được cấp từ trước.
-5. Công việc bất đồng bộ hoặc phiên kết nối dài có quyền đã được xác định khi khởi tạo.
+1. Permission governance sources, such as identity management systems or group directories.
+2. Target systems holding copies of memberships and application permissions.
+3. Authorization decision caches at applications, gateways, or middleware.
+4. Existing login sessions, access tokens, refresh tokens, and previously issued credentials.
+5. Asynchronous jobs or long-lived connections whose permissions were evaluated at initialization.
 
-Không phải mọi trường hợp đều phải đăng xuất toàn bộ phiên hoặc hủy mọi tác vụ. Yêu cầu cần xác định quyền nào phải ngừng hiệu lực ở đâu, trong bao lâu và cơ chế nào thực hiện việc đó. Token tự chứa có thể còn được chấp nhận đến khi hết hạn nếu bên xác thực không kiểm tra trạng thái thu hồi hay phiên bản quyền. Xóa thành viên khỏi nhóm không tự giải quyết giới hạn này.
+Not every case requires logging out all sessions or cancelling all tasks. Requirements must specify which permissions lose effect where, within what timeframe, and via which mechanism. Self-contained tokens may stay accepted until expiry unless verifiers check revocation status or permission versions. Removing a member from a group alone does not solve this limit.
 
-Khi thu hồi một đường cấp quyền nhưng đường khác vẫn tồn tại, kết quả đối soát cần phản ánh chính xác. Có hai mục tiêu khác nhau: “loại bỏ lần cấp quyền X” và “identity không còn được thực hiện thao tác Y”. Hồ sơ quyết định phải nêu mục tiêu nào được phê duyệt để bộ thực thi không xóa rộng hơn thẩm quyền hoặc đóng hạng mục khi mục tiêu chưa đạt.
+When revoking one granting path while another persists, reconciliation outcomes must reflect this accurately. There are two distinct goals: "remove grant X" versus "identity may no longer perform action Y." Decision records must state which goal is approved so executors neither over-delete beyond authority nor close items prematurely.
 
-Tác vụ thực thi cần chịu được thử lại. Có thể sử dụng khóa chống xử lý lặp dựa trên ID quyết định và ID lần cấp quyền; lần thử lại một quyết định thu hồi không được tạo một lần cấp quyền mới hoặc đảo ngược kết quả đã thành công. Nếu quyền đã bị thu hồi trước đó, đối soát có thể ghi nhận trạng thái đích đã đạt cùng bằng chứng phù hợp.
+Execution tasks must tolerate retries. Use idempotency keys based on decision ID and grant ID; retrying a revocation decision must never create a new grant or invert an already-succeeded result. If permissions were already revoked earlier, reconciliation can record the target state as achieved with matching evidence.
 
-Nếu một số hệ thống đã thu hồi thành công và một số hệ thống thất bại, phải giữ kết quả riêng từng đích và tiếp tục xử lý phần còn lỗi. Không tự cấp lại quyền đã thu hồi thành công chỉ để làm mọi hệ thống trở về trạng thái giống nhau.
+If some systems revoke successfully while others fail, preserve per-target outcomes and continue handling failed ones. Never re-grant already-revoked permissions just to bring all systems back to an identical state.
 
-## 8. Ví dụ: rà soát vai trò hỗ trợ khách hàng
+## 8. Example: reviewing customer support roles
 
-Một nền tảng nhiều tenant có vai trò `support-case-handler`, cho phép xem và cập nhật yêu cầu hỗ trợ trong tenant được giao. Vì có nhu cầu xử lý sự cố, trước đây vai trò được bổ sung quyền xuất danh sách khách hàng. Sau khi dự án kết thúc, quyền này vẫn tồn tại.
+A multi-tenant platform has `support-case-handler`, allowing viewing and updating support cases in an assigned tenant. Due to an incident troubleshooting need, customer-list export rights were previously added to the role. After that project ended, the privilege remained.
 
-Trong đợt rà soát, nhóm vận hành phát hiện ba vấn đề độc lập:
+During a review wave, operations discovered three independent issues:
 
-- Định nghĩa vai trò cho phép xuất dữ liệu dù công việc xử lý yêu cầu thông thường không cần thao tác đó.
-- Bình đã chuyển khỏi nhóm hỗ trợ nhưng còn một lần cấp vai trò trực tiếp tại tenant A.
-- Một tài khoản tích hợp vẫn thuộc nhóm lồng nhau dẫn đến cùng quyền xuất dữ liệu; chủ sở hữu tài khoản chưa được cập nhật sau khi nhóm cũ giải thể.
+- Role definition still allowed data export even though routine case handling needs no such action.
+- Binh transferred out of support yet kept a direct role grant in tenant A.
+- An integration account remained inside a nested group leading to the same data-export permission; account ownership had not updated after the old team disbanded.
 
-Quyết định phù hợp cần xử lý từng lớp. Chủ sở hữu vai trò loại bỏ quyền xuất dữ liệu khỏi vai trò thông thường và đưa nhu cầu xuất dữ liệu vào một quyền riêng có điều kiện phê duyệt. Người quản lý xác nhận thu hồi lần cấp quyền của Bình. Chủ sở hữu hệ thống xác định lại trách nhiệm cho tài khoản tích hợp và đánh giá nhu cầu thực tế trước khi quyết định giữ, thu hẹp hoặc thu hồi quyền của nó.
+Appropriate decisions address each layer. The role owner removes data export from the routine role and places export needs into a separate permission requiring approval. The manager confirms revoking Binh's grant. The system owner re-establishes accountability for the integration account and evaluates actual need before deciding whether to keep, narrow, or revoke its permissions.
 
-Thay đổi định nghĩa vai trò phải được đánh giá trên toàn bộ thành viên chịu ảnh hưởng, không chỉ một hạng mục cá nhân. Đồng thời, không được hợp thức hóa quyền dư thừa bằng cách tạo hàng loạt ngoại lệ thiếu căn cứ chỉ để tránh việc chuyển đổi.
+Role definition changes must be evaluated across all affected members, not just one individual item. Meanwhile, excess privileges must not be rubber-stamped via bulk ungrounded exceptions merely to avoid migration work.
 
-Một hồ sơ quyết định thu hồi có thể chứa các trường minh họa sau. Đây là dữ liệu nghiệp vụ minh họa, không phải schema bắt buộc của một sản phẩm cụ thể:
+A revocation decision record may carry the following illustrative fields. This is illustrative business data, not a mandatory schema for any specific product:
 
 ```yaml
 reviewItemId: review-2026-11-tenant-a-042
@@ -183,7 +183,7 @@ resourceScope:
 assignmentSource: DIRECT
 snapshotVersion: snapshot-2026-11-01-003
 decision: REVOKE
-decisionReason: Nhân viên đã chuyển khỏi bộ phận hỗ trợ tenant A
+decisionReason: Employee transferred out of tenant A support department
 reviewerId: manager-061
 decidedAt: '2026-11-03T03:00:00Z'
 executionState: PENDING
@@ -191,51 +191,51 @@ requiredOutcome: REMOVE_THIS_GRANT
 correlationId: access-review-042
 ```
 
-`decision: REVOKE` đi cùng `executionState: PENDING` thể hiện đã có quyết định nhưng chưa thể kết luận quyền được thu hồi. Sau thực thi, cần lưu kết quả từ hệ thống đích và mốc đối soát; dữ liệu quyết định ban đầu phải được bảo toàn hoặc có lịch sử thay đổi rõ ràng.
+`decision: REVOKE` paired with `executionState: PENDING` indicates a decision exists without yet concluding permissions are revoked. Post-execution, record target system results and reconciliation timestamps; original decision data must be preserved or maintain a clear change history.
 
-## 9. Tình huống nghiệm thu cần đưa vào đặc tả
+## 9. Acceptance scenarios to include in specifications
 
-Các tình huống sau mô tả hành vi mong đợi để triển khai và kiểm chứng sau này; việc viết chúng không đồng nghĩa hệ thống đã được kiểm thử.
+The scenarios below describe expected behavior for future implementation and verification; writing them does not mean any system has been tested.
 
-**Tự xét duyệt qua API:** Khi identity đang giữ vai trò quản trị gửi quyết định giữ quyền cho chính mình, API phải từ chối theo chính sách, kể cả khi giao diện đã ẩn nút xác nhận. Sự kiện từ chối phải đủ thông tin để điều tra mà không ghi bí mật xác thực.
+**Self-review via API:** When an identity holding an admin role submits a retain decision for themselves, the API must reject per policy even if the UI hides the confirm button. Rejection events must hold enough data for investigation without logging auth secrets.
 
-**Quyền thay đổi sau khi mở màn hình:** Người xét duyệt mở phiên bản vai trò chỉ có quyền xem. Trong lúc đó, vai trò được bổ sung quyền xuất dữ liệu. Quyết định gửi từ phiên bản cũ phải bị yêu cầu xem lại; không được dùng sự đồng ý với quyền xem để hợp thức hóa quyền mới.
+**Permissions change after opening screen:** Reviewer opens a role version having view-only permissions. Meanwhile, data-export permission is added to the role. Decisions submitted against the old version must force re-review; approval of view-only rights cannot legitimize new permissions.
 
-**Connector chỉ trả về một phần dữ liệu:** Một nguồn báo lỗi khi lấy nhóm lồng nhau. Hệ thống phải hiển thị dữ liệu chưa đầy đủ và chặn kết luận xác nhận toàn bộ phạm vi phụ thuộc nguồn đó, thay vì coi phần không đọc được là danh sách trống.
+**Connector returns partial data:** One source throws errors fetching nested groups. System must display incomplete data and block certifying the full scope dependent on that source, rather than treating unreadable parts as empty lists.
 
-**Thu hồi nhưng cache còn quyền:** Sau quyết định thu hồi, kiểm tra một phiên đã đăng nhập trước đó tại điểm thực thi. Nếu thao tác vẫn được cho phép ngoài giới hạn thời gian đã cam kết, hạng mục chưa đạt trạng thái yêu cầu dù bản ghi thành viên đã bị xóa.
+**Revoked yet cache holds permissions:** Post-revocation, check an already-signed-in session at the enforcement point. If the action remains permitted past committed time bounds, the item has not reached required state even though the membership row was deleted.
 
-**Thu hồi lặp và quyền được cấp lại:** Nếu connector thử lại sau khi đã thu hồi thành công, tác vụ phải giữ kết quả nhất quán. Nếu sau đó có một lần cấp quyền mới được phê duyệt hợp lệ, quyết định cũ gắn với `grantId` cũ không được tự động xóa lần cấp mới; đồng thời quyền mới phải chịu chính sách rà soát và điều kiện cấp quyền tương ứng.
+**Repeated revocation and re-granted permission:** If a connector retries after successful revocation, the task maintains consistent outcomes. If a new validly approved grant occurs afterward, the old decision tied to the old `grantId` must not auto-delete the new grant; meanwhile the new permission remains subject to corresponding review and grant policies.
 
-**Ngoại lệ hết hạn:** Khi đến thời điểm hết hiệu lực, hệ thống phải thực hiện hành động đã định trong chính sách, đối soát và chuyển cấp nếu lỗi. Gửi email nhắc việc đơn thuần không đủ để chứng minh ngoại lệ đã chấm dứt hiệu lực.
+**Expired exception:** Upon reaching expiration timestamp, the system executes the policy-defined action, reconciles, and escalates on failure. Sending a reminder email alone is insufficient to prove the exception lost effect.
 
-## 10. Bằng chứng và chỉ số vận hành
+## 10. Evidence and operational metrics
 
-Hồ sơ rà soát cần trả lời được: ai đã xem tập dữ liệu nào, quyết định gì, căn cứ ra sao, ai thực thi, trạng thái đích là gì và điều đó được quan sát lúc nào. Mã liên kết giữa đợt rà soát, hạng mục, quyết định và tác vụ thực thi giúp truy vết mà không phụ thuộc việc tìm kiếm theo tên người dùng.
+Review records must answer: who viewed which dataset, what they decided, on what rationale, who executed, what target state resulted, and when that was observed. Correlating IDs connecting review campaign, item, decision, and execution task enable tracing without relying on username searches.
 
-Chỉ người có thẩm quyền mới được xem các dữ liệu nhạy cảm trong hồ sơ. Lịch sử quyết định cần được bảo vệ khỏi sửa hoặc xóa trái phép; thay đổi hợp lệ phải để lại dấu vết. Thời gian lưu giữ cần được đặc tả theo nhu cầu kiểm soát và chính sách dữ liệu, thay vì mặc định lưu vô hạn. Nhật ký không nên chứa mật khẩu, token hoặc toàn bộ dữ liệu nghiệp vụ chỉ để chứng minh một quyền đã tồn tại.
+Only authorized personnel may view sensitive review data. Decision history must be protected against unauthorized edits or deletions; valid edits must leave trails. Retention periods must be specified per control needs and data policies rather than retaining indefinitely by default. Logs should not contain passwords, tokens, or full business payloads just to prove a permission existed.
 
-Các chỉ số có ích gồm:
+Useful metrics include:
 
-- Tỷ lệ lần cấp quyền trong phạm vi đã được đưa vào rà soát, đối soát với nguồn đích và trạng thái thu thập dữ liệu.
-- Tỷ lệ hạng mục quá hạn, tách theo mức rủi ro và nguyên nhân.
-- Thời gian từ quyết định thu hồi đến khi điểm thực thi từ chối quyền theo yêu cầu.
-- Số hạng mục đã quyết định nhưng thực thi lỗi hoặc chưa có bằng chứng đối soát.
-- Số ngoại lệ còn hiệu lực, quá hạn hoặc được gia hạn nhiều lần.
-- Số vai trò không có chủ sở hữu hợp lệ và số xung đột nhiệm vụ chưa xử lý.
+- Percentage of in-scope grants included in reviews, reconciled against target sources and collection statuses.
+- Overdue item rates, broken down by risk tier and cause.
+- Time from revocation decision until enforcement points deny permissions per requirements.
+- Count of decided items with failed execution or lacking reconciliation evidence.
+- Count of active, overdue, or repeatedly renewed exceptions.
+- Count of roles without valid owners and unresolved separation-of-duties conflicts.
 
-Tỷ lệ “100% người quản lý đã bấm xác nhận” không chứng minh quyền đã phù hợp. Chỉ số cần có mẫu số và phạm vi rõ ràng; nếu một hệ thống đích chưa đồng bộ dữ liệu, không được tính việc hoàn tất trên phần dữ liệu đã biết thành bao phủ toàn bộ hệ thống.
+A metric of "100% of managers clicked confirm" does not prove permissions are appropriate. Metrics need clear denominators and scopes; if a target system has not synced data, completing known items cannot count as covering the whole system.
 
-## 11. Các lỗi đặc tả thường gặp
+## 11. Common specification errors
 
-| Cách đặc tả dễ gây lỗi | Vấn đề | Cách làm rõ |
+| Error-prone specification | Problem | How to clarify |
 |---|---|---|
-| “Rà soát role định kỳ” | Không biết ai, rà soát gì, khi nào và căn cứ nào để đóng | Nêu phạm vi, chu kỳ, sự kiện kích hoạt, người quyết định và bằng chứng |
-| Chỉ kiểm tra tài khoản đã đăng nhập gần đây | Sử dụng thường xuyên không chứng minh quyền hợp lệ; ít dùng không tự chứng minh có thể xóa an toàn | Kết hợp nhiệm vụ, quyền hiệu lực, chủ sở hữu và nhu cầu vận hành |
-| Giữ quyền nếu người quản lý không trả lời | Quyền dư thừa tự tồn tại qua nhiều đợt | Quy định nhắc việc, chuyển cấp và xử lý quá hạn theo rủi ro |
-| Bỏ role là coi như hết quyền | Có thể còn đường cấp khác, cache hoặc token cũ | Đối soát theo mục tiêu thu hồi tại điểm thực thi |
-| Cho phép duyệt hàng loạt không thấy phạm vi quyền | Dễ xác nhận nhầm quyền nhạy cảm hoặc tự phê duyệt | Hiển thị thay đổi quan trọng và áp dụng kiểm soát cho từng hạng mục |
-| Đóng đợt khi đã phát lệnh thu hồi | Lệnh có thể thất bại hoặc chưa được hệ thống đích áp dụng | Tách quyết định khỏi thực thi và xác nhận kết quả |
-| Không đưa service account vào rà soát | Quyền máy tồn tại lâu dài ngoài kiểm soát con người | Gắn chủ sở hữu, mục đích, phạm vi và điều kiện hết hiệu lực |
+| "Periodic role review" | Unknown who, what, when, and closure grounds | Specify scope, cadence, triggers, decision makers, and evidence |
+| Check only recently active accounts | Frequent usage does not prove valid privilege; low usage does not prove safe deletion | Combine duties, effective permissions, owner, and operational need |
+| Retain permissions if manager does not respond | Excess privileges persist across cycles | Define reminders, escalations, and risk-based overdue actions |
+| Removing role ends access | Other grant paths, caches, or old tokens may remain | Reconcile against revocation objective at enforcement points |
+| Allow bulk approval hiding permission scope | Easy to mis-confirm sensitive rights or self-approve | Surface critical changes and enforce per-item controls |
+| Close campaign once revocation commands fire | Commands may fail or not yet apply at targets | Separate decision from execution and confirm outcomes |
+| Omit service accounts from review | Machine privileges persist long-term without human oversight | Attach owner, purpose, scope, and expiration conditions |
 
-Role review tạo giá trị khi nối được nhu cầu nghiệp vụ với quyền đang có hiệu lực, rồi đưa quyết định đến nơi thực thi. Một đặc tả đầy đủ phải cho phép kiểm chứng cả chất lượng quyết định lẫn kết quả xử lý quyền, thay vì chỉ ghi nhận rằng đợt rà soát đã diễn ra.
+Role review creates value when linking business need to effective permissions and carrying decisions through to enforcement. A complete specification enables verifying both decision quality and permission-handling results rather than merely recording that a campaign occurred.

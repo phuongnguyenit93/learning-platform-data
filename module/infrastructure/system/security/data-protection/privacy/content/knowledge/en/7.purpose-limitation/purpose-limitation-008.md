@@ -1,241 +1,241 @@
-# Liên kết mục đích với quyền truy cập
+# Binding purpose to access permissions
 
-> **Chương:** Giới hạn mục đích  
-> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân bằng việc xác định mục đích, giảm thu thập, minh bạch, thực hiện quyền của chủ thể dữ liệu, kiểm soát chia sẻ/lưu giữ/xóa và đánh giá tác động quyền riêng tư.
+> **Chapter:** Purpose Limitation  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the personal data lifecycle via purpose specification, data minimization, transparency, data subject rights, sharing/retention/deletion controls, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **được phép truy cập hệ thống** chưa đồng nghĩa với **được phép sử dụng dữ liệu cá nhân cho mọi mục đích**.
-2. Xây dựng quan hệ giữa **mục đích xử lý, cơ sở xử lý, loại dữ liệu, chủ thể dữ liệu, hành động, vai trò, phạm vi, bên nhận và thời hạn**.
-3. Chuyển các yêu cầu giới hạn mục đích thành **quy tắc truy cập có thể thực thi và kiểm tra**, kết hợp RBAC, ABAC và điều kiện gắn với mục đích khi cần.
-4. Thiết kế kiểm soát cho API, giao diện, truy vấn phân tích, tác vụ nền, message queue, cache, export và bên thứ ba.
-5. Phát hiện hành vi tái sử dụng dữ liệu ngoài mục đích, kể cả khi người thực hiện có quyền kỹ thuật hợp lệ.
-6. Kiểm thử tình huống thay đổi lựa chọn, sửa/xóa dữ liệu, kết thúc mục đích và các ngoại lệ truy cập có căn cứ.
+1. Explain why **being permitted to access a system** does not automatically mean **being permitted to use personal data for any purpose**.
+2. Construct relationships among **processing purpose, legal basis, data category, data subject, action, role, scope, recipient, and duration**.
+3. Translate purpose limitation requirements into **enforceable and testable access rules**, combining RBAC, ABAC, and purpose-bound conditions when needed.
+4. Design controls for APIs, UIs, analytical queries, background jobs, message queues, caches, exports, and third parties.
+5. Detect out-of-purpose data reuse, even when the actor holds valid technical permissions.
+6. Test preference changes, data edits/deletions, purpose termination, and justified access exceptions.
 
-## 1. Một tài khoản có quyền xem dữ liệu, nhưng xem để làm gì?
+## 1. An account has permission to view data—but to view for what purpose?
 
-Giả sử nền tảng học trực tuyến lưu **email, tiến độ bài học, lịch sử đăng nhập và kết quả kiểm tra** của người học. Có ba nhu cầu:
+Suppose an online learning platform stores learners' **emails, lesson progress, login history, and exam results**. Three needs exist:
 
-- Bộ phận **hỗ trợ** cần xác minh email để xử lý yêu cầu không nhận được thông báo.
-- Bộ phận **nội dung** cần biết bài học nào có tỷ lệ hoàn thành thấp.
-- Bộ phận **tiếp thị** muốn gửi thông tin về sản phẩm khác.
+- **Support** needs to verify emails to handle missed-notification tickets.
+- **Content** needs to know which lessons have low completion rates.
+- **Marketing** wants to send information about other products.
 
-Nếu cả ba bộ phận có quyền đọc chung một bảng người học, rủi ro không chỉ là ai đó xâm nhập tài khoản. Người có quyền hợp lệ có thể sử dụng dữ liệu **khác với mục đích mà dữ liệu được thu thập và quản trị**.
+If all three departments hold read access to the same learner table, the risk is not only someone hijacking an account. Authorized users can use data **differently from the purpose for which it was collected and governed**.
 
-Ví dụ, nhân viên hỗ trợ được xem email để giải quyết một yêu cầu đang mở không mặc nhiên có quyền tải toàn bộ địa chỉ email để tạo danh sách tiếp thị. Tương tự, nhân viên phân tích cần tỷ lệ hoàn thành theo bài không nhất thiết cần nhìn thấy từng email hoặc lịch sử đăng nhập chi tiết.
+For instance, a support agent allowed to view an email to resolve an open ticket does not automatically have permission to download all email addresses to build a marketing list. Similarly, an analyst needing per-lesson completion rates does not necessarily need to see individual emails or detailed login histories.
 
-**Bài toán thiết kế:** làm sao để hệ thống không chỉ hỏi “ai đang truy cập?” mà còn thực thi “truy cập **dữ liệu nào, để thực hiện hoạt động nào, với mục đích đã được xác định và được phép nào, trong hoàn cảnh nào, đến khi nào**?”.
+**Design challenge:** how does a system ask not just "who is accessing?" but also enforce "accessing **which data, to perform which activity, for which specified and permitted purpose, under what circumstances, until when**?".
 
-## 2. Hiểu đúng về giới hạn mục đích
+## 2. Understanding purpose limitation properly
 
-**Giới hạn mục đích (purpose limitation)** là nguyên tắc xác định và quản trị việc sử dụng dữ liệu cá nhân theo những mục đích cụ thể, rõ ràng và hợp lệ; việc xử lý tiếp cho mục đích khác phải được đánh giá theo quy định và bối cảnh áp dụng.
+**Purpose limitation** is the principle of specifying and governing personal data usage for concrete, explicit, and legitimate purposes; further processing for other purposes must be evaluated under applicable rules and context.
 
-Một mục đích là **lý do thực chất** để xử lý thông tin, gắn với chức năng hoặc hoạt động xác định. Ví dụ:
+A purpose is the **substantive reason** for processing information, tied to a defined feature or activity. Examples:
 
-| Cách mô tả | Đánh giá | Cách diễn đạt rõ hơn |
+| Description | Assessment | Clearer phrasing |
 | --- | --- | --- |
-| “Nâng cao trải nghiệm” | Quá rộng để kiểm tra một hoạt động xử lý cụ thể | “Lưu tiến độ để người học tiếp tục từ bài trước” |
-| “Phục vụ kinh doanh” | Có thể bao gồm vô số hoạt động không liên quan | “Gửi thông báo lịch học của khóa đã đăng ký” |
-| “Phân tích dữ liệu” | Chưa nói phân tích gì và để làm gì | “Tính tỷ lệ hoàn thành theo bài để điều chỉnh nội dung khóa học” |
-| “Đảm bảo an toàn” | Cần làm rõ hoạt động và loại thông tin | “Phân tích dấu hiệu đăng nhập bất thường để bảo vệ tài khoản” |
+| "Enhance experience" | Too broad to test a concrete processing activity | "Save progress so learners resume from the previous lesson" |
+| "Serve business" | Can encompass countless unrelated activities | "Send study schedule notices for enrolled courses" |
+| "Analyze data" | Fails to say what is analyzed and why | "Calculate completion rate per lesson to adjust course content" |
+| "Ensure security" | Needs clarifying activity and info types | "Analyze anomalous login signals to protect accounts" |
 
-Mục đích cần đủ cụ thể để người dùng có thể hiểu và nhóm kỹ thuật có thể xác định **dữ liệu nào thật sự cần**.
+Purposes must be concrete enough for users to understand and engineering teams to identify **which data is genuinely necessary**.
 
-### 2.1. Giới hạn mục đích khác với các khái niệm gần kề
+### 2.1. Purpose limitation vs. neighboring concepts
 
-| Khái niệm | Câu hỏi chủ đạo |
+| Concept | Guiding question |
 | --- | --- |
-| **Giới hạn mục đích** | Tại sao đang xử lý dữ liệu, có được dùng cho mục đích này không? |
-| **Giảm thu thập và xử lý dữ liệu (data minimization)** | Để đáp ứng mục đích đó, cần những trường và độ chi tiết nào? |
-| **Cơ sở xử lý hợp lệ** | Điều kiện pháp lý nào cho phép hoạt động xử lý trong hoàn cảnh áp dụng? |
-| **Kiểm soát truy cập** | Ai hoặc hệ thống nào được thực hiện hành động cụ thể trên dữ liệu nào, dưới điều kiện nào? |
-| **Giới hạn thời gian lưu** | Dữ liệu còn cần thiết hoặc có căn cứ được giữ đến lúc nào? |
-| **Minh bạch và quyền cá nhân** | Người có dữ liệu được thông báo gì và có thể thực hiện quyền nào? |
+| **Purpose limitation** | Why is data being processed; may it be used for this purpose? |
+| **Data minimization** | To meet that purpose, which fields and granularity are needed? |
+| **Valid legal basis** | Which legal condition permits the processing activity in the applicable context? |
+| **Access control** | Who or which system may perform which action on which data, under what conditions? |
+| **Storage limitation** | Until when does data remain needed or hold a valid retention basis? |
+| **Transparency and individual rights** | What are data subjects informed of and which rights can they exercise? |
 
-Các yêu cầu bổ sung cho nhau. Kiểm soát truy cập là **một phương tiện kỹ thuật** để thực thi giới hạn mục đích, nhưng không thể tự thay thế việc xác định mục đích và cơ sở xử lý.
+Requirements complement one another. Access control is **one technical means** to enforce purpose limitation, yet cannot replace specifying purpose and legal basis.
 
-### 2.2. Mục đích không đồng nghĩa với vai trò
+### 2.2. Purpose is not synonymous with role
 
-**Vai trò** trả lời một người hoặc dịch vụ giữ chức năng gì, ví dụ nhân viên hỗ trợ, giảng viên, hệ thống gửi thông báo.
+A **role** answers what job function a person or service holds, such as support agent, instructor, or notification service.
 
-**Mục đích** trả lời dữ liệu được dùng để làm gì, ví dụ sửa lỗi thông báo, hỗ trợ học viên, bảo vệ tài khoản, đo hiệu quả nội dung.
+A **purpose** answers what data is used for, such as fixing notification bugs, supporting learners, protecting accounts, or measuring content effectiveness.
 
-Một vai trò có thể thực hiện nhiều mục đích, và một mục đích có thể cần nhiều vai trò phối hợp. Do đó, quy tắc “role = support có thể đọc tất cả hồ sơ” thường quá rộng.
+One role may execute multiple purposes, and one purpose may require multiple roles collaborating. Thus, a rule like "role = support can read all profiles" is usually too broad.
 
-Một chính sách tốt có thể yêu cầu đồng thời:
+A sound policy may require concurrently:
 
-- Người truy cập có vai trò hoặc quyền chuyên môn phù hợp.
-- Hoạt động nằm trong **luồng nghiệp vụ đã được phê duyệt cho mục đích cụ thể**.
-- Chỉ truy cập đúng người học, nhóm hoặc yêu cầu liên quan.
-- Chỉ đọc hoặc sửa các trường dữ liệu cần cho hành động.
-- Điều kiện bổ sung được đáp ứng, như ticket hỗ trợ còn hiệu lực, giới hạn thời gian, lựa chọn người dùng hoặc quyền đồng ý khi chúng là điều kiện áp dụng.
+- The accessor holds the appropriate role or specialist permission.
+- The activity sits within an **approved workflow for a specific purpose**.
+- Access targets only the relevant learner, group, or request.
+- Only data fields needed for the action are read or edited.
+- Supplemental conditions are satisfied, such as an active support ticket, time bounds, user preferences, or consent where those are applicable conditions.
 
-## 3. Mô hình liên kết mục đích với quyền truy cập
+## 3. Model binding purpose to access permissions
 
-Có thể hình dung một yêu cầu xử lý dữ liệu qua bộ câu hỏi:
+A data-processing request can be framed via this question chain:
 
-**Ai → Dữ liệu của ai → Hành động gì → Để làm gì → Trong phạm vi nào → Dựa vào điều kiện nào → Lưu/chia sẻ tới đâu?**
+**Who → Whose data → What action → For what purpose → Within what scope → Under what basis/conditions → Stored/shared where?**
 
-| Thành phần | Ví dụ trong nền tảng học | Tác dụng quản trị |
+| Component | Example in learning platform | Governance effect |
 | --- | --- | --- |
-| **Chủ thể thực hiện (subject/actor)** | Nhân viên hỗ trợ, dịch vụ gợi ý bài học | Xác định danh tính, vai trò, tài khoản dịch vụ và trách nhiệm |
-| **Chủ thể dữ liệu** | Người học có ticket hỗ trợ | Xác định ai có thể chịu ảnh hưởng |
-| **Tài nguyên (resource)** | Hồ sơ tài khoản, tiến độ, nhật ký đăng nhập | Giới hạn tập dữ liệu có thể truy cập |
-| **Hành động (action)** | Đọc email, sửa địa chỉ liên hệ, xuất thống kê | Phân biệt đọc, cập nhật, xuất, chuyển giao và xóa |
-| **Mục đích (purpose)** | Xử lý yêu cầu không nhận email | Xác định lý do nghiệp vụ được phép |
-| **Cơ sở/điều kiện xử lý** | Theo căn cứ được tổ chức xác định cho hoạt động | Không cho mặc định dùng dữ liệu khi điều kiện không còn |
-| **Ngữ cảnh (context)** | Ticket đang mở, nhóm hỗ trợ được phân công | Thu hẹp quyền theo tác vụ, quan hệ và thời điểm |
-| **Đích nhận dữ liệu** | Giao diện hỗ trợ hoặc dịch vụ gửi email | Xác định nơi dữ liệu được chia sẻ tiếp |
-| **Vòng đời** | Chỉ giữ dữ liệu, log và chứng cứ cần trong thời hạn xác định | Hạn chế sử dụng ngoài mục đích theo thời gian |
+| **Actor (subject/actor)** | Support staff, lesson-recommendation service | Identifies identity, role, service account, and accountability |
+| **Data subject** | Learner with a support ticket | Identifies who may be affected |
+| **Resource** | Account profile, progress, login logs | Bounds accessible dataset |
+| **Action** | Read email, update contact address, export stats | Distinguishes read, update, export, transfer, and delete |
+| **Purpose** | Handle missed-email request | Defines permitted business reason |
+| **Basis / processing condition** | Per organization's determined basis for the activity | Prevents default data use once conditions lapse |
+| **Context** | Open ticket, assigned support team | Narrows permissions by task, relationship, and timing |
+| **Destination** | Support UI or email delivery service | Identifies where data is further shared |
+| **Lifecycle** | Keep only needed data, logs, and evidence within defined period | Curbs out-of-purpose use over time |
 
-### 3.1. Mô hình quyền truy cập nhiều chiều
+### 3.1. Multidimensional access control model
 
-Một công thức suy nghĩ hữu ích:
+A helpful mental formula:
 
-> **Cho phép** khi danh tính và quyền hợp lệ **và** hành động phù hợp với mục đích đã xác định **và** tài nguyên, phạm vi, trường dữ liệu, ngữ cảnh cùng các điều kiện liên quan đều được đáp ứng.
+> **Allow** when identity and permissions are valid **and** the action aligns with a specified purpose **and** resource, scope, data fields, context, and related conditions are all satisfied.
 
-Nếu thiếu điều kiện, hệ thống cần **từ chối hoặc chuyển sang quy trình xem xét phù hợp** thay vì mặc định cấp toàn bộ dữ liệu.
+If any condition is missing, the system must **deny or route to an appropriate review process** rather than granting full data by default.
 
-Đây không phải công thức thay thế đánh giá pháp lý. Nó mô tả cách biến một chính sách đã được xác định thành quyết định kỹ thuật có thể thực thi.
+This formula does not replace legal assessment. It describes how to turn a defined policy into an enforceable technical decision.
 
-### 3.2. Bảng ánh xạ mục đích × quyền truy cập
+### 3.2. Purpose × access permissions mapping table
 
-| Mục đích (ID minh họa) | Tài nguyên/trường cần dùng | Hành động | Chủ thể thực hiện | Điều kiện hoặc giới hạn |
+| Purpose (illustrative ID) | Needed resource/fields | Action | Actor | Conditions or boundaries |
 | --- | --- | --- | --- | --- |
-| **ACCOUNT_SERVICE** — vận hành tài khoản | ID tài khoản, email và thông tin xác thực cần thiết | Tạo, đọc, cập nhật trong phạm vi tài khoản | Người học, dịch vụ tài khoản | Đúng tài khoản; xác thực/ủy quyền; theo quy trình bảo vệ tài khoản |
-| **COURSE_PROGRESS** — ghi tiến độ | ID bài học, trạng thái hoàn thành gắn tài khoản | Đọc/ghi tiến độ | Người học, dịch vụ tiến độ | Chỉ dữ liệu của tài khoản hoặc phạm vi nhiệm vụ được giao |
-| **SUPPORT_REQUEST** — hỗ trợ yêu cầu cụ thể | Email, trạng thái gửi thông báo, thông tin liên quan ticket | Đọc/điều chỉnh được giới hạn | Nhân viên được phân công | Ticket có thật, còn liên quan; trường tối thiểu; nhật ký kiểm toán |
-| **CONTENT_METRICS** — cải thiện bài học | Số lượt xem/hoàn thành tổng hợp theo bài | Đọc báo cáo | Đội nội dung | Không cần danh tính cá nhân; đánh giá rủi ro nhận diện lại ở nhóm nhỏ |
-| **SECURITY_MONITORING** — phát hiện bất thường | Sự kiện đăng nhập cần thiết, tín hiệu vận hành | Phân tích trong phạm vi | Dịch vụ/nhân sự an ninh được phép | Mục đích an ninh rõ; giới hạn dữ liệu, quyền xem và thời hạn riêng |
-| **OPTIONAL_MARKETING** — thông tin tiếp thị tùy chọn | Kênh liên hệ và trạng thái lựa chọn phù hợp | Gửi thông tin | Dịch vụ tiếp thị đã được phép | Cơ sở xử lý và lựa chọn hợp lệ còn hiệu lực; giới hạn bên nhận |
+| **ACCOUNT_SERVICE** — operate accounts | Account ID, email, needed auth info | Create, read, update within account scope | Learner, account service | Matching account; authN/authZ; per account security workflow |
+| **COURSE_PROGRESS** — record progress | Lesson ID, completion state tied to account | Read/write progress | Learner, progress service | Only account's own data or assigned task scope |
+| **SUPPORT_REQUEST** — handle specific request | Email, delivery status, ticket-related info | Bounded read/adjust | Assigned agent | Genuine active ticket; minimal fields; audit log |
+| **CONTENT_METRICS** — improve lessons | Aggregate views/completions per lesson | Read reports | Content team | No personal identities needed; check small-group re-identification risk |
+| **SECURITY_MONITORING** — detect anomalies | Needed auth events, operational signals | Scoped analysis | Authorized security services/staff | Clear security purpose; bounded data, viewers, and separate duration |
+| **OPTIONAL_MARKETING** — optional marketing info | Contact channel and valid choice state | Send communications | Authorized marketing service | Valid legal basis and active choice; restricted recipients |
 
-**Lưu ý quan trọng:** bảng là bài tập thiết kế, **không tự cấp cơ sở pháp lý** cho các mục đích. Tổ chức phải xác định điều kiện xử lý, minh bạch, quyền và ngoại lệ của từng hoạt động theo quy định áp dụng. Một hàng “OPTIONAL_MARKETING” trong bảng không có nghĩa có thể gửi tin cho tất cả người học.
+**Important note:** This table is a design exercise and **does not grant legal basis** for the purposes. Organizations must determine processing conditions, transparency, rights, and exceptions per activity under applicable law. A row labeled "OPTIONAL_MARKETING" does not mean messages can be sent to all learners.
 
-## 4. Từ yêu cầu nghiệp vụ đến chính sách thực thi
+## 4. From business requirements to enforceable policies
 
-Một cách tiếp cận khả thi là liên kết **mục đích đã được quản trị** với **luồng nghiệp vụ có thể xác minh**, rồi buộc mọi truy cập dữ liệu đi qua các điểm thực thi.
+One viable approach links **governed purposes** to **verifiable business flows**, forcing all data access through enforcement points.
 
-### 4.1. Định nghĩa danh mục mục đích có chủ sở hữu
+### 4.1. Define an owned purpose catalog
 
-Mỗi mục đích nên được mô tả bằng:
+Each purpose should be described with:
 
-1. Tên và **mã mục đích ổn định** phục vụ quản trị.
-2. Mô tả hoạt động thực tế và giá trị cho người dùng/tổ chức.
-3. Nhóm dữ liệu cần thiết; phần nào bắt buộc hoặc tùy chọn.
-4. Cơ sở xử lý và các điều kiện phụ thuộc theo quy định áp dụng.
-5. Chủ thể dữ liệu và nhóm người nhận.
-6. Những vai trò, dịch vụ, hành động được sử dụng.
-7. Cơ chế minh bạch, lựa chọn và thực hiện quyền.
-8. Thời hạn/tiêu chí lưu và cách kết thúc xử lý.
-9. Chủ sở hữu nghiệp vụ, kỹ thuật và đầu mối rà soát.
+1. Name and **stable purpose ID** for governance.
+2. Description of the actual activity and value to users/organization.
+3. Needed data categories; which parts are mandatory or optional.
+4. Legal basis and dependent conditions under applicable rules.
+5. Data subjects and recipient groups.
+6. Roles, services, and actions used.
+7. Transparency, choice, and rights-fulfillment mechanisms.
+8. Retention limits/criteria and termination handling.
+9. Business owner, technical owner, and review contact.
 
-Không nên tạo hàng trăm mục đích chỉ để khớp từng endpoint nhỏ. Một mục đích phải tương ứng với **nhu cầu xử lý có ý nghĩa**, trong khi quy tắc truy cập có thể chia nhỏ theo endpoint, trường dữ liệu và thao tác.
+Do not create hundreds of purposes just to match every tiny endpoint. A purpose should map to a **meaningful processing need**, while access rules can subdivide by endpoint, field, and operation.
 
-### 4.2. Áp dụng nguyên tắc quyền tối thiểu theo mục đích
+### 4.2. Applying least privilege by purpose
 
-Ví dụ, màn hình xử lý ticket không nhận email có thể chỉ hiển thị:
+For example, a screen handling a missed-email ticket may display only:
 
-- Email tài khoản, tình trạng đã xác minh khi cần.
-- Kết quả gửi thông báo gần đây gắn với vấn đề.
-- Một số thông tin nghiệp vụ cần giải quyết lỗi.
+- Account email and verification status when needed.
+- Recent notification delivery outcomes tied to the issue.
+- Business details needed to troubleshoot the error.
 
-Màn hình này không cần tự động hiển thị toàn bộ kết quả thi, lịch sử tìm kiếm, vị trí truy cập hoặc điểm dự đoán bỏ học.
+This screen should not automatically display full exam scores, search histories, access locations, or dropout prediction scores.
 
-Giới hạn phải thực hiện cả ở **API và tầng truy vấn**, vì chỉ ẩn cột trên giao diện không bảo vệ dữ liệu nếu API vẫn trả toàn bộ bản ghi.
+Restrictions must run at both **API and query layers**, because hiding columns in the UI alone fails to protect data if the API still returns entire records.
 
-### 4.3. Kiểm soát hành động cũng quan trọng như kiểm soát đọc
+### 4.3. Controlling actions matters as much as controlling reads
 
-Không phải quyền nào cũng có cùng mức tác động:
+Not all permissions carry the same impact:
 
-| Hành động | Ví dụ | Kiểm soát cần cân nhắc |
+| Action | Example | Controls to consider |
 | --- | --- | --- |
-| **Đọc một bản ghi** | Xem email để trả lời ticket | Đúng ticket, đúng phạm vi, ẩn trường không cần |
-| **Tìm kiếm hàng loạt** | Tìm nhiều học viên bằng điều kiện lọc | Hạn chế phạm vi và mục đích; tránh truy vấn quét tùy ý |
-| **Xuất dữ liệu** | Tải CSV toàn bộ học viên | Quyền riêng cho xuất, ghi nhận mục đích, lọc cột, kiểm soát đích |
-| **Sửa** | Cập nhật email theo yêu cầu | Xác minh, quyền sửa đúng trường, đồng bộ hệ thống |
-| **Chia sẻ** | Gửi email cho đối tác thông báo | Giới hạn trường, mục đích, trách nhiệm bên nhận |
-| **Suy luận** | Tính điểm khả năng nghỉ học | Đánh giá mục đích, chất lượng dữ liệu, hệ quả đối với cá nhân |
-| **Xóa/hạn chế** | Xử lý yêu cầu xóa | Xác minh quyền, điều kiện, ngoại lệ và cập nhật hệ thống liên quan |
+| **Read single record** | View email to reply to ticket | Matching ticket, proper scope, hide unneeded fields |
+| **Bulk search** | Search many learners with filters | Restrict scope and purpose; prevent arbitrary scanning queries |
+| **Export data** | Download CSV of all learners | Dedicated export permission, log purpose, filter columns, control destinations |
+| **Modify** | Update email upon request | Verify, permit editing exact field, sync systems |
+| **Share** | Send email to notification partner | Limit fields, purpose, recipient responsibilities |
+| **Infer** | Compute dropout likelihood score | Assess purpose, data quality, consequences for individuals |
+| **Delete/restrict** | Process deletion request | Verify right, conditions, exceptions, update related systems |
 
-Một người có quyền **đọc** không mặc nhiên có quyền **xuất, sao chép, kết hợp với nguồn khác hoặc chia sẻ**.
+Someone permitted to **read** is not automatically permitted to **export, copy, join with other sources, or share**.
 
-## 5. Kết hợp RBAC, ABAC và kiểm soát theo mục đích
+## 5. Combining RBAC, ABAC, and purpose-based controls
 
 ### 5.1. Role-Based Access Control (RBAC)
 
-RBAC quyết định quyền dựa trên vai trò: SUPPORT_AGENT, CONTENT_ANALYST, ACCOUNT_SERVICE. Đây là nền tảng tốt để phân chia công việc.
+RBAC decides permissions based on roles: SUPPORT_AGENT, CONTENT_ANALYST, ACCOUNT_SERVICE. It is a solid foundation for separation of duties.
 
-**Giới hạn:** nếu vai trò SUPPORT_AGENT có quyền đọc toàn bộ bảng người dùng, vai trò đó không thể phân biệt việc xem một hồ sơ để giải quyết ticket với việc đọc hàng loạt hồ sơ không liên quan.
+**Limitation:** if role SUPPORT_AGENT has read permission on the entire user table, that role cannot distinguish viewing one profile to resolve a ticket from reading unrelated profiles in bulk.
 
 ### 5.2. Attribute-Based Access Control (ABAC)
 
-ABAC sử dụng thuộc tính của người truy cập, tài nguyên, hành động và ngữ cảnh. Ví dụ:
+ABAC evaluates attributes of the actor, resource, action, and context. Example:
 
-- Người truy cập thuộc nhóm hỗ trợ được phân công.
-- Ticket đang mở và liên quan đến đúng tài khoản.
-- Tài nguyên chứa các trường cần cho loại sự cố.
-- Hành động là xem trạng thái gửi thông báo, không phải xuất toàn bộ lịch sử.
-- Thời hạn cấp quyền tạm thời chưa hết.
+- Actor belongs to the assigned support group.
+- Ticket is open and matches the right account.
+- Resource contains fields needed for that incident type.
+- Action is viewing delivery status, not exporting full history.
+- Temporary grant expiration has not passed.
 
-ABAC giúp ràng buộc phạm vi và tình huống, nhưng các thuộc tính phải đến từ **nguồn đáng tin cậy**.
+ABAC binds scope and context, yet attributes must originate from **trusted sources**.
 
-### 5.3. Purpose-Based Access Control (PBAC) và ràng buộc mục đích
+### 5.3. Purpose-Based Access Control (PBAC) and purpose binding
 
-Trong cách tiếp cận kiểm soát theo mục đích, chính sách xét thêm **mục đích đã được chấp nhận** cho hoạt động xử lý.
+In a purpose-based access control approach, policies additionally evaluate the **accepted purpose** of the processing activity.
 
-Một triển khai có thể dùng:
+An implementation may employ:
 
-- Danh mục mục đích và ma trận mục đích–dữ liệu–hành động.
-- Liên kết tuyến API/workflow với mục đích trong cấu hình do máy chủ quản lý.
-- Chính sách từ chối hành động không thuộc mục đích.
-- Trạng thái lựa chọn, rút lại sự đồng ý hoặc các điều kiện xử lý cần thiết khi phù hợp.
-- Giới hạn số trường trả về và bên nhận dữ liệu.
-- Nhật ký kiểm toán có thông tin về kết quả ra quyết định nhưng tránh sao chép dữ liệu cá nhân không cần.
+- Purpose catalog and purpose–data–action matrix.
+- Binding API routes/workflows to purposes in server-managed configuration.
+- Policies denying actions outside the purpose.
+- Choice status, consent withdrawal, or required processing conditions where applicable.
+- Limits on returned fields and data recipients.
+- Audit logs recording decision outcomes while avoiding copying unnecessary personal data.
 
-PBAC không có một cách triển khai duy nhất áp dụng cho mọi hệ thống. Phương pháp thực tế thường **kết hợp RBAC + điều kiện theo ngữ cảnh + mục đích**, thay vì chỉ thay RBAC bằng một nhãn mới.
+PBAC has no single uniform implementation for every system. Practical approaches usually **combine RBAC + contextual conditions + purpose**, rather than merely swapping RBAC for a new label.
 
-### 5.4. Không tin mục đích do client tự khai
+### 5.4. Do not trust client-declared purposes
 
-Một thiết kế dễ bị lạm dụng là cho người dùng hoặc client gửi tùy ý:
+An easily abused design lets users or clients pass arbitrary headers:
 
 ~~~~http
 GET /api/learners/export
 X-Purpose: support
 ~~~~
 
-Nếu máy chủ chỉ kiểm tra giá trị “support” trong header do client điều khiển, người có quyền đăng nhập có thể tự gắn nhãn mục đích để vượt giới hạn. **Mục đích phải gắn với workflow và chính sách đáng tin cậy**, ví dụ route được cấu hình, quyền trên ticket cụ thể, dịch vụ gọi được nhận diện, điều kiện phê duyệt và phạm vi dữ liệu.
+If the server merely checks for "support" in a client-controlled header, any authenticated user can self-label a purpose to bypass limits. **Purpose must bind to trusted workflows and policies**, such as configured routes, permissions on a specific ticket, identified calling services, approval conditions, and data scope.
 
-Một request nói “tôi cần dữ liệu để hỗ trợ” không phải bằng chứng rằng có yêu cầu hỗ trợ phù hợp.
+A request saying "I need data for support" is not proof of a valid support request.
 
-## 6. Kiến trúc thực thi chính sách
+## 6. Policy enforcement architecture
 
-Có thể tách thành ba trách nhiệm:
+Responsibilities can split into three parts:
 
-- **Policy Administration:** nơi quản trị định nghĩa mục đích, dữ liệu, vai trò, điều kiện và phiên bản chính sách.
-- **Policy Decision Point (PDP):** nơi đánh giá một yêu cầu có đáp ứng chính sách đang hiệu lực hay không.
-- **Policy Enforcement Point (PEP):** nơi chặn hoặc cho phép hành động, đồng thời áp dụng giới hạn bản ghi/trường trước khi trả dữ liệu hoặc gửi đi.
+- **Policy Administration:** where governance defines purposes, data, roles, conditions, and policy versions.
+- **Policy Decision Point (PDP):** where requests are evaluated against active policies.
+- **Policy Enforcement Point (PEP):** where actions are allowed or blocked, enforcing record/field limits before returning or sending data.
 
 ~~~~mermaid
 flowchart TD
-    A[Nhân viên hỗ trợ] --> B[Ứng dụng / API: PEP]
-    B --> C[Kiểm tra danh tính và phiên]
-    C --> D[PDP: vai trò + mục đích + ngữ cảnh]
-    P[Danh mục mục đích và chính sách] --> D
-    T[Ticket / phạm vi phụ trách] --> D
-    L[Trạng thái lựa chọn hoặc điều kiện áp dụng] --> D
-    D -->|Từ chối| X[Không trả dữ liệu]
-    D -->|Cho phép có giới hạn| E[Truy vấn theo bản ghi và trường]
-    E --> F[(Nguồn dữ liệu)]
-    F --> G[Phản hồi tối thiểu]
+    A[Support agent] --> B[App / API: PEP]
+    B --> C[Verify identity and session]
+    C --> D[PDP: role + purpose + context]
+    P[Purpose catalog and policies] --> D
+    T[Ticket / assigned scope] --> D
+    L[Choice status or applicable conditions] --> D
+    D -->|Deny| X[Return no data]
+    D -->|Allow with limits| E[Query scoped by record and fields]
+    E --> F[(Data source)]
+    F --> G[Minimal response]
     G --> A
-    D -. Ghi nhận quyết định tối thiểu .-> H[(Audit log)]
+    D -. Record minimal decision .-> H[(Audit log)]
 ~~~~
 
-Trong thực tế, chính sách có thể được thực thi tại API, service, database, data warehouse và gateway. Điểm quan trọng là **không có đường truy cập thứ hai** cho phép bỏ qua các kiểm soát, chẳng hạn qua database admin, truy vấn BI, công cụ export hoặc job nền.
+In practice, policies can be enforced at APIs, services, databases, data warehouses, and gateways. Crucially, **there must be no second bypass path**, such as via database admin accounts, BI queries, export tools, or background jobs.
 
-### 6.1. Ví dụ cấu hình chính sách minh họa
+### 6.1. Illustrative policy configuration example
 
 ~~~~json
 {
@@ -259,21 +259,21 @@ Trong thực tế, chính sách có thể được thực thi tại API, service
 }
 ~~~~
 
-Đây là **mô hình minh họa**, không phải cấu hình chạy trực tiếp trong một sản phẩm cụ thể và không phải chứng nhận rằng mục đích đã có cơ sở pháp lý. Việc kiểm tra người dùng/ticket/tài nguyên phải thực hiện bằng dữ liệu máy chủ tin cậy. Không chấp nhận client tự đặt giá trị như **assigned_active_ticket = true** để được cấp quyền.
+This is an **illustrative model**, not a production-ready config for a specific product nor certification that the purpose holds legal basis. User/ticket/resource checks must use trusted server-side data. Never let clients self-assert values like **assigned_active_ticket = true** to gain access.
 
-### 6.2. Pseudocode kiểm tra quyền theo mục đích
+### 6.2. Purpose-based permission check pseudocode
 
 ~~~~python
 def read_notification_status(actor, ticket_id, learner_ref):
-    # Các hàm chỉ mang ý nghĩa minh họa.
+    # Functions are illustrative only.
     assert_authenticated(actor)
 
     ticket = ticket_repository.get(ticket_id)
     if ticket is None:
         raise AccessDenied()
 
-    # Lấy ngữ cảnh từ hệ thống đáng tin cậy,
-    # không nhận "purpose" hay "assigned" tùy ý từ client.
+    # Fetch context from trusted systems,
+    # never accept arbitrary "purpose" or "assigned" from client.
     context = {
         "actor_role": actor.role,
         "actor_id": actor.id,
@@ -291,7 +291,7 @@ def read_notification_status(actor, ticket_id, learner_ref):
         audit_access(actor, "SUPPORT_REQUEST", "denied", ticket_id)
         raise AccessDenied()
 
-    # Query chỉ lấy các trường đã được chính sách cho phép.
+    # Query only fields permitted by policy.
     result = notification_store.get_fields(
         learner_ref,
         fields=decision.allowed_fields,
@@ -300,66 +300,66 @@ def read_notification_status(actor, ticket_id, learner_ref):
     return result
 ~~~~
 
-**Không dùng pseudocode này như mã sản xuất:** thiếu phần xử lý bảo mật, ngoại lệ, trạng thái quyền và chiến lược kiểm toán theo hệ thống thực. Ý nghĩa của ví dụ là liên kết kiểm soát tại **điểm truy cập dữ liệu**, dựa vào ticket và chính sách do máy chủ xác minh.
+**Do not use this pseudocode as production code:** it lacks real-system security handling, exceptions, preference states, and audit strategy. Its point is binding controls at the **data access point**, relying on server-verified tickets and policies.
 
-## 7. Xử lý lại dữ liệu cho mục đích mới
+## 7. Reprocessing data for new purposes
 
-Một mục đích mới có thể xuất hiện hợp lý trong quá trình phát triển sản phẩm. Ví dụ dữ liệu tiến độ ban đầu dùng để **ghi nhớ bài đang học**, sau đó doanh nghiệp muốn dùng để **dự đoán nguy cơ bỏ học** và **gửi quảng cáo sản phẩm bổ sung**.
+New purposes may reasonably emerge during product growth. For example, progress data initially used to **remember the current lesson** might later be desired to **predict dropout risk** and **send ads for supplemental products**.
 
-Đây là các hoạt động khác nhau về dữ liệu đầu vào, người nhận, hệ quả và kỳ vọng. Không nên coi “dữ liệu đã có trong hệ thống” là lý do đủ để tiếp tục xử lý.
+These activities differ in input data, recipients, consequences, and expectations. "Data is already in the system" is insufficient reason to proceed.
 
-### 7.1. Đánh giá trước khi mở rộng
+### 7.1. Pre-expansion assessment
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Mục đích mới là gì, có đủ cụ thể và hợp lệ không?
-2. Việc xử lý tiếp có được phép theo quy định và cơ sở xử lý áp dụng không? Có cần thông báo mới hoặc lựa chọn phù hợp không?
-3. Mục đích mới liên quan thế nào đến mục đích ban đầu và kỳ vọng hợp lý của người có dữ liệu?
-4. Sử dụng loại dữ liệu nào, độ nhạy cảm ra sao, có thể giảm chi tiết hoặc tổng hợp không?
-5. Có thay đổi người nhận, nhà cung cấp, quốc gia/vùng xử lý hoặc mô hình suy luận không?
-6. Kết quả mới có ảnh hưởng đến quyền, cơ hội, an toàn hay khả năng tự chủ của cá nhân không?
-7. Cần điều chỉnh chính sách truy cập, thời hạn lưu, quyền thực hiện và hồ sơ đánh giá tác động ở đâu?
+1. What is the new purpose; is it concrete and legitimate?
+2. Is further processing permitted under applicable rules and legal basis? Are new notices or choices needed?
+3. How does the new purpose relate to the original purpose and reasonable expectations of data subjects?
+4. Which data types are used, how sensitive, and can granularity be lowered or aggregated?
+5. Do recipients, vendors, processing countries/regions, or inference models change?
+6. Do new outcomes affect individuals' rights, opportunities, safety, or autonomy?
+7. Where must access policies, retention limits, rights fulfillment, and impact assessment records be updated?
 
-Không thể kết luận rằng mọi mục đích mới đều bắt buộc xin sự đồng ý, hoặc rằng chỉ cần cập nhật điều khoản là đủ. **Cơ sở, điều kiện xử lý tiếp và nghĩa vụ cụ thể phụ thuộc pháp luật và hoàn cảnh áp dụng.**
+One cannot conclude every new purpose mandates consent, nor that merely updating terms suffices. **Legal basis, further-processing conditions, and concrete duties depend on applicable law and context.**
 
-### 7.2. Quy trình thay đổi mục đích
+### 7.2. Purpose-change workflow
 
 ~~~~mermaid
 flowchart TD
-    A[Đề xuất mục đích mới] --> B[Mô tả dữ liệu, tác động, người nhận]
-    B --> C[Đánh giá cơ sở và điều kiện xử lý]
-    C --> D{Phù hợp và được phép?}
-    D -->|Không| X[Không cấp luồng truy cập mới]
-    D -->|Có, kèm điều kiện| E[Thông báo / lựa chọn / PIA nếu cần]
-    E --> F[Cập nhật danh mục mục đích và chính sách]
-    F --> G[Giảm dữ liệu và cấu hình quyền]
-    G --> H[Kiểm thử trước phát hành]
-    H --> I[Giám sát sử dụng và rà soát]
+    A[Proposed new purpose] --> B[Describe data, impact, recipients]
+    B --> C[Evaluate legal basis and processing conditions]
+    C --> D{Appropriate and permitted?}
+    D -->|No| X[Do not grant new access flow]
+    D -->|Yes, with conditions| E[Notice / choice / PIA if needed]
+    E --> F[Update purpose catalog and policies]
+    F --> G[Minimize data and configure permissions]
+    G --> H[Test prior to release]
+    H --> I[Monitor usage and review]
 ~~~~
 
-Một quyết định phê duyệt cần gắn với bằng chứng cụ thể và người chịu trách nhiệm, không chỉ thêm một giá trị **purpose_id** vào mã nguồn.
+An approval decision must tie to concrete evidence and accountable owners, not merely adding a **purpose_id** value in source code.
 
-## 8. Quyền truy cập theo mục đích trên từng lớp hệ thống
+## 8. Purpose-based access across system layers
 
-Quyền riêng tư không dừng ở màn hình web hoặc endpoint chính. Dữ liệu thường được sao chép sang nhiều thành phần, mỗi thành phần có rủi ro về **mục đích sử dụng tiếp**.
+Privacy does not stop at web UIs or primary endpoints. Data is routinely copied across components, each carrying **further-use purpose risks**.
 
-### 8.1. Giao diện và API
+### 8.1. UI and APIs
 
-- Thiết kế màn hình theo nhiệm vụ: nhân viên hỗ trợ chỉ thấy dữ liệu liên quan yêu cầu.
-- API phải kiểm soát **bản ghi, trường, hành động và phạm vi**, kể cả khi client gửi tham số tìm kiếm tùy ý.
-- Kiểm tra quyền theo từng request với dữ liệu ngữ cảnh đáng tin cậy, không dựa vào việc menu hoặc nút đã bị ẩn.
-- Tách endpoint, quyền và phê duyệt đối với xuất dữ liệu hàng loạt.
-- Không để lỗi API, URL hoặc thông báo debug tiết lộ những trường dữ liệu bị từ chối.
+- Design task-scoped screens: support staff see only data relevant to the request.
+- APIs must enforce **record, field, action, and scope** limits, even if clients send arbitrary search parameters.
+- Check permissions per request against trusted context data, not relying on hidden menus or buttons.
+- Separate endpoints, permissions, and approvals for bulk data exports.
+- Prevent API errors, URLs, or debug messages from leaking denied data fields.
 
-### 8.2. Database và kho phân tích
+### 8.2. Databases and analytics warehouses
 
-- Chỉ cấp tài khoản dịch vụ những quyền cần thiết, tránh một tài khoản truy vấn được mọi bảng trong mọi tình huống.
-- Dùng view, phân quyền cột, lọc hàng hoặc tầng truy vấn có kiểm soát khi phù hợp với công nghệ.
-- Phân tách tập dữ liệu hoạt động theo mục đích; đội nội dung có thể nhận số liệu tổng hợp thay vì email từng người.
-- Kiểm tra các báo cáo và tính năng drill-down có thể làm tái nhận diện cá nhân khi nhóm dữ liệu rất nhỏ.
-- Quản lý notebook, BI, query console, bản export và lịch sử truy vấn như các đường truy cập thực tế.
+- Grant service accounts only needed permissions; avoid one account querying every table in every scenario.
+- Use views, column-level permissions, row filtering, or controlled query layers where supported by technology.
+- Separate operational datasets by purpose; content teams can receive aggregate stats rather than individual emails.
+- Check reports and drill-down features that could re-identify individuals when groups are very small.
+- Govern notebooks, BI tools, query consoles, exports, and query histories as real access paths.
 
-**Ví dụ SQL minh họa về giảm dữ liệu cho nhóm nội dung:**
+**Illustrative SQL example minimizing data for content teams:**
 
 ~~~~sql
 SELECT
@@ -370,91 +370,91 @@ WHERE event_day >= DATE '2026-11-01'
 GROUP BY lesson_id;
 ~~~~
 
-Truy vấn không chọn email hoặc ID cá nhân ở đầu ra, nhưng điều đó **không tự làm tập dữ liệu nguồn ẩn danh**. Cần kiểm soát quyền xem bảng gốc, các bộ lọc, mức tổng hợp và nguy cơ nhận diện lại; dữ liệu đầu vào vẫn cần được quản trị theo mục đích và cơ sở xử lý.
+The query selects no email or personal ID in output, yet that **does not automatically anonymize the source dataset**. Access to raw tables, filters, aggregation levels, and re-identification risks must still be controlled; input data still requires governance by purpose and legal basis.
 
-### 8.3. Message queue, event stream và tác vụ nền
+### 8.3. Message queues, event streams, and background jobs
 
-Khi producer phát toàn bộ hồ sơ người dùng vào một sự kiện, mọi consumer có quyền đọc đều có thể nhận các trường không cần cho mục đích của mình.
+When producers emit full user profiles into an event, every subscribing consumer can receive fields unneeded for its purpose.
 
-Thiết kế tốt nên:
+Good design should:
 
-- Định nghĩa schema thông điệp theo nhu cầu của consumer và mục đích xử lý.
-- Giảm dữ liệu trước khi phát; không đợi consumer tự bỏ những trường không liên quan.
-- Giới hạn quyền subscribe, replay, export và xem payload ở broker.
-- Gắn chính sách quyền của tài khoản dịch vụ với **hoạt động cụ thể**, kể cả scheduler/batch job không có người tương tác trực tiếp.
-- Kiểm tra retry, dead-letter queue, log và công cụ quan sát để tránh bản sao dữ liệu bị sử dụng ngoài mục đích.
-- Đánh giá lại khi thêm subscriber, thay đổi event schema hoặc cho phép sử dụng sự kiện trong mô hình mới.
+- Define message schemas per consumer need and processing purpose.
+- Minimize data before publishing; do not wait for consumers to drop irrelevant fields.
+- Restrict subscribe, replay, export, and payload-viewing rights on brokers.
+- Bind service-account permissions to **specific activities**, including schedulers/batch jobs lacking direct user interaction.
+- Inspect retries, dead-letter queues, logs, and observability tools to prevent copies from out-of-purpose use.
+- Re-assess when adding subscribers, changing event schemas, or allowing events in new models.
 
-Ví dụ: consumer gửi nhắc lịch có thể chỉ cần **mã tài khoản, kênh nhận và thông tin lịch cần thiết**, không cần điểm thi hay lịch sử tìm kiếm.
+Example: a reminder consumer may only need **account ID, delivery channel, and needed schedule info**, not exam scores or search history.
 
-### 8.4. Cache và lớp trung gian
+### 8.4. Caches and intermediate layers
 
-Cache có thể trả kết quả cũ khi người dùng đổi quyền chia sẻ, rút lại lựa chọn hoặc khi người quản trị hết quyền truy cập.
+Caches can serve stale results after users alter sharing settings, withdraw choices, or when admins lose access rights.
 
-Cần đặt câu hỏi:
+Ask:
 
-1. Cache key có tách người dùng, tenant, phạm vi quyền và ngữ cảnh khi dữ liệu không được dùng chung không?
-2. Cache value có chứa trường cá nhân vượt mục đích của người đọc không?
-3. Khi mục đích hoặc quyền thay đổi, cache có được invalidation phù hợp không?
-4. TTL có tương xứng với độ nhạy cảm và nhu cầu làm mới dữ liệu không?
-5. Có replica, snapshot, cache trình duyệt/CDN hoặc công cụ debug giữ bản sao không?
+1. Do cache keys isolate users, tenants, permission scopes, and contexts when data is unshared?
+2. Do cached values contain personal fields exceeding the reader's purpose?
+3. When purpose or permissions change, is cache invalidation properly triggered?
+4. Are TTLs proportionate to sensitivity and freshness requirements?
+5. Do replicas, snapshots, browser/CDN caches, or debug tools retain copies?
 
-**TTL không thay thế kiểm soát mục đích và quyền.** Đợi cache hết hạn không luôn đáp ứng yêu cầu ngừng sử dụng hoặc xóa khi có điều kiện áp dụng.
+**TTLs do not replace purpose and permission controls.** Waiting for cache expiry may fail to meet cease-use or deletion requirements when conditions apply.
 
-### 8.5. Bên thứ ba và dữ liệu xuất
+### 8.5. Third parties and data exports
 
-Khi chia sẻ với đơn vị gửi email, công cụ analytics hoặc đối tác xử lý:
+When sharing with email providers, analytics tools, or processors:
 
-- Ghi rõ họ nhận trường nào và để thực hiện mục đích nào.
-- Hạn chế sử dụng tiếp, chia sẻ tiếp hoặc kết hợp với nguồn dữ liệu khác trong phạm vi phải quản trị.
-- Đánh giá nhà thầu phụ, nơi xử lý, kiểm soát bảo mật và thời gian lưu theo yêu cầu áp dụng.
-- Xác định trách nhiệm thực hiện yêu cầu quyền và xử lý sự cố.
-- Thiết kế việc dừng cung cấp dữ liệu, hoàn trả/xóa theo phạm vi và nghĩa vụ tương ứng khi kết thúc hợp tác.
+- Specify which fields they receive and for which purpose.
+- Restrict further use, onward sharing, or combining with other sources within governable bounds.
+- Assess subprocessors, processing locations, security controls, and retention under applicable rules.
+- Define responsibilities for handling rights requests and incidents.
+- Design halting supply, return/deletion per applicable scope and duties when collaboration ends.
 
-Một nhân viên xuất CSV sang công cụ ngoài có thể tạo **đường xử lý mới** mà ma trận quyền nội bộ chưa tính đến. Vì vậy quyền xuất và đích nhận dữ liệu cần được giám sát tương xứng.
+An employee exporting a CSV to an external tool can create a **new processing path** absent from internal permission matrices. Export rights and destinations therefore require proportionate monitoring.
 
-## 9. Khi quyền và điều kiện thay đổi trong vòng đời dữ liệu
+## 9. When permissions and conditions change in the data lifecycle
 
-Quyền truy cập không bất biến. Người dùng thay đổi lựa chọn, nhân viên đổi nhiệm vụ, dịch vụ ngừng hoạt động, mục đích kết thúc, hợp đồng với nhà cung cấp thay đổi hoặc dữ liệu cần được xóa/hạn chế.
+Access rights are not immutable. Users alter preferences, staff change roles, services shut down, purposes terminate, vendor contracts change, or data requires deletion/restriction.
 
-### 9.1. Rút lại sự đồng ý khi xử lý dựa vào sự đồng ý
+### 9.1. Consent withdrawal when processing relies on consent
 
-Giả sử hoạt động gửi tiếp thị tùy chọn dựa vào sự đồng ý hợp lệ. Khi người dùng rút lại:
+Suppose optional marketing relies on valid consent. When a user withdraws:
 
-1. Ghi nhận trạng thái lựa chọn mới và thời điểm hiệu lực theo quy trình.
-2. Chặn các tác vụ gửi tiếp thị tiếp theo thuộc phạm vi rút lại.
-3. Đồng bộ điều kiện đến dịch vụ gửi thông báo và các nhà cung cấp liên quan.
-4. Kiểm tra message đang chờ, retry, scheduler và cache để không sử dụng điều kiện cũ.
-5. Xử lý các bản sao dữ liệu và hồ sơ cần lưu theo điều kiện/ngoại lệ áp dụng.
-6. Cung cấp phản hồi phù hợp cho người dùng.
+1. Record the new choice state and effective timestamp per workflow.
+2. Block subsequent marketing sends within the withdrawn scope.
+3. Sync conditions to notification services and relevant vendors.
+4. Check queued messages, retries, schedulers, and caches so stale conditions are not used.
+5. Handle data copies and required retained records per applicable conditions/exceptions.
+6. Provide appropriate feedback to the user.
 
-**Không được suy ra** rằng rút lại sự đồng ý cho tiếp thị làm mất mọi cơ sở để xử lý email phục vụ tài khoản. Cần quản trị từng mục đích và cơ sở xử lý riêng biệt.
+**Do not infer** that withdrawing marketing consent removes every basis for processing email for account operations. Govern each purpose and legal basis independently.
 
-### 9.2. Thay đổi nhiệm vụ hoặc chấm dứt quan hệ công việc
+### 9.2. Role changes or employment termination
 
-Khi một nhân viên chuyển khỏi bộ phận hỗ trợ, quyền xem ticket cần được cập nhật kịp thời. Nếu quyền truy cập được cache hoặc gắn vào session dài hạn, hệ thống phải có cách thu hồi hiệu quả.
+When an employee leaves support, ticket-viewing permissions must be updated promptly. If access rights are cached or bound to long-lived sessions, systems need effective revocation mechanisms.
 
-Quyền đã cấp trước đó không phải lý do để tiếp tục truy cập sau khi nhiệm vụ không còn. Tài khoản dịch vụ và quyền tích hợp cũng cần được rà soát khi một tính năng hoặc mục đích bị ngừng.
+Previously granted rights are no reason to retain access once duties end. Service accounts and integration permissions also need review when features or purposes retire.
 
-### 9.3. Quyền của chủ thể dữ liệu
+### 9.3. Data subject rights
 
-Tùy quy định áp dụng, người có dữ liệu có thể yêu cầu được biết, truy cập, chỉnh sửa, xóa, hạn chế hoặc phản đối hoạt động xử lý, rút lại sự đồng ý và thực hiện các quyền khác.
+Depending on applicable rules, individuals may request notice, access, rectification, deletion, restriction or objection to processing, consent withdrawal, and other rights.
 
-Khi thiết kế, cần liên kết yêu cầu với:
+When designing, link requests to:
 
-- **Mục đích liên quan:** người dùng muốn ngừng hoạt động nào?
-- **Dữ liệu liên quan:** gồm bản chính, bản sao, event, cache và dữ liệu suy luận.
-- **Điều kiện và ngoại lệ:** có dữ liệu phải tiếp tục giữ theo nghĩa vụ có căn cứ không?
-- **Điểm thực thi:** chính sách quyền, luồng thu thập, job nền và bên thứ ba cần thay đổi gì?
-- **Bằng chứng:** có thể chứng minh yêu cầu được đánh giá và thực hiện theo phạm vi phù hợp không?
+- **Relevant purposes:** which activity does the user want stopped?
+- **Relevant data:** primary records, copies, events, caches, and inferred data.
+- **Conditions and exceptions:** must any data be retained under a valid obligation?
+- **Enforcement points:** what must change in permission policies, collection flows, background jobs, and third parties?
+- **Evidence:** can evaluation and execution within appropriate scope be proven?
 
-Không nên hứa mọi yêu cầu xóa đều được thực hiện tuyệt đối ngay lập tức, hoặc coi giữ một bản ghi vì nghĩa vụ có căn cứ là quyền tự do sử dụng nó cho các mục đích khác.
+Do not promise every deletion request results in absolute immediate destruction, nor treat holding a record for a valid obligation as license to freely reuse it for other purposes.
 
-## 10. Kiểm toán mục đích: ghi bằng chứng vừa đủ
+## 10. Purpose auditing: recording just-enough evidence
 
-Một hệ thống có thể cần biết **ai truy cập tài nguyên, bằng hành động nào, qua workflow nào và quyết định cho phép/từ chối ra sao** để phát hiện lạm dụng hoặc trả lời khiếu nại. Tuy nhiên, audit log cũng có thể là dữ liệu cá nhân.
+A system may need to know **who accessed a resource, via which action, through which workflow, and the allow/deny decision** to detect abuse or answer complaints. However, audit logs can also be personal data.
 
-Ví dụ cấu trúc sự kiện kiểm toán tối thiểu:
+Minimal audit event structure example:
 
 ~~~~json
 {
@@ -471,251 +471,251 @@ Ví dụ cấu trúc sự kiện kiểm toán tối thiểu:
 }
 ~~~~
 
-Đây là mẫu thiết kế, không phải tuyên bố rằng dữ liệu kiểm toán đã ẩn danh: các mã tham chiếu có thể liên kết đến cá nhân. Hạn chế ghi email, nội dung ticket hoặc nguyên bản hồ sơ vào log nếu không cần; xác định ai có thể đọc, vì sao cần giữ, thời gian lưu và cách phát hiện truy cập bất thường.
+This is a design pattern, not a claim that audit data is anonymous: reference IDs can link to individuals. Limit recording emails, ticket contents, or full profiles in logs unless needed; define who can read them, why retention is needed, retention period, and anomaly detection.
 
-Các kiểm tra hữu ích:
+Useful checks:
 
-- Một vai trò truy cập hồ sơ ngoài ticket được phân công.
-- Khối lượng đọc tăng đột biến hoặc có lượt xuất dữ liệu không phù hợp.
-- Một tài khoản dịch vụ dùng API vượt mục đích đã đăng ký.
-- Một nhóm phân tích đọc bảng định danh thay vì tập tổng hợp được cấp.
-- Quyết định sử dụng dữ liệu tiếp tục sau khi người dùng đã thay đổi lựa chọn.
+- A role accessing records outside assigned tickets.
+- Sudden spikes in read volume or inappropriate export attempts.
+- A service account calling APIs beyond its registered purpose.
+- An analytics group reading identifiable tables instead of granted aggregates.
+- Decisions continuing data usage after a user changed choices.
 
-Không nên lấy lý do “cần audit” để mặc định ghi mọi payload nhạy cảm vô thời hạn.
+Do not cite "audit needs" to log sensitive full payloads indefinitely by default.
 
-## 11. Ngoại lệ cần kiểm soát: hỗ trợ khẩn cấp và truy cập đặc biệt
+## 11. Controlled exceptions: emergency support and privileged access
 
-Có tình huống vận hành đòi hỏi quyền vượt phạm vi thông thường, ví dụ khôi phục hệ thống, điều tra sự cố hoặc xử lý một yêu cầu quan trọng. Nhưng **nút “truy cập khẩn cấp” không được trở thành con đường mặc định để bỏ qua giới hạn mục đích**.
+Operational situations arise demanding permissions beyond normal scope, such as system recovery, incident investigation, or urgent request handling. Yet **"break-glass" access must never become a default bypass around purpose limitation**.
 
-Một quy trình truy cập đặc biệt nên cân nhắc:
+A privileged access procedure should consider:
 
-1. Xác định lý do và phạm vi tình huống được phép.
-2. Xác minh danh tính, trách nhiệm và người phê duyệt phù hợp.
-3. Cấp quyền có thời hạn, tối thiểu theo nhiệm vụ.
-4. Ghi nhận quyết định và truy cập ở mức cần thiết.
-5. Kiểm tra sau sử dụng và thu hồi quyền ngay khi hết tình huống.
-6. Đánh giá tác động và nghĩa vụ pháp lý nếu hoạt động liên quan dữ liệu nhạy cảm hoặc người dễ bị tổn thương.
+1. Defining permitted situations, rationale, and scope.
+2. Verifying identity, accountability, and appropriate approvers.
+3. Granting time-bounded, minimal permissions per task.
+4. Recording decisions and access to the extent necessary.
+5. Reviewing post-use and revoking rights immediately upon resolution.
+6. Assessing impacts and legal obligations if sensitive data or vulnerable people are involved.
 
-Không thể coi mọi trường hợp khẩn cấp là cơ sở xử lý giống nhau; căn cứ pháp lý và ngoại lệ phải được xác định theo hoàn cảnh cụ thể.
+Not every emergency represents the same legal basis; basis and exceptions must be determined in concrete context.
 
-## 12. Case study xuyên suốt: thiết kế quyền cho nền tảng học trực tuyến
+## 12. End-to-end case study: designing permissions for an online learning platform
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Một tổ chức vận hành hệ thống có các bảng:
+An organization operates a system with these tables:
 
-| Bảng/tập dữ liệu | Nội dung chính |
+| Table / dataset | Main content |
 | --- | --- |
-| **learner_accounts** | ID, email, tên hiển thị, lựa chọn liên hệ |
-| **learning_progress** | ID học viên, bài đã xem, bài hoàn thành, thời gian hoạt động |
-| **delivery_events** | Trạng thái gửi email, mã lỗi, thời điểm |
-| **assessment_results** | Kết quả kiểm tra và phản hồi |
-| **event_stream** | Các sự kiện hoạt động dùng để đồng bộ dịch vụ |
+| **learner_accounts** | ID, email, display name, contact preferences |
+| **learning_progress** | Learner ID, viewed lessons, completed lessons, active duration |
+| **delivery_events** | Email delivery status, error codes, timestamps |
+| **assessment_results** | Exam results and feedback |
+| **event_stream** | Activity events used to sync services |
 
-Có bốn nhóm: hỗ trợ khách hàng, giảng viên, đội nội dung và đội tiếp thị. Ban đầu, tài khoản backend dùng chung được cấp quyền **SELECT trên mọi bảng** để phát triển nhanh.
+There are four groups: customer support, instructors, content team, and marketing team. Initially, a shared backend account received **SELECT on all tables** for rapid development.
 
-**Rủi ro:** mọi nhóm có khả năng đọc nhiều dữ liệu vượt mục đích. Đội nội dung có thể nhìn email, hỗ trợ có thể xem toàn bộ điểm kiểm tra, và tiếp thị có thể kết hợp lịch học chi tiết với dữ liệu liên hệ.
+**Risk:** every group can read data far beyond its purpose. Content could see emails, support could view all exam scores, and marketing could combine detailed study schedules with contact details.
 
-### 12.2. Thiết kế lại theo mục đích
+### 12.2. Redesigning by purpose
 
-**Bước 1 — Xác định nhu cầu riêng:**
+**Step 1 — Identify distinct needs:**
 
-- Hỗ trợ: giải quyết các yêu cầu cụ thể của người học.
-- Giảng viên: hướng dẫn trong lớp được giao, theo chính sách học vụ áp dụng.
-- Đội nội dung: phân tích hiệu quả bài học bằng số liệu ở mức cần thiết.
-- Đội tiếp thị: chỉ xử lý thông tin cho hoạt động tiếp thị có cơ sở và điều kiện phù hợp.
+- Support: resolve specific learner requests.
+- Instructors: guide assigned classes per applicable academic policies.
+- Content team: analyze lesson effectiveness with metrics at necessary granularity.
+- Marketing team: process info only for marketing activities with suitable basis and conditions.
 
-**Bước 2 — Lập ma trận quyền:**
+**Step 2 — Build permission matrix:**
 
-| Actor / workflow | Tài nguyên được dùng | Được làm gì? | Điều kiện giới hạn |
+| Actor / workflow | Resources used | Permitted actions | Limiting conditions |
 | --- | --- | --- | --- |
-| Support / ticket email | Trạng thái gửi, email liên quan | Xem và hỗ trợ xử lý lỗi | Ticket hợp lệ, phân công, phạm vi người học |
-| Teacher / class guidance | Tiến độ của lớp phụ trách | Xem thông tin cần cho giảng dạy | Chỉ lớp được giao; hạn chế tải danh sách không cần |
-| Content analyst / lesson metrics | Báo cáo theo bài | Xem tỷ lệ hoàn thành tổng hợp | Không mở mặc định dữ liệu định danh; kiểm soát lọc nhóm nhỏ |
-| Marketing / optional outreach | Kênh liên hệ đủ điều kiện | Gửi thông tin trong mục đích cho phép | Cơ sở xử lý, lựa chọn hiện hành và danh sách loại trừ |
-| Security / incident review | Log phục vụ sự cố | Phân tích trong phạm vi an ninh | Quyền giới hạn, lý do truy cập và thời hạn kiểm toán |
+| Support / email ticket | Delivery status, related email | View and assist troubleshooting | Valid ticket, assignment, learner scope |
+| Teacher / class guidance | Progress of assigned class | View info needed for teaching | Assigned class only; restrict unneeded list downloads |
+| Content analyst / lesson metrics | Per-lesson reports | View aggregate completion rates | No default identifiable data; small-group filter controls |
+| Marketing / optional outreach | Eligible contact channels | Send info within permitted purpose | Legal basis, active choice, and exclusion lists |
+| Security / incident review | Incident-related logs | Analyze within security scope | Restricted rights, access reason, and audit period |
 
-**Bước 3 — Thực thi trong hệ thống:**
+**Step 3 — Enforce in the system:**
 
-- Dịch vụ hỗ trợ bắt buộc có ticket và người được phân công mới được xem đúng bản ghi.
-- Dịch vụ báo cáo tạo bảng/view đã giảm trường và hạn chế truy cập nguồn định danh.
-- Dịch vụ tiếp thị nhận tập người đủ điều kiện theo mục đích, cập nhật trạng thái trước khi gửi, tránh tiếp tục gửi sau thay đổi lựa chọn.
-- Dịch vụ giảng viên truy vấn theo lớp được giao; cần xác thực phân công tại máy chủ.
-- Các job, consumer và export dùng tài khoản dịch vụ, chính sách và luồng phê duyệt tương ứng.
+- Support service requires a ticket and assignee before viewing matching records.
+- Reporting service creates field-reduced tables/views and restricts access to identifiable sources.
+- Marketing service receives purpose-eligible recipients, refreshes status before sending, avoiding sends after choice changes.
+- Instructor service queries by assigned class; server-side assignment checks required.
+- Jobs, consumers, and exports use dedicated service accounts, policies, and approval flows.
 
-### 12.3. Tình huống cần kiểm tra
+### 12.3. Scenarios to test
 
-**Tình huống A — Hỗ trợ xem ngoài ticket:** nhân viên hỗ trợ truy cập email một học viên không có ticket được phân công. Kết quả mong đợi: **từ chối**, dù tài khoản có vai trò hỗ trợ.
+**Scenario A — Support reads outside tickets:** support staff accesses a learner's email without an assigned ticket. Expected outcome: **deny**, despite holding support role.
 
-**Tình huống B — Đội nội dung muốn CSV có email:** quyền xem báo cáo theo bài không cho phép xuất danh sách học viên. Kết quả: **từ chối hoặc yêu cầu quy trình đánh giá mục đích và quyền mới**.
+**Scenario B — Content team wants CSV with emails:** permission to view lesson reports does not permit exporting learner lists. Outcome: **deny or require new purpose and permission review process**.
 
-**Tình huống C — Người dùng đổi lựa chọn tiếp thị:** message đã nằm trong queue nhưng chưa gửi. Kết quả: consumer kiểm tra trạng thái còn hiệu lực hoặc cơ chế đáng tin cậy tương đương trước khi gửi; không dựa mù quáng vào dữ liệu lựa chọn cũ.
+**Scenario C — User changes marketing preference:** message already sits in queue unsent. Outcome: consumer checks active valid status or equivalent trusted mechanism prior to sending; does not blindly rely on stale choice data.
 
-**Tình huống D — Giảng viên chuyển lớp:** quyền truy cập dữ liệu lớp cũ bị thu hồi; cache kết quả hoặc session phải phản ánh thay đổi.
+**Scenario D — Instructor changes classes:** access to old class data is revoked; cached results or sessions must reflect the change.
 
-**Tình huống E — Người dùng yêu cầu xóa hợp lệ:** hệ thống xác định phạm vi, ngoại lệ, dữ liệu trong database, queue, cache, báo cáo và bên nhận; chính sách quyền ngăn sử dụng tiếp ngoài các trường hợp được phép.
+**Scenario E — User submits valid deletion request:** system identifies scope, exceptions, data in databases, queues, caches, reports, and recipients; access policies block further use outside permitted cases.
 
-### 12.4. Tiêu chí nghiệm thu
+### 12.4. Acceptance criteria
 
-1. Mọi endpoint, job và luồng export liên quan dữ liệu cá nhân có mục đích và chủ sở hữu được ghi nhận.
-2. Ma trận mục đích–dữ liệu–hành động được phản ánh trong chính sách chạy thật, không chỉ trong tài liệu.
-3. Nhóm hỗ trợ không thể xem hồ sơ không thuộc ticket hợp lệ; giảng viên không thể xem lớp không phụ trách.
-4. Báo cáo nội dung không trả trường định danh nếu không có nhu cầu được phép.
-5. Không thể vượt quyền bằng cách tự sửa header **X-Purpose** hoặc gửi ID người học khác.
-6. Thay đổi lựa chọn, thu hồi quyền và kết thúc mục đích được áp dụng cho job, cache và bên nhận liên quan.
-7. Log kiểm toán cung cấp bằng chứng cần thiết mà không sao chép tùy tiện nội dung dữ liệu.
-8. Các trường hợp bị từ chối và truy cập đặc biệt có quy trình kiểm tra phù hợp.
+1. Every endpoint, job, and export flow touching personal data has a recorded purpose and owner.
+2. Purpose–data–action matrix is reflected in live running policies, not just docs.
+3. Support cannot view records outside valid tickets; instructors cannot view unassigned classes.
+4. Content reports return no identifying fields without a permitted need.
+5. Permissions cannot be bypassed by forging **X-Purpose** headers or submitting another learner ID.
+6. Choice changes, permission revocations, and purpose termination propagate to relevant jobs, caches, and recipients.
+7. Audit logs provide needed evidence without arbitrarily duplicating data content.
+8. Denied cases and privileged access have appropriate review workflows.
 
-## 13. Kiểm thử chính sách: từ yêu cầu đến bằng chứng
+## 13. Testing policies: from requirements to evidence
 
-Các bài kiểm tra chỉ xác nhận “vai trò SUPPORT có thể gọi API” là chưa đủ. Phải thử **cùng người dùng nhưng khác mục đích, khác tài nguyên, khác trạng thái và khác hành động**.
+Tests confirming merely "role SUPPORT can call API" are insufficient. Test **same user with different purposes, different resources, different states, and different actions**.
 
-### 13.1. Bảng tình huống kiểm thử
+### 13.1. Test scenario matrix
 
-| Đầu vào / hành động | Kết quả mong đợi | Mục đích kiểm chứng |
+| Input / action | Expected outcome | Verification objective |
 | --- | --- | --- |
-| Support đọc trạng thái gửi cho ticket được phân công | Cho phép đúng các trường cần | Luồng hỗ trợ hợp lệ |
-| Support đọc học viên khác bằng cách đổi ID | Từ chối | Kiểm soát bản ghi, tránh IDOR |
-| Support gửi header purpose = CONTENT_METRICS để xuất dữ liệu | Từ chối | Không tin mục đích client tự khai |
-| Content analyst dùng API nguồn để tải email | Từ chối | Giảm dữ liệu và tách đường truy cập |
-| Teacher truy cập lớp sau khi hết phân công | Từ chối | Thu hồi quyền và ngữ cảnh |
-| Marketing gửi sau khi lựa chọn bị rút lại, khi điều kiện đó áp dụng | Không gửi trong phạm vi rút lại | Trạng thái mục đích theo thời gian |
-| Consumer replay sự kiện cũ sau yêu cầu xóa đã xử lý | Không tái tạo xử lý ngoài phạm vi còn được phép | Vòng đời và quyền |
-| Cache trả dữ liệu người dùng A cho B | Không được xảy ra | Cách ly dữ liệu theo ngữ cảnh |
-| Xuất bảng tổng hợp và áp bộ lọc nhóm một người | Được hạn chế/đánh giá theo chính sách | Rủi ro tái nhận diện |
-| Quyền khẩn cấp vừa hết hạn vẫn gọi được API | Từ chối | Giới hạn thời gian và thu hồi |
+| Support reads delivery status for assigned ticket | Allow exact needed fields | Valid support flow |
+| Support reads another learner by changing ID | Deny | Record-level control, prevent IDOR |
+| Support sends header purpose = CONTENT_METRICS to export data | Deny | Do not trust client-declared purpose |
+| Content analyst calls source API to download emails | Deny | Data minimization and path separation |
+| Teacher accesses class after assignment ends | Deny | Permission revocation and context |
+| Marketing sends after choice withdrawn, when condition applies | Do not send within withdrawn scope | Purpose state over time |
+| Consumer replays old event after deletion request handled | Do not recreate processing outside remaining permitted scope | Lifecycle and rights |
+| Cache returns User A's data to User B | Must not happen | Context-scoped data isolation |
+| Export aggregate table with single-person group filter | Restricted/assessed per policy | Re-identification risk |
+| Just-expired emergency permission still calls API | Deny | Time limits and revocation |
 
-### 13.2. Những câu hỏi cần kiểm tra ngoài kết quả HTTP
+### 13.2. Questions to verify beyond HTTP responses
 
-- Truy vấn database có thực sự lọc hàng và cột hay chỉ loại bớt dữ liệu ở giao diện?
-- Một service account hoặc token nội bộ có bỏ qua PDP/PEP không?
-- Event trong queue có được gửi cho consumer không có mục đích tương ứng không?
-- Cache hoặc kết quả precomputed có dùng lại quyền của người truy cập trước không?
-- Job đang chờ, dữ liệu export, backup hoặc DLQ có khiến việc sử dụng tiếp tục sau khi mục đích kết thúc không?
-- Log có ghi kết quả quyết định và chính sách được áp dụng, đồng thời tránh lưu tràn lan PII không?
-- Đơn vị xử lý ngoài có nhận tín hiệu ngừng sử dụng/xóa dữ liệu phù hợp không?
+- Do database queries actually filter rows and columns or merely hide data in UI?
+- Does a service account or internal token bypass PDP/PEP?
+- Are queued events delivered to consumers lacking matching purposes?
+- Do caches or precomputed results reuse permissions of previous visitors?
+- Do pending jobs, exports, backups, or DLQs continue usage after a purpose ends?
+- Do logs record decision outcomes and applied policies while avoiding sprawling PII storage?
+- Do external processors receive appropriate cease-use/deletion signals?
 
-Kiểm tra bằng dữ liệu thử hoặc dữ liệu được phép trong môi trường phù hợp, tránh vô tình tạo thêm bản sao thông tin cá nhân thật trong ticket, log hay báo cáo test.
+Test using mock or authorized data in appropriate environments, avoiding accidentally creating extra copies of real personal info in tickets, logs, or test reports.
 
-## 14. Đánh giá tác động quyền riêng tư khi cấp mục đích hoặc quyền mới
+## 14. Privacy impact assessment when granting new purposes or permissions
 
-Khi thêm luồng truy cập, đặc biệt đối với dữ liệu nhạy cảm, dữ liệu quy mô lớn, suy luận về cá nhân hoặc nhiều bên nhận, nên đánh giá tác động quyền riêng tư (PIA/DPIA khi thích hợp).
+When adding access flows—especially for sensitive data, large-scale data, individual inference, or multiple recipients—run a privacy impact assessment (PIA/DPIA where appropriate).
 
-| Khía cạnh | Câu hỏi |
+| Aspect | Questions |
 | --- | --- |
-| **Mục đích** | Lý do cụ thể, có được phép không? Có phải tái sử dụng dữ liệu cũ? |
-| **Dữ liệu** | Nhóm trường nào, độ nhạy cảm và khả năng liên kết danh tính ra sao? |
-| **Chủ thể dữ liệu** | Ai chịu ảnh hưởng? Có nhóm khó từ chối hoặc dễ chịu tác động không? |
-| **Người truy cập/bên nhận** | Ai có quyền đọc, sửa, suy luận, xuất, chia sẻ? Có nhà thầu phụ không? |
-| **Ngữ cảnh** | Người dùng có hiểu, kỳ vọng hay có lựa chọn/quyền phù hợp không? |
-| **Hậu quả** | Tác động nếu dữ liệu sai, mục đích bị lạm dụng hoặc kết quả suy luận bất lợi? |
-| **Bảo vệ** | Giảm dữ liệu, lọc trường/hàng, phê duyệt, kiểm toán, lưu giữ/xóa, hỗ trợ quyền |
-| **Rủi ro còn lại** | Sau biện pháp nào vẫn có thể xảy ra, ai giám sát và khi nào rà soát lại? |
+| **Purpose** | Specific reason, is it permitted? Is it reusing old data? |
+| **Data** | Which field groups, sensitivity level, and identity linkability? |
+| **Data subjects** | Who is affected? Are there groups unable to refuse or vulnerable to impact? |
+| **Accessors/recipients** | Who can read, edit, infer, export, share? Are there subprocessors? |
+| **Context** | Do users understand, anticipate, or have suitable choices/rights? |
+| **Consequences** | Impact if data is wrong, purpose abused, or inferred output adverse? |
+| **Safeguards** | Data reduction, field/row filtering, approvals, audits, retention/deletion, rights support |
+| **Residual risks** | What can still happen post-controls, who monitors, and when to re-review? |
 
-Một bộ quyền mới được cấp trong hệ thống IAM không tự chứng minh hoạt động xử lý đã phù hợp. Đánh giá phải xem **tác động đối với con người và mục đích thực tế**.
+A new permission set granted in IAM does not prove processing is appropriate. Assessment must examine **impact on people and actual purposes**.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common misunderstandings
 
-**“Nhân viên đã đăng nhập và có role thì có thể truy cập dữ liệu cho bất kỳ công việc nào.”**  
-Vai trò chỉ là một điều kiện. Hoạt động còn phải thuộc mục đích được phép và phạm vi công việc, tài nguyên và hành động cần thiết.
+**"Staff is logged in with a role, so they can access data for any job."**  
+Role is only one condition. The activity must also belong to a permitted purpose and required task scope, resource, and action.
 
-**“Nếu đã mã hóa dữ liệu, ai có quyền giải mã đều được phép sử dụng.”**  
-Mã hóa bảo vệ tính bí mật; nó không xác định mục đích nào hợp lệ hay người được quyền dùng dữ liệu để làm gì.
+**"If data is encrypted, anyone allowed to decrypt can use it."**  
+Encryption protects confidentiality; it does not determine which purpose is valid or who may use data for what.
 
-**“Cứ thêm header purpose là đã có kiểm soát theo mục đích.”**  
-Nếu client tự chọn mục đích và máy chủ không kiểm tra workflow, quyền và ngữ cảnh đáng tin cậy, nhãn đó có thể bị giả mạo hoặc lạm dụng.
+**"Adding a purpose header gives purpose-based control."**  
+If clients pick purposes and servers do not check trusted workflows, permissions, and context, that label can be spoofed or abused.
 
-**“Ẩn cột trên giao diện là đã giới hạn truy cập.”**  
-API, database, export hoặc job nền vẫn có thể trả dữ liệu ẩn. Quyền phải được thực thi tại điểm dữ liệu được đọc và sử dụng.
+**"Hiding columns on the UI restricts access."**  
+APIs, databases, exports, or background jobs can still return hidden data. Permissions must be enforced where data is read and used.
 
-**“Đã có đồng ý thì dùng dữ liệu cho mọi mục đích khác cũng được.”**  
-Khi xử lý dựa vào sự đồng ý, nó phải phù hợp điều kiện và mục đích liên quan. Các hoạt động xử lý khác có thể cần đánh giá riêng.
+**"With consent, data can be used for any other purpose too."**  
+When processing relies on consent, it must match related conditions and purposes. Other processing activities may need separate evaluation.
 
-**“Nhóm nội dung chỉ xem dashboard nên không có rủi ro.”**  
-Lọc quá chi tiết có thể làm nhận diện một người; cũng cần xem tập dữ liệu thô và ai có thể truy cập.
+**"Content team only views dashboards, so zero risk."**  
+Overly granular filters can identify an individual; also check raw datasets and who can access them.
 
-**“Khi thu hồi quyền, token hiện tại và dữ liệu cache tự an toàn.”**  
-Quyền có thể còn được sử dụng qua session, cache và job. Cần cơ chế cập nhật và kiểm chứng theo kiến trúc.
+**"When permissions are revoked, existing tokens and cached data are automatically safe."**  
+Permissions may persist via sessions, caches, and jobs. Update and verification mechanisms must match the architecture.
 
-**“Chính sách quyền chỉ cần áp dụng cho người dùng cuối.”**  
-Service account, consumer, job định kỳ, công cụ BI và nhà cung cấp đều có thể xử lý dữ liệu cá nhân và cần được quản trị theo mục đích.
+**"Access policies only need to apply to end users."**  
+Service accounts, consumers, scheduled jobs, BI tools, and vendors all can process personal data and require purpose-scoped governance.
 
-## 16. Bài tập thực hành
+## 16. Practice exercise
 
-Một ứng dụng quản lý sức khỏe cá nhân có các dịch vụ:
+A personal health management app has these services:
 
-1. **Hồ sơ:** người dùng nhập tên, email và một số thông tin sức khỏe.
-2. **Đặt lịch:** nhân viên lễ tân kiểm tra lịch hẹn và thông tin liên hệ.
-3. **Báo cáo:** nhóm phân tích đánh giá số lượng cuộc hẹn theo tháng.
-4. **Tiếp thị:** một dịch vụ muốn gửi ưu đãi dựa trên lịch sử đặt lịch và thông tin sức khỏe.
-5. **An ninh:** hệ thống ghi nhận sự kiện đăng nhập bất thường.
-6. **Đối tác:** nhà cung cấp gửi thông báo nhận email và thời điểm nhắc lịch.
+1. **Profile:** users enter name, email, and some health information.
+2. **Scheduling:** reception staff check appointments and contact info.
+3. **Reporting:** analytics team reviews monthly appointment counts.
+4. **Marketing:** a service wants to send offers based on booking history and health info.
+5. **Security:** system logs anomalous login events.
+6. **Partner:** notification provider receives email and reminder timestamp.
 
-Hiện tại mọi dịch vụ dùng chung một tài khoản database có quyền đọc toàn bộ bảng người dùng, và một API cho phép truyền header **X-Purpose** với giá trị tùy ý.
+Currently every service shares one database account with read access across the whole user table, and an API accepts an arbitrary **X-Purpose** header.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định ít nhất bốn mục đích cụ thể; chỉ ra các nhóm dữ liệu thực sự cần cho từng mục đích.
-2. Đề xuất ma trận **vai trò/dịch vụ × mục đích × dữ liệu × hành động × điều kiện**, đặc biệt đối với lễ tân, phân tích và tiếp thị.
-3. Giải thích vì sao tài khoản database dùng chung và header mục đích tự khai không bảo đảm giới hạn mục đích.
-4. Đề xuất cách tách quyền đối với báo cáo tổng hợp, đọc hồ sơ và xuất dữ liệu.
-5. Người dùng thay đổi lựa chọn cho hoạt động tiếp thị. Hệ thống cần cập nhật những luồng xử lý nào?
-6. Đề xuất năm trường hợp kiểm thử để chứng minh quyền truy cập không vượt mục đích.
-7. Nêu các rủi ro bổ sung vì dữ liệu sức khỏe có thể nhạy cảm và vì hệ thống chia sẻ thông tin với bên thứ ba.
+1. Specify at least four concrete purposes; identify data groups genuinely needed for each.
+2. Propose a **role/service × purpose × data × action × condition** matrix, especially for reception, analytics, and marketing.
+3. Explain why a shared database account and self-declared purpose header fail to ensure purpose limitation.
+4. Propose how to separate permissions for aggregate reporting, profile reading, and data export.
+5. A user changes preferences for marketing. Which processing flows must the system update?
+6. Propose five test cases proving access does not exceed purpose.
+7. Note additional risks because health data can be sensitive and the system shares info with third parties.
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference hints</summary>
 
-- Mục đích có thể gồm vận hành tài khoản, quản lý lịch hẹn, thống kê cuộc hẹn, thông báo lịch, an ninh tài khoản và tiếp thị tùy chọn. Mỗi mục đích cần đánh giá cơ sở, điều kiện và phạm vi xử lý riêng.
-- Lễ tân có thể cần tên/kênh liên hệ và lịch hẹn thuộc phạm vi nhiệm vụ, không cần toàn bộ lịch sử sức khỏe. Nhóm phân tích thường có thể dùng báo cáo tổng hợp. Tiếp thị dựa vào dữ liệu sức khỏe cần được đánh giá nghiêm ngặt về tính cần thiết, cơ sở xử lý, minh bạch, lựa chọn và rủi ro.
-- Tài khoản database chung và header tự khai không chứng minh workflow được phép. Cần tách tài khoản dịch vụ, kiểm tra vai trò và ngữ cảnh bằng dữ liệu máy chủ, lọc hàng/cột và giới hạn đích nhận.
-- Khi lựa chọn thay đổi, cần xét cả hệ thống gửi, hàng đợi đang chờ, cache, bên nhận và dữ liệu đã xuất theo điều kiện áp dụng.
-- Kiểm thử có thể gồm lễ tân đọc hồ sơ ngoài lịch được giao, nhà phân tích export thông tin định danh, service account bỏ qua API, gửi tiếp thị sau rút lại lựa chọn, và đối tác nhận thừa trường dữ liệu sức khỏe.
+- Purposes can include account operations, appointment management, appointment statistics, schedule notifications, account security, and optional marketing. Each purpose needs separate assessment of basis, conditions, and processing scope.
+- Reception may need name/contact channel and task-scoped appointments, not full health history. Analytics can usually use aggregate reports. Marketing based on health data requires strict evaluation of necessity, legal basis, transparency, choice, and risk.
+- Shared database accounts and self-declared headers do not prove permitted workflows. Separate service accounts, verify roles and context with server data, filter rows/columns, and restrict destinations.
+- When choices change, address delivery systems, queued messages, caches, recipients, and exported data under applicable conditions.
+- Tests can include reception reading profiles outside assigned schedules, analysts exporting identifiable info, service accounts bypassing APIs, sending marketing post-withdrawal, and partners receiving excess health data fields.
 
 </details>
 
-## 17. Checklist dùng khi thiết kế và review
+## 17. Design and review checklist
 
-Trước khi cấp quyền đọc, sửa, xuất hoặc chia sẻ dữ liệu cá nhân:
+Before granting read, edit, export, or share permissions on personal data:
 
-- [ ] **Mục đích được xác định cụ thể**, có người chịu trách nhiệm và cơ sở/điều kiện xử lý được đánh giá.
-- [ ] Mục đích được liên kết với **loại dữ liệu, trường cần thiết, hành động và bên nhận**.
-- [ ] Đã phân biệt **vai trò** với **mục đích** và kiểm tra ngữ cảnh đáng tin cậy.
-- [ ] Quyền được thực thi **ở API/service/kho dữ liệu**, không chỉ trên giao diện.
-- [ ] Có lọc **bản ghi, trường và phạm vi** cho từng workflow.
-- [ ] Quyền **export, chia sẻ và suy luận** được xem xét riêng với quyền đọc.
-- [ ] Tài khoản dịch vụ, job, consumer, cache và công cụ phân tích nằm trong phạm vi chính sách.
-- [ ] Mục đích mới hoặc sử dụng tiếp dữ liệu đã được **đánh giá lại** trước khi mở quyền.
-- [ ] Có kiểm soát trạng thái **lựa chọn, rút lại, sửa/xóa và hết nhiệm vụ** khi thích hợp.
-- [ ] Có chính sách quyền truy cập/retention riêng cho **log, backup, dữ liệu phát sinh và bản sao tại bên nhận**.
-- [ ] Truy cập đặc biệt có lý do, phạm vi, thời hạn và kiểm tra sau sử dụng.
-- [ ] Đã kiểm thử quyền với **mục đích, người dùng, tài nguyên và hành động khác nhau**.
-- [ ] Có log kiểm toán tối thiểu, khả năng phát hiện lạm dụng và quy trình xử lý.
-- [ ] Đã xem xét rủi ro đối với cá nhân và nhu cầu PIA/DPIA theo bối cảnh.
+- [ ] **Purpose is concretely specified**, with an accountable owner and evaluated legal basis/conditions.
+- [ ] Purpose links to **data categories, needed fields, actions, and recipients**.
+- [ ] **Roles** and **purposes** are distinguished and trusted context checked.
+- [ ] Permissions are enforced **at API/service/data-store layers**, not just UI.
+- [ ] **Record, field, and scope** filtering exists per workflow.
+- [ ] **Export, share, and inference** permissions are reviewed separately from read permissions.
+- [ ] Service accounts, jobs, consumers, caches, and analytics tools are covered by policies.
+- [ ] New purposes or further data use are **re-evaluated** before opening permissions.
+- [ ] State controls exist for **choices, withdrawals, edits/deletions, and ended duties** when appropriate.
+- [ ] Separate access/retention policies cover **logs, backups, derived data, and recipient copies**.
+- [ ] Privileged access has justification, scope, time limits, and post-use review.
+- [ ] Permissions are tested across **different purposes, users, resources, and actions**.
+- [ ] Minimal audit logs, abuse detection, and handling workflows exist.
+- [ ] Risks to individuals and PIA/DPIA needs are examined in context.
 
-## 18. Thuật ngữ và điều cần nhớ
+## 18. Terms and key takeaways
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| **Purpose limitation** | Xác định và giới hạn hoạt động xử lý theo những mục đích cụ thể, rõ ràng và được phép |
-| **Purpose binding** | Gắn mục đích được quản trị với dữ liệu, hành động và điều kiện truy cập |
-| **RBAC** | Phân quyền dựa trên vai trò |
-| **ABAC** | Ra quyết định dựa trên thuộc tính người truy cập, dữ liệu, hành động và ngữ cảnh |
-| **PBAC** | Cách tiếp cận kiểm soát truy cập có xét mục đích xử lý |
-| **PEP / PDP** | Điểm thực thi / điểm quyết định chính sách truy cập |
-| **Least privilege** | Chỉ cấp quyền tối thiểu cần cho một nhiệm vụ phù hợp |
-| **Data minimization** | Chỉ xử lý loại và lượng dữ liệu cần thiết, tương xứng với mục đích |
-| **Purpose change / secondary use** | Đề xuất thay đổi hoặc dùng tiếp dữ liệu vào mục đích khác, cần đánh giá riêng |
-| **Audit trail** | Bằng chứng về thao tác hoặc quyết định quyền, được quản trị như dữ liệu có thể liên quan cá nhân |
-| **Privacy by Design** | Đưa giới hạn mục đích, quyền, chia sẻ, lưu giữ và thực hiện quyền vào thiết kế từ đầu |
+| **Purpose limitation** | Specifying and limiting processing activities to concrete, explicit, and permitted purposes |
+| **Purpose binding** | Binding governed purposes to data, actions, and access conditions |
+| **RBAC** | Role-based access control |
+| **ABAC** | Making decisions based on attributes of actor, data, action, and context |
+| **PBAC** | Access control approach considering processing purpose |
+| **PEP / PDP** | Policy Enforcement Point / Policy Decision Point |
+| **Least privilege** | Granting only minimum permissions needed for an appropriate task |
+| **Data minimization** | Processing only types and amounts of data necessary and proportionate to purpose |
+| **Purpose change / secondary use** | Proposing change or further use of data for another purpose, needing separate review |
+| **Audit trail** | Evidence of operations or permission decisions, governed as potentially personal data |
+| **Privacy by Design** | Embedding purpose limits, permissions, sharing, retention, and rights into initial design |
 
-**Ghi nhớ:** câu hỏi “**ai có quyền đọc bảng này?**” chỉ là bước đầu. Để bảo vệ quyền riêng tư, phải trả lời tiếp “**người hoặc dịch vụ đó đang thực hiện mục đích gì, có được phép dùng những dữ liệu nào, đến mức nào và trong điều kiện nào?**”. Khi mục đích thay đổi hoặc kết thúc, chính sách, luồng dữ liệu, quyền và các bản sao liên quan cũng cần được xem xét tương ứng.
+**Remember:** Asking "**who has permission to read this table?**" is only step one. To protect privacy, follow up with "**what purpose is that person or service executing, which data may they use, to what extent, and under what conditions?**". When a purpose changes or terminates, related policies, data flows, permissions, and copies must be reviewed accordingly.
 
-### Tài liệu tham khảo định hướng
+### Guiding references
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — phương pháp quản trị rủi ro quyền riêng tư xuyên hệ thống.
-- [NIST SP 800-162: Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/upd2/final) — tham khảo mô hình kiểm soát dựa trên thuộc tính; kiểm tra phiên bản tài liệu phù hợp khi áp dụng.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — các thực hành kiểm tra quyền ở ứng dụng và API.
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — ví dụ về khung pháp lý xác định mục đích và giới hạn xử lý; hiệu lực phụ thuộc phạm vi áp dụng.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — enterprise-wide privacy risk governance methodology.
+- [NIST SP 800-162: Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/upd2/final) — reference model for attribute-based access control; verify applicable version when implementing.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — practical authorization checks in apps and APIs.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — example legal framework defining purpose specification and processing limits; applicability depends on jurisdiction.
 
-> **Lưu ý áp dụng:** bài viết cung cấp phương pháp thiết kế hệ thống và nhận diện rủi ro, không mặc nhiên kết luận một cơ sở xử lý hoặc ngoại lệ pháp lý đã đáp ứng. Khi triển khai thực tế, cần đối chiếu luật, hợp đồng, chính sách nội bộ và các nghĩa vụ về thông báo, quyền của chủ thể dữ liệu, chia sẻ, thời hạn lưu giữ, xóa và đánh giá tác động phù hợp với hoạt động cụ thể.
+> **Application note:** This article provides system-design methods and risk identification, and does not presume a legal basis or statutory exception is satisfied. In real deployment, cross-check laws, contracts, internal policies, and obligations on notices, subject rights, sharing, retention, deletion, and impact assessments matching the concrete activity.

@@ -1,211 +1,212 @@
 # HTML encoding
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-HTML encoding là cách biểu diễn các ký tự có ý nghĩa cú pháp trong HTML thành những tham chiếu ký tự phù hợp để trình duyệt hiển thị chúng như dữ liệu. Khi một tên sản phẩm chứa dấu `<`, ứng dụng thường cần hiển thị dấu đó, không cần cho phép tên sản phẩm mở một thẻ HTML mới.
+HTML encoding is the practice of representing characters with syntactic meaning in HTML as appropriate character references so the browser displays them as data. When a product name contains a `<` character, the application usually needs to display that sign, not allow the product name to open a new HTML tag.
 
-Trong thiết kế yêu cầu bảo mật, câu “ứng dụng phải chống XSS” chưa chỉ rõ đội phát triển cần làm gì và đội kiểm thử cần quan sát điều gì. Với HTML encoding, yêu cầu cần xác định được dữ liệu nào đi vào HTML, vị trí chèn dữ liệu, cơ chế bảo vệ tại vị trí đó và bằng chứng xác nhận dữ liệu không trở thành cấu trúc hoặc mã thực thi ngoài ý muốn.
+In security requirements design, the statement "the application must prevent XSS" does not clarify what the development team must implement or what the testing team must observe. For HTML encoding, the requirement must identify which data enters HTML, where the data is inserted, what protection mechanism applies at that location, and what evidence confirms the data does not become unintended structure or executable code.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao dữ liệu hợp lệ về nghiệp vụ vẫn cần HTML encoding khi được hiển thị.
-- Phân biệt văn bản HTML, giá trị thuộc tính và các ngữ cảnh có quy tắc riêng như URL hoặc JavaScript.
-- Đặc tả yêu cầu encoding có phạm vi, chủ sở hữu và tiêu chí nghiệm thu rõ ràng.
-- Nhận biết các lỗi do nối chuỗi HTML, bỏ qua auto-escaping hoặc encode nhiều lần.
-- Áp dụng nguyên tắc vào ứng dụng Java và mã giao diện mà vẫn giữ nguyên ý nghĩa dữ liệu gốc.
+- Explain why business-valid data still requires HTML encoding when displayed.
+- Distinguish HTML text, attribute values, and contexts with dedicated rules such as URLs or JavaScript.
+- Specify encoding requirements with clear scope, owners, and acceptance criteria.
+- Identify bugs caused by HTML string concatenation, bypassing auto-escaping, or multiple encoding.
+- Apply the principles to Java applications and frontend code while preserving original data meaning.
 
-Bài tập trung vào dữ liệu được hiển thị dưới dạng văn bản trong tài liệu HTML và một số thuộc tính văn bản thông thường. Nội dung HTML do người dùng chủ động soạn cần thêm chính sách sanitization; dữ liệu trong JavaScript, CSS và URL cần xử lý theo ngữ cảnh riêng.
+This lesson focuses on data displayed as text within HTML documents and certain ordinary text attributes. User-authored HTML content requires an additional sanitization policy; data inside JavaScript, CSS, and URLs requires handling tailored to each respective context.
 
-## 2. Rủi ro xuất hiện tại nơi dữ liệu được đưa vào HTML
+## 2. Risk arises where data enters HTML
 
-### 2.1. Cùng một chuỗi có thể là dữ liệu hoặc cú pháp
+### 2.1. The same string can be data or syntax
 
-Một hệ thống quản lý yêu cầu bảo mật cho phép người dùng nhập tiêu đề:
+A security requirements management system allows users to enter a title:
 
 ```text
-Kiểm tra <quyền truy cập> & "vai trò quản trị"
+Check <access permissions> & "admin roles"
 ```
 
-Về nghiệp vụ, đây có thể là tiêu đề hoàn toàn hợp lệ. Nhưng khi máy chủ dựng trang bằng cách nối trực tiếp dữ liệu vào chuỗi HTML:
+From a business standpoint, this can be a completely valid title. However, when the server builds the page by concatenating the data directly into an HTML string:
 
 ```java
 String html = "<h2>" + requirementTitle + "</h2>";
 ```
 
-trình duyệt không biết phần nào đến từ mẫu giao diện và phần nào đến từ người dùng. Nó phân tích toàn bộ kết quả theo cú pháp HTML. Dấu `<` trong tiêu đề có thể bắt đầu markup; dữ liệu mang cấu trúc khác còn có thể làm xuất hiện phần tử hoặc thuộc tính ngoài thiết kế.
+the browser cannot tell which part came from the UI template and which part came from the user. It parses the entire result according to HTML syntax. The `<` in the title can start markup; data carrying other structures can also introduce unintended elements or attributes outside the design.
 
-Đường đi của dữ liệu có thể rất dài:
-
-```text
-Biểu mẫu → API → cơ sở dữ liệu → API quản trị → template HTML → trình duyệt
-```
-
-Việc dữ liệu đã được lưu trong cơ sở dữ liệu, nhập từ tệp nội bộ hoặc trả về từ một dịch vụ khác không làm nó tự nhiên an toàn cho HTML. Điểm cần bảo vệ là nơi dữ liệu đi vào bộ phân tích HTML.
-
-### 2.2. Encoding giữ ranh giới giữa dữ liệu và cấu trúc
-
-Nếu tiêu đề trên được encode cho vùng văn bản HTML, nguồn trang có thể chứa:
-
-```html
-<h2>Kiểm tra &lt;quyền truy cập&gt; &amp; &quot;vai trò quản trị&quot;</h2>
-```
-
-Trình duyệt hiển thị nội dung người dùng mong muốn:
+The data path can be very long:
 
 ```text
-Kiểm tra <quyền truy cập> & "vai trò quản trị"
+Form → API → database → admin API → HTML template → browser
 ```
 
-Các ký tự được tạo ra từ tham chiếu ký tự trong vùng văn bản này không bị đọc lại như một đoạn markup mới. Vì vậy, `&lt;` tạo ra ký tự `<` để hiển thị, thay vì mở một thẻ do người dùng điều khiển.
+That data has been stored in a database, imported from an internal file, or returned from another service does not make it inherently safe for HTML. The point requiring protection is where data enters the HTML parser.
 
-Đây là bảo đảm có phạm vi. Nếu mã giao diện lấy lại nội dung văn bản rồi truyền vào `innerHTML`, một lần phân tích HTML mới có thể xuất hiện. Encoding ở lần render đầu không cho phép bỏ qua việc đánh giá nơi sử dụng tiếp theo.
+### 2.2. Encoding maintains the boundary between data and structure
 
-### 2.3. Không đồng nhất encoding với validation hoặc mã hóa bí mật
+If the title above is encoded for an HTML text region, the page source might contain:
 
-Validation trả lời “giá trị này có đáp ứng hợp đồng dữ liệu và nghiệp vụ không?”. Encoding trả lời “biểu diễn giá trị này như thế nào ở vị trí đầu ra đang dùng?”. Hai câu hỏi bổ sung cho nhau.
+```html
+<h2>Check &lt;access permissions&gt; &amp; &quot;admin roles&quot;</h2>
+```
 
-Ví dụ, tên người dùng có giới hạn 100 ký tự vẫn có thể chứa dấu nháy hoặc dấu `&`. Cấm mọi ký tự đặc biệt sẽ làm hỏng những tên hợp lệ và không tạo ra cơ chế bảo vệ theo ngữ cảnh. Ngược lại, encoding đúng không thay thế giới hạn độ dài hoặc kiểm tra quyền sửa tên.
+The browser displays the content the user expects:
 
-HTML encoding cũng không phải encryption. Nó không che giấu nội dung, không bảo vệ bí mật và không ngăn người đã có quyền xem trang đọc dữ liệu. Đây là một cách biểu diễn dữ liệu dành cho cú pháp HTML.
+```text
+Check <access permissions> & "admin roles"
+```
 
-## 3. Xác định đúng ngữ cảnh trước khi chọn encoder
+Characters produced from character references in this text region are not re-read as new markup. Thus, `&lt;` produces a `<` character for display, rather than opening a user-controlled tag.
 
-Một trang HTML có nhiều vùng với cách diễn giải khác nhau. Tên gọi chung “escape HTML” không đủ để bảo vệ mọi vị trí.
+This is a scoped guarantee. If frontend code reads the text content back and passes it into `innerHTML`, a new HTML parse can occur. Encoding at the initial render does not allow skipping evaluation of subsequent usage points.
 
-| Vị trí chèn dữ liệu | Ví dụ | Cách tiếp cận phù hợp |
+### 2.3. Do not equate encoding with validation or cryptographic encryption
+
+Validation answers "does this value satisfy the data and business contract?". Encoding answers "how is this value represented at the output location currently used?". The two questions complement each other.
+
+For example, a username limited to 100 characters may still contain quotation marks or `&`. Prohibiting all special characters breaks valid names and does not create contextual protection. Conversely, proper encoding does not replace length limits or permission checks to edit names.
+
+HTML encoding is also not encryption. It does not conceal content, protect secrets, or prevent users authorized to view the page from reading the data. It is a data representation designed for HTML syntax.
+
+## 3. Identify the right context before choosing an encoder
+
+An HTML page has multiple regions with different interpretation rules. The generic term "escape HTML" is insufficient to protect every position.
+
+| Data insertion position | Example | Appropriate approach |
 | --- | --- | --- |
-| Văn bản trong phần tử HTML thông thường | `<p>GIÁ_TRỊ</p>` | HTML text encoding hoặc API tạo text node |
-| Thuộc tính văn bản có tên cố định, giá trị được đặt trong dấu nháy | `<span title="GIÁ_TRỊ">` | Encoding phù hợp cho thuộc tính và luôn giữ dấu nháy bao giá trị |
-| URL trong thuộc tính | `<a href="GIÁ_TRỊ">` | Kiểm tra chính sách URL, xử lý thành phần URL khi cần, sau đó bảo vệ ngữ cảnh thuộc tính HTML |
-| Mã JavaScript hoặc thuộc tính sự kiện | `<script>...</script>`, `onclick="..."` | Tránh chèn dữ liệu trực tiếp; HTML encoding không phải biện pháp đủ |
-| CSS hoặc thuộc tính `style` | `<style>...</style>`, `style="..."` | Thiết kế dữ liệu có cấu trúc và xử lý riêng cho CSS |
-| Tên thẻ, tên thuộc tính, HTML comment | `<GIÁ_TRỊ>`, `<!-- GIÁ_TRỊ -->` | Không cho dữ liệu không tin cậy quyết định cấu trúc này |
+| Text inside an ordinary HTML element | `<p>VALUE</p>` | HTML text encoding or text node creation API |
+| Text attribute with fixed name, value enclosed in quotes | `<span title="VALUE">` | Attribute-appropriate encoding and always keep quotes enclosing the value |
+| URL inside an attribute | `<a href="VALUE">` | Check URL policy, handle URL components as needed, then protect HTML attribute context |
+| JavaScript code or event attribute | `<script>...</script>`, `onclick="..."` | Avoid inserting data directly; HTML encoding is not a sufficient control |
+| CSS or `style` attribute | `<style>...</style>`, `style="..."` | Structured data design and CSS-specific handling |
+| Tag name, attribute name, HTML comment | `<VALUE>`, `<!-- VALUE -->` | Do not allow untrusted data to decide these structures |
 
-### 3.1. Văn bản HTML
+### 3.1. HTML text
 
-Đây là trường hợp phù hợp nhất cho HTML text encoding:
-
-```html
-<p class="requirement-title">GIÁ_TRỊ</p>
-```
-
-Thẻ `p`, tên class và cấu trúc trang do ứng dụng xác định. Người dùng chỉ điều khiển phần văn bản nằm bên trong.
-
-Nếu dữ liệu là `<strong>Quan trọng</strong>` nhưng trường dữ liệu được định nghĩa là văn bản thuần, người dùng phải thấy nguyên chuỗi đó. Không được tạo thêm phần tử `strong` từ đầu vào.
-
-### 3.2. Thuộc tính văn bản được đặt trong dấu nháy
-
-Với thuộc tính như `title`, một dấu nháy không được xử lý có thể kết thúc giá trị sớm:
+This is the most suitable case for HTML text encoding:
 
 ```html
-<span title="GIÁ_TRỊ">Chi tiết</span>
+<p class="requirement-title">VALUE</p>
 ```
 
-Yêu cầu phải giữ tên thuộc tính cố định, đặt toàn bộ giá trị trong dấu nháy và encode theo ngữ cảnh thuộc tính. Không cho phép dữ liệu người dùng tạo ra tên thuộc tính, chọn dấu phân cách hoặc bổ sung một đoạn thuộc tính tùy ý.
+The `p` tag, class name, and page structure are determined by the application. The user controls only the text inside.
 
-Một thuộc tính chứa văn bản không tương đương thuộc tính chứa chương trình. `title`, `onclick`, `style`, `href` và `srcdoc` có ý nghĩa khác nhau; không áp dụng một quy tắc cho toàn bộ chúng chỉ vì đều nằm trong dấu `<...>`.
+If the data is `<strong>Important</strong>` but the data field is defined as plain text, the user must see that exact literal string. No `strong` element may be created from the input.
 
-### 3.3. Ngữ cảnh lồng nhau
+### 3.2. Quoted text attributes
 
-Trong liên kết dưới đây, tham số tìm kiếm nằm trong URL, URL lại nằm trong một thuộc tính HTML:
+For an attribute like `title`, an unhandled quote can terminate the value prematurely:
 
 ```html
-<a href="/search?q=GIÁ_TRỊ">Tìm kiếm</a>
+<span title="VALUE">Details</span>
 ```
 
-HTML encoding không thay thế việc dựng đúng tham số URL. Tương tự, một URL hoàn chỉnh được HTML-encode vẫn có thể vi phạm chính sách điều hướng nếu ứng dụng cho phép một scheme nguy hiểm hoặc một đích ngoài phạm vi được phép.
+The requirement must keep the attribute name fixed, enclose the entire value in quotes, and encode for the attribute context. Do not allow user data to create attribute names, choose delimiters, or append arbitrary attribute fragments.
 
-Vì vậy, một yêu cầu bảo mật tốt sẽ tách hai quyết định: URL nào được chấp nhận và URL hợp lệ đó được biểu diễn thế nào trong HTML. Với các ngữ cảnh phức tạp hơn như JavaScript nằm trong thuộc tính HTML, lựa chọn ưu tiên là thiết kế lại để không chèn dữ liệu trực tiếp vào mã.
+An attribute holding text is not equivalent to an attribute holding executable content. `title`, `onclick`, `style`, `href`, and `srcdoc` have different semantics; do not apply one rule to all of them just because they appear inside `<...>`.
 
-## 4. Các ký tự thường được encode
+### 3.3. Nested contexts
 
-Những ký tự dưới đây thường xuất hiện trong các cơ chế HTML escaping:
+In the link below, the search parameter is inside a URL, and the URL is inside an HTML attribute:
 
-| Ký tự gốc | Biểu diễn thường dùng | Ý nghĩa đối với cú pháp |
+```html
+<a href="/search?q=VALUE">Search</a>
+```
+
+HTML encoding does not replace properly constructing URL parameters. Likewise, an HTML-encoded full URL can still violate navigation policy if the application permits a dangerous scheme or an out-of-scope destination.
+
+Therefore, a good security requirement separates two decisions: which URLs are accepted, and how that valid URL is represented in HTML. For more complex contexts such as JavaScript inside an HTML attribute, the preferred option is redesigning so data is not inserted directly into code.
+
+## 4. Commonly encoded characters
+
+The characters below commonly appear in HTML escaping mechanisms:
+
+| Original character | Common representation | Syntactic significance |
 | --- | --- | --- |
-| `&` | `&amp;` | Có thể bắt đầu một tham chiếu ký tự |
-| `<` | `&lt;` | Có thể bắt đầu markup |
-| `>` | `&gt;` | Tham gia dấu phân cách của markup |
-| `"` | `&quot;` hoặc `&#34;` | Có thể đóng giá trị thuộc tính dùng nháy kép |
-| `'` | `&#39;` hoặc `&#x27;` | Có thể đóng giá trị thuộc tính dùng nháy đơn |
+| `&` | `&amp;` | Can begin a character reference |
+| `<` | `&lt;` | Can begin markup |
+| `>` | `&gt;` | Participates in markup delimiters |
+| `"` | `&quot;` or `&#34;` | Can close a double-quoted attribute value |
+| `'` | `&#39;` or `&#x27;` | Can close a single-quoted attribute value |
 
-Không phải encoder hợp lệ nào cũng tạo đúng cùng một chuỗi byte. Một thư viện có thể dùng tham chiếu số, thư viện khác dùng tên; encoder cho văn bản HTML có thể giữ một dấu nháy vốn không mang ý nghĩa cấu trúc ở vị trí đó.
+Not every valid encoder produces the exact same byte sequence. One library may use numeric references while another uses named ones; an HTML text encoder may leave quotes unencoded when they carry no structural meaning in that position.
 
-Tiêu chí bảo mật cần tập trung vào ngữ cảnh sử dụng và cây DOM tạo ra. Khi chọn một encoder cụ thể, kiểm thử đơn vị có thể kiểm tra kết quả chính xác theo hợp đồng thư viện; nhưng yêu cầu toàn hệ thống không nên nhầm “đúng một dạng entity” với “an toàn”.
+Security criteria should focus on the usage context and the resulting DOM tree. When selecting a specific encoder, unit tests can check exact output against the library's contract; however, system-wide requirements should not confuse "a single specific entity format" with "safe."
 
-### 4.1. Không viết chuỗi thay thế tùy tiện
+### 4.1. Do not write ad-hoc replacement chains
 
-Một đoạn code thay `<` trước, sau đó thay `&` có thể biến:
+Code that replaces `<` first and then replaces `&` can turn:
 
 ```text
 < → &lt; → &amp;lt;
 ```
 
-Kết quả là người dùng thấy `&lt;` thay vì `<`. Đây là lỗi biểu diễn do encode lại phần output vừa tạo.
+As a result, the user sees `&lt;` instead of `<`. This is a representation bug caused by re-encoding the output just generated.
 
-Các cách “chặn từ khóa nguy hiểm” như xóa `script`, `onerror` hoặc dấu ngoặc cũng không tạo thành HTML encoder. HTML có quy tắc phân tích cụ thể; dữ liệu cần được biểu diễn an toàn theo ngữ cảnh thay vì được sửa bằng một danh sách từ cấm.
+Approaches that "block dangerous keywords" such as deleting `script`, `onerror`, or angle brackets also do not constitute an HTML encoder. HTML has specific parsing rules; data must be represented safely per context rather than patched using a blocklist.
 
-### 4.2. Encoding không có nghĩa là cấm Unicode
+### 4.2. Encoding does not mean banning Unicode
 
-Một yêu cầu HTML encoding không nên bắt hệ thống chuyển toàn bộ tiếng Việt thành ký tự ASCII. Các chuỗi như `Nguyễn Ánh`, `quyền sở hữu` và biểu tượng cảm xúc vẫn phải được hiển thị đúng theo hợp đồng dữ liệu.
+An HTML encoding requirement should not force the system to convert all Vietnamese characters to ASCII. Strings like `Nguyễn Ánh`, `quyền sở hữu`, and emojis must still render accurately per the data contract.
 
-Việc dùng UTF-8 nhất quán ở lớp HTTP, template và dữ liệu giúp tránh lỗi diễn giải ký tự. Charset và encoding cho HTML giải quyết những vấn đề khác nhau: một cơ chế xác định cách đọc byte, cơ chế kia giữ ký tự dữ liệu không trở thành cú pháp ngoài ý muốn.
+Consistent use of UTF-8 across the HTTP layer, templates, and data avoids character interpretation bugs. Charset and HTML encoding solve different problems: one mechanism defines how bytes are read, while the other keeps data characters from becoming unintended syntax.
 
-## 5. Từ rủi ro đến yêu cầu bảo mật có thể kiểm chứng
+## 5. From risk to verifiable security requirements
 
-### 5.1. Mô tả tình huống đe dọa
+### 5.1. Describing the threat scenario
 
-Xét một hệ thống lưu các yêu cầu bảo mật. Một cộng tác viên có thể sửa tiêu đề yêu cầu nhưng không có quyền quản trị. Quản trị viên thường mở danh sách yêu cầu để duyệt nội dung.
+Consider a system storing security requirements. A contributor can edit a requirement title but lacks admin privileges. Administrators regularly open the requirements list to review content.
 
-Nếu tiêu đề được chèn trực tiếp vào HTML, quyền nhập văn bản có thể trở thành khả năng tác động đến trang mà quản trị viên xem. Thiệt hại tiềm tàng không chỉ là giao diện xấu đi: nội dung có thể làm thay đổi cấu trúc DOM hoặc tạo cơ hội chạy mã trong phiên của người xem.
+If the title is inserted directly into HTML, text-entry permission can become the ability to alter the page an administrator views. Potential damage goes beyond degraded UI: content can alter DOM structure or create an opportunity to execute code in the viewer's session.
 
-Yêu cầu HTML encoding cần bảo vệ đúng ranh giới giữa quyền cung cấp dữ liệu và quyền quyết định cấu trúc trang.
+The HTML encoding requirement must protect the exact boundary between permission to provide data and permission to dictate page structure.
 
-### 5.2. Một đặc tả còn thiếu
+### 5.2. An incomplete specification
 
 ```text
-Hệ thống phải escape các input để an toàn.
+The system must escape inputs to be safe.
 ```
 
-Câu này bỏ ngỏ nhiều điều: escape ở lúc nhận dữ liệu hay lúc render; escape cho HTML hay cho URL; có bao gồm dữ liệu từ cơ sở dữ liệu không; trang quản trị và trang lỗi có nằm trong phạm vi không; rich text được xử lý ra sao.
+This leaves many things open: escape at input reception or at rendering; escape for HTML or for URLs; does it include database data; are admin pages and error pages in scope; how is rich text handled.
 
-### 5.3. Một đặc tả rõ hơn
+### 5.3. A clearer specification
 
 ```text
 REQ-HTML-ENC-01
 
-Tại mọi vị trí hiển thị văn bản thuần trong phần nội dung của trang HTML,
-hệ thống phải đưa dữ liệu có nguồn gốc ngoài template qua cơ chế HTML text
-encoding của lớp hiển thị hoặc qua API tạo text node có tác dụng tương đương.
+At every position displaying plain text within the body of an HTML page,
+the system must pass data originating outside the template through the
+presentation layer's HTML text encoding mechanism or through an equivalent
+text node creation API.
 
-Phạm vi bao gồm dữ liệu từ người dùng, cơ sở dữ liệu, tệp nhập và dịch vụ
-tích hợp, trên cả giao diện thông thường, quản trị và trang thông báo lỗi.
+Scope includes data from users, databases, imported files, and integrated
+services across standard interfaces, admin interfaces, and error pages.
 
-Dữ liệu đầu vào không được tạo thêm phần tử, thuộc tính hoặc mã thực thi
-ngoài cấu trúc được định nghĩa trong template. Nội dung văn bản hợp lệ
-phải được hiển thị đúng sau khi trình duyệt phân tích tài liệu.
+Input data must not create additional elements, attributes, or executable code
+outside the structure defined in the template. Valid text content must be
+displayed accurately after the browser parses the document.
 ```
 
-“Ngoài template” ở đây là nguồn dữ liệu, không đồng nghĩa mọi dữ liệu đều độc hại. Việc áp dụng mặc định cho dữ liệu động giúp đội phát triển không phải đoán một chuỗi đã đi qua đủ bao nhiêu hệ thống để được xem là đáng tin.
+"Outside the template" here refers to the data source, not that all data is malicious. Applying this by default to dynamic data spares the development team from guessing how many systems a string passed through to be considered trusted.
 
-### 5.4. Các yêu cầu hỗ trợ
+### 5.4. Supporting requirements
 
-| Mã yêu cầu | Nội dung | Bằng chứng nghiệm thu |
+| Requirement ID | Content | Acceptance evidence |
 | --- | --- | --- |
-| REQ-HTML-ENC-02 | Auto-escaping phải được bật cho template HTML sử dụng trong các luồng thuộc phạm vi | Cấu hình template và kết quả render đại diện |
-| REQ-HTML-ENC-03 | Dữ liệu động trong thuộc tính văn bản phải dùng tên thuộc tính cố định, giá trị đặt trong dấu nháy và encoder phù hợp | Template cùng cây DOM sau render |
-| REQ-HTML-ENC-04 | Các chỗ bỏ qua escaping phải được liệt kê, có chủ sở hữu và mô tả nguồn gốc giá trị được đưa vào | Danh mục điểm render HTML có chủ ý và quyết định thiết kế |
-| REQ-HTML-ENC-05 | Không lưu bản HTML-encoded thay cho dữ liệu nghiệp vụ gốc của các trường văn bản thuần | Hợp đồng lưu trữ và kết quả đọc dữ liệu gốc |
-| REQ-HTML-ENC-06 | Mã giao diện phải đưa văn bản thuần vào DOM bằng API phù hợp thay vì truyền trực tiếp vào HTML sink | Các vị trí cập nhật DOM và kiểm thử hành vi |
-| REQ-HTML-ENC-07 | Hệ thống phải bảo toàn tiếng Việt và các ký tự Unicode được hợp đồng dữ liệu cho phép | Kết quả hiển thị và dữ liệu khôi phục từ DOM |
+| REQ-HTML-ENC-02 | Auto-escaping must be enabled for HTML templates used in in-scope flows | Template configuration and representative rendered outputs |
+| REQ-HTML-ENC-03 | Dynamic data in text attributes must use fixed attribute names, quoted values, and an appropriate encoder | Templates and post-render DOM trees |
+| REQ-HTML-ENC-04 | Escaping bypass points must be inventoried, have an owner, and describe the provenance of inserted values | Inventory of intentional HTML render points and design decisions |
+| REQ-HTML-ENC-05 | Do not store HTML-encoded forms in place of original business data for plain text fields | Storage contract and original data read results |
+| REQ-HTML-ENC-06 | Frontend code must insert plain text into the DOM using appropriate APIs rather than passing directly to HTML sinks | DOM update sites and behavioral tests |
+| REQ-HTML-ENC-07 | The system must preserve Vietnamese and Unicode characters permitted by the data contract | Display results and data recovered from DOM |
 
-Số lượng yêu cầu phụ thuộc kiến trúc. Không cần tạo nhiều mã chỉ để đủ danh sách; mỗi yêu cầu nên bảo vệ một điều kiện mà một đội cụ thể có thể triển khai và chứng minh.
+The number of requirements depends on architecture. There is no need to invent many codes just to pad a list; each requirement should protect a condition that a specific team can implement and prove.
 
-## 6. Ví dụ Java: minh họa cơ chế cho văn bản HTML
+## 6. Java example: illustrating a mechanism for HTML text
 
-Trong ứng dụng thực tế, ưu tiên cơ chế auto-escaping của template hoặc thư viện encoder được dự án lựa chọn. Một helper tự viết dễ bị dùng sai sang thuộc tính URL, JavaScript hoặc các ngữ cảnh không thuộc thiết kế ban đầu.
+In real applications, prefer template auto-escaping or a project-selected encoder library. A hand-written helper is easily misused for URL attributes, JavaScript, or contexts outside its initial design.
 
-Ví dụ sau chỉ minh họa nguyên lý cho văn bản trong phần tử HTML thông thường. Nó duyệt đầu vào một lần nên không encode lại entity vừa sinh ra:
+The following example only illustrates the principle for text inside an ordinary HTML element. It scans the input in a single pass so it does not re-encode entities it just produced:
 
 ```java
 public final class HtmlTextExample {
@@ -252,257 +253,257 @@ public final class HtmlTextExample {
 }
 ```
 
-Với đầu vào:
+Given the input:
 
 ```text
 R&D <Admin> "A" 'B'
 ```
 
-`renderTitle` tạo ra:
+`renderTitle` produces:
 
 ```html
 <h2>R&amp;D &lt;Admin&gt; &quot;A&quot; &#39;B&#39;</h2>
 ```
 
-Trình duyệt hiển thị lại chuỗi gốc bên trong `h2`. Phần tử `Admin` không xuất hiện trong DOM.
+The browser displays the original string back inside `h2`. No `Admin` element appears in the DOM.
 
-Giới hạn của ví dụ phải được hiểu cùng với mã nguồn:
+The limitations of the example must be understood alongside the source code:
 
-- Hợp đồng phương thức từ chối `null`; ứng dụng cần quyết định riêng cách biểu diễn dữ liệu thiếu.
-- Đầu vào là văn bản đã đáp ứng hợp đồng ký tự và độ dài của ứng dụng. Helper không thay validation.
-- Mã giữ nguyên các ký tự khác; nó không xác thực URL, lọc HTML có chủ ý hoặc tạo chuỗi JavaScript.
-- Tên phương thức nói rõ `encodeText` để giảm nguy cơ coi nó là một bộ bảo vệ cho mọi đầu ra.
+- The method contract rejects `null`; the application must decide separately how to represent missing data.
+- The input is text already satisfying the application's character and length contract. The helper does not replace validation.
+- The code preserves other characters; it does not validate URLs, filter intentional HTML, or produce JavaScript strings.
+- The method name explicitly says `encodeText` to reduce the risk of treating it as a protector for all outputs.
 
-Không nên dùng helper này như biện pháp chung cho toàn bộ response. Một response có thể chứa nhiều ngữ cảnh hoặc là JSON, tệp tải về và dữ liệu nhị phân; encoding toàn bộ sẽ làm hỏng giao thức hoặc để sót ngữ cảnh cần cơ chế khác.
+This helper should not be used as a blanket measure for the entire response. A response may contain multiple contexts or be JSON, file downloads, and binary data; encoding the whole response will break protocols or miss contexts requiring different mechanisms.
 
-## 7. Template và DOM: dùng cơ chế đúng tại nơi render
+## 7. Templates and DOM: use the right mechanism at the render site
 
-### 7.1. Auto-escaping của template
+### 7.1. Template auto-escaping
 
-Một template engine có cơ chế escaping giúp giảm số điểm phải gọi encoder thủ công. Ví dụ với một template HTML dùng Thymeleaf:
+A template engine with an escaping mechanism helps reduce the number of places requiring manual encoder calls. For example, with an HTML template using Thymeleaf:
 
 ```html
-<h2 th:text="${requirement.title}">Tiêu đề yêu cầu</h2>
-<span th:title="${requirement.title}">Xem chi tiết</span>
+<h2 th:text="${requirement.title}">Requirement Title</h2>
+<span th:title="${requirement.title}">View details</span>
 ```
 
-Trong cách dùng này, ứng dụng cung cấp dữ liệu gốc; template chịu trách nhiệm biểu diễn dữ liệu ở vị trí đầu ra tương ứng. Khi triển khai, đội phát triển cần xác nhận chế độ template và hành vi escaping thực tế của engine đang dùng.
+In this usage, the application provides raw data; the template is responsible for representing the data at the corresponding output position. During implementation, the development team must confirm the template mode and actual escaping behavior of the engine in use.
 
-Một thao tác render nội dung không escape có ý nghĩa khác:
+An unescaped content rendering operation has a different meaning:
 
 ```html
 <div th:utext="${requirement.description}"></div>
 ```
 
-Nếu `description` được định nghĩa là văn bản thuần, cách render trên phá vỡ hợp đồng: nội dung có thể được phân tích như HTML. Việc đổi sang render không escape để “sửa lỗi hiển thị entity” còn có thể che giấu lỗi double encoding và tạo rủi ro mới.
+If `description` is defined as plain text, this rendering breaks the contract: content can be parsed as HTML. Switching to unescaped rendering to "fix an entity display bug" can also mask double encoding bugs and create new risk.
 
-Đối với trường được thiết kế là HTML, đội phát triển phải xác định riêng chính sách nội dung được phép, cơ chế sanitization và nguồn giá trị đã qua chính sách đó. Tên trường hoặc tên biến như `safeHtml` không phải bằng chứng nó đã an toàn.
+For fields designed as HTML, the development team must separately specify the permitted content policy, sanitization mechanism, and source of values that passed that policy. A field name or variable name like `safeHtml` is not proof that it is safe.
 
-### 7.2. Chèn văn bản bằng DOM API
+### 7.2. Inserting text via DOM APIs
 
-Khi API trả về dữ liệu JSON và trình duyệt tự dựng phần giao diện, có thể dùng:
+When an API returns JSON data and the browser builds the UI itself, you can use:
 
 ```javascript
 const titleElement = document.querySelector("#requirement-title");
 titleElement.textContent = requirement.title;
 ```
 
-`textContent` tạo hoặc thay nội dung văn bản; nó không yêu cầu ứng dụng dựng một chuỗi HTML chứa giá trị động. Đầu vào như `<b>Quản trị</b>` được hiển thị nguyên văn, không tạo thêm thẻ `b`.
+`textContent` creates or replaces text content; it does not require the application to construct an HTML string containing dynamic values. Input like `<b>Admin</b>` is displayed literally without creating an extra `b` tag.
 
-Không HTML-encode chuỗi trước khi gán vào `textContent`. API đã nhận dữ liệu như văn bản; nếu truyền `&lt;b&gt;`, người dùng sẽ thấy chính chuỗi entity đó. Mục tiêu là đưa dữ liệu vào đúng API, không phải tăng số lần encode.
+Do not HTML-encode the string before assigning to `textContent`. The API already accepts data as text; passing `&lt;b&gt;` will cause the user to see that exact entity string. The goal is passing data to the right API, not increasing encoding counts.
 
-Ngược lại, đoạn sau yêu cầu trình duyệt phân tích chuỗi thành HTML:
+Conversely, the following snippet asks the browser to parse the string into HTML:
 
 ```javascript
 titleElement.innerHTML = requirement.title;
 ```
 
-Với trường văn bản thuần, đây là điểm sử dụng cần thay đổi. Không thể suy ra an toàn từ việc API JSON trước đó đã serialize dữ liệu hợp lệ; JSON serialization và HTML parsing là hai lớp khác nhau.
+For plain text fields, this is a usage point that must be changed. Safety cannot be inferred from the fact that the preceding JSON API serialized valid data; JSON serialization and HTML parsing are two distinct layers.
 
-### 7.3. Không ghép tên cấu trúc từ dữ liệu
+### 7.3. Do not concatenate structural names from data
 
-Ngay cả khi giá trị được encode đúng, dữ liệu không nên quyết định tên thẻ, tên thuộc tính hoặc chuỗi template. Ví dụ, cho người dùng nhập tên thuộc tính rồi gán giá trị không tạo ra cùng mức bảo đảm với thuộc tính `title` cố định.
+Even when values are encoded properly, data should not decide tag names, attribute names, or template strings. For example, letting a user input an attribute name and then assigning a value does not provide the same guarantee as a fixed `title` attribute.
 
-Đặc tả nên yêu cầu ứng dụng chọn cấu trúc từ tập lựa chọn do mã nguồn kiểm soát, còn dữ liệu động chỉ đi vào các vị trí dữ liệu đã xác định. Đây là cách làm giảm số ngữ cảnh mà đội phát triển phải chứng minh an toàn.
+The specification should require the application to select structures from a source-code-controlled set of choices, while dynamic data enters only defined data positions. This reduces the number of contexts the development team must prove safe.
 
-## 8. Lưu dữ liệu gốc, encode tại ranh giới đầu ra
+## 8. Store raw data, encode at the output boundary
 
-### 8.1. Vì sao không encode trước khi lưu
+### 8.1. Why not encode before storing
 
-Một trường `displayName` có thể được dùng trong trang HTML, API JSON, thông báo văn bản hoặc tệp xuất. Nếu lưu sẵn bản HTML-encoded, mọi nơi sử dụng sau đó đều phải hiểu một quyết định dành riêng cho HTML.
+A `displayName` field may be used in an HTML page, a JSON API, a text notification, or an export file. If stored pre-HTML-encoded, every downstream consumer must understand an HTML-specific decision.
 
-Ví dụ:
+For example:
 
 ```text
-Dữ liệu nghiệp vụ:       R&D <Ops>
-Bản lưu sai mục đích:    R&amp;D &lt;Ops&gt;
+Business data:            R&D <Ops>
+Mispurposed stored form:  R&amp;D &lt;Ops&gt;
 ```
 
-Khi template tiếp tục escape bản lưu thứ hai, nguồn HTML trở thành:
+When a template continues escaping the second stored form, the HTML source becomes:
 
 ```html
 R&amp;amp;D &amp;lt;Ops&amp;gt;
 ```
 
-Người xem thấy entity thay vì chuỗi nghiệp vụ. Một lập trình viên có thể tắt escaping để chữa triệu chứng; khi dữ liệu mới chưa encode đi vào cùng luồng, ranh giới bảo mật bị mất.
+Viewers see entities instead of the business string. A developer might disable escaping to treat the symptom; when new unencoded data enters the same flow, the security boundary is lost.
 
-Thiết kế thông thường nên giữ dữ liệu gốc theo hợp đồng nghiệp vụ, rồi áp dụng biểu diễn phù hợp ở từng đầu ra. Nếu hệ thống thực sự lưu một loại dữ liệu HTML đã xử lý, loại dữ liệu đó phải được phân biệt rõ với văn bản thuần.
+Normal design should retain original data per the business contract, then apply the appropriate representation at each output. If the system genuinely stores a processed HTML data type, that data type must be clearly distinguished from plain text.
 
-### 8.2. “Encode một lần” phải gắn với một lần diễn giải
+### 8.2. "Encode once" must be tied to a single interpretation
 
-Không nên viết yêu cầu “mỗi chuỗi chỉ được encode một lần trong suốt vòng đời”. Một chuỗi có thể được đưa ra nhiều đầu ra khác nhau. Vấn đề là mỗi ranh giới phân tích cần đúng cách biểu diễn, không phải đếm tổng số lần gọi hàm.
+Do not write a requirement saying "each string may only be encoded once in its lifecycle." A string can be sent to multiple different outputs. The point is that each parsing boundary needs the right representation, not counting total function calls.
 
-Ví dụ:
+For example:
 
-- Chuỗi gốc đưa vào template HTML: template escape theo vị trí HTML.
-- Cùng chuỗi gốc đưa vào `textContent`: truyền trực tiếp như văn bản.
-- Cùng chuỗi gốc làm giá trị tham số URL: dựng tham số theo quy tắc URL, rồi xử lý vị trí chứa URL nếu render trong HTML.
+- Original string passed into HTML template: template escapes per HTML position.
+- Same original string passed to `textContent`: passed directly as text.
+- Same original string as a URL parameter value: build parameter per URL rules, then handle the URL-containing position if rendered in HTML.
 
-Không gọi decoder để đoán một chuỗi “đã an toàn” hay “đã encode”. Chuỗi literal `&lt;` có thể chính là nội dung người dùng muốn thảo luận trong tài liệu kỹ thuật. Tự động decode nó sẽ đổi ý nghĩa dữ liệu.
+Do not invoke a decoder to guess whether a string is "already safe" or "already encoded." The literal string `&lt;` might be the exact content a user wants to discuss in a technical document. Automatically decoding it alters data meaning.
 
-### 8.3. Tránh mô hình đánh dấu an toàn bằng chuỗi thường
+### 8.3. Avoid marking safety via plain strings
 
-Một ứng dụng có thể cần phân biệt văn bản thuần với HTML đã được tạo từ nguồn kiểm soát. Nếu chỉ dùng `String` cho mọi thứ và một cờ `isSafe`, các nơi gọi dễ truyền nhầm.
+An application may need to distinguish plain text from HTML produced by a controlled source. Using `String` for everything with an `isSafe` flag makes it easy for call sites to pass the wrong value.
 
-Ở mức yêu cầu thiết kế, có thể quy định đường render HTML có chủ ý phải nhận một loại dữ liệu riêng hoặc một API riêng do thành phần chịu trách nhiệm tạo ra. Cơ chế cụ thể tùy nền tảng, nhưng phải tránh để bất kỳ chuỗi nào cũng có thể tự khai là an toàn mà không qua điều kiện rõ ràng.
+At the design requirement level, one can mandate that intentional HTML render paths accept a dedicated data type or a dedicated API produced by the responsible component. The concrete mechanism depends on the platform, but it must prevent arbitrary strings from declaring themselves safe without meeting explicit conditions.
 
-## 9. Văn bản thuần và rich text là hai hợp đồng khác nhau
+## 9. Plain text and rich text are two different contracts
 
-Xét hai trường trong cùng biểu mẫu:
+Consider two fields in the same form:
 
-| Trường | Hợp đồng sản phẩm | Hành vi mong muốn với `<strong>Gấp</strong>` |
+| Field | Product contract | Desired behavior for `<strong>Urgent</strong>` |
 | --- | --- | --- |
-| Tiêu đề yêu cầu | Văn bản thuần | Hiển thị nguyên chuỗi, bao gồm dấu `<` và `>` |
-| Nội dung mô tả định dạng | Chỉ cho phép một tập HTML được xác định | Có thể hiển thị chữ đậm nếu `strong` thuộc chính sách được phép |
+| Requirement title | Plain text | Display literal string, including `<` and `>` |
+| Formatted description content | Only allows a defined subset of HTML | May display bold text if `strong` is in the allowed policy |
 
-HTML encoding toàn bộ nội dung rich text sẽ làm mất hiệu ứng định dạng; render raw toàn bộ lại cho người gửi quyền cung cấp cấu trúc không giới hạn. Vì vậy, rich text cần một chính sách sanitization phù hợp với sản phẩm: thẻ nào, thuộc tính nào, URL nào được giữ lại và thành phần nào chịu trách nhiệm xử lý.
+HTML-encoding all rich text content destroys formatting effects; rendering everything raw grants the sender unlimited structural control. Therefore, rich text needs a sanitization policy aligned with the product: which tags, attributes, and URLs are retained, and which component handles processing.
 
-Khi chuyển một giá trị giữa hai loại trường, cần xét lại hợp đồng. Một đoạn HTML đã được chấp nhận để hiển thị trong phần nội dung không tự nhiên an toàn khi đưa vào thuộc tính, JavaScript, CSS hoặc một tài liệu có cấu trúc khác.
+When transferring a value between the two field types, re-evaluate the contract. An HTML snippet accepted for body display is not inherently safe when placed into an attribute, JavaScript, CSS, or another structured document.
 
-Trong phạm vi bài này, quyết định quan trọng là nhận diện đúng các trường văn bản thuần và buộc chúng đi qua cơ chế render văn bản. Không mở đường render HTML chỉ để đáp ứng nhu cầu nhập dấu ngoặc nhọn hoặc dấu nháy.
+Within the scope of this lesson, the key decision is accurately identifying plain text fields and forcing them through a text rendering mechanism. Do not open an HTML render path just to accommodate typing angle brackets or quotes.
 
-## 10. Tiêu chí nghiệm thu và dữ liệu kiểm thử đại diện
+## 10. Acceptance criteria and representative test data
 
-### 10.1. Xác minh kết quả mà người dùng và trình duyệt nhận được
+### 10.1. Verify the result received by users and browsers
 
-Một kiểm thử hữu ích cần quan sát cả nội dung hiển thị và cấu trúc DOM. Chỉ tìm chuỗi `&lt;` trong response chưa đủ: có thể dữ liệu ở sai ngữ cảnh, bị encode hai lần hoặc được mã giao diện parse lại sau đó.
+A useful test must observe both displayed content and DOM structure. Merely searching for `&lt;` in the response is not enough: data might be in the wrong context, double-encoded, or re-parsed afterward by frontend code.
 
-Với một trường văn bản thuần được render trong phần tử `p`, có thể xác định các điều kiện:
+For a plain text field rendered inside a `p` element, conditions can be defined:
 
-1. `textContent` của phần tử đích khớp giá trị đầu vào theo hợp đồng chuẩn hóa đã công bố.
-2. Đầu vào không làm xuất hiện phần tử hay thuộc tính ngoài cấu trúc template.
-3. Các ký tự nháy không thoát khỏi một thuộc tính văn bản được quote.
-4. Luồng cập nhật giao diện sau khi gọi API vẫn giữ cùng hành vi.
-5. Các ký tự Unicode hợp lệ được giữ nguyên theo hợp đồng dữ liệu.
+1. `textContent` of the target element matches the input value per the published normalization contract.
+2. The input does not introduce elements or attributes outside the template structure.
+3. Quote characters do not break out of a quoted text attribute.
+4. UI update flows after API calls preserve the same behavior.
+5. Valid Unicode characters are preserved per the data contract.
 
-Đối với HTML, một số ký tự như ký tự xuống dòng có thể chịu quy tắc chuẩn hóa của parser; do đó cần dùng giá trị mong đợi đã định nghĩa cho những trường hợp đó, thay vì giả định mọi chuỗi byte đều được bảo toàn tuyệt đối.
+For HTML, certain characters like line breaks may undergo parser normalization rules; therefore, use expected values defined for those cases rather than assuming every byte sequence is preserved verbatim.
 
-### 10.2. Bộ dữ liệu mẫu
+### 10.2. Sample dataset
 
-| Dữ liệu | Điều cần quan sát khi hiển thị như văn bản |
+| Data | What to observe when displayed as text |
 | --- | --- |
-| `Nguyễn Ánh` | Tiếng Việt đúng, không xuất hiện ký tự thay thế |
-| `R&D` | Dấu `&` hiển thị đúng |
-| `<strong>Gấp</strong>` | Không tạo phần tử `strong` từ đầu vào |
-| `"Vai trò" và 'quyền'` | Dấu nháy hiển thị đúng; không phá thuộc tính văn bản |
-| `&lt;đã nhập nguyên văn&gt;` | Giữ nguyên ý nghĩa chuỗi literal, không tự decode thành nội dung khác |
-| Chuỗi rỗng | Hành vi trống đúng thiết kế |
-| Chuỗi ở giới hạn độ dài hợp lệ | Không bị cắt khiến dữ liệu hoặc output sai hợp đồng |
-| `Phê duyệt 🔐` | Ký tự ngoài ASCII vẫn hiển thị đúng |
+| `Nguyễn Ánh` | Accurate Vietnamese text, no replacement characters |
+| `R&D` | `&` character displays accurately |
+| `<strong>Urgent</strong>` | Does not create a `strong` element from input |
+| `"Role" and 'permission'` | Quotes display accurately; does not break text attributes |
+| `&lt;entered literally&gt;` | Preserves literal string meaning, does not auto-decode into other content |
+| Empty string | Empty behavior per design |
+| String at valid length limit | Not truncated in a way that violates data or output contract |
+| `Approved 🔐` | Non-ASCII characters still display accurately |
 
-Không đưa mọi dữ liệu mẫu vào mọi ngữ cảnh rồi mong một encoder bảo vệ tất cả. Bộ kiểm thử cần tách vùng văn bản HTML, thuộc tính văn bản, URL và các đường render khác theo đúng yêu cầu thiết kế.
+Do not feed all sample data into every context and expect one encoder to protect everything. Test suites must separate HTML text regions, text attributes, URLs, and other render paths per design requirements.
 
-### 10.3. Kịch bản nghiệm thu cho dữ liệu đã lưu
+### 10.3. Acceptance scenario for stored data
 
 ```text
 Given:
-  Người dùng A có quyền nhập tiêu đề yêu cầu dưới dạng văn bản thuần.
-  Người dùng B có quyền xem danh sách yêu cầu.
+  User A has permission to enter a requirement title as plain text.
+  User B has permission to view the requirements list.
 
 When:
-  A lưu tiêu đề chứa <strong>Gấp</strong> và các dấu nháy.
-  B mở trang danh sách bằng luồng render ban đầu.
-  B tiếp tục tải hoặc lọc dữ liệu bằng luồng cập nhật giao diện.
+  A saves a title containing <strong>Urgent</strong> and quotes.
+  B opens the list page via the initial render flow.
+  B continues loading or filtering data via the UI update flow.
 
 Then:
-  Cả hai luồng hiển thị nguyên tiêu đề theo hợp đồng văn bản.
-  Không xuất hiện phần tử strong hay thuộc tính mới do tiêu đề tạo ra.
-  Dữ liệu lưu trữ vẫn là giá trị nghiệp vụ gốc.
+  Both flows display the exact title under the text contract.
+  No strong element or new attributes created by the title appear.
+  Stored data retains the original business value.
 ```
 
-Kịch bản này quan trọng vì rủi ro thường nằm ở trang của người xem khác, không chỉ ở phản hồi tức thời cho người nhập. Nếu có trang quản trị, trang in hoặc HTML email, cần lập các tiêu chí riêng cho những đầu ra thuộc phạm vi sản phẩm đó.
+This scenario matters because risk often lies on another viewer's page, not only in the immediate response to the submitter. If there are admin pages, print pages, or HTML emails, establish separate criteria for those in-scope outputs.
 
-### 10.4. Bằng chứng cần gắn với yêu cầu
+### 10.4. Evidence must be tied to requirements
 
-Bằng chứng có thể gồm template áp dụng escaping, vị trí cập nhật DOM, kết quả render đầu ra và kiểm thử hành vi theo các luồng đại diện. Mỗi bằng chứng phải chỉ được nó xác nhận yêu cầu nào.
+Evidence can include templates applying escaping, DOM update sites, rendered output results, and behavioral tests across representative flows. Every piece of evidence must identify which requirement it verifies.
 
-Một kiểm thử đơn vị cho hàm encoder chứng minh quy tắc chuyển đổi ký tự của hàm; nó chưa chứng minh mọi template gọi đúng hàm. Một kiểm thử đầu cuối cho trang danh sách chứng minh luồng đó; nó chưa bao phủ trang chi tiết hoặc trang lỗi. Độ bao phủ cần được theo dõi theo các vị trí render đã nhận diện.
+A unit test for an encoder function proves the function's character transformation rules; it does not prove every template calls the right function. An end-to-end test for the list page proves that flow; it does not cover detail pages or error pages. Coverage must be tracked across all identified render positions.
 
-## 11. Phân công trách nhiệm trong kiến trúc
+## 11. Architectural responsibility assignment
 
-HTML encoding hiệu quả khi được đặt vào thành phần có đủ thông tin về đầu ra. Một bộ lọc ở đầu API thường không biết chuỗi cuối cùng sẽ được đặt trong văn bản HTML, thuộc tính, URL hay một tệp xuất.
+HTML encoding works effectively when placed in a component with sufficient information about the output. A filter at the start of an API typically does not know whether the final string will land in HTML text, an attribute, a URL, or an export file.
 
-| Thành phần | Trách nhiệm liên quan |
+| Component | Related responsibility |
 | --- | --- |
-| Nhóm đặc tả và thiết kế bảo mật | Phân loại trường dữ liệu, nhận diện vị trí render, đặt tiêu chí nghiệm thu |
-| Lớp nghiệp vụ và lưu trữ | Bảo toàn giá trị theo hợp đồng dữ liệu, kiểm tra quyền và validation nghiệp vụ |
-| Lớp template phía máy chủ | Bật escaping mặc định, đặt dữ liệu vào ngữ cảnh đã xác định |
-| Mã giao diện phía trình duyệt | Dùng text sink cho văn bản và kiểm soát HTML sink |
-| Thành phần rich text | Áp dụng chính sách HTML có chủ ý đã được phê duyệt |
-| Nhóm kiểm thử | Xác minh cấu trúc DOM và nội dung qua các đường hiển thị đại diện |
+| Specification and security design team | Classify data fields, identify render positions, define acceptance criteria |
+| Business and storage layer | Preserve values per data contract, authorization checks, and business validation |
+| Server template layer | Enable default escaping, place data into defined contexts |
+| Browser-side UI code | Use text sinks for text and control HTML sinks |
+| Rich text component | Apply approved intentional HTML policy |
+| Testing team | Verify DOM structure and content across representative display paths |
 
-Một dịch vụ trả JSON không nhất thiết phải HTML-encode mọi giá trị trong JSON. Nó cần tuân thủ hợp đồng JSON và cơ chế phân phối response; thành phần đưa giá trị vào HTML chịu trách nhiệm xử lý ngữ cảnh HTML đó.
+A service returning JSON does not necessarily need to HTML-encode every value inside JSON. It must adhere to the JSON contract and response delivery mechanism; the component placing values into HTML is responsible for handling that HTML context.
 
-Khi thay đổi giao diện từ render phía máy chủ sang dựng DOM phía trình duyệt, hoặc thêm một trang xuất báo cáo, các vị trí đầu ra thay đổi. Đây là thời điểm cần rà lại yêu cầu encoding, kể cả khi schema cơ sở dữ liệu và API không đổi.
+When changing a UI from server-side rendering to browser-side DOM construction, or adding a report export page, output positions change. This is the time to review encoding requirements, even if database schemas and APIs remain unchanged.
 
-## 12. Những lỗi thiết kế cần tránh
+## 12. Design mistakes to avoid
 
-### 12.1. Tin dữ liệu chỉ vì nguồn mang nhãn nội bộ
+### 12.1. Trusting data just because the source is labeled internal
 
-Dữ liệu nội bộ có thể chứa nội dung nhập từ người dùng, đồng bộ từ nguồn ngoài hoặc dữ liệu đã lưu từ lâu. Nguồn nội bộ không thay cho việc đánh giá ngữ cảnh đầu ra.
+Internal data can contain user-entered content, data synced from external sources, or long-stored legacy data. An internal source does not substitute for evaluating the output context.
 
-### 12.2. Chỉ thay dấu `<`
+### 12.2. Only replacing `<`
 
-Thay một ký tự không giải quyết tất cả vị trí chèn dữ liệu. Một dấu nháy có thể quan trọng trong thuộc tính dù không có dấu `<` nào. Cần chọn cơ chế theo ngữ cảnh, không theo ký tự được nghĩ đến đầu tiên.
+Replacing a single character does not address all data insertion positions. A quote can matter in an attribute even with zero `<` characters. Choose mechanisms by context, not by the first character that comes to mind.
 
-### 12.3. Dùng URL encoding thay cho HTML encoding
+### 12.3. Using URL encoding instead of HTML encoding
 
-Hai cơ chế phục vụ hai cú pháp khác nhau. Chuyển dữ liệu thành dạng phần trăm không phải hợp đồng hiển thị văn bản HTML; HTML-encode một URL cũng không xác nhận đích điều hướng được phép.
+The two mechanisms serve two different syntaxes. Percent-encoding data is not an HTML text display contract; HTML-encoding a URL also does not validate whether the navigation destination is permitted.
 
-### 12.4. Tắt escaping vì giao diện hiển thị entity
+### 12.4. Disabling escaping because the UI displays entities
 
-Đây có thể là dấu hiệu dữ liệu đã encode trước khi đi vào template hoặc được encode rồi truyền vào `textContent`. Cần xác định lại hợp đồng dữ liệu và vị trí encode, thay vì bỏ lớp bảo vệ trên toàn bộ màn hình.
+This can be a sign that data was encoded before entering the template or encoded and then passed to `textContent`. Re-examine the data contract and encoding position rather than removing protection across the entire screen.
 
-### 12.5. Dựa hoàn toàn vào CSP hoặc bộ lọc ở biên
+### 12.5. Relying entirely on CSP or edge filters
 
-Chính sách trình duyệt và bộ lọc có thể bổ sung khả năng phòng thủ nhưng không thay trách nhiệm giữ dữ liệu ở đúng vị trí. HTML không mong muốn vẫn có thể làm sai nội dung, liên kết hoặc cấu trúc trang ngay cả khi một hành vi thực thi bị chặn.
+Browser policies and filters can supplement defense but do not replace the responsibility of keeping data in its proper position. Unwanted HTML can still alter content, links, or page structure even when execution behavior is blocked.
 
-### 12.6. Cho rằng không chạy một mẫu script nghĩa là đã an toàn
+### 12.6. Assuming that not executing one script sample means it is safe
 
-Quan sát một hành vi không xảy ra không chứng minh đầu vào không làm đổi DOM. Kiểm thử cần xác nhận các thuộc tính tích cực của hợp đồng: nội dung được giữ như văn bản, cấu trúc không bị điều khiển và mọi đường render thuộc phạm vi áp dụng cơ chế đúng.
+Observing that one behavior did not occur does not prove input did not alter the DOM. Testing must verify positive properties of the contract: content is kept as text, structure cannot be controlled, and all in-scope render paths apply the proper mechanism.
 
-## 13. Áp dụng vào một quyết định thiết kế cụ thể
+## 13. Applying to a concrete design decision
 
-Đối với màn hình danh sách yêu cầu bảo mật, một quyết định có thể ghi:
+For a security requirements list screen, a decision could state:
 
 ```text
-Dữ liệu: requirement.title.
-Loại nội dung: văn bản thuần theo hợp đồng nghiệp vụ.
-Nguồn: người dùng có quyền tạo hoặc sửa yêu cầu; dữ liệu được lưu và đọc lại.
-Đầu ra: phần nội dung h2 ở trang danh sách và title của nút xem chi tiết.
+Data: requirement.title.
+Content type: plain text per business contract.
+Source: users authorized to create or edit requirements; data stored and read back.
+Output: h2 content on the list page and title of the view-details button.
 
-Cách triển khai:
-  - Template máy chủ escape theo từng vị trí đầu ra.
-  - Luồng cập nhật phía trình duyệt dùng textContent cho nội dung tiêu đề.
-  - Không dùng đường render raw HTML cho trường này.
+Implementation approach:
+  - Server template escapes per output position.
+  - Browser update flow uses textContent for title content.
+  - No raw HTML render path is used for this field.
 
-Nghiệm thu:
-  - Chuỗi có dấu <, >, &, nháy và tiếng Việt hiển thị đúng.
-  - Dữ liệu không tạo thêm phần tử hay thuộc tính trong DOM.
-  - Render lần đầu và cập nhật sau API có cùng bảo đảm.
-  - Giá trị trong lưu trữ giữ đúng nội dung nghiệp vụ gốc.
+Acceptance:
+  - Strings with <, >, &, quotes, and Vietnamese characters display accurately.
+  - Data creates no extra elements or attributes in the DOM.
+  - Initial render and post-API updates share the same guarantee.
+  - Stored value retains original business content.
 ```
 
-Nếu sau này sản phẩm muốn tiêu đề hỗ trợ định dạng, đó là thay đổi hợp đồng nội dung cần được thiết kế lại. Không nên thực hiện bằng việc âm thầm đổi text sink thành HTML sink.
+If the product later wants titles to support formatting, that is a content contract change requiring redesign. It should not be done by quietly swapping a text sink for an HTML sink.
 
-HTML encoding đạt mục đích khi người dùng có thể nhập và đọc các ký tự hợp lệ mà vẫn chỉ điều khiển dữ liệu của mình. Yêu cầu bảo mật phải giữ được ranh giới đó tại từng nơi dữ liệu đi vào HTML, đồng thời tạo bằng chứng đủ cụ thể để xác minh trong vòng đời phát triển.
+HTML encoding achieves its purpose when users can enter and read valid characters while still controlling only their data. Security requirements must maintain that boundary wherever data enters HTML, while producing evidence concrete enough to verify across the development lifecycle.

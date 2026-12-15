@@ -1,65 +1,65 @@
-# Bảo vệ admin endpoint của proxy và bộ cân bằng tải
+# Protecting Proxy and Load Balancer Admin Endpoints
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện các **admin endpoint, dashboard, API quản trị, command socket, metrics và diagnostic interface** của proxy, reverse proxy, load balancer, ingress controller và gateway; phân biệt chúng với **đường phục vụ người dùng (data plane)**.
-2. Giải thích vì sao **bảo vệ bằng mật khẩu trên một URL admin không thay thế network isolation**, và vì sao bind vào `localhost` chưa đủ nếu có SSRF, port-forward hoặc tiến trình cùng host bị xâm nhập.
-3. Thiết kế kiến trúc **management plane riêng**, chỉ cho phép điểm vào quản trị đã được kiểm soát qua bastion, VPN/ZTNA, xác thực mạnh, phân quyền và audit.
-4. Xây chính sách khác nhau cho **read-only status, metrics, config introspection, runtime control và thay đổi cấu hình**, tránh cấp quyền quản trị chỉ để thu thập health/monitoring.
-5. Đánh giá rủi ro **Host/SNI misrouting, trust sai proxy headers, IPv6/HTTP/3, cloud API, Kubernetes NodePort/port-forward, firewall bypass và shared listener**.
-6. Viết các mẫu cấu hình **Nginx, HAProxy, Envoy** ở phạm vi lab và xác định điểm cần điều chỉnh đối với **Traefik, cloud load balancer và Kubernetes ingress/gateway**.
-7. Thiết kế telemetry, phát hiện phơi lộ, quản lý thay đổi, xử lý sự cố và bộ kiểm thử **positive/negative**; thực hành quy tắc truy cập với **mô hình Python ngoại tuyến**.
+1. Identify **admin endpoints, dashboards, management APIs, command sockets, metrics, and diagnostic interfaces** of proxies, reverse proxies, load balancers, ingress controllers, and gateways; distinguish them from the **user-facing path (data plane)**.
+2. Explain why **password protection on an admin URL does not replace network isolation**, and why binding to `localhost` is insufficient in the presence of SSRF, port-forwarding, or a compromised co-hosted process.
+3. Design a dedicated **management plane** architecture that permits only controlled administrative entry points via bastion, VPN/ZTNA, strong authentication, authorization, and auditing.
+4. Build distinct policies for **read-only status, metrics, config introspection, runtime control, and configuration changes**, avoiding granting administrative privileges just for health/monitoring collection.
+5. Assess risks from **Host/SNI misrouting, improper proxy header trust, IPv6/HTTP/3, cloud APIs, Kubernetes NodePort/port-forward, firewall bypass, and shared listeners**.
+6. Write lab-scoped configuration patterns for **Nginx, HAProxy, and Envoy** and identify necessary adjustments for **Traefik, cloud load balancers, and Kubernetes ingress/gateways**.
+7. Design telemetry, exposure detection, change management, incident response, and **positive/negative** test suites; practice access rules with an **offline Python model**.
 
-## 1. Admin endpoint của proxy là gì?
+## 1. What Is a Proxy Admin Endpoint?
 
-Proxy và bộ cân bằng tải là điểm đi qua của rất nhiều ứng dụng. Ngoài cổng phục vụ HTTP, TCP hoặc UDP của người dùng, chúng còn có những bề mặt **vận hành và điều khiển**:
+Proxies and load balancers serve as choke points for many applications. Beyond the user-facing HTTP, TCP, or UDP serving ports, they also expose **operational and control** surfaces:
 
-- **Web dashboard:** theo dõi số kết nối, backend health, thống kê và đôi khi thay đổi cấu hình.
-- **Admin/API endpoint:** xem hoặc thay đổi runtime, listeners, upstreams, route, certificate, policy, session.
-- **Command/control socket:** Unix domain socket hoặc TCP socket cho tác vụ điều khiển, thống kê hay cập nhật trạng thái.
-- **Metrics endpoint:** exporter, Prometheus scrape, counters, histograms.
-- **Health/liveness/readiness:** cung cấp trạng thái phục vụ cho orchestration hoặc load balancer.
-- **Diagnostic/debug endpoint:** hiển thị cấu hình đang chạy, thông tin cluster/upstream, cert, log level, trạng thái kết nối.
-- **Control-plane cloud API:** thay policy của managed load balancer dù không có trang dashboard ngay trên máy LB.
-- **Admin endpoints của ingress/controller:** giao diện điều khiển thường nằm ở process, pod, service hoặc cluster khác với listener lưu lượng công cộng.
+- **Web dashboard:** monitors connection counts, backend health, statistics, and sometimes modifies configuration.
+- **Admin/API endpoint:** views or modifies runtime state, listeners, upstreams, routes, certificates, policies, and sessions.
+- **Command/control socket:** Unix domain socket or TCP socket for control tasks, statistics, or state updates.
+- **Metrics endpoint:** exporters, Prometheus scrape endpoints, counters, and histograms.
+- **Health/liveness/readiness:** provides serving status for orchestration or load balancers.
+- **Diagnostic/debug endpoint:** displays running configuration, cluster/upstream details, certificates, log levels, and connection state.
+- **Cloud control-plane API:** modifies managed load balancer policies even when there is no dashboard page hosted directly on the LB appliance.
+- **Ingress/controller admin endpoints:** control interfaces often residing in a different process, pod, service, or cluster from the public traffic listener.
 
-Nhóm chức năng này có quyền và mức nhạy cảm **khác nhau**: một endpoint chỉ trả `healthy` có thể ít rủi ro hơn API làm thay đổi listener hoặc socket có quyền disable backend.
+These functional groups carry **different** privileges and sensitivity levels: an endpoint that only returns `healthy` can carry less risk than an API that modifies listeners or a socket authorized to disable backends.
 
-**Đề bài “Bảo vệ admin endpoint của proxy” không chỉ là đặt một HTTP Basic Auth trước `/admin`.** Mục tiêu là ngăn tác nhân không có quyền **nhìn thấy thông tin nhạy cảm, sửa cấu hình, thao túng luồng traffic hoặc làm gián đoạn dịch vụ** thông qua toàn bộ đường quản trị.
+**The problem of "Protecting proxy admin endpoints" is not just putting HTTP Basic Auth in front of `/admin`.** The goal is to prevent unauthorized actors from **viewing sensitive information, modifying configurations, manipulating traffic flows, or disrupting service** through any administrative path.
 
-Trong module `SECURITY_NETWORK_SECURITY`, nội dung thuộc chương **Proxy reverse proxy và cân bằng tải**, gắn với **segmentation, firewall, VPN/ZTNA, network access control, TLS/PKI, IDS/IPS, DNS protection và kiến trúc mạng cloud**.
+Within the `SECURITY_NETWORK_SECURITY` module, this content belongs to the **Proxies, Reverse Proxies, and Load Balancing** chapter, connecting to **segmentation, firewalls, VPN/ZTNA, network access control, TLS/PKI, IDS/IPS, DNS protection, and cloud network architecture**.
 
-> **Nguyên tắc:** Tách **data plane** khỏi **management/control plane** bằng ranh giới mạng và danh tính; chỉ đưa ra ngoài những chức năng cần thiết, dưới đúng quyền và thời hạn, và luôn xác minh cấu hình thực sự được thực thi.
+> **Principle:** Separate the **data plane** from the **management/control plane** using network and identity boundaries; expose only the necessary functions under proper permissions and time bounds, and always verify the configuration actually being enforced.
 
-### 1.1. Một số ví dụ bề mặt quản trị
+### 1.1. Examples of Administrative Surfaces
 
-| Thành phần | Ví dụ bề mặt | Rủi ro chính | Hướng bảo vệ |
+| Component | Surface Examples | Primary Risk | Protection Direction |
 |---|---|---|---|
-| **Nginx OSS** | `stub_status` nếu bật; SSH, reload và file cấu hình trên host | Lộ thống kê; sửa cấu hình qua host | Loopback/internal binding, host ACL, quyền OS/CI |
-| **Nginx Plus** | API/dashboard tùy phiên bản và module | Lộ trạng thái, thay đổi thao tác nếu có quyền | Quản trị mạng riêng, identity-aware access |
-| **HAProxy** | Stats web page, stats Runtime API socket | Thông tin backend; thao tác runtime tùy cấp quyền socket | Bind private/UDS, socket mode/level, RBAC ngoại vi |
-| **Envoy** | Admin interface, `/stats`, `/config_dump`, `/certs` và control endpoints | Rò cấu hình hoặc điều khiển runtime/process | Bind loopback/UDS, không public, broker/OS ACL |
-| **Traefik** | Dashboard và API quản trị/nội bộ | Lộ dynamic configuration/topology, route sai | Không bật insecure exposure; secured router + auth |
-| **Kubernetes ingress controller** | Admin/metrics/health ports, controller Service, API của Kubernetes | Truy cập config/secret/controller | Namespace/network policy, RBAC, control-plane auth |
-| **Cloud load balancer** | Provider console/API, IAM và audit events | Thay listener, target group, cert và ACL | IAM least privilege, MFA/PAM, change audit |
-| **Service mesh gateway** | Control xDS/admin socket, metrics, certificate state | Sửa routing, lộ topology và service identity | Workload identity, private control network, RBAC |
+| **Nginx OSS** | `stub_status` if enabled; SSH, reload, and config files on host | Statistics leakage; configuration modification via host | Loopback/internal binding, host ACL, OS/CI permissions |
+| **Nginx Plus** | API/dashboard depending on version and module | Status disclosure, operational changes if authorized | Dedicated management network, identity-aware access |
+| **HAProxy** | Stats web page, stats Runtime API socket | Backend details; runtime operations depending on socket privilege level | Private/UDS bind, socket mode/level, external RBAC |
+| **Envoy** | Admin interface, `/stats`, `/config_dump`, `/certs`, and control endpoints | Config leakage or runtime/process control | Loopback/UDS bind, non-public, broker/OS ACL |
+| **Traefik** | Dashboard and management/internal API | Dynamic configuration/topology leakage, misrouting | Disable insecure exposure; secured router + auth |
+| **Kubernetes ingress controller** | Admin/metrics/health ports, controller Service, Kubernetes API | Access to config/secrets/controller | Namespace/network policy, RBAC, control-plane auth |
+| **Cloud load balancer** | Provider console/API, IAM, and audit events | Modifying listeners, target groups, certs, and ACLs | Least-privilege IAM, MFA/PAM, change audit |
+| **Service mesh gateway** | Control xDS/admin socket, metrics, certificate state | Routing modification, topology and service identity disclosure | Workload identity, private control network, RBAC |
 
-Các đường dẫn/cổng cụ thể **phụ thuộc sản phẩm và phiên bản**; bảng là bề mặt cần kiểm kê, không phải danh sách cổng mặc định của mọi sản phẩm.
+Specific paths/ports **depend on the product and version**; this table is an inventory of surfaces to audit, not a list of default ports across all products.
 
-## 2. Data plane, management plane và control plane
+## 2. Data Plane, Management Plane, and Control Plane
 
-### 2.1. Không đồng nhất các luồng
+### 2.1. Do Not Conflate the Flows
 
-- **Data plane:** nhận, định tuyến và chuyển tiếp traffic của người dùng; ví dụ HTTPS từ khách hàng qua edge đến web backend.
-- **Management plane:** người và automation vận hành truy cập vào dashboard, shell, config API, certificate store hoặc monitor.
-- **Control plane:** thành phần phân phối và quyết định cấu hình/policy, service discovery, xDS, Kubernetes controller, cloud APIs, v.v.
-- **Telemetry/observability plane:** metrics, logs, traces, health signals, debug snapshots.
+- **Data plane:** receives, routes, and forwards user traffic; for example, HTTPS from customers through the edge to web backends.
+- **Management plane:** human operators and operational automation accessing dashboards, shells, config APIs, certificate stores, or monitors.
+- **Control plane:** components distributing and deciding configurations/policies, service discovery, xDS, Kubernetes controllers, cloud APIs, etc.
+- **Telemetry/observability plane:** metrics, logs, traces, health signals, and debug snapshots.
 
-Những plane này có thể nằm **cùng process hoặc host**, nhưng **không được đồng nghĩa cùng trust zone**.
+These planes may reside in the **same process or host**, but **must never be treated as sharing the same trust zone**.
 
-### 2.2. Sơ đồ phân tách tham chiếu
+### 2.2. Reference Separation Diagram
 
 ```mermaid
 flowchart LR
@@ -79,140 +79,140 @@ flowchart LR
     I -. "No direct access" .-> R
 ```
 
-Hình chỉ là **kiến trúc logic**, không bắt buộc metrics phải có một kết nối ngược về collector. Quan trọng là quyền đọc metrics có scope riêng, admin operations chỉ nhận qua **đường kiểm soát có xác thực** và data plane không tạo đường vòng tới control plane.
+The diagram represents a **logical architecture**; metrics do not strictly require a reverse connection back to the collector. What matters is that metrics read access has its own dedicated scope, admin operations are accepted only via an **authenticated control path**, and the data plane does not create a bypass path to the control plane.
 
-### 2.3. Tại sao admin endpoint quan trọng hơn một URL thông thường?
+### 2.3. Why Is an Admin Endpoint More Critical Than a Regular URL?
 
-Admin endpoint có thể tác động đến **nhiều ứng dụng và tenant cùng lúc**:
+An admin endpoint can affect **multiple applications and tenants simultaneously**:
 
-1. Xem backend IP, internal hostname, certificate metadata, route, listener, cluster.
-2. Tăng log verbosity, thay health/drain trạng thái hoặc điều khiển process.
-3. Thay cấu hình backend, redirect/route, header, WAF/firewall integration, mTLS policy.
-4. Đọc hoặc dẫn đến nơi lưu bí mật nếu chẩn đoán/config không được lọc đúng.
-5. Làm gián đoạn dịch vụ bằng restart/shutdown/drain hoặc sửa health.
-6. Tạo sai lệch điều tra bằng thay log và traffic path.
+1. Viewing backend IPs, internal hostnames, certificate metadata, routes, listeners, and clusters.
+2. Increasing log verbosity, altering health/drain states, or controlling the process.
+3. Modifying backend configurations, redirects/routes, headers, WAF/firewall integrations, and mTLS policies.
+4. Reading or leading to secret storage locations if diagnostics/config outputs are not properly filtered.
+5. Disrupting service via restart/shutdown/drain or tampering with health state.
+6. Distorting investigations by altering logs and traffic paths.
 
-**Lộ read-only endpoint cũng có thể có ý nghĩa an ninh** nếu nó tiết lộ internal topology, software version, tenant names hoặc metadata cấu hình. Tuy nhiên, không nên gán mọi `/healthz` đơn giản cùng mức rủi ro với một control socket có quyền thay runtime.
+**Exposing a read-only endpoint can still carry security significance** if it reveals internal topology, software versions, tenant names, or configuration metadata. However, a simple `/healthz` endpoint should not automatically be assigned the exact same risk level as a control socket authorized to mutate runtime state.
 
-## 3. Threat modeling cho admin endpoint
+## 3. Threat Modeling for Admin Endpoints
 
-### 3.1. Những tác nhân và đường tiếp cận
+### 3.1. Threat Actors and Access Paths
 
-Các tình huống cần tính tới:
+Scenarios to account for:
 
-- Internet client vô tình hoặc cố ý truy cập URL dashboard do misconfiguration.
-- User trên guest/BYOD/IoT VLAN đi tới management subnet vì thiếu firewall rule.
-- Đối tác có VPN chỉ được phép app A nhưng lại có route tới admin listener.
-- Một workload bị SSRF hoặc RCE gọi tới `127.0.0.1` hoặc private IP quản trị có thể reach.
-- Developer/automation có quyền quá rộng trên Kubernetes hoặc cloud provider.
-- Một ứng dụng chung reverse proxy vô tình forward `/admin` tới **endpoint control plane**.
-- Một pod chạy với `hostNetwork` hoặc container chia network namespace làm hỏng giả định cô lập.
-- Thay đổi cấu hình phiên bản mới tạo NodePort, Service, Ingress hoặc IPv6 listener phơi bày admin.
-- Cloud IAM credential bị lộ, dù LB hoàn toàn không mở admin port tới Internet.
-- Monitoring credential bị lộ hoặc exporter cho truy cập tới API điều khiển ngoài mục đích.
+- An Internet client accidentally or intentionally accesses a dashboard URL due to misconfiguration.
+- A user on a guest/BYOD/IoT VLAN reaches the management subnet due to a missing firewall rule.
+- A partner with VPN access restricted to app A has a network route reaching the admin listener.
+- A workload compromised via SSRF or RCE calls `127.0.0.1` or a reachable management private IP.
+- A developer or automation pipeline has overly broad permissions on Kubernetes or the cloud provider.
+- A shared reverse proxy application inadvertently forwards `/admin` to a **control-plane endpoint**.
+- A pod running with `hostNetwork` or a container sharing a network namespace breaks isolation assumptions.
+- A new version configuration change creates a NodePort, Service, Ingress, or IPv6 listener exposing admin functionality.
+- A cloud IAM credential is leaked, even though the LB opens zero admin ports to the Internet.
+- A monitoring credential is leaked or an exporter grants access to control APIs beyond its intended purpose.
 
-Cần phân biệt **khả năng reach**, **được xác thực**, **được cấp quyền** và **thực sự thi hành thành công tác vụ**.
+Always distinguish between **reachability**, **being authenticated**, **being authorized**, and **successfully executing the operation**.
 
-### 3.2. Phân tích theo STRIDE
+### 3.2. STRIDE Analysis
 
-| Nhóm | Ví dụ với admin endpoint | Kiểm soát phù hợp |
+| Category | Admin Endpoint Examples | Appropriate Controls |
 |---|---|---|
-| **Spoofing** | Mạo danh admin/automation, đánh cắp cookie, header tự khai | MFA chống phishing, mTLS/workload identity, IdP/PAM |
-| **Tampering** | Đổi route, upstream, TLS, ACL hoặc drain status | Authorization theo tác vụ, signed/config-reviewed changes |
-| **Repudiation** | Không xác định được ai sửa backend | Named identity, audit trail, immutable/central logs |
-| **Information disclosure** | Dump config, stats, cert names, internal endpoints | Không public, hạn chế read scope, redaction, RBAC |
-| **Denial of service** | Shutdown listener, tắt backend, debug quá nặng | Không lộ control verbs, approval, rate limits và HA |
-| **Elevation of privilege** | Từ user read-only tới API mutate qua role sai | Least privilege, tách token/endpoint, kiểm thử deny |
+| **Spoofing** | Impersonating admin/automation, cookie theft, self-asserted headers | Phishing-resistant MFA, mTLS/workload identity, IdP/PAM |
+| **Tampering** | Altering routes, upstreams, TLS, ACLs, or drain status | Per-action authorization, signed/config-reviewed changes |
+| **Repudiation** | Inability to determine who modified a backend | Named identity, audit trail, immutable/centralized logs |
+| **Information disclosure** | Dumping config, stats, cert names, internal endpoints | Non-public exposure, restricted read scope, redaction, RBAC |
+| **Denial of service** | Shutting down listeners, disabling backends, heavy debug load | Avoid exposing control verbs, approvals, rate limits, and HA |
+| **Elevation of privilege** | Escalating from read-only user to mutate API via wrong role | Least privilege, separate tokens/endpoints, deny testing |
 
-Phân loại STRIDE chỉ giúp **đặt câu hỏi**, không thay thế việc kiểm tra product-specific configuration và đường đi packet thực tế.
+STRIDE categorization only helps **ask the right questions**; it does not replace inspecting product-specific configurations and actual packet paths.
 
-### 3.3. Tài sản và bất biến bảo vệ
+### 3.3. Assets and Security Invariants
 
-Tài sản cần được bảo vệ:
+Assets requiring protection:
 
-- Tính sẵn có của frontend listener và backend pools.
-- Cấu hình route, TLS certificates, rate-limit/WAF và security controls.
-- Admin credentials, private keys, cloud API tokens, Kubernetes ServiceAccount tokens.
-- Thông tin nội bộ: hostnames, IPs, cluster topology, route, service identities.
-- Audit trail và danh tính người thực hiện thay đổi.
-- Sự tách biệt giữa tenant, network zone và application owner.
+- Availability of frontend listeners and backend pools.
+- Routing configurations, TLS certificates, rate-limit/WAF rules, and security controls.
+- Admin credentials, private keys, cloud API tokens, and Kubernetes ServiceAccount tokens.
+- Internal information: hostnames, IPs, cluster topology, routes, and service identities.
+- Audit trails and the identity of individuals executing changes.
+- Isolation between tenants, network zones, and application owners.
 
-Bất biến an ninh mẫu:
+Sample security invariants:
 
-1. **Internet/Guest/BYOD/IoT không có đường trực tiếp** đến admin/control interface.
-2. **Chỉ admin đã được xác thực và phê duyệt** có thể thay route/cert/backend; monitoring account không được mutate.
-3. Mọi thay đổi có **ticket, owner, thời điểm, phạm vi, bản cấu hình, bằng chứng hiệu lực và rollback**.
-4. Không có đường qua **IPv6, default vhost, QUIC, ingress khác, port-forward hoặc cloud control API** bypass chính sách.
-5. Khi failover/restore, **cùng policy management isolation** vẫn được giữ.
-6. Compromise một application backend **không mặc nhiên cho phép thao tác proxy control plane**.
+1. **Internet/Guest/BYOD/IoT has no direct path** to admin/control interfaces.
+2. **Only authenticated and approved admins** can modify routes/certs/backends; monitoring accounts cannot mutate state.
+3. Every change carries a **ticket, owner, timestamp, scope, configuration revision, effectiveness evidence, and rollback plan**.
+4. No path via **IPv6, default vhost, QUIC, alternate ingress, port-forward, or cloud control API** bypasses policy.
+5. During failover/restore, the **same management isolation policy** remains intact.
+6. Compromise of an application backend **does not implicitly permit manipulation of the proxy control plane**.
 
-## 4. Kiểm kê bề mặt quản trị trước khi bảo vệ
+## 4. Inventorying Administrative Surfaces Before Securing Them
 
-### 4.1. Những thông tin cần thu
+### 4.1. Information to Collect
 
-| Nhóm | Trường inventory |
+| Category | Inventory Fields |
 |---|---|
 | **Service** | Proxy ID, product/version, owner, business criticality |
 | **Listener** | IP address, IPv4/IPv6, port, protocol, Unix socket path, bind interface |
 | **Routing** | FQDN/SNI/Host, Ingress/Service, load balancer/forwarder, firewall/VRF/VLAN |
-| **Chức năng** | Read-only stats, health, metrics, debug, config read, runtime mutate |
-| **Danh tính** | Admin users/groups, service accounts, IdP, certificate identity |
-| **Quyền** | RBAC scopes, API verbs, socket privilege level, OS ACL |
-| **Bí mật** | Token/credential reference, key custody; **không lưu secret raw** |
-| **Phụ thuộc** | SSH/bastion, VPN/ZTNA, DNS, PKI, cloud IAM, Kubernetes API |
-| **Telemetry** | Access log, control audit, config revision, policy events |
-| **Vòng đời** | Last reviewed, next review, change ticket, break-glass owner |
-| **Kiểm thử** | Expected allow sources, denied sources, result và mốc đo |
+| **Functionality** | Read-only stats, health, metrics, debug, config read, runtime mutate |
+| **Identity** | Admin users/groups, service accounts, IdP, certificate identity |
+| **Permissions** | RBAC scopes, API verbs, socket privilege level, OS ACL |
+| **Secrets** | Token/credential references, key custody; **do not store raw secrets** |
+| **Dependencies** | SSH/bastion, VPN/ZTNA, DNS, PKI, cloud IAM, Kubernetes API |
+| **Telemetry** | Access logs, control audit, config revision, policy events |
+| **Lifecycle** | Last reviewed, next review, change ticket, break-glass owner |
+| **Testing** | Expected allowed sources, denied sources, results, and timestamps |
 | **Deployment** | Site, region, node, container, namespace, HA/DR peer |
 
-**Một sản phẩm có thể có nhiều admin surfaces**, ví dụ vừa có status page trên HTTP, vừa có Unix control socket, vừa chịu quản lý bởi cloud/Kubernetes API. Bảo vệ một UI chưa đủ.
+**A single product can have multiple admin surfaces**, such as an HTTP status page, a Unix control socket, and management via a cloud/Kubernetes API. Securing just one UI is not enough.
 
-### 4.2. Phương pháp inventory được ủy quyền
+### 4.2. Authorized Inventory Methods
 
-Ưu tiên:
+Prioritize:
 
-- Đọc cấu hình/deployment metadata đang được **quản trị trong quyền sở hữu**.
-- Tra CMDB/IPAM/cloud asset inventory và listener/Service/Ingress chính thức.
-- Đối chiếu firewall/flow và reverse proxy logs.
-- Kiểm tra quyền socket và process dưới quyền admin được cấp.
-- Xác minh endpoint bằng probe **đúng IP/port đã xác định trong lab**, không quét mạng của bên khác.
+- Reading configuration/deployment metadata **managed within authorized ownership**.
+- Querying CMDB/IPAM/cloud asset inventories and official listener/Service/Ingress objects.
+- Cross-checking firewall/flow and reverse proxy logs.
+- Checking socket and process permissions under granted admin privileges.
+- Verifying endpoints by probing the **exact identified IP/port in the lab**, without scanning third-party networks.
 
-Dữ liệu cấu hình trả lời **dự định**; kiểm thử từ network path cho biết **reachability thực tế**. Một admin port có thể chỉ bind private IP nhưng bị **load balancer/NAT/Ingress** đưa ra ngoài theo đường gián tiếp.
+Configuration data reflects **intent**; testing from the network path reveals **actual reachability**. An admin port might bind only to a private IP yet still be exposed externally indirectly by a **load balancer/NAT/Ingress**.
 
-### 4.3. Public DNS không phải chỉ dấu đủ
+### 4.3. Public DNS Is Not a Sufficient Indicator
 
-Không có DNS record công khai cho `admin.internal.example.test` **không có nghĩa endpoint không thể truy cập từ Internet**. Người dùng có thể kết nối IP trực tiếp hoặc gửi `Host` tùy ý tới listener đang lộ.
+Having no public DNS record for `admin.internal.example.test` **does not mean the endpoint is unreachable from the Internet**. Users can connect directly to the IP or send an arbitrary `Host` header to an exposed listener.
 
-Ngược lại, một FQDN tồn tại trong DNS không chứng minh API admin đang được route thực tế. Cần kết hợp **DNS, listener, route, PEP policy và kiểm thử**.
+Conversely, an FQDN existing in DNS does not prove the admin API is actually routed. **DNS, listeners, routes, PEP policies, and testing** must be evaluated together.
 
-## 5. Thiết kế ranh giới mạng cho management plane
+## 5. Designing Network Boundaries for the Management Plane
 
-### 5.1. Ba mức phổ biến
+### 5.1. Three Common Levels
 
-| Mức | Tổ chức truy cập | Khuyến nghị sử dụng |
+| Level | Access Organization | Recommended Usage |
 |---|---|---|
-| **Local Unix socket / loopback** | Chỉ tiến trình local, công cụ vận hành qua kênh kiểm soát | Phù hợp admin API nguy hiểm, nhất là khi không có auth built-in |
-| **Private management interface/VRF** | Chỉ từ bastion/VPN/ZTNA/admin zone, firewall allowlist | Hệ phân tán cần quản lý từ xa và audit |
-| **Internet-facing admin gateway có kiểm soát** | Identity-aware gateway, MFA, authorization, device posture, TLS | Chỉ khi thật sự cần, không expose raw admin API trực tiếp |
+| **Local Unix socket / loopback** | Local processes only, operational tooling over controlled channels | Suitable for dangerous admin APIs, especially without built-in auth |
+| **Private management interface/VRF** | Only from bastion/VPN/ZTNA/admin zone, firewall allowlist | Distributed systems requiring remote management and auditing |
+| **Controlled Internet-facing admin gateway** | Identity-aware gateway, MFA, authorization, device posture, TLS | Only when strictly necessary; never expose raw admin APIs directly |
 
-**Lựa chọn mặc định nên là không public**, sau đó thiết kế đường truy cập có kiểm soát cho admin và automation.
+**The default choice should be non-public**, followed by designing a controlled access path for admins and automation.
 
-### 5.2. Loopback không phải bức tường tuyệt đối
+### 5.2. Loopback Is Not an Absolute Wall
 
-Bind `127.0.0.1` hoặc `[::1]` giảm bề mặt **remote network exposure**, nhưng không ngăn:
+Binding `127.0.0.1` or `[::1]` reduces **remote network exposure**, but does not prevent:
 
-- SSRF/RCE ở một dịch vụ cùng host gọi tới loopback.
-- Container/pod chia sẻ network namespace với admin API.
-- Local unprivileged process nếu endpoint không có thêm OS ACL/authorization.
-- Port-forward/reverse tunnel được tạo bởi người có quyền hoặc malware.
-- Sidecar/proxy route nội bộ vô tình mở ra một endpoint public.
-- Misconfiguration tạo listener thứ hai trên `0.0.0.0` hoặc `::`.
+- SSRF/RCE in a co-hosted service calling loopback.
+- Containers/pods sharing a network namespace with the admin API.
+- Local unprivileged processes if the endpoint lacks additional OS ACLs/authorization.
+- Port-forwarding/reverse tunnels created by authorized users or malware.
+- Internal sidecar/proxy routes inadvertently exposing a public endpoint.
+- Misconfigurations creating a second listener on `0.0.0.0` or `::`.
 
-Do đó, cần **process isolation, Unix socket permissions, container security context, least privilege và kiểm soát quyền port-forward**, không chỉ dựa vào bind address.
+Therefore, **process isolation, Unix socket permissions, container security contexts, least privilege, and port-forward access control** are required—not merely relying on the bind address.
 
-### 5.3. Management VLAN/VRF và firewall
+### 5.3. Management VLAN/VRF and Firewalls
 
-Kiến trúc một site có thể là:
+A single-site architecture might look like:
 
 ```text
 Internet / Guest / IoT -----------------------X----> Mgmt API
@@ -226,92 +226,92 @@ Managed admin endpoint -> VPN/ZTNA -> Bastion/PAM
                              Local control socket
 ```
 
-Một VLAN/VRF riêng giúp **giới hạn tuyến**, nhưng nếu router leak route hoặc firewall cho `any-any` thì vẫn không có phân đoạn an toàn. Kiểm tra cả **inter-VLAN routing, IPv6, VPN pools, SD-WAN, cloud peering, overlay và NAT**.
+A dedicated VLAN/VRF helps **constrain routing**, but if routers leak routes or firewalls permit `any-any`, segmentation is still broken. Check **inter-VLAN routing, IPv6, VPN pools, SD-WAN, cloud peering, overlays, and NAT** as well.
 
-### 5.4. Điểm kiểm soát phải nằm đúng trên đường traffic
+### 5.4. Enforcement Points Must Sit Directly on the Traffic Path
 
-Nếu admin API dùng `172.20.0.10:9901`, ACL trên public VIP `203.0.113.10:443` **không đủ** nếu client bên trong hoặc workload compromised có thể kết nối trực tiếp admin IP.
+If the admin API uses `172.20.0.10:9901`, an ACL on the public VIP `203.0.113.10:443` **is not enough** if internal clients or compromised workloads can connect directly to the admin IP.
 
-Cần đặt kiểm soát tại:
+Controls must be placed at:
 
-1. **Listener binding**: không mở admin trên interface không cần.
-2. **Host/network firewall**: deny mọi nguồn ngoài quản trị được duyệt.
-3. **Overlay/cluster network policy**: chỉ cho service account/namespace cần thiết nếu pod có listener.
-4. **Admin access gateway**: xác thực người và thiết bị, giới hạn tài nguyên/tác vụ.
-5. **Ứng dụng/socket privileges**: kiểm soát cả read và mutate khi sản phẩm hỗ trợ.
-6. **Cloud IAM/Kubernetes RBAC**: bảo vệ khả năng thay đổi listener, expose service hoặc lấy secret.
+1. **Listener binding**: do not open admin interfaces on unnecessary network interfaces.
+2. **Host/network firewall**: deny all sources outside approved management entities.
+3. **Overlay/cluster network policy**: allow only required service accounts/namespaces if a pod hosts a listener.
+4. **Admin access gateway**: authenticate users and devices, and restrict resources/actions.
+5. **Application/socket privileges**: enforce both read and mutate permissions when supported by the product.
+6. **Cloud IAM/Kubernetes RBAC**: protect the ability to alter listeners, expose services, or retrieve secrets.
 
-## 6. Xác thực và phân quyền quản trị
+## 6. Administrative Authentication and Authorization
 
-### 6.1. Phân tách role rõ ràng
+### 6.1. Clear Role Separation
 
-| Role | Nhiệm vụ | Quyền mẫu |
+| Role | Responsibilities | Sample Permissions |
 |---|---|---|
-| **Monitoring reader** | Scrape metrics, kiểm tra health | Đọc metric giới hạn, không xem secret/config nhạy cảm |
-| **Support read-only** | Điều tra backend health, request errors | Xem dashboard/log cần thiết, không mutate |
-| **Traffic operator** | Drain một backend, thay trọng số theo change được duyệt | Quyền runtime giới hạn, có log |
-| **Configuration maintainer** | Thay routing/listener/timeout và rollout | Phải qua review, validation, change control |
-| **PKI/certificate operator** | Cập nhật certificate theo scope | Không tự có quyền thay arbitrary backend |
-| **Privileged administrator** | Xử lý sự cố đặc biệt và khôi phục | PAM/JIT, strong MFA, session logging |
-| **Automation/service identity** | Thực hiện tác vụ đã định nghĩa | Credential riêng, scope API hẹp, rotation |
-| **Break-glass** | Khôi phục khi IdP/management gateway lỗi | Hạn quyền/thời hạn, kiểm toán và hậu kiểm |
+| **Monitoring reader** | Scrape metrics, check health | Read limited metrics; no sensitive secrets/configs |
+| **Support read-only** | Investigate backend health, request errors | View necessary dashboards/logs; no mutations |
+| **Traffic operator** | Drain a backend, adjust weights per approved change | Limited runtime permissions, logged |
+| **Configuration maintainer** | Modify routing/listeners/timeouts and roll out | Must pass review, validation, change control |
+| **PKI/certificate operator** | Update certificates within scope | No implicit right to alter arbitrary backends |
+| **Privileged administrator** | Handle special incidents and recovery | PAM/JIT, strong MFA, session logging |
+| **Automation/service identity** | Execute predefined operational tasks | Dedicated credentials, narrow API scope, rotation |
+| **Break-glass** | Recover when IdP/management gateway fails | Limited rights/duration, audited and post-reviewed |
 
-**Read-only và mutate phải được tách bằng quyền được thực thi thật.** Một dashboard trông chỉ đọc nhưng có đường gọi API điều khiển không bảo vệ riêng vẫn là bề mặt quản trị nguy hiểm.
+**Read-only and mutate privileges must be separated by genuinely enforced permissions.** A seemingly read-only dashboard that has an unprotected path to call control APIs remains a dangerous administrative surface.
 
-### 6.2. Nhận diện admin
+### 6.2. Identifying Admins
 
-- Tài khoản **định danh riêng**, không dùng chung `admin/admin` hoặc credentials trên wiki.
-- **IdP/SSO và MFA chống phishing** khi phù hợp, nhất là production management.
-- Thiết bị quản trị **managed và compliant** theo yêu cầu rủi ro.
-- **PAM/JIT access** cho tác vụ đặc quyền và giới hạn session.
-- Kênh VPN/ZTNA/bastion có RBAC theo tài nguyên đích.
-- Service accounts dùng **mTLS/workload identity** hoặc token riêng theo scope, không dùng tài khoản cá nhân.
-- Tách quyền **xem metrics**, **xem config**, **thay runtime**, **thay secret/cert**.
-- Không dùng IP allowlist **làm bằng chứng danh tính admin**; VPN pool hay NAT có thể dùng chung.
+- **Individually named** accounts; never shared `admin/admin` logins or credentials pasted on wikis.
+- **IdP/SSO and phishing-resistant MFA** where appropriate, especially for production management.
+- Administrative devices must be **managed and compliant** per risk requirements.
+- **PAM/JIT access** for privileged tasks with session time limits.
+- VPN/ZTNA/bastion channels configured with per-target-resource RBAC.
+- Service accounts use **mTLS/workload identity** or dedicated scoped tokens, never personal user accounts.
+- Separate privileges for **viewing metrics**, **viewing configs**, **modifying runtime**, and **modifying secrets/certs**.
+- Never use an IP allowlist **as proof of admin identity**; VPN pools or NAT gateways can be shared.
 
-### 6.3. Basic Auth có thể là lớp phụ nhưng không phải ranh giới duy nhất
+### 6.3. Basic Auth Can Be an Auxiliary Layer, Never the Sole Boundary
 
-HTTP Basic Auth gửi credential theo mỗi request (bảo vệ bằng TLS khi dùng) và có những hạn chế về rotation, MFA, logout và phân quyền. Với admin endpoint nhạy cảm, **chỉ Basic Auth trước public URL là không đủ**.
+HTTP Basic Auth transmits credentials with every request (protected by TLS when used) and has limitations regarding rotation, MFA, logout, and granular authorization. For sensitive admin endpoints, **Basic Auth alone in front of a public URL is insufficient**.
 
-Nếu sử dụng Basic Auth cho dashboard trong **lab hoặc mạng private**:
+If using Basic Auth for a dashboard in a **lab or private network**:
 
-- Chỉ đưa qua HTTPS/management network hoặc local tunnel bảo vệ.
-- Giữ credential trong secret manager, hash/password policy phù hợp.
-- Không chia password cho toàn đội, không đặt thẳng trong Git.
-- Thêm gateway identity/RBAC, rate limit và access log nếu triển khai.
-- Xác minh mọi API route/debug path cũng được bảo vệ như UI.
-- Có phương án revoke session/credential ngay khi phát hiện lộ.
+- Only serve over HTTPS/management network or a protected local tunnel.
+- Store credentials in a secret manager with proper hashing/password policy.
+- Do not share passwords across the whole team or commit them directly into Git.
+- Add gateway identity/RBAC, rate limiting, and access logging when deployed.
+- Verify that every API route/debug path is protected identically to the UI.
+- Maintain a procedure to revoke sessions/credentials immediately upon suspected compromise.
 
-### 6.4. mTLS không thay thế authorization
+### 6.4. mTLS Does Not Replace Authorization
 
-mTLS có thể xác thực **khóa/chứng thư client** tại reverse proxy/gateway hoặc service mesh. Nhưng nếu tất cả automation cùng dùng một certificate và admin API cho toàn quyền, đó vẫn là cấp quyền quá rộng.
+mTLS can authenticate **client keys/certificates** at a reverse proxy/gateway or service mesh. However, if all automation shares a single certificate and the admin API grants full permissions, that still constitutes overly broad privilege.
 
-Cần xác minh danh tính cấp cho **từng workload/thiết bị**, EKU/chain và trạng thái thu hồi, sau đó map đến quyền **đọc trạng thái hoặc thao tác cấu hình**. Một cert hợp lệ **không chứng minh yêu cầu mutation được phê duyệt**.
+Verify identities issued per **workload/device**, check EKU/chain and revocation status, and map that identity to **read-status or configuration-action permissions**. A valid certificate **does not prove a mutation request was approved**.
 
-## 7. TLS, PKI và bí mật trong admin channel
+## 7. TLS, PKI, and Secrets in Admin Channels
 
-### 7.1. Bảo vệ kênh quản trị
+### 7.1. Protecting the Management Channel
 
-- Ưu tiên **TLS với hostname validation** ở các kết nối qua mạng; có thể thêm mTLS.
-- Quản lý certificate SAN, issuer, expiration, truststore và rotation.
-- Không tắt certificate verification khi kết nối management API hoặc backend.
-- Với SSH/bastion, xác minh host key và quản trị keys theo quy trình.
-- Nếu chỉ dùng UDS nội bộ, tập trung vào **file ownership/mode, process privilege** và bảo vệ host; không suy UDS tự xác thực mọi caller.
-- Cloud console/API cần MFA, điều khiển session và role chính xác; TLS chỉ là một lớp.
+- Prefer **TLS with hostname validation** for network connections; optionally add mTLS.
+- Manage certificate SANs, issuers, expiration, truststores, and rotation.
+- Never disable certificate verification when connecting to management APIs or backends.
+- For SSH/bastions, verify host keys and manage keys according to procedure.
+- If using local UDS only, focus on **file ownership/mode, process privileges**, and host hardening; do not assume UDS automatically authenticates every caller.
+- Cloud consoles/APIs require MFA, session controls, and accurate roles; TLS is only one layer.
 
-### 7.2. Không để secrets xuất hiện trong diagnostic
+### 7.2. Prevent Secrets from Appearing in Diagnostics
 
-Một số endpoints debug/config có thể chứa:
+Some debug/config endpoints may contain:
 
-- Backend hostnames, internal IP/ports, headers, TLS metadata.
-- Route rules, certificate paths, client identity hints.
-- Runtime flags, environment values, health states.
-- Authorization headers hoặc dữ liệu liên quan token nếu logs/config bị thiết kế kém.
-- Payload cấu hình mà bản thân proxy không tự redaction đầy đủ.
+- Backend hostnames, internal IPs/ports, headers, and TLS metadata.
+- Routing rules, certificate paths, and client identity hints.
+- Runtime flags, environment variables, and health states.
+- Authorization headers or token-related data if logs/configs are poorly designed.
+- Configuration payloads that the proxy itself fails to redact completely.
 
-Ngay cả API đã có xác thực, **không cấp `config_dump` chỉ vì cần `/stats`**. Hạn chế mức dữ liệu, áp redact ở nơi cần và giới hạn lưu trữ.
+Even on authenticated APIs, **do not grant `config_dump` just because someone needs `/stats`**. Restrict data exposure, apply redaction where needed, and limit retention.
 
-### 7.3. Vòng đời credential quản trị
+### 7.3. Administrative Credential Lifecycle
 
 ```text
 Provision (identity + scope) -> Use (audited)
@@ -319,106 +319,106 @@ Provision (identity + scope) -> Use (audited)
     -> Revoke -> Verify no active access
 ```
 
-Khi nhân sự nghỉ việc, thiết bị admin bị mất hoặc token automation lộ, cần revoke tại **IdP/PAM/API/secret store** và xác minh session hiện tại/port-forward còn hiệu lực không. Xóa một dòng inventory chưa chắc cắt được access.
+When personnel depart, an admin device is lost, or an automation token leaks, revoke credentials at the **IdP/PAM/API/secret store** and verify whether active sessions/port-forwards remain valid. Deleting a row from an inventory does not guarantee access is cut off.
 
-## 8. Tin cậy HTTP headers và nguồn client IP
+## 8. Trusting HTTP Headers and Client IP Sources
 
-### 8.1. `X-Forwarded-For` không phải bằng chứng tự thân
+### 8.1. `X-Forwarded-For` Is Not Self-Validating Evidence
 
-Một kiến trúc có thể gồm:
+An architecture might consist of:
 
 ```text
 Client -> CDN/WAF -> Reverse proxy -> Admin access gateway -> API
 ```
 
-Nếu backend chọn cho phép dựa trên `X-Forwarded-For: 10.0.0.1` **do bất kỳ client nào tự gửi**, attacker có thể khai IP khác với peer IP thật.
+If the backend grants access based on `X-Forwarded-For: 10.0.0.1` **supplied by an arbitrary client**, an attacker can claim an IP different from the true peer IP.
 
-Thiết kế đúng:
+Proper design:
 
-1. Xác định **proxy hops được tin** bằng địa chỉ/kênh được quản lý.
-2. Ở **trust boundary**, remove/overwrite header do client kiểm soát trước khi chuyển tiếp.
-3. Cấu hình real-client-IP parsing theo **trusted source list** ở product tương ứng.
-4. Không dùng `X-Forwarded-Host`, `Forwarded` hoặc `X-Forwarded-User` chưa xác thực để cấp admin role.
-5. Nếu dùng **PROXY protocol**, chỉ chấp nhận từ upstream được tin và giới hạn network peer; header PROXY cũng không tự xác thực.
-6. Lưu cả **immediate peer** và **verified client identity** khi điều tra.
+1. Define **trusted proxy hops** using managed addresses/channels.
+2. At the **trust boundary**, remove/overwrite client-controlled headers before forwarding.
+3. Configure real-client-IP parsing using the product's **trusted source list**.
+4. Never use unverified `X-Forwarded-Host`, `Forwarded`, or `X-Forwarded-User` headers to grant admin roles.
+5. If using **PROXY protocol**, accept it only from trusted upstreams and restrict network peers; PROXY protocol headers are not self-authenticating either.
+6. Log both the **immediate peer** and the **verified client identity** for investigations.
 
-**Dùng IP allowlist sau proxy cần cẩn trọng** vì IP nhìn thấy có thể là IP của CDN/LB; nếu không xử lý trust chain đúng thì rule có thể cho phép mọi người đi qua CDN.
+**Use caution with IP allowlists behind proxies** because the observed peer IP may be the CDN/LB IP; without proper trust chain handling, a rule might inadvertently allow everyone arriving via the CDN.
 
-### 8.2. SNI và Host header không phải “chìa khóa admin”
+### 8.2. SNI and Host Headers Are Not "Admin Keys"
 
-Một reverse proxy có thể chọn TLS certificate theo SNI, rồi route HTTP theo `Host`/`:authority`. Hai giá trị có thể khác nhau do client/proxy hoặc HTTP/2 coalescing phù hợp. Không được dùng tên `admin.internal` chưa được xác thực để tự mở quyền.
+A reverse proxy might select a TLS certificate by SNI and then route HTTP by `Host`/`:authority`. These two values can differ due to client/proxy behavior or legitimate HTTP/2 coalescing. Never use an unauthenticated name like `admin.internal` to automatically unlock privileges.
 
-Với admin endpoint:
+For admin endpoints:
 
-- Không map một **default virtual host** công khai về admin service.
-- Không route `/admin` trên public listener chỉ vì đường dẫn khó đoán.
-- Có **allowed origin/host** và tenant binding rõ trên ingress.
-- Nếu có HTTP/2/3, bảo đảm routing/authority policy nhất quán; 421/reject khi connection không được phép phục vụ origin.
-- Admin auth được **thực thi độc lập với URL, SNI hoặc Host**.
-- Kiểm tra cả **HTTP và HTTPS**, redirects, IPv4/IPv6 và các listener khác.
+- Never map a public **default virtual host** to an admin service.
+- Never route `/admin` on a public listener solely because the path is hard to guess.
+- Enforce explicit **allowed origins/hosts** and tenant bindings at ingress.
+- With HTTP/2/3, maintain consistent routing/authority policies; return 421/reject when a connection is unauthorized to serve an origin.
+- Admin auth must be **enforced independently of URL, SNI, or Host**.
+- Test both **HTTP and HTTPS**, redirects, IPv4/IPv6, and any secondary listeners.
 
-### 8.3. Không lẫn mục tiêu proxy admin với app admin
+### 8.3. Do Not Confuse Proxy Admin with App Admin
 
-Ví dụ `https://customer.example.test/admin` có thể là **trang quản trị của ứng dụng**, không phải admin API điều khiển Nginx/Envoy. Cần bảo vệ cả hai theo mức rủi ro, nhưng khác ownership và phạm vi quyền. Đừng dùng một path chung khiến request ứng dụng vô tình tới socket/API proxy.
+For example, `https://customer.example.test/admin` may be the **application's management page**, not the admin API controlling Nginx/Envoy. Both must be protected according to risk, yet they have different ownership and permission scopes. Avoid sharing paths in ways that allow application requests to accidentally reach proxy sockets/APIs.
 
-## 9. Unix socket, quyền hệ điều hành và container isolation
+## 9. Unix Sockets, OS Permissions, and Container Isolation
 
-### 9.1. Unix domain socket (UDS)
+### 9.1. Unix Domain Sockets (UDS)
 
-Một admin API được gắn vào UDS có thể tránh mở TCP listener. Ví dụ đường dẫn `/run/proxy/admin.sock` (không phải đường dẫn mặc định của mọi sản phẩm).
+Attaching an admin API to a UDS avoids opening a TCP listener. For example, `/run/proxy/admin.sock` (not necessarily the default path across all products).
 
-Các kiểm soát:
+Controls:
 
-- Directory cha chỉ có quyền traversal cho account/nhóm thật sự cần.
-- Socket ownership/mode theo nhóm vận hành đã duyệt.
-- Process phục vụ proxy chạy **ít đặc quyền nhất**, tránh root không cần thiết.
-- Không mount socket admin vào container ứng dụng, sidecar hoặc pod không liên quan.
-- Không map UDS qua HTTP proxy public hoặc quyền Kubernetes port-forward tùy tiện.
-- Phân biệt socket **read-only** và socket có thể điều khiển runtime khi product hỗ trợ.
-- Kiểm tra quyền từ **process/container namespace thực**, không chỉ nhìn `ls -l` trên host.
+- Parent directories grant traversal permissions only to accounts/groups that strictly need them.
+- Socket ownership/mode aligned with approved operations groups.
+- Proxy serving processes run with **least privilege**, avoiding unnecessary root execution.
+- Never mount the admin socket into application containers, sidecars, or unrelated pods.
+- Never expose a UDS over a public HTTP proxy or overly permissive Kubernetes port-forward rights.
+- Separate **read-only** sockets from runtime-control sockets when supported by the product.
+- Verify permissions from the **actual process/container namespace**, not just by running `ls -l` on the host.
 
-**Nếu một workload cùng host có khả năng đọc/ghi socket**, UDS có thể trở thành đường leo thang đặc quyền dù không có cổng TCP nào bị expose.
+**If a co-hosted workload can read/write the socket**, the UDS becomes a privilege escalation path even when zero TCP ports are exposed.
 
-### 9.2. TCP admin listener
+### 9.2. TCP Admin Listeners
 
-Khi bắt buộc dùng TCP admin:
+When a TCP admin listener is mandatory:
 
-- Bind địa chỉ management/private phù hợp hoặc loopback.
-- Không dùng `0.0.0.0` hoặc `::` cho admin listener nếu không có yêu cầu được thẩm định và nhiều lớp bảo vệ.
-- Dùng host firewall/network policy và gateway được xác thực.
-- Kiểm tra **IPv6 dual-stack socket semantics** theo nền tảng, tránh chỉ lọc IPv4.
-- Không đặt admin port trên default Kubernetes Service/Ingress/LoadBalancer.
-- Kiểm tra việc container runtime publish port ra host/NodePort.
-- Duy trì audit của mọi kết nối/điều khiển và cảnh báo khi cấu hình thay đổi.
+- Bind to an appropriate management/private address or loopback.
+- Avoid `0.0.0.0` or `::` for admin listeners without a formally reviewed requirement and layered defenses.
+- Enforce host firewalls/network policies and an authenticated gateway.
+- Check platform-specific **IPv6 dual-stack socket semantics** to avoid filtering IPv4 only.
+- Never place an admin port on a default Kubernetes Service/Ingress/LoadBalancer.
+- Check whether the container runtime publishes ports to the host/NodePort.
+- Maintain audits of all connections/control calls and alert on configuration changes.
 
-### 9.3. Rủi ro khác khi chạy trong container/pod
+### 9.3. Additional Risks When Running in Containers/Pods
 
-- Container cùng **pod network namespace** thường có thể kết nối tới loopback của nhau.
-- `hostNetwork` làm giảm giả định cô lập giữa pod và host.
-- `privileged`, mount Docker socket/container runtime hoặc secret volume quá rộng tạo đường tới control plane.
-- Kubernetes NetworkPolicy có giới hạn phụ thuộc CNI và không tự kiểm soát **loopback cùng pod**.
-- Port-forward là quyền thao tác thông qua Kubernetes API/identity; không phải vì Service không public mà mọi người đều không thể reach.
-- Sidecar/ingress có thể tự route traffic tới pod port nội bộ dù admin listener không có Service riêng nếu cấu hình sai.
+- Containers in the same **pod network namespace** can typically connect to each other's loopback addresses.
+- `hostNetwork` weakens isolation assumptions between pod and host.
+- `privileged` mode, mounted Docker sockets/container runtimes, or overly broad secret volumes expose paths to the control plane.
+- Kubernetes NetworkPolicy has CNI-dependent limitations and does not natively govern **intra-pod loopback**.
+- Port-forwarding is an operation governed via Kubernetes API/identity; a non-public Service does not automatically mean nobody can reach it.
+- Sidecars/ingress controllers can route traffic to internal pod ports despite the absence of a dedicated admin Service if misconfigured.
 
-**Luôn phân tích đường tấn công từ workload đã bị compromise** và kiểm thử bằng quyền được cấp trong lab, thay vì tin một giả định “private port là an toàn”.
+**Always analyze attack paths starting from a compromised workload** and test with authorized privileges in a lab, rather than assuming "private ports are safe."
 
-## 10. Ví dụ Nginx: status nội bộ và không mở đường quản trị
+## 10. Nginx Example: Internal Status Without Exposing Management Paths
 
-### 10.1. Phân biệt Nginx OSS và các sản phẩm khác
+### 10.1. Distinguishing Nginx OSS from Other Products
 
-Nginx Open Source có module `stub_status` (khi được build/hỗ trợ), thường cung cấp thống kê connection. **`stub_status` không phải đầy đủ admin API có quyền chỉnh runtime**. Nginx Plus có API/dashboard tùy phiên bản và cần chính sách riêng; thay cấu hình Nginx OSS thường dựa vào filesystem/process và pipeline deployment.
+Nginx Open Source includes the `stub_status` module (when built/supported), typically providing connection statistics. **`stub_status` is not a full admin API capable of modifying runtime state**. Nginx Plus offers an API/dashboard depending on version requiring separate policies; Nginx OSS configuration changes usually rely on the filesystem/process and deployment pipelines.
 
-### 10.2. Cấu hình lab chỉ bind loopback
+### 10.2. Lab Configuration Binding Only to Loopback
 
 ```nginx
-# Minh họa cho môi trường lab và phiên bản Nginx có stub_status.
-# Đặt trong khối http { ... } của cấu hình thích hợp.
+# Illustrative for a lab environment and an Nginx version with stub_status.
+# Place inside the http { ... } block of the appropriate configuration.
 server {
     listen 127.0.0.1:8081;
     listen [::1]:8081;
     server_name localhost;
 
-    # Chỉ expose đúng endpoint read-only cần thiết trong local network.
+    # Expose only the required read-only endpoint locally.
     location = /nginx_status {
         stub_status;
         allow 127.0.0.1;
@@ -427,48 +427,48 @@ server {
         access_log off;
     }
 
-    # Các URL khác không được phục vụ bởi listener này.
+    # Other URLs are not served by this listener.
     location / {
         return 404;
     }
 }
 ```
 
-Các điểm cần hiểu:
+Key takeaways:
 
-1. `listen 127.0.0.1` và `listen [::1]` chỉ cho phép TCP loopback theo cấu hình này.
-2. `location = /nginx_status` chỉ matching đúng path, không tự mở `/nginx_status/admin`.
-3. `allow/deny` là lớp phụ; **không thay thế listener isolation**.
-4. `access_log off` là lựa chọn ví dụ hạn chế log cho một status đọc cục bộ; nếu cần audit truy cập hoặc giám sát lạm dụng, **phải bật logging phù hợp ở tầng được quản trị**.
-5. Status read-only vẫn cần kiểm tra SSRF, quyền local và container namespace.
-6. Đừng copy ví dụ sang public `listen 443` rồi nghĩ rằng `allow 127.0.0.1` sẽ đáp ứng mọi kịch bản proxy-chain.
+1. `listen 127.0.0.1` and `listen [::1]` permit TCP loopback only under this configuration.
+2. `location = /nginx_status` uses an exact path match and does not implicitly open `/nginx_status/admin`.
+3. `allow/deny` is a secondary layer; **it does not replace listener isolation**.
+4. `access_log off` is an example choice to reduce log noise for local status reads; if access auditing or abuse monitoring is required, **appropriate logging must be enabled at a managed layer**.
+5. Read-only status still requires checking SSRF, local privileges, and container namespaces.
+6. Never copy this snippet onto a public `listen 443` server block assuming `allow 127.0.0.1` covers all proxy-chain scenarios.
 
-### 10.3. Những thay đổi thường làm lộ trạng thái
+### 10.3. Changes That Commonly Leak Status
 
-- Thêm `proxy_pass http://127.0.0.1:8081` trên một public location do nhầm route.
-- Chuyển bind sang `0.0.0.0:8081` để “Prometheus scrape dễ hơn”.
-- Mở container `-p 8081:8081` ra host mà không giới hạn.
-- Tạo Kubernetes Service `type: LoadBalancer` hoặc Ingress cho `/nginx_status`.
-- Dùng `X-Forwarded-For` do client tự khai để vượt allowlist.
-- Kiểm thử từ localhost thành công nhưng không thử các nguồn bị deny.
+- Adding `proxy_pass http://127.0.0.1:8081` on a public location due to a routing mistake.
+- Switching the bind to `0.0.0.0:8081` to "make Prometheus scraping easier."
+- Publishing container `-p 8081:8081` to the host without restrictions.
+- Creating a Kubernetes Service `type: LoadBalancer` or Ingress for `/nginx_status`.
+- Trusting client-supplied `X-Forwarded-For` to bypass the allowlist.
+- Testing success from localhost without verifying that denied sources fail.
 
-**Muốn monitoring từ xa?** Dùng exporter/collector có quyền hạn hẹp, private network và policy rõ, không đưa status endpoint ra Internet.
+**Need remote monitoring?** Use a narrowly scoped exporter/collector over a private network with clear policy, rather than exposing the status endpoint to the Internet.
 
-## 11. Ví dụ HAProxy: phân biệt stats HTTP và Runtime API socket
+## 11. HAProxy Example: Separating HTTP Stats from the Runtime API Socket
 
-### 11.1. Stats page và quyền runtime
+### 11.1. Stats Page and Runtime Privileges
 
-HAProxy có các chức năng thống kê và **Runtime API** qua socket, có thể cấp các mức quyền như `user`, `operator` và `admin` tùy lệnh/triển khai. Cấp quyền socket cao hơn nhu cầu có thể cho phép thao tác backend hoặc hoạt động nhạy cảm.
+HAProxy provides statistics features and a **Runtime API** over a socket, supporting privilege levels such as `user`, `operator`, and `admin` depending on commands and deployment. Granting higher socket privileges than required can allow backend manipulation or sensitive operations.
 
-Một dashboard chỉ hiển thị trạng thái **khác với** socket có khả năng chỉnh trạng thái server và các giá trị runtime. Nên tách rõ loại nhu cầu.
+A status-only dashboard is **different from** a socket capable of altering server states and runtime values. Keep these requirements strictly separated.
 
-### 11.2. Ví dụ chỉ đọc trong lab
+### 11.2. Lab Read-Only Example
 
 ```haproxy
-# PHẦN cấu hình HAProxy LAB - cần ghép vào config thực tế và
-# kiểm tra cú pháp/phiên bản; không áp nguyên xi lên production.
+# LAB HAProxy configuration SNIPPET - integrate into a real config and
+# validate syntax/version; do not apply verbatim to production.
 global
-    # UDS status chỉ đọc với quyền hạn hẹp.
+    # Read-only UDS status with restricted permissions.
     stats socket /run/haproxy/stats-readonly.sock mode 660 level user
 
 listen stats_local
@@ -478,47 +478,47 @@ listen stats_local
     stats uri /stats
     stats hide-version
     stats refresh 10s
-    # Cố ý KHÔNG bật stats admin.
+    # Intentionally DO NOT enable stats admin.
 ```
 
-Cần bảo đảm:
+Ensure:
 
-- Thư mục `/run/haproxy` và socket có **owner/group và OS permissions đúng**; `mode 660` không tự giới hạn nhóm được truy cập.
-- Stats listener trên loopback không bị một proxy public forward nhầm.
-- Nếu cần metrics collector ở host khác, dùng **mạng management hoặc exporter có isolation**, không chuyển thẳng bind sang wildcard.
-- Read-only operational account không được quyền truy cập **socket admin khác** trên cùng host.
-- Kiểm tra default config có mở thêm stats page/listener không.
-- Không coi `stats hide-version` là security boundary; nó chỉ giảm một phần thông tin hiển thị.
+- `/run/haproxy` and the socket have proper **owner/group and OS permissions**; `mode 660` does not itself restrict which group members have access.
+- The loopback stats listener cannot be accidentally forwarded by a public proxy.
+- If a remote metrics collector is needed on another host, use a **management network or isolated exporter**, never change the bind directly to a wildcard.
+- Read-only operational accounts cannot access any **separate admin socket** on the same host.
+- Verify whether default configs enable additional stats pages/listeners.
+- Do not treat `stats hide-version` as a security boundary; it merely reduces minor displayed metadata.
 
-### 11.3. Khi cần thao tác runtime
+### 11.3. When Runtime Operations Are Necessary
 
-Một người vận hành có thể cần thao tác theo runbook như **drain một backend** để bảo trì. Nên:
+An operator may need a runbook operation such as **draining a backend** for maintenance. Best practices:
 
-1. Dùng identity riêng, PAM/JIT và change approval.
-2. Tiếp cận socket/Runtime API qua bastion hoặc automation controller đã bảo vệ.
-3. Cấp level đúng tác vụ, không dùng `admin` cho monitoring.
-4. Ghi **người, lý do, backend, trước/sau, timestamp, outcome và rollback**.
-5. Xác minh thao tác ở data plane thực (drain/routing đã thay đổi).
-6. Không để socket runtime control ở volume mà ứng dụng không tin cậy có thể mount.
+1. Use an individual identity, PAM/JIT, and change approval.
+2. Access the socket/Runtime API through a hardened bastion or automation controller.
+3. Grant the exact privilege level needed for the task; never use `admin` for monitoring.
+4. Record **who, reason, backend, before/after state, timestamp, outcome, and rollback**.
+5. Verify the change on the actual data plane (confirming drain/routing updated).
+6. Never place runtime control sockets on volumes mountable by untrusted applications.
 
-## 12. Ví dụ Envoy: admin interface phải là bề mặt đặc biệt nhạy cảm
+## 12. Envoy Example: The Admin Interface Is an Especially Sensitive Surface
 
-### 12.1. Những đường dẫn đáng chú ý
+### 12.1. Notable Paths
 
-Tùy phiên bản và cấu hình, Envoy admin interface có thể cung cấp:
+Depending on version and configuration, Envoy's admin interface may expose:
 
-- `/stats` và thông tin metrics.
-- `/clusters`, `/listeners`, `/server_info`.
-- `/config_dump` và `/certs` phục vụ chẩn đoán.
-- `/logging` hoặc các endpoint thao tác log level.
-- Một số control endpoints như `/drain_listeners`, `/healthcheck/fail`, `/quitquitquit`, `/runtime_modify`.
+- `/stats` and metrics data.
+- `/clusters`, `/listeners`, and `/server_info`.
+- `/config_dump` and `/certs` for diagnostics.
+- `/logging` or endpoints manipulating log levels.
+- Control endpoints such as `/drain_listeners`, `/healthcheck/fail`, `/quitquitquit`, and `/runtime_modify`.
 
-Danh sách này **chỉ để nhận diện quyền và ưu tiên bảo vệ**, không phải hướng dẫn gọi lệnh thay đổi proxy. Những endpoint cụ thể và phương thức HTTP có thể khác giữa phiên bản; cần đối chiếu tài liệu Envoy đang chạy.
+This list is **solely for identifying privilege scope and protection priorities**, not instructions for invoking proxy mutation commands. Specific endpoints and HTTP methods vary across releases; consult the running Envoy version's documentation.
 
-### 12.2. Pattern cấu hình mạng
+### 12.2. Network Configuration Pattern
 
 ```yaml
-# Phần cấu hình minh họa; cần phù hợp version Envoy và hệ log.
+# Illustrative configuration snippet; adapt to Envoy version and logging setup.
 admin:
   access_log_path: /var/log/envoy/admin-access.log
   address:
@@ -527,89 +527,89 @@ admin:
       port_value: 9901
 ```
 
-Mục tiêu là **không bind admin ra network công cộng**. Cần thêm:
+The goal is **not binding admin to public networks**. Additionally:
 
-- Quyền log directory và rotation phù hợp.
-- Không expose port admin qua Service/NodePort/Ingress/sidecar route.
-- Phân quyền local/sidecar/container; nếu product/deployment hỗ trợ UDS thì có thể cân nhắc UDS và ACL.
-- Cung cấp metrics bằng exporter hoặc endpoint có scope hẹp hơn, không giao toàn bộ admin API cho monitoring.
-- Xem khả năng SSRF từ các workload cùng namespace/host.
-- Với nhiều Envoy replicas, xác minh **mọi replica** giữ admin interface private, không chỉ một node.
+- Configure proper log directory permissions and rotation.
+- Do not expose the admin port via Service/NodePort/Ingress/sidecar routes.
+- Enforce local/sidecar/container permissions; where supported by the product/deployment, consider UDS with ACLs.
+- Serve metrics via a dedicated exporter or narrower endpoint rather than handing the full admin API to monitoring.
+- Evaluate SSRF exposure from workloads in the same namespace/host.
+- Across multiple Envoy replicas, verify that **every replica** keeps the admin interface private, not just one node.
 
-### 12.3. Vì sao không bảo vệ bằng “secret path”?
+### 12.3. Why Not Protect with a "Secret Path"?
 
-Một attacker biết URL admin có thể thử các endpoint chẩn đoán hoặc điều khiển khác nếu routing mở. **Đổi đường dẫn `/stats` thành một chuỗi khó đoán không thay authorization**. Bản chất rủi ro nằm ở **reachability và năng lực endpoint**.
+An attacker who discovers the admin URL can probe other diagnostic or control endpoints if routing is open. **Renaming `/stats` to a hard-to-guess string does not replace authorization**. The true risk lies in **reachability and endpoint capabilities**.
 
-Nếu frontend đưa ra trang public diagnostics riêng, chỉ nên tạo **tập dữ liệu đã lọc**, không reverse proxy tất cả yêu cầu vào admin listener.
+If a frontend exposes a public diagnostics page, generate only a **filtered dataset** rather than reverse-proxying all requests to the admin listener.
 
-## 13. Traefik và dashboard/API: insecure exposure là điểm cần kiểm soát
+## 13. Traefik and Dashboard/API: Insecure Exposure Is a Primary Control Point
 
-Với Traefik, dashboard/API có thể được truy cập thông qua một service nội bộ của Traefik và các router/middleware theo cấu hình. Một số mẫu triển khai hỗ trợ tùy chọn **`api.insecure`** để expose giao diện theo cách phục vụ phát triển.
+In Traefik, the dashboard/API can be accessed via an internal Traefik service and configured routers/middlewares. Some deployment patterns support an **`api.insecure`** option that exposes the interface for development convenience.
 
-Trong production:
+In production:
 
-1. **Không bật insecure dashboard/API public** như một cách quản trị thường lệ.
-2. Nếu dùng dashboard/API, định tuyến **qua entrypoint quản trị** riêng, không qua public frontend mặc định.
-3. Dùng TLS, IdP/gateway auth, RBAC nếu khả dụng, MFA/managed device và firewall private network.
-4. Áp policy cho **toàn bộ dashboard và API paths**, không chỉ trang HTML; một dashboard hiển thị dữ liệu có thể gọi API phía sau.
-5. Không dùng **quy tắc Host theo tên** làm biện pháp truy cập duy nhất; HTTP Host do client khai và không phải danh tính.
-6. Không dùng middleware `BasicAuth` làm lớp duy nhất cho endpoint mutation nhạy cảm trên Internet.
-7. Kiểm tra `api@internal`, IngressRoute, router priority, entrypoints và TCP/UDP/IPv6 listeners theo phiên bản sản phẩm.
-8. Tách quyền quan sát và quyền thay cấu hình thông qua GitOps/cloud/CI pipeline khi có thể.
+1. **Do not enable public insecure dashboard/API** as a routine management method.
+2. If using the dashboard/API, route it **through a dedicated management entrypoint**, never the default public frontend.
+3. Enforce TLS, IdP/gateway auth, RBAC where available, MFA/managed devices, and private network firewalls.
+4. Apply policies to **all dashboard and API paths**, not just the HTML page; a data-rendering dashboard calls backend APIs.
+5. Never rely on **name-based Host rules** as the sole access control; HTTP Host is client-supplied and is not an identity.
+6. Never use `BasicAuth` middleware as the single defense layer for sensitive mutation endpoints on the Internet.
+7. Audit `api@internal`, IngressRoutes, router priorities, entrypoints, and TCP/UDP/IPv6 listeners per product version.
+8. Separate observability permissions from configuration-change permissions via GitOps/cloud/CI pipelines whenever possible.
 
-**Cấu hình vendor-specific cần được kiểm chứng theo phiên bản Traefik đang triển khai**; bài học chủ yếu thiết kế trust boundary và cách xác minh thay vì đưa file cấu hình giả định hoạt động ở mọi release.
+**Vendor-specific configurations must be verified against the deployed Traefik release**; this lesson focuses on trust boundary design and verification rather than providing a config file assumed to work across every version.
 
-## 14. Health checks, metrics và debug: mức bảo vệ không như nhau
+## 14. Health Checks, Metrics, and Debug: Protection Levels Are Not Identical
 
-### 14.1. Phân loại theo quyền và dữ liệu
+### 14.1. Classification by Privilege and Data
 
-| Loại endpoint | Ví dụ nội dung | Rủi ro | Bảo vệ điển hình |
+| Endpoint Type | Example Content | Risk | Typical Protection |
 |---|---|---|---|
-| **Liveness** | Process có sống không | Thấp hơn nếu chỉ trả boolean/tối thiểu | Probe nội bộ; không cần expose public |
-| **Readiness** | Instance có sẵn sàng nhận traffic | Có thể làm lộ topology/operation | Orchestrator/monitoring-only |
-| **Minimal health** | `OK` hoặc code trạng thái | Ít thông tin nhưng có thể bị lạm dụng | Rate limit, service scope, path riêng |
-| **Metrics** | Counters, labels, backend names, client stats | Có thể tiết lộ nội bộ, tenant, traffic | Private collector, read-only, label hygiene |
-| **Detailed stats** | Pool membership, IP và failure reason | Lộ topology hoặc capacity | Authenticated support role |
-| **Config dump** | Listener/cluster/cert metadata và các tùy chọn | Rất nhạy cảm; khả năng lộ secret | Không expose; admin JIT và redaction |
-| **Runtime mutation** | Thay backend, drain, config flags, shutdown | Mất dịch vụ / tampering | Quyền cao, audit/change control |
-| **Debug/profiling** | Heap/profile/stack hoặc runtime info | Rò dữ liệu, DoS, overhead | Local/time-limited, approval |
+| **Liveness** | Is the process alive? | Lower if returning boolean/minimal status | Internal probes; no public exposure needed |
+| **Readiness** | Is the instance ready for traffic? | Can disclose topology/operational state | Orchestrator/monitoring-only |
+| **Minimal health** | `OK` or status code | Minimal info, though still abusable | Rate limit, service scope, separate path |
+| **Metrics** | Counters, labels, backend names, client stats | Can leak internals, tenants, traffic patterns | Private collector, read-only, label hygiene |
+| **Detailed stats** | Pool membership, IPs, failure reasons | Exposes topology or capacity | Authenticated support role |
+| **Config dump** | Listener/cluster/cert metadata and options | Highly sensitive; potential secret leakage | Never public; JIT admin and redaction |
+| **Runtime mutation** | Backend edits, drain, config flags, shutdown | Service outage / tampering | Elevated privilege, audit/change control |
+| **Debug/profiling** | Heap/profile/stack or runtime info | Data leak, DoS, performance overhead | Local/time-limited, approval required |
 
-Không phải mọi probe đều có thể dùng user login/mTLS: kubelet hoặc load balancer có thể cần gọi tự động. **Ngoại lệ cho health** nên giới hạn đến **nguồn hạ tầng, endpoint chỉ đọc, payload tối thiểu và network path xác định**, thay vì mở toàn bộ management listener.
+Not every automated probe can perform user login or mTLS: kubelets or load balancers often require automated checks. **Health probe exceptions** should be scoped to **infrastructure sources, read-only endpoints, minimal payloads, and defined network paths**, rather than opening the entire management listener.
 
-### 14.2. Metrics thường bị phơi quá rộng
+### 14.2. Metrics Are Commonly Over-Exposed
 
-Metrics có thể chứa:
+Metrics can reveal:
 
-- Tên backend và địa chỉ IP trong zone nội bộ.
-- Tenant labels, request volume, error spikes và throughput.
-- Software version, config revision, certificate expiry.
-- Tên route, method/path class và môi trường deployment.
+- Backend names and IP addresses in internal zones.
+- Tenant labels, request volumes, error spikes, and throughput.
+- Software versions, config revisions, and certificate expiration.
+- Route names, method/path classes, and deployment environments.
 
-Cần quản trị label cardinality và dữ liệu nhạy cảm; không đưa token, customer IDs hoặc full URLs chứa bí mật vào metrics. Với endpoint scrape, dùng **monitoring identity và private endpoint**, và tránh gắn quyền mutation chỉ vì exporter cần stats.
+Manage label cardinality and sensitive data; never put tokens, customer IDs, or full URLs containing secrets into metrics. For scrape endpoints, use a **monitoring identity and private endpoint**, and avoid granting mutation rights just because an exporter needs stats.
 
-### 14.3. Readiness không phải auth gateway
+### 14.3. Readiness Is Not an Auth Gateway
 
-Một orchestration platform có thể probe `/ready` mà không có user auth, nhưng **đường readiness không được trở thành proxy vào `/admin`**. Phân tách listener/route và xác minh các handler không dùng chung quyền với control API.
+An orchestration platform may probe `/ready` without user authentication, yet **the readiness path must never become a proxy into `/admin`**. Separate listeners/routes and verify handlers do not share permissions with control APIs.
 
-**Xác minh health probe hoạt động** sau khi khóa admin; nếu vô tình chặn cả liveness/readiness, hệ thống có thể tự restart hoặc remove backend hàng loạt.
+**Verify health probes still work** after locking down admin access; inadvertently blocking liveness/readiness can trigger mass restarts or backend eviction.
 
-## 15. Kubernetes, ingress controller và đường tới admin port
+## 15. Kubernetes, Ingress Controllers, and Paths to Admin Ports
 
-### 15.1. Những đối tượng cần phân biệt
+### 15.1. Objects to Distinguish
 
-Trong Kubernetes, đường điều khiển có thể xuất hiện ở:
+In Kubernetes, control paths can exist across:
 
-- **Pod/container port**: Envoy/HAProxy/Traefik/Nginx metrics hoặc admin server mở trong network namespace của pod.
-- **Service ClusterIP**: đưa một cổng nội bộ tới các pod khác trong cluster.
-- **Service NodePort/LoadBalancer**: có thể làm cổng xuất hiện ngoài cluster tùy hạ tầng và firewall.
-- **Ingress/Gateway API route**: đưa HTTP/TLS service tới client qua gateway.
-- **Control API của Kubernetes**: cho phép người có quyền thay Deployment, Service, Secret, ConfigMap, Ingress và policy.
-- **Port-forward/exec**: quyền đi qua API server để tương tác với pod; đây là một đường truy cập **khác** với internet-facing ingress.
-- **Service mesh/xDS controller**: có khả năng phân phối routing/policy xuống proxy sidecar hoặc gateway.
+- **Pod/container port**: Envoy/HAProxy/Traefik/Nginx metrics or admin server listening inside the pod network namespace.
+- **Service ClusterIP**: exposes an internal port to other pods in the cluster.
+- **Service NodePort/LoadBalancer**: can expose ports outside the cluster depending on infrastructure and firewalls.
+- **Ingress/Gateway API route**: routes HTTP/TLS services to clients through the gateway.
+- **Kubernetes Control API**: lets authorized principals modify Deployments, Services, Secrets, ConfigMaps, Ingresses, and policies.
+- **Port-forward/exec**: permissions traversing the API server to interact with pods; this is a **distinct** access path from Internet-facing ingress.
+- **Service mesh/xDS controller**: distributes routing/policy down to proxy sidecars or gateways.
 
-**Không suy “port không được expose qua Ingress” đồng nghĩa “chỉ admin mới dùng được”.** Các pod cùng namespace, workload khác hoặc người được cấp quyền port-forward có thể vẫn reach.
+**Never assume "port is not exposed via Ingress" means "only admins can use it."** Pods in the same namespace, other workloads, or principals with port-forward rights may still reach it.
 
-### 15.2. Một ví dụ lỗi kiến trúc
+### 15.2. Example Architectural Flaw
 
 ```text
 Deployment:
@@ -625,77 +625,77 @@ Service:
 Ingress:
   public hostname -> Service:443
 
-Những điều cần hỏi:
-- Workload khác có thể truy cập Service:9901 không?
-- Port 9901 có bị NodePort/LoadBalancer expose ở đâu không?
-- Quyền port-forward/exec của người dùng đã được giới hạn chưa?
-- Admin còn được bind trên localhost và các interface khác không?
+Questions to ask:
+- Can other workloads reach Service:9901?
+- Is port 9901 exposed via NodePort/LoadBalancer anywhere?
+- Are user port-forward/exec permissions restricted?
+- Is admin still bound on localhost and other interfaces?
 ```
 
-Mặc dù ingress chỉ trỏ 443, một Service nội bộ cho 9901 vẫn có thể lộ control surface cho nhiều pod nếu **network policy không giới hạn**.
+Even though the Ingress points only to 443, an internal Service on 9901 can still expose the control surface to many pods if **network policies do not restrict it**.
 
-### 15.3. Các lớp bảo vệ trong cluster
+### 15.3. Protection Layers Inside the Cluster
 
-1. **Không khai báo admin port trong Service/Ingress public**, trừ thiết kế quản trị được thẩm định đầy đủ.
-2. Bind admin loopback hoặc UDS khi kiến trúc cho phép; cân nhắc thực tế **pod network namespace**.
-3. Tách workload controller/admin vào **namespace/security zone** thích hợp, không kỳ vọng namespace tự là firewall.
-4. Cấu hình **Kubernetes NetworkPolicy/CNI policy** hỗ trợ, với default deny và allow từ monitoring/controller thực sự cần.
-5. Giới hạn Kubernetes **RBAC** đối với thay Deployment/Service/Ingress, đọc Secret, `pods/exec` và `pods/portforward`.
-6. Giảm quyền **ServiceAccount token** và workload identity, không mount token không cần thiết.
-7. Không chạy proxy/container với `privileged` hoặc `hostNetwork` nếu không có yêu cầu được duyệt.
-8. Tách secret chứa admin token/TLS key khỏi container ứng dụng và exporter không cần.
-9. Quản lý qua **GitOps/CI** với review/audit, không sửa trực tiếp cấu hình production khi không có change.
-10. Theo dõi network policy và config drift sau khi Helm/chart/CRD/controller được nâng cấp.
+1. **Do not declare admin ports in public Services/Ingresses**, absent a thoroughly vetted management design.
+2. Bind admin to loopback or UDS where architecture allows; consider the realities of the **pod network namespace**.
+3. Separate controller/admin workloads into appropriate **namespaces/security zones**, without expecting a namespace alone to act as a firewall.
+4. Configure supporting **Kubernetes NetworkPolicy/CNI policies** with default deny, allowing only genuinely needed monitoring/controller sources.
+5. Restrict Kubernetes **RBAC** for modifying Deployments/Services/Ingresses, reading Secrets, `pods/exec`, and `pods/portforward`.
+6. Minimize **ServiceAccount token** privileges and workload identities; avoid mounting unnecessary tokens.
+7. Never run proxy/containers with `privileged` or `hostNetwork` without formal approval.
+8. Isolate secrets holding admin tokens/TLS keys from application containers and exporters that do not need them.
+9. Manage via **GitOps/CI** with review/audit; do not directly edit production config outside change control.
+10. Monitor network policies and config drift after upgrading Helm charts/CRDs/controllers.
 
-**NetworkPolicy không phải biện pháp đủ cho tất cả lưu lượng** (ví dụ loopback cùng pod hoặc trường hợp CNI không triển khai đúng). Cần thử từ những vị trí **được phép trong lab** và kiểm tra hiệu quả thực tế.
+**NetworkPolicy is not sufficient for all traffic** (such as intra-pod loopback or improperly enforced CNI implementations). Test from **authorized lab vantage points** to confirm actual enforcement.
 
-## 16. Admin endpoint trong cloud và hệ thống cân bằng tải managed
+## 16. Admin Endpoints in Cloud and Managed Load Balancers
 
-### 16.1. Không phải cloud LB nào cũng có một admin URL
+### 16.1. Not Every Cloud LB Has an Admin URL
 
-Với managed load balancer, control plane có thể là **cloud API/console** thay vì một socket trên appliance. Dù listener HTTPS phục vụ khách hàng đã an toàn, người có quyền cloud API rộng có thể:
+For managed load balancers, the control plane may be the **cloud API/console** instead of an appliance socket. Even when the customer-facing HTTPS listener is secure, an identity with overly broad cloud API permissions can:
 
-- Thay listener, TLS certificate hoặc default action.
-- Chuyển target group hoặc backend sang hạ tầng khác.
-- Sửa firewall/security group/network ACL hoặc private endpoint.
-- Bỏ health check, thay routing, WAF/security policies.
-- Đọc thông tin topology, logging hoặc cấu hình nhạy cảm.
-- Tạo access key/service principal mới nếu IAM cho phép.
+- Alter listeners, TLS certificates, or default actions.
+- Redirect target groups or backends to different infrastructure.
+- Modify firewalls/security groups/network ACLs or private endpoints.
+- Remove health checks or alter routing, WAF, or security policies.
+- Read topology, logging, or sensitive configuration details.
+- Create new access keys/service principals if IAM allows.
 
-Vì vậy, phạm vi bảo vệ gồm **cloud identity/control plane**, không chỉ inbound firewall đến proxy process.
+Therefore, protection scope encompasses **cloud identity/control planes**, not merely inbound firewalls to the proxy process.
 
-### 16.2. Kiểm soát cloud API và console
+### 16.2. Cloud API and Console Controls
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 |---|---|
-| **IAM least privilege** | Chỉ cho read-only monitoring, change approver hoặc automation đúng tài nguyên |
-| **MFA/SSO và conditional access** | Xác minh admin, thiết bị và ngữ cảnh rủi ro |
-| **PAM/JIT** | Giới hạn đặc quyền thay LB/cert/route theo thời gian |
-| **IaC/GitOps + review** | Chống config drift và cho rollback có audit |
-| **Private connectivity khi có** | Hạn chế đường gọi API/quản trị theo yêu cầu kiến trúc |
-| **Change/audit logs** | Biết ai đổi listener, target, cert, security group |
-| **Key/service account rotation** | Hạn chế tuổi thọ credential quản trị |
-| **Guardrails/policy-as-code** | Phát hiện hoặc từ chối public exposure ngoài ý muốn |
-| **Cross-account/tenant review** | Đảm bảo principal ở tài khoản khác không có quyền quá mức |
+| **IAM least privilege** | Permit only read-only monitoring, change approvers, or resource-scoped automation |
+| **MFA/SSO and conditional access** | Verify admins, devices, and risk context |
+| **PAM/JIT** | Time-bound privileges to modify LBs/certs/routes |
+| **IaC/GitOps + review** | Prevent config drift and ensure auditable rollbacks |
+| **Private connectivity where available** | Restrict API/management call paths per architectural requirements |
+| **Change/audit logs** | Track who changed listeners, targets, certs, and security groups |
+| **Key/service account rotation** | Limit lifetime of administrative credentials |
+| **Guardrails/policy-as-code** | Detect or reject unintended public exposures |
+| **Cross-account/tenant review** | Ensure principals in external accounts do not hold excessive rights |
 
-**Không dùng thuật ngữ “cloud-managed” để mặc định nhà cung cấp tự lo phân quyền của tổ chức.** Tổ chức vẫn phải quản lý IAM, secret, network route, configuration và audit.
+**Do not assume "cloud-managed" means the provider handles your organization's authorization.** The organization remains responsible for IAM, secrets, network paths, configuration, and auditing.
 
-### 16.3. Các failure mode của HA và DR
+### 16.3. HA and DR Failure Modes
 
-- Standby LB có **admin policy khác** với active.
-- DR site còn API key hoặc mật khẩu đã được thu hồi ở site chính.
-- Một node được restore từ backup và mở lại wildcard admin listener.
-- IaC áp lại template cũ chứa `api.insecure=true` hoặc stats endpoint công cộng.
-- Cập nhật routing để cứu outage vô tình vượt qua WAF/ZTNA.
-- Monitoring chỉ kiểm tra primary, bỏ sót admin listener ở region phụ.
+- Standby LB holds a **different admin policy** than the active node.
+- DR site retains API keys or passwords already revoked at the primary site.
+- A node restored from backup re-opens a wildcard admin listener.
+- IaC re-applies an older template containing `api.insecure=true` or a public stats endpoint.
+- Emergency routing updates during an outage inadvertently bypass WAF/ZTNA.
+- Monitoring checks only the primary region, missing an admin listener in a secondary region.
 
-Nghiệm thu phải kiểm tra **mọi node, site, region, standby và đường quản trị dự phòng**, không chỉ frontend đang chịu traffic.
+Acceptance testing must inspect **all nodes, sites, regions, standbys, and fallback management paths**, not solely the traffic-serving frontend.
 
-## 17. Những đường bypass cần kiểm tra
+## 17. Bypass Paths to Verify
 
-### 17.1. Default vhost, SNI và HTTP routing
+### 17.1. Default Vhost, SNI, and HTTP Routing
 
-Giả sử proxy có:
+Suppose a proxy defines:
 
 ```text
 public.example.test -> public app
@@ -703,69 +703,69 @@ admin.internal.test -> admin UI
 Default listener  :443
 ```
 
-Nếu default vhost hoặc wildcard host route tới admin, việc **không xuất bản DNS `admin.internal.test`** không bảo vệ endpoint. SNI là metadata trong TLS ClientHello, còn HTTP `Host`/`:authority` có thể do client gửi; cả hai không phải bằng chứng user được quyền admin.
+If the default vhost or wildcard host routes to admin, **withholding public DNS for `admin.internal.test`** does not protect the endpoint. SNI is metadata inside the TLS ClientHello, while HTTP `Host`/`:authority` is client-supplied; neither proves the user is entitled to admin access.
 
-Khi bảo vệ một admin UI qua ingress:
+When protecting an admin UI through ingress:
 
-- Chỉ route qua **management entrypoint** tách biệt khi có thể.
-- Không có public default route tới admin.
-- Bảo vệ **cả UI lẫn API/action endpoints** bằng cùng chính sách.
-- Giới hạn Host/authority, nhưng không coi đó là authorization.
-- Kiểm thử HTTP/1.1, HTTP/2 và HTTP/3/QUIC khi có hỗ trợ.
-- Tránh để path rewrite, redirect hoặc upstream fallback đi tới admin listener sai.
-- Với HTTP/2 connection coalescing, đánh giá các origin được phép thay vì ép SNI luôn bằng authority một cách không phù hợp.
-- Xem khả năng ECH che inner SNI: một TCP middlebox không thể luôn phân loại origin dựa trên cleartext SNI.
+- Route exclusively via a dedicated **management entrypoint** wherever possible.
+- Never allow a public default route to reach admin.
+- Protect **both UI and API/action endpoints** under the same policy.
+- Constrain Host/authority, without treating it as authorization.
+- Test HTTP/1.1, HTTP/2, and HTTP/3/QUIC where supported.
+- Prevent path rewrites, redirects, or upstream fallbacks from landing on the wrong admin listener.
+- For HTTP/2 connection coalescing, evaluate permitted origins rather than inappropriately forcing SNI to always equal authority.
+- Consider ECH concealing inner SNI: a TCP middlebox cannot always classify origins based on cleartext SNI alone.
 
-### 17.2. IPv4, IPv6, NAT và overlay
+### 17.2. IPv4, IPv6, NAT, and Overlays
 
-Nếu chặn `127.0.0.1` khỏi public không đồng nghĩa đã kiểm soát:
+Blocking `127.0.0.1` from public access does not mean you have controlled:
 
-- `::1` và IPv6 global/ULA của host.
-- Docker/Kubernetes published port và host firewall.
-- Public LB/NAT mapping tới private management IP.
-- VPN remote-user pool được route vào MGMT VLAN rộng hơn dự kiến.
-- Cloud VPC peering, private link, transit gateway và service mesh.
-- Jump host có quyền forward TCP vào admin port cho mọi user.
-- Unix socket bị mount vào container/sidecar có thể bị compromise.
+- `::1` and host global/ULA IPv6 addresses.
+- Docker/Kubernetes published ports and host firewalls.
+- Public LB/NAT mappings pointing to private management IPs.
+- Remote-user VPN pools routed into the MGMT VLAN more broadly than intended.
+- Cloud VPC peering, private links, transit gateways, and service meshes.
+- Jump hosts allowing arbitrary user TCP forwarding to admin ports.
+- Unix sockets mounted into potentially compromisable containers/sidecars.
 
-Cần lập sơ đồ **tất cả đường khả dĩ từ source zone tới admin endpoint**, rồi kiểm tra bằng PEP logs và các phiên thử nghiệm đã được cấp phép.
+Map **every possible path from source zones to admin endpoints**, then verify against PEP logs and authorized test sessions.
 
-### 17.3. SSRF và request proxying tới admin
+### 17.3. SSRF and Request Proxying to Admin
 
-**Server-Side Request Forgery (SSRF)** có thể làm server gửi request tới địa chỉ mà client trực tiếp không reach. Ví dụ một ứng dụng nhận URL của người dùng rồi **fetch URL tùy ý**; nếu ứng dụng chạy trên cùng host/pod hoặc có route tới admin API, nó có thể trở thành đường vòng.
+**Server-Side Request Forgery (SSRF)** can cause a server to issue requests toward addresses a client cannot reach directly. For example, an application accepting user URLs to **fetch arbitrary URLs**; if hosted on the same node/pod or routed to the admin API, it can serve as a bypass vector.
 
-Giảm thiểu:
+Mitigations:
 
-1. Không đặt admin API ở mạng mà workload internet-facing không đáng tin có thể reach.
-2. Dùng UDS permissions, process isolation và container policy.
-3. Đối với chức năng fetch URL, dùng **destination allowlist**, chặn loopback/private/link-local/metadata endpoints theo ngữ cảnh, xác thực lại sau redirect và xử lý DNS/IP resolution cẩn thận.
-4. Không cho public proxy/URL fetcher hỗ trợ arbitrary HTTP methods tới nội bộ.
-5. Hạn chế quyền của workload service accounts và chặn outbound tới management plane.
-6. Theo dõi các kết nối bất thường từ app workload tới admin interface.
-7. Không coi SSRF là đã xử lý chỉ bằng chặn dải RFC1918 — còn IPv6, DNS rebinding, overlay, UDS/metadata và đường đặc thù nền tảng.
+1. Keep admin APIs off networks reachable by untrusted Internet-facing workloads.
+2. Enforce UDS permissions, process isolation, and container policies.
+3. For URL-fetching features, apply a **destination allowlist**, contextually block loopback/private/link-local/metadata endpoints, re-validate after redirects, and handle DNS/IP resolution carefully.
+4. Prohibit public proxies/URL fetchers from issuing arbitrary HTTP methods internally.
+5. Restrict workload service account permissions and block outbound egress toward the management plane.
+6. Monitor anomalous connections from app workloads toward admin interfaces.
+7. Never consider SSRF solved merely by blocking RFC1918 ranges—account for IPv6, DNS rebinding, overlays, UDS/metadata, and platform-specific paths.
 
-**Đây là hướng phòng vệ**, không yêu cầu tạo payload SSRF hoặc thực hiện kiểm thử xâm nhập trên hệ thống ngoài phạm vi.
+**This is defensive guidance**, not a directive to craft SSRF payloads or perform penetration testing on out-of-scope systems.
 
-## 18. Runtime mutation và thay đổi cấu hình: kiểm soát riêng
+## 18. Runtime Mutation and Configuration Changes: Separate Controls
 
-### 18.1. Phân loại quyền theo tác động
+### 18.1. Privilege Classification by Impact
 
-| Nhóm thao tác | Tác động | Quyền khuyến nghị |
+| Operation Group | Impact | Recommended Privilege |
 |---|---|---|
-| Xem liveness cơ bản | Cung cấp trạng thái đơn giản | Probe identity với scope hẹp |
-| Đọc counters/metrics | Lộ một phần thông tin vận hành | Monitoring-only |
-| Đọc config dump/certs | Lộ topology, identity, metadata nhạy cảm | Support/JIT hoặc forensic role |
-| Thay logging verbosity | Có thể tăng tải và lộ thêm thông tin | Operator có audit/thời hạn |
-| Thay trọng số/disable/drain backend | Ảnh hưởng traffic routing/availability | Change-approved operator |
-| Reload/restart/terminate process | Có thể làm gián đoạn nhiều dịch vụ | Privileged operator/automation có HA |
-| Thay listener/certificate/route | Có thể lộ app hoặc chuyển traffic sai | Reviewed configuration pipeline |
-| Thay identity/rule/WAF | Có thể tạo security bypass | Security change approval riêng |
+| Basic liveness read | Provides simple status | Narrowly scoped probe identity |
+| Read counters/metrics | Discloses partial operational details | Monitoring-only |
+| Read config dump/certs | Discloses topology, identities, sensitive metadata | Support/JIT or forensic role |
+| Change logging verbosity | May increase load and leak extra details | Audited/time-bound operator |
+| Adjust weight/disable/drain backend | Affects traffic routing/availability | Change-approved operator |
+| Reload/restart/terminate process | Can disrupt multiple services | Privileged operator/automation with HA |
+| Change listener/certificate/route | Can expose apps or misdirect traffic | Reviewed configuration pipeline |
+| Change identity/rules/WAF | Can introduce a security bypass | Dedicated security change approval |
 
-Một số sản phẩm không có RBAC chi tiết cho từng API verb. Khi đó **không cấp direct access** cho nhóm read-only; dùng exporter/filtering API/gateway tách biệt hoặc automation broker chỉ cung cấp tập thao tác được duyệt.
+Some products lack granular per-API-verb RBAC. In such cases, **do not grant direct access** to read-only roles; use an isolated exporter/filtering API/gateway or an automation broker exposing only the approved action set.
 
-### 18.2. Thao tác runtime phải có “ý định và thực thi”
+### 18.2. Runtime Operations Require Both "Intent and Verification"
 
-Giả sử operator muốn drain một backend trước khi bảo trì:
+Suppose an operator wants to drain a backend prior to maintenance:
 
 ```text
 Change ticket -> Authorized operator -> Approved action broker
@@ -773,46 +773,46 @@ Change ticket -> Authorized operator -> Approved action broker
        -> Connection/application health check -> Audit/rollback
 ```
 
-Không chỉ ghi “command accepted”. Cần xác minh:
+Do not merely record "command accepted." Verify:
 
-- Backend thực sự đang drain hay đã bị disable?
-- Các connection/session hiện hữu được xử lý đúng như kỳ vọng?
-- Traffic mới chuyển đi theo load-balancing policy?
-- Có tăng lỗi 502/503/timeout hoặc giảm capacity?
-- Thao tác có bị ghi đè khi control-plane config sync/redeploy không?
-- Có thể rollback an toàn và đúng phiên bản không?
+- Is the backend genuinely draining or disabled?
+- Are existing connections/sessions handled as expected?
+- Is new traffic shifting according to the load-balancing policy?
+- Are 502/503/timeout errors rising or capacity dropping?
+- Could control-plane config sync/redeploy overwrite the runtime action?
+- Can it be rolled back safely to the exact prior version?
 
-**Không chạy trực tiếp các admin mutation commands trong ví dụ học tập.** Mọi thao tác thực tế cần change được phê duyệt và chính sách an toàn sản phẩm.
+**Never run admin mutation commands directly in educational examples.** Real operations require approved changes and product-specific safety controls.
 
-## 19. Cấu hình bất biến, CI/CD và chống config drift
+## 19. Immutable Configuration, CI/CD, and Preventing Config Drift
 
-### 19.1. Vì sao không nên “sửa tay cho nhanh”?
+### 19.1. Why Avoid "Quick Manual Fixes"?
 
-Nếu một admin API cho phép sửa runtime, nhưng repo cấu hình vẫn giữ trạng thái cũ, lần restart/rollout tiếp theo có thể:
+If an admin API allows runtime edits while the configuration repository keeps the old state, the next restart or rollout can:
 
-- Mất hotfix vì IaC áp lại bản cũ.
-- Mở lại listener/dashboard từng được khóa.
-- Thay target group hoặc bỏ mất route/mTLS policy.
-- Tạo khác biệt giữa node active và standby.
-- Khiến SOC khó xác định ai chịu trách nhiệm thay đổi.
+- Lose hotfixes because IaC re-applies the older state.
+- Re-open listeners or dashboards that had been locked down.
+- Alter target groups or drop route/mTLS policies.
+- Create divergence between active and standby nodes.
+- Make it hard for the SOC to attribute responsibility for changes.
 
-### 19.2. Quy trình thay đổi an toàn
+### 19.2. Safe Change Workflow
 
-1. Xác định **business owner, traffic impact, admin-control impact** của thay đổi.
-2. Tạo cấu hình/proposal trên hệ quản lý version, có code review.
-3. Chạy **static validation**: syntax, policy-as-code, secret scanning và check lộ admin listener.
-4. Mô phỏng/lab kiểm tra **allow + deny**, HTTP/TLS, HA, IPv4/IPv6.
-5. Staging và canary dưới điều kiện có rollback.
-6. Rolling deployment trên nhiều node, giữ health/capacity.
-7. So **desired state với observed state** trên cả data và admin plane.
-8. Ghi audit, change ticket, policy version, certificates và owner.
-9. Theo dõi sau deploy: TLS handshake, 4xx/5xx, latency, health, admin access attempts.
-10. Thu hồi JIT grant/tạm mở firewall rule và đóng ticket khi đủ bằng chứng.
+1. Identify **business owner, traffic impact, and admin-control impact** of the change.
+2. Author the config/proposal in version control with code review.
+3. Run **static validation**: syntax, policy-as-code, secret scanning, and checks for exposed admin listeners.
+4. Simulate/lab test **allow + deny**, HTTP/TLS, HA, and IPv4/IPv6.
+5. Deploy to staging and canary with ready rollback conditions.
+6. Roll out incrementally across nodes while maintaining health/capacity.
+7. Compare **desired state vs. observed state** across both data and admin planes.
+8. Record audit details, change ticket, policy version, certificates, and owner.
+9. Monitor post-deploy: TLS handshakes, 4xx/5xx, latency, health, and admin access attempts.
+10. Revoke temporary JIT grants/firewall openings and close the ticket once evidence is complete.
 
-### 19.3. Mẫu policy-as-code mang tính minh họa
+### 19.3. Illustrative Policy-as-Code Example
 
 ```yaml
-# PSEUDOCODE; không phải chính sách chạy trực tiếp trên firewall.
+# PSEUDOCODE; not an executable firewall policy.
 policy_id: proxy-admin-protection-v1
 invariants:
   public_admin_listeners: 0
@@ -841,42 +841,42 @@ allow:
 default: deny
 ```
 
-**Không có một firewall nào tự hiểu các trường `mfa` hay `jit-grant` chỉ từ YAML này.** Cần IdP/PAM/PEP tích hợp và bằng chứng enforcement. Đây là **ý định bảo mật**, không thay thế product-specific configuration.
+**No firewall natively understands fields like `mfa` or `jit-grant` from this YAML alone.** IdP/PAM/PEP integration and enforcement evidence are required. This expresses **security intent**, not a substitute for product-specific configuration.
 
-## 20. Logging, audit và phát hiện bất thường
+## 20. Logging, Auditing, and Anomaly Detection
 
-### 20.1. Cần log điều gì?
+### 20.1. What Should Be Logged?
 
-| Nguồn | Bằng chứng hữu ích | Lưu ý |
+| Source | Useful Evidence | Notes |
 |---|---|---|
-| Bastion/ZTNA/PAM | User/device, MFA, session ID, JIT grant, destination | Không ghi mật khẩu/token thô |
-| Admin access gateway | Request path/method, authenticated identity, decision, policy version | Mọi UI và API route phải có protection |
-| Proxy admin API/socket | Action type, target backend/listener, result, caller identity khi có | Local socket có thể không tự ghi named user; cần broker |
-| Proxy config pipeline | Commit/revision, reviewer, approval, deploy timestamp | Liên kết revision với instance thực |
-| OS/container audit | Process identity, socket access, secret mount, service restart | Giới hạn dữ liệu nhạy cảm |
-| Kubernetes audit | RBAC principal, port-forward, exec, Service/Ingress/Secret edits | Không suy một API call đã thay data plane |
-| Cloud audit | IAM principal, LB listener/cert/target/policy change | Xem cả cross-account roles |
-| Firewall/flow | Source/dest zone/IP/port, allow/deny, timestamp | Mapping NAT/VPN và IPv6 đầy đủ |
-| TLS/PKI | Admin certificate/issuer, handshake errors, cert rotation | Không ghi private key |
-| SIEM/NDR | Correlation giữa public requests và control plane reachability | Tránh suy từ IP NAT đơn lẻ |
+| Bastion/ZTNA/PAM | User/device, MFA, session ID, JIT grant, destination | Never log raw passwords/tokens |
+| Admin access gateway | Request path/method, authenticated identity, decision, policy version | Every UI and API route must be covered |
+| Proxy admin API/socket | Action type, target backend/listener, result, caller identity if available | Local sockets may not record named users automatically; use a broker |
+| Proxy config pipeline | Commit/revision, reviewer, approval, deploy timestamp | Link revisions to live instances |
+| OS/container audit | Process identity, socket access, secret mounts, service restarts | Restrict sensitive payloads |
+| Kubernetes audit | RBAC principal, port-forward, exec, Service/Ingress/Secret edits | Do not assume an API call already changed the data plane |
+| Cloud audit | IAM principal, LB listener/cert/target/policy changes | Check cross-account roles too |
+| Firewall/flow | Source/dest zone/IP/port, allow/deny, timestamp | Cover NAT/VPN mappings and IPv6 fully |
+| TLS/PKI | Admin certificate/issuer, handshake errors, cert rotation | Never log private keys |
+| SIEM/NDR | Correlation between public requests and control-plane reachability | Avoid inferring identity from single NAT IPs |
 
-### 20.2. Cảnh báo ưu tiên
+### 20.2. High-Priority Alerts
 
-- Admin endpoint có **listener trên interface công cộng** hoặc route Internet bất ngờ.
-- Thay `api.insecure`, `stats admin`, runtime privilege hoặc default listener ngoài change.
-- Tài khoản không đủ quyền gọi **mutation operations**.
-- Admin login ngoài cửa sổ JIT hoặc từ thiết bị không managed.
-- Khối lượng request tăng vào `/config_dump` hoặc các diagnostic nhạy cảm.
-- Một ứng dụng public backend bất ngờ kết nối tới loopback/admin subnet.
-- Kubernetes port-forward/exec hoặc cloud API control từ principal lạ.
-- Runtime config khác IaC desired state hoặc revision mới không có phê duyệt.
-- Admin endpoint vẫn reachable sau khi firewall/quarantine được áp.
-- HA/DR node xuất hiện một admin listener không có trong inventory.
-- **Mất log** từ access gateway/sock broker/cloud audit khi hệ thống vẫn đang chạy.
+- Admin endpoint opens a **listener on a public interface** or gains an unexpected Internet route.
+- Changes to `api.insecure`, `stats admin`, runtime privileges, or default listeners outside change windows.
+- Under-privileged accounts attempting **mutation operations**.
+- Admin logins outside a JIT window or from unmanaged devices.
+- Sudden request spikes targeting `/config_dump` or sensitive diagnostic paths.
+- A public backend application unexpectedly connecting to loopback/admin subnets.
+- Kubernetes port-forward/exec or cloud API control calls from unfamiliar principals.
+- Runtime configuration diverging from IaC desired state or unapproved revisions.
+- Admin endpoint remaining reachable after firewall/quarantine enforcement.
+- HA/DR nodes exposing an uninventoried admin listener.
+- **Log drop-offs** from access gateways/socket brokers/cloud audits while systems remain active.
 
-Đừng gắn nhãn malicious cho mọi admin request lạ. Một security scanner hợp lệ hoặc vận hành viên thay đổi khẩn cấp cũng có thể sinh tín hiệu; cần audit, change context và triage.
+Do not immediately label every unusual admin request malicious. Legitimate security scanners or engineers handling emergency changes can trigger signals too; apply audit logs, change context, and triage.
 
-### 20.3. Mẫu alert SIEM
+### 20.3. Sample SIEM Alert
 
 ```json
 {
@@ -898,52 +898,52 @@ default: deny
 }
 ```
 
-Địa chỉ `198.51.100.0/24` dùng cho **tài liệu**, không phải IP của một proxy đang tồn tại. Alert phải phân biệt rõ “config có vẻ lộ”, “network reachability xác nhận” và “admin authorization bypass xác nhận”.
+The `198.51.100.0/24` range is reserved for **documentation**, not an actual live proxy IP. Alerts should distinguish between "config appears exposed," "network reachability confirmed," and "admin authorization bypass confirmed."
 
-## 21. Runbook khi phát hiện admin endpoint bị lộ
+## 21. Runbook When an Admin Endpoint Exposure Is Detected
 
-### Giai đoạn A — Xác nhận mà không gây thay đổi
+### Phase A — Confirm Without Causing Changes
 
-1. Ghi proxy ID, sản phẩm/phiên bản, owner, listener **IP:port/UDS**, FQDN, route và timestamp UTC.
-2. Thu thập cấu hình, cloud/Kubernetes inventory, firewall/flow logs, không thử mutation endpoints.
-3. Xác định nguồn nào có thể reach: Internet, guest, internal user, BYOD, VPN, workload, monitoring.
-4. Xác định endpoint là **health, metrics, read-only, config dump hay runtime mutation**.
-5. Kiểm tra đường **public LB/NAT/Ingress/IPv6/QUIC/port-forward/overlay** và default virtual host.
-6. Đọc admin/gateway logs để biết có truy cập trái quyền, dữ liệu nhạy cảm được trả hoặc thay đổi runtime không.
-7. Tách **confirmed exposure** khỏi **confirmed compromise**; không gộp chung.
+1. Record proxy ID, product/version, owner, listener **IP:port/UDS**, FQDN, routes, and UTC timestamp.
+2. Gather configuration, cloud/Kubernetes inventories, and firewall/flow logs without invoking mutation endpoints.
+3. Determine which sources can reach it: Internet, guest, internal user, BYOD, VPN, workloads, monitoring.
+4. Classify whether the endpoint is **health, metrics, read-only, config dump, or runtime mutation**.
+5. Inspect **public LB/NAT/Ingress/IPv6/QUIC/port-forward/overlay** paths and default virtual hosts.
+6. Review admin/gateway logs to check for unauthorized access, sensitive data returned, or runtime changes.
+7. Separate **confirmed exposure** from **confirmed compromise**; do not conflate the two.
 
-### Giai đoạn B — Giảm rủi ro có kiểm soát
+### Phase B — Controlled Risk Reduction
 
-8. Với endpoint đang lộ, ưu tiên chặn **đường không được phép** ở đúng điểm (listener/network policy/firewall/Ingress) mà không làm hỏng data plane.
-9. Nếu có lộ credential/token, revoke/rotate theo chính sách; kiểm tra session/port-forward hiện hữu.
-10. Nếu nghi config tampering, so với version được duyệt và thực thi change/restore có kiểm soát.
-11. Nếu có runtime command gây ảnh hưởng backend, phối hợp incident commander và operations để cân bằng bảo mật với availability.
-12. Với product không có auth built-in, **không tạm “bật Basic Auth ở public gateway” và coi như xong** nếu vẫn có đường direct tới admin.
-13. Bảo toàn audit/change logs, hạn chế thao tác làm mất chứng cứ.
-14. Xác minh health của proxy và các backend sau thay đổi, tránh sự cố diện rộng.
+8. For an exposed endpoint, prioritize blocking **unauthorized paths** at the proper layer (listener/network policy/firewall/Ingress) without breaking the data plane.
+9. If credential/token leakage occurred, revoke/rotate per policy and inspect active sessions/port-forwards.
+10. If config tampering is suspected, compare against the approved version and execute a controlled change/restore.
+11. If runtime commands impacted backends, coordinate with the incident commander and operations to balance security and availability.
+12. For products lacking built-in auth, **never merely "enable Basic Auth on a public gateway" and consider it resolved** if direct paths to admin still exist.
+13. Preserve audit/change logs and avoid actions that destroy evidence.
+14. Verify proxy and backend health after changes to prevent widespread outages.
 
-### Giai đoạn C — Xác minh khôi phục
+### Phase C — Verify Recovery
 
-15. Kiểm tra **đường cho phép**: authorized admin/bastion vẫn dùng được chức năng hợp lệ.
-16. Kiểm tra **đường bị cấm**: guest/public/ordinary VPN/user workload không reach hoặc không có quyền.
-17. Kiểm tra **read-only monitor** vẫn scrape metrics ở phạm vi được cấp, không có mutation.
-18. Xem lại toàn bộ **IPv4/IPv6, cloud control API, K8s RBAC, socket mounts, HA/DR**.
-19. Đối chiếu config desired vs observed, audit principal và policy version.
-20. Đóng incident chỉ khi có bằng chứng không còn exposure trái chính sách và dịch vụ ổn định.
-21. Cập nhật template/IaC, CI checks, owner và alert để ngăn tái diễn.
+15. Test **allowed paths**: authorized admins/bastion can still perform legitimate functions.
+16. Test **denied paths**: guest/public/regular VPN/user workloads cannot reach or lack permission.
+17. Test **read-only monitors**: metrics scraping still works within scope without mutation access.
+18. Re-examine **IPv4/IPv6, cloud control APIs, K8s RBAC, socket mounts, and HA/DR**.
+19. Reconcile desired vs. observed config, audit principals, and policy versions.
+20. Close the incident only with proof that no policy-violating exposure remains and service is stable.
+21. Update templates/IaC, CI checks, ownership, and alerts to prevent recurrence.
 
-**Không xóa log hoặc restart hàng loạt proxy chỉ để làm biến mất trang admin** nếu chưa đánh giá tác động vận hành; cần có change/incident coordination và phương án khôi phục.
+**Never purge logs or mass-restart proxies solely to make an admin page vanish** before assessing operational impact; coordinate through change/incident processes with a recovery plan.
 
-## 22. Lab ngoại tuyến: mô hình hóa quyết định truy cập
+## 22. Offline Lab: Modeling Access Decisions
 
-Bài lab dùng dữ liệu **hoàn toàn giả lập**, không mở socket, không gửi HTTP request tới admin API thật và không thay đổi proxy.
+This lab uses **entirely simulated** data—it opens no sockets, sends no HTTP requests to live admin APIs, and modifies no proxies.
 
-### 22.1. Mô hình chính sách
+### 22.1. Policy Model
 
-Giả sử có:
+Assume:
 
 ```text
-Nguồn truy cập:
+Access sources:
   public_client      -> INTERNET
   employee           -> CORP
   monitoring_agent   -> MONITORING
@@ -951,24 +951,24 @@ Nguồn truy cập:
   operator           -> BASTION
   compromised_app    -> APP_WORKLOAD
 
-Tài nguyên:
+Resources:
   public_app
   health_minimal
   metrics_read
   proxy_admin_status
   proxy_admin_mutate
 
-Điều kiện:
-  Admin read: managed device + MFA + qua bastion.
-  Admin mutate: các điều kiện trên + JIT grant + ticket.
-  Monitor: workload identity, chỉ metrics_read.
-  Public app: cho client công cộng qua data plane.
+Conditions:
+  Admin read: managed device + MFA + via bastion.
+  Admin mutate: conditions above + JIT grant + ticket.
+  Monitor: workload identity, metrics_read only.
+  Public app: public clients via data plane.
   Unknown/other: deny.
 ```
 
-Chú ý: `managed_admin` là nhãn vai trò mô phỏng. Trong production, **không tin role do client tự gửi**; PEP lấy identity assertion từ IdP/bastion/PAM hoặc workload PKI tin cậy.
+Note: `managed_admin` is a simulated role label. In production, **never trust client-supplied roles**; the PEP retrieves identity assertions from a trusted IdP/bastion/PAM or workload PKI.
 
-### 22.2. Python minh họa
+### 22.2. Illustrative Python
 
 ```python
 from dataclasses import dataclass
@@ -986,8 +986,8 @@ class Request:
     workload_attested: bool = False
 
 def policy(req):
-    # Lab minh họa: các trường identity/zone đã được giả định
-    # kiểm chứng tại PEP, không do client tùy ý khai.
+    # Lab illustration: identity/zone fields are assumed to be verified
+    # at the PEP, not arbitrarily claimed by the client.
     if req.resource == "public_app" and req.action == "read":
         return "ALLOW_DATA_PLANE"
 
@@ -1052,279 +1052,279 @@ for request, expected in cases:
     print(request.identity, request.resource, observed)
 ```
 
-Kết quả: tất cả assertion đều đạt nếu mã chạy như đã viết. Trường hợp public client chỉ được vào **data plane**, monitoring chỉ đọc metrics, operator chỉ mutation khi có MFA/JIT/ticket, còn ứng dụng bị compromise vẫn **không có quyền truy cập admin**.
+Result: all assertions pass when executed as written. Public clients reach only the **data plane**, monitoring reads only metrics, operators mutate only with MFA/JIT/ticket, and a compromised app remains **denied admin access**.
 
-**Giới hạn:** Đây là logic kiểm tra policy giả lập, **không mô phỏng network reachability, HTTP routing, TLS, Kubernetes RBAC, socket privileges hay proxy implementation**. Trong production phải chứng minh các điều kiện bằng identity có xác thực và PEP logs.
+**Limitations:** This is simulated policy decision logic; it **does not simulate network reachability, HTTP routing, TLS, Kubernetes RBAC, socket privileges, or proxy implementations**. In production, conditions must be proven via verified identities and PEP logs.
 
-### 22.3. Bài tập mở rộng
+### 22.3. Extension Exercises
 
-1. Thêm trạng thái `device_posture_stale` và yêu cầu deny mutate khi posture không đủ mới.
-2. Thêm source zone `GUEST` dù user có MFA: có nên mở admin trực tiếp không?
-3. Thêm TTL của JIT grant và kiểm tra khi quyền hết hạn.
-4. Thêm `resource=health_minimal` và chỉ cho kubelet/LB health identity tương ứng.
-5. Thêm `proxy_admin_config_dump` với role cao hơn admin read.
-6. Thêm service identity bằng certificate thay vì tên account string.
-7. Tạo test “monitoring_agent có quyền mutation do config sai”, xác nhận test FAIL.
-8. Mô phỏng hai node proxy với policy version khác nhau, từ chối rollout khi drift.
-9. Thêm IPv6 path trong inventory, so positive/negative test coverage.
-10. Phân biệt control-plane API cloud với local admin port và tạo rule IAM riêng.
+1. Add a `device_posture_stale` state and deny mutations when posture is outdated.
+2. Add source zone `GUEST` even if the user holds MFA: should direct admin access be opened?
+3. Add a JIT grant TTL and verify denial once the grant expires.
+4. Add `resource=health_minimal` allowing only the corresponding kubelet/LB health identity.
+5. Add `proxy_admin_config_dump` requiring a higher role than basic admin read.
+6. Model service identity using a certificate instead of a plain string account name.
+7. Create a test where "monitoring_agent holds mutation privileges due to misconfig" and verify the test FAILS.
+8. Simulate two proxy nodes with differing policy versions and block rollout on drift.
+9. Add IPv6 paths to the inventory and compare positive/negative test coverage.
+10. Distinguish cloud control-plane APIs from local admin ports and write separate IAM rules.
 
-## 23. Kiểm thử thực địa trong lab được cấp phép
+## 23. Field Verification in an Authorized Lab
 
-Phần này chỉ thao tác **read-only và trên endpoint thuộc quyền quản lý**, không gọi các API mutation/shutdown/debug nguy hiểm trong môi trường thật.
+This section performs **read-only actions strictly on managed endpoints**, without calling dangerous mutation/shutdown/debug APIs in live environments.
 
-### 23.1. Kiểm tra listener local trên Linux lab
+### 23.1. Checking Local Listeners on a Linux Lab Host
 
 ```bash
-# Chỉ trên host/container LAB được phép, không quét Internet.
+# Run only on authorized LAB hosts/containers; never scan the Internet.
 ss -lnt
 
-# Nếu có UDS của HAProxy trong lab: xem quyền file/socket.
+# If HAProxy UDS exists in the lab: inspect file/socket permissions.
 ls -ld /run/haproxy
 ls -l /run/haproxy/stats-readonly.sock
 
-# Read-only Nginx stub_status của lab:
+# Lab read-only Nginx stub_status:
 curl --noproxy '*' --max-time 3 \
   http://127.0.0.1:8081/nginx_status
 
-# Chỉ đọc endpoint metrics/health được chỉ định trong lab:
+# Read-only metrics/health endpoint designated in the lab:
 curl --noproxy '*' --max-time 3 \
   http://127.0.0.1:8404/stats
 ```
 
-Các lệnh trên **không chứng minh endpoint không thể reach từ ngoài**. `ss` chỉ cho biết socket local; còn có thể có NAT, port-forward, UDS mounts, ingress route hoặc cloud control plane. Cần kiểm thử từ **các vùng nguồn hợp lệ trong lab** với phương thức được phê duyệt.
+These commands **do not prove the endpoint is unreachable externally**. `ss` shows local sockets only; NAT, port-forwards, UDS mounts, ingress routes, or cloud control planes may still exist. Test from **authorized source zones in the lab** using approved methods.
 
-### 23.2. Kiểm tra cấu hình Nginx/HAProxy
+### 23.2. Validating Nginx/HAProxy Configurations
 
 ```bash
-# Chỉ trong lab, dùng quyền đọc cấu hình phù hợp.
+# In the lab only, using appropriate config read permissions.
 nginx -t
 
-# Kiểm tra cú pháp trước khi cho phép change HAProxy trong lab.
+# Validate syntax prior to approving HAProxy changes in the lab.
 haproxy -c -f ./haproxy-lab.cfg
 ```
 
-`nginx -t` có thể truy cập file/secret cần thiết để kiểm tra cấu hình; chỉ chạy khi được cấp quyền phù hợp. **Không tự reload/restart production** chỉ vì cú pháp kiểm tra đạt.
+`nginx -t` may read referenced files/secrets to validate config; run only with proper permissions. **Do not automatically reload/restart production** merely because a syntax test passes.
 
-### 23.3. Kiểm tra Kubernetes metadata mà không xem secret raw
+### 23.3. Inspecting Kubernetes Metadata Without Viewing Raw Secrets
 
 ```bash
-# Chỉ trên namespace/cluster được phép.
+# Only on authorized namespaces/clusters.
 kubectl get pods -n lab -o wide
 kubectl get services -n lab
 kubectl get ingress -n lab
 kubectl get networkpolicy -n lab
 
-# Không thực hiện port-forward tới admin socket trong bài lab cơ bản.
-# Rà soát quyền pods/portforward, pods/exec, secrets và workloads
-# qua quy trình review RBAC được tổ chức phê duyệt.
+# Do not perform port-forwarding to admin sockets in basic labs.
+# Review permissions for pods/portforward, pods/exec, secrets, and workloads
+# through your organization's approved RBAC review workflow.
 ```
 
-Kiểm tra Service `ClusterIP` chưa đủ để khẳng định an toàn; phải xem **network policy enforcement, pod port binding và khả năng reach từ workload khác**.
+Checking a `ClusterIP` Service alone is insufficient to claim safety; examine **network policy enforcement, pod port bindings, and reachability from other workloads**.
 
-### 23.4. Định nghĩa PASS/FAIL đúng
+### 23.4. Proper Definition of PASS/FAIL
 
-- **PASS cho allow case:** authorized admin truy cập được đúng tài nguyên/tác vụ qua bastion, chứng thực và policy đáp ứng.
-- **PASS cho deny case:** nguồn không được phép bị chặn tại PEP hoặc bị từ chối authorization có bằng chứng, không chỉ timeout.
-- **INCONCLUSIVE:** probe timeout nhưng health listener không biết, DNS/route lỗi hoặc collector không có log.
-- **FAIL:** public/guest/workload không được phép vẫn reach API, hoặc monitoring có thể mutate.
-- **FAIL về availability:** bảo vệ admin làm app/data plane/probe hợp lệ bị ngắt ngoài mục tiêu.
+- **PASS for allow cases:** authorized admins access permitted resources/actions through the bastion, with authentication and policy satisfied.
+- **PASS for deny cases:** unauthorized sources are blocked at the PEP or denied authorization with evidence, not merely timing out.
+- **INCONCLUSIVE:** probe times out while listener health is unknown, DNS/routing is broken, or the collector lacks logs.
+- **FAIL:** unauthorized public/guest/workload sources can reach the API, or monitoring can perform mutations.
+- **Availability FAIL:** hardening admin access unintentionally disrupts legitimate apps, the data plane, or valid probes.
 
-Với source bị cấm ở lớp mạng, kết quả có thể là timeout/drop; nên kết hợp **firewall counters, route observation và listener health**. Với HTTP auth deny, có thể thấy `401/403`; nhưng nếu chỉ dựa 403 ở một path, API khác có thể còn mở.
+For sources blocked at the network layer, timeouts/drops can occur; correlate with **firewall counters, route observations, and listener health**. For HTTP auth denials, `401/403` may appear; however, relying on a `403` on one path alone can leave other API routes open.
 
-## 24. Ma trận nghiệm thu end-to-end
+## 24. End-to-End Acceptance Matrix
 
-| Case | Kiểm tra | Kết quả mong đợi |
+| Case | Verification | Expected Outcome |
 |---|---|---|
-| Public data plane | Internet client → public HTTPS | Ứng dụng hoạt động bình thường |
-| Public admin TCP | Internet client → admin IP:port | Không có route hoặc bị chặn theo policy |
+| Public data plane | Internet client → public HTTPS | Application operates normally |
+| Public admin TCP | Internet client → admin IP:port | No route or blocked by policy |
 | Guest admin | Guest VLAN → MGMT listener | Deny |
-| BYOD/VPN user | User remote thường → proxy admin | Deny dù VPN đã kết nối |
-| Authenticated read-only | Support qua bastion → stats được duyệt | Read đúng phạm vi, không mutate |
-| Monitoring metrics | Collector identity → metrics | Read-only, không có admin API |
+| BYOD/VPN user | Regular remote user → proxy admin | Deny even when VPN is connected |
+| Authenticated read-only | Support via bastion → approved stats | Scoped read only, no mutation |
+| Monitoring metrics | Collector identity → metrics | Read-only, no admin API access |
 | Monitoring mutate | Collector → runtime control API | Deny |
-| Admin runtime change | Operator MFA + JIT + ticket | Allow đúng thao tác/phạm vi |
-| JIT expired | Operator đã hết grant → runtime mutate | Deny hoặc terminate session |
-| Unmanaged admin device | Admin role từ laptop không compliant | Deny/limited theo policy |
-| Unknown SNI/default Host | Public VIP với SNI/Host lạ | Không route tới admin |
-| Admin URL path rewrite | Public route vô tình rewrite tới admin | Reject và audit |
-| HTTP/2/3 path parity | Cùng origin qua h2/h3/QUIC | Policy tương đương hoặc chặn giao thức ngoài scope |
-| IPv6 management | Public/guest IPv6 → admin IPv6 | Deny như IPv4 |
-| Admin socket permissions | Unprivileged local account → UDS | Deny khi ngoài nhóm |
-| SSRF boundary | Workload không tin cậy → admin loopback/private | Network/process policy ngăn đường đến; kiểm thử lab an toàn |
-| Host header spoof | Client tự khai internal Host/XFF | Không được nâng quyền hoặc route tới control plane |
-| PROXY protocol trust | Upstream không thuộc trusted list | Không tin metadata nguồn giả |
-| Kubernetes Service | Admin container port không được public Service | Không có LB/NodePort/Ingress route |
-| Kubernetes port-forward | User không có quyền phù hợp | Kubernetes API từ chối |
+| Admin runtime change | Operator MFA + JIT + ticket | Allow scoped action/target |
+| JIT expired | Operator with expired grant → runtime mutate | Deny or terminate session |
+| Unmanaged admin device | Admin role from non-compliant laptop | Deny/restricted per policy |
+| Unknown SNI/default Host | Public VIP with unknown SNI/Host | Does not route to admin |
+| Admin URL path rewrite | Public route accidentally rewrites to admin | Reject and audit |
+| HTTP/2/3 path parity | Same origin over h2/h3/QUIC | Equivalent policy or out-of-scope protocols blocked |
+| IPv6 management | Public/guest IPv6 → admin IPv6 | Deny identically to IPv4 |
+| Admin socket permissions | Unprivileged local account → UDS | Deny outside authorized group |
+| SSRF boundary | Untrusted workload → admin loopback/private | Network/process policy blocks path; safe lab testing |
+| Host header spoof | Client self-asserts internal Host/XFF | Neither escalates privileges nor routes to control plane |
+| PROXY protocol trust | Untrusted upstream | Forged source metadata rejected |
+| Kubernetes Service | Admin container port omitted from public Service | No LB/NodePort/Ingress route |
+| Kubernetes port-forward | Unauthorized user | Denied by Kubernetes API |
 | Kubernetes secret access | Monitoring role → admin secret | Deny |
-| Cloud IAM view | Read-only IAM principal → LB configuration | Chỉ đọc cần thiết |
-| Cloud IAM mutation | Read-only IAM principal → change listener | Deny |
-| Envoy admin config dump | User monitoring → config introspection | Deny |
+| Cloud IAM view | Read-only IAM principal → LB configuration | Necessary read-only access |
+| Cloud IAM mutation | Read-only IAM principal → alter listener | Deny |
+| Envoy admin config dump | Monitoring user → config introspection | Deny |
 | HAProxy stats level | Read-only socket user → mutation command | Deny |
-| Traefik insecure API | Production config review | Không bật insecure public exposure |
-| LB health probe | Kubelet/LB → minimal health | Allow đúng nguồn, không làm lộ config |
-| Proxy app health | Sau hardening admin | Application SLO trong giới hạn |
-| HA failover | Active mất, standby lên | Isolation, IAM, listener policy không đổi |
-| DR restore | Restore cấu hình backup | Không khôi phục public admin exposure |
-| Metrics availability | Collector hợp lệ scrape sau hardening | Vẫn có telemetry theo scope |
-| Audit trail | Operator change route | Truy ra principal/ticket/config/revision |
-| Misconfiguration rollback | Phát hiện admin public | Rollback scoped, giữ data plane khỏe |
-| Certificate rotation | Admin mTLS/TLS cert mới | Client verify đúng, không bỏ hostname check |
-| Incident revoke | Admin credential bị lộ | Revoke token/session/port-forward, xác minh |
+| Traefik insecure API | Production config review | No insecure public exposure enabled |
+| LB health probe | Kubelet/LB → minimal health | Allowed from valid source, discloses no config |
+| Proxy app health | After admin hardening | Application SLO within bounds |
+| HA failover | Active drops, standby promotes | Isolation, IAM, listener policies unchanged |
+| DR restore | Restore configuration backup | Does not re-expose public admin |
+| Metrics availability | Valid collector scrapes after hardening | Scoped telemetry remains intact |
+| Audit trail | Operator changes route | Traceable to principal/ticket/config/revision |
+| Misconfiguration rollback | Public admin exposure detected | Scoped rollback keeping data plane healthy |
+| Certificate rotation | New admin mTLS/TLS cert | Client verifies properly without skipping hostname check |
+| Incident revoke | Admin credential leaked | Revoke token/session/port-forward and verify |
 
-**Một bộ test tốt phải có trường hợp được phép và bị cấm**; chỉ thấy admin URL trả 404 qua một public hostname chưa chứng minh tất cả listener/route đã được cô lập.
+**A strong test suite includes both allowed and denied cases**; seeing a 404 on an admin URL through one public hostname does not prove every listener and route is isolated.
 
-## 25. Anti-pattern và cách sửa
+## 25. Anti-Patterns and Fixes
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-Pattern | Risk | Fix |
 |---|---|---|
-| Admin dashboard dùng chung public VIP | Tạo attack surface trực tiếp | Private management entrypoint |
-| Chỉ dựa “URL admin bí mật” | Path có thể bị lộ qua log/link/guessing | Authentication + authorization + isolation |
-| Chỉ dùng Basic Auth qua Internet | Thiếu MFA, RBAC, JIT và session controls | IdP/PAM/ZTNA, private route và read/write separation |
-| Dùng một token cho mọi monitoring/admin | Compromise monitoring thành quyền control plane | Credential riêng và scope hẹp |
-| `X-Forwarded-For` tự khai làm IP allowlist | Client có thể spoof dữ liệu proxy header | Trusted proxy chain và real-peer verification |
-| Mọi người có VPN đều vào MGMT VLAN | Một tài khoản compromised thấy nhiều admin API | Per-role/asset ZTNA, firewall least privilege |
-| Bind loopback coi là an toàn tuyệt đối | SSRF, pod sharing, port-forward, local user risk | OS ACL/container isolation, egress policy |
-| Open `0.0.0.0` để exporter scrape | Expose debug/config/control APIs | Private metrics endpoint/exporter |
-| Cho metrics role quyền admin socket | Nâng quyền không cần thiết | Runtime API level/read-only identity |
-| Default vhost public → admin | Bypass tên/đường dẫn dự kiến | Default deny, mgmt listener riêng |
-| Chỉ khóa HTTP/1.1 | HTTP/2/3 hoặc QUIC route khác | Policy parity và kiểm thử protocol |
-| Chỉ lọc IPv4 | IPv6 admin listener còn mở | Dual-stack firewall/config tests |
-| Public Ingress không có admin path nên “an toàn” | Service/port-forward/NodePort vẫn có đường | Cluster network policy + RBAC + inventory |
-| Cloud IAM có quyền `*` | Có thể thay LB/cert/policy không cần port admin | IAM least privilege, PAM/JIT, audit |
-| App container mount UDS admin | RCE/SSRF có thể tới control API | Tách process/volume/service account |
-| Giữ debug/config dump public | Rò topology/cert/secret metadata | JIT admin only; redact |
-| Tắt TLS verify cho admin API | Mất xác thực server | PKI/SAN/CA đúng, cert rotation |
-| HTTP 403 ở một route là đủ | API khác hoặc TCP socket vẫn mở | Inventory toàn bộ surface + PEP tests |
-| Đổi runtime không lưu config | Restart hoàn nguyên thay đổi ngoài kiểm soát | GitOps/IaC reconciliation |
-| Chỉ làm hardening primary node | Failover/DR lộ admin | Test toàn bộ node/region/standby |
-| Chặn admin rồi bỏ monitor | Mất alert, tăng MTTR | Metrics route riêng và health tests |
-| Ghi token/cookie vào audit log | Biến SIEM thành kho bí mật | Redaction, RBAC, retention |
-| Disable port khi chưa xem data plane | Có thể gây outage diện rộng | Scoped containment, change+rollback |
+| Admin dashboard sharing public VIP | Direct public attack surface | Dedicated private management entrypoint |
+| Relying on a "secret admin URL" | Path leaks via logs/links/guessing | Authentication + authorization + isolation |
+| Basic Auth alone over the Internet | Lacks MFA, RBAC, JIT, and session controls | IdP/PAM/ZTNA, private path, and read/write separation |
+| One shared token for monitoring and admin | Monitoring compromise yields control-plane access | Separate scoped credentials |
+| Client-supplied `X-Forwarded-For` as IP allowlist | Clients can spoof proxy headers | Trusted proxy chain and real-peer verification |
+| Every VPN user reaches MGMT VLAN | One compromised account sees multiple admin APIs | Per-role/asset ZTNA, least-privilege firewall |
+| Treating loopback bind as absolute security | SSRF, pod sharing, port-forward, local user risks | OS ACL/container isolation, egress policy |
+| Opening `0.0.0.0` for exporter scraping | Exposes debug/config/control APIs | Private metrics endpoint/exporter |
+| Granting metrics role admin socket privileges | Unnecessary privilege escalation | Runtime API level / read-only identity |
+| Public default vhost → admin | Bypasses expected hostnames/paths | Default deny, separate mgmt listener |
+| Locking down HTTP/1.1 only | HTTP/2/3 or QUIC takes another path | Policy parity and multi-protocol testing |
+| Filtering IPv4 only | IPv6 admin listener remains open | Dual-stack firewall/config tests |
+| "Safe" because public Ingress omits admin path | Service/port-forward/NodePort paths remain | Cluster network policy + RBAC + inventory |
+| Cloud IAM with `*` permissions | Can alter LB/certs/policies without admin port | IAM least privilege, PAM/JIT, audit |
+| App container mounts admin UDS | RCE/SSRF reaches control API | Separate processes/volumes/service accounts |
+| Leaving debug/config dump public | Topology/cert/secret metadata disclosure | JIT admin only; redaction |
+| Disabling TLS verify for admin APIs | Breaks server authentication | Proper PKI/SAN/CA and cert rotation |
+| Assuming HTTP 403 on one route suffices | Other APIs or TCP sockets stay open | Full surface inventory + PEP tests |
+| Runtime edits left out of config repo | Restart silently reverts security changes | GitOps/IaC reconciliation |
+| Hardening primary node only | Failover/DR exposes admin | Test every node/region/standby |
+| Blocking admin and breaking monitoring | Blind spots, higher MTTR | Separate metrics path and health tests |
+| Logging tokens/cookies in audit logs | Turns SIEM into a secret store | Redaction, RBAC, retention |
+| Disabling ports before checking data plane | Risks widespread outages | Scoped containment, change + rollback |
 
-## 26. Câu hỏi ôn tập và đáp án
+## 26. Review Questions and Answers
 
-**Câu 1 — Tách SSID và VLAN.** Một HAProxy stats page chỉ bind vào `10.0.90.10` trong management VLAN, nhưng mọi laptop từ corporate VLAN đều có route tới đó. Đã có isolation đủ chưa?
+**Q1 — SSID and VLAN separation.** An HAProxy stats page binds only to `10.0.90.10` in the management VLAN, yet every laptop on the corporate VLAN has a route to it. Is isolation sufficient?
 
-**Đáp án:** **Chưa**. Private IP/VLAN không tự chặn traffic. Cần firewall/PEP theo danh tính/zone và kiểm thử chỉ nguồn admin được phép có thể reach.
+**Answer:** **No.** Private IPs/VLANs do not block traffic by themselves. Identity/zone-based firewalls/PEPs and tests proving only approved admin sources can reach it are required.
 
-**Câu 2 — Nginx status.** Một Nginx OSS dùng `stub_status`. Có thể mặc định coi `stub_status` là API chỉnh backend?
+**Q2 — Nginx status.** An Nginx OSS instance uses `stub_status`. Should `stub_status` be assumed to be an API for modifying backends?
 
-**Đáp án:** Không. `stub_status` thường cung cấp chỉ số kết nối; chức năng quản trị của Nginx OSS còn nằm ở config/process/OS, sản phẩm khác có API riêng.
+**Answer:** No. `stub_status` typically supplies connection metrics; Nginx OSS administration resides in configs/processes/OS, while other products provide distinct APIs.
 
-**Câu 3 — Envoy admin.** Vì sao một admin interface trên loopback vẫn cần bảo vệ container và SSRF?
+**Q3 — Envoy admin.** Why does an admin interface on loopback still need container and SSRF protections?
 
-**Đáp án:** Workload cùng host/pod network namespace hoặc ứng dụng bị SSRF/RCE có thể reach loopback. Cần process isolation, UDS ACL và ngăn ứng dụng không tin cậy tiếp cận control interface.
+**Answer:** Workloads sharing the host/pod network namespace or apps vulnerable to SSRF/RCE can reach loopback. Process isolation, UDS ACLs, and blocking untrusted apps from reaching control interfaces are necessary.
 
-**Câu 4 — HAProxy socket.** Monitoring agent cần đọc stats. Có nên cấp stats socket `level admin`?
+**Q4 — HAProxy socket.** A monitoring agent needs to read stats. Should it be granted a stats socket at `level admin`?
 
-**Đáp án:** Không. Chỉ cấp mức **read-only** đủ nhu cầu và OS permissions thích hợp. Tác vụ mutation nên dùng identity/quyền riêng, có audit và JIT.
+**Answer:** No. Grant only the **read-only** level needed along with proper OS permissions. Mutation tasks require separate identities/privileges with audit and JIT.
 
-**Câu 5 — Basic Auth.** Dashboard trên Internet chỉ có Basic Auth qua HTTPS. Đã đáp ứng thiết kế access control chưa?
+**Q5 — Basic Auth.** An Internet-facing dashboard uses Basic Auth over HTTPS. Does this satisfy access control design?
 
-**Đáp án:** **Chưa đủ** cho admin endpoint nhạy cảm. Cần hạn chế đường mạng, xác thực mạnh, role/action policy, thiết bị và audit, không chỉ password.
+**Answer:** **Insufficient** for sensitive admin endpoints. Network path restrictions, strong authentication, role/action policies, device posture, and auditing are required—not just a password.
 
-**Câu 6 — X-Forwarded-For.** Backend thấy header `X-Forwarded-For: 10.0.0.5` và coi là admin IP. Có an toàn không?
+**Q6 — X-Forwarded-For.** The backend observes `X-Forwarded-For: 10.0.0.5` and treats it as an admin IP. Is this safe?
 
-**Đáp án:** Không nếu header do client tự khai hoặc proxy-chain chưa được kiểm chứng. Chỉ tin metadata từ upstream đáng tin và không dùng IP thay user authorization.
+**Answer:** No, if the header is client-supplied or the proxy chain is unverified. Trust metadata only from verified upstreams and never equate an IP with user authorization.
 
-**Câu 7 — Default vhost.** Admin endpoint không có public DNS nhưng default HTTPS vhost chuyển mọi request chưa khớp đến admin. Có nguy hiểm?
+**Q7 — Default vhost.** An admin endpoint has no public DNS entry, but the default HTTPS vhost forwards unmatched requests to admin. Is that dangerous?
 
-**Đáp án:** Có. Public client có thể đi qua IP/default route không cần biết DNS chính thức. Tách listener và default deny.
+**Answer:** Yes. Public clients can connect via IP/default route without needing official DNS records. Separate listeners and enforce default deny.
 
-**Câu 8 — K8s port-forward.** Không có Service type LoadBalancer cho Envoy admin. Có thể mọi người trong cluster đều bị ngăn truy cập không?
+**Q8 — K8s port-forward.** No LoadBalancer Service exists for Envoy admin. Does that prevent everyone in the cluster from accessing it?
 
-**Đáp án:** Không mặc định. Service ClusterIP, pod network, hostNetwork, permissions `pods/portforward` và socket namespace vẫn phải được xem xét.
+**Answer:** Not by default. ClusterIP Services, pod networking, hostNetwork, `pods/portforward` permissions, and socket namespaces must still be evaluated.
 
-**Câu 9 — Cloud LB.** Managed load balancer không có cổng admin public. Có còn cần bảo vệ admin endpoint?
+**Q9 — Cloud LB.** A managed load balancer has no public admin port. Do you still need to protect admin endpoints?
 
-**Đáp án:** Có. Cloud console/API và IAM là **control plane** có thể thay listener, targets, cert và policy. Cần RBAC, MFA, JIT, audit và guardrails.
+**Answer:** Yes. The cloud console/API and IAM form the **control plane** capable of altering listeners, targets, certs, and policies. RBAC, MFA, JIT, auditing, and guardrails are essential.
 
-**Câu 10 — Read-only metrics.** Vì sao một metrics endpoint chỉ đọc vẫn nên private?
+**Q10 — Read-only metrics.** Why should a read-only metrics endpoint still remain private?
 
-**Đáp án:** Nó có thể lộ backend IP, topology, tenant/traffic volume hoặc software details. Chỉ collector đáng tin cần quyền đọc, không nên công khai nếu không có mục đích.
+**Answer:** It can disclose backend IPs, topology, tenant/traffic volumes, or software details. Only trusted collectors need read access; avoid public exposure without clear justification.
 
-**Câu 11 — Revoke.** Token của operator bị lộ và đã bị xóa khỏi vault. Đã thu hồi quyền chưa?
+**Q11 — Revocation.** An operator token leaked and was deleted from the vault. Is access revoked?
 
-**Đáp án:** Chưa thể khẳng định. Cần revoke token tại issuer/PEP, terminate sessions/port-forward còn sống, thay credential liên quan và kiểm tra log.
+**Answer:** Not necessarily. You must revoke the token at the issuer/PEP, terminate active sessions/port-forwards, rotate related credentials, and inspect logs.
 
-**Câu 12 — False positive.** Một public probe tới admin trả timeout, analyst đánh dấu “isolation PASS”. Đủ chưa?
+**Q12 — False positive.** A public probe to admin times out, so an analyst marks "isolation PASS." Is that sufficient?
 
-**Đáp án:** Không. Listener có thể down hoặc route bị lỗi. Cần positive test từ admin path hợp lệ và PEP logs/route evidence để chứng minh deny đúng.
+**Answer:** No. The listener might be down or misrouted. Positive tests from valid admin paths alongside PEP logs/route evidence are needed to prove correct denial.
 
-**Câu 13 — Failover.** Primary proxy được harden nhưng standby dùng config backup cũ bật `api.insecure`. Có thể chấp nhận không?
+**Q13 — Failover.** The primary proxy is hardened, but the standby uses an older backup config with `api.insecure` enabled. Acceptable?
 
-**Đáp án:** Không. Failover/DR là một đường khôi phục lộ control plane. Kiểm thử policy parity và IaC reconciliation cho mọi node.
+**Answer:** No. Failover/DR becomes a path re-exposing the control plane. Enforce policy parity testing and IaC reconciliation across all nodes.
 
-**Câu 14 — Client cert.** Monitoring agent có mTLS cert hợp lệ nhưng được phép gọi admin mutate API. Cần sửa gì?
+**Q14 — Client cert.** A monitoring agent holds a valid mTLS cert yet is permitted to call the admin mutate API. What must change?
 
-**Đáp án:** mTLS xác thực identity nhưng không tự giới hạn quyền. Phải tách certificate/service identity của monitoring và authorization chỉ đọc.
+**Answer:** mTLS authenticates identity without inherently scoping privileges. Separate the monitoring certificate/service identity and enforce read-only authorization.
 
-**Câu 15 — Logs.** Audit ghi “change succeeded” nhưng backend còn nhận traffic như trước. Xác minh tiếp?
+**Q15 — Logs.** The audit log says "change succeeded," yet the backend still receives traffic as before. What should be checked next?
 
-**Đáp án:** Kiểm tra data-plane readback, route/health/flow, config revision và có controller nào ghi đè runtime không. API response không đủ làm bằng chứng enforcement.
+**Answer:** Check data-plane readback, routes/health/flows, config revisions, and whether a controller overwrote runtime state. An API response alone does not prove enforcement.
 
-**Câu 16 — IPv6.** Firewall chặn public IPv4 tới dashboard nhưng một IPv6 listener vẫn hoạt động. Security objective đạt chưa?
+**Q16 — IPv6.** The firewall blocks public IPv4 to the dashboard while an IPv6 listener remains active. Is the security objective met?
 
-**Đáp án:** Chưa. Phải kiểm tra và áp chính sách dual-stack trên listener và đường mạng thực.
+**Answer:** No. Dual-stack policies must be verified and enforced across listeners and real network paths.
 
-**Câu 17 — Health probe.** Sau khi chặn admin, hệ thống LB liên tục loại backend vì readiness probe thất bại. Bài học?
+**Q17 — Health probes.** After blocking admin access, the LB repeatedly drops backends due to failing readiness probes. What is the takeaway?
 
-**Đáp án:** Cần **tách endpoint probe tối thiểu** và cho đúng identity/network path của LB. Hardening admin không được vô tình phá availability hoặc mở API quản trị để cứu health.
+**Answer:** **Separate a minimal probe endpoint** accessible only to the LB's proper identity and network path. Admin hardening must neither break availability nor re-open management APIs to restore health checks.
 
-**Câu 18 — Truy cập quản trị không qua bastion.** Một admin managed có MFA nhưng trực tiếp dùng private IP trên corporate subnet để gọi runtime API. Có nên allow?
+**Q18 — Admin access bypassing bastion.** A managed admin has MFA but calls the runtime API directly using a private IP on the corporate subnet. Should it be allowed?
 
-**Đáp án:** Theo policy minh họa là **deny**, vì yêu cầu qua bastion/PAM. Danh tính hợp lệ không xóa điều kiện đường đi và phiên JIT được phê duyệt.
+**Answer:** Under the illustrative policy, **deny**, because routing via bastion/PAM is required. Valid identity does not override path requirements and approved JIT sessions.
 
-## 27. Checklist bảo vệ admin endpoint
+## 27. Admin Endpoint Protection Checklist
 
-- [ ] Lập inventory mọi **dashboard/API/socket/metrics/health/debug/cloud control interface** và owner.
-- [ ] Ghi listener, FQDN, SNI, IP:port, Unix socket, IPv4/IPv6 và deployment node/region.
-- [ ] Phân biệt read-only health/metrics, config introspection và runtime mutation.
-- [ ] **Data plane và management plane** có đường đi, zone và PEP riêng.
-- [ ] Không có admin listener trên public/wildcard interface khi không được thẩm định.
-- [ ] Không map admin API vào public default vhost/Ingress/Service/NodePort.
-- [ ] Loopback/UDS có OS ACL, container isolation; không coi localhost là bảo vệ tuyệt đối.
-- [ ] Firewall/VRF/NetworkPolicy deny Internet, guest, BYOD, IoT và app workloads không được phép.
-- [ ] Có đường admin qua bastion/VPN/ZTNA và thiết bị managed/compliant theo risk.
-- [ ] Admin có named identity, MFA mạnh, RBAC, PAM/JIT và session expiry.
-- [ ] Monitoring chỉ được đọc metrics/status cần thiết, không có runtime mutation.
-- [ ] Socket Runtime API có privilege level và file ownership đúng, không mount cho ứng dụng lạ.
-- [ ] Header trust chain `X-Forwarded-For`/`Forwarded`/PROXY protocol được cấu hình đúng.
-- [ ] SNI/Host/`:authority` không được dùng làm bằng chứng danh tính hoặc authorization.
-- [ ] Default virtual host/HTTP/2/3/QUIC/IPv6 không route vòng vào admin.
-- [ ] Có biện pháp hạn chế SSRF từ public workloads tới admin/private/loopback.
-- [ ] Kubernetes RBAC bao gồm quyền `pods/portforward`, `pods/exec`, Secrets và quyền thay Service/Ingress.
-- [ ] Cloud IAM/service account có least privilege, MFA/JIT, audit và policy-as-code.
-- [ ] Health probes và metrics collectors hoạt động đúng sau hardening, không expose thêm admin functions.
-- [ ] TLS/mTLS của kênh admin được xác minh hostname/trust chain, có rotation và thu hồi.
-- [ ] Secrets/tokens/private keys không xuất hiện trong repo, diagnostics hay SIEM logs.
-- [ ] Có config review, staged rollout, canary, rollback và chống drift.
-- [ ] Kiểm thử **allow và deny** cho mọi nguồn và vai trò, không chỉ dựa HTTP status một path.
-- [ ] Kiểm tra production, staging, DR, HA/standby và nhiều region/edge nodes.
-- [ ] Audit nối principal → action → target → config revision → PEP result → ticket.
-- [ ] Giám sát exposure changes, unauthorized access, mutation, config drift và telemetry loss.
-- [ ] Có runbook incident khi API admin bị lộ hoặc credential bị compromise.
-- [ ] Định kỳ rà soát unused status ports, debug endpoints, admin accounts và expired exceptions.
+- [ ] Inventory all **dashboards/APIs/sockets/metrics/health/debug/cloud control interfaces** and owners.
+- [ ] Record listeners, FQDNs, SNIs, IP:ports, Unix sockets, IPv4/IPv6, and deployment nodes/regions.
+- [ ] Distinguish read-only health/metrics, config introspection, and runtime mutation.
+- [ ] Give **data plane and management plane** distinct paths, zones, and PEPs.
+- [ ] Maintain zero admin listeners on public/wildcard interfaces unless formally vetted.
+- [ ] Map zero admin APIs onto public default vhosts/Ingresses/Services/NodePorts.
+- [ ] Enforce OS ACLs and container isolation on loopback/UDS; never treat localhost as absolute defense.
+- [ ] Configure firewalls/VRFs/NetworkPolicies to deny Internet, guest, BYOD, IoT, and unauthorized app workloads.
+- [ ] Provide admin access via bastion/VPN/ZTNA and risk-appropriate managed/compliant devices.
+- [ ] Require named admin identities, strong MFA, RBAC, PAM/JIT, and session expiry.
+- [ ] Restrict monitoring to necessary metrics/status reads with zero runtime mutation rights.
+- [ ] Set proper privilege levels and file ownership on Runtime API sockets; never mount into unrelated apps.
+- [ ] Configure `X-Forwarded-For`/`Forwarded`/PROXY protocol trust chains accurately.
+- [ ] Never use SNI/Host/`:authority` as identity evidence or authorization.
+- [ ] Prevent default virtual hosts/HTTP/2/3/QUIC/IPv6 from misrouting into admin interfaces.
+- [ ] Mitigate SSRF from public workloads toward admin/private/loopback targets.
+- [ ] Include `pods/portforward`, `pods/exec`, Secrets, and Service/Ingress edits in Kubernetes RBAC reviews.
+- [ ] Apply least privilege, MFA/JIT, auditing, and policy-as-code to cloud IAM/service accounts.
+- [ ] Verify health probes and metrics collectors work post-hardening without exposing admin functions.
+- [ ] Enforce hostname/trust-chain verification, rotation, and revocation on admin TLS/mTLS channels.
+- [ ] Keep secrets/tokens/private keys out of repos, diagnostics, and SIEM logs.
+- [ ] Enforce config reviews, staged rollouts, canaries, rollbacks, and drift detection.
+- [ ] Test both **allow and deny** across all sources and roles, rather than relying on HTTP status codes on one path.
+- [ ] Validate production, staging, DR, HA/standby, and multi-region/edge nodes.
+- [ ] Link audit records across principal → action → target → config revision → PEP outcome → ticket.
+- [ ] Monitor exposure changes, unauthorized access, mutations, config drift, and telemetry drop-offs.
+- [ ] Maintain an incident runbook for exposed admin APIs or compromised credentials.
+- [ ] Periodically review unused status ports, debug endpoints, admin accounts, and expired exceptions.
 
-## 28. Tài liệu tham khảo
+## 28. References
 
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): truy cập theo danh tính và tài nguyên, PDP/PEP, không mặc định tin cậy vì vị trí mạng.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): kiểm soát truy cập, quản trị cấu hình, audit và an ninh hệ thống.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): phân vùng/đường đi và chính sách firewall.
-- [NIST SP 800-61 Rev. 2 — Computer Security Incident Handling Guide](https://csrc.nist.gov/pubs/sp/800/61/r2/final): khái niệm xử lý sự cố, chuẩn bị, phát hiện và khôi phục (đối chiếu với quy trình hiện hành của tổ chức).
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): bảo vệ kênh truyền và xác thực server.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): identity- and resource-based access, PDP/PEP, no implicit trust by network location.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): access control, configuration management, auditing, and system security.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): zoning/pathing and firewall policy.
+- [NIST SP 800-61 Rev. 2 — Computer Security Incident Handling Guide](https://csrc.nist.gov/pubs/sp/800/61/r2/final): incident handling concepts, preparation, detection, and recovery (align with your organization's current procedures).
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): transport security and server authentication.
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP authority, status codes, request semantics.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): stream, authority và connection reuse.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): giao thức HTTP/3 trên QUIC.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): header `Forwarded` và ý nghĩa của metadata qua proxy.
-- [NGINX — ngx_http_stub_status_module](https://nginx.org/en/docs/http/ngx_http_stub_status_module.html): cách bật trạng thái cơ bản trong Nginx OSS.
-- [HAProxy Configuration Manual](https://docs.haproxy.org/): stats, Runtime API/socket và quyền truy cập, cần chọn phiên bản tài liệu phù hợp.
-- [Envoy — Administration Interface](https://www.envoyproxy.io/docs/envoy/latest/operations/admin): nhóm admin endpoints và cảnh báo về mức quyền truy cập.
-- [Traefik — API & Dashboard](https://doc.traefik.io/traefik/operations/api/): cấu hình API/dashboard và các chế độ truy cập.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): giới hạn traffic pod theo khả năng của CNI.
-- [Kubernetes — Role Based Access Control](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): kiểm soát quyền API trong cluster.
-- [OWASP — API Security Top 10](https://owasp.org/API-Security/): các rủi ro authorization, authentication và cấu hình API.
-- **Tài liệu sản phẩm reverse proxy/load balancer, ingress controller, cloud IAM và CNI đang dùng:** phải kiểm chứng chức năng và cú pháp theo phiên bản đang vận hành; các cấu hình trong bài là ví dụ, không phải mẫu production có thể áp nguyên xi.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): streams, authority, and connection reuse.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 protocol over QUIC.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): `Forwarded` header and proxy metadata semantics.
+- [NGINX — ngx_http_stub_status_module](https://nginx.org/en/docs/http/ngx_http_stub_status_module.html): enabling basic status in Nginx OSS.
+- [HAProxy Configuration Manual](https://docs.haproxy.org/): stats, Runtime API/sockets, and access levels (select the matching version documentation).
+- [Envoy — Administration Interface](https://www.envoyproxy.io/docs/envoy/latest/operations/admin): admin endpoint groups and warnings on access privilege levels.
+- [Traefik — API & Dashboard](https://doc.traefik.io/traefik/operations/api/): API/dashboard configuration and access modes.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): restricting pod traffic according to CNI capabilities.
+- [Kubernetes — Role Based Access Control](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): controlling API permissions in the cluster.
+- [OWASP — API Security Top 10](https://owasp.org/API-Security/): authorization, authentication, and API configuration risks.
+- **Documentation for your active reverse proxy/load balancer, ingress controller, cloud IAM, and CNI:** features and syntax must be verified against the running version; configurations in this lesson are illustrative examples, not verbatim production templates.
 
-**Ghi nhớ:** **Admin endpoint của proxy là control surface có quyền và tác động rộng hơn nhiều so với một trang web thông thường.** Bảo vệ đúng đòi hỏi **kiểm kê toàn bộ bề mặt, không phơi listener công cộng, cô lập management plane, xác thực người và thiết bị, phân quyền read/mutate, bảo vệ socket và secret, chặn các đường bypass, audit thay đổi và kiểm thử thực tế cả đường allow lẫn deny**. An toàn chỉ được xác nhận khi **policy thực sự được thực thi và data plane vẫn khỏe**.
+**Remember:** **A proxy admin endpoint is a control surface with far broader privileges and blast radius than an ordinary web page.** Proper protection requires **inventorying every surface, avoiding public listeners, isolating the management plane, authenticating users and devices, separating read/mutate privileges, protecting sockets and secrets, blocking bypass paths, auditing changes, and testing both allow and deny paths in practice**. Security is confirmed only when **policies are genuinely enforced and the data plane stays healthy**.

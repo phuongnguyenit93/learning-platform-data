@@ -1,89 +1,89 @@
-# NoSuchAlgorithmException trong JCA Mac API
+# NoSuchAlgorithmException in the JCA Mac API
 
-## 1. Vấn đề cần hiểu
+## 1. Problem to Understand
 
-Trong Java Cryptography Architecture (JCA), lớp `javax.crypto.Mac` tạo **Message Authentication Code (MAC)**, thường dùng để tính HMAC-SHA256 khi xác thực HTTP request. Client và server giữ một shared secret, thống nhất cách dựng canonical request từ method, URI, header và body; client tính HMAC, server tính lại và so sánh.
+In the Java Cryptography Architecture (JCA), `javax.crypto.Mac` generates a **Message Authentication Code (MAC)**, commonly used to compute HMAC-SHA256 for HTTP request authentication. Client and server hold a shared secret and agree on how to construct a canonical request from method, URI, headers, and body; the client computes the HMAC, and the server recomputes and compares it.
 
-Khi khởi tạo:
+When initializing:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
 ```
 
-JCA phải tìm một **security provider** có implementation của thuật toán `HmacSHA256` cho engine `Mac`. Nếu không có implementation phù hợp, `getInstance` ném **`java.security.NoSuchAlgorithmException`**. Đây là lỗi **khả năng cung cấp thuật toán mật mã** trong runtime Java, khác hẳn với tình huống client gửi chữ ký HMAC không hợp lệ.
+JCA must locate a **security provider** supplying an implementation of the `HmacSHA256` algorithm for the `Mac` engine. If no suitable implementation is found, `getInstance` throws **`java.security.NoSuchAlgorithmException`**. This is a **cryptographic algorithm availability** error in the Java runtime, completely distinct from a client sending an invalid HMAC signature.
 
-Bài học thuộc chương **JCA Mac API** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` tập trung vào việc chẩn đoán và xử lý exception này an toàn. Sau bài, người học cần xác định được lỗi do tên thuật toán, provider hay môi trường; phân biệt lỗi với `InvalidKeyException` và signature mismatch; đồng thời biết thiết kế **fail-fast khi khởi động, fail-closed khi phục vụ request**, kể cả qua gateway và nhiều instance.
+This lesson belongs to the **JCA Mac API** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` and focuses on diagnosing and handling this exception safely. After this lesson, you should be able to determine whether an error stems from the algorithm name, provider, or environment; distinguish it from `InvalidKeyException` and signature mismatches; and design **fail-fast startup and fail-closed request handling**, including across gateways and multi-instance deployments.
 
-## 2. JCA và nguồn gốc NoSuchAlgorithmException
+## 2. JCA and the Origin of NoSuchAlgorithmException
 
-JCA tổ chức chức năng mật mã theo hai vai trò:
+JCA organizes cryptographic capabilities into two roles:
 
-- **Engine class:** `Mac` quy định API làm việc với MAC, ví dụ `getInstance`, `init`, `update`, `doFinal`.
-- **Security provider:** triển khai một hay nhiều thuật toán cho các engine. Ví dụ một provider có thể cung cấp `Mac/HmacSHA256`, provider khác không cung cấp.
+- **Engine class:** `Mac` defines the API for working with MACs, such as `getInstance`, `init`, `update`, and `doFinal`.
+- **Security provider:** implements one or more algorithms for engines. For example, one provider may supply `Mac/HmacSHA256` while another does not.
 
 ```mermaid
 flowchart TD
-    A["Mac.getInstance('HmacSHA256')"] --> B["JCA tra danh sách provider đã đăng ký"]
-    B --> C{"Có implementation Mac/HmacSHA256?"}
-    C -- "Không" --> D["NoSuchAlgorithmException"]
-    C -- "Có" --> E["Khởi tạo Mac instance"]
+    A["Mac.getInstance('HmacSHA256')"] --> B["JCA searches registered providers"]
+    B --> C{"Implementation for Mac/HmacSHA256 found?"}
+    C -- "No" --> D["NoSuchAlgorithmException"]
+    C -- "Yes" --> E["Instantiate Mac"]
     E --> F["mac.init(secretKey)"]
-    F --> G{"Key hợp lệ với provider?"}
-    G -- "Không" --> H["InvalidKeyException"]
-    G -- "Có" --> I["update / doFinal -> MAC bytes"]
+    F --> G{"Key valid for provider?"}
+    G -- "No" --> H["InvalidKeyException"]
+    G -- "Yes" --> I["update / doFinal -> MAC bytes"]
 ```
 
-Trong nhiều JDK thông dụng, `HmacSHA256` đã được cung cấp sẵn. Tuy nhiên, danh sách provider và thuật toán khả dụng **phụ thuộc runtime, cấu hình bảo mật, provider được chọn và môi trường triển khai**. Không được coi việc chạy được trên máy phát triển là bằng chứng image/container production cũng chạy được.
+In many mainstream JDKs, `HmacSHA256` is included out of the box. Still, the list of available providers and algorithms **depends on the runtime, security configuration, selected provider, and deployment environment**. Never treat “works on a developer laptop” as proof that a production image or container will also work.
 
-### Ba overload cần phân biệt
+### Three Overloads to Distinguish
 
-| Lời gọi | Phạm vi tìm implementation | Lỗi cần chú ý |
+| Call | Implementation Search Scope | Errors to Watch |
 | --- | --- | --- |
-| `Mac.getInstance("HmacSHA256")` | Tìm theo các provider đã đăng ký | `NoSuchAlgorithmException` nếu không tìm được implementation |
-| `Mac.getInstance("HmacSHA256", "ProviderName")` | Chỉ provider có tên đã chỉ định | `NoSuchProviderException` nếu provider không tồn tại; `NoSuchAlgorithmException` nếu provider có nhưng thiếu thuật toán |
-| `Mac.getInstance("HmacSHA256", providerObject)` | Chỉ object provider được truyền | `NoSuchAlgorithmException` nếu không hỗ trợ thuật toán; `IllegalArgumentException` nếu object provider là null |
+| `Mac.getInstance("HmacSHA256")` | Searches across registered providers | `NoSuchAlgorithmException` if no implementation is found |
+| `Mac.getInstance("HmacSHA256", "ProviderName")` | Only the named provider | `NoSuchProviderException` if provider does not exist; `NoSuchAlgorithmException` if provider exists but lacks the algorithm |
+| `Mac.getInstance("HmacSHA256", providerObject)` | Only the passed provider object | `NoSuchAlgorithmException` if algorithm unsupported; `IllegalArgumentException` if provider object is null |
 
-Ghim một provider có thể là yêu cầu bắt buộc khi tích hợp HSM hoặc môi trường tuân thủ cụ thể. Nhưng nếu chỉ provider được ghim thiếu `HmacSHA256`, lời gọi sẽ thất bại **kể cả khi provider khác trong JVM hỗ trợ**.
+Pinning a provider may be mandatory when integrating an HSM or specific compliance environments. However, if that pinned provider lacks `HmacSHA256`, the call fails **even if another provider in the JVM supports it**.
 
-### Đừng nhầm tên thuật toán và engine
+### Do Not Confuse Algorithm Names and Engines
 
 ```java
-// Thường đúng trên JDK có provider HMAC-SHA256:
+// Typically valid on JDKs with an HMAC-SHA-256 provider:
 Mac mac = Mac.getInstance("HmacSHA256");
 
-// Ví dụ tên được tạo ra để minh họa lỗi:
+// Invented name purely to demonstrate failure:
 Mac missing = Mac.getInstance("UnknownHmacAlgorithmForDemo");
 
-// SHA-256 là hash, không phải tên Mac tương ứng:
+// SHA-256 is a hash, not the matching Mac algorithm name:
 java.security.MessageDigest digest =
         java.security.MessageDigest.getInstance("SHA-256");
 ```
 
-`"SHA-256"` là thuật toán digest; `"SHA256withRSA"` là tên kiểu chữ ký số thuộc engine `Signature`. Không thể thay các chuỗi này cho `HmacSHA256` rồi mong `Mac.getInstance` tự hiểu. HMAC phải được triển khai bằng primitive có khóa theo chuẩn; **không thay thế bằng `SHA256(secret || message)`**.
+`"SHA-256"` is a digest algorithm; `"SHA256withRSA"` is a digital signature algorithm for the `Signature` engine. You cannot pass those strings to `Mac.getInstance` and expect it to infer HMAC. HMAC must use a standardized keyed primitive; **never replace it with `SHA256(secret || message)`**.
 
-## 3. Phân loại đúng lỗi: algorithm, provider, key hay chữ ký?
+## 3. Classifying Errors Properly: Algorithm, Provider, Key, or Signature?
 
-| Hiện tượng | Điểm phát sinh | Nguyên nhân | Ý nghĩa xử lý |
+| Symptom | Where It Occurs | Cause | Operational Meaning |
 | --- | --- | --- | --- |
-| **`NoSuchAlgorithmException`** | `Mac.getInstance` | Tên thuật toán sai, provider không hỗ trợ, cấu hình provider/runtime thiếu | Lỗi phía ứng dụng/môi trường; không thể xác minh HMAC theo hợp đồng |
-| **`NoSuchProviderException`** | `getInstance(algorithm, providerName)` | Provider tên đó chưa đăng ký | Kiểm tra cấu hình provider |
-| **`InvalidKeyException`** | `mac.init(key)` | Key không được chấp nhận bởi implementation/provider | Kiểm tra key material, key type và policy |
-| **`InvalidAlgorithmParameterException`** | `mac.init(key, params)` | Tham số thuật toán không phù hợp | Kiểm tra yêu cầu của provider/thuật toán |
-| Base64url signature sai định dạng | Decode header | Input không hợp lệ | Từ chối xác thực; không phải lỗi JCA algorithm |
-| Chữ ký HMAC **không khớp** | So sánh expected tag và supplied tag | Secret khác, canonical request khác hoặc request bị sửa | Từ chối xác thực |
-| Timestamp quá hạn / nonce đã dùng | Kiểm tra chống replay | Request cũ hoặc bị gửi lại | Từ chối xác thực |
-| Credential đúng nhưng thiếu quyền | Authorization sau xác thực | Principal không có scope/resource phù hợp | Từ chối phân quyền (thường HTTP 403) |
+| **`NoSuchAlgorithmException`** | `Mac.getInstance` | Wrong algorithm name, unsupported by provider, or missing runtime/provider config | Application/environment error; cannot verify HMAC per contract |
+| **`NoSuchProviderException`** | `getInstance(algorithm, providerName)` | Named provider is not registered | Check provider configuration |
+| **`InvalidKeyException`** | `mac.init(key)` | Key rejected by implementation/provider | Check key material, key type, and policy |
+| **`InvalidAlgorithmParameterException`** | `mac.init(key, params)` | Invalid algorithm parameters | Check provider/algorithm requirements |
+| Malformed Base64url signature | Header decoding | Invalid client input | Reject authentication; not a JCA algorithm error |
+| HMAC signature **mismatch** | Comparing expected tag vs. supplied tag | Different secret, different canonical request, or tampered request | Reject authentication |
+| Expired timestamp / used nonce | Replay check | Stale or replayed request | Reject authentication |
+| Valid credential lacking permission | Post-auth authorization | Principal lacks required scope/resource | Reject authorization (typically HTTP 403) |
 
-Hai quan sát then chốt:
+Two key observations:
 
-1. `Mac.getInstance(...)` có thể thất bại **trước khi request được tính MAC**. Không gọi lỗi này là “chữ ký client sai”.
-2. `mac.doFinal(...)` tạo tag cho canonical bytes đã cấp; **tag khác chữ ký nhận được** không gây `NoSuchAlgorithmException`. Nó là một kết quả xác minh sai cần xử lý riêng.
+1. `Mac.getInstance(...)` can fail **before any request MAC is computed**. Never label this error “client sent an invalid signature.”
+2. `mac.doFinal(...)` computes the tag for the supplied canonical bytes; **a tag differing from the received signature** never causes `NoSuchAlgorithmException`. It is a verification failure that must be handled separately.
 
-Exception có thể bị framework bọc trong `IllegalStateException` hoặc exception khác. Khi chẩn đoán, xem **cause chain** và vị trí phát sinh, đồng thời tránh ghi shared secret, body nhạy cảm hoặc request đầy đủ vào log.
+Frameworks may wrap exceptions inside `IllegalStateException` or another exception. When diagnosing, inspect the **cause chain** and exact failure site while avoiding logging shared secrets, sensitive bodies, or full requests.
 
-## 4. Chẩn đoán JCA provider trên đúng runtime
+## 4. Diagnosing JCA Providers on the Actual Runtime
 
-Ví dụ Java 17 sau liệt kê provider đã đăng ký, xem thuật toán `Mac` được công bố và thử khởi tạo một thuật toán bắt buộc:
+The following Java 17 example lists registered providers, inspects advertised `Mac` algorithms, and attempts to instantiate a required algorithm:
 
 ```java
 import java.security.NoSuchAlgorithmException;
@@ -121,29 +121,29 @@ public final class MacDiagnostics {
 }
 ```
 
-**Cách sử dụng kết quả:** `Security.getProviders()` phản ánh đúng JVM đang chạy; `provider.getService("Mac", ...)` cho biết provider công bố dịch vụ/alias nào; `Mac.getInstance` là phép thử khởi tạo thực tế. `mac.getProvider()` trả về provider được chọn. Danh sách `Security.getAlgorithms("Mac")` hỗ trợ kiểm tra, **không phải danh sách thuật toán có thể cho client tự chọn**.
+**How to use the output:** `Security.getProviders()` reflects the actual running JVM; `provider.getService("Mac", ...)` shows which services/aliases a provider advertises; `Mac.getInstance` is the real instantiation check. `mac.getProvider()` reports the selected provider. `Security.getAlgorithms("Mac")` is a diagnostic list, **not a menu of algorithms for clients to choose from**.
 
-Khi lỗi chỉ xuất hiện ở production, cần so sánh đúng **JDK version, runtime image, provider registration, cấu hình security, tên thuật toán và overload**. Không chẩn đoán dựa trên máy cục bộ khi server sử dụng container khác. Cũng không đăng toàn bộ thông tin provider hoặc stack trace lên HTTP response; chỉ đưa vào log nội bộ đã giới hạn quyền truy cập.
+When errors occur only in production, compare the exact **JDK version, runtime image, provider registration, security configuration, algorithm name, and overload**. Never diagnose solely on a local workstation when servers run different containers. Also never expose full provider details or stack traces in HTTP responses; write them only to access-restricted internal logs.
 
-Sơ đồ chẩn đoán:
+Diagnostic flow:
 
 ```mermaid
 flowchart TD
-    A["NoSuchAlgorithmException"] --> B["Xác định dòng lỗi là Mac.getInstance"]
-    B --> C["Kiểm tra tên algorithm theo JCA"]
-    C --> D{"Có ghim provider?"}
-    D -- "Có" --> E["Provider có tồn tại và có dịch vụ Mac tương ứng?"]
-    D -- "Không" --> F["Các provider đã đăng ký có dịch vụ đó?"]
-    E --> G["Thử khởi tạo trên runtime thực"]
+    A["NoSuchAlgorithmException"] --> B["Confirm failure site is Mac.getInstance"]
+    B --> C["Verify JCA algorithm name"]
+    C --> D{"Provider pinned?"}
+    D -- "Yes" --> E["Does provider exist and offer matching Mac service?"]
+    D -- "No" --> F["Do registered providers offer that service?"]
+    E --> G["Test instantiation on actual runtime"]
     F --> G
-    G --> H{"Thành công?"}
-    H -- "Không" --> I["Sửa cấu hình/provider, không bỏ kiểm tra"]
-    H -- "Có" --> J["Kiểm tra mac.init, canonical bytes và signature riêng"]
+    G --> H{"Succeeded?"}
+    H -- "No" --> I["Fix config/provider; never skip checks"]
+    H -- "Yes" --> J["Inspect mac.init, canonical bytes, and signature separately"]
 ```
 
-## 5. Viết verifier Java 17 xử lý lỗi đúng
+## 5. Writing a Java 17 Verifier with Proper Error Handling
 
-Đoạn mã sau xử lý đúng **HmacSHA256 cố định**. Nó chỉ kiểm tra primitive và chữ ký trên byte đã canonicalize. Phần lookup credential, timestamp/nonce, key rotation và phân quyền phải được triển khai ở lớp HTTP.
+The following code handles a **fixed `HmacSHA256`** algorithm. It checks only the primitive and signature over pre-canonicalized bytes. Credential lookup, timestamp/nonce, key rotation, and authorization belong in the HTTP layer.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -160,7 +160,7 @@ public final class HmacSha256Verifier {
     private static final int TAG_LENGTH = 32;
 
     public HmacSha256Verifier() {
-        // Fail-fast: phát hiện cấu hình JCA lỗi khi khởi động.
+        // Fail-fast: detect broken JCA config at startup.
         try {
             Mac.getInstance(ALGORITHM);
         } catch (NoSuchAlgorithmException e) {
@@ -169,8 +169,8 @@ public final class HmacSha256Verifier {
         }
     }
 
-    // Chỉ gọi sau khi credential, canonicalization và
-    // trạng thái key đã được xác định bằng dữ liệu server tin cậy.
+    // Call only after credential, canonicalization, and
+    // key status are resolved using server-trusted data.
     public boolean verify(
             byte[] canonicalBytes, byte[] secret, String encodedTag)
             throws InvalidKeyException {
@@ -193,10 +193,10 @@ public final class HmacSha256Verifier {
 
         final Mac mac;
         try {
-            // Mac có trạng thái, không chia sẻ instance giữa threads.
+            // Mac is stateful; never share instances across threads.
             mac = Mac.getInstance(ALGORITHM);
         } catch (NoSuchAlgorithmException e) {
-            // Không biến lỗi cấu hình runtime thành xác thực thành công.
+            // Never turn a runtime config failure into accepted authentication.
             throw new IllegalStateException(
                     "HMAC runtime unavailable; reject request", e);
         }
@@ -231,19 +231,19 @@ public final class HmacSha256Verifier {
 }
 ```
 
-Giải thích từng trường hợp:
+Explanation of each case:
 
-- **Algorithm/provider không khả dụng:** `NoSuchAlgorithmException` được bọc trong `IllegalStateException`. Ở startup, ứng dụng có thể dừng hoặc readiness báo không sẵn sàng; khi phục vụ request, không cấp principal và không xử lý nghiệp vụ.
-- **Chữ ký sai:** Base64url không hợp lệ, tag sai độ dài hoặc `MessageDigest.isEqual` trả `false` đều làm xác thực thất bại. Chúng không có nghĩa JCA thiếu thuật toán.
-- **Key không hợp lệ:** `InvalidKeyException` từ `mac.init` được giữ riêng để lớp gọi ghi nhận lỗi credential/cấu hình; không in secret ra log.
-- **Thread-safety:** `Mac` lưu trạng thái khi `init`, `update` và `doFinal`. Trong ví dụ, mỗi lần xác minh tạo instance riêng. Không dùng một `static Mac` chung cho các request đồng thời.
-- **Fail-fast chưa thay thế runtime protection:** cho dù kiểm tra ở startup thành công, provider vẫn có thể thay đổi hoặc lỗi trong lúc chạy; nhánh phục vụ request phải xử lý thất bại theo cách an toàn.
+- **Algorithm/provider unavailable:** `NoSuchAlgorithmException` is wrapped in `IllegalStateException`. At startup, the app can abort or fail readiness probes; while serving requests, it never grants a principal or executes business logic.
+- **Bad signature:** invalid Base64url, wrong tag length, or `MessageDigest.isEqual` returning `false` all cause authentication to fail. None indicate a missing JCA algorithm.
+- **Invalid key:** `InvalidKeyException` from `mac.init` is kept separate so the caller can record a credential/config failure; never log secrets.
+- **Thread-safety:** `Mac` stores state across `init`, `update`, and `doFinal`. Here, each verification creates its own instance. Never share a single `static Mac` across concurrent requests.
+- **Fail-fast does not replace runtime protection:** even if startup checks succeed, providers can still change or fail at runtime; the request-serving path must handle failures safely.
 
-Trong trường hợp xử lý body lớn, có thể dùng `mac.update(bytes)` nhiều lần rồi `doFinal()` nếu input đã là đúng chuỗi byte được hợp đồng ký xác định. Đừng stream các trường theo thứ tự tùy ý hoặc hash JSON được serialize lại khác phía client.
+When handling large bodies, you can call `mac.update(bytes)` multiple times followed by `doFinal()` if the input already matches the exact byte sequence defined by the signing contract. Never stream fields in arbitrary order or hash JSON re-serialized differently from the client.
 
-## 6. HTTP request HMAC: lỗi JCA nằm ở bước nào?
+## 6. HTTP Request HMAC: Where Do JCA Errors Occur?
 
-Giả sử đối tác gửi:
+Suppose a partner sends:
 
 ```http
 POST /v1/orders?dryRun=false HTTP/1.1
@@ -258,9 +258,9 @@ X-Signature: <base64url-hmac>
 {"orderId":"ord-91","amount":250000}
 ```
 
-Các giá trị trong dấu nhọn là placeholder minh họa. Server phải lấy credential tương ứng với `(X-Client-Id, X-Key-Id)` từ kho tin cậy; kiểm tra owner, trạng thái `ACTIVE`, môi trường, thời hạn và thuật toán `HmacSHA256` đã đăng ký. Cặp header do client gửi chỉ là **dữ liệu tra cứu ban đầu**, chưa phải danh tính được xác thực.
+Angle-bracketed values are illustrative placeholders. The server must look up the credential matching `(X-Client-Id, X-Key-Id)` from a trusted store; verify owner, `ACTIVE` status, environment, expiration, and registered `HmacSHA256` algorithm. The client-sent header pair is only **initial lookup data**, not yet an authenticated identity.
 
-Ví dụ canonical request theo **hợp đồng riêng của bài**, nối dòng LF, không LF cuối, mã hóa UTF-8:
+Example canonical request per **this lesson's custom contract**, LF-delimited, no trailing LF, UTF-8 encoded:
 
 ```text
 POST
@@ -274,72 +274,72 @@ x-nonce:<unique-random-nonce>
 <lowercase-hex-sha256-of-body-bytes>
 ```
 
-Dòng hash cuối phải được thay bằng SHA-256 hex của **đúng body bytes** đã thỏa thuận, thường sau HTTP transfer decoding nhưng trước middleware thay đổi nội dung. Path và raw query phải lấy ở ranh giới xác minh được công bố; nếu gateway rewrite `/public/v1/orders` thành `/v1/orders`, cả client và verifier phải thống nhất dạng nào được ký.
+The final hash line must hold the SHA-256 hex of the **exact agreed body bytes**, typically after HTTP transfer decoding but before middleware mutates content. Path and raw query must be captured at the published verification boundary; if a gateway rewrites `/public/v1/orders` to `/v1/orders`, client and verifier must agree on which form is signed.
 
-Hợp đồng thật cần định nghĩa rõ xử lý header trùng, header thiếu, whitespace, case, encoding, percent-encoding, query trùng tên, slash cuối, body rỗng, content coding và `Host`/authority nếu chúng có ảnh hưởng đến định tuyến hoặc quyền. **NoSuchAlgorithmException không thể sửa bằng canonicalization**, và ngược lại lỗi canonicalization không thể sửa bằng cách thêm provider.
+A production contract must clearly specify duplicate headers, missing headers, whitespace, casing, encoding, percent-encoding, duplicate query parameter names, trailing slashes, empty bodies, content coding, and `Host`/authority if they affect routing or permissions. **`NoSuchAlgorithmException` cannot be fixed by canonicalization**, and conversely canonicalization bugs cannot be fixed by adding providers.
 
-### Không cho client chọn thuật toán tùy ý
+### Never Let Clients Pick an Arbitrary Algorithm
 
 ```java
-// KHÔNG AN TOÀN nếu tên algorithm lấy trực tiếp từ header ngoài:
+// UNSAFE if algorithm name comes directly from an external header:
 String algorithm = request.getHeader("X-Algorithm");
 Mac mac = Mac.getInstance(algorithm);
 ```
 
-Nhánh này cho caller tác động vào thuật toán verifier và tạo nguy cơ *algorithm confusion/downgrade*. Thuật toán phải được **policy và credential store phía server cố định**; header thuật toán, nếu có, chỉ được chấp nhận khi khớp policy và nên nằm trong dữ liệu ký. Không được catch `NoSuchAlgorithmException` rồi thử `HmacSHA1` hoặc một thuật toán yếu hơn để làm “fallback”.
+This path lets callers influence the verifier's algorithm and creates *algorithm confusion/downgrade* risks. The algorithm must be **pinned by server policy and the credential store**; an algorithm header, if present, should only be accepted if it matches policy and is included in the signed data. Never catch `NoSuchAlgorithmException` and fall back to `HmacSHA1` or a weaker algorithm.
 
-### Pipeline xác thực và phân quyền
+### Authentication and Authorization Pipeline
 
 ```mermaid
 flowchart TD
-    A["Nhận HTTPS request"] --> B["Giới hạn kích thước, kiểm tra format và duplicate headers"]
-    B --> C["Tra credential theo client ID + key ID"]
-    C --> D{"Đúng owner, active,\nchưa revoked?"}
-    D -- "Không" --> R["401: không xác thực"]
-    D -- "Có" --> E["Dựng canonical bytes"]
+    A["Receive HTTPS request"] --> B["Enforce size limits, format, and duplicate headers"]
+    B --> C["Lookup credential by client ID + key ID"]
+    C --> D{"Correct owner, active,\nnot revoked?"}
+    D -- "No" --> R["401: unauthenticated"]
+    D -- "Yes" --> E["Build canonical bytes"]
     E --> F{"Mac.getInstance(HmacSHA256)"}
-    F -- "NoSuchAlgorithmException" --> O["Lỗi hệ thống, fail-closed; alert/readiness"]
-    F -- "Có Mac" --> G["init secret + doFinal"]
-    G --> H{"Signature đúng?"}
-    H -- "Không" --> R
-    H -- "Có" --> I{"Timestamp trong cửa sổ?"}
-    I -- "Không" --> R
-    I -- "Có" --> J{"Claim nonce nguyên tử thành công?"}
-    J -- "Không" --> R
-    J -- "Có" --> K["Gắn verified principal"]
-    K --> L{"Authorization theo scope/resource?"}
-    L -- "Không" --> Z["403 Forbidden"]
-    L -- "Có" --> M["Idempotency + xử lý nghiệp vụ"]
+    F -- "NoSuchAlgorithmException" --> O["System error, fail-closed; alert/readiness"]
+    F -- "Got Mac" --> G["init secret + doFinal"]
+    G --> H{"Signature valid?"}
+    H -- "No" --> R
+    H -- "Yes" --> I{"Timestamp within window?"}
+    I -- "No" --> R
+    I -- "Yes" --> J{"Atomic nonce claim succeeds?"}
+    J -- "No" --> R
+    J -- "Yes" --> K["Bind verified principal"]
+    K --> L{"Authorization by scope/resource?"}
+    L -- "No" --> Z["403 Forbidden"]
+    L -- "Yes" --> M["Idempotency + business logic"]
 ```
 
-**Chống replay:** timestamp và nonce phải được ký. Server chỉ claim nonce **sau khi xác minh HMAC hợp lệ**, qua kho chia sẻ giữa các instance với thao tác nguyên tử và TTL đủ bao phủ toàn bộ thời gian request còn được chấp nhận. Nếu kho nonce hoặc trạng thái thu hồi không khả dụng, endpoint nhạy cảm phải **fail-closed**. HMAC không tự chống replay, và timestamp/nonce không ngăn kẻ đã lấy được shared secret ký request mới: khi key bị lộ phải **thu hồi và cấp key mới**.
+**Replay protection:** timestamp and nonce must be signed. The server claims the nonce **only after the HMAC validates**, using an atomic operation on a cross-instance shared store with a TTL covering the entire acceptance window. If the nonce store or revocation state is unavailable, sensitive endpoints must **fail closed**. HMAC does not prevent replay on its own, and timestamp/nonce cannot stop someone who has stolen the shared secret from signing fresh requests: when a key is compromised, **revoke and issue a new key**.
 
-**Authentication khác authorization:** có HMAC hợp lệ chỉ xác nhận request dùng credential của một client; quyền đối với đơn hàng/tài nguyên/operation phải kiểm tra riêng. Client đã xác thực nhưng thiếu scope nhận `403`. Caller có chữ ký sai nhận `401`. Server không có thuật toán HMAC bắt buộc là **lỗi hạ tầng** và cần thông báo lỗi dịch vụ thích hợp, chẳng hạn `503 Service Unavailable` khi verifier không sẵn sàng, thay vì báo mọi client ký sai.
+**Authentication vs. authorization:** a valid HMAC only confirms the request used a client's credential; permissions for orders/resources/operations must be checked separately. An authenticated client lacking scope receives `403`. A caller with a bad signature receives `401`. A server missing a required HMAC algorithm is an **infrastructure failure** and should return an appropriate service error, such as `503 Service Unavailable` when the verifier is unready, rather than claiming every client signed incorrectly.
 
-## 7. Xử lý lỗi production: fail-fast và fail-closed
+## 7. Production Error Handling: Fail-Fast and Fail-Closed
 
-### 7.1. Fail-fast tại startup
+### 7.1. Fail-Fast at Startup
 
-Một service phụ thuộc HMAC-SHA256 nên khởi tạo thử `Mac.getInstance("HmacSHA256")` trong startup hoặc readiness initialization. Nếu thiếu primitive, service không nên báo ready để nhận traffic đòi xác thực HMAC. Khi dùng provider chuyên biệt, kiểm tra **đúng overload với provider được cấu hình**.
+A service relying on HMAC-SHA256 should test `Mac.getInstance("HmacSHA256")` during startup or readiness initialization. If the primitive is missing, the service must not report ready to accept HMAC-authenticated traffic. When using a specialized provider, test **the exact overload with the configured provider**.
 
-### 7.2. Fail-closed lúc xử lý request
+### 7.2. Fail-Closed During Request Processing
 
 ```java
-// SAI: một lỗi hệ thống trở thành bypass xác thực.
+// WRONG: a system error becomes an authentication bypass.
 try {
     Mac.getInstance("HmacSHA256");
     // ... verify ...
 } catch (java.security.NoSuchAlgorithmException ex) {
-    allowRequest(); // Tuyệt đối không làm.
+    allowRequest(); // Never do this.
 }
 ```
 
-Thay bằng từ chối xử lý nghiệp vụ, ghi metric `AUTH_CRYPTO_UNAVAILABLE` và đưa lỗi đến hệ thống giám sát. Không log secret, canonical request chứa thông tin nhạy cảm hoặc full signature kèm body; HTTP response không xuất stack trace và thông tin provider.
+Instead, reject business execution, record an `AUTH_CRYPTO_UNAVAILABLE` metric, and alert monitoring. Never log secrets, canonical requests holding sensitive data, or full signatures alongside bodies; HTTP responses must not leak stack traces or provider details.
 
-### 7.3. Không trộn lỗi input với lỗi cấu hình
+### 7.3. Do Not Mix Input Errors with Configuration Errors
 
 ```java
-// KHÔNG NÊN: mọi lỗi đều bị quy thành "bad signature".
+// AVOID: every failure gets collapsed into "bad signature".
 try {
     return verifyHmacRequest(request);
 } catch (Exception ex) {
@@ -347,111 +347,110 @@ try {
 }
 ```
 
-Điều kiện bảo mật là **không thực thi request khi không thể xác minh**; mặt vận hành cần **phân loại nguyên nhân** để sửa đúng: invalid signature, key revoked, timestamp/nonce không hợp lệ, `InvalidKeyException` hoặc `NoSuchAlgorithmException`. Có thể dùng phản hồi HTTP chung cho credential sai để tránh tiết lộ thông tin, nhưng log nội bộ và metrics phải phân biệt lỗi server.
+The security invariant is **never execute a request when it cannot be verified**; operationally, you must **classify the root cause** to fix it properly: invalid signature, key revoked, invalid timestamp/nonce, `InvalidKeyException`, or `NoSuchAlgorithmException`. You can return uniform HTTP responses for invalid credentials to prevent oracle leaks, while internal logs and metrics must distinguish server errors.
 
-### 7.4. Không tự đổi provider hoặc thuật toán theo request
+### 7.4. Never Dynamically Swap Providers or Algorithms Per Request
 
-Provider registration là cấu hình JVM cấp ứng dụng. Không sửa danh sách provider toàn cục chỉ vì một caller gửi tên thuật toán lạ. Hãy quản lý provider ở startup/deployment và test trong cùng runtime production. Việc thay algorithm là **thay đổi hợp đồng bảo mật và version giao thức**, cần chính sách được phê duyệt, không phải một câu lệnh fallback trong catch.
+Provider registration is an application-wide JVM setting. Never mutate the global provider list just because a caller sends an unfamiliar algorithm name. Manage providers at startup/deployment and test in the exact production runtime. Changing algorithms is a **security contract and protocol version change** requiring an approved policy, not a fallback statement inside a `catch` block.
 
-## 8. Gateway, key rotation và nhiều instance
+## 8. Gateways, Key Rotation, and Multiple Instances
 
-### Gateway/proxy có thể khiến lỗi giống nhau ở bề ngoài
+### Proxies/Gateways Can Make Failures Look Similar on the Surface
 
 ```text
-Client ký HMAC-SHA256
+Client signs HMAC-SHA256
         |
         | HTTPS + X-Signature
         v
 API Gateway (JVM / provider A)
-        | verify trước rewrite?
+        | verify before rewrite?
         v
 Backend Service (JVM / provider B)
-        | verify lại hay nhận verified principal?
+        | re-verify or accept verified principal?
         v
-Authorization + business
+Authorization + business logic
 ```
 
-Những trường hợp cần tách riêng:
+Cases to separate cleanly:
 
-- **Gateway có HmacSHA256, service không có:** nếu service thực hiện HMAC verifier thì `Mac.getInstance` thất bại do provider của **service**, không phải do chữ ký client.
-- **Cả hai có thuật toán nhưng rewrite khác nhau:** HMAC không khớp do method/URI/query/header/body không cùng canonical bytes; không phát sinh `NoSuchAlgorithmException`.
-- **Hai tầng cùng claim một nonce:** request hợp lệ có thể bị xem là replay ở tầng sau. Chỉ định một tầng sở hữu replay check; nếu gateway xác thực trước, chuyển verified principal qua kênh nội bộ có xác thực nguồn.
-- **Header principal giả:** service không tin `X-Verified-Client` hoặc `X-Forwarded-*` do client ngoài đặt. Gateway phải xóa/ghi đè metadata đó, bảo vệ kênh gateway–service (ví dụ mTLS) hoặc sử dụng internal assertion được kiểm chứng.
-- **Provider khác giữa instance:** nếu cùng deployment có các JDK/provider khác nhau, request có thể lúc thành công lúc lỗi. Readiness/diagnostics phải chạy trên **từng image/instance** trước khi nhận traffic.
+- **Gateway has HmacSHA256, service does not:** if the backend service runs HMAC verification, `Mac.getInstance` fails due to the **service's** provider, not the client's signature.
+- **Both have the algorithm, but rewrites differ:** HMAC mismatches because method/URI/query/headers/body produce different canonical bytes; no `NoSuchAlgorithmException` occurs.
+- **Both layers claim the same nonce:** a legitimate request gets flagged as a replay at the second layer. Designate one layer as the owner of replay checks; if the gateway authenticates first, pass the verified principal over an authenticated internal channel.
+- **Spoofed principal headers:** the service must never trust `X-Verified-Client` or `X-Forwarded-*` set by external callers. The gateway must strip/overwrite such metadata, protect the gateway–service link (e.g., mTLS), or use a verifiable internal assertion.
+- **Providers differ across instances:** if one deployment mixes different JDKs/providers, requests may succeed intermittently. Readiness/diagnostics must run on **every image/instance** before receiving traffic.
 
-### Key rotation không sửa provider thiếu thuật toán
+### Key Rotation Cannot Fix a Missing Provider Algorithm
 
-Khi thay secret từ `key-2026-11` sang `key-2027-01`, thuật toán có thể vẫn là `HmacSHA256`. Thay key **không làm JVM xuất hiện implementation bị thiếu**. Cần phân biệt:
+When rotating a secret from `key-2026-11` to `key-2027-01`, the algorithm likely remains `HmacSHA256`. Rotating keys **will not make a missing JVM implementation appear**. Distinguish:
 
-- **Rotation định kỳ:** khóa mới được cấp qua kênh an toàn, có key ID riêng; khóa cũ có thể được chấp nhận trong thời gian chuyển đổi **được quy định và còn an toàn**.
-- **Thu hồi khẩn cấp:** nếu secret bị lộ, key cũ phải bị đánh dấu `REVOKED` và từ chối ở mọi verifier; không giữ grace period cho credential nghi lộ.
-- **Đổi thuật toán:** là thay đổi protocol/policy, cần đánh giá provider support và triển khai tương thích theo phiên bản; không tự xử lý như thay secret.
-- **Cache:** các instance phải cập nhật trạng thái key revoked; nếu không kiểm tra được trạng thái thu hồi, endpoint nhạy cảm nên từ chối.
+- **Scheduled rotation:** a new key is provisioned over a secure channel with a distinct key ID; the old key may be accepted during a **bounded and still-safe transition period**.
+- **Emergency revocation:** if a secret is compromised, the old key must be marked `REVOKED` and rejected at every verifier; never keep a grace period for a suspected compromised credential.
+- **Algorithm change:** a protocol/policy change requiring provider-support evaluation and versioned rollout, not handled like a secret swap.
+- **Caches:** all instances must pick up revoked key status; if revocation state cannot be verified, sensitive endpoints should reject.
 
-## 9. Bài thực hành và ma trận kiểm thử
+## 9. Practice Lab and Test Matrix
 
-Chuẩn bị Java 17, secret test 32 byte ngẫu nhiên và môi trường giả lập client → gateway → service. Tránh dùng credential production. Dùng `MacDiagnostics` để quan sát provider và `HmacSha256Verifier` để so sánh chữ ký trên canonical bytes.
+Set up Java 17, a random 32-byte test secret, and a simulated client → gateway → service environment. Avoid production credentials. Use `MacDiagnostics` to inspect providers and `HmacSha256Verifier` to compare signatures over canonical bytes.
 
-| Ca thử | Cách thực hiện | Kỳ vọng |
+| Test Case | Execution | Expected |
 | --- | --- | --- |
-| T1. Algorithm đúng | `Mac.getInstance("HmacSHA256")` | Thành công nếu runtime hỗ trợ; ghi nhận provider |
-| T2. Algorithm không tồn tại | `Mac.getInstance("UnknownHmacAlgorithmForDemo")` | `NoSuchAlgorithmException` |
-| T3. Provider không tồn tại | Gọi overload với tên provider chưa đăng ký | `NoSuchProviderException` |
-| T4. Provider có nhưng không hỗ trợ | Ghim provider không cung cấp `Mac/HmacSHA256` | `NoSuchAlgorithmException` |
-| T5. Key không được chấp nhận | Khởi tạo với key/provider không tương thích | `InvalidKeyException`, không nhầm với lỗi algorithm |
-| T6. HMAC hợp lệ | Ký và xác minh cùng canonical bytes + secret | Verify trả `true` |
-| T7. Body/path bị đổi | Giữ tag cũ, sửa byte thuộc trường ký | Verify trả `false`, không có exception thuật toán |
-| T8. Signature sai Base64url | Đưa header không hợp lệ hoặc tag không đủ 32 byte | Xác thực từ chối, server vẫn ready |
-| T9. Timestamp hết hạn | Tạo request có HMAC đúng nhưng timestamp cũ | Từ chối do freshness |
-| T10. Replay đa instance | Gửi cùng nonce đến hai replica đồng thời | Tối đa một nonce claim thành công |
-| T11. Key đã thu hồi | HMAC đúng bằng secret mang key ID `REVOKED` | Từ chối dù thuật toán khả dụng |
-| T12. Gateway rewrite | Client ký path bên ngoài, backend dùng path sau rewrite | Phân biệt mismatch canonicalization với thiếu provider |
-| T13. Thiếu quyền | Client ký đúng request nhưng không có scope | Xác thực pass, authorization trả `403` |
-| T14. Thiếu primitive trên instance | Giả lập cấu hình provider không có HMAC bắt buộc | Startup/readiness fail hoặc request bị chặn và báo lỗi dịch vụ |
-| T15. Rotation và cache | Đổi key ID, thu hồi key cũ; gửi request tới mọi replica | Key mới hợp lệ theo quyền; key cũ bị từ chối ở mọi nơi |
+| T1. Valid algorithm | `Mac.getInstance("HmacSHA256")` | Succeeds if runtime supports it; records provider |
+| T2. Missing algorithm | `Mac.getInstance("UnknownHmacAlgorithmForDemo")` | `NoSuchAlgorithmException` |
+| T3. Missing provider | Call overload with unregistered provider name | `NoSuchProviderException` |
+| T4. Provider exists but lacks algorithm | Pin a provider that does not supply `Mac/HmacSHA256` | `NoSuchAlgorithmException` |
+| T5. Unacceptable key | Initialize with incompatible key/provider | `InvalidKeyException`, not confused with algorithm error |
+| T6. Valid HMAC | Sign and verify identical canonical bytes + secret | Verify returns `true` |
+| T7. Altered body/path | Keep old tag, edit a byte in a signed field | Verify returns `false`, no algorithm exception |
+| T8. Invalid Base64url signature | Send malformed header or tag shorter than 32 bytes | Auth rejects; server stays ready |
+| T9. Expired timestamp | Send request with valid HMAC but stale timestamp | Rejected due to freshness |
+| T10. Multi-instance replay | Send same nonce to two replicas concurrently | At most one nonce claim succeeds |
+| T11. Revoked key | Valid HMAC using secret for a `REVOKED` key ID | Rejected even though algorithm is available |
+| T12. Gateway rewrite | Client signs external path; backend uses post-rewrite path | Distinguishes canonicalization mismatch from missing provider |
+| T13. Insufficient permissions | Client signs valid request without required scope | Auth passes; authorization returns `403` |
+| T14. Missing primitive on instance | Simulate provider config lacking mandatory HMAC | Startup/readiness fails or requests blocked with service error |
+| T15. Rotation and caching | Switch key ID, revoke old key; hit all replicas | New key works per permissions; old key rejected everywhere |
 
-### Tình huống A — Dùng sai engine
+### Scenario A — Wrong Engine
 
-Một lập trình viên gọi `Mac.getInstance("SHA-256")` và nhận `NoSuchAlgorithmException`, trong khi `MessageDigest.getInstance("SHA-256")` thành công.
+A developer calls `Mac.getInstance("SHA-256")` and gets `NoSuchAlgorithmException`, while `MessageDigest.getInstance("SHA-256")` succeeds.
 
-**Đáp án:** `Mac` và `MessageDigest` là hai engine khác nhau. SHA-256 là hash; HMAC dựa trên SHA-256 có tên JCA thông dụng `HmacSHA256`. Cần dùng đúng primitive, không thay bằng SHA-256 thông thường.
+**Answer:** `Mac` and `MessageDigest` are different engines. SHA-256 is a hash; SHA-256-based HMAC uses the standard JCA name `HmacSHA256`. Use the right primitive and never substitute plain SHA-256.
 
-### Tình huống B — Chỉ lỗi khi ghim provider
+### Scenario B — Fails Only When Pinning a Provider
 
-`Mac.getInstance("HmacSHA256")` hoạt động, nhưng `Mac.getInstance("HmacSHA256", "CustomProvider")` thất bại.
+`Mac.getInstance("HmacSHA256")` works, but `Mac.getInstance("HmacSHA256", "CustomProvider")` fails.
 
-**Đáp án:** Câu lệnh thứ nhất có thể chọn provider khác. Nếu provider được ghim **không đăng ký**, sẽ là `NoSuchProviderException`; nếu có đăng ký nhưng **không cung cấp thuật toán**, sẽ là `NoSuchAlgorithmException`. Kiểm tra runtime và chính sách ghim provider, không dùng fallback âm thầm.
+**Answer:** The first call may be picking another provider. If the pinned provider is **unregistered**, it throws `NoSuchProviderException`; if registered but **lacks the algorithm**, it throws `NoSuchAlgorithmException`. Check runtime and provider-pinning policy rather than silently falling back.
 
-### Tình huống C — API trả 401 cho tất cả request sau deploy
+### Scenario C — API Returns 401 to All Requests After Deploy
 
-Mọi client đều bị trả `401 Invalid signature` sau khi thay base image. Log cho thấy `NoSuchAlgorithmException` ở `Mac.getInstance`.
+Every client gets `401 Invalid signature` after a base image update. Logs show `NoSuchAlgorithmException` at `Mac.getInstance`.
 
-**Đáp án:** Đây là lỗi **không thể khởi tạo thuật toán của server**, không chứng minh mọi client ký sai. Cần kiểm tra JDK/provider trên image mới, ngắt traffic đến instance không healthy và trả lỗi dịch vụ phù hợp trong khi khắc phục; không cho request qua mà bỏ HMAC.
+**Answer:** This is a **server inability to initialize the algorithm**, not proof that all clients are signing badly. Inspect JDK/providers on the new image, drain traffic from unhealthy instances, and return an appropriate service error while fixing; never bypass HMAC to let requests through.
 
-### Tình huống D — Signature sai qua gateway
+### Scenario D — Signature Fails Through Gateway
 
-Cả gateway và backend đều tạo được `HmacSHA256`, nhưng client ký `/public/v1/orders` còn backend xác minh trên `/v1/orders` sau rewrite.
+Both gateway and backend can instantiate `HmacSHA256`, yet the client signs `/public/v1/orders` while the backend verifies `/v1/orders` after rewrite.
 
-**Đáp án:** Lỗi nằm ở **hợp đồng canonical request** hoặc vị trí xác minh. Cần thống nhất raw path/query/header/body giữa hai phía hoặc xác minh trước rewrite. Cài thêm provider sẽ không giải quyết.
+**Answer:** The bug is in the **canonical request contract** or verification point. Align raw path/query/headers/body across both sides or verify before rewrite. Installing more providers will not help.
 
-### Tình huống E — Fallback sang HmacSHA1
+### Scenario E — Falling Back to HmacSHA1
 
-Khi `Mac.getInstance("HmacSHA256")` thất bại, service tự chuyển sang `HmacSHA1`.
+When `Mac.getInstance("HmacSHA256")` fails, the service switches to `HmacSHA1`.
 
-**Đáp án:** Vi phạm hợp đồng ký và có nguy cơ downgrade. Thuật toán phải do policy phía server kiểm soát, gắn với credential/protocol version. HMAC-SHA256 bắt buộc không có thì **fail-fast/fail-closed** và khắc phục môi trường.
+**Answer:** This violates the signing contract and introduces a downgrade risk. The algorithm must be governed by server policy tied to credential/protocol version. If mandatory HMAC-SHA256 is missing, **fail-fast/fail-closed** and fix the environment.
 
-## 10. Checklist ghi nhớ
+## 10. Retention Checklist
 
-- [ ] `NoSuchAlgorithmException` của `Mac.getInstance` là lỗi **JCA algorithm/provider**, không phải kết quả chữ ký HMAC sai.
-- [ ] Phân biệt tên engine `Mac`, thuật toán `HmacSHA256` và provider đã đăng ký trên JVM thực tế.
-- [ ] Đọc cause chain và xác định điểm lỗi; phân biệt `NoSuchProviderException`, `InvalidKeyException`, malformed signature và mismatch.
-- [ ] Kiểm tra algorithm tại startup và readiness; nếu runtime không khởi tạo được HMAC bắt buộc thì không nhận traffic yêu cầu xác thực.
-- [ ] Không bỏ qua xác thực khi catch exception, không downgrade sang algorithm khác và không chọn algorithm trực tiếp từ header client.
-- [ ] Sử dụng secret đủ ngẫu nhiên, lưu trong secret manager; ràng buộc client ID/key ID, thuật toán, key state và phạm vi với credential tin cậy.
-- [ ] Canonical request bao gồm mọi method, URI/query, selected headers và body có ảnh hưởng bảo mật theo hợp đồng ký.
-- [ ] Dùng TLS, timestamp/nonce đã ký, lưu nonce nguyên tử và kiểm tra key rotation/revocation.
-- [ ] Truyền verified principal qua boundary nội bộ an toàn; authorization riêng cho principal/resource/action.
-- [ ] Kiểm thử provider trên gateway/backend/replica, proxy rewrite, replay, key revoked, malformed signature và lỗi hạ tầng.
+- [ ] `NoSuchAlgorithmException` from `Mac.getInstance` is a **JCA algorithm/provider** error, not a bad HMAC signature result.
+- [ ] Distinguish engine name `Mac`, algorithm `HmacSHA256`, and registered providers on the actual JVM.
+- [ ] Read the cause chain and failure location; separate `NoSuchProviderException`, `InvalidKeyException`, malformed signature, and mismatch.
+- [ ] Verify the algorithm at startup and readiness; if the runtime cannot instantiate mandatory HMAC, do not accept authenticated traffic.
+- [ ] Never skip authentication on exception catch, downgrade algorithms, or take algorithm names directly from client headers.
+- [ ] Use sufficiently random secrets stored in a secret manager; bind client ID/key ID, algorithm, key state, and scope to trusted credentials.
+- [ ] Canonical request includes all security-relevant method, URI/query, selected headers, and body per the signing contract.
+- [ ] Enforce TLS, signed timestamp/nonce, atomic nonce storage, and key rotation/revocation checks.
+- [ ] Pass verified principal across a secure internal boundary; authorize principal/resource/action separately.
+- [ ] Test providers across gateway/backend/replicas, proxy rewrites, replay, revoked keys, malformed signatures, and infrastructure failures.
 
-**Điểm cốt lõi:** `NoSuchAlgorithmException` khi gọi `Mac.getInstance(...)` có nghĩa JVM **không tìm được triển khai MAC phù hợp với thuật toán được yêu cầu**. Cần sửa tên thuật toán, provider hoặc runtime và giữ chính sách **fail-fast/fail-closed**. Không được biến sự cố hạ tầng mật mã thành một đường bypass xác thực HTTP request.
-
+**Core takeaway:** `NoSuchAlgorithmException` when calling `Mac.getInstance(...)` means the JVM **cannot find a MAC implementation matching the requested algorithm**. Fix the algorithm name, provider, or runtime, and enforce **fail-fast/fail-closed** policies. Never turn a cryptographic infrastructure outage into an HTTP request authentication bypass.

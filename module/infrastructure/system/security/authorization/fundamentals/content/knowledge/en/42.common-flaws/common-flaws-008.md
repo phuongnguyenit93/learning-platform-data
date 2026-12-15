@@ -1,202 +1,202 @@
-# Overbroad role — vai trò được cấp quyền quá rộng
+# Overbroad Roles: Roles Granted Excessive Privileges
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết **overbroad role** trong mô hình RBAC: một vai trò chứa quá nhiều quyền, quá nhiều tài nguyên hoặc có phạm vi áp dụng vượt nhu cầu công việc.
-- Phân biệt role quá rộng với thiếu kiểm tra phân quyền, role creep, role explosion và lỗi truy cập chéo tenant.
-- Phân tích quyền bằng bộ bốn **chủ thể (subject), hành động (action), tài nguyên (resource), ngữ cảnh (context)**.
-- Thiết kế lại vai trò theo nguyên tắc **least privilege**, kết hợp RBAC với ABAC, quyền sở hữu, quyền cấp đối tượng và giới hạn tenant.
-- Kiểm thử việc gán vai trò, kế thừa quyền và các đường đặc quyền không mong muốn; lên kế hoạch thu hẹp quyền mà không làm gián đoạn nghiệp vụ hợp lệ.
+- Identify **overbroad roles** in an RBAC model: a role holding too many permissions, too many resources, or an operational scope exceeding job duties.
+- Distinguish overbroad roles from missing authorization checks, role creep, role explosion, and cross-tenant access flaws.
+- Analyze permissions using the four-tuple **subject, action, resource, and context**.
+- Redesign roles around **least privilege**, combining RBAC with ABAC, ownership, object-level grants, and tenant boundaries.
+- Test role assignments, permission inheritance, and unintended privilege paths; plan privilege reductions without breaking legitimate workflows.
 
-## 1. Overbroad role là gì?
+## 1. What is an overbroad role?
 
-Trong **Role-Based Access Control (RBAC)**, quyền thường được gán cho **role**, rồi người dùng hoặc service account được gán một hay nhiều role. Một role trở nên **overbroad** khi tập quyền hoặc phạm vi của nó lớn hơn mức cần thiết để thực hiện các nhiệm vụ được giao.
+In **Role-Based Access Control (RBAC)**, permissions are typically assigned to **roles**, and users or service accounts are assigned one or more roles. A role becomes **overbroad** when its permission set or scope exceeds what is required to perform assigned duties.
 
-Ví dụ, vai trò `content-editor` đáng lẽ chỉ được sửa bài viết trong tenant của mình, nhưng lại có thêm quyền:
+For example, a `content-editor` role ought only to edit articles within its tenant, yet also holds:
 
 ~~~text
 content-editor
   article:read
   article:update
   article:publish
-  user:delete                 <-- không thuộc nhiệm vụ biên tập
-  member:assign_role         <-- có thể tạo đường tự nâng quyền
-  customer-data:export_all   <-- dữ liệu nhạy cảm, phạm vi quá lớn
+  user:delete                 <-- unrelated to editorial duties
+  member:assign_role         <-- can create a self-escalation path
+  customer-data:export_all   <-- sensitive data, overly broad scope
 ~~~
 
-Đây vẫn là lỗi phân quyền **ngay cả khi** backend gọi hàm `authorize()` ở mọi endpoint và hàm đó hoạt động đúng theo bảng quyền hiện hành. Nguyên nhân là **bảng quyền đã cho phép quá nhiều**: một yêu cầu nguy hiểm có thể nhận `ALLOW` hợp lệ về mặt kỹ thuật nhưng trái với nhu cầu và rủi ro nghiệp vụ.
+This remains an authorization flaw **even if** the backend invokes `authorize()` on every endpoint and that function operates strictly according to the current permission table. The root cause is that **the permission table grants too much**: a dangerous request receives a technically valid `ALLOW` that violates business need and risk tolerance.
 
-**Ví dụ phân biệt:** thiếu authorization check là endpoint xóa người dùng không kiểm tra `user:delete`. Overbroad role là endpoint **có kiểm tra** `user:delete`, nhưng role `content-editor` vô tình **đã được cấp** quyền đó. Cả hai có thể dẫn tới leo thang đặc quyền, nhưng cách sửa khác nhau.
+**Key distinction:** a missing authorization check is a user-deletion endpoint omitting the `user:delete` check. An overbroad role is an endpoint that **checks** `user:delete`, yet the `content-editor` role was inadvertently **granted** that permission. Both can cause privilege escalation, but their fixes differ.
 
-### Role là một phần của quyết định, không phải toàn bộ quyết định
+### A role is one input to a decision, not the whole decision
 
-Một quyết định phân quyền có thể mô tả:
+An authorization decision can be written as:
 
 ~~~text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 ~~~
 
-- **Subject:** danh tính, role, nhóm, trạng thái tài khoản và tenant membership hiện tại.
-- **Action:** thao tác cụ thể, chẳng hạn `invoice:read`, `invoice:refund`, `role:assign`.
-- **Resource:** hóa đơn/tài liệu/tài khoản nào, thuộc tenant nào, owner nào, đang ở trạng thái gì.
-- **Context:** mức xác thực, thời gian, hạn mức, quan hệ giữa người yêu cầu và đối tượng, quy tắc phê duyệt.
+- **Subject:** identity, roles, groups, account status, and current tenant membership.
+- **Action:** specific operation, such as `invoice:read`, `invoice:refund`, `role:assign`.
+- **Resource:** which invoice/document/account, which tenant, which owner, in what state.
+- **Context:** authentication level, time, thresholds, relationship between requester and target, approval rules.
 
-Một role `manager` không tự động có nghĩa “được thao tác trên mọi tài nguyên”. Role chỉ cung cấp **một đầu vào về quyền**; server vẫn phải đánh giá các ràng buộc của tài nguyên và ngữ cảnh theo chính sách hiện hành.
+A `manager` role does not automatically mean "allowed to act on every resource". Roles provide **one permission input**; the server must still evaluate resource and context constraints under current policy.
 
-## 2. Tình huống: role “editor” có thể xuất toàn bộ dữ liệu
+## 2. Scenario: an "editor" role that can export all data
 
-Giả sử một ứng dụng SaaS quản lý hợp đồng. Ban đầu, đội phát triển tạo role `editor` để người dùng chỉnh sửa hợp đồng. Khi bổ sung tính năng xuất dữ liệu, họ tái sử dụng role cũ vì muốn “cho editor làm mọi thứ liên quan tới hợp đồng”.
+Suppose a SaaS application manages contracts. Initially, the team creates an `editor` role so users can edit contracts. When adding a data export feature, they reuse the existing role wanting "editors to do everything contract-related".
 
-| Thời điểm | Thay đổi | Hệ quả |
+| Stage | Change | Consequence |
 | --- | --- | --- |
-| Giai đoạn 1 | `editor` có `contract:read` và `contract:update` trong tenant | Phù hợp nhiệm vụ biên tập |
-| Giai đoạn 2 | Thêm `contract:export_all` vào `editor` | Mọi editor có thể lấy toàn bộ dữ liệu, kể cả hợp đồng không được chỉnh sửa |
-| Giai đoạn 3 | Tạo API xuất file kiểm tra `hasPermission("contract:export_all")` | Backend kiểm tra đúng, nhưng chính sách cấp quyền quá rộng |
-| Giai đoạn 4 | Một editor tải xuống dữ liệu nhạy cảm | Phơi nhiễm thông tin do role chứa quyền vượt nhu cầu |
+| Stage 1 | `editor` gets `contract:read` and `contract:update` in tenant | Fits editorial duties |
+| Stage 2 | `contract:export_all` added to `editor` | Every editor can pull all data, even contracts they cannot edit |
+| Stage 3 | Export API checks `hasPermission("contract:export_all")` | Backend checks correctly, yet grant policy is too broad |
+| Stage 4 | An editor downloads sensitive data | Information exposure because the role holds unneeded privileges |
 
-Việc bảo vệ endpoint bằng kiểm tra role **không khắc phục** lỗi nếu role ấy có phạm vi sai. Cần xem lại **mô hình quyền**, bao gồm mức độ nhạy cảm của action và phạm vi tài nguyên mà role được tác động.
+Guarding endpoints with role checks **does not fix** a flaw when the role itself has the wrong scope. You must revisit the **permission model**, accounting for action sensitivity and the resource scope a role may touch.
 
-Một biến thể khác: `tenant-admin` có thể quản lý thành viên của `org-a`, nhưng code coi `tenant-admin` là admin toàn cục. Người dùng quản trị `org-a` sau đó sửa role tại `org-b`. Lỗi này kết hợp **role quá rộng** và **bỏ ranh giới tenant**.
+Another variant: a `tenant-admin` can manage members in `org-a`, yet code treats `tenant-admin` as global admin. An admin of `org-a` then alters roles in `org-b`. This combines **overbroad role** with **missing tenant boundaries**.
 
-## 3. Những biểu hiện phổ biến
+## 3. Common manifestations
 
-| Dấu hiệu | Ví dụ | Vì sao nguy hiểm |
+| Symptom | Example | Why It Is Dangerous |
 | --- | --- | --- |
-| **Role gộp nhiều chức năng không liên quan** | `support-agent` có thêm `billing:refund` và `user:delete` | Một tài khoản bị chiếm đoạt mở được nhiều loại hành động |
-| **Role có quyền wildcard** | `resource:*` hoặc `*:*` cấp cho user thường | Tính năng mới có thể mặc nhiên nằm trong quyền cũ |
-| **Role không giới hạn tenant** | `admin` áp dụng trên mọi tổ chức dù chỉ là quản trị một tenant | Dễ xảy ra truy cập chéo tenant |
-| **Role cho mọi đối tượng cùng loại** | `editor` sửa được tất cả tài liệu của tenant, dù chỉ được phân công một số | Vượt quyền sở hữu hoặc ACL đối tượng |
-| **Kế thừa role quá rộng** | `auditor` kế thừa `operator` và cả `secret:rotate` | Quyền nhạy cảm lọt vào role tưởng chỉ đọc |
-| **Vai trò gắn sẵn quyền cấp quyền** | `project-owner` có `role:assign_any` | Có thể tự nâng quyền hoặc cấp quyền mạnh hơn mình |
-| **Dùng một role cho người dùng và dịch vụ** | `worker` và nhân viên đều dùng `system-admin` | Mở rộng ảnh hưởng nếu token hay service account bị lộ |
-| **Bỏ điều kiện nghiệp vụ** | `approver` được duyệt cả yêu cầu do chính mình tạo | Vượt separation of duties (SoD) |
-| **Quyền nhạy cảm đi kèm quyền đọc thông thường** | `report:read` ngầm cấp cả `report:export_all` | Một thao tác đọc thành xuất dữ liệu hàng loạt |
+| **Role bundles unrelated functions** | `support-agent` also gets `billing:refund` and `user:delete` | One compromised account unlocks many high-impact actions |
+| **Role uses wildcard permissions** | `resource:*` or `*:*` assigned to regular users | Future features silently fall under legacy grants |
+| **Role lacks tenant boundaries** | `admin` applies across all orgs despite managing one tenant | Leads directly to cross-tenant access |
+| **Role covers all objects of a type** | `editor` edits every tenant document, despite being assigned only a few | Bypasses ownership or object ACLs |
+| **Overbroad role inheritance** | `auditor` inherits `operator`, pulling in `secret:rotate` | Sensitive rights leak into a supposedly read-only role |
+| **Role includes privilege-granting rights** | `project-owner` has `role:assign_any` | Can escalate self or grant higher privileges than held |
+| **Same role shared by humans and services** | `worker` and staff both use `system-admin` | Expands blast radius if a token or service account leaks |
+| **Ignores business conditions** | `approver` can approve requests they created themselves | Breaks separation of duties (SoD) |
+| **Sensitive actions bundled with routine reads** | `report:read` implicitly grants `report:export_all` | Routine viewing turns into bulk data exfiltration |
 
-### Wildcard và quyền kế thừa
+### Wildcards and inherited permissions
 
-`contract:*` có thể tiện khi chỉ tồn tại `contract:read` và `contract:update`. Nhưng khi đội phát triển thêm `contract:delete` hoặc `contract:export_all`, role cũ có thể đột nhiên được thực hiện hành động mới **nếu engine diễn giải wildcard động**.
+`contract:*` seems convenient when only `contract:read` and `contract:update` exist. Yet once the team introduces `contract:delete` or `contract:export_all`, the old role suddenly gains the new actions **if the engine resolves wildcards dynamically**.
 
-Do đó, khi action có tác động khác nhau, nên dùng **permission tường minh** và duyệt việc cấp quyền mới. Nếu engine hỗ trợ wildcard, cần xem rõ nó mở rộng theo thời điểm nào và kiểm thử khi thêm action. Kế thừa role cũng phải được phân tích theo **quyền hiệu lực sau khi mở rộng**, không chỉ tên của role cha/con.
+Therefore, where actions differ in impact, use **explicit permissions** and review new grants. If an engine supports wildcards, verify when expansion occurs and test whenever actions are added. Role inheritance must likewise be analyzed by **effective permissions after expansion**, not just parent/child role names.
 
-## 4. Phân biệt overbroad role với các vấn đề liên quan
+## 4. Distinguishing overbroad roles from related issues
 
-| Khái niệm | Bản chất | Hướng xử lý chính |
+| Concept | Nature | Primary Remediation |
 | --- | --- | --- |
-| **Overbroad role** | Role định nghĩa nhiều quyền hoặc phạm vi hơn mức cần thiết | Tách và giảm permission, thêm phạm vi/resource/context |
-| **Role creep / privilege creep** | Người dùng tích lũy role/quyền qua thời gian mà không được thu hồi | Rà soát assignment, tự động hết hạn quyền, thu hồi role không còn cần |
-| **Role explosion** | Quá nhiều role chuyên biệt khiến quản trị phức tạp | Chuẩn hóa permission, kết hợp role ổn định với ABAC/ACL |
-| **Missing authorization check** | Đường thực thi bỏ qua bước ra quyết định quyền | Thêm enforcement ở server, bảo vệ mọi đường gọi |
-| **BOLA/IDOR** | API không xác minh quyền trên đối tượng cụ thể | Kiểm tra owner/ACL/tenant của đúng đối tượng |
-| **Privilege escalation** | Hành vi hoặc khả năng đạt được quyền vượt giới hạn được phép | Tìm và chặn đường nâng quyền, sửa policy và kiểm thử hồi quy |
+| **Overbroad role** | Role defines more permissions or wider scope than needed | Split and trim permissions; add resource/tenant/context bounds |
+| **Role creep / privilege creep** | Users accumulate roles/permissions over time without revocation | Audit assignments, auto-expire grants, revoke unneeded roles |
+| **Role explosion** | Too many hyper-specialized roles make administration unmanageable | Standardize permissions; pair stable roles with ABAC/ACL |
+| **Missing authorization check** | Execution path skips permission decision | Add server-side enforcement and guard every path |
+| **BOLA/IDOR** | API omits permission check on the concrete object | Verify owner/ACL/tenant of the exact object |
+| **Privilege escalation** | Behavior or capability achieving rights beyond allowed bounds | Identify and block escalation paths, fix policies, add regression tests |
 
-Các vấn đề có thể cùng tồn tại. Một người dùng có nhiều role không tự động có nghĩa role được thiết kế quá rộng; cần xem **tập quyền hiệu lực** và nhiệm vụ thực tế. Ngược lại, một user chỉ có **một** role vẫn có thể có quyền cực kỳ lớn nếu role đó chứa `*:*`.
+These issues can coexist. Holding multiple roles does not automatically mean roles are overbroad; inspect **effective permissions** against actual duties. Conversely, a user holding **one** role can hold enormous power if that role contains `*:*`.
 
-## 5. Cách xác định phạm vi quyền thực sự của role
+## 5. How to determine a role's true permission scope
 
-### 5.1. Liệt kê action thay vì chỉ nhìn tên role
+### 5.1. Inventory actions instead of trusting role names
 
-Tên như `manager`, `editor`, `admin` hoặc `member` có thể tạo cảm giác an toàn giả. Hãy liệt kê từng permission được cấp trực tiếp, thông qua group, kế thừa role, policy override, thuộc tính tài nguyên hoặc delegation.
+Names like `manager`, `editor`, `admin`, or `member` create false confidence. Inventory every permission granted directly, through groups, role inheritance, policy overrides, resource attributes, or delegation.
 
-Ví dụ bảng kiểm kê:
+Example inventory table:
 
-| Hành động | Viewer | Editor | Tenant admin | Rủi ro |
+| Action | Viewer | Editor | Tenant admin | Risk |
 | --- | --- | --- | --- | --- |
-| `document:read` | Được, theo ACL | Được, theo ACL | Được nếu chính sách cho phép | Trung bình |
-| `document:update` | Không | Được trên tài liệu được phân quyền và chưa khóa | Theo nhiệm vụ và ACL | Trung bình |
-| `document:delete` | Không | Không mặc định | Chỉ khi được cấp quyền cụ thể | Cao |
-| `tenant:invite_member` | Không | Không | Được trong tenant của mình | Cao |
-| `role:assign` | Không | Không | Chỉ các role nằm trong danh sách được phép cấp | Rất cao |
-| `customer:export_all` | Không | Không | Không mặc định; cần quyền riêng | Rất cao |
-| `policy:update` | Không | Không | Không mặc định | Rất cao |
+| `document:read` | Allowed, per ACL | Allowed, per ACL | Allowed if policy permits | Medium |
+| `document:update` | No | Allowed on assigned, unlocked documents | Per duty and ACL | Medium |
+| `document:delete` | No | Not by default | Only when explicitly granted | High |
+| `tenant:invite_member` | No | No | Allowed within own tenant | High |
+| `role:assign` | No | No | Only target roles within allowlist | Very High |
+| `customer:export_all` | No | No | Not by default; requires dedicated grant | Very High |
+| `policy:update` | No | No | Not by default | Very High |
 
-Bảng này là **mô hình minh họa**, không phải danh sách quyền phổ quát. Mỗi ứng dụng cần tự xác định chức năng và mức nhạy cảm. Đặc biệt, quyền `admin` không nên được đồng nhất với mọi đặc quyền bảo mật; quyền quản trị cấu hình, quản trị người dùng, quản trị billing và đọc dữ liệu nhạy cảm thường cần được phân tách.
+This table is an **illustrative model**, not a universal permission list. Every application must define its own functions and sensitivity levels. Specifically, `admin` should not be equated with every security privilege; configuration management, user administration, billing administration, and sensitive data reads often require separation.
 
-### 5.2. Tính quyền hiệu lực, kể cả kế thừa và phạm vi
+### 5.2. Compute effective permissions, including inheritance and scope
 
 ~~~mermaid
 flowchart TD
-    U["Subject: user/service account"] --> A["Role assignments trong tenant"]
-    A --> B["Mở rộng role kế thừa và group membership"]
-    B --> C["Tập permission hiệu lực"]
-    C --> D["Action được yêu cầu"]
-    D --> E["Kiểm tra resource, tenant, ACL và ABAC"]
-    E --> F{"Đáp ứng mọi ràng buộc bắt buộc?"}
-    F -->|Có và có grant| G["ALLOW tại server"]
-    F -->|Không hoặc không đủ dữ liệu| H["DENY / lỗi an toàn"]
+    U["Subject: user/service account"] --> A["Tenant-scoped role assignments"]
+    A --> B["Expand inherited roles and group memberships"]
+    B --> C["Effective permission set"]
+    C --> D["Requested action"]
+    D --> E["Check resource, tenant, ACL, and ABAC"]
+    E --> F{"All mandatory constraints met?"}
+    F -->|Yes and granted| G["Server-side ALLOW"]
+    F -->|No or missing data| H["DENY / fail safely"]
 ~~~
 
-Khi kiểm kê, đừng chỉ ghi `editor → document:update`. Cần xác định:
+When inventorying, never write just `editor → document:update`. Specify:
 
-- **Ở đâu?** Role được gán tại tenant, dự án hay toàn hệ thống?
-- **Trên đối tượng nào?** Mọi tài liệu, tài liệu sở hữu, tài liệu được chia sẻ, hay tài liệu thuộc nhóm được phân công?
-- **Trong trạng thái nào?** Draft, approved, archived hoặc locked?
-- **Khi nào?** Chỉ trong ca trực, trong thời hạn ủy quyền, sau khi hoàn thành MFA gần đây?
-- **Kết hợp với role khác ra sao?** Có role bổ sung, role kế thừa hoặc rule từ chối bắt buộc không?
+- **Where?** Assigned at tenant, project, or system-wide level?
+- **On which objects?** All documents, owned documents, shared documents, or assigned-group documents?
+- **In which state?** Draft, approved, archived, or locked?
+- **When?** Only during shift hours, within delegation window, after recent MFA?
+- **How does it combine with other roles?** Complementary roles, inherited roles, or mandatory deny rules?
 
-Một user là `editor` của `org-a` và `viewer` của `org-b` phải được đánh giá theo **role trong tenant chứa tài nguyên**, không phải gộp hai role rồi dùng toàn bộ quyền trên mọi tenant.
+A user who is `editor` in `org-a` and `viewer` in `org-b` must be evaluated using **the role within the resource's tenant**, not by merging both roles into global privileges across every tenant.
 
-### 5.3. Đánh giá hậu quả của một tài khoản bị xâm phạm
+### 5.3. Assess the blast radius of a compromised account
 
-Một cách phát hiện quyền quá rộng là đặt câu hỏi: *Nếu kẻ tấn công chiếm được một phiên của user mang role này, họ có thể thực hiện những hành động nào?*
+A practical test for overbroad privileges is asking: *If an attacker hijacks one session of a user holding this role, which actions can they perform?*
 
-Khả năng đọc dữ liệu nhạy cảm, xuất dữ liệu hàng loạt, thay role, thay policy, bật impersonation, xóa tài khoản hoặc quản lý secret cần được xem như các **điểm khuếch đại tác động**. Role càng gom nhiều quyền loại này thì phạm vi ảnh hưởng của một sự cố càng lớn.
+Capabilities like reading sensitive records, bulk data exports, modifying roles, altering policies, enabling impersonation, deleting accounts, or managing secrets act as **impact amplifiers**. The more such rights a single role bundles, the wider the blast radius of an incident.
 
-## 6. Thiết kế lại theo least privilege
+## 6. Redesigning around least privilege
 
-### Bước 1 — Xác định nhiệm vụ nghiệp vụ và permission tối thiểu
+### Step 1 — Start from business tasks and minimal permissions
 
-Bắt đầu từ **use case cần thực hiện** thay vì từ tên role. Chẳng hạn nhân viên hỗ trợ chỉ cần xem ticket được phân công và gửi phản hồi:
+Begin with **use cases to fulfill** rather than role names. For example, a support agent only needs to view assigned tickets and send replies:
 
 ~~~text
 support-agent
   ticket:read_assigned
   ticket:reply_assigned
 
-Không tự động thêm:
+Do NOT automatically bundle:
   customer:export_all
   billing:refund
   role:assign
   user:delete
 ~~~
 
-Role ổn định nên thể hiện một nhóm trách nhiệm có ý nghĩa nghiệp vụ. Hành động nhạy cảm có thể được cấp qua role hoặc permission riêng có điều kiện, kèm yêu cầu phê duyệt hoặc MFA.
+Stable roles should represent coherent business responsibilities. Sensitive actions can be granted via separate conditional roles or permissions, paired with approval or MFA requirements.
 
-### Bước 2 — Tách các permission có rủi ro khác nhau
+### Step 2 — Separate permissions with differing risk profiles
 
-Một role `billing-staff` có quyền đọc hóa đơn có thể không cần hoàn tiền. Thay vì một role `billing-admin` chứa `invoice:read`, `invoice:update`, `refund:approve` và `role:assign`, cân nhắc nhóm nhỏ hơn:
+A `billing-staff` role reading invoices rarely needs to issue refunds. Instead of a single `billing-admin` combining `invoice:read`, `invoice:update`, `refund:approve`, and `role:assign`, consider smaller groupings:
 
 ~~~text
 billing-reader         → invoice:read
 billing-operator       → invoice:read, invoice:update_draft
 refund-requester       → refund:create
-refund-approver        → refund:approve (không duyệt yêu cầu do mình tạo)
+refund-approver        → refund:approve (cannot approve own requests)
 tenant-member-manager  → member:invite, role:assign_limited
 ~~~
 
-Tách role giúp thực thi **separation of duties**, nhưng cũng cần kiểm tra **tổ hợp role**. Nếu một user đồng thời sở hữu `refund-requester` và `refund-approver`, ứng dụng vẫn phải chặn tự duyệt bằng điều kiện ABAC/SoD trên giao dịch.
+Splitting roles helps enforce **separation of duties**, though you must also check **role combinations**. If one user holds both `refund-requester` and `refund-approver`, the application must still block self-approval via transaction-level ABAC/SoD constraints.
 
-Không cần tạo một role mới cho từng tài liệu hoặc từng user; điều đó dễ dẫn tới **role explosion**. Sử dụng role để mô tả năng lực tương đối ổn định và dùng ACL/ABAC cho ranh giới đối tượng thay đổi thường xuyên.
+Avoid creating a brand-new role for every document or user; that causes **role explosion**. Use roles for relatively stable capabilities and ACLs/ABAC for frequently changing object boundaries.
 
-### Bước 3 — Thu hẹp scope theo tenant và tài nguyên
+### Step 3 — Narrow scope by tenant and resource
 
-Một permission nên gắn phạm vi rõ ràng:
+Permissions should carry explicit bounds:
 
 ~~~text
 Grant = (subject, role, tenantScope, resourceScope, validUntil?)
 
-Ví dụ:
+Example:
   (alice, editor, org-a, project-42, 2026-12-31)
 ~~~
 
-Giới hạn này chỉ có hiệu lực nếu server dùng **tenant và resource đã xác minh** để đánh giá. Client gửi `tenantId=org-a` hoặc `role=editor` không tự biến các giá trị đó thành nguồn quyền đáng tin.
+These bounds work only when the server uses **verified tenant and resource** at evaluation time. Client-supplied `tenantId=org-a` or `role=editor` never makes those values trustworthy.
 
-Với quyền đọc dữ liệu có chia sẻ liên tenant, phải mô hình hóa **đường cấp quyền ngoại lệ rõ ràng**; không đơn giản bỏ hẳn kiểm tra tenant khi gặp tài liệu được chia sẻ.
+For legitimate cross-tenant data reads, model an **explicit exception grant path**; never simply strip tenant checks whenever a shared document appears.
 
-### Bước 4 — Áp dụng ABAC và các ràng buộc bắt buộc
+### Step 4 — Apply ABAC and mandatory constraints
 
-Giả sử chủ thể có `refund:approve`. Quyền vẫn phải chịu các điều kiện:
+Suppose the subject holds `refund:approve`. Authorization remains subject to conditions:
 
 ~~~text
 canApproveRefund =
@@ -209,30 +209,30 @@ canApproveRefund =
   AND recentMfa(subject.session)
 ~~~
 
-Các ngưỡng và chính sách ở đây chỉ là ví dụ. Mục tiêu là tránh việc chỉ vì có role `refund-approver` mà người dùng được duyệt bất kỳ khoản hoàn tiền nào trong mọi hoàn cảnh.
+Thresholds and rules here are illustrative. The point is to prevent a `refund-approver` role from authorizing arbitrary refunds under any circumstance.
 
-**Không dùng một rule `PERMIT` rộng để vô hiệu các ràng buộc `DENY` bắt buộc.** Cần kiểm thử combining algorithm và cách ghép chính sách ở các cấp để bảo đảm ranh giới tenant, tài khoản bị khóa, SoD và MFA vẫn được áp dụng.
+**Never let a broad `PERMIT` rule override mandatory `DENY` guardrails.** Test combining algorithms and layered policy evaluation to ensure tenant boundaries, suspended accounts, SoD, and MFA remain enforced.
 
-### Bước 5 — Kiểm soát việc gán role
+### Step 5 — Control role assignment
 
-Quyền `role:assign` thường nhạy cảm hơn quyền sử dụng một chức năng thông thường. Khi một admin gán role cho user khác, server cần xác minh:
+`role:assign` is often more sensitive than routine operational rights. When an admin assigns a role to another user, the server must verify:
 
-1. Người thực hiện có quyền **gán role**, trong tenant đích.
-2. **Role đích** nằm trong tập role mà người thực hiện được phép gán; không dùng `role:assign_any` nếu chỉ quản lý role thông thường.
-3. Người nhận thuộc phạm vi được phép quản lý; không được gán vai trò toàn cục qua endpoint tenant.
-4. Thao tác thỏa quy tắc phê duyệt hoặc separation of duties (nếu có).
-5. Assignment được ghi audit và những phiên/token/cache liên quan được cập nhật hoặc vô hiệu hóa phù hợp.
+1. The actor holds permission to **assign roles**, in the target tenant.
+2. The **target role** falls within the subset the actor is authorized to grant; avoid `role:assign_any` when managing ordinary roles.
+3. The recipient belongs to the manageable scope; forbid granting global roles through tenant endpoints.
+4. The operation satisfies approval or separation-of-duties rules (if applicable).
+5. The assignment is audited and affected sessions/tokens/caches are updated or invalidated appropriately.
 
-Tránh thiết kế cho phép một người dùng cấp chính role mạnh nhất cho chính mình chỉ vì họ có permission `member:update`.
+Prevent designs where a user can grant themselves the highest role simply because they hold `member:update`.
 
-## 7. Ví dụ mã: kiểm tra role rộng và cải thiện
+## 7. Code example: overbroad role check vs. improved implementation
 
-### 7.1. Thiết kế có lỗi
+### 7.1. Flawed design
 
-API duyệt hoàn tiền kiểm tra role `manager` chung:
+A refund approval API checks a generic `manager` role:
 
 ~~~ts
-// LỖI: role có thể được gán trong tenant khác hoặc chỉ có quyền quản lý đội.
+// FLAW: role may belong to another tenant or represent team management only.
 app.post("/tenants/:tenantId/refunds/:refundId/approve", requireLogin,
   async (req, res) => {
     if (!req.user.roles.includes("manager")) {
@@ -245,16 +245,16 @@ app.post("/tenants/:tenantId/refunds/:refundId/approve", requireLogin,
 );
 ~~~
 
-Vấn đề gồm:
+Issues include:
 
-- `manager` có thể bao trùm quyền không liên quan đến duyệt hoàn tiền.
-- Role chưa ràng buộc với **tenant của refund**; `tenantId` trên URL chưa được xác minh.
-- Không xem trạng thái refund, giới hạn giá trị, người tạo hoặc yêu cầu MFA.
-- Việc cập nhật không buộc quyết định quyền và trạng thái dữ liệu ở cùng cơ chế nhất quán.
+- `manager` may bundle permissions unrelated to refund approval.
+- The role is not bound to **the refund's tenant**; `tenantId` in URL is unverified.
+- Ignores refund status, monetary limits, creator, or MFA requirements.
+- The update does not keep permission decisions and data state consistent together.
 
-### 7.2. Kiểm tra permission cụ thể cùng dữ liệu tin cậy
+### 7.2. Specific permission check with trusted data
 
-Ví dụ TypeScript dưới đây là **pseudocode minh họa kiến trúc**; `identity`, `policy` và `refunds` là các giao diện giả định của dự án. Chính sách nghiệp vụ và cách khóa dữ liệu phải được hiện thực thích hợp với nơi lưu trữ thực tế.
+The TypeScript below is **architectural pseudocode**; `identity`, `policy`, and `refunds` are hypothetical project interfaces. Business rules and locking must be implemented appropriately for your datastore.
 
 ~~~ts
 type Decision = "ALLOW" | "DENY";
@@ -262,7 +262,7 @@ type Decision = "ALLOW" | "DENY";
 app.post("/tenants/:tenantId/refunds/:refundId/approve", requireLogin,
   async (req, res, next) => {
     try {
-      const actor = req.authenticatedPrincipal; // Lấy từ server
+      const actor = req.authenticatedPrincipal; // Server-derived
 
       await database.transaction(async (tx) => {
         const refund = await tx.refunds.findForUpdate(req.params.refundId);
@@ -286,8 +286,8 @@ app.post("/tenants/:tenantId/refunds/:refundId/approve", requireLogin,
         });
         if (decision !== "ALLOW") throw new ForbiddenError();
 
-        // Cùng giao dịch: thực thi khi dữ liệu/trạng thái đã được khóa
-        // và các ràng buộc nhất quán của quyền vẫn được bảo đảm.
+        // Same transaction: execute while data/state are locked
+        // and permission consistency invariants remain guaranteed.
         await tx.refunds.markApproved(refund.id, actor.id);
         await tx.audit.recordApproval(refund.id, actor.id);
       });
@@ -300,12 +300,12 @@ app.post("/tenants/:tenantId/refunds/:refundId/approve", requireLogin,
 );
 ~~~
 
-Phần `policy.evaluate` phải áp dụng **permission `refund:approve` theo tenant**, tư cách thành viên hiện hành, trạng thái refund, người tạo, hạn mức và MFA/SoD nếu có. Đoạn mã chỉ mô tả trách nhiệm; nếu chính sách dựa trên dữ liệu nằm ngoài giao dịch, cần thêm kiểm tra phiên bản hoặc cơ chế đồng bộ để chống *time-of-check to time-of-use* (TOCTOU). Khi policy service lỗi, không được mặc định `ALLOW`.
+`policy.evaluate` must enforce **tenant-scoped `refund:approve` permission**, current active membership, refund status, creator check, limits, and MFA/SoD where applicable. This snippet illustrates responsibilities; if policy depends on data outside the transaction, add version checks or synchronization to prevent *time-of-check to time-of-use* (TOCTOU). On policy service failure, never default to `ALLOW`.
 
-### 7.3. Tách quyền gán role khỏi quyền quản trị thông thường
+### 7.3. Separating role assignment from general administration
 
 ~~~ts
-// Pseudocode: permission to manage members ≠ permission to grant any role.
+// Pseudocode: permission to manage members != permission to grant any role.
 async function assignRole(actorId: string, targetUserId: string,
                           tenantId: string, requestedRole: string) {
   const actor = await identities.getAuthenticatedActor(actorId);
@@ -317,91 +317,91 @@ async function assignRole(actorId: string, targetUserId: string,
   });
   if (allowed !== "ALLOW") throw new ForbiddenError();
 
-  // Quy tắc cấp role phải nằm trong policy; ghi và tăng phiên bản
-  // quyền theo cơ chế nhất quán, có audit và xử lý session cũ.
+  // Role grant rules live in policy; persist and bump permission
+  // version consistently, with auditing and stale-session handling.
   await roleAssignments.assignWithinAuthorizedScope({
     actorId: actor.id, targetUserId, tenantId, requestedRole
   });
 }
 ~~~
 
-Trong triển khai thực tế, cả **kiểm tra quyền gán role** và **ghi assignment** phải sử dụng ràng buộc giao dịch/phiên bản phù hợp để tránh actor bị thu hồi quyền ngay trước khi ghi. Không dùng `actorId` do người gọi tự khai như bằng chứng danh tính; ở route thật, đối số này phải được lấy từ phiên đã xác thực ở server.
+In real implementations, both **role-grant authorization** and **persisting the assignment** must use proper transaction/version bounds so the actor cannot lose privileges right before commit. Never take a caller-supplied `actorId` as proof of identity; in real routes, derive it from the server-authenticated session.
 
-## 8. Giảm quyền ở hệ thống đã vận hành
+## 8. Shrinking privileges in an operating system
 
-Việc thu hẹp role có thể ảnh hưởng người dùng hiện tại. Cần có quy trình để xác định nhu cầu hợp lệ, giảm quyền và xác minh hiệu quả mà không cấp lại quyền ngoài ý muốn.
+Narrowing roles can disrupt existing users. Follow a structured process to identify legitimate needs, trim privileges, and verify outcomes without accidentally re-opening access.
 
-### Giai đoạn 1 — Kiểm kê và xác lập mức tối thiểu
+### Phase 1 — Inventory and establish a minimal baseline
 
-Thu thập nguồn dữ liệu đáng tin cậy:
+Collect authoritative sources:
 
-- Role/permission mapping, kế thừa role, policy overrides, resource/tenant scope.
-- Người dùng, nhóm và service account đang giữ role; thời điểm và lý do cấp quyền.
-- Các hành động được sử dụng trong khoảng thời gian phù hợp, kết hợp yêu cầu nghiệp vụ và chủ sở hữu quy trình.
-- Các permission tác động cao như export hàng loạt, delete, role assignment, policy edit, impersonation và quản lý secret.
+- Role/permission mappings, role inheritance, policy overrides, resource/tenant scopes.
+- Users, groups, and service accounts holding roles; when and why they were granted.
+- Observed actions over an appropriate time window, cross-checked with business requirements and process owners.
+- High-impact permissions such as bulk export, delete, role assignment, policy edit, impersonation, and secret management.
 
-**Không tự động xóa một permission chỉ vì chưa thấy sự kiện sử dụng trong log**: có thể là công việc hiếm nhưng hợp lệ, hoặc log chưa đầy đủ. Cần đối chiếu người chịu trách nhiệm nghiệp vụ và đường phục hồi nếu cần cấp quyền khẩn cấp.
+**Never automatically strip a permission merely because logs show no recent usage**: it may serve rare legitimate tasks (e.g., year-end close or recovery), or logs may be incomplete. Confirm with business owners and maintain a break-glass/emergency grant path if needed.
 
-### Giai đoạn 2 — Thiết kế bản thay thế và so sánh quyết định
+### Phase 2 — Design replacements and diff decisions
 
-Tạo role/permission mới với scope hẹp hơn. Dùng **decision diff** trên các trường hợp đại diện:
+Create narrower roles/permissions. Run a **decision diff** across representative cases:
 
-| Trường hợp | Role cũ `editor` | Role mới `document-editor` | Mong đợi |
+| Case | Old Role `editor` | New Role `document-editor` | Expectation |
 | --- | --- | --- | --- |
-| Sửa tài liệu được phân công trong tenant | ALLOW | ALLOW | Giữ nhiệm vụ hợp lệ |
-| Sửa tài liệu không được chia sẻ | ALLOW (quá rộng) | DENY | Thu hẹp object scope |
-| Đọc tài liệu tenant khác | ALLOW (lỗi) | DENY | Chặn cross-tenant |
-| Xuất toàn bộ dữ liệu khách hàng | ALLOW (quá rộng) | DENY | Tách quyền nhạy cảm |
-| Gán role admin | ALLOW (quá rộng) | DENY | Không tự nâng quyền |
-| Xem metadata đã được phép | ALLOW | ALLOW | Giữ chức năng đọc cần thiết |
+| Edit assigned document in tenant | `ALLOW` | `ALLOW` | Preserve valid task |
+| Edit unshared document | `ALLOW` (overbroad) | `DENY` | Narrow object scope |
+| Read document in another tenant | `ALLOW` (flawed) | `DENY` | Block cross-tenant |
+| Export all customer data | `ALLOW` (overbroad) | `DENY` | Separate sensitive privilege |
+| Assign admin role | `ALLOW` (overbroad) | `DENY` | Prevent self-escalation |
+| View permitted metadata | `ALLOW` | `ALLOW` | Preserve needed read function |
 
-Trường hợp role cũ `ALLOW` có thể chỉ phát sinh do mapping hoặc enforcement sai; **bảng minh họa giả định có lỗi đó** để cho thấy tác động cần kiểm chứng.
+Old-role `ALLOW` cases may stem from flawed mappings or enforcement; **the table illustrates such flaws** to highlight impacts needing verification.
 
-### Giai đoạn 3 — Thử nghiệm và triển khai có kiểm soát
+### Phase 3 — Test and roll out under control
 
-1. Kiểm thử chính sách mới ở staging với dữ liệu mô phỏng đủ tenant, owner, role và trạng thái tài nguyên.
-2. Chạy **shadow evaluation** nếu kiến trúc hỗ trợ: so sánh quyết định mới với hiện tại mà không áp dụng kết quả thử nghiệm lên người dùng.
-3. Phê duyệt thay đổi từ chủ sở hữu nghiệp vụ và nhóm bảo mật đối với quyền nhạy cảm.
-4. Chuyển assignment sang role mới theo phạm vi được xác minh; lưu kế hoạch xử lý tác vụ bị ảnh hưởng.
-5. Thu hồi mapping cũ, cập nhật phiên bản quyền, làm mất hiệu lực cache quyết định và yêu cầu làm mới session/token khi chính sách đòi hỏi.
-6. Theo dõi lỗi `DENY` mới, các hành động rủi ro còn nhận `ALLOW` và log kiểm toán; xử lý ngoại lệ theo quy trình được phê duyệt.
+1. Test the new policy in staging with simulated multi-tenant, multi-owner, multi-role, and multi-state data.
+2. Run **shadow evaluation** if architecture supports it: compare new decisions against live decisions without impacting users.
+3. Obtain sign-off from business owners and security for sensitive privileges.
+4. Migrate assignments to the new roles within verified scopes; prepare handling for impacted workflows.
+5. Revoke legacy mappings, bump permission versions, invalidate decision caches, and refresh sessions/tokens where policy requires.
+6. Monitor new `DENY` errors, high-risk actions still receiving `ALLOW`, and audit logs; handle exceptions via an approved workflow.
 
-**Rollback** cũng cần đánh giá bảo mật: khôi phục role cũ có thể mở lại quyền quá rộng. Khi phát hiện tác vụ hợp lệ bị chặn, ưu tiên **cấp đúng permission theo phạm vi cần thiết** hoặc triển khai hotfix chính sách, thay vì khôi phục toàn bộ quyền nguy hiểm.
+**Rollbacks** also require security review: reverting to legacy roles re-opens overbroad privileges. When a legitimate task is blocked, prefer **granting the exact scoped permission** or deploying a targeted policy hotfix rather than restoring all dangerous rights.
 
-### Giai đoạn 4 — Rà soát quyền định kỳ
+### Phase 4 — Periodic access reviews
 
-Quyền có thể lại phình to theo thời gian nếu chỉ thêm mà không thu hồi. Nên có:
+Privileges grow over time if only added and never revoked. Maintain:
 
-- Người sở hữu và mô tả nghiệp vụ của từng role/permission.
-- Quy trình yêu cầu, phê duyệt, hết hạn và thu hồi quyền cao.
-- Rà soát lại assignment khi chuyển bộ phận, nghỉ việc hoặc thay nhiệm vụ.
-- Kiểm tra các role wildcard, service account có quyền toàn cục và quyền ngoài tenant.
-- Audit trail ai cấp role nào cho ai, vì sao và từ khi nào.
+- Owners and business descriptions for each role/permission.
+- Request, approval, expiration, and revocation workflows for elevated rights.
+- Assignment reviews upon team transfers, offboarding, or duty changes.
+- Audits of wildcard roles, globally scoped service accounts, and cross-tenant rights.
+- An audit trail showing who granted which role to whom, why, and since when.
 
-## 9. Kiểm thử phát hiện overbroad role
+## 9. Testing to detect overbroad roles
 
-### 9.1. Ma trận tình huống
+### 9.1. Scenario matrix
 
-| ID | Chủ thể / ngữ cảnh | Hành động | Kỳ vọng |
+| ID | Subject / Context | Action | Expectation |
 | --- | --- | --- | --- |
-| T01 | `document-editor` ở `org-a`, tài liệu được phân công và `draft` | `document:update` | ALLOW |
-| T02 | Cùng editor, tài liệu `locked` | `document:update` | DENY |
-| T03 | Cùng editor, tài liệu ở `org-b` | `document:read` | DENY nếu không có chia sẻ liên tenant hợp lệ |
-| T04 | `document-editor` bất kỳ | `customer:export_all` | DENY |
-| T05 | `document-editor` bất kỳ | `role:assign` | DENY |
-| T06 | `tenant-admin` của `org-a` | Cấp `viewer` trong `org-a` theo policy | ALLOW |
-| T07 | `tenant-admin` của `org-a` | Cấp `platform-admin` hoặc role ở `org-b` | DENY |
-| T08 | User có `refund:approve`, tự duyệt refund do mình tạo | `refund:approve` | DENY theo SoD |
-| T09 | User chỉ có quyền đọc báo cáo | `report:export_all` | DENY |
-| T10 | User bị thu hồi role, session/token cũ còn hạn | Gọi lại action trước đây hợp lệ | DENY theo độ trễ thu hồi đã cam kết |
-| T11 | Service account chỉ phục vụ export `org-a` | Đọc dữ liệu `org-b` | DENY |
-| T12 | Role mới kế thừa role cha | Mọi action thực tế sau khi mở rộng kế thừa | Không có quyền nhạy cảm ngoài đặc tả |
+| T01 | `document-editor` in `org-a`, assigned `draft` document | `document:update` | `ALLOW` |
+| T02 | Same editor, `locked` document | `document:update` | `DENY` |
+| T03 | Same editor, document in `org-b` | `document:read` | `DENY` absent valid cross-tenant share |
+| T04 | Any `document-editor` | `customer:export_all` | `DENY` |
+| T05 | Any `document-editor` | `role:assign` | `DENY` |
+| T06 | `tenant-admin` of `org-a` | Grant `viewer` in `org-a` per policy | `ALLOW` |
+| T07 | `tenant-admin` of `org-a` | Grant `platform-admin` or role in `org-b` | `DENY` |
+| T08 | User with `refund:approve`, self-approving own refund | `refund:approve` | `DENY` per SoD |
+| T09 | Read-only report user | `report:export_all` | `DENY` |
+| T10 | Role revoked, old session/token unexpired | Retry previously valid action | `DENY` within committed revocation latency |
+| T11 | Service account scoped to export `org-a` | Read `org-b` data | `DENY` |
+| T12 | New role inheriting parent role | All effective actions after inheritance expansion | No sensitive privileges outside spec |
 
-Cần có cả các trường hợp hợp lệ và bị từ chối. Một chính sách từ chối mọi hành động sẽ khiến test âm tính “xanh” nhưng hệ thống không còn đáp ứng yêu cầu nghiệp vụ.
+Include both permitted and denied cases. A policy that denies everything makes negative tests "green" while breaking business functionality.
 
-### 9.2. Ví dụ kiểm thử TypeScript
+### 9.2. TypeScript test example
 
-Đây là **mẫu kiểm thử minh họa** theo cú pháp `Vitest`. `createFixture`, `api`, `db` và `auth` là các helper giả định của dự án; bài học không yêu cầu chạy mã này như một test suite hoàn chỉnh.
+This is an **illustrative test pattern** using `Vitest` syntax. `createFixture`, `api`, `db`, and `auth` are hypothetical project helpers; this lesson does not require running the snippet as a standalone suite.
 
 ~~~ts
 import { describe, it, expect } from "vitest";
@@ -448,49 +448,49 @@ describe("overbroad role regression", () => {
     const f = await createFixture();
     const res = await f.api.as("editor-org-a").patch(
       "/api/tenants/org-a/documents/assigned-draft",
-      { title: "Đã cập nhật" }
+      { title: "Updated" }
     );
 
     expect(res.status).toBe(200);
     expect((await f.db.getDocument("assigned-draft")).title)
-      .toBe("Đã cập nhật");
+      .toBe("Updated");
   });
 });
 ~~~
 
-`toContainSensitiveDocumentData()` trong ví dụ là **matcher tùy chỉnh minh họa**; khi triển khai thật cần dùng assertion xác định rõ các field hoặc giá trị nhạy cảm không được trả về. Tương tự, status `403` hay `404` phải theo hợp đồng API thực tế, không chấp nhận tùy tiện mọi response.
+`toContainSensitiveDocumentData()` here is an **illustrative custom matcher**; real implementations must assert explicitly which sensitive fields or values must never appear. Likewise, `403` vs `404` must follow the actual API contract rather than accepting arbitrary responses.
 
-Khi một test `DENY` pass, phải xác minh **không có tác dụng phụ**: role assignment không đổi, không tạo export job, không ghi dữ liệu, không phát sự kiện nghiệp vụ trái phép. Kiểm thử tại API thực qua middleware và service mới phát hiện việc cấp role rộng bị kết hợp với một đường thực thi bỏ sót giới hạn.
+When a `DENY` test passes, verify **zero side effects**: role assignments unchanged, no export jobs created, no writes performed, no unauthorized business events emitted. Testing real APIs through middleware and services reveals when an overbroad role combines with a path missing boundaries.
 
-### 9.3. Kiểm tra quyền hiệu lực và thay đổi theo thời gian
+### 9.3. Testing effective permissions and changes over time
 
-Bổ sung các phép kiểm tra:
+Add checks for:
 
-- **Static permission review:** role mới không tự chứa wildcard nguy hiểm, permission cấp role không vượt danh sách được phép, role kế thừa không mở rộng quyền ngoài đặc tả.
-- **Decision diff:** so sánh `ALLOW`/`DENY` giữa phiên bản policy trước và sau khi thu hẹp role.
-- **Property-based test:** sinh bộ subject × action × tenant × resource × context và đối chiếu với yêu cầu nghiệp vụ được duyệt.
-- **Revocation test:** thu hồi role hoặc membership khi session/token còn sống, xác minh API nhạy cảm không còn dùng quyền cũ.
-- **Cross-path test:** cùng action qua REST, GraphQL, bulk API, worker hoặc event consumer phải chịu cùng chính sách.
-- **Policy failure test:** khi không lấy được role, tenant, ACL hoặc policy, không được tự cấp `ALLOW` theo role cache cũ.
+- **Static permission review:** new roles contain no dangerous wildcards, granted permissions stay within allowed lists, inherited roles do not expand privileges beyond spec.
+- **Decision diff:** compare `ALLOW`/`DENY` between policy versions before and after tightening roles.
+- **Property-based tests:** generate subject × action × tenant × resource × context combinations and verify against approved business rules.
+- **Revocation tests:** revoke roles or memberships while sessions/tokens remain live, verifying sensitive APIs no longer honor stale privileges.
+- **Cross-path tests:** the same action via REST, GraphQL, bulk APIs, workers, or event consumers obeys identical policies.
+- **Policy failure tests:** when roles, tenants, ACLs, or policies cannot be loaded, never default to `ALLOW` from stale role caches.
 
-## 10. Những sai lầm khi xử lý role quá rộng
+## 10. Common mistakes when fixing overbroad roles
 
-| Sai lầm | Vì sao chưa giải quyết | Cách cải thiện |
+| Mistake | Why It Fails to Solve It | Better Approach |
 | --- | --- | --- |
-| Chỉ thêm `hasRole("editor")` ở mọi API | Role vẫn chứa quyền không phù hợp, có thể áp dụng ngoài tenant | Dùng permission theo action và phạm vi thực tế |
-| Đổi tên `admin` thành `manager` | Tập quyền hiệu lực không đổi | Xem permission mapping và policy được thực thi |
-| Tách role nhưng bỏ ràng buộc object | Editor mới vẫn sửa mọi tài liệu cùng loại | Kết hợp ACL/ownership/ABAC |
-| Giữ wildcard vì “tiện cho tương lai” | Action tương lai có thể tự động được cấp | Permission tường minh và review mỗi action mới |
-| Cho tenant-admin gán mọi role | Có thể cấp role global hoặc tự tăng quyền | Role assignment phải xét role đích, tenant, người nhận |
-| Tập trung vào user mà quên service account | Worker có thể đọc hoặc xuất mọi tenant | Scope tài khoản dịch vụ và kiểm tra quyền đại diện |
-| Chỉ đọc tên role trong JWT | Role có thể đã bị thu hồi từ khi phát token | Kiểm tra quyền hiện tại/epoch theo yêu cầu nhất quán |
-| Thu hẹp quyền rồi khôi phục toàn bộ khi có lỗi nghiệp vụ | Lỗ hổng overbroad quay lại | Cấp quyền bổ sung theo phạm vi hoặc hotfix đã đánh giá |
-| Không kiểm tra role kết hợp | Hai role tưởng an toàn có thể cùng vượt SoD | Kiểm tra separation of duties trên hành động |
-| Chỉ assert HTTP `403` | Dữ liệu hoặc job vẫn có thể bị thay đổi | Assert DB, queue, file và audit liên quan |
+| Adding `hasRole("editor")` on every API | Role still bundles inappropriate rights and may cross tenants | Check action permissions and actual scope |
+| Renaming `admin` to `manager` | Effective permission set stays identical | Inspect permission mappings and enforced policy |
+| Splitting roles without object bounds | New editors still edit all tenant documents of that type | Combine ACLs/ownership/ABAC |
+| Keeping wildcards "for future convenience" | Future actions automatically become granted | Explicit permissions and per-action review |
+| Letting tenant-admins assign any role | Can assign global roles or escalate themselves | Role assignment must validate target role, tenant, recipient |
+| Focusing on users while forgetting service accounts | Workers may read or export across all tenants | Scope service accounts and verify delegated rights |
+| Reading role names solely from JWTs | Roles may have been revoked since token issuance | Check current permissions/epochs per consistency rules |
+| Tightening roles then reverting completely on bug | Re-introduces the overbroad vulnerability | Grant targeted scoped permissions or reviewed hotfix |
+| Ignoring role combinations | Two seemingly safe roles together can bypass SoD | Enforce separation of duties on the action |
+| Asserting only HTTP `403` | Data or jobs may still have mutated | Assert DB, queues, files, and related audits |
 
-## 11. Bài tập tình huống
+## 11. Scenario exercise
 
-Một nền tảng quản lý hóa đơn có role `operations-manager` với các quyền:
+An invoicing platform defines an `operations-manager` role with these permissions:
 
 ~~~text
 invoice:read
@@ -503,21 +503,21 @@ member:assign_role
 tenant:manage
 ~~~
 
-Role này được gán cho trưởng nhóm hỗ trợ khách hàng tại tenant `org-a`. Công việc hằng ngày của họ là xem thông tin hóa đơn và cập nhật trạng thái hỗ trợ, nhưng hệ thống đang dùng permission trên mọi tài nguyên của tổ chức. Người dùng còn có thể chọn `tenantId` trong request và hệ thống không luôn kiểm tra membership của tenant đó.
+This role is assigned to customer support team leads in tenant `org-a`. Their daily duties involve viewing invoice details and updating support status, yet the system currently applies permissions across every organizational resource. Users can also supply `tenantId` in requests and the system does not consistently verify membership in that tenant.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra những permission vượt quá nhu cầu đã mô tả và nguy cơ khi một tài khoản `operations-manager` bị chiếm đoạt.
-2. Thiết kế tối thiểu hai role hẹp hơn và giải thích các điều kiện resource/tenant/ABAC cần dùng kèm.
-3. Đề xuất cách ngăn người dùng tạo yêu cầu refund và tự duyệt yêu cầu đó.
-4. Viết ma trận kiểm thử cho trường hợp cùng user thao tác trên hóa đơn `org-a`, hóa đơn `org-b` và tài nguyên chưa được phân công.
-5. Nêu cách di chuyển user sang role mới, giám sát các `DENY` bất thường và xử lý nhu cầu nghiệp vụ hợp lệ mà không cấp lại toàn bộ quyền cũ.
-6. Làm thế nào kiểm tra role kế thừa, service account và token cũ không giữ quyền vượt phạm vi sau thay đổi?
+1. Identify permissions exceeding the described duties and explain the risks if an `operations-manager` account is compromised.
+2. Design at least two narrower roles and explain the accompanying resource/tenant/ABAC conditions.
+3. Propose how to stop users from creating a refund request and approving it themselves.
+4. Build a test matrix covering the same user acting on `org-a` invoices, `org-b` invoices, and unassigned resources.
+5. Outline how to migrate users to the new roles, monitor unexpected `DENY`s, and accommodate legitimate business needs without restoring all legacy privileges.
+6. How would you verify that role inheritance, service accounts, and unexpired tokens retain no out-of-scope privileges after the change?
 
-**Gợi ý đối chiếu:** quyền `customer:export_all`, `member:assign_role`, `tenant:manage` và những quyền refund/approve vượt nhiệm vụ hỗ trợ cần được tách hoặc chỉ cấp theo trách nhiệm được phê duyệt. Mô hình mới phải ràng buộc action với đúng tenant, object và ngữ cảnh; áp dụng SoD cho refund; kiểm thử cả `ALLOW` hợp lệ và `DENY` ở API, đồng thời kiểm tra side effect. Chuyển đổi nên đi kèm phiên bản quyền, vô hiệu cache và đánh giá các session/token còn sống.
+**Reference hints:** `customer:export_all`, `member:assign_role`, `tenant:manage`, and refund/approval permissions beyond support duties should be separated or granted only for approved responsibilities. The new model must bind actions to the exact tenant, object, and context; enforce SoD on refunds; test both valid `ALLOW` and API `DENY` cases while verifying side effects. Rollout should use permission versioning, cache invalidation, and evaluation of active sessions/tokens.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Overbroad role là lỗi thiết kế hoặc cấu hình tập quyền lớn hơn nhu cầu thực tế.** Backend có thể kiểm tra quyền đầy đủ mà vẫn cho phép thao tác nguy hiểm nếu role được cấp quá rộng.
+**An overbroad role is a design or configuration flaw granting more permissions or wider scope than needed.** A backend can perform every permission check properly yet still allow dangerous operations if roles are configured too broadly.
 
-Để phòng tránh, hãy thiết kế quyền theo **action cụ thể**, giới hạn **tenant và tài nguyên**, áp dụng **ABAC/ACL/SoD** cho điều kiện thay đổi theo ngữ cảnh, kiểm soát chặt việc cấp role và thường xuyên đánh giá **tập quyền hiệu lực**. Kiểm thử những hành động role **không được phép làm** cũng quan trọng như kiểm thử nhiệm vụ role **phải làm được**.
+To prevent it, grant permissions by **specific action**, constrain **tenant and resource scopes**, apply **ABAC/ACL/SoD** for context-dependent rules, tightly govern role assignment, and regularly audit **effective permissions**. Testing what a role **must not do** is just as vital as testing what it **must do**.

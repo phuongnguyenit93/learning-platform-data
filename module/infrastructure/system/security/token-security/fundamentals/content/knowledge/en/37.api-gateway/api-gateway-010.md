@@ -1,69 +1,69 @@
-# Gateway cache và token lifetime
+# Gateway Caching and Token Lifetime
 
-Một API Gateway thường đứng giữa hàng nghìn client và nhiều resource server. Mỗi request có thể phải kiểm tra access token, tìm khóa ký JWT, hỏi Authorization Server (AS) về opaque token hoặc xác định quyền truy cập. **Cache** giúp giảm độ trễ và tải cho hệ thống danh tính; **token lifetime** giới hạn khoảng thời gian một chứng cứ ủy quyền có thể được dùng. Nếu phối hợp sai, gateway có thể tiếp tục chấp nhận token đã hết hạn, đã thu hồi hoặc dành cho API khác.
+An API Gateway typically sits between thousands of clients and multiple resource servers. Every request may require validating an access token, looking up a JWT signing key, querying the Authorization Server (AS) about an opaque token, or checking access permissions. **Caching** reduces latency and load on identity infrastructure; **token lifetime** bounds how long an authorization credential may be used. If coordinated poorly, the gateway can keep accepting expired, revoked, or wrong-API tokens.
 
-Bài học **Gateway cache và token lifetime** thuộc chương **API gateway** của mô-đun **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Phạm vi gồm mô hình tin cậy và vòng đời token bảo mật, phân biệt JWT/opaque, access/refresh token, claims, scope, audience, lưu trữ, thu hồi và chống dùng lại token trong OAuth 2.0/OIDC. Trọng tâm của bài là **cái gì được cache, cache bao lâu và khi nào buộc phải xác minh lại**.
+The **Gateway caching and token lifetime** lesson belongs to the **API gateway** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its scope covers trust models and the secure token lifecycle, distinguishing JWTs/opaque tokens, access/refresh tokens, claims, scopes, audiences, storage, revocation, and replay defenses in OAuth 2.0/OIDC. This lesson focuses on **what can be cached, for how long, and when re-verification is mandatory**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cache **JWKS**, cache kết quả **introspection**, cache **OAuth2 authorized client**, cache **quyết định phân quyền** và cache **HTTP response**.
-- Tính TTL cache không vượt quá tuổi thọ token và ngân sách chấp nhận chậm thu hồi.
-- Giải thích sự khác biệt giữa token hết hạn, token bị thu hồi, thay đổi quyền và xoay khóa ký.
-- Thiết kế cache an toàn khi gateway có nhiều instance, AS gặp sự cố hoặc khóa ký được thay mới.
-- Kiểm tra các lỗi cấp quyền nhầm, replay, tenant isolation và rò rỉ dữ liệu qua cache.
+- Distinguish **JWKS** caching, **introspection** result caching, **OAuth2 authorized client** caching, **authorization decision** caching, and **HTTP response** caching.
+- Calculate cache TTLs that never exceed token lifetime or the acceptable revocation-delay budget.
+- Explain the differences among token expiration, token revocation, permission changes, and signing key rotation.
+- Design safe caches across multi-instance gateways, AS outages, and key rotations.
+- Test for mis-authorized access, replay, tenant isolation, and cache-based data leaks.
 
-## 1. Hai trục thời gian độc lập: token lifetime và cache lifetime
+## 1. Two Independent Time Axes: Token Lifetime and Cache Lifetime
 
-**Token lifetime** là khoảng hiệu lực của token theo quy tắc của AS và resource server. Với JWT access token, `exp` thường cho biết thời điểm token hết hạn; `nbf` có thể quy định thời điểm bắt đầu có hiệu lực. Với opaque access token, resource server thường biết trạng thái và thời hạn qua **introspection**, khi AS cung cấp các trường tương ứng.
+**Token lifetime** is the validity window of a token per AS and resource server rules. For a JWT access token, `exp` usually indicates expiration time; `nbf` may specify when the token becomes valid. For an opaque access token, resource servers typically learn status and expiry via **introspection**, when the AS supplies those fields.
 
-**Cache lifetime** là thời gian gateway được tái sử dụng một dữ liệu đã lấy hoặc một kết quả đã tính. Đó có thể là khóa công khai, kết quả introspection, một authorized client đang giữ access token, hay chính sách phân quyền.
+**Cache lifetime** is how long the gateway may reuse fetched data or computed results—such as public keys, introspection responses, an authorized client holding an access token, or authorization policy data.
 
-Ví dụ tại 10:00, một access token sẽ hết hạn lúc 10:05:
+For example, at 10:00, an access token expires at 10:05:
 
 ```text
 10:00              10:03             10:05
   |------------------|-----------------|
-  | Token hợp lệ theo exp (nếu không bị thu hồi sớm)
+  | Token valid per exp (unless revoked early)
   |
-  +-- Kết quả introspection được cache 60 giây --> 10:01
-  +-- Bộ khóa JWKS được cache 10 phút ----------------> 10:10
+  +-- Introspection result cached 60 seconds --> 10:01
+  +-- JWKS key set cached 10 minutes ----------------> 10:10
 ```
 
-JWKS còn được cache đến 10:10 **không có nghĩa** access token được phép sử dụng đến 10:10. Khóa ký xác minh tính toàn vẹn và nguồn phát hành; **thời hạn access token phải được kiểm tra độc lập ở mỗi request** hoặc bằng cache xác minh có giới hạn hết hạn nghiêm ngặt.
+That the JWKS remains cached until 10:10 **does not mean** the access token may be used until 10:10. Signing keys verify integrity and origin; **access token expiration must be verified independently on every request** or via a verification cache with a strict expiry bound.
 
-Ngược lại, nếu token có `exp` đến 10:05 nhưng AS thu hồi lúc 10:02, JWT chỉ kiểm tra offline có thể còn được chấp nhận đến 10:05 nếu không có kiểm tra trạng thái thu hồi. Với cache introspection, cửa sổ chấp nhận sau thu hồi phụ thuộc độ tươi của dữ liệu cache.
+Conversely, if a token has `exp` at 10:05 yet the AS revokes it at 10:02, an offline-checked JWT can still be accepted until 10:05 unless revocation checks exist. With introspection caching, the post-revocation acceptance window depends on cache freshness.
 
-### Các mốc thời gian thường gặp
+### Common Time Markers
 
-| Mốc hoặc trường | Ý nghĩa | Sai lầm cần tránh |
+| Marker or Field | Meaning | Mistake to Avoid |
 |---|---|---|
-| `iat` | Thời điểm token được phát hành (nếu có) | Lấy `iat` thay cho `exp` để xác định còn hạn |
-| `nbf` | Token chưa được dùng trước mốc này (nếu có) | Cache một kết quả “còn chưa hợp lệ” rồi tự động coi là hợp lệ mà không kiểm tra lại |
-| `exp` | Token hết hạn; thời điểm được biểu diễn bằng NumericDate với JWT | Cho cache active/valid kéo dài qua `exp` |
-| `jti` | Mã định danh token, hỗ trợ đối chiếu khi có thiết kế revocation | Tưởng có `jti` là đã xác minh token chưa bị thu hồi |
-| `Cache-Control` hoặc TTL JWKS | Thời gian giữ metadata/khóa công khai | Suy ra hiệu lực access token từ cache JWKS |
-| Cache TTL introspection | Thời gian dùng lại kết quả trạng thái token | Cache `active=true` không giới hạn sau khi AS đã thu hồi |
-| Lifetime refresh token | Khoảng thời gian/điều kiện để xin token mới | Đem refresh token relay tới resource server |
-| Session lifetime | Hiệu lực phiên client với BFF/gateway | Coi cookie phiên còn hiệu lực là access token chưa hết hạn |
+| `iat` | Time the token was issued (if present) | Using `iat` instead of `exp` to decide remaining validity |
+| `nbf` | Token must not be used before this time (if present) | Caching a "not yet valid" result and treating it as valid without rechecking |
+| `exp` | Token expiration; represented as a NumericDate in JWTs | Letting an active/valid cache entry outlive `exp` |
+| `jti` | Token identifier aiding lookup when revocation tracking is designed | Assuming presence of `jti` means revocation was checked |
+| `Cache-Control` or JWKS TTL | Duration to retain metadata/public keys | Inferring access token validity from JWKS cache TTL |
+| Introspection cache TTL | Duration to reuse token status results | Caching `active=true` indefinitely after the AS revoked the token |
+| Refresh token lifetime | Window/conditions for requesting new tokens | Relaying refresh tokens to resource servers |
+| Session lifetime | Client session validity with BFF/gateway | Treating a valid session cookie as an unexpired access token |
 
-**Một yêu cầu có thể đồng thời có token còn `exp`, phiên BFF đã kết thúc và cache JWKS còn khóa cũ.** Cần xác định rõ bộ phận nào quyết định trạng thái hợp lệ tại mỗi ranh giới tin cậy.
+**A single request can simultaneously involve an unexpired `exp` token, an ended BFF session, and a JWKS cache holding an old key.** You must explicitly define which component determines validity at each trust boundary.
 
-## 2. Những dữ liệu nên và không nên cache ở gateway
+## 2. What Should and Should Not Be Cached at the Gateway
 
-| Loại cache | Dữ liệu được lưu | Mục tiêu | Nguyên tắc an toàn |
+| Cache Type | Stored Data | Goal | Security Principle |
 |---|---|---|---|
-| **JWKS / discovery metadata** | Khóa công khai và metadata từ issuer tin cậy | Tránh tải JWKS mỗi lần xác minh JWT | Ràng buộc với issuer, làm mới có giới hạn; không kéo dài tuổi token |
-| **Opaque token introspection** | `active`, `sub`, `aud`, `scope`, `exp` nếu AS trả về | Giảm số lần gọi AS | TTL ngắn có giới hạn; tôn trọng cache policy và yêu cầu thu hồi |
-| **JWT verification result** | Kết quả xác minh chữ ký/claims đã chuẩn hóa | Giảm chi phí xác minh khi lưu lượng lớn | Cache hết hạn trước token; gắn với issuer, audience, cấu hình kiểm tra |
-| **OAuth2 authorized client** | Access token, metadata và có thể refresh token ở BFF | Duy trì phiên và xin token mới | Mã hóa/bảo vệ kho, giới hạn theo chủ thể và client registration |
-| **Policy/permissions** | Vai trò, mapping scope, ACL/feature policy | Giảm truy vấn dữ liệu chính sách | Version/invalidation; không nhầm scope với quyền trên bản ghi |
-| **HTTP response** | Body/status/header trả cho client | Giảm tải backend | Chống lẫn người dùng/tenant; mặc định không cache dữ liệu nhạy cảm |
+| **JWKS / discovery metadata** | Public keys and metadata from trusted issuers | Avoid fetching JWKS on every JWT check | Bind to issuer, refresh within limits; never extend token lifetime |
+| **Opaque token introspection** | `active`, `sub`, `aud`, `scope`, `exp` if returned by AS | Reduce calls to AS | Short bounded TTL; honor cache policies and revocation budgets |
+| **JWT verification result** | Normalized signature/claim verification result | Reduce verification CPU at high traffic | Expires before token; bound to issuer, audience, and validation config |
+| **OAuth2 authorized client** | Access token, metadata, and possibly refresh token at BFF | Maintain sessions and obtain new tokens | Encrypt/protect store; scope by subject and client registration |
+| **Policy/permissions** | Roles, scope mappings, ACL/feature policies | Reduce policy lookups | Version/invalidation; never confuse scope with record-level permission |
+| **HTTP response** | Response body/status/headers returned to clients | Offload backends | Prevent user/tenant cross-leakage; do not cache sensitive data by default |
 
-Không phải mọi dữ liệu đều được cache theo một công thức. **Cache JWKS là cache khóa công khai**, khác bản chất với cache token hoặc kết quả xác thực liên quan danh tính cá nhân. Một cache dùng sai key hoặc TTL có thể gây lỗi bảo mật ngay cả khi thuật toán ký JWT không có lỗi.
+Not all data follows one caching formula. **A JWKS cache holds public keys**, fundamentally different from caching tokens or authentication results tied to personal identity. A cache with the wrong key or TTL can introduce security vulnerabilities even when JWT signature algorithms are sound.
 
-### 2.1. Cache JWKS: cache khóa, không cache quyền
+### 2.1. JWKS Cache: Caching Keys, Not Permissions
 
-Một JWT ký số thường chứa header:
+A signed JWT typically carries a header:
 
 ```json
 {
@@ -73,27 +73,27 @@ Một JWT ký số thường chứa header:
 }
 ```
 
-Gateway xác định issuer đáng tin cậy từ cấu hình và token, rồi chọn khóa công khai tương ứng trong JWKS của **issuer đó**. Kết quả:
+The gateway identifies a trusted issuer from configuration and token, then picks the corresponding public key from **that issuer's** JWKS. Sequence:
 
-1. Tải và cache JWKS qua HTTPS từ địa chỉ được cấu hình/tìm qua metadata issuer đáng tin cậy.
-2. Chọn khóa theo `kid` trong **bộ khóa của issuer đã tin**; kiểm tra thuật toán được phép.
-3. Xác minh chữ ký và các điều kiện `iss`, `aud`, `exp`, `nbf`, loại token, scope...
-4. Quyết định request có qua gateway hay không theo policy của route; backend vẫn kiểm tra quyền tài nguyên.
+1. Fetch and cache JWKS over HTTPS from a configured URL or trusted issuer metadata.
+2. Select the key by `kid` inside **the trusted issuer's key set**; enforce allowed algorithms.
+3. Verify signature and `iss`, `aud`, `exp`, `nbf`, token type, scopes, etc.
+4. Decide whether the request passes the gateway per route policy; the backend still verifies resource permissions.
 
-Gateway **không** được lấy URL tùy ý trong `jku`, `x5u` hoặc giá trị `kid` do token gửi để tải khóa không được kiểm soát. Khóa và issuer phải gắn với cấu hình đáng tin cậy, tránh **JWT key confusion** và tải URL tùy ý.
+The gateway **must never** fetch arbitrary URLs from `jku`, `x5u`, or `kid` values supplied by the token for uncontrolled key retrieval. Keys and issuers must remain pinned to trusted configuration to prevent **JWT key confusion** and SSRF/arbitrary URL fetches.
 
-**TTL JWKS** có thể dài hơn tuổi thọ của một access token, vì mục đích cache hoàn toàn khác nhau. Tuy nhiên quá dài có thể làm gateway không nhận khóa mới hoặc tiếp tục giữ khóa đã cần loại bỏ khi có sự cố. Cần có cơ chế refresh, cache invalidation và chính sách xử lý khóa không tìm thấy:
+**JWKS TTL** may exceed a single access token's lifetime because their caching purposes are completely distinct. Yet too long a TTL can prevent the gateway from picking up new keys or keep compromised keys around too long. Implement refresh, cache invalidation, and unknown-key handling:
 
-- Khi AS **xoay khóa bình thường**, AS nên công bố khóa mới trước khi ký bằng khóa mới, đồng thời duy trì khóa cũ đủ thời gian cho token cũ còn hạn theo chính sách.
-- Khi gặp `kid` lạ, gateway có thể làm mới JWKS có giới hạn tần suất; không thực hiện một outbound fetch vô hạn cho mỗi `kid` lạ vì có thể bị tấn công DoS.
-- Khi AS **thu hồi khóa do lộ bí mật**, cần có luồng phản ứng khẩn cấp để làm mới/bỏ khóa nhanh hơn TTL thường lệ. Không dùng “stale key vô hạn” cho sự kiện này.
-- Khi không lấy được bộ khóa tin cậy cần thiết, phải từ chối request chưa xác minh được, đồng thời ghi nhận sự cố; không cho qua chỉ vì JWKS service lỗi.
+- During normal **AS key rotation**, the AS should publish the new key before signing with it, while retaining the old key long enough for still-valid older tokens per policy.
+- Upon seeing an unknown `kid`, the gateway may refresh JWKS with rate limiting; never trigger unbounded outbound fetches for every unknown `kid`, as that invites DoS attacks.
+- During **emergency key revocation due to compromise**, maintain an urgent workflow to refresh/evict the key faster than the regular TTL. Never allow "infinite stale keys" here.
+- When trusted keys needed for verification cannot be obtained, reject unverified requests and log the incident; never bypass checks merely because the JWKS service is failing.
 
-Một số hệ thống có thể tiếp tục dùng **JWKS đã được tin cậy và chưa vượt giới hạn stale được quy định** khi endpoint JWKS tạm lỗi. Đây phải là chính sách có thời hạn và đánh giá rủi ro rõ, không phải chế độ “bỏ xác minh”.
+Some systems allow using **already-trusted JWKS within a strictly defined stale-grace limit** during transient JWKS endpoint outages. This must be a time-bounded, risk-assessed policy—never a "skip verification" mode.
 
-### 2.2. Cache introspection: lưu trạng thái có thể đổi
+### 2.2. Introspection Cache: Storing Mutable State
 
-Với **opaque access token**, gateway thường không thể tự kiểm tra chữ ký hoặc giải mã claims. Nó gọi endpoint introspection của AS:
+With an **opaque access token**, the gateway generally cannot verify signatures or decode claims locally. It calls the AS's introspection endpoint:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -103,7 +103,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-access-token>
 ```
 
-Ví dụ body phản hồi (giản lược):
+Illustrative response body (abbreviated):
 
 ```json
 {
@@ -116,19 +116,19 @@ Ví dụ body phản hồi (giản lược):
 }
 ```
 
-Phản hồi này chỉ đáng tin khi gateway gọi đúng AS qua kênh bảo mật, xác thực được endpoint, xác thực chính mình theo yêu cầu AS và kiểm tra kết quả đúng profile. `active=true` **không thay thế** audience, scope, expiry hoặc chính sách tenant. AS không bắt buộc phải cung cấp mọi trường mong muốn: trường thiết yếu còn thiếu thì phải từ chối hoặc xử lý theo hợp đồng xác thực đã thiết kế, không tự tạo giá trị mặc định có lợi cho client.
+This response is trustworthy only when the gateway calls the right AS over a secure channel, authenticates the endpoint, authenticates itself as required by the AS, and validates the response per profile. `active=true` **does not replace** audience, scope, expiry, or tenant policies. The AS is not obligated to return every desired claim: if a required decision field is missing, deny or handle it per the designed auth contract rather than inventing client-favorable defaults.
 
-Lưu kết quả `active=true` trong cache đồng nghĩa gateway chấp nhận trạng thái đã biết trong một khoảng thời gian. Nếu AS thu hồi token ngay sau cache fill, gateway có thể chưa nhận biết đến khi cache entry hết hạn. Vì vậy **TTL introspection là một phần của cam kết về độ trễ thu hồi**, cần được các bên an ninh và nghiệp vụ chấp thuận.
+Caching `active=true` means the gateway relies on a past state snapshot for a period. If the AS revokes the token right after cache fill, the gateway will not notice until the cache entry expires. Therefore, **introspection TTL is part of the revocation latency commitment** and must be approved by security and business owners.
 
-Chỉ cache nếu AS/policy cho phép. Nếu phản hồi có chỉ thị `Cache-Control: no-store` thì không lưu kết quả vào cache. Nếu AS giới hạn freshness bằng chỉ thị hoặc hợp đồng API, TTL phải tôn trọng giới hạn đó. Không suy đoán `exp` từ thời gian cache.
+Cache only if AS/policy permits. If the response includes `Cache-Control: no-store`, do not store it in cache. If the AS caps freshness via directives or API contracts, TTL must honor those limits. Never guess `exp` from cache duration.
 
-**Cache kết quả âm tính (`active=false`):** thường không cần cache hoặc chỉ cache rất ngắn khi được phép để giảm tải lúc bị quét token rác. Chú ý chống memory exhaustion từ hàng triệu giá trị token ngẫu nhiên; đặt giới hạn kích thước và cardinality. Không tái sử dụng một lỗi timeout/`5xx` như một kết quả `active=true`.
+**Caching negative results (`active=false`):** usually unnecessary, or cached only very briefly when permitted to absorb token-spam scans. Guard against memory exhaustion from millions of random token strings by bounding cache size and cardinality. Never treat a timeout/`5xx` error as an `active=true` result.
 
-### 2.3. Cache kết quả xác minh JWT: tối ưu có điều kiện
+### 2.3. Caching JWT Verification Results: A Conditional Optimization
 
-Nếu bottleneck là chi phí xác minh chữ ký JWT, có thể cache **kết quả xác minh** sau khi đầy đủ chữ ký, issuer, audience và điều kiện thời gian đã đạt. Nhưng cần xác định rõ việc cache thực sự tối ưu phép toán nào.
+If JWT signature verification CPU becomes a bottleneck, you may cache **verification results** after signature, issuer, audience, and time checks pass. Still, confirm which computation caching actually saves.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
 key = hash(token)
@@ -136,37 +136,37 @@ value = "ALLOW"
 ttl = 1 hour
 ```
 
-Token có thể hết hạn sau 3 phút, policy route có thể thay đổi, hoặc user bị tước quyền sau 10 phút. `ALLOW` chung không cho biết token được phép tới **route nào, audience nào hay với quyền gì**.
+The token might expire in 3 minutes, route policy might change, or the user might lose privileges in 10 minutes. A generic `ALLOW` fails to say **which route, audience, or permissions** the token is valid for.
 
-Nếu vẫn dùng cache, hãy lưu ngữ cảnh xác minh có cấu trúc (issuer, token fingerprint, validation profile/version, audience, thời điểm hết hạn tuyệt đối), đặt TTL không vượt `exp` và **kiểm tra lại** route/scope/ownership hiện tại ở mỗi request. Khi issuer, key, validator hoặc policy đổi, phải hết hiệu lực các entry có liên quan.
+If you do cache, store structured verification context (issuer, token fingerprint, validation profile/version, audience, absolute expiry timestamp), cap TTL at or before `exp`, and **re-verify** current route/scope/ownership on every request. Invalidate affected entries whenever issuers, keys, validators, or policies change.
 
-Trong nhiều hệ thống, xác minh JWT offline bằng JWKS cache đủ nhanh. Bắt đầu bằng cách đo latency/CPU; đừng thêm cache kết quả `ALLOW` phức tạp khi chưa chứng minh được lợi ích.
+In many systems, offline JWT verification with a JWKS cache is already fast enough. Start by measuring latency/CPU; avoid adding complex `ALLOW` caches until proven necessary.
 
-### 2.4. OAuth2 authorized client: đây là kho phiên token
+### 2.4. OAuth2 Authorized Client: A Session Token Store
 
-Với Spring Cloud Gateway/BFF đăng nhập qua OAuth 2.0/OIDC, một `OAuth2AuthorizedClient` có thể chứa access token và refresh token được AS cấp cho một người dùng/client registration. Gateway đọc access token từ kho này để gọi downstream, ví dụ qua TokenRelay.
+In Spring Cloud Gateway/BFF setups logging in via OAuth 2.0/OIDC, an `OAuth2AuthorizedClient` may hold access and refresh tokens issued by the AS for a user/client registration. The gateway reads the access token from this store to call downstream—e.g., via `TokenRelay`.
 
-Đây không phải cache `active=true` của opaque token. Nhiệm vụ chính là lưu **chứng cứ có thể sử dụng** và quản lý vòng đời:
+This is not an opaque-token `active=true` cache. Its core job is storing **usable credentials** and managing their lifecycle:
 
-- Phân vùng theo **principal/user** và **client registration**, không lấy token của người dùng A để phục vụ người dùng B.
-- Bảo vệ token ở trạng thái lưu (encryption/secret storage, giới hạn truy cập); loại bỏ khỏi log và debug dump.
-- Không relay **refresh token** tới resource server; chỉ dùng refresh token ở luồng làm mới với AS.
-- Khi access token hết hạn, authorized-client manager phải có cấu hình refresh phù hợp hoặc trả về trạng thái cần đăng nhập lại; đừng mặc định mọi TokenRelay filter tự làm mới trong mọi phiên bản.
-- Khi logout, thu hồi phiên hoặc thay đổi cấp quyền, cần định nghĩa bước xóa/invalidating bản ghi authorized client và tác động của access token đã phát hành.
-- Nếu gateway chạy nhiều instance, cần cơ chế lưu trữ phiên/token nhất quán; bản ghi in-memory trên một node có thể mất khi restart hoặc khác node.
+- Partition by **principal/user** and **client registration**; never serve user A's token for user B.
+- Protect tokens at rest (encryption/secret storage, access restrictions); exclude from logs and debug dumps.
+- Never relay **refresh tokens** to resource servers; use refresh tokens solely in AS refresh flows.
+- When an access token expires, the authorized-client manager must be configured to refresh properly or return a re-login state; never assume every `TokenRelay` version refreshes automatically.
+- On logout, session revocation, or permission changes, explicitly delete/invalidate authorized client records and account for already-issued access tokens.
+- Across multiple gateway instances, use a consistent session/token store; node-local in-memory records disappear on restarts or fail across nodes.
 
-## 3. Thiết kế TTL cache an toàn
+## 3. Designing Safe Cache TTLs
 
-### 3.1. Công thức giới hạn TTL
+### 3.1. TTL Bounding Formula
 
-Giả sử gateway nhận kết quả introspection hợp lệ lúc `now`. Các giới hạn:
+Suppose the gateway receives a valid introspection result at `now`. The bounds are:
 
-- `ttl_config`: TTL tối đa do hệ thống đặt cho kết quả introspection.
-- `ttl_as`: mức freshness tối đa AS cho phép (nếu có); `no-store` nghĩa là **không cache**.
-- `ttl_revocation`: khoảng thời gian tối đa nghiệp vụ chấp nhận có thể dùng trạng thái chưa cập nhật sau thu hồi.
-- `exp - now - safety_margin`: thời gian còn lại trước khi token hết hạn, trừ biên an toàn nhỏ dùng cho sai lệch đồng hồ và độ trễ.
+- `ttl_config`: maximum TTL configured locally for introspection results.
+- `ttl_as`: maximum freshness permitted by the AS (if provided); `no-store` means **do not cache**.
+- `ttl_revocation`: maximum staleness window the business accepts after revocation.
+- `exp - now - safety_margin`: remaining time until token expiration, minus a small safety margin for clock skew and processing latency.
 
-Một chính sách TTL thận trọng có thể tính:
+A conservative TTL policy can be computed as:
 
 \[
 TTL_{\text{cache}} =
@@ -178,47 +178,47 @@ exp-now-\delta
 \right)\right)
 \]
 
-Trong đó `δ` là biên an toàn. Nếu không có `exp`, **không coi hiệu lực là vô hạn**: áp dụng giới hạn TTL rất ngắn đã được chính sách AS/resource server phê duyệt hoặc không cache. Nếu chỉ thị AS cấm cache, bỏ qua công thức và không lưu entry.
+where `δ` is the safety margin. If `exp` is absent, **do not treat validity as infinite**: apply a very short TTL approved by AS/resource server policy, or do not cache. If AS directives forbid caching, skip the formula and do not store the entry.
 
-Với hệ thống định nghĩa mức chậm thu hồi nghiêm ngặt, còn phải tính tới độ trễ truyền sự kiện thu hồi, đồng bộ node, refresh và đo đồng hồ; con số `TTL_revocation` phải đủ nhỏ để **toàn bộ độ trễ** không vượt yêu cầu.
+For systems with strict revocation-delay budgets, also factor in revocation event propagation delay, node synchronization, refresh lag, and clock measurement; `TTL_revocation` must be small enough that **total end-to-end lag** stays within requirements.
 
-**Ví dụ tính toán** tại 14:06:00:
+**Calculation example** at 14:06:00:
 
-| Thông số | Giá trị |
+| Parameter | Value |
 |---|---:|
 | Access token `exp` | 14:10:00 |
-| Thời gian còn trước `exp` | 240 giây |
-| `ttl_config` | 60 giây |
-| `ttl_as` | 45 giây |
-| `ttl_revocation` | 30 giây |
-| `safety_margin` | 5 giây |
+| Remaining time before `exp` | 240 seconds |
+| `ttl_config` | 60 seconds |
+| `ttl_as` | 45 seconds |
+| `ttl_revocation` | 30 seconds |
+| `safety_margin` | 5 seconds |
 
-Vậy `TTL_cache = min(60, 45, 30, 240 - 5) = 30 giây`. Cache entry này hết hiệu lực lúc **14:06:30**, dù token theo `exp` còn hiệu lực đến 14:10.
+Thus `TTL_cache = min(60, 45, 30, 240 - 5) = 30 seconds`. This cache entry expires at **14:06:30**, even though the token's `exp` runs until 14:10.
 
-Nếu cùng token được introspect lại lúc 14:09:58, còn 2 giây đến `exp` và margin 5 giây thì TTL tính ra **0**. Gateway có thể xác minh từng request còn lại theo policy, nhưng không được tạo cache `active=true` kéo dài qua `exp`.
+If the same token is introspected again at 14:09:58 with 2 seconds left before `exp` and a 5-second margin, the computed TTL is **0**. The gateway can still verify the remaining requests individually per policy, but must not create an `active=true` cache entry extending past `exp`.
 
-### 3.2. TTL tuyệt đối, không gia hạn chỉ vì cache hit
+### 3.2. Absolute TTL, Never Extending on Cache Hits
 
-Với kết quả token validation, nên gắn **thời điểm hết hạn tuyệt đối** cho mỗi entry:
+For token validation results, bind an **absolute expiration timestamp** to each entry:
 
 ```text
 createdAt = 14:06:00
 expiresAt = 14:06:30
 
-cache hit at 14:06:25 -> expiresAt vẫn 14:06:30
-cache hit at 14:06:29 -> expiresAt vẫn 14:06:30
-after 14:06:30        -> phải lấy dữ liệu mới hoặc từ chối theo policy
+cache hit at 14:06:25 -> expiresAt stays 14:06:30
+cache hit at 14:06:29 -> expiresAt stays 14:06:30
+after 14:06:30        -> must re-fetch or reject per policy
 ```
 
-Không dùng kiểu **sliding expiration** tự động kéo dài thêm 30 giây mỗi lần cache hit, vì hệ thống có lưu lượng lớn có thể giữ `active=true` mãi bằng các hit liên tiếp. Chỉ một lần **tái xác minh hợp lệ** mới được cấp entry mới, với TTL tính lại theo `exp` và quy định hiện hành.
+Never use **sliding expiration** that extends the entry by another 30 seconds on every cache hit, because heavy traffic could keep `active=true` alive forever via continuous hits. Only a **valid re-verification** may write a fresh entry, with TTL recalculated against `exp` and current rules.
 
-Lưu ý sai lệch đồng hồ: JWT validation thường cho phép một khoảng `clock skew/leeway` nhỏ để giảm lỗi ở biên `nbf`/`exp`. Leeway là quyết định của validator, **không** phải giấy phép kéo dài TTL cache tùy ý. Dùng đồng hồ đáng tin cậy và giới hạn `expiresAt` sao cho cache không vượt giới hạn thời gian đã được phê duyệt.
+Note on clock skew: JWT validation often permits a small `clock skew/leeway` to absorb boundary jitter on `nbf`/`exp`. Leeway is a validator setting, **not** license to arbitrarily stretch cache TTLs. Use synchronized trusted clocks and cap `expiresAt` so caches never exceed approved time bounds.
 
-### 3.3. Key cache và phân vùng tin cậy
+### 3.3. Cache Keys and Trust Partitioning
 
-Một cache key chỉ chứa `sub=user-42` là nguy hiểm: cùng user có thể có nhiều token, scope, audience, tenant, client hoặc trạng thái thu hồi khác nhau. Cache validation/introspection phải phân biệt **chính token** và phạm vi xác minh.
+A cache key containing only `sub=user-42` is dangerous: the same user can hold multiple tokens with different scopes, audiences, tenants, clients, or revocation states. Validation/introspection caches must isolate **the exact token** and verification scope.
 
-Khái niệm một cache key đủ chặt:
+Concept of a sufficiently strict cache key:
 
 ```text
 cache_key =
@@ -228,45 +228,45 @@ cache_key =
     + audience_context_if_result_depends_on_audience
 ```
 
-Với token có độ nhạy cao, có thể dùng **HMAC-SHA-256 bằng secret nội bộ** để tạo fingerprint; không để token nguyên văn làm key hiển thị trong log, dashboard, metrics hoặc thông báo lỗi. Secret tạo HMAC cũng cần được quản lý như bí mật. Khi chính sách thay đổi, phải invalidation theo version hoặc làm mới cache.
+For high-sensitivity tokens, use **HMAC-SHA-256 with an internal secret** to derive the fingerprint; never let raw tokens appear as keys in logs, dashboards, metrics, or error messages. The HMAC secret itself must be managed as a secret. When policies change, invalidate by version or flush relevant caches.
 
-**Quyết định quyền không thể cache chỉ theo token** nếu phụ thuộc HTTP method, route, tenant, resource ID, trạng thái đơn hàng, vai trò mới cập nhật hoặc chính sách hiện hành. Có thể cache claims đã xác minh, nhưng kiểm tra quyền sở hữu bản ghi nên tiếp tục tại backend theo dữ liệu mới nhất cần thiết.
+**Authorization decisions cannot be cached solely by token** when they depend on HTTP method, route, tenant, resource ID, order state, newly updated roles, or live policies. You may cache verified claims, while record-ownership checks should continue at the backend using fresh required data.
 
-### 3.4. Cache phân tán và thời điểm hết hạn
+### 3.4. Distributed Caches and Expiration Timestamps
 
-Trong hệ thống nhiều gateway:
+In multi-gateway deployments:
 
-- Tất cả node phải dùng cấu hình issuer, policy và audience nhất quán.
-- Cache local nhanh nhưng mỗi node có cửa sổ stale riêng; cache phân tán có thể giảm trùng lặp introspection nhưng tăng phụ thuộc mạng/cache service.
-- TTL phải được thực thi theo **deadline tuyệt đối**; khi sao chép/đẩy entry, đừng đặt lại TTL như mới.
-- Một instance restart không được dùng dữ liệu cache từ đĩa/backup đã vượt hạn hoặc có version validator cũ.
-- Cache bị lỗi phải được xử lý theo chính sách **fail closed** đối với xác thực chưa có căn cứ tin cậy.
-- Dùng giới hạn kích thước, eviction có kiểm soát và coalescing/single-flight đối với nhiều request đồng thời cho cùng token để chống quá tải AS.
+- All nodes must share consistent issuer, policy, and audience configurations.
+- Node-local caches are fast yet give each node its own staleness window; distributed caches cut duplicate introspection calls yet add network/cache dependencies.
+- TTLs must use **absolute deadlines**; when replicating/pushing entries, never reset TTLs to full duration.
+- A restarting instance must never reload stale cache snapshots from disk/backup that have expired or belong to an older validator version.
+- Cache outages must **fail closed** when authentication lacks trusted confirmation.
+- Enforce size caps, controlled eviction, and request coalescing/single-flight for concurrent requests sharing a token to prevent AS overload.
 
-**Single-flight** giúp 100 request cùng lúc cần introspection cho một token chỉ kích hoạt một cuộc gọi AS tại một thời điểm. Nó là tối ưu tải, không thay đổi yêu cầu phải xác minh đúng token và tuân thủ TTL.
+**Single-flight** ensures 100 simultaneous requests needing introspection for one token trigger only one AS call at a time. It optimizes load without relaxing token verification or TTL bounds.
 
-## 4. Token lifetime trong OAuth 2.0/OIDC
+## 4. Token Lifetimes in OAuth 2.0/OIDC
 
-Không tồn tại một con số “token lifetime chuẩn” áp dụng cho mọi hệ thống. Thời hạn cụ thể do AS và chính sách bảo mật quyết định theo client, người dùng, mức nhạy cảm và kiểu grant.
+There is no single "standard token lifetime" fitting every system. Exact lifetimes are determined by the AS and security policy based on client, user, sensitivity, and grant type.
 
-### 4.1. Access token
+### 4.1. Access Tokens
 
-Access token là chứng cứ cho phép truy cập **resource server** trong phạm vi quyền nhất định. Nó có thể là JWT (thường chứa `exp`, `iss`, `aud`, `scope`) hoặc opaque token (quyền và hiệu lực được resource server xác định qua AS).
+An access token is a credential permitting access to a **resource server** within defined scopes. It can be a JWT (typically carrying `exp`, `iss`, `aud`, `scope`) or an opaque token (whose permissions and validity are resolved by the resource server via the AS).
 
-Chọn lifetime dựa trên rủi ro:
+Choose lifetimes based on risk:
 
-- **Ngắn hơn** giúp giới hạn cửa sổ sử dụng token bị đánh cắp nhưng tăng số lần làm mới và độ nhạy với sự cố AS.
-- **Dài hơn** giảm chi phí refresh nhưng kéo dài tác động nếu access token bị lộ hoặc không được thu hồi chủ động.
-- Scope và audience hẹp giảm tài nguyên có thể bị lạm dụng, nhưng **không** thay thế cơ chế hết hạn/thu hồi.
-- Với API rất nhạy cảm, có thể dùng opaque/introspection hoặc JWT ngắn hạn kết hợp cơ chế kiểm tra trạng thái thu hồi.
+- **Shorter** limits the usage window of a stolen token, yet increases refresh frequency and sensitivity to AS outages.
+- **Longer** reduces refresh overhead, yet prolongs exposure if an access token leaks or lacks active revocation.
+- Narrow scopes and audiences limit what can be abused, yet **do not** replace expiration/revocation.
+- For highly sensitive APIs, use opaque/introspection or short-lived JWTs paired with revocation status checks.
 
-Khi relay token tới downstream, **gateway không được sửa `exp`**, bổ sung scope hay thay đổi audience trong JWT để tiện gọi API. Nếu token không được phát hành cho backend, hãy lấy token khác hợp lệ qua OAuth flow phù hợp, ví dụ token exchange với AS hỗ trợ.
+When relaying tokens downstream, **the gateway must never modify `exp`**, add scopes, or rewrite audiences in a JWT for convenience. If the token was not issued for the backend, obtain a valid one via an appropriate OAuth flow—such as token exchange when supported by the AS.
 
-### 4.2. Refresh token
+### 4.2. Refresh Tokens
 
-Refresh token dùng để yêu cầu AS phát hành access token mới; nó **không phải** access token của `orders-api`. Refresh token có thể có thời hạn tuyệt đối, thời hạn nhàn rỗi, rotation, ràng buộc client và chính sách thu hồi riêng.
+A refresh token is used to ask the AS for new access tokens; it is **not** an access token for `orders-api`. Refresh tokens may carry absolute lifetimes, idle timeouts, rotation rules, client bindings, and separate revocation policies.
 
-Với gateway/BFF quản lý OAuth2 authorized client:
+With a gateway/BFF managing an OAuth2 authorized client:
 
 ```mermaid
 sequenceDiagram
@@ -276,95 +276,95 @@ sequenceDiagram
     participant A as Authorization Server
     participant R as Resource Server
     B->>G: Request + session cookie
-    Note over G: Access token T đã hết hạn
-    G->>A: Refresh grant nếu được phép và có refresh token
-    A-->>G: Access token T2 (và có thể refresh token mới)
-    Note over G: Cập nhật authorized client an toàn
+    Note over G: Access token T has expired
+    G->>A: Refresh grant if permitted and refresh token available
+    A-->>G: Access token T2 (and possibly new refresh token)
+    Note over G: Update authorized client securely
     G->>R: Request + Bearer T2
-    Note over R: Xác minh T2, scope và quyền dữ liệu
+    Note over R: Verify T2, scope, and data permissions
     R-->>G: Response
     G-->>B: Response
 ```
 
-Gateway phải quản lý **refresh token rotation** theo đúng phản hồi AS; nếu AS trả refresh token mới, token cũ có thể không còn dùng được. Trong hệ thống nhiều instance, cần cập nhật atomically để tránh hai luồng refresh cùng sử dụng refresh token cũ. Khi refresh thất bại, không tái sử dụng access token đã hết hạn bằng cách dựa vào cache cũ.
+The gateway must handle **refresh token rotation** accurately per the AS response; when the AS issues a new refresh token, the old one may become invalid. In multi-instance deployments, update atomically so two concurrent refreshes do not reuse the old refresh token. When refresh fails, never fall back to reusing an expired access token from an old cache.
 
-### 4.3. ID token và phiên đăng nhập
+### 4.3. ID Tokens and Login Sessions
 
-ID token của **OpenID Connect** cung cấp thông tin xác thực cho client nhận đăng nhập; không dùng ID token thay access token gửi resource server. Thời hạn `exp` của ID token và thời hạn access token có thể khác nhau.
+An **OpenID Connect** ID token supplies authentication proof to the client handling login; never send an ID token instead of an access token to a resource server. An ID token's `exp` and an access token's lifetime can differ.
 
-Một **session cookie** của BFF cũng có lifetime riêng. Phiên còn tồn tại không có nghĩa access token đang lưu đã còn hạn; BFF phải lấy token mới hợp lệ hoặc đưa người dùng qua luồng đăng nhập lại. Ngược lại, người dùng logout không làm JWT access token đã phát hành tự mất hiệu lực nếu resource server chỉ xác minh offline và token chưa tới `exp`.
+A BFF **session cookie** also has its own lifetime. An active session does not guarantee the stored access token is still valid; the BFF must fetch a fresh valid token or send the user through re-authentication. Conversely, user logout does not automatically invalidate issued JWT access tokens if resource servers only verify offline and the tokens have not reached `exp`.
 
-### 4.4. Token exchange và token mới cho downstream
+### 4.4. Token Exchange and New Tokens for Downstream
 
-Khi gateway được phép đổi token theo **OAuth 2.0 Token Exchange (RFC 8693)**, AS có thể phát hành token mới với audience/scope thích hợp cho backend. Token mới có thể có `exp` **khác** token đầu vào.
+When the gateway is permitted to exchange tokens via **OAuth 2.0 Token Exchange (RFC 8693)**, the AS can issue a new token with audience/scope tailored to the backend. The new token may have a **different** `exp` than the inbound token.
 
-Nếu cache token exchange, key phải bao gồm ngữ cảnh mà kết quả phụ thuộc: subject/actor, client, requested audience/resource, scope, policy/tenant và các ràng buộc cần thiết. Không lấy T2 của người dùng A cho người dùng B hay một audience khác. TTL entry token exchange phải hết trước `exp` của T2 và tuân thủ điều kiện ủy quyền của AS. Nếu token nguồn bị thu hồi, thiết kế phải xác định tác động lên token đã đổi.
+If caching exchanged tokens, the key must include all context on which the result depends: subject/actor, client, requested audience/resource, scope, policy/tenant, and required constraints. Never serve user A's T2 to user B or for a different audience. An exchanged-token cache entry must expire before T2's `exp` and respect AS delegation conditions. If the source token is revoked, the design must define the effect on already-exchanged tokens.
 
-## 5. Thu hồi token: điều gì khiến cache nguy hiểm?
+## 5. Token Revocation: What Makes Caching Dangerous?
 
-**Hết hạn** xảy ra theo thời gian đã định. **Thu hồi** là thay đổi trạng thái trước hạn, ví dụ người dùng logout, tài khoản bị khóa, ứng dụng client bị thu hồi quyền hoặc nhà vận hành phát hiện token bị lộ.
+**Expiration** occurs on a fixed schedule. **Revocation** is a premature state change—for example, user logout, account lock, client app deauthorization, or operators detecting token compromise.
 
-### 5.1. JWT ký số được xác minh offline
+### 5.1. Offline-Verified Signed JWTs
 
-Giả sử access token có `exp=15:00`, bị lộ lúc 14:30 và được AS thu hồi lúc 14:35. Resource server chỉ kiểm tra chữ ký và `exp` sẽ **không tự biết** sự kiện thu hồi. Nó có thể vẫn nhận token đến 15:00, tùy chính sách leeway và các ràng buộc khác.
+Suppose an access token has `exp=15:00`, leaks at 14:30, and is revoked by the AS at 14:35. A resource server checking only signature and `exp` will **not automatically know** about the revocation. It may continue accepting the token until 15:00, depending on leeway and other constraints.
 
-Các cách giảm khoảng chấp nhận sau thu hồi:
+Ways to shrink the post-revocation acceptance window:
 
-1. Dùng access token ngắn hạn và bảo vệ quá trình refresh.
-2. Dùng denylist/revocation registry theo `jti` hoặc fingerprint, có TTL đến khi token hết hạn.
-3. Kiểm tra phiên/ủy quyền từ AS hoặc hệ thống trạng thái tin cậy khi cần bảo đảm thu hồi nhanh.
-4. Phát sự kiện thu hồi đến gateway và backend, cập nhật cache/token state có version, có cách xử lý mất sự kiện.
-5. Chuyển sang opaque/introspection cho các API yêu cầu trạng thái thu hồi cập nhật hơn.
+1. Use short-lived access tokens and secure refresh flows.
+2. Maintain a denylist/revocation registry keyed by `jti` or fingerprint, with TTL until token expiration.
+3. Query session/authorization status from the AS or a trusted state store when rapid revocation is required.
+4. Push revocation events to gateways and backends, updating versioned cache/token state with recovery for missed events.
+5. Switch to opaque tokens/introspection for APIs requiring fresher revocation state.
 
-Mỗi cách có độ trễ, chi phí và điểm lỗi khác nhau. Không tuyên bố “JWT bị thu hồi tức thì” nếu không có thành phần cập nhật trạng thái thực sự.
+Each option entails different latency, cost, and failure modes. Never claim "JWTs are revoked instantaneously" without an actual state-updating mechanism.
 
-### 5.2. Opaque token với introspection cache
+### 5.2. Opaque Tokens with Introspection Caching
 
-Giả sử opaque token được introspect với `active=true` lúc 10:00 và cache 90 giây. AS thu hồi lúc 10:00:01; gateway có thể còn chấp nhận token đến gần 10:01:30 nếu không nhận và xử lý tín hiệu invalidation. Nếu yêu cầu nghiệp vụ thu hồi trong **30 giây**, TTL 90 giây là không đạt.
+Suppose an opaque token introspects as `active=true` at 10:00 and is cached for 90 seconds. The AS revokes it at 10:00:01; the gateway may still accept the token until nearly 10:01:30 unless it receives and processes an invalidation signal. If business rules mandate revocation within **30 seconds**, a 90-second TTL violates the requirement.
 
-Vì vậy cần ghi rõ **revocation SLO**: “Sau sự kiện thu hồi được AS xác nhận, mọi gateway/resource server ngừng chấp nhận token trong tối đa X giây”, nếu hệ thống thực sự có khả năng đo và đáp ứng điều kiện này. Để đạt SLO, phải tính cả propagation, cache, đồng hồ, hệ thống down và các đường gọi backend trực tiếp.
+Therefore, specify a **revocation SLO**: "After a revocation event is confirmed by the AS, all gateways/resource servers stop accepting the token within at most X seconds," provided the system can actually measure and enforce that SLA. Account for event propagation, caching, clock skew, outages, and direct backend paths.
 
-| Tình huống | Cơ chế | Cửa sổ chậm thu hồi |
+| Scenario | Mechanism | Revocation Delay Window |
 |---|---|---|
-| JWT offline, không kiểm tra trạng thái | Chỉ chữ ký và expiry | Có thể đến thời điểm `exp` |
-| Opaque token introspection mỗi request | Hỏi AS khi mỗi request đến | Thường gần trạng thái hiện tại của AS; phụ thuộc tính nhất quán của AS |
-| Opaque token introspection cache 30 giây | Cache `active=true` theo TTL tuyệt đối | Có thể tới 30 giây cộng chi phí truyền/đồng bộ |
-| JWT + denylist phân tán | Kiểm tra token ID trên từng request | Theo độ trễ cập nhật và khả dụng của denylist |
-| JWT ngắn hạn + refresh rotation | Giới hạn thời gian access token tồn tại | Đến access token expiry nếu không có thu hồi bổ sung |
+| Offline JWT, no status check | Signature and expiry only | Up to `exp` |
+| Opaque token introspected per request | Queries AS on every incoming request | Typically close to current AS state; depends on AS consistency |
+| Opaque token with 30s introspection cache | Caches `active=true` with absolute TTL | Up to 30 seconds plus propagation/sync overhead |
+| JWT + distributed denylist | Checks token ID per request | Depends on update latency and denylist availability |
+| Short-lived JWT + refresh rotation | Caps access token lifespan | Up to access token expiry unless supplemented by revocation |
 
-Khi mất kết nối tới AS hoặc cache trạng thái thu hồi, phải có chính sách rõ cho endpoint cần bảo vệ. **Fail closed** nghĩa là không mặc định cấp phép request chưa xác minh được; tùy kiến trúc, có thể dùng dữ liệu đã được tin cậy **chưa quá TTL hợp lệ**, nhưng không cho phép sử dụng entry đã quá hạn chỉ vì hệ thống bên ngoài lỗi.
+When connectivity to the AS or revocation state cache fails, define an explicit policy for protected endpoints. **Fail closed** means never allowing unverified requests by default; depending on architecture, trusted data **within its valid TTL** may be used, yet expired entries must never be extended merely because an external system is down.
 
-### 5.3. Key rotation không phải token revocation thông thường
+### 5.3. Key Rotation Is Not Normal Token Revocation
 
-Xoay khóa JWT bình thường có thể giữ khóa cũ đủ lâu để xác minh token hợp lệ cũ. Ngược lại, khi khóa bí mật bị lộ, việc loại bỏ khóa cũ khỏi JWKS hoặc policy phải được xử lý như sự kiện bảo mật. Cache JWKS “stale” quá lâu khiến gateway vẫn xác minh token ký bằng khóa cần loại bỏ.
+Routine JWT key rotation can keep old keys around long enough to verify valid older tokens. By contrast, when a private signing key is compromised, removing the old key from JWKS or policy must be treated as a security incident. An overly stale JWKS cache lets the gateway keep validating tokens signed with the compromised key.
 
-Gateway cần phân biệt:
+The gateway must distinguish:
 
-- **Refresh JWKS khi `kid` mới**: làm mới có rate limit, chỉ từ endpoint issuer đáng tin.
-- **AS công bố bộ khóa mới**: cập nhật cache theo chỉ thị và vòng đời khóa.
-- **Thu hồi khóa khẩn cấp**: invalidation có khả năng cưỡng chế; kiểm tra ảnh hưởng tới token cũ.
-- **Unknown `kid` liên tục**: chặn request và chống flood fetch JWKS; không fallback sang khóa bất kỳ.
+- **Refreshing JWKS on a new `kid`**: rate-limited refresh strictly from the trusted issuer endpoint.
+- **AS publishing a new key set**: refresh cache per directives and key lifecycle.
+- **Emergency key revocation**: forced invalidation capability; assess impact on older tokens.
+- **Persistent unknown `kid`**: reject requests and protect against JWKS fetch flooding; never fall back to arbitrary keys.
 
-## 6. Phân quyền và HTTP response cache: hai loại “ALLOW” khác nhau
+## 6. Authorization and HTTP Response Caching: Two Different Kinds of "ALLOW"
 
-### 6.1. Scope không đồng nghĩa quyền trên tài nguyên
+### 6.1. Scope Does Not Equal Resource Permission
 
-Giả sử gateway đã xác minh một access token với `scope=orders:read`. Người dùng yêu cầu:
+Suppose the gateway verified an access token with `scope=orders:read`. The user requests:
 
 ```http
 GET /orders/123 HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Gateway có thể cho request qua vì token phù hợp route. Nhưng `orders-api` phải kiểm tra đơn 123 có thuộc subject và tenant được cấp quyền không. **Không cache `ALLOW` chung cho user/token rồi áp dụng cho mọi `orderId`.**
+The gateway can let the request pass because the token satisfies the route. Yet `orders-api` must check whether order 123 belongs to the authorized subject and tenant. **Never cache a generic `ALLOW` per user/token and apply it to every `orderId`.**
 
-Nếu cache một quyết định phân quyền trên tài nguyên cụ thể, key tối thiểu phải xét principal, tenant, action, resource, policy version và các thuộc tính phụ thuộc quyền; TTL/invalidation phải đáp ứng khi owner/role thay đổi. Với dữ liệu thay đổi thường xuyên, kiểm tra trực tiếp tại backend có thể đúng hơn.
+If caching a resource-specific authorization decision, the key must include at minimum principal, tenant, action, resource, policy version, and permission-relevant attributes; TTL/invalidation must react when owners/roles change. For frequently changing data, querying directly at the backend may be more accurate.
 
-### 6.2. HTTP response cache và dữ liệu cá nhân
+### 6.2. HTTP Response Caching and Personal Data
 
-Cache kết quả token validation không đồng nghĩa cache **HTTP response**. Một reverse proxy hoặc CDN có thể lưu response của `GET /orders/123`. Nếu key chỉ gồm đường dẫn và không phân tách user/tenant, người dùng B có thể nhận body đơn hàng của A dù access token của B hợp lệ.
+Caching token validation results is not caching **HTTP responses**. A reverse proxy or CDN might cache the response of `GET /orders/123`. If the cache key includes only the path without isolating user/tenant, user B could receive user A's order body despite B holding a valid access token.
 
-Quy tắc an toàn cho dữ liệu nhạy cảm theo mặc định:
+Safe default rule for sensitive data:
 
 ```http
 HTTP/1.1 200 OK
@@ -372,13 +372,13 @@ Cache-Control: no-store
 Content-Type: application/json
 ```
 
-`no-store` yêu cầu các cache tuân thủ không lưu response. `private` chỉ giới hạn cache dùng chung, không cấm cache riêng của trình duyệt; vì vậy `private` không luôn thay thế `no-store` cho dữ liệu nhạy cảm.
+`no-store` instructs compliant caches not to store the response. `private` restricts only shared caches and does not forbid private browser caches; thus `private` cannot always replace `no-store` for sensitive data.
 
-Nếu muốn cache HTTP response có phân quyền, phải thiết kế policy cụ thể về cache key (principal/tenant/authorization variation), revalidation, trạng thái tài nguyên, quyền thay đổi và dữ liệu nhạy cảm. Các quy tắc HTTP caching như `Vary` và `Cache-Control` phải được áp dụng có chủ đích. Không dựa vào một URI hoặc tham số `userId` do client gửi để quyết định danh tính.
+If you intentionally cache authorized HTTP responses, design an explicit policy for cache keys (principal/tenant/authorization variation), revalidation, resource state, permission changes, and sensitive data. Apply HTTP caching headers like `Vary` and `Cache-Control` deliberately. Never rely on a URI or client-sent `userId` parameter to distinguish identity.
 
-## 7. Quy trình tham chiếu tại gateway
+## 7. Reference Workflow at the Gateway
 
-Giả mã dưới đây mô tả bộ kiểm tra opaque token với cache; **không phải triển khai sản xuất**. Thư viện JWT/OAuth và cache thực tế phải được kiểm thử và cấu hình riêng:
+The pseudocode below sketches an opaque-token verifier with caching; it is **not production code**. Real JWT/OAuth libraries and caches must be configured and tested separately:
 
 ```text
 authorizeRequest(req):
@@ -404,7 +404,7 @@ authorizeRequest(req):
         else:
             response = trustedAs.introspect(token)
             if response unavailable:
-                return 401  // chưa xác minh được, fail closed
+                return 401  // unverified, fail closed
             if response.active != true:
                 return 401
 
@@ -419,7 +419,7 @@ authorizeRequest(req):
                     key, claims, now() + ttl
                 )
 
-    // Thực hiện ở MỌI request, kể cả cache hit:
+    // Executed on EVERY request, including cache hits:
     if claims invalid or expired or notYetValid:
         return 401
     if route.expectedAudience not in claims.audience:
@@ -437,11 +437,11 @@ ordersApi(req):
     return getOrder(req.orderId)
 ```
 
-Điểm cốt lõi là **cache hit chỉ thay thế bước lấy dữ liệu đã được xác minh**, không được thay bước kiểm tra audience/scope và quyền tài nguyên. Trong trường hợp token được ràng buộc bằng mTLS/DPoP, cần kiểm tra **proof ở request hiện tại**, không tái sử dụng một kết quả proof hợp lệ từ request khác.
+The core principle is that **a cache hit replaces only fetching verified metadata**, never audience/scope verification or resource authorization. For mTLS/DPoP-bound tokens, verify **the proof on the current request** rather than reusing a valid proof check from a previous request.
 
-### Ví dụ cấu hình cache có tính chính sách
+### Policy-Driven Cache Configuration Example
 
-Cấu hình YAML **minh họa**, không phải schema mặc định của Spring Cloud Gateway, Kong, Envoy hoặc sản phẩm cụ thể:
+**Illustrative** YAML configuration, not the default schema of Spring Cloud Gateway, Kong, Envoy, or any specific product:
 
 ```yaml
 security:
@@ -476,50 +476,50 @@ security:
       requiredScopes: [orders:write]
 ```
 
-Mọi tham số phải gắn với khả năng của framework đang sử dụng; không copy nguyên ví dụ như cấu hình sản phẩm. Các thành phần gateway phải xử lý đúng path normalization, route precedence, HTTP method và protected/public endpoint. Trên HTTP client, cấu hình redirect phải không gửi bearer token sang host lạ.
+Every parameter must match your chosen framework's capabilities; never copy examples directly as product configs. Gateway components must accurately handle path normalization, route precedence, HTTP methods, and protected/public endpoints. On HTTP clients, configure redirect handling so bearer tokens are never sent to unknown hosts.
 
-## 8. Lỗi triển khai thường gặp
+## 8. Common Implementation Mistakes
 
-| Tình huống | Hậu quả | Cách xử lý |
+| Scenario | Consequence | Fix |
 |---|---|---|
-| Cache `active=true` 1 giờ, token chỉ còn 5 phút | Chấp nhận token quá hạn nếu chỉ tin cache | TTL không vượt `exp`; kiểm tra thời gian mỗi request |
-| Cache introspection lâu hơn ngân sách thu hồi | Token bị thu hồi còn dùng được | Rút TTL, bổ sung invalidation hoặc introspection realtime |
-| Sliding TTL reset khi có cache hit | Entry không bao giờ hết hạn nếu có nhiều request | Deadline tuyệt đối theo lần kiểm tra thành công |
-| Key cache chỉ theo `sub` | Nhầm scope, token hoặc tenant | Phân biệt token fingerprint và validation context |
-| Cache một quyết định `ALLOW` cho mọi route | Quyền đọc bị suy ra quyền ghi | Kiểm tra method, route, audience, scope ở mỗi request |
-| Gateway dùng token `aud=profile-api` để gọi `orders-api` | Token dùng sai resource server | Xác minh audience hoặc token exchange |
-| Gateway cache JWT validation nhưng không biết policy đổi | Quyền cũ tiếp tục được dùng | Version/invalidate cache và kiểm tra quyền trên tài nguyên |
-| Gateway cache JWKS nhưng không làm mới khi xoay khóa | 401 cho token hợp lệ mới | Refresh có rate limit từ issuer tin cậy |
-| Gateway nhận khóa `jku` của token từ URL bất kỳ | Bị ép tin khóa của attacker hoặc SSRF | Khóa chặt nguồn JWKS và thuật toán |
-| Introspection timeout thì cho phép | Fail open, bỏ qua xác thực | Fail closed; giám sát outage và xử lý dữ liệu còn hợp lệ theo policy |
-| Cache kết quả introspection không phân biệt issuer | Tráo token giữa trust domain | Key theo issuer/profile/token fingerprint |
-| Cache HTTP response user A cho user B | Rò rỉ đơn hàng/dữ liệu tenant | `no-store` mặc định cho dữ liệu nhạy cảm; kiểm soát cache key |
-| BFF lưu refresh token trong log hoặc bộ nhớ không bảo vệ | Đánh cắp token làm mới | Bảo vệ token store, rotation, xóa khi phiên kết thúc |
-| Gateway relay DPoP-bound token mà bỏ proof check | Mất tác dụng sender constraint | Kiểm tra proof theo profile/hop hoặc đổi token hợp lệ |
-| Cache entry từ node cũ được nhân bản và reset TTL | Trạng thái cũ tồn tại lâu hơn chính sách | Giữ absolute expiration khi replicate hoặc migrate |
+| Caching `active=true` for 1 hour when token has 5 minutes left | Expired token accepted if cache is trusted blindly | Never let TTL exceed `exp`; check time on every request |
+| Introspection cache TTL exceeds revocation budget | Revoked tokens keep working | Shorten TTL, add invalidation, or use real-time introspection |
+| Sliding TTL resets on cache hits | Entry never expires under steady traffic | Use absolute deadline from the successful verification |
+| Cache key uses `sub` alone | Mixes up scopes, tokens, or tenants | Include token fingerprint and validation context |
+| Caching a single `ALLOW` decision across all routes | Read access turns into implied write access | Verify method, route, audience, and scope per request |
+| Gateway uses `aud=profile-api` token to call `orders-api` | Token used at wrong resource server | Enforce audience checks or token exchange |
+| Gateway caches JWT validation without tracking policy changes | Stale permissions remain honored | Version/invalidate caches and verify resource permissions |
+| Gateway caches JWKS without refreshing on key rotation | 401s on valid newly signed tokens | Rate-limited refresh from trusted issuer |
+| Gateway loads `jku` keys from arbitrary token URLs | Forced to trust attacker keys or SSRF | Pin JWKS source and allowed algorithms |
+| Allowing requests on introspection timeout | Fail open, bypassing authentication | Fail closed; monitor outages and honor only still-valid data per policy |
+| Introspection cache ignores issuer | Token confusion across trust domains | Key by issuer/profile/token fingerprint |
+| HTTP response cache serves user A's response to user B | Leaked orders/tenant data | `no-store` by default for sensitive data; control cache keys |
+| BFF puts refresh token in logs or unprotected memory | Refresh token theft | Secure token store, rotate, delete on session end |
+| Gateway relays DPoP-bound token without checking proof | Sender constraint defeated | Verify proofs per profile/hop or exchange for valid token |
+| Replicating cache entry from older node resets TTL | Stale state persists longer than policy | Preserve absolute expiration during replication or migration |
 
-## 9. Kiểm thử cache và lifetime theo tình huống
+## 9. Scenario-Based Cache and Lifetime Testing
 
-Trước khi đưa gateway vào vận hành, kiểm thử cả đường thành công và lỗi với token test:
+Before moving the gateway to production, test both positive and negative paths with test tokens:
 
-1. **Hết hạn trong khi cache còn entry:** token `exp` sau 15 giây, cache mặc định 60 giây; sau `exp` phải từ chối. Kiểm tra cả khi cache hit liên tục.
-2. **Thu hồi ngay sau cache fill:** AS trả `active=true`, sau 1 giây thu hồi. Đo độ trễ từ thu hồi đến khi **tất cả gateway node** từ chối, đối chiếu ngân sách thu hồi.
-3. **Token khác cùng subject:** hai token cùng `sub` nhưng khác scope, audience hoặc tenant. Cache không được trộn quyền.
-4. **Thay đổi policy giữa chừng:** hạ quyền từ `orders:write` xuống `orders:read` theo nguồn quyền đã thiết kế; quyết định mới phải có hiệu lực đúng SLA.
-5. **JWKS thêm/thu hồi khóa:** kiểm tra token ký bằng `kid` mới, khóa cũ và khóa khẩn cấp bị loại bỏ; bảo đảm không fetch URL tùy ý.
-6. **AS timeout/500:** request chưa có kết quả tin cậy bị chặn; cache entry còn hợp lệ được sử dụng hay không phải đúng chính sách, không “stale forever”.
-7. **Đồng hồ lệch:** kiểm tra `exp`, `nbf`, clock skew được giới hạn; cache không tái tạo TTL sau `exp`.
-8. **Concurrent refresh:** nhiều request đồng thời lúc access token BFF hết hạn; không dùng refresh token cũ nhiều lần làm hỏng refresh rotation.
-9. **Multi-node và restart:** load balancing qua nhiều gateway, restart node; session/authorized client và cache deadline vẫn đúng.
-10. **Response caching:** người dùng A xem đơn 123, người dùng B gửi URL tương tự; không bao giờ nhận được body hoặc metadata riêng tư của A.
-11. **Proof-of-possession:** với DPoP/mTLS, token và proof đã hết freshness hoặc proof của request khác bị từ chối ngay cả khi token metadata cache còn hợp lệ.
-12. **Replay và tracing:** xác minh token không xuất hiện trong request URL, log, trace, metrics label, error page và báo cáo sự cố.
+1. **Expiration while entry is cached:** token `exp` in 15 seconds, default cache 60 seconds; must reject after `exp`, even under continuous cache hits.
+2. **Revocation immediately after cache fill:** AS returns `active=true`, then revokes 1 second later. Measure lag from revocation until **all gateway nodes** reject, and verify against the revocation budget.
+3. **Different tokens for the same subject:** two tokens sharing `sub` with distinct scopes, audiences, or tenants. Cache must never mix permissions.
+4. **Mid-flight policy change:** downgrade `orders:write` to `orders:read` in the configured authority source; the new decision must take effect within SLA.
+5. **JWKS key addition/revocation:** verify tokens signed with new `kid`, older keys, and emergency-removed keys; ensure no arbitrary URL fetches occur.
+6. **AS timeout/500:** requests without trusted verification are blocked; whether still-valid cache entries apply follows explicit policy, never "stale forever."
+7. **Clock skew:** test `exp`, `nbf`, and bounded clock skew; caches must never regenerate TTL past `exp`.
+8. **Concurrent refresh:** simultaneous requests when BFF access token expires; prevent multiple uses of old refresh tokens from breaking rotation.
+9. **Multi-node and restarts:** load balance across multiple gateways and restart nodes; session/authorized client state and cache deadlines remain intact.
+10. **Response caching:** user A views order 123, user B requests the same URL; B must never receive A's body or private metadata.
+11. **Proof-of-possession:** with DPoP/mTLS, expired proofs or proofs for another request are rejected even while token metadata cache remains valid.
+12. **Replay and tracing:** confirm tokens never appear in request URLs, logs, traces, metric labels, error pages, or incident reports.
 
-Chỉ số theo dõi nên gồm cache hit/miss theo *loại cache* (không theo giá trị token), latency introspection, lỗi xác minh JWT, timeout AS, phân bố 401/403, số lần forced JWKS refresh, token gần expiry và độ trễ nhận biết thu hồi. Tránh biến fingerprint token thành label có cardinality rất cao hoặc thành dữ liệu có thể liên kết danh tính trong hệ thống quan sát.
+Monitoring metrics should include cache hit/miss rates by *cache type* (never by token value), introspection latency, JWT verification errors, AS timeouts, 401/403 distributions, forced JWKS refresh counts, near-expiry tokens, and revocation detection lag. Avoid using token fingerprints as high-cardinality metric labels or linkable personal identifiers in observability systems.
 
-## 10. Bài tập suy luận với thời gian cụ thể
+## 10. Time-Based Reasoning Exercise
 
-Một API Gateway lúc **09:00:00 ngày 24/11/2026 (UTC+07)** introspect opaque access token T và nhận:
+At **09:00:00 on 2026-11-24 (UTC+07)**, an API Gateway introspects opaque access token T and receives:
 
 ```json
 {
@@ -531,34 +531,34 @@ Một API Gateway lúc **09:00:00 ngày 24/11/2026 (UTC+07)** introspect opaque 
 }
 ```
 
-Giá trị `exp` (Unix timestamp, tính bằng giây) tương ứng **09:05:00 cùng ngày**, còn đúng 300 giây. Gateway cấu hình TTL introspection tối đa 120 giây, AS cho phép cache tối đa 60 giây, yêu cầu thu hồi có hiệu lực trong 30 giây và biên an toàn 5 giây. Token bị thu hồi lúc **09:00:10**. Không có push invalidation.
+The `exp` value (Unix timestamp in seconds) corresponds to **09:05:00 the same day**, leaving exactly 300 seconds. The gateway configures a max introspection TTL of 120 seconds, the AS allows caching for up to 60 seconds, revocation must take effect within 30 seconds, and the safety margin is 5 seconds. The token is revoked at **09:00:10**. There is no push invalidation.
 
-**Câu hỏi 1:** Cache kết quả `active=true` lần đầu tối đa bao lâu? Vì sao?
+**Question 1:** How long at most may the first `active=true` result be cached? Why?
 
-**Đáp:** `min(120, 60, 30, 300-5) = 30 giây`, tức entry hết hạn lúc **09:00:30**. TTL bị giới hạn bởi ngân sách thu hồi, không bởi thời điểm token hết hạn. Nếu AS cập nhật trạng thái thu hồi kịp thời và các thành phần tuân thủ chính sách, request sau cache expiry sẽ introspect lại và nhận `active=false`.
+**Answer:** `min(120, 60, 30, 300-5) = 30 seconds`, so the entry expires at **09:00:30**. The TTL is bounded by the revocation budget, not by token expiration. Assuming the AS updates revocation state promptly and all components follow policy, requests after cache expiry re-introspect and receive `active=false`.
 
-**Câu hỏi 2:** Nếu gateway dùng sliding expiration 30 giây và mỗi 5 giây có một cache hit, điều gì xảy ra?
+**Question 2:** If the gateway used a 30-second sliding expiration and saw a cache hit every 5 seconds, what would happen?
 
-**Đáp:** Kết quả `active=true` có thể được gia hạn liên tục dù token đã thu hồi. Đây là lỗi thiết kế vì cache hit không phải một lần xác minh lại.
+**Answer:** The `active=true` result could be extended indefinitely even though the token was revoked. That is a design flaw because a cache hit is not a fresh verification.
 
-**Câu hỏi 3:** Nếu gateway vẫn giữ JWKS trong 10 phút, nó có được chấp nhận T đến 09:10 không?
+**Question 3:** If the gateway still caches JWKS for 10 minutes, may it accept T until 09:10?
 
-**Đáp:** Không. T là **opaque token** nên JWKS không cung cấp trạng thái introspection của T; dù đang nói tới JWT, cache khóa ký cũng không thay thế kiểm tra `exp` và revocation. Cần tách ba loại dữ liệu: khóa công khai, trạng thái token và quyền trên tài nguyên.
+**Answer:** No. T is an **opaque token**, so JWKS provides no introspection state for T; and even for a JWT, caching signing keys never replaces `exp` and revocation checks. Keep three data types distinct: public keys, token status, and resource permissions.
 
-## 11. Checklist thiết kế
+## 11. Design Checklist
 
-- **Định nghĩa chính xác cache nào đang tồn tại:** JWKS, introspection, verified claims, authorized client, policy hay HTTP response; mỗi loại có cách lập key và invalidation riêng.
-- **Tính TTL theo biên thấp nhất:** không quá token expiry, cache policy AS, giới hạn vận hành và ngân sách thu hồi. Dùng thời hạn tuyệt đối, không kéo dài theo cache hit.
-- **Giữ đúng ranh giới tin cậy:** cố định issuer và thuật toán, kiểm tra audience/scope theo API, bảo vệ backend, không dùng token sai mục đích, không tin header danh tính do client tự đưa.
-- **Phân biệt refresh và access token:** refresh token chỉ đi tới AS theo luồng phù hợp, BFF quản lý an toàn, xử lý refresh rotation và lỗi đồng thời.
-- **Xử lý outage và key rotation:** fail closed khi chưa xác minh được; refresh JWKS từ nguồn tin cậy có rate limit; có đường thu hồi khóa khẩn cấp.
-- **Bảo vệ dữ liệu cache:** không lưu token thô trong log/key hiển thị, mã hóa kho token, phân vùng user/client/tenant, kiểm soát cache nhiều node.
-- **Không cache nhầm quyền/response:** kiểm tra quyền bản ghi tại backend; tránh cache response nhạy cảm dùng chung cho nhiều user.
-- **Đo và kiểm thử cửa sổ thu hồi:** kiểm thử revoked token, token exp sát biên, policy update, restart, clock skew, AS timeout và sender-constrained token.
+- **Define exactly which caches exist:** JWKS, introspection, verified claims, authorized client, policy, or HTTP response; each needs its own keying and invalidation strategy.
+- **Compute TTLs from the tightest bound:** never exceed token expiry, AS cache policy, operational limits, or revocation budget. Use absolute deadlines, never extending on cache hits.
+- **Maintain strict trust boundaries:** pin issuers and algorithms, check audience/scope per API, protect backends, never misuse token types, and never trust client-supplied identity headers.
+- **Separate refresh tokens from access tokens:** refresh tokens go only to the AS via proper flows, BFFs store them safely, and rotation plus concurrency errors are handled.
+- **Handle outages and key rotation:** fail closed when unverified; refresh JWKS from trusted sources with rate limits; have an emergency key-revocation path.
+- **Protect cached data:** never place raw tokens in logs or visible keys, encrypt token stores, partition by user/client/tenant, and govern multi-node caches.
+- **Never mis-cache permissions or responses:** verify record permissions at backends; avoid caching sensitive responses shared across users.
+- **Measure and test revocation windows:** test revoked tokens, boundary `exp` tokens, policy updates, restarts, clock skew, AS timeouts, and sender-constrained tokens.
 
-**Nguyên tắc kết luận:** *cache chỉ giúp tái sử dụng một sự thật đã được xác minh trong thời gian hữu hạn; nó không kéo dài hiệu lực token hay tạo thêm quyền*. Gateway an toàn khi có thể trả lời rõ **cache dữ liệu gì**, **key gắn với ai và điều kiện nào**, **TTL bị chặn bởi thời hạn nào**, **khi nào invalidation**, và **backend còn phải kiểm tra gì**.
+**Concluding principle:** *caching only lets you reuse a verified fact for a finite time; it never extends token validity or creates new permissions.* A gateway is secure when it can clearly answer **what data is cached**, **who and what conditions the key binds to**, **which deadline caps the TTL**, **when invalidation occurs**, and **what the backend must still verify**.
 
-### Tài liệu tiêu chuẩn để tra cứu
+### Reference Standards
 
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)

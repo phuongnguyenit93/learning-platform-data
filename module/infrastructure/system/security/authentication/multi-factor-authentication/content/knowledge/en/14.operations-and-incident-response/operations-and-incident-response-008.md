@@ -1,335 +1,335 @@
-# Quản lý bí mật, khóa và quyền truy cập của dịch vụ MFA
+# Managing Secrets, Keys, and Access Privileges of the MFA Service
 
-Dịch vụ xác thực đa yếu tố (Multi-Factor Authentication — MFA) có thể bảo vệ tài khoản bằng cách yêu cầu nhiều yếu tố độc lập, nhưng chính dịch vụ MFA cũng cần được bảo vệ bằng một hệ thống quản lý bí mật, khóa và quyền truy cập có kỷ luật. Nếu khóa mã hóa TOTP seed bị lộ, API credential của nhà cung cấp SMS bị chiếm dụng, quyền quản trị bị cấp quá rộng hoặc khóa ký challenge bị thay thế trái phép, kẻ tấn công có thể làm suy yếu hoặc phá vỡ cơ chế xác thực mà tổ chức đang dựa vào.
+A Multi-Factor Authentication (MFA) service protects accounts by requiring multiple independent factors, yet the MFA service itself must be protected by disciplined secret, key, and access management. If a TOTP seed encryption key is exposed, an SMS provider's API credential is hijacked, administrative privileges are over-provisioned, or a challenge-signing key is illicitly replaced, an attacker can weaken or break the authentication mechanism the organization relies upon.
 
-Quản lý bí mật của MFA không chỉ là cất password vào một secret vault. Dịch vụ có nhiều loại tài sản với vòng đời và ranh giới tin cậy khác nhau: khóa mã hóa dữ liệu, khóa ký, credential tích hợp, TOTP shared secret của từng người dùng, recovery code, cấu hình WebAuthn, khóa TLS, khóa backup và quyền truy cập vận hành. Mỗi loại cần được phân loại, giới hạn người và workload có thể truy cập, giám sát việc sử dụng, xoay vòng hoặc thu hồi đúng cách, đồng thời có kế hoạch khôi phục khi KMS/HSM hoặc secret store gặp sự cố.
+MFA secret management is more than dropping a password into a secret vault. The service involves many asset classes with distinct lifecycles and trust boundaries: data encryption keys, signing keys, integration credentials, per-user TOTP shared secrets, recovery codes, WebAuthn configurations, TLS keys, backup keys, and operational access privileges. Each class must be classified, restricted to authorized people and workloads, monitored in use, rotated or revoked properly, and backed by recovery plans when the KMS/HSM or secret store suffers an outage.
 
-Bài **“Quản lý bí mật, khóa và quyền truy cập của dịch vụ MFA”** thuộc chương **Vận hành và ứng phó sự cố**, module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**. Nội dung trình bày nguyên tắc bảo vệ tài sản MFA một cách tổng quát, không gắn với ngôn ngữ lập trình hay một nền tảng triển khai cụ thể. Bài đi từ inventory và phân loại, thiết kế lưu trữ, phân quyền, lifecycle, rotation, audit, backup/restore tới xử lý compromise và diễn tập vận hành.
+The lesson **"Managing Secrets, Keys, and Access Privileges of the MFA Service"** belongs to the **Operations and Incident Response** chapter of the **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION** module. It presents principles for protecting MFA assets in a general manner, unbound to any programming language or specific deployment platform. It progresses from inventory and classification, storage design, authorization, lifecycle, rotation, auditing, and backup/restore to handling compromise and operational drills.
 
-> **Nguyên tắc:** Bí mật chỉ được truy cập bởi identity và workload có nhu cầu cụ thể, trong phạm vi và thời gian tối thiểu; việc sử dụng phải có thể kiểm toán; khi nghi ngờ compromise, phải có quy trình containment, rotation/revocation và xác minh tác động tới người dùng.
+> **Principle:** Secrets may only be accessed by identities and workloads with a specific need, within minimal scope and duration; usage must be auditable; and when compromise is suspected, containment, rotation/revocation, and user-impact verification workflows must execute.
 
-Các ví dụ, role và cấu hình trong bài là mô hình đào tạo. Hãy áp dụng chính sách mật mã, identity governance, privacy, retention, change management và incident response đã được tổ chức phê duyệt. Không sao chép secret thật vào ticket, log, chat, source control hoặc tài liệu vận hành.
+Examples, roles, and configurations in this lesson are training models. Apply the cryptographic, identity governance, privacy, retention, change management, and incident response policies approved by your organization. Never copy real secrets into tickets, logs, chats, source control, or operational runbooks.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt server-side secrets với authenticator secrets và public credentials.
-2. Lập inventory cho khóa, credential, seed, recovery material và service identities của MFA.
-3. Phân loại tài sản theo mức nhạy cảm, blast radius và yêu cầu availability.
-4. Thiết kế lưu trữ secret bằng secret manager, KMS hoặc HSM phù hợp.
-5. Áp dụng least privilege, separation of duties và just-in-time access.
-6. Quản lý vòng đời tạo, phân phối, sử dụng, rotation, revocation và destruction.
-7. Bảo vệ TOTP seed, recovery code, WebAuthn credential metadata và provider credentials.
-8. Thiết kế audit trail và phát hiện hành vi truy cập bất thường.
-9. Chuẩn bị backup, key recovery và continuity khi secret infrastructure gặp lỗi.
-10. Ứng phó khi secret, key hoặc privileged account bị nghi ngờ compromise.
-11. Phân biệt rotation, revocation, re-enrollment và recovery.
-12. Kiểm tra hiệu quả kiểm soát bằng drill, evidence và operational metrics.
+1. Distinguish server-side secrets from authenticator secrets and public credentials.
+2. Inventory MFA keys, credentials, seeds, recovery material, and service identities.
+3. Classify assets by sensitivity, blast radius, and availability requirements.
+4. Design secret storage using an appropriate secret manager, KMS, or HSM.
+5. Apply least privilege, separation of duties, and just-in-time access.
+6. Manage creation, distribution, usage, rotation, revocation, and destruction lifecycles.
+7. Protect TOTP seeds, recovery codes, WebAuthn credential metadata, and provider credentials.
+8. Design audit trails and detect anomalous access patterns.
+9. Prepare backups, key recovery, and continuity when secret infrastructure fails.
+10. Respond when a secret, key, or privileged account is suspected compromised.
+11. Distinguish rotation, revocation, re-enrollment, and recovery.
+12. Validate control effectiveness using drills, evidence, and operational metrics.
 
-## 2. Phạm vi tài sản cần bảo vệ
+## 2. Scope of Assets to Protect
 
-### 2.1. Không phải mọi “key” đều là cùng một loại
+### 2.1. Not Every "Key" Is the Same Type
 
-Trong hệ thống MFA, có thể gặp:
-- **Service secret:** bí mật mà workload dùng để xác thực với service khác.
-- **Cryptographic key:** khóa dùng để mã hóa, giải mã, ký hoặc xác minh.
-- **Authenticator secret:** bí mật gắn với yếu tố xác thực của người dùng, ví dụ TOTP seed.
-- **Recovery material:** mã hoặc phương tiện dự phòng để người dùng khôi phục quyền truy cập.
-- **Public credential:** dữ liệu công khai dùng để xác minh chữ ký, ví dụ WebAuthn public key.
-- **Privileged identity:** danh tính người hoặc workload có quyền quản trị hệ thống MFA.
+In an MFA system, you may encounter:
+- **Service secret:** a secret a workload uses to authenticate to another service.
+- **Cryptographic key:** a key used to encrypt, decrypt, sign, or verify.
+- **Authenticator secret:** a secret bound to a user's authentication factor, such as a TOTP seed.
+- **Recovery material:** backup codes or methods allowing a user to restore access.
+- **Public credential:** public data used to verify signatures, such as a WebAuthn public key.
+- **Privileged identity:** a human or workload identity authorized to administer the MFA system.
 
-Phân biệt đúng loại tài sản giúp chọn đúng control. Không nên dùng cùng một quy trình rotation cho TOTP seed, API token và WebAuthn public key.
+Accurately distinguishing asset types enables choosing the right controls. Do not use the same rotation workflow for TOTP seeds, API tokens, and WebAuthn public keys.
 
-### 2.2. Asset inventory tham khảo
+### 2.2. Reference Asset Inventory
 
-| Tài sản | Mục đích | Rủi ro nếu lộ hoặc bị sửa | Kiểm soát chính |
+| Asset | Purpose | Risk If Exposed or Modified | Primary Controls |
 |---|---|---|---|
-| TOTP seed encryption key | Giải mã seed được lưu | Có thể phơi lộ seed hàng loạt | KMS/HSM, envelope encryption, scoped access |
-| TOTP seed của user | Sinh OTP dùng chung giữa authenticator và verifier | Có thể tạo OTP giả cho tài khoản đó | Mã hóa, hạn chế hiển thị, reset/re-enroll khi compromise |
-| Challenge/signing key | Ký challenge hoặc token phía dịch vụ | Giả mạo assertion/token nếu kiến trúc phụ thuộc khóa này | HSM/KMS, key version, rotation, verify policy |
-| Recovery code verifier material | Xác minh recovery code | Có thể làm yếu account recovery | Hash/KDF phù hợp, salt, pepper bảo vệ riêng nếu dùng |
-| SMS/email provider credential | Gửi OTP hoặc thông báo | Lạm dụng gửi tin, chiếm kênh hoặc phát sinh chi phí | Secret manager, quota, rotation, provider audit |
-| Push notification credential | Gửi yêu cầu xác thực | Giả mạo/lạm dụng push hoặc làm gián đoạn | Scoped credential, app binding, monitoring |
-| Webhook signing secret | Xác thực callback | Giả mạo event tích hợp | Signature verification, timestamp/replay protection |
-| TLS private key | Bảo vệ kết nối | Giả mạo endpoint hoặc giải mã traffic tùy tình huống | Certificate lifecycle, protected key storage |
-| Database/backup encryption key | Bảo vệ dữ liệu lưu trữ và bản sao | Phơi lộ dữ liệu MFA khi key bị chiếm | Key separation, access control, tested recovery |
-| Admin/service identity | Vận hành, triển khai và truy cập API | Thay đổi policy hoặc đọc dữ liệu trái phép | Least privilege, MFA for admins, JIT, audit |
+| TOTP seed encryption key | Decrypt stored seeds | Could expose seeds en masse | KMS/HSM, envelope encryption, scoped access |
+| User TOTP seed | Generate shared OTPs between authenticator and verifier | Can forge OTPs for that account | Encryption, restricted display, reset/re-enroll on compromise |
+| Challenge / signing key | Sign challenges or server-side tokens | Forge assertions/tokens if architecture relies on this key | HSM/KMS, key versioning, rotation, verification policy |
+| Recovery code verifier material | Verify recovery codes | Can weaken account recovery | Appropriate hash/KDF, per-code salt, separately protected pepper if used |
+| SMS / email provider credential | Send OTPs or notifications | Messaging abuse, channel hijacking, or cost inflation | Secret manager, quotas, rotation, provider audit |
+| Push notification credential | Send authentication prompts | Spoof/abuse pushes or disrupt service | Scoped credential, app binding, monitoring |
+| Webhook signing secret | Authenticate callbacks | Forge integration events | Signature verification, timestamp/replay protection |
+| TLS private key | Protect connections | Endpoint spoofing or traffic decryption depending on scenario | Certificate lifecycle, protected key storage |
+| Database / backup encryption key | Protect stored data and backups | Expose MFA data if key is seized | Key separation, access control, tested recovery |
+| Admin / service identity | Operate, deploy, and call APIs | Alter policies or read data without authorization | Least privilege, MFA for admins, JIT, auditing |
 
-### 2.3. WebAuthn và passkeys: ranh giới khóa
+### 2.3. WebAuthn and Passkeys: Key Boundaries
 
-Với WebAuthn, authenticator tạo và giữ private key của credential. Dịch vụ xác minh thường lưu public key, credential ID và metadata cần thiết; private key không được gửi về server trong quy trình xác thực thông thường.
+In WebAuthn, the authenticator generates and holds the credential's private key. The verification service typically stores the public key, credential ID, and needed metadata; the private key is not sent to the server during normal authentication.
 
-Vì vậy:
-- Bảo vệ public key và credential metadata khỏi bị sửa/xóa trái phép.
-- Bảo vệ challenge generation, origin/RP ID configuration và server-side signing keys nếu kiến trúc sử dụng.
-- Không thiết kế quy trình backup private key WebAuthn ở phía dịch vụ như thể đó là TOTP seed.
-- Nếu người dùng mất authenticator, recovery dựa trên authenticator khác, recovery policy hoặc quy trình xác minh danh tính đã được phê duyệt.
+Therefore:
+- Protect public keys and credential metadata against unauthorized modification or deletion.
+- Protect challenge generation, origin/RP ID configuration, and server-side signing keys if used by the architecture.
+- Do not design server-side WebAuthn private-key backup workflows as if they were TOTP seeds.
+- When users lose an authenticator, recovery relies on another authenticator, recovery policy, or approved identity verification workflows.
 
-Một số hệ sinh thái passkey hỗ trợ đồng bộ credential giữa thiết bị theo mô hình của nhà cung cấp. Đây là ranh giới tin cậy riêng; dịch vụ MFA cần hiểu assurance và recovery semantics của phương thức được chấp nhận.
+Some passkey ecosystems sync credentials across devices under a provider's model. That is a distinct trust boundary; the MFA service must understand the assurance and recovery semantics of accepted methods.
 
-### 2.4. Data classification và blast radius
+### 2.4. Data Classification and Blast Radius
 
-Với mỗi tài sản, ghi:
-- Owner và business purpose.
+For each asset, document:
+- Owner and business purpose.
 - Classification.
-- Nơi lưu và các bản sao.
-- Workload/person có quyền truy cập.
-- Mức độ ảnh hưởng nếu bị lộ, sửa, xóa hoặc không khả dụng.
-- Thời gian rotation/revocation mục tiêu.
-- Dependency vào KMS/HSM, identity provider và network.
-- Recovery method và evidence kiểm thử.
+- Storage locations and copies.
+- Authorized workloads/personnel.
+- Impact if exposed, modified, deleted, or unavailable.
+- Target rotation/revocation timelines.
+- Dependencies on KMS/HSM, identity providers, and networks.
+- Recovery method and test evidence.
 
-Một khóa có thể giải mã seed của toàn bộ tenant có blast radius lớn hơn credential giới hạn một integration. Classification cần phản ánh phạm vi tác động, không chỉ tên loại secret.
+A key capable of decrypting seeds across an entire tenant has a larger blast radius than a credential scoped to a single integration. Classification must reflect blast radius, not merely secret category names.
 
-## 3. Threat model cho secret và key của MFA
+## 3. Threat Model for MFA Secrets and Keys
 
-### 3.1. Các tình huống cần xem xét
+### 3.1. Scenarios to Consider
 
-- Secret bị commit nhầm vào source repository.
-- API token xuất hiện trong log, crash report hoặc support ticket.
-- Privileged account bị phishing hoặc session hijack.
-- Workload bị compromise và đọc được secret runtime.
-- Kẻ tấn công sửa key alias hoặc key mapping để chuyển sang key do họ kiểm soát.
-- Backup chứa encrypted seed nhưng key backup bị lưu chung và bị lộ.
-- Nhân viên có quyền rộng truy cập dữ liệu ngoài nhiệm vụ.
-- Secret store hoặc KMS bị outage khiến MFA không thể xác thực.
-- Rotation thực hiện sai làm toàn bộ user không thể xác thực.
-- Provider credential bị lạm dụng gửi OTP hàng loạt.
-- Recovery workflow bị lợi dụng để bypass MFA.
-- Audit log bị xóa hoặc bị chỉnh sửa sau một lần truy cập trái phép.
+- Secret accidentally committed to a source repository.
+- API token appearing in logs, crash reports, or support tickets.
+- Privileged account phished or session hijacked.
+- Workload compromised and reading runtime secrets.
+- Attacker altering key aliases or mappings to redirect to an attacker-controlled key.
+- Backup holding encrypted seeds while the backup key is stored alongside it and exposed.
+- Over-privileged staff accessing data outside their duties.
+- Secret store or KMS outage breaking MFA verification.
+- Botched rotation locking out all users from authentication.
+- Provider credential abused to send OTPs en masse.
+- Recovery workflow exploited to bypass MFA.
+- Audit logs deleted or altered following unauthorized access.
 
-### 3.2. Các thuộc tính cần bảo đảm
+### 3.2. Security Properties to Ensure
 
-- **Confidentiality:** secret không bị đọc bởi người/workload không được phép.
-- **Integrity:** key, policy, credential metadata và mapping không bị sửa trái phép.
-- **Availability:** hệ thống có thể truy cập key cần thiết trong điều kiện bình thường và recovery.
-- **Authenticity:** xác định được workload, người dùng và nguồn phát hành key.
-- **Accountability:** truy cập và thay đổi có audit trail.
-- **Recoverability:** có thể khôi phục theo quy trình đã kiểm thử mà không tạo bypass yếu hơn.
+- **Confidentiality:** secrets cannot be read by unauthorized people or workloads.
+- **Integrity:** keys, policies, credential metadata, and mappings cannot be altered without authorization.
+- **Availability:** the system can access required keys under normal and recovery conditions.
+- **Authenticity:** workloads, users, and key issuers are verifiable.
+- **Accountability:** access and changes leave an audit trail.
+- **Recoverability:** recovery follows tested procedures without introducing weaker bypasses.
 
-### 3.3. Phân tích failure mode
+### 3.3. Failure Mode Analysis
 
-Đặt câu hỏi:
-- Nếu secret manager mất kết nối, MFA login có fail closed hay dùng cache?
-- Cache secret tồn tại bao lâu và được bảo vệ thế nào?
-- Nếu KMS key bị disable nhầm, ai có thể khôi phục?
-- Nếu key bị nghi compromise, có thể chuyển traffic sang key mới không?
-- Nếu admin account bị chiếm, attacker có thể export seed hoặc thay đổi factor policy?
-- Nếu provider bị compromise, có thể giới hạn tenant, quota và route không?
-- Nếu audit pipeline lỗi, hành động nhạy cảm có bị chặn hay vẫn tiếp tục?
+Ask:
+- If the secret manager loses connectivity, does MFA login fail closed or use a cache?
+- How long does a secret cache persist and how is it protected?
+- If a KMS key is accidentally disabled, who can restore it?
+- If a key is suspected compromised, can traffic switch cleanly to a new key?
+- If an admin account is hijacked, can the attacker export seeds or alter factor policies?
+- If a provider is compromised, can you restrict tenants, quotas, and routes?
+- If the audit pipeline fails, are sensitive actions blocked or allowed to proceed?
 
-Không có một đáp án duy nhất cho mọi tổ chức. Các quyết định fail-open/fail-closed cần được đánh giá theo risk và recovery design, có approval và test.
+There is no single answer for every organization. Fail-open/fail-closed decisions must be evaluated against risk and recovery design, with approval and testing.
 
-## 4. Bảo vệ TOTP seed và dữ liệu xác thực
+## 4. Protecting TOTP Seeds and Authentication Data
 
-### 4.1. TOTP seed là shared secret nhạy cảm
+### 4.1. TOTP Seeds Are Sensitive Shared Secrets
 
-TOTP dựa trên shared secret được provision cho authenticator và verifier. Bất kỳ ai có seed cùng thuật toán/tham số phù hợp đều có thể tạo mã dùng để xác thực tài khoản đó trong thời gian tương ứng.
+TOTP relies on a shared secret provisioned to both authenticator and verifier. Anyone holding the seed along with matching algorithm/parameters can generate valid codes for that account in the corresponding time window.
 
-Do đó:
-- Mỗi enrollment tạo seed riêng cho từng credential/user.
-- Không lưu seed dạng plaintext trong database.
-- Mã hóa seed bằng cơ chế được phê duyệt, thường thông qua envelope encryption.
-- Giới hạn decrypt operation cho verifier service có nhu cầu.
-- Không ghi seed, QR provisioning URI hoặc OTP vào log.
-- Không cho support xem lại seed sau enrollment.
-- Không gửi seed qua email/chat hoặc kênh không bảo vệ.
-- Khi seed bị lộ, xử lý như credential compromise và yêu cầu reset/re-enrollment theo policy.
+Consequently:
+- Generate a unique seed per credential/user enrollment.
+- Never store seeds in plaintext in databases.
+- Encrypt seeds using an approved mechanism, typically envelope encryption.
+- Restrict decrypt operations strictly to verifier services that need them.
+- Never log seeds, QR provisioning URIs, or OTPs.
+- Never allow support staff to view a seed after enrollment.
+- Never send seeds via email, chat, or unsecured channels.
+- When a seed is exposed, treat it as a credential compromise and require reset/re-enrollment per policy.
 
-### 4.2. Provisioning an toàn
+### 4.2. Secure Provisioning
 
-Trong enrollment:
-1. Xác minh người dùng đang ở trong session và quy trình enrollment hợp lệ.
-2. Tạo seed bằng cryptographic random generator đã được nền tảng phê duyệt.
-3. Hiển thị QR/provisioning URI qua TLS trong phiên đã xác thực.
-4. Giới hạn thời gian và số lần truy cập enrollment material.
-5. Yêu cầu người dùng xác minh bằng OTP đầu tiên trước khi kích hoạt.
-6. Chỉ lưu seed đã được bảo vệ.
-7. Hủy provisioning session và không cho xem lại seed.
-8. Ghi audit về enrollment result, không ghi secret.
+During enrollment:
+1. Verify the user is in a valid authenticated session and enrollment flow.
+2. Generate the seed using a platform-approved cryptographic random generator.
+3. Display the QR/provisioning URI over TLS inside the authenticated session.
+4. Limit the time window and number of accesses to enrollment material.
+5. Require the user to verify with an initial OTP before activating.
+6. Store only the protected seed.
+7. Terminate the provisioning session and disallow re-displaying the seed.
+8. Log an audit event for the enrollment result without logging the secret.
 
-Nếu enrollment bị bỏ dở, seed pending cần expiry và cleanup. Không để một seed chưa xác minh trở thành factor active.
+If enrollment is abandoned, pending seeds must expire and be cleaned up. Never allow an unverified seed to become an active factor.
 
-### 4.3. Envelope encryption
+### 4.3. Envelope Encryption
 
-Một mô hình phổ biến:
-- Data Encryption Key (DEK) mã hóa TOTP seed.
-- Key Encryption Key (KEK) hoặc KMS/HSM key bảo vệ DEK.
-- Database lưu ciphertext và encrypted DEK/reference.
-- Workload có quyền decrypt theo policy và scope.
+A common pattern:
+- A Data Encryption Key (DEK) encrypts the TOTP seed.
+- A Key Encryption Key (KEK) or KMS/HSM key protects the DEK.
+- The database stores ciphertext and the encrypted DEK/reference.
+- Workloads hold decrypt privileges according to policy and scope.
 
-Nguyên tắc:
-- Tách key material khỏi ciphertext.
-- Không hardcode key trong source/config.
-- Không đặt plaintext DEK vào log hoặc memory dump có thể truy cập rộng.
-- Hạn chế quyền decrypt thay vì chỉ hạn chế quyền đọc database.
-- Audit key usage và cảnh báo decrypt volume bất thường.
-- Xem xét cache lifetime, memory protection và process isolation.
+Principles:
+- Separate key material from ciphertext.
+- Never hardcode keys in source or config.
+- Never place plaintext DEKs in logs or broadly accessible memory dumps.
+- Restrict decrypt privileges rather than relying solely on database read permissions.
+- Audit key usage and alert on anomalous decrypt volume.
+- Account for cache lifetimes, memory protection, and process isolation.
 
-### 4.4. TOTP seed recovery
+### 4.4. TOTP Seed Recovery
 
-Thông thường seed không nên được hiển thị lại cho support hoặc khôi phục bằng cách gửi seed cũ. Khi người dùng mất authenticator:
-- Xác minh danh tính theo recovery policy.
-- Thu hồi factor cũ nếu không còn kiểm soát.
-- Cấp seed mới và yêu cầu enrollment lại.
-- Ghi audit và thông báo khi policy yêu cầu.
-- Xem xét session/token hiện hữu và revoke nếu có dấu hiệu compromise.
+Normally, seeds should not be re-displayed to support or recovered by resending the old seed. When a user loses an authenticator:
+- Verify identity per recovery policy.
+- Revoke the old factor if no longer under control.
+- Issue a new seed and require re-enrollment.
+- Audit and notify when required by policy.
+- Review existing sessions/tokens and revoke if compromise is indicated.
 
-### 4.5. Không nhầm OTP với seed
+### 4.5. Do Not Confuse OTPs with Seeds
 
-OTP là mã ngắn hạn do authenticator tạo; seed là bí mật dài hạn hơn dùng để sinh OTP. Không lưu OTP trong log hoặc analytics trừ trường hợp kiểm thử có kiểm soát và dữ liệu đã được xử lý an toàn. Không dùng OTP vừa nhập làm bằng chứng thay thế cho việc bảo vệ seed.
+An OTP is a short-lived code generated by an authenticator; a seed is the longer-lived secret used to generate OTPs. Do not store OTPs in logs or analytics except in controlled testing with safely handled data. Never treat a submitted OTP as a substitute for protecting the seed.
 
-## 5. Recovery code và yếu tố dự phòng
+## 5. Recovery Codes and Backup Factors
 
-### 5.1. Recovery code là credential
+### 5.1. Recovery Codes Are Credentials
 
-Recovery code thường có entropy cao, dùng một lần hoặc số lần rất giới hạn. Ai sở hữu code có thể vượt qua một phần quy trình factor recovery, do đó phải bảo vệ như credential nhạy cảm.
+Recovery codes typically carry high entropy and are single-use or strictly limited. Anyone holding a code can bypass part of the factor-recovery workflow, so protect them like sensitive credentials.
 
-### 5.2. Lưu trữ và xác minh
+### 5.2. Storage and Verification
 
-- Hiển thị code một lần khi tạo theo policy.
-- Không lưu plaintext để support có thể đọc lại.
-- Lưu verifier bằng password hashing/KDF phù hợp với entropy và threat model; dùng salt riêng.
-- Nếu có pepper, bảo vệ pepper riêng trong secret manager/HSM.
-- Không log code hoặc kết quả có thể tiết lộ code.
-- Rate limit và alert khi thử recovery code.
-- Đánh dấu code đã dùng theo cách atomic để ngăn replay.
-- Cho phép thu hồi và phát hành bộ code mới sau recovery.
+- Display codes once upon generation per policy.
+- Never store plaintext so support can read them back.
+- Store verifiers using password hashing/KDF appropriate to entropy and threat model, with a unique salt.
+- If using a pepper, protect the pepper separately in a secret manager/HSM.
+- Never log codes or results that could disclose codes.
+- Rate-limit and alert on recovery code attempts.
+- Mark codes used atomically to prevent replay.
+- Support revoking and issuing a fresh code set after recovery.
 
-### 5.3. Khi phát hành bộ recovery mới
+### 5.3. Issuing a New Recovery Set
 
-- Xác minh người dùng theo policy.
-- Thu hồi bộ code cũ.
-- Tạo code mới với entropy phù hợp.
-- Chỉ hiển thị theo kênh đã xác thực.
-- Ghi nhận issuance và revocation event.
-- Thông báo tới người dùng qua kênh đã đăng ký nếu có dấu hiệu bất thường.
+- Verify the user per policy.
+- Revoke the previous code set.
+- Generate new codes with appropriate entropy.
+- Display only over an authenticated channel.
+- Record issuance and revocation events.
+- Notify the user via a registered channel if anomalies appear.
 
-Không dùng câu hỏi bảo mật yếu hoặc thông tin dễ tìm trên mạng làm phương thức xác minh thay thế.
+Never use weak security questions or easily researched public details as an alternative verification method.
 
-## 6. Quản lý credential tích hợp với nhà cung cấp
+## 6. Managing Provider Integration Credentials
 
-### 6.1. Phân loại integration credential
+### 6.1. Categorizing Integration Credentials
 
-Dịch vụ MFA có thể tích hợp:
-- SMS/voice provider để gửi OTP.
-- Email provider để gửi notification.
-- Push notification gateway.
-- Identity provider hoặc directory.
-- Fraud/risk engine.
-- Audit/SIEM.
-- Customer support hoặc ticketing system.
+An MFA service may integrate with:
+- SMS/voice providers for OTP delivery.
+- Email providers for notifications.
+- Push notification gateways.
+- Identity providers or directories.
+- Fraud/risk engines.
+- Audit/SIEM platforms.
+- Customer support or ticketing systems.
 
-Mỗi integration nên có credential riêng, scope tối thiểu và owner.
+Each integration should have a dedicated credential, minimal scope, and a clear owner.
 
-### 6.2. Nguyên tắc cấp credential
+### 6.2. Credential Issuance Principles
 
-- Tách credential theo environment, tenant hoặc integration khi khả thi.
-- Chỉ cấp API scope cần thiết.
-- Không dùng tài khoản admin toàn quyền cho việc gửi OTP.
-- Giới hạn quota, rate và destination theo policy.
-- Lưu trong secret manager.
-- Dùng workload identity hoặc short-lived credential khi nền tảng hỗ trợ.
-- Có expiry/rotation owner và alert trước ngày hết hạn.
-- Thu hồi credential ngay khi integration ngừng sử dụng hoặc có dấu hiệu compromise.
+- Separate credentials by environment, tenant, or integration when feasible.
+- Grant only required API scopes.
+- Never use a full-privilege admin account solely to send OTPs.
+- Enforce quotas, rates, and destination restrictions per policy.
+- Store in a secret manager.
+- Use workload identities or short-lived credentials where the platform supports them.
+- Assign expiry/rotation owners and alert prior to expiration.
+- Revoke credentials immediately when an integration is retired or suspected compromised.
 
-### 6.3. Webhook signing secret
+### 6.3. Webhook Signing Secrets
 
-Nếu provider gửi callback:
-- Xác minh chữ ký trên raw payload theo tài liệu provider.
-- Kiểm tra timestamp và replay window.
-- Hỗ trợ key version trong giai đoạn rotation.
-- Không tin IP allowlist là control duy nhất.
-- Không xử lý callback trước khi xác minh authenticity.
-- Ghi kết quả verification và request ID, không log secret.
+When providers send callbacks:
+- Verify signatures against the raw payload per provider documentation.
+- Check timestamps and replay windows.
+- Support key versioning during rotation.
+- Do not rely on IP allowlists as the sole control.
+- Never process callbacks before verifying authenticity.
+- Log verification outcomes and request IDs, never the secret.
 
-### 6.4. Phát hiện lạm dụng provider credential
+### 6.4. Detecting Provider Credential Abuse
 
-Theo dõi:
-- Tăng đột biến OTP send volume.
-- Gửi tới nhiều destination bất thường.
-- Tăng chi phí hoặc quota consumption.
-- Tăng tỷ lệ request không gắn với login/enrollment hợp lệ.
-- Provider API call từ workload/region lạ.
-- Credential được dùng ngoài thời gian hoặc scope dự kiến.
+Monitor:
+- Sudden spikes in OTP send volume.
+- Sending to unusual destination distributions.
+- Cost or quota consumption spikes.
+- Rising requests unlinked to valid logins or enrollments.
+- Provider API calls from unfamiliar workloads or regions.
+- Credential use outside expected hours or scopes.
 
-Có cơ chế rate limit, kill switch và escalation tới provider/security owner. Kill switch cần được kiểm thử để tránh vô tình chặn toàn bộ người dùng hợp lệ.
+Maintain rate limits, kill switches, and escalation paths to provider and security owners. Test kill switches to avoid accidentally blocking all legitimate users.
 
-## 7. Lưu trữ secret và quản lý khóa
+## 7. Secret Storage and Key Management
 
-### 7.1. Secret manager, KMS và HSM
+### 7.1. Secret Manager, KMS, and HSM
 
-Các thành phần có vai trò khác nhau:
-- **Secret manager:** quản lý secret, version, access policy và phân phối tới workload.
-- **KMS:** quản lý key lifecycle và thực hiện cryptographic operation theo policy.
-- **HSM:** bảo vệ key material trong hardware security boundary và thực hiện operation được hỗ trợ.
+Each component serves a distinct role:
+- **Secret manager:** manages secrets, versions, access policies, and distribution to workloads.
+- **KMS:** manages key lifecycles and performs cryptographic operations per policy.
+- **HSM:** protects key material within a hardware security boundary and executes supported operations.
 
-Chọn kiến trúc theo assurance, threat model, scale, availability và yêu cầu compliance. Không giả định mọi secret cần nằm trong HSM; cũng không giả định secret manager tự động bảo vệ mọi key khỏi privileged administrator.
+Choose architecture based on assurance, threat model, scale, availability, and compliance requirements. Do not assume every secret belongs in an HSM; nor assume a secret manager automatically shields every key from privileged administrators.
 
-### 7.2. Tách nhiệm vụ
+### 7.2. Separation of Duties
 
-Ví dụ phân tách:
-- Key custodian quản lý key policy/lifecycle.
-- MFA service owner chịu trách nhiệm ứng dụng.
-- Platform operator vận hành runtime.
-- Security approver phê duyệt quyền nhạy cảm.
-- Auditor xem log và evidence.
-- Incident Commander điều phối sự cố.
+Example separation:
+- Key custodian manages key policies and lifecycles.
+- MFA service owner owns the application.
+- Platform operator runs the runtime environment.
+- Security approver authorizes sensitive privileges.
+- Auditor inspects logs and evidence.
+- Incident Commander coordinates incidents.
 
-Một người không nên có khả năng tự tạo key, cấp quyền cho chính mình, đọc plaintext secret và xóa audit mà không có kiểm soát bù.
+No single person should be able to create keys, grant themselves access, read plaintext secrets, and delete audit logs without compensating controls.
 
-### 7.3. Least privilege cho workload
+### 7.3. Least Privilege for Workloads
 
-Mỗi workload chỉ được:
-- Đọc secret cụ thể cần thiết.
-- Decrypt đúng loại dữ liệu.
-- Dùng đúng key purpose.
-- Gọi đúng provider endpoint/API.
-- Truy cập đúng environment/tenant.
-- Trong thời hạn và điều kiện policy cho phép.
+Each workload may only:
+- Read the specific secrets it needs.
+- Decrypt the specific data types required.
+- Use the key for its intended purpose.
+- Call designated provider endpoints/APIs.
+- Access its assigned environment/tenant.
+- Operate within policy-permitted timeframes and conditions.
 
-Tránh wildcard permission, shared admin identity và credential dùng chung giữa dev/test/prod.
+Avoid wildcard permissions, shared admin identities, and credentials shared across dev/test/prod.
 
-### 7.4. Just-in-time và break-glass
+### 7.4. Just-in-Time and Break-Glass
 
-Với quyền quản trị nhạy cảm:
-- Cấp theo yêu cầu có lý do.
-- Approval theo risk.
-- Thời hạn ngắn và auto-expiry.
-- Ghi actor, ticket/incident, scope và action.
-- Alert khi break-glass được kích hoạt.
-- Review sau sử dụng và thu hồi quyền thừa.
-- Có fallback khi identity provider chính lỗi nhưng vẫn giữ xác minh và audit.
+For sensitive administrative privileges:
+- Grant on request with justification.
+- Require risk-appropriate approval.
+- Enforce short durations and automatic expiry.
+- Log actor, ticket/incident, scope, and actions.
+- Alert whenever break-glass is activated.
+- Review post-use and revoke excess privileges.
+- Maintain fallback when the primary identity provider fails, preserving verification and auditing.
 
-Break-glass không phải tài khoản dùng chung với password dán trong runbook. Emergency access cần được thiết kế, phê duyệt và diễn tập riêng.
+Break-glass is not a shared account with a password pasted into a runbook. Emergency access must be designed, approved, and drilled separately.
 
-### 7.5. Phân tách environment
+### 7.5. Environment Separation
 
-- Dev/test dùng key và provider sandbox riêng.
-- Production secret không được copy sang test.
-- Không dùng production TOTP seed để debug.
-- Không để developer local environment có quyền decrypt dữ liệu production mặc định.
-- Quy trình data export phải loại bỏ hoặc bảo vệ authentication secret.
-- CI/CD chỉ nhận credential cần thiết cho deployment task.
+- Dev/test use separate keys and sandbox providers.
+- Production secrets must never be copied into test.
+- Never use production TOTP seeds for debugging.
+- Do not grant local developer environments default decrypt access to production data.
+- Data export pipelines must strip or protect authentication secrets.
+- CI/CD receives only credentials required for deployment tasks.
 
-### 7.6. Tránh secret trong runtime artifacts
+### 7.6. Avoiding Secrets in Runtime Artifacts
 
-Kiểm tra các nơi dễ rò rỉ:
-- Source control và commit history.
-- CI/CD variables và build logs.
-- Container image và deployment manifest.
-- Environment dump và crash dump.
-- Application logs, traces và analytics.
-- Support ticket, screenshot và chat.
-- Backup, export và local cache.
-- Monitoring labels hoặc error messages.
+Check common leak points:
+- Source control and commit history.
+- CI/CD variables and build logs.
+- Container images and deployment manifests.
+- Environment dumps and crash dumps.
+- Application logs, traces, and analytics.
+- Support tickets, screenshots, and chat.
+- Backups, exports, and local caches.
+- Monitoring labels or error messages.
 
-Dùng secret scanning và policy enforcement, nhưng vẫn cần response process cho secret đã lộ; xóa khỏi file hiện tại không làm credential cũ mất hiệu lực.
+Use secret scanning and policy enforcement, yet still maintain an exposure response workflow; deleting a secret from a current file does not invalidate the exposed credential.
 
-## 8. Vòng đời key và secret
+## 8. Key and Secret Lifecycle
 
-### 8.1. Các trạng thái
+### 8.1. States
 
 ~~~mermaid
 stateDiagram-v2
@@ -346,77 +346,77 @@ stateDiagram-v2
     Revoked --> Destroyed
 ~~~
 
-Các hệ thống có thể dùng state khác, nhưng cần phân biệt rõ active, pending, retired, revoked và destroyed.
+Systems may name states differently, but must clearly distinguish active, pending, retired, revoked, and destroyed.
 
 ### 8.2. Generate
 
-- Dùng approved cryptographic random source.
-- Chọn algorithm/key size theo cryptographic standard hiện hành của tổ chức.
-- Ghi purpose, owner, environment và key ID.
-- Không tự tạo thuật toán mật mã.
-- Ghi nhận người/automation tạo key và approval cần thiết.
+- Use an approved cryptographic random source.
+- Select algorithms/key sizes per current organizational cryptographic standards.
+- Record purpose, owner, environment, and key ID.
+- Never invent custom cryptographic algorithms.
+- Record the human/automation creator and required approvals.
 
 ### 8.3. Distribute
 
-- Phân phối qua secret manager/KMS integration được phê duyệt.
-- Xác thực workload trước khi cấp.
-- Không gửi secret qua email/chat hoặc file đính kèm.
-- Tránh secret xuất hiện trong command-line history.
-- Có expiry và audit.
+- Distribute via approved secret manager/KMS integrations.
+- Authenticate workloads prior to issuance.
+- Never send secrets over email, chat, or attachments.
+- Prevent secrets from appearing in command-line history.
+- Enforce expiry and auditing.
 
 ### 8.4. Use
 
-- Giới hạn operation theo purpose.
-- Theo dõi usage pattern và error.
-- Không expose secret trong response.
-- Không log plaintext hoặc cryptographic material.
-- Có timeout và fail-safe khi dependency không khả dụng.
+- Restrict operations by purpose.
+- Monitor usage patterns and errors.
+- Never expose secrets in responses.
+- Never log plaintext or cryptographic material.
+- Enforce timeouts and fail-safe behavior when dependencies are unavailable.
 
 ### 8.5. Rotate
 
-Rotation có thể là:
-- **Scheduled rotation:** theo policy/crypto lifecycle.
-- **Event-driven rotation:** khi có nghi ngờ compromise, nhân sự rời vai trò hoặc provider yêu cầu.
-- **Routine credential renewal:** thay credential sắp hết hạn.
-- **Re-enrollment:** thay authenticator secret của người dùng.
+Rotation can be:
+- **Scheduled rotation:** per policy/crypto lifecycle.
+- **Event-driven rotation:** on suspected compromise, staff departure, or provider requirement.
+- **Routine credential renewal:** replacing soon-to-expire credentials.
+- **Re-enrollment:** replacing a user's authenticator secret.
 
-Không phải mọi loại secret đều xoay vòng bằng cùng một quy trình.
+Not every secret class rotates via the same workflow.
 
-### 8.6. Revoke và destroy
+### 8.6. Revoke and Destroy
 
-- Revoke ngăn sử dụng key/credential theo cơ chế hệ thống.
-- Destroy loại bỏ key material theo policy và có thể không đảo ngược.
-- Trước destroy, kiểm tra dependency, backup và legal retention.
-- Ghi approval và evidence.
-- Xác nhận không còn workload cần key cũ.
-- Không destroy key đang bảo vệ backup cần khôi phục nếu chưa có kế hoạch rewrap/migration.
+- Revocation blocks key/credential use through system controls.
+- Destruction eliminates key material per policy and may be irreversible.
+- Before destruction, check dependencies, backups, and legal retention.
+- Record approvals and evidence.
+- Confirm no workloads still depend on the old key.
+- Never destroy a key protecting backups needed for recovery without a rewrap/migration plan.
 
-### 8.7. Rotation không gián đoạn
+### 8.7. Non-Disruptive Rotation
 
-Một pattern thường gặp:
-1. Tạo key version mới.
-2. Cấu hình verifier/consumer chấp nhận key mới và key cũ trong thời gian chuyển tiếp.
-3. Chuyển writer/signer sang key mới.
-4. Xác minh dữ liệu hoặc token mới hoạt động.
-5. Re-encrypt/rewrap dữ liệu cần thiết nếu phù hợp.
-6. Xác minh không còn traffic hợp lệ dùng key cũ.
-7. Revoke key cũ theo approval.
-8. Theo dõi lỗi sau rotation.
+A common pattern:
+1. Create a new key version.
+2. Configure verifiers/consumers to accept both new and old keys during transition.
+3. Switch writers/signers to the new key.
+4. Verify new data or tokens validate properly.
+5. Re-encrypt/rewrap existing data as appropriate.
+6. Verify zero legitimate traffic remains on the old key.
+7. Revoke the old key per approval.
+8. Monitor post-rotation error rates.
 
-Dual-key window phải ngắn, có mục đích và có expiry. Không giữ key cũ vô thời hạn chỉ để tránh điều tra dependency.
+Dual-key windows must be brief, purposeful, and time-bound. Do not retain old keys indefinitely just to avoid mapping dependencies.
 
-### 8.8. Rotation TOTP seed khác rotation encryption key
+### 8.8. TOTP Seed Rotation Differs from Encryption Key Rotation
 
-- Đổi encryption key của database có thể dùng envelope rewrap để bảo vệ ciphertext mà không cần đổi seed của từng người dùng.
-- Nếu TOTP seed bị lộ, rewrap không giải quyết compromise; cần revoke/reset factor và enroll seed mới.
-- Không nên reset toàn bộ TOTP seed chỉ vì một API credential khác bị lộ nếu không có evidence liên quan.
-- Xác định đúng tài sản bị compromise trước khi chọn hành động.
+- Rotating a database encryption key can use envelope rewrapping to protect ciphertext without changing each user's seed.
+- If a TOTP seed itself is exposed, rewrapping does not resolve the compromise; revoke/reset the factor and enroll a new seed.
+- Do not reset all TOTP seeds merely because an unrelated API credential leaked without evidence of cross-impact.
+- Identify the exact compromised asset before choosing actions.
 
-## 9. Quản lý quyền truy cập và privileged operations
+## 9. Privilege Management and Privileged Operations
 
-### 9.1. Role-based access
+### 9.1. Role-Based Access
 
-Role có thể gồm:
+Roles may include:
 - MFA service operator.
 - Security administrator.
 - Key custodian.
@@ -425,100 +425,100 @@ Role có thể gồm:
 - Incident responder.
 - Service workload identity.
 
-Mỗi role cần permission matrix và approval owner. Tránh role “MFA admin” có mọi quyền nếu nhiệm vụ thực tế có thể tách.
+Each role needs a permission matrix and approval owner. Avoid an all-powerful "MFA admin" role when duties can be separated.
 
-### 9.2. Sensitive operation cần kiểm soát riêng
+### 9.2. Sensitive Operations Requiring Dedicated Controls
 
-Ví dụ:
-- Export hoặc decrypt TOTP seed.
-- Disable/re-enable factor cho user.
-- Reset factor hoặc recovery.
-- Thay đổi authenticator policy.
-- Thêm/chuyển key version.
-- Thay provider credential.
-- Tắt rate limit hoặc fraud control.
-- Thay đổi WebAuthn RP ID/origin.
-- Thay đổi privileged role hoặc break-glass policy.
+Examples:
+- Exporting or decrypting TOTP seeds.
+- Disabling/re-enabling user factors.
+- Resetting factors or triggering recovery.
+- Modifying authenticator policies.
+- Adding/switching key versions.
+- Changing provider credentials.
+- Disabling rate limits or fraud controls.
+- Modifying WebAuthn RP ID/origin.
+- Altering privileged roles or break-glass policies.
 
-Các thao tác này cần xác thực mạnh cho admin, authorization riêng, audit và approval theo risk.
+These operations require strong admin authentication, explicit authorization, auditing, and risk-based approval.
 
-### 9.3. Access review
+### 9.3. Access Reviews
 
-Theo cadence:
-- Review người dùng/role có quyền đọc secret.
-- Review workload identity và permission.
-- Review quyền decrypt/key use.
-- Kiểm tra account không còn owner.
-- Thu hồi access không dùng.
-- Kiểm tra emergency/break-glass account.
-- Đối chiếu quyền thực tế với role và ticket/approval.
+On a regular cadence:
+- Review users/roles permitted to read secrets.
+- Review workload identities and permissions.
+- Review decrypt/key-use permissions.
+- Check for orphaned accounts lacking owners.
+- Revoke unused access.
+- Audit emergency/break-glass accounts.
+- Reconcile actual permissions against roles and tickets/approvals.
 
-### 9.4. Separation of duties
+### 9.4. Separation of Duties
 
-Với thao tác có blast radius lớn, cân nhắc:
-- Requester khác approver.
-- Operator khác auditor.
-- Key custodian khác application owner.
-- Hai người xác nhận export/decrypt nhạy cảm.
-- Change reviewer độc lập với người thực hiện.
+For high-blast-radius actions, consider:
+- Requester distinct from approver.
+- Operator distinct from auditor.
+- Key custodian distinct from application owner.
+- Dual confirmation for sensitive export/decrypt operations.
+- Change reviewer independent from implementer.
 
-Mức độ phân tách tùy risk; không tạo quy trình nhiều approval đến mức cản trở response cần thiết.
+Separation depth should match risk; avoid multi-layer approval bottlenecks that block urgent responses.
 
-### 9.5. Access recertification khi nhân sự thay đổi
+### 9.5. Access Recertification on Personnel Changes
 
-Khi nhân viên chuyển nhóm, nghỉ việc hoặc thay nhiệm vụ:
-- Thu hồi quyền cũ đúng thời điểm.
-- Rotate credential dùng chung nếu policy yêu cầu.
-- Xóa session/token còn hiệu lực.
-- Kiểm tra ownership của automation và secret.
-- Chuyển giao duty/approval.
-- Ghi evidence trong identity governance system.
+When staff change teams, depart, or switch duties:
+- Revoke outdated privileges promptly.
+- Rotate shared credentials if policy requires.
+- Invalidate active sessions/tokens.
+- Audit ownership of automations and secrets.
+- Hand off duties and approvals.
+- Record evidence in the identity governance system.
 
-## 10. Audit, monitoring và phát hiện bất thường
+## 10. Auditing, Monitoring, and Anomaly Detection
 
-### 10.1. Sự kiện cần audit
+### 10.1. Events to Audit
 
-- Secret/key created, read, decrypted, used, rotated, revoked hoặc deleted.
-- Permission granted, changed hoặc removed.
-- Privileged login và break-glass activation.
-- TOTP seed enrollment/reset/revocation.
-- Recovery code issued/used/revoked.
-- Provider credential changed.
-- WebAuthn credential added/removed.
-- Policy/rate-limit/configuration changed.
-- Backup/restore và key recovery operation.
+- Secret/key created, read, decrypted, used, rotated, revoked, or deleted.
+- Permissions granted, changed, or removed.
+- Privileged logins and break-glass activations.
+- TOTP seed enrollments/resets/revocations.
+- Recovery codes issued/used/revoked.
+- Provider credentials changed.
+- WebAuthn credentials added/removed.
+- Policy/rate-limit/configuration updates.
+- Backup/restore and key recovery operations.
 
-### 10.2. Trường audit hữu ích
+### 10.2. Useful Audit Fields
 
-- Timestamp và timezone.
-- Actor identity/workload identity.
-- Action và target resource/key ID.
-- Environment/tenant/scope.
-- Approval/ticket/incident reference.
-- Source context phù hợp.
-- Result/success/failure.
+- Timestamp and timezone.
+- Actor identity / workload identity.
+- Action and target resource / key ID.
+- Environment / tenant / scope.
+- Approval / ticket / incident reference.
+- Appropriate source context.
+- Outcome / success / failure.
 - Correlation ID.
 - Policy decision.
 - Reason code.
 
-Không ghi plaintext secret, TOTP seed, recovery code, OTP hoặc private key vào audit log.
+Never record plaintext secrets, TOTP seeds, recovery codes, OTPs, or private keys in audit logs.
 
-### 10.3. Alert đáng quan tâm
+### 10.3. Alerts Worth Watching
 
-- Decrypt volume tăng bất thường.
-- Một workload truy cập secret ngoài scope.
-- Secret được đọc từ network/region/identity lạ.
-- Nhiều lần recovery/reset factor cho cùng user hoặc cohort.
-- Provider credential tạo send volume đột biến.
-- Key policy hoặc alias thay đổi ngoài change window.
-- Break-glass access không có ticket/approval.
-- Audit pipeline bị gián đoạn hoặc log integrity failure.
-- Nhiều người dùng bị đăng xuất hoặc không thể verify sau rotation.
+- Unusual spikes in decrypt volume.
+- Workload accessing secrets outside its scope.
+- Secrets read from unfamiliar networks, regions, or identities.
+- Repeated factor recoveries/resets for the same user or cohort.
+- Sudden spikes in provider credential send volume.
+- Key policy or alias modified outside change windows.
+- Break-glass access lacking a ticket or approval.
+- Audit pipeline interruption or log integrity failure.
+- Mass user logouts or verification failures following rotation.
 
-### 10.4. Correlate sự kiện
+### 10.4. Correlating Events
 
-Kết hợp:
-- Secret manager/KMS audit.
+Combine:
+- Secret manager/KMS audit logs.
 - MFA authentication events.
 - Admin activity.
 - Provider usage/billing.
@@ -527,180 +527,180 @@ Kết hợp:
 - Support reports.
 - Network/security telemetry.
 
-Một event đơn lẻ có thể hợp lệ; chuỗi event bất thường mới cho thấy compromise hoặc misuse. Giữ correlation ID để dựng timeline.
+A single event may be benign; an anomalous chain reveals compromise or misuse. Preserve correlation IDs to reconstruct timelines.
 
-### 10.5. Bảo vệ audit log
+### 10.5. Protecting Audit Logs
 
-- Gửi log tới hệ thống tập trung có access độc lập.
-- Hạn chế quyền xóa/sửa.
-- Dùng retention và integrity control.
-- Alert khi log ingestion dừng.
-- Có quy trình ghi nhận dự phòng nếu SIEM/audit platform unavailable.
-- Review quyền đọc log vì log có thể chứa metadata nhạy cảm.
+- Ship logs to a centralized system with independent access control.
+- Restrict deletion/modification rights.
+- Enforce retention and integrity controls.
+- Alert if log ingestion stalls.
+- Maintain fallback recording if the SIEM/audit platform is unavailable.
+- Review log read permissions because logs can carry sensitive metadata.
 
-## 11. Backup, restore và continuity
+## 11. Backup, Restore, and Continuity
 
-### 11.1. Backup phải bảo vệ cả ciphertext lẫn key recovery
+### 11.1. Backups Must Protect Both Ciphertext and Key Recovery
 
-Backup database đã mã hóa nhưng không có đường khôi phục key là backup không thể dùng. Ngược lại, backup chứa key material trong cùng failure domain có thể làm tăng rủi ro.
+An encrypted database backup without a key-recovery path is unusable. Conversely, storing key material inside the same failure domain as the backup increases risk.
 
-Thiết kế cần:
-- Backup dữ liệu mã hóa.
-- Key backup/escrow theo policy.
-- Separation of duties cho key recovery.
-- Bản sao ở failure domain phù hợp.
-- Inventory mapping giữa ciphertext, key version và metadata.
-- Retention và destruction policy.
-- Test restore định kỳ.
+Design must address:
+- Backing up encrypted data.
+- Key backup/escrow per policy.
+- Separation of duties for key recovery.
+- Copies across appropriate failure domains.
+- Inventory mapping ciphertext, key versions, and metadata.
+- Retention and destruction policies.
+- Regular restore tests.
 
-### 11.2. RTO/RPO và MFA availability
+### 11.2. RTO/RPO and MFA Availability
 
-Đánh giá:
-- RTO của authentication service.
-- RPO của factor enrollment/recovery metadata.
-- Availability của KMS/HSM.
+Evaluate:
+- RTO of the authentication service.
+- RPO of factor enrollment/recovery metadata.
+- Availability of KMS/HSM.
 - Secret manager regional failover.
-- Provider outage và fallback channel.
-- Admin access khi identity provider chính lỗi.
+- Provider outages and fallback channels.
+- Admin access when the primary identity provider fails.
 
-Không tự động fail open khi KMS/HSM lỗi. Bất kỳ fallback nào giảm assurance đều cần threat analysis, approval, scope và expiry.
+Never auto-fail-open when KMS/HSM fails. Any assurance-reducing fallback requires threat analysis, approval, scope, and expiration.
 
-### 11.3. Restore test
+### 11.3. Restore Tests
 
-Một drill có thể kiểm tra:
-1. Khôi phục metadata và ciphertext từ backup.
-2. Khôi phục key access theo quy trình được phê duyệt.
-3. Xác minh key version và integrity.
-4. Thử xác thực bằng test account.
-5. Kiểm tra recovery code/factor status.
-6. Kiểm tra audit trail và access control.
-7. Xác minh không dùng production user secret ngoài phạm vi test.
-8. Ghi RTO/RPO thực tế và gap.
+A drill can verify:
+1. Restoring metadata and ciphertext from backup.
+2. Restoring key access via the approved procedure.
+3. Verifying key versions and integrity.
+4. Testing authentication with test accounts.
+5. Verifying recovery code and factor states.
+6. Verifying audit trails and access controls.
+7. Confirming production user secrets are not used outside test scope.
+8. Recording actual RTO/RPO and gaps.
 
-### 11.4. KMS/HSM unavailable
+### 11.4. KMS/HSM Unavailable
 
-- Xác định operation nào đang phụ thuộc key.
-- Phân biệt login verification, enrollment, recovery và admin operation.
-- Dùng failover/continuity design đã được kiểm thử.
-- Không export key bằng tay để “tạm thời sửa”.
-- Thông báo Incident Commander và security/key owner.
-- Ghi rõ user impact và cách hỗ trợ an toàn.
-- Sau recovery, kiểm tra key usage và integrity.
+- Identify which operations depend on the key.
+- Separate login verification, enrollment, recovery, and admin operations.
+- Execute the tested failover/continuity design.
+- Never manually export keys for a "temporary fix."
+- Notify the Incident Commander and security/key owners.
+- Document user impact and safe support procedures.
+- Post-recovery, audit key usage and integrity.
 
-## 12. Ứng phó khi nghi ngờ secret hoặc key bị compromise
+## 12. Responding to Suspected Secret or Key Compromise
 
-### 12.1. Trigger
+### 12.1. Triggers
 
-Mở security incident hoặc escalate theo policy khi:
-- Secret xuất hiện trong repository/log/ticket không được phép.
-- Có decrypt/read activity bất thường.
-- Privileged identity bị compromise.
-- Provider báo credential misuse.
-- Key policy/alias bị sửa trái phép.
-- TOTP seed hoặc recovery material có thể bị export.
-- Có bằng chứng MFA bypass hoặc fraudulent factor enrollment.
+Open a security incident or escalate per policy when:
+- A secret appears in an unauthorized repository, log, or ticket.
+- Anomalous decrypt/read activity occurs.
+- A privileged identity is compromised.
+- A provider reports credential misuse.
+- A key policy/alias is altered without authorization.
+- TOTP seeds or recovery material may have been exported.
+- Evidence shows MFA bypass or fraudulent factor enrollment.
 
-### 12.2. Các bước response
+### 12.2. Response Steps
 
-1. **Declare and coordinate:** chỉ định Incident Commander/security lead; xác định incident scope.
-2. **Preserve evidence:** giữ audit, access log, provider event, change history và timeline.
-3. **Contain:** khóa session/identity/permission bị nghi ngờ; giới hạn workload hoặc provider route theo policy.
-4. **Assess exposure:** xác định loại secret, key version, tenant/user, thời gian và operation có thể bị ảnh hưởng.
-5. **Rotate/revoke:** thay hoặc thu hồi đúng tài sản; tránh rotation mù gây outage.
-6. **Protect users:** reset/re-enroll factor hoặc recovery material nếu có bằng chứng cần thiết.
-7. **Verify:** xác nhận credential cũ không còn dùng, key mới hoạt động và không có side effect.
-8. **Communicate:** thông báo stakeholder/user theo policy và nghĩa vụ liên quan.
-9. **Recover:** khôi phục service và quyền tối thiểu.
-10. **Learn:** post-incident review, corrective action và drill lại.
+1. **Declare and coordinate:** assign an Incident Commander/security lead; define incident scope.
+2. **Preserve evidence:** retain audits, access logs, provider events, change history, and timelines.
+3. **Contain:** lock suspected sessions/identities/permissions; restrict workloads or provider routes per policy.
+4. **Assess exposure:** determine secret type, key version, tenants/users, timeframe, and affected operations.
+5. **Rotate/revoke:** replace or revoke the exact impacted assets; avoid blind rotations causing outages.
+6. **Protect users:** reset/re-enroll factors or recovery material when justified by evidence.
+7. **Verify:** confirm old credentials are rejected, new paths work, and no side effects occur.
+8. **Communicate:** notify stakeholders/users per policy and obligations.
+9. **Recover:** restore service and least-privilege access.
+10. **Learn:** post-incident review, corrective actions, and follow-up drills.
 
-### 12.3. Xác định blast radius
+### 12.3. Determining Blast Radius
 
-Cần biết:
-- Secret/key nào bị lộ?
-- Key version và purpose?
-- Dữ liệu nào được bảo vệ bởi key?
-- Có bao nhiêu user/tenant/credential?
-- Có operation decrypt/export nào xảy ra?
-- Khoảng thời gian exposure?
-- Có evidence key bị dùng trái phép?
-- Có bản backup hoặc replica liên quan?
-- Admin/workload identity nào có thể truy cập?
+Establish:
+- Which secret/key was exposed?
+- Which key version and purpose?
+- What data did that key protect?
+- How many users/tenants/credentials?
+- Did any decrypt/export operations occur?
+- What was the exposure window?
+- Is there evidence of unauthorized use?
+- Are backups or replicas involved?
+- Which admin/workload identities had access?
 
-Không mặc định mọi người dùng đều bị compromise nếu chỉ một provider token bị lộ. Cũng không thu hẹp phạm vi khi không có audit đủ tin cậy.
+Do not assume every user is compromised if only one provider token leaked. Nor should you narrow scope without reliable audit evidence.
 
-### 12.4. Chọn response đúng theo loại tài sản
+### 12.4. Asset-Specific Response Matrix
 
-| Tài sản nghi bị lộ | Hành động chính | Điều cần xác minh |
+| Suspected Exposed Asset | Primary Action | Verification Required |
 |---|---|---|
-| Provider API token | Revoke/rotate token, giới hạn send route/quota | Token cũ bị vô hiệu, usage bất thường dừng |
-| TOTP seed encryption key | Contain decrypt access, đánh giá dữ liệu seed có thể bị đọc; rotate/rewrap theo kế hoạch | Key exposure, decrypt history, seed re-enrollment có cần thiết không |
-| TOTP seed của một user | Revoke factor, xác minh danh tính và enroll seed mới | Seed cũ không còn accepted; session risk được xử lý |
-| Recovery code | Revoke bộ code, cấp lại sau identity verification | Code cũ bị từ chối và không replay được |
-| Webhook signing secret | Hỗ trợ key version/rotate, reject key cũ theo cutover | Callback mới verify; replay/forged event được kiểm tra |
-| Admin/service identity | Disable/revoke session, rotate credential và review privilege | Persistence, role change, secret access và audit |
-| TLS private key | Replace certificate/key theo incident procedure | Endpoint chain hợp lệ, key cũ bị thu hồi/không dùng |
-| Database encryption key | Theo key recovery/rewrap plan có kiểm soát | Backup, replica và ciphertext vẫn truy cập đúng |
+| Provider API token | Revoke/rotate token, restrict send routes/quotas | Old token rejected, anomalous usage stopped |
+| TOTP seed encryption key | Contain decrypt access, assess whether seed data could have been read; rotate/rewrap per plan | Key exposure, decrypt history, whether seed re-enrollment is needed |
+| Single user's TOTP seed | Revoke factor, verify identity, enroll new seed | Old seed rejected; session risk addressed |
+| Recovery code | Revoke code set, reissue after identity verification | Old codes rejected and non-replayable |
+| Webhook signing secret | Support key versioning/rotation, reject old key on cutover | New callbacks verify; check for forged/replayed events |
+| Admin / service identity | Disable/revoke sessions, rotate credentials, review privileges | Persistence, role changes, secret access, and audits |
+| TLS private key | Replace certificate/key per incident procedure | Valid endpoint chain, old key revoked/unused |
+| Database encryption key | Execute controlled key recovery/rewrap plan | Backups, replicas, and ciphertext remain properly accessible |
 
-### 12.5. Khi nào cần re-enroll user?
+### 12.5. When Must Users Re-Enroll?
 
-Chỉ yêu cầu re-enroll khi loại tài sản và evidence cho thấy factor secret hoặc authenticator bị ảnh hưởng. Ví dụ:
-- TOTP seed bị lộ: reset/re-enroll factor đó.
-- API token SMS provider bị lộ: xử lý token/provider, không mặc định reset TOTP của mọi user.
-- WebAuthn public key bị xóa hoặc sửa: xử lý credential registration/integrity theo user; private key vẫn ở authenticator.
-- Recovery code bị lộ: revoke và cấp lại recovery material.
+Require re-enrollment only when the asset class and evidence show user factor secrets or authenticators were affected. For example:
+- TOTP seed exposed: reset/re-enroll that factor.
+- SMS provider API token exposed: handle the token/provider; do not reflexively reset every user's TOTP.
+- WebAuthn public key deleted or altered: remediate credential registration/integrity per user; private keys remain on authenticators.
+- Recovery codes exposed: revoke and reissue recovery material.
 
-Nếu compromise có thể dẫn tới session theft hoặc account takeover, xem xét revoke session/refresh token và yêu cầu re-authentication theo policy.
+If compromise could lead to session theft or account takeover, consider revoking sessions/refresh tokens and requiring re-authentication per policy.
 
-## 13. Tình huống thực hành: provider credential bị lộ
+## 13. Practical Scenario: Provider Credential Exposure
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Monitoring phát hiện SMS provider usage tăng gấp 8 lần trong 10 phút. Secret manager cho thấy provider credential vừa được truy cập từ một workload identity không thuộc MFA production service. Support nhận phản ánh nhiều OTP SMS không được yêu cầu.
+Monitoring detects an 8x spike in SMS provider usage over 10 minutes. The secret manager shows the provider credential was just accessed by a workload identity outside the MFA production service. Support receives reports of unsolicited SMS OTPs.
 
-### 13.2. Mục tiêu ứng phó
+### 13.2. Response Objectives
 
-- Ngăn tiếp tục gửi SMS trái phép.
-- Xác định credential và workload liên quan.
-- Bảo toàn evidence.
-- Giữ phương thức MFA hợp lệ khác hoạt động nếu an toàn.
-- Không làm lộ hoặc reset yếu tố không liên quan.
-- Xác minh provider và người dùng không còn chịu tác động.
+- Stop further unauthorized SMS sending.
+- Identify the involved credential and workload.
+- Preserve evidence.
+- Keep other safe MFA methods operating.
+- Avoid exposing or resetting unrelated factors.
+- Confirm the provider and users suffer no residual impact.
 
-### 13.3. Phân công
+### 13.3. Role Assignments
 
-| Workstream | Owner role | Nhiệm vụ |
+| Workstream | Owner Role | Duties |
 |---|---|---|
-| Incident Command | IC | Severity, priority, decision và communication |
-| Secret/KMS | Key custodian | Access audit, revoke/rotate và key policy |
+| Incident Command | IC | Severity, priorities, decisions, and communication |
+| Secret / KMS | Key custodian | Access audits, revoke/rotate, and key policies |
 | MFA platform | Service owner | Disable credential path, verify service |
 | Provider | Integration owner | Confirm usage, revoke token, preserve provider logs |
-| Security | Security lead | Scope, identity compromise, threat hunting |
-| Support | Support lead | User reports, safe guidance và escalation |
+| Security | Security lead | Scoping, identity compromise, threat hunting |
+| Support | Support lead | User reports, safe guidance, and escalation |
 | Communications | Authorized comms | Stakeholder/customer updates |
 
-### 13.4. Timeline minh họa
+### 13.4. Illustrative Timeline
 
-- 10:02 — Alert phát hiện SMS usage bất thường.
-- 10:05 — Security xác nhận workload identity lạ truy cập provider secret.
-- 10:08 — Incident declared; IC và workstream được chỉ định.
-- 10:12 — Provider token bị revoke theo emergency approval; route SMS bị giới hạn.
-- 10:18 — Token mới được cấp qua secret manager và chỉ workload đúng scope được truy cập.
-- 10:25 — Usage trở về baseline; audit được đối chiếu.
-- 10:40 — Support xác nhận không còn SMS bất thường mới; incident tiếp tục theo dõi theo policy.
+- 10:02 — Alert detects anomalous SMS usage.
+- 10:05 — Security confirms an unfamiliar workload identity read the provider secret.
+- 10:08 — Incident declared; IC and workstreams assigned.
+- 10:12 — Provider token revoked via emergency approval; SMS route restricted.
+- 10:18 — New token issued via secret manager, accessible only to the properly scoped workload.
+- 10:25 — Usage returns to baseline; audits reconciled.
+- 10:40 — Support confirms no new unsolicited SMS reports; monitoring continues per policy.
 
-Mốc thời gian chỉ là ví dụ. Trong thực tế, không cấp token mới cho workload chưa được xác minh hoặc chưa xử lý nguyên nhân identity compromise.
+Timestamps are illustrative. In practice, never issue a new token to an unverified workload or before resolving the root cause of the identity compromise.
 
-### 13.5. Điều kiện kết thúc
+### 13.5. Exit Criteria
 
-- Credential cũ đã bị revoke và provider xác nhận.
-- Workload identity không hợp lệ đã bị contain.
-- Secret access policy đã được sửa.
-- Không còn usage bất thường trong monitoring window.
-- Audit evidence được bảo toàn.
-- User/support communication đã hoàn tất theo policy.
-- Follow-up action có owner và effectiveness test.
+- Old credential revoked and confirmed by provider.
+- Unauthorized workload identity contained.
+- Secret access policy fixed.
+- No anomalous usage over the monitoring window.
+- Audit evidence preserved.
+- User/support communication completed per policy.
+- Follow-up actions have owners and effectiveness tests.
 
-## 14. Runbook vận hành: quản lý và ứng phó secret của MFA
+## 14. Operational Runbook: Managing and Responding to MFA Secrets
 
 ~~~text
 RUNBOOK — MFA secret, key and access operations
@@ -750,269 +750,267 @@ G. CLOSE
    - Assign corrective actions and run a follow-up drill.
 ~~~
 
-Không dùng runbook này để tự ý export key, bypass MFA hoặc cấp quyền admin ngoài policy. Khi thao tác ảnh hưởng production, cần authority, scope, rollback và audit phù hợp.
+Never use this runbook to arbitrarily export keys, bypass MFA, or grant admin privileges outside policy. Production changes require proper authority, scope, rollback, and audit.
 
-## 15. Metrics cho quản lý secret và quyền truy cập
+## 15. Metrics for Secret and Access Management
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Secret inventory coverage | Tỷ lệ secret/key đã có owner, purpose, scope và expiry |
-| Privileged access review completion | Tỷ lệ quyền nhạy cảm được recertify đúng hạn |
-| Stale credential count | Credential quá hạn hoặc không còn owner |
-| Rotation compliance | Tỷ lệ rotation hoàn tất theo policy |
-| Revocation latency | Thời gian từ quyết định revoke tới khi credential không còn accepted |
-| Unauthorized access attempts | Số lần truy cập bị policy từ chối, phân tích theo risk |
-| Secret exposure incidents | Sự cố secret xuất hiện ở vị trí không được phép |
-| Key usage anomaly rate | Tần suất key operation lệch baseline |
-| Break-glass review completion | Tỷ lệ emergency access được review sau sử dụng |
-| Restore test success | Tỷ lệ key/secret recovery drill đạt tiêu chí |
-| MFA factor reset anomalies | Reset/re-enrollment bất thường theo user/cohort |
-| Provider abuse indicators | Send volume, quota và destination bất thường |
+| Secret inventory coverage | Percentage of secrets/keys with owner, purpose, scope, and expiry |
+| Privileged access review completion | Percentage of sensitive privileges recertified on time |
+| Stale credential count | Expired or ownerless credentials |
+| Rotation compliance | Percentage of rotations completed per policy |
+| Revocation latency | Time from revocation decision until credential is no longer accepted |
+| Unauthorized access attempts | Access attempts denied by policy, analyzed by risk |
+| Secret exposure incidents | Incidents where secrets appeared in unauthorized locations |
+| Key usage anomaly rate | Frequency of key operations deviating from baseline |
+| Break-glass review completion | Percentage of emergency accesses reviewed after use |
+| Restore test success | Percentage of key/secret recovery drills meeting criteria |
+| MFA factor reset anomalies | Unusual resets/re-enrollments by user/cohort |
+| Provider abuse indicators | Anomalous send volume, quota, and destinations |
 
-Không tối ưu một metric đơn lẻ. Ví dụ rotation compliance 100% không chứng minh key được bảo vệ nếu quyền decrypt quá rộng; revocation latency thấp không hữu ích nếu hệ thống vẫn chấp nhận key cũ ở một replica.
+Never optimize a single metric in isolation. For instance, 100% rotation compliance does not prove keys are protected if decrypt privileges are overly broad; low revocation latency helps little if one replica still accepts the old key.
 
-## 16. Diễn tập và kiểm thử vận hành
+## 16. Operational Drills and Testing
 
-### 16.1. Các drill nên thực hiện
+### 16.1. Recommended Drills
 
-- Secret lộ trong repository hoặc log.
-- Provider API credential bị lạm dụng.
-- TOTP encryption key bị nghi compromise.
+- Secret leaked in a repository or log.
+- Provider API credential abused.
+- TOTP encryption key suspected compromised.
 - KMS/HSM unavailable.
-- Rotation có dual-key window.
-- Admin account bị compromise.
-- Recovery code bị lộ.
-- Backup restore cần key recovery.
-- Break-glass khi IdP chính lỗi.
+- Rotation with a dual-key window.
+- Admin account compromised.
+- Recovery codes exposed.
+- Backup restore requiring key recovery.
+- Break-glass during primary IdP outage.
 - Webhook signing secret rotation.
 
-### 16.2. Tiêu chí kiểm thử
+### 16.2. Testing Criteria
 
-- Đúng owner/authority được gọi.
-- Asset và blast radius được xác định.
-- Evidence được bảo toàn.
-- Containment không tạo bypass yếu hơn.
-- Credential/key cũ bị từ chối đúng lúc.
-- Credential/key mới hoạt động trong scope.
-- User factor bị reset đúng phạm vi.
-- Audit log có đầy đủ actor/action/time/result.
-- Recovery không làm mất dữ liệu hoặc khóa backup.
-- Residual risk và follow-up owner được ghi nhận.
+- Right owners/authorities engaged.
+- Asset and blast radius accurately scoped.
+- Evidence preserved.
+- Safe containment without unintended outages.
+- Old keys/credentials verified rejected.
+- Audits complete and free of leaked secrets.
+- User impact communicated accurately.
+- Corrective actions tracked to completion.
 
-### 16.3. Không drill bằng secret production thật nếu không được phê duyệt
+### 16.3. Do Not Drill with Real Production Secrets Without Approval
 
-Dùng test tenant, sandbox provider hoặc synthetic credential. Nếu policy yêu cầu production exercise, phải có approval, scope, rollback, notification và controller. Không cố tình làm lộ key thật để thử quy trình.
+Use test tenants, sandbox providers, or synthetic credentials. If policy requires a production exercise, obtain approval, scope, rollback, notifications, and a controller. Never intentionally expose a real key just to test a process.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Proper Practice |
 |---|---|---|
-| Lưu TOTP seed plaintext | Một lần đọc database có thể lộ factor | Encrypt bằng key được bảo vệ, giới hạn decrypt |
-| Cho support xem seed | Tạo thêm người có thể chiếm factor | Reset/re-enroll theo identity verification |
-| Coi WebAuthn private key là server secret | Thiết kế sai boundary và backup | Private key ở authenticator; server bảo vệ public key/metadata |
-| Dùng chung provider token mọi môi trường | Blast radius lớn | Credential riêng, scope riêng |
-| Wildcard decrypt permission | Workload bị compromise có thể đọc quá nhiều dữ liệu | Scoped identity/key policy |
-| Secret nằm trong CI log | Khó thu hồi và lan qua artifact | Masking, secret manager và incident rotation |
-| Rotation không có overlap plan | MFA outage hoặc token validation failure | Versioned key và cutover có kiểm thử |
-| Giữ key cũ vô thời hạn | Tăng thời gian exposure | Expiry và revoke có evidence |
-| Backup không có key recovery | Dữ liệu restore không giải mã được | Test data + key recovery end-to-end |
-| Break-glass account dùng chung | Không attribution và khó audit | Named/JIT access, approval và expiry |
-| Reset toàn bộ MFA khi provider token lộ | Tác động user không cần thiết | Scope response theo tài sản bị compromise |
-| Xóa secret khỏi repo rồi coi xong | Credential cũ vẫn hợp lệ | Revoke/rotate và kiểm tra usage |
-| Tắt MFA để khôi phục nhanh | Hạ assurance trên diện rộng | Safe fallback có scope, approval và expiry |
-| Chỉ đo rotation compliance | Không phản ánh quyền truy cập và misuse | Kết hợp access review, audit, anomaly và drill |
+| Storing plaintext TOTP seeds | Single DB read exposes factors | Encrypt with protected key, restrict decrypt |
+| Allowing support to view seeds | Expands who can hijack factors | Reset/re-enroll after identity verification |
+| Treating WebAuthn private keys as server secrets | Wrong boundary and backup design | Private keys stay on authenticators; server protects public keys/metadata |
+| Sharing provider tokens across environments | Large blast radius | Separate credentials, separate scopes |
+| Wildcard decrypt permissions | Compromised workload reads too much data | Scoped identity/key policies |
+| Secrets in CI logs | Hard to revoke and spreads across artifacts | Masking, secret managers, incident rotation |
+| Rotation without an overlap plan | MFA outage or token validation failures | Versioned keys and tested cutovers |
+| Keeping old keys indefinitely | Extends exposure window | Expiry and audited revocation |
+| Backups lacking key recovery | Restored data cannot be decrypted | Test data + key recovery end-to-end |
+| Shared break-glass accounts | No attribution, hard to audit | Named/JIT access, approvals, and expiry |
+| Resetting all MFA when a provider token leaks | Unnecessary user disruption | Scope response to the compromised asset |
+| Removing secret from repo and calling it done | Old credential remains valid | Revoke/rotate and inspect usage |
+| Disabling MFA for quick recovery | Broad assurance downgrade | Scoped, approved, time-bound safe fallback |
+| Measuring only rotation compliance | Misses broad access and misuse | Combine access reviews, audits, anomalies, and drills |
 
-## 18. Checklist review
+## 18. Review Checklist
 
-### 18.1. Inventory và classification
+### 18.1. Inventory and Classification
 
-- [ ] Tất cả key/secret có owner, purpose, environment và scope.
-- [ ] TOTP seed, recovery code, WebAuthn public key và service credential được phân biệt.
-- [ ] Blast radius và dependency được ghi.
-- [ ] Không có secret thật trong source, log, ticket hoặc tài liệu.
+- [ ] All keys/secrets have owners, purposes, environments, and scopes.
+- [ ] TOTP seeds, recovery codes, WebAuthn public keys, and service credentials are distinguished.
+- [ ] Blast radius and dependencies are documented.
+- [ ] No real secrets exist in source code, logs, tickets, or documentation.
 
-### 18.2. Storage và access
+### 18.2. Storage and Access
 
-- [ ] Secret được lưu trong hệ thống được phê duyệt.
-- [ ] TOTP seed được mã hóa và decrypt access giới hạn.
-- [ ] Workload identity có least privilege.
-- [ ] Privileged action có approval/JIT phù hợp.
-- [ ] Separation of duties áp dụng cho thao tác rủi ro cao.
-- [ ] Break-glass có audit, expiry và review.
-- [ ] Dev/test/prod secret được tách.
+- [ ] Secrets are stored in approved systems.
+- [ ] TOTP seeds are encrypted and decrypt access is restricted.
+- [ ] Workload identities follow least privilege.
+- [ ] Privileged actions require appropriate approval/JIT.
+- [ ] Separation of duties applies to high-risk operations.
+- [ ] Break-glass has auditing, expiry, and post-use review.
+- [ ] Dev/test/prod secrets are separated.
 
-### 18.3. Lifecycle và recovery
+### 18.3. Lifecycle and Recovery
 
-- [ ] Key version, expiry và rotation owner rõ.
-- [ ] Rotation có migration/cutover plan.
-- [ ] Revoke và destroy có approval/evidence.
-- [ ] TOTP seed compromise dẫn tới reset/re-enrollment đúng phạm vi.
-- [ ] Recovery code dùng một lần và có revocation.
-- [ ] Backup có key recovery và restore test.
-- [ ] KMS/HSM outage có continuity plan đã diễn tập.
+- [ ] Key versions, expiries, and rotation owners are defined.
+- [ ] Rotations have migration/cutover plans.
+- [ ] Revocation and destruction require approval and evidence.
+- [ ] TOTP seed compromise triggers properly scoped reset/re-enrollment.
+- [ ] Recovery codes are single-use and revocable.
+- [ ] Backups include key recovery and restore tests.
+- [ ] KMS/HSM outages have rehearsed continuity plans.
 
-### 18.4. Detection và response
+### 18.4. Detection and Response
 
-- [ ] Secret/key usage có audit.
-- [ ] Decrypt volume và provider usage có anomaly monitoring.
-- [ ] Có playbook compromise theo từng loại tài sản.
-- [ ] Có quy trình preserve evidence và xác định blast radius.
-- [ ] Verify credential cũ không còn accepted.
-- [ ] User/stakeholder communication theo policy.
-- [ ] Post-incident actions có owner và effectiveness test.
+- [ ] Secret/key usage is audited.
+- [ ] Decrypt volume and provider usage have anomaly monitoring.
+- [ ] Asset-specific compromise playbooks exist.
+- [ ] Procedures preserve evidence and determine blast radius.
+- [ ] Old credentials are verified rejected.
+- [ ] User/stakeholder communication follows policy.
+- [ ] Post-incident actions have owners and effectiveness tests.
 
-## 19. Bài tập áp dụng có lời giải
+## 19. Applied Exercises with Solutions
 
-### Bài A — TOTP seed xuất hiện trong log
+### Exercise A — TOTP Seed Appears in Logs
 
-Log debug ghi provisioning URI của một user.
+Debug logs recorded a user's provisioning URI.
 
-**Câu hỏi:** Xử lý thế nào?
+**Question:** How should you handle this?
 
-**Gợi ý:** Hạn chế truy cập và preserve evidence; xác định log replicas/retention; xử lý như seed exposure, revoke factor và yêu cầu re-enrollment theo policy; loại bỏ logging path và kiểm tra lại.
+**Guidance:** Restrict access and preserve evidence; locate log replicas/retention; treat as seed exposure, revoke the factor, and require re-enrollment per policy; eliminate the logging path and re-verify.
 
-### Bài B — API token SMS provider bị lộ
+### Exercise B — SMS Provider API Token Exposed
 
-Một token xuất hiện trong CI log.
+A token appeared in CI logs.
 
-**Câu hỏi:** Chỉ xóa log có đủ?
+**Question:** Is deleting the log sufficient?
 
-**Gợi ý:** Không. Revoke/rotate token, kiểm tra provider usage, giới hạn credential mới, sửa CI secret handling và kiểm tra các bản sao/log export.
+**Guidance:** No. Revoke/rotate the token, inspect provider usage, restrict the new credential, fix CI secret handling, and inspect copies/log exports.
 
-### Bài C — WebAuthn private key bị yêu cầu export
+### Exercise C — Request to Export WebAuthn Private Keys
 
-Một nhóm muốn backup private key passkey từ server.
+A team asks to back up passkey private keys from the server.
 
-**Câu hỏi:** Có đúng boundary?
+**Question:** Does this match the boundary?
 
-**Gợi ý:** Không trong mô hình WebAuthn thông thường. Private key được giữ trong authenticator; server lưu public key/credential metadata. Thiết kế recovery qua authenticator khác hoặc identity recovery policy.
+**Guidance:** Not in standard WebAuthn. Private keys remain inside authenticators; servers store public keys and credential metadata. Design recovery via alternative authenticators or identity recovery policies.
 
-### Bài D — KMS key bị disable
+### Exercise D — KMS Key Disabled
 
-MFA verification lỗi sau một thao tác key administration.
+MFA verification fails after a key-administration action.
 
-**Câu hỏi:** Hành động đầu tiên?
+**Question:** What is the first action?
 
-**Gợi ý:** Declare/escalate theo impact, xác minh key state và approval, dùng recovery procedure được phê duyệt, không export key thủ công hoặc bypass KMS.
+**Guidance:** Declare/escalate per impact, verify key state and approvals, follow the approved recovery procedure, and never manually export keys or bypass the KMS.
 
-### Bài E — Decrypt volume tăng đột biến
+### Exercise E — Decrypt Volume Spikes
 
-Một workload có số decrypt operation gấp 20 lần baseline.
+A workload performs decrypt operations at 20x baseline.
 
-**Câu hỏi:** Kiểm tra gì?
+**Question:** What do you inspect?
 
-**Gợi ý:** Identity, source, key ID, tenant, request correlation, deployment/change, data access và workload integrity. Contain theo policy khi có evidence đáng tin.
+**Guidance:** Identity, source, key ID, tenant, request correlation, deployments/changes, data access, and workload integrity. Contain per policy once credible evidence confirms risk.
 
-### Bài F — Rotation làm token cũ bị từ chối
+### Exercise F — Rotation Causes Old Tokens to Fail
 
-Provider webhook gửi event ký bằng key cũ trong thời gian cutover.
+Provider webhooks send events signed by the old key during cutover.
 
-**Câu hỏi:** Thiết kế rotation ra sao?
+**Question:** How should rotation be designed?
 
-**Gợi ý:** Có key version và dual-verify window ngắn, writer chuyển sang key mới, theo dõi key usage, expiry và revoke key cũ sau khi xác nhận provider đã cutover.
+**Guidance:** Use key versioning and a short dual-verify window; switch writers to the new key, monitor key usage, and expire/revoke the old key after confirming provider cutover.
 
-### Bài G — Recovery code bị lộ
+### Exercise G — Recovery Codes Exposed
 
-Một user báo screenshot recovery code bị gửi nhầm.
+A user reports a screenshot of recovery codes was sent to the wrong recipient.
 
-**Câu hỏi:** Có cần đổi TOTP seed?
+**Question:** Must the TOTP seed also change?
 
-**Gợi ý:** Revoke bộ recovery code và phát hành mới sau identity verification. Chỉ reset TOTP seed nếu có evidence seed cũng bị ảnh hưởng.
+**Guidance:** Revoke the recovery code set and reissue after identity verification. Only reset the TOTP seed if evidence shows the seed was also affected.
 
-### Bài H — Support muốn reset MFA qua cuộc gọi
+### Exercise H — Caller Demands MFA Reset over the Phone
 
-Support nhận cuộc gọi tự xưng là nhân viên cấp cao, yêu cầu reset factor khẩn cấp.
+Support receives a call claiming to be a senior executive demanding an urgent factor reset.
 
-**Câu hỏi:** Cần control nào?
+**Question:** What controls are required?
 
-**Gợi ý:** Identity verification độc lập, approval theo policy, callback tới contact đã đăng ký, audit và dual control khi risk cao. Không tin caller ID hoặc chức danh tự khai.
+**Guidance:** Independent identity verification, policy-compliant approval, callback to a registered contact, auditing, and dual control for high-risk accounts. Never trust caller ID or self-asserted titles.
 
-### Bài I — Backup encrypted nhưng không restore được
+### Exercise I — Encrypted Backup Cannot Be Restored
 
-Bản backup có ciphertext nhưng key reference đã bị xóa.
+A backup contains ciphertext, but the key reference was deleted.
 
-**Câu hỏi:** Bài học?
+**Question:** What is the lesson?
 
-**Gợi ý:** Backup/restore test phải gồm dữ liệu, key version, metadata mapping và approved key recovery. Kiểm tra retention và dependency trước khi destroy key.
+**Guidance:** Backup/restore tests must cover data, key versions, metadata mappings, and approved key recovery. Check retention and dependencies before destroying keys.
 
-### Bài J — Admin rời tổ chức
+### Exercise J — Admin Leaves the Organization
 
-Admin có quyền key management nghỉ việc nhưng account chưa bị disable.
+An admin with key-management rights departs, yet their account remains enabled.
 
-**Câu hỏi:** Làm gì?
+**Question:** What must be done?
 
-**Gợi ý:** Thu hồi identity/session/privilege đúng quy trình, review action gần đây, chuyển owner và rotate shared credential nếu có.
+**Guidance:** Revoke identity/sessions/privileges immediately per process, review recent actions, transfer ownership, and rotate any shared credentials.
 
-### Bài K — Secret manager outage
+### Exercise K — Secret Manager Outage
 
-MFA service không lấy được provider credential.
+The MFA service cannot fetch provider credentials.
 
-**Câu hỏi:** Có hardcode credential dự phòng?
+**Question:** Should fallback credentials be hardcoded?
 
-**Gợi ý:** Không. Dùng failover/recovery design đã phê duyệt, scoped cache nếu được threat model cho phép, hoặc degrade chức năng an toàn. Ghi user impact và không tạo bypass.
+**Guidance:** No. Use the approved failover/recovery design, scoped caches if permitted by the threat model, or safe functional degradation. Document user impact and never create bypasses.
 
-### Bài L — TOTP encryption key bị nghi lộ
+### Exercise L — TOTP Encryption Key Suspected Exposed
 
-Chưa có evidence decrypt trái phép.
+No unauthorized decryption evidence exists yet.
 
-**Câu hỏi:** Có reset mọi user ngay?
+**Question:** Should every user be reset immediately?
 
-**Gợi ý:** Xác định exposure, key purpose, access log và blast radius. Contain/rotate encryption key theo kế hoạch; re-enroll TOTP khi seed có khả năng bị lộ, không chỉ vì ciphertext key bị nghi ngờ mà chưa đánh giá.
+**Guidance:** Determine exposure, key purpose, access logs, and blast radius. Contain/rotate the encryption key per plan; re-enroll user TOTPs only if seeds may have been exposed, rather than resetting solely on unassessed ciphertext-key suspicion.
 
-### Bài M — Workload có quyền decrypt toàn bộ tenant
+### Exercise M — Workload Holds Tenant-Wide Decrypt Rights
 
-Một service chỉ cần decrypt seed của tenant A nhưng policy cho phép toàn bộ.
+A service only needs to decrypt seeds for tenant A, yet policy grants access to all tenants.
 
-**Câu hỏi:** Cải thiện?
+**Question:** How do you improve this?
 
-**Gợi ý:** Scope permission theo tenant/resource, tách key hoặc context binding khi kiến trúc hỗ trợ, kiểm tra audit và negative authorization test.
+**Guidance:** Scope permissions by tenant/resource, separate keys or enforce context binding where architecture supports it, audit access, and run negative authorization tests.
 
-### Bài N — Break-glass không có audit
+### Exercise N — Break-Glass Lacking Audit Trail
 
-Trong incident, operator dùng shared admin account nhưng không ghi nhận ai thực hiện.
+During an incident, operators used a shared admin account without attributing who did what.
 
-**Câu hỏi:** Cải thiện sau incident?
+**Question:** What post-incident improvement is needed?
 
-**Gợi ý:** Named emergency identity, request/approval, expiry, independent audit và review sau sử dụng. Có fallback logging khi audit service down.
+**Guidance:** Named emergency identities, requests/approvals, expiry, independent auditing, and post-use reviews. Include fallback logging when the audit service is down.
 
-### Bài O — OTP gửi hàng loạt
+### Exercise O — Bulk OTP Sending
 
-Provider usage tăng mạnh từ một workload hợp lệ nhưng có thể bị abuse.
+Provider usage spikes from a legitimate workload that may be suffering abuse.
 
-**Câu hỏi:** Phân biệt lỗi hay compromise?
+**Question:** How do you distinguish a bug from compromise?
 
-**Gợi ý:** Correlate login/enrollment events, destination, tenant, rate, deployment và identity. Giới hạn quota/route trong phạm vi an toàn, bảo toàn evidence và phối hợp provider.
+**Guidance:** Correlate login/enrollment events, destinations, tenants, rates, deployments, and identities. Enforce safe quota/route caps, preserve evidence, and coordinate with the provider.
 
-### Bài P — Rotation định kỳ nhưng không ai kiểm tra
+### Exercise P — Scheduled Rotation Never Verified
 
-Dashboard báo rotation success, nhưng application vẫn dùng key cũ.
+The dashboard reports rotation success, yet the application still uses the old key.
 
-**Câu hỏi:** Metric nào thiếu?
+**Question:** Which metric is missing?
 
-**Gợi ý:** Key usage by version, old-key residual traffic, verification success và revocation latency. Rotation job success không chứng minh consumer cutover.
+**Guidance:** Key usage by version, residual old-key traffic, verification success, and revocation latency. Rotation job success does not prove consumer cutover.
 
-### Bài Q — Admin thay đổi RP ID
+### Exercise Q — Admin Changes RP ID
 
-Một thay đổi WebAuthn RP ID làm credential không còn hợp lệ.
+A WebAuthn RP ID change invalidates existing credentials.
 
-**Câu hỏi:** Cần phối hợp thế nào?
+**Question:** How should this be coordinated?
 
-**Gợi ý:** Treat as high-impact authentication configuration change; review domain/origin compatibility, canary, rollback, user impact, support readiness và recovery. Không đổi RP ID tùy tiện.
+**Guidance:** Treat as a high-impact authentication configuration change; review domain/origin compatibility, canary, rollback, user impact, support readiness, and recovery. Never alter RP ID arbitrarily.
 
-### Bài R — Incident đóng sau khi token mới hoạt động
+### Exercise R — Incident Closed Once New Token Works
 
-Token mới gửi được SMS, nhưng chưa kiểm tra token cũ và usage bất thường.
+The new token sends SMS, yet the old token and anomalous usage were never verified.
 
-**Câu hỏi:** Đã đủ exit criteria?
+**Question:** Are exit criteria met?
 
-**Gợi ý:** Chưa. Xác nhận token cũ revoked, workload lạ bị contain, usage trở về baseline, audit được bảo toàn và follow-up action có owner.
+**Guidance:** No. Confirm the old token is revoked, the rogue workload is contained, usage returns to baseline, audits are preserved, and follow-up actions have owners.
 
-## 20. Kết luận thực hành
+## 20. Practical Conclusion
 
-Dịch vụ MFA bảo vệ tài khoản người dùng nên các bí mật, khóa và quyền quản trị của chính dịch vụ phải được xem là tài sản có giá trị cao. Hãy bắt đầu bằng inventory và threat model, phân biệt rõ server-side key với authenticator secret và public credential, rồi thiết kế storage, authorization, lifecycle, audit và recovery cho từng loại.
+Because an MFA service protects user accounts, its own secrets, keys, and administrative privileges must be treated as high-value assets. Start with an inventory and threat model, clearly distinguish server-side keys from authenticator secrets and public credentials, and design storage, authorization, lifecycles, auditing, and recovery for each class.
 
-TOTP seed cần được bảo vệ như shared secret; recovery code là credential có thể dùng để khôi phục; WebAuthn private key thông thường nằm trong authenticator, còn server bảo vệ public key và metadata. Provider token, webhook secret, encryption key và privileged identity có mục đích, scope và quy trình rotation khác nhau. Dùng secret manager/KMS/HSM, least privilege, separation of duties và just-in-time access theo risk; kiểm tra cả backup và key recovery.
+TOTP seeds must be guarded as shared secrets; recovery codes are recovery credentials; WebAuthn private keys normally reside on authenticators while servers protect public keys and metadata. Provider tokens, webhook secrets, encryption keys, and privileged identities differ in purpose, scope, and rotation workflows. Apply secret managers/KMS/HSM, least privilege, separation of duties, and just-in-time access aligned with risk; test both backups and key recovery.
 
-Khi có nghi ngờ compromise, bảo toàn evidence, xác định đúng tài sản và blast radius, contain identity/workload, revoke hoặc rotate theo kế hoạch, bảo vệ người dùng và xác minh credential cũ không còn được chấp nhận. Không reset mọi factor hoặc tắt MFA theo phản xạ; hành động phải tương xứng với evidence và được kiểm soát.
+When compromise is suspected, preserve evidence, identify the exact asset and blast radius, contain identities/workloads, revoke or rotate systematically, protect users, and verify old credentials are rejected. Never reflexively reset all factors or disable MFA; actions must match evidence and remain under control.
 
-**Một hệ thống MFA đáng tin cậy không chỉ xác minh đúng yếu tố của người dùng; nó còn phải bảo vệ được những bí mật, khóa và quyền vận hành làm nền tảng cho quá trình xác minh đó.**
+**A trustworthy MFA system does not merely verify users' factors accurately; it also protects the secrets, keys, and operational privileges underlying that verification.**

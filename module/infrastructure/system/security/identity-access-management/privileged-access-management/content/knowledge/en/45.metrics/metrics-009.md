@@ -1,183 +1,183 @@
-# Time to revoke trong quản lý truy cập đặc quyền
+# Time to revoke in privileged access management
 
-## 1. Ý nghĩa của chỉ số
+## 1. Meaning of the metric
 
-Trong Privileged Access Management (PAM), cấp quyền đúng người và đúng lúc mới giải quyết một phần của vấn đề. Quyền quản trị còn phải mất hiệu lực đúng lúc: khi nhân sự rời tổ chức, nhà cung cấp hết cửa sổ hỗ trợ, quyền JIT hết hạn hoặc đội ứng phó yêu cầu khóa khả năng truy cập.
+In Privileged Access Management (PAM), granting privileges to the right person at the right time solves only half the problem. Administrative privileges must also lose effectiveness on time: when staff leave the organization, vendors finish their support window, JIT grants expire, or incident responders require locking down access capability.
 
-**Time to revoke (TTR)** là thời gian từ một mốc kích hoạt thu hồi được định nghĩa rõ đến mốc xác nhận khả năng truy cập trong phạm vi yêu cầu đã mất hiệu lực. Chỉ số này đo kết quả kiểm soát truy cập, không chỉ đo tốc độ cập nhật trạng thái trên giao diện PAM.
+**Time to revoke (TTR)** is the elapsed time from a clearly defined revocation trigger timestamp to the timestamp confirming that access capability within the requested scope has lost effectiveness. This metric measures the access control outcome, not merely how fast status updates on the PAM UI.
 
-Ví dụ, sau khi một tài khoản bị vô hiệu:
+For example, after an account is disabled:
 
-- Phiên SSH đã mở có thể còn hoạt động.
-- Mật khẩu đã checkout có thể vẫn được máy chủ chấp nhận.
-- Access token đã phát hành có thể còn hiệu lực.
-- Một đường truy cập trực tiếp có thể không đi qua PAM proxy.
-- Entitlement còn sót có thể cho phép xin cấp quyền trở lại.
+- An already-open SSH session may remain active.
+- A checked-out password may still be accepted by the host.
+- An already-issued access token may remain valid.
+- A direct access path may bypass the PAM proxy.
+- Residual entitlements may allow requesting privileges again.
 
-Vì vậy, sự kiện “đã gửi lệnh thu hồi” không tự chứng minh nghĩa vụ thu hồi đã hoàn tất.
+Therefore, the event "revocation command sent" does not by itself prove the revocation obligation is complete.
 
-Bài học giúp người học định nghĩa mốc đo, xác định điều kiện kết thúc, tính chỉ số theo yêu cầu và theo nhóm, xử lý ca chưa hoàn tất và tìm nguyên nhân chậm. Các schema và mục tiêu thời gian dưới đây là ví dụ thiết kế, không phải quy định của một sản phẩm hoặc ngưỡng tuân thủ chung.
+This lesson helps learners define measurement timestamps, establish completion criteria, compute metrics per request and per group, handle incomplete cases, and pinpoint causes of delay. The schemas and time targets below are illustrative design examples, not requirements of a specific product or universal compliance thresholds.
 
-## 2. Xác định phạm vi trước khi đo
+## 2. Defining scope before measuring
 
-### 2.1. Một yêu cầu thu hồi là một đơn vị nghiệp vụ
+### 2.1. One revocation request is one business unit
 
-Mỗi yêu cầu cần một định danh ổn định, chẳng hạn revocation_request_id, liên kết sự kiện kích hoạt, các lần thực thi, kết quả xác minh và bằng chứng.
+Each request requires a stable identifier, such as `revocation_request_id`, linking the trigger event, execution attempts, verification outcomes, and evidence.
 
-Không tạo một yêu cầu nghiệp vụ mới sau mỗi lần retry. Nếu một yêu cầu phải gọi lại connector năm lần, đó vẫn là một nghĩa vụ thu hồi với cùng mốc bắt đầu.
+Do not create a new business request on every retry. If a request must call a connector five times, it remains a single revocation obligation with the same starting timestamp.
 
-Phạm vi cần trả lời các câu hỏi sau:
+Scope must answer the following questions:
 
-| Thành phần | Câu hỏi | Ví dụ trong PAM |
+| Component | Question | Example in PAM |
 |---|---|---|
-| Chủ thể | Ai hoặc workload nào mất quyền? | Kỹ sư trực ca, nhà cung cấp, danh tính pipeline |
-| Quyền | Khả năng nào phải bị loại bỏ? | Quản trị máy chủ, chạy lệnh đặc quyền, đọc secret |
-| Tài nguyên | Quyền bị thu hồi ở đâu? | Cụm máy chủ sản xuất, cơ sở dữ liệu, API hạ tầng |
-| Đường truy cập | Có những cách nào để dùng quyền? | Proxy, truy cập trực tiếp, SSH key, token API |
-| Đối tượng còn sống | Có phiên hoặc vật liệu nào đã phát hành? | Phiên SSH/RDP, password checkout, token |
-| Nguyên nhân | Vì sao phải thu hồi? | Hết JIT, hết ca, offboarding, xử lý sự cố |
-| Khả năng cấp lại | Chủ thể còn được xin quyền mới không? | Hết một grant có thể xin lại; nghỉ việc phải chặn cả điều kiện cấp |
+| Principal | Which human or workload loses privilege? | On-call engineer, vendor, pipeline identity |
+| Privilege | Which capability must be eliminated? | Server admin, privileged command execution, secret reading |
+| Resource | Where are privileges revoked? | Production server cluster, databases, infrastructure APIs |
+| Access paths | What ways exist to use the privilege? | Proxy, direct access, SSH keys, API tokens |
+| Live artifacts | What sessions or materials were already issued? | SSH/RDP sessions, password checkouts, tokens |
+| Reason | Why is revocation required? | JIT expiry, shift end, offboarding, incident response |
+| Re-issuance ability | Can the principal still request new privileges? | Grant expiry may allow re-request; offboarding must block eligibility too |
 
-Kết thúc một grant JIT và thu hồi toàn bộ quyền của người nghỉ việc có phạm vi khác nhau. Không áp cùng một điều kiện hoàn tất cho cả hai.
+Ending a JIT grant and revoking all privileges of a departing employee have different scopes. Do not apply the same completion criteria to both.
 
-### 2.2. Tách các lớp quyền cần xử lý
+### 2.2. Separating privilege layers requiring action
 
-Một yêu cầu có thể liên quan đến năm lớp:
+A request may involve five layers:
 
-1. **Điều kiện cấp quyền:** danh tính, nhóm, role, policy hoặc khả năng yêu cầu quyền.
-2. **Grant hiện tại:** grant JIT, membership tạm thời hoặc entitlement cụ thể.
-3. **Khả năng tạo truy cập mới:** đăng nhập, lấy secret, đổi token, mở phiên.
-4. **Truy cập đang hoạt động:** phiên quản trị, kết nối cơ sở dữ liệu, tiến trình đặc quyền.
-5. **Vật liệu đã phát hành:** mật khẩu, SSH key, certificate, access token hoặc refresh token.
+1. **Eligibility:** identity, groups, roles, policies, or ability to request privileges.
+2. **Current grants:** JIT grants, temporary memberships, or specific entitlements.
+3. **New access creation:** logins, secret retrieval, token exchange, session opening.
+4. **Active access:** privileged sessions, database connections, privileged processes.
+5. **Issued materials:** passwords, SSH keys, certificates, access tokens, or refresh tokens.
 
-Không phải yêu cầu nào cũng bao phủ cả năm lớp. Tuy nhiên, lớp nằm trong phạm vi phải có điều kiện hoàn tất và bằng chứng riêng. Không tự loại một lớp khỏi phạm vi chỉ vì connector chưa hỗ trợ xử lý.
+Not every request covers all five layers. However, every layer inside scope must have its own completion criteria and evidence. Do not arbitrarily exclude a layer from scope merely because a connector does not yet support handling it.
 
-Thu hồi quyền cũng không xóa được dữ liệu đã bị sao chép và không tự hoàn tác hành động quản trị trước đó. Những việc này thuộc phần ứng phó và khắc phục tiếp theo.
+Revoking privileges also does not erase data already copied and does not automatically undo prior administrative actions. Those belong to subsequent response and recovery steps.
 
-## 3. Chọn mốc bắt đầu và kết thúc
+## 3. Choosing start and end timestamps
 
-### 3.1. Các mốc thời gian
+### 3.1. Timeline milestones
 
-Có thể ghi nhận chuỗi mốc sau:
+Record the following sequence of timestamps:
 
 ~~~text
 t_trigger -> t_received -> t_started -> t_last_action -> t_confirmed
    |              |             |              |               |
-Nghĩa vụ       Tiếp nhận      Bắt đầu       Thao tác       Đủ bằng chứng
-có hiệu lực    sự kiện         xử lý          cuối         hoàn tất
+Obligation     Event        Execution       Final         Sufficient
+takes effect  received       started        action       completion evidence
 ~~~
 
-Trong đó:
+Where:
 
-- **t_trigger:** thời điểm nghĩa vụ thu hồi có hiệu lực theo chính sách.
-- **t_received:** thời điểm bộ điều phối tiếp nhận sự kiện.
-- **t_started:** thời điểm bắt đầu hành động thực thi đầu tiên.
-- **t_last_action:** thời điểm hành động thu hồi cuối cùng trong phạm vi được báo thành công.
-- **t_confirmed:** thời điểm thu thập đủ bằng chứng xác minh điều kiện hoàn tất.
+- **t_trigger:** timestamp when the revocation obligation takes effect per policy.
+- **t_received:** timestamp when the orchestrator receives the event.
+- **t_started:** timestamp when the first execution action begins.
+- **t_last_action:** timestamp when the final in-scope revocation action reports success.
+- **t_confirmed:** timestamp when sufficient evidence confirming completion criteria is collected.
 
-Một cách đo thận trọng, dễ truy nguyên:
+A conservative, traceable measurement:
 
 ~~~text
 TTR_confirmed = t_confirmed - t_trigger
 ~~~
 
-Nếu hệ thống có bằng chứng đáng tin cậy về thời điểm quyền thực sự mất hiệu lực, có thể lưu thêm t_effective:
+If the system has trustworthy evidence of when privilege actually lost effectiveness, also record `t_effective`:
 
 ~~~text
 TTR_effective = t_effective - t_trigger
 Verification_delay = t_confirmed - t_effective
 ~~~
 
-Không gán t_effective bằng thời điểm gửi lệnh chỉ để có kết quả nhanh hơn. Một HTTP response thành công có thể chỉ cho biết yêu cầu được chấp nhận hoặc cấu hình đã cập nhật ở một điểm.
+Do not set `t_effective` to command-dispatch time just to get faster numbers. A successful HTTP response may indicate only that the request was accepted or configuration updated in one place.
 
-Nếu chỉ kiểm tra định kỳ, thời điểm mất hiệu lực thường chỉ biết nằm sau lần kiểm tra còn thành công cuối cùng và không muộn hơn lần xác minh bị từ chối. Khi đó nên công bố khoảng quan sát hoặc dùng mốc xác minh làm cận trên thận trọng.
+If checking only periodically, the loss-of-effectiveness time is typically known only to lie after the last successful check and no later than the failed/denied verification check. In that case, publish the observation interval or use the verification timestamp as a conservative upper bound.
 
-### 3.2. Mốc bắt đầu theo nguyên nhân
+### 3.2. Starting timestamp by trigger reason
 
-| Tình huống | Mốc bắt đầu phù hợp | Sai lệch thường gặp |
+| Scenario | Appropriate starting timestamp | Common distortion |
 |---|---|---|
-| Nghỉ việc | Thời điểm chấm dứt quyền có hiệu lực theo quy trình đã duyệt | Lấy lúc đội PAM đọc ticket |
-| Hết cửa sổ hỗ trợ | Thời điểm cửa sổ truy cập kết thúc | Lấy lúc batch chạy vào ngày hôm sau |
-| Grant JIT hết hạn | Thời điểm grant phải mất hiệu lực | Lấy lúc tác vụ cleanup phát hiện grant |
-| Thu hồi sớm | Thời điểm yêu cầu hợp lệ có hiệu lực | Lấy lúc connector sẵn sàng |
-| Ứng phó sự cố | Thời điểm lệnh hoặc chính sách thu hồi được kích hoạt | Tự thay bằng thời điểm phát hiện mà không đổi tên chỉ số |
+| Offboarding | Timestamp when privilege termination takes effect per approved process | Taking when the PAM team reads the ticket |
+| Support window end | Timestamp when the access window ends | Taking when a batch job runs the next day |
+| JIT grant expiry | Timestamp when the grant is supposed to expire | Taking when a cleanup job discovers the grant |
+| Early revocation | Timestamp when the valid request takes effect | Taking when the connector becomes available |
+| Incident response | Timestamp when revocation command or policy is triggered | Replacing with detection time without renaming the metric |
 
-Trong ứng phó sự cố, nên phân biệt các mốc:
+In incident response, distinguish these timestamps:
 
 ~~~text
-A = thời điểm phát hiện
-B = thời điểm quyết định thu hồi có hiệu lực
-C = thời điểm xác minh thu hồi đầy đủ
+A = detection time
+B = revocation decision effective time
+C = full revocation confirmation time
 
-Detection-to-decision              = B - A
+Detection-to-decision             = B - A
 Time to revoke                    = C - B
-Detection-to-confirmed-revocation  = C - A
+Detection-to-confirmed-revocation = C - A
 ~~~
 
-Cả ba phép đo đều hữu ích, nhưng trả lời các câu hỏi khác nhau. Không trộn những yêu cầu dùng mốc bắt đầu khác nhau vào một phân vị rồi so sánh như thể chúng tương đương.
+All three measurements are useful, but answer different questions. Do not mix requests using different starting timestamps into one percentile and compare them as if equivalent.
 
-### 3.3. Độ trễ truyền sự kiện vẫn thuộc chỉ số đầu cuối
+### 3.3. Event transmission delay still belongs in the end-to-end metric
 
-Giả sử nghĩa vụ có hiệu lực lúc 08:15, bộ điều phối nhận lúc 08:18 và xác minh xong lúc 08:27:
+Suppose an obligation takes effect at 08:15, the orchestrator receives it at 08:18, and verification finishes at 08:27:
 
 ~~~text
-TTR đầu cuối = 08:27 - 08:15 = 12 phút
-Tiếp nhận đến xác minh = 08:27 - 08:18 = 9 phút
-Độ trễ tiếp nhận = 08:18 - 08:15 = 3 phút
+End-to-end TTR = 08:27 - 08:15 = 12 minutes
+Receipt-to-confirmation = 08:27 - 08:18 = 9 minutes
+Ingestion delay = 08:18 - 08:15 = 3 minutes
 ~~~
 
-Chỉ số 9 phút giúp đánh giá bộ điều phối sau khi nhận sự kiện. Nó không thay thế được 12 phút đầu cuối vì chủ thể có thể tiếp tục dùng quyền trong thời gian sự kiện chưa tới PAM.
+The 9-minute metric helps evaluate the orchestrator after receiving the event. It does not replace the 12-minute end-to-end metric because the principal could continue using privileges while the event had not yet reached PAM.
 
-## 4. Điều kiện “thu hồi xong” trong PAM
+## 4. "Revocation complete" criteria in PAM
 
-### 4.1. Xác minh đúng loại đối tượng
+### 4.1. Verifying the right object type
 
-| Đối tượng | Hành động thường có | Điều cần xác minh |
+| Object | Common action | Condition to verify |
 |---|---|---|
-| Role hoặc group quản trị | Gỡ membership, vô hiệu grant | Nguồn quyền đã cập nhật và điểm thực thi không còn cho hành động thuộc quyền cũ |
-| Quyền lấy secret | Chặn checkout hoặc quyền đọc vault | Chủ thể không thể lấy hoặc cấp lại secret qua các đường trong phạm vi |
-| Mật khẩu đã checkout | Đổi mật khẩu ở hệ thống đích | Mật khẩu cũ không còn được chấp nhận |
-| SSH public key | Gỡ hoặc vô hiệu key ở các điểm xác thực | Các nút bắt buộc không còn chấp nhận key cũ |
-| Certificate | Áp dụng cơ chế vô hiệu được hỗ trợ hoặc chờ hết hạn nếu chính sách chấp nhận | Điểm thực thi thực sự áp dụng cơ chế đó hoặc thời hạn đã hết |
-| Token | Chặn cấp mới, xử lý access/refresh token theo cơ chế thực tế | Token cũ không còn cho truy cập trong phạm vi |
-| Phiên đặc quyền | Ngắt phiên hoặc cô lập khả năng hoạt động theo playbook | Phiên không còn thực hiện được hành động bị thu hồi |
-| Danh tính dịch vụ | Thu hồi grant, chuyển credential hoặc dừng workload theo kế hoạch | Credential cũ hết hiệu lực, workload hợp lệ đã chuyển hoặc được dừng có kiểm soát |
+| Admin role or group | Remove membership, disable grant | Privilege source updated and enforcement points no longer permit actions under old rights |
+| Secret retrieval privilege | Block checkout or vault read permissions | Principal cannot fetch or re-issue secrets across in-scope paths |
+| Checked-out password | Rotate password on target system | Old password is no longer accepted |
+| SSH public key | Remove or disable key at authentication points | Required nodes no longer accept old key |
+| Certificate | Apply supported revocation mechanism or await expiry if policy permits | Enforcement points actually enforce that mechanism or lifetime expired |
+| Token | Block new issuance, handle access/refresh tokens per actual mechanics | Old tokens no longer grant in-scope access |
+| Privileged session | Terminate session or isolate activity capability per playbook | Session can no longer perform revoked actions |
+| Service identity | Revoke grants, switch credentials, or stop workload per plan | Old credential invalid, valid workload switched or cleanly stopped |
 
-Xóa secret trong vault không tự làm bản secret đã lấy trước đó mất hiệu lực tại hệ thống đích. Ngược lại, đổi mật khẩu ở hệ thống đích cũng không nhất thiết chấm dứt một kết nối đã xác thực.
+Deleting a secret in the vault does not automatically invalidate a previously retrieved copy at the target system. Conversely, changing a password at the target system does not necessarily terminate an already-authenticated connection.
 
-Với token, không giả định mọi định dạng đều hỗ trợ thu hồi tức thời. Một access token được dịch vụ xác minh độc lập có thể tiếp tục được chấp nhận đến hết hạn nếu tại điểm thực thi không có cơ chế chặn phù hợp. Thu hồi refresh token mới giải quyết một phần của phạm vi trong trường hợp đó.
+For tokens, do not assume every format supports instant revocation. An access token verified independently by a service may continue to be accepted until expiry if the enforcement point lacks a suitable blocking mechanism. Revoking refresh tokens addresses only part of the scope in that scenario.
 
-### 4.2. Đường cuối cùng quyết định thời điểm hoàn tất
+### 4.2. The slowest path determines completion time
 
-Gọi P là tập đường truy cập bắt buộc phải thu hồi. Nếu mọi đường đều có xác minh hợp lệ:
+Let `P` be the set of access paths required to be revoked. If every path has valid verification:
 
 ~~~text
-t_confirmed(request) = max(t_confirmed(p)), với mọi p thuộc P
+t_confirmed(request) = max(t_confirmed(p)), for all p in P
 TTR(request) = t_confirmed(request) - t_trigger
 ~~~
 
-Một đường chưa xác minh không được đưa vào phép max với giá trị 0 và cũng không được âm thầm bỏ khỏi tập.
+An unverified path must not enter `max` with value 0 and must not be silently dropped from the set.
 
-Nếu đăng nhập mới bị chặn sau hai phút nhưng phiên trực tiếp còn dùng được sau mười phút thì TTR của yêu cầu đầy đủ chưa phải hai phút.
+If new logins are blocked after two minutes but a direct session remains usable after ten minutes, TTR for the full request is not two minutes.
 
-Số lượng “3/4 đường đã xong” là thông tin tiến độ. Nó không đồng nghĩa yêu cầu đã hoàn tất 75% về mức rủi ro: đường còn lại có thể chính là đường nguy hiểm nhất.
+Saying "3/4 paths done" is progress information. It does not mean the request is 75% done in terms of risk: the remaining path may be the most dangerous one.
 
-### 4.3. Chặn khẩn cấp và thu hồi lâu dài
+### 4.3. Emergency containment vs. durable revocation
 
-Trong sự cố, đội vận hành có thể cô lập workload hoặc chặn đường mạng trước khi thu hồi xong entitlement ở nguồn.
+During an incident, operations may isolate a workload or block network paths before finishing entitlement revocation at the source.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Containment confirmed:** hành động trong phạm vi đã bị chặn bằng biện pháp cô lập được xác minh.
-- **Durable revocation confirmed:** quyền nguồn, credential và khả năng cấp lại đã được xử lý theo yêu cầu lâu dài.
+- **Containment confirmed:** in-scope actions are blocked by a verified isolation measure.
+- **Durable revocation confirmed:** source entitlements, credentials, and re-issuance paths are remediated to meet long-term requirements.
 
-Nếu chính sách chấp nhận containment làm điểm kết thúc cho một chỉ số khẩn cấp, phải đặt tên và định nghĩa riêng. Việc bỏ cô lập khi quyền nguồn còn nguyên có thể làm khả năng truy cập xuất hiện trở lại.
+If policy accepts containment as the endpoint for an emergency metric, give it a distinct name and definition. Removing isolation while source privileges remain intact can cause access capability to reappear.
 
-Không mặc định việc thu hồi chỉ hoàn tất khi mọi hệ thống đều khỏe. Một biện pháp chặn khác có thể hợp lệ nếu bao phủ đúng phạm vi và được chính sách chấp nhận; nhưng bằng chứng và nghĩa vụ xử lý lâu dài vẫn phải được ghi rõ.
+Do not assume revocation completes only when every system is healthy. An alternative blocking control can be valid if it covers the right scope and is policy-accepted; yet evidence and durable cleanup obligations must still be recorded explicitly.
 
-## 5. Dữ liệu và bằng chứng cho phép đo
+## 5. Data and evidence for measurement
 
-### 5.1. Một sự kiện minh họa
+### 5.1. Illustrative event
 
 ~~~json
 {
@@ -200,17 +200,17 @@ Không mặc định việc thu hồi chỉ hoàn tất khi mọi hệ thống �
 }
 ~~~
 
-Đây là schema học tập. Một hệ thống thực tế có thể đặt tên khác nhưng cần giữ rõ ý nghĩa:
+This is a learning schema. A production system may name fields differently while keeping their meanings clear:
 
-- occurred_at: thời điểm nguồn xác nhận sự kiện xảy ra.
-- observed_at: thời điểm bộ thu thập quan sát sự kiện.
-- scope_version: phiên bản tập tài nguyên và đường truy cập dùng để kết luận.
-- evidence_ref: tham chiếu đến bằng chứng có kiểm soát truy cập.
-- policy_version: quy tắc mốc đo, điều kiện hoàn tất và mục tiêu tại thời điểm đó.
+- `occurred_at`: timestamp the source confirms the event occurred.
+- `observed_at`: timestamp the collector observed the event.
+- `scope_version`: version of the resource and path set used for conclusions.
+- `evidence_ref`: reference to access-controlled evidence.
+- `policy_version`: timing rules, completion criteria, and targets active at that time.
 
-Không ghi mật khẩu, private key hoặc token vào log để làm bằng chứng. Dùng định danh tham chiếu và kho bằng chứng được bảo vệ.
+Do not log passwords, private keys, or tokens as evidence. Use reference identifiers and protected evidence stores.
 
-### 5.2. Bản ghi tổng hợp cho một yêu cầu
+### 5.2. Summary record for one request
 
 ~~~text
 request_id
@@ -230,42 +230,42 @@ verification_state
 last_error_category
 ~~~
 
-Trạng thái tổng hợp có thể gồm:
+Aggregate statuses may include:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PENDING | Chưa bắt đầu hoặc chưa có kết quả |
-| IN_PROGRESS | Đang xử lý các đường truy cập |
-| PARTIAL | Một phần đã xác minh, còn điều kiện bắt buộc chưa đạt |
-| CONFIRMED | Đủ bằng chứng cho mọi điều kiện bắt buộc |
-| FAILED | Có hành động thất bại, cần xử lý tiếp |
-| UNKNOWN | Thiếu dữ liệu hoặc không đủ khả năng kết luận |
-| CANCELLED | Yêu cầu được hủy hợp lệ, có lý do và dấu vết |
+| `PENDING` | Not yet started or no results yet |
+| `IN_PROGRESS` | Processing access paths |
+| `PARTIAL` | Partially verified, mandatory conditions still unmet |
+| `CONFIRMED` | Sufficient evidence for all mandatory conditions |
+| `FAILED` | Action failed, requiring follow-up |
+| `UNKNOWN` | Insufficient data or unable to conclude |
+| `CANCELLED` | Request validly canceled with justification and audit trail |
 
-FAILED và UNKNOWN không làm nghĩa vụ thu hồi biến mất. Nếu quyền vẫn phải bị thu hồi, tuổi nghĩa vụ tiếp tục tăng cho đến khi có kết quả hoặc quyết định xử lý hợp lệ.
+`FAILED` and `UNKNOWN` do not make the revocation obligation vanish. If privileges still must be revoked, obligation age keeps climbing until an outcome or valid handling decision occurs.
 
-CANCELLED không phải kết quả thu hồi thành công. Báo riêng số lượng và lý do hủy để tránh dùng trạng thái này làm cách loại ca chậm khỏi thống kê.
+`CANCELLED` is not a successful revocation outcome. Report cancellation counts and reasons separately to avoid using this status to remove slow cases from statistics.
 
-### 5.3. Chất lượng dữ liệu thời gian
+### 5.3. Time data quality
 
-Đồng bộ đồng hồ và dùng timestamp có múi giờ hoặc UTC thống nhất. Nếu confirmed_at nhỏ hơn trigger_at, đánh dấu lỗi dữ liệu; không lấy trị tuyệt đối và không ép về 0.
+Synchronize clocks and use timestamps with time zones or unified UTC. If `confirmed_at` is earlier than `trigger_at`, flag a data error; do not take absolute values and do not clamp to 0.
 
-Cần xử lý các tình huống:
+Handle these cases:
 
-- Sự kiện trùng: gộp theo event_id hoặc khóa tương đương.
-- Retry: mỗi lần thử có attempt_id nhưng giữ nguyên request_id và trigger_at.
-- Sự kiện đến muộn: giữ cả thời điểm xảy ra và thời điểm nhận, sửa báo cáo theo chính sách công bố.
-- Sai thứ tự: tổng hợp theo nội dung và mốc hợp lệ, không chỉ theo thứ tự nhận.
-- Thay đổi phạm vi: ghi phiên bản và lý do; phát hiện thêm đường bắt buộc phải dẫn tới đánh giá lại kết luận.
-- Mất dữ liệu: biểu diễn là thiếu bằng chứng, không coi khoảng trống là thành công.
+- Duplicate events: deduplicate by `event_id` or equivalent key.
+- Retries: each try gets an `attempt_id` while retaining the same `request_id` and `trigger_at`.
+- Late-arriving events: retain both occurrence and receipt timestamps, revising reports per published policy.
+- Out-of-order events: aggregate by content and valid milestones, not merely arrival order.
+- Scope changes: record version and reason; discovering extra mandatory paths must trigger re-evaluation of conclusions.
+- Lost data: represent as missing evidence, never treat gaps as success.
 
-Đồng hồ đơn điệu hữu ích cho thời lượng cục bộ trong một tiến trình. Đo giữa nhiều hệ thống vẫn cần timestamp có nguồn và chất lượng đồng bộ được kiểm soát.
+Monotonic clocks help measure local durations inside one process. Cross-system measurement still requires sourced timestamps with controlled synchronization quality.
 
-## 6. Tính toán ở mức yêu cầu và mức nhóm
+## 6. Computing at request level and group level
 
-### 6.1. Phân rã để tìm nguyên nhân chậm
+### 6.1. Decomposition to diagnose delays
 
-Các đoạn thời gian hỗ trợ phân tích:
+Time segments supporting diagnosis:
 
 ~~~text
 Ingestion_delay   = received_at - trigger_at
@@ -274,229 +274,229 @@ Execution_span    = last_action_at - started_at
 Verification_span = confirmed_at - last_action_at
 ~~~
 
-Nếu thực thi và xác minh diễn ra xen kẽ hoặc song song, đây chỉ là cách chia theo các mốc đã chọn. Muốn tìm nút thắt cần xem timeline từng nhánh. Không cộng thời gian của các nhánh chạy song song thành thời gian đầu cuối.
+If execution and verification overlap or run in parallel, this only splits by chosen milestones. To locate bottlenecks, inspect per-branch timelines. Do not sum durations of parallel branches into end-to-end duration.
 
-Ví dụ, hai connector cùng chạy trong bốn phút không tạo ra tám phút TTR. Thời điểm hoàn tất phụ thuộc nhánh kết thúc cuối cùng và thời gian xác minh sau đó.
+For example, two connectors running concurrently for four minutes do not yield an eight-minute TTR. Completion time depends on the slowest finishing branch and subsequent verification time.
 
-### 6.2. Trung bình, trung vị và phân vị
+### 6.2. Mean, median, and percentiles
 
-Với các ca đã xác minh hoàn tất, nên xem đồng thời:
+For verified-complete cases, examine together:
 
-- Trung vị: thời gian điển hình.
-- p95 hoặc p99: phần đuôi phân phối.
-- Giá trị lớn nhất: ca hoàn tất chậm nhất.
-- Số ca: mức độ đại diện của thống kê.
+- Median: typical duration.
+- p95 or p99: tail of the distribution.
+- Maximum: slowest completed case.
+- Case count: statistical representativeness.
 
-Có 20 ca hoàn tất: 18 ca mất hai phút, một ca mất 20 phút và một ca mất 40 phút.
+Suppose 20 cases completed: 18 took two minutes, one took 20 minutes, and one took 40 minutes.
 
 ~~~text
-Trung bình = (18 × 2 + 20 + 40) / 20 = 4,8 phút
-Trung vị   = 2 phút
-p95        = 20 phút, nếu dùng nearest-rank
-Tối đa     = 40 phút
+Mean   = (18 × 2 + 20 + 40) / 20 = 4.8 minutes
+Median = 2 minutes
+p95    = 20 minutes, using nearest-rank
+Max    = 40 minutes
 ~~~
 
-Theo nearest-rank, vị trí p95 trong dãy tăng dần là ceil(0,95 × 20) = 19. Công cụ khác có thể dùng phép nội suy khác; thống nhất phương pháp trước khi so sánh dashboard.
+Using nearest-rank, the p95 position in ascending order is `ceil(0.95 × 20) = 19`. Different tools may use different interpolation methods; standardize the method before comparing dashboards.
 
-Trung bình 4,8 phút che khuất hai ca chậm. Nhưng ngay cả p95 cũng chưa phản ánh ca chưa hoàn tất nếu dữ liệu chỉ gồm những yêu cầu đã đóng.
+The 4.8-minute mean conceals the two slow cases. Even p95 fails to reflect incomplete cases if the dataset includes only closed requests.
 
-Không lấy trung bình các p95 theo nhóm để tạo p95 toàn hệ thống. Cần tổng hợp lại quan sát phù hợp hoặc gộp histogram theo một phương pháp nhất quán.
+Do not average per-group p95s to create a system-wide p95. Aggregate underlying observations appropriately or merge histograms using a consistent method.
 
-### 6.3. Ca chưa hoàn tất không có TTR hoàn tất
+### 6.3. Incomplete cases have no completed TTR
 
-Giả sử ngoài 20 ca trên còn một yêu cầu chưa xác minh sau 90 phút.
+Suppose besides those 20 cases, one request remains unverified after 90 minutes.
 
-Không ghi TTR của yêu cầu này bằng 0. Cũng không kết luận “mọi yêu cầu được thu hồi trong tối đa 40 phút”, vì 40 phút chỉ là tối đa của nhóm đã hoàn tất.
+Do not record this request's TTR as 0. Also do not conclude "all requests are revoked in at most 40 minutes," since 40 minutes is only the maximum of completed cases.
 
-Tại thời điểm báo cáo:
+At reporting time:
 
 ~~~text
-open_age = report_time - trigger_at = 90 phút
-TTR hoàn tất = chưa xác định
+open_age      = report_time - trigger_at = 90 minutes
+Completed TTR = undetermined
 ~~~
 
-Open age đo thời gian nghĩa vụ chưa được xác nhận hoàn tất. Nó không chứng minh quyền còn hoạt động trong toàn bộ khoảng đó: có thể điểm thực thi đã chặn nhưng telemetry bị hỏng. Cả việc chưa thu hồi và việc chưa xác minh đều cần được xử lý, với nguyên nhân riêng.
+`open_age` measures how long the obligation has remained unconfirmed. It does not prove privilege stayed active throughout that entire span: enforcement points may have blocked access while telemetry broke. Both unrevoked privileges and unverified status require resolution, with distinct root causes.
 
-Trong phân tích thời gian đến sự kiện, đây là quan sát bị kiểm duyệt phải. Với dashboard vận hành cơ bản, hãy ghi rõ “phân vị trên ca đã hoàn tất”, đi kèm số ca mở, tuổi ca mở lớn nhất và mức đầy đủ bằng chứng. Không tự gán một thời lượng hoàn tất giả cho dữ liệu chưa biết.
+In time-to-event analysis, this is a right-censored observation. For basic operational dashboards, explicitly label "percentiles over completed cases," accompanied by open case count, max open age, and evidence completeness. Do not assign fabricated completion durations to unknown data.
 
-### 6.4. Tỷ lệ đáp ứng mục tiêu cần mẫu số rõ ràng
+### 6.4. Target attainment rate requires a clear denominator
 
-Giả sử mỗi yêu cầu có mục tiêu S giây. Tại thời điểm báo cáo R:
+Suppose each request has target `S` seconds. At reporting timestamp `R`:
 
 ~~~text
-Eligible = các yêu cầu trong cohort có trigger_at + S <= R
+Eligible = requests in cohort with trigger_at + S <= R
 
-On_time = các yêu cầu thuộc Eligible có xác minh hợp lệ
-          và confirmed_at <= trigger_at + S
+On_time  = requests in Eligible with valid verification
+           and confirmed_at <= trigger_at + S
 
 On_time_rate = count(On_time) / count(Eligible)
 ~~~
 
-Ca mở, lỗi hoặc thiếu bằng chứng sau deadline vẫn thuộc mẫu số, trừ khi có quy tắc loại trừ hợp lệ đã công bố và báo cáo riêng.
+Open, failed, or evidence-missing cases past deadline stay in the denominator unless covered by a published, valid exclusion rule reported separately.
 
-Yêu cầu chưa tới deadline được ghi “đang trong cửa sổ mục tiêu”; không coi là đã thành công hoặc đã trễ. Nếu Eligible rỗng, hiển thị N/A thay vì 100%.
+Requests not yet past deadline are marked "within target window"; do not treat them as succeeded or late. If `Eligible` is empty, display `N/A` instead of 100%.
 
-Ví dụ có 100 yêu cầu đã tới deadline:
+Example with 100 requests past deadline:
 
-| Kết quả | Số ca | Tính đúng hạn? |
+| Outcome | Cases | Counted on time? |
 |---|---:|---|
-| Xác minh trước hoặc đúng deadline | 92 | Có |
-| Hoàn tất sau deadline | 4 | Không |
-| Còn mở sau deadline | 3 | Không |
-| Chưa biết kết quả do thiếu telemetry | 1 | Không |
+| Verified before or at deadline | 92 | Yes |
+| Completed after deadline | 4 | No |
+| Still open past deadline | 3 | No |
+| Undetermined outcome due to missing telemetry | 1 | No |
 
-Tỷ lệ đúng hạn là 92/100 = 92%. Có thể công bố phân vị trên 96 ca đã đóng, nhưng không dùng tập đó để xóa bốn ca chưa có kết luận khỏi tỷ lệ đúng hạn.
+The on-time rate is `92/100 = 92%`. You may publish percentiles on the 96 closed cases, but do not use that subset to drop the four inconclusive/open cases from the on-time rate.
 
-### 6.5. Chọn cohort phù hợp
+### 6.5. Choosing the right cohort
 
-Hai cách nhìn có mục đích khác nhau:
+Two views serve different purposes:
 
-- **Theo ngày phát sinh nghĩa vụ:** yêu cầu bắt đầu trong khoảng nào, đã được xử lý ra sao đến thời điểm chốt.
-- **Theo ngày hoàn tất:** các yêu cầu đóng trong khoảng nào, thời gian xử lý là bao lâu.
+- **By obligation origination time:** which requests began in a window, and how were they handled by cutoff.
+- **By completion time:** which requests closed in a window, and how long processing took.
 
-Báo cáo theo ngày hoàn tất giúp nhìn throughput nhưng có thể bỏ qua backlog. Báo cáo theo ngày phát sinh giúp thấy nghĩa vụ tồn đọng nhưng phải ghi thời điểm chốt và cách xử lý những yêu cầu chưa tới deadline.
+Completion-time reporting shows throughput but can miss backlogs. Origination-time reporting surfaces pending obligations, provided cutoff time and handling of requests not yet due are noted.
 
-Phân nhóm theo mức rủi ro, người/workload, sự cố/thường lệ và loại tài nguyên. Một nhóm đông với thao tác đơn giản có thể che lấp nhóm nhỏ chứa quyền quản trị rất nhạy cảm.
+Slice by risk tier, human/workload, incident/routine, and resource type. A high-volume group of simple actions can mask a small group containing highly sensitive administrative rights.
 
-## 7. Ví dụ xuyên suốt: thu hồi quyền nhà cung cấp
+## 7. End-to-end example: revoking vendor access
 
-Một nhà cung cấp kết thúc cửa sổ hỗ trợ sản xuất lúc 08:15. Phạm vi gồm grant PAM, khả năng mở phiên mới, phiên SSH hiện hữu và key của đường truy cập trực tiếp trên các máy chủ liên quan.
+A vendor finishes a production support window at 08:15. Scope covers PAM grants, new session creation, existing SSH sessions, and direct-access SSH keys on relevant servers.
 
-| Thời điểm | Sự kiện | Điều có thể kết luận |
+| Time | Event | What can be concluded |
 |---|---|---|
-| 08:15 | Cửa sổ hỗ trợ kết thúc | Nghĩa vụ thu hồi bắt đầu |
-| 08:16 | Bộ điều phối nhận sự kiện | Truyền sự kiện mất một phút |
-| 08:17 | Grant bị vô hiệu; xác minh không mở được phiên mới qua proxy | Đường mở phiên mới qua proxy bị chặn |
-| 08:20 | Phiên SSH qua proxy đã đóng, có xác nhận | Phần phiên qua proxy hoàn tất |
-| 08:25 | Key cũ được loại khỏi các máy chủ trong phạm vi | Thao tác cấu hình đã xong |
-| 08:27 | Xác minh trạng thái điểm thực thi và việc từ chối key cũ đạt yêu cầu | Mọi đường bắt buộc được xác minh |
+| 08:15 | Support window ends | Revocation obligation begins |
+| 08:16 | Orchestrator receives event | Event delivery took one minute |
+| 08:17 | Grant disabled; verified new proxy sessions fail | New proxy session path blocked |
+| 08:20 | Active SSH proxy session closed, confirmed | Proxy session layer complete |
+| 08:25 | Old key removed from in-scope hosts | Configuration changes finished |
+| 08:27 | Enforcement point state and old-key rejection verified | All mandatory paths verified |
 
-Kết quả:
+Results:
 
 ~~~text
-TTR_confirmed = 08:27 - 08:15 = 12 phút
-Độ trễ tiếp nhận = 1 phút
-Chặn mở phiên mới qua proxy = 2 phút từ mốc kích hoạt
-Xử lý từ tiếp nhận đến xác minh đầy đủ = 11 phút
+TTR_confirmed = 08:27 - 08:15 = 12 minutes
+Ingestion delay = 1 minute
+New proxy session blocked = 2 minutes from trigger
+Handling from receipt to full verification = 11 minutes
 ~~~
 
-Nếu chỉ dùng sự kiện “grant revoked” lúc 08:17, dashboard sẽ báo hai phút và bỏ qua đường SSH trực tiếp.
+If using only the "grant revoked" event at 08:17, the dashboard would report two minutes and miss the direct SSH path.
 
-Giả sử mục tiêu minh họa là 10 phút, yêu cầu bị trễ hai phút. Cần xem xét tốc độ xử lý key và xác minh, không chuyển mốc bắt đầu sang 08:17 để làm kết quả đạt mục tiêu.
+Suppose the illustrative target is 10 minutes; the request missed target by two minutes. Examine key-removal and verification speed rather than shifting the start timestamp to 08:17 to make the result pass.
 
-### 7.1. Khi một máy chủ không thể xác minh
+### 7.1. When one host cannot be verified
 
-Nếu một máy chủ mất kết nối, yêu cầu chưa có đủ bằng chứng hoàn tất toàn phạm vi. Timeout từ lệnh kiểm tra không chứng minh key cũ bị từ chối.
+If one server loses connectivity, the request lacks sufficient full-scope completion evidence. A timeout from a check command does not prove the old key is rejected.
 
-Nếu có biện pháp cô lập được xác minh bao phủ máy chủ đó, ghi nhận containment theo đúng chính sách. Nghĩa vụ xử lý key và kiểm tra trước khi đưa máy trở lại vẫn cần tồn tại.
+If a verified isolation measure covers that server, record containment per policy. The obligation to remove the key and verify before returning the machine to service must still remain.
 
-### 7.2. Khi phát hiện tài nguyên ngoài inventory
+### 7.2. When an uninventoried resource is discovered
 
-Nếu sau khi đóng yêu cầu mới phát hiện một máy chủ khác chấp nhận key cũ:
+If after closing a request another server is found still accepting the old key:
 
-1. Bổ sung tài nguyên và bằng chứng vào phạm vi theo quy trình.
-2. Đánh giá lại kết luận hoàn tất, mở lại hoặc tạo nghĩa vụ liên kết theo chính sách.
-3. Điều chỉnh báo cáo và giữ lịch sử kết luận trước đó.
-4. Xử lý nguyên nhân thiếu inventory.
+1. Add the resource and evidence into scope per procedure.
+2. Re-evaluate completion conclusions, reopening or creating a linked obligation per policy.
+3. Revise reports and retain history of prior conclusions.
+4. Remediate the root cause of missing inventory.
 
-Không xóa dấu vết cũ và không giữ nguyên kết luận “đủ phạm vi” khi đã có bằng chứng trái ngược.
+Do not erase old audit trails and do not keep a "full scope satisfied" conclusion once contrary evidence exists.
 
-## 8. Đặt mục tiêu theo rủi ro và năng lực thực thi
+## 8. Setting targets by risk and execution capability
 
-Không có một con số TTR phù hợp cho mọi danh tính và tài nguyên.
+No single TTR number fits all identities and resources.
 
-Khi chọn mục tiêu, cần xét mức đặc quyền, độ nhạy cảm, nguyên nhân thu hồi, loại chủ thể, phiên đang mở, credential đã cấp, năng lực điểm thực thi và thời gian xác minh.
+When choosing targets, consider privilege level, sensitivity, revocation reason, principal type, open sessions, issued credentials, enforcement-point capabilities, and verification time.
 
-Một bảng mục tiêu minh họa:
+An illustrative target table:
 
-| Nhóm | Kết quả cần theo dõi | Mục tiêu ví dụ |
+| Group | Outcome to track | Example target |
 |---|---|---|
-| Sự cố trên hệ thống trọng yếu | Chặn hành động trong phạm vi bằng biện pháp khẩn cấp đã xác minh | Containment trong 5 phút |
-| Offboarding quản trị theo lịch | Thu hồi đủ entitlement, phiên và vật liệu liên quan | Xác minh revocation trong 15 phút |
-| Hết JIT thường lệ | Grant mất hiệu lực và xử lý phiên theo chính sách | Trong độ trễ cho phép đã công bố |
-| Workload chuyển credential | Credential cũ mất hiệu lực, workload chuyển đổi hoặc dừng có kiểm soát | Mục tiêu riêng theo quy trình chuyển đổi |
+| Incident on critical system | Block in-scope actions via verified emergency measures | Containment within 5 minutes |
+| Scheduled admin offboarding | Revoke all entitlements, sessions, and issued materials | Verified revocation within 15 minutes |
+| Routine JIT expiration | Grant expires and sessions handled per policy | Within published allowed lag |
+| Workload credential rollover | Old credential invalid, workload switched or cleanly stopped | Separate target per cutover workflow |
 
-Các con số không phải chuẩn tuân thủ. Cần đo thử để biết năng lực thực tế, khoảng trống và chi phí cải thiện.
+These numbers are not compliance standards. Pilot measurements are needed to understand actual capability, gaps, and improvement costs.
 
-### 8.1. Chuẩn bị trước với deadline đã biết
+### 8.1. Pre-staging for known deadlines
 
-Với offboarding theo lịch, có thể kiểm kê quyền, liệt kê phiên, kiểm tra connector và chuẩn bị phương án trước thời điểm có hiệu lực. Việc làm mất quyền thực tế vẫn theo lịch đã duyệt.
+For scheduled offboarding, teams can inventory privileges, list sessions, check connectors, and prepare plans prior to effective time. Actual privilege removal still occurs on the approved schedule.
 
-TTR được tính từ mốc nghĩa vụ có hiệu lực. Hoạt động chuẩn bị được ghi riêng; không tự đẩy mốc bắt đầu sớm hoặc muộn để đạt một kết quả mong muốn.
+TTR is measured from when the obligation takes effect. Preparation activities are tracked separately; do not shift the starting timestamp earlier or later to hit a desired number.
 
-### 8.2. Giới hạn kỹ thuật phải xuất hiện trong báo cáo
+### 8.2. Technical limits must appear in reports
 
-Nếu access token còn hạn tối đa 60 phút và điểm thực thi chưa có cơ chế chặn phù hợp, một mục tiêu thu hồi toàn bộ trong năm phút có khoảng trống thiết kế.
+If access tokens live up to 60 minutes and enforcement points lack a suitable revocation check, a five-minute target for full access removal has a design gap.
 
-Các hướng cải thiện có thể gồm giảm thời gian sống token, bổ sung kiểm tra trạng thái được điểm thực thi hỗ trợ, hoặc dùng biện pháp cô lập theo playbook. Cần đánh giá tác động vận hành và kiểm thử cơ chế đã chọn.
+Improvement paths may include shortening token lifetimes, adding enforcement-supported state checks, or applying playbook isolation controls. Assess operational impact and test chosen mechanisms.
 
-Chặn cấp token mới sau một phút không chứng minh token cũ đã mất khả năng truy cập. Không đổi nhãn phép đo của một hành động thành kết quả của toàn bộ yêu cầu.
+Blocking new token issuance after one minute does not prove old tokens lost access capability. Do not relabel one action's metric as the result of the entire request.
 
-### 8.3. Ngoại lệ phải có dấu vết
+### 8.3. Exceptions must leave an audit trail
 
-Một ngoại lệ vận hành cần có phạm vi, lý do, người có thẩm quyền, thời hạn và biện pháp bù đắp. Báo riêng ca có ngoại lệ và tác động tới mục tiêu.
+An operational exception requires scope, justification, authorized approver, expiration, and compensating controls. Report excepted cases and their target impact separately.
 
-Không âm thầm thu hẹp mẫu số hoặc tăng mục tiêu hồi tố sau khi một yêu cầu bị trễ.
+Do not silently narrow the denominator or raise targets retroactively after a request runs late.
 
-## 9. Cải thiện theo từng nguyên nhân chậm
+## 9. Improving by root cause of delay
 
-### 9.1. Chậm truyền sự kiện
+### 9.1. Slow event delivery
 
-Dấu hiệu: received_at trễ nhiều so với trigger_at nhưng các bước sau chạy nhanh.
+Symptom: `received_at` lags far behind `trigger_at` while subsequent steps run fast.
 
-Hướng cải thiện:
+Improvements:
 
-- Kết nối nguồn nhân sự, lịch nhà cung cấp và quản lý JIT với bộ điều phối.
-- Theo dõi sự kiện thất lạc, hàng đợi lỗi và thông điệp đến muộn.
-- Có đối soát định kỳ để phát hiện nghĩa vụ chưa được đưa vào hàng đợi.
-- Chuẩn bị trước đối với thời điểm đã biết.
+- Integrate HR systems, vendor schedules, and JIT management with the orchestrator.
+- Monitor dropped events, dead-letter queues, and late messages.
+- Run periodic reconciliation to catch obligations missing from queues.
+- Pre-stage for known deadlines.
 
-Không bỏ thời gian trước lúc PAM nhận sự kiện khỏi chỉ số đầu cuối chỉ vì nguồn thuộc đội khác.
+Do not omit time prior to PAM receiving the event from end-to-end metrics merely because the source belongs to another team.
 
-### 9.2. Chậm ở hàng đợi và quyết định
+### 9.2. Delays in queues and decisions
 
-Dấu hiệu: sự kiện đã nhận nhưng chưa bắt đầu hành động.
+Symptom: event received but actions have not started.
 
-Phân biệt việc đã được chính sách cho phép tự động với việc cần phê duyệt. Quy trình khẩn cấp có thể có tuyến quyết định riêng, được định nghĩa trước và lưu dấu vết.
+Separate actions auto-authorized by policy from those requiring human approval. Emergency workflows may use predefined, audited fast-track decision routes.
 
-Theo dõi năng lực hàng đợi, độ ưu tiên và đầu mối chịu trách nhiệm. Một ca quản trị trọng yếu không nên chìm trong hàng đợi các tác vụ thường lệ chỉ vì tất cả được xử lý cùng thứ tự.
+Monitor queue capacity, priority, and accountable owners. A critical administrative revocation must not get stuck behind routine tasks merely due to strict FIFO ordering.
 
-### 9.3. Chậm ở thực thi
+### 9.3. Slow execution
 
-Dấu hiệu: retry nhiều, tài nguyên chỉ cập nhật theo batch, phiên không đóng hoặc workload chưa chuyển credential.
+Symptom: frequent retries, batch-only resource updates, unclosed sessions, or workloads not switching credentials.
 
-Hướng cải thiện:
+Improvements:
 
-- Thiết kế hành động idempotent để retry an toàn.
-- Chạy song song các nhánh độc lập nếu cơ chế cho phép.
-- Đặt timeout, phân loại lỗi, backoff và chuyển người xử lý khi cần.
-- Kiểm kê đường trực tiếp, local admin và credential ngoài vault.
-- Dùng JIT/JEA để giảm quyền thường trực và phạm vi phải thu hồi.
-- Với workload, chuẩn bị khả năng đổi credential và quan sát việc dùng vật liệu cũ.
+- Design idempotent actions for safe retries.
+- Execute independent branches in parallel where mechanisms allow.
+- Set timeouts, error classification, backoff, and human escalation when needed.
+- Inventory direct paths, local admins, and out-of-vault credentials.
+- Use JIT/JEA to shrink persistent privileges and revocation blast radius.
+- For workloads, prepare credential rollover capability and watch for old-material usage.
 
-Thời hạn JIT không tự chứng minh mọi phiên đã mất hiệu lực. JEA giới hạn hành động có thể làm, nhưng không thay thế vòng đời cấp và thu hồi quyền.
+JIT expiration does not by itself prove every session lost effectiveness. JEA restricts allowable actions, but does not replace grant and revocation lifecycles.
 
-Đối với credential dịch vụ, cần phân biệt hai kết quả: loại bỏ khả năng dùng credential cũ và duy trì workload hợp lệ bằng credential mới. Nếu quy trình cho phép một thời gian chồng lấn credential, thời gian cũ vẫn được chấp nhận phải được phản ánh trong phép đo phù hợp.
+For service credentials, separate two outcomes: eliminating use of old credentials and keeping valid workloads running with new credentials. If processes permit a credential overlap window, the time old credentials remain accepted must be reflected appropriately in metrics.
 
-### 9.4. Chậm ở xác minh
+### 9.4. Slow verification
 
-Dấu hiệu: thao tác báo thành công sớm nhưng phải chờ lâu mới có đủ bằng chứng.
+Symptom: actions report success early, yet gathering sufficient evidence takes a long time.
 
-Hướng cải thiện:
+Improvements:
 
-- Quy định bằng chứng theo loại đường truy cập.
-- Thu thập trạng thái điểm thực thi và trạng thái phiên.
-- Điều chỉnh tần suất kiểm tra theo rủi ro và giới hạn tải.
-- Có phương án xác minh độc lập khi telemetry chính hỏng.
-- Bảo vệ tài khoản, kênh và dữ liệu dùng cho xác minh.
+- Specify required evidence per access-path type.
+- Collect enforcement-point state and session state.
+- Tune check frequency to risk and load limits.
+- Maintain independent verification options when primary telemetry fails.
+- Protect accounts, channels, and data used for verification.
 
-Một lần gọi API lỗi do mạng không chứng minh quyền đã bị thu hồi. Một phép thử bằng tài khoản mẫu cũng không tự chứng minh quyền của danh tính thật đã hết, nếu không có bằng chứng cấu hình và phạm vi tương đương.
+An API call failing due to network issues does not prove privileges were revoked. A probe using a sample account also does not prove the real identity's privileges ended without evidence of equivalent configuration and scope.
 
-Không phát lại credential thật tùy tiện lên hệ thống sản xuất. Chọn phương thức xác minh đã được quy định, sử dụng dữ liệu ít nhạy cảm nhất đủ để kết luận.
+Do not arbitrarily replay real credentials against production systems. Choose defined verification methods using the least sensitive data sufficient to conclude.
 
-## 10. Logic tổng hợp trạng thái minh họa
+## 10. Illustrative state aggregation logic
 
-Thuật toán sau mô tả việc tổng hợp bằng chứng, không phải API của một sản phẩm:
+The algorithm below describes evidence aggregation, not a product API:
 
 ~~~text
 on_event(event):
@@ -532,104 +532,104 @@ on_event(event):
     publish_aggregate_without_secrets(request)
 ~~~
 
-Một hệ thống thực tế cần lưu lịch sử, xử lý sự kiện đến muộn và điều chỉnh báo cáo đã công bố. Không âm thầm xóa kết luận trước đó khi yêu cầu bị mở lại.
+A real system must retain history, handle late-arriving events, and issue revisions for published reports. Do not silently erase prior conclusions when a request reopens.
 
-Điều kiện hoàn tất không nên chỉ là “số connector trả thành công bằng số connector đã gọi”. Điều đó bỏ qua connector chưa được gọi, đường chưa có trong inventory và khác biệt giữa cập nhật cấu hình với hiệu lực thực thi.
+Completion criteria should not simply be "connectors returning success equals connectors called." That misses uncalled connectors, paths missing from inventory, and the gap between config updates and runtime enforcement.
 
-## 11. Dashboard và cảnh báo
+## 11. Dashboards and alerting
 
-Dashboard cần trả lời ba câu hỏi: nhanh đến đâu, còn nghĩa vụ nào chưa xong và có đủ bằng chứng để tin kết quả không?
+Dashboards must answer three questions: how fast, which obligations remain incomplete, and whether sufficient evidence exists to trust results.
 
-| Nhóm | Chỉ số gợi ý | Mục đích |
+| Group | Suggested metrics | Purpose |
 |---|---|---|
-| Ca đã hoàn tất | Trung vị, p95, tối đa, số ca | Nhìn phân phối thời gian |
-| Đáp ứng mục tiêu | Tỷ lệ đúng hạn trên cohort đã tới deadline | Giữ ca mở và ca lỗi trong bức tranh |
-| Tồn đọng | Ca mở, ca quá hạn, tuổi lớn nhất | Tìm nghĩa vụ cần xử lý |
-| Chất lượng xác minh | Ca thiếu bằng chứng, đường chưa rõ | Đánh giá độ tin cậy |
-| Nguyên nhân | Tiếp nhận, hàng đợi, connector, phiên, token, xác minh | Chọn hành động cải thiện |
-| Phân nhóm | Risk tier, người/workload, thường lệ/sự cố | Tránh che khuất nhóm rủi ro cao |
+| Completed cases | Median, p95, max, case count | View time distribution |
+| Target attainment | On-time rate over cohort past deadline | Keep open and failed cases in view |
+| Backlog | Open cases, overdue cases, max open age | Spot obligations needing action |
+| Verification quality | Cases lacking evidence, unknown paths | Assess reliability |
+| Bottlenecks | Ingestion, queue, connector, session, token, verification | Select improvement actions |
+| Segmentation | Risk tier, human/workload, routine/incident | Prevent masking high-risk cohorts |
 
-Một cảnh báo có thể chứa:
+An alert might contain:
 
 ~~~text
-Yêu cầu: rvk-example-027
-Nhóm: quản trị sản xuất
-Mốc bắt đầu: 08:15
+Request: rvk-example-027
+Group: production administration
+Trigger time: 08:15
 Deadline: 08:25
-Trạng thái: PARTIAL
-Đã xác minh: 3/4 đường bắt buộc
-Còn thiếu: direct-ssh tại một điểm thực thi
-Lỗi gần nhất: chưa có xác nhận trạng thái đích
-Đầu mối xử lý: đội vận hành tài nguyên
-Tham chiếu bằng chứng: evidence-example-027
+Status: PARTIAL
+Verified: 3/4 mandatory paths
+Missing: direct-ssh at one enforcement point
+Latest error: missing target state confirmation
+Assignee: resource operations team
+Evidence ref: evidence-example-027
 ~~~
 
-Cần có người hoặc đội chịu trách nhiệm, cơ chế chuyển cấp và hành động tiếp theo. Một cảnh báo “p95 tăng” không thay thế cảnh báo cho ca quản trị trọng yếu đang quá hạn.
+Include an accountable owner, escalation path, and next action. A "p95 increased" alert does not replace alerting on an overdue critical administrative revocation.
 
-Không đưa request ID, session ID hoặc từng danh tính vào mọi nhãn metric có số lượng giá trị rất lớn. Dùng chiều tổng hợp cần thiết cho metric; giữ dữ liệu tra cứu chi tiết trong hệ thống sự kiện có kiểm soát truy cập.
+Do not put high-cardinality request IDs, session IDs, or individual identities into every metric label. Use necessary aggregate dimensions for metrics; keep detailed lookup records in an access-controlled event store.
 
-## 12. Các lỗi đo thường gặp
+## 12. Common measurement errors
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Error | Why wrong | Remediation |
 |---|---|---|
-| Kết thúc ở lúc API tiếp nhận lệnh | Chưa chứng minh hiệu lực | Tách command accepted và revocation confirmed |
-| Chỉ kiểm tra đăng nhập mới | Phiên cũ có thể còn chạy | Bao phủ phiên theo phạm vi |
-| Chỉ chặn vault | Credential đã lấy có thể còn dùng được | Kiểm tra tại hệ thống đích |
-| Reset mốc sau retry | Che tổng thời gian tồn đọng | Giữ request gốc, tách attempt |
-| Loại ca mở và ca lỗi | Tạo thiên lệch về ca thành công | Báo backlog và mẫu số đầy đủ |
-| Coi timeout là bị từ chối | Không phân biệt lỗi kết nối và mất quyền | Xác minh đúng nguyên nhân |
-| Thu hẹp phạm vi khi gặp máy khó | Nghĩa vụ ban đầu chưa được đáp ứng | Version hóa phạm vi và báo ngoại lệ |
-| Lấy trung bình các p95 | Không tạo được p95 chung | Tổng hợp quan sát hoặc histogram phù hợp |
-| Coi TTR thấp là PAM tốt toàn diện | Không chứng minh inventory hay phát hiện đầy đủ | Xem cùng độ bao phủ, least privilege và chất lượng phát hiện |
+| Stopping at API acceptance timestamp | Does not prove runtime effect | Separate command accepted and revocation confirmed |
+| Checking only new logins | Old sessions may keep running | Cover sessions within scope |
+| Blocking only the vault | Checked-out credentials may remain usable | Check at target systems |
+| Resetting start timestamp on retry | Masks total open duration | Retain original request, track attempts separately |
+| Dropping open and failed cases | Biases toward successful cases | Report backlog and full denominator |
+| Treating timeout as access denied | Confuses connectivity error with lost privilege | Verify actual cause |
+| Shrinking scope on hard-to-reach machines | Original obligation remains unmet | Version scope and report exceptions |
+| Averaging per-group p95s | Does not yield overall p95 | Pool observations or merge histograms properly |
+| Treating low TTR as complete PAM health | Does not prove complete inventory or detection | Read alongside coverage, least privilege, and detection quality |
 
-TTR phải được xem cùng mức đầy đủ của inventory. Thu hồi rất nhanh trên một tập chỉ bao phủ một phần tài nguyên không chứng minh rằng mọi đường truy cập đã an toàn.
+TTR must be read alongside inventory completeness. Very fast revocation over a subset covering only partial resources does not prove all access paths are safe.
 
-## 13. Bài tập áp dụng
+## 13. Practice exercises
 
-### Bài tập 1: Tính theo đường cuối cùng
+### Exercise 1: Computing from the slowest path
 
-Yêu cầu có hiệu lực lúc 14:00, được tiếp nhận lúc 14:01. Grant PAM được xác minh vô hiệu lúc 14:02, phiên cơ sở dữ liệu kết thúc lúc 14:04 và credential cũ bị từ chối lúc 14:09.
+A request takes effect at 14:00 and is received at 14:01. PAM grant disablement is verified at 14:02, database session termination at 14:04, and old credential rejection at 14:09.
 
-**Câu hỏi:** TTR đầu cuối và thời gian từ tiếp nhận là bao nhiêu?
+**Question:** What are the end-to-end TTR and time from receipt?
 
-**Gợi ý giải:** TTR đầu cuối là chín phút; từ tiếp nhận đến xác minh đầy đủ là tám phút. Không dùng mốc vô hiệu grant để đóng toàn yêu cầu vì hai điều kiện khác chưa hoàn tất.
+**Solution hint:** End-to-end TTR is nine minutes; from receipt to full verification is eight minutes. Do not use grant disablement timestamp to close the whole request because two other conditions were incomplete.
 
-### Bài tập 2: Thiếu một máy chủ
+### Exercise 2: Missing one server
 
-Trong phạm vi có 10 máy chủ. Chín máy đã xác minh key cũ bị từ chối. Máy thứ mười mất kết nối và lệnh quản trị timeout.
+There are 10 servers in scope. Nine verified the old key is rejected. The tenth server lost connectivity and the admin check timed out.
 
-**Câu hỏi:** Có thể ghi CONFIRMED không?
+**Question:** Can this be marked `CONFIRMED`?
 
-**Gợi ý giải:** Chưa đủ bằng chứng. Timeout không chứng minh key bị từ chối. Giữ trạng thái chưa hoàn tất, xác định đường thiếu bằng chứng và dùng phương án xác minh hoặc cô lập hợp lệ. Không giảm phạm vi xuống chín máy chỉ để đóng yêu cầu.
+**Solution hint:** Insufficient evidence. A timeout does not prove the key is rejected. Keep status incomplete, identify the path lacking evidence, and apply valid verification or isolation measures. Do not shrink scope to nine machines just to close the request.
 
-### Bài tập 3: Mẫu số của tỷ lệ đúng hạn
+### Exercise 3: Denominator of on-time rate
 
-Có 50 yêu cầu đã tới deadline: 43 ca đúng hạn, bốn ca hoàn tất trễ, hai ca mở và một ca thiếu telemetry.
+50 requests have passed deadline: 43 on time, four completed late, two open, and one missing telemetry.
 
-**Câu hỏi:** Tỷ lệ đúng hạn là bao nhiêu?
+**Question:** What is the on-time rate?
 
-**Gợi ý giải:** 43/50 = 86%. Hai ca mở và một ca thiếu telemetry vẫn trong mẫu số. Phân vị trên 47 ca đã đóng là báo cáo khác và phải được ghi rõ.
+**Solution hint:** `43/50 = 86%`. The two open cases and one missing-telemetry case remain in the denominator. Percentiles across the 47 closed cases are a separate report and must be labeled clearly.
 
-### Bài tập 4: Token còn hiệu lực
+### Exercise 4: Still-valid tokens
 
-Access token còn hạn 30 phút; điểm thực thi chưa có cơ chế chặn token đó. PAM ngăn cấp token mới sau một phút. Mục tiêu thu hồi toàn bộ khả năng truy cập là năm phút.
+Access tokens have 30 minutes remaining; the enforcement point lacks a mechanism to block that token. PAM blocks new token issuance after one minute. The target for full access removal is five minutes.
 
-**Câu hỏi:** Có được báo TTR một phút không?
+**Question:** Can a one-minute TTR be reported?
 
-**Gợi ý giải:** Không. Chỉ điều kiện ngăn cấp mới đã đạt. Cần xử lý khả năng dùng token cũ bằng cơ chế thực thi hoặc containment được chấp nhận và xác minh những phần còn lại. Nếu không đạt, báo khoảng trống đối với mục tiêu.
+**Solution hint:** No. Only preventing new issuance succeeded. Address old-token usability via enforcement controls or accepted containment, and verify remaining paths. If unmet, report the gap against the target.
 
-### Bài tập 5: Đọc báo cáo có phân vị đẹp
+### Exercise 5: Reading a report with a pretty percentile
 
-Dashboard ghi p95 là hai phút trên 200 yêu cầu hoàn tất. Cùng cohort có 12 yêu cầu đã quá hạn nhưng chưa xác minh, trong đó hai ca thuộc hệ thống trọng yếu.
+A dashboard reports p95 of two minutes across 200 completed requests. In the same cohort, 12 requests are overdue and unverified, including two on critical systems.
 
-**Câu hỏi:** Có thể kết luận quy trình đáp ứng tốt chỉ từ p95 không?
+**Question:** Can we conclude the process performs well solely from p95?
 
-**Gợi ý giải:** Chưa thể. Phải xem mẫu số, tuổi các ca mở, nhóm rủi ro và chất lượng bằng chứng. p95 của nhóm hoàn tất không đại diện cho nghĩa vụ đang tồn đọng.
+**Solution hint:** Not yet. Inspect the denominator, ages of open cases, risk tiers, and evidence quality. The p95 of completed cases does not represent pending obligations.
 
-## 14. Điểm cần giữ khi vận hành
+## 14. Operational principles to preserve
 
-Một giá trị Time to revoke chỉ đáng tin khi trả lời được bốn điều: bắt đầu từ đâu, bao phủ khả năng truy cập nào, kết thúc bằng bằng chứng gì và những ca chưa hoàn tất đang ở đâu trong báo cáo.
+A Time to revoke figure is trustworthy only when answering four things: where it starts, which access capabilities it covers, what evidence closes it, and where incomplete cases appear in the report.
 
-Trong PAM, thu hồi entitlement, ngăn cấp mới, kết thúc phiên và vô hiệu credential có liên quan nhưng không tự thay thế nhau. Đo từng phần để tìm nguyên nhân chậm; dùng điều kiện hoàn tất toàn phạm vi để xác nhận nghĩa vụ đã được xử lý.
+In PAM, revoking entitlements, blocking new issuance, terminating sessions, and invalidating credentials are related yet do not substitute for one another. Measure each stage to locate delays; use full-scope completion criteria to confirm the obligation is satisfied.
 
-Kết hợp TTR với kiểm kê quyền, least privilege, JIT/JEA, quản lý vault, luân chuyển credential và giám sát phiên giúp tổ chức giảm thời gian quyền đặc biệt còn tồn tại ngoài nhu cầu, đồng thời có bằng chứng phục vụ kiểm toán và ứng phó sự cố.
+Combining TTR with entitlement inventories, least privilege, JIT/JEA, vaulting, credential rotation, and session monitoring helps organizations reduce how long special privileges persist beyond need while supplying evidence for audits and incident response.

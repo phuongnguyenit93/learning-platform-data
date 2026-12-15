@@ -1,119 +1,119 @@
-# Logging review (Rà soát logging cho hệ thống xác thực)
+# Logging review (Reviewing logging for authentication systems)
 
-> **Chương:** Security review  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Security review  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — learn identity authentication principles from credentials, passwords, MFA, passkeys, and certificates through tokens, sessions, identity linking, and account recovery. Learners master modeling trust boundaries, preventing phishing, replay, and login abuse, and designing secure authentication flows.
 >
-> **Trọng tâm:** Đánh giá thiết kế và vận hành logging trong hệ thống xác thực; xác minh nguồn log, độ bao phủ, ngữ nghĩa, context identity, correlation, bảo vệ secret/PII, tính toàn vẹn, pipeline, quyền truy cập và retention; bảo đảm log hỗ trợ detection, điều tra và audit mà không trở thành nơi rò rỉ credential.
+> **Focus:** Evaluating logging design and operations in authentication systems; verifying log sources, coverage, semantics, identity context, correlation, secret/PII protection, integrity, pipelines, access control, and retention; ensuring logs support detection, investigation, and auditing without becoming a credential leak vector.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích mục tiêu của logging review và phân biệt application log, security event, audit record, metric và trace.
-2. Lập inventory nguồn log trong password, MFA, passkey, federation, token, session, recovery và workload authentication.
-3. Đánh giá độ bao phủ và chất lượng ngữ nghĩa của log theo từng authentication flow.
-4. Kiểm tra actor, subject, tenant, client, source, outcome và reason code có đáng tin hay không.
-5. Phát hiện password, OTP, token, cookie, private key và PII bị ghi vào log.
-6. Đánh giá log injection, redaction, structured logging, timestamp và correlation.
-7. Rà soát pipeline thu thập, vận chuyển, lưu trữ, integrity, access control và retention.
-8. Xác định log có đủ context để phát hiện credential stuffing, MFA fatigue, session abuse và account takeover.
-9. Kiểm tra khả năng truy vết sự cố qua IdP, RP, gateway, session service và downstream API.
-10. Xây dựng review finding có evidence, risk, owner và remediation; thiết kế test xác minh sau sửa.
+1. Explain the goals of logging review and distinguish application logs, security events, audit records, metrics, and traces.
+2. Inventory log sources across password, MFA, passkey, federation, token, session, recovery, and workload authentication.
+3. Evaluate log coverage and semantic quality for each authentication flow.
+4. Verify whether actor, subject, tenant, client, source, outcome, and reason codes are trustworthy.
+5. Detect passwords, OTPs, tokens, cookies, private keys, and PII written to logs.
+6. Assess log injection, redaction, structured logging, timestamps, and correlation.
+7. Review collection, transport, storage, integrity, access control, and retention pipelines.
+8. Determine whether logs provide sufficient context to detect credential stuffing, MFA fatigue, session abuse, and account takeover.
+9. Verify incident traceability across IdPs, RPs, gateways, session services, and downstream APIs.
+10. Write review findings with evidence, risk, owners, and remediations; design post-fix verification tests.
 
-## 1. Logging review là gì?
+## 1. What is a logging review?
 
-**Logging review (rà soát logging)** là hoạt động đánh giá có hệ thống cách ứng dụng và nền tảng tạo, truyền, xử lý, lưu trữ, bảo vệ và sử dụng log.
+**Logging review** is the systematic assessment of how applications and platforms generate, transmit, process, store, protect, and consume logs.
 
-Trong hệ thống authentication, logging review trả lời các câu hỏi:
+In authentication systems, logging review answers:
 
-- Hành động xác thực quan trọng có được ghi nhận không?
-- Log có nói rõ actor, subject, method, outcome và lý do không?
-- Nguồn log có phải thành phần có thẩm quyền không?
-- Có credential hoặc dữ liệu cá nhân bị ghi quá mức không?
-- Có thể nối một login flow qua nhiều service không?
-- Log có thể bị sửa, xóa hoặc truy cập trái phép không?
-- Pipeline có mất event khi broker hoặc storage lỗi không?
-- SOC có đủ context để điều tra và phản ứng không?
-- Log có được giữ đúng thời hạn và xóa theo policy không?
+- Are critical authentication actions recorded?
+- Do logs clearly state actor, subject, method, outcome, and reason?
+- Are log sources authoritative components?
+- Are credentials or personal data logged excessively?
+- Can a login flow be correlated across multiple services?
+- Can logs be altered, deleted, or accessed without authorization?
+- Does the pipeline drop events when brokers or storage fail?
+- Does the SOC have enough context to investigate and respond?
+- Are logs retained for the proper duration and deleted per policy?
 
-Logging review không chỉ kiểm tra một vài dòng log trong source code. Nó đánh giá toàn bộ lifecycle từ điểm phát sinh tới consumer và cách tổ chức dựa vào dữ liệu đó để vận hành bảo mật.
+Logging review is not just checking a few log lines in source code. It evaluates the entire lifecycle from generation to consumers and how the organization relies on that data for security operations.
 
-### Vì sao logging quan trọng với authentication?
+### Why Logging Matters for Authentication
 
-Một hệ thống có thể từ chối password sai nhưng nếu không ghi reason code, rate-limit decision hoặc source context thì khó phân biệt lỗi người dùng với brute force. Một session có thể bị revoke nhưng nếu không log kết quả và propagation tới API thì không thể chứng minh backend đã từ chối session cũ.
+A system may reject an incorrect password, yet without logging reason codes, rate-limit decisions, or source context, distinguishing user typos from brute force becomes difficult. A session may be revoked, yet without logging the outcome and API propagation, one cannot prove backends rejected the old session.
 
-Log tốt giúp:
+Good logging enables:
 
-- Phát hiện credential attack và hành vi bất thường.
-- Điều tra account takeover, session theft và recovery abuse.
-- Xác minh policy được thực thi.
-- Đo sức khỏe IdP, token service và session store.
-- Tìm cấu hình sai và lỗi vận hành.
-- Xác định phạm vi ảnh hưởng khi credential bị lộ.
-- Hỗ trợ audit và post-incident review.
+- Detecting credential attacks and anomalous behavior.
+- Investigating account takeovers, session theft, and recovery abuse.
+- Verifying policy enforcement.
+- Measuring the health of IdPs, token services, and session stores.
+- Spotting misconfigurations and operational errors.
+- Scoping impact when credentials leak.
+- Supporting audits and post-incident reviews.
 
-Log kém có thể gây hai hậu quả trái ngược: thiếu dữ liệu khiến không phát hiện được sự cố, hoặc ghi quá nhiều khiến credential/PII bị lộ.
+Poor logging creates two opposite failures: missing data that blinds detection, or excessive logging that leaks credentials and PII.
 
-## 2. Phân biệt application log, security event, audit record, metric và trace
+## 2. Distinguishing Application Logs, Security Events, Audit Records, Metrics, and Traces
 
-Các loại telemetry có thể cùng đi qua một nền tảng nhưng mục đích và yêu cầu khác nhau.
+Different telemetry types may traverse the same platform, yet their purposes and requirements differ.
 
-| Loại | Mục đích | Ví dụ | Điểm review |
+| Type | Purpose | Examples | Review Focus |
 | --- | --- | --- | --- |
-| **Application log** | Debug và vận hành ứng dụng. | Database timeout, invalid configuration. | Log level, context, secret leakage. |
-| **Security event** | Mô tả hành động/kết quả liên quan bảo mật. | Login failed, MFA denied. | Schema, source, outcome, correlation. |
-| **Audit record** | Bằng chứng về hành động/quyết định cần truy cứu. | Admin gỡ MFA cho account. | Provenance, integrity, retention, access. |
-| **Metric** | Đo số lượng/tỷ lệ/xu hướng. | Login failure rate. | Cardinality, aggregation, privacy. |
-| **Trace/span** | Theo dõi request qua nhiều service. | Login flow qua gateway và IdP. | Trace propagation, sampling, sensitive attributes. |
+| **Application log** | Debugging and operating applications. | Database timeout, invalid configuration. | Log level, context, secret leakage. |
+| **Security event** | Describing security-relevant actions/outcomes. | Login failed, MFA denied. | Schema, source, outcome, correlation. |
+| **Audit record** | Evidence of actions/decisions requiring accountability. | Admin removed MFA from an account. | Provenance, integrity, retention, access. |
+| **Metric** | Measuring counts/rates/trends. | Login failure rate. | Cardinality, aggregation, privacy. |
+| **Trace/span** | Following a request across services. | Login flow across gateway and IdP. | Trace propagation, sampling, sensitive attributes. |
 
-Một security event có thể được ghi vào log backend; audit record có thể được xuất thành event; metric có thể được tính từ log. Tuy nhiên, không nên mặc định debug log đáp ứng yêu cầu audit hoặc trace sampling không làm mất bằng chứng cần thiết.
+A security event may be emitted to an application log backend; an audit record may be exported as an event; metrics may be derived from logs. However, never assume debug logs satisfy audit requirements or that trace sampling preserves all required evidence.
 
-### Ví dụ
+### Example
 
-Khi người dùng đăng nhập thất bại:
+When a user login fails:
 
-- Application log có thể ghi authentication dependency timeout.
-- Security event ghi login failure với reason code.
-- Audit record ghi quyết định deny nếu policy yêu cầu.
-- Metric tăng counter login_failure.
-- Trace nối Gateway, Authentication API và Credential Store.
+- Application log records an authentication dependency timeout.
+- Security event records a login failure with a reason code.
+- Audit record captures the deny decision if policy requires.
+- Metric increments the `login_failure` counter.
+- Trace links the Gateway, Authentication API, and Credential Store.
 
-Mỗi dữ liệu trả lời một câu hỏi khác nhau. Review cần xác định nguồn nào là nguồn có thẩm quyền cho từng thông tin.
+Each artifact answers a different question. The review must identify the authoritative source for each piece of information.
 
-## 3. Phạm vi và mục tiêu review
+## 3. Review Scope and Objectives
 
-Trước khi xem log, xác định rõ hệ thống, luồng và rủi ro cần đánh giá.
+Before inspecting logs, clearly define the systems, flows, and risks to evaluate.
 
 ### Scope
 
-- Environment: local, test, staging, production.
-- Identity provider và relying party.
-- Web, mobile, API và service-to-service authentication.
-- Password, MFA, passkey, certificate, API key và token.
-- Session creation, refresh, logout và revoke.
-- Account linking, recovery và lifecycle.
-- Gateway, service mesh, message broker và downstream API.
-- SIEM, log platform, archive và alerting.
+- Environments: local, test, staging, production.
+- Identity providers and relying parties.
+- Web, mobile, API, and service-to-service authentication.
+- Passwords, MFA, passkeys, certificates, API keys, and tokens.
+- Session creation, refresh, logout, and revocation.
+- Account linking, recovery, and lifecycle.
+- Gateways, service meshes, message brokers, and downstream APIs.
+- SIEM, log platforms, archives, and alerting.
 
-### Review objectives
+### Review Objectives
 
-- **Coverage:** các hành động quan trọng có được ghi nhận?
-- **Accuracy:** log có phản ánh đúng điều đã xảy ra?
-- **Context:** có đủ actor, subject, tenant, method và outcome?
-- **Confidentiality:** secret và PII có được bảo vệ?
-- **Integrity:** log có thể bị sửa/xóa không?
-- **Availability:** log có truy cập được khi cần?
-- **Correlation:** có nối được các hop?
-- **Actionability:** SOC có dùng log để phát hiện và xử lý?
-- **Governance:** access, retention và ownership có rõ?
+- **Coverage:** are critical actions recorded?
+- **Accuracy:** do logs reflect what actually occurred?
+- **Context:** are actor, subject, tenant, method, and outcome clear?
+- **Confidentiality:** are secrets and PII protected?
+- **Integrity:** can logs be modified or deleted?
+- **Availability:** are logs accessible when needed?
+- **Correlation:** can hops be linked together?
+- **Actionability:** can the SOC detect and respond using these logs?
+- **Governance:** are access, retention, and ownership clear?
 
-### Tiêu chí ưu tiên
+### Prioritization Criteria
 
-Ưu tiên luồng có impact cao: admin authentication, recovery, MFA removal, token issuance, federation trust change, session revocation và workload credential. Không cần review mọi debug statement với cùng mức độ.
+Prioritize high-impact flows: admin authentication, recovery, MFA removal, token issuance, federation trust changes, session revocation, and workload credentials. Every debug statement does not need the same level of scrutiny.
 
-## 4. Inventory nguồn log và data flow
+## 4. Log Source Inventory and Data Flow
 
-Bước đầu tiên là lập danh sách nơi log được tạo và nơi log đi qua.
+The first step is listing where logs originate and where they travel.
 
 ~~~mermaid
 flowchart LR
@@ -133,73 +133,73 @@ flowchart LR
     SIEM --> SOC["SOC / investigation"]
 ~~~
 
-### Inventory nên ghi
+### Inventory Fields
 
-| Thành phần | Log cần xem | Owner |
+| Component | Logs to Inspect | Owner |
 | --- | --- | --- |
-| Browser/mobile | Client error và flow telemetry đã giảm nhạy cảm. | Client team. |
+| Browser/mobile | Client errors and sanitized flow telemetry. | Client team. |
 | Gateway | Request ID, route, auth result, upstream status. | Platform/edge. |
-| IdP | Authentication, MFA, federation, policy decision. | Identity team. |
-| Credential store | Verify result, lock/rate-limit decision; không ghi secret. | Identity/data team. |
-| Passkey/WebAuthn RP | Registration/authentication result và validation reason. | Application/identity team. |
-| Token service | Issue, refresh, revoke, introspection outcome. | Authorization team. |
-| Session service | Create, rotate, expire, revoke và propagation. | Session/platform team. |
-| API/resource server | Token validation và authorization outcome. | Service owner. |
+| IdP | Authentication, MFA, federation, policy decisions. | Identity team. |
+| Credential store | Verification results, lock/rate-limit decisions; never log secrets. | Identity/data team. |
+| Passkey/WebAuthn RP | Registration/authentication results and validation reasons. | Application/identity team. |
+| Token service | Issue, refresh, revoke, introspection outcomes. | Authorization team. |
+| Session service | Create, rotate, expire, revoke, and propagation. | Session/platform team. |
+| API/resource server | Token validation and authorization outcomes. | Service owner. |
 | Secret manager/CA | Secret access, certificate issue/renew/revoke. | Platform/security. |
-| SIEM/log store | Ingestion, normalization, query, export và retention. | Security operations. |
+| SIEM/log store | Ingestion, normalization, query, export, and retention. | Security operations. |
 
-### Data flow
+### Data Flow
 
-Với mỗi nguồn, xác định log được gửi trực tiếp hay qua agent/collector, có queue hay không, nơi redact, nơi enrich, nơi lưu và ai được query. Đánh dấu trust boundary, credential được dùng giữa các hop và điểm có thể drop hoặc duplicate event.
+For each source, determine whether logs are sent directly or via agents/collectors, whether queues exist, where redaction occurs, where enrichment happens, where logs are stored, and who can query them. Mark trust boundaries, credentials used across hops, and points where events may be dropped or duplicated.
 
-Không đọc các file cấu hình hoặc repository ngoài phạm vi được phê duyệt khi thực hiện review; inventory có thể được lập từ kiến trúc và artefact do owner cung cấp.
+Do not read configuration files or repositories outside the approved scope during a review; the inventory can be built from architectures and owner-provided artifacts.
 
-## 5. Coverage theo authentication lifecycle
+## 5. Coverage Across the Authentication Lifecycle
 
-Review cần đối chiếu các bước nghiệp vụ với event/log tương ứng.
+The review must map business steps to corresponding events/logs.
 
-| Flow | Những hành động cần có log |
+| Flow | Actions Requiring Logs |
 | --- | --- |
 | Account lifecycle | Create, activate, suspend, restore, deprovision. |
-| Password | Login attempt, verify result, change/reset, blocklist deny, lock/throttle. |
-| MFA | Enrollment, challenge create/deliver/approve/deny/expire, remove/recovery. |
+| Password | Login attempts, verification results, change/reset, blocklist denials, locks/throttles. |
+| MFA | Enrollment, challenge create/deliver/approve/deny/expire, removal/recovery. |
 | Passkey | Registration, assertion validation, credential add/remove/revoke. |
-| Certificate | Issue, renew, validation failure, revoke, trust update. |
-| Federation | Authorization request, callback result, issuer/audience/signature/state validation. |
-| Token | Issue, refresh, introspection, grant change, revoke, reuse detection. |
-| Session | Create, rotate, renew, timeout, logout, revoke và downstream deny. |
-| Recovery | Request, verification, approval, completion, channel change. |
+| Certificate | Issue, renew, validation failures, revocation, trust updates. |
+| Federation | Authorization requests, callback results, issuer/audience/signature/state validation. |
+| Token | Issue, refresh, introspection, grant changes, revocation, reuse detection. |
+| Session | Create, rotate, renew, timeout, logout, revocation, and downstream denies. |
+| Recovery | Request, verification, approval, completion, channel changes. |
 | Workload | Identity issuance, attestation, client authentication, rotation, deprovision. |
-| Administration | Policy, role, issuer, key và trust configuration change. |
+| Administration | Policy, role, issuer, key, and trust configuration changes. |
 
-### Coverage không chỉ là có log
+### Coverage Is More Than Event Presence
 
-Một event có thể tồn tại nhưng không đủ thông tin để dùng. Ví dụ log “login failed” không có method, reason category hoặc tenant reference có thể không hỗ trợ phân biệt password attack với IdP outage.
+An event may exist yet lack enough detail to be actionable. For instance, a log stating “login failed” without method, reason category, or tenant reference may not help separate a password attack from an IdP outage.
 
-Đánh giá coverage theo cả event presence và context completeness.
+Evaluate coverage on both event presence and context completeness.
 
-## 6. Chất lượng ngữ nghĩa và structured logging
+## 6. Semantic Quality and Structured Logging
 
-Log nên có cấu trúc ổn định để máy có thể phân tích và con người có thể hiểu.
+Logs need a consistent structure so machines can parse them and humans can understand them.
 
-### Field gợi ý
+### Suggested Fields
 
-- timestamp và timezone.
-- severity/log level.
-- service, environment và version.
-- event_type hoặc action.
-- actor_ref và subject_ref.
-- tenant_ref.
-- auth_method.
-- outcome và reason_code.
-- request_id/correlation_id/trace_id.
-- source reference theo privacy policy.
-- policy_version.
-- duration và dependency status nếu liên quan.
+- `timestamp` and timezone.
+- Severity/log level.
+- Service, environment, and version.
+- `event_type` or action.
+- `actor_ref` and `subject_ref`.
+- `tenant_ref`.
+- `auth_method`.
+- `outcome` and `reason_code`.
+- `request_id`/`correlation_id`/`trace_id`.
+- Source reference per privacy policy.
+- `policy_version`.
+- Duration and dependency status when relevant.
 
-### Structured logging
+### Structured Logging
 
-Ưu tiên JSON hoặc schema tương đương thay vì ghép chuỗi không có field boundary.
+Prefer JSON or equivalent schemas over string concatenation lacking field boundaries.
 
 ~~~json
 {
@@ -218,382 +218,382 @@ Log nên có cấu trúc ổn định để máy có thể phân tích và con n
 }
 ~~~
 
-Ví dụ không chứa password, token, cookie hoặc email thô. Field names và vocabulary cần được thống nhất giữa producer và consumer.
+This example omits raw passwords, tokens, cookies, or emails. Field names and vocabularies must be consistent between producers and consumers.
 
-### Message không thay thế field
+### Messages Do Not Replace Fields
 
-Một message như “Login failed for user” không đủ nếu subject, reason, source và outcome chỉ nằm trong free text. Giữ message ngắn để con người đọc; dùng field riêng cho truy vấn và detection.
+A message like “Login failed for user” is insufficient if subject, reason, source, and outcome reside only inside free text. Keep messages concise for human readability; use dedicated fields for querying and detection.
 
-## 7. Identity context: actor, subject, client và tenant
+## 7. Identity Context: Actor, Subject, Client, and Tenant
 
-Một logging review cần kiểm tra hệ thống có phân biệt đúng các principal không.
+A logging review must verify that the system properly distinguishes principals.
 
-- **Actor:** principal thực hiện hành động.
-- **Subject:** account được xác thực hoặc bị tác động.
-- **Client/workload:** ứng dụng/service gửi request.
-- **Issuer:** bên phát hành identity assertion/token.
-- **Tenant:** phạm vi tổ chức.
-- **Producer:** service phát log.
-- **Source:** browser, device hoặc network context.
+- **Actor:** principal performing the action.
+- **Subject:** account being authenticated or acted upon.
+- **Client/workload:** application/service sending the request.
+- **Issuer:** party issuing the identity assertion/token.
+- **Tenant:** organizational scope.
+- **Producer:** service emitting the log.
+- **Source:** browser, device, or network context.
 
-### Ví dụ
+### Example
 
-Một helpdesk operator reset authenticator cho học viên:
+A helpdesk operator resets an authenticator for a learner:
 
-- Actor là operator.
-- Subject là học viên.
-- Client là Staff Console.
-- Producer là Identity Administration API.
-- Tenant là trường sở hữu account.
-- Target là authenticator reference.
+- Actor is the operator.
+- Subject is the learner.
+- Client is the Staff Console.
+- Producer is the Identity Administration API.
+- Tenant is the school owning the account.
+- Target is the authenticator reference.
 
-Nếu log chỉ ghi user_id của học viên, người review không biết ai đã thực hiện thay đổi.
+If logs record only the learner's `user_id`, reviewers cannot tell who performed the change.
 
 ### Trust
 
-Không lấy actor hoặc tenant từ request body/header do browser tự gửi. Identity context phải đến từ token/session/certificate đã xác minh hoặc từ gateway có trust relationship và integrity phù hợp.
+Never take actor or tenant from client-sent request bodies or headers. Identity context must come from verified tokens/sessions/certificates or from a gateway with proper trust relationships and integrity.
 
-## 8. Outcome, reason code và lỗi dependency
+## 8. Outcomes, Reason Codes, and Dependency Errors
 
-Log cần phân biệt thất bại xác thực với lỗi hạ tầng.
+Logs must distinguish authentication failures from infrastructure failures.
 
-### Outcome gợi ý
+### Suggested Outcomes
 
-- success
-- failure
-- denied
-- challenged
-- expired
-- cancelled
-- unavailable
-- pending
+- `success`
+- `failure`
+- `denied`
+- `challenged`
+- `expired`
+- `cancelled`
+- `unavailable`
+- `pending`
 
-### Reason code gợi ý
+### Suggested Reason Codes
 
-- invalid_credential
-- account_disabled
-- account_suspended
-- mfa_required
-- mfa_denied
-- challenge_expired
-- rate_limited
-- issuer_untrusted
-- audience_mismatch
-- signature_invalid
-- session_revoked
-- dependency_timeout
-- dependency_unavailable
-- policy_denied
-- internal_error
+- `invalid_credential`
+- `account_disabled`
+- `account_suspended`
+- `mfa_required`
+- `mfa_denied`
+- `challenge_expired`
+- `rate_limited`
+- `issuer_untrusted`
+- `audience_mismatch`
+- `signature_invalid`
+- `session_revoked`
+- `dependency_timeout`
+- `dependency_unavailable`
+- `policy_denied`
+- `internal_error`
 
-### Vì sao cần phân biệt?
+### Why Distinguish Them?
 
-Nếu database timeout được ghi thành invalid_credential, detection có thể tạo alert brute force sai và dashboard làm người vận hành hiểu nhầm chất lượng login. Nếu policy deny bị ghi thành internal error, team có thể bỏ sót việc policy đang chặn hợp lệ hoặc cấu hình sai.
+If a database timeout is logged as `invalid_credential`, detection rules may fire false brute-force alerts and dashboards will misrepresent login health. If a policy denial is logged as an internal error, teams may miss legitimate policy blocks or misconfigurations.
 
-Reason code nên ổn định, không lấy raw exception message hoặc stack trace làm giá trị chính.
+Reason codes should be stable; never use raw exception messages or stack traces as primary classification values.
 
-## 9. Log level và severity
+## 9. Log Levels and Severity
 
-Log level cần có quy ước nhất quán.
+Log levels require consistent conventions.
 
-| Level | Cách dùng gợi ý | Ví dụ |
+| Level | Suggested Use | Example |
 | --- | --- | --- |
-| TRACE | Chi tiết rất thấp, chỉ bật tạm thời. | Internal flow diagnostics đã redact. |
-| DEBUG | Debug phát triển/điều tra có kiểm soát. | Policy branch hoặc dependency timing. |
-| INFO | Hoạt động bình thường có ý nghĩa. | Session created, credential rotated. |
-| WARN | Bất thường hoặc điều kiện cần chú ý. | Repeated MFA denial, fallback attempted. |
-| ERROR | Thành phần không hoàn thành xử lý. | Session store write failed. |
-| FATAL/CRITICAL | Service không thể tiếp tục an toàn. | Key material unavailable khi ký token. |
+| `TRACE` | Very low-level detail, enabled only temporarily. | Redacted internal flow diagnostics. |
+| `DEBUG` | Controlled development/investigation debugging. | Policy branch or dependency timing. |
+| `INFO` | Normal meaningful activity. | Session created, credential rotated. |
+| `WARN` | Anomaly or condition needing attention. | Repeated MFA denial, fallback attempted. |
+| `ERROR` | Component failed to complete processing. | Session store write failed. |
+| `FATAL`/`CRITICAL` | Service cannot continue safely. | Key material unavailable for token signing. |
 
-Không dùng ERROR cho mọi login failure do người dùng nhập sai; đó có thể là security event với outcome failure nhưng không phải lỗi ứng dụng. Ngược lại, một authentication bypass không nên bị ghi ở DEBUG chỉ vì request trả HTTP 200.
+Do not use `ERROR` for every user-entered wrong password; that is a security event with outcome `failure`, not an application error. Conversely, an authentication bypass should not be logged at `DEBUG` merely because the request returned HTTP 200.
 
-### Log level không thay severity của incident
+### Log Level Does Not Equal Incident Severity
 
-Một event WARN không tự tương đương alert Medium. Severity phụ thuộc asset, exploitability, confidence và tác động. Detection engine cần logic riêng.
+A `WARN` event does not automatically equate to a Medium alert. Severity depends on assets, exploitability, confidence, and impact. Detection engines require dedicated logic.
 
-## 10. Secret leakage và redaction
+## 10. Secret Leakage and Redaction
 
-Đây là phần quan trọng nhất trong logging review. Log có thể được sao chép sang SIEM, ticket, chat, email, backup và máy phân tích; một secret bị ghi một lần có thể tồn tại lâu ở nhiều nơi.
+This is the most critical part of a logging review. Logs are often replicated to SIEMs, tickets, chats, emails, backups, and analyst workstations; a secret logged once can linger in many places.
 
-### Tuyệt đối không ghi trực tiếp
+### Never Log Directly
 
-- Password hoặc password reset token.
-- OTP, TOTP seed và recovery code.
-- Session cookie.
-- Access token, refresh token và bearer token.
-- Authorization code và PKCE verifier.
-- Private key, client secret và API key value.
-- Database password hoặc secret manager response.
-- Full SAML assertion/OIDC token nếu không có yêu cầu đặc biệt và bảo vệ tương ứng.
-- Raw Authorization header.
-- Request body có credential.
+- Passwords or password reset tokens.
+- OTPs, TOTP seeds, and recovery codes.
+- Session cookies.
+- Access tokens, refresh tokens, and bearer tokens.
+- Authorization codes and PKCE verifiers.
+- Private keys, client secrets, and API key values.
+- Database passwords or secret manager responses.
+- Full SAML assertions/OIDC tokens unless specifically required and protected accordingly.
+- Raw `Authorization` headers.
+- Request bodies containing credentials.
 
-### Các nguồn rò rỉ thường gặp
+### Common Leak Sources
 
-- Log toàn bộ HTTP request/response.
-- Exception chứa JDBC URL hoặc authentication header.
-- Debug dump của security context.
-- Tracing tự động capture header/query parameter.
-- Reverse proxy access log ghi query string.
-- Browser analytics ghi form field.
-- Test failure report chứa cookie hoặc OTP.
-- CI/CD debug log in toàn bộ environment.
-- Heap dump, crash dump và diagnostic bundle.
+- Logging full HTTP requests/responses.
+- Exceptions containing JDBC URLs or authentication headers.
+- Debug dumps of security contexts.
+- Auto-tracing capturing headers/query parameters.
+- Reverse proxy access logs recording query strings.
+- Browser analytics capturing form fields.
+- Test failure reports containing cookies or OTPs.
+- CI/CD debug logs printing entire environments.
+- Heap dumps, crash dumps, and diagnostic bundles.
 
-### Redaction strategy
+### Redaction Strategy
 
-- Allowlist field được phép log.
-- Redact ở nguồn trước khi gửi pipeline.
-- Chặn header nhạy cảm như Authorization, Cookie và Set-Cookie.
-- Loại bỏ query parameter có code/token/reset secret.
-- Không serialize object chứa credential.
-- Có unit test cho logger/serializer.
-- Scan log pipeline và sample export định kỳ.
-- Nếu secret đã lộ, xử lý như credential compromise: revoke/rotate và xác định bản sao.
+- Allowlist fields permitted in logs.
+- Redact at the source before entering the pipeline.
+- Block sensitive headers such as `Authorization`, `Cookie`, and `Set-Cookie`.
+- Strip query parameters containing codes/tokens/reset secrets.
+- Never serialize objects containing credentials.
+- Write unit tests for loggers/serializers.
+- Scan log pipelines and sample exports periodically.
+- If a secret leaks, treat it as a credential compromise: revoke/rotate and locate copies.
 
-Redaction ở cuối pipeline là lớp bổ sung, không thay thế việc ngăn secret đi vào log từ đầu.
+Redaction at the end of the pipeline is a supplementary layer, not a replacement for preventing secrets from entering logs at the source.
 
-## 11. PII minimization và privacy review
+## 11. PII Minimization and Privacy Review
 
-Log xác thực có thể chứa dữ liệu cá nhân và hành vi người dùng.
+Authentication logs may contain personal data and user behavioral patterns.
 
-### Dữ liệu cần cân nhắc
+### Data to Consider
 
 - Email, phone, username.
-- IP address và geolocation.
-- User agent và device fingerprint.
-- Tenant, role và group membership.
+- IP address and geolocation.
+- User agent and device fingerprint.
+- Tenant, role, and group membership.
 - Authentication history.
-- Risk score và behavioral signal.
+- Risk scores and behavioral signals.
 - Support/admin activity.
 
-### Câu hỏi review
+### Review Questions
 
-- Trường này phục vụ mục đích nào?
-- Có thể thay bằng reference hoặc network zone không?
-- Ai được truy cập?
-- Có cần lưu ở mọi event không?
-- Retention bao lâu?
-- Có cần pseudonymization?
-- Có thể export sang môi trường thấp hơn không?
-- Có thể liên kết ngược về người dùng không?
+- What purpose does this field serve?
+- Can it be replaced with a reference or network zone?
+- Who has access?
+- Must it be stored on every event?
+- What is the retention period?
+- Is pseudonymization required?
+- Can logs be exported to lower environments?
+- Can records be linked back to an individual?
 
 ### Pseudonymization
 
-Dùng subject reference hoặc HMAC pseudonym có key được quản lý riêng có thể giảm việc lộ identifier thô. Hash email không key dễ bị dò dictionary vì không gian giá trị nhỏ. Pseudonymization không phải anonymization nếu tổ chức vẫn có thể ánh xạ về người dùng.
+Using subject references or HMAC pseudonyms with separately managed keys reduces raw identifier exposure. Unkeyed hashes of emails are vulnerable to dictionary attacks due to small input spaces. Pseudonymization is not anonymization if the organization can still map back to individuals.
 
-## 12. Log injection và dữ liệu đầu vào không tin cậy
+## 12. Log Injection and Untrusted Input
 
-Attacker có thể đưa newline, delimiter hoặc control character vào username, URL, user agent hay error field để làm giả dòng log hoặc phá parser.
+Attackers can inject newlines, delimiters, or control characters into usernames, URLs, user agents, or error fields to forge log lines or break parsers.
 
-### Rủi ro
+### Risks
 
-- Forged log entry.
+- Forged log entries.
 - JSON/log parser confusion.
-- Terminal escape/control sequence.
-- SIEM query injection khi downstream xử lý không an toàn.
-- Alert title bị chèn nội dung gây hiểu nhầm.
+- Terminal escape/control sequences.
+- SIEM query injection if processed unsafely downstream.
+- Misleading content injected into alert titles.
 
-### Kiểm soát
+### Controls
 
-- Dùng structured logger có serializer đúng chuẩn.
+- Use structured loggers with proper serializers.
 - Escape control characters.
-- Giới hạn độ dài field.
-- Không nối input trực tiếp vào dòng log.
-- Chuẩn hóa Unicode theo policy.
-- Giữ raw input chỉ khi có mục đích và bảo vệ phù hợp.
-- Không dùng log field làm câu lệnh query động.
-- Kiểm thử CR/LF, delimiter, Unicode và chuỗi quá dài.
+- Limit field lengths.
+- Never concatenate untrusted input directly into log lines.
+- Normalize Unicode per policy.
+- Retain raw inputs only with justification and proper protection.
+- Never interpolate log fields into dynamic query strings.
+- Test CR/LF, delimiters, Unicode, and oversized strings.
 
-Ví dụ, username test có newline phải được serialize thành một field duy nhất, không tạo record giả thứ hai.
+For example, a test username containing newlines must serialize inside a single field without creating a second forged record.
 
-## 13. Timestamp, correlation và distributed tracing
+## 13. Timestamps, Correlation, and Distributed Tracing
 
-Một authentication flow có thể đi qua Gateway, RP, IdP, MFA provider, Session Service và API. Logging review cần xác minh có thể nối các record mà không lộ credential.
+An authentication flow can cross Gateway, RP, IdP, MFA provider, Session Service, and APIs. Logging review must verify records can be linked without leaking credentials.
 
-### Timestamp
+### Timestamps
 
-- Dùng UTC và định dạng chuẩn.
-- Có timezone rõ ràng.
-- Phân biệt occurred_at và recorded_at khi pipeline bất đồng bộ.
-- Đồng bộ clock giữa service, broker và storage.
-- Theo dõi clock skew và event đến muộn.
+- Use UTC and a standard format.
+- Include explicit timezone indicators.
+- Distinguish `occurred_at` and `recorded_at` in asynchronous pipelines.
+- Synchronize clocks across services, brokers, and storage.
+- Monitor clock skew and late-arriving events.
 
 ### Correlation
 
-Dùng request_id, interaction_id, correlation_id và trace_id theo mục đích. ID cần được tạo/kiểm soát ở boundary tin cậy và truyền theo policy.
+Use `request_id`, `interaction_id`, `correlation_id`, and `trace_id` per purpose. IDs should be generated/validated at trusted boundaries and propagated per policy.
 
-Không dùng access token, session cookie hoặc authorization code làm correlation ID. Không đưa email/username vào trace baggage nếu không cần.
+Never use access tokens, session cookies, or authorization codes as correlation IDs. Avoid placing emails/usernames in trace baggage unless needed.
 
 ### Sampling
 
-Trace sampling có thể bỏ qua request. Không dựa vào sampled trace làm nguồn duy nhất cho audit-critical action. Security event và audit record cần delivery policy riêng; trace phục vụ phân tích dependency và latency.
+Trace sampling can drop requests. Never rely on sampled traces as the sole source for audit-critical actions. Security events and audit records require dedicated delivery policies; traces serve dependency and latency analysis.
 
-## 14. Integrity và provenance của log
+## 14. Log Integrity and Provenance
 
-Log có thể bị giả mạo nếu producer không xác thực hoặc bị sửa ở storage.
+Logs can be forged if producers are unauthenticated or tampered with in storage.
 
 ### Provenance
 
-- Xác thực producer bằng workload identity/mTLS.
-- Ghi service, environment, build/version.
-- Broker ACL giới hạn publish theo topic.
-- Collector xác minh schema và producer.
-- Tenant context đến từ nguồn tin cậy.
-- Có event ID và sequence/reference phù hợp.
+- Authenticate producers via workload identity/mTLS.
+- Record service, environment, and build/version.
+- Broker ACLs restrict publishing by topic.
+- Collectors validate schemas and producers.
+- Tenant context comes from trusted sources.
+- Include event IDs and sequence/reference fields as needed.
 
 ### Integrity
 
-- Tách quyền append khỏi update/delete.
-- Dùng append-only hoặc immutable storage cho audit cần thiết.
-- Hash/sign batch hoặc checkpoint khi yêu cầu.
-- Lưu backup độc lập.
-- Audit việc thay đổi retention, key và access policy.
-- Kiểm tra gap, duplicate và bất thường ingestion.
+- Separate append permissions from update/delete permissions.
+- Use append-only or immutable storage for required audits.
+- Hash/sign batches or checkpoints where warranted.
+- Store backups independently.
+- Audit changes to retention, keys, and access policies.
+- Monitor for gaps, duplicates, and ingestion anomalies.
 
-Hash/signature giúp phát hiện sửa đổi khi key/anchor được bảo vệ; chúng không tự chứng minh event nguồn là đúng hoặc đầy đủ.
+Hashes/signatures detect tampering when keys/anchors are protected; they do not by themselves prove source events are accurate or complete.
 
-## 15. Pipeline reliability và log loss
+## 15. Pipeline Reliability and Log Loss
 
-Logging review cần xem log có đến nơi và đến đúng thời điểm không.
+Logging review must check whether logs arrive at their destination on time.
 
-### Failure mode
+### Failure Modes
 
-- Agent/collector bị dừng.
-- Broker unavailable hoặc queue đầy.
+- Agent/collector stops.
+- Broker unavailable or queue full.
 - Network partition.
-- Storage quota hết.
-- Schema mới bị consumer từ chối.
-- Retry tạo duplicate.
+- Storage quota exhausted.
+- New schema rejected by consumers.
+- Retries produce duplicates.
 - Out-of-order delivery.
-- Dead-letter queue không có owner.
-- Sampling/drop rule cấu hình sai.
-- Backpressure làm tăng latency.
+- Dead-letter queue lacks an owner.
+- Sampling/drop rules misconfigured.
+- Backpressure increases latency.
 
-### Kiểm soát
+### Controls
 
-- Durable buffer/outbox cho event quan trọng.
-- Retry có backoff và giới hạn.
-- Deduplication theo event ID.
-- Dead-letter queue có alert và quy trình xử lý.
-- Metric cho dropped event, queue lag và ingestion delay.
-- Schema compatibility test.
-- Replay có kiểm soát.
-- Capacity planning và retention budget.
+- Durable buffers/outboxes for critical events.
+- Bounded retries with backoff.
+- Deduplication by event ID.
+- Dead-letter queues with alerting and operational runbooks.
+- Metrics for dropped events, queue lag, and ingestion delay.
+- Schema compatibility tests.
+- Controlled replay workflows.
+- Capacity planning and retention budgets.
 
-Không để metrics/debug logging outage làm login thất bại nếu không cần thiết. Với audit-critical state change, cần durable write hoặc outbox theo policy; không âm thầm drop.
+Do not let metrics/debug logging outages break login unless policy dictates. For audit-critical state changes, use durable writes or outboxes per policy; never silently drop them.
 
-## 16. Access control cho log và audit
+## 16. Access Control for Logs and Audits
 
-Log thường chứa dữ liệu nhạy cảm và có thể cho phép dựng lại hoạt động của người dùng.
+Logs often hold sensitive information and allow reconstructing user activities.
 
-### Tách quyền
+### Separation of Duties
 
-- Application chỉ publish log của service mình.
-- Analyst query theo phạm vi được cấp.
-- Auditor có quyền read-only và scope rõ.
-- Export operator cần approval/purpose.
-- Storage administrator không mặc nhiên có quyền đọc nội dung.
-- Retention administrator không sửa record nghiệp vụ.
-- Break-glass access được ghi audit và review sau sử dụng.
+- Applications can publish only their own service logs.
+- Analysts query within authorized scopes.
+- Auditors receive read-only access with clear scope.
+- Export operators require approvals/justifications.
+- Storage administrators do not implicitly hold content read access.
+- Retention administrators cannot modify business records.
+- Break-glass access is audited and reviewed after use.
 
-### Review các đường truy cập
+### Access Paths to Review
 
-- Dashboard và SIEM search.
-- API query/export.
-- Object storage/archive.
-- Dead-letter queue.
-- Backup/replica.
-- Developer console và debug endpoint.
-- Support tooling và incident ticket.
-- Vendor/SaaS integration.
+- Dashboards and SIEM searches.
+- Query/export APIs.
+- Object storage/archives.
+- Dead-letter queues.
+- Backups/replicas.
+- Developer consoles and debug endpoints.
+- Support tooling and incident tickets.
+- Vendor/SaaS integrations.
 
-Audit cả query, export, quyền mới cấp và thay đổi retention. Tenant isolation phải áp dụng ở ingestion, query và export.
+Audit queries, exports, newly granted permissions, and retention changes. Tenant isolation must hold across ingestion, query, and export.
 
-## 17. Retention và lifecycle
+## 17. Retention and Lifecycle
 
-Không giữ mọi log vô thời hạn. Retention cần theo purpose, sensitivity, threat model và yêu cầu pháp lý/hợp đồng.
+Do not keep all logs forever. Retention must align with purpose, sensitivity, threat model, and legal/contractual obligations.
 
-### Phân lớp
+### Tiering
 
-- Hot: truy vấn gần thời gian thực và detection.
-- Warm: điều tra thường xuyên.
-- Archive: lưu dài hạn, ít truy cập.
-- Expired: hết hạn và được xử lý theo policy.
+- Hot: near-real-time querying and detection.
+- Warm: routine investigations.
+- Archive: long-term storage, infrequent access.
+- Expired: past retention and disposed per policy.
 
-### Review retention
+### Retention Review
 
-- Event family nào được giữ?
-- Thời hạn và lý do?
-- Backup/replica có cùng lifecycle không?
-- Legal hold được áp dụng thế nào?
-- Có thể xóa theo subject/request khi cần không?
-- Archive có integrity verification?
-- Export tạm có bị xóa sau thời hạn?
-- Ai phê duyệt thay đổi retention?
+- Which event families are retained?
+- Duration and rationale?
+- Do backups/replicas follow the same lifecycle?
+- How are legal holds applied?
+- Can subject/request deletions be performed when required?
+- Does archive storage include integrity verification?
+- Are temporary exports deleted after expiration?
+- Who approves retention changes?
 
-Không chọn thời hạn chỉ vì storage còn chỗ. Lưu quá lâu tăng privacy risk; lưu quá ngắn làm mất khả năng điều tra.
+Never pick retention periods simply because storage is available. Retaining too long increases privacy risk; retaining too briefly blinds investigations.
 
-## 18. Khả năng dùng log cho detection và incident response
+## 18. Usability of Logs for Detection and Incident Response
 
-Một log chỉ hữu ích khi có thể trả lời câu hỏi điều tra và hỗ trợ detection rule.
+Logs are useful only if they answer investigation questions and support detection rules.
 
-### Detection use case
+### Detection Use Cases
 
-| Use case | Log cần có |
+| Use Case | Required Logs |
 | --- | --- |
 | Brute force | Account reference, source, auth method, outcome, reason, time. |
-| Password spraying | Source, distinct account reference, tenant, time window. |
-| Credential stuffing | Failure/success sequence, device/network context, session event. |
-| MFA fatigue | Challenge create/deny/expire/approve và interaction reference. |
-| Recovery abuse | Recovery request, channel change, approval, completion. |
-| Session theft | Session create/use/revoke, context change, downstream request. |
-| Token misuse | Issuer, audience, client, scope summary, validation outcome. |
-| Federation attack | Issuer/key, state/nonce/PKCE or SAML validation result. |
+| Password spraying | Source, distinct account references, tenant, time window. |
+| Credential stuffing | Failure/success sequences, device/network context, session events. |
+| MFA fatigue | Challenge create/deny/expire/approve and interaction references. |
+| Recovery abuse | Recovery requests, channel changes, approvals, completions. |
+| Session theft | Session create/use/revoke, context changes, downstream requests. |
+| Token misuse | Issuer, audience, client, scope summary, validation outcomes. |
+| Federation attack | Issuer/key, state/nonce/PKCE or SAML validation results. |
 | Workload compromise | Principal, certificate/attestation, target service, scope. |
-| Privilege change | Actor, subject, before/after, approval và policy version. |
+| Privilege change | Actor, subject, before/after state, approval, and policy version. |
 
-### Detection quality
+### Detection Quality
 
-- Event có tới đúng nơi không?
-- Có field để group theo account/source/tenant?
-- Reason code có phân biệt credential failure và dependency outage?
-- Có correlation giữa login success và hành động sau login?
-- Alert có reference tới raw event/audit record?
-- Sampling có làm mất event cần detection?
-- Analyst có quyền query đúng scope?
+- Do events arrive at the right destination?
+- Are fields present to group by account/source/tenant?
+- Do reason codes distinguish credential failures from dependency outages?
+- Can login successes be correlated with post-login actions?
+- Do alerts link back to raw events/audit records?
+- Does sampling drop events needed for detection?
+- Do analysts hold permissions to query the right scope?
 
-Logging review không cần thiết kế mọi detection rule, nhưng phải xác định log có đủ dữ liệu và chất lượng để detection hoạt động.
+Logging review does not require writing every detection rule, yet it must verify logs have sufficient data and quality for detection to function.
 
-## 19. Review log configuration và deployment
+## 19. Reviewing Log Configuration and Deployment
 
-Log policy có thể đúng trong source nhưng bị vô hiệu hóa bởi cấu hình production.
+Logging policies can be correct in source code yet disabled by production configuration.
 
-### Kiểm tra
+### Checks
 
-- Log level theo environment.
+- Log levels per environment.
 - Sensitive header/body capture.
-- Proxy access log format.
-- Trace auto-instrumentation và baggage.
-- Sampling và drop filters.
-- Redaction configuration.
+- Proxy access log formats.
+- Trace auto-instrumentation and baggage.
+- Sampling and drop filters.
+- Redaction configurations.
 - Retention/rotation.
-- Disk/queue limit.
-- TLS và certificate cho log transport.
-- Broker topic ACL.
-- SIEM parser/schema mapping.
-- Debug endpoint và admin access.
-- Feature flag thay đổi logging behavior.
+- Disk/queue limits.
+- TLS and certificates for log transport.
+- Broker topic ACLs.
+- SIEM parser/schema mappings.
+- Debug endpoints and admin access.
+- Feature flags altering logging behavior.
 
-### Configuration drift
+### Configuration Drift
 
-So sánh cấu hình giữa dev, staging và production. Production không nên bật debug body logging tùy tiện; staging cũng không nên chứa production secret hoặc dữ liệu thật chỉ để tiện debug.
+Compare configurations across dev, staging, and production. Production must not casually enable debug body logging; staging must not hold production secrets or real user data solely for debugging convenience.
 
-Mọi thay đổi logging policy nên có owner, review và version. Emergency debug logging cần giới hạn thời gian, scope, quyền và kế hoạch tắt.
+Every logging policy change should have an owner, review, and version. Emergency debug logging requires bounded duration, scope, access controls, and a shutdown plan.
 
-## 20. Java: structured logging an toàn
+## 20. Java: Safe Structured Logging
 
-Ứng dụng Java nên log field đã được chọn lọc, không serialize toàn bộ request hoặc security context.
+Java applications should log curated fields rather than serializing full requests or security contexts.
 
 ~~~java
 import org.slf4j.Logger;
@@ -639,15 +639,15 @@ public final class AuthenticationLog {
 }
 ~~~
 
-Ví dụ minh họa cần bổ sung structured encoder/JSON layout trong ứng dụng thực tế. Hàm safe chỉ là lớp phòng vệ đơn giản, không thay thế schema validation, output encoding và redaction. subjectRef phải được tạo từ authenticated context, không nhận trực tiếp từ caller.
+This illustrative example needs a structured encoder/JSON layout in real applications. The `safe` helper is only a simple defense layer, not a substitute for schema validation, output encoding, and redaction. `subjectRef` must be obtained from an authenticated context, never taken directly from caller input.
 
-### Không log request object
+### Do Not Log Request Objects
 
-Không ghi toàn bộ request, headers, cookies, Authentication object, token claims hoặc DTO có password. Tạo log/event DTO riêng với allowlist field. Không đưa exception có thể chứa JDBC URL, authorization header hoặc secret vào message.
+Never log entire requests, headers, cookies, `Authentication` objects, token claims, or DTOs containing passwords. Create dedicated log/event DTOs with allowlisted fields. Never emit exceptions that might contain JDBC URLs, authorization headers, or secrets into log messages.
 
-## 21. Java: kiểm thử redaction và log injection
+## 21. Java: Testing Redaction and Log Injection
 
-Kiểm thử logger cần xác minh dữ liệu nhạy cảm không xuất hiện trong output và input độc hại không tạo record giả.
+Logger tests should verify sensitive data does not appear in outputs and malicious inputs cannot forge extra records.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -683,225 +683,225 @@ class AuthenticationLogTest {
 }
 ~~~
 
-Các hàm sanitizeForLog, serialize và AuthenticationEventFactory là abstraction minh họa. Trong dự án thực tế, test nên dùng logger appender/encoder thật để kiểm tra output cuối cùng, gồm cả MDC, exception và auto-instrumentation.
+`sanitizeForLog`, `serialize`, and `AuthenticationEventFactory` are illustrative abstractions. In real projects, tests should use the actual logger appender/encoder to check final output, including MDC, exceptions, and auto-instrumentation.
 
-## 22. Phương pháp thực hiện logging review
+## 22. Logging Review Execution Methodology
 
-Một review có thể đi theo trình tự:
+A review can proceed in this sequence:
 
-1. Xác định scope, owner và mục tiêu bảo mật.
-2. Lập inventory producer, collector, broker, store và consumer.
-3. Vẽ data flow và trust boundary.
-4. Liệt kê authentication flow và event coverage cần có.
-5. Lấy sample log đã được phép và redact.
-6. Đánh giá schema, semantics, actor/subject, reason code và correlation.
-7. Scan secret leakage, PII và log injection.
-8. Kiểm tra transport, producer authentication, integrity và access control.
-9. Kiểm tra retention, backup, export và deletion.
-10. Đánh giá detection/incident use case và khả năng truy vấn.
-11. Kiểm thử failure mode, event loss, duplicate và clock skew.
-12. Ghi finding, risk, owner, remediation và verification criteria.
+1. Define scope, owners, and security objectives.
+2. Inventory producers, collectors, brokers, stores, and consumers.
+3. Diagram data flows and trust boundaries.
+4. List authentication flows and required event coverage.
+5. Collect authorized, redacted log samples.
+6. Evaluate schemas, semantics, actor/subject, reason codes, and correlation.
+7. Scan for secret leakage, PII, and log injection.
+8. Inspect transport, producer authentication, integrity, and access controls.
+9. Inspect retention, backups, exports, and deletion.
+10. Evaluate detection/incident use cases and query capabilities.
+11. Test failure modes, event loss, duplicates, and clock skew.
+12. Record findings, risk, owners, remediations, and verification criteria.
 
-### Evidence review
+### Review Evidence
 
-- Log sample đã redact.
-- Schema và mapping tài liệu.
-- Configuration snapshot.
-- Data flow/trust-boundary diagram.
-- Access policy và retention policy.
+- Redacted log samples.
+- Schema and mapping documentation.
+- Configuration snapshots.
+- Data-flow/trust-boundary diagrams.
+- Access policies and retention policies.
 - Pipeline health metrics.
-- Test result và query mẫu.
-- Owner/approval cho exception.
+- Test results and sample queries.
+- Owners/approvals for exceptions.
 
-Không copy raw credential hoặc PII vào review report. Dùng reference và lưu bằng chứng gốc trong nơi được kiểm soát.
+Never copy raw credentials or PII into review reports. Use references and keep original evidence in access-controlled storage.
 
-## 23. Ma trận kiểm thử logging
+## 23. Logging Test Matrix
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Outcome |
 | --- | --- | --- |
-| Login success | Đăng nhập fixture hợp lệ. | Có event với actor/subject, method, outcome và correlation. |
-| Login failure | Password test sai. | Có reason code; không có password. |
-| MFA deny | Từ chối challenge. | Có event gắn đúng interaction. |
-| Passkey registration | Enroll credential test. | Log registration result, không có private key. |
-| OIDC callback | Hoàn tất hoặc làm sai callback test. | Issuer/client/result được ghi; không có code/token. |
-| Session revoke | Revoke session test. | Log kết quả thực tế và propagation reference. |
-| Recovery | Reset bằng fixture token. | Có event lifecycle; không ghi reset token. |
-| Admin change | Thay đổi MFA/issuer policy. | Actor, target, before/after summary và policy version. |
-| Actor spoofing | Gửi actor giả trong request body. | Log lấy actor từ trusted context. |
-| Log injection | Gửi CR/LF và control characters. | Không tạo log line giả hoặc phá parser. |
-| Header redaction | Gửi Authorization/Cookie trong test. | Header không xuất hiện trong log. |
-| Query redaction | Gửi URL có code/token fixture. | Secret parameter bị loại bỏ. |
-| PII minimization | Kiểm tra email/IP/device fields. | Chỉ giữ field cần thiết theo policy. |
-| Structured schema | Parse log JSON. | Field type/name đúng contract. |
-| Reason classification | Giả lập password sai và DB timeout. | Hai outcome/reason được phân biệt. |
-| Correlation | Login qua nhiều service. | Có thể nối event mà không dùng token làm ID. |
-| Clock skew | Mô phỏng node lệch giờ. | Timestamp/lag có thể phân biệt và cảnh báo. |
-| Duplicate event | Replay cùng event ID. | Consumer deduplicate hoặc idempotent. |
-| Broker outage | Ngắt broker trong staging. | Durable event được retry; lag được đo. |
-| Collector drop | Mô phỏng mất log. | Drop metric/alert phát hiện. |
-| Sampling | Kiểm tra security event và trace sampling. | Audit/security event quan trọng không bị sampling mất ngoài policy. |
-| Producer spoofing | Publish từ identity không được phép. | Broker/collector từ chối. |
-| Tenant isolation | Query log tenant khác. | Access bị từ chối. |
-| Export access | Analyst export log. | Export có approval và audit. |
-| Retention | Kiểm tra event hết hạn. | Lifecycle policy được thực thi. |
-| Integrity | Sửa record trong test store. | Integrity verification phát hiện. |
-| Log access audit | Query/export/change retention. | Hành động truy cập log được ghi. |
-| Debug configuration | Bật debug trong môi trường test. | Secret vẫn bị redact; production policy không bị thay đổi. |
-| Exception leakage | Tạo lỗi JDBC/authentication. | Stack/message không chứa credential. |
-| Incident reconstruction | Dựng account takeover fixture. | Có thể nối login, MFA, session, recovery và API events. |
+| Login success | Log in with valid fixture. | Event records actor/subject, method, outcome, and correlation. |
+| Login failure | Wrong test password. | Reason code recorded; no password logged. |
+| MFA deny | Deny challenge. | Event bound to the right interaction. |
+| Passkey registration | Enroll test credential. | Registration result logged; no private key logged. |
+| OIDC callback | Complete or send invalid test callback. | Issuer/client/result recorded; no code/token logged. |
+| Session revoke | Revoke test session. | Actual outcome and propagation reference logged. |
+| Recovery | Reset with fixture token. | Lifecycle events logged; reset token omitted. |
+| Admin change | Modify MFA/issuer policy. | Actor, target, before/after summary, and policy version logged. |
+| Actor spoofing | Send fake actor in request body. | Log takes actor from trusted context. |
+| Log injection | Send CR/LF and control characters. | No forged log lines or parser breakage. |
+| Header redaction | Send `Authorization`/`Cookie` in test. | Headers absent from logs. |
+| Query redaction | Send URL with fixture code/token. | Secret parameters stripped. |
+| PII minimization | Inspect email/IP/device fields. | Only policy-permitted fields retained. |
+| Structured schema | Parse JSON logs. | Field types/names match contract. |
+| Reason classification | Simulate wrong password and DB timeout. | Two outcomes/reasons distinguished. |
+| Correlation | Log in across multiple services. | Events correlate without using tokens as IDs. |
+| Clock skew | Simulate skewed node clock. | Timestamps/lag distinguishable and alerted. |
+| Duplicate event | Replay identical event ID. | Consumer deduplicates or is idempotent. |
+| Broker outage | Disconnect broker in staging. | Durable events retried; lag measured. |
+| Collector drop | Simulate dropped logs. | Drop metrics/alerts detect it. |
+| Sampling | Inspect security events vs. trace sampling. | Critical audit/security events not dropped outside policy. |
+| Producer spoofing | Publish from unauthorized identity. | Broker/collector rejects. |
+| Tenant isolation | Query another tenant's logs. | Access denied. |
+| Export access | Analyst exports logs. | Export has approval and audit log. |
+| Retention | Inspect expired events. | Lifecycle policy enforced. |
+| Integrity | Modify record in test store. | Integrity check detects tampering. |
+| Log access audit | Query/export/modify retention. | Log access actions recorded. |
+| Debug configuration | Enable debug in test environment. | Secrets remain redacted; production policy unchanged. |
+| Exception leakage | Trigger JDBC/authentication errors. | Stack/messages contain no credentials. |
+| Incident reconstruction | Simulate account takeover fixture. | Login, MFA, session, recovery, and API events correlate. |
 
-## 24. Các lỗi logging thường gặp
+## 24. Common Logging Mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Log toàn bộ request | Password, token, cookie bị lộ. | Allowlist field và redaction tại nguồn. |
-| Chỉ ghi free-text message | Khó query và detection. | Structured schema và reason code. |
-| Không ghi actor/subject riêng | Không xác định được ai làm gì. | Identity context rõ. |
-| Dùng IP làm identity | NAT/VPN gây nhầm lẫn. | Principal reference và source context riêng. |
-| Debug log bật lâu dài | Tăng PII/secret exposure. | Time-bound debug và config review. |
-| Trace sampling làm mất audit | Không thể chứng minh action. | Audit/security event delivery riêng. |
-| Không có correlation | Không nối được multi-hop flow. | Interaction/correlation/trace ID. |
-| Log dependency failure thành credential failure | Detection sai và triage chậm. | Outcome/reason taxonomy rõ. |
-| Redact ở cuối pipeline | Secret đã đi qua broker/collector. | Chặn tại source, redact nhiều lớp. |
-| Không xác thực producer | Có thể chèn log giả. | Workload identity/mTLS và broker ACL. |
-| Không theo dõi ingestion lag | SOC dùng dữ liệu cũ. | Lag/drop metrics và alert. |
-| Retention không rõ | Quá lưu hoặc mất evidence. | Policy theo purpose và owner. |
-| Metric label chứa user ID | Cardinality và privacy risk. | Aggregate, pseudonymize và label giới hạn. |
-| Exception chứa connection string | Lộ DB credential. | Sanitize exception và secret-safe config. |
-| Không audit log export | Insider có thể lấy dữ liệu không dấu vết. | Audit query/export và separation of duties. |
+| Logging entire requests | Passwords, tokens, cookies exposed. | Allowlist fields and redact at the source. |
+| Logging only free-text messages | Difficult to query and detect. | Structured schemas and reason codes. |
+| Omitting separate actor/subject | Cannot determine who did what. | Clear identity context. |
+| Using IP as identity | NAT/VPN causes confusion. | Separate principal references and source context. |
+| Leaving debug logs enabled long-term | Increases PII/secret exposure. | Time-bound debug and config reviews. |
+| Trace sampling dropping audits | Unable to prove actions occurred. | Separate delivery policies for audit/security events. |
+| Missing correlation | Cannot trace multi-hop flows. | Interaction/correlation/trace IDs. |
+| Logging dependency failures as credential failures | False detections and slow triage. | Clear outcome/reason taxonomy. |
+| Redacting only at pipeline end | Secrets already traversed brokers/collectors. | Block at source; layered redaction. |
+| Unauthenticated producers | Forged logs can be injected. | Workload identity/mTLS and broker ACLs. |
+| Not monitoring ingestion lag | SOC acts on stale data. | Lag/drop metrics and alerts. |
+| Unclear retention | Over-retention or lost evidence. | Purpose- and owner-driven policies. |
+| User IDs in metric labels | Cardinality explosion and privacy risk. | Aggregate, pseudonymize, and bound labels. |
+| Connection strings in exceptions | DB credentials leaked. | Sanitize exceptions and secret-safe configs. |
+| Unaudited log exports | Insiders exfiltrate data untraceably. | Audit queries/exports and enforce separation of duties. |
 
-## 25. Ví dụ thực tế: Learning Platform
+## 25. Real-World Example: Learning Platform
 
-Learning Platform gồm IdP của trường, Learning Portal, Staff Console, Session Service, Enrollment API và Security Operations.
+Learning Platform comprises the school IdP, Learning Portal, Staff Console, Session Service, Enrollment API, and Security Operations.
 
-### Luồng login
+### Login Flow
 
-1. Gateway nhận request và tạo correlation ID.
-2. Portal khởi tạo OIDC flow.
-3. IdP xác minh password/passkey và MFA.
-4. RP kiểm tra issuer, state, nonce, token profile.
-5. Session Service tạo session.
-6. Enrollment API xác minh token/audience và xử lý request.
-7. Các service phát security event theo schema chung.
-8. Pipeline chuẩn hóa và chuyển event tới SIEM.
+1. Gateway receives the request and generates a correlation ID.
+2. Portal initiates the OIDC flow.
+3. IdP verifies password/passkey and MFA.
+4. RP validates issuer, state, nonce, and token profile.
+5. Session Service creates a session.
+6. Enrollment API validates token/audience and processes the request.
+7. Services emit security events using a shared schema.
+8. Pipeline normalizes and forwards events to the SIEM.
 
-### Kết quả logging review
+### Logging Review Findings
 
-Review phát hiện gateway access log đang ghi query string đầy đủ, trong đó có thể chứa authorization code ở callback. Đồng thời, một số API log cả Cookie header khi request lỗi.
+The review discovers that gateway access logs record the full query string, which can include authorization codes on callbacks. Additionally, several APIs log full `Cookie` headers on failed requests.
 
 ### Remediation
 
-- Cấu hình proxy bỏ query parameter nhạy cảm khỏi access log.
-- Redact Authorization, Cookie và Set-Cookie ở application logger.
-- Chuyển callback log sang field allowlist: issuer, client reference, result, reason và correlation ID.
-- Thêm test scan log sau OIDC callback.
-- Kiểm tra log archive và export cũ theo incident/retention policy.
-- Rotate/revoke credential nếu evidence cho thấy token/session thực tế đã bị lộ.
-- Bổ sung owner và regression test cho logging configuration.
+- Configure proxies to strip sensitive query parameters from access logs.
+- Redact `Authorization`, `Cookie`, and `Set-Cookie` in application loggers.
+- Switch callback logging to a field allowlist: issuer, client reference, result, reason, and correlation ID.
+- Add tests scanning logs after OIDC callbacks.
+- Inspect log archives and prior exports per incident/retention policy.
+- Rotate/revoke credentials if evidence shows live tokens/sessions were exposed.
+- Assign owners and add regression tests for logging configurations.
 
-### Xác minh
+### Verification
 
-Chạy login success/failure, callback sai state và session revoke trong staging. Parse log output từ gateway, Portal, IdP và Session Service; xác nhận không có authorization code, cookie hoặc token, nhưng vẫn nối được flow bằng correlation ID.
+Run login success/failure, mismatched-state callbacks, and session revocation in staging. Parse log outputs from the gateway, Portal, IdP, and Session Service; confirm no authorization codes, cookies, or tokens appear, while correlation IDs still connect the full flow.
 
-## 26. Báo cáo finding của logging review
+## 26. Reporting Logging Review Findings
 
-Một finding cần mô tả vấn đề, bằng chứng và tác động có thể đánh giá.
+Each finding must describe the issue, evidence, and assessable impact.
 
-### Cấu trúc
+### Structure
 
-- Finding ID và title.
+- Finding ID and title.
 - Affected service/environment.
 - Log source/pipeline component.
 - Policy/control expectation.
 - Observed behavior.
-- Evidence reference đã redact.
-- Sensitive data hoặc event coverage bị ảnh hưởng.
-- Exploitability và impact.
+- Redacted evidence reference.
+- Affected sensitive data or event coverage.
+- Exploitability and impact.
 - Severity rationale.
 - Recommendation.
-- Owner và due date.
-- Verification test và retest result.
+- Owner and due date.
+- Verification test and retest result.
 
-### Severity tham khảo
+### Reference Severity
 
-| Mức | Ví dụ |
+| Level | Examples |
 | --- | --- |
-| Critical | Log chứa bearer token/private key dùng được cho account đặc quyền hoặc producer giả mạo có thể chèn/xóa audit diện rộng. |
-| High | Password/OTP/session cookie bị ghi vào log truy cập rộng; thiếu log khiến không thể phát hiện hoặc thu hồi compromise nghiêm trọng. |
-| Medium | Thiếu correlation/reason code hoặc ingestion lag làm detection chậm; PII được lưu vượt mục đích. |
-| Low | Field naming không nhất quán hoặc log level gây khó vận hành nhưng không làm mất kiểm soát bảo mật. |
-| Informational | Cải thiện tài liệu, dashboard hoặc test coverage. |
+| Critical | Logs contain usable bearer tokens/private keys for privileged accounts, or spoofed producers can inject/delete audits broadly. |
+| High | Passwords/OTPs/session cookies written to broadly accessible logs; missing logs prevent detecting or revoking severe compromises. |
+| Medium | Missing correlation/reason codes or ingestion lag slows detection; PII retained beyond purpose. |
+| Low | Inconsistent field naming or log levels complicate operations without breaking security controls. |
+| Informational | Documentation, dashboard, or test coverage improvements. |
 
-Severity phụ thuộc khả năng khai thác, phạm vi log access, loại secret, số account/tenant và biện pháp bù. Nếu bearer credential thực sự bị ghi, cần đánh giá như một incident tiềm năng, không chỉ là lỗi format log.
+Severity depends on exploitability, log access scope, secret type, number of affected accounts/tenants, and compensating controls. If live bearer credentials were logged, treat it as a potential incident, not merely a log formatting bug.
 
-## 27. Checklist logging review
+## 27. Logging Review Checklist
 
-- [ ] Scope, owner và authentication flow đã được xác định.
-- [ ] Có inventory producer, collector, broker, store và consumer.
-- [ ] Data flow/trust boundary được lập.
-- [ ] Password, MFA, passkey, certificate, token, session, recovery và workload event được bao phủ.
-- [ ] Structured schema có timestamp, service, event type, actor/subject, tenant, outcome và reason.
-- [ ] Actor/tenant đến từ trusted context, không từ caller tự khai.
-- [ ] Credential failure được phân biệt với dependency/internal failure.
-- [ ] Không log password, OTP, recovery code, token, cookie, authorization code, private key hoặc client secret.
-- [ ] Authorization/Cookie headers và query secret được redact ở nguồn.
-- [ ] PII được tối thiểu hóa và có retention.
-- [ ] Log injection/control character được xử lý an toàn.
-- [ ] Timestamp UTC, correlation và trace propagation hoạt động.
-- [ ] Audit/security event quan trọng không bị trace sampling làm mất.
-- [ ] Producer được xác thực; broker ACL và tenant isolation được cấu hình.
-- [ ] Retry, duplicate, dead-letter, drop và ingestion lag được theo dõi.
-- [ ] Append-only/integrity và backup phù hợp với audit requirement.
-- [ ] Query/export/delete/retention change được kiểm soát và audit.
-- [ ] Log có đủ context cho detection và incident reconstruction.
-- [ ] Debug logging có scope, time limit và approval.
-- [ ] Có test cho redaction, injection, outage, clock skew và schema compatibility.
-- [ ] Finding có severity, evidence, owner, remediation và retest.
+- [ ] Scope, owners, and authentication flows are defined.
+- [ ] Producers, collectors, brokers, stores, and consumers are inventoried.
+- [ ] Data flows/trust boundaries are documented.
+- [ ] Password, MFA, passkey, certificate, token, session, recovery, and workload events are covered.
+- [ ] Structured schema includes timestamp, service, event type, actor/subject, tenant, outcome, and reason.
+- [ ] Actor/tenant derive from trusted context, not caller self-assertion.
+- [ ] Credential failures are distinguished from dependency/internal failures.
+- [ ] Passwords, OTPs, recovery codes, tokens, cookies, authorization codes, private keys, and client secrets are never logged.
+- [ ] `Authorization`/`Cookie` headers and query secrets are redacted at the source.
+- [ ] PII is minimized with defined retention.
+- [ ] Log injection/control characters are handled safely.
+- [ ] UTC timestamps, correlation, and trace propagation work.
+- [ ] Critical audit/security events are not dropped by trace sampling.
+- [ ] Producers are authenticated; broker ACLs and tenant isolation are configured.
+- [ ] Retries, duplicates, dead-letter queues, drops, and ingestion lag are monitored.
+- [ ] Append-only/integrity controls and backups match audit requirements.
+- [ ] Queries/exports/deletions/retention changes are controlled and audited.
+- [ ] Logs provide sufficient context for detection and incident reconstruction.
+- [ ] Debug logging has scope, time limits, and approvals.
+- [ ] Tests exist for redaction, injection, outages, clock skew, and schema compatibility.
+- [ ] Findings include severity, evidence, owner, remediation, and retest.
 
-## 28. Tự kiểm tra
+## 28. Self-Check
 
-**Câu 1.** Logging review khác audit review như thế nào?
+**Question 1.** How does logging review differ from audit review?
 
-**Đáp án:** Logging review đánh giá toàn bộ cách tạo, truyền, xử lý và sử dụng log. Audit review tập trung vào record cần làm bằng chứng, provenance, integrity, retention và truy cứu hành động. Hai phạm vi giao nhau nhưng không đồng nhất.
+**Answer:** Logging review evaluates how all logs are generated, transmitted, processed, and consumed. Audit review focuses specifically on records required as evidence, provenance, integrity, retention, and accountability for actions. The scopes overlap but are not identical.
 
-**Câu 2.** Vì sao không nên log toàn bộ HTTP request trong authentication endpoint?
+**Question 2.** Why shouldn't entire HTTP requests be logged on authentication endpoints?
 
-**Đáp án:** Request có thể chứa password, OTP, token, cookie hoặc authorization code. Log sẽ nhân bản bearer secret ra nhiều hệ thống và làm tăng nguy cơ compromise.
+**Answer:** Requests can contain passwords, OTPs, tokens, cookies, or authorization codes. Logging them replicates bearer secrets across multiple systems and elevates compromise risk.
 
-**Câu 3.** Actor và subject khác nhau thế nào?
+**Question 3.** How do actor and subject differ?
 
-**Đáp án:** Actor thực hiện hành động; subject là account được xác thực hoặc bị tác động. Ví dụ operator reset MFA cho learner thì operator là actor và learner là subject.
+**Answer:** The actor performs the action; the subject is the account authenticated or acted upon. For example, if an operator resets MFA for a learner, the operator is the actor and the learner is the subject.
 
-**Câu 4.** Vì sao phải phân biệt invalid credential với dependency timeout?
+**Question 4.** Why distinguish invalid credentials from dependency timeouts?
 
-**Đáp án:** Hai nguyên nhân có ý nghĩa bảo mật và vận hành khác nhau. Gộp chúng làm detection sai, triage chậm và dashboard phản ánh sai chất lượng login.
+**Answer:** The two causes have different security and operational implications. Merging them produces false detections, slows triage, and distorts login health dashboards.
 
-**Câu 5.** Trace sampling có thể thay thế security event không?
+**Question 5.** Can trace sampling replace security events?
 
-**Đáp án:** Không. Sampling có thể bỏ request; event/audit quan trọng cần delivery policy riêng.
+**Answer:** No. Sampling can drop requests; critical events/audits require dedicated delivery policies.
 
-**Câu 6.** Vì sao log injection cần được kiểm thử?
+**Question 6.** Why must log injection be tested?
 
-**Đáp án:** Input có CR/LF hoặc control character có thể tạo dòng giả, phá parser và làm analyst hiểu sai bằng chứng.
+**Answer:** Inputs containing CR/LF or control characters can forge log lines, break parsers, and mislead analysts reviewing evidence.
 
-**Câu 7.** Hash/signature có tự chứng minh log nguồn là đúng không?
+**Question 7.** Do hashes/signatures alone prove source logs are accurate?
 
-**Đáp án:** Không. Chúng giúp kiểm tra integrity sau khi record được phát hành; vẫn cần producer authentication, source authority và schema validation.
+**Answer:** No. They verify integrity after a record is emitted; producer authentication, source authority, and schema validation are still required.
 
-**Câu 8.** Vì sao cần theo dõi ingestion lag và dropped event?
+**Question 8.** Why monitor ingestion lag and dropped events?
 
-**Đáp án:** SOC có thể đang phân tích dữ liệu trễ hoặc thiếu. Pipeline health là điều kiện để detection và incident response đáng tin.
+**Answer:** The SOC could otherwise analyze stale or incomplete data. Pipeline health is a prerequisite for reliable detection and incident response.
 
-**Câu 9.** Có nên dùng email hoặc session ID làm metric label không?
+**Question 9.** Should emails or session IDs be used as metric labels?
 
-**Đáp án:** Không nên. Chúng làm cardinality tăng cao và có thể tiết lộ dữ liệu cá nhân hoặc reference nhạy cảm; nên dùng label có tập giá trị nhỏ và dữ liệu tổng hợp.
+**Answer:** No. They cause high cardinality and can leak personal data or sensitive references; use bounded label sets and aggregated data.
 
-**Câu 10.** Nếu phát hiện token đã bị ghi vào log, cần làm gì?
+**Question 10.** What must be done if tokens are discovered in logs?
 
-**Đáp án:** Đánh giá khả năng sử dụng và phạm vi bản sao; revoke/rotate credential liên quan theo incident policy, bảo toàn evidence, kiểm tra log/archive/export, khắc phục nguồn ghi và thêm regression test.
+**Answer:** Assess usability and copy spread; revoke/rotate affected credentials per incident policy, preserve evidence, inspect log archives/exports, fix the logging source, and add regression tests.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Logging review** đánh giá chất lượng logging từ nguồn phát tới nơi lưu và nơi sử dụng. Với authentication, log cần bao phủ password, MFA, passkey, federation, token, session, recovery và workload identity; có schema nhất quán, actor/subject rõ, reason code chính xác và correlation xuyên service.
+**Logging review** evaluates log quality from generation through storage and consumption. For authentication, logs must cover passwords, MFA, passkeys, federation, tokens, sessions, recovery, and workload identities; use consistent schemas, clear actor/subject context, accurate reason codes, and cross-service correlation.
 
-Không ghi password, OTP, token, cookie, authorization code, private key hoặc secret manager response. Bảo vệ log bằng producer authentication, transport security, integrity, access control, retention và monitoring pipeline. Log phải đủ context cho detection và incident response nhưng chỉ giữ dữ liệu cần thiết. **Logging tốt giúp hiểu điều gì đã xảy ra mà không tạo thêm một kho credential dễ bị khai thác.**
+Never log passwords, OTPs, tokens, cookies, authorization codes, private keys, or secret manager responses. Protect logs via producer authentication, transport security, integrity, access controls, retention, and pipeline monitoring. Logs must provide enough context for detection and incident response while keeping only necessary data. **Good logging explains what happened without creating another easily exploited credential store.**

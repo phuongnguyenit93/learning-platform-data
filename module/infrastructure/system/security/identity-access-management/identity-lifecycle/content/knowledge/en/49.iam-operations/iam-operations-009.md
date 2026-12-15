@@ -1,62 +1,62 @@
-# On-call IAM: vận hành trực ca, phân loại sự cố và bảo vệ vòng đời danh tính
+# On-Call IAM: Shift Operations, Incident Triage, and Identity Lifecycle Protection
 
-## 1. On-call IAM là gì và tại sao cần?
+## 1. What Is On-Call IAM and Why Is It Needed?
 
-**On-call IAM** là chế độ trực vận hành để đội phụ trách **Identity and Access Management (IAM)** có thể tiếp nhận, đánh giá, phối hợp và xử lý kịp thời những tình huống về danh tính, xác thực, phân quyền hoặc thu hồi truy cập ngoài giờ làm việc thông thường. Người trực không chỉ “mở khóa tài khoản”; họ còn phải bảo vệ hệ thống khi IdP gặp sự cố, credential bị lộ, provisioning thất bại hoặc tài khoản đã nghỉ việc vẫn còn quyền.
+**On-call IAM** is an operational duty rotation enabling the **Identity and Access Management (IAM)** team to receive, evaluate, coordinate, and resolve identity, authentication, authorization, or access-revocation situations outside regular business hours. On-call responders do far more than "unlock accounts"; they protect systems when the IdP fails, credentials leak, provisioning breaks, or departed users retain permissions.
 
-Trong chương **IAM operations** của module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, on-call gắn với toàn bộ **Joiner–Mover–Leaver (JML)**, từ xác minh danh tính, tạo tài khoản/cấp quyền, cập nhật quyền khi đổi vai trò đến thu hồi khi rời tổ chức. Trực ca phải hiểu các phụ thuộc **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, tài khoản dịch vụ, PAM, audit** và phải ưu tiên giảm **quyền truy cập tồn dư**.
+Within the **IAM operations** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, on-call ties into the entire **Joiner–Mover–Leaver (JML)** lifecycle—from identity verification, account creation/granting, and role-transfer updates through departure revocations. Shifts must understand dependencies across **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, service accounts, PAM, auditing**, and prioritize minimizing **residual access**.
 
-Ba kết quả quan trọng của một ca trực tốt:
+Three key outcomes of a well-run shift:
 
-1. **Tính sẵn sàng:** người dùng hợp lệ và dịch vụ trọng yếu có thể xác thực/truy cập theo chính sách hoặc được hỗ trợ qua phương án khẩn cấp đã phê duyệt.
-2. **Tính an toàn:** quyền không còn hợp lệ được chặn kịp thời; sự cố không được “sửa” bằng cách tắt MFA, tăng quyền vô điều kiện hay bật lại người đã nghỉ.
-3. **Tính truy vết:** mỗi quyết định có người chịu trách nhiệm, timestamp, incident ID, bằng chứng kỹ thuật, đường escalation và trạng thái follow-up.
+1. **Availability:** legitimate users and critical workloads authenticate/access per policy or via pre-approved emergency continuity plans.
+2. **Security:** invalid permissions are blocked promptly; incidents are never "fixed" by turning off MFA, granting broad permissions unconditionally, or reactivating departed staff.
+3. **Traceability:** every decision has an accountable owner, timestamp, incident ID, technical evidence, escalation path, and follow-up status.
 
-**Sau bài học, bạn có thể** tổ chức lịch trực Primary/Secondary, lập checklist trước và sau ca, triage cảnh báo IAM, phân cấp P0–P3 theo tác động/rủi ro, áp runbook xử lý JML/SSO/provisioning/credential và bàn giao những sự cố chưa hoàn tất mà không mất ngữ cảnh.
+**After this lesson, you can** structure Primary/Secondary rotations, build pre- and post-shift checklists, triage IAM alerts, classify P0–P3 by impact/risk, execute JML/SSO/provisioning/credential runbooks, and hand off open incidents without losing context.
 
-> **Lưu ý:** Các mức độ ưu tiên, SLA, thời gian phản hồi và cơ chế cảnh báo trong tài liệu chỉ là mô hình tham chiếu. Hệ thống thực phải tuân thủ SLA/SLO, chính sách bảo mật, tổ chức nhân sự và công cụ đang dùng; không tự coi một ví dụ là quy định bắt buộc.
+> **Note:** Priority tiers, SLAs, response times, and alerting schemes here are reference models only. Live systems must follow organizational SLAs/SLOs, security policies, staffing structures, and tooling; never treat illustrative examples as universal mandates.
 
-## 2. Phạm vi của ca trực IAM
+## 2. Scope of an IAM On-Call Shift
 
-### 2.1. Các nhiệm vụ thường thuộc on-call
+### 2.1. Typical On-Call Duties
 
-| Nhóm | Tín hiệu | Mục tiêu xử lý |
+| Category | Signals | Handling Goal |
 |---|---|---|
-| **IdP/SSO** | Đăng nhập lỗi hàng loạt, OIDC/SAML thất bại, MFA provider không khả dụng | Khoanh vùng, khôi phục xác thực đúng chính sách |
-| **Directory/account** | Account lockout storm, directory replication lỗi, user active sai | Xác định nguồn, tránh mở khóa nhầm |
-| **Provisioning** | SCIM/API trả 401/403/409/429/5xx, queue tích tụ | Khôi phục đồng bộ, đọc lại actual state |
-| **JML Joiner** | Người mới chưa tạo account hoặc thiếu quyền thiết yếu | Cấp đúng vai trò sau identity proofing/approval |
-| **JML Mover** | Quyền mới thiếu, quyền cũ chưa gỡ, SoD conflict | Sửa delta cấp/thu hồi, giảm residual access |
-| **JML Leaver** | Nhân viên/nhà thầu đã nghỉ vẫn active tại SaaS, còn session/token | Ưu tiên chặn lối truy cập và kiểm chứng |
-| **Access compromise** | Credential lộ, sign-in đáng ngờ, token hoặc role admin bị lạm dụng | Containment, phối hợp SOC và revoke |
-| **Privileged/emergency** | PAM/JIT không hoạt động, cần break-glass để khôi phục hệ thống | Kích hoạt có phê duyệt, giới hạn và hậu kiểm |
-| **Service identity** | Workload không lấy được token, secret rotation gây outage | Khôi phục an toàn mà không dùng admin cá nhân |
-| **Audit/compliance** | Thiếu log IAM trọng yếu, thay đổi quyền ngoài workflow | Bảo vệ bằng chứng, xác định owner và escalation |
+| **IdP/SSO** | Mass login failures, OIDC/SAML failures, MFA provider down | Isolate fault, restore policy-compliant authentication |
+| **Directory/account** | Account lockout storms, directory replication errors, wrong active flags | Pinpoint source, avoid mistaken unlocks |
+| **Provisioning** | SCIM/API 401/403/409/429/5xx responses, queue backlogs | Restore sync, read back actual state |
+| **JML Joiner** | New hire lacks account or essential permissions | Provision right roles after identity proofing/approval |
+| **JML Mover** | Missing new rights, unrevoked old rights, SoD conflicts | Fix grant/revocation deltas, reduce residual access |
+| **JML Leaver** | Departed staff/contractor stays active in SaaS, retains sessions/tokens | Prioritize blocking access paths and verifying |
+| **Access compromise** | Credential exposure, suspicious logins, abused tokens or admin roles | Containment, coordinate SOC, and revoke |
+| **Privileged/emergency** | PAM/JIT broken, break-glass needed for system recovery | Approved, bounded activation and post-review |
+| **Service identity** | Workload fails token fetch, secret rotation causes outage | Safe recovery without using personal admin |
+| **Audit/compliance** | Missing critical IAM logs, out-of-band permission edits | Preserve evidence, assign owners, and escalate |
 
-### 2.2. Những việc on-call không tự ý thực hiện
+### 2.2. Actions On-Call Must Never Take Unilaterally
 
-- Tự cấp quyền admin hoặc bỏ quy trình phê duyệt vì ticket được đánh dấu “urgent”.
-- Bật lại tài khoản đang **Terminated, Suspended hoặc security hold** khi chưa có lệnh hợp lệ từ nguồn chủ quản.
-- Vô hiệu hóa MFA, Conditional Access, xác minh chữ ký OIDC/SAML hoặc audit diện rộng để tránh báo lỗi.
-- Dùng mật khẩu, OTP, recovery code, token của người khác để “thử” hoặc yêu cầu người dùng gửi credential qua chat.
-- Xóa dữ liệu/account theo hàng loạt khi chưa xem retention, legal hold, workload dependency và approval.
-- Chỉnh policy dùng chung ngoài quyền hạn on-call, vượt quá phạm vi incident/change.
+- Self-granting admin permissions or skipping approvals because a ticket says "urgent."
+- Re-enabling accounts marked **Terminated, Suspended, or under security hold** without valid orders from authoritative sources.
+- Disabling MFA, Conditional Access, OIDC/SAML signature verification, or auditing tenant-wide to clear errors.
+- Using someone else's password, OTP, recovery code, or token to "test," or asking users for credentials over chat.
+- Bulk-deleting data/accounts without checking retention, legal holds, workload dependencies, and approvals.
+- Altering shared policies outside on-call authority and incident/change boundaries.
 
-Với trường hợp vượt quyền hạn, nhiệm vụ của người trực là **containment được phép, bảo vệ chứng cứ và chuyển đúng owner**, không phải tự hoàn thành mọi thao tác bằng mọi giá.
+When facing out-of-authority scenarios, on-call's job is **authorized containment, evidence preservation, and escalating to the right owner**—not forcing every task through at all costs.
 
-## 3. Kiến trúc phụ thuộc cần nắm khi trực
+## 3. Dependency Architecture to Master While On-Call
 
 ~~~mermaid
 flowchart LR
-    HR[HRIS / Sponsor] --> EVT[Sự kiện Joiner - Mover - Leaver]
-    EVT --> IAM[Bộ điều phối IAM]
+    HR[HRIS / Sponsor] --> EVT[Joiner - Mover - Leaver Events]
+    EVT --> IAM[IAM Orchestrator]
     POLICY[RBAC / ABAC / Approval] --> IAM
     IAM --> IDP[IdP / Directory]
     IDP --> MFA[MFA / Risk Engine]
-    IDP -->|OIDC / SAML SSO| APP[Ứng dụng SaaS / Nội bộ]
+    IDP -->|OIDC / SAML SSO| APP[SaaS / Internal Apps]
     IAM -->|SCIM / Connector| APP
     IAM --> PAM[PAM / JIT / Break-glass]
-    IAM --> WORK[Service Accounts / Workload]
+    IAM --> WORK[Service Accounts / Workloads]
     APP --> LOC[Local Role / Token / Session]
     IDP --> LOG[Audit / SIEM / Monitoring]
     APP --> LOG
@@ -66,137 +66,137 @@ flowchart LR
     PAGE --> IC[Primary / Secondary / SOC / SRE]
 ~~~
 
-**Phân biệt hai luồng chính:**
+**Distinguish two primary flows:**
 
-- **Authentication:** IdP/SSO/MFA xác nhận người đăng nhập, phát token hoặc assertion, rồi ứng dụng tạo phiên. SSO thành công chưa chắc user đã được ứng dụng provision hoặc có quyền phù hợp.
-- **Provisioning/authorization:** JML, RBAC/ABAC và SCIM/API tạo/gỡ account, nhóm, role và entitlement ở target. Connector trả 2xx không đồng nghĩa mọi role hay session đã đổi; cần **readback actual state** và khi cần kiểm tra **effective access**.
+- **Authentication:** IdP/SSO/MFA verifies the user and issues tokens or assertions, then the app creates a session. SSO success does not guarantee the user was provisioned or holds right permissions in the app.
+- **Provisioning/authorization:** JML, RBAC/ABAC, and SCIM/APIs create/remove accounts, groups, roles, and entitlements at targets. Connector `2xx` responses do not guarantee roles or sessions updated; **read back actual state** and verify **effective access** as needed.
 
-Điều này quyết định tuyến escalation: lỗi IdP làm nhiều app không xác thực được khác với **chỉ một SaaS trả 403** sau khi IdP đã cấp token thành công; một user không vào được vì thiếu role khác với user bị khóa do security policy hoạt động đúng.
+This determines escalation routing: an IdP outage breaking authentication across many apps differs from **one SaaS returning 403** after the IdP issued a valid token; a user blocked for lacking a role differs from a user blocked by a security policy working as intended.
 
-## 4. Tổ chức đội trực: Primary, Secondary và các vai trò liên quan
+## 4. Shift Organization: Primary, Secondary, and Collaborating Roles
 
-| Vai trò | Trách nhiệm | Khi cần chuyển tiếp |
+| Role | Responsibility | When to Escalate/Hand Off |
 |---|---|---|
-| **Primary On-call IAM** | Nhận pager, xác nhận tín hiệu, triage, mở incident và thực thi runbook được phép | Khi vượt phạm vi, không thể xác minh hoặc có nguy cơ cao |
-| **Secondary / Backup IAM** | Hỗ trợ kỹ thuật, nhận ca khi Primary không phản hồi, kiểm tra chéo thay đổi nhạy cảm | Khi Primary quá tải, không có đủ quyền hoặc cần second pair of eyes |
-| **Incident Commander (IC)** | Điều phối sự cố lớn, quyết định severity, liên lạc và chuyển trạng thái | Khi ảnh hưởng nhiều hệ thống, nhiều nhóm hoặc cần emergency change |
-| **SOC / Security Duty** | Xác minh tấn công, bảo vệ bằng chứng, ra quyết định containment bảo mật | Khi credential bị lộ, account takeover hoặc hoạt động đáng ngờ |
-| **SRE/Platform/Network** | Điều tra hạ tầng, DNS, TLS, directory, queue, API availability | Khi root cause vượt IdP config hoặc là platform outage |
-| **Application Owner** | Kiểm tra local account, role, session, API key và business impact | Khi SCIM chưa đủ để revoke hoặc app báo sai quyền |
-| **HR / Contractor Sponsor** | Xác nhận nguồn danh tính, loại JML, ngày hiệu lực, trạng thái hợp lệ | Khi cần xác định Leaver, Mover, rehire hoặc sai nguồn |
-| **PAM / Privileged Access Owner** | Quản lý tài khoản đặc quyền, đường break-glass, session privileged | Khi cần khôi phục quyền quản trị có kiểm soát |
+| **Primary On-call IAM** | Acknowledge pager, validate signals, triage, open incidents, run authorized playbooks | Out of scope, unverifiable, or high risk |
+| **Secondary / Backup IAM** | Technical backup, cover if Primary misses ACK, peer-check sensitive edits | Primary overloaded, lacks permissions, or needs second pair of eyes |
+| **Incident Commander (IC)** | Coordinate major incidents, set severity, comms, and state transitions | Multi-system, multi-team impact, or emergency changes needed |
+| **SOC / Security Duty** | Verify attacks, preserve evidence, direct security containment | Credential leaks, account takeover, or anomalous activity |
+| **SRE/Platform/Network** | Investigate infra, DNS, TLS, directories, queues, API availability | Root cause lies outside IdP config or is a platform outage |
+| **Application Owner** | Inspect local accounts, roles, sessions, API keys, business impact | SCIM insufficient for revocation or app reports wrong rights |
+| **HR / Contractor Sponsor** | Confirm identity origin, JML type, effective date, eligibility | Determining Leavers, Movers, rehires, or source errors |
+| **PAM / Privileged Access Owner** | Manage privileged accounts, break-glass paths, privileged sessions | Controlled admin restoration needed |
 
-### 4.1. Không để một người vừa yêu cầu vừa duyệt đặc quyền
+### 4.1. Never Let One Person Both Request and Approve Privileges
 
-Với thay đổi nhạy cảm, **separation of duties (SoD)** phải được giữ theo policy: người thực thi không mặc nhiên là người phê duyệt. Ngoài giờ, tổ chức cần định nghĩa kênh approval thay thế trước khi xảy ra sự cố (IC, Security Duty, application owner hoặc người trực được ủy quyền), tránh “không có ai nên tự duyệt”.
+For sensitive changes, preserve **separation of duties (SoD)** per policy: operators cannot self-approve by default. After hours, pre-define alternate approval channels (IC, Security Duty, app owner, or delegated duty approver) to avoid "nobody's around so I'll self-approve."
 
-### 4.2. Luồng liên lạc dự phòng
+### 4.2. Out-of-Band Communication Paths
 
-Runbook phải có kênh gọi điện/on-call bridge và danh bạ escalation hoạt động **kể cả khi IdP/SSO/email nội bộ bị lỗi**. Không chỉ lưu toàn bộ thông tin khôi phục trong một wiki yêu cầu đăng nhập vào chính IdP có thể mất khả dụng. Bản dự phòng phải bảo vệ quyền đọc, bí mật và được kiểm thử.
+Runbooks must include phone/on-call bridge channels and escalation directories that work **even when IdP/SSO/corporate email fail**. Never store all recovery procedures solely inside a wiki gated behind the very IdP that could go down. Backup copies must protect readability, secrets, and undergo testing.
 
-## 5. Thiết kế lịch trực và nguyên tắc chuyển ca
+## 5. Designing On-Call Schedules and Shift Handover Principles
 
-### 5.1. Lịch trực cần thể hiện
+### 5.1. What Schedules Must Specify
 
-- Khung thời gian ca theo **múi giờ rõ ràng**, ngày lễ và lịch nghỉ; tránh hiểu sai giờ UTC.
-- **Primary** và **Secondary** riêng, cùng phương án dự phòng nếu cả hai mất kết nối.
-- Phân loại trách nhiệm của đội IAM so với SOC/SRE/Support.
-- Điều kiện gọi ngoài giờ, ứng dụng/trạng thái ưu tiên và giới hạn workload.
-- Người chịu trách nhiệm các incident **đang mở** khi đổi ca.
-- Kênh pager chính và dự phòng; cách xác nhận alert thực sự đến người trực.
-- Mẫu handoff, cách tìm runbook, dashboard, inventory và chính sách truy cập.
+- Shift windows with **explicit timezones**, holidays, and leave coverage; avoid UTC confusion.
+- Separate **Primary** and **Secondary**, plus fallback plans if both are unreachable.
+- Responsibility boundaries between IAM and SOC/SRE/Support.
+- After-hours callout criteria, priority apps/states, and workload caps.
+- Ownership of **open** incidents across shift boundaries.
+- Primary and backup paging channels; how alert delivery to responders is confirmed.
+- Handoff templates and locations for runbooks, dashboards, inventories, and access policies.
 
-Không công bố thông tin liên lạc cá nhân hay lịch bảo mật trên kênh công khai. Chỉ người cần thiết được xem lịch đầy đủ và phương án truy cập khẩn.
+Never post personal contact numbers or security schedules in public channels. Restrict full schedules and emergency access guides to those needing them.
 
-### 5.2. Trước ca: readiness checklist
+### 5.2. Pre-Shift Readiness Checklist
 
-1. Xác nhận ca trực trên hệ thống phân công, người backup, cách liên lạc và phạm vi trực.
-2. Kiểm tra quyền IAM **thông thường** cần thiết để xem dashboard, log và ticket; không giữ admin thường trực chỉ vì on-call.
-3. Kiểm thử an toàn cơ chế pager/ack, kênh incident bridge và đường gọi Secondary.
-4. Kiểm tra dashboard IdP/SSO/MFA, SCIM provisioning, JML backlog, PAM, secret manager và log pipeline.
-5. Xem các sự cố đang mở, thay đổi gần đây (IdP signing key, policy, connector credential, SCIM mapping), maintenance windows và deployment sắp diễn ra.
-6. Xác nhận **runbook và emergency access path** có thể tìm được; không tự kích hoạt break-glass để “thử” ngoài exercise đã phê duyệt.
-7. Đọc danh sách target/owner ngoại lệ, Leaver pending revoke, drift privileged và deadline cần xử lý trong ca.
-8. Ghi lại trạng thái ban đầu và rủi ro được bàn giao.
+1. Confirm shift assignment, backup responder, contact methods, and duty scope.
+2. Verify **normal** IAM access to dashboards, logs, and tickets; do not keep standing admin purely for on-call.
+3. Safely verify pager/ack routing, incident bridge links, and Secondary contact lines.
+4. Check IdP/SSO/MFA, SCIM provisioning, JML backlog, PAM, secret manager, and log pipeline dashboards.
+5. Review open incidents, recent changes (IdP signing keys, policies, connector credentials, SCIM mappings), maintenance windows, and upcoming deployments.
+6. Confirm **runbooks and emergency access paths** are reachable; never trigger break-glass to "test" outside approved exercises.
+7. Review open target/owner exceptions, pending Leaver revocations, privileged drifts, and due deadlines during the shift.
+8. Log baseline status and handed-over risks.
 
-### 5.3. Cuối ca: handoff tối thiểu
+### 5.3. End-of-Shift Minimum Handoff
 
-Một ca chỉ hoàn thành khi người nhận **xác nhận** đã nhận các việc còn mở, đặc biệt Leaver chưa thu hồi xong hoặc ngoại lệ quyền admin. Không chỉ để ghi chú trong chat rồi offline.
+A shift ends only when the incoming responder **acknowledges** receipt of open items—especially incomplete Leaver revocations or open admin exceptions. Never drop a quick chat note and log off.
 
-| Nội dung cần bàn giao | Ví dụ thông tin |
+| Handoff Item | Example Content |
 |---|---|
-| Incident/ticket | ID, severity, owner, trạng thái, thời điểm mở |
-| Tác động | IdP region nào, app nào, bao nhiêu nhóm người bị ảnh hưởng |
-| Điều đã biết | Dữ liệu nguồn, triệu chứng, log/event ID, điều không chắc chắn |
-| Thao tác đã làm | Containment, rollback, retry, revoke, approver, evidence |
-| Quyền/truy cập còn tồn dư | Target, session/token/credential, mức rủi ro, deadline |
-| Việc tiếp theo | Ai làm gì, thời điểm check lại, điều kiện escalation |
-| Liên hệ | Owner ứng dụng, IC/SOC/SRE và backup |
+| Incident/ticket | ID, severity, owner, status, open timestamp |
+| Impact | Which IdP region, apps, user groups affected |
+| Known facts | Source data, symptoms, log/event IDs, uncertainties |
+| Actions taken | Containment, rollbacks, retries, revocations, approvers, evidence |
+| Residual access/exposure | Targets, sessions/tokens/credentials, risk tier, deadlines |
+| Next steps | Who does what, next check time, escalation conditions |
+| Contacts | App owners, IC/SOC/SRE, and backups |
 
-## 6. Alert routing và phân loại tín hiệu
+## 6. Alert Routing and Signal Classification
 
-### 6.1. Các nguồn cảnh báo IAM
+### 6.1. IAM Alert Sources
 
-| Nguồn | Cảnh báo khả dụng | Nguy cơ false positive |
+| Source | Actionable Alerts | False-Positive Risks |
 |---|---|---|
-| **IdP sign-in logs** | Tăng login failure, MFA errors, token issuance failure | User nhập sai password, thay đổi lưu lượng |
-| **SAML/OIDC app telemetry** | Invalid signature, redirect mismatch, callback lỗi | Chỉ một app hỏng sau release |
-| **SCIM/API connector** | Retry tăng, HTTP 4xx/5xx/429, queue delay | Vendor rate limit theo lịch |
-| **JML orchestrator** | Leaver chưa deprovision, Mover còn quyền cũ | Event source đến trễ hoặc mapping đổi |
-| **PAM/SOC** | Unexpected admin role, break-glass usage, suspicious session | Bài test được duyệt nhưng thiếu event tag |
-| **Directory** | Account lockout storm, replication delay, credential backend timeout | Scheduled job dùng secret cũ |
-| **Secret manager/workloads** | Key rotation lỗi, token exchange 401/403, secret read bất thường | Workload deploy version mới |
-| **Reconciliation/access reviews** | Orphan account, excess entitlement, expired guest | ID mapping sai, workload hợp lệ nhưng ít dùng |
+| **IdP sign-in logs** | Login failure spikes, MFA errors, token issuance failures | Users mistyping passwords, traffic shifts |
+| **SAML/OIDC app telemetry** | Invalid signature, redirect mismatch, callback errors | Single app broken after release |
+| **SCIM/API connectors** | Rising retries, HTTP 4xx/5xx/429, queue lag | Scheduled vendor rate limits |
+| **JML orchestrator** | Un-deprovisioned Leaver, Mover retaining old rights | Delayed source events or mapping updates |
+| **PAM/SOC** | Unexpected admin role, break-glass use, suspicious session | Approved drill missing event tag |
+| **Directory** | Account lockout storm, replication lag, credential backend timeout | Scheduled job holding stale secret |
+| **Secret manager/workloads** | Failed key rotation, token exchange 401/403, unusual secret reads | Workload deploying new version |
+| **Reconciliation/access reviews** | Orphan accounts, excess entitlements, expired guests | Broken ID mapping, valid infrequent workload |
 
-### 6.2. Chống “pager fatigue”
+### 6.2. Preventing "Pager Fatigue"
 
-Không nên page P0 cho mọi lỗi đăng nhập của một user. Alert cần **ngưỡng phù hợp baseline**, chiều thời gian, scope, khả năng ảnh hưởng và chất lượng dữ liệu. Các sự kiện mức thấp có thể đi vào queue giờ hành chính; cảnh báo bảo mật có rủi ro cao vẫn cần tuyến escalation riêng.
+Never page P0 for one user mistyping a password. Alerts need **baseline-calibrated thresholds**, time windows, scope, impact likelihood, and data quality filters. Low-urgency events can queue for business hours; high-risk security alerts maintain dedicated escalation routes.
 
-Gợi ý phân tầng:
+Suggested tiering:
 
-- **Page ngay:** nghi compromise admin đang hoạt động, Leaver khẩn còn truy cập dữ liệu nhạy cảm, mất SSO diện rộng, thất bại revoke quyền trọng yếu, break-glass usage bất thường.
-- **Page theo mức tác động:** SCIM backlog kéo dài qua deadline JML, MFA lỗi diện rộng, connector không hoạt động ở ứng dụng thiết yếu.
-- **Ticket/queue:** drift ít nhạy cảm có owner, user lockout đơn lẻ, account review định kỳ không có dấu hiệu abuse.
+- **Page immediately:** active suspected admin compromise, urgent Leaver accessing sensitive data, widespread SSO outage, critical privilege revocation failure, anomalous break-glass use.
+- **Page by impact:** SCIM backlog breaching JML deadlines, widespread MFA outage, connector down for essential apps.
+- **Ticket/queue:** owned low-sensitivity drift, isolated user lockouts, periodic reviews without abuse signs.
 
-Tuyến page phải tách rõ **hệ thống đang down** với **phát hiện an ninh**; nếu một sự kiện vừa ảnh hưởng khả dụng vừa nghi tấn công, IAM và SOC cần cùng điều phối.
+Paging routes must separate **system availability failures** from **security detections**; when an event spans both availability and suspected attacks, IAM and SOC co-coordinate.
 
-## 7. Severity: mức ưu tiên và quyết định escalation
+## 7. Severity: Priority Tiers and Escalation Decisions
 
-| Mức tham khảo | Tình huống điển hình | Hành động ban đầu |
+| Reference Tier | Typical Scenario | Initial Action |
 |---|---|---|
-| **P0 / Critical** | IdP diện rộng ngừng phát phiên mới cho dịch vụ trọng yếu; admin account bị chiếm quyền; Leaver khẩn còn quyền nhạy cảm đang hoạt động | Ack khẩn, gọi IC/SOC/SRE theo quy trình, containment ngay trong quyền hạn |
-| **P1 / High** | MFA lỗi ảnh hưởng nhiều đội; Mover giữ quyền admin cũ trái SoD; deprovision SaaS quan trọng thất bại | IAM + owner đích xử lý ưu tiên, giám sát tới khi quyền được xác minh |
-| **P2 / Medium** | Một ứng dụng SAML lỗi sau thay cert; nhóm Joiner không có role làm gián đoạn công việc | Triage, sửa cấu hình/provisioning theo change, xác minh và cập nhật người dùng |
-| **P3 / Low** | User lockout đơn lẻ hoặc drift có owner, không ảnh hưởng bảo mật tức thì | Ticket hỗ trợ hoặc chuyển queue giờ hành chính |
+| **P0 / Critical** | Widespread IdP stops minting sessions for key services; admin takeover; urgent Leaver retaining active sensitive rights | Urgent ACK, engage IC/SOC/SRE per protocol, immediate authorized containment |
+| **P1 / High** | MFA failure hitting multiple teams; Mover retaining old admin violating SoD; key SaaS deprovision failure | IAM + target owner handle as priority, monitor until verified |
+| **P2 / Medium** | Single SAML app breaks post-cert swap; Joiner group missing role disrupting work | Triage, fix config/provisioning via change, verify and update users |
+| **P3 / Low** | Isolated user lockout or owned drift lacking immediate security impact | Support ticket or business-hours queue |
 
-**Chú ý:** bảng trên là ví dụ, không phải thời gian đáp ứng bắt buộc. Severity nên kết hợp **business impact, security impact, số người/tài nguyên bị ảnh hưởng, độ nhạy dữ liệu, thời điểm JML có hiệu lực, khả năng còn truy cập trái phép**.
+**Note:** the table is illustrative, not mandatory response times. Severity combines **business impact, security impact, affected user/resource counts, data sensitivity, JML effective time, and ongoing unauthorized access likelihood**.
 
-### 7.1. Khi nào cần nâng severity?
+### 7.1. When to Upgrade Severity?
 
-Nâng khi phát hiện privilege escalation, exfiltration, khóa ký IdP bị nghi lộ, session Leaver còn sống, phạm vi lỗi lan từ một ứng dụng sang toàn tenant, thao tác khắc phục gây outage mới hoặc cơ chế break-glass không hoạt động. Không giữ P2 chỉ vì ticket ban đầu gắn P2.
+Escalate when spotting privilege escalation, exfiltration, suspected IdP signing key exposure, live Leaver sessions, single-app errors spreading tenant-wide, fixes triggering new outages, or broken break-glass paths. Never stay at P2 simply because the initial ticket said P2.
 
-### 7.2. Khi nào giảm severity?
+### 7.2. When to Downgrade Severity?
 
-Giảm sau khi có bằng chứng containment và tác động đã hạn chế, không phải chỉ vì “ít ticket hơn”. Có thể **dịch vụ đã phục hồi** nhưng **security remediation** vẫn chưa xong; phải giữ issue con và owner/deadline rõ ràng.
+Downgrade only after containment evidence shows bounded impact—not merely because "tickets slowed down." **Service availability may recover** while **security remediation** remains open; retain child issues with clear owners/deadlines.
 
-## 8. SOP-OC01 — Nhận page, ACK và dựng timeline
+## 8. SOP-OC01 — Receiving Pages, ACKing, and Building Timelines
 
-**Trigger:** Pager, alert manager, support escalation hoặc thông báo sự cố khẩn từ SOC/owner.
+**Trigger:** pager, alert manager, support escalation, or urgent incident call from SOC/owners.
 
-**Owner:** Primary IAM; Secondary tự nhận nếu Primary không ACK theo chính sách.
+**Owner:** Primary IAM; Secondary assumes duty if Primary misses ACK per policy.
 
-1. **ACK** theo công cụ trực ca và ghi thời điểm nhận; xem chính xác alert rule, target, khoảng thời gian và biểu đồ.
-2. **Xác minh tính thật:** có lỗi hạ tầng, người dùng bị ảnh hưởng hay dữ liệu quan sát chỉ là nhiễu? Không thử login nhiều lần bằng account người dùng thật gây lockout.
-3. **Mở/ghép incident:** tránh tạo nhiều incident cho cùng root cause, gắn `incident_id` và correlation/request ID.
-4. **Xác định blast radius:** region, tenant, ứng dụng, nhóm người, service identities, đặc quyền, loại dữ liệu.
-5. **Xác định thời điểm bắt đầu và thay đổi gần nhất:** deployment IdP, rotate signing key, policy, DNS, directory, SCIM, HR event và PAM change.
-6. **Phân loại kỹ thuật:** IdP/SSO, MFA, directory, SCIM/provisioning, authorization, credential, cloud IAM hoặc JML source.
-7. **Đánh giá Security:** có Leaver đang active, token/credential nghi lộ, grant admin bất thường hay dấu hiệu abuse không?
-8. **Chọn severity và liên hệ backup/IC/SOC/SRE/owner** đúng bảng escalation.
-9. **Bảo vệ bằng chứng:** ID sự kiện, timestamps có múi giờ, log đã che secret, trạng thái before/after. Không copy token, cookie, password, OTP hoặc nội dung nhân sự nhạy cảm vào ticket.
-10. **Thông báo trạng thái ban đầu:** mô tả sự cố xác nhận được, phạm vi biết được, hành động containment, phần chưa rõ và cập nhật tiếp theo theo cadence tổ chức.
+1. **ACK** in the on-call tool and record receipt time; inspect exact alert rule, target, window, and graphs.
+2. **Verify validity:** real infra failure, affected users, or noisy telemetry? Never hammer logins on real user accounts causing lockouts.
+3. **Open/attach incident:** avoid duplicate incidents for one root cause; bind `incident_id` and correlation/request IDs.
+4. **Scope blast radius:** region, tenant, apps, user cohorts, service identities, privileges, data classes.
+5. **Identify start time and recent changes:** IdP deploys, signing key rotations, policies, DNS, directories, SCIM, HR events, and PAM edits.
+6. **Classify technically:** IdP/SSO, MFA, directory, SCIM/provisioning, authorization, credentials, cloud IAM, or JML source.
+7. **Assess Security:** active Leaver, suspected exposed tokens/credentials, anomalous admin grants, or abuse signs?
+8. **Assign severity and notify backup/IC/SOC/SRE/owners** per escalation matrix.
+9. **Preserve evidence:** event IDs, timezone-aware timestamps, redacted logs, before/after states. Never paste tokens, cookies, passwords, OTPs, or sensitive HR details into tickets.
+10. **Send initial status:** state confirmed facts, known scope, containment steps, unknowns, and next update cadence per org policy.
 
-### 8.1. Mẫu timeline tối thiểu
+### 8.1. Minimum Timeline Template
 
 ~~~yaml
 incident_id: IAM-ONCALL-EXAMPLE-901
@@ -224,233 +224,233 @@ evidence_refs:
 status: INVESTIGATING
 ~~~
 
-Đây là ví dụ giả lập, không chứa dữ liệu bí mật. Cần giữ phần “fact” tách khỏi “hypothesis”; không ghi “IdP down” nếu mới chỉ biết một ứng dụng báo không thể đăng nhập.
+This is a mock example containing no secrets. Keep "facts" separate from "hypotheses"; never declare "IdP down" when only one application reports login errors.
 
-## 9. SOP-OC02 — Quy trình triage 5 câu hỏi
+## 9. SOP-OC02 — Five-Question Triage Workflow
 
-1. **Ai đang bị ảnh hưởng?** Một account, một role, ứng dụng, region, toàn tenant hay các service accounts?
-2. **Lỗi xảy ra ở bước nào?** HR event, provisioning, IdP authentication, MFA challenge, OIDC/SAML, app authorization hay API resource?
-3. **Desired state là gì?** User đang Active/Mover/Terminated? Role theo RBAC/ABAC là gì? Có approval/expiry/SoD không?
-4. **Actual và effective access hiện thế nào?** Tài khoản còn active, role direct/inherited, local grants, session/token hoặc API key còn hiệu lực không?
-5. **Đường giảm rủi ro an toàn là gì?** Retry có kiểm soát, sửa mapping, revoke ở target, dùng runbook khẩn được duyệt, escalation SOC hoặc tạm dừng cấp quyền?
+1. **Who is affected?** Single account, role, application, region, full tenant, or service accounts?
+2. **Where in the chain did it fail?** HR event, provisioning, IdP auth, MFA challenge, OIDC/SAML, app authorization, or API resource?
+3. **What is the desired state?** Is the user Active/Mover/Terminated? What roles apply per RBAC/ABAC? Approvals/expiries/SoD?
+4. **What are actual and effective access?** Account active, direct/inherited roles, local grants, live sessions/tokens, or API keys?
+5. **What is the safe risk-reduction path?** Controlled retry, mapping fix, target revocation, approved emergency runbook, SOC escalation, or pausing provisioning?
 
-### 9.1. Bảng chẩn đoán nhanh
+### 9.1. Quick Diagnostic Matrix
 
-| Triệu chứng | Điểm cần đọc | Kết luận sơ bộ và tuyến owner |
+| Symptom | Where to Read | Preliminary Conclusion & Owner Routing |
 |---|---|---|
-| Tất cả app SSO timeout | IdP health, network/DNS/TLS, MFA, directory | IAM + SRE/IdP owner |
-| Chỉ một app lỗi redirect | OIDC redirect URI, SAML ACS, cert, metadata | IAM + application owner |
-| IdP login thành công, app báo user missing | SCIM provisioning, app account mapping | IAM connector + app owner |
-| App trả 403 nhưng có user | RBAC/ABAC, claim, policy, role cục bộ | App owner + IAM policy |
-| Nhiều user lockout cùng lúc | Retry source, stale credential, SOC telemetry | IAM + SOC/Platform |
-| Leaver app còn active | HR state, IdP, SCIM revoke, local login/token | IAM + app owner + SOC nếu nhạy cảm |
-| Secret/service principal báo 401 | Vault rotation, token/credential, scope, trust | Platform/Workload owner |
-| Break-glass được dùng ngoài lịch | PAM events, approval, session/actor | PAM + SOC |
+| All apps time out SSO | IdP health, network/DNS/TLS, MFA, directory | IAM + SRE/IdP owner |
+| Only one app fails redirect | OIDC redirect URI, SAML ACS, cert, metadata | IAM + application owner |
+| IdP login succeeds, app says user missing | SCIM provisioning, app account mapping | IAM connector + app owner |
+| App returns 403 while user exists | RBAC/ABAC, claims, policies, local roles | App owner + IAM policy |
+| Simultaneous lockouts across users | Retry source, stale credentials, SOC telemetry | IAM + SOC/Platform |
+| Leaver stays active in app | HR state, IdP, SCIM revoke, local login/tokens | IAM + app owner + SOC if sensitive |
+| Secret/service principal returns 401 | Vault rotation, tokens/credentials, scopes, trusts | Platform/Workload owner |
+| Break-glass used off-schedule | PAM events, approvals, sessions/actor | PAM + SOC |
 
-Không dùng cùng một biện pháp cho mọi lỗi “Access denied”. Một **403 do policy đúng** không phải lý do cấp thêm admin; một **401 do connector secret hết hạn** không thể sửa bằng cách gỡ MFA của người dùng.
+Never apply one hammer to every "Access denied." A **policy-compliant 403** is no reason to grant admin; an **expired connector secret 401** cannot be fixed by stripping user MFA.
 
-## 10. SOP-OC03 — Incident IdP/SSO/MFA ngoài giờ
+## 10. SOP-OC03 — After-Hours IdP/SSO/MFA Incidents
 
-### 10.1. Khoanh vùng
+### 10.1. Isolation
 
-1. Đọc **sign-in logs** theo request/correlation ID, failure code, thời gian và app.
-2. So sánh đăng nhập mới với session đang còn tồn tại; app có thể vẫn hoạt động với cookie/token cũ.
-3. Kiểm tra **một ứng dụng khác dùng cùng IdP** bằng tài khoản thử nghiệm được phép để phân biệt lỗi nền tảng với lỗi app.
-4. Kiểm tra network/DNS/TLS, issuer, endpoint, JWKS/signing key/certificate, SAML metadata, directory và MFA provider.
-5. Kiểm tra thay đổi gần nhất: rotation chứng chỉ, client secret, Conditional Access, app registration, time skew và policy mapping.
-6. Với spike login failure, phối hợp SOC kiểm tra password spraying/credential abuse, không mặc định là outage.
+1. Inspect **sign-in logs** by request/correlation ID, failure code, timestamp, and app.
+2. Contrast fresh logins with existing sessions; apps may still run on old cookies/tokens.
+3. Test **another app sharing the IdP** via an authorized test account to separate platform faults from app bugs.
+4. Check network/DNS/TLS, issuer, endpoints, JWKS/signing keys/certificates, SAML metadata, directories, and MFA providers.
+5. Inspect recent changes: cert rotations, client secrets, Conditional Access, app registrations, clock skew, policy mappings.
+6. For login failure spikes, coordinate with SOC to check password spraying/credential abuse rather than assuming an outage.
 
-### 10.2. Khôi phục theo đúng lớp
+### 10.2. Layer-Specific Recovery
 
-| Lớp lỗi | Hướng xử lý |
+| Fault Layer | Approach |
 |---|---|
-| Network/DNS/TLS | SRE/Network owner khôi phục đường kết nối theo change đã duyệt; không tắt TLS verification |
-| Directory/backend | Kiểm tra health/replication/password validation và nguồn account |
-| MFA | Kiểm tra provider/policy, dùng kênh recovery có identity proofing; không tắt MFA toàn tenant |
-| OIDC | Kiểm tra redirect URI, client authentication, issuer, audience, signing keys và session |
-| SAML | Kiểm tra ACS, entity ID, audience, signature/certificate, thời gian assertion |
-| App authorization | Xác minh user/role SCIM, group, RBAC/ABAC, direct grants và phiên cũ |
-| IdP regional outage | Xem failover/continuity đã được kiểm thử, cần IC/Security và audit |
+| Network/DNS/TLS | SRE/Network owner restores connectivity via approved change; never disable TLS checks |
+| Directory/backend | Inspect health/replication/password validation and account origins |
+| MFA | Check provider/policies, use identity-proofed recovery; never disable MFA tenant-wide |
+| OIDC | Check redirect URI, client auth, issuer, audience, signing keys, sessions |
+| SAML | Check ACS, entity ID, audience, signatures/certs, assertion validity |
+| App authorization | Verify SCIM user/role, groups, RBAC/ABAC, direct grants, stale sessions |
+| IdP regional outage | Invoke tested failover/continuity plans; requires IC/Security and audits |
 
-**Không** vô hiệu hóa kiểm tra chữ ký JWT/SAML, issuer, audience hoặc hết hạn chỉ để giảm số lỗi đăng nhập. Nếu phải dùng break-glass, áp SOP khẩn cấp và xác nhận thu hồi sau incident.
+**Never** disable JWT/SAML signature, issuer, audience, or expiration checks just to cut login errors. If break-glass is required, follow emergency SOPs and verify revocation post-incident.
 
-### 10.3. Mốc đóng nhánh dịch vụ
+### 10.3. Service-Branch Closure Milestones
 
-Canary đăng nhập mới đúng policy → MFA và claims chính xác → ứng dụng tạo session và thực hiện hành động hợp lệ → kiểm tra cảnh báo lỗi trở về mức bình thường → xử lý backlog JML còn tồn. Không kết luận IAM hoàn toàn phục hồi khi chỉ login thành công nhưng Leaver chưa được revoke.
+Canary fresh logins comply with policy → MFA and claims accurate → apps mint sessions and execute valid actions → error alerts normalize → process remaining JML backlog. Never declare IAM fully recovered merely because logins succeed while Leavers remain unrevoked.
 
-## 11. SOP-OC04 — Xử lý provisioning/SCIM thất bại
+## 11. SOP-OC04 — Handling Provisioning/SCIM Failures
 
-**Tín hiệu:** job FAILED, event treo queue, SCIM 401/403/409/429, 5xx hoặc timeout; user thiếu role hoặc còn account dù JML đã đổi.
+**Signals:** FAILED jobs, stuck queue events, SCIM 401/403/409/429, 5xx or timeouts; users missing roles or holding accounts despite JML updates.
 
-### 11.1. Đọc bốn tầng
+### 11.1. Four-Layer Inspection
 
-1. **Source:** HRIS/sponsor phát event đúng người, source version, effective time và approval chưa?
-2. **Policy:** RBAC/ABAC mapping, SoD, role catalog, attribute có sai không?
-3. **Connector:** request được gửi chưa, correlation ID, status, retry count và API permission?
-4. **Target:** account/role/group/direct grants/session thực tế ra sao? API response không thay cho readback.
+1. **Source:** did HRIS/sponsor emit the right person, source version, effective time, and approvals?
+2. **Policy:** are RBAC/ABAC mappings, SoD, role catalogs, or attributes broken?
+3. **Connector:** was the request sent, correlation ID, status, retry count, API permissions?
+4. **Target:** what are actual account/role/group/direct grants/sessions? API responses never replace readbacks.
 
-### 11.2. Ma trận lỗi phổ biến
+### 11.2. Common Error Matrix
 
-| Lỗi | Quyết định on-call |
+| Error | On-Call Decision |
 |---|---|
-| `400/422` | Payload/schema hoặc business rule sai, chuyển owner sửa mapping/source, không retry payload y nguyên vô hạn |
-| `401/403` | Connector credential/scope thiếu, xử lý qua vault/approved change, không cấp quyền rộng tùy tiện |
-| `404` | Resource không tồn tại hoặc ID sai; tra immutable mapping, readback trước create |
-| `409` | Trùng identity/unique field; không merge account dựa riêng email |
-| `412` | ETag/version không khớp nếu target hỗ trợ; đọc lại rồi tính diff |
-| `429` | Rate limit; tôn trọng `Retry-After`, bounded backoff có jitter |
-| `5xx/timeout` | Chưa chắc request thất bại; đánh dấu `UNKNOWN` và đối soát trước retry |
-| `2xx nhưng vẫn lệch quyền` | Async job, mapping, cache, local role hoặc group kế thừa; kiểm tra effective access |
+| `400/422` | Bad payload/schema or business rule; route to owner to fix mapping/source; never infinitely retry same payload |
+| `401/403` | Missing connector credential/scope; fix via vault/approved change; never widen permissions carelessly |
+| `404` | Missing resource or wrong ID; check immutable mapping, readback before create |
+| `409` | Identity/unique field collision; never merge accounts solely on email |
+| `412` | ETag/version mismatch if target supports; re-read then recompute diff |
+| `429` | Rate limit; honor `Retry-After`, bounded jittered backoff |
+| `5xx/timeout` | Request outcome unclear; mark `UNKNOWN` and reconcile before retrying |
+| `2xx yet permissions drift` | Async job, mapping, cache, local role, or nested group; check effective access |
 
-### 11.3. Điều kiện retry an toàn
+### 11.3. Safe Retry Conditions
 
-- Dùng `event_id`, `subject_id` và `source_version` để bảo vệ khỏi duplicate/out-of-order.
-- Một event Joiner/Mover cũ không được **enable lại Leaver** mới.
-- Với create timeout, đọc actual trước khi POST thêm account có thể trùng.
-- Retry có budget; quá hạn phải chuyển exception có owner và deadline, nhất là Leaver.
-- Không chạy lại toàn workflow khiến target đã VERIFIED bị cấp quyền lần nữa.
+- Enforce `event_id`, `subject_id`, and `source_version` to guard against duplicates/out-of-order delivery.
+- Stale Joiner/Mover events must never **re-enable newer Leavers**.
+- On create timeouts, read actual state before POSTing potential duplicate accounts.
+- Enforce retry budgets; over-budget failures move to owned, deadlined exceptions—especially Leavers.
+- Never replay entire workflows causing already-VERIFIED targets to receive duplicate grants.
 
-## 12. SOP-OC05 — JML khẩn trong ca trực
+## 12. SOP-OC05 — Urgent JML During Shifts
 
-### 12.1. Joiner: ưu tiên đúng quyền hơn “có account là xong”
+### 12.1. Joiner: Accurate Rights Over "Account Exists"
 
-Một người mới có thể bị chặn onboarding vì IdP, MFA enrollment hoặc SCIM. On-call:
+New hires may face blocked onboarding due to IdP, MFA enrollment, or SCIM. On-call:
 
-1. Xác nhận nhân sự/sponsor, ngày hiệu lực và identity proofing.
-2. Xác định app nào bắt buộc trong ca, app nào có thể bàn giao sang giờ hành chính.
-3. Kiểm tra account IdP, SSO, SCIM và entitlement; không tự tạo local admin hoặc cấp role vượt approval.
-4. Nếu cần đường onboarding đặc biệt, áp workflow exception được phê duyệt, scope và expiry.
-5. Sau phục hồi, đối soát account duplicate và quyền đã cấp bằng tay; đóng khi target bắt buộc đã VERIFIED.
+1. Confirm HR/sponsor, effective date, and identity proofing.
+2. Separate apps mandatory during the shift from those deferrable to business hours.
+3. Verify IdP, SSO, SCIM accounts and entitlements; never create local admins or grant unapproved roles.
+4. If special onboarding is required, run an approved exception workflow with scope and expiry.
+5. Post-recovery, reconcile duplicate accounts and manual grants; close once mandatory targets are VERIFIED.
 
-### 12.2. Mover: xử lý cả quyền mới và quyền cũ
+### 12.2. Mover: Handle Both New and Old Permissions
 
-Ví dụ nhân viên chuyển Support → Finance; app Finance cấp `finance-reader` nhưng Support không gỡ `support-editor`.
+Example: employee moves Support → Finance; Finance grants `finance-reader` while Support fails to drop `support-editor`.
 
-On-call phải kiểm tra:
+On-call must check:
 
-- Sự kiện Mover mới nhất và ngày hiệu lực.
-- Delta `KEEP` / `GRANT` / `REVOKE` / `REVIEW`.
-- SoD và approval cho quyền tạm chuyển tiếp nếu có.
-- Group, role trực tiếp, role kế thừa và session/token ở cả ứng dụng cũ/mới.
-- Việc thu hồi đã VERIFIED, không chỉ nhóm IdP đổi tên.
+- Latest Mover event and effective date.
+- `KEEP` / `GRANT` / `REVOKE` / `REVIEW` deltas.
+- SoD and approvals for any temporary transition overlap.
+- Groups, direct roles, inherited roles, and sessions/tokens in both old and new apps.
+- That revocation is VERIFIED—not just an IdP group rename.
 
-**Không** báo Mover completed khi user đã vào được Finance nhưng vẫn truy cập dữ liệu Support ngoài nhiệm vụ.
+**Never** report Mover complete when a user accesses Finance while still reaching out-of-duty Support data.
 
-### 12.3. Leaver: ưu tiên containment truy cập tồn dư
+### 12.3. Leaver: Prioritize Residual Access Containment
 
-Khi HR hoặc nguồn nhà thầu đã xác nhận Leaver có hiệu lực, on-call cần ưu tiên:
+Once HR or contractor sources confirm an effective Leaver, on-call prioritizes:
 
-1. Xác minh đúng subject ID bất biến, nguồn và thời điểm hiệu lực, tránh khóa nhầm người.
-2. Chặn IdP/SSO/VPN/PAM và đường truy cập tập trung còn điều khiển được theo quyền hạn.
-3. Thu hồi ở **SaaS, cloud, app-local account**, PAT/API token, SSH key, refresh token/session nếu được hỗ trợ và phù hợp.
-4. Với connector lỗi, dùng thao tác đích **được ủy quyền** và ghi bằng chứng; không chờ SCIM hồi phục mới chặn local login.
-5. Kiểm tra job cũ có thể re-enable account và cập nhật desired state/lifecycle guard.
-6. Mọi target chưa kiểm chứng phải ở `EXCEPTION_OPEN`, có owner, rủi ro, deadline và containment thay thế.
-7. Chỉ báo fully offboarded khi các lối truy cập bắt buộc đã xác minh theo policy.
+1. Verify exact immutable subject ID, source, and effective time to avoid locking the wrong person.
+2. Block IdP/SSO/VPN/PAM and controllable central entry points within authority.
+3. Revoke across **SaaS, cloud, app-local accounts**, PATs/API tokens, SSH keys, and refresh tokens/sessions where supported and applicable.
+4. When connectors fail, use **delegated** target operations with evidence; never wait for SCIM recovery before blocking local logins.
+5. Guard against stale jobs re-enabling accounts by updating desired state/lifecycle guards.
+6. Any unverified target stays `EXCEPTION_OPEN` with owner, risk, deadline, and interim containment.
+7. Report fully offboarded only once mandatory paths verify per policy.
 
-### 12.4. Nhà thầu, guest, tài khoản dùng chung
+### 12.4. Contractors, Guests, Shared Accounts
 
-Guest/B2B và contractor có thể **không có HR record như nhân viên**. On-call phải kiểm tra sponsor, contract end và quyền ứng dụng; không xóa nhầm guest hợp lệ vì không thấy trong HRIS. Với shared/legacy account, phối hợp owner/PAM, tránh mất khả năng truy trách nhiệm và credential không kiểm soát.
+Guests/B2B and contractors may **lack employee-style HR records**. On-call must verify sponsors, contract end dates, and app permissions; never delete valid guests merely for missing HRIS rows. For shared/legacy accounts, engage owners/PAM to preserve accountability and control credentials.
 
-## 13. SOP-OC06 — Credential bị lộ, account takeover và quyền bất thường
+## 13. SOP-OC06 — Exposed Credentials, Account Takeover, and Anomalous Privileges
 
-**Trigger:** secret scanner, user báo phishing, sign-in bất thường, PAT/API key lộ, service account key thất thoát, role admin được cấp không rõ approval.
+**Trigger:** secret scanner, user phishing report, anomalous logins, leaked PAT/API keys, lost service account keys, unapproved admin role grants.
 
-**Trọng tâm ca trực:** containment theo quyền được phép, bảo vệ chứng cứ, chuyển SOC khi nghi compromise. On-call không tự kết luận “an toàn” chỉ vì đã reset password.
+**Shift focus:** authorized containment, preserving evidence, escalating suspected compromises to SOC. On-call never declares "safe" solely from a password reset.
 
-### 13.1. Các bước
+### 13.1. Steps
 
-1. Tạo incident và xác định credential loại gì: password, refresh/access token, PAT, API key, SSH/private key, MFA recovery hay signing key.
-2. Xác định issuer, owner, app/resource, scope, exposure window và mức tác động.
-3. **Không dán giá trị secret/token vào ticket hoặc chat**; dùng ID, key fingerprint và audit references.
-4. Theo chỉ đạo/đặc quyền được ủy quyền, disable/revoke ở **đúng issuer hoặc target**. Password reset ở IdP không nhất thiết vô hiệu hóa PAT/session độc lập.
-5. Rà token/session đã phát, credential dẫn xuất, MFA methods, OAuth consent, quyền admin/grants mới và local persistence.
-6. Nếu service secret cần rotate, phối hợp owner/workload, secret manager và kế hoạch triển khai để tránh gián đoạn không cần thiết.
-7. Xác minh credential cũ không còn dùng được theo cơ chế target; quyền hiệu lực quay về desired state.
-8. Giữ timeline và bằng chứng cho SOC, giao owner điều tra phạm vi, dữ liệu truy cập và recurrence.
+1. Open an incident and classify the credential: password, refresh/access token, PAT, API key, SSH/private key, MFA recovery, or signing key.
+2. Identify issuer, owner, apps/resources, scope, exposure window, and impact.
+3. **Never paste secret/token values into tickets or chat**; use IDs, key fingerprints, and audit references.
+4. Under SOC direction/delegated authority, disable/revoke at the **exact issuer or target**. IdP password resets rarely invalidate independent PATs/sessions.
+5. Audit issued tokens/sessions, derived credentials, MFA methods, OAuth consents, new admin grants/roles, and local persistence.
+6. If service secrets need rotation, coordinate owners/workloads, secret manager, and rollout plans to minimize disruption.
+7. Verify old credentials fail per target mechanics and effective access aligns with desired state.
+8. Keep timelines and evidence for SOC; assign owners to investigate data exposure and recurrence.
 
-### 13.2. Không biến security incident thành “reset password ticket”
+### 13.2. Never Turn a Security Incident Into a "Password Reset Ticket"
 
-Phishing có thể dẫn tới takeover khi attacker đã thêm MFA method, tạo token mới hoặc grant quyền cho tài khoản khác. Reset password chỉ xử lý một phần. Người trực cần phối hợp SOC để đánh giá **quyền phát sinh sau compromise** và token/session ngoài luồng SSO.
+Phishing can yield account takeover where attackers added MFA factors, minted tokens, or granted rights to other accounts. Password resets address only one slice. Coordinate with SOC to examine **post-compromise spawned grants** and non-SSO tokens/sessions.
 
-## 14. SOP-OC07 — Account lockout và lỗi xác thực cục bộ
+## 14. SOP-OC07 — Account Lockouts and Local Auth Failures
 
-Một user bị lockout không luôn là sự cố P0; nhiều lockout đồng thời có thể do stale credential, bot/attack hoặc directory lỗi.
+Single-user lockouts are rarely P0s; widespread lockouts may signal stale credentials, bots/attacks, or directory faults.
 
-1. Xác nhận người yêu cầu qua identity proofing, account và trạng thái JML.
-2. Kiểm tra nguồn lockout: user nhập sai, thiết bị/email client lưu password cũ, automation, VPN, directory, IdP MFA/risk policy.
-3. Kiểm tra pattern nhiều account/IP để phát hiện password spraying/compromise; mời SOC nếu cần.
-4. **Không mở khóa** account Terminated/Suspended/security hold chỉ vì Help Desk đề nghị.
-5. Với user hợp lệ, xử lý nguồn retry trước hoặc song song với unlock qua công cụ được phép, tránh khóa lại ngay.
-6. Nếu nghi lộ credential, áp incident response và revoke session/token thay vì chỉ unlock.
-7. Kiểm tra đăng nhập hợp lệ thành công và role đúng; ghi audit actor/thời điểm.
+1. Verify requester via identity proofing, account, and JML status.
+2. Locate lockout source: user typo, device/mail client caching old passwords, automation, VPN, directory, IdP MFA/risk policy.
+3. Check multi-account/IP patterns for password spraying/compromise; engage SOC as needed.
+4. **Never unlock** Terminated/Suspended/security-held accounts merely on Help Desk request.
+5. For valid users, resolve retry sources before or alongside authorized unlocks to prevent instant re-locks.
+6. If credential exposure is suspected, run incident response and revoke sessions/tokens instead of merely unlocking.
+7. Confirm valid sign-in success and accurate roles; audit actor/timestamp.
 
-Đừng yêu cầu người dùng cung cấp password hiện tại, OTP hoặc recovery code. Không tắt lockout threshold toàn hệ thống để giảm ticket.
+Never ask users for current passwords, OTPs, or recovery codes. Never turn off tenant-wide lockout thresholds just to cut ticket counts.
 
-## 15. SOP-OC08 — Service account, workload và connector secrets
+## 15. SOP-OC08 — Service Accounts, Workloads, and Connector Secrets
 
-Tài khoản phi con người có owner kỹ thuật/nghiệp vụ, policy cloud, token/secret và chu kỳ deployment riêng; một lỗi có thể làm ngừng service mà không xuất hiện trong dashboard user sign-in.
+Non-human accounts carry dedicated technical/business owners, cloud policies, tokens/secrets, and deployment lifecycles; failures can break services without appearing on human user login dashboards.
 
-| Tình huống | Kiểm tra | Hướng xử lý |
+| Scenario | Check | Approach |
 |---|---|---|
-| API client 401 sau rotation | Vault version, credential deployment, scope | Cập nhật bản đúng qua secret manager; revoke key cũ |
-| Workload federation token failure | Issuer/trust, JWKS, service principal | Platform owner khôi phục trust, thử trên phạm vi tối thiểu |
-| Service account 403 | RBAC/ABAC/cloud role, resource scope | Sửa quyền tối thiểu theo approval, không cấp admin toàn project |
-| Job im lặng sau Mover/Leaver owner | Technical/business owner và dependency | Bàn giao owner, rotate secret/thu hồi quyền cá nhân |
-| Cloud principal không có owner | CMDB/workload catalog, logs | Phân loại suspect orphan, không xóa trước kiểm tra dependency |
-| Key/token bị lộ | Issuer, scope, secret store, requests | SOC containment, rotate/revoke, rà credential dẫn xuất |
+| API client 401 post-rotation | Vault version, credential rollout, scope | Deploy exact version via secret manager; revoke old key |
+| Workload federation token failure | Issuer/trust, JWKS, service principal | Platform owner restores trust, tests at minimum scope |
+| Service account 403 | RBAC/ABAC/cloud role, resource scope | Fix least privilege per approval; never grant project-wide admin |
+| Silent job after owner Mover/Leaver | Technical/business owners and dependencies | Hand over owner, rotate secrets/revoke personal rights |
+| Unowned cloud principal | CMDB/workload catalog, logs | Classify suspected orphan; verify dependencies before deletion |
+| Exposed key/token | Issuer, scope, secret store, requests | SOC containment, rotate/revoke, audit derived credentials |
 
-**Quy tắc:** không thay service account credential bằng token admin cá nhân của người trực. Không xóa account automation production chỉ vì người tạo đã nghỉ; cần chuyển ownership có kiểm soát và loại bỏ quyền cá nhân tồn dư.
+**Rule:** never replace service account credentials with an on-call responder's personal admin token. Never delete production automation accounts solely because their creator left; execute controlled ownership handover and strip lingering personal access.
 
-## 16. SOP-OC09 — Emergency access và break-glass
+## 16. SOP-OC09 — Emergency Access and Break-Glass
 
-On-call có thể cần đặc quyền để khôi phục IdP hoặc thu hồi quyền Leaver khi đường IAM thông thường bị lỗi. Cần phân biệt:
+On-call may need privileges to recover the IdP or revoke Leaver access when normal IAM fails. Distinguish:
 
-- **JIT/PAM elevation:** người đủ điều kiện nhận role hẹp, trong thời gian ngắn, có approval và audit.
-- **Break-glass:** đường dự phòng được thiết kế/đăng ký trước, chỉ kích hoạt khi điều kiện khẩn phù hợp, với owner, credential protection, logging và hậu kiểm.
-- **App-local emergency admin:** chỉ dùng khi ứng dụng có cơ chế được phê duyệt và biết cách revoke.
+- **JIT/PAM elevation:** eligible users receive narrow, brief roles with approval and auditing.
+- **Break-glass:** pre-designed/registered emergency path activated strictly under qualifying crises, with ownership, credential protection, logging, and post-reviews.
+- **App-local emergency admin:** used only when an app has an approved mechanism with known revocation steps.
 
-### 16.1. Nguyên tắc kích hoạt
+### 16.1. Activation Principles
 
-1. Có incident thật, mục đích, target và người thao tác đã xác minh.
-2. Đúng người còn **Active**, không bị Leaver/security hold; requester không tự phê duyệt đặc quyền khi policy cần độc lập.
-3. Scope tối thiểu, TTL và owner rõ ràng; không mặc định Global Admin.
-4. Credential lấy qua kênh an toàn, không chia sẻ trong ticket/chat.
-5. Ghi session/audit, giám sát thay đổi nhạy cảm và báo SOC/PAM theo chính sách.
-6. Khi hoàn tất, revoke **grant, session, token/credential và local bypass**, đối soát ở target.
-7. Nếu IdP/SSO đang lỗi, dùng phương án đã kiểm thử; không vô hiệu xác minh chữ ký hoặc MFA toàn tenant.
+1. Genuine incident, clear purpose, targets, and verified operator.
+2. Operator is **Active**, not Leaver/security-held; requesters never self-approve when policy requires independence.
+3. Minimal scope, explicit TTL, and owner; never default to Global Admin.
+4. Retrieve credentials securely; never share in tickets/chat.
+5. Record sessions/audits, monitor sensitive edits, notify SOC/PAM per policy.
+6. Upon completion, revoke **grants, sessions, tokens/credentials, and local bypasses**, reconciling at targets.
+7. During IdP/SSO outages, use tested fallbacks; never disable signature verification or MFA tenant-wide.
 
-### 16.2. Break-glass bị dùng không có incident
+### 16.2. Break-Glass Used Without an Incident
 
-Một alert cho thấy tài khoản break-glass đăng nhập ngoài lịch kiểm thử phải được chuyển SOC/PAM và đối chiếu actor, session, approval, hành động. Không bỏ qua chỉ vì “đây là account khẩn”; mọi lần sử dụng phải có lý do và hậu kiểm.
+An alert showing break-glass sign-in outside scheduled drills must escalate to SOC/PAM to verify actor, session, approvals, and actions. Never brush it off as "just an emergency account"; every use requires justification and post-review.
 
-## 17. SOP-OC10 — Phối hợp incident và thông báo trạng thái
+## 17. SOP-OC10 — Incident Coordination and Status Communications
 
-### 17.1. Chu kỳ cập nhật
+### 17.1. Update Cadence
 
-Người trực phải truyền đạt **fact → impact → action → risk → next update** bằng câu ngắn, nhất quán với incident commander. Cadence tùy severity và chính sách. Không tự tuyên bố “đã khắc phục” khi mới thực hiện một lệnh thay đổi chưa được readback.
+On-call communicates **fact → impact → action → risk → next update** concisely and consistently with the Incident Commander. Cadence follows severity and policy. Never declare "resolved" right after running a change without readback verification.
 
-Ví dụ thông báo nội bộ:
+Sample internal update:
 
-> Đã xác nhận các lần đăng nhập SSO mới của hai ứng dụng gặp lỗi timeout từ IdP. Người dùng có phiên đang hoạt động có thể chưa bị ảnh hưởng. IAM và SRE đang kiểm tra token endpoint và thay đổi cấu hình gần nhất. Chưa có bằng chứng xác nhận nguyên nhân gốc. Những yêu cầu Leaver khẩn vẫn được theo dõi theo đường thu hồi tại hệ thống đích.
+> Confirmed fresh SSO logins for two applications are hitting IdP timeouts. Users holding active sessions may remain unaffected. IAM and SRE are inspecting the token endpoint and recent configuration changes. Root cause is not yet verified. Urgent Leaver requests continue to be tracked via direct revocation at target systems.
 
-### 17.2. Vai trò của IC và on-call
+### 17.2. Roles of IC and On-Call
 
-- **IC:** kiểm soát mức độ, ưu tiên, phối hợp các đội và thông báo stakeholder.
-- **IAM Primary:** cung cấp chẩn đoán, hành động, risk và evidence; điều phối IAM/PAM app owner.
-- **Secondary:** hỗ trợ triage và làm người kiểm tra chéo thay đổi nhạy cảm.
-- **SOC:** quản lý phần điều tra security, containment và bằng chứng lạm dụng.
-- **Application Owner/SRE:** xác minh business transaction/availability sau thay đổi.
+- **IC:** governs severity, priority, cross-team alignment, and stakeholder updates.
+- **IAM Primary:** delivers diagnosis, actions, risks, and evidence; coordinates IAM/PAM/app owners.
+- **Secondary:** assists triage and peer-checks sensitive edits.
+- **SOC:** drives security investigation, containment, and abuse evidence.
+- **Application Owner/SRE:** verifies business transactions/availability post-change.
 
-Tránh việc nhiều người đồng thời chỉnh cùng một policy, account hoặc group mà không điều phối. Có thể áp cơ chế **incident change log và một người thực thi tại một target**; mọi thay đổi phải ghi actor/timestamp.
+Avoid multiple responders editing the same policy, account, or group uncoordinated. Maintain an **incident change log and single executor per target**, logging actor/timestamps on all edits.
 
-### 17.3. Khi nào cần escalated decision?
+### 17.3. When Is an Escalated Decision Needed?
 
-Escalate ngay nếu không xác định đúng identity, cần vượt policy, không thể revoke credential/Leaver, mất tính toàn vẹn audit, phát hiện signing key lộ, có nguy cơ mất dữ liệu hoặc phương án khẩn đang thất bại. Không xử lý bằng im lặng hoặc thử đổi quyền ngẫu nhiên.
+Escalate immediately when identity cannot be verified, policy exceptions are required, Leaver/credential revocation fails, audit integrity drops, signing keys leak, data loss looms, or emergency paths fail. Never stay silent or make random permission tweaks.
 
-## 18. Handoff kỹ thuật khi incident chưa đóng
+## 18. Technical Handoff for Unclosed Incidents
 
-### 18.1. Mẫu handoff một trang
+### 18.1. One-Page Handoff Template
 
 ~~~yaml
 handoff_ref: IAM-SHIFT-EXAMPLE-902
@@ -484,167 +484,167 @@ known_gaps:
   - saas-token-inventory-not-complete
 ~~~
 
-Đây là **dữ liệu minh họa**, không có tên người thật hoặc bí mật. Handoff nên theo mẫu thống nhất, ID có thể truy vết và owner tương ứng.
+This is **illustrative data** without real names or secrets. Handoffs should follow a uniform schema with traceable IDs and matching owners.
 
-### 18.2. Điều không được đánh mất khi chuyển ca
+### 18.2. Items Never to Drop Across Shifts
 
-- Một **Leaver còn lối vào** cần ưu tiên hơn ticket về thiếu quyền thông thường.
-- Những target `UNKNOWN`/`EXCEPTION_OPEN` cần theo dõi riêng; không trộn vào trạng thái “connector đã retry”.
-- Session/token/role tạm từ break-glass có thể còn hiệu lực dù Incident Commander tuyên bố dịch vụ phục hồi.
-- Change mới triển khai nhưng chưa verify có thể gây regression qua ca tiếp theo.
-- Hypothesis chưa xác nhận phải được đánh dấu rõ, tránh người nhận diễn giải như root cause.
-- Người nhận cần xác nhận bằng kênh trực; nếu không có ACK, chuyển Secondary/IC.
+- An **accessible Leaver** outranks routine missing-access tickets.
+- `UNKNOWN`/`EXCEPTION_OPEN` targets require dedicated tracking—never lump into "connector retried."
+- Break-glass sessions/tokens/temp roles may stay live even after the IC declares service availability restored.
+- Newly deployed but unverified changes can cause regressions on the next shift.
+- Unconfirmed hypotheses must be flagged clearly so the incoming shift does not mistake them for root causes.
+- Incoming responders must confirm via live channels; if ACK fails, escalate to Secondary/IC.
 
-## 19. Đọc lại actual state và đóng incident bằng bằng chứng
+## 19. Reading Back Actual State and Closing Incidents With Evidence
 
-**Một incident IAM có thể thành công ở lớp API nhưng thất bại ở lớp quyền hiệu lực.** Ví dụ SCIM trả 204 khi disable user, nhưng SaaS còn local session/API key; hoặc IdP healthy nhưng SAML app vẫn dùng certificate cũ.
+**An IAM incident can succeed at the API layer yet fail at the effective-access layer.** For example, SCIM returns 204 disabling a user while SaaS retains local sessions/API keys; or the IdP is healthy while a SAML app keeps an old certificate.
 
-### 19.1. Ma trận kiểm chứng
+### 19.1. Verification Matrix
 
-| Sự kiện | Bằng chứng hành động | Bằng chứng kết quả |
+| Event | Action Evidence | Outcome Evidence |
 |---|---|---|
-| Joiner | IdP/SCIM create và approval | Account đúng người, đúng role ở ứng dụng bắt buộc |
-| Mover | Grant mới và revoke role cũ | Quyền mới được phép, quyền cũ bị từ chối, SoD đúng |
-| Leaver | IdP disable, app revoke, key/session actions | Không còn đường đăng nhập/truy cập không hợp lệ tại target |
-| IdP outage | Service recovery, config change | Canary OIDC/SAML, MFA/Conditional Access, app session đúng |
-| Credential leak | Revoke/rotate tại issuer | Credential cũ bị từ chối; key mới scope tối thiểu |
-| PAM break-glass | Grant/session logs và revoke | Không còn emergency privilege/token, hậu kiểm hoàn tất |
-| Service account error | Vault/role change và owner approval | Workload hoạt động trong đúng resource scope |
+| Joiner | IdP/SCIM create and approvals | Right person's account, exact roles in mandatory apps |
+| Mover | New grant and old role removal | New rights allowed, old rights denied, SoD intact |
+| Leaver | IdP disable, app revoke, key/session actions | Zero unauthorized login/access paths left at targets |
+| IdP outage | Service recovery, config change | OIDC/SAML canaries, MFA/Conditional Access, app sessions valid |
+| Credential leak | Issuer revoke/rotate | Old credential denied; new key minimal scope |
+| PAM break-glass | Grant/session logs and revocation | Zero leftover emergency rights/tokens, post-review done |
+| Service account error | Vault/role edit and owner approval | Workload runs within right resource scope |
 
-### 19.2. Phân biệt ba trạng thái
+### 19.2. Distinguishing Three States
 
-| Trạng thái | Ý nghĩa | Đóng được chưa? |
+| State | Meaning | Ready to Close? |
 |---|---|---|
-| `REQUESTED` | Đã gửi yêu cầu thay đổi | Chưa |
-| `APPLIED` | Connector/API/PAM báo thay đổi đã được xử lý | Chưa chắc |
-| `VERIFIED` | Target actual và quyền hiệu lực đạt desired state | Có thể đóng hạng mục |
-| `EXCEPTION_OPEN` | Một phần trạng thái không xác minh hoặc còn rủi ro | Không được báo fully resolved |
+| `REQUESTED` | Change request submitted | No |
+| `APPLIED` | Connector/API/PAM reported execution | Not necessarily |
+| `VERIFIED` | Target actual and effective access match desired state | Can close item |
+| `EXCEPTION_OPEN` | Partial state unverified or risk remains | Never report fully resolved |
 
-Nếu còn ngoại lệ nhưng dịch vụ chính hoạt động, có thể đóng nhánh availability và giữ **security remediation** với người chịu trách nhiệm, hạn xử lý và giám sát. Không ghi “IAM safe” hoặc “fully offboarded” khi còn token/grant có thể được sử dụng.
+If exceptions remain while primary services work, you may close the availability branch and retain **security remediation** with an accountable owner, deadline, and monitoring. Never write "IAM safe" or "fully offboarded" while usable tokens/grants persist.
 
-## 20. Chỉ số SLI/SLO, chất lượng trực ca và cải tiến sau sự cố
+## 20. SLI/SLO Metrics, Shift Quality, and Post-Incident Improvement
 
-### 20.1. Những chỉ số nên đo
+### 20.1. Metrics Worth Measuring
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Page acknowledge latency** | Từ cảnh báo đến xác nhận có người chịu trách nhiệm |
-| **Time to triage** | Từ ACK đến xác định sơ bộ scope, severity và tuyến xử lý |
-| **Time to containment** | Từ phát hiện rủi ro đến khi chặn được đường truy cập nguy hiểm |
-| **Time to verified recovery** | Từ incident đến khi luồng đăng nhập/quyền đích được kiểm chứng |
-| **Leaver revocation latency** | Từ JML effective time tới lúc quyền và credential ở target đã verified revoked |
-| **Provisioning backlog age** | Tuổi của event JML chưa hoàn tất và số target đang retry/unknown |
-| **Escalation accuracy** | Tỷ lệ page đúng đội/owner, không vòng qua nhiều nhóm |
-| **False-positive page rate** | Số alert không cần đánh thức ca trực, giảm pager fatigue |
-| **Handoff completeness** | Tỷ lệ incident mở có owner, evidence, next action và ACK ca mới |
-| **Emergency privilege residue** | Quyền/credential khẩn cấp còn hoạt động sau TTL hoặc incident |
-| **On-call burnout signals** | Phân bố số page/giờ ngủ gián đoạn giữa các ca, theo quy định quyền riêng tư |
-| **Post-incident action closure** | Tỷ lệ action items gốc đã có owner và xác minh hoàn thành |
+| **Page acknowledge latency** | From alert fire to confirmed responder accountability |
+| **Time to triage** | From ACK to preliminary scope, severity, and routing |
+| **Time to containment** | From risk detection to blocking dangerous access paths |
+| **Time to verified recovery** | From incident until target sign-in/access verifies |
+| **Leaver revocation latency** | From JML effective time until target rights and credentials verify revoked |
+| **Provisioning backlog age** | Age of unfinished JML events and retrying/unknown targets |
+| **Escalation accuracy** | Share of pages reaching right team/owner without multi-hop bouncing |
+| **False-positive page rate** | Alerts waking responders unnecessarily, cutting pager fatigue |
+| **Handoff completeness** | Open incidents holding owners, evidence, next actions, and incoming ACK |
+| **Emergency privilege residue** | Emergency rights/credentials active past TTL or incident |
+| **On-call burnout signals** | Page distribution and sleep-interrupting hours across shifts, per privacy rules |
+| **Post-incident action closure** | Share of root action items with owners and verified completion |
 
-**Không tối ưu số lượng ticket đóng thay cho an toàn.** Ticket đóng nhanh nhưng Leaver vẫn có PAT hoặc Mover vẫn admin là kết quả xấu. Nên báo cáo riêng availability recovery và risk remediation.
+**Never optimize closed-ticket volume at the expense of safety.** Fast ticket closures while Leavers retain PATs or Movers retain admin are bad outcomes. Report availability recovery and risk remediation separately.
 
-### 20.2. Từ sự cố đến bài học hệ thống
+### 20.2. From Incidents to Systemic Improvements
 
-Sau các P0/P1 hoặc sự cố lặp lại, tổ chức nên thực hiện post-incident review **không đổ lỗi cá nhân**, tập trung vào timeline, root cause, detection gap, hành động hữu ích, thiếu hụt runbook, khả năng test và cải tiến kiến trúc.
+After P0/P1 or recurring incidents, run **blameless** post-incident reviews focusing on timelines, root causes, detection gaps, helpful actions, runbook holes, testability, and architectural fixes.
 
-Hạng mục cải tiến có thể gồm:
+Improvement items may include:
 
-- Tăng chất lượng cảnh báo theo **service/target/JML risk**.
-- Cải thiện identity mapping với immutable ID.
-- Đối soát tự động SCIM/app-local grants và session/token.
-- Thêm circuit breaker/backoff để tránh lockout storm.
-- Giảm standing admin bằng PAM/JIT, kiểm thử break-glass theo lịch được duyệt.
-- Chuẩn hóa dashboard và source-of-truth owner cho service identities.
-- Chạy game-day về IdP outage, SCIM revoke failure và emergency access cleanup.
+- Sharpening alert quality by **service/target/JML risk**.
+- Strengthening identity mapping with immutable IDs.
+- Automating reconciliation for SCIM/app-local grants and sessions/tokens.
+- Adding circuit breakers/backoff to prevent lockout storms.
+- Cutting standing admin via PAM/JIT; testing break-glass on approved schedules.
+- Standardizing dashboards and source-of-truth owners for service identities.
+- Running game-days for IdP outages, SCIM revoke failures, and emergency access cleanup.
 
-## 21. Mẫu checklist thực hành theo giai đoạn
+## 21. Phase-by-Phase Practice Checklists
 
-### 21.1. Trước ca
+### 21.1. Pre-Shift
 
-- [ ] Đúng Primary/Secondary, lịch giờ và kênh liên lạc.
-- [ ] Pager, dashboard và ticket hoạt động trong phạm vi quyền thường ngày.
-- [ ] Runbook, danh bạ owner và phương án liên lạc dự phòng có thể tìm được.
-- [ ] Đã xem incident còn mở, connector retry, Leaver pending và emergency grants chưa đóng.
-- [ ] Có người nhận trách nhiệm rõ cho từng ngoại lệ.
+- [ ] Correct Primary/Secondary, schedule hours, and comms channels.
+- [ ] Pager, dashboards, and ticketing operate within standard daily rights.
+- [ ] Runbooks, owner directories, and out-of-band contact paths reachable.
+- [ ] Reviewed open incidents, connector retries, pending Leavers, and unclosed emergency grants.
+- [ ] Clear owner assigned for every exception.
 
-### 21.2. Khi nhận alert
+### 21.2. Upon Receiving an Alert
 
-- [ ] Đã ACK và mở/gắn incident ID.
-- [ ] Đã xác minh alert, scope, source, timeline và risk.
-- [ ] Đã phân biệt IdP/SSO, provisioning, RBAC/ABAC, credential và JML.
-- [ ] Đã kiểm tra có Leaver/credential/privileged abuse cần containment ngay.
-- [ ] Đã gọi đúng IC/SOC/SRE/app owner theo severity.
-- [ ] Đã giữ evidence bằng tham chiếu, không copy secret.
-- [ ] Đã thực hiện runbook được phép và có log thao tác.
+- [ ] ACKed and opened/linked incident ID.
+- [ ] Verified alert, scope, source, timeline, and risk.
+- [ ] Distinguished IdP/SSO, provisioning, RBAC/ABAC, credentials, and JML.
+- [ ] Checked for Leaver/credential/privileged abuse needing immediate containment.
+- [ ] Engaged right IC/SOC/SRE/app owners per severity.
+- [ ] Preserved evidence by reference without copying secrets.
+- [ ] Executed authorized runbooks with action logs.
 
-### 21.3. Trước khi đóng hoặc chuyển ca
+### 21.3. Before Closing or Handing Off
 
-- [ ] Trạng thái **actual/effective** ở target phù hợp desired state.
-- [ ] Session/token/API key/PAM grant khẩn đã được xử lý khi liên quan.
-- [ ] Leaver không còn lối truy cập không hợp lệ đã biết.
-- [ ] Change có approval, actor, timestamp và evidence.
-- [ ] Ngoại lệ còn mở có owner, deadline, next check và containment.
-- [ ] Người nhận ca đã ACK handoff hoặc Secondary/IC tiếp quản.
-- [ ] Post-incident action items có owner và hướng ngăn tái diễn.
+- [ ] Target **actual/effective** states match desired state.
+- [ ] Sessions/tokens/API keys/emergency PAM grants addressed where relevant.
+- [ ] Zero known unauthorized Leaver access paths remain.
+- [ ] Changes carry approvals, actors, timestamps, and evidence.
+- [ ] Open exceptions carry owners, deadlines, next checks, and containment.
+- [ ] Incoming shift ACKed handoff or Secondary/IC assumed control.
+- [ ] Post-incident action items have owners and anti-recurrence plans.
 
-## 22. Bài tập tình huống dành cho on-call
+## 22. On-Call Practice Scenarios
 
-### Tình huống A — 02:00, nhiều ứng dụng không đăng nhập được
+### Scenario A — 02:00, Multiple Apps Fail Sign-In
 
-Portal và payroll cùng báo sign-in timeout, trong khi ticketing có một số phiên cũ vẫn hoạt động. Status page IdP chưa cập nhật.
+Portal and payroll both report sign-in timeouts while ticketing keeps some existing sessions working. The IdP status page has not updated.
 
-**Hướng xử lý:** ACK, kiểm tra request ID và canary an toàn ở nhiều app, phân biệt IdP/token endpoint với mạng/MFA, gọi SRE/IC theo scope. Kiểm tra Leaver khẩn vẫn có đường revoke tại app, tránh công bố root cause khi chưa có bằng chứng. Sau khôi phục, canary OIDC/SAML và reconcile JML backlog.
+**Approach:** ACK, inspect request IDs and safe canaries across apps, separate IdP/token endpoints from network/MFA, engage SRE/IC by scope. Confirm urgent Leavers still have app-side revocation paths; avoid declaring root cause prematurely. Post-recovery, run OIDC/SAML canaries and reconcile JML backlogs.
 
-### Tình huống B — 03:15, HR phát Leaver khẩn nhưng SCIM trả 503
+### Scenario B — 03:15, HR Emits Urgent Leaver While SCIM Returns 503
 
-Nhà thầu vẫn truy cập SaaS bằng PAT và local login dù IdP disabled.
+A contractor still accesses SaaS via PAT and local login despite a disabled IdP.
 
-**Hướng xử lý:** xác minh subject/Leaver authoritative event, gọi app owner/SOC, chặn local user/PAT/session qua đường được ủy quyền, giữ SCIM target exception, retry có giới hạn và verify tại app. Không chờ connector hồi phục mới chặn PAT; không báo fully offboarded khi chưa readback.
+**Approach:** verify authoritative subject/Leaver event, engage app owner/SOC, block local user/PAT/sessions via delegated channels, retain the SCIM target exception, run bounded retries, and verify at the app. Never wait for connector recovery to block PATs; never report fully offboarded without readback.
 
-### Tình huống C — 22:20, account lockout đồng loạt
+### Scenario C — 22:20, Mass Account Lockouts
 
-30 user bị khóa, dashboard cho thấy một job dùng password cũ sau rotation, đồng thời SOC ghi nhận sign-in failure khác thường từ bên ngoài.
+30 users lock out; dashboards show one job using an old password post-rotation, while SOC flags unusual external sign-in failures.
 
-**Hướng xử lý:** điều tra song song nguồn automation retry và tín hiệu attack, ngăn retry storm qua owner, điều phối SOC cho phần credential abuse. Không unlock hàng loạt trước khi giải quyết nguyên nhân, không tắt lockout threshold toàn tenant.
+**Approach:** investigate automation retry sources and attack signals in parallel, curb retry storms via owners, and coordinate SOC on credential abuse. Never bulk-unlock before fixing causes; never disable tenant-wide lockout thresholds.
 
-### Tình huống D — 00:30, service account không lấy được token
+### Scenario D — 00:30, Service Account Cannot Fetch Tokens
 
-Connector production trả 401 sau đợt rotate secret. Responder đề xuất dùng token admin cá nhân để chạy job.
+A production connector returns 401 after secret rotation. A responder suggests running the job with a personal admin token.
 
-**Hướng xử lý:** xác minh secret version, scope, issuer, owner, workload deployment; sửa qua vault/change được duyệt, rollout và kiểm thử đúng môi trường. Không dùng admin token cá nhân hoặc cấp global admin để khắc phục.
+**Approach:** check secret version, scope, issuer, owner, and workload deployment; fix via vault/approved change, roll out, and test in the right environment. Never use personal admin tokens or grant global admin as a workaround.
 
-### Tình huống E — Mover đã cập nhật quyền mới nhưng còn admin cũ
+### Scenario E — Mover Receives New Rights While Retaining Old Admin
 
-IdP đã cấp `finance-reader`; app Support vẫn giữ direct admin role và session của Mover.
+IdP granted `finance-reader`; Support app still keeps a direct admin role and session for the Mover.
 
-**Hướng xử lý:** xác nhận Mover version/time, ưu tiên revoke admin role và session có quyền cũ, xem SoD, sửa mapping/workflow rồi verify quyền Support không còn và Finance vẫn đúng. Severity dựa trên dữ liệu/tác động, không coi là “sai nhỏ” vì user vẫn làm việc được.
+**Approach:** confirm Mover version/time, prioritize revoking the old admin role and stale sessions, check SoD, fix mapping/workflow, then verify Support rights are gone and Finance remains intact. Base severity on data/impact; never treat as "minor" simply because the user can do their job.
 
-### Tình huống F — Break-glass được kích hoạt mà không có incident
+### Scenario F — Break-Glass Triggered Without an Incident
 
-Một cảnh báo PAM ghi nhận tài khoản emergency admin được dùng ngoài giờ nhưng không có ticket/changelog.
+A PAM alert logs after-hours emergency admin login with no ticket or changelog.
 
-**Hướng xử lý:** gọi SOC/PAM, xác minh actor, session, approval, hành động và liệu có drill hợp lệ. Nếu không xác minh được, containment theo policy, bảo vệ log, điều tra credential và hậu kiểm. Không xóa dấu vết hoặc bỏ qua vì account có tên “emergency”.
+**Approach:** engage SOC/PAM, verify actor, session, approvals, actions, and whether a valid drill occurred. If unverified, contain per policy, preserve logs, investigate credentials, and audit. Never delete traces or dismiss because the account is named "emergency."
 
-### Tình huống G — Sau ca, một grant khẩn vẫn còn
+### Scenario G — Post-Shift, an Emergency Grant Lingers
 
-Primary hết ca, incident production đã phục hồi, PAM báo role JIT expired nhưng ứng dụng vẫn chấp nhận access token đặc quyền.
+Primary's shift ends, production incident recovered, PAM shows the JIT role expired yet an app still accepts a privileged access token.
 
-**Hướng xử lý:** giữ `EXCEPTION_OPEN`, chuyển ca có ACK và owner, revoke token/session hoặc deny tại đích theo khả năng, verify hành động admin bị từ chối. Không đóng access chỉ vì TTL trong portal hết.
+**Approach:** hold `EXCEPTION_OPEN`, hand off with ACK and owner, revoke tokens/sessions or deny at target where supported, verify admin actions fail. Never close emergency access merely because portal TTL elapsed.
 
-### Tình huống H — Chỉ một user không truy cập app
+### Scenario H — Single User Blocked From One App
 
-IdP sign-in thành công, MFA hợp lệ nhưng app trả 403. User yêu cầu cấp admin ngay vì có buổi demo.
+IdP sign-in works, MFA passes, yet the app returns 403. The user demands immediate admin for a demo.
 
-**Hướng xử lý:** kiểm tra account provisioning và RBAC/ABAC, role/mapping, policy/approval và session; giải quyết theo yêu cầu quyền hợp lệ, không cấp admin để tránh lỗi. Nếu không khẩn theo chính sách, bàn giao support/owner theo SLA bình thường.
+**Approach:** check account provisioning, RBAC/ABAC, roles/mappings, policies/approvals, and sessions; resolve via valid access requests without granting admin to clear errors. If non-urgent per policy, route to support/owners under standard SLAs.
 
-### Tình huống I — Hai ca trực cùng sửa một tenant policy
+### Scenario I — Two Shifts Edit One Tenant Policy Simultaneously
 
-Ca sắp hết giờ đã rollback một Conditional Access rule; ca tiếp nhận chưa thấy log, định sửa một rule khác gây tác động rộng.
+The outgoing shift rolled back a Conditional Access rule; the incoming shift misses the log and starts editing another broad rule.
 
-**Hướng xử lý:** dừng thao tác trùng, thống nhất ownership và change log, kiểm tra actual policy/version, đánh giá root cause và phạm vi ảnh hưởng, lập kế hoạch với IC/Security. Không triển khai nhiều thay đổi IAM policy song song không điều phối.
+**Approach:** halt overlapping edits, align ownership and change logs, verify actual policy/versions, assess root cause and blast radius, and plan via IC/Security. Never deploy parallel uncoordinated IAM policy edits.
 
-## 23. Kết luận: một ca trực IAM an toàn và có thể kiểm toán
+## 23. Conclusion: A Safe and Auditable IAM On-Call Shift
 
-**On-call IAM** không chỉ là phản hồi nhanh khi người dùng không đăng nhập được; đó là năng lực bảo vệ **đúng danh tính, đúng quyền, đúng thời điểm** trong điều kiện áp lực cao. On-call phải hiểu mối liên hệ giữa HR/JML, IdP/SSO/MFA, SCIM provisioning, RBAC/ABAC, PAM và các đường credential/token độc lập; phải phân biệt sự cố khả dụng với sai lệch quyền hiệu lực.
+**On-call IAM** is not merely rapid troubleshooting when users cannot log in; it is the capability to uphold **the right identity, right permissions, and right timing** under high pressure. Responders must grasp links among HR/JML, IdP/SSO/MFA, SCIM provisioning, RBAC/ABAC, PAM, and independent credential/token paths—distinguishing availability failures from effective access drift.
 
-Ca trực chỉ được coi là hoàn tất có trách nhiệm khi **mọi việc đang mở có owner**, những quyền có rủi ro được chặn hoặc quản lý ngoại lệ rõ ràng, thay đổi đã có **readback và verification**, và người nhận ca có đủ thông tin để tiếp tục. Thực hành nhất quán các nguyên tắc này giúp tổ chức giảm quyền tồn dư sau Mover/Leaver, tránh làm yếu chính sách khi cứu dịch vụ và duy trì năng lực kiểm toán trong toàn bộ vòng đời danh tính.
+A shift closes responsibly only when **every open item has an owner**, risky permissions are blocked or governed via explicit exceptions, changes have **readbacks and verification**, and incoming responders receive full context. Consistent execution reduces post-Mover/Leaver residual access, prevents weakening policies during outages, and preserves auditability across the entire identity lifecycle.

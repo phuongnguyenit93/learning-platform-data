@@ -1,29 +1,29 @@
-# Cloud project: kiểm kê và bảo vệ ranh giới tài nguyên cloud
+# Cloud Project: Inventorying and Protecting Cloud Resource Boundaries
 
-Cloud project là một đơn vị logic dùng để tổ chức tài nguyên, quyền truy cập, API, cấu hình và chi phí trong môi trường cloud. Trong Google Cloud, project là một đối tượng cụ thể nằm dưới organization hoặc folder; các dịch vụ như Compute Engine, Cloud Storage, BigQuery và Cloud Run thường được tạo và quản lý trong phạm vi project. Các nền tảng khác có khái niệm tương đương nhưng không hoàn toàn giống nhau: AWS dùng account làm ranh giới quản trị quan trọng và có thể tổ chức workload bằng OU/VPC; Azure dùng subscription, management group và resource group. Khi thiết kế attack surface, cần hiểu đúng mô hình của nhà cung cấp đang sử dụng thay vì coi các đơn vị này có thể thay thế nhau.
+A cloud project is a logical unit used to organize resources, access permissions, APIs, configurations, and costs in a cloud environment. In Google Cloud, a project is a concrete object under an organization or folder; services such as Compute Engine, Cloud Storage, BigQuery, and Cloud Run are typically created and managed within a project scope. Other platforms have comparable concepts that are not identical: AWS uses accounts as a primary administrative boundary and can organize workloads using OUs/VPCs; Azure uses subscriptions, management groups, and resource groups. When designing an attack surface model, understand the model of the specific provider in use rather than treating these units as interchangeable.
 
-Project là một phần quan trọng của **cloud attack surface** vì nó tập hợp nhiều tài sản có thể bị truy cập qua control plane và data plane. Một project có thể chứa máy ảo, container, serverless service, database, storage bucket, service account, network, firewall rule, API, secret, key mã hóa, log sink và cấu hình IAM. Một quyền IAM quá rộng hoặc một tài nguyên public có thể tạo đường vào từ Internet đến dữ liệu hoặc workload. Một service identity bị xâm phạm cũng có thể di chuyển ngang sang tài nguyên khác nếu quyền liên project không được giới hạn.
+A project is an important part of the **cloud attack surface** because it aggregates many assets accessible via the control plane and data plane. A project can contain virtual machines, containers, serverless services, databases, storage buckets, service accounts, networks, firewall rules, APIs, secrets, encryption keys, log sinks, and IAM configurations. An overly broad IAM permission or a public resource can create an entry path from the Internet to data or workloads. A compromised service identity can also move laterally to other resources if cross-project permissions are not constrained.
 
-Trong module `SECURITY_SECURITY_DESIGN_ATTACK_SURFACE`, cần xem cloud project như một đơn vị kiểm kê và quản trị có owner, mục đích, môi trường, ranh giới tin cậy và vòng đời rõ ràng. Mục tiêu là biết project nào tồn tại, chứa tài sản gì, ai có quyền, dịch vụ nào được bật, đường mạng nào được mở, dữ liệu nào được lưu và các project liên kết với nhau ra sao để ưu tiên gia cố theo rủi ro.
+Within the `SECURITY_SECURITY_DESIGN_ATTACK_SURFACE` module, a cloud project must be treated as an inventory and governance unit with a clear owner, purpose, environment, trust boundary, and lifecycle. The goal is to know which projects exist, what assets they hold, who has permissions, which services are enabled, which network paths are open, what data is stored, and how projects connect to one another to prioritize hardening by risk.
 
-## 1. Cloud project là gì?
+## 1. What is a cloud project?
 
-Cloud project thường là một vùng quản lý logic để nhóm tài nguyên phục vụ một ứng dụng, sản phẩm, nhóm hoặc môi trường. Trong Google Cloud, mỗi project có project ID duy nhất, project number và tên hiển thị. Tài nguyên được tạo trong project có thể kế thừa một phần chính sách từ organization hoặc folder phía trên, đồng thời có thể có policy riêng ở cấp project và resource.
+A cloud project is typically a logical management zone for grouping resources serving an application, product, team, or environment. In Google Cloud, each project has a unique project ID, project number, and display name. Resources created in a project can inherit part of their policies from an organization or folder above, while also having dedicated policies at the project and resource levels.
 
-Project thường giúp tổ chức:
+Projects commonly help organize:
 
-- **Quản lý tài nguyên:** gom compute, storage, database, network, serverless và dịch vụ nền tảng theo mục đích.
-- **Quản lý danh tính và quyền:** gán IAM role cho user, group, service account hoặc principal khác ở phạm vi project và resource.
-- **Quản lý API/service:** bật hoặc tắt các API cần thiết cho workload.
-- **Theo dõi chi phí và quota:** liên kết billing, quota, budget và nhãn phân loại.
-- **Phân tách môi trường:** tách development, staging, production hoặc vùng dữ liệu theo nhu cầu.
-- **Kiểm soát audit:** tập hợp log quản trị, truy cập dữ liệu và hoạt động tài nguyên.
+- **Resource management:** grouping compute, storage, database, network, serverless, and platform services by purpose.
+- **Identity and permission management:** assigning IAM roles to users, groups, service accounts, or other principals at project and resource scopes.
+- **API/service management:** enabling or disabling APIs required for workloads.
+- **Cost and quota tracking:** linking billing, quotas, budgets, and classification labels.
+- **Environment separation:** separating development, staging, production, or data residency zones as needed.
+- **Audit control:** aggregating administrative, data access, and resource activity logs.
 
-Project không tự động là một sandbox hoàn toàn độc lập. Nó vẫn có thể chia sẻ organization, billing account, identity provider, network, DNS, key management, CI/CD, log sink hoặc dịch vụ nền tảng với project khác. Một người có quyền ở cấp organization/folder có thể ảnh hưởng đến nhiều project. Một service account ở project A có thể được cấp quyền trên tài nguyên project B. Vì vậy, cần đánh giá cả ranh giới trong project và các liên kết bên ngoài project.
+A project is not automatically a completely independent sandbox. It can still share an organization, billing account, identity provider, network, DNS, key management, CI/CD, log sinks, or platform services with other projects. Someone with permissions at the organization/folder level can affect multiple projects. A service account in project A can be granted permissions on resources in project B. Therefore, both internal project boundaries and external project links must be evaluated.
 
-## 2. Project trong hệ phân cấp cloud
+## 2. Projects in the cloud hierarchy
 
-Trong Google Cloud, mô hình tổ chức phổ biến có dạng:
+In Google Cloud, a common organizational model looks like:
 
 ```mermaid
 flowchart TD
@@ -39,294 +39,294 @@ flowchart TD
     Dev --> Resources3["Developer workloads"]
 ```
 
-Chính sách có thể được kế thừa từ organization xuống folder, project và một số resource hỗ trợ policy. Một quyền hoặc policy ở cấp cao có thể ảnh hưởng đến nhiều project con. Ngược lại, policy ở cấp resource có thể bổ sung hoặc giới hạn hành vi tùy cơ chế của nhà cung cấp.
+Policies can be inherited from the organization down to folders, projects, and certain policy-supporting resources. A permission or policy at a higher level can affect multiple child projects. Conversely, resource-level policies may supplement or restrict behavior depending on the provider's mechanisms.
 
-### 2.1. Các đơn vị tương đương ở nền tảng khác
+### 2.1. Equivalent units on other platforms
 
-| Nhà cung cấp | Đơn vị quản lý phổ biến | Điểm cần hiểu khi thiết kế ranh giới |
+| Provider | Common management units | Key points when designing boundaries |
 |---|---|---|
-| Google Cloud | Organization → Folder → Project → Resource | Project là đơn vị tổ chức, IAM, API enablement và billing phổ biến; policy có thể kế thừa từ cấp trên |
-| AWS | Organization → OU → Account → Resource | Account là ranh giới quản trị mạnh; IAM, SCP, VPC và resource policy có vai trò riêng |
-| Microsoft Azure | Management group → Subscription → Resource group → Resource | Subscription là phạm vi quản trị/billing quan trọng; resource group chủ yếu nhóm tài nguyên theo vòng đời |
+| Google Cloud | Organization → Folder → Project → Resource | Project is the common unit for organization, IAM, API enablement, and billing; policies can inherit from higher levels |
+| AWS | Organization → OU → Account → Resource | Account is a strong administrative boundary; IAM, SCPs, VPCs, and resource policies each play distinct roles |
+| Microsoft Azure | Management group → Subscription → Resource group → Resource | Subscription is a key governance/billing scope; resource groups primarily group resources by lifecycle |
 
-Không nên so sánh trực tiếp project của Google Cloud với resource group của Azure hoặc VPC của AWS. Hãy so sánh theo mục tiêu: phạm vi IAM, billing, quota, network, policy inheritance, audit và blast radius.
+Do not directly equate a Google Cloud project to an Azure resource group or an AWS VPC. Compare by objective: IAM scope, billing, quotas, networking, policy inheritance, auditing, and blast radius.
 
-### 2.2. Ranh giới kế thừa và quyền ở cấp cao
+### 2.2. Inheritance boundaries and higher-level permissions
 
-Khi một user được gán role ở cấp organization hoặc folder, quyền có thể được kế thừa xuống các project nằm dưới cấp đó. Điều này tiện cho quản trị tập trung nhưng có thể làm một quyền rộng hơn dự kiến. Một role quản trị ở cấp cao có thể cho phép thay đổi IAM, network hoặc resource ở nhiều môi trường.
+When a user is assigned a role at the organization or folder level, permissions can inherit down to projects beneath that level. This is convenient for centralized administration but can make permissions broader than intended. A high-level administrative role can allow modifying IAM, networks, or resources across multiple environments.
 
-Khi review, cần xem:
+When reviewing, examine:
 
-- Principal nào có quyền ở organization, folder và project?
-- Role được gán trực tiếp hay kế thừa?
-- Có group lồng nhau hoặc service identity được cấp quyền qua group không?
-- Policy nào có thể ghi đè, bổ sung hoặc giới hạn policy cấp dưới?
-- Có project production nào nằm trong folder có quyền truy cập quá rộng không?
-- Thay đổi ở cấp trên có được audit và review trước khi áp dụng không?
+- Which principals have permissions at the organization, folder, and project levels?
+- Are roles assigned directly or inherited?
+- Are there nested groups or service identities granted permissions via groups?
+- Which policies can override, supplement, or constrain lower-level policies?
+- Are any production projects located inside folders with overly broad access?
+- Are changes at higher levels audited and reviewed before application?
 
-Không chỉ xem IAM policy của project riêng lẻ. Nếu chỉ đọc policy ở cấp project, có thể bỏ sót quyền kế thừa từ organization/folder hoặc quyền đến từ group và identity federation.
+Do not inspect only an individual project's IAM policy. Reading only project-level policies misses inherited permissions from organizations/folders or permissions arriving via groups and identity federation.
 
-## 3. Project không phải ranh giới cô lập duy nhất
+## 3. A project is not the sole isolation boundary
 
-Tách workload vào project riêng giúp giới hạn quyền, chi phí và phạm vi quản trị, nhưng không tự động bảo đảm cô lập mạng hoặc dữ liệu. Các project có thể liên kết qua shared VPC, VPC peering, private service connection, service account impersonation, bucket policy, KMS key, DNS, CI/CD hoặc service perimeter.
+Separating workloads into dedicated projects helps limit permissions, costs, and administrative scope, but does not automatically guarantee network or data isolation. Projects can link via shared VPCs, VPC peering, private service connections, service account impersonation, bucket policies, KMS keys, DNS, CI/CD, or service perimeters.
 
-Một project có thể bị ảnh hưởng từ project khác qua các đường sau:
+One project can be affected by another via the following paths:
 
-- Service account của project A được cấp role trên project B.
-- Project A có quyền impersonate service account đặc quyền ở project B.
-- Workload trong hai project dùng chung network hoặc subnet.
-- Bucket/database ở project B cho phép principal của project A truy cập.
-- KMS key ở project A được dùng để mã hóa dữ liệu của project B và policy key quá rộng.
-- Pipeline triển khai có quyền trên nhiều project và credential của pipeline bị lộ.
-- Log sink hoặc export dataset chuyển dữ liệu nhạy cảm sang project có quyền truy cập rộng.
-- Shared DNS, proxy hoặc egress gateway cho phép workload truy cập dịch vụ ngoài dự kiến.
+- A service account from project A is granted roles on project B.
+- Project A has permission to impersonate a privileged service account in project B.
+- Workloads in two projects share a network or subnet.
+- A bucket/database in project B permits access by a principal from project A.
+- A KMS key in project A encrypts project B's data and the key policy is overly broad.
+- A deployment pipeline has permissions across multiple projects and pipeline credentials leak.
+- A log sink or dataset export transfers sensitive data to a project with broad access.
+- Shared DNS, proxies, or egress gateways allow workloads to reach unintended services.
 
-Vì vậy, hãy mô hình hóa project như một node trong đồ thị tài sản và trust relationship. Cạnh nối giữa các project có thể là IAM binding, network route, shared service, data access, key usage hoặc deployment authority.
+Therefore, model each project as a node in an asset and trust-relationship graph. Edges connecting projects may be IAM bindings, network routes, shared services, data access, key usage, or deployment authority.
 
-## 4. Kiểm kê tài sản trong cloud project
+## 4. Inventorying assets in a cloud project
 
-Inventory nên phản ánh cả tài nguyên đang chạy, tài nguyên lưu trữ, cấu hình control plane và các liên kết ra ngoài. Chỉ kiểm kê VM hoặc container sẽ bỏ sót nhiều đường vào như API gateway, public bucket, service account key, snapshot, secret hoặc database endpoint.
+The inventory should reflect running resources, stored resources, control plane configurations, and external links. Inventorying only VMs or containers misses numerous entry points such as API gateways, public buckets, service account keys, snapshots, secrets, or database endpoints.
 
-### 4.1. Nhóm tài sản cần phát hiện
+### 4.1. Asset categories to discover
 
-| Nhóm | Ví dụ tài sản | Câu hỏi bảo mật |
+| Category | Example assets | Security questions |
 |---|---|---|
-| Compute | VM, instance group, container cluster, serverless, function, batch job | Có public IP? Image nào? Service identity nào? Metadata endpoint và startup script ra sao? |
-| Network | VPC, subnet, route, firewall/security group, load balancer, NAT, peering | Ai có thể kết nối? Egress đi đâu? Có đường bypass proxy hoặc firewall không? |
-| Storage | Object bucket, file share, disk, snapshot, backup | Có public access? Encryption? Retention? Cross-project permission? |
-| Database/data | SQL/NoSQL, warehouse, cache, queue, stream | Endpoint public? IAM/database auth? Data classification? Backup và export? |
-| Identity | User, group, service account, role binding, workload identity | Owner? Quyền tối thiểu? Key tĩnh? Impersonation? |
-| API/platform | API enablement, gateway, managed service, endpoint | API nào không cần? Auth, quota, endpoint exposure và service agent? |
-| Secret/key | Secret manager, KMS key, certificate, signing key | Ai đọc/giải mã? Rotation? Key admin có tách khỏi data admin không? |
-| Logging/security | Audit log, log sink, alert, security finding, posture policy | Log có đầy đủ? Ai sửa/xóa? Có gửi ra project khác? |
-| Deployment | IaC state, CI/CD runner, artifact registry, image, release identity | Pipeline có quyền trên project nào? Artifact có provenance? |
-| Governance | Billing, quota, label, budget, organization policy | Owner? Môi trường? Hạn mức? Có policy baseline không? |
+| Compute | VMs, instance groups, container clusters, serverless, functions, batch jobs | Does it have a public IP? Which image? Which service identity? How are metadata endpoints and startup scripts configured? |
+| Network | VPC, subnets, routes, firewalls/security groups, load balancers, NAT, peering | Who can connect? Where does egress go? Are there proxy or firewall bypass paths? |
+| Storage | Object buckets, file shares, disks, snapshots, backups | Public access? Encryption? Retention? Cross-project permissions? |
+| Database/data | SQL/NoSQL, warehouses, caches, queues, streams | Public endpoint? IAM/database auth? Data classification? Backups and exports? |
+| Identity | Users, groups, service accounts, role bindings, workload identity | Owner? Least privilege? Static keys? Impersonation? |
+| API/platform | API enablement, gateways, managed services, endpoints | Which APIs are unnecessary? Auth, quotas, endpoint exposure, and service agents? |
+| Secret/key | Secret managers, KMS keys, certificates, signing keys | Who reads/decrypts? Rotation? Are key admins separated from data admins? |
+| Logging/security | Audit logs, log sinks, alerts, security findings, posture policies | Are logs complete? Who can modify/delete? Are they sent to another project? |
+| Deployment | IaC state, CI/CD runners, artifact registries, images, release identities | Which projects does the pipeline have permissions on? Do artifacts have provenance? |
+| Governance | Billing, quotas, labels, budgets, organization policies | Owner? Environment? Limits? Is a policy baseline enforced? |
 
-### 4.2. Các trường inventory cấp project
+### 4.2. Project-level inventory fields
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Project ID/number | Định danh duy nhất của project |
-| Display name | Tên dễ hiểu, không dùng thay cho ID |
-| Organization/folder | Vị trí trong hệ phân cấp |
-| Business owner | Đơn vị chịu trách nhiệm nghiệp vụ |
-| Technical owner | Nhóm vận hành và người phụ trách kỹ thuật |
-| Environment | Development, test, staging, production hoặc sandbox |
-| Purpose/data classification | Mục đích, loại dữ liệu và mức độ nhạy cảm |
-| Billing/quota | Billing account, budget, quota và alert |
-| Region/residency | Region, zone và yêu cầu lưu trú dữ liệu |
-| Enabled APIs | Dịch vụ/API đang bật và lý do sử dụng |
-| IAM summary | Principal, role, nguồn kế thừa và quyền đặc biệt |
-| Network exposure | Public IP, listener, firewall, peering, egress và shared network |
-| Data assets | Bucket, database, disk, snapshot, backup và owner |
-| Workload identity | Service account, federation, key và workload mapping |
-| Secrets/keys | Secret manager và KMS reference, owner, rotation |
-| Logging | Audit, sink, retention, alert và quyền quản trị log |
-| External links | Project khác, SaaS, partner, CI/CD và shared service |
-| Lifecycle | Created, active, suspended, pending deletion hoặc archived |
-| Evidence/review | Nguồn dữ liệu, ngày xác minh, phát hiện và remediation |
+| Project ID/number | Unique identifier of the project |
+| Display name | Human-readable name; do not use in place of ID |
+| Organization/folder | Position in the hierarchy |
+| Business owner | Business unit responsible |
+| Technical owner | Operating team and technical lead |
+| Environment | Development, test, staging, production, or sandbox |
+| Purpose/data classification | Purpose, data types, and sensitivity level |
+| Billing/quota | Billing account, budget, quotas, and alerts |
+| Region/residency | Regions, zones, and data residency requirements |
+| Enabled APIs | Enabled services/APIs and rationale |
+| IAM summary | Principals, roles, inheritance sources, and special privileges |
+| Network exposure | Public IPs, listeners, firewalls, peering, egress, and shared networks |
+| Data assets | Buckets, databases, disks, snapshots, backups, and owners |
+| Workload identity | Service accounts, federation, keys, and workload mapping |
+| Secrets/keys | Secret manager and KMS references, owners, rotation |
+| Logging | Audit, sinks, retention, alerts, and log admin permissions |
+| External links | Other projects, SaaS, partners, CI/CD, and shared services |
+| Lifecycle | Created, active, suspended, pending deletion, or archived |
+| Evidence/review | Data sources, verification date, findings, and remediation |
 
-Không lưu secret value, private key, token hoặc nội dung dữ liệu nhạy cảm trong inventory. Dùng resource ID, principal email/ID theo chính sách, key version, secret reference và link đến hệ thống quản lý chính thức.
+Do not store secret values, private keys, tokens, or sensitive data contents in the inventory. Use resource IDs, policy-compliant principal emails/IDs, key versions, secret references, and links to authoritative management systems.
 
-## 5. Tạo project và quản lý vòng đời
+## 5. Project creation and lifecycle management
 
-Project mới là một thay đổi attack surface. Nếu người dùng có thể tự tạo project mà không có owner, billing, logging hoặc baseline policy, tổ chức có thể xuất hiện tài nguyên không được giám sát (shadow cloud). Project thử nghiệm cũng có thể chứa dữ liệu thật, public endpoint hoặc service account có quyền rộng.
+A new project represents a change in the attack surface. If users can create projects independently without owners, billing, logging, or baseline policies, unmonitored resources (shadow cloud) can emerge. Experimental projects can also end up holding real data, public endpoints, or over-privileged service accounts.
 
-### 5.1. Quy trình tạo project có kiểm soát
+### 5.1. Controlled project creation process
 
-Trước khi tạo, xác định:
+Before creation, define:
 
-- Mục đích nghiệp vụ và workload dự kiến.
-- Owner nghiệp vụ, owner kỹ thuật và nhóm trực vận hành.
-- Môi trường và mức độ nhạy cảm của dữ liệu.
-- Organization/folder hoặc account/subscription phù hợp.
-- Billing, budget, quota và cảnh báo chi phí.
-- Region và yêu cầu lưu trú dữ liệu.
-- Baseline IAM, network, logging, encryption và policy.
-- API/service được phép bật.
-- Các project/shared service cần liên kết.
-- Thời hạn tồn tại hoặc điều kiện đóng project.
+- Business purpose and expected workloads.
+- Business owner, technical owner, and on-call operations team.
+- Environment and data sensitivity level.
+- Appropriate organization/folder or account/subscription.
+- Billing, budget, quotas, and cost alerts.
+- Regions and data residency requirements.
+- Baseline IAM, network, logging, encryption, and policies.
+- Permitted APIs/services to enable.
+- Projects/shared services requiring linkage.
+- Lifespan or project closure criteria.
 
-Nên tạo project bằng quy trình IaC hoặc workflow đã được review để baseline được áp dụng nhất quán. Nếu project được tạo qua console, cần có bước hậu kiểm tự động để bổ sung label, log, owner và policy còn thiếu.
+Create projects via reviewed IaC processes or workflows so baselines apply consistently. If a project is created via the console, an automated post-creation check must supplement missing labels, logging, owners, and policies.
 
-### 5.2. Naming và label
+### 5.2. Naming and labels
 
-Tên project và label giúp tìm kiếm, phân loại và tự động hóa. Có thể dùng quy ước như `product-env-region-purpose`, nhưng không đưa thông tin bí mật hoặc dữ liệu cá nhân vào tên.
+Project names and labels aid search, classification, and automation. Conventions such as `product-env-region-purpose` may be used, but never include secrets or personal data in names.
 
-Label hữu ích có thể gồm:
+Useful labels may include:
 
-- `owner` hoặc `team`.
+- `owner` or `team`.
 - `environment`.
-- `application` hoặc `service`.
+- `application` or `service`.
 - `cost-center`.
 - `data-classification`.
-- `managed-by` (ví dụ Terraform hoặc platform team).
-- `expiry-date` hoặc `review-date` cho sandbox có thời hạn.
+- `managed-by` (e.g., Terraform or platform team).
+- `expiry-date` or `review-date` for time-limited sandboxes.
 
-Label không phải cơ chế authorization. Không dùng label do người dùng tự sửa làm bằng chứng duy nhất để quyết định quyền truy cập hoặc phân vùng dữ liệu. Cần bảo vệ quyền thay đổi label và xác minh metadata ở nguồn tin cậy.
+Labels are not an authorization mechanism. Do not rely on user-modifiable labels as sole evidence to decide access rights or data partitioning. Protect permissions to modify labels and verify metadata at trusted sources.
 
-### 5.3. Đóng project và xử lý tài nguyên còn lại
+### 5.3. Closing projects and handling remaining resources
 
-Khi workload kết thúc, không chỉ xóa project ngay lập tức. Trước khi đóng:
+When a workload ends, do not simply delete the project immediately. Before closing:
 
-1. Xác nhận owner và phê duyệt kết thúc.
-2. Xác định dữ liệu, backup, snapshot, key, log và retention cần giữ.
-3. Thu hồi service account, API key, federation trust và quyền cross-project.
-4. Xóa public endpoint, DNS, route và peering không còn cần.
-5. Chuyển dữ liệu được phép lưu trữ sang vùng đích có owner.
-6. Kiểm tra pipeline, scheduled job và external integration còn tham chiếu project.
-7. Tắt API và service không cần, sau đó suspend/delete theo quy trình nhà cung cấp.
-8. Cập nhật inventory, billing và bằng chứng đóng project.
+1. Confirm owner and closure approval.
+2. Identify data, backups, snapshots, keys, logs, and retention requirements to preserve.
+3. Revoke service accounts, API keys, federation trusts, and cross-project permissions.
+4. Remove unneeded public endpoints, DNS, routes, and peering.
+5. Migrate authorized-for-retention data to a destination with an owner.
+6. Check pipelines, scheduled jobs, and external integrations still referencing the project.
+7. Disable unnecessary APIs and services, then suspend/delete per provider procedures.
+8. Update the inventory, billing, and project closure evidence.
 
-Project bị xóa hoặc suspend có thể có thời gian khôi phục và hành vi billing khác nhau theo nhà cung cấp. Cần theo dõi trạng thái thực tế và không giả định mọi resource liên quan đã bị xóa ngay.
+Deleted or suspended projects may have recovery windows and billing behaviors that vary by provider. Monitor actual state and do not assume all associated resources are deleted immediately.
 
-## 6. IAM ở cấp project
+## 6. Project-level IAM
 
-IAM quyết định ai hoặc workload nào được thực hiện hành động trên tài nguyên. Project là phạm vi gán role phổ biến, nhưng quyền có thể đến từ organization/folder, group, service account, resource policy hoặc federation.
+IAM determines which user or workload can perform actions on resources. Projects are a common scope for assigning roles, though permissions can come from organizations/folders, groups, service accounts, resource policies, or federation.
 
-### 6.1. Phân biệt principal, role và resource
+### 6.1. Distinguishing principals, roles, and resources
 
-- **Principal:** user, group, service account, workload identity, external identity hoặc service agent.
-- **Role:** tập hợp permission được phép thực hiện.
-- **Resource:** project hoặc tài nguyên cụ thể mà policy áp dụng.
-- **Binding/policy:** liên kết principal với role ở một phạm vi.
+- **Principal:** user, group, service account, workload identity, external identity, or service agent.
+- **Role:** a collection of permitted permissions.
+- **Resource:** a project or specific resource to which a policy applies.
+- **Binding/policy:** links a principal to a role at a given scope.
 
-Một binding project-wide có thể cấp quyền lên nhiều tài nguyên con. Cần ưu tiên resource-level role khi một workload chỉ cần truy cập một bucket, secret hoặc database cụ thể. Tuy nhiên, phải xem cả policy kế thừa và resource policy riêng.
+A project-wide binding can grant permissions across many child resources. Prefer resource-level roles when a workload only needs access to a specific bucket, secret, or database. However, inspect both inherited policies and individual resource policies.
 
-### 6.2. Least privilege và role rộng
+### 6.2. Least privilege and overly broad roles
 
-Tránh cấp các role quản trị rộng như Owner/Editor hoặc role tương đương cho người dùng, CI runner hay workload chỉ cần một số thao tác. Tạo custom role hoặc dùng predefined role hẹp theo chức năng, nếu nền tảng hỗ trợ và có quy trình review.
+Avoid assigning broad administrative roles such as Owner/Editor or equivalents to users, CI runners, or workloads that only need specific operations. Create custom roles or use narrow predefined roles by function, if supported by the platform and backed by a review process.
 
-Các nguyên tắc:
+Principles:
 
-- Cấp quyền cho group thay vì gán trực tiếp cho nhiều user nếu mô hình vận hành phù hợp.
-- Tách quyền quản trị IAM, network, dữ liệu, billing và audit.
-- Tách quyền triển khai ứng dụng khỏi quyền quản trị organization.
-- Tránh principal cá nhân dùng cho workload tự động.
-- Rà soát wildcard principal, domain-wide grant và binding cho `allUsers`/`allAuthenticatedUsers` hoặc đối tượng tương đương.
-- Dùng điều kiện IAM khi cần giới hạn resource, thời gian hoặc ngữ cảnh; kiểm tra policy evaluation thực tế.
-- Thu hồi quyền của nhân sự, vendor và pipeline khi nhiệm vụ kết thúc.
+- Grant permissions to groups rather than directly to many individual users if appropriate for the operating model.
+- Separate administrative privileges for IAM, networking, data, billing, and auditing.
+- Separate application deployment privileges from organization administration privileges.
+- Avoid using personal human principals for automated workloads.
+- Review wildcard principals, domain-wide grants, and bindings for `allUsers`/`allAuthenticatedUsers` or equivalents.
+- Use IAM conditions when needing to restrict resources, time, or context; test actual policy evaluation.
+- Revoke permissions of personnel, vendors, and pipelines when assignments end.
 
-### 6.3. Service account và workload identity
+### 6.3. Service accounts and workload identity
 
-Service account là danh tính cho ứng dụng hoặc workload. Một service account có thể được gán quyền trong project hiện tại hoặc project khác. Nếu workload bị chiếm quyền, attacker có thể sử dụng quyền của service account để đọc dữ liệu, tạo tài nguyên hoặc di chuyển ngang.
+A service account is an identity for an application or workload. A service account can be granted permissions in the current project or another project. If a workload is compromised, an attacker can use the service account's permissions to read data, create resources, or move laterally.
 
-Nên:
+Recommendations:
 
-- Tạo service account riêng theo workload hoặc ranh giới quyền.
-- Chỉ cấp permission cần thiết cho chức năng đó.
-- Dùng workload identity/federation hoặc cơ chế cấp credential ngắn hạn thay cho key tĩnh khi có thể.
-- Hạn chế ai được quyền impersonate hoặc mint token cho service account.
-- Không cấp quyền tạo key hoặc quản lý IAM rộng cho chính workload.
-- Kiểm soát service account gắn với VM, container, function và pipeline.
-- Xóa service account không còn sử dụng sau khi kiểm tra dependency.
-- Theo dõi việc sử dụng token và thay đổi IAM bất thường.
+- Create separate service accounts per workload or privilege boundary.
+- Grant only the permissions needed for that function.
+- Use workload identity/federation or short-lived credential issuance mechanisms instead of static keys whenever possible.
+- Restrict who can impersonate or mint tokens for a service account.
+- Do not grant broad key-creation or IAM management permissions to the workload itself.
+- Control service accounts attached to VMs, containers, functions, and pipelines.
+- Delete unused service accounts after verifying dependencies.
+- Monitor token usage and abnormal IAM changes.
 
-### 6.4. Service account key và credential tĩnh
+### 6.4. Service account keys and static credentials
 
-Key JSON hoặc private key dài hạn có thể bị sao chép khỏi máy trạm, repository, image, artifact, log hoặc backup. Nếu key không có cơ chế thu hồi nhanh, việc lộ có thể tạo cửa truy cập kéo dài.
+Long-lived JSON keys or private keys can be copied from workstations, repositories, images, artifacts, logs, or backups. Without rapid revocation mechanisms, leaks can create long-lasting access backdoors.
 
-Ưu tiên credential ngắn hạn. Nếu bắt buộc dùng key tĩnh:
+Prioritize short-lived credentials. If static keys are strictly required:
 
-- Gắn owner, mục đích, workload và ngày review/expiry.
-- Lưu trong secret manager, giới hạn quyền đọc.
-- Không commit vào repository hoặc nhúng vào container image.
-- Xoay vòng theo quy trình có xác minh consumer.
-- Thu hồi ngay khi nghi ngờ bị lộ và rà soát hoạt động đã thực hiện.
-- Hạn chế quyền tạo, tải xuống và quản lý key ở cấp organization/project.
+- Assign an owner, purpose, workload, and review/expiry date.
+- Store in a secret manager and restrict read access.
+- Never commit to repositories or embed into container images.
+- Rotate via a process that verifies consumers.
+- Revoke immediately upon suspected exposure and review performed activities.
+- Restrict permissions to create, download, and manage keys at the organization/project level.
 
-Không lưu nội dung key trong inventory hoặc log. Chỉ lưu key ID, fingerprint, trạng thái và secret reference.
+Do not store key contents in inventories or logs. Store only key IDs, fingerprints, statuses, and secret references.
 
-## 7. Network exposure của project
+## 7. Project network exposure
 
-Project có thể chứa VPC, subnet, route, firewall rule, load balancer, NAT, VPN, peering, private service access và endpoint công khai. Một project mới có thể vô tình tạo public IP, mở port quản trị hoặc kết nối với mạng chia sẻ.
+A project can contain VPCs, subnets, routes, firewall rules, load balancers, NATs, VPNs, peering, private service access, and public endpoints. A new project can inadvertently create public IPs, open management ports, or connect to shared networks.
 
-### 7.1. Public IP và listener
+### 7.1. Public IPs and listeners
 
-Kiểm kê mọi tài nguyên có public IP hoặc endpoint public: VM, load balancer, managed database, Kubernetes control plane, API gateway, serverless service và storage website endpoint. Với mỗi endpoint, ghi owner, port, protocol, auth, TLS, WAF/rate limit và lý do cần public.
+Inventory every resource with a public IP or public endpoint: VMs, load balancers, managed databases, Kubernetes control planes, API gateways, serverless services, and storage website endpoints. For each endpoint, record owner, port, protocol, auth, TLS, WAF/rate limit, and rationale for public exposure.
 
-Không coi việc không có public IP là bằng chứng tài nguyên không thể bị truy cập. Dịch vụ có thể có public DNS endpoint do nhà cung cấp quản lý, private service endpoint hoặc truy cập qua proxy/gateway.
+Do not treat the absence of a public IP as proof that a resource cannot be reached. Services can have provider-managed public DNS endpoints, private service endpoints, or access via proxies/gateways.
 
-### 7.2. Firewall, route và egress
+### 7.2. Firewalls, routes, and egress
 
-Review inbound và outbound riêng:
+Review inbound and outbound separately:
 
-- Inbound: nguồn, destination, port, protocol, target tag/identity và rule priority.
-- East-west: subnet, VPC, peering, shared network, service mesh và private endpoint.
-- Egress: destination, port, DNS, proxy, NAT và khả năng truy cập metadata/internal service.
-- Management: SSH/RDP, admin API, Kubernetes API, database console và control endpoint.
+- Inbound: source, destination, port, protocol, target tag/identity, and rule priority.
+- East-west: subnets, VPCs, peering, shared networks, service meshes, and private endpoints.
+- Egress: destination, port, DNS, proxies, NAT, and reachability to metadata/internal services.
+- Management: SSH/RDP, admin APIs, Kubernetes APIs, database consoles, and control endpoints.
 
-Tránh rule `0.0.0.0/0` hoặc `::/0` cho cổng quản trị và dịch vụ dữ liệu nếu không có lý do rõ ràng. Dùng identity-aware access, bastion/session manager hoặc VPN được quản lý khi phù hợp. IPv4 và IPv6 phải được review song song.
+Avoid `0.0.0.0/0` or `::/0` rules for management ports and data services without clear justification. Use identity-aware access, bastions/session managers, or managed VPNs where appropriate. IPv4 and IPv6 must be reviewed in parallel.
 
-### 7.3. Cross-project network
+### 7.3. Cross-project networking
 
-Shared VPC, VPC peering, transit gateway, VPN và private service connection có thể tạo đường truy cập giữa project hoặc account. Vẽ network graph thể hiện subnet, route, CIDR overlap, firewall policy, DNS và service endpoint. Không giả định peering tự cung cấp firewall policy hoặc phân đoạn theo ứng dụng.
+Shared VPCs, VPC peering, transit gateways, VPNs, and private service connections can create access paths between projects or accounts. Draw a network graph showing subnets, routes, CIDR overlaps, firewall policies, DNS, and service endpoints. Do not assume peering automatically provides firewall policies or application-level segmentation.
 
-Kiểm tra:
+Check:
 
-- Project nào có quyền quản lý host/shared network?
-- Workload service project nào có thể gắn vào subnet dùng chung?
-- Có route transitive ngoài dự kiến không?
-- Có CIDR overlap hoặc route conflict không?
-- DNS có cho phép resolve hostname nội bộ từ project không liên quan không?
-- Private endpoint có mở quyền quá rộng hoặc bỏ qua auth ở ứng dụng không?
-- Network policy có nhất quán với workload identity không?
+- Which project holds permissions to manage the host/shared network?
+- Which workload service projects can attach to shared subnets?
+- Are there unintended transitive routes?
+- Are there CIDR overlaps or route conflicts?
+- Does DNS allow resolving internal hostnames from unrelated projects?
+- Are private endpoints overly permissive or bypassing application authentication?
+- Are network policies consistent with workload identities?
 
-## 8. Storage, database và dữ liệu trong project
+## 8. Storage, databases, and data in projects
 
-Cloud project có thể lưu dữ liệu gốc, bản sao, snapshot, backup, export và cache. Các bản sao thường bị bỏ quên khi rà soát quyền truy cập.
+Cloud projects can hold primary data, copies, snapshots, backups, exports, and caches. Copies are often overlooked during access reviews.
 
 ### 8.1. Object storage
 
-Kiểm tra bucket/container policy, public access, uniform access mode nếu nền tảng hỗ trợ, ACL cũ, signed URL, retention, versioning, lifecycle và cross-project grant. Không chỉ kiểm tra bucket-level policy; object có thể có ACL hoặc permission riêng tùy dịch vụ.
+Inspect bucket/container policies, public access, uniform access modes if supported by the platform, legacy ACLs, signed URLs, retention, versioning, lifecycle, and cross-project grants. Do not inspect only bucket-level policies; objects may have individual ACLs or permissions depending on the service.
 
-Signed URL là credential tạm thời. Cần giới hạn thời hạn, method, object và quyền; tránh ghi URL vào log hoặc analytics. Nếu URL bị lộ, người giữ URL có thể truy cập trong phạm vi và thời hạn được ký.
+Signed URLs are temporary credentials. Restrict duration, method, object, and permissions; avoid logging URLs in logs or analytics. If leaked, anyone holding the URL can access within its signed scope and lifetime.
 
-### 8.2. Database và data warehouse
+### 8.2. Databases and data warehouses
 
-Ghi nhận endpoint public/private, auth mode, database user, IAM integration, encryption, backup, export và network allowlist. Database account không nên dùng chung với service account có quyền quản trị project. Phân tách quyền query, schema migration, backup và admin.
+Record public/private endpoints, auth modes, database users, IAM integration, encryption, backups, exports, and network allowlists. Database accounts should not be shared with service accounts holding project admin permissions. Separate query, schema migration, backup, and admin permissions.
 
-Với data warehouse, kiểm tra dataset/table permission, authorized view, external table, export destination, query job identity và quyền đọc kết quả. Dữ liệu có thể bị lộ qua bản export hoặc temporary dataset dù database gốc được bảo vệ.
+For data warehouses, inspect dataset/table permissions, authorized views, external tables, export destinations, query job identities, and permissions to read results. Data can leak via exports or temporary datasets even if the primary database is protected.
 
-### 8.3. Disk, snapshot và backup
+### 8.3. Disks, snapshots, and backups
 
-Snapshot và backup thường chứa dữ liệu tương đương nguồn. Xác định ai có thể tạo, đọc, copy, export, share hoặc restore. Giới hạn quyền restore vì khôi phục snapshot vào project khác có thể tạo một bản sao dữ liệu ngoài kiểm soát. Kiểm tra encryption key và retention của backup.
+Snapshots and backups often hold data equivalent to the source. Identify who can create, read, copy, export, share, or restore them. Restrict restore permissions because restoring a snapshot into another project can create an uncontrolled data copy. Inspect encryption keys and backup retention.
 
-## 9. Compute, metadata service và runtime identity
+## 9. Compute, metadata services, and runtime identity
 
-VM, container và serverless workload thường có identity gắn kèm để gọi dịch vụ cloud. Nếu workload bị xâm phạm, metadata service hoặc credential endpoint có thể cung cấp token của service account gắn với runtime.
+VMs, containers, and serverless workloads typically have attached identities for calling cloud services. If a workload is compromised, the metadata service or credential endpoint can supply tokens for the runtime-attached service account.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Service account/managed identity được gắn vào workload.
-- Permission của identity trên project hiện tại và project khác.
-- Cấu hình metadata service và cơ chế bảo vệ request đến metadata endpoint.
-- Workload có quyền truy cập token scope quá rộng hay không.
-- Startup script, instance template, user data và environment variable có chứa secret không.
-- Container image, package, extension và runtime có được cập nhật không.
-- VM/instance có public IP, port quản trị hoặc egress rộng không.
-- Workload có thể truy cập filesystem, socket hoặc host resource vượt nhu cầu không.
-- Serverless ingress/egress và authentication policy có được giới hạn không.
+- Service accounts/managed identities attached to workloads.
+- Identity permissions in the current project and other projects.
+- Metadata service configuration and protections for requests to metadata endpoints.
+- Whether the workload can access overly broad token scopes.
+- Whether startup scripts, instance templates, user data, and environment variables contain secrets.
+- Whether container images, packages, extensions, and runtimes are kept updated.
+- Whether VMs/instances have public IPs, management ports, or broad egress.
+- Whether workloads can access filesystems, sockets, or host resources beyond need.
+- Whether serverless ingress/egress and authentication policies are constrained.
 
-Không đưa service account key vào image hoặc startup script. Dùng secret manager và workload identity; chỉ cấp quyền đọc secret cho workload cần thiết. Nếu nhiều workload dùng chung một service account, một workload bị xâm phạm có thể có quyền của tất cả workload còn lại.
+Do not place service account keys into images or startup scripts. Use a secret manager and workload identity; grant secret read permissions only to required workloads. If multiple workloads share one service account, one compromised workload gains the permissions of all others.
 
-## 10. API và dịch vụ được bật trong project
+## 10. Enabled APIs and services in projects
 
-Trong Google Cloud, nhiều dịch vụ yêu cầu enable API trong project trước khi sử dụng. API được bật có thể tạo service agent, endpoint, quota và bề mặt cấu hình mới. Bật một API không nhất thiết làm endpoint public ngay lập tức, nhưng nó cho phép tài nguyên/dịch vụ liên quan được tạo và cần được quản lý.
+In Google Cloud, many services require enabling an API in the project before use. Enabled APIs can create service agents, endpoints, quotas, and new configuration surfaces. Enabling an API does not necessarily make an endpoint public immediately, but it allows related resources/services to be created and requires management.
 
-Rà soát:
+Review:
 
-- Danh sách API/service đang bật và owner yêu cầu.
-- API nào không còn được sử dụng hoặc được bật thử nghiệm.
-- Service agent nào được tạo và quyền được cấp tự động.
-- API endpoint có public/private access, auth và quota ra sao.
-- Có API admin hoặc debug nào được mở ngoài dự kiến không.
-- Billing/quota alert có đủ để phát hiện lạm dụng không.
-- Service usage thay đổi có được audit và review không.
+- List of enabled APIs/services and requesting owners.
+- Which APIs are unused or were enabled for testing.
+- Which service agents were created and what permissions were automatically granted.
+- How API endpoints handle public/private access, auth, and quotas.
+- Whether any admin or debug APIs are unexpectedly open.
+- Whether billing/quota alerts are sufficient to detect abuse.
+- Whether service usage changes are audited and reviewed.
 
-Không tắt API chỉ vì thấy tên lạ. Một managed service có thể phụ thuộc API nền tảng hoặc service agent. Xác minh dependency và owner trước khi thay đổi.
+Do not disable an API merely because its name looks unfamiliar. A managed service may depend on underlying platform APIs or service agents. Verify dependencies and owners before making changes.
 
-Ví dụ một số lệnh đọc thông tin trong Google Cloud CLI (thay placeholder bằng project ID được phép kiểm tra):
+Example commands to read information in the Google Cloud CLI (replace the placeholder with an authorized project ID):
 
 ```bash
 gcloud projects describe PROJECT_ID
@@ -335,86 +335,86 @@ gcloud services list --enabled --project=PROJECT_ID
 gcloud compute firewall-rules list --project=PROJECT_ID
 ```
 
-Các lệnh trên chỉ đọc metadata/policy theo quyền hiện có; kết quả có thể không bao gồm mọi policy kế thừa hoặc mọi dịch vụ được quản lý. Cần kết hợp organization/folder policy, resource inventory và giao diện audit phù hợp. Không chạy lệnh trên project ngoài phạm vi được giao.
+These commands only read metadata/policies within existing permissions; output may not include all inherited policies or all managed services. Combine with organization/folder policies, resource inventories, and appropriate audit interfaces. Do not run commands against projects outside your assigned scope.
 
-## 11. Secret, encryption và Cloud KMS
+## 11. Secrets, encryption, and Cloud KMS
 
-Secret manager và KMS là tài sản có quyền cao vì chúng kiểm soát credential và khả năng giải mã dữ liệu. Một project có thể lưu secret cho workload trong project khác hoặc dùng key từ project tập trung.
+Secret managers and KMS are high-privilege assets because they control credentials and the ability to decrypt data. A project may store secrets for workloads in another project or use keys from a centralized project.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng secret manager thay vì hardcode credential trong code, image, user data hoặc IaC variable file.
-- Cấp quyền access secret theo từng secret/version và workload identity khi nền tảng hỗ trợ.
-- Tách quyền sử dụng key (encrypt/decrypt) khỏi quyền quản trị key và policy.
-- Kiểm soát ai có thể tạo, rotate, disable, destroy hoặc thay đổi IAM trên key.
-- Bật audit cho secret access và key operation theo yêu cầu dữ liệu.
-- Dùng key rotation/versioning và quy trình thu hồi credential.
-- Xác định key nào bảo vệ bucket, database, disk, backup hoặc project khác.
-- Kiểm tra key deletion schedule, retention và khả năng khôi phục.
+- Use a secret manager instead of hardcoding credentials in code, images, user data, or IaC variable files.
+- Grant secret access per secret/version and workload identity where supported by the platform.
+- Separate key usage permissions (encrypt/decrypt) from key and policy administration permissions.
+- Control who can create, rotate, disable, destroy, or modify IAM on keys.
+- Enable auditing for secret access and key operations per data requirements.
+- Use key rotation/versioning and credential revocation procedures.
+- Identify which keys protect buckets, databases, disks, backups, or other projects.
+- Inspect key deletion schedules, retention, and recovery capabilities.
 
-Encryption at rest không thay thế IAM hoặc network controls. Nếu principal có quyền đọc dữ liệu qua dịch vụ, họ có thể nhận plaintext theo quyền được cấp. Ngược lại, key policy sai có thể làm dữ liệu không thể giải mã hoặc cho phép principal ngoài dự kiến.
+Encryption at rest does not replace IAM or network controls. If a principal has permission to read data via a service, they can receive plaintext per their granted permissions. Conversely, an improper key policy can render data undecryptable or allow unintended principals.
 
-## 12. Logging, audit và phát hiện thay đổi
+## 12. Logging, auditing, and change detection
 
-Project cần có telemetry đủ để biết ai tạo, sửa, đọc hoặc xóa tài nguyên và dữ liệu. Không chỉ bật log mặc định rồi coi là hoàn tất; cần xác định loại log, nơi lưu, quyền đọc/xóa và retention.
+Projects require sufficient telemetry to know who created, modified, read, or deleted resources and data. Do not merely turn on default logging and consider it complete; determine log types, storage destinations, read/delete permissions, and retention.
 
-### 12.1. Nhóm log quan trọng
+### 12.1. Critical log categories
 
-- **Admin activity:** tạo/xóa resource, thay đổi IAM, firewall, route, API enablement, key và policy.
-- **Data access:** đọc/ghi dữ liệu ở dịch vụ hỗ trợ audit; có thể cần bật riêng và phát sinh chi phí.
-- **System/event log:** hoạt động nền tảng, lỗi, health và sự kiện runtime.
-- **Network telemetry:** flow log, firewall log, DNS query, load balancer access và egress.
-- **Workload log:** ứng dụng, container, function, job và deployment.
-- **Security finding:** phát hiện public exposure, credential, malware, misconfiguration hoặc hành vi bất thường.
+- **Admin activity:** resource creation/deletion, IAM changes, firewalls, routes, API enablement, keys, and policies.
+- **Data access:** data reads/writes on audit-supporting services; may require explicit enablement and incur costs.
+- **System/event logs:** platform operations, errors, health, and runtime events.
+- **Network telemetry:** flow logs, firewall logs, DNS queries, load balancer access, and egress.
+- **Workload logs:** applications, containers, functions, jobs, and deployments.
+- **Security findings:** detections of public exposure, credentials, malware, misconfigurations, or anomalous behavior.
 
-### 12.2. Bảo vệ log
+### 12.2. Protecting logs
 
-- Gửi log quan trọng đến project security/logging riêng hoặc hệ thống SIEM có kiểm soát.
-- Tách quyền tạo log, đọc log, thay đổi sink và xóa log.
-- Hạn chế quyền project owner có thể xóa hoặc sửa nơi lưu audit theo thiết kế tổ chức.
-- Dùng retention phù hợp và bảo vệ archive/log bucket.
-- Ghi audit cho thay đổi log sink, exclusion, retention và export destination.
-- Redact token, secret, dữ liệu cá nhân và payload không cần thiết.
-- Đồng bộ thời gian và dùng request/correlation ID để liên kết hoạt động.
+- Ship critical logs to a dedicated security/logging project or a controlled SIEM system.
+- Separate permissions for log generation, log reading, sink modification, and log deletion.
+- Restrict project owner permissions to delete or alter audit destinations per organizational design.
+- Use appropriate retention and protect log archives/buckets.
+- Audit changes to log sinks, exclusions, retention, and export destinations.
+- Redact tokens, secrets, personal data, and unnecessary payloads.
+- Synchronize clocks and use request/correlation IDs to link activities.
 
-Các tín hiệu cần cảnh báo:
+Signals requiring alerts:
 
-- Binding IAM rộng hoặc thay đổi principal đặc quyền.
-- Tạo service account key hoặc tăng quyền impersonation.
-- Public bucket, firewall rule hoặc endpoint mới.
-- Tắt audit, thay đổi sink, giảm retention hoặc xóa log.
-- Bật API mới, tạo project mới hoặc thay đổi billing.
-- Thay đổi KMS key policy hoặc secret access.
-- Workload truy cập project/region/resource ngoài baseline.
-- Snapshot/export/backup được tạo hoặc chia sẻ bất thường.
+- Broad IAM bindings or changes to privileged principals.
+- Service account key creation or expanded impersonation permissions.
+- New public buckets, firewall rules, or endpoints.
+- Disabling auditing, altering sinks, reducing retention, or deleting logs.
+- Enabling new APIs, creating new projects, or changing billing.
+- Changes to KMS key policies or secret access.
+- Workloads accessing projects/regions/resources outside baseline.
+- Unusual creation or sharing of snapshots/exports/backups.
 
-## 13. IaC, CI/CD và supply chain của project
+## 13. Project IaC, CI/CD, and supply chain
 
-Cloud project thường được tạo và thay đổi bằng Terraform, Pulumi, Cloud Deployment Manager, Bicep, CloudFormation hoặc pipeline nội bộ. IaC giúp chuẩn hóa cấu hình nhưng state, provider credential, pipeline runner và artifact cũng trở thành attack surface.
+Cloud projects are frequently created and updated via Terraform, Pulumi, Cloud Deployment Manager, Bicep, CloudFormation, or internal pipelines. IaC helps standardize configurations, but state, provider credentials, pipeline runners, and artifacts also become part of the attack surface.
 
-Review cần xem:
+Reviews should check:
 
-- Repository IaC, module dùng chung và version pinning.
-- State file có chứa secret hoặc metadata nhạy cảm không; backend state có IAM và encryption phù hợp không.
-- CI/CD identity có quyền trên bao nhiêu project và môi trường.
-- Pull request có review, policy-as-code, plan approval và separation of duties không.
-- Runner có quyền truy cập Internet, metadata service hoặc secret ngoài nhu cầu không.
-- Artifact/image có provenance, signature và registry access policy không.
-- Pipeline có thể thay đổi IAM, firewall, log sink hoặc KMS policy mà không cần phê duyệt không.
-- Credential có được cấp ngắn hạn qua federation thay vì key tĩnh không.
-- Drift giữa IaC và cấu hình thực tế được phát hiện và xử lý ra sao.
+- IaC repositories, shared modules, and version pinning.
+- Whether state files contain secrets or sensitive metadata; whether state backends have proper IAM and encryption.
+- How many projects and environments CI/CD identities have permissions across.
+- Whether pull requests enforce reviews, policy-as-code, plan approvals, and separation of duties.
+- Whether runners have unnecessary access to the Internet, metadata services, or secrets.
+- Whether artifacts/images have provenance, signatures, and registry access policies.
+- Whether pipelines can alter IAM, firewalls, log sinks, or KMS policies without approval.
+- Whether credentials are issued short-lived via federation instead of static keys.
+- How drift between IaC and actual configurations is detected and handled.
 
-Không coi cấu hình trong repository là sự thật duy nhất. Tài nguyên có thể được tạo thủ công, policy kế thừa có thể thay đổi và drift có thể khiến cấu hình thực tế khác IaC. Cần đối chiếu cloud inventory và audit log.
+Do not treat repository configurations as the sole source of truth. Resources can be created manually, inherited policies can change, and drift can cause actual configurations to diverge from IaC. Reconcile against cloud inventories and audit logs.
 
-## 14. Cross-project trust và đường di chuyển ngang
+## 14. Cross-project trust and lateral movement paths
 
-Một attacker thường tìm cách mở rộng quyền từ tài nguyên đầu tiên bị xâm phạm. Trong cloud, đường di chuyển ngang có thể đi qua IAM, service account impersonation, shared network, storage policy, KMS, pipeline hoặc log system.
+An attacker often seeks to expand privileges from the first compromised resource. In the cloud, lateral movement paths can traverse IAM, service account impersonation, shared networks, storage policies, KMS, pipelines, or logging systems.
 
-Ví dụ đồ thị quan hệ:
+Example relationship graph:
 
 ```mermaid
 flowchart LR
-    CompromisedVM["VM bị xâm phạm\nProject A"] --> SA["Service account A"]
+    CompromisedVM["Compromised VM\nProject A"] --> SA["Service account A"]
     SA -->|Impersonate| AdminSA["Service account B"]
     AdminSA --> ProjectB["Project B resources"]
     CompromisedVM --> SharedNet["Shared VPC / peering"]
@@ -424,160 +424,160 @@ flowchart LR
     ProjectB --> KMS["Central KMS / secrets"]
 ```
 
-Khi review cross-project trust, lập danh sách:
+When reviewing cross-project trust, list:
 
-- Principal ở project nào được cấp quyền ở project nào khác?
-- Ai có quyền impersonate service account hoặc tạo token?
-- Service account nào được gắn vào workload có mức phơi lộ cao?
-- Project nào chia sẻ network, subnet, DNS, proxy hoặc egress gateway?
-- Resource policy của bucket/database/secret/key có principal ngoài project không?
-- Pipeline nào có thể deploy hoặc thay đổi policy trên nhiều project?
-- Log/data export có chuyển sang project có quyền truy cập rộng không?
+- Which project's principals are granted permissions in which other projects?
+- Who has permissions to impersonate service accounts or mint tokens?
+- Which service accounts are attached to highly exposed workloads?
+- Which projects share networks, subnets, DNS, proxies, or egress gateways?
+- Do resource policies of buckets/databases/secrets/keys include external principals?
+- Which pipelines can deploy or change policies across multiple projects?
+- Do log/data exports flow to projects with broad access permissions?
 
-Ưu tiên xóa binding không cần thiết, tách service identity, giảm quyền impersonation, giới hạn network và dùng service perimeter hoặc policy tương đương khi phù hợp. Service perimeter có thể giảm một số đường truy cập dữ liệu giữa vùng tin cậy nhưng không thay thế IAM và network policy.
+Prioritize removing unnecessary bindings, separating service identities, reducing impersonation permissions, restricting networks, and using service perimeters or equivalent policies where appropriate. Service perimeters can reduce certain data access paths across trust zones but do not replace IAM and network policies.
 
-## 15. Các attack path điển hình
+## 15. Typical attack paths
 
-### 15.1. Public VM với service account quá quyền
+### 15.1. Public VM with an over-privileged service account
 
-Một VM có public IP và SSH mở rộng. Workload chạy bằng service account có quyền đọc bucket và impersonate service account khác. Nếu VM bị chiếm quyền, attacker có thể lấy token từ runtime identity rồi truy cập dữ liệu hoặc project khác.
+A VM has a public IP and open SSH. The workload runs under a service account with permissions to read buckets and impersonate other service accounts. If the VM is compromised, an attacker can retrieve tokens from the runtime identity and access other data or projects.
 
-Giảm rủi ro bằng cách đóng public SSH, dùng access gateway, giảm quyền service account, giới hạn metadata credential, cập nhật image, hạn chế egress và giám sát token usage.
+Reduce risk by closing public SSH, using access gateways, reducing service account permissions, constraining metadata credentials, updating images, restricting egress, and monitoring token usage.
 
-### 15.2. Bucket public chứa bản export
+### 15.2. Public bucket containing exports
 
-Database chính được bảo vệ nhưng job export tạo object trong bucket có policy public. Dữ liệu bị lộ qua URL hoặc endpoint storage.
+The primary database is protected, but an export job writes objects to a bucket with a public policy. Data leaks via URLs or storage endpoints.
 
-Kiểm soát bằng uniform access/public access prevention theo nền tảng, bucket policy hẹp, signed URL thời hạn ngắn, kiểm tra export destination và alert khi policy thay đổi.
+Control using platform uniform access/public access prevention, narrow bucket policies, short-lived signed URLs, checking export destinations, and alerting on policy changes.
 
-### 15.3. CI/CD identity có quyền admin nhiều project
+### 15.3. CI/CD identity with multi-project admin permissions
 
-Pipeline runner dùng key tĩnh có quyền quản trị trên development và production. Nếu repository hoặc runner bị xâm phạm, attacker có thể thay đổi IAM, tạo workload hoặc lấy dữ liệu production.
+A pipeline runner uses a static key with administrative permissions across development and production. If the repository or runner is compromised, an attacker can alter IAM, spin up workloads, or extract production data.
 
-Tách identity theo môi trường, dùng federation/token ngắn hạn, giới hạn permission deploy, yêu cầu approval cho production và audit mọi thay đổi quyền.
+Separate identities by environment, use federation/short-lived tokens, limit deployment permissions, require approvals for production, and audit all permission changes.
 
-### 15.4. Quyền kế thừa ở folder quá rộng
+### 15.4. Overly broad folder-inherited permissions
 
-Một group developer được gán role rộng ở folder chứa cả staging và production. Dù project production không có binding trực tiếp, thành viên group vẫn kế thừa quyền.
+A developer group is granted a broad role at a folder containing both staging and production. Even if the production project has no direct bindings, group members still inherit permissions.
 
-Review policy ở mọi cấp, tách folder theo ranh giới quản trị và dùng group riêng cho production. Xác minh quyền hiệu lực bằng công cụ policy analysis của nhà cung cấp.
+Review policies at every level, separate folders by administrative boundary, and use separate groups for production. Verify effective permissions using the provider's policy analysis tools.
 
-## 16. Baseline bảo mật cho project mới
+## 16. Security baseline for new projects
 
-Một baseline có thể được điều chỉnh theo mức rủi ro và yêu cầu nền tảng:
+A baseline can be tailored to risk level and platform requirements:
 
-| Miền | Baseline khuyến nghị |
+| Domain | Recommended baseline |
 |---|---|
-| Ownership | Có business owner, technical owner, purpose và expiry/review date |
-| Hierarchy | Đặt trong organization/folder/account/subscription phù hợp; hiểu policy inheritance |
-| IAM | Least privilege, group-based access, không cấp role admin rộng theo mặc định |
-| Workload identity | Identity riêng theo workload; ưu tiên credential ngắn hạn/federation |
-| Service account keys | Hạn chế tạo key tĩnh; kiểm soát tải xuống, rotation và revocation |
-| Network | Không public management port; firewall/egress allowlist; kiểm tra IPv4 và IPv6 |
-| Storage/data | Public access prevention khi phù hợp; encryption, retention và backup policy |
-| API/services | Chỉ bật API cần thiết; theo dõi service agent và quota |
-| Secrets/KMS | Secret manager, tách key usage/admin, audit và rotation |
-| Logging | Admin audit, data access theo yêu cầu, network/workload telemetry và log export riêng |
-| Compute | Image cập nhật, metadata/workload identity có kiểm soát, không chứa secret trong startup data |
-| CI/CD | Federation, plan review, separation of duties và artifact provenance |
-| Governance | Labels, budget, quota, policy-as-code và drift detection |
-| Lifecycle | Quy trình tạo, review, suspend, archive và xóa project |
+| Ownership | Has business owner, technical owner, purpose, and expiry/review date |
+| Hierarchy | Placed in appropriate organization/folder/account/subscription; policy inheritance understood |
+| IAM | Least privilege, group-based access, no broad admin roles granted by default |
+| Workload identity | Separate identity per workload; prefer short-lived credentials/federation |
+| Service account keys | Restrict static key creation; control download, rotation, and revocation |
+| Network | No public management ports; firewall/egress allowlists; inspect IPv4 and IPv6 |
+| Storage/data | Public access prevention where appropriate; encryption, retention, and backup policies |
+| API/services | Enable only required APIs; monitor service agents and quotas |
+| Secrets/KMS | Secret manager, separate key usage/admin, auditing, and rotation |
+| Logging | Admin audit, data access per requirement, network/workload telemetry, and separate log export |
+| Compute | Updated images, controlled metadata/workload identity, no secrets in startup data |
+| CI/CD | Federation, plan review, separation of duties, and artifact provenance |
+| Governance | Labels, budgets, quotas, policy-as-code, and drift detection |
+| Lifecycle | Processes for project creation, review, suspension, archiving, and deletion |
 
-Baseline cần được triển khai bằng policy-as-code hoặc workflow tự động nếu có thể. Các ngoại lệ cần owner, lý do, phạm vi, thời hạn và biện pháp bù trừ.
+Baselines should be implemented via policy-as-code or automated workflows whenever possible. Exceptions require an owner, rationale, scope, expiration date, and compensating controls.
 
-## 17. Quy trình review cloud project có kiểm soát
+## 17. Controlled cloud project review process
 
-Một đợt review có thể thực hiện theo thứ tự:
+A review can proceed in the following sequence:
 
-1. **Chốt phạm vi:** project ID, organization/folder, account/subscription, region và môi trường được phép rà soát.
-2. **Xác minh ownership:** business owner, technical owner, mục đích, dữ liệu và vòng đời.
-3. **Thu thập inventory:** compute, network, storage, database, API, IAM, secrets, KMS, logs, CI/CD và tài nguyên managed.
-4. **Đọc policy kế thừa:** xem organization/folder/account-level policy, project IAM và resource policy.
-5. **Kiểm tra public exposure:** endpoint, IP, listener, bucket, database, management port và service public.
-6. **Mô hình hóa network:** route, firewall, peering, shared VPC, egress, DNS và origin path.
-7. **Kiểm tra workload identity:** service account, key, impersonation, metadata access và cross-project role.
-8. **Kiểm tra data protection:** encryption, KMS, secret, backup, snapshot, export và retention.
-9. **Kiểm tra control plane:** API enablement, admin endpoint, project creation, billing, quota và policy change.
-10. **Kiểm tra telemetry:** audit coverage, log sink, retention, access control và alert.
-11. **Mô hình hóa attack path:** nối public entry, identity, network, data và quyền quản trị để xác định blast radius.
-12. **Ưu tiên remediation:** xử lý public exposure và quyền đặc quyền trước, sau đó là drift, telemetry và hygiene.
-13. **Xác minh lại:** kiểm tra cấu hình sau thay đổi, cập nhật inventory và lưu bằng chứng đã redacted.
+1. **Confirm scope:** project IDs, organizations/folders, accounts/subscriptions, regions, and environments authorized for review.
+2. **Verify ownership:** business owner, technical owner, purpose, data, and lifecycle.
+3. **Collect inventory:** compute, network, storage, database, APIs, IAM, secrets, KMS, logs, CI/CD, and managed resources.
+4. **Read inherited policies:** inspect organization/folder/account-level policies, project IAM, and resource policies.
+5. **Inspect public exposure:** endpoints, IPs, listeners, buckets, databases, management ports, and public services.
+6. **Model the network:** routes, firewalls, peering, shared VPCs, egress, DNS, and origin paths.
+7. **Inspect workload identities:** service accounts, keys, impersonation, metadata access, and cross-project roles.
+8. **Inspect data protection:** encryption, KMS, secrets, backups, snapshots, exports, and retention.
+9. **Inspect the control plane:** API enablement, admin endpoints, project creation, billing, quotas, and policy changes.
+10. **Inspect telemetry:** audit coverage, log sinks, retention, access controls, and alerts.
+11. **Model attack paths:** connect public entries, identities, networks, data, and administrative privileges to determine blast radius.
+12. **Prioritize remediation:** address public exposure and privileged permissions first, followed by drift, telemetry, and hygiene.
+13. **Re-verify:** inspect configurations post-change, update the inventory, and save redacted evidence.
 
-Chỉ thực hiện active testing trên project và tài nguyên thuộc phạm vi được cho phép. Ưu tiên API đọc metadata, policy analyzer, cloud security posture tool và staging. Không thử truy cập dữ liệu thật, thay đổi IAM, xóa resource hoặc tạo tải lớn nếu chưa có phê duyệt và phương án khôi phục.
+Perform active testing only on projects and resources within approved scope. Prioritize metadata-reading APIs, policy analyzers, cloud security posture tools, and staging. Do not attempt to access real data, modify IAM, delete resources, or generate heavy load without approval and a recovery plan.
 
-## 18. Ví dụ: tách project production và development
+## 18. Example: separating production and development projects
 
-Một nhóm phát triển ứng dụng có một project dùng chung cho development và production. Developer cần tạo VM, bật API, kiểm tra log và thử nghiệm database. Để tiện vận hành, nhóm được cấp role Editor rộng trên project. Workload production cũng dùng service account có quyền đọc nhiều bucket trong project.
+An application development team has one project shared between development and production. Developers need to create VMs, enable APIs, inspect logs, and test databases. For operational convenience, the team was granted a broad Editor role on the project. Production workloads also use a service account with permissions to read multiple buckets in the project.
 
-Review cho thấy môi trường thử nghiệm và production chia sẻ cùng IAM boundary, network và data. Một credential developer bị lộ có thể tác động đến production hoặc dữ liệu khách hàng.
+A review shows the test environment and production share the same IAM boundary, network, and data. A leaked developer credential could impact production or customer data.
 
-Thiết kế cải thiện:
+Improved design:
 
-- Tạo project riêng cho development, staging và production, đặt trong folder phù hợp.
-- Gán group developer quyền cần thiết ở development; production chỉ cấp quyền deploy/vận hành theo nhiệm vụ.
-- Dùng service account riêng cho từng workload và môi trường.
-- Tách network, subnet, firewall, database và storage theo trust boundary.
-- Không copy dữ liệu production sang development nếu chưa masking hoặc có phê duyệt.
-- Dùng pipeline identity ngắn hạn; tách quyền build, deploy và quản trị.
-- Gửi audit log đến project logging/security riêng có quyền xóa hạn chế.
-- Áp dụng baseline API, secret, KMS, budget, quota và public exposure.
-- Rà soát cross-project binding và quyền impersonation.
-- Định kỳ so sánh inventory với IaC để phát hiện tài nguyên tạo thủ công.
+- Create separate projects for development, staging, and production, placed in appropriate folders.
+- Assign developer groups necessary permissions in development; grant production only task-scoped deploy/operations permissions.
+- Use separate service accounts for each workload and environment.
+- Separate networks, subnets, firewalls, databases, and storage by trust boundary.
+- Do not copy production data to development without masking or approval.
+- Use short-lived pipeline identities; separate build, deploy, and administrative permissions.
+- Ship audit logs to a separate logging/security project with restricted deletion permissions.
+- Apply baselines for APIs, secrets, KMS, budgets, quotas, and public exposure.
+- Review cross-project bindings and impersonation permissions.
+- Periodically compare the inventory against IaC to detect manually created resources.
 
-Tách project làm giảm phạm vi tác động của một credential hoặc thay đổi sai, nhưng cần kiểm soát các liên kết dùng chung. Nếu developer vẫn có quyền impersonate production service account hoặc shared network cho phép truy cập database, ranh giới thực tế vẫn còn yếu.
+Separating projects reduces the blast radius of a credential or misconfiguration, but shared links must still be controlled. If developers still have permission to impersonate production service accounts or a shared network permits access to the database, the effective boundary remains weak.
 
-## 19. Checklist kiểm thử và xác minh
+## 19. Testing and verification checklist
 
-Thực hiện trong project thử nghiệm hoặc bằng thao tác đọc/kiểm tra được phê duyệt:
+Execute in a test project or via approved read/inspection actions:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Project không có owner hoặc purpose | Được phát hiện và gán owner trước khi vận hành lâu dài |
-| User chỉ cần quyền đọc nhưng được cấp role quản trị rộng | Phát hiện và thu hẹp role |
-| Quyền được kế thừa từ folder/organization | Hiển thị trong effective access review |
-| Service account không còn consumer | Được điều tra và thu hồi sau khi xác minh dependency |
-| Workload dùng key tĩnh không có owner | Được thay bằng identity ngắn hạn hoặc có kế hoạch kiểm soát |
-| Public IP/management port không cần thiết | Bị đóng hoặc giới hạn nguồn theo policy |
-| Bucket/object public ngoài chủ đích | Bị phát hiện và hạn chế public access |
-| Database endpoint public | Có auth, TLS, allowlist và lý do được phê duyệt; nếu không cần thì đóng |
-| Cross-project IAM hoặc impersonation rộng | Được phát hiện và giới hạn theo workload |
-| API không còn sử dụng | Được xác minh dependency trước khi tắt |
-| Audit log hoặc sink bị tắt/thay đổi | Có cảnh báo và audit độc lập |
-| Snapshot/export/backup được chia sẻ ngoài dự kiến | Bị phát hiện và quyền được thu hẹp |
-| CI/CD identity có quyền production quá rộng | Được tách và giới hạn quyền |
-| IPv6 hoặc endpoint phụ bị bỏ sót | Có inventory và policy tương đương |
-| Project hết vòng đời | Credential, network, data và resource được xử lý theo quy trình đóng |
+| Project without owner or purpose | Detected and assigned an owner before long-term operation |
+| User needing only read access granted broad admin role | Detected and role narrowed |
+| Permissions inherited from folder/organization | Surfaced during effective access review |
+| Service account with no remaining consumers | Investigated and revoked after verifying dependencies |
+| Workload using static key without owner | Replaced with short-lived identity or placed under control plan |
+| Unnecessary public IP/management port | Closed or source-restricted per policy |
+| Unintended public bucket/object | Detected and public access restricted |
+| Public database endpoint | Has auth, TLS, allowlist, and approved rationale; closed if unneeded |
+| Broad cross-project IAM or impersonation | Detected and restricted per workload |
+| Unused API | Dependencies verified before disabling |
+| Audit log or sink disabled/modified | Triggers alert and independent audit |
+| Unintended shared snapshot/export/backup | Detected and permissions narrowed |
+| CI/CD identity with overly broad production access | Separated and permissions constrained |
+| Overlooked IPv6 or secondary endpoint | Inventoried with equivalent policies |
+| End-of-life project | Credentials, networks, data, and resources handled per closure process |
 
-Lưu project ID, resource ID, principal, policy version, thời điểm và kết quả. Không lưu secret hoặc dữ liệu nhạy cảm vào báo cáo. Với phát hiện đã xử lý, ghi lại cấu hình trước/sau ở dạng an toàn và bằng chứng kiểm tra lại.
+Record project ID, resource ID, principal, policy version, timestamp, and outcome. Do not save secrets or sensitive data in reports. For resolved findings, record before/after configurations in a safe format and re-verification evidence.
 
-## 20. Sai lầm thường gặp
+## 20. Common mistakes
 
-- **Coi project là sandbox hoàn toàn độc lập:** project có thể chia sẻ IAM cấp trên, network, identity, key và pipeline.
-- **Chỉ đọc IAM policy ở cấp project:** bỏ sót quyền kế thừa và resource policy.
-- **Dùng Owner/Editor cho mọi người và workload:** làm tăng blast radius khi credential bị lộ.
-- **Dùng một service account cho nhiều workload:** khó thu hồi có chọn lọc và quyền tích lũy quá rộng.
-- **Lưu service account key trong repository hoặc image:** tạo credential dài hạn dễ bị sao chép.
-- **Chỉ kiểm kê VM:** bỏ sót bucket, snapshot, database, API, secret, key, serverless và log sink.
-- **Tin label là policy:** label có thể bị thay đổi và không thay thế IAM/network control.
-- **Cho rằng private network là đủ:** workload nội bộ vẫn có thể bị xâm phạm hoặc truy cập chéo project.
-- **Không review IPv6 và managed endpoint:** bỏ sót đường public ngoài firewall IPv4.
-- **Bật API mà không theo dõi service agent/quota:** tạo thêm quyền và dịch vụ ngoài inventory.
-- **Bảo vệ database gốc nhưng bỏ quên export/snapshot:** bản sao dữ liệu có thể có policy yếu hơn.
-- **Chỉ tin IaC:** bỏ sót tài nguyên tạo thủ công và drift runtime.
-- **Cho CI/CD quyền quản trị nhiều môi trường:** biến pipeline thành điểm tập trung có thể ảnh hưởng toàn bộ cloud.
-- **Log tập trung nhưng quyền xóa quá rộng:** attacker có thể xóa dấu vết cùng với tài nguyên bị sửa.
-- **Không có quy trình đóng project:** để lại DNS, key, role, endpoint và chi phí sau khi workload kết thúc.
+- **Treating a project as a completely isolated sandbox:** projects can share higher-level IAM, networks, identities, keys, and pipelines.
+- **Reading only project-level IAM policies:** misses inherited permissions and resource policies.
+- **Granting Owner/Editor to everyone and every workload:** increases blast radius when credentials leak.
+- **Sharing one service account across multiple workloads:** hard to selectively revoke and accumulates excessive permissions.
+- **Storing service account keys in repositories or images:** creates long-lived credentials that are easy to copy.
+- **Inventorying only VMs:** misses buckets, snapshots, databases, APIs, secrets, keys, serverless, and log sinks.
+- **Trusting labels as policies:** labels can be altered and do not replace IAM/network controls.
+- **Assuming a private network is enough:** internal workloads can still be compromised or access cross-project resources.
+- **Not reviewing IPv6 and managed endpoints:** misses public paths outside IPv4 firewalls.
+- **Enabling APIs without monitoring service agents/quotas:** creates extra permissions and services outside the inventory.
+- **Protecting primary databases while forgetting exports/snapshots:** data copies may have weaker policies.
+- **Trusting only IaC:** misses manually created resources and runtime drift.
+- **Granting CI/CD administrative permissions across multiple environments:** turns the pipeline into a choke point capable of impacting the entire cloud.
+- **Centralizing logs with overly broad delete permissions:** an attacker can erase tracks alongside modified resources.
+- **Lacking a project closure process:** leaves DNS, keys, roles, endpoints, and costs behind after a workload ends.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-1. Cloud project là gì và khác gì với account, subscription, resource group hoặc VPC?
-2. Vì sao project không tự động tạo ra ranh giới cô lập hoàn toàn?
-3. Quyền IAM được kế thừa từ organization/folder có thể làm thay đổi effective access của project như thế nào?
-4. Vì sao service account riêng theo workload và credential ngắn hạn giúp giảm blast radius?
-5. Những đường cross-project nào có thể cho phép di chuyển ngang?
-6. Vì sao inventory cần bao gồm snapshot, backup, export, secret, KMS và log sink chứ không chỉ compute?
-7. Project mới nên có baseline nào trước khi đưa workload production vào?
-8. CI/CD identity có thể trở thành đường tấn công vào nhiều project ra sao?
-9. Khi đóng project, cần xử lý những dependency và credential nào?
+1. What is a cloud project and how does it differ from an account, subscription, resource group, or VPC?
+2. Why does a project not automatically create a complete isolation boundary?
+3. How can IAM permissions inherited from an organization/folder alter a project's effective access?
+4. Why do per-workload service accounts and short-lived credentials help reduce blast radius?
+5. What cross-project paths can permit lateral movement?
+6. Why must an inventory cover snapshots, backups, exports, secrets, KMS, and log sinks rather than just compute?
+7. What baseline should a new project have before onboarding production workloads?
+8. How can a CI/CD identity become an attack path into multiple projects?
+9. When closing a project, which dependencies and credentials need to be addressed?
 
-Khi trả lời được các câu hỏi này, bạn có thể kiểm kê project theo tài sản, danh tính, mạng, dữ liệu và quyền quản trị; đọc policy theo toàn bộ hệ phân cấp; phát hiện các liên kết cross-project; và ưu tiên gia cố theo attack path cùng blast radius. Quản lý cloud project hiệu quả đòi hỏi theo dõi cả cấu hình hiện tại lẫn vòng đời tạo, thay đổi, liên kết và đóng tài nguyên để giảm cloud attack surface theo thời gian.
+When you can answer these questions, you can inventory a project across assets, identities, networks, data, and administrative privileges; read policies across the entire hierarchy; uncover cross-project links; and prioritize hardening by attack paths and blast radius. Effective cloud project management requires tracking both current configurations and the lifecycle of creating, modifying, linking, and closing resources to reduce the cloud attack surface over time.

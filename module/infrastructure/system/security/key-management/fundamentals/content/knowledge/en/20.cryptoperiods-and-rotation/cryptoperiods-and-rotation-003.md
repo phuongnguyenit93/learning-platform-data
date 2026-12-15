@@ -1,85 +1,85 @@
-# Rotation theo số lần sử dụng — Xoay vòng khóa dựa trên mức tiêu thụ thực tế
+# Usage-Based Rotation — Rotating Keys Based on Actual Consumption
 
-Trong chương **Cryptoperiod và rotation** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **rotation theo số lần sử dụng** (*usage-based / invocation-count-based key rotation*) là chiến lược **chuyển các phép toán mật mã mới sang một khóa khác khi mức sử dụng của khóa hiện tại tiến gần hoặc đạt ngưỡng đã được phê duyệt**. Ngưỡng đó có thể tính theo **số phép mã hóa, số chữ ký, số lần bọc khóa, tổng lượng dữ liệu, số nonce đã cấp hoặc tổ hợp các đại lượng này**.
+In the **Cryptoperiods and rotation** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, **usage-based key rotation** (*usage-based / invocation-count-based key rotation*) is the strategy of **shifting new cryptographic operations to another key as the current key's usage approaches or reaches an approved threshold**. That threshold may be measured by **number of encryptions, signatures, key wraps, total data volume, allocated nonces, or a combination of these quantities**.
 
-Ví dụ: một dịch vụ dùng **AES-GCM** để mã hóa dữ liệu, có nhiều worker xử lý đồng thời. Việc đặt lịch “đổi DEK mỗi tháng” không đủ nếu lưu lượng bất ngờ tăng mạnh và khóa bị dùng nhiều hơn ngân sách trước khi hết tháng. Ngược lại, một khóa ít được dùng vẫn có thể cần rotate vì **cryptoperiod**, thay đổi người quản lý, thu hồi quyền hoặc sự cố lộ khóa. Bởi vậy, **rotation theo số lần sử dụng bổ sung cho rotation theo thời gian, không thay thế nó**.
+For example, a service uses **AES-GCM** to encrypt data with multiple concurrent workers. Simply scheduling "change DEK every month" is insufficient if traffic unexpectedly spikes and the key exceeds its budget before month-end. Conversely, a lightly used key may still need rotation due to **cryptoperiod**, custodian changes, access revocation, or suspected exposure. Therefore, **usage-based rotation complements time-based rotation rather than replacing it**.
 
-Mục tiêu của bài không phải đưa ra một con số chung áp dụng cho mọi thuật toán. **Giới hạn thực tế phụ thuộc thuật toán/mode, nonce construction, kích thước thông điệp, key scope, security strength, phân tích bảo mật, provider và chính sách tổ chức.** Trọng tâm là **thiết kế trigger, ledger, orchestration và quy trình chuyển khóa không vượt hard limit**, kể cả khi có retry, cache DEK, nhiều region, failover và backup.
+This lesson does not aim to prescribe a single universal number across all algorithms. **Actual limits depend on algorithm/mode, nonce construction, message size, key scope, security strength, security analysis, provider, and organizational policy.** The focus is on **designing triggers, ledgers, orchestration, and key-switch workflows that never breach hard limits**, even under retries, DEK caching, multiple regions, failovers, and backups.
 
-Bài kết nối rotation theo mức sử dụng với toàn bộ vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy**, cùng mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM, key inventory và kiểm toán.
+This lesson connects usage-based rotation to the full key lifecycle—from **generation, distribution, storage, usage, rotation, and revocation to destruction**—alongside symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, key inventory, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **usage-based rotation**, **time-based rotation**, **event-driven rotation** và **compromise-driven rotation**.
-2. Xác định **đối tượng đang được đếm**: actual key material/version, operation, bytes/blocks, nonce allocation, signing attempts và unwrap calls.
-3. Giải thích **soft threshold, hard limit, headroom, warning, reservation và cutover** trong một kế hoạch rotation.
-4. Hiểu vai trò của **AES-GCM nonce uniqueness** và tại sao tổng số invocation phải tính qua mọi writer cùng dùng một DEK.
-5. Thiết kế usage ledger bền vững với **atomic reservation, idempotency, fencing epoch, key ID bất biến và chống rollback**.
-6. Triển khai luồng **prepare → activate → cutover → drain → deactivate → retain historical-use → destroy**.
-7. Phân biệt **rotate DEK**, **rotate KEK/rewrap**, **rotate signing key** và **rotate HMAC secret** trong thực tế.
-8. Phát hiện sai lầm khi cache DEK, khi KMS quota được nhầm là cryptographic budget hoặc khi nhiều region đếm riêng.
-9. Đọc một ví dụ **Java 17** mô phỏng switch khóa theo ngưỡng sử dụng bằng **CAS atomic trong một JVM** và hiểu giới hạn production.
-10. Thiết kế kiểm thử âm tính, audit, DR và runbook khi hạn mức bị vượt hoặc không xác định được mức sử dụng.
+1. Distinguish **usage-based rotation**, **time-based rotation**, **event-driven rotation**, and **compromise-driven rotation**.
+2. Identify **what is actually being counted**: actual key material/version, operation, bytes/blocks, nonce allocations, signing attempts, and unwrap calls.
+3. Explain **soft threshold, hard limit, headroom, warning, reservation, and cutover** within a rotation plan.
+4. Understand the role of **AES-GCM nonce uniqueness** and why total invocations must be summed across all writers sharing a DEK.
+5. Design a durable usage ledger with **atomic reservation, idempotency, fencing epochs, immutable key IDs, and anti-rollback**.
+6. Implement the **prepare → activate → cutover → drain → deactivate → retain historical-use → destroy** flow.
+7. Distinguish **DEK rotation**, **KEK rotation/rewrap**, **signing-key rotation**, and **HMAC secret rotation** in practice.
+8. Spot errors when caching DEKs, when KMS quotas are mistaken for cryptographic budgets, or when regions count independently.
+9. Read a **Java 17** example simulating usage-threshold key switching via **atomic CAS within a single JVM** and understand its production limitations.
+10. Design negative tests, audits, DR, and runbooks for when limits are exceeded or usage cannot be determined.
 
-## 2. Tại sao cần xoay vòng theo số lần sử dụng?
+## 2. Why Rotate by Usage Count?
 
-### 2.1. Rotation theo lịch không phản ánh lưu lượng
+### 2.1. Calendar Rotation Does Not Reflect Traffic
 
-Một khóa có thể được dùng:
+A key might be used:
 
-- 100 lần trong một ngày ít tải;
-- 1.000.000 lần trong ngày cao điểm;
-- bởi nhiều container chạy sau một load balancer;
-- bởi hai region active-active cùng lúc;
-- bởi một ứng dụng sử dụng **DEK cache** nên không phải mỗi encrypt đều gọi KMS.
+- 100 times on a quiet day;
+- 1,000,000 times during a peak spike;
+- by multiple containers behind a load balancer;
+- by two active-active regions simultaneously;
+- by an application using a **DEK cache** so not every encrypt calls the KMS.
 
-Nếu key policy chỉ ghi `rotateAt = 2026-12-31`, số lượt sử dụng có thể thay đổi nhiều bậc độ lớn trước mốc đó. Usage-based rotation cho phép phản ứng theo **mức tiêu thụ thực tế**, thay vì giả định tốc độ sử dụng cố định.
+If a key policy merely states `rotateAt = 2026-12-31`, invocation counts can vary by orders of magnitude before that date. Usage-based rotation reacts to **actual consumption** instead of assuming a constant usage rate.
 
-### 2.2. Có hai nhóm động cơ
+### 2.2. Two Categories of Drivers
 
-| Động cơ | Mô tả | Ví dụ |
+| Driver | Description | Example |
 | --- | --- | --- |
-| **Ràng buộc mật mã** | Giới hạn xuất phát từ bảo đảm an toàn của thuật toán/mode hoặc độ tin cậy của nonce/key usage. | Không dùng lại cặp key–nonce với AES-GCM; giới hạn tổng invocation/độ dài thông điệp theo profile. |
-| **Ràng buộc rủi ro và vận hành** | Tổ chức chủ động hạn chế blast radius hoặc tác động của key compromise. | DEK cho mỗi object, hạn chế tổng dữ liệu mỗi key; signer bị giới hạn số giao dịch trong một kỳ. |
+| **Cryptographic constraints** | Bounds stemming from security guarantees of the algorithm/mode or nonce/key usage reliability. | Never reuse a (key, nonce) pair in AES-GCM; cap total invocations/message length per profile. |
+| **Risk and operational constraints** | Organization proactively limits blast radius or compromise impact. | Per-object DEKs, capping total data per key; bounding signer transactions per period. |
 
-**Không được gọi một quota tùy chọn của sản phẩm là “giới hạn toán học của AES-GCM” nếu không có cơ sở.** Ngược lại, không được vượt một ràng buộc mật mã chỉ vì dashboard coi đó là mức cảnh báo linh hoạt.
+**Never label an arbitrary product quota as "the mathematical limit of AES-GCM" without basis.** Conversely, never exceed a cryptographic constraint simply because a dashboard treats it as a flexible warning level.
 
-### 2.3. Những trường hợp nên kích hoạt rotation
+### 2.3. Scenarios That Should Trigger Rotation
 
 ```mermaid
 flowchart TD
-    A["Key ACTIVE: được phép tạo bảo vệ mới"] --> B["Đo count, bytes, nonce, thời gian và state"]
-    B --> C{"Có compromise / policy change?"}
-    C -->|"Có"| E["Emergency rotation + incident response"]
-    C -->|"Không"| D{"Gần soft usage threshold hoặc cryptoperiod?"}
-    D -->|"Chưa"| B
-    D -->|"Có"| F["Prepare key mới + grants + distribution"]
+    A["ACTIVE Key: allowed to create new protection"] --> B["Measure count, bytes, nonces, time, and state"]
+    B --> C{"Compromise / policy change?"}
+    C -->|"Yes"| E["Emergency rotation + incident response"]
+    C -->|"No"| D{"Near soft usage threshold or cryptoperiod?"}
+    D -->|"Not yet"| B
+    D -->|"Yes"| F["Prepare new key + grants + distribution"]
     F --> G["Verify readiness & publish key version"]
-    G --> H["Cutover new Encrypt/Sign/Wrap sang key mới"]
-    H --> I["Deny new protection bằng key cũ"]
-    I --> J["Historical Decrypt/Verify/Unwrap theo policy"]
+    G --> H["Cut over new Encrypt/Sign/Wrap to new key"]
+    H --> I["Deny new protection under old key"]
+    I --> J["Historical Decrypt/Verify/Unwrap per policy"]
     J --> K["Dependency + backup review"]
-    K --> L["Archive/Destroy có phê duyệt"]
-    B --> M{"Hard cryptographic limit đã tới?"}
-    M -->|"Có"| N["Fail closed new protection; dùng key mới nếu sẵn sàng"]
+    K --> L["Archive/Destroy with approval"]
+    B --> M{"Hard cryptographic limit reached?"}
+    M -->|"Yes"| N["Fail closed on new protection; use new key if ready"]
 ```
 
-**Thứ tự ưu tiên:** nếu một hard limit là điều kiện bắt buộc, không thể chấp nhận thêm phép toán cũ chỉ vì khóa mới chưa sẵn sàng. Hệ thống cần tạo headroom để đạt cutover trước khi chạm trần, đồng thời có phương án fail-closed và DR đã được thiết kế.
+**Order of precedence:** if a hard limit is mandatory, you cannot permit extra operations on the old key just because the new key is not ready yet. The system needs sufficient headroom to complete cutover before hitting the ceiling, plus pre-designed fail-closed and DR behaviors.
 
-## 3. Phân biệt rotation theo số lần sử dụng với các chiến lược khác
+## 3. Distinguishing Usage-Based Rotation from Other Strategies
 
-| Chiến lược | Trigger | Thích hợp khi | Điểm cần chú ý |
+| Strategy | Trigger | Best Suited When | Watch-Outs |
 | --- | --- | --- | --- |
-| **Time-based** | Đến ngày/tuổi khóa hoặc hết protection cryptoperiod. | Tốc độ dùng biến động nhỏ, chính sách định kỳ. | Không kiểm soát usage tăng đột biến. |
-| **Count-based** | Tổng new operations đạt ngưỡng. | Khóa mã hóa, ký hoặc bọc được dùng rất nhiều. | Đếm qua mọi writer, xử lý retry/race. |
-| **Volume-based** | Tổng byte/block hoặc dữ liệu mới vượt ngưỡng. | Kích thước bản tin biến động mạnh. | Đơn vị theo thuật toán, AAD, padding/chunking. |
-| **Nonce-budget-based** | Không gian nonce/range hoặc usage budget gần cạn. | AES-GCM và mode yêu cầu nonce uniqueness. | Counter không tự thay thế nonce issuer. |
-| **Risk/event-driven** | Compromise, IAM misconfiguration, algorithm deprecation, chuyển ownership. | Incident/security event. | Có thể phải rotate ngay dù usage thấp. |
-| **Hybrid** | Mốc tới sớm nhất trong time/count/volume/nonce/event. | Hệ thống production có security requirement cao. | Nhiều signal và một enforcement model nhất quán. |
+| **Time-based** | Date/key age reached or protection cryptoperiod ends. | Usage rates vary little; periodic policy. | Does not control sudden usage spikes. |
+| **Count-based** | Total new operations reach threshold. | Encryption, signing, or wrapping keys see heavy call volume. | Count across all writers; handle retries/races. |
+| **Volume-based** | Total bytes/blocks or new data exceeds threshold. | Message sizes vary widely. | Units depend on algorithm, AAD, padding/chunking. |
+| **Nonce-budget-based** | Nonce space/range or usage budget nears exhaustion. | AES-GCM and modes requiring nonce uniqueness. | A counter does not automatically make a safe nonce issuer. |
+| **Risk/event-driven** | Compromise, IAM misconfiguration, algorithm deprecation, ownership change. | Incident/security events. | May require immediate rotation despite low usage. |
+| **Hybrid** | Earliest trigger across time/count/volume/nonce/event. | Production systems with high security requirements. | Multiple signals feeding one consistent enforcement model. |
 
-Ví dụ về **hybrid policy**:
+Example of a **hybrid policy**:
 
 ```text
 Rotate when the FIRST condition occurs:
@@ -91,49 +91,49 @@ Rotate when the FIRST condition occurs:
   - mandatory algorithm/policy change occurs.
 ```
 
-**Không đưa số liệu minh họa ở bài này thành “chuẩn NIST” hay “ngưỡng mặc định mọi KMS”.** Giá trị phải được chọn dựa trên scheme và threat model cụ thể, có security review.
+**Do not treat illustrative numbers in this lesson as "NIST standards" or "defaults for all KMSs."** Values must be chosen for the specific scheme and threat model with security review.
 
-## 4. Cần đếm chính xác cái gì?
+## 4. What Exactly Must Be Counted?
 
-### 4.1. Invocation count khác request count
+### 4.1. Invocation Count Is Not HTTP Request Count
 
-Một HTTP request có thể tạo nhiều crypto operations. Ngược lại, một KMS request có thể tạo DEK, rồi ứng dụng dùng DEK đó để mã hóa nhiều record ở RAM.
+One HTTP request can trigger many cryptographic operations. Conversely, one KMS request can generate a DEK that the application then uses in RAM to encrypt many records.
 
 ```text
 Client request:
-  Upload 1 file 10 GB
+  Upload 1 file (10 GB)
 
-Ứng dụng:
-  1 lần GenerateDataKey tại KMS
-  N phép AEAD Encrypt cho N chunks
+Application:
+  1 GenerateDataKey call to KMS
+  N AEAD Encrypt operations across N chunks
 
 KMS calls = 1
 Payload encrypt invocations = N
 Protected bytes ≈ 10 GB
 ```
 
-Nếu hard budget thuộc **DEK**, phải đếm các thao tác mã hóa thực sự dưới DEK, không chỉ `GenerateDataKey`, HTTP calls hoặc database writes.
+If the hard budget belongs to the **DEK**, you must count actual encryption operations under that DEK—not just `GenerateDataKey`, HTTP calls, or database writes.
 
-### 4.2. Các đại lượng có thể cần theo dõi
+### 4.2. Quantities That May Need Tracking
 
-| Đại lượng | Ví dụ dùng | Những gì dễ bỏ sót |
+| Metric | Example Use | Commonly Missed |
 | --- | --- | --- |
 | **newEncryptCalls** | AES-GCM DEK. | Cache hits, retries, background jobs, multiple workers. |
-| **newWrapCalls** | KEK trong KMS/HSM. | Rewrap batch, regional migration, backup workflow. |
-| **newSignCalls** | RSA-PSS, ECDSA, Ed25519 signer. | Batch signing, token service phụ, offline signer. |
-| **newMacCalls** | HMAC secret. | Gửi webhook và retry ở nhiều đối tác. |
-| **newDerivedKeys** | HKDF-based key derivation theo profile. | Domain separation, output scope, key hierarchy usage. |
-| **protectedBytes/blocks** | Mã hóa file, stream hoặc hồ sơ lớn. | Chunking, AAD length, đơn vị block, giới hạn từng message. |
-| **nonceReservations** | AES-GCM counter-based/nonces. | Reservation chưa commit, crash, VM snapshot, active-active. |
-| **verification/decryptionAttempts** | Abuse/rate limit riêng. | Không phải lúc nào dùng chung budget new protection. |
-| **keyAge** | Cryptoperiod. | Thời gian tạo, activate, deactivated khác nhau. |
-| **providerCalls** | Quota và chi phí KMS/HSM. | Không phản ánh toàn bộ offline crypto usage. |
+| **newWrapCalls** | KEK in KMS/HSM. | Rewrap batches, regional migrations, backup workflows. |
+| **newSignCalls** | RSA-PSS, ECDSA, Ed25519 signer. | Batch signing, secondary token services, offline signers. |
+| **newMacCalls** | HMAC secret. | Webhook delivery and retries across partners. |
+| **newDerivedKeys** | HKDF-based key derivation per profile. | Domain separation, output scope, key hierarchy usage. |
+| **protectedBytes/blocks** | File, stream, or large-record encryption. | Chunking, AAD length, block units, per-message limits. |
+| **nonceReservations** | Counter-based/nonce AES-GCM. | Uncommitted reservations, crashes, VM snapshots, active-active. |
+| **verification/decryptionAttempts** | Separate abuse/rate limiting. | Does not always share the new-protection budget. |
+| **keyAge** | Cryptoperiod. | Creation, activation, and deactivation times differ. |
+| **providerCalls** | KMS/HSM quotas and cost. | Does not capture all offline crypto usage. |
 
-### 4.3. Đếm per-key material hay per-key ID?
+### 4.3. Count Per Key Material or Per Key ID?
 
-Thông thường ledger cần gắn với **actual immutable key ID/version**, không chỉ alias `current`. Nếu một provider tạo **replica cùng key material** ở hai region, các ràng buộc thuật toán gắn với **vật liệu khóa toán học** có thể cần cộng tổng usage trên cả hai, dù hai object key có tên/ARN khác nhau.
+Normally, the ledger must bind to the **actual immutable key ID/version**, not just the `current` alias. If a provider creates **replicas sharing the same key material** across two regions, algorithmic bounds tied to the **mathematical key material** may require summing usage across both, even though the two key objects have different names/ARNs.
 
-Một bộ key material có thể có:
+A single piece of key material may have:
 
 ```text
 materialIdentity = internal-key-lineage-42
@@ -143,304 +143,304 @@ currentAlias-A   = billing/current
 currentAlias-B   = billing/current
 ```
 
-**Alias có thể thay đổi mà key material không thay đổi; ngược lại tên khóa khác nhau có thể trỏ cùng material.** Key inventory và usage ledger phải nắm được lineage/replica relationship khi chính sách yêu cầu global cryptographic budget.
+**An alias can change without changing key material; conversely, different key names can point to the same material.** Key inventory and usage ledgers must capture lineage/replica relationships whenever policy requires a global cryptographic budget.
 
-### 4.4. Count theo operation khác nhau có thể phải tách
+### 4.4. Counts for Different Operations May Need Separation
 
-Một signing key có thể cần `Sign` budget, trong khi `Verify` chủ yếu dùng public key. Một KEK có thể đã hết thời gian cho `Wrap` mới nhưng vẫn phải `Unwrap` DEK lịch sử. Một DEK hết `Encrypt` budget có thể còn được phép `Decrypt` dữ liệu đã lưu.
+A signing key may need a `Sign` budget, whereas `Verify` mainly uses the public key. A KEK may have expired for new `Wrap` operations yet still need to `Unwrap` historical DEKs. A DEK that exhausted its `Encrypt` budget may still be permitted to `Decrypt` stored data.
 
-**Không gộp mọi API call vào một counter** rồi hủy khóa khi counter chạm trần. Phải phân loại **new protection** và **historical use**, kèm ràng buộc riêng cho lỗi xác thực/rate limit.
+**Do not lump all API calls into one counter** and destroy the key when it hits the ceiling. Classify **new protection** vs. **historical use**, with separate controls for authentication errors and rate limits.
 
-## 5. Cryptoperiod: rotation dựa trên usage tương tác với thời gian thế nào?
+## 5. Cryptoperiod: How Does Usage-Based Rotation Interact with Time?
 
-### 5.1. Protection period và historical-use period
+### 5.1. Protection Period vs. Historical-Use Period
 
-**Protection cryptoperiod** là khoảng khóa được phép **tạo bảo vệ mới**: encrypt, wrap, sign hoặc tạo MAC, tùy key purpose. Sau cutover, khóa cũ có thể vẫn cần:
+The **protection cryptoperiod** is the window during which a key is allowed to **create new protection**: encrypt, wrap, sign, or generate MACs depending on purpose. After cutover, the old key may still be needed to:
 
-- `Decrypt` ciphertext lịch sử;
-- `Unwrap` DEK đã bọc;
-- `Verify` chữ ký lịch sử bằng public key;
-- phục hồi backup còn phụ thuộc;
-- forensic investigation/retention theo approval.
+- `Decrypt` historical ciphertexts;
+- `Unwrap` previously wrapped DEKs;
+- `Verify` historical signatures with the public key;
+- restore dependent backups;
+- support forensic investigation/retention under approval.
 
-Do đó **rotation không đồng nghĩa destroy**.
+Hence **rotation does not mean destruction**.
 
 ```mermaid
 flowchart LR
     P["PRE-ACTIVE"] --> A["ACTIVE — new protection"]
-    A --> D["DRAINING — chuyển writers, giới hạn in-flight"]
+    A --> D["DRAINING — switch writers, bound in-flight"]
     D --> H["DEACTIVATED — historical processing"]
-    H --> R["RETAINED/ARCHIVED theo dependencies"]
-    R --> X["DESTROYED sau approval"]
+    H --> R["RETAINED/ARCHIVED per dependencies"]
+    R --> X["DESTROYED after approval"]
     A -.->|"Compromise"| C["Incident: revoke/contain"]
     D -.->|"Compromise"| C
     H -.->|"Compromise"| C
 ```
 
-Tên trạng thái là **mô hình quản trị**, không nhất thiết trùng API thực tế của KMS. Đặc biệt, một thao tác `DisableKey` của provider có thể **chặn cả Encrypt và Decrypt/Unwrap**. Muốn chỉ cấm new wraps nhưng cho phép historical unwrap, cần thiết kế đúng **IAM grants, broker operation policy và provider semantics**.
+These state names represent a **governance model**, not necessarily actual KMS API states. In particular, a provider's `DisableKey` operation may **block both Encrypt and Decrypt/Unwrap**. To block only new wraps while permitting historical unwraps, design appropriate **IAM grants, broker operation policies, and provider semantics**.
 
-### 5.2. Usage đạt ngưỡng trước ngày hết hạn
+### 5.2. Usage Reaches Threshold Before Expiration Date
 
-Giả sử:
+Suppose:
 
 ```text
 Key v3:
-  protectionEnd = cuối tháng
-  soft usage threshold đạt ngày 10
-  hard usage threshold có thể đạt ngày 12
+  protectionEnd = end of month
+  soft usage threshold hit on day 10
+  hard usage threshold projected on day 12
 ```
 
-Controller nên tạo v4 và hoàn tất cutover **trước ngày 12**, thay vì đợi cuối tháng. **Time deadline vẫn còn**, nhưng chính sách hybrid lấy điều kiện đến sớm nhất.
+The controller should create v4 and finish cutover **before day 12**, rather than waiting until month-end. **The time deadline has not arrived**, yet the hybrid policy acts on whichever condition arrives first.
 
-### 5.3. Khóa ít sử dụng vẫn cần đổi theo thời gian
+### 5.3. Low-Usage Keys Still Require Time-Based Rotation
 
-Một HMAC secret dùng rất ít có thể chưa đạt count threshold sau nhiều năm. Nhưng quyền nhân sự, chứng chỉ, thuật toán, sự cố hoặc chính sách tổ chức có thể yêu cầu rotation theo lịch. **Count-based strategy không biện minh giữ key vô thời hạn.**
+A rarely used HMAC secret may not reach its count threshold for years. Yet staff turnover, certificates, algorithms, incidents, or organizational policy may require scheduled rotation. **A count-based strategy does not justify keeping a key indefinitely.**
 
-### 5.4. Hết budget không đồng nghĩa có thể hủy ngay
+### 5.4. Exhausting Budget Does Not Mean Immediate Destruction Is Safe
 
-Nếu DEK đã encrypt gần ngưỡng, **hết quyền encrypt mới** không ảnh hưởng yêu cầu giải mã những ciphertext đã tạo đúng cách. Tương tự, KEK đã hết budget wrap có thể còn cần unwrap backup. Phải giữ dependency map và historical-use policy.
+If a DEK encrypted up to its threshold, **ending permission for new encryption** does not affect the requirement to decrypt properly created existing ciphertexts. Likewise, a KEK that hit its wrap budget may still be needed to unwrap backups. Maintain a dependency map and historical-use policy.
 
-## 6. Chọn soft threshold và hard limit
+## 6. Choosing Soft Thresholds and Hard Limits
 
-### 6.1. Ba lớp ngưỡng
+### 6.1. Three Threshold Tiers
 
-Một thiết kế dễ vận hành có:
+An operable design includes:
 
-1. **Early-warning threshold:** phát hiện tốc độ sử dụng đang tiến gần budget, tạo ticket/alert.
-2. **Preparation threshold:** tự động tạo key mới, cấp grants, kiểm thử và phân phối tới readers.
-3. **Hard enforcement limit:** từ chối new protection nếu reservation vượt giới hạn cho phép.
+1. **Early-warning threshold:** detects consumption pace approaching budget; opens a ticket/alert.
+2. **Preparation threshold:** automatically creates the new key, grants permissions, tests, and distributes to readers.
+3. **Hard enforcement limit:** rejects new protection if a reservation would exceed the allowed bound.
 
-Ví dụ minh họa **không phải con số chuẩn cho AES-GCM**:
+Illustrative example (**not standard AES-GCM numbers**):
 
 ```text
-Hard limit = 1.000.000 new operations
+Hard limit = 1,000,000 new operations
 
 Early warning:
-  used >= 700.000
+  used >= 700,000
 
 Start rotation:
-  used >= 850.000
+  used >= 850,000
 
 Critical warning:
-  used >= 950.000
+  used >= 950,000
 
 Hard reject:
-  next reservation would make used > 1.000.000
+  next reservation would make used > 1,000,000
 ```
 
-**Giới hạn tuyệt đối của một hệ thống không được đặt chỉ vì “một triệu nghe tròn”.** Đây chỉ là ví dụ để dạy trigger và off-by-one; production phải có căn cứ mật mã và vận hành.
+**A system's hard limit must never be chosen just because "one million sounds round."** This is solely an example to teach triggers and off-by-one behavior; production must have cryptographic and operational justification.
 
-### 6.2. Headroom phải tính theo tốc độ sử dụng và thời gian rollout
+### 6.2. Headroom Must Account for Usage Rate and Rollout Time
 
-Giả sử:
+Let:
 
-- \(L\): hard limit đã được phê duyệt.
-- \(U\): mức đã **reserved/consumed**.
-- \(\lambda\): tốc độ new operations tối đa dự kiến trong tình huống bất lợi.
-- \(T\): thời gian cần để prepare, distribute, confirm và cutover key mới.
-- \(M\): biên an toàn cho burst, lag, retries và failure.
+- \(L\): approved hard limit.
+- \(U\): amount already **reserved/consumed**.
+- \(\lambda\): worst-case expected rate of new operations.
+- \(T\): time needed to prepare, distribute, confirm, and cut over the new key.
+- \(M\): safety margin for bursts, lag, retries, and failures.
 
-Một điều kiện vận hành gần đúng:
+An approximate operational condition is:
 
 \[
 L-U > \lambda T + M
 \]
 
-Đây là **mô hình capacity planning**, không phải chứng minh an toàn mật mã. Tốc độ \(\lambda\) có thể tăng đột biến; soft trigger phải đủ sớm để chịu được độ trễ provisioning và các vùng chưa chuyển.
+This is a **capacity planning model**, not a cryptographic security proof. The rate \(\lambda\) can surge suddenly; soft triggers must fire early enough to absorb provisioning latency and lagging regions.
 
-Ví dụ:
+Example:
 
 ```text
-Remaining budget            = 200.000 calls
-Peak observed                = 2.000 calls/minute
-Safe rollout estimate        = 60 minutes
-Planned burst/safety margin  = 50.000 calls
+Remaining budget            = 200,000 calls
+Peak observed               = 2,000 calls/minute
+Safe rollout estimate       = 60 minutes
+Planned burst/safety margin = 50,000 calls
 
-Required headroom = 2.000 * 60 + 50.000 = 170.000 calls
+Required headroom = 2,000 * 60 + 50,000 = 170,000 calls
 
-200.000 > 170.000
-=> Có headroom theo giả định này, nhưng phải tiếp tục giám sát.
+200,000 > 170,000
+=> Headroom exists under these assumptions, but keep monitoring.
 ```
 
-Khi dự báo không còn đủ headroom, hệ thống có thể cần **chuyển ngay sang key đã chuẩn bị**, giảm traffic, tạo DEK mới per-object hoặc **dừng new protection** theo policy, chứ không nâng hard limit tùy tiện.
+When projections show insufficient headroom, the system may need to **switch immediately to a pre-prepared key**, shed traffic, create new per-object DEKs, or **halt new protection** per policy—rather than arbitrarily raising the hard limit.
 
-### 6.3. Dùng percent hay absolute count?
+### 6.3. Percentages vs. Absolute Counts
 
-Percent dễ đọc trên dashboard, nhưng **hard enforcement phải dựa trên giá trị số nguyên chính xác**, cùng đơn vị và actual key ID. Tính ngưỡng soft theo % cần tránh làm tròn gây trigger quá trễ, đặc biệt khi hard limit nhỏ. Nên có threshold trong cùng policy version và audit lý do thay đổi.
+Percentages read nicely on dashboards, but **hard enforcement must rely on exact integer values** with matching units and actual key IDs. Computing soft thresholds by percentage must avoid rounding that triggers too late, especially when the hard limit is small. Keep thresholds under the same policy version and audit any changes.
 
-## 7. AES-GCM: rotation theo invocation phải đi cùng nonce uniqueness
+## 7. AES-GCM: Invocation Rotation Must Pair with Nonce Uniqueness
 
-Trong AES-GCM thông thường, **tái sử dụng cùng cặp (key, nonce)** để mã hóa các thông điệp khác nhau có thể phá nghiêm trọng confidentiality và authentication. Một DEK được dùng trong thời gian dài, nhiều region hoặc nhiều worker cần chiến lược nonce rõ ràng.
+In standard AES-GCM, **reusing the same (key, nonce) pair** to encrypt different messages can severely break confidentiality and authentication. A DEK used over a long period, across regions, or across multiple workers needs an explicit nonce strategy.
 
-### 7.1. Count chưa bảo đảm không trùng nonce
+### 7.1. Counting Alone Does Not Guarantee Nonce Uniqueness
 
 ```text
 DEK-X:
   Encrypt #1: nonce = N
-  Encrypt #2: nonce = N     <-- nguy hiểm
+  Encrypt #2: nonce = N     <-- dangerous
 
 Usage count = 2
-Usage limit còn rất xa
+Usage limit is still far away
 
-Nhưng nonce uniqueness đã thất bại.
+Yet nonce uniqueness has already failed.
 ```
 
-Một controller thấy `usedCalls < hardLimit` không thể suy hệ thống an toàn nếu nonce allocator sai.
+A controller seeing `usedCalls < hardLimit` cannot assume the system is safe if the nonce allocator is broken.
 
-### 7.2. Random 96-bit nonce và xác suất va chạm
+### 7.2. Random 96-Bit Nonces and Collision Probability
 
-Nếu nonce là 96 bit **ngẫu nhiên, độc lập và phân phối đều** và có \(q\) invocations dưới cùng key, xác suất va chạm xấp xỉ:
+If nonces are **random, independent, uniformly distributed** 96-bit values with \(q\) invocations under the same key, collision probability is approximately:
 
 \[
 P_{\text{collision}} \approx \frac{q(q-1)}{2^{97}}
 \]
 
-Đây chỉ là birthday approximation cho **collision của nonce lý tưởng**, không bao trùm mọi giới hạn xác thực của GCM. Nó **không** thay thế tiêu chuẩn áp dụng, phân tích dữ liệu/AAD/tag và thiết kế entropy. Tổng \(q\) phải tính **trên toàn bộ các encryptors dùng cùng material**, không phải riêng từng node.
+This is only a birthday approximation for **ideal nonce collision**, not covering every authentication limit of GCM. It **does not** replace applicable standards, data/AAD/tag analysis, and entropy engineering. The total \(q\) must be summed **across all encryptors sharing the same material**, not per individual node.
 
-### 7.3. Counter nonce: phân vùng và chống reuse
+### 7.3. Counter Nonces: Partitioning and Reuse Prevention
 
-Một số thiết kế dùng counter hoặc namespace riêng theo writer. Khi đó:
+Some designs use counters or per-writer namespaces. In that case:
 
-- **Counter/range allocation** phải duy nhất theo actual key material.
-- State phải **bền vững qua crash**, không reset khi khôi phục snapshot.
-- Hai region active-active phải có miền nonce không giao nhau.
-- Khi leader thay đổi, phải **fence** writer cũ trước khi writer mới dùng phần state có thể trùng.
-- Nếu không biết nonce nào đã phát, **không tái cấp lại vùng nghi đã sử dụng**.
-- Key mới bắt đầu một nonce domain mới theo protocol và key identity mới.
+- **Counter/range allocation** must be unique per actual key material.
+- State must **survive crashes**, never resetting upon snapshot restore.
+- Two active-active regions must have disjoint nonce domains.
+- On leader change, **fence** the old writer before the new writer uses potentially overlapping state.
+- If which nonces were issued is unknown, **never reissue the suspect range**.
+- A new key starts a new nonce domain tied to its protocol and new key identity.
 
-**Đổi KEK chỉ bọc DEK không làm cặp (DEK, nonce) của payload thay đổi.** Nếu budget/nonce của DEK hết, cần đổi **DEK** cho new encryption.
+**Rotating only the KEK that wraps a DEK does not change the payload's (DEK, nonce) pairs.** If the DEK's budget/nonce domain is exhausted, you must rotate the **DEK** for new encryption.
 
-### 7.4. Giới hạn không chỉ là số lần gọi
+### 7.4. Limits Go Beyond Call Counts
 
-GCM còn có những ràng buộc về **độ dài mỗi thông điệp, tổng độ dài xử lý và xác suất giả mạo** tùy IV construction/tag length/profile. Một hệ thống nên theo dõi **message count, bytes/blocks và nonce state**, không dựa hoàn toàn vào invocation count.
+GCM also carries constraints on **per-message length, total processed length, and forgery probability** depending on IV construction, tag length, and profile. A system should track **message count, bytes/blocks, and nonce state**, rather than relying solely on invocation count.
 
-Không công bố một “max encrypt calls chung cho AES-GCM” khi chưa cố định **IV strategy, tag size, message lengths và yêu cầu bảo mật**. Ngưỡng phải được đặt **bảo thủ** và có thể thấp hơn giới hạn toán học áp dụng.
+Do not publish a generic "max encrypt calls for AES-GCM" without fixing **IV strategy, tag size, message lengths, and security requirements**. Thresholds must be set **conservatively**, potentially well below the applicable mathematical bound.
 
-## 8. Rotation theo usage cho DEK và KEK
+## 8. Usage-Based Rotation for DEKs and KEKs
 
-### 8.1. DEK: đổi khóa bảo vệ payload
+### 8.1. DEK: Rotating the Payload-Protecting Key
 
-Với **DEK — Data Encryption Key**:
+For a **DEK — Data Encryption Key**:
 
-- `Encrypt` payload tiêu thụ invocation/byte/nonce budget của **DEK đó**.
-- `Decrypt` ciphertext cũ dùng cùng DEK nhưng thường có **historical-access policy riêng**.
-- Nếu DEK được dùng một lần **per object**, vòng đời tạo bảo vệ mới rất hẹp và việc rotation đơn giản hơn.
-- Nếu DEK được cache/reuse nhiều lần, phải theo dõi usage ở **nơi thực hiện crypto**, không chỉ KMS request count.
+- `Encrypt` on payloads consumes that **DEK's** invocation/byte/nonce budget.
+- `Decrypt` on old ciphertexts uses the same DEK, typically under a **separate historical-access policy**.
+- If a DEK is used once **per object**, its new-protection lifecycle is very narrow and rotation is simpler.
+- If a DEK is cached/reused many times, track usage **where cryptography executes**, not just KMS request counts.
 
-Ví dụ:
+Example:
 
 ```text
-invoice-1 -> DEK-1 -> một payload
-invoice-2 -> DEK-2 -> một payload
+invoice-1 -> DEK-1 -> one payload
+invoice-2 -> DEK-2 -> one payload
 
-Hoặc
+Or
 
 batch-2026-11 -> DEK-BATCH
-  -> nhiều payload/chunk
-  -> cần invocation + bytes + nonce usage tracking
+  -> multiple payloads/chunks
+  -> requires invocation + bytes + nonce usage tracking
 ```
 
-### 8.2. KEK: đổi khóa bọc DEK
+### 8.2. KEK: Rotating the Key-Wrapping Key
 
-Với **KEK — Key Encryption Key**:
+For a **KEK — Key Encryption Key**:
 
-- `Wrap` hoặc `Encrypt` key material dưới KEK tiêu thụ **usage policy của KEK**, theo wrapping scheme.
-- Một số scheme là **AES Key Wrap (RFC 3394), AES-KWP (RFC 5649)**; giới hạn/nonce semantics khác AES-GCM.
-- Nếu dùng AES-GCM để bảo vệ DEK, phải bảo đảm **nonce uniqueness dưới KEK**, không nhầm với data nonce của DEK.
-- KEK hết protection period có thể dừng bọc **DEK mới** nhưng vẫn cần historical `Unwrap`.
-- Với cloud KMS, **request quotas** không nhất thiết là **lifetime key-usage limit**.
+- `Wrap` or `Encrypt` of key material under the KEK consumes the **KEK's usage policy**, per the wrapping scheme.
+- Some schemes are **AES Key Wrap (RFC 3394), AES-KWP (RFC 5649)**; limits and nonce semantics differ from AES-GCM.
+- If using AES-GCM to protect DEKs, enforce **nonce uniqueness under the KEK**, distinct from each DEK's data nonces.
+- A KEK past its protection period may stop wrapping **new DEKs** while still needing historical `Unwrap`.
+- In cloud KMSs, **request quotas** are not necessarily **lifetime cryptographic key-usage limits**.
 
-### 8.3. Rewrap không reset usage của DEK
+### 8.3. Rewrap Does Not Reset DEK Usage
 
 ```mermaid
 flowchart LR
-    A["Payload ciphertext dưới DEK-v1"] --> B["wrappedDEK = Wrap KEK-v3"]
+    A["Payload ciphertext under DEK-v1"] --> B["wrappedDEK = Wrap KEK-v3"]
     B --> C["Rewrap -> KEK-v4"]
-    C --> D["DEK-v1 vẫn là cùng material"]
-    D --> E["DEK-v1 usage history vẫn giữ nguyên"]
-    A --> F["Muốn đổi DEK"]
-    F --> G["Tạo DEK-v2 + re-encrypt payload"]
+    C --> D["DEK-v1 remains the same material"]
+    D --> E["DEK-v1 usage history is preserved"]
+    A --> F["Need to change DEK"]
+    F --> G["Create DEK-v2 + re-encrypt payload"]
 ```
 
-**Rewrap** bảo vệ lại **cùng DEK** dưới KEK khác, thường không cần mã hóa lại payload. **Re-encrypt** đổi DEK và data ciphertext/tag/nonce tương ứng. Nếu DEK-v1 đã đạt hard bound hoặc bị lộ, chỉ rewrap dưới KEK mới không làm DEK-v1 thích hợp cho new encryption trở lại.
+**Rewrap** re-protects the **same DEK** under another KEK, usually without re-encrypting the payload. **Re-encrypt** replaces the DEK and corresponding data ciphertext/tag/nonce. If DEK-v1 already hit a hard bound or was exposed, merely rewrapping under a new KEK does not make DEK-v1 fit for new encryption again.
 
-### 8.4. Trường hợp cần giữ old KEK trong backup
+### 8.4. Keeping Old KEKs for Backups
 
-Khi new wraps chuyển sang KEK-v4, các wrapped DEK trong backup có thể vẫn dưới KEK-v3. Chỉ hủy KEK-v3 khi **đã kiểm kê và xử lý tất cả dependencies**, kể cả cold storage, snapshots, multi-region copies và legal hold. Không suy rằng “không còn new wraps” nghĩa là “không còn cần unwrap”.
+When new wraps move to KEK-v4, wrapped DEKs in backups may still sit under KEK-v3. Destroy KEK-v3 only after **inventorying and resolving all dependencies**, including cold storage, snapshots, multi-region copies, and legal holds. Never infer "no more new wraps" means "no more unwraps needed."
 
-## 9. Rotation theo usage cho signing keys
+## 9. Usage-Based Rotation for Signing Keys
 
-Một private signing key có thể được dùng ký JWT, tài liệu, release artifact hoặc giao dịch tài chính.
+A private signing key can sign JWTs, documents, release artifacts, or financial transactions.
 
-### 9.1. Operation counts và độ nhạy nghiệp vụ
+### 9.1. Operation Counts and Business Sensitivity
 
-**Không có một ngưỡng số lần ký chung cho RSA-PSS, ECDSA và Ed25519**. Thiết kế cần xét:
+**There is no universal signature-count threshold for RSA-PSS, ECDSA, and Ed25519.** Design must weigh:
 
-- Scheme/parameter/profile và provider security requirements.
-- Tổng số `Sign` operations và data/message scope.
-- Lưu lượng tăng bất thường hoặc signer bị lạm dụng.
-- Cryptoperiod, key size/security strength, provenance và khả năng bảo vệ private key.
-- Business authorization, approvals, anti-replay và scope theo tenant/issuer.
+- Scheme/parameter/profile and provider security requirements.
+- Total `Sign` operations and data/message scope.
+- Abnormal traffic spikes or signer abuse.
+- Cryptoperiod, key size/security strength, provenance, and private-key protection.
+- Business authorization, approvals, anti-replay, and tenant/issuer scope.
 
-Một usage threshold có thể được đặt để **giảm blast radius và chuẩn bị rotation kịp**, dù chưa phải một giới hạn toán học cố định của thuật toán chữ ký.
+A usage threshold can be set to **bound blast radius and trigger timely rotation preparation**, even when it is not a fixed mathematical limit of the signature algorithm.
 
-### 9.2. ECDSA nonce không được xử lý bằng quota chung
+### 9.2. ECDSA Nonces Are Not Solved by a Generic Quota
 
-ECDSA sử dụng một giá trị nonce cho mỗi chữ ký theo scheme. **Reuse hoặc nonce generation không an toàn có thể làm lộ private key**. Việc đặt `maxSignCalls` thấp **không tự bảo đảm** nonce đúng. Phải sử dụng implementation chuẩn và provider được đánh giá.
+ECDSA uses a per-signature nonce per the scheme. **Reuse or insecure nonce generation can expose the private key.** Setting a low `maxSignCalls` **does not ensure** proper nonces. Use vetted implementations and evaluated providers.
 
-Ed25519 có cơ chế tạo nonce nội bộ khác ECDSA, nhưng vẫn cần private key secrecy, message authorization, domain/protocol separation và rotation theo policy. **Không sao chép nguyên logic nonce AES-GCM sang thuật toán chữ ký.**
+Ed25519 derives its nonce differently internally than ECDSA, yet still requires private-key secrecy, message authorization, domain/protocol separation, and policy-driven rotation. **Do not copy AES-GCM nonce logic verbatim to signature algorithms.**
 
-### 9.3. Publish-before-use và overlap verify
+### 9.3. Publish-Before-Use and Verification Overlap
 
-Khi signer đạt soft threshold:
+When a signer reaches its soft threshold:
 
-1. Tạo key pair mới trong KMS/HSM hoặc provider được duyệt.
-2. Công bố **public key/chứng chỉ** của version mới cho verifier (JWKS/trust registry).
-3. Xác nhận caches/regions đã nhận đúng trust metadata.
-4. Chuyển **new Sign** sang private key mới.
-5. Cấm new Sign bằng key cũ sau cutoff.
-6. Giữ **public verification key** của version cũ trong cửa sổ cần xác minh theo JWT TTL, certificate/trust policy hoặc archival requirements.
+1. Generate a new key pair in an approved KMS/HSM or provider.
+2. Publish the new version's **public key/certificate** to verifiers (JWKS/trust registry).
+3. Confirm caches/regions received the updated trust metadata.
+4. Switch **new Sign** to the new private key.
+5. Prohibit new Sign under the old key after cutoff.
+6. Retain the old version's **public verification key** for the required verification window per JWT TTL, certificate/trust policy, or archival needs.
 
-**Không giữ private signing key cũ chỉ vì còn cần verify chữ ký cũ.** Nếu key bị compromise, phải cập nhật trust/revocation và đánh giá giả mạo, không chỉ ngừng gọi API Sign tại một service.
+**Do not retain the old private signing key solely to verify old signatures.** If a key is compromised, update trust/revocation and assess forgeries rather than just halting `Sign` API calls on one service.
 
-### 9.4. Giới hạn Sign vẫn cần authorization
+### 9.4. Sign Limits Still Require Authorization
 
-Một gateway được cấu hình cho 10.000 chữ ký/ngày vẫn có thể ký 10.000 yêu cầu độc hại nếu business authorization lỗi. Trước khi ký, phải xác nhận **caller, object, purpose, issuer, transaction amount, approval và anti-replay** tương ứng. Count-based rotation là **một kiểm soát bổ sung**, không thay thế phân quyền.
+A gateway configured for 10,000 signatures/day can still sign 10,000 malicious requests if business authorization is broken. Before signing, verify the **caller, object, purpose, issuer, transaction amount, approval, and anti-replay**. Count-based rotation is **an additional control**, not a replacement for authorization.
 
-## 10. Rotation theo usage cho HMAC và secret dùng chung
+## 10. Usage-Based Rotation for HMAC and Shared Secrets
 
-Với HMAC, bất kỳ bên nào biết secret đều có thể tạo MAC hợp lệ. Do đó usage-based rotation thường kết hợp với:
+With HMAC, any party knowing the secret can generate valid MACs. Usage-based rotation therefore typically combines:
 
-- **Số lần tạo MAC** của một key version.
-- **Thời gian sống của secret** và kỳ hạn partner rotation.
-- **Tốc độ/số lần thử VerifyMac** để giảm online forgery khi tag bị cắt ngắn.
-- Phân tách secret theo partner, direction, tenant hoặc API purpose.
-- Replay defense bằng timestamp, nonce/request ID và các trường request được MAC xác thực.
-- Monitoring cho bất thường `MAC_CREATE`/`MAC_VERIFY`.
-- Cửa sổ **dual verify** có giới hạn khi hai bên đang chuyển sang secret mới.
+- **MAC generation count** per key version.
+- **Secret lifetime** and partner rotation cadence.
+- **`VerifyMac` rate/attempt limits** to mitigate online forgery when tags are truncated.
+- Separating secrets per partner, direction, tenant, or API purpose.
+- Replay defense via timestamps, nonces/request IDs, and MAC-authenticated request fields.
+- Monitoring for `MAC_CREATE`/`MAC_VERIFY` anomalies.
+- A bounded **dual-verify** window while both sides transition to the new secret.
 
-Ví dụ:
+Example:
 
 ```text
 Webhook partner-A:
-  HMAC key v3: new MAC generation allowed đến cutoff
-  HMAC key v4: new MAC generation sau cutoff
+  HMAC key v3: new MAC generation allowed until cutoff
+  HMAC key v4: new MAC generation after cutoff
 
 Receiver:
   verify v4
-  verify v3 tạm thời chỉ theo overlap policy
-  chống replay dù MAC version nào được dùng
+  verify v3 temporarily per overlap policy only
+  enforce anti-replay regardless of MAC version used
 ```
 
-**Mọi bên có HMAC secret cũ đều có thể tạo MAC giả** nếu nó vẫn được receiver tin cậy. Khi có compromise, overlap phải được đánh giá lại ngay. Quota service của một bên không giới hạn attacker đã có bản sao secret tạo MAC offline.
+**Every party holding an old HMAC secret can forge MACs** as long as receivers trust it. Upon compromise, re-evaluate the overlap immediately. A service quota on one side cannot stop an attacker holding a copy of the secret from generating MACs offline.
 
-## 11. Usage ledger: nguồn sự thật của count-based rotation
+## 11. Usage Ledger: The Source of Truth for Count-Based Rotation
 
-Để rotate đúng lúc, cần biết **đã sử dụng bao nhiêu**. Nếu ledger sai, rotation có thể diễn ra quá muộn hoặc quá sớm, thậm chí bị reset sau failover.
+To rotate on time, you must know **how much has been used**. If the ledger is wrong, rotation happens too late or too early, or even resets after failover.
 
-### 11.1. Các trường nên có
+### 11.1. Recommended Fields
 
-Ví dụ schema **logic**, không phải cấu trúc KMS chuẩn:
+**Logical** schema example, not a standard KMS structure:
 
 ```json
 {
@@ -465,55 +465,55 @@ Ví dụ schema **logic**, không phải cấu trúc KMS chuẩn:
 }
 ```
 
-**Các số 850.000, 1.000.000 và dung lượng trên chỉ là ví dụ học thuật**, không phải ngưỡng an toàn được khuyến nghị cho AES-GCM. Ngưỡng thật cần được xác định bởi phân tích scheme và chính sách.
+**The numbers 850,000, 1,000,000, and byte counts above are academic examples**, not recommended safe thresholds for AES-GCM. Real thresholds must be determined by scheme analysis and policy.
 
-### 11.2. Phân biệt số lần đặt chỗ với số lần thành công
+### 11.2. Distinguish Reservations from Confirmed Completions
 
-Nếu một crypto operation đã **reserve nonce/call budget** nhưng bị timeout, không phải lúc nào hệ thống cũng biết cipher đã thực sự chạy hay chưa.
+If a crypto operation **reserves nonce/call budget** and times out, the system cannot always tell whether the cipher actually ran.
 
-| Tình huống | Cách đếm bảo thủ |
+| Situation | Conservative Accounting |
 | --- | --- |
-| Bị từ chối trước reservation | Không tiêu thụ budget. |
-| Reservation thành công nhưng chưa chắc cipher đã chạy | Giữ reservation, không tự refund thiếu chứng cứ. |
-| Cipher đã encrypt nhưng ghi object lỗi | Nonce đã có thể được sử dụng; không cấp lại. |
-| Client retry với cùng idempotency key | Dùng kết quả đã commit hoặc trạng thái workflow đáng tin. |
-| Decrypt sai tag | Không tiêu thụ `newEncryptCalls`, nhưng tính abuse/verification metrics. |
-| Rewrap KEK | Tính usage của KEK mới, không reset DEK usage. |
-| Rollback dữ liệu | Không rollback usage ledger/nonce lịch sử. |
+| Rejected prior to reservation | Consumes no budget. |
+| Reservation succeeded, uncertain if cipher ran | Keep reservation; never auto-refund without proof. |
+| Cipher encrypted, object write failed | Nonce may already be consumed; never reissue. |
+| Client retries with same idempotency key | Return committed result or trusted workflow state. |
+| Decrypt fails tag check | Does not consume `newEncryptCalls`, but counts toward abuse/verification metrics. |
+| Rewrap KEK | Counts toward new KEK usage; does not reset DEK usage. |
+| Data rollback | Never roll back historical usage ledger/nonces. |
 
-**Số reservation có thể cao hơn số ciphertext cuối cùng được lưu**, và điều đó có thể là kết quả đúng của việc đếm bảo thủ.
+**Reservation counts may exceed stored ciphertexts**, which can be the exact right outcome of conservative accounting.
 
-### 11.3. Tính nguyên tử
+### 11.3. Atomicity
 
-Giả sử còn một lượt cuối:
+Suppose one unit remains:
 
 ```text
-Worker A đọc remaining=1
-Worker B đọc remaining=1
+Worker A reads remaining=1
+Worker B reads remaining=1
 
-Nếu check -> encrypt -> update counter riêng:
-  cả A và B đều nghĩ mình được phép.
-  hard limit có thể bị vượt.
+If check -> encrypt -> update counter separately:
+  both A and B think they are allowed.
+  hard limit can be exceeded.
 ```
 
-Cần **atomic reservation** bằng CAS/transaction ở **cùng enforcement domain** cho mọi writer. Nếu nhiều JVM/region cùng dùng key, `AtomicLong` tại từng process không đủ.
+Require **atomic reservation** via CAS/transaction in the **same enforcement domain** across all writers. If multiple JVMs/regions share a key, a per-process `AtomicLong` is insufficient.
 
-### 11.4. Idempotency và fencing
+### 11.4. Idempotency and Fencing
 
-Một hệ thống phân tán nên có:
+A distributed system should have:
 
-- **Idempotency key** gắn với operation, caller, object, key ID và request version.
-- **Fencing epoch** hoặc lease token để old leader không tiếp tục cấp quota sau failover.
-- **Transactional/linearizable reservation** hoặc leased sub-budgets không chồng lấn.
-- **Durable state** để restart không quay counter về 0.
-- **Policy revision** để một request cũ không dùng ngưỡng đã được thay thế.
-- **Reconciliation** so sánh ledger với provider logs và actual writes.
+- **Idempotency key** bound to operation, caller, object, key ID, and request version.
+- **Fencing epoch** or lease token so an old leader cannot issue quota after failover.
+- **Transactional/linearizable reservation** or non-overlapping leased sub-budgets.
+- **Durable state** so restarts do not reset counters to 0.
+- **Policy revision** so stale requests cannot apply superseded limits.
+- **Reconciliation** comparing the ledger against provider logs and actual writes.
 
-**Không cố hoàn lại nonce range** sau timeout khi không chứng minh chắc chắn range đó chưa thể được dùng.
+**Never attempt to reclaim a nonce range** after a timeout unless you can prove with certainty it could not have been used.
 
-## 12. Controller rotation cần quản lý những trạng thái nào?
+## 12. What States Must the Rotation Controller Manage?
 
-Một rotation controller không nên chỉ có lệnh “nếu count lớn thì tạo key mới”. Nó cần trạng thái và điều kiện chuyển bước rõ.
+A rotation controller should not just say "if count is big, make a new key." It needs explicit states and transition conditions.
 
 ```mermaid
 stateDiagram-v2
@@ -534,43 +534,43 @@ stateDiagram-v2
 
 ### 12.1. MONITORING
 
-Controller thu thập **actual key usage** từ nguồn đáng tin, tính forecast và phát cảnh báo. Chưa nhất thiết tạo key mới.
+The controller gathers **actual key usage** from trusted sources, computes forecasts, and raises alerts. Does not necessarily create a new key yet.
 
 ### 12.2. PREPARING
 
-Tạo **key material mới** bằng CSPRNG/KMS/HSM theo scheme; cấu hình key owner, purpose, algorithm, key policy, grants, audit và inventory. Với key ký, xuất bản public key đến verifier trước khi bắt đầu ký.
+Generates **new key material** via CSPRNG/KMS/HSM per scheme; configures key owner, purpose, algorithm, key policy, grants, audit, and inventory. For signing keys, publishes the public key to verifiers before signing begins.
 
-**Không cho key mới vào traffic chỉ vì API tạo key trả success.** Cần preflight: access policy, nonce strategy, data format/metadata, encryption context và restore/verify test.
+**Do not route traffic to a new key just because the key-creation API returned success.** Run preflight: access policy, nonce strategy, data format/metadata, encryption context, and restore/verify tests.
 
 ### 12.3. READY
 
-Replacement key đã sẵn sàng, nhưng writers vẫn có thể đang dùng key cũ. Controller nên so sánh **remaining usage headroom** với rollout time; nếu rủi ro hard cap, chuyển sang cutover ưu tiên hoặc fail-closed.
+The replacement key is ready, though writers may still be using the old key. The controller should compare **remaining usage headroom** against rollout time; if at risk of hitting the hard cap, prioritize cutover or fail closed.
 
 ### 12.4. CUTTING_OVER
 
-Một **authoritative active key pointer/version** được cập nhật. Writers nhận version mới và bắt đầu new protection bằng key mới. **Một alias không phải bằng chứng đã có mọi client chuyển đổi**: cần xác nhận actual key ID trong logs/envelope và số new operations trên key cũ.
+An **authoritative active key pointer/version** is updated. Writers pick up the new version and begin new protection under the new key. **An alias is not proof every client switched**: verify actual key IDs in logs/envelopes and zero new operations on the old key.
 
 ### 12.5. DRAINING
 
-Các request đã reserve hợp lệ trước cutoff có thể đang xử lý. Phải xác định:
+Requests that validly reserved before cutoff may still be executing. Define:
 
-- Reservation cấp trước cutoff có còn hiệu lực đến khi nào?
-- Có cần recheck **key state / policy epoch** tại điểm crypto không?
-- Writer cũ có thể tiếp tục sau khi active pointer đổi không?
-- Có cần fence worker/cấp revoke token để dừng in-flight nguy hiểm?
-- Nếu hard bound đã chạm, **không được cho thêm reservations**; grace period không được bỏ qua ràng buộc mật mã.
+- Until when are pre-cutoff reservations valid?
+- Must **key state / policy epoch** be rechecked at the crypto point?
+- May old writers continue after the active pointer shifts?
+- Must workers be fenced / revoke tokens issued to halt risky in-flight ops?
+- Once the hard bound is hit, **no further reservations may be granted**; grace periods must never bypass cryptographic constraints.
 
-**Cutover và hard stop không giống nhau**. Chuyển new traffic sang key mới có thể hoàn thành trước, sau đó drain các reservation cũ đã được phép. Nhưng khi có compromise, quy trình emergency có thể cấm ngay cả các thao tác đã đặt chỗ.
+**Cutover and hard stop are not identical.** Routing new traffic to the new key can finish first, followed by draining already-authorized reservations. Yet upon compromise, emergency procedures may abort even reserved operations.
 
 ### 12.6. HISTORICAL / RETAINED
 
-Cấm tạo bảo vệ mới bằng old key, nhưng giữ chính sách `Decrypt`, `Verify` hoặc `Unwrap` cho dữ liệu/chữ ký lịch sử. Inventory liên kết ciphertext, backup, consumer, region, retention và legal hold.
+New protection under the old key is forbidden, while `Decrypt`, `Verify`, or `Unwrap` policies remain for historical data/signatures. Inventory links ciphertexts, backups, consumers, regions, retention, and legal holds.
 
 ### 12.7. DESTROYED
 
-Chỉ thực hiện khi đã xác minh không còn dependencies, có approval và evidence. **Xóa key alias/file reference không tự hủy raw key material trong KMS/HSM/backup**.
+Executed only after verifying zero dependencies, obtaining approvals, and capturing evidence. **Deleting a key alias or file reference does not destroy raw key material in KMS/HSM/backups.**
 
-## 13. Một quy trình chuẩn: từ cảnh báo đến hard stop
+## 13. Standard Flow: From Warning to Hard Stop
 
 ```mermaid
 sequenceDiagram
@@ -585,7 +585,7 @@ sequenceDiagram
     Gate->>L: Atomic reserve(keyId, count, bytes, nonce)
     L-->>Gate: Reservation + remaining budget
     Gate->>K: Crypto operation / get data key as designed
-    K-->>Gate: Result theo quyền
+    K-->>Gate: Result per permissions
     Gate-->>W: Ciphertext + actual key ID metadata
     L-->>C: Soft threshold reached
     C->>K: Create replacement key vNext
@@ -598,38 +598,38 @@ sequenceDiagram
     C->>R: Mark old historical-only after drain
 ```
 
-**Sơ đồ là kiến trúc khái niệm**, không khẳng định mọi API KMS hỗ trợ count reservation hoặc nonce allocator. Nếu DEK tồn tại rõ trong application memory, encryption có thể diễn ra **ngoài KMS**; khi đó phải đặt usage gate ở điểm mà writer không thể bypass.
+**This diagram is a conceptual architecture**, not claiming every KMS API supports count reservations or nonce allocators. If a DEK lives in plaintext in application memory, encryption may happen **outside the KMS**; place the usage gate where writers cannot bypass it.
 
-### 13.1. Thứ tự nên kiểm soát
+### 13.1. Recommended Control Order
 
-1. Xác thực principal và quyền nghiệp vụ.
-2. Chọn actual key ID từ **trusted key registry**.
-3. Kiểm tra key purpose, state, policy version, cryptoperiod và region scope.
-4. Reserve budget/nonce atomically.
-5. Thực hiện crypto operation bằng key ID đã reserve.
-6. Ghi result/audit và publish ciphertext cùng key metadata.
-7. Theo dõi hard/soft threshold và trigger rotation.
-8. Sau cutover, xác minh **không còn new reservations** trên key cũ.
-9. Bảo trì historical-use keys và restore tests.
-10. Hủy key cũ khi đủ điều kiện.
+1. Authenticate principal and business authorization.
+2. Select actual key ID from the **trusted key registry**.
+3. Verify key purpose, state, policy version, cryptoperiod, and region scope.
+4. Atomically reserve budget/nonce.
+5. Execute the crypto operation using the reserved key ID.
+6. Record result/audit and publish ciphertext with key metadata.
+7. Monitor hard/soft thresholds and trigger rotation.
+8. Post-cutover, verify **zero new reservations** on the old key.
+9. Maintain historical-use keys and restore tests.
+10. Destroy old key when conditions are met.
 
-Một API bypass có thể làm cả quy trình vô nghĩa: nếu service còn quyền gọi thẳng `KMS.Sign` mà không qua gate, giới hạn count chỉ là quy ước. Cần **IAM least privilege, private service boundary và provider policy**.
+A single bypass API renders the entire flow moot: if a service can call `KMS.Sign` directly without passing through the gate, count limits are mere convention. Enforce **least-privilege IAM, private service boundaries, and provider policies**.
 
-## 14. Java 17: mô phỏng rotation tự động theo invocation count
+## 14. Java 17: Simulating Automatic Rotation by Invocation Count
 
-Đoạn code minh họa **điểm điều phối tại một JVM**, tập trung vào race condition và off-by-one. Nó **không thực hiện mã hóa hay ký số**; thay vào đó mô phỏng **reservation cho một phép bảo vệ mới**, gắn với **actual key ID**. Các phép toán mật mã thật cần KMS/HSM/crypto provider, nonce issuance và authorization bổ sung.
+This code illustrates a **single-JVM coordination point**, focusing on race conditions and off-by-one correctness. It **performs no encryption or signing**; instead it simulates **reserving a new protection operation** bound to an **actual key ID**. Real cryptographic operations require a KMS/HSM/crypto provider, nonce issuance, and additional authorization.
 
-### 14.1. Thiết kế demo
+### 14.1. Demo Design
 
-- `KeyUsage` là trạng thái bất biến của một key version.
-- `Snapshot` chứa **active key**, map key versions và **epoch**.
-- `AtomicReference<Snapshot>` cập nhật **counter và active key pointer** bằng compare-and-set (CAS).
-- `reserveNewProtection` luôn đọc current snapshot để cấp reservation cho key đang active; không vượt hard limit.
-- `cutover` đánh dấu key cũ **không nhận reservation mới**, thêm key mới và đổi active pointer trong **một CAS**.
-- Một reservation trước cutover mang `epoch` và `keyId` để backend kiểm tra/fence theo policy thực tế.
-- **Soft threshold** phát tín hiệu cần prepare, nhưng demo không tự động tạo material hay publish JWKS.
+- `KeyUsage` is the immutable state of one key version.
+- `Snapshot` holds the **active key**, the map of key versions, and an **epoch**.
+- `AtomicReference<Snapshot>` updates both **counter and active key pointer** via compare-and-set (CAS).
+- `reserveNewProtection` always reads the current snapshot to issue a reservation for the active key without exceeding the hard limit.
+- `cutover` marks the old key as **closed to new reservations**, inserts the new key, and flips the active pointer in **one CAS**.
+- A pre-cutover reservation carries `epoch` and `keyId` so the backend can check/fence per real policy.
+- **Soft threshold** emits a preparation signal, though the demo does not automatically generate key material or publish JWKS.
 
-**Giới hạn quan trọng:** `AtomicReference` chỉ đảm bảo tính nguyên tử **trong một JVM**. Nếu có nhiều instances, restart hoặc failover, counter và switch phải nằm ở **durable/shared authoritative storage hoặc cơ chế partitioned budget được chứng minh đúng**.
+**Critical limitation:** `AtomicReference` guarantees atomicity **only within a single JVM**. Across multiple instances, restarts, or failovers, counters and switches must reside in **durable/shared authoritative storage or a proven partitioned budget mechanism**.
 
 ```java
 import java.util.HashMap;
@@ -763,7 +763,7 @@ public final class UsageBasedRotationDemo {
     }
 
     public static void main(String[] args) {
-        // Chỉ là quota demo, KHÔNG phải giới hạn AES-GCM chuẩn.
+        // Demo quota only, NOT a standard AES-GCM limit.
         KeyUsage v1 = new KeyUsage(
                 "billing/dek-v1", 0, 2, 3, true);
 
@@ -784,7 +784,7 @@ public final class UsageBasedRotationDemo {
             System.out.println("Hard limit enforced: true");
         }
 
-        // Ngoài demo: key v2 đã được tạo, grants/nonce/reader PASS.
+        // Outside demo: key v2 already created, grants/nonce/reader PASS.
         KeyUsage v2 = new KeyUsage(
                 "billing/dek-v2", 0, 2, 3, true);
         gate.cutover(v2);
@@ -802,7 +802,7 @@ public final class UsageBasedRotationDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 First key: billing/dek-v1
@@ -815,140 +815,140 @@ Old key still accepts new: false
 Epoch after cutover: 2
 ```
 
-### 14.2. Những điều demo minh họa chính xác
+### 14.2. What the Demo Illustrates Accurately
 
-1. **Off-by-one:** reservation thứ ba được phép khi hard limit là 3; reservation thứ tư bị chặn.
-2. **Soft warning không chặn**: tại ordinal 2 controller có thể prepare key mới, nhưng v1 vẫn có thể hoạt động tới hard cap nếu policy cho phép.
-3. **Atomic pointer switch:** `cutover` đổi active key và cấm new reservations dưới old key trong cùng CAS của JVM.
-4. **Counters theo actual key version:** `billing/dek-v1` giữ `usedReservations = 3` sau khi v2 thành active.
-5. **Old key không tự bị destroy**: state trong map vẫn tồn tại để quản trị/historical read bên ngoài demo.
-6. **Epoch là dấu phiên bản của snapshot**, có thể hỗ trợ fencing; demo chưa thực thi fencing tại crypto provider.
-7. **Không refund reservation**: nếu downstream operation lỗi, code không hoàn lại lượt đã cấp, tránh tái sử dụng thiếu an toàn trong mô hình giản lược.
+1. **Off-by-one:** the third reservation is permitted when the hard limit is 3; the fourth is blocked.
+2. **Soft warning is non-blocking:** at ordinal 2 the controller can prepare the new key while v1 continues serving up to the hard cap if policy allows.
+3. **Atomic pointer switch:** `cutover` switches the active key and forbids new reservations under the old key in the same JVM CAS.
+4. **Counters keyed to actual key version:** `billing/dek-v1` retains `usedReservations = 3` after v2 becomes active.
+5. **Old key is not auto-destroyed:** its entry remains in the map for governance/historical reads outside the demo.
+6. **Epoch versions the snapshot**, supporting fencing; the demo does not enforce fencing at a crypto provider.
+7. **No reservation refunds:** if a downstream operation fails, the code does not refund the issued slot, preventing unsafe reuse in the simplified model.
 
-### 14.3. Những gì phải bổ sung trước production
+### 14.3. What Must Be Added Before Production
 
-| Thiếu trong demo | Yêu cầu thật |
+| Missing in Demo | Real Requirement |
 | --- | --- |
-| **Durability** | Ledger, active pointer và epochs lưu bền vững qua crash/restore. |
-| **Multi-instance atomicity** | CAS/transaction hoặc sub-budget leases bảo đảm correctness toàn hệ thống. |
-| **Nonce issuance** | Đảm bảo cặp (DEK, nonce) unique; count không thay nonce allocator. |
-| **Business authorization** | Principal, tenant, object và purpose phải được kiểm tra tại crypto boundary. |
-| **KMS/HSM** | Crypto operations và key lifecycle do provider phù hợp thực hiện; không để raw KEK tràn sang app. |
-| **Key readiness** | v2 phải được sinh bằng RNG/KMS thích hợp, có grants, algorithm, metadata, readers và backup readiness. |
-| **In-flight fencing** | Reservation cũ mang epoch phải được kiểm tra tại điểm execution/commit hoặc chấp nhận theo policy đã định. |
-| **Policy revisions** | Hard limits, state, owner và cryptoperiod phải lấy từ authoritative policy có audit. |
-| **Idempotency** | Retry sau timeout không tạo duplicate crypto operation hoặc cấp lại nonce. |
-| **Per-key bytes budget** | Mẫu chỉ đếm invocations; production có thể cần bytes/blocks và per-message bounds. |
-| **Soft-trigger idempotency** | Cảnh báo repeated không tạo vô hạn replacement keys/jobs. |
-| **Historical access** | Decrypt/verify/unwrap cũ cần policy riêng, không tự ngừng vì count encrypt hết. |
-| **Audit & recovery** | Key events, rollout progress, reconciliation, restore drills và incident handling. |
+| **Durability** | Persist ledger, active pointer, and epochs across crashes/restores. |
+| **Multi-instance atomicity** | CAS/transactions or sub-budget leases ensuring system-wide correctness. |
+| **Nonce issuance** | Guarantee unique (DEK, nonce) pairs; counts do not replace a nonce allocator. |
+| **Business authorization** | Principal, tenant, object, and purpose must be checked at the crypto boundary. |
+| **KMS/HSM** | Crypto operations and key lifecycle run in proper providers; never leak raw KEKs into apps. |
+| **Key readiness** | v2 must be generated by proper RNG/KMS with grants, algorithm, metadata, readers, and backup readiness. |
+| **In-flight fencing** | Old reservations carrying an epoch must be checked at execution/commit or handled per defined policy. |
+| **Policy revisions** | Hard limits, states, owners, and cryptoperiods must come from an audited authoritative policy. |
+| **Idempotency** | Retries after timeouts never trigger duplicate crypto ops or reissue nonces. |
+| **Per-key bytes budget** | Demo counts only invocations; production may require bytes/blocks and per-message bounds. |
+| **Soft-trigger idempotency** | Repeated warnings must not spawn unbounded replacement keys/jobs. |
+| **Historical access** | Old decrypt/verify/unwrap need separate policy, never stopped just because encrypt count expired. |
+| **Audit & recovery** | Key events, rollout progress, reconciliation, restore drills, and incident handling. |
 
-**Không đem class này vào production để bảo đảm global cryptographic usage bound.** Nó chỉ minh họa logic CAS và cutover, không chứng minh crypto primitive hoặc hệ thống phân tán an toàn.
+**Never take this class into production expecting it to enforce a global cryptographic usage bound.** It only illustrates CAS and cutover logic, not a secure crypto primitive or distributed system.
 
-## 15. Concurrency: race, in-flight operations và cắt traffic
+## 15. Concurrency: Races, In-Flight Operations, and Traffic Cutover
 
-### 15.1. Race giữa reservation và cutover
+### 15.1. Race Between Reservation and Cutover
 
-Giả sử worker A reserve với key v1; ngay sau đó controller chuyển active pointer sang v2. Worker A vẫn giữ một reservation của v1.
+Suppose worker A reserves on key v1; immediately afterward the controller flips the active pointer to v2. Worker A still holds a v1 reservation.
 
-Có hai kiểu policy:
+Two policy options exist:
 
-- **Graceful drain:** reservation v1 đã được cấp hợp lệ trước cutoff có thể hoàn thành trong cửa sổ ngắn, nếu vẫn trong hard cryptographic budget và không có compromise.
-- **Strict fencing:** điểm thực thi kiểm tra epoch/key state và từ chối v1 nếu controller đã revoke, kể cả đã reserve.
+- **Graceful drain:** v1 reservations validly granted before cutoff may finish within a short window, provided they stay inside the hard cryptographic budget and no compromise exists.
+- **Strict fencing:** the execution point checks epoch/key state and rejects v1 if the controller has revoked it, even if already reserved.
 
-**Chọn và tài liệu hóa một mô hình**, không để từng worker tự quyết. Với compromise hoặc khả năng nonce reuse, thường phải **strict deny** hoặc hành động incident phù hợp thay vì graceful drain.
+**Choose and document one model**, rather than letting individual workers decide. Under compromise or potential nonce reuse, **strict deny** or appropriate incident action is usually required instead of graceful drain.
 
-### 15.2. Race khi cấp key mới
+### 15.2. Race When Provisioning a New Key
 
-Controller A và B cùng thấy soft threshold, cả hai tạo v2/v3. Nếu không có leadership/CAS/idempotency:
+Controllers A and B both observe the soft threshold and both create v2/v3. Without leadership/CAS/idempotency:
 
-- Có thể có hai replacement keys với grants khác nhau.
-- Region A chuyển v2, region B chuyển v3.
-- Data ciphertext/metadata trở nên khó kiểm soát.
-- Old key có thể vẫn nhận new writes ở một số worker.
+- Two replacement keys may exist with different grants.
+- Region A switches to v2 while region B switches to v3.
+- Ciphertext/metadata becomes hard to govern.
+- The old key may still receive new writes on some workers.
 
-Nên dùng **rotation job ID, leader lease, conditional registry update và status machine**, cùng reconciliation cho các key đã tạo nhưng không được activate.
+Use **rotation job IDs, leader leases, conditional registry updates, and a state machine**, plus reconciliation for keys created but never activated.
 
-### 15.3. Giới hạn tại hard cap
+### 15.3. Limits at the Hard Cap
 
-Khi đã hết hard budget:
+Once the hard budget is exhausted:
 
-- Không cấp thêm reservation cho old key.
-- New writes chỉ tiếp tục nếu replacement key **đã sẵn sàng và được phê duyệt**.
-- Nếu replacement chưa sẵn sàng, thực hiện **fail closed** hoặc điều phối workload theo chính sách rủi ro.
-- Không nâng giới hạn chỉ để tránh lỗi ứng dụng.
-- Reader có thể tiếp tục historical decrypt bằng old key nếu còn hợp lệ và có quyền.
-- Ghi audit sự kiện `HARD_LIMIT_REACHED` và phạm vi ảnh hưởng.
+- Issue no further reservations for the old key.
+- New writes proceed only if the replacement key is **ready and approved**.
+- If the replacement is not ready, **fail closed** or shed/queue workloads per risk policy.
+- Never raise the limit just to avoid application errors.
+- Readers can continue historical decryption under the old key if still valid and authorized.
+- Emit a `HARD_LIMIT_REACHED` audit event detailing impact scope.
 
-## 16. Multi-region và active-active: tổng count thuộc về toàn bộ key material
+## 16. Multi-Region and Active-Active: Total Count Belongs to the Entire Key Material
 
-### 16.1. Vì sao mỗi region có local counter là không đủ?
+### 16.1. Why Per-Region Local Counters Are Insufficient
 
 ```text
-Global hard budget for material-X = 1.000.000 operations
+Global hard budget for material-X = 1,000,000 operations
 
-Region A local counter = 700.000
-Region B local counter = 700.000
+Region A local counter = 700,000
+Region B local counter = 700,000
 
-A tự thấy < 1.000.000
-B tự thấy < 1.000.000
+A sees < 1,000,000
+B sees < 1,000,000
 
-Actual total = 1.400.000 -> vượt global budget
+Actual total = 1,400,000 -> exceeds global budget
 ```
 
-Đây là lỗi **mỗi node đúng cục bộ nhưng toàn hệ sai**. Với key material được replicate, global cryptographic usage phải được xác định theo material identity, scheme và phạm vi writers.
+This is a **locally correct, globally broken** failure mode. For replicated key material, global cryptographic usage must be defined by material identity, scheme, and writer scope.
 
-### 16.2. Một số mô hình cưỡng chế
+### 16.2. Enforcement Models
 
-| Mô hình | Ưu điểm | Đánh đổi/điều kiện |
+| Model | Advantage | Trade-off / Condition |
 | --- | --- | --- |
-| **Strongly consistent global ledger** | Một nơi reserve/rotate theo global budget. | Latency, availability, network partitions. |
-| **Pre-allocated sub-budgets** | Mỗi region dùng quota riêng từ tổng ngân sách. | Lease/range không được cấp lại hoặc chồng lấn; inventory theo epoch. |
-| **Per-region DEK material** | Budget và nonce domain độc lập. | Cần metadata key scope, migration/cross-region decrypt được kiểm soát. |
-| **Per-object DEK** | Ít reuse, blast radius nhỏ. | Tăng số DEK, wrapped objects và KMS work. |
-| **Central crypto broker** | Cưỡng chế usage & nonce tại một điểm. | Có thể là bottleneck và failure domain. |
+| **Strongly consistent global ledger** | Single place to reserve/rotate against global budget. | Latency, availability, network partitions. |
+| **Pre-allocated sub-budgets** | Each region uses its own quota slice from the global budget. | Leases/ranges must never be reissued or overlap; track per epoch. |
+| **Per-region DEK material** | Independent budget and nonce domains. | Requires key-scope metadata and controlled cross-region migration/decryption. |
+| **Per-object DEK** | Minimal reuse, small blast radius. | More DEKs, wrapped objects, and KMS calls. |
+| **Central crypto broker** | Enforces usage & nonces at one choke point. | Can become a bottleneck and failure domain. |
 
-**Sub-budget không phải cơ chế cho phép vượt tổng**. Nếu global cap là 1.000.000, tổng mọi sub-budget đã cấp/có thể còn hiệu lực **không được vượt** hard cap. Một sub-budget hết hạn sau partition không được cấp lại phần có thể đã tiêu thụ mà chưa đối soát.
+**Sub-budgets are not a mechanism to exceed the total.** If the global cap is 1,000,000, the sum of all issued/potentially valid sub-budgets **must not exceed** the hard cap. A sub-budget expiring after a partition must never have its potentially consumed portion reissued without reconciliation.
 
-### 16.3. Split-brain và stale policies
+### 16.3. Split-Brain and Stale Policies
 
-Nếu A và B đều tin mình là leader, có thể:
+If both A and B believe they are leader, they may:
 
-- Cùng cấp một nonce range;
-- Cùng cấp usage budget chưa được phân chia;
-- Đồng thời activate hai key versions;
-- Tiếp tục dùng key cũ sau khi revocation chỉ đến một region.
+- Issue overlapping nonce ranges;
+- Issue unpartitioned usage budget slices;
+- Activate two key versions simultaneously;
+- Keep using an old key after revocation reached only one region.
 
-Cần **leader fencing epochs**, immutable key version, authoritative state và chính sách xử lý stale-policy. Khi không xác minh được tính đúng của reservation/nonce, **tạo key mới cho new protection thường an toàn hơn tái sử dụng state không chắc chắn**, nếu kiến trúc cho phép.
+Require **leader fencing epochs**, immutable key versions, authoritative state, and stale-policy handling. When reservation/nonce correctness cannot be verified, **creating a new key for new protection is usually safer than reusing uncertain state**, where architecture permits.
 
-### 16.4. Quota của KMS khác global usage của cached DEK
+### 16.4. KMS Quotas vs. Global Cached-DEK Usage
 
-KMS chỉ có thể thấy `GenerateDataKey` hay `Decrypt`, không thấy ứng dụng gọi AES-GCM `Cipher.doFinal` nhiều lần bằng DEK cached. Vì thế:
+KMS may see only `GenerateDataKey` or `Decrypt`, not repeated local AES-GCM `Cipher.doFinal` calls using a cached DEK. Therefore:
 
-- **KMS API quota** không phải global AES-GCM invocation counter.
-- **KMS logs** không thay thế ledger tại crypto service.
-- Nếu có cached DEK ở nhiều regions, thiết kế usage/nonce có thể rất khó cưỡng chế; cân nhắc **DEK per-object** hoặc dùng key riêng theo writer.
+- **KMS API quota** is not a global AES-GCM invocation counter.
+- **KMS logs** do not replace the crypto service's ledger.
+- If DEKs are cached across multiple regions, usage/nonce enforcement can be very hard; consider **per-object DEKs** or separate keys per writer.
 
-## 17. Điều chỉnh rotation theo loại khóa
+## 17. Adapting Rotation by Key Type
 
-| Loại khóa | Trigger count phù hợp | Mẫu cutover | Historical needs |
+| Key Type | Appropriate Count Trigger | Cutover Pattern | Historical Needs |
 | --- | --- | --- | --- |
-| **AES-GCM DEK** | Encrypt calls/bytes/nonce budget. | New encrypt dùng DEK mới, AAD/key ID phù hợp. | Decrypt ciphertext cũ đúng DEK. |
-| **AES/KEK wrap** | Wrap calls/bytes và scheme-specific constraints. | New wraps dùng KEK mới, có thể rewrap DEK cũ. | Unwrap old wrapped DEK/backup. |
-| **RSA-PSS signer** | `Sign` count theo risk profile, cryptoperiod và workload. | Publish public key trước, Sign bằng private key mới. | Verify chữ ký cũ theo trust. |
-| **ECDSA signer** | Sign count, nonce safety và policy. | Key pair mới, cập nhật verifier/trust. | Public key lịch sử; incident khi nonce reuse. |
-| **Ed25519 signer** | Sign count/operational policy và protection period. | Key pair/`kid` mới, JWKS rollout. | Historical signature verify. |
-| **HMAC secret** | MAC-create count/age/partner scope và verify abuse. | Phối hợp sender/receiver, overlap có hạn. | Verify messages trong cửa sổ đã duyệt. |
-| **KEM/ECDH key** | Encapsulation/decapsulation/session budget theo protocol và risk. | Key exchange/key version mới, peer coordination. | Khôi phục ciphertext/session lịch sử nếu cần. |
-| **Root/CA key** | Ceremony/protection profile, không chỉ một counter đơn giản. | HSM/key ceremony, certificate chain/trust migration. | Chứng chỉ/chữ ký/backup/trust lịch sử. |
+| **AES-GCM DEK** | Encrypt calls/bytes/nonce budget. | New encrypts use new DEK, matching AAD/key ID. | Decrypt old ciphertexts with exact DEK. |
+| **AES/KEK wrap** | Wrap calls/bytes and scheme-specific limits. | New wraps use new KEK; optionally rewrap old DEKs. | Unwrap old wrapped DEKs/backups. |
+| **RSA-PSS signer** | `Sign` count per risk profile, cryptoperiod, and workload. | Publish public key first; Sign with new private key. | Verify old signatures per trust. |
+| **ECDSA signer** | Sign count, nonce safety, and policy. | New key pair, update verifiers/trust. | Historical public key; incident if nonce reused. |
+| **Ed25519 signer** | Sign count/operational policy and protection period. | New key pair/`kid`, JWKS rollout. | Historical signature verification. |
+| **HMAC secret** | MAC-create count/age/partner scope and verify abuse. | Coordinate sender/receiver; bounded overlap. | Verify messages within approved window. |
+| **KEM/ECDH key** | Encapsulation/decapsulation/session budget per protocol and risk. | New key exchange/key version, peer coordination. | Recover historical ciphertexts/sessions if needed. |
+| **Root/CA key** | Ceremony/protection profile, not just a simple counter. | HSM/key ceremony, certificate chain/trust migration. | Historical certificates/signatures/backups/trust. |
 
-Với **RSA, ECDSA, Ed25519, ML-DSA, X25519/ML-KEM**, không áp một con số “max calls” chung. Thuật toán, cấu trúc nonce/randomness và security analysis khác nhau. Một số giới hạn là **rủi ro vận hành theo policy**, không phải kết quả bắt buộc của một định lý chung.
+For **RSA, ECDSA, Ed25519, ML-DSA, and X25519/ML-KEM**, do not apply a single generic "max calls" number. Algorithms, nonce/randomness structures, and security analyses differ. Some limits are **policy-driven operational risk controls**, not necessary consequences of a single universal theorem.
 
-## 18. Dữ liệu và metadata phải đi cùng rotation
+## 18. Data and Metadata That Must Accompany Rotation
 
-### 18.1. Khi rotate DEK
+### 18.1. When Rotating a DEK
 
-Một envelope record có thể cần:
+An envelope record may need:
 
 ```json
 {
@@ -965,11 +965,11 @@ Một envelope record có thể cần:
 }
 ```
 
-**Không lưu raw DEK/KEK trong JSON.** Metadata `dataKeyId` phải phản ánh actual DEK dùng mã hóa payload; `actualKekRef` phản ánh KEK bảo vệ wrapped DEK. Các trường nhạy cảm với ngữ cảnh cần được **ràng buộc qua AAD/MAC/signature/trusted mapping** thích hợp.
+**Never store raw DEKs/KEKs in JSON.** Metadata `dataKeyId` must reflect the actual DEK used to encrypt the payload; `actualKekRef` reflects the KEK protecting the wrapped DEK. Context-sensitive fields must be **bound via AAD/MAC/signature/trusted mapping** as appropriate.
 
-### 18.2. Data AAD và wrap AAD
+### 18.2. Data AAD and Wrap AAD
 
-Một thiết kế hỗ trợ rewrap có thể dùng:
+A rewrap-friendly design might use:
 
 ```text
 dataAAD = canonicalEncode(
@@ -983,75 +983,75 @@ wrapAAD = canonicalEncode(
 )
 ```
 
-Nếu chỉ thay KEK, **không đổi data AAD khi payload/DEK không đổi**; rewrap tạo wrapped DEK mới và wrap metadata mới. Nếu **DEK thay**, có thể phải re-encrypt payload và cập nhật data key ID, nonce, tag, content/crypto version theo protocol.
+If only the KEK changes, **do not alter `dataAAD` when payload and DEK stay unchanged**; rewrap produces a new wrapped DEK and new wrap metadata. If the **DEK changes**, you may have to re-encrypt the payload and update data key ID, nonce, tag, and content/crypto version per protocol.
 
-**AEAD tag không tự chống rollback**: attacker có thể phát lại envelope cũ hợp lệ. Registry cần giữ **minimum/current version, key state và trust policy** ở một nguồn đáng tin.
+**An AEAD tag does not prevent rollback**: an attacker can replay an older valid envelope. The registry must maintain **minimum/current version, key state, and trust policy** in a trusted source.
 
-### 18.3. Key version phải có trong dữ liệu để đọc lịch sử
+### 18.3. Key Version Must Reside with the Data for Historical Reads
 
-Nếu record chỉ lưu `alias/current`, rotation làm alias trỏ sang v8 trong khi ciphertext lịch sử cần v7. Reader có thể thất bại hoặc thử sai key không đúng policy. Dùng actual key version ID và metadata bảo vệ toàn vẹn để truy xuất đúng khóa.
+If a record stores only `alias/current`, rotation moves the alias to v8 while historical ciphertexts need v7. Readers may fail or attempt the wrong key out of policy. Use actual key version IDs and integrity-protected metadata to look up the exact key.
 
-## 19. Runbook thực tế: usage-based rotation trong hệ thống hóa đơn
+## 19. Practical Runbook: Usage-Based Rotation in an Invoicing System
 
-Giả sử một dịch vụ Java mã hóa hóa đơn, dùng AES-GCM DEK theo batch và KEK trong KMS. Chính sách đặt **soft threshold** và **hard budget** được Security duyệt dựa trên scheme/nonce/volume.
+Suppose a Java service encrypts invoices using batch AES-GCM DEKs and a KMS KEK. Policy sets Security-approved **soft thresholds** and **hard budgets** based on scheme/nonce/volume.
 
-### 19.1. Trước khi soft threshold
+### 19.1. Before Reaching the Soft Threshold
 
-**Key Owner** phê duyệt:
+The **Key Owner** approves:
 
-- Algorithm/profile, key scope, cryptoperiod và usage budget.
-- Ngưỡng cảnh báo, thời gian rollout worst-case và hard stop.
-- Nơi giữ authoritative usage ledger/nonce state.
-- Cách giữ old DEK để decrypt, backup policy và retention.
-- Separation of duties giữa KMS admin, data owner và app operator.
+- Algorithm/profile, key scope, cryptoperiod, and usage budget.
+- Alert thresholds, worst-case rollout duration, and hard stop.
+- Authoritative storage for the usage ledger/nonce state.
+- Retention of old DEKs for decryption, backup policy, and retention.
+- Separation of duties among KMS admin, data owner, and app operator.
 
-**Platform/SRE** thực hiện:
+**Platform/SRE** executes:
 
-- Expose metrics theo actual key ID/version.
-- Chaos test retry, race, restart, KMS outage, active-active.
-- Kiểm tra key new version có thể được tạo trước khi chạm threshold.
-- Kiểm tra mọi writer đi qua usage gate hoặc có independent partition budget đã duyệt.
+- Expose metrics keyed by actual key ID/version.
+- Chaos test retries, races, restarts, KMS outages, and active-active.
+- Verify a new key version can be created prior to hitting the threshold.
+- Verify all writers pass through the usage gate or hold approved independent partition budgets.
 
-### 19.2. Khi đến soft threshold
+### 19.2. Upon Reaching the Soft Threshold
 
-1. Usage ledger phát sự kiện `ROTATION_PREPARATION_TRIGGERED` **idempotently** cho actual key ID.
-2. Controller tạo key version mới và đăng ký inventory.
-3. KMS/HSM cấp key grants và policy cần thiết, tách quyền create/activate/use.
-4. Writer/reader kiểm thử encrypt/decrypt mẫu bằng key mới.
-5. Nếu dùng signer/HMAC, phối hợp public trust hoặc receiver configuration trước cutover.
-6. Thông báo rollout window, có monitor remaining headroom.
+1. Usage ledger emits `ROTATION_PREPARATION_TRIGGERED` **idempotently** for the actual key ID.
+2. Controller creates the new key version and registers it in inventory.
+3. KMS/HSM provisions required key grants and policies, separating create/activate/use permissions.
+4. Writers/readers run sample encrypt/decrypt verification with the new key.
+5. For signers/HMAC, coordinate public trust or receiver configuration before cutover.
+6. Announce the rollout window while monitoring remaining headroom.
 
-### 19.3. Cutover an toàn
+### 19.3. Safe Cutover
 
-1. Atomic update active write key pointer + policy/epoch.
-2. Bắt đầu new Encrypt/Sign/Wrap bằng vNext.
-3. Ngăn new reservations dưới vOld tại mọi enforcement point.
-4. Xử lý in-flight requests theo policy drain/fencing; không vượt hard budget.
-5. Xác minh rate new operations dùng vOld giảm về 0.
-6. Đối chiếu ciphertext/key metadata và record counts.
-7. Nếu key vNext lỗi, **không tự fallback sang vOld đã hết hard budget**; rollback chỉ trong giới hạn còn hợp lệ và theo approval/incident policy.
+1. Atomically update the active write-key pointer + policy/epoch.
+2. Start new Encrypt/Sign/Wrap under vNext.
+3. Block new reservations under vOld at every enforcement point.
+4. Handle in-flight requests per drain/fencing policy without exceeding the hard budget.
+5. Verify the rate of new operations using vOld drops to 0.
+6. Reconcile ciphertext/key metadata and record counts.
+7. If vNext fails, **do not auto-fall back to a vOld that exhausted its hard budget**; roll back only within valid limits and under approval/incident policy.
 
-### 19.4. Sau cutover
+### 19.4. Post-Cutover
 
-- Giữ old key cho historical decrypt/unwrap/verify đúng mục đích.
-- Theo dõi wrong-key/tag failures do cache còn stale.
-- Kiểm tra data/backup dependencies trước khi schedule destruction.
-- Audit operator, key IDs, usage at cutoff, policy revisions và kết quả.
-- Chạy restore drill khi KMS key state và grants đã thay đổi.
+- Retain old key for historical decrypt/unwrap/verify as intended.
+- Monitor wrong-key/tag failures caused by stale caches.
+- Check data/backup dependencies before scheduling destruction.
+- Audit operator, key IDs, usage at cutoff, policy revisions, and outcomes.
+- Run a restore drill after KMS key states and grants have changed.
 
-### 19.5. Điều gì nếu soft threshold quá muộn?
+### 19.5. What If the Soft Threshold Triggered Too Late?
 
-Nếu peak load cho thấy hard cap sẽ tới trước khi key mới ready:
+If peak load indicates the hard cap will hit before the new key is ready:
 
-- Ưu tiên việc activate một **replacement đã chuẩn bị trước**.
-- Đưa writers sang DEK mới có policy hợp lệ, hoặc tạm hoãn workload new protection.
-- Giới hạn admission control, batch/schedule hoặc fail-closed.
-- Không reset count, không bỏ nonce issuer và không đổi alias trỏ vào cùng material rồi coi là đã rotate.
-- Lập incident/problem report để điều chỉnh threshold, lead time và dự báo.
+- Prioritize activating a **pre-prepared replacement**.
+- Route writers to a valid new DEK or temporarily pause new-protection workloads.
+- Throttle admission control, batching/schedules, or fail closed.
+- Never reset counts, bypass the nonce issuer, or repoint an alias at the same material and call it rotated.
+- File an incident/problem report to tune thresholds, lead times, and forecasting.
 
-## 20. Audit, metrics và chứng cứ rotation
+## 20. Audit, Metrics, and Rotation Evidence
 
-### 20.1. Sự kiện audit nên có
+### 20.1. Recommended Audit Events
 
 ```text
 KEY_USAGE_RESERVED
@@ -1071,237 +1071,237 @@ KEY_COMPROMISE_DECLARED
 KEY_DESTRUCTION_APPROVED
 ```
 
-Đây là **tên event tham khảo**, không phải chuẩn bắt buộc của KMS/provider.
+These are **reference event names**, not a mandatory KMS/provider standard.
 
-### 20.2. Audit record cho mỗi lần rotate
+### 20.2. Audit Record per Rotation
 
-| Trường | Vì sao quan trọng |
+| Field | Why It Matters |
 | --- | --- |
-| `rotationJobId` và `changeId` | Tránh tạo hai rotation jobs cho cùng event. |
-| `oldActualKeyId` / `newActualKeyId` | Truy vết đúng key material, không dựa alias. |
-| `oldUsedOperationsAtCutover` | Kiểm tra hard budget có bị vượt không. |
-| `oldProtectedBytesAtCutover` | Xác nhận volume/byte policy. |
-| `oldNonceIssuerStateRef` | Xác minh không phát lại nonce range. |
-| `policyVersion` | Giải thích threshold, cryptoperiod và exception. |
-| `securityApprovals` | Kiểm tra thẩm quyền tạo/chuyển/hủy key. |
-| `rolloutEpoch` / `registryRevision` | Xác minh cutover/fencing. |
-| `providerOperationRefs` | Đối chiếu API KMS/HSM. |
-| `remainingHistoricalDependencies` | Giải thích vì sao old key chưa hủy. |
-| `actor/tenant/region` | Phạm vi ảnh hưởng và forensic tracing. |
-| `startedAt/completedAt/result` | Thời gian, SLO và xử lý sự cố. |
+| `rotationJobId` and `changeId` | Avoid creating two rotation jobs for the same event. |
+| `oldActualKeyId` / `newActualKeyId` | Trace exact key material rather than aliases. |
+| `oldUsedOperationsAtCutover` | Verify the hard budget was not exceeded. |
+| `oldProtectedBytesAtCutover` | Confirm volume/byte policy. |
+| `oldNonceIssuerStateRef` | Verify no nonce range was reissued. |
+| `policyVersion` | Explains thresholds, cryptoperiod, and exceptions. |
+| `securityApprovals` | Verify authority to create/switch/destroy keys. |
+| `rolloutEpoch` / `registryRevision` | Verify cutover/fencing. |
+| `providerOperationRefs` | Reconcile KMS/HSM API calls. |
+| `remainingHistoricalDependencies` | Explains why the old key is not yet destroyed. |
+| `actor/tenant/region` | Impact scope and forensic tracing. |
+| `startedAt/completedAt/result` | Timing, SLOs, and incident handling. |
 
-**Không log raw DEK, KEK, private key, HMAC secret, entropy seed, plaintext hoặc bearer tokens.** Metadata key ID/tenant cũng cần giới hạn quyền xem theo chính sách riêng tư.
+**Never log raw DEKs, KEKs, private keys, HMAC secrets, entropy seeds, plaintext, or bearer tokens.** Key ID/tenant metadata should also be access-controlled per privacy policy.
 
-### 20.3. Metrics để biết controller có chạy đúng
+### 20.3. Metrics Confirming the Controller Works Properly
 
 - `new_protection_reservations_total{keyId,operation}`.
 - `reserved_protected_bytes_total{keyId}`.
 - `key_budget_remaining{keyId}`.
 - `key_rotation_triggered_total{reason}`.
 - `key_rotation_state{keyId,state}`.
-- `old_key_new_protection_after_cutover_total` (mong muốn 0).
-- `nonce_range_utilization{keyId}` và nonce-reuse alerts.
-- `rotation_preparation_duration` và `rotation_cutover_duration`.
+- `old_key_new_protection_after_cutover_total` (target: 0).
+- `nonce_range_utilization{keyId}` and nonce-reuse alerts.
+- `rotation_preparation_duration` and `rotation_cutover_duration`.
 - `usage_ledger_reconciliation_lag`.
 - `stale_active_key_pointer_detected_total`.
 - `historical_decrypt_requests{oldKeyId}`.
-- `KMS_quota_exceeded_total` **tách biệt** với `crypto_hard_budget_reached_total`.
+- `KMS_quota_exceeded_total` **distinct from** `crypto_hard_budget_reached_total`.
 
-**Bộ đếm metrics phát sinh bất đồng bộ chỉ dùng cho quan sát**, không thay được **atomic reservation ở enforcement point**. Một dashboard cập nhật sau vài giây có thể phát hiện vượt hard limit quá muộn.
+**Asynchronously emitted metric counters are for observability only**; they cannot replace **atomic reservation at the enforcement point**. A dashboard lagging by several seconds detects hard-limit overruns too late.
 
-## 21. Backup, disaster recovery và chống rollback counters
+## 21. Backups, Disaster Recovery, and Counter Anti-Rollback
 
-### 21.1. Restore snapshot cũ có thể “trẻ hóa” khóa
+### 21.1. Restoring an Old Snapshot Can "Rejuvenate" a Key
 
 ```text
-Trước sự cố:
-  DEK-v3 consumed = 900.000 reservations
-  nonce range đã cấp = 0..899999
+Before incident:
+  DEK-v3 consumed = 900,000 reservations
+  nonce range issued = 0..899999
 
-Snapshot cũ:
-  consumed = 600.000
-  nonce range còn nhớ = 0..599999
+Old snapshot:
+  consumed = 600,000
+  remembered nonce range = 0..599999
 
-Nếu restore snapshot rồi tiếp tục encrypt bằng DEK-v3:
-  có thể tái cấp nonce đã dùng
-  và đánh giá sai remaining budget.
+If snapshot is restored and DEK-v3 keeps encrypting:
+  previously used nonces may be reissued
+  and remaining budget miscalculated.
 ```
 
-Không chỉ backup ciphertext; phải có **key usage history, nonce allocation state, active-key pointer và fencing epoch** ở miền bảo vệ phù hợp.
+Do not back up only ciphertexts; protect **key usage history, nonce allocation state, active-key pointer, and fencing epoch** within an appropriate security boundary.
 
-### 21.2. RPO và RTO cho usage state
+### 21.2. RPO and RTO for Usage State
 
-- **RPO (Recovery Point Objective)** đối với ledger/nonce state phải đủ nghiêm ngặt để **không tái cấp giá trị đã có thể được sử dụng**.
-- **RTO (Recovery Time Objective)** phải tính thời gian khôi phục coordinator, KMS grants, policy version, key readiness và writers.
-- Nếu không thể chứng minh state restored đúng, **ngừng new protection dưới old key và tạo key version mới** khi được phép, thay vì đoán count.
-- Không hủy old key nếu vẫn cần historical decrypt/unwrap từ backup chưa migrate.
+- **RPO (Recovery Point Objective)** for ledger/nonce state must be strict enough **never to reissue values that could already have been used**.
+- **RTO (Recovery Time Objective)** must include time to restore the coordinator, KMS grants, policy versions, key readiness, and writers.
+- If restored state cannot be proven accurate, **halt new protection under the old key and create a new key version** where permitted, rather than guessing counts.
+- Do not destroy the old key while historical decrypt/unwrap from unmigrated backups is still needed.
 
-### 21.3. Diễn tập DR nên chứng minh gì?
+### 21.3. What Should a DR Drill Prove?
 
-1. Primary bị cô lập hoàn toàn, backup region không thể gọi state primary.
-2. Reader khôi phục được ciphertext lịch sử với đúng DEK/KEK và policy.
-3. Writer mới có thể dùng **key version và nonce domain an toàn**, không reset old counters.
-4. Active key pointer, policy revisions, grants và IAM được reconcile.
-5. Truy cập key bị revoked hoặc đã vượt hard limit bị từ chối.
-6. Audit ghi đúng reason, source snapshot và operator.
-7. Failover quay lại primary không tạo hai active writers dùng cùng nonce range.
+1. Primary is completely isolated; the backup region cannot reach primary state.
+2. Readers recover historical ciphertexts with the right DEK/KEK and policy.
+3. New writers can use a **safe key version and nonce domain** without resetting old counters.
+4. Active key pointers, policy revisions, grants, and IAM are reconciled.
+5. Access to revoked or hard-limit-exhausted keys is denied.
+6. Audits record the exact reason, source snapshot, and operator.
+7. Failback to primary does not leave two active writers sharing a nonce range.
 
-**Không coi “backup file tồn tại” là restore drill thành công.** Phải giải mã thật một mẫu có authentication tag hợp lệ và thử negative paths.
+**Do not treat "backup file exists" as a successful restore drill.** Actually decrypt a sample with a valid authentication tag and test negative paths.
 
-## 22. Khi đã vượt hạn hoặc có nghi vấn key compromise
+## 22. When Limits Are Exceeded or Key Compromise Is Suspected
 
-### 22.1. Hard count vượt giới hạn
+### 22.1. Hard Count Exceeded
 
-Điều tra ngay:
+Investigate immediately:
 
-- Có **đếm thiếu** do caches, worker bỏ qua gate, stale policy hay retry?
-- Có race/overshoot vì shared ledger không atomic?
-- Có **data volume** hoặc nonce state vượt ngưỡng scheme?
-- Key material có cùng bản sao ở region khác không?
-- Những ciphertext/signatures nào được tạo trong khoảng nguy cơ?
-- Cần re-encrypt, revoke hoặc thông báo gì theo threat model?
+- Were operations **undercounted** due to caches, gate-bypassing workers, stale policies, or retries?
+- Did a race/overshoot occur because the shared ledger was not atomic?
+- Did **data volume** or nonce state cross scheme thresholds?
+- Are replicas of the key material running in another region?
+- Which ciphertexts/signatures were generated during the exposure window?
+- Is re-encryption, revocation, or notification required per the threat model?
 
-**Không thể bảo đảm sửa retroactively bằng cách đổi alias.** Rotation key mới chỉ giới hạn new operations; dữ liệu/quá khứ có thể vẫn bị ảnh hưởng.
+**Retroactive fixes cannot be guaranteed by changing an alias.** Rotating to a new key limits only new operations; past data may remain affected.
 
-### 22.2. Nonce reuse AES-GCM
+### 22.2. AES-GCM Nonce Reuse
 
-Nếu phát hiện cùng (DEK, nonce) được sử dụng lại:
+If the same (DEK, nonce) is detected being used twice:
 
-1. **Chặn new encryption** dưới DEK đó.
-2. Xác định các ciphertext, writers, regions và thời điểm sử dụng cặp trùng.
-3. Đánh giá bảo mật của plaintext/tag; điều tra khả năng forgery.
-4. Tạo DEK mới cho new traffic và cân nhắc **re-encrypt dữ liệu liên quan**.
-5. Sửa allocator/restore/failover/VM snapshot hoặc concurrency là nguyên nhân gốc.
-6. Ghi evidence và theo dõi hậu kiểm.
+1. **Block new encryption** under that DEK.
+2. Identify the ciphertexts, writers, regions, and timestamps involved in the collision.
+3. Assess confidentiality of plaintexts/tags; investigate potential forgery.
+4. Create a new DEK for new traffic and consider **re-encrypting affected data**.
+5. Fix the allocator/restore/failover/VM snapshot or concurrency root cause.
+6. Record evidence and perform post-remediation verification.
 
-**Chỉ rewrap DEK cũ dưới KEK mới không giải quyết nonce reuse của DEK cũ.**
+**Simply rewrapping the old DEK under a new KEK does not fix nonce reuse on the old DEK.**
 
-### 22.3. Raw key bị lộ
+### 22.3. Raw Key Exposure
 
-Nếu attacker đã lấy được raw DEK/private signing key/HMAC secret, họ có thể thực hiện phép toán **ngoài gateway**, không chịu quota do hệ thống đang kiểm soát. Cần **compromise response**, thu hồi trust/quyền, đánh giá dữ liệu lịch sử và rotation/re-encrypt khi cần.
+If an attacker obtains a raw DEK, private signing key, or HMAC secret, they can execute operations **outside the gateway**, unconstrained by system quotas. Run **compromise response**, revoke trust/permissions, assess historical data, and rotate/re-encrypt as required.
 
-## 23. Ma trận kiểm thử rotation theo số lần sử dụng
+## 23. Usage-Based Rotation Test Matrix
 
-| Kiểm thử | Kết quả mong muốn |
+| Test | Expected Outcome |
 | --- | --- |
-| Nhiều threads reserve khi key còn 1 lượt | Chỉ một reservation thành công. |
-| Reservation đúng bằng hard limit | Được phép nếu còn trong giới hạn đã định, không overflow. |
-| Reservation tiếp theo hard limit | Bị từ chối, có audit. |
-| Đạt soft threshold | Tạo **một** rotation job idempotent, không chặn sai new operations. |
-| Key mới chưa READY | Không cutover bừa; old key chỉ dùng khi còn an toàn, nếu không fail closed. |
-| Hai controllers cùng trigger | Chỉ một active key pointer được commit theo registry revision. |
-| New key có ID trùng old key | Từ chối, không reset usage. |
-| Writer chưa nhận active pointer mới | Có cảnh báo/fencing, không new encrypt bằng old key sau cutoff. |
-| In-flight reservation đúng trước cutoff | Xử lý theo drain/fencing policy; không vượt hard bound. |
-| Client retry sau timeout | Không tái dùng nonce hoặc double reserve thiếu kiểm soát. |
-| Batch lớn vượt byte budget nhưng call còn dư | Từ chối trước crypto. |
-| Same DEK + same nonce từ hai writers | Phát hiện/ngăn bằng nonce issuance policy. |
-| KMS `GenerateDataKey` chỉ gọi một lần, AES encrypt nhiều lần | Ledger phản ánh actual DEK encrypt calls, không đếm theo KMS calls. |
-| KEK rewrap nhưng DEK không thay | DEK usage count không reset. |
-| Key đạt new wrap budget còn old backup | Historical unwrap vẫn hoạt động nếu policy cho phép. |
-| Signer chuyển trước verifier biết public key | Bị chặn bởi publish-before-use validation. |
-| HMAC receiver giữ old secret quá lâu | Overlap expiry/monitoring phát hiện. |
-| Region A/B cùng material, local quota riêng | Global budget/partition kiểm tra tổng không vượt. |
-| Snapshot restore làm counter giảm | Reconciliation/anti-rollback fail, rotate key mới. |
-| KMS outage ở bước chuẩn bị | Không bypass cryptographic hard limit. |
-| Actor có IAM Sign direct ngoài gate | Security test phát hiện và chặn bypass. |
-| Key compromised khi mới dùng ít | Emergency rotation vẫn được kích hoạt. |
-| Old key đã cutover nhưng còn ciphertext lịch sử | Decrypt hợp lệ, new Encrypt bị deny. |
-| Destroy old key khi backup còn phụ thuộc | Bị chặn bởi dependency/retention check. |
+| Multiple threads reserve when 1 slot remains | Only one reservation succeeds. |
+| Reservation equals exact hard limit | Allowed within defined bound without overflow. |
+| Next reservation past hard limit | Rejected and audited. |
+| Soft threshold reached | Triggers **one** idempotent rotation job without falsely blocking new ops. |
+| New key not yet READY | No blind cutover; old key used only if still safe, else fail closed. |
+| Two controllers trigger simultaneously | Only one active key pointer commits per registry revision. |
+| New key has duplicate ID as old key | Rejected; usage is not reset. |
+| Writer has not picked up new active pointer | Alert/fencing prevents new encrypt under old key post-cutoff. |
+| In-flight reservation just before cutoff | Handled per drain/fencing policy without breaching hard bound. |
+| Client retries after timeout | Does not reuse nonce or double-spend budget uncontrolled. |
+| Large batch exceeds byte budget while calls remain | Rejected before crypto. |
+| Same DEK + same nonce from two writers | Detected/prevented by nonce issuance policy. |
+| KMS `GenerateDataKey` called once, AES encrypts many times | Ledger reflects actual DEK encrypt calls, not KMS calls. |
+| KEK rewrap without changing DEK | DEK usage count does not reset. |
+| Key hits new wrap budget with old backups remaining | Historical unwrap still works if policy permits. |
+| Signer switches before verifiers know public key | Blocked by publish-before-use validation. |
+| HMAC receiver retains old secret too long | Detected by overlap expiry/monitoring. |
+| Region A/B share material with separate local quotas | Global budget/partitioning ensures combined total does not exceed cap. |
+| Snapshot restore lowers counter | Reconciliation/anti-rollback fails safe and rotates to new key. |
+| KMS outage during preparation | Cryptographic hard limit is never bypassed. |
+| Actor holds direct IAM Sign outside gate | Security test detects and blocks bypass. |
+| Key compromised while lightly used | Emergency rotation still triggers. |
+| Old key cut over while historical ciphertexts remain | Decrypt succeeds; new Encrypt denied. |
+| Destroy old key while backups depend on it | Blocked by dependency/retention check. |
 
-**Chỉ test happy path “sinh key mới thành công” là không đủ.** Đường lỗi khi vượt hard bound, restart, race, partition, stale alias, retry và incident mới quyết định độ an toàn của count-based rotation.
+**Testing only the happy path "new key generated successfully" is insufficient.** Failure paths at hard bounds, restarts, races, partitions, stale aliases, retries, and incidents determine the true safety of count-based rotation.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Chỉ rotate theo lịch, bỏ qua usage tăng đột biến. | Key có thể vượt budget trước ngày cutoff. | Hybrid time/count/bytes/nonce rotation. |
-| Dùng cùng ngưỡng số lần cho mọi thuật toán. | Sai giả định scheme và mức rủi ro. | Chọn limit theo profile, threat model, provider. |
-| Xem KMS request quota là AES-GCM DEK invocation budget. | Cache hits không được tính. | Đếm crypto operations thực tại gate. |
-| Chỉ tính successful responses. | Timeout có thể đã dùng key/nonce. | Reserve trước, count bảo thủ. |
-| Thấy soft threshold là đổi alias ngay. | Key mới chưa sẵn sàng hoặc readers chưa nhận. | Prepare/verify/publish trước cutover. |
-| Đợi hard cap mới tạo key mới. | Downtime hoặc phải bypass policy. | Early warning, headroom và pre-provision. |
-| Mỗi worker/region có local counter độc lập. | Tổng usage vượt hard bound. | Shared ledger hoặc leased budgets không chồng lấn. |
-| Reset counter khi restart hoặc rotation alias. | Tái sử dụng nonce và count thiếu. | Durable ledger theo actual key/material identity. |
-| Tái cấp nonce range sau client timeout. | Lặp (key, nonce). | Nonce issuer + idempotency + conservative burn. |
-| Thay KEK rồi cho DEK encrypt thêm N lượt. | DEK chưa thay, budget không reset. | DEK phải có usage history riêng. |
-| Cho old key tiếp tục new writes vô hạn trong drain. | Vượt hard limit/cryptoperiod. | Drain theo reserved budget hoặc strict fencing. |
-| Dùng `DisableKey` tưởng chỉ cấm Wrap. | Có thể chặn cả historical Unwrap/Decrypt. | Provider-specific state/grant design. |
-| Hủy signing private key muộn vì cần verify. | Tăng nguy cơ ký giả ngoài ý muốn. | Giữ public verification key, không giữ Sign capability không cần. |
-| Không đồng bộ key version tới verifier. | JWT/signature mới bị từ chối. | Publish-before-use và overlap có hạn. |
-| Quota Sign thay business authorization. | Ký giao dịch độc hại trong quota. | Kiểm tra giao dịch/tenant/caller trước ký. |
-| Cho MAC verification vô hạn vì không “tạo bảo vệ mới”. | Tăng bề mặt giả mạo trực tuyến. | Rate limit và chống replay riêng. |
-| Chỉ dựa vào dashboard async để chặn hard limit. | Đã vượt giới hạn trước khi thấy cảnh báo. | Atomic enforcement trước crypto. |
-| Tăng hard cryptographic limit để tránh outage. | Có thể phá ràng buộc an toàn. | Key mới/traffic control/fail closed. |
-| Không ghi old key ID vào ciphertext. | Không tìm được đúng khóa sau rotation. | Actual key metadata + integrity binding. |
-| Rollback cả usage ledger khi restore database. | Counter/nonce bị tái sử dụng. | Anti-rollback và key mới khi state không chắc. |
-| Đưa raw key vào logs để đối soát count. | Rò bí mật ra telemetry. | Key ID/version, reservation ID và provider operation refs. |
-| Coi rotation là khắc phục mọi compromise quá khứ. | Dữ liệu/chữ ký cũ vẫn bị ảnh hưởng. | Incident scope, re-encrypt/revoke/trust update. |
+| Rotating only by calendar, ignoring traffic spikes. | Key can exceed budget before cutoff date. | Hybrid time/count/bytes/nonce rotation. |
+| Using the same call count threshold for all algorithms. | Violates scheme assumptions and risk levels. | Set limits per profile, threat model, and provider. |
+| Treating KMS request quota as AES-GCM DEK invocation budget. | Cache hits go uncounted. | Count actual crypto operations at the gate. |
+| Counting only successful responses. | Timeouts may still have consumed key/nonce. | Reserve upfront, count conservatively. |
+| Flipping alias immediately at soft threshold. | New key not ready or readers lack it. | Prepare/verify/publish before cutover. |
+| Waiting until hard cap to create new key. | Outage or forced policy bypass. | Early warnings, headroom, and pre-provisioning. |
+| Each worker/region keeps an independent local counter. | Total usage exceeds hard bound. | Shared ledger or non-overlapping leased budgets. |
+| Resetting counter on restart or alias rotation. | Nonce reuse and undercounting. | Durable ledger keyed to actual key/material identity. |
+| Reissuing nonce ranges after client timeout. | Repeated (key, nonce). | Nonce issuer + idempotency + conservative burn. |
+| Rotating KEK and granting DEK N more encryptions. | DEK unchanged; budget did not reset. | Track usage history per DEK. |
+| Letting old key continue new writes indefinitely during drain. | Breaches hard limit/cryptoperiod. | Drain within reserved budget or strict fencing. |
+| Using `DisableKey` assuming it only blocks Wrap. | May also block historical Unwrap/Decrypt. | Provider-specific state/grant design. |
+| Delaying destruction of private signing key for Verify. | Increases risk of unintended/forged signing. | Keep public verification key; drop unneeded Sign capability. |
+| Failing to sync key version to verifiers. | New JWTs/signatures rejected. | Publish-before-use and bounded overlap. |
+| Treating Sign quota as business authorization. | Signs malicious transactions within quota. | Validate transaction/tenant/caller before signing. |
+| Allowing unlimited MAC verification since it "creates no new protection." | Widens online forgery surface. | Dedicated rate limits and anti-replay. |
+| Relying on async dashboards to enforce hard limits. | Limit already exceeded before alert appears. | Atomic enforcement before crypto. |
+| Raising cryptographic hard limits to avoid outages. | Can break security guarantees. | New key / traffic shedding / fail closed. |
+| Omitting old key ID from ciphertext. | Unable to locate right key post-rotation. | Actual key metadata + integrity binding. |
+| Rolling back usage ledger during database restore. | Counters/nonces get reused. | Anti-rollback and new key when state is uncertain. |
+| Logging raw keys to reconcile counts. | Leaks secrets to telemetry. | Key ID/version, reservation ID, and provider operation refs. |
+| Treating rotation as remediating past compromise. | Old data/signatures remain exposed. | Incident scope, re-encrypt/revoke/trust updates. |
 
-## 25. Checklist thiết kế rotation theo số lần sử dụng
+## 25. Usage-Based Rotation Design Checklist
 
-1. **Định danh khóa:** có actual immutable key ID/version và material lineage?
-2. **Purpose:** key chỉ được dùng đúng operation/tenant/service/region?
-3. **Cryptoperiod:** protection period khác historical decrypt/verify/unwrap?
-4. **Scheme:** thuật toán/mode/tag/nonce/key length đã được review?
-5. **Hard limits:** có căn cứ theo cryptographic bound hoặc policy risk, đúng đơn vị?
-6. **Soft triggers:** có headroom cho peak load, rollout, replication lag và DR?
-7. **Usage telemetry:** đếm actual crypto calls, không nhầm HTTP/KMS requests?
-8. **Volume tracking:** đã kiểm soát byte/block và kích thước từng message?
-9. **Nonce issuer:** AES-GCM nonce unique theo key material trên mọi writer?
-10. **Ledger:** counters/reservations có durability, atomicity và chống rollback?
-11. **Idempotency:** retry/timeout không cấp lại nonce hoặc double-spend budget?
-12. **Multi-region:** global budget hoặc sub-budget leases không chồng lấn?
-13. **Policy revision:** dùng key state/epoch và limit từ authoritative source?
-14. **Unbypassable gate:** workload có direct KMS/HSM/raw-key path ngoài gate không?
-15. **New key preparation:** KMS/HSM key, grants, metadata, readers và DR đã sẵn sàng?
-16. **Activation:** có atomic active key pointer switch theo revision?
-17. **Cutover verification:** new operations dưới old key sau cutoff = 0?
-18. **In-flight:** drain/fencing policy không vi phạm hard bound?
-19. **Signing:** public verification key đã publish trước new Sign?
-20. **HMAC:** overlap/partner coordination và MAC verify rate limits rõ ràng?
-21. **Envelope:** DEK/KEK refs, AAD, wrapped DEK/ciphertext không bị tráo sau rotation?
-22. **Rewrap:** không reset DEK usage; re-encrypt khi đổi DEK hoặc data scheme?
-23. **Historical data:** backup/cold storage còn cần old keys nào?
-24. **Audit:** lưu usage at cutoff, old/new key IDs, approvals, actor và kết quả?
-25. **Metrics:** phân biệt cryptographic budget exhaustion với KMS quota/availability?
-26. **Failure behavior:** replacement chưa sẵn sàng mà old key hết hạn thì fail closed?
-27. **DR:** counter/nonce state không rollback; biết xử lý key khi state không chắc?
-28. **Compromise:** có emergency rotation và đánh giá dữ liệu/chữ ký quá khứ?
-29. **Destruction:** dependency, legal hold, backup, key replicas và approval đã xử lý?
-30. **Testing:** off-by-one, race, retry, active-active, stale writer, KMS outage và rollback?
+1. **Key identity:** Are there immutable actual key IDs/versions and material lineage?
+2. **Purpose:** Is key usage restricted to the right operation/tenant/service/region?
+3. **Cryptoperiod:** Is the protection period distinct from historical decrypt/verify/unwrap?
+4. **Scheme:** Have algorithm/mode/tag/nonce/key length been reviewed?
+5. **Hard limits:** Are they grounded in cryptographic bounds or policy risk with exact units?
+6. **Soft triggers:** Is there headroom for peak load, rollout, replication lag, and DR?
+7. **Usage telemetry:** Are actual crypto calls counted rather than HTTP/KMS requests?
+8. **Volume tracking:** Are bytes/blocks and per-message sizes controlled?
+9. **Nonce issuer:** Are AES-GCM nonces unique per key material across all writers?
+10. **Ledger:** Do counters/reservations provide durability, atomicity, and anti-rollback?
+11. **Idempotency:** Do retries/timeouts avoid reissuing nonces or double-spending budgets?
+12. **Multi-region:** Is there a global budget or non-overlapping sub-budget leases?
+13. **Policy revision:** Are key states/epochs and limits fetched from an authoritative source?
+14. **Unbypassable gate:** Do workloads have any direct KMS/HSM/raw-key path around the gate?
+15. **New key preparation:** Are KMS/HSM keys, grants, metadata, readers, and DR ready?
+16. **Activation:** Is the active key pointer switched atomically by revision?
+17. **Cutover verification:** Are new operations under the old key zero post-cutoff?
+18. **In-flight:** Does the drain/fencing policy respect the hard bound?
+19. **Signing:** Is the public verification key published before new Sign?
+20. **HMAC:** Are overlap/partner coordination and MAC verify rate limits explicit?
+21. **Envelope:** Are DEK/KEK refs, AAD, wrapped DEK/ciphertexts protected from substitution across rotation?
+22. **Rewrap:** Does it leave DEK usage unreset; do you re-encrypt when replacing DEK or data scheme?
+23. **Historical data:** Which old keys are still needed by backups/cold storage?
+24. **Audit:** Are usage at cutoff, old/new key IDs, approvals, actors, and results logged?
+25. **Metrics:** Is cryptographic budget exhaustion separated from KMS quota/availability?
+26. **Failure behavior:** Does the system fail closed if the old key expires before replacement is ready?
+27. **DR:** Do counters/nonce state resist rollback, and is key replacement triggered if state is uncertain?
+28. **Compromise:** Are emergency rotation and past data/signature assessments ready?
+29. **Destruction:** Have dependencies, legal holds, backups, key replicas, and approvals been cleared?
+30. **Testing:** Have off-by-one, races, retries, active-active, stale writers, KMS outages, and rollbacks been tested?
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. **Rotation theo số lần sử dụng** khác rotation theo lịch ngày tháng như thế nào? Vì sao production thường kết hợp cả hai?
-2. Phân biệt **soft threshold**, **preparation trigger** và **hard cryptographic limit**.
-3. Tại sao cần tính **rollout headroom** theo peak usage rate và lead time?
-4. Một KMS chỉ nhận một `GenerateDataKey` nhưng app mã hóa 10.000 lần bằng DEK cached. Counter nào cần kích hoạt DEK rotation?
-5. Với AES-GCM, vì sao **nonce uniqueness** vẫn quan trọng ngay cả khi count chưa đạt hard cap?
-6. Nếu dùng random 96-bit nonce, collision probability tăng như thế nào khi tổng số invocations tăng?
-7. Vì sao byte budget và invocation budget nên được theo dõi riêng?
-8. Khác nhau giữa DEK usage count và KEK wrap count trong envelope encryption?
-9. Rewrap DEK dưới KEK mới có cho phép reset DEK's encrypt count không?
-10. Khi nào cần re-encrypt payload thay vì chỉ rewrap DEK?
-11. Một private signing key hết new Sign count có thể còn cần private key để Verify không?
-12. ECDSA ký nhiều lần cần chú ý gì ngoài `maxSignCalls`?
-13. Tại sao HMAC receiver cần chống replay và rate-limit VerifyMac ngoài giới hạn tạo MAC?
-14. Nếu old key đã reserve đúng trước cutoff nhưng worker chạy sau cutover, bạn sẽ chọn drain hay strict fencing?
-15. Tại sao một CAS trong JVM không đảm bảo global hard limit với nhiều nodes?
-16. Dùng leased sub-budgets cho các region cần bảo đảm invariant nào?
-17. Vì sao hard cap có thể bị vượt nếu hai region sử dụng cùng key material nhưng chỉ đếm trên local key IDs?
-18. Khi khôi phục từ snapshot cũ, rủi ro đối với nonce allocator và usage ledger là gì?
-19. Khi state usage sau DR không chắc chắn, vì sao tạo key mới cho new protection thường an toàn hơn?
-20. Java demo dùng `AtomicReference<Snapshot>` để giải quyết race nào? Nó còn thiếu những điểm production nào?
-21. Tại sao controller cần idempotency/leadership để tránh nhiều replacement keys?
-22. Trong một rotation job, bạn sẽ xác minh các workload đã ngừng dùng old key bằng dữ liệu nào?
-23. `DisableKey` ở KMS có luôn chỉ chặn Encrypt/Wrap mà vẫn cho Decrypt/Unwrap không?
-24. Một key đã chạm hard new-encrypt limit có cần hủy ngay dù backup còn encrypted data không?
-25. Nếu private signing key hoặc DEK đã bị attacker lấy, usage quota trong hệ thống có giới hạn được việc attacker dùng key bên ngoài không?
-26. Một quy trình rotation phát public key trước khi Sign dùng key mới giúp giải quyết lỗi gì?
-27. Hãy lập runbook count-based rotation cho hệ thống **AES-GCM batch DEK**, gồm soft warning, atomic reservation, nonce issuer, key switch và historical decrypt.
-28. Hãy so sánh count-based rotation của **KEK bọc DEK**, **JWT signing key** và **HMAC webhook secret**.
-29. Những metrics nào chứng minh rotation xảy ra **trước** hard limit mà không cần log raw key?
-30. Vì sao key rotation theo số lần sử dụng là một phần của vòng đời khóa và quản trị rủi ro, không đơn thuần là hành động đổi alias?
+1. How does **usage-based rotation** differ from calendar-based rotation? Why does production usually combine both?
+2. Distinguish **soft threshold**, **preparation trigger**, and **hard cryptographic limit**.
+3. Why must **rollout headroom** be calculated from peak usage rate and lead time?
+4. A KMS sees only one `GenerateDataKey`, yet the app encrypts 10,000 times with the cached DEK. Which counter must trigger DEK rotation?
+5. With AES-GCM, why does **nonce uniqueness** still matter even when the invocation count is below the hard cap?
+6. If using random 96-bit nonces, how does collision probability grow as total invocations rise?
+7. Why should byte budgets and invocation budgets be tracked separately?
+8. What is the difference between DEK usage count and KEK wrap count in envelope encryption?
+9. Does rewrapping a DEK under a new KEK allow resetting the DEK's encrypt count?
+10. When must you re-encrypt the payload instead of merely rewrapping the DEK?
+11. Once a private signing key hits its new Sign count, is the private key still needed to Verify?
+12. Beyond `maxSignCalls`, what must be cared for when signing heavily with ECDSA?
+13. Why does an HMAC receiver need anti-replay and `VerifyMac` rate limiting in addition to MAC generation limits?
+14. If an old key validly reserved just before cutoff but the worker runs after cutover, would you choose drain or strict fencing?
+15. Why does an in-JVM CAS fail to guarantee a global hard limit across multiple nodes?
+16. What invariant must be upheld when using leased sub-budgets across regions?
+17. Why can a hard cap be exceeded if two regions use the same key material while counting only on local key IDs?
+18. When restoring from an old snapshot, what is the risk to the nonce allocator and usage ledger?
+19. When post-DR usage state is uncertain, why is creating a new key for new protection usually safer?
+20. Which race does the Java demo solve with `AtomicReference<Snapshot>`? Which production elements are still missing?
+21. Why does the controller need idempotency/leadership to avoid spawning multiple replacement keys?
+22. During a rotation job, which data proves workloads actually stopped using the old key?
+23. Does KMS `DisableKey` always block only Encrypt/Wrap while permitting Decrypt/Unwrap?
+24. Should a key that hit its hard new-encrypt limit be destroyed immediately even if backups still hold encrypted data?
+25. If an attacker stole a private signing key or DEK, can internal usage quotas restrict the attacker's external usage?
+26. Which failure does a rotation workflow prevent by publishing the public key before signing with the new key?
+27. Write a count-based rotation runbook for an **AES-GCM batch DEK** system, including soft warnings, atomic reservations, nonce issuer, key switch, and historical decrypt.
+28. Compare count-based rotation across a **DEK-wrapping KEK**, a **JWT signing key**, and an **HMAC webhook secret**.
+29. Which metrics prove rotation occurred **before** the hard limit without logging raw keys?
+30. Why is usage-based key rotation part of the key lifecycle and risk governance rather than simply swapping an alias?
 
-**Ghi nhớ:** **Rotation theo số lần sử dụng** chuyển các phép toán bảo vệ mới sang **key material/version mới** khi usage sắp đạt ngưỡng đã phê duyệt. Để làm đúng cần **đếm actual crypto operations, bytes/blocks và nonce usage theo đúng key**, theo dõi soft threshold, **prepare key mới đủ sớm**, reserve/cutover atomically, cưỡng chế hard limit không có bypass, đồng bộ đa vùng và audit. **Rewrap KEK không reset DEK usage**, **rotation không đồng nghĩa destroy**, và **key hết quyền tạo bảo vệ mới vẫn có thể cần cho historical decrypt/verify/unwrap**. Nếu mức dùng/nonce state không chắc chắn hoặc key bị compromise, phải ưu tiên chính sách an toàn và điều tra, không “chữa” bằng reset counter hoặc đổi alias.
+**Takeaway:** **Usage-based rotation** shifts new protection operations to **new key material/versions** as consumption nears approved thresholds. Doing it properly requires **counting actual crypto operations, bytes/blocks, and nonce usage per exact key**, tracking soft thresholds, **preparing new keys early enough**, reserving and cutting over atomically, enforcing hard limits without bypasses, coordinating multi-region deployments, and auditing. **Rewrapping a KEK does not reset DEK usage**, **rotation does not mean destruction**, and **a key whose right to create new protection has expired may still be needed for historical decrypt/verify/unwrap**. When usage/nonce state is uncertain or a key is compromised, prioritize safety policies and investigation—never "fix" it by resetting counters or swapping aliases.

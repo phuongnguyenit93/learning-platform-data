@@ -1,24 +1,24 @@
-# Check chỉ ở UI: lỗi phân quyền khi server không tự bảo vệ API
+# UI-Only Checks: Authorization Flaws When the Server Fails to Protect APIs
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Check chỉ ở UI** là lỗi thiết kế trong đó ứng dụng chỉ ẩn nút, ẩn trang, vô hiệu hóa form hoặc chặn thao tác bằng JavaScript, nhưng endpoint phía server vẫn xử lý yêu cầu mà không tự kiểm tra quyền. Người dùng có thể bỏ qua giao diện và gửi request trực tiếp, sửa tham số hoặc gọi API bằng một client khác. Khi đó, các giới hạn mà giao diện thể hiện không bảo vệ được dữ liệu hay chức năng.
+**UI-only checks** are a design flaw where an application merely hides buttons, hides pages, disables forms, or blocks actions in JavaScript, while the server-side endpoint continues to process requests without independently verifying permissions. Users can bypass the interface and send requests directly, tamper with parameters, or call the API using a completely different client. When this happens, limits displayed in the interface fail to protect data or functionality.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyền truy cập phải được quyết định theo **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Sau bài học, người học có thể:
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, access must be decided based on **subject, action, resource, and context**. After this lesson, learners will be able to:
 
-- Nhận diện vì sao ẩn nút, khóa nút, route guard hoặc kiểm tra role bằng JavaScript không tạo thành ranh giới bảo mật.
-- Phân biệt kiểm tra quyền ở giao diện để cải thiện trải nghiệm với enforcement bắt buộc ở server.
-- Phân tích các đường khai thác bằng cách gọi API trực tiếp, sửa ID, đổi method, sửa body và giả mạo thuộc tính client.
-- Thiết kế kiểm tra RBAC, ABAC, quyền theo object và tenant trên từng request ở backend.
-- Viết kiểm thử âm và dương chứng minh người dùng không thể vượt quyền khi bỏ qua UI.
+- Recognize why hiding buttons, disabling controls, route guards, or JavaScript role checks do not constitute a security boundary.
+- Distinguish UI-level permission checks for improving user experience from mandatory server-side enforcement.
+- Analyze exploitation paths involving direct API calls, ID tampering, method switching, body tampering, and forged client attributes.
+- Design per-request RBAC, ABAC, object-level, and tenant checks on the backend.
+- Write negative and positive tests proving users cannot escalate privileges by bypassing the UI.
 
-**Nguyên tắc cốt lõi:** UI có thể quyết định nên hiển thị điều khiển nào cho người dùng, nhưng server phải tự quyết định có thực hiện hành động được yêu cầu hay không. Mọi request đến tài nguyên được bảo vệ đều phải đi qua điểm thực thi quyền đáng tin cậy ở phía server.
+**Core principle:** The UI may decide which controls to display to the user, but the server must independently decide whether to execute the requested action. Every request to a protected resource must pass through a trustworthy server-side policy enforcement point.
 
-## 2. Vì sao chỉ kiểm tra ở UI là không an toàn?
+## 2. Why are UI-only checks insecure?
 
-Trình duyệt và ứng dụng di động nằm dưới quyền kiểm soát của người dùng. Người dùng có thể mở Developer Tools, thay đổi JavaScript/runtime state, sửa DOM, gọi API bằng fetch, dùng curl hoặc Postman, viết script riêng, sửa URL/body/header, phát lại request đã quan sát hoặc tạo client khác hoàn toàn.
+Browsers and mobile apps are under the user's control. Users can open Developer Tools, alter JavaScript/runtime state, modify the DOM, call APIs with `fetch`, use `curl` or Postman, write custom scripts, alter URLs/bodies/headers, replay observed requests, or build an entirely different client.
 
-Ví dụ, giao diện có đoạn:
+For example, the UI has:
 
 ~~~tsx
 function DocumentActions({ user, document }) {
@@ -28,96 +28,96 @@ function DocumentActions({ user, document }) {
 
   return (
     <button onClick={() => updateDocument(document.id)}>
-      Chỉnh sửa
+      Edit
     </button>
   );
 }
 ~~~
 
-Người dùng có role viewer sẽ không thấy nút. Tuy nhiên, việc không render nút chỉ ảnh hưởng phần giao diện. Nếu API PATCH /documents/doc_91 chỉ kiểm tra người gọi đã đăng nhập mà không kiểm tra quyền sửa doc_91, viewer vẫn có thể gửi request trực tiếp:
+A user with the `viewer` role will not see the button. However, not rendering the button only affects the interface. If the `PATCH /documents/doc_91` API only checks that the caller is logged in without checking permission to edit `doc_91`, the viewer can still send a direct request:
 
 ~~~http
 PATCH /api/documents/doc_91
 Authorization: Bearer <access-token>
 Content-Type: application/json
 
-{ "title": "Đã sửa trái phép" }
+{ "title": "Unauthorized modification" }
 ~~~
 
-Server nhận được request này độc lập với việc nút có xuất hiện hay không. Nếu endpoint cập nhật dữ liệu, lỗ hổng đã xảy ra.
+The server receives this request regardless of whether the button is displayed. If the endpoint updates the data, a vulnerability has occurred.
 
-### 2.1. Những thứ người dùng có thể thay đổi ở client
+### 2.1. What users can alter on the client
 
-| Cơ chế UI | Cách bỏ qua hoặc thay đổi | Hậu quả nếu server tin client |
+| UI Mechanism | How to bypass or alter | Consequence if server trusts client |
 | --- | --- | --- |
-| Ẩn nút theo role | Sửa DOM hoặc gọi endpoint trực tiếp | Gọi chức năng ngoài role |
-| Disable nút | Gọi handler/API bằng console hoặc request riêng | Thực hiện thao tác bị UI khóa |
-| Route guard | Mở URL trực tiếp hoặc gọi API bỏ qua router | Đọc trang/dữ liệu không được phép |
-| Kiểm tra isAdmin trong JavaScript | Sửa state, local storage hoặc bundle runtime | Giả mạo quyền quản trị |
-| Dropdown chỉ liệt kê tenant được phép | Sửa tenantId trong URL/body/query | Truy cập tenant khác |
-| Ẩn field nhạy cảm | Gửi request cập nhật field bằng tay | Thay đổi dữ liệu ngoài quyền |
-| Feature flag phía client | Bật cờ trong local storage hoặc sửa response cấu hình | Kích hoạt UI/chức năng chưa được cấp quyền |
-| Kiểm tra quyền trước khi tải trang | Gọi API data trực tiếp | Bỏ qua bước điều hướng |
+| Hide buttons by role | Modify DOM or call endpoint directly | Invoking functions outside one's role |
+| Disable button | Invoke handler/API via console or custom request | Executing UI-locked actions |
+| Route guard | Open URL directly or call API bypassing router | Reading unauthorized pages/data |
+| `isAdmin` check in JavaScript | Modify state, local storage, or runtime bundle | Forging administrative privileges |
+| Dropdown listing only allowed tenants | Alter `tenantId` in URL/body/query | Accessing other tenants |
+| Hide sensitive fields | Send manual update request for fields | Modifying data beyond permissions |
+| Client-side feature flags | Enable flag in local storage or alter config response | Activating unauthorized UI/features |
+| Permission check before page load | Call data API directly | Bypassing navigation checks |
 
-Không cần phải sửa được source code đã minify. Chỉ cần quan sát request hợp lệ của một người dùng rồi thay ID, method hoặc body để thử endpoint có kiểm tra quyền độc lập hay không.
+Modifying minified source code is not even necessary. Simply observing a valid request from a user and altering the ID, method, or body suffices to test whether an endpoint enforces permissions independently.
 
-### 2.2. Client không phải nguồn có thẩm quyền về quyền
+### 2.2. The client is not an authoritative source of permissions
 
-Các giá trị sau do client gửi hoặc lưu trữ không được dùng làm bằng chứng cấp quyền:
+The following values sent or stored by the client must not be used as proof of authorization:
 
-- role, isAdmin, permissions, tenantId, ownerId trong body/query/header do client tự khai.
-- Biến JavaScript như currentUser.isAdmin.
-- Dữ liệu trong local storage, session storage, cookie không được bảo vệ đúng cách hoặc state của framework.
-- Trạng thái nút bị disable, menu bị ẩn hoặc route đã được frontend cho phép.
-- Một feature flag chỉ điều khiển khả năng hiển thị.
+- `role`, `isAdmin`, `permissions`, `tenantId`, `ownerId` self-asserted in body/query/headers.
+- JavaScript variables such as `currentUser.isAdmin`.
+- Data in local storage, session storage, improperly protected cookies, or framework state.
+- Disabled button states, hidden menus, or routes allowed by the frontend.
+- A feature flag controlling visibility only.
 
-Nếu dùng JWT, client có thể đọc payload và có thể sửa bản sao cục bộ. API chỉ được tin claims sau khi xác minh chữ ký, issuer, audience, thời hạn, loại token và các ràng buộc cần thiết. Ngay cả claim đã xác minh cũng có thể cũ; quyền có thể cần đối chiếu membership hoặc trạng thái hiện tại từ server.
+If JWTs are used, the client can read the payload and modify a local copy. The API may trust claims only after verifying signature, issuer, audience, expiration, token type, and required constraints. Even verified claims can be stale; permissions may need validation against current server-side membership or state.
 
-## 3. Xác thực, giao diện và phân quyền là ba việc khác nhau
+## 3. Authentication, UI, and authorization are three different things
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication** (xác thực) | Ai đang gửi request? | Token hợp lệ xác định sub=user_42 |
-| **UI gating** (điều khiển giao diện) | Nên hiển thị thao tác nào? | Ẩn nút xóa với viewer |
-| **Authorization enforcement** (thực thi phân quyền) | Chủ thể có được làm việc này trên resource này không? | Server kiểm tra user_42 có quyền documents:delete trên doc_91 không |
+| **Authentication** | Who is sending the request? | Valid token identifies `sub=user_42` |
+| **UI gating** | Which actions should be shown? | Hide delete button from viewer |
+| **Authorization enforcement** | Is the subject allowed to do this on this resource? | Server checks whether `user_42` has `documents:delete` on `doc_91` |
 
-UI gating hữu ích: nó giúp giao diện dễ hiểu, giảm thao tác thất bại và không hiển thị điều khiển không phù hợp. Nhưng nó chỉ là **lớp trình bày**. Authentication xác định danh tính; authorization phải được áp dụng tại server trước khi đọc hoặc thay đổi dữ liệu được bảo vệ.
+UI gating is useful: it makes the interface clearer, reduces failed actions, and avoids showing inappropriate controls. Yet it is strictly a **presentation layer**. Authentication establishes identity; authorization must be enforced on the server before reading or modifying protected data.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng / client] --> V[UI: ẩn hiện nút, route guard]
-    U -->|Có thể gọi trực tiếp| API[API endpoint]
-    V -->|Request bình thường| API
-    API --> AUTH[Server xác minh token / session]
-    AUTH --> PRINCIPAL[Principal đáng tin cậy]
+    U[User / client] --> V[UI: show/hide buttons, route guard]
+    U -->|Can call directly| API[API endpoint]
+    V -->|Normal request| API
+    API --> AUTH[Server verifies token / session]
+    AUTH --> PRINCIPAL[Trusted principal]
     PRINCIPAL --> POLICY[Policy: subject + action + resource + context]
-    POLICY -->|DENY| REJECT[Từ chối, không chạy nghiệp vụ]
+    POLICY -->|DENY| REJECT[Reject, do not run business logic]
     POLICY -->|ALLOW| SERVICE[Service / repository]
-    SERVICE --> DB[(Dữ liệu)]
+    SERVICE --> DB[(Data)]
 ~~~
 
-Đường request trực tiếp bỏ qua UI nhưng vẫn phải đi qua authentication và authorization ở server. Nếu API có thể bị gọi mà không đi qua kiểm tra này, UI không phải ranh giới bảo mật.
+Direct request paths bypass the UI yet must still pass through authentication and authorization on the server. If an API can be invoked without passing through this check, the UI is not a security boundary.
 
-## 4. Ví dụ lỗi trong ứng dụng đa tenant
+## 4. Example flaw in a multi-tenant application
 
-Giả sử hệ thống quản lý tài liệu có:
+Suppose a document management system has:
 
-- tenant_A và tenant_B.
-- alice là editor của tenant_A.
-- bob là viewer của tenant_A.
-- mallory là editor của tenant_B.
-- doc_A1 thuộc tenant_A, do Alice sở hữu.
-- doc_A2 thuộc tenant_A, do Bob sở hữu.
-- doc_B1 thuộc tenant_B, do Mallory sở hữu.
+- `tenant_A` and `tenant_B`.
+- `alice` is an editor in `tenant_A`.
+- `bob` is a viewer in `tenant_A`.
+- `mallory` is an editor in `tenant_B`.
+- `doc_A1` belongs to `tenant_A`, owned by Alice.
+- `doc_A2` belongs to `tenant_A`, owned by Bob.
+- `doc_B1` belongs to `tenant_B`, owned by Mallory.
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-1. Thành viên chỉ được truy cập tài liệu trong tenant mà họ có membership còn hiệu lực.
-2. Viewer được đọc; editor được đọc và sửa tài liệu mình sở hữu; tenant admin được thao tác theo quyền quản trị trong tenant.
-3. Mọi thao tác phải có scope tương ứng và thỏa thuộc tính của tài nguyên, chẳng hạn trạng thái locked hoặc phân loại restricted.
-4. ID tài liệu và tenant thật được lấy/đối chiếu ở server; không tin ownerId hoặc tenantId client gửi.
+1. Members may only access documents in tenants where they hold an active membership.
+2. Viewers may read; editors may read and edit documents they own; tenant admins may perform administrative actions within the tenant.
+3. Every operation requires the appropriate scope and must satisfy resource attributes, such as `locked` status or `restricted` classification.
+4. Real document IDs and tenants are retrieved/verified on the server; never trust `ownerId` or `tenantId` sent by the client.
 
-### 4.1. Triển khai sai: chỉ ẩn nút
+### 4.1. Incorrect implementation: hiding buttons only
 
 Frontend:
 
@@ -129,42 +129,42 @@ return (
     <DocumentView document={document} />
     {canEdit && (
       <button onClick={() => saveDocument(document.id, formValues)}>
-        Lưu
+        Save
       </button>
     )}
   </>
 );
 ~~~
 
-Backend sai:
+Flawed backend:
 
 ~~~ts
 app.patch("/api/documents/:id", requireLogin, async (req, res) => {
-  // Lỗi: chỉ biết người dùng đã đăng nhập.
-  // Không kiểm tra role, tenant, owner hoặc policy của resource.
+  // Flaw: only knows the user is logged in.
+  // Does not check role, tenant, owner, or resource policy.
   const updated = await db.documents.update(req.params.id, req.body);
   return res.json(updated);
 });
 ~~~
 
-Bob không thấy nút sửa nhưng có thể gửi PATCH /api/documents/doc_A1. Mallory có thể thử PATCH /api/documents/doc_B1 hoặc đổi ID trong URL. Endpoint vẫn sửa nếu chỉ dựa vào việc đã đăng nhập. Đây có thể dẫn tới **Broken Object Level Authorization (BOLA/IDOR)** hoặc **Broken Function Level Authorization (BFLA)** tùy cách vượt quyền.
+Bob does not see the edit button yet can send `PATCH /api/documents/doc_A1`. Mallory can try `PATCH /api/documents/doc_B1` or tamper with the ID in the URL. The endpoint still performs the update if it relies solely on authentication. This can lead to **Broken Object Level Authorization (BOLA/IDOR)** or **Broken Function Level Authorization (BFLA)** depending on how privileges are bypassed.
 
-### 4.2. Triển khai đúng: server tự xác định principal và resource
+### 4.2. Correct implementation: server resolves principal and resource
 
-Backend cần xác minh danh tính, lấy tài nguyên từ nguồn tin cậy, lấy membership hiện tại và đánh giá chính sách cho action cụ thể:
+The backend must verify identity, load the resource from a trusted source, load current membership, and evaluate policy for the specific action:
 
 ~~~ts
 app.patch(
   "/api/tenants/:tenantId/documents/:documentId",
   requireVerifiedAccessToken,
   async (req, res) => {
-    const principal = req.auth; // Tạo từ token đã xác minh ở server
+    const principal = req.auth; // Derived from server-verified token
     const action = "documents:update";
 
     const document = await db.documents.findById(req.params.documentId);
     if (!document) return res.sendStatus(404);
 
-    // Tenant trên URL phải khớp tenant thật của object.
+    // Tenant in URL must match the object's actual tenant.
     if (document.tenantId !== req.params.tenantId) {
       return res.sendStatus(404);
     }
@@ -187,7 +187,7 @@ app.patch(
 
     if (!allowed) return res.sendStatus(403);
 
-    // Chỉ cho cập nhật các field được phép.
+    // Only allow updating permitted fields.
     const input = validateDocumentUpdate(req.body);
     const updated = await documentService.update(document, input);
     return res.json(updated);
@@ -195,13 +195,13 @@ app.patch(
 );
 ~~~
 
-Đây là pseudocode minh họa kiến trúc. requireVerifiedAccessToken phải kiểm tra token theo cấu hình tin cậy; policy.can phải kiểm tra scope, role, ownership và thuộc tính nghiệp vụ theo đặc tả; validateDocumentUpdate chỉ nhận các field hợp lệ. Không được lấy role, ownerId hoặc tenantId từ request body để thay thế dữ liệu server.
+This is architectural pseudocode. `requireVerifiedAccessToken` must validate tokens against trusted configuration; `policy.can` must enforce scopes, roles, ownership, and business attributes per specification; `validateDocumentUpdate` must accept only valid fields. Never take `role`, `ownerId`, or `tenantId` from the request body to override server data.
 
-Một số ứng dụng đặt authorization trong service thay vì route handler. Điều đó phù hợp nếu mọi caller của service đều buộc phải qua cùng policy và không có đường gọi nội bộ bỏ qua kiểm tra. Kiểm tra ở route giúp bảo vệ HTTP boundary; kiểm tra ở service/domain giúp tránh việc một handler khác hoặc tác vụ nền gọi cùng nghiệp vụ mà quên phân quyền. Chọn vị trí sao cho **mọi đường thực thi** đều được bảo vệ, không nhân bản các điều kiện policy rời rạc.
+Some applications place authorization inside the service layer rather than route handlers. That works well if every service caller is forced through the same policy and no internal path skips checks. Route-level checks guard the HTTP boundary; service/domain checks prevent another handler or background job from invoking the same logic without authorization. Choose placement so **every execution path** is protected without duplicating fragmented policy conditions.
 
-### 4.3. Kiểm tra quyền trên dữ liệu trả về
+### 4.3. Checking permissions on returned data
 
-Với danh sách, tìm kiếm hoặc export, không chỉ kiểm tra endpoint được gọi bởi user có quyền chung. Truy vấn phải giới hạn tập tài nguyên theo tenant, membership và policy:
+For lists, searches, or exports, checking only that the caller has broad endpoint permission is insufficient. Queries must restrict the resource set by tenant, membership, and policy:
 
 ~~~ts
 const visibleDocuments = await documentRepository.findVisibleTo({
@@ -212,122 +212,122 @@ const visibleDocuments = await documentRepository.findVisibleTo({
 });
 ~~~
 
-Không nên lấy toàn bộ tài liệu rồi tin filter do frontend gửi. count, pagination, aggregate, autocomplete, preview và file tải xuống cũng có thể làm lộ sự tồn tại hoặc nội dung tài nguyên. Cần bảo đảm điều kiện quyền được áp dụng trước khi trả dữ liệu và metadata.
+Do not fetch all documents and trust frontend-supplied filters. Counts, pagination, aggregates, autocomplete, previews, and downloadable files can also leak resource existence or content. Ensure permission filters are applied before returning data or metadata.
 
-## 5. Cách kiểm tra quyền đúng ở server
+## 5. Proper server-side authorization workflow
 
-Một request được xử lý an toàn theo trình tự:
+A request is processed safely in the following sequence:
 
-1. **Xác thực:** xác minh token/session, issuer, audience, chữ ký, thời hạn và loại credential. Không có principal hợp lệ thì từ chối.
-2. **Chuẩn hóa principal:** tạo subject từ danh tính đã xác minh; lấy membership/role từ nguồn tin cậy phù hợp với thời điểm và tenant.
-3. **Xác định action:** server ánh xạ method và route sang action nội bộ như documents:update; không để client tự đặt action rồi được tin.
-4. **Tải resource:** lấy object thật từ database hoặc dịch vụ tin cậy; kiểm tra tenant và trạng thái. Không dựa vào bản sao object do client gửi.
-5. **Lấy context:** trạng thái tài khoản, membership, classification, thời điểm MFA, quan hệ ownership hoặc thuộc tính môi trường theo yêu cầu policy.
-6. **Đánh giá policy:** quyết định trên bộ subject–action–resource–context; áp dụng RBAC/ABAC và object-level checks; mặc định từ chối nếu thiếu thuộc tính hoặc không có rule cho phép.
-7. **Thực thi:** chỉ đọc/ghi hoặc phát sinh tác dụng nghiệp vụ khi policy cho phép; bảo đảm thao tác ghi có điều kiện phù hợp để tránh TOCTOU.
-8. **Ghi audit:** ghi kết quả allow/deny, action, resource/tenant, policy version và request ID theo chính sách log; không ghi token nguyên bản.
+1. **Authenticate:** verify token/session, issuer, audience, signature, expiration, and credential type. Reject if no valid principal exists.
+2. **Normalize principal:** construct the subject from verified identity; retrieve current membership/roles from an authoritative source for the current time and tenant.
+3. **Determine action:** the server maps method and route to an internal action such as `documents:update`; never let the client specify and self-authorize an action.
+4. **Load resource:** retrieve the actual object from the database or a trusted service; check tenant and state. Never rely on an object copy sent by the client.
+5. **Gather context:** account status, membership, classification, MFA timestamp, ownership relation, or environmental attributes required by policy.
+6. **Evaluate policy:** decide over `(subject, action, resource, context)`; enforce RBAC/ABAC and object-level checks; deny by default if attributes are missing or no rule grants access.
+7. **Execute:** read/write or trigger business side effects only when policy allows; ensure write operations include proper preconditions to prevent TOCTOU.
+8. **Audit:** log allow/deny outcome, action, resource/tenant, policy version, and request ID per logging policy; never log raw tokens.
 
-### 5.1. RBAC không thay thế kiểm tra object và tenant
+### 5.1. RBAC does not replace object and tenant checks
 
-Role trả lời nhóm người dùng có loại quyền nào. Nó không nhất thiết trả lời người dùng được thao tác trên mọi object hay tenant nào.
+Roles specify what types of permissions a user group holds. They do not necessarily grant operations across every object or tenant.
 
-| Kiểm tra | Ví dụ | Lỗ hổng nếu bỏ qua |
+| Check | Example | Vulnerability if omitted |
 | --- | --- | --- |
-| RBAC | viewer không được documents:update | BFLA |
-| Scope | Token không có documents:write | Dùng token ngoài phạm vi được cấp |
-| Object-level | Editor chỉ sửa tài liệu mình sở hữu | BOLA/IDOR cùng tenant |
-| Tenant membership | Alice thuộc tenant A, không thuộc B | Truy cập chéo tenant |
-| ABAC | Tài liệu restricted đòi clearance phù hợp | Rò rỉ dữ liệu theo phân loại |
-| Trạng thái | Tài khoản bị đình chỉ, document đã khóa | Dùng quyền đã mất hiệu lực |
+| RBAC | `viewer` cannot perform `documents:update` | BFLA |
+| Scope | Token lacks `documents:write` | Using token beyond granted scope |
+| Object-level | Editor only edits documents they own | Intra-tenant BOLA/IDOR |
+| Tenant membership | Alice belongs to tenant A, not B | Cross-tenant access |
+| ABAC | `restricted` document requires matching clearance | Classification-based data leak |
+| Status | Account suspended, document locked | Using revoked or invalid privileges |
 
-Một tenant_admin vẫn có thể bị giới hạn bởi phân loại dữ liệu, trạng thái tài khoản hoặc yêu cầu xác thực mạnh. Chính sách phải nêu rõ ngoại lệ; đừng để nhánh role đặc quyền bỏ qua các ràng buộc bắt buộc.
+A `tenant_admin` can still be constrained by data classification, account state, or strong authentication requirements. Policies must state exceptions explicitly; do not let privileged role branches bypass mandatory constraints.
 
-### 5.2. Phân biệt lỗi HTTP
+### 5.2. Distinguishing HTTP errors
 
-| Trường hợp | Phản hồi thường dùng | Ý nghĩa |
+| Case | Typical response | Meaning |
 | --- | --- | --- |
-| Không có token, token sai/hết hạn | 401 Unauthorized | Chưa xác thực được principal |
-| Token hợp lệ nhưng thiếu quyền | 403 Forbidden | Đã xác thực, nhưng policy từ chối |
-| Resource không tồn tại hoặc được che khỏi caller | 404 Not Found | Không tiết lộ sự tồn tại theo hợp đồng API |
+| Missing, invalid, or expired token | `401 Unauthorized` | Principal unauthenticated |
+| Valid token but insufficient permission | `403 Forbidden` | Authenticated, but denied by policy |
+| Resource does not exist or hidden from caller | `404 Not Found` | Conceals existence per API contract |
 
-Mã HTTP chỉ là một phần của bằng chứng. Nếu server trả 403 nhưng đã cập nhật database trước đó thì vẫn là lỗi bảo mật. Nếu trả 404 nhưng response body chứa tên tài liệu hoặc owner thì vẫn rò rỉ dữ liệu.
+HTTP status codes are only part of the evidence. If a server returns `403` after already updating the database, a security flaw still exists. If it returns `404` while the response body includes the document title or owner, data still leaks.
 
-## 6. Những cách “bảo vệ” ở UI thường bị hiểu nhầm
+## 6. Commonly misunderstood UI "protections"
 
-**Ẩn menu hoặc nút:** tốt cho trải nghiệm; người dùng vẫn có thể gọi API trực tiếp. Endpoint phải kiểm tra quyền độc lập.
+**Hiding menus or buttons:** good for UX; users can still call APIs directly. Endpoints must verify permissions independently.
 
-**Disable control:** thuộc tính disabled chỉ ảnh hưởng hành vi của phần tử HTML; không chặn request được tạo bằng công cụ khác.
+**Disabling controls:** the `disabled` attribute only affects HTML element behavior; it does not block requests made with other tools.
 
-**Route guard:** ngăn điều hướng thông thường trong SPA, nhưng không bảo vệ endpoint, GraphQL resolver hoặc API version khác. Server phải bảo vệ dữ liệu được route tải.
+**Route guards:** prevent normal navigation in SPAs, but do not protect endpoints, GraphQL resolvers, or other API versions. The server must protect the data loaded by routes.
 
-**Kiểm tra role từ local storage:** người dùng có thể sửa nội dung lưu trữ. Không đọc giá trị này để quyết định quyền ở server.
+**Checking roles from local storage:** users can alter stored contents. Never read these values to make server-side authorization decisions.
 
-**Kiểm tra feature flag:** feature flag có thể bật/tắt trải nghiệm hoặc rollout. Nó không thay thế authorization policy; API vẫn phải kiểm tra quyền ngay cả khi flag đang bật.
+**Feature flag checks:** feature flags toggle UX or rollouts. They do not replace authorization policies; APIs must still verify permissions even when a flag is enabled.
 
-**Obfuscation/minification:** làm mã khó đọc hơn, không biến client thành môi trường đáng tin.
+**Obfuscation/minification:** makes code harder to read, does not turn the client into a trusted environment.
 
-**CORS:** kiểm soát một số hành vi truy cập chéo nguồn của trình duyệt. CORS không phải cơ chế phân quyền API và không ngăn người dùng gọi endpoint bằng client không phải trình duyệt.
+**CORS:** controls certain browser cross-origin behaviors. CORS is not an API authorization mechanism and does not stop users from calling endpoints with non-browser clients.
 
-**URL khó đoán:** UUID hoặc ID ngẫu nhiên làm giảm khả năng đoán định danh, nhưng không thay thế kiểm tra quyền. Nếu người dùng có được ID qua log, link chia sẻ hoặc lịch sử, API vẫn phải xác minh quyền.
+**Unpredictable URLs:** UUIDs or random IDs reduce guessability, but do not replace permission checks. If a user obtains an ID from logs, shared links, or history, the API must still verify authorization.
 
-## 7. Dùng UI gating đúng mục đích
+## 7. Using UI gating for its proper purpose
 
-Sau khi server đã định nghĩa policy, frontend có thể dùng một phần thông tin quyền để điều chỉnh trải nghiệm:
+Once the server defines the policy, the frontend may use a subset of permission information to tailor the experience:
 
 ~~~tsx
 function DocumentActions({ document, capabilities, onEdit }) {
-  // capabilities chỉ điều khiển giao diện.
-  // API vẫn kiểm tra lại quyền cho mỗi request.
+  // capabilities only control the interface.
+  // The API still re-checks permissions on every request.
   return (
     <div>
       {capabilities.canEdit && document.status !== "locked" && (
-        <button onClick={onEdit}>Chỉnh sửa</button>
+        <button onClick={onEdit}>Edit</button>
       )}
       {capabilities.canDelete && (
-        <button className="danger">Xóa</button>
+        <button className="danger">Delete</button>
       )}
     </div>
   );
 }
 ~~~
 
-capabilities có thể do server trả về sau khi áp dụng policy cho resource, hoặc được frontend suy ra từ dữ liệu đã nhận. Dù cách nào, nó vẫn có thể cũ khi role/membership thay đổi, và không phải credential. Khi request thực tế được gửi, server phải đánh giá quyền tại thời điểm xử lý. Nếu API từ chối vì quyền đã thay đổi, UI nên thông báo phù hợp và làm mới dữ liệu/capabilities.
+`capabilities` may be returned by the server after evaluating policy for the resource, or inferred by the frontend from received data. Either way, it can become stale when roles/memberships change, and it is not a credential. When an actual request arrives, the server must evaluate permissions at processing time. If the API rejects due to changed permissions, the UI should notify appropriately and refresh data/capabilities.
 
-Không gửi toàn bộ cấu trúc policy hoặc thông tin nhạy cảm xuống client chỉ để quyết định hiển thị. Chỉ trả những capability cần cho trải nghiệm; giữ logic cấp quyền có thẩm quyền ở server.
+Do not send entire policy structures or sensitive details to the client merely to decide rendering. Return only the capabilities needed for UX; keep authoritative permission logic on the server.
 
-## 8. Kiểm thử để phát hiện lỗi check chỉ ở UI
+## 8. Testing to detect UI-only check flaws
 
-### 8.1. Nguyên tắc kiểm thử
+### 8.1. Testing principles
 
-Test cần chứng minh cùng một kết quả bảo mật khi người dùng:
+Tests must demonstrate the same security outcome when a user:
 
-- Sử dụng UI bình thường.
-- Bỏ qua UI và gọi endpoint bằng HTTP client.
-- Thay documentId, tenantId, HTTP method, query, body hoặc header.
-- Sửa role/permission ở local storage hoặc state frontend.
-- Dùng token còn hiệu lực sau khi membership đã bị thu hồi (theo SLA hiệu lực quyền của hệ thống).
+- Uses the UI normally.
+- Bypasses the UI and calls the endpoint with an HTTP client.
+- Tampers with `documentId`, `tenantId`, HTTP method, query, body, or headers.
+- Modifies roles/permissions in local storage or frontend state.
+- Uses a still-valid token after membership has been revoked (per the system's permission-effective SLA).
 
-Không chỉ test nút có ẩn hay không. Test đó chỉ xác nhận UI gating. Bằng chứng quan trọng là API từ chối request trái phép và không thực hiện tác dụng nghiệp vụ.
+Do not test only whether a button is hidden. That test only verifies UI gating. Crucial evidence is that the API rejects unauthorized requests and produces no business side effects.
 
-### 8.2. Ma trận kiểm thử ví dụ
+### 8.2. Example test matrix
 
-| Principal / request | Kỳ vọng | Điều cần chứng minh |
+| Principal / request | Expectation | What to prove |
 | --- | --- | --- |
-| Alice, GET doc_A1 | 200 | Trường hợp đọc hợp lệ |
-| Bob viewer, PATCH doc_A1 | 403, DB không đổi | Bỏ qua UI không vượt RBAC |
-| Alice editor, PATCH doc_A2 của Bob | 403, DB không đổi | Kiểm tra ownership |
-| Alice tenant A, GET doc_B1 | 403 hoặc 404 theo hợp đồng | Tenant isolation |
-| Alice, gửi body {"role":"tenant_admin"} | Không tăng quyền | Không tin role từ body |
-| Alice, gửi tenantId=tenant_B | Không truy cập B | Không tin tenant từ client |
-| Token thiếu documents:write | 403 | Scope theo action |
-| Token sai chữ ký hoặc audience | 401 | Authentication độc lập |
-| UI ẩn nút nhưng gọi DELETE trực tiếp | Bị từ chối nếu thiếu quyền | API bảo vệ method riêng |
-| Membership bị vô hiệu sau khi token cấp | Bị từ chối theo SLA | Không dùng quyền cũ quá hạn |
-| Gọi list/search/export | Chỉ dữ liệu được phép | Không rò rỉ qua đường phụ |
+| Alice, `GET doc_A1` | `200` | Valid read case |
+| Bob viewer, `PATCH doc_A1` | `403`, DB unchanged | Bypassing UI does not bypass RBAC |
+| Alice editor, `PATCH` Bob's `doc_A2` | `403`, DB unchanged | Ownership verification |
+| Alice tenant A, `GET doc_B1` | `403` or `404` per contract | Tenant isolation |
+| Alice sends body `{"role":"tenant_admin"}` | No privilege escalation | Not trusting role from body |
+| Alice sends `tenantId=tenant_B` | No access to B | Not trusting tenant from client |
+| Token lacks `documents:write` | `403` | Action-level scope |
+| Token has invalid signature or audience | `401` | Independent authentication |
+| UI hides button, direct `DELETE` called | Rejected if unauthorized | API protects individual methods |
+| Membership deactivated after token issued | Rejected per SLA | No stale privilege usage beyond limit |
+| Calling list/search/export | Only authorized data | No leakage via secondary paths |
 
-### 8.3. Ví dụ test API trực tiếp
+### 8.3. Direct API test example
 
-Đoạn mã minh họa dùng Supertest và Vitest; app, tokenFor và db là fixture của dự án. Test không cần mở trình duyệt hay click nút:
+Illustrative snippet using Supertest and Vitest; `app`, `tokenFor`, and `db` are project fixtures. The test does not need to open a browser or click buttons:
 
 ~~~ts
 it("viewer cannot update a document by calling the API directly", async () => {
@@ -346,76 +346,76 @@ it("viewer cannot update a document by calling the API directly", async () => {
 });
 ~~~
 
-Token trong ví dụ có cả scope write nhưng Bob vẫn là viewer. Điều này kiểm tra rằng scope của token không thay thế RBAC. Nếu chỉ gửi token thiếu scope, API có thể trả 403 vì scope và test chưa chứng minh viewer bị chặn bởi role.
+The token in the example even includes the write scope, yet Bob remains a viewer. This verifies that token scopes do not replace RBAC. If the test sent a token without the scope, the API might return `403` due to scope alone and fail to prove the viewer is blocked by role.
 
-### 8.4. Kiểm thử dương và âm
+### 8.4. Positive and negative testing
 
-- **Dương:** người có quyền thực hiện thao tác hợp lệ; assert response, dữ liệu và audit allow.
-- **Âm:** người không có quyền gửi đúng request đó; assert response từ chối, DB không đổi và không có domain event/job không được phép.
-- **Đối chứng:** dùng cùng tài nguyên và action, chỉ thay subject hoặc một thuộc tính cần kiểm tra để biết điều kiện nào làm quyết định thay đổi.
-- **Đường thay thế:** kiểm tra GET by ID, list, search, export, batch, download, GraphQL và API version khác nếu cùng truy cập resource.
-- **Thay đổi quyền:** thay role hoặc membership ở server sau khi token đã cấp; kiểm tra cache/claim cũ theo chính sách hiệu lực đã công bố.
+- **Positive:** authorized user executes valid operation; assert response, data, and allow audit.
+- **Negative:** unauthorized user sends the exact same request; assert rejection response, unchanged DB, and no unauthorized domain events/jobs.
+- **Controlled comparison:** hold resource and action constant, varying only subject or a single attribute under test to verify which condition flips the decision.
+- **Alternative paths:** test `GET` by ID, list, search, export, batch, download, GraphQL, and other API versions accessing the same resource.
+- **Privilege changes:** alter roles or memberships on the server after token issuance; verify stale cache/claim handling against the published freshness policy.
 
-Audit DENY có thể và thường nên được ghi lại. Test phải phân biệt log kiểm toán với tác dụng nghiệp vụ: request bị chặn không được cập nhật document, tạo export job, gửi thông báo hoặc phát event thành công.
+`DENY` audits can and generally should be recorded. Tests must distinguish audit logs from business side effects: a blocked request must not update the document, enqueue an export job, send notifications, or emit a success event.
 
-## 9. Các bước sửa lỗi và phòng ngừa tái diễn
+## 9. Remediation steps and recurrence prevention
 
-1. **Liệt kê endpoint và hành động:** lập bản đồ method/route → action → resource; bao gồm API nội bộ, job nền và các endpoint export/download.
-2. **Đưa policy về server:** tạo hàm/service kiểm tra quyền dùng subject đã xác minh, action do server xác định, resource thật và context đáng tin.
-3. **Bảo vệ từng đường truy cập:** mọi handler/service thực hiện thao tác được bảo vệ đều phải qua PEP/policy. Với truy vấn danh sách, áp filter quyền ở tầng dữ liệu.
-4. **Bỏ tin dữ liệu quyền từ client:** không nhận role, owner hoặc membership từ body/query. Validate field cập nhật theo allowlist.
-5. **Xử lý thiếu thuộc tính an toàn:** không lấy được membership, tenant hoặc resource thì không cho phép; tránh fallback thành admin hoặc allow.
-6. **Giữ UI gating như hỗ trợ trải nghiệm:** ẩn/disable control theo capability đã biết, nhưng xử lý trường hợp server từ chối khi quyền thay đổi.
-7. **Viết regression test qua HTTP:** gửi request trực tiếp không qua UI cho cả role hợp lệ và không hợp lệ; assert response, DB, event và tenant isolation.
-8. **Theo dõi quyết định:** audit allow/deny có policy version, action, resource/tenant và request ID; phát hiện bất thường như một user liên tục thử ID của tenant khác.
+1. **Inventory endpoints and actions:** map method/route → action → resource; include internal APIs, background jobs, and export/download endpoints.
+2. **Move policy to the server:** build an authorization function/service using verified subject, server-determined action, authoritative resource, and trusted context.
+3. **Protect every access path:** every handler/service executing a protected operation must pass through PEP/policy. For list queries, apply permission filters at the data layer.
+4. **Stop trusting client permission data:** never accept `role`, `owner`, or `membership` from body/query. Validate updatable fields against an allowlist.
+5. **Handle missing attributes safely:** if membership, tenant, or resource cannot be loaded, deny access; avoid falling back to admin or allow.
+6. **Keep UI gating strictly for UX:** hide/disable controls per known capabilities, while handling server rejections gracefully when permissions change.
+7. **Write HTTP regression tests:** send direct requests bypassing the UI for both authorized and unauthorized roles; assert response, DB, events, and tenant isolation.
+8. **Monitor decisions:** audit allow/deny events with policy version, action, resource/tenant, and request ID; detect anomalies such as a user repeatedly probing other tenants' IDs.
 
-### Checklist review endpoint
+### Endpoint review checklist
 
-- [ ] Endpoint xác minh authentication và loại token/session.
-- [ ] Server tự xác định subject; không tin role/isAdmin từ client.
-- [ ] Server xác định action từ route/operation.
-- [ ] Resource được lấy từ nguồn tin cậy và đối chiếu tenant.
-- [ ] Membership/role hiện tại và trạng thái account được kiểm tra.
-- [ ] Scope và policy RBAC/ABAC/object-level đều được áp dụng.
-- [ ] Field cập nhật nằm trong allowlist; client không thể đổi owner/tenant trái phép.
-- [ ] Mọi nhánh lỗi đều từ chối an toàn; không có side effect trước authorization.
-- [ ] List/search/count/export/download không làm lộ tài nguyên ngoài phạm vi.
-- [ ] Integration test gọi API trực tiếp, bỏ qua UI và xác minh database.
+- [ ] Endpoint verifies authentication and token/session type.
+- [ ] Server determines subject independently; never trusts client-supplied `role`/`isAdmin`.
+- [ ] Server determines action from route/operation.
+- [ ] Resource is loaded from an authoritative source and verified against tenant.
+- [ ] Current membership/roles and account status are checked.
+- [ ] Scopes and RBAC/ABAC/object-level policies are enforced.
+- [ ] Updatable fields match an allowlist; clients cannot arbitrarily change owner/tenant.
+- [ ] All error branches fail safely; no side effects before authorization.
+- [ ] List/search/count/export/download do not leak out-of-scope resources.
+- [ ] Integration tests call APIs directly, bypassing UI, and verify database state.
 
-## 10. Bài thực hành
+## 10. Hands-on exercise
 
-**Bối cảnh:** ứng dụng quản lý tài liệu có tenant_A, tenant_B; Alice là editor tenant A, Bob là viewer tenant A và Mallory là editor tenant B. Alice sở hữu doc_A1; Bob sở hữu doc_A2; Mallory sở hữu doc_B1.
+**Context:** a document management app has `tenant_A` and `tenant_B`; Alice is an editor in `tenant_A`, Bob is a viewer in `tenant_A`, and Mallory is an editor in `tenant_B`. Alice owns `doc_A1`; Bob owns `doc_A2`; Mallory owns `doc_B1`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xây dựng UI chỉ hiển thị nút sửa cho editor và tenant admin. Ghi nhận đây là UI gating phục vụ trải nghiệm.
-2. Tạo endpoint PATCH /api/tenants/:tenantId/documents/:documentId. Ban đầu thử nghiệm với handler chỉ kiểm tra đăng nhập và quan sát kết quả khi Bob gửi request trực tiếp.
-3. Sửa backend để xác minh token, lấy membership hiện tại, tải resource từ DB và đánh giá documents:update theo role, ownership và tenant.
-4. Viết test HTTP cho Bob sửa doc_A1, Alice sửa doc_A2, Alice sửa doc_B1 và Alice sửa doc_A1. Assert đúng status, dữ liệu DB và audit.
-5. Gửi body giả mạo {"role":"tenant_admin","tenantId":"tenant_B","ownerId":"alice"}. Chứng minh các field này không làm tăng quyền hoặc đổi tenant/owner.
-6. Thử bỏ kiểm tra policy trong một bản thay đổi cục bộ và chạy lại test. Ít nhất một test phải thất bại khi backend chỉ còn kiểm tra UI hoặc authentication.
+1. Build a UI that shows the edit button only to editors and tenant admins. Note this as UX-oriented UI gating.
+2. Create `PATCH /api/tenants/:tenantId/documents/:documentId`. Initially experiment with a handler that only checks login and observe what happens when Bob sends a direct request.
+3. Fix the backend to verify the token, load current membership, fetch the resource from the DB, and evaluate `documents:update` against role, ownership, and tenant.
+4. Write HTTP tests for Bob editing `doc_A1`, Alice editing `doc_A2`, Alice editing `doc_B1`, and Alice editing `doc_A1`. Assert exact status codes, DB state, and audits.
+5. Send a forged body `{"role":"tenant_admin","tenantId":"tenant_B","ownerId":"alice"}`. Prove these fields do not escalate privileges or alter tenant/owner.
+6. Temporarily remove the policy check in a local change and re-run tests. At least one test must fail when the backend has only UI or authentication checks.
 
-**Tiêu chí đạt:** request hợp lệ được xử lý; request vượt role, ownership hoặc tenant bị từ chối; không có thay đổi DB/domain event khi bị từ chối; việc ẩn/hiện nút không ảnh hưởng kết quả bảo mật của API; test chạy độc lập với trạng thái trình duyệt.
+**Acceptance criteria:** valid requests succeed; requests exceeding role, ownership, or tenant are rejected; no DB/domain event changes occur upon rejection; button visibility has no effect on API security outcomes; tests run independently of browser state.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Viewer không thấy nút sửa. Có thể kết luận endpoint an toàn không?** Không. Cần gọi endpoint trực tiếp bằng token viewer và xác minh server từ chối, dữ liệu không thay đổi.
+**1. A viewer does not see the edit button. Can we conclude the endpoint is secure?** No. You must call the endpoint directly with a viewer token and verify the server rejects it and data remains unchanged.
 
-**2. Frontend gửi isAdmin: true trong body thì server có thể dùng không?** Không. Đây là dữ liệu do client kiểm soát. Role phải được xác định từ principal đã xác minh và nguồn membership/policy đáng tin cậy.
+**2. If the frontend sends `isAdmin: true` in the body, can the server use it?** No. That is client-controlled data. Roles must be determined from a verified principal and authoritative membership/policy sources.
 
-**3. Access token có claim role=editor đã ký hợp lệ có đủ cho mọi thao tác sửa không?** Không. API còn phải kiểm tra audience, scope, trạng thái quyền hiện tại, tenant, resource, ownership và context theo policy.
+**3. Is a validly signed access token claiming `role=editor` sufficient for all edits?** No. The API must still check audience, scope, current permission state, tenant, resource, ownership, and policy context.
 
-**4. CORS có ngăn người dùng gọi API bằng curl không?** Không. CORS là cơ chế trình duyệt; nó không thay thế authorization ở server và không ngăn client HTTP khác gọi endpoint.
+**4. Does CORS prevent users from calling an API with `curl`?** No. CORS is a browser mechanism; it does not replace server-side authorization and does not stop non-browser HTTP clients from calling endpoints.
 
-**5. API trả 403 nhưng DB đã cập nhật thì có an toàn không?** Không. Quyết định phải được thực thi trước tác dụng nghiệp vụ; test phải kiểm tra cả trạng thái dữ liệu và event/job.
+**5. Is an API secure if it returns `403` after updating the database?** No. Decisions must be enforced before business side effects; tests must verify database state and events/jobs as well.
 
-## 11. Điều cần ghi nhớ
+## 11. Takeaways
 
-Ẩn nút, disable control, route guard, feature flag và kiểm tra role bằng JavaScript chỉ điều khiển trải nghiệm trong client. Người dùng có thể bỏ qua tất cả bằng cách gọi API trực tiếp hoặc sửa request. **Mỗi endpoint và mỗi đường thực thi dữ liệu phải được bảo vệ ở server** bằng principal đã xác minh, action do server xác định, resource thật, context đáng tin và policy rõ ràng. Kiểm tra RBAC, ABAC, object-level và tenant phải được thực thi trước khi đọc/ghi; kiểm thử phải chứng minh request trái phép không tạo tác dụng nghiệp vụ. UI gating vẫn hữu ích, nhưng không bao giờ thay thế enforcement phía server.
+Hiding buttons, disabling controls, route guards, feature flags, and JavaScript role checks only control the client experience. Users can bypass all of them by calling APIs directly or tampering with requests. **Every endpoint and every data execution path must be protected on the server** using a verified principal, server-determined action, authoritative resource, trusted context, and explicit policy. RBAC, ABAC, object-level, and tenant checks must run before reading/writing; tests must prove unauthorized requests create no business side effects. UI gating remains helpful, but never replaces server-side enforcement.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — nguyên tắc kiểm tra quyền phía server, least privilege và deny by default.
-- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — lỗi truy cập đối tượng ngoài quyền.
-- [OWASP API Security Top 10 — API5:2023 Broken Function Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/) — lỗi vượt quyền chức năng.
-- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/) — hướng dẫn kiểm thử bảo mật ứng dụng web.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — principles of server-side permission checks, least privilege, and deny by default.
+- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — unauthorized object access flaws.
+- [OWASP API Security Top 10 — API5:2023 Broken Function Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/) — function-level privilege bypass flaws.
+- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/) — web application security testing methodology.

@@ -1,123 +1,123 @@
-# Non-repudiation: Chống chối bỏ trong hệ thống chữ ký số
+# Non-repudiation: Non-repudiation in digital signature systems
 
-> **Chương:** Chữ ký số  
-> **Bài:** Non-repudiation  
-> **Phạm vi module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để bảo vệ khóa an toàn.
+> **Chapter:** Digital signatures  
+> **Lesson:** Non-repudiation  
+> **Module scope:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understanding the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to protect keys securely.
 
-## 1. Non-repudiation là gì?
+## 1. What is non-repudiation?
 
-**Non-repudiation** (thường dịch là **tính chống chối bỏ** hoặc **khả năng chống phủ nhận**) là mục tiêu an ninh trong đó một hệ thống tạo ra và duy trì **bằng chứng đủ tin cậy** để một bên không thể dễ dàng phủ nhận một hành vi đã thực hiện, chẳng hạn tạo/gửi một thông điệp, ký một tài liệu hoặc nhận một thông điệp.
+**Non-repudiation** is a security objective in which a system generates and maintains **sufficiently trustworthy evidence** so a party cannot easily deny having performed an action—such as creating/sending a message, signing a document, or receiving a message.
 
-Ví dụ: một nhà cung cấp gửi hóa đơn điện tử đã ký số cho đối tác. Sau đó xảy ra tranh chấp: “Tôi chưa từng phê duyệt hóa đơn này.” Hệ thống cần cung cấp chứng cứ về **nội dung đã ký**, **khóa dùng ký**, **chủ thể được gắn với khóa**, **thời gian**, **quyền và quy trình phê duyệt**, cũng như **tính toàn vẹn** của chứng cứ từ lúc tạo đến lúc kiểm tra.
+Example: a supplier sends a digitally signed electronic invoice to a partner. Later, a dispute arises: "I never approved this invoice." The system needs to supply evidence of the **signed content**, **signing key**, **subject bound to the key**, **timing**, **permissions and approval workflow**, as well as the **integrity** of that evidence from creation to inspection.
 
-Chữ ký số là **công cụ mật mã cốt lõi** để xây dựng bằng chứng chống chối bỏ nguồn gốc. Tuy nhiên:
+Digital signatures are the **core cryptographic tool** for building origin non-repudiation evidence. However:
 
-> **Một chữ ký xác minh hợp lệ không tự chứng minh tuyệt đối rằng một con người cụ thể đã tự nguyện ký, cũng không tự xác lập hiệu lực pháp lý.** Muốn có bằng chứng mạnh cần kết hợp quản lý private key, xác minh danh tính, quy trình phê duyệt, chứng thư/PKI khi phù hợp, dấu thời gian đáng tin cậy, kiểm toán và chính sách lưu giữ.
+> **A validly verified signature does not automatically prove with certainty that a specific human voluntarily signed, nor does it automatically establish legal effect.** Strong evidence requires combining private key custody, identity verification, approval workflows, certificates/PKI where appropriate, trusted timestamps, auditing, and retention policies.
 
-Trong kỹ thuật, cụm “không thể chối bỏ” không có nghĩa một bên **bị ngăn phát biểu lời phủ nhận**. Nó nghĩa là hệ thống có khả năng cung cấp chứng cứ mà bên kiểm chứng có thể đánh giá độc lập theo mô hình tin cậy và quy tắc đã thống nhất.
+In engineering, "non-repudiable" does not mean a party is **prevented from uttering a denial**. It means the system can provide evidence that verifying parties can evaluate independently under an agreed trust model and rules.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt non-repudiation với **authentication**, **integrity**, **confidentiality** và **authorization**.
-2. Giải thích tại sao chữ ký bất đối xứng hỗ trợ chống chối bỏ tốt hơn HMAC trong nhiều kịch bản.
-3. Phân tích vai trò của **private signing key**, **public key**, chứng thư, chuỗi tin cậy, trạng thái thu hồi và dấu thời gian.
-4. Xây dựng **chuỗi bằng chứng (evidence chain)** cho một sự kiện ký tài liệu.
-5. Viết ví dụ Java 17 với Ed25519 để ký/xác minh **đúng các byte và ngữ cảnh** của một thông điệp.
-6. Xây dựng chính sách KMS/HSM, phân quyền, rotation, thu hồi, lưu trữ chứng cứ và phản ứng với tranh chấp.
-7. Nhận diện những trường hợp chữ ký đúng về mật mã nhưng không đủ chứng minh hành động nghiệp vụ.
+1. Distinguish non-repudiation from **authentication**, **integrity**, **confidentiality**, and **authorization**.
+2. Explain why asymmetric signatures support non-repudiation better than HMAC in many scenarios.
+3. Analyze the roles of the **private signing key**, **public key**, certificates, trust chains, revocation status, and timestamps.
+4. Build an **evidence chain** for a document signing event.
+5. Write a Java 17 example with Ed25519 to sign/verify **the exact bytes and context** of a message.
+6. Establish policies for KMS/HSM, authorization, rotation, revocation, evidence archiving, and dispute response.
+7. Identify cases where a signature is cryptographically valid yet insufficient to prove a business action.
 
 ---
 
-## 2. Bốn câu hỏi an ninh thường bị nhầm
+## 2. Four security questions often confused
 
-| Thuộc tính | Câu hỏi | Cơ chế điển hình | Chưa tự bảo đảm điều gì? |
+| Property | Question | Typical mechanisms | What it does not guarantee alone? |
 |---|---|---|---|
-| **Integrity (toàn vẹn)** | Nội dung có bị chỉnh sửa mà không được phát hiện không? | MAC, chữ ký số, AEAD. | Ai đã đồng ý hoặc được phép thao tác. |
-| **Authentication (xác thực)** | Đối tượng đang giao tiếp, hoặc khóa tạo bằng chứng, có đúng với danh tính kỳ vọng không? | Challenge–response, chứng thư, mTLS, chữ ký số. | Hành vi cụ thể có được phê duyệt về nghiệp vụ không. |
-| **Authorization (phân quyền)** | Chủ thể có được phép thực hiện hành động trên tài nguyên không? | IAM, RBAC/ABAC, chính sách nghiệp vụ. | Hành vi thực sự đã xảy ra và được lưu bằng chứng bền vững. |
-| **Non-repudiation (chống chối bỏ)** | Sau này có đủ chứng cứ đáng tin để đối chiếu việc đã ký/gửi/nhận hoặc một hành vi xác định không? | Chữ ký số, định danh, thời gian tin cậy, audit và chuỗi chứng cứ. | Bằng chứng luôn có hiệu lực pháp lý trong mọi hoàn cảnh. |
-| **Confidentiality (bí mật)** | Bên không có quyền có đọc được dữ liệu không? | AES-GCM, TLS, envelope encryption. | Ai đã ký hay chấp thuận tài liệu. |
+| **Integrity** | Has the content been modified without detection? | MAC, digital signature, AEAD. | Who consented or was authorized to act. |
+| **Authentication** | Does the communicating entity, or the key producing evidence, match the expected identity? | Challenge–response, certificates, mTLS, digital signatures. | Whether a specific action was business-approved. |
+| **Authorization** | Is the subject permitted to perform the action on the resource? | IAM, RBAC/ABAC, business policies. | Whether the action actually occurred and was preserved as durable evidence. |
+| **Non-repudiation** | Later, is there sufficient trusted evidence to corroborate signing/sending/receiving or a specific action? | Digital signatures, identification, trusted time, audit, and evidence chain. | That evidence always holds legal force under all circumstances. |
+| **Confidentiality** | Can unauthorized parties read the data? | AES-GCM, TLS, envelope encryption. | Who signed or approved the document. |
 
-Một tài liệu có chữ ký số **vẫn có thể đọc công khai** vì chữ ký không phải mã hóa. Nếu cần bí mật, phải mã hóa riêng bằng cơ chế phù hợp. Ngược lại, một tệp đã mã hóa AES-GCM đúng vẫn không tự chứng minh một tổ chức cụ thể đã ký nó.
+A digitally signed document **can still be publicly readable** because signing is not encryption. If confidentiality is needed, encrypt separately with an appropriate mechanism. Conversely, a properly AES-GCM encrypted file still does not prove a specific organization signed it.
 
-### Ví dụ ba khẳng định khác nhau
+### Example of three distinct claims
 
 ```text
-1. "Các byte hóa đơn không đổi từ lúc ký."
-   -> Kiểm tra chữ ký trên chính tài liệu đã ký.
+1. "The invoice bytes have not changed since signing."
+   -> Check the signature over the signed document itself.
 
-2. "Chữ ký hợp lệ dưới public key gắn với Công ty A."
-   -> Xác minh chữ ký + nguồn public key/chứng thư đáng tin.
+2. "The signature is valid under a public key bound to Company A."
+   -> Verify signature + trusted public key/certificate source.
 
-3. "Đại diện có thẩm quyền của Công ty A đã chủ động phê duyệt."
-   -> Cần bằng chứng bổ sung: định danh người ký, quyền đại diện,
-      xác nhận ý chí, quy trình ký, thiết bị/khóa và chứng cứ vận hành.
+3. "An authorized representative of Company A actively approved."
+   -> Requires extra evidence: signer identification, representative authority,
+      confirmation of intent, signing workflow, device/key, and operational evidence.
 ```
 
-Ba khẳng định không đồng nhất. Sai lầm phổ biến là từ câu (1) nhảy thẳng đến câu (3).
+These three claims are not identical. A common error is jumping straight from (1) to (3).
 
-## 3. Những dạng bằng chứng chống chối bỏ
+## 3. Types of non-repudiation evidence
 
-Non-repudiation không chỉ có một loại. Trong hệ thống gửi tài liệu, giao dịch hoặc trao đổi liên thông, có thể quan tâm:
+Non-repudiation comes in more than one form. In document delivery, transaction, or interoperable exchange systems, you may care about:
 
-| Dạng bằng chứng | Sự kiện cần chứng minh | Ví dụ |
+| Evidence type | Event to prove | Example |
 |---|---|---|
-| **Non-repudiation of origin** | Một thông điệp/tài liệu có nguồn phát hành được gắn với một thực thể nhất định. | Bên phát hành ký hóa đơn bằng khóa ký đã được xác thực. |
-| **Non-repudiation of submission** | Một thông điệp đã được nộp cho hệ thống tiếp nhận. | Cổng nhận ký/ghi biên nhận nộp hồ sơ. |
-| **Non-repudiation of delivery** | Thông điệp đã được chuyển đến điểm nhận được xác định. | Dịch vụ chuyển phát tạo chứng cứ phát tài liệu. |
-| **Non-repudiation of receipt** | Bên nhận đã nhận hoặc xác nhận nhận thông điệp theo giao thức. | Bên nhận ký một receipt chứa hash tài liệu và ID giao dịch. |
+| **Non-repudiation of origin** | A message/document has an issuing origin bound to a specific entity. | Issuer signs an invoice using an authenticated signing key. |
+| **Non-repudiation of submission** | A message was submitted to an intake system. | Intake gateway signs/records a filing submission receipt. |
+| **Non-repudiation of delivery** | The message reached the designated delivery point. | Delivery service creates document delivery evidence. |
+| **Non-repudiation of receipt** | The recipient received or acknowledged receiving the message per protocol. | Recipient signs a receipt containing document hash and transaction ID. |
 
-**Không được suy ra bằng chứng nhận từ một chữ ký của bên gửi.** Chữ ký của A trên tài liệu chỉ là một thành phần bằng chứng về nguồn phát hành. Muốn chứng minh B đã nhận, thường cần **biên nhận đáng tin cậy từ B** hoặc một bên dịch vụ tin cậy theo quy trình đã thống nhất.
+**Do not infer proof of receipt from the sender's signature.** A's signature on a document is only a component of evidence regarding origin. Proving B received it usually requires a **trusted receipt from B** or a trusted delivery service under an agreed workflow.
 
-### Ví dụ: giao dịch có hai chữ ký
+### Example: two-signature transaction
 
 ```mermaid
 sequenceDiagram
-    participant A as Bên A: người gửi
-    participant B as Bên B: người nhận
-    participant Store as Kho chứng cứ
-    A->>A: Tạo tài liệu D và ký SigA(D, context)
+    participant A as Party A: sender
+    participant B as Party B: recipient
+    participant Store as Evidence Store
+    A->>A: Create document D and sign SigA(D, context)
     A->>B: D + SigA + metadata
-    B->>B: Kiểm tra SigA và ngữ cảnh
-    B->>B: Tạo receipt R có hash(D), transactionId, thời điểm
+    B->>B: Check SigA and context
+    B->>B: Create receipt R with hash(D), transactionId, time
     B->>A: R + SigB(R)
-    A->>Store: Lưu D, SigA, R, SigB và bằng chứng xác minh
-    B->>Store: Lưu bản ghi nhận và chứng cứ tương ứng
+    A->>Store: Store D, SigA, R, SigB, and verification evidence
+    B->>Store: Store receipt record and corresponding evidence
 ```
 
-Trong thiết kế này:
+In this design:
 
-- Chữ ký của A hỗ trợ bằng chứng nguồn gốc tài liệu.
-- Chữ ký của B trên receipt hỗ trợ bằng chứng nhận.
-- Việc B **đọc, hiểu hoặc đồng ý với mọi điều khoản** không tự suy ra chỉ từ việc gửi receipt; phải quy định rõ ý nghĩa pháp lý/nghiệp vụ của hành động xác nhận.
+- A's signature supports evidence of document origin.
+- B's signature on the receipt supports evidence of receipt.
+- That B **read, understood, or agreed to all terms** does not follow automatically from sending a receipt; the legal/business meaning of the acknowledgment action must be explicitly specified.
 
 ---
 
-## 4. Chữ ký số tạo bằng chứng như thế nào?
+## 4. How do digital signatures create evidence?
 
-Chữ ký số sử dụng một **cặp khóa bất đối xứng**:
+Digital signatures use an **asymmetric key pair**:
 
-- **Private signing key:** khóa riêng của bên ký, phải được giữ kín và kiểm soát quyền sử dụng.
-- **Public verification key:** khóa công khai tương ứng; bên kiểm tra có thể dùng để xác minh.
-- **Signature:** kết quả của thuật toán ký trên các byte được xác định rõ.
-- **Signed message/document:** dữ liệu được ràng buộc bởi chữ ký; thay đổi dữ liệu thường làm xác minh thất bại.
+- **Private signing key:** signer's private key; must be kept secret and access-controlled.
+- **Public verification key:** corresponding public key; verifiers can use it to validate.
+- **Signature:** output of the signing algorithm over precisely defined bytes.
+- **Signed message/document:** data bound by the signature; modifying the data usually causes verification to fail.
 
 ```mermaid
 flowchart LR
-    D["Tài liệu và ngữ cảnh ký"] --> S["Sign bằng private key"]
-    P["Private key của bên ký"] --> S
+    D["Document and signing context"] --> S["Sign with private key"]
+    P["Signer's private key"] --> S
     S --> Sig["Signature"]
-    D --> V["Verify bằng public key"]
+    D --> V["Verify with public key"]
     Sig --> V
-    Pub["Public key đã xác thực"] --> V
-    V --> R{"Hợp lệ?"}
-    R -->|Có| E["Đánh giá danh tính, quyền, thời gian và chứng cứ"]
-    R -->|Không| Reject["Từ chối"]
+    Pub["Authenticated public key"] --> V
+    V --> R{"Valid?"}
+    R -->|Yes| E["Assess identity, permissions, time, and evidence"]
+    R -->|No| Reject["Reject"]
 ```
 
-Một công thức khái niệm:
+A conceptual formula:
 
 \[
 \sigma \leftarrow \operatorname{Sign}(sk,m)
@@ -126,234 +126,234 @@ Một công thức khái niệm:
 \operatorname{Verify}(pk,m,\sigma)\in\{\mathrm{true},\mathrm{false}\}
 \]
 
-`m` phải là **đúng chuỗi byte** của dữ liệu và ngữ cảnh theo giao thức. Không đủ để một bên ký “ý nghĩa của JSON” còn bên kia kiểm tra JSON được serialize lại theo thứ tự khác, hoặc ký một file trước khi phần mềm chỉnh sửa metadata của file đó.
+`m` must be the **exact byte sequence** of the data and context per protocol. It is insufficient for one party to sign "the meaning of JSON" while the other verifies JSON re-serialized in another order, or to sign a file before software modifies that file's metadata.
 
-### 4.1. Tại sao bất đối xứng có ích cho chống chối bỏ?
+### 4.1. Why does asymmetry help non-repudiation?
 
-Khác với HMAC, việc biết **public verification key** không cho phép bên kiểm tra tạo chữ ký hợp lệ dưới private key tương ứng, khi thuật toán an toàn và khóa không bị lộ. Do đó, nhiều bên có thể xác minh mà không phải chia sẻ bí mật có quyền ký.
+Unlike HMAC, knowing the **public verification key** does not let the verifier create valid signatures under the corresponding private key, assuming the algorithm is secure and the key has not leaked. Thus, multiple parties can verify without sharing a secret capable of signing.
 
-Nhưng **không phải mọi bằng chứng chữ ký đều quy được đến một con người**:
+However, **not every signature evidence points to an individual human**:
 
-- Nếu toàn bộ bộ phận cùng có quyền `Sign` bằng một khóa, không thể từ chữ ký đơn độc biết nhân viên nào đã kích hoạt.
-- Nếu private key bị đánh cắp, người khác có thể tạo chữ ký hợp lệ.
-- Nếu server ký tự động theo request có quyền quá rộng, chữ ký có thể hợp lệ mà người đại diện không hề thấy tài liệu.
-- Nếu public key bị tráo, verifier có thể kiểm tra chữ ký do kẻ tấn công tạo.
-- Nếu thời điểm ký không đáng tin, khó kết luận chữ ký đã được tạo trước khi khóa bị thu hồi hoặc trước khi chứng thư hết hạn.
+- If an entire department shares permission to call `Sign` with one key, the signature alone cannot tell which employee triggered it.
+- If a private key is stolen, someone else can create valid signatures.
+- If a server signs automatically on requests with overly broad access, a signature can be valid without a representative ever seeing the document.
+- If the public key is substituted, the verifier might check signatures created by an attacker.
+- If signing time is untrusted, it is hard to conclude the signature existed before key revocation or certificate expiration.
 
-### 4.2. HMAC có cung cấp non-repudiation không?
+### 4.2. Does HMAC provide non-repudiation?
 
-Một MAC với shared secret `K` có thể xác thực thông điệp **theo bên biết K**, nhưng hai phía cùng biết K thường **đều tạo được MAC hợp lệ**. Vì vậy HMAC một mình **không cung cấp bằng chứng có thể kiểm chứng độc lập rằng chỉ bên A đã tạo tag** nếu bên B cũng giữ khóa.
+A MAC with shared secret `K` authenticates a message **to parties knowing `K`**, yet both sides knowing `K` can normally **both generate valid MACs**. Hence HMAC alone **cannot provide independently verifiable proof that only party A created the tag** if party B also holds the key.
 
-Đối với giao tiếp nội bộ có chung vùng tin cậy, HMAC có thể đủ để xác thực request và kiểm tra toàn vẹn; non-repudiation mạnh hơn có thể cần chữ ký riêng theo chủ thể và chuỗi chứng cứ. Không dùng HMAC như một “chữ ký số” trong văn bản có yêu cầu kiểm chứng bởi bên thứ ba nếu không có hệ thống chứng cứ và quy ước khác làm cơ sở.
+For internal communications sharing a trust boundary, HMAC may suffice to authenticate requests and check integrity; stronger non-repudiation may require per-subject signatures and an evidence chain. Do not use HMAC as a "digital signature" in records requiring third-party verification without another evidence system and agreement as a basis.
 
-### 4.3. Chữ ký số khác chữ ký điện tử
+### 4.3. Digital signatures vs. electronic signatures
 
-“Chữ ký điện tử” là khái niệm rộng trong nhiều hệ thống/pháp luật; có thể là một thao tác chấp thuận, quy trình xác thực hoặc phương thức điện tử khác. “Chữ ký số” thường chỉ cơ chế mật mã bất đối xứng tạo và xác minh signature.
+"Electronic signature" is a broad concept in many systems/laws; it may be an approval action, authentication workflow, or other electronic method. "Digital signature" typically refers to the asymmetric cryptographic mechanism that creates and verifies signatures.
 
-Một hình ảnh chữ ký dán vào PDF, checkbox “Tôi đồng ý” hoặc OTP **không tự trở thành chữ ký số mật mã**. Ngược lại, chữ ký số xác minh được về mặt thuật toán **không tự bảo đảm tất cả điều kiện công nhận theo luật áp dụng**. Cần tra cứu quy định pháp lý, hợp đồng và tiêu chuẩn tin cậy tương ứng khi triển khai thực tế.
+A pasted signature image in a PDF, an "I agree" checkbox, or an OTP **does not automatically become a cryptographic digital signature**. Conversely, an algorithmically verifiable digital signature **does not guarantee all recognition conditions under applicable law**. Consult relevant legal regulations, contracts, and trust standards when deploying in production.
 
-## 5. Điều kiện để bằng chứng chữ ký có sức thuyết phục
+## 5. Conditions for persuasive signature evidence
 
-Hãy đặt câu hỏi: nếu xảy ra tranh chấp **sau 5 năm**, hệ thống phải đưa ra được những gì?
+Ask: if a dispute arises **5 years later**, what must the system be able to produce?
 
-### 5.1. Nội dung gốc và phạm vi đã ký
+### 5.1. Original content and signed scope
 
-- Chính xác byte nào đã được ký?
-- Người ký có biết phiên bản và nội dung được trình bày hay không?
-- Có bao gồm phụ lục, file đính kèm, trường biểu mẫu, metadata quan trọng không?
-- Một số trường có thể thay đổi **sau khi ký** theo format tài liệu không?
-- Có thể tái tạo bản hiển thị mà người ký đã xem hay không?
+- Which exact bytes were signed?
+- Did the signer see the rendered version and content?
+- Were appendices, attachments, form fields, and critical metadata included?
+- Can certain fields change **after signing** per the document format?
+- Can the exact visual presentation viewed by the signer be reconstructed?
 
-Với PDF, các tiêu chuẩn chữ ký của định dạng có cơ chế chọn byte range; việc tùy ý sửa file sau ký có thể làm hỏng hoặc thay đổi ý nghĩa chữ ký. Nếu cần kiểm tra lâu dài, nên dùng thư viện hỗ trợ chuẩn chữ ký tài liệu thay vì tự định nghĩa một cấu trúc PDF không tương thích.
+With PDF, format signature standards provide byte-range selection mechanisms; arbitrarily editing a file after signing can break or alter signature meaning. For long-term verification, use libraries supporting standard document signature profiles rather than inventing an incompatible PDF structure.
 
-### 5.2. Khóa xác minh và danh tính chủ thể
+### 5.2. Verification key and subject identity
 
-Một `PublicKey` chỉ chứa thông số toán học. Để khẳng định chữ ký gắn với tổ chức/người ký, cần bằng chứng ánh xạ:
+A `PublicKey` contains only mathematical parameters. To assert a signature ties to an organization/signer, mapping evidence is needed:
 
-- Chứng thư số liên kết public key với danh tính theo chính sách của tổ chức cấp chứng thư.
-- Chuỗi chứng thư tới một **trust anchor** được chấp nhận.
-- Thời hạn chứng thư, mục đích sử dụng khóa và các extension có liên quan.
-- Thông tin xác minh chứng thư và trạng thái thu hồi.
-- Bằng chứng về quy trình cấp phát, đăng ký và quyền sử dụng private key.
+- Digital certificate linking the public key to an identity under the certificate issuer's policy.
+- Certificate chain to an accepted **trust anchor**.
+- Certificate validity period, key usage purpose, and relevant extensions.
+- Certificate verification info and revocation status.
+- Evidence of provisioning, registration, and private key usage permissions.
 
-**Chứng thư hợp lệ chỉ là một mắt xích.** Cần đánh giá bên cấp chứng thư, chính sách trust và mức bảo đảm định danh phù hợp với nghiệp vụ.
+**A valid certificate is only one link.** Evaluate the issuing CA, trust policy, and identity assurance level matching the business need.
 
-### 5.3. Kiểm soát private key
+### 5.3. Private key custody
 
-Một private key xuất được rồi chia sẻ trên nhiều máy thường tạo bằng chứng yếu hơn khóa được kiểm soát trong **KMS/HSM**, khi những bên khác có thể sử dụng cùng khóa.
+An exportable private key shared across multiple machines generally yields weaker evidence than a key controlled inside **KMS/HSM**, where other parties could use the same key.
 
-Cần hỏi:
+Questions to ask:
 
-- Ai tạo private key và ở đâu?
-- Private key có thể xuất ra dưới dạng raw bytes không?
-- Ai có thể yêu cầu ký, với quyền nào?
-- Có yêu cầu xác thực mạnh hoặc phê duyệt riêng cho từng lần ký không?
-- Dữ liệu nào được hiển thị để người ký phê duyệt?
-- Hệ thống có ghi nhận request, danh tính, kết quả, mốc thời gian và băm tài liệu không?
-- Nếu workload hay nhân viên có quyền ký bị chiếm quyền, làm sao phát hiện và thu hồi?
+- Who generated the private key and where?
+- Can the private key be exported as raw bytes?
+- Who can request signing, and under what permissions?
+- Is strong authentication or per-signing approval required?
+- What data is displayed for the signer to approve?
+- Does the system record request, identity, outcome, timestamp, and document hash?
+- If a workload or employee with signing rights is compromised, how is it detected and revoked?
 
-**Non-exportable key** làm giảm rủi ro sao chép bí mật nhưng không ngăn lạm dụng API `Sign` khi attacker có quyền. HSM không thể tự kết luận người ký đã đọc và đồng ý với nội dung.
+**Non-exportable keys** reduce secret-copying risk yet do not stop `Sign` API abuse when an attacker gains permissions. An HSM cannot verify on its own that the signer read and consented to the content.
 
-### 5.4. Bằng chứng thời gian
+### 5.4. Time evidence
 
-Chữ ký thường có trường thời gian do ứng dụng hoặc người gửi khai báo. Trường đó có thể được ký để chống sửa, nhưng **không tự chứng minh thời gian là đúng**.
+Signatures often include a time field declared by the application or sender. That field can be signed against tampering, yet **it does not prove the clock was accurate**.
 
-Ví dụ:
+Example:
 
 ```text
 claimedSigningTime = 2026-11-28T08:30:00Z
 ```
 
-Nếu bên ký kiểm soát đồng hồ, họ có thể ký một thời gian sai. Khi thời gian có ý nghĩa quan trọng, sử dụng **trusted timestamp** (dấu thời gian từ dịch vụ đáng tin cậy) với chính sách và cơ chế xác minh phù hợp, ví dụ theo RFC 3161. Dấu thời gian có thể gắn với hash của signature hoặc dữ liệu chứng cứ theo định dạng được quy định, giúp chứng minh một giá trị đã tồn tại **không muộn hơn** một mốc thời gian đã được chứng nhận.
+If the signer controls the clock, they can sign a false time. When timing is critical, use a **trusted timestamp** (timestamp from a trusted authority) with appropriate policy and verification mechanisms, such as RFC 3161. A timestamp binds to the hash of the signature or evidence data per specified format, proving a value existed **no later than** a certified point in time.
 
-Đừng nhầm dấu thời gian đáng tin cậy với timestamp nằm trong JSON/header do client tự gửi.
+Never confuse a trusted timestamp with a timestamp sitting inside client-supplied JSON/headers.
 
-### 5.5. Chứng cứ có khả năng kiểm tra lâu dài
+### 5.5. Evidence verifiable over the long term
 
-Một chữ ký ký hôm nay có thể cần được xác minh nhiều năm sau. Khi đó:
+A signature created today may need verification years later. By then:
 
-- Chứng thư có thể hết hạn.
-- CA có thể thay đổi hoặc ngừng hoạt động.
-- URL OCSP/CRL có thể không còn truy cập được.
-- Thuật toán có thể trở nên yếu theo thời gian.
-- Khóa có thể đã bị thu hồi hoặc bị nghi ngờ lộ.
-- Dịch vụ lưu trữ chứng cứ có thể bị sửa/xóa.
+- Certificates may have expired.
+- CAs may have changed or ceased operations.
+- OCSP/CRL URLs may no longer be reachable.
+- Algorithms may have weakened over time.
+- Keys may have been revoked or suspected of compromise.
+- Evidence storage services may have suffered tampering/deletion.
 
-Giải pháp là **lưu chứng cứ tại thời điểm thích hợp**, có quy trình xác minh/archival/renewal và định dạng phục vụ xác minh lâu dài. Không thể chỉ lưu `(document, signature)` rồi cho rằng 10 năm sau sẽ luôn xác minh đủ ngữ cảnh.
+The solution is **collecting evidence at the right time**, with verification/archival/renewal workflows and formats suited for long-term validation. You cannot merely store `(document, signature)` and assume full context will still be verifiable 10 years later.
 
 ---
 
-## 6. PKI và chứng thư: từ chữ ký hợp lệ đến danh tính đáng tin
+## 6. PKI and certificates: from valid signature to trusted identity
 
-### 6.1. Chuỗi tin cậy của chứng thư
+### 6.1. Certificate trust chain
 
-Một chứng thư X.509 có thể chứa public key, subject, issuer, serial number, thời hạn, thông tin thuật toán, key usage và các extension. Để tin chứng thư, ứng dụng cần xây dựng và kiểm tra chuỗi tin cậy phù hợp:
+An X.509 certificate can hold a public key, subject, issuer, serial number, validity period, algorithm info, key usage, and extensions. To trust a certificate, the application must construct and validate an appropriate trust chain:
 
 ```mermaid
 flowchart TB
-    Root["Trust anchor được cấu hình tin cậy"] --> Intermediate["Intermediate CA certificate"]
-    Intermediate --> End["Chứng thư của người/tổ chức ký"]
-    End --> Pub["Public key dùng Verify"]
-    Evidence["Signature + tài liệu"] --> Verify["Kiểm tra chữ ký"]
+    Root["Configured trusted trust anchor"] --> Intermediate["Intermediate CA certificate"]
+    Intermediate --> End["Signer person/organization certificate"]
+    End --> Pub["Public key used for Verify"]
+    Evidence["Signature + document"] --> Verify["Verify signature"]
     Pub --> Verify
-    Verify --> Decision["Đánh giá policy và chứng cứ"]
+    Verify --> Decision["Evaluate policy and evidence"]
 ```
 
-**Thứ tự kiểm tra khái niệm:**
+**Conceptual verification order:**
 
-1. Chọn trust anchor tin cậy theo chính sách, không tự tin bất kỳ root certificate nào do gói gửi kèm.
-2. Kiểm tra chuỗi chứng thư và chữ ký chứng thư.
-3. Kiểm tra thời hạn phù hợp với **mốc thời gian đánh giá**, cùng các điều kiện của policy.
-4. Kiểm tra mục đích dùng khóa, ví dụ `digitalSignature` và các yêu cầu `extendedKeyUsage` nếu chính sách/loại chứng thư quy định.
-5. Kiểm tra tình trạng thu hồi bằng CRL/OCSP hoặc bằng chứng lịch sử đáng tin, theo chính sách.
-6. Kiểm tra thuật toán/độ dài khóa đủ mạnh.
-7. Liên kết danh tính trong chứng thư với **đúng chủ thể nghiệp vụ** mà hệ thống cần xác minh.
-8. Kiểm tra signature trên **chính nội dung** với public key đã tin cậy.
+1. Select a policy-trusted trust anchor; never blindly trust any root certificate bundled in the packet.
+2. Validate the certificate chain and certificate signatures.
+3. Check validity period against the **evaluation timestamp**, along with policy conditions.
+4. Check key usage, e.g., `digitalSignature`, and `extendedKeyUsage` requirements if specified by policy/certificate type.
+5. Check revocation status via CRL/OCSP or trusted historical evidence, per policy.
+6. Check that algorithm/key length is sufficiently strong.
+7. Match the identity in the certificate with the **exact business subject** the system needs to verify.
+8. Verify the signature over the **exact content** with the trusted public key.
 
-**Lưu ý:** Java `Signature.verify(...)` **không tự kiểm tra** các bước PKI này.
+**Note:** Java `Signature.verify(...)` **does not automatically run** these PKI steps.
 
-### 6.2. Chứng thư hết hạn và bị thu hồi có khác nhau?
+### 6.2. Do expired and revoked certificates differ?
 
-Có. Chứng thư hết hạn có nghĩa thời gian hiệu lực công bố đã kết thúc; chứng thư bị thu hồi là một trạng thái có thể chỉ ra khóa hoặc quan hệ chứng nhận không còn được chấp nhận theo chính sách.
+Yes. An expired certificate means its published validity period has ended; a revoked certificate is a status indicating the key or certification relationship is no longer accepted under policy.
 
-Để đánh giá một chữ ký trong quá khứ, không thể đơn giản nói: “Chứng thư hết hạn hôm nay, nên mọi chữ ký trước đây đều vô hiệu.” Cần có bằng chứng đáng tin về thời điểm ký và chính sách xác minh lịch sử.
+To evaluate a past signature, one cannot simply say: "The certificate expired today, so all prior signatures are invalid." Trusted evidence of signing time and a historical validation policy are required.
 
-Ngược lại, cũng **không thể** chỉ dựa vào trường thời gian do người ký tự khai để nói chữ ký chắc chắn được tạo trước thời điểm thu hồi. Cần hiểu lý do thu hồi, mốc tin cậy, chứng cứ thu hồi và quy tắc áp dụng.
+Conversely, one **also cannot** rely solely on a signer's self-declared time field to claim a signature was definitely created before revocation. Understand the revocation reason, trust anchors, revocation evidence, and applicable rules.
 
-### 6.3. OCSP/CRL và long-term validation
+### 6.3. OCSP/CRL and long-term validation
 
-- **CRL (Certificate Revocation List):** danh sách chứng thư bị thu hồi do CA phát hành theo cơ chế được quy định.
-- **OCSP (Online Certificate Status Protocol):** giao thức truy vấn trạng thái chứng thư.
-- **LTV (Long-Term Validation):** cách lưu/đánh giá chữ ký cùng chứng cứ cần thiết để phục vụ xác minh về sau, tùy chuẩn tài liệu và chính sách.
+- **CRL (Certificate Revocation List):** list of revoked certificates issued by a CA per specified mechanism.
+- **OCSP (Online Certificate Status Protocol):** protocol for querying certificate status.
+- **LTV (Long-Term Validation):** method for storing/evaluating signatures alongside necessary evidence for later verification, per document standard and policy.
 
-Đối với PDF, có các profile/cấu trúc phục vụ kiểm tra lâu dài như **PAdES**; với định dạng XML có **XAdES**; với CMS có **CAdES**. Sử dụng thư viện/tiêu chuẩn phù hợp nếu cần xuất tài liệu có thể được nhiều bên kiểm tra độc lập. Một ví dụ Java gọi `Signature` đơn thuần không tự tạo ra PAdES/XAdES/CAdES.
+For PDF, there are long-term validation profiles/structures such as **PAdES**; for XML, **XAdES**; for CMS, **CAdES**. Use appropriate libraries/standards when producing documents for independent multi-party verification. A plain Java example calling `Signature` does not produce PAdES/XAdES/CAdES automatically.
 
-### 6.4. Đừng tin chứng thư chỉ vì gói tin mang theo nó
+### 6.4. Never trust a certificate merely because the packet carries it
 
-Kẻ tấn công có thể tự tạo một cặp khóa và chứng thư tự ký rồi gửi kèm chữ ký. Nếu verifier chỉ gọi:
+An attacker can generate a key pair and self-signed certificate and attach it to the signature. If the verifier simply calls:
 
 ```text
 verify(publicKeyFromUntrustedPacket, message, signature)
 ```
 
-thì kết quả có thể là `true` — nhưng chỉ chứng minh message được ký bởi khóa **do chính gói tin cung cấp**. Điều đó không chứng minh khóa thuộc tổ chức mà gói tin tự tuyên bố.
+the result can be `true`—yet it only proves the message was signed by the key **supplied by that packet itself**. That does not prove the key belongs to the organization the packet claims.
 
-Phải xác thực public key/chứng thư bằng một nguồn tin cậy **ngoài gói tin không đáng tin** hoặc chuỗi trust được kiểm tra đúng.
+Public keys/certificates must be authenticated against a trusted source **outside the untrusted packet** or via a properly validated trust chain.
 
 ---
 
-## 7. Chuỗi bằng chứng (evidence chain) cho non-repudiation
+## 7. Evidence chain for non-repudiation
 
-Một bằng chứng có sức thuyết phục thường là **tập hợp hiện vật và sự kiện**, không chỉ một mảng byte chữ ký.
+Persuasive evidence is typically a **collection of artifacts and events**, not just a signature byte array.
 
-| Thành phần | Cần lưu gì? | Giá trị chứng minh |
+| Component | What to store? | Evidentiary value |
 |---|---|---|
-| **Tài liệu/bản thông điệp chính xác** | Byte gốc, định dạng, version và hash để lập chỉ mục. | Xác định nội dung đã được ký. |
-| **Signature** | Byte chữ ký, thuật toán, key ID, tham số, phiên bản. | Kiểm tra ràng buộc mật mã với nội dung. |
-| **Public key/chứng thư và chain** | Chứng thư và metadata nguồn tin cậy, chuỗi liên quan. | Liên kết khóa với danh tính được công nhận trong mô hình. |
-| **Bằng chứng thời gian** | Timestamp token/attestation theo dịch vụ tin cậy, ID giao dịch. | Đánh giá thứ tự và thời điểm tồn tại của chữ ký/chứng cứ. |
-| **Bằng chứng thu hồi** | OCSP/CRL hoặc snapshot có thể xác minh theo chính sách. | Xác minh trạng thái chứng thư tại thời điểm có liên quan. |
-| **Bằng chứng phê duyệt** | Identity session, bước xác thực mạnh, phê duyệt, phiên bản nội dung hiển thị. | Hỗ trợ chứng minh hành vi có chủ ý của chủ thể. |
-| **Audit vận hành** | Ai gọi `Sign`, lúc nào, nguồn nào, kết quả, policy/grant liên quan. | Hỗ trợ điều tra sự kiện và khả năng lạm dụng khóa. |
-| **Chứng cứ lưu giữ** | Log chống sửa, hash chain/đóng dấu nếu áp dụng, lịch sử chuyển lưu trữ. | Đánh giá tính toàn vẹn từ thời điểm tạo đến khi tranh chấp. |
+| **Exact document/message** | Original bytes, format, version, and hash for indexing. | Establishes what content was signed. |
+| **Signature** | Signature bytes, algorithm, key ID, parameters, version. | Verifies cryptographic binding to content. |
+| **Public key/certificate and chain** | Certificates, trusted source metadata, and related chain. | Links key to recognized identity in the model. |
+| **Time evidence** | Timestamp token/attestation from trusted service, transaction ID. | Evaluates order and existence time of signature/evidence. |
+| **Revocation evidence** | OCSP/CRL or verifiable snapshot per policy. | Verifies certificate status at relevant time. |
+| **Approval evidence** | Identity session, strong auth step, approval, rendered content version. | Supports proving intentional act by subject. |
+| **Operational audit** | Who called `Sign`, when, from where, outcome, related policy/grant. | Supports investigating events and potential key abuse. |
+| **Preservation evidence** | Tamper-evident logs, hash chains/seals if applied, storage migration history. | Evaluates integrity from creation to dispute. |
 
-Một **hash tài liệu** hỗ trợ đối chiếu nội dung, nhưng bản thân hash không đủ chứng minh danh tính hay thời gian. Một audit log dạng text tự do cũng không tự chứng minh chống sửa nếu người quản trị hệ thống có thể sửa/xóa log mà không để lại dấu vết.
+A **document hash** aids content comparison, yet a hash alone cannot prove identity or time. A free-text audit log likewise does not prove tamper resistance if system administrators can edit/delete logs without a trace.
 
-### 7.1. Từ hành động đến gói chứng cứ
+### 7.1. From action to evidence package
 
 ```mermaid
 sequenceDiagram
-    participant U as Người ký
-    participant App as Ứng dụng ký
+    participant U as Signer
+    participant App as Signing app
     participant HSM as KMS/HSM
-    participant TSA as Dịch vụ timestamp
+    participant TSA as Timestamp service
     participant Store as Evidence Store
-    U->>App: Xem tài liệu và xác nhận ý định ký
-    App->>App: Xác thực mạnh, kiểm tra quyền và đóng băng nội dung
-    App->>HSM: Sign(hash/canonical bytes) bằng key được cấp quyền
+    U->>App: Review document and confirm intent to sign
+    App->>App: Strong auth, check permissions, and freeze content
+    App->>HSM: Sign(hash/canonical bytes) with authorized key
     HSM-->>App: Signature + event ID
-    App->>TSA: Đề nghị timestamp cho bằng chứng theo profile
-    TSA-->>App: Timestamp token đã ký
-    App->>Store: Lưu nội dung, signature, cert, timestamp, audit metadata
-    Note over Store: Lưu bền vững, chống sửa/xóa theo chính sách
+    App->>TSA: Request timestamp for evidence per profile
+    TSA-->>App: Signed timestamp token
+    App->>Store: Store content, signature, cert, timestamp, audit metadata
+    Note over Store: Durable storage, tamper/delete resistant per policy
 ```
 
-Trong một số dịch vụ ký từ xa, **dịch vụ ký** áp chính sách xác thực trực tiếp với người ký, còn ứng dụng không lấy private key. Kiến trúc nào cũng phải mô tả rõ ranh giới trách nhiệm: ứng dụng xác định tài liệu, IdP xác thực người dùng, KMS/HSM giữ khóa, TSA xác nhận thời điểm, kho chứng cứ giữ hiện vật.
+In some remote signing services, the **signing service** enforces user authentication directly with the signer while the application never handles the private key. Every architecture must specify clear boundaries: the application identifies the document, IdP authenticates the user, KMS/HSM holds the key, TSA certifies time, and the evidence store retains artifacts.
 
-### 7.2. Quy trình xác minh chứng cứ
+### 7.2. Evidence verification workflow
 
 ```mermaid
 flowchart TD
-    A["Nhận tài liệu và gói chứng cứ"] --> B["Kiểm tra format/phiên bản, không tin metadata tự khai"]
-    B --> C["Đối chiếu byte tài liệu, signed attributes và signature"]
-    C --> D["Xây trust chain và kiểm tra chính sách chứng thư"]
-    D --> E["Đánh giá thời điểm tin cậy, thu hồi và thuật toán"]
-    E --> F["Đối chiếu identity/authorization/quy trình phê duyệt"]
-    F --> G["Kiểm tra audit chain và tính toàn vẹn chứng cứ"]
-    G --> H["Kết luận có giới hạn, ghi nhận mức bằng chứng"]
+    A["Receive document and evidence package"] --> B["Check format/version, do not trust self-declared metadata"]
+    B --> C["Compare document bytes, signed attributes, and signature"]
+    C --> D["Build trust chain and check certificate policy"]
+    D --> E["Evaluate trusted time, revocation, and algorithm"]
+    E --> F["Cross-check identity/authorization/approval workflow"]
+    F --> G["Check audit chain and evidence integrity"]
+    G --> H["Bounded conclusion, recording evidence level"]
 ```
 
-Kết quả nên phân biệt rõ:
+Results should clearly distinguish:
 
 - **Cryptographic signature verification:** pass/fail.
-- **Certificate/path validation:** pass/fail/unknown theo thời gian và policy.
-- **Evidence completeness:** đủ/thiếu, ví dụ không có timestamp tin cậy hoặc không còn dữ liệu OCSP/CRL.
-- **Business authorization and consent evidence:** có/thiếu/mâu thuẫn.
-- **Legal assessment:** đánh giá riêng theo văn bản pháp luật/hợp đồng áp dụng và chứng cứ cụ thể.
+- **Certificate/path validation:** pass/fail/unknown relative to time and policy.
+- **Evidence completeness:** complete/incomplete, e.g., missing trusted timestamp or OCSP/CRL data.
+- **Business authorization and consent evidence:** present/missing/conflicting.
+- **Legal assessment:** separate assessment under applicable statutes/contracts and concrete evidence.
 
-Đừng trả một boolean `nonRepudiation=true` chỉ vì bước đầu tiên thành công.
+Never return a single boolean `nonRepudiation=true` simply because the first step succeeded.
 
-## 8. Ví dụ Java 17: ký đúng tài liệu và ngữ cảnh bằng Ed25519
+## 8. Java 17 example: signing exact document and context with Ed25519
 
-Đoạn mã sau minh họa **chữ ký mật mã**, không phải một dịch vụ chứng thực định danh hoặc giải pháp non-repudiation production hoàn chỉnh.
+The snippet below demonstrates a **cryptographic signature**, not an identity-certification service or complete production non-repudiation solution.
 
-Thiết kế mẫu:
+Sample design:
 
-- Tạo một cặp khóa **Ed25519** bằng JCA của Java 17.
-- Ký một chuỗi byte **không nhập nhằng** gồm phiên bản giao thức, mục đích, `documentId`, `signerId`, `keyId`, thời điểm được khai báo, nonce và **toàn bộ byte tài liệu**.
-- Xác minh bằng **public key nhận từ nguồn đã tin cậy**, không dùng public key tự khai trong gói.
-- Từ chối metadata khác với kỳ vọng trước khi xác minh.
-- Nhắc rõ rằng `claimedSigningTime` chỉ là thời gian do ứng dụng khai báo; nếu cần chứng minh thời điểm, cần trusted timestamp riêng.
+- Generates an **Ed25519** key pair using Java 17 JCA.
+- Signs an **unambiguous** byte sequence containing protocol version, purpose, `documentId`, `signerId`, `keyId`, claimed timestamp, nonce, and **all document bytes**.
+- Verifies using a **public key from a trusted source**, not a self-declared public key inside the package.
+- Rejects metadata differing from expectations before verification.
+- Explicitly notes `claimedSigningTime` is only application-declared time; proving time requires a separate trusted timestamp.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -432,7 +432,7 @@ public final class NonRepudiationSignatureDemo {
             byte[] documentBytes)
             throws GeneralSecurityException, IOException {
 
-        // Các expected... đến từ mapping danh tính và policy đáng tin.
+        // Expected values come from trusted identity mappings and policies.
         if (!expectedKeyId.equals(evidence.keyId())
                 || !expectedSignerId.equals(evidence.signerId())
                 || !expectedDocumentId.equals(evidence.documentId())) {
@@ -464,7 +464,7 @@ public final class NonRepudiationSignatureDemo {
             byte[] nonce,
             byte[] documentBytes) throws IOException {
 
-        // Length-prefix tránh nhập nhằng các trường.
+        // Length-prefix avoids ambiguity across fields.
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(buffer);
         writeText(out, CONTEXT);
@@ -491,7 +491,7 @@ public final class NonRepudiationSignatureDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Demo: sinh khóa cục bộ. Production: KMS/HSM và trust chain.
+        // Demo: local key generation. Production: KMS/HSM and trust chain.
         KeyPairGenerator generator =
                 KeyPairGenerator.getInstance(SIGNATURE_ALGORITHM);
         KeyPair pair = generator.generateKeyPair();
@@ -531,331 +531,331 @@ public final class NonRepudiationSignatureDemo {
 }
 ```
 
-### 8.1. Kết quả dự kiến
+### 8.1. Expected output
 
-Khi chạy với provider hỗ trợ Ed25519:
+When run with an Ed25519-capable provider:
 
 ```text
 Signature valid: true
 Modified document valid: false
 ```
 
-Thay `documentBytes` làm xác minh thất bại. Tương tự, dùng public key không khớp, `documentId` khác hoặc một chữ ký bị sửa sẽ không tạo bằng chứng hợp lệ trong kiểm thử bình thường.
+Changing `documentBytes` causes verification to fail. Likewise, using a mismatched public key, different `documentId`, or tampered signature will not yield valid evidence in normal testing.
 
-### 8.2. Tại sao phải ký cả ngữ cảnh?
+### 8.2. Why sign the context as well?
 
-Nếu chỉ ký byte `"APPROVED"`, kẻ tấn công có thể thử chuyển cùng chữ ký sang một hóa đơn hoặc một loại hành động khác. Trong ví dụ, signature ràng buộc:
+If only the bytes `"APPROVED"` were signed, an attacker could attempt to transplant the same signature onto another invoice or action type. In the example, the signature binds:
 
-| Trường | Lý do |
+| Field | Reason |
 |---|---|
-| `invoice-approval/v1` | **Domain separation:** không dùng chữ ký của giao thức khác vào phê duyệt hóa đơn. |
-| `Ed25519` | Chỉ rõ loại bằng chứng được kỳ vọng theo định dạng mẫu. |
-| `keyId` | Gắn bằng chứng với phiên bản khóa được quy định. |
-| `signerId` | Gắn với danh tính **được hệ thống mong đợi**, cần kiểm tra bằng nguồn ngoài gói. |
-| `documentId` | Ngăn dùng chữ ký của tài liệu này cho tài liệu khác. |
-| `claimedSigningTime` | Chống sửa thời gian đã khai báo, **không chứng minh đồng hồ đúng**. |
-| `nonce` | Phân biệt từng thao tác ký và hỗ trợ đối chiếu; **không tự chống replay**. |
-| `documentBytes` | Ràng buộc chữ ký với đúng byte nội dung đã ký. |
+| `invoice-approval/v1` | **Domain separation:** prevents a signature from another protocol being used in invoice approval. |
+| `Ed25519` | Explicitly specifies the expected evidence type under the sample format. |
+| `keyId` | Ties evidence to the specified key version. |
+| `signerId` | Binds to the identity **expected by the system**, which must be checked against an out-of-package source. |
+| `documentId` | Prevents reusing one document's signature for another document. |
+| `claimedSigningTime` | Prevents tampering with the declared time, **does not prove clock accuracy**. |
+| `nonce` | Distinguishes individual signing operations and aids correlation; **does not prevent replay by itself**. |
+| `documentBytes` | Binds the signature to the exact signed content bytes. |
 
-Phương pháp này minh họa ý tưởng. Với tài liệu PDF/XML/JSON dùng trong trao đổi liên tổ chức, nên dùng một **định dạng và profile chữ ký chuẩn hóa** để nhiều hệ thống hiểu và kiểm tra cùng một phạm vi byte.
+This method illustrates the concept. For PDF/XML/JSON documents exchanged across organizations, use a **standardized signature format and profile** so multiple systems interpret and check the same byte range.
 
-### 8.3. Các giới hạn bảo mật cố ý của ví dụ
+### 8.3. Intentional security limitations of the example
 
-- **Không xác thực con người:** `signerId` là chuỗi. Code không có đăng nhập, MFA, xác nhận ý chí hay kiểm tra thẩm quyền người ký.
-- **Không có PKI:** public key trong `main` là public key vừa sinh, không có chứng thư, chain, revocation hoặc trust anchor. Trong thực tế, `trustedSignerPublicKey` phải được xác thực từ nguồn tin cậy.
-- **Không có timestamp đáng tin:** thời điểm được đọc từ đồng hồ ứng dụng. Một attacker có quyền ký có thể tạo timestamp khai báo sai.
-- **Không có quy trình KMS/HSM:** private key trong JVM có thể xuất được tùy provider. HSM có thể yêu cầu gọi SDK/API `Sign`, không có giao diện `PrivateKey` tương đương.
-- **Không có chống replay:** một `SignedEvidence` hợp lệ có thể được gửi lại; ứng dụng cần ledger hoặc trạng thái đã xử lý.
-- **Chưa có lưu chứng cứ:** không lưu document, chữ ký, trạng thái chứng thư, log hay bằng chứng kiểm toán lâu dài.
-- **Chưa có streaming file lớn:** code tạo byte array cho toàn bộ tài liệu; production nên dùng API signature theo luồng và giới hạn tài nguyên hợp lý.
-- **Không phải kết luận pháp lý:** `verify()==true` chỉ chứng minh chữ ký hợp lệ dưới public key được truyền cho verifier.
+- **No human authentication:** `signerId` is a string. Code lacks login, MFA, intent confirmation, or signer authority checks.
+- **No PKI:** the public key in `main` is freshly generated with no certificate, chain, revocation, or trust anchor. In practice, `trustedSignerPublicKey` must be authenticated from a trusted source.
+- **No trusted timestamp:** time is read from the application clock. An attacker with signing access can supply a falsified declared timestamp.
+- **No KMS/HSM workflow:** the private key in the JVM may be exportable depending on provider. HSMs may require calling SDK/API `Sign` without an equivalent `PrivateKey` interface.
+- **No anti-replay:** a valid `SignedEvidence` can be re-sent; applications need a ledger or processed state.
+- **No evidence storage:** neither document, signature, certificate status, logs, nor long-term audit evidence are persisted.
+- **No streaming for large files:** code allocates a byte array for the entire document; production should use streaming signature APIs and reasonable resource limits.
+- **Not a legal conclusion:** `verify()==true` only proves the signature is valid under the public key passed to the verifier.
 
-### 8.4. Những mẫu sai cần tránh
+### 8.4. Anti-patterns to avoid
 
 ```java
-// Sai về trust: lấy public key không xác thực từ cùng packet
-// rồi tuyên bố đã xác minh được người ký.
+// Trust bug: take an unauthenticated public key from the same packet
+// and claim the signer was verified.
 // verifier.initVerify(packet.getPublicKey());
 
-// Sai về ngữ cảnh: chỉ ký một từ "APPROVED"
-// mà không gắn tài liệu, hành động, identity, version.
+// Context bug: sign only the single word "APPROVED"
+// without binding document, action, identity, version.
 // signature.update("APPROVED".getBytes(StandardCharsets.UTF_8));
 
-// Sai về thời gian: coi timestamp do client gửi là chứng cứ
-// thời điểm đã được xác nhận bởi bên thứ ba.
+// Time bug: treat a client-sent timestamp as third-party
+// certified proof of signing time.
 // boolean provedAtTime = (packet.claimedTime() < deadline);
 
-// Sai về thẩm quyền: chữ ký đúng nhưng không kiểm tra quyền ký.
+// Authority bug: valid signature without checking signing permissions.
 // if (verify(signature)) approveContract();
 ```
 
-Một cặp khóa được tạo đúng và thuật toán Ed25519 an toàn **không cứu được giao thức thiếu ngữ cảnh, quyền và bằng chứng**.
+A properly generated key pair and a secure Ed25519 algorithm **cannot rescue a protocol lacking context, permissions, and evidence**.
 
 ---
 
-## 9. Thuật toán chữ ký và lựa chọn trong Java/KMS
+## 9. Signature algorithms and choices in Java/KMS
 
-| Thuật toán | Đặc điểm | Điều cần lưu ý |
+| Algorithm | Characteristics | Things to watch |
 |---|---|---|
-| **Ed25519** | Chữ ký theo EdDSA, có hỗ trợ JCA trên Java 17. | Chỉ dùng khi provider, KMS/HSM và hệ thống xác minh đều hỗ trợ; không thay thế kiểm tra PKI. |
-| **ECDSA** | Chữ ký trên đường cong elliptic, phổ biến trong chứng thư và giao thức. | Cần sinh nonce ký an toàn hoặc cách triển khai chuẩn, không tự viết thuật toán; chú ý encoding chữ ký. |
-| **RSA-PSS** | Chữ ký RSA với padding PSS được chuẩn hóa. | Cấu hình hash, MGF1, salt length và modulus phải tương thích giữa các bên. |
-| **RSA PKCS#1 v1.5 signature** | Cơ chế cũ còn tồn tại trong nhiều hệ thống. | Với thiết kế mới nên đánh giá cơ chế hiện đại/phù hợp chính sách; không tự động thay thuật toán làm mất tương thích. |
-| **HMAC-SHA-256** | MAC với khóa đối xứng dùng chung, **không phải chữ ký bất đối xứng**. | Bên xác minh có secret cũng tạo được tag; không có xác minh công khai theo mô hình này. |
+| **Ed25519** | EdDSA signature, supported by JCA on Java 17. | Use only when provider, KMS/HSM, and verifiers all support it; does not replace PKI checks. |
+| **ECDSA** | Elliptic-curve signature, common in certificates and protocols. | Requires secure nonce generation or standard implementation, never roll your own; mind signature encoding. |
+| **RSA-PSS** | RSA signature with standardized PSS padding. | Hash, MGF1, salt length, and modulus configs must align across parties. |
+| **RSA PKCS#1 v1.5 signature** | Legacy mechanism still present in many systems. | For new designs, evaluate modern/policy-aligned mechanisms; never silently swap algorithms and break compatibility. |
+| **HMAC-SHA-256** | MAC with shared symmetric key, **not an asymmetric signature**. | Verifier holding the secret can also create tags; no public verifiability under this model. |
 
-Trong Java, `Signature.getInstance("RSASSA-PSS")` đòi hỏi cấu hình `PSSParameterSpec` phù hợp để tránh lệch thông số; `Signature.getInstance("SHA256withECDSA")` có encoding chữ ký theo provider/giao thức. Không đổi tên thuật toán trong payload mà không đổi cách ký/xác minh.
+In Java, `Signature.getInstance("RSASSA-PSS")` requires configuring a matching `PSSParameterSpec` to avoid parameter mismatch; `Signature.getInstance("SHA256withECDSA")` varies signature encoding by provider/protocol. Never change the algorithm name in a payload without changing signing/verification logic.
 
-**Kích thước khóa lớn hơn không giải quyết private key bị lộ hoặc quyền `Sign` quá rộng.** Lựa chọn thuật toán là một phần của thiết kế, không thay thế quản trị khóa và bằng chứng.
+**Larger key sizes do not fix a leaked private key or overly broad `Sign` permissions.** Algorithm selection is part of the design, not a substitute for key governance and evidence.
 
-## 10. KMS/HSM giúp gì cho non-repudiation?
+## 10. How do KMS/HSM help non-repudiation?
 
-### 10.1. Bảo vệ vật liệu khóa riêng
+### 10.1. Protecting private key material
 
-HSM có thể giữ private signing key trong ranh giới bảo mật của thiết bị. KMS quản lý định danh khóa, policy, phiên bản, quyền sử dụng và audit; một số KMS được hỗ trợ bằng HSM bên dưới.
+An HSM can keep a private signing key inside the device's security boundary. KMS manages key identifiers, policies, versions, usage permissions, and audits; some KMS offerings are backed by HSMs underneath.
 
 ```mermaid
 flowchart LR
-    U["Người ký đã xác thực"] --> App["Signing Service"]
-    App --> Authz["Kiểm tra quyền/ý định ký"]
+    U["Authenticated signer"] --> App["Signing Service"]
+    App --> Authz["Check authorization/signing intent"]
     Authz --> KMS["KMS/HSM - private signing key"]
     KMS --> Sig["Signature"]
     Sig --> Store["Evidence Store"]
-    KMS --> Log["Audit sự kiện Sign"]
+    KMS --> Log["Audit Sign event"]
     Authz --> Log
 ```
 
-Một private key **không cho xuất** giúp giảm nguy cơ sao chép vào Git, file hoặc heap, nhưng một ứng dụng có quyền `Sign` vẫn có thể tạo chữ ký hợp lệ trên dữ liệu mà nó gửi tới thiết bị. **Quyền dùng khóa** và **quyền phê duyệt nghiệp vụ** phải được thiết kế đồng thời.
+A **non-exportable** private key reduces the risk of copying into Git, files, or heap, yet an application authorized to call `Sign` can still produce valid signatures on data it submits to the device. **Key usage rights** and **business approval rights** must be designed together.
 
-### 10.2. Phân quyền theo vai trò
+### 10.2. Role-based authorization
 
-| Vai trò | Quyền hợp lý | Tránh cấp mặc định |
+| Role | Appropriate permissions | Avoid granting by default |
 |---|---|---|
-| **Signing Service** | Gọi `Sign` cho một key/purpose cụ thể sau kiểm tra quy trình. | Xuất private key, xóa key, sửa IAM/policy. |
-| **Verification Service** | Lấy public key/chứng thư và `Verify`. | Quyền `Sign` nếu không cần. |
-| **Key Custodian** | Tạo, rotate, disable theo phân quyền/phê duyệt. | Quyền tự ký chứng từ nghiệp vụ nếu không được giao. |
-| **Security Auditor** | Đọc metadata, log, lịch sử quyền và thay đổi policy. | Đọc raw private key, sửa/xóa chứng cứ. |
-| **Evidence Archivist** | Lưu và kiểm tra tính toàn vẹn của gói chứng cứ. | Thay tài liệu đã ký hoặc tạo chữ ký thay người khác. |
-| **Emergency Operator** | Quyền tạm thời theo quy trình có giám sát. | Quyền rộng và tồn tại lâu dài. |
+| **Signing Service** | Call `Sign` for a specific key/purpose after workflow checks. | Export private key, delete key, modify IAM/policy. |
+| **Verification Service** | Fetch public keys/certificates and `Verify`. | `Sign` permissions if unnecessary. |
+| **Key Custodian** | Create, rotate, disable per authorization/approval. | Ability to sign business documents directly if unassigned. |
+| **Security Auditor** | Read metadata, logs, permission history, and policy changes. | Read raw private keys, edit/delete evidence. |
+| **Evidence Archivist** | Store and verify integrity of evidence packages. | Modify signed documents or sign on behalf of others. |
+| **Emergency Operator** | Temporary supervised permissions per procedure. | Broad and long-lived privileges. |
 
-Với thao tác rủi ro cao, có thể yêu cầu **multi-party approval**, xác thực mạnh vừa đủ, trình bày tài liệu cho người ký trước khi ký, hạn mức giao dịch và cách ly quyền tạo/chấp nhận lệnh. Nhưng không có cấu hình chung nào đúng cho mọi tổ chức.
+For high-risk operations, you may require **multi-party approval**, suitably strong authentication, presenting the document to the signer before signing, transaction limits, and separation between command creation and approval. Yet no single configuration fits every organization.
 
-### 10.3. Chữ ký KMS có chứng minh con người thực hiện không?
+### 10.3. Does a KMS signature prove a human performed the action?
 
-**Không tự động.** Nếu service có quyền `Sign` tự động ký mọi hóa đơn khi hàng đợi phát sự kiện, chữ ký chỉ chứng minh khóa doanh nghiệp đã được sử dụng dưới chính sách hiện tại. Không thể từ riêng signature suy ra một nhân viên đã nhấp “Đồng ý”.
+**Not automatically.** If a service with `Sign` rights automatically signs every invoice when a queue emits events, the signature only proves the corporate key was used under current policy. One cannot infer from the signature alone that an employee clicked "Approve."
 
-Nếu cần chứng minh hành vi của cá nhân, phải bổ sung và lưu bằng chứng về **xác thực người đó, quyền lúc ký, nội dung được hiển thị, hành động xác nhận ý chí và mối liên hệ giữa hành động với yêu cầu `Sign`**.
+If individual human action must be proven, also capture and store evidence of **that person's authentication, permissions at signing time, displayed content, confirmation-of-intent action, and linkage between that action and the `Sign` request**.
 
-### 10.4. HMAC, DEK/KEK và signing key là các vai trò khác nhau
+### 10.4. HMAC, DEK/KEK, and signing keys serve distinct roles
 
-Trong hệ thống quản lý khóa:
+In a key management system:
 
-- **Private signing key** tạo chữ ký số phục vụ kiểm chứng bằng public key.
-- **HMAC key** tạo MAC đối xứng cho thông điệp giữa các bên nắm shared secret.
-- **DEK** dùng mã hóa dữ liệu bằng AES-GCM.
-- **KEK** dùng bảo vệ DEK trong envelope encryption.
+- **Private signing key** creates digital signatures verifiable with a public key.
+- **HMAC key** creates symmetric MACs for messages among parties holding a shared secret.
+- **DEK** encrypts data with AES-GCM.
+- **KEK** protects DEKs in envelope encryption.
 
-Không tái sử dụng private key ký cho chức năng giải mã chỉ vì cùng là khóa RSA, và không dùng DEK AES của cơ sở dữ liệu làm HMAC key để “tiết kiệm quản lý”. Mục đích, quyền, thời hạn và phạm vi ảnh hưởng của từng loại phải được tách rõ.
+Never reuse a signing private key for decryption merely because both are RSA keys, and never use a database AES DEK as an HMAC key to "save management overhead." Purpose, permissions, lifetime, and blast radius of each key type must stay separated.
 
-## 11. Vòng đời khóa ký ảnh hưởng trực tiếp đến bằng chứng
+## 11. Signing key lifecycle directly impacts evidence
 
-### 11.1. Sinh khóa và đăng ký danh tính
+### 11.1. Key generation and identity registration
 
-- Sinh cặp khóa bằng provider/thiết bị có nguồn ngẫu nhiên thích hợp.
-- Chọn thuật toán, mức bảo mật và mục đích `Sign` theo policy.
-- Giữ private key bí mật và hạn chế xuất; bảo vệ bản sao nếu có.
-- Xác minh danh tính chủ thể trước khi liên kết public key/chứng thư với danh tính đó.
-- Ghi lại key ID, thuật toán, owner, cryptoperiod, ngày kích hoạt và quyền.
+- Generate key pairs using a provider/device with a suitable randomness source.
+- Select algorithm, security level, and `Sign` purpose per policy.
+- Keep the private key secret and restrict exports; protect copies if any.
+- Verify the subject's identity before binding the public key/certificate to that identity.
+- Record key ID, algorithm, owner, cryptoperiod, activation date, and permissions.
 
-**Đăng ký một public key do client gửi không chứng minh người gửi sở hữu private key**, trừ khi quy trình có bước xác thực danh tính và/hoặc chứng minh sở hữu khóa (*proof of possession*) phù hợp. Nhưng ngay cả proof of possession cũng chưa chứng minh người gửi có thẩm quyền pháp lý hay đã chấp nhận một hợp đồng cụ thể.
+**Registering a client-submitted public key does not prove the sender possesses the private key**, unless the workflow includes identity verification and/or appropriate *proof of possession*. Yet even proof of possession does not prove the sender has legal authority or consented to a specific contract.
 
-### 11.2. Cấp phát và sử dụng
+### 11.2. Provisioning and usage
 
-Đối với khóa ký từ xa:
+For remote signing keys:
 
-1. Người dùng/workload xác thực bằng cơ chế phù hợp.
-2. Ứng dụng xác nhận quyền thực hiện loại hành động cần ký.
-3. Nội dung và ngữ cảnh được đóng băng ở phiên bản xác định.
-4. Người ký có cơ hội xác nhận tài liệu đúng phiên bản, nếu nghiệp vụ yêu cầu.
-5. Service gọi KMS/HSM `Sign` theo policy.
-6. Lưu chứng cứ, gồm signature và dữ liệu để xác minh về sau.
-7. Ghi audit mà không tiết lộ khóa hoặc thông tin không cần thiết.
+1. User/workload authenticates via an appropriate mechanism.
+2. Application confirms authorization to perform the signable action type.
+3. Content and context are frozen at a specific version.
+4. Signer is given the opportunity to confirm the exact document version, if required by business.
+5. Service calls KMS/HSM `Sign` per policy.
+6. Store evidence, including signature and data needed for future verification.
+7. Log audit records without leaking keys or unnecessary info.
 
-### 11.3. Rotation và key version
+### 11.3. Rotation and key versioning
 
-Khi sinh key pair mới `v4` thay `v3`, cần:
+When generating a new key pair `v4` to replace `v3`:
 
-- Công bố public key/chứng thư mới theo kênh đáng tin.
-- Chuyển hoạt động **ký mới** sang `v4`.
-- Dừng hoặc giới hạn `Sign` dưới `v3` theo kế hoạch.
-- Giữ khả năng **xác minh chữ ký lịch sử của `v3`** bằng public key/chứng thư/chứng cứ tương ứng.
-- Lưu phiên bản khóa ký với mỗi chữ ký, kiểm tra cache key và hệ thống đối tác.
-- Đảm bảo metadata của chứng cứ không tự đổi khi alias trỏ từ `v3` sang `v4`.
+- Publish the new public key/certificate over a trusted channel.
+- Shift **new signing** operations to `v4`.
+- Stop or restrict `Sign` under `v3` per plan.
+- Maintain capability to **verify historical `v3` signatures** using matching public keys/certificates/evidence.
+- Store the signing key version with each signature; verify key caches and partner systems.
+- Ensure evidence metadata does not silently mutate when an alias flips from `v3` to `v4`.
 
-**Không cần private key cũ để xác minh chữ ký cũ** trong sơ đồ bất đối xứng thông thường. Điều cần giữ là public key đáng tin, chứng cứ về danh tính/trạng thái và dữ liệu chữ ký. Nhưng nếu xóa private key cũ, phải xem nó còn dùng cho mục đích khác, chẳng hạn decrypt; tốt nhất không dùng chung khóa cho ký và giải mã.
+**Old private keys are not needed to verify old signatures** in standard asymmetric schemes. What must be retained are trusted public keys, identity/status evidence, and signature data. Still, before deleting an old private key, confirm it is not used for anything else, such as decryption; ideally never share keys across signing and decryption.
 
-### 11.4. Thu hồi và sự cố lộ khóa
+### 11.4. Revocation and key compromise incidents
 
-Nếu nghi ngờ private key bị lộ:
+If a private key is suspected of compromise:
 
-1. Thu hồi/quản lý quyền `Sign` ngay theo mức độ sự cố; dừng ký mới nếu cần.
-2. Kiểm tra các yêu cầu ký, audit IAM, phiên hoạt động, hệ thống phê duyệt và dữ liệu đã phát hành.
-3. Thông báo và cập nhật trạng thái chứng thư/khóa theo cơ chế thu hồi phù hợp.
-4. Tạo khóa thay thế và cấp chứng thư mới nếu cần.
-5. Đánh giá chữ ký được tạo trước/trong/sau khoảng nghi bị lộ; **không mặc định mọi chữ ký đều đáng tin hoặc đều giả**.
-6. Bảo toàn chứng cứ thời gian, trạng thái thu hồi và log phục vụ điều tra.
-7. Phối hợp với các bên xác minh và bộ phận pháp lý/tuân thủ nếu có tranh chấp.
+1. Revoke/manage `Sign` permissions immediately per incident severity; halt new signing if needed.
+2. Inspect signing requests, IAM audits, active sessions, approval systems, and published data.
+3. Notify and update certificate/key status per the appropriate revocation mechanism.
+4. Generate a replacement key and issue a new certificate if required.
+5. Evaluate signatures created before/during/after the suspected exposure window; **never assume all signatures are trusted or all are forged**.
+6. Preserve time evidence, revocation status, and logs for investigation.
+7. Coordinate with verifying parties and legal/compliance teams if disputes arise.
 
-**Điểm khó:** một private key bị lộ cho phép attacker tạo chữ ký đúng về mật mã. Khi đó, hệ thống phải dựa nhiều hơn vào **chứng cứ thời gian, kiểm soát truy cập, ý định ký và các log đáng tin** để phân biệt hoạt động hợp lệ và hoạt động giả mạo.
+**Hard reality:** a compromised private key lets an attacker create cryptographically valid signatures. The system must then rely much more heavily on **time evidence, access controls, signing intent, and trusted logs** to distinguish legitimate activity from forgery.
 
-### 11.5. Hủy khóa và lưu chứng cứ
+### 11.5. Key destruction and evidence retention
 
-Hủy private key cũ có thể phù hợp sau khi cryptoperiod kết thúc và các nghiệp vụ cần ký bằng nó đã dừng. Nhưng **không được hủy cả bằng chứng xác minh** nếu nghĩa vụ lưu giữ còn hiệu lực.
+Destroying an old private key may be appropriate after its cryptoperiod ends and business processes signing with it have stopped. However, **never destroy verification evidence** while retention obligations remain active.
 
-Ví dụ:
+Example:
 
 ```text
-Private key v3: có thể ngừng dùng, hủy theo chính sách.
-Public key/certificate v3: cần giữ phục vụ verify lịch sử.
-Signature của v3: cần lưu nguyên vẹn.
-Tài liệu gốc đã ký: cần lưu đúng bytes.
-Timestamp/revocation evidence: cần giữ hoặc gia hạn phù hợp.
-Audit/approval evidence: cần lưu theo quy định.
+Private key v3: can be retired and destroyed per policy.
+Public key/certificate v3: must be kept for historical verify.
+Signature from v3: must be stored intact.
+Original signed document: must store exact bytes.
+Timestamp/revocation evidence: must be retained or renewed appropriately.
+Audit/approval evidence: must be stored per regulations.
 ```
 
-Nếu bên ký cần chứng cứ dài hạn, vòng đời **khóa ký** và vòng đời **bằng chứng** là hai lịch trình có liên quan nhưng không trùng nhau.
+When the signer needs long-term evidence, the **signing key** lifecycle and the **evidence** lifecycle are two related yet distinct schedules.
 
 ---
 
-## 12. Vòng đời chứng cứ từ lúc ký đến tranh chấp
+## 12. Evidence lifecycle from signing to dispute
 
-| Giai đoạn | Việc cần làm | Rủi ro nếu bỏ qua |
+| Stage | What to do | Risk if skipped |
 |---|---|---|
-| **Chuẩn bị nội dung** | Cố định tài liệu, version, người ký, phạm vi và hành động. | Ký nhầm nội dung hoặc không chứng minh người ký đã nhìn thấy gì. |
-| **Xác thực/phê duyệt** | Kiểm tra danh tính, thẩm quyền, ý định và quyền. | Khóa ký dùng hợp lệ nhưng hành vi không có phê duyệt. |
-| **Ký số** | Gọi thuật toán/key đúng policy, lưu signature. | Nhầm khóa, nhầm thuật toán, mất ranh giới trách nhiệm. |
-| **Ghi nhận thời gian** | Lấy nguồn thời gian/timestamp tin cậy theo nhu cầu. | Không chứng minh thời điểm trong tranh chấp. |
-| **Thu thập chứng cứ** | Chứng thư, chain, revocation info, audit và metadata. | Sau nhiều năm không thể xác minh hoàn chỉnh. |
-| **Lưu trữ** | Chống sửa/xóa trái phép, kiểm tra hash, backup và DR. | Bằng chứng bị mất hoặc không còn đáng tin. |
-| **Gia hạn/chuyển đổi** | Đánh giá thuật toán, chuẩn lưu giữ và nhu cầu timestamp gia hạn. | Thuật toán/trust chain cũ mất khả năng chấp nhận. |
-| **Xác minh trong tranh chấp** | Tái dựng chuỗi tin cậy, thời điểm, quyền và quá trình ký. | Chỉ có boolean verify, không giải thích được bối cảnh. |
-| **Kết thúc lưu giữ** | Hủy chứng cứ theo chính sách và yêu cầu pháp lý áp dụng. | Giữ quá mức dữ liệu nhạy cảm hoặc xóa sớm. |
+| **Content preparation** | Fix document, version, signer, scope, and action. | Signing wrong content or unable to prove what signer saw. |
+| **Authentication/approval** | Validate identity, authority, intent, and permissions. | Signing key used validly yet action lacked approval. |
+| **Digital signing** | Invoke right algorithm/key per policy, save signature. | Wrong key, wrong algorithm, lost accountability boundary. |
+| **Time recording** | Obtain trusted time source/timestamp as needed. | Unable to prove timing during a dispute. |
+| **Evidence collection** | Certificates, chains, revocation info, audits, and metadata. | Years later, full verification becomes impossible. |
+| **Storage** | Tamper/delete protection, hash verification, backups, and DR. | Evidence lost or no longer trustworthy. |
+| **Renewal/conversion** | Evaluate algorithms, archival standards, and timestamp renewal needs. | Old algorithms/trust chains lose acceptance. |
+| **Verification in dispute** | Reconstruct trust chain, timing, permissions, and signing process. | Left with only a verify boolean, unable to explain context. |
+| **End of retention** | Destroy evidence per policy and applicable legal requirements. | Over-retaining sensitive data or deleting prematurely. |
 
-### 12.1. Lưu chứng cứ chống sửa
+### 12.1. Tamper-resistant evidence storage
 
-Một số kỹ thuật hỗ trợ:
+Helpful techniques:
 
-- **Append-only/WORM storage:** giảm khả năng chỉnh sửa dữ liệu đã ghi; cấu hình quyền và thời hạn phải đúng.
-- **Hash chaining/Merkle structure:** giúp phát hiện sửa đổi trong một chuỗi nhật ký nếu các mốc/root hash được bảo vệ đáng tin.
-- **Signed audit events:** ký các sự kiện hoặc checkpoint bằng khóa riêng của hệ thống kiểm toán.
-- **Object versioning:** giữ bản cũ và lịch sử thay đổi.
-- **Backup/DR có kiểm thử:** đảm bảo chứng cứ vẫn có thể được phục hồi và xác minh.
+- **Append-only/WORM storage:** reduces ability to modify written data; permissions and retention locks must be configured properly.
+- **Hash chaining/Merkle structures:** detects edits across a log sequence if anchor/root hashes are protected reliably.
+- **Signed audit events:** signs events or checkpoints using a dedicated key of the audit system.
+- **Object versioning:** preserves prior versions and edit history.
+- **Tested backup/DR:** ensures evidence can still be restored and verified.
 
-Không nên nói “đã dùng hash chain nên log không thể bị xóa” nếu người vận hành có thể xóa luôn toàn bộ chain và checkpoint. Phải có **mốc tin cậy nằm ngoài vùng người tấn công kiểm soát**, quyền tách biệt hoặc giải pháp lưu trữ có bằng chứng chống sửa tương ứng.
+Never claim "we use hash chains so logs cannot be deleted" if operators can wipe the entire chain and its checkpoints. You need **trust anchors outside an attacker's control domain**, separated permissions, or storage solutions providing corresponding tamper resistance.
 
-### 12.2. Bằng chứng không đồng nghĩa dữ liệu được lưu vô hạn
+### 12.2. Evidence does not mean retaining data forever
 
-Bộ chứng cứ có thể chứa dữ liệu cá nhân, nội dung kinh doanh và nhật ký định danh. Thiết kế phải cân bằng khả năng điều tra với quyền riêng tư, yêu cầu lưu giữ và xóa dữ liệu theo luật/chính sách áp dụng. Mã hóa chứng cứ khi lưu bằng DEK/KEK và KMS là phù hợp khi cần bí mật, nhưng **phải bảo vệ khả năng khôi phục khóa** trong toàn bộ thời hạn lưu giữ chứng cứ.
+Evidence bundles can contain personal data, business content, and identity logs. Designs must balance investigability with privacy, retention mandates, and deletion requirements under applicable laws/policies. Encrypting evidence at rest with DEK/KEK and KMS is appropriate when confidentiality is needed, yet **key recoverability must be protected** across the entire evidence retention period.
 
-## 13. Khi nào chữ ký đúng vẫn chưa đủ?
+## 13. When is a valid signature still not enough?
 
-### Tình huống A — dịch vụ tự động ký hóa đơn
+### Scenario A — service automatically signs invoices
 
-Một service có quyền `Sign` dưới khóa tổ chức. Nó tự động ký hóa đơn khi nhận event từ hàng đợi. Chữ ký Ed25519 hợp lệ.
+A service has `Sign` permission under the corporate key. It automatically signs invoices upon receiving queue events. The Ed25519 signature is valid.
 
-**Đánh giá:** Có bằng chứng khóa tổ chức đã ký nội dung. Nhưng không có bằng chứng nhân viên cụ thể đã xem và phê duyệt từng hóa đơn nếu luồng nghiệp vụ không ghi nhận bước đó.
+**Assessment:** There is evidence the corporate key signed the content. Yet there is no evidence a specific employee reviewed and approved each invoice unless the business flow logged that step.
 
-**Kiểm soát:** chính sách ký tự động rõ ràng, điều kiện đầu vào, phê duyệt theo ngưỡng, audit source event, IAM tách biệt và điều kiện phát hành.
+**Controls:** explicit auto-signing policies, input conditions, threshold approvals, source event audits, separated IAM, and issuance conditions.
 
-### Tình huống B — tài liệu bị thay trước khi ký
+### Scenario B — document altered before signing
 
-Người ký thấy “chuyển 10 triệu đồng”, nhưng UI gửi vào HSM chuỗi byte đại diện “chuyển 100 triệu đồng”.
+The signer sees "transfer 10 million VND," yet the UI submits bytes representing "transfer 100 million VND" to the HSM.
 
-**Đánh giá:** Chữ ký mật mã trên 100 triệu có thể hợp lệ, nhưng đây là **lỗi ràng buộc ý định và tài liệu được hiển thị**.
+**Assessment:** The cryptographic signature on 100 million can be valid, yet this is a **failure to bind intent to the displayed document**.
 
-**Kiểm soát:** cơ chế trusted display/transaction confirmation phù hợp, hash của tài liệu được xác nhận, so khớp nội dung màn hình với byte ký và review đường dữ liệu.
+**Controls:** appropriate trusted display/transaction confirmation mechanisms, confirmed document hashes, matching on-screen content with signed bytes, and data-path reviews.
 
-### Tình huống C — private key bị đánh cắp
+### Scenario C — private key stolen
 
-Attacker có private key và tạo chữ ký mới có dạng hợp lệ.
+An attacker holds the private key and creates new validly formatted signatures.
 
-**Đánh giá:** Chữ ký `Verify=true` không phân biệt tự động chữ ký do chủ sở hữu hay attacker tạo. Lúc này chứng cứ về thời gian lộ khóa, thu hồi, audit và hành vi thực tế trở nên quyết định.
+**Assessment:** `Verify=true` does not automatically distinguish signatures created by the owner from those created by the attacker. Evidence of key leakage timing, revocation, audits, and actual activity becomes decisive.
 
-**Kiểm soát:** HSM non-exportable, MFA/phê duyệt thao tác, giám sát `Sign`, xác thực nguồn và quy trình khẩn cấp.
+**Controls:** non-exportable HSM, MFA/action approvals, `Sign` monitoring, origin authentication, and emergency procedures.
 
-### Tình huống D — public key do attacker cấp
+### Scenario D — attacker-supplied public key
 
-Verifier nhận `(document, signature, publicKey)` trực tiếp từ một gói không đáng tin, rồi xác minh thành công.
+The verifier receives `(document, signature, publicKey)` directly from an untrusted package and verifies successfully.
 
-**Đánh giá:** Chữ ký đúng dưới public key trong gói nhưng **chưa xác minh được chủ thể**.
+**Assessment:** The signature matches the public key in the package, yet **the subject has not been verified**.
 
-**Kiểm soát:** trust anchor, certificate path validation hoặc mapping public key đáng tin cậy.
+**Controls:** trust anchors, certificate path validation, or trusted public-key mappings.
 
-### Tình huống E — chứng thư hết hạn và không có dấu thời gian
+### Scenario E — expired certificate with no timestamp
 
-Một tài liệu được cho là ký cách đây nhiều năm; hôm nay chứng thư hết hạn và không còn thông tin thu hồi lịch sử.
+A document was allegedly signed years ago; today the certificate is expired and historical revocation data is gone.
 
-**Đánh giá:** Có thể vẫn xác minh toán học, nhưng chứng cứ về hiệu lực chứng thư tại lúc ký có thể không đủ.
+**Assessment:** It may still verify mathematically, yet evidence of certificate validity at signing time may be insufficient.
 
-**Kiểm soát:** timestamp đáng tin, dữ liệu OCSP/CRL tại thời điểm phù hợp, profile xác minh lâu dài và cơ chế gia hạn.
+**Controls:** trusted timestamps, OCSP/CRL data at relevant times, long-term validation profiles, and renewal mechanisms.
 
-### Tình huống F — chữ ký được phát lại ở giao dịch khác
+### Scenario F — signature replayed in another transaction
 
-Một lệnh ký “APPROVE” không ràng buộc `transactionId`, `amount` hoặc `recipient` được chép sang giao dịch khác.
+An `"APPROVE"` signing command without binding `transactionId`, `amount`, or `recipient` is copied into a different transaction.
 
-**Đánh giá:** Một chữ ký hợp lệ không đảm bảo ngữ nghĩa đúng nếu giao thức ký thiếu các trường có ảnh hưởng.
+**Assessment:** A valid signature does not ensure right semantics if the signing protocol omits impactful fields.
 
-**Kiểm soát:** ký byte có domain separation, transaction ID, version, audience, nonce và xác minh thông điệp đầy đủ.
+**Controls:** sign bytes with domain separation, transaction ID, version, audience, nonce, and verify full messages.
 
-### Tình huống G — người nhận phủ nhận đã nhận tài liệu
+### Scenario G — recipient denies receiving the document
 
-Bên A có chữ ký của A trên file và log “sent”, nhưng không có biên nhận từ B.
+Party A holds A's signature on the file and a `"sent"` log, yet no receipt from B.
 
-**Đánh giá:** Chưa chắc đủ chứng minh B thực sự đã nhận; log phía A chủ yếu cho biết hành vi phía A.
+**Assessment:** Unlikely enough to prove B actually received it; A's logs primarily reflect A's own side.
 
-**Kiểm soát:** receipt có chữ ký của B hoặc cơ chế dịch vụ chuyển phát đáng tin theo quy trình đã thống nhất, cùng mốc thời gian và nội dung được liên kết.
+**Controls:** B-signed receipt or trusted delivery service mechanism per agreed workflow, linked with timestamps and content.
 
 ---
 
-## 14. Case study: ký và lưu hóa đơn điện tử trong hệ thống Java
+## 14. Case study: signing and archiving electronic invoices in a Java system
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một doanh nghiệp có:
+An enterprise operates:
 
-- `Invoice Service` tạo nội dung hóa đơn.
-- `Signing Service` điều phối ký điện tử.
-- KMS/HSM giữ private signing key.
-- PKI/certificate service hỗ trợ liên kết public key–danh tính.
-- Evidence Store lưu chữ ký, trạng thái chứng thư và audit.
-- Hệ thống đối tác đọc/xác minh hóa đơn.
+- `Invoice Service` generating invoice content.
+- `Signing Service` orchestrating digital signing.
+- KMS/HSM holding the private signing key.
+- PKI/certificate service supporting public key–identity binding.
+- Evidence Store saving signatures, certificate statuses, and audits.
+- Partner systems reading/verifying invoices.
 
-Yêu cầu: hóa đơn không bị sửa sau ký, đối tác xác minh nguồn phát hành, có thể kiểm tra chứng cứ khi tranh chấp, và không để mọi nhân viên có khả năng ký tùy tiện.
+Requirements: invoices are unaltered after signing, partners verify issuing origin, evidence can be inspected during disputes, and not every employee can sign arbitrarily.
 
-### 14.2. Thiết kế luồng nghiệp vụ
+### 14.2. Business flow design
 
 ```mermaid
 flowchart TD
-    A["Invoice Service: tạo hóa đơn phiên bản cố định"] --> B["Kiểm tra quyền/điều kiện phát hành"]
-    B --> C["Xác thực người hoặc workflow được ủy quyền"]
-    C --> D["Lưu hash và byte tài liệu dự kiến ký"]
-    D --> E["KMS/HSM: Sign bằng khóa tổ chức"]
-    E --> F["Thu thập signature + key ID + chứng thư"]
-    F --> G["Trusted timestamp và revocation evidence khi cần"]
-    G --> H["Evidence Store có bảo vệ chống sửa"]
-    H --> I["Đối tác xác minh và đối chiếu chứng cứ"]
+    A["Invoice Service: create fixed-version invoice"] --> B["Check permissions/issuance conditions"]
+    B --> C["Authenticate authorized person or workflow"]
+    C --> D["Store hash and document bytes intended for signing"]
+    D --> E["KMS/HSM: Sign with corporate key"]
+    E --> F["Collect signature + key ID + certificate"]
+    F --> G["Trusted timestamp and revocation evidence as needed"]
+    G --> H["Tamper-resistant Evidence Store"]
+    H --> I["Partner verifies and cross-checks evidence"]
 ```
 
-**Tách ba danh tính:**
+**Separate three identities:**
 
-1. **Danh tính tổ chức sở hữu khóa ký** trong chứng thư/key registry.
-2. **Danh tính workload** gọi API KMS/HSM `Sign`.
-3. **Danh tính con người hoặc workflow** phê duyệt nội dung.
+1. **Identity of the organization owning the signing key** in certificates/key registries.
+2. **Workload identity** calling KMS/HSM `Sign` APIs.
+3. **Human or workflow identity** approving the content.
 
-Ba danh tính có thể khác nhau. Hệ thống phải giữ bằng chứng liên kết chúng theo policy thay vì xem một key ID là đủ cho mọi câu hỏi.
+The three identities may differ. The system must preserve evidence linking them per policy rather than treating one key ID as sufficient for every question.
 
-### 14.3. Bộ chứng cứ tối thiểu được đề xuất
+### 14.3. Recommended minimum evidence bundle
 
-Ví dụ một record logic:
+Illustrative logical record:
 
 ```json
 {
@@ -876,71 +876,71 @@ Ví dụ một record logic:
 }
 ```
 
-**Đây chỉ là sơ đồ minh họa**, không phải gói chứng cứ đạt chuẩn PAdES/XAdES/CAdES hay đáp ứng quy định pháp lý. Một implementation phải lưu đúng byte, định dạng chính thức, dữ liệu chứng thư và timestamp theo profile đã chọn.
+**This is only an illustrative schema**, not an evidence bundle compliant with PAdES/XAdES/CAdES standards or legal mandates. An implementation must store exact bytes, official formats, certificate data, and timestamps per chosen profile.
 
-`documentDigest` giúp nhận diện tài liệu nhưng không tự thay thế việc lưu/khôi phục **tài liệu nguyên bản** hoặc phạm vi byte mà chữ ký thực sự bảo vệ.
+`documentDigest` helps identify the document yet does not replace preserving/recovering the **original document** or byte range actually protected by the signature.
 
-### 14.4. Ai được làm gì?
+### 14.4. Who can do what?
 
-| Chủ thể | Quyền | Không nên có |
+| Actor | Permissions | Should not have |
 |---|---|---|
-| Invoice Service | Tạo bản dự thảo, yêu cầu ký theo workflow. | Quyền `Sign` mọi key mà không qua phê duyệt. |
-| Signing Service | Thực hiện `Sign` dưới key được chỉ định sau kiểm tra policy. | Export private key, tự sửa tài liệu sau bước duyệt. |
-| Approver | Phê duyệt nội dung trong phạm vi vai trò. | Sửa IAM/KMS policy hoặc tự thay key/certificate. |
-| Key Custodian | Quản lý vòng đời key và chứng thư. | Quyền tự phát hành hóa đơn mà không qua workflow. |
-| Evidence Store | Ghi và lưu chứng cứ có kiểm soát. | Sửa chứng cứ đã chốt hoặc tạo chữ ký thay signer. |
-| Auditor | Xem sự kiện, chứng cứ và kết quả verify. | Quyền dùng private key ký nếu không cần. |
+| Invoice Service | Create drafts, request signing via workflow. | `Sign` permission across keys bypassing approval. |
+| Signing Service | Execute `Sign` under designated key after policy checks. | Export private key, alter document after approval. |
+| Approver | Approve content within role scope. | Edit IAM/KMS policies or swap keys/certificates. |
+| Key Custodian | Manage key and certificate lifecycles. | Issue invoices directly bypassing workflow. |
+| Evidence Store | Write and retain evidence under controls. | Edit finalized evidence or sign on signer's behalf. |
+| Auditor | View events, evidence, and verification results. | Use private keys to sign if unnecessary. |
 
-### 14.5. Kiểm tra khi nhận tài liệu
+### 14.5. Verification upon receiving documents
 
-Đối tác cần:
+Partners must:
 
-1. Lấy đúng tài liệu, signature và chứng cứ.
-2. Kiểm tra toàn vẹn bằng thuật toán và byte phạm vi đã ký.
-3. Xác minh signature bằng public key đã xác thực, không chỉ từ payload tự khai.
-4. Kiểm tra chain, thời hạn và mục đích chứng thư theo policy.
-5. Đánh giá timestamp/thu hồi theo mốc thời gian đáng tin.
-6. Xác nhận danh tính tổ chức phát hành phù hợp với đối tác/ngữ cảnh hợp đồng.
-7. Quyết định chấp nhận theo quyền và quy trình nghiệp vụ của bên nhận.
-8. Lưu kết quả kiểm tra và nguồn chứng cứ để tra cứu về sau.
+1. Obtain exact document, signature, and evidence.
+2. Verify integrity using the algorithm and signed byte range.
+3. Verify the signature with an authenticated public key, not merely self-declared payload data.
+4. Check chain, validity period, and certificate purpose per policy.
+5. Evaluate timestamp/revocation against a trusted point in time.
+6. Confirm issuing organization identity matches partner/contract context.
+7. Decide acceptance per recipient permissions and business workflows.
+8. Save verification results and evidence sources for later lookup.
 
-Đừng để `signatureValid=true` tự động chuyển thành `invoiceApproved=true` nếu còn điều kiện nghiệp vụ chưa thỏa.
+Never let `signatureValid=true` automatically become `invoiceApproved=true` if business conditions remain unmet.
 
-## 15. Kiểm toán và giám sát chứng cứ chống chối bỏ
+## 15. Auditing and monitoring non-repudiation evidence
 
-### 15.1. Audit cần đủ để tái dựng sự kiện
+### 15.1. Audits must suffice to reconstruct events
 
-Nên có:
+Include:
 
 - `eventId`, `documentId`, version, digest, signing key ID.
-- Principal người phê duyệt, phương thức xác thực, vai trò/quyền và thời gian.
-- Workload gọi KMS/HSM, kết quả `Sign` và correlation ID.
-- Chính sách khóa/cert version được áp dụng.
-- Timestamp/trust evidence đã thu thập.
-- Bằng chứng chuyển trạng thái workflow.
-- Sự kiện rotate, disable, revoke hoặc thay quyền ký.
-- Sự kiện kiểm tra chứng cứ, mất dữ liệu hoặc lỗi đồng bộ.
+- Approver principal, authentication method, role/permissions, and timestamp.
+- Workload calling KMS/HSM, `Sign` result, and correlation ID.
+- Applied key/cert policy version.
+- Collected timestamp/trust evidence.
+- Workflow state transition evidence.
+- Key rotation, disable, revocation, or signing-permission changes.
+- Evidence verification events, data loss, or sync errors.
 
-**Không ghi private key, raw DEK, mật khẩu, OTP, token đăng nhập hoặc nội dung nhạy cảm chỉ để phục vụ debug.** Các hash/document ID có thể vẫn là metadata nhạy cảm, cần cấp quyền và bảo vệ log.
+**Never write private keys, raw DEKs, passwords, OTPs, login tokens, or sensitive content solely for debugging.** Hashes/document IDs can still be sensitive metadata requiring log permissions and protection.
 
-### 15.2. Phát hiện lạm dụng khóa ký
+### 15.2. Detecting signing key abuse
 
-Những tín hiệu nên cảnh báo:
+Signals to alert on:
 
-- Đột biến số lượng `Sign` từ một workload.
-- Yêu cầu ký ngoài khung giờ hoặc ngoài chính sách dự kiến.
-- Sự kiện ký không có `approvalEventId` hợp lệ.
-- `documentDigest` khác dữ liệu đã được phê duyệt.
-- Thay đổi IAM/grant hoặc certificate mapping bất thường.
-- Nhiều lần ký cùng `documentId` nhưng version/nguồn phê duyệt mâu thuẫn.
-- Thao tác ký từ môi trường staging dưới key production.
-- Dấu thời gian không nhất quán, mất bằng chứng OCSP/CRL hoặc lỗi lưu Evidence Store.
+- Sudden surge in `Sign` volume from a workload.
+- Signing requests outside expected hours or policies.
+- Signing events lacking a valid `approvalEventId`.
+- `documentDigest` differing from approved data.
+- Anomalous IAM/grant changes or certificate mapping edits.
+- Multiple signings of the same `documentId` with conflicting versions/approval sources.
+- Signing operations from staging environments under production keys.
+- Inconsistent timestamps, missing OCSP/CRL evidence, or Evidence Store write failures.
 
-Audit chỉ mạnh nếu người có quyền ký **không dễ dàng xóa/sửa được audit**. Cần tách vai trò quản lý log và vận hành khóa khi mô hình đe dọa yêu cầu.
+Auditing is strong only if those with signing rights **cannot easily delete/modify audits**. Separate log administration from key operations when the threat model demands it.
 
-## 16. Non-repudiation và mã hóa dữ liệu chứng cứ
+## 16. Non-repudiation and encrypting evidence data
 
-Chứng cứ đôi khi cần bảo mật: hợp đồng, hóa đơn, danh tính người ký và audit log có thể chứa dữ liệu nhạy cảm. Có thể kết hợp:
+Evidence sometimes requires confidentiality: contracts, invoices, signer identities, and audit logs can contain sensitive data. You can combine:
 
 ```text
 Document + Signature + Evidence
@@ -952,119 +952,119 @@ Document + Signature + Evidence
       Wrapped DEK by KMS KEK
 ```
 
-Điều này tạo hai lớp trách nhiệm:
+This creates two layers of responsibility:
 
-- **Chữ ký số và chuỗi chứng cứ:** hỗ trợ tính toàn vẹn, nguồn gốc và non-repudiation.
-- **AEAD + KMS envelope encryption:** bảo vệ tính bí mật của chứng cứ và quyền truy cập.
+- **Digital signatures and evidence chain:** support integrity, origin, and non-repudiation.
+- **AEAD + KMS envelope encryption:** protect evidence confidentiality and access permissions.
 
-Đừng nhầm mã hóa chứng cứ với việc “làm chữ ký đáng tin hơn” theo nghĩa danh tính. Mã hóa không sửa được public key sai nguồn hoặc quy trình phê duyệt thiếu chứng cứ.
+Never confuse encrypting evidence with "making the signature more trustworthy" in terms of identity. Encryption cannot fix a wrong-source public key or an approval flow lacking evidence.
 
-### Rủi ro phục hồi lâu dài
+### Long-term recovery risk
 
-Nếu phải giữ chứng cứ 10 năm nhưng KEK bị xóa sau 2 năm, evidence object có thể không giải mã được dù chữ ký vẫn đúng toán học. Chính sách lưu giữ phải đồng bộ **dữ liệu chứng cứ, DEK/KEK, backup, khả năng phục hồi và thời hạn luật định**. Kiểm thử khôi phục nên bao gồm cả giải mã và xác minh chữ ký sau khi phục hồi.
+If evidence must be kept 10 years yet the KEK is deleted after 2 years, the evidence object may become undecryptable even while the signature stays mathematically valid. Retention policies must synchronize **evidence data, DEK/KEK, backups, recoverability, and statutory periods**. Recovery testing should include both decrypting and re-verifying signatures after restoration.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng HMAC rồi gọi là bằng chứng chống chối bỏ công khai. | Bên nhận có shared key cũng tạo được MAC hợp lệ. | Chữ ký bất đối xứng + trust model phù hợp khi cần quy trách nhiệm riêng. |
-| Chỉ kiểm tra `Signature.verify()` rồi kết luận người ký đã đồng ý. | Không có bằng chứng định danh, quyền và ý định ký. | Thu thập identity/consent/workflow evidence. |
-| Tin public key do cùng payload cung cấp. | Attacker tự ký bằng khóa của mình và tự cung cấp key. | Certificate path hoặc mapping key–identity được xác thực. |
-| Ký dữ liệu không ràng buộc `documentId`/purpose/version. | Chữ ký có thể bị tái sử dụng khác ngữ cảnh. | Canonical bytes có domain separation và định danh đầy đủ. |
-| Cho mọi service quyền `Sign` một key quan trọng. | Bất kỳ workload bị chiếm quyền nào cũng có thể ký. | IAM ít quyền, phê duyệt và scope theo hành động. |
-| Cho rằng private key non-exportable đủ bảo đảm ý định người ký. | API `Sign` vẫn bị gọi trái mục đích. | Xác thực mạnh, approval, audit và chính sách nội dung. |
-| Lấy timestamp từ máy người ký làm thời gian tin cậy. | Người có quyền ký có thể khai thời gian tùy ý. | Trusted timestamp hoặc chứng cứ thời gian độc lập khi cần. |
-| Không lưu chứng thư, chain và trạng thái thu hồi. | Xác minh lịch sử có thể thiếu căn cứ. | Thu thập evidence phù hợp lúc ký/lúc kiểm tra. |
-| Mất bản gốc hoặc serialize lại JSON/PDF. | Signature không còn khớp byte tài liệu. | Lưu đúng byte và định dạng đã ký, version hóa. |
-| Xóa public key/chứng cứ khi rotate private key. | Không còn dữ liệu xác minh chữ ký cũ. | Phân tách vòng đời private key với vòng đời chứng cứ. |
-| Xóa/chỉnh sửa audit log dễ dàng. | Không tái dựng được sự kiện khi tranh chấp. | Append-only/WORM, kiểm soát quyền, checkpoint tin cậy. |
-| Dùng chữ ký số thay mã hóa. | Nội dung vẫn đọc được. | AES-GCM/TLS/envelope encryption khi cần bảo mật. |
-| Chữ ký hợp lệ được coi như authorization cho mọi tenant. | Vượt quyền truy cập nghiệp vụ. | Kiểm tra principal, audience, tenant và policy riêng. |
-| Lưu chứng cứ mã hóa nhưng hủy KEK quá sớm. | Không thể phục hồi chứng cứ lâu dài. | Quản lý retention, key backup và DR có kiểm thử. |
-| Cam kết “không thể tranh chấp pháp lý” chỉ nhờ một chữ ký. | Khẳng định vượt quá bằng chứng có thật. | Nêu rõ mức bảo đảm, tiêu chuẩn và luật áp dụng. |
+| Using HMAC and calling it public non-repudiation evidence. | Recipient holding shared key can also create valid MAC. | Asymmetric signatures + proper trust model when individual accountability is needed. |
+| Checking only `Signature.verify()` and concluding signer consented. | No evidence of identity, permissions, or signing intent. | Collect identity/consent/workflow evidence. |
+| Trusting a public key provided inside the same payload. | Attacker self-signs with their key and supplies the key. | Authenticated certificate path or key–identity mapping. |
+| Signing data without binding `documentId`/purpose/version. | Signature can be reused in another context. | Canonical bytes with domain separation and full identifiers. |
+| Granting every service `Sign` access to a critical key. | Any compromised workload can sign. | Least-privilege IAM, approvals, and action-level scoping. |
+| Assuming non-exportable private keys guarantee signer intent. | `Sign` API can still be called illegitimately. | Strong auth, approvals, auditing, and content policies. |
+| Taking signer's machine timestamp as trusted time. | Anyone able to sign can declare arbitrary times. | Trusted timestamp or independent time evidence when needed. |
+| Omitting certificates, chains, and revocation status. | Historical verification may lack basis. | Collect appropriate evidence at signing/checking time. |
+| Losing original or re-serializing JSON/PDF. | Signature no longer matches document bytes. | Store exact signed bytes and format, versioned. |
+| Deleting public keys/evidence upon private key rotation. | No data left to verify old signatures. | Separate private key lifecycle from evidence lifecycle. |
+| Allowing audit logs to be easily edited/deleted. | Unable to reconstruct events in disputes. | Append-only/WORM, access controls, trusted checkpoints. |
+| Using digital signatures instead of encryption. | Content remains readable. | AES-GCM/TLS/envelope encryption when secrecy is needed. |
+| Treating a valid signature as authorization across all tenants. | Cross-tenant/business access bypass. | Check principal, audience, tenant, and separate policies. |
+| Storing encrypted evidence yet destroying KEK too early. | Unable to recover long-term evidence. | Manage retention, key backups, and tested DR. |
+| Promising "legally indisputable" solely from one signature. | Claims exceed actual evidence. | State assurance levels, standards, and applicable law clearly. |
 
 ---
 
-## 18. Checklist đưa giải pháp chống chối bỏ vào production
+## 18. Checklist for taking non-repudiation to production
 
-### Chữ ký và định danh
+### Signatures and identity
 
-- [ ] Mục tiêu bằng chứng được xác định: nguồn gốc, nộp, gửi, giao hay nhận.
-- [ ] Thuật toán chữ ký và mức an toàn phù hợp, provider được kiểm chứng.
-- [ ] Private key được bảo vệ bằng KMS/HSM hoặc biện pháp tương ứng theo rủi ro.
-- [ ] Người/đơn vị sở hữu khóa, workload sử dụng khóa và người phê duyệt được phân biệt rõ.
-- [ ] Public key được xác thực từ nguồn tin cậy; có policy chứng thư và trust anchor.
-- [ ] Có kiểm tra chứng thư, thời hạn, key usage và thu hồi khi mô hình PKI yêu cầu.
-- [ ] Chữ ký ràng buộc đúng tài liệu, version, purpose, ID giao dịch và ngữ cảnh.
-- [ ] Có quy trình chứng minh người ký đã được hiển thị nội dung và đã chấp thuận nếu nghiệp vụ cần.
+- [ ] Evidence goal defined: origin, submission, dispatch, delivery, or receipt.
+- [ ] Signature algorithm and security level appropriate, with vetted provider.
+- [ ] Private key protected by KMS/HSM or commensurate controls per risk.
+- [ ] Key owner organization/unit, key-using workload, and approver clearly distinguished.
+- [ ] Public key authenticated from a trusted source; certificate and trust anchor policies exist.
+- [ ] Certificate, expiration, key usage, and revocation checked when required by PKI model.
+- [ ] Signature binds exact document, version, purpose, transaction ID, and context.
+- [ ] Workflow proves the signer was shown the content and consented if business requires.
 
-### Thời gian và chứng cứ
+### Timing and evidence
 
-- [ ] Đã xác định có cần dấu thời gian đáng tin cậy thay cho đồng hồ ứng dụng.
-- [ ] Lưu đúng byte tài liệu và chữ ký theo format đã công bố.
-- [ ] Thu thập certificate chain, revocation evidence và timestamp theo profile cần thiết.
-- [ ] Có kho chứng cứ chống sửa/xóa và quyền tách biệt khi phù hợp.
-- [ ] Có kế hoạch lưu giữ/archival/renewal cho chữ ký dài hạn.
-- [ ] Có quy trình kiểm tra chứng cứ tại thời điểm lịch sử, không chỉ tại thời điểm hiện tại.
-- [ ] Đã phân định “xác minh toán học”, “định danh tin cậy”, “đủ chứng cứ” và “hiệu lực pháp lý”.
+- [ ] Determined whether a trusted timestamp is needed instead of application clocks.
+- [ ] Exact document bytes and signature stored in published format.
+- [ ] Certificate chain, revocation evidence, and timestamps collected per required profile.
+- [ ] Tamper/delete-resistant evidence store and separated permissions where appropriate.
+- [ ] Retention/archival/renewal plan exists for long-lived signatures.
+- [ ] Process exists to validate evidence at historical points in time, not only today.
+- [ ] Clearly distinguished "mathematical verification," "trusted identity," "sufficient evidence," and "legal effect."
 
-### Quản lý khóa và vận hành
+### Key management and operations
 
-- [ ] Quyền `Sign`, `Verify`, quản trị key, cấp grant và xóa key được tách biệt.
-- [ ] Có giám sát lạm dụng `Sign` và thay đổi quyền bất thường.
-- [ ] Khi rotation, còn khả năng xác minh chữ ký lịch sử bằng public key/chứng cứ cũ.
-- [ ] Có kế hoạch sự cố lộ private key hoặc chiếm quyền workload `Sign`.
-- [ ] Audit ghi metadata cần thiết mà không lộ private key, token hay plaintext nhạy cảm.
-- [ ] Không nhầm chữ ký số với mã hóa; chứng cứ nhạy cảm được mã hóa khi lưu nếu cần.
-- [ ] Backup/DR được kiểm thử cả phục hồi bản rõ chứng cứ lẫn xác minh chữ ký.
-- [ ] Có quy trình giải quyết tranh chấp và đánh giá yêu cầu pháp luật/hợp đồng áp dụng.
+- [ ] Permissions for `Sign`, `Verify`, key administration, grant issuance, and key deletion are separated.
+- [ ] Monitoring exists for `Sign` abuse and anomalous permission changes.
+- [ ] After rotation, historical signatures remain verifiable via old public keys/evidence.
+- [ ] Incident plan exists for private key compromise or `Sign` workload hijack.
+- [ ] Audits record needed metadata without leaking private keys, tokens, or sensitive plaintext.
+- [ ] Digital signatures are not confused with encryption; sensitive evidence is encrypted at rest if needed.
+- [ ] Backup/DR tested for both decrypting evidence plaintext and verifying signatures.
+- [ ] Dispute-resolution process and assessment of applicable legal/contractual requirements are in place.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Câu 1.** Chữ ký Ed25519 xác minh hợp lệ có chứng minh chắc chắn một người dùng cụ thể đã nhấn “Đồng ý” không?
+**Q1.** Does a validly verified Ed25519 signature prove for certain that a specific user clicked "Approve"?
 
-**Gợi ý:** không. Nó chỉ xác minh signature được tạo dưới private key tương ứng cho byte đã ký. Cần evidence định danh, quyền và hành động chấp thuận.
+**Hint:** No. It only verifies the signature was created under the corresponding private key for the signed bytes. Identity, authorization, and consent-action evidence are needed.
 
-**Câu 2.** Tại sao dùng HMAC cho biên bản giữa hai bên thường không đủ làm bằng chứng nguồn gốc độc lập?
+**Q2.** Why is using HMAC for a record between two parties usually insufficient as independent origin evidence?
 
-**Gợi ý:** cả bên gửi và bên nhận cùng biết secret nên đều có thể tạo MAC hợp lệ.
+**Hint:** Both sender and receiver know the secret and can both generate valid MACs.
 
-**Câu 3.** Một chứng thư ký đã hết hạn hôm nay. Chữ ký tạo trong thời hạn chứng thư có mặc nhiên không còn giá trị không?
+**Q3.** A signing certificate expired today. Are signatures created during the certificate's validity period automatically invalid?
 
-**Gợi ý:** không thể kết luận chỉ từ ngày hết hạn hiện tại. Phải xét thời điểm ký đáng tin, trạng thái thu hồi, chính sách xác minh và luật áp dụng.
+**Hint:** One cannot conclude solely from today's expiration date. Evaluate trusted signing time, revocation status, verification policies, and applicable law.
 
-**Câu 4.** HSM không cho xuất private key có loại bỏ rủi ro giả mạo chữ ký không?
+**Q4.** Does an HSM disallowing private key export eliminate signature forgery risk?
 
-**Gợi ý:** giảm rủi ro sao chép khóa, nhưng attacker có quyền gọi API `Sign` vẫn có thể tạo chữ ký hợp lệ.
+**Hint:** It reduces key-copying risk, yet an attacker authorized to call the `Sign` API can still produce valid signatures.
 
-**Câu 5.** Muốn chứng minh bên B đã nhận tài liệu do A gửi, chữ ký của A có đủ không?
+**Q5.** To prove party B received a document sent by A, is A's signature enough?
 
-**Gợi ý:** thường không. Cần receipt hoặc chứng cứ chuyển phát/nhận được liên kết với B theo giao thức đáng tin cậy.
+**Hint:** Usually no. A receipt or delivery/acknowledgment evidence tied to B under a trusted protocol is needed.
 
-**Câu 6.** Vì sao việc chỉ lưu `(document, signature)` có thể chưa đủ khi tranh chấp sau 10 năm?
+**Q6.** Why can storing only `(document, signature)` be insufficient in a dispute 10 years later?
 
-**Gợi ý:** có thể thiếu chứng thư và trust chain, revocation history, timestamp, bằng chứng ý định ký và tính toàn vẹn của quá trình lưu chứng cứ.
+**Hint:** It may lack certificates and trust chains, revocation history, timestamps, signing-intent evidence, and integrity guarantees over evidence preservation.
 
-**Câu 7.** Nếu dịch vụ ký tài liệu ở production nhưng nhân viên đọc được chữ ký trong audit, có cần giấu signature không?
+**Q7.** If a production signing service lets employees read signatures in audits, must the signature itself be hidden?
 
-**Gợi ý:** bản thân chữ ký không phải private key, nhưng audit và tài liệu liên quan có thể nhạy cảm. Cần bảo vệ nội dung và quyền truy cập phù hợp, không nhầm chữ ký với bí mật khóa.
+**Hint:** The signature itself is not a private key, yet audits and related documents may be sensitive. Protect content and access controls appropriately without confusing signatures with key secrets.
 
-**Câu 8.** Vì sao re-encrypt evidence store bằng DEK mới không tự làm chữ ký cũ đáng tin hơn?
+**Q8.** Why doesn't re-encrypting the evidence store with a new DEK automatically make old signatures more trustworthy?
 
-**Gợi ý:** mã hóa cải thiện bí mật khi lưu, không sửa lỗi quy trình ký, định danh, dấu thời gian hoặc trust chain.
+**Hint:** Encryption improves confidentiality at rest; it does not fix flaws in signing workflows, identity, timestamps, or trust chains.
 
-## 20. Ghi nhớ
+## 20. Key takeaway
 
-**Non-repudiation** là khả năng tạo và duy trì **bằng chứng đáng tin** về một hành vi như ký, gửi hoặc nhận dữ liệu. Chữ ký số bất đối xứng là nền tảng quan trọng vì bên kiểm tra có thể xác minh bằng public key mà không cần nắm private key. Nhưng **`Signature.verify()==true` chỉ là bước kiểm tra mật mã**, không phải kết luận tự động về danh tính, ý định, thẩm quyền hay hiệu lực pháp lý.
+**Non-repudiation** is the ability to generate and preserve **trustworthy evidence** of an action such as signing, sending, or receiving data. Asymmetric digital signatures are a vital foundation because verifiers can check using public keys without holding the private key. Yet **`Signature.verify()==true` is only the cryptographic check**, not an automatic conclusion regarding identity, intent, authority, or legal validity.
 
-Một hệ thống bảo vệ khóa an toàn cần liên kết **byte nội dung đã ký → private key được quản lý đúng → public key/chứng thư tin cậy → thời gian và trạng thái thu hồi → quy trình phê duyệt → audit và kho chứng cứ lâu dài**. KMS/HSM giúp bảo vệ và kiểm soát thao tác với khóa; IAM, chính sách nghiệp vụ, timestamp và kiểm toán giúp chứng cứ có giá trị sử dụng thực tế.
+A secure key-protection system must connect **signed content bytes → properly managed private key → trusted public key/certificate → timing and revocation status → approval workflow → auditing and long-term evidence store**. KMS/HSM help protect and control key operations; IAM, business policies, timestamps, and auditing give evidence real-world utility.
 
-### Tài liệu nền
+### Foundational references
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — mục đích, vòng đời, cryptoperiod và quản lý khóa.
-- **NIST FIPS 186-5**, *Digital Signature Standard (DSS)* — các họ thuật toán chữ ký số được chuẩn hóa.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key purpose, lifecycle, cryptoperiod, and management.
+- **NIST FIPS 186-5**, *Digital Signature Standard (DSS)* — standardized digital signature algorithm families.
 - **RFC 8032**, *Edwards-Curve Digital Signature Algorithm (EdDSA)* — Ed25519/Ed448.
-- **RFC 5280**, *Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile* — chứng thư, chuỗi tin cậy và CRL.
-- **RFC 6960**, *X.509 Internet Public Key Infrastructure Online Certificate Status Protocol – OCSP* — truy vấn trạng thái chứng thư.
-- **RFC 3161**, *Internet X.509 Public Key Infrastructure Time-Stamp Protocol (TSP)* — dấu thời gian được chứng thực.
-- **OWASP Key Management Cheat Sheet** — bảo vệ và quản trị khóa mật mã.
+- **RFC 5280**, *Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile* — certificates, trust chains, and CRLs.
+- **RFC 6960**, *X.509 Internet Public Key Infrastructure Online Certificate Status Protocol – OCSP* — certificate status querying.
+- **RFC 3161**, *Internet X.509 Public Key Infrastructure Time-Stamp Protocol (TSP)* — certified timestamps.
+- **OWASP Key Management Cheat Sheet** — protecting and governing cryptographic keys.

@@ -1,68 +1,68 @@
-# Phân tách authorization server với resource server
+# Separating the Authorization Server From the Resource Server
 
-> **Chương:** Authorization server
+> **Chapter:** Authorization server
 > **Module:** `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`
-> **Bối cảnh:** Bảo mật token trong OAuth 2.0/OIDC: mô hình tin cậy, JWT và opaque token, access/refresh token, kiểm tra claims, issuer, audience, scope, lưu trữ, thu hồi và phòng chống đánh cắp hoặc phát lại.
+> **Context:** Token security in OAuth 2.0/OIDC: trust models, JWT and opaque tokens, access/refresh tokens, validating claims, issuer, audience, scope, storage, revocation, and preventing theft or replay.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authorization server (AS)**, **resource server (RS)**, **OAuth client** và **resource owner/end user** theo trách nhiệm bảo mật.
-2. Diễn giải luồng phát hành và sử dụng token khi AS và RS là hai thành phần riêng biệt, gồm Authorization Code + PKCE, truy cập API và refresh token.
-3. Giải thích vì sao **phát hành token, xác minh token và phân quyền trên tài nguyên** là ba bước khác nhau.
-4. Thiết kế ranh giới tin cậy dựa trên `iss`, `aud`, chữ ký hoặc introspection, thời hạn, `scope` và quyền nghiệp vụ.
-5. Chọn JWT access token hoặc opaque access token dựa trên yêu cầu vận hành, thu hồi, hiệu năng và rủi ro.
-6. Xây dựng cấu hình RS đơn giản với Spring Security, chỉ ra các lỗi cần kiểm thử trước khi triển khai.
+1. Distinguish **authorization server (AS)**, **resource server (RS)**, **OAuth client**, and **resource owner/end user** by security responsibility.
+2. Explain the token issuance and usage flow when the AS and RS are separate components, including Authorization Code + PKCE, API access, and refresh tokens.
+3. Explain why **token issuance, token validation, and resource authorization** are three distinct steps.
+4. Design trust boundaries based on `iss`, `aud`, signatures or introspection, lifetimes, `scope`, and business permissions.
+5. Choose JWT access tokens or opaque access tokens based on operational, revocation, performance, and risk requirements.
+6. Build a simple RS configuration with Spring Security and identify flaws to test before deployment.
 
-## 2. Bài toán: một API có cần tự đăng nhập và cấp token không?
+## 2. Problem Statement: Should an API Handle Logins and Issue Tokens Itself?
 
-Giả sử hệ thống bán hàng có ba thành phần:
+Suppose a sales system has three components:
 
-- **Ứng dụng web** mà nhân viên sử dụng.
-- **Identity service** chuyên xử lý đăng nhập, xác thực đa yếu tố, đồng ý cấp quyền, cấp token.
-- **Orders API** quản lý dữ liệu đơn hàng.
+- **Web application** used by staff.
+- **Identity service** dedicated to handling login, multi-factor authentication, consent, and token issuance.
+- **Orders API** managing order data.
 
-Khi người dùng bấm “Xem đơn hàng”, ứng dụng cần một bằng chứng truy cập API. Nhưng **Orders API không nhất thiết phải biết mật khẩu, thực hiện luồng đăng nhập hay tự phát hành token**. Những chức năng đó thuộc vai trò AS. Orders API chỉ cần nhận một access token phù hợp, xác minh và quyết định người yêu cầu được phép xem đơn hàng nào.
+When a user clicks "View orders," the application needs proof of authorization to call the API. However, **Orders API does not need to know passwords, execute login flows, or mint tokens itself**. Those functions belong to the AS role. Orders API only needs to receive an appropriate access token, validate it, and decide which orders the requester may view.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> C[OAuth client: Web / BFF / SPA]
-    C -->|Đăng nhập, xin quyền, đổi code lấy token| AS[Authorization Server]
+    U[User] --> C[OAuth client: Web / BFF / SPA]
+    C -->|Log in, request permission, exchange code for token| AS[Authorization Server]
     AS -->|Access token| C
     C -->|Bearer access token| RS[Resource Server: Orders API]
-    RS -->|Xác minh JWT qua JWKS hoặc introspect opaque token| AS
-    RS -->|Kiểm tra scope và quyền đơn hàng| DB[(Orders DB)]
+    RS -->|Verify JWT via JWKS or introspect opaque token| AS
+    RS -->|Check scope and order permissions| DB[(Orders DB)]
 ```
 
-Mũi tên từ RS về AS là **quan hệ tin cậy hoặc kiểm tra token tùy cách triển khai**, không nhất thiết có cuộc gọi mạng cho mỗi request: với JWT, RS thường xác minh chữ ký và claims **cục bộ** bằng khóa công khai đã lấy/cache từ AS; với opaque token, RS có thể cần gọi introspection endpoint.
+The arrow from the RS to the AS represents a **trust relationship or token check depending on implementation**, not necessarily a network call on every request: with JWTs, the RS typically verifies signatures and claims **locally** using public keys fetched/cached from the AS; with opaque tokens, the RS may need to call the introspection endpoint.
 
-**Ý tưởng cốt lõi:** AS quyết định *có phát hành token nào* theo cơ chế và chính sách ủy quyền; RS quyết định *token đó có được chấp nhận cho request API cụ thể hay không*. AS và RS có thể do cùng nhóm vận hành, nhưng trách nhiệm của chúng là khác nhau.
+**Core idea:** The AS decides *which tokens to issue* according to authorization mechanisms and policies; the RS decides *whether a token is accepted for a specific API request*. The AS and RS may be operated by the same team, yet their responsibilities remain distinct.
 
-## 3. Các vai trò theo OAuth 2.0/OIDC
+## 3. Roles Under OAuth 2.0/OIDC
 
-| Vai trò | Trách nhiệm chính | Không nên mặc định làm |
+| Role | Primary Responsibility | What It Should Not Do by Default |
 | --- | --- | --- |
-| **Resource owner** | Chủ thể có quyền cho phép truy cập tài nguyên (thường là người dùng) | Tự phát hành access token |
-| **OAuth client** | Yêu cầu quyền, thực hiện flow phù hợp, lấy và sử dụng access token | Tự khẳng định token của mình đáng tin cậy |
-| **Authorization server (AS)** | Xác thực chủ thể khi flow yêu cầu; quản lý client và authorization grant; phát hành access token, có thể refresh token và ID token theo OIDC | Quyết định thay RS quyền trên từng bản ghi nghiệp vụ |
-| **Resource server (RS)** | Bảo vệ API; xác minh access token; kiểm tra scope, audience, tenant, quyền trên tài nguyên | Thu thập mật khẩu người dùng hoặc phát hành refresh token thay AS |
+| **Resource owner** | Entity authorized to grant access to resources (usually a user) | Issue access tokens itself |
+| **OAuth client** | Requests permission, executes appropriate flows, obtains and uses access tokens | Assert that its own tokens are trustworthy |
+| **Authorization server (AS)** | Authenticates subjects when required by the flow; manages clients and authorization grants; issues access tokens, and optionally refresh tokens and ID tokens per OIDC | Decide per-record business permissions on behalf of the RS |
+| **Resource server (RS)** | Protects APIs; validates access tokens; checks scope, audience, tenant, and resource permissions | Collect user passwords or issue refresh tokens in place of the AS |
 
-**Authorization server không đồng nghĩa hoàn toàn với hệ thống lưu user.** Nó có thể ủy thác đăng nhập cho identity provider khác, sử dụng user directory bên ngoài hoặc thực hiện federation. OIDC mở rộng OAuth 2.0 để hỗ trợ xác thực người dùng và **ID token**, nhưng API vẫn dựa trên access token phù hợp để bảo vệ tài nguyên.
+**An authorization server is not strictly synonymous with a user store.** It can delegate login to another identity provider, read from an external user directory, or perform federation. OIDC extends OAuth 2.0 to support user authentication and **ID tokens**, while APIs continue to rely on appropriate access tokens to protect resources.
 
-### Ba câu hỏi không thể đánh đồng
+### Three Questions That Must Never Be Conflated
 
-1. **Người dùng là ai?** AS/IdP xác thực người dùng theo chính sách và có thể đưa thông tin nhận dạng vào các token/claims phù hợp.
-2. **Ứng dụng được cấp quyền gì?** AS đánh giá client, flow, scope được yêu cầu/cấp, consent và phát hành access token theo chính sách.
-3. **Request có được truy cập đơn hàng này không?** RS xác minh token, sau đó kiểm tra scope, tenant, vai trò, quan hệ sở hữu và dữ liệu thực tế.
+1. **Who is the user?** The AS/IdP authenticates the user per policy and can place identifying info into appropriate tokens/claims.
+2. **What permissions was the application granted?** The AS evaluates client, flow, requested/granted scopes, and consent, then issues an access token per policy.
+3. **Is this request allowed to access this order?** The RS validates the token, then checks scope, tenant, role, ownership, and actual data.
 
-Một access token có chữ ký hợp lệ không tự chứng minh người dùng được xem *mọi* đơn hàng của hệ thống.
+An access token with a valid signature does not automatically prove the user may view *every* order in the system.
 
-## 4. Luồng chuẩn khi AS và RS được tách vai trò
+## 4. Standard Flow When AS and RS Roles Are Separated
 
-### 4.1. Authorization Code + PKCE để lấy access token
+### 4.1. Authorization Code + PKCE to Obtain an Access Token
 
-Xét SPA public client sử dụng Authorization Code Flow với PKCE. Nếu ứng dụng có BFF thì backend giữ session và thực hiện token exchange theo mô hình confidential client tương ứng.
+Consider an SPA public client using the Authorization Code Flow with PKCE. If the app uses a BFF, the backend holds the session and performs the token exchange under the corresponding confidential client model.
 
 ```mermaid
 sequenceDiagram
@@ -71,32 +71,32 @@ sequenceDiagram
     participant C as OAuth Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    U->>C: Mở chức năng xem đơn hàng
-    C->>C: Sinh code_verifier, code_challenge và state
+    U->>C: Open order view feature
+    C->>C: Generate code_verifier, code_challenge, and state
     C->>AS: Authorization request (client_id, scope, redirect_uri, PKCE)
-    AS->>U: Đăng nhập / MFA / consent khi cần
-    U-->>AS: Hoàn tất tương tác
-    AS-->>C: Redirect về authorization code + state
-    C->>C: Kiểm tra state và lấy code_verifier
+    AS->>U: Login / MFA / consent when needed
+    U-->>AS: Complete interaction
+    AS-->>C: Redirect back with authorization code + state
+    C->>C: Verify state and retrieve code_verifier
     C->>AS: POST /token (code + code_verifier)
-    AS->>AS: Kiểm tra code, client, redirect_uri, PKCE và chính sách
-    AS-->>C: Access token (và token khác khi được cấp)
-    C->>RS: GET /orders với Bearer access token
-    RS->>RS: Kiểm tra issuer, audience, chữ ký/trạng thái và quyền
-    RS-->>C: Dữ liệu đơn hàng được phép đọc
+    AS->>AS: Validate code, client, redirect_uri, PKCE, and policy
+    AS-->>C: Access token (and other tokens when granted)
+    C->>RS: GET /orders with Bearer access token
+    RS->>RS: Verify issuer, audience, signature/status, and permissions
+    RS-->>C: Permitted order data
 ```
 
-Ở mô hình này:
+In this model:
 
-- **`/authorize` và `/token` thuộc AS.** Chúng không phải endpoint của Orders API.
-- **`GET /orders` thuộc RS.** RS không cần xử lý authorization code hay PKCE; nó nhận access token đã phát hành.
-- **PKCE bảo vệ việc đổi authorization code**; nó không thay thế kiểm tra token tại RS.
-- Đăng nhập/MFA là chính sách ở AS/IdP. RS có thể yêu cầu các đặc tính xác thực cụ thể khi nghiệp vụ cần, nhưng không nên tự triển khai lại luồng đăng nhập trong mỗi API.
-- Trình duyệt là public client, không thể bảo vệ `client_secret`. Confidential client có thể xác thực với AS bằng secret hoặc phương thức mạnh hơn từ backend đáng tin cậy.
+- **`/authorize` and `/token` belong to the AS.** They are not endpoints of Orders API.
+- **`GET /orders` belongs to the RS.** The RS does not process authorization codes or PKCE; it receives issued access tokens.
+- **PKCE protects the authorization code exchange**; it does not replace token validation at the RS.
+- Login/MFA is an AS/IdP policy. The RS may require specific authentication characteristics when business logic demands them, without re-implementing login flows in every API.
+- Browsers are public clients and cannot protect `client_secret`. Confidential clients can authenticate to the AS using a secret or stronger method from a trusted backend.
 
-### 4.2. Một request gọi API trông như thế nào?
+### 4.2. What Does an API Call Request Look Like?
 
-Client nhận **access token** do AS cấp. Ví dụ gọi Orders API:
+The client receives an **access token** issued by the AS. Example call to Orders API:
 
 ```http
 GET /api/orders/ord-001 HTTP/1.1
@@ -105,9 +105,9 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-API chỉ được trả đơn hàng khi token vượt qua xác thực **và** người dùng được phép truy cập `ord-001`. Việc RS gửi dữ liệu trả về không tạo ra access token mới.
+The API must only return the order when the token passes validation **and** the user is permitted to access `ord-001`. Returning response data from the RS does not mint a new access token.
 
-Một JWT access token minh họa có payload sau (đây là claims mẫu, **không phải token đã được ký**):
+An illustrative JWT access token has the following payload (sample claims, **not a signed token**):
 
 ```json
 {
@@ -121,11 +121,11 @@ Một JWT access token minh họa có payload sau (đây là claims mẫu, **kh�
 }
 ```
 
-RS kiểm tra `iss`, `aud`, thời hạn, chữ ký và scope. Nếu `sub=user-123` chỉ có quyền trong tenant A, RS phải kiểm tra đơn `ord-001` thuộc tenant A và người đó có quyền đọc đơn. Không dùng `sub` đơn lẻ làm giấy phép truy cập mọi tài nguyên.
+The RS verifies `iss`, `aud`, expiration, signature, and scope. If `sub=user-123` only has permissions in tenant A, the RS must verify order `ord-001` belongs to tenant A and that the user is authorized to read it. Never treat `sub` alone as permission to access all resources.
 
-### 4.3. Refresh token đi về AS, không gửi cho API
+### 4.3. Refresh Tokens Go to the AS, Never to the API
 
-Khi access token hết hạn, client có thể sử dụng refresh token (nếu AS cấp) tại **token endpoint của AS**:
+When an access token expires, the client can use a refresh token (if issued by the AS) at the **AS token endpoint**:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -135,28 +135,28 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<refresh-token>&client_id=orders-web
 ```
 
-Đây là ví dụ public client: việc cần xác thực confidential client phụ thuộc loại client và chính sách AS. Refresh token là credential rất nhạy cảm; trong hệ thống có backend/BFF, ưu tiên giữ nó phía server. Với browser-based client được cấp refresh token, AS phải áp dụng bảo vệ phù hợp như **rotation hoặc sender-constraining** và giới hạn vòng đời theo chính sách bảo mật.
+This is a public client example: whether confidential client authentication is required depends on client type and AS policy. Refresh tokens are highly sensitive credentials; in systems with a backend/BFF, prefer keeping them server-side. For browser-based clients granted refresh tokens, the AS must apply appropriate protections such as **rotation or sender-constraining** and bound lifetimes per security policy.
 
-**RS không chấp nhận refresh token như Bearer access token.** RS cũng không dùng refresh token để “tự gia hạn” request đang xử lý; đó là trách nhiệm của OAuth client và AS.
+**The RS must not accept refresh tokens as Bearer access tokens.** Nor does the RS use refresh tokens to "self-renew" in-flight requests; that is the responsibility of the OAuth client and AS.
 
-## 5. Khi nào cần tách AS và RS?
+## 5. When Should AS and RS Be Separated?
 
-Đây trước hết là **sự phân tách trách nhiệm logic**. Hai vai trò có thể nằm trong hai tiến trình khác nhau hoặc cùng một hệ thống nhỏ, miễn là phân quyền, khóa, endpoint và chính sách vẫn được tổ chức tách biệt. Khi kiến trúc mở rộng, tách tiến trình/dịch vụ thường đem lại lợi ích vận hành.
+This is first and foremost a **logical separation of responsibilities**. Both roles can run in separate processes or within one small system, provided permissions, keys, endpoints, and policies remain cleanly isolated. As architectures scale, separating processes/services typically brings operational benefits.
 
-| Tiêu chí | AS chịu trách nhiệm | RS chịu trách nhiệm |
+| Criterion | AS Responsibility | RS Responsibility |
 | --- | --- | --- |
-| Người dùng / phiên đăng nhập | Xác thực, MFA, federated login, consent khi thích hợp | Sử dụng danh tính sau khi token đã xác thực |
-| OAuth client | Đăng ký `client_id`, redirect URI, grant và phương thức xác thực client | Có thể kiểm tra client/claim nếu chính sách API yêu cầu |
-| Phát hành token | Cấp token, xác định token type, scope, audience, thời hạn | Không phát hành token OAuth |
-| Chữ ký/JWKS | Bảo vệ **private signing key**, công bố public keys trong JWKS | Chỉ dùng public key tin cậy để xác minh JWT |
-| Opaque token | Quản lý trạng thái token; cung cấp introspection khi hỗ trợ | Gọi introspection tin cậy và kiểm tra kết quả |
-| Quyền trên dữ liệu | Chính sách cấp quyền tổng quát, scope được cấp | Phân quyền chi tiết theo endpoint, tenant, bản ghi |
-| Thu hồi | Revoke token/refresh token, vô hiệu session theo cơ chế AS | Ngừng chấp nhận token theo cơ chế kiểm tra trạng thái, TTL hoặc denylist |
-| Khả năng mở rộng | Tải đăng nhập/đổi token/refresh | Tải request API và truy vấn dữ liệu |
+| Users / login sessions | Authentication, MFA, federated login, consent when appropriate | Consumes identity after token validation |
+| OAuth clients | Registers `client_id`, redirect URIs, grants, and client auth methods | May check client/claims if API policy requires |
+| Token issuance | Issues tokens, sets token type, scope, audience, lifetime | Does not issue OAuth tokens |
+| Signatures/JWKS | Protects **private signing keys**, publishes public keys in JWKS | Uses only trusted public keys to verify JWTs |
+| Opaque tokens | Manages token state; provides introspection when supported | Calls trusted introspection and checks results |
+| Data permissions | High-level grant policies, granted scopes | Fine-grained authorization by endpoint, tenant, record |
+| Revocation | Revokes tokens/refresh tokens, invalidates sessions per AS mechanism | Stops accepting tokens via status checks, TTLs, or denylists |
+| Scalability | Login/token-exchange/refresh load | API request and data-query load |
 
-### Ví dụ nhiều RS dùng chung một AS
+### Example: Multiple RS Instances Sharing One AS
 
-Một công ty có `orders-api`, `inventory-api` và `billing-api`. Cả ba tin một AS nhưng **mỗi API phải xác nhận audience của riêng mình**:
+A company operates `orders-api`, `inventory-api`, and `billing-api`. All three trust one AS, yet **each API must validate its own audience**:
 
 ```mermaid
 flowchart TB
@@ -169,89 +169,89 @@ flowchart TB
     Billing --> B[(Billing DB)]
 ```
 
-Nếu billing token bị lấy cắp và được gửi sang orders API, orders API phải từ chối khi `aud` không dành cho orders, dù cả hai token đều có cùng `iss` và chữ ký AS hợp lệ. Đây là **token substitution/cross-resource replay** nếu không ràng buộc audience.
+If a billing token is stolen and sent to the orders API, the orders API must reject it because `aud` is not intended for orders, even though both tokens share the same `iss` and a valid AS signature. Without audience binding, this leads to **token substitution/cross-resource replay**.
 
-### Tách ở đâu để giảm rủi ro?
+### Where Does Separation Reduce Risk?
 
-- Khóa ký token nên được quản lý ở AS bằng secret manager/KMS/HSM hoặc phương án tương đương. RS chỉ cần khóa công khai hoặc credential introspection, tùy token format.
-- Database đơn hàng không cần nằm trong cùng quyền truy cập với kho mật khẩu/credential OAuth.
-- AS có thể được điều hành bởi nhóm chuyên trách identity, trong khi từng RS có team nghiệp vụ tự quyết định quy tắc phân quyền.
-- AS cần bảo vệ đặc biệt cho login, token issuance, key rotation và anti-abuse; RS cần bảo vệ API, rate limit, object authorization và giám sát truy vấn.
-- Tách dịch vụ không đảm bảo an toàn tự động: cấu hình sai `aud`, JWKS, CORS, redirect URI hoặc phân quyền vẫn tạo lỗ hổng.
+- Token signing keys should be managed at the AS via a secret manager/KMS/HSM or equivalent. The RS needs only public keys or introspection credentials, depending on token format.
+- The orders database does not need to share access boundaries with password stores or OAuth credentials.
+- The AS can be operated by a dedicated identity team, while each RS team owns its business authorization rules.
+- The AS requires hardened protection for login, token issuance, key rotation, and anti-abuse; the RS requires API protection, rate limits, object authorization, and query monitoring.
+- Splitting services does not guarantee security automatically: misconfigured `aud`, JWKS, CORS, redirect URIs, or authorization still create vulnerabilities.
 
-## 6. Thiết lập quan hệ tin cậy giữa hai phía
+## 6. Establishing Trust Between the Two Sides
 
-Một RS không “tin token” chỉ vì request mang header `Authorization`. Nó phải tin **nguồn phát hành và các điều kiện cụ thể**.
+An RS does not "trust a token" merely because a request carries an `Authorization` header. It must trust **the issuer and specific conditions**.
 
-### 6.1. Các lớp xác minh bắt buộc
+### 6.1. Mandatory Verification Layers
 
 ```mermaid
 flowchart TD
-    A[Client gửi Bearer access token] --> B{Token tồn tại, đúng dạng?}
-    B -->|Không| X[401 Unauthorized]
-    B -->|Có| C{Issuer nằm trong tập tin cậy?}
-    C -->|Không| X
-    C -->|Có| D{Chữ ký JWT hợp lệ hoặc introspection active?}
-    D -->|Không| X
-    D -->|Có| E{Token còn hạn và aud đúng API?}
-    E -->|Không| X
-    E -->|Có| F{Đúng loại access token và policy?}
-    F -->|Không| X
-    F -->|Có| G{Đủ scope/quyền trên endpoint và dữ liệu?}
-    G -->|Không| Y[403 Forbidden]
-    G -->|Có| Z[Cho phép request]
+    A[Client sends Bearer access token] --> B{Token present, well-formed?}
+    B -->|No| X[401 Unauthorized]
+    B -->|Yes| C{Issuer in trusted set?}
+    C -->|No| X
+    C -->|Yes| D{JWT signature valid or introspection active?}
+    D -->|No| X
+    D -->|Yes| E{Token unexpired and aud matches API?}
+    E -->|No| X
+    E -->|Yes| F{Valid access token type and policy?}
+    F -->|No| X
+    F -->|Yes| G{Sufficient scope/permissions on endpoint and data?}
+    G -->|No| Y[403 Forbidden]
+    G -->|Yes| Z[Allow request]
 ```
 
-**Kiểm tra issuer (`iss`)**: chính xác giá trị issuer đã đăng ký; không suy diễn bằng cách kiểm tra `contains` hoặc phần đuôi domain. Nếu có nhiều issuer, dùng allowlist và xác minh từng issuer bằng khóa/chính sách tương ứng.
+**Issuer check (`iss`)**: exact registered issuer value; never infer using `contains` or domain suffix checks. If supporting multiple issuers, use an allowlist and verify each issuer with its corresponding keys/policy.
 
-**Kiểm tra audience (`aud`)**: token phải được cấp cho RS hiện tại. Nếu không có audience hoặc không chứa định danh API mong đợi, từ chối theo hợp đồng token. Khả năng API có chung audience phải là lựa chọn thiết kế rõ ràng.
+**Audience check (`aud`)**: the token must be issued for the current RS. If audience is absent or lacks the expected API identifier, reject per token contract. Sharing an audience across APIs must be an explicit design choice.
 
-**Kiểm tra chữ ký JWT**: chỉ dùng khóa công khai và thuật toán cho phép do issuer tin cậy cấu hình; không tải khóa từ `jku`/`x5u` do token tự khai nếu chưa được ràng buộc chính sách. `kid` giúp tìm khóa trong tập JWKS tin cậy, không chứng minh issuer.
+**JWT signature check**: use only public keys and allowed algorithms configured by the trusted issuer; never fetch keys from `jku`/`x5u` asserted in the token unless bound by policy. `kid` locates a key within the trusted JWKS set; it does not prove the issuer.
 
-**Kiểm tra thời gian**: `exp` phải hợp lệ, `nbf` không ở tương lai ngoài clock skew cho phép; xem `iat` và giới hạn tuổi token nếu hợp đồng yêu cầu. Không dùng client clock không kiểm soát để nới hạn.
+**Time check**: `exp` must be valid, `nbf` must not lie in the future beyond allowed clock skew; check `iat` and maximum token age if required by contract. Never let uncontrolled client clocks extend validity.
 
-**Kiểm tra loại token**: ID token được cấp để client OIDC xác minh đăng nhập; refresh token dùng xin token mới; cả hai không được chấp nhận thay access token ở RS. Trong hệ thống JWT, có thể kiểm tra `typ`, claim bắt buộc và JWT access token profile (nếu AS áp dụng) để giảm nguy cơ nhầm loại token.
+**Token type check**: ID tokens are issued for OIDC clients to verify login; refresh tokens are for requesting new tokens; neither may be accepted in place of an access token at the RS. In JWT systems, verify `typ`, required claims, and the JWT access token profile (if used by the AS) to reduce token-type confusion.
 
-**Phân quyền**: scope/role chỉ là dữ liệu đầu vào. RS quyết định người dùng có quyền trên bản ghi thực tế và tenant tương ứng hay không. Ví dụ: `orders.read` không tự cho phép đọc đơn của mọi khách hàng.
+**Authorization**: scopes/roles are merely inputs. The RS decides whether the user has rights on the actual record and tenant. For example, `orders.read` does not grant access to every customer's orders.
 
-### 6.2. Phân biệt thông tin đã xác minh với dữ liệu do client gửi
+### 6.2. Distinguishing Verified Information From Client-Supplied Data
 
-Địa chỉ AS, JWKS URI, introspection endpoint và client credentials dùng xác thực RS phải do **cấu hình server đáng tin cậy** quản lý.
+AS addresses, JWKS URIs, introspection endpoints, and RS authentication credentials must be managed via **trusted server configuration**.
 
-Tránh cách làm sau:
+Avoid the following pattern:
 
 ```java
-// PSEUDOCODE SAI: URL issuer tự khai không chứng minh nguồn token.
+// WRONG PSEUDOCODE: self-declared issuer URL does not prove token origin.
 String issuer = parseJwtWithoutVerification(bearerToken).getIssuer();
 String jwks = issuer + "/.well-known/jwks.json";
 JwtDecoder decoder = buildDecoderFromArbitraryUrl(jwks);
 return decoder.decode(bearerToken);
 ```
 
-Dù decoder kiểm tra chữ ký, nó có thể đang kiểm tra token bằng khóa do attacker tự phát hành, gây **issuer confusion**; việc tải metadata/JWKS từ URL tùy ý còn có thể gây **SSRF**. Trong multi-issuer, giá trị `iss` chưa được xác minh chỉ có thể dùng để **tra cứu một issuer đã có trong allowlist**, sau đó phải kiểm tra lại chữ ký và `iss` chính xác.
+Even if the decoder verifies the signature, it may verify the token against keys hosted by an attacker, causing **issuer confusion**; fetching metadata/JWKS from arbitrary URLs can also cause **SSRF**. In multi-issuer setups, an unverified `iss` value may only be used to **look up an issuer already in an allowlist**, followed by full signature and exact `iss` verification.
 
-## 7. JWT hay opaque access token?
+## 7. JWT or Opaque Access Tokens?
 
-AS chịu trách nhiệm phát hành định dạng phù hợp; RS phải biết cách xác minh token ấy. Không phải token OAuth nào cũng là JWT.
+The AS is responsible for issuing the appropriate format; the RS must know how to validate it. Not every OAuth token is a JWT.
 
-| Khía cạnh | JWT access token | Opaque access token |
+| Aspect | JWT Access Token | Opaque Access Token |
 | --- | --- | --- |
-| Hình thức | Token tự chứa claims có thể giải mã phần header/payload | Chuỗi không cần có cấu trúc công khai |
-| Phía AS | Ký token, phát hành JWKS hoặc cung cấp khóa công khai phù hợp | Lưu/tra trạng thái và cung cấp introspection khi hỗ trợ |
-| Phía RS | Kiểm tra chữ ký, `iss`, `aud`, thời gian, quyền | Gọi endpoint introspection tin cậy hoặc tra trạng thái qua cơ chế server-side |
-| Phụ thuộc mạng mỗi request | Thường không cần gọi AS mỗi lần; có thể cache JWKS | Thường cần AS/introspection; có thể cache có giới hạn theo chính sách |
-| Thu hồi sớm | JWT offline có thể còn hiệu lực đến `exp` nếu không có denylist/introspection | Introspection có thể phản ánh token revoked gần như ngay, tùy cache |
-| Rủi ro cần kiểm soát | Nhầm khóa/issuer, `aud`, thuật toán, TTL quá dài | Endpoint introspection, credential RS, timeout và tính sẵn sàng của AS |
+| Form | Self-contained token with Base64-decodable header/payload claims | String requiring no public structure |
+| AS side | Signs token, publishes JWKS or provides appropriate public keys | Stores/looks up state and provides introspection when supported |
+| RS side | Checks signature, `iss`, `aud`, timestamps, permissions | Calls trusted introspection endpoint or queries state server-side |
+| Per-request network dependency | Usually no AS call per request; can cache JWKS | Typically requires AS/introspection; may cache within policy bounds |
+| Early revocation | Offline JWT may remain valid until `exp` without denylist/introspection | Introspection can reflect revoked tokens almost immediately, subject to cache |
+| Risks to control | Wrong key/issuer, `aud`, algorithm, overly long TTL | Introspection endpoint, RS credentials, timeouts, and AS availability |
 
-### 7.1. JWT: tin chữ ký nhưng vẫn cần policy
+### 7.1. JWT: Trust the Signature, Yet Enforce Policy
 
-JWT access token có thể được RS kiểm tra ngoại tuyến bằng JWKS của AS, giúp giảm độ trễ và tải lên AS. Nhưng nếu AS thu hồi session thì JWT đã cấp vẫn có thể được RS chấp nhận **đến khi hết hạn** nếu RS chỉ xác minh chữ ký và thời gian.
+JWT access tokens can be verified offline by the RS using the AS's JWKS, reducing latency and AS load. However, if the AS revokes a session, already-issued JWTs may still be accepted by the RS **until expiration** if the RS checks only signatures and timestamps.
 
-Để giảm cửa sổ tấn công, cân nhắc access token ngắn hạn, giới hạn quyền, sender-constraining (ví dụ mTLS hoặc DPoP khi có hỗ trợ), revoke/denylist hoặc kiểm tra trạng thái bổ sung đối với tác vụ rủi ro cao. Đây là lựa chọn bảo mật và vận hành cần thống nhất giữa AS và RS.
+To reduce the exposure window, consider short-lived access tokens, narrow permissions, sender-constraining (e.g., mTLS or DPoP when supported), revocation/denylists, or additional status checks for high-risk actions. This is a security and operational trade-off that must be agreed upon between AS and RS.
 
-### 7.2. Opaque token: introspection là quan hệ máy chủ với máy chủ
+### 7.2. Opaque Tokens: Introspection Is Server-to-Server
 
-Với opaque token, RS có thể gọi endpoint theo chuẩn token introspection (ví dụ `POST /oauth2/introspect`) bằng credential được AS cấp riêng cho RS:
+For opaque tokens, the RS can call a standard token introspection endpoint (e.g., `POST /oauth2/introspect`) using credentials issued specifically to the RS by the AS:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -262,7 +262,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-access-token>
 ```
 
-Response minh họa của introspection:
+Illustrative introspection response:
 
 ```json
 {
@@ -275,18 +275,18 @@ Response minh họa của introspection:
 }
 ```
 
-`active=true` chưa thay thế việc RS kiểm tra `aud`, scope và quyền nghiệp vụ. Nếu AS không trả đủ dữ liệu cần xác minh, phải thiết kế hợp đồng introspection/token rõ ràng. **Không gửi cùng opaque token đến hàng loạt AS không liên quan** để thử xem nơi nào trả `active=true`; hành vi này làm rò bearer token cho hệ thống không cần biết.
+`active=true` does not replace RS checks on `aud`, scope, and business permissions. If the AS does not return sufficient fields to validate, establish an explicit introspection/token contract. **Never spray an opaque token across multiple unrelated AS endpoints** to see which returns `active=true`; doing so leaks a bearer token to services that should not see it.
 
-RS chỉ giữ credential introspection ở **server**, không đưa credential đó vào JavaScript hay ứng dụng mobile.
+The RS keeps introspection credentials strictly on the **server**, never in JavaScript or mobile apps.
 
-## 8. Ví dụ triển khai với Spring Security
+## 8. Implementation Example With Spring Security
 
-### 8.1. Phía AS: hợp đồng cần cung cấp
+### 8.1. AS Side: Contract to Provide
 
-Đây là **mô tả cấu hình**, không phải tệp Spring Authorization Server có thể chạy trực tiếp. Một AS điển hình cần:
+This is a **configuration description**, not a directly runnable Spring Authorization Server file. A typical AS requires:
 
 ```yaml
-# PSEUDOCONFIG: hợp đồng cấu hình Authorization Server
+# PSEUDOCONFIG: Authorization Server configuration contract
 issuer: https://identity.example.test
 clients:
   - client_id: orders-web
@@ -311,16 +311,16 @@ token_policy:
   refresh_token: rotation-and-revocation-policy
 ```
 
-Tùy sản phẩm AS, cách khai báo **audience/resource indicator**, token claims và PKCE có thể rất khác. Không được giả định chỉ thêm một khóa YAML sẽ tự làm AS phát `aud=api://orders`. Cần kiểm tra **token thật** và chính sách đăng ký client.
+Depending on the AS product, how **audience/resource indicators**, token claims, and PKCE are configured can differ significantly. Never assume adding a single YAML key will automatically cause the AS to emit `aud=api://orders`. Inspect **actual tokens** and client registration policies.
 
-AS chịu trách nhiệm quản lý authorization endpoint, token endpoint, key signing, client registration, refresh/revocation/introspection nếu cung cấp; có thể công bố discovery metadata. Cần bảo vệ private key và credential của confidential clients.
+The AS manages authorization endpoints, token endpoints, key signing, client registrations, and refresh/revocation/introspection if provided; it may publish discovery metadata. Protect private keys and confidential client credentials.
 
-### 8.2. Phía RS: Spring Boot 3 / Spring Security 6
+### 8.2. RS Side: Spring Boot 3 / Spring Security 6
 
-Ví dụ Orders API chỉ xác minh **JWT access token** do `https://identity.example.test` phát hành, yêu cầu `aud=api://orders` và scope cho từng API. Code minh họa cho servlet stack.
+Example Orders API validating only **JWT access tokens** issued by `https://identity.example.test`, requiring `aud=api://orders` and per-API scopes. Code illustrates the servlet stack.
 
 ```yaml
-# application.yml: cấu hình resource server
+# application.yml: resource server configuration
 spring:
   security:
     oauth2:
@@ -364,7 +364,7 @@ public class OrdersApiSecurity {
             .anyRequest().authenticated()
         );
 
-        // RS chỉ xác minh bearer access token; không tạo token ở đây.
+        // RS only validates bearer access tokens; do not mint tokens here.
         http.oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()));
         return http.build();
     }
@@ -383,7 +383,7 @@ public class OrdersApiSecurity {
                 : OAuth2TokenValidatorResult.failure(
                     new OAuth2Error(
                         "invalid_token",
-                        "Access token khong danh cho Orders API",
+                        "Access token is not intended for Orders API",
                         null
                     )
                 );
@@ -396,20 +396,20 @@ public class OrdersApiSecurity {
 }
 ```
 
-**Điều kiện và giới hạn của ví dụ:**
+**Conditions and limitations of the example:**
 
-- AS phải phát hành JWT access token phù hợp với yêu cầu RS. Tham số `issuer-uri` và decoder tự tạo đều chỉ tới issuer tin cậy.
-- `JwtValidators.createDefaultWithIssuer(ISSUER)` và validator `audience` kiểm tra **issuer, thời hạn và audience** (cùng validation mặc định theo phiên bản thư viện). Signature được `NimbusJwtDecoder` kiểm tra; chỉ dùng thuật toán và JWKS đáp ứng chính sách hệ thống.
-- Spring Security thường ánh xạ scope trong `scope`/`scp` thành `SCOPE_orders.read`; nếu AS dùng `roles` hoặc tên scope khác, cần cấu hình authority converter đã kiểm duyệt.
-- `hasAuthority` là kiểm tra theo endpoint, **không thay thế kiểm tra tenant/object-level** trong service hoặc database. Hãy truy vấn đơn hàng kèm điều kiện tenant và ownership sau khi principal đã xác thực.
-- Để ngăn **ID token bị sử dụng làm access token**, RS phải có hợp đồng phân biệt token type/profile với AS (ví dụ token type/header/claims bắt buộc). Chỉ kiểm tra `iss`, `aud` và chữ ký chưa chắc đủ nếu AS có thể phát ID token với cùng audience.
-- Với API dựa hoàn toàn vào bearer header và không dùng cookie session, CSRF được xử lý khác ứng dụng web dùng cookie. Không tắt CSRF một cách tổng quát nếu ứng dụng vẫn dùng xác thực dựa trên cookie.
-- Khi deploy, cần xác định cách RS lấy JWKS (cache, timeout, key rotation, fail-closed) và không mở endpoint cấu hình token/secret của AS qua API.
-- Ví dụ không mô phỏng toàn bộ bảo mật production, đặc biệt rate limiting, auditing, replay controls và object authorization.
+- The AS must issue JWT access tokens matching RS expectations. Both `issuer-uri` and the custom decoder point to the trusted issuer.
+- `JwtValidators.createDefaultWithIssuer(ISSUER)` and the `audience` validator check **issuer, expiration, and audience** (along with default validation per library version). Signatures are checked by `NimbusJwtDecoder`; only allow algorithms and JWKS meeting system policy.
+- Spring Security typically maps scopes in `scope`/`scp` to `SCOPE_orders.read`; if the AS uses `roles` or different claim names, configure a vetted authority converter.
+- `hasAuthority` is an endpoint-level check and **does not replace tenant/object-level checks** in services or databases. Query orders scoped by tenant and ownership after the principal is authenticated.
+- To prevent **ID tokens from being accepted as access tokens**, the RS must share a token-type/profile distinction contract with the AS (e.g., mandatory token type/header/claims). Checking only `iss`, `aud`, and signature may not suffice if the AS can issue ID tokens with overlapping audiences.
+- For APIs relying purely on bearer headers without cookie sessions, CSRF handling differs from cookie-based web apps. Never disable CSRF globally if the application also uses cookie-based authentication.
+- When deploying, specify how the RS fetches JWKS (caching, timeouts, key rotation, fail-closed) and never expose AS token/secret configuration endpoints via the API.
+- This example does not cover full production security, notably rate limiting, auditing, replay controls, and object authorization.
 
-### 8.3. Phân quyền bản ghi: bước thường bị bỏ sót
+### 8.3. Record-Level Authorization: The Commonly Missed Step
 
-Đoạn kiểm tra nghiệp vụ nên tương đương:
+Business authorization logic should mirror:
 
 ```text
 principal = authenticatedAccessToken()
@@ -422,161 +422,161 @@ if (order == null || !canView(principal, order)) {
 return order
 ```
 
-Đừng dùng `sub` làm khóa người dùng toàn cục nếu hỗ trợ nhiều issuer; thường cần định danh theo **`(iss, sub)`**. Đừng tin tenant ID do client đưa lên nếu không kiểm tra membership.
+Never use `sub` as a global user key across multiple issuers; typically identify users by **`(iss, sub)`**. Never trust a client-supplied tenant ID without verifying membership.
 
-## 9. Vòng đời và quyền sở hữu từng loại token
+## 9. Lifecycle and Ownership of Each Token Type
 
-| Đối tượng | Được cấp/làm mới bởi | Được dùng ở | Chính sách cần áp dụng |
+| Artifact | Issued/Renewed By | Used At | Required Policies |
 | --- | --- | --- | --- |
-| **Authorization code** | AS sau bước authorize | OAuth client đổi tại `/token` | Một lần, TTL ngắn, ràng buộc redirect URI, PKCE |
-| **Access token** | AS | RS/API qua Bearer hoặc cơ chế sender-constrained phù hợp | `iss`, `aud`, `exp`, scope, bảo mật truyền/lưu và thu hồi |
-| **Refresh token** | AS khi policy cho phép | OAuth client tại token endpoint của AS | Bảo mật cao, rotation/sender constraining, revoke |
-| **ID token (OIDC)** | OpenID Provider / AS | OIDC client xác minh đăng nhập | `iss`, `aud`, `nonce` khi có yêu cầu, chữ ký, thời hạn |
-| **Session cookie của BFF** | Backend/BFF | Browser gọi backend | `HttpOnly`, `Secure`, `SameSite`, CSRF, session timeout |
+| **Authorization code** | AS after authorize step | OAuth client exchanges at `/token` | Single-use, short TTL, redirect URI binding, PKCE |
+| **Access token** | AS | RS/API via Bearer or appropriate sender-constrained mechanism | `iss`, `aud`, `exp`, scope, transport/storage security, and revocation |
+| **Refresh token** | AS when permitted by policy | OAuth client at AS token endpoint | High protection, rotation/sender-constraining, revocation |
+| **ID token (OIDC)** | OpenID Provider / AS | OIDC client verifies login | `iss`, `aud`, `nonce` when required, signature, expiration |
+| **BFF session cookie** | Backend/BFF | Browser calling backend | `HttpOnly`, `Secure`, `SameSite`, CSRF, session timeout |
 
-Đừng đánh đồng **session logout** với **revoke mọi access token đã được RS chấp nhận**. Tùy token format và cách RS kiểm tra, access token có thể còn dùng được trong một khoảng thời gian sau logout.
+Never equate **session logout** with **revoking all access tokens accepted by RS instances**. Depending on token format and how the RS validates, access tokens may remain usable for some time after logout.
 
-### Tác động của thu hồi lên AS và RS
+### Impact of Revocation on AS and RS
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    C->>AS: Thu hồi refresh token / kết thúc phiên
-    AS-->>C: Đã cập nhật trạng thái phía AS
-    Note over RS: JWT đã phát hành có thể còn hợp lệ tới exp
-    C->>RS: Request với JWT cũ
-    RS->>RS: Chữ ký, iss, aud, exp còn hợp lệ?
-    RS-->>C: Có thể được chấp nhận nếu không có trạng thái thu hồi
-    Note over AS,RS: Opaque + introspection hoặc denylist có thể chặn sớm hơn
+    C->>AS: Revoke refresh token / end session
+    AS-->>C: Updated state on AS side
+    Note over RS: Already-issued JWTs may remain valid until exp
+    C->>RS: Request with old JWT
+    RS->>RS: Signature, iss, aud, exp still valid?
+    RS-->>C: May be accepted without revocation state checks
+    Note over AS,RS: Opaque + introspection or denylist can block earlier
 ```
 
-Nếu yêu cầu “thu hồi ngay”, kiến trúc cần một cơ chế cụ thể: introspection token, denylist phân tán, token ngắn hạn kết hợp kiểm tra bổ sung, hoặc sender-constrained token khi phù hợp. Nói “AS đã revoke” chưa đủ nếu RS chỉ tự kiểm tra JWT offline.
+If "immediate revocation" is required, the architecture needs a concrete mechanism: token introspection, distributed denylist, short-lived tokens paired with supplemental checks, or sender-constrained tokens where appropriate. Saying "the AS revoked it" is insufficient if the RS only checks JWTs offline.
 
-## 10. Các anti-pattern khi không phân tách rõ
+## 10. Anti-Patterns When Separation Is Unclear
 
-### 10.1. Orders API tự phát JWT bằng khóa riêng, rồi tất cả API đều tin
+### 10.1. Orders API Mints JWTs With Its Own Key, and Every API Trusts It
 
-Một API nghiệp vụ vô tình trở thành một AS thứ hai mà không có quản trị issuer, audience, client registration hoặc key rotation. Nếu khóa này bị lộ, phạm vi sự cố có thể lan sang API khác.
+A business API accidentally becomes a second AS without issuer governance, audience controls, client registration, or key rotation. If that key leaks, blast radius spreads across other APIs.
 
-**Cách làm:** xác định AS chính thức, issuer và JWKS tin cậy; chỉ cho phép những hệ thống được phân quyền phát hành token. Nếu service thật sự cần phát token nội bộ, phải thiết kế nó như một issuer được quản trị với audience, thời hạn và ranh giới tin cậy rõ ràng.
+**Proper approach:** designate an official AS, trusted issuer, and JWKS; authorize only designated systems to issue tokens. If an internal service truly needs to mint internal tokens, design it as a governed issuer with explicit audiences, lifetimes, and trust boundaries.
 
-### 10.2. RS gọi database user để kiểm tra mật khẩu mỗi request
+### 10.2. RS Queries the User Database to Check Passwords on Every Request
 
-Biến RS thành hệ thống đăng nhập làm tăng bề mặt lưu credential, coupling và tải không cần thiết. RS nên kiểm tra **access token**, rồi thực hiện quyền nghiệp vụ. Nếu cần kiểm tra rủi ro theo thời gian thực, dùng dịch vụ/chính sách được thiết kế riêng.
+Turning an RS into a login system increases credential storage surface, coupling, and unnecessary load. The RS should validate **access tokens**, then enforce business permissions. If real-time risk checks are needed, use a dedicated service/policy.
 
-### 10.3. AS quyết định toàn bộ phân quyền đơn hàng
+### 10.3. AS Decides All Order-Level Authorization
 
-AS phát `orders.read` nhưng không nhất thiết biết đơn thuộc tenant nào, đã được chuyển giao cho ai hoặc trạng thái có cho phép xem không. Gán quá nhiều quyền nghiệp vụ động vào token cũng gây token cũ chứa quyền lỗi thời.
+The AS issues `orders.read` without necessarily knowing which tenant an order belongs to, who it was transferred to, or whether its status permits viewing. Packing volatile business permissions into tokens also causes old tokens to carry stale rights.
 
-**Cách làm:** AS cấp quyền tổng quan; RS kiểm tra dữ liệu/quan hệ sở hữu hiện hành. AS có thể bổ sung claims được quản trị, nhưng RS phải quyết định trên tài nguyên thực tế.
+**Proper approach:** the AS grants coarse-grained capabilities; the RS enforces current data and ownership rules. The AS may add governed claims, while the RS decides on actual resources.
 
-### 10.4. RS chỉ kiểm tra token “có chữ ký đúng”
+### 10.4. RS Checks Only That a Token "Has a Valid Signature"
 
-Một token của inventory API do cùng AS ký có thể được gửi tới billing API. Nếu bỏ `aud`, billing có thể chấp nhận nhầm token. Nếu bỏ `scope`, người chỉ có quyền đọc có thể ghi dữ liệu.
+An inventory API token signed by the same AS might be sent to the billing API. Omitting `aud` allows billing to accept it erroneously. Omitting `scope` allows read-only users to write data.
 
-### 10.5. Công khai private key hoặc `client_secret` trong frontend
+### 10.5. Exposing Private Keys or `client_secret` in the Frontend
 
-AS giữ private signing key; confidential client giữ secret tại backend. SPA chạy trong browser là **public client**, nên dùng Authorization Code + PKCE mà không nhúng client secret vào JavaScript. Một file `.env` dành cho build frontend không bảo vệ secret khi giá trị đã được đưa vào bundle.
+The AS holds the private signing key; confidential clients keep secrets on the backend. A browser SPA is a **public client** and should use Authorization Code + PKCE without embedding a client secret in JavaScript. A `.env` file used during frontend builds does not protect a secret once baked into the bundle.
 
-### 10.6. RS tin JWKS/issuer từ header tự khai
+### 10.6. RS Trusts JWKS/Issuer From Self-Declared Headers
 
-Token header hoặc claim chưa xác minh có thể bị attacker sửa. RS phải chọn issuer đã đăng ký, không tải khóa từ URL tùy ý. Đây là ranh giới chống issuer confusion, key confusion và SSRF.
+Unverified token headers or claims can be forged by attackers. The RS must select pre-configured registered issuers, never load keys from arbitrary URLs. This boundary prevents issuer confusion, key confusion, and SSRF.
 
-### 10.7. Gộp refresh token với access token
+### 10.7. Conflating Refresh Tokens With Access Tokens
 
-Refresh token không phải giấy phép gọi Orders API. Nếu RS chấp nhận refresh token, kẻ tấn công có thể lợi dụng credential sống lâu để truy cập dữ liệu trực tiếp, làm vô hiệu phân tách vòng đời.
+A refresh token is not authorization to call Orders API. If an RS accepts refresh tokens, attackers can abuse long-lived credentials for direct data access, defeating lifecycle separation.
 
-## 11. Quyết định triển khai: tách vật lý hay chỉ tách logic?
+## 11. Deployment Decision: Physical Separation or Logical Separation Only?
 
-Không phải hệ thống nào cũng cần một cụm máy chủ AS riêng ngay từ ngày đầu. Quyết định dựa vào phạm vi, tải và trách nhiệm.
+Not every system needs a separate AS cluster on day one. Decide based on scope, load, and ownership.
 
-**Ứng dụng nhỏ với một team:** có thể dùng sản phẩm identity/AS sẵn có và một API; ngay cả khi chúng cùng chạy trong một môi trường, hãy đặt riêng endpoint, khóa, cấu hình token và quyền nghiệp vụ.
+**Small app with one team:** may use an existing identity/AS product alongside one API; even when co-located in one environment, isolate endpoints, keys, token configs, and business permissions.
 
-**Nhiều API, nhiều nhóm:** một AS tập trung giúp thống nhất đăng nhập, quản lý client, refresh, revoke và key rotation. Mỗi RS có audience, scope và quyền dữ liệu riêng, cho phép scale request độc lập.
+**Multiple APIs, multiple teams:** a centralized AS unifies login, client management, refresh, revocation, and key rotation. Each RS maintains its own audience, scopes, and data authorization, allowing independent request scaling.
 
-**Nhiều miền tin cậy hoặc đối tác:** cần hợp đồng về issuer, signing keys, audiences, token formats, tenant mappings và quy trình xử lý sự cố. Multi-issuer là một bài toán quản lý tin cậy có kiểm soát, không phải tin bất kỳ issuer mà JWT tự khai.
+**Multiple trust domains or partners:** requires contracts for issuers, signing keys, audiences, token formats, tenant mappings, and incident response. Multi-issuer support is a controlled trust-management problem, never trusting whatever issuer a JWT claims.
 
-**Hệ thống cần revoke gần thời gian thực:** cân nhắc opaque token + introspection hoặc access token ngắn hạn và kiểm tra trạng thái bổ sung. Cần thiết kế tính sẵn sàng của AS vì introspection tạo phụ thuộc mạng từ RS.
+**Near-real-time revocation requirements:** consider opaque tokens + introspection or short-lived access tokens with supplemental status checks. Design AS availability carefully because introspection adds a network dependency from the RS.
 
-Về vận hành, xác định **ai sở hữu** token contract, ai duyệt scope mới, cách cập nhật audience khi có API mới, cách xoay khóa và cách rollback sau thay đổi AS.
+Operationally, define **who owns** the token contract, who approves new scopes, how audiences update as new APIs launch, how keys rotate, and how AS changes roll back.
 
-## 12. Checklist kiểm tra kiến trúc
+## 12. Architecture Review Checklist
 
-- [ ] Vai trò AS, RS, OAuth client và IdP (nếu tách biệt) được mô tả rõ.
-- [ ] Client dùng flow OAuth/OIDC phù hợp; browser-based client dùng Authorization Code + PKCE; confidential client giữ secret ở server.
-- [ ] AS phát token có **issuer, audience, scope và thời hạn** theo hợp đồng API; private signing key chỉ nằm ở hạ tầng tin cậy.
-- [ ] RS chỉ tin issuer/JWKS hoặc introspection endpoint đã cấu hình; không học URL khóa từ token hoặc request tùy ý.
-- [ ] RS kiểm tra access token: chữ ký hoặc introspection, `iss`, `aud`, expiry, token type/profile theo hợp đồng.
-- [ ] RS kiểm tra quyền trên endpoint **và** tenant/bản ghi; không nhầm `sub` hoặc `email` giữa các issuer.
-- [ ] ID token và refresh token không được RS chấp nhận như access token.
-- [ ] Access token không xuất hiện trong URL, log hoặc analytics; dùng HTTPS và giới hạn nơi lưu token.
-- [ ] Key rotation, refresh token revocation, logout và hành vi của JWT offline sau revoke đã được kiểm thử.
-- [ ] Có quan sát lỗi `invalid_token`, `invalid_scope`/thiếu quyền, lỗi key retrieval/introspection mà không ghi raw token.
+- [ ] Roles of AS, RS, OAuth client, and IdP (if separate) are clearly documented.
+- [ ] Clients use appropriate OAuth/OIDC flows; browser clients use Authorization Code + PKCE; confidential clients keep secrets server-side.
+- [ ] AS issues tokens with **issuer, audience, scope, and lifetime** per API contract; private signing keys stay strictly in trusted infrastructure.
+- [ ] RS trusts only pre-configured issuers/JWKS or introspection endpoints; never learns key URLs from arbitrary tokens or requests.
+- [ ] RS validates access tokens: signature or introspection, `iss`, `aud`, expiry, and token type/profile per contract.
+- [ ] RS enforces endpoint permissions **and** tenant/record ownership; never conflates `sub` or `email` across issuers.
+- [ ] ID tokens and refresh tokens are rejected by the RS if presented as access tokens.
+- [ ] Access tokens never appear in URLs, logs, or analytics; HTTPS and bounded token storage are enforced.
+- [ ] Key rotation, refresh token revocation, logout, and offline JWT behavior post-revocation are tested.
+- [ ] Monitoring captures `invalid_token`, `invalid_scope`/insufficient permissions, and key-retrieval/introspection errors without logging raw tokens.
 
-## 13. Kiểm thử ranh giới AS/RS
+## 13. Testing the AS/RS Boundary
 
-| Test | Tác động / kết quả mong đợi | Lớp bảo vệ |
+| Test | Impact / Expected Outcome | Protection Layer |
 | --- | --- | --- |
-| Client đổi authorization code thiếu `code_verifier` khi AS bắt buộc PKCE | AS từ chối token exchange | AS / PKCE |
-| Client dùng authorization code sai `redirect_uri` | AS từ chối | AS / client validation |
-| RS nhận access token có chữ ký sai | **401** | RS / signature |
-| RS nhận token của issuer không tin cậy | **401** | RS / issuer |
-| RS nhận token hợp lệ nhưng `aud=api://inventory` | **401** | RS / audience |
-| RS nhận token hết hạn | **401** | RS / lifecycle |
-| RS nhận ID token dùng làm bearer token | **401** | RS / token type |
-| RS nhận refresh token dùng làm bearer token | **401** | RS / token type |
-| RS nhận token đúng `aud` nhưng thiếu `orders.write` ở POST | **403** | RS / scope |
-| RS nhận token có `orders.read` nhưng truy cập đơn của tenant khác | **403** hoặc 404 theo chính sách che giấu tài nguyên | RS / object authorization |
-| AS revoke refresh token, client thử refresh lại | AS từ chối | AS / revocation |
-| JWT đã phát hành được dùng sau khi AS revoke session | Kết quả phụ thuộc chiến lược RS; phải xác minh thực tế | AS–RS / revocation contract |
-| AS thay khóa ký, RS dùng JWKS cache | RS nhận khóa mới hợp lệ theo chính sách; không bỏ kiểm tra chữ ký | AS–RS / key rotation |
-| Opaque token không introspect được do AS mất kết nối | RS từ chối hoặc trả lỗi dịch vụ phù hợp; **không fail-open** | RS / availability |
+| Client exchanges authorization code missing `code_verifier` when AS requires PKCE | AS rejects token exchange | AS / PKCE |
+| Client uses authorization code with wrong `redirect_uri` | AS rejects | AS / client validation |
+| RS receives access token with invalid signature | **401** | RS / signature |
+| RS receives token from untrusted issuer | **401** | RS / issuer |
+| RS receives valid token with `aud=api://inventory` | **401** | RS / audience |
+| RS receives expired token | **401** | RS / lifecycle |
+| RS receives ID token used as bearer token | **401** | RS / token type |
+| RS receives refresh token used as bearer token | **401** | RS / token type |
+| RS receives token with valid `aud` lacking `orders.write` on POST | **403** | RS / scope |
+| RS receives token with `orders.read` accessing another tenant's order | **403** or 404 per resource-hiding policy | RS / object authorization |
+| AS revokes refresh token, client tries to refresh | AS rejects | AS / revocation |
+| Already-issued JWT used after AS revokes session | Result depends on RS strategy; verify actual behavior | AS–RS / revocation contract |
+| AS rotates signing key, RS uses JWKS cache | RS accepts valid new keys per policy; never skips signature verification | AS–RS / key rotation |
+| Opaque token cannot be introspected due to AS disconnect | RS rejects or returns appropriate service error; **never fail-open** | RS / availability |
 
-**Lưu ý mã lỗi:** `401 Unauthorized` phù hợp khi không có hoặc không thể xác thực token; `403 Forbidden` khi token đã xác thực nhưng không đủ quyền. AS có các lỗi token/authorization endpoint theo OAuth (`invalid_grant`, `invalid_client`, ...), không nên gộp vào cùng luồng phản hồi của API.
+**Error code note:** `401 Unauthorized` fits missing or unauthenticated tokens; `403 Forbidden` fits authenticated tokens lacking permissions. The AS uses OAuth token/authorization endpoint errors (`invalid_grant`, `invalid_client`, ...), which should not be conflated with API resource responses.
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-Một công ty xây dựng `orders-api` và `billing-api`. Lúc đầu, `orders-api` có endpoint `/login` kiểm tra mật khẩu rồi tự ký JWT. `billing-api` sao chép khóa ký đó và chấp nhận mọi JWT chưa hết hạn. Không API nào kiểm tra audience; cả hai chỉ kiểm tra claim `role=USER`.
+A company builds `orders-api` and `billing-api`. Initially, `orders-api` has a `/login` endpoint checking passwords and signing JWTs itself. `billing-api` copies that signing key and accepts any unexpired JWT. Neither API checks audience; both only check the claim `role=USER`.
 
-Hãy thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Phân vai AS, RS, OAuth client và nơi quản lý người dùng. Mô tả luồng Authorization Code + PKCE khi nhân viên đăng nhập qua web.
-2. Đề xuất token contract: `iss`, `aud=api://orders` hoặc `api://billing`, scope đọc/ghi, TTL và những claim tối thiểu.
-3. Thiết kế lại xác minh tại từng RS: khóa công khai của issuer, chữ ký, audience, token type, thời hạn, scope và quyền trên đối tượng.
-4. Mô tả cách giữ refresh token, xử lý logout và trường hợp JWT access token đã cấp vẫn còn hiệu lực sau revoke.
-5. Lập kế hoạch migration từ khóa ký dùng chung sang AS quản trị tập trung, gồm thời gian tin token cũ có giới hạn, đo lường lỗi và điều kiện tắt issuer cũ.
-6. Viết các ca test ngăn dùng access token của billing để gọi orders và ngăn người có scope đọc chỉnh sửa hóa đơn.
+1. Assign roles for AS, RS, OAuth client, and user management. Describe the Authorization Code + PKCE flow when staff log in via the web.
+2. Propose a token contract: `iss`, `aud=api://orders` or `api://billing`, read/write scopes, TTL, and minimal claims.
+3. Redesign validation at each RS: issuer public keys, signature, audience, token type, expiration, scope, and object permissions.
+4. Describe how to store refresh tokens, handle logout, and address already-issued JWT access tokens remaining valid after revocation.
+5. Plan the migration from the shared signing key to a centrally governed AS, including bounded acceptance of legacy tokens, error telemetry, and conditions to retire the legacy issuer.
+6. Write test cases preventing billing access tokens from calling orders and preventing read-only scopes from editing invoices.
 
-**Gợi ý:** AS mới phát token cho đúng audience và scope; mỗi API làm RS riêng, chỉ giữ public key/JWKS (hoặc introspection credential nếu opaque), kiểm tra scope và quan hệ chủ thể–đối tượng. Quy trình chuyển đổi phải nêu rõ khoảng thời gian chấp nhận token cũ và thời điểm thu hồi niềm tin, không duy trì khóa ký chung vô hạn.
+**Hint:** The new AS issues tokens with the exact audience and scope; each API operates as an independent RS holding only public keys/JWKS (or introspection credentials if opaque), validating scopes and subject–object relationships. The migration plan must state a bounded transition window for legacy tokens and when legacy trust is revoked, rather than leaving the shared signing key active indefinitely.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Vì sao Orders API không nên yêu cầu mật khẩu người dùng cho mỗi request?**
+**1. Why should Orders API not require the user's password on every request?**
 
-Vì OAuth tách phát hành chứng cứ truy cập ở AS khỏi việc bảo vệ dữ liệu tại RS. RS xác thực access token và kiểm tra quyền, giảm việc phân tán credential người dùng tới nhiều dịch vụ.
+Because OAuth separates issuing access credentials at the AS from protecting data at the RS. The RS validates access tokens and enforces permissions, reducing distribution of user credentials across services.
 
-**2. AS đã cấp scope `orders.read`, RS có được bỏ kiểm tra owner/tenant?**
+**2. The AS granted scope `orders.read`; can the RS skip owner/tenant checks?**
 
-Không. Scope giới hạn lớp thao tác; RS vẫn phải thực thi quyền trên từng dữ liệu và tenant.
+No. Scopes bound the class of operations; the RS must still enforce permissions on each record and tenant.
 
-**3. Token JWT do đúng AS ký nhưng `aud` của billing có thể gọi orders không?**
+**3. Can a JWT signed by the right AS with billing's `aud` call orders?**
 
-Không. RS cần từ chối vì token không được phát hành cho mình.
+No. The RS must reject because the token was not issued for it.
 
-**4. AS revoke refresh token rồi, có chắc mọi JWT access token đã cấp bị RS từ chối ngay?**
+**4. After the AS revokes a refresh token, are all already-issued JWT access tokens guaranteed to be rejected immediately by the RS?**
 
-Không. JWT xác minh offline có thể còn dùng đến `exp` nếu RS không kiểm tra trạng thái hoặc có denylist. Đây là điểm phải thống nhất trong hợp đồng vận hành.
+No. Offline-verified JWTs may remain usable until `exp` unless the RS checks revocation status or uses a denylist. This must be agreed upon in the operational contract.
 
-**5. RS có thể tự chọn JWKS URI từ JWT header không?**
+**5. Can the RS pick the JWKS URI from a JWT header?**
 
-Không. Chỉ dùng issuer và khóa đã tin cậy theo cấu hình; header chưa được xác minh chỉ là dữ liệu đầu vào.
+No. Only use trusted configured issuers and keys; unverified headers are untrusted input.
 
-**6. Tách AS và RS có bắt buộc là hai máy chủ vật lý không?**
+**6. Must separating the AS and RS involve two physical servers?**
 
-Không. Đây là phân tách **trách nhiệm và ranh giới bảo mật**; có thể triển khai cùng hạ tầng khi có lý do, nhưng không nên trộn khóa, endpoint và chính sách.
+No. It is a separation of **responsibilities and security boundaries**; they can share infrastructure when justified, but must never mix keys, endpoints, and policies.
 
 ---
 
-**Ghi nhớ:** **AS cấp và quản lý quyền truy cập được thể hiện bằng token; RS chỉ chấp nhận access token hợp lệ và quyết định quyền trên tài nguyên thực tế.** Phân tách đúng hai vai trò giúp kiểm soát khóa ký, issuer, audience, scope, vòng đời/thu hồi token và giới hạn ảnh hưởng khi một thành phần gặp sự cố.
+**Remember:** **The AS issues and manages access rights represented by tokens; the RS accepts only valid access tokens and decides permissions on real resources.** Cleanly separating both roles keeps signing keys, issuers, audiences, scopes, token lifecycles/revocation, and blast radius under control when a component fails or is compromised.

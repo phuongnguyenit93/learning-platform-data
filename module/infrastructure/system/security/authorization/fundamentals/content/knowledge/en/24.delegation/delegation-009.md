@@ -1,84 +1,84 @@
-# Không ủy quyền vượt quyền — Giới hạn quyền khi delegation
+# No Over-Delegation — Bounding Authority During Delegation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích nguyên tắc **không ủy quyền vượt quyền**: người ủy quyền chỉ được chuyển giao **quyền thực sự có và được phép ủy quyền**, trong phạm vi được policy cho phép.
-2. Phân biệt **người ủy quyền (delegator)**, **người nhận ủy quyền (delegate)**, **actor thực**, **effective subject**, **grant**, **permission** và **resource scope**.
-3. Thiết kế delegation theo **subject – action – resource – context**, kết hợp RBAC, ABAC, owner, tenant, quan hệ đối tượng, thời hạn, purpose và **separation of duties (SoD)**.
-4. Kiểm tra quyền **khi cấp**, **khi dùng**, **khi ủy quyền tiếp** và **khi thu hồi**; tránh mở rộng action, tài nguyên, tenant, field, thời gian hoặc mức ủy quyền.
-5. Enforce tại server bằng PEP/PDP/PIP, code TypeScript, SQL và kiểm thử; phát hiện **privilege escalation, BOLA/IDOR, cross-tenant, confused deputy, grant giả, replay và TOCTOU**.
+1. Explain the **no over-delegation** principle: a delegator may transfer **only permissions they actually hold and are permitted to delegate**, within policy-allowed bounds.
+2. Distinguish **delegator**, **delegate**, **real actor**, **effective subject**, **grant**, **permission**, and **resource scope**.
+3. Design delegation using **subject – action – resource – context**, combining RBAC, ABAC, ownership, tenant, object relations, duration, purpose, and **Separation of Duties (SoD)**.
+4. Verify permissions **at issuance**, **at use**, **at re-delegation**, and **at revocation**; prevent widening actions, resources, tenants, fields, duration, or delegation levels.
+5. Enforce server-side via PEP/PDP/PIP, TypeScript, SQL, and tests; uncover **privilege escalation, BOLA/IDOR, cross-tenant flaws, confused deputy, forged grants, replay, and TOCTOU**.
 
-## 1. Nguyên tắc cốt lõi: không được cho đi quyền mình không có
+## 1. Core Principle: You Cannot Give Away Authority You Do Not Have
 
-**Delegation** là cơ chế một chủ thể có thẩm quyền giao cho chủ thể khác thực hiện một số hành động **trong phạm vi xác định**. Ví dụ Minh là người phụ trách tài liệu và muốn Lan được đọc tài liệu khi Minh vắng mặt.
+**Delegation** allows an authorized principal to let another principal perform certain actions **within a defined scope**. For example, Minh is responsible for a document and wants Lan to be able to read it while Minh is away.
 
-Nguyên tắc **không ủy quyền vượt quyền** có hai lớp:
+The **no over-delegation** principle has two layers:
 
-1. **Có quyền thực hiện chưa chắc có quyền ủy quyền.** Minh có thể được đọc tài liệu nhưng policy không cho chia sẻ tài liệu restricted.
-2. **Ngay cả khi được ủy quyền, grant tạo ra không được rộng hơn quyền có thể ủy quyền của Minh** về action, tài nguyên, tenant, thời gian và những điều kiện hạn chế khác.
+1. **Holding permission to act does not imply permission to delegate.** Minh may be allowed to read a document yet policy forbids sharing restricted documents.
+2. **Even when delegation is permitted, the resulting grant must not be broader than Minh's delegable authority** in action, resource, tenant, time, or other restrictive conditions.
 
 ~~~text
-Minh được phép:
+Minh is permitted:
   document.read(D-101, tenant T-A)
   document.comment(D-101, tenant T-A)
 
-Policy cho Minh có thể ủy quyền:
-  document.read(D-101) trong tối đa 48 giờ.
+Policy allows Minh to delegate:
+  document.read(D-101) for up to 48 hours.
 
-Minh yêu cầu cấp cho Lan:
-  document.read(D-101) trong 8 giờ.          -> Có thể Permit.
-  document.comment(D-101) trong 8 giờ.       -> Deny theo policy delegable.
-  document.update(D-101) trong 8 giờ.        -> Deny: vượt quyền có thể cấp.
-  document.read(D-201 thuộc T-B).            -> Deny: vượt resource/tenant.
-  document.read(D-101) trong 30 ngày.        -> Deny: vượt thời hạn.
+Minh requests issuing to Lan:
+  document.read(D-101) for 8 hours.          -> May Permit.
+  document.comment(D-101) for 8 hours.       -> Deny per delegability policy.
+  document.update(D-101) for 8 hours.        -> Deny: exceeds delegable authority.
+  document.read(D-201 in T-B).               -> Deny: exceeds resource/tenant.
+  document.read(D-101) for 30 days.          -> Deny: exceeds duration limit.
 ~~~
 
-**“Có thể Permit” không phải Permit tự động**: Lan còn phải được nhận diện và đáp ứng eligibility, membership/grant scope, trạng thái tài liệu, explicit deny và những điều kiện của policy.
+**"May Permit" is not an automatic Permit**: Lan must still be authenticated and satisfy eligibility, membership/grant scope, document state, explicit denies, and policy conditions.
 
-### Công thức tư duy
+### Mental Formula
 
-Gọi:
+Let:
 
-- `A_g(t)`: tập các quyền *đang có hiệu lực* của delegator tại thời điểm `t`.
-- `D_g(t)`: tập con thuộc `A_g(t)` được policy cho phép delegator **ủy quyền**.
-- `G(t)`: tập quyền do một grant đề nghị/chứa tại thời điểm `t`.
-- `C(t)`: tập quyền còn hợp lệ theo tenant, resource, recipient, thời hạn, context, deny và các obligations.
+- `A_g(t)`: the set of permissions *currently active* for the delegator at time `t`.
+- `D_g(t)`: the subset of `A_g(t)` that policy permits the delegator to **delegate**.
+- `G(t)`: the set of permissions proposed/held by a grant at time `t`.
+- `C(t)`: the set of permissions remaining valid under tenant, resource, recipient, duration, context, denies, and obligations.
 
-Một yêu cầu delegation hợp lệ phải thỏa:
+A valid delegation request must satisfy:
 
 \[
 G(t_{\mathrm{issue}})\subseteq D_g(t_{\mathrm{issue}})\subseteq A_g(t_{\mathrm{issue}})
 \]
 
-Khi **sử dụng** grant, một thiết kế thu hồi theo quyền hiện tại còn yêu cầu:
+When **using** the grant, a design revoking alongside live authority further requires:
 
 \[
 \operatorname{Allowed}(t)
 =G(t)\cap D_g(t)\cap C(t)
 \]
 
-Đây là **mô hình khái niệm**, không phải thuật toán duy nhất của mọi sản phẩm. Một số hệ thống cho phép *capability* có hiệu lực độc lập trong TTL sau khi cấp; nếu chọn như vậy, phải xác định rõ mô hình thu hồi và rủi ro. Trong bài này, với dữ liệu nhạy cảm và action ghi, chúng ta chọn **kiểm quyền có thể ủy quyền của delegator ở thời điểm dùng** để tránh grant cũ tồn tại sau khi người cấp mất quyền.
+This is a **conceptual model**, not the sole algorithm of every product. Some systems allow a *capability* to remain valid independently for its TTL after issuance; if choosing that, explicitly define revocation mechanics and risks. In this lesson, for sensitive data and write actions, we choose **checking the delegator's delegable authority at usage time** to prevent stale grants from surviving after the issuer loses authority.
 
-## 2. Phân biệt delegation với các cơ chế gần giống
+## 2. Distinguishing Delegation from Similar Mechanisms
 
-| Khái niệm | Ý nghĩa | Điểm quan trọng |
+| Concept | Meaning | Key Point |
 | --- | --- | --- |
-| **Authentication** | Xác định ai gọi request | Xác thực Lan không chứng minh Lan được dùng grant |
-| **Role assignment** | Gán role như `editor` tại một tenant | Không nên tạo role rộng chỉ để ủy quyền đọc một document |
-| **Delegation grant** | Cấp quyền cụ thể từ delegator tới delegate | Giới hạn action, resource, tenant, TTL và điều kiện |
-| **Resource sharing** | Cho người khác truy cập resource qua ACL/grant | Có thể thực hiện mà không “hành động thay mặt” người cấp |
-| **Impersonation** | Actor thực thi với effective subject khác | Phải lưu actor thực, scope và quyền giả danh; không chỉ đổi user ID |
-| **Ownership transfer** | Thay chủ sở hữu thực của resource | Không phải delegation tạm thời; cần action riêng |
-| **Service credential** | Danh tính kỹ thuật của service/worker | Không thay permission nghiệp vụ của người yêu cầu |
-| **Capability/token** | Bằng chứng mang quyền trong một phạm vi | Chữ ký đúng không tự giải quyết expiry, revoke, resource scope hay current authority |
+| **Authentication** | Identifies who calls the request | Authenticating Lan does not prove Lan may use the grant |
+| **Role assignment** | Assigns a role like `editor` in a tenant | Never create a broad role solely to delegate reading one document |
+| **Delegation grant** | Grants specific authority from delegator to delegate | Bounds action, resource, tenant, TTL, and conditions |
+| **Resource sharing** | Gives another access to a resource via ACL/grant | Can work without "acting on behalf of" the issuer |
+| **Impersonation** | Actor executes under another effective subject | Must log real actor, scope, and impersonation permission; not just swapping user ID |
+| **Ownership transfer** | Changes the real owner of a resource | Not temporary delegation; requires a dedicated action |
+| **Service credential** | Technical identity of a service/worker | Does not replace the requester's business permissions |
+| **Capability/token** | Proof carrying authority within a scope | Valid signature alone does not solve expiry, revoke, resource scope, or live authority |
 
-Trong ví dụ, Lan là **actor thực** khi gọi API. Nếu grant cho phép Lan đọc thay Minh, audit phải ghi Lan đã đọc bằng grant của Minh, không được giả rằng Minh đang trực tiếp đăng nhập.
+In the example, Lan is the **real actor** calling the API. When a grant lets Lan read on Minh's behalf, audits must record that Lan read using Minh's grant, never pretending Minh logged in directly.
 
-### Khi nào cần một grant thay vì role?
+### When Is a Grant Needed Instead of a Role?
 
-Lan chỉ cần xem một tài liệu trong 8 giờ. Gán Lan role `tenant_admin` hoặc `editor` toàn tenant để thực hiện mục tiêu này là **cấp quyền quá rộng**. Một grant đúng mục tiêu có thể là:
+Lan only needs to view one document for 8 hours. Assigning Lan `tenant_admin` or tenant-wide `editor` to achieve this is **over-provisioning**. A targeted grant looks like:
 
 ~~~text
 delegator: Minh
@@ -86,54 +86,54 @@ delegate:  Lan
 tenant:    T-A
 resource:  D-101
 action:    document.read
-start:     hiện tại
-expiry:    sau 8 giờ
+start:     now
+expiry:    in 8 hours
 redelegate: false
 ~~~
 
-Role nền của Lan có thể là `viewer`, hoặc chỉ có một membership/identity đủ điều kiện nhận delegation; **không nhất thiết Lan đã có chính permission được ủy quyền**. Nếu Lan vốn đã có quyền `document.read(D-101)`, grant có thể không cần thiết.
+Lan's baseline role may be `viewer`, or simply a membership/identity eligible to receive delegations; **Lan does not necessarily already hold the delegated permission**. If Lan already held `document.read(D-101)`, a grant might be unnecessary.
 
-## 3. Ủy quyền đúng phải thu hẹp theo nhiều chiều
+## 3. Proper Delegation Must Narrow Across Multiple Dimensions
 
-Không chỉ kiểm tên permission; grant có thể vượt quyền qua **scope**.
+Do not check only the permission name; grants can over-delegate via **scope**.
 
-| Chiều | Grant hợp lệ thường phải bảo đảm | Ví dụ vượt quyền |
+| Dimension | What Valid Grants Typically Guarantee | Over-Delegation Example |
 | --- | --- | --- |
-| **Action** | Chỉ action được phép delegate | `read` biến thành `update/delete` |
-| **Resource** | ID cụ thể hoặc tập resource có thể xác minh | Từ `D-101` thành `all documents` |
-| **Tenant** | Chỉ tenant được ủy quyền | Từ `T-A` sang `T-B` |
-| **Field** | Không tiết lộ trường ngoài chính sách | Grant đọc title thành đọc bankAccount |
-| **Thời hạn** | Không vượt TTL/expiry của nguồn quyền | Cho quyền vô thời hạn |
-| **Context** | Giữ yêu cầu step-up, purpose, status, giới hạn | Bỏ qua yêu cầu case hoặc trạng thái draft |
-| **Recipient** | Chỉ đúng chủ thể được chỉ định | Token có thể dùng bởi mọi người |
-| **Delegation depth** | Không được tự truyền quyền cho người thứ ba | Lan cấp lại cho Hoa dù bị cấm |
-| **Quota/amount** | Không vượt hạn mức action nghiệp vụ | Ủy quyền duyệt khoản lớn hơn giới hạn của Minh |
-| **Obligations** | Không bỏ masking, audit, phê duyệt | Delegate không cần audit trong khi delegator phải audit |
+| **Action** | Only delegable actions | `read` becomes `update/delete` |
+| **Resource** | Specific ID or verifiable resource set | `D-101` becomes `all documents` |
+| **Tenant** | Only the authorized tenant | From `T-A` to `T-B` |
+| **Field** | Never expose fields outside policy | Grant reading title exposes `bankAccount` |
+| **Duration** | Does not exceed source authority TTL/expiry | Granting infinite duration |
+| **Context** | Preserves step-up, purpose, status, limits | Skipping case requirement or draft status |
+| **Recipient** | Exact designated principal only | Token usable by anyone |
+| **Delegation depth** | Cannot pass authority to a third party | Lan re-delegates to Hoa despite prohibition |
+| **Quota/amount** | Does not exceed business action caps | Delegating approval of amounts higher than Minh's limit |
+| **Obligations** | Never drops masking, audit, approval | Delegate skips audit while delegator must audit |
 
-**Thu hẹp quyền (attenuation)** nghĩa là mỗi bước chuyển quyền không làm tăng tập quyền hoặc nới lỏng điều kiện. Một grant có thể **nhỏ hơn đáng kể** quyền của delegator; đó là mục tiêu của least privilege.
+**Attenuation** means each transfer of authority neither widens the permission set nor relaxes constraints. A grant can be **significantly smaller** than the delegator's authority; that is the goal of least privilege.
 
-### “Read” không phải một quyền vô điều kiện
+### "Read" Is Not an Unconditional Permission
 
-Minh có quyền đọc `D-101` khi đang làm việc trong case kiểm tra `C-7`. Nếu quyền đó phụ thuộc case, grant không nên cho Lan đọc tài liệu ở mọi mục đích. Có thể policy cấm delegation hoàn toàn đối với dữ liệu case, hoặc chỉ cho Lan được đọc trong một case có scope tương ứng được hệ thống xác minh.
+Minh may read `D-101` while working on audit case `C-7`. Because that permission is case-dependent, the grant must not let Lan read the document for arbitrary purposes. Policy may forbid delegating case data altogether, or let Lan read only within a corresponding system-verified case scope.
 
-Không dùng boolean `canRead=true` làm mô tả đầy đủ nếu quyền còn phụ thuộc **ngữ cảnh**. Một delegator có thể có permission đọc một tài liệu normal nhưng không được mở dữ liệu restricted; grant cũng không được xóa điều kiện field-level.
+Never treat a Boolean `canRead=true` as complete if access depends on **context**. A delegator may hold permission to read a normal document yet not open restricted data; nor can a grant strip away field-level constraints.
 
-## 4. Không được ghép quyền theo kiểu “tích Descartes” ngoài ý muốn
+## 4. Avoid Unintended "Cartesian Product" Merging of Permissions
 
-Đây là lỗi thiết kế khó phát hiện khi giao diện cấp grant hỗ trợ nhiều tài nguyên và nhiều action.
+This is a subtle design flaw when grant-creation UIs support multiple resources and multiple actions.
 
-Giả sử Minh có:
+Suppose Minh holds:
 
 ~~~text
-(D-101, document.read)      — được phép ủy quyền
-(D-102, document.update)    — được phép ủy quyền
+(D-101, document.read)      — delegable
+(D-102, document.update)    — delegable
 
-Minh KHÔNG có:
+Minh does NOT hold:
 (D-101, document.update)
 (D-102, document.read)
 ~~~
 
-Nếu UI lưu hai mảng độc lập:
+If the UI stores two independent arrays:
 
 ~~~json
 {
@@ -142,15 +142,15 @@ Nếu UI lưu hai mảng độc lập:
 }
 ~~~
 
-và server coi grant đại diện cho **mọi tổ hợp**, grant sẽ vô tình thêm cả `(D-101, update)` và `(D-102, read)`.
+and the server treats the grant as **every combination**, the grant inadvertently adds both `(D-101, update)` and `(D-102, read)`.
 
-**Một grant dạng mảng có nghĩa là tích các resource × action thì cần xác minh TỪNG CẶP**:
+**If an array-style grant represents the product resources × actions, verify EVERY PAIR**:
 
 \[
 \forall r\in R,\ \forall a\in A:\ (r,a)\in D_g(t)
 \]
 
-Một thiết kế khác tốt hơn là lưu trực tiếp danh sách **cặp resource–action**:
+A better design stores an explicit list of **resource–action pairs**:
 
 ~~~json
 {
@@ -161,161 +161,161 @@ Một thiết kế khác tốt hơn là lưu trực tiếp danh sách **cặp re
 }
 ~~~
 
-Cả hai cách đều có thể hợp lệ nếu policy và serializer hiểu rõ ngữ nghĩa. Không suy quyền bằng cách lấy union action từ một resource rồi áp vào tất cả resource khác.
+Either representation can work if the policy and serializer agree on exact semantics. Never infer permissions by taking the union of actions from one resource and applying them to all others.
 
-## 5. Chỉ có permission hành động chưa đủ để “được delegate”
+## 5. Holding an Action Permission Is Not Enough to "Be Allowed to Delegate"
 
-Một hệ thống nên phân biệt:
+A system should distinguish:
 
 ~~~text
-document.read(D-101)           -> được đọc
-document.read.delegate(D-101)  -> được cấp quyền đọc D-101 cho người khác
-document.share(D-101)          -> cấp ACL theo chính sách sharing
-document.update(D-101)         -> được sửa
-delegation.create              -> được dùng function tạo grant theo role/scope
-delegation.revoke              -> được thu hồi grant theo điều kiện
+document.read(D-101)           -> allowed to read
+document.read.delegate(D-101)  -> allowed to grant read on D-101 to others
+document.share(D-101)          -> grants ACL per sharing policy
+document.update(D-101)         -> allowed to edit
+delegation.create              -> allowed to invoke grant-creation function per role/scope
+delegation.revoke              -> allowed to revoke grants per conditions
 ~~~
 
-Các action này có thể được biểu diễn bằng role–permission catalog hoặc bằng thuộc tính `delegable` trên quyền đã được PDP xác minh. Nhưng **đừng cho mọi người có `document.read` tự ủy quyền read**, trừ khi đó là chính sách được chọn rõ ràng.
+These actions can be represented in a role–permission catalog or via a `delegable` attribute computed by the PDP. However, **never let everyone with `document.read` automatically delegate read**, unless that is an explicitly chosen policy.
 
-### Quyền không thể ủy quyền
+### Non-Delegable Permissions
 
-Một số quyền nên **non-delegable** theo chính sách:
+Certain permissions should be **non-delegable** by policy:
 
-- `membership.grantRole`, `policy.publish`, quyền đổi cấu hình IAM.
-- `document.transferOwnership` nếu giao dịch yêu cầu owner thực trực tiếp xác nhận.
-- `audit.events.delete` — có thể không được cấp cho bất cứ actor ứng dụng nào.
-- Approval trong quy trình yêu cầu **SoD cá nhân** và không cho ủy quyền thay mặt.
-- Quyền sử dụng credential khẩn cấp hoặc break-glass.
+- `membership.grantRole`, `policy.publish`, IAM configuration changes.
+- `document.transferOwnership` if transactions require personal confirmation from the real owner.
+- `audit.events.delete` — likely denied to every application actor.
+- Approvals in workflows requiring **personal SoD** that forbid acting on behalf.
+- Emergency or break-glass credential usage.
 
-Đây là lựa chọn nghiệp vụ/an ninh; hệ thống có thể có quy trình delegation đặc biệt cho một số action quản trị nhưng phải có **policy riêng**, phê duyệt độc lập, TTL, audit và không làm biến mất SoD.
+These are business/security choices; a system may have special delegation workflows for some admin actions, yet they require **dedicated policies**, independent approvals, TTLs, audits, and preserved SoD.
 
-### Quyền cấp grant không nên tự cấp lại chính nó
+### Permission to Create Grants Should Not Self-Delegate
 
-Nếu Minh có `delegation.create` để cấp quyền đọc tài liệu cho Lan, điều đó **không tự cho phép** Minh cấp `delegation.create` cho Lan. Nếu Lan được phép ủy quyền tiếp, phải có rule riêng về **re-delegation** và giới hạn depth.
+If Minh holds `delegation.create` to grant document read access to Lan, that **does not automatically allow** Minh to grant `delegation.create` to Lan. If Lan is allowed to delegate onward, there must be a separate rule for **re-delegation** and depth bounds.
 
-## 6. Bốn thời điểm bắt buộc quan tâm
+## 6. Four Mandatory Moments to Care About
 
-| Thời điểm | Câu hỏi authorization | Nếu bỏ qua |
+| Moment | Authorization Question | If Skipped |
 | --- | --- | --- |
-| **Issue** — tạo grant | Delegator **hiện có** quyền có thể ủy quyền cho đúng recipient/action/resource? | Tạo grant vượt quyền ngay từ đầu |
-| **Use** — dùng grant | Grant còn hợp lệ? Actor đúng người nhận? Issuer còn quyền và resource còn đúng phạm vi? | Dùng grant stale hoặc bị thu hồi |
-| **Re-delegate** — cấp tiếp | Grant cha cho phép cấp tiếp? Grant con có là tập con và còn trong TTL/depth? | Permission amplification qua chuỗi |
-| **Revoke/expire** | Ai được thu hồi, khi nào và tác động tới grant con/job/cache? | Quyền tồn tại sau khi không còn căn cứ |
+| **Issue** — create grant | Does delegator **currently hold** delegable authority for exact recipient/action/resource? | Creates over-privileged grant from the start |
+| **Use** — exercise grant | Is grant still active? Does actor match recipient? Does issuer still hold authority and resource remain in scope? | Uses stale or revoked grant |
+| **Re-delegate** — forward | Does parent grant allow forwarding? Is child a subset within TTL/depth? | Permission amplification across chains |
+| **Revoke/expire** | Who may revoke, when, and impact on child grants/jobs/caches? | Permissions persist after basis vanishes |
 
-Không có kiểm tra ở thời điểm dùng, một grant được cấp hợp lệ ngày hôm qua có thể tiếp tục hoạt động sau khi delegator bị suspend hoặc resource đã chuyển tenant.
+Without usage-time checks, a grant validly issued yesterday could keep working after the delegator is suspended or the resource moves tenants.
 
-### Khi issue
-
-~~~text
-Client:  Minh yêu cầu cấp document.read(D-101) cho Lan 8 giờ.
-Server:
-  xác thực Minh;
-  lấy D-101 và tenant thật;
-  xác minh Minh có document.read(D-101);
-  xác minh Minh được delegate document.read(D-101);
-  xác minh Lan đủ điều kiện nhận ở tenant T-A;
-  xác minh TTL, scope, purpose, SoD và approval;
-  ghi grant/chi tiết scope bằng transaction + audit.
-~~~
-
-### Khi use
+### At Issuance
 
 ~~~text
-Client: Lan gọi GET /documents/D-101 với grant G-7.
+Client:  Minh requests granting document.read(D-101) to Lan for 8 hours.
 Server:
-  xác thực actor thực = Lan;
-  load G-7 từ nguồn tin cậy;
-  xác minh recipient=Lan, tenant/action/resource khớp;
-  kiểm status, hiệu lực, TTL, revocation và các hạn chế;
-  kiểm quyền có thể ủy quyền của Minh vẫn còn hiệu lực
-    (theo chính sách continuous authority của bài);
-  kiểm tenant/field/context/deny và obligations;
-  chỉ trả nội dung sau Permit cuối cùng.
+  authenticate Minh;
+  load D-101 and real tenant;
+  verify Minh holds document.read(D-101);
+  verify Minh may delegate document.read(D-101);
+  verify Lan is eligible in tenant T-A;
+  verify TTL, scope, purpose, SoD, and approval;
+  persist grant/scope details via transaction + audit.
 ~~~
 
-**Cấp grant và dùng grant đều là các request cần authorization**, không phải “đã lưu row rồi thì cứ thực thi”.
+### At Usage
 
-## 7. Mô hình chủ thể: actor, delegator và effective subject
+~~~text
+Client: Lan calls GET /documents/D-101 with grant G-7.
+Server:
+  authenticate real actor = Lan;
+  load G-7 from trusted source;
+  verify recipient=Lan, tenant/action/resource match;
+  check status, validity, TTL, revocation, and constraints;
+  check Minh's delegable authority remains valid
+    (per continuous authority policy of this lesson);
+  check tenant/field/context/deny and obligations;
+  return content only after final Permit.
+~~~
 
-Một request delegation nên giữ thông tin:
+**Issuing a grant and using a grant are both requests requiring authorization**, not "row saved so execute away."
 
-| Danh tính | Chức năng | Audit cần giữ |
+## 7. Principal Model: Actor, Delegator, and Effective Subject
+
+A delegation request should capture:
+
+| Identity | Function | Audit Must Retain |
 | --- | --- | --- |
-| `actorId` | Ai đang thật sự gửi request | Có |
-| `delegateId` | Người được chỉ định nhận quyền | Có |
-| `delegatorId` | Người đã cấp grant | Có |
-| `effectiveSubjectId` | Người mà actor được cho phép đại diện nếu có impersonation | Có nếu mô hình có đại diện |
-| `recipientTenantId` | Phạm vi tenant nhận quyền | Có |
-| `grantId` | Bản ghi cấp quyền cụ thể đã xác minh | Có |
-| `parentGrantId` | Căn cứ khi có re-delegation | Có nếu hỗ trợ |
+| `actorId` | Who is actually sending the request | Yes |
+| `delegateId` | Designated recipient of authority | Yes |
+| `delegatorId` | Who issued the grant | Yes |
+| `effectiveSubjectId` | Party the actor is allowed to represent if impersonation exists | Yes if model uses representation |
+| `recipientTenantId` | Tenant scope receiving authority | Yes |
+| `grantId` | Specific verified grant record | Yes |
+| `parentGrantId` | Basis when re-delegation exists | Yes if supported |
 
-Nếu Lan dùng G-7 do Minh cấp, **Lan vẫn là actor thực**. Đừng ghi log như thể Minh bấm nút. Nếu service account xử lý request thay Lan, cần ghi service principal và subject được đại diện; không được dùng đặc quyền của service để cấp phép cho thao tác ngoài grant.
+When Lan uses G-7 issued by Minh, **Lan remains the real actor**. Never log as though Minh clicked the button. If a service account handles requests for Lan, log both the service principal and represented subject; never use service privileges to authorize operations outside the grant.
 
-### Delegation khác impersonation
+### Delegation Differs from Impersonation
 
-Delegation có thể cho phép Lan thực hiện `document.read` theo grant cụ thể mà **không giả danh Minh**. Impersonation là cơ chế mạnh hơn: có thể thay đổi effective identity trong một session đã kiểm soát, nên cần scope và audit chặt. **Header `X-Impersonate-User: minh` không tạo quyền.**
+Delegation can let Lan perform `document.read` under a specific grant **without impersonating Minh**. Impersonation is stronger: it changes the effective identity within a controlled session and therefore requires strict scope and auditing. **Header `X-Impersonate-User: minh` creates no authority.**
 
-### Delegation không làm Lan thành owner
+### Delegation Does Not Make Lan the Owner
 
-Grant `read(D-101)` không cập nhật `document.ownerId`; nó không cho phép Lan `transferOwnership`, `share` hoặc đọc sibling document. Chuyển owner vĩnh viễn phải đi qua action khác được định nghĩa riêng.
+A `read(D-101)` grant does not update `document.ownerId`; it does not let Lan `transferOwnership`, `share`, or read sibling documents. Permanent ownership transfer must go through a separate dedicated action.
 
-## 8. Tenant isolation và cross-tenant delegation
+## 8. Tenant Isolation and Cross-Tenant Delegation
 
-Giả sử:
+Assume:
 
-- Minh: `editor` active ở `T-A`, owner `D-101`.
-- Lan: `viewer` active ở `T-A`.
-- Hoa: `viewer` chỉ active ở `T-B`.
+- Minh: active `editor` in `T-A`, owner of `D-101`.
+- Lan: active `viewer` in `T-A`.
+- Hoa: active only in `T-B`.
 
-Trong ví dụ **same-tenant delegation**, Minh có thể cấp read cho Lan trong `T-A` nếu được phép delegate. Minh **không** được cấp read tài liệu `T-B`, và không được cấp cho Hoa ở `T-B` bằng cách ghi `recipientTenantId=T-A` giả.
+In **same-tenant delegation**, Minh can grant read to Lan in `T-A` if allowed to delegate. Minh **cannot** grant read on a `T-B` document, nor grant to Hoa in `T-B` by passing a fake `recipientTenantId=T-A`.
 
 ~~~text
-Mọi grant được tạo:
+Every created grant:
   grant.tenantId == resource.tenantId
-  issuer membership active ở grant.tenantId
-  delegate membership/eligibility hợp lệ ở grant.tenantId
-  role/owner/grant nguồn của issuer đúng tenant
+  issuer membership active in grant.tenantId
+  delegate membership/eligibility valid in grant.tenantId
+  issuer's source role/owner/grant matches tenant
 
-Nếu không: Deny.
+Otherwise: Deny.
 ~~~
 
-### Nếu nghiệp vụ cần chia sẻ sang tenant khác?
+### What If Business Needs Cross-Tenant Sharing?
 
-Không nên “tắt tenant guard” trong delegation chung. Hãy xây dựng **cross-tenant sharing policy** riêng với:
+Never "disable tenant guards" in general delegation. Build a dedicated **cross-tenant sharing policy** specifying:
 
-- Tenant nguồn và tenant nhận.
-- Resource và action/field được phép.
-- Recipient cụ thể hoặc danh tính đối tác đã xác minh.
-- Phê duyệt của phía nguồn và điều kiện nhận nếu cần.
-- TTL/revocation và audit của cả hai phía theo quy tắc dữ liệu.
+- Source tenant and target tenant.
+- Permitted resources and actions/fields.
+- Specific recipient or verified partner identity.
+- Source-side approval and recipient-side conditions if needed.
+- TTL/revocation and dual-sided audits per data rules.
 
-**Được delegate trong một tenant không tự có quyền mở dữ liệu sang tenant khác.** Same-tenant grant và cross-tenant grant là hai hợp đồng bảo mật khác nhau.
+**Being allowed to delegate within one tenant does not confer authority to open data to another tenant.** Same-tenant grants and cross-tenant grants are two distinct security contracts.
 
-## 9. SoD và delegation: không được ủy quyền để tự vượt kiểm soát
+## 9. SoD and Delegation: Never Delegate to Bypass Controls
 
-Trong nghiệp vụ thanh toán, Minh tạo expense `E-9` và bị policy cấm tự phê duyệt. Minh không thể giải quyết bằng cách ủy quyền `expense.approve(E-9)` cho một tài khoản khác mà Minh cũng kiểm soát, hoặc dùng delegation để hoàn tất hai vai trò trong cùng giao dịch.
+In billing, Minh creates expense `E-9` and is barred by policy from self-approving. Minh cannot circumvent this by delegating `expense.approve(E-9)` to another account Minh controls, or using delegation to fill both roles in one transaction.
 
-### Maker–checker
+### Maker–Checker
 
 ~~~text
 PERMIT expense.approve IF
-  approver có permission trong tenant;
-  approver không phải người tạo;
-  approver độc lập theo policy SoD;
-  expense còn pending;
-  amount/field/context/approval scope hợp lệ.
+  approver holds permission in tenant;
+  approver is not the creator;
+  approver is independent per SoD policy;
+  expense is still pending;
+  amount/field/context/approval scope valid.
 ~~~
 
-Với delegation, SoD phải xét **actor thực**, **issuer**, **effective subject**, cách ủy quyền và người thụ hưởng. Nếu policy cấm maker có ảnh hưởng quyết định checker, có thể cấm delegation của approval hoặc yêu cầu approver độc lập trực tiếp.
+With delegation, SoD must examine **real actor**, **issuer**, **effective subject**, delegation method, and beneficiary. If policy forbids the maker from influencing the checker's decision, forbid delegating approvals or require a direct independent approver.
 
-### Trường hợp admin/auditor
+### Admin / Auditor Cases
 
-Một tenant admin có thể đọc cấu hình nhưng không được sửa audit event gốc. Không thể tạo grant “audit.events.delete” cho auditor để đi vòng vì **delegator không có quyền đó và action vốn không được phép delegate**.
+A tenant admin may read configuration yet cannot alter raw audit events. They cannot create a grant `"audit.events.delete"` for an auditor to bypass controls because **the delegator lacks that permission and the action is non-delegable**.
 
-Nếu admin có quyền cấp role trong một danh mục giới hạn, `membership.grantRole` **không mặc nhiên được ủy quyền** cho trợ lý. Phải ngăn cấp grant tạo vòng self-escalation: **có thể tạo delegation grant không đồng nghĩa được cấp mọi permission hoặc cấp quyền tạo grant cho người khác**.
+If an admin holds permission to assign roles from a restricted catalog, `membership.grantRole` **is not automatically delegable** to an assistant. Prevent self-escalation loops: **ability to create delegation grants does not imply ability to grant arbitrary permissions or grant-creation powers to others**.
 
-## 10. Luồng PEP – PDP – PIP khi tạo và dùng delegation
+## 10. PEP – PDP – PIP Flow When Issuing and Using Delegation
 
 ~~~mermaid
 sequenceDiagram
@@ -334,8 +334,8 @@ sequenceDiagram
     alt Issue Permit
         E->>G: Transaction: create scoped grant + audit/outbox
         G-->>E: G-7
-    else Không có Permit
-        E-->>M: Không tạo grant
+    else No Permit
+        E-->>M: Do not create grant
     end
     L->>E: GET /documents/D-101 with G-7
     E->>G: Load grant by ID
@@ -345,30 +345,30 @@ sequenceDiagram
     E->>D: Decide action under grant and policy
     D-->>E: Permit / Deny / Indeterminate
     alt Use Permit
-        E-->>L: Chỉ field/resource được phép
-    else Không có Permit
-        E-->>L: Không tiết lộ
+        E-->>L: Only permitted fields/resource
+    else No Permit
+        E-->>L: Do not disclose
     end
 ~~~
 
-Trong sơ đồ, PIP trả quyền **có thể ủy quyền** theo action **và từng resource**, không phải một boolean `isOwner` đơn giản. PDP thực thi các ràng buộc tĩnh/động; PEP ở server chịu trách nhiệm **không chạy action** khi thiếu Permit cuối cùng đáng tin.
+In the diagram, the PIP returns **delegable** permissions per action **and per resource**, not a simple `isOwner` Boolean. The PDP evaluates static/dynamic constraints; the server-side PEP ensures **the action does not run** without a trusted final Permit.
 
-### Phân công trách nhiệm
+### Division of Responsibilities
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **PAP** | Quản lý policy action nào delegable, TTL, chiều scope, SoD, version |
-| **PIP** | Nạp resource thật, current authority, membership, grant chain và deny |
-| **PDP** | Quyết định issue/use/revoke, kết hợp RBAC/ABAC/ReBAC/context |
-| **PEP** | Chặn request, enforce field/action, nghĩa vụ và side effect |
-| **Grant store** | Lưu immutable provenance/issuer, scope, status, expiry, version |
-| **Audit service** | Ghi request/decision/execution và ai dùng quyền được ủy quyền |
+| **PAP** | Governs which actions are delegable, TTLs, scope dimensions, SoD, versions |
+| **PIP** | Loads real resources, current authority, memberships, grant chains, and denies |
+| **PDP** | Decides issue/use/revoke, combining RBAC/ABAC/ReBAC/context |
+| **PEP** | Intercepts requests, enforces fields/actions, obligations, and side effects |
+| **Grant store** | Stores immutable provenance/issuer, scope, status, expiry, version |
+| **Audit service** | Records requests/decisions/executions and who exercised delegated authority |
 
-**Một PDP Permit cấp grant không phải Permit cho mọi lần dùng sau này.** Grant có thể bị revoke, hết hạn hoặc không còn đáp ứng policy trên resource.
+**A grant-issuance Permit from the PDP is not a Permit for every future use.** Grants can be revoked, expire, or stop meeting resource policies.
 
-## 11. Dữ liệu grant cần lưu những gì?
+## 11. What Data Must a Grant Record Store?
 
-Một bản ghi tham khảo:
+A reference record:
 
 ~~~json
 {
@@ -390,22 +390,22 @@ Một bản ghi tham khảo:
 }
 ~~~
 
-Thời gian và ID là minh họa. Grant nên lưu cả:
+Times and IDs are illustrative. Grants should capture:
 
-- **Nguồn quyền:** issuer, grant cha (nếu có), resource/action và cách quyền được xác minh lúc issue.
-- **Giới hạn:** tenant, cặp resource–action, thời gian, recipient, purpose, field/mức dữ liệu, hạn mức, độ sâu.
-- **Vòng đời:** trạng thái, thời gian revoke, ai revoke, reason, version.
-- **Chính sách:** policy version/digest để audit được quyết định.
+- **Authority source:** issuer, parent grant (if any), resource/action, and how authority was verified at issuance.
+- **Bounds:** tenant, resource–action pairs, validity window, recipient, purpose, field/data level, quotas, depth.
+- **Lifecycle:** status, revocation time, revoker, reason, version.
+- **Policy:** policy version/digest so decisions remain auditable.
 
-Trường `purpose` hoặc `allowRedelegation` do người yêu cầu gửi chỉ là **đề nghị**; server phải kiểm policy và ghi **giá trị đã phê duyệt**. Không tin một JSON grant tự tạo từ client như bằng chứng quyền.
+`purpose` or `allowRedelegation` sent by the requester are merely **proposals**; the server must evaluate policy and persist **approved values**. Never trust a client-constructed JSON grant as proof of authority.
 
-### Subject binding
+### Subject Binding
 
-Một grant có `recipientId=user-lan` phải được dùng bởi **Lan đã xác thực**. Chỉ biết `grantId` không đủ. Nếu dùng bearer capability cố ý cho phép người nắm token sử dụng, đó là **mô hình nguy cơ khác**, cần audience, bảo vệ token, anti-replay/expiry, revocation và policy chấp nhận rõ ràng; không vô tình biến grant gắn subject thành bearer token.
+A grant with `recipientId=user-lan` must be used by **authenticated Lan**. Knowing `grantId` alone is insufficient. If intentionally using a bearer capability allowing whoever holds the token to use it, that is a **different threat model**, requiring audience, token protection, anti-replay/expiry, revocation, and explicit acceptance policies; never accidentally turn a subject-bound grant into a bearer token.
 
-## 12. TypeScript: định nghĩa quyền có thể ủy quyền theo **cặp**
+## 12. TypeScript: Defining Delegable Authority by **Pair**
 
-Ví dụ sau xây dựng một policy dễ kiểm thử. Tất cả dữ liệu `Authority` và `Membership` đều giả định được server/PIP xác minh từ nguồn tin cậy.
+The following example builds a testable policy. All `Authority` and `Membership` data are assumed verified by server/PIP from trusted sources.
 
 ~~~ts
 type Action =
@@ -476,8 +476,8 @@ const NON_DELEGABLE: ReadonlySet<Action> = new Set([
   "policy.publish"
 ]);
 
-// PIP phải chỉ đưa vào những binding đã được tính từ
-// role + object-level + tenant + context theo policy hiện hành.
+// PIP must include only bindings computed from
+// role + object-level + tenant + context per current policy.
 function hasDelegableBinding(
   authority: IssuerAuthority,
   pair: ScopedPair,
@@ -523,7 +523,7 @@ function decideIssueGrant(input: {
     return deny("INVALID_RECIPIENT_OR_TENANT");
   }
 
-  // Policy ví dụ: không hỗ trợ redelegation và tối đa 48 giờ.
+  // Sample policy: no redelegation and max 48 hours.
   const MAX_TTL_MS = 48 * 60 * 60 * 1000;
   if (!Number.isSafeInteger(nowMs) ||
       !Number.isSafeInteger(draft.expiresAtMs) ||
@@ -555,22 +555,22 @@ function decideIssueGrant(input: {
 }
 ~~~
 
-### Vì sao `AuthorityBinding` là một cặp?
+### Why Is `AuthorityBinding` a Pair?
 
-Nếu issuer có `read(D-101)` và `update(D-102)`, hàm `hasDelegableBinding` **không tạo ra** `update(D-101)` hay `read(D-102)`. Mỗi cặp grant phải khớp với một binding riêng được PIP/PDP tính và xác minh.
+If the issuer holds `read(D-101)` and `update(D-102)`, `hasDelegableBinding` **never synthesizes** `update(D-101)` or `read(D-102)`. Every granted pair must match an individual binding computed and verified by the PIP/PDP.
 
-### Những giới hạn của code
+### Code Limitations
 
-1. `IssuerAuthority` là **kết quả đánh giá quyền từ nguồn tin cậy**, không phải JSON client. TypeScript type không xác minh nguồn dữ liệu.
-2. `hasDelegableBinding` chỉ thể hiện policy đã quyết định `canDelegate`; adapter phải áp object owner/grant, role, classification, tenant và restrictions khi tạo binding.
-3. Code không mở delegation với `document.delete`, `transferOwnership`, role management hay policy publish; danh sách này là **lựa chọn của ví dụ**.
-4. Nếu yêu cầu cấp grant cần step-up, review, case hoặc hạn mức theo đồng tiền, phải bổ sung vào policy trước Permit.
-5. Issuance phải kiểm transaction/khóa để ngăn quyền issuer hoặc resource thay đổi giữa việc đánh giá và ghi grant.
-6. Việc một delegate chưa có role `editor` không làm grant read bị vô nghĩa; recipient cần **identity/membership và eligibility theo policy**, không nhất thiết có sẵn chính quyền được delegate.
+1. `IssuerAuthority` is an **evaluated authority result from a trusted source**, not client JSON. TypeScript types do not verify data provenance.
+2. `hasDelegableBinding` represents only the evaluated `canDelegate` decision; adapters must enforce object owner/grant, role, classification, tenant, and restrictions when building bindings.
+3. The code forbids delegating `document.delete`, `transferOwnership`, role management, and policy publish; this list is a **choice of the example**.
+4. If grant issuance requires step-up, review, case, or currency caps, add them to policy prior to Permit.
+5. Issuance must use transactions/locks to prevent issuer authority or resources from changing between evaluation and persistence.
+6. A delegate lacking an `editor` role does not invalidate a read grant; the recipient needs **identity/membership and eligibility per policy**, not necessarily the delegated permission beforehand.
 
-## 13. TypeScript: quyết định **dùng** grant, không tin grant cũ
+## 13. TypeScript: **Usage** Decisions Never Blindly Trust Old Grants
 
-Tại thời điểm Lan dùng grant, server nạp grant từ database, kiểm quyền hiện tại của Minh và những điều kiện còn lại.
+When Lan uses a grant, the server loads the grant from the database and checks Minh's live authority and all remaining conditions.
 
 ~~~ts
 type Document = {
@@ -633,7 +633,7 @@ function decideDelegatedAction(input: {
     return deny("DENY_OR_OBLIGATION_UNVERIFIED");
   }
 
-  // Chỉ các action được policy cho phép ủy quyền mới có thể dùng.
+  // Only actions permitted for delegation by policy can be used.
   if (action !== "document.read" &&
       action !== "document.comment" &&
       action !== "document.update") {
@@ -655,7 +655,7 @@ function decideDelegatedAction(input: {
     return deny("ISSUER_NO_LONGER_HAS_DELEGABLE_AUTHORITY");
   }
 
-  // Ví dụ này cấm delegation đối với document restricted.
+  // This example forbids delegating restricted documents.
   if (document.classification !== "normal") {
     return deny("RESTRICTED_DOCUMENT_NOT_DELEGABLE");
   }
@@ -668,17 +668,17 @@ function decideDelegatedAction(input: {
 }
 ~~~
 
-**Lưu ý:** `hasDelegableBinding(..., nowMs + 1)` kiểm binding chưa hết hạn tại thời điểm sử dụng; trong implementation thực tế nên có hàm `isAuthorityCurrentAt(t)` riêng để tránh tràn giá trị ở ranh giới số lớn và để biểu diễn rõ interval. Với action ghi, adapter phải kiểm lại quyền, grant, version và trạng thái ở **điểm commit** theo consistency đã định.
+**Note:** `hasDelegableBinding(..., nowMs + 1)` checks that the binding has not expired at usage time; real implementations should use a dedicated `isAuthorityCurrentAt(t)` helper to avoid large-number boundary overflow and clearly express interval semantics. For write actions, adapters must re-verify authority, grant, versions, and state at **commit time** per defined consistency.
 
-### Quyền của recipient và delegator khác nhau
+### Recipient Permissions and Delegator Permissions Differ
 
-Hàm này **không bắt buộc** role của Lan chứa `document.update`. Nếu policy cho delegation update, Lan có thể nhận quyền update cụ thể nhờ grant **khi Minh có quyền update và được phép delegate nó**, dù role Lan bình thường là viewer. Nhưng Lan vẫn phải là actor đã xác thực, đúng tenant và grant, và action không được vi phạm SoD hay điều kiện resource. Nếu sản phẩm cấm delegate update cho viewer, phải bổ sung một **recipient eligibility rule** độc lập.
+This function **does not require** Lan's role to contain `document.update`. If policy permits delegating updates, Lan can receive specific update access via grant **when Minh holds update and is permitted to delegate it**, even though Lan's normal role is viewer. Still, Lan must be authenticated, match tenant and grant, and the action must not violate SoD or resource constraints. If a product forbids delegating updates to viewers, add an independent **recipient eligibility rule**.
 
-### Một ngoại lệ quan trọng: quyền đặc biệt không ủy quyền
+### An Important Exception: Special Non-Delegable Privileges
 
-Minh có thể có quyền đọc tài liệu restricted qua **case kiểm toán chỉ dành cho mình**. Nếu case không cho delegation, PIP không được tạo `canDelegate=true` cho binding đó. Không nên dựa vào việc Minh hiện có quyền đọc mà bỏ qua tính **non-delegable** của chính quyền nguồn.
+Minh may hold permission to read restricted documents solely for an **audit case assigned strictly to Minh**. If the case forbids delegation, the PIP must not emit `canDelegate=true` for that binding. Never rely on Minh currently holding read permission to override the **non-delegable** nature of that source authority.
 
-## 14. PEP tại API: grant phải được resolve ở server
+## 14. API PEP: Grants Must Be Resolved Server-Side
 
 ~~~ts
 async function readDocumentByDelegation(
@@ -686,7 +686,7 @@ async function readDocumentByDelegation(
   documentId: string,
   grantId: string
 ) {
-  // auth, db, pip, audit và response là API minh họa.
+  // auth, db, pip, audit, and response are illustrative APIs.
   const actor = await requireAuthenticatedActor(request);
 
   let document: Document | null;
@@ -695,7 +695,7 @@ async function readDocumentByDelegation(
   let issuerCurrentAuthority: IssuerAuthority | null;
 
   try {
-    // Resolve resource và grant từ nguồn đáng tin.
+    // Resolve resource and grant from trusted sources.
     document = await db.findDocument(documentId);
     if (!document) return notFound();
     grant = await db.findGrantById(grantId);
@@ -746,7 +746,7 @@ async function readDocumentByDelegation(
     return notFoundOrForbidden();
   }
 
-  // Không serialize full database entity hoặc secret field.
+  // Never serialize full database entities or secret fields.
   return ok(await buildAuthorizedDocumentView({
     actorId: actor.id,
     document,
@@ -756,19 +756,19 @@ async function readDocumentByDelegation(
 }
 ~~~
 
-Đây là **pseudocode**. Trong implementation thật:
+This is **pseudocode**. In a real implementation:
 
-- Lỗi PIP/PDP/audit trong đoạn nạp context cũng phải được bắt và xử lý **không trả dữ liệu**; `isGrantVersionCurrent` không được tin cache stale.
-- `prepareMandatoryReadAudit` phải thực sự thỏa nghĩa vụ được policy yêu cầu; chỉ trả `true` dựa trên “sink đang chạy” là chưa đủ nếu audit cần bền vững.
-- Kiểm **field-level** sau Permit; grant đọc document không tự cho đọc salary, secret hay bankAccount.
-- Với resource/role/grant bị đổi giữa lúc kiểm và trả dữ liệu, cần mức snapshot/freshness theo rủi ro.
-- Để tránh lộ sự tồn tại của tài nguyên tenant khác, API có thể dùng scoped lookup và thống nhất phản hồi `404`.
+- PIP/PDP/audit errors during context loading must also be caught and handled **without returning data**; `isGrantVersionCurrent` must not trust stale caches.
+- `prepareMandatoryReadAudit` must genuinely satisfy policy-required obligations; returning `true` merely because "a sink is up" is insufficient if durable auditing is required.
+- Check **field-level** access post-Permit; a document-read grant does not automatically expose salary, secrets, or `bankAccount`.
+- When resources/roles/grants change between check and data return, enforce snapshot/freshness levels suited to risk.
+- To avoid leaking existence of resources in other tenants, use scoped lookups and uniform `404` responses.
 
-Không dùng grant token làm nguồn cho `actorId`, `tenantId` hoặc `issuerAuthority`. Giá trị grant ID chỉ là đầu mối truy vấn; chính sách quyết định quyền.
+Never use a grant token as the source of `actorId`, `tenantId`, or `issuerAuthority`. The grant ID is only a lookup key; policy decides permission.
 
-## 15. SQL: lưu grant và scope theo từng cặp
+## 15. SQL: Storing Grants and Per-Pair Scopes
 
-Lược đồ PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE tenant_memberships (
@@ -831,31 +831,31 @@ CREATE TABLE delegation_scope_pairs (
 );
 ~~~
 
-**Lược đồ này chỉ cho grant một cấp**, không hỗ trợ re-delegation (có `CHECK parent_grant_id IS NULL`). Nếu hệ thống cần delegation chain, phải thiết kế thêm foreign key tới parent grant và validation chống loop/độ sâu/phạm vi; không xóa constraint rồi mặc nhiên coi an toàn.
+**This schema supports only single-hop grants**, disallowing re-delegation (via `CHECK parent_grant_id IS NULL`). If a system needs delegation chains, add parent foreign keys and loop/depth/scope validations; never drop constraints and assume safety.
 
-### Những điều database tự bảo vệ được
+### What the Database Protects on Its Own
 
-- Grant và scope cùng tenant theo **composite foreign key**.
-- Grant issuer/recipient có bản ghi membership ở tenant đó.
-- Không self-issue trong mô hình này.
-- Action scope được giới hạn trong allowlist.
-- TTL có khoảng thời gian hợp lệ.
+- Grant and scope share the same tenant via **composite foreign keys**.
+- Grant issuer/recipient have membership rows in that tenant.
+- No self-issuance in this model.
+- Action scope is restricted to an allowlist.
+- TTL has a valid time range.
 
-### Những điều schema chưa bảo đảm
+### What the Schema Does Not Guarantee
 
-- Membership thực sự đang **active** tại thời điểm issue và use.
-- Issuer có **permission và canDelegate** cho từng cặp `(resource, action)`.
-- Recipient có đủ eligibility, purpose, case hoặc SoD.
-- Thời hạn grant không vượt hạn mức policy và quyền nguồn.
-- Resource đang normal/draft và còn ở scope phù hợp.
-- Grant không bị tạo đồng thời với revoke quyền issuer.
-- Audit đầy đủ, field projection, obligations và chính sách consistency.
+- Memberships are truly **active** at issuance and usage time.
+- Issuer holds **permission and `canDelegate`** for each `(resource, action)` pair.
+- Recipient satisfies eligibility, purpose, case, or SoD.
+- Grant duration does not exceed policy limits or source authority.
+- Resource remains normal/draft and within valid scope.
+- Grant is not created concurrently with revoking issuer authority.
+- Complete auditing, field projection, obligations, and consistency policies.
 
-Những điều đó phải được enforce bởi PEP/PDP/PIP, transaction và hệ quản trị quyền.
+Those must be enforced by PEP/PDP/PIP, transactions, and entitlement governance.
 
-## 16. SQL: truy vấn grant đang hoạt động
+## 16. SQL: Querying Active Grants
 
-Ví dụ query chỉ dùng để kiểm **scope, tenant, actor, TTL và membership**, chưa phải quyết định cuối:
+Example query checking only **scope, tenant, actor, TTL, and membership**, not yet the final decision:
 
 ~~~sql
 SELECT 1
@@ -887,35 +887,35 @@ WHERE g.tenant_id = :verified_tenant_id
 LIMIT 1;
 ~~~
 
-Kết quả có row **không chứng minh issuer còn quyền `canDelegate`** đối với document. Phải có đánh giá quyền hiện tại và kiểm context/deny; không dùng query này một mình để cho phép update.
+A returned row **does not prove the issuer still holds `canDelegate`** on the document. Live authority evaluation and context/deny checks are still needed; never rely on this query alone to permit updates.
 
-### Không tìm grant theo recipient mà bỏ resource
+### Never Look Up Grants by Recipient While Omitting Resource
 
 ~~~sql
--- SAI: chỉ biết actor có một grant nào đó.
+-- WRONG: proves only that the actor holds some grant.
 SELECT 1
 FROM delegation_grants
 WHERE recipient_id = :actor_id
   AND status = 'active';
 ~~~
 
-Row tồn tại không nói được **action nào** hay **resource nào** được cấp. Kẻ tấn công có thể thay ID tài liệu trong path. Đây là một dạng BOLA/IDOR khi enforcement bỏ qua cặp grant–resource.
+A matching row fails to state **which action** or **which resource** was granted. An attacker can swap document IDs in the path. This is a form of BOLA/IDOR when enforcement skips the grant–resource pair.
 
-## 17. Transaction, revoke và TOCTOU
+## 17. Transactions, Revocation, and TOCTOU
 
-Một quyết định Permit tại thời điểm T1 có thể không còn đúng tại T2:
+A Permit decision at T1 may no longer hold at T2:
 
 ~~~text
-T1: Minh còn quyền delegate update D-101; Lan có G-7.
-T2: Admin revoke role editor của Minh hoặc Minh revoke G-7.
-T3: Request update của Lan đã qua PDP tại T1 và tiếp tục ghi.
+T1: Minh still holds permission to delegate update D-101; Lan holds G-7.
+T2: Admin revokes Minh's editor role or Minh revokes G-7.
+T3: Lan's update request already passed PDP at T1 and proceeds to write.
 
-Nếu không kiểm đúng lúc commit, Lan có thể sửa trái quyền.
+Without commit-time verification, Lan could edit without authority.
 ~~~
 
-### Conditional update: ràng buộc grant và resource
+### Conditional Update: Binding Grant and Resource
 
-Ví dụ action `document.update` do delegate thực thi:
+Example `document.update` executed by a delegate:
 
 ~~~sql
 UPDATE documents AS d
@@ -953,14 +953,14 @@ WHERE d.tenant_id = :verified_tenant_id
 RETURNING d.id, d.version;
 ~~~
 
-**Cảnh báo:** Ví dụ này cố ý chỉ trình bày **rào chắn ở điểm ghi**, chưa đủ để production:
+**Warning:** This example intentionally shows only a **write-point guard**, insufficient for production:
 
-- Giá trị `:validated_title` phải qua schema validation và field allowlist. Không dùng permission `document.update` để sửa `ownerId`, `tenantId`, trạng thái duyệt hay các field nhạy cảm trái quyền. Phê duyệt phải dùng action `document.approve` riêng với SoD nếu nghiệp vụ yêu cầu.
-- Query chưa kiểm **issuer-current-delegable authority**, deny, step-up, case, field-level và obligations. Chúng phải được xét và ràng buộc qua transaction/snapshot hoặc cơ chế consistency được xác định.
-- `EXISTS` và version không tự ngăn mọi race với một transaction khác đang revoke role hoặc grant; isolation/lock/version cần phù hợp với mục tiêu thu hồi.
-- Nếu UPDATE trả **0 row**, không được trả kết quả thành công hoặc phát event “approved”.
+- `:validated_title` must pass schema validation and a field allowlist. Never use `document.update` to alter `ownerId`, `tenantId`, approval state, or unauthorized sensitive fields. Approval must use a dedicated `document.approve` action with SoD if business requires.
+- The query does not check **issuer current delegable authority**, denies, step-up, case, field-level, or obligations. Those must be evaluated and bound via transactions/snapshots or a defined consistency mechanism.
+- `EXISTS` and version alone do not prevent all races with another transaction revoking roles or grants; isolation/locks/versions must match revocation targets.
+- If UPDATE returns **0 rows**, never return success or emit an "approved" event.
 
-### Thu hồi grant qua một action riêng
+### Revoking a Grant via a Dedicated Action
 
 ~~~sql
 UPDATE delegation_grants
@@ -974,18 +974,18 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING id, version;
 ~~~
 
-**SQL này không kiểm ai có quyền revoke**. Chỉ gọi sau khi PEP/PDP xác minh actor là issuer hoặc principal có `delegation.revoke` theo policy, đúng tenant/scope, và transaction bảo đảm không có đường vòng. Hành vi revoke nên **idempotent theo hợp đồng**, audit riêng và invalidate cache/derived credentials.
+**This SQL does not check who is allowed to revoke.** Execute only after the PEP/PDP verifies the actor is the issuer or a principal holding `delegation.revoke` per policy, in the right tenant/scope, with transactions preventing bypasses. Revoke behavior should be **idempotent per contract**, separately audited, and invalidate caches/derived credentials.
 
-### Grant sử dụng một lần hoặc có hạn mức
+### Single-Use or Quota-Limited Grants
 
-Nếu một grant cho phép một lần duyệt, kiểm `uses < maxUses` rồi UPDATE riêng có thể gây race khi hai request đồng thời. Dùng **conditional update atomic** để tăng bộ đếm và consume grant trong cùng transaction trước khi thực thi (hoặc cơ chế tương đương), kết hợp idempotency cho retry. Một số action SoD nhạy cảm nên **không ủy quyền**, ngay cả khi có counter.
+If a grant allows one approval, checking `uses < maxUses` followed by a separate UPDATE races under concurrent requests. Use an **atomic conditional update** to increment the counter and consume the grant in the same transaction prior to execution (or equivalent), paired with idempotency for retries. Sensitive SoD actions should be **non-delegable**, even with counters.
 
-## 18. Chuỗi ủy quyền tiếp: không tăng quyền qua từng bước
+## 18. Onward Delegation Chains: Never Escalate Across Steps
 
-Một chuỗi:
+A chain:
 
 ~~~text
-Minh (owner, có read + quyền delegate read)
+Minh (owner, holds read + delegate-read)
    |
    | Grant G-1: Lan read D-101, TTL 8h
    v
@@ -996,67 +996,67 @@ Lan
 Hoa
 ~~~
 
-Nếu `G-1.allowRedelegation=false`, **G-2 phải Deny**. Nếu policy cho re-delegation có kiểm soát, phải đảm bảo:
+If `G-1.allowRedelegation=false`, **G-2 must Deny**. If policy permits controlled re-delegation, enforce:
 
-1. Grant cha cho phép delegate tiếp action đó.
-2. Lan có permission `delegation.redelegate` hoặc quyền tương đương.
-3. Scope `G-2` là **tập con** `G-1` về resource, action, field, tenant, purpose và context.
-4. `G-2.expiresAt` **không sau** `G-1.expiresAt`.
-5. Depth không vượt tối đa, graph grant không có chu trình.
-6. Revoking `G-1` làm toàn bộ descendants `G-2...` mất hiệu lực theo policy.
-7. Audit giữ **cả chain issuer** và actor thực, không chỉ grant cuối.
+1. Parent grant allows forwarding that action.
+2. Lan holds `delegation.redelegate` or equivalent permission.
+3. Scope of `G-2` is a **subset** of `G-1` across resources, actions, fields, tenant, purpose, and context.
+4. `G-2.expiresAt` is **no later than** `G-1.expiresAt`.
+5. Depth does not exceed max; grant graph has no cycles.
+6. Revoking `G-1` invalidates all descendants `G-2...` per policy.
+7. Audits preserve **the entire issuer chain** and real actor, not only the leaf grant.
 
-### Thuộc tính tập con của chain
+### Subset Properties of a Chain
 
 ~~~text
-Gốc:       { read D-101, read D-102 }, TTL 48h
+Source:    { read D-101, read D-102 }, TTL 48h
 Grant G-1: { read D-101 }, TTL 8h
-Grant G-2: { read D-101 }, TTL 2h         -> Có thể hợp lệ.
-Grant G-3: { update D-101 }, TTL 2h       -> Vượt action.
-Grant G-4: { read D-101 }, TTL 24h        -> Vượt thời hạn G-1.
-Grant G-5: { read D-201 }, TTL 1h         -> Vượt resource.
+Grant G-2: { read D-101 }, TTL 2h         -> May be valid.
+Grant G-3: { update D-101 }, TTL 2h       -> Exceeds action.
+Grant G-4: { read D-101 }, TTL 24h        -> Exceeds G-1 duration.
+Grant G-5: { read D-201 }, TTL 1h         -> Exceeds resource.
 ~~~
 
-**Không có ngoại lệ cho việc cấp tiếp chỉ vì delegate có role admin ở tenant khác.** Mỗi bước phải giữ tenant, action, resource và tất cả hạn chế của grant cha; nếu policy source không cho re-delegation thì dừng.
+**There is no exception allowing onward delegation merely because a delegate holds an admin role in another tenant.** Each step must preserve tenant, action, resource, and all parent constraints; if the source policy forbids re-delegation, stop.
 
-### Không thể tăng quyền bằng cách ghép nhiều grant tùy ý
+### Cannot Escalate by Arbitrarily Combining Multiple Grants
 
-Lan có hai grant:
+Lan holds two grants:
 
 ~~~text
 G-1: read D-101
 G-2: comment D-102
 ~~~
 
-Không được kết hợp thành **read + comment trên cả D-101 và D-102**. Mọi execution phải dùng ít nhất một chuỗi grant hợp lệ chứng minh **đúng cặp action–resource** (hoặc một policy kết hợp grant được định nghĩa rõ). Đừng làm authorization bằng kiểu `hasReadGrant || hasCommentGrant` rồi suy từ đó ra quyền update.
+They must never combine into **read + comment on both D-101 and D-102**. Every execution must rely on at least one valid grant chain proving **the exact action–resource pair** (or a clearly defined grant-combining policy). Never authorize via `hasReadGrant || hasCommentGrant` and extrapolate update permission from it.
 
-## 19. Thu hồi quyền nguồn, hết hạn và tính nhất quán
+## 19. Revocation of Source Authority, Expiration, and Consistency
 
-Một grant có thể mất hiệu lực vì:
+A grant can lose validity when:
 
-- Issuer revoke trực tiếp.
-- Recipient mất membership hoặc bị suspended.
-- Issuer bị thu hồi role, owner, project membership hoặc `canDelegate`.
-- Resource chuyển owner, tenant, parent hoặc classification.
-- Grant cha bị revoke/hết hạn.
-- Policy version mới cấm delegation loại action đó.
-- Purpose/case/approval bị đóng hoặc step-up đã hết hạn.
-- Một deny bắt buộc được thêm vào resource.
+- Issuer directly revokes.
+- Recipient loses membership or is suspended.
+- Issuer has role, owner, project membership, or `canDelegate` revoked.
+- Resource changes owner, tenant, parent, or classification.
+- A parent grant is revoked/expired.
+- A new policy version prohibits delegating that action type.
+- Purpose/case/approval closes or step-up expires.
+- A mandatory deny is added to the resource.
 
-### Continuous authorization và snapshot authorization
+### Continuous Authorization vs. Snapshot Authorization
 
-Hai mô hình phổ biến:
+Two common models:
 
-| Mô hình | Ý nghĩa | Điều cần xử lý |
+| Model | Meaning | What Must Be Handled |
 | --- | --- | --- |
-| **Continuous/current authority** | Quyền grant còn dùng được khi issuer vẫn có quyền tương ứng và được delegate | Cần tra PIP/freshness hoặc version ở use/commit |
-| **Snapshot/capability với TTL** | Quyền có thể sống tới expiry theo chính sách, kể cả quyền issuer sau đó đổi | Rủi ro revoke chậm, TTL ngắn, revocation list và ràng buộc rõ |
+| **Continuous/current authority** | Grant remains usable while issuer still holds corresponding permission and `canDelegate` | Requires PIP/freshness lookup or version at use/commit |
+| **Snapshot/capability with TTL** | Permission may survive until expiry per policy, even if issuer authority later changes | Slow-revocation risk, short TTL, revocation lists, and clear bounds |
 
-Ví dụ chính trong bài dùng **continuous authority** cho data/action có rủi ro. Nếu chọn snapshot, không được khẳng định “đã revoke role issuer nên mọi grant tự mất hiệu lực ngay” khi không có cơ chế thật sự enforce điều đó.
+The main example in this lesson uses **continuous authority** for risky data/actions. If choosing snapshots, never claim "issuer role was revoked so every grant loses effect immediately" without a mechanism genuinely enforcing it.
 
-### Cache và token
+### Caches and Tokens
 
-Cache decision cần xét:
+Decision caching must account for:
 
 ~~~text
 delegate actor
@@ -1067,47 +1067,47 @@ context + policy version
 TTL/revocation state
 ~~~
 
-Nếu signed token mang grant không thể kiểm tra server mỗi lần, việc revoke có thể không có hiệu lực ngay. Cần **short-lived tokens**, online introspection, key rotation/revocation hoặc cơ chế khác theo threat model. **Chữ ký hợp lệ không phải bằng chứng quyền còn hợp lệ**.
+If a signed token carries a grant without server verification on every request, revocation may not take effect immediately. Use **short-lived tokens**, online introspection, key rotation/revocation, or other threat-model-aligned mechanisms. **A valid signature is not proof that authority remains active.**
 
-## 20. Delegation ở service, job nền và export
+## 20. Delegation in Services, Background Jobs, and Exports
 
-### Confused deputy
+### Confused Deputy
 
 ~~~text
-1. Lan chỉ có grant read D-101.
-2. Lan gọi export service, truyền tenant=T-A và filter=all.
-3. Worker chạy bằng service account có quyền SELECT mọi documents.
-4. Worker xuất D-101, D-102, D-103 và cả tài liệu T-B.
-=> Quyền kỹ thuật của worker đã bị dùng thay quyền grant của Lan.
+1. Lan holds only a grant to read D-101.
+2. Lan calls export service, passing tenant=T-A and filter=all.
+3. Worker runs using a service account with SELECT on all documents.
+4. Worker exports D-101, D-102, D-103, and even T-B documents.
+=> Worker's technical privileges were substituted for Lan's grant scope.
 ~~~
 
-Một job cần giữ:
+A job must preserve:
 
-- Actor thực, issuer/grant provenance, action và tenant đã xác minh.
-- **Tập resource và field cụ thể** được phép, không phải chỉ một boolean `hasDelegation`.
-- Policy freshness/re-evaluation khi worker thực thi và khi tải file.
-- Scope và expiry của grant; không cho job tồn tại vô hạn sau revoke.
-- Audit create job, run, download và failures riêng.
+- Verified real actor, issuer/grant provenance, action, and tenant.
+- **Exact permitted resource and field sets**, not merely a `hasDelegation` Boolean.
+- Policy freshness/re-evaluation when the worker executes and when files are downloaded.
+- Grant scope and expiry; never let jobs live indefinitely post-revocation.
+- Separate audits for job creation, execution, download, and failures.
 
-**Có `document.read` không tự có `report.export`.** Nếu muốn delegate export, phải đưa action export vào catalog/policy có thể ủy quyền và xét hạn mức dữ liệu, field, TTL và nghĩa vụ; không dùng read grant để xuất cả tenant.
+**Holding `document.read` does not grant `report.export`.** To delegate exports, place the export action in the delegable catalog/policy with data caps, fields, TTL, and obligations; never use a read grant to dump an entire tenant.
 
-### Service-to-service
+### Service-to-Service
 
-Service A được xác thực bằng mTLS để gọi Service B chưa có nghĩa mọi request từ A được quyền thao tác theo mọi grant. B phải nhận một **request context có integrity được kiểm tra**, gắn actor/tenant/action/resource và delegation, rồi enforce trong trusted service boundary. Không tin một header `X-Delegated-User` không xác thực.
+Service A authenticating via mTLS to Service B does not mean every request from A is authorized for arbitrary grants. B must receive an **integrity-verified request context** binding actor/tenant/action/resource and delegation, then enforce within its trusted service boundary. Never trust an unauthenticated `X-Delegated-User` header.
 
-### Async approval
+### Async Approvals
 
-Một approval delegation được chấp nhận lúc grant còn hiệu lực nhưng worker thực hiện sau khi grant hết hạn. Hãy quyết định **khi nào quyền được chốt, khi nào cần tái đánh giá** và xử lý idempotency/transaction. Với action tài chính nhạy cảm, không nên coi quyền grant lúc enqueue là Permit vĩnh viễn lúc commit.
+An approval delegation was accepted while the grant was active, yet the worker executes after the grant expires. Explicitly decide **when authority is locked in, when re-evaluation is required**, and handle idempotency/transactions. For sensitive financial actions, never treat enqueue-time grant validity as permanent Permit at commit time.
 
-## 21. Audit và quyền riêng tư trong delegation
+## 21. Auditing and Privacy in Delegation
 
-Audit nên trả lời ba câu:
+Audits should answer three questions:
 
-1. **Ai đã cấp quyền gì cho ai, dựa trên authority nào?**
-2. **Ai thực sự dùng grant để thực hiện action nào, trên object nào?**
-3. **Grant/authority đang còn hiệu lực hay đã bị revoke; side effect đã commit chưa?**
+1. **Who granted what authority to whom, based on which source?**
+2. **Who actually used the grant to perform what action, on which object?**
+3. **Is the grant/authority still active or revoked; did side effects commit?**
 
-### Sự kiện cấp grant
+### Grant Issuance Event
 
 ~~~json
 {
@@ -1127,7 +1127,7 @@ Audit nên trả lời ba câu:
 }
 ~~~
 
-### Sự kiện dùng grant
+### Grant Usage Event
 
 ~~~json
 {
@@ -1148,76 +1148,76 @@ Audit nên trả lời ba câu:
 }
 ~~~
 
-**Không ghi token, plaintext bí mật hay toàn bộ nội dung document vào audit**. Nếu grant chứa dữ liệu nhạy cảm về mục đích/case, chỉ giữ metadata cần thiết và giới hạn quyền xem log. Phân biệt **decision Permit** với **execution Succeeded/Conflict**; Permit trước commit không tự chứng minh side effect xảy ra.
+**Never log tokens, plaintext secrets, or full document contents into audits.** If a grant carries sensitive purpose/case details, keep only minimal metadata and restrict log read permissions. Separate **Permit decision** from **Succeeded/Conflict execution**; pre-commit Permit never proves side effects occurred.
 
-### Các tín hiệu giám sát
+### Monitoring Signals
 
-- Số attempt tạo grant vượt action/resource/tenant/TTL.
-- Số grant bị từ chối vì issuer mất quyền hoặc recipient không còn hợp lệ.
-- Grant không có issuer/provenance hoặc status bất thường.
-- Attempt re-delegation khi chain cấm hoặc vượt depth.
-- Lỗi PIP/PDP/Grant Store và số quyết định stale.
-- Khối lượng resource được đọc/export qua delegation so với scope.
-- **Số side effect được thực thi khi không có Permit cuối cùng đáng tin phải bằng 0.**
+- Attempts to create grants exceeding action/resource/tenant/TTL.
+- Grants denied because issuer lost authority or recipient became ineligible.
+- Grants lacking issuer/provenance or showing anomalous status.
+- Re-delegation attempts when chains are forbidden or exceed depth.
+- PIP/PDP/Grant Store errors and stale decision counts.
+- Volume of resources read/exported via delegation compared to scope.
+- **Count of side effects executed without a valid final Permit must equal 0.**
 
-## 22. Các lỗi bảo mật thường gặp
+## 22. Common Security Mistakes
 
-| Sai lầm | Rủi ro | Cách bảo vệ |
+| Mistake | Risk | Protection |
 | --- | --- | --- |
-| Có quyền đọc nghĩa là được delegate đọc | Chia sẻ ngoài ý muốn | Permission `canDelegate` riêng |
-| Có `delegation.create` nghĩa là cấp mọi action | Privilege escalation | Kiểm từng cặp action–resource |
-| Lấy union actions của nhiều resource | Tạo quyền ngoài tập gốc | Verify từng pair |
-| Lấy role issuer từ body | Giả mạo đặc quyền | PIP/DB đã xác minh |
-| Chỉ so recipient ID trong token tùy ý | Grant bị đánh cắp hoặc giả | Actor authentication + binding |
-| Cho action `delete/transfer/roleGrant` qua grant read | Function-level bypass | Allowlist non-delegable |
-| Không kiểm tenant của resource | Truy cập khách hàng khác | Tenant từ resource truth |
-| Không kiểm TTL/expiry nguồn | Quyền lâu hơn người cấp | Bound expiry |
-| Không recheck issuer khi use | Dùng quyền sau revoke | Current authority theo policy |
-| Dùng grant đã bị revoke từ cache | Stale Permit | Version/introspection/invalidation |
-| Cho Lan ủy quyền tiếp mặc định | Chuỗi mở rộng ngoài ý muốn | Default non-redelegation |
-| Chỉ kiểm grant đầu tiên trong batch | Cập nhật resource ngoài scope | Policy từng item |
-| Dùng read grant để export | Rò lượng lớn dữ liệu | Export permission riêng |
-| Chỉ test response HTTP | DB/event/file vẫn thay đổi | Test side effects |
-| Grant thay owner thực | Phá ownership và SoD | Grant tách khỏi ownership transfer |
-| Service credential làm quyền thay user | Confused deputy | Propagate authenticated scope |
+| Read permission implies permission to delegate read | Unintended sharing | Separate `canDelegate` permission |
+| Holding `delegation.create` lets user grant any action | Privilege escalation | Verify every action–resource pair |
+| Taking union of actions across multiple resources | Creates rights outside source set | Verify each pair individually |
+| Reading issuer role from request body | Privilege spoofing | Verified PIP/DB sources |
+| Matching recipient ID solely inside unverified token | Stolen or forged grant usage | Actor authentication + binding |
+| Allowing `delete/transfer/roleGrant` via read grant | Function-level bypass | Non-delegable allowlists |
+| Skipping resource tenant check | Cross-customer access | Tenant from resource truth |
+| Ignoring source TTL/expiry | Authority outlives issuer | Bound expiry |
+| Skipping issuer recheck at use | Using authority post-revocation | Live authority per policy |
+| Using revoked grant from cache | Stale Permit | Versioning/introspection/invalidation |
+| Allowing Lan to re-delegate by default | Unintended chain growth | Default non-redelegation |
+| Checking only first grant in a batch | Updating out-of-scope resources | Per-item policy |
+| Using read grant to export | Bulk data leak | Separate export permission |
+| Testing HTTP response alone | DB/events/files still mutated | Assert side effects |
+| Grant substitutes for real owner | Breaks ownership and SoD | Separate grants from ownership transfer |
+| Service credential acts as user permission | Confused deputy | Propagate authenticated scope |
 
-## 23. Ma trận quyết định kiểm thử
+## 23. Test Decision Matrix
 
-**Dữ liệu mẫu:**
+**Sample fixtures:**
 
-- Minh: editor active `T-A`, có `read(D-101)` và `comment(D-101)`; policy chỉ cho delegate `read(D-101)`.
-- Lan: member active `T-A`, không có quyền update trực tiếp trên `D-101`.
-- Hoa: member active `T-B`, không có membership ở `T-A`.
+- Minh: active editor in `T-A`, holds `read(D-101)` and `comment(D-101)`; policy allows delegating only `read(D-101)`.
+- Lan: active member in `T-A`, lacks direct update permission on `D-101`.
+- Hoa: active member in `T-B`, lacks membership in `T-A`.
 - `D-101`: tenant `T-A`, classification normal.
-- `D-102`: tenant `T-A`, nhưng Minh không có quyền đọc.
+- `D-102`: tenant `T-A`, yet Minh has no read permission.
 - `D-201`: tenant `T-B`.
-- Grant `G-7`: Minh → Lan, chỉ `read(D-101)`, active, còn TTL, không cho redelegate.
+- Grant `G-7`: Minh → Lan, strictly `read(D-101)`, active, within TTL, no re-delegation.
 
-| Request | Kỳ vọng | Lý do |
+| Request | Expected | Reason |
 | --- | --- | --- |
-| Minh tạo G-7 read D-101, TTL 8 giờ | **Có thể Permit** | Đúng delegable pair, tenant, TTL |
-| Minh tạo grant update D-101 | **Deny** | Không có quyền update có thể ủy quyền |
-| Minh delegate comment D-101 | **Deny** trong policy mẫu | Có quyền comment nhưng policy cấm delegate |
-| Minh delegate read D-102 | **Deny** | Không sở hữu quyền nguồn |
-| Minh delegate read D-201 | **Deny** | Khác tenant/resource |
-| Minh delegate read D-101 trong 30 ngày | **Deny** | TTL vượt hạn mức |
-| Minh delegate cho user không đủ membership | **Deny** | Recipient không eligible |
-| Lan dùng G-7 read D-101 | **Permit** nếu issuer/current context vẫn hợp lệ | Action/resource nằm trong grant |
-| Lan dùng G-7 update D-101 | **Deny** | Action không nằm trong grant |
-| Lan dùng G-7 read D-102 | **Deny** | Resource ngoài scope |
-| Hoa dùng ID G-7 | **Deny** | Grant không gắn Hoa |
-| Minh revoke G-7, Lan vẫn dùng | **Deny** | Status/version bị thu hồi |
-| Minh bị suspended, Lan dùng G-7 | **Deny** theo continuous authority | Issuer mất quyền |
-| D-101 đổi classification thành restricted | **Deny** theo policy ví dụ | Grant không bypass classification |
-| Lan tạo G-8 dựa trên G-7 cho Hoa | **Deny** | Re-delegation bị cấm |
-| Grant read D-101 nhưng trả bankAccount | **Deny field** | Field-level vẫn enforce |
-| PDP hoặc PIP timeout | **Không thực thi** | Fail closed |
-| Minh có update(D-102) và read(D-101) nhưng yêu cầu cả hai actions cho cả hai resource | **Deny** | Tích resource×action tạo cặp không hợp lệ |
-| Role issuer bị revoke giữa PDP và UPDATE | **Không commit trái quyền** | Chống TOCTOU |
+| Minh creates G-7 read D-101, 8h TTL | **May Permit** | Valid delegable pair, tenant, TTL |
+| Minh creates grant to update D-101 | **Deny** | Lacks delegable update permission |
+| Minh delegates comment D-101 | **Deny** in sample policy | Holds comment yet policy forbids delegating it |
+| Minh delegates read D-102 | **Deny** | Lacks source permission |
+| Minh delegates read D-201 | **Deny** | Wrong tenant/resource |
+| Minh delegates read D-101 for 30 days | **Deny** | TTL exceeds limit |
+| Minh delegates to user lacking membership | **Deny** | Recipient ineligible |
+| Lan uses G-7 to read D-101 | **Permit** if issuer/context remain valid | Action/resource within grant |
+| Lan uses G-7 to update D-101 | **Deny** | Action outside grant |
+| Lan uses G-7 to read D-102 | **Deny** | Resource out of scope |
+| Hoa uses G-7 ID | **Deny** | Grant not bound to Hoa |
+| Minh revokes G-7, Lan uses it | **Deny** | Status/version revoked |
+| Minh is suspended, Lan uses G-7 | **Deny** per continuous authority | Issuer lost authority |
+| D-101 changes classification to restricted | **Deny** per sample policy | Grant cannot bypass classification |
+| Lan creates G-8 from G-7 for Hoa | **Deny** | Re-delegation forbidden |
+| Read grant D-101 returns `bankAccount` | **Deny field** | Field-level still enforced |
+| PDP or PIP timeout | **Do not execute** | Fail closed |
+| Minh has update(D-102) and read(D-101), requests both actions for both resources | **Deny** | Resource×action product yields invalid pairs |
+| Issuer role revoked between PDP and UPDATE | **No unauthorized commit** | Anti-TOCTOU |
 
-### Unit test TypeScript với `node:test`
+### TypeScript Unit Tests with `node:test`
 
-Giả định import các kiểu, `decideIssueGrant` và `decideDelegatedAction` ở mục 12–13:
+Assumes importing types, `decideIssueGrant`, and `decideDelegatedAction` from sections 12–13:
 
 ~~~ts
 import test from "node:test";
@@ -1301,11 +1301,11 @@ function use(overrides: Partial<{
   }).effect;
 }
 
-test("cấp quyền read đúng pair và TTL được Permit", () => {
+test("issuing read for valid pair and TTL returns Permit", () => {
   assert.equal(issue(), "Permit");
 });
 
-test("không cấp action issuer không có hoặc không được delegate", () => {
+test("never issues action issuer lacks or cannot delegate", () => {
   assert.equal(issue({
     draft: { ...draft, pairs: [
       { resourceId: "D-101", action: "document.update" }
@@ -1318,7 +1318,7 @@ test("không cấp action issuer không có hoặc không được delegate", ()
   }), "Deny");
 });
 
-test("không ghép cặp action/resource ngoài quyền nguồn", () => {
+test("never combines action/resource pairs outside source authority", () => {
   assert.equal(issue({
     draft: { ...draft, pairs: [
       { resourceId: "D-101", action: "document.read" },
@@ -1327,7 +1327,7 @@ test("không ghép cặp action/resource ngoài quyền nguồn", () => {
   }), "Deny");
 });
 
-test("role grant và policy publish là non-delegable", () => {
+test("role grant and policy publish are non-delegable", () => {
   assert.equal(issue({
     draft: { ...draft, pairs: [
       { resourceId: "D-101", action: "membership.grantRole" }
@@ -1335,7 +1335,7 @@ test("role grant và policy publish là non-delegable", () => {
   }), "Deny");
 });
 
-test("recipient sai tenant, TTL quá dài và redelegation Deny", () => {
+test("wrong tenant recipient, excessive TTL, and redelegation Deny", () => {
   assert.equal(issue({
     recipientMembership: { ...recipient, tenantId: "T-B" }
   }), "Deny");
@@ -1347,7 +1347,7 @@ test("recipient sai tenant, TTL quá dài và redelegation Deny", () => {
   }), "Deny");
 });
 
-test("Lan chỉ dùng được read D-101 trong scope", () => {
+test("Lan can only use read on D-101 within scope", () => {
   assert.equal(use(), "Permit");
   assert.equal(use({ action: "document.update" }), "Deny");
   assert.equal(use({
@@ -1355,13 +1355,13 @@ test("Lan chỉ dùng được read D-101 trong scope", () => {
   }), "Deny");
 });
 
-test("người khác không được dùng grant của Lan", () => {
+test("others cannot use Lan's grant", () => {
   assert.equal(use({
     actor: { id: "hoa", authenticated: true }
   }), "Deny");
 });
 
-test("grant bị thu hồi/hết hạn hoặc issuer mất quyền", () => {
+test("revoked/expired grant or issuer losing authority", () => {
   assert.equal(use({
     grant: { ...grant, status: "revoked" }
   }), "Deny");
@@ -1373,7 +1373,7 @@ test("grant bị thu hồi/hết hạn hoặc issuer mất quyền", () => {
   }), "Deny");
 });
 
-test("tenant khác, restricted, deny hoặc obligations lỗi", () => {
+test("different tenant, restricted, deny, or failed obligations", () => {
   assert.equal(use({
     document: { ...document, tenantId: "T-B" }
   }), "Deny");
@@ -1388,71 +1388,71 @@ test("tenant khác, restricted, deny hoặc obligations lỗi", () => {
   }), "Deny");
 });
 
-test("delegation chain không được phép", () => {
+test("disallowed delegation chain", () => {
   assert.equal(use({
     grant: { ...grant, parentGrantId: "G-parent" }
   }), "Deny");
 });
 ~~~
 
-**Giới hạn của unit test:** hàm nhận dữ liệu đã được xem là đáng tin. Test này không chứng minh repository thật nạp đúng grant, issuer authority, revocation status hoặc transaction chống race. Cần integration test gọi API thật và kiểm database/side effect.
+**Limitations of unit tests:** functions assume inputs are already trusted. These tests do not prove real repositories load grants, issuer authority, revocation states, or race-proof transactions properly. Integration tests calling real APIs and asserting DB/side effects are required.
 
-## 24. Integration test và fault injection
+## 24. Integration Testing and Fault Injection
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Attacker sửa issuerId/recipientId trong body | Server không tin actor khai, không tạo grant |
-| IDOR: dùng grant cho document ID khác | Không trả dữ liệu hoặc update |
-| Cross-tenant resource và recipient | Không có row grant/resource trái tenant |
-| Tích actions × resources | Từng cặp vượt scope đều bị từ chối |
-| Grant còn hạn nhưng issuer bị suspended | Không có Permit theo continuous authority |
-| Issuer mất owner/project access | Delegate không dùng grant cũ vượt quyền |
-| Recipient bị suspended | Không sử dụng grant |
-| Grant revoke đồng thời với request update | Không commit trái quyền theo consistency đã chọn |
-| Grant expires sau khi job được enqueue | Worker không sử dụng grant stale |
-| Sửa policy từ delegable sang non-delegable | Có quy tắc invalidation/re-evaluation |
-| Token hợp lệ nhưng grant DB bị revoke | Introspection/version hoặc cơ chế đã định chặn |
-| Delegate thử re-delegate không có quyền | Không xuất hiện grant con hợp lệ |
-| Đổi classification thành restricted | Không tiết lộ resource nhạy cảm |
-| Request read thành export/bulk | Không dùng read grant cho action khác |
-| PDP/PIP timeout, response thiếu scope | Không thực thi khi thiếu Permit |
-| Signed URL được phát sau revoke | Không phát URL mới; URL cũ theo policy TTL/revoke đã thiết kế |
-| Service account chạy job vượt scope | Không trả file/row/field ngoài tập được phép |
-| Audit obligation bắt buộc thất bại | Không thực thi nếu obligation chưa đáp ứng |
+| Attacker tampers with `issuerId`/`recipientId` in body | Server ignores client-declared actor, creates no grant |
+| IDOR: using grant on another document ID | Returns no data and performs no updates |
+| Cross-tenant resource and recipient | Zero out-of-tenant grant/resource rows touched |
+| Actions × resources product | Every out-of-scope pair is rejected |
+| Unexpired grant yet issuer suspended | No Permit under continuous authority |
+| Issuer loses owner/project access | Delegate cannot reuse stale grant beyond authority |
+| Recipient suspended | Cannot use grant |
+| Grant revoked concurrently with update request | No unauthorized commit per chosen consistency |
+| Grant expires after job is enqueued | Worker never uses stale grant |
+| Policy changes from delegable to non-delegable | Invalidation/re-evaluation rules apply |
+| Unexpired token yet DB grant revoked | Introspection/version or defined mechanism blocks |
+| Delegate tries re-delegating without permission | No valid child grant created |
+| Classification changes to restricted | Sensitive resource not disclosed |
+| Read request turned into export/bulk | Read grant cannot serve other actions |
+| PDP/PIP timeout, response missing scope | Never execute without Permit |
+| Signed URL requested post-revoke | No new URL issued; old URLs obey designed TTL/revoke policy |
+| Service account runs over-scoped job | Returns no files/rows/fields beyond permitted set |
+| Mandatory audit obligation fails | Never execute while obligation unmet |
 
-### Test race bằng barrier
+### Testing Races with Barriers
 
 ~~~text
-1. Minh cấp G-7 cho Lan đọc D-101.
-2. R1 của Lan kiểm grant và current authority -> Permit.
-3. Dừng R1 trước commit/đọc có bảo vệ tính nhất quán.
-4. R2 revoke G-7 hoặc role của Minh, commit.
-5. Tiếp tục R1.
-6. Xác minh hành vi theo policy freshness/transaction:
-   - Nếu yêu cầu quyền còn hiệu lực tại commit, R1 không commit.
-   - Nếu snapshot read được thiết kế hợp lệ, log ghi đúng snapshot.
-7. Kiểm database, queue, audit và response.
+1. Minh issues G-7 to Lan to read D-101.
+2. Lan's R1 checks grant and live authority -> Permit.
+3. Pause R1 prior to consistency-guarded commit/read.
+4. R2 revokes G-7 or Minh's role, commits.
+5. Resume R1.
+6. Verify behavior per freshness/transaction policy:
+   - If live authority is required at commit, R1 does not commit.
+   - If snapshot read is validly designed, logs record exact snapshot.
+7. Check database, queue, audit, and response.
 ~~~
 
-**Không chỉ kiểm HTTP 403.** Nếu handler ghi database, phát event hoặc tạo file rồi mới trả lỗi, authorization đã thất bại. Test cần xác minh **số side effect trái quyền bằng 0**.
+**Never check only HTTP 403.** If a handler writes to the database, emits events, or creates files before returning an error, authorization has already failed. Tests must verify **zero unauthorized side effects**.
 
-## 25. Bài tập tình huống: trưởng nhóm ủy quyền khi đi công tác
+## 25. Case Study: Team Lead Delegating While Traveling
 
-Ứng dụng quản lý tài liệu của tenant `T-A` có:
+A document management app in tenant `T-A` has:
 
 ~~~text
 Minh:
-  editor active ở T-A
-  owner D-101 và D-102
-  có read(D-101), update(D-101), read(D-102)
-  policy chỉ cho delegate read(D-101), read(D-102)
+  active editor in T-A
+  owner of D-101 and D-102
+  holds read(D-101), update(D-101), read(D-102)
+  policy permits delegating only read(D-101), read(D-102)
 
 Lan:
-  member active tại T-A
-  cần xem D-101 để viết báo cáo trong 2 ngày
+  active member in T-A
+  needs to view D-101 to write a report for 2 days
 
 Hoa:
-  chỉ có membership T-B
+  has membership only in T-B
 
 D-101:
   normal, draft, tenant T-A
@@ -1461,72 +1461,72 @@ D-102:
   restricted, tenant T-A
 ~~~
 
-Minh đề nghị một grant cho Lan chứa `read(D-101)`, `update(D-101)` và `read(D-102)` trong 72 giờ, đồng thời đánh dấu `allowRedelegation=true`.
+Minh proposes a grant for Lan containing `read(D-101)`, `update(D-101)`, and `read(D-102)` for 72 hours, while also setting `allowRedelegation=true`.
 
-### Câu hỏi
+### Questions
 
-1. Grant đề nghị có hợp lệ toàn bộ không? Hãy phân tích từng cặp action–resource.
-2. Vì sao Minh có `update(D-101)` nhưng không được phép delegate update nếu policy chỉ cho read?
-3. Có thể cấp `read(D-102)` không nếu restricted action bị policy non-delegable?
-4. Có thể cấp TTL 72 giờ nếu policy tối đa 48 giờ không?
-5. Nếu chỉ cấp `read(D-101)` cho Lan trong 8 giờ, những trường nào grant cần lưu?
-6. Hoa ở `T-B` có thể dùng ID grant của Lan để đọc `D-101` không?
-7. Minh mất ownership `D-101` sau 3 giờ. Grant của Lan còn hiệu lực không theo continuous authority?
-8. Lan có thể cấp tiếp quyền read cho Phúc nếu `allowRedelegation=false` không?
-9. Nếu Lan dùng grant read để gọi `POST /reports/export`, có được Permit không?
-10. Khi grant bị revoke đúng lúc một request update đang chờ transaction, cần kiểm điều gì?
+1. Is the proposed grant valid as a whole? Analyze each action–resource pair.
+2. Why does Minh hold `update(D-101)` yet remain unable to delegate update if policy allows only read?
+3. Can `read(D-102)` be granted if restricted actions are marked non-delegable by policy?
+4. Can a 72-hour TTL be issued if policy caps at 48 hours?
+5. If issuing solely `read(D-101)` to Lan for 8 hours, which fields must the grant store?
+6. Can Hoa in `T-B` use Lan's grant ID to read `D-101`?
+7. Minh loses ownership of `D-101` after 3 hours. Does Lan's grant remain valid under continuous authority?
+8. Can Lan delegate read onward to Phuc if `allowRedelegation=false`?
+9. If Lan uses the read grant to call `POST /reports/export`, does it receive Permit?
+10. When the grant is revoked right as an update request awaits a transaction, what must be checked?
 
-### Gợi ý đáp án
+### Reference Answers
 
-1. **Không**: `read(D-101)` có thể cấp; `update(D-101)` vượt policy delegable; `read(D-102)` phải xét restricted policy; TTL và redelegation cũng vi phạm.
-2. **Quyền thực hiện** và **quyền cấp cho người khác** là hai quyền khác nhau.
-3. **Không** theo policy cấm delegation tài liệu restricted, dù Minh là owner.
-4. **Không**: grant phải có TTL không vượt hạn mức cho phép; server không tin expiry tùy ý.
-5. Cần issuer, recipient, tenant, cặp action–resource, validFrom/expiry, status, non-redelegation, policy version, provenance và audit.
-6. **Không**: recipient binding và tenant không khớp.
-7. **Không** theo mô hình continuous authority trong bài, nếu Minh mất binding delegable hiện tại.
-8. **Không**: chain chỉ hợp lệ khi grant cha cho phép, và grant con không rộng hơn grant cha.
-9. **Không**: export là action riêng, có hạn mức và field-level policy.
-10. Phải bảo vệ grant status/version, recipient/issuer current authority, resource/tenant/action, role/permission, trạng thái và policy tại điểm commit; nếu không còn Permit thì không có side effect.
+1. **No**: `read(D-101)` may be issued; `update(D-101)` exceeds delegable policy; `read(D-102)` must obey restricted policy; TTL and redelegation also violate policy.
+2. **Permission to execute** and **permission to grant to others** are two distinct permissions.
+3. **No** under a policy forbidding delegation of restricted documents, even though Minh is the owner.
+4. **No**: grants must have TTLs within policy limits; the server never trusts arbitrary expirations.
+5. Requires issuer, recipient, tenant, action–resource pair, validFrom/expiry, status, non-redelegation, policy version, provenance, and audit.
+6. **No**: recipient binding and tenant mismatch.
+7. **No** under the lesson's continuous authority model, once Minh loses the current delegable binding.
+8. **No**: chains are valid only when the parent grant permits them, and child grants are no broader than parents.
+9. **No**: export is a separate action with quotas and field-level policies.
+10. Must guard grant status/version, recipient/issuer live authority, resource/tenant/action, role/permission, state, and policy at commit; if Permit no longer holds, emit zero side effects.
 
-### Bài thực hành mở rộng
+### Extended Practice
 
-Thiết kế một policy `expense.approve.delegate` có yêu cầu:
+Design an `expense.approve.delegate` policy requiring:
 
-- Người cấp có quyền approve và có quyền **delegate approval** một cách tường minh.
-- Delegate không được tự duyệt expense do chính họ tạo hoặc có xung đột SoD.
-- Grant chỉ cho expense trong một team, giới hạn mức tiền, loại tiền, TTL và một lần sử dụng.
-- Không re-delegate; không dùng grant ở tenant khác.
-- Nếu nguồn quyền approve của issuer bị thu hồi, grant không thể dùng.
-- Ghi audit actor, issuer, expense, hạn mức, grant, decision và execution.
+- The issuer holds approve permission and explicit **delegate approval** permission.
+- The delegate cannot self-approve expenses they created or that pose an SoD conflict.
+- Grants apply only to expenses within one team, capped by amount, currency, TTL, and single use.
+- No re-delegation; cannot use grants across tenants.
+- If the issuer's source approve authority is revoked, the grant becomes unusable.
+- Audit actor, issuer, expense, limits, grant, decision, and execution.
 
-Hãy thiết kế cả **negative tests**: khác tenant, self-approval, vượt hạn mức, sai tiền tệ, grant hết hạn, reuse, issuer bị revoke, client giả role, job chạy muộn và hai request dùng grant đồng thời. Nếu doanh nghiệp cấm delegate approval về bản chất, đáp án đúng là **không cấp loại grant này** và thiết kế luồng replacement approver độc lập.
+Design **negative tests** as well: different tenant, self-approval, exceeding cap, wrong currency, expired grant, reuse, revoked issuer, client-forged role, late-running job, and two concurrent requests using the grant. If the business forbids delegating approvals inherently, the right answer is **do not issue this grant type** and design an independent replacement approver flow instead.
 
-## 26. Checklist: Không ủy quyền vượt quyền
+## 26. Checklist: No Over-Delegation
 
-- [ ] Phân biệt permission **được thực hiện** và permission **được ủy quyền**.
-- [ ] Grant issue có action riêng, chỉ có explicit allow mới được tạo.
-- [ ] Authority issuer được xác minh theo **tenant, resource, action, context** từ PIP/PDP đáng tin.
-- [ ] Với nhiều resource/action, kiểm từng **cặp**, không vô tình tạo quyền bằng tích Descartes.
-- [ ] Các action non-delegable (role grant, policy publish, ownership transfer, break-glass...) có rule rõ.
-- [ ] Recipient identity/membership/eligibility và tenant được xác minh; grant không thành bearer token ngoài ý muốn.
-- [ ] Không cho tự cấp quyền vượt role, grantable scope hoặc self-escalation.
-- [ ] Tenant thật của object từ resource repository, không từ body/header.
-- [ ] TTL grant không vượt policy và hạn của authority nguồn; không cấp expiry vô hạn.
-- [ ] Field-level, classification, purpose/case, step-up, SoD và obligations không bị delegation loại bỏ.
-- [ ] Mỗi use kiểm đúng actor, action, resource, tenant, grant ID/version/status/TTL.
-- [ ] Chọn và tài liệu hóa **continuous authority** hoặc snapshot capability với quy tắc revoke/freshness.
-- [ ] Re-delegation mặc định bị cấm trừ khi policy cho phép; grant con phải là tập con của grant cha.
-- [ ] Khi hỗ trợ chain, kiểm depth, provenance, expiry, revoke cascade và chống cycle.
-- [ ] Không dùng read grant cho update, export, delete, share hay grantRole.
-- [ ] PEP enforce ở server, REST/GraphQL/gRPC/job/worker đều không bypass.
-- [ ] Conditional write/transaction bảo vệ đồng thời grant, quyền nguồn, resource và version.
-- [ ] Revocation, role/owner change và policy updates invalidate các cache/signed URLs theo hợp đồng.
-- [ ] Audit cả **issue, use, redelegate, revoke, expire**, actor thực và execution outcome.
-- [ ] Test BOLA/IDOR, cross-tenant, forged grant, replay/stale token, PDP/PIP failure.
-- [ ] Test concurrency/TOCTOU và xác minh **không có side effect** khi Deny hoặc Indeterminate.
-- [ ] Không ghi token/secret vào log; response Deny không lộ dữ liệu tài nguyên trái quyền.
+- [ ] Distinguish **executable** permissions from **delegable** permissions.
+- [ ] Grant issuance has its own action, created only upon explicit allow.
+- [ ] Issuer authority is verified across **tenant, resource, action, context** from trusted PIP/PDP.
+- [ ] With multiple resources/actions, verify every **pair**, avoiding accidental Cartesian product grants.
+- [ ] Non-delegable actions (role grant, policy publish, ownership transfer, break-glass...) have clear rules.
+- [ ] Recipient identity/membership/eligibility and tenant are verified; grants do not become accidental bearer tokens.
+- [ ] Disallow self-granting beyond roles, grantable scope, or self-escalation.
+- [ ] Object's real tenant comes from the resource repository, never from body/headers.
+- [ ] Grant TTL never exceeds policy caps or source authority limits; never grant infinite expiry.
+- [ ] Field-level, classification, purpose/case, step-up, SoD, and obligations are never stripped by delegation.
+- [ ] Every usage checks exact actor, action, resource, tenant, grant ID/version/status/TTL.
+- [ ] Choose and document **continuous authority** or snapshot capabilities with revocation/freshness rules.
+- [ ] Re-delegation is blocked by default unless permitted by policy; child grants must be subsets of parents.
+- [ ] When chains are supported, check depth, provenance, expiry, cascade revocation, and cycle prevention.
+- [ ] Never accept a read grant for update, export, delete, share, or grantRole.
+- [ ] Server-side PEP enforces across REST/GraphQL/gRPC/jobs/workers with zero bypasses.
+- [ ] Conditional writes/transactions concurrently guard grant, source authority, resource, and versions.
+- [ ] Revocation, role/owner changes, and policy updates invalidate caches/signed URLs per contract.
+- [ ] Audit **issue, use, redelegate, revoke, expire**, real actor, and execution outcome.
+- [ ] Test BOLA/IDOR, cross-tenant, forged grants, replay/stale tokens, and PDP/PIP failures.
+- [ ] Test concurrency/TOCTOU and assert **zero side effects** on Deny or Indeterminate.
+- [ ] Never log tokens/secrets; Deny responses never leak unauthorized resource details.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Không ủy quyền vượt quyền** là nguyên tắc *không ai có thể tạo quyền cho người khác rộng hơn phạm vi mình thực sự được phép cấp*. Delegator có quyền làm một việc **chưa chắc** có quyền delegate việc đó; grant phải được giới hạn theo từng **cặp action–resource**, tenant, người nhận, thời gian, field, context, SoD và nghĩa vụ bắt buộc. PEP tại server cần kiểm **khi cấp và khi dùng**, đồng thời xử lý re-delegation và thu hồi theo mô hình consistency rõ ràng. Role, owner, grant hoặc resource có thể đổi; chữ ký token và một Permit cũ không chứng minh quyền còn hiệu lực. Khi thiếu căn cứ đáng tin, policy lỗi hoặc grant vượt scope, hệ thống phải **deny by default / fail closed** và kiểm thử xác nhận **không có dữ liệu, quyền mới hoặc side effect nào được tạo vượt quá quyền nguồn có thể ủy quyền**.
+**No over-delegation** is the principle that *no one can grant others authority broader than what they are genuinely permitted to delegate*. A delegator having permission to do something **does not automatically mean** they can delegate it; grants must be bounded per **action–resource pair**, tenant, recipient, duration, fields, context, SoD, and mandatory obligations. Server-side PEPs must verify **at issuance and at usage**, while handling re-delegation and revocation under a clear consistency model. Roles, owners, grants, or resources can change; token signatures and stale Permits do not prove ongoing validity. Whenever trusted grounds are missing, policy fails, or a grant exceeds scope, the system must **deny by default / fail closed** and verify through tests that **no data, new permissions, or side effects are produced beyond delegable source authority**.

@@ -1,118 +1,118 @@
-# Auto-approval có điều kiện
+# Conditional Auto-Approval
 
-## 1. Auto-approval giải quyết vấn đề gì trong PAM?
+## 1. What Problem Does Auto-Approval Solve in PAM?
 
-Auto-approval có điều kiện là việc hệ thống tự chấp thuận một yêu cầu truy cập đặc quyền khi yêu cầu đó thỏa mãn một chính sách đã được người có trách nhiệm cho phép từ trước. Hệ thống đánh giá từng lần yêu cầu dựa trên danh tính, tài nguyên, quyền, mục đích, thời gian và các điều kiện liên quan.
+Conditional auto-approval is the system automatically approving a privileged access request when it satisfies a policy pre-authorized by accountable parties. The system evaluates each request against identity, resources, privileges, purpose, time, and relevant conditions.
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), cơ chế này phù hợp với công việc lặp lại, có phạm vi rõ và có thể kiểm chứng bằng dữ liệu đáng tin. Nó giảm thời gian chờ người duyệt cho những yêu cầu chuẩn hóa, đồng thời dành sự chú ý của người duyệt cho yêu cầu có rủi ro hoặc ngoại lệ.
+In Privileged Access Management (PAM), this fits recurring work with clear scope verifiable via trustworthy data. It reduces human approval wait times for standardized requests while saving human reviewers' attention for risky or exception requests.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn trường hợp phù hợp để tự duyệt và xác định trường hợp cần đánh giá thêm.
-- Viết điều kiện dựa trên dữ liệu có nguồn gốc, thời hạn và trách nhiệm rõ ràng.
-- Phân biệt quyết định chấp thuận với việc cấp quyền và sử dụng quyền.
-- Thiết kế cách xử lý điều kiện thiếu, lỗi tích hợp, xung đột chính sách và thay đổi sau quyết định.
-- Kiểm thử phạm vi, thời hạn, thu hồi và bằng chứng của luồng tự duyệt.
+- Choose appropriate candidates for auto-approval and identify cases needing extra review.
+- Write conditions grounded in sourced data, time limits, and clear accountability.
+- Distinguish the approval decision from provisioning and privilege use.
+- Design handling for missing conditions, integration failures, policy conflicts, and post-decision changes.
+- Test scope, time bounds, revocation, and evidence for auto-approval flows.
 
-Các ví dụ bên dưới là thiết kế minh họa, không phải cấu hình có thể nạp trực tiếp vào một sản phẩm PAM. Các con số như 15 phút hay hai tài nguyên cần được điều chỉnh theo công việc và rủi ro của tổ chức.
+Examples below illustrate design concepts, not configuration loadable directly into a PAM product. Figures like 15 minutes or two resources must be adjusted to organizational work and risk.
 
-## 2. Tình huống: công việc chuẩn hóa đang chờ người duyệt
+## 2. Scenario: Standardized Work Waiting for Human Approval
 
-Đội vận hành thường xuyên cần đọc dữ liệu chẩn đoán đã được lọc của hai instance trong môi trường staging. Người trực ca đã được phân công qua hệ thống công việc, sử dụng thiết bị được quản lý và chỉ cần quyền đọc trong khoảng 15 phút.
+The operations team routinely needs to read filtered diagnostic data on two instances in staging. The on-call engineer is already assigned via the work system, uses a managed device, and needs read access for roughly 15 minutes.
 
-Nếu mỗi lần đều chờ một người duyệt xem cùng một tập điều kiện, quy trình có thể tạo hàng đợi mà không bổ sung nhiều giá trị. Có thể tự duyệt trường hợp này nếu các điều kiện được kiểm chứng và quyền thực tế đủ hẹp.
+Waiting every time for a human approver to inspect the same conditions can build queues without adding much value. This case can be auto-approved if conditions are verified and actual privileges are sufficiently narrow.
 
-Tuy nhiên, yêu cầu đọc toàn bộ log production, mở shell quản trị hoặc lấy credential dùng chung là những phạm vi khác. Không suy ra chúng cũng được tự duyệt chỉ vì người yêu cầu thuộc cùng đội hoặc cùng ghi lý do “chẩn đoán”.
+However, reading full production logs, opening an admin shell, or retrieving a shared credential are different scopes. Never infer those are auto-approvable merely because the requester belongs to the same team or wrote "diagnostics" as the reason.
 
-Điểm cốt lõi là: **chính sách tự duyệt phải mô tả một công việc và phạm vi có thể kiểm soát, không chỉ mô tả một nhóm người được tin tưởng**.
+The core principle is: **an auto-approval policy must describe controllable work and scope, not merely a trusted group of people**.
 
-## 3. Phân biệt bốn thời điểm của quyền truy cập
+## 3. Distinguishing Four Points in the Access Lifecycle
 
-| Thời điểm | Điều cần quyết định | Ví dụ |
+| Point | What must be decided | Example |
 |---|---|---|
-| Xác định đủ điều kiện | Chủ thể có được yêu cầu loại quyền này không? | An thuộc danh sách trực ca đã xác minh |
-| Đánh giá yêu cầu | Lần yêu cầu cụ thể có thỏa điều kiện tự duyệt không? | Đúng ticket, hai instance staging, 15 phút |
-| Cấp hoặc kích hoạt quyền | Hiện tại có thể cấp đúng phạm vi đã chấp thuận không? | Tạo lease cho capability đọc chẩn đoán |
-| Sử dụng và kết thúc | Quyền đang được dùng có còn phù hợp và hết hạn đúng cách không? | Kiểm tra phiên, thu hồi lease, lưu bằng chứng |
+| Determine eligibility | Is the subject allowed to request this privilege type? | An is on the verified on-call roster |
+| Evaluate request | Does this specific request meet auto-approval criteria? | Valid ticket, two staging instances, 15 minutes |
+| Grant or activate privilege | Can the exact approved scope be provisioned right now? | Create lease for diagnostic-read capability |
+| Use and terminate | Does active access remain valid and expire properly? | Monitor session, revoke lease, store evidence |
 
-Một kết quả `AUTO_APPROVED` thuộc bước đánh giá yêu cầu. Nó không tự chứng minh rằng quyền đã được cấp, quyền đúng phạm vi hoặc phiên đã kết thúc đúng hạn.
+An `AUTO_APPROVED` outcome belongs to the request-evaluation step. By itself, it does not prove access was provisioned, scoped accurately, or terminated on time.
 
-Trong sản phẩm cụ thể, yêu cầu phê duyệt, xác thực và thời lượng có thể là các thiết lập riêng. Ví dụ, Microsoft Entra PIM có cấu hình yêu cầu approval khi kích hoạt, yêu cầu MFA hoặc authentication context và giới hạn thời lượng. Khi thiết kế, cần kiểm tra chính xác những điều kiện nào nền tảng hỗ trợ và điểm nào cần tích hợp thêm; bỏ bước duyệt thủ công không có nghĩa các điều kiện còn lại đã tự được thực thi. [Tài liệu Microsoft về role settings trong PIM](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings).
+In concrete products, approval, authentication, and duration requirements can be separate settings. For example, Microsoft Entra PIM configures activation approval requirements, MFA or authentication context, and duration limits. When designing, check which conditions the platform natively supports and where extra integration is needed; skipping manual approval does not mean remaining controls enforce themselves automatically. [Microsoft documentation on PIM role settings](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings).
 
-## 4. Chọn phạm vi tự duyệt trước khi viết rule
+## 4. Select Auto-Approval Scope Before Writing Rules
 
-Không bắt đầu bằng câu hỏi “làm sao tự duyệt nhiều hơn”. Hãy xác định một nhóm công việc có quyền hạn và kết quả rõ ràng, sau đó xem các điều kiện có thể kiểm tra tự động hay không.
+Do not start by asking "how do we auto-approve more?". Identify a work category with clear boundaries and outcomes, then examine whether conditions can be verified automatically.
 
-| Trường hợp minh họa | Hướng xử lý có thể phù hợp | Điều phải chứng minh |
+| Illustrative case | Potentially suitable handling | What must be proven |
 |---|---|---|
-| Đọc dữ liệu chẩn đoán staging đã lọc | Ứng viên cho tự duyệt | Quyền đọc hẹp, phân loại dữ liệu rõ, tài nguyên được quản lý |
-| Khởi động lại một dịch vụ theo runbook | Đánh giá theo mức ảnh hưởng | Tác vụ bị giới hạn, điều kiện thực hiện và kiểm tra kết quả |
-| Quyền ghi rộng trên production | Chuyển đánh giá theo chính sách rủi ro | Phạm vi, tác động và thẩm quyền phê duyệt tương ứng |
-| Lấy mật khẩu tài khoản dùng chung | Cần đánh giá vòng đời credential | Phạm vi sử dụng, khả năng sao chép, luân chuyển và truy vết |
-| Thay đổi chính sách PAM hoặc quản trị kho bí mật | Thường cần cơ chế kiểm soát riêng | Ngăn chủ thể tự mở rộng điều kiện cấp quyền cho chính mình |
-| Truy cập khẩn cấp khi tích hợp đang lỗi | Đi theo quy trình khẩn cấp đã thiết kế | Không biến lỗi xác minh thành tự duyệt mặc định |
+| Read filtered staging diagnostics | Candidate for auto-approval | Narrow read rights, clear data classification, managed assets |
+| Restart a service per runbook | Evaluate by impact level | Bounded task, execution criteria, and outcome checks |
+| Broad write access in production | Route under risk policy | Scope, impact, and corresponding approval authority |
+| Retrieve shared account password | Requires credential-lifecycle review | Usage scope, copy risk, rotation, and traceability |
+| Edit PAM policies or manage secrets vault | Typically needs dedicated controls | Prevent subjects from widening their own auto-grant rules |
+| Emergency access during integration failure | Follow designed emergency workflow | Never turn verification failures into default auto-approval |
 
-Không có nhãn “read-only” nào đủ để xác nhận rủi ro thấp. Đọc credential, dữ liệu khách hàng hoặc log có bí mật vẫn có thể gây ảnh hưởng nghiêm trọng. Phân loại cần dựa trên quyền thực tế và dữ liệu có thể tiếp cận.
+No "read-only" label suffices to confirm low risk. Reading credentials, customer data, or logs containing secrets can still cause severe impact. Classification must rely on effective permissions and accessible data.
 
-Nếu chưa biết capability bao gồm những hành động nào, chưa quản lý được tài nguyên thành viên hoặc chưa chứng minh được thời hạn, cần hoàn thiện các yếu tố đó trước khi mở tự duyệt.
+If you do not yet know what actions a capability includes, cannot govern resource membership, or cannot enforce expirations, resolve those gaps before enabling auto-approval.
 
-## 5. Những nhóm điều kiện cần xem xét
+## 5. Condition Groups to Evaluate
 
-### 5.1. Danh tính và nhiệm vụ
+### 5.1. Identity and Assignment
 
-Chủ thể phải được xác thực và đủ điều kiện sử dụng capability. Ngoài tư cách thành viên nhóm, có thể cần kiểm tra người đó đang được phân công cho dịch vụ, ticket hoặc ca trực liên quan.
+The subject must be authenticated and eligible to use the capability. Beyond group membership, it may be necessary to verify assignment to the relevant service, ticket, or on-call shift.
 
-Dữ liệu nhóm phải có nguồn quản lý và thời hạn cập nhật. Nếu chính người yêu cầu có thể tự thêm mình vào nhóm dùng làm điều kiện tự duyệt, rule đang dựa trên một thuộc tính không đủ tin cậy cho mục đích đó.
+Group data needs a managed source and freshness window. If requesters can add themselves to a group used in an auto-approval condition, the rule relies on an untrustworthy attribute.
 
-Với workload, điều kiện tương ứng có thể là danh tính pipeline, repository, môi trường chạy, phiên bản artifact và công việc được phép. Không áp dụng nguyên xi rule của tài khoản người dùng cho tài khoản dịch vụ.
+For workloads, corresponding conditions may include pipeline identity, repository, runtime environment, artifact version, and permitted tasks. Do not copy human user rules verbatim onto service accounts.
 
-### 5.2. Tài nguyên và capability
+### 5.2. Resources and Capability
 
-Dùng định danh tài nguyên đã chuẩn hóa, môi trường và capability được quản lý. Giới hạn phải xét toàn bộ tập tài nguyên được yêu cầu, không chỉ kiểm tra rằng có ít nhất một tài nguyên hợp lệ.
+Use normalized resource IDs, environments, and managed capabilities. Restrictions must evaluate the entire requested resource set, not just verify that at least one resource is valid.
 
-Capability cần có nội dung quyền rõ và được quản lý phiên bản. Một role giữ nguyên tên nhưng vừa được thêm quyền ghi không nên tiếp tục hưởng quyết định tự duyệt dành cho quyền đọc mà không có đánh giá phù hợp.
+Capabilities need explicit permission definitions and version management. A role retaining its name while gaining write permissions must not keep receiving auto-approval meant for read access without proper review.
 
-### 5.3. Căn cứ công việc và business justification
+### 5.3. Work Basis and Business Justification
 
-Ticket hoặc yêu cầu công việc cần liên quan đến người thực hiện, tài nguyên và mục đích. Văn bản lý do giúp giải thích nhu cầu; từ khóa trong văn bản không thay thế căn cứ đã xác minh.
+Tickets or work orders should relate to the performer, resources, and purpose. Free-text justifications explain need; keywords in prose do not replace verified basis.
 
-Không tự duyệt chỉ vì lý do chứa “incident”, “khẩn cấp” hay tên người quản lý. Những chuỗi đó do người yêu cầu nhập và không phải bằng chứng độc lập về việc được giao nhiệm vụ.
+Never auto-approve simply because the reason contains "incident", "urgent", or a manager's name. Strings typed by requesters are not independent proof of assignment.
 
-### 5.4. Thời gian và tổng phạm vi sử dụng
+### 5.4. Time Bounds and Aggregate Scope
 
-Giới hạn thời lượng từng lần, thời điểm được phép kích hoạt và số quyền đang hoạt động. Nếu chỉ giới hạn từng yêu cầu riêng lẻ, người dùng có thể vô tình hoặc cố ý tạo nhiều yêu cầu nhỏ để đạt một phạm vi lớn hơn.
+Cap per-request duration, allowed activation windows, and concurrent active grants. Limiting only individual requests lets users accidentally or intentionally split work into many small requests to obtain broader aggregate access.
 
-Có thể cần kiểm tra số phiên đồng thời, số tài nguyên hoặc tổng thời gian trong một cửa sổ. Điều kiện cụ thể phải phục vụ rủi ro đã xác định, không thêm giới hạn tùy ý chỉ để làm rule phức tạp.
+Concurrency caps, resource counts, or total time within a rolling window may be needed. Specific limits must address identified risks rather than adding arbitrary complexity.
 
-### 5.5. Ngữ cảnh bảo mật và khả năng thực thi
+### 5.5. Security Context and Enforceability
 
-Thiết bị, mức xác thực, trạng thái bảo mật và bằng chứng sử dụng phải đáp ứng điều kiện của công việc. Không coi “không có cảnh báo được trả về” là “đã xác nhận an toàn” nếu nguồn dữ liệu đang lỗi hoặc chưa cập nhật.
+Device posture, authentication strength, security state, and usage evidence must meet task criteria. Never treat "no alerts returned" as "verified safe" if the signal source is failing or stale.
 
-Nếu chính sách yêu cầu chỉ dùng quyền từ thiết bị đủ điều kiện, phải xác định điểm thực thi khi sử dụng quyền. Kiểm tra thiết bị lúc gửi yêu cầu nhưng cho phép dùng credential ở bất kỳ đâu là một chênh lệch cần xử lý.
+If policy requires using access only from compliant devices, identify enforcement at usage time. Checking the device at submission while allowing credentials to be used from anywhere is a gap that must be closed.
 
-## 6. Độ tin cậy và độ mới của dữ liệu điều kiện
+## 6. Trustworthiness and Freshness of Condition Data
 
-Mỗi thuộc tính ảnh hưởng đến quyết định cần có nguồn, ý nghĩa và thời hạn sử dụng rõ ràng.
+Every decision-affecting attribute needs a clear source, semantics, and validity period.
 
-| Thuộc tính | Nguồn phù hợp trong thiết kế | Điều không nên tin trực tiếp |
+| Attribute | Suitable design source | What must not be trusted directly |
 |---|---|---|
-| Danh tính người gửi | Ngữ cảnh xác thực được server kiểm tra | Username do client tự khai |
-| Phân công trực ca | Dịch vụ lịch trực hoặc quản lý công việc | Cờ `on_call: true` trong biểu mẫu |
-| Môi trường tài nguyên | Danh mục tài sản hoặc nhãn được quản trị | Nhãn `staging` người yêu cầu tự thêm |
-| Trạng thái ticket | Hệ thống công việc được tích hợp | Chỉ kiểm tra mã ticket đúng định dạng |
-| Trạng thái thiết bị | Nguồn quản lý thiết bị đáng tin | Chuỗi “compliant” gửi từ trình duyệt |
-| Quyền trong capability | Danh mục quyền đã được kiểm soát | Tên role có chữ `read` |
-| Số lease đang hoạt động | Dữ liệu cấp quyền có kiểm soát đồng thời | Bộ đếm cục bộ của một node không đồng bộ |
+| Requester identity | Server-verified authentication context | Client-supplied username |
+| On-call assignment | On-call schedule or work management service | Form flag `on_call: true` |
+| Resource environment | Asset catalog or governed tags | Requester-added `staging` tag |
+| Ticket status | Integrated ticketing system | Regex checking ticket ID format only |
+| Device posture | Trusted device management source | Browser-sent string `"compliant"` |
+| Permissions in capability | Controlled privilege catalog | Role name containing `"read"` |
+| Active lease count | Concurrency-controlled grant store | Unsynchronized local node counter |
 
-Thiết kế nên lưu thời điểm nguồn quan sát dữ liệu, thời điểm đánh giá và phiên bản hoặc định danh của bản ghi liên quan. Mốc thời gian dùng để quyết định phải được kiểm soát phía hệ thống, không lấy giờ trên thiết bị người dùng làm căn cứ duy nhất.
+Designs should log observation time at the source, evaluation time, and record versions or IDs. Decision timestamps must be server-controlled; never rely solely on user device clocks.
 
-Dữ liệu có ba trạng thái cần phân biệt: điều kiện đúng, điều kiện sai và chưa xác định được. Khi điều kiện bắt buộc chưa xác định, không chuyển nó thành đúng bằng giá trị mặc định, cache không giới hạn hoặc nhánh xử lý lỗi dễ dãi.
+Data requires three distinct states: true, false, and undetermined. When a mandatory fact is undetermined, never coerce it to true via defaults, unbounded caches, or permissive error branches.
 
-Cache có thể cần cho hiệu năng và tính sẵn sàng, nhưng phải có thời hạn và quy tắc khi quá hạn. Chẳng hạn, bản ghi phân công hết thời hạn xác minh không tiếp tục chứng minh người đó còn trực ca chỉ vì chưa có bản ghi mới.
+Caching may be needed for performance and availability, but requires TTLs and expiration rules. For instance, an expired shift record stops proving on-call status even if no newer record has arrived yet.
 
-## 7. Ví dụ hợp đồng chính sách tự duyệt
+## 7. Example Auto-Approval Policy Contract
 
-Giả sử tổ chức cho phép tự duyệt quyền đọc dữ liệu chẩn đoán đã lọc của dịch vụ payment trong staging. Một mô tả chính sách có thể như sau:
+Suppose an organization allows auto-approving filtered diagnostic reads for the payment service in staging. A policy spec might look like:
 
 ```json
 {
@@ -135,33 +135,33 @@ Giả sử tổ chức cho phép tự duyệt quyền đọc dữ liệu chẩn 
 }
 ```
 
-Đây là hợp đồng minh họa để trao đổi về chính sách, không phải cú pháp của một policy engine. Những giá trị như `verified-payment-on-call` phải được định nghĩa thành phép kiểm tra cụ thể có nguồn dữ liệu; đặt tên như vậy trong JSON chưa thực hiện phép kiểm tra nào.
+This is an illustrative contract for policy discussion, not syntax for a specific policy engine. Values like `verified-payment-on-call` must map to concrete checks backed by data sources; naming them in JSON performs no checks by itself.
 
-Tập tài nguyên còn phải thuộc phạm vi dịch vụ payment được phép. Điều kiện “không quá hai tài nguyên staging” chưa đủ nếu tổ chức có hàng nghìn máy staging của các dịch vụ khác nhau.
+The resource set must also belong to the permitted payment service scope. "At most two staging resources" is insufficient if the organization has thousands of staging hosts across unrelated services.
 
-Chính sách này cũng không được tự làm giảm thời lượng người dùng đã yêu cầu rồi giả định họ đã chấp nhận. Nếu tổ chức cho phép đề xuất phạm vi hẹp hơn, cần thể hiện phạm vi được chấp thuận và bảo đảm người dùng biết quyền nào sẽ được kích hoạt.
+This policy also must not silently shrink the user's requested duration and assume they consented. If offering a narrower scope is supported, clearly display the approved scope and ensure the user knows what will activate.
 
-## 8. Thiết kế đầu ra quyết định rõ nghĩa
+## 8. Designing Unambiguous Decision Outputs
 
-Một mô hình có thể dùng các kết quả sau:
+A model might use the following outcomes:
 
-| Kết quả | Ý nghĩa | Có được cấp quyền ngay không? |
+| Outcome | Meaning | Provision immediately? |
 |---|---|---|
-| `DENY` | Có điều kiện cấm hoặc yêu cầu không hợp lệ | Không |
-| `PENDING_VERIFICATION` | Chưa xác minh được dữ liệu bắt buộc | Không |
-| `REQUIRE_STEP_UP` | Cần hoàn thành yêu cầu xác thực bổ sung | Không; phải đánh giá lại sau khi hoàn thành |
-| `REQUIRE_REVIEW` | Đủ điều kiện để chuyển người có thẩm quyền đánh giá | Không |
-| `AUTO_APPROVED` | Khớp toàn bộ điều kiện của một chính sách có hiệu lực | Chỉ được chuyển sang bước cấp quyền có kiểm tra |
+| `DENY` | Prohibited condition or invalid request | No |
+| `PENDING_VERIFICATION` | Mandatory data could not be verified | No |
+| `REQUIRE_STEP_UP` | Additional authentication requirement must be completed | No; re-evaluate after completion |
+| `REQUIRE_REVIEW` | Eligible for routing to authorized human reviewers | No |
+| `AUTO_APPROVED` | Matches all criteria of an active policy | Proceed only to checked provisioning step |
 
-Các tên trên là quy ước thiết kế. Điều quan trọng là không dùng một trạng thái “không tự duyệt” để biểu diễn cả việc bị cấm, thiếu dữ liệu và cần người duyệt; chúng có cách xử lý khác nhau.
+These names are design conventions. What matters is not using one vague "not auto-approved" state to conflate prohibited, missing data, and human review needed; each requires different handling.
 
-Không khớp rule tự duyệt không đồng nghĩa phải từ chối mọi trường hợp. Có thể chuyển review nếu chính sách cho phép. Ngược lại, một điều kiện cấm bắt buộc không nên bị biến thành yêu cầu thông thường để người duyệt bỏ qua mà không có thẩm quyền ngoại lệ.
+Failing an auto-approval rule does not mean rejecting every case. Eligible requests can route to human review if policy permits. Conversely, a mandatory prohibition must not turn into a routine request that reviewers bypass without exception authority.
 
-Thứ tự ưu tiên giữa các chính sách phải được định nghĩa. Với mô hình trong bài, điều kiện cấm bắt buộc có ưu tiên cao hơn rule tự duyệt. Đây là lựa chọn của thiết kế, cần kiểm thử trong engine thực tế. Một ví dụ về ngữ nghĩa ưu tiên được tài liệu hóa là AWS IAM: explicit deny thắng allow trong các trường hợp đánh giá được mô tả; không nên suy ra mọi hệ thống PAM có cùng ngữ nghĩa. [Tài liệu AWS về policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html).
+Policy precedence must be defined. In this article's model, mandatory prohibitions take precedence over auto-approval rules. This is a design choice that must be tested in the real engine. One documented precedence example is AWS IAM: explicit deny overrides allow in evaluated cases; never assume every PAM system shares identical semantics. [AWS documentation on policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html).
 
-## 9. Mã giả đánh giá điều kiện
+## 9. Condition Evaluation Pseudocode
 
-Ví dụ dưới đây mô tả luồng quyết định, không phải chương trình hoàn chỉnh và không gọi API cấp quyền:
+The example below describes decision flow, not a complete program, and calls no provisioning APIs:
 
 ```text
 function evaluate(request, verifiedContext, policy):
@@ -203,17 +203,17 @@ function evaluate(request, verifiedContext, policy):
     )
 ```
 
-`verifiedContext` là dữ liệu do các thành phần được tin cậy xây dựng, không phải object từ client được đổi tên. Hàm `everyRequestedResourceIsAllowed` kiểm tra toàn bộ tập tài nguyên đã chuẩn hóa, bao gồm tenant, môi trường và quan hệ với dịch vụ.
+`verifiedContext` is constructed by trusted components, not a renamed client object. `everyRequestedResourceIsAllowed` checks the entire normalized resource set, including tenant, environment, and service association.
 
-Mã giả chưa giải quyết tính đồng thời của giới hạn lease. Điều kiện này phải được kiểm tra và giữ chỗ một cách nhất quán ở bước cấp quyền. Hai yêu cầu cùng nhìn thấy bộ đếm bằng không không được cùng tạo hai lease nếu chính sách chỉ cho phép một.
+This pseudocode does not yet solve lease-limit concurrency. That limit must be checked and reserved consistently at provisioning time. Two concurrent requests observing count zero must not both obtain leases if policy allows only one.
 
-Các nhánh review trong ví dụ chỉ hợp lệ khi yêu cầu được phép đi theo luồng review. Triển khai cần có quy tắc định tuyến riêng cho trường hợp không đủ điều kiện ở bất kỳ luồng nào.
+Review branches in this example are valid only when the request is eligible for human review. Implementations need separate routing rules when a request is ineligible for any flow.
 
-## 10. Từ quyết định đến cấp quyền: tránh thay đổi phạm vi giữa chừng
+## 10. From Decision to Grant: Preventing Mid-Flight Scope Drift
 
-Giữa lúc tự duyệt và lúc cấp quyền, người yêu cầu có thể sửa tài nguyên, role có thể thay đổi hoặc ticket có thể bị đóng. Cần ràng buộc quyết định với đúng dữ liệu đã đánh giá.
+Between auto-approval and grant issuance, the requester might edit resources, the role might change, or the ticket might close. Bind decisions to the exact evaluated data.
 
-Một bản ghi quyết định có thể chứa:
+A decision record may contain:
 
 ```text
 decision_id
@@ -229,112 +229,112 @@ activation_deadline
 reason_codes
 ```
 
-Khi cấp quyền, đối chiếu revision, phạm vi, phiên bản quyền và hiệu lực quyết định. Không cho phép một quyết định dành cho hai máy được dùng để cấp quyền cho cả nhóm máy chỉ vì API đích nhận một tên group rộng hơn.
+At provisioning, verify revision, scope, capability version, and decision validity. Never let a decision for two hosts provision access to an entire host group just because a target API accepts a broader group name.
 
-Cần phân biệt hai thời hạn: thời hạn để kích hoạt quyết định và thời hạn của quyền sau khi kích hoạt. Một thiết kế có thể yêu cầu kích hoạt trong một khoảng ngắn, sau đó cho phép sử dụng trong tối đa 15 phút. Cách tính phải được thể hiện rõ, không để quyết định tồn tại vô hạn và được dùng vào thời điểm khác với ngữ cảnh ban đầu.
+Distinguish two lifetimes: decision activation deadline and post-activation grant duration. A design might require activation within a short window, followed by up to 15 minutes of use. Calculation rules must be explicit so decisions cannot sit around indefinitely and activate under different future context.
 
-Nếu yêu cầu được sửa theo cách ảnh hưởng quyền, đánh giá lại phiên bản mới. Với điều kiện dễ thay đổi như tình trạng tài khoản hoặc trạng thái bảo mật, xác định rõ những điều phải kiểm tra lại ngay trước cấp quyền.
+If a request is edited in ways affecting privileges, re-evaluate the new revision. For volatile conditions like account status or security posture, specify what must be re-checked right before provisioning.
 
-Không cần tạo cảm giác rằng một snapshot đóng băng được thực tế. Snapshot phục vụ giải thích quyết định; sự kiện thu hồi và kiểm tra khi sử dụng vẫn có thể cần thiết sau đó.
+Do not pretend a snapshot freezes reality. Snapshots explain decisions; revocation events and usage-time checks may still be needed afterward.
 
-## 11. Tính đồng thời, retry và cấp quyền đúng một lần về mặt nghiệp vụ
+## 11. Concurrency, Retries, and Business-Level Exactly-Once Provisioning
 
-Luồng tự động thường nhận retry từ client, hàng đợi hoặc kết nối API bị gián đoạn. Thiết kế phải tránh cấp thêm quyền chỉ vì cùng một sự kiện được xử lý lại.
+Automated flows frequently receive retries from clients, queues, or interrupted API connections. Designs must prevent issuing extra grants simply because the same event was processed again.
 
-Có thể dùng định danh quyết định và khóa idempotency gắn với yêu cầu, revision và loại cấp quyền. Lưu trạng thái đủ để khi retry, hệ thống đối chiếu kết quả đã có thay vì tạo lease mới không kiểm soát.
+Decision IDs and idempotency keys bound to request, revision, and grant type can be used. Persist enough state so retries reconcile existing results rather than spawning uncontrolled leases.
 
-Giới hạn đồng thời cần được thực thi bằng cơ chế nhất quán phù hợp, chẳng hạn giao dịch hoặc thao tác giữ chỗ nguyên tử. Nếu việc cấp quyền ở hệ thống ngoài thất bại, xử lý giữ chỗ và trạng thái lỗi theo quy trình khôi phục rõ ràng.
+Concurrency limits require consistent enforcement, such as transactions or atomic reservations. If external provisioning fails, handle reservation release and error states via clear recovery procedures.
 
-Nếu API đích trả timeout, không mặc định rằng quyền chưa được cấp. Cần có cách đối soát bằng định danh tương quan hoặc đọc lại trạng thái ở đích trước khi thử cấp tiếp. Nếu không, hệ thống có thể tạo nhiều credential hoặc nhiều quyền mà chỉ theo dõi một bản ghi.
+If a target API times out, never assume nothing was provisioned. Reconcile via correlation IDs or read back target state before retrying. Otherwise, the system could create multiple credentials or grants while tracking only one record.
 
-Những chi tiết này ảnh hưởng trực tiếp đến ý nghĩa “một yêu cầu, một phạm vi quyền”. Rule điều kiện đúng nhưng luồng cấp quyền không nhất quán vẫn có thể làm vượt giới hạn đã duyệt.
+These details directly govern "one request, one privilege scope". Accurate rule conditions paired with inconsistent provisioning can still breach approved limits.
 
-## 12. Thực thi least privilege, JIT và vòng đời credential
+## 12. Enforcing Least Privilege, JIT, and Credential Lifecycle
 
-Quyền được cấp phải giữ đúng phạm vi mà chính sách đã chấp thuận. Với JIT, xác định thời điểm bắt đầu, hết hạn, cơ chế thu hồi và cách kiểm chứng kết quả thu hồi. Với JEA, bảo đảm chỉ có tác vụ cần thiết được cung cấp nếu nền tảng hỗ trợ.
+Issued grants must stay within policy-approved scope. For JIT, define start time, expiration, revocation mechanism, and outcome verification. For JEA, verify only needed tasks are exposed where supported.
 
-Nếu dùng proxy PAM, cần kiểm tra loại phiên, tài khoản đích, đường truy cập và khả năng cưỡng chế thời hạn. Nếu dùng vault, quyết định tự duyệt chỉ cho phép lấy đúng đối tượng credential hoặc lease thuộc phạm vi; không cấp quyền duyệt toàn bộ kho vì một yêu cầu truy cập đơn lẻ.
+If using a PAM proxy, check session type, target account, access path, and timeout enforcement. If using a vault, an auto-approval decision must permit retrieving only the scoped credential object or lease—never broad vault access for a single request.
 
-Credential được người dùng nhận trực tiếp có thể bị sao chép. Việc đánh dấu yêu cầu “đã hết hạn” trong PAM không tự làm bản sao đó mất hiệu lực. Thiết kế phải dựa trên khả năng thực tế của credential: thời hạn, thu hồi, vô hiệu hóa hoặc luân chuyển phù hợp.
+Credentials handed directly to users can be copied. Marking a request "expired" in PAM does not invalidate copies. Designs must rely on real credential mechanics: lifetimes, revocation, disabling, or appropriate rotation.
 
-Tương tự, hết hạn quyền để mở phiên mới không tự bảo đảm phiên đã xác thực hoặc tác vụ nền dừng ngay. Nếu chính sách cam kết giới hạn thời gian sử dụng, phải kiểm thử trên từng đường truy cập hỗ trợ. Không tự duyệt theo một điều kiện mà lớp thực thi không thể đáp ứng.
+Likewise, expiring permission to open new sessions does not guarantee active sessions or background tasks halt immediately. If policy promises a usage time cap, test every supported access path. Never auto-approve under conditions the enforcement layer cannot uphold.
 
-## 13. Lỗi tích hợp và chế độ suy giảm
+## 13. Integration Failures and Degraded Modes
 
-Khi một nguồn bắt buộc không khả dụng, mục tiêu đầu tiên là không cấp quyền dựa trên một kết luận chưa được xác minh. Điều đó không có nghĩa mọi lỗi đều phải được xử lý bằng cùng một trạng thái hoặc chờ vô hạn.
+When a mandatory source is unavailable, the primary rule is never granting based on unverified conclusions. That does not mean every failure must use the same state or wait forever.
 
-Có thể định nghĩa thời gian retry, thông báo cho người yêu cầu, chuyển review khi người duyệt có cách xác minh hợp lệ, hoặc dẫn đến quy trình khẩn cấp. Mỗi nhánh cần có điều kiện rõ và không được bỏ qua các ràng buộc bắt buộc một cách âm thầm.
+You can define retry windows, notify the requester, escalate to human review if reviewers have valid verification means, or direct to an emergency workflow. Each branch needs explicit criteria and must never silently skip mandatory constraints.
 
-Đối với bằng chứng, yêu cầu có thể là lưu bền vững trước khi cấp quyền. Kho log trung tâm gián đoạn không nhất thiết đồng nghĩa không thể đáp ứng nếu kiến trúc đã có nhật ký cục bộ hoặc hàng đợi bền vững được bảo vệ và chính sách cho phép. Nhưng không được coi việc gửi log thất bại rồi bỏ qua là đã lưu bằng chứng.
+For evidence, policy may require durable logging before provisioning. A central log store outage need not halt everything if architecture includes protected local logs or durable queues permitted by policy. Never drop failed log writes and pretend evidence was saved.
 
-Thông báo đến người dùng nên giúp họ biết bước tiếp theo, chẳng hạn cần xác thực bổ sung hay chờ xác minh ticket. Thông tin chi tiết về rule nhạy cảm và nguồn phát hiện rủi ro nên được giới hạn cho người có trách nhiệm vận hành.
+User notifications should explain next steps, such as completing step-up auth or awaiting ticket verification. Details about sensitive rules and risk detection sources should stay restricted to operational personnel.
 
-## 14. Bằng chứng và khả năng giải thích quyết định
+## 14. Evidence and Decision Explainability
 
-Mỗi lần đánh giá cần có định danh để nối yêu cầu, dữ liệu điều kiện, quyết định, lần cấp quyền, phiên sử dụng và kết quả thu hồi.
+Each evaluation needs an identifier linking request, condition facts, decision, grant, usage session, and revocation result.
 
 ```mermaid
 flowchart LR
-    R[Yêu cầu có phiên bản] --> F[Dữ liệu điều kiện đã xác minh]
-    F --> P[Chính sách có phiên bản]
-    P --> D[Quyết định và mã lý do]
-    D --> G[Cấp đúng phạm vi và thời hạn]
-    G --> S[Phiên hoặc lần sử dụng]
-    S --> X[Hết hạn, thu hồi và đối soát]
+    R[Versioned request] --> F[Verified condition facts]
+    F --> P[Versioned policy]
+    P --> D[Decision and reason codes]
+    D --> G[Bounded scope and duration grant]
+    G --> S[Session or use]
+    S --> X[Expiration, revocation, and reconciliation]
 ```
 
-Bằng chứng nên cho biết rule nào khớp, điều kiện nào không khớp hoặc chưa xác minh được và hệ thống nào đã cấp quyền. Không chỉ ghi một dòng `approved=true` mà không có phạm vi hoặc căn cứ.
+Evidence should show which rules matched, which failed or were unverified, and which system granted access. Never log just `approved=true` without scope or basis.
 
-Lưu tham chiếu hoặc dữ liệu tối thiểu cần thiết cho việc giải thích, thay vì sao chép mọi chi tiết nhạy cảm vào log. Không ghi password, token, private key hoặc giá trị credential do vault trả về. Với tài khoản dùng chung, cần giữ mối liên hệ đến người hoặc workload đã yêu cầu.
+Store references or minimal data needed for explanation instead of copying sensitive details into logs. Never log passwords, tokens, private keys, or vault-returned credential values. For shared accounts, retain attribution to the requesting human or workload.
 
-Cũng cần ghi nhận các lần từ chối và chờ xác minh để phát hiện rule lỗi, nguồn dữ liệu chậm hoặc hành vi thử nhiều phạm vi. Khả năng truy vết phải tồn tại cho cả nhánh thành công và nhánh thất bại.
+Also log denials and verification holds to catch broken rules, slow data sources, or scope-probing behavior. Traceability must cover both success and failure branches.
 
-## 15. Quản trị thay đổi chính sách tự duyệt
+## 15. Governing Auto-Approval Policy Changes
 
-Người sửa rule có thể làm thay đổi khả năng nhận quyền của nhiều chủ thể, nên quyền sửa rule và quyền sửa thuộc tính đầu vào cần được coi là nhạy cảm. Không để một người tự mở rộng danh sách tài nguyên của chính mình rồi nhận auto-approval mà không qua kiểm soát thay đổi tương ứng.
+Anyone editing rules can alter access eligibility for many subjects, so rule-editing and input-attribute permissions must be treated as privileged. Never let someone expand their own resource list and receive auto-approval without proper change controls.
 
-Mỗi chính sách nên có chủ sở hữu, mục đích, phạm vi, phiên bản, ngày xem lại và cách vô hiệu hóa. Thay đổi capability, dữ liệu đầu vào hoặc cách ánh xạ tài nguyên có thể làm thay đổi hiệu lực chính sách ngay cả khi file rule không đổi.
+Each policy needs an owner, purpose, scope, version, review date, and disable switch. Changes to capabilities, input feeds, or resource mappings can shift policy effect even when the rule file itself is unchanged.
 
-Có thể triển khai theo các giai đoạn:
+Rollout can proceed in stages:
 
-1. **Mô phỏng:** đánh giá bộ tình huống đã chuẩn bị, chưa cấp quyền.
-2. **Shadow:** ghi kết quả dự kiến bên cạnh luồng duyệt đang dùng, chưa để nó kích hoạt quyền.
-3. **Thí điểm:** bật cho tập tài nguyên và capability nhỏ, theo dõi cả cấp và thu hồi.
-4. **Mở rộng có đánh giá:** tăng phạm vi khi bằng chứng cho thấy điều kiện và thực thi đáp ứng yêu cầu.
+1. **Simulation:** evaluate prepared test cases without granting access.
+2. **Shadow:** log expected decisions alongside the live workflow without triggering grants.
+3. **Pilot:** enable for a small set of resources and capabilities; monitor both provisioning and revocation.
+4. **Reviewed expansion:** broaden scope once evidence shows conditions and enforcement meet requirements.
 
-Shadow chỉ giúp so sánh quyết định; nó không chứng minh rằng việc cấp và thu hồi ở môi trường thật sẽ hoạt động đúng. Cần kiểm thử các bước đó trong phạm vi được cho phép.
+Shadow mode only compares decisions; it does not prove real-world provisioning and revocation work properly. Test those steps within authorized scope.
 
-Khi tắt một policy, xác định rõ tác động đến quyết định chưa kích hoạt, lease đang hoạt động và phiên đang mở. Nút tắt tự duyệt thường chỉ chặn quyết định mới nếu không có cơ chế thu hồi bổ sung.
+When disabling a policy, clarify impact on unactivated decisions, active leases, and open sessions. An auto-approval kill switch usually blocks only new decisions unless supplemental revocation runs.
 
-## 16. Bộ kiểm thử chấp nhận
+## 16. Acceptance Test Suite
 
-| Tình huống | Kết quả mong đợi trong mô hình của bài |
+| Scenario | Expected result in article model |
 |---|---|
-| Đúng người trực ca, đúng ticket, hai tài nguyên staging, 15 phút | Tự duyệt, sau đó cấp đúng capability có hạn |
-| Một trong hai tài nguyên thuộc dịch vụ khác | Không tự duyệt toàn bộ yêu cầu |
-| Tên role giữ nguyên nhưng quyền trong role đã mở rộng | Phát hiện phiên bản hoặc phạm vi thay đổi trước khi cấp |
-| Client tự gửi cờ thiết bị hợp lệ | Không dùng cờ đó làm dữ liệu đã xác minh |
-| Ticket trả timeout hoặc dữ liệu quá hạn | Chờ xác minh hoặc đi theo nhánh đã định; chưa cấp quyền |
-| Lý do có từ “khẩn cấp” nhưng không có căn cứ phù hợp | Không tự duyệt chỉ dựa trên văn bản |
-| Người dùng sửa danh sách máy sau khi được duyệt | Quyết định cũ không cấp cho revision mới |
-| Hai yêu cầu đồng thời khi giới hạn một lease | Chỉ một yêu cầu có thể giữ chỗ và nhận lease theo giới hạn |
-| Retry cùng quyết định sau timeout cấp quyền | Đối soát trạng thái, không tạo quyền bổ sung ngoài ý định |
-| Ticket bị hủy trước khi kích hoạt | Kiểm tra lại điều kiện và xử lý theo policy |
-| Kho log trung tâm lỗi | Chỉ tiếp tục nếu vẫn đáp ứng yêu cầu lưu bằng chứng đã định |
-| Thời hạn hết nhưng phiên vẫn đang mở | Đúng hành vi cưỡng chế đã cam kết, có bằng chứng kiểm thử |
-| Rule cho phép và điều kiện cấm cùng áp dụng | Điều kiện cấm thắng theo ngữ nghĩa được chọn trong bài |
-| Policy bị tắt khi còn lease | Xử lý riêng quyết định mới và quyền đang hoạt động |
+| Valid on-call user, valid ticket, two staging assets, 15 mins | Auto-approved, then bounded capability granted |
+| One of two resources belongs to another service | Do not auto-approve entire request |
+| Role name unchanged but write rights added | Detect version or scope change before granting |
+| Client sends compliant-device flag | Ignore flag as unverified data |
+| Ticket times out or data is stale | Pending verification or defined branch; do not grant |
+| Reason contains "emergency" without valid basis | Do not auto-approve based on prose alone |
+| User edits host list after approval | Old decision does not grant new revision |
+| Two concurrent requests with one-lease cap | Only one acquires reservation and lease per limit |
+| Retry same decision after provisioning timeout | Reconcile state; create no unintended extra grants |
+| Ticket cancelled prior to activation | Re-check conditions and handle per policy |
+| Central log store unavailable | Proceed only if defined durable evidence requirement holds |
+| Time expires while session still open | Committed enforcement behavior runs with test evidence |
+| Allow rule and prohibition both match | Prohibition wins under article precedence semantics |
+| Policy disabled while leases active | Handle new decisions and active rights distinctly |
 
-Ngoài kiểm thử từng điều kiện, cần thử tổ hợp và ranh giới: thời lượng ngay dưới, bằng và trên giới hạn; tập tài nguyên rỗng hoặc chứa phần tử trùng; ID không tồn tại; dữ liệu nguồn thay đổi trong lúc xử lý; và nhiều node cùng cấp quyền.
+Beyond single-condition tests, test combinations and boundaries: durations just below, equal to, and above limits; empty or duplicate resource lists; nonexistent IDs; source data mutating mid-flight; and concurrent multi-node provisioning.
 
-Không chỉ xem kết quả đánh giá. Đọc lại trạng thái quyền ở đích, kiểm tra thời hạn và đối chiếu log với quyết định. Kết quả đạt yêu cầu khi người dùng chỉ nhận đúng khả năng đã duyệt, trong đúng khoảng thời gian, và có bằng chứng đủ để giải thích việc đó.
+Do not inspect evaluation outcomes alone. Read back target permission state, check expirations, and reconcile logs with decisions. Acceptance is met when users receive only the approved capability, for the exact timeframe, with evidence explaining why.
 
-## 17. Bài thực hành thiết kế một luồng tự duyệt
+## 17. Practice: Designing an Auto-Approval Flow
 
-Chọn một tác vụ được tổ chức cho phép trong lab, chẳng hạn đọc bộ dữ liệu chẩn đoán đã lọc của dịch vụ staging. Xác định capability thực tế, tập tài nguyên, chủ thể đủ điều kiện và công việc tham chiếu.
+Choose an organizationally permitted task in a lab, such as reading filtered diagnostics for a staging service. Identify actual capability, resource set, eligible subjects, and work reference.
 
-Viết rule tự duyệt có nguồn dữ liệu cho từng điều kiện, thời hạn dữ liệu và hành vi khi không xác minh được. Mô tả riêng đường cấp quyền, giới hạn đồng thời, thời hạn quyết định, thời hạn sử dụng và cách thu hồi.
+Write an auto-approval rule specifying data sources per condition, data freshness limits, and behavior when unverified. Separately describe provisioning path, concurrency limits, decision expiry, usage expiry, and revocation steps.
 
-Sau đó chuẩn bị ít nhất một yêu cầu thỏa điều kiện, một yêu cầu vượt phạm vi, một trường hợp nguồn dữ liệu lỗi và một cặp yêu cầu đồng thời. Với mỗi trường hợp, nêu quyết định, quyền thực tế dự kiến và bằng chứng cần thu thập.
+Then prepare at least one eligible request, one out-of-scope request, one data-source failure case, and one concurrent pair of requests. For each, specify expected decision, expected target privileges, and evidence to capture.
 
-Bản thiết kế hoàn chỉnh phải cho thấy vì sao hệ thống có thể thay bước duyệt từng lần bằng rule đã được quản trị, đồng thời giữ được phạm vi quyền, trách nhiệm và khả năng thu hồi. Một rule trả về “allow” cho ví dụ thuận lợi mới chỉ là một phần của luồng auto-approval trong PAM.
+The finished design must demonstrate why the system can replace per-request manual approval with a governed rule while preserving privilege boundaries, accountability, and revocation. A rule returning "allow" on a happy path is only part of an auto-approval flow in PAM.

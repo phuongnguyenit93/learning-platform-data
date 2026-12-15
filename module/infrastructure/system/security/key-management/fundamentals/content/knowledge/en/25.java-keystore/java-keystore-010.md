@@ -1,75 +1,75 @@
 # KeyStore password
 
-Một Java KeyStore có thể chứa khóa riêng, khóa bí mật đối xứng và chứng thư tin cậy. Để đọc hoặc cập nhật kho, ứng dụng thường phải cung cấp mật khẩu. Tuy nhiên, trong Java có nhiều thao tác nhận tham số mật khẩu với mục đích khác nhau. Hiểu đúng **KeyStore password** giúp tránh nhầm mật khẩu mở kho với mật khẩu bảo vệ từng khóa, đồng thời thiết kế được quy trình cấp phát, lưu trữ, thay đổi và khôi phục thông tin xác thực an toàn.
+A Java KeyStore can hold private keys, symmetric secret keys, and trusted certificates. To read or update the store, applications typically must supply a password. However, Java has multiple operations accepting password parameters for different purposes. Understanding **KeyStore password** properly helps avoid confusing the password that opens the store with the password protecting individual keys, while enabling secure credential provisioning, storage, rotation, and recovery processes.
 
-Trong quản lý khóa mật mã, mật khẩu của keystore là một phần của cơ chế bảo vệ dữ liệu khóa khi lưu trữ. Nó cần được quản lý như một bí mật có giá trị cao: giới hạn người và dịch vụ được truy cập, tránh lưu cạnh tệp keystore, kiểm toán việc sử dụng và có kế hoạch xử lý khi bị lộ. Mật khẩu tốt không thay thế quyền truy cập tệp, bảo vệ tiến trình đang chạy hay các cơ chế chuyên dụng như KMS/HSM.
+In cryptographic key management, a keystore password is part of the mechanism protecting key data at rest. It must be managed as a high-value secret: restrict who and which services can access it, avoid storing it next to the keystore file, audit its usage, and plan for handling compromise. A good password does not replace file access permissions, runtime process protection, or dedicated solutions like a KMS/HSM.
 
-## 1. KeyStore password là gì?
+## 1. What is a KeyStore password?
 
-`KeyStore password` là mật khẩu được truyền cho các thao tác nạp hoặc lưu một đối tượng `KeyStore`. Với API Java, hai thao tác chính là:
+`KeyStore password` is the password passed to operations that load or store a `KeyStore` object. In the Java API, the two primary operations are:
 
 ```java
 keyStore.load(inputStream, storePassword);
 keyStore.store(outputStream, storePassword);
 ```
 
-Mật khẩu này được provider sử dụng theo cơ chế của loại keystore để kiểm tra tính toàn vẹn và/hoặc bảo vệ dữ liệu trong kho. Cách sử dụng chính xác phụ thuộc vào định dạng và provider. Vì vậy, không nên suy luận rằng mọi keystore đều dùng store password theo cùng một cách, hoặc rằng mật khẩu này luôn mã hóa toàn bộ nội dung tệp.
+This password is used by the provider according to the keystore type's mechanism to check integrity and/or protect data in the store. Exact usage depends on the format and provider. Therefore, do not assume every keystore uses the store password identically, or that this password always encrypts the entire file contents.
 
-Với nhiều loại keystore, chứng thư công khai không cần mã hóa vì bản thân chứng thư không chứa khóa riêng. Khóa riêng và khóa bí mật cần được bảo vệ riêng theo cơ chế của từng loại entry. Một số định dạng dùng store password để bảo vệ tính toàn vẹn của toàn kho, trong khi entry password được dùng để mã hóa hoặc giải mã khóa. Một số định dạng/provider kết hợp các vai trò này hoặc yêu cầu cùng một mật khẩu.
+In many keystore types, public certificates do not require encryption because certificates themselves do not contain private keys. Private keys and secret keys must be protected separately according to each entry type's mechanism. Some formats use the store password to protect the integrity of the entire store, while an entry password encrypts or decrypts keys. Some formats/providers combine these roles or require the same password.
 
-## 2. Phân biệt store password và key password
+## 2. Distinguishing store password and key password
 
-Trong Java KeyStore, hai khái niệm thường gặp là:
+In Java KeyStore, two common concepts are:
 
-| Khái niệm | Phạm vi | API hoặc công cụ thường dùng |
+| Concept | Scope | Commonly used APIs or tools |
 |---|---|---|
-| **Keystore password** (store password) | Nạp/lưu kho; kiểm tra tính toàn vẹn và/hoặc bảo vệ cấu trúc kho theo provider | `KeyStore.load`, `KeyStore.store`, `keytool -storepass` |
-| **Key password** (entry password) | Bảo vệ một entry chứa khóa riêng hoặc khóa bí mật | `KeyStore.getKey`, `KeyStore.getEntry`, `KeyStore.setKeyEntry`, `keytool -keypass` |
+| **Keystore password** (store password) | Loading/saving the store; verifying integrity and/or protecting store structure per provider | `KeyStore.load`, `KeyStore.store`, `keytool -storepass` |
+| **Key password** (entry password) | Protecting an entry containing a private key or secret key | `KeyStore.getKey`, `KeyStore.getEntry`, `KeyStore.setKeyEntry`, `keytool -keypass` |
 
-Ví dụ một kho có thể chứa:
+For example, a store might hold:
 
-- Alias `tls-server`: `PrivateKeyEntry` gồm khóa riêng TLS và chuỗi chứng thư.
-- Alias `data-aes`: `SecretKeyEntry` chứa khóa AES.
-- Alias `company-root`: `TrustedCertificateEntry` chứa chứng thư CA.
+- Alias `tls-server`: `PrivateKeyEntry` containing a TLS private key and certificate chain.
+- Alias `data-aes`: `SecretKeyEntry` containing an AES key.
+- Alias `company-root`: `TrustedCertificateEntry` containing a CA certificate.
 
-Store password được dùng khi nạp hoặc lưu kho. Key password được dùng để lấy hoặc đặt khóa trong entry tương ứng. `TrustedCertificateEntry` chỉ chứa chứng thư công khai nên không có khóa riêng cần bảo vệ bằng key password.
+The store password is used when loading or saving the store. The key password is used to retrieve or set the key in the corresponding entry. `TrustedCertificateEntry` holds only a public certificate and therefore has no private key to protect with a key password.
 
-Hai mật khẩu có thể giống nhau hoặc khác nhau. Dùng mật khẩu riêng cho entry có thể tách quyền mở kho và quyền sử dụng một khóa, nhưng chỉ có ý nghĩa khi định dạng/provider hỗ trợ và ứng dụng thực sự kiểm soát hai thông tin này độc lập. Nếu provider yêu cầu cùng mật khẩu, việc truyền hai chuỗi khác nhau có thể khiến thao tác lưu hoặc đọc entry thất bại.
+The two passwords may be the same or different. Using a separate entry password can decouple permission to open the store from permission to use a key, though this is only meaningful when supported by the format/provider and when the application truly controls the two credentials independently. If a provider requires the same password, passing two different strings may cause storing or reading the entry to fail.
 
-## 3. Mật khẩu được dùng ở những thao tác nào?
+## 3. Which operations use passwords?
 
-Các API của `KeyStore` nhận mật khẩu tại những thời điểm khác nhau:
+`KeyStore` APIs accept passwords at different points:
 
-| API | Vai trò của mật khẩu |
+| API | Role of password |
 |---|---|
-| `load(InputStream, char[])` | Nạp kho; provider có thể dùng mật khẩu để kiểm tra tính toàn vẹn hoặc giải mã dữ liệu kho. |
-| `store(OutputStream, char[])` | Ghi kho; provider dùng mật khẩu để tạo cơ chế bảo vệ toàn vẹn và/hoặc bảo vệ dữ liệu theo định dạng. |
-| `getKey(alias, char[])` | Lấy khóa riêng hoặc khóa bí mật thuộc alias; mật khẩu bảo vệ entry đó. |
-| `getEntry(alias, ProtectionParameter)` | Lấy entry với thông tin bảo vệ được truyền qua `ProtectionParameter`, thường là `PasswordProtection`. |
-| `setKeyEntry(alias, key, char[], chain)` | Thêm khóa cùng chuỗi chứng thư; mật khẩu bảo vệ khóa entry theo provider. |
-| `setEntry(alias, entry, ProtectionParameter)` | Thêm entry với tham số bảo vệ được chỉ định. |
+| `load(InputStream, char[])` | Loads the store; provider may use the password to check integrity or decrypt store data. |
+| `store(OutputStream, char[])` | Writes the store; provider uses the password to create integrity protection and/or protect data per format. |
+| `getKey(alias, char[])` | Retrieves the private or secret key belonging to the alias; password protects that entry. |
+| `getEntry(alias, ProtectionParameter)` | Retrieves the entry using protection information passed via `ProtectionParameter`, typically `PasswordProtection`. |
+| `setKeyEntry(alias, key, char[], chain)` | Adds a key with a certificate chain; password protects the key entry per provider. |
+| `setEntry(alias, entry, ProtectionParameter)` | Adds an entry with the specified protection parameter. |
 
-Đừng truyền nhầm key password vào `load()` rồi cho rằng ứng dụng đã xác thực được khóa trong entry. `load()` xử lý việc nạp kho; ứng dụng vẫn cần cung cấp thông tin bảo vệ phù hợp khi truy xuất entry có khóa.
+Do not mistakenly pass the key password to `load()` and assume the application has already authenticated the key inside the entry. `load()` handles loading the store; the application still needs to supply appropriate protection information when accessing key entries.
 
-Một trường hợp đặc biệt là truyền `null` vào `load()`. Theo hợp đồng API, điều này cho phép provider bỏ qua kiểm tra tính toàn vẹn khi định dạng hỗ trợ cách nạp đó. Không nên dùng `null` để né yêu cầu mật khẩu trong một kho cần bảo vệ. Khả năng chấp nhận mật khẩu rỗng hoặc `null`, cũng như ý nghĩa của chúng, phụ thuộc định dạng và provider. Hãy kiểm tra tài liệu của provider và chính sách ứng dụng trước khi sử dụng.
+A special case is passing `null` to `load()`. Per the API contract, this allows the provider to skip integrity verification when the format supports loading that way. Never use `null` to bypass password checks in a store requiring protection. Acceptance of empty or `null` passwords, as well as their meaning, depends on format and provider. Check provider documentation and application policy before using them.
 
-## 4. Hành vi khác nhau giữa JKS, JCEKS và PKCS12
+## 4. Different behaviors across JKS, JCEKS, and PKCS12
 
-Store password và key password không phải một quy tắc cố định áp dụng đồng nhất cho mọi định dạng. Ví dụ thường gặp trong các provider Java:
+Store password and key password do not follow one uniform rule across all formats. Common examples in Java providers:
 
-| Loại keystore | Store password | Key/entry password | Lưu ý |
+| Keystore type | Store password | Key/entry password | Notes |
 |---|---|---|---|
-| JKS truyền thống | Dùng để kiểm tra tính toàn vẹn của kho | Có thể dùng riêng để bảo vệ `PrivateKeyEntry` | Mật khẩu kho và mật khẩu khóa có thể khác nhau. |
-| JCEKS của SunJCE | Dùng trong cơ chế kiểm tra tính toàn vẹn của kho | Dùng để bảo vệ khóa bí mật hoặc khóa riêng trong entry | Hỗ trợ `SecretKeyEntry`; thuật toán bảo vệ phụ thuộc provider và phiên bản JDK. |
-| PKCS12 của provider SunPKCS12 | Thường bảo vệ MAC/tính toàn vẹn của kho | Trong nhiều cấu hình Java, mật khẩu khóa phải trùng với store password | Hành vi cụ thể phụ thuộc phiên bản JDK, provider và cấu hình. |
+| Traditional JKS | Used to verify store integrity | Can be used separately to protect `PrivateKeyEntry` | Store password and key password can differ. |
+| SunJCE's JCEKS | Used in store integrity checking | Used to protect secret or private keys inside entries | Supports `SecretKeyEntry`; protection algorithms depend on provider and JDK version. |
+| SunPKCS12's PKCS12 | Typically protects MAC/store integrity | In many Java configurations, key password must match store password | Exact behavior depends on JDK version, provider, and configuration. |
 
-PKCS12 là định dạng chuẩn được hỗ trợ rộng rãi và là loại mặc định của `KeyStore` trong nhiều bản Java hiện đại khi ứng dụng không chỉ định loại khác. Tuy nhiên, việc chuẩn PKCS12 có thể biểu diễn các cơ chế bảo vệ khác nhau không có nghĩa mọi provider Java đều hỗ trợ mọi tổ hợp mật khẩu. Trước khi chuyển đổi hoặc đặt mật khẩu riêng cho từng entry, hãy kiểm tra chính xác provider và phiên bản JDK đang chạy.
+PKCS12 is a widely supported standard format and is the default `KeyStore` type in many modern Java versions when no other type is specified. However, the fact that the PKCS12 standard can represent various protection schemes does not mean every Java provider supports every password combination. Before converting or setting separate passwords per entry, check the exact provider and JDK version running.
 
-Một tệp có đuôi `.jks`, `.jceks` hoặc `.p12` cũng không tự chứng minh định dạng bên trong. Khi nạp, ứng dụng cần chỉ định loại keystore đúng, hoặc dùng cơ chế phát hiện định dạng có kiểm soát nếu kiến trúc hỗ trợ.
+A file with a `.jks`, `.jceks`, or `.p12` extension also does not by itself prove the internal format. When loading, the application must specify the right keystore type or use a controlled format-detection mechanism if supported by the architecture.
 
-## 5. Cách đặt và sử dụng mật khẩu bằng Java
+## 5. Setting and using passwords in Java
 
-Ví dụ sau nạp một kho JKS và lấy khóa theo alias. `storePassword` và `keyPassword` được truyền từ bên gọi, nơi có thể lấy chúng từ secret manager hoặc một cơ chế cấp phát bí mật đã được kiểm soát.
+The following example loads a JKS store and retrieves a key by alias. `storePassword` and `keyPassword` are passed from the caller, where they can be obtained from a secret manager or controlled secret-provisioning mechanism.
 
 ```java
 import java.io.InputStream;
@@ -98,7 +98,7 @@ public final class KeyStorePasswordExample {
 }
 ```
 
-Khi lưu một khóa riêng mới vào JKS, ứng dụng có thể dùng `setKeyEntry()` để chỉ định key password, sau đó dùng store password khi ghi kho:
+When saving a new private key into JKS, the application can use `setKeyEntry()` to specify the key password, then use the store password when writing the store:
 
 ```java
 keyStore.setKeyEntry(
@@ -112,9 +112,9 @@ try (OutputStream output = Files.newOutputStream(keyStoreFile)) {
 }
 ```
 
-Ví dụ này giả định provider JKS cho phép hai mật khẩu riêng biệt. Với PKCS12 hoặc provider khác, hãy kiểm tra yêu cầu tương thích; có thể cần dùng cùng một mật khẩu cho store và private key entry.
+This example assumes the JKS provider permits two separate passwords. For PKCS12 or other providers, check compatibility requirements; the same password may be required for both the store and the private key entry.
 
-Nếu dùng `getEntry()`, có thể biểu diễn mật khẩu entry bằng `KeyStore.PasswordProtection`:
+When using `getEntry()`, entry passwords can be represented with `KeyStore.PasswordProtection`:
 
 ```java
 KeyStore.PasswordProtection protection =
@@ -126,26 +126,26 @@ try {
     }
     KeyStore.PrivateKeyEntry privateKeyEntry =
             (KeyStore.PrivateKeyEntry) entry;
-    // Sử dụng privateKeyEntry theo mục đích đã được cấp quyền.
+    // Use privateKeyEntry for the authorized purpose.
 } finally {
     protection.destroy();
 }
 ```
 
-`PasswordProtection` là một đối tượng quản lý tham số bảo vệ entry. Gọi `destroy()` khi hoàn tất để xóa bản sao mật khẩu mà đối tượng đang quản lý. Ứng dụng cũng nên xóa mảng mật khẩu do mình sở hữu trong khối `finally`, ví dụ:
+`PasswordProtection` manages the entry protection parameter. Call `destroy()` when finished to erase the password copy it manages. Applications should also clear password arrays they own in a `finally` block, for example:
 
 ```java
 java.util.Arrays.fill(storePassword, '\0');
 java.util.Arrays.fill(keyPassword, '\0');
 ```
 
-Việc ghi đè mảng giúp giảm thời gian bí mật tồn tại trong vùng nhớ do ứng dụng kiểm soát, nhưng không bảo đảm xóa mọi bản sao do JVM, provider hoặc thư viện khác tạo ra. Không log `char[]`, không chuyển mật khẩu thành `String` nếu không cần thiết vì `String` là bất biến và không thể chủ động ghi đè nội dung.
+Overwriting arrays reduces how long secrets stay in application-controlled memory, though it does not guarantee erasure of every copy created by the JVM, provider, or other libraries. Never log `char[]` or convert passwords to `String` unnecessarily because `String` is immutable and cannot be actively overwritten.
 
-## 6. Quản lý bằng keytool
+## 6. Managing with keytool
 
-`keytool` cho phép chỉ định store password và key password bằng các tùy chọn khác nhau. Nếu bỏ qua tùy chọn mật khẩu, công cụ thường có thể hỏi tương tác trong terminal, tùy lệnh và phiên bản.
+`keytool` allows specifying store passwords and key passwords via different options. If password options are omitted, the tool can usually prompt interactively in the terminal, depending on the command and version.
 
-Liệt kê nội dung kho:
+List store contents:
 
 ```bash
 keytool -list -v \
@@ -153,7 +153,7 @@ keytool -list -v \
   -storetype JKS
 ```
 
-Tạo cặp khóa và chứng thư tự ký trong JKS:
+Generate a key pair and self-signed certificate in JKS:
 
 ```bash
 keytool -genkeypair \
@@ -165,105 +165,105 @@ keytool -genkeypair \
   -storetype JKS
 ```
 
-Khi được hỏi, nhập store password và key password theo chính sách. Trong JKS, hai mật khẩu có thể khác nhau. Khi thao tác với PKCS12, cần tuân theo yêu cầu của provider; không giả định `-keypass` luôn được chấp nhận như với JKS.
+When prompted, enter the store password and key password per policy. In JKS, the two passwords may differ. When working with PKCS12, follow the provider's requirements; do not assume `-keypass` is always accepted as in JKS.
 
-Một số lệnh quản trị mật khẩu:
+Password administration commands:
 
 ```bash
-# Thay mật khẩu của keystore
+# Change keystore password
 keytool -storepasswd -keystore server.jks -storetype JKS
 
-# Thay mật khẩu bảo vệ khóa của alias (nếu loại keystore hỗ trợ)
+# Change key protection password for an alias (if supported by keystore type)
 keytool -keypasswd -alias tls-server -keystore server.jks -storetype JKS
 ```
 
-Không truyền mật khẩu thật trực tiếp bằng `-storepass` hoặc `-keypass` trong script, CI log hay lịch sử shell nếu có nguy cơ lộ tham số tiến trình. Ưu tiên cơ chế hỏi tương tác trong terminal quản trị an toàn hoặc cách cấp bí mật được nền tảng triển khai hỗ trợ. Một số tùy chọn `keytool` cho phép lấy mật khẩu từ file hoặc biến môi trường, nhưng chúng cũng cần được bảo vệ vì người có quyền đọc file hoặc môi trường tiến trình có thể lấy được bí mật.
+Never pass real passwords directly via `-storepass` or `-keypass` in scripts, CI logs, or shell history if process arguments risk exposure. Prefer interactive prompts in a secure admin terminal or secret-provisioning methods supported by the deployment platform. Some `keytool` options allow reading passwords from files or environment variables, but those must also be protected because anyone with permission to read the file or process environment can obtain the secret.
 
-## 7. Chọn mật khẩu và bảo vệ khỏi đoán ngoại tuyến
+## 7. Choosing passwords and defending against offline guessing
 
-Kẻ tấn công có thể sao chép một tệp keystore rồi thử đoán mật khẩu ngoại tuyến mà không cần truy cập ứng dụng đang chạy. Vì vậy, giới hạn số lần đăng nhập ở giao diện ứng dụng không ngăn được việc đoán mật khẩu trên bản sao tệp.
+An attacker can copy a keystore file and attempt offline password guessing without accessing the running application. Therefore, login rate limits in the application UI do not stop password guessing against a copied file.
 
-Các nguyên tắc chọn mật khẩu:
+Principles for choosing passwords:
 
-- Dùng mật khẩu dài, khó đoán và được tạo từ bộ sinh mật khẩu ngẫu nhiên hoặc secret manager.
-- Ưu tiên entropy thực tế và độ dài hơn các quy tắc thay thế ký tự hình thức.
-- Không tái sử dụng mật khẩu tài khoản người dùng, mật khẩu cơ sở dữ liệu hoặc mật khẩu giữa các môi trường.
-- Không dùng tên ứng dụng, tên máy chủ, ngày tháng, alias hoặc chuỗi có thể suy ra từ mã nguồn làm mật khẩu.
-- Không đặt mật khẩu mặc định dùng chung cho mọi bản cài đặt.
-- Đổi mật khẩu ngay khi có bằng chứng hoặc nghi ngờ bị lộ; đánh giá cả các bản sao keystore và bản sao lưu.
+- Use long, unpredictable passwords generated by a random password generator or secret manager.
+- Prioritize actual entropy and length over superficial character-substitution rules.
+- Never reuse user account passwords, database passwords, or passwords across environments.
+- Never use application names, hostnames, dates, aliases, or strings derivable from source code as passwords.
+- Never set a shared default password across installations.
+- Change passwords immediately upon evidence or suspicion of exposure; evaluate all keystore copies and backups as well.
 
-Mật khẩu mạnh vẫn phụ thuộc thuật toán dẫn xuất khóa, salt, số vòng lặp và cơ chế bảo vệ mà provider sử dụng. Các tham số này có thể khác nhau giữa JKS, JCEKS, PKCS12 và các phiên bản JDK. Hãy dùng cấu hình được hỗ trợ và còn phù hợp với chính sách mật mã của tổ chức; không thể khắc phục một cơ chế bảo vệ lỗi thời chỉ bằng cách kéo dài mật khẩu.
+Strong passwords still depend on the key derivation algorithm, salt, iteration count, and protection mechanism used by the provider. These parameters can vary across JKS, JCEKS, PKCS12, and JDK versions. Use supported configurations aligned with organizational cryptographic policy; an outdated protection mechanism cannot be fixed merely by lengthening the password.
 
-## 8. Lưu trữ, cấp phát và kiểm soát truy cập
+## 8. Storage, provisioning, and access control
 
-Không lưu store password ngay cạnh tệp keystore trong cùng thư mục hoặc cùng gói triển khai. Nếu kẻ tấn công lấy được cả hai, lớp bảo vệ bằng mật khẩu mất tác dụng. Một quy trình phù hợp thường có các bước:
+Never store the store password right next to the keystore file in the same directory or deployment bundle. If an attacker obtains both, password protection becomes ineffective. A sound workflow typically includes:
 
-1. Tạo mật khẩu ngẫu nhiên khi khởi tạo môi trường hoặc kho khóa.
-2. Lưu mật khẩu trong secret manager hoặc kho bí mật có kiểm soát truy cập.
-3. Cấp quyền cho đúng service identity cần nạp keystore; tránh dùng tài khoản cá nhân hoặc tài khoản dùng chung.
-4. Cấp mật khẩu vào tiến trình qua kênh được bảo vệ, hạn chế ghi ra đĩa và log.
-5. Ghi audit việc đọc bí mật, thay đổi quyền, thay mật khẩu và khôi phục.
-6. Thu hồi quyền truy cập khi dịch vụ, nhân sự hoặc môi trường không còn cần sử dụng kho.
+1. Generate a random password when initializing the environment or keystore.
+2. Store the password in a secret manager or secret vault with access controls.
+3. Grant permission strictly to the service identity that needs to load the keystore; avoid personal or shared accounts.
+4. Deliver the password to the process over a protected channel, minimizing writes to disk and logs.
+5. Audit secret reads, permission changes, password changes, and restorations.
+6. Revoke access permissions when a service, personnel member, or environment no longer needs the store.
 
-Tệp keystore cũng cần quyền filesystem tối thiểu. Chỉ tài khoản dịch vụ cần thiết mới được đọc tệp; quyền ghi chỉ cấp cho quy trình quản trị hoặc tiến trình thực sự phải cập nhật kho. Bản sao lưu, snapshot, image container và artifact triển khai cần được bảo vệ tương đương bản gốc.
+The keystore file also needs minimal filesystem permissions. Only the required service account should read the file; write permissions should be granted only to administrative workflows or processes that genuinely must update the store. Backups, snapshots, container images, and deployment artifacts must be protected equivalently to the original.
 
-Mật khẩu không phải cơ chế phân quyền theo alias. Nếu nhiều ứng dụng cùng được cấp store password và có thể đọc tệp, chúng có thể có khả năng truy xuất nhiều entry hơn mức cần thiết. Với yêu cầu phân quyền theo khóa, audit từng thao tác và thu hồi quyền tập trung, cần xem xét KMS/HSM thay vì chia sẻ một keystore cùng mật khẩu cho nhiều dịch vụ.
+A password is not a per-alias authorization mechanism. If multiple applications are given the store password and can read the file, they may be able to access more entries than necessary. When per-key authorization, per-operation auditing, and centralized revocation are required, consider a KMS/HSM instead of sharing one keystore and password across multiple services.
 
-## 9. Đổi mật khẩu khác với xoay vòng khóa
+## 9. Changing passwords vs. rotating keys
 
-Đây là hai thao tác thường bị nhầm lẫn:
+These two operations are often confused:
 
-| Thao tác | Điều thay đổi | Điều không tự động thay đổi |
+| Operation | What changes | What does not automatically change |
 |---|---|---|
-| Đổi store password | Bí mật dùng để nạp/lưu kho và kiểm tra toàn vẹn theo provider | Giá trị khóa AES hoặc khóa riêng trong entry |
-| Đổi key/entry password | Bí mật bảo vệ một entry khóa, nếu định dạng/provider hỗ trợ | Giá trị toán học của khóa mật mã |
-| Xoay vòng khóa | Tạo khóa mật mã mới và chuyển hệ thống sang dùng khóa mới | Không tự động đổi mật khẩu của tệp keystore hoặc xóa bản sao khóa cũ |
+| Change store password | Credential used to load/save the store and check integrity per provider | Value of AES keys or private keys inside entries |
+| Change key/entry password | Credential protecting a key entry, if supported by format/provider | Mathematical value of the cryptographic key |
+| Key rotation | Generates a new cryptographic key and shifts the system to use it | Does not automatically change the keystore file password or erase old key copies |
 
-Ví dụ, nếu mật khẩu keystore bị lộ nhưng khóa chưa bị lộ, tổ chức có thể thay mật khẩu, kiểm tra bản sao tệp và đánh giá phạm vi truy cập. Nếu chính khóa AES hoặc khóa riêng đã bị lộ, chỉ đổi store password không giải quyết được sự cố. Cần tạo khóa mới, chuyển dữ liệu hoặc danh tính sang khóa mới, thu hồi chứng thư liên quan khi phù hợp và xử lý khóa cũ theo chính sách.
+For example, if a keystore password is exposed but the keys themselves are not, the organization may rotate the password, inspect file copies, and assess access scope. If the AES key or private key itself was exposed, merely changing the store password does not resolve the incident. You must generate a new key, transition data or identities to the new key, revoke related certificates where appropriate, and handle the old key per policy.
 
-Khi đổi store password, ứng dụng thường nạp kho bằng mật khẩu cũ rồi lưu lại bằng mật khẩu mới. Entry password có thể vẫn giữ nguyên nếu provider cho phép tách hai loại mật khẩu. Nếu provider yêu cầu dùng chung mật khẩu, cần cập nhật quy trình tương ứng và kiểm tra mọi ứng dụng phụ thuộc.
+When changing the store password, applications typically load the store with the old password and save it again with the new password. Entry passwords can remain unchanged if the provider allows separating the two passwords. If the provider requires a shared password, update the corresponding workflow and verify all dependent applications.
 
-## 10. Sao lưu, khôi phục và xử lý khi mất mật khẩu
+## 10. Backup, recovery, and handling lost passwords
 
-Mất store password có thể khiến ứng dụng không nạp được kho hoặc không xác minh được tính toàn vẹn của kho. Mất key password có thể khiến ứng dụng không lấy được khóa trong một entry ngay cả khi nạp kho thành công. Khả năng khôi phục phụ thuộc loại keystore, provider, cấu hình và việc tổ chức có lưu bản sao bí mật an toàn hay không.
+Losing the store password can prevent the application from loading the store or verifying its integrity. Losing a key password can prevent retrieving a key inside an entry even when loading the store succeeds. Recoverability depends on keystore type, provider, configuration, and whether the organization securely stored a secret copy.
 
-Không nên giả định có thể khôi phục mật khẩu từ tệp keystore. Trong một số trường hợp, nếu mất mật khẩu bảo vệ khóa và không có bản sao hoặc cơ chế phục hồi hợp lệ, khóa có thể không còn sử dụng được. Vì vậy:
+Do not assume passwords can be recovered from the keystore file. In several cases, losing a key protection password without a backup or valid recovery mechanism can render the key permanently unusable. Therefore:
 
-- Lưu thông tin khôi phục trong hệ thống quản lý bí mật có kiểm soát, tách quyền người yêu cầu và người phê duyệt khi cần.
-- Sao lưu keystore cùng metadata về loại keystore, provider, alias và phiên bản ứng dụng; bảo vệ bản sao bằng quyền truy cập và mã hóa phù hợp.
-- Kiểm thử khôi phục định kỳ trong môi trường cô lập, bao gồm việc nạp kho và sử dụng được các entry quan trọng.
-- Ghi nhận người thực hiện, thời điểm, lý do và kết quả của thao tác khôi phục.
-- Khi mất mật khẩu hoặc nghi ngờ bị lộ, đánh giá tác động đến tính sẵn sàng và tính bí mật; nếu không thể khôi phục an toàn, tạo khóa mới và chuyển đổi theo kế hoạch ứng phó.
+- Store recovery information in a controlled secret management system, separating requester and approver duties when required.
+- Back up keystores alongside metadata about keystore type, provider, aliases, and application versions; protect backups with appropriate access control and encryption.
+- Periodically test recovery in an isolated environment, including loading the store and using critical entries.
+- Record who performed the recovery, when, why, and the outcome.
+- When a password is lost or suspected exposed, assess impacts on availability and confidentiality; if secure recovery is impossible, generate new keys and transition per incident response plans.
 
-Sao lưu keystore mà không sao lưu an toàn thông tin cần để giải mã hoặc xác minh nó có thể tạo ra một bản sao không dùng được. Ngược lại, lưu mật khẩu cùng bản sao không kiểm soát làm tăng nguy cơ cả hai bị lấy cắp cùng lúc. Cần thiết kế hai quy trình này như một cặp phụ thuộc nhưng có kiểm soát truy cập phù hợp.
+Backing up a keystore without securely backing up the information needed to decrypt or verify it can yield an unusable copy. Conversely, storing passwords alongside backups without controls increases the risk of both being stolen together. Design these two processes as a coupled pair with proper access controls.
 
-## 11. Khi nào nên dùng KMS hoặc HSM?
+## 11. When should you use a KMS or HSM?
 
-KeyStore password phù hợp với mô hình ứng dụng cần đọc một kho khóa dạng tệp và có thể kiểm soát quyền truy cập ở cấp máy chủ. Khi số lượng khóa tăng, nhiều dịch vụ cần dùng chung khóa, hoặc yêu cầu audit và phân quyền trở nên nghiêm ngặt, quản lý mật khẩu tệp có thể trở nên khó vận hành.
+KeyStore passwords suit models where an application reads a file-based keystore and access can be controlled at the host level. As key counts grow, multiple services share keys, or auditing and authorization requirements become strict, managing file passwords can become operationally difficult.
 
-KMS có thể quản lý vòng đời khóa, phân quyền theo danh tính dịch vụ, ghi log thao tác, hỗ trợ xoay vòng và cung cấp API mã hóa/giải mã hoặc ký mà ứng dụng không cần tự giữ khóa gốc. HSM bảo vệ khóa trong phần cứng chuyên dụng và có thể hạn chế việc xuất khóa khỏi thiết bị. Một KMS cũng có thể dựa trên HSM để thực hiện thao tác mật mã.
+A KMS can manage key lifecycles, enforce authorization by service identity, log operations, support rotation, and provide encryption/decryption or signing APIs so applications never need to hold root keys directly. An HSM protects keys in dedicated hardware and can restrict exporting keys from the device. A KMS may also be backed by an HSM to perform cryptographic operations.
 
-| Nhu cầu | Hướng lựa chọn |
+| Requirement | Recommended option |
 |---|---|
-| Ứng dụng Java nhỏ, số lượng entry ít, cần tương thích với kho tệp hiện có | Java KeyStore với quản lý mật khẩu và quyền tệp chặt chẽ |
-| Cần định dạng trao đổi rộng giữa Java và công cụ khác | PKCS12, sau khi kiểm thử provider và entry |
-| Nhiều dịch vụ cần phân quyền, audit và xoay vòng tập trung | KMS |
-| Khóa gốc cần được bảo vệ trong phần cứng hoặc có yêu cầu hạn chế trích xuất | HSM hoặc KMS được hỗ trợ bởi HSM |
+| Small Java application, few entries, needs compatibility with existing file stores | Java KeyStore with strict password management and file permissions |
+| Needs broad interchange format between Java and other tools | PKCS12, after testing provider and entries |
+| Multiple services requiring centralized authorization, auditing, and rotation | KMS |
+| Root keys require hardware protection or extraction restrictions | HSM or HSM-backed KMS |
 
-Việc dùng KMS/HSM không loại bỏ mọi bí mật phía ứng dụng: ứng dụng vẫn cần xác thực với dịch vụ, bảo vệ token hoặc credential và giới hạn quyền API. Tuy nhiên, mô hình này có thể giảm việc phân phối mật khẩu keystore và khóa thô tới nhiều máy chủ.
+Using a KMS/HSM does not eliminate all application-side secrets: applications still need to authenticate to the service, protect tokens or credentials, and restrict API permissions. However, this model can reduce distributing keystore passwords and raw keys across many hosts.
 
-## 12. Checklist rà soát KeyStore password
+## 12. KeyStore password review checklist
 
-- Xác định loại keystore và provider cụ thể; ghi nhận phiên bản JDK đang chạy.
-- Phân biệt store password với key/entry password trong tài liệu vận hành.
-- Xác minh provider hỗ trợ mật khẩu riêng hay yêu cầu dùng chung.
-- Dùng mật khẩu ngẫu nhiên đủ mạnh; không dùng mặc định hoặc tái sử dụng giữa môi trường.
-- Lưu mật khẩu trong secret manager, tách khỏi tệp keystore và giới hạn quyền đọc.
-- Tránh ghi mật khẩu vào mã nguồn, log, lịch sử shell, tham số tiến trình hoặc artifact triển khai.
-- Kiểm tra quyền đọc/ghi tệp, bản sao lưu, snapshot và pipeline triển khai.
-- Xóa mảng `char[]` và hủy `PasswordProtection` khi không còn cần dùng.
-- Kiểm thử việc nạp kho, lấy entry, lưu lại và khôi phục bằng thông tin xác thực dự phòng.
-- Phân biệt đổi mật khẩu với xoay vòng khóa; xác định quy trình khi mật khẩu hoặc khóa bị lộ.
-- Đánh giá KMS/HSM khi cần phân quyền, audit, xoay vòng hoặc bảo vệ khóa tập trung.
+- Identify the exact keystore type and provider; record the running JDK version.
+- Distinguish store password from key/entry password in operational documentation.
+- Verify whether the provider supports separate passwords or requires sharing.
+- Use strong random passwords; never use defaults or reuse across environments.
+- Store passwords in a secret manager, separated from the keystore file, with restricted read access.
+- Avoid writing passwords into source code, logs, shell history, process arguments, or deployment artifacts.
+- Inspect read/write permissions on files, backups, snapshots, and deployment pipelines.
+- Clear `char[]` arrays and destroy `PasswordProtection` when no longer needed.
+- Test loading the store, retrieving entries, saving back, and recovering with backup credentials.
+- Distinguish changing passwords from rotating keys; define procedures for exposed passwords or keys.
+- Evaluate KMS/HSM when centralized authorization, auditing, rotation, or key protection is needed.
 
-Quản lý KeyStore password đúng cách giúp bảo vệ khả năng nạp và sử dụng kho khóa trong suốt vòng đời ứng dụng. Hiệu quả bảo vệ phụ thuộc vào định dạng, provider, cách quản lý entry password, nơi lưu bí mật, quyền truy cập và quy trình khôi phục. Các yếu tố này cần được thiết kế cùng nhau để khóa mật mã luôn được sử dụng đúng người, đúng mục đích và có thể xử lý an toàn khi thông tin xác thực gặp sự cố.
+Managing KeyStore passwords properly helps protect the ability to load and use keystores throughout the application lifecycle. Protection effectiveness depends on format, provider, entry password management, secret storage location, access permissions, and recovery procedures. These elements must be designed together so cryptographic keys are always used by the right entity, for the right purpose, and handled safely if credentials encounter an incident.

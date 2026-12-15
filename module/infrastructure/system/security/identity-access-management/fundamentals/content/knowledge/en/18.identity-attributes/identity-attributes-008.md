@@ -1,152 +1,152 @@
 # Assurance attribute
 
-## 1. Thuộc tính assurance trả lời câu hỏi nào?
+## 1. What question does an assurance attribute answer?
 
-Một hệ thống IAM có thể biết người dùng đang được nhận diện bằng tài khoản nào, nhưng vẫn cần hỏi: **bằng chứng hiện có mạnh đến đâu để cho phép thao tác này?**
+An IAM system may know which account identifies a user, yet still need to ask: **how strong is the available evidence to permit this operation?**
 
-Hai request đều mang cùng `subject_id` chưa chắc có cùng mức bảo đảm:
+Two requests carrying the same `subject_id` do not necessarily have the same assurance level:
 
 ```text
 Request A:
-  tài khoản S1
-  đăng nhập bằng mật khẩu từ hai giờ trước
-  yêu cầu xem danh sách khóa học của mình
+  account S1
+  logged in with password two hours ago
+  requests to view their own course list
 
 Request B:
-  tài khoản S1
-  vừa hoàn thành một bước xác thực mạnh hơn
-  yêu cầu thay phương thức khôi phục tài khoản
+  account S1
+  just completed a stronger authentication step
+  requests to change the account recovery method
 ```
 
-Chủ thể vẫn là S1. Điều thay đổi là bằng chứng xác thực, thời điểm bằng chứng được tạo và yêu cầu của hành động.
+The subject is still S1. What changes is the authentication evidence, when the evidence was created, and the action's requirements.
 
-**Assurance attribute** trong bài này là tên gọi cho dữ liệu mô tả mức bảo đảm của một quy trình hoặc bằng chứng danh tính. Nó có thể phản ánh kết quả xác minh danh tính, ngữ cảnh xác thực hay mức bảo vệ của giao dịch federation, tùy framework được sử dụng.
+**Assurance attribute** in this lesson refers to data describing the assurance level of an identity process or evidence. It can reflect identity proofing results, authentication context, or protection level of a federation transaction, depending on the framework used.
 
-Không có một field `assurance` duy nhất mang cùng ý nghĩa trong mọi sản phẩm IAM. Muốn dùng thuộc tính này để ra quyết định, hệ thống cần biết ít nhất: nó thuộc chiều nào, framework nào, do ai khẳng định, áp dụng cho chủ thể và phiên nào, còn hiệu lực không và chính sách nào chấp nhận nó.
+There is no single `assurance` field sharing one universal meaning across all IAM products. To use this attribute in decisions, the system needs to know at least: which dimension it belongs to, which framework, who asserted it, which subject and session it applies to, whether it is still valid, and which policy accepts it.
 
-Mục tiêu của bài là thiết kế và sử dụng những thuộc tính ấy mà không nhầm chúng với vai trò, hồ sơ tự khai hoặc một cờ “đã bật MFA”.
+The goal of this lesson is to design and use those attributes without confusing them with roles, self-declared profiles, or an "MFA enabled" flag.
 
-## 2. Phân biệt danh tính, quyền và mức bảo đảm
+## 2. Distinguishing identity, permissions, and assurance level
 
-| Nhóm thông tin | Câu hỏi | Ví dụ |
+| Information group | Question | Example |
 | --- | --- | --- |
-| Identifier | Đang nói đến tài khoản nào? | `subject_id = S1` |
-| Profile | Tài khoản được mô tả như thế nào? | Tên hiển thị, ngôn ngữ |
-| Authorization | Tài khoản được làm gì trong phạm vi nào? | Giảng viên được sửa điểm lớp A |
-| Assurance | Bằng chứng hoặc quy trình đáp ứng yêu cầu tin cậy nào? | Ngữ cảnh xác thực được chấp nhận cho thao tác nhạy cảm |
-| Freshness | Sự kiện liên quan xảy ra cách đây bao lâu? | Xác thực cách đây 120 giây |
-| Risk signal | Hiện có dấu hiệu đáng ngờ nào? | Thiết bị mới, hành vi bất thường |
+| Identifier | Which account are we talking about? | `subject_id = S1` |
+| Profile | How is the account described? | Display name, language |
+| Authorization | What may the account do in which scope? | Instructor may edit class A grades |
+| Assurance | Which trust requirements does the evidence or process meet? | Authentication context accepted for sensitive operation |
+| Freshness | How long ago did the relevant event occur? | Authenticated 120 seconds ago |
+| Risk signal | Are there any suspicious indicators currently? | New device, anomalous behavior |
 
-Một giảng viên có quyền sửa điểm nhưng phiên hiện tại chưa đáp ứng yêu cầu xác thực của thao tác xuất toàn bộ bảng điểm. Ngược lại, một học viên vừa xác thực rất mạnh vẫn không được xuất bảng điểm của cả lớp.
+An instructor holds permission to edit grades, yet the current session may not satisfy the authentication requirement for exporting the entire gradebook. Conversely, a student who just authenticated very strongly still cannot export the whole class's gradebook.
 
-Có thể biểu diễn quyết định như sau:
+Decisions can be expressed as:
 
 ```text
-Cho phép hành động =
-  đúng chủ thể và phiên hợp lệ
-  AND tài khoản còn hoạt động
-  AND đúng tenant và tài nguyên
-  AND có quyền thực hiện hành động
-  AND assurance đáp ứng chính sách
-  AND bằng chứng đủ mới
-  AND các điều kiện rủi ro khác được thỏa mãn
+Allow action =
+  valid subject and session
+  AND account is active
+  AND matching tenant and resource
+  AND holds permission to perform the action
+  AND assurance satisfies policy
+  AND evidence is sufficiently fresh
+  AND other risk conditions are satisfied
 ```
 
-Đây là mô hình ứng dụng minh họa. Không phải mọi hành động đều cần mọi chiều assurance; điều kiện cần được chọn theo yêu cầu của hành động.
+This is an illustrative application model. Not every action requires every assurance dimension; required conditions must be chosen according to action demands.
 
-Không cộng các đại lượng khác loại thành một điểm tin cậy chung nếu chưa có mô hình rõ ràng:
+Do not add quantities of different types into one overall trust score without an explicit model:
 
 ```text
 IAL2 + role ADMIN + riskScore 10 = assurance 12
 ```
 
-Phép tính trên không có ý nghĩa tự nhiên. Vai trò là quyền, risk score phụ thuộc mô hình rủi ro, còn assurance level thuộc một framework cụ thể.
+That calculation has no natural meaning. Role is permission, risk score depends on a risk model, and assurance levels belong to specific frameworks.
 
-## 3. Ba chiều cần tách: IAL, AAL và FAL
+## 3. Three dimensions to separate: IAL, AAL, and FAL
 
-NIST SP 800-63-4 phân biệt ba chiều bảo đảm. Không nên gộp chúng thành một số “level” không có namespace. [NIST — Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63.html).
+NIST SP 800-63-4 distinguishes three assurance dimensions. They should not be collapsed into a single unnamespaced "level" number. [NIST — Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63.html).
 
-| Chiều | Đối tượng được đánh giá | Câu hỏi chính |
+| Dimension | Evaluated subject | Core question |
 | --- | --- | --- |
-| IAL — Identity Assurance Level | Quy trình identity proofing | Người đăng ký có gắn với danh tính được khai báo ở mức bảo đảm nào? |
-| AAL — Authentication Assurance Level | Quy trình xác thực và việc chứng minh kiểm soát authenticator | Lần xác thực đáp ứng yêu cầu nào? |
-| FAL — Federation Assurance Level | Quy trình federation truyền thông tin giữa IdP và RP | Giao dịch liên kết danh tính được bảo vệ ra sao? |
+| IAL — Identity Assurance Level | Identity proofing process | At what assurance level is the applicant bound to the claimed identity? |
+| AAL — Authentication Assurance Level | Authentication process and proving authenticator control | Which requirements did the authentication event satisfy? |
+| FAL — Federation Assurance Level | Federation process conveying info between IdP and RP | How is the federated identity transaction protected? |
 
-IAL không phải mức độ chắc chắn của một mật khẩu. AAL không xác nhận mọi dữ liệu hồ sơ là đúng ngoài đời. FAL không phải vai trò đặc biệt của người dùng.
+IAL is not password strength. AAL does not confirm all profile data is accurate in real life. FAL is not a special user role.
 
-### 3.1. IAL gắn với quy trình xác minh danh tính
+### 3.1. IAL is tied to identity proofing processes
 
-Ví dụ, nền tảng cấp chứng chỉ có thể cần một quy trình đối chiếu danh tính trước khi phát hành chứng chỉ mang tên người học. Kết quả proofing cần gắn với tài khoản và nguồn xác minh có thẩm quyền.
+For instance, a certificate-issuing platform may need an identity verification process before issuing certificates bearing a learner's name. Proofing results must bind to the account and an authoritative verification source.
 
-Xác minh email chỉ chứng minh một điều trong phạm vi quy trình email được thực hiện; nó không tự chứng minh tên pháp lý, ngày sinh hoặc quyền đại diện tổ chức.
+Email verification proves only something within the scope of the email process performed; it does not by itself prove legal name, date of birth, or authority to represent an organization.
 
-Cần ghi phiên bản framework. Trong SP 800-63A-4, IAL1 đã bao gồm các yêu cầu identity proofing; không dùng mô tả IAL1 từ phiên bản cũ như thể chúng không thay đổi. [NIST SP 800-63A-4 — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+Record the framework version. In SP 800-63A-4, IAL1 already includes identity proofing requirements; do not treat descriptions of IAL1 from older revisions as unchanged. [NIST SP 800-63A-4 — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-Một dịch vụ không cần danh tính ngoài đời có thể chọn hoạt động mà không thực hiện identity proofing theo framework đó. Không vì vậy mà tự gắn một IAL bất kỳ vào mọi tài khoản chưa được đánh giá.
+A service not requiring real-world identity may choose to operate without performing identity proofing under that framework. Do not therefore stamp an arbitrary IAL onto every unassessed account.
 
-### 3.2. AAL nói về yêu cầu xác thực
+### 3.2. AAL speaks to authentication requirements
 
-Ở mức khái quát, AAL1 cho phép xác thực một hoặc nhiều yếu tố; AAL2 đòi hỏi hai yếu tố khác loại và các yêu cầu liên quan; AAL3 yêu cầu cơ chế mật mã chống phishing với khóa riêng không xuất được cùng các điều kiện khác. Đây chỉ là mô tả định hướng, không đủ để tự chứng nhận một implementation. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
+At a high level, AAL1 allows single-factor or multi-factor authentication; AAL2 requires two distinct factors and related requirements; AAL3 requires phishing-resistant cryptographic authentication with non-exportable private keys among other conditions. This is only directional description, insufficient to self-certify an implementation. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
 
-Trong thiết kế ứng dụng, không suy ra một lần xác thực đạt AAL2 chỉ vì có hai màn hình nhập liệu. Mật khẩu cộng một câu hỏi bí mật vẫn có thể chỉ là hai bằng chứng cùng loại tri thức.
+In application design, do not infer an authentication reached AAL2 just because there were two input screens. A password plus a security question can still be two pieces of knowledge evidence.
 
-Cũng không tự suy ra mọi passkey đạt AAL3. Cách bảo vệ khóa, khả năng đồng bộ hoặc xuất khóa, quy trình xác thực và các yêu cầu của profile đều cần được xem xét.
+Nor should one assume every passkey achieves AAL3. Key protection, exportability/sync capabilities, authentication flow, and profile requirements all need review.
 
-### 3.3. FAL không thể suy ra từ một field user
+### 3.3. FAL cannot be inferred from a user field
 
-Một cột `user.fal = 3` không tự làm giao dịch SSO có thêm bảo vệ. Federation assurance liên quan đến cách assertion được phát hành, truyền, ràng buộc và xử lý trong một kiến trúc cụ thể.
+A column `user.fal = 3` does not automatically give SSO transactions extra protection. Federation assurance relates to how assertions are issued, transmitted, bound, and processed in a specific architecture.
 
-Ứng dụng cần kết quả đánh giá hoặc cấu hình tin cậy cho luồng federation. Không lấy việc token có chữ ký hoặc kết nối có HTTPS làm bằng chứng duy nhất rằng mọi yêu cầu của một FAL đã được đáp ứng.
+Applications need assessment results or trusted configurations for the federation flow. Do not treat a signed token or an HTTPS connection as sole proof that every requirement of an FAL has been met.
 
-## 4. Assurance có phạm vi và thời điểm
+## 4. Assurance has scope and timing
 
-Một tài khoản có thể sở hữu authenticator mạnh nhưng người dùng chưa sử dụng nó trong phiên hiện tại. Phải tách ba khái niệm:
-
-```text
-Khả năng:
-  tài khoản có đăng ký authenticator nào?
-
-Sự kiện:
-  trong lần xác thực này đã sử dụng quy trình nào?
-
-Yêu cầu:
-  hành động sắp thực hiện cần đáp ứng điều kiện nào?
-```
-
-Cờ `mfa_enrolled = true` mô tả khả năng hoặc cấu hình của tài khoản. Nó không tự mô tả sự kiện xác thực của request.
-
-Ví dụ:
+An account may possess a strong authenticator that the user has not used in the current session. Separate three concepts:
 
 ```text
-S1 có một passkey và một mật khẩu.
+Capability:
+  which authenticators has the account registered?
 
-Phiên laptop:
-  vừa xác thực bằng quy trình được chấp nhận cho tác vụ nhạy cảm.
+Event:
+  which process was used during this authentication?
 
-Phiên điện thoại:
-  đăng nhập trước đó bằng quy trình cơ bản.
-
-Sai:
-  nâng assurance của cả hai phiên vì S1 đã từng xác thực mạnh.
+Requirement:
+  which conditions must the impending action meet?
 ```
 
-Kết quả assurance của một sự kiện cần được gắn đúng phiên hoặc giao dịch. Không dùng “mức cao nhất từng đạt” của tài khoản để quyết định mọi request về sau.
+An `mfa_enrolled = true` flag describes account capability or configuration. It does not describe the authentication event of a request.
 
-Thời điểm cũng phải đúng nghĩa: thời gian xác minh danh tính, thời gian xác thực, thời gian phát hành token và thời gian ứng dụng tiếp nhận bằng chứng là những mốc khác nhau.
+Example:
 
-## 5. OIDC: hiểu đúng acr, amr và auth_time
+```text
+S1 has one passkey and one password.
 
-Ba claim thường gặp khi xử lý ngữ cảnh xác thực:
+Laptop session:
+  just authenticated via a process accepted for sensitive tasks.
 
-| Claim | Vai trò |
+Phone session:
+  logged in earlier via a basic process.
+
+Wrong:
+  raising the assurance of both sessions because S1 once authenticated strongly.
+```
+
+The assurance result of an event must bind to the exact session or transaction. Never use an account's "highest ever achieved level" to decide all future requests.
+
+Timestamps must also match semantics: identity proofing time, authentication time, token issuance time, and when the application received evidence are all distinct milestones.
+
+## 5. OIDC: properly understanding acr, amr, and auth_time
+
+Three common claims when handling authentication context:
+
+| Claim | Role |
 | --- | --- |
-| `acr` | Tham chiếu lớp ngữ cảnh xác thực mà IdP khẳng định đã đáp ứng |
-| `amr` | Danh sách phương thức đã được dùng |
-| `auth_time` | Thời điểm xác thực người dùng |
+| `acr` | Reference to the Authentication Context Class the IdP asserts was satisfied |
+| `amr` | List of authentication methods used |
+| `auth_time` | Time when the user was authenticated |
 
-Đây là các thành phần của OIDC, không phải ba tên khác nhau của một mức assurance. [OpenID Connect Core, §2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
+These are OIDC components, not three different names for one assurance level. [OpenID Connect Core, §2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
 
-Ví dụ phần thông tin về ngữ cảnh:
+Example context excerpt:
 
 ```json
 {
@@ -157,53 +157,53 @@ Ví dụ phần thông tin về ngữ cảnh:
 }
 ```
 
-Chuỗi `acr` trong ví dụ do hệ thống giả định định nghĩa. Nó không phải tên chuẩn của NIST AAL2 và không mang ý nghĩa toàn cầu chỉ vì trông giống một URI.
+The `acr` string in the example is defined by the hypothetical system. It is not a standard NIST AAL2 name and carries no global meaning simply because it looks like a URI.
 
-RFC 8176 phân biệt rõ lớp quy tắc mà `acr` tham chiếu với các phương thức cụ thể mà `amr` mô tả. [RFC 8176, §3](https://www.rfc-editor.org/rfc/rfc8176.html#section-3).
+RFC 8176 clearly distinguishes the policy class referenced by `acr` from specific methods described by `amr`. [RFC 8176, §3](https://www.rfc-editor.org/rfc/rfc8176.html#section-3).
 
-Trong ứng dụng, hệ quả thiết kế là không viết:
+In applications, the design consequence is not writing:
 
 ```text
-amr có hai phần tử -> assurance level 2
-acr chứa ký tự "3" -> đạt mọi yêu cầu level 3
-acr = "high" ở mọi IdP -> cùng một chính sách
+amr has two elements -> assurance level 2
+acr contains digit "3" -> satisfies all level 3 requirements
+acr = "high" at every IdP -> identical policy
 ```
 
-Hai phương thức được khai báo không đủ mô tả toàn bộ cách authenticator được bảo vệ, ràng buộc với tài khoản hoặc quy trình khôi phục. Muốn chấp nhận một lớp ngữ cảnh, RP cần hợp đồng với nguồn phát hành và mapping được kiểm soát.
+Two declared methods do not describe how authenticators are protected, bound to accounts, or recovered. To accept a context class, an RP needs a contract with the issuer and controlled mappings.
 
-Các claim về ngữ cảnh có thể không xuất hiện trong một phản hồi. Nếu một hành động yêu cầu bằng chứng cụ thể mà dữ liệu còn thiếu, không tự điền một mức cao dựa trên tên nhà cung cấp hoặc việc người dùng đã vào được giao diện.
+Context claims might be absent from a response. If an action requires specific evidence and the data is missing, never fill in a high level based on the provider's name or the fact that the user reached the UI.
 
-## 6. Từ claim bên ngoài đến thuộc tính nội bộ
+## 6. From external claims to internal attributes
 
-### 6.1. Xác minh nguồn trước khi dùng giá trị
+### 6.1. Verify the source before using values
 
-Một JSON chứa `acr = high` do client gửi không phải bằng chứng. Các bước kiểm tra giao thức phải hoàn tất trước khi dữ liệu trở thành ngữ cảnh đáng tin cậy.
+JSON containing `acr = high` sent by a client is not evidence. Protocol checks must complete before data becomes trusted context.
 
-Một luồng thiết kế:
+A design flow:
 
 ```mermaid
 flowchart LR
-    I["Chứng cứ từ IdP"] --> V["Xác minh theo giao thức"]
-    V --> B["Ràng buộc subject, phiên và RP"]
-    B --> M["Mapping theo issuer và policy"]
-    M --> C["Ngữ cảnh assurance nội bộ"]
-    C --> P["Đánh giá hành động và độ mới"]
+    I["Evidence from IdP"] --> V["Verify per protocol"]
+    V --> B["Bind subject, session, and RP"]
+    B --> M["Map by issuer and policy"]
+    M --> C["Internal assurance context"]
+    C --> P["Evaluate action and freshness"]
 ```
 
-Tầng xác minh xử lý các yêu cầu như chữ ký, thuật toán được phép, issuer, đối tượng nhận, thời hạn và ràng buộc của luồng xác thực. Chi tiết phụ thuộc loại token và giao thức triển khai.
+The verification layer handles requirements such as signature, allowed algorithms, issuer, audience, expiration, and login-flow bindings. Details depend on token type and protocol deployed.
 
-Một token hợp lệ về mật mã chứng minh nguồn khẳng định giá trị ấy. Nó không tự chứng minh nguồn đáp ứng mọi yêu cầu nghiệp vụ mà RP đang cần.
+A cryptographically valid token proves the source asserted that value. It does not prove the source meets all business requirements the RP needs.
 
-### 6.2. Mapping phải có namespace và chính sách
+### 6.2. Mappings must be namespaced and governed by policy
 
-Một mapping nội bộ có thể được quản lý theo:
+An internal mapping can be governed by:
 
 ```text
-issuer + tenant/phạm vi tin cậy + acr + phiên bản mapping
-    -> profile được ứng dụng chấp nhận
+issuer + tenant/trust scope + acr + mapping version
+    -> profile accepted by the application
 ```
 
-Ví dụ:
+Example:
 
 ```text
 https://login.example.org
@@ -214,35 +214,35 @@ mapping-2026-11
     -> APP_MFA_PROFILE
 ```
 
-`APP_MFA_PROFILE` là một profile nội bộ của ví dụ. Không mặc định nó tương đương AAL2. Muốn tuyên bố tương đương cần đánh giá yêu cầu tương ứng và quản lý bằng chứng cho kết luận đó.
+`APP_MFA_PROFILE` is an internal profile of the example. Do not assume it equals AAL2. Claiming equivalence requires evaluating the corresponding requirements and managing evidence for that conclusion.
 
-Không dùng regex đoán mức:
+Do not use regexes to guess levels:
 
 ```java
-// Không có hợp đồng về nghĩa của phần số trong acr.
+// No contract on the meaning of the numeric suffix in acr.
 int assurance = Integer.parseInt(acr.substring(acr.length() - 1));
 ```
 
-Không so sánh các URI bằng thứ tự từ điển. Nếu các profile có quan hệ chấp nhận lẫn nhau, hãy biểu diễn quan hệ đó rõ ràng trong chính sách.
+Do not compare URIs lexicographically. If profiles have mutual acceptance relationships, express those relationships explicitly in policy.
 
-### 6.3. Không ghép bằng chứng từ những sự kiện không liên quan
+### 6.3. Do not combine evidence from unrelated events
 
-Một lần đăng nhập cũ có `acr` mạnh và một lần đăng nhập mới có timestamp mới không tự tạo thành “xác thực mạnh vừa xảy ra”.
+An old login with a strong `acr` and a recent login with a fresh timestamp do not combine into "recent strong authentication."
 
 ```text
-Sai:
-  lấy acr mạnh nhất trong lịch sử
-  + lấy auth_time mới nhất của mọi phiên
-  = phiên hiện tại có xác thực mạnh mới
+Wrong:
+  take strongest acr in history
+  + take latest auth_time across all sessions
+  = current session has recent strong authentication
 ```
 
-Các field phải cùng mô tả một sự kiện hoặc một chuỗi xác thực được framework và triển khai ràng buộc rõ ràng. Tương tự, không hợp nhất `amr` của hai tài khoản hoặc hai thiết bị để tạo một danh sách phương thức tưởng như đã dùng cùng nhau.
+Fields must describe the same event or an authentication chain explicitly bound by the framework and implementation. Similarly, do not merge `amr` across two accounts or two devices into a list of methods supposedly used together.
 
-## 7. Mô hình dữ liệu: lưu kết luận cùng ngữ cảnh
+## 7. Data model: storing conclusions with context
 
-Một cột `assurance = true` làm mất thông tin quan trọng. Khi thiết kế storage hoặc cache, có thể tách hai loại dữ liệu.
+A single `assurance = true` column drops critical details. When designing storage or caches, two data types can be separated.
 
-### 7.1. Kết quả proofing có vòng đời riêng
+### 7.1. Proofing results have their own lifecycle
 
 ```json
 {
@@ -257,11 +257,11 @@ Một cột `assurance = true` làm mất thông tin quan trọng. Khi thiết k
 }
 ```
 
-Đây là record ứng dụng minh họa. `REVIEWED_IDENTITY` không phải IAL của NIST. Chính sách của ví dụ cần định nghĩa các yêu cầu để tạo kết quả ấy và khi nào phải đánh giá lại.
+This is an illustrative application record. `REVIEWED_IDENTITY` is not a NIST IAL. The example's policy must define what requirements produce that result and when re-evaluation is required.
 
-Nên tham chiếu bằng chứng thay vì sao chép giấy tờ, ảnh hoặc dữ liệu sinh trắc học vào mọi hồ sơ ứng dụng. Ai được đọc bằng chứng và lưu bao lâu là những quyết định riêng.
+Reference evidence rather than copying ID documents, photos, or biometrics into every application profile. Who can read evidence and how long it is kept are separate decisions.
 
-### 7.2. Ngữ cảnh xác thực gắn với phiên
+### 7.2. Authentication context bound to a session
 
 ```json
 {
@@ -280,69 +280,69 @@ Nên tham chiếu bằng chứng thay vì sao chép giấy tờ, ảnh hoặc d�
 }
 ```
 
-Các timestamp và tên field trên thuộc mô hình nội bộ, không phải claim OIDC chuẩn. `validUntil` là hạn hiệu lực của ngữ cảnh theo thiết kế; nó không thay yêu cầu “xác thực trong năm phút gần nhất” của một hành động.
+The timestamps and field names above belong to the internal model, not standard OIDC claims. `validUntil` is the context expiration per design; it does not replace an action's "authenticated within the last five minutes" requirement.
 
-Có thể lưu thêm nguồn nhận dữ liệu, phiên bản chính sách và trạng thái thu hồi. Tránh ghi toàn bộ token hoặc dữ liệu authenticator vào record chỉ vì muốn thuận tiện truy vết.
+Additional fields can store the receiving source, policy version, and revocation state. Avoid dumping full tokens or authenticator data into records just for tracing convenience.
 
-## 8. Freshness: bằng chứng còn hiệu lực chưa chắc đủ mới
+## 8. Freshness: still-valid evidence may not be fresh enough
 
-Giả sử token còn hạn đến 12:00 nhưng thao tác đổi phương thức khôi phục đòi hỏi xác thực phù hợp trong năm phút gần nhất. Request lúc 11:55 với sự kiện xác thực từ 09:00 không thỏa điều kiện ấy.
+Suppose a token is valid until 12:00, yet changing recovery methods requires suitable authentication within the last five minutes. A request at 11:55 with an authentication event from 09:00 fails that condition.
 
 ```text
-Hiệu lực:
+Validity:
   now < validUntil
 
-Độ mới:
+Freshness:
   now - authenticatedAt <= maxAuthenticationAge
 ```
 
-Hai điều kiện cần được xét riêng.
+Both conditions must be checked separately.
 
-OIDC phân biệt `auth_time` với `iat`; khi refresh ID token, `iat` mới không làm sự kiện xác thực cũ trở thành mới. `max_age` được dùng để yêu cầu giới hạn tuổi xác thực và kéo theo yêu cầu trả `auth_time`. [OpenID Connect Core, §3.1.2.1 và §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse).
+OIDC distinguishes `auth_time` from `iat`; when refreshing an ID token, a new `iat` does not make an old authentication event fresh. `max_age` is used to request an authentication age limit and triggers returning `auth_time`. [OpenID Connect Core, §3.1.2.1 and §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse).
 
-Đối với thiết kế của bài, RP còn phải kiểm tra kết quả đáp ứng tuổi bằng chứng mà hành động yêu cầu. Không thay `authenticatedAt` bằng thời điểm server vừa nhận token.
+For this lesson's design, the RP must also verify the result meets the evidence age required by the action. Never replace `authenticatedAt` with the time the server just received the token.
 
-Cần xác định cách xử lý lệch đồng hồ và thời gian tương lai. Ví dụ Java bên dưới chọn từ chối thời gian xác thực nằm trong tương lai; một hệ thống thực tế có thể có tolerance được định nghĩa và giới hạn rõ ràng.
+Specify how clock skew and future timestamps are handled. The Java example below chooses to reject authentication timestamps in the future; a real system may have a clearly defined and bounded tolerance.
 
-Mốc năm phút trong bài là chính sách minh họa cho một hành động, không phải timeout bắt buộc chung của NIST hoặc OIDC. Các hành động khác có thể dùng yêu cầu khác, được chọn theo rủi ro và hợp đồng của hệ thống.
+The five-minute mark in this lesson is an illustrative policy for one action, not a mandatory universal NIST or OIDC timeout. Other actions can use other requirements selected per risk and system contract.
 
-## 9. Chính sách assurance theo hành động
+## 9. Action-based assurance policies
 
-Một nền tảng học tập có thể chọn những yêu cầu khác nhau:
+A learning platform can pick different requirements:
 
-| Hành động | Quyền nghiệp vụ | Yêu cầu ngữ cảnh minh họa |
+| Action | Business permission | Illustrative context requirement |
 | --- | --- | --- |
-| Xem nội dung công khai | Có thể không cần tài khoản | Không cần assurance của một phiên người dùng |
-| Xem bài làm của mình | Chủ sở hữu trong tenant phù hợp | Phiên hợp lệ theo chính sách ứng dụng |
-| Đổi phương thức khôi phục | Quyền tự quản lý tài khoản | Profile xác thực được chấp nhận và đủ mới |
-| Xuất toàn bộ bảng điểm | Quyền xuất dữ liệu của lớp | Profile mạnh hơn nếu chính sách yêu cầu |
-| Giao quyền quản trị tenant | Quyền quản lý đặc quyền | Ngữ cảnh phù hợp, xác thực mới và điều kiện phê duyệt nếu có |
+| View public content | May not require an account | No user session assurance required |
+| View own submission | Owner in appropriate tenant | Valid session per application policy |
+| Change recovery method | Account self-management permission | Accepted authentication profile and sufficiently fresh |
+| Export full gradebook | Class data export permission | Stronger profile if policy requires |
+| Grant tenant admin rights | Privilege management permission | Suitable context, fresh auth, and approval conditions if any |
 
-Bảng là ví dụ phân tích nghiệp vụ, không phải ánh xạ bắt buộc sang các mức NIST.
+This table is a business-analysis example, not a mandatory mapping to NIST levels.
 
-Không cấu hình một ngưỡng toàn hệ thống rồi áp dụng như nhau cho đọc nội dung công khai và thay đổi đặc quyền. Đồng thời, đừng chỉ kiểm tra assurance ở màn hình đầu tiên nếu request thực hiện hành động có thể được gửi trực tiếp.
+Do not configure a single system-wide threshold and apply it equally to reading public content and changing privileges. Also, do not check assurance only on the initial screen if the action-executing request can be sent directly.
 
-Ba loại kết quả hữu ích khi đánh giá:
+Three useful outcome types during evaluation:
 
 ```text
 ALLOW:
-  có quyền và đủ bằng chứng cho hành động.
+  permitted and sufficient evidence for the action.
 
 STEP_UP_REQUIRED:
-  có thể tiếp tục sau một quy trình xác thực phù hợp hơn hoặc mới hơn.
+  may proceed after a stronger or fresher authentication process.
 
 DENY:
-  không có quyền, sai phạm vi, bằng chứng không hợp lệ
-  hoặc nguồn/context không được tin cậy.
+  no permission, wrong scope, invalid evidence,
+  or untrusted source/context.
 ```
 
-Không yêu cầu người không có quyền “xác thực mạnh thêm” như thể làm vậy sẽ nhận được quyền. Việc thiếu authorization và thiếu assurance cần được xử lý đúng nguyên nhân.
+Never prompt someone who lacks permission to "authenticate stronger" as if doing so would grant them permission. Missing authorization and missing assurance must be handled according to their distinct causes.
 
-## 10. Java: quyết định từ profile được tin cậy và độ mới
+## 10. Java: deciding from trusted profiles and freshness
 
-Ví dụ dưới đây dùng Java 17 trở lên và thư viện chuẩn. Các profile `BASELINE`, `MFA_PROFILE`, `RESISTANT_PROFILE` là tên nội bộ của ví dụ, không phải các mức NIST.
+The example below uses Java 17 or later and the standard library. Profiles `BASELINE`, `MFA_PROFILE`, `RESISTANT_PROFILE` are internal example names, not NIST levels.
 
-`AuthContext` được giả định do adapter xác thực tạo sau khi kiểm tra chứng cứ. `RequestState` được lấy từ security context và kết quả phân quyền của server cho hành động hiện tại. Không nhận các object này trực tiếp từ request body.
+`AuthContext` is assumed to be produced by an authentication adapter after verifying evidence. `RequestState` is obtained from the server's security context and authorization outcome for the current action. Do not accept these objects directly from a request body.
 
 ```java
 import java.time.Duration;
@@ -515,7 +515,7 @@ public class AssuranceDecisionDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Recent MFA: ALLOW
@@ -527,69 +527,69 @@ No business permission: DENY
 Missing authentication time: STEP_UP_REQUIRED
 ```
 
-Các quyết định quan trọng của ví dụ:
+Important decisions of the example:
 
-- Mapping dùng cả issuer, tenant và giá trị `acr`; một chuỗi giống nhau từ nguồn khác không được nhận diện như cùng profile.
-- Bộ profile được chấp nhận là một tập rõ ràng, không dùng `enum.ordinal()` để giả định mọi profile có thứ bậc chung.
-- Cùng subject nhưng khác session không được lấy bằng chứng của nhau.
-- Token hoặc context còn hạn không vượt qua được yêu cầu về tuổi xác thực.
-- Thiếu quyền nghiệp vụ dẫn đến từ chối dù đã có profile mạnh.
-- Thiếu thời gian xác thực của một context đã được nhận diện dẫn đến yêu cầu bổ sung bằng chứng, không tự lấy thời điểm hiện tại.
+- Mappings use issuer, tenant, and `acr` together; an identical string from another source is not recognized as the same profile.
+- Accepted profiles are an explicit set, not using `enum.ordinal()` to assume all profiles share a single hierarchy.
+- The same subject in different sessions cannot borrow each other's evidence.
+- An unexpired token or context does not bypass authentication-age requirements.
+- Missing business permission causes denial even when holding a strong profile.
+- Missing authentication time on a recognized context prompts for additional evidence rather than substituting current time.
 
-Chương trình chỉ minh họa một nhánh chính sách xác thực. Nó chưa triển khai kiểm tra chữ ký, token replay, proofing, FAL, thu hồi phân tán hay policy engine hoàn chỉnh. Các field đầu vào cần được tạo tại ranh giới tin cậy đã nêu; tên class không tự bảo đảm điều đó.
+The program illustrates only one branch of authentication policy. It does not implement signature verification, token replay protection, proofing, FAL, distributed revocation, or a complete policy engine. Input fields must be constructed at the stated trust boundary; class names do not guarantee that on their own.
 
-`Requirement` và mapping trong ví dụ là cấu hình cố định do server quản lý. Nếu cấu hình được nạp từ bên ngoài, cần validation về tập profile, thời lượng không âm, nguồn tin cậy và phiên bản trước khi đưa vào sử dụng.
+`Requirement` and mappings in the example are static server-managed configurations. If configurations are loaded externally, validate profile sets, non-negative durations, trusted sources, and versions before use.
 
-## 11. Step-up authentication đúng phạm vi
+## 11. Properly scoped step-up authentication
 
-Step-up là yêu cầu đáp ứng ngữ cảnh phù hợp hơn cho hành động, chẳng hạn dùng profile mạnh hơn hoặc xác thực mới hơn. Nó không nhất thiết đồng nghĩa “thêm một OTP” trong mọi tình huống.
+Step-up is requesting a stronger or fresher authentication context suitable for an action, such as a stronger profile or fresher authentication. It does not necessarily mean "add an OTP" in every scenario.
 
-Một luồng ứng dụng có thể là:
+An application flow can be:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant RP as Ứng dụng
-    participant IdP as Nhà cung cấp danh tính
-    participant P as Chính sách
+    participant U as User
+    participant RP as Application
+    participant IdP as Identity Provider
+    participant P as Policy
 
-    U->>RP: Yêu cầu hành động nhạy cảm
-    RP->>P: Quyền, tài nguyên và context hiện tại
-    P-->>RP: Cần step-up
-    RP->>IdP: Yêu cầu ngữ cảnh và độ mới phù hợp
-    IdP->>U: Thực hiện xác thực cần thiết
-    IdP-->>RP: Kết quả xác thực
-    RP->>RP: Kiểm tra kết quả và ràng buộc giao dịch
-    RP->>P: Đánh giá lại toàn bộ điều kiện
-    P-->>RP: Cho phép hoặc từ chối
+    U->>RP: Request sensitive action
+    RP->>P: Permissions, resource, and current context
+    P-->>RP: Step-up required
+    RP->>IdP: Request appropriate context and freshness
+    IdP->>U: Perform required authentication
+    IdP-->>RP: Authentication result
+    RP->>RP: Verify result and transaction binding
+    RP->>P: Re-evaluate all conditions
+    P-->>RP: Allow or deny
 ```
 
-Ứng dụng không thực hiện thay đổi nhạy cảm trước rồi mới hỏi thêm xác thực.
+The application does not perform the sensitive change first and ask for more authentication afterward.
 
-Kết quả trở về phải liên quan đúng yêu cầu step-up ban đầu và đúng tài khoản. Nếu người dùng chọn một tài khoản khác tại IdP, không lấy kết quả đó để nâng assurance cho tài khoản đang mở trước đó.
+The returned result must correspond to the original step-up request and the exact account. If the user selects a different account at the IdP, never use that result to elevate assurance on the previously open account.
 
-Các ràng buộc cần thiết có thể gồm phiên cha, tài khoản, tenant, yêu cầu đang chờ, thời hạn và các tham số chống giả mạo luồng theo giao thức. Một số hành động còn cần ràng buộc nội dung giao dịch; đăng nhập mạnh không tự xác nhận mọi giá trị mà client gửi sau đó.
+Necessary bindings can include parent session, account, tenant, pending request, expiration, and protocol anti-forgery parameters. Some actions also need transaction-content binding; a strong login does not automatically confirm every parameter the client submits later.
 
-Trong OAuth, RFC 9470 định nghĩa challenge `insufficient_user_authentication` và các tham số như `acr_values`, `max_age` để truyền yêu cầu xác thực của resource server. [RFC 9470, §3–5](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
+In OAuth, RFC 9470 defines the `insufficient_user_authentication` challenge and parameters such as `acr_values` and `max_age` to convey the resource server's authentication requirements. [RFC 9470, §3–5](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
 
-Ví dụ challenge cho một hệ thống hỗ trợ giao thức ấy:
+Example challenge for a system supporting that protocol:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="urn:example:auth:mfa-policy:v2", max_age="300"
 ```
 
-Giá trị `acr` và 300 giây là lựa chọn minh họa. Client cần nhận biết giao thức và đưa người dùng qua quy trình phù hợp; không thể chỉ sửa token hoặc retry request cũ để đáp ứng yêu cầu.
+The `acr` value and 300 seconds are illustrative choices. Clients must recognize the protocol and guide the user through the right flow; they cannot simply edit tokens or retry the old request to satisfy the requirement.
 
-Việc gửi yêu cầu ngữ cảnh không thay việc kiểm tra kết quả nhận về. Nếu nguồn không hỗ trợ hoặc không trả một kết quả được chấp nhận, ứng dụng không tự coi việc redirect thành công là đủ.
+Sending a context request does not replace checking the returned result. If the source does not support it or does not return an accepted outcome, the application does not treat a successful redirect as enough.
 
-Sau step-up, đánh giá lại quyền và trạng thái tài nguyên. Người dùng có thể đã bị gỡ quyền trong thời gian xác thực; kết quả mới không làm sống lại quyền đã bị thu hồi.
+After step-up, re-evaluate permissions and resource state. The user may have lost permissions during authentication; a fresh result does not resurrect revoked rights.
 
-## 12. Ai được ghi assurance attribute?
+## 12. Who may write assurance attributes?
 
-Tên hiển thị có thể do người dùng tự sửa, nhưng thuộc tính dùng làm bằng chứng tin cậy cần có đường ghi riêng.
+Display names may be user-editable, yet attributes serving as trust evidence need separate write paths.
 
-Ví dụ một request cập nhật hồ sơ không được phép chứa:
+Example of a profile-update request that must not permit:
 
 ```json
 {
@@ -600,99 +600,99 @@ Ví dụ một request cập nhật hồ sơ không được phép chứa:
 }
 ```
 
-Client tự gửi các giá trị trên không tạo ra bằng chứng. Nếu API deserialize toàn bộ object rồi ghi vào entity, một thao tác sửa hồ sơ có thể trở thành nâng mức tin cậy trái phép.
+Clients sending those values do not generate evidence. If the API deserializes the whole object and saves it to the entity, a profile edit becomes unauthorized trust elevation.
 
-Quyền ghi nên đi theo trách nhiệm:
+Write permissions should follow responsibility:
 
-| Thành phần | Dữ liệu có thể tạo hoặc cập nhật theo hợp đồng |
+| Component | Data it may create or update per contract |
 | --- | --- |
-| Dịch vụ profile | Thuộc tính tự quản lý trong phạm vi được phép |
-| Dịch vụ proofing | Kết quả proofing, nguồn và tham chiếu bằng chứng |
-| Adapter xác thực | Context được xác minh và gắn với sự kiện, phiên |
-| Quản trị trust mapping | Quan hệ giữa nguồn, profile ngoài và chính sách nội bộ |
-| Policy engine | Kết quả đánh giá yêu cầu của hành động |
-| Audit service | Bản ghi sự kiện và quyết định theo quyền được cấp |
+| Profile service | Self-managed attributes within allowed scope |
+| Proofing service | Proofing results, sources, and evidence references |
+| Authentication adapter | Verified context bound to event and session |
+| Trust mapping admin | Relationships among sources, external profiles, and internal policies |
+| Policy engine | Evaluation results of action requirements |
+| Audit service | Event and decision records per granted permissions |
 
-Đây là phân chia logic; hệ thống nhỏ có thể triển khai nhiều trách nhiệm trong một dịch vụ, nhưng vẫn cần bảo vệ đường ghi.
+This is a logical separation; small systems may implement several responsibilities in one service while still protecting write paths.
 
-Một tenant admin được quản lý người dùng không mặc nhiên có quyền khai rằng mọi người dùng đạt một mức proofing hoặc authentication assurance. Nếu có quy trình override hoặc ngoại lệ, phải ghi rõ đó là ngoại lệ chính sách, có phạm vi và thời hạn; không sửa lịch sử thành “người dùng đã xác thực mạnh” khi việc đó chưa xảy ra.
+A tenant admin allowed to manage users does not implicitly hold authority to declare every user meets a proofing or authentication assurance level. If an override or exception workflow exists, record it explicitly as a scoped, time-limited policy exception; never forge history saying "user authenticated strongly" when that never happened.
 
-Tương tự, một field từ directory chỉ được dùng theo ngữ nghĩa đã thỏa thuận. Không lấy cột “VIP” hoặc “verified employee” rồi đổi tên thành `AAL3`.
+Similarly, a field from a directory may only be used under agreed semantics. Never take a "VIP" or "verified employee" column and rename it `AAL3`.
 
-## 13. Vòng đời: thu hồi, khôi phục và thay đổi chính sách
+## 13. Lifecycle: revocation, recovery, and policy changes
 
-Assurance không phải một huy hiệu được cấp một lần rồi tồn tại vĩnh viễn.
+Assurance is not a badge granted once and kept forever.
 
-### 13.1. Thu hồi bằng chứng hoặc phương thức xác thực
+### 13.1. Revoking evidence or authentication methods
 
-Khi phát hiện bằng chứng proofing sai, cần có cách vô hiệu hóa hoặc thay thế kết luận liên quan. Lịch sử vẫn phải cho biết kết quả cũ từng tồn tại và khi nào không còn được chấp nhận.
+When proofing evidence is found false, there must be a way to invalidate or replace the associated conclusion. History must still show the old result once existed and when it stopped being accepted.
 
-Khi một authenticator bị mất hoặc bị thu hồi, cần xác định tác động đến các context và phiên liên quan theo chính sách. Xóa một bản ghi thiết bị nhưng để cache quyết định nhạy cảm tiếp tục có hiệu lực vô hạn không giải quyết được vòng đời.
+When an authenticator is lost or revoked, determine the impact on related contexts and sessions per policy. Deleting a device record while letting sensitive decision caches stay valid indefinitely does not complete lifecycle management.
 
-Không nhất thiết mọi sự kiện đều hủy mọi phiên; yêu cầu phụ thuộc mô hình đe dọa và chính sách. Điều cần thiết là hệ thống có quy tắc rõ ràng và thực thi được.
+Not every event must destroy every session; requirements depend on threat models and policies. What is needed are clear, enforceable rules.
 
-### 13.2. Khôi phục tài khoản không tự giữ mức cũ
+### 13.2. Account recovery does not preserve old levels automatically
 
-Một tài khoản từng dùng phương thức mạnh nhưng vừa được khôi phục qua một quy trình khác không được tự động có context mạnh mới chỉ vì hồ sơ vẫn ghi “đã bật MFA”.
+An account that previously used strong methods but was just recovered via another flow must not automatically get a new strong context simply because the profile still says "MFA enabled."
 
-Luồng recovery cần xác định mức tin cậy được thiết lập, thao tác nào được phép ngay, khi nào cần xác thực lại hoặc tái ràng buộc authenticator. Không lấy assurance trước khi recovery để bỏ qua kiểm tra cho thay đổi sau recovery.
+Recovery flows must define what trust level is established, which actions are permitted immediately, and when re-authentication or authenticator re-binding is required. Do not take pre-recovery assurance to skip checks on post-recovery changes.
 
-Một mốc thời gian mới từ luồng khôi phục cũng không tự tương đương thời điểm hoàn thành profile xác thực mà hành động yêu cầu.
+A new timestamp from a recovery flow is also not automatically equivalent to the completion time of the authentication profile required by an action.
 
-### 13.3. Thay đổi profile hoặc mapping
+### 13.3. Profile or mapping changes
 
-Nếu IdP thay đổi cách thực thi một lớp `acr`, RP cần xem lại mapping. Cùng một chuỗi tên không bảo đảm rằng implementation hoặc các thỏa thuận chưa thay đổi.
+If an IdP changes how it implements an `acr` class, the RP must review its mapping. Keeping the same string name does not guarantee implementation or agreements have not changed.
 
-Khi cập nhật mapping, cần quản lý phiên bản và quyết định context được tạo dưới phiên bản cũ còn được chấp nhận không. Một lựa chọn là buộc đánh giá lại hoặc xác thực lại cho những hành động bị ảnh hưởng.
+When updating mappings, manage versions and decide whether contexts created under the old version remain acceptable. One option is forcing re-evaluation or re-authentication for affected actions.
 
-Không nâng hàng loạt context cũ lên một profile mới chỉ vì tên profile được đổi. Việc thay đổi chính sách và việc có thêm bằng chứng là hai sự kiện khác nhau.
+Do not bulk-upgrade old contexts to a new profile just because the profile was renamed. Changing policy and obtaining fresh evidence are two distinct events.
 
-### 13.4. Khóa tài khoản vẫn có hiệu lực riêng
+### 13.4. Account locking remains independently effective
 
-Assurance mạnh không vượt qua trạng thái `DISABLED` hoặc một quyết định từ chối của chính sách. Một admin bị khóa tài khoản không được tiếp tục quản trị nhờ còn một assertion mạnh chưa hết hạn.
+Strong assurance does not override a `DISABLED` state or a policy deny decision. A disabled admin must not keep administering simply because an unexpired strong assertion remains.
 
-Subject identifier có thể giữ nguyên để truy vết; điều kiện truy cập phải phản ánh trạng thái hiện tại.
+Subject identifiers can remain unchanged for tracing; access conditions must reflect current status.
 
-## 14. Cache và đồng bộ trong hệ thống phân tán
+## 14. Caching and synchronization in distributed systems
 
-Nếu mọi service chỉ cache:
+If every service caches only:
 
 ```text
 subject S1 -> assurance HIGH
 ```
 
-hệ thống sẽ làm mất phạm vi phiên, nguồn, tuổi bằng chứng và phiên bản chính sách.
+the system loses session scope, source, evidence age, and policy version.
 
-Một context cache có thể cần những thông tin sau:
+A context cache may need the following information:
 
 ```text
 subject_id
-session_id hoặc authentication_event_id
-issuer và phạm vi tenant/RP
-profile được chấp nhận
+session_id or authentication_event_id
+issuer and tenant/RP scope
+accepted profile
 authenticated_at
 valid_until
 mapping_version
-trạng thái thu hồi hoặc phiên bản context
+revocation status or context version
 ```
 
-Đây không phải danh sách field bắt buộc cho mọi cache. Cần chọn theo dữ liệu đang cache: bằng chứng xác thực, kết quả mapping hay quyết định cho một tài nguyên cụ thể.
+This is not a mandatory field list for every cache. Choose according to what is cached: authentication evidence, mapping results, or decisions for a specific resource.
 
-Cache quyết định `ALLOW` còn cần xét action, resource, quyền hiện hành và policy version. Không dùng một kết quả cho hành động đọc để cho phép thay đổi đặc quyền.
+Caching an `ALLOW` decision also requires tracking action, resource, current permissions, and policy version. Do not reuse a read-action outcome to permit privilege changes.
 
-TTL cần gắn với các giới hạn liên quan. Nếu quyết định đòi xác thực trong năm phút, không cache `ALLOW` một giờ mà bỏ qua thời điểm bằng chứng sẽ quá cũ. Khi cùng context được dùng cho nhiều hành động có ngưỡng khác nhau, đánh giá freshness theo từng hành động.
+TTLs must match related bounds. If a decision requires authentication within five minutes, do not cache `ALLOW` for an hour and overlook when the evidence becomes too stale. When the same context serves multiple actions with different thresholds, evaluate freshness per action.
 
-Thu hồi cần cơ chế truyền đến nơi ra quyết định: kiểm tra trạng thái hiện hành, sự kiện invalidation hoặc cơ chế đã thiết kế khác. TTL ngắn có thể giới hạn độ trễ nhưng không tự bảo đảm thu hồi tức thì.
+Revocation needs a propagation mechanism to decision points: checking current state, invalidation events, or another designed mechanism. Short TTLs bound lag, yet do not guarantee instant revocation on their own.
 
-Nếu nguồn trạng thái không truy cập được, hành vi phải được xác định theo chính sách của hành động. Với hành động yêu cầu bằng chứng chắc chắn còn hiệu lực, không lấy lỗi kết nối làm lý do tự mặc định bằng chứng vẫn đủ mạnh.
+If the state source is unreachable, behavior must follow the action's policy. For actions requiring confirmed valid evidence, never use a connection error as a reason to assume evidence remains strong enough.
 
-Việc hạ hoặc thu hồi context ở một service phải được các đường thực hiện tác vụ nhạy cảm tôn trọng; chỉ cập nhật badge trên UI là chưa đủ.
+Downgrading or revoking a context in one service must be respected by paths executing sensitive tasks; updating a badge on the UI alone is insufficient.
 
-## 15. Kiểm toán: vì sao quyết định được đưa ra?
+## 15. Auditing: why was the decision made?
 
-Một bản ghi chỉ có `assurance = 2` thường không đủ giải thích vì sao hệ thống cho phép hoặc yêu cầu xác thực lại.
+A record containing only `assurance = 2` usually cannot explain why the system allowed access or requested re-authentication.
 
-Ví dụ sự kiện quyết định nội bộ:
+Example internal decision event:
 
 ```json
 {
@@ -712,105 +712,105 @@ Ví dụ sự kiện quyết định nội bộ:
 }
 ```
 
-Sự kiện minh họa cho thấy context có profile phù hợp nhưng sự kiện xác thực đã cách 600 giây, vượt ngưỡng 300 giây.
+The illustrative event shows the context had a matching profile, yet the authentication event was 600 seconds old, exceeding the 300-second threshold.
 
-Tham chiếu sự kiện và policy version giúp phân biệt lỗi nguồn, sai mapping, thiếu quyền và bằng chứng quá cũ. Trong vận hành, correlation ID hoặc tham chiếu nội bộ phù hợp còn giúp nối các bước mà không phải đưa bearer token vào log.
+Event references and policy versions help distinguish source failures, mapping mistakes, missing permissions, and stale evidence. In operations, correlation IDs or suitable internal references also link steps without putting bearer tokens into logs.
 
-Không ghi mật khẩu, OTP, token dùng được, private key hoặc toàn bộ hồ sơ proofing để giải thích một quyết định. Thông tin phương thức xác thực cũng cần quyền đọc thích hợp; không nhất thiết mọi người xem lịch sử hoạt động được biết người dùng đã sử dụng loại authenticator nào.
+Do not log passwords, OTPs, usable tokens, private keys, or full proofing dossiers to explain a decision. Authentication method details also need appropriate read permissions; not everyone viewing activity history needs to see which authenticator type a user used.
 
-Nếu một nhân viên phê duyệt ngoại lệ, cần ghi actor thực sự, điều kiện ngoại lệ và thời hạn. Không biến một lần phê duyệt thủ công thành bằng chứng giả về một sự kiện xác thực.
+If a staff member approves an exception, record the actual actor, exception conditions, and expiration. Never turn a manual approval into fake evidence of an authentication event.
 
-## 16. Assurance cho workload và tín hiệu rủi ro
+## 16. Assurance for workloads and risk signals
 
-Các khái niệm về chủ thể và nguồn tin cậy còn áp dụng cho workload, nhưng không nên sao chép máy móc các profile dành cho con người.
+Concepts of subjects and trusted sources also apply to workloads, yet human-oriented profiles should not be copied mechanically.
 
-Một workload có thể có bằng chứng về môi trường chạy, nguồn cấp credential hoặc trạng thái thiết bị. Muốn sử dụng chúng, cần một framework và cơ chế xác minh riêng với phạm vi rõ ràng. Một chứng thư mTLS hoặc một nhãn “managed” không tự có nghĩa workload đạt một IAL hay AAL của quy trình người dùng.
+A workload may have evidence of its runtime environment, credential issuer, or device state. Using them requires a separate framework and verification mechanism with clear scope. An mTLS certificate or a "managed" label does not automatically mean a workload meets an IAL or AAL from human workflows.
 
-Cũng không coi hai secret cấu hình trong cùng môi trường là hai yếu tố độc lập chỉ vì chúng có hai tên khác nhau.
+Nor should two configuration secrets in the same environment be treated as two independent factors merely because they have different names.
 
-Đối với người dùng, tín hiệu như thiết bị quen thuộc hoặc địa chỉ mạng có thể tác động đến yêu cầu hành động. Tuy nhiên, một điểm rủi ro thấp không tự tạo bằng chứng mà profile xác thực yêu cầu.
+For users, signals like a familiar device or network address can affect action requirements. However, a low risk score does not generate the evidence required by an authentication profile.
 
 ```text
-Có thể:
-  thiết bị lạ -> yêu cầu context phù hợp hơn hoặc từ chối theo chính sách.
+Possible:
+  unfamiliar device -> require stronger context or deny per policy.
 
-Không tự suy ra:
-  thiết bị quen thuộc -> coi như đã dùng authenticator còn thiếu.
+Never infer:
+  familiar device -> treat as if missing authenticator were used.
 ```
 
-Nếu sản phẩm có cơ chế xác thực thích ứng, cần mô tả chính xác cách tín hiệu được sử dụng và cách kiểm soát thay đổi. Không ghi một số “confidence” không có nguồn gốc rồi so sánh trực tiếp với một mức assurance có định nghĩa khác.
+If a product has adaptive authentication, specify exactly how signals are used and how changes are controlled. Never record an unprovenanced "confidence" score and compare it directly against a differently defined assurance level.
 
-## 17. Các lỗi thường gặp
+## 17. Common mistakes
 
-| Lỗi | Điều bị nhầm | Cách thiết kế phù hợp hơn |
+| Mistake | What was confused | More suitable design |
 | --- | --- | --- |
-| Dùng `mfa_enrolled` để cho phép tác vụ nhạy cảm | Cấu hình tài khoản với sự kiện của phiên | Đánh giá context hiện tại |
-| Lấy assurance mạnh nhất từng có | Lịch sử với bằng chứng cho request hiện tại | Gắn kết quả với phiên và sự kiện |
-| Dùng `amr.length >= 2` như AAL2 | Số phương thức với yêu cầu của framework | Mapping có thẩm quyền và kiểm chứng profile |
-| Dùng `iat` làm thời gian xác thực | Phát hành token với thực hiện xác thực | Dùng mốc đúng ngữ nghĩa |
-| Tin mọi `acr = high` | Chuỗi tên với profile có namespace | Mapping theo nguồn và phạm vi |
-| Token có chữ ký thì chấp nhận mọi mức | Nguồn khẳng định với mức nguồn được phép khẳng định | Kiểm tra trust contract |
-| Gắn một số chung cho IAL, AAL, FAL | Ba chiều khác nhau | Giữ dimension và framework rõ ràng |
-| Cho người dùng sửa field assurance | Thuộc tính tự khai với bằng chứng | Tách đường ghi có thẩm quyền |
-| Xác thực mạnh là đủ quyền | Assurance với authorization | Kiểm tra cả quyền và bằng chứng |
-| Step-up ở phiên A rồi nâng phiên B | Cùng tài khoản với cùng ngữ cảnh | Ràng buộc phiên và giao dịch |
-| Nguồn lỗi thì mặc định mức cao | Thiếu bằng chứng với bằng chứng hợp lệ | Xử lý thiếu dữ liệu theo chính sách |
-| Profile đổi tên là nâng context cũ | Thay cấu hình với có thêm bằng chứng | Quản lý version và đánh giá lại |
+| Using `mfa_enrolled` to allow sensitive actions | Account config with session event | Evaluate current session context |
+| Taking the strongest assurance ever seen | History with evidence for current request | Bind results to session and event |
+| Treating `amr.length >= 2` as AAL2 | Method count with framework requirements | Authoritative mapping and profile validation |
+| Using `iat` as authentication time | Token issuance with authentication event | Use the semantically right timestamp |
+| Trusting any `acr = high` | String name with namespaced profile | Map by source and scope |
+| Signed token means all levels accepted | Claim issuer with levels issuer may assert | Enforce trust contract |
+| Assigning one shared number to IAL, AAL, FAL | Three distinct dimensions | Keep dimensions and frameworks explicit |
+| Letting users edit assurance fields | Self-declared attributes with evidence | Separate authoritative write paths |
+| Strong auth equals sufficient permission | Assurance with authorization | Check both permissions and evidence |
+| Step-up on session A elevates session B | Same account with same context | Bind session and transaction |
+| Source errors default to high level | Missing evidence with valid evidence | Handle missing data per policy |
+| Renaming profile upgrades old contexts | Config change with fresh evidence | Version mappings and re-evaluate |
 
-## 18. Tình huống tự luyện
+## 18. Practice scenarios
 
-### Tình huống A: bật MFA nhưng đăng nhập cơ bản
+### Scenario A: MFA enabled, yet basic login
 
-Tài khoản có đăng ký MFA, nhưng phiên hiện tại chỉ đi qua quy trình cơ bản. Người dùng muốn đổi địa chỉ dùng để khôi phục.
+An account has enrolled MFA, yet the current session only went through a basic flow. The user wants to change the recovery address.
 
-**Kết quả mong muốn:** kiểm tra context của phiên, không chỉ cờ đăng ký. Nếu hành động yêu cầu profile khác hoặc xác thực mới hơn, thực hiện step-up và đánh giá lại trước khi thay đổi.
+**Expected outcome:** check session context, not only enrollment flags. If the action requires a different profile or fresher authentication, perform step-up and re-evaluate before making the change.
 
-### Tình huống B: token vừa refresh
+### Scenario B: freshly refreshed token
 
-Token mới được cấp cách đây một phút, còn sự kiện xác thực của context diễn ra từ hai giờ trước. Hành động đòi hỏi bằng chứng trong năm phút.
+A new token was issued one minute ago, while the context's authentication event occurred two hours ago. The action requires evidence within five minutes.
 
-**Kết quả mong muốn:** context chưa đủ mới. Refresh không tự đáp ứng yêu cầu xác thực lại; dùng mốc thực sự của sự kiện xác thực.
+**Expected outcome:** context is not fresh enough. Refreshing does not satisfy re-authentication; use the actual timestamp of the authentication event.
 
-### Tình huống C: hai IdP có cùng chuỗi acr
+### Scenario C: two IdPs with the same acr string
 
-IdP A và IdP B đều phát hành `acr = high`, nhưng chỉ A có trust mapping được phê duyệt cho tenant.
+IdP A and IdP B both issue `acr = high`, yet only A has an approved trust mapping for the tenant.
 
-**Kết quả mong muốn:** không áp dụng mapping của A cho B. Thiếu nguồn hoặc profile được chấp nhận là vấn đề tin cậy, không phải thiếu một phép so sánh số.
+**Expected outcome:** do not apply A's mapping to B. Missing an accepted source or profile is a trust issue, not a missing numeric comparison.
 
-### Tình huống D: học viên xác thực rất mạnh
+### Scenario D: student authenticates very strongly
 
-Học viên hoàn thành profile mạnh nhất của ứng dụng rồi gọi API xuất bảng điểm của toàn lớp.
+A student completes the application's strongest profile and calls the API to export the entire class gradebook.
 
-**Kết quả mong muốn:** từ chối do không có quyền nghiệp vụ. Assurance mạnh không biến học viên thành giảng viên hay quản trị viên.
+**Expected outcome:** deny due to lack of business permission. Strong assurance does not turn a student into an instructor or administrator.
 
-### Tình huống E: hai phiên của cùng chủ thể
+### Scenario E: two sessions of the same subject
 
-Laptop và điện thoại cùng thuộc S1. Người dùng vừa step-up trên laptop, sau đó thực hiện thao tác nhạy cảm trên điện thoại.
+Laptop and phone both belong to S1. The user steps up on the laptop, then performs a sensitive operation on the phone.
 
-**Kết quả mong muốn:** đánh giá context của điện thoại. Không dùng kết quả của laptop nếu hệ thống chưa có một cơ chế chuyển hoặc ràng buộc bằng chứng được định nghĩa rõ ràng.
+**Expected outcome:** evaluate the phone's context. Do not use the laptop's result unless the system has a clearly defined evidence-transfer or binding mechanism.
 
-### Tình huống F: mất claim thời gian
+### Scenario F: missing time claim
 
-Một issuer có mapping hợp lệ trả profile được chấp nhận nhưng không có thời điểm cần thiết cho điều kiện freshness.
+An issuer with a valid mapping returns an accepted profile without the timestamp needed for freshness checks.
 
-**Kết quả mong muốn:** không mặc định thời gian hiện tại. Chuyển sang quy trình lấy bằng chứng có đủ ngữ cảnh hoặc từ chối hành động theo chính sách; tránh lặp step-up vô hạn khi nguồn không hỗ trợ.
+**Expected outcome:** do not default to current time. Route to a workflow obtaining sufficient context or deny the action per policy; avoid infinite step-up loops when the source lacks support.
 
-### Tình huống G: bằng chứng proofing bị thu hồi
+### Scenario G: proofing evidence revoked
 
-Kết quả proofing từng được chấp nhận nay bị nguồn có thẩm quyền thu hồi. Một service vẫn giữ bản cache cũ.
+A previously accepted proofing result is revoked by the authoritative source. One service still holds a stale cache entry.
 
-**Kết quả mong muốn:** cơ chế invalidation hoặc kiểm tra phiên bản phải làm quyết định hiện tại phản ánh việc thu hồi trong giới hạn đã cam kết. Lịch sử cũ được giữ để giải thích, không dùng nó như bằng chứng còn hiệu lực.
+**Expected outcome:** invalidation mechanisms or version checks must make current decisions reflect the revocation within committed bounds. Old history is kept for explanation, never used as still-valid evidence.
 
-### Tình huống H: quản trị viên tự nâng thuộc tính
+### Scenario H: administrator self-elevates attributes
 
-Tenant admin cập nhật hồ sơ người dùng và gửi thêm `assuranceLevel = 3`.
+A tenant admin updates a user profile and includes `assuranceLevel = 3`.
 
-**Kết quả mong muốn:** API không ghi field ngoài quyền của thao tác. Nếu có quy trình phê duyệt đặc biệt, nó phải tạo loại bằng chứng hoặc ngoại lệ riêng có nguồn và phạm vi, không giả lập một sự kiện xác thực chưa xảy ra.
+**Expected outcome:** the API does not write fields outside the operation's authority. If a special approval workflow exists, it must produce a distinct evidence or exception record with source and scope, never faking an authentication event that did not happen.
 
-## 19. Áp dụng vào thiết kế IAM
+## 19. Applying to IAM design
 
-Khi thêm một assurance attribute, hãy trả lời được: thuộc tính nói về quy trình nào, thuộc framework và phiên bản nào, ai khẳng định, ai có quyền ghi, bằng chứng gắn với chủ thể và context nào, điều gì làm nó quá cũ hoặc bị thu hồi.
+When adding an assurance attribute, be able to answer: which process does it describe, which framework and version does it belong to, who asserts it, who has write rights, which subject and context does the evidence bind to, and what makes it too stale or revoked?
 
-Khi dùng thuộc tính trong policy, hãy xác định hành động yêu cầu gì, nguồn nào được tin cậy, cách mapping được quản lý, bằng chứng thiếu được xử lý thế nào và authorization có được kiểm tra độc lập hay không.
+When using the attribute in policy, specify what the action requires, which sources are trusted, how mappings are managed, how missing evidence is handled, and whether authorization is checked independently.
 
-Một mã chủ thể ổn định cho biết đang nói đến tài khoản nào. Assurance bổ sung điều kiện về bằng chứng và quy trình đang được chấp nhận. Quyết định truy cập chỉ đáng tin cậy khi hai phần ấy được ràng buộc đúng phạm vi, đúng thời điểm và đúng chính sách.
+A stable subject identifier tells which account is referenced. Assurance adds requirements on accepted evidence and processes. Access decisions are trustworthy only when both parts are bound to the right scope, right time, and right policy.

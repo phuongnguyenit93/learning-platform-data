@@ -1,46 +1,46 @@
-# Shared service account: khi nhiều bên dùng chung tài khoản dịch vụ
+# Shared Service Accounts: When Multiple Parties Share a Service Account
 
-Một service account giúp phần mềm truy cập tài nguyên bằng danh tính dành cho máy. Khi nhiều ứng dụng, script hoặc nhóm người cùng sử dụng tài khoản đó, việc tạo ít tài khoản có thể thuận tiện lúc đầu, nhưng ranh giới quyền, trách nhiệm và xử lý sự cố dễ bị trộn lẫn.
+A service account lets software access resources using a machine identity. When multiple applications, scripts, or teams use that same account, creating fewer accounts may feel convenient initially, yet permission boundaries, accountability, and incident response easily get muddled.
 
-**Shared service account** là tài khoản dịch vụ được nhiều bên sử dụng. Để đánh giá có phù hợp hay không, cần xác định những bên đó có thật sự là cùng một workload với cùng mục đích và quyền hay là các workload độc lập đang bị gộp vào một danh tính.
+A **shared service account** is a service account used by multiple parties. To assess whether it is appropriate, determine whether those parties genuinely belong to the same workload with the same purpose and permissions, or are independent workloads merged into one identity.
 
-Bài học này tập trung vào tác động của việc dùng chung đối với nguyên tắc ít quyền nhất, khả năng truy vết, vòng đời credential và kế hoạch tách tài khoản mà vẫn duy trì hoạt động của dịch vụ.
+This lesson focuses on how sharing affects least privilege, traceability, credential lifecycles, and plans to split accounts while keeping services operational.
 
-## 1. “Dùng chung” có nhiều hình thức
+## 1. "Sharing" Takes Multiple Forms
 
-Không thể kết luận chỉ bằng số lượng tiến trình đang sử dụng một tài khoản. Cần xem mục đích, môi trường, mức tin cậy, vòng đời và cách cấp credential.
+One cannot judge solely by the number of processes using an account. One must inspect purpose, environment, trust level, lifecycle, and credential issuance.
 
-| Trường hợp | Điều đang được chia sẻ | Điểm cần đánh giá |
+| Case | What is being shared | Points to evaluate |
 | --- | --- | --- |
-| Nhiều replica của cùng một dịch vụ production | Một danh tính logic cho cùng workload | Các replica có cùng quyền không, có cần phân biệt instance không và credential được cấp thế nào |
-| Ứng dụng báo cáo, tác vụ thanh toán và công cụ backup | Một principal giữa các workload độc lập | Quyền bị gộp, khó thu hồi riêng và tăng phạm vi ảnh hưởng |
-| Production và môi trường thử nghiệm | Danh tính qua hai môi trường | Môi trường ít được bảo vệ có thể trở thành đường vào tài nguyên production |
-| Nhiều kỹ sư giữ cùng một khóa dịch vụ | Credential có thể sử dụng để mạo danh dịch vụ | Khó xác định ai dùng khóa, khó thu hồi theo từng người |
-| Một broker được nhiều ứng dụng gọi | Một dịch vụ trung gian có danh tính riêng | Broker có xác thực từng caller và giới hạn từng thao tác hay chỉ chuyển tiếp quyền rộng |
+| Multiple replicas of the same production service | One logical identity for the same workload | Do replicas share permissions, is instance distinction needed, and how are credentials issued |
+| Reporting app, payment job, and backup tool | One principal across independent workloads | Permissions accumulate, hard to revoke individually, and blast radius expands |
+| Production and testing environments | Identity across two environments | Less-protected environment can become an entry point into production resources |
+| Multiple engineers holding the same service key | Credential usable to impersonate the service | Hard to tell who used the key; hard to revoke per person |
+| A broker called by multiple apps | An intermediary service with its own identity | Does the broker authenticate each caller and restrict operations, or merely forward broad access |
 
-### 1.1. Nhiều replica không nhất thiết là chia sẻ sai ranh giới
+### 1.1. Multiple replicas are not necessarily mis-scoped sharing
 
-Mười replica của `inventory-api` có thể cùng đại diện cho một dịch vụ, được vận hành bởi cùng nhóm và cần cùng tập quyền. Một danh tính dịch vụ ổn định có thể phù hợp với mô hình đó.
+Ten replicas of `inventory-api` may jointly represent one service, operated by the same team, requiring the same permission set. A stable service identity can fit that model.
 
-Tuy nhiên, dùng chung danh tính logic không bắt buộc phải sao chép một private key lâu dài vào cả mười replica. Nền tảng có thể cấp credential riêng, ngắn hạn cho từng phiên chạy nhưng vẫn ánh xạ về cùng principal được cấp quyền. Khả năng này phụ thuộc cơ chế workload identity đang dùng.
+However, sharing a logical identity does not require copying a long-lived private key into all ten replicas. The platform may issue distinct, short-lived credentials per execution instance that still map to the same authorized principal. This capability depends on the workload identity mechanism in use.
 
-Nếu cần cô lập quyền hoặc kiểm toán đến từng instance, một principal chung có thể chưa đủ. Cần quyết định mức định danh theo yêu cầu thực tế, thay vì mặc định mỗi tiến trình phải có một tài khoản hoặc mọi tiến trình đều nên dùng cùng tài khoản.
+If per-instance permission isolation or auditing is required, a shared principal may be insufficient. Decide identity granularity from real requirements, rather than assuming every process needs its own account or all processes should share one.
 
-### 1.2. Cùng nhóm vận hành chưa có nghĩa là cùng workload
+### 1.2. Same operating team does not mean same workload
 
-Hai ứng dụng do một nhóm quản lý vẫn có thể xử lý dữ liệu khác nhau, triển khai ở môi trường khác nhau và có vòng đời độc lập. Tách tài khoản theo ranh giới ứng dụng hoặc tác vụ giúp kiểm soát quyền và thu hồi độc lập ngay cả khi owner là cùng một nhóm.
+Two applications managed by one team can still process different data, run in different environments, and have independent lifecycles. Separating accounts by application or task boundary supports independent permission control and revocation even when the owner is the same team.
 
-## 2. Rủi ro quyền bị gộp
+## 2. The Risk of Accumulated Permissions
 
-Giả sử ba workload có nhu cầu khác nhau:
+Suppose three workloads have different needs:
 
-| Workload | Nhu cầu thực tế |
+| Workload | Actual need |
 | --- | --- |
-| `report-reader` | Đọc một view báo cáo |
-| `payment-scheduler` | Tạo lệnh thanh toán trong phạm vi được duyệt |
-| `backup-restorer` | Đọc và giải mã một tập backup phục vụ khôi phục |
+| `report-reader` | Read one reporting view |
+| `payment-scheduler` | Create payment orders within approved scope |
+| `backup-restorer` | Read and decrypt a backup set for recovery |
 
-Nếu cả ba xác thực bằng `svc-automation-shared`, tài khoản này có thể phải được cấp tất cả các quyền trên. Trong mô hình đơn giản không có điều kiện hoặc deny bổ sung, tập quyền được cấp sẽ có dạng:
+If all three authenticate as `svc-automation-shared`, that account may have to be granted all of the permissions above. In a simple model without extra conditions or denies, the granted permission set takes the form:
 
 ```text
 Permissions(shared)
@@ -49,205 +49,205 @@ Permissions(shared)
     ∪ Permissions(backup-restorer)
 ```
 
-Bên nhận chỉ thấy principal chung thì không thể tự biết yêu cầu hiện tại đến từ ứng dụng nào để áp dụng một tập quyền riêng. Nếu credential dùng chung cho phép thực hiện toàn bộ các quyền đó, kẻ kiểm soát ứng dụng báo cáo có thể thử sử dụng cả quyền thanh toán hoặc quyền backup.
+Receivers seeing only the shared principal cannot tell on their own which application sent the current request in order to apply a distinct permission set. If the shared credential enables exercising all of those permissions, an attacker controlling the reporting app could try invoking payment or backup permissions as well.
 
-Điều kiện cấp quyền, audience, phạm vi token hoặc một điểm thực thi độc lập có thể làm hẹp quyền trong một số thiết kế. Nhưng sự giới hạn phải được hệ thống thực sự kiểm tra, không thể chỉ dựa vào quy ước “ứng dụng báo cáo sẽ chỉ gọi API báo cáo”.
+Grant conditions, audience, token scopes, or an independent enforcement point can narrow permissions in some designs. Yet the restriction must actually be enforced by the system, not rely on a convention that "the reporting app will only call the reporting API."
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng báo cáo] --> S[Service account dùng chung]
-    B[Tác vụ thanh toán] --> S
-    C[Công cụ khôi phục] --> S
-    S --> R[Quyền đọc báo cáo]
-    S --> P[Quyền tạo thanh toán]
-    S --> K[Quyền đọc và giải mã backup]
+    A[Reporting application] --> S[Shared service account]
+    B[Payment job] --> S
+    C[Restore tool] --> S
+    S --> R[Report read permission]
+    S --> P[Payment creation permission]
+    S --> K[Backup read and decrypt permission]
 ```
 
-Sơ đồ thể hiện một ranh giới xác thực bị gộp. Phạm vi ảnh hưởng thực tế còn tùy điều kiện truy cập, phân đoạn mạng và các kiểm soát khác, nhưng việc các ứng dụng tự giới hạn chức năng không thay thế cho cấp quyền tối thiểu.
+The diagram illustrates a merged authentication boundary. Actual blast radius still depends on access conditions, network segmentation, and other controls, yet applications self-limiting their features does not replace least-privilege grants.
 
-Google Cloud nêu ba khó khăn khi nhiều ứng dụng chia sẻ một service account: vòng đời khác nhau, nhu cầu quyền có thể ngày càng khác nhau và khó truy ngược hoạt động về đúng ứng dụng. Tài liệu khuyến nghị service account chuyên biệt theo ứng dụng. [Nguồn: Best practices for using service accounts securely](https://docs.cloud.google.com/iam/docs/best-practices-service-accounts).
+Google Cloud notes three challenges when multiple applications share a service account: differing lifecycles, diverging permission needs over time, and difficulty tracing activity back to the right application. Its documentation recommends dedicated service accounts per application. [Source: Best practices for using service accounts securely](https://docs.cloud.google.com/iam/docs/best-practices-service-accounts).
 
-## 3. Khả năng truy vết suy giảm như thế nào?
+## 3. How Does Traceability Degrade?
 
-Một bản ghi audit chỉ có principal `svc-automation-shared` cho biết danh tính nào đã được xác thực, nhưng có thể chưa cho biết ứng dụng nào hoặc ai đã khiến hành động xảy ra.
+An audit entry showing only principal `svc-automation-shared` tells which identity authenticated, yet may not tell which application or person caused the action.
 
-Ví dụ, một thao tác ghi bất thường lúc 02:00 có thể đến từ tác vụ hợp lệ, một script được chạy thủ công hoặc một bản sao credential bị lấy cắp. Nếu cả ba dùng cùng một credential và đường truy cập, log ở tài nguyên có thể không đủ phân biệt.
+For instance, an anomalous write at 02:00 could originate from a legitimate job, a manually run script, or a stolen credential copy. If all three use the same credential and access path, resource logs may lack enough detail to distinguish them.
 
-Để điều tra tốt hơn, hệ thống có thể cần liên kết các thông tin như:
+To investigate effectively, systems may need to correlate details such as:
 
-- Danh tính workload đã được xác thực tại điểm cấp credential hoặc điểm nhận yêu cầu.
-- Phiên chạy, job, deployment hoặc pipeline liên quan.
-- Người khởi phát pipeline khi hành động có nguồn gốc từ con người.
-- Định danh yêu cầu, thời gian và tài nguyên bị tác động.
-- Thông tin delegation hoặc impersonation nếu nền tảng có hỗ trợ ghi nhận.
+- Authenticated workload identity at the credential issuer or request receiver.
+- Related execution session, job, deployment, or pipeline.
+- Pipeline initiator when an action has a human origin.
+- Request identifier, timestamp, and affected resource.
+- Delegation or impersonation info where supported and recorded by the platform.
 
-Các nguồn bằng chứng phải được thu thập và bảo vệ phù hợp. Một header `X-Application-Name` do caller tùy ý gửi có thể giúp tra cứu khi hệ thống hoạt động bình thường, nhưng không tự chứng minh nguồn gọi khi caller đã bị xâm nhập. Không dùng một nhãn tự khai làm cơ sở phân quyền nếu thiếu ràng buộc đáng tin cậy.
+Evidence sources must be collected and protected properly. An `X-Application-Name` header arbitrarily sent by a caller may help lookup during normal operation, yet does not prove call origin once the caller is compromised. Do not use a self-declared label as an authorization basis without trustworthy binding.
 
-Tương tự, không mặc định mọi hình thức impersonation đều làm mất dấu người dùng. Một số nền tảng có thể ghi lại principal yêu cầu và chuỗi ủy quyền. Cần xác minh loại log, cấu hình thu thập và dịch vụ đích thực sự lưu được những gì. Sao chép cùng một private key cho nhiều người là tình huống khác với một luồng impersonation có xác thực cá nhân và audit.
+Similarly, do not assume every form of impersonation erases user attribution. Some platforms can record the requesting principal and delegation chain. Verify log types, collection configs, and what target services actually store. Sharing one private key across multiple people differs from an impersonation flow with personal authentication and auditing.
 
-## 4. Credential dùng chung tạo sự phụ thuộc vận hành
+## 4. Shared Credentials Create Operational Coupling
 
-### 4.1. Rotation ảnh hưởng nhiều bên
+### 4.1. Rotation affects multiple parties
 
-Nếu nhiều workload dùng cùng một secret, thay secret yêu cầu biết tất cả nơi đã nhận bản sao và thời điểm chúng chuyển sang bản mới. Một script ít chạy hoặc một cấu hình nằm ngoài inventory có thể chỉ báo lỗi nhiều tuần sau.
+When multiple workloads share a secret, rotating it requires knowing every location that received a copy and when each switches to the new version. An infrequently run script or an out-of-inventory config may fail weeks later.
 
-Giữ cả secret cũ và mới quá lâu để tránh gián đoạn làm kéo dài thời gian bản cũ còn có thể bị lạm dụng. Thu hồi bản cũ quá sớm có thể làm hỏng những workload chưa chuyển đổi. Vấn đề nằm ở sự phụ thuộc chung, không chỉ ở thao tác thay chuỗi credential.
+Keeping both old and new secrets active too long to avoid disruption extends the window during which the old secret can be abused. Revoking the old version too early breaks unmigrated workloads. The problem lies in shared coupling, not just rotating a credential string.
 
-### 4.2. Khó thu hồi riêng khi có sự cố
+### 4.2. Difficult selective revocation during incidents
 
-Nếu credential bị lộ tại `report-reader`, việc vô hiệu hóa principal chung có thể làm dừng cả thanh toán và khôi phục. Nếu vẫn giữ principal hoạt động để tránh gián đoạn, phải có cách chặn bản credential hoặc nguồn truy cập bị xâm nhập; không thể chỉ hy vọng rằng bản credential mới sẽ thay thế mọi bản sao cũ.
+If credentials leak in `report-reader`, disabling the shared principal can halt payments and recovery too. If the principal is kept active to avoid outage, there must be a way to block the compromised credential or access source; one cannot simply hope a new credential replaces all old copies.
 
-Credential riêng theo workload có thể giúp thu hồi chọn lọc hơn nếu nền tảng hỗ trợ, nhưng phải phân biệt:
+Per-workload credentials can enable more selective revocation if supported by the platform, yet one must distinguish:
 
-- Thu hồi một credential có chặn được token hoặc phiên đã được cấp từ credential đó không?
-- Hai credential có cùng principal vẫn được hưởng cùng quyền tài nguyên hay có ràng buộc khác được thực thi?
-- Bên bị xâm nhập còn có thể xin credential mới không?
+- Does revoking one credential block tokens or sessions already issued from that credential?
+- Do two credentials under the same principal still receive identical resource permissions, or are other constraints enforced?
+- Can the compromised party still request new credentials?
 
-### 4.3. Vòng đời tài khoản không khớp vòng đời ứng dụng
+### 4.3. Account lifecycle mismatches application lifecycles
 
-Khi một trong ba ứng dụng ngừng hoạt động, tài khoản chung vẫn phải tồn tại cho hai ứng dụng còn lại. Quyền được thêm cho ứng dụng cũ dễ bị bỏ quên. Nếu sau này không ai biết quyền nào phục vụ ứng dụng nào, review sẽ khó đưa ra quyết định giảm quyền.
+When one of three applications is retired, the shared account must remain alive for the other two. Permissions added for the old application are easily forgotten. If later nobody knows which permission serves which application, reviews struggle to decide on permission reductions.
 
-Việc gắn một owner rõ ràng giúp điều phối, nhưng owner không tự loại bỏ các phụ thuộc này. Hồ sơ vẫn phải ghi đầy đủ bên sử dụng và lý do cho từng quyền.
+Assigning a clear owner helps coordinate, yet an owner does not automatically eliminate these dependencies. Records must still document every consumer and the justification for each permission.
 
-## 5. Chọn ranh giới danh tính phù hợp
+## 5. Choosing Appropriate Identity Boundaries
 
-Một điểm khởi đầu hữu ích là service account phục vụ một mục đích rõ ràng trong một môi trường và một phạm vi quyền đã xác định. Sau đó điều chỉnh theo mức rủi ro, khả năng nền tảng và yêu cầu quản lý.
+A useful starting point is a service account serving one clear purpose in one environment with one defined permission scope. Adjust from there based on risk, platform capabilities, and governance requirements.
 
-| Tiêu chí | Dấu hiệu nên tách danh tính |
+| Criterion | Sign that identities should be separated |
 | --- | --- |
-| Mục đích nghiệp vụ | Một bên chỉ đọc báo cáo, bên khác thay đổi giao dịch |
-| Môi trường | Development hoặc staging đang dùng danh tính có quyền production |
-| Độ tin cậy của mã chạy | Script từ nguồn ít kiểm soát cùng dùng quyền với dịch vụ nhạy cảm |
-| Owner và lịch thay đổi | Hai nhóm triển khai, review và xử lý sự cố độc lập |
-| Vòng đời | Một tác vụ theo dự án ngắn hạn dùng chung tài khoản với hệ thống dài hạn |
-| Dữ liệu hoặc tenant | Các bên cần quyền cô lập và phải chứng minh không truy cập chéo |
-| Nhu cầu điều tra | Cần quy hoạt động về từng workload nhưng log principal chung không đủ |
+| Business purpose | One party only reads reports while another modifies transactions |
+| Environment | Development or staging uses an identity with production permissions |
+| Code trust level | Less-controlled scripts share permissions with sensitive services |
+| Owner and change cadence | Two teams deploy, review, and handle incidents independently |
+| Lifecycle | A short-term project task shares an account with a long-lived system |
+| Data or tenant isolation | Parties need isolated permissions and must prove no cross-access |
+| Investigation needs | Activity must be attributed per workload where shared principal logs are insufficient |
 
-Không cần tạo một service account mới cho mọi HTTP request chỉ để tăng số lượng danh tính. Số lượng tài khoản không phải thước đo cô lập. Điều cần chứng minh là từng bên chỉ nhận được quyền cần thiết, credential không bị phát tán tùy tiện và vòng đời có thể quản lý được.
+There is no need to create a new service account for every HTTP request merely to increase identity counts. Account count is not a measure of isolation. What must be proven is that each party receives only needed permissions, credentials are not carelessly scattered, and lifecycles remain manageable.
 
-Tách service account nhưng cho mọi workload quyền mạo danh tất cả các tài khoản mới vẫn có thể giữ nguyên đường leo thang quyền. Phải kiểm soát cả quyền trên tài nguyên và quyền sử dụng, tạo credential hoặc thay chính sách của từng service account.
+Separating service accounts while allowing every workload to impersonate all new accounts can preserve the exact same privilege escalation paths. Both resource permissions and permissions to use, create credentials for, or modify policies of each service account must be controlled.
 
-## 6. Các cách giảm dùng chung credential
+## 6. Ways to Reduce Credential Sharing
 
-### 6.1. Danh tính gắn với workload
+### 6.1. Workload-bound identities
 
-Khi nền tảng hỗ trợ, workload có thể nhận credential ngắn hạn dựa trên danh tính hoặc bằng chứng của môi trường chạy. Điều này giảm nhu cầu sao chép secret lâu dài giữa các ứng dụng.
+Where supported by the platform, workloads can obtain short-lived credentials based on runtime identity or environment proof. This reduces copying long-lived secrets across applications.
 
-Điều kiện cấp phát phải phân biệt đúng workload và môi trường. Nếu mọi ứng dụng đều có thể tự nhận danh tính của một tài khoản đặc quyền, việc bỏ file secret chưa tạo ra ranh giới quyền cần thiết.
+Issuance conditions must accurately distinguish workloads and environments. If any application can claim a privileged account's identity, removing secret files does not create the required permission boundary.
 
-### 6.2. Tài khoản chuyên biệt và quản lý credential riêng
+### 6.2. Dedicated accounts and separate credential management
 
-Nếu phải dùng credential do ứng dụng quản lý, hãy tách theo mục đích phù hợp, lưu trong hệ thống được kiểm soát và chỉ cho đúng workload nhận credential của mình. Không đưa credential vào mã nguồn, tài liệu chung hoặc kênh chat của nhóm.
+If application-managed credentials must be used, separate them by appropriate purpose, store them in a controlled system, and let only the exact workload read its own credential. Do not place credentials in source code, shared documents, or team chat channels.
 
-Các credential riêng dưới cùng một principal có thể giảm việc sao chép một bí mật giữa nhiều nơi, nhưng không mặc nhiên tách quyền của principal. Nếu hai ứng dụng có nhu cầu quyền khác nhau, thường phải thay cả mô hình danh tính hoặc cơ chế giới hạn quyền được thực thi ở bên nhận.
+Separate credentials under the same principal can reduce copying a single secret across places, yet do not automatically separate the principal's permissions. If two applications have distinct permission needs, usually either the identity model or receiver-enforced scoping restrictions must change.
 
-### 6.3. Truy cập của con người qua luồng có kiểm soát
+### 6.3. Human access through controlled flows
 
-Kỹ sư cần xử lý sự cố nên bắt đầu bằng danh tính cá nhân được xác thực và một cơ chế truy cập được phê duyệt. Nếu cần hành động dưới service account, quyền đó phải có phạm vi, thời hạn và bằng chứng phù hợp với rủi ro.
+Engineers troubleshooting incidents should start with an authenticated personal identity and an approved access mechanism. If acting under a service account is needed, that permission must be scoped, time-bound, and backed by risk-appropriate evidence.
 
-Không phát cùng một khóa dịch vụ cho mọi thành viên chỉ vì đó là tài khoản “của nhóm”. Khi một người rời nhóm, việc thu hồi quyền trên kho bí mật không làm biến mất bản sao khóa mà họ có thể đã lưu.
+Do not hand the same service key to every team member simply because it is "the team's account." When someone leaves the team, revoking vault access does not erase copies of the key they may have saved.
 
-### 6.4. Broker hoặc dịch vụ trung gian
+### 6.4. Brokers or intermediary services
 
-Một broker có thể xác thực từng caller, kiểm tra quyền thao tác và cung cấp một giao diện hẹp đến hệ thống phía sau. Cách này hữu ích khi hệ thống đích có hạn chế về số lượng tài khoản hoặc giao thức xác thực.
+A broker can authenticate each caller, verify operation permissions, and expose a narrow interface to a backend system. This helps when the target system limits account count or authentication protocols.
 
-Tuy nhiên, broker trở thành một ranh giới bảo mật quan trọng. Cần kiểm soát quyền quản trị broker, xác thực caller, giới hạn phương thức và tài nguyên, bảo vệ credential phía sau và lưu bằng chứng từ yêu cầu ban đầu đến hành động ở hệ thống đích.
+However, the broker becomes a critical security boundary. Broker admin permissions must be controlled, callers authenticated, methods and resources restricted, backend credentials protected, and evidence preserved linking initial requests to target actions.
 
-Nếu broker chỉ trả lại cùng một bearer token đặc quyền cho mọi caller, các caller vẫn có thể dùng quyền chung trong phạm vi token đó. Nếu broker chuyển tiếp tùy ý URL hoặc thao tác mà không kiểm tra, nó có thể trở thành đường thực thi quyền rộng thay cho caller.
+If a broker simply returns the same privileged bearer token to every caller, callers can still exercise shared permissions within that token's scope. If a broker forwards arbitrary URLs or operations without validation, it can become a broad permission proxy for callers.
 
-## 7. Khi hệ thống cũ bắt buộc dùng một tài khoản chung
+## 7. When a Legacy System Forces a Single Shared Account
 
-Một sản phẩm cũ hoặc bên cung cấp dịch vụ có thể chỉ hỗ trợ một tài khoản tích hợp. Khi chưa thể thay ngay, cần ghi nhận đây là một giới hạn kỹ thuật và quản lý ngoại lệ có thời hạn.
+A legacy product or service provider may support only one integration account. When immediate replacement is impossible, document this as a technical limitation and manage it as a time-bound exception.
 
-Hồ sơ ngoại lệ nên xác định các bên sử dụng, owner, mục đích, quyền, lý do chưa tách được, phạm vi ảnh hưởng và kế hoạch xử lý. Mọi ứng dụng mới muốn dùng tài khoản chung phải được xem xét; không mặc định tài khoản đó là lối tích hợp cho mọi dự án.
+The exception record should specify consumers, owner, purpose, permissions, why separation is not yet feasible, blast radius, and a remediation plan. Any new application seeking to use the shared account must be reviewed; do not treat that account as the default integration route for every project.
 
-Những biện pháp bù đắp có thể gồm:
+Compensating controls may include:
 
-- Giảm quyền của tài khoản chung xuống tập cần thiết đã được phê duyệt.
-- Giới hạn workload được kết nối đến hệ thống đích bằng cơ chế mạng và danh tính phù hợp.
-- Đặt truy cập qua một điểm kiểm soát có xác thực caller và giới hạn thao tác.
-- Quản lý credential tập trung, hạn chế nơi có thể đọc hoặc xuất bản sao.
-- Ghi log liên kết hoạt động của từng caller với yêu cầu phía sau.
-- Lập lịch review và chuẩn bị cách ngừng sử dụng khi sản phẩm hỗ trợ phương án tốt hơn.
+- Reducing the shared account's permissions to the approved minimum set.
+- Restricting which workloads can connect to the target system using appropriate network and identity controls.
+- Routing access through a control point that authenticates callers and restricts operations.
+- Centralizing credential management, limiting where copies can be read or exported.
+- Logging links between each caller's activity and backend requests.
+- Scheduling reviews and preparing migration off the account once the product supports better options.
 
-Mỗi biện pháp chỉ giải quyết một phần. Giới hạn mạng không tự tách quyền giữa hai workload đã được phép kết nối. Vault giảm rủi ro lưu trữ credential, nhưng nếu cả hai ứng dụng đều có thể lấy cùng secret đặc quyền thì rủi ro quyền chung vẫn tồn tại.
+Each control solves only part of the problem. Network restrictions do not isolate permissions between two workloads both allowed to connect. A vault reduces credential-storage risk, yet if both applications can read the same privileged secret, shared-permission risk persists.
 
-## 8. Chuyển từ tài khoản chung sang tài khoản riêng
+## 8. Migrating from a Shared Account to Dedicated Accounts
 
-Migration cần dựa trên dependency thật, không chỉ tạo tài khoản mới rồi thay tên cấu hình.
+Migration must be based on real dependencies, not just creating new accounts and renaming configs.
 
-### Bước 1: Kiểm kê các bên sử dụng
+### Step 1: Inventory consumers
 
-Liệt kê ứng dụng, script, pipeline, tác vụ định kỳ và thao tác thủ công có thể dùng tài khoản chung. Đối chiếu inventory, cấu hình và nhật ký trong phạm vi quản trị được phép. Chú ý tác vụ cuối tháng, theo mùa hoặc phục hồi thảm họa.
+List applications, scripts, pipelines, periodic jobs, and manual operations that may use the shared account. Reconcile inventories, configs, and logs within authorized administrative scope. Pay attention to month-end, seasonal, and disaster-recovery jobs.
 
-Ghi lại mỗi bên nhận credential bằng cách nào, truy cập tài nguyên nào và ai chịu trách nhiệm. Không sao chép secret vào bảng kiểm kê.
+Record how each consumer receives credentials, which resources it accesses, and who is accountable. Do not copy secrets into the inventory sheet.
 
-### Bước 2: Thiết kế ánh xạ mục đích sang danh tính
+### Step 2: Design purpose-to-identity mapping
 
-Ví dụ, có thể thay `svc-automation-shared` bằng các danh tính sau:
+For instance, `svc-automation-shared` can be replaced with the following identities:
 
-| Workload | Danh tính đích | Quyền chủ đích |
+| Workload | Target identity | Intended permissions |
 | --- | --- | --- |
-| `report-reader` production | `svc-report-reader-prod` | Đọc view báo cáo được chỉ định |
-| `payment-scheduler` production | `svc-payment-scheduler-prod` | Tạo lệnh qua giao diện thanh toán được phê duyệt |
-| `backup-restorer` phục vụ khôi phục | `svc-backup-restorer-recovery` | Truy cập tập backup và thao tác khôi phục theo điều kiện đã định |
+| `report-reader` production | `svc-report-reader-prod` | Read designated reporting views |
+| `payment-scheduler` production | `svc-payment-scheduler-prod` | Create orders via approved payment interface |
+| `backup-restorer` for recovery | `svc-backup-restorer-recovery` | Access backup sets and restore operations under defined conditions |
 
-Đây là mô hình minh họa. Quyền thực tế cần được mô tả ở cấp tài nguyên và hành động mà nền tảng có thể thực thi. Không sao chép nguyên mọi quyền của tài khoản cũ sang cả ba tài khoản mới.
+This is an illustrative model. Actual permissions must be expressed at the resource and action level enforceable by the platform. Do not blindly copy all permissions of the old account onto all three new accounts.
 
-### Bước 3: Thiết lập đường cấp credential và quyền sử dụng
+### Step 3: Establish credential issuance paths and usage permissions
 
-Mỗi workload chỉ được nhận hoặc sử dụng danh tính đích tương ứng. Rà soát pipeline triển khai, quyền truy cập kho credential, quyền impersonation và quyền đổi binding để tránh một workload vẫn chuyển sang danh tính khác được.
+Each workload must only receive or use its corresponding target identity. Review deployment pipelines, credential-store access, impersonation permissions, and binding-modification rights so one workload cannot switch to another's identity.
 
-Giữ nguyên định danh tài nguyên cần bảo vệ khi kiểm tra quyền. Chỉ đổi tên biến môi trường mà ứng dụng vẫn tải secret chung từ một nơi khác sẽ không hoàn thành migration.
+Keep protected resource identifiers constant when verifying permissions. Merely renaming an environment variable while the app still loads the shared secret from elsewhere will not complete migration.
 
-### Bước 4: Chuyển từng workload và kiểm tra hai chiều
+### Step 4: Migrate workloads one by one and test both ways
 
-Thực hiện một đợt chuyển có phạm vi nhỏ trước khi mở rộng. Cần kiểm tra tác vụ hợp lệ vẫn chạy và thao tác ngoài quyền bị từ chối. Ví dụ, `report-reader` phải đọc được view cần thiết nhưng không được tạo lệnh thanh toán bằng credential của nó.
+Execute a small-scope cutover before expanding. Verify legitimate tasks still run and out-of-scope operations are denied. For example, `report-reader` must read needed views yet must not create payment orders with its credentials.
 
-Đối chiếu audit để xác nhận danh tính mới được dùng ở hệ thống đích, không chỉ ở file cấu hình. Theo dõi các workload chưa chuyển để tránh nhầm rằng tài khoản cũ đã hết dependency.
+Check audit logs to confirm the new identity is used at the target system, not only in config files. Monitor unmigrated workloads to avoid mistakenly assuming the old account has no remaining dependencies.
 
-### Bước 5: Thu hẹp rồi ngừng tài khoản cũ
+### Step 5: Narrow and then retire the old account
 
-Khi một nhóm quyền không còn cần cho bên nào còn dùng tài khoản chung, xem xét thu hồi nhóm quyền đó. Sau khi tất cả dependency được chuyển hoặc kết thúc, ngừng đường cấp credential và xử lý credential, quyền, token hoặc phiên còn tồn tại theo cơ chế của hệ thống.
+Once a permission group is no longer needed by any consumer still on the shared account, review revoking it. After all dependencies migrate or end, disable credential issuance and handle remaining credentials, permissions, tokens, or sessions per system mechanics.
 
-Không coi việc xóa secret khỏi một file triển khai là bằng chứng mọi bản sao đã biến mất. Không giả định disable tài khoản luôn làm mọi token đã cấp mất hiệu lực ngay lập tức.
+Do not treat deleting a secret from one deployment file as proof all copies disappeared. Do not assume disabling an account always invalidates already-issued tokens immediately.
 
-### Bước 6: Đóng migration bằng bằng chứng
+### Step 6: Close migration with evidence
 
-Xác nhận danh tính đích có owner, quyền đúng phạm vi, log hoạt động được và tài khoản cũ đã được xử lý theo kế hoạch. Ghi lại ngoại lệ còn tồn tại cùng người chịu trách nhiệm và hạn giải quyết.
+Confirm target identities have owners, properly scoped permissions, working logs, and that the old account was handled per plan. Document any remaining exceptions along with accountable parties and resolution deadlines.
 
-Kế hoạch rollback cần được xác định trước. Nếu phải tạm quay về tài khoản cũ trong một sự cố triển khai, cần biết quyền nào vẫn còn, khoảng thời gian cho phép và cách chấm dứt đường truy cập tạm. Không duy trì tài khoản chung đặc quyền vô thời hạn dưới tên gọi dự phòng.
+Rollback plans must be defined beforehand. If a temporary fallback to the old account is needed during a deployment incident, know which permissions remain, the allowed duration, and how to terminate the temporary path. Never retain a privileged shared account indefinitely under the name of fallback.
 
-## 9. Các lỗi thiết kế dễ gặp
+## 9. Common Design Pitfalls
 
-| Cách làm | Vì sao chưa giải quyết được vấn đề? | Hướng xử lý |
+| Practice | Why it fails to solve the problem | Better approach |
 | --- | --- | --- |
-| Đổi tên một tài khoản chung thành tên ứng dụng chính | Các workload khác vẫn dùng cùng principal | Kiểm kê và thay đường cấp danh tính thực tế |
-| Tạo nhiều khóa cho cùng tài khoản rồi gọi đó là tách quyền | Các khóa có thể vẫn nhận cùng quyền của principal | Tách principal hoặc áp dụng giới hạn quyền được bên nhận thực thi |
-| Tạo tài khoản riêng nhưng cho mọi pipeline impersonate tất cả | Một pipeline vẫn có thể sử dụng quyền của workload khác | Giới hạn đường sử dụng từng danh tính |
-| Lưu secret chung trong vault và coi như đã cô lập | Những bên đọc được secret vẫn chia sẻ credential | Giảm số bên nhận, tách danh tính và quyền theo nhu cầu |
-| Dựa vào tên ứng dụng trong header để cấp quyền | Caller có thể tự khai hoặc sửa tên | Gắn quyền với danh tính hoặc thuộc tính đã xác minh |
-| Chỉ kiểm tra tác vụ thành công sau migration | Có thể đã sao chép quá nhiều quyền | Kiểm tra cả truy cập hợp lệ và truy cập phải bị từ chối |
-| Xóa tài khoản sau vài ngày không thấy log | Có thể bỏ sót lịch chạy dài hoặc thiếu log | Kiểm tra dependency và độ đầy đủ của bằng chứng |
+| Renaming a shared account after the main app | Other workloads still use the same principal | Inventory and replace actual identity-issuance paths |
+| Creating multiple keys on the same account and calling it separation | Keys may still inherit identical principal permissions | Separate principals or enforce receiver-side scoping restrictions |
+| Creating separate accounts while letting all pipelines impersonate all | A pipeline can still use another workload's permissions | Restrict usage paths per individual identity |
+| Storing a shared secret in a vault and assuming isolation | Parties reading the secret still share the credential | Reduce recipients; separate identities and permissions by need |
+| Relying on an application name header for authorization | Callers can spoof or alter the header | Tie permissions to verified identities or attributes |
+| Verifying only successful jobs after migration | May have copied excessive permissions | Test both allowed access and expected denials |
+| Deleting the account after a few days with no logs | May miss long intervals or logging gaps | Check dependencies and evidence completeness |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Có phải mọi service account được nhiều tiến trình sử dụng đều phải tách ngay?**
+**Must every service account used by multiple processes be split immediately?**
 
-Không. Các replica của cùng workload có thể dùng một danh tính logic nếu mô hình quyền và yêu cầu kiểm toán phù hợp. Cần tránh gộp những bên có mục đích, môi trường hoặc phạm vi tin cậy khác nhau mà không có kiểm soát thích hợp.
+No. Replicas of the same workload can share a logical identity if permission models and audit requirements fit. Avoid lumping parties with different purposes, environments, or trust boundaries together without proper controls.
 
-**Mỗi ứng dụng có một credential riêng nhưng cùng principal thì đã đạt ít quyền nhất chưa?**
+**If each app has its own credential under the same principal, is least privilege achieved?**
 
-Chưa thể kết luận. Credential riêng có thể giúp quản lý hoặc thu hồi chọn lọc, nhưng quyền tài nguyên có thể vẫn là tập quyền chung. Cần kiểm tra quyền hiệu lực của mỗi đường truy cập và điều kiện được thực thi.
+Not conclusively. Separate credentials can aid management or selective revocation, yet resource permissions may remain a shared union. Effective permissions for each access path and enforced conditions must be inspected.
 
-**Vì sao tài khoản chung làm sự cố của ứng dụng ít quyền trở nên nghiêm trọng hơn?**
+**Why does a shared account make an incident in a low-privilege app more severe?**
 
-Vì nếu ứng dụng đó nhận credential đại diện cho principal có quyền gộp, kẻ kiểm soát ứng dụng có thể sử dụng quyền dành cho các workload khác. Phạm vi ảnh hưởng không còn chỉ là chức năng mà ứng dụng thường thực hiện.
+Because if that app obtains credentials representing a principal with accumulated permissions, an attacker controlling it can use permissions meant for other workloads. Blast radius is no longer limited to the function that app normally performs.
 
-**Có thể dùng application log để bù hoàn toàn việc dùng chung danh tính không?**
+**Can application logs completely compensate for sharing an identity?**
 
-Log giúp điều tra, nhưng không tự giới hạn quyền và cũng không tự đáng tin nếu caller có thể sửa dữ liệu nhận diện. Cần bằng chứng được ràng buộc với xác thực, bảo vệ log và kiểm soát truy cập thực tế.
+Logs assist investigation, yet do not enforce permissions and are not trustworthy if a caller can spoof identifying data. Evidence tied to authentication, protected logs, and real access controls is required.
 
-**Dấu hiệu nào cho thấy đã tách tài khoản thành công?**
+**What indicates account separation succeeded?**
 
-Mỗi workload sử dụng đúng danh tính đích, chỉ nhận quyền cần thiết, không tùy ý dùng danh tính khác và có owner cùng vòng đời rõ ràng. Tác vụ hợp lệ hoạt động, truy cập ngoài phạm vi bị từ chối và những đường sử dụng tài khoản chung cũ đã được xử lý có bằng chứng.
+Each workload uses its exact target identity, receives only required permissions, cannot arbitrarily assume other identities, and has clear ownership and lifecycle. Valid tasks operate, out-of-scope access is denied, and legacy shared-account paths have been retired with evidence.

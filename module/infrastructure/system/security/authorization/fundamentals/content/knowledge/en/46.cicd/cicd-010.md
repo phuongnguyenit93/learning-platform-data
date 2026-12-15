@@ -1,44 +1,44 @@
-# Không dùng admin token chung trong CI/CD
+# Do Not Use a Shared Admin Token in CI/CD
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **dùng chung một admin token cho nhiều pipeline, người dùng, dịch vụ hoặc môi trường** trái với nguyên tắc đặc quyền tối thiểu và gây khó khăn cho kiểm toán.
-- Phân biệt **danh tính con người khởi tạo thay đổi**, **danh tính workload thực thi job**, **quyền của credential** và **quyết định cấp quyền trên tài nguyên đích**.
-- Thiết kế quyền theo **subject – action – resource – context**, có giới hạn repository, workflow, ref, môi trường, tenant, dịch vụ và thời hạn.
-- Áp dụng danh tính workload được xác minh, credential ngắn hạn, cơ chế federation/OIDC khi phù hợp và phân tách quyền CI với quyền CD.
-- Lập kế hoạch loại bỏ shared admin token, xử lý secret đã lộ, thu hồi credential, giám sát, audit và kiểm thử các đường leo thang đặc quyền.
+- Explain why **sharing a single admin token across multiple pipelines, users, services, or environments** violates least privilege and complicates auditing.
+- Distinguish **the human identity initiating a change**, **the workload identity executing a job**, **credential permissions**, and **authorization decisions on target resources**.
+- Design permissions by **subject – action – resource – context**, bounded by repository, workflow, ref, environment, tenant, service, and duration.
+- Apply verified workload identities, short-lived credentials, federation/OIDC where suitable, and separation of CI and CD permissions.
+- Plan the elimination of shared admin tokens, handle exposed secrets, revoke credentials, monitor, audit, and test privilege-escalation paths.
 
-## 1. Vấn đề: một token dùng để làm tất cả
+## 1. The Problem: One Token to Rule Them All
 
-Trong một hệ thống CI/CD, **token** là thông tin xác thực mà một chương trình dùng để chứng minh danh tính khi gọi API, cloud, registry hoặc Kubernetes. Token có thể mang hoặc dẫn tới các quyền được gán cho principal sở hữu nó.
+In a CI/CD system, a **token** is an authentication credential used by a program to prove its identity when calling APIs, clouds, registries, or Kubernetes. A token may carry or confer the permissions assigned to its owning principal.
 
-Một thiết kế nguy hiểm là lưu một giá trị `ADMIN_TOKEN` trong kho secret rồi cho nhiều pipeline cùng sử dụng:
+A dangerous design stores a single `ADMIN_TOKEN` value in the secret store and lets multiple pipelines share it:
 
 ~~~text
 ADMIN_TOKEN
-  ├─ pipeline build của service A
-  ├─ pipeline staging của service A
-  ├─ pipeline production của service A
-  ├─ pipeline của service B
-  └─ script quản trị thủ công
+  ├─ build pipeline of service A
+  ├─ staging pipeline of service A
+  ├─ production pipeline of service A
+  ├─ pipeline of service B
+  └─ manual admin scripts
 
-Quyền thực tế của token:
-  deploy mọi service
-  quản lý secret mọi môi trường
-  sửa IAM / role
-  xóa tài nguyên
-  quản trị nhiều tenant
+Actual permissions of the token:
+  deploy all services
+  manage secrets across all environments
+  modify IAM / roles
+  delete resources
+  administer multiple tenants
 ~~~
 
-Một job chỉ cần cập nhật image của service A ở staging nhưng đang sở hữu credential có quyền sửa IAM và triển khai production. Nếu job bị chiếm quyền, tác động có thể lan ra toàn bộ hệ thống.
+A job that only needs to update service A's image in staging possesses a credential capable of editing IAM and deploying production. If that job is compromised, the impact can spread across the entire system.
 
-**Shared admin token là một thiết kế rủi ro ngay cả khi giá trị token chưa từng bị lộ.** Nó phá vỡ ranh giới trách nhiệm và làm cho các hành động không liên quan chia sẻ cùng một đặc quyền rất lớn. Việc cất token trong secret manager thay vì file văn bản chỉ giảm một số đường lộ bí mật; **không làm thu hẹp quyền của token**.
+**A shared admin token is a risky design even if its value has never leaked.** It breaks responsibility boundaries and causes unrelated operations to share enormous privileges. Keeping the token in a secret manager instead of a plaintext file only reduces some secret-exposure paths; **it does not narrow the token's permissions**.
 
-### Xác thực khác phân quyền
+### Authentication Differs from Authorization
 
-Một token hợp lệ có thể trả lời: “request này đang đại diện cho principal `ci-admin`”. Nhưng vẫn cần trả lời:
+A valid token might answer: "this request represents principal `ci-admin`." Yet we must still answer:
 
 ~~~text
 authorize(
@@ -49,91 +49,91 @@ authorize(
 ) -> ALLOW | DENY
 ~~~
 
-Một token có role admin toàn cục khiến bước phân quyền trở nên quá rộng. Token hợp lệ cũng không chứng minh job có approval hoặc artifact được phép phát hành.
+A token holding a global admin role renders the authorization step overly permissive. A valid token also fails to prove the job holds an approval or that the artifact is eligible for release.
 
-## 2. Rủi ro cụ thể của admin token dùng chung
+## 2. Specific Risks of a Shared Admin Token
 
-| Rủi ro | Kịch bản | Hậu quả |
+| Risk | Scenario | Consequence |
 | --- | --- | --- |
-| **Blast radius lớn** | Một pipeline staging bị xâm phạm nhưng dùng token admin production | Một sự cố staging trở thành sự cố production |
-| **Không gắn được trách nhiệm** | Nhiều job cùng đăng nhập bằng principal `ci-admin` | Log chỉ thấy một danh tính, khó biết job hoặc người nào gây thay đổi |
-| **Khó thu hồi riêng lẻ** | Token dùng chung bị nghi lộ trong một job | Thu hồi token có thể làm ngừng tất cả pipeline |
-| **Privilege escalation** | Pipeline build có quyền `iam:grant` dù chỉ cần đọc dependency | Job có thể tạo quyền cao hơn nhiệm vụ |
-| **Cross-service / cross-tenant** | Token có thể sửa mọi namespace và tenant | Pipeline A tác động đến tài nguyên B |
-| **Secret sprawl** | Token được sao chép vào runner, script và biến môi trường | Khó xác định tất cả nơi lưu trữ và điểm truy cập |
-| **Khó kiểm soát hết hạn** | Token sống nhiều tháng, không gắn release | Quyền còn hiệu lực sau khi người vận hành chuyển vai trò |
-| **Bypass phê duyệt** | Ai chạy được script chứa token đều có quyền deploy | Approval UI có thể bị đi vòng bằng lời gọi API trực tiếp |
-| **Thử nghiệm không an toàn** | PR chưa tin cậy chạy job có secret chung | Mã chưa review có cơ hội tiếp xúc credential đặc quyền |
+| **Large blast radius** | A staging pipeline is compromised while using a production admin token | A staging incident becomes a production incident |
+| **Loss of accountability** | Multiple jobs authenticate as principal `ci-admin` | Logs show a single identity, obscuring which job or person made the change |
+| **Difficult isolated revocation** | Shared token suspected leaked in one job | Revoking the token can halt all pipelines |
+| **Privilege escalation** | Build pipeline holds `iam:grant` when it only needs to read dependencies | Job can mint permissions higher than its duty |
+| **Cross-service / cross-tenant** | Token can modify any namespace and tenant | Pipeline A impacts resources of B |
+| **Secret sprawl** | Token copied into runners, scripts, and environment variables | Hard to inventory every storage location and access point |
+| **Hard-to-control expiration** | Token lives for months, unbound to any release | Privileges stay active after operators change roles |
+| **Approval bypass** | Anyone running a script with the token can deploy | UI approvals bypassed via direct API calls |
+| **Unsafe testing** | Untrusted PR runs job holding shared secret | Unreviewed code gains access to privileged credentials |
 
-Đây là những **khả năng rủi ro**, không phải khẳng định rằng tất cả pipeline có shared token đều đã bị xâm nhập. Mục tiêu kiến trúc là loại bỏ các quyền và đường phụ thuộc không cần thiết trước khi xảy ra sự cố.
+These are **risk possibilities**, not assertions that every pipeline using a shared token has already been breached. The architectural goal is eliminating unnecessary privileges and dependencies before an incident happens.
 
-### Ví dụ: thay đổi tưởng chỉ liên quan staging
+### Example: A Change Supposedly Limited to Staging
 
-Một công ty có hai sản phẩm `shop-api` và `billing-api`, mỗi sản phẩm có môi trường staging và production. Nhóm build sử dụng `ADMIN_TOKEN` để tải artifact và triển khai staging. Chính token đó cũng có thể đổi secret production của `billing-api`.
+A company has two products, `shop-api` and `billing-api`, each with staging and production environments. The build team uses `ADMIN_TOKEN` to fetch artifacts and deploy staging. That very same token can alter production secrets for `billing-api`.
 
-Một developer được phép sửa workflow build của `shop-api`. Nếu workflow có thể sử dụng `ADMIN_TOKEN`, quyền sửa một pipeline ít rủi ro đã gián tiếp thành **quyền quản trị hệ thống production**. Kiểm tra quyền của người dùng trên trang Deploy không giúp gì nếu cloud API chấp nhận token trực tiếp.
+A developer is allowed to edit the build workflow of `shop-api`. If the workflow can use `ADMIN_TOKEN`, permission to edit a low-risk pipeline indirectly becomes **administrative control over production systems**. Checking user permissions on the Deploy page helps nothing if the cloud API accepts the token directly.
 
-## 3. Ba danh tính cần tách biệt
+## 3. Three Identities That Must Be Separated
 
-Trong một lần phát hành, thường tồn tại ít nhất ba chủ thể:
+During a release, at least three subjects exist:
 
-1. **Human actor:** người đề nghị thay đổi hoặc phê duyệt; quyền dựa trên IdP, vai trò và quy tắc separation of duties.
-2. **Workload identity:** job/workflow thực thi; được xác thực bằng chứng cứ của nền tảng CI/CD như issuer, audience, repository, workflow, ref, environment và run ID.
-3. **Target identity:** credential thực sự được cloud/cluster/registry chấp nhận; có quyền kỹ thuật với API và tài nguyên đích.
+1. **Human actor:** person proposing or approving the change; permissions derive from IdP, roles, and separation of duties rules.
+2. **Workload identity:** executing job/workflow; verified via CI/CD platform assertions such as issuer, audience, repository, workflow, ref, environment, and run ID.
+3. **Target identity:** credential actually accepted by the cloud/cluster/registry; holds technical permissions against target APIs and resources.
 
 ~~~mermaid
 flowchart TD
-    H["Người tạo release"] --> R["Release request + artifact digest"]
-    A["Người phê duyệt độc lập"] --> R
+    H["Release creator"] --> R["Release request + artifact digest"]
+    A["Independent approver"] --> R
     R --> C["Deployment controller / policy check"]
     W["CI/CD workload identity"] --> C
     C --> B["Credential broker / IAM"]
-    B --> T["Credential ngắn hạn, scope hẹp"]
+    B --> T["Short-lived, narrowly scoped credential"]
     T --> D["Target cloud / cluster / namespace"]
     C --> L["Audit: actor + workflow + target + decision"]
     D --> L
 ~~~
 
-Hai lớp phân quyền không được bỏ:
+Two authorization layers must not be skipped:
 
-- **Ở control plane:** người tạo và job có được đề nghị/thực hiện release này không? Artifact, target, approval và policy có hợp lệ không?
-- **Ở target:** credential của workload có đúng quyền `deploy:update` trên service/namespace được duyệt không? Có được sửa IAM, secret hoặc tenant khác không?
+- **At the control plane:** are the creator and job allowed to propose/execute this release? Are artifact, target, approval, and policy valid?
+- **At the target:** does the workload's credential hold only `deploy:update` on the approved service/namespace? Is it barred from modifying IAM, secrets, or other tenants?
 
-Nếu chỉ kiểm tra quyền người ở UI mà target vẫn chấp nhận shared admin token thì đường bypass vẫn tồn tại. Nếu chỉ giới hạn IAM của job nhưng không kiểm tra approval, một workflow đáng tin cậy vẫn có thể deploy ngoài quy trình.
+If you check human permissions only in the UI while the target accepts a shared admin token, a bypass remains open. If you restrict job IAM without checking approvals, a trusted workflow can still deploy outside process.
 
-## 4. Nguyên tắc thay thế: một workload, một phạm vi quyền
+## 4. The Replacement Principle: One Workload, One Permission Scope
 
-Không nhất thiết tạo một tài khoản tĩnh riêng cho mỗi lần chạy; có thể dùng **một workload identity có thể phân biệt theo job/run**, được xác minh rồi cấp credential ngắn hạn cho đúng scope. Điều cốt lõi là các tác vụ không phải chia sẻ **một bí mật admin toàn cục**.
+You do not need to create a separate static account for every run; use **a workload identity distinguishable per job/run**, verified and exchanged for short-lived credentials scoped precisely to the task. The core rule is that tasks never share **a global admin secret**.
 
-| Thuộc tính | Thiết kế shared admin token | Thiết kế nên hướng đến |
+| Property | Shared Admin Token Design | Target Design |
 | --- | --- | --- |
-| Danh tính | Một principal chung, khó phân biệt job | Workload identity với workflow/run được xác minh |
-| Thời hạn | Secret tồn tại lâu | Credential ngắn hạn, có hạn và thu hồi phù hợp |
-| Quyền | `admin`, `*:*`, mọi môi trường | Chỉ action và tài nguyên cần thiết |
-| Phạm vi | Nhiều repository/service/tenant | Repository, workflow, service, environment, tenant cụ thể |
-| Phê duyệt | Token dùng được ngay cả khi approval chưa có | Credential chỉ cấp sau khi đủ điều kiện release |
-| Audit | Mọi thao tác có actor `ci-admin` | Liên kết human actor, workload/run và target |
-| Thu hồi | Thu hồi một token làm ảnh hưởng nhiều job | Thu hồi identity/policy/scope theo mục tiêu |
-| Phục hồi sự cố | Thường phải giữ token cũ để pipeline chạy | Quy trình khẩn cấp riêng, giới hạn và có hậu kiểm |
+| Identity | Single shared principal, hard to distinguish jobs | Workload identity with verified workflow/run |
+| Lifetime | Long-lived secret | Short-lived credentials with bounded expiry and revocation |
+| Permissions | `admin`, `*:*`, all environments | Only required actions and resources |
+| Scope | Multiple repositories/services/tenants | Specific repository, workflow, service, environment, tenant |
+| Approval | Token works even without approval | Credentials issued only after release conditions pass |
+| Audit | Every operation shows actor `ci-admin` | Links human actor, workload/run, and target |
+| Revocation | Revoking one token breaks many jobs | Targeted identity/policy/scope revocation |
+| Incident recovery | Often forced to keep old token so pipelines stay up | Dedicated, bounded, post-reviewed emergency procedure |
 
-**Giới hạn quan trọng:** credential ngắn hạn vẫn có thể bị lạm dụng **trong lúc còn hiệu lực** nếu quyền của nó quá rộng. Phải kết hợp thời hạn ngắn với scope chặt, kiểm chứng nguồn nhận và bảo vệ target.
+**Crucial limitation:** short-lived credentials can still be abused **while active** if their permissions are overly broad. Pair short durations with tight scopes, verified issuance sources, and target protections.
 
-## 5. Xây ma trận quyền theo action, resource và environment
+## 5. Building a Permission Matrix by Action, Resource, and Environment
 
-Hãy thay role `ci-admin` chung bằng những nhiệm vụ cụ thể:
+Replace the generic `ci-admin` role with specific duties:
 
-| Workload | Action cho phép | Resource scope | Bị cấm |
+| Workload | Allowed Actions | Resource Scope | Prohibited |
 | --- | --- | --- | --- |
-| `pull-request-test` | Đọc mã được phép, test, scan, build thử | Sandbox/build context không có production secret | Deploy, chỉnh IAM, đọc production secret |
-| `artifact-publisher` | Push artifact đã build và xác minh | Registry/repository artifact đã chỉ định | Đẩy image sang repo khác, sửa registry IAM |
-| `staging-deployer` | Cập nhật workload staging và xem rollout | Service A / staging namespace A | Production và service B |
-| `production-deployer` | Deploy release đã duyệt | Service A / production namespace A | IAM admin, cluster admin, secret toàn hệ thống |
-| `rollback-operator` | Rollback đúng release đã chỉ định | Service và môi trường được phê duyệt | Rollback tùy ý sang binary không hợp lệ |
-| `policy-maintainer` | Đề nghị/cập nhật policy theo quy trình riêng | Policy scope được quản lý | Tự cấp role admin rồi tự phê duyệt |
+| `pull-request-test` | Read permitted code, test, scan, trial build | Sandbox/build context without production secrets | Deploy, alter IAM, read production secrets |
+| `artifact-publisher` | Push built and verified artifacts | Designated artifact registry/repository | Push images to other repos, edit registry IAM |
+| `staging-deployer` | Update staging workload and view rollout | Service A / staging namespace A | Production and service B |
+| `production-deployer` | Deploy approved release | Service A / production namespace A | IAM admin, cluster admin, system-wide secrets |
+| `rollback-operator` | Roll back exact designated release | Approved service and environment | Arbitrary rollback to invalid binaries |
+| `policy-maintainer` | Propose/update policies via dedicated process | Managed policy scope | Granting self admin roles and self-approving |
 
-Trong RBAC, tên role mô tả nhóm nhiệm vụ; trong ABAC, điều kiện như artifact digest, ref, environment, trạng thái approval, change window và giới hạn tenant thu hẹp quyền tại thời điểm sử dụng.
+In RBAC, role names describe duty groups; in ABAC, conditions like artifact digest, ref, environment, approval state, change window, and tenant boundaries narrow permissions at time of use.
 
-Ví dụ quyết định:
+Decision example:
 
 ~~~text
 PERMIT deploy:execute WHEN
@@ -151,13 +151,13 @@ PERMIT deploy:execute WHEN
 DEFAULT DENY
 ~~~
 
-Role của một người trong tenant `org-a` không tự động có hiệu lực ở `org-b`. Tương tự, `deploy:staging` không ngầm tạo ra `deploy:production` và `registry:push` không ngầm tạo ra `iam:grant`.
+A person's role in tenant `org-a` does not automatically apply in `org-b`. Likewise, `deploy:staging` does not imply `deploy:production`, and `registry:push` does not imply `iam:grant`.
 
-## 6. Workload federation và credential ngắn hạn
+## 6. Workload Federation and Short-Lived Credentials
 
-### 6.1. Mô hình với OIDC
+### 6.1. Model with OIDC
 
-Một cách phổ biến để loại bỏ secret tĩnh là **workload identity federation**. Ví dụ nền tảng CI/CD phát hành token OIDC ngắn hạn, bên nhận (credential broker/cloud IAM) kiểm tra claim và chỉ trao quyền phù hợp khi policy cho phép.
+A common way to eliminate static secrets is **workload identity federation**. For instance, the CI/CD platform issues a short-lived OIDC token, and the receiver (credential broker/cloud IAM) checks claims and grants appropriate permissions only when policy allows.
 
 ~~~mermaid
 sequenceDiagram
@@ -165,56 +165,56 @@ sequenceDiagram
     participant O as Trusted CI issuer
     participant B as Credential broker / IAM
     participant D as Deployment target
-    P->>O: Yêu cầu workload identity
-    O-->>P: Token ngắn hạn được ký
-    P->>B: Trình token + yêu cầu scope
+    P->>O: Request workload identity
+    O-->>P: Signed short-lived token
+    P->>B: Present token + requested scope
     B->>B: Verify issuer, signature, audience, expiry, claims
     B->>B: Enforce repository/workflow/ref/environment + release approval
-    B-->>P: Scoped short-lived credential hoặc DENY
-    P->>D: Deploy bằng credential được cấp
-    D->>D: Enforce target permission và resource boundaries
-    D-->>P: Kết quả + audit
+    B-->>P: Scoped short-lived credential or DENY
+    P->>D: Deploy with issued credential
+    D->>D: Enforce target permissions and resource boundaries
+    D-->>P: Result + audit
 ~~~
 
-Đầu mối tin cậy phải xác minh đầy đủ **issuer, chữ ký, audience, thời hạn và các claim do issuer phát hành**. Đọc nội dung JWT mà không kiểm chứng chữ ký **không phải** xác thực. Không tin biến môi trường `WORKFLOW_NAME`, `TARGET_ENV` hoặc `ACTOR_ROLE` do chính script gửi như bằng chứng phân quyền.
+The trust anchor must fully verify **issuer, signature, audience, lifetime, and issuer-asserted claims**. Decoding JWT payloads without signature verification **is not** authentication. Never trust environment variables like `WORKFLOW_NAME`, `TARGET_ENV`, or `ACTOR_ROLE` sent by scripts as authorization evidence.
 
-### 6.2. Token OIDC không đồng nghĩa quyền cloud
+### 6.2. OIDC Tokens Do Not Equal Cloud Permissions
 
-Token OIDC mô tả danh tính workload theo khả năng của issuer. Cloud/IAM chỉ cấp quyền khi **trust policy của bên nhận** chấp nhận danh tính đó và ánh xạ sang một role/credential có phạm vi rõ ràng.
+An OIDC token describes workload identity within the issuer's capabilities. Cloud/IAM grants permissions only when **the receiver's trust policy** accepts that identity and maps it to an explicitly scoped role/credential.
 
-Ví dụ hai job đều xin được token OIDC:
+Consider two jobs both obtaining OIDC tokens:
 
-- `test-on-pr` chạy từ mã chưa review: **không** được trao credential production.
-- `release-production` chạy trong workflow/ref/environment được bảo vệ, có release đã duyệt: **có thể** được cấp credential ngắn hạn cho đúng service.
+- `test-on-pr` running unreviewed code: **must not** receive production credentials.
+- `release-production` running in a protected workflow/ref/environment with an approved release: **may** receive short-lived credentials for the exact service.
 
-Một claim `environment=production` chỉ đáng tin nếu môi trường đã được cấu hình cơ chế bảo vệ và job không thể tùy tiện tự chọn claim để tạo quyền. Trust policy phải thiết kế theo **bảo đảm thực tế của nền tảng**, không dựa vào tên gọi thân thiện của workflow.
+An `environment=production` claim is trustworthy only if the environment has protection mechanisms configured and jobs cannot arbitrarily self-select claims to mint privileges. Trust policies must be built around **real platform guarantees**, not friendly workflow names.
 
-### 6.3. Phân quyền tại target vẫn bắt buộc
+### 6.3. Authorization at the Target Remains Mandatory
 
-Broker từ chối credential sai là một lớp, nhưng target IAM phải giới hạn action thực tế. Một credential `deployment-worker` chỉ cần cập nhật một workload không nên được:
+A broker rejecting bad credentials is one layer, yet target IAM must constrain actual actions. A `deployment-worker` credential needing only to update one workload should not be able to:
 
-- Cấp role cho principal khác.
-- Đổi admission policy hoặc tạo cluster-wide role binding.
-- Đọc secret của namespace không liên quan.
-- Triển khai sang môi trường khác.
-- Tạo hoặc sửa service account với quyền cao hơn phạm vi đã duyệt.
+- Grant roles to other principals.
+- Alter admission policies or create cluster-wide role bindings.
+- Read secrets in unrelated namespaces.
+- Deploy into other environments.
+- Create or edit service accounts with privileges exceeding approved scope.
 
-Ngay cả quyền sửa Deployment manifest cũng có thể có hậu quả gián tiếp: nếu được phép thay service account hoặc mount secret đặc quyền, pipeline có thể đạt quyền rộng hơn dự kiến. Cần phối hợp RBAC tại target với admission policy, kiểm tra manifest và ranh giới của runtime identity.
+Even permission to edit a Deployment manifest can have indirect consequences: if allowed to swap service accounts or mount privileged secrets, a pipeline can gain broader rights than intended. Pair target RBAC with admission policies, manifest inspection, and runtime identity boundaries.
 
-## 7. CI khác CD: không đặt credential deploy trong job build
+## 7. CI Differs from CD: Never Place Deploy Credentials in Build Jobs
 
-Pipeline build/test thường thực thi mã đến từ repository và dependency. Đặc biệt, thay đổi từ pull request hoặc fork có thể chứa code chưa được review. Vì vậy:
+Build/test pipelines routinely execute code from repositories and dependencies. In particular, changes from pull requests or forks may contain unreviewed code. Therefore:
 
-1. **CI không tin cậy:** chạy lint, unit test, scan và build thử trong sandbox; không có secret/credential production.
-2. **Build trusted:** tạo artifact từ ref được bảo vệ theo quy trình, ghi digest bất biến và bằng chứng provenance phù hợp.
-3. **CD:** xác nhận release request, approval, workload identity, artifact digest và target.
-4. **Credential broker:** phát credential **chỉ** cho workload CD được phép và target đã xác minh.
-5. **Target API:** kiểm tra permission và các ràng buộc cần thiết trước khi thay đổi dữ liệu/cluster.
+1. **Untrusted CI:** runs lint, unit tests, scans, and trial builds in a sandbox; holds no production secrets/credentials.
+2. **Trusted build:** produces artifacts from protected refs per workflow, recording immutable digests and appropriate provenance evidence.
+3. **CD:** verifies release requests, approvals, workload identities, artifact digests, and targets.
+4. **Credential broker:** issues credentials **only** to authorized CD workloads and verified targets.
+5. **Target API:** checks permissions and required constraints prior to modifying data/clusters.
 
 ~~~text
-PR/fork ─── CI sandbox ─── test ─── build thử
+PR/fork ─── CI sandbox ─── test ─── trial build
                |
-               X không nhận production credential
+               X receives no production credentials
 
 Protected ref ─── trusted build ─── immutable digest
                                           |
@@ -222,14 +222,14 @@ Approved release ─── CD controller ─── scope validation
                                           |
                           short-lived target credential
                                           |
-                                 deploy đúng target
+                                 deploy exact target
 ~~~
 
-Không sử dụng cùng một self-hosted runner chưa cách ly cho code chưa tin cậy và release quyền cao nếu ranh giới runner cho phép giữ lại credential hoặc dữ liệu giữa các job. Quản lý quyền của runner, cache, log và artifact là một phần của threat model.
+Do not reuse an unisolated self-hosted runner for both untrusted code and high-privilege releases if runner boundaries allow credentials or data to persist between jobs. Managing runner, cache, log, and artifact permissions is part of the threat model.
 
-### Workflow minh họa (GitHub Actions)
+### Illustrative Workflow (GitHub Actions)
 
-Đây là **ví dụ cấu trúc**, không phải workflow production có thể chạy ngay: các bước broker, kiểm chứng artifact và deploy cần được hiện thực bằng thành phần đáng tin cậy.
+This is a **structural example**, not an immediately runnable production workflow: broker steps, artifact verification, and deployment must be implemented with trusted components.
 
 ~~~yaml
 name: production-release
@@ -237,7 +237,7 @@ on:
   workflow_dispatch:
     inputs:
       release_id:
-        description: "ID của release đã được phê duyệt"
+        description: "ID of the approved release"
         required: true
         type: string
 
@@ -270,11 +270,11 @@ jobs:
           echo "Deploy immutable artifact with scoped credential"
 ~~~
 
-Ở cấu hình thực tế, cần bật bảo vệ branch và environment production theo chính sách tổ chức. `id-token: write` chỉ cho job **yêu cầu token OIDC**, không tự cấp quyền cloud. Không cho rằng mọi lần kích hoạt `workflow_dispatch` đều an toàn: cần kiểm tra source ref, commit, workflow và release ID tại broker/controller, nhất là nếu người dùng có thể chọn ref.
+In real configurations, enable branch protection and production environment protection per organizational policy. `id-token: write` only lets the job **request OIDC tokens**; it does not automatically grant cloud permissions. Never assume all `workflow_dispatch` invocations are safe: verify source ref, commit, workflow, and release ID at the broker/controller, especially if users can select refs.
 
-## 8. Ví dụ TypeScript: broker không chấp nhận quyền do job tự khai
+## 8. TypeScript Example: Broker Rejects Self-Declared Job Permissions
 
-Mẫu sau minh họa **điểm cấp quyền phía server**. Các hàm `verifier`, `releases`, `policies` và `iam` là interface giả định. Đoạn mã không thay cho thư viện xác minh chữ ký/issuer phù hợp với nền tảng thực tế.
+The sample below illustrates **a server-side authorization point**. `verifier`, `releases`, `policies`, and `iam` are hypothetical interfaces. This snippet does not replace signature/issuer verification libraries suited to your actual platform.
 
 ~~~ts
 type VerifiedWorkload = {
@@ -297,14 +297,14 @@ async function exchangeForDeploymentCredential(
   input: ExchangeRequest
 ) {
   // Verify signature, issuer, audience, expiry and replay policy.
-  // Không dùng JWT decode hoặc claims do client tự nhập.
+  // Never use raw JWT decoding or client-supplied claims.
   const workload: VerifiedWorkload = await verifier.verifyWorkload(
     signedWorkloadToken,
     { expectedAudience: "deployment-broker" }
   );
 
-  // Release request và target do hệ thống tin cậy lưu, không
-  // lấy role/cluster/namespace tùy ý từ body request.
+  // Release requests and targets come from trusted storage; never accept
+  // arbitrary role/cluster/namespace from the request body.
   const release = await releases.getCurrentApproved(input.releaseId);
   if (!release) throw new ForbiddenError("RELEASE_NOT_APPROVED");
 
@@ -317,8 +317,8 @@ async function exchangeForDeploymentCredential(
   if (!target || !artifact) throw new ForbiddenError("INVALID_RELEASE");
 
   const decision = await policies.authorize({
-    subject: workload,                 // Danh tính đã xác thực
-    action: "credential:issue_deploy", // Cố định bởi endpoint
+    subject: workload,                 // Authenticated identity
+    action: "credential:issue_deploy", // Fixed by endpoint
     resource: {
       serviceId: release.serviceId,
       environment: release.environment,
@@ -334,11 +334,11 @@ async function exchangeForDeploymentCredential(
     }
   });
 
-  // Bất kỳ lỗi đánh giá hoặc thiếu thuộc tính đều không cấp quyền.
+  // Any evaluation error or missing attribute denies credential issuance.
   if (decision !== "PERMIT") throw new ForbiddenError("NOT_AUTHORIZED");
 
-  // Cấp scope được dẫn xuất từ bản ghi trusted target.
-  // IAM target phải tự enforce quyền tương ứng.
+  // Issue scope derived from the trusted target record.
+  // Target IAM must independently enforce corresponding permissions.
   return iam.issueShortLivedCredential({
     workloadRunId: workload.runId,
     purpose: "deploy",
@@ -352,147 +352,147 @@ async function exchangeForDeploymentCredential(
 }
 ~~~
 
-**Giả định cần hiện thực ở production:** `policies.authorize` phải kiểm tra claim repository/workflow/ref/environment và approval đúng digest, người đề nghị/người duyệt, SoD, thời hạn, risk policy. `iam.issueShortLivedCredential` cần ràng buộc thời hạn/thẩm quyền tại bên nhận, có thể cần transaction/CAS hoặc single-use release authorization để chống race và replay. Nếu approval bị hủy ngay khi phát credential, cần cơ chế thu hồi hoặc giới hạn rủi ro phù hợp; TTL ngắn không tự giải quyết tất cả TOCTOU.
+**Assumptions to implement in production:** `policies.authorize` must validate repository/workflow/ref/environment claims plus approval matching digest, requester/approver, SoD, expiry, and risk policies. `iam.issueShortLivedCredential` must bind lifetime/authority at the receiver and may require transactions/CAS or single-use release authorization to prevent races and replays. If approval is canceled right as credentials issue, ensure appropriate revocation or risk caps; short TTLs alone do not solve all TOCTOU issues.
 
-Đặc biệt, hàm cấp credential **không nhận** `requestedRole="admin"`, `targetNamespace` hay danh sách `allowedActions` do client tự gửi. Nếu request body có các trường đó, broker phải từ chối hoặc bỏ qua và sử dụng scope đã được duyệt từ nguồn tin cậy.
+Specifically, credential-issuing functions **must not accept** `requestedRole="admin"`, `targetNamespace`, or `allowedActions` lists supplied by the client. If a request body includes such fields, the broker must reject or ignore them and use the approved scope from trusted storage.
 
-## 9. Phân biệt quyền runtime với quyền deploy
+## 9. Distinguishing Runtime Permissions from Deploy Permissions
 
-Một token có thể được dùng cho ba thao tác rất khác nhau:
+A token might be used for three very different operations:
 
-| Hoạt động | Chủ thể | Quyền tối thiểu minh họa |
+| Activity | Subject | Illustrative Least Privilege |
 | --- | --- | --- |
-| Build image | CI builder | Đọc source/dependency và ghi artifact build |
-| Deploy image | CD deployer | Update workload đúng namespace và xem trạng thái rollout |
-| Chạy ứng dụng | Application runtime identity | Truy cập đúng DB/queue/secrets mà ứng dụng cần |
+| Build image | CI builder | Read source/dependencies and write build artifacts |
+| Deploy image | CD deployer | Update workload in exact namespace and view rollout status |
+| Run application | Application runtime identity | Access exact DB/queue/secrets the app needs |
 
-Nếu CD deployer có quyền tự chọn runtime service account có đặc quyền cao hoặc mount secret của mọi tenant, quyền deploy có thể trở thành **quyền gián tiếp đọc dữ liệu**. Vì vậy:
+If a CD deployer can arbitrarily pick a high-privilege runtime service account or mount every tenant's secrets, deploy permission indirectly becomes **data read permission**. Therefore:
 
-- Cố định hoặc kiểm soát service account được phép sử dụng trong manifest.
-- Chặn manifest làm mở rộng privilege tùy ý bằng validation/admission.
-- Tách IAM dành cho runtime, CI và CD.
-- Không sử dụng token admin của cluster làm secret của ứng dụng.
-- Kiểm tra quyền trên tài nguyên và tenant ở service runtime; triển khai thành công không bỏ qua authorization của ứng dụng.
+- Fix or constrain allowed service accounts inside manifests.
+- Block manifests attempting arbitrary privilege escalation via validation/admission.
+- Separate IAM for runtime, CI, and CD.
+- Never use a cluster admin token as an application secret.
+- Enforce resource and tenant authorization in the runtime service; successful deployment does not bypass application authorization.
 
-**Nguyên tắc:** việc thay đổi cách chạy ứng dụng và việc truy cập dữ liệu khi ứng dụng chạy là hai miền quyền khác nhau, nhưng cần đánh giá các đường leo thang giữa chúng.
+**Principle:** altering how an application runs and accessing data while it runs are two distinct permission domains, yet escalation paths between them must be evaluated.
 
-## 10. Khi chưa thể bỏ shared token ngay
+## 10. When a Shared Token Cannot Be Eliminated Immediately
 
-Một hệ thống cũ có thể đang dựa vào token dùng chung. Việc thay thế cần có kế hoạch và tiêu chí dừng rõ ràng.
+Legacy systems may currently depend on a shared token. Replacement requires a phased plan and explicit exit criteria.
 
-### Giai đoạn 1 — Kiểm kê và cô lập
+### Phase 1 — Inventory and Isolate
 
-- Xác định token nào đang dùng, principal của chúng, quyền IAM hiệu lực, service/environment/tenant có thể truy cập.
-- Tìm những workflow, script, runner và secret store đang phụ thuộc token; kiểm tra phạm vi hiển thị trong job PR và build.
-- Dùng secret scanning và log **không chứa giá trị bí mật** để nhận diện bản sao hoặc nơi lưu trữ không mong muốn.
-- Đóng các đường truy cập production không cần thiết từ job chưa tin cậy; giảm phạm vi quyền token nếu hệ thống hỗ trợ.
-- Ghi chủ sở hữu kỹ thuật và kế hoạch thay thế. Không sao chép token cũ thêm vào nơi mới để “đỡ gián đoạn”.
+- Identify active tokens, their principals, effective IAM permissions, and reachable services/environments/tenants.
+- Locate workflows, scripts, runners, and secret stores depending on the token; check visibility in PR and build jobs.
+- Use secret scanning and **non-secret-bearing** logs to locate copies or unintended storage places.
+- Close unnecessary production access paths from untrusted jobs; narrow token scope if supported by the system.
+- Assign technical owners and a replacement schedule. Never copy the old token into new places "to avoid disruption."
 
-### Giai đoạn 2 — Tạo identity riêng và policy mục tiêu
+### Phase 2 — Create Dedicated Identities and Target Policies
 
-Tách workload theo nhóm nhiệm vụ (build, publish, staging, production, rollback), mapping repository/workflow/ref/environment và quyền ở target.
+Partition workloads by duty group (build, publish, staging, production, rollback), mapping repository/workflow/ref/environment and target permissions.
 
-Định nghĩa một số bất biến:
+Define clear invariants:
 
 ~~~text
-I1. Job pull request không được nhận production credential.
-I2. Staging identity không thể deploy production.
-I3. Service A không thể đổi IAM hoặc workload của service B.
-I4. Một release chỉ deploy đúng artifact digest và target đã phê duyệt.
-I5. Không có release hợp lệ => không cấp credential.
-I6. Mỗi hành động đặc quyền truy vết được người đề nghị,
-    workload/run và target.
-I7. Lỗi broker/policy/approval store không được làm fail open.
+I1. Pull-request jobs must not receive production credentials.
+I2. Staging identities cannot deploy to production.
+I3. Service A cannot modify IAM or workloads of service B.
+I4. A release deploys only the approved artifact digest and target.
+I5. No valid release => no credentials issued.
+I6. Every privileged action is traceable to requester,
+    workload/run, and target.
+I7. Broker/policy/approval store errors must never fail open.
 ~~~
 
-### Giai đoạn 3 — Chạy thử và chuyển đổi
+### Phase 3 — Pilot and Cutover
 
-1. Dùng federation hoặc identity riêng có secret ngắn hạn theo khả năng nền tảng.
-2. Thử ở môi trường ít rủi ro với các ca `ALLOW` và `DENY` đã định.
-3. Đo policy decision và audit của broker/target; so sánh quyền được cấp với nhu cầu thực tế.
-4. Chuyển từng workflow sang identity mới, đảm bảo job không còn phụ thuộc admin token.
-5. Giới hạn giai đoạn chạy song song; **không để credential cũ thành đường bypass vô thời hạn**.
-6. Thu hồi/rotate token cũ, vô hiệu hóa các bản sao theo khả năng; xác minh job không còn dùng được.
-7. Kiểm tra toàn bộ pipeline, môi trường, queue và runner sau cutover; cập nhật runbook.
+1. Adopt federation or dedicated identities with short-lived secrets per platform support.
+2. Pilot in lower-risk environments using defined `ALLOW` and `DENY` cases.
+3. Measure broker/target policy decisions and audits; compare granted permissions against actual need.
+4. Migrate workflows one by one to new identities, ensuring jobs no longer rely on the admin token.
+5. Time-box parallel running; **never let the old credential remain an indefinite bypass**.
+6. Revoke/rotate the old token and invalidate copies where possible; verify jobs can no longer use it.
+7. Audit all pipelines, environments, queues, and runners post-cutover; update runbooks.
 
-Nếu token từng xuất hiện trong log hoặc nguồn công khai, coi đó là **sự cố lộ credential cần đánh giá**; chỉ xóa chuỗi khỏi file không vô hiệu hóa bản token đã bị sao chép. Cần thu hồi/rotate, kiểm tra hoạt động bất thường và điều tra theo quy trình ứng phó sự cố của tổ chức.
+If a token ever appeared in logs or public sources, treat it as a **credential exposure incident requiring evaluation**; deleting the string from a file does not invalidate copied tokens. Revoke/rotate, inspect anomalous activity, and investigate per your organization's incident response process.
 
-### Giai đoạn 4 — Giám sát và rà soát định kỳ
+### Phase 4 — Monitor and Periodically Review
 
-Kiểm tra role wildcard, credential có TTL dài, pipeline không dùng identity của mình, token sắp hết hạn và những workflow được thêm mới. Review lại trust policy khi đổi tên repository, reusable workflow, cấu trúc branch hoặc môi trường.
+Audit wildcard roles, long-TTL credentials, pipelines not using their own identities, expiring tokens, and newly added workflows. Re-review trust policies when renaming repositories, reusable workflows, branches, or environments.
 
-Việc **giảm số secret tĩnh** chỉ là một chỉ số; mục tiêu thực là giảm khả năng cấp quyền ngoài phạm vi và nâng cao trách nhiệm truy vết.
+**Reducing static secret counts** is merely one metric; the real objective is curtailing out-of-scope privilege grants and strengthening accountability.
 
-## 11. Thu hồi, fail-closed và tình huống khẩn cấp
+## 11. Revocation, Fail-Closed Behavior, and Emergencies
 
-### 11.1. Thu hồi credential và quyền của workload
+### 11.1. Revoking Workload Credentials and Permissions
 
-Khi một repository/workflow bị xâm phạm, nên có khả năng:
+When a repository/workflow is compromised, you must be able to:
 
-- Ngừng cấp credential mới cho workload identity tương ứng.
-- Thu hồi hoặc hạn chế credential đã phát hành nếu bên nhận hỗ trợ, hoặc chặn thao tác tại target theo cơ chế phù hợp.
-- Vô hiệu quyền của workflow hoặc environment, không nhất thiết làm ngừng toàn bộ pipeline độc lập.
-- Xác định các release/job/runner đã sử dụng identity bị ảnh hưởng từ audit.
-- Kiểm tra credential cache và tác vụ chờ; không dùng lại quyết định `PERMIT` cũ trái với policy hiện hành.
+- Halt issuing new credentials for the corresponding workload identity.
+- Revoke or constrain already-issued credentials if supported by the receiver, or block operations at the target via appropriate controls.
+- Disable permissions for the workflow or environment without necessarily halting all independent pipelines.
+- Identify affected releases/jobs/runners that used the compromised identity via audits.
+- Check credential caches and queued tasks; never honor stale `PERMIT` decisions violating current policy.
 
-Nếu hệ thống không thể thu hồi token đã phát hành ngay lập tức, phải hiểu **khoảng rủi ro đến khi hết hạn** và giới hạn scope. Không hứa rằng OIDC hoặc TTL ngắn tự đảm bảo thu hồi tức thời.
+If a system cannot revoke issued tokens instantaneously, understand **the exposure window until expiration** and bound scopes tightly. Never promise OIDC or short TTLs guarantee immediate revocation on their own.
 
-### 11.2. Lỗi dịch vụ phân quyền
+### 11.2. Authorization Service Failures
 
-Nếu broker, policy engine, approval store hoặc nguồn identity không khả dụng:
+If the broker, policy engine, approval store, or identity source is unavailable:
 
 ~~~text
-Không xác thực được workload      -> DENY / lỗi dịch vụ
-Không lấy được approval tin cậy    -> DENY / tạm dừng deploy
-Không xác minh được artifact       -> DENY
-Token sai audience/hết hạn         -> DENY
-Không khớp target được duyệt       -> DENY
-Policy trả INDETERMINATE           -> không cấp credential
+Cannot authenticate workload       -> DENY / service error
+Cannot fetch trusted approval      -> DENY / pause deployment
+Cannot verify artifact             -> DENY
+Wrong-audience / expired token     -> DENY
+Target mismatch with approval      -> DENY
+Policy returns INDETERMINATE       -> issue no credential
 ~~~
 
-Status HTTP có thể là `403`/`401`/`503` tùy hợp đồng, nhưng **không được phát credential đặc quyền hoặc gây side effect khi chưa có `PERMIT` hợp lệ**.
+HTTP status may be `403`/`401`/`503` per contract, yet **no privileged credential may be issued and no side effects may occur without a valid `PERMIT`**.
 
-### 11.3. Break-glass không phải dùng lại admin token chung
+### 11.3. Break-Glass Is Not Reusing a Shared Admin Token
 
-Trong tình huống sự cố nghiêm trọng, có thể cần quy trình break-glass:
+During severe incidents, an emergency break-glass process may be needed:
 
-- Danh tính khẩn cấp độc lập, chỉ cho người trực được phép, xác thực mạnh.
-- Quyền có scope, thời gian ngắn, lý do sự cố cụ thể.
-- Cảnh báo tức thời, audit không dễ sửa và hậu kiểm.
-- Thu hồi ngay sau khi xử lý; không dùng chung thông tin bí mật giữa toàn bộ đội vận hành.
+- Independent emergency identity, restricted to authorized on-call personnel with strong authentication.
+- Scoped permissions, short duration, specific incident justification.
+- Immediate alerts, tamper-resistant audits, and post-incident review.
+- Revoke immediately after resolution; never share one secret across the entire operations team.
 
-Một token admin vĩnh viễn trong secret manager và được mọi workflow sử dụng **không phải** cơ chế break-glass an toàn.
+A permanent admin token sitting in a secret manager and shared by all workflows **is not** a safe break-glass mechanism.
 
-## 12. Kiểm thử loại bỏ admin token chung
+## 12. Testing the Elimination of Shared Admin Tokens
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 | --- | --- | --- |
-| T01 | Job PR/fork xin credential production | `DENY` tại broker, không có credential |
-| T02 | Staging workflow xin deploy production | `DENY` |
-| T03 | Job service A xin sửa namespace/service B | `DENY` |
-| T04 | Workload token sai issuer/audience, chữ ký không hợp lệ hoặc hết hạn | Không xác thực, không cấp credential |
-| T05 | Workflow/ref không được phê duyệt nhưng repo hợp lệ | `DENY` |
-| T06 | Có OIDC token hợp lệ nhưng release không có approval | `DENY` |
-| T07 | Approval cho digest A, job xin deploy digest B | `DENY` |
-| T08 | Người tạo tự duyệt khi chính sách yêu cầu SoD | `DENY` |
-| T09 | Workload yêu cầu role `cluster-admin` thay vì scoped deploy | Không cấp role đó, kể cả khi job tự khai |
-| T10 | Token release đã hết hạn hoặc run ID không khớp | `DENY` hoặc từ chối theo policy |
-| T11 | Broker/policy/approval store lỗi | Fail closed, không có credential hoặc rollout |
-| T12 | Identity staging được thu hồi trong lúc job chờ | Không sử dụng grant cũ trái chính sách |
-| T13 | Shared admin token cũ được dùng sau cutover | Bị từ chối, không thực thi thao tác |
-| T14 | Release hợp lệ từ workflow được bảo vệ, digest và target đúng | `ALLOW` với scope tối thiểu |
-| T15 | Manifest tìm cách nâng quyền runtime/đổi IAM | Admission/target policy chặn |
-| T16 | Nhiều job chạy đồng thời cùng release ID | Không nhân đôi rollout hoặc cấp credential ngoài giới hạn |
-| T17 | Token hoặc credential vô tình xuất hiện trong log | Kiểm tra redaction và xử lý sự cố phù hợp |
-| T18 | Workload hợp lệ xin credential sai tenant | `DENY` theo tenant/resource scope |
+| T01 | PR/fork job requests production credential | `DENY` at broker, zero credentials issued |
+| T02 | Staging workflow requests production deploy | `DENY` |
+| T03 | Service A job requests editing namespace/service B | `DENY` |
+| T04 | Workload token has wrong issuer/audience, invalid signature, or expired | Fails authentication, issues no credential |
+| T05 | Unapproved workflow/ref in valid repo | `DENY` |
+| T06 | Valid OIDC token but release lacks approval | `DENY` |
+| T07 | Approval for digest A, job requests deploy for digest B | `DENY` |
+| T08 | Author self-approves when policy requires SoD | `DENY` |
+| T09 | Workload requests `cluster-admin` role instead of scoped deploy | Never grants that role, even if self-declared by job |
+| T10 | Release token expired or run ID mismatched | `DENY` or rejected per policy |
+| T11 | Broker/policy/approval store fails | Fail closed, zero credentials or rollouts |
+| T12 | Staging identity revoked while job is queued | Does not honor stale grant against policy |
+| T13 | Retired shared admin token used post-cutover | Rejected, performs no operation |
+| T14 | Valid release from protected workflow, matching digest and target | `ALLOW` with least-privilege scope |
+| T15 | Manifest attempts to escalate runtime rights/change IAM | Blocked by admission/target policy |
+| T16 | Concurrent jobs run for same release ID | Does not duplicate rollouts or over-issue credentials |
+| T17 | Token or credential accidentally appears in logs | Verify redaction and appropriate incident handling |
+| T18 | Valid workload requests credential for wrong tenant | `DENY` per tenant/resource scope |
 
-Với mọi ca bị từ chối, cần kiểm tra **không có side effect**: không cấp credential, không phát hành job, không thay IAM, không thay Deployment, không lộ secret và không ghi nhầm audit “thành công”.
+For every rejected case, verify **zero side effects**: no credentials issued, no jobs launched, no IAM altered, no Deployments changed, no secrets leaked, and no false "success" audit recorded.
 
-### 12.2. Ví dụ Vitest kiểm thử credential broker
+### 12.2. Vitest Example Testing the Credential Broker
 
-Mẫu dưới đây dùng các helper **giả định** `createFixture`, `broker`, `issuer`, `target` và `audit`. Không thể chạy trực tiếp nếu chưa xây fixture phù hợp.
+The snippet below uses **hypothetical** helpers `createFixture`, `broker`, `issuer`, `target`, and `audit`. It cannot run directly without building suitable fixtures.
 
 ~~~ts
 import { describe, it, expect } from "vitest";
@@ -537,7 +537,7 @@ describe("no shared admin token in deployment CI/CD", () => {
 
     const response = await f.broker.tryExchange(token, {
       releaseId: "release-prod-001",
-      requestedRole: "cluster-admin" // Input trái contract có chủ đích.
+      requestedRole: "cluster-admin" // Deliberately out-of-contract input.
     } as unknown as { releaseId: string });
 
     if (response.kind === "ISSUED") {
@@ -566,11 +566,11 @@ describe("no shared admin token in deployment CI/CD", () => {
 });
 ~~~
 
-Trong test thứ ba, ép kiểu chỉ có mục đích **mô phỏng input ngoài hợp đồng ở runtime**; server phải validate body trước khi xử lý và không sử dụng scope do job tự khai. Trong hệ thống thật, đo kết quả tại **broker và target**, không chỉ so sánh response của controller. Test thứ tư cần chạy với credential thử nghiệm được thu hồi trong môi trường được phép, không đặt token production thật vào fixture hoặc log.
+In the third test, the type cast is solely to **simulate out-of-contract input at runtime**; the server must validate the body before processing and ignore any job-declared scope. In real systems, verify outcomes at both **the broker and target**, not just controller responses. The fourth test must run with a revoked test credential in an authorized environment—never embed real production tokens in fixtures or logs.
 
-### 12.3. Kiểm thử bất biến và hồi quy
+### 12.3. Invariant and Regression Testing
 
-Một bộ kiểm thử tốt cần duy trì các **security invariants**:
+A strong test suite maintains **security invariants**:
 
 ~~~text
 NoUntrustedPRProductionCredential
@@ -583,56 +583,56 @@ NoUseOfRetiredSharedToken
 EveryPrivilegedActionIsAttributable
 ~~~
 
-Kiểm tra cả quyền danh nghĩa trong IAM lẫn **quyền hiệu lực**, gồm role inheritance, nhóm quyền, wildcard, khả năng đổi runtime service account, secret và tài nguyên được quản lý thông qua IaC. Bật lại `ADMIN_TOKEN` cũ trong một script phụ để “sửa pipeline cho nhanh” phải bị coi là regression.
+Check both nominal IAM permissions and **effective permissions**, including role inheritance, permission groups, wildcards, ability to swap runtime service accounts, secrets, and IaC-managed resources. Re-enabling an old `ADMIN_TOKEN` in an auxiliary script to "quickly fix the pipeline" must be treated as a regression.
 
-## 13. Audit, quan sát và chỉ số vận hành
+## 13. Auditing, Observability, and Operational Metrics
 
-Để biết một lần deploy thật sự do ai, job nào và quyền nào thực hiện, nên liên kết:
+To know who, which job, and which permission truly executed a deployment, correlate:
 
-| Trường audit | Mục đích |
+| Audit Field | Purpose |
 | --- | --- |
-| `releaseId` / `requestId` | Gắn lần cấp credential với một release cụ thể |
-| Human requester / approver | Truy vết trách nhiệm con người và SoD |
-| Workload issuer / repository / workflow / ref / run ID | Biết job đã được xác thực nào yêu cầu quyền |
-| Subject và credential ID không nhạy cảm | Phân biệt credential phát hành mà không log giá trị token |
-| Action, target service, environment, tenant, namespace | Xác nhận phạm vi được cấp và đã sử dụng |
-| Artifact digest | Xác minh phiên bản đã deploy |
-| Policy revision, decision, reason code | Đối chiếu điều kiện cho phép/từ chối |
-| Thời điểm cấp/hết hạn/thu hồi | Điều tra credential còn hiệu lực |
-| Kết quả ở target và correlation ID | Liên kết broker, CD và cloud/cluster |
+| `releaseId` / `requestId` | Tie credential issuance to a specific release |
+| Human requester / approver | Trace human accountability and SoD |
+| Workload issuer / repository / workflow / ref / run ID | Identify which authenticated job requested access |
+| Non-sensitive subject and credential ID | Distinguish issued credentials without logging token values |
+| Action, target service, environment, tenant, namespace | Confirm granted and used scope |
+| Artifact digest | Verify deployed version |
+| Policy revision, decision, reason code | Reconcile allow/deny criteria |
+| Issue/expiry/revocation timestamps | Investigate credential validity windows |
+| Target outcome and correlation ID | Link broker, CD, and cloud/cluster |
 
-**Không ghi access token, OIDC token, refresh token, secret key hoặc cookie vào audit.** Có thể ghi dấu định danh credential an toàn, run ID và những thuộc tính đã kiểm chứng đủ phục vụ điều tra.
+**Never record access tokens, OIDC tokens, refresh tokens, secret keys, or cookies in audits.** Log safe credential identifiers, run IDs, and verified attributes sufficient for investigations.
 
-Một số chỉ số quan sát hữu ích: số credential dài hạn còn tồn tại, số identity có quyền wildcard, số lần token chung bị từ chối sau cutover, tỷ lệ credential được cấp đúng scope, số trường hợp credential quá hạn được yêu cầu sử dụng, thời gian thu hồi, deployment trái policy bị chặn và số release thiếu correlation ID.
+Useful observability metrics: count of remaining long-lived credentials, count of wildcard-privileged identities, count of shared-token rejections post-cutover, ratio of tightly scoped credentials issued, expired-credential usage attempts, revocation latency, policy-blocked deployments, and releases lacking correlation IDs.
 
-Không dùng chỉ số “số secret đã xóa” như thước đo duy nhất. Chỉ một workload identity còn quyền `cluster-admin` trên mọi namespace vẫn có thể tạo rủi ro rất lớn.
+Never use "number of static secrets deleted" as the sole metric. A single workload identity still holding `cluster-admin` across all namespaces poses huge risk.
 
-## 14. Bài tập tình huống
+## 14. Case Study
 
-Một nền tảng thương mại điện tử có ba service: `checkout`, `catalog` và `billing`. Hiện mọi pipeline cùng sử dụng secret `ADMIN_TOKEN` trong repository để chạy lệnh cloud/Kubernetes:
+An e-commerce platform has three services: `checkout`, `catalog`, and `billing`. Currently all pipelines share a repository secret `ADMIN_TOKEN` to execute cloud/Kubernetes commands:
 
-- Token có quyền sửa tất cả service ở staging và production.
-- Workflow từ nhiều branch đều có thể xin chạy thủ công.
-- Build job và deploy job dùng cùng self-hosted runner.
-- Một người có quyền merge vào branch phát triển có thể sửa file workflow.
-- Đội vận hành lưu approval trong chat, chỉ nhắc tên tag `latest`.
-- Khi một lần deploy gặp lỗi quyền, nhóm thường sao chép token vào script mới để khắc phục.
+- The token can modify all services across staging and production.
+- Workflows from multiple branches can be triggered manually.
+- Build and deploy jobs share the same self-hosted runner.
+- Anyone with merge access to the development branch can edit workflow files.
+- Operations saves approvals in chat, referencing only the `latest` tag.
+- Whenever a deploy hits a permission error, the team copies the token into a new script to work around it.
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Phân tích ít nhất năm hậu quả của shared admin token theo **blast radius, tenant/environment, secret sprawl, audit và revocation**.
-2. Lập ma trận identity/permission riêng cho build, artifact publish, staging deploy, production deploy và rollback.
-3. Thiết kế trust policy cho workload production: cần xác minh claim và ngữ cảnh nào? Claim nào không được lấy từ biến môi trường tự khai?
-4. Tạo cấu trúc approval gắn với service, target, digest, requester, approver, thời hạn và quy tắc SoD.
-5. Đề xuất cách giới hạn quyền IAM/Kubernetes ở target để workload `checkout` không sửa `billing` hoặc tạo role admin.
-6. Mô tả cách xử lý job đang chờ khi quyền operator hoặc approval bị thu hồi.
-7. Lên kế hoạch chuyển đổi, thu hồi token cũ, xác minh không còn workflow phụ thuộc và cách xử lý nếu phát hiện token từng xuất hiện trong log.
-8. Viết ít nhất tám test, trong đó có ca `ALLOW` hợp lệ và các ca `DENY` cho PR, sai môi trường, sai service, sai digest, tự duyệt, lỗi broker và dùng lại token cũ.
+1. Analyze at least five consequences of the shared admin token across **blast radius, tenant/environment, secret sprawl, audit, and revocation**.
+2. Build an identity/permission matrix separating build, artifact publish, staging deploy, production deploy, and rollback.
+3. Design a trust policy for the production workload: which claims and context must be verified? Which claims must never come from self-declared environment variables?
+4. Construct an approval schema binding service, target, digest, requester, approver, expiry, and SoD rules.
+5. Propose how to restrict target IAM/Kubernetes permissions so the `checkout` workload cannot modify `billing` or create admin roles.
+6. Describe how to handle queued jobs when an operator's permission or approval is revoked.
+7. Plan the migration, revocation of the old token, verification that no workflow depends on it, and incident response if the token ever appeared in logs.
+8. Write at least eight tests, including valid `ALLOW` cases and `DENY` cases for PRs, wrong environment, wrong service, wrong digest, self-approval, broker errors, and reusing the old token.
 
-**Gợi ý đối chiếu:** phân tách CI/CD, dùng identity riêng cho từng loại workload, broker xác minh OIDC claims đã ký và release approval, cấp credential ngắn hạn theo đúng service/namespace, bảo vệ environment và ref, deploy bằng digest bất biến. Thu hồi token chung sau cutover; kiểm thử từ cả phía broker lẫn cloud/cluster và đối chiếu audit với hành động thực tế.
+**Comparison hint:** separate CI/CD, assign distinct identities per workload type, have the broker verify signed OIDC claims and release approvals, issue short-lived credentials per exact service/namespace, protect environments and refs, and deploy via immutable digests. Revoke the shared token post-cutover; test from both broker and cloud/cluster sides and reconcile audits against real actions.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Không dùng admin token chung** là yêu cầu thiết kế phân quyền, không chỉ là mẹo quản lý secret. Một credential dùng cho nhiều pipeline và nhiều môi trường làm mất ranh giới nhiệm vụ, tăng phạm vi ảnh hưởng của sự cố và khiến việc thu hồi, kiểm toán trở nên khó khăn.
+**Avoiding a shared admin token** is an authorization architecture requirement, not merely a secret-hygiene tip. A single credential spanning multiple pipelines and environments erases duty boundaries, inflates incident blast radius, and hampers revocation and auditing.
 
-Hãy sử dụng **danh tính workload được xác minh**, **credential ngắn hạn và có scope nhỏ**, tách quyền CI với CD, bảo vệ approval/artifact/target và thực thi quyền tại cả broker lẫn đích triển khai. Luôn đánh giá **subject – action – resource – context** ở server, không cấp quyền khi không đủ bằng chứng và kiểm thử rằng token cũ hay job sai phạm vi **không thể tạo ra tác dụng phụ trái phép**.
+Use **verified workload identities**, **short-lived and narrowly scoped credentials**, separate CI from CD permissions, protect approvals/artifacts/targets, and enforce permissions at both the broker and deployment target. Always evaluate **subject – action – resource – context** server-side, refuse access when evidence is incomplete, and verify via tests that legacy tokens or out-of-scope jobs **cannot trigger unauthorized side effects**.

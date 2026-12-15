@@ -1,278 +1,278 @@
 # Multi-factor authentication
 
-## 1. Từ mục tiêu an toàn đến yêu cầu MFA
+## 1. From security goals to MFA requirements
 
-Multi-factor authentication (MFA), hay xác thực đa yếu tố, là cơ chế yêu cầu người dùng chứng minh danh tính bằng ít nhất hai yếu tố thuộc các nhóm khác nhau. Trong chương **Yêu cầu xác thực**, bài học này tập trung vào cách chuyển rủi ro liên quan đến tài khoản thành những yêu cầu MFA cụ thể, đo được và có thể kiểm chứng.
+Multi-factor authentication (MFA) is a mechanism requiring users to prove their identity using at least two factors from different categories. Within the **Authentication requirements** chapter, this lesson focuses on translating account-related risks into concrete, measurable, and verifiable MFA requirements.
 
-Mục tiêu “hệ thống hỗ trợ MFA” chưa đủ để thiết kế hoặc nghiệm thu. Nó chưa nói rõ ai phải dùng, khi nào phải dùng, phương thức nào được chấp nhận, điều gì xảy ra khi mất thiết bị và cách bảo vệ những đường đăng nhập khác.
+The goal "the system supports MFA" is insufficient for design or acceptance. It does not specify who must use it, when it is required, which methods are accepted, what happens when a device is lost, and how other sign-in paths are protected.
 
-Ví dụ, với một nền tảng quản trị có khả năng xuất dữ liệu khách hàng:
+For example, for an administrative platform capable of exporting customer data:
 
-- **Mục tiêu:** hạn chế việc chiếm đoạt tài khoản dẫn đến lộ dữ liệu.
-- **Mối đe dọa:** kẻ tấn công lấy được mật khẩu qua phishing rồi đăng nhập từ thiết bị khác.
-- **Yêu cầu xác thực:** mọi tài khoản quản trị phải hoàn tất MFA trước khi được cấp phiên có quyền quản trị.
-- **Yêu cầu tăng cường:** thao tác xuất dữ liệu khách hàng phải có lần xác thực đủ mạnh trong thời gian gần và có quyền xuất dữ liệu tương ứng.
-- **Tiêu chí kiểm thử:** chỉ có mật khẩu, phiên đăng nhập chưa hoàn tất MFA hoặc phiên đã quá thời hạn xác thực tăng cường đều không thể gọi API xuất dữ liệu.
+- **Goal:** limit account takeover leading to data exposure.
+- **Threat:** an attacker obtains the password via phishing and signs in from another device.
+- **Authentication requirement:** all administrative accounts must complete MFA before being issued a session with administrative privileges.
+- **Step-up requirement:** exporting customer data must have a sufficiently strong, recent authentication and matching export permissions.
+- **Test criteria:** password alone, a sign-in session that has not completed MFA, or a session past the step-up freshness window must all fail to invoke the data export API.
 
-MFA làm giảm một số rủi ro chiếm đoạt tài khoản; hiệu quả phụ thuộc vào phương thức, cách triển khai và toàn bộ vòng đời của nó. MFA không thay thế phân quyền, bảo vệ phiên, chống mã độc trên thiết bị hay kiểm soát hành vi sau đăng nhập.
+MFA reduces certain account-takeover risks; effectiveness depends on the method, implementation, and full lifecycle. MFA does not replace authorization, session protection, endpoint malware defense, or post-sign-in behavioral controls.
 
-## 2. Xác định đúng yếu tố và tính độc lập
+## 2. Identifying factors and independence accurately
 
-### 2.1. Ba nhóm yếu tố
+### 2.1. Three factor categories
 
-| Nhóm | Người dùng chứng minh điều gì? | Ví dụ | Điểm phải kiểm tra khi đặc tả |
+| Category | What does the user prove? | Examples | Points to verify when specifying |
 |---|---|---|---|
-| Điều người dùng biết | Biết một bí mật | Mật khẩu, PIN kích hoạt thiết bị xác thực | Bí mật được kiểm tra ở đâu, có thể dò hoặc bị lộ bằng cách nào? |
-| Điều người dùng có | Kiểm soát một thiết bị hoặc bí mật xác thực | Khóa bảo mật, ứng dụng TOTP, khóa riêng của authenticator | Kẻ tấn công có thể sao chép, đồng bộ hoặc khôi phục yếu tố này không? |
-| Đặc điểm của người dùng | Vượt qua kiểm tra đặc điểm cá nhân | Vân tay, khuôn mặt trong cơ chế xác minh người dùng của thiết bị | Kết quả được gắn với bằng chứng xác thực như thế nào? |
+| Something the user knows | Knowing a secret | Password, authenticator activation PIN | Where is the secret checked, and how could it be guessed or leaked? |
+| Something the user has | Controlling an authentication device or secret | Security key, TOTP app, authenticator private key | Can an attacker copy, sync, or recover this factor? |
+| Something the user is | Passing a personal characteristic check | Fingerprint, face in device user verification | How is the result bound to cryptographic authentication evidence? |
 
-Hai bước không tự động tạo thành hai yếu tố. Mật khẩu rồi câu hỏi bí mật vẫn là hai bằng chứng thuộc nhóm “điều người dùng biết”. Mật khẩu rồi một PIN cũng không trở thành MFA chỉ vì giao diện có hai màn hình.
+Two steps do not automatically make two factors. A password followed by a security question remains two pieces of evidence from "something the user knows." A password followed by a PIN also does not become MFA simply because the UI has two screens.
 
-Sinh trắc học thường được kiểm tra cục bộ để mở quyền sử dụng khóa riêng; máy chủ nhận bằng chứng mật mã và thông tin xác minh người dùng, không nhất thiết nhận dữ liệu vân tay hoặc khuôn mặt. Đặc tả phải mô tả cơ chế thực tế thay vì yêu cầu gửi mẫu sinh trắc học lên máy chủ.
+Biometrics are typically verified locally to unlock usage of a private key; the server receives cryptographic proof and user-verification metadata, not necessarily fingerprint or face templates. Specifications must describe the actual mechanism instead of demanding biometric templates be sent to the server.
 
-### 2.2. Một thiết bị có thể thực hiện nhiều yếu tố
+### 2.2. One device can satisfy multiple factors
 
-Một authenticator có thể kết hợp quyền sở hữu khóa riêng với PIN hoặc sinh trắc học để kích hoạt sử dụng khóa. Vì vậy, MFA không bắt buộc luôn có hai thiết bị hoặc hai thao tác tách rời.
+An authenticator can combine possession of a private key with a PIN or biometrics to unlock key usage. Thus, MFA does not always mandate two physical devices or two separate actions.
 
-Ngược lại, hai ứng dụng trên hai màn hình chưa chắc tạo ra hai yếu tố độc lập. Cần xem một sự cố có làm mất cả hai bằng chứng hay không:
+Conversely, two apps across two screens do not necessarily provide two independent factors. Check whether a single incident compromises both pieces of evidence:
 
-- Mật khẩu và mã dự phòng lưu cùng trong một kho bị chiếm quyền.
-- TOTP bị lộ cùng bản sao lưu chứa khóa bí mật.
-- Hộp thư vừa nhận mã xác thực vừa cho phép đặt lại mật khẩu và vô hiệu hóa MFA.
-- Thiết bị bị kiểm soát có thể phê duyệt đăng nhập và đánh cắp phiên sau xác thực.
+- Password and backup codes stored in the same compromised vault.
+- TOTP exposed alongside backups containing the secret key.
+- An email inbox receiving verification codes while also permitting password resets and MFA removal.
+- A compromised device able to approve sign-in and steal the post-authentication session.
 
-MFA không đòi hỏi loại bỏ mọi điểm lỗi chung, nhưng yêu cầu bảo mật phải chỉ ra các phụ thuộc được chấp nhận và rủi ro còn lại. Địa chỉ IP, vị trí, dấu vân tay trình duyệt và mức độ tuân thủ của thiết bị là tín hiệu hỗ trợ đánh giá rủi ro; không nên tự đếm chúng thành một yếu tố xác thực độc lập.
+MFA does not demand eliminating every common point of failure, but security requirements must state accepted dependencies and residual risk. IP address, location, browser fingerprint, and device compliance posture are supporting risk signals; do not count them as an independent authentication factor.
 
-## 3. Chọn phương thức theo mối đe dọa
+## 3. Choosing methods based on threats
 
-| Phương thức | Rủi ro giúp giảm | Giới hạn đáng chú ý | Hướng đặc tả |
+| Method | Risk mitigated | Notable limitations | Specification direction |
 |---|---|---|---|
-| Mật khẩu kết hợp TOTP | Kẻ tấn công chỉ có mật khẩu chưa đăng nhập được | Mã có thể bị phishing và chuyển tiếp trong thời gian còn hiệu lực; khóa TOTP có thể bị sao chép | Quy định cửa sổ thời gian, giới hạn thử, chống phát lại và bảo vệ khóa bí mật |
-| Mật khẩu kết hợp OTP qua SMS | Giảm nguy cơ khi chỉ lộ mật khẩu | Có rủi ro chiếm quyền số điện thoại, chuyển tiếp mã và phishing | Chỉ cho phép ở nhóm tài khoản, tác vụ và mức rủi ro được chấp nhận |
-| Mật khẩu kết hợp mã qua email | Có thể bổ sung kiểm soát hộp thư | Phụ thuộc độ an toàn của email và luồng khôi phục; không mặc nhiên là yếu tố sở hữu đủ mạnh | Đánh giá rõ trước khi công nhận là MFA cho một chính sách |
-| Mật khẩu kết hợp push | Giảm việc nhập mã thủ công | Dễ bị yêu cầu dồn dập và phê duyệt nhầm; không tự động chống phishing | Hiển thị ngữ cảnh, giới hạn yêu cầu, dùng đối sánh số khi phù hợp |
-| WebAuthn/FIDO2 với khóa bảo mật hoặc passkey | Có thể ràng buộc xác thực với RP và origin hợp lệ, giảm phishing chuyển tiếp | Mức bảo đảm phụ thuộc xác minh người dùng, loại authenticator và cơ chế sao lưu/khôi phục | Xác minh challenge, RP ID, origin, chữ ký và yêu cầu user verification theo chính sách |
+| Password plus TOTP | Attacker with only the password cannot sign in | Codes can be phished and relayed while valid; TOTP secret can be copied | Specify time window, attempt limits, replay protection, and secret key protection |
+| Password plus SMS OTP | Reduces risk when only password leaks | Risk of SIM swap/number hijacking, code forwarding, and phishing | Permit only for accepted account groups, actions, and risk levels |
+| Password plus email code | Adds mailbox control check | Depends on email security and recovery flow; not implicitly a strong possession factor | Explicitly evaluate before recognizing as MFA in a policy |
+| Password plus push | Reduces manual code entry | Vulnerable to prompt bombing and accidental approval; not inherently phishing-resistant | Display context, rate-limit prompts, use number matching where appropriate |
+| WebAuthn/FIDO2 with security key or passkey | Can bind authentication to valid RP and origin, reducing relay phishing | Assurance depends on user verification, authenticator type, and backup/recovery mechanisms | Verify challenge, RP ID, origin, signature, and user verification per policy |
 
-TOTP là mã dùng một lần được tạo từ khóa bí mật dùng chung và thời gian. WebAuthn là cơ chế xác thực khóa công khai; RP (Relying Party) là bên cung cấp dịch vụ dựa vào kết quả xác thực.
+TOTP is a one-time code generated from a shared secret key and time. WebAuthn is a public-key authentication mechanism; RP (Relying Party) is the service provider relying on the authentication result.
 
-Không gắn nhãn “chống phishing” cho mọi phương thức MFA. Một trang giả có thể thu mật khẩu và TOTP rồi chuyển chúng đến dịch vụ thật. Push có đối sánh số giúp giảm phê duyệt nhầm nhưng không mặc nhiên có khả năng ràng buộc với origin như WebAuthn.
+Do not label every MFA method "phishing-resistant." A fake site can harvest a password and TOTP and relay them to the real service. Push with number matching reduces accidental approvals but does not inherently bind to the origin like WebAuthn.
 
-Passkey có thể đáp ứng yêu cầu đa yếu tố khi bằng chứng sở hữu khóa được kết hợp với xác minh người dùng theo chính sách. Chỉ tên “passkey” chưa đủ để kết luận. Cần phân biệt:
+A passkey can satisfy multi-factor requirements when proof of key possession is combined with user verification per policy. The name "passkey" alone is insufficient to conclude compliance. Distinguish:
 
-- **User presence:** người dùng có tương tác với authenticator, chẳng hạn chạm khóa.
-- **User verification:** authenticator đã xác minh người dùng bằng PIN, sinh trắc học hoặc cơ chế phù hợp.
-- **Khóa đồng bộ:** có thể được cung cấp trên các thiết bị thông qua hệ sinh thái đồng bộ; mô hình rủi ro phải xét tài khoản và khôi phục của hệ sinh thái đó.
-- **Khóa gắn với thiết bị:** có chính sách khác về sao chép, thay thế và khôi phục.
+- **User presence:** the user interacted with the authenticator, such as touching a key.
+- **User verification:** the authenticator verified the user via PIN, biometrics, or suitable mechanism.
+- **Synced keys:** may be provisioned across devices via ecosystem sync; the risk model must account for that ecosystem's account and recovery.
+- **Device-bound keys:** carry different policies regarding copying, replacement, and recovery.
 
-Nếu yêu cầu khóa không được xuất hoặc chỉ chấp nhận thiết bị được quản lý, phải xác định bằng chứng và năng lực nền tảng nào dùng để thực thi. Không suy ra thuộc tính đó chỉ từ tên phương thức hoặc một cờ do ứng dụng khách tự gửi.
+If requirements demand non-exportable keys or managed devices only, specify which evidence and platform capabilities enforce that. Never infer such properties solely from the method name or a client-sent flag.
 
-## 4. Biến rủi ro thành phạm vi bắt buộc
+## 4. Turning risks into mandatory scope
 
-### 4.1. Phân nhóm người dùng và hành động
+### 4.1. Grouping users and actions
 
-Một chính sách MFA cần xác định ít nhất:
+An MFA policy must define at least:
 
-1. **Chủ thể:** người dùng thông thường, hỗ trợ vận hành, quản trị, đối tác.
-2. **Tài nguyên và hành động:** đọc dữ liệu cá nhân, thay đổi thông tin đăng nhập, xuất dữ liệu, cấp quyền.
-3. **Điểm thực thi:** đăng nhập web, mobile, API cấp token, cổng quản trị, liên kết tài khoản, SSO.
-4. **Mức xác thực chấp nhận:** phương thức, yêu cầu xác minh người dùng, độ mới của lần xác thực.
-5. **Điều kiện từ chối hoặc nâng mức xác thực:** thiếu yếu tố, phiên cũ, thay đổi vai trò, dấu hiệu rủi ro.
-6. **Ngoại lệ và khôi phục:** người chịu trách nhiệm, thời hạn, quyền được phép và bằng chứng kiểm tra.
+1. **Subjects:** regular users, support operations, administrators, partners.
+2. **Resources and actions:** reading personal data, changing sign-in credentials, exporting data, granting permissions.
+3. **Enforcement points:** web sign-in, mobile, token issuance API, admin portal, account linking, SSO.
+4. **Accepted authentication level:** method, user verification requirement, authentication freshness.
+5. **Rejection or step-up conditions:** missing factor, stale session, role change, risk signals.
+6. **Exceptions and recovery:** accountable owner, expiration, permitted rights, and audit evidence.
 
-Ví dụ chính sách cho một ứng dụng giả định:
+Example policy for a hypothetical application:
 
-| Nhóm hoặc hành động | Yêu cầu mẫu | Tiêu chí chấp nhận mẫu |
+| Group or action | Sample requirement | Sample acceptance criteria |
 |---|---|---|
-| Người dùng xem hồ sơ thông thường | Cho phép mật khẩu; cung cấp đăng ký MFA | Không tự quảng bá phiên này là đã hoàn tất MFA |
-| Nhân viên xem dữ liệu khách hàng | Bắt buộc MFA trước khi cấp quyền truy cập | Có mật khẩu nhưng thiếu MFA không thể đọc dữ liệu qua giao diện hoặc API |
-| Quản trị viên đăng nhập | Bắt buộc phương thức chống phishing có xác minh người dùng | TOTP hoặc SMS không đáp ứng chính sách quản trị |
-| Thay đổi yếu tố xác thực | Yêu cầu xác thực gần đây bằng yếu tố hiện có hoặc luồng khôi phục được phê duyệt | Phiên bị đánh cắp nhưng không tái xác thực không thể thêm yếu tố mới |
-| Cấp quyền quản trị, xuất dữ liệu hàng loạt | Kiểm tra quyền và xác thực tăng cường còn mới | Kết quả xác thực tăng cường không thể dùng ngoài phạm vi cho phép |
+| Regular user viewing profile | Allow password; offer MFA enrollment | Do not falsely mark this session as having completed MFA |
+| Staff viewing customer data | Mandatory MFA before granting access | Valid password without MFA cannot read data via UI or API |
+| Administrator sign-in | Mandatory phishing-resistant method with user verification | TOTP or SMS does not satisfy admin policy |
+| Changing authentication factors | Require recent authentication with existing factor or approved recovery flow | Stolen session without reauthentication cannot add a new factor |
+| Granting admin roles, bulk data export | Check permissions and fresh step-up authentication | Step-up result cannot be used outside permitted scope |
 
-Các giá trị và lựa chọn trong bài là ví dụ thiết kế cho ứng dụng giả định, không phải mức chuẩn áp dụng cho mọi hệ thống.
+Values and choices in this lesson are design examples for a hypothetical application, not standard baselines for every system.
 
-Tài khoản dịch vụ và tác vụ tự động cần cơ chế xác thực máy phù hợp như danh tính workload hoặc chứng thư ngắn hạn. Không ép chúng nhập OTP của con người rồi tạo ngoại lệ dùng chung thiếu kiểm soát.
+Service accounts and automated tasks need suitable machine authentication mechanisms like workload identities or short-lived certificates. Do not force them through human OTP prompts only to create uncontrolled shared exceptions.
 
-### 4.2. Công thức viết một yêu cầu
+### 4.2. Formula for writing a requirement
 
-Một yêu cầu MFA có thể được viết theo mẫu:
+An MFA requirement can follow this template:
 
-> Với **chủ thể**, khi **điều kiện hoặc hành động**, **thành phần chịu trách nhiệm** phải kiểm tra **bằng chứng cụ thể**, áp dụng **ngưỡng hoặc thời hạn**, và thực hiện **kết quả thất bại**; sự kiện phải có **dấu vết kiểm chứng**.
+> For **[subject]**, when **[condition or action]**, **[responsible component]** must verify **[specific evidence]**, apply **[thresholds or deadlines]**, and enforce **[failure outcome]**; events must have **[verifiable audit trail]**.
 
-Ví dụ:
+Example:
 
-> Với tài khoản thuộc vai trò quản trị, dịch vụ xác thực chỉ được cấp phiên có quyền quản trị sau khi xác minh thành công WebAuthn với user verification bắt buộc. API quản trị phải từ chối phiên thiếu bằng chứng đáp ứng chính sách, ghi nhận sự kiện từ chối và không thực hiện thay đổi dữ liệu.
+> For accounts holding an administrative role, the authentication service may only issue a session with administrative privileges after successfully verifying WebAuthn with mandatory user verification. Administrative APIs must reject sessions lacking policy-compliant evidence, record a rejection event, and make no data changes.
 
-Yêu cầu này tốt hơn “quản trị viên nên dùng MFA mạnh” vì xác định được chủ thể, điểm quyết định, bằng chứng, kết quả và cách kiểm thử.
+This requirement is better than "administrators should use strong MFA" because it identifies subjects, decision points, evidence, outcomes, and how to test.
 
-## 5. Đặc tả toàn bộ vòng đời MFA
+## 5. Specifying the entire MFA lifecycle
 
-### 5.1. Đăng ký và kích hoạt
+### 5.1. Enrollment and activation
 
-Đăng ký yếu tố là một hành động nhạy cảm. Nếu kẻ tấn công có thể thêm yếu tố của mình chỉ bằng một phiên bị đánh cắp, MFA sẽ bảo vệ chính kẻ tấn công sau đó.
+Factor enrollment is a sensitive action. If an attacker can add their own factor using only a stolen session, MFA will subsequently protect the attacker.
 
-Yêu cầu đăng ký cần nêu rõ:
+Enrollment requirements must clearly state:
 
-- Bằng chứng cần có để bắt đầu và hoàn tất đăng ký.
-- Luồng dành cho tài khoản chưa có yếu tố và luồng thêm yếu tố khi đã có MFA.
-- Cách gắn yếu tố với đúng tài khoản, đúng giao dịch đăng ký.
-- Thời hạn dữ liệu đăng ký tạm và cách xử lý khi bị bỏ dở.
-- Điều kiện kích hoạt: phải chứng minh sử dụng được yếu tố, không chỉ lưu bản ghi.
-- Thông báo cho chủ tài khoản khi thêm, thay hoặc xóa yếu tố.
-- Chính sách số lượng yếu tố, yếu tố dự phòng và tên hiển thị an toàn.
+- Evidence required to start and complete enrollment.
+- Flows for accounts without factors yet and flows for adding a factor when MFA is already active.
+- How factors bind to the exact account and enrollment transaction.
+- Lifetime of temporary enrollment data and cleanup when abandoned.
+- Activation condition: must prove ability to use the factor, not merely save a record.
+- Notification to the account owner when adding, replacing, or removing factors.
+- Policies on factor limits, backup factors, and safe display names.
 
-Với tài khoản quản trị mới, có thể dùng một giao dịch cấp quyền được người có thẩm quyền phê duyệt và chỉ hoàn tất cấp quyền sau khi đăng ký yếu tố hợp lệ. Không dùng cơ chế “ai biết mật khẩu đầu tiên thì được tự nhận quyền quản trị” khi mô hình rủi ro không cho phép.
+For new admin accounts, an authorized provisioning transaction approved by an authority can complete role granting only after a valid factor is enrolled. Do not allow "whoever knows the initial password first claims admin privileges" when the risk model forbids it.
 
-Đối với TOTP, khóa bí mật phải được bảo vệ khi lưu trữ và chỉ được truy cập bởi thành phần cần xác minh. Không thể chỉ băm khóa như băm mật khẩu vì máy chủ thường cần dùng khóa đó để tính mã đối chiếu. Không ghi khóa, mã QR hoặc URI đăng ký vào log, analytics hay công cụ theo dõi lỗi.
+For TOTP, the secret key must be protected at rest and accessed only by components needing verification. You cannot simply hash the key like a password because the server typically needs the key to compute reference codes. Never log keys, QR codes, or enrollment URIs in logs, analytics, or error trackers.
 
-Đối với WebAuthn, máy chủ lưu khóa công khai và thông tin credential cần thiết; khóa riêng thuộc authenticator. Nếu dùng chính sách attestation, phải xác định mục đích, tập tin cậy, cách cập nhật và tác động đến quyền riêng tư, khả năng tương thích.
+For WebAuthn, the server stores the public key and necessary credential info; the private key resides in the authenticator. If using an attestation policy, define purpose, trust roots, update mechanisms, and impacts on privacy and compatibility.
 
-### 5.2. Challenge và xác minh
+### 5.2. Challenges and verification
 
-Challenge là giao dịch yêu cầu người dùng cung cấp bằng chứng xác thực. Các thuộc tính cần đặc tả gồm:
+A challenge is a transaction requesting the user to supply authentication evidence. Attributes to specify include:
 
-| Thuộc tính | Yêu cầu cần làm rõ |
+| Attribute | Requirement to clarify |
 |---|---|
-| Định danh | Challenge khó đoán, do máy chủ sinh, gắn với một giao dịch |
-| Ràng buộc | Gắn với tài khoản, ngữ cảnh đăng nhập và mục đích được phép |
-| Thời hạn | Máy chủ quyết định hạn dùng và kiểm tra tại thời điểm xác minh |
-| Số lần thử | Giới hạn theo tài khoản, giao dịch và tín hiệu nguồn phù hợp |
-| Tính dùng một lần | Thành công chỉ tiêu thụ được một lần, kể cả khi gửi đồng thời |
-| Kết quả | Chỉ máy chủ có thẩm quyền nâng mức xác thực của phiên |
-| Dữ liệu khách gửi | Không tin các cờ như `mfaComplete=true` hoặc tên phương thức do khách tự khai |
+| Identifier | Unpredictable server-generated challenge bound to one transaction |
+| Binding | Bound to account, sign-in context, and permitted purpose |
+| Lifetime | Server determines expiration and checks at verification time |
+| Attempt limit | Limited per account, transaction, and appropriate source signals |
+| Single-use | Success consumes it at most once, even under concurrent submissions |
+| Outcome | Only the authoritative server elevates session authentication level |
+| Client-sent data | Never trust flags like `mfaComplete=true` or self-declared method names |
 
-Với TOTP, ví dụ một cấu hình có bước thời gian 30 giây và chỉ chấp nhận bước hiện tại cùng một bước lân cận mỗi phía. Cửa sổ này phải được quyết định theo rủi ro và sai lệch đồng hồ được chấp nhận; mở rộng cửa sổ làm tăng tập mã có thể hợp lệ.
+For TOTP, an illustrative configuration uses a 30-second time step accepting only the current step and one adjacent step on each side. This window must reflect risk and tolerated clock skew; widening the window enlarges the set of valid codes.
 
-Yêu cầu chống phát lại phải áp dụng cho yếu tố và bước thời gian đã được chấp nhận, không chỉ cho một challenge. Nếu hai challenge khác nhau cùng nhận một mã hợp lệ của một yếu tố trong cùng bước thời gian, máy chủ vẫn phải ngăn việc sử dụng lại bước đã tiêu thụ. Việc kiểm tra và đánh dấu phải bảo đảm tính nguyên tử trên các nút xử lý.
+Replay protection must apply to the accepted factor and time step, not merely a single challenge. If two different challenges receive a valid code for the same factor within the same time step, the server must still block reusing the already-consumed time step. Checking and marking must be atomic across serving nodes.
 
-Với WebAuthn, yêu cầu phải bao gồm xác minh challenge, origin cho phép, RP ID, chữ ký, liên kết credential với tài khoản và cờ user verification khi chính sách yêu cầu. Trạng thái chống phát lại không thể dựa duy nhất vào bộ đếm chữ ký, vì đặc tính bộ đếm có thể khác giữa các authenticator. Challenge dùng một lần và ràng buộc giao dịch vẫn là điều kiện cốt lõi.
+For WebAuthn, requirements must cover verifying challenge, allowed origin, RP ID, signature, credential-to-account linkage, and the user verification flag when required by policy. Replay state cannot rely solely on signature counters, as counter behavior varies across authenticators. Single-use challenges and transaction binding remain core conditions.
 
-### 5.3. Cấp phiên sau MFA
+### 5.3. Issuing sessions after MFA
 
-Sau khi mật khẩu đúng, hệ thống có thể tạo một giao dịch tiền xác thực. Giao dịch đó không được có khả năng truy cập tài nguyên yêu cầu MFA.
+After a correct password, the system may create a pre-authentication transaction. That transaction must not be able to access resources requiring MFA.
 
-Một luồng mẫu:
+A sample flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Dịch vụ xác thực
-    participant P as Bộ chính sách
-    participant R as API tài nguyên
-    U->>A: Bằng chứng đăng nhập ban đầu
-    A->>P: Xác định chính sách tài khoản
-    P-->>A: Phương thức và mức xác thực bắt buộc
-    A-->>U: Giao dịch chờ MFA, quyền hạn giới hạn
-    U->>A: Bằng chứng yếu tố tiếp theo
-    A->>A: Kiểm tra, tiêu thụ challenge, ghi bằng chứng
-    A-->>U: Phiên đáp ứng chính sách
-    U->>R: Yêu cầu truy cập
-    R->>R: Kiểm tra quyền, mức xác thực, độ mới
-    R-->>U: Kết quả được phép hoặc từ chối
+    participant U as User
+    participant A as Auth Service
+    participant P as Policy Engine
+    participant R as Resource API
+    U->>A: Initial sign-in evidence
+    A->>P: Determine account policy
+    P-->>A: Mandatory methods and authentication level
+    A-->>U: Pending-MFA transaction, restricted privileges
+    U->>A: Next factor evidence
+    A->>A: Verify, consume challenge, record evidence
+    A-->>U: Policy-compliant session
+    U->>R: Access request
+    R->>R: Verify permissions, authentication level, freshness
+    R-->>U: Allowed or denied result
 ```
 
-Cần xác định rõ cách thay hoặc vô hiệu hóa định danh phiên tiền xác thực sau thành công, cách ngăn session fixation và cách giới hạn token tạm. Không cấp access token có đầy đủ quyền rồi chỉ che chức năng bằng màn hình nhập OTP.
+Specify clearly how pre-authentication session IDs are rotated or invalidated upon success, how session fixation is prevented, and how temporary tokens are scoped. Do not issue a full-privilege access token and merely hide functions behind an OTP modal.
 
-Bằng chứng trong phiên hoặc token nên thể hiện các thuộc tính có ý nghĩa với chính sách, chẳng hạn phương thức đã xác minh, thời điểm xác thực và mức bảo đảm do máy chủ đánh giá. Danh sách phương thức đã đăng ký của tài khoản không chứng minh rằng phiên hiện tại đã dùng chúng.
+Evidence within a session or token should reflect policy-meaningful attributes, such as verified method, authentication timestamp, and server-evaluated assurance level. An account's list of enrolled methods does not prove the current session used them.
 
-### 5.4. Xác thực tăng cường và độ mới
+### 5.4. Step-up authentication and freshness
 
-Step-up authentication là yêu cầu nâng mức xác thực hoặc tái xác thực khi phiên hiện tại không đủ cho một hành động.
+Step-up authentication requires elevating authentication level or reauthenticating when the current session is insufficient for an action.
 
-Ví dụ chính sách: thao tác thêm quản trị viên yêu cầu phương thức chống phishing có user verification và lần xác thực đáp ứng yêu cầu đó không quá 5 phút. Cần phân biệt thời điểm xác thực phù hợp với:
+Policy example: adding an administrator requires a phishing-resistant method with user verification, authenticated no more than 5 minutes prior. Distinguish the qualifying authentication timestamp from:
 
-- Thời điểm refresh token được đổi.
-- Thời điểm người dùng mở trang.
-- Thời điểm người dùng bấm nút.
-- Thời điểm mật khẩu được kiểm tra nếu thao tác yêu cầu bằng chứng mạnh hơn.
+- When a refresh token was exchanged.
+- When the user opened the page.
+- When the user clicked the button.
+- When a password was checked if the operation requires stronger evidence.
 
-Làm mới token không được tự cập nhật thời điểm đã hoàn tất MFA. “Ghi nhớ thiết bị” cũng không được tự bỏ qua yêu cầu xác thực gần đây đối với hành động nhạy cảm.
+Refreshing a token must not update the MFA completion timestamp. "Remember this device" must also not bypass recent-authentication requirements for sensitive actions.
 
-Nếu kết quả step-up được dùng để xác nhận một giao dịch cụ thể, phải ràng buộc với người dùng, phiên, loại hành động và dữ liệu giao dịch liên quan; phải kiểm tra lại quyền tại lúc thực hiện. Việc xác thực một người không tự chứng minh rằng họ đã đồng ý với mọi giao dịch. Muốn có xác nhận giao dịch cụ thể còn cần hiển thị đúng nội dung và chống thay đổi nội dung giữa lúc xác nhận và thực thi.
+If step-up results confirm a specific transaction, bind them to user, session, action type, and relevant transaction data; re-check permissions at execution time. Authenticating a user does not prove they consented to every transaction. Obtaining specific transaction confirmation also requires accurately displaying details and preventing tampering between confirmation and execution.
 
-### 5.5. Mất yếu tố, khôi phục và thay thế
+### 5.5. Lost factors, recovery, and replacement
 
-Khôi phục là một đường xác thực có tác động tương đương hoặc lớn hơn đăng nhập. Chính sách mạnh ở luồng chính nhưng cho phép hỗ trợ tắt MFA chỉ bằng thông tin công khai sẽ mất hiệu quả.
+Recovery is an authentication path with impact equal to or greater than sign-in. Strong primary policies lose effectiveness if support can disable MFA using only public information.
 
-Cần đặc tả:
+Specify:
 
-1. Bằng chứng nào đủ để bắt đầu và hoàn tất khôi phục.
-2. Mức quyền được cấp trong lúc chờ khôi phục.
-3. Vai trò của nhân viên hỗ trợ và khi nào cần phê duyệt bổ sung.
-4. Thời gian chờ cho thay đổi có rủi ro cao và điều kiện xử lý khẩn cấp.
-5. Cách thu hồi yếu tố bị mất, phiên, refresh token và trạng thái tin cậy thiết bị.
-6. Kênh thông báo độc lập khi phù hợp, cùng hướng xử lý nếu người dùng không thực hiện yêu cầu.
-7. Nhật ký quyết định và thời hạn lưu bằng chứng theo chính sách dữ liệu.
+1. Which evidence suffices to initiate and complete recovery.
+2. What privilege level is granted while awaiting recovery.
+3. Roles of support staff and when additional approval is required.
+4. Waiting periods for high-risk changes and conditions for emergency handling.
+5. How lost factors, sessions, refresh tokens, and device trust states are revoked.
+6. Independent notification channels where appropriate, plus actions if the user did not initiate the request.
+7. Decision audit logs and evidence retention periods per data policy.
 
-Mã khôi phục cần ngẫu nhiên đủ mạnh, chỉ hiển thị trong điều kiện được phép, lưu dưới dạng kiểm chứng phù hợp như băm và chỉ sử dụng một lần. Việc kiểm tra và tiêu thụ phải nguyên tử. Sau khi cấp bộ mới, bộ cũ phải hết hiệu lực theo chính sách.
+Recovery codes need strong randomness, display only under permitted conditions, appropriate verifier storage such as hashing, and single-use consumption. Checking and consumption must be atomic. Issuing a new batch must invalidate the old batch per policy.
 
-Một mã khôi phục không tự trở thành MFA. Nếu nó được chấp nhận để vượt yêu cầu yếu tố thường dùng, đó là một luồng khôi phục có mức bảo đảm và quyền hạn riêng cần đánh giá.
+A recovery code does not automatically become MFA. If accepted to bypass standard factor requirements, it represents a recovery flow with distinct assurance and privileges that must be evaluated.
 
-Không dùng câu hỏi bí mật dựa trên thông tin dễ tìm như phương thức duy nhất để vô hiệu hóa MFA. Không cho phép ngoại lệ hỗ trợ kéo dài vô hạn hoặc chỉ tồn tại trong ghi chú ngoài hệ thống.
+Never use security questions based on easily discoverable facts as the sole means to disable MFA. Never allow support exceptions to last indefinitely or exist only in external notes.
 
-## 6. Bộ yêu cầu mẫu có thể nghiệm thu
+## 6. Sample acceptance-ready requirement set
 
-Bộ dưới đây áp dụng cho ứng dụng giả định có người dùng nội bộ và quản trị viên. Các ngưỡng minh họa phải được nhóm sản phẩm, bảo mật và vận hành thống nhất trước khi trở thành cam kết thực tế.
+The set below applies to a hypothetical application with internal users and administrators. Illustrative thresholds must be agreed upon by product, security, and operations before becoming actual commitments.
 
-| ID | Yêu cầu | Tiêu chí kiểm chứng |
+| ID | Requirement | Verification criteria |
 |---|---|---|
-| MFA-01 | Tài khoản quản trị phải dùng phương thức chống phishing có user verification trước khi được cấp phiên quản trị | Mật khẩu đúng kết hợp TOTP hoặc WebAuthn thiếu user verification đều không tạo được phiên quản trị |
-| MFA-02 | Mọi API thuộc phạm vi bảo vệ phải thực thi mức xác thực ở phía máy chủ | Gọi API trực tiếp bằng token tiền xác thực bị từ chối và không làm thay đổi dữ liệu |
-| MFA-03 | Thêm hoặc xóa yếu tố yêu cầu xác thực bằng yếu tố hiện có đáp ứng chính sách trong vòng 5 phút, trừ luồng khôi phục riêng | Phiên đã 6 phút hoặc chỉ có mật khẩu không thể thay đổi yếu tố |
-| MFA-04 | Challenge đăng nhập hết hạn sau 120 giây, dùng một lần, gắn với tài khoản và giao dịch | Tại thời điểm bằng hạn hết hiệu lực phải bị từ chối; không dùng challenge tài khoản A cho B |
-| MFA-05 | Giao dịch OTP cho phép tối đa 5 lần sai trước khi bị đóng; tổng số lần thử sai OTP của một tài khoản không vượt 10 lần trong cửa sổ trượt 15 phút | Tạo giao dịch mới hoặc đổi IP không đặt lại bộ đếm tài khoản; mã đúng không được chấp nhận qua giao dịch đã đóng |
-| MFA-06 | Với TOTP, bước thời gian đã được chấp nhận cho một yếu tố không được sử dụng lại; kiểm tra và tiêu thụ phải nguyên tử | Hai yêu cầu đồng thời dùng cùng mã/bước chỉ có một yêu cầu thành công, kể cả đi qua hai nút khác nhau |
-| MFA-07 | Thao tác thêm quản trị viên và xuất dữ liệu hàng loạt yêu cầu xác thực mạnh không quá 5 phút và quyền thao tác hợp lệ | Refresh token không kéo dài độ mới; hết ngưỡng phải step-up trước khi thực thi |
-| MFA-08 | Khôi phục không trực tiếp tạo phiên quản trị; phải hoàn tất quy trình phê duyệt và đăng ký lại yếu tố trước khi lấy lại quyền | Email đặt lại mật khẩu đơn lẻ không thể khôi phục quyền quản trị |
-| MFA-09 | Sự kiện thêm, xóa, thay thế, khôi phục yếu tố phải được ghi nhận và phát thông báo trong 60 giây ở điều kiện vận hành bình thường | Đối chiếu thời điểm giao dịch với thời điểm hệ thống thông báo tiếp nhận; kiểm tra hàng đợi và cảnh báo khi trễ |
-| MFA-10 | Dịch vụ xác minh không khả dụng thì các hành động bắt buộc MFA phải bị từ chối, không cấp quyền theo cơ chế bỏ qua | Mô phỏng timeout hoặc mất kho challenge không tạo phiên đủ mức xác thực |
-| MFA-11 | Thu hồi yếu tố do nghi lộ phải làm mất hiệu lực những phiên, token và trạng thái tin cậy thuộc phạm vi thu hồi đã xác định trong 60 giây | Token tạo trước sự kiện thu hồi không thể gọi API được bảo vệ sau thời hạn lan truyền |
-| MFA-12 | Log và telemetry không được chứa OTP, khóa TOTP, mã khôi phục, khóa riêng hoặc token dùng để truy cập | Kiểm tra các nhánh thành công, thất bại và ngoại lệ không xuất hiện các giá trị bí mật mẫu đã dùng |
+| MFA-01 | Admin accounts must use a phishing-resistant method with user verification before receiving an admin session | Correct password plus TOTP or WebAuthn lacking user verification fails to create an admin session |
+| MFA-02 | All protected APIs must enforce authentication level server-side | Direct API calls using pre-auth tokens are rejected and alter no data |
+| MFA-03 | Adding or removing factors requires authentication via an existing policy-compliant factor within 5 minutes, excluding dedicated recovery flows | A 6-minute-old session or password-only session cannot alter factors |
+| MFA-04 | Sign-in challenges expire after 120 seconds, are single-use, and bind to account and transaction | Submissions at or past expiration are rejected; account A's challenge fails for B |
+| MFA-05 | OTP transactions allow at most 5 failures before closing; total OTP failures per account do not exceed 10 in a 15-minute sliding window | Creating new transactions or switching IPs does not reset the account counter; valid codes fail on closed transactions |
+| MFA-06 | For TOTP, an accepted time step for a factor cannot be reused; verification and consumption must be atomic | Two concurrent requests submitting the same code/step succeed at most once, even across different nodes |
+| MFA-07 | Adding admins and bulk data exports require strong authentication no older than 5 minutes and valid operation permissions | Refresh tokens do not extend freshness; exceeding the threshold requires step-up before execution |
+| MFA-08 | Recovery does not directly create an admin session; approval workflow and factor re-enrollment must complete before regaining rights | A standalone password reset email cannot restore admin privileges |
+| MFA-09 | Factor add, remove, replace, and recovery events must be logged and trigger notifications within 60 seconds under normal operations | Compare transaction timestamp to notification-service receipt; monitor queues and alert on delay |
+| MFA-10 | If the verification service is unavailable, MFA-required actions must be denied with no bypass fallback | Simulating timeout or challenge store loss creates no compliant session |
+| MFA-11 | Revoking a factor due to suspected compromise must invalidate sessions, tokens, and trust states within scope in 60 seconds | Tokens created before revocation fail to call protected APIs after the propagation deadline |
+| MFA-12 | Logs and telemetry must not contain OTPs, TOTP keys, recovery codes, private keys, or access tokens | Inspect success, failure, and exception branches for absence of test secret values |
 
-MFA-04 quy định tuổi thọ giao dịch, còn mã TOTP được chấp nhận theo bước thời gian riêng. Hai điều kiện phải cùng đúng; challenge còn hạn không làm cho mã TOTP cũ trở lại hợp lệ.
+MFA-04 defines transaction lifetime, while TOTP codes follow their own time step. Both conditions must hold; an unexpired challenge does not make an expired TOTP code valid again.
 
-MFA-05 là ngưỡng minh họa cho OTP, không phải một chính sách giới hạn thử dùng chung cho mọi loại authenticator. Khi đạt ngưỡng, cần quy định rõ trạng thái, phản hồi và cách lấy lại quyền thử. Tránh để kẻ tấn công chỉ cần biết tên tài khoản là khóa vĩnh viễn người dùng; có thể kết hợp thời gian chờ, cảnh báo và đường khôi phục có kiểm soát.
+MFA-05 is an illustrative threshold for OTPs, not a universal retry policy for every authenticator type. Upon reaching the limit, clearly specify state, response, and how retry rights are restored. Prevent attackers knowing only a username from permanently locking users out; combine backoff timers, alerts, and controlled recovery paths.
 
-MFA-11 đòi hỏi cơ chế thực thi phù hợp. Token tự chứa sống lâu và không kiểm tra trạng thái thu hồi sẽ không đáp ứng thời hạn này. Kiến trúc cần hỗ trợ kiểm tra phiên, phiên bản bảo mật, danh sách thu hồi hoặc giới hạn thời gian sống đủ ngắn cùng các kiểm soát liên quan.
+MFA-11 demands an appropriate enforcement mechanism. Long-lived self-contained tokens without revocation checks will not meet this deadline. Architecture must support session checks, security versions, revocation lists, or sufficiently short lifetimes with related controls.
 
-## 7. Liên kết yêu cầu với rủi ro, kiến trúc và kiểm thử
+## 7. Linking requirements to risks, architecture, and testing
 
-### 7.1. Ma trận truy vết
+### 7.1. Traceability matrix
 
-| Rủi ro | Yêu cầu liên quan | Thành phần thực thi | Kiểm thử đại diện |
+| Risk | Related requirements | Enforcement components | Representative tests |
 |---|---|---|---|
-| R-01: Kẻ tấn công có mật khẩu quản trị | MFA-01, MFA-02 | Dịch vụ xác thực, API quản trị | Không cấp quyền quản trị khi chỉ có mật khẩu hoặc phương thức yếu hơn |
-| R-02: Mã bị dùng lại hoặc gửi đồng thời | MFA-04, MFA-06 | Kho challenge, bộ xác minh | Replay sau thành công; đồng thời qua nhiều nút |
-| R-03: Chiếm phiên rồi thêm yếu tố mới | MFA-03, MFA-07 | Quản lý yếu tố, bộ chính sách | Phiên cũ không thể thay yếu tố hoặc nâng quyền |
-| R-04: Lợi dụng hỗ trợ để tắt MFA | MFA-08, MFA-09 | Khôi phục, hệ thống phê duyệt | Thiếu bằng chứng hoặc thiếu phê duyệt không thể lấy lại quyền |
-| R-05: Lỗi dịch vụ dẫn đến bỏ qua MFA | MFA-10 | Dịch vụ xác thực, API tài nguyên | Timeout, mất trạng thái challenge, dependency lỗi |
-| R-06: Yếu tố đã lộ nhưng phiên cũ còn sống | MFA-11 | Kho phiên, bộ phát và kiểm tra token | Kiểm tra hiệu lực thu hồi trên toàn bộ nút phục vụ |
-| R-07: Bí mật lọt vào hệ thống quan sát | MFA-12 | Logging, tracing, xử lý lỗi | Kiểm tra payload, exception và telemetry bằng bí mật thử nghiệm |
+| R-01: Attacker holds admin password | MFA-01, MFA-02 | Auth service, admin API | Do not grant admin rights with password alone or weaker methods |
+| R-02: Code reused or submitted concurrently | MFA-04, MFA-06 | Challenge store, verifier | Replay after success; concurrent submission across multiple nodes |
+| R-03: Hijacked session adds new factor | MFA-03, MFA-07 | Factor management, policy engine | Stale sessions cannot alter factors or elevate privileges |
+| R-04: Support tricked into disabling MFA | MFA-08, MFA-09 | Recovery, approval system | Missing evidence or missing approval fails to restore privileges |
+| R-05: Service failure causes MFA bypass | MFA-10 | Auth service, resource API | Timeouts, lost challenge state, dependency failures |
+| R-06: Compromised factor leaves old sessions alive | MFA-11 | Session store, token issuer and verifier | Verify revocation enforcement across all serving nodes |
+| R-07: Secrets leak into observability systems | MFA-12 | Logging, tracing, error handling | Inspect payloads, exceptions, and telemetry using test secrets |
 
-Ma trận cho thấy yêu cầu nào xử lý mối đe dọa nào và bằng chứng nào dùng để nghiệm thu. Nếu một rủi ro chưa có kiểm soát hoặc một yêu cầu không có nơi thực thi, cần làm rõ trước khi triển khai.
+The matrix highlights which requirement addresses which threat and what evidence confirms acceptance. If a risk lacks controls or a requirement lacks an enforcement point, clarify before implementation.
 
-### 7.2. SSO và hệ thống phân tán
+### 7.2. SSO and distributed systems
 
-Khi dùng Identity Provider (IdP), ứng dụng có thể dựa vào bằng chứng xác thực từ IdP, nhưng vẫn chịu trách nhiệm quyết định quyền truy cập của mình.
+When using an Identity Provider (IdP), the application can rely on authentication evidence from the IdP, yet remains responsible for its own access decisions.
 
-Đặc tả tích hợp cần trả lời:
+Integration specifications must answer:
 
-- IdP phát những thông tin nào về phương thức, mức xác thực và thời điểm xác thực?
-- Ứng dụng tin cậy những issuer, audience, chữ ký và quy tắc ánh xạ nào?
-- Giá trị nào thực sự chứng minh phương thức chống phishing và user verification theo hợp đồng tích hợp?
-- Ứng dụng yêu cầu tái xác thực hoặc nâng mức tại IdP bằng cách nào?
-- Nếu IdP không trả bằng chứng được yêu cầu, ứng dụng từ chối hay đi vào luồng nào?
-- Thay đổi vai trò, thu hồi phiên và thay đổi yếu tố được lan truyền ra sao?
+- What information does the IdP emit regarding method, authentication level, and authentication time?
+- Which issuers, audiences, signatures, and mapping rules does the application trust?
+- Which values actually prove phishing resistance and user verification per integration contract?
+- How does the application request reauthentication or step-up at the IdP?
+- If the IdP omits required evidence, does the application deny or enter which fallback flow?
+- How are role changes, session revocations, and factor changes propagated?
 
-Trong OIDC, các thông tin như `amr`, `acr` và `auth_time` có thể hỗ trợ quyết định, nhưng giá trị cụ thể phải được diễn giải theo hợp đồng với IdP. Không mặc định mọi IdP dùng chúng giống nhau. Một lần đăng nhập SSO thành công cũng không tự chứng minh rằng MFA vừa được thực hiện.
+In OIDC, claims like `amr`, `acr`, and `auth_time` can inform decisions, but concrete values must be interpreted per contract with the IdP. Do not assume all IdPs use them identically. One successful SSO sign-in also does not automatically prove MFA was just performed.
 
-Các đường đăng nhập cục bộ, tài khoản khẩn cấp và API cấp token cũ phải xuất hiện trong phạm vi yêu cầu. Nếu chỉ thực thi MFA trên SSO nhưng vẫn còn luồng mật khẩu trực tiếp cấp cùng quyền, chính sách có thể bị vượt qua.
+Local sign-in paths, emergency accounts, and legacy token APIs must appear in requirement scope. Enforcing MFA only on SSO while leaving a direct password flow granting the same permissions allows policy bypass.
 
-Tài khoản khẩn cấp cần kiểm soát riêng: quyền tối thiểu cần thiết, bảo quản thông tin truy cập, giám sát, giới hạn thời gian sử dụng và rà soát sau sự kiện. Không biến nó thành lối bỏ qua thường trực.
+Emergency accounts need dedicated controls: least privilege needed, credential custody, monitoring, time-limited usage, and post-incident review. Never make them a permanent bypass.
 
-## 8. Minh họa logic quyết định ở phía máy chủ
+## 8. Illustrating server-side decision logic
 
-Đoạn mã giả sau minh họa thứ tự kiểm tra cho một thao tác cần step-up. Nó không đại diện cho một giao thức xác thực hoàn chỉnh.
+The pseudocode below illustrates check ordering for an action needing step-up. It does not represent a complete authentication protocol.
 
 ```text
 function executeSensitiveAction(request):
@@ -305,8 +305,8 @@ function executeSensitiveAction(request):
         ):
             return transactionConfirmationRequired()
 
-        # Kiểm tra hạn, tiêu thụ một lần và ghi nhận hành động
-        # phải dùng cơ chế giao dịch/idempotency phù hợp.
+        # Expiry checks, single-use consumption, and action recording
+        # must use appropriate transaction/idempotency mechanisms.
         return executeWithAtomicConfirmationConsumption(
             confirmation, action, resource, request
         )
@@ -314,59 +314,59 @@ function executeSensitiveAction(request):
     return executeWithCurrentAuthorization(action, resource, request)
 ```
 
-Các điểm cần rút ra:
+Key takeaways:
 
-- Quyết định dựa vào bằng chứng máy chủ đã xác minh; khách không được tự khai mức xác thực.
-- Phân quyền và MFA là hai điều kiện cùng cần thỏa mãn.
-- Mốc hết hạn phải có quy tắc ranh giới rõ ràng; ví dụ này coi đúng thời điểm hết hạn là không còn hợp lệ.
-- Thao tác nhạy cảm cần kiểm tra trạng thái hiện tại tại thời điểm thực thi, tránh tách xác nhận khỏi tác dụng nghiệp vụ.
-- Việc tiêu thụ xác nhận phải phối hợp với thực thi để chống dùng lại; nếu gọi hệ thống ngoài, cần thiết kế idempotency và xử lý lỗi tương ứng.
+- Decisions rely on server-verified evidence; clients never self-declare authentication level.
+- Authorization and MFA are two conditions that must both be satisfied.
+- Expiration boundaries must have clear comparison rules; this example treats exact expiration time as invalid.
+- Sensitive operations require checking current state at execution time, avoiding decoupling confirmation from business effect.
+- Confirmation consumption must coordinate with execution to prevent reuse; when calling external systems, design idempotency and error handling accordingly.
 
-Với hệ thống có nhiều API, chính sách nên được quản lý nhất quán và có kiểm thử ở các điểm thực thi. Chỉ kiểm tra tại giao diện hoặc chỉ tại một gateway trong khi tài nguyên còn đường truy cập khác là chưa đủ.
+For multi-API systems, policies should be managed consistently and tested at enforcement points. Checking only in the UI or only at one gateway while resources remain reachable via another path is insufficient.
 
-## 9. Thiết kế kiểm thử theo đường tấn công
+## 9. Designing tests along attack paths
 
-### 9.1. Các ca kiểm thử chức năng và lạm dụng
+### 9.1. Functional and abuse test cases
 
-| Tình huống | Thao tác kiểm thử | Kết quả mong đợi |
+| Scenario | Test action | Expected result |
 |---|---|---|
-| Luồng hợp lệ | Tài khoản có quyền dùng đúng phương thức và challenge | Cấp đúng mức xác thực, ghi đúng thời điểm, cho phép đúng tài nguyên |
-| Chưa xong MFA | Dùng token tiền xác thực gọi API nhạy cảm | Từ chối, không có thay đổi nghiệp vụ |
-| Phương thức không đủ mạnh | Dùng TOTP cho tài khoản chỉ chấp nhận phương thức chống phishing | Không nâng phiên lên mức yêu cầu |
-| Challenge sai ngữ cảnh | Dùng bằng chứng của tài khoản hoặc giao dịch khác | Từ chối dù mã hoặc chữ ký hợp lệ trong ngữ cảnh gốc |
-| Hết hạn | Gửi ngay trước, đúng lúc và ngay sau thời điểm hết hạn | Kết quả đúng quy tắc ranh giới đã đặc tả |
-| Replay | Gửi lại bằng chứng đã thành công | Không tạo lần xác thực hoặc giao dịch thành công thứ hai |
-| Đồng thời | Gửi nhiều yêu cầu cùng mã qua nhiều nút | Chỉ một lần tiêu thụ hợp lệ |
-| Vượt giới hạn thử | Tạo challenge mới, đổi IP, thử nhiều mã sai | Không bỏ qua giới hạn theo tài khoản và giao dịch |
-| Giả thuộc tính | Sửa cờ MFA, phương thức hoặc thời điểm trong dữ liệu khách gửi | Máy chủ không chấp nhận dữ liệu tự khai |
-| Refresh token | Đổi token sau khi độ mới MFA đã hết | Vẫn phải step-up cho tác vụ yêu cầu xác thực gần đây |
-| Thay yếu tố | Dùng phiên cũ hoặc phiên chỉ có mật khẩu | Không thêm/xóa yếu tố nếu thiếu bằng chứng được yêu cầu |
-| Khôi phục | Đặt lại mật khẩu rồi thử lấy quyền quản trị ngay | Tuân thủ chính sách khôi phục, không tự bỏ yêu cầu MFA |
-| Dependency lỗi | Làm dịch vụ xác minh hoặc kho trạng thái timeout | Từ chối có kiểm soát, không bỏ qua xác thực |
-| Đường đăng nhập khác | Dùng mobile, endpoint cũ, SSO và đăng nhập trực tiếp | Cùng mức yêu cầu cho cùng quyền được cấp |
+| Valid flow | Authorized account uses valid method and challenge | Issues right auth level, records accurate timestamp, permits matching resource |
+| Incomplete MFA | Call sensitive API with pre-auth token | Denied with zero business side effects |
+| Insufficient method | Use TOTP for account accepting only phishing-resistant methods | Session not elevated to required level |
+| Wrong challenge context | Submit evidence from another account or transaction | Denied even if code/signature was valid in original context |
+| Expiration | Submit right before, exactly at, and right after expiration | Matches specified boundary rules |
+| Replay | Resubmit previously succeeded evidence | Does not create a second successful authentication or transaction |
+| Concurrency | Send multiple requests with the same code across nodes | Only one valid consumption occurs |
+| Exceeding attempt limits | Create new challenges, switch IPs, submit wrong codes | Does not bypass per-account and per-transaction limits |
+| Spoofed attributes | Tamper with MFA flags, method, or timestamp in client data | Server rejects self-declared attributes |
+| Token refresh | Exchange token after MFA freshness expired | Still requires step-up for actions needing recent auth |
+| Factor change | Use stale session or password-only session | Cannot add/remove factors without required evidence |
+| Recovery | Reset password then immediately seek admin privileges | Follows recovery policy; does not automatically waive MFA |
+| Dependency failure | Time out verification service or state store | Controlled denial; never bypasses authentication |
+| Alternate sign-in paths | Test mobile, legacy endpoints, SSO, and direct sign-in | Equivalent requirements enforced for equivalent privileges |
 
-Với WebAuthn, thêm các ca origin ngoài danh sách, RP ID không đúng, challenge không khớp, chữ ký sai, credential không thuộc tài khoản và thiếu user verification. Với push, kiểm tra gửi dồn dập, yêu cầu hết hạn, đối sánh số sai và người dùng bấm từ chối.
+For WebAuthn, add cases for unlisted origins, wrong RP IDs, mismatched challenges, bad signatures, credentials not owned by the account, and missing user verification. For push, test prompt bombing, expired prompts, wrong number matching, and user-initiated denial.
 
-### 9.2. Bằng chứng nghiệm thu
+### 9.2. Acceptance evidence
 
-Một kết quả HTTP đơn lẻ chưa đủ để kết luận chính sách được thực thi. Ví dụ, API có thể trả lỗi sau khi đã thực hiện thay đổi. Bằng chứng nên bao gồm:
+A single HTTP response is insufficient to conclude policy enforcement. For example, an API might return an error after already committing a change. Evidence should include:
 
-- Phản hồi giao thức và trạng thái phiên trước/sau.
-- Dữ liệu nghiệp vụ chứng minh thao tác bị từ chối không tạo tác dụng.
-- Bản ghi tiêu thụ challenge hoặc xác nhận giao dịch.
-- Sự kiện audit có định danh tương quan phù hợp.
-- Kết quả trên các nút khác nhau khi yêu cầu liên quan tính nguyên tử hoặc thu hồi.
-- Thời điểm máy chủ dùng cho các kiểm tra hạn và cửa sổ giới hạn thử.
+- Protocol responses and pre/post session state.
+- Business data proving denied actions produced no side effects.
+- Challenge or transaction-confirmation consumption records.
+- Audit events with matching correlation IDs.
+- Results across distinct nodes when requirements involve atomicity or revocation.
+- Server timestamps used for expiration and attempt-window checks.
 
-Dùng tài khoản và bí mật thử nghiệm để kiểm chứng; không đưa OTP hoặc khóa sản xuất vào báo cáo kiểm thử.
+Use test accounts and synthetic secrets for verification; never include production OTPs or keys in test reports.
 
-## 10. Logging, vận hành và khả năng sử dụng
+## 10. Logging, operations, and usability
 
-### 10.1. Log đủ để điều tra
+### 10.1. Logging sufficient for investigation
 
-Sự kiện MFA nên có loại sự kiện, thời điểm máy chủ, định danh người dùng nội bộ, loại yếu tố, kết quả, mã lý do nội bộ, định danh tương quan và ngữ cảnh thiết bị/nguồn truy cập phù hợp với chính sách dữ liệu.
+MFA events should include event type, server timestamp, internal user ID, factor type, outcome, internal reason code, correlation ID, and device/network source context consistent with data policy.
 
-Ví dụ các sự kiện:
+Example events:
 
 ```text
 mfa.challenge.created
@@ -380,58 +380,57 @@ mfa.recovery.approved
 mfa.step_up.denied
 ```
 
-Không log nội dung OTP, khóa TOTP, mã khôi phục, khóa riêng hoặc bearer token. Định danh tương quan không nên là giá trị bí mật có thể dùng để tiếp tục đăng nhập. Log cũng cần kiểm soát truy cập, tính toàn vẹn và thời hạn lưu.
+Never log OTP contents, TOTP keys, recovery codes, private keys, or bearer tokens. Correlation IDs should not be secret values usable to resume sign-in. Logs also need access control, integrity protection, and retention limits.
 
-Thông báo lỗi cho người dùng phải đủ để họ xử lý nhưng không tiết lộ không cần thiết về sự tồn tại tài khoản, cấu hình yếu tố hoặc trạng thái nội bộ. Mã lý do chi tiết có thể được lưu trong kênh audit được kiểm soát.
+User-facing error messages must be clear enough for remediation without unnecessarily disclosing account existence, factor configurations, or internal state. Detailed reason codes can reside in controlled audit channels.
 
-### 10.2. Chỉ số có định nghĩa
+### 10.2. Well-defined metrics
 
-Một chỉ số chỉ có ích khi rõ tử số, mẫu số và cửa sổ đo.
+A metric is only useful with explicit numerator, denominator, and measurement window.
 
-| Chỉ số | Cách định nghĩa mẫu | Ý nghĩa |
+| Metric | Sample definition | Meaning |
 |---|---|---|
-| Tỷ lệ bao phủ MFA bắt buộc | Số tài khoản đang hoạt động thuộc nhóm bắt buộc đã có yếu tố hợp lệ / tổng số tài khoản đang hoạt động thuộc nhóm đó | Phát hiện thiếu đăng ký; không tự chứng minh thực thi đúng |
-| Tỷ lệ phiên tuân thủ | Số phiên được cấp quyền thuộc phạm vi có bằng chứng đạt chính sách / tổng số phiên được cấp quyền thuộc phạm vi | Theo dõi hiệu lực kiểm soát; mục tiêu ví dụ 100% |
-| Tỷ lệ hoàn tất | Số giao dịch MFA hợp lệ hoàn tất / số giao dịch MFA hợp lệ được bắt đầu trong kỳ | Đánh giá trở ngại sử dụng; phải phân biệt lưu lượng tấn công |
-| Độ trễ xác minh | Phân vị p95 từ lúc máy chủ nhận yêu cầu xác minh đến khi trả kết quả | Đánh giá hiệu năng; tách khỏi thời gian người dùng thao tác |
-| Tỷ lệ ngoại lệ còn hạn | Số ngoại lệ có chủ sở hữu và chưa hết hạn / tổng số ngoại lệ đang có hiệu lực | Kiểm soát ngoại lệ và nợ vận hành |
-| Thời gian lan truyền thu hồi | Từ lúc chấp nhận lệnh thu hồi đến lúc điểm kiểm soát liên quan từ chối bằng chứng cũ | Xác nhận mục tiêu thu hồi trên thực tế |
+| Mandatory MFA coverage | Active required-group accounts with valid factor / total active required-group accounts | Detects missing enrollment; does not itself prove runtime enforcement |
+| Compliant session rate | Scoped privileged sessions with policy-compliant evidence / total scoped privileged sessions | Tracks control effectiveness; illustrative target 100% |
+| Completion rate | Valid completed MFA transactions / valid initiated MFA transactions in period | Evaluates user friction; must separate attack traffic |
+| Verification latency | p95 from server receiving verification request to returning result | Evaluates performance; excludes user interaction time |
+| Valid exception rate | Exceptions with owner and unexpired / total active exceptions | Controls exceptions and operational debt |
+| Revocation propagation time | From accepting revocation command to relevant checkpoints rejecting old evidence | Confirms real-world revocation targets |
 
-Một ví dụ mục tiêu hiệu năng là p95 xử lý xác minh phía máy chủ không quá 500 ms dưới tải 100 yêu cầu/giây với hạ tầng và dependency được mô tả trước. Nếu không nêu tải, môi trường và phạm vi đo, yêu cầu “MFA phải nhanh” khó kiểm chứng.
+An example performance goal is server-side verification p95 under 500 ms at 100 requests/second on pre-defined infrastructure and dependencies. Without stating load, environment, and measurement scope, "MFA must be fast" is difficult to verify.
 
-### 10.3. Tính sẵn sàng và khả năng tiếp cận
+### 10.3. Availability and accessibility
 
-Yêu cầu vận hành phải bao gồm sự cố nhà cung cấp OTP/push, lệch đồng hồ TOTP, thiết bị hỏng, người dùng không có điện thoại và người dùng cần công nghệ hỗ trợ.
+Operational requirements must address OTP/push provider outages, TOTP clock drift, broken devices, users without phones, and users needing assistive technology.
 
-Có thể hỗ trợ nhiều authenticator phù hợp cùng chính sách, đăng ký yếu tố dự phòng và giao diện thao tác bằng bàn phím. Khi hạ tầng lỗi, cung cấp trạng thái và đường hỗ trợ rõ ràng. Không âm thầm hạ mức xác thực để đạt chỉ tiêu đăng nhập thành công.
+Systems may support multiple policy-compliant authenticators, backup factor enrollment, and keyboard-accessible UIs. When infrastructure fails, provide clear status and support paths. Never silently downgrade authentication levels just to hit sign-in success metrics.
 
-Nếu có chế độ “ghi nhớ thiết bị”, phải định nghĩa thời hạn, bảo vệ bí mật ghi nhớ, phạm vi được miễn thử thách, điều kiện thu hồi và những tác vụ vẫn bắt buộc step-up. Một cookie ghi nhớ bị đánh cắp là một rủi ro cần tính đến, không phải bằng chứng tuyệt đối rằng đúng thiết bị đang được dùng.
+If offering "remember this device," define duration, protection of the remembered secret, scope of waived challenges, revocation triggers, and actions that still mandate step-up. A stolen remember-device cookie is a risk to model, not absolute proof the right device is in use.
 
-## 11. Những đặc tả dễ gây hiểu sai
+## 11. Specifications prone to misinterpretation
 
-| Cách viết chưa đủ | Vì sao khó triển khai hoặc nghiệm thu | Cách viết cụ thể hơn |
+| Insufficient phrasing | Why hard to implement or accept | More concrete phrasing |
 |---|---|---|
-| “Hệ thống phải có MFA” | Không rõ ai, lúc nào, ở đâu | Nêu nhóm tài khoản, hành động, phương thức và điểm thực thi |
-| “Mọi đăng nhập đều bảo mật” | Không có thuộc tính hoặc ngưỡng đo | Nêu mức xác thực, bảo vệ phiên và tiêu chí từ chối |
-| “OTP hết hạn nhanh” | Không có giới hạn thời gian và quy tắc ranh giới | Chỉ ra hạn challenge, cửa sổ mã và thời điểm so sánh |
-| “Đã bật MFA thì tài khoản an toàn” | Bỏ qua phương thức thực dùng trong từng phiên và các đường khôi phục | Kiểm tra bằng chứng của phiên, luồng thay yếu tố và khôi phục |
-| “MFA được kiểm tra ở frontend” | Có thể gọi API trực tiếp | Máy chủ kiểm tra trước khi cấp quyền và thực thi hành động |
-| “Hỗ trợ có thể tắt MFA khi cần” | Không có điều kiện, thời hạn hoặc dấu vết | Đặc tả bằng chứng, phê duyệt, giới hạn quyền, thu hồi và audit |
-| “Hai thiết bị nghĩa là hai yếu tố” | Không chứng minh được hai nhóm yếu tố hoặc tính độc lập | Mô tả loại bằng chứng, cách kiểm tra và điểm lỗi chung |
-| “Dịch vụ lỗi thì tạm bỏ qua” | Sự cố trở thành đường vượt chính sách | Từ chối có kiểm soát và dùng quy trình khẩn cấp được quản lý |
+| "System must have MFA" | Unclear who, when, where | State account groups, actions, methods, and enforcement points |
+| "All sign-ins are secure" | Lacks properties or measurable thresholds | Specify auth levels, session protection, and rejection criteria |
+| "OTPs expire fast" | Lacks time bounds and boundary rules | Specify challenge lifetime, code window, and comparison points |
+| "MFA enabled means account safe" | Ignores actual per-session method and recovery paths | Verify session evidence, factor change flows, and recovery |
+| "MFA checked on frontend" | APIs can be called directly | Server validates before granting rights and executing actions |
+| "Support can disable MFA as needed" | Lacks conditions, duration, or audit trail | Specify evidence, approval, permission limits, revocation, and audit |
+| "Two devices equal two factors" | Fails to prove two factor categories or independence | Describe evidence types, checks, and common failure points |
+| "Skip during service outage" | Failures become policy-bypass paths | Controlled denial and managed emergency procedures |
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Một cổng quản trị đang dùng mật khẩu và TOTP. Nó cho phép nhớ thiết bị 30 ngày, đặt lại mật khẩu qua email và nhờ hỗ trợ xóa TOTP. Endpoint xuất dữ liệu kiểm tra vai trò quản trị nhưng chưa kiểm tra bằng chứng xác thực của phiên.
+An admin portal currently uses passwords and TOTP. It allows 30-day device remembering, email password resets, and support-assisted TOTP removal. The data export endpoint checks the admin role without inspecting session authentication evidence.
 
-Hãy lập đặc tả cải tiến với các đầu ra sau:
+Create an improved specification with these deliverables:
 
-1. Xác định ít nhất bốn đường tấn công, bao gồm chiếm mật khẩu, đánh cắp phiên, lạm dụng khôi phục và phát lại mã.
-2. Viết yêu cầu có ID cho đăng nhập quản trị, xuất dữ liệu, thay yếu tố, thu hồi phiên và hỗ trợ khôi phục.
-3. Nêu nơi thực thi từng yêu cầu trong kiến trúc.
-4. Chọn ngưỡng đo cho độ mới, giới hạn thử và thời gian thu hồi; giải thích quan hệ với rủi ro.
-5. Viết ít nhất một ca hợp lệ, một ca vượt qua API trực tiếp và một ca đồng thời.
-6. Liên kết mỗi yêu cầu với rủi ro và bằng chứng nghiệm thu.
+1. Identify at least four attack paths, including password compromise, session theft, recovery abuse, and code replay.
+2. Write uniquely identified requirements for admin sign-in, data export, factor replacement, session revocation, and recovery support.
+3. State where each requirement is enforced in the architecture.
+4. Select measurable thresholds for freshness, attempt limits, and revocation time; explain their relation to risk.
+5. Write at least one valid case, one direct-API bypass case, and one concurrency case.
+6. Link each requirement to risks and acceptance evidence.
 
-Một hướng phân tích là xem xét phương thức chống phishing cho quyền quản trị, buộc xác thực tăng cường khi xuất dữ liệu, giới hạn tác dụng của nhớ thiết bị và đưa khôi phục vào cùng mô hình bảo đảm. Tuy nhiên, không chỉ đổi TOTP sang một công nghệ khác: nếu endpoint xuất dữ liệu vẫn tin token thiếu mức xác thực hoặc hỗ trợ vẫn có thể bỏ qua mọi kiểm soát, yêu cầu bảo mật chưa được thực thi trọn vẹn.
-
+One analysis direction is considering phishing-resistant methods for administrative rights, enforcing step-up for data export, limiting device-remembering effects, and bringing recovery under the same assurance model. However, do not merely swap TOTP for another technology: if the export endpoint still trusts under-authenticated tokens or support can still bypass all controls, security requirements remain unfulfilled.

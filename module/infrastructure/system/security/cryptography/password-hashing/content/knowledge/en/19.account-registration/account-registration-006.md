@@ -1,88 +1,88 @@
-# Đảm bảo transaction khi đăng ký tài khoản
+# Ensuring Transactions During Account Registration
 
-> **Chương:** Đăng ký tài khoản
+> **Chapter:** Account Registration
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; hiểu Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords securely against offline guessing; distinguishing password hashing from conventional encryption; understanding Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning computational cost, upgrading hashes, and protecting the login flow.
 >
-> **Mục tiêu:** Biết thiết kế thao tác đăng ký để **tài khoản, thông tin xác thực và trạng thái xác minh** không bị lưu dở dang; xác định ranh giới transaction với phép hash tốn tài nguyên và việc gửi email; xử lý trùng đăng ký, lỗi đồng thời, retry và sự cố mà vẫn bảo vệ mật khẩu.
+> **Objective:** Know how to design registration so that **account, credential, and verification state** are never persisted halfway; establish transaction boundaries relative to resource-intensive hashing and email dispatch; handle duplicate signups, concurrency errors, retries, and failures while still protecting passwords.
 
-## 1. Vì sao đăng ký tài khoản cần transaction?
+## 1. Why Does Account Registration Need Transactions?
 
-Đăng ký tài khoản không chỉ là câu lệnh thêm một dòng vào bảng người dùng. Với hệ thống xác thực dựa trên password hashing, một yêu cầu có thể cần:
+Account registration is more than inserting a single row into a users table. In a password-hashing authentication system, a single request may need to:
 
-1. Kiểm tra định dạng và chính sách mật khẩu, email hoặc định danh.
-2. Tạo password hash an toàn bằng Argon2id hoặc thuật toán được phê duyệt.
-3. Tạo bản ghi tài khoản với trạng thái **chờ xác minh**.
-4. Ghi bản ghi thông tin xác thực liên kết với tài khoản.
-5. Tạo token xác minh email và thời hạn sử dụng (nếu có).
-6. Ghi sự kiện phục vụ gửi email xác minh, ghi audit hoặc tích hợp hệ thống khác.
+1. Validate formatting and policies for the password, email, or identifier.
+2. Generate a secure password hash using Argon2id or an approved algorithm.
+3. Create the account record in a **pending verification** state.
+4. Write the credential record linked to the account.
+5. Create an email verification token and expiration timestamp (if applicable).
+6. Record an event to send the verification email, write an audit entry, or integrate with another system.
 
-Nếu một bước ghi thành công nhưng bước khác lỗi, database có thể xuất hiện **trạng thái không nhất quán**: có tài khoản nhưng thiếu password hash; có token nhưng không có tài khoản; có thông tin xác thực nhưng chưa ghi trạng thái đăng ký; hoặc trùng email giữa hai yêu cầu chạy song song.
+If one write succeeds and another fails, the database can enter an **inconsistent state**: an account exists without a password hash; a token exists without an account; credentials exist without registration status; or duplicate emails appear between two concurrent requests.
 
-**Database transaction** nhóm các thay đổi liên quan để chúng **commit cùng nhau hoặc rollback cùng nhau**. Khi các bảng cùng nằm trong một cơ sở dữ liệu có giao dịch, hệ thống có thể bảo đảm điều kiện: *một tài khoản mới chỉ được xem là đã tạo khi bản ghi tài khoản và các bản ghi xác thực bắt buộc đều được ghi thành công*.
+A **database transaction** groups related changes so they **commit together or rollback together**. When tables reside in the same transactional database, the system can enforce the invariant: *a new account is considered created only when both the account record and all mandatory authentication records have been written successfully*.
 
-Tuy nhiên, transaction của database **không tự bao trùm được email, SMS hoặc một dịch vụ bên ngoài**. Vì vậy cần phân biệt việc ghi dữ liệu atomically với việc phát hành thông báo ra ngoài.
+However, a database transaction **cannot automatically span email, SMS, or external services**. Therefore, atomic data persistence must be separated from dispatching external notifications.
 
-## 2. Những bất biến phải giữ đúng
+## 2. Invariants That Must Hold
 
-Trước khi viết mã, cần xác định các **bất biến** (*invariants*) — điều kiện phải đúng sau mọi lần commit.
+Before writing code, define the **invariants**—conditions that must hold true after every commit.
 
-| Bất biến | Ý nghĩa bảo mật/vận hành | Cơ chế bảo đảm |
+| Invariant | Security / Operational Meaning | Enforcement Mechanism |
 | --- | --- | --- |
-| Mỗi định danh đăng nhập hợp lệ có tối đa một tài khoản hoạt động trong phạm vi định danh đã chọn. | Tránh đăng ký trùng và tranh chấp quyền sở hữu. | UNIQUE constraint/index trên khóa định danh chuẩn hóa theo chính sách. |
-| Tài khoản kiểu password có một bản ghi credential hợp lệ trước khi trở nên có thể đăng nhập. | Tránh user tồn tại nhưng đường xác thực bị thiếu. | Transaction, foreign key/UNIQUE, trạng thái pending và quy tắc kích hoạt. |
-| Password hash được tạo bằng thuật toán phù hợp và salt riêng. | Chống dò đoán ngoại tuyến trên bản sao DB. | Thư viện Argon2id với tham số đã benchmark; không tự tạo SHA-256(password). |
-| Token xác minh được gắn đúng tài khoản và có hạn. | Không thể dùng token không thuộc chủ thể hoặc đã hết hạn. | Khóa ngoại, digest token, expiry và cập nhật một lần có điều kiện. |
-| Thư xác minh chỉ được lên lịch gửi khi dữ liệu đăng ký đã commit. | Tránh email dẫn tới tài khoản/token không tồn tại. | Transactional outbox hoặc cơ chế có tính chất tương đương. |
-| Retry của cùng yêu cầu không tạo nhiều tài khoản. | Chịu được mất phản hồi HTTP, timeout, yêu cầu đồng thời. | UNIQUE constraint, idempotency key và quy trình giải quyết xung đột. |
-| Lỗi trước commit không để lại dữ liệu dở dang. | Giữ trạng thái nhất quán. | Rollback transaction. |
+| Each valid login identifier has at most one active account within the chosen identifier scope. | Prevents duplicate signups and ownership disputes. | UNIQUE constraint/index on the policy-normalized identifier key. |
+| Password-based accounts have a valid credential record before becoming eligible to log in. | Prevents accounts existing with missing authentication paths. | Transaction, foreign key/UNIQUE, pending state, and activation rules. |
+| Password hashes use an approved algorithm and unique salt. | Resists offline guessing against DB copies. | Argon2id library with benchmarked parameters; never custom `SHA-256(password)`. |
+| Verification tokens are bound to the right account and expire. | Prevents using tokens belonging to other subjects or expired tokens. | Foreign keys, token digests, expiry, and single-use conditional updates. |
+| Verification emails are scheduled only after registration data commits. | Prevents emails pointing to nonexistent accounts/tokens. | Transactional outbox or equivalent mechanism. |
+| Retries of the same request do not create multiple accounts. | Survives lost HTTP responses, timeouts, and concurrent requests. | UNIQUE constraints, idempotency keys, and conflict reconciliation. |
+| Pre-commit failures leave no partial records behind. | Preserves consistent state. | Transaction rollback. |
 
-**Lưu ý:** Một bản ghi pending có thể đã lưu password hash nhưng **chưa được đăng nhập** cho tới khi hoàn tất điều kiện xác minh email và các kiểm tra tài khoản. Điều kiện kích hoạt/đăng nhập phải được cưỡng chế ở backend, không chỉ ở giao diện.
+**Note:** A pending record may already store a password hash yet **cannot be used to log in** until email verification and account checks are completed. Activation and login eligibility rules must be enforced on the backend, not merely in the UI.
 
-## 3. Đặt ranh giới transaction ở đâu?
+## 3. Where Should the Transaction Boundary Be Placed?
 
-Một thiết kế sai thường mở transaction từ đầu request, rồi gọi Argon2id, gửi email và chờ các dịch vụ bên ngoài **trong transaction**. Điều đó giữ kết nối database và khóa dữ liệu lâu hơn cần thiết.
+A flawed design opens a transaction at the start of the request, then calls Argon2id, sends email, and waits on external services **inside the transaction**. That holds database connections and locks far longer than necessary.
 
-Đối với password hashing, chi phí CPU và RAM là **chủ ý bảo mật**: Argon2id có thể dùng hàng chục MiB RAM và mất thời gian đáng kể cho mỗi phép hash. Cần bảo vệ khả năng chống dò đoán ngoại tuyến nhưng không nên kéo dài transaction chỉ để chờ phép hash.
+For password hashing, CPU and RAM cost are **intentional security properties**: Argon2id can use tens of MiB of RAM and substantial time per hash. You must preserve offline guessing resistance without extending database transactions just to wait on hashing.
 
-Luồng phù hợp cho nhiều kiến trúc:
+A sound flow for many architectures:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu đăng ký qua HTTPS"] --> B["Rate limit, giới hạn input, validate"]
-    B --> C["Tạo Argon2id hash với salt ngẫu nhiên"]
-    C --> D["Tạo token xác minh ngẫu nhiên + digest"]
-    D --> E["BEGIN transaction DB"]
-    E --> F["INSERT user trạng thái pending"]
+    A["Receive registration request over HTTPS"] --> B["Rate limit, input bounds, validate"]
+    B --> C["Compute Argon2id hash with random salt"]
+    C --> D["Generate random verification token + digest"]
+    D --> E["BEGIN DB transaction"]
+    E --> F["INSERT user in pending state"]
     F --> G["INSERT password credential"]
     G --> H["INSERT verification token"]
     H --> I["INSERT outbox event"]
-    I --> J{"Mọi ràng buộc và ghi đều thành công?"}
-    J -- "Không" --> K["ROLLBACK; xử lý lỗi"]
-    J -- "Có" --> L["COMMIT"]
-    L --> M["Trả response trung tính"]
-    L --> N["Worker đọc outbox và gửi email sau commit"]
+    I --> J{"All constraints and writes succeed?"}
+    J -- "No" --> K["ROLLBACK; handle error"]
+    J -- "Yes" --> L["COMMIT"]
+    L --> M["Return neutral response"]
+    L --> N["Worker reads outbox and sends email after commit"]
 ~~~
 
-**Nguyên tắc thực thi:**
+**Execution principles:**
 
-- **Trước transaction:** validate đầu vào, giới hạn tốc độ, kiểm tra mật khẩu đã lộ/quá yếu nếu chính sách yêu cầu, hash mật khẩu và tạo token bằng CSPRNG. Không mở transaction trong thời gian chạy password hashing tốn tài nguyên.
-- **Trong transaction:** chỉ ghi dữ liệu **cần nhất quán** và event outbox; dựa vào constraint để chống race. Giữ transaction ngắn.
-- **Sau commit:** worker gửi email/SMS. Nếu gửi thất bại, retry theo chính sách mà **không rollback tài khoản đã commit**.
-- **Khi lỗi:** rollback nếu transaction chưa commit. Nếu commit đã xảy ra nhưng HTTP response bị mất, retry phải nhận diện đã xử lý thay vì tạo thêm tài khoản.
+- **Before the transaction:** validate inputs, enforce rate limits, check compromised/weak passwords if policy requires, hash the password, and generate tokens with a CSPRNG. Do not keep a transaction open during resource-intensive password hashing.
+- **Inside the transaction:** write only data that **must remain atomic** plus the outbox event; rely on constraints against races. Keep transactions short.
+- **After commit:** worker sends email/SMS. If sending fails, retry per policy **without rolling back the committed account**.
+- **On failure:** rollback if the transaction has not committed. If commit occurred but the HTTP response was lost, retries must recognize it was already processed rather than creating another account.
 
-Có hệ thống cần kiểm tra dữ liệu đã tồn tại trước khi chạy Argon2id để giảm chi phí. Việc kiểm tra sớm có thể giúp tối ưu, nhưng **không thay thế UNIQUE constraint** vì hai yêu cầu đồng thời có thể cùng nhìn thấy tài khoản chưa tồn tại. Hơn nữa, thông báo/đường chạy khác biệt có thể gây **account enumeration**.
+Some systems check whether data already exists before running Argon2id to save cost. Early checks can optimize performance, but **never replace a UNIQUE constraint** because two concurrent requests can both observe the account as absent. Moreover, diverging responses or code paths can introduce **account enumeration**.
 
-## 4. Password hashing và tính nguyên tử của đăng ký
+## 4. Password Hashing and Registration Atomicity
 
-Password hash nên được tạo **trước lúc bắt đầu ghi transaction**, bằng thư viện đáng tin cậy. Ví dụ Python với thư viện argon2-cffi:
+The password hash should be generated **before opening the write transaction**, using a trusted library. Python example with `argon2-cffi`:
 
 ~~~python
 from argon2 import PasswordHasher, Type
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB = 64 MiB; cấu hình minh họa
+    memory_cost=65536,  # KiB = 64 MiB; illustrative configuration
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -90,27 +90,27 @@ password_hasher = PasswordHasher(
 )
 
 def create_registration_hash(password: str) -> str:
-    # Mỗi lần hash sinh một salt mới; giá trị PHC chứa tham số và salt.
+    # Each hash generates a fresh salt; PHC value embeds parameters and salt.
     return password_hasher.hash(password)
 ~~~
 
-Giá trị thời gian/bộ nhớ phải được **benchmark** theo lưu lượng, tải đồng thời và hạ tầng đích; không nên copy các tham số minh họa như một chuẩn bảo mật vĩnh viễn.
+Time and memory settings must be **benchmarked** against traffic, concurrent load, and target infrastructure; do not copy illustrative parameters as a permanent security standard.
 
-Chỉ lưu **encoded hash**, tuyệt đối không lưu mật khẩu bản rõ trong database, audit log, outbox, telemetry hay thông báo lỗi. Không mã hóa đối xứng mật khẩu để “có thể giải mã sau này”; password hashing là một chiều và luồng đăng nhập dùng API **verify** với salt/cost đã lưu.
+Store only the **encoded hash**—never store plaintext passwords in databases, audit logs, outboxes, telemetry, or error messages. Never symmetrically encrypt passwords to “decrypt them later”; password hashing is one-way, and login uses the **verify** API with the stored salt and cost.
 
-| Sai lầm | Vấn đề | Cách làm đúng |
+| Mistake | Problem | Correct Practice |
 | --- | --- | --- |
-| Hash bằng SHA-256 rồi lưu. | Hàm hash quá nhanh trước đoán mật khẩu ngoại tuyến. | Dùng Argon2id hoặc password hashing chuyên dụng có salt/cost. |
-| Dùng một salt chung cho toàn hệ thống. | Hai người dùng chung mật khẩu có thể cho kết quả dễ liên hệ; giảm lợi ích của salt. | Để thư viện tạo salt riêng mỗi hash. |
-| Gọi Argon2id trong transaction dài, chờ cả email. | Tăng thời gian giữ kết nối/khóa và nguy cơ quá tải. | Hash trước transaction, ghi atomically, gửi email sau commit. |
-| Trả mật khẩu hoặc hash trong response. | Làm lộ bí mật hoặc dữ liệu xác thực. | Chỉ trả kết quả chung và ID/quy trình khi chính sách cho phép. |
-| Nếu transaction lỗi thì fallback lưu password plaintext để “không mất đăng ký”. | Tạo lỗ hổng nghiêm trọng. | Rollback và trả lỗi có kiểm soát, không hạ cấp lưu trữ. |
+| Hash with SHA-256 and store. | Hash is far too fast against offline password guessing. | Use Argon2id or dedicated password hashing with salt/cost. |
+| Use one global salt system-wide. | Two users sharing a password yield linkable outputs; undermines salt benefits. | Let the library generate a unique salt per hash. |
+| Run Argon2id inside a long transaction waiting on email. | Extends connection/lock hold times and overload risk. | Hash before transaction, write atomically, send email after commit. |
+| Return password or hash in response. | Exposes secrets or authentication verifiers. | Return only generic outcome and ID/flow allowed by policy. |
+| Fall back to saving plaintext password on transaction error to “avoid losing signups.” | Creates a critical vulnerability. | Rollback and return a controlled error; never downgrade storage. |
 
-Hash được tạo trước transaction mà transaction sau đó rollback **không tạo ra bản ghi dở dang**: dữ liệu hash chỉ ở bộ nhớ tạm của request, không còn được sử dụng. Có thể tốn một phép tính không cần thiết khi xảy ra trùng email; đó là đánh đổi cần kiểm soát bằng rate limiting và giới hạn số tác vụ hash đồng thời.
+A hash computed before a transaction that subsequently rolls back **leaves no partial record behind**: the hash exists only in request-scoped transient memory and is discarded. A duplicate email conflict may waste one hash computation; that trade-off is managed via rate limiting and concurrent hash caps.
 
-## 5. Schema minh họa: user, credential, verification token và outbox
+## 5. Illustrative Schema: User, Credential, Verification Token, and Outbox
 
-Một cách tổ chức trong PostgreSQL có thể gồm các bảng và constraint dưới đây. Đây là **schema minh họa**, cần bổ sung chính sách retention, phân quyền và indexing phù hợp ứng dụng cụ thể.
+A PostgreSQL structure can organize tables and constraints as shown below. This is an **illustrative schema**; add retention policies, access controls, and indexing tailored to your specific application.
 
 ~~~sql
 CREATE TABLE users (
@@ -149,26 +149,26 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Giải thích:
+Explanation:
 
-- **email_key** là khóa duy nhất dùng theo **chính sách chuẩn hóa định danh của sản phẩm**. Không tự động giả định mọi phần địa chỉ email đều có thể lowercase hay loại bỏ dấu chấm giống nhau ở mọi nhà cung cấp. Chuẩn hóa phải nhất quán ở đăng ký, đăng nhập và cập nhật email.
-- **password_credentials** có khóa chính là user_id để ngăn nhiều bản ghi credential password cho cùng tài khoản. Mọi đường chuyển trạng thái sang active phải kiểm tra credential cần thiết tồn tại.
-- **token_digest** có thể là SHA-256 của token ngẫu nhiên **đủ entropy** (chẳng hạn 32 byte lấy từ CSPRNG). Token ngẫu nhiên khác mật khẩu con người: SHA-256 phù hợp cho việc tra cứu token entropy cao theo thiết kế này, nhưng **không dùng SHA-256 cho password hashing**.
-- **outbox_events** nằm cùng database transaction với user/credential/token. Payload chứa đường dẫn/token xác minh phải được **mã hóa bằng cơ chế có xác thực (AEAD) với khóa quản lý ngoài DB**, hoặc được xử lý bằng kiến trúc tương đương không làm lộ raw token. Tránh lưu raw token trong log và outbox dạng rõ vì có thể tạo một đường chiếm quyền tài khoản khi DB bị đọc.
-- UNIQUE, FOREIGN KEY, CHECK tạo hàng rào **ở database**; validate tại ứng dụng cần bổ sung nhưng không thay thế constraint.
+- **email_key** is the unique key derived under the **product's identifier normalization policy**. Do not automatically assume all parts of an email address can be lowercased or dot-stripped identically across every provider. Normalization must remain consistent across registration, login, and email updates.
+- **password_credentials** uses `user_id` as primary key to prevent multiple password credential records for one account. Every transition to `active` must verify that the required credential exists.
+- **token_digest** can be the SHA-256 digest of a random token with **sufficient entropy** (e.g., 32 bytes from a CSPRNG). High-entropy random tokens differ from human passwords: SHA-256 is appropriate for looking up high-entropy tokens in this design, **never for password hashing**.
+- **outbox_events** shares the database transaction with user/credential/token. Payloads containing verification links/tokens must be **encrypted using authenticated encryption (AEAD) with a key managed outside the DB**, or handled by an equivalent architecture that does not expose raw tokens. Avoid storing raw tokens in logs or plaintext outboxes, as that can create an account takeover path if the DB is read.
+- UNIQUE, FOREIGN KEY, and CHECK enforce barriers **at the database**; application validation complements them but never replaces constraints.
 
-**Giới hạn ranh giới bảo mật:** Dữ liệu đã commit vẫn cần bảo vệ bằng quyền DB, mã hóa backup, secret manager và audit truy cập. Transaction chỉ bảo đảm **tính nhất quán thao tác ghi**, không tự làm password hash khó bị dò đoán hoặc email/token bí mật hơn.
+**Security boundary limit:** Committed data still requires DB access controls, backup encryption, secret management, and access auditing. Transactions ensure only **write consistency**, and do not by themselves make password hashes harder to guess or email tokens more confidential.
 
-## 6. Transaction ghi dữ liệu: ví dụ SQL và Python pseudocode
+## 6. Write Transaction: SQL and Python Pseudocode Examples
 
-Giả sử backend đã hoàn tất kiểm tra chính sách đăng ký, đã tạo:
+Assume the backend has finished registration policy checks and generated:
 
-- id của user, token ID, event ID ngẫu nhiên/UUID hợp lệ;
-- password_hash bằng Argon2id, **không** phải password bản rõ;
-- raw verification token ngẫu nhiên từ CSPRNG, cùng SHA-256 digest của token;
-- encrypted_outbox_payload được mã hóa bảo mật bằng dịch vụ khóa ngoài database để worker giải mã và gửi thư.
+- valid random/UUID IDs for user, token ID, and event ID;
+- `password_hash` via Argon2id, **never** a plaintext password;
+- a random raw verification token from a CSPRNG, plus its SHA-256 digest;
+- `encrypted_outbox_payload` encrypted securely via an external key service so the worker can decrypt and send email.
 
-Một transaction minh họa:
+An illustrative transaction:
 
 ~~~sql
 BEGIN;
@@ -193,9 +193,9 @@ VALUES
 COMMIT;
 ~~~
 
-Nếu **bất kỳ** INSERT nào lỗi, chương trình phải **ROLLBACK** toàn transaction. Với trình điều khiển database có transaction manager, hãy dùng cơ chế commit/rollback tự động thay vì cố tiếp tục sử dụng transaction đã bị lỗi.
+If **any** INSERT fails, the program must **ROLLBACK** the entire transaction. With database drivers providing a transaction manager, use automatic commit/rollback context handling rather than attempting to keep using a failed transaction.
 
-**Pseudocode Python** mô tả thứ tự thao tác:
+**Python pseudocode** showing operation order:
 
 ~~~python
 def register_account(request, db, secret_service):
@@ -204,7 +204,7 @@ def register_account(request, db, secret_service):
     validate_registration_input(request)
     validate_password_policy(request.password)
 
-    # Chưa mở DB transaction: Argon2id dùng CPU/RAM đáng kể.
+    # DB transaction not open yet: Argon2id uses substantial CPU/RAM.
     encoded_hash = password_hasher.hash(request.password)
 
     raw_token = secure_random_token_256_bits()
@@ -221,51 +221,51 @@ def register_account(request, db, secret_service):
             tx.insert_password_credential(user_id, "argon2id", encoded_hash)
             tx.insert_verification_token(token_id, user_id, token_digest)
             tx.insert_outbox_event(event_id, user_id, encrypted_payload)
-            # Commit ở đây nếu tất cả câu lệnh hợp lệ.
+            # Commits here if all statements succeed.
     except UniqueConstraintViolation:
         return generic_registration_response()
     except TransientDatabaseError:
-        # Không tự retry không giới hạn; xử lý theo idempotency policy.
+        # Do not retry unboundedly; handle per idempotency policy.
         raise RegistrationTemporarilyUnavailable()
 
     return generic_registration_response()
 ~~~
 
-Đây là **pseudocode minh họa**, không phải chương trình có thể chạy độc lập. Các tên như secure_random_token_256_bits, sha256, secret_service và db.transaction biểu diễn API cần được triển khai bởi thư viện/hạ tầng tin cậy.
+This is **illustrative pseudocode**, not a standalone runnable program. Names like `secure_random_token_256_bits`, `sha256`, `secret_service`, and `db.transaction` represent APIs to be backed by trusted libraries and infrastructure.
 
-**Điểm quan trọng:** Việc mã hóa payload và tạo hash diễn ra **trước transaction**, nhưng event outbox **chỉ được ghi khi transaction ghi user thành công**. Không có thao tác gửi email trực tiếp trong khối transaction.
+**Key point:** Payload encryption and hash computation happen **before the transaction**, yet the outbox event is **written only when the user write transaction succeeds**. No direct email dispatch occurs inside the transaction block.
 
-### Tại sao không gửi email trong transaction?
+### Why Not Send Email Inside the Transaction?
 
-Giả sử code gửi email trước, sau đó INSERT credential thất bại và ROLLBACK. Người dùng nhận một đường dẫn xác minh cho tài khoản/token không tồn tại. Hoặc SMTP gửi thành công nhưng server gặp timeout, ứng dụng retry và gửi nhiều email.
+Suppose the code sends email first, and then credential INSERT fails and rolls back. The user receives a verification link for a nonexistent account/token. Or SMTP succeeds, the server times out, the app retries, and multiple emails go out.
 
-Ngược lại, nếu COMMIT rồi mới gọi SMTP trực tiếp, tiến trình có thể chết ở **khoảng giữa commit và gửi email**: tài khoản đã có nhưng không có thông tin để hệ thống biết phải gửi thông báo. **Transactional outbox** đóng khoảng trống này bằng cách ghi **ý định gửi** trong cùng transaction.
+Conversely, if it commits first and then calls SMTP directly, the process may crash in the **gap between commit and email send**: the account exists with no record that an email still needs sending. **Transactional outbox** closes this gap by persisting the **intent to send** inside the same transaction.
 
 ~~~text
 BEGIN
-  INSERT user pending
+  INSERT pending user
   INSERT password credential
   INSERT verification token
   INSERT outbox event
 COMMIT
 
-Sau COMMIT:
-  Worker lấy outbox event -> gửi email -> ghi nhận trạng thái
+After COMMIT:
+  Worker picks up outbox event -> sends email -> records status
 ~~~
 
-**Outbox không bảo đảm email được gửi đúng một lần tuyệt đối.** Nếu worker đã gửi xong nhưng chết trước khi ghi delivered_at, lần chạy sau có thể gửi lại. Worker phải xử lý theo hướng **at-least-once**, có event ID, idempotency/deduplication khi nhà cung cấp hỗ trợ, hạn mức retry và giám sát. Token xác minh cần được thiết kế để **chỉ tiêu thụ một lần**, nên email trùng không tự biến thành quyền kích hoạt hai lần.
+**Outbox does not guarantee strictly once-only email delivery.** If the worker finishes sending but crashes before recording `delivered_at`, the next run may send again. Workers must operate under **at-least-once** semantics, using event IDs, provider-supported idempotency/deduplication, retry caps, and monitoring. Verification tokens must be designed for **single consumption**, so a duplicate email cannot grant double activation.
 
-## 7. Chống đăng ký trùng và race condition
+## 7. Preventing Duplicate Registrations and Race Conditions
 
-Hai request có thể đến cùng lúc từ cùng một email. Nếu backend chỉ:
+Two requests can arrive simultaneously for the same email. If the backend merely runs:
 
 ~~~text
-SELECT xem email đã tồn tại chưa
-Nếu chưa có:
+SELECT whether email already exists
+If absent:
     INSERT user
 ~~~
 
-thì cả hai request có thể cùng đọc trạng thái **chưa tồn tại** rồi đồng thời INSERT. **Kiểm tra trước** chỉ hữu ích cho trải nghiệm/hiệu năng; hàng rào cuối cùng là **UNIQUE constraint trên email_key** và xử lý lỗi constraint.
+then both requests can read **does not exist** and concurrently INSERT. **Pre-checking** helps only UX/performance; the final safeguard is the **UNIQUE constraint on `email_key`** and handling constraint errors.
 
 ~~~mermaid
 sequenceDiagram
@@ -273,68 +273,68 @@ sequenceDiagram
     participant R2 as Request 2
     participant DB as Database
 
-    R1->>DB: SELECT email_key (chưa thấy)
-    R2->>DB: SELECT email_key (chưa thấy)
+    R1->>DB: SELECT email_key (not found)
+    R2->>DB: SELECT email_key (not found)
     R1->>DB: INSERT email_key
     R2->>DB: INSERT email_key
-    DB-->>R1: COMMIT thành công
-    DB-->>R2: UNIQUE violation / không thể commit
+    DB-->>R1: COMMIT succeeds
+    DB-->>R2: UNIQUE violation / cannot commit
 ~~~
 
-Trong thực tế, khóa/index có thể khiến request còn lại **chờ** transaction đầu tiên, rồi trả lỗi UNIQUE sau khi transaction đầu commit. Hành vi chính xác phụ thuộc DB và isolation; **không** dựa vào thứ tự cụ thể của hai thread.
+In practice, locks/indexes may cause the second request to **wait** on the first transaction and then fail with UNIQUE once the first commits. Exact behavior depends on the DB and isolation level; **never** rely on a particular interleaving of two threads.
 
-Cần có hai tầng:
+Two layers are required:
 
-1. **Database invariant:** email_key UNIQUE; user ID và verification token ID có khóa chính; foreign key liên kết credential/token.
-2. **API behavior:** bắt lỗi trùng để trả phản hồi trung tính, không tiết lộ tài khoản/email đã tồn tại nếu chính sách chống account enumeration yêu cầu. Nếu email đã được đăng ký, có thể hướng dẫn đăng nhập hoặc reset qua thông báo chung, nhưng không gửi dữ liệu nhạy cảm tới người không sở hữu email.
+1. **Database invariant:** `email_key` UNIQUE; user ID and verification token ID primary keys; foreign keys linking credentials/tokens.
+2. **API behavior:** catch duplicate errors to return a neutral response without leaking account/email existence if anti-enumeration policy requires it. If an email is already registered, a generic notice may suggest logging in or resetting, without sending sensitive data to someone who does not own the email.
 
-Không được **xóa tài khoản cũ** chỉ để một đăng ký mới dùng cùng email thành công, hoặc ghi đè password hash của tài khoản cũ trong đường đăng ký. Đó có thể trở thành lỗ hổng chiếm quyền tài khoản.
+Never **delete an existing account** simply so a new registration with the same email succeeds, nor overwrite an existing account's password hash in the registration path. That creates an account takeover vulnerability.
 
-## 8. Idempotency và retry khi phản hồi HTTP bị mất
+## 8. Idempotency and Retries When HTTP Responses Are Lost
 
-Tình huống khó: database **đã COMMIT thành công**, nhưng kết nối giữa server và client đứt trước khi client nhận phản hồi. Client retry cùng yêu cầu. Nếu backend coi retry như một đăng ký mới, có thể tạo token mới, gửi nhiều email hoặc báo lỗi khó hiểu.
+A tricky case: the database **committed successfully**, yet the connection between server and client drops before the client receives the response. The client retries the same request. If the backend treats the retry as a fresh signup, it might create a new token, send extra emails, or return confusing errors.
 
-Một cơ chế **idempotency key** cho request registration có thể giúp trả cùng trạng thái cho các lần gửi trùng:
+An **idempotency key** mechanism for registration requests ensures duplicate submissions return a consistent state:
 
-- Client gửi một khóa ngẫu nhiên duy nhất cho **một thao tác đăng ký**, không tái sử dụng cho thao tác khác.
-- Server lưu định danh khóa **theo phạm vi hợp lý** (ví dụ tenant/client và khóa), kèm fingerprint/HMAC của các thành phần không nhạy cảm và trạng thái/kết quả đã commit.
-- Đặt UNIQUE trên khóa idempotency; ghi bản ghi idempotency hoặc trạng thái hoàn tất **trong cùng transaction** với user, credential và outbox.
-- Khi retry, trả kết quả không chứa bí mật tương ứng nếu cùng request đã hoàn tất; nếu khóa trùng nhưng payload không tương thích, từ chối theo chính sách.
-- Đặt TTL/lưu giữ phù hợp. Không lưu mật khẩu gốc để tính fingerprint, so sánh retry hoặc tái tạo response.
+- The client sends a unique random key for **one registration attempt**, never reusing it across different attempts.
+- The server stores the key identifier **within an appropriate scope** (e.g., tenant/client plus key), along with a fingerprint/HMAC of non-sensitive fields and the committed status/outcome.
+- Place a UNIQUE constraint on the idempotency key; write the idempotency record or completion status **in the same transaction** as the user, credential, and outbox.
+- On retry, return the matching secret-free outcome if the exact request already completed; if the key collides with an incompatible payload, reject per policy.
+- Enforce an appropriate TTL/retention. Never store the original password to compute fingerprints, compare retries, or reconstruct responses.
 
-**Không cần phản hồi raw verification token trong API đăng ký.** Token được chuyển qua kênh xác minh theo thiết kế; idempotency chỉ cần phản ánh trạng thái đã nhận yêu cầu. Nếu tạo token mới sau khi retry, phải có chính sách giới hạn resend và vô hiệu hóa/ưu tiên token rõ ràng.
+**There is no need to return raw verification tokens in the registration API.** Tokens are delivered via the designated verification channel; idempotency only needs to reflect request acceptance status. If issuing a new token on retry, enforce clear resend limits and token invalidation/precedence rules.
 
-Idempotency key **không thay thế** UNIQUE email_key: hai client có thể gửi hai request với khóa khác nhau nhưng cùng email. Tương tự, UNIQUE email_key không tự bảo đảm cùng một request được xử lý theo ngữ nghĩa idempotent khi retry.
+An idempotency key **does not replace** a UNIQUE `email_key`: two clients can submit requests with different keys for the same email. Likewise, a UNIQUE `email_key` does not automatically give idempotent semantics when the same request is retried.
 
-## 9. Isolation level và transaction ngắn
+## 9. Isolation Levels and Short Transactions
 
-Các mức isolation như READ COMMITTED, REPEATABLE READ và SERIALIZABLE ảnh hưởng cách transaction quan sát dữ liệu đồng thời. Tuy nhiên, **một câu SELECT rồi INSERT trong transaction không tự đảm bảo định danh duy nhất** ở mọi mức isolation hoặc mọi database. Dùng UNIQUE constraint là cách trực tiếp và dễ kiểm chứng.
+Isolation levels like READ COMMITTED, REPEATABLE READ, and SERIALIZABLE govern how transactions observe concurrent writes. However, **a SELECT followed by an INSERT inside a transaction does not automatically guarantee identifier uniqueness** under all isolation levels or all databases. Using a UNIQUE constraint is direct and verifiable.
 
-| Vấn đề | Biện pháp phù hợp |
+| Issue | Appropriate Measure |
 | --- | --- |
-| Hai request tạo cùng email_key | UNIQUE index + xử lý unique violation. |
-| Kiểm tra tồn tại rồi tạo user | Có thể kiểm tra sớm, nhưng insert vẫn phải dựa vào constraint. |
-| Deadlock, lỗi serialization hoặc mất kết nối trước commit | Rollback, retry có giới hạn với idempotency; không tự gửi email trước commit. |
-| Transaction dài do password hashing | Hash/validate trước BEGIN, giữ transaction chỉ cho các ghi DB bắt buộc. |
-| Cần cập nhật nhiều bảng ở cùng DB | Dùng một transaction và ràng buộc toàn vẹn. |
-| Phụ thuộc dịch vụ bên ngoài | Outbox, retry hoặc saga; không giả định database transaction bao trùm dịch vụ ngoài. |
+| Two requests creating the same `email_key` | UNIQUE index + unique violation handling. |
+| Check existence then create user | Early check is fine, but insert must still rely on the constraint. |
+| Deadlock, serialization error, or disconnect before commit | Rollback, bounded retry with idempotency; never send email before commit. |
+| Long transaction due to password hashing | Hash/validate before BEGIN; keep transaction strictly for required DB writes. |
+| Updating multiple tables in the same DB | Use a single transaction and integrity constraints. |
+| External service dependencies | Outbox, retries, or sagas; never assume a DB transaction spans external services. |
 
-**Cảnh báo khi retry:** Nếu DB driver báo lỗi kết nối lúc COMMIT, ứng dụng đôi khi **không biết chắc commit đã thành công hay chưa**. Không mặc định rollback đã xảy ra. Retry phải dùng unique constraint/idempotency record để truy hồi trạng thái thay vì sinh thêm tài khoản.
+**Retry warning:** If the DB driver reports a connection error during COMMIT, the application sometimes **cannot be sure whether commit succeeded**. Do not assume rollback occurred. Retries must use unique constraints/idempotency records to recover state rather than spawning duplicate accounts.
 
-Nếu kiến trúc dùng nhiều database hoặc một identity provider bên ngoài, không thể giả định transaction ACID của một DB sẽ bao trùm toàn bộ. Cần thiết kế **saga/compensating action** với trạng thái rõ và xử lý thất bại từng bước. Ví dụ nếu hệ thống thanh toán hoặc CRM chưa tạo hồ sơ, tài khoản có thể ở trạng thái onboarding_pending để retry/đối soát; không giả tạo một transaction xuyên dịch vụ nếu không có hạ tầng tương ứng.
+If an architecture spans multiple databases or an external identity provider, one DB's ACID transaction cannot span everything. Design **sagas/compensating actions** with explicit states and step-by-step failure handling. For example, if a billing or CRM profile has not yet been created, an account may sit in `onboarding_pending` for retry/reconciliation; never fake a cross-service transaction without supporting infrastructure.
 
-## 10. Xác minh email: cập nhật nguyên tử và một lần sử dụng
+## 10. Email Verification: Atomic and Single-Use Updates
 
-Sau khi outbox worker gửi thư, người dùng mở liên kết có token. Backend phải xác minh token **thật**, còn hạn, chưa sử dụng, gắn đúng user; sau đó chuyển trạng thái user sang active.
+After the outbox worker sends the message, the user opens the link carrying the token. The backend must verify that the token is **authentic**, unexpired, unused, and bound to the right user; only then should it transition the user status to active.
 
-Ví dụ token có 32 byte entropy từ CSPRNG. Có thể lưu SHA-256 digest của token để tránh lưu raw token trong bảng xác minh. Khi nhận token qua HTTPS, server tính digest ứng viên và tra cứu bản ghi theo chỉ mục. Đồng thời cần bảo vệ URL/log, hạn chế yêu cầu, dùng thời hạn hợp lý và ngăn sử dụng lại.
+For example, a token with 32 bytes of entropy from a CSPRNG. Storing its SHA-256 digest avoids keeping raw tokens in the verification table. When receiving the token over HTTPS, the server computes the candidate digest and looks up the indexed record. Also protect URLs/logs, rate-limit attempts, set reasonable TTLs, and prevent reuse.
 
-### Transaction xác minh minh họa
+### Illustrative Verification Transaction
 
 ~~~sql
 BEGIN;
 
--- Lấy và khóa token hợp lệ trong transaction.
+-- Fetch and lock the valid token inside the transaction.
 SELECT id, user_id
 FROM email_verification_tokens
 WHERE token_digest = :candidate_digest
@@ -342,7 +342,7 @@ WHERE token_digest = :candidate_digest
   AND expires_at > now()
 FOR UPDATE;
 
--- Chỉ khi SELECT trả về đúng bản ghi hợp lệ:
+-- Only if SELECT returns the exact valid record:
 UPDATE email_verification_tokens
 SET consumed_at = now()
 WHERE id = :token_id
@@ -356,65 +356,65 @@ WHERE id = :user_id
 COMMIT;
 ~~~
 
-Đoạn SQL trên **chỉ là mô tả các câu lệnh chính**. Code phải kiểm tra rằng SELECT thực sự tìm đúng token và số hàng UPDATE thỏa điều kiện; nếu không thì rollback/từ chối. Các thao tác điều kiện nên được tổ chức sao cho chỉ một request tiêu thụ token thành công; khóa hàng và transaction giúp điều phối những request đồng thời.
+The SQL above **illustrates only the core statements**. Code must verify that SELECT actually found a valid token and that the UPDATE row counts match expectations; otherwise rollback and reject. Conditional operations must be structured so at most one request consumes the token; row locking and transactions coordinate concurrent requests.
 
-Không nên tự động kích hoạt mọi tài khoản khi chỉ có một token trùng/không rõ nguồn. Không kích hoạt user nếu không có credential bắt buộc, hoặc khi user đã bị khóa vì lý do khác. Mọi đường cập nhật trạng thái active đều phải áp dụng các điều kiện đó.
+Never automatically activate an account from a mismatched or dubious token. Never activate a user lacking required credentials, or a user suspended for other reasons. All paths updating status to active must enforce these preconditions.
 
-**Một lần sử dụng** không có nghĩa email chỉ được gửi một lần: cùng một thông báo có thể xuất hiện hai lần, nhưng hai lần nhấp token không được làm trái phép nhiều thao tác nhạy cảm.
+**Single-use** does not mean an email can only be sent once: the same message might be delivered twice, yet clicking the token twice must never perform sensitive state changes twice.
 
-## 11. Xử lý lỗi, rollback và quan sát vận hành
+## 11. Error Handling, Rollback, and Operational Observability
 
-Các trường hợp cần được phân biệt:
+Situations to distinguish:
 
-| Sự cố | Trạng thái dữ liệu mong đợi | Hành động |
+| Incident | Expected Data State | Action |
 | --- | --- | --- |
-| Argon2id lỗi do tài nguyên trước BEGIN | Chưa có thay đổi DB. | Trả lỗi có kiểm soát, cảnh báo/giới hạn tải, không hạ cấp thuật toán. |
-| UNIQUE email_key vi phạm khi INSERT | Toàn transaction rollback. | Phản hồi đăng ký trung tính; không overwrite user cũ. |
-| Ghi credential hoặc verification token lỗi | User/credential/token/outbox của transaction đều rollback. | Kiểm tra lỗi nội bộ, retry có giới hạn nếu phù hợp. |
-| Ghi outbox lỗi | Transaction đăng ký rollback nếu outbox là điều kiện bắt buộc. | Không commit user mà thiếu ý định gửi xác minh. |
-| Commit thành công nhưng client timeout | Dữ liệu đã có hoặc trạng thái chưa xác định với client. | Truy hồi bằng idempotency/unique key; không tạo trùng. |
-| Email provider lỗi sau commit | User vẫn pending, outbox còn để retry. | Retry/backoff, giám sát, có luồng gửi lại khi token hết hạn. |
-| Worker gửi email rồi chết trước khi đánh dấu delivered | Email có thể được gửi lại. | At-least-once, dedup khi được hỗ trợ, token dùng một lần. |
-| Token hết hạn trước khi người dùng mở thư | User vẫn pending. | Yêu cầu tạo token mới theo luồng resend có rate limit. |
-| Hai request xác minh cùng token | Tối đa một lần tiêu thụ hợp lệ. | Cập nhật trạng thái nguyên tử, xử lý lần sau như đã dùng. |
+| Argon2id resource error before BEGIN | No DB changes. | Return controlled error, alert/shed load, never downgrade algorithm. |
+| UNIQUE `email_key` violated on INSERT | Whole transaction rolls back. | Neutral registration response; never overwrite existing user. |
+| Credential or verification token write error | User/credential/token/outbox all rollback. | Inspect internal error; bounded retry if appropriate. |
+| Outbox write error | Registration transaction rolls back if outbox is mandatory. | Never commit user without verification dispatch intent. |
+| Commit succeeds but client times out | Data exists or state uncertain to client. | Reconcile via idempotency/unique key; prevent duplicates. |
+| Email provider error after commit | User stays pending; outbox remains for retry. | Retry/backoff, monitor, provide resend flow if token expires. |
+| Worker sends email then crashes before marking delivered | Email may be re-sent. | At-least-once, dedup where supported, single-use token. |
+| Token expires before user opens email | User stays pending. | Require generating a new token via rate-limited resend flow. |
+| Two requests verify the same token | At most one valid consumption. | Atomic state update; treat subsequent attempt as already used. |
 
-**Các metric nên theo dõi:** tỷ lệ đăng ký commit thành công, lỗi UNIQUE, rollback, deadlock/serialization retry, độ trễ Argon2id, RAM/CPU và số phép hash đồng thời, tồn đọng outbox, lỗi gửi email, tuổi event, tỷ lệ email xác minh thành công, token hết hạn và các yêu cầu resend.
+**Metrics to monitor:** registration commit success rate, UNIQUE errors, rollbacks, deadlock/serialization retries, Argon2id latency, RAM/CPU and concurrent hash count, outbox backlog, email send failures, event age, email verification conversion rate, expired tokens, and resend requests.
 
-Chỉ log **event ID, loại lỗi, mã trạng thái và thống kê tổng hợp** phù hợp; không log password, encoded password hash, raw verification token, đường dẫn chứa token hoặc khóa mã hóa/pepper. Phân quyền chặt cho bảng credential, token và outbox, vì lộ quyền đọc các bảng đó vẫn rất nguy hiểm.
+Log only appropriate **event IDs, error categories, status codes, and aggregate statistics**; never log passwords, encoded password hashes, raw verification tokens, token-bearing URLs, or encryption keys/peppers. Enforce strict permissions on credential, token, and outbox tables, because read exposure of those tables remains severe.
 
-## 12. Checklist và tình huống thực hành
+## 12. Checklist and Practical Scenario
 
-Một hệ thống được giao bài toán: đăng ký bằng email và mật khẩu; tài khoản chỉ hoạt động sau xác minh email; dùng Argon2id lưu password hash; SMTP có thể bị chậm hoặc lỗi. Hai người có thể bấm đăng ký cùng lúc với một địa chỉ email.
+A system is given these requirements: register with email and password; accounts become active only after email verification; store password hashes with Argon2id; SMTP can be slow or fail. Two people may click register simultaneously with the same email address.
 
-**Thiết kế cần đạt:**
+**Design goals:**
 
-1. Mọi yêu cầu đi qua HTTPS/TLS, rate limit và validate; ứng dụng không âm thầm trim/biến đổi mật khẩu thành chuỗi khác.
-2. Argon2id tạo hash với salt riêng **trước** khi mở transaction; giới hạn số phép hash chạy đồng thời theo ngân sách RAM.
-3. Một DB transaction ngắn ghi **user pending + credential + verification token digest + encrypted outbox payload**; UNIQUE email_key và foreign key bảo đảm toàn vẹn.
-4. Nếu bất kỳ ghi nào lỗi, rollback toàn bộ; hai request cùng email không tạo được hai tài khoản.
-5. Worker gửi email sau commit với retry có kiểm soát; không kỳ vọng exactly-once delivery.
-6. Link email dùng token entropy cao, hạn ngắn, một lần sử dụng; backend xác minh và kích hoạt bằng transaction, không cho pending login trước khi đủ điều kiện.
-7. Khi client retry do timeout, idempotency và ràng buộc UNIQUE giúp tránh tạo trùng/nhầm trạng thái.
-8. Khi login, dùng API **verify** của Argon2id với hash đã lưu; khi tham số cũ mới rehash sau xác minh, không tự so chuỗi hash với salt mới.
-9. Duy trì bảo vệ phiên, MFA khi phù hợp, thông báo không tiết lộ tài khoản và log không chứa bí mật.
+1. All requests pass through HTTPS/TLS, rate limits, and validation; the app never silently trims/mutates passwords into different strings.
+2. Argon2id hashes with a unique salt **before** opening a transaction; bound concurrent hash operations within the RAM budget.
+3. A short DB transaction writes **pending user + credential + verification token digest + encrypted outbox payload**; UNIQUE `email_key` and foreign keys preserve integrity.
+4. If any write fails, rollback everything; two requests for the same email cannot create two accounts.
+5. Workers send email after commit with controlled retries; do not expect exactly-once delivery.
+6. Email links use high-entropy, short-lived, single-use tokens; the backend verifies and activates transactionally without allowing pending login before criteria are met.
+7. When clients retry after timeouts, idempotency and UNIQUE constraints prevent duplicates or misreported states.
+8. On login, use Argon2id's **verify** API against the stored hash; when parameters are outdated, rehash only after verification rather than comparing hashes computed with new salts.
+9. Maintain session protections, MFA when appropriate, non-enumerating messages, and secret-free logs.
 
-### Bảng kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Dữ liệu hợp lệ, tất cả INSERT thành công | User ở pending_email, credential/token/outbox tồn tại sau commit. |
-| INSERT credential lỗi | Không có user/token/outbox mồ côi. |
-| INSERT outbox lỗi | Toàn transaction rollback theo chính sách đăng ký. |
-| Hai request cùng email_key | Chỉ một transaction tạo được user; request còn lại được xử lý an toàn. |
-| Commit thành công nhưng HTTP response thất lạc | Retry không tạo user thứ hai, không tự gửi vô hạn token mới. |
-| SMTP chậm hoặc tạm ngưng | Transaction không bị giữ mở; outbox retry sau commit. |
-| Worker gửi rồi crash | Có thể gửi trùng nhưng token vẫn dùng một lần. |
-| Người dùng bấm token hợp lệ | Token được tiêu thụ atomically, user đủ điều kiện chuyển active. |
-| Token hết hạn/đã dùng | Không được kích hoạt lại trái phép; có kênh resend hợp lệ. |
-| Tài khoản còn pending thử đăng nhập | Bị xử lý theo chính sách, không cấp phiên active chỉ nhờ password đúng. |
-| Nhiều request hash đồng thời | Không vượt ngân sách CPU/RAM nhờ giới hạn concurrency/rate limit. |
-| Sai mật khẩu sau đăng ký | Verify thất bại, không rehash hoặc đổi credential. |
+| Valid data, all INSERTs succeed | User in `pending_email`; credential/token/outbox present after commit. |
+| Credential INSERT fails | No orphaned user/token/outbox rows. |
+| Outbox INSERT fails | Whole transaction rolls back per registration policy. |
+| Two requests with same `email_key` | Only one transaction creates a user; the other is handled safely. |
+| Commit succeeds but HTTP response lost | Retry creates no second user and does not infinitely send new tokens. |
+| SMTP slow or temporarily down | Transaction is not held open; outbox retries after commit. |
+| Worker sends then crashes | Possible duplicate email, but token remains single-use. |
+| User clicks valid token | Token consumed atomically; eligible user transitions to active. |
+| Token expired or already used | No unauthorized activation; valid resend channel available. |
+| Pending account attempts login | Handled per policy; no active session granted from right password alone. |
+| High concurrent hash requests | CPU/RAM budgets respected via concurrency limits/rate limits. |
+| Wrong password after registration | Verification fails; no rehashing or credential change. |
 
-**Ghi nhớ:** Transaction trong đăng ký bảo đảm **các thay đổi database liên quan commit/rollback cùng nhau**. Password hashing Argon2id nên được thực hiện trước transaction để không giữ kết nối/khóa lâu; thao tác gửi email phải được xử lý **sau commit** qua transactional outbox hoặc cơ chế tin cậy tương đương. Kết hợp UNIQUE constraint, idempotency, token dùng một lần và giới hạn tải giúp đăng ký nhất quán ngay cả khi có race condition, retry hay lỗi hệ thống.
+**Key takeaway:** Registration transactions ensure **related database changes commit or rollback together**. Argon2id password hashing should execute before the transaction to avoid holding connections/locks long; email dispatch must occur **after commit** via a transactional outbox or equivalent reliable mechanism. Combining UNIQUE constraints, idempotency, single-use tokens, and load limits keeps registration consistent across race conditions, retries, and system faults.
 
-**Tài liệu tham khảo:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106). Đối chiếu tài liệu chính thức của DB, thư viện password hashing và dịch vụ email khi triển khai thực tế.
+**References:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106). Consult the official documentation for your database, password hashing library, and email provider during real implementations.

@@ -1,177 +1,177 @@
-# Key store
+# Key Store
 
-**Key store** là kho hoặc giao diện quản lý dùng để lưu giữ, tra cứu và cung cấp quyền sử dụng các đối tượng mật mã như private key, secret key, certificate và certificate chain. Ứng dụng truy cập key store thông qua alias, key identifier hoặc API của nền tảng thay vì tự quản lý các byte khóa ở mọi nơi.
+A **key store** is a repository or management interface used to store, look up, and provide usage access to cryptographic objects such as private keys, secret keys, certificates, and certificate chains. Applications access a key store via an alias, key identifier, or platform API instead of manually managing raw key bytes everywhere.
 
-Trong quản lý khóa mật mã, key store là một thành phần của vòng đời khóa: tạo hoặc tiếp nhận khóa, lưu trữ, cấp quyền sử dụng, phân phối certificate, sao lưu, xoay vòng, thu hồi và hủy. Key store có thể là một file PKCS#12, kho certificate của hệ điều hành, Java KeyStore, Android Keystore, thiết bị HSM hoặc một dịch vụ KMS trên cloud. Vì vậy, từ “key store” mô tả vai trò lưu giữ và truy cập khóa; nó không nhất thiết chỉ một định dạng file cụ thể.
+In cryptographic key management, a key store is part of the key lifecycle: generating or importing keys, storing them, granting usage permissions, distributing certificates, backing up, rotating, revoking, and destroying keys. A key store can be a PKCS#12 file, an operating system certificate store, Java KeyStore, Android Keystore, an HSM device, or a cloud KMS service. Thus, the term "key store" describes the role of storing and accessing keys; it does not necessarily refer to a single specific file format.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, kết nối key store với mật mã đối xứng, bất đối xứng, chữ ký số, certificate/PKI, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This lesson falls under **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, connecting key stores to symmetric cryptography, asymmetric cryptography, digital signatures, certificates/PKI, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Key store giải quyết vấn đề gì?
+## 1. What Problem Does a Key Store Solve?
 
-Một ứng dụng cần dùng khóa để mã hóa, giải mã, ký hoặc xác minh. Nếu mỗi thành phần tự lưu khóa trong source code, file cấu hình hay thư mục riêng, tổ chức sẽ khó kiểm soát ai được sử dụng khóa, khóa nào đang hoạt động, khóa đã hết hạn hay chưa và làm thế nào thu hồi hoặc thay thế khóa khi có sự cố.
+An application needs keys to encrypt, decrypt, sign, or verify. If each component independently stores keys in source code, configuration files, or separate directories, the organization struggles to control who may use a key, which key is active, whether a key has expired, and how to revoke or replace keys during an incident.
 
-Key store cung cấp một điểm quản lý có cấu trúc:
+A key store provides a structured management point:
 
-- Lưu khóa và certificate theo định danh rõ ràng.
-- Tách việc sử dụng khóa khỏi việc đọc trực tiếp vật liệu khóa.
-- Hỗ trợ kiểm soát truy cập theo ứng dụng, người dùng, vai trò hoặc thiết bị.
-- Liên kết private key với certificate và certificate chain tương ứng.
-- Cho phép ứng dụng chọn đúng khóa hoặc phiên bản qua alias/key ID.
-- Hỗ trợ backup, restore, xoay vòng và kiểm toán theo khả năng của nền tảng.
+- Stores keys and certificates under clear identifiers.
+- Separates key usage from direct reading of key material.
+- Supports access control by application, user, role, or device.
+- Associates private keys with corresponding certificates and certificate chains.
+- Allows applications to select the right key or version via alias/key ID.
+- Supports backup, restore, rotation, and auditing according to platform capabilities.
 
-Ví dụ, một máy chủ HTTPS cần private key để ký thông điệp trong TLS handshake và certificate để cung cấp danh tính. Ứng dụng có thể tải certificate từ key store, còn private key được gọi qua provider. Với HSM-backed key store, private key có thể không bao giờ rời thiết bị; ứng dụng chỉ yêu cầu HSM thực hiện thao tác ký.
+For example, an HTTPS server needs a private key to sign messages during a TLS handshake and a certificate to provide identity. The application can load the certificate from the key store while the private key is invoked through a provider. With an HSM-backed key store, the private key may never leave the device; the application only asks the HSM to perform the signing operation.
 
-## 2. Key store chứa những loại entry nào?
+## 2. What Types of Entries Does a Key Store Hold?
 
-Một key store có thể chứa nhiều loại đối tượng. Trong Java KeyStore API, các loại entry thường gặp là:
+A key store can contain multiple object types. In the Java KeyStore API, common entry types are:
 
-| Loại entry | Nội dung | Mục đích |
+| Entry Type | Contents | Purpose |
 |---|---|---|
-| PrivateKeyEntry | Private key và certificate chain gắn với public key tương ứng | TLS server/client authentication, ký số và các tác vụ cần private key. |
-| SecretKeyEntry | Khóa đối xứng như AES hoặc HMAC key | Mã hóa, giải mã, MAC hoặc bảo vệ dữ liệu. |
-| TrustedCertificateEntry | Certificate công khai được cấu hình là đáng tin cậy | Lưu trust anchor hoặc certificate phục vụ xác minh. |
+| PrivateKeyEntry | Private key and certificate chain attached to the corresponding public key | TLS server/client authentication, digital signing, and tasks requiring a private key. |
+| SecretKeyEntry | Symmetric keys such as AES or HMAC keys | Encryption, decryption, MACs, or data protection. |
+| TrustedCertificateEntry | Public certificate configured as trusted | Stores trust anchors or certificates for verification. |
 
-Không phải mọi nền tảng đều có đúng các loại entry hoặc cùng cách biểu diễn. HSM/KMS có thể lưu key object, certificate object, policy và metadata riêng. Một số nền tảng chỉ lưu handle/alias ở phía ứng dụng, trong khi vật liệu khóa thực tế nằm trong thiết bị hoặc dịch vụ từ xa.
+Not every platform has the exact same entry types or representations. An HSM/KMS may store key objects, certificate objects, policies, and metadata separately. Some platforms store only a handle/alias on the application side, while actual key material resides inside a remote device or service.
 
-Certificate thường chứa public key và metadata công khai. Private key và secret key là bí mật cần bảo vệ. Khi kiểm kê, phải phân loại từng entry để đặt quyền truy cập, chính sách backup và thời hạn lưu giữ phù hợp.
+Certificates typically contain public keys and public metadata. Private keys and secret keys are secrets requiring protection. During inventory, classify each entry to apply appropriate access permissions, backup policies, and retention periods.
 
-## 3. Key store khác trust store như thế nào?
+## 3. How Does a Key Store Differ from a Trust Store?
 
-Hai khái niệm thường được nhắc cùng nhau trong TLS nhưng có vai trò khác nhau:
+These two concepts are often mentioned together in TLS but serve different roles:
 
-- **Key store** thường giữ private key của chính ứng dụng hoặc chủ thể, cùng certificate và chain của nó.
-- **Trust store** giữ trust anchor hoặc certificate mà ứng dụng dùng để xác minh đối tác.
+- A **key store** typically holds the application's or subject's own private keys, along with its certificates and chains.
+- A **trust store** holds trust anchors or certificates that the application uses to verify peers.
 
-Ví dụ khi một Java service hoạt động như TLS server, nó cần private key và certificate của chính nó từ key store. Khi service đó kết nối đến một HTTPS API khác, nó cần trust store để xác minh certificate của API đối tác.
+For example, when a Java service acts as a TLS server, it needs its own private key and certificate from its key store. When that service connects to another HTTPS API, it needs a trust store to verify the partner API's certificate.
 
-| Tình huống | Key store | Trust store |
+| Scenario | Key Store | Trust Store |
 |---|---|---|
-| Server cung cấp danh tính TLS | Private key và certificate của server | Có thể không cần nếu không xác thực client certificate. |
-| Client xác thực server | Có thể không cần private key client nếu không dùng mutual TLS | Root/intermediate trust anchors để xác minh server. |
-| Mutual TLS | Private key và certificate của client/server tương ứng | Trust anchors để xác minh certificate của bên kia. |
-| Xác minh chữ ký tài liệu | Private key nếu cần ký tài liệu mới | Certificate/public key đáng tin cậy để xác minh người ký. |
+| Server providing TLS identity | Server's private key and certificate | May not be needed if not authenticating client certificates. |
+| Client authenticating server | Client private key may not be needed if not using mutual TLS | Root/intermediate trust anchors to verify the server. |
+| Mutual TLS | Client/server's respective private key and certificate | Trust anchors to verify the other party's certificate. |
+| Verifying document signatures | Private key if new documents need to be signed | Trusted certificates/public keys to verify the signer. |
 
-Một file có thể được cấu hình làm key store hoặc trust store tùy cách ứng dụng sử dụng; tên file không quyết định vai trò. Không đưa private key của ứng dụng vào trust store chỉ vì đó là nơi đang chứa certificate.
+A file can be configured as a key store or a trust store depending on how the application uses it; the filename does not dictate its role. Do not put the application's private key into the trust store just because that is where certificates are kept.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng TLS"] --> B["Key store của chính ứng dụng"]
+    A["TLS Application"] --> B["Application's own key store"]
     B --> C["Private key + certificate"]
     A --> D["Trust store"]
     D --> E["Trust anchors / CA certificates"]
-    C --> F["Chứng minh quyền kiểm soát private key"]
-    E --> G["Xác minh certificate của đối tác"]
+    C --> F["Proves control of private key"]
+    E --> G["Verifies peer's certificate"]
 ~~~
 
-## 4. Key store là định dạng file hay dịch vụ?
+## 4. Is a Key Store a File Format or a Service?
 
-Key store có thể được triển khai ở nhiều lớp:
+Key stores can be implemented across multiple layers:
 
-| Kiểu triển khai | Ví dụ | Đặc điểm |
+| Deployment Model | Examples | Characteristics |
 |---|---|---|
-| File-based key store | PKCS#12, JKS | Dễ triển khai và di chuyển; bảo mật phụ thuộc mã hóa file, mật khẩu, quyền filesystem và cách backup. |
-| OS certificate/key store | Windows Certificate Store, Apple Keychain | Tích hợp danh tính người dùng/máy, quyền của hệ điều hành và phần cứng hỗ trợ. |
-| Application/platform keystore | Java KeyStore, Android Keystore | Cung cấp API chuẩn hoặc API nền tảng để ứng dụng truy cập key entry. |
-| Hardware-backed key store | HSM, TPM hoặc Secure Enclave | Có thể tạo và sử dụng khóa trong vùng phần cứng, hạn chế export vật liệu khóa. |
-| Managed key service | Cloud KMS hoặc dịch vụ quản lý khóa doanh nghiệp | Quản lý key object, policy, phiên bản, audit và thao tác mật mã qua API. |
+| File-based key store | PKCS#12, JKS | Easy to deploy and move; security relies on file encryption, passwords, filesystem permissions, and backup handling. |
+| OS certificate/key store | Windows Certificate Store, Apple Keychain | Integrates user/machine identities, OS permissions, and hardware backing. |
+| Application/platform keystore | Java KeyStore, Android Keystore | Provides standard or platform APIs for applications to access key entries. |
+| Hardware-backed key store | HSM, TPM, or Secure Enclave | Can generate and use keys inside hardware boundaries, restricting key material export. |
+| Managed key service | Cloud KMS or enterprise key management service | Manages key objects, versions, policies, audits, and cryptographic operations via API. |
 
-Một key store API có thể là lớp trừu tượng phía trên nhiều backend. Ví dụ, Java KeyStore có thể đọc file PKCS#12, nhưng cũng có provider tích hợp HSM hoặc thiết bị mật mã. Do đó, thấy ứng dụng dùng API KeyStore không có nghĩa private key nhất thiết được lưu trong file.
+A key store API can serve as an abstraction layer over multiple backends. For example, Java KeyStore can read PKCS#12 files, yet also supports providers integrated with HSMs or cryptographic devices. Therefore, seeing an application use the KeyStore API does not necessarily mean the private key is stored in a file.
 
-Khi thiết kế, phải xác định rõ backend thực tế, nơi vật liệu khóa tồn tại, thao tác nào có thể thực hiện, khóa có export được không và ai quản trị backend đó.
+When designing a system, explicitly identify the actual backend, where key material resides, which operations can be performed, whether keys are exportable, and who administers that backend.
 
-## 5. Các định dạng key store phổ biến
+## 5. Common Key Store Formats
 
 ### PKCS#12
 
-PKCS#12 là định dạng container tiêu chuẩn thường dùng để đóng gói certificate, private key và certificate chain. File thường có đuôi .p12 hoặc .pfx. Container có thể được bảo vệ bằng mật khẩu và cơ chế mã hóa/kiểm tra tính toàn vẹn.
+PKCS#12 is a standard container format commonly used to bundle a certificate, private key, and certificate chain. Files typically carry `.p12` or `.pfx` extensions. The container can be protected with a password and encryption/integrity mechanisms.
 
-PKCS#12 thuận tiện cho triển khai TLS và trao đổi certificate cùng private key, nhưng file chứa private key phải được xem là tài sản bí mật. Nếu kẻ tấn công lấy được file và mật khẩu, khóa có thể bị lộ. Không đặt file và mật khẩu ở cùng một thư mục hoặc cùng một hệ thống backup với quyền truy cập tương đương.
+PKCS#12 is convenient for TLS deployment and exchanging certificates alongside private keys, but a file containing a private key must be treated as a secret asset. If an attacker obtains both the file and the password, the key can be exposed. Do not place the file and its password in the same directory or in the same backup system with equivalent access permissions.
 
 ### JKS
 
-JKS (Java KeyStore) là định dạng lịch sử của Java. Nó từng phổ biến trong ứng dụng Java để lưu private key, secret key và trusted certificate. Với ứng dụng mới, PKCS#12 thường là lựa chọn tương thích tốt hơn giữa các nền tảng. Cần kiểm tra phiên bản Java và provider khi di chuyển định dạng.
+JKS (Java KeyStore) is a legacy Java format. It was historically common in Java applications for storing private keys, secret keys, and trusted certificates. For new applications, PKCS#12 is generally a more cross-platform compatible choice. Check Java versions and providers when migrating formats.
 
-### JCEKS và định dạng khác
+### JCEKS and Other Formats
 
-JCEKS từng được dùng để lưu secret key trong hệ sinh thái Java. Đây là định dạng cũ; không nên chọn cho thiết kế mới nếu có định dạng/provider hiện đại được hỗ trợ. Một số nền tảng có định dạng riêng, chẳng hạn Android Keystore hoặc kho khóa do nhà cung cấp HSM quản lý.
+JCEKS was historically used to store secret keys in the Java ecosystem. It is a legacy format; it should not be chosen for new designs when modern supported formats/providers exist. Some platforms have proprietary formats, such as Android Keystore or key stores managed by HSM vendors.
 
-| Định dạng/loại | Thường dùng cho | Lưu ý |
+| Format/Type | Commonly Used For | Notes |
 |---|---|---|
-| PKCS#12 | Private key, certificate và chain | Phổ biến, có thể mang private key ra ngoài nếu export được. |
-| JKS | Ứng dụng Java cũ, trusted certificates và key entries | Cần đánh giá khi di chuyển hệ thống legacy. |
-| JCEKS | Secret key trong ứng dụng Java cũ | Kiểm tra khả năng tương thích và chính sách mật mã trước khi tiếp tục sử dụng. |
-| OS/Hardware store | Khóa gắn với user, device hoặc phần cứng | Quyền và tính năng phụ thuộc hệ điều hành/thiết bị. |
-| KMS/HSM object store | Khóa được quản lý tập trung | Thường truy cập qua API/provider, không nhất thiết có file key store. |
+| PKCS#12 | Private keys, certificates, and chains | Widely supported; can carry private keys outside if exportable. |
+| JKS | Legacy Java apps, trusted certificates, and key entries | Evaluate when migrating legacy systems. |
+| JCEKS | Secret keys in legacy Java apps | Check compatibility and cryptographic policy before continuing use. |
+| OS/Hardware store | Keys tied to user, device, or hardware | Permissions and features depend on OS/device. |
+| KMS/HSM object store | Centrally managed keys | Typically accessed via API/provider, without necessarily having a key store file. |
 
-Định dạng và provider là hai khái niệm riêng. Một file PKCS#12 mô tả cách đóng gói dữ liệu; provider quyết định cách Java hoặc ứng dụng đọc và thao tác với nội dung đó.
+Format and provider are two separate concepts. A PKCS#12 file describes how data is packaged; the provider determines how Java or the application reads and interacts with that content.
 
-## 6. Alias, key ID và metadata
+## 6. Alias, Key ID, and Metadata
 
-Ứng dụng cần một định danh ổn định để tìm đúng entry. Trong Java KeyStore, định danh thường là **alias**. Trong KMS/HSM, hệ thống có thể dùng key ID, URI, object handle hoặc tên tài nguyên.
+Applications need a stable identifier to locate the right entry. In Java KeyStore, the identifier is typically an **alias**. In KMS/HSM, systems may use a key ID, URI, object handle, or resource name.
 
-Metadata nên giúp xác định:
+Metadata should help identify:
 
-- Chủ sở hữu (key owner) và ứng dụng được phép dùng khóa.
-- Mục đích: TLS, ký số, mã hóa dữ liệu, HMAC hoặc xác minh.
-- Thuật toán, độ dài khóa/đường cong và thuộc tính exportability.
-- Phiên bản, thời điểm tạo, kích hoạt, hết hạn và trạng thái.
-- Certificate fingerprint, serial number, issuer và chain nếu có.
-- Vị trí backend, môi trường, tenant và chính sách truy cập.
-- Quan hệ giữa KEK, DEK và dữ liệu được bảo vệ.
+- Key owner and applications permitted to use the key.
+- Purpose: TLS, digital signing, data encryption, HMAC, or verification.
+- Algorithm, key length/curve, and exportability attribute.
+- Version, creation timestamp, activation, expiration, and status.
+- Certificate fingerprint, serial number, issuer, and chain if applicable.
+- Backend location, environment, tenant, and access policy.
+- Relationships between KEKs, DEKs, and protected data.
 
-Alias không phải bằng chứng về danh tính hay tính toàn vẹn. Hai key store khác nhau có thể dùng cùng alias cho hai khóa hoàn toàn khác nhau. Không nên dùng alias làm định danh duy nhất xuyên môi trường; cần gắn nó với key store/provider, key ID hoặc fingerprint phù hợp.
+An alias is not proof of identity or integrity. Two different key stores can use the same alias for completely different keys. Do not use an alias as a unique identifier across environments; pair it with the appropriate key store/provider, key ID, or fingerprint.
 
-Với dữ liệu đã mã hóa, cần lưu key ID và version chính xác cùng ciphertext hoặc DEK đã bọc. Nếu alias trỏ sang phiên bản mới sau khi xoay vòng, dữ liệu cũ vẫn phải có cách tìm được phiên bản cũ để giải mã.
+For encrypted data, store the exact key ID and version alongside the ciphertext or wrapped DEK. If an alias points to a new version after rotation, older data must still have a way to locate the old version for decryption.
 
-## 7. Mật khẩu key store bảo vệ được điều gì?
+## 7. What Does a Key Store Password Protect?
 
-File-based key store thường dùng mật khẩu để mở container hoặc bảo vệ entry. Mật khẩu có thể tham gia dẫn xuất khóa mã hóa và kiểm tra tính toàn vẹn. Tuy nhiên, mật khẩu không thay thế toàn bộ biện pháp bảo vệ:
+File-based key stores often use a password to open the container or protect entries. The password may participate in encryption key derivation and integrity checking. However, a password does not replace comprehensive protections:
 
-- Người có quyền đọc file vẫn có thể sao chép file để thử tấn công offline.
-- Mật khẩu yếu hoặc bị lộ làm mất hiệu quả bảo vệ.
-- Nếu file và mật khẩu được lưu cùng một nơi, kẻ tấn công có thể lấy cả hai.
-- Nếu tiến trình ứng dụng bị xâm nhập khi key store đang mở, khóa có thể bị lạm dụng qua API hoặc bị trích xuất tùy provider.
-- Mật khẩu trong command line, environment dump, log hoặc source code có thể bị lộ.
+- Anyone with file read permissions can copy the file to attempt offline attacks.
+- Weak or exposed passwords negate the protection.
+- If the file and password are stored in the same place, an attacker can take both.
+- If the application process is compromised while the key store is open, keys can be abused via API or extracted depending on the provider.
+- Passwords in command lines, environment dumps, logs, or source code can leak.
 
-Một số định dạng/provider có mật khẩu cấp store và mật khẩu cấp entry. Không được giả định hai mật khẩu luôn độc lập hoặc mọi định dạng đều hỗ trợ cùng semantics. Hãy kiểm tra tài liệu của provider và dùng cấu hình rõ ràng.
+Some formats/providers have both a store-level password and an entry-level password. Do not assume the two passwords are always independent or that every format supports identical semantics. Check provider documentation and use explicit configuration.
 
-Với khóa quan trọng, cân nhắc HSM/KMS để giới hạn quyền sử dụng và không cho export private key. Nếu phải dùng file key store, bảo vệ file bằng quyền truy cập filesystem chặt, mã hóa thiết bị, secret management, backup có kiểm soát và giám sát truy cập.
+For critical keys, consider HSM/KMS to restrict usage rights and disallow private key export. If a file key store must be used, protect the file with strict filesystem permissions, device encryption, secret management, controlled backups, and access monitoring.
 
-## 8. Hardware-backed và non-exportable key
+## 8. Hardware-Backed and Non-Exportable Keys
 
-Một key store có thể chỉ lưu vật liệu khóa trong file, hoặc có thể giao tiếp với phần cứng bảo vệ khóa. HSM, TPM, Secure Enclave và Android Keystore có thể hỗ trợ tạo/giữ khóa trong vùng cách ly.
+A key store may simply store key material in a file, or it may interface with hardware protecting the keys. HSMs, TPMs, Secure Enclaves, and Android Keystore can support generating/keeping keys in an isolated boundary.
 
-Với khóa **non-exportable**, ứng dụng không lấy được byte private key dạng rõ. Thay vào đó, ứng dụng gửi yêu cầu ký, giải mã hoặc thao tác được phép đến provider; provider thực hiện trong thiết bị và trả về kết quả.
+With a **non-exportable** key, the application cannot obtain plaintext private key bytes. Instead, the application sends a request to sign, decrypt, or perform permitted operations to the provider; the provider executes the operation inside the device and returns the result.
 
-Ưu điểm:
+Advantages:
 
-- Giảm khả năng private key bị sao chép khỏi vùng bảo vệ.
-- Có thể ràng buộc thao tác với policy, thiết bị, người dùng hoặc trạng thái xác thực.
-- Có thể cung cấp audit và kiểm soát nhiều người cho thao tác nhạy cảm.
-- Hỗ trợ phân tách quyền quản trị thiết bị và quyền sử dụng khóa.
+- Reduces the chance of private keys being copied out of the protection boundary.
+- Can bind operations to policies, devices, users, or authentication states.
+- Can provide auditing and multi-person controls for sensitive operations.
+- Supports separating device administration permissions from key usage permissions.
 
-Giới hạn cần tính đến:
+Limitations to account for:
 
-- Khóa có thể phụ thuộc vào thiết bị, miền bảo mật hoặc provider cụ thể.
-- Backup/restore có thể yêu cầu HSM tương thích và quorum quản trị.
-- Ứng dụng cần xử lý độ trễ, lỗi mạng, quota và sự cố thiết bị.
-- Không thể giả định khóa non-exportable sẽ di chuyển được sang backend khác.
-- API trả về key handle không có nghĩa vật liệu khóa đã được xuất.
+- Keys may be tied to a specific device, security domain, or provider.
+- Backup/restore may require compatible HSMs and administrative quorum.
+- Applications must handle latency, network errors, quotas, and device outages.
+- One cannot assume a non-exportable key can be migrated to another backend.
+- An API returning a key handle does not mean key material was exported.
 
-Không đánh đồng non-exportable với an toàn tuyệt đối. Nếu ứng dụng bị chiếm quyền, kẻ tấn công vẫn có thể gọi API ký hoặc giải mã nếu danh tính ứng dụng được phép. Vì vậy, phải giới hạn cả quyền sử dụng khóa, không chỉ quyền export.
+Do not equate non-exportable with absolute security. If an application is compromised, an attacker can still invoke signing or decryption APIs if the application's identity is authorized. Therefore, both key usage permissions and export permissions must be restricted.
 
-## 9. Key store trong Java
+## 9. Key Stores in Java
 
-Java cung cấp API KeyStore để thao tác với các loại key store do provider hỗ trợ. Các thao tác phổ biến gồm:
+Java provides the KeyStore API to interact with provider-supported key store types. Common operations include:
 
-- Tạo hoặc lấy một KeyStore instance theo loại/provider.
-- Nạp store từ InputStream hoặc khởi tạo store rỗng.
-- Đọc alias và loại entry.
-- Lấy certificate, certificate chain hoặc key entry khi được phép.
-- Thêm trusted certificate hoặc lưu key entry theo policy.
-- Ghi store ra OutputStream khi backend hỗ trợ.
+- Creating or obtaining a KeyStore instance by type/provider.
+- Loading a store from an InputStream or initializing an empty store.
+- Reading aliases and entry types.
+- Retrieving certificates, certificate chains, or key entries when permitted.
+- Adding trusted certificates or storing key entries per policy.
+- Writing the store to an OutputStream when supported by the backend.
 
-Với file PKCS#12, nên chỉ định rõ loại store thay vì phụ thuộc giá trị mặc định của runtime. Ví dụ dưới đây minh họa cách nạp file, lấy private key và certificate theo alias. Mật khẩu được truyền vào từ một nguồn bí mật do ứng dụng quản lý; ví dụ không ghi mật khẩu vào source code.
+For PKCS#12 files, explicitly specify the store type rather than relying on runtime defaults. The example below illustrates loading a file and retrieving a private key and certificate by alias. Passwords are supplied from an application-managed secret source; the example does not hardcode passwords in source code.
 
 ~~~java
 import java.io.InputStream;
@@ -232,20 +232,20 @@ public final class KeyStoreReader {
 }
 ~~~
 
-Đây là ví dụ đọc entry để minh họa API. Trong ứng dụng thật, cần xử lý ngoại lệ, nguồn mật khẩu, quyền file, audit và vòng đời object phù hợp. Xóa nội dung mảng char sau khi dùng giúp giảm thời gian giữ mật khẩu trong mảng do ứng dụng quản lý, nhưng không bảo đảm mọi bản sao trong JVM/provider đã biến mất. Một số provider có thể tạo bản sao nội bộ.
+This is an entry-reading example to demonstrate the API. In a real application, handle exceptions, password sources, file permissions, auditing, and object lifecycles appropriately. Clearing char array contents after use reduces how long passwords remain in application-managed arrays, though it does not guarantee all copies inside the JVM/provider vanish. Some providers may make internal copies.
 
-Không gọi getEncoded() để lấy byte private key chỉ nhằm kiểm tra. Với provider HSM, key object có thể là handle không export được; ứng dụng nên dùng key object qua API ký hoặc API mật mã được hỗ trợ.
+Do not call getEncoded() to obtain private key bytes solely for inspection. With an HSM provider, the key object may be a non-exportable handle; the application should use the key object through supported signing or cryptographic APIs.
 
-## 10. Dùng key store trong TLS Java
+## 10. Using Key Stores in Java TLS
 
-Java thường kết hợp KeyStore, KeyManagerFactory, TrustManagerFactory và SSLContext để thiết lập TLS:
+Java typically combines KeyStore, KeyManagerFactory, TrustManagerFactory, and SSLContext to set up TLS:
 
-- KeyStore chứa private key và certificate của ứng dụng khi cần chứng minh danh tính.
-- KeyManagerFactory tạo key managers để TLS chọn certificate/private key phù hợp.
-- TrustStore được nạp vào TrustManagerFactory để xác minh certificate của đối tác.
-- SSLContext kết hợp key managers và trust managers để tạo kết nối TLS.
+- KeyStore holds the application's private key and certificate when it must prove identity.
+- KeyManagerFactory creates key managers so TLS selects the appropriate certificate/private key.
+- TrustStore is loaded into TrustManagerFactory to verify the peer's certificate.
+- SSLContext combines key managers and trust managers to create TLS connections.
 
-Ví dụ cấu hình logic:
+Logical configuration example:
 
 ~~~java
 KeyStore identityStore = KeyStore.getInstance("PKCS12");
@@ -273,228 +273,228 @@ context.init(
         null);
 ~~~
 
-Đoạn mã chỉ thể hiện mối quan hệ giữa các thành phần; ứng dụng cần quản lý password lifecycle, chọn protocol/cipher policy phù hợp, hostname verification và xử lý certificate status theo yêu cầu. Không tắt hostname verification hoặc cài trust-all TrustManager để làm cho kết nối “chạy được”.
+This snippet only shows the relationship between components; applications must manage password lifecycles, select appropriate protocol/cipher policies, enforce hostname verification, and handle certificate status as required. Do not disable hostname verification or install a trust-all TrustManager to make a connection "work."
 
-## 11. Quyền truy cập và phân tách trách nhiệm
+## 11. Access Permissions and Separation of Duties
 
-Key store cần bảo vệ cả quyền đọc file lẫn quyền thực hiện thao tác mật mã. Một chính sách tốt phân biệt:
+A key store must protect both file read access and permission to perform cryptographic operations. A sound policy distinguishes:
 
-| Quyền | Khả năng | Cách kiểm soát |
+| Permission | Capability | How to Control |
 |---|---|---|
-| List/Discover | Liệt kê alias, key ID hoặc metadata | Chỉ cấp cho công cụ kiểm kê cần thiết. |
-| Read certificate/public key | Đọc dữ liệu công khai | Có thể cấp rộng hơn nhưng cần kiểm tra tính toàn vẹn và nguồn gốc. |
-| Use key | Sign, decrypt, unwrap hoặc encrypt | Giới hạn theo workload, purpose, tenant và resource. |
-| Export key | Xuất vật liệu khóa | Tắt mặc định; chỉ bật theo quy trình đặc biệt được phê duyệt. |
-| Create/import | Tạo hoặc nhập khóa | Giới hạn theo key owner và quy trình provisioning. |
-| Rotate/Disable/Revoke | Thay đổi trạng thái hoặc phiên bản | Tách quyền vận hành khỏi quyền sử dụng thường ngày. |
-| Delete/Destroy | Hủy key object hoặc vật liệu khóa | Yêu cầu phê duyệt độc lập, dual control/quorum và audit. |
-| Administer store | Thay đổi cấu hình, provider, policy hoặc quyền | Không mặc định cho ứng dụng runtime. |
+| List/Discover | List aliases, key IDs, or metadata | Grant only to necessary inventory tools. |
+| Read certificate/public key | Read public data | Can be granted more broadly, but requires integrity and provenance checks. |
+| Use key | Sign, decrypt, unwrap, or encrypt | Restrict by workload, purpose, tenant, and resource. |
+| Export key | Export key material | Disabled by default; enabled only under specially approved procedures. |
+| Create/import | Create or import keys | Restrict by key owner and provisioning workflow. |
+| Rotate/Disable/Revoke | Change status or version | Separate operational permissions from routine usage permissions. |
+| Delete/Destroy | Destroy key object or key material | Require independent approval, dual control/quorum, and audit. |
+| Administer store | Change config, provider, policy, or permissions | Not granted by default to runtime applications. |
 
-Ứng dụng thường chỉ cần quyền dùng khóa trong phạm vi hẹp. Nó không cần quyền export, xóa hoặc thay đổi policy của key store. Người quản trị hạ tầng không nhất thiết phải có quyền dùng private key để ký tài liệu hoặc giải mã dữ liệu nghiệp vụ.
+An application normally needs only narrow key-usage permissions. It does not need permissions to export, delete, or change key store policies. Infrastructure administrators do not necessarily need permission to use a private key to sign documents or decrypt business data.
 
-Trong môi trường nhiều tenant, policy phải ràng buộc key với tenant, mục đích, ứng dụng và resource. Không dựa vào alias do client gửi mà không xác minh quyền truy cập.
+In multi-tenant environments, policies must bind keys to tenant, purpose, application, and resource. Do not rely on client-supplied aliases without verifying access permissions.
 
-## 12. Key store và KMS/HSM
+## 12. Key Stores and KMS/HSM
 
-Key store thường cung cấp cách lưu và tra cứu khóa; KMS/HSM bổ sung khả năng quản lý vòng đời, policy và thực hiện thao tác mật mã trong môi trường kiểm soát.
+Key stores typically provide key storage and lookup; KMS/HSM adds lifecycle management, policies, and execution of cryptographic operations within a controlled environment.
 
-| Thành phần | Vai trò chính |
+| Component | Primary Role |
 |---|---|
-| Key store file | Lưu entry trong container/file, thường do ứng dụng hoặc hệ điều hành mở. |
-| KMS | Quản lý key object, version, policy, audit và API cryptographic operations. |
-| HSM | Thiết bị hoặc dịch vụ phần cứng bảo vệ vật liệu khóa và thực hiện thao tác mật mã trong miền bảo mật. |
-| Key store provider | Adapter nối API ứng dụng với file, OS store, HSM hoặc KMS. |
+| Key store file | Stores entries in a container/file, usually opened by the application or OS. |
+| KMS | Manages key objects, versions, policies, audits, and cryptographic operation APIs. |
+| HSM | Hardware device or service protecting key material and performing cryptographic operations inside a security domain. |
+| Key store provider | Adapter bridging application APIs to files, OS stores, HSMs, or KMS. |
 
-Một số KMS có thể dùng HSM làm nền tảng bảo vệ khóa gốc. Một số HSM có provider để ứng dụng dùng qua Java Cryptography Architecture (JCA/JCE). Tuy nhiên, khả năng tương thích, thuật toán, exportability, backup và semantics của từng thao tác phụ thuộc nhà cung cấp.
+Some KMS offerings use HSMs as the root protection layer for keys. Some HSMs offer providers for applications to use via the Java Cryptography Architecture (JCA/JCE). However, compatibility, algorithms, exportability, backups, and individual operation semantics depend on the vendor.
 
-Khi lựa chọn, hãy xác minh:
+When selecting a solution, verify:
 
-- Khóa được tạo ở đâu và vật liệu khóa có rời backend không.
-- Provider có hỗ trợ thuật toán và thao tác ứng dụng cần không.
-- Quyền được đánh giá theo IAM, policy thiết bị hay cả hai.
-- Có hỗ trợ versioning, rotation, disable, revoke và destroy không.
-- Backup/restore cần cùng thiết bị, miền bảo mật hoặc quorum nào.
-- Audit log có đủ danh tính, key ID, operation và kết quả không.
-- Hệ thống xử lý thế nào khi backend mất kết nối hoặc vượt quota.
+- Where keys are generated and whether key material ever leaves the backend.
+- Whether the provider supports the algorithms and operations the application requires.
+- Whether permissions are evaluated via IAM, device policy, or both.
+- Whether versioning, rotation, disable, revoke, and destroy are supported.
+- Which compatible device, security domain, or quorum backup/restore requires.
+- Whether audit logs capture identity, key ID, operation, and outcome.
+- How the system behaves when the backend disconnects or exceeds quota.
 
-## 13. Key store trong envelope encryption
+## 13. Key Stores in Envelope Encryption
 
-Với envelope encryption, dữ liệu thường được mã hóa bằng Data Encryption Key (DEK), còn DEK được bọc bởi Key Encryption Key (KEK). Key store hoặc KMS giữ KEK và cung cấp thao tác wrap/unwrap.
+With envelope encryption, data is typically encrypted using a Data Encryption Key (DEK), while the DEK is wrapped by a Key Encryption Key (KEK). The key store or KMS holds the KEK and provides wrap/unwrap operations.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng yêu cầu mã hóa"] --> B["Tạo hoặc lấy DEK"]
-    B --> C["Mã hóa dữ liệu bằng DEK"]
-    B --> D["Yêu cầu key store/KMS wrap DEK"]
-    D --> E["KEK trong key store"]
+    A["Application requests encryption"] --> B["Generate or obtain DEK"]
+    B --> C["Encrypt data with DEK"]
+    B --> D["Request key store/KMS to wrap DEK"]
+    D --> E["KEK in key store"]
     C --> F["Ciphertext"]
     D --> G["Wrapped DEK + key ID/version"]
-    F --> H["Lưu dữ liệu và metadata"]
+    F --> H["Store data and metadata"]
     G --> H
 ~~~
 
-Ứng dụng lưu ciphertext cùng DEK đã được bọc và metadata cần thiết. Khi đọc, ứng dụng lấy đúng key ID/version để unwrap DEK rồi giải mã ciphertext.
+The application stores the ciphertext along with the wrapped DEK and necessary metadata. When reading, the application uses the exact key ID/version to unwrap the DEK and then decrypt the ciphertext.
 
-Key store cần hỗ trợ định danh phiên bản rõ ràng. Nếu chỉ lưu alias chung và alias bị trỏ sang KEK mới, ứng dụng vẫn phải biết phiên bản KEK cũ để mở DEK đã bọc trước đó. Xoay vòng KEK không đồng nghĩa có thể xóa ngay phiên bản cũ.
+The key store must support explicit version identifiers. If only a generic alias is stored and the alias is repointed to a new KEK, the application must still know the old KEK version to unwrap previously wrapped DEKs. Rotating a KEK does not mean the old version can be deleted immediately.
 
-Không lưu DEK dạng rõ vào key store chỉ để thuận tiện nếu có thể giữ DEK trong bộ nhớ giới hạn thời gian và bọc nó bằng KEK. Ngược lại, nếu DEK được giữ trong key store, phải áp dụng quyền truy cập, backup và retention tương ứng.
+Do not store plaintext DEKs in a key store merely for convenience if the DEK can be kept in memory for a limited duration and wrapped with a KEK. Conversely, if DEKs are kept in a key store, apply corresponding access permissions, backups, and retention policies.
 
-## 14. Nạp key store an toàn
+## 14. Loading a Key Store Safely
 
-Quy trình nạp key store cần bảo đảm đúng file, đúng định dạng, đúng mật khẩu và đúng nguồn gốc:
+The key store loading workflow must ensure the right file, right format, right password, and right provenance:
 
-1. Xác định loại store/provider một cách rõ ràng, ví dụ PKCS#12 hoặc HSM provider.
-2. Lấy file từ vị trí tin cậy với quyền filesystem tối thiểu.
-3. Lấy mật khẩu hoặc credential từ secret manager/identity provider phù hợp.
-4. Xác minh file và certificate metadata nếu quy trình yêu cầu.
-5. Nạp store, kiểm tra alias, loại entry, certificate chain và thời hạn.
-6. Chỉ cung cấp key object cho thành phần cần sử dụng.
-7. Ghi audit về hoạt động truy cập mà không ghi password hoặc vật liệu khóa.
-8. Đóng stream và giải phóng tài nguyên; hạn chế thời gian giữ credential trong bộ nhớ.
+1. Specify the store/provider type explicitly, such as PKCS#12 or an HSM provider.
+2. Retrieve the file from a trusted location with least-privilege filesystem permissions.
+3. Obtain passwords or credentials from an appropriate secret manager/identity provider.
+4. Verify file and certificate metadata if required by the workflow.
+5. Load the store, checking alias, entry type, certificate chain, and validity.
+6. Provide the key object only to components that need to use it.
+7. Log access activity for audit without logging passwords or key material.
+8. Close streams and release resources; limit how long credentials remain in memory.
 
-Nếu file key store bị thay thế bởi một file giả, ứng dụng có thể dùng private key của kẻ tấn công. Vì vậy, cần kiểm soát tính toàn vẹn của artifact, quyền ghi thư mục, nguồn phân phối và quy trình deploy. Hash của file chỉ hữu ích khi giá trị hash được lấy từ một kênh tin cậy.
+If a key store file is replaced with a forged file, the application could use an attacker's private key. Therefore, control artifact integrity, directory write permissions, distribution sources, and deployment pipelines. File hashes are only useful when obtained from a trusted channel.
 
-## 15. Backup và restore key store
+## 15. Backing Up and Restoring Key Stores
 
-Backup key store có thể chứa private key và secret key, nên phải được phân loại theo mức nhạy cảm của entry bên trong. Một bản backup key store bị lộ cùng mật khẩu có thể tương đương với việc làm lộ private key.
+Key store backups can contain private keys and secret keys, so they must be classified according to the sensitivity of the entries inside. A compromised key store backup alongside its password can be equivalent to compromising the private key.
 
-Trước khi backup:
+Before backing up:
 
-- Xác định entry nào được phép backup và entry nào không được export.
-- Mã hóa backup bằng cơ chế được phê duyệt và khóa bảo vệ độc lập.
-- Lưu metadata, alias, key ID/version và certificate chain cần để khôi phục.
-- Tách quyền tạo backup, đọc backup và restore.
-- Lưu bản sao trong miền lỗi khác khi yêu cầu DR đòi hỏi.
-- Không lưu password cạnh file backup hoặc trong cùng log/ticket.
+- Determine which entries are allowed to be backed up and which must not be exported.
+- Encrypt backups using an approved mechanism and an independent protection key.
+- Retain metadata, aliases, key IDs/versions, and certificate chains needed for recovery.
+- Separate permissions for creating backups, reading backups, and restoring.
+- Store copies in separate fault domains when DR requirements dictate.
+- Do not store passwords next to backup files or in the same log/ticket.
 
-Khi restore:
+When restoring:
 
-1. Xác minh nguồn gốc, tính toàn vẹn và phiên bản backup.
-2. Xác minh người phê duyệt và quyền restore.
-3. Khôi phục vào key store/provider đúng loại và miền bảo mật.
-4. Kiểm tra alias, key ID/version, certificate chain và policy.
-5. Thử thao tác mật mã bằng dữ liệu kiểm thử.
-6. Kiểm tra audit và cập nhật inventory.
+1. Verify backup provenance, integrity, and version.
+2. Verify approver and restore permissions.
+3. Restore into the right type of key store/provider and security domain.
+4. Check aliases, key IDs/versions, certificate chains, and policies.
+5. Test cryptographic operations using test data.
+6. Check audit logs and update inventory.
 
-Với HSM/KMS non-exportable key, không thể giả định có thể sao chép file store sang thiết bị khác. Hãy dùng backup/clone/replication chính thức của nền tảng và xác minh các điều kiện tương thích trước khi đưa vào sản xuất.
+With non-exportable HSM/KMS keys, you cannot assume a file store can simply be copied to another device. Use the platform's official backup/clone/replication mechanisms and verify compatibility conditions before putting them into production.
 
-## 16. Xoay vòng và cập nhật key store
+## 16. Rotating and Updating Key Stores
 
-Khi khóa đến hạn hoặc cần thay thế, quy trình xoay vòng có thể tạo entry hoặc key version mới, cập nhật certificate và chuyển ứng dụng sang dùng khóa mới.
+When a key expires or needs replacement, the rotation workflow may create a new entry or key version, update the certificate, and transition the application to the new key.
 
-Các bước thường gồm:
+Typical steps include:
 
-1. Tạo khóa mới theo policy và mục đích đã phê duyệt.
-2. Tạo CSR và xin certificate mới nếu khóa dùng cho PKI.
-3. Thêm entry mới vào key store hoặc tạo key object mới trong KMS/HSM.
-4. Cập nhật ứng dụng để dùng alias/version mới cho thao tác mới.
-5. Giữ khả năng truy cập khóa cũ cho dữ liệu hoặc chữ ký còn phụ thuộc nếu cần.
-6. Rewrap hoặc re-encrypt dữ liệu theo kế hoạch.
-7. Thu hồi certificate cũ hoặc ngừng sử dụng khóa theo chính sách.
-8. Xóa/hủy bản sao cũ sau khi xác nhận không còn phụ thuộc.
+1. Generate a new key according to approved policy and purpose.
+2. Create a CSR and request a new certificate if the key is used for PKI.
+3. Add the new entry to the key store or create a new key object in KMS/HSM.
+4. Update the application to use the new alias/version for new operations.
+5. Retain access to the old key for dependent data or signatures if needed.
+6. Rewrap or re-encrypt data according to plan.
+7. Revoke the old certificate or retire the key per policy.
+8. Delete/destroy old copies after confirming no dependencies remain.
 
-Không ghi đè entry đang dùng bằng một khóa khác mà không có migration plan. Nếu nhiều instance cập nhật không đồng thời, hệ thống có thể ký bằng hai khóa khác nhau hoặc không thể giải mã dữ liệu vừa ghi. Dùng version rõ ràng và chiến lược rollout/rollback.
+Do not overwrite an active entry with a different key without a migration plan. If multiple instances update non-simultaneously, the system might sign with two different keys or fail to decrypt recently written data. Use explicit versioning and a rollout/rollback strategy.
 
-## 17. Thu hồi certificate và hủy key store entry
+## 17. Revoking Certificates and Destroying Key Store Entries
 
-Thu hồi certificate và xóa entry khỏi key store là hai hành động khác nhau:
+Revoking a certificate and deleting an entry from a key store are two distinct actions:
 
-- Revoke certificate thay đổi trạng thái tin cậy được CA công bố qua CRL/OCSP.
-- Xóa alias có thể chỉ loại bỏ tham chiếu hoặc entry khỏi một key store cụ thể.
-- Destroy key material yêu cầu hủy vật liệu khóa theo semantics của backend và mọi bản sao cần xử lý.
+- Revoking a certificate changes the trust status published by the CA via CRL/OCSP.
+- Deleting an alias may only remove a reference or entry from a specific key store.
+- Destroying key material requires eliminating key material according to backend semantics and handling all copies.
 
-Xóa alias không bảo đảm private key biến mất khỏi file backup, snapshot, HSM backup blob hoặc một key store khác. Ngược lại, xóa certificate khỏi trust store không tự động xóa private key tương ứng trong key store của chủ thể.
+Deleting an alias does not ensure the private key vanishes from backup files, snapshots, HSM backup blobs, or another key store. Conversely, deleting a certificate from a trust store does not automatically delete the corresponding private key in the subject's key store.
 
-Khi private key bị compromise, cần cô lập quyền sử dụng, revoke certificate, tạo key pair mới, cập nhật hệ thống phụ thuộc và xử lý bản sao khóa cũ theo incident/key destruction procedure. Nếu chỉ xóa entry khỏi một file nhưng backup cũ vẫn có thể restore, khóa bị lộ có thể quay lại hoạt động.
+When a private key is compromised, isolate usage permissions, revoke the certificate, generate a new key pair, update dependent systems, and handle old key copies according to incident/key destruction procedures. If you only delete the entry from one file while an old backup remains restorable, the exposed key could return to active use.
 
-## 18. Quản lý nhiều môi trường và nhiều tenant
+## 18. Managing Multiple Environments and Multi-Tenancy
 
-Không nên dùng một key store và một bộ credential chung cho development, staging và production. Việc tách môi trường giúp giảm nguy cơ một tài khoản hoặc một file bị lộ ảnh hưởng toàn bộ hệ thống.
+Do not share a single key store and set of credentials across development, staging, and production. Separating environments reduces the risk that a single compromised account or file affects the entire system.
 
-Với kiến trúc nhiều tenant:
+For multi-tenant architectures:
 
-- Dùng key riêng theo tenant hoặc phạm vi chia sẻ được phê duyệt.
-- Ràng buộc thao tác với tenant ID và resource context.
-- Kiểm tra quyền ở backend; không tin alias hoặc key ID do client tùy ý truyền.
-- Tách policy export, decrypt, sign và admin theo tenant.
-- Audit cả danh tính workload, tenant, key version và operation.
-- Xác minh backup/restore không làm trộn key giữa các tenant.
+- Use separate keys per tenant or within an approved sharing scope.
+- Bind operations to tenant ID and resource context.
+- Enforce permissions on the backend; do not trust arbitrary aliases or key IDs sent by clients.
+- Separate export, decrypt, sign, and admin policies by tenant.
+- Audit workload identity, tenant, key version, and operation.
+- Verify backups/restores do not mix keys across tenants.
 
-Nếu dùng chung KEK để bọc DEK cho nhiều tenant, phải có threat model và policy rõ ràng. Việc dùng chung giúp giảm số lượng key nhưng tăng blast radius khi KEK hoặc quyền truy cập bị compromise.
+If sharing a KEK to wrap DEKs across multiple tenants, maintain a clear threat model and policy. Sharing reduces key count but increases the blast radius if the KEK or access permissions are compromised.
 
-## 19. Giám sát và kiểm toán
+## 19. Monitoring and Auditing
 
-Key store cần tạo đủ dấu vết để trả lời ai đã truy cập, entry nào được dùng và hành động nào đã xảy ra. Tùy backend, audit event có thể gồm:
+A key store must generate sufficient trails to answer who accessed it, which entry was used, and what action occurred. Depending on the backend, audit events may include:
 
-- Danh tính người dùng hoặc workload.
-- Key store/provider, alias hoặc key ID và version.
-- Operation: list, read certificate, sign, decrypt, wrap, unwrap, import, export, rotate, disable hoặc destroy.
-- Thời điểm, nguồn truy cập, request ID và kết quả.
-- Policy/approval liên quan đến thao tác nhạy cảm.
+- User or workload identity.
+- Key store/provider, alias or key ID, and version.
+- Operation: list, read certificate, sign, decrypt, wrap, unwrap, import, export, rotate, disable, or destroy.
+- Timestamp, access source, request ID, and result.
+- Policy/approval associated with sensitive operations.
 
-Không ghi password, private key bytes, DEK dạng rõ hoặc secret vào log. Log cần được bảo vệ chống sửa đổi, phân quyền truy cập và giữ theo chính sách.
+Do not log passwords, private key bytes, plaintext DEKs, or secrets. Logs must be tamper-protected, access-controlled, and retained per policy.
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Key store load failures | Phát hiện sai mật khẩu, file hỏng, provider lỗi hoặc quyền filesystem sai. |
-| Key operation errors/latency | Theo dõi sign/decrypt/wrap/unwrap và sự cố backend. |
-| Certificate expiry horizon | Cảnh báo certificate sắp hết hạn. |
-| Unauthorized access attempts | Phát hiện truy cập alias hoặc operation ngoài policy. |
-| Key inventory coverage | Tỷ lệ entry có owner, purpose, version và trạng thái rõ ràng. |
-| Backup/restore drill results | Đo khả năng phục hồi thực tế của key store. |
+| Key store load failures | Detects wrong passwords, corrupted files, provider errors, or bad filesystem permissions. |
+| Key operation errors/latency | Tracks sign/decrypt/wrap/unwrap and backend incidents. |
+| Certificate expiry horizon | Alerts on certificates nearing expiration. |
+| Unauthorized access attempts | Detects access to aliases or operations outside policy. |
+| Key inventory coverage | Percentage of entries with clear owner, purpose, version, and status. |
+| Backup/restore drill results | Measures actual recoverability of the key store. |
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-- Lưu password key store trong source code hoặc file cấu hình được commit.
-- Đặt file key store và mật khẩu cạnh nhau với cùng quyền truy cập.
-- Coi PKCS#12/JKS là an toàn tuyệt đối chỉ vì có password.
-- Dùng chung key store giữa nhiều môi trường hoặc tenant mà không có phân tách.
-- Cấp quyền export private key cho ứng dụng chỉ cần ký hoặc giải mã.
-- Nhầm key store với trust store và cài trust-all certificate validation.
-- Dùng alias làm định danh duy nhất mà không quản lý provider và version.
-- Ghi đè entry đang hoạt động khi xoay vòng, làm ứng dụng không thể giải mã dữ liệu cũ.
-- Xóa alias nhưng bỏ qua backup, snapshot, replica và HSM backup blob.
-- Cho rằng non-exportable key không thể bị lạm dụng qua API.
-- Không kiểm thử restore hoặc không xác minh certificate chain sau khi restore.
-- Không phân biệt revoke certificate, disable key và destroy key material.
-- Không audit thao tác ký, giải mã, export và thay đổi policy.
+- Storing key store passwords in source code or committed configuration files.
+- Placing the key store file and its password side by side with the same access permissions.
+- Treating PKCS#12/JKS as completely secure merely because it has a password.
+- Sharing key stores across multiple environments or tenants without isolation.
+- Granting private key export permission to an application that only needs to sign or decrypt.
+- Confusing a key store with a trust store and installing trust-all certificate validation.
+- Using an alias as a unique identifier without managing provider and version.
+- Overwriting an active entry during rotation, leaving the application unable to decrypt old data.
+- Deleting an alias while ignoring backups, snapshots, replicas, and HSM backup blobs.
+- Assuming non-exportable keys cannot be abused via APIs.
+- Not testing restores or failing to verify certificate chains after restore.
+- Failing to distinguish certificate revocation, key disabling, and key material destruction.
+- Not auditing sign, decrypt, export, and policy-change operations.
 
-## 21. Ví dụ: key store cho một Java HTTPS service
+## 21. Example: Key Store for a Java HTTPS Service
 
-Một Java service cung cấp HTTPS và gọi đến một API nội bộ khác:
+A Java service serves HTTPS and calls another internal API:
 
-1. Đội nền tảng tạo private key của service trong HSM hoặc file PKCS#12 được bảo vệ.
-2. CA phát hành certificate có SAN đúng với tên service.
-3. Key store của service chứa private key và certificate chain.
-4. Trust store chứa CA certificate được phép xác minh API nội bộ.
-5. Java KeyManagerFactory lấy danh tính server từ key store.
-6. TrustManagerFactory xác minh certificate của API đối tác.
-7. IAM và filesystem policy chỉ cho service identity đọc hoặc sử dụng key store.
-8. Audit ghi lại việc sử dụng khóa và cảnh báo khi certificate sắp hết hạn.
-9. Khi xoay vòng, service triển khai certificate/key version mới theo rollout có kiểm soát; key cũ được giữ chỉ trong thời gian dữ liệu hoặc kết nối còn phụ thuộc.
+1. The platform team generates the service's private key in an HSM or a protected PKCS#12 file.
+2. The CA issues a certificate with a SAN matching the service name.
+3. The service's key store contains the private key and certificate chain.
+4. The trust store contains the CA certificate permitted to verify the internal API.
+5. Java KeyManagerFactory retrieves the server identity from the key store.
+6. TrustManagerFactory verifies the partner API's certificate.
+7. IAM and filesystem policies allow only the service identity to read or use the key store.
+8. Audits record key usage and alert when the certificate nears expiration.
+9. During rotation, the service deploys the new certificate/key version in a controlled rollout; the old key is retained only while data or connections still depend on it.
 
-Nếu private key được giữ trong HSM, file cấu hình của service có thể chỉ chứa provider reference và alias. Việc sao lưu cấu hình không đồng nghĩa đã backup vật liệu khóa; DR plan phải bao gồm quy trình phục hồi HSM/KMS.
+If the private key is held in an HSM, the service's configuration file might contain only the provider reference and alias. Backing up configuration does not equate to backing up key material; the DR plan must cover HSM/KMS recovery procedures.
 
-## 22. Checklist thiết kế và vận hành key store
+## 22. Key Store Design and Operations Checklist
 
-Trước khi đưa key store vào sử dụng, hãy kiểm tra:
+Before placing a key store into use, verify:
 
-- [ ] Đã xác định loại backend: file, OS store, Java provider, HSM hay KMS.
-- [ ] Đã phân loại private key, secret key, certificate và trusted certificate.
-- [ ] Đã phân biệt key store với trust store theo vai trò ứng dụng.
-- [ ] Đã chọn định dạng/provider tương thích và còn được hỗ trợ.
-- [ ] Đã xác định alias/key ID/version và owner của từng entry.
-- [ ] Đã xác định thuật toán, purpose, exportability và thời hạn.
-- [ ] Password/credential được lấy từ nguồn phù hợp và không hardcode.
-- [ ] File permission, IAM, MFA và quyền quản trị được giới hạn.
-- [ ] Ứng dụng chỉ có quyền thực hiện thao tác cần thiết.
-- [ ] Private key quan trọng được bảo vệ bằng HSM/KMS khi phù hợp.
-- [ ] Không log hoặc export vật liệu khóa trái phép.
-- [ ] Backup/restore có miền lỗi, phê duyệt và kiểm thử.
-- [ ] Có kế hoạch rotation, revoke, disable và destruction.
-- [ ] Có inventory, audit log, cảnh báo và người chịu trách nhiệm.
-- [ ] Đã kiểm tra khả năng DR với provider/backend thực tế.
+- [ ] Backend type is defined: file, OS store, Java provider, HSM, or KMS.
+- [ ] Private keys, secret keys, certificates, and trusted certificates are classified.
+- [ ] Key store and trust store are separated by application role.
+- [ ] A compatible and still-supported format/provider is chosen.
+- [ ] Alias/key ID/version and owner are defined for each entry.
+- [ ] Algorithm, purpose, exportability, and validity period are defined.
+- [ ] Passwords/credentials are retrieved from a proper source and not hardcoded.
+- [ ] File permissions, IAM, MFA, and administrative privileges are restricted.
+- [ ] Applications have permission only to perform necessary operations.
+- [ ] Critical private keys are protected by HSM/KMS where appropriate.
+- [ ] Key material is not logged or exported without authorization.
+- [ ] Backup/restore has fault domains, approvals, and testing.
+- [ ] Plans exist for rotation, revocation, disabling, and destruction.
+- [ ] Inventory, audit logs, alerting, and accountable owners are in place.
+- [ ] DR capabilities have been tested against the actual provider/backend.
 
-Key store là điểm kiểm soát quan trọng giữa ứng dụng và vật liệu mật mã. Thiết kế tốt phải xác định rõ khóa nằm ở đâu, ai có thể sử dụng, ứng dụng được phép làm gì, cách khôi phục khi sự cố và cách loại bỏ khóa khi hết vòng đời. Khi key store được quản lý cùng certificate, KMS/HSM, quyền truy cập và audit, tổ chức có thể duy trì danh tính mật mã và bảo vệ dữ liệu xuyên suốt vòng đời khóa.
+A key store is a critical control point between applications and cryptographic material. A sound design must specify where keys reside, who may use them, what applications are permitted to do, how to recover during incidents, and how to decommission keys at end-of-life. When key stores are managed alongside certificates, KMS/HSM, access controls, and auditing, an organization can sustain cryptographic identities and protect data throughout the key lifecycle.

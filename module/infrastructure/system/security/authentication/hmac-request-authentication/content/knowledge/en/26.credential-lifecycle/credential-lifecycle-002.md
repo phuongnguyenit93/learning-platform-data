@@ -1,97 +1,97 @@
-# Kích hoạt credential: chuyển HMAC shared secret từ STAGED sang ACTIVE một cách an toàn
+# Credential Activation: Safely Transitioning an HMAC Shared Secret from STAGED to ACTIVE
 
-**Kích hoạt credential** là bước cho phép một cặp **client identity + key ID + shared secret** bắt đầu được sử dụng để **ký hoặc xác minh** HTTP request trong một phạm vi đã định nghĩa. Credential không trở thành hợp lệ chỉ vì secret đã được sinh, client đã nhận secret hay key ID đã xuất hiện trong registry. Để **ACTIVE**, phải có quyết định lifecycle được ủy quyền, cấu hình scope/algorithm đúng, các verifier cần thiết đã sẵn sàng, thời gian hiệu lực phù hợp và khả năng thu hồi/giám sát.
+**Credential activation** is the step that allows a **client identity + key ID + shared secret** tuple to begin being used to **sign or verify** HTTP requests within a defined scope. A credential does not become valid merely because a secret was generated, the client received it, or the key ID appeared in the registry. To become **`ACTIVE`**, there must be an authorized lifecycle decision, proper scope/algorithm configuration, readiness across required verifiers, an appropriate validity window, and revocation/monitoring capability.
 
-Bài thuộc chương **Credential lifecycle** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Trong module, người học thiết kế xác thực HTTP request bằng **HMAC với shared secret**, ký canonical request chứa method, URI, signed headers/body; thực hành xác minh chữ ký, timestamp/nonce chống replay, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**. Trọng tâm bài này là **quy trình chuyển trạng thái credential sang ACTIVE** mà không mở lỗ hổng do kích hoạt sớm, lệch cấu hình hoặc đánh đồng key tồn tại với key có hiệu lực.
+This lesson belongs to the **Credential lifecycle** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. In this module, learners design HTTP request authentication using **HMAC with a shared secret**, signing canonical requests containing method, URI, and signed headers/body; practice signature verification, timestamp/nonce replay protection, key rotation management, proxy/gateway testing, and distinguishing **authentication** from **authorization**. This lesson focuses on **the workflow to transition a credential state to `ACTIVE`** without introducing vulnerabilities from premature activation, misconfiguration, or equating key existence with key validity.
 
-> **Bất biến:** Request dùng credential `STAGED`, `REVOKED`, chưa tới `activeFrom`, đã qua `expiresAt` hoặc không thuộc đúng client/audience **phải bị từ chối**, ngay cả khi người gửi thực sự biết secret và tạo ra HMAC tag đúng. Sự hiện diện của secret không thay thế lifecycle policy.
+> **Invariant:** Requests using a credential that is `STAGED`, `REVOKED`, before `activeFrom`, past `expiresAt`, or belonging to the wrong client/audience **must be rejected**, even if the sender genuinely knows the secret and produces a valid HMAC tag. The mere existence of a secret does not replace lifecycle policy.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **provision**, **stage**, **activate**, **retire**, **revoke** và **expire** trong vòng đời HMAC credential.
-2. Thiết kế tiêu chí kích hoạt gồm **key material**, principal được ủy quyền, phạm vi client/audience/route, algorithm, key validity, readiness của signer và từng verifier.
-3. Hiểu tại sao **activate** phải có điều kiện và **atomic compare-and-set**, tránh hai controller ghi đè trạng thái hoặc vô tình tái kích hoạt key đã revoke.
-4. Phân biệt **thời gian kích hoạt do server quyết định** với **timestamp do client ký**, xử lý clock skew và giới hạn key `activeFrom <= serverNow < expiresAt`.
-5. Xây dựng rollout **provision-before-use**, overlap key rotation, cách xử lý lỗi đồng bộ replica và quyết định rollback an toàn.
-6. Triển khai Java 17 mô phỏng registry, readiness, kiểm tra quyền activation, HMAC-SHA256 request signer/verifier, replay guard và các ca concurrency/negative.
-7. Áp dụng audit, monitoring, gateway trust boundary, idempotency và authorization sau khi credential ACTIVE.
+1. Distinguish **provision**, **stage**, **activate**, **retire**, **revoke**, and **expire** in an HMAC credential lifecycle.
+2. Design activation criteria including **key material**, authorized principal, client/audience/route scope, algorithm, key validity, and readiness of the signer and each verifier.
+3. Understand why **activate** must be conditional and use **atomic compare-and-set**, preventing two controllers from overwriting state or accidentally reactivating a revoked key.
+4. Distinguish **server-determined activation time** from **client-signed timestamps**, handle clock skew, and enforce `activeFrom <= serverNow < expiresAt`.
+5. Build a **provision-before-use** rollout, overlapping key rotation, replica sync failure handling, and safe rollback decisions.
+6. Implement a Java 17 simulation of a registry, readiness tracking, activation authorization checks, an HMAC-SHA256 request signer/verifier, a replay guard, and concurrency/negative test cases.
+7. Apply auditing, monitoring, gateway trust boundaries, idempotency, and authorization once a credential is `ACTIVE`.
 
-## 2. Kích hoạt credential khác tạo secret như thế nào?
+## 2. How Does Credential Activation Differ from Secret Creation?
 
-Giả sử hệ thống cấp `key-2026-12` cho `partner-42` để thay `key-2026-11`:
+Suppose the system issues `key-2026-12` for `partner-42` to replace `key-2026-11`:
 
 ~~~text
-1) Generate       tạo shared secret B bằng CSPRNG.
-2) Provision      lưu key B ở trusted key manager, cấp an toàn cho client.
-3) Stage          đăng ký metadata key ID, client, audience, algorithm, validity.
-4) Distribute     triển khai đúng key record/policy tới các verifier.
-5) Readiness      xác minh signer nhận key, các verifier có thể lookup và
-                  policy/route/clock/nonce store đã sẵn sàng.
-6) Activate       cho phép VERIFY (và SIGN theo contract) từ thời điểm hợp lệ.
-7) Observe        theo dõi traffic, HMAC errors, unknown IDs, replay và clock.
-8) Retire/revoke  ngừng key cũ sau overlap hoặc thu hồi khẩn.
+1) Generate       create shared secret B using a CSPRNG.
+2) Provision      store key B in trusted key manager, securely deliver to client.
+3) Stage          register metadata: key ID, client, audience, algorithm, validity.
+4) Distribute     deploy exact key record/policy to verifiers.
+5) Readiness      verify signer received key, verifiers can look it up, and
+                  policy/route/clock/nonce store are ready.
+6) Activate       allow VERIFY (and SIGN per contract) within the valid window.
+7) Observe        monitor traffic, HMAC errors, unknown IDs, replay, and clock.
+8) Retire/revoke  decommission old key after overlap or revoke in emergencies.
 ~~~
 
-| Khái niệm | Ý nghĩa | Có mặc định được verify HMAC? |
+| Concept | Meaning | Allowed to verify HMAC by default? |
 | --- | --- | --- |
-| `GENERATED` | Secret đã được tạo, có thể chưa có bản ghi. | **Không**. |
-| `PROVISIONED` | Secret được lưu/cấp qua kênh an toàn. | **Không**. |
-| `STAGED` | Key record và policy sẵn sàng để thử nghiệm/kiểm tra readiness. | **Không** ở production verification path. |
-| **`ACTIVE`** | Quyết định kích hoạt đã commit và server clock nằm trong validity window. | **Có**, nếu scope, HMAC và replay đều đạt. |
-| `RETIRING` | Đang giảm dần việc dùng key cũ trong overlap. | Có thể verify trong thời gian còn hiệu lực, tùy contract; không phát hành yêu cầu ký mới bằng key cũ. |
-| `REVOKED` | Bị thu hồi bằng policy bảo mật. | **Không**, bất kể timestamp/HMAC. |
-| `EXPIRED` | Hết `expiresAt`. Đây có thể là trạng thái **suy ra từ thời gian**, không nhất thiết cần một write lifecycle. | **Không**. |
+| `GENERATED` | Secret was created, may not have a record yet. | **No**. |
+| `PROVISIONED` | Secret stored/delivered via secure channel. | **No**. |
+| `STAGED` | Key record and policy ready for testing/readiness checks. | **No** on the production verification path. |
+| **`ACTIVE`** | Activation decision committed and server clock is within the validity window. | **Yes**, if scope, HMAC, and replay all pass. |
+| `RETIRING` | Phasing out old key usage during overlap. | May verify while still valid, per contract; do not issue new signing requests with the old key. |
+| `REVOKED` | Revoked by security policy. | **No**, regardless of timestamp/HMAC. |
+| `EXPIRED` | Past `expiresAt`. This can be a **time-derived** state, not necessarily requiring a lifecycle write. | **No**. |
 
-**Secret tồn tại ≠ credential active ≠ HTTP request authenticated ≠ business action authorized.** Một HTTP request chỉ được xác thực khi verifier dùng **đúng active key** để xác minh **canonical HMAC** và kiểm tra timestamp/nonce; sau đó vẫn phải kiểm tra quyền của client với action/resource.
+**Secret exists ≠ credential active ≠ HTTP request authenticated ≠ business action authorized.** An HTTP request is authenticated only when the verifier uses the **right active key** to verify the **canonical HMAC** and checks timestamp/nonce; afterward, it must still verify the client's permissions for the action/resource.
 
-### 2.1. Vì sao không bật key ngay khi tạo?
+### 2.1. Why Not Enable the Key Immediately Upon Creation?
 
-Nếu client dùng secret mới trước khi gateway B được deploy, cùng request có thể:
+If the client uses the new secret before gateway B is deployed, the same request can experience:
 
 ~~~text
 Gateway A: key-2026-12 FOUND, ACTIVE, HMAC PASS  -> 200/2xx
-Gateway B: key-2026-12 NOT_FOUND hoặc STAGED     -> 401
-Gateway C: key-2026-12 không đúng audience      -> 401
+Gateway B: key-2026-12 NOT_FOUND or STAGED        -> 401
+Gateway C: key-2026-12 wrong audience             -> 401
 ~~~
 
-Điều này tạo **lỗi phụ thuộc route**; nguy hiểm hơn, một số team có thể chữa cháy bằng cách thêm `defaultSecret` hoặc thử tất cả key cũ/mới khi lookup thất bại, mở ra đường xác thực sai. Rollout đúng là **staging và propagation trước, kích hoạt sau**.
+This creates **route-dependent failures**; worse, some teams might patch around it by adding a `defaultSecret` or trying all old/new keys when lookup fails, opening a broken authentication path. The proper rollout is **staging and propagation first, activation second**.
 
-### 2.2. Activation không phải auto-enrollment
+### 2.2. Activation Is Not Auto-Enrollment
 
-Server không được tạo/activate key chỉ vì client gửi:
+The server must not create or activate a key merely because a client sends:
 
 ~~~http
 X-Client-Id: partner-42
 X-Key-Id: key-2026-12
 ~~~
 
-Đây chỉ là **lookup hints chưa đáng tin**. Một admin API hoặc lifecycle controller độc lập phải dùng **workload identity và quyền quản trị đã xác thực** để tạo hoặc kích hoạt key. HTTP request bên ngoài **không** được tự chọn `state=ACTIVE`, secret, algorithm, môi trường hoặc audience.
+These are merely **untrusted lookup hints**. An independent admin API or lifecycle controller must use **authenticated workload identity and administrative permissions** to create or activate keys. External HTTP requests must **never** self-select `state=ACTIVE`, secret, algorithm, environment, or audience.
 
-## 3. State machine và tính đơn điệu của vòng đời
+## 3. State Machine and Lifecycle Monotonicity
 
-Một mô hình rõ ràng:
+A clear model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> GENERATED: CSPRNG / tạo key material
+    [*] --> GENERATED: CSPRNG / generate key material
     GENERATED --> STAGED: Provision + metadata + policy
     STAGED --> ACTIVE: Authorized activation + readiness + valid time
-    ACTIVE --> RETIRING: Bắt đầu chuyển client sang key mới
-    RETIRING --> REVOKED: Thu hồi khẩn
-    ACTIVE --> REVOKED: Thu hồi khẩn
-    STAGED --> REVOKED: Hủy trước activation
+    ACTIVE --> RETIRING: Begin migrating client to new key
+    RETIRING --> REVOKED: Emergency revocation
+    ACTIVE --> REVOKED: Emergency revocation
+    STAGED --> REVOKED: Cancel before activation
     RETIRING --> EXPIRED: now >= expiresAt
     ACTIVE --> EXPIRED: now >= expiresAt
     STAGED --> EXPIRED: now >= expiresAt
-    REVOKED --> [*]: Lưu audit/metadata theo retention
-    EXPIRED --> [*]: Lưu audit/metadata theo retention
+    REVOKED --> [*]: Retain audit/metadata per retention
+    EXPIRED --> [*]: Retain audit/metadata per retention
 ~~~
 
-Đây là **sơ đồ trạng thái nghiệp vụ**, không quy định phải ghi một bản ghi `EXPIRED` tại đúng mili giây hết hạn. Verifier phải **tính điều kiện thời gian mỗi request**, không trông chờ job nền đánh dấu expired.
+This is a **business state diagram**, not a mandate to write an `EXPIRED` record at the exact millisecond of expiration. The verifier must **evaluate time conditions on every request**, rather than waiting on a background job to mark records expired.
 
-### 3.1. Điều kiện cho phép xác minh
+### 3.1. Conditions Permitting Verification
 
 ~~~text
 keyCanVerify(key, verificationContext) =
@@ -104,43 +104,43 @@ keyCanVerify(key, verificationContext) =
     AND key.activeFrom <= serverVerificationTime
     AND serverVerificationTime < key.expiresAt
     AND key.revoked == false
-    AND key.allowedOperation/route phù hợp
+    AND key.allowedOperation/route matches
 ~~~
 
-Trong hợp đồng của bài, `RETIRING` vẫn được phép **verify request đã được client ký bằng key cũ** trong overlap. Điều này **không** khuyến nghị signer tiếp tục tạo request mới bằng key cũ.
+In this lesson's contract, `RETIRING` is still allowed to **verify requests already signed by the client with the old key** during overlap. This does **not** recommend that the signer keep generating new requests with the old key.
 
-### 3.2. Không hồi sinh credential đã thu hồi
+### 3.2. Never Resurrect a Revoked Credential
 
-Một admin không được gọi `activate` để chuyển:
+An admin must not call `activate` to transition:
 
 ~~~text
 REVOKED -> ACTIVE
 EXPIRED -> ACTIVE
 ~~~
 
-nếu không có quy trình cấp mới/đổi key được kiểm soát. Tái sử dụng `keyId` của secret bị revoke làm phức tạp audit, cache và phản ứng sự cố. Cách an toàn là tạo **key version mới với ID mới**, giữ lịch sử key cũ.
+without a controlled re-issuance/key-replacement workflow. Reusing the `keyId` of a revoked secret complicates auditing, caching, and incident response. The safe approach is creating a **new key version with a new ID**, preserving the old key's history.
 
-### 3.3. Chuyển trạng thái atomic
+### 3.3. Atomic State Transitions
 
-Giả sử hai deployment controller cùng muốn kích hoạt key:
+Suppose two deployment controllers try to activate the key concurrently:
 
 ~~~text
-Controller A: đọc state STAGED, version=7
-Controller B: đọc state STAGED, version=7
+Controller A: reads state STAGED, version=7
+Controller B: reads state STAGED, version=7
 Controller A: CAS(STAGED, version=7 -> ACTIVE, version=8) -> SUCCESS
 Controller B: CAS(STAGED, version=7 -> ACTIVE, version=8) -> ALREADY_ACTIVE
 ~~~
 
-Một conditional write / database transaction / CAS phải quyết định **một lần chuyển trạng thái**; lệnh gọi lặp được **idempotent**. Nếu controller B cố kích hoạt key khác khi bản ghi đã đổi version hoặc bị revoke, phải nhận **CONFLICT/REJECT**, không ghi đè dữ liệu mới.
+A conditional write / database transaction / CAS must decide **a single state transition**; repeated calls are **idempotent**. If controller B attempts to activate a different key when the record version has changed or been revoked, it must receive **`CONFLICT`/`REJECT`** and never overwrite newer data.
 
-**Lưu ý:** atomicity của **registry control plane** không tự làm mọi verifier ở các region nhìn thấy state ACTIVE đồng thời. Đây là vấn đề **data-plane consistency** riêng, cần contract activation và readiness/routing tương ứng.
+**Note:** atomicity in the **registry control plane** does not automatically make all verifiers across regions see the `ACTIVE` state simultaneously. That is a separate **data-plane consistency** problem requiring an activation contract and corresponding readiness/routing.
 
-## 4. Metadata, ràng buộc scope và chính sách mật mã
+## 4. Metadata, Scope Constraints, and Cryptographic Policy
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ~~~yaml
-# PSEUDOCODE — metadata do hệ thống quản lý, không phải file triển khai thật.
+# PSEUDOCODE — system-managed metadata, not an actual deployment file.
 credentialVersion: 1
 environment: prod
 audience: payments-api
@@ -160,38 +160,38 @@ requiredVerifierIds:
 readyVerifierIds: []
 ~~~
 
-`secretRef` ở ví dụ chỉ là **internal reference**, không phải header để client quyết định đường dẫn KMS. Trường `state` và readiness thuộc **control plane được bảo vệ**, không phải giá trị người dùng có thể yêu cầu trong HTTP.
+`secretRef` in the example is an **internal reference** only, not a header allowing the client to dictate a KMS path. The `state` and readiness fields belong to the **protected control plane**, not values a user can request over HTTP.
 
-| Trường | Chốt khi stage/activate | Lỗi nếu bỏ qua |
+| Field | Locked at stage/activate | Failure if omitted |
 | --- | --- | --- |
-| Environment `prod` | Key không được dùng ở dev/staging. | Lộ một môi trường có thể ảnh hưởng môi trường khác. |
-| Audience `payments-api` | Ngăn cross-service use. | API khác dùng nhầm secret hoặc policy. |
-| Client ID | Gắn key cho chủ thể cụ thể. | Client A mạo danh bằng ID của B. |
-| Key ID | Chọn **đúng** secret và version. | Fallback/mixed key làm rotation khó kiểm soát. |
-| Algorithm `HmacSHA256` | Policy server-fixed, full tag 32 byte. | Downgrade/algorithm confusion. |
-| Allowed operation | Key dùng cho route/method đã cấp. | Secret bị lạm dụng cho API nhạy cảm khác. |
-| `activeFrom` / `expiresAt` | Chuẩn UTC Instant và quy ước inclusive/exclusive. | Chấp nhận trước hoặc sau hiệu lực. |
-| State + revision | CAS transition; ngăn race. | Re-activate key bị revoke/cập nhật chồng. |
-| Signer provisioned | Client đã sẵn sàng dùng key an toàn. | Key active nhưng client không ký được. |
-| Verifier readiness | Các trusted ingress cần thiết đã có key/policy. | Routing ngẫu nhiên tạo 401, vận hành bật fallback. |
+| Environment `prod` | Key cannot be used in dev/staging. | Compromise in one environment can affect another. |
+| Audience `payments-api` | Prevents cross-service use. | Another API misuses the secret or policy. |
+| Client ID | Binds the key to a specific principal. | Client A impersonates B using B's ID. |
+| Key ID | Selects the **right** secret and version. | Fallback/mixed keys make rotation hard to control. |
+| Algorithm `HmacSHA256` | Server-fixed policy, full 32-byte tag. | Downgrade/algorithm confusion. |
+| Allowed operation | Key usable only for granted routes/methods. | Secret abused against other sensitive APIs. |
+| `activeFrom` / `expiresAt` | Standard UTC `Instant` and inclusive/exclusive rules. | Accepting requests before or after validity. |
+| State + revision | CAS transitions; prevents races. | Reactivating revoked keys / overlapping updates. |
+| Signer provisioned | Client is ready to use the key safely. | Key becomes active while client cannot sign. |
+| Verifier readiness | Required trusted ingress nodes have key/policy. | Random routing causes 401s, prompting ops to enable fallback. |
 
-**Secret entropy:** với HMAC-SHA256, tạo secret bằng CSPRNG, chẳng hạn 32 byte ngẫu nhiên. Không dùng key ID, UUID công khai, passphrase dễ đoán hoặc timestamp làm secret. Chỉ những workload cần `SIGN`/`VERIFY` mới được sử dụng key/capability, theo access policy.
+**Secret entropy:** for HMAC-SHA256, generate secrets via a CSPRNG, such as 32 random bytes. Never use key IDs, public UUIDs, guessable passphrases, or timestamps as secrets. Only workloads needing `SIGN`/`VERIFY` should access the key/capability, per access policy.
 
-## 5. Quy trình kích hoạt theo hai pha: chuẩn bị và commit
+## 5. Two-Phase Activation Workflow: Prepare and Commit
 
-### 5.1. Pha A — chuẩn bị (STAGED)
+### 5.1. Phase A — Prepare (`STAGED`)
 
-1. Controller có workload identity hợp lệ (IAM/OIDC/mTLS/SSO+MFA theo bối cảnh), **không** là HTTP client tự khai `X-Client-Id`.
-2. Đọc/đối chiếu metadata với request cấp key đã được duyệt, giới hạn client, audience, environment, route và HMAC algorithm.
-3. Sinh/đăng ký secret trong secret manager hoặc KMS/HSM, đặt policy least privilege; client nhận secret qua kênh provisioning xác thực/mã hóa nếu dùng raw-key HMAC.
-4. Tạo bản ghi key version **STAGED**, `activeFrom` và `expiresAt` đã được công bố, **không tự bật verify**.
-5. Triển khai registry snapshot/key reference và policy tới các verifier sẽ nhận traffic: gateway, pod, shard hoặc region.
-6. Mỗi verifier **độc lập chứng minh readiness** qua kênh control plane tin cậy: lookup đúng scoped key, algorithm/route/policy, khả năng truy cập secret manager, time-sync và nonce store. Không dùng request tự gửi `ready=true`.
-7. Kiểm tra client signer đã provisioned, API contract/canonical test vectors đã thống nhất, monitoring và phương án rollback/revoke có sẵn.
+1. The controller holds a valid workload identity (IAM/OIDC/mTLS/SSO+MFA depending on context), **not** an HTTP client self-declaring `X-Client-Id`.
+2. Read/reconcile metadata against the approved key issuance request, checking client limits, audience, environment, route, and HMAC algorithm.
+3. Generate/register the secret in the secret manager or KMS/HSM with least-privilege policy; the client receives the secret over an authenticated/encrypted provisioning channel if using raw-key HMAC.
+4. Create a **`STAGED`** key version record with published `activeFrom` and `expiresAt`, **without automatically enabling verification**.
+5. Deploy the registry snapshot/key reference and policy to all verifiers that will receive traffic: gateways, pods, shards, or regions.
+6. Each verifier **independently attests readiness** over a trusted control-plane channel: looking up the exact scoped key, algorithm/route/policy, secret manager connectivity, time-sync, and nonce store readiness. Never rely on a self-reported `ready=true` HTTP call.
+7. Verify the client signer is provisioned, API contract/canonical test vectors agree, and monitoring plus rollback/revocation plans are ready.
 
-### 5.2. Pha B — commit ACTIVE
+### 5.2. Phase B — Commit `ACTIVE`
 
-Controller kích hoạt bằng **conditional operation** có phiên bản:
+The controller activates via a versioned **conditional operation**:
 
 ~~~text
 activate(locator, expectedVersion, actor, now):
@@ -206,24 +206,24 @@ activate(locator, expectedVersion, actor, now):
     audit transition and publish config/version update
 ~~~
 
-Lời gọi lặp trên bản ghi đã ACTIVE nên trả **ALREADY_ACTIVE** mà không reset `activeFrom` hoặc thay secret. Nếu state đã `REVOKED`, `EXPIRED` hoặc revision không như mong đợi, trả lỗi thích hợp — **không** tự “sửa” theo yêu cầu client.
+Repeated calls on an already `ACTIVE` record should return **`ALREADY_ACTIVE`** without resetting `activeFrom` or changing the secret. If the state is `REVOKED`, `EXPIRED`, or the revision does not match expectations, return an appropriate error — **never** auto-"fix" it based on client requests.
 
-### 5.3. Sau commit: kiểm tra data plane
+### 5.3. Post-Commit: Data-Plane Verification
 
-- Gửi **canary signed request** tới các verifier thuộc traffic set, kiểm tra HMAC/freshness/nonce/authorization và HTTP response.
-- Theo dõi unknown key ID, key-not-active, signature mismatch, clock skew, latency KMS, nonce claim failure và tỷ lệ request theo gateway/region.
-- Không quảng bá key active cho client rộng rãi trước khi các route tiếp nhận key đã sẵn sàng theo SLA.
-- Nếu phát hiện một gateway chưa sẵn sàng, đưa nó ra khỏi traffic **theo routing policy** hoặc tạm **dừng client cutover**; không tắt authentication.
+- Send a **canary signed request** to verifiers in the traffic set, checking HMAC/freshness/nonce/authorization and HTTP responses.
+- Monitor unknown key IDs, key-not-active errors, signature mismatches, clock skew, KMS latency, nonce claim failures, and request rates per gateway/region.
+- Do not broadly announce the active key to clients until all receiving routes are ready per SLA.
+- If a gateway is found unready, take it out of traffic **per routing policy** or temporarily **pause client cutover**; never disable authentication.
 
-### 5.4. Readiness không đồng nghĩa strong consistency
+### 5.4. Readiness Does Not Mean Strong Consistency
 
-Nhận ACK từ `gateway-a` và `gateway-b` lúc T0 không đảm bảo sau đó không có pod mới với stale config hoặc region mất kết nối khi commit. Hệ thống thật phải xác định **những replica nào đang phục vụ**, phiên bản registry tối thiểu được chấp nhận, sức khỏe của control/data plane và fail-safe routing.
+Receiving ACKs from `gateway-a` and `gateway-b` at `T0` does not guarantee a newly spun-up pod won't load stale config or that a region won't disconnect during commit. A real system must track **which replicas are actively serving**, the minimum acceptable registry version, control/data plane health, and fail-safe routing.
 
-Nếu đặc tả đòi một activation **đồng nhất toàn cục**, dùng authoritative strongly consistent key-state check hoặc deployment/routing barrier phù hợp; chỉ dùng eventual cache với TTL dài mà tuyên bố “đồng bộ tức thì” là không chính xác.
+If the specification demands **globally uniform** activation, use an authoritative strongly consistent key-state check or an appropriate deployment/routing barrier; relying solely on eventual caches with long TTLs while claiming "instant synchronization" is inaccurate.
 
-## 6. Thời điểm kích hoạt và timestamp được ký
+## 6. Activation Time and Signed Timestamps
 
-Credential có hai trục thời gian khác nhau:
+A credential has two distinct time axes:
 
 ~~~text
 Credential lifecycle:
@@ -233,7 +233,7 @@ Signed request freshness:
     serverNow - P <= signedTimestamp <= serverNow + F
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 activeFrom     = 2026-11-28T02:01:00Z
@@ -242,44 +242,44 @@ serverNow      = 2026-11-28T02:00:00Z
 signedTs       = 2026-11-28T02:00:00Z
 HMAC           = VALID
 
-Result         = REJECT (key chưa active dù timestamp fresh)
+Result         = REJECT (key not yet active even though timestamp is fresh)
 ~~~
 
-**Không dùng `signedTimestamp` do client tự chọn để quyết định key đã active chưa.** Một request có timestamp `02:10` trong tương lai chưa làm key bắt đầu hiệu lực trước `activeFrom` khi server đang ở `02:00`. Ngược lại, server đang ở `02:20` không được nhận key đã revoked chỉ vì request có timestamp `01:00` trước thời điểm revoke.
+**Never use a client-chosen `signedTimestamp` to decide whether the key is active.** A request carrying a future timestamp of `02:10` does not make the key valid before `activeFrom` when the server is at `02:00`. Conversely, a server at `02:20` must not accept a revoked key simply because the request carries a `01:00` timestamp from before the revocation.
 
-### 6.1. Có cần yêu cầu signed timestamp sau activeFrom?
+### 6.1. Should Signed Timestamps Also Be Required After `activeFrom`?
 
-Ngoài kiểm tra trạng thái tại **server verification time**, một contract có thể thêm:
+In addition to checking state at **server verification time**, a contract may add:
 
 ~~~text
 signedTimestamp >= activeFrom.epochSecond
 ~~~
 
-để **từ chối request được ký với timestamp trước thời điểm kích hoạt**, dù nó được gửi khi key đã active và freshness vẫn pass. Bài thực hành **chọn thêm kiểm tra này** nhằm thể hiện ranh giới activation rõ ràng. Nếu hệ thống có offline signing hoặc clock skew riêng, phải thiết kế policy này có chủ ý thay vì lặng lẽ bỏ qua.
+to **reject requests signed with a timestamp prior to activation**, even if delivered after the key became active and freshness passes. This lab **chooses to add this check** to make the activation boundary explicit. If a system involves offline signing or special clock skew, this policy must be designed deliberately rather than silently omitted.
 
-**Không** lấy signed timestamp làm điều kiện **thay thế** `serverNow >= activeFrom`: attacker có secret chưa được kích hoạt vẫn có thể ký timestamp ở tương lai nằm trong tolerance.
+**Never** use signed timestamp as a **replacement** for `serverNow >= activeFrom`: an attacker holding an unactivated secret can still sign a future timestamp within the tolerance window.
 
-### 6.2. Clock skew và rollback
+### 6.2. Clock Skew and Rollback
 
-Nếu `gateway-a` nhanh 45 giây còn `gateway-b` chậm 45 giây, chúng có thể khác nhau về kết quả `activeFrom` gần ranh giới. Cần NTP/clock monitoring, drift threshold và kế hoạch staged rollout; có thể đợi **buffer** trước khi công bố cutover để giảm chênh lệch. Khi clock vượt ngưỡng tin cậy, **fail closed/rút gateway khỏi traffic** theo policy thay vì mở rộng vô hạn freshness window.
+If `gateway-a` is 45 seconds fast and `gateway-b` is 45 seconds slow, they may disagree on `activeFrom` near the boundary. You need NTP/clock monitoring, drift thresholds, and a staged rollout plan; waiting a **buffer** before announcing cutover helps reduce discrepancy. When clock drift exceeds the trust threshold, **fail closed / drain the gateway from traffic** per policy instead of infinitely widening the freshness window.
 
-Phép tính thời gian dùng `Instant` hoặc epoch seconds với kiểm tra overflow. Không lấy timezone local hoặc `System.nanoTime()` thay epoch seconds.
+Time calculations must use `Instant` or overflow-checked epoch seconds. Never use local timezones or `System.nanoTime()` in place of epoch seconds.
 
-### 6.3. Ranh giới inclusive/exclusive
+### 6.3. Inclusive/Exclusive Boundaries
 
-| Điều kiện | Biên | Kết quả |
+| Condition | Boundary | Outcome |
 | --- | --- | --- |
-| `now == activeFrom` | Biên bắt đầu **inclusive** | Key có thể được verify nếu ACTIVE. |
-| `now < activeFrom` | Chưa tới hạn | Deny. |
-| `now == expiresAt` | Biên kết thúc **exclusive** | Deny. |
-| `now > expiresAt` | Đã hết hạn | Deny. |
-| `ts == now-300` | Biên freshness quá khứ **inclusive** | Có thể pass nếu key cũng active. |
-| `ts == now+60` | Biên freshness tương lai **inclusive** | Có thể pass nếu key cũng active. |
-| `ts < activeFrom` trong contract bài | Timestamp ký trước activation | Deny dù server đã active. |
+| `now == activeFrom` | Start boundary **inclusive** | Key can be verified if `ACTIVE`. |
+| `now < activeFrom` | Not yet valid | Deny. |
+| `now == expiresAt` | End boundary **exclusive** | Deny. |
+| `now > expiresAt` | Already expired | Deny. |
+| `ts == now-300` | Past freshness bound **inclusive** | May pass if key is also active. |
+| `ts == now+60` | Future freshness bound **inclusive** | May pass if key is also active. |
+| `ts < activeFrom` in lesson contract | Timestamp signed before activation | Deny even if server is already active. |
 
-## 7. HMAC signing contract trong thời gian chuyển trạng thái
+## 7. HMAC Signing Contract During State Transitions
 
-Một request minh họa:
+An illustrative request:
 
 ~~~http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -295,7 +295,7 @@ X-Signature: <base64-full-hmac-sha256-tag>
 {"orderId":"ord-123","amount":50000}
 ~~~
 
-`<...>` là placeholder; `X-Signature` thực tế là Base64 padded của **32 byte HMAC-SHA256**, gồm 44 ký tự. Canonical request **HMAC-CREDENTIAL-ACTIVATION-V1**:
+`<...>` are placeholders; an actual `X-Signature` is padded Base64 of **32-byte HMAC-SHA256**, consisting of 44 characters. Canonical request **HMAC-CREDENTIAL-ACTIVATION-V1**:
 
 ~~~text
 HMAC-CREDENTIAL-ACTIVATION-V1
@@ -310,68 +310,68 @@ content-type:application/json
 x-content-sha256:<sha256-body-hex>
 ~~~
 
-Các dòng được nối bằng **LF (0x0A)**, UTF-8 và **không có LF cuối**. Mọi client/verifier phải dùng cùng byte representation:
+Lines are joined by **LF (0x0A)**, UTF-8, with **no trailing LF**. Every client/verifier must use the exact same byte representation:
 
-- Method `POST`, **raw URI/query** và HTTP body bytes thực nhận ở trusted ingress.
-- Audience do **server policy** chọn, không lấy từ header client tự khai.
-- Client ID và key ID phải là **signed fields**; key ID không được làm lựa chọn thuật toán hay secret không kiểm soát.
-- Timestamp và nonce được ký vào cùng transcript; nonce cần entropy từ CSPRNG, không trùng nhau giữa các request mới.
-- `Content-Type` và SHA-256 của body bytes thực nhận được ký; không serialize JSON lại một cách tùy ý sau khi xác minh.
-- Signature field **không** nằm trong chính canonical (không tự tham chiếu).
+- Method `POST`, **raw URI/query**, and exact HTTP body bytes received at the trusted ingress.
+- Audience is chosen by **server policy**, not taken from a self-declared client header.
+- Client ID and key ID must be **signed fields**; key ID must not serve as an uncontrolled algorithm or secret selector.
+- Timestamp and nonce are signed in the same transcript; the nonce needs CSPRNG entropy and must not repeat across new requests.
+- `Content-Type` and the SHA-256 of the received raw body bytes are signed; never arbitrarily re-serialize JSON after verification.
+- The signature field is **not** inside the canonical message itself (no self-reference).
 
-### 7.1. Người gửi biết secret nhưng credential STAGED
+### 7.1. Sender Knows the Secret While Credential Is `STAGED`
 
-Client được cấp secret mới trong pha provisioning có thể thử ký request **trước activation**. Verifier vẫn tính được HMAC đúng về mặt toán học nhưng phải **deny theo state**. Đây là mục tiêu bảo mật, không phải lỗi thuật toán.
+A client provisioned with a new secret during the provisioning phase may attempt to sign a request **before activation**. The verifier can still compute a mathematically valid HMAC, yet it must **deny based on state**. That is a security goal, not an algorithm bug.
 
-### 7.2. Key rotation overlap
+### 7.2. Key Rotation Overlap
 
-Trong khoảng chuyển đổi, key cũ `key-2026-11` có thể `ACTIVE/RETIRING` và key mới `key-2026-12` `ACTIVE`. Verifier chọn **đúng key ID mà request ký**; không tự thử lần lượt hai secret để cứu request sử dụng ID chưa active. Nonce store cần namespace **(audience, authenticated clientId, nonce)**, không tách theo key ID, tránh replay cùng nonce qua rotation.
+During cutover, old key `key-2026-11` may be `ACTIVE`/`RETIRING` and new key `key-2026-12` `ACTIVE`. The verifier selects the **exact key ID the request signed with**; never try both secrets sequentially to rescue a request using an inactive ID. The nonce store should namespace by **(audience, authenticated clientId, nonce)**, rather than splitting by key ID, preventing nonce replay across rotation.
 
-## 8. Activation authority, secret policy và vận hành KMS
+## 8. Activation Authority, Secret Policy, and KMS Operations
 
-**Kích hoạt là thao tác quản trị**, có thể thay đổi khả năng phát sinh side effect với secret mới. Nên tách quyền:
+**Activation is an administrative operation** that can enable side effects with a new secret. Separate permissions:
 
-| Role | Vai trò | Điều không được mặc định |
+| Role | Responsibility | Must Not Assume |
 | --- | --- | --- |
-| `credential-provisioner` | Sinh/cấp key material, đăng ký `STAGED`. | Không tự kích hoạt production không phê duyệt. |
-| `credential-activator` | Kiểm tra readiness/policy rồi commit ACTIVE. | Không cần export raw secret. |
-| `client-signer` | Sử dụng key đã được cấp và hiệu lực để ký request. | Không tự đổi activation state ở server. |
-| `hmac-verifier` | Chọn đúng active key để verify. | Không tự grant mọi key hoặc bỏ qua readiness. |
-| `rotation-controller` | Chuyển đổi key và retire/revoke theo policy. | Không mở lại revoked key bằng default fallback. |
-| `security-responder` | Revoke khẩn, điều tra và audit. | Không dùng quyền khẩn cấp thành credential wildcard vĩnh viễn. |
+| `credential-provisioner` | Generates/provisions key material, registers `STAGED`. | Cannot activate in production without approval. |
+| `credential-activator` | Verifies readiness/policy and commits `ACTIVE`. | Does not need raw secret export access. |
+| `client-signer` | Uses provisioned valid key to sign requests. | Cannot alter server-side activation state. |
+| `hmac-verifier` | Selects the right active key to verify. | Cannot accept arbitrary keys or skip readiness. |
+| `rotation-controller` | Rotates keys and retires/revokes per policy. | Cannot reopen revoked keys via default fallback. |
+| `security-responder` | Emergency revocation, investigation, and audit. | Cannot turn emergency privileges into permanent wildcard credentials. |
 
-### 8.1. Secret không được lộ trong activation
+### 8.1. Secrets Must Not Leak During Activation
 
-API activation nhận **key locator + expected version + policy context**; **không** gửi lại raw shared secret trong URL/header/log của request admin. Nếu cần provision secret cho client, dùng **kênh được xác thực/mã hóa riêng**. Key manager kiểm tra principal và scope, không nhận `kid` HTTP làm arbitrary file/KMS path.
+The activation API accepts **key locator + expected version + policy context**; **never** send raw shared secrets again in the URL/headers/logs of admin requests. If secrets must be delivered to a client, use a **separate authenticated/encrypted channel**. The key manager verifies principal and scope, never accepting HTTP `kid` as an arbitrary file/KMS path.
 
-Nếu key nằm trong KMS/HSM **non-exportable**, verifier có thể dùng `VerifyMac` thay vì tải raw key. Nếu verifier đã giữ raw HMAC secret, nó **có khả năng tạo MAC** về mặt mật mã dù IAM chỉ đặt tên operation `VERIFY`; phải hiểu giới hạn này khi thiết kế separation of duties.
+If a key resides in a **non-exportable** KMS/HSM, the verifier can call `VerifyMac` instead of loading the raw key. If a verifier already holds the raw HMAC secret, it is **cryptographically capable of generating MACs** even if IAM labels the operation `VERIFY`; keep this limitation in mind when designing separation of duties.
 
-### 8.2. Lỗi lookup cần phân loại
+### 8.2. Lookup Errors Must Be Categorized
 
 ~~~text
 NOT_FOUND      -> unknown key ID; reject authentication
 FOUND_STAGED   -> known key but not active; reject
 FOUND_ACTIVE   -> check validity/scope; HMAC verify
 FOUND_REVOKED  -> reject, never fallback
-ACCESS_DENIED  -> verifier workload không có quyền dùng key; fail closed
+ACCESS_DENIED  -> verifier workload lacks permission for key; fail closed
 UNAVAILABLE    -> KMS/registry outage; fail closed, operational error
 ~~~
 
-Không đổi `UNAVAILABLE` thành “unknown” rồi tự dùng key mặc định. Nếu proxy/backend có cache key hoặc policy, phải có **TTL/invalidation đáp ứng revoke SLA**; một replica giữ ACTIVE trong khi control plane đã revoke là rủi ro cần kiểm thử.
+Never convert `UNAVAILABLE` into "unknown" and fall back to a default key. If proxies/backends cache keys or policies, they must enforce **TTLs/invalidations meeting the revocation SLA**; a replica retaining `ACTIVE` after control-plane revocation is a risk that must be tested.
 
-## 9. Java 17: quản lý STAGED → ACTIVE và xác minh HMAC theo key state
+## 9. Java 17: Managing STAGED → ACTIVE and Verifying HMAC by Key State
 
-Chương trình **`CredentialActivationExample.java`** minh họa:
+The **`CredentialActivationExample.java`** program illustrates:
 
-- Controller có **trusted principal** được phép activate; client signer không tự activate.
-- Registry stage key record, nhận readiness từ hai verifier và signer đã được cấp secret.
-- `activate` dùng `ConcurrentHashMap.computeIfPresent` để kiểm tra và chuyển **STAGED → ACTIVE** một cách atomic trong **một JVM**, có version và kết quả idempotent.
-- Verifier chỉ nhận request nếu `state` và `activeFrom/expiresAt` đúng theo **server clock**; kiểm tra canonical HMAC, timestamp, nonce và key ID.
-- Kiểm thử hai controller concurrent, pre-activation, future activation, wrong scope, replay, rotation, revoked/expired, invalid signature và store outage.
+- A controller with a **trusted principal** permitted to activate; the client signer cannot self-activate.
+- The registry stages the key record and receives readiness attestations from two verifiers plus confirmation that the signer was provisioned.
+- `activate` uses `ConcurrentHashMap.computeIfPresent` to check and transition **STAGED → ACTIVE** atomically within **one JVM**, with versioning and idempotent results.
+- The verifier accepts requests only if `state` and `activeFrom`/`expiresAt` satisfy the **server clock**; checks canonical HMAC, timestamp, nonce, and key ID.
+- Tests two concurrent controllers, pre-activation, future activation, wrong scope, replay, rotation, revoked/expired keys, invalid signatures, and store outages.
 
-**Giới hạn:** Đây là **mô hình unit test trong một JVM**, **không** có shared persistent registry, distributed CAS, KMS, NTP monitoring hoặc nonce store bền vững. `readyReplicas` chỉ mô phỏng assertion từ trusted control plane, không chứng minh mạnh cho cluster. Không dùng trực tiếp làm production gateway.
+**Limitations:** This is a **single-JVM unit-test model**, **without** a shared persistent registry, distributed CAS, KMS, NTP monitoring, or durable nonce store. `readyReplicas` merely simulates assertions from a trusted control plane and is not strong cluster proof. Do not use directly as a production gateway.
 
-### 9.1. Mã nguồn đầy đủ
+### 9.1. Full Source Code
 
 ~~~java
 import java.net.URI;
@@ -446,12 +446,12 @@ public final class CredentialActivationExample {
         String signature, byte[] body
     ) {}
 
-    // Chỉ mô phỏng IAM: principal phải là platform-authenticated identity.
+    // IAM simulation only: principal must be a platform-authenticated identity.
     static boolean authorizedActivator(String actor) {
         return ADMIN.equals(actor);
     }
 
-    // Chỉ bảo đảm atomicity trong một JVM.
+    // Guarantees atomicity only within a single JVM.
     static final class Registry {
         private final ConcurrentHashMap<Locator, Credential> map =
             new ConcurrentHashMap<>();
@@ -554,7 +554,7 @@ public final class CredentialActivationExample {
             return decision.get();
         }
 
-        // Controller sở hữu revoke; demo không triển khai IAM riêng.
+        // Controller owns revoke; demo does not implement separate IAM.
         void revoke(Locator loc) {
             map.computeIfPresent(loc, (key, old) ->
                 new Credential(old.locator(), old.secret(),
@@ -700,8 +700,8 @@ public final class CredentialActivationExample {
         }
     }
 
-    // Client demo có secret đã provision và chỉ ký khi được hướng dẫn.
-    // Client có thể cố ký trước activation; server vẫn PHẢI từ chối.
+    // Demo client holds a provisioned secret and signs only when instructed.
+    // Client may try to sign before activation; server MUST still reject.
     static Request sign(byte[] key, String kid, Clock clock,
             String nonce, byte[] body)
             throws GeneralSecurityException {
@@ -826,13 +826,13 @@ public final class CredentialActivationExample {
 
         registry.stage(oldLoc, oldSecret, t0.minusSeconds(1800),
             t0.plusSeconds(86400));
-        // Dù key cũ từng được provision, STAGED vẫn từ chối tag đúng.
+        // Even if the old key was provisioned, STAGED still rejects a valid tag.
         Request stagedOld = sign(oldSecret, OLD, base, nonce(), body);
         check(verify(stagedOld, registry, base, new Nonces())
                 == VerifyResult.INACTIVE_KEY,
             "STAGED must not accept valid HMAC");
 
-        // Actor không có quyền không thể kích hoạt.
+        // Unauthorized actor cannot activate.
         check(registry.activate("workload:external-client", oldLoc,
                 1, t0) == ActivationResult.ACCESS_DENIED,
             "Client cannot self-activate credential");
@@ -868,17 +868,17 @@ public final class CredentialActivationExample {
             .header("X-Content-SHA256", stagedOld.bodyHash())
             .header("X-Signature", stagedOld.signature())
             .POST(HttpRequest.BodyPublishers.ofByteArray(stagedOld.body()))
-            .build(); // Không gửi network request.
+            .build(); // Does not send a network request.
         check(METHOD.equals(http.method()), "HTTP method");
 
-        // Replay: key active không có nghĩa nonce có thể dùng nhiều lần.
+        // Replay: active key does not mean nonce can be reused.
         Nonces shared = new Nonces();
         check(verify(stagedOld, registry, base, shared)
                 == VerifyResult.ACCEPTED, "First nonce claim");
         check(verify(stagedOld, registry, base, shared)
                 == VerifyResult.REPLAY, "Duplicate nonce rejected");
 
-        // Body tamper không được chiếm trước nonce.
+        // Body tampering must not pre-claim the nonce.
         Nonces tamperGuard = new Nonces();
         byte[] changedBody = stagedOld.body().clone();
         changedBody[0] ^= 1;
@@ -892,7 +892,7 @@ public final class CredentialActivationExample {
                 base, new Nonces()) == VerifyResult.MALFORMED,
             "Wrong identity must not borrow another client's key");
 
-        // New key: client đã provision nhưng còn STAGED, chưa tới giờ.
+        // New key: client provisioned but still STAGED, not yet activeFrom.
         registry.stage(newLoc, newSecret, t0.plusSeconds(60),
             t0.plusSeconds(86400 * 7L));
         registry.signerProvisioned(newLoc);
@@ -919,7 +919,7 @@ public final class CredentialActivationExample {
                 == VerifyResult.ACCEPTED,
             "New key active; full MAC and fresh nonce pass");
 
-        // Key cũ có thể RETIRING trong overlap và vẫn verify.
+        // Old key can be RETIRING during overlap and still verify.
         registry.retire(oldLoc);
         Request overlapOld = sign(oldSecret, OLD, atActivation,
             nonce(), body);
@@ -998,9 +998,9 @@ public final class CredentialActivationExample {
 }
 ~~~
 
-### 9.2. Các điểm cần nhận ra trong code
+### 9.2. Key Takeaways from the Code
 
-**Đầu tiên**, client có thể biết raw secret khi key mới còn `STAGED`:
+**First**, the client may already know the raw secret while the new key is still `STAGED`:
 
 ~~~java
 Request earlyNew = sign(newSecret, NEW, base, nonce(), body);
@@ -1009,49 +1009,49 @@ check(verify(earlyNew, registry, base, new Nonces())
     "Valid HMAC from future key cannot activate itself");
 ~~~
 
-Điều này cho thấy **lifecycle policy không bị vượt qua** chỉ vì HMAC đúng. Kiểm tra `state`, `activeFrom` và `expiresAt` là điều kiện **độc lập** của authentication.
+This demonstrates that **lifecycle policy cannot be bypassed** merely because the HMAC is valid. Checking `state`, `activeFrom`, and `expiresAt` is an **independent** condition of authentication.
 
-**Tiếp theo**, `activate` quyết định state và revision **bên trong `ConcurrentHashMap.computeIfPresent`**. Khi tám controller cùng gọi, chỉ **một** transition `STAGED→ACTIVE`; các lời gọi còn lại nhận `ALREADY_ACTIVE`. Một local map không thay DB transaction/CAS thật trên nhiều replica.
+**Next**, `activate` decides state and revision **inside `ConcurrentHashMap.computeIfPresent`**. When eight controllers call concurrently, only **one** transitions `STAGED→ACTIVE`; the remaining calls receive `ALREADY_ACTIVE`. A local map does not replace a real DB transaction/CAS across replicas.
 
-**Sau cùng**, `verify` lấy key theo `Locator(env,audience,clientId,keyId)`, không thử secret khác nếu không tìm được key; nonce chỉ được claim **sau HMAC khớp**. Key đã revoke bị từ chối trước khi request có thể tác động đến nghiệp vụ.
+**Finally**, `verify` retrieves the key by `Locator(env,audience,clientId,keyId)`, never trying other secrets if the key is not found; the nonce is claimed **only after the MAC matches**. Revoked keys are rejected before the request can trigger business effects.
 
-### 9.3. Giới hạn và mở rộng cho production
+### 9.3. Production Limitations and Extensions
 
-- `Registry` chạy trong một JVM, không có persistent store, quorum, leader election hay shared consistency; cần điều kiện atomic trong DB/etcd/conditional key-value store phù hợp.
-- `verifierReady` và `signerProvisioned` là lời gọi giả lập; API thật phải **authenticate controller/replica** và xác minh readiness dựa trên phiên bản/policy thực tế.
-- `Credential.secret` trong demo là `byte[]`; đây là dữ liệu nhạy cảm và bản ghi Java record không tự zeroize. Production cân nhắc KMS/HSM VerifyMac, secret leases, không log, hạn chế heap dump.
-- Chương trình không gọi HTTP network. Cần integration tests với proxy, HTTP/1.1/2, KMS, registry và nonce store trong môi trường phù hợp.
-- `Nonces` chỉ được atomic trong một process; chưa có background eviction hay durability. Production dùng shared atomic claim-if-absent, retention đúng với freshness window.
-- Trong production, quyền `revoke`/`retire` cần policy riêng; method của demo cố ý không công bố như một admin API thật.
-- Mã có scope cố định một client/route để biểu diễn chính sách. Multi-tenant production phải kiểm tra signed method, raw target/query, header/body và scopes thực tế.
+- `Registry` runs in a single JVM without a persistent store, quorum, leader election, or shared consistency; production needs atomic conditionals in an appropriate DB/etcd/conditional key-value store.
+- `verifierReady` and `signerProvisioned` are simulated calls; real APIs must **authenticate the controller/replica** and verify readiness based on actual version/policy.
+- `Credential.secret` in the demo is a `byte[]`; this is sensitive data and Java records do not auto-zeroize. Production should consider KMS/HSM `VerifyMac`, secret leases, no logging, and restricted heap dumps.
+- The program makes no HTTP network calls. Integration tests with proxies, HTTP/1.1/2, KMS, registry, and nonce store in an appropriate environment are required.
+- `Nonces` is atomic only within one process; it lacks background eviction and durability. Production uses a shared atomic claim-if-absent store with retention matching the freshness window.
+- In production, `revoke`/`retire` permissions require their own policy; the demo methods are intentionally not exposed as real admin APIs.
+- The code fixes scope to a single client/route to illustrate policy. Multi-tenant production must validate signed method, raw target/query, headers/body, and actual scopes.
 
-## 10. Khi có sự cố activation: fail closed, rollback hay revoke?
+## 10. When Activation Fails: Fail Closed, Rollback, or Revoke?
 
-### 10.1. Activate xong nhưng gateway B chưa nhìn thấy ACTIVE
+### 10.1. Activated, Yet Gateway B Still Does Not See `ACTIVE`
 
-Đừng thay thế key lookup bằng **fallback secret** hoặc cho qua request “tạm thời”. Có thể **dừng cutover client**, route traffic tới các gateway đã sẵn sàng nếu an toàn, hoặc sửa propagation/version; yêu cầu cụ thể phụ thuộc consistency SLA.
+Never replace key lookup with a **fallback secret** or let requests pass "temporarily." You can **pause client cutover**, route traffic to ready gateways if safe, or fix propagation/versioning; specific actions depend on consistency SLAs.
 
-### 10.2. KMS/secret manager không trả key
+### 10.2. KMS/Secret Manager Fails to Return the Key
 
-Nếu registry trả `UNAVAILABLE`, verifier **không chứng minh được authentication**. Fail closed (HTTP 503 chung nếu phù hợp operation) và cảnh báo. Không dùng một test/default key, không tin `X-Key-Id` và không tự chuyển key `STAGED` thành `ACTIVE`.
+If the registry returns `UNAVAILABLE`, the verifier **cannot prove authentication**. Fail closed (generic HTTP 503 if appropriate for the operation) and alert. Never use a test/default key, never trust `X-Key-Id`, and never auto-promote a `STAGED` key to `ACTIVE`.
 
-### 10.3. Credential kích hoạt sai phạm vi
+### 10.3. Credential Activated with the Wrong Scope
 
-Ví dụ key cấp cho `partner-42/payments-api` nhưng controller đặt audience `admin-api`. Cần **dừng dùng**, xem lại ACL/policy/incident scope và cấp version mới nếu cần; không chỉ đổi string audience trong record đang dùng mà bỏ qua các request đã ký/cache của các verifier.
+For example, a key intended for `partner-42/payments-api` was provisioned with audience `admin-api`. **Stop using it**, review ACL/policy/incident scope, and issue a new version if needed; do not simply mutate the audience string on a live record while ignoring already-signed requests or verifier caches.
 
-### 10.4. Lỗi activation sau khi client đã bắt đầu ký
+### 10.4. Activation Fails After the Client Has Started Signing
 
-Nếu key chưa bị lộ nhưng có lỗi triển khai, có thể **dừng signer cutover** và sửa readiness; key cũ `ACTIVE/RETIRING` còn hợp lệ trong overlap nếu policy cho phép. Nếu key **bị lộ hoặc kích hoạt trái phép**, cần **REVOKE** key/version, không đơn giản hạ state rồi tái dùng secret cũ.
+If the key is not compromised but a deployment bug occurred, you can **halt signer cutover** and fix readiness; the old `ACTIVE`/`RETIRING` key remains valid during overlap if policy allows. If the key **was leaked or activated without authorization**, **REVOKE** the key/version rather than downgrading its state and reusing the old secret.
 
-### 10.5. Revoke không nên rollback tự động thành ACTIVE
+### 10.5. Revocation Must Not Automatically Roll Back to `ACTIVE`
 
-Đừng cho một “rollback deployment” dùng snapshot cũ và **hồi sinh key đã revoke**. Lifecycle controller cần kiểm tra revision và explicit deny/revoke tombstone theo tính nhất quán được yêu cầu.
+Never let a "deployment rollback" load an old snapshot and **resurrect a revoked key**. The lifecycle controller must enforce revisions and explicit deny/revoke tombstones per required consistency guarantees.
 
-### 10.6. Activation commit có kết quả không rõ (ambiguous commit)
+### 10.6. Ambiguous Activation Commit
 
-Controller gửi `activate`, control plane commit nhưng response mạng bị mất. **Không** tạo key thứ hai hay cấp lại secret ngay lập tức. Đọc trạng thái/version từ nguồn authoritative, dùng idempotency của operation và audit transition; nếu state đã ACTIVE với đúng record/conditions thì trả `ALREADY_ACTIVE`. Nếu state không xác định do outage, dừng cutover và reconcile, không tự tuyên bố thành công.
+The controller sends `activate`, the control plane commits, yet the network response is lost. **Do not** immediately generate a second key or reissue a secret. Read state/version from the authoritative source, use operation idempotency, and audit transitions; if the state is already `ACTIVE` with the matching record/conditions, return `ALREADY_ACTIVE`. If state is unknown due to an outage, pause cutover and reconcile rather than falsely claiming success.
 
-## 11. Gateway/proxy và trust boundary khi kích hoạt
+## 11. Gateway/Proxy and Trust Boundaries During Activation
 
 ~~~mermaid
 sequenceDiagram
@@ -1083,18 +1083,18 @@ sequenceDiagram
     end
 ~~~
 
-**Các vấn đề cần kiểm thử**:
+**Issues to test:**
 
-- Proxy có thể sửa path/query hoặc `Content-Encoding`, khiến gateway verify canonical khác action backend thực thi.
-- Hai field lines `X-Key-Id` (khác case) làm hai parser chọn key khác nhau; ingress phải **reject duplicate security headers**.
-- Một header do client chèn `X-Verified: true` không thể thay kết quả HMAC; gateway strip identity headers và xác thực hop gateway→backend.
-- Không để public client gọi trực tiếp backend bỏ qua gateway verification hoặc kích hoạt key qua endpoint admin không được bảo vệ.
-- Với HTTP/2, `:method` và `:path` cần ánh xạ đúng sang signed target/method, không tự đổi query order nếu contract yêu cầu raw representation.
-- Nếu key activation state được cache ở gateway, must check **version/policy freshness** và khả năng revoke propagation; một stale ACTIVE không được tồn tại ngoài SLA được chấp nhận.
+- A proxy may alter path/query or `Content-Encoding`, causing the gateway to verify a different canonical request than the action the backend executes.
+- Two `X-Key-Id` field lines (with different casing) cause two parsers to pick different keys; ingress must **reject duplicate security headers**.
+- A client-injected `X-Verified: true` header cannot replace HMAC results; the gateway strips identity headers and authenticates the gateway→backend hop.
+- Never allow public clients to call the backend directly bypassing gateway verification, or activate keys via an unprotected admin endpoint.
+- With HTTP/2, `:method` and `:path` must map accurately to signed target/method without reordering query parameters if the contract demands raw representation.
+- If key activation state is cached at the gateway, it must verify **version/policy freshness** and revocation propagation; stale `ACTIVE` entries must not persist beyond the accepted SLA.
 
-## 12. Audit, quan sát và thông báo cho client
+## 12. Auditing, Observability, and Client Notifications
 
-Một activation audit event không chứa shared secret:
+An activation audit event must not contain the shared secret:
 
 ~~~json
 {
@@ -1114,100 +1114,100 @@ Một activation audit event không chứa shared secret:
 }
 ~~~
 
-**Không** đưa raw secret, full signature, authorization header, toàn bộ body, mã truy cập KMS hoặc private key ref nhạy cảm vào audit. Mọi action `STAGE`, `ACTIVATE`, `RETIRE`, `REVOKE` cần dấu thời gian, actor đã xác thực, scope, version và outcome. Audit phải được bảo vệ khỏi chỉnh sửa trái phép theo chính sách.
+**Never** place raw secrets, full signatures, Authorization headers, full bodies, KMS access tokens, or sensitive private key references into audit logs. Every `STAGE`, `ACTIVATE`, `RETIRE`, and `REVOKE` action needs a timestamp, authenticated actor, scope, version, and outcome. Audit logs must be protected against unauthorized tampering per policy.
 
-### 12.1. Monitoring quan trọng
+### 12.1. Key Monitoring Signals
 
-| Metric/event | Tín hiệu |
+| Metric/event | Signal |
 | --- | --- |
-| Unknown/staged key ID requests | Client chuyển key quá sớm hoặc có tấn công enumeration. |
-| `ACTIVE` propagation lag theo replica | Gateway nào chưa nhận policy mới. |
-| Rotation key usage % | Bao nhiêu traffic đang dùng old/new key. |
-| HMAC mismatch sau activation | Secret phân phối sai, canonical drift, proxy rewrite hoặc client bug. |
-| Key access `DENY`/KMS timeout | Workload policy lệch hoặc outage. |
-| Timestamp skew/outside window | NTP/drift hoặc timestamp unit sai. |
-| Nonce conflict/retention errors | Replay, race hoặc nonce store lỗi. |
-| Activation CAS conflicts / retries | Nhiều controller tranh chấp hoặc stale metadata. |
-| Revoke propagation lag | Rủi ro nhận key đã bị thu hồi. |
-| Unauthorized activate attempts | Cố truy cập control plane không được phép. |
+| Unknown/staged key ID requests | Client switched keys too early or enumeration attack is underway. |
+| `ACTIVE` propagation lag per replica | Which gateway has not yet received the new policy. |
+| Rotation key usage % | Share of traffic using old vs. new key. |
+| HMAC mismatch after activation | Mis-distributed secret, canonical drift, proxy rewrite, or client bug. |
+| Key access `DENY`/KMS timeout | Workload policy drift or outage. |
+| Timestamp skew/outside window | NTP/drift or wrong timestamp unit. |
+| Nonce conflict/retention errors | Replay, race, or nonce store failure. |
+| Activation CAS conflicts / retries | Multiple controllers contending or stale metadata. |
+| Revoke propagation lag | Risk of accepting revoked keys. |
+| Unauthorized activate attempts | Unauthorized control-plane access attempt. |
 
-Metric labels phải được giới hạn cardinality; không tạo một label trực tiếp cho mọi raw key ID do attacker gửi. Với client-facing error, dùng **lỗi authentication chung** nếu không cần tiết lộ key tồn tại/đang STAGED; hỗ trợ khách hàng qua kênh đã xác thực để kiểm tra rollout.
+Metric labels must have bounded cardinality; never create a label directly for every raw key ID sent by attackers. For client-facing errors, return a **generic authentication error** unless leaking key existence/`STAGED` status is warranted; assist customers via an authenticated channel to verify rollout status.
 
-### 12.2. Công bố activation window cho signer
+### 12.2. Publishing the Activation Window to Signers
 
-Client cần biết **key ID mới được phép dùng từ khi nào**, endpoint/audience nào được chấp nhận, **deadline ngừng key cũ**, cách tạo timestamp/nonce/signature, xử lý 401 và retry idempotency. Thông báo qua kênh quản trị xác thực, không qua unauthenticated HTTP response chứa metadata secret registry.
+Clients need to know **when the new key ID is permitted**, which endpoints/audiences are accepted, **the old key retirement deadline**, how to generate timestamp/nonce/signature, and how to handle 401s and retry idempotency. Communicate via an authenticated administrative channel, never via unauthenticated HTTP responses exposing secret registry metadata.
 
-## 13. Ma trận kiểm thử kích hoạt credential
+## 13. Credential Activation Test Matrix
 
-Các test sau kiểm tra state machine và data plane. Ca distributed-readiness/registry failover cần **integration test thực**; ví dụ Java chỉ minh họa logic trong một process.
+The following tests verify the state machine and data plane. Distributed-readiness/registry failover cases require **real integration tests**; the Java example illustrates single-process logic only.
 
-| Test case | Setup/hành động | Kỳ vọng |
+| Test case | Setup/action | Expected |
 | --- | --- | --- |
-| Key mới chỉ GENERATED | Secret tồn tại, chưa có registry record | Không thể verify; reject unknown. |
-| Key STAGED, MAC đúng | Client đã có secret, server chưa activate | **Reject** theo lifecycle. |
-| Kích hoạt không có quyền | Client cố gọi activate | `ACCESS_DENIED`; state vẫn STAGED. |
-| Thiếu signer readiness | Verifiers ready, signer chưa provision | `NOT_READY`. |
-| Thiếu một gateway | Signer ready, gateway-a ready, gateway-b chưa | `NOT_READY`. |
-| Đủ readiness và đúng giờ | Controller được quyền, version đúng | Một `ACTIVATED`; state thành ACTIVE. |
-| Version cũ | Activate với stale expected revision | `VERSION_CONFLICT`. |
-| Gọi activate lặp | State đã ACTIVE | `ALREADY_ACTIVE`, không sinh key khác. |
-| Tám controller đồng thời | Cùng key, expected version | Một commit, bảy already active trong test local. |
-| Kích hoạt trước `activeFrom` | Đủ readiness nhưng serverNow sớm | `NOT_YET_TIME`; không bypass. |
-| Verify trước `activeFrom` | HMAC hợp lệ với secret staged | Reject INACTIVE. |
-| Verify đúng `activeFrom` | State ACTIVE, timestamp hợp lệ | Có thể pass. |
-| Signed timestamp trước `activeFrom` | Request ký trước activation, gửi sau | Reject theo **extra contract** của bài. |
-| Verify đúng `expiresAt` | Dùng active key tại instant hết hạn | **Reject**, end exclusive. |
-| Key RETIRING | Key cũ trong overlap còn hạn | Có thể verify theo contract. |
-| Key REVOKED | HMAC và timestamp đúng | **Reject**, không claim nonce. |
-| Re-activate key REVOKED | Controller thử kích hoạt lại ID cũ | `REVOCATION_BLOCKED`, không hồi sinh. |
-| Một verifier thiếu key mới | Gateway chưa có record/policy | Fail closed; remediation rollout, không fallback. |
-| Registry/KMS outage | Key lookup timeout | Fail closed, không dùng secret mặc định. |
-| HMAC body tamper | Proxy sửa body sau ký | Full MAC mismatch, không claim nonce. |
-| Header key ID duplicate | Hai `X-Key-Id` case khác nhau | Reject tại ingress. |
-| Client sai scope | Key payments dùng cho admin/cross-client | Reject scoped lookup/policy. |
-| Replay nguyên request | Key ACTIVE, nonce đã claim | Nonce store reject. |
-| Replay qua key rotation | Same client/nonce nhưng new key ID | Reject trong cùng nonce namespace. |
-| Retry với nonce mới | Same business request nhưng timestamp/nonce mới | Authentication có thể pass; **idempotency** ngăn side effect lặp. |
-| Clock drift giữa gateway | Một node trước activation, node khác sau | Detection, time-sync và traffic policy theo SLA. |
-| Active key nhưng thiếu quyền tenant | HMAC và nonce PASS | **Authorization DENY**. |
-| Activation đã commit, ACK mất | Controller retry same activation | Reconcile state/version; idempotent `ALREADY_ACTIVE`. |
-| Rollback snapshot cũ sau revoke | Deploy old registry image | Không được làm revived credential. |
+| New key only `GENERATED` | Secret exists, no registry record yet | Cannot verify; reject unknown. |
+| Key `STAGED`, valid MAC | Client holds secret, server not activated | **Reject** per lifecycle. |
+| Unauthorized activation | Client attempts to call activate | `ACCESS_DENIED`; state remains `STAGED`. |
+| Missing signer readiness | Verifiers ready, signer not provisioned | `NOT_READY`. |
+| One gateway missing | Signer ready, `gateway-a` ready, `gateway-b` not | `NOT_READY`. |
+| Ready and within time | Authorized controller, matching version | One `ACTIVATED`; state becomes `ACTIVE`. |
+| Stale version | Activate with stale expected revision | `VERSION_CONFLICT`. |
+| Repeated activate call | State already `ACTIVE` | `ALREADY_ACTIVE`, no new key generated. |
+| Eight concurrent controllers | Same key, expected version | One commit, seven `ALREADY_ACTIVE` in local test. |
+| Activate before `activeFrom` | Ready, but `serverNow` is early | `NOT_YET_TIME`; no bypass. |
+| Verify before `activeFrom` | Valid HMAC with staged secret | Reject `INACTIVE`. |
+| Verify at exact `activeFrom` | State `ACTIVE`, valid timestamp | Allowed to pass. |
+| Signed timestamp before `activeFrom` | Request signed before activation, sent after | Reject per the lesson's **extra contract**. |
+| Verify at exact `expiresAt` | Using active key at expiration instant | **Reject**, end exclusive. |
+| Key `RETIRING` | Old key within overlap before deadline | Allowed to verify per contract. |
+| Key `REVOKED` | Valid HMAC and timestamp | **Reject**, do not claim nonce. |
+| Reactivate `REVOKED` key | Controller tries to reactivate old ID | `REVOCATION_BLOCKED`, no resurrection. |
+| One verifier missing new key | Gateway lacks record/policy | Fail closed; remediate rollout, no fallback. |
+| Registry/KMS outage | Key lookup timeout | Fail closed, no default secret. |
+| HMAC body tamper | Proxy modifies body after signing | Full MAC mismatch, no nonce claim. |
+| Duplicate key ID header | Two `X-Key-Id` differing in case | Reject at ingress. |
+| Client wrong scope | Payments key used for admin/cross-client | Reject via scoped lookup/policy. |
+| Exact request replay | Key `ACTIVE`, nonce already claimed | Nonce store rejects. |
+| Replay across key rotation | Same client/nonce but new key ID | Reject within shared nonce namespace. |
+| Retry with fresh nonce | Same business request but fresh timestamp/nonce | Authn may pass; **idempotency** prevents duplicate side effects. |
+| Clock drift across gateways | One node before activation, another after | Detection, time-sync, and traffic policy per SLA. |
+| Active key lacking tenant permission | HMAC and nonce PASS | **Authorization DENY**. |
+| Activation committed, ACK lost | Controller retries same activation | Reconcile state/version; idempotent `ALREADY_ACTIVE`. |
+| Rollback old snapshot after revoke | Deploy old registry image | Must not resurrect revoked credential. |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một credential đã được provision và có HMAC tag đúng vẫn chưa nên verify nếu state là `STAGED`?
-2. Vì sao cần chứng minh readiness ở **mọi verifier có thể nhận traffic** trước activation? ACK readiness có bảo đảm mọi pod sinh sau đó cũng sẵn sàng không?
-3. Sự khác nhau giữa **`activeFrom` của key** và **signed timestamp trong HTTP request** là gì? Vì sao không dùng signed timestamp làm đồng hồ kích hoạt?
-4. Kích hoạt key bằng một operation atomic ở registry có đủ bảo đảm mọi region nhìn thấy ACTIVE cùng lúc không?
-5. Khi key bị revoke, việc deploy lại một registry snapshot cũ có thể tạo lỗ hổng gì?
-6. Client ký lại request với key ID mới nhưng nonce cũ đã claim. Có nên cho qua vì tag HMAC đổi không? Vì sao?
-7. Vì sao 401 do key chưa ACTIVE và 401 do HMAC sai có thể cần public error chung, nhưng audit nội bộ vẫn phải phân biệt?
-8. Làm sao phối hợp activation với overlap rotation và idempotency business để tránh gián đoạn hoặc double side effect?
-9. Với key `activeFrom=02:01:00Z`, request có `ts=02:00:59Z` và server verify lúc `02:01:01Z`, contract bổ sung của bài cho phép hay từ chối?
-10. Một controller nhận timeout sau lệnh `activate`. Vì sao không lập tức provision một secret mới hoặc ghi đè state?
+1. Why should a provisioned credential with a valid HMAC tag still not verify if its state is `STAGED`?
+2. Why is it necessary to attest readiness across **every verifier that can receive traffic** before activation? Does readiness ACK guarantee newly spawned pods afterward are also ready?
+3. What is the difference between a key's **`activeFrom`** and the **signed timestamp in an HTTP request**? Why shouldn't the signed timestamp serve as the activation clock?
+4. Is activating a key with an atomic registry operation sufficient to guarantee all regions see `ACTIVE` simultaneously?
+5. When a key is revoked, what vulnerability can deploying an old registry snapshot introduce?
+6. A client re-signs a request with a new key ID using an already-claimed old nonce. Should it pass because the HMAC tag changed? Why?
+7. Why might a 401 from an inactive key and a 401 from a bad HMAC need the same public error, while internal audit logs must still distinguish them?
+8. How do you coordinate activation with overlap rotation and business idempotency to avoid downtime or duplicate side effects?
+9. With key `activeFrom=02:01:00Z`, a request with `ts=02:00:59Z`, and server verification at `02:01:01Z`, does the lesson's additional contract allow or reject it?
+10. A controller receives a timeout after an `activate` call. Why should it not immediately provision a new secret or overwrite state?
 
-## 14. Checklist triển khai production
+## 14. Production Deployment Checklist
 
-- [ ] Xác định state machine và quy tắc `GENERATED/PROVISIONED/STAGED/ACTIVE/RETIRING/REVOKED/EXPIRED`; không nhận key STAGED hoặc REVOKED.
-- [ ] Có IAM/workload identity cho `PROVISION`, `ACTIVATE`, `ROTATE` và `REVOKE`; HTTP client tự khai không có quyền lifecycle.
-- [ ] Sinh secret đủ entropy bằng CSPRNG; cấp riêng từng client/audience/env; lưu qua KMS/secret manager, không trong source hoặc log.
-- [ ] Chốt key metadata và signing contract gồm **client ID, key ID, audience, environment, HmacSHA256, route/method và validity window**.
-- [ ] Provision key trước khi cho client dùng; phát hành secret/ID qua kênh an toàn và có xác nhận client readiness.
-- [ ] Kiểm tra tất cả gateway/verifier có khả năng nhận traffic đã load version/policy đúng; xác nhận nonce store, KMS và NTP sức khỏe tốt.
-- [ ] Controller activate qua conditional atomic transition **STAGED → ACTIVE** với expected revision, idempotent retry; không ghi đè REVOKED/EXPIRED.
-- [ ] Thời gian policy: `activeFrom <= serverNow < expiresAt`, ngưỡng inclusive/exclusive rõ; kiểm tra trên mỗi request, không chỉ lúc activate.
-- [ ] Timestamp và nonce được ký trong canonical; freshness theo `serverNow-P <= signedTs <= serverNow+F`, không dùng signedTs làm server verification clock.
-- [ ] Quyết định có áp dụng `signedTs >= activeFrom` hay không, ghi thành API contract và test ranh giới.
-- [ ] Ký method, raw URI/query, signed headers, content-type/body digest; reject duplicate security header, parser ambiguity và proxy rewrite.
-- [ ] Lookup scoped `(environment,audience,clientId,keyId)`, **không** fallback default secret/try all keys khi unknown, staged hoặc lỗi registry.
-- [ ] Strict Base64 full HMAC-SHA256 tag 32 byte, dùng `MessageDigest.isEqual`; chỉ công nhận client identity sau khi tag đúng.
-- [ ] Nonce store atomic shared giữa replicas, namespace theo `audience+authenticatedClient+nonce`, TTL đủ `signedTs+P+margin` hoặc `P+F+margin`.
-- [ ] Rotation có overlap key cũ/mới và deadline retire, nhưng revoked không được hồi sinh vì rollback config/version.
-- [ ] Control/data plane consistency được mô tả rõ: readiness, version barrier, cache invalidation và routing theo SLA, không hứa global instant nếu không có cơ chế.
-- [ ] Khi registry/KMS/nonce store unavailable, **fail closed**; không auto-activate hoặc tắt authn để tránh lỗi 401.
-- [ ] Lưu audit event `ACTIVATED`/`REVOKED` có actor, scope, revision, timestamps, approval và outcome, **không ghi raw secret/signature**.
-- [ ] Monitor unknown/staged key IDs, HMAC mismatch, clock drift, key usage theo rotation, KMS errors, revoked state propagation và unauthorized lifecycle attempts.
-- [ ] Sau authentication/replay pass, backend vẫn kiểm tra **authorization theo tenant/action/resource** và idempotency cho nghiệp vụ có side effect.
-- [ ] Có unit/integration tests cho unauthorized controller, thiếu readiness, concurrency activation, trước/sau `activeFrom`, expiry, revoke/rollback, multi-region propagation, HTTP proxy và replay.
+- [ ] Define the state machine and rules for `GENERATED`/`PROVISIONED`/`STAGED`/`ACTIVE`/`RETIRING`/`REVOKED`/`EXPIRED`; never accept `STAGED` or `REVOKED` keys.
+- [ ] Enforce IAM/workload identity for `PROVISION`, `ACTIVATE`, `ROTATE`, and `REVOKE`; HTTP clients cannot manage their own lifecycle.
+- [ ] Generate high-entropy secrets via CSPRNG; issue per client/audience/env; store in KMS/secret manager, never in source or logs.
+- [ ] Lock down key metadata and signing contract including **client ID, key ID, audience, environment, `HmacSHA256`, route/method, and validity window**.
+- [ ] Provision keys before allowing clients to use them; distribute secret/ID over a secure channel and confirm client readiness.
+- [ ] Verify all gateways/verifiers capable of receiving traffic have loaded the correct version/policy; verify nonce store, KMS, and NTP health.
+- [ ] Controller activates via conditional atomic transition **STAGED → ACTIVE** with expected revision and idempotent retries; never overwrite `REVOKED`/`EXPIRED`.
+- [ ] Time policy: `activeFrom <= serverNow < expiresAt`, with explicit inclusive/exclusive bounds; checked on every request, not only at activation.
+- [ ] Timestamp and nonce are signed in canonical bytes; freshness checks `serverNow-P <= signedTs <= serverNow+F`, never using `signedTs` as server verification clock.
+- [ ] Decide whether to enforce `signedTs >= activeFrom`, document it in the API contract, and test boundary cases.
+- [ ] Sign method, raw URI/query, signed headers, and content-type/body digest; reject duplicate security headers, parser ambiguity, and proxy rewrites.
+- [ ] Scoped lookup `(environment,audience,clientId,keyId)`, **never** falling back to a default secret or trying all keys on unknown, staged, or registry errors.
+- [ ] Strict Base64 full 32-byte HMAC-SHA256 tag compared via `MessageDigest.isEqual`; recognize client identity only after the tag matches.
+- [ ] Shared atomic nonce store across replicas, namespaced by `audience+authenticatedClient+nonce`, with TTL covering `signedTs+P+margin` or `P+F+margin`.
+- [ ] Rotation includes old/new key overlap and a retire deadline, while revoked keys cannot be resurrected by config/version rollbacks.
+- [ ] Control/data-plane consistency is clearly specified: readiness, version barriers, cache invalidation, and routing per SLA, without claiming instant global consistency if no mechanism provides it.
+- [ ] When registry/KMS/nonce store is unavailable, **fail closed**; never auto-activate or disable authn to suppress 401 errors.
+- [ ] Record `ACTIVATED`/`REVOKED` audit events with actor, scope, revision, timestamps, approval, and outcome, **never logging raw secrets/signatures**.
+- [ ] Monitor unknown/staged key IDs, HMAC mismatches, clock drift, key usage during rotation, KMS errors, revocation propagation, and unauthorized lifecycle attempts.
+- [ ] After authentication/replay pass, the backend still enforces **authorization by tenant/action/resource** and idempotency for operations with side effects.
+- [ ] Maintain unit/integration tests for unauthorized controllers, missing readiness, concurrent activation, before/after `activeFrom`, expiry, revoke/rollback, multi-region propagation, HTTP proxies, and replay.
 
-**Kết luận:** **Kích hoạt credential** là một **quyết định lifecycle có kiểm soát**, không phải sự kiện “secret đã tồn tại”. Chỉ khi **đúng chủ thể quản trị, đúng scope, đủ readiness, đúng thời điểm và atomic transition** thì credential mới trở thành ACTIVE; từ đó mỗi request vẫn phải vượt qua **HMAC trên canonical request, timestamp freshness, atomic nonce claim và key policy**. Sau xác thực, **authorization và idempotency nghiệp vụ** vẫn bắt buộc. Thiết kế activation an toàn giúp rotation không gián đoạn, ngăn key chưa sẵn sàng hoặc đã revoke bị sử dụng và hạn chế blast radius khi có sự cố.
+**Conclusion:** **Credential activation** is a **controlled lifecycle decision**, not the event "a secret now exists." Only when **the right administrative actor, exact scope, full readiness, valid time, and an atomic transition** align does a credential become `ACTIVE`; from there, every request must still pass **HMAC over canonical request, timestamp freshness, atomic nonce claim, and key policy**. After authentication, **authorization and business idempotency** remain mandatory. Safe activation design enables zero-downtime rotation, prevents unready or revoked keys from being used, and limits blast radius during incidents.

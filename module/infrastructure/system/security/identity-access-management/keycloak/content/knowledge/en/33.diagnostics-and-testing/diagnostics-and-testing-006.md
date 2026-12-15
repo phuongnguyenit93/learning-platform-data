@@ -1,103 +1,103 @@
-# Refresh token không hợp lệ, phiên hết hạn hoặc yêu cầu đồng thời
+# Invalid refresh token, expired session, or concurrent requests
 
-## 1. Tình huống và mục tiêu
+## 1. Scenario and objectives
 
-Một ứng dụng đang hoạt động bình thường, sau đó nhận lỗi khi làm mới access token. Người dùng có thể bị đăng xuất sau vài phút, chỉ lỗi khi mở nhiều tab, hoặc gặp tình trạng một request làm mới thành công nhưng ngay sau đó ứng dụng vẫn xóa phiên.
+An application operates normally, then begins receiving errors when refreshing access tokens. Users may be logged out after a few minutes, fail only when opening multiple tabs, or hit a situation where one refresh request succeeds yet the application immediately clears the session anyway.
 
-Thông báo như `invalid_grant` không đủ để kết luận nguyên nhân. Nó có thể liên quan đến token đã hết hạn, phiên không còn hiệu lực, token thuộc client khác, token cũ bị sử dụng lại hoặc những điều kiện cấp quyền không còn được đáp ứng.
+A message like `invalid_grant` is not enough to conclude the cause. It can relate to an expired token, an invalidated session, a token belonging to another client, an old token being reused, or authorization conditions no longer being met.
 
-Bài học giúp người học:
+This lesson helps learners:
 
-- Phân biệt thời hạn access token, refresh token và các loại phiên Keycloak.
-- Đọc lỗi token endpoint theo đúng ngữ cảnh.
-- Chẩn đoán ảnh hưởng của xoay refresh token và yêu cầu đồng thời.
-- Thiết kế cơ chế làm mới có điều phối, lưu trạng thái nhất quán và xử lý lỗi hữu hạn.
-- Kiểm thử tình huống mất response, nhiều tab và nhiều instance ứng dụng.
+- Distinguish lifespans of access tokens, refresh tokens, and Keycloak session types.
+- Interpret token endpoint errors in the right context.
+- Diagnose impacts of refresh token rotation and concurrent requests.
+- Design coordinated refresh logic, consistent state persistence, and bounded error handling.
+- Test lost responses, multiple tabs, and multiple application instances.
 
-Nội dung tập trung vào cơ chế IAM và OAuth/OIDC chung, không phụ thuộc ngôn ngữ lập trình hoặc framework ứng dụng.
+The content focuses on general IAM and OAuth/OIDC mechanics, independent of programming language or application framework.
 
-## 2. Refresh token làm gì và không làm gì?
+## 2. What does a refresh token do and not do?
 
-Access token cho phép client gọi resource server trong phạm vi được cấp. Refresh token được gửi đến authorization server để yêu cầu token mới theo chính sách còn hiệu lực.
+An access token lets a client call a resource server within its granted scope. A refresh token is sent to the authorization server to request new tokens per active policy.
 
 ```text
 Client ── access token ──> API
-Client ── refresh token ──> Token endpoint của Keycloak
+Client ── refresh token ──> Keycloak token endpoint
 ```
 
-Không gửi refresh token đến API nghiệp vụ như credential truy cập thông thường. Không dùng ID token thay refresh token.
+Do not send refresh tokens to business APIs as routine access credentials. Do not use an ID token in place of a refresh token.
 
-Client cần xử lý refresh token như một chuỗi bí mật có giá trị cấp quyền, bất kể token có cấu trúc trông giống JWT hay không. Không dựa vào việc tự giải mã payload để quyết định token chắc chắn còn được chấp nhận; authorization server mới biết trạng thái phiên và các điều kiện phía máy chủ.
+Clients must treat refresh tokens as privileged secret strings, regardless of whether the token looks structured like a JWT. Do not rely on self-decoding payloads to decide whether a token will definitely still be accepted; the authorization server alone knows session state and server-side conditions.
 
-### 2.1. Access token hết hạn chưa chắc phải đăng nhập lại
+### 2.1. An expired access token does not always require re-login
 
-Access token ngắn hạn hết hiệu lực là tình huống bình thường. Nếu refresh token và phiên liên quan còn hợp lệ, client có thể yêu cầu token mới mà không cần người dùng nhập lại thông tin xác thực.
+A short-lived access token expiring is normal. If the refresh token and associated session remain valid, the client can request new tokens without asking the user to re-enter credentials.
 
-Ngược lại, access token hiện tại còn hạn không chứng minh refresh token vẫn dùng được. Phiên có thể đã bị kết thúc hoặc quyền làm mới đã bị thu hồi. API kiểm tra JWT cục bộ có thể chưa nhận biết ngay thay đổi đó; hành vi phụ thuộc cơ chế thực thi đang triển khai.
+Conversely, a still-unexpired access token does not prove the refresh token is still usable. The session may have been terminated or refresh permission revoked. An API performing local JWT validation might not detect that change immediately; behavior depends on the deployed enforcement mechanism.
 
-### 2.2. Refresh không phải quyền gia hạn vô hạn
+### 2.2. Refresh is not an unlimited extension privilege
 
-Làm mới có thể cập nhật thời điểm hoạt động của phiên theo chính sách, nhưng không mặc nhiên vượt qua giới hạn tuổi tối đa. Người dùng hoạt động liên tục vẫn có thể cần xác thực lại khi đạt giới hạn phiên được cấu hình.
+Refreshing can update session activity timestamps per policy, but does not automatically bypass maximum age limits. Actively working users may still need to re-authenticate when hitting configured session maximums.
 
-Thời hạn lưu cookie ở ứng dụng cũng không quyết định tuổi phiên tại Keycloak. Một cookie còn tồn tại có thể trỏ đến phiên không còn khả năng làm mới.
+Application cookie lifetimes also do not dictate session age at Keycloak. An existing cookie may point to a session that can no longer refresh.
 
-## 3. Những vòng đời cần đối chiếu
+## 3. Lifecycles to compare
 
-Trong một triển khai Keycloak, khả năng làm mới phụ thuộc nhiều lớp thời gian và trạng thái. Tên mục và khả năng ghi đè cụ thể cần được kiểm tra trên đúng phiên bản.
+In a Keycloak deployment, refresh eligibility depends on multiple layers of timing and state. Exact field names and override capabilities must be verified on the running version.
 
-| Lớp | Ý nghĩa khi chẩn đoán |
+| Layer | Diagnostic meaning |
 |---|---|
-| Access token lifespan | Khoảng thời gian access token được sử dụng theo điều kiện token |
-| SSO session idle | Giới hạn không hoạt động của phiên SSO theo chính sách |
-| SSO session max | Giới hạn tuổi tối đa của phiên SSO |
-| Client session idle | Giới hạn không hoạt động của phiên gắn với client |
-| Client session max | Giới hạn tuổi tối đa cho phiên client |
-| Refresh token | Credential làm mới, chịu thời hạn và trạng thái liên quan |
-| Phiên cục bộ ứng dụng | Trạng thái ứng dụng dùng để nhận biết người dùng và giữ token |
-| Offline session, nếu được cấp | Vòng đời riêng cho khả năng truy cập offline theo chính sách |
+| Access token lifespan | Duration an access token is usable per token conditions |
+| SSO session idle | Inactivity limit of the SSO session per policy |
+| SSO session max | Maximum age limit of the SSO session |
+| Client session idle | Inactivity limit of the session attached to the client |
+| Client session max | Maximum age limit for the client session |
+| Refresh token | Refresh credential, subject to its lifespan and associated state |
+| Application local session | Application state used to recognize the user and hold tokens |
+| Offline session, if issued | Separate lifecycle for offline access capability per policy |
 
-Các quan hệ và giá trị có hiệu lực phải được xác định từ realm, client và các override đang áp dụng. Không chỉ đọc một giá trị ở realm rồi coi đó là toàn bộ chính sách.
+Relationships and effective values must be determined from the realm, client, and active overrides. Do not read a single value at the realm level and assume it is the whole policy.
 
-Một cách lập luận hữu ích là:
+A useful mental model:
 
 ```text
-Refresh được chấp nhận khi:
-  token được gửi đúng và còn được phép sử dụng
-  + client được xác thực theo yêu cầu
-  + token thuộc đúng client và ngữ cảnh
-  + phiên và các điều kiện liên quan còn hiệu lực
-  + chính sách xoay / chống dùng lại được đáp ứng
+Refresh is accepted when:
+  token is sent properly and still permitted for use
+  + client authenticates as required
+  + token belongs to the right client and context
+  + session and related conditions remain valid
+  + rotation / reuse-prevention policy is satisfied
 ```
 
-Không coi đây là công thức tính thời hạn bằng cách lấy một trường `exp` duy nhất. Một token có thời gian còn lại vẫn có thể bị từ chối do trạng thái phía máy chủ.
+Do not treat this as a timeout formula checking a single `exp` field. A token with remaining lifetime can still be rejected due to server-side state.
 
-### 3.1. Hoạt động nào giữ phiên sống?
+### 3.1. What activity keeps a session alive?
 
-Việc người dùng liên tục gọi API không tự bảo đảm Keycloak nhận được hoạt động để cập nhật phiên. Nếu access token được API kiểm tra cục bộ, các request đó có thể không đi đến Keycloak.
+Users continuously calling an API does not automatically guarantee Keycloak receives activity to update the session. If access tokens are validated locally by the API, those requests may never reach Keycloak.
 
-Cần xác định ứng dụng làm mới vào thời điểm nào và những thao tác nào thực sự tác động đến idle timeout trong bản triển khai. Không suy luận rằng “người dùng đang gõ trên màn hình” đồng nghĩa mọi phiên liên quan đều được gia hạn.
+Determine when the application refreshes and which operations actually affect idle timeouts in the deployment. Do not infer that "the user is typing on screen" means every related session is being renewed.
 
-### 3.2. Offline token không phải cách sửa mặc định
+### 3.2. Offline tokens are not a default fix
 
-Offline token phục vụ nhu cầu truy cập khi người dùng không còn phiên tương tác thông thường, với vòng đời và quyền cấp riêng. Nó không đồng nghĩa một token vĩnh viễn hoặc không thể thu hồi.
+Offline tokens serve access needs when the user no longer has a normal interactive session, with their own lifecycle and issuance permissions. They do not mean permanent or irrevocable tokens.
 
-Không bật hoặc yêu cầu `offline_access` chỉ để che lỗi làm mới thông thường. Cần đánh giá quyền được cấp, nơi lưu token, idle/max của offline session nếu áp dụng và quy trình thu hồi. Chính sách xoay và hành vi cụ thể cũng phải được kiểm tra trên phiên bản sử dụng.
+Do not enable or request `offline_access` just to mask ordinary refresh failures. Evaluate granted permissions, token storage, offline session idle/max if applicable, and revocation procedures. Specific rotation policies and behaviors must also be verified on the version in use.
 
-## 4. Đọc lỗi đúng nơi phát sinh
+## 4. Reading errors from the exact source
 
-Lỗi API và lỗi token endpoint cần được phân biệt.
+API errors and token endpoint errors must be distinguished.
 
-| Kết quả | Cách hiểu ban đầu |
+| Result | Initial interpretation |
 |---|---|
-| API trả 401 | Token truy cập thiếu, sai hoặc không được chấp nhận theo cơ chế API |
-| API trả 403 | Thường liên quan quyền truy cập; không mặc nhiên giải quyết bằng refresh |
-| Token endpoint trả `invalid_client` | Kiểm tra client authentication, thông tin bí mật hoặc phương thức xác thực |
-| Token endpoint trả `invalid_grant` | Grant hoặc refresh token không được chấp nhận; cần phân loại thêm |
-| Token endpoint trả lỗi request | Kiểm tra tham số, encoding, endpoint và loại grant |
-| Timeout, 5xx hoặc lỗi mạng | Chưa đủ thông tin để kết luận refresh token hết hạn |
-| 429 hoặc tín hiệu giới hạn lưu lượng | Xử lý theo chính sách điều tiết và retry của dịch vụ |
+| API returns 401 | Access token missing, wrong, or unaccepted per API mechanism |
+| API returns 403 | Typically authorization-related; not solved by refreshing by default |
+| Token endpoint returns `invalid_client` | Inspect client authentication, secrets, or auth method |
+| Token endpoint returns `invalid_grant` | Grant or refresh token rejected; needs further classification |
+| Token endpoint returns request error | Inspect parameters, encoding, endpoint, and grant type |
+| Timeout, 5xx, or network error | Insufficient info to conclude refresh token expired |
+| 429 or rate-limit signal | Handle per service throttling and retry policy |
 
-Ví dụ phản hồi minh họa:
+Illustrative response example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -105,57 +105,57 @@ Content-Type: application/json
 
 {
   "error": "invalid_grant",
-  "error_description": "<mô tả phụ thuộc trường hợp và phiên bản>"
+  "error_description": "<description depends on case and version>"
 }
 ```
 
-`error_description` có ích cho chẩn đoán nhưng không nên trở thành giao diện ổn định để ứng dụng phân tích bằng các phép so sánh chuỗi tùy tiện. Dùng loại lỗi, ngữ cảnh và trạng thái phía ứng dụng để quyết định hành vi; ghi thông tin phù hợp cho vận hành.
+`error_description` helps diagnostics but should not become a stable API contract parsed via brittle string matching in applications. Use error type, context, and app-side state to drive behavior; log appropriate details for operations.
 
-Nếu authorization server từ chối refresh token một cách dứt khoát, việc gửi lại cùng token liên tục thường không phục hồi phiên và có thể tạo tải lớn.
+If the authorization server definitively rejects a refresh token, repeatedly sending the same token normally will not restore the session and can generate heavy load.
 
-## 5. Kiểm tra request làm mới
+## 5. Inspecting the refresh request
 
-Một request minh họa có dạng:
+An illustrative request looks like:
 
 ```http
 POST /realms/partners/protocol/openid-connect/token HTTP/1.1
 Host: sso.example.com
 Content-Type: application/x-www-form-urlencoded
 
- grant_type=refresh_token&refresh_token=<bí-mật>&client_id=<client-id>
+ grant_type=refresh_token&refresh_token=<secret>&client_id=<client-id>
 ```
 
-Dòng body chỉ minh họa các trường; khi thực hiện phải mã hóa form đúng và không thêm khoảng trắng ngoài ý muốn. Client xác thực theo phương thức được cấu hình nếu loại client yêu cầu. Không đặt client secret của confidential client vào ứng dụng công khai chạy trong trình duyệt.
+The body line only illustrates fields; when executing, properly form-encode without unintended whitespace. The client authenticates using its configured method if the client type requires it. Never place a confidential client's secret in public browser applications.
 
-Đối chiếu:
+Compare:
 
-- Token endpoint thuộc đúng issuer và realm.
-- `grant_type` chính xác.
-- Token được truyền đầy đủ, không bị cắt, thêm dấu nháy, xuống dòng hoặc mã hóa sai.
-- Client ID và phương thức client authentication phù hợp.
-- Refresh token thực sự thuộc client đang gửi request.
-- Client không dùng nhầm access token hoặc ID token.
-- Không có dữ liệu cũ từ tenant, người dùng hoặc lần đăng nhập khác.
-- Nếu gửi `scope`, nó tuân theo phạm vi được phép của luồng; không dùng refresh để tự mở rộng quyền.
+- Token endpoint belongs to the right issuer and realm.
+- `grant_type` is exact.
+- Token is passed completely without truncation, added quotes, newlines, or bad encoding.
+- Client ID and client authentication method match.
+- Refresh token actually belongs to the client sending the request.
+- Client did not mistakenly send an access token or ID token.
+- No stale data from another tenant, user, or previous login.
+- If sending `scope`, it adheres to the flow's allowed scope; never use refresh to escalate privileges.
 
-Không khắc phục lỗi bằng cách đổi client ID ngẫu nhiên cho đến khi server nhận request. Refresh token là một phần của quan hệ cấp quyền cụ thể.
+Do not troubleshoot by randomly changing client IDs until the server accepts the request. A refresh token is part of a specific authorization grant relationship.
 
-Khi dựng lại request để thử nghiệm, sử dụng token và client thử nghiệm trong môi trường được phép. Không đưa token thật vào lịch sử shell, ảnh chụp, ticket hoặc log request toàn phần.
+When reconstructing requests for testing, use test tokens and test clients in an authorized environment. Never leave real tokens in shell history, screenshots, tickets, or full request logs.
 
-## 6. Thu thập bằng chứng mà không lộ token
+## 6. Gathering evidence without exposing tokens
 
-Trước khi đổi timeout hoặc chính sách xoay, ghi lại:
+Before changing timeouts or rotation policies, record:
 
-1. Phiên bản, realm, client và loại luồng đăng nhập.
-2. Chính sách thời hạn có hiệu lực cho SSO session, client session và offline session nếu có.
-3. Cấu hình xoay refresh token và mức dùng lại được phép, nếu áp dụng.
-4. Thời điểm đăng nhập, lần refresh thành công cuối cùng và lần lỗi đầu tiên.
-5. Mã lỗi, HTTP status, instance ứng dụng và mã tương quan phù hợp.
-6. Số request refresh đang chạy cho cùng ngữ cảnh phiên/client.
-7. Có logout, thu hồi phiên, thay đổi tài khoản hoặc cấu hình gần thời điểm lỗi không.
-8. Client đang giữ phiên bản token nào theo số thế hệ nội bộ, không phải giá trị token.
+1. Version, realm, client, and login flow type.
+2. Effective lifetime policies for SSO session, client session, and offline session if applicable.
+3. Refresh token rotation settings and allowed reuse count, if applicable.
+4. Login time, last successful refresh time, and first failure time.
+5. Error code, HTTP status, application instance, and suitable correlation ID.
+6. Number of concurrent refresh requests in flight for the same session/client context.
+7. Whether logout, session revocation, account change, or config change occurred near failure time.
+8. Which token version the client holds by internal generation number, not token value.
 
-Ví dụ log đã lược bỏ dữ liệu nhạy cảm:
+Example sanitized log:
 
 ```text
 08:30:00 session_ref=local-42 refresh_generation=7 result=started instance=app-a
@@ -164,79 +164,79 @@ Ví dụ log đã lược bỏ dữ liệu nhạy cảm:
 08:30:01 session_ref=local-42 refresh_generation=7 result=invalid_grant instance=app-b
 ```
 
-`session_ref` ở đây là tham chiếu cục bộ được thiết kế cho quan sát, không phải token hoặc cookie bí mật. Cần giới hạn quyền truy cập và thời gian lưu log theo chính sách dữ liệu.
+`session_ref` here is a local reference designed for observability, not a token or secret cookie. Restrict access and log retention per data policy.
 
-Dấu vết này mạnh hơn một thông báo chung “người dùng bị logout”: nó cho thấy hai lần làm mới cùng dùng thế hệ cũ.
+This trace is far stronger than a generic "user got logged out" report: it shows two refreshes concurrently using an old generation.
 
-## 7. Xoay refresh token và sử dụng lại token cũ
+## 7. Refresh token rotation and reusing old tokens
 
-Trong chính sách xoay, một lần refresh thành công có thể cấp refresh token mới. Client phải cập nhật trạng thái theo response được chấp nhận, thay vì giữ mãi token ban đầu.
+Under a rotation policy, a successful refresh can issue a new refresh token. The client must update state from the accepted response rather than holding onto the original token forever.
 
-Keycloak có các cấu hình liên quan như thu hồi/xoay refresh token và giới hạn dùng lại. Tên thường gặp trong giao diện là `Revoke Refresh Token` và `Refresh Token Max Reuse`; khả năng hiển thị, phạm vi và ngữ nghĩa chi tiết cần được xác nhận trên phiên bản đang chạy.
+Keycloak provides related settings such as revoking/rotating refresh tokens and reuse limits. Common UI labels are `Revoke Refresh Token` and `Refresh Token Max Reuse`; exact visibility, scope, and semantics must be verified on the running version.
 
-Không coi một giá trị dùng lại lớn là giải pháp mặc định cho lỗi cạnh tranh. Nó thay đổi mức độ chống sử dụng lại token bị đánh cắp và có thể chỉ che việc client quản lý trạng thái sai.
+Do not treat a large reuse count as the default fix for race conditions. It alters protection against stolen token reuse and can simply mask flawed client state management.
 
-### 7.1. Lưu token mới đầy đủ
+### 7.1. Persisting new tokens completely
 
-Sau một response thành công, client cần xử lý các trường theo hợp đồng của thư viện và server:
+After a successful response, the client must handle fields per the library and server contract:
 
-- Cập nhật access token và thời điểm hết hạn.
-- Nếu có refresh token mới, thay thế token đang giữ theo chính sách.
-- Cập nhật các dữ liệu phiên liên quan theo cách nhất quán.
-- Không để callback hoặc tác vụ cũ ghi đè trạng thái mới hơn.
+- Update the access token and expiration timestamp.
+- If a new refresh token is returned, replace the stored token per policy.
+- Atomically/consistently update related session metadata.
+- Prevent stale callbacks or tasks from overwriting newer state.
 
-Theo OAuth, không phải mọi lần refresh ở mọi server đều bắt buộc trả refresh token mới. Nếu response không có refresh token mới, client xử lý theo giao thức và thư viện được hỗ trợ; không tự thay giá trị đang có bằng chuỗi rỗng.
+Per OAuth, not every refresh on every server is guaranteed to return a new refresh token. If the response omits a new refresh token, the client follows supported protocol and library handling; do not overwrite the existing value with an empty string.
 
-Với triển khai Keycloak cụ thể, hãy kiểm thử response thực tế thay vì suy luận từ server khác.
+For a specific Keycloak deployment, test actual responses rather than assuming behavior from another server.
 
-### 7.2. Token cũ tồn tại ở đâu?
+### 7.2. Where do stale tokens linger?
 
-Những vị trí thường bị bỏ sót:
+Frequently overlooked locations:
 
-- Một tab khác giữ bản sao trong bộ nhớ.
-- Một worker hoặc tác vụ nền giữ snapshot cũ.
-- Một instance backend dùng cache chưa cập nhật.
-- Kho phiên lưu token mới nhưng request hiện tại vẫn dùng đối tượng cũ.
-- Token mới được ghi ra storage nhưng một response đến muộn ghi đè bằng thế hệ cũ hơn.
+- Another tab holds an in-memory copy.
+- A worker or background task holds an old snapshot.
+- A backend instance uses an un-refreshed cache.
+- The session store saved the new token, yet the current request still uses an old object.
+- The new token was written to storage, yet a late-arriving response overwrites it with an older generation.
 
-Vì vậy, “đã cập nhật token ở một chỗ” chưa đủ chứng minh mọi lần refresh sau đó đều dùng token hiện hành.
+Thus, "updated the token in one place" does not prove every subsequent refresh uses the current token.
 
-## 8. Lỗi cạnh tranh khi nhiều yêu cầu làm mới đồng thời
+## 8. Race conditions with concurrent refresh requests
 
-Giả sử access token hết hạn và hai request A, B cùng quyết định refresh bằng `RT0`:
+Suppose the access token expires and two requests A and B both decide to refresh using `RT0`:
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
-    participant S as Kho phiên ứng dụng
+    participant S as App Session Store
     participant K as Keycloak
-    A->>S: Đọc RT0
-    B->>S: Đọc RT0
-    A->>K: Refresh bằng RT0
-    K-->>A: Thành công, trả AT1 và RT1
-    A->>S: Lưu thế hệ mới
-    B->>K: Refresh bằng RT0
-    K-->>B: Có thể bị từ chối theo chính sách dùng lại
-    B->>S: Xóa phiên nếu xử lý lỗi không xét thế hệ
+    A->>S: Read RT0
+    B->>S: Read RT0
+    A->>K: Refresh with RT0
+    K-->>A: Success, returns AT1 and RT1
+    A->>S: Save new generation
+    B->>K: Refresh with RT0
+    K-->>B: May be rejected per reuse policy
+    B->>S: Clear session if error handling ignores generation
 ```
 
-Dòng cuối có thể phá hủy phiên vừa được A làm mới thành công. Người dùng bị đăng xuất dù hệ thống đã nhận token hợp lệ.
+The final step can destroy the session A just refreshed successfully. Users get logged out even though the system received valid tokens.
 
-Kết quả chính xác phụ thuộc chính sách và phiên bản server. Không mặc định mọi lần refresh đồng thời luôn cho một thành công và một lỗi. Nếu có mức dùng lại được phép, nhiều request có thể thành công; khi đó thứ tự lưu response vẫn có thể làm client giữ trạng thái không như mong muốn.
+Exact outcomes depend on server policy and version. Do not assume concurrent refreshes always yield one success and one error. If reuse allowance is non-zero, multiple requests may succeed; in that case, response save ordering can still leave the client with unintended state.
 
-Hai bài toán cần giải quyết riêng:
+Two separate problems must be solved:
 
-1. Hạn chế nhiều lần refresh cho cùng một ngữ cảnh.
-2. Ngăn kết quả cũ hoặc lỗi cũ phá hủy trạng thái mới hơn.
+1. Limit multiple concurrent refreshes for the same context.
+2. Prevent stale results or stale errors from destroying newer state.
 
-## 9. Điều phối một lần refresh cho nhiều request chờ
+## 9. Coordinating a single refresh for multiple waiting requests
 
-Một mẫu phổ biến là cho mọi request trong cùng phiên/client chờ một thao tác refresh đang chạy. Phạm vi khóa phải bao gồm đúng ngữ cảnh người dùng, client và tenant cần thiết.
+A common pattern lets all requests within the same session/client wait on a single in-flight refresh operation. Lock scope must include the exact user, client, and tenant context needed.
 
-Không dùng một khóa toàn cục cho mọi người dùng, vì sẽ tuần tự hóa lưu lượng không liên quan. Cũng không chỉ khóa theo URL token endpoint, vì nhiều phiên khác nhau cùng gọi endpoint đó.
+Do not use a global lock across all users, as that serializes unrelated traffic. Nor lock solely on the token endpoint URL, since different sessions call that same endpoint.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 getUsableAccessToken(authContext):
@@ -267,135 +267,135 @@ getUsableAccessToken(authContext):
         preserve useful state and apply bounded recovery policy
 ```
 
-Đây là mô hình tư duy, không phải một thuật toán hoàn chỉnh cho mọi thư viện. Cần xử lý hủy request, timeout, lỗi lưu trạng thái, logout đồng thời và vòng đời khóa theo kiến trúc thực tế.
+This is a mental model, not a complete algorithm for every library. Request cancellation, timeouts, storage failures, concurrent logout, and lock lifetimes must be handled according to actual architecture.
 
-### 9.1. Một tiến trình, nhiều tab và nhiều instance
+### 9.1. Single process, multiple tabs, and multiple instances
 
-| Môi trường | Điều cần chú ý |
+| Environment | What to watch out for |
 |---|---|
-| Một tiến trình ứng dụng | Một promise hoặc cơ chế chờ dùng chung có thể điều phối trong tiến trình |
-| Nhiều tab trình duyệt | Biến trong bộ nhớ của một tab không khóa được tab khác |
-| Nhiều worker | Phải biết các worker chia sẻ và đồng bộ trạng thái như thế nào |
-| Nhiều instance backend | Mutex cục bộ không ngăn instance khác refresh cùng phiên |
-| Backend giữ token thay trình duyệt | Có thể tập trung quản lý nhưng vẫn cần kho phiên và điều phối nhất quán |
+| Single app process | A shared promise or waiter can coordinate in-process |
+| Multiple browser tabs | An in-memory variable in one tab cannot lock another tab |
+| Multiple workers | Must know how workers share and synchronize state |
+| Multiple backend instances | A local mutex does not stop another instance from refreshing the same session |
+| Backend-for-frontend holding tokens | Can centralize management but still needs consistent session store and coordination |
 
-Các cơ chế liên tab hoặc khóa dùng chung cần được đánh giá về hỗ trợ trình duyệt và thiết kế bảo mật. Không phát tán refresh token qua các kênh thông báo chỉ để đồng bộ trạng thái nếu không có thiết kế bảo vệ phù hợp.
+Cross-tab mechanisms or shared locks must be evaluated for browser support and security design. Do not broadcast refresh tokens over messaging channels solely to sync state without proper protective design.
 
-Với nhiều backend, có thể cần khóa theo phiên ở kho dùng chung cùng thao tác cập nhật có điều kiện theo thế hệ. Khóa phân tán có thời hạn cũng có thể hết trong khi request còn chạy, nên chỉ có khóa chưa đủ để ngăn ghi đè; cần kiểm soát phiên bản trạng thái và xử lý chủ sở hữu khóa cũ.
+With multiple backends, you may need per-session locking in a shared store alongside generation-conditional updates. Time-bounded distributed locks can also expire while a request is still in flight, so locking alone cannot prevent overwrites; state versioning and stale-lock-owner handling are needed.
 
-## 10. Mất response là trường hợp khó riêng biệt
+## 10. Lost response is a distinct hard case
 
-Giả sử client gửi `RT0`; Keycloak xử lý thành công và tạo `RT1`, nhưng response bị mất trên đường về.
+Suppose the client sends `RT0`; Keycloak processes it successfully and creates `RT1`, yet the response is lost in transit.
 
 ```text
-Client biết: chưa nhận được kết quả
-Server biết: request đã được xử lý
-Client đang giữ: RT0
+Client knows: no result received
+Server knows: request was processed
+Client still holds: RT0
 ```
 
-Nếu chính sách không cho dùng lại `RT0`, retry mù cùng token có thể bị từ chối. Vì vậy, timeout không đồng nghĩa “server chưa xử lý gì”.
+If policy disallows reusing `RT0`, blindly retrying with the same token may be rejected. Thus, a timeout does not mean "the server did nothing."
 
-Cần xác định chính sách phục hồi cho trạng thái không chắc chắn:
+Define a recovery policy for uncertain states:
 
-- Dùng cơ chế của thư viện/client đã được kiểm thử với chính sách server.
-- Chỉ retry theo điều kiện và giới hạn được thiết kế, không lặp vô hạn.
-- Phân biệt lỗi trước khi gửi với lỗi sau khi request có thể đã đến server, nếu hạ tầng cung cấp được thông tin đáng tin cậy.
-- Khi không thể phục hồi an toàn, yêu cầu đăng nhập lại với trải nghiệm rõ ràng.
+- Use library/client mechanisms tested against server policy.
+- Retry only under designed conditions and bounds, never infinitely.
+- Distinguish pre-send failures from post-send failures where the request may have reached the server, if infrastructure provides reliable signals.
+- When safe recovery is impossible, prompt re-authentication with a clear UX.
 
-Không tự tăng mức dùng lại rất lớn để tránh mọi lần đăng nhập lại. Cần cân bằng chống replay, điều kiện mạng và khả năng phục hồi, rồi kiểm thử cụ thể.
+Do not arbitrarily set a large reuse count just to avoid every re-login. Balance replay resistance, network conditions, and recoverability, then test specifically.
 
-Nếu refresh thành công nhưng ghi kho phiên thất bại, client cũng có thể mất token mới. Điều này cho thấy lưu trạng thái là một phần của giao dịch làm mới, không chỉ là thao tác phụ sau cùng.
+If refresh succeeds yet persisting to the session store fails, the client can also lose the new token. This shows state persistence is part of the refresh transaction, not an optional afterthought.
 
-## 11. Khi nào cần đăng nhập lại?
+## 11. When is re-login required?
 
-Đăng nhập lại thường là kết quả phù hợp khi refresh token hiện hành bị từ chối dứt khoát và không có trạng thái mới hơn để sử dụng.
+Re-login is generally the right outcome when the active refresh token is definitively rejected and no newer state is available.
 
-Hành vi ứng dụng nên rõ ràng:
+Application behavior should be explicit:
 
-1. Dừng sử dụng trạng thái cấp quyền đã bị xác định không còn hợp lệ.
-2. Không để nhiều request cùng tạo nhiều luồng đăng nhập.
-3. Đưa người dùng về luồng xác thực được hỗ trợ khi cần tương tác.
-4. Giữ hoặc phục hồi công việc chưa gửi theo chính sách ứng dụng, không lưu bí mật không cần thiết.
-5. Nếu đăng nhập tiếp tục thất bại, hiển thị lỗi có thể xử lý thay vì vòng lặp redirect.
+1. Stop using authorization state determined to be invalid.
+2. Do not let multiple requests trigger multiple simultaneous login flows.
+3. Send the user to a supported authentication flow when interaction is needed.
+4. Preserve or recover unsent work per application policy, without storing unnecessary secrets.
+5. If login keeps failing, show an actionable error rather than a redirect loop.
 
-Không xóa mọi phiên chỉ vì một request cũ báo lỗi trong khi thế hệ token mới hơn đã được lưu. Cần so sánh đúng ngữ cảnh và thế hệ trước khi thay đổi trạng thái.
+Do not wipe every session just because one stale request failed while a newer token generation was already saved. Always compare context and generation before mutating state.
 
-Đối với tác vụ không có người dùng tương tác, quy trình phục hồi phụ thuộc loại client và grant. Không tự thay thế một phiên người dùng bằng credential của dịch vụ có quyền rộng hơn.
+For non-interactive tasks, recovery depends on client and grant types. Never replace a user session with a broader-privileged service credential automatically.
 
-## 12. Refresh trước hạn và retry request API
+## 12. Proactive refresh and API request retries
 
-Client có thể làm mới trước khi access token hết hạn với một khoảng đệm phù hợp để tránh nhiều request cùng chạm ranh giới thời gian. Khoảng đệm cần dựa trên độ trễ và sai lệch đồng hồ được chấp nhận, không phải một con số tùy ý cho mọi môi trường.
+Clients can refresh slightly before access token expiration with an appropriate buffer to avoid multiple requests hitting the boundary simultaneously. The buffer should reflect latency and acceptable clock skew, not an arbitrary number across all environments.
 
-Điều này giảm cạnh tranh nhưng không thay thế điều phối. Nhiều tab vẫn có thể cùng có bộ hẹn giờ và refresh cùng lúc.
+This reduces contention but does not replace coordination. Multiple tabs can still run timers and refresh concurrently.
 
-Nếu API trả 401, client chỉ nên thử phục hồi theo chính sách có giới hạn và khi nguyên nhân phù hợp. Một token sai audience hoặc issuer không được sửa bằng cách refresh liên tục. API trả 403 do thiếu quyền cũng không phải tín hiệu mặc định để refresh.
+If an API returns 401, the client should attempt recovery only under bounded policies when the cause warrants it. A token with wrong audience or issuer cannot be fixed by refreshing repeatedly. An API returning 403 for insufficient permissions is also not a default signal to refresh.
 
-Sau khi làm mới, việc gửi lại request nghiệp vụ cần xét tính lặp an toàn. Với thao tác tạo đơn, chuyển tiền hoặc thay đổi dữ liệu, dùng cơ chế idempotency và quy tắc ứng dụng thích hợp; không tự động gửi lại vô hạn chỉ vì đã có token mới.
+After refreshing, retrying the business request requires checking idempotency. For order creation, money transfers, or data mutations, use idempotency mechanisms and proper application rules; do not automatically replay endlessly simply because a fresh token arrived.
 
-Lỗi 5xx, 429 hoặc mất kết nối cần cơ chế retry hữu hạn, có backoff và tôn trọng tín hiệu của dịch vụ khi phù hợp. Không biến mọi lỗi làm mới thành “hết phiên” hoặc mọi lỗi hết phiên thành “cứ retry”.
+5xx errors, 429, or connection drops need bounded retries with backoff, respecting service signals where appropriate. Do not turn every refresh error into "session expired" or every expired session into "keep retrying."
 
-## 13. Cây chẩn đoán thực hành
+## 13. Practical diagnostic tree
 
-| Câu hỏi | Nếu có | Nếu không |
+| Question | If yes | If no |
 |---|---|---|
-| Request đến đúng realm/client và mã hóa đúng? | Tiếp tục phân tích vòng đời | Sửa request hoặc nguồn token |
-| Lỗi là client authentication? | Kiểm tra cấu hình xác thực client | Tiếp tục phân loại grant |
-| Phiên đã logout, bị thu hồi hoặc hết giới hạn? | Xử lý đăng nhập lại theo chính sách | Kiểm tra token và cạnh tranh |
-| Có hai request dùng cùng thế hệ refresh token? | Kiểm tra xoay, điều phối và thứ tự ghi | Tìm nguồn token cũ hoặc điều kiện khác |
-| Có response refresh thành công trước lỗi? | Đối chiếu token thế hệ mới và trạng thái đã lưu | Kiểm tra request đầu tiên thất bại |
-| Cookie/kho phiên có trả lại đúng ngữ cảnh? | Tiếp tục theo dấu token | Sửa quản lý phiên hoặc tenant |
-| Có timeout sau khi gửi request? | Xem xét kết quả không chắc chắn | Phân tích lỗi cụ thể được trả về |
-| Chỉ lỗi khi chuyển instance/tab? | Kiểm tra chia sẻ trạng thái và khóa | Đối chiếu timeout và thay đổi gần nhất |
+| Does request hit right realm/client with proper encoding? | Continue lifecycle analysis | Fix request or token source |
+| Is the error client authentication? | Check client auth config | Continue classifying grant |
+| Was session logged out, revoked, or past limit? | Handle re-login per policy | Check tokens and concurrency |
+| Are two requests using the same refresh token generation? | Check rotation, coordination, and write order | Look for stale token source or other conditions |
+| Was there a successful refresh response before the error? | Compare new token generation and saved state | Inspect the first failing request |
+| Does cookie/session store return the right context? | Continue tracing token | Fix session or tenant handling |
+| Did a timeout happen after sending the request? | Consider uncertain outcome handling | Analyze exact returned error |
+| Fails only when switching instances/tabs? | Check state sharing and locking | Compare timeouts and recent changes |
 
-Khi chưa có bằng chứng, không tăng toàn bộ timeout của realm. Việc tăng thời hạn có thể làm triệu chứng ít xuất hiện hơn nhưng tăng cửa sổ lạm dụng và vẫn giữ nguyên lỗi quản lý token.
+Without evidence, do not raise all realm timeouts. Increasing lifetimes can make symptoms rarer while widening abuse windows and leaving token-management bugs intact.
 
-## 14. Ma trận kiểm thử
+## 14. Test matrix
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to confirm |
 |---|---|
-| Access token hết hạn, phiên còn hợp lệ | Refresh thành công, request được tiếp tục theo chính sách |
-| Không hoạt động quá idle timeout | Client xử lý hết phiên rõ ràng, không retry vô hạn |
-| Đạt giới hạn tuổi tối đa khi vẫn hoạt động | Không vượt chính sách bằng refresh liên tục |
-| Logout hoặc thu hồi phiên | Refresh bị xử lý theo trạng thái server và client phản ứng đúng |
-| Gửi refresh token của client khác | Bị từ chối, không tự đổi client để tiếp tục |
-| Dùng lại token cũ khi xoay đang áp dụng | Hành vi khớp chính sách đã chọn |
-| Nhiều API request cùng cần refresh | Được điều phối, không tạo bão refresh |
-| Hai tab hoặc hai instance | Không ghi đè trạng thái mới bằng kết quả cũ |
-| Một lỗi cũ đến sau một thành công mới | Không xóa nhầm thế hệ mới |
-| Mất response hoặc lỗi lưu token mới | Phục hồi hữu hạn hoặc yêu cầu xác thực lại rõ ràng |
-| Token endpoint tạm lỗi/giới hạn lưu lượng | Có backoff phù hợp, không coi ngay là token bị thu hồi |
-| Offline token nếu nằm trong phạm vi | Vòng đời, thu hồi và lưu trữ được kiểm tra riêng |
-| Tenant hoặc tài khoản thay đổi | Không trộn token, khóa hoặc kết quả giữa các ngữ cảnh |
+| Access token expired, session still valid | Refresh succeeds, request proceeds per policy |
+| Inactive past idle timeout | Client handles session expiry cleanly, no infinite retry |
+| Max age reached while still active | Does not bypass policy via continuous refresh |
+| Logout or session revocation | Refresh handled per server state and client reacts properly |
+| Sending refresh token of another client | Rejected, does not switch clients automatically |
+| Reusing old token when rotation is active | Behavior matches chosen policy |
+| Multiple API requests needing refresh concurrently | Coordinated, no refresh storm |
+| Two tabs or two instances | Newer state not overwritten by stale result |
+| Stale error arrives after a newer success | Does not mistakenly delete newer generation |
+| Lost response or failure saving new token | Bounded recovery or clear re-authentication prompt |
+| Temporary token endpoint error/rate limit | Proper backoff, not immediately treated as revoked token |
+| Offline tokens if in scope | Lifecycle, revocation, and storage tested separately |
+| Tenant or account changes | Tokens, keys, or results never mixed across contexts |
 
-Dùng thời gian và môi trường thử nghiệm phù hợp để tái hiện timeout. Không giảm thời hạn phiên toàn bộ sản xuất chỉ để kiểm thử nhanh.
+Use appropriate test durations and environments to reproduce timeouts. Never lower production session lifetimes just to test quickly.
 
-## 15. Tình huống phân tích
+## 15. Analysis scenario
 
-Một ứng dụng có hai instance dùng chung kho phiên. Cấu hình server xoay refresh token. Sau khi access token hết hạn, người dùng mở một trang tạo nhiều request song song.
+An application has two instances sharing a session store. Server config rotates refresh tokens. After the access token expires, a user opens a page that fires multiple parallel requests.
 
-Log cho thấy:
+Logs show:
 
 ```text
-10:00:00 app-a đọc refresh_generation=12
-10:00:00 app-b đọc refresh_generation=12
-10:00:01 app-a refresh thành công, lưu generation=13
-10:00:01 app-b refresh bị từ chối, xóa phiên người dùng
-10:00:02 request tiếp theo bị chuyển đến trang đăng nhập
+10:00:00 app-a reads refresh_generation=12
+10:00:00 app-b reads refresh_generation=12
+10:00:01 app-a refresh succeeds, saves generation=13
+10:00:01 app-b refresh rejected, clears user session
+10:00:02 next request redirected to login page
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao không nên bắt đầu bằng việc tăng SSO Session Max?
-2. Vì sao mutex trong `app-a` không đủ ngăn lỗi?
-3. Cần kiểm tra điều kiện gì trước khi `app-b` xóa trạng thái?
-4. Cách cập nhật có điều kiện theo thế hệ giúp ích thế nào?
-5. Nếu app-a nhận response nhưng không ghi được kho phiên, kết quả có thể ra sao?
-6. Kiểm thử nào chứng minh giải pháp hoạt động khi response đến đảo thứ tự?
+1. Why should you not start by increasing SSO Session Max?
+2. Why is an in-process mutex inside `app-a` insufficient to prevent the bug?
+3. What condition must be checked before `app-b` clears state?
+4. How does generation-conditional updating help?
+5. If app-a receives the response but fails to write to the session store, what can happen?
+6. Which test proves the fix works when responses arrive out of order?
 
-Một phương án hợp lý là điều phối làm mới theo phiên/client trên phạm vi tất cả instance, đọc lại trạng thái sau khi có quyền làm mới và lưu kết quả với kiểm soát thế hệ. Khi lỗi cũ quay về, ứng dụng kiểm tra xem trạng thái đã tiến sang thế hệ mới chưa trước khi yêu cầu đăng nhập lại.
+A sound design coordinates refreshes per session/client across all instances, reloads state after acquiring refresh ownership, and persists results with generation control. When a stale error returns, the application checks whether state has already advanced to a newer generation before demanding re-login.
 
-## 16. Nguyên tắc ghi nhớ
+## 16. Key principle to remember
 
-Refresh token chỉ còn hữu ích khi cả credential, client, phiên và chính sách sử dụng vẫn hợp lệ. Access token hết hạn, phiên hết hạn và token cũ bị dùng lại là những nguyên nhân khác nhau cần dấu vết khác nhau.
+A refresh token remains useful only while credentials, client, session, and usage policies all remain valid. Expired access tokens, expired sessions, and reused old tokens are distinct causes requiring distinct traces.
 
-Hãy giữ một nguồn trạng thái nhất quán, cập nhật token mới đúng cách, điều phối các lần refresh và xử lý lỗi theo thế hệ. Khi không thể làm mới an toàn, kết thúc phục hồi có giới hạn và yêu cầu xác thực lại rõ ràng; không dùng retry hoặc kéo dài timeout để che lỗi quản lý phiên.
+Maintain one consistent source of state, persist new tokens properly, coordinate refreshes, and handle errors by generation. When safe refresh is impossible, terminate recovery within bounds and explicitly prompt re-authentication; never use retries or extended timeouts to mask session-management bugs.

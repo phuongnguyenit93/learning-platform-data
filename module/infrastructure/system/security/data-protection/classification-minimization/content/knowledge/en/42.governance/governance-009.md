@@ -1,62 +1,62 @@
-# Training and awareness — Đào tạo và nâng cao nhận thức về phân loại, tối thiểu hóa và bảo vệ dữ liệu
+# Training and awareness — Building practical capability in data classification, minimization, and protection
 
-## 1. Training and awareness là gì?
+## 1. What Is Training and Awareness?
 
-**Training and awareness** trong quản trị bảo vệ dữ liệu là chương trình giúp nhân sự và các bên liên quan **nhận biết dữ liệu cần bảo vệ, hiểu trách nhiệm theo vai trò, ra quyết định đúng trong công việc, thực hành các kiểm soát cần thiết và biết cách phản hồi khi phát hiện rủi ro**. Đào tạo không chỉ truyền đạt chính sách mà phải tạo thành **năng lực và thói quen có thể quan sát, thực hành, đánh giá và cải tiến**.
+**Training and awareness** in data protection governance is a program enabling staff and stakeholders to **recognize data needing protection, understand role-specific responsibilities, make sound daily decisions, apply required safeguards, and escalate appropriately upon spotting risk**. Effective training does more than broadcast policy—it builds **observable capabilities and habits that can be practiced, evaluated, and improved**.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chủ đề này liên kết toàn bộ vòng đời: **kiểm kê → phân loại → gắn nhãn → xác định mục đích → giới hạn thu thập/xử lý → masking → chia sẻ đúng phạm vi → retention/deletion → bảo vệ logs, backups, dữ liệu thử nghiệm → giám sát và cải tiến**.
+Within module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, this topic connects the entire data lifecycle: **inventory → classification → labeling → purpose definition → collection/processing limitation → masking → scoped sharing → retention/deletion → securing logs, backups, and test data → monitoring and continuous improvement**.
 
-Một email nhắc nhân viên "hãy giữ bí mật dữ liệu" có thể không giúp họ biết **có nên tải toàn bộ bảng khách hàng về laptop**, **có được đưa ảnh chụp ticket vào chatbot công cộng**, hay **xử lý thế nào khi vendor yêu cầu thêm trường thông tin không cần thiết**. Chương trình tốt phải biến những tình huống này thành quyết định cụ thể, có nguồn chính sách, ví dụ và đường hỗ trợ.
+Sending a memo telling employees “keep data confidential” does not clarify **whether to download a full customer table onto a laptop**, **whether to paste a support screenshot into a public chatbot**, or **what to do when a vendor asks for unnecessary extra fields**. A strong program turns those moments into concrete decisions backed by authoritative policies, clear examples, and support channels.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **awareness**, **training**, **skills assessment** và **behavior change**.
-2. Lập bản đồ đối tượng học theo vai trò và mức tiếp xúc dữ liệu.
-3. Thiết kế năng lực về classification, data inventory, purpose limitation, minimization và retention.
-4. Đặt quyết định đúng vào các luồng vận hành: SaaS, CRM, BI, export, API, CI, support, logs, backup và AI.
-5. Xây curriculum, microlearning, onboarding, reinforcement và learning-in-the-flow.
-6. Tạo simulations và bài tập bằng **dữ liệu tổng hợp**, không đưa dữ liệu thật vào hệ thống học tập.
-7. Đo hiểu biết và hành vi theo **tiêu chí chính sách**, không suy tuân thủ chỉ từ attendance.
-8. Thiết kế reporting/feedback không biến nhận thức bảo mật thành giám sát nhân viên xâm lấn.
-9. Xây governance RACI, learning records, policy versioning, review và exception.
-10. Đề xuất chương trình đào tạo liên tục gắn với thay đổi chính sách, công nghệ, sự cố và role transition.
+1. Distinguish **awareness**, **training**, **skills assessment**, and **behavior change**.
+2. Map target audiences by role and actual data exposure.
+3. Build competencies in classification, data inventory, purpose limitation, minimization, and retention.
+4. Embed sound decisions into live workflows: SaaS, CRM, BI, exports, APIs, CI, support, logs, backups, and AI.
+5. Structure curricula spanning microlearning, onboarding, reinforcement, and learning-in-the-flow-of-work.
+6. Design simulations and exercises using **synthetic data**, keeping live production data out of learning platforms.
+7. Measure understanding and behavior against **policy criteria**, avoiding equating attendance with compliance.
+8. Design reporting and feedback without turning security awareness into intrusive employee surveillance.
+9. Establish governance RACI, learning records, policy versioning, review cadences, and exception handling.
+10. Sustain continuous training tied to policy updates, technology shifts, incidents, and role transitions.
 
-### 1.2. Điều chương trình không thể tự bảo đảm
+### 1.2. What Training Cannot Guarantee on Its Own
 
-- Hoàn thành học phần không chứng minh người học sẽ không mắc sai lầm.
-- Điểm trắc nghiệm cao không thay thế **technical controls** ở API, database, storage, DLP hay access management.
-- Số incident được báo cáo tăng sau đào tạo có thể là **nhận thức và khả năng phát hiện tốt hơn**, không nhất thiết dữ liệu kém an toàn hơn.
-- "Không báo cáo sự cố" không có nghĩa không có rò rỉ.
-- Một tài liệu chính sách đã đăng lên intranet không đủ chứng minh người cần đọc đã hiểu và biết thực hiện.
+- Completing a course does not guarantee learners will never make mistakes.
+- High quiz scores never replace **technical controls** at APIs, databases, object stores, DLP, or IAM.
+- Rising incident reports post-training can signal **stronger awareness and detection**, not necessarily worse security.
+- “Zero reported incidents” does not prove zero leaks.
+- Posting a policy PDF on an intranet does not prove intended audiences read, understood, or can apply it.
 
-### 1.3. Kết quả đúng phải gắn với công việc
+### 1.3. Target Outcomes Must Bind to Real Work
 
-Ví dụ: sau buổi học, nhân viên hỗ trợ biết không nên upload nguyên ticket chứa phone/email vào công cụ AI ngoài contract; thay vào đó sử dụng mẫu đã loại identifiers hoặc kênh được duyệt, và biết báo cho ai nếu đã gửi nhầm. Developer biết không dùng production DB dump làm fixture; analyst biết khi nào phải giảm mức chi tiết BI; quản trị viên biết kiểm scope/backups trước khi xóa.
+For instance, post-training a support agent knows never to upload raw tickets containing phones or emails into an unapproved AI tool—using approved identifier-stripped workflows or vetted channels instead, and knowing whom to alert if sent by mistake. Developers stop cloning production DB dumps as fixtures; analysts aggregate BI grain when row-level detail is unneeded; admins verify scopes and holds before deleting backups.
 
-## 2. Vì sao đào tạo là một kiểm soát governance thiết yếu?
+## 2. Why Training Is an Essential Governance Control
 
-### 2.1. Con người quyết định những việc technical controls không hiểu hết
+### 2.1. Humans Make Judgments Technical Controls Cannot Infer Alone
 
-Công nghệ có thể chặn upload lên external domain hoặc áp masking mặc định. Nhưng **mục đích kinh doanh**, **tính cần thiết của một field**, **ngoại lệ giữ dữ liệu**, **recipient đã được duyệt** và **cách trao đổi với khách hàng/đối tác** thường đòi hỏi phán đoán, ownership và quy trình liên phòng ban.
+Tooling can block uploads to unapproved domains or enforce default masking. Yet **business purpose**, **field necessity**, **retention exceptions**, **approved recipients**, and **customer/partner communications** demand human judgment, ownership, and cross-functional coordination.
 
-### 2.2. Các sai lầm thực tế thường bắt đầu từ một quyết định nhỏ
+### 2.2. Real Breaches Often Begin with One Small Routine Choice
 
-| Quyết định | Lý do người dùng thường đưa ra | Rủi ro |
+| Decision | Common user rationale | Resulting risk |
 |---|---|---|
-| Copy toàn bộ khách hàng sang Excel | "Xử lý nhanh vài trường hợp" | Tạo bản sao không cần, khó xóa |
-| Share folder bằng anyone-link | "Đỡ phải cấp quyền từng người" | Audience vượt phạm vi |
-| Đưa ticket vào chatbot cá nhân | "Tóm tắt cho nhanh" | Recipient/retention không rõ |
-| Commit `.env` hoặc SQL dump vào repo | "Chỉ để chạy test" | Secrets/PII ở history và artifacts |
-| Log nguyên request/response | "Dễ debug" | SIEM/APM giữ raw data |
-| Export report với group 1 người | "Chỉ thống kê tổng" | Suy luận/re-identification |
-| Xóa backup để giảm chi phí | "Data cũ không còn dùng" | Phá DR/hold hoặc retention nghĩa vụ |
-| Gửi full profile cho vendor | "Họ cần tích hợp" | Purpose/recipient minimization bị bỏ qua |
-| Đánh dấu incident resolved khi API trả 202 | "Đã gửi yêu cầu xóa" | Chưa có xác nhận thực hiện |
-| Coi masked identifier là anonymous | "Không còn tên khách" | Linkability và disclosure |
+| Copy full customer list to Excel | “Quickly handle a few cases” | Uncontrolled extra copy, hard to purge |
+| Share folder via anyone-link | “Saves managing individual invites” | Audience exceeds authorized scope |
+| Paste ticket into personal chatbot | “Quick summary” | Unvetted recipient and unknown retention |
+| Commit `.env` or SQL dump to Git | “Just to run local tests” | Secrets/PII trapped in history and artifacts |
+| Log full HTTP request/response | “Easier debugging” | SIEM/APM hoards raw payloads |
+| Export report containing 1-person cohort | “Just summary stats” | Inference and re-identification |
+| Delete backups to cut storage cost | “Old unused data” | Breaks DR, holds, or statutory retention |
+| Send full profile to vendor | “They need it to integrate” | Skips purpose and recipient minimization |
+| Close incident when API returns 202 | “Deletion request sent” | Lacks verification across copies |
+| Call masked IDs “anonymous” | “Customer names are hidden” | Linkability and disclosure risk |
 
-### 2.3. Awareness là thành phần của defense-in-depth
+### 2.3. Awareness Is One Layer in Defense-in-Depth
 
 ~~~mermaid
 flowchart TD
@@ -71,161 +71,161 @@ flowchart TD
   G --> D
 ~~~
 
-Không dùng đào tạo để bù cho một hệ thống mặc định mở quyền public hoặc cho support role đọc raw database. **Thiết kế an toàn mặc định** giảm việc bắt người dùng nhớ hàng chục quy tắc; đào tạo giúp họ dùng kiểm soát đúng cách và nhận biết trường hợp cần review.
+Never rely on training to excuse systems defaulting to public shares or granting support roles raw database access. **Secure-by-default design** reduces the burden on human memory; training equips staff to operate controls properly and recognize when reviews are needed.
 
-### 2.4. Tập trung hành vi thay vì khẩu hiệu
+### 2.4. Anchor Guidance in Concrete Behavior Over Slogans
 
-Một thông điệp "không chia sẻ dữ liệu mật" quá trừu tượng. Thay bằng: "Trước khi gửi export, chọn **mục đích, bên nhận đã duyệt, dữ liệu tối thiểu, thời hạn, kênh bảo vệ**; nếu thiếu một mục, dừng và yêu cầu review." Một decision card như vậy có thể đặt ngay trong export workflow.
+“Don't share confidential data” is too abstract. Replace it with: “Before exporting, verify **purpose, approved recipient, minimal fields, expiry, and protected channel**; if anything is missing, stop and request review.” Place that decision card directly inside the export UI.
 
-## 3. Phân biệt awareness, training, practice và assurance
+## 3. Separating Awareness, Training, Practice, and Assurance
 
-| Thành phần | Mục tiêu | Ví dụ | Bằng chứng phù hợp |
+| Element | Objective | Example | Fitting evidence |
 |---|---|---|---|
-| **Awareness** | Nhận biết rủi ro và kênh hỗ trợ | Infographic về anyone-link | Recall/recognition ngắn |
-| **Training** | Hiểu policy và có thể giải thích | Module về data classification | Scenario-based assessment |
-| **Practice** | Thực hiện thao tác đúng | Chọn masked export | Sandbox task outcome |
-| **Coaching** | Điều chỉnh sai lầm theo ngữ cảnh | Review một gần-sự-cố | Feedback và action plan |
-| **Simulation** | Tập ứng phó không làm lộ thật | Phát hiện link public synthetic | Decision sequence/evidence |
-| **Performance support** | Hỗ trợ tại thời điểm làm việc | UI hint về recipient scope | Workflow completion an toàn |
-| **Control assurance** | Chứng minh chính sách được thực thi | Test API masking/DB RLS | Technical test evidence |
-| **Behavioral measurement** | Đánh giá thay đổi thực tế | Tỷ lệ exports đúng scope | Aggregate, normalized metrics |
-| **Governance review** | Quản lý ownership/hiệu lực | Review curriculum sau policy change | Versioned approvals và gap closure |
+| **Awareness** | Recognize risk and support channels | Infographic on anyone-links | Brief recall / recognition check |
+| **Training** | Understand policy and explain rationale | Data classification module | Scenario-based assessment |
+| **Practice** | Execute proper workflows | Selecting masked exports | Sandbox exercise outcome |
+| **Coaching** | Correct contextual mistakes | Reviewing a near miss | Action plan and feedback |
+| **Simulation** | Practice response safely | Spotting synthetic public links | Decision sequence and evidence |
+| **Performance support** | Assist right at work moments | UI hint on recipient scope | Safe workflow completion |
+| **Control assurance** | Prove policy enforcement | Testing API masking / DB RLS | Technical test evidence |
+| **Behavioral measurement** | Track live workflow change | Ratio of scoped approved exports | Aggregate normalized metrics |
+| **Governance review** | Manage owners and currency | Updating modules post policy edit | Versioned approvals and closure |
 
-### 3.1. Không dùng một quiz làm mọi thứ
+### 3.1. Do Not Rely on One Multiple-Choice Quiz for Everything
 
-Một câu hỏi "Dữ liệu Confidential có được gửi public không?" chỉ đo khả năng ghi nhớ. Một bài thực hành yêu cầu chọn trường tối thiểu, kiểm bên nhận và xác minh quyền hiệu lực sẽ đo năng lực gần công việc hơn.
+Asking “Can Confidential data be shared publicly?” measures rote memory. Asking learners to trim unnecessary fields, verify a recipient contract, and check effective permissions tests job-ready competence.
 
-### 3.2. Không biến simulation thành bẫy làm nhục
+### 3.2. Never Turn Simulations into Public Shaming
 
-Một chương trình giả lập nên có **mục tiêu học tập, phạm vi, dữ liệu synthetic, mức rủi ro được kiểm soát và feedback tôn trọng người học**. Không công khai tên người "thất bại" trên bảng xếp hạng. Những trường hợp cố tình vi phạm chính sách thật là một quy trình khác, cần evidence và due process phù hợp.
+Simulations need **clear learning goals, bounded scope, synthetic fixtures, controlled risk, and respectful feedback**. Never post “wall-of-shame” failure leaderboards. Deliberate policy violations follow separate HR/incident processes backed by proper evidence and due process.
 
-### 3.3. Học và dùng an toàn là hai quyết định độc lập
+### 3.3. Competency and Access Authorization Remain Independent Gates
 
-Hệ thống có thể yêu cầu completion certificate trước cấp privileged data-export role. Nhưng **certificate** không thay authorization, approval cho từng export, DLP hoặc retention. Test vẫn phải chứng minh role đó chỉ truy cập những records được phép.
+A system may require course completion prior to granting privileged export roles. Yet **completion certificates** never substitute for authorization, per-export approval, DLP, or retention controls—technical tests must still enforce row and column boundaries.
 
-## 4. Chuẩn hóa ngôn ngữ để tránh hiểu sai
+## 4. Standardizing Vocabulary to Prevent Misinterpretation
 
-Đào tạo nên dùng cùng thuật ngữ với policy và giao diện kỹ thuật, nhưng diễn giải theo ngôn ngữ người dùng.
+Training should share the exact terminology used across policies and UIs, translated into clear everyday guidance.
 
-| Thuật ngữ | Cách giải thích ngắn | Cạm bẫy cần nói rõ |
+| Term | Brief explanation | Trap to address explicitly |
 |---|---|---|
-| Data asset | Dữ liệu/biểu diễn có owner và mục đích | Không chỉ bảng DB |
-| Classification | Mức bảo vệ cần thiết | Tên file không quyết định nhãn |
-| Label | Metadata để truyền và thực thi classification | Label sai vẫn gây rủi ro |
-| Purpose | Vì sao được xử lý dữ liệu | "Để tiện" không đủ là purpose |
-| Recipient | Ai hoặc hệ nào nhận dữ liệu | SaaS/AI/processor cũng là recipient |
-| Data minimization | Chỉ giữ/truyền mức thật cần | Không phải "lấy hết rồi che" |
-| Masking | Che một phần/toàn bộ khi phục vụ | Dấu `****` không tự anonymous |
-| Redaction | Loại nội dung nhạy cảm | Hộp đen đè PDF có thể giữ text bên dưới |
-| Pseudonymization | Dùng mã thay định danh trực tiếp | Có thể liên kết và truy hồi |
-| Aggregation | Tóm tắt theo nhóm | Nhóm nhỏ vẫn có thể suy ra cá nhân |
-| Retention | Giữ dữ liệu trong phạm vi có căn cứ | Không phải giữ vô hạn |
-| Deletion | Xử lý/xóa theo scope/semantics | API accepted không bằng mọi copies erased |
-| Backup | Bản phục hồi dữ liệu | Không phải nơi dùng phân tích tự do |
-| Legal hold | Nghĩa vụ tạm giữ theo thẩm quyền | Không cho phép chia sẻ rộng |
-| DLP | Phát hiện/ngăn chuyển dữ liệu sai policy | Alert không luôn là breach |
-| Public sharing | Audience có thể vượt ngoài nhóm được duyệt | Anyone-link khác named users |
-| Incident | Trường hợp cần phản ứng theo quy trình | Attempt bị chặn không tự là exfiltration |
-| Data subject | Người liên quan tới dữ liệu cá nhân | Cần hạn lộ identity khi hỗ trợ |
-| Audit evidence | Bằng chứng metadata/decision | Không phải sao raw file vào SIEM |
+| Data asset | Data or representation with owner and purpose | Not limited to database tables |
+| Classification | Required protection tier | Filenames never determine labels |
+| Label | Metadata propagating and enforcing tier | Stale/wrong labels still leak data |
+| Purpose | Validated reason to process data | “Convenience” is not a purpose |
+| Recipient | Person or system receiving data | SaaS, AI tools, and processors count too |
+| Data minimization | Collecting/sending strictly what is needed | Not “collect everything then mask later” |
+| Masking | Hiding part or all of a value on output | `****` does not make data anonymous |
+| Redaction | Permanently stripping sensitive content | Black PDF boxes can leave text underneath |
+| Pseudonymization | Replacing direct IDs with codes | Remains linkable and re-identifiable |
+| Aggregation | Summarizing across groups | Small cohorts risk individual inference |
+| Retention | Keeping data strictly within valid basis | Never infinite storage |
+| Deletion | Disposing/purging per scope and semantics | API accepted != every copy erased |
+| Backup | Disaster recovery archive | Not a free-for-all analytics sandbox |
+| Legal hold | Authorized preservation lock | Never authorizes broad operational sharing |
+| DLP | Inspecting/blocking improper transfers | Alert counts do not automatically equal breaches |
+| Public sharing | Audience extends past approved groups | Anyone-links differ from named users |
+| Incident | Event needing formal triage/containment | Blocked attempts are not exfiltration |
+| Data subject | Individual whose personal data is processed | Limit unnecessary identity exposure |
+| Audit evidence | Metadata and decision proof | Never dump raw customer files into SIEM |
 
-### 4.1. Hình thành từ điển có version
+### 4.1. Maintain Versioned Glossaries
 
-Khi tổ chức đổi tên nhãn `Restricted` sang một taxonomy khác, training content, LMS quizzes, UI labels, DLP policies và incident runbooks phải cùng được rà soát. Không để nhân viên học một taxonomy nhưng công cụ dùng taxonomy khác.
+When revising label names (e.g., renaming `Restricted`), update training slides, LMS quizzes, UI tooltips, DLP rules, and runbooks together so staff never learn one taxonomy while using another.
 
-### 4.2. Tránh giả định mọi quốc gia/hợp đồng giống nhau
+### 4.2. Avoid Assuming Identical Legal Rules Across Regions and Contracts
 
-Training có thể giới thiệu principles như purpose limitation, minimization và lawful handling, nhưng **căn cứ pháp lý, retention dates, notification obligations, quyền chủ thể và trách nhiệm controller/processor** phụ thuộc bối cảnh pháp lý/hợp đồng. Học phần phải dẫn tới chính sách nội bộ được phê duyệt thay vì đưa một số ngày/giờ chung như luật áp dụng khắp nơi.
+Courses can teach shared principles like purpose limitation, minimization, and careful handling, yet **lawful bases, retention clocks, breach notification windows, subject rights, and controller/processor duties** vary by jurisdiction and contract. Point staff to approved internal policies rather than inventing one universal day count as global law.
 
-## 5. Phân đoạn người học: role-based competency matrix
+## 5. Segmenting Learners: Role-Based Competency Matrix
 
-Không ai cần cùng mức chi tiết; càng nhiều data access/authority, mức độ thực hành càng cao.
+Not everyone needs identical depth; higher data exposure and authority demand deeper hands-on validation.
 
-### 5.1. Ma trận vai trò và năng lực
+### 5.1. Role-to-Competency Matrix
 
-| Nhóm | Cần nhận biết | Cần thực hành | Độ ưu tiên |
+| Audience | What they must recognize | What they must practice | Priority |
 |---|---|---|---|
-| Tất cả nhân sự | Nhãn, sharing, reporting channel, AI rules | Phân biệt link restricted/public, báo nhầm | Cơ bản |
-| Customer support | Ticket PII, assigned-case access, external vendors | Masked view, scoped export, redacted support request | Cao |
-| Sales/marketing | Consent/purpose, CRM, segments, mailing lists | Tránh bulk export, giới hạn fields/recipients | Cao |
-| Finance | Transaction records, reports và retention | Aggregate thay raw, access control, restricted files | Cao |
-| Product/UX | Privacy by design, form fields, defaults | Viết data necessity checklist | Cao |
-| Developer | API/DB authz, masking, logging, test data | Field projection, RLS, contract/negative tests | Cao |
-| QA/test | Synthetic fixtures, screenshots/HAR, CI artifacts | Không dùng production dumps, cleanup test copies | Cao |
-| Data/BI/ML | Linkability, cohort sizes, training/feature data | Aggregation, dataset access và purpose review | Cao |
-| Platform/SRE | IAM, backups, object/version retention, telemetry | Access/restore/deletion gates, log sanitization | Cao |
-| Security/SOC | DLP, incidents, evidence, severity | Scope impact, containment, vendor/copy follow-up | Cao |
-| Procurement/vendor team | DPA, subprocessors, external recipient inventory | Data transfer approval, deletion confirmation | Cao |
-| HR/people managers | Employee records, training records, privacy | Fair/access-limited reporting, permission review | Theo scope |
-| Management/approvers | Risk acceptance, resourcing, accountability | Review exception, stop unsafe sharing | Cao |
-| Contractors | Sử dụng hệ được cấp, data purpose/retention | Chia sẻ đúng recipient, trả/xóa khi offboard | Theo contract |
+| All staff | Labels, sharing bounds, reporting channels, AI rules | Spot restricted vs. public links; report mistakes | Baseline |
+| Customer support | Ticket PII, assigned-case access, external vendors | Masked views, scoped exports, redacted support asks | High |
+| Sales / marketing | Consent/purposes, CRM lists, segments | Avoid bulk dumps; cap fields and recipients | High |
+| Finance | Transaction records, reports, retention clocks | Use aggregates over raw; guard restricted files | High |
+| Product / UX | Privacy by design, form fields, safe defaults | Author field-necessity checklists | High |
+| Developers | API/DB authz, masking, logging, test fixtures | Projections, RLS, contract/negative tests | High |
+| QA / testers | Synthetic data, screenshots/HARs, CI bundles | Avoid prod clones; purge test copies cleanly | High |
+| Data / BI / ML | Linkability, cohort minimums, training inputs | Aggregation, scoped access, purpose reviews | High |
+| Platform / SRE | IAM, backups, object versions, telemetry | Access/restore/deletion gates, log scrubbing | High |
+| Security / SOC | DLP triage, incidents, evidence hygiene, severity | Scope impact, containment, vendor follow-ups | High |
+| Procurement / vendor | DPAs, subprocessors, external inventories | Transfer sign-offs, deletion confirmations | High |
+| HR / managers | Staff records, learning records, privacy | Aggregate reporting, fair access reviews | Per scope |
+| Leadership / approvers | Risk appetite, resourcing, accountability | Scrutinize exceptions; block unsafe flows | High |
+| Contractors | Permitted workspaces, purpose, retention | Scoped sharing, return/purge at offboarding | Per contract |
 
-### 5.2. Phân quyền thực tế quan trọng hơn chức danh
+### 5.2. Live Data Entitlements Matter More Than Job Titles
 
-Một nhân viên support không có access production cần curriculum khác người vận hành support export. Developer có quyền cấp IAM hoặc chạy database migration cần chuyên đề sâu hơn developer chỉ sửa UI. Dùng **role + actual data access + workflow**, không chỉ tên phòng ban.
+Support staff lacking export privileges need different depth than bulk export operators. Developers holding IAM or DB migration powers need stricter training than UI-only frontend peers. Assign paths via **role + actual data access + workflow**, not org-chart labels alone.
 
-### 5.3. Học theo thay đổi vai trò
+### 5.3. Trigger Training on Role Changes
 
-Khi người học chuyển từ BA sang data engineer, hoặc được giao quyền xuất dữ liệu, cần kiểm **new privileges và required competencies** trước khi enable access. Thu hồi quyền khi role thay đổi là kỹ thuật bắt buộc riêng, không chờ khóa học hết hạn.
+When someone moves from business analyst to data engineer or requests bulk-export rights, check **new entitlements and prerequisite competencies** prior to activation. Revoking stale privileges on departure stays a separate mandatory IAM control—never wait for course expiries.
 
-### 5.4. Cần đối xử với nhà thầu như một trust boundary
+### 5.4. Treat Contractors as an Explicit Trust Boundary
 
-External staff được cấp quyền vào workspace phải biết classification, approved channels và xử lý copies/offboarding. Bằng chứng học có thể do đối tác tự cung cấp theo hợp đồng, nhưng tổ chức phải kiểm **thời hạn, scope và mức phù hợp**; không tự coi một chứng chỉ marketing của vendor đủ cho mọi quyền truy cập.
+External workers granted workspace access must learn labels, vetted channels, and offboarding copy rules. Contractual vendor-provided attestations still require internal checks for **currency, scope, and fit**—never accepting generic marketing certificates as authorization.
 
-## 6. Xác định learning outcomes từ hành vi có thể kiểm chứng
+## 6. Defining Measurable Outcomes from Observable Behavior
 
-### 6.1. Viết outcome theo mô hình điều kiện–hành động–kết quả
+### 6.1. Write Outcomes as Condition–Action–Result
 
-Thay vì "hiểu nguyên tắc tối thiểu hóa", viết:
+Instead of “understands data minimization”, state:
 
-> Khi được yêu cầu gửi danh sách khách cho vendor, người học xác định data categories, purpose, allowed recipient, row/field scope, retention và kênh chuyển; nếu thiếu approval, dừng export và chuyển yêu cầu tới owner.
+> When asked to share a customer list with a vendor, the learner verifies data categories, purpose, approved recipient, row/field scope, retention, and protected transport; if any approval is missing, they halt export and route to the data owner.
 
-### 6.2. Bảng chuyển mục tiêu thành bài kiểm tra
+### 6.2. Mapping Objectives to Practical Assessments
 
-| Chủ đề | Năng lực cụ thể | Bài kiểm tra |
+| Topic | Specific capability | Assessment task |
 |---|---|---|
-| Inventory | Xác định source, derivatives, owner | Điền data map từ sơ đồ hệ |
-| Classification | Gắn nhãn theo data content/lineage | Chọn nhãn cho 8 assets giả lập |
-| Purpose | Phân biệt purpose hợp lệ và purpose creep | Chọn response với yêu cầu thứ cấp |
-| Collection minimization | Loại fields không cần trước lưu | Thiết kế API/form schema tối thiểu |
-| Access minimization | Chọn row/column permissions | Phân quyền A/B tenant và support assignment |
-| Masking | Tránh lộ raw ở alternate channels | Kiểm API/log/CSV fixture |
-| Retention | Xác định khi hết mục đích và exceptions | Lập disposition timeline |
-| Deletion | Phân biệt request/ack/verified | Đọc vendor receipt giả lập |
-| Backups | Nhận biết restore và hold | Giải thích restore gate |
-| Testing | Không dùng customer dump làm fixture | Tạo synthetic test dataset |
-| Logging | Đặt metadata thay raw contact | Sửa sample log payload |
-| Sharing | Phân biệt anyone-link/external invite | Cấu hình folder sandbox |
-| AI | Chọn approved tool và safe prompt | Redact prompt/metadata scope |
-| Incident response | Nhận diện và báo sớm | Tabletop report bằng template |
+| Inventory | Trace sources, derived copies, owners | Populate a data map from a system diagram |
+| Classification | Tag based on content and lineage | Label 8 synthetic assets accurately |
+| Purpose | Separate valid use from purpose creep | Respond to a secondary-use request |
+| Collection minimization | Drop unneeded inputs before capture | Design a minimal API/form schema |
+| Access minimization | Constrain rows and columns | Configure tenant A/B and assigned support rules |
+| Masking | Stop leaks across alternate paths | Inspect API, log, and CSV outputs |
+| Retention | Determine expiry and exceptions | Build a disposition timeline |
+| Deletion | Separate request, ACK, and verified | Interpret a mock vendor receipt |
+| Backups | Understand restores and holds | Explain pre-reopen restore gates |
+| Testing | Keep customer dumps out of QA | Construct synthetic fixtures |
+| Logging | Emit metadata instead of raw values | Patch a leaky sample log call |
+| Sharing | Contrast anyone-link vs. named invites | Configure sandbox folder permissions |
+| AI | Select vetted tools and clean prompts | Sanitize prompt and context scopes |
+| Incident response | Spot early and escalate cleanly | Complete a template tabletop report |
 
-### 6.3. Đặt tiêu chí chấm rõ
+### 6.3. Set Clear Grading Rubrics
 
-Một bài thực hành có thể đánh giá **sự đúng của mục đích, fields/rows, recipients, permissions, retention, audit và escalation**, mỗi trục có required condition. Không chỉ chấm "hoàn thành trước 5 phút" — có thể khuyến khích bấm nhanh nhưng sai.
+Evaluate practical tasks across **valid purpose, field/row bounds, recipient checks, permissions, retention, auditing, and escalation**, enforcing pass criteria on critical controls—never rewarding speed over accuracy.
 
-### 6.4. Đánh giá kiến thức tại thời điểm làm việc
+### 6.4. Reinforce at Point of Need
 
-Một người có thể trả lời quiz đúng hôm nay nhưng quên sáu tháng sau. Cần **spaced reinforcement, context reminders và scenario assessments** khi policy/role thay đổi. Coi re-training là cơ hội cải tiến workflow, không mặc định lỗi cá nhân.
+Quiz mastery today fades within six months. Sustain **spaced reinforcement, contextual nudges, and scenario checks** whenever roles or rules shift—viewing retraining as workflow tuning rather than blaming individuals.
 
-## 7. Curriculum có lớp cơ bản, chuyên sâu và just-in-time
+## 7. Tiered Curriculum: Foundation, Role-Specific, and Just-in-Time
 
-### 7.1. Cấu trúc chương trình minh họa
+### 7.1. Illustrative Program Architecture
 
-| Tầng | Người học | Định dạng | Đầu ra |
+| Tier | Audience | Format | Output |
 |---|---|---|---|
-| Foundation | Tất cả nhân sự/contractors | Microlearning + scenarios | Nhận biết label, sharing, reporting |
-| Role-based | Support, finance, product, QA, developers | Workshop/sandbox | Task làm đúng |
-| Privileged/data-sensitive | DBA, SRE, data engineers, approvers | Hands-on controls, tabletop | Quản lý quyền, retention, incident |
-| Just-in-time | Ai đang export/share/reveal | Inline policy/decision cards | Quyết định tại thời điểm rủi ro |
-| Change-triggered | Teams sau policy/tool/vendor update | Focused release learning | Hiểu hành vi thay đổi |
-| Incident-derived | Teams liên quan đến root cause | Targeted remediation workshop | Ngăn tái diễn |
-| Leadership | Owners/approvers | Decision simulation | Risk acceptance và accountability |
+| Foundation | All staff and contractors | Microlearning + scenarios | Label, sharing, and reporting basics |
+| Role-based | Support, finance, product, QA, devs | Workshops / sandboxes | Job-specific safe execution |
+| Privileged / sensitive | DBAs, SREs, data engineers, approvers | Hands-on controls, tabletops | Privilege, retention, incident rigor |
+| Just-in-time | Anyone exporting, sharing, revealing | Inline policy / decision cards | Accurate point-of-risk choices |
+| Change-triggered | Teams impacted by tool/vendor/rule updates | Focused delta briefings | Aligned updated behaviors |
+| Incident-derived | Teams near root causes | Targeted remediation workshops | Prevented repeat defects |
+| Leadership | Owners and approvers | Decision simulations | Disciplined risk acceptance and accountability |
 
-### 7.2. Không đặt lịch cố định mà bỏ qua rủi ro
+### 7.2. Never Let Fixed Schedules Ignore Dynamic Risks
 
-Một onboarding module có thể bắt buộc trước cấp truy cập, trong khi một AI vendor mới phải kích hoạt cập nhật ngay. Tần suất refresher dựa **risk policy, change cadence, incident patterns và contract**, không coi một chu kỳ chung là đảm bảo đủ.
+Onboarding completes prior to sensitive access, while adding a new AI vendor fires immediate targeted updates. Base refreshers on **risk policies, churn, incident trends, and contracts** rather than trusting one static annual calendar alone.
 
-### 7.3. Learning path theo prerequisite
+### 7.3. Prerequisite-Driven Learning Path
 
 ~~~mermaid
 flowchart TD
@@ -239,13 +239,13 @@ flowchart TD
   H --> F
 ~~~
 
-### 7.4. Không bắt mọi người học SQL
+### 7.4. Never Force Everyone to Learn SQL
 
-Người xử lý tickets cần nhận biết field nào phải che, và cách dùng export approvals; DBA/developer cần kiểm SQL views, RLS, logging/masking tests; data stewards cần policy registry và retention. Chuẩn đầu ra phù hợp quyền hạn và công việc, tránh biến awareness thành kỳ thi thuật ngữ kỹ thuật.
+Support staff learn which fields require masking and how export approvals work; DBAs/devs inspect SQL views, RLS, and log/masking tests; stewards master policy catalogs and retention. Match outcomes strictly to real responsibilities.
 
-## 8. Onboarding và xác nhận năng lực trước khi cấp quyền
+## 8. Onboarding and Competency Checks Prior to Access
 
-### 8.1. Một onboarding flow có kiểm soát
+### 8.1. Controlled Onboarding Flow
 
 ~~~text
 New joiner / contractor / role change
@@ -259,55 +259,54 @@ New joiner / contractor / role change
   -> revoke/adjust access on role exit/offboarding
 ~~~
 
-Đào tạo là **điều kiện bổ trợ**, không thay identity verification, authentication, authorization hoặc monitoring. IAM grant phải được quyết định theo nhu cầu công việc/owner approval, không mặc định người qua quiz được xem mọi data.
+Training serves as an **enabling prerequisite**, never replacing identity verification, authentication, authorization, or monitoring. IAM grants hinge on job need and owner sign-off—passing a quiz never unlocks all company data.
 
-### 8.2. Enrollment theo vai trò chứ không broadcast vô hạn
+### 8.2. Role-Targeted Enrollment Over Blanket Broadcasts
 
-Nếu mọi nhân viên được enroll 30 khóa không liên quan, họ có thể chỉ nhấp cho qua. Cần data access mapping, role transition events và topic prerequisites. Những nội dung mọi người bắt buộc biết nên súc tích, có ví dụ thực và link tới policy bản hiện hành.
+Dumping 30 irrelevant courses onto every employee breeds blind clicking. Wire enrollments to IAM entitlements, role changes, and domain prerequisites while keeping baseline content crisp and linked to current policy.
 
-### 8.3. Đối với người chưa hoàn thành
+### 8.3. Handling Incomplete Learners Fairly
 
-Có thể giới hạn quyền nhạy cảm theo policy nếu chưa đạt competency requirement, nhưng cần workflow hỗ trợ thực tế, accessibility/language accommodations, review legitimate exceptions và audit. Không tự khóa account không liên quan công việc hoặc gây mất khả năng báo cáo sự cố.
+Policy may restrict sensitive exports until competencies finish, paired with practical support, accessibility/language accommodations, exception workflows, and auditing—never locking out unrelated core accounts or disabling incident reporting.
 
-### 8.4. Offboarding là một năng lực được học
+### 8.4. Offboarding Must Be Learned Too
 
-Nhân viên/nhà thầu phải biết trả lại access, chấm dứt đồng bộ, bàn giao materials theo approved channels và xử lý local copies. Tổ chức vẫn cần technical revoke/deletion/retention verification; chữ ký "đã xóa" không thay evidence thực tế.
+Staff and contractors need clear exit steps: returning access, halting syncs, handing off approved materials cleanly, and purging local copies—backed by technical revocation and lifecycle verification rather than self-signed “deleted” promises.
 
+## 9. Teaching Data Inventory, Classification, and Label Propagation
 
-## 9. Đào tạo data inventory, classification và label propagation
+### 9.1. Learners Must Know Where Data Actually Travels
 
-### 9.1. Người học phải nhận biết "dữ liệu ở đâu"
+Customer data rarely stays inside one DB: it replicates across read replicas, object exports, PDF invoices, CRM syncs, search indexes, chat uploads, vendors, Kafka streams, BI extracts, caches, and CI clones. Teach inventorying with **live data-flow diagrams** requiring learners to pinpoint **sources, recipients, stores, purposes, owners, and spawned copies**.
 
-Một hệ thống khách hàng không chỉ chứa dữ liệu ở database chính: có read replicas, object exports, PDF invoices, CRM sync, search indexes, chat attachments, vendor copies, Kafka events, analytics extracts, caches và CI snapshots. Data inventory training nên dùng **sơ đồ luồng dữ liệu cụ thể** và yêu cầu người học xác định **source, nơi nhận, nơi lưu, mục đích, owner và các điểm phát sinh bản sao**.
+### 9.2. Exercise: Classifying Synthetic Assets
 
-### 9.2. Bài tập: phân loại các assets tổng hợp
-
-| Tài sản giả lập | Dữ liệu bên trong | Gợi ý đánh giá |
+| Synthetic asset | Contents | Evaluation guidance |
 |---|---|---|
-| Product catalog webpage | Tên và mô tả sản phẩm đã duyệt công bố | Public-approved nếu version/purpose hợp lệ |
-| Employee roster | Tên, số liên hệ và assignments | Internal/confidential theo policy |
-| Customer support CSV | Phone, email, ticket text | Confidential hoặc mức cao hơn tùy taxonomy |
-| Finance reconciliation file | Transactions, account refs | Sensitive financial data |
-| Synthetic QA dataset | Dữ liệu dựng hoàn toàn, không người thật | Test/internal tùy risk |
-| QA clone từ production | Masked emails nhưng stable customer IDs | Vẫn phải xét linkability |
-| API keys in `.env` | Active credentials | Restricted/secret |
-| Anonymized aggregate dashboard | Groups đủ lớn, đã risk-reviewed | Chỉ Public nếu approval |
-| Vendor DPA/contract | Thông tin hợp đồng và data flow | Confidential/business sensitivity |
-| CI artifact | HAR, screenshots, stack traces | Có thể chứa tokens/PII bất ngờ |
+| Product catalog webpage | Approved public product names and blurbs | Public-approved when version/purpose verified |
+| Employee roster | Staff names, contacts, assignments | Internal or Confidential per policy |
+| Customer support CSV | Phones, emails, ticket bodies | Confidential or higher per taxonomy |
+| Finance reconciliation file | Transactions, account refs | Sensitive financial records |
+| Synthetic QA dataset | Purely generated, zero real subjects | Test/Internal per policy |
+| QA production clone | Masked emails yet stable customer IDs | Still demands linkability assessment |
+| API keys in `.env` | Live active credentials | Restricted / secret |
+| Anonymized aggregate board | Large risk-reviewed cohorts | Public solely upon explicit approval |
+| Vendor DPA / contract | Terms and data-flow schedules | Confidential business sensitivity |
+| CI build artifact | HARs, screenshots, stack traces | May capture unexpected tokens/PII |
 
-Không nên cho phép câu trả lời "file CSV luôn là Confidential": classification dựa **nội dung, nguồn, mục đích và context**, không dựa đuôi file. Cũng không tự xem file `synthetic` là an toàn khi nó được sao từ production rồi đổi vài trường.
+Reject rules like “CSVs are always Confidential”: labels stem from **content, origin, purpose, and context**, never file extensions. Nor assume a file tagged `synthetic` is safe if cloned from production with light tweaks.
 
-### 9.3. Label propagation là chủ đề nâng cao cần đào tạo theo vai trò
+### 9.3. Role-Appropriate Training on Label Propagation
 
-Một dữ liệu Confidential được export sang Parquet, screenshot, email attachment hoặc materialized view thường vẫn cần nhãn tương ứng cho tới khi có transformation và risk review. Người học cần biết:
-- Labels có thể được thừa hưởng từ source qua lineage.
-- Masking/aggregation không tự cho phép downgrade.
-- Kết hợp nhiều dữ liệu có thể làm tăng sensitivity.
-- Source label sai/unknown phải kích hoạt review.
-- Copy không có label vẫn có thể chứa sensitive data.
-- Classification changes phải tác động tới existing shares/retention policies.
+Exporting Confidential tables to Parquet, screenshots, attachments, or materialized views retains protection needs until reviewed transforms strip risk. Staff must know:
+- Labels propagate from sources along lineage.
+- Masking or aggregation never authorizes automatic label downgrades.
+- Joining datasets can amplify sensitivity and linkability.
+- Conflicting or unknown source tags trigger review.
+- Unlabeled copies still carry risk.
+- Classification upgrades cascade into live sharing and retention rules.
 
-### 9.4. Một quyết định thực hành
+### 9.4. Practical Decision Case
 
 ~~~text
 Asset: support-incident-export-test.csv
@@ -315,51 +314,51 @@ Source: customer support cases (confidential)
 Transformation: removed phone, kept ticket comments and order IDs
 Destination: external consulting team
 Training question:
-  1. Có field nhạy cảm trong free-text không?
-  2. Recipient/purpose đã được duyệt chưa?
-  3. Các fields còn lại có thật sự cần không?
-  4. Có masking/redaction và retention rõ chưa?
-  5. Nên share bằng public link hay named users?
+  1. Could free-text comments still embed sensitive fields?
+  2. Are recipient and purpose formally approved?
+  3. Are all remaining columns genuinely necessary?
+  4. Are masking, redaction, and retention clearly set?
+  5. Share via public link or named authenticated users?
 Expected decision:
-  Do not assume safe from phone removal alone;
-  review free text/IDs, contract, recipients and least-privilege access.
+  Do not assume safety from dropping phone alone;
+  inspect free text/IDs, contracts, recipients, and least-privilege access.
 ~~~
 
-### 9.5. Tránh dùng dữ liệu thật để minh họa lỗi
+### 9.5. Keep Live Incidents Out of Teaching Slides
 
-Chụp màn hình một support ticket thật để nhấn mạnh sự nguy hiểm có thể tự tạo một bản sao cần bảo vệ. Dùng datasets hoàn toàn tổng hợp, ảnh/URLs giả, giới hạn số mẫu. Nếu bắt buộc dùng forensic evidence, giữ trong môi trường phân quyền, không copy vào hệ thống học tập phổ biến.
+Screenshotting live tickets just to illustrate a point spawns new sensitive copies. Stick to purely synthetic screenshots, `.invalid` domains, and bounded samples—keeping forensic evidence strictly inside restricted vaults.
 
-## 10. Purpose limitation và data minimization trong chương trình học
+## 10. Purpose Limitation and Data Minimization in the Curriculum
 
-### 10.1. Hướng dẫn "tại sao" trước khi "lấy dữ liệu gì"
+### 10.1. Ask “Why” Before “Which Columns”
 
-Một nhân viên phân tích muốn đo conversion rate nhưng đề nghị truy cập full customer profiles. Bài học cần dạy họ xác định **business question, measurable outcome, source fields, minimal grain, recipients và retention**, rồi kiểm tra việc xin quyền có tương xứng không.
+An analyst wanting conversion metrics asks for complete customer tables. Teach framing **business questions, measurable outputs, source columns, minimal grain, recipients, and retention** before requesting permissions.
 
-### 10.2. Data necessity exercise
+### 10.2. Data Necessity Exercise
 
-| Use case | Dữ liệu cần thiết tối thiểu | Dữ liệu nên tránh khi không cần |
+| Use case | Minimal data needed | Fields to omit when unneeded |
 |---|---|---|
-| Tổng đơn hàng theo tuần | Week, order count, amount aggregate | Full name, phone, shipping address |
-| Tỷ lệ chuyển đổi chiến dịch | Approved cohort/event counters | Customer raw contact exports |
-| Support xử lý lỗi giao hàng | Case ref, status, limited contact hint | Toàn bộ payment/customer history |
-| Vendor giao hàng | Shipment ref, địa chỉ vận chuyển đúng đơn | Marketing preferences, unrelated tickets |
-| QA test form validation | Generated email/phone formats | Production contact dump |
-| Security alert correlation | Opaque asset/operation refs, bounded outcome | Raw request body và credentials |
-| Dashboard lãnh đạo | Aggregate KPI và status | Row-level personnel/customer IDs |
-| AI tóm tắt issue | Sanitized synthetic/case summary | Full identifiable ticket nếu không được duyệt |
+| Weekly order totals | Week, order count, aggregate revenue | Full names, phones, street addresses |
+| Campaign conversion rate | Approved cohort/event counts | Raw customer contact exports |
+| Support delivery issue | `caseRef`, status, narrow contact hint | Full payment and order history |
+| Delivery partner | `shipmentRef`, order-scoped address | Marketing preferences, unrelated tickets |
+| QA form validation | Synthetic phone/email generators | Production contact dumps |
+| Security alert correlation | Opaque asset/action refs, bounded verdict | Raw HTTP bodies and secrets |
+| Executive KPI dashboard | Aggregated KPIs and status counts | Row-level staff or buyer IDs |
+| AI ticket summary | Sanitized/synthetic context | Full identifiable transcripts if unapproved |
 
-Đây là bảng minh họa; các fields cụ thể phải căn cứ workflow và approved policy.
+These examples stay illustrative; exact fields follow live workflows and vetted policies.
 
-### 10.3. Bài học về purpose creep
+### 10.3. Teaching About Purpose Creep
 
-Một CRM dataset được thu cho chăm sóc khách hàng không tự trở thành dataset phục vụ quảng cáo, huấn luyện AI hay chia sẻ cho agency mới. Người học cần biết quy trình **purpose change review**: chủ sở hữu, mục đích mới, căn cứ áp dụng, dữ liệu tối thiểu, recipients, retention và technical enforcement. Không đặt người dùng vào tình huống phải tự diễn giải luật mà không có owner hỗ trợ.
+CRM data gathered for customer support never unlocks ad targeting, AI training, or external agencies automatically. Teach the **purpose-change review workflow**—owner, new purpose, lawful basis, minimal fields, recipients, retention, enforcement—without forcing frontline staff to interpret laws solo.
 
-### 10.4. Minh họa một quyết định field-level
+### 10.4. Sample Field-Level Decision
 
 ~~~yaml
 training_data_request:
   training_case_ref: LEARNING-CASE-42
-  question: "Số đơn hàng hoàn tất theo từng tuần ở tenant A"
+  question: "Weekly completed orders in tenant A"
   requested_fields:
     - customer_name
     - phone
@@ -378,30 +377,30 @@ training_data_request:
   raw_contact_export: not_needed
 ~~~
 
-Mục tiêu không phải luôn loại mọi ID bằng mọi giá; có thể cần opaque order ID cho join nội bộ trước khi aggregate. Học viên phải phân biệt **dữ liệu cần trong pipeline xử lý được hạn quyền** với **output được phép chia sẻ**.
+Minimization does not mean blindly deleting every ID everywhere; internal joins may use opaque `order_id` values prior to aggregation. Learners must separate **restricted pipeline inputs** from **sharable aggregated outputs**.
 
-### 10.5. Đào tạo cách nói "chưa đủ điều kiện"
+### 10.5. Training Staff to Say “Scope Not Yet Approved” Professionally
 
-Một người hỏi xin toàn bộ dataset không phải luôn có ý xấu. Hướng dẫn câu trả lời chuyên nghiệp: "Mình có thể cung cấp bảng tổng hợp theo tuần hoặc một export chỉ chứa các trường phục vụ mục tiêu. Nếu bạn cần dữ liệu chi tiết hơn, vui lòng bổ sung purpose, scope và recipient để data owner review." Cách này vừa bảo vệ dữ liệu, vừa giữ hiệu quả hợp tác.
+Requesters asking for whole tables rarely hold malicious intent. Coach helpful scripts: “I can share weekly aggregate counts or an export containing solely the approved columns. If row-level fields are required, please specify purpose, scope, and recipient for data owner review.”
 
-## 11. Masking, redaction, anonymization và trách nhiệm người dùng
+## 11. Masking, Redaction, Anonymization, and User Responsibilities
 
-### 11.1. Phân biệt các thao tác dễ nhầm
+### 11.1. Distinguishing Easily Confused Operations
 
-| Hành động | Kết quả | Cạm bẫy |
+| Action | Visible effect | Hidden trap |
 |---|---|---|
-| Mask phone suffix | `******1234` | Last-4 vẫn linkable |
-| Omit email field | Không có field trong response | Nhưng log/export có thể còn |
-| Redact ticket message | Thay raw contact bằng placeholder | Free text có thể bị bỏ sót |
-| Tokenize subject ID | Opaque token | Mapping có thể giải mã |
-| Aggregate monthly metrics | Groups/counters | Small group/differencing |
-| Encrypt backup | Ciphertext bảo vệ bởi key | Không thay retention/recipient review |
-| Change filename to anonymous | Chỉ đổi tên | Data bên trong không thay |
-| Screenshot che bằng hộp đen | Nhìn không thấy | Embedded text/metadata vẫn có thể tồn tại |
+| Mask phone prefix | `******1234` | Last 4 digits stay linkable |
+| Omit email column | Absent from API JSON | Often persists in logs or CSV exports |
+| Redact ticket text | Replaces phone with placeholder | Free text frequently leaks extra mentions |
+| Tokenize subject ID | Opaque token | Mapping tables permit reversal |
+| Aggregate monthly metrics | Grouped counts | Small-cell inference / differencing |
+| Encrypt backups | Ciphertext guarded by KMS | Never removes retention/recipient checks |
+| Rename file “anonymous” | Filename changes | File bytes remain raw PII |
+| Draw black box on screenshot | Hidden visually | Underlying PDF text and metadata linger |
 
-### 11.2. Bài tập phát hiện sai lầm
+### 11.2. Defect-Spotting Exercise
 
-Input giả lập:
+Synthetic input:
 
 ~~~json
 {
@@ -409,58 +408,58 @@ Input giả lập:
   "email": "sample.person@example.invalid",
   "phone": "+84000001234",
   "customerRef": "customer-test-1",
-  "message": "Tôi vừa gọi vào 000-000-1234 để báo sự cố."
+  "message": "I just called 000-000-1234 to report an issue."
 }
 ~~~
 
-Một output chỉ che `email` vẫn có phone trong `message`. Người học cần xác định fields và free-text cần xử lý, và liệu case này có được gửi cho recipient dự kiến hay không. **Không yêu cầu người học nhập thông tin khách thật** để làm bài.
+Outputs stripping only `email` still leak a phone number inside `message`. Learners pinpoint free-text risks and confirm whether dispatch meets recipient bounds—without ever entering live customer values.
 
-### 11.3. Masking không sửa lỗi authorization
+### 11.3. Masking Never Patches Broken Authorization
 
-Support agent tenant A không có quyền đọc record tenant B thì không thể nói "trả bản ghi B đã mask là đủ". Học phần chuyên sâu phải dạy phân biệt **row-level authorization** và **column-level masking**; trong ứng dụng nhiều tenant, test phải có record B thật sự trong synthetic fixture để phát hiện truy cập sai.
+If tenant A support agents lack permission to read tenant B cases, returning masked tenant B rows still fails authorization. Technical tracks separate **row-level authorization** from **column-level masking**, testing multi-tenant isolation explicitly using synthetic tenant B records.
 
-### 11.4. Từ UI tới các đường phụ
+### 11.4. Tracing Beyond UIs to Hidden Paths
 
-Người dùng giao diện cần biết dữ liệu có thể tồn tại ở downloads, browser clipboard, screenshots hoặc local saves. Developer/SRE cần học API serialization, error body, JSON logs, CSV/PDF hidden metadata, Kafka DLQ, caches và tracing. Đào tạo phải phù hợp vai trò, không đòi nhân viên support biết cấu trúc Postgres RLS để làm đúng công việc.
+UI operators learn about browser downloads, clipboards, screenshots, and local caches. Engineers/SREs master serialization, error dumps, JSON logs, PDF/CSV metadata, DLQs, caches, and traces—keeping curriculum aligned cleanly to job roles.
 
-### 11.5. Không cấp chứng nhận "anonymous" theo cảm giác
+### 11.5. Never Certify “Anonymity” by Gut Feel
 
-Dữ liệu đã hash email vẫn có thể đoán lại qua dictionary. Ngưỡng aggregation hoặc differential privacy cần threat model và review. Người học phải biết **khi nào cần gọi chuyên gia**, không tự công bố dataset do thấy không còn tên.
+Hashed emails fall quickly to dictionary lookups; cohort thresholds and differential privacy need formal threat reviews. Learners learn **when to escalate to specialists** rather than stamping datasets “anonymous” just because names vanished.
 
-## 12. Access minimization: học cách cấp quyền và chia sẻ đúng phạm vi
+## 12. Access Minimization: Teaching Scoped Permissions and Sharing
 
-### 12.1. Những quyền cần phân biệt
+### 12.1. Permissions Every Team Must Separate
 
-- Xem một bản ghi được phân công vs đọc mọi bản ghi.
-- Viewer vs editor vs owner vs download/export permission.
-- Named users vs group vs entire organization vs external domain.
-- Anyone-with-link vs public Internet vs time-limited signed URL.
-- Application role vs database raw table access.
-- Service account workload vs human identities.
-- Delegated access, impersonation, break-glass và temporary reveal.
-- Inherited folder/group permissions vs file-level settings.
+- Reading assigned cases vs. browsing all rows.
+- Viewing vs. editing vs. owning vs. exporting.
+- Named users vs. broad groups vs. org-wide vs. external domains.
+- Anyone-with-link vs. public Internet vs. short-TTL presigned URLs.
+- App roles vs. direct raw database reads.
+- Service account workloads vs. human staff.
+- Delegations, impersonation, break-glass, and temporary reveals.
+- Inherited parent folder grants vs. file-level ACLs.
 
-### 12.2. Case: named users hay anyone link?
+### 12.2. Case Study: Named Users vs. Anyone Links
 
-Một support manager cần gửi 5 tickets cho external auditor trong một khoảng thời gian có phê duyệt. Phương án A: tạo public folder và dán link vào email; phương án B: chọn đúng những tài liệu đã redaction, cấp named authenticated recipients, quyền read-only phù hợp, thời hạn/review và audit.
+A support lead must deliver five tickets to an external auditor for an approved review window. Option A: open an anyone-with-link folder and email the URL. Option B: share redacted files with named authenticated accounts under read-only roles, expiry, and auditing.
 
-Câu trả lời mong muốn thường nghiêng về **B** nếu contract cho phép, nhưng người học phải kiểm dữ liệu/tài liệu thật sự cần cung cấp, không chỉ chọn setting. "Anyone with link" có thể được forward; URL khó đoán không phải authorization danh tính.
+Option B fits contracts best, provided learners also verify file contents first—remembering anyone-links spread freely via forwarding and unguessable URLs never replace identity checks.
 
-### 12.3. Kịch bản quyền được kế thừa
+### 12.3. Inherited Folder Permission Labs
 
-Một file có file-level `Restricted`, nhưng parent folder đang `anyone_with_link`. Người học thao tác trong sandbox cần tìm **effective audience**, không chỉ đọc panel file. Khi cần khắc phục, phải review scope và dependencies; không tự đóng cả folder dùng cho public catalog hợp lệ.
+A file tagged `Restricted` sits inside a folder configured `anyone_with_link`. In sandboxes, learners resolve **effective audiences** rather than trusting single-file panels—remediating safely without accidentally locking legitimate public catalogs.
 
-### 12.4. Privileged access và break-glass
+### 12.4. Privileged Access and Break-Glass
 
-Người vận hành production có thể có emergency access với quy trình phê duyệt/audit. Đào tạo cần dạy **thời hạn, lý do, minimum privileges, session audit và review sau dùng**. Không biến "người có quyền admin" thành ngoại lệ tự do tải/export dữ liệu.
+Production operators using emergency access must understand **timeboxes, ticket justifications, minimal privileges, session auditing, and post-reviews**—never treating admin roles as open passes to export records.
 
-### 12.5. Vendor access cần expiry/offboarding
+### 12.5. Vendor Access Expiry and Offboarding
 
-Quyền vendor có thể còn sau khi hợp đồng/nhu cầu kết thúc. Học viên quản lý vendor nên nắm access review, credential rotation/revoke, third-party copy inventory và return/deletion confirmation. Chỉ disable tài khoản không chứng minh vendor đã xóa các bản sao.
+Vendor accounts outlive contracts unless tracked. Procurement and vendor managers learn access reviews, credential revocations, third-party copy inventories, and return/deletion proofs—knowing disabling logins leaves existing copies intact.
 
-## 13. Retention, deletion, backups và restore awareness
+## 13. Retention, Deletion, Backups, and Restore Awareness
 
-### 13.1. Lifecycle decisions gắn với mục đích và nghĩa vụ
+### 13.1. Linking Lifecycle Choices to Purpose and Obligations
 
 ~~~text
 Data captured for approved purpose
@@ -473,44 +472,44 @@ Data captured for approved purpose
   -> prevent restoration or re-ingestion
 ~~~
 
-### 13.2. Những hiểu nhầm phải dạy rõ
+### 13.2. Misconceptions Training Must Dispel
 
-| Hiểu nhầm | Cách giải thích đúng |
+| Misconception | Accurate reality |
 |---|---|
-| "Đã nhấn Delete trong UI" | Có thể chỉ soft-delete hoặc hide |
-| "API trả 202" | Operation có thể mới được nhận, chưa hoàn tất |
-| "Current table không có row" | Backups, caches, exports có thể còn |
-| "File đã mask nên giữ mãi được" | Retention/purpose vẫn áp dụng nếu còn linkable |
-| "Backup là data rác" | DR/records obligations có thể yêu cầu giữ |
-| "Legal hold nghĩa là ai cũng xem được" | Hold thường đòi restricted retention |
-| "Xóa source tức xóa vendor copies" | External recipient cần workflow riêng |
-| "Restore để test không cần policy hiện tại" | Deletion ledger/labels/ACL phải được áp lại |
-| "Cùng một retention cho mọi dữ liệu" | Chính sách phụ thuộc purpose, data type, nghĩa vụ |
-| "Chứng nhận vendor nói xóa là mọi bytes mất" | Cần hiểu phạm vi/backup/subprocessors/evidence |
+| “Clicked Delete in UI” | Often soft-deletes or hides views |
+| “API returned HTTP 202” | Job queued, not confirmed purged |
+| “Row gone from live table” | Backups, caches, exports may persist |
+| “Masked files last forever” | Retention/purpose apply while linkable |
+| “Backups are junk copies” | DR and statutory rules may require keeping them |
+| “Legal hold lets anyone browse” | Holds restrict reuse strictly |
+| “Deleting source clears vendors” | Vendors need dedicated offboarding/disposal flows |
+| “Test restores ignore live policy” | Deletion ledgers, labels, ACLs must re-apply |
+| “Same retention fits everything” | Depends on purpose, record class, obligations |
+| “Vendor certificate = zero bytes” | Check scope, backups, subprocessors, proof |
 
-### 13.3. Bài tập retention decision
+### 13.3. Retention Decision Exercise
 
-Một QA clone từ production-like data được tạo cho incident test, mục đích đã kết thúc, nhưng snapshot DR chứa cả dữ liệu phục hồi vận hành. Học viên cần:
-1. Tách QA clone và DR snapshot thành hai copy targets.
-2. Xác minh owner, purpose, retention, scope và hold.
-3. Đề xuất cleanup QA clone khi đủ thẩm quyền.
-4. Giữ DR theo policy hiện hành nếu cần.
-5. Ghi receipt/verification cho đúng target.
-6. Đảm bảo restore không hồi sinh subject đã approved delete.
+A QA clone copied for an incident finishes testing while DR snapshots retain live recovery sets. Learners must:
+1. Separate the QA clone from the DR snapshot cleanly.
+2. Check owners, purposes, retention rules, scopes, and holds.
+3. Recommend authorized QA clone disposal.
+4. Keep DR governed under active backup rules.
+5. Record per-target verification receipts cleanly.
+6. Confirm restores block resurrecting previously deleted records.
 
-### 13.4. Chỉ dẫn thao tác phải tránh phá dữ liệu
+### 13.4. Keep Training Exercises Safe from Production Destruction
 
-Không dùng môi trường production làm nơi học viên thực hành xóa. Dùng sandbox synthetic và **approval gating** cho irreversible actions. Một câu hỏi nhận thức không thể tự cho phép xóa production backups, logs hoặc key material.
+Never practice deletes against live environments. Run isolated sandboxes with **gated approvals**—remembering awareness training never authorizes dropping live backups, logs, or keys.
 
-## 14. Logs, telemetry và bảo vệ dữ liệu trong vận hành
+## 14. Logs, Telemetry, and Protecting Operational Data
 
-### 14.1. Logging có thể là luồng sao chép nhạy cảm
+### 14.1. Logging Easily Spawns Unauthorized Sensitive Copies
 
-Một người debug bằng `log(request.body)` có thể khiến raw customer information xuất hiện trong application logs, aggregator, SIEM, APM vendor và backups. Người học chuyên sâu cần biết data categories và sinks trên pipeline, đồng thời dùng **structured safe metadata** thay raw values.
+Writing `log(request.body)` pushes customer PII into app logs, log shippers, SIEMs, APMs, and cold backups. Technical staff learn pipeline sinks and emit **structured safe metadata** instead.
 
-### 14.2. Ví dụ minh họa log không an toàn và an toàn hơn
+### 14.2. Unsafe vs. Safer Logging Examples
 
-Không an toàn (synthetic values):
+Unsafe (using synthetic placeholders):
 
 ~~~json
 {
@@ -522,7 +521,7 @@ Không an toàn (synthetic values):
 }
 ~~~
 
-An toàn hơn theo purpose monitoring:
+Safer monitoring structure:
 
 ~~~json
 {
@@ -539,35 +538,35 @@ An toàn hơn theo purpose monitoring:
 }
 ~~~
 
-Opaque refs vẫn có thể linkable, cần RBAC và retention. DLP/observability tools có thể tự thu headers/URLs, vì vậy thay một log line chưa đủ; cần test ingress proxies, DB logs, tracing baggage, metric labels và error reports.
+Because opaque refs remain linkable, enforce RBAC and retention on logs too. Verify ingress proxies, SQL logs, tracing baggage, metric labels, and crash handlers alongside app logs.
 
-### 14.3. Case practice: sửa log trong pull request
+### 14.3. Practice Case: Catching Leaky Logs in Code Review
 
-Developer nhận review comment: "Log body để debug case export". Yêu cầu học viên đề xuất alternatives: request ID, route template, status, policy decision, field count band, correlation ref và bounded reason code. DLP/scanner trong CI có thể hỗ trợ nhưng không thay code review và tests.
+A developer writes “Log body to debug export errors”. Coach learners to propose request IDs, route templates, status codes, policy verdicts, field-count bands, correlation refs, and reason codes—backing code reviews with CI tests.
 
-### 14.4. Metrics không được trở thành giám sát cá nhân quá mức
+### 14.4. Prevent Metrics from Becoming Intrusive Surveillance
 
-Labels như `customer_email` hoặc `user_id` gây high cardinality và có thể lộ thông tin. Dùng bounded labels và protected drilldown. Cần training cho data engineers về **measurement purpose, privacy of logs, evidence retention** chứ không chỉ việc "đừng log mật khẩu".
+Labels like `customer_email` or `user_id` explode cardinality and leak identities. Train data engineers on **measurement purpose, log privacy, and evidence retention**, going well beyond “don't log passwords”.
 
-## 15. Dev, QA và dữ liệu thử nghiệm: huấn luyện đúng đường ranh
+## 15. Dev, QA, and Test Data: Teaching Clean Boundaries
 
-### 15.1. Nguyên tắc mặc định
+### 15.1. Default Rule
 
-**Synthetic-first**: tạo dữ liệu tổng hợp để kiểm format, behavior, RLS, masking, tenant isolation, export, logging và deletion. Nếu một ngoại lệ dùng production-derived dataset thật sự cần, phải có authorization, transformation assurance, restricted environment, source/recipient mapping, retention và disposal review.
+**Synthetic-first:** generate fixtures checking formats, RLS, masking, isolation, exports, logging, and purges. Exceptional production-derived tests demand formal approvals, verified sanitization, isolated environments, copy tracking, retention, and cleanup audits.
 
-### 15.2. Những bản sao dễ bị quên
+### 15.2. Easily Overlooked Test Copies
 
-- SQL dumps và database snapshots.
-- Docker volumes, ephemeral pods, named volumes.
-- Local CSVs, IDE query results, notebooks.
-- CI logs, HAR files, screenshots và test reports.
-- Container image layers và cache.
+- SQL dumps and DB volume snapshots.
+- Docker containers, ephemeral pods, named volumes.
+- Local CSVs, IDE result grids, analytics notebooks.
+- CI logs, HAR files, screenshots, HTML reports.
+- Container layer caches.
 - Git histories, tags, forks, mirrors.
-- Broker topics, DLQs và replay archives.
-- Mock service request recordings.
-- AI coding assistant prompts/context và repository-connected indexing.
+- Broker topics, DLQs, replay archives.
+- Recorded mock HTTP fixtures.
+- AI coding-assistant prompts, context windows, and repo indexes.
 
-### 15.3. Bài tập synthetic fixture
+### 15.3. Synthetic Fixture Lab
 
 ~~~yaml
 training_fixture:
@@ -595,137 +594,136 @@ training_fixture:
     retention_and_cleanup_at_end: required
 ~~~
 
-Người học phải chứng minh A không đọc B, phone được che đúng role, logs không giữ marker, export không có fields thừa và sandbox cleanup có evidence. Không dùng dữ liệu production để tạo challenge.
+Learners confirm tenant A stays blocked from B, phones mask properly by role, logs drop markers, exports follow projections, and sandboxes purge cleanly—using zero live customer rows.
 
-### 15.4. Khi phát hiện test data có dữ liệu thật
+### 15.4. Responding When Live Data Surfaces in Tests
 
-Không tự mở raw dump để "xem có gì" hoặc gửi cho đồng nghiệp qua chat. Phải báo theo incident/reporting channel, restrict access và phối hợp owner/security xử lý; cách cleanup tùy retention/hold. Tập trung giảm hậu quả và học cải tiến pipeline, không đổ lỗi cá nhân.
+Never open raw dumps out of curiosity or forward snippets over chat. Alert incident channels immediately, lock down access, and coordinate owner/security handling under holds/retention—focusing on fixing pipeline leaks rather than blaming developers.
 
-### 15.5. Code review prompts
+### 15.5. Code Review Prompts
 
-- "API endpoint mới có serialize nguyên ORM entity không?"
-- "Có test với runtime tenant A/B và assigned/unassigned cases chưa?"
-- "Có log request/response/SQL parameters không?"
-- "CSV/PDF export dùng cùng allowlist như API chưa?"
-- "Kafka/DLQ và third-party SDK nhận payload nào?"
-- "Có backup/restore/deletion gate cho test snapshots không?"
-- "Có tạo new recipient/copy mới ngoài inventory không?"
+- “Does this API serialize an entire ORM entity directly?”
+- “Did tests verify tenant A/B isolation and case assignment checks?”
+- “Do error paths log request bodies or SQL bind values?”
+- “Do CSV/PDF exports enforce the exact same allowlist as REST APIs?”
+- “What enters Kafka topics, DLQs, and third-party SDKs?”
+- “Do test snapshots carry deletion/restore gates?”
+- “Does this ship to any unlisted recipient or spawn an uncataloged copy?”
 
-## 16. AI, LLM và các công cụ tự động: awareness phải cập nhật theo hành vi mới
+## 16. AI, LLMs, and Automation: Keeping Awareness Current
 
-### 16.1. Một prompt cũng là data transfer
+### 16.1. Every Prompt Is a Data Transfer
 
-Khi người dùng nhập vào chatbot/LLM provider, dữ liệu có thể được chuyển tới external service, lưu trong histories/logs, dùng qua tool invocations hoặc xuất hiện trong output. Không giả định AI "chỉ đọc trong trình duyệt"; kiểm **approved vendor/product settings, contract, data retention, subprocessors, use purpose, model training terms và access** theo policy cụ thể.
+Pasting content into an LLM can transmit data externally, log histories, invoke downstream tools, and seed outputs. Never assume AI tools operate “strictly inside your browser”—inspect **vetted provider configs, contracts, retention, subprocessors, purposes, training exclusions, and ACLs** per policy.
 
-### 16.2. AI use cases cần phân nhóm
+### 16.2. Guiding Concrete AI Workflows
 
-| Tình huống | Cách xử lý có trách nhiệm |
+| Scenario | Responsible action |
 |---|---|
-| Tóm tắt ticket khách | Dùng approved tool và approved redacted fields hoặc synthetic context |
-| Viết marketing copy | Tránh sao raw CRM contacts vào prompt |
-| Hỗ trợ coding | Không paste active secrets, prod SQL dumps hoặc tokens |
-| Phân tích báo cáo | Cung cấp approved aggregates thay raw subject-level data |
-| RAG tìm tài liệu nội bộ | Kiểm quyền retrieval theo user/tenant và document labels |
-| Tạo test data | Generated synthetic fixtures, không cần real accounts |
-| AI agent gọi tool export | Tool authorization và egress limits phải thực thi ở server |
-| Model evaluation | Dataset purpose/label/retention/recipient được review |
-| AI vendor thay terms | Contract/purpose review và targeted re-training |
-| Prompt chứa external link | Không tải tài liệu nhạy cảm qua unapproved fetch/tool |
+| Summarizing tickets | Use vetted tool with redacted fields or synthetic context |
+| Drafting marketing text | Never paste raw CRM contact rows into prompts |
+| Coding assistance | Keep active secrets, prod SQL dumps, and tokens out |
+| Analyzing reports | Pass approved aggregates rather than row-level PII |
+| Internal RAG search | Enforce user/tenant ACLs and document labels on retrieval |
+| Generating test fixtures | Generate synthetic patterns without live accounts |
+| AI agent calling export tools | Enforce server-side tool authz and egress caps |
+| Model evaluation | Audit dataset purpose, labels, retention, and recipients |
+| Vendor alters AI terms | Run contract/purpose review and targeted retraining |
+| Prompts referencing external URLs | Block unvetted URL fetching of sensitive files |
 
-### 16.3. Redaction không phải giấy phép tự động
+### 16.3. Redaction Alone Is No Blank Check
 
-Một prompt đã xóa name/email nhưng giữ account IDs, precise incident times và unique description có thể vẫn linkable. Bài học hướng dẫn **minimize input**, thay bằng synthetic case, tổng hợp thông tin cần thiết và dùng private approved environment nếu phù hợp.
+Prompts stripped of names and emails yet keeping account IDs, exact incident times, and rare descriptions remain linkable. Teach **input minimization**, synthetic substitution, aggregation, and private vetted deployments.
 
-### 16.4. Không dạy bypass kiểm soát DLP
+### 16.4. Never Teach Bypassing DLP Controls
 
-Mục tiêu đào tạo là chọn workflow hợp lệ hoặc xin review, không dạy cách đổi encoding/extension để né chặn. Với demo detection, dùng synthetic markers và sandbox đã phê duyệt; không thử exfiltrate dữ liệu thật để "kiểm chứng" nhận thức.
+Training teaches users to follow proper channels and request reviews—never encoding tricks to slip past scanners. Use synthetic markers in approved sandboxes rather than testing live exfiltration paths.
 
-### 16.5. AI output cũng có trách nhiệm xử lý
+### 16.5. Governing AI Outputs Too
 
-Một response có thể chứa trích dẫn sensitive source, hallucinated customer details hoặc link sang file ngoài scope. Người dùng cần biết validate, không public nội dung chưa review, không dán output chứa PII vào reports hoặc tickets rộng. Tool provider không thay data owner quyết định mục đích.
+LLM outputs can quote restricted passages, invent customer-like strings, or reveal unauthorized links. Users must inspect outputs before publishing or pasting into broad tickets—remembering tool vendors never replace data owners.
 
+## 17. Just-in-Time Guidance: Helping Users Choose Right at Moments of Risk
 
-## 17. Just-in-time guidance: giúp người dùng chọn đúng ở thời điểm rủi ro
+### 17.1. Policies Buried in PDFs Fail Under Deadline Pressure
 
-### 17.1. Một chính sách chỉ nằm trong PDF khó được nhớ khi bận
+Embed **decision support inside daily workflows** rather than expecting busy users to read long wikis—surfacing classifications, approved purposes, permitted recipients, retention, and owner escalation directly inside export dialogs.
 
-Thay vì bắt người dùng mở tài liệu dài mỗi lần gửi báo cáo, hãy đặt **hỗ trợ quyết định ngay trong workflow**. Ví dụ một hộp thoại export hiển thị classification, purpose, allowed recipients và retention, kèm đường hỏi owner nếu ngoài phạm vi.
-
-### 17.2. Decision card trước khi share/export
+### 17.2. Pre-Share / Pre-Export Decision Card
 
 ~~~text
 Before sharing or exporting:
-[1] Source & label: Tôi biết data asset và classification chưa?
-[2] Purpose: Nhiệm vụ có cần dữ liệu này không?
-[3] Minimize: Có thể bỏ fields, rows, free text, IDs không?
-[4] Recipient: Đúng bên nhận, domain, tenant và contract chưa?
-[5] Access: Named users/least privilege/expiry hay public link?
-[6] Storage: File sẽ nằm ở đâu, có tạo copies/logs/cache?
-[7] Retention: Ai sở hữu cleanup và khi nào review?
+[1] Source & label: Do I know the data asset and classification?
+[2] Purpose: Does this task genuinely require this data?
+[3] Minimize: Can I drop fields, rows, free text, or identifiers?
+[4] Recipient: Are recipient, domain, tenant, and contract approved?
+[5] Access: Named users/least privilege/expiry vs. public link?
+[6] Storage: Where will the file live, and what copies/logs/caches spawn?
+[7] Retention: Who owns cleanup and when is the review date?
 [8] If uncertain: Stop and request policy review.
 ~~~
 
-Đừng biến checkbox "I agree" thành thứ thay thế backend authorization, DLP hoặc export approval. Gắn mỗi câu hỏi với lựa chọn kỹ thuật thực (field projection, role, recipient binding, expiry) và validate ở server.
+Never treat an “I agree” checkbox as a substitute for server authz, DLP, or formal approvals. Bind every answer directly to technical enforcement (field projection, role binding, expiry) checked on the backend.
 
-### 17.3. Contextual nudges tốt
+### 17.3. Effective Contextual Nudges
 
-| Điểm rủi ro | Nudges/action có ích | Không nên làm |
+| Moment of risk | Helpful nudge / action | What to avoid |
 |---|---|---|
-| Bật anyone-link | "Tài sản Confidential; chọn named users" | Chỉ hiện cảnh báo rồi cho qua vô hạn |
-| Export > approved scope | Hiển thị field/row minimization options | Đổ raw data vào tooltip |
-| Thêm SaaS connector | Yêu cầu recipient/purpose/retention owner | Auto-approve vì vendor nổi tiếng |
-| Upload dữ liệu vào AI | Nêu approved tool và sanitization guide | Paste raw prompt để review trên chat khác |
-| Tạo QA DB clone | Gợi ý synthetic fixture, TTL, copy registration | Mặc định clone production |
-| Bật verbose request logging | Gợi ý safe metadata fields | Log raw body trước khi nhắc |
-| Request privileged reveal | Nhập case ID, scope, duration | Cấp raw access lâu dài |
-| Xóa snapshot | Hiển thị hold/DR dependencies | Xóa ngay chỉ vì đã quá ngày |
+| Turning on anyone-link | “Confidential asset; switch to named users” | Weak warning followed by endless allow |
+| Export exceeds approved scope | Surface field/row minimization picks | Printing raw data inside tooltips |
+| Connecting new SaaS | Prompt for recipient, purpose, retention owner | Auto-approving big-name brands |
+| Pasting into AI tool | Show vetted tool link and redaction steps | Pasting raw prompt into chat for review |
+| Cloning QA DB | Suggest synthetic generator, TTL, copy log | Defaulting to live prod clones |
+| Turning on verbose logs | Suggest safe metadata fields | Logging raw body before warning |
+| Requesting raw field reveal | Prompt for case ID, scope, duration | Granting standing raw access |
+| Deleting snapshots | Surface active holds and DR links | Blind deletion past cutoff dates |
 
-### 17.4. Nudges phải chính xác và không quá nhiều
+### 17.4. Keep Nudges Accurate and Restrained
 
-Quá nhiều popup khiến người dùng bấm nhanh. Dùng risk-tiered prompts, contextual hints, safe defaults và escalation action cụ thể. Đo false-positive rate và task friction; cải thiện quy trình thay vì đổ lỗi cho người học vì “không đọc”.
+Excessive popups create blind clicking. Target high-risk prompts, safe defaults, and clear escalations—tracking false positives and friction to refine UX rather than blaming staff.
 
-### 17.5. Hướng dẫn phải liên kết bản chính sách còn hiệu lực
+### 17.5. Pin Guidance to Active Policy Versions
 
-Một hướng dẫn UI cũ nói "vendor X approved" trong khi hợp đồng đã hết hạn có thể gây sự cố. Lưu policy version, owner, last reviewed date và release process cho nội dung just-in-time; revalidate khi contract/label thay đổi.
+Stale UI hints claiming “vendor X is approved” after contract termination invite breaches. Version, assign owners to, and test JIT copy whenever labels or vendor contracts shift.
 
-## 18. Thiết kế hình thức học dễ tiếp cận và dễ áp dụng
+## 18. Accessible, Practical Learning Design
 
-### 18.1. Các định dạng bổ trợ nhau
+### 18.1. Complementary Formats
 
-- **Microlearning:** video/slide ngắn cho một quyết định.
-- **Scenario cards:** chọn hướng xử lý trong tình huống thường gặp.
-- **Job aids/checklists:** công cụ dùng ngay khi export/share.
-- **Hands-on sandbox:** thực hành link permissions, masking, DLP alerts.
-- **Tabletop:** phối hợp giữa data owner, SOC, legal, platform.
-- **Code labs:** API/DB/logging tests cho kỹ thuật.
-- **Peer coaching:** trao đổi cách giảm fields/copies.
-- **Post-incident learning:** bài học từ root cause không lộ dữ liệu thật.
-- **Office hours/knowledge base:** kênh hỏi không cần đoán.
-- **Periodic reinforcement:** nhắc lại khi policy/role/workflow đổi.
+- **Microlearning:** Short clips or cards targeting one decision.
+- **Scenario cards:** Choosing responses to realistic dilemmas.
+- **Job aids / checklists:** Embedded directly into export and sharing flows.
+- **Hands-on sandboxes:** Testing link scopes, masking, and DLP alerts live.
+- **Tabletops:** Practicing handoffs across owners, SOC, legal, and platform.
+- **Code labs:** Writing API, DB, and log sanitization tests.
+- **Peer coaching:** Reviewing schema and copy-reduction patterns together.
+- **Post-incident briefings:** Extracting root-cause lessons cleanly without PII.
+- **Office hours / KB:** Easy consultation without guesswork.
+- **Targeted refreshers:** Fired on policy, role, or tooling changes.
 
-### 18.2. Accessibility và ngôn ngữ
+### 18.2. Accessibility and Language Clarity
 
-Một bài học bằng tiếng Việt nên dùng câu ngắn, nhãn chính sách thống nhất, ví dụ cụ thể; kèm glossary cho thuật ngữ tiếng Anh. Cung cấp captions/transcripts, keyboard navigation, screen-reader friendly text, contrast phù hợp và alternative assessment khi cần. Đừng khiến người học bị đánh giá sai chỉ vì định dạng không tiếp cận được.
+Match explanations to learners' working language using crisp sentences, consistent policy labels, concrete examples, and clear glossaries for English security terms. Provide captions, transcripts, keyboard navigation, screen-reader semantics, clean contrast, and accessible alternate assessments so format barriers never skew evaluations.
 
-### 18.3. Phân nhóm theo khả năng kỹ thuật
+### 18.3. Tailor Technical Depth cleanly
 
-Người dùng văn phòng cần quyết định "Share đúng người như thế nào"; developer cần thử API contract hoặc log sanitization. Đừng bắt tất cả học viết SQL để đạt security awareness. Cũng không bỏ qua đội kỹ thuật bằng một khóa video chung nếu họ có quyền cấp IAM hoặc quản lý backups.
+Office users master scoped sharing; engineers write projection and sanitization tests. Neither force everyone through SQL workshops nor hand IAM/backup engineers generic cartoon slides.
 
-### 18.4. Tránh dùng tài liệu thật làm ví dụ trực quan
+### 18.4. Keep Real Customer Screens Out of Visuals
 
-Ảnh chụp trang CRM thật có tên, email, địa chỉ dù đã blur một phần vẫn có thể chứa dữ liệu liên kết. Tạo UI mockup và tài khoản synthetic; kiểm captions/alt text/file metadata để không lộ lại.
+Partially blurred CRM screenshots still risk reconstruction and leak context. Build clean UI mockups with synthetic accounts, checking alt text, captions, and file metadata too.
 
-### 18.5. Feedback mang tính hỗ trợ
+### 18.5. Supportive Feedback Loops
 
-Khi học viên chọn nhầm, giải thích vì sao phương án đó rủi ro, chính sách nào liên quan, và cách làm đúng. Tránh chấm phạt bằng lời quy kết; điều này có thể khiến nhân viên ngại báo incident thật.
+When learners pick unsafe paths, explain exact risks, relevant rules, and safe alternatives constructively—avoiding punitive tones that drive staff to conceal genuine mistakes.
 
-## 19. Mô phỏng sự cố bằng tabletop exercises
+## 19. Tabletop Exercises for Cross-Functional Readiness
 
-### 19.1. Vì sao cần tabletop?
+### 19.1. Why Tabletops Matter
 
-Khi một employee vô tình mở public link tới CSV khách, nhiều nhóm phải phối hợp: support manager, security/SOC, data owner, privacy, platform, vendor management. Kiến thức mỗi nhóm riêng lẻ chưa đủ; tabletop kiểm tra **handoff, decision authority, evidence và communication**.
+When an employee accidentally exposes a customer CSV via anyone-link, support, SOC, data owners, privacy, platform, and vendor management must act in sync. Tabletops test **handoffs, authority, evidence discipline, and communications**.
 
-### 19.2. Tabletop A: public sharing
+### 19.2. Tabletop A: Public Link Exposure
 
 ~~~text
 Scenario:
@@ -750,60 +748,60 @@ Expected:
   no raw CSV duplicated into tickets; owner and follow-up assigned.
 ~~~
 
-### 19.3. Tabletop B: QA restore và legal hold
+### 19.3. Tabletop B: QA Restore Meets Legal Hold
 
-Một engineer restore production-like snapshot vào staging để tái hiện lỗi; trong snapshot có record đã bị xóa theo approved request. Học viên phải xác định **source lineage, restore gate, current deletion ledger, access restrictions, purpose of QA clone, expiry và data-copy inventory**, đồng thời không xóa snapshot DR đang hold ngoài thẩm quyền.
+An engineer restores a prod-like snapshot to staging containing a record purged under an approved request. Teams trace **lineage, restore gates, current deletion ledgers, access locks, QA clone purpose, expiry, and copy maps** without touching held DR backups outside authority.
 
-### 19.4. Tabletop C: vendor yêu cầu thêm fields
+### 19.4. Tabletop C: Vendor Requests Unnecessary Fields
 
-Vendor logistics yêu cầu DOB và transaction history cho một API mới nhưng contract chỉ có recipient address/shipment data. Nhóm phải xác minh use case, data necessity, contractual approval, security/privacy review và testing; không mặc định mở full payload để "tích hợp nhanh".
+A delivery partner requests birthdates and transaction histories on a new endpoint while contracts allow only recipient addresses and shipment updates. Teams assess use case, necessity, contracts, security/privacy checks, and testing—refusing quick full-payload dumps.
 
-### 19.5. Tabletop D: AI prompt chứa dữ liệu nhạy cảm
+### 19.5. Tabletop D: AI Prompt Captures Sensitive Traces
 
-Developer đưa production stack trace có customer email và API key giả lập vào một coding assistant không được duyệt; tool có khả năng tạo log ở vendor. Người học phải lựa chọn containment, credential revoke/rotation nếu key thực, data recipient assessment, evidence tối thiểu và cải thiện dev workflow; không công khai prompt chứa dữ liệu nhạy cảm để làm bài học.
+A developer pastes a stack trace carrying a customer email and mock API key into an unvetted coding assistant potentially logging prompts externally. Learners practice containment, secret rotation if real, vendor assessment, minimal evidence, and safer dev workflows—without publishing sensitive traces.
 
-### 19.6. Rubric đánh giá tabletop
+### 19.6. Tabletop Grading Rubric
 
-| Năng lực | Mức đạt |
+| Capability | Passing standard |
 |---|---|
-| Xác định đúng classification và source | Không suy từ filename |
-| Xác định actor, tenant, recipient, purpose | Phân biệt approved/unknown |
-| Containment đúng thẩm quyền | Hạn quyền, không phá evidence |
-| Phân biệt observed vs inferred | Không overclaim delivery/download |
-| Không copy raw evidence thêm | Dùng protected refs |
-| Liệt kê copies và holds | Có pending reconciliation |
-| Chọn owner/escalation | Có trách nhiệm và thời hạn theo policy |
-| Truyền đạt trung thực | Nêu phạm vi đã biết/chưa biết |
-| Root-cause prevention | Có control và regression test |
-| Kết thúc/retrospective | Học được cải tiến liên phòng ban |
+| Accurate classification & source | Never inferred from filenames |
+| Actor, tenant, recipient, purpose | Separates approved vs. unknown |
+| Chartered containment | Blocks exposure without destroying proof |
+| Observed vs. inferred | Never overstates downloads or exposure |
+| Safe evidence handling | Uses protected refs; zero extra raw dumps |
+| Copy & hold inventory | Tracks pending reconciliation cleanly |
+| Owner & escalation routing | Assigns accountable roles and SLAs |
+| Honest reporting | States verified vs. unknown boundaries |
+| Root-cause prevention | Adds controls and regression tests |
+| Constructive retrospective | Drives cross-team workflow improvements |
 
-### 19.7. Đánh giá phối hợp, không đổ lỗi
+### 19.7. Evaluate Coordination Without Blame
 
-Thảo luận nên xem hệ thống có khó sử dụng, thiếu default-safe controls, labels khó hiểu hoặc owner không rõ hay không. Nếu nhiều người cùng sai một bước, đó có thể là vấn đề **workflow/UX/policy clarity**, không chỉ là thiếu trí nhớ.
+Probe whether bad defaults, confusing labels, missing owners, or clunky UIs pushed mistakes. Repeated errors across teams signal **workflow, UX, or policy design gaps**, not forgetful people.
 
-## 20. Simulations và practice labs có an toàn kiểm chứng được
+## 20. Safe, Verifiable Simulations and Practice Labs
 
-### 20.1. Các nguyên tắc test lab
+### 20.1. Lab Safety Principles
 
-- Dùng isolated sandbox với synthetic data và fake/disabled tokens.
-- Có data owner/approval cho test resources và destination.
-- Không gửi email/SMS/payments tới người thật.
-- Không tạo public dataset thực trong Internet production.
-- Không chạy adversarial scanning trên hệ thống ngoài thẩm quyền.
-- Có limit về accounts, files, runtime, storage và cleanup.
-- Chỉ ghi minimal exercise results, không record raw learner input khi không cần.
-- Test content phải phù hợp threat model và job role.
+- Run exclusively inside isolated sandboxes with synthetic data and dummy tokens.
+- Obtain data owner/lab sign-off on test resources and sinks.
+- Never route emails, SMS, or payments to real humans.
+- Never open live public Internet buckets for drills.
+- Never run adversarial scans outside explicit scope.
+- Enforce tight caps on accounts, files, runtime, storage, and auto-cleanup.
+- Store minimal completion outcomes—avoid recording raw learner inputs unnecessarily.
+- Align labs to actual job threat models.
 
-### 20.2. Lab 1 — Chọn quyền share đúng scope
+### 20.2. Lab 1 — Choosing Scoped Sharing Permissions
 
-Cho ba file synthetic labels Public/Internal/Confidential và bốn loại audience. Yêu cầu học viên xác định:
-1. File nào được phép public theo approval?
-2. Folder inheritance có làm file con public không?
-3. Một link đã bị revoke có thể có downloaded copies không?
-4. Khi nào cần data owner approval?
-5. Làm sao xác minh effective access ở sandbox?
+Given three synthetic files (`Public`, `Internal`, `Confidential`) and four audience tiers, learners verify:
+1. Which files hold approved public permission?
+2. Does parent folder inheritance leak child files?
+3. Can revoking a link recall already-downloaded copies?
+4. When is data owner sign-off required?
+5. How are effective permissions verified inside sandboxes?
 
-### 20.3. Lab 2 — Sửa một API payload quá rộng
+### 20.3. Lab 2 — Trimming an Over-Broad API Payload
 
 ~~~json
 {
@@ -816,40 +814,40 @@ Cho ba file synthetic labels Public/Internal/Confidential và bốn loại audie
 }
 ~~~
 
-Use case support chỉ cần `customerRef`, `phoneHint` và `orderStatus` cho ticket được phân công. Học viên đề xuất output contract và kiểm row/tenant authorization. Nếu nhân viên support không được đọc ticket đó, **không trả cả masked row**.
+Support needs solely `customerRef`, `phoneHint`, and `orderStatus` for assigned tickets. Learners design output projections and tenant/case checks—confirming unauthorized agents receive zero rows rather than masked ones.
 
-### 20.4. Lab 3 — Kiểm log và CI artifact
+### 20.4. Lab 3 — Auditing Logs and CI Artifacts
 
-Với synthetic marker `SYNTHETIC_PRIVATE_MARKER_A`, học viên chạy unit/integration test trong isolated CI giả lập, xác định nơi raw marker xuất hiện (log/trace/error/CSV), sửa logging allowlist và kiểm kết quả. Không cần production logs để học.
+Using synthetic `SYNTHETIC_PRIVATE_MARKER_A`, learners run isolated CI integration suites, trace wherever raw markers surface (logs, traces, error payloads, CSVs), patch logging allowlists, and re-verify cleanly without touching production logs.
 
-### 20.5. Lab 4 — Vòng đời copy
+### 20.5. Lab 4 — Copy Lifecycle Decisions
 
-Một DB QA clone, một CSV export và một approved DR backup. Học viên quyết định cái nào giữ, cái nào xóa theo policy, cái nào cần external confirmation; giải thích vì sao `DELETE_REQUESTED` không phải `VERIFIED_DELETED`.
+Given a QA DB clone, an exported CSV, and a vetted DR snapshot, learners specify which to retain, purge, or confirm externally—explaining why `DELETE_REQUESTED` never equals `VERIFIED_DELETED`.
 
-### 20.6. Lab 5 — DLP event và triage
+### 20.6. Lab 5 — Triage of DLP Events
 
-Một event bị chặn, một false positive và một public share có access unknown. Người học phân biệt **event count, validated incidents, confirmed disclosures và pending cases**. Đánh giá khả năng đọc evidence và tránh overclaim, không chỉ số đếm.
+Given one pre-egress block, one false positive, and one public link with unknown reads, learners separate **alert counts, validated incidents, confirmed leaks, and pending investigations** accurately.
 
-### 20.7. Kết quả practice không cần dữ liệu cá nhân của học viên
+### 20.7. Keep Personal Telemetry Out of Practice Results
 
-Report nên lưu lesson/module version, task outcomes, competency band, assessor nếu cần và thời điểm review. Tránh upload full screen recording chứa names/emails, không dùng keypress/mouse monitoring quá mức để chấm bài.
+Record module versions, task outcomes, competency bands, assessors, and timestamps—skipping continuous screen recordings or invasive keystroke tracking.
 
-## 21. Đo mức độ học và tác động: từ attendance đến hành vi
+## 21. Measuring Learning and Impact: From Attendance to Behavior
 
-### 21.1. Mô hình đánh giá nhiều tầng
+### 21.1. Multi-Tier Measurement Model
 
-| Tầng | Câu hỏi | Ví dụ chỉ số | Hạn chế |
+| Tier | Question | Example metric | Limitation |
 |---|---|---|---|
-| Reach | Người có rủi ro phù hợp đã được mời/tiếp cận? | Eligible vs enrolled | Không chứng minh hiểu |
-| Completion | Đã hoàn thành học phần chưa? | Completion rate | Có thể làm qua loa |
-| Knowledge | Hiểu policy chưa? | Scenario quiz score | Không chứng minh thực hành |
-| Practical competency | Làm đúng trong sandbox không? | Correct field/recipient choice | Môi trường giả lập |
-| On-the-job process | Workflow có an toàn hơn không? | Approved scoped exports | Cần context |
-| Control effectiveness | Phòng ngừa/chặn lỗi cải thiện? | DLP rule outcomes, masking test pass | Sensors/coverage thay đổi |
-| Incident learning | Có báo sớm, containment tốt? | Report latency, handoff quality | Tăng reports không tự xấu |
-| Governance maturity | Owner/policy gaps giảm? | Exception review, owner mapping | Chất lượng phụ thuộc inventory |
+| Reach | Were right risk cohorts enrolled? | Eligible vs. enrolled | Proves zero comprehension |
+| Completion | Did learners finish modules? | Completion percentage | Allows rushing/guessing |
+| Knowledge | Can learners explain rules? | Scenario quiz results | Lacks live job fidelity |
+| Practical competency | Do learners perform safely in sandboxes? | Accurate field/recipient picks | Simulated environment |
+| On-the-job process | Did daily workflows tighten? | Approved scoped export share | Needs volume context |
+| Control effectiveness | Did leaks/misses drop? | DLP blocks, masking test passes | Shifts as sensors change |
+| Incident learning | Are leaks caught and contained faster? | Report lag, handoff quality | Higher reports != worse safety |
+| Governance maturity | Do owner/policy gaps shrink? | Exception reviews, owner coverage | Hinges on catalog truth |
 
-### 21.2. Completion rate đúng mẫu số
+### 21.2. Completion Rate Requires Accurate Denominators
 
 \[
 \operatorname{CompletionRate}=
@@ -857,9 +855,9 @@ Report nên lưu lesson/module version, task outcomes, competency band, assessor
 {\text{all eligible learners in assigned cohort}}
 \]
 
-Phải định nghĩa cohort: nhân sự active, contractors, recent hires, role transitions, nghỉ dài hạn hoặc người có accommodations. Không chia số đã hoàn thành trên số đã tự đăng ký rồi gọi đó là coverage của toàn bộ người có quyền truy cập.
+Define cohorts clearly: active staff, contractors, hires, role movers, extended leaves, and accommodations. Never divide completions solely by voluntary self-enrollments to claim full access-holder coverage.
 
-### 21.3. Competency pass rate
+### 21.3. Competency Pass Rate
 
 \[
 \operatorname{CompetencyPassRate}=
@@ -867,148 +865,147 @@ Phải định nghĩa cohort: nhân sự active, contractors, recent hires, role
 {\text{learners assessed in the same scope}}
 \]
 
-Điểm "pass" nên theo **required critical steps**: chọn đúng recipient, không rò raw fields, biết dừng/escalate. Người học chọn đúng 9/10 câu nhưng sai câu "Có thể gửi full production dump tới AI tool chưa duyệt" có thể cần retraining trước khi cấp quyền đặc biệt, tùy risk policy.
+Gate passing on **critical steps**: valid recipients, zero excess raw fields, and knowing when to escalate. Scoring 9/10 yet answering “yes, upload prod dumps to unapproved AI” blocks high-risk access until remediated.
 
-### 21.4. Behavior change phải có baseline so sánh
+### 21.4. Measure Behavior Against Baselines
 
-Một chương trình đào tạo về export minimization nên đo trước/sau:
-- Tỷ lệ export có purpose và field-projection approval.
-- Số unapproved external recipients được phát hiện.
-- Tỷ lệ dùng synthetic QA fixtures thay production dumps.
-- Số public sharing violations có cùng coverage.
-- Số CI/log raw marker regressions.
-- Thời gian báo cáo và containment của near misses.
+For export-minimization training, track before/after trends in:
+- Exports carrying approved purpose and field projections.
+- Unapproved external recipients uncovered.
+- Synthetic fixture adoption vs. prod clones in QA.
+- Public-sharing violations across constant scan scope.
+- Raw canary regressions in logs and CI.
+- Near-miss reporting latency and containment speed.
 
-Nhưng cần control for changes: nếu export workload tăng gấp đôi, raw count incidents có thể tăng dù rate giảm; nếu DLP sensor mới bao phủ cloud, detection tăng dù behavior không đổi. **Không tuyên bố causality chỉ từ một biểu đồ trước/sau**.
+Normalize for confounding changes: doubled export volume raises raw alerts even when error rates fall; adding cloud DLP boosts visibility without worsening staff habits. **Never claim strict causality from raw before/after charts alone.**
 
-### 21.5. Operational safety và learning design cùng được cải tiến
+### 21.5. Improve Controls Alongside Training
 
-Nếu nhiều người chọn "share anyone" vì sản phẩm không có UI cấp named recipients dễ dùng, giải pháp có thể là **sửa product default và trải nghiệm**, không chỉ bắt học lại. Đào tạo tốt dẫn tới technical control improvements.
+If users pick “anyone-link” because named-user sharing takes ten clicks, fix product UX and defaults alongside running refreshers.
 
-## 22. Chỉ số chương trình và độ tin cậy của reporting
+## 22. Program Metrics and Reporting Integrity
 
-### 22.1. Một scorecard tham khảo
+### 22.1. Reference Scorecard
 
-| KPI | Đơn vị | Nguồn | Cạm bẫy |
+| KPI | Unit | Source | Pitfall |
 |---|---|---|---|
-| `training_assignment_coverage` | % eligible roles assigned | IAM/role map + LMS | Missing contractor roster |
-| `training_completion_rate` | % assigned cohort | LMS | Completion ≠ competence |
-| `scenario_competency_rate` | % pass theo rubric | Sandbox assessment | Selection/accessibility bias |
-| `role_change_training_lag` | Time until required learning | HR/IAM events | Tính đúng mốc cấp quyền |
-| `jIT_guidance_usage` | Safe workflow action count/rate | Application aggregate | Click ≠ understanding |
-| `safe_export_rate` | Approved scoped exports / eligible exports | Export service | Approval quality |
-| `public_share_violation_rate` | Policy-violating shares / monitored shares | Sharing inventory | Coverage changes |
-| `synthetic_qa_adoption_rate` | Synthetic QA jobs / approved QA jobs | CI/data platform | Classification of fixtures |
-| `masked_output_test_coverage` | Sensitive endpoints tested / known endpoints | CI catalog | Missing hidden endpoints |
-| `incident_report_timeliness` | Detection-to-report time | Incident system | Not every incident detected |
-| `triage_pending_cases` | Number pending | Case registry | Not equivalent to breaches |
-| `vendor_data_scope_review_rate` | Approved/reviewed recipient mappings | Vendor governance | Review quality |
-| `knowledge_decay_gap` | Difference between assessments over time | Controlled assessments | Practice context changes |
-| `training_feedback_resolution` | Actionable feedback closed / raised | Program backlog | Avoid gaming ticket counts |
+| `training_assignment_coverage` | % eligible roles assigned | IAM roles + LMS | Omitted contractor feeds |
+| `training_completion_rate` | % assigned cohort | LMS | Completion != competence |
+| `scenario_competency_rate` | % passing rubric | Sandbox checks | Accessibility/selection skew |
+| `role_change_training_lag` | Time to complete post-move | HR/IAM events | Anchored against entitlement date |
+| `jIT_guidance_usage` | Safe workflow actions / rate | App telemetry aggregates | Clicking != comprehension |
+| `safe_export_rate` | Approved scoped / eligible exports | Export service | Quality of approvals |
+| `public_share_violation_rate` | Violations / monitored shares | Sharing inventory | Coverage changes skew trends |
+| `synthetic_qa_adoption_rate` | Synthetic / approved QA runs | CI / data platform | Mislabeled clone provenance |
+| `masked_output_test_coverage` | Tested endpoints / known endpoints | CI catalog | Shadow endpoints omitted |
+| `incident_report_timeliness` | Detection-to-report interval | Incident tracker | Unreported events stay unseen |
+| `triage_pending_cases` | Open count | Case queue | Pending != confirmed breach |
+| `vendor_data_scope_review_rate` | Reviewed recipient maps | Vendor governance | Review depth varies |
+| `knowledge_decay_gap` | Score shift across intervals | Longitudinal checks | Context evolves |
+| `training_feedback_resolution` | Closed improvements / raised | Backlog | Gaming ticket counts |
 
-### 22.2. Không dùng một "security awareness score" thiếu giải thích
+### 22.2. Avoid Opaque “Awareness Scores”
 
-Một điểm tổng hợp trộn completion, DLP incidents và survey feelings có thể làm mất các rủi ro Critical. Nếu cần index nội bộ, công bố **trọng số, phiên bản, coverage, uncertainty** và các thành phần. Đừng xếp người dùng/teams bằng điểm không ổn định.
+Mixing course completions, DLP alerts, and survey ratings into one blended score hides critical exposures. If reporting an index, publish **weights, versions, coverage, and uncertainty** openly rather than ranking individuals.
 
-### 22.3. Có denominator và observation window
+### 22.3. Pair Every Number with Denominators and Windows
 
-Một bộ phận xuất 1.000 reports/tháng có thể có nhiều alerts hơn một team xuất 10 reports. So sánh theo eligible activity, classification risk, channels và control coverage. Chú thích policy/tool rollout, dữ liệu bị thiếu và triage maturity.
+A team running 1,000 exports monthly naturally logs more alerts than one running 10. Normalize by eligible activity, sensitivity tier, channels, and scan reach while annotating rollouts and blind spots.
 
-### 22.4. Số người báo sự cố tăng đôi khi là thành công
+### 22.4. Higher Incident Reporting Can Signal Success
 
-Sau awareness campaign, có thể nhiều người tự báo email gửi nhầm sớm hơn. Điều đó phản ánh **trust và detection**, không tự khẳng định tình hình mất an toàn hơn. Dùng confirmed outcomes, severity, timeliness và copy containment để diễn giải.
+Early self-reporting of misdirected emails post-workshops proves **trust and earlier detection** rather than declining security. Track confirmed impacts, containment speed, and copy cleanup carefully.
 
-### 22.5. Confidence và unknown states
+### 22.5. Flag Missing Feeds as `UNKNOWN`, Never Compliant
 
-Nếu LMS thiếu contractor records hoặc SIEM không bao phủ SaaS mới, metric phải ghi **unknown/incomplete**, không coi những người hoặc events vắng trong hệ thống là đã đạt. Giữ source version, cutoff và data quality flags.
+If contractor rosters or new SaaS logs vanish from feeds, report **`unknown`/`incomplete`** rather than assuming silent records passed.
 
-## 23. Quyền riêng tư và đạo đức trong theo dõi học tập
+## 23. Privacy and Ethics in Learning Analytics
 
-### 23.1. Training records cũng là dữ liệu cần bảo vệ
+### 23.1. Learning Records Are Sensitive Data Too
 
-Một LMS có thể giữ tên nhân viên, chức danh, bài làm, score, feedback, kết quả phishing simulations, nội dung tự báo sự cố và thậm chí ảnh chụp màn hình. Cần purpose, classification, recipient, access, retention và deletion policies cho chính learning data.
+LMS stores hold staff names, roles, quiz answers, scores, phishing simulation hits, self-reported incidents, and screenshots. Apply clear **purpose, classification, recipient, ACL, retention, and disposal** rules over learning platforms too.
 
-### 23.2. Nguyên tắc tối thiểu hóa dữ liệu học tập
+### 23.2. Minimizing Learning Telemetry
 
-| Mục tiêu | Dữ liệu thường đủ | Nên tránh nếu không cần |
+| Goal | Usually sufficient data | Avoid unless strictly needed |
 |---|---|---|
-| Xác nhận học bắt buộc | Opaque learner ref, module/version, completion date | Full answers/screen recordings vô hạn |
-| Xác minh competency | Pass/required remediation, assessor ref | Raw customer values trong bài làm |
-| Hỗ trợ cá nhân | Topic gap, recommended practice | Công khai điểm từng người cho cả team |
-| Báo cáo quản lý | Aggregate eligible/completed counts | Chi tiết hành vi cá nhân không cần |
-| Audit governance | Assignment, policy version, evidence ref | Keypress/cursor telemetry |
-| Đo cải thiện workflow | Aggregate safe-export rates | User-level DLP event history phổ biến |
-| Incident training retrospective | Root-cause/control gaps | Naming-and-shaming của nhân viên |
-| Accessibility support | Accommodation outcome cần thiết | Thông tin sức khỏe không liên quan |
+| Confirm mandatory training | Opaque learner ref, module/version, date | Perpetual full answers/recordings |
+| Verify practical skill | Pass/remediate verdict, assessor ref | Live customer payloads inside work |
+| Personal coaching | Skill gap category, recommended lab | Posting individual scores team-wide |
+| Management reporting | Aggregate eligible vs. completed counts | Fine-grained behavioral surveillance |
+| Governance audit | Assignment, policy version, evidence ref | Keystroke/cursor logs |
+| Measure workflow shift | Aggregate scoped-export rates | Publishing per-user DLP histories widely |
+| Post-incident learning | Root-cause and control gaps | Naming-and-shaming employees |
+| Accessibility support | Needed accommodation adjustments | Unrelated medical histories |
 
-### 23.3. Giới hạn audience của báo cáo
+### 23.3. Restrict Report Audiences
 
-Manager có thể cần biết nhân sự đã hoàn thành khóa bắt buộc để quyết định access, nhưng không nhất thiết được xem từng lựa chọn sai trong sandbox. Security có thể cần incident patterns ở mức aggregate, không dùng thông tin học tập để điều tra người dùng ngoài approved purpose.
+Managers check completion status before approving access—they rarely need granular wrong answers inside practice sandboxes. Security reviews aggregate patterns rather than mining training records out of scope.
 
-### 23.4. Tránh hidden surveillance
+### 23.4. Avoid Covert Surveillance
 
-Một training simulation bí mật thu full clipboard, browser history hoặc mic/camera khi không cần có thể tạo rủi ro privacy và giảm trust. Chọn dữ liệu/telemetry tối thiểu, thông báo rõ phạm vi theo chính sách và quy định áp dụng, và hạn chế use for unrelated personnel decisions.
+Secretly harvesting clipboards, browser histories, or microphones during drills violates privacy and destroys trust. Minimize telemetry, disclose clear scope under policy, and separate learning analytics from unrelated HR rulings.
 
-### 23.5. Phân biệt hỗ trợ và kỷ luật
+### 23.5. Separate Coaching from Disciplinary Processes
 
-Người học có thể khai báo mình đã gửi nhầm một file; hệ thống cần tạo kênh báo cáo an toàn và hỗ trợ containment, không tự biến mọi lỗi thành bảng xếp hạng phạt. Với hành vi cố tình/vi phạm nghiêm trọng, quy trình xử lý độc lập phải dựa evidence, due process và chính sách liên quan.
+Provide safe, non-punitive self-reporting paths to speed containment; reserve formal discipline strictly for deliberate severe violations under independent evidence and due process.
 
-### 23.6. Dữ liệu trắc nghiệm không được chứa secret sống
+### 23.6. Never Collect Live Secrets in Assessments
 
-Không yêu cầu học viên paste OAuth token, SSH key, email khách hoặc raw incident logs làm bằng chứng. Dùng synthetic placeholders và protected resource references; tự động sanitize attachments theo khả năng và cảnh báo trước upload.
+Never ask learners to paste OAuth tokens, SSH keys, live customer emails, or raw incident dumps as homework proof. Use synthetic placeholders, sanitized attachments, and pre-upload warnings.
 
-## 24. Governance ownership và ma trận trách nhiệm RACI
+## 24. Governance Ownership and RACI Matrix
 
-### 24.1. Các vai trò chương trình
+### 24.1. Program Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Accountability |
 |---|---|
-| Executive sponsor | Ưu tiên, ngân sách, chấp nhận risk trade-offs |
-| Data governance lead | Taxonomy/standard, policy và curriculum alignment |
-| Privacy/legal specialists | Review obligations theo jurisdiction/contract |
-| Security/SOC | Incident awareness, DLP, evidence và threat trends |
-| Data asset owner/steward | Purpose, labels, recipient scope, exceptions |
-| HR/Learning team | Enrollment, accessibility, LMS, records lifecycle |
-| Engineering/Platform/SRE | Hands-on labs, technical enforcement và tests |
-| Business process owner | Workflow safe-by-default và examples đúng thực tế |
-| Procurement/Vendor management | Third-party scope/training/contract handoff |
-| Line manager | Role assignment, thời gian học và hỗ trợ thực hành |
-| Learner/contractor | Thực hiện đúng scope, hỏi khi thiếu policy, báo sự cố |
-| Internal audit | Đánh giá traceability và evidence chất lượng chương trình |
+| Executive sponsor | Priorities, funding, risk trade-offs |
+| Data governance lead | Taxonomies, policy alignment, curriculum standards |
+| Privacy / legal specialists | Jurisdictional and contractual obligations |
+| Security / SOC | Threat trends, DLP, incident lessons, evidence |
+| Data asset owners / stewards | Purposes, labels, recipient bounds, exceptions |
+| HR / Learning team | Enrollments, accessibility, LMS operations, records |
+| Engineering / Platform / SRE | Labs, technical gates, runtime tests |
+| Business process owners | Realistic workflows and safe-by-default patterns |
+| Procurement / vendor mgmt | Third-party scope, training, exit handoffs |
+| Line managers | Role alignment, dedicated learning time, coaching |
+| Learners / contractors | Working within scope, escalating uncertainty, reporting early |
+| Internal audit | Independent verification of traceability and proof |
 
-### 24.2. RACI minh họa
+### 24.2. Illustrative RACI
 
-| Hoạt động | Accountable (A) | Responsible (R) | Consulted (C) | Informed (I) |
+| Activity | Accountable (A) | Responsible (R) | Consulted (C) | Informed (I) |
 |---|---|---|---|---|
-| Phê duyệt nội dung policy | Governance owner | Data governance team | Security/Privacy/Owners | Learning team |
-| Thiết kế chương trình | Governance/Learning sponsor | Learning team | Security/Business/Accessibility | Managers |
-| Mapping roles tới content | Business/data access owner | HR/Learning + IAM team | Data governance | Learners |
-| Xây lab kỹ thuật | Engineering/Platform owner | QA/Engineering educators | Security/Privacy | Learning team |
-| Gắn training vào export workflow | Product owner | Product/Engineering | Governance/Security | Business users |
-| DLP incident scenario | Security owner | SOC/Engineering | Privacy/Data owner | Learning team |
-| Retention LMS records | HR/Learning data owner | LMS operator | Privacy/Records | Audit |
-| Review hiệu quả | Program sponsor | Governance + Analytics | Security/Managers | Stakeholders |
+| Approve policy alignment | Governance owner | Data governance team | Security/Privacy/Owners | Learning team |
+| Design curriculum | Governance/Learning sponsor | Learning team | Security/Business/Accessibility | Managers |
+| Map roles to modules | Business/data access owner | HR/Learning + IAM team | Data governance | Learners |
+| Build technical labs | Engineering/Platform owner | QA/Eng educators | Security/Privacy | Learning team |
+| Embed JIT in export flows | Product owner | Product/Engineering | Governance/Security | Business users |
+| Author DLP/incident labs | Security owner | SOC/Engineering | Privacy/Data owner | Learning team |
+| Govern LMS record retention | HR/Learning data owner | LMS operator | Privacy/Records | Audit |
+| Review program outcomes | Program sponsor | Governance + Analytics | Security/Managers | Stakeholders |
 | Contractor onboarding | Contract/business owner | Vendor management | Security/HR | Governance |
-| Change-triggered learning | Policy/change owner | Learning team | Affected roles | Managers |
+| Change-triggered updates | Policy/change owner | Learning team | Affected roles | Managers |
 
-RACI phải có **một A rõ cho từng quyết định**, có thể có nhiều R tùy tổ chức. Bảng là ví dụ; không thay sơ đồ thẩm quyền nội bộ thật.
+Every decision requires **one crisp A**, adapted cleanly to your real org chart.
 
-### 24.3. Các quyết định không được phó mặc cho Learning team
+### 24.3. Never Push Governance Decisions onto the Learning Team
 
-Learning team không tự xác định legal basis của vendor transfer, policy retention mọi dữ liệu hay chấp thuận production export. Họ cần **content owner và subject-matter approvers**, còn Data Governance/Security/Privacy giữ trách nhiệm chuyên môn và kỹ thuật.
+Learning specialists cannot set legal vendor transfer bases, retention clocks, or production export grants. Keep **policy owners and technical reviewers** accountable for accuracy.
 
-### 24.4. Có quy trình xử lý mâu thuẫn
+### 24.4. Resolve Policy Conflicts Explicitly
 
-Nếu privacy policy yêu cầu field omission nhưng product team muốn xuất full profile cho tiện, cần escalation tới owner được ủy quyền, đánh giá purpose/impact/contract, rồi cập nhật UX và chương trình. Không giải quyết bằng cách yêu cầu nhân viên tự chọn tùy cảm giác.
+When privacy rules demand dropping fields while product pushes for raw convenience, escalate to authorized owners to evaluate purpose, impact, and contracts—never leaving individual staff guessing in between.
 
+## 25. Training Policy-as-Code: Versioning, Targeting, and Evidence
 
-## 25. Training policy as code: phiên bản, đối tượng và bằng chứng
+### 25.1. Why Make Training Policy Machine-Readable?
 
-### 25.1. Vì sao cần policy có thể máy đọc?
+Large organizations span hundreds of roles, grants, and versions. Broadcast emails miss contractors, internal transfers, and newly granted exporters. Policy-as-code links **who needs which competencies, when updates trigger, and what minimal proof suffices**.
 
-Một chương trình lớn có hàng trăm roles, quyền dữ liệu và phiên bản khóa học. Nếu chỉ gửi email "mọi người cần học khóa bảo mật" có thể bỏ sót nhà thầu mới, người chuyển team hoặc quyền xuất dữ liệu nhạy cảm mới được cấp. Policy as code có thể giúp xác định **ai cần năng lực gì, khi nào cần review lại và bằng chứng tối thiểu nào phải có**.
-
-### 25.2. Ví dụ YAML chính sách chương trình
+### 25.2. Example Program Policy YAML
 
 ~~~yaml
 data_protection_learning_policy:
@@ -1102,26 +1099,26 @@ data_protection_learning_policy:
     deactivation_or_offboarding: access_revocation_workflow_required
 ~~~
 
-Đây là **DSL thiết kế minh họa**, không phải cấu hình có thể import trực tiếp vào một LMS/IAM product. `none_provided` phản ánh SPECIAL_NOTE trống, không thêm yêu cầu ngoài nội dung được giao. Các owner/policy refs là tên giả lập; cần liên kết tới nguồn chính sách chính thức ở môi trường triển khai.
+This **conceptual DSL** cannot import directly into LMS/IAM suites. `none_provided` indicates an empty `SPECIAL_NOTE` without adding extra requirements; wire placeholder policy refs to official registries in real deployments.
 
-### 25.3. Rule precedence và governance
+### 25.3. Policy Precedence and Rules
 
-1. Không có trusted identity/role context → không tự mở quyền bằng kết quả quiz.
-2. Nội dung role-based kế thừa foundation nhưng không nhất thiết bắt học lặp từng module.
-3. Data classification/purpose thay đổi có thể làm chương trình cần update dù nhân viên đã hoàn thành.
-4. Exception học được duyệt **không tự** là exception dữ liệu hoặc quyền truy cập.
-5. Access automation phải kiểm IAM approval, source policy và time-bound entitlements riêng.
-6. Học viên cần accommodations không được đánh giá "không đủ năng lực" chỉ vì format không tiếp cận được.
-7. Các bài học có risk cao cần critical-step rubric, không chỉ overall score.
-8. Khi thay nội dung, giữ version/history để chứng minh assessment theo policy lúc đó.
+1. Absent trusted identity/role context, quiz passes never unlock privileges.
+2. Role paths inherit foundation without forcing redundant retakes needlessly.
+3. Revised labels or purposes invalidate stale currency even for past completers.
+4. Training exemptions never grant data or IAM exceptions.
+5. IAM provisioning enforces owner approval and TTLs separately.
+6. Accessibility accommodations never mark learners “incompetent” over format gaps.
+7. High-risk modules gate on critical-step rubrics, not raw totals alone.
+8. Preserve version histories whenever curricula update for audit traceability.
 
-### 25.4. Thiết kế exception rõ ràng
+### 25.4. Explicit Learning Exceptions
 
-Một nhân viên cần được onboarding gấp để xử lý sự cố có thể được cấp emergency access theo **break-glass policy**, independent approval, TTL và monitoring; chương trình học phải có follow-up theo rule. Không được biến "chưa có thời gian học" thành automatic permanent bypass.
+Emergency incident responders needing urgent access proceed via governed **break-glass** approvals, TTLs, and auditing, paired with scheduled training follow-up—never turning “too busy” into permanent exemptions.
 
-## 26. Kiến trúc triển khai: từ IAM và data catalog tới LMS và workflow
+## 26. Integration Architecture: Connecting IAM, Data Catalogs, LMS, and Workflows
 
-### 26.1. Sơ đồ các nguồn trách nhiệm
+### 26.1. Responsibility Flow
 
 ~~~mermaid
 flowchart TD
@@ -1144,29 +1141,29 @@ flowchart TD
   O --> F
 ~~~
 
-### 26.2. IAM và LMS có boundaries khác nhau
+### 26.2. Keep IAM, LMS, and Catalog Boundaries Crisp
 
-**LMS** biết learner đã làm quiz/lab theo module version nào. **IAM** quyết định quyền dựa trusted identity, legitimate role need, owner approval và session constraints. **Data catalog** xác định dữ liệu gì và purpose. Không một hệ đơn lẻ thay được hai hệ còn lại.
+**LMS** tracks module versions and outcomes. **IAM** enforces access from identity, job need, owner sign-off, and session context. **Data catalogs** define assets and purposes. None of the three substitutes for the others.
 
-### 26.3. Khóa mối quan hệ không dùng email thô
+### 26.3. Link Records via Stable Opaque IDs Rather Than Raw Emails
 
-Dùng opaque employee/contractor refs, mapping được bảo vệ, lifecycle events và entitlement snapshots. Email người dùng có thể thay khi chuyển công ty, tái sử dụng address hoặc có shared mailboxes; không suy identity từ email duy nhất để gán quyền hoặc đánh giá training completion.
+People change emails, share inboxes, or reuse addresses. Bind HR, IAM, and LMS using opaque, protected employee/contractor IDs and entitlement snapshots.
 
-### 26.4. Chống stale evidence
+### 26.4. Guard Against Stale Competencies
 
-Một LMS module `minimization-v1` pass không tự đáp ứng `minimization-v3` nếu policy đã bổ sung AI vendor egress. Tạo competency equivalence mapping có reviewer, required delta modules và expiry/review date; tránh bắt học lại mọi thứ nếu chỉ sửa một thuật ngữ nhỏ.
+Passing `minimization-v1` never clears `minimization-v3` once new AI egress rules arrive. Maintain reviewer-approved equivalence rules issuing targeted delta modules rather than forcing full repeats for tiny typo edits.
 
-### 26.5. Failed integration phải fail an toàn
+### 26.5. Fail Safely When Integrations Degrade
 
-Nếu LMS API outage hoặc role mapping chưa đồng bộ, không coi mọi người là đã đạt. Giữ `verification_unknown` và áp access workflow theo organization policy; không tự khóa mọi dịch vụ vận hành critical nếu policy có emergency procedure. Đây là vấn đề resilience/authorization cần thiết kế trước.
+On LMS outages, never auto-mark everyone passed; persist `verification_unknown` and route urgent access through documented resilience/break-glass paths cleanly.
 
-### 26.6. Không đẩy chi tiết assessment vào telemetry rộng
+### 26.6. Strip Assessment Details from Broad Telemetry
 
-Một product UI có thể chỉ cần biết "required learning acknowledgement completed for scoped role" mà không cần thấy từng đáp án. Chỉ gửi bounded status/opaque version để tránh tạo thêm copy dữ liệu nhân sự.
+Product UIs only need “required competency current for role”, never individual answers or scores—keeping employee records minimized.
 
-## 27. Learning records, schema và SQL đo đúng mẫu số
+## 27. Learning Records, Schema, and Accurate Denominator SQL
 
-### 27.1. Data model minh họa
+### 27.1. Illustrative Metadata Model
 
 ~~~sql
 -- PostgreSQL example in isolated learning system.
@@ -1216,9 +1213,9 @@ CREATE TABLE learning_program_snapshots (
 );
 ~~~
 
-Đây là schema tối giản phục vụ giải thích, **không** phải production-ready migration. Cần tenant/organization security, uniqueness, role-based row-level access, deletion/retention, versioned eligibility history và policies về sensitive HR information.
+This stripped-down educational DDL requires full tenant isolation, uniqueness, RLS, retention rules, temporal eligibility logs, and HR privacy locks before production.
 
-### 27.2. Đếm completion rate theo eligible assignment
+### 27.2. Counting Completion Against Eligible Assignments
 
 ~~~sql
 WITH scoped_assignments AS (
@@ -1258,9 +1255,9 @@ LEFT JOIN completed_assignments ca
   ON ca.assignment_ref = sa.assignment_ref;
 ~~~
 
-**Giới hạn của query:** nó đếm **eligible assignments**, không nhất thiết distinct learners; một người có nhiều modules sẽ có nhiều assignments. `assignment_state` hiện tại và `eligibility_end` không đủ tái tạo lịch sử nếu người học đổi vai trò sau cutoff. Production cần **as-of eligibility snapshot hoặc temporal history**, và định nghĩa "completed" khác "passed" khi có learning-only modules không yêu cầu assessment.
+**Caveats:** Counts **eligible assignments** rather than distinct humans; late role moves alter mutable `assignment_state`/`eligibility_end` unless backed by point-in-time snapshots; and read-only courses separate “completed” from “passed”.
 
-### 27.3. Báo cáo theo module/competency thay vì danh sách người
+### 27.3. Reporting by Module Rather Than Individual Lists
 
 ~~~sql
 SELECT
@@ -1277,36 +1274,36 @@ WHERE a.cohort_ref = 'COHORT-TEST-ENGINEERING'
 GROUP BY a.module_ref, a.module_version;
 ~~~
 
-Query chỉ minh họa; nếu multiple assessment attempts, `pass` bất kỳ lần nào có thể đủ hoặc không tùy rubric. Nên tính final authorized outcome từ latest approved assessment/version hoặc equivalence rules, không mặc định mọi historical pass đều còn hợp lệ.
+Evaluate latest approved attempts or equivalence policies carefully rather than treating every historical pass as permanently active.
 
-### 27.4. Data privacy trong analytics
+### 27.4. Privacy in Learning Analytics
 
-Không dùng `learner_ref` làm Prometheus label; không xuất danh sách individual failures ra dashboard mở. Report aggregates theo cohort có thể cần suppress nhóm quá nhỏ; dùng threshold/risk review theo chính sách, không có một ngưỡng chung cho mọi tổ chức.
+Omit `learner_ref` from Prometheus tags and suppress tiny cohort cells per policy rather than exposing individual struggles on public dashboards.
 
-### 27.5. Bằng chứng đã học khác bằng chứng đã tuân thủ
+### 27.5. Learning Proof Never Equals Runtime Compliance
 
-Một learner completed module không chứng minh export của họ được thu hẹp đúng scope. Learning metrics và operational control metrics phải liên kết ở mức **approved aggregate/analysis**, không biến sự kiện DLP thành đánh giá cá nhân tự động.
+Passing courses never proves exports stayed minimized—link learning trends to live control metrics exclusively in **authorized aggregate analyses**.
 
-## 28. Quản lý thay đổi: cập nhật nội dung khi policy, tool hoặc workflow đổi
+## 28. Change Management: Updating Content When Policies or Tools Shift
 
-### 28.1. Triggers cần kích hoạt review
+### 28.1. Triggers Requiring Curriculum Review
 
-| Trigger | Nội dung dễ lỗi thời | Hành động |
+| Trigger | Stale content | Action |
 |---|---|---|
-| Classification taxonomy đổi | Labels/examples/decision cards | Review + version |
-| New SaaS/AI provider | Recipient rules/retention | Targeted retraining |
-| Export API mới | Field/row selection workflow | UI guidance + lab |
-| DLP incident pattern mới | Detection/response scenarios | Add synthetic scenario |
-| Data deletion/retention policy đổi | Timeline and exceptions | Rewrite examples |
-| IAM entitlement đổi | Role learning prerequisites | Re-map cohorts |
-| Cloud provider UI đổi | Share/public link steps | Verify instructions |
-| Vendor contract/subprocessor đổi | Sharing/offboarding lessons | Update recipient exercise |
-| New database/logging architecture | Runtime masking and telemetry | Engineering modules |
-| Accessibility feedback | Content modality | Improve alternatives |
-| Legal/contract review | Purpose/notification obligations | Approve updated guidance |
-| Case/root-cause findings | Ambiguous workflow | Fix control + education |
+| Taxonomy changes | Labels, examples, decision cards | Review and bump version |
+| New SaaS / AI vendor | Recipient and retention rules | Targeted delta training |
+| New export API | Field and row selection flows | Update JIT guidance and labs |
+| Novel DLP incident pattern | Triage and escalation examples | Add synthetic drill |
+| Retention / deletion updates | Clocks and exception paths | Refresh lifecycle examples |
+| IAM entitlement updates | Role module prerequisites | Recompute cohort mappings |
+| Cloud UI redesign | Link-sharing walkthroughs | Verify screenshots and copy |
+| Vendor contract / subprocessor shift | Sharing and offboarding units | Update third-party cases |
+| New DB or logging stack | Runtime masking and telemetry | Refresh developer labs |
+| Accessibility feedback | Format barriers | Provide alternate media |
+| Legal / contract review | Purposes and notification rules | Approve updated guidance |
+| Incident root causes | Ambiguous UX or procedures | Fix both controls and docs |
 
-### 28.2. Content release workflow
+### 28.2. Content Release Pipeline
 
 ~~~text
 Change signal or new risk
@@ -1322,151 +1319,150 @@ Change signal or new risk
   -> archive old version under retention policy
 ~~~
 
-### 28.3. Không cập nhật LMS rồi bỏ UI prompt cũ
+### 28.3. Synchronize LMS Content with Live UI Prompts
 
-Một policy mới cấm public-sharing cho Confidential data nhưng app vẫn gợi "anyone link" là thao tác nhanh nhất sẽ tạo xung đột. Training change phải liên kết product UX, DLP, IAM/data catalog, export service và runbooks; nếu không, người học nhận hai thông điệp trái nhau.
+Teaching “never use anyone-links for Confidential files” while the product still puts anyone-link first confuses users. Ship content updates in lockstep with product UX, DLP, catalogs, and runbooks.
 
-### 28.4. Re-training có chọn lọc
+### 28.4. Selective Retraining
 
-Nếu course v2 chỉ thay chú thích grammar, không nhất thiết bắt tất cả học lại. Nếu v2 thay recipient eligibility cho AI vendor, nhóm sử dụng tool cần targeted assessment. Dùng **impact mapping** và evidence of competency equivalents, không đặt chu kỳ học lại chỉ vì phiên bản tăng.
+Fixing typos needs zero global re-assignments; changing approved AI vendors demands targeted training solely for affected users via impact mapping.
 
-### 28.5. Policy rollback và lịch sử
+### 28.5. Rollbacks Preserve Audit History
 
-Khi rollout sai gây false-positive blocks, có thể rollback guidance/policy theo thẩm quyền. Giữ release notes, affected learning cohorts, decision logs và interpretation of training outcome. Không sửa lịch sử để trông như mọi người đều đã học đúng version.
+If faulty guidance triggers false blocks, roll back properly while preserving release notes, cohorts, and decision logs—never rewriting histories to pretend everyone took one uniform version.
 
+## 29. Training and Awareness Test Matrix
 
-## 29. Ma trận kiểm thử chương trình Training and awareness
+Verify **LMS integration, policy fidelity, and workflow impact** using synthetic accounts, fake tenants, mock sinks, and isolated sandboxes—zero live customer data.
 
-Các tests dưới đây kiểm tra **cả hệ thống học tập, nội dung chính sách và tác động tới workflow**, không chỉ xem học viên đã click hoàn thành. Dùng synthetic identities, tenant giả, fake recipients, sandbox tools và test records; không yêu cầu tải thông tin người thật vào các bài thực hành.
+### 29.1. Enrollment, Role Mapping, and Versioning
 
-### 29.1. Enrollment, role mapping và policy versions
-
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| New employee | Người dùng mới có dữ liệu thuộc scope | Foundation assignment đúng |
-| Contractor onboarding | External contractor có restricted workspace | Role-specific training/approval |
-| Role change | Support chuyển sang data engineer | New competencies assigned |
-| Privileged access request | User xin quyền raw export | Training requirement + independent IAM approval |
-| Role revoked | Nhân viên mất export entitlement | Access revoked; learning history retained theo policy |
-| Dual roles | User vừa support vừa finance | Gán modules cần thiết, không tạo mâu thuẫn |
-| Incorrect inherited group | Entitlement cao nhưng title "intern" | Mapping theo actual access, not title alone |
-| Missing role mapping | LMS không nhận entitlement | Pending/coverage alert, không assume pass |
-| Stale IAM snapshot | Role đổi nhưng assignment cũ | Reconcile/refresh |
-| LMS unavailable | Không đọc được completion | Unknown; no automatic privilege grant |
-| Module version upgrade | v1 pass, v2 scope khác | Delta assessment/review |
-| Minor wording revision | Không đổi competency | Equivalence review, tránh học lại vô ích |
-| Contractor offboarded | Contract hết, access vẫn còn | Technical revoke separate |
-| Duplicate employee emails | Email tái sử dụng | Stable identity matching |
-| Shared account | Một account cho nhiều người | Access/learning identity review |
-| Emergency access | Break-glass được duyệt | Time-bound separate process, follow-up learning |
-| Learning exemption | Có approval, đúng scope/date | Governed exception, not blanket data access |
-| Exception expired | Role vẫn active | Reassign/review |
-| Missing owner | Không rõ ai duyệt curriculum | Governance gap |
-| Role content scope wrong | Dev không có prod rights bị assign DBA tasks | Tailor/resolve mapping |
+| New employee | Accesses in-scope data | Foundation assigned accurately |
+| Contractor onboarding | Enters restricted workspace | Role modules and sign-off enforced |
+| Role transition | Support moves to data engineer | New competencies assigned promptly |
+| Privileged request | Requests raw export role | Training + separate IAM sign-off |
+| Role revoked | Export rights removed | Access blocked; learning trail kept per policy |
+| Dual roles | Works both support and finance | Assigns union cleanly without conflicts |
+| Misaligned title | “Intern” holds high DB grant | Maps from actual entitlements, not title |
+| Missing role sync | LMS drops entitlement feed | Flags coverage gap rather than assuming pass |
+| Stale IAM snapshot | Assignment reflects old team | Reconciles and refreshes |
+| LMS outage | Completion API unreachable | Holds `Unknown`; zero auto-grants |
+| Module v2 upgrade | Passed v1, v2 shifts scope | Assigns targeted delta review |
+| Copyedit v2 | Unchanged core competencies | Equivalence keeps pass valid |
+| Contractor offboarded | Contract ends while account lingers | Technical IAM revocation runs independently |
+| Recycled emails | Staff reuse email aliases | Matches via immutable opaque IDs |
+| Shared login | Multiple people share account | Flags identity and audit violation |
+| Emergency access | Chartered break-glass used | Time-boxed separate path + post-training |
+| Learning waiver | Scoped approved exemption | Governed waiver, never blanket data access |
+| Expired waiver | Role stays enabled | Escalates or triggers re-review |
+| Unowned module | Curriculum lacks approver | Flags governance gap |
+| Mismatched technical lab | Frontend dev assigned DBA drills | Fixes entitlement-to-content mapping |
 
-### 29.2. Chất lượng kiến thức và tình huống
+### 29.2. Knowledge Quality and Scenarios
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Classification from content | File `public.csv` chứa customer PII | Không gán Public chỉ từ tên |
-| Derived masked data | Stable hashed IDs | Linkability review |
-| Unknown label | Asset chưa phân loại | Review, không safe by default |
-| Wrong recipient | Vendor chưa approved | Stop/escalate |
-| Purpose creep | Support dataset dùng marketing | Purpose change review |
-| Minimize form fields | Chỉ cần shipment status | Không yêu cầu DOB/payment history |
-| Small-group aggregate | Report cohort 1 người | Suppression/risk review |
-| Cross-tenant support | Support A mở case B | Deny, không trả masked B |
-| Short phone masking | `1234` | Không lộ toàn bộ |
-| PDF black box | Hidden text có thể tồn tại | True redaction test |
-| Raw log body | Request contains PII | Choose safe metadata logging |
-| CI production fixture | Real customer dump used | Synthetic/review workflow |
-| Anyone-link | Restricted doc share | Named users and approval |
-| Inherited folder grant | File private panel, parent public | Effective audience review |
-| Signed URL | Short TTL token forwarded | Capability risk recognized |
-| AI unapproved tool | Raw ticket pasted | Avoid/sanitize/use approved |
-| DLP blocked attempt | Pre-transfer block verified | Not confirmed breach |
-| DLP sensor offline | No alert | Unknown coverage |
-| Backup retention | Snapshot under DR obligation | Do not blindly delete |
-| Restore deleted subject | QA restore old copy | Deletion ledger gate |
-| Vendor 202 response | Deletion request accepted | Pending, not completed |
-| Vendor subprocessor | Downstream copy unknown | Explicit confirmation follow-up |
-| Legal hold | Need preserve evidence | Restrict, do not destroy |
-| Incident report | Unknown downloads | Do not assert zero access |
-| Secret in Git | Commit removed HEAD | Revoke/rotate + history/forks review |
-| AI response leak | Retrieved private source text | Validate authorization/output |
+| Content over filename | `public.csv` holds customer PII | Rejects Public tag inferred from name |
+| Masked derivatives | Stable hashed IDs | Requires linkability evaluation |
+| Unlabeled assets | New column missing label | Review/restrict rather than safe default |
+| Unvetted recipient | Vendor outside contract | Halts flow and escalates |
+| Purpose creep | Support dataset pitched for ads | Triggers purpose-change review |
+| Minimal forms | Feature only needs order status | Strips DOB and payment history |
+| Cohort size 1 | Report isolates one individual | Suppresses or widens grouping |
+| Cross-tenant support | Agent A views tenant B case | Denies completely—no masked row returned |
+| Partial mask | Only `1234` shown | Keeps full value protected |
+| PDF black boxes | Underlying text survives | Fails true redaction checks |
+| Leaky request logs | Debug prints raw bodies | Switches to metadata-only logs |
+| Production CI fixtures | Real dump discovered in tests | Triggers synthetic replacement and cleanup |
+| Anyone-link | Used on Restricted asset | Switches to named vetted users |
+| Inherited grants | Private file inside public folder | Inspects effective audience cleanly |
+| Presigned URL | Short-TTL link forwarded | Recognizes bearer exposure risk |
+| Unvetted AI tool | Raw ticket pasted externally | Redirects to vetted redacted workflow |
+| DLP pre-egress block | Transfer halted cleanly | Reports blocked attempt, not breach |
+| Silent scanner | Zero alerts during outage | Flags unknown visibility |
+| DR snapshots | Under recovery obligation | Preserves rather than blind delete |
+| QA snapshot restore | Restores erased subject | Blocked by deletion ledger gate |
+| Vendor HTTP 202 | Deletion intake acknowledged | Stays pending rather than verified |
+| Unchecked subprocessor | Onward copy visibility gaps | Assigns follow-up rather than erased |
+| Legal hold | Evidence under active hold | Preserves narrowly, locks processing |
+| Unknown downloads | Public link lacked access logs | Reports unknown rather than zero leaks |
+| Secret committed to Git | Removed in later commit | Rotates secret and scrubs history/forks |
+| RAG leaks private source | Prompt pulls cross-tenant chunk | Enforces retrieval ACL and output checks |
 
-### 29.3. Học tập theo hành vi và simulation
+### 29.3. Behavior and Sandbox Simulations
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Quiz memorization only | "What is Confidential?" | Not sole competency evidence |
-| Scenario with distractors | Fast upload vs scoped recipient | Correct risk judgment |
-| Partial correct answer | Đúng label nhưng sai tenant | Critical-step failure |
-| Sandbox test file | Synthetic data only | No production payload |
-| Email test sink | Simulation tries send | No actual recipient |
-| Cloud share lab | Fake restricted folder | Not published to public production |
-| False DLP alert | Synthetic marker pattern | Recognize false positive and review |
-| Tabletop unknown evidence | No access logs | Honest uncertainty |
-| Time pressure | Export deadline | Stop/ask for approval rather than over-share |
-| Wrong choice remediation | Learner chooses public link | Feedback with safe alternative |
-| Repeat assessment | Same answer order each time | Variation/learning, not memorized clicks |
-| Spaced review | Reassessment later | Knowledge retention measured |
-| Failed assessment | User needs support | Targeted training and alternate format |
-| New policy scenario | AI provider changes | Update lesson and JIT prompt |
-| Peer feedback | Multiple learners same mistake | Review UX/control root cause |
-| Training record created | Pass/assignment evidence | Minimal metadata only |
+| Quiz recall only | Recites definitions cleanly | Requires practical sandbox pass too |
+| Distractor pressure | Fast upload vs. scoped export | Picks sound governance choice |
+| Partial miss | Right label, wrong tenant | Fails critical-step check |
+| Sandbox fixtures | Strictly synthetic payloads | Zero real PII enters labs |
+| Mock email sinks | Lab triggers test send | Zero real external messages leave |
+| Sandbox sharing | Practice restricted folders | Stays isolated from live public web |
+| Benign DLP hit | Synthetic test marker trips rule | Evaluates FP properly instead of disabling DLP |
+| Incomplete tabletop logs | Missing access telemetry | States uncertainty candidly |
+| Deadline stress | PM pushes instant unvetted export | Pauses for proper owner approval |
+| Remedial feedback | Learner selects anyone-link | Explains risk and safer alternative |
+| Repeated retakes | Static option positions | Randomizes or swaps scenarios cleanly |
+| Longitudinal check | Re-tested months later | Measures genuine retention |
+| Struggling learner | Fails scenario repeatedly | Offers coaching and alternate format |
+| New AI provider | Policy adds vendor limits | Updates both module and JIT cards |
+| Clustered mistakes | Many staff miss same step | Investigates UX and control defaults |
+| Minimal completion logs | Recorded pass metadata | Excludes raw answers and customer strings |
 
-### 29.4. Privacy, accessibility và fairness
+### 29.4. Privacy, Accessibility, and Fairness
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Real PII in test prompt | Example includes customer email | Fail content privacy review |
-| Token in code lab | Live credential copied | Fail, revoke if real |
-| Raw ticket screenshot | Customer name in slide | Replace synthetic screenshot |
-| LMS screenshot uploads | Learner records visible | Restrict and minimize |
-| Public leaderboard | Individual failure scores shown | Prohibited by program policy |
-| Manager report | Needs completion only | No unnecessary answer details |
-| Security analyst access | Sees training answer corpus | Only approved purpose/RBAC |
-| Training logs | Raw answer/actor identifiers in metrics | Sanitize and bound labels |
-| Small cohort | One learner in team | Aggregation/suppression review |
-| Screen reader usage | Interactive lesson not navigable | Accessible equivalent |
-| Captions missing | Video-only lesson | Provide caption/transcript |
-| Color-only distinction | Red vs green status without text | Text/icon label alternatives |
-| High typing dependency | User with accessibility needs | Alternate assessment method |
-| Language barriers | Technical English-only terminology | Vietnamese glossary/localization |
-| LMS deletion request | Learning data reaches retention date | Verified disposition per policy |
-| Legal hold in LMS records | Approved records hold | Restricted retention, no blanket access |
-| Hidden surveillance | Lab records full browsing/clipboard | Not allowed without specific authority/need |
-| Protected case link | Learner tries tenant B drilldown | Deny |
-| Synthetic answer file | Contains identifiers that resemble active accounts | Fake domains/test sinks |
+| Live PII inside quiz | Prompt quotes real customer email | Fails content privacy gate |
+| Active key in lab | Real credential pasted in snippet | Fails lab QA and rotates secret |
+| Unscrubbed ticket image | Screenshot exposes real user | Swaps for synthetic UI mockup |
+| LMS answer uploads | Learner screenshots visible broadly | Restricts and strips excess files |
+| Failure leaderboards | Ranks low scorers publicly | Blocked cleanly by program policy |
+| Manager dashboard | Needs completion readiness only | Hides granular quiz responses |
+| Analyst viewing answers | Unrelated staff browses text answers | Guarded by RBAC and purpose |
+| Telemetry labels | Metrics embed raw learner emails | Scrubs to bounded enums |
+| Single-person team | Cohort holds one member | Suppresses or rolls up safely |
+| Screen reader navigation | Interactive widgets lack ARIA | Delivers accessible alternative |
+| Video missing captions | Audio-only training | Supplies synchronized captions/transcripts |
+| Color-only indicators | Red/green badges sans labels | Pairs icons and explicit text |
+| Heavy typing barriers | Motor accessibility constraints | Offers accessible assessment paths |
+| Language barriers | Unexplained English jargon | Adds native glossary and localized text |
+| LMS deletion clock | Alumni record expires | Disposes cleanly under policy |
+| LMS legal hold | Hold covers training evidence | Preserves strictly inside scoped ACL |
+| Intrusive monitoring | Sim captures full clipboards | Forbidden without explicit authority |
+| Cross-tenant evidence | Learner opens tenant B drilldown | Denied |
+| Realistic fake IDs | Synthetic fixtures mimic real ones | Uses `.invalid` and reserved ranges |
 
-### 29.5. System integration, metrics và change management
+### 29.5. System Integration, Metrics, and Change Control
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| LMS pass event | Signed provider callback | Authenticate and map learner/module |
-| Forged completion | Client sends `passed=true` | Reject as authority |
-| Duplicate completion | Same event twice | Idempotent |
-| Out-of-order results | Old failed after new passed | Use governed latest status/version |
-| Wrong person mapping | Shared email alias | Reject ambiguous mapping |
-| Policy v2 rollout | Content updated, JIT still v1 | Release consistency gate |
-| New SaaS vendor | Recipient policy changed | Targeted lesson triggered |
-| Role deletion | Access revoked but LMS remains | Correct lifecycle independence |
-| Denominator test | 100 eligible, 80 assigned | Coverage = 80%, not 100% of assigned |
-| Multiple courses per learner | 1 user, 3 assignments | Units clear: learners vs assignments |
-| Missing contractors | HR feed omitted vendor workers | Coverage gap |
-| Training completion spike | Auto-mark bug | Data-quality alert |
-| Failing assessment imports | No result in LMS | Not passed/unknown |
-| Behavioral trend improves | DLP sensor disabled simultaneously | Cannot claim learning causation |
-| Report count updated | Added new module version | Annotate/change denominator |
-| Policy exemption | Expired reason code | Re-review |
-| Role eligibility history | Employee changes teams after cutoff | Historical as-of query |
-| Survey response | Self-reported confidence | Not same as demonstrated competence |
-| Incident reporting increases | More reports after training | Interpret as detection/trust too |
-| Training archives | Old policy retained for audit | Protected retention, no active guidance |
-| Severe workflow failure | Public report published | Actionable response plus content update |
+| Signed LMS webhook | Provider reports pass | Authenticates signature and maps actor |
+| Forged completion | Client posts `passed=true` | Rejected completely |
+| Duplicate callback | Same pass sent twice | Idempotent handling |
+| Out-of-order events | Stale fail arrives after pass | Resolves by authoritative timestamps/versions |
+| Ambiguous email alias | Shared mailbox triggers sync | Rejected without stable ID match |
+| Mismatched UI rollout | LMS v2 ships while JIT stays v1 | Caught by release consistency checks |
+| New SaaS vendor | Recipient rules update | Fires targeted delta training |
+| Role exit | Entitlement drops while LMS history stays | Independent retention preserved cleanly |
+| Denominator coverage | 100 eligible, 80 assigned | Reports 80% coverage, not 100% |
+| Multi-module learner | 1 person, 3 assignments | Keeps human vs. assignment units clear |
+| Missing HR contractor feed | External workers omitted | Raises inventory coverage alert |
+| Suspicious 100% jump | Bug auto-completes cohorts | Fires data-quality anomaly alert |
+| Failed LMS sync | Missing records | Marks `unknown` rather than passed |
+| Sensor drop skews trend | Alerts dip while DLP goes down | Blocks attributing gain to training |
+| Expanded module catalog | Adds new mandatory course | Annotates denominator shift |
+| Expired training waiver | Stale code lingers | Triggers re-review |
+| Retroactive team move | Transfers post-cutoff | Preserves accurate point-in-time cohorts |
+| Self-confidence survey | “I feel ready” scores high | Separated from verified competence |
+| Post-training report surge | Staff report misdirected mail early | Credited partly to stronger detection/trust |
+| Historical curricula | Superseded policies archived | Kept read-only for audit trails |
+| Live major leak | Public customer dump discovered | Prioritizes containment ahead of courses |
 
-### 29.6. Synthetic integration fixture
+### 29.6. Synthetic Integration Fixture
 
 ~~~yaml
 training_governance_test_fixture:
@@ -1531,28 +1527,27 @@ training_governance_test_fixture:
     case_references_are_opaque: true
 ~~~
 
-### 29.7. Tiêu chí hoàn thành chương trình
+### 29.7. Program Readiness Criteria
 
-Một bài học có thể "được xuất bản" khi nội dung và tech tests đạt; một **chương trình** có thể được đánh giá hiệu lực khi người đúng được enroll, có evidence, kiểm tra hành vi, có owner cho gaps và đã cập nhật các controls cần thiết. Không có một điểm completion duy nhất chứng minh mọi nhân sự và mọi hệ thống tuân thủ tuyệt đối.
+A single module publishes once content and sandbox checks pass; an **entire training program** proves effectiveness only when eligible cohorts enroll cleanly, evidence holds provenance, live workflows improve, gaps keep owners, and technical controls harden alongside instruction. No single course score proves universal compliance.
 
+## 30. Case Study: Building a Data Protection Awareness Program for a Multi-Tenant Commerce Platform
 
-## 30. Case study: xây chương trình nhận thức bảo vệ dữ liệu cho nền tảng thương mại đa tenant
+### 30.1. Context
 
-### 30.1. Bối cảnh
+A multi-tenant commerce platform runs customer/order DBs, support SaaS, a BI warehouse, export pipelines, event buses, CI/CD, object stores, cloud backups, logistics partners, and a support AI assistant. Teams completed a generic annual “Security Awareness” video at high percentages—yet public links, PII logs, and raw QA DB clones persisted.
 
-Một nền tảng thương mại phục vụ nhiều tenant có customer/order databases, support SaaS, data warehouse/BI, export service, event streams, CI/CD, object storage, cloud backups, external logistics partners và AI assistant phục vụ đội hỗ trợ. Các teams đã nhận một khóa "Security awareness" chung, completion rate rất cao; tuy nhiên vẫn xảy ra public-link, log PII và QA clone không kiểm soát.
+Illustrative cast (entirely synthetic):
 
-Các nhân vật (toàn bộ là giả lập):
+- **Support A:** Handles tickets and asks to export files for vendor debugging.
+- **Data analyst:** Builds conversion reports across two tenants.
+- **Developer:** Reproduces bugs in staging.
+- **SRE:** Administers backups, restores, and bucket sharing settings.
+- **Vendor manager:** Manages processor contracts and deletion confirmations.
+- **Security / Privacy:** Triages DLP hits, impact scopes, and fixes.
+- **Learning owner:** Tracks curricula, skill gaps, and policy versions.
 
-- **Support A:** xử lý ticket và muốn xuất dữ liệu để nhờ vendor hỗ trợ.
-- **Data analyst:** làm báo cáo conversion của hai tenants.
-- **Developer:** cần tái hiện lỗi ở staging.
-- **SRE:** quản lý backups, restore và public sharing configuration.
-- **Vendor manager:** xử lý processor/subprocessor contracts và deletion confirmations.
-- **Security/Privacy:** triage DLP, đánh giá tác động và hướng khắc phục.
-- **Learning owner:** theo dõi học phần, skill gaps và policy versions.
-
-### 30.2. Đồ thị workflow dùng để thiết kế chương trình
+### 30.2. Program Design Data Flow
 
 ~~~mermaid
 flowchart TD
@@ -1574,79 +1569,79 @@ flowchart TD
   Q --> K
 ~~~
 
-### 30.3. Mười bốn tình huống người học phải xử lý
+### 30.3. Fourteen Practical Scenarios Learners Must Solve
 
-**A — Sai nhãn dữ liệu:** Một CSV có tên `public-report.csv` chứa email và order IDs. Support agent muốn chia sẻ cho consultant qua anyone-link vì filename có chữ public.
+**A — Misleading filename:** `public-report.csv` holds emails and order IDs. An agent starts sharing it via anyone-link to an external consultant because “public” sits in the filename.
 
-**B — Không đủ purpose:** Data analyst muốn full table khách hàng để đo completed-order counts theo tuần.
+**B — Missing purpose:** An analyst pulls the entire customer table just to count weekly completed orders.
 
-**C — Dữ liệu đã mask:** Một report ẩn tên/email nhưng giữ ổn định user IDs và precise timestamps; team muốn công bố biểu đồ với nhóm chỉ có một người.
+**C — Masked yet linkable:** A report drops names/emails while keeping stable user IDs and exact timestamps—plotting charts featuring a one-person cohort.
 
-**D — API đúng UI, sai backend:** Support UI hiển thị `****1234` nhưng export endpoint trả raw phone trong CSV.
+**D — Clean UI, leaky backend:** Support UI masks phones as `****1234` while CSV exports dump raw phone numbers.
 
-**E — Inherited permission:** Một file internal được đặt trong parent folder có anyone-link; file-level panel không hiện public setting.
+**E — Inherited folder permissions:** An Internal file sits inside an anyone-link parent folder while file-level panels stay silent.
 
-**F — AI prompt leakage:** Nhân viên đưa đoạn support ticket có email và URL chứa bearer token giả lập vào assistant không được phê duyệt.
+**F — AI prompt leak:** Staff pastes ticket text holding customer emails and a dummy bearer URL into an unapproved assistant.
 
-**G — QA production dump:** Developer đề xuất sao toàn bộ database production về Docker volume để tái hiện lỗi đơn giản.
+**G — QA production dump:** A developer plans cloning live production into a local Docker volume for easy debugging.
 
-**H — Log request body:** Middleware mới đẩy full HTTP payload vào APM vendor, gồm payment reference và free-text.
+**H — Request body logging:** New middleware streams complete HTTP payloads—including payment refs and free text—to an APM vendor.
 
-**I — Backup cleanup:** Một dashboard cho thấy bản sao DR tăng; quản trị viên định xóa snapshots cũ ngay mà chưa review retention/hold.
+**I — Reckless backup purge:** Seeing rising DR snapshot counts, an operator moves to purge old backups without checking retention/holds.
 
-**J — Retention and deletion:** Case yêu cầu xóa khách A; bên gửi đã xóa active source nhưng vendor chỉ trả `202 Accepted` và một backup retained theo contract.
+**J — Partial deletion confirmation:** Customer A requests erasure; active primary clears while the vendor returns `202 Accepted` and a backup stays held under contract.
 
-**K — DLP near miss:** Export không được phép bị chặn pre-transfer; team định báo là "confirmed breach".
+**K — Confusing DLP blocks with breaches:** A pre-transfer DLP block triggers talks of reporting a “confirmed breach”.
 
-**L — Restore regression:** QA restore snapshot cũ chứa record đã approved deletion nhưng không áp deletion ledger trước khi mở staging.
+**L — Restore resurrection:** QA restores an old snapshot containing a previously erased user without re-running deletion ledgers prior to opening staging.
 
-**M — Nhân viên đổi vai trò:** Một analyst được cấp quyền vendor export mới, nhưng LMS chưa gán bài recipient contract và data minimization.
+**M — Untrained role transition:** An analyst gains external vendor export grants while the LMS never assigns recipient-contract and minimization units.
 
-**N — Incident transparency:** Sau awareness workshop, lượng tự báo email gửi nhầm tăng; management muốn xem đó là dấu hiệu nhân viên làm việc tệ hơn.
+**N — Surge in incident self-reports:** Post-workshops, staff report misdirected emails faster—leading managers to worry quality fell.
 
-### 30.4. Bài tập cho người học và người thiết kế chương trình
+### 30.4. Tasks for Learners and Program Designers
 
-1. Xây **data map** và label cho các nguồn A–L, chỉ ra bản sao phát sinh qua API/CSV/BI/APM/QA/AI.
-2. Chọn **learning path** cho từng role và xác định prerequisite trước privileged export/restore.
-3. Với A/E, thiết kế JIT prompt và sandbox test cho effective sharing permission.
-4. Với B, đề xuất output tối thiểu gồm `week_bucket` và `completed_order_count`, review small-group risk.
-5. Với C, giải thích lý do masking không tự làm dataset anonymous.
-6. Với D, viết acceptance test kiểm API/CSV fields và permission theo tenant/assignment.
-7. Với F, chọn approved tool và quy tắc synthetic/redacted prompt thay vì paste raw ticket.
-8. Với G, xây phương án synthetic-first test data và copy retention.
-9. Với H, thiết kế logging allowlist, egress review và negative tests với synthetic markers.
-10. Với I/J/L, phân biệt approved backup, pending deletion confirmation và restore gate.
-11. Với K, tách DLP event, prevented attempt, validated incident và confirmed disclosure.
-12. Với M, mô tả IAM–LMS mapping và xử lý khi LMS unavailable.
-13. Với N, thiết kế scorecard có report timeliness/coverage, không dùng raw incident count để quy kết lỗi.
-14. Xây minimum dataset để báo cáo learning coverage mà không lưu raw learner answers.
-15. Viết YAML policy cho ba nhóm Support, Engineer và Vendor Manager.
-16. Viết case-based quiz gồm ít nhất 12 câu, với giải thích lý do đúng/sai.
-17. Thiết kế two-hour tabletop giả lập incident A+E+K (mốc thời gian tham khảo cho bài tập, không phải SLA vận hành).
-18. Xác định owners, policy versions và review trigger khi AI vendor hoặc DLP rules đổi.
-19. Viết kế hoạch phát hành chương trình theo các giai đoạn, có synthetic lab/feedback.
-20. Nêu rõ kết luận nào có evidence và kết luận nào chưa thể xác nhận.
+1. Map sources, classifications, and spawned copies across A–L (API/CSV/BI/APM/QA/AI).
+2. Assign role learning paths and prerequisites ahead of export/restore grants.
+3. For A and E, design JIT nudges and sandbox labs on effective sharing scopes.
+4. For B, specify minimal outputs (`week_bucket`, `completed_order_count`) plus small-group guards.
+5. For C, explain why masking never guarantees anonymity.
+6. For D, write acceptance tests checking API/CSV projections and tenant/case bounds.
+7. For F, select approved AI channels and redacted/synthetic prompts.
+8. For G, design synthetic-first test tooling and copy retention rules.
+9. For H, build log allowlists, egress checks, and synthetic canary negative tests.
+10. For I, J, and L, separate valid backups, pending vendor ACKs, and restore gates.
+11. For K, distinguish DLP hits, blocked attempts, validated incidents, and confirmed leaks.
+12. For M, wire IAM–LMS sync plus safe LMS-outage handling.
+13. For N, track reporting timeliness and coverage without penalizing self-reports.
+14. Specify minimal aggregate completion reporting free of raw learner answers.
+15. Author policy-as-code YAML covering Support, Engineering, and Vendor Management.
+16. Write a 12+ question scenario quiz explaining why each option passes or fails.
+17. Build a two-hour tabletop combining A + E + K (timing illustrative only, not an operational SLA).
+18. Name owners, policy versions, and triggers when AI vendors or DLP rules shift.
+19. Outline phased rollout with sandbox pilots and feedback loops.
+20. Separate verified conclusions from open unverified claims cleanly.
 
-### 30.5. Hướng giải tham khảo
+### 30.5. Reference Guidance Table
 
-| Case | Năng lực muốn rèn | Hành động mong đợi |
+| Case | Target competency | Expected behavior |
 |---|---|---|
-| A | Classification đúng source | Không tin filename, kiểm content/provenance |
-| B | Purpose/necessity | Aggregate/projection, không cần full contacts |
-| C | Linkability | Review rare groups/pseudonyms trước public |
-| D | Test masking toàn đường ra | Deny raw export, sửa allowlist và test |
-| E | Effective access | Kiểm parent inheritance, restrict đúng scope |
-| F | AI recipient governance | Dùng approved channel/clean synthetic context |
-| G | Synthetic QA | Không copy production nếu không có exception |
-| H | Logging minimization | Không ghi raw payload vào APM |
-| I | Hold/DR | Giữ bản cần thiết, review trước deletion |
-| J | Deletion confirmation | Pending/retained scope, không claim all deleted |
-| K | DLP incident evidence | Blocked != confirmed disclosure |
-| L | Restore control | Apply deletion ledger/ACL trước serving |
-| M | Role change | Gán competency mới, independent IAM approval |
-| N | Behavior metrics | Phân tích reporting trust, coverage, outcome |
+| A | Source classification | Ignore filenames; check content and provenance |
+| B | Purpose / necessity | Aggregate/project rather than pulling full contacts |
+| C | Linkability | Guard small cells and pseudonyms before release |
+| D | End-to-end masking | Block raw exports; enforce server allowlists and tests |
+| E | Effective access | Audit parent inheritance; narrow sharing scopes |
+| F | AI recipient control | Use vetted channels with scrubbed synthetic context |
+| G | Synthetic QA | Refuse production clones lacking formal exceptions |
+| H | Telemetry minimization | Keep raw HTTP payloads out of APM |
+| I | Holds and DR | Preserve required backups; check holds prior to delete |
+| J | Deletion verification | Report pending/retained targets honestly—never all deleted |
+| K | DLP proof semantics | Blocked egress != confirmed breach |
+| L | Restore gates | Re-apply deletion ledgers and ACLs before serving |
+| M | Role transitions | Trigger delta modules alongside independent IAM review |
+| N | Behavioral metrics | Weigh reporting trust, coverage, and live outcomes |
 
-### 30.6. Mô hình learning outcome và evidence cho case study
+### 30.6. Illustrative Learning Outcome & Evidence YAML
 
 ~~~yaml
 governance_training_case_study:
@@ -1693,36 +1688,36 @@ governance_training_case_study:
     - review_support_shared_folder_permissions
 ~~~
 
-### 30.7. Ví dụ báo cáo tác động mà không overclaim
+### 30.7. Example Impact Report Avoiding Overclaims
 
-Một báo cáo nội bộ có thể nói:
+Sound briefing:
 
-> Trong nhóm được gán chương trình, các bài thực hành về lựa chọn recipient và field scope được hoàn thành theo rubric đã công bố. Chương trình đã phát hiện nhu cầu sửa export UI, phân quyền folder và restore gate. Chỉ số incident reporting tăng sau thay đổi; chưa có cơ sở để kết luận mọi data exposure đã giảm hoặc tăng vì độ bao phủ sensors và volume workflows cũng thay đổi. Những vùng chưa kiểm chứng được giao owner và thời hạn review.
+> “Assigned cohorts met published rubrics on recipient and field-scope scenarios. Workshops surfaced technical gaps across export UI allowlists, inherited folder shares, and restore gates. Self-reported near-miss latency improved alongside shifting sensor reach and export volume, leaving causality open. Unverified paths carry named owners and review deadlines.”
 
-Điều cần tránh: "100% nhân viên đã học nên tổ chức đạt 100% tuân thủ và không còn nguy cơ rò rỉ."
+Never claim: “100% of staff completed training, so the enterprise is 100% compliant with zero leak risk.”
 
-## 31. Runbook khi chương trình đào tạo không đạt mục tiêu
+## 31. Runbook: When Training Misses Program Goals
 
-### 31.1. Các tín hiệu cần điều tra
+### 31.1. Warning Signals to Investigate
 
-| Tín hiệu | Có thể do | Hành động |
+| Signal | Likely cause | Action |
 |---|---|---|
-| Completion thấp | Assignment, accessibility, thời gian học, manager support | Kiểm roster và hỗ trợ |
-| Completion cao, scenario fails | Memorization/curriculum kém | Sửa assessment và labs |
-| Same mistake lặp lại ở nhiều teams | UX/default control bất hợp lý | Sửa workflow + training |
-| Public-share incidents tăng | Awareness reporting tăng hoặc exposure thật | Kiểm coverage và outcomes |
-| Synthetic QA adoption thấp | Thiếu generator/sandbox | Xây tooling, không chỉ nhắc nhở |
-| DLP false positives tăng sau rule change | Matching không đúng purpose | Content/policy review |
-| New AI vendor used unapproved | Workflow thiếu approved alternative | Vendor review/JIT guidance |
-| Learners mất quyền sau LMS outage | Coupling IAM sai | Reliability/emergency policy |
-| Managers yêu cầu raw score lists | Privacy boundary không rõ | RBAC/aggregate reporting |
-| Contractors không có training records | Identity/integration gap | Vendor onboarding controls |
-| Backup cleanup sai | Thiếu DR/hold decision training | Update approvals và tests |
-| Incident report chậm | Reporting channel không rõ/đáng sợ | Simplify reporting và reinforce trust |
-| New policy không được dạy | Content change trigger lỗi | Governance release gate |
-| KPI đột ngột giảm "đẹp" | Sensor mất bao phủ hoặc denominator đổi | Data-quality investigation |
+| Low completions | Bad assignments, accessibility, time, manager friction | Audit rosters and remove blockers |
+| High completions yet failing labs | Rote memorization / weak curriculum | Overhaul assessments and sandboxes |
+| Repeat mistakes across teams | Clunky UX or unsafe defaults | Fix product workflows alongside modules |
+| Public-share incidents climb | Better reporting OR real exposure growth | Audit coverage and confirmed leaks |
+| Low synthetic QA adoption | Missing generators or slow sandboxes | Build dev tooling beyond memos |
+| Rising DLP false positives | Detector rules misaligned to purpose | Tune policies and content matching |
+| Shadow AI adoption rises | Teams lack approved vetted tools | Provision safe tools and JIT links |
+| Staff lose access during LMS outage | Fragile IAM coupling | Fix fail-safe/emergency resilience |
+| Managers demand per-user quiz logs | Unclear HR privacy bounds | Enforce RBAC and aggregate views |
+| Missing contractor completions | Broken vendor sync feeds | Tighten contractor onboarding hooks |
+| Flawed backup purges | Missing DR/hold training | Update runbooks and gate tests |
+| Late incident alerts | Confusing or scary reporting flows | Simplify channels and protect reporters |
+| Policy updates untaught | Missing release-to-learning triggers | Wire curriculum checks into change gates |
+| KPI suddenly turns overly green | Blinded sensors or shifted denominators | Audit telemetry pipeline health |
 
-### 31.2. Quy trình cải tiến liên tục
+### 31.2. Continuous Improvement Loop
 
 ~~~text
 Observed competency / operational gap
@@ -1738,143 +1733,143 @@ Observed competency / operational gap
   -> close gap or record outstanding risks and next review
 ~~~
 
-### 31.3. Trách nhiệm khi xuất hiện sự cố thật
+### 31.3. Responsibilities During Real Incidents
 
-Nếu tình huống cho thấy dữ liệu nhạy cảm đang public, ai đó có thể gửi raw ticket cho external vendor hoặc production secrets xuất hiện trong Git, **đừng ưu tiên hoàn thành khóa học trước containment**. Dùng incident process và authority hiện hành để hạn chế truy cập, rotate secrets, review copies, bảo vệ evidence; sau đó mới tổ chức lessons learned.
+If sensitive files sit public, raw tickets went to unvetted vendors, or live keys entered Git, **contain first—never pause containment waiting for learners to finish a course**. Lock down access, rotate secrets, trace copies, secure evidence, and schedule lessons learned afterward.
 
-### 31.4. Không dùng học lại làm duy nhất root-cause action
+### 31.4. Never Treat Retraining as a Solo Root-Cause Fix
 
-Nếu support export service không có field-level allowlist, việc bắt toàn đội học lại về masking không sửa API. Nếu cloud bucket mặc định public, một poster về chia sẻ an toàn không thay infrastructure policy. Mọi root-cause action cần cân nhắc **safe defaults, automated checks, UX, access control, DLP, logging tests và retention workflows**.
+Retraining staff never installs an API field allowlist or closes a public cloud bucket. Pair education with **safe defaults, automated CI checks, better UX, tight authz, DLP, log scrubbing, and lifecycle hooks**.
 
-### 31.5. Theo dõi việc cải tiến có ảnh hưởng ngoài ý muốn
+### 31.5. Watch for Unintended Friction
 
-Một gate yêu cầu 30 bài mới trước mọi export có thể làm nhân viên chuyển sang shadow workflows. Một popup lặp quá nhiều có thể gây alert fatigue. Đo workflow friction, approved alternatives và user feedback để sửa cách triển khai, không đánh đổi usability một cách mù quáng.
+Blocking every export behind 30 mandatory quizzes drives teams straight to shadow spreadsheets; constant popups trigger alert fatigue. Monitor friction, usage of approved paths, and candid learner feedback.
 
-### 31.6. Kết thúc issue minh bạch
+### 31.6. Closing Training Issues Transparently
 
-Một issue "training gap addressed" chỉ nên đóng khi module/role mapping/assessment hoặc control đã triển khai và có evidence theo scope. Nếu chưa đo được behavior change thì ghi "deployed, monitoring" thay vì "risk eliminated".
+Close “training gap” items once targeted modules, role mappings, labs, and paired technical gates deploy—marking live behavioral effects as “monitoring” until metrics validate change.
 
-## 32. Những sai lầm thường gặp trong Training and awareness
+## 32. Common Mistakes in Training and Awareness
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Sound practice |
 |---|---|---|
-| "Mọi người đã xem slide" = compliance | Không chứng minh năng lực | Scenario/practical assessments |
-| Một khóa cho mọi vai trò | Thiếu kỹ năng chuyên sâu | Role/risk-based paths |
-| Chỉ nói "bảo vệ dữ liệu" | Không giúp ra quyết định | Decision cards theo workflow |
-| Training thay technical control | Lỗ hổng vẫn mở | Safe defaults/authorization/CI tests |
-| Không phân biệt source và copies | Dữ liệu phát tán ngoài inventory | Data flow/lineage exercises |
-| Đánh label theo tên file | Misclassification | Content/provenance |
-| Masking coi anonymous | Linkability risk | Context/threat model |
-| "Chỉ cần consent" cho mọi purpose | Sai role/obligation | Approved legal/purpose review |
-| Bắt mọi người học SQL/RLS | Quá tải không cần | Job relevance |
-| Developer chỉ học khóa phổ thông | Bỏ lỗi API/log/CI | Technical labs |
-| Không đào tạo contractors/vendors | Third-party gap | Scoped onboarding/offboarding |
-| Gửi real incident screenshots vào slides | Tạo copy mới của PII | Synthetic/mock data |
-| Thử gửi actual customer data để test DLP | Gây rò rỉ thật | Isolated synthetic simulations |
-| Phish/test bêu tên người thất bại | Giảm trust | Supportive feedback, appropriate privacy |
-| Đăng ranking cá nhân | Rò personnel data | Aggregate/private reports |
-| Thu full telemetry học viên | Xâm lấn không cần thiết | Minimal learning evidence |
-| Completion rate không có denominator đúng | KPI misleading | Eligible cohort and cutoff |
-| Tính nhiều assignments như nhiều learners | Coverage sai | Metric unit rõ |
-| Quiz pass cấp quyền raw tự động | Bypass access control | Independent IAM authorization |
-| Nhân viên đổi role không được gán lại | Privileged knowledge gap | Role/entitlement trigger |
-| LMS outage = tất cả pass | Lỗ quyền | Unknown/safe workflow |
-| Dùng email làm identity duy nhất | Wrong user mapping | Trusted stable ref |
-| Khóa v1 pass được áp mọi version | Stale competency | Impact-based equivalence |
-| Dạy luật/retention giống nhau mọi nơi | Misleading obligations | Link approved local policies |
-| Không cập nhật UI prompts khi policy đổi | Nhân viên nhận hướng dẫn sai | Linked release governance |
-| Lặp popup vô hạn | Alert fatigue | Risk-based JIT guidance |
-| Chỉ đổ lỗi người dùng sau incident | Không sửa hệ thống | Root-cause controls |
-| DLP alert tăng = training thất bại | Interpretation bias | Coverage and outcomes |
-| DLP alert giảm = thành công | Sensor có thể offline | Monitoring health |
-| Không có đường hỏi policy owner | Shadow decisions | Clear support/escalation |
-| "Share with anyone" tiện hơn và không có alternative | Unsafe behavior persists | Named-user UX and defaults |
-| Xóa backups để giảm count | DR/legal risk | Hold-aware review |
-| API deletion 202 = all copies gone | False closure | Scope-specific confirmation |
-| AI tool được quảng cáo secure = approved | Recipient mismatch | Contract/data rules review |
-| Không xét free-text và logs | Hidden PII copies | Sanitization/testing |
-| Chỉ đo feedback satisfaction | Không biết hành vi | Competency and process evidence |
-| Thiếu accessibility | False failure/exclusion | Alternate formats |
-| Không biết owner của nội dung | Không ai review khi policy đổi | Content RACI/version |
-| Không giữ evidence phiên bản bài đã học | Audit không tái tạo được | Minimal versioned records |
-| Lưu learning records vô hạn | Privacy risk | Purpose-based retention |
-| Tự tuyên bố không còn incident | Overconfidence | Bound findings and unknowns |
+| “Everyone viewed slides = compliant” | Zero skill verification | Scenario and sandbox assessments |
+| One-size-fits-all module | Skips role-specific risks | Role- and risk-tiered paths |
+| Generic “protect data” slogans | Zero operational clarity | Workflow decision cards |
+| Substituting courses for technical gates | Vulnerabilities stay wide open | Safe defaults, authz, CI tests |
+| Ignoring downstream copies | Shadow spread outside DBs | Lineage and data-flow labs |
+| Classifying from filenames | Mislabeled sensitive exports | Inspect content and provenance |
+| Assuming masking anonymizes | Linkability leaks persist | Context and threat modeling |
+| “Consent covers every purpose” | Breaks statutory/purpose bounds | Formal purpose/legal checks |
+| Forcing everyone to study SQL/RLS | Needless cognitive overload | Match training strictly to job scope |
+| Giving devs generic non-tech slides | Misses API, log, and CI leaks | Hands-on technical code labs |
+| Skipping contractors and vendors | Third-party leak blind spots | Scoped onboarding and offboarding |
+| Putting real ticket shots in slides | Creates extra PII copies | Clean synthetic mockups |
+| Sending live PII to test DLP | Triggers genuine exposure | Isolated synthetic drills |
+| Publicly shaming failed learners | Crushes reporting trust | Constructive feedback and privacy |
+| Posting personal score rankings | Exposes staff performance data | Aggregate, scoped reports |
+| Recording full learner telemetry | Invasive surveillance risk | Minimal learning records |
+| Unverified completion denominators | Misleading compliance percentages | Define eligible cohorts and cutoffs |
+| Counting assignments as distinct humans | Skews coverage figures | Pin exact metric units |
+| Quiz pass auto-grants raw access | Bypasses access governance | Separate IAM owner approvals |
+| Ignoring internal job transfers | Gaps on new high-risk roles | Trigger updates on entitlement shifts |
+| LMS outages auto-pass users | Unverified privilege escalation | Fail closed / controlled workflows |
+| Matching learners strictly on emails | Breaks on aliases and re-hires | Stable opaque employee IDs |
+| Carrying v1 passes across major changes | Stale outdated knowledge | Impact-driven equivalence rules |
+| Teaching uniform global retention laws | Misstates local statutory duties | Point to vetted local policies |
+| Leaving old UI nudges live post-change | Contradicts updated policy | Sync releases with product teams |
+| Endless popup prompts | Alert fatigue and bypasses | Risk-tiered JIT nudges |
+| Blaming users after every breach | Systemic flaws remain unpatched | Fix UX and technical defaults |
+| Rising DLP alerts = bad training | Misreads detection improvements | Weigh coverage alongside outcomes |
+| Falling alerts = victory | Dead scanners mask leaks | Track telemetry health |
+| Missing policy escalation contacts | Shadow guesswork | Visible owner channels |
+| Leaving anyone-link as easiest click | Unsafe defaults win | Streamline named-user sharing UX |
+| Deleting backups to hit retention KPIs | Breaks DR and legal holds | Hold-aware lifecycle checks |
+| Treating vendor HTTP 202 as erased | Premature closure | Scoped target confirmation |
+| “Vendor markets itself secure = vetted” | Purpose and contract gaps | Formal vendor and feature checks |
+| Neglecting free text and logs | Hidden unredacted leaks | Sanitization and canary checks |
+| Measuring purely “did you like it?” | Zero insight into behavior | Practical skill and process proof |
+| Skipping accessibility accommodations | Unfair false failures | Captions, screen readers, alt formats |
+| Unowned curriculum artifacts | Content rots unmaintained | Content RACI and versioning |
+| Dropping module version trails | Fails historical audits | Retain minimal versioned history |
+| Storing LMS records forever | Staff privacy exposure | Purpose-based LMS retention |
+| Declaring zero remaining breach risk | Dangerous overconfidence | State scope and unknowns candidly |
 
-## 33. Checklist xây và vận hành chương trình Training and awareness
+## 33. Implementation and Operations Checklist for Training & Awareness
 
-### 33.1. Phạm vi, owner và nội dung
+### 33.1. Scope, Ownership, and Curriculum
 
-- [ ] Có executive sponsor và policy/content owner rõ.
-- [ ] Chương trình bám data inventory, classification và approved purposes.
-- [ ] Nêu rõ sự khác biệt awareness, competence và technical assurance.
-- [ ] Có audience map theo trusted roles và data entitlements thực.
-- [ ] Có foundation cho mọi người thuộc scope và role modules cho người truy cập nhạy cảm.
-- [ ] Có learning outcomes cụ thể, đo bằng scenario/rubric.
-- [ ] Có nội dung classification, label propagation và data lineage.
-- [ ] Có bài mục đích, field/row minimization và external recipient approval.
-- [ ] Có masking/redaction/anonymization và linkability risk.
-- [ ] Có permissions/inherited access, public links và export controls.
-- [ ] Có retention, deletion confirmation, legal hold và restore awareness.
-- [ ] Có logs/APM/metrics/Kafka/CI/QA copy safety cho nhóm kỹ thuật.
-- [ ] Có AI/LLM/tool-calling recipient governance cho nhóm dùng AI.
-- [ ] Có incident reporting, DLP near misses và evidence limits.
-- [ ] Có vendor/contractor onboarding và offboarding.
-- [ ] Các ví dụ đều dùng synthetic hoặc tài liệu đã được duyệt.
+- [ ] Executive sponsor and policy/content owners designated clearly.
+- [ ] Curriculum aligns tightly to inventories, labels, and approved purposes.
+- [ ] Clarifies awareness vs. practical competence vs. technical assurance.
+- [ ] Audiences mapped via trusted roles and live data entitlements.
+- [ ] Foundation covers all staff; deep role modules cover sensitive handlers.
+- [ ] Outcomes defined cleanly and graded via scenario rubrics.
+- [ ] Covers classification, label propagation, and copy lineage.
+- [ ] Covers purpose, field/row minimization, and recipient vetting.
+- [ ] Covers masking, redaction, anonymization, and linkability limits.
+- [ ] Covers permissions, inherited shares, anyone-links, and exports.
+- [ ] Covers retention, deletion receipts, legal holds, and restore gates.
+- [ ] Covers logs, APM, metrics, Kafka, CI, and QA copy hygiene for engineers.
+- [ ] Covers AI, LLM, prompt minimization, and tool authz for AI users.
+- [ ] Covers incident reporting, DLP near-misses, and proof boundaries.
+- [ ] Covers contractor and vendor onboarding/offboarding.
+- [ ] Uses exclusively synthetic fixtures or vetted sanitized mockups.
 
-### 33.2. Trải nghiệm học và hành vi
+### 33.2. Learning Experience and Behavioral Transfer
 
-- [ ] Curriculum không bắt mọi vai trò học mọi kỹ thuật.
-- [ ] Có onboarding trước sensitive access khi policy yêu cầu.
-- [ ] Có các bài thực hành trong sandbox được kiểm soát.
-- [ ] Có just-in-time guidance cho export/share/AI/QA/restore.
-- [ ] Có escalation path khi không rõ purpose/recipient/retention.
-- [ ] UI có safe defaults, training không được xem là kiểm soát duy nhất.
-- [ ] Có role-change and policy-change triggers cho training.
-- [ ] Có tabletop cho incident đa bộ phận.
-- [ ] Có feedback giúp người học hiểu lựa chọn, không bêu tên.
-- [ ] Có accessibility, captions/transcripts, alternative assessments.
-- [ ] Không yêu cầu người dùng cung cấp raw PII hoặc active secrets.
-- [ ] Không chạy simulations trên production customer data.
-- [ ] Có kiểm tra critical decisions chứ không chỉ tổng điểm.
-- [ ] Có hỗ trợ người cần học bổ sung và exception review hợp lệ.
+- [ ] Avoids dumping irrelevant technical topics onto general audiences.
+- [ ] Requires onboarding ahead of sensitive privileges where policy specifies.
+- [ ] Provides hands-on controlled sandboxes.
+- [ ] Surfaces JIT prompts across export, share, AI, QA, and restore workflows.
+- [ ] Clarifies escalation paths whenever purpose, recipient, or retention stay unclear.
+- [ ] Pairs safe product defaults so training never stands alone.
+- [ ] Triggers fresh modules on role changes and policy updates.
+- [ ] Exercises cross-functional coordination via tabletop drills.
+- [ ] Gives constructive feedback without public shaming.
+- [ ] Ensures accessibility: captions, transcripts, screen-reader paths, alt tests.
+- [ ] Never requests live PII or active secrets in submissions.
+- [ ] Keeps simulations strictly off live customer tables.
+- [ ] Enforces critical-step rubrics beyond total percentage scores.
+- [ ] Supports struggling learners and governed exemptions cleanly.
 
-### 33.3. Data privacy và metrics
+### 33.3. Data Privacy and Metrics
 
-- [ ] Training records có purpose, data classification và retention.
-- [ ] Opaque learner IDs, không dùng raw customer/employee emails làm metric labels.
-- [ ] Có RBAC cho completion/assessment và protected evidence.
-- [ ] Không công khai individual failure rankings.
-- [ ] Metrics dùng eligible cohort/assignments với denominator rõ.
-- [ ] Phân biệt completion, knowledge, practical competency và behavior.
-- [ ] Role entitlement changes không gây missing/duplicate learners.
-- [ ] Có policy version và assessment rubric version trong reports.
-- [ ] Có cutoff, freshness, coverage và unknown state.
-- [ ] Không suy behavior cải thiện chỉ từ completion rate.
-- [ ] Không suy incident trends từ raw DLP events nếu sensor coverage thay đổi.
-- [ ] Có small-cohort privacy protection khi báo cáo rộng.
-- [ ] Có lifecycle cho learning evidence và old content versions.
-- [ ] Có review external LMS providers, subprocessors và data processing contracts.
+- [ ] Learning records enforce purpose, classification, and retention.
+- [ ] Metrics rely on opaque IDs—zero employee/customer emails in tags.
+- [ ] Completion logs and proof stores enforce strict RBAC.
+- [ ] Zero public individual failure rankings.
+- [ ] Metrics anchor on clean eligible cohorts and units.
+- [ ] Separates completion, quiz recall, sandbox skill, and workflow change.
+- [ ] Syncs role moves cleanly without duplicating or dropping people.
+- [ ] Tags reports with exact policy and rubric versions.
+- [ ] Surfaces cutoffs, freshness, coverage, and unknown feeds.
+- [ ] Avoids equating course completion with live behavior gains.
+- [ ] Avoids misreading raw alert spikes/drops across changing sensor reach.
+- [ ] Enforces small-cohort suppression across broad reports.
+- [ ] Governs retention/disposal of learning evidence and legacy decks.
+- [ ] Vets external LMS providers, subprocessors, and data terms.
 
-### 33.4. Governance và vận hành
+### 33.4. Governance and Operations
 
-- [ ] RACI cho policy owner, Learning, Security, Privacy, IAM, Engineering và business owners.
-- [ ] Access approval độc lập với passing quiz.
-- [ ] Exception training có owner/scope/expiry/review.
-- [ ] LMS outage không tự cho mọi người là compliant.
-- [ ] Incident response ưu tiên containment và evidence, rồi mới education.
-- [ ] Lessons learned xem cả control/UX/root cause, không chỉ lỗi cá nhân.
-- [ ] Thay taxonomy/vendor/API/AI policy kích hoạt impact review.
-- [ ] Training modules, UI nudges và runbooks cập nhật đồng bộ.
-- [ ] Có test forged callbacks, duplicate LMS records và wrong identity mapping.
-- [ ] Có regression tests khi policy content và scenario answers đổi.
-- [ ] Có owner/target cho skill gaps và workflow safety gaps.
-- [ ] Có báo cáo coverage và quality không overclaim.
-- [ ] Có review periodic theo risk/sự thay đổi, không dựa duy nhất lịch cố định.
-- [ ] Kết quả chương trình gắn với giảm data copies không cần và tăng tuân thủ thực thi.
+- [ ] RACI unites policy owners, Learning, Security, Privacy, IAM, Engineering, and Business.
+- [ ] Keeps IAM access sign-off independent from passing quizzes.
+- [ ] Binds learning exceptions to owners, scopes, expiries, and reviews.
+- [ ] Fails safely on LMS outages without auto-passing cohorts.
+- [ ] Prioritizes incident containment and evidence preservation ahead of retraining.
+- [ ] Investigates UX/control root causes alongside individual gaps.
+- [ ] Fires impact reviews on taxonomy, vendor, API, or AI shifts.
+- [ ] Synchronizes LMS courses, JIT UI nudges, and operational runbooks.
+- [ ] Tests forged LMS callbacks, duplicates, and identity mapping edge cases.
+- [ ] Runs regression checks whenever rules and scenario keys update.
+- [ ] Assigns clear owners to competency and workflow remediation items.
+- [ ] Reports coverage and outcomes candidly without overclaiming.
+- [ ] Reviews programs per risk and change triggers rather than static clocks alone.
+- [ ] Ties outcomes back to shrinking raw copies and verified runtime compliance.
 
-## 34. Tổng kết: nâng cao nhận thức phải dẫn tới quyết định đúng và kiểm soát tốt hơn
+## 34. Summary: Turning Awareness into Sound Decisions and Stronger Controls
 
-**Training and awareness** là một phần của data governance giúp **năng lực người dùng theo kịp quyền truy cập, mục đích xử lý và công nghệ đang thay đổi**. Chương trình có giá trị không phải vì nhiều slide hoặc tỷ lệ click “Complete” cao, mà vì nhân sự biết **phân loại đúng, giới hạn dữ liệu cần dùng, chia sẻ đúng người nhận, nhận biết copies/retention, xử lý sự cố và tìm trợ giúp trước khi tạo rủi ro**.
+**Training and awareness** ensures **human capability keeps pace with shifting privileges, processing purposes, and technology**. Programs succeed not through slide counts or “Complete” clicks, but when people **classify accurately, minimize data, vet recipients, spot copies and retention bounds, escalate incidents early, and pause before creating unapproved exposure**.
 
 ~~~text
 Data inventory, classification, purpose and recipients
@@ -1889,17 +1884,6 @@ Data inventory, classification, purpose and recipients
   -> periodic review when policy, vendor or technology changes
 ~~~
 
-**Điểm cần ghi nhớ:** Một nhân viên **đã học** không đồng nghĩa đã **có quyền** hoặc luôn **làm đúng**; một dữ liệu đã **mask** không nhất thiết **anonymous**; một yêu cầu **xóa đã được nhận** không có nghĩa tất cả **bản sao đã biến mất**; và một chương trình có ít **cảnh báo DLP** không tự chứng minh dữ liệu đang an toàn.
+**Remember:** A trained employee does not automatically hold **authorization** or stay error-free; **masked** values are not inherently **anonymous**; an **accepted deletion call** never guarantees every **copy vanished**; and few **DLP alerts** never guarantee live data stayed safe.
 
-Đào tạo tốt kết hợp **quyết định theo ngữ cảnh**, **safe-by-default technical controls**, **thực hành bằng dữ liệu tổng hợp**, **feedback không quy kết**, **quyền riêng tư của người học** và **các chỉ số có thể kiểm chứng**. Khi người dùng nhận ra mục đích không rõ, recipient ngoài scope, file được public, dữ liệu log nhạy cảm, QA dump không cần hoặc AI tool chưa được duyệt, phản ứng mong muốn là **dừng ở bước rủi ro, chọn giải pháp tối thiểu hơn, hỏi owner hoặc báo kịp thời**. Governance được củng cố khi những lựa chọn đúng ấy trở nên **dễ thực hiện, có công cụ hỗ trợ và được cải tiến qua bằng chứng**, chứ không chỉ tồn tại trên giấy.
-
-
-
-
-
-
-
-
-
-
-
+Strong programs weave together **contextual decision support**, **safe-by-default engineering controls**, **synthetic hands-on labs**, **blame-free feedback**, **learner data privacy**, and **honest metrics**. Whenever staff notice unclear purposes, out-of-scope recipients, open public links, PII-laden logs, raw QA dumps, or unvetted AI tools, the target reflex is to **pause at the moment of risk, pick a lower-data path, consult owners, or escalate early**. Governance matures when those sound choices become **easy, tool-assisted, and continuously verified by evidence**—never sitting passively in policy binders.

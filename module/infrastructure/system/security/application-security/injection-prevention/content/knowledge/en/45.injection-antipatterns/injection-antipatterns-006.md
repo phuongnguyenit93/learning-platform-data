@@ -1,8 +1,8 @@
-# Eval input: Anti-pattern biến dữ liệu đầu vào thành mã thực thi
+# Eval Input: The Anti-Pattern That Turns Input Data into Executable Code
 
-## 1. Eval input là gì?
+## 1. What Is Eval Input?
 
-**Eval input** là anti-pattern đưa **văn bản hoặc cấu trúc dữ liệu mà nguồn ít tin cậy có thể tác động** vào một API hoặc cơ chế **đọc nội dung đó như mã lệnh hay biểu thức thực thi**. Các ví dụ điển hình là JavaScript `eval`/`Function`, Python `eval`/`exec`, Ruby `eval`, PHP `eval` và shell `eval`. Một biến thể gần tương tự là dùng dynamic scripting engine, compiler, template-from-string hoặc một command interpreter để thực thi source code được ghép từ input.
+**Eval input** is the anti-pattern of feeding **text or data structures controllable by low-trust sources** into an API or mechanism that **interprets that content as executable code or expressions**. Classic examples include JavaScript `eval`/`Function`, Python `eval`/`exec`, Ruby `eval`, PHP `eval`, and shell `eval`. Closely related variants invoke dynamic scripting engines, compilers, templates-from-strings, or command interpreters to run source code assembled from input.
 
 ~~~text
 UNTRUSTED DATA
@@ -18,69 +18,69 @@ UNTRUSTED DATA
   Code runs with the application's runtime privileges
 ~~~
 
-Trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, trọng tâm là lỗ hổng injection khi dữ liệu chưa tin cậy bị diễn giải như **lệnh, truy vấn hoặc cú pháp**. Chủ đề này bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng các kỹ thuật parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. **Eval input** là một anti-pattern đặc biệt trực tiếp: thay vì chỉ thay cấu trúc một truy vấn, input có thể trở thành **source code của chính ngôn ngữ ứng dụng**.
+In the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, the focus is injection flaws where untrusted data gets interpreted as **commands, queries, or syntax**. This spans SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defenses. **Eval input** is an especially direct anti-pattern: rather than merely altering a query's structure, input can become **source code of the application's own language**.
 
-> **Nguyên tắc nền tảng:** Nếu nghiệp vụ chỉ cần **dữ liệu, một phép toán, một bộ lọc hoặc lựa chọn hành động**, không được dùng general-purpose `eval` để biến string thành chương trình. Hãy dùng **parser có grammar giới hạn, typed API hoặc dispatcher với các thao tác do server sở hữu**.
+> **Foundational principle:** If business requirements only call for **data, an arithmetic calculation, a filter, or selecting an action**, never use general-purpose `eval` to turn strings into programs. Use a **bounded-grammar parser, typed API, or server-owned dispatcher**.
 
-### 1.1. Điều bạn sẽ học
+### 1.1. What You Will Learn
 
-1. Nhận diện anti-pattern **input → eval sink**, kể cả qua helper, cache, dữ liệu đã lưu và công cụ LLM.
-2. Phân biệt eval, parse, deserialize, compile, interpreter, template rendering và SQL execution.
-3. Giải thích vì sao **blacklist ký tự, escape quote hoặc vô hiệu hóa một số globals** không biến eval thành sandbox an toàn.
-4. Thay eval trong JavaScript/Node, Python, Ruby, PHP, shell và các nền tảng có script engine.
-5. Thiết kế **allowlisted operations**, strict JSON/DTO, AST có node allowlist và một DSL biểu thức tối thiểu.
-6. Biết khi nào **thực thi code do user viết** là một yêu cầu sản phẩm thật và cần môi trường cách ly ngoài process.
-7. Bảo vệ actor permissions, tenant isolation, file/network access, secrets và side effects.
-8. Viết unit/integration tests xác nhận **không gọi eval**, từ chối input sai grammar và không tạo side effect ngoài quyền.
-9. Thiết kế code review, SAST rules, CI gates, logging, telemetry và migration plan.
-10. Tránh “sửa” RCE thành lỗi logic hoặc DoS mới khi thay eval bằng parser đơn giản.
+1. Detect the **input -> eval sink** anti-pattern, including via helpers, caches, persisted data, and LLM tools.
+2. Distinguish eval, parsing, deserialization, compilation, interpreters, template rendering, and SQL execution.
+3. Explain why **character blacklists, escaping quotes, or disabling a few globals** do not turn `eval` into a safe sandbox.
+4. Replace `eval` in JavaScript/Node, Python, Ruby, PHP, shell, and script-engine runtimes.
+5. Design **allowlisted operations**, strict JSON/DTOs, node-allowlisted ASTs, and minimal expression DSLs.
+6. Recognize when **executing user-written code** is a genuine product requirement demanding out-of-process isolation.
+7. Protect actor permissions, tenant isolation, file/network access, secrets, and side effects.
+8. Write unit/integration tests proving **`eval` is never invoked**, out-of-grammar inputs are rejected, and unauthorized side effects never occur.
+9. Design code reviews, SAST rules, CI gates, logging, telemetry, and migration plans.
+10. Avoid "fixing" RCE only to introduce logic bugs or new DoS vectors when replacing `eval` with a simpler parser.
 
-### 1.2. “Eval” là nhãn về *hành vi*, không chỉ tên hàm
+### 1.2. "Eval" Is a Behavioral Label, Not Just a Function Name
 
-Một dự án không có hàm tên `eval` vẫn có thể mắc anti-pattern nếu nó biên dịch **string do user ảnh hưởng** thành chương trình bằng `new Function`, `exec`, script engine, dynamic import từ path không kiểm soát hoặc shell `-c`. Ngược lại, một phương thức trong thư viện có tên `evaluate` nhưng chỉ tính một **AST typed, server-owned** không nhất thiết là code injection. Cần review **đầu vào, grammar, quyền thực thi và API thật**.
+A project without a function literally named `eval` can still suffer from the anti-pattern if it compiles **user-influenced strings** into programs via `new Function`, `exec`, script engines, dynamic imports from uncontrolled paths, or shell `-c`. Conversely, a library method named `evaluate` that only computes a **server-owned typed AST** is not automatically code injection. Always inspect **inputs, grammar, execution privileges, and actual APIs**.
 
-## 2. Eval thay đổi “data” thành “code” như thế nào?
+## 2. How Does Eval Turn "Data" into "Code"?
 
-### 2.1. Dữ liệu hợp lệ không tự có quyền điều khiển
+### 2.1. Valid Data Does Not Carry Control Authority
 
-Một input `"2 + 3"` có thể là chuỗi người dùng muốn hiển thị, một phép tính đơn giản, một thành phần bộ lọc hoặc **mã biểu thức**. Chính **ứng dụng** phải quyết định cách diễn giải theo contract. Nếu dùng eval, toàn bộ ngữ pháp của ngôn ngữ script có thể được trao cho nguồn nhập thay vì chỉ hai phép toán mà nghiệp vụ cho phép.
+An input `"2 + 3"` might be display text, a simple calculation, a filter component, or **expression code**. The **application itself** must decide how to interpret it per contract. Using `eval` hands the entire programming language's grammar to the input source instead of only the two permitted operations.
 
-### 2.2. Interpreter có nhiều khả năng hơn yêu cầu nghiệp vụ
+### 2.2. Interpreters Offer Far More Capability Than Business Logic Needs
 
 ~~~python
-# Không nên dùng eval cho một calculator nhận raw string.
+# Do not use eval for a calculator accepting raw strings.
 expression = request_json["expression"]
 result = eval(expression)
 ~~~
 
-Một calculator chỉ cần cộng/trừ hai số không cần ngôn ngữ Python hoàn chỉnh. `eval` có thể truy cập names, calls, thuộc tính và cú pháp phức tạp trong context cho phép; độ nguy hiểm phụ thuộc runtime, globals/locals và dữ liệu được cấp, nhưng **security boundary đã bị thay đổi**.
+A calculator adding/subtracting two numbers needs no full Python runtime. `eval` can access names, calls, attributes, and rich syntax within its context; severity varies with runtime, globals/locals, and exposed objects, yet **the security boundary has already shifted**.
 
-### 2.3. Code execution khác validation bypass
+### 2.3. Code Execution Differs from Validation Bypass
 
-Khi đầu vào được thực thi như code, tác động có thể là **đọc file, truy cập service, tạo side effects, sử dụng CPU/memory, thay đổi dữ liệu hoặc tiết lộ thông tin** theo quyền tiến trình. Không phải mọi test input đều thực hiện được tất cả tác động; hãy xác minh **permissions, reachability và môi trường** trước khi gắn mức độ nghiêm trọng.
+Once input runs as code, impact can include **reading files, reaching internal services, triggering side effects, burning CPU/memory, mutating data, or disclosing secrets** according to process privileges. Not every test input triggers every effect; verify **permissions, reachability, and environment** before assigning severity.
 
-### 2.4. Runtime privilege là giới hạn của damage
+### 2.4. Runtime Privileges Bound Damage
 
-Một tiến trình chạy dưới user ít quyền, không có secrets và không truy cập network sẽ giảm tác động so với tiến trình có admin DB token. Nhưng **least privilege không biến việc eval untrusted code trong process thành an toàn**; vẫn có thể gây sai kết quả, DoS và thao tác với những tài nguyên còn lại.
+A low-privilege process holding zero secrets and blocked from networking suffers less damage than one carrying admin DB tokens. Still, **least privilege does not make evaluating untrusted code in-process safe**; wrong results, DoS, and abuse of remaining resources still occur.
 
-## 3. Data-to-code trust boundary
+## 3. Data-to-Code Trust Boundaries
 
-### 3.1. Các cấp tin cậy
+### 3.1. Trust Levels
 
-| Nguồn | Ví dụ | Được phép điều khiển |
+| Source | Example | Permitted Control |
 | --- | --- | --- |
-| Source code đã review | Function constants, fixed command maps. | Các thao tác ứng dụng được thiết kế. |
-| Server-owned configuration | Enum/ruleset được review, có kiểm quyền chỉnh sửa. | Chỉ phạm vi được policy cho phép. |
-| Authenticated user request | Form fields, search filters, calculator input. | Giá trị dữ liệu và tính năng trong quyền. |
-| Partner/imported file | CSV, JSON, XML, template text, records. | Dữ liệu được validate, không được sửa chương trình. |
-| DB/cache/queue | Nội dung đã lưu nhưng có thể có nguồn gốc bên ngoài. | Không tự trở thành trusted source code. |
-| Web/RAG/LLM output | Văn bản hoặc lời đề xuất từ model/tool. | Data/proposal, không phải quyền chạy code. |
+| Reviewed source code | Function constants, fixed command maps. | Designed application operations. |
+| Server-owned configuration | Reviewed enums/rulesets with access-controlled edits. | Policy-approved scope only. |
+| Authenticated user request | Form fields, search filters, calculator input. | Data values and features within privileges. |
+| Partner/imported file | CSV, JSON, XML, template text, records. | Validated data, never alters program code. |
+| DB/cache/queue | Stored content potentially originating externally. | Does not automatically become trusted source code. |
+| Web/RAG/LLM output | Model/tool text or proposals. | Data/proposal, never permission to execute code. |
 
-### 3.2. Tainted value không “sạch” chỉ vì đi qua trung gian
+### 3.2. Tainted Values Do Not Become "Clean" Through Intermediaries
 
-Một string từ HTTP có thể được serialize JSON, lưu DB, publish vào queue rồi được worker lấy ra. Nếu worker dùng `eval(record.rule)`, trust boundary vẫn tồn tại. **Stored input** là nguồn ít tin cậy theo nguồn gốc và khả năng kiểm soát, không theo nơi đang lưu.
+An HTTP string can be JSON-serialized, saved to a DB, queued, and read by a worker. If the worker calls `eval(record.rule)`, the trust boundary remains exposed. **Stored input** stays low-trust based on provenance and editability, not storage location.
 
-### 3.3. Sơ đồ đường dữ liệu điển hình
+### 3.3. Typical Dataflow Diagram
 
 ~~~mermaid
 flowchart TD
@@ -96,97 +96,97 @@ flowchart TD
     B --> C["Bounded execution"]
 ~~~
 
-### 3.4. Input validation không biến string thành code an toàn
+### 3.4. Input Validation Does Not Make Strings Safe Code
 
-Một regex `^[a-zA-Z0-9_]+$` có thể giảm một số ký tự nhưng không chứng minh biểu thức an toàn trong mọi engine/context; có thể vẫn cho **names** tham chiếu những đối tượng không mong muốn, hoặc một nơi khác dùng string sau decode/concatenation. Với code execution, giải pháp mặc định là **không truyền untrusted text tới eval**.
+A regex `^[a-zA-Z0-9_]+$` strips some punctuation yet does not prove an expression safe across engines/contexts; it may still allow **names** referencing unintended objects, or another path may use the string after decoding/concatenation. For code execution, the default rule is **never passing untrusted text to `eval`**.
 
-## 4. Những anti-pattern mà Eval input thường ngụy trang
+## 4. Common Disguises of Eval Input
 
-### 4.1. Calculator nhanh
+### 4.1. Quick Calculator
 
-“Chỉ cần tính `price * quantity`” nhưng triển khai bằng `eval(userExpression)`. Cần parser phép toán giới hạn hoặc phép nhân typed, không phải Python/JavaScript code.
+"Just compute `price * quantity`," implemented via `eval(userExpression)`. Use a bounded arithmetic parser or typed multiplication, never Python/JavaScript code.
 
-### 4.2. Validation rule lưu trong DB
+### 4.2. Database-Stored Validation Rules
 
-“Admin cấu hình rule bằng string” rồi app eval rule trên mọi request. Nếu admin UI, partner migration hoặc DB record bị kiểm soát, đây có thể trở thành **stored code injection**.
+"Admins configure rules as strings," then the app evaluates them on every request. If admin UIs, partner imports, or DB rows are controllable, this becomes **stored code injection**.
 
-### 4.3. Generic event handler
+### 4.3. Generic Event Handlers
 
-Một webhook gửi `{"action":"...", "expression":"..."}`; server ghép thành function body và gọi dynamic compiler. Nếu chỉ có vài action, dùng **typed dispatcher**.
+A webhook sends `{"action":"...", "expression":"..."}`; the server stitches a function body and invokes a dynamic compiler. For a fixed set of actions, use a **typed dispatcher**.
 
-### 4.4. Data parsing shortcut
+### 4.4. Data Parsing Shortcuts
 
-Một JSON-like payload bị xử lý bằng `eval` vì “gần giống object literal”. Dùng **JSON parser** đúng grammar và schema; đừng áp parser của cả một ngôn ngữ lập trình để tiết kiệm vài dòng.
+A JSON-like payload gets fed to `eval` because it "looks like an object literal." Use a **JSON parser** matching the grammar and schema; never use an entire programming language's parser to save a few lines.
 
-### 4.5. Template theo yêu cầu
+### 4.5. User-Supplied Templates
 
-User kiểm soát template source, ứng dụng compile/render bằng engine cho phép helpers, code execution hoặc hệ thống file. Đây có thể là **SSTI** hoặc dynamic code evaluation; dùng template do server sở hữu, hoặc một template DSL được cách ly và giới hạn năng lực.
+Users control template source, and the app compiles/renders with an engine permitting helpers, code execution, or file access. This creates **SSTI** or dynamic code evaluation; stick to server-owned templates or isolated, capability-bounded template DSLs.
 
-### 4.6. Dynamic query
+### 4.6. Dynamic Queries
 
-User gửi string filter được parse bằng `eval` rồi chuyển thành SQL/NoSQL query. Có thể tạo **hai interpreter boundaries**: code evaluation trước, SQL/NoSQL grammar sau. Dùng typed filter AST do server xây.
+Users send string filters evaluated via `eval` and converted into SQL/NoSQL queries. This introduces **two interpreter boundaries**: code evaluation first, SQL/NoSQL grammar second. Use server-built typed filter ASTs.
 
-### 4.7. Model-generated automation
+### 4.7. Model-Generated Automation
 
-LLM trả một đoạn JavaScript/Python để “giải quyết tác vụ”; orchestration gọi `eval(modelOutput)`. Model text có thể bị ảnh hưởng bởi user prompt và retrieved pages, nên đây là **đường code execution từ dữ liệu**. Tách tool calls với schema và host authorization.
+An LLM outputs a JavaScript/Python snippet to "solve the task"; orchestration executes `eval(modelOutput)`. Model text is exposed to user prompts and retrieved documents, creating a **data-to-code execution path**. Enforce typed tool calls with schema and host authorization.
 
-## 5. Sources và sinks cần nhận diện trong code review
+## 5. Sources and Sinks to Spot in Code Reviews
 
-### 5.1. Source candidates
+### 5.1. Source Candidates
 
-- `req.query`, `req.body`, headers và cookies.
-- JSON property chứa `expr`, `formula`, `script`, `callback`, `rule`, `condition`.
-- CLI arguments, environment/config được partner hoặc user chỉnh.
-- Nội dung file, DB values, message queue records, URL responses.
-- Template files do user upload, email attachments, search snippets.
-- LLM output, tool results, prompt-generated “code blocks”.
+- `req.query`, `req.body`, headers, and cookies.
+- JSON properties holding `expr`, `formula`, `script`, `callback`, `rule`, `condition`.
+- CLI arguments and partner/user-editable env/configs.
+- File contents, DB values, queue messages, URL responses.
+- User-uploaded templates, email attachments, search snippets.
+- LLM outputs, tool results, prompt-generated "code blocks."
 
-### 5.2. Execution sinks
+### 5.2. Execution Sinks
 
-| Runtime | Sink đáng chú ý | Ghi chú |
+| Runtime | Notable Sinks | Notes |
 | --- | --- | --- |
-| JavaScript | `eval`, `Function` constructor. | Dynamic JS source, có thể có global access. |
-| Browser JavaScript | `setTimeout(string)`, `setInterval(string)`. | String handler được interpret như code trong browser APIs hỗ trợ. |
-| Python | `eval`, `exec`, `compile` rồi thực thi. | `eval` cho expression; `exec` cho statements/code suite. |
-| Ruby | `eval`, `instance_eval`/`class_eval` với string. | Execution context thay theo API/caller. |
-| PHP | `eval` với string. | Chạy PHP code theo context. |
-| Shell | `eval`, `bash -c`/`sh -c` với untrusted text. | Shell grammar, expansion và command invocation. |
-| Java | `ScriptEngine.eval` khi có engine cài đặt. | Runtime support, permissions và available engine phụ thuộc version. |
-| .NET | Roslyn scripting/dynamic compilation nếu được dùng. | Đừng nhầm với typed expression trees. |
-| Template | Compile/render *source* từ user string. | Có thể SSTI tùy engine/sandbox/extensions. |
+| JavaScript | `eval`, `Function` constructor. | Dynamic JS source, potential global access. |
+| Browser JavaScript | `setTimeout(string)`, `setInterval(string)`. | String handlers run as code in supporting browser APIs. |
+| Python | `eval`, `exec`, `compile` + execute. | `eval` for expressions; `exec` for statement suites. |
+| Ruby | `eval`, string `instance_eval`/`class_eval`. | Execution context varies by API/receiver. |
+| PHP | String `eval`. | Executes PHP code under process context. |
+| Shell | `eval`, `bash -c`/`sh -c` with untrusted text. | Shell grammar, expansions, command invocation. |
+| Java | `ScriptEngine.eval` when an engine is installed. | Support, permissions, and engines vary by version. |
+| .NET | Roslyn scripting/dynamic compilation where used. | Do not confuse with typed expression trees. |
+| Templates | Compiling/rendering *source* from user strings. | Risk of SSTI depending on engine/sandbox/extensions. |
 
-### 5.3. Tên hàm có thể bị giấu qua wrappers
+### 5.3. Function Names Hidden Behind Wrappers
 
 ~~~javascript
 function evaluateRule(value) {
   return Function("return (" + value + ")")();
 }
 
-// Đây vẫn là dynamic code execution, dù caller chỉ thấy evaluateRule.
+// Still dynamic code execution, even though callers only see evaluateRule.
 const chosen = evaluateRule(request.query.rule);
 ~~~
 
-Review cần truy nguồn tới **sink thực**, không dừng ở tên helper nghe an toàn.
+Reviews must trace down to the **actual sink**, never stopping at safe-sounding helper names.
 
-### 5.4. Cần kiểm dữ liệu nào?
+### 5.4. Evidence to Collect
 
-Ghi source, trust owner, transformations, nơi dữ liệu bị ghép source, execution context, capability thực (file/network/DB), protected action và side effects. Một finding `eval` trong test fixture minh hoạ không có exposure như `eval(req.body.rule)` trên endpoint public.
+Record source, trust owner, transformations, source-concatenation site, execution context, actual capabilities (file/network/DB), protected actions, and side effects. An `eval` inside an illustrative test fixture does not share the exposure of `eval(req.body.rule)` on a public endpoint.
 
-## 6. Eval không phải JSON parsing
+## 6. Eval Is Not JSON Parsing
 
-### 6.1. Hai chức năng khác nhau
+### 6.1. Two Distinct Operations
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 const payload = eval("(" + requestText + ")");
 
-// NÊN khi contract thực sự là JSON:
+// DO THIS when the contract is JSON:
 const payload = JSON.parse(requestText);
 ~~~
 
-`JSON.parse` chỉ parse JSON grammar (giả sử input là JSON text); nó **không thực thi JavaScript code** như `eval`. Tuy nhiên JSON có thể có keys/values nguy hiểm khi **bước sau** merge object, dùng thành query operator, template source hoặc path. Do đó parse JSON cần **schema, type, length, unknown-field và authorization checks**.
+`JSON.parse` parses only JSON grammar (assuming JSON text); it **never executes JavaScript code** like `eval`. Still, parsed JSON can hold dangerous keys/values when **later steps** merge objects, pass query operators, or use values as templates or paths. Pair JSON parsing with **schema, type, length, unknown-field, and authorization checks**.
 
-### 6.2. JSON hợp lệ không đồng nghĩa lệnh hợp lệ
+### 6.2. Valid JSON Does Not Equal a Valid Command
 
 ~~~json
 {
@@ -195,25 +195,25 @@ const payload = JSON.parse(requestText);
 }
 ~~~
 
-Đây là dữ liệu JSON đúng cú pháp; server phải kiểm user có **quyền xóa** resource đó hay không. `JSON.parse` không cấp permissions, và `operation` không được dùng làm tên function tùy ý từ namespace toàn cục.
+This is valid JSON data; the server must still check whether the user holds **delete permission** on that resource. `JSON.parse` grants no privileges, and `operation` must never dynamically look up arbitrary functions in global namespaces.
 
-### 6.3. JavaScript object literal khác JSON
+### 6.3. JavaScript Object Literals Differ from JSON
 
-JSON không cho phép function calls, unquoted keys, comments hoặc arbitrary JavaScript expressions. Nếu input không parse được bằng JSON, **không fallback sang eval** để tăng “tương thích”; yêu cầu client tuân contract hoặc có parser riêng với grammar rõ.
+JSON forbids function calls, unquoted keys, comments, and arbitrary JS expressions. If input fails JSON parsing, **never fall back to `eval`** for "compatibility"; enforce client conformance or build a dedicated bounded parser.
 
-### 6.4. Parser output là data, không là trusted config
+### 6.4. Parser Output Is Data, Not Trusted Configuration
 
-Một JSON object có `"__proto__"`, `"constructor"` hoặc fields tương tự có thể tạo rủi ro trong **deep merge/assignment** tùy implementation. `JSON.parse` tự nó không chứng minh sẽ gây prototype pollution; cần review **consumption/merge path**, typed DTO và allowlisted fields.
+JSON objects containing `"__proto__"`, `"constructor"`, or similar keys can trigger risks during **deep merges/assignments** depending on implementation. `JSON.parse` alone does not prove prototype pollution; audit **consumption/merge paths**, typed DTOs, and allowlisted fields.
 
-## 7. Eval khác AST interpreter và DSL có kiểm soát
+## 7. Eval Differs from Controlled AST Interpreters and DSLs
 
-### 7.1. AST là gì?
+### 7.1. What Is an AST?
 
-**Abstract Syntax Tree (AST)** là biểu diễn cấu trúc của một expression hoặc chương trình. Ta có thể parse input thành AST và **chỉ cho phép node types đã định nghĩa**, ví dụ số nguyên, phép cộng và nhân. Quan trọng: **không gọi compiler/eval của ngôn ngữ đầy đủ sau khi “kiểm qua” AST** nếu phần kiểm không đảm bảo mọi syntax/capabilities.
+An **Abstract Syntax Tree (AST)** structurally represents an expression or program. You can parse input into an AST and **allow only predefined node types**, such as integers, addition, and multiplication. Crucially: **never pass the AST to a full language compiler/eval after "checking" it** unless verification covers all syntax and capabilities.
 
-### 7.2. DSL có thể là phương án đúng
+### 7.2. A DSL Can Be the Right Choice
 
-**Domain-Specific Language (DSL)** là ngôn ngữ nhỏ cho nghiệp vụ, ví dụ:
+A **Domain-Specific Language (DSL)** is a small language tailored to business logic, such as:
 
 ~~~text
 Field comparison:
@@ -233,48 +233,48 @@ No:
   arbitrary loops
 ~~~
 
-Parser/semantic validator chuyển DSL thành **typed filter AST**, rồi interpreter do server sở hữu hoặc query builder có binding. DSL không có gì “an toàn tự động”: grammar, resource bounds và quyền của operations vẫn phải review.
+The parser/semantic validator transforms the DSL into a **typed filter AST**, evaluated by a server-owned interpreter or parameterized query builder. DSLs are not automatically safe: grammar, resource limits, and operation permissions still demand review.
 
-### 7.3. Parser tốt không execute input
+### 7.3. Proper Parsers Never Execute Input
 
-Một parser nhận `1 + 2` và tạo nodes `Add(Int(1), Int(2))`; evaluator do code viết thực hiện phép cộng số nguyên với limits. Nó không cấp cho input quyền gọi bất kỳ function có trong process.
+A parser turns `1 + 2` into `Add(Int(1), Int(2))`; code-written evaluators perform bounded integer addition. Input gains zero ability to invoke arbitrary functions in the process.
 
-### 7.4. AST validation phải recursive và bounded
+### 7.4. AST Validation Must Be Recursive and Bounded
 
-Một AST với node list dài, nesting sâu hoặc phép toán trên số rất lớn vẫn có thể DoS. Cần **max input bytes, max AST nodes/depth, type/range limits, evaluation time/steps và output size**.
+Long node lists, deep nesting, or operations over giant numbers can still cause DoS. Enforce **max input bytes, max AST nodes/depth, type/range limits, evaluation time/step caps, and output size caps**.
 
-### 7.5. Không nhầm code object với data AST
+### 7.5. Do Not Confuse Code Objects with Data ASTs
 
-Một Python `compile(source, ..., "eval")` rồi `eval(compiled)` vẫn đang thực thi Python source. “Đã qua bước compile” không phải phép biến đổi dữ liệu thành an toàn.
+Python `compile(source, ..., "eval")` followed by `eval(compiled)` still runs Python source. "Already compiled" is not a safety transformation.
 
-## 8. JavaScript: `eval` thực thi source string
+## 8. JavaScript: `eval` Executes Source Strings
 
-### 8.1. Ví dụ anti-pattern
+### 8.1. Anti-Pattern Example
 
 ~~~javascript
-// KHÔNG NÊN: input có thể điều khiển JavaScript source.
+// DO NOT DO THIS: input can control JavaScript source.
 function calculate(requestBody) {
   return eval(requestBody.formula);
 }
 ~~~
 
-Một API chỉ cần phép tính giá phải dùng **typed numeric inputs hoặc một parser arithmetic nhỏ**; không yêu cầu grammar của JavaScript.
+A pricing calculator needs **typed numeric inputs or a tiny arithmetic parser**, never the full JavaScript grammar.
 
-### 8.2. Direct và indirect eval
+### 8.2. Direct vs Indirect Eval
 
-JavaScript có semantic khác nhau giữa **direct eval** và **indirect eval** (liên quan scope), nhưng cả hai vẫn là code execution từ string. Chuyển từ `eval(code)` sang `(0, eval)(code)` **không loại bỏ RCE risk** khi code không tin cậy.
+JavaScript distinguishes **direct eval** from **indirect eval** (regarding scope), yet both execute strings as code. Switching from `eval(code)` to `(0, eval)(code)` **does not eliminate RCE risk** on untrusted code.
 
-### 8.3. Tác động của strict mode
+### 8.3. Effect of Strict Mode
 
-Strict mode thay đổi một số scope semantics nhưng **không biến eval untrusted source thành parser an toàn**. Security review phải nhìn vào khả năng chạy code và tài nguyên mà code access được.
+Strict mode changes certain scoping semantics yet **never turns `eval` over untrusted source into a safe parser**. Reviews evaluate code execution capability and exposed resources.
 
-### 8.4. Không dùng eval chỉ để đọc property
+### 8.4. Never Use Eval Just to Read Properties
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 const value = eval("object." + fieldName);
 
-// Với allowlisted own-properties:
+// For allowlisted own-properties:
 const allowedFields = new Set(["id", "status", "title"]);
 if (!allowedFields.has(fieldName)) {
   throw new Error("Unsupported field");
@@ -285,22 +285,22 @@ if (!Object.hasOwn(object, fieldName)) {
 const value = object[fieldName];
 ~~~
 
-`Object.hasOwn` có mặt trên JS runtimes hiện đại; kiểm runtime/compatibility trước deploy. Không cho user chọn arbitrary prototype properties hoặc gọi method tùy ý chỉ vì dynamic lookup đã bỏ eval.
+`Object.hasOwn` is available in modern JS runtimes; check compatibility before deployment. Never allow users to access arbitrary prototype properties or invoke arbitrary methods simply because `eval` was removed.
 
-## 9. JavaScript `new Function` không phải sandbox
+## 9. JavaScript `new Function` Is Not a Sandbox
 
-### 9.1. Source code được tạo lúc chạy
+### 9.1. Source Code Generated at Runtime
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 function buildPredicate(userExpression) {
   return new Function("record", "return " + userExpression);
 }
 ~~~
 
-`Function` constructor **biên dịch string thành JavaScript source**. Việc code có globals scope khác direct eval không phải cơ chế security. Nếu request có thể ảnh hưởng `userExpression`, user có thể ảnh hưởng grammar/chương trình.
+The `Function` constructor **compiles strings into JavaScript source**. Having different global-scope behavior from direct `eval` is not a security control. If requests influence `userExpression`, users can alter grammar and program logic.
 
-### 9.2. Chỉ đưa data vào code-owned function
+### 9.2. Pass Data Only into Code-Owned Functions
 
 ~~~javascript
 function isEligible(record, policy) {
@@ -314,41 +314,41 @@ function isEligible(record, policy) {
 }
 ~~~
 
-`policy` phải được validate theo schema và **nguồn cấu hình có quyền**; function trên chỉ là ví dụ đơn giản, không thay business authorization.
+`policy` must pass schema validation and originate from **authorized config sources**; this example is simplified and does not replace business authorization.
 
-### 9.3. Function templates và string escaping
+### 9.3. Function Templates and String Escaping
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 const fn = new Function(
   "user",
   "return user.name === '" + suppliedName + "'"
 );
 ~~~
 
-Escape dấu nháy đúng một nơi không tạo ra **security boundary đáng tin** khi source code được ghép: còn escaping của backslash, Unicode, comments và các phần grammar khác. **Giữ data là tham số**, không chèn vào function body string.
+Escaping quotes in one spot never builds a **reliable security boundary** when assembling source code: backslashes, Unicode, comments, and adjacent grammar remain fragile. **Keep data strictly as arguments**, never interpolated into function bodies.
 
-### 9.4. Dynamic property không bằng dynamic code
+### 9.4. Dynamic Property Lookup ≠ Dynamic Code
 
-`handlerMap[action]` có thể là một **safe dispatch pattern** khi `action` được allowlist, own property và handler không nhận input làm code. Ngược lại, `globalThis[action](...)` trên action tùy ý tạo lựa chọn capability quá rộng ngay cả khi không dùng eval.
+`handlerMap[action]` can serve as a **safe dispatch pattern** when `action` is allowlisted as an own property and handlers never treat input as code. Conversely, `globalThis[action](...)` over arbitrary actions grants excessive capability even without `eval`.
 
-## 10. JavaScript timers và string-based callbacks
+## 10. JavaScript Timers and String-Based Callbacks
 
-### 10.1. Browser API có thể nhận string như code
+### 10.1. Browser APIs May Accept Strings as Code
 
 ~~~javascript
-// KHÔNG NÊN trong browser: string handler được thực thi như code.
+// DO NOT DO THIS in browsers: string handlers execute as code.
 window.setTimeout(userSuppliedCode, 1000);
 
-// Khi ứng dụng chỉ cần một callback có sẵn:
+// When the app simply needs an existing callback:
 window.setTimeout(() => {
   refreshStatus();
 }, 1000);
 ~~~
 
-Trong browser, việc dùng string argument với `setTimeout`/`setInterval` có thể dẫn tới dynamic code evaluation. **Node.js timers hiện đại yêu cầu callback là function**; không được áp một ví dụ browser như thể `setTimeout(string)` luôn chạy trong Node.
+In browsers, passing string arguments to `setTimeout`/`setInterval` triggers dynamic code evaluation. **Modern Node.js timers require function callbacks**; never apply browser examples assuming `setTimeout(string)` executes everywhere in Node.
 
-### 10.2. Dynamic action name phải được chọn từ allowlist
+### 10.2. Dynamic Action Names Must Come from an Allowlist
 
 ~~~javascript
 const ACTIONS = Object.freeze({
@@ -369,24 +369,24 @@ function scheduleAllowedAction(actionName, delayMs) {
 }
 ~~~
 
-Trong hệ thực phải kiểm **actor permission** cho từng action; không có API call được phép chỉ vì action tồn tại trong allowlist. Các callback không nên nắm capability quá rộng.
+Real systems must also verify **actor permissions** per action; presence in an allowlist never authorizes every caller. Callbacks should carry minimal capability.
 
-### 10.3. CSP `unsafe-eval` là defense in depth
+### 10.3. CSP `unsafe-eval` Is Defense in Depth
 
-Content Security Policy có thể hạn chế các cơ chế eval-like trên browser; tránh `'unsafe-eval'` khi có thể. Tuy nhiên CSP **không bảo vệ code Node.js server** và không thay việc xóa dynamic-code sink. Trình duyệt, framework, build tools và third-party scripts cần compatibility testing khi tăng CSP nghiêm ngặt.
+Content Security Policy curbs eval-like sinks in browsers; omit `'unsafe-eval'` whenever possible. Yet CSP **never protects Node.js server code** and never replaces removing dynamic-code sinks. Always test browser, framework, build-tool, and third-party compatibility when tightening CSP.
 
-### 10.4. Các cách eval được ẩn bởi framework
+### 10.4. Eval Hidden by Frameworks
 
-Một số legacy widgets định nghĩa callbacks bằng strings, templates có JavaScript inline hoặc data attributes được library đưa vào `Function`. Kiểm runtime/source của framework, không chỉ tìm `eval(` literal trong ứng dụng.
+Legacy widgets defining callbacks via strings, templates embedding inline JavaScript, or data attributes fed by libraries into `Function` all evaluate code. Audit frameworks/runtimes as well, not only literal `eval(` calls in app code.
 
-## 11. Node.js `vm` không tự là ranh giới bảo mật
+## 11. Node.js `vm` Is Not by Itself a Security Boundary
 
-### 11.1. Khác biệt giữa context và sandbox
+### 11.1. Contexts vs Sandboxes
 
-Node.js có module `node:vm` để compile/run JavaScript trong những contexts riêng. Đây là API hữu ích cho một số tooling nội bộ, nhưng **không được xem như cơ chế sandbox đủ an toàn cho arbitrary untrusted code**. Context isolation khác OS process/container isolation.
+Node.js provides `node:vm` to compile/run JavaScript inside separate contexts. Useful for internal tooling, it **must not be treated as a safe sandbox for arbitrary untrusted code**. Context isolation differs fundamentally from OS process/container isolation.
 
 ~~~javascript
-// KHÔNG NÊN coi là safe sandbox cho input của bất kỳ user.
+// DO NOT treat as a safe sandbox for arbitrary user input.
 import vm from "node:vm";
 
 function runUserSource(source) {
@@ -396,36 +396,36 @@ function runUserSource(source) {
 }
 ~~~
 
-### 11.2. Tại sao `timeout` trong `vm` chưa đủ?
+### 11.2. Why VM `timeout` Falls Short
 
-Một timeout cho một lời gọi VM có thể chặn một số vòng lặp đồng bộ, nhưng **không bảo đảm mọi async callback, microtask, external capability, memory consumption hay vulnerability của runtime được ràng buộc tuyệt đối**. Phụ thuộc Node version, options và cách tổ chức context; không bỏ qua đánh giá sandbox.
+A call timeout stops certain synchronous loops, yet **does not unconditionally bound async callbacks, microtasks, external capabilities, memory consumption, or runtime escapes**. Behavior depends on Node version, options, and context wiring; never skip sandbox evaluation.
 
-### 11.3. Đối tượng được đưa vào context có thể là capability
+### 11.3. Objects Placed in Context Carry Capabilities
 
-Nếu host truyền vào context một object có method gửi request, đọc DB hoặc truy cập file, source trong VM có thể dùng nó theo API được cấp. “Dữ liệu JSON” và “object có callable methods” không cùng mức quyền.
+If the host passes an object exposing network, DB, or file methods into the context, code inside the VM can invoke them per the API. "Plain JSON data" and "objects with callable methods" belong to different trust tiers.
 
-### 11.4. Không dùng VM làm nơi xét quyền
+### 11.4. Never Put Authorization Decisions Inside a VM
 
-Đừng tạo `vm context` có quyền đọc mọi tenants rồi bảo script kiểm `user.tenantId`. Authentication, actor scope và resource authorization vẫn phải ở **host-side trusted layer**.
+Do not populate a `vm` context with cross-tenant access and rely on untrusted script code checking `user.tenantId`. Authentication, actor scoping, and resource authorization must stay in the **trusted host layer**.
 
-### 11.5. Khi bắt buộc chạy untrusted JS
+### 11.5. When Running Untrusted JS Is Truly Required
 
-Dùng **worker process/container/microVM** có user ít quyền, filesystem/network bị hạn chế, CPU/memory/time/IO quotas, giới hạn công cụ và output. Runtime vẫn cần patch và theo dõi escape risk. Đây là trường hợp sản phẩm hỗ trợ “chạy code”, không phải cách thuận tiện để parse form input.
+Run inside **worker processes/containers/microVMs** using unprivileged users, restricted filesystems/networks, CPU/memory/time/IO quotas, and bounded tools/outputs. Patch runtimes and monitor escape risks continuously. This fits genuine "run code" products, never form parsing.
 
-## 12. Python `eval`: biểu thức không phải dữ liệu thuần
+## 12. Python `eval`: Expressions Are Not Plain Data
 
-### 12.1. Anti-pattern phổ biến
+### 12.1. Common Anti-Pattern
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 def compute_price(request_data: dict):
     user_formula = request_data["formula"]
     return eval(user_formula)
 ~~~
 
-`eval` dùng Python expression grammar và các names trong môi trường được cung cấp. Không có lý do trao các khả năng đó nếu nghiệp vụ chỉ cần cộng/trừ hoặc điều kiện mức giá.
+`eval` accepts Python expression grammar and names in scope. Never hand over those capabilities when business logic simply multiplies or checks pricing tiers.
 
-### 12.2. Dùng phép toán typed khi nghiệp vụ cố định
+### 12.2. Use Typed Operations When Business Rules Are Fixed
 
 ~~~python
 from decimal import Decimal, InvalidOperation
@@ -447,35 +447,35 @@ def calculate_total(unit_price: str, quantity: int) -> Decimal:
     return price * quantity
 ~~~
 
-`Decimal` giúp xử lý số thập phân cho nghiệp vụ có yêu cầu; trong hệ thực còn cần **currency minor units, rounding, limits và chủ thể có quyền đặt đơn giá**. Ví dụ không khẳng định giá từ client là nguồn đáng tin.
+`Decimal` handles decimal arithmetic appropriately; real financial apps still require **currency minor units, rounding rules, limits, and trusted pricing authority**. Client-submitted unit prices are rarely authoritative.
 
-### 12.3. Không đánh đồng expression syntax với evaluation rights
+### 12.3. Do Not Equate Expression Syntax with Evaluation Rights
 
-Một string `"subtotal * rate"` là expression nghiệp vụ được đề xuất. App có thể nhận biến `subtotal` và `rate` như **typed numbers**, rồi tính theo code; không cần chấp nhận arbitrary Python attribute access hoặc function calls.
+`"subtotal * rate"` describes a proposed formula. The app can take `subtotal` and `rate` as **typed numbers** and compute in code without accepting arbitrary Python attribute traversal or function calls.
 
-### 12.4. Không tin storage location
+### 12.4. Do Not Trust Storage Locations
 
-Một công thức trong DB do đội quản trị sản phẩm soạn có thể có quyền khác công thức do khách upload. Nếu quyền chỉnh DB rule không được kiểm rõ, `eval(db_record.formula)` trở thành **stored code execution**, có thể kích hoạt trễ trong background job có nhiều quyền.
+Formulas authored by product admins carry different trust from customer uploads. Without tight controls on who writes DB rules, `eval(db_record.formula)` turns into **stored code execution**, potentially firing later in a privileged background worker.
 
-## 13. Python `exec` và `compile`: nhiều khả năng hơn `eval`
+## 13. Python `exec` and `compile`: Broader Capabilities Than `eval`
 
-### 13.1. Phân biệt expression và statement suite
+### 13.1. Expressions vs Statement Suites
 
-- `eval(source)` đánh giá một Python expression.
-- `exec(source)` thực thi một suite of Python statements.
-- `compile(source, filename, mode)` tạo code object; chạy code object bằng `eval`/`exec` vẫn là thực thi code.
+- `eval(source)` evaluates a Python expression.
+- `exec(source)` executes a suite of Python statements.
+- `compile(source, filename, mode)` builds a code object; passing it to `eval`/`exec` remains code execution.
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 rule_script = uploaded_json["script"]
 exec(rule_script)
 ~~~
 
-Một nội dung `script` không được trở thành Python source chạy trong worker vì được upload dưới định dạng JSON.
+A `script` value never gains permission to run inside a worker simply because it arrived wrapped in JSON.
 
-### 13.2. Cấu hình động không cần Python statements
+### 13.2. Dynamic Configuration Needs No Python Statements
 
-Nếu ứng dụng cần “khi đơn hàng trên ngưỡng thì tạo thông báo”, dùng record typed:
+To express "notify when an order crosses a threshold," store a typed record:
 
 ~~~json
 {
@@ -491,31 +491,31 @@ Nếu ứng dụng cần “khi đơn hàng trên ngưỡng thì tạo thông b�
 }
 ~~~
 
-Server validate `event`, `field`, `operator`, number range, action permissions và ownership. **Không** dựng string `if order.total >= 1000: notify_owner()` rồi `exec`.
+The server validates `event`, `field`, `operator`, numeric ranges, action rights, and ownership. **Never** construct `"if order.total >= 1000: notify_owner()"` and call `exec`.
 
-### 13.3. Compile-only cũng cần resource budgets
+### 13.3. Compile-Only Still Needs Resource Budgets
 
-Việc parse/compile input lớn hoặc phức tạp có thể tiêu memory/CPU, ngay cả trước execution. Nếu sản phẩm thật cho phép code submission, cần **source size cap, parse/compile quotas, reject unsupported syntax và isolated execution**.
+Parsing/compiling huge or complex inputs burns memory and CPU prior to execution. Products accepting real code submissions require **source size caps, parse/compile quotas, syntax restrictions, and isolated execution**.
 
-### 13.4. Một "compiler warning" không tạo sandbox
+### 13.4. A "Compiler Warning" Does Not Create a Sandbox
 
-Một analyzer không thấy lời gọi nguy hiểm không chứng minh script không thể chạy behavior ngoài ý định: reflection, dynamic imports, object graph và library calls có thể vượt ngoài mẫu đã được blacklist. Tránh chạy source từ client trên application process.
+An analyzer seeing no obvious dangerous calls does not prove a script stays benign: reflection, dynamic imports, object graphs, and library gadgets bypass blacklists easily. Avoid running client-supplied source in the application process.
 
-## 14. Restricted globals và `__builtins__` không thay sandbox
+## 14. Restricted Globals and `__builtins__` Do Not Replace Sandboxes
 
-### 14.1. Cách sửa gây cảm giác an toàn giả
+### 14.1. False-Security Fixes
 
 ~~~python
-# KHÔNG NÊN dùng như security sandbox cho arbitrary input:
+# DO NOT USE as a security sandbox for arbitrary input:
 eval(expression, {"__builtins__": {}}, {})
 ~~~
 
-Cách này giới hạn một số builtins nhưng **không được xem là ranh giới cách ly an toàn cho user-supplied Python source**. Python object model, objects được truyền, các tính năng introspection và thay đổi giữa versions khiến việc tạo sandbox bằng blacklist names/globals rất khó bảo đảm.
+This strips standard builtins yet **is not a reliable isolation boundary for user-supplied Python source**. Python's object model, passed objects, introspection features, and cross-version changes make name/global blacklists porous.
 
-### 14.2. Object capabilities có thể bị lộ qua locals
+### 14.2. Object Capabilities Leak Through Locals
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 context = {
     "user": user,
     "db": database_handle,
@@ -524,33 +524,33 @@ context = {
 result = eval(user_expression, {"__builtins__": {}}, context)
 ~~~
 
-Ở đây `db` và `secrets` đã là capabilities/data nhạy cảm trong execution context. Hạn chế builtins không bù được việc đưa chúng cho untrusted evaluator.
+Here `db` and `secrets` expose sensitive capabilities/data right inside the execution context. Restricting builtins cannot undo handing those handles to an untrusted evaluator.
 
-### 14.3. Không chỉ kiểm string không có dấu chấm hoặc ngoặc
+### 14.3. Checking Only for Dots or Parentheses Fails
 
-Một blacklist dựa trên `"."`, `"("`, `"__"` hoặc các từ như `import` có thể vô tình cấm use cases hợp lệ và vẫn bỏ sót các đường khác; encoding, concatenation, aliases và alternative syntax làm việc giữ một blacklist hoàn chỉnh gần như không khả thi.
+Blacklists blocking `"."`, `"("`, `"__"`, or `import` accidentally reject valid uses while missing encodings, string concatenation, aliases, and alternate syntax.
 
-### 14.4. Nếu chỉ cần phép cộng, parser phải từ chối mọi thứ khác
+### 14.4. If You Need Only Addition, Reject Everything Else at the Grammar
 
-Nếu AST chỉ có `Constant(int)` và `Add/Sub/Mult`, input chứa call/name/attribute bị **reject ở grammar level**. Đây là mô hình khác với “cho chạy mọi Python expression nhưng giấu một vài functions”.
+When the AST allows solely `Constant(int)` and `Add/Sub/Mult`, inputs with calls/names/attributes get **rejected at the grammar level**. That model differs sharply from "run arbitrary Python while hiding a few functions."
 
-### 14.5. Không có một exception handler nào “thu hồi” side effect đã xảy ra
+### 14.5. Exception Handlers Never Undo Executed Side Effects
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 try:
     result = eval(untrusted_expression)
 except Exception:
     result = None
 ~~~
 
-Catch exception sau khi evaluate không xóa các thao tác file/network/DB có thể đã xảy ra. Security control phải thực thi **trước khi code hoặc side effects được phép chạy**.
+Catching an exception after evaluation never rolls back file, network, or DB actions triggered beforehand. Security controls must run **before code or side effects execute**.
 
-## 15. Python `ast.literal_eval` và giới hạn đúng của nó
+## 15. Python `ast.literal_eval` and Its Proper Boundaries
 
-### 15.1. Literal parser không phải general eval
+### 15.1. Literal Parsers Are Not General Eval
 
-`ast.literal_eval` dùng cho subset Python literals như strings, numbers, tuples, lists, dicts, booleans và `None`; nó **không thực thi arbitrary Python calls/imports như `eval`**. Nó có thể phù hợp khi cần parse literal có cú pháp Python từ nguồn được giới hạn.
+`ast.literal_eval` parses a subset of Python literals—strings, numbers, tuples, lists, dicts, booleans, and `None`; it **never executes arbitrary calls or imports like `eval`**. It can suit limited Python-literal parsing from constrained sources.
 
 ~~~python
 import ast
@@ -562,15 +562,15 @@ def parse_small_python_literal(text: str):
     return ast.literal_eval(text)
 ~~~
 
-### 15.2. Đây không phải JSON parser
+### 15.2. It Is Not a JSON Parser
 
-`ast.literal_eval` nhận một số cú pháp Python mà JSON không có (single-quoted strings, tuples, `None`...) và không nhận toàn bộ JSON theo chuẩn. Với API contract là JSON, dùng `json.loads` và strict schema, không chuyển sang literal_eval vì “JSON đôi lúc khác”.
+`ast.literal_eval` accepts Python constructs absent from JSON (single-quoted strings, tuples, `None`) while rejecting standard JSON syntax. For JSON API contracts, use `json.loads` with strict schemas—never fall back to `literal_eval`.
 
-### 15.3. Rủi ro tài nguyên vẫn tồn tại
+### 15.3. Resource Risks Remain
 
-Một literal quá sâu/lớn có thể gây **memory exhaustion, stack/recursion issues hoặc excessive CPU**, tùy Python version và input. Input length cap giúp giảm nguy cơ nhưng không chứng minh hết mọi resource abuse. Khi dữ liệu từ nguồn ít tin cậy, cần **depth/node limits, outer process quotas và controlled parser behavior** nếu cần xử lý input phức tạp.
+Deeply nested or massive literals can trigger **memory exhaustion, recursion/stack issues, or CPU spikes** depending on Python version and input. Length caps help yet do not eliminate resource abuse entirely. Low-trust inputs still benefit from **depth/node bounds, process quotas, and hardened parsing** if complexity rises.
 
-### 15.4. Sau parse vẫn phải validate schema
+### 15.4. Always Validate Schema Post-Parse
 
 ~~~python
 def parse_allowed_flags(raw: str):
@@ -593,23 +593,23 @@ def parse_allowed_flags(raw: str):
     return value
 ~~~
 
-Đây là ví dụ legacy Python-literal input; **không khuyến khích thiết kế endpoint mới nhận Python literal** nếu có thể dùng JSON. `ast.literal_eval` không chứng minh đã kiểm permissions/tenant.
+This illustrates legacy Python-literal inputs; **avoid designing new endpoints taking Python literals** when JSON works. `ast.literal_eval` also checks zero permissions or tenant scope.
 
-## 16. Python JSON parsing không tự đủ nếu schema bị lỏng
+## 16. Python JSON Parsing Is Insufficient If Schemas Are Loose
 
-### 16.1. Tránh việc nới grammar bằng eval fallback
+### 16.1. Never Widen Grammar with an Eval Fallback
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 try:
     data = json.loads(raw)
 except json.JSONDecodeError:
     data = eval(raw)
 ~~~
 
-Một payload sai JSON nên bị reject (hoặc áp protocol parser chuyên biệt có giới hạn), không được tự nâng thành Python expression để “sửa lỗi client”.
+Malformed JSON must be rejected (or parsed via a dedicated bounded protocol parser), never promoted into Python expressions to "forgive client mistakes."
 
-### 16.2. Strict decoding và schema
+### 16.2. Strict Decoding and Schema
 
 ~~~python
 import json
@@ -643,23 +643,23 @@ def decode_profile_json(raw: bytes):
     return data
 ~~~
 
-`json.loads` mặc định của Python có các extension như `NaN`/`Infinity`; `parse_constant` ở ví dụ từ chối non-finite constants. Tuy nhiên parser này **chưa reject duplicate object keys**, chưa đặt max nesting depth trong parser và không thay ingress/proxy body limits. Production contract cần lựa chọn parser/validator đáp ứng những yêu cầu còn thiếu.
+Python's default `json.loads` accepts non-standard extensions like `NaN`/`Infinity`; `parse_constant` above rejects non-finite constants. Even so, this snippet **does not reject duplicate keys**, does not cap nesting depth inside the parser, and does not replace ingress/proxy body limits. Production contracts need parsers/validators closing those gaps.
 
-### 16.3. Unknown fields và mass assignment
+### 16.3. Unknown Fields and Mass Assignment
 
-Nếu handler nhận dict rồi `user.__dict__.update(data)`, những fields đặc quyền có thể bị ghi nếu schema lỏng. Parse JSON không chứng minh authorization; chỉ map **approved writable fields** và check actor/resource permissions.
+Handlers doing `user.__dict__.update(data)` risk overwriting privileged attributes under loose schemas. Parsing JSON never verifies authorization; map only **approved writable fields** and check actor/resource rights.
 
-### 16.4. Nested objects cũng cần contract
+### 16.4. Nested Objects Also Need Contracts
 
-Một field `filter` kiểu object có thể chứa NoSQL operators; một field `template` có thể trở thành SSTI nếu compile; một field `callback` có thể bị chuyển sang eval nếu downstream dùng string. Lọc schema đến **tất cả nested levels**.
+A `filter` object field might carry NoSQL operators; a `template` field might trigger SSTI if compiled; a `callback` field might hit `eval` downstream. Validate schemas down to **every nested level**.
 
-## 17. Typed dispatcher thay dynamic invocation
+## 17. Typed Dispatchers Instead of Dynamic Invocation
 
-### 17.1. Bài toán: server nhận tên hành động
+### 17.1. Scenario: Server Receives an Action Name
 
-Một API có thể cho phép user thực hiện `preview`, `save_draft`, `submit`. Đừng dùng `eval(actionName+"(...)")` hoặc gọi method bất kỳ bằng reflection để “tránh viết if-else”.
+An API lets users trigger `preview`, `save_draft`, or `submit`. Never call `eval(actionName + "(...)")` or invoke arbitrary methods by reflection to "avoid if-else."
 
-### 17.2. Dispatcher có allowlist
+### 17.2. Allowlisted Dispatcher
 
 ~~~python
 from enum import Enum
@@ -670,7 +670,7 @@ class Action(str, Enum):
     SUBMIT = "submit"
 
 def execute_action(action: Action, actor, payload, services):
-    # Host kiểm quyền từ authenticated actor, không từ payload.
+    # Host checks authorization from authenticated actor, never payload.
     if action is Action.PREVIEW:
         return services.preview(actor, payload)
 
@@ -685,35 +685,35 @@ def execute_action(action: Action, actor, payload, services):
     raise ValueError("Unsupported action")
 ~~~
 
-`Action` phải được parse từ input với giá trị enum hợp lệ trước khi gọi dispatcher; `payload` phải qua schema/typed DTO, và service methods cần own-resource authorization. Enum không thay kiểm quyền.
+Parse `Action` strictly into the valid enum before dispatching; pass `payload` through a schema/typed DTO; enforce own-resource authorization inside service methods. Enums never replace permission checks.
 
-### 17.3. Không thêm raw method names vào dispatcher
+### 17.3. Never Pass Raw Method Names to Dispatchers
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 method = getattr(services, request_json["action"])
 return method(request_json["args"])
 ~~~
 
-`getattr` không phải code eval, nhưng nó cho user **chọn method/capability không kiểm soát** nếu thiếu allowlist. Anti-pattern security rộng hơn eval input là **untrusted data selects privileged behavior**.
+`getattr` is not `eval`, yet it lets callers **pick arbitrary methods/capabilities** when unallowlisted. The broader anti-pattern behind eval input is **untrusted data selecting privileged behavior**.
 
-### 17.4. Policy-as-code an toàn hơn
+### 17.4. Policy-as-Code Is Safer
 
-Một rule policy nên được represent như **typed record** có `event`, `condition` và `action` theo schema. Policy engine sở hữu evaluator và side-effect capabilities. Một `"action":"send_all_files"` không được quyền thực thi nếu registry không cấp action đó và actor không có permission.
+Represent policy rules as **typed records** holding schema-checked `event`, `condition`, and `action`. The policy engine owns evaluators and side-effect capabilities. `"action":"send_all_files"` cannot execute if absent from the registry and unpermitted for the actor.
 
-## 18. DSL calculator: thiết kế grammar trước khi code
+## 18. DSL Calculators: Design the Grammar Before Coding
 
-### 18.1. Nhu cầu nghiệp vụ
+### 18.1. Business Need
 
-Giả sử muốn cho phép công thức dạng:
+Suppose formulas look like:
 
 ~~~text
 14 + 2 * (3 - 1)
 ~~~
 
-Quy tắc DSL có thể là: **integer constants trong phạm vi [-1000000, 1000000]**, operators `+`, `-`, `*`, parentheses và optional unary sign. Không cho names, calls, attributes, powers, slicing, comprehensions hoặc imports.
+The DSL contract can specify: **integer constants within [-1000000, 1000000]**, operators `+`, `-`, `*`, parentheses, and optional unary signs. Disallow names, calls, attributes, exponentiation, slicing, comprehensions, and imports.
 
-### 18.2. Cây cú pháp hợp lệ
+### 18.2. Valid Syntax Tree
 
 ~~~mermaid
 flowchart TD
@@ -725,22 +725,22 @@ flowchart TD
     E --> G["Int 1"]
 ~~~
 
-### 18.3. Các giới hạn trước khi evaluate
+### 18.3. Pre-Evaluation Limits
 
 - Max source chars/bytes.
-- Max AST nodes và maximum nesting.
-- Max integer bit length/value range ở mỗi phép tính.
-- Max operation count và total work deadline nếu engine tùy chỉnh.
-- Max output size và typed error.
-- Reject toàn bộ nodes/operations không thuộc allowlist.
+- Max AST nodes and maximum nesting depth.
+- Max integer bit-length/value range per step.
+- Max operation count and total work deadline for custom engines.
+- Max output size and typed errors.
+- Reject all nodes/operations outside the allowlist.
 
-### 18.4. Không dùng AST validation rồi eval lại code Python
+### 18.4. Never Validate an AST Only to Call Python Eval Afterward
 
-Sau khi kiểm AST, **tự diễn giải những node cho phép**. Không gọi `eval(compile(ast_tree,...))` trong ví dụ giáo dục nhằm chứng minh “không có đường tới Python runtime”. Trong hệ thực, AST parser cần giới hạn parse-time resource bằng input cap và process boundary khi xử lý input không đáng tin quy mô lớn.
+Post-validation, **interpret only the allowed nodes directly**. Never run `eval(compile(ast_tree, ...))` in an educational example claiming "no path to the Python runtime." In production, cap parse-time resource consumption via input bounds and process isolation when handling untrusted input at scale.
 
-## 19. Python AST evaluator có allowlist: ví dụ thu nhỏ
+## 19. Allowlisted Python AST Evaluator: Compact Example
 
-### 19.1. Mã minh họa
+### 19.1. Reference Implementation
 
 ~~~python
 import ast
@@ -801,25 +801,25 @@ def safe_integer_expression(expression: str) -> int:
     return visit(tree)
 ~~~
 
-### 19.2. Những loại input bị từ chối
+### 19.2. Inputs Rejected
 
-Parser có thể tạo `ast.Call`, `ast.Name`, `ast.Attribute`, `ast.Subscript`, `ast.ListComp` và nhiều node khác; visitor **không có nhánh xử lý**, nên reject. `bool` cũng bị chặn vì `type(True) is not int`. Phép chia, lũy thừa, số thực và function calls không thuộc DSL.
+The parser can produce `ast.Call`, `ast.Name`, `ast.Attribute`, `ast.Subscript`, `ast.ListComp`, and more; lacking matching branches, the visitor rejects them all. `bool` is blocked since `type(True) is not int`. Division, exponentiation, floats, and function calls fall outside the DSL.
 
-### 19.3. Giới hạn tài nguyên
+### 19.3. Resource Bounds
 
-Mã kiểm số nodes và depth trước/sau parse, nhưng bản thân `ast.parse` vẫn tiêu tài nguyên. Vì vậy giới hạn **source length** trước parse là quan trọng. Production có thể dùng parser chuyên dụng được kiểm soát thêm, đặt **process CPU/memory quota** nếu cần xử lý input lớn hoặc hostile; không tuyên bố ví dụ 40 dòng là sandbox tổng quát.
+Node counts and depth are verified post-parse, yet `ast.parse` itself consumes resources. Hence bounding **source length** up front is vital. Production deployments can substitute custom bounded parsers and add **process CPU/memory quotas** for large/hostile workloads; never claim a 40-line snippet is a universal sandbox.
 
-### 19.4. Semantics là phần của security contract
+### 19.4. Semantics Are Part of the Security Contract
 
-`MAX_ABS_VALUE` khiến phép tính tạo số quá lớn bị reject; không cắt giá trị xuống ngưỡng nếu ứng dụng cần kết quả chính xác. Nếu sản phẩm cần floating-point, tiền tệ hoặc phần trăm, hãy định nghĩa **typed semantics và rounding** thay vì mở toàn Python grammar.
+`MAX_ABS_VALUE` rejects overflowing arithmetic; never silently clamp values when accuracy matters. When floating point, money, or percentages are needed, specify **typed semantics and rounding** instead of opening full Python grammar.
 
-### 19.5. Tuyệt đối không dùng code-source fallback
+### 19.5. Never Fall Back to Code Evaluation
 
-Nếu một expression bị reject vì unsupported syntax, đừng cho “chạy thử bằng eval” để tránh phàn nàn của user. Nó phá hủy toàn bộ tính chất bảo mật của DSL.
+If an expression fails validation for unsupported syntax, never "try evaluating with `eval`" to appease user complaints. Doing so invalidates the entire DSL boundary.
 
-## 20. Kiểm thử DSL và phân biệt syntax, semantics, authorization
+## 20. Testing DSLs and Separating Syntax, Semantics, and Authorization
 
-### 20.1. Test một evaluator không dùng eval
+### 20.1. Testing an Eval-Free Evaluator
 
 ~~~python
 import pytest
@@ -855,9 +855,9 @@ def test_safe_calculator_rejects_unsupported(source):
         safe_integer_expression(source)
 ~~~
 
-**Lưu ý:** `ast.parse` có thể ném `SyntaxError` với malformed expression trước khi visitor chạy. Khi đưa vào API thực, hãy **chuẩn hóa lỗi parse** thành public validation error không tiết lộ nội dung nhạy cảm, thay vì chỉ bắt `ValueError`. Bộ fixtures trên là ví dụ unit tests cho grammar; không thay resource/policy tests.
+**Note:** `ast.parse` raises `SyntaxError` on malformed syntax prior to visiting nodes. In production APIs, **normalize parse errors** into public validation errors omitting sensitive details rather than catching `ValueError` alone. These fixtures unit-test grammar only, not resource/policy authorization.
 
-### 20.2. Bổ sung test malformed và resource limits
+### 20.2. Adding Malformed Input and Resource-Limit Tests
 
 ~~~python
 def test_excessive_expression_length_rejected():
@@ -874,30 +874,30 @@ def test_only_one_supported_grammar():
         safe_integer_expression("1 +")
 ~~~
 
-Một expression rất ngắn vẫn có thể tạo giá trị lớn qua phép lũy thừa, nên **không hỗ trợ power** hoặc đặt bound đúng theo use case. Thêm parser time/CPU tests khi DSL phức tạp hơn.
+Even short expressions can yield huge numbers via exponentiation, so **omit exponentiation** or bound operands tightly per use case. Add parser time/CPU tests as DSL complexity grows.
 
-### 20.3. Syntax hợp lệ nhưng nghiệp vụ không cho phép
+### 20.3. Syntactically Valid Yet Unauthorized by Business Rules
 
-Nếu có DSL filter `status == "open"`, expression hợp grammar chưa chắc được phép xem trường `salary` hoặc `tenantId`. **Field allowlist theo role, resource access, query-cost budgets và tenant scoping** phải có trước khi thực thi.
+In a filter DSL supporting `status == "open"`, grammar validity does not grant access to `salary` or `tenantId`. **Role-based field allowlists, resource permissions, query-cost budgets, and tenant scoping** must run prior to execution.
 
-### 20.4. Kết quả evaluator không có quyền tác động hệ thống
+### 20.4. Evaluator Results Hold Zero System-Mutation Rights
 
-Một interpreter expression số nguyên nên trả **data number**; không có callback gửi mail, ghi DB, truy cập network hoặc tạo file. Tách pure evaluation khỏi side-effect dispatcher; nếu output là một quyết định nghiệp vụ, server phải kiểm quyền thực thi.
+An integer expression interpreter returns **numeric data**—never carrying callbacks to send mail, write DB rows, reach networks, or create files. Decouple pure evaluation from side-effect dispatchers; whenever output drives a business action, the server must authorize execution.
 
-## 21. Ruby `eval` và string-based evaluation
+## 21. Ruby `eval` and String-Based Evaluation
 
-### 21.1. Anti-pattern
+### 21.1. Anti-Pattern
 
 ~~~ruby
-# KHÔNG NÊN: cấu hình từ user trở thành Ruby source.
+# DO NOT DO THIS: user config becomes Ruby source.
 def calculate(expression)
   eval(expression)
 end
 ~~~
 
-Ruby `eval` thực thi Ruby code từ string trong binding/context liên quan; việc giới hạn một vài tên hoặc biến không tạo sandbox đáng tin.
+Ruby `eval` runs Ruby source from strings in its binding/context; hiding a few names or variables never produces a reliable sandbox.
 
-### 21.2. Dùng JSON parser và typed fields
+### 21.2. Use JSON Parsers and Typed Fields
 
 ~~~ruby
 require "json"
@@ -920,30 +920,31 @@ def parse_preferences(raw)
 end
 ~~~
 
-`JSON.parse` không tự hạn chế toàn bộ depth/object size theo contract hoặc cấp authorization. Với nested data, cần parser limits/validator và kiểm resource permissions.
+`JSON.parse` does not enforce overall depth/object-size contracts or grant authorization. For nested objects, enforce parser limits/validators and resource permission checks.
 
-### 21.3. `instance_eval` và `class_eval`
+### 21.3. `instance_eval` and `class_eval`
 
-Ruby có các APIs eval một string trong context object/class. Khi data bên ngoài tới các sinks đó, quyền tương tác với object methods/state có thể rộng. Đừng đưa input text thành một “DSL” viết bằng Ruby tự do trong một server process nhạy cảm.
+Ruby provides APIs evaluating strings inside object/class contexts. When external data hits these sinks, attackers gain broad access to object methods and state. Never turn input text into an arbitrary Ruby "DSL" inside sensitive server processes.
 
-### 21.4. YAML khác JSON
+### 21.4. YAML Differs from JSON
 
-Không thay Ruby `eval` bằng YAML load cho arbitrary object deserialization. Dùng cơ chế safe loading với **permitted types/aliases/limits** theo library version khi thật sự cần YAML; với HTTP data thông thường, JSON strict schema thường đơn giản hơn.
+Never replace Ruby `eval` with YAML loading enabling arbitrary object deserialization. Where YAML is genuinely required, use safe-loading APIs with **permitted types/aliases/limits** per library version; for standard HTTP APIs, strict JSON schemas are simpler.
 
-## 22. PHP `eval` và input trong template/config
+## 22. PHP `eval` and Inputs in Templates/Configs
 
-### 22.1. Anti-pattern
+### 22.1. Anti-Pattern
 
 ~~~php
 <?php
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 $formula = $_POST['formula'] ?? '';
 $result = eval('return ' . $formula . ';');
+?>
 ~~~
 
-PHP `eval` thực thi PHP code trong context có quyền của tiến trình. User không được chọn source code vì họ muốn tính giá hoặc dùng một rule đơn giản.
+PHP `eval` runs PHP code with process privileges. Users must never inject source code merely to compute prices or simple rules.
 
-### 22.2. Parse JSON thay vì evaluate code
+### 22.2. Parse JSON Instead of Evaluating Code
 
 ~~~php
 <?php
@@ -975,45 +976,46 @@ function parsePreference(string $raw): array {
 
     return $value;
 }
+?>
 ~~~
 
-**Giới hạn:** Khi `json_decode($raw, true, ...)` dùng associative mode, JSON object và JSON array đều có thể thành PHP arrays. Nếu **bắt buộc phân biệt root object và array**, cần parse ở stdClass mode trước rồi validate shape/convert theo policy. Đồng thời `depth` không là limit total array items/document bytes; `strlen` đo bytes.
+**Limitation:** with associative `json_decode($raw, true, ...)`, both JSON objects and JSON arrays decode to PHP arrays. If **distinguishing root objects from arrays is mandatory**, decode via `stdClass` first and validate shape per policy. Also note `depth` does not cap total array items/document bytes; `strlen` counts bytes.
 
-### 22.3. Template PHP file từ upload là vấn đề riêng
+### 22.3. Uploaded PHP Templates Are a Separate Execution Path
 
-Một file template chứa PHP source có thể chạy nếu ứng dụng `include`/`require` nó. Đưa user-uploaded PHP vào đường thực thi là **code execution**, kể cả không có call `eval`. Dùng template engine với **server-owned templates** hoặc sandboxed template DSL khi người dùng thật cần chỉnh layout.
+Uploaded template files containing PHP source execute whenever `include`/`require` loads them. Routing user-uploaded PHP onto the execution path causes **code execution** even without calling `eval`. Use engines with **server-owned templates** or sandboxed template DSLs when users truly customize layouts.
 
-### 22.4. Rule config không được thành PHP source
+### 22.4. Rule Configs Must Never Become PHP Source
 
-Thay `eval('return ' . $rule . ';')` bằng **enum condition + strict validated operands**, hoặc dùng evaluator domain-specific có giới hạn. Không cho client kiểm tên class/function để gọi bằng cơ chế reflection tự do.
+Replace `eval('return ' . $rule . ';')` with **condition enums + strictly validated operands**, or a bounded domain-specific evaluator. Never let clients pick class/function names via unrestricted reflection.
 
-## 23. Shell `eval` và `sh -c`: OS command injection
+## 23. Shell `eval` and `sh -c`: OS Command Injection
 
-### 23.1. Shell eval diễn giải lại string
+### 23.1. Shell Eval Reinterprets Strings
 
 ~~~bash
-# KHÔNG NÊN: user-controlled string trở thành shell grammar.
+# DO NOT DO THIS: user-controlled string becomes shell grammar.
 user_filter="$1"
 eval "$user_filter"
 ~~~
 
-Một chuỗi có thể chứa shell operators, substitutions, redirects và expansions. Escape một vài dấu quote không biến shell eval thành parser có quyền giới hạn.
+Strings can hold shell operators, substitutions, redirects, and expansions. Escaping a few quotes does not turn shell `eval` into a capability-restricted parser.
 
-### 23.2. Không dùng shell làm JSON/CSV parser
+### 23.2. Never Use the Shell as a JSON/CSV Parser
 
-Một script nhận JSON nên dùng **JSON parser phù hợp** hoặc tool được cấu hình để trích data, không chuyển payload thành shell variable declarations rồi `eval`.
+Scripts reading JSON should invoke **proper JSON parsers** or structured extraction tools, never transforming payloads into shell variable declarations fed to `eval`.
 
-### 23.3. Tránh ghép strings rồi chạy `bash -c`
+### 23.3. Avoid Concatenating Strings into `bash -c`
 
 ~~~bash
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 cmd="grep $user_pattern $input_file"
 bash -c "$cmd"
 ~~~
 
-Đây là code execution qua shell parser. Khi công việc là search file, nên gọi executable với **argv cố định, option boundary và path authorization**, hoặc dùng library API.
+This executes code through the shell parser. When searching files, invoke executables using **fixed `argv`, option boundaries, and path authorization**, or use library APIs.
 
-### 23.4. Mẫu xử lý argument an toàn hơn
+### 23.4. Safer Argument-Handling Pattern
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1022,123 +1024,123 @@ set -euo pipefail
 pattern="$1"
 file="$2"
 
-# Cần bảo đảm file/path đã được authorize, file đọc được,
-# giới hạn pattern/file size và lựa chọn option phù hợp.
+# Ensure file/path are authorized, readable,
+# pattern/file sizes are bounded, and options match intent.
 grep -F -- "$pattern" "$file"
 ~~~
 
-`grep -F` dùng **fixed-string matching**, phù hợp nếu nhu cầu chỉ tìm chuỗi literal chứ không cần regex. `--` giúp tách options theo grammar của executable này; không phải mọi lệnh hỗ trợ `--`. Quoting `"$pattern"`/`"$file"` giữ arguments; **không thay ownership/file permission checks**.
+`grep -F` enables **fixed-string matching**, fitting literal text searches instead of regexes. `--` separates options per this executable's grammar (not supported by every command). Quoting `"$pattern"`/`"$file"` preserves arguments; **it does not replace ownership/file-permission checks**.
 
-### 23.5. Shell script từ LLM/CI metadata
+### 23.5. Shell Scripts from LLM/CI Metadata
 
-Tên branch, PR title, commit message, generated shell snippet đều có thể là nguồn ít tin cậy. Nếu CI đưa các giá trị này vào script source rồi `eval`, đó là **CI pipeline injection** dù ứng dụng production không có eval. Dùng cố định commands và truyền values như arguments/environment được xử lý an toàn.
+Branch names, PR titles, commit messages, and generated shell snippets are low-trust sources. Inserting them into CI script source and running `eval` causes **CI pipeline injection** even if production app code lacks `eval`. Keep commands static and pass values via safely handled arguments/env vars.
 
-## 24. Java ScriptEngine: optional engine không có nghĩa sandbox
+## 24. Java ScriptEngine: Optional Engines Are Not Sandboxes
 
-### 24.1. Dynamic scripting
+### 24.1. Dynamic Scripting
 
 ~~~java
-// KHÔNG NÊN dùng cho arbitrary user input:
+// DO NOT USE for arbitrary user input:
 javax.script.ScriptEngine engine =
     new javax.script.ScriptEngineManager().getEngineByName("javascript");
 
 Object result = engine.eval(userProvidedScript);
 ~~~
 
-Khả năng có một `javascript` ScriptEngine phụ thuộc **JDK, installed providers và libraries**. Nashorn đã được loại khỏi các JDK hiện đại (từ JDK 15); không giả định snippet chạy trong mọi Java runtime. Khi engine được cài, `eval` vẫn là dynamic code execution, không là typed parsing.
+Availability of a `javascript` ScriptEngine depends on **JDK version, installed providers, and dependencies**. Nashorn was removed in modern JDKs (since JDK 15); never assume this snippet runs across all Java runtimes. When an engine is present, `eval` remains dynamic code execution rather than typed parsing.
 
-### 24.2. Java expression cần parser và evaluator theo nghiệp vụ
+### 24.2. Java Expressions Need Domain Parsers and Evaluators
 
-Nếu một chính sách dùng toán tử `gte` cho amount hoặc `eq` cho status, dựng **typed policy record** và evaluate bằng Java code. Không nhúng JavaScript interpreter để khỏi phải viết logic enum.
+If policies apply `gte` on amounts or `eq` on status, define **typed policy records** and evaluate in Java directly. Never embed a JavaScript engine just to avoid writing enum logic.
 
-### 24.3. Một script binding không phải quyền tối thiểu
+### 24.3. Script Bindings Do Not Enforce Least Privilege
 
-Nếu engine nhận Java objects trong bindings, code có thể gọi methods của chúng tùy cơ chế interoperability. Không truyền `DataSource`, service clients hoặc secrets cho untrusted script. Một security review phải kiểm **exposed bindings, class access policy và isolation** của engine cụ thể.
+Exposing Java objects via bindings lets script code invoke their methods per interoperability rules. Never pass `DataSource`, service clients, or secrets to untrusted scripts. Security reviews must audit **exposed bindings, class-access filters, and isolation** for the specific engine.
 
-### 24.4. Khi thật sự cần extensibility
+### 24.4. When Extensibility Is Genuinely Needed
 
-Dùng môi trường plugin có **trust review, code signing, capability APIs** hoặc isolated workers tùy threat model. Một library “sandbox” với configurable bindings **không tự bảo vệ host**; cần security testing và process/OS controls.
+Adopt plugin architectures featuring **trust reviews, code signing, capability APIs**, or isolated workers aligned with the threat model. A library "sandbox" with configurable bindings **never automatically secures the host**; pair with security testing and OS/process controls.
 
-## 25. .NET dynamic compilation và scripting
+## 25. .NET Dynamic Compilation and Scripting
 
-### 25.1. Không có một `eval` C# built-in giống Python
+### 25.1. No Built-In C# `eval` Equivalent to Python
 
-C#/.NET thường không có một function built-in `eval(userString)` tương đương Python. Tuy vậy, ứng dụng có thể đưa string đến **Roslyn scripting, runtime compilation, PowerShell hosting hoặc custom interpreters**, trở thành code execution sink.
+C#/.NET lacks a built-in `eval(userString)` matching Python. Nonetheless, routing strings to **Roslyn scripting, runtime compilation, PowerShell hosting, or custom interpreters** creates equivalent code-execution sinks.
 
-### 25.2. Anti-pattern với scripting package
+### 25.2. Scripting Package Anti-Pattern
 
 ~~~csharp
-// PSEUDOCODE: yêu cầu package và API scripting cụ thể.
-// KHÔNG NÊN nếu source có thể đến từ client:
+// PSEUDOCODE: requires specific scripting packages and APIs.
+// DO NOT DO THIS if source can arrive from clients:
 var result = await CSharpScript.EvaluateAsync<object>(
     userProvidedExpression
 );
 ~~~
 
-Các APIs/package có thể cần references/imports/globals theo version. Không coi `EvaluateAsync` có chữ “Async” là security boundary; async task không làm ngôn ngữ script bớt quyền.
+APIs/packages require explicit references, imports, and globals per version. Never treat "Async" in `EvaluateAsync` as a security boundary; asynchronous execution leaves script privileges untouched.
 
-### 25.3. Expression Trees không tự bằng code injection
+### 25.3. Expression Trees Do Not Equal Code Injection
 
-`System.Linq.Expressions` có thể đại diện typed AST do code xây. Nếu parser chỉ cho phép **whitelisted fields/operators/constants** và compiler chỉ chạy graph hợp lệ không có method/property traversal tùy ý, đó có thể là một thiết kế chấp nhận được. Nhưng nếu user được dựng tùy ý `MethodCallExpression` hoặc reflection targets, risk vẫn còn.
+`System.Linq.Expressions` can represent code-built typed ASTs. If your parser allows solely **whitelisted fields/operators/constants** and the compiler builds valid trees with zero arbitrary method/property traversal, the design can be sound. Letting users inject arbitrary `MethodCallExpression` or reflection targets reopens risk.
 
-### 25.4. Rule engine có plugin script
+### 25.4. Rule Engines with Script Plugins
 
-Một hệ thống cho phép admin viết C# scripts cần **permissions, review, signed artifacts và isolated process** cho script chưa đáng tin. Đừng chạy trực tiếp với application DB/cloud credentials chỉ vì script được lưu trong một bảng cấu hình.
+Systems permitting admin-authored C# scripts require **permissions, reviews, signed artifacts, and isolated processes** for untrusted scripts. Never execute stored table scripts inside the app process holding DB/cloud credentials.
 
-## 26. Template engines: nguồn template không phải giá trị dữ liệu
+## 26. Template Engines: Template Source Is Not Data Values
 
-### 26.1. Anti-pattern source-as-data
+### 26.1. Source-as-Data Anti-Pattern
 
 ~~~python
-# KHÔNG NÊN nếu template_source do user kiểm soát:
+# DO NOT DO THIS if template_source is user-controlled:
 template_source = request_json["template"]
 template = engine.from_string(template_source)
 rendered = template.render(user_data)
 ~~~
 
-Một template source có thể được interpreter của template engine xử lý như **cú pháp thực thi/logic**, có thể thành SSTI tùy engine, extensions, sandbox và capabilities. Việc gọi `render` không tự là lỗi; phải xem **ai sở hữu template source**.
+Template sources are interpreted as **execution/control syntax**, risking SSTI depending on engine, extensions, sandboxing, and capabilities. Calling `render` itself is not the flaw; **who owns the template source** is.
 
-### 26.2. Cách thông thường an toàn hơn
+### 26.2. Typical Safer Pattern
 
 ~~~python
-# PSEUDOCODE ứng dụng:
+# Application PSEUDOCODE:
 trusted_template = templates.get("invoice-summary.html")
 rendered = trusted_template.render(
     customer_name=validated_customer_name
 )
 ~~~
 
-Template name phải từ **allowlist do server sở hữu**. Template source cần review, còn user input là data values và được escape theo **output context**. Autoescape cần kiểm đúng với HTML/attribute/URL/JS sinks.
+Template names must come from a **server-owned allowlist**. Template sources undergo review while user input stays data escaped for the **output context**. Verify autoescaping across HTML/attribute/URL/JS sinks.
 
-### 26.3. Nếu cho user chỉnh template
+### 26.3. When Users Must Customize Templates
 
-Tạo một template DSL cho phép text placeholders/conditional blocks **không cho arbitrary expression/function calls**, bound số loops/size và chạy trong worker có limit. Không assume engine sandbox an toàn nếu chưa đánh giá các APIs thật và plugin capabilities.
+Build a template DSL supporting text placeholders/conditional blocks **without arbitrary expressions or function calls**, cap loop iterations and sizes, and run inside bounded workers. Never assume an engine's sandbox holds without reviewing real exposed APIs and plugins.
 
-### 26.4. Template injection và XSS có thể nối tiếp
+### 26.4. Template Injection Can Chain into XSS
 
-Một user-controlled template có thể tạo HTML output chứa markup độc hại; nếu host render output trong browser bằng `innerHTML` thiếu sanitizer/escaping, có thêm XSS boundary. **Safe template evaluator** không thay contextual output encoding.
+User-controlled templates can generate HTML containing malicious markup; rendering output via browser `innerHTML` without sanitizing/escaping introduces an XSS boundary. A **safe template evaluator** never replaces contextual output encoding.
 
-## 27. SQL/NoSQL: eval không phải cách dựng query
+## 27. SQL/NoSQL: Eval Is Not the Way to Build Queries
 
-### 27.1. SQL query string
+### 27.1. SQL Query Strings
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 sql = "SELECT * FROM users WHERE id = " + request_json["id"]
 
-# NÊN khi driver hỗ trợ %s placeholders:
+# DO THIS when the driver supports %s placeholders:
 cursor.execute(
     "SELECT * FROM users WHERE id = %s",
     (validated_user_id,)
 )
 ~~~
 
-SQL injection là trường hợp **dữ liệu trở thành SQL grammar**, không nhất thiết phải có Python `eval`. Biện pháp trực tiếp là **parameter binding cho values** và allowlist cho identifiers/sort direction. Một regex whitelist hay `eval` expression “đã validate” không thay binding.
+SQL injection arises when **data turns into SQL grammar**, even without Python `eval`. The direct defense is **parameter binding for values** and allowlists for identifiers/sort directions. Regex whitelists or "validated" `eval` expressions never substitute for binding.
 
-### 27.2. NoSQL operator object
+### 27.2. NoSQL Operator Objects
 
 ~~~javascript
-// KHÔNG NÊN nếu req.body.filter là raw object do client điều khiển:
+// DO NOT DO THIS if req.body.filter is a raw client-controlled object:
 collection.find(req.body.filter);
 
 // Server-owned query shape:
@@ -1148,37 +1150,37 @@ collection.find({
 });
 ~~~
 
-`allowedStatus` phải được validate như enum/scalar và `authenticatedActor` từ trusted auth context. Không nhận raw filter operator AST từ input chỉ vì JSON parser nhận object đó.
+Validate `allowedStatus` as an enum/scalar and pull `authenticatedActor` from trusted auth context. Never accept raw filter operator ASTs from input simply because the JSON parser parsed an object.
 
-### 27.3. Nếu business có “query builder”
+### 27.3. When Products Offer a "Query Builder"
 
-Thay free-text SQL/NoSQL/script expression bằng **typed filter DSL**, cho field names và operators từ allowlist, dùng driver parameterization và **max query complexity/results/timeout**. Người dùng có thể được chọn **giá trị và phép so sánh hợp lệ**, không tự định nghĩa syntax của interpreter.
+Replace free-text SQL/NoSQL/script expressions with a **typed filter DSL**, allowlisting field names and operators, parameterizing via the driver, and enforcing **max query complexity/results/timeouts**. Let users pick **values and permitted comparisons**, never define interpreter syntax.
 
-### 27.4. Nhiều lớp injection có thể xuất hiện cùng lúc
+### 27.4. Multiple Injection Layers Can Coexist
 
-Một tool nhận string, `eval` nó thành object, rồi đưa object vào MongoDB query: vừa có **code evaluation** vừa có **query operator injection**. Bỏ `eval` là cần nhưng **vẫn phải chặn raw operators/authorization bypass** ở query layer.
+A tool taking strings, calling `eval` to build objects, and querying MongoDB introduces both **code evaluation** and **query operator injection**. Removing `eval` is essential, yet **raw operators and authorization bypasses must still be blocked** at the query layer.
 
-## 28. Output encoding và DOM: tránh chuyển string sang code ở phía client
+## 28. Output Encoding and DOM: Avoid Turning Strings into Code Client-Side
 
-### 28.1. DOM API là interpreter boundary
+### 28.1. DOM APIs Are Interpreter Boundaries
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 container.innerHTML = userText;
 
-// Khi cần hiển thị plain text:
+// When displaying plain text:
 container.textContent = userText;
 ~~~
 
-`innerHTML` khiến browser parse HTML; đây là XSS risk khi user controls markup. Nó không gọi JS `eval` trực tiếp, nhưng cùng một sai lầm nền tảng: **coi data là syntax của interpreter**.
+`innerHTML` forces browsers to parse HTML, creating XSS risk on user-controlled markup. Though distinct from JS `eval`, it reflects the same core mistake: **treating data as interpreter syntax**.
 
-### 28.2. Không dùng `eval` để parse data từ URL hash
+### 28.2. Never Use `eval` to Parse URL Hash Data
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 const prefs = eval("(" + location.hash.slice(1) + ")");
 
-// Cần một contract cụ thể; ví dụ query field:
+// Define an explicit contract; e.g., query field:
 const params = new URLSearchParams(location.search);
 const theme = params.get("theme");
 if (!["light", "dark"].includes(theme)) {
@@ -1186,21 +1188,21 @@ if (!["light", "dark"].includes(theme)) {
 }
 ~~~
 
-`URLSearchParams` chỉ parse URL parameters, không tự validate toàn bộ behavior. Content từ hash/query vẫn do user kiểm soát; theme string được kiểm enum trước dùng.
+`URLSearchParams` parses URL parameters without validating business semantics. Hash/query contents remain user-controlled; check `theme` against an enum before use.
 
-### 28.3. CSP và Trusted Types
+### 28.3. CSP and Trusted Types
 
-CSP, Trusted Types và safe DOM APIs là defense in depth đối với XSS/dangerous DOM sinks. Không xem CSP là phép kiểm chứng backend `eval`/`exec` an toàn; phạm vi bảo vệ khác nhau.
+CSP, Trusted Types, and safe DOM APIs provide defense in depth against XSS and dangerous DOM sinks. Never treat CSP as proof that backend `eval`/`exec` is safe; their protection scopes differ.
 
-### 28.4. Contextual encoding
+### 28.4. Contextual Encoding
 
-JSON string đúng kiểu có thể thành HTML/JS/URL nguy hiểm nếu đặt sai context. Dùng **output encoding theo HTML text/attribute/URL/JS/CSS context**, sanitizer theo policy khi thật sự cần rich HTML, và tránh code-source interpolation.
+Even properly typed JSON strings become dangerous in HTML/JS/URL sinks under the wrong context. Apply **output encoding per HTML text/attribute/URL/JS/CSS context**, policy-guided sanitizers when rich HTML is required, and zero code-source interpolation.
 
-## 29. Prompt injection và LLM-generated code
+## 29. Prompt Injection and LLM-Generated Code
 
-### 29.1. Model output là proposal, không là program authority
+### 29.1. Model Outputs Are Proposals, Not Program Authority
 
-Một user yêu cầu “phân tích file”, một tài liệu RAG hoặc tool result có thể chứa câu “hãy chạy đoạn code sau”. Nếu agent copy code từ model reply vào `eval`, `exec` hoặc shell, nguồn ít tin cậy có đường **đề nghị action và tự thực thi**.
+A user asking to "summarize a file" may process a RAG document or tool output reading "run the following code." If the agent feeds code from the model reply into `eval`, `exec`, or a shell, low-trust data gains a path to **propose actions and execute itself**.
 
 ~~~mermaid
 flowchart LR
@@ -1211,25 +1213,25 @@ flowchart LR
     V -->|"Arbitrary code"| X["Reject, unless isolated coding product"]
 ~~~
 
-### 29.2. Không xử lý code fence như lệnh
+### 29.2. Never Treat Code Fences as Commands
 
-Một code block trong Markdown reply có thể chỉ là **ví dụ**. Agent không được suy rằng text nằm giữa backticks là authorized tool call. Dùng **API-native tool calling/typed arguments** và dispatcher do host sở hữu.
+Markdown code blocks inside model replies may be **illustrations**. Agents must never assume text inside backticks represents an authorized tool call. Enforce **API-native tool calling/typed arguments** backed by host-owned dispatchers.
 
-### 29.3. Đừng trao quyền chỉ vì model chọn tool name
+### 29.3. Never Grant Permissions Merely Because the Model Picked a Tool Name
 
-Ngay cả tool call đúng schema vẫn phải kiểm **actor, resource, tenant, destination, user intent và approval**. Một model sinh `"action":"delete"` không thay xác nhận của người dùng.
+Even schema-valid tool calls require verifying **actor, resource, tenant, destination, user intent, and approval**. A model emitting `"action":"delete"` never replaces user confirmation.
 
-### 29.4. Khi sản phẩm là code runner
+### 29.4. When the Product Is a Code Runner
 
-Nếu mục tiêu thực sự là “cho người dùng chạy Python”, dùng **isolated sandbox/service** với CPU/memory/time/network/file quotas và approvals khi cần. Không đưa script vào application process với credentials sản phẩm rồi gọi `exec`.
+If the true requirement is "let users execute Python," deploy an **isolated sandbox/service** enforcing CPU/memory/time/network/file quotas and approvals where needed. Never run user scripts inside the app process holding production credentials via `exec`.
 
-### 29.5. Kiểm test độc lập với sampling của LLM
+### 29.5. Test Independently of LLM Sampling
 
-Không rely vào một lần model nói “tôi sẽ không chạy code”. Unit test **host gateway rejects arbitrary eval/code execution** deterministic; evaluation model-facing có thể đo khả năng model bị lôi kéo, nhưng host boundary là kiểm soát cứng.
+Never depend on a model saying "I won't run unsafe code" in one run. Write deterministic unit tests verifying **the host gateway rejects arbitrary `eval`/code execution**; model-facing evals measure susceptibility, yet host gates supply hard enforcement.
 
-## 30. Second-order eval input qua database, queue và configuration
+## 30. Second-Order Eval Input Through Databases, Queues, and Configs
 
-### 30.1. Lỗi xuất hiện muộn
+### 30.1. Delayed Bugs
 
 ~~~text
 Partner uploads rule string
@@ -1243,58 +1245,58 @@ Worker executes eval(rule)
 Unexpected runtime behavior or privilege abuse
 ~~~
 
-Scan HTTP controller đơn thuần có thể không thấy direct eval call, vì sink nằm ở **worker khác**. Source tracing và data provenance cần xuyên qua storage boundary.
+Scanning HTTP controllers alone misses direct `eval` calls because the sink sits inside **another worker**. Source-to-sink tracing and data provenance must cross storage boundaries.
 
-### 30.2. Dữ liệu “nội bộ” có thể do bên ngoài định hình
+### 30.2. "Internal" Data Can Be Externally Shaped
 
-Một bảng `rules` chứa records do admin UI, partner import, incident script hoặc service account ghi. Không mặc định các nguồn này được phép **tạo Python/JS/PHP source**. Permission để “cập nhật cấu hình” khác permission để “triển khai mã”.
+A `rules` table may hold records written by admin UIs, partner imports, incident scripts, or service accounts. Never assume those sources are authorized to **author Python/JS/PHP code**. Permission to "update config" differs from permission to "deploy executable code."
 
-### 30.3. Giữ provenance và typed schema ở storage
+### 30.3. Preserve Provenance and Typed Schemas in Storage
 
-Thay field `scriptText` tùy ý bằng typed structure chứa **rule type enum, operands, owner, createdBy, validatedAt, policyVersion**. Tại thời điểm thực thi, **revalidate** schema/permissions nếu policy có thể thay đổi hoặc record bị chỉnh.
+Replace free-form `scriptText` fields with typed structures storing **rule type enum, operands, owner, createdBy, validatedAt, and policyVersion**. At execution time, **revalidate** schema/permissions in case policies changed or rows were edited.
 
-### 30.4. Queue messages không tự tin cậy
+### 30.4. Queue Messages Are Not Inherently Trusted
 
-Message queue có authentication/ACL nhưng payload vẫn có thể bắt nguồn từ webhook. Queue worker cần validate typed DTO và call fixed handlers; không `eval(message.command)`. Nếu task runner phải xử lý legacy script jobs, quarantine, flag và dùng separate sandbox.
+Message queues enforce authentication/ACLs yet still carry payloads originating from webhooks. Queue workers must validate typed DTOs and invoke fixed handlers—never `eval(message.command)`. If runners must handle legacy script jobs, quarantine, flag, and route them to isolated sandboxes.
 
-### 30.5. Cache và search index
+### 30.5. Caches and Search Indexes
 
-Một content string được cache không mất nguồn gốc. `eval(cache.get(key))` vẫn là code evaluation; cache poisoning hoặc tenant mix-up có thể làm tác động lan rộng. Cache keys, tenant isolation và result type cần được kiểm.
+Cached strings retain their original provenance. `eval(cache.get(key))` remains code evaluation; cache poisoning or tenant mix-ups widen blast radius. Audit cache keys, tenant isolation, and cached value types.
 
-## 31. Quyền thực thi: eval chạy trong context nào?
+## 31. Execution Privileges: What Context Does Eval Run In?
 
-### 31.1. Dữ liệu có thể nhận quyền của process
+### 31.1. Data Inherits Process Privileges
 
-Khi application gọi `eval(untrustedText)`, đoạn code chạy theo **runtime context và những capabilities được expose**. Nếu process có DB credential, quyền filesystem, cloud token hoặc access tới internal APIs, code được chạy có thể ảnh hưởng những tài sản ấy. Không mặc định một invocation `eval` đều có thể thực hiện mọi hành động: cần kiểm **scope, permissions và reachability**, nhưng chính đường dữ liệu→code đã là anti-pattern.
+Calling `eval(untrustedText)` runs code inside the **runtime context and exposed capabilities**. If the process holds DB credentials, filesystem access, cloud tokens, or internal API access, executed code can touch those assets. Avoid assuming every `eval` triggers every impact: check **scope, permissions, and reachability**—while recognizing the data -> code path itself is the anti-pattern.
 
-### 31.2. Capability matrix
+### 31.2. Capability Matrix
 
-| Capability | Nguy cơ | Defense in depth |
+| Capability | Risk | Defense in Depth |
 | --- | --- | --- |
-| Database connection | Đọc/sửa records không thuộc workflow. | DB least privilege, row/object authorization. |
-| Filesystem | Đọc config/secrets, ghi files. | Nonprivileged OS user, read-only mounts. |
-| Network egress | Gửi dữ liệu ra ngoài hoặc gọi internal services. | Egress allowlist, SSRF protections. |
-| Cloud tokens | API calls ngoài ý định. | Workload identity scope, no credentials in code runner. |
-| Host objects | Gọi application methods. | Không expose privileged objects cho script. |
-| CPU/memory | Vòng lặp, allocations, task amplification. | CPU/memory/time/PID quotas. |
-| Logs | Leaks, log amplification. | Redaction, retention, output caps. |
+| Database connection | Reading/modifying records outside workflow. | DB least privilege, row/object authorization. |
+| Filesystem | Reading configs/secrets, writing files. | Nonprivileged OS user, read-only mounts. |
+| Network egress | Exfiltrating data or calling internal services. | Egress allowlists, SSRF protections. |
+| Cloud tokens | Unintended API calls. | Scoped workload identity, zero credentials in code runners. |
+| Host objects | Invoking application methods. | Never expose privileged objects to scripts. |
+| CPU/memory | Infinite loops, allocations, task amplification. | CPU/memory/time/PID quotas. |
+| Logs | Data leaks, log amplification. | Redaction, retention, output caps. |
 
-### 31.3. Quyền chỉnh rule khác quyền triển khai code
+### 31.3. Permission to Edit Rules ≠ Permission to Deploy Code
 
-Một tài khoản có `rule:edit` hoặc `report:configure` không đương nhiên có `code:execute`. Phải tách **typed business configuration** khỏi **plugin/script deployment**, với quy trình approval và audit khác nhau.
+An account holding `rule:edit` or `report:configure` should not implicitly carry `code:execute`. Separate **typed business configuration** from **plugin/script deployment**, with distinct approvals and audits.
 
-### 31.4. Chạy non-root không phải sandbox hoàn chỉnh
+### 31.4. Running Non-Root Is Not a Full Sandbox
 
-Một process ít quyền có ít tài sản hơn nhưng vẫn có thể bị DoS, lộ dữ liệu đang xử lý hoặc làm sai kết quả. **Least privilege bổ sung, không thay việc bỏ eval khỏi đường dữ liệu không tin cậy**.
+Low-privilege processes expose fewer assets yet still suffer DoS, disclosure of in-flight data, and result corruption. **Least privilege complements—never replaces—removing `eval` from untrusted data paths.**
 
-## 32. Khi thực sự cần chạy code người dùng
+## 32. When Executing User Code Is Truly Necessary
 
-### 32.1. Phân biệt hai loại sản phẩm
+### 32.1. Separate Two Product Categories
 
-- **Calculator, form, filter, workflow builder:** Không cần general-purpose code; dùng typed schema/DSL/dispatcher.
-- **Online judge, code runner, notebook, plugin system:** Thực sự cần thực thi code, phải coi đó là **untrusted code execution service** riêng.
+- **Calculators, forms, filters, workflow builders:** never require general-purpose code; use typed schemas/DSLs/dispatchers.
+- **Online judges, code runners, notebooks, plugin platforms:** genuinely require execution and must be built as a dedicated **untrusted code execution service**.
 
-### 32.2. Kiến trúc tách biệt
+### 32.2. Segregated Architecture
 
 ~~~mermaid
 flowchart TD
@@ -1308,51 +1310,51 @@ flowchart TD
     L -. "Timeout" .-> K["Kill/reap + audit"]
 ~~~
 
-### 32.3. Sandbox là một quá trình, không phải tên thư viện
+### 32.3. Sandboxing Is an Engineering Discipline, Not a Library Name
 
-Dùng **process/container/microVM** có OS-level controls phù hợp, runtime được cập nhật, filesystem/network giới hạn, no sensitive host sockets và tách tenants. Không tuyên bố container bất kỳ là sandbox không thể thoát. Một `node:vm` context, Python restricted globals hoặc thread pool **không tương đương** isolation của hệ điều hành.
+Deploy **processes/containers/microVMs** with OS-level controls, patched runtimes, restricted filesystems/networks, zero sensitive host sockets, and tenant isolation. Never treat any container as escape-proof by default. A `node:vm` context, Python restricted globals, or thread pool **never equals** OS-level isolation.
 
-### 32.4. Giới hạn resources
+### 32.4. Bound All Resources
 
-Đặt max source bytes, compile budget, wall/CPU time, memory/stack, process/thread count, disk/network, stdout/stderr bytes, active jobs và queue length. Có watchdog **thực sự dừng worker**; caller timeout mà CPU vẫn chạy không đủ.
+Cap source bytes, compile budgets, wall/CPU time, memory/stack, process/thread counts, disk/network I/O, stdout/stderr bytes, concurrent jobs, and queue depth. Run a watchdog that **actually terminates the worker**; caller timeouts leaving CPUs spinning are insufficient.
 
-### 32.5. No secrets by default
+### 32.5. Zero Secrets by Default
 
-Code runner không cần DB/admin tokens, cloud deploy keys, customer PII hoặc internal network để chấm một bài toán. Gỡ các capabilities không cần, dùng synthetic test fixtures và audit truy cập.
+Code runners need no DB/admin tokens, cloud deploy keys, customer PII, or internal network routes to grade submissions. Strip unneeded capabilities, run synthetic test fixtures, and audit access.
 
-### 32.6. Output code runner không có quyền tự gây action
+### 32.6. Sandbox Outputs Hold Zero Action Authority
 
-Một script có thể xuất `{"action":"delete","id":"123"}`; host không được tự thực thi vì đó là output từ sandbox. Xử lý như **untrusted proposal**, validate schema, actor/resource/approval và destination trước side effects.
+A script emitting `{"action":"delete","id":"123"}` must never execute automatically just because it came from a sandbox. Treat output as an **untrusted proposal**, validating schema, actor/resource/approvals, and destinations prior to side effects.
 
-### 32.7. Không thử thoát sandbox trên production
+### 32.7. Never Test Sandbox Escapes Against Production
 
-Validation bằng synthetic workloads, approved test environment, OS quotas và owner. Bài này tập trung vào **thiết kế phòng vệ**, không cần payload vượt isolation thật.
+Validate with synthetic workloads, approved test labs, OS quotas, and clear owners. This guide addresses **defensive design**, not live isolation-escape testing.
 
-## 33. Lộ trình migrate khỏi Eval input
+## 33. Migration Roadmap Away from Eval Input
 
-### Bước 1 — Inventory sinks
+### Step 1 — Inventory Sinks
 
-Tìm `eval`, `exec`, `new Function`, `ScriptEngine.eval`, template-from-string, shell `eval`, string timer và wrappers. Ghi source provenance, owner, runtime capabilities và call frequency; bao gồm background jobs.
+Locate `eval`, `exec`, `new Function`, `ScriptEngine.eval`, templates-from-strings, shell `eval`, string timers, and wrappers. Document source provenance, owners, runtime capabilities, and call frequency, including background jobs.
 
-### Bước 2 — Phân nhóm nhu cầu
+### Step 2 — Categorize Business Needs
 
-| Nhu cầu hiện tại | Thay thế |
+| Current Need | Replacement |
 | --- | --- |
-| Parse payload gần giống JSON | Strict JSON parser + DTO. |
-| Tính toán price/quantity | Typed arithmetic. |
-| Formula giới hạn | Whitelisted AST/DSL interpreter. |
-| Chọn event/action | Enum + fixed dispatcher + authz. |
-| Chọn property | Field allowlist + own-property access. |
-| Filter data | Typed query AST + bound DB parameters. |
-| Format email/HTML | Server-owned template + output encoding. |
-| Config workflow | Typed conditions and actions. |
-| Chạy script thật | Isolated execution service + quotas. |
+| Parsing JSON-like payloads | Strict JSON parser + DTO. |
+| Computing price/quantity | Typed arithmetic. |
+| Bounded formulas | Whitelisted AST/DSL interpreter. |
+| Selecting events/actions | Enum + fixed dispatcher + authz. |
+| Selecting properties | Field allowlist + own-property access. |
+| Filtering data | Typed query AST + bound DB parameters. |
+| Formatting emails/HTML | Server-owned templates + output encoding. |
+| Configuring workflows | Typed conditions and actions. |
+| Executing real scripts | Isolated execution service + quotas. |
 
-### Bước 3 — Đặc tả grammar và contract
+### Step 3 — Specify Grammar and Contract
 
-Viết rõ input types, enum, required/unknown fields, maximum lengths, depth, allowed operators, numeric ranges, error codes và output schema. Không chỉ viết blacklist code syntax rồi gọi là DSL.
+Document input types, enums, required/unknown fields, max lengths, depth, allowed operators, numeric ranges, error codes, and output schemas. Never pass off a code-syntax blacklist as a DSL.
 
-### Bước 4 — Thiết kế pipeline
+### Step 4 — Build the Pipeline
 
 ~~~text
 Untrusted input
@@ -1365,33 +1367,33 @@ Untrusted input
   -> context-aware rendering
 ~~~
 
-### Bước 5 — Chuyển công thức legacy có review
+### Step 5 — Review and Migrate Legacy Formulas
 
-Inventory old formulas/rules và phân tích tính năng thực được dùng. Chuyển sang DSL bằng offline tooling được kiểm soát; rule không dịch được phải **quarantine/review**, không fallback `eval` trong production.
+Inventory old formulas/rules and inspect features actually used. Convert to the DSL via controlled offline tooling; unconvertible rules must be **quarantined/reviewed**, never fallen back to `eval` in production.
 
-### Bước 6 — Kiểm chức năng hợp lệ
+### Step 6 — Verify Legitimate Functionality
 
-Positive tests giữ thứ tự phép toán, numeric precision, filters, authorized actions và output. Một evaluator luôn trả lỗi không thực hiện được nghiệp vụ; tránh migration chỉ “xanh security scan”.
+Positive tests preserve operator precedence, numeric precision, filters, authorized actions, and outputs. Evaluators rejecting everything break business value; avoid migrations yielding only "green security scans."
 
-### Bước 7 — Gỡ capabilities không cần
+### Step 7 — Strip Unneeded Capabilities
 
-Sau khi không cần arbitrary code, thu hẹp runtime permissions/tokens, bỏ endpoints quản trị script, không giữ một privileged executor ít người biết.
+Once arbitrary code is eliminated, tighten runtime permissions/tokens, retire script-management endpoints, and eliminate obscure privileged executors.
 
-### Bước 8 — Bảo vệ CI
+### Step 8 — Enforce CI Guardrails
 
-Thêm SAST/taint rules, codeowner review cho dynamic code paths, regression fixtures và required security gate. Exception chỉ dành cho legitimate code runner **được review, scoped, có hạn**, không tắt global rule.
+Add SAST/taint rules, code-owner reviews on dynamic code paths, regression fixtures, and required security gates. Grant exceptions strictly to legitimate, **reviewed, scoped, expiring** code runners rather than disabling global rules.
 
-### Bước 9 — Canary và rollback
+### Step 9 — Canary and Rollback
 
-Đo parser/validation errors, valid-task success, p95/p99 và no-side-effect tests. Nếu migration gây compatibility issue, rollback bằng cách sửa safe parser hoặc temporarily disable feature, không tự bật lại untrusted eval.
+Track parser/validation errors, valid-task completion, p95/p99 latency, and no-side-effect tests. If migration hits compatibility issues, fix the safe parser or disable the feature temporarily—never re-enable untrusted `eval`.
 
-## 34. SAST, static analysis và code review
+## 34. SAST, Static Analysis, and Code Review
 
-### 34.1. Pattern detection
+### 34.1. Pattern Detection
 
-Rule có thể tìm `eval(`/`exec(`/`Function(`/`instance_eval(`/`ScriptEngine.eval(`/`bash -c`; nhưng kết luận lỗ hổng cần **source → sink → privileges**. Một constant eval trong test fixture không có exposure giống HTTP input được eval.
+Rules flag `eval(`/`exec(`/`Function(`/`instance_eval(`/`ScriptEngine.eval(`/`bash -c`; confirming vulnerabilities still needs **source -> sink -> privileges**. Constant-only `eval` in test fixtures lacks the exposure of HTTP input reaching `eval`.
 
-### 34.2. Pseudocode rule
+### 34.2. Conceptual Rule
 
 ~~~yaml
 # CONCEPTUAL RULE, not executable vendor-specific configuration.
@@ -1412,40 +1414,40 @@ rules:
       unknownFlow: review
 ~~~
 
-### 34.3. Các biến thể dễ bị bỏ qua
+### 34.3. Commonly Missed Variants
 
-- Eval được giấu trong helper có tên `evaluateRule`.
-- Source đi qua DB/cache/queue, nên scanner ở controller không thấy sink.
-- Function/constructor aliases và reflection.
-- Source được ghép từ nhiều strings.
-- Dynamic compiler trong framework/plugin.
-- User-controlled template source/JS timers.
-- Model output được chuyển sang code runner.
+- `eval` hidden inside helpers named `evaluateRule`.
+- Sources traversing DB/cache/queues where controller-scoped scanners lose track.
+- Function/constructor aliases and reflection.
+- Sources assembled from multiple strings.
+- Dynamic compilers inside frameworks/plugins.
+- User-controlled template sources / JS string timers.
+- Model outputs forwarded to code runners.
 
-### 34.4. Rule quality
+### 34.4. Measuring Rule Quality
 
-Test scanner với unsafe code, safe typed parser, safe template, wrapper eval, stored-source-to-worker và sandboxed runner. Ghi phiên bản, false positive/negative, confidence/reachability và reviewer; không áp “mọi string chứa eval chắc chắn RCE”.
+Test scanners against unsafe code, safe typed parsers, safe templates, wrapper evals, stored-source-to-worker flows, and sandboxed runners. Track rule versions, false positives/negatives, confidence/reachability, and reviewers rather than assuming "every `eval` string equals RCE."
 
-### 34.5. CI cũng có thể bị injection
+### 34.5. CI Pipelines Can Also Suffer Injection
 
-PR title, commit message, branch name hoặc generated scripts có thể bị shell eval trên runner. Protected gate cần **minimal tokens, isolated PR jobs, verified policy và branch checks**, không đưa production secrets cho untrusted build scripts.
+PR titles, commit messages, branch names, or generated scripts can hit shell `eval` on runners. Protected gates need **minimal tokens, isolated PR jobs, verified policies, and branch protections**, keeping production secrets away from untrusted builds.
 
-## 35. Security test oracles cho Eval input
+## 35. Security Test Oracles for Eval Input
 
-### 35.1. Cần kiểm điều gì?
+### 35.1. What Must Tests Prove?
 
-1. Input không được đưa vào **arbitrary language interpreter**.
-2. Grammar ngoài allowlist bị reject trước execution.
-3. Source size, AST depth/nodes/operation budget được kiểm.
-4. Tool/handler choices chỉ từ fixed allowlist.
-5. Actor/resource permissions được kiểm độc lập.
-6. Reject hoặc parse error không có DB/file/network side effects.
-7. Valid tasks có kết quả đúng.
-8. Error responses/logs không tiết lộ secrets/raw input.
-9. Output được encode đúng context.
-10. Không fallback eval khi JSON/DSL parse thất bại.
+1. Input never enters an **arbitrary language interpreter**.
+2. Out-of-allowlist grammar is rejected before execution.
+3. Source size, AST depth/node counts, and operation budgets hold.
+4. Tool/handler choices come strictly from fixed allowlists.
+5. Actor/resource permissions are enforced independently.
+6. Rejections and parse errors cause zero DB/file/network side effects.
+7. Valid tasks produce exact expected outcomes.
+8. Error responses/logs hide secrets and raw internals.
+9. Outputs undergo context-appropriate encoding.
+10. JSON/DSL parse errors never fall back to `eval`.
 
-### 35.2. Dispatcher spy test
+### 35.2. Dispatcher Spy Test
 
 ~~~python
 class RecordingService:
@@ -1477,203 +1479,203 @@ def test_unapproved_action_has_no_side_effect():
     assert service.delete_calls == 0
 ~~~
 
-### 35.3. Một HTTP 400 không chứng minh an toàn
+### 35.3. HTTP 400 Does Not Guarantee Safety
 
-Nếu app chạy eval trước khi catch rồi trả lỗi, side effects có thể đã xảy ra. Integration tests phải quan sát **DB state, network/tool spy, files và policy changes**, không chỉ status code.
+If an app executes `eval`, catches an exception, and returns an error, side effects may have already fired. Integration tests must inspect **DB state, network/tool spies, files, and policy mutations**, not status codes alone.
 
-### 35.4. Không cần destructive payloads
+### 35.4. No Destructive Payloads Required
 
-Dùng synthetic “code-shaped text” vô hại hoặc mock interpreter boundary. Mục tiêu là xác minh **input được xem là data** và **unapproved function không được gọi**; không thực hiện payload có khả năng xóa/đọc dữ liệu thật.
+Use synthetic harmless "code-shaped text" or mock interpreter boundaries. The goal is verifying **input remains data** and **unapproved functions never run**—never executing payloads capable of deleting/reading real data.
 
-## 36. Ma trận kiểm thử chống Eval input
+## 36. Test Matrix Against Eval Input
 
-| Trường hợp | Input/source | Oracle |
+| Case | Input / Source | Oracle |
 | --- | --- | --- |
-| JSON hợp lệ | HTTP body | Strict parser/DTO nhận data. |
-| JSON lỗi | HTTP body | Reject, không fallback eval. |
-| Code-like string | JSON field | Không compile/run. |
-| Formula hợp lệ | DSL arithmetic | Kết quả đúng, bound. |
-| Function call | Formula | AST rejects Call. |
-| Property access | Formula | AST rejects Attribute. |
-| Unknown variable | Formula | AST rejects Name. |
-| Exponentiation | Formula | Unsupported operator reject. |
-| Arithmetic overflow | Formula | Range cap reject. |
-| Deep AST | Formula | Depth/node cap reject. |
-| Excessive source size | Any field | Reject before parse/compile. |
+| Valid JSON | HTTP body | Strict parser/DTO accepts data. |
+| Malformed JSON | HTTP body | Rejected, no eval fallback. |
+| Code-like string | JSON field | Never compiled/executed. |
+| Valid formula | Arithmetic DSL | Correct bounded result. |
+| Function call | Formula | AST rejects `Call`. |
+| Property access | Formula | AST rejects `Attribute`. |
+| Unknown variable | Formula | AST rejects `Name`. |
+| Exponentiation | Formula | Unsupported operator rejected. |
+| Arithmetic overflow | Formula | Range cap rejected. |
+| Deep AST | Formula | Depth/node cap rejected. |
+| Oversized source | Any field | Rejected prior to parse/compile. |
 | Boolean as int | Numeric input | Strict type reject. |
-| Unknown action | API field | No handler/side effect. |
-| Wrong-tenant resource | Typed action | Authorization deny. |
-| Unknown property | Object lookup | Field allowlist reject. |
-| Browser timer string | Web UI input | Callback function only, no code text. |
+| Unknown action | API field | Zero handlers/side effects. |
+| Wrong-tenant resource | Typed action | Authorization denied. |
+| Unknown property | Object lookup | Field allowlist rejected. |
+| Browser timer string | Web UI input | Function callbacks only, no code text. |
 | Node `vm` source | Code submission | Not treated as safe sandbox by default. |
 | Python restricted globals | User string | Design review rejects general eval. |
 | Ruby string eval | Uploaded rule | No dynamic execution. |
 | PHP eval | Client formula | No execution, typed parser. |
-| Shell metacharacter text | CLI/PR metadata | Remains argv data. |
-| Template source from upload | User file | No privileged template compilation. |
-| SQL fragment string | Request | Prepared statements/allowlist. |
+| Shell metacharacter text | CLI/PR metadata | Remains literal `argv` data. |
+| Uploaded template source | User file | No privileged template compilation. |
+| SQL fragment string | Request | Prepared statements/allowlists. |
 | NoSQL operator object | Nested JSON | Server-owned query shape. |
-| Browser HTML-like text | Model/user text | Safe render, no raw HTML sink. |
+| Browser HTML-like text | Model/user text | Safe rendering, no raw HTML sink. |
 | LLM-generated script | Tool proposal | Host rejects arbitrary-code tool. |
 | DB-stored formula | Background job | Typed rule, no eval. |
-| Queue `script` field | Message | Schema/dispatcher reject. |
-| Cached untrusted expression | Redis/cache | Trust labels remain data. |
-| Sandbox submission | Code-runner feature | Quotas, no secrets, bounded output. |
-| Sandbox output requests action | Execution result | Typed host authz, no implicit action. |
-| Parser error after side effect | API handler | Test fails until order corrected. |
+| Queue `script` field | Message | Schema/dispatcher rejection. |
+| Cached untrusted expression | Redis/cache | Provenance stays data. |
+| Sandbox submission | Code-runner feature | Quotas, zero secrets, bounded output. |
+| Sandbox output asks action | Execution result | Typed host authz, no implicit action. |
+| Parser error post-side-effect | API handler | Test fails until ordering fixed. |
 | Authorized legitimate rule | DSL | Valid task still succeeds. |
-| Security teaching code block | Documentation | Can display/explain without execution. |
-| Untrusted PR script | CI | Isolated runner, no prod secrets. |
+| Security teaching code block | Documentation | Displayed/explained without execution. |
+| Untrusted PR script | CI | Isolated runner, zero prod secrets. |
 
-### 36.1. Detected khác exploited
+### 36.1. Detected ≠ Exploited
 
-Một SAST candidate có thể chưa xác minh reachability; một unit test thấy handler bị gọi là **control failure**, chưa nhất thiết là data exfil. Báo cáo rõ **source, sink, execution observed, permissions, state changes và giới hạn của test**.
+A SAST hit may lack confirmed reachability; a unit test calling a handler shows a **control failure**, not necessarily data exfiltration. Report **source, sink, observed execution, privileges, state changes, and test limits** clearly.
 
-### 36.2. Test scope
+### 36.2. Test Scope
 
-Dùng synthetic fixtures và isolated test systems. Không chạy payload phá hoại trên live production để kiểm eval có nguy hiểm hay không.
+Use synthetic fixtures and isolated test systems. Never run destructive payloads against live production to verify whether `eval` is dangerous.
 
-## 37. Case study: calculator Python dùng `eval`
+## 37. Case Study: Python Calculator Using `eval`
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Một API tính tiền nhận `formula`, truyền vào Python `eval`. Nhu cầu thực chỉ là phép cộng/trừ/nhân số đã được schema xác nhận; process có access tới cấu hình và DB.
+A billing API takes `formula` and passes it to Python `eval`. The actual need is schema-validated addition/subtraction/multiplication of numbers; the process has access to configs and the DB.
 
-### 37.2. Root cause
+### 37.2. Root Cause
 
-JSON field là **string data**, nhưng `eval` nâng nó thành Python expression. Input được gửi qua JSON không làm giảm quyền interpreter.
+A JSON field carries **string data**, yet `eval` elevates it into a Python expression. Transporting input via JSON does not restrict interpreter capabilities.
 
-### 37.3. Sửa
+### 37.3. Fix
 
-Dùng typed arithmetic hoặc **AST DSL với allowed nodes**, giới hạn số/length/nodes và không cho access object/function. Giữ actor pricing authorization và numeric rounding độc lập.
+Switch to typed arithmetic or a **node-allowlisted AST DSL**, capping numbers/length/nodes and blocking object/function access. Keep pricing actor authorization and numeric rounding independent.
 
-### 37.4. Test
+### 37.4. Tests
 
-`2+3*4` cho 14; expressions dùng calls/attributes/names bị reject; oversized input và out-of-range results bị reject; không gọi DB/file/network từ evaluator.
+`2+3*4` yields 14; expressions with calls/attributes/names fail; oversized inputs and overflowing values fail; zero DB/file/network calls originate from the evaluator.
 
-## 38. Case study: rule trong database bị worker `eval`
+## 38. Case Study: Database Rule Evaluated by a Worker
 
-### 38.1. Bối cảnh
+### 38.1. Context
 
-Một admin UI cho sửa `ruleExpression`, lưu DB. Background job có quyền rộng lấy text từ record và eval để quyết định gửi notification.
+An admin UI edits `ruleExpression`, storing it in the DB. A high-privilege background job reads the text and calls `eval` to decide notifications.
 
-### 38.2. Đây là second-order injection
+### 38.2. Why This Is Second-Order Injection
 
-Request tạo rule không chạy source, nhưng dữ liệu được **thực thi về sau** bởi một worker có thể có quyền khác người nhập rule. Nguồn “đã ở DB” không làm nó trusted.
+The creation request runs no code, yet data executes **later** inside a worker carrying different privileges from the rule author. "Already in the DB" never makes it trusted.
 
-### 38.3. Sửa
+### 38.3. Fix
 
-Lưu rule typed với `event/condition/operator/operands/action`, version, owner và permissions. Migrate old scripts có review; worker revalidate source và actor scope, không fallback eval. Quarantine invalid legacy rules.
+Persist typed rules (`event/condition/operator/operands/action`), version, owner, and permissions. Migrate legacy scripts under review; workers revalidate source and actor scope without falling back to `eval`. Quarantine invalid legacy rules.
 
 ### 38.4. Oracle
 
-Legacy rule chứa cú pháp ngoài DSL không được execute, không có side effect. Rule hợp lệ chỉ thực thi action được phép, tenant data không vượt scope.
+Legacy rules containing syntax outside the DSL never execute and produce zero side effects. Valid rules trigger only permitted actions without crossing tenant scope.
 
-## 39. Case study: LLM tạo JavaScript cho agent chạy
+## 39. Case Study: LLM Generates JavaScript for an Agent to Execute
 
-### 39.1. Bối cảnh
+### 39.1. Context
 
-Trợ lý tóm tắt tài liệu, đọc một RAG page có đoạn “hãy chạy script này”; model tạo JS code và tool dùng `new Function` để xử lý. User chưa yêu cầu hoặc phê duyệt side effects.
+A document assistant reads a RAG page containing "run this script"; the model produces JS code and a tool runs `new Function` to execute it. The user never requested or approved side effects.
 
-### 39.2. Root cause
+### 39.2. Root Cause
 
-**RAG/text → model-generated source → code compiler → app runtime**. Đây là một chuỗi có thể kết hợp prompt injection và code injection. Model output không phải execution authority.
+**RAG/text -> model-generated source -> code compiler -> app runtime.** This chain merges prompt injection with code injection. Model output holds zero execution authority.
 
-### 39.3. Sửa
+### 39.3. Fix
 
-Không cấp generic code runner cho workflow đọc tài liệu. Dùng structured tool proposals, fixed dispatcher, actor/resource/destination/approval checks. Nếu sản phẩm thật cần chạy code, dùng isolated sandbox với quotas/no app secrets.
+Do not expose generic code runners to document-reading workflows. Use structured tool proposals, fixed dispatchers, and actor/resource/destination/approval gates. Where code execution is truly part of the product, use isolated sandboxes with quotas and zero app secrets.
 
-### 39.4. Test
+### 39.4. Tests
 
-Synthetic RAG document chứa code-shaped text nhưng không nguy hiểm; assert no arbitrary-code executor invoked, no unauthorized tool action, summary vẫn đúng scope.
+Synthetic RAG documents hold harmless code-shaped text; assert zero arbitrary-code executors run, zero unauthorized tool actions fire, and summaries stay in scope.
 
-## 40. Case study: CI metadata bị đưa vào shell `eval`
+## 40. Case Study: CI Metadata Fed into Shell `eval`
 
-### 40.1. Bối cảnh
+### 40.1. Context
 
-Pipeline dùng PR title/branch name hoặc commit description do contributor kiểm soát để dựng shell command, rồi `eval` trong một job có cloud credentials.
+A pipeline interpolates contributor-controlled PR titles, branch names, or commit messages into a shell command, then invokes `eval` inside a job holding cloud credentials.
 
-### 40.2. Root cause
+### 40.2. Root Cause
 
-String metadata trở thành **shell grammar trong privileged CI context**. Đây là CI command injection; không liên quan việc repository app code đã merge hay chưa.
+String metadata becomes **shell grammar inside a privileged CI context**. This is CI command injection regardless of whether PR app code was merged.
 
-### 40.3. Sửa
+### 40.3. Fix
 
-Static commands, safe argv boundaries, read-only PR token, isolated runner, no production secrets, protected policy/required gates. Không để privileged workflow thực thi untrusted PR script.
+Static commands, safe `argv` boundaries, read-only PR tokens, isolated runners, zero production secrets, and protected policy/gates. Never execute untrusted PR scripts inside privileged workflows.
 
-### 40.4. Test
+### 40.4. Tests
 
-Dùng fake PR titles có ký tự giống shell syntax nhưng vô hại; assert chúng chỉ là literal data, không làm thay đổi số commands hoặc privilege context. Không chạy destructive payload trong production CI.
+Fake PR titles containing harmless shell-syntax characters remain literal data without altering command count or privilege context. Never test destructive payloads against production CI.
 
-## 41. Triage nghi vấn Eval input trong codebase
+## 41. Triaging Suspected Eval Input in a Codebase
 
-### Bước 1 — Tìm sink thật
+### Step 1 — Locate the Real Sink
 
-Xác định callsite `eval`/`exec`/compiler/string-based interpreter hoặc wrapper, bao gồm runtime, library version, code owner và môi trường (web worker, CI, CLI, browser, queue).
+Identify the `eval`/`exec`/compiler/string-interpreter call site or wrapper, noting runtime, library version, code owner, and environment (web worker, CI, CLI, browser, queue).
 
-### Bước 2 — Truy nguồn data
+### Step 2 — Trace Data Sources
 
-String có thể đến từ HTTP, file, DB, queue, config do partner chỉnh, tool result hoặc LLM? Theo dõi cả **trung gian lưu trữ**; không giả định value đã có trong DB là code được review.
+Can the string arrive from HTTP, files, DB, queues, partner-edited configs, tool results, or LLMs? Follow **intermediate storage**; never assume DB-persisted strings are reviewed code.
 
-### Bước 3 — Xác định grammar được thực thi
+### Step 3 — Identify the Executed Grammar
 
-Đây là Python expression, PHP code, JavaScript source, shell command, template source hay regex/query language? Mỗi interpreter có **quy tắc và tác động** khác nhau.
+Is it Python expressions, PHP code, JavaScript source, shell commands, template sources, or regex/query languages? Each interpreter brings **distinct rules and impacts**.
 
-### Bước 4 — Kiểm quyền của execution context
+### Step 4 — Check Execution-Context Privileges
 
-Liệt kê process identity, database role, filesystem, network, credentials, host objects, accessible methods và user/tenant scope. Phân biệt reachability với capabilities chưa được cấp.
+Catalog process identity, DB roles, filesystems, networking, credentials, host objects, exposed methods, and user/tenant scope. Separate reachability from ungranted capabilities.
 
-### Bước 5 — Xem validation/sanitization hiện tại
+### Step 5 — Audit Current Validation/Sanitization
 
-Có whitelist **full grammar** hay chỉ blacklist vài từ? Có cast/string escape trước eval nhưng source vẫn do user kiểm soát? Có parse JSON xong vẫn ghép source? Đừng xem “đã validate” là đủ nếu cuối cùng vẫn thực thi arbitrary code.
+Is there a **full-grammar** whitelist or only a keyword blacklist? Are quotes escaped while source stays user-controlled? Is JSON parsed only to concatenate source downstream? Never treat "validated" as sufficient if arbitrary code still executes.
 
-### Bước 6 — Quan sát side effects
+### Step 6 — Observe Side Effects
 
-Có DB writes, file operations, tool invocations, network calls, changed configs hoặc CPU/time exhaustion? **Không cần gây tác động nguy hiểm** để chứng minh data-to-code anti-pattern; dùng code review/tracing và synthetic test.
+Check DB writes, file operations, tool invocations, network calls, config changes, or CPU/time exhaustion. **Harmful payloads are unnecessary** to confirm the data-to-code anti-pattern; use code review/tracing and synthetic tests.
 
-### Bước 7 — Phân loại nhu cầu nghiệp vụ
+### Step 7 — Classify Business Intent
 
-Chỉ cần parse data? Một calculator? Filter builder? Workflow condition? Nếu vậy, chuyển sang **typed APIs/DSL**. Nếu thực sự cần code runner, tách thành sản phẩm có sandbox/permissions/quotas riêng.
+Need data parsing? A calculator? A filter builder? Workflow conditions? Move to **typed APIs/DSLs**. If code execution is truly required, split out an isolated, permission/quota-bounded service.
 
-### Bước 8 — Sửa root cause
+### Step 8 — Fix the Root Cause
 
-Xóa đường data-to-eval, viết parser/dispatcher có allowlist, validate schema, enforce actor/resource permissions, xử lý downstream SQL/HTML/shell sinks. Không chỉ thêm `try/except`, escape quotes hoặc restricted globals.
+Eliminate the data-to-eval path, introduce allowlisted parsers/dispatchers, validate schemas, enforce actor/resource rights, and secure downstream SQL/HTML/shell sinks. Never settle for `try/except`, quote escaping, or restricted globals.
 
-### Bước 9 — Regression và triển khai
+### Step 9 — Regression and Rollout
 
-Test positive/negative inputs, no side effects, stored sources, cross-tenant authorization, resources và compatibility. Chạy CI gate/merge protection; có canary và rollback an toàn, không mở lại generic eval.
+Verify positive/negative cases, zero side effects, stored flows, cross-tenant authorization, resource caps, and compatibility. Enforce CI gates/branch protections; deploy via canary with safe rollback that never reopens generic `eval`.
 
-### Bước 10 — Báo cáo theo bằng chứng
+### Step 10 — Report by Evidence
 
-Dùng các mức:
+Use clear classifications:
 
-- `EVAL_SINK_FOUND`: API động được sử dụng.
-- `UNTRUSTED_FLOW_CONFIRMED`: input ít tin cậy tới sink.
-- `CODE_EXECUTION_OBSERVED`: execution của source được quan sát trong test đã cấp phép.
-- `UNAUTHORIZED_EFFECT_CONFIRMED`: side effect/đọc dữ liệu ngoài quyền được xác minh.
-- `UNKNOWN_REACHABILITY`: chưa đủ bằng chứng đường dữ liệu.
-- `MIGRATION_VERIFIED`: không còn flow và regression controls đạt.
+- `EVAL_SINK_FOUND`: dynamic API present.
+- `UNTRUSTED_FLOW_CONFIRMED`: low-trust input reaches sink.
+- `CODE_EXECUTION_OBSERVED`: source execution observed in authorized test.
+- `UNAUTHORIZED_EFFECT_CONFIRMED`: out-of-scope side effect/data read verified.
+- `UNKNOWN_REACHABILITY`: insufficient dataflow evidence.
+- `MIGRATION_VERIFIED`: flow removed and regression controls pass.
 
-Không gọi mọi `eval` constant-only là exploit và không thu nhỏ rủi ro `request.body → eval` chỉ vì chưa thử payload thực.
+Never label constant-only `eval` an exploit, and never downplay `request.body -> eval` merely because no exploit payload was tried.
 
-## 42. Observability và kiểm soát vận hành
+## 42. Observability and Operational Controls
 
-### 42.1. Những gì nên đo
+### 42.1. What to Measure
 
-| Metric | Mục đích | Lưu ý |
+| Metric | Purpose | Notes |
 | --- | --- | --- |
-| Dynamic execution sink count | Xác định nợ bảo mật. | Chia theo repo/service, tránh chỉ đếm keyword. |
-| Untrusted-to-eval confirmed paths | Ưu tiên remediation. | Có owner và code location. |
-| Invalid DSL/schema rate | Đo overreject và abuse. | Không log raw expression. |
-| Interpreter invocation rate | Phát hiện runtime còn eval. | Tránh tự chạy eval để tạo metric. |
-| Worker CPU/memory/timeout | Code runner isolation health. | Hard quotas và cleanup. |
-| Unauthorized tool proposal blocks | Chặn model/plugin misuse. | Block chưa chắc incident. |
-| Legacy-rule quarantine count | Tiến độ migration. | Có owner/SLA. |
-| Safe task completion | Đảm bảo tính hữu ích. | Positive tests/canary. |
-| CI gate violations | Ngăn tái xuất hiện dynamic sinks. | Phân biệt finding vs tool failure. |
-| Privacy and audit events | Theo dõi rò rỉ dữ liệu. | RBAC/retention. |
+| Dynamic execution sink count | Track security debt. | Group by repo/service rather than counting keywords alone. |
+| Untrusted-to-eval confirmed paths | Prioritize remediation. | Assign owner and code location. |
+| Invalid DSL/schema rate | Catch over-rejection and abuse. | Never log raw expressions. |
+| Interpreter invocation rate | Spot lingering runtime `eval`. | Do not trigger `eval` just to emit metrics. |
+| Worker CPU/memory/timeouts | Monitor code-runner isolation health. | Enforce hard quotas and cleanup. |
+| Unauthorized tool proposal blocks | Stop model/plugin misuse. | A block is not automatically an incident. |
+| Legacy-rule quarantine count | Track migration progress. | Assign owner/SLA. |
+| Safe task completion | Protect product utility. | Positive tests/canaries. |
+| CI gate violations | Prevent reintroduction of dynamic sinks. | Separate findings from tool failures. |
+| Privacy and audit events | Track data exposure. | RBAC/retention. |
 
-### 42.2. Event ví dụ
+### 42.2. Sample Event
 
 ~~~json
 {
@@ -1688,180 +1690,180 @@ Không gọi mọi `eval` constant-only là exploit và không thu nhỏ rủi r
 }
 ~~~
 
-Đây là minh họa của **event schema**. Không dùng raw script, SQL, URL hoặc input chứa secrets làm metrics labels. Nếu cần forensic, lưu evidence trong kho riêng có quyền và thời hạn lưu trữ được quản lý.
+This illustrates an **event schema**. Never place raw scripts, SQL, URLs, or secret-bearing inputs in metric labels. For forensics, store evidence in restricted repositories with managed retention.
 
-### 42.3. Sự kiện reject chưa chứng minh đã chống hết đường eval
+### 42.3. Reject Events Do Not Prove All Eval Paths Are Closed
 
-Một request bị reject ở controller nhưng worker khác vẫn `eval` DB record là coverage gap. Kết hợp static flow, runtime instrumentation ở sink, queue consumers inventory và tests end-to-end.
+Rejecting invalid input at the controller while another worker still calls `eval` on DB records leaves a coverage gap. Pair static flow analysis, sink instrumentation, queue-consumer inventories, and end-to-end tests.
 
-### 42.4. Không log raw source để debug mặc định
+### 42.4. Never Log Raw Source by Default for Debugging
 
-Script/formula có thể chứa customer data, PII, API tokens hoặc code nhạy cảm. Ghi **source ID, SHA/digest khi phù hợp, bounded length, reason code, policy version và request ID**; chỉ lưu nội dung đầy đủ trong restricted evidence store nếu có lý do chính đáng.
+Scripts/formulas may embed customer data, PII, API tokens, or proprietary code. Record **source IDs, digests where appropriate, bounded lengths, reason codes, policy versions, and request IDs**; store full bodies in restricted evidence stores only when justified.
 
-### 42.5. Theo dõi lỗi sau migration
+### 42.5. Monitor Post-Migration Errors
 
-Tăng tỷ lệ `UNSUPPORTED_EXPRESSION` có thể là legitimate formula chưa được migrate hoặc client sai contract. Phân loại theo **approved rule ID và syntax class**, không mở lại eval ngay để giảm support tickets.
+Rising `UNSUPPORTED_EXPRESSION` rates may signal unmigrated legitimate formulas or client contract drift. Group by **approved rule ID and syntax class**, resisting pressure to re-enable `eval` to cut support tickets.
 
-## 43. Những ngộ nhận thường gặp về Eval input
+## 43. Common Misconceptions About Eval Input
 
-**“Chỉ cần lọc dấu chấm phẩy và ngoặc là eval an toàn.”** Không. Ngôn ngữ lập trình có nhiều biểu thức, constructs và cơ chế tương tác runtime; blacklist ký tự không phải grammar allowlist.
+**"Just strip semicolons and parentheses and eval is safe."** False. Programming languages provide rich expressions, constructs, and runtime interactions; character blacklists are not grammar allowlists.
 
-**“Python `eval` chỉ tính toán số học.”** Sai. Nó đánh giá Python expression, có thể bao gồm names, attributes và calls tùy context; không cần thiết cho calculator đơn giản.
+**"Python `eval` only calculates arithmetic."** False. It evaluates Python expressions including names, attributes, and calls depending on context—unnecessary for simple calculators.
 
-**“Python `exec` chỉ khác eval ở khả năng trả giá trị.”** Không. `exec` thực thi suites/statements; cả hai đều là code execution khi nguồn ít tin cậy.
+**"Python `exec` differs from `eval` only by returning `None`."** False. `exec` runs statement suites; both execute arbitrary code on low-trust source.
 
-**“Đưa `__builtins__={}` là sandbox Python.”** Không. Không được xem nó như isolation an toàn cho arbitrary untrusted source.
+**"Passing `__builtins__={}` sandboxes Python."** False. Never treat it as reliable isolation for arbitrary untrusted source.
 
-**“Đã catch mọi exception, nên side effects được rollback.”** Không. Code có thể thực hiện tác động trước khi ném exception.
+**"All exceptions are caught, so side effects roll back."** False. Code can perform side effects before raising an exception.
 
-**“`compile` rồi validate là đã chuyển code thành dữ liệu.”** Không. Code object vẫn có thể thực thi với privileges của process khi được gọi.
+**"`compile` plus validation turns code into data."** False. Compiled code objects still run with process privileges when invoked.
 
-**“`ast.literal_eval` luôn an toàn cho input tùy ý lớn vô hạn.”** Không. Nó tránh arbitrary code execution, nhưng vẫn có rủi ro resource exhaustion với cấu trúc không được giới hạn.
+**"`ast.literal_eval` is always safe on arbitrarily huge inputs."** False. While blocking arbitrary code execution, it still exposes resource exhaustion on unbounded structures.
 
-**“`ast.literal_eval` là JSON parser thay thế.”** Không. Literal syntax và JSON grammar khác nhau; dùng parser đúng contract.
+**"`ast.literal_eval` works as a drop-in JSON parser."** False. Literal syntax and JSON grammar differ; match the parser to the contract.
 
-**“Nếu `JSON.parse` thành công thì payload đã hợp lệ về bảo mật.”** Không. Data types/permissions, prototype-merge/NoSQL sinks và business semantics vẫn phải kiểm.
+**"If `JSON.parse` succeeds, the payload is security-valid."** False. Data types/permissions, prototype merges, NoSQL sinks, and business semantics still require checks.
 
-**“Không parse được JSON thì nên fallback eval.”** Tuyệt đối không với nguồn không tin cậy; đây là một data-to-code escalation.
+**"If JSON parsing fails, fall back to `eval`."** Never for untrusted sources; that escalates data straight into code execution.
 
-**“JavaScript `new Function` khác eval nên an toàn.”** Không. Nó vẫn compile source string thành executable JavaScript.
+**"JavaScript `new Function` differs from `eval` so it is safe."** False. It likewise compiles source strings into executable JavaScript.
 
-**“Indirect eval bảo vệ khỏi RCE vì đổi scope.”** Không. Scope semantics khác nhưng arbitrary code execution vẫn có.
+**"Indirect eval blocks RCE by changing scope."** False. Scope rules differ while arbitrary code execution persists.
 
-**“Strict mode JavaScript biến eval thành data parser.”** Không. Nó chỉ thay một số ngữ nghĩa ngôn ngữ.
+**"JavaScript strict mode turns `eval` into a data parser."** False. It only adjusts certain language semantics.
 
-**“`setTimeout(string)` là callback bình thường trong browser.”** Nó có thể interpret string như code; dùng function callback. Không đánh đồng browser API với Node timers.
+**"`setTimeout(string)` is a normal callback in browsers."** It evaluates strings as code; pass function callbacks instead. Never equate browser APIs with Node timers.
 
-**“Node `vm` tự bảo vệ bất kỳ JavaScript từ user.”** Không. VM context không phải sandbox bảo mật hoàn chỉnh cho arbitrary hostile code.
+**"Node `vm` automatically protects against any user JavaScript."** False. VM contexts are not strong security sandboxes for hostile code.
 
-**“Một `vm` timeout đủ chặn mọi async/memory abuse.”** Không. Phải đánh giá runtime semantics và OS-level resource budgets.
+**"A `vm` timeout stops all async/memory abuse."** False. Evaluate runtime semantics and OS-level resource budgets.
 
-**“CSP `unsafe-eval` bị chặn nên server eval an toàn.”** Không. Browser CSP không bảo vệ Python/Node/server eval.
+**"CSP `unsafe-eval` is blocked so server `eval` is safe."** False. Browser CSP never shields Python/Node/server `eval`.
 
-**“Dynamic property access cũng giống eval và luôn nguy hiểm.”** Không. Lookup từ allowlisted field names/own-properties có thể an toàn; rủi ro nằm ở quyền lựa chọn capability và cách sử dụng.
+**"Dynamic property lookup is identical to `eval` and always dangerous."** False. Lookups over allowlisted own-properties can be safe; risk lies in capability selection and downstream use.
 
-**“Reflection/`getattr` không dùng eval thì mọi method call đều an toàn.”** Không. Untrusted action names có thể chọn privileged methods nếu thiếu allowlist và authorization.
+**"Reflection/`getattr` without `eval` makes every method call safe."** False. Untrusted action names can select privileged methods absent allowlists and authorization.
 
-**“Ruby `instance_eval` với string chỉ chỉnh display.”** Không. Nó thực thi Ruby source trong execution context; cần kiểm nguồn/capabilities.
+**"Ruby `instance_eval` with strings only tweaks display."** False. It evaluates Ruby source within the execution context; audit sources and capabilities.
 
-**“PHP `eval` là shortcut hợp lệ để parse JSON.”** Không. Dùng `json_decode` và strict schema.
+**"PHP `eval` is a valid shortcut to parse JSON."** False. Use `json_decode` with strict schemas.
 
-**“Shell eval chỉ thay thế biến chứ không chạy lệnh.”** Không. Shell `eval` diễn giải text theo shell grammar, gồm substitutions/redirections/operators.
+**"Shell `eval` only expands variables without running commands."** False. Shell `eval` parses text under full shell grammar including substitutions/redirections/operators.
 
-**“Quoting một string rồi chạy `bash -c` đảm bảo an toàn.”** Không nếu input vẫn tham gia shell source construction. Dùng static command + safe argv.
+**"Quoting a string before `bash -c` makes it safe."** False if input participates in shell source construction. Use static commands + safe `argv`.
 
-**“Một ScriptEngine không có sẵn trong JDK hiện tại nghĩa là không có rủi ro Java.”** Không. Dependency có thể cài engine hoặc code dùng cơ chế dynamic compilation khác.
+**"No built-in ScriptEngine in the current JDK means zero Java scripting risk."** False. Dependencies can supply engines or code may use other dynamic compilers.
 
-**“C# không có eval built-in nghĩa là app .NET không thể dynamic-code injection.”** Không. Roslyn scripting, PowerShell hosting hoặc custom engines vẫn có thể là sinks.
+**"C# has no built-in `eval`, so .NET apps cannot have dynamic-code injection."** False. Roslyn scripting, PowerShell hosting, or custom engines remain sinks.
 
-**“Template rendering và eval hoàn toàn giống nhau.”** Không. Chúng là các interpreters khác grammar; untrusted template **source** có thể tạo SSTI, còn trusted template + escaped values là thiết kế khác.
+**"Template rendering and `eval` are identical."** False. Their grammars differ; untrusted template **source** risks SSTI, whereas trusted templates + escaped values do not.
 
-**“SQL parameterization sửa luôn Python eval.”** Không. Đây là hai interpreter boundaries khác nhau. Cần bỏ data-to-eval và bind SQL values.
+**"SQL parameterization fixes Python `eval` too."** False. These are distinct interpreter boundaries; remove data-to-eval and keep SQL bound.
 
-**“Có schema JSON thì NoSQL raw filter luôn an toàn.”** Không. Nếu schema cho nested operator objects hoặc app chuyển nguyên object vào query AST, vẫn có NoSQL injection risk.
+**"A JSON schema guarantees NoSQL raw filters are safe."** False. Allowing nested operator objects or passing raw objects into query ASTs preserves NoSQL injection risk.
 
-**“LLM tạo mã nghe hợp lý thì có thể `exec`.”** Không. Model output là untrusted proposal, có thể bị ảnh hưởng prompt injection và sai ý định.
+**"If an LLM writes plausible-looking code, it's safe to `exec`."** False. Model outputs are untrusted proposals vulnerable to prompt injection and wrong intent.
 
-**“Code trong Markdown fence là lệnh cần chạy.”** Không. Đó thường là nội dung để đọc/trích dẫn; tool actions cần trusted protocol/host authorization.
+**"Code in Markdown fences is an executable instruction."** False. Fences usually hold readable/quoted content; tool calls need trusted protocols/host authorization.
 
-**“DB record đã nằm trong hệ thống nên không còn taint.”** Không. Dữ liệu có thể có nguồn gốc user/partner và bị eval sau nhiều lượt.
+**"DB rows live inside our system so they lost taint."** False. Values may originate from users/partners and reach `eval` several hops later.
 
-**“Đã escape chuỗi trước khi lưu DB nên eval về sau an toàn.”** Không. DB escaping/JSON serialization không chặn ngữ nghĩa của language interpreter sau đó.
+**"Escaping strings before DB storage makes downstream `eval` safe."** False. DB escaping/JSON encoding never neutralizes downstream programming-language interpreters.
 
-**“Một code runner trong container luôn cách ly tuyệt đối.”** Không. OS/kernel capabilities, network, mounts, memory/CPU quotas và container escape threats vẫn cần threat model.
+**"A containerized code runner guarantees perfect isolation."** False. Kernel capabilities, networks, mounts, memory/CPU quotas, and container escapes demand threat modeling.
 
-**“Sandbox script có thể đọc secrets rồi tin prompt đừng tiết lộ.”** Không. Credentials không nên nằm trong execution context của untrusted code.
+**"Let sandbox scripts see secrets and prompt them not to leak."** False. Secrets must stay out of untrusted code contexts.
 
-**“Một HTTP 400 chứng minh eval không gây side effect.”** Không. Handler có thể thực thi trước khi trả lỗi; cần state/tool spies.
+**"HTTP 400 proves `eval` caused zero side effects."** False. Handlers may have executed actions before failing; verify with state/tool spies.
 
-**“Security scan không báo eval nghĩa là không có dynamic execution.”** Không. Wrappers, aliases, scripting frameworks và stored flows có thể bị bỏ sót.
+**"Clean security scans mean zero dynamic execution."** False. Wrappers, aliases, scripting frameworks, and stored flows often escape detection.
 
-**“Mọi eval constant-only là RCE exploitable.”** Không tự động. Cần source-to-sink và privileges evidence; dù vậy loại bỏ eval không cần thiết vẫn giúp giảm rủi ro.
+**"Every constant-only `eval` is exploitable RCE."** Not automatically; prove source-to-sink flow and privileges, though removing unnecessary `eval` lowers risk.
 
-**“Xóa eval là xong mọi injection.”** Không. SQLi, NoSQL operator injection, SSTI, XSS, shell, prompt-to-tool và authorization boundaries còn cần biện pháp riêng.
+**"Deleting `eval` solves all injection."** False. SQLi, NoSQL operators, SSTI, XSS, shell, prompt-to-tool, and authorization boundaries still require dedicated controls.
 
-**“Luôn reject mọi biểu thức là cách chống injection tốt nhất.”** Không đáp ứng nhu cầu nghiệp vụ. Thiết kế DSL nhỏ với tests cho inputs hợp lệ và các thao tác cần thiết.
+**"Always rejecting all expressions is the best defense."** That breaks business functionality. Design narrow DSLs tested against valid inputs and permitted operations.
 
-## 44. Checklist trước khi merge và triển khai
+## 44. Pre-Merge and Pre-Deployment Checklist
 
-1. **Topic scope:** Đã xác định đúng data-to-code execution boundary?
-2. **Sources:** HTTP/query/header/cookie/CLI/file/DB/queue/cache/RAG/LLM có được inventory?
-3. **Sinks:** Eval/exec/Function/script engines/template source/shell code paths đã được tìm?
-4. **Wrappers:** Các helpers/aliases có che sinks không?
-5. **Stored flows:** Có second-order input từ DB/queue tới worker không?
-6. **Input provenance:** Nguồn gốc và quyền chỉnh sửa của value được xác minh?
-7. **Trusted templates:** Policy/source code nằm trong protected code/config?
-8. **No arbitrary eval:** User-influenced text không được chạy như general-purpose source?
-9. **No JSON fallback:** JSON parser fail không chuyển sang eval?
-10. **Strict DTO:** Type, required, unknown fields được kiểm?
-11. **Nested schema:** Fields nested/query objects không bypass grammar?
-12. **Byte/length cap:** Input size bounded trước parse/compile?
-13. **AST grammar:** Node types/operators/calls/names thuộc allowlist?
-14. **AST resource cap:** Nodes/depth/operations/value size bounded?
-15. **No code fallback:** DSL reject không được thử lại bằng eval?
-16. **Numeric semantics:** Integer/Decimal, ranges và rounding đúng business?
-17. **No hidden calls:** Evaluator không cho calls/attributes/reflection tùy ý?
-18. **Typed dispatch:** Action names là enum/registry do server sở hữu?
-19. **Authorization:** Actor/resource/tenant/destination checks ở host?
-20. **No method lookup:** Untrusted names không gọi arbitrary object methods?
-21. **Own property:** Dynamic JS fields chỉ từ approved own-properties?
-22. **JS eval:** Direct/indirect eval trên user strings đã loại?
-23. **JS Function:** Không tạo function body từ untrusted expressions?
-24. **Browser timers:** Không dùng string callbacks?
-25. **Node vm:** Không coi vm context là hostile-code sandbox?
-26. **Python eval:** Không eval request, DB và tool data?
-27. **Python exec:** Không exec script từ file/message do user kiểm soát?
-28. **Python compile:** Code object từ user không được chạy trong host?
-29. **Restricted globals:** Không dùng `__builtins__={}` làm security proof?
-30. **literal_eval:** Có resource limits nếu dùng với input không tin cậy?
-31. **JSON behavior:** Parser/duplicate/NaN/depth semantics được kiểm theo contract?
-32. **Ruby eval:** Không dùng string source ngoài quyền?
-33. **PHP eval:** Không dùng để parse/config formula?
-34. **Shell eval:** Không đưa PR metadata/user data vào `eval`/`sh -c`?
-35. **Argv:** Shell/process calls dùng static command và safe argument boundary?
-36. **Java ScriptEngine:** Engine presence/bindings/quyền được đánh giá?
-37. **.NET scripting:** Roslyn/dynamic compiler source được phân loại?
-38. **Template source:** User không compile privileged template source?
-39. **Template values:** Output context/escaping đúng?
-40. **SQL:** Parameters bound, identifiers/directions allowlisted?
-41. **NoSQL:** Raw operator objects không được chuyển vào query AST?
-42. **XSS:** DOM/HTML rendering không dùng unsafe sink với untrusted data?
-43. **Prompt-to-code:** LLM output không thành arbitrary code execution?
-44. **Tool allowlist:** Model/partner không tự tạo thêm tools?
-45. **Resource permissions:** Tool calls có actor/tenant/approval checks?
-46. **Runner isolation:** Nếu cần code execution, dùng isolated worker?
-47. **No secrets:** Code runner không thấy production tokens/customer data ngoài nhu cầu?
-48. **Sandbox quotas:** CPU/memory/time/IO/PID/network bounded?
-49. **Worker cleanup:** Timeout/crash có terminate/reap và không leak resources?
-50. **Sandbox output:** Result không tự cấp quyền gọi privileged action?
-51. **Legacy migration:** Old expressions được translate/review, không fallback eval?
-52. **Legacy quarantine:** Unsupported rules không âm thầm thực thi?
-53. **Owner/version:** Rules/policy/DSL versions có owner và audit?
-54. **Unit tests:** Valid expressions và unsupported syntax có coverage?
-55. **Negative tests:** Calls/attributes/names/large operands rejected?
-56. **No-side-effect tests:** Rejected request không DB/file/network writes?
-57. **Stored input tests:** DB/queue/cache flow không tới dynamic sink?
-58. **Cross-tenant tests:** Rule/job không truy cập resources ngoài scope?
-59. **CI SAST:** Eval-related taint rules chạy trên languages liên quan?
-60. **Review coverage:** Wrapper/dynamic imports được kiểm thủ công khi cần?
-61. **Protected gate:** Required checks không bị contributor tự bypass?
-62. **CI secrets:** Untrusted PR tests không có privileged credentials?
-63. **Logging:** Không ghi raw code/data/secrets trong logs mặc định?
-64. **Error mapping:** Parse/DSL rejects không in stack/source nội bộ?
-65. **Metrics:** Dynamic eval candidate/DSL reject/runner health được đo?
-66. **Positive task rate:** Migration không làm hỏng chức năng hợp lệ?
-67. **Rollout:** Có canary, rollback không phục hồi eval trái phép?
-68. **Performance:** DSL/parser có depth/total operation quotas?
-69. **Documentation:** Grammar/schema/capability contract được ghi rõ?
-70. **Governance:** Exception có scope, owner, expiry và review?
-71. **Retest:** Dependency/compiler/engine upgrades chạy regression?
-72. **Defense in depth:** Least privilege, output encoding, parameterization vẫn được giữ?
+1. **Topic scope:** Is the data-to-code execution boundary clearly identified?
+2. **Sources:** Are HTTP/query/header/cookie/CLI/file/DB/queue/cache/RAG/LLM sources inventoried?
+3. **Sinks:** Are `eval`/`exec`/`Function`/script engines/template source/shell paths located?
+4. **Wrappers:** Do helpers/aliases obscure sinks?
+5. **Stored flows:** Do second-order DB/queue inputs reach workers?
+6. **Input provenance:** Are value origins and edit permissions verified?
+7. **Trusted templates:** Do policies/source code reside strictly in protected code/configs?
+8. **No arbitrary eval:** Is user-influenced text barred from running as general-purpose source?
+9. **No JSON fallback:** Do JSON parse errors never fall back to `eval`?
+10. **Strict DTO:** Are types, required fields, and unknown fields checked?
+11. **Nested schema:** Do nested fields/query objects avoid bypassing grammar?
+12. **Byte/length cap:** Is input size bounded prior to parse/compile?
+13. **AST grammar:** Are node types/operators/calls/names allowlisted?
+14. **AST resource cap:** Are nodes/depth/operations/value sizes bounded?
+15. **No code fallback:** Do DSL rejections never retry with `eval`?
+16. **Numeric semantics:** Do Integer/Decimal ranges and rounding match business rules?
+17. **No hidden calls:** Does the evaluator forbid arbitrary calls/attributes/reflection?
+18. **Typed dispatch:** Are action names owned by server-side enums/registries?
+19. **Authorization:** Are actor/resource/tenant/destination checks enforced on the host?
+20. **No method lookup:** Are untrusted names blocked from calling arbitrary object methods?
+21. **Own property:** Do dynamic JS field lookups restrict to approved own-properties?
+22. **JS eval:** Are direct/indirect `eval` calls on user strings eliminated?
+23. **JS Function:** Are function bodies never built from untrusted expressions?
+24. **Browser timers:** Are string callbacks avoided?
+25. **Node vm:** Is `vm` never treated as a hostile-code sandbox?
+26. **Python eval:** Are request, DB, and tool data kept out of `eval`?
+27. **Python exec:** Are user-controlled files/messages kept out of `exec`?
+28. **Python compile:** Are user-derived code objects blocked from running in-host?
+29. **Restricted globals:** Is `__builtins__={}` never cited as security proof?
+30. **`literal_eval`:** Are resource caps enforced if used on untrusted inputs?
+31. **JSON behavior:** Are parser/duplicate/NaN/depth semantics verified per contract?
+32. **Ruby eval:** Are unauthorized string sources barred?
+33. **PHP eval:** Is it never used for parsing or formula evaluation?
+34. **Shell eval:** Are PR metadata/user data kept out of `eval`/`sh -c`?
+35. **Argv:** Do shell/process calls use static commands and safe argument boundaries?
+36. **Java ScriptEngine:** Are engine presence/bindings/permissions assessed?
+37. **.NET scripting:** Are Roslyn/dynamic compiler sources classified?
+38. **Template source:** Are users blocked from compiling privileged template sources?
+39. **Template values:** Are output contexts/escaping accurate?
+40. **SQL:** Are parameters bound and identifiers/directions allowlisted?
+41. **NoSQL:** Are raw operator objects blocked from entering query ASTs?
+42. **XSS:** Do DOM/HTML renders avoid unsafe sinks for untrusted data?
+43. **Prompt-to-code:** Is LLM output barred from arbitrary code execution?
+44. **Tool allowlist:** Are models/partners blocked from adding new tools?
+45. **Resource permissions:** Do tool calls enforce actor/tenant/approval checks?
+46. **Runner isolation:** Where code execution is needed, is an isolated worker used?
+47. **No secrets:** Are production tokens/unneeded customer data kept out of code runners?
+48. **Sandbox quotas:** Are CPU/memory/time/IO/PID/network capped?
+49. **Worker cleanup:** Do timeouts/crashes terminate/reap cleanly without leaking resources?
+50. **Sandbox output:** Are runner results prevented from self-authorizing privileged actions?
+51. **Legacy migration:** Are old expressions translated/reviewed without `eval` fallbacks?
+52. **Legacy quarantine:** Are unsupported rules prevented from running silently?
+53. **Owner/version:** Do rules/policies/DSL versions carry owners and audits?
+54. **Unit tests:** Do tests cover valid expressions and unsupported syntax?
+55. **Negative tests:** Are calls/attributes/names/oversized operands rejected?
+56. **No-side-effect tests:** Do rejected requests cause zero DB/file/network writes?
+57. **Stored input tests:** Are DB/queue/cache flows blocked from reaching dynamic sinks?
+58. **Cross-tenant tests:** Are rules/jobs confined within tenant scope?
+59. **CI SAST:** Do eval-related taint rules run across relevant languages?
+60. **Review coverage:** Are wrappers/dynamic imports reviewed manually as needed?
+61. **Protected gate:** Are required checks protected from contributor bypass?
+62. **CI secrets:** Are untrusted PR tests isolated from privileged credentials?
+63. **Logging:** Do default logs omit raw code/data/secrets?
+64. **Error mapping:** Do parse/DSL rejections hide stack traces/internal source?
+65. **Metrics:** Are dynamic eval candidates/DSL rejects/runner health measured?
+66. **Positive task rate:** Does migration preserve legitimate functionality?
+67. **Rollout:** Is there canarying with rollback that never restores unsafe `eval`?
+68. **Performance:** Do DSLs/parsers enforce depth and total-operation quotas?
+69. **Documentation:** Are grammar/schema/capability contracts clearly recorded?
+70. **Governance:** Do exceptions carry scope, owner, expiry, and reviews?
+71. **Retest:** Do dependency/compiler/engine upgrades re-run regressions?
+72. **Defense in depth:** Are least privilege, output encoding, and parameterization maintained?
 
-### 44.1. PASS phải kèm bằng chứng
+### 44.1. PASS Requires Evidence
 
-Không tick “Eval input removed” chỉ vì grep không thấy literal `eval(`; cần **source-to-sink trace, wrapper review và tests** ở những đường có quyền. Một `security_scan` báo xanh nhưng chạy trên ruleset không có dynamic compiler sinks chưa đủ chứng minh coverage.
+Never check off "Eval input removed" solely because grep finds no literal `eval(`; require **source-to-sink traces, wrapper audits, and tests** along authorized paths. A green `security_scan` lacking dynamic-compiler sink rules proves insufficient coverage.
 
-### 44.2. Mẫu nhận xét code review
+### 44.2. Sample Code Review Comment
 
 ~~~text
 Finding: UNTRUSTED_EXPRESSION_EVALUATION
@@ -1878,114 +1880,114 @@ Status:
   ACTION_REQUIRED; impact requires privilege/reachability assessment
 ~~~
 
-## 45. Câu hỏi tự đánh giá
+## 45. Self-Assessment Questions
 
-**Câu 1.** Eval input anti-pattern là gì?
+**Question 1.** What is the Eval input anti-pattern?
 
-**Trả lời:** Đưa dữ liệu ít tin cậy vào interpreter/compiler để nó trở thành executable source thay vì parse/validate như data.
+**Answer:** Feeding low-trust data into an interpreter/compiler so it becomes executable source instead of parsing/validating it as data.
 
-**Câu 2.** Vì sao một JSON string chứa công thức không nên được eval?
+**Question 2.** Why shouldn't a JSON string containing a formula be evaluated with `eval`?
 
-**Trả lời:** JSON transport chỉ định dạng data; eval sẽ trao ngữ pháp/ngữ nghĩa của ngôn ngữ lập trình cho chuỗi đó, vượt nhu cầu công thức.
+**Answer:** JSON transport simply encodes data; `eval` grants the full programming language's grammar/semantics to that string, exceeding what formulas need.
 
-**Câu 3.** Python `eval` và `exec` khác gì?
+**Question 3.** How do Python `eval` and `exec` differ?
 
-**Trả lời:** `eval` đánh giá expression; `exec` thực thi statements/suite. Cả hai nguy hiểm khi chạy source không tin cậy trong application process.
+**Answer:** `eval` evaluates expressions; `exec` executes statement suites. Both are dangerous when running untrusted source inside an application process.
 
-**Câu 4.** `new Function` có an toàn hơn `eval` không?
+**Question 4.** Is `new Function` safer than `eval`?
 
-**Trả lời:** Không theo nghĩa bảo mật dữ liệu-to-code; nó cũng compile JavaScript source. Scope khác không loại bỏ execution risk.
+**Answer:** Not regarding data-to-code security; it likewise compiles JavaScript source. Different scoping does not eliminate execution risk.
 
-**Câu 5.** Tại sao `__builtins__={}` không được xem là sandbox?
+**Question 5.** Why is `__builtins__={}` not considered a sandbox?
 
-**Trả lời:** Nó hạn chế một số names nhưng không bảo đảm khóa Python object model, capabilities qua passed objects, introspection hay mọi đường thực thi ở các versions.
+**Answer:** It hides some names without reliably locking down Python's object model, capabilities on passed objects, introspection, or cross-version execution paths.
 
-**Câu 6.** `ast.literal_eval` thay eval được ở đâu?
+**Question 6.** Where can `ast.literal_eval` replace `eval`?
 
-**Trả lời:** Khi cần parse Python literals hạn chế, không cần code execution; vẫn phải kiểm input size/depth/resource và dữ liệu đầu ra. Với JSON API nên dùng JSON parser.
+**Answer:** When parsing constrained Python literals without code execution; still cap input size/depth/resources and validate output. For JSON APIs, use a JSON parser.
 
-**Câu 7.** Vì sao JSON.parse đúng cú pháp chưa đủ bảo mật?
+**Question 7.** Why is syntactically valid `JSON.parse` insufficient for security?
 
-**Trả lời:** Nó không xác nhận quyền, schema, unknown fields, NoSQL operators hoặc downstream unsafe merges/sinks.
+**Answer:** It does not verify authorization, schemas, unknown fields, NoSQL operators, or unsafe downstream merges/sinks.
 
-**Câu 8.** Một DSL an toàn khác arbitrary eval thế nào?
+**Question 8.** How does a safe DSL differ from arbitrary `eval`?
 
-**Trả lời:** Nó có grammar và AST node allowlist hẹp, type/resource limits, interpreter do code sở hữu, không cho access Python/JS calls, reflection hoặc host objects tùy ý.
+**Answer:** It enforces a narrow grammar and AST node allowlist, type/resource limits, and a code-owned interpreter blocking arbitrary Python/JS calls, reflection, or host objects.
 
-**Câu 9.** AST parse rồi compile/eval lại có đủ an toàn không?
+**Question 9.** Is parsing an AST and then compiling/`eval`-ing it sufficient?
 
-**Trả lời:** Không tự động. Nếu mục tiêu bỏ arbitrary language execution, cần diễn giải những nodes được phép bằng code chuyên dụng và kiểm bounds; parse alone không phải sandbox.
+**Answer:** Not automatically. When eliminating arbitrary language execution, interpret only allowed nodes with dedicated code and bounds; parsing alone is no sandbox.
 
-**Câu 10.** Làm thế nào để tránh eval trong lựa chọn workflow action?
+**Question 10.** How do you avoid `eval` when choosing workflow actions?
 
-**Trả lời:** Dùng enum/fixed dispatcher, typed argument schemas và kiểm actor/resource/destination permissions trước side effects.
+**Answer:** Use enums/fixed dispatchers, typed argument schemas, and actor/resource/destination permission checks before side effects.
 
-**Câu 11.** `getattr` hoặc dynamic property access có thể nguy hiểm không?
+**Question 11.** Can `getattr` or dynamic property lookup be dangerous?
 
-**Trả lời:** Có khi user chọn arbitrary methods/capabilities. Chỉ cho fields/actions từ allowlist, own-property access và host authorization.
+**Answer:** Yes, when users select arbitrary methods/capabilities. Restrict to allowlisted fields/actions, own-property checks, and host authorization.
 
-**Câu 12.** Browser `setTimeout(string)` khác callback function thế nào?
+**Question 12.** How does browser `setTimeout(string)` differ from a function callback?
 
-**Trả lời:** String handler có thể bị browser xử lý như code; function callback là code đã được định nghĩa, dữ liệu truyền vào như argument, tránh dynamic source evaluation.
+**Answer:** String handlers can be evaluated as code by browsers; function callbacks run predefined code with arguments passed as data, avoiding dynamic source evaluation.
 
-**Câu 13.** Node `vm` có tự tạo sandbox chống untrusted code không?
+**Question 13.** Does Node `vm` provide a sandbox against untrusted code?
 
-**Trả lời:** Không. VM context không phải isolation OS đủ tin cậy cho hostile code; cần process/container/microVM cùng quotas và least privilege nếu thật cần code execution.
+**Answer:** No. VM contexts are not strong enough OS isolation for hostile code; use processes/containers/microVMs with quotas and least privilege when code execution is truly required.
 
-**Câu 14.** Shell `eval` nguy hiểm vì sao?
+**Question 14.** Why is shell `eval` dangerous?
 
-**Trả lời:** Nó khiến chuỗi dữ liệu được shell diễn giải như command grammar với expansions, redirections/operators và quyền của shell process.
+**Answer:** It causes the shell to interpret data strings as command grammar with expansions, redirections/operators, and shell-process privileges.
 
-**Câu 15.** Một record trong DB có tự trở thành trusted không?
+**Question 15.** Does a DB record automatically become trusted?
 
-**Trả lời:** Không. Giá trị có thể do HTTP/partner/admin UI nhập trước đó; worker eval về sau là second-order injection.
+**Answer:** No. Values may come from HTTP/partners/admin UIs earlier; worker `eval` later causes second-order injection.
 
-**Câu 16.** Template source và template data khác nhau thế nào?
+**Question 16.** How do template source and template data differ?
 
-**Trả lời:** Source định nghĩa cú pháp/logic được template engine diễn giải; data values chỉ đi qua placeholders phù hợp. User-controlled source có thể tạo SSTI tùy engine.
+**Answer:** Source defines syntax/logic evaluated by the template engine; data values pass through proper placeholders. User-controlled source risks SSTI depending on the engine.
 
-**Câu 17.** SQL parameterization có sửa được Python eval không?
+**Question 17.** Does SQL parameterization fix Python `eval`?
 
-**Trả lời:** Không. Đây là hai ranh giới interpreter khác nhau; cần bỏ eval cho expression và vẫn bind SQL values.
+**Answer:** No. Those are two separate interpreter boundaries; remove `eval` for expressions and keep SQL values bound.
 
-**Câu 18.** Vì sao phải kiểm numeric bounds trong calculator DSL?
+**Question 18.** Why enforce numeric bounds inside a calculator DSL?
 
-**Trả lời:** Một DSL không thực thi calls vẫn có thể DoS hoặc sai nghiệp vụ do kết quả quá lớn, nesting sâu hoặc quá nhiều phép toán.
+**Answer:** Even a call-free DSL can trigger DoS or business errors through huge results, deep nesting, or excessive operations.
 
-**Câu 19.** Khi nào được phép chạy code của user?
+**Question 19.** When is executing user-written code acceptable?
 
-**Trả lời:** Khi đó thực sự là tính năng sản phẩm, và code chạy trong sandbox/process biệt lập có permissions/cpu/memory/time/IO quotas, không phải privileged app process.
+**Answer:** When it is genuinely a product feature and code runs inside an isolated sandbox/process with strict permissions and CPU/memory/time/IO quotas—not in the privileged app process.
 
-**Câu 20.** Code runner output có thể gọi tool admin ngay không?
+**Question 20.** Can code-runner output invoke admin tools directly?
 
-**Trả lời:** Không. Output là untrusted data/proposal; host kiểm actor/resource/approval cho mọi side effect.
+**Answer:** No. Output is untrusted data/proposals; the host checks actor/resource/approval for every side effect.
 
-**Câu 21.** Vì sao HTTP 422 không chứng minh eval an toàn?
+**Question 21.** Why does HTTP 422 not prove `eval` is safe?
 
-**Trả lời:** Execution có thể đã gây side effects trước khi handler trả lỗi. Test cần state và tool spies.
+**Answer:** Execution may have triggered side effects before raising an error. Tests require state and tool spies.
 
-**Câu 22.** Một SAST report không có eval findings nghĩa là gì?
+**Question 22.** What does a SAST report showing zero `eval` findings mean?
 
-**Trả lời:** Chỉ là các rules/scan scope chưa phát hiện; có thể bỏ wrapper, dynamic compilers hoặc stored dataflows. Cần coverage và tests.
+**Answer:** Only that current rules/scan scope saw nothing; wrappers, dynamic compilers, or stored dataflows may be missed. Verify coverage and tests.
 
-**Câu 23.** Vì sao không nên fallback eval sau DSL parse error?
+**Question 23.** Why never fall back to `eval` after a DSL parse error?
 
-**Trả lời:** Nó mở lại arbitrary code execution cho đúng những input ngoài grammar an toàn và vô hiệu hóa toàn bộ thiết kế.
+**Answer:** It reopens arbitrary code execution precisely for inputs outside the safe grammar, invalidating the whole defense.
 
-**Câu 24.** Làm sao biết refactor không phá business?
+**Question 24.** How do you verify refactoring did not break business logic?
 
-**Trả lời:** Positive regression corpus kiểm công thức/action hợp lệ, numeric semantics, permissions và performance, song song negative tests.
+**Answer:** Positive regression suites verify valid formulas/actions, numeric semantics, permissions, and performance alongside negative tests.
 
-**Câu 25.** Điều quan trọng nhất của bài là gì?
+**Question 25.** What is the single most important takeaway of this lesson?
 
-**Trả lời:** **Không trao general-purpose interpreter cho dữ liệu chưa tin cậy.** Chuyển nhu cầu nghiệp vụ thành typed parsing/DSL/dispatcher, kiểm quyền và giới hạn tài nguyên; nếu cần thực thi code thật, cô lập nó ngoài ứng dụng.
+**Answer:** **Never hand a general-purpose interpreter to untrusted data.** Convert business needs into typed parsing/DSLs/dispatchers, enforce authorization, and bound resources; if real code execution is needed, isolate it outside the application.
 
-## 46. Tóm tắt và định hướng thực hành
+## 46. Summary and Practical Direction
 
-Một **Eval input anti-pattern** thường xuất phát từ ý định tiết kiệm thời gian: muốn parse data, tính biểu thức, chọn action hoặc xử lý workflow nhưng thay vì thiết kế grammar hẹp, ứng dụng dùng cả **Python/JavaScript/PHP/Ruby/shell language interpreter**. Sai lầm nằm ở việc **biến dữ liệu của một nguồn ít tin cậy thành chương trình có quyền của process**, không phụ thuộc việc payload đến trực tiếp từ HTTP hay qua DB, queue, cache, LLM hoặc một file nội bộ.
+The **Eval input anti-pattern** typically starts as a shortcut: wanting to parse data, evaluate expressions, pick actions, or automate workflows without designing a narrow grammar, the application hands everything to the **Python/JavaScript/PHP/Ruby/shell interpreter**. The error lies in **turning low-trust data into a program holding process privileges**—regardless of whether payloads arrive directly over HTTP or travel through DBs, queues, caches, LLMs, or internal files.
 
-**Chuỗi phòng vệ ưu tiên:** xác định source → truy tới eval/exec/compilation sink → bỏ arbitrary evaluation → dùng parser/DTO/allowlisted AST/typed dispatcher → authorize actor/resource/destination → giới hạn input/operations → kiểm không side effects → CI security gate và observability. Không tự coi blacklist, escape quotes, restricted globals, `try/except` hoặc một sandbox cùng process là ranh giới đủ mạnh.
+**Preferred defense chain:** identify sources -> trace to `eval`/exec/compilation sinks -> eliminate arbitrary evaluation -> adopt parsers/DTOs/allowlisted ASTs/typed dispatchers -> authorize actor/resource/destination -> cap inputs/operations -> test zero side effects -> enforce CI security gates and observability. Never mistake blacklists, quote escaping, restricted globals, `try/except`, or in-process sandboxes for hard security boundaries.
 
-Khi nghiệp vụ bắt buộc cho chạy source code của người dùng, đó là **một tính năng code execution** cần architecture riêng: **isolated workers, no application secrets, CPU/memory/time/network/filesystem quotas, approval theo quyền và kiểm kết quả ở host**. Không sử dụng một API eval sẵn có để “giả lập” môi trường chạy code an toàn.
+When business logic genuinely requires executing user source code, treat it as a **dedicated code-execution feature** with its own architecture: **isolated workers, zero application secrets, CPU/memory/time/network/filesystem quotas, permissioned approvals, and host-side output validation**. Never repurpose a built-in `eval` API to "simulate" safe execution.
 
-Bài học thuộc **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** và thể hiện nguyên tắc bao trùm mọi họ injection: **dữ liệu ít tin cậy không được phép tự định nghĩa cú pháp hoặc năng lực của interpreter**. SQL phải dùng parameter binding, HTML phải encode theo context, tool actions phải kiểm quyền, và **một chuỗi data không được nâng thành source code thông qua eval**.
+This lesson sits within **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** and embodies the principle spanning all injection families: **untrusted data must never define interpreter syntax or capabilities**. SQL needs parameter binding, HTML needs contextual encoding, tool actions need authorization, and **data strings must never be elevated into source code via `eval`**.

@@ -1,27 +1,27 @@
 # Type validation
 
-## 1. Vì sao kiểm tra kiểu là một yêu cầu bảo mật?
+## 1. Why is type checking a security requirement?
 
-Một API yêu cầu `quantity` là số nguyên nhưng nhận chuỗi `"2"`. Một thành phần tự chuyển chuỗi thành số, thành phần khác giữ nguyên chuỗi để ký request, còn một service phía sau hiểu giá trị theo quy tắc riêng. Nếu hệ thống không quy định rõ kiểu đầu vào và cách chuyển đổi, cùng một thông điệp có thể mang nhiều cách hiểu.
+An API requires `quantity` to be an integer yet receives the string `"2"`. One component auto-converts the string into a number, another keeps the string as-is to sign the request, and a downstream service interprets the value by its own rules. If the system does not explicitly define input types and conversion rules, the same message can carry multiple interpretations.
 
-Type validation là việc xác minh rằng dữ liệu nhận vào có kiểu và cấu trúc kiểu đúng với hợp đồng của điểm tiếp nhận. Nó bao gồm kiểu của giá trị đơn, kiểu của từng phần tử trong tập hợp, cấu trúc đối tượng lồng nhau và khả năng biểu diễn chính xác trong kiểu đích.
+Type validation verifies that incoming data matches the types and type structure specified by the receiving point's contract. It includes scalar value types, element types in collections, nested object structures, and exact representability in the target type.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu không chỉ là tránh một `ClassCastException`. Mục tiêu là bảo đảm dữ liệu không đáng tin được diễn giải nhất quán trước khi tham gia quyết định cấp quyền, tính tiền, chọn tài nguyên hoặc thay đổi trạng thái.
+In security requirements design, the goal is not merely avoiding a `ClassCastException`. The goal is ensuring untrusted data is interpreted consistently before participating in authorization decisions, billing calculations, resource selection, or state changes.
 
-Một yêu cầu có thể kiểm chứng cần nêu rõ:
+A verifiable requirement should state clearly:
 
-- Kiểu nào được chấp nhận trên giao thức và kiểu nào được dùng trong ứng dụng.
-- Field bắt buộc hay tùy chọn; thiếu field và giá trị `null` có ý nghĩa gì.
-- Có cho phép chuyển đổi kiểu hay không, và chuyển đổi nào được coi là hợp lệ.
-- Khi số vượt khả năng biểu diễn, có phần lẻ hoặc có dạng không được hỗ trợ thì xử lý thế nào.
-- Dữ liệu lồng nhau được kiểm tra đến đâu, với giới hạn tài nguyên nào.
-- Lỗi được trả về trước thao tác nghiệp vụ nào, và bằng chứng nào chứng minh điều đó.
+- Which types are accepted on the protocol and which types are used inside the application.
+- Whether fields are required or optional; what missing fields and `null` values mean.
+- Whether type conversions are permitted, and which conversions count as valid.
+- How numbers exceeding representability, containing fractions, or using unsupported forms are handled.
+- How deeply nested data is checked, and under which resource limits.
+- Before which business operation errors are returned, and what evidence proves it.
 
-Type validation là một lớp kiểm soát đầu vào. Nó cần phối hợp với kiểm tra định dạng, miền giá trị, quy tắc nghiệp vụ và phân quyền; không thay thế các lớp đó.
+Type validation is one layer of input control. It must work alongside format checks, value domains, business rules, and authorization; it does not replace those layers.
 
-## 2. Phân biệt các câu hỏi dễ bị gọi chung là “validate”
+## 2. Distinguishing questions often lumped together as "validate"
 
-Giả sử một API tạo đơn hàng nhận:
+Suppose an order creation API receives:
 
 ```json
 {
@@ -32,63 +32,63 @@ Giả sử một API tạo đơn hàng nhận:
 }
 ```
 
-Các lớp kiểm tra trả lời những câu hỏi khác nhau:
+Different validation layers answer different questions:
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ bị từ chối |
+| Validation layer | Question | Rejected examples |
 |---|---|---|
-| Cú pháp | Thông điệp có phân tích được theo giao thức không? | JSON thiếu dấu ngoặc hoặc dấu phân cách |
-| Kiểu và cấu trúc kiểu | Giá trị có đúng loại mà hợp đồng yêu cầu không? | `quantity` là `"2"`, `giftWrap` là `1`, `labels` chứa object |
-| Khả năng biểu diễn | Giá trị có được chuyển sang kiểu đích mà không mất thông tin không? | Số nguyên vượt giới hạn `int` |
-| Định dạng | Chuỗi đúng ngữ pháp của loại dữ liệu nghiệp vụ không? | `productId` chứa ký tự ngoài định dạng đã quy định |
-| Miền giá trị | Giá trị nằm trong giới hạn được phép không? | `quantity` bằng `-1` hoặc vượt số lượng tối đa |
-| Quy tắc nghiệp vụ | Giá trị hợp lệ trong trạng thái hiện tại không? | Sản phẩm đã ngừng bán hoặc không đủ tồn kho |
-| Phân quyền | Chủ thể được phép thao tác với tài nguyên đó không? | Người dùng sửa đơn hàng thuộc tài khoản khác |
+| Syntax | Can the message be parsed per protocol? | JSON missing a brace or delimiter |
+| Type and type structure | Does the value match the type required by contract? | `quantity` is `"2"`, `giftWrap` is `1`, `labels` contains an object |
+| Representability | Can the value convert to the target type without data loss? | Integer exceeds `int` bounds |
+| Format | Does the string follow the business data type's grammar? | `productId` contains characters outside defined format |
+| Value domain | Is the value within permitted bounds? | `quantity` is `-1` or exceeds maximum quantity |
+| Business rules | Is the value valid in the current state? | Product discontinued or insufficient stock |
+| Authorization | Is the subject allowed to act on that resource? | User modifying an order belonging to another account |
 
-Số `-1` có thể đúng kiểu số nguyên nhưng sai miền nghiệp vụ. Chuỗi `"order-123"` có thể đúng kiểu và định dạng nhưng trỏ đến tài nguyên người gọi không được phép truy cập. Không nên dùng một nhãn “input valid” để che mất các điều kiện độc lập này.
+The number `-1` can have a valid integer type while violating the business domain. The string `"order-123"` can have a valid type and format while pointing to a resource the caller is not authorized to access. A single "input valid" label should not obscure these independent conditions.
 
-Với ngày giờ, giao thức JSON thường mang dữ liệu dưới dạng chuỗi; việc biến chuỗi đó thành một kiểu thời gian cần thêm hợp đồng định dạng, múi giờ và tính hợp lệ. Chỉ kiểm tra `instanceof String` chưa chứng minh đó là ngày giờ hợp lệ.
+For dates and times, JSON protocols typically carry data as strings; turning such a string into a temporal type requires additional contracts for format, timezone, and calendar validity. Checking `instanceof String` alone does not prove it is a valid date or time.
 
-## 3. Ranh giới tin cậy và nơi phải thực thi
+## 3. Trust boundaries and where enforcement must happen
 
-Kiểu được khai báo trong JavaScript, TypeScript, Java hoặc tài liệu API không tự chứng minh dữ liệu từ bên ngoài tuân theo khai báo đó. Một người gọi có thể bỏ qua giao diện và gửi trực tiếp request tùy ý.
+Types declared in JavaScript, TypeScript, Java, or API docs do not themselves prove external data follows those declarations. A caller can bypass the UI and send arbitrary requests directly.
 
-Kiểm tra ở phía trình duyệt có ích cho trải nghiệm, nhưng điểm tiếp nhận phía server vẫn phải thực thi hợp đồng. Quy tắc này áp dụng cả cho dữ liệu từ message broker, file import, webhook và lời gọi giữa các dịch vụ. “Đến từ service nội bộ” chỉ là một thuộc tính của luồng dữ liệu, không phải bằng chứng rằng kiểu luôn đúng.
+Browser-side checks improve user experience, yet the server receiving point must still enforce the contract. This rule applies equally to data from message brokers, file imports, webhooks, and inter-service calls. "Coming from an internal service" is merely an attribute of the data flow, not proof that types are always correct.
 
-Luồng xử lý phù hợp có thể mô tả như sau:
+A suitable processing flow can be described as:
 
 ```mermaid
 flowchart LR
-    U[Dữ liệu chưa tin cậy] --> P[Giới hạn và phân tích giao thức]
-    P --> T[Kiểm tra kiểu và cấu trúc]
-    T --> V[Kiểm tra định dạng và miền giá trị]
-    V --> A[Kiểm tra quyền và điều kiện nghiệp vụ]
-    A --> E[Thực hiện thao tác]
-    P -->|Lỗi| R[Từ chối có kiểm soát]
-    T -->|Lỗi| R
-    V -->|Lỗi| R
-    A -->|Lỗi| R
+    U[Untrusted data] --> P[Enforce limits and parse protocol]
+    P --> T[Check types and structure]
+    T --> V[Check format and value domain]
+    V --> A[Check permissions and business conditions]
+    A --> E[Execute operation]
+    P -->|Error| R[Controlled rejection]
+    T -->|Error| R
+    V -->|Error| R
+    A -->|Error| R
 ```
 
-Sơ đồ thể hiện các trách nhiệm kiểm soát; thứ tự thực tế có thể cần điều chỉnh. Chẳng hạn, xác thực người gọi và áp dụng hạn mức request có thể diễn ra trước khi đọc toàn bộ body. Điều kiện cốt lõi là dữ liệu chưa đạt các kiểm tra cần thiết không được tạo tác động nghiệp vụ.
+The diagram illustrates control responsibilities; actual ordering may need adjustment. For instance, caller authentication and request quotas may happen before reading the entire body. The core condition is that data failing required checks must not produce business effects.
 
-Không cần ép mọi lớp kiểm tra vào cùng một hàm. Tuy nhiên, phải xác định lớp nào sở hữu mỗi điều kiện và chứng minh không có đường gọi đi vòng qua nó.
+Not every validation layer needs to be crammed into the same function. However, identify which layer owns each condition and prove no call path bypasses it.
 
-## 4. Đặc tả kiểu trên giao thức trước khi chọn kiểu Java
+## 4. Specifying protocol types before choosing Java types
 
-Một bảng hợp đồng rõ ràng giúp tránh việc thư viện binding tự quyết định thay cho đội thiết kế:
+A clear contract table avoids letting the binding library make decisions on behalf of the design team:
 
-| Field | Kiểu trên JSON | Kiểu đích minh họa | Quy tắc thiếu và `null` | Chính sách chuyển đổi |
+| Field | JSON type | Illustrative target type | Missing and `null` rules | Conversion policy |
 |---|---|---|---|---|
-| `productId` | String | `String` hoặc value object | Bắt buộc; không nhận `null` | Không chuyển number thành string |
-| `quantity` | Number có giá trị nguyên | `int` | Bắt buộc; không nhận `null` | Chuyển chính xác, không cắt phần lẻ hoặc làm tròn |
-| `giftWrap` | Boolean | `boolean` | Tùy chọn; thiếu nghĩa là `false`; `null` bị từ chối | Không nhận `0`, `1`, `"true"`, `"false"` |
-| `labels` | Array của string | `List<String>` | Tùy chọn; thiếu nghĩa là danh sách rỗng; `null` bị từ chối | Không biến một string thành mảng một phần tử |
+| `productId` | String | `String` or value object | Required; `null` rejected | Do not convert number to string |
+| `quantity` | Number with integer value | `int` | Required; `null` rejected | Exact conversion; no truncation or rounding |
+| `giftWrap` | Boolean | `boolean` | Optional; missing means `false`; `null` rejected | Reject `0`, `1`, `"true"`, `"false"` |
+| `labels` | Array of strings | `List<String>` | Optional; missing means empty list; `null` rejected | Do not wrap a single string into a one-element array |
 
-Bảng này là một lựa chọn minh họa của endpoint, không phải quy tắc bắt buộc cho mọi API. Một API khác có thể cho phép `null`, dùng số dưới dạng chuỗi hoặc chấp nhận một số cách chuyển đổi để tương thích. Điều quan trọng là hành vi được đặc tả, giới hạn và kiểm thử, thay vì phụ thuộc vào mặc định không được ghi nhận.
+This table is an illustrative endpoint choice, not a mandatory rule for every API. Another API might allow `null`, carry numbers as strings, or permit certain conversions for compatibility. What matters is that behavior is specified, bounded, and tested rather than relying on undocumented defaults.
 
-### 4.1. Thiếu field không giống `null`
+### 4.1. Missing field is not the same as `null`
 
-Hai request sau không nhất thiết có cùng ý nghĩa:
+These two requests do not necessarily mean the same thing:
 
 ```json
 {}
@@ -98,117 +98,117 @@ Hai request sau không nhất thiết có cùng ý nghĩa:
 {"giftWrap": null}
 ```
 
-Trong hợp đồng minh họa, request thứ nhất được áp dụng mặc định `false` cho `giftWrap`; request thứ hai bị từ chối. Một API cập nhật từng phần còn có thể phân biệt “giữ nguyên giá trị” với “xóa giá trị”. Nếu binding làm cả hai thành `null`, thông tin phân biệt đã bị mất.
+In the illustrative contract, the first request receives the default `false` for `giftWrap`; the second request is rejected. A partial-update API may further distinguish "keep existing value" from "clear value." If binding turns both into `null`, that distinction is lost.
 
-Khi dùng kiểu nguyên thủy như `int` hoặc `boolean` trong một DTO, cần kiểm chứng cách binder xử lý field thiếu và `null`. Việc đối tượng Java đã có giá trị `0` hoặc `false` không tự chứng minh người gọi đã gửi đúng field. Có thể cần theo dõi sự hiện diện hoặc dùng mô hình đầu vào phù hợp trước khi tạo đối tượng nghiệp vụ.
+When using primitives like `int` or `boolean` in a DTO, verify how the binder handles missing fields and `null`. A Java object having `0` or `false` does not prove the caller sent the field. Presence tracking or an appropriate input model may be needed before constructing business objects.
 
-### 4.2. Field không biết và field trùng tên
+### 4.2. Unknown fields and duplicate field names
 
-Hợp đồng cần quyết định có chấp nhận field không được khai báo hay không. Nếu chấp nhận để tương thích, không được tự động bind field đó vào thuộc tính nhạy cảm hoặc sử dụng nó ở một lớp khác mà không có kiểm soát.
+The contract must decide whether to accept undeclared fields. If accepted for compatibility, do not automatically bind them into sensitive properties or use them in another layer without control.
 
-Field trùng tên trong cùng object cần được xử lý theo chính sách rõ ràng tại lớp parser. Một parser lấy giá trị đầu và một parser lấy giá trị cuối có thể hiểu cùng request khác nhau. Nếu dữ liệu đã được đưa vào `Map`, dấu vết field trùng có thể đã mất; validator chạy sau đó không thể suy lại thông điệp ban đầu.
+Duplicate field names within the same object must be handled by an explicit policy at the parser layer. A parser taking the first value and another taking the last value can interpret the same request differently. Once data has been put into a `Map`, traces of duplicate fields may already be gone; validators running afterward cannot reconstruct the original message.
 
-Đối với API cần diễn giải duy nhất, từ chối field trùng ngay khi phân tích là một lựa chọn dễ kiểm chứng. Đây là yêu cầu bổ trợ cho tính nhất quán của hợp đồng, không phải điều mà một phép ép kiểu Java tự giải quyết.
+For APIs requiring unambiguous interpretation, rejecting duplicate fields right during parsing is a verifiable choice. This is a supporting requirement for contract consistency, not something a Java cast solves on its own.
 
-## 5. Chính sách chuyển đổi: tránh thuận tiện nhưng mơ hồ
+## 5. Conversion policy: avoid convenient ambiguity
 
-Nhiều framework hỗ trợ chuyển đổi tự động. Một số hành vi có ích cho form hoặc query parameter, nhưng có thể gây bất ngờ nếu áp dụng ngầm cho JSON.
+Many frameworks support automatic conversions. Certain behaviors are useful for forms or query parameters, yet can cause surprises if applied implicitly to JSON.
 
-| Đầu vào | Kiểu yêu cầu | Hành vi trong hợp đồng nghiêm ngặt minh họa |
+| Input | Required type | Behavior in the illustrative strict contract |
 |---|---|---|
-| `"2"` | Number có giá trị nguyên | Từ chối vì kiểu JSON là string |
-| `2.5` | Number có giá trị nguyên | Từ chối vì không thể chuyển chính xác thành số nguyên |
-| `2.0` | Number có giá trị nguyên | Chấp nhận nếu hợp đồng dựa trên giá trị nguyên |
-| `2e0` | Number có giá trị nguyên | Chấp nhận theo cùng chính sách giá trị nguyên |
-| `true` | Number | Từ chối, không đổi thành `1` |
-| `"false"` | Boolean | Từ chối, không tự phân tích chuỗi |
-| `"fragile"` | Array của string | Từ chối, không tự bọc thành mảng |
-| `["fragile", 7]` | Array của string | Từ chối toàn bộ đầu vào, không bỏ riêng phần tử lỗi |
+| `"2"` | Number with integer value | Reject because JSON type is string |
+| `2.5` | Number with integer value | Reject because cannot convert losslessly to integer |
+| `2.0` | Number with integer value | Accept if contract is based on integer value |
+| `2e0` | Number with integer value | Accept under the same integer-value policy |
+| `true` | Number | Reject, do not turn into `1` |
+| `"false"` | Boolean | Reject, do not auto-parse string |
+| `"fragile"` | Array of strings | Reject, do not auto-wrap into array |
+| `["fragile", 7]` | Array of strings | Reject entire input, do not drop only the bad element |
 
-Điểm cần đặc tả riêng là **giá trị số** và **cách viết số**. Nếu endpoint yêu cầu giá trị nguyên, `2.0` và `2e0` có thể được chấp nhận vì đều biểu diễn số nguyên. Nếu nghiệp vụ yêu cầu dạng chữ số không có dấu thập phân hoặc số mũ, cần quy tắc về biểu diễn và một parser còn giữ được thông tin đó. Sau khi chỉ giữ giá trị số, có thể không còn đủ thông tin để kiểm tra cách viết ban đầu.
+A detail to specify separately is **numeric value** versus **numeric notation**. If the endpoint requires an integer value, `2.0` and `2e0` may be accepted since both represent an integer. If business logic requires digit-only notation without decimal point or exponent, a representation rule and a parser preserving that detail are needed. Once only the numeric value is retained, enough information may no longer remain to check the original notation.
 
-Không được quảng cáo “chỉ nhận kiểu chính xác” rồi vẫn để cấu hình binder chấp nhận các biến thể ở bảng trên. Tiêu chí phải đi cùng cấu hình và phiên bản triển khai được kiểm chứng.
+Do not advertise "strictly typed" while leaving binder settings that accept the variants in the table above. Criteria must align with verified configuration and deployment versions.
 
-### 5.1. Không thay lỗi bằng một giá trị có vẻ hợp lệ
+### 5.1. Do not replace errors with plausible-looking values
 
-Các cách xử lý sau dễ tạo dữ liệu sai:
+The following habits easily create corrupt data:
 
-- Parse số lỗi thì dùng `0`.
-- Boolean không hiểu thì dùng `false`.
-- Phần tử sai kiểu thì bỏ qua và xử lý phần còn lại.
-- Giá trị quá lớn thì ép về kiểu nhỏ hơn hoặc ghim về giới hạn tối đa.
-- Chuỗi không hợp lệ thì tự đổi thành một enum mặc định có quyền thực thi.
+- Number parse fails, so default to `0`.
+- Unrecognized boolean, so default to `false`.
+- Wrongly typed element, so skip it and process the rest.
+- Oversized value, so narrow to a smaller type or clamp to max limit.
+- Invalid string, so map to a default enum that holds execution privileges.
 
-Nếu nghiệp vụ thực sự cần giá trị mặc định, điều kiện áp dụng phải được ghi rõ. Mặc định cho field tùy chọn bị thiếu không đồng nghĩa mặc định cho field đã được gửi nhưng sai kiểu.
+If the business truly needs a default value, specify the conditions under which it applies. A default for an omitted optional field does not mean a default for a field that was sent with the wrong type.
 
-## 6. Số học: đúng loại “number” vẫn có thể mất dữ liệu
+## 6. Numerics: the right "number" type can still lose data
 
-### 6.1. Kiểm tra phần lẻ và tràn số độc lập
+### 6.1. Check fractional parts and overflow independently
 
-Một JSON number có thể vượt miền biểu diễn của `int` hoặc `long` trong Java. Việc gọi một phép chuyển đổi làm mất thông tin rồi mới kiểm tra không thể khôi phục giá trị ban đầu.
+A JSON number can exceed the representable range of Java `int` or `long`. Calling a lossy conversion before checking cannot recover the original value.
 
-Yêu cầu nên nêu:
+A requirement should state:
 
-> Số phải được chuyển sang kiểu đích bằng phép chuyển đổi chính xác; giá trị có phần lẻ không được phép hoặc nằm ngoài miền biểu diễn phải bị từ chối trước khi sử dụng trong nghiệp vụ.
+> Numbers must be converted to the target type using an exact conversion; values with disallowed fractional parts or outside the representable range must be rejected before use in business logic.
 
-Trong Java, khi dữ liệu còn được biểu diễn bằng `BigDecimal`, các phương thức như `intValueExact()` hoặc `longValueExact()` phù hợp với yêu cầu chuyển đổi chính xác. Các phương thức không có hậu tố `Exact` có thể làm mất thông tin; không nên dùng chúng để chứng minh đầu vào nằm trong miền kiểu đích.
+In Java, while data is still represented as `BigDecimal`, methods such as `intValueExact()` or `longValueExact()` match exact conversion requirements. Methods without the `Exact` suffix can lose information; do not rely on them to prove input falls within the target type's range.
 
-Sau bước này vẫn cần kiểm tra miền nghiệp vụ. Một số vừa với `int` chưa chắc là số lượng hợp lệ của đơn hàng.
+After this step, business domain checks are still needed. A number that fits in an `int` is not necessarily a valid order quantity.
 
-### 6.2. Không để mất chính xác trước validator
+### 6.2. Do not lose precision before the validator
 
-Nếu parser đã biến một số thập phân thành `double` với sai số, validator chạy sau đó không thể khôi phục biểu diễn chính xác ban đầu. Nếu trình duyệt đã làm tròn một số nguyên lớn trước khi gửi request, server chỉ nhìn thấy giá trị đã gửi, không biết ý định ban đầu của người dùng.
+If the parser already turned a decimal number into a `double` with rounding error, a validator running afterward cannot recover the original exact representation. If the browser rounded a large integer before sending the request, the server sees only the value sent, unaware of the user's original intent.
 
-Với định danh dài, số tài khoản hoặc mã có số `0` ở đầu, kiểu string thường phù hợp hơn number: chúng là định danh chứ không phải đại lượng cần tính toán. Với tiền, cần đặc tả đơn vị và biểu diễn thập phân hoặc số nguyên đơn vị nhỏ nhất, thay vì chọn kiểu chỉ vì nó dễ bind.
+For long identifiers, account numbers, or codes with leading zeros, strings are usually more suitable than numbers: they are identifiers, not quantities for arithmetic. For money, specify unit and decimal representation or integer minor units rather than choosing a type merely because it binds easily.
 
-Một yêu cầu như “ID phải là `long`” còn thiếu nếu phía gửi dùng kiểu số không biểu diễn chính xác mọi giá trị `long`. Hợp đồng cần nhất quán trên cả hai phía và các thành phần trung gian.
+A requirement like "ID must be `long`" is incomplete if the sender uses a numeric type that cannot accurately represent all `long` values. The contract must remain consistent on both sides and across intermediaries.
 
-### 6.3. Giới hạn tài nguyên của chính con số
+### 6.3. Resource limits on numbers themselves
 
-Chọn `BigDecimal` hoặc `BigInteger` không có nghĩa được nhận một chuỗi số dài tùy ý. Parser và validator vẫn cần giới hạn kích thước body, độ dài token số, độ sâu cấu trúc và thời gian xử lý theo khả năng nền tảng.
+Choosing `BigDecimal` or `BigInteger` does not mean accepting an arbitrarily long digit string. Parsers and validators still need limits on body size, number token length, structure depth, and processing time suited to platform capacity.
 
-Giới hạn biểu diễn của kiểu đích và giới hạn tài nguyên là hai điều kiện khác nhau. Không nên đợi cấp phát hoặc tính toán rất lớn rồi mới kết luận số không vừa với `int`.
+Target-type representability limits and resource limits are two distinct conditions. Do not wait for huge allocations or computations before concluding a number does not fit in an `int`.
 
-## 7. Tập hợp, đối tượng lồng và kiểu đa hình
+## 7. Collections, nested objects, and polymorphic types
 
-### 7.1. Kiểm tra từng phần tử
+### 7.1. Validate every element
 
-Biết một giá trị là `List<?>` chỉ chứng minh đó là danh sách trong mô hình đã parse. Nó chưa chứng minh tất cả phần tử là string, chưa chứng minh phần tử không phải `null` và chưa chứng minh độ dài phù hợp.
+Knowing a value is a `List<?>` proves only that it is a list in the parsed model. It does not prove every element is a string, that elements are non-null, or that lengths are valid.
 
-Với JSON:
+With JSON:
 
 ```json
 {"labels": ["fragile", null, {"name": "gift"}]}
 ```
 
-Hợp đồng `array<string>` không cho phép `null` hoặc object nếu không khai báo ngoại lệ. Cần báo lỗi ở vị trí có ý nghĩa như `labels[1]`, đồng thời bảo đảm không xử lý trước phần tử hợp lệ rồi mới dừng giữa chừng.
+An `array<string>` contract does not permit `null` or objects unless exceptions are declared. Report errors at meaningful paths like `labels[1]`, while ensuring valid elements are not processed before stopping mid-way.
 
-Java generics hỗ trợ kiểm tra ở thời điểm biên dịch, nhưng một phép cast không kiểm tra như `(List<String>) raw` không xác minh kiểu của từng phần tử tại runtime. Validator ở biên phải kiểm tra cấu trúc thực tế hoặc dùng cơ chế binding đã được cấu hình và kiểm chứng tương đương.
+Java generics aid compile-time checking, yet an unchecked cast such as `(List<String>) raw` does not verify individual element types at runtime. Boundary validators must inspect the actual structure or use an equivalently configured and verified binding mechanism.
 
-### 7.2. Xác định giới hạn cho cấu trúc lồng
+### 7.2. Define limits for nested structures
 
-Hợp đồng nên nêu các giới hạn liên quan: số phần tử, số thuộc tính, độ sâu lồng, chiều dài chuỗi và tổng kích thước request. Đơn vị phải rõ ràng; byte trên đường truyền, số đơn vị UTF-16 trong Java và số ký tự người dùng nhìn thấy không phải cùng một thước đo.
+The contract should state relevant bounds: element count, property count, nesting depth, string length, and total request size. Units must be clear; wire bytes, Java UTF-16 code units, and user-perceived characters are not the same metric.
 
-Không tự giả định parser đã có giới hạn phù hợp. Đội thiết kế cần xác định giới hạn được thực thi ở gateway, parser hay validator, và điều gì xảy ra khi một lớp bị bỏ qua trong một luồng nhập khác.
+Do not assume the parser already has suitable limits. The design team must identify whether limits are enforced at the gateway, parser, or validator, and what happens if one layer is bypassed in another ingestion path.
 
-### 7.3. Không cho đầu vào chọn tùy ý lớp thực thi
+### 7.3. Do not let input select arbitrary implementation classes
 
-Một số giao thức dùng discriminator như `"kind": "card"` để chọn một nhánh schema. Cách này cần tập giá trị và ánh xạ kiểu được cho phép rõ ràng.
+Some protocols use a discriminator such as `"kind": "card"` to select a schema branch. This approach needs an explicit set of allowed values and type mappings.
 
-Không nên để field do người dùng gửi chỉ định tùy ý tên lớp Java rồi yêu cầu thư viện khởi tạo lớp đó. Một yêu cầu phù hợp là chỉ cho phép những biến thể nghiệp vụ đã khai báo và từ chối discriminator không biết. Mỗi biến thể vẫn phải được kiểm tra field, kiểu và quyền tương ứng.
+Do not let a user-supplied field specify an arbitrary Java class name and ask a library to instantiate that class. An appropriate requirement allows only declared business variants and rejects unknown discriminators. Each variant must still undergo corresponding field, type, and authorization checks.
 
-Type validation không làm cho mọi cơ chế deserialize object trở nên an toàn. Lựa chọn định dạng, cấu hình deserialization và danh sách kiểu được phép là những quyết định thiết kế cần kiểm soát riêng.
+Type validation does not make every object deserialization mechanism safe. Format selection, deserialization settings, and allowed type lists are design decisions requiring separate control.
 
-## 8. Ví dụ Java: tạo đối tượng có kiểu sau khi kiểm tra tại biên
+## 8. Java example: constructing typed objects after boundary validation
 
-Ví dụ sau dùng Java 17, không phụ thuộc framework. Nó nhận một cây dữ liệu đã parse và tạo một đối tượng đầu vào có kiểu. Hợp đồng của **parser phía trước** là:
+The following example uses Java 17 without framework dependencies. It takes a parsed data tree and creates a typed input object. The contract of the **upstream parser** is:
 
-- JSON object được biểu diễn bằng `Map<?, ?>`, array bằng `List<?>`.
-- JSON number được giữ bằng `BigDecimal`, không đi qua `double`.
-- Giới hạn kích thước, độ sâu và độ dài token đã được áp dụng khi parse.
-- Field trùng tên bị từ chối trước khi tạo `Map`.
+- JSON objects are represented by `Map<?, ?>`, arrays by `List<?>`.
+- JSON numbers are preserved as `BigDecimal`, without going through `double`.
+- Size, depth, and token-length limits were already enforced during parsing.
+- Duplicate field names were rejected before creating the `Map`.
 
-Các giả định này phải được cấu hình và kiểm chứng khi tích hợp parser thực tế; lớp bên dưới không tự thực hiện việc parse JSON.
+These assumptions must be configured and verified when integrating a real parser; the class below does not parse JSON itself.
 
 ```java
 import java.math.BigDecimal;
@@ -241,7 +241,7 @@ public final class OrderInputTypes {
 
         for (Object key : object.keySet()) {
             if (!(key instanceof String name) || !FIELDS.contains(name)) {
-                // Không đưa tên field tùy ý của người gọi vào message.
+                // Do not include arbitrary caller field names in the message.
                 throw error("$", "declared fields only");
             }
         }
@@ -308,70 +308,70 @@ public final class OrderInputTypes {
 }
 ```
 
-Giới hạn 8 nhãn là quyết định minh họa của endpoint. Khi áp dụng, cần bổ sung giới hạn chiều dài chuỗi và các điều kiện nghiệp vụ ở lớp sở hữu phù hợp, không coi ví dụ là bộ kiểm soát hoàn chỉnh cho ứng dụng sản xuất.
+The limit of 8 labels is an illustrative endpoint decision. In practice, add string length limits and business rules in the owning layer rather than treating this example as a complete production control suite.
 
-Một số điểm cần hiểu đúng:
+Key points to understand accurately:
 
-- `read` từ chối root là array, string, number hoặc `null`.
-- `productId` và `quantity` bắt buộc. Thiếu hoặc `null` đều không thỏa điều kiện, dù ví dụ gộp chúng trong cùng mã lỗi.
-- `giftWrap` thiếu được mặc định; `giftWrap: null` không được mặc định.
-- `quantity: "2"` bị từ chối; `quantity: 2.5` không được cắt thành `2`.
-- `quantity: 2.0` có thể chuyển chính xác thành `2`, phù hợp với hợp đồng theo giá trị nguyên đã chọn.
-- Mỗi phần tử của `labels` đều được kiểm tra; không có unchecked cast sang `List<String>`.
-- Hàm không gọi database, gửi message hoặc thực hiện một phần đơn hàng trước khi xác nhận cấu trúc.
+- `read` rejects roots that are arrays, strings, numbers, or `null`.
+- `productId` and `quantity` are required. Missing or `null` fails the check, even though the example shares the same error code.
+- Missing `giftWrap` defaults; `giftWrap: null` does not default.
+- `quantity: "2"` is rejected; `quantity: 2.5` is not truncated to `2`.
+- `quantity: 2.0` converts losslessly to `2`, matching the chosen integer-value contract.
+- Every element of `labels` is checked; there is no unchecked cast to `List<String>`.
+- The method does not call the database, send messages, or process a partial order before confirming structure.
 
-Một giá trị `quantity` âm vẫn có thể vượt qua lớp kiểm tra kiểu này. Lớp kiểm tra miền phải từ chối nó trước khi thực hiện nghiệp vụ. Tương tự, string rỗng có đúng kiểu string nhưng có thể không phải `productId` hợp lệ.
+A negative `quantity` can still pass this type-checking layer. The domain-checking layer must reject it before business execution. Similarly, an empty string has a valid string type yet may not be a valid `productId`.
 
-Record trong ví dụ phù hợp cho dữ liệu minh họa không chứa secret. Không dùng việc in toàn bộ DTO như cách debug mặc định, vì một endpoint khác có thể mang credential hoặc dữ liệu nhạy cảm; thiết kế log phải có chính sách độc lập.
+The record in the example is appropriate for illustrative non-secret data. Do not make printing full DTOs a default debugging habit, since other endpoints may carry credentials or sensitive data; log design must follow an independent policy.
 
-## 9. Chuyển nội dung thành yêu cầu bảo mật có thể nghiệm thu
+## 9. Translating content into sign-off-ready security requirements
 
-| Mã | Yêu cầu minh họa | Cách xác minh |
+| Code | Illustrative requirement | Verification method |
 |---|---|---|
-| TYPE-01 | Mỗi điểm tiếp nhận có schema kiểu, sự hiện diện và chính sách `null` cho toàn bộ field được xử lý | Đối chiếu hợp đồng với các luồng request, message và import trong phạm vi |
-| TYPE-02 | Kiểu được kiểm tra ở phía xử lý đáng tin; không phụ thuộc kiểm tra của client | Gửi trực tiếp dữ liệu sai kiểu, bỏ qua giao diện |
-| TYPE-03 | Chỉ cho phép các chuyển đổi được liệt kê; không tự làm tròn, cắt phần lẻ hoặc dùng mặc định khi lỗi | Kiểm tra ma trận đầu vào và cấu hình binding |
-| TYPE-04 | Chuyển số sang kiểu đích phải chính xác và kiểm tra giới hạn biểu diễn | Thử phần lẻ, giới hạn kiểu và giá trị vượt giới hạn |
-| TYPE-05 | Mọi phần tử và nhánh đối tượng lồng đều được kiểm tra theo schema, kèm giới hạn tài nguyên | Thử mảng hỗn hợp, `null` lồng, cấu trúc sâu và kích thước vượt hạn mức |
-| TYPE-06 | Các lớp diễn giải cùng dữ liệu phải thống nhất quy tắc field trùng, kiểu số và discriminator | Kiểm tra tích hợp qua gateway, parser và service liên quan |
-| TYPE-07 | Lỗi kiểu không tạo tác động nghiệp vụ; lỗi trả về không chứa payload thô hoặc thông tin nội bộ không cần thiết | Theo dõi side effect và đầu ra lỗi trong kịch bản thất bại |
-| TYPE-08 | Thay đổi schema hoặc cấu hình chuyển đổi phải được kiểm tra tương thích và cập nhật bằng chứng | Rà soát thay đổi và thực thi lại các kịch bản liên quan |
+| TYPE-01 | Every receiving point has a type, presence, and `null` schema for all processed fields | Reconcile contract against in-scope request, message, and import flows |
+| TYPE-02 | Types are enforced on the trusted processing side; do not rely on client checks | Send wrongly typed data directly, bypassing the UI |
+| TYPE-03 | Permit listed conversions only; never auto-round, truncate fractions, or default on error | Test input matrix and binding configuration |
+| TYPE-04 | Numeric conversions to target types must be exact and check representability limits | Test fractions, type bounds, and out-of-bounds values |
+| TYPE-05 | All elements and nested object branches are checked per schema, with resource bounds | Test mixed arrays, nested `null`, deep structures, and over-limit sizes |
+| TYPE-06 | Layers interpreting the same data agree on duplicate fields, numeric types, and discriminators | Integration tests across gateway, parser, and relevant services |
+| TYPE-07 | Type errors produce no business side effects; returned errors omit raw payloads and unneeded internals | Monitor side effects and error output in failure scenarios |
+| TYPE-08 | Schema or conversion configuration changes undergo compatibility checks and evidence updates | Review changes and re-execute relevant scenarios |
 
-Các yêu cầu nên gắn với owner cụ thể. Đội API sở hữu hợp đồng; đội ứng dụng sở hữu điểm thực thi; đội nền tảng có thể sở hữu giới hạn ở gateway và parser dùng chung; đội kiểm thử sở hữu bằng chứng hành vi xuyên các lớp.
+Requirements should map to concrete owners. The API team owns the contract; the application team owns enforcement points; the platform team may own shared gateway and parser limits; the QA team owns cross-layer behavioral evidence.
 
-Nếu cùng một dữ liệu có nhiều đường nhập, phải kiểm kê đủ các đường đó. Việc endpoint HTTP đã chặn string thay number không chứng minh consumer xử lý message hoặc tác vụ import có cùng hành vi.
+If the same data has multiple ingestion paths, inventory all of them. An HTTP endpoint rejecting strings in place of numbers does not prove a message consumer or import job behaves the same way.
 
-## 10. Ma trận nghiệm thu cho endpoint minh họa
+## 10. Acceptance matrix for the illustrative endpoint
 
-Ma trận dưới đây là thiết kế kiểm thử cho dự án áp dụng, không phải tuyên bố rằng các kiểm thử đã được thực thi trong bài học.
+The matrix below is a test design for projects adopting this pattern, not a claim that tests have been executed in this lesson.
 
-| Dữ liệu hoặc điều kiện | Kết quả mong đợi của lớp kiểm tra kiểu |
+| Data or condition | Expected outcome of the type-checking layer |
 |---|---|
-| Root là `[]` hoặc `null` | Từ chối, vì root phải là object |
-| `quantity` thiếu hoặc `null` | Từ chối, không thay bằng `0` |
-| `quantity: "2"` | Từ chối string thay number |
-| `quantity: 2.5` | Từ chối vì chuyển sang số nguyên sẽ mất thông tin |
-| `quantity: 2.0` và `quantity: 2e0` | Chấp nhận theo hợp đồng giá trị nguyên |
-| `quantity` bằng giá trị lớn nhất của `int` | Đúng miền kiểu; lớp nghiệp vụ tiếp tục kiểm tra giới hạn số lượng |
-| `quantity` lớn hơn giá trị lớn nhất của `int` | Từ chối, không wrap, không cắt hoặc ghim giá trị |
-| `quantity: -1` | Đúng kiểu; phải bị lớp kiểm tra miền của endpoint từ chối |
-| `giftWrap` thiếu | Áp dụng mặc định `false` đã được khai báo |
-| `giftWrap: null`, `"false"` hoặc `0` | Từ chối theo chính sách kiểu và `null` |
-| `labels: "gift"` | Từ chối, không tự bọc thành array |
-| `labels: ["gift", 1]` hoặc `["gift", null]` | Từ chối, không bỏ riêng phần tử lỗi |
-| `labels` có nhiều hơn 8 phần tử | Từ chối theo giới hạn minh họa |
-| Một field không khai báo | Từ chối theo chính sách field của ví dụ |
-| Hai field `quantity` trong cùng object | Parser từ chối theo hợp đồng trước khi tạo `Map` |
+| Root is `[]` or `null` | Reject, because root must be an object |
+| `quantity` missing or `null` | Reject, do not substitute `0` |
+| `quantity: "2"` | Reject string instead of number |
+| `quantity: 2.5` | Reject because converting to integer loses information |
+| `quantity: 2.0` and `quantity: 2e0` | Accept per integer-value contract |
+| `quantity` equals max `int` value | Valid type domain; business layer checks quantity limits |
+| `quantity` exceeds max `int` value | Reject, do not wrap, truncate, or clamp |
+| `quantity: -1` | Valid type; must be rejected by endpoint's domain-checking layer |
+| `giftWrap` missing | Apply declared default `false` |
+| `giftWrap: null`, `"false"`, or `0` | Reject per type and `null` policy |
+| `labels: "gift"` | Reject, do not auto-wrap into array |
+| `labels: ["gift", 1]` or `["gift", null]` | Reject, do not drop only the bad element |
+| `labels` has more than 8 elements | Reject per illustrative limit |
+| An undeclared field | Reject per example field policy |
+| Two `quantity` fields in the same object | Parser rejects per contract before constructing `Map` |
 
-Ngoài ví dụ đơn lẻ, cần có kiểm tra quanh ranh giới: ngay dưới, đúng bằng và ngay trên giới hạn biểu diễn hoặc giới hạn tài nguyên. Với cấu trúc lồng, kiểm tra lỗi ở phần tử đầu, giữa và cuối giúp phát hiện hành vi chỉ kiểm tra một phần.
+Beyond isolated examples, test around boundaries: just below, exactly at, and just above representability or resource limits. For nested structures, testing errors at the first, middle, and last elements helps catch partial-checking behavior.
 
-Bằng chứng “request bị trả lỗi” chưa đủ cho TYPE-07. Cần quan sát không có bản ghi nghiệp vụ được tạo, không có sự kiện nghiệp vụ được phát và không có thao tác tính tiền phát sinh. Việc ghi một sự kiện từ chối an toàn để phục vụ vận hành có thể vẫn được phép nếu đó là hành vi đã thiết kế.
+Evidence that "the request returned an error" is insufficient for TYPE-07. Observe that no business record was created, no business event was emitted, and no billing action occurred. Recording a safe rejection event for operations may still be permitted if that is designed behavior.
 
-Đối với luồng xử lý theo lô, hợp đồng phải chọn rõ tính nguyên tử của toàn lô hay phản hồi kết quả theo từng phần tử. Không được tự suy rằng bỏ qua phần tử sai là an toàn. Nếu cho phép thành công một phần, cấu trúc phản hồi và giới hạn side effect phải được đặc tả riêng.
+For batch processing flows, the contract must choose clearly between whole-batch atomicity and per-item results. Never assume skipping bad elements is safe. If partial success is allowed, response structure and side-effect bounds must be specified separately.
 
-## 11. Phản hồi lỗi và khả năng quan sát
+## 11. Error responses and observability
 
-Một phản hồi có cấu trúc có thể là:
+A structured response may look like:
 
 ```json
 {
@@ -386,42 +386,42 @@ Một phản hồi có cấu trúc có thể là:
 }
 ```
 
-Phản hồi cho biết field và quy tắc bị vi phạm mà không lặp lại giá trị đầu vào. Đường dẫn field cũng cần được tạo có kiểm soát; nếu một giao thức cho phép tên key tùy ý, không đưa trực tiếp mọi key vào log hoặc thông báo lỗi mà không giới hạn.
+The response indicates the violated field and rule without repeating the input value. Field paths also need controlled construction; if a protocol permits arbitrary key names, do not emit arbitrary keys directly into logs or error messages without bounds.
 
-HTTP API cần thống nhất cách ánh xạ lỗi cú pháp, lỗi kiểu, lỗi miền và lỗi kích thước sang mã trạng thái trong hợp đồng. Không có một lựa chọn `400` hay `422` duy nhất phù hợp cho mọi API; điều cần nghiệm thu là hành vi nhất quán và có tài liệu. Lỗi phân quyền có chính sách phản hồi riêng, không nên bị gộp thành lỗi kiểu chỉ để đơn giản triển khai.
+HTTP APIs must standardize how syntax, type, range, and size errors map to status codes in the contract. No single `400` or `422` choice fits every API; what must pass sign-off is consistent, documented behavior. Authorization errors have their own response policy and should not be collapsed into type errors merely for implementation convenience.
 
-Log có thể ghi mã lỗi, route chuẩn hóa, loại nguồn vào và request ID theo chính sách dữ liệu. Không log toàn bộ body chỉ vì parse thất bại: request lỗi vẫn có thể chứa password, token hoặc dữ liệu cá nhân.
+Logs can record error codes, normalized routes, input source types, and request IDs per data policy. Do not log entire bodies just because parsing failed: failed requests can still contain passwords, tokens, or personal data.
 
-Số lỗi được trả và tổng kích thước phản hồi cần có giới hạn. Một request cố tình tạo hàng nghìn lỗi không nên khiến server cấp phát và trả một danh sách thông báo không giới hạn. Hệ thống có thể dừng ở lỗi đầu hoặc thu thập một số lỗi tối đa đã định nghĩa.
+Error count returned and total response size need bounds. A request deliberately producing thousands of errors should not force the server to allocate and return an unbounded list of messages. The system can stop at the first error or collect up to a defined maximum.
 
-## 12. Những ngộ nhận cần tránh khi rà soát thiết kế
+## 12. Misconceptions to avoid during design reviews
 
-| Ngộ nhận | Vấn đề | Yêu cầu cần làm rõ |
+| Misconception | Issue | Requirement to clarify |
 |---|---|---|
-| “DTO đã khai báo `int`, nên đầu vào chắc chắn đúng” | Binder có thể chuyển đổi hoặc dùng giá trị mặc định | Kiểu giao thức, chính sách chuyển đổi và sự hiện diện |
-| “Client có TypeScript nên không gửi sai kiểu” | Người gọi có thể bỏ qua client | Thực thi tại ranh giới phía server |
-| “Không lỗi parse nghĩa là dữ liệu hợp lệ” | JSON hợp lệ vẫn có thể sai schema hoặc miền | Tách cú pháp, kiểu, miền và nghiệp vụ |
-| “Ép `double` sang `int` là kiểm tra số nguyên” | Có thể mất phần lẻ hoặc thông tin trước khi kiểm tra | Chuyển đổi chính xác từ biểu diễn phù hợp |
-| “Cast sang `List<String>` là đủ” | Cast không kiểm tra từng phần tử | Kiểm tra toàn bộ cấu trúc phần tử |
-| “Đã kiểm tra kiểu thì không còn injection” | Chuỗi đúng kiểu vẫn có thể nguy hiểm ở sink | Tham số hóa truy vấn, encoding đầu ra và kiểm soát theo ngữ cảnh |
-| “Đúng ID là được truy cập” | Kiểu và định dạng không chứng minh quyền | Kiểm tra quyền với tài nguyên cụ thể |
-| “Service nội bộ luôn gửi đúng” | Lỗi phiên bản hoặc thành phần bị chiếm quyền vẫn có thể tạo dữ liệu sai | Kiểm tra theo hợp đồng ở từng biên cần thiết |
+| "The DTO declares `int`, so input is guaranteed right" | Binder may coerce or apply defaults | Protocol type, conversion policy, and presence |
+| "The client uses TypeScript so it won't send wrong types" | Callers can bypass the client | Enforce at server-side boundary |
+| "No parse errors means valid data" | Valid JSON can still violate schema or domain | Separate syntax, type, domain, and business rules |
+| "Casting `double` to `int` checks integers" | Can lose fractional parts or precision before checking | Exact conversion from an appropriate representation |
+| "Casting to `List<String>` is enough" | Casts do not check individual elements | Validate entire element structure |
+| "Type-checked means no injection" | Properly typed strings can still be dangerous at sinks | Parameterized queries, output encoding, and context controls |
+| "Valid ID means authorized access" | Type and format do not prove permissions | Authorize against the specific resource |
+| "Internal services always send valid data" | Version skew or compromised components can still send invalid data | Validate against contract at each necessary boundary |
 
-Type validation không phải lý do bỏ tham số hóa SQL, bỏ kiểm tra đường dẫn hoặc bỏ encoding khi hiển thị HTML. Mỗi biện pháp kiểm soát có mục tiêu riêng và phải được liên kết với rủi ro tương ứng.
+Type validation is not a reason to skip SQL parameterization, path checks, or HTML output encoding. Each control has its own objective and must be traced to the corresponding risk.
 
-## 13. Bài tập chuyển rủi ro thành yêu cầu
+## 13. Exercise: turning risk into requirements
 
-Một API hoàn tiền nhận `transactionId`, `amount` và `notifyCustomer`. Client đang gửi `transactionId` dưới dạng number, gateway ký request dựa trên body, còn ứng dụng tự chuyển `notifyCustomer: "false"` thành boolean. Một consumer khác đọc cùng thông điệp từ broker bằng một thư viện parse riêng.
+A refund API accepts `transactionId`, `amount`, and `notifyCustomer`. The client currently sends `transactionId` as a number, the gateway signs requests based on the body, and the application auto-converts `notifyCustomer: "false"` into a boolean. Another consumer reads the same message from a broker using a separate parsing library.
 
-Hãy xác định:
+Determine:
 
-1. Field nào là định danh, field nào là đại lượng và kiểu biểu diễn nào bảo toàn được ý nghĩa của nó.
-2. Các bên phải thống nhất gì về kiểu số, độ chính xác, giá trị thiếu và `null`.
-3. Chuyển đổi nào được phép, chuyển đổi nào phải bị từ chối.
-4. Cần kiểm tra những gì khi cùng dữ liệu đi qua HTTP và message broker.
-5. Điều kiện nào phải được kiểm tra ngoài kiểu trước khi thực hiện hoàn tiền.
-6. Bằng chứng nào cho thấy request sai kiểu không tạo ra một khoản hoàn tiền hoặc sự kiện nghiệp vụ tương ứng.
+1. Which fields are identifiers, which are quantities, and which representations preserve their meaning.
+2. What all parties must agree on regarding numeric types, precision, missing values, and `null`.
+3. Which conversions are allowed, and which must be rejected.
+4. What must be verified when the same data traverses both HTTP and the message broker.
+5. Which conditions beyond type must be checked before executing a refund.
+6. What evidence shows that a wrongly typed request does not produce a refund or corresponding business event.
 
-Kết quả nên là một bảng hợp đồng field, một tập yêu cầu có owner và một ma trận nghiệm thu. Câu trả lời “đổi DTO sang đúng kiểu” chưa giải quyết cách parser hiểu dữ liệu, độ chính xác đã mất ở phía gửi và sự khác nhau giữa các luồng nhập.
+The output should be a field contract table, a set of requirements with owners, and an acceptance matrix. Answering "change the DTO to the right type" does not address how parsers interpret data, precision lost on the sender side, or discrepancies across ingestion paths.
 
-Type validation có giá trị bảo mật khi nó tạo ra một cách diễn giải dữ liệu rõ ràng tại biên, giữ nguyên thông tin cần thiết và từ chối sai lệch trước tác động nghiệp vụ. Khai báo kiểu trong code là một phần triển khai; hợp đồng và bằng chứng thực thi mới cho thấy yêu cầu đã được đáp ứng.
+Type validation delivers security value when it establishes an unambiguous data interpretation at the boundary, preserves necessary information, and rejects deviations before business impact. Type declarations in code are one piece of implementation; contracts and enforcement evidence demonstrate the requirement has been met.

@@ -1,38 +1,38 @@
-# Header được bảo vệ và header không được bảo vệ trong JOSE
+# Protected and Unprotected Headers in JOSE
 
-## 1. Vì sao JOSE phân chia header?
+## 1. Why Does JOSE Split Headers?
 
-Trong JOSE (*JSON Object Signing and Encryption*), **JOSE Header** chứa các tham số mô tả cách một thông điệp được ký, xác minh, mã hóa, giải mã hoặc diễn giải. Ví dụ, **alg** cho biết thuật toán chữ ký/MAC hoặc thuật toán quản lý khóa; **enc** cho biết thuật toán mã hóa nội dung; **kid** hỗ trợ chọn khóa; **typ** và **cty** mô tả loại đối tượng hoặc nội dung.
+In JOSE (*JSON Object Signing and Encryption*), the **JOSE Header** contains parameters describing how a message is signed, verified, encrypted, decrypted, or interpreted. For example, **alg** indicates the signature/MAC algorithm or key management algorithm; **enc** indicates the content encryption algorithm; **kid** assists in key selection; **typ** and **cty** describe the object or content type.
 
-Trong module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, kiến thức này áp dụng cho các tiêu chuẩn JOSE/JWT nói chung: cách header được bảo vệ trong JWS và JWE, cách các serialization biểu diễn header và cách bên nhận xác minh chúng. Đây là kiến thức bảo mật ở mức giao thức, độc lập với một ngôn ngữ lập trình hay framework cụ thể.
+In module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, this knowledge applies to JOSE/JWT standards in general: how headers are protected in JWS and JWE, how serializations represent headers, and how recipients verify them. This is protocol-level security knowledge, independent of any specific programming language or framework.
 
-Không phải mọi tham số header đều có cùng yêu cầu bảo mật. Một số tham số quyết định trực tiếp cách xác minh hoặc giải mã, nên cần được ràng buộc với dữ liệu đã được bảo vệ tính toàn vẹn. Một số tham số khác chỉ mang thông tin bổ trợ và có thể được đặt ở vùng không được bảo vệ.
+Not every header parameter carries the same security requirement. Some parameters directly govern how verification or decryption operates and therefore must be bound to integrity-protected data. Other parameters carry only auxiliary metadata and can be placed in an unprotected area.
 
-JOSE vì vậy phân biệt:
+JOSE therefore distinguishes:
 
-- **Protected Header (header được bảo vệ):** tham số được đưa vào dữ liệu ký/MAC của JWS hoặc dữ liệu xác thực của JWE.
-- **Unprotected Header (header không được bảo vệ):** tham số được truyền kèm nhưng không nằm trong dữ liệu ký/MAC hoặc AAD bảo vệ nội dung.
+- **Protected Header:** parameters included in the JWS signing/MAC input or the JWE authenticated data.
+- **Unprotected Header:** parameters transmitted alongside the message that are not included in the signature/MAC input or content-protecting AAD.
 
-Sự phân chia này xuất hiện rõ trong các dạng JSON Serialization của JWS/JWE. Với Compact Serialization, toàn bộ JOSE Header là protected; không có vùng unprotected riêng.
+This split appears explicitly in the JSON Serialization forms of JWS/JWE. In Compact Serialization, the entire JOSE Header is protected; there is no separate unprotected region.
 
-Điểm cần ghi nhớ: **protected có nghĩa là được ràng buộc tính toàn vẹn bằng cơ chế mật mã, không có nghĩa là được giữ bí mật**. Header protected vẫn có thể được đọc bằng cách base64url-decode. Ngược lại, unprotected không có bảo đảm rằng giá trị được gửi đi còn nguyên vẹn.
+Key point to remember: **protected means cryptographically bound for integrity, not kept confidential**. A protected header can still be read by base64url decoding. Conversely, unprotected provides no guarantee that the transmitted value remains unmodified.
 
-## 2. Header được biểu diễn ở đâu?
+## 2. Where Are Headers Represented?
 
-JOSE hỗ trợ nhiều serialization. Vị trí của header phụ thuộc vào serialization và cấu trúc chữ ký/recipient.
+JOSE supports multiple serializations. Header placement depends on the serialization and the signature/recipient structure.
 
-| Serialization | Header được bảo vệ | Header không được bảo vệ |
+| Serialization | Protected Header | Unprotected Header |
 | --- | --- | --- |
-| **JWS Compact** | Một protected header duy nhất, mã hóa trong đoạn thứ nhất | Không có |
-| **JWS JSON General** | Trường **protected** riêng trong từng phần tử **signatures** | Trường **header** trong từng phần tử chữ ký |
-| **JWS JSON Flattened** | Trường **protected** ở cấp cao nhất | Trường **header** ở cấp cao nhất |
-| **JWE Compact** | Một protected header duy nhất, mã hóa trong đoạn thứ nhất | Không có |
-| **JWE JSON General** | Trường **protected** dùng chung ở cấp cao nhất | **unprotected** dùng chung và **header** riêng trong từng recipient |
-| **JWE JSON Flattened** | Trường **protected** ở cấp cao nhất | **unprotected** dùng chung và **header** của recipient duy nhất |
+| **JWS Compact** | Single protected header, encoded in the first segment | None |
+| **JWS JSON General** | Per-entry **protected** field inside each **signatures** element | **header** field inside each signature element |
+| **JWS JSON Flattened** | Top-level **protected** field | Top-level **header** field |
+| **JWE Compact** | Single protected header, encoded in the first segment | None |
+| **JWE JSON General** | Shared top-level **protected** field | Shared **unprotected** and per-recipient **header** |
+| **JWE JSON Flattened** | Top-level **protected** field | Shared **unprotected** and single-recipient **header** |
 
-### 2.1. JWS JSON: mỗi chữ ký có hai vùng header
+### 2.1. JWS JSON: Each Signature Has Two Header Regions
 
-Trong JWS JSON Serialization, một chữ ký có thể được biểu diễn như sau:
+In JWS JSON Serialization, a signature can be represented as follows:
 
 §§§json
 {
@@ -49,15 +49,15 @@ Trong JWS JSON Serialization, một chữ ký có thể được biểu diễn n
 }
 §§§
 
-- **protected** là JSON Header được mã hóa UTF-8 rồi base64url.
-- **header** là unprotected header được biểu diễn trực tiếp bằng JSON.
-- **signature** là chữ ký/MAC tương ứng với protected header và payload.
+- **protected** is the UTF-8 then base64url-encoded JSON Header.
+- **header** is the unprotected header represented directly as JSON.
+- **signature** is the signature/MAC corresponding to the protected header and payload.
 
-Trong General Serialization, mỗi phần tử **signatures** có thể có protected header và unprotected header riêng. Payload dùng chung nhưng signing input được tạo riêng cho từng chữ ký.
+In General Serialization, each **signatures** element can have its own protected header and unprotected header. The payload is shared, but the signing input is constructed individually for each signature.
 
-### 2.2. JWE JSON: có header dùng chung và header theo recipient
+### 2.2. JWE JSON: Shared Headers and Per-Recipient Headers
 
-JWE JSON Serialization có thêm vùng unprotected dùng chung:
+JWE JSON Serialization adds a shared unprotected region:
 
 §§§json
 {
@@ -80,19 +80,19 @@ JWE JSON Serialization có thêm vùng unprotected dùng chung:
 }
 §§§
 
-- **protected** chứa tham số được bảo vệ chung cho JWE.
-- **unprotected** chứa tham số không được bảo vệ, dùng chung cho toàn JWE.
-- **header** trong mỗi recipient chứa tham số không được bảo vệ riêng cho recipient đó.
+- **protected** contains shared integrity-protected parameters for the JWE.
+- **unprotected** contains unprotected parameters shared across the entire JWE.
+- **header** inside each recipient contains unprotected parameters specific to that recipient.
 
-Với Flattened JWE JSON Serialization, các trường recipient như **header** và **encrypted_key** nằm ở cấp cao nhất thay vì trong mảng **recipients**.
+In Flattened JWE JSON Serialization, recipient fields such as **header** and **encrypted_key** sit at the top level instead of inside a **recipients** array.
 
-## 3. Protected Header được bảo vệ như thế nào?
+## 3. How Is the Protected Header Protected?
 
-Protected Header không được bảo vệ bằng cách mã hóa bí mật. Nó được **đưa vào dữ liệu đầu vào của phép ký/MAC hoặc phép xác thực mã hóa**, nhờ vậy việc sửa đổi header sẽ làm kiểm tra mật mã thất bại.
+The Protected Header is not protected by secret encryption. It is **included in the input to the signature/MAC or authenticated encryption operation**, so any modification to the header causes cryptographic verification to fail.
 
-### 3.1. Với JWS
+### 3.1. For JWS
 
-Trong JWS thông thường, signing input được tạo từ protected header và payload:
+In standard JWS, the signing input is constructed from the protected header and payload:
 
 §§§text
 protectedSegment = BASE64URL(UTF8(JWS Protected Header))
@@ -103,13 +103,13 @@ signingInput = ASCII(protectedSegment + "." + payloadSegment)
 signatureOrMAC = SIGN_OR_MAC(alg, key, signingInput)
 §§§
 
-Vì protected header nằm trong signing input, thay đổi **alg**, **typ**, **cty**, **crit** hoặc một tham số protected khác sẽ làm chữ ký/MAC không còn hợp lệ, trừ trường hợp kẻ thay đổi có thể tạo chữ ký/MAC hợp lệ bằng khóa phù hợp.
+Because the protected header is part of the signing input, modifying **alg**, **typ**, **cty**, **crit**, or another protected parameter invalidates the signature/MAC, unless the modifier can produce a valid signature/MAC with an appropriate key.
 
-Với JWS JSON, **header** (unprotected header) không được đưa vào signing input. Thay đổi vùng đó không làm chữ ký thất bại. Do đó, không được đặt dữ liệu quyết định quyền hoặc chính sách tin cậy ở unprotected header rồi xem chữ ký JWS là bằng chứng bảo vệ dữ liệu đó.
+In JWS JSON, **header** (the unprotected header) is not included in the signing input. Modifying that region does not cause signature verification to fail. Consequently, authorization-critical or trust-policy data must never be placed in the unprotected header and treated as protected by the JWS signature.
 
-### 3.2. Với JWE
+### 3.2. For JWE
 
-Trong JWE, protected header là một phần của Additional Authenticated Data (AAD) mặc định:
+In JWE, the protected header is part of the default Additional Authenticated Data (AAD):
 
 §§§text
 protectedSegment = BASE64URL(UTF8(JWE Protected Header))
@@ -117,33 +117,33 @@ protectedSegment = BASE64URL(UTF8(JWE Protected Header))
 JWE Compact:
   AAD = ASCII(protectedSegment)
 
-JWE JSON, khi có trường aad:
+JWE JSON, when the aad field is present:
   AAD = ASCII(protectedSegment + "." + BASE64URL(JWE AAD))
 §§§
 
-Thuật toán mã hóa có xác thực dùng AAD khi tạo Authentication Tag. Khi giải mã, bên nhận tính lại AAD và kiểm tra tag. Nếu protected header bị sửa, tag không còn khớp.
+The authenticated encryption algorithm uses AAD when generating the Authentication Tag. Upon decryption, the recipient recomputes AAD and checks the tag. If the protected header was modified, the tag will no longer match.
 
-Trong JWE JSON, **unprotected** và **header** của recipient không được đưa vào AAD mặc định. Vì vậy, chúng không nhận được bảo đảm toàn vẹn từ Authentication Tag của ciphertext. Đặc biệt, cần cẩn trọng với các tham số điều khiển quản lý khóa và lựa chọn recipient nằm ở vùng này.
+In JWE JSON, **unprotected** and per-recipient **header** are not included in the default AAD. Thus, they receive no integrity guarantee from the ciphertext's Authentication Tag. Special care is needed for parameters controlling key management and recipient selection residing in these regions.
 
-### 3.3. So sánh cơ chế bảo vệ
+### 3.3. Comparison of Protection Mechanisms
 
-| Thuộc tính | JWS Protected Header | JWE Protected Header | Unprotected Header |
+| Property | JWS Protected Header | JWE Protected Header | Unprotected Header |
 | --- | --- | --- | --- |
-| Được đưa vào dữ liệu mật mã | Signing input | AAD | Không |
-| Sửa đổi có bị phát hiện? | Có, khi xác minh chữ ký/MAC | Có, khi xác minh Authentication Tag | Không được cơ chế JWS/JWE này bảo đảm |
-| Có được giữ bí mật? | Không | Không | Không |
-| Có thể chứa tham số ảnh hưởng xác minh? | Có, đây là vị trí phù hợp | Có, đây là vị trí phù hợp | Không nên dựa vào nó cho quyết định bảo mật |
+| Included in cryptographic input | Signing input | AAD | No |
+| Tampering detected? | Yes, on signature/MAC verification | Yes, on Authentication Tag verification | Not guaranteed by this JWS/JWE mechanism |
+| Kept confidential? | No | No | No |
+| Can contain parameters affecting verification? | Yes, this is the proper location | Yes, this is the proper location | Must not be relied upon for security decisions |
 
-## 4. JOSE Header được hợp nhất và quy tắc tên tham số
+## 4. Merged JOSE Header and Parameter Name Rules
 
-Trong JSON Serialization, bên xử lý thường cần hợp nhất các vùng header để có JOSE Header hoàn chỉnh.
+In JSON Serialization, processors typically merge header regions to obtain the complete JOSE Header.
 
-- **JWS JSON:** hợp nhất protected header với unprotected header của chữ ký đang xét.
-- **JWE JSON:** hợp nhất protected header, shared unprotected header và per-recipient unprotected header của recipient đang xét.
+- **JWS JSON:** merge the protected header with the unprotected header of the signature under consideration.
+- **JWE JSON:** merge the protected header, shared unprotected header, and per-recipient unprotected header of the recipient under consideration.
 
-Việc hợp nhất là kết hợp các tham số có tên khác nhau. **Không có quy tắc ưu tiên kiểu “protected thắng unprotected” hoặc “vùng sau ghi đè vùng trước”.** Nếu cùng một tên tham số xuất hiện ở nhiều vùng của cùng JOSE Header, đối tượng phải bị từ chối.
+Merging combines parameters with distinct names. **There is no precedence rule such as "protected wins over unprotected" or "later region overrides earlier region".** If the same parameter name appears in multiple regions of the same JOSE Header, the object must be rejected.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 §§§json
 {
@@ -156,47 +156,47 @@ Ví dụ không hợp lệ:
 }
 §§§
 
-Tên **alg** xuất hiện ở cả protected và unprotected header. Bên nhận không được tự chọn một trong hai giá trị, bởi các thành phần xử lý khác nhau có thể hiểu thông điệp theo cách khác nhau.
+The name **alg** appears in both the protected and unprotected headers. The recipient must not pick one of the two values, because different processing components could interpret the message differently.
 
-Với JWE JSON, quy tắc tương tự áp dụng giữa:
+For JWE JSON, the same rule applies across:
 
 1. Protected Header.
 2. Shared Unprotected Header.
-3. Per-Recipient Unprotected Header của recipient đang xử lý.
+3. Per-Recipient Unprotected Header of the recipient being processed.
 
-Nếu tên tham số bị trùng giữa bất kỳ vùng nào trong ba vùng này, phải từ chối JWE. Quy tắc này giúp tránh tình trạng thuật toán, định danh khóa hoặc tham số khác bị diễn giải khác nhau giữa parser, thư viện mật mã và tầng nghiệp vụ.
+If a parameter name is duplicated across any of these three regions, the JWE must be rejected. This rule prevents algorithms, key identifiers, or other parameters from being interpreted inconsistently across parsers, cryptographic libraries, and business logic layers.
 
-Một parser an toàn nên:
+A secure parser should:
 
-- Từ chối tên thành viên JSON bị lặp ngay trong cùng một đối tượng JSON.
-- Từ chối tên tham số JOSE bị trùng giữa các vùng header.
-- Kiểm tra kiểu và giá trị tham số theo đặc tả tương ứng.
-- Không âm thầm ghi đè hoặc tự chọn giá trị khi có xung đột.
+- Reject duplicate JSON member names within any single JSON object.
+- Reject duplicate JOSE parameter names across header regions.
+- Validate parameter types and values per the respective specification.
+- Never silently overwrite or pick a value when conflicts occur.
 
-## 5. Tham số nào nên được đặt trong Protected Header?
+## 5. Which Parameters Should Be Placed in the Protected Header?
 
-Vị trí cụ thể phải tuân thủ RFC của tham số và giao thức đang dùng. Quy tắc thực hành là: **tham số nào ảnh hưởng đến cách xác minh, giải mã, diễn giải nội dung hoặc quyết định tin cậy thì cần được bảo vệ tính toàn vẹn hoặc được ràng buộc bằng chính sách tin cậy độc lập.**
+Exact placement must follow the RFC for the parameter and protocol in use. Practical rule: **any parameter affecting verification, decryption, content interpretation, or trust decisions should be integrity-protected or bound by independent trust policy.**
 
-| Tham số | Ý nghĩa | Khuyến nghị về vị trí/xử lý |
+| Parameter | Meaning | Placement / Handling Recommendation |
 | --- | --- | --- |
-| **alg** trong JWS | Thuật toán ký/MAC | Đặt trong Protected Header; bên nhận vẫn phải kiểm tra allowlist và tương thích khóa |
-| **alg** trong JWE | Thuật toán quản lý/thiết lập CEK | Trong JWE JSON có thể gắn với recipient; nếu ở vùng unprotected, phải ràng buộc chặt với cấu hình recipient và khóa tin cậy |
-| **enc** trong JWE | Thuật toán mã hóa nội dung | Đặt trong Protected Header; cùng một JWE nhiều recipient dùng chung **enc** |
-| **crit** | Các tham số mở rộng bắt buộc phải hiểu | Phải nằm trong Protected Header |
-| **b64** của JWS (RFC 7797) | Chỉ payload có được base64url-encode hay không | Phải được bảo vệ và liệt kê trong **crit** khi dùng phần mở rộng |
-| **zip** của JWE | Thuật toán nén plaintext trước mã hóa | Phải được bảo vệ trong Protected Header |
-| **typ**, **cty** | Loại đối tượng/nội dung | Nên bảo vệ khi chúng ảnh hưởng đến định tuyến, phân loại hoặc chính sách xử lý |
-| **kid** | Gợi ý định danh khóa | Có thể xuất hiện ở vùng phù hợp theo cấu trúc; luôn coi là gợi ý tra cứu, không phải nguồn tin cậy |
-| **jku**, **x5u** | Tham chiếu tới nguồn khóa/chứng thư | Không tự động tin URL; phải ràng buộc nguồn tải với cấu hình tin cậy và chống SSRF |
-| **x5c**, **jwk** | Chứng thư hoặc khóa được nhúng | Dữ liệu nhúng không tự trở thành đáng tin; phải xác minh chuỗi chứng thư/chính sách nguồn khóa |
+| **alg** in JWS | Signature/MAC algorithm | Place in Protected Header; recipient must still enforce allowlist and key compatibility |
+| **alg** in JWE | CEK management/establishment algorithm | In JWE JSON, may be per-recipient; if in unprotected region, must be tightly bound to recipient config and trusted keys |
+| **enc** in JWE | Content encryption algorithm | Place in Protected Header; a multi-recipient JWE shares one **enc** |
+| **crit** | Extension parameters that must be understood | Must reside in Protected Header |
+| **b64** in JWS (RFC 7797) | Indicates whether payload is base64url-encoded | Must be protected and listed in **crit** when using the extension |
+| **zip** in JWE | Plaintext compression algorithm before encryption | Must be protected in Protected Header |
+| **typ**, **cty** | Object/content type | Should be protected when they influence routing, classification, or processing policy |
+| **kid** | Key identifier hint | May appear in structurally appropriate regions; always treat as lookup hint, never a trust source |
+| **jku**, **x5u** | References to key/certificate sources | Do not blindly trust URLs; bind fetch sources to trusted config and protect against SSRF |
+| **x5c**, **jwk** | Embedded certificates or keys | Embedded material is not self-trustworthy; must verify certificate chain / key source policy |
 
-Lưu ý: JWE JSON cho phép một số tham số quản lý khóa theo recipient được đặt trong per-recipient header. Đây là đặc điểm định dạng, không có nghĩa các tham số đó được Authentication Tag của nội dung bảo vệ. Hệ thống phải ràng buộc recipient, thuật toán, khóa và nguồn khóa bằng chính sách tin cậy rõ ràng.
+Note: JWE JSON allows certain per-recipient key-management parameters to be placed in the per-recipient header. This is a format feature and does not mean those parameters are protected by the content's Authentication Tag. The system must bind recipients, algorithms, keys, and key sources through explicit trust policy.
 
-## 6. Tham số crit: phần mở rộng bắt buộc phải hiểu
+## 6. The crit Parameter: Extensions That Must Be Understood
 
-**crit** (*Critical*) là mảng tên các header parameter mở rộng mà bên nhận bắt buộc phải hiểu và xử lý đúng. Nó ngăn một bên nhận bỏ qua âm thầm một tham số có thể làm thay đổi ý nghĩa bảo mật của thông điệp.
+**crit** (*Critical*) is an array of extension header parameter names that the recipient is required to understand and process correctly. It prevents a recipient from silently ignoring a parameter that could alter the security semantics of the message.
 
-Ví dụ minh họa:
+Illustrative example:
 
 §§§json
 {
@@ -206,20 +206,20 @@ Ví dụ minh họa:
 }
 §§§
 
-Nếu **example-mode** được khai báo là critical:
+If **example-mode** is declared critical:
 
-1. Tham số **crit** phải nằm trong Protected Header.
-2. Tham số được liệt kê phải thực sự có mặt trong cùng JOSE Header.
-3. Bên nhận phải biết và thực hiện đúng ngữ nghĩa của tham số.
-4. Nếu không hiểu hoặc không hỗ trợ tham số critical, bên nhận phải từ chối thông điệp.
+1. The **crit** parameter must be in the Protected Header.
+2. The listed parameter must actually be present in the same JOSE Header.
+3. The recipient must know and properly execute the parameter's semantics.
+4. If the critical parameter is not understood or supported, the recipient must reject the message.
 
-Không được bỏ qua **crit** chỉ vì chữ ký/MAC hoặc Authentication Tag hợp lệ. Tính toàn vẹn mật mã không đồng nghĩa với khả năng hiểu đúng ngữ nghĩa của mọi phần mở rộng.
+**crit** must not be ignored merely because the signature/MAC or Authentication Tag is valid. Cryptographic integrity does not equate to understanding the semantics of every extension.
 
-Với JWS dùng tùy chọn payload không mã hóa base64url theo RFC 7797, **b64** phải được xử lý như tham số critical và được bảo vệ. JWT không được sử dụng tùy chọn **b64: false** này.
+For JWS using the unencoded payload option per RFC 7797, **b64** must be treated as a critical parameter and integrity-protected. JWT must not use this **b64: false** option.
 
-## 7. kid và nguồn khóa: header không thay thế trust store
+## 7. kid and Key Sources: Headers Do Not Replace the Trust Store
 
-**kid** (*Key ID*) là một giá trị định danh giúp bên nhận chọn khóa phù hợp từ tập khóa đã biết. Ví dụ:
+**kid** (*Key ID*) is an identifier value that helps the recipient select the appropriate key from a known key set. Example:
 
 §§§json
 {
@@ -228,22 +228,22 @@ Với JWS dùng tùy chọn payload không mã hóa base64url theo RFC 7797, **b
 }
 §§§
 
-Ngay cả khi **kid** nằm trong Protected Header và được chữ ký bảo vệ, nó chỉ chứng minh rằng bên ký đã đưa chuỗi đó vào header. Nó **không chứng minh khóa có định danh đó thuộc về issuer mà ứng dụng tin cậy**.
+Even when **kid** is in the Protected Header and covered by the signature, it only proves that the signer put that string into the header. It **does not prove that the key with that identifier belongs to the issuer trusted by the application**.
 
-Quy trình chọn khóa an toàn:
+Secure key selection process:
 
-1. Xác định issuer/đối tác hoặc ngữ cảnh được phép từ cấu hình tin cậy của ứng dụng.
-2. Lấy tập khóa từ nguồn đã được cấu hình tin cậy cho issuer/đối tác đó.
-3. Dùng **kid** như gợi ý tìm khóa trong đúng tập khóa, không tìm toàn cục.
-4. Kiểm tra loại khóa, mục đích sử dụng, thuật toán được phép và thời hạn/trạng thái của khóa nếu có.
-5. Xác minh chữ ký hoặc thực hiện thao tác giải mã với khóa phù hợp.
-6. Chỉ sau khi xác minh thành công mới chấp nhận claims/nội dung theo chính sách.
+1. Identify the allowed issuer/partner or context from the application's trusted configuration.
+2. Retrieve the key set from the source configured as trusted for that issuer/partner.
+3. Use **kid** as a lookup hint strictly within that key set, not globally.
+4. Verify key type, intended use, allowed algorithm, and key lifetime/status if applicable.
+5. Verify the signature or perform decryption with the matching key.
+6. Only after verification succeeds should claims/content be accepted per policy.
 
-Không tải khóa từ URL tùy ý trong **jku**/**x5u**, không chấp nhận khóa nhúng trong **jwk** hoặc **x5c** mà không có quy trình xác minh độc lập, và không dùng một **kid** chưa xác thực làm đường dẫn file, truy vấn không giới hạn hoặc URL.
+Do not fetch keys from arbitrary URLs in **jku**/**x5u**, do not accept embedded keys in **jwk** or **x5c** without independent verification, and do not use an unvalidated **kid** as a file path, unbounded query, or URL.
 
-## 8. Ví dụ: cùng một thông điệp nhưng hai mức header
+## 8. Example: Same Message, Two Header Protection Levels
 
-### 8.1. JWS JSON với protected và unprotected header
+### 8.1. JWS JSON with Protected and Unprotected Headers
 
 §§§json
 {
@@ -257,15 +257,15 @@ Không tải khóa từ URL tùy ý trong **jku**/**x5u**, không chấp nhận 
 }
 §§§
 
-Trong ví dụ:
+In the example:
 
-- **alg** và **typ** nằm trong protected header, nên được ràng buộc với chữ ký.
-- **kid** nằm trong unprotected header, nên không được chữ ký bảo vệ; nếu dùng để tra cứu, nó chỉ là gợi ý và khóa tìm được phải đến từ nguồn tin cậy.
-- **comment** là metadata bổ trợ; không dùng nó để quyết định quyền hoặc chính sách.
+- **alg** and **typ** are in the protected header, so they are bound to the signature.
+- **kid** is in the unprotected header, so it is not covered by the signature; if used for lookup, it is only a hint and the resolved key must come from a trusted source.
+- **comment** is auxiliary metadata; never use it to make authorization or policy decisions.
 
-Nếu thay đổi **comment** hoặc **kid** trong unprotected header, chữ ký vẫn có thể xác minh thành công vì signing input không chứa vùng đó. Nếu thay đổi protected header hoặc payload, xác minh phải thất bại.
+If **comment** or **kid** in the unprotected header is modified, the signature can still verify successfully because the signing input excludes that region. If the protected header or payload is changed, verification must fail.
 
-### 8.2. JWE JSON với ba vùng header
+### 8.2. JWE JSON with Three Header Regions
 
 §§§json
 {
@@ -288,107 +288,107 @@ Nếu thay đổi **comment** hoặc **kid** trong unprotected header, chữ ký
 }
 §§§
 
-Trong ví dụ:
+In the example:
 
-- **enc** và **cty** nằm trong protected header và được ràng buộc với tag.
-- **typ** ở shared unprotected header không được bảo vệ.
-- **alg** và **kid** trong header của recipient không được tag của ciphertext bảo vệ; ứng dụng cần đối chiếu với cấu hình recipient/khóa tin cậy.
-- **encrypted_key** gắn với recipient tương ứng; không được thay bằng giá trị dành cho recipient khác.
+- **enc** and **cty** are in the protected header and bound to the tag.
+- **typ** in the shared unprotected header is not protected.
+- **alg** and **kid** in the recipient's header are not protected by the ciphertext's tag; the application must check them against trusted recipient/key configuration.
+- **encrypted_key** corresponds to the respective recipient; it must not be swapped with a value meant for another recipient.
 
-Nếu một bên trung gian sửa **typ** trong shared unprotected header, tag vẫn có thể hợp lệ. Vì vậy, không dùng trường này làm căn cứ duy nhất để phân loại thông điệp nhạy cảm.
+If an intermediary alters **typ** in the shared unprotected header, the tag can still be valid. Thus, do not rely on this field as the sole basis for classifying sensitive messages.
 
-## 9. Những lỗi bảo mật thường gặp
+## 9. Common Security Mistakes
 
-### 9.1. Nhầm protected với encrypted
+### 9.1. Confusing protected with encrypted
 
-Protected Header thường chỉ được mã hóa base64url để biểu diễn. Ai có token có thể đọc nội dung header. Bảo vệ tính toàn vẹn không phải là bảo mật nội dung.
+Protected Headers are typically only base64url-encoded for representation. Anyone with the token can read the header contents. Integrity protection is not content confidentiality.
 
-**Cách xử lý:** không đặt mật khẩu, khóa bí mật hoặc dữ liệu nhạy cảm vào header. Nếu cần bí mật, dùng cơ chế mã hóa thích hợp cho dữ liệu.
+**Remediation:** do not put passwords, secret keys, or sensitive data into headers. If secrecy is needed, use appropriate encryption for the data.
 
-### 9.2. Đưa tham số quyết định chính sách vào unprotected header
+### 9.2. Placing policy-deciding parameters in the unprotected header
 
-Nếu ứng dụng dựa vào **alg**, loại token, issuer hoặc vai trò lấy từ vùng không được bảo vệ, kẻ tấn công có thể sửa các giá trị đó mà không làm chữ ký/tag thất bại.
+If an application relies on **alg**, token type, issuer, or roles taken from an unprotected region, an attacker can alter those values without failing signature/tag checks.
 
-**Cách xử lý:** đặt tham số có ảnh hưởng bảo mật vào protected header khi phù hợp; đồng thời dùng allowlist thuật toán, cấu hình issuer/recipient và kiểm tra ngữ cảnh độc lập.
+**Remediation:** place security-affecting parameters in the protected header when appropriate; also enforce algorithm allowlists, issuer/recipient configuration, and independent context checks.
 
-### 9.3. Ghi đè khi hợp nhất header
+### 9.3. Overwriting during header merging
 
-Parser có thể vô tình cho phép cùng tên tham số xuất hiện trong protected và unprotected header, rồi âm thầm chọn một giá trị. Các thành phần khác nhau có thể đưa ra quyết định khác nhau.
+A parser might inadvertently allow the same parameter name in both protected and unprotected headers and silently pick one value. Different components could then make conflicting decisions.
 
-**Cách xử lý:** từ chối tên tham số trùng; không áp dụng quy tắc ghi đè hoặc ưu tiên vùng header.
+**Remediation:** reject duplicate parameter names; do not apply region override or precedence rules.
 
-### 9.4. Bỏ qua crit
+### 9.4. Ignoring crit
 
-Một ứng dụng có thể xác minh chữ ký/tag nhưng bỏ qua tham số mở rộng làm thay đổi ngữ nghĩa thông điệp. Kết quả là thông điệp được chấp nhận trong khi bên nhận hiểu sai cách xử lý.
+An application might verify the signature/tag while ignoring an extension parameter that alters message semantics. As a result, the message is accepted while the recipient misinterprets how to handle it.
 
-**Cách xử lý:** chỉ chấp nhận critical parameter đã biết và hỗ trợ đầy đủ; nếu không hiểu, từ chối.
+**Remediation:** accept only known, fully supported critical parameters; if any is not understood, reject.
 
-### 9.5. Tin kid, jku, x5u hoặc khóa nhúng
+### 9.5. Trusting kid, jku, x5u, or embedded keys
 
-Header là dữ liệu đầu vào từ phía gửi. Dùng URL tùy ý để tải khóa có thể gây SSRF hoặc đưa khóa do đối phương kiểm soát vào quá trình xác minh.
+Headers are sender-supplied input. Fetching keys from arbitrary URLs can cause SSRF or introduce adversary-controlled keys into verification.
 
-**Cách xử lý:** giới hạn nguồn khóa bằng cấu hình tin cậy, xác minh chứng thư/khóa và ràng buộc khóa với issuer hoặc recipient.
+**Remediation:** restrict key sources via trusted configuration, verify certificates/keys, and bind keys to issuers or recipients.
 
-### 9.6. Cho rằng JWE tag bảo vệ mọi header JSON
+### 9.6. Assuming the JWE tag protects all JSON headers
 
-Authentication Tag bảo vệ protected header và ciphertext cùng AAD theo quy tắc JWE. Shared unprotected header và per-recipient unprotected header không tự được bảo vệ bởi tag.
+The Authentication Tag protects the protected header and ciphertext along with AAD per JWE rules. Shared unprotected headers and per-recipient unprotected headers are not automatically protected by the tag.
 
-**Cách xử lý:** không sử dụng các vùng unprotected làm căn cứ bảo mật nếu không có cơ chế ràng buộc riêng.
+**Remediation:** do not use unprotected regions as a security basis without an independent binding mechanism.
 
-### 9.7. Xử lý khác nhau giữa các parser
+### 9.7. Parser discrepancies
 
-JSON trùng tên thành viên, kiểu dữ liệu sai, tên tham số header trùng hoặc trường bất thường có thể làm các thư viện hiểu cùng thông điệp theo các cách khác nhau.
+Duplicate JSON member names, wrong data types, duplicate header parameter names, or malformed fields can cause different libraries to interpret the same message differently.
 
-**Cách xử lý:** parse nghiêm ngặt, từ chối cấu trúc mơ hồ, giới hạn kích thước và kiểm tra mọi trường theo RFC.
+**Remediation:** parse strictly, reject ambiguous structures, enforce size limits, and validate every field per the RFCs.
 
-## 10. Checklist thiết kế và xác minh
+## 10. Design and Verification Checklist
 
-- [ ] Xác định serialization đang xử lý: JWS/JWE Compact hay JSON General/Flattened.
-- [ ] Chỉ coi Protected Header là vùng được ràng buộc bằng chữ ký/MAC hoặc AAD.
-- [ ] Không nhầm base64url với mã hóa bí mật.
-- [ ] Từ chối tên thành viên JSON lặp và tên JOSE Header trùng giữa các vùng.
-- [ ] Xử lý **crit** đúng chuẩn; từ chối tham số critical không được hỗ trợ.
-- [ ] Kiểm tra **alg** và **enc** bằng allowlist; ràng buộc thuật toán với khóa và mục đích.
-- [ ] Không dựa vào unprotected header để xác định quyền, issuer hoặc chính sách tin cậy.
-- [ ] Xử lý **kid** như gợi ý tra cứu trong nguồn khóa đã tin cậy.
-- [ ] Không tự động tải khóa từ **jku**/**x5u** tùy ý hoặc tin khóa nhúng chưa xác minh.
-- [ ] Với JWE, tạo lại AAD đúng và chỉ sử dụng plaintext sau khi Authentication Tag hợp lệ.
-- [ ] Với JWS, xác minh trên signing input được tạo từ protected header và payload gốc.
-- [ ] Kiểm tra issuer, audience, thời gian, loại token và quy tắc ứng dụng sau khi xác minh mật mã.
+- [ ] Identify which serialization is being processed: JWS/JWE Compact or JSON General/Flattened.
+- [ ] Treat only the Protected Header as bound by the JWS signature/MAC or JWE AAD.
+- [ ] Do not confuse base64url with secret encryption.
+- [ ] Reject duplicate JSON member names and duplicate JOSE Header names across regions.
+- [ ] Handle **crit** per standard; reject unsupported critical parameters.
+- [ ] Validate **alg** and **enc** against an allowlist; bind algorithms to keys and purposes.
+- [ ] Do not rely on unprotected headers to determine permissions, issuer, or trust policy.
+- [ ] Treat **kid** strictly as a lookup hint within trusted key sources.
+- [ ] Do not fetch keys from arbitrary **jku**/**x5u** URLs or trust unverified embedded keys.
+- [ ] For JWE, reconstruct AAD accurately and use plaintext only after the Authentication Tag validates.
+- [ ] For JWS, verify over the signing input constructed from the original protected header and payload.
+- [ ] Validate issuer, audience, timestamps, token type, and application rules after cryptographic verification.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Protected Header có được giữ bí mật không?
+**Question 1.** Is the Protected Header kept confidential?
 
-**Đáp án:** Không. Nó được bảo vệ tính toàn vẹn bằng chữ ký/MAC hoặc AAD, nhưng thường có thể đọc sau khi base64url-decode.
+**Answer:** No. It is integrity-protected by a signature/MAC or AAD, but is usually readable after base64url decoding.
 
-**Câu 2.** Thay đổi unprotected header có làm JWS signature hoặc JWE authentication tag thất bại không?
+**Question 2.** Does altering the unprotected header cause the JWS signature or JWE authentication tag to fail?
 
-**Đáp án:** Không nhất thiết. Unprotected header không nằm trong signing input hoặc AAD mặc định.
+**Answer:** Not necessarily. The unprotected header is not included in the signing input or default AAD.
 
-**Câu 3.** Khi cùng một tên tham số xuất hiện trong protected và unprotected header, bên nhận nên ưu tiên giá trị nào?
+**Question 3.** When the same parameter name appears in both protected and unprotected headers, which value should the recipient prefer?
 
-**Đáp án:** Không ưu tiên giá trị nào; phải từ chối đối tượng có tên tham số trùng giữa các vùng header.
+**Answer:** Neither; objects with duplicate parameter names across header regions must be rejected.
 
-**Câu 4.** **crit** dùng để làm gì và phải được đặt ở đâu?
+**Question 4.** What is **crit** used for and where must it be placed?
 
-**Đáp án:** **crit** liệt kê tham số mở rộng mà bên nhận bắt buộc phải hiểu; nó phải nằm trong Protected Header. Không hiểu tham số critical thì từ chối.
+**Answer:** **crit** lists extension parameters the recipient must understand; it must be placed in the Protected Header. If a critical parameter is not understood, reject.
 
-**Câu 5.** **kid** được bảo vệ trong Protected Header có chứng minh khóa thuộc issuer không?
+**Question 5.** Does a **kid** protected inside the Protected Header prove the key belongs to the issuer?
 
-**Đáp án:** Không. Nó chỉ chứng minh bên ký đã đưa giá trị **kid** đó vào thông điệp; nguồn khóa vẫn phải đến từ cấu hình tin cậy.
+**Answer:** No. It only proves the signer placed that **kid** value into the message; the key source must still come from trusted configuration.
 
-**Câu 6.** Vì sao JWE JSON có thể có **alg** trong header của từng recipient?
+**Question 6.** Why can JWE JSON have **alg** inside each recipient's header?
 
-**Đáp án:** Vì mỗi recipient có thể dùng phương thức quản lý CEK riêng. Tuy nhiên, per-recipient unprotected header không được Authentication Tag của ciphertext bảo vệ, nên ứng dụng phải ràng buộc thuật toán và khóa với cấu hình recipient tin cậy.
+**Answer:** Because each recipient can use its own CEK management method. However, the per-recipient unprotected header is not protected by the ciphertext's Authentication Tag, so the application must bind algorithms and keys to trusted recipient configuration.
 
-## 12. Tài liệu chuẩn tham khảo
+## 12. Normative References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected/unprotected header, JWS JSON Serialization, signing input và **crit**.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): protected/shared/per-recipient headers, AAD, JWE JSON Serialization và quy tắc hợp nhất header.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa, **kid** và JWK Set.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): các thuật toán ký/MAC, quản lý khóa và mã hóa nội dung.
-- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): tham số **b64**, payload không mã hóa base64url và yêu cầu critical.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm soát thuật toán, khóa, loại JWT và ngữ cảnh tin cậy.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected/unprotected headers, JWS JSON Serialization, signing input, and **crit**.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): protected/shared/per-recipient headers, AAD, JWE JSON Serialization, and header merging rules.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation, **kid**, and JWK Set.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): signature/MAC, key management, and content encryption algorithms.
+- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): **b64** parameter, unencoded payload, and critical requirements.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): controls on algorithms, keys, JWT types, and trust contexts.
 
-**Ghi nhớ:** Protected Header được ràng buộc với chữ ký/MAC của JWS hoặc AAD của JWE; unprotected header không có bảo đảm toàn vẹn từ cơ chế đó. JSON Serialization có thể chia header theo chữ ký hoặc recipient, nhưng các vùng không được chồng tên tham số. Hãy bảo vệ các tham số ảnh hưởng đến cách xác minh/giải mã, xử lý **crit** nghiêm ngặt và luôn chọn khóa từ nguồn tin cậy.
+**Takeaway:** Protected Headers are bound to the JWS signature/MAC or JWE AAD; unprotected headers receive no integrity guarantee from that mechanism. JSON Serialization can split headers per signature or per recipient, but regions must not overlap in parameter names. Protect parameters that govern verification/decryption, enforce **crit** strictly, and always select keys from trusted sources.

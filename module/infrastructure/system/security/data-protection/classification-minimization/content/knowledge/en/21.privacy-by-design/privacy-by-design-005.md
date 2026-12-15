@@ -1,410 +1,410 @@
-# DPIA khi cần – Đánh giá tác động bảo vệ dữ liệu ngay từ khâu thiết kế
+# DPIA when needed – Data protection impact assessment from the design stage
 
-**DPIA (Data Protection Impact Assessment)** là một quy trình có cấu trúc nhằm **mô tả hoạt động xử lý dữ liệu cá nhân, đánh giá tính cần thiết và tương xứng, xác định rủi ro đối với con người, lựa chọn biện pháp giảm rủi ro và ghi nhận quyết định trước khi xử lý được triển khai hoặc thay đổi đáng kể**. “**DPIA khi cần**” nhấn mạnh hai năng lực: biết **khi nào phải hoặc nên thực hiện DPIA** và biết **thực hiện đánh giá có ý nghĩa** thay vì lập một biểu mẫu hợp thức hóa thiết kế đã xong.
+A **DPIA (Data Protection Impact Assessment)** is a structured process to **describe personal data processing activities, evaluate necessity and proportionality, identify risks to individuals, select risk-mitigation measures, and record decisions before processing is deployed or materially changed**. “**DPIA when needed**” highlights two capabilities: knowing **when a DPIA is mandatory or advisable**, and knowing how to **conduct a meaningful assessment** rather than filling out a rubber-stamp form for an already finished design.
 
-Ví dụ, một nền tảng thương mại điện tử muốn dùng dịch vụ OCR/AI bên ngoài để tự động đọc ảnh tài liệu trong ticket hỗ trợ, liên kết kết quả với lịch sử mua hàng và chấm điểm mức độ ưu tiên xử lý. Giải pháp có thể giúp giảm thời gian phản hồi nhưng cũng tạo thêm rủi ro: thu thập giấy tờ không cần thiết, gửi dữ liệu tới bên nhận mới, xử lý sai thông tin, tạo profile khó giải thích, hoặc giữ file scan trong log và dataset huấn luyện. Việc chỉ mã hóa truyền tải hoặc ký hợp đồng với nhà cung cấp **không đủ trả lời** những rủi ro ấy.
+For example, an e-commerce platform wants to use an external OCR/AI service to automatically read document photos in support tickets, link results with purchase history, and score ticket priority. This may cut response times, yet introduces new risks: collecting unneeded identity documents, sending data to a new recipient, inaccurate processing, opaque profiling, or retaining scanned files in logs and training datasets. Merely encrypting transit or signing a vendor contract **does not answer** those risks.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, DPIA là một cơ chế **privacy by design** để nối các quyết định kiểm kê, phân loại nhạy cảm, mục đích sử dụng và phạm vi chia sẻ với **tối thiểu hóa thu thập/xử lý/lưu trữ/truy cập, masking, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử** trong toàn bộ vòng đời.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, a DPIA is a **privacy by design** mechanism linking inventorying, sensitivity classification, processing purposes, and sharing scopes with **minimization of collection/processing/storage/access, masking, retention, deletion, and protection of logs, copies, and test data** throughout the lifecycle.
 
-> **Nguyên tắc quan trọng:** không phải mọi xử lý dữ liệu đều đương nhiên cần một DPIA đầy đủ theo mọi hệ thống pháp luật. Tuy nhiên, **mọi thay đổi có liên quan đến dữ liệu cá nhân nên được sàng lọc rủi ro theo quy trình của tổ chức**, và khi có nghĩa vụ pháp lý hoặc dấu hiệu rủi ro cao thì phải đưa vào quy trình đánh giá, phê duyệt và tham vấn thích hợp trước khi triển khai. Quy tắc pháp luật, tiêu chí bắt buộc, hồ sơ và thời hạn có thể khác theo khu vực pháp lý.
+> **Key principle:** Not every data processing activity automatically requires a full DPIA under every legal system. However, **every change involving personal data should undergo organizational risk screening**, and whenever legal obligations or high-risk indicators apply, it must pass through proper assessment, approval, and consultation workflows prior to deployment. Legal rules, mandatory criteria, documentation, and timelines vary by jurisdiction.
 
-## 1. DPIA giải quyết điều gì mà checklist bảo mật chưa đủ?
+## 1. What does a DPIA address that security checklists miss?
 
-Một security review thường hỏi: hệ thống có xác thực, mã hóa, phân quyền, chống xâm nhập và ghi log an toàn không? **DPIA hỏi rộng hơn:** có nên xử lý dữ liệu này không, dùng cho mục đích nào, ai bị ảnh hưởng, có thể đạt kết quả bằng ít dữ liệu hơn không, và ngay cả khi không bị hacker tấn công thì hoạt động xử lý vẫn có thể gây hại gì?
+A security review typically asks: does the system enforce authentication, encryption, access control, intrusion defense, and secure logging? **A DPIA asks more broadly:** should this data be processed at all, for what purpose, who is affected, can the outcome be achieved with less data, and even without a hacker breach, what harm could the processing itself cause?
 
-| Góc nhìn | Ví dụ câu hỏi | Vì sao cần |
-| --- | --- | --- |
-| **Mục đích và tính cần thiết** | Tại sao cần ảnh giấy tờ đầy đủ để xác định loại ticket? | Thu thập không cần thiết vẫn là vấn đề dù được mã hóa. |
-| **Tương xứng** | Lợi ích của dự đoán tự động có tương xứng với việc liên kết hồ sơ chi tiết? | Xử lý quá sâu có thể gây xâm phạm quyền hoặc kỳ vọng chính đáng. |
-| **Tác động đến con người** | Nếu model nhầm, ai bị chậm hỗ trợ, bị từ chối hay bị phân biệt? | Rủi ro không chỉ là lộ dữ liệu. |
-| **Người nhận và quyền kiểm soát** | Nhà cung cấp OCR có giữ file hoặc dùng lại cho mục đích khác? | Chia sẻ làm thay đổi phạm vi và khả năng kiểm soát. |
-| **Quyền, minh bạch và khả năng khắc phục** | Người dùng biết gì và có kênh chỉnh sửa/khiếu nại phù hợp không? | Tác động có thể kéo dài dù hạ tầng hoạt động bình thường. |
-| **An ninh dữ liệu** | Ai có thể đọc plaintext, export, restore hoặc xem log? | Ngăn truy cập trái phép và sự cố rò rỉ. |
-| **Vòng đời** | File thô, OCR text, embedding, log, backup bị giữ đến khi nào? | Dữ liệu tiếp tục gây rủi ro sau khi tác vụ kết thúc. |
+| Perspective | Example question | Why it matters |
+|---|---|---|
+| **Purpose and necessity** | Why require full ID photos just to categorize a ticket? | Unnecessary collection remains an issue even when encrypted. |
+| **Proportionality** | Do the benefits of automated prediction justify linking detailed profiles? | Deep processing can intrude on rights or reasonable expectations. |
+| **Impact on people** | If the model errs, who faces delayed support, denial, or discrimination? | Risk goes beyond data leaks. |
+| **Recipients and control** | Does the OCR vendor retain files or reuse them elsewhere? | Sharing alters scope and governance control. |
+| **Rights, transparency, redress** | What do users know, and is there a suitable correction/appeal channel? | Harm can persist even while infrastructure runs smoothly. |
+| **Data security** | Who can read plaintext, export, restore, or inspect logs? | Prevents unauthorized access and leakage incidents. |
+| **Lifecycle** | How long do raw files, OCR text, embeddings, logs, and backups survive? | Data continues posing risks after the task ends. |
 
-DPIA có thể sử dụng kết quả threat modeling, security risk assessment, data classification, data mapping và privacy review. **Không nên đồng nhất DPIA với penetration test, checklist tuân thủ, biểu mẫu xin phép hay biên bản bảo mật của nhà cung cấp**: những đầu vào đó hỗ trợ nhưng không thay thế việc đánh giá tác động và quyết định xử lý.
+A DPIA can draw on threat modeling, security risk assessments, data classification, data mapping, and privacy reviews. **Never equate a DPIA with a penetration test, compliance checklist, consent form, or vendor security attestation**: those inputs inform a DPIA, but cannot replace assessing impacts and making processing decisions.
 
-## 2. Phân biệt DPIA screening và DPIA đầy đủ
+## 2. Distinguishing DPIA screening from a full DPIA
 
-**Screening** là bước sàng lọc ban đầu để xác định có nghĩa vụ hoặc mức rủi ro khiến phải làm DPIA hay không. **DPIA đầy đủ** là bước phân tích hoạt động xử lý, tác động, rủi ro, phương án giảm thiểu, mức rủi ro còn lại và quyết định.
+**Screening** is the initial triage step to determine whether obligations or risk levels trigger a DPIA. A **full DPIA** analyzes processing operations, impacts, risks, mitigations, residual risk, and sign-off decisions.
 
-| Bước | Mục tiêu | Đầu ra tối thiểu |
-| --- | --- | --- |
-| **DPIA screening** | Xác định yêu cầu pháp lý và dấu hiệu rủi ro; quyết định nhánh xử lý | Screening decision, lý do, owner, phiên bản, trigger review. |
-| **Full DPIA** | Đánh giá tác động và rủi ro theo phạm vi xử lý cụ thể | Data flow, necessity/proportionality, risk register, mitigations, residual risk, phê duyệt. |
-| **Privacy design review** | Kiểm tra thiết kế privacy của thay đổi chưa đạt ngưỡng full DPIA | Field/purpose/recipient decisions, security/privacy controls và bằng chứng. |
-| **Operational monitoring** | Kiểm chứng biện pháp đã triển khai và các thay đổi rủi ro | Test results, incidents, data flow drift, trigger đánh giá lại. |
+| Step | Goal | Minimum output |
+|---|---|---|
+| **DPIA screening** | Identify legal triggers and risk indicators; choose the workflow path | Screening decision, rationale, owner, version, review triggers. |
+| **Full DPIA** | Assess impacts and risks across a specific processing scope | Data flows, necessity/proportionality, risk register, mitigations, residual risk, approvals. |
+| **Privacy design review** | Review privacy design of changes below the full DPIA threshold | Field/purpose/recipient decisions, security/privacy controls, and evidence. |
+| **Operational monitoring** | Verify implemented controls and track risk changes | Test results, incidents, data-flow drift, reassessment triggers. |
 
-**Screening kết luận chưa cần DPIA không đồng nghĩa “không cần bảo vệ dữ liệu”.** Tài sản vẫn cần mục đích hợp lệ, classification, access control, retention, quyền của chủ thể, các chính sách khác và giám sát thay đổi.
+**Concluding from screening that a DPIA is unnecessary does not mean “no data protection is needed.”** Assets still need valid purposes, classification, access controls, retention, subject rights, related policies, and change monitoring.
 
-Ngược lại, nếu luật áp dụng yêu cầu DPIA cho một hoạt động cụ thể, việc nhóm nội bộ đánh giá điểm rủi ro thấp **không tự loại bỏ nghĩa vụ đó**. Khi tiêu chí chưa rõ, phải chuyển người có thẩm quyền về privacy/pháp lý xem xét, không tự ý đánh dấu EXEMPT.
+Conversely, if applicable law mandates a DPIA for a specific activity, a team’s low internal risk score **does not waive that obligation**. When criteria are unclear, escalate to authorized privacy/legal teams—never self-mark `EXEMPT`.
 
-## 3. Khi nào cần xem xét DPIA?
+## 3. When should a DPIA be considered?
 
-Các tín hiệu thường khiến một tổ chức phải cân nhắc DPIA hoặc đánh giá sâu hơn gồm:
+Indicators that commonly prompt an organization to consider a DPIA or deeper review include:
 
-1. **Xử lý quy mô lớn hoặc có tác động rộng:** rất nhiều người, nhiều nguồn, thời gian dài hoặc dữ liệu tập trung vào một hồ sơ lớn.
-2. **Dữ liệu đặc biệt nhạy cảm:** dữ liệu sức khỏe, sinh trắc, giấy tờ định danh, thông tin tài chính, bí mật xác thực hoặc những nhóm có nghĩa vụ bảo vệ riêng.
-3. **Theo dõi có hệ thống:** quan sát liên tục hành vi, vị trí, hoạt động trực tuyến hoặc khu vực mà người liên quan có kỳ vọng về quyền riêng tư.
-4. **Phân tích, chấm điểm, profiling hoặc quyết định tự động có ảnh hưởng đáng kể:** đánh giá uy tín, quyền tiếp cận dịch vụ, mức ưu tiên hoặc điều kiện áp dụng.
-5. **Liên kết nhiều nguồn dữ liệu:** kết hợp lịch sử giao dịch, hỗ trợ, thiết bị, vị trí hoặc nguồn bên thứ ba để suy ra thuộc tính mới.
-6. **Công nghệ và mô hình xử lý mới:** AI, nhận dạng hình ảnh/giọng nói, phân tích hành vi, cảm biến hoặc định danh có tác động chưa rõ.
-7. **Người có khả năng dễ bị tổn thương:** trẻ em, người phụ thuộc hoặc nhóm khó từ chối/kiểm soát hoạt động xử lý.
-8. **Mở rộng người nhận hoặc phạm vi:** chuyển raw data cho vendor, subprocessor, hệ thống AI hoặc địa điểm xử lý mới.
-9. **Đổi mục đích hoặc thêm khả năng suy luận:** dữ liệu thu để giao hàng được tái dùng để dự đoán hành vi cá nhân.
-10. **Lịch sử sự cố và rủi ro đã biết:** có bằng chứng lộ dữ liệu, sai nhãn, permission bypass, model bias hoặc yêu cầu xóa không hiệu quả.
+1. **Large-scale or broad-impact processing:** vast populations, multiple sources, long durations, or data consolidated into rich profiles.
+2. **Particularly sensitive data:** health, biometrics, identity documents, financial details, authentication secrets, or specifically protected categories.
+3. **Systematic monitoring:** continuous observation of behavior, location, online activity, or areas carrying privacy expectations.
+4. **Analytics, scoring, profiling, or automated decisions with significant impact:** assessing trustworthiness, service eligibility, prioritization, or terms.
+5. **Combining multiple data sources:** linking transaction, support, device, location, or third-party data to infer new attributes.
+6. **Novel technologies and processing models:** AI, image/voice recognition, behavioral analytics, sensors, or identifiers with unclear impacts.
+7. **Vulnerable individuals:** children, dependents, or groups facing difficulty refusing or controlling processing.
+8. **Expanding recipients or scope:** sending raw data to new vendors, subprocessors, AI systems, or processing locations.
+9. **Repurposing or adding inference:** reusing delivery data to predict personal habits.
+10. **Incident history and known risks:** evidence of leaks, mislabeling, permission bypasses, model bias, or ineffective deletion.
 
-**Danh sách là tín hiệu sàng lọc, không phải một bảng luật chung.** Chẳng hạn, dưới một số khuôn khổ như GDPR, việc xử lý **có khả năng dẫn đến rủi ro cao đối với quyền và tự do của cá nhân** là căn cứ quan trọng khi đánh giá nghĩa vụ DPIA; các tình huống và quy tắc cụ thể phải được đối chiếu với luật, hướng dẫn và danh mục của cơ quan có thẩm quyền áp dụng. Những khuôn khổ khác có thể có yêu cầu đánh giá tác động riêng, khác về phạm vi và hồ sơ.
+**This list provides screening signals, not a universal legal table.** For instance, under frameworks like GDPR, processing **likely to result in a high risk to the rights and freedoms of natural persons** is a core criterion for DPIA obligations; exact rules and criteria must be verified against applicable laws, guidance, and regulatory lists. Other frameworks impose distinct impact assessment requirements differing in scope and documentation.
 
-### Không suy diễn từ một từ khóa
+### Do not infer solely from one keyword
 
-“Dùng AI” không tự chứng minh mọi hoạt động xử lý đều có cùng mức rủi ro. “Chỉ dùng dữ liệu INTERNAL” cũng không bảo đảm rủi ro thấp nếu kết quả có thể ảnh hưởng cá nhân. Hãy xem **dữ liệu thực, quy mô, mục đích, quyết định gây ảnh hưởng, bối cảnh và kiểm soát**.
+“Uses AI” does not mean every processing activity carries identical risk. Nor does “INTERNAL data only” guarantee low risk if outputs impact individuals. Examine **actual data, scale, purpose, impactful decisions, context, and controls**.
 
-## 4. Ma trận sàng lọc DPIA
+## 4. DPIA screening matrix
 
-Một screening form có thể có các cột **câu hỏi – bằng chứng – mức quan ngại – quyết định**, với ngưỡng và luật áp dụng do tổ chức phê duyệt.
+A screening form can pair **question – evidence – concern level – decision**, governed by organization-approved thresholds and applicable laws.
 
-| Câu hỏi screening | Tín hiệu cần đào sâu | Bằng chứng có thể dùng |
-| --- | --- | --- |
-| Có dữ liệu cá nhân hoặc dữ liệu có thể liên kết tới cá nhân? | Định danh trực tiếp hoặc gián tiếp, văn bản tự do, token ổn định | Data inventory, schema, sample được phép xem. |
-| Có nhóm dữ liệu nhạy cảm hoặc nghĩa vụ riêng? | Giấy tờ, sức khỏe, sinh trắc, hồ sơ tài chính, secret | Data category và classification decision. |
-| Có profiling, đánh giá hoặc quyết định tự động? | Chấm điểm, xếp hạng, phân luồng ảnh hưởng quyền lợi | Business rule, model card, decision flow. |
-| Có giám sát liên tục hoặc kết hợp nguồn? | Hành vi, vị trí, cross-device, data matching | System diagram, event map, data lineage. |
-| Có quy mô hoặc thời gian tiếp xúc lớn? | Nhiều cá nhân, rất nhiều bản ghi, giữ lâu | Số liệu phạm vi, retention rule và access map. |
-| Có bên thứ ba/subprocessor mới? | Raw export, AI/OCR provider, SDK mới | Recipient register, vendor assessment. |
-| Có người thuộc nhóm cần bảo vệ đặc biệt? | Trẻ em hoặc người khó thực hiện quyền | Product audience, accessibility/risk review. |
-| Có thay đổi mục đích, recipient hoặc quyền truy cập? | Reuse, thêm marketing, mở dữ liệu cho nhiều nhóm | Purpose registry, policy diff. |
-| Có dấu hiệu rủi ro cao chưa được xử lý? | Lỗi xóa, rò rỉ, under-classification, data misuse | Incident, audit, test results. |
-| Luật/quy định có trigger riêng? | Hoạt động thuộc danh mục phải đánh giá | Legal/privacy determination có nguồn và phiên bản. |
+| Screening question | Signals requiring deeper review | Usable evidence |
+|---|---|---|
+| Personal or linkable data involved? | Direct or indirect identifiers, free text, persistent tokens | Data inventory, schemas, authorized samples. |
+| Sensitive categories or special duties? | IDs, health, biometrics, financial records, secrets | Data categories and classification decisions. |
+| Profiling, evaluation, or automated decisions? | Scoring, ranking, routing affecting rights/benefits | Business rules, model cards, decision flows. |
+| Continuous monitoring or source linking? | Behavioral, location, cross-device, data matching | System diagrams, event maps, data lineage. |
+| Large scale or long exposure window? | Many individuals, high record volume, long retention | Scope metrics, retention rules, access maps. |
+| New third parties or subprocessors? | Raw exports, AI/OCR providers, new SDKs | Recipient register, vendor assessments. |
+| Specially protected groups involved? | Children or individuals facing barriers to exercising rights | Product audience, accessibility/risk reviews. |
+| Changes to purpose, recipients, or access? | Reuse, adding marketing, opening data to more teams | Purpose registry, policy diffs. |
+| Unresolved high-risk indicators? | Deletion failures, leaks, under-classification, misuse | Incidents, audits, test results. |
+| Specific legal/regulatory triggers? | Activity falls under mandatory assessment lists | Versioned legal/privacy determination with sources. |
 
-**Kết quả screening nên thuộc một trong các nhánh có nghĩa rõ:**
+**Screening outcomes should map to clear states:**
 
-- **DPIA_REQUIRED:** có nghĩa vụ hoặc rủi ro đáng kể theo tiêu chí được duyệt.
-- **DPIA_RECOMMENDED:** luật chưa xác định bắt buộc nhưng rủi ro/phức tạp đủ để làm DPIA nhằm giảm bất định.
-- **PRIVACY_REVIEW_SUFFICIENT:** có cơ sở ghi nhận rằng review khác đủ tại thời điểm này; lưu lý do và trigger.
-- **PENDING_LEGAL_OR_PRIVACY_REVIEW:** chưa đủ chứng cứ, không tự tuyên bố miễn DPIA.
-- **OUT_OF_SCOPE_WITH_REASON:** dự án không xử lý dữ liệu trong phạm vi đánh giá, với bằng chứng giải thích rõ.
+- **DPIA_REQUIRED:** mandatory obligation or significant risk under approved criteria.
+- **DPIA_RECOMMENDED:** not confirmed legally mandatory, yet risk/complexity warrants a DPIA to reduce uncertainty.
+- **PRIVACY_REVIEW_SUFFICIENT:** documented basis showing other reviews suffice right now; log rationale and triggers.
+- **PENDING_LEGAL_OR_PRIVACY_REVIEW:** insufficient evidence; never self-declare exempt.
+- **OUT_OF_SCOPE_WITH_REASON:** project processes no data in assessment scope, backed by clear explanation.
 
-Không tự gán một điểm tổng cố định để thay cho đánh giá nghĩa vụ pháp lý. Các tiêu chí định lượng nếu có phải được ban hành và kiểm chứng nội bộ.
+Never assign a fixed numeric total score as a substitute for evaluating legal obligations. Any quantitative criteria used must be internally issued and validated.
 
-## 5. Ví dụ hai trường hợp có kết luận sàng lọc khác nhau
+## 5. Two scenarios yielding different screening outcomes
 
-| Tình huống | Phân tích | Quyết định minh họa |
-| --- | --- | --- |
-| Một dashboard nội bộ đếm số ticket theo tuần từ nguồn đã có, không thêm người nhận hoặc mục đích, không cấp raw access | Có thể đánh giá không phát sinh thay đổi rủi ro đáng kể, nhưng vẫn phải xem nhóm nhỏ, báo cáo cũ và policy | Screening + privacy review có ghi nhận; nghĩa vụ cụ thể vẫn cần đối chiếu. |
-| Hệ thống phân tích nội dung ticket, ảnh giấy tờ, lịch sử giao dịch bằng AI của bên thứ ba và tự động giảm ưu tiên khiếu nại | Liên kết nguồn, dữ liệu nhạy cảm, bên nhận mới, quyết định ảnh hưởng người dùng, lưu prompt/OCR | Có nhiều tín hiệu nên thực hiện DPIA sâu và đánh giá nghĩa vụ pháp lý trước triển khai. |
+| Scenario | Analysis | Illustrative decision |
+|---|---|---|
+| An internal dashboard counts weekly tickets from an existing source, adds no recipients or purposes, and grants no raw access | May be assessed as introducing no significant risk change, though small groups, legacy reports, and policies still need checks | Documented screening + privacy review; specific obligations still verified. |
+| A system analyzes ticket text, ID photos, and purchase history with third-party AI and auto-demotes low-priority complaints | Links sources, handles sensitive data, adds recipient, drives user-impacting decisions, stores prompts/OCR | Multiple risk signals warrant a deep DPIA and legal obligation check before launch. |
 
-Đây không phải quyết định pháp lý cho hai sản phẩm thật. Một dashboard tưởng vô hại có thể rủi ro nếu cho lọc đến một cá nhân; một ứng dụng AI có phạm vi khác có thể có đánh giá khác. **Mọi kết luận phải gắn vào dữ kiện và quy định của dự án**.
+These are not legal rulings for real products. A seemingly benign dashboard becomes risky if filters isolate one person; an AI app with a different scope may assess differently. **Every conclusion must tie to project facts and applicable rules.**
 
-## 6. Luồng quyết định khi nào làm DPIA
+## 6. Decision flow for when to conduct a DPIA
 
 ~~~mermaid
 flowchart TD
-    A["Ý tưởng mới / thay đổi xử lý"] --> B["Ghi purpose, data categories, actors, recipient và flow"]
-    B --> C{"Có dữ liệu trong phạm vi privacy review?"}
-    C -->|Không, có bằng chứng| D["OUT_OF_SCOPE_WITH_REASON + review trigger"]
-    C -->|Có hoặc chưa rõ| E["Screening theo nghĩa vụ và dấu hiệu rủi ro"]
-    E --> F{"Có trigger pháp lý bắt buộc?"}
-    F -->|Có| G["DPIA_REQUIRED"]
-    F -->|Chưa rõ| H["PENDING_LEGAL_OR_PRIVACY_REVIEW"]
-    F -->|Không được xác định| I{"Có khả năng rủi ro cao / bất định đáng kể?"}
-    I -->|Có| G
-    I -->|Có cơ sở chưa cần| J["Privacy review + ghi lý do không làm full DPIA"]
-    G --> K["Full DPIA, giảm thiểu, đánh giá residual risk"]
-    K --> L{"Rủi ro và nghĩa vụ đã được xử lý đủ?"}
-    L -->|Chưa| M["Sửa thiết kế / dừng / chuyển thẩm quyền tham vấn"]
-    L -->|Có| N["Approval gates + evidence + go-live checks"]
+    A["New idea / processing change"] --> B["Document purpose, data categories, actors, recipients, and flow"]
+    B --> C{"Data within privacy review scope?"}
+    C -->|No, with evidence| D["OUT_OF_SCOPE_WITH_REASON + review triggers"]
+    C -->|Yes or unclear| E["Screen against obligations and risk signals"]
+    E --> F{"Mandatory legal trigger?"}
+    F -->|Yes| G["DPIA_REQUIRED"]
+    F -->|Unclear| H["PENDING_LEGAL_OR_PRIVACY_REVIEW"]
+    F -->|None identified| I{"Likely high risk / significant uncertainty?"}
+    I -->|Yes| G
+    I -->|Justified unnecessary| J["Privacy review + log rationale against full DPIA"]
+    G --> K["Full DPIA, mitigations, residual risk evaluation"]
+    K --> L{"Risks and obligations sufficiently addressed?"}
+    L -->|No| M["Redesign / stop / escalate for consultation"]
+    L -->|Yes| N["Approval gates + evidence + go-live checks"]
     J --> N
-    N --> O["Monitoring và review khi có thay đổi"]
+    N --> O["Monitor and re-review on changes"]
     O --> E
 ~~~
 
-Sơ đồ là **quy trình tham khảo**, không tự gắn tiêu chí “rủi ro cao” vào một kết quả kỹ thuật. Với nghĩa vụ phải tham vấn cơ quan có thẩm quyền khi còn rủi ro cao chưa được giảm theo khuôn khổ áp dụng, tổ chức phải thực hiện theo quy trình đó; **không dùng sơ đồ để bỏ qua tham vấn hoặc thông báo bắt buộc**.
+This diagram is a **reference workflow** and does not bind “high risk” to one technical threshold. Where applicable frameworks mandate consulting supervisory authorities when high residual risk remains unmitigated, teams must follow that process; **never use this diagram to skip mandatory consultations or notifications**.
 
-## 7. DPIA phải bắt đầu khi nào trong SDLC?
+## 7. When should a DPIA start in the SDLC?
 
-DPIA có hiệu quả nhất khi bắt đầu **trước khi khóa thiết kế, ký hợp đồng chia sẻ dữ liệu hoặc triển khai thu thập thật**, bởi giai đoạn này còn có thể chọn phương án ít dữ liệu hơn.
+DPIAs are most effective when started **before locking designs, signing data-sharing contracts, or deploying live collection**, while lower-data alternatives remain viable.
 
-| Giai đoạn | Việc cần làm | Bằng chứng |
-| --- | --- | --- |
-| **Discovery / Product proposal** | Mô tả mục đích, nhóm người, lợi ích, nguồn và người nhận | Use case, screening sơ bộ, owner. |
-| **Requirements** | Necessity test cho từng trường/hành động; xác định căn cứ và quyền | Field inventory, purpose mapping. |
-| **Architecture/design** | Data flow, threat/privacy risks, lựa chọn raw vs aggregate, third-party scope | Diagram, risk register, options analysis. |
-| **Procurement/integration** | Rà vendor, địa điểm, subprocessor, dữ liệu chuyển và điều khoản | Recipient record, assessment, approval. |
-| **Development** | Thực thi API allowlist, masking, TTL, least privilege, xóa, audit | Code review, policy-as-code, schemas. |
-| **Pre-release** | Kiểm thử hiệu lực, residual risk và quyết định phát hành | Test report, sign-off, exception register. |
-| **Operation** | Kiểm chứng drift, log, thay đổi scope và thực thi retention/deletion | Monitoring, access review, audit. |
-| **Change/decommission** | Sàng lọc lại khi đổi mục đích, model, dữ liệu, bên nhận hoặc dừng xử lý | Change log, updated DPIA, deletion evidence. |
+| Stage | Activities | Evidence |
+|---|---|---|
+| **Discovery / Product proposal** | Describe purpose, user groups, benefits, sources, recipients | Use case, initial screening, owner. |
+| **Requirements** | Run necessity tests per field/action; define bases and permissions | Field inventory, purpose mapping. |
+| **Architecture/design** | Map flows, threat/privacy risks, raw vs. aggregate options, third-party scope | Diagrams, risk register, options analysis. |
+| **Procurement/integration** | Vet vendors, locations, subprocessors, transferred data, and terms | Recipient records, assessments, approvals. |
+| **Development** | Implement API allowlists, masking, TTLs, least privilege, deletion, audits | Code reviews, policy-as-code, schemas. |
+| **Pre-release** | Verify control effectiveness, residual risk, and release decision | Test reports, sign-offs, exception register. |
+| **Operation** | Monitor drift, logs, scope changes, and retention/deletion execution | Monitoring, access reviews, audits. |
+| **Change/decommission** | Re-screen when purposes, models, data, or recipients shift, or on retirement | Change logs, updated DPIA, deletion evidence. |
 
-**DPIA không phải bước viết sau khi sản phẩm đã hoàn tất**. Nếu chỉ đánh giá ở ngày go-live, phương án giảm dữ liệu có thể trở nên tốn kém và dễ bị bác bỏ vì tiến độ. Review sớm giúp thay đổi schema, chọn mô hình truy cập hoặc bỏ một chức năng không cần thiết trước khi phát sinh chi phí.
+**A DPIA is not paperwork written after the product ships.** Assessing only on go-live day makes data-reduction changes expensive and likely to be pushed aside by schedules. Early reviews catch schema bloat, fix access models, or drop unneeded features before sunk costs pile up.
 
-## 8. Phạm vi DPIA: đánh giá một hoạt động xử lý, không chỉ một service
+## 8. DPIA scope: assessing a processing activity, not just one service
 
-Một DPIA cần mô tả **phạm vi hoạt động xử lý và vòng đời**, có thể trải qua nhiều service và nhà cung cấp. Chỉ vẽ database của service mới sẽ bỏ sót egress và bản sao.
-
-### Câu hỏi xác định phạm vi
+A DPIA must cover **the full processing activity and lifecycle**, often spanning multiple services and vendors. Mapping only a new microservice’s database misses egress and downstream copies.
+
+### Scoping questions
 
-1. **Ai chịu tác động?** Khách hàng, người nhận hàng, nhân viên, người thứ ba được nhắc trong ticket.
-2. **Tác vụ nào?** Thu thập, OCR, lưu, phân loại, suy luận, gợi ý, quyết định, chia sẻ và xóa.
-3. **Dữ liệu nào?** Category, sensitivity, precision, free text, file scan, metadata, token, embedding.
-4. **Nguồn nào?** Form, SoR, event, data warehouse, đối tác hoặc dữ liệu công khai.
-5. **Người nhận nào?** Service nội bộ, reviewer, vendor AI, subprocessor, operator, export.
-6. **Địa điểm và môi trường nào?** Production, staging, test, region xử lý, nơi backup và nơi có thể truy cập từ xa.
-7. **Thời gian nào?** Trigger thu thập, thời gian dùng, retention, hold, quy trình xóa và restore.
-8. **Quyền kiểm soát nào của cá nhân?** Thông báo, lựa chọn, truy cập, sửa sai, phản đối/khiếu nại và xử lý yêu cầu phù hợp.
+1. **Who is impacted?** Customers, delivery recipients, employees, third parties mentioned in tickets.
+2. **Which operations occur?** Collection, OCR, storage, classification, inference, suggestions, decisions, sharing, and deletion.
+3. **Which data is involved?** Categories, sensitivity, precision, free text, scanned files, metadata, tokens, embeddings.
+4. **Which sources?** Forms, SoRs, events, data warehouses, partners, or public data.
+5. **Which recipients?** Internal services, reviewers, AI vendors, subprocessors, operators, exports.
+6. **Which locations and environments?** Production, staging, test, processing regions, backup sites, remote access locations.
+7. **What timing applies?** Collection triggers, active usage windows, retention, holds, deletion, and restore workflows.
+8. **What individual controls exist?** Notices, choices, access, correction, objection/complaints, and request handling.
 
-### Ví dụ data-flow inventory
+### Example data-flow inventory
 
-| Bước | Dữ liệu | Mục đích | Actor/recipient | Bản sao/phát sinh |
-| --- | --- | --- | --- | --- |
-| Upload ticket | Mã đơn, nội dung mô tả, file được phép tải | Hỗ trợ yêu cầu | Customer → support API | File staging, CDN/cache nếu có. |
-| OCR | Đoạn ảnh hoặc file tài liệu được duyệt | Trích thông tin cần cho hỗ trợ | OCR service nội bộ/được duyệt | OCR text, thumbnail, job log. |
-| Classification | Nội dung đã xử lý, finding metadata | Gắn nhãn/phân luồng | Classifier & policy service | Label decision, confidence, review queue. |
-| Human review | Trích đoạn cần thiết và nội dung có quyền | Xác minh sai lệch/rủi ro | Reviewer được phân quyền | Audit, correction record. |
-| AI analysis | Dữ liệu đã giảm trường trong phạm vi dùng AI được duyệt | Đề xuất loại yêu cầu | AI provider nếu được phép | Prompt, output, logs/cache của provider. |
-| Delivery result | Ticket reference + suggestion | Hỗ trợ nhân viên, không tự quyết định nếu chưa duyệt | Support operator | UI cache, audit và feedback. |
-| Retention/delete | Source + bản dẫn xuất và người nhận | Kết thúc mục đích/tuân thủ | SoR, consumers, vendors | Backup, export, test, exception report. |
+| Step | Data | Purpose | Actor / recipient | Copies / derivatives spawned |
+|---|---|---|---|---|
+| Ticket upload | Order ID, description, permitted file | Support request | Customer → support API | Staging file, CDN/cache if any. |
+| OCR | Image region or approved document | Extract info needed for support | Internal/approved OCR service | OCR text, thumbnails, job logs. |
+| Classification | Processed content, finding metadata | Labeling / routing | Classifier & policy service | Label decisions, confidence, review queue. |
+| Human review | Needed excerpts and authorized content | Verify errors/risks | Authorized reviewer | Audits, correction records. |
+| AI analysis | Field-reduced data within approved AI scope | Suggest request category | AI provider if permitted | Prompts, outputs, provider logs/caches. |
+| Delivery result | Ticket reference + suggestion | Assist agent; no auto-decision if unapproved | Support operator | UI caches, audits, feedback. |
+| Retention/delete | Source + derived copies and recipients | End of purpose / compliance | SoR, consumers, vendors | Backups, exports, tests, exception reports. |
 
-Nếu một bước chưa rõ, ghi **UNKNOWN/PENDING_REVIEW** thay vì bỏ khỏi sơ đồ để khiến rủi ro trông thấp hơn.
+If a step is unclear, mark **UNKNOWN/PENDING_REVIEW** rather than omitting it to make risks look smaller.
 
-## 9. Kiểm kê dữ liệu và phân loại trong DPIA
+## 9. Data inventory and classification inside a DPIA
 
-DPIA cần dùng **data category và sensitivity** như thông tin đầu vào, nhưng không được chỉ dựa vào nhãn của database. Một tài liệu FREE_TEXT có thể chứa giấy tờ, số điện thoại, token hoặc chi tiết sức khỏe mà schema không ghi nhận.
+A DPIA uses **data categories and sensitivity** as inputs, yet cannot trust database column labels blindly. A `FREE_TEXT` field may hold IDs, phone numbers, tokens, or health details undocumented in the schema.
 
-| Nhóm | Cần kiểm tra | Ví dụ quyết định |
-| --- | --- | --- |
-| **Direct identifiers** | Tên, email, điện thoại, số định danh | Có cần truyền cho AI provider không? |
-| **Indirect identifiers** | orderRef, deviceId, IP, time/location | Dễ liên kết với người qua SoR hoặc nguồn ngoài không? |
-| **Sensitive content** | Giấy tờ, sức khỏe, tài chính, sinh trắc | Có biện pháp/phạm vi đặc biệt theo policy và luật không? |
-| **Secrets** | Token, OTP, mật khẩu, API key trong log/free text | Không đưa vào payload/telemetry; xử lý lộ bí mật khi cần. |
-| **Derived data** | Score, category, vector, embedding, transcript | Có thể suy ra đặc tính hoặc quyết định ảnh hưởng cá nhân? |
-| **Metadata** | Filename, uploader, createdAt, policyRef | Có thể nhận diện hoặc làm lộ quan hệ giữa các bên? |
-| **Copies** | OCR text, thumbnail, cache, backup, training set | Có mục đích/retention/owner riêng không? |
+| Group | What to check | Example decision |
+|---|---|---|
+| **Direct identifiers** | Names, emails, phones, national IDs | Must these be sent to the AI provider? |
+| **Indirect identifiers** | `orderRef`, `deviceId`, IP, time/location | Easily linked to individuals via SoRs or external data? |
+| **Sensitive content** | IDs, health, biometrics, financial, secrets | Special safeguards/scopes required by policy or law? |
+| **Secrets** | Tokens, OTPs, passwords, API keys in logs/free text | Exclude from payloads/telemetry; handle exposed secrets properly. |
+| **Derived data** | Scores, categories, vectors, embeddings, transcripts | Can they infer traits or drive user-impacting decisions? |
+| **Metadata** | Filenames, uploaders, `createdAt`, `policyRef` | Can metadata identify people or reveal relationships? |
+| **Copies** | OCR text, thumbnails, caches, backups, training sets | Do they have dedicated purposes, retention, and owners? |
 
-Một nhãn như CONFIDENTIAL hoặc RESTRICTED thường giúp ưu tiên kiểm soát, nhưng **nguy cơ đến cá nhân còn phụ thuộc cách xử lý**: một hệ thống profiling không có rò rỉ dữ liệu vẫn có thể phân biệt đối xử hoặc tạo quyết định không phù hợp.
+Labels such as CONFIDENTIAL or RESTRICTED help prioritize controls, yet **risk to individuals also depends on processing**: a profiling engine with zero data breaches can still discriminate or make unfair decisions.
 
-Với file không đọc được hoặc parser chỉ đọc một phần, không kết luận “không có dữ liệu nhạy cảm”. Phải làm rõ coverage, phương án review và trạng thái phân loại thận trọng.
+For unreadable files or partially parsed formats, never conclude “no sensitive data present.” Clarify coverage, review workflows, and conservative classification states.
 
-## 10. Necessity và proportionality: hai câu hỏi khác nhau
+## 10. Necessity and proportionality: two distinct questions
 
-**Necessity (tính cần thiết)** hỏi dữ liệu hoặc phương pháp xử lý có thực sự cần để đạt mục đích hợp lệ không. **Proportionality (tính tương xứng)** xem mức xâm nhập, độ chi tiết, thời hạn và phạm vi xử lý có hợp lý so với mục tiêu và những lựa chọn ít tác động hơn không.
+**Necessity** asks whether the data or processing method is truly required to achieve a valid purpose. **Proportionality** asks whether the intrusiveness, granularity, duration, and scope are reasonable relative to the goal and less-invasive alternatives.
 
-### Bài kiểm tra necessity cho từng bước
+### Necessity test per step
 
-1. Mục tiêu nghiệp vụ cụ thể, được mô tả không mơ hồ là gì?
-2. Không có dữ liệu/trường này thì mục tiêu có thể đạt bằng cách khác không?
-3. Có thể dùng **trạng thái, tham chiếu hoặc giá trị được xác thực** thay plaintext?
-4. Có thể dùng **aggregation** thay raw records hoặc xử lý trên thiết bị/nguồn?
-5. Có thể **giảm precision** (khu vực thay địa chỉ, tháng/năm thay ngày sinh) không?
-6. Có thể **chỉ hỏi khi người dùng chọn nhánh** hoặc phát sinh nhu cầu không?
-7. Có cần lưu dữ liệu gốc hay chỉ cần kết quả kiểm tra tạm thời?
-8. Có cần bên thứ ba nhận dữ liệu hay có thể dùng API tác vụ hoặc giải pháp nội bộ?
+1. What is the exact, unambiguous business objective?
+2. Without this data/field, can the objective still be met differently?
+3. Can **verified statuses, references, or assertions** replace plaintext?
+4. Can **aggregation** replace raw records, or can processing run on-device/at-source?
+5. Can **precision be lowered** (region instead of street address; month/year instead of exact birth date)?
+6. Can questions be asked **only when users pick a specific branch** or need arises?
+7. Must raw data be saved, or does a transient verification outcome suffice?
+8. Must a third party receive data, or can an internal solution or task-scoped API suffice?
 
-### Bài kiểm tra proportionality
+### Proportionality test
 
-- Có xử lý nhiều người hơn số thực sự liên quan không?
-- Có lấy lịch sử lâu hơn hoặc chi tiết hơn yêu cầu của chức năng không?
-- Có công bố kết quả cho người nhận vượt nhu cầu biết không?
-- Có sử dụng quyết định tự động ở tình huống cần review của con người không?
-- Có thông báo và cơ chế sửa/khắc phục tương xứng với tác động không?
-- Có thu dữ liệu của người thứ ba hoặc nhóm dễ bị tổn thương mà chưa xét ảnh hưởng?
-- Có giải pháp thay thế ít tác động hơn với chất lượng chấp nhận được không?
+- Are more people processed than genuinely involved?
+- Is history retained longer or at finer detail than the feature requires?
+- Are results disclosed to recipients lacking need-to-know?
+- Are automated decisions applied where human review is needed?
+- Are transparency notices and correction/redress channels commensurate with impact?
+- Is data about third parties or vulnerable groups collected without assessing effects?
+- Are less-intrusive alternatives available with acceptable quality?
 
-Nếu không giải thích được vì sao cần giữ cả ảnh giấy tờ sau khi đã lấy trạng thái kiểm tra hợp lệ, không nên dùng mã hóa như lý do bỏ qua necessity test.
+If you cannot explain why a full ID photo must be kept after extracting a valid verification status, never cite encryption as an excuse to skip the necessity test.
 
-## 11. Phân tích các lựa chọn thiết kế thay thế
+## 11. Analyzing alternative design options
 
-DPIA tốt cần cho thấy nhóm **đã so sánh phương án**, không chỉ lập danh sách kiểm soát cho phương án định làm.
+A strong DPIA shows the team **compared alternatives**, rather than merely listing controls for a predetermined design.
 
-| Phương án | Dữ liệu xử lý | Lợi ích | Hạn chế/rủi ro |
-| --- | --- | --- | --- |
-| **A. Gửi full ticket + attachment sang AI vendor** | Raw free text, ảnh, contact, lịch sử đơn | Dễ phát triển prototype | Chia sẻ rộng, bản sao tại vendor, khó kiểm soát secret và retention. |
-| **B. Local classification + chỉ gửi đoạn đã giảm trường** | Chỉ text/field cần cho model | Giảm dữ liệu tới bên ngoài | Có thể mất thông tin ngữ cảnh, cần đánh giá chất lượng. |
-| **C. Rule-based + human review cho nhóm rủi ro** | Metadata và mẫu được phân quyền | Dễ kiểm soát mục đích, giải thích quyết định | Tốn công reviewer, cần đào tạo và monitoring. |
-| **D. Xử lý hoàn toàn trong vùng nội bộ** | Raw không rời hạ tầng được phép | Giảm một số bên nhận | Vẫn có rủi ro nội bộ, chi phí vận hành và lỗi model. |
-| **E. Không xử lý ảnh không cần thiết** | Chỉ orderRef, reasonCode | Ít dữ liệu nhất cho tác vụ đơn giản | Không phục vụ được một số ca cần chứng từ. |
+| Option | Data processed | Benefits | Drawbacks / risks |
+|---|---|---|---|
+| **A. Send full ticket + attachments to AI vendor** | Raw free text, photos, contacts, order history | Fast prototyping | Broad sharing, vendor copies, hard to control secrets and retention. |
+| **B. Local classification + send reduced snippets only** | Only model-required text/fields | Cuts external data transfer | May lose context; requires quality evaluation. |
+| **C. Rule-based + human review on high-risk cases** | Metadata and authorized samples | Tight purpose control, explainable decisions | Reviewer workload; needs training and monitoring. |
+| **D. Fully internal processing** | Raw data stays in authorized infrastructure | Eliminates certain external recipients | Internal risks remain, plus ops cost and model errors. |
+| **E. Skip unnecessary image processing** | Only `orderRef`, `reasonCode` | Minimal data for simple cases | Cannot handle cases genuinely requiring documents. |
 
-Không mặc định chọn phương án “ít dữ liệu nhất” nếu nó không thể đáp ứng nhiệm vụ cần thiết hoặc làm tăng nguy cơ an toàn khác. **Cần lý giải phương án cuối bằng mục đích, hiệu quả, rủi ro và điều kiện vận hành**.
+Never blindly pick the “least data” option if it breaks essential tasks or elevates other safety risks. **Justify the final choice using purpose, effectiveness, risks, and operational constraints.**
 
-## 12. Đánh giá rủi ro đến cá nhân, không chỉ rủi ro của tổ chức
+## 12. Assessing risks to individuals, not just organizational risk
 
-Rủi ro DPIA nên xem **khả năng một tình huống gây hại cho cá nhân và mức nghiêm trọng nếu xảy ra**, xét cả tác động trực tiếp và gián tiếp. Không chỉ tính thiệt hại tài chính hoặc uy tín của doanh nghiệp.
+DPIA risk analysis examines **how likely a scenario is to harm individuals and how severe it would be**, considering both direct and indirect impacts—not merely corporate fines or reputational damage.
 
-| Nhóm tác động | Ví dụ |
-| --- | --- |
-| **Mất bí mật thông tin** | Ảnh giấy tờ, địa chỉ, số liên hệ, thông tin khiếu nại bị lộ. |
-| **Mất quyền kiểm soát và bất ngờ về mục đích** | Dữ liệu giao hàng bị dùng để suy luận hành vi ngoài kỳ vọng hợp lý. |
-| **Mất khả năng sửa sai** | Model gắn nhãn sai khiến yêu cầu bị ưu tiên thấp, không có kênh kháng nghị. |
-| **Phân biệt đối xử/đối xử bất lợi** | Điểm số từ dữ liệu quá khứ gây hậu quả không công bằng cho nhóm cụ thể. |
-| **Gây tổn hại tài chính/vật chất** | Thông tin liên hệ hoặc định danh bị lạm dụng để mạo danh. |
-| **Theo dõi hoặc suy luận đời sống** | Kết hợp vị trí, thời gian và lịch sử mua hàng để lập profile. |
-| **Tâm lý/xã hội/danh tiếng** | Nội dung nhạy cảm hoặc sự cố hỗ trợ bị tiết lộ. |
-| **Chặn quyền tiếp cận dịch vụ** | Sai phân loại/định danh làm người dùng không được hỗ trợ kịp thời. |
-| **Tác động kéo dài** | Bản sao ở vendor/backups tiếp tục được dùng sau khi purpose kết thúc. |
+| Harm category | Examples |
+|---|---|
+| **Loss of confidentiality** | ID photos, addresses, contact numbers, or complaints exposed. |
+| **Loss of control & unexpected use** | Delivery data reused to infer habits beyond reasonable expectations. |
+| **Inability to correct errors** | Model mislabels ticket causing deprioritization with no appeal channel. |
+| **Discrimination / adverse treatment** | Historical-data scores unfairly penalizing specific groups. |
+| **Financial / material harm** | Contact details or identifiers abused for impersonation. |
+| **Surveillance or life inference** | Combining location, timestamps, and purchase history to profile. |
+| **Psychological / social / reputational** | Sensitive support content or incidents disclosed. |
+| **Denial of service access** | Misclassification/misidentification blocking timely support. |
+| **Persistent impact** | Copies in vendors/backups continue being used after purpose ends. |
 
-### Phân biệt threat, vulnerability và harm
+### Distinguishing threat, vulnerability, and harm
 
-- **Threat event:** tài khoản vendor bị lạm dụng, model phân loại sai, operator export nhầm, workflow dùng sai mục đích.
-- **Vulnerability:** thiếu row authorization, log raw payload, không có review khi confidence thấp, không quản lý bản sao.
-- **Harm:** người bị nhận diện, lộ giấy tờ, bị đối xử bất lợi, không thể sửa quyết định, mất kiểm soát dữ liệu.
+- **Threat event:** compromised vendor account, model misclassification, accidental operator export, out-of-purpose workflow.
+- **Vulnerability:** missing row authorization, raw payload logging, no review on low confidence, unmanaged copies.
+- **Harm:** person identified, documents leaked, adverse treatment, inability to overturn decisions, loss of data control.
 
-Một rủi ro được mô tả tốt nên liên kết ba yếu tố. Ví dụ: “Vì adapter gửi customerMessage đầy đủ và provider giữ request log, khi provider log bị truy cập trái phép, nội dung khiếu nại và số điện thoại của người dùng có thể bị lộ”.
+A well-written risk links all three. For instance: “Because the adapter sends full `customerMessage` and the provider retains request logs, if provider logs are accessed without authorization, users’ complaint texts and phone numbers could be exposed.”
 
-## 13. Thang đánh giá likelihood, severity và residual risk
+## 13. Likelihood, severity, and residual risk scales
 
-Nhiều tổ chức dùng ma trận **khả năng xảy ra (likelihood)** và **mức độ tác động (severity)**. Đây là công cụ thảo luận, không phải công thức pháp lý chung. Nên mô tả tiêu chí và bằng chứng thay vì chỉ ghi một con số.
+Many organizations use a **likelihood** and **severity** matrix. This is a discussion aid, not a universal legal formula. Document criteria and evidence rather than merely writing a number.
 
-### Thang đánh giá minh họa
+### Illustrative rating scale
 
-| Mức | Likelihood | Severity đến cá nhân |
-| --- | --- | --- |
-| **1 – Thấp** | Kịch bản khó xảy ra với kiến trúc và thực tế hiện tại, có bằng chứng kiểm soát | Bất tiện nhỏ, ảnh hưởng hạn chế và có thể khắc phục dễ. |
-| **2 – Trung bình** | Có đường xảy ra thực tế, phụ thuộc điều kiện hoặc một số kiểm soát còn yếu | Ảnh hưởng đáng kể nhưng phạm vi/khả năng khắc phục còn tương đối rõ. |
-| **3 – Cao** | Đã có sự cố tương tự, thiếu kiểm soát trọng yếu hoặc khả năng lạm dụng rõ | Tác động nghiêm trọng tới quyền, lợi ích hoặc an toàn của cá nhân. |
+| Level | Likelihood | Severity to individuals |
+|---|---|---|
+| **1 – Low** | Scenario unlikely given current architecture/reality, with verified control evidence | Minor inconvenience, limited impact, easily reversible. |
+| **2 – Medium** | Realistic path exists, contingent on conditions or partial control gaps | Notable impact, though scope and remediation remain relatively clear. |
+| **3 – High** | Prior similar incidents, missing key controls, or clear abuse path | Serious impact on individual rights, interests, or safety. |
 
-Ví dụ **risk score nội bộ** có thể biểu diễn bằng likelihood × severity để tiện phân loại backlog, nhưng **không dùng điểm nhỏ để tự động bỏ qua một tác động nghiêm trọng** hoặc gạt bỏ nghĩa vụ DPIA. Sự cố hiếm nhưng rất nghiêm trọng vẫn có thể cần quyết định cấp cao.
+An internal **risk score** like likelihood × severity can help prioritize backlogs, yet **must never use a low score to dismiss a severe impact** or bypass DPIA duties. Rare but catastrophic failures still demand senior sign-off.
 
-### Inherent risk và residual risk
+### Inherent vs. residual risk
 
-- **Inherent risk:** rủi ro của thiết kế nếu chưa tính các biện pháp dự kiến.
-- **Control effectiveness:** bằng chứng biện pháp được thiết kế và vận hành đúng.
-- **Residual risk:** rủi ro còn lại sau những biện pháp đã được xác minh, không chỉ sau khi nhóm cam kết “sẽ thêm mã hóa”.
+- **Inherent risk:** design risk before planned mitigations.
+- **Control effectiveness:** evidence that controls are designed and operating properly.
+- **Residual risk:** risk remaining after verified controls—not merely after a team promises “we will add encryption.”
 
-Phải phân biệt **control planned**, **implemented**, **tested** và **operationally verified**. Một ticket “sẽ xóa log sau 30 ngày” không được coi là đã giảm rủi ro nếu chưa có cấu hình, job, kết quả kiểm tra và owner.
+Distinguish **control planned**, **implemented**, **tested**, and **operationally verified**. A ticket saying “will purge logs after 30 days” does not reduce risk until configurations, jobs, test outputs, and owners exist.
 
-## 14. Ví dụ risk register cho dự án OCR/AI hỗ trợ khách hàng
-
-| ID | Tình huống rủi ro | Harm đến cá nhân | Kiểm soát đề xuất | Bằng chứng cần | Residual status |
-| --- | --- | --- | --- | --- | --- |
-| R1 | Form upload thu ảnh giấy tờ dù ticket giao chậm không cần | Thu thập dữ liệu nhạy cảm vượt mục đích | Chỉ bật upload có điều kiện; form allowlist | Test nhánh form và API reject | PENDING_TEST |
-| R2 | OCR vendor nhận toàn bộ file chứa contact/secret | Lộ hoặc reuse nội dung cá nhân | Chỉ gửi đoạn cần, redaction, scope hợp đồng | Egress payload test, recipient review | PENDING_REVIEW |
-| R3 | Model gắn priority thấp sai cho một nhóm | Chậm hỗ trợ, đối xử bất lợi | Human review, kiểm thử theo nhóm, appeal | Quality metrics, escalation tests | PENDING_TEST |
-| R4 | Debug log lưu request body và OCR text | Truy cập trái phép/giữ lâu nội dung nhạy cảm | Structured logging, deny raw payload, TTL | Log sampling hợp lệ, policy | PENDING_TEST |
-| R5 | Dataset đánh giá copy production không kiểm soát | Rò rỉ/giữ dữ liệu ngoài mục đích | Synthetic data, approval, access, retention | Data map, inventory, cleanup test | PENDING_REVIEW |
-| R6 | Khi xóa ticket, OCR text/embedding vẫn ở cache hoặc vendor | Dữ liệu tiếp tục tồn tại và sử dụng ngoài mục đích | Lineage, delete propagation, evidence | Reconciliation theo đích | PENDING_TEST |
-| R7 | UI che thông tin nhưng service trả plaintext đầy đủ | Người không có nhu cầu xem dữ liệu gốc | API field filtering, masked view server-side | Authorization/response test | PENDING_TEST |
+## 14. Example risk register for a customer support OCR/AI project
+
+| ID | Risk scenario | Harm to individuals | Proposed controls | Required evidence | Residual status |
+|---|---|---|---|---|---|
+| R1 | Upload form collects ID photos even for simple late-delivery tickets | Sensitive data collected beyond purpose | Enable upload conditionally; form allowlist | Form branch tests and API rejections | PENDING_TEST |
+| R2 | OCR vendor receives full files containing contacts/secrets | Exposure or reuse of personal content | Send needed excerpts only, redaction, contract scope | Egress payload tests, recipient review | PENDING_REVIEW |
+| R3 | Model systematically assigns low priority to a group | Delayed support, adverse treatment | Human review, subgroup testing, appeal path | Quality metrics, escalation tests | PENDING_TEST |
+| R4 | Debug logs store request bodies and OCR text | Unauthorized access / long retention of sensitive content | Structured logging, deny raw payloads, TTL | Approved log sampling, policy | PENDING_TEST |
+| R5 | Evaluation dataset copies production uncontrollably | Out-of-purpose exposure/retention | Synthetic data, approvals, access, retention | Data map, inventory, cleanup tests | PENDING_REVIEW |
+| R6 | On ticket deletion, OCR text/embeddings remain in cache or vendor | Data persists and gets used beyond purpose | Lineage, delete propagation, evidence | Per-destination reconciliation | PENDING_TEST |
+| R7 | UI masks info while service returns full plaintext | Unauthorized readers view source data | Server-side API field filtering, masked views | Authorization/response tests | PENDING_TEST |
 
-Các trạng thái trên là ví dụ **chưa kết luận residual risk đã chấp nhận**. Nhóm triển khai phải chấm mức rủi ro theo phương pháp đã duyệt, kiểm chứng control và quyết định có thể tiếp tục hay phải đổi phương án. Không đánh dấu LOW chỉ vì checklist có cột “mitigation”.
+These statuses are examples **prior to residual risk acceptance**. Implementation teams must score risk under approved methods, verify controls, and decide whether to proceed or redesign—never mark LOW merely because a “mitigation” column is filled.
 
-## 15. Privacy controls theo từng giai đoạn vòng đời
+## 15. Privacy controls across lifecycle stages
 
-| Giai đoạn | Câu hỏi trong DPIA | Biện pháp có thể chọn |
-| --- | --- | --- |
-| **Thu thập** | Có hỏi những trường không phục vụ purpose? | Form field necessity, conditional collection, giảm precision. |
-| **Tiền xử lý** | Có ghi bản thô không cần vào staging/OCR? | Filter, redaction tại nguồn, TTL và cleanup. |
-| **Phân loại** | Nhãn có phản ánh nội dung free text và file thực? | Classifier + rule + reviewer, coverage khi không đọc được. |
-| **Sử dụng/ra quyết định** | Có thể gây sai sót hoặc tác động đáng kể tới người dùng? | Human oversight, đánh giá chất lượng và kênh khắc phục. |
-| **API/truy cập** | Ai đọc plaintext, field nào và vì sao? | Field/row authorization, tokenization, delegated action. |
-| **Chia sẻ** | Đối tác nhận đúng bản ghi, trường và thời gian? | Recipient scope, egress allowlist, aggregate khi đủ mục đích. |
-| **Logging/monitoring** | Log có tạo bản sao mới? | Structured metadata, redaction, thời hạn và quyền hạn chế. |
-| **Cache/queue/index** | Dữ liệu đã xử lý có xuất hiện ở đích không kiểm kê? | TTL, minimization, invalidation, DLQ cleanup, lineage. |
-| **Huấn luyện/kiểm thử** | Có dùng dữ liệu thật ngoài mục đích? | Synthetic/approved samples, ngăn production dumps, retention. |
-| **Archive/backup** | Có giữ lâu hoặc restore trái trạng thái hiện hành? | Record class, hold, backup lifecycle, reapply deletion. |
-| **Retention/xóa** | Có biết khi nào mục đích kết thúc và ai xác nhận xóa? | Trigger, job, idempotency, vendor attestations, reconciliation. |
+| Stage | DPIA question | Selectable controls |
+|---|---|---|
+| **Collection** | Are fields asked that do not serve the purpose? | Form field necessity, conditional collection, precision reduction. |
+| **Pre-processing** | Are unneeded raw files saved to staging/OCR? | Source filtering, redaction, TTLs, and cleanup. |
+| **Classification** | Do labels reflect free text and real file contents? | Classifiers + rules + reviewers; coverage handling for unreadable files. |
+| **Use / decision-making** | Could errors or automation significantly affect users? | Human oversight, quality evaluation, and redress channels. |
+| **API / access** | Who reads plaintext, which fields, and why? | Field/row authorization, tokenization, delegated actions. |
+| **Sharing** | Do partners receive exact records, fields, and timing? | Recipient scoping, egress allowlists, aggregates where sufficient. |
+| **Logging / monitoring** | Do logs create new sensitive copies? | Structured metadata, redaction, retention, restricted access. |
+| **Cache / queue / index** | Does processed data land in uninventoried stores? | TTLs, minimization, invalidation, DLQ cleanup, lineage. |
+| **Training / testing** | Is real data used out of purpose? | Synthetic/approved samples, block prod dumps, retention. |
+| **Archive / backup** | Retained too long or restored against current state? | Record classes, holds, backup lifecycles, reapply deletions. |
+| **Retention / deletion** | Is end-of-purpose clear and deletion confirmed? | Triggers, jobs, idempotency, vendor attestations, reconciliation. |
 
-**Không biện pháp đơn lẻ nào thay thế một DPIA.** Token hóa mà vẫn dùng mã cố định để ghép profile đa mục đích có thể làm rủi ro theo dõi tăng. Mã hóa toàn bộ dữ liệu nhưng giữ vô hạn vẫn không tự đáp ứng tối thiểu hóa. Aggregate theo nhóm một người cũng không tự thành dữ liệu vô danh.
+**No single technical control replaces a DPIA.** Tokenization using a static cross-purpose ID can heighten tracking risk. Encrypting everything while keeping it forever still fails minimization. Aggregating down to a group of one does not make data anonymous.
 
-## 16. Quyền của chủ thể dữ liệu và minh bạch
+## 16. Data subject rights and transparency
 
-DPIA cần xem cá nhân có hiểu việc xử lý và có khả năng thực hiện quyền phù hợp với khuôn khổ áp dụng hay không.
+A DPIA must examine whether individuals understand processing and can exercise rights appropriate to the applicable framework.
 
-| Chủ đề | Câu hỏi thiết kế |
-| --- | --- |
-| **Minh bạch** | Người dùng được biết dữ liệu nào được dùng và vì sao, có AI/vendor hay không theo yêu cầu áp dụng? |
-| **Access** | Có cách truy xuất dữ liệu và các quyết định liên quan khi có yêu cầu hợp lệ? |
-| **Correction** | Nếu OCR/model ghi sai thông tin, ai sửa ở SoR, index, output và các bản sao? |
-| **Deletion** | Yêu cầu hợp lệ có được đánh giá và xử lý ở nguồn, dẫn xuất, vendor và backup? |
-| **Objection/choice** | Có cơ chế lựa chọn hoặc phản đối khi pháp luật/quy trình cho phép? |
-| **Human intervention/appeal** | Quyết định tự động có ảnh hưởng lớn có đường xem xét bởi người có thẩm quyền không? |
-| **Contact point** | Có kênh hỗ trợ privacy, SLA nội bộ và owner rõ? |
-| **Auditability** | Có thể giải thích xử lý theo purpose, policy và model version, không tái tạo raw payload? |
+| Topic | Design question |
+|---|---|
+| **Transparency** | Are users told what data is used, why, and whether AI/vendors are involved per applicable rules? |
+| **Access** | Can data and relevant decisions be retrieved upon valid request? |
+| **Correction** | If OCR/models record inaccurate info, who corrects the SoR, indexes, outputs, and copies? |
+| **Deletion** | Are valid requests evaluated and applied across sources, derived copies, vendors, and backups? |
+| **Objection / choice** | Are choice or objection mechanisms available where law/process permits? |
+| **Human intervention / appeal** | Do impactful automated decisions offer review by an authorized human? |
+| **Contact point** | Are privacy support channels, internal SLAs, and owners clear? |
+| **Auditability** | Can processing be explained by purpose, policy, and model version without reproducing raw payloads? |
 
-Không khẳng định tất cả các quyền áp dụng với cùng phạm vi, điều kiện và thời hạn ở mọi khu vực. Phải đánh giá luật, loại dữ liệu, quan hệ giữa các bên và ngoại lệ hợp lệ. **Biện pháp kỹ thuật nên hỗ trợ thực thi quyết định pháp lý**, không tự xác định quyền của cá nhân từ một cờ config.
+Do not assert that all rights apply with identical scope, conditions, and timelines in every jurisdiction. Evaluate applicable laws, data types, party relationships, and valid exceptions. **Technical controls should execute legal determinations**, never invent individual rights from a single config flag.
 
-## 17. Đánh giá third-party và chuyển dữ liệu trong DPIA
+## 17. Assessing third parties and transfers inside a DPIA
 
-Nếu có bên ngoài xử lý dữ liệu, đánh giá không dừng ở việc ký hợp đồng bảo mật. Cần xét **người nhận thực tế, mục đích, địa điểm, thời hạn và khả năng dùng dữ liệu tiếp**.
+When external parties process data, evaluation goes beyond signing an NDA. Examine **actual recipients, purposes, locations, durations, and onward reuse capabilities**.
 
-### Bộ câu hỏi tối thiểu
+### Minimum questionnaire
 
-1. Vendor cần **raw data hay chỉ một tập trường/đoạn/aggregate**?
-2. Có thể cung cấp **task API** hoặc token thay vì giá trị gốc không?
-3. Vendor có nhận dữ liệu qua **SDK, debugging, telemetry hoặc subprocessor** mà sơ đồ chính chưa thể hiện?
-4. Có tái sử dụng để cải tiến dịch vụ, phân tích hoặc huấn luyện mô hình không; điều kiện nào cho phép/cấm?
-5. Dữ liệu ở những vùng nào, ai có quyền truy cập từ xa và thay đổi địa điểm có cần review?
-6. Có quy trình **delete/return**, backup expiry, restore và evidence không?
-7. Có quyền audit, thông báo sự cố và quản trị thay đổi subcontractor phù hợp không?
-8. Khi hết hợp đồng hoặc khi yêu cầu cá nhân hợp lệ, dữ liệu đã chia sẻ được xử lý thế nào?
+1. Does the vendor require **raw data or only a subset of fields/snippets/aggregates**?
+2. Can a **task-scoped API** or tokens be supplied instead of raw values?
+3. Does the vendor collect data via **SDKs, debugging, telemetry, or subprocessors** absent from the main diagram?
+4. Is data reused for service improvement, analytics, or model training; which terms allow or forbid it?
+5. In which regions does data reside, who holds remote access, and do location changes trigger review?
+6. Are **delete/return workflows**, backup expiries, restores, and evidence defined?
+7. Do adequate audit rights, breach notification, and subcontractor change governance exist?
+8. At contract end or upon valid user requests, how are shared copies handled?
 
-**Rủi ro đến từ chuỗi xử lý, không chỉ từ tên vendor chính.** Nếu đối tác A thuê B để OCR và C để lưu log, DPIA cần nhận diện dòng dữ liệu đi qua B/C theo mức độ cần thiết và thẩm quyền quản trị.
+**Risk travels along the entire processing chain, not just the primary vendor’s name.** If Partner A hires B for OCR and C for log storage, the DPIA must trace flows through B and C proportionally to need and governance authority.
 
-Các yêu cầu về transfer hoặc đánh giá riêng theo quốc gia/vùng phải được xem xét theo quy định áp dụng. **Không đưa ra kết luận rằng mọi giao dịch xuyên biên giới đều bị cấm hoặc đều được phép** khi chưa xác định luật và hoàn cảnh.
+Cross-border transfer rules or regional assessments must follow applicable regulations. **Never conclude that all cross-border transfers are banned or all are permitted** without assessing law and context.
 
-## 18. AI/ML và automated decisions: những rủi ro thường bị bỏ sót
+## 18. AI/ML and automated decisions: commonly missed risks
 
-Với AI hoặc mô hình tự động, cần bổ sung các câu hỏi ngoài bảo mật truyền thống.
+For AI or automated models, add questions beyond traditional security.
 
-| Vấn đề | Tình huống | Cách đánh giá |
-| --- | --- | --- |
-| **Input creep** | Đưa toàn bộ lịch sử khách hàng vào prompt để “tăng chất lượng” | So sánh chất lượng khi chỉ cung cấp trường thực sự cần. |
-| **Unexpected inference** | Model suy ra thuộc tính nhạy cảm từ dữ liệu gián tiếp | Kiểm tra đầu ra/feature, mục đích và người nhận. |
-| **Bias và chất lượng** | Một nhóm nhận kết quả phân loại kém hơn | Đánh giá theo nhóm có cơ sở, hướng khắc phục và oversight. |
-| **Non-deterministic errors** | Cùng đầu vào có thể tạo gợi ý khác hoặc sai | Không coi gợi ý là ground truth; kiểm tra, human review. |
-| **Prompt injection/data exfiltration** | Tài liệu gửi lên chứa chỉ thị độc hại | Treat content as untrusted, giới hạn tools/egress, test. |
-| **Training reuse** | Prompt hoặc ticket được lưu để huấn luyện ngoài purpose | Đánh giá điều khoản, cấu hình, retention và data map. |
-| **Embeddings/derived outputs** | Vector hoặc summary vẫn liên kết cá nhân | Classification và retention riêng, không tự coi là anonymous. |
-| **Model drift** | Đầu vào mới làm under-classification hoặc sai quyết định | Giám sát coverage, ground truth, risk triggers, fallback. |
-| **Explainability** | Người dùng không hiểu vì sao bị xếp ưu tiên thấp | Decision record, thông tin phù hợp và đường review. |
+| Issue | Scenario | How to assess |
+|---|---|---|
+| **Input creep** | Feeding full customer history into prompts “for quality” | Benchmark quality when supplying only genuinely needed fields. |
+| **Unexpected inference** | Model infers sensitive traits from indirect inputs | Inspect outputs/features, purpose, and recipients. |
+| **Bias and quality** | A subgroup receives poorer classification accuracy | Evaluate across relevant subgroups, remediation, and oversight. |
+| **Non-deterministic errors** | Identical inputs yield inconsistent or wrong suggestions | Never treat suggestions as ground truth; test and add human review. |
+| **Prompt injection / exfiltration** | Submitted document embeds malicious instructions | Treat content as untrusted; restrict tools/egress; test. |
+| **Training reuse** | Prompts or tickets stored for out-of-purpose training | Verify terms, configs, retention, and data maps. |
+| **Embeddings / derived outputs** | Vectors or summaries remain personally linkable | Assign dedicated classification and retention; never assume anonymous. |
+| **Model drift** | New inputs cause under-classification or wrong decisions | Monitor coverage, ground truth, risk triggers, fallbacks. |
+| **Explainability** | Users cannot understand why they were deprioritized | Decision records, appropriate notices, and review paths. |
 
-Nếu mô hình chỉ đưa ra **gợi ý** nhưng nhân viên luôn chấp nhận mặc định mà không có khả năng xem xét thực chất, phải đánh giá ảnh hưởng thực tế của quy trình, không chỉ dựa vào nhãn “human-in-the-loop” trong tài liệu.
+If a model merely provides **recommendations** yet staff rubber-stamp them without meaningful review capacity, assess the workflow’s real-world impact rather than hiding behind a “human-in-the-loop” label in documentation.
 
-## 19. DPIA governance: ai làm, ai duyệt, ai chịu trách nhiệm?
+## 19. DPIA governance: who conducts, approves, and owns?
 
-DPIA cần có **owner và trách nhiệm thực tế**, không phải một file không có người theo dõi.
+A DPIA needs **active owners and accountability**, not a forgotten file nobody tracks.
 
-| Vai trò minh họa | Trách nhiệm |
-| --- | --- |
-| **Business/Product owner** | Định nghĩa mục đích, giá trị, tác động người dùng, quyết định phạm vi tính năng. |
-| **Data owner** | Xác nhận dữ liệu nào cần, SoR, category, sensitivity, retention và quyền chia sẻ. |
-| **Engineering/Architecture** | Mô tả luồng xử lý, bản sao, khả năng xóa, control thiết kế và test. |
-| **Security** | Threat model, access, secrets, encryption, logging, incident và kiểm chứng kiểm soát. |
-| **Privacy/DPO hoặc chức năng tương đương** | Tư vấn sàng lọc, rủi ro quyền riêng tư, nghĩa vụ và review DPIA. |
-| **Legal/Compliance** | Xác định khuôn khổ áp dụng, căn cứ, các nghĩa vụ và tham vấn cần thiết. |
-| **Vendor/Procurement owner** | Điều khoản xử lý, subprocessors, địa điểm, retention và bằng chứng bên nhận. |
-| **Reviewer/decision authority** | Đánh giá residual risk, phê duyệt điều kiện hoặc yêu cầu sửa/dừng. |
-| **Operations** | Giám sát control sau go-live, xử lý sự cố, drift, quyền và vòng đời. |
+| Illustrative role | Responsibility |
+|---|---|
+| **Business / Product owner** | Define purpose, value, user impact, and feature scope decisions. |
+| **Data owner** | Confirm needed data, SoR, categories, sensitivity, retention, and sharing rights. |
+| **Engineering / Architecture** | Document processing flows, copies, deletion capability, control design, and tests. |
+| **Security** | Threat modeling, access, secrets, encryption, logging, incidents, control verification. |
+| **Privacy / DPO or equivalent** | Advise on screening, privacy risks, obligations, and DPIA reviews. |
+| **Legal / Compliance** | Identify applicable frameworks, bases, obligations, and required consultations. |
+| **Vendor / Procurement owner** | Processing terms, subprocessors, regions, retention, and recipient evidence. |
+| **Reviewer / decision authority** | Assess residual risk, approve conditions, or require rework/halt. |
+| **Operations** | Monitor post-launch controls, handle incidents, drift, access, and lifecycles. |
 
-**Vai trò pháp lý chính thức** (chẳng hạn DPO, controller, processor hoặc bộ phận quản lý) tùy quy định áp dụng và tổ chức. Không suy từ tên chức danh trong bảng mà kết luận ai được phép chấp nhận rủi ro hoặc thay trách nhiệm của bên có nghĩa vụ.
+**Formal legal roles** (such as DPO, controller, processor, or regulator) depend on applicable law and corporate structure. Never infer from table job titles who is legally empowered to accept risk or act on behalf of an obligated entity.
 
-### Ý kiến người bị tác động
+### Consulting affected individuals
 
-Khi phù hợp và có cơ sở, cần thu thập góc nhìn của nhóm người bị ảnh hưởng hoặc đại diện, chẳng hạn liệu người dùng có hiểu tính năng, có thể phản hồi hay bị tác động ngoài dự kiến không. Việc tham vấn này phải an toàn và không tạo thêm thu thập dữ liệu vượt mục đích.
+Where appropriate and feasible, gather perspectives from affected groups or representatives—for instance, whether users understand the feature, can provide feedback, or face unforeseen impacts. Such consultation must be safe and avoid collecting extra out-of-purpose data.
 
-## 20. Phê duyệt rủi ro còn lại và quyết định go/no-go
+## 20. Approving residual risk and go/no-go decisions
 
-Một DPIA đầy đủ không nên kết thúc bằng nhãn “DONE” nếu vẫn còn rủi ro đáng kể và control chưa được kiểm chứng. Cần ghi **residual risk**, quyết định, người chịu trách nhiệm và điều kiện vận hành.
+A full DPIA must not close as “DONE” while major risks lack verified controls. Record **residual risk**, the decision, accountable approvers, and operating conditions.
 
-| Quyết định minh họa | Điều kiện | Hành động |
-| --- | --- | --- |
-| **APPROVE_WITH_CONTROLS** | Các biện pháp đã được triển khai/kiểm thử, rủi ro trong ngưỡng có thẩm quyền | Cho triển khai trong phạm vi và theo dõi. |
-| **APPROVE_LIMITED_PILOT** | Cần kiểm chứng với phạm vi hẹp, không được vượt rào chắn bắt buộc | Giới hạn users/data/recipient và có tiêu chí dừng. |
-| **REWORK_REQUIRED** | Còn cơ hội giảm dữ liệu hoặc control quan trọng chưa đủ | Sửa thiết kế, cập nhật DPIA, test lại. |
-| **ESCALATE_FOR_ADVICE** | Rủi ro hoặc nghĩa vụ không rõ, vượt thẩm quyền nhóm | Tham vấn privacy/legal/security và cấp quyết định phù hợp. |
-| **NO_GO** | Rủi ro không thể giảm về mức chấp nhận hoặc không có cơ sở xử lý | Không triển khai phạm vi đề xuất. |
+| Illustrative decision | Conditions | Action |
+|---|---|---|
+| **APPROVE_WITH_CONTROLS** | Controls implemented/tested; risk within authorized threshold | Deploy within scope and monitor. |
+| **APPROVE_LIMITED_PILOT** | Needs scoped validation without bypassing mandatory guardrails | Cap users/data/recipients with explicit stop criteria. |
+| **REWORK_REQUIRED** | Room to reduce data remains or key controls are insufficient | Redesign, update DPIA, re-test. |
+| **ESCALATE_FOR_ADVICE** | Risks or obligations unclear or beyond team authority | Consult privacy/legal/security and appropriate decision-makers. |
+| **NO_GO** | Risk cannot be reduced to acceptable levels or lacks processing basis | Do not deploy proposed scope. |
 
-Trong những khuôn khổ yêu cầu **tham vấn cơ quan quản lý trước khi bắt đầu xử lý khi còn rủi ro cao chưa được giảm**, nhóm phải thực hiện quy trình đó trước triển khai. **“Risk accepted” nội bộ không thay thế nghĩa vụ theo luật**.
+Under frameworks requiring **prior consultation with regulators when high risk remains unmitigated**, teams must complete that process before launching. **Internal “risk accepted” never overrides statutory obligations.**
 
-Go-live gate có thể yêu cầu: DPIA version/decision, egress schema tests, access review, retention/delete test, vendor agreement refs, human oversight, incident runbook và owner giám sát. Nếu không thỏa điều kiện, không đánh dấu completed chỉ vì đã có file tài liệu.
+Go-live gates may require: DPIA version/decision, egress schema tests, access reviews, retention/deletion tests, vendor agreement refs, human oversight, incident runbooks, and monitoring owners. Never mark completed simply because a file exists.
 
-## 21. DPIA metadata và risk register mẫu bằng YAML
+## 21. Sample DPIA metadata and risk register in YAML
 
-Ví dụ dưới đây là **artifact minh họa**, không phải format pháp lý hoặc cấu hình bắt buộc cho bất cứ cơ quan nào. Những giá trị về policy, thẩm quyền và assessment phải do tổ chức xác minh.
+The example below is an **illustrative artifact**, not a statutory template or mandatory configuration for any authority. Policy, authority, and assessment values must be verified by the organization.
 
 ~~~yaml
 privacyImpactAssessment:
   assessmentId: DPIA_SUPPORT_OCR_ROUTING
   version: "1.0"
-  title: "OCR và hỗ trợ phân loại ticket"
+  title: "OCR and ticket routing assistance"
   ownerRole: support_product_owner
   privacyReviewerRole: privacy_governance
   securityReviewerRole: security_architecture
@@ -489,9 +489,9 @@ privacyImpactAssessment:
       - serious_incident_or_control_failure
 ~~~
 
-**Ý nghĩa quan trọng:** có screeningReasonRef không đồng nghĩa hệ thống tự động kết luận nghĩa vụ theo luật; legalApplicabilityReviewRef phải tham chiếu một quyết định đã được xác minh. Tương tự, việc YAML ghi controlState=PENDING_TEST không được xem là biện pháp đã hoạt động.
+**Important note:** Having a `screeningReasonRef` does not mean the system automatically determines legal duties; `legalApplicabilityReviewRef` must point to a verified determination. Similarly, `controlState=PENDING_TEST` in YAML must never be treated as an active safeguard.
 
-## 22. Mã giả gating DPIA trong quy trình thay đổi sản phẩm
+## 22. Pseudocode for gating DPIAs in product change workflows
 
 ~~~text
 function assessPrivacyChange(changeRef, trustedActor):
@@ -539,80 +539,80 @@ function assessPrivacyChange(changeRef, trustedActor):
     return "MAY_PROCEED_TO_OTHER_RELEASE_GATES"
 ~~~
 
-Mã giả cho thấy **DPIA là một release gate liên kết với bằng chứng**, không phải bộ máy tự xác định luật hoặc tự ký phê duyệt. Một kết quả MAY_PROCEED_TO_OTHER_RELEASE_GATES cũng **không thay thế** các bước kiểm tra bảo mật, pháp lý, nghiệp vụ hay vận hành khác.
+This pseudocode shows a **DPIA as an evidence-linked release gate**, not an automated legal engine or self-signing tool. Nor does `MAY_PROCEED_TO_OTHER_RELEASE_GATES` **replace** security, legal, business, or operational checks.
 
-Không ghi mẫu dữ liệu thật, nội dung ticket hoặc hồ sơ người dùng vào audit để chứng minh screening; dùng assetRef, decisionRef, policy version và trạng thái được kiểm soát.
+Never log real data samples, ticket contents, or user profiles in audits to prove screening; use controlled `assetRef`, `decisionRef`, policy versions, and statuses.
 
-## 23. DPIA và thay đổi: khi nào cần đánh giá lại?
+## 23. DPIAs and change: when is reassessment required?
 
-DPIA không “có hiệu lực mãi mãi” nếu hệ thống, người nhận hoặc mục đích đã thay đổi.
+A DPIA does not stay “valid forever” once systems, recipients, or purposes evolve.
 
-| Thay đổi | Vì sao ảnh hưởng DPIA | Hướng xử lý |
-| --- | --- | --- |
-| Thêm trường form | Có thể tăng dữ liệu thu, độ nhạy cảm hoặc số chủ thể | Necessity test, classification, cập nhật screening. |
-| Thêm use case/reuse | Dữ liệu được dùng cho mục đích mới | Review purpose, căn cứ, quyền và rủi ro. |
-| Thay AI model/decision logic | Chất lượng, feature hoặc tác động quyết định đổi | Test model risk, human oversight, đánh giá lại harm. |
-| Thêm vendor/subprocessor | Có người nhận và đường retention mới | Third-party scope, location, lifecycle review. |
-| Mở quyền raw/export | Tăng người có khả năng đọc dữ liệu gốc | Access review, egress tests và residual risk. |
-| Mở rộng quy mô/nhóm người | Người dễ bị tổn thương hoặc số lượng tăng | Reevaluate screening và scale assumptions. |
-| Tăng retention | Dữ liệu tồn tại lâu và thêm bản sao | Purpose/obligation review, xóa/backup impact. |
-| Phát hiện incident/drift | Control không còn hiệu lực như giả định | Điều tra, sửa kiểm soát và cập nhật DPIA. |
-| Khôi phục backup hoặc chuyển nơi xử lý | Có thể tái xuất dữ liệu/địa điểm mới | Restore/transfer review và evidence. |
-| Hết mục đích hoặc dừng hệ thống | Cần xử lý SoR, archive, provider, test copies | Disposition plan, owner và đối soát. |
+| Change | How it affects the DPIA | Action |
+|---|---|---|
+| New form field | May increase collected volume, sensitivity, or subjects | Necessity test, classification, update screening. |
+| New use case / reuse | Data applied to a new purpose | Review purpose, basis, rights, and risks. |
+| AI model / decision logic change | Quality, features, or decision impact shifts | Model risk tests, human oversight, re-evaluate harms. |
+| New vendor / subprocessor | Introduces new recipient and retention paths | Third-party scope, region, lifecycle review. |
+| Broadened raw / export access | Expands plaintext readership | Access review, egress tests, residual risk check. |
+| Expanded scale / user group | Vulnerable groups or volumes increase | Re-evaluate screening and scale assumptions. |
+| Extended retention | Longer lifespan and additional copies | Purpose/obligation review, delete/backup impact. |
+| Incident / drift detected | Controls no longer perform as assumed | Investigate, fix controls, update DPIA. |
+| Backup restore or region move | May resurface data or shift processing location | Restore/transfer review and evidence. |
+| End of purpose or retirement | Must handle SoR, archives, providers, test copies | Disposition plan, owner, reconciliation. |
 
-Cần version hóa **assessment, data flow, policy, model, recipient và quyết định phê duyệt** riêng. Một thay đổi nhỏ về mã nguồn nhưng mở thêm field trong event có thể là thay đổi privacy đáng kể.
+Version **assessments, data flows, policies, models, recipients, and approvals** independently. A small code change adding an event field can represent a major privacy change.
 
-### Lịch review
+### Review cadence
 
-Ngoài thay đổi sự kiện, có thể áp dụng kỳ rà soát theo mức rủi ro và quy định nội bộ. Tuy nhiên không nên tuyên bố một khoảng thời gian bắt buộc cho mọi DPIA nếu chưa đối chiếu luật và policy. Một review định kỳ chỉ có ý nghĩa khi kiểm tra **assumptions và bằng chứng mới**, không chỉ cập nhật ngày trên tài liệu.
+Beyond event-driven triggers, risk-tiered periodic reviews may be scheduled per internal policy. However, do not declare one mandatory interval for all DPIAs without checking laws and policies. A periodic review adds value only when verifying **assumptions and fresh evidence**—not merely updating a document’s date stamp.
 
-## 24. Kiểm thử biện pháp giảm rủi ro trong DPIA
+## 24. Testing DPIA mitigations
 
-| Kịch bản kiểm thử | Bằng chứng mong đợi |
-| --- | --- |
-| **Form không cần ảnh giấy tờ** | UI không hiển thị/upload ở nhánh thường; API từ chối payload ngoài schema. |
-| **Người dùng dán token giả vào mô tả** | Token không bị in vào log/SDK, có quy trình xử lý nội dung bất ngờ. |
-| **Tài liệu scan không OCR được** | Không tự hạ sensitivity; PENDING_REVIEW/fallback phù hợp. |
-| **AI vendor nhận request** | Chỉ trường/đoạn được duyệt, không chứa lịch sử và định danh thừa. |
-| **Vendor lỗi hoặc timeout** | Không fallback sang raw logging, không mở quyền cho service khác. |
-| **Model phân loại sai nhóm nhạy cảm** | Human review, escalation và metric theo phân khúc được thực thi. |
-| **Decision ảnh hưởng người dùng** | Có kênh kiểm tra, sửa sai và giải quyết khiếu nại phù hợp. |
-| **Cross-tenant request** | Không đọc ticket/file của tài khoản khác. |
-| **Client sửa purposeRef hoặc classification** | Không làm thay đổi quyền hay nới handling policy. |
-| **Admin export hàng loạt** | Có scope/approval, audit metadata và tránh payload không cần. |
-| **Bật session replay/error tracker** | Không thu form input, file, request body nhạy cảm trái scope. |
-| **Ticket đóng/hết retention** | Job xử lý nguồn, OCR text, cache, index, test sample và người nhận. |
-| **Legal hold áp dụng một phần** | Chỉ giữ đúng phạm vi, quyền giới hạn, review date rõ. |
-| **Restore backup cũ** | Không phục hồi trái phép bản đã xóa, quyền cũ hoặc model/policy lỗi thời. |
-| **Partner/subprocessor mới** | Gate yêu cầu review scope trước khi egress được mở. |
-| **Policy/model version mới** | Re-screen khi cần, không tự nhận approval của phiên bản cũ. |
-| **DPIA chưa phê duyệt** | Release gate chặn hoạt động xử lý thuộc phạm vi bắt buộc. |
+| Test scenario | Expected evidence |
+|---|---|
+| **Form omits unneeded ID photo** | UI hides upload on normal branch; API rejects out-of-schema payloads. |
+| **User pastes dummy token in description** | Token omitted from logs/SDKs; workflow handles unexpected content. |
+| **Scanned document fails OCR** | Sensitivity not auto-downgraded; `PENDING_REVIEW`/safe fallback applied. |
+| **AI vendor receives request** | Approved fields/snippets only; excludes history and unneeded identifiers. |
+| **Vendor error or timeout** | Never falls back to raw logging or opens access to other services. |
+| **Model misclassifies sensitive subgroup** | Human review, escalation, and per-segment metrics enforced. |
+| **User-impacting decision** | Verification, correction, and complaint channels work properly. |
+| **Cross-tenant request** | Cannot read tickets/files of other accounts. |
+| **Client tampers with `purposeRef` or classification** | Does not elevate permissions or relax handling policies. |
+| **Admin bulk export** | Requires scope/approval, metadata audit, avoids unneeded payloads. |
+| **Session replay / error tracker enabled** | Does not capture sensitive form inputs, files, or request bodies out of scope. |
+| **Ticket closed / retention expired** | Jobs handle source, OCR text, caches, indexes, test samples, and recipients. |
+| **Partial legal hold** | Holds exact scope only, narrow access, explicit review date. |
+| **Restore old backup** | Does not resurrect deleted records, stale permissions, or outdated models/policies. |
+| **New partner / subprocessor** | Gate requires scope review before egress opens. |
+| **New policy / model version** | Re-screened as needed; does not auto-inherit prior version’s approval. |
+| **Unapproved DPIA** | Release gate blocks processing within mandatory scope. |
 
-Không dùng dữ liệu cá nhân thật không cần thiết để tạo bằng chứng kiểm thử. Ưu tiên **synthetic data, token giả và mẫu đã được phê duyệt**, có quyền, thời hạn và cleanup riêng nếu bắt buộc dùng dữ liệu nhạy cảm.
+Never use real personal data needlessly to produce test evidence. Prefer **synthetic data, dummy tokens, and approved samples**, with strict permissions, expiry, and cleanup if sensitive data is ever unavoidable.
 
-## 25. Đo lường DPIA có hiệu lực hay chỉ là thủ tục
+## 25. Measuring whether DPIAs are effective or merely bureaucratic
 
-Không nên dùng **số DPIA đã hoàn thành** làm thước đo chính. Chỉ số quan trọng hơn là DPIA có dẫn đến thiết kế giảm rủi ro thực và các cam kết được vận hành hay không.
+Do not use **count of completed DPIAs** as the primary metric. What matters is whether DPIAs actually drive risk-reducing designs and operationalized commitments.
 
-| Metric | Ý nghĩa |
-| --- | --- |
-| **Screening coverage** | Tỷ lệ dự án/thay đổi có quyết định sàng lọc và reasonRef. |
-| **Late DPIA rate** | Số DPIA bắt đầu khi đã go-live hoặc sau khi ký chia sẻ dữ liệu. |
-| **Unresolved high risks** | Tình huống rủi ro cao chưa được giảm/đánh giá đủ. |
-| **Control evidence completion** | Tỷ lệ biện pháp trọng yếu được test, không chỉ khai báo. |
-| **Raw-field reduction** | Số trường nhạy cảm đã bỏ khỏi form, event, API, vendor payload. |
-| **Third-party scope drift** | Số field/recipient/subprocessor mới chưa có review. |
-| **Access minimization** | Số service/người có quyền plaintext/raw sau triển khai. |
-| **Retention/deletion effectiveness** | Số bản sao quá hạn, job failed, vendor chưa xác minh. |
-| **Data subject issue trends** | Sai sót, phản hồi/khiếu nại và thời gian khắc phục phù hợp. |
-| **Incident-driven updates** | Các phát hiện mới có dẫn tới cập nhật risk register và control? |
-| **Reassessment trigger handling** | Thay đổi model, mục đích hoặc dữ liệu được xử lý trước khi deploy? |
+| Metric | Meaning |
+|---|---|
+| **Screening coverage** | % of projects/changes with a screening decision and `reasonRef`. |
+| **Late DPIA rate** | DPIAs started post-go-live or after signing data-sharing contracts. |
+| **Unresolved high risks** | High-risk scenarios lacking sufficient mitigation or assessment. |
+| **Control evidence completion** | % of key controls verified by tests, not just declared. |
+| **Raw-field reduction** | Sensitive fields removed from forms, events, APIs, and vendor payloads. |
+| **Third-party scope drift** | New fields, recipients, or subprocessors lacking review. |
+| **Access minimization** | Services/people holding raw/plaintext access post-deployment. |
+| **Retention/deletion effectiveness** | Overdue copies, failed jobs, unverified vendors. |
+| **Data subject issue trends** | Errors, feedback/complaints, and appropriate remediation times. |
+| **Incident-driven updates** | Do new findings update risk registers and controls? |
+| **Reassessment trigger handling** | Are model, purpose, or data changes reviewed before deployment? |
 
-Không thu thêm dữ liệu cá nhân chỉ để tính metric DPIA. Đo chủ yếu bằng metadata được phân quyền: assetRef, policyRef, trạng thái biện pháp, số lượng, thời điểm và đối tượng kiểm tra; vẫn cần đánh giá khả năng liên kết của metadata đó.
+Never collect extra personal data just to compute DPIA metrics. Measure primarily via permission-controlled metadata: `assetRef`, `policyRef`, control states, counts, timestamps, and tested targets—while still evaluating linkability of that metadata.
 
-## 26. Bài tập tình huống: DPIA cho tính năng hỗ trợ khách hàng bằng AI
+## 26. Scenario exercise: DPIA for an AI customer support feature
 
-Một hệ thống thương mại điện tử dự kiến triển khai:
+An e-commerce system plans to deploy:
 
 ~~~text
 customer-support-form:
@@ -623,101 +623,101 @@ support-service:
   orderRef, accountRef, ticketText, attachmentRefs, ticketStatus
 
 new-pipeline:
-  1. OCR toàn bộ attachment
-  2. Gửi OCR text và lịch sử giao dịch 12 tháng tới AI vendor
-  3. Model đề xuất category và priorityScore
-  4. Tự động đưa ticket có priorityScore thấp xuống cuối hàng chờ
-  5. Ghi toàn bộ prompt/output để debug
+  1. OCR all attachments
+  2. Send OCR text and 12-month transaction history to AI vendor
+  3. Model suggests category and priorityScore
+  4. Automatically push low priorityScore tickets to back of queue
+  5. Log full prompts/outputs for debugging
 
 vendor:
-  có cloud processing và các subprocessors
-  chưa có chính sách retention xác minh
+  uses cloud processing and subprocessors
+  no verified retention policy yet
 
 analytics:
-  BI team muốn nhận raw ticket + priorityScore để đo KPI
+  BI team wants raw tickets + priorityScore for KPIs
 
 test:
-  đang dùng production ticket dump
+  currently uses production ticket dumps
 
 business-goal:
-  rút ngắn thời gian phân luồng yêu cầu thông thường
-  không làm giảm khả năng hỗ trợ khiếu nại nghiêm trọng
+  shorten triage time for routine inquiries
+  without hurting response to serious complaints
 ~~~
 
-Nhóm sản phẩm cho rằng đã dùng HTTPS và AI vendor có cam kết bảo mật nên chỉ cần tick “Privacy Review = Done”. Privacy owner yêu cầu thực hiện screening và đánh giá thiết kế trước khi chạy thử dữ liệu thật.
+The product team claims HTTPS and the AI vendor’s security pledge mean they can just tick “Privacy Review = Done.” The privacy owner requires screening and design assessment before piloting on real data.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi **DPIA screening decision** với lý do dựa trên hoạt động xử lý và ghi rõ phần cần legal/privacy review.
-2. Lập **data flow** từ form đến SoR, OCR, AI vendor, reviewer, BI, log, backup và test.
-3. Đưa ra ít nhất **sáu risk scenarios** có harm đến cá nhân, không chỉ security breach.
-4. Thực hiện **necessity/proportionality test** cho lịch sử giao dịch 12 tháng, toàn bộ ảnh upload và raw prompt logging.
-5. So sánh **ít nhất ba phương án thiết kế** nhằm giảm dữ liệu và tác động.
-6. Đề xuất control cho **field/row scope, recipient, model quality, human review và retention/xóa**.
-7. Xác định **residual risk, evidence, người duyệt và go/no-go gate**.
-8. Liệt kê những thay đổi buộc **sàng lọc hoặc đánh giá lại DPIA** sau go-live.
+1. Record a **DPIA screening decision** with rationale grounded in the processing activity, flagging items requiring legal/privacy review.
+2. Map the **data flow** from form to SoR, OCR, AI vendor, reviewers, BI, logs, backups, and tests.
+3. Identify at least **six risk scenarios** showing harm to individuals—not just security breaches.
+4. Run a **necessity/proportionality test** on 12-month transaction history, full upload photos, and raw prompt logging.
+5. Compare **at least three design alternatives** to reduce data and impact.
+6. Propose controls for **field/row scope, recipients, model quality, human review, and retention/deletion**.
+7. Define **residual risk, evidence, approvers, and go/no-go gate**.
+8. List changes that must trigger **re-screening or DPIA reassessment** post-launch.
 
-### Gợi ý lời giải
+### Solution guidance
 
-**Bước 1 – Screening.** Có nhiều tín hiệu cần đánh giá sâu: free text và attachment có thể chứa dữ liệu nhạy cảm, nhà cung cấp AI mới, liên kết lịch sử mua hàng, tạo priorityScore và tự động thay đổi mức ưu tiên hỗ trợ. Đây là trường hợp nên làm DPIA sâu và phải xác minh nghĩa vụ pháp lý áp dụng; không kết luận chỉ dựa vào một cờ trong sản phẩm.
+**Step 1 – Screening.** Multiple signals demand deep assessment: free text and attachments can hold sensitive data, new AI vendor, joining purchase history, generating `priorityScore`, and automatically shifting support priority. This warrants a thorough DPIA and verification of applicable legal obligations—never rely on one checkbox in a product tracker.
 
-**Bước 2 – Data map.** Vẽ customer → support API → attachment staging → OCR → AI vendor/subprocessors → score → support queue. Thêm log, prompts/outputs, index, cache, BI export, test dataset, backup và retention. Với mỗi đích ghi field, purpose, category, sensitivity, owner và delete capability.
+**Step 2 – Data map.** Trace customer → support API → attachment staging → OCR → AI vendor/subprocessors → score → support queue. Add logs, prompts/outputs, indexes, caches, BI exports, test datasets, backups, and retention. Record fields, purpose, category, sensitivity, owner, and deletion capability at every node.
 
-**Bước 3 – Harm.** Ví dụ: upload giấy tờ thừa, lộ nội dung từ log, vendor reuse ngoài mục đích, chấm điểm sai làm chậm xử lý người cần hỗ trợ, thiếu kênh sửa quyết định, group bias, copy production vào test, OCR text tồn tại sau khi người dùng yêu cầu xử lý/xóa hợp lệ.
+**Step 3 – Harm.** Examples: excess ID uploads, content leaked via logs, out-of-purpose vendor reuse, mis-scoring delaying urgent help, lack of decision appeal paths, group bias, production copies in test, OCR text persisting after valid user deletion/processing requests.
 
-**Bước 4 – Necessity.** Không thể giả định mọi ticket cần lịch sử 12 tháng. Thử phân loại chỉ từ issueType/orderRef và một đoạn mô tả rút gọn; chỉ truy xuất thêm thông tin theo nhánh nếu thực sự cần. Không mặc định OCR mọi file; giới hạn upload. Raw prompt logging phải thay bằng metadata audit có thời hạn và quyền hạn chế nếu đủ cho debug.
+**Step 4 – Necessity.** Do not assume every ticket needs 12 months of history. Test classifying from `issueType`/`orderRef` and a shortened excerpt; fetch extra context conditionally only when needed. Do not auto-OCR every file; restrict uploads. Replace raw prompt logging with time-bounded, restricted metadata audits if sufficient for debugging.
 
-**Bước 5 – Phương án.** A: rule-based phân luồng đơn giản và human review; B: local OCR/classification + gửi đoạn đã giảm trường cho vendor; C: AI nội bộ trong vùng kiểm soát; D: bỏ tự động giảm ưu tiên, chỉ hiển thị gợi ý và buộc reviewer xem ca ảnh hưởng đáng kể. Đánh giá hiệu quả và rủi ro của từng phương án bằng thử nghiệm có kiểm soát.
+**Step 5 – Alternatives.** A: simple rule-based routing + human review; B: local OCR/classification + send field-reduced snippets to vendor; C: internal AI inside controlled infrastructure; D: drop automated demotion, display suggestions only, and require human review on impactful cases. Benchmark effectiveness and risks of each option via controlled testing.
 
-**Bước 6 – Kiểm soát.** API allowlist, authorization theo ticket, OCR conditional, không log raw, egress field projection, hợp đồng người nhận và subprocessor, model tests theo nhóm/định dạng, review khi confidence thấp hoặc tác động cao, kênh khiếu nại, backup/replay safeguards và xóa bản dẫn xuất.
+**Step 6 – Controls.** API allowlists, per-ticket authorization, conditional OCR, no raw logging, egress field projection, recipient/subprocessor contracts, subgroup/format model tests, review on low confidence or high impact, appeal channels, backup/replay safeguards, and derived-copy deletion.
 
-**Bước 7 – Decision.** Các control chưa được kiểm chứng phải để PENDING, risk chưa được xác nhận thì không tự đánh LOW. Đưa ra NO_GO hoặc chỉ cho phép phạm vi thử nghiệm phù hợp sau khi có phê duyệt đầy đủ; đánh giá nghĩa vụ tham vấn nếu còn rủi ro cao theo luật áp dụng. Lưu decisionRef, approver, evidence và điều kiện.
+**Step 7 – Decision.** Unverified controls stay `PENDING`; unconfirmed risks are never scored `LOW`. Issue `NO_GO` or allow only an appropriately scoped pilot after full approvals; evaluate regulatory consultation obligations if high risk persists under applicable law. Record `decisionRef`, approver, evidence, and conditions.
 
-**Bước 8 – Reassessment.** Cần screening/review khi thêm model, mở scope dữ liệu, thay vendor, thay subprocessor, dùng score để quyết định tự động, thêm thị trường/nhóm người, đổi retention, phát hiện data leak hoặc khi model drift dẫn đến ảnh hưởng đáng kể.
+**Step 8 – Reassessment.** Trigger screening/review when adding models, expanding data scope, changing vendors or subprocessors, using scores for automated decisions, entering new markets/user groups, altering retention, discovering leaks, or when model drift causes material impact.
 
-## 27. Sai lầm thường gặp
+## 27. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm hoặc chưa đủ | Cách xử lý |
-| --- | --- | --- |
-| DPIA chỉ làm sau go-live | Không còn cơ hội giảm dữ liệu trước khi thiết kế khóa | Screening từ discovery, cập nhật cùng SDLC. |
-| Mọi xử lý đều phải có DPIA giống nhau | Không phản ánh luật và mức rủi ro theo phạm vi | Screening có căn cứ, escalations và criteria đã duyệt. |
-| Dữ liệu được mã hóa nên không có privacy risk | Còn misuse, purpose creep, profiling và bias | Đánh giá harms đến cá nhân ngoài breach. |
-| Dữ liệu nhãn INTERNAL nên không đáng quan tâm | Nhãn không tự chứng minh không có dữ liệu cá nhân | Xem category, context, khả năng liên kết và tác động. |
-| Copy privacy template của dự án cũ | Scope, vendor, purpose và control khác có thể không còn đúng | Mỗi DPIA gắn data flow, version và bằng chứng. |
-| Điền toàn bộ rủi ro “LOW” vì đã có roadmap | Planned controls chưa phải đã được kiểm thử | Tách inherent, control state và residual. |
-| Chỉ hỏi đội kỹ thuật, không hỏi người bị tác động | Bỏ sót harms vận hành và quyền khắc phục | Tham vấn vai trò phù hợp và đánh giá tác động thực tế. |
-| Dùng thang điểm để né yêu cầu pháp luật | Risk score nội bộ không quyết định nghĩa vụ | Legal/privacy determination riêng. |
-| Chỉ xét database chính | Log, cache, OCR, embeddings, backup, test còn dữ liệu | Data map toàn vòng đời. |
-| Vendor có NDA nên không cần review | Có thể có subprocessor, reuse và retention khác | Third-party assessment và field scope. |
-| Masking UI nghĩa là không gửi plaintext | JS/API/SDK vẫn có thể thấy giá trị đầy đủ | Server-side minimization và network test. |
-| GROUP BY là ẩn danh | Nhóm nhỏ, differencing và liên kết vẫn có rủi ro | Review output và mức công bố. |
-| Human-in-the-loop là đủ | Người review có thể không có quyền hoặc chỉ bấm đồng ý | Thiết kế oversight thực chất và kiểm chứng. |
-| Dùng data production cho test để lấy bằng chứng | Tạo thêm bản sao nhạy cảm ngoài mục đích | Synthetic/test data governance. |
-| DPIA approved là giấy phép xử lý vô thời hạn | Thay scope/model/recipient có thể thay đổi rủi ro | Trigger reassessment và versioned approval. |
-| Thu hồi API access nghĩa là xóa hết | Vendor đã có bản sao, backup hoặc log | Reconciliation và bằng chứng disposition. |
-| Chỉ đo số DPIA hoàn tất | Không chứng minh đã giảm rủi ro | Theo dõi biện pháp, quyền và bản sao thực tế. |
+| Mistake | Why it is dangerous or insufficient | How to handle |
+|---|---|---|
+| Doing DPIA only after go-live | Design is already locked in, missing data-reduction chances | Screen at discovery and update across the SDLC. |
+| Every process gets the exact same DPIA | Ignores legal rules and scope-based risk levels | Justified screening, escalations, and approved criteria. |
+| Data is encrypted so there’s no privacy risk | Misuse, purpose creep, profiling, and bias remain | Assess harms to individuals beyond breaches. |
+| INTERNAL-labeled data needs no attention | Labels do not rule out personal data | Check category, context, linkability, and impact. |
+| Copying an old project’s privacy template | Scope, vendors, purposes, and controls differ | Anchor each DPIA to actual flows, versions, and evidence. |
+| Marking all risks “LOW” due to a roadmap | Planned controls are not tested controls | Separate inherent risk, control state, and residual risk. |
+| Asking only engineers, never affected users | Misses operational harms and redress gaps | Consult appropriate roles and assess real-world impacts. |
+| Using scoring to dodge legal mandates | Internal scores do not determine statutory duties | Obtain separate legal/privacy determinations. |
+| Examining only the primary database | Logs, caches, OCR, embeddings, backups, tests still hold data | Build a full-lifecycle data map. |
+| Vendor has an NDA so no review needed | Subprocessors, reuse, and retention still vary | Third-party assessment and field scoping. |
+| UI masking means no plaintext sent | JS/API/SDKs may still carry full values | Server-side minimization and network tests. |
+| `GROUP BY` equals anonymization | Small groups, differencing, and linking still risk exposure | Review outputs and publication granularity. |
+| Human-in-the-loop is enough | Reviewers may lack authority or rubber-stamp outputs | Design meaningful oversight and verify it. |
+| Using production data in tests for evidence | Spawns unneeded sensitive copies | Synthetic/test data governance. |
+| Approved DPIA is a permanent license | Scope, model, or recipient shifts alter risk | Reassessment triggers and versioned approvals. |
+| Revoking API access deletes everything | Vendors still hold copies, backups, or logs | Reconciliation and disposition evidence. |
+| Measuring only count of finished DPIAs | Does not prove risk was actually reduced | Track field reduction, raw access, and copy cleanup. |
 
-## 28. Checklist tự đánh giá
+## 28. Self-assessment checklist
 
-- Tôi giải thích được **DPIA là gì**, và phân biệt DPIA với screening, security review, pen test và checklist vendor?
-- Tôi biết **không phải mọi dự án đều có cùng nghĩa vụ DPIA**, và phải đối chiếu luật/chính sách cụ thể?
-- Có cơ chế screening cho dự án/thay đổi xử lý dữ liệu cá nhân với **reasonRef, owner, review trigger**?
-- Tôi nhận diện được tín hiệu **profiling, large-scale, sensitive data, monitoring, linking và new recipients**?
-- Tôi đã lập **data flow gồm nguồn, nhân sự, service, nhà cung cấp, log, cache, index, backup và test**?
-- Mỗi nhóm dữ liệu có **category, sensitivity, purpose, owner, recipient, retention và khả năng xóa**?
-- Đã kiểm tra **necessity và proportionality** cho các trường, thời hạn và thao tác xử lý?
-- Đã so sánh phương án **ít dữ liệu hơn, aggregate, token, API tác vụ và xử lý nội bộ**?
-- Risk register có nêu **threat event, vulnerability, harm đến cá nhân và control**?
-- Đã phân biệt **inherent risk, planned control, verified control và residual risk**?
-- Tôi có xem rủi ro **sai quyết định, thiếu quyền khắc phục, phân biệt đối xử, profiling**, không chỉ data breach?
-- Có đánh giá **AI/ML: quality, drift, prompt/context exposure, training reuse, human oversight**?
-- Với third party, có **recipient scope, subprocessors, location, retention/delete commitments**?
-- Có kiểm chứng **field/row authorization, masking, logging, egress, backup restore và delete propagation**?
-- Có xác định các **quyền và kênh yêu cầu của cá nhân** phù hợp luật/quy trình áp dụng?
-- Quyết định go-live có **approver, evidence, pending conditions và residual risk** rõ?
-- Rủi ro cao chưa thể giảm có được **escalate/tham vấn theo nghĩa vụ pháp lý**, không tự accept?
-- Có trigger đánh giá lại khi **đổi purpose, model, recipient, quy mô, field, retention hoặc xảy ra incident**?
-- Chỉ số giám sát có chứng minh **giảm dữ liệu, giảm quyền raw và xử lý bản sao**, không chỉ hoàn thành tài liệu?
-- Khi không cần full DPIA, có **screening decision có căn cứ** chứ không mặc định bỏ qua privacy by design?
+- Can I explain **what a DPIA is** and distinguish it from screening, security reviews, pen tests, and vendor checklists?
+- Do I recognize **not every project carries identical DPIA obligations**, and check specific laws/policies?
+- Is there a screening workflow for personal-data projects/changes capturing **`reasonRef`, owner, and review triggers**?
+- Can I spot indicators of **profiling, large scale, sensitive data, monitoring, linking, and new recipients**?
+- Have I built a **data flow covering sources, staff, services, vendors, logs, caches, indexes, backups, and tests**?
+- Does each data group have **category, sensitivity, purpose, owner, recipients, retention, and deletion capability**?
+- Have **necessity and proportionality** been checked for fields, durations, and processing actions?
+- Have **lower-data options, aggregates, tokens, task APIs, and internal processing** been compared?
+- Does the risk register state **threat event, vulnerability, harm to individuals, and controls**?
+- Are **inherent risk, planned controls, verified controls, and residual risk** separated?
+- Have I evaluated risks of **wrong decisions, missing redress, discrimination, and profiling**, not just data breaches?
+- Are **AI/ML factors assessed: quality, drift, prompt/context exposure, training reuse, human oversight**?
+- For third parties, are **recipient scope, subprocessors, regions, and retention/deletion commitments** verified?
+- Are **field/row authorization, masking, logging, egress, backup restores, and delete propagation** tested?
+- Are **individual rights and request channels** identified per applicable laws/processes?
+- Do go-live decisions clearly state **approver, evidence, pending conditions, and residual risk**?
+- Are unmitigated high risks **escalated/consulted per legal obligations** rather than self-accepted?
+- Do reassessment triggers fire on **changes to purpose, model, recipient, scale, fields, retention, or incidents**?
+- Do monitoring metrics prove **reduced data, narrowed raw access, and managed copies**, not just completed paperwork?
+- When a full DPIA is not required, is there a **documented screening decision** rather than skipping privacy by design?
 
-**Kết quả học tập mong đợi:** người học có thể sàng lọc đúng thời điểm cần DPIA, xác định nghĩa vụ và tín hiệu rủi ro theo bối cảnh, lập data map và đánh giá tính cần thiết/tương xứng, mô tả rủi ro đối với cá nhân và phương án giảm thiểu, chọn kiểm soát về phân loại, tối thiểu hóa, masking, quyền truy cập, third-party scope, retention và xóa dữ liệu; đồng thời quản trị bằng chứng, rủi ro còn lại, phê duyệt, giám sát và tái đánh giá khi hệ thống thay đổi.
+**Expected learning outcome:** Learners can screen when a DPIA is warranted, identify obligations and risk signals in context, map data and evaluate necessity/proportionality, articulate harms to individuals and mitigations, select controls across classification, minimization, masking, access, third-party scoping, retention, and deletion; and govern evidence, residual risk, approvals, monitoring, and reassessment as systems evolve.

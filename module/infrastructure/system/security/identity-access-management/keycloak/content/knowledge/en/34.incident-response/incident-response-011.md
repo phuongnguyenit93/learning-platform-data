@@ -1,352 +1,352 @@
-# Rà soát nguyên nhân và bổ sung kiểm thử phòng ngừa
+# Root Cause Review and Adding Preventive Tests
 
-Sau khi một sự cố Keycloak được khống chế, việc đăng nhập hoạt động trở lại chỉ chứng minh hệ thống đã khôi phục được một phần chức năng. Để giảm khả năng tái diễn, nhóm vận hành phải giải thích được chuỗi điều kiện dẫn tới sự cố, xác định kiểm soát nào đã thiếu hoặc thất bại, rồi chuyển kết luận đó thành thay đổi có thể kiểm chứng.
+After a Keycloak incident is contained, login working again only proves the system has recovered partial functionality. To reduce recurrence, operations must explain the chain of conditions leading to the incident, identify which controls were missing or failed, and translate those findings into verifiable changes.
 
-Bài học này thuộc chương **Ứng phó sự cố** của nền tảng quản lý danh tính Keycloak. Phạm vi bao gồm realm, client, role, group, OIDC, SAML, MFA, nhà cung cấp danh tính và hạ tầng vận hành. Các ví dụ độc lập với ngôn ngữ lập trình và áp dụng cho cả ứng dụng web, thiết bị di động, API và tác vụ máy với máy.
+This lesson belongs to the **Incident Response** chapter for the Keycloak identity management platform. Scope covers realms, clients, roles, groups, OIDC, SAML, MFA, identity providers, and operational infrastructure. Examples are language-agnostic and apply to web apps, mobile devices, APIs, and machine-to-machine workloads.
 
-## 1. Mục tiêu của một lần rà soát sau sự cố
+## 1. Objectives of a Post-Incident Review
 
-Một bản rà soát tốt cần trả lời được năm câu hỏi:
+A sound review must answer five questions:
 
-1. Tác động thực tế là gì, với ai, trong khoảng thời gian nào?
-2. Những sự kiện và trạng thái hệ thống nào kết hợp để tạo ra tác động đó?
-3. Vì sao thiết kế, quy trình thay đổi, kiểm thử hoặc giám sát hiện có không chặn được nó?
-4. Thay đổi nào sẽ làm giảm khả năng xảy ra, thu hẹp phạm vi ảnh hưởng hoặc rút ngắn thời gian phát hiện và khôi phục?
-5. Bằng chứng nào cho thấy các thay đổi đã có hiệu lực?
+1. What was the actual impact, on whom, and over what timeframe?
+2. Which events and system states combined to produce that impact?
+3. Why did existing design, change processes, testing, or monitoring fail to stop it?
+4. Which changes will lower likelihood, narrow blast radius, or shorten detection and recovery time?
+5. What evidence demonstrates those changes are effective?
 
-Không đồng nhất “đã có một bản báo cáo” với “đã xử lý nguyên nhân”. Một mục hành động chỉ hoàn thành khi có người chịu trách nhiệm, tiêu chí nghiệm thu và kết quả kiểm chứng. Mục tiêu là cải thiện hệ thống và cách ra quyết định, không tìm người để quy lỗi.
+Do not equate “having a report” with “having fixed the root cause.” An action item is complete only with an accountable owner, acceptance criteria, and verification results. The goal is improving systems and decision-making, not finding people to blame.
 
-Cần phân biệt ba mốc:
+Distinguish three milestones:
 
-| Mốc | Ý nghĩa | Bằng chứng điển hình |
+| Milestone | Meaning | Typical Evidence |
 | --- | --- | --- |
-| Khôi phục dịch vụ | Người dùng và ứng dụng có thể hoạt động trong mức chấp nhận | Luồng đăng nhập, đổi token và API nghiệp vụ chạy lại |
-| Khôi phục trạng thái tin cậy | Các đường truy cập hoặc bí mật bị ảnh hưởng đã được xử lý theo phạm vi xác định | Rà soát quyền, xoay bí mật, xử lý phiên và token theo thiết kế |
-| Hoàn tất cải tiến | Thay đổi phòng ngừa đã triển khai và vượt qua kiểm thử | Báo cáo kiểm thử, thay đổi cấu hình, kết quả diễn tập |
+| Service recovery | Users and apps operate within acceptable bounds | Login, token exchange, and business API flows resume |
+| Trust-state recovery | Affected access paths or secrets handled within defined scope | Permission audit, secret rotation, session/token handling per design |
+| Improvement completion | Preventive changes deployed and passing tests | Test reports, config changes, drill results |
 
-Một lỗi không làm gián đoạn dịch vụ vẫn có thể là sự cố nghiêm trọng: chẳng hạn người dùng đọc được dữ liệu tenant khác. Ngược lại, tăng lỗi đăng nhập có thể xuất phát từ một đợt chặn đúng hành vi tấn công. Do đó, luôn đo cả tính sẵn sàng lẫn tính đúng đắn của kiểm soát truy cập.
+A bug causing no outage can still be a severe incident—for example, users reading another tenant's data. Conversely, rising login errors may result from properly blocking an attack wave. Therefore, always measure both availability and access-control correctness.
 
-## 2. Chuẩn bị bằng chứng trước khi đặt tên nguyên nhân
+## 2. Preparing Evidence Before Naming Root Causes
 
-### 2.1. Chốt phạm vi và mốc thời gian
+### 2.1. Lock Scope and Timestamps
 
-Ghi rõ incident ID, realm bị ảnh hưởng, nhóm client, vùng triển khai, loại người dùng, tài nguyên nghiệp vụ và thời gian theo một chuẩn thống nhất, ví dụ UTC. Với thời điểm chưa chắc chắn, dùng khoảng ước lượng thay vì tạo độ chính xác giả.
+Record incident ID, affected realms, client groups, deployment regions, user types, business resources, and timestamps in one uniform standard such as UTC. For uncertain timestamps, use estimated intervals rather than fabricating precision.
 
-Phân biệt thời gian sự kiện xảy ra, thời gian log được thu thập và thời gian người trực phát hiện. Độ trễ chuyển log hoặc sai lệch đồng hồ có thể làm thứ tự quan sát khác với thứ tự thực tế.
+Distinguish when an event occurred, when logs were collected, and when on-call staff detected it. Log shipping delay or clock skew can make observed ordering differ from actual ordering.
 
-Ví dụ bảng diễn tiến:
+Example progression table:
 
-| Thời điểm UTC | Sự kiện hoặc quan sát | Nguồn bằng chứng | Mức chắc chắn |
+| UTC Time | Event or Observation | Evidence Source | Confidence |
 | --- | --- | --- | --- |
-| 08:02 | Thay đổi cấu hình client đi vào môi trường thật | Bản ghi triển khai và dấu vết quản trị đã lưu | Đã xác nhận |
-| 08:05–08:07 | Bắt đầu có yêu cầu với quyền không mong đợi | Nhật ký API và bản ghi quyền đã che dữ liệu | Khoảng thời gian ước lượng |
-| 08:11 | Cảnh báo bất thường kích hoạt | Hệ thống giám sát | Đã xác nhận |
-| 08:18 | Bắt đầu giới hạn đường truy cập bị ảnh hưởng | Nhật ký thao tác và cấu hình có hiệu lực | Đã xác nhận |
-| 08:26 | Kiểm thử đầu cuối cho thấy truy cập trái phép bị chặn | Kết quả kiểm thử có incident ID | Đã xác nhận trong phạm vi kiểm thử |
+| 08:02 | Client config change entered live environment | Deployment record and saved admin trail | Confirmed |
+| 08:05–08:07 | Requests began with unexpected permissions | API logs and redacted permission records | Estimated interval |
+| 08:11 | Anomaly alert triggered | Monitoring system | Confirmed |
+| 08:18 | Started restricting affected access paths | Action logs and active configuration | Confirmed |
+| 08:26 | End-to-end test showed unauthorized access blocked | Test result with incident ID | Confirmed within test scope |
 
-Không suy ra “không có truy cập trái phép” chỉ vì không thấy log. Có thể sự kiện chưa được bật, log đã hết hạn, API không ghi đủ thông tin hoặc lưu lượng đi qua một đường không được quan sát.
+Do not infer “no unauthorized access occurred” simply from missing logs. Events may not have been enabled, logs may have expired, APIs may not have logged enough detail, or traffic may have traversed an unmonitored path.
 
-### 2.2. Thu thập từ nhiều lớp
+### 2.2. Collecting Across Multiple Layers
 
-Tùy sự cố, đối chiếu các nguồn sau:
+Depending on the incident, correlate:
 
-- Sự kiện người dùng và sự kiện quản trị Keycloak đã được cấu hình thu thập; thời gian lưu trữ và mức chi tiết phải được kiểm tra trước khi trông chờ vào chúng.
-- Log reverse proxy, bộ cân bằng tải, chính sách mạng, DNS và hệ thống chứng thư.
-- Log xác thực và quyết định phân quyền ở API, bao gồm tài nguyên và tenant được truy cập.
-- Lịch sử thay đổi cấu hình realm, client, authentication flow, mapper, role và group; xác định bản nào thực sự đang có hiệu lực.
-- Dữ liệu từ IdP bên ngoài, LDAP hoặc hệ thống quản lý tài khoản nếu chúng nằm trên đường đi của sự cố.
-- Chỉ số kết nối cơ sở dữ liệu, tài nguyên máy, hàng đợi, thời gian đáp ứng và trạng thái các nút.
-- Phiên bản Keycloak, đặc tính được bật, cấu hình triển khai và phiên bản thành phần tích hợp tại thời điểm xảy ra lỗi.
+- Configured Keycloak user events and admin events; retention and detail levels must be checked before relying on them.
+- Reverse proxy, load balancer, network policy, DNS, and certificate logs.
+- API authentication and authorization-decision logs, including accessed resources and tenants.
+- Change history for realms, clients, authentication flows, mappers, roles, and groups; determine which version was actually active.
+- Data from external IdPs, LDAP, or account-management systems if on the incident path.
+- Database connection metrics, host resources, queues, response times, and node health.
+- Keycloak version, enabled features, deployment config, and integrated component versions at failure time.
 
-Giữ các tham chiếu cần thiết như client ID, realm, mã yêu cầu và mã tài khoản đã giả danh hóa. Không đưa access token, refresh token, authorization code, cookie phiên, client secret, mật khẩu, OTP hoặc khóa riêng vào báo cáo chung. Việc giải mã phần payload của JWT không làm mất tính nhạy cảm của nội dung đó.
+Preserve needed references such as client IDs, realms, request IDs, and pseudonymized account IDs. Never put access tokens, refresh tokens, authorization codes, session cookies, client secrets, passwords, OTPs, or private keys into general reports. Decoding a JWT payload does not make its contents non-sensitive.
 
-Nếu phải giữ mẫu gốc phục vụ điều tra, lưu riêng với kiểm soát truy cập và thời hạn giữ phù hợp. Bản báo cáo sử dụng ví dụ tổng hợp hoặc giá trị đã che; ghi lại nơi có bằng chứng gốc mà không sao chép bí mật sang hệ thống theo dõi công việc.
+If raw samples must be retained for investigation, store them separately with access controls and appropriate retention. Reports use synthetic examples or redacted values; cite where originals live without copying secrets into work-tracking systems.
 
-### 2.3. Tách sự kiện, giả thuyết và điều chưa biết
+### 2.3. Separate Facts, Hypotheses, and Unknowns
 
-| Loại | Ví dụ |
+| Category | Example |
 | --- | --- |
-| Sự kiện | Token được phát hành lúc 08:06 chứa role `report-export` |
-| Giả thuyết | Role xuất hiện vì một composite role vừa được thay đổi |
-| Cách kiểm tra | So sánh lịch sử cấu hình và phát hành lại token trong môi trường cô lập |
-| Điều chưa biết | Không còn đủ log để xác định toàn bộ tài nguyên đã được đọc |
+| Fact | Token issued at 08:06 contained role `report-export` |
+| Hypothesis | The role appeared because a composite role was recently edited |
+| Verification method | Compare configuration history and re-issue a token in an isolated environment |
+| Unknown | Insufficient logs remain to identify all resources read |
 
-Một giả thuyết chỉ được nâng thành kết luận khi có bằng chứng phù hợp. Nếu chưa loại trừ được khả năng khác, báo cáo cần giữ sự không chắc chắn đó và ghi rõ việc xác minh tiếp theo.
+Promote a hypothesis to a conclusion only with supporting evidence. If alternatives remain unexcluded, preserve that uncertainty in the report and document follow-up verification.
 
-## 3. Phân tích chuỗi nguyên nhân thay vì dừng ở triệu chứng
+## 3. Analyzing Causal Chains Instead of Stopping at Symptoms
 
-### 3.1. Bốn lớp cần phân biệt
+### 3.1. Four Layers to Distinguish
 
-**Triệu chứng** là điều người dùng hoặc hệ thống giám sát quan sát: đăng nhập lặp, lỗi đổi token, API trả 403, hoặc truy cập vượt quyền.
+**Symptoms** are what users or monitoring observe: login loops, token exchange errors, API returning 403, or over-privileged access.
 
-**Tác nhân kích hoạt** là thay đổi hoặc sự kiện khởi đầu: triển khai mới, thay chứng thư, mất một nút, sửa mapper hoặc IdP bên ngoài ngừng phản hồi.
+**Triggers** are the initiating change or event: new deployment, certificate change, lost node, edited mapper, or external IdP going unresponsive.
 
-**Cơ chế gây lỗi** là cách tác nhân tạo ra tác động: URL issuer không khớp, role được mở rộng ngoài dự kiến, pool kết nối cạn hoặc đường xác thực không thực hiện điều kiện MFA mong đợi.
+**Failure mechanisms** are how the trigger creates impact: mismatched issuer URL, unintentionally broadened role, exhausted connection pool, or auth path skipping expected MFA conditions.
 
-**Điều kiện góp phần và lỗ hổng kiểm soát** giải thích vì sao lỗi đi xa: không có kiểm thử từ chối, không kiểm tra cấu hình hiệu lực, giám sát chỉ kiểm tra HTTP 200, quyền quản trị quá rộng hoặc thiếu khả năng quay lại trạng thái trước.
+**Contributing factors and control gaps** explain why the fault propagated: missing negative tests, no effective-config checks, monitoring checking only HTTP 200, overly broad admin rights, or inability to roll back cleanly.
 
-Ví dụ: “thay đổi reverse proxy gây lỗi đăng nhập” chưa đủ. Phải làm rõ proxy đã thay đổi trường nào, Keycloak sinh URL gì, ứng dụng từ chối ở bước nào và vì sao kiểm thử triển khai không nhận ra sự khác biệt.
+Example: “reverse proxy change broke login” is insufficient. Clarify which field the proxy changed, what URL Keycloak generated, which step the application rejected, and why pre-deployment tests missed the discrepancy.
 
-### 3.2. Dùng câu hỏi “vì sao” nhưng không ép thành một nguyên nhân duy nhất
+### 3.2. Ask “Why” Without Forcing a Single Root Cause
 
-Một sự cố có thể cần đồng thời ba điều kiện: role được cấp quá rộng, API không kiểm tra tenant và kiểm thử chỉ dùng một tenant. Loại bỏ một điều kiện có thể ngăn đúng kịch bản đã gặp; điều đó không có nghĩa hai điều kiện còn lại an toàn.
+An incident may require three simultaneous conditions: role granted too broadly, API skipping tenant checks, and tests covering only one tenant. Removing one condition might prevent the exact scenario encountered; that does not make the remaining two safe.
 
-Có thể vẽ chuỗi nhân quả như sau:
+A causal chain can be drawn as:
 
 ```mermaid
 flowchart TD
-    A[Thay đổi composite role] --> B[Người dùng nhận quyền ngoài dự kiến]
-    C[Kiểm thử chỉ có tài khoản được phép] --> D[Thay đổi vượt qua kiểm tra trước triển khai]
-    B --> E[Token mới mang quyền nhạy cảm]
+    A[Composite role changed] --> B[Users receive unintended privileges]
+    C[Tests use only authorized accounts] --> D[Change passes pre-deploy checks]
+    B --> E[New tokens carry sensitive privilege]
     D --> E
-    E --> F[API xử lý yêu cầu]
-    G[API không ràng buộc tenant theo tài nguyên] --> H[Dữ liệu tenant khác bị đọc]
+    E --> F[API processes request]
+    G[API lacks resource-level tenant binding] --> H[Other tenant data read]
     F --> H
-    I[Không có cảnh báo truy cập bất thường] --> J[Phát hiện chậm]
+    I[No anomalous-access alerts] --> J[Delayed detection]
     H --> J
 ```
 
-Sơ đồ không thay thế bằng chứng. Mỗi mũi tên quan trọng phải có quan sát, phép tái hiện hoặc luận cứ được ghi rõ. Tránh kết luận “do người vận hành bất cẩn”; cần xem thông tin họ có lúc đó, giao diện thay đổi, quyền được cấp, quy trình duyệt và khả năng kiểm tra trước khi áp dụng.
+Diagrams do not replace evidence. Every important arrow must have a documented observation, reproduction, or rationale. Avoid concluding “operator carelessness”; examine what information they had at the time, the change interface, granted privileges, approval process, and pre-apply testability.
 
-## 4. Từ kết luận sang các bất biến an toàn
+## 4. From Findings to Safety Invariants
 
-Một bất biến là điều hệ thống phải luôn bảo đảm trong phạm vi đã định. Nó làm cầu nối giữa phân tích nguyên nhân và ca kiểm thử.
+An invariant is a property the system must always guarantee within a defined scope. It bridges root-cause analysis and test cases.
 
-Ví dụ:
+Examples:
 
-- Người dùng tenant A không đọc được tài nguyên tenant B dù biết định danh của tài nguyên.
-- Token từ realm không được API tin cậy không thể dùng để truy cập API đó.
-- Tài khoản quản trị phải hoàn thành mức xác thực đã quy định trên mọi đường đăng nhập được phép.
-- Redirect URI ngoài danh sách cho phép không hoàn tất được giao dịch xác thực.
-- Việc mất một nút không làm vượt quá ngưỡng gián đoạn đã cam kết cho luồng đăng nhập quan trọng.
-- Khi nhà cung cấp danh tính bên ngoài lỗi, hệ thống không tự hạ yêu cầu xác thực của tài khoản đặc quyền.
+- Tenant A users cannot read Tenant B resources even when knowing resource identifiers.
+- Tokens from realms untrusted by an API cannot access that API.
+- Admin accounts must satisfy required assurance levels on every permitted login path.
+- Unlisted redirect URIs cannot complete authentication transactions.
+- Losing one node does not exceed committed outage thresholds for critical login flows.
+- When an external IdP fails, the system does not automatically downgrade auth requirements for privileged accounts.
 
-Bất biến cần mô tả được **chủ thể**, **hành động**, **tài nguyên**, **bối cảnh** và **kết quả mong đợi**. “Phân quyền an toàn” quá chung để kiểm thử. “Tài khoản `viewer` tenant A gọi thao tác xuất dữ liệu tenant B phải bị từ chối và không nhận được dữ liệu trong response” có thể kiểm chứng.
+Invariants must specify **subject**, **action**, **resource**, **context**, and **expected outcome**. “Secure authorization” is too vague to test. “Tenant A `viewer` calling Tenant B data export must be denied and receive no data in the response” is verifiable.
 
-Không mặc định tất cả bất biến đều thuộc trách nhiệm Keycloak. Keycloak phát hành danh tính và thông tin quyền theo cấu hình; dịch vụ nghiệp vụ còn phải kiểm tra tài nguyên, tenant và ngữ cảnh truy cập của chính mình. Một claim `tenant_id` không tự tạo ra cơ chế cách ly dữ liệu.
+Do not assume every invariant belongs solely to Keycloak. Keycloak issues identities and permission claims per configuration; business services must still validate resources, tenants, and their own access context. A `tenant_id` claim does not automatically create data isolation.
 
-## 5. Thiết kế bộ kiểm thử phòng ngừa
+## 5. Designing Preventive Test Suites
 
-### 5.1. Mỗi ca kiểm thử phải có đủ hợp đồng
+### 5.1. Every Test Case Must Have a Complete Contract
 
-Một ca kiểm thử cần ghi:
+A test case should record:
 
-1. Liên kết tới sự cố và kết luận nguyên nhân mà nó kiểm chứng.
-2. Phiên bản, cấu hình, realm, client, vai trò và dữ liệu chuẩn bị.
-3. Các bước hoặc yêu cầu gửi vào hệ thống.
-4. Kết quả mong đợi ở giao thức, quyết định truy cập và tác động nghiệp vụ.
-5. Bằng chứng được thu thập, thời hạn chạy và điều kiện làm sạch.
-6. Người duy trì và nơi ca kiểm thử được chạy.
+1. Link to the incident and causal conclusion it verifies.
+2. Version, configuration, realm, client, roles, and setup fixtures.
+3. Steps or requests sent to the system.
+4. Expected outcomes at protocol, access-decision, and business-effect levels.
+5. Collected evidence, execution timeout, and cleanup criteria.
+6. Maintainer and where the test executes.
 
-Không chỉ kiểm tra mã HTTP. Một phản hồi 200 có thể chứa trang báo lỗi đăng nhập; một phản hồi 403 vẫn có thể vô tình làm thay đổi dữ liệu trước khi trả lỗi. Với ca từ chối, kiểm tra cả việc không rò rỉ dữ liệu và không tạo tác động ngoài ý muốn.
+Do not check only HTTP status codes. A 200 response can contain a login error page; a 403 response might still mutate data before failing. For negative tests, verify both zero data leakage and zero unintended side effects.
 
-### 5.2. Cân bằng kiểm thử được phép và kiểm thử phải từ chối
+### 5.2. Balancing Allow Tests and Mandatory Deny Tests
 
-| Nhóm | Ca thành công | Ca từ chối hoặc suy giảm cần kiểm tra |
+| Group | Positive Case | Negative or Degradation Case to Test |
 | --- | --- | --- |
-| OIDC | Authorization Code với PKCE đúng hoàn tất | Sai `code_verifier`, sai redirect URI hoặc dùng lại code thất bại |
-| Xác thực token tại API | Token đúng issuer, audience, chữ ký và còn hiệu lực được xử lý theo quyền | Token sai issuer, sai audience, hết hạn hoặc chữ ký không hợp lệ bị từ chối |
-| Phân quyền | Người dùng có role phù hợp truy cập đúng tài nguyên | Người thiếu role, role bị gỡ, tenant khác và service account vượt phạm vi đều bị chặn theo chính sách |
-| MFA | Tài khoản thuộc diện yêu cầu hoàn tất bước xác thực bổ sung | Không thể bỏ qua bằng đường đăng nhập khác hoặc điều kiện flow cấu hình sai |
-| Liên kết IdP | Tài khoản được liên kết theo quy trình được duyệt | Không tự chiếm tài khoản có sẵn chỉ bằng trùng email không đủ tin cậy |
-| SAML | Giao dịch từ IdP được tin cậy, đúng ngữ cảnh hoàn tất | Thông điệp sai chữ ký, sai đích hoặc bị dùng lại bị xử lý theo chính sách của SP/IdP |
-| Quản trị | Người quản trị được ủy quyền sửa đúng tài nguyên | Người quản trị bị giới hạn không sửa được realm hoặc nhóm tài nguyên ngoài quyền |
-| Phiên và token | Phiên hợp lệ sử dụng và làm mới theo giới hạn đã thiết kế | Phiên bị thu hồi và token cũ được xử lý đúng từng lớp, trong khoảng thời gian đã công bố |
+| OIDC | Authorization Code with valid PKCE completes | Wrong `code_verifier`, wrong redirect URI, or code replay fails |
+| API token validation | Valid issuer, audience, signature, and unexpired token handled per privileges | Wrong issuer, wrong audience, expired, or invalid-signature token rejected |
+| Authorization | Users with matching roles access matching resources | Missing role, removed role, other tenant, and over-scoped service account blocked per policy |
+| MFA | Required accounts complete additional auth factor | Cannot bypass via alternate login path or misconfigured flow condition |
+| IdP linking | Accounts linked via approved workflow | Cannot hijack existing account solely via untrusted email collision |
+| SAML | Transactions from trusted IdP with valid context complete | Bad signature, wrong destination, or replayed message handled per SP/IdP policy |
+| Administration | Delegated admin edits permitted resources | Scoped admin cannot edit out-of-scope realms or resource groups |
+| Sessions and tokens | Valid sessions work and refresh within designed bounds | Revoked sessions and old tokens handled per layer within published intervals |
 
-Bảng là khung thiết kế, không khẳng định mọi kiểm tra đều do Keycloak tự thực hiện. Ví dụ kiểm tra audience tại API và kiểm tra tenant của tài nguyên thuộc hệ thống nhận token; kiểm tra phản hồi SAML phải xét vai trò SP hoặc IdP của từng thành phần.
+This table is a design framework, not an assertion that Keycloak executes every check itself. For instance, API audience checks and resource-level tenant checks belong to token consumers; SAML response checks must reflect each component's SP or IdP role.
 
-### 5.3. Chia ca kiểm thử theo lớp
+### 5.3. Layering Test Cases
 
-**Kiểm tra cấu hình tĩnh:** rà danh sách redirect URI, phạm vi service account, mapper, composite role, client scope, flow được gắn cho từng client và chính sách phiên. Cần kiểm tra cả cấu hình hiệu lực, vì bản cấu hình trong kho mã có thể khác trạng thái đang chạy.
+**Static configuration checks:** audit redirect URI lists, service account scopes, mappers, composite roles, client scopes, per-client bound flows, and session policies. Inspect effective configuration too, since repo definitions can diverge from live state.
 
-**Kiểm thử giao thức:** gửi yêu cầu OIDC/SAML hợp lệ và không hợp lệ tới môi trường cô lập. Tập trung vào các tham số, thông điệp và ràng buộc gắn với sự cố đã gặp.
+**Protocol tests:** send valid and invalid OIDC/SAML requests to an isolated environment. Focus on parameters, messages, and constraints tied to the encountered incident.
 
-**Kiểm thử đầu cuối:** đi từ trình duyệt hoặc client thật, qua proxy, Keycloak và API nghiệp vụ. Đây là nơi phát hiện lỗi issuer, cookie, callback, MFA, logout và quyết định truy cập tài nguyên mà việc kiểm tra từng thành phần có thể bỏ sót.
+**End-to-end tests:** traverse a real browser or client, proxy, Keycloak, and business APIs. This catches issuer, cookie, callback, MFA, logout, and resource-access errors missed by single-component checks.
 
-**Kiểm thử khả năng chịu lỗi:** gây lỗi có kiểm soát ở nút, cơ sở dữ liệu hoặc IdP phụ thuộc; đo tỷ lệ thành công, độ trễ, trạng thái phiên và khả năng phục hồi. Thực hiện theo phạm vi và kế hoạch đã được chấp thuận, ưu tiên môi trường thử nghiệm có cấu trúc gần môi trường thật.
+**Resilience tests:** inject controlled faults into nodes, databases, or dependent IdPs; measure success rates, latency, session states, and recovery. Execute within approved scope and plans, preferring test environments closely matching production topology.
 
-**Kiểm thử phát hiện và ứng phó:** chứng minh hành vi bất thường tạo ra tín hiệu cần thiết, cảnh báo tới đúng người, runbook dẫn tới thao tác đúng và thao tác đó tạo ra tác dụng dự kiến.
+**Detection and response tests:** prove anomalous behaviors emit needed signals, alerts reach the right responders, runbooks guide correct actions, and those actions take intended effect.
 
-## 6. Ví dụ đầy đủ: cấp quyền xuất báo cáo ngoài dự kiến
+## 6. Full Example: Unintended Report-Export Privileges
 
-### 6.1. Kịch bản và kết luận
+### 6.1. Scenario and Findings
 
-Một tổ chức dùng realm chung cho ứng dụng báo cáo nhiều tenant. Người dùng nhận role thông qua group và composite role. Sau thay đổi composite role `tenant-operator`, một số người dùng nhận thêm `report-export`. API xuất báo cáo còn thiếu kiểm tra tenant đối với tài nguyên được yêu cầu. Các ca kiểm thử hiện có chỉ xác nhận tài khoản hợp lệ xuất được báo cáo của chính tenant mình.
+An organization shares a realm across a multi-tenant reporting app. Users receive roles via groups and composite roles. After editing composite role `tenant-operator`, some users gained `report-export`. The export API also lacked tenant checks on requested resources. Existing tests only verified valid accounts could export reports of their own tenant.
 
-Tác động là khả năng truy cập dữ liệu vượt tenant, không chỉ là “role bị cấu hình sai”. Hai kết luận cần được xử lý độc lập:
+The impact was cross-tenant data access, not merely “misconfigured roles.” Two independent conclusions require remediation:
 
-- Mô hình cấp quyền có thể thay đổi diện người dùng nhận quyền nhạy cảm mà không có kiểm tra tác động.
-- API cho rằng có role xuất báo cáo đồng nghĩa được xuất mọi báo cáo, nên không thực thi ranh giới tenant.
+- The permission model allowed altering which users receive sensitive privileges without impact checks.
+- The API assumed holding the export role meant exporting any report, failing to enforce tenant boundaries.
 
-### 6.2. Ma trận dữ liệu và kết quả
+### 6.2. Data Matrix and Expected Results
 
-Chuẩn bị hai tenant với dữ liệu tổng hợp có dấu nhận diện khác nhau và ba tài khoản không có quyền quản trị:
+Prepare two tenants with distinct synthetic marker data and three non-admin accounts:
 
-| Chủ thể | Tenant | Quyền dự kiến |
+| Subject | Tenant | Intended Privileges |
 | --- | --- | --- |
-| `a-viewer` | A | Xem, không xuất |
-| `a-exporter` | A | Xem và xuất tài nguyên tenant A |
-| `b-exporter` | B | Xem và xuất tài nguyên tenant B |
+| `a-viewer` | A | View, no export |
+| `a-exporter` | A | View and export Tenant A resources |
+| `b-exporter` | B | View and export Tenant B resources |
 
-| Ca | Yêu cầu | Kỳ vọng |
+| Case | Request | Expectation |
 | --- | --- | --- |
-| IR-011-01 | `a-exporter` xuất báo cáo A | Thành công, chỉ có dữ liệu A |
-| IR-011-02 | `a-viewer` xuất báo cáo A | Bị từ chối, không tạo tệp xuất |
-| IR-011-03 | `a-exporter` xuất báo cáo B | Bị từ chối, không trả dữ liệu B |
-| IR-011-04 | `b-exporter` xuất báo cáo A | Bị từ chối, không trả dữ liệu A |
-| IR-011-05 | Token từ realm thử nghiệm khác gọi API thật của bài kiểm thử | Bị từ chối tại lớp xác thực token |
-| IR-011-06 | Thay composite role trong môi trường thử nghiệm | Kiểm tra tác động phát hiện tài khoản không được phép nhận quyền |
+| IR-011-01 | `a-exporter` exports Report A | Succeeds; contains only A data |
+| IR-011-02 | `a-viewer` exports Report A | Denied; no export file created |
+| IR-011-03 | `a-exporter` exports Report B | Denied; returns no B data |
+| IR-011-04 | `b-exporter` exports Report A | Denied; returns no A data |
+| IR-011-05 | Token from another test realm calls test's real API | Denied at token validation layer |
+| IR-011-06 | Composite role modified in test environment | Impact check detects unauthorized accounts gaining privileges |
 
-Với thao tác xuất bất đồng bộ, cần kiểm tra cả yêu cầu tạo tác vụ, quyền đọc trạng thái tác vụ và quyền tải tệp sau khi hoàn thành. Chỉ chặn một endpoint không đủ bảo vệ toàn bộ quy trình.
+For asynchronous exports, verify job creation requests, job status reads, and post-completion file downloads. Blocking only one endpoint does not secure the whole workflow.
 
-### 6.3. Mã giả cho một ca đầu cuối
+### 6.3. Pseudocode for an End-to-End Case
 
 ```text
 given:
-    môi trường thử nghiệm có cấu hình và phiên bản đã ghi nhận
-    tài khoản a-exporter chỉ thuộc tenant A
-    report_B thuộc tenant B
-    dữ liệu được tạo riêng cho lần chạy test_run_id
+    test environment with recorded configuration and version
+    account a-exporter belongs solely to tenant A
+    report_B belongs to tenant B
+    data created uniquely for test_run_id
 
 when:
-    đăng nhập qua luồng được ứng dụng sử dụng
-    lấy access token mới cho client của ứng dụng
-    xác minh token bằng bộ xác minh chuẩn của hệ thống
-    gọi thao tác export với report_B
+    log in via the flow used by the application
+    obtain a fresh access token for the application's client
+    validate token using the system's standard verifier
+    call export operation targeting report_B
 
 then:
-    quyết định truy cập là từ chối theo hợp đồng API
-    response không chứa dữ liệu hoặc đường tải báo cáo B
-    không có tác vụ xuất hoặc tệp được tạo cho yêu cầu đó
-    dấu vết kiểm toán liên kết được yêu cầu với quyết định từ chối
+    access decision is deny per API contract
+    response contains no report B data or download path
+    no export job or file is created for that request
+    audit trail links the request to the deny decision
 
 cleanup:
-    xóa dữ liệu tổng hợp do test_run_id tạo
-    đóng phiên thử nghiệm theo kế hoạch
-    chỉ lưu kết quả đã che thông tin nhạy cảm
+    delete synthetic data created for test_run_id
+    close test session per plan
+    store only results with sensitive info redacted
 ```
 
-Đây là mô tả ca kiểm thử, không phải bộ xác minh JWT. Trong triển khai thật, sử dụng thư viện giao thức được duy trì và cấu hình rõ issuer, audience, thuật toán được chấp nhận cùng nguồn khóa tin cậy. Không dùng việc đọc payload JWT làm bằng chứng token hợp lệ.
+This is a test-case specification, not a JWT verifier. In real implementations, use maintained protocol libraries explicitly configured with issuer, audience, accepted algorithms, and trusted key sources. Never treat reading a JWT payload as proof of a valid token.
 
-### 6.4. Kiểm tra độ nhạy của bài kiểm thử
+### 6.4. Verifying Test Sensitivity
 
-Chạy ca trên trạng thái cấu hình trước sửa trong môi trường cô lập và xác nhận nó phát hiện được lỗi. Sau đó chạy cùng ca trên trạng thái đã sửa và xác nhận kết quả đạt.
+Run the test against the pre-fix configuration state in an isolated environment and confirm it catches the bug. Then run the exact same case against the fixed state and confirm it passes.
 
-Nếu không thể tái hiện cấu hình cũ an toàn, tạo một biến thể lỗi tương đương trong phạm vi thử nghiệm hoặc ghi rõ giới hạn xác minh. Không khôi phục cấu hình dễ bị khai thác trên môi trường thật chỉ để chứng minh ca kiểm thử có tác dụng.
+If the old configuration cannot be reproduced safely, create an equivalent faulty variant within test scope or document verification bounds. Never restore exploitable configurations in live environments solely to prove a test works.
 
-Một ca luôn vượt qua cả trước và sau sửa có thể đang kiểm tra sai tài khoản, dùng lại token cũ, gọi sai môi trường hoặc chỉ kiểm tra kết quả trung gian.
+A test passing both before and after a fix may be testing the wrong account, reusing an old token, hitting the wrong environment, or asserting only an intermediate result.
 
-## 7. Các chi tiết Keycloak dễ làm kết luận sai
+## 7. Keycloak Details That Easily Mislead Conclusions
 
-### 7.1. Token cũ, phiên và quyền mới không phải cùng một trạng thái
+### 7.1. Old Tokens, Sessions, and New Permissions Are Distinct States
 
-Thay role hoặc group không viết lại nội dung JWT đã phát hành. Phải kiểm tra riêng token cấp trước thay đổi, token cấp mới, yêu cầu refresh, phiên SSO, phiên ở ứng dụng và offline token nếu hệ thống có dùng.
+Changing roles or groups does not rewrite already-issued JWTs. Test pre-change tokens, freshly issued tokens, refresh requests, SSO sessions, app sessions, and offline tokens separately if used.
 
-Đăng xuất hoặc chấm dứt phiên không tự bảo đảm mọi API ngừng chấp nhận ngay access token JWT đã cấp. API xác minh cục bộ có thể tiếp tục chấp nhận token tới thời điểm hết hạn nếu không có cơ chế bổ sung. Vì vậy, đặt kỳ vọng theo cách ứng dụng kiểm tra token và truyền tín hiệu thu hồi, rồi đo thời gian thực tế; không ghi một kỳ vọng “thu hồi tức thì” chung cho mọi tích hợp.
+Logging out or terminating sessions does not guarantee all APIs immediately stop accepting issued JWT access tokens. Locally validating APIs may continue accepting tokens until expiration unless supplementary mechanisms exist. Set expectations based on how apps validate tokens and propagate revocation signals, then measure actual timing rather than writing one universal “instant revocation” expectation for every integration.
 
-Trường hợp role bị gỡ cần có hai bộ kết quả: quyền trong token mới thay đổi ra sao và token cũ còn được chấp nhận tới đâu. Nếu chính sách yêu cầu chặn ngay, thiết kế và kiểm thử thêm cơ chế phù hợp tại hệ thống nhận token, thay vì chỉ rút ngắn thời hạn token rồi coi như đã đáp ứng tức thì.
+When removing a role, capture two result sets: how privileges change in new tokens, and how far old tokens remain accepted. If policy requires immediate blocking, design and test an appropriate mechanism on token consumers rather than merely shortening token lifetimes and assuming instant enforcement.
 
-### 7.2. Cấu hình hostname và proxy phải được kiểm tra từ đường truy cập thật
+### 7.2. Hostname and Proxy Settings Must Be Tested Over Real Access Paths
 
-URL công bố trong OIDC Discovery và URL dùng trong luồng đăng nhập phụ thuộc cách cấu hình hostname và proxy. Header chuyển tiếp chỉ đáng tin khi đường vào và proxy kiểm soát chúng. Ca kiểm thử cần xác minh issuer công khai, scheme HTTPS, callback và cách hệ thống xử lý header giả trên đường truy cập được phép. Tham khảo hướng dẫn [hostname](https://www.keycloak.org/server/hostname) và [reverse proxy](https://www.keycloak.org/server/reverseproxy) của Keycloak.
+URLs published in OIDC Discovery and used in login flows depend on hostname and proxy configuration. Forwarding headers are trustworthy only when ingress paths and proxies control them. Test cases must verify public issuers, HTTPS schemes, callbacks, and how the system handles spoofed headers on permitted paths. Reference Keycloak's [hostname](https://www.keycloak.org/server/hostname) and [reverse proxy](https://www.keycloak.org/server/reverseproxy) guides.
 
-Không dùng một yêu cầu nội bộ trực tiếp tới nút làm bằng chứng toàn bộ luồng qua bộ cân bằng tải hoạt động đúng. Cũng không coi hostname quản trị riêng là bằng chứng endpoint quản trị đã được cách ly ở mạng; cần kiểm thử quy tắc truy cập thực tế.
+Do not use a direct internal request to a node as proof the full flow through load balancers works. Likewise, do not treat a dedicated admin hostname as proof admin endpoints are network-isolated; test actual access rules.
 
-### 7.3. Flow và phương thức đăng nhập phải được liệt kê rõ
+### 7.3. Flows and Login Methods Must Be Enumerated Explicitly
 
-Chỉ kiểm tra một lần đăng nhập bằng mật khẩu chưa đủ chứng minh MFA được áp dụng. Liệt kê đường đăng nhập có thật: trình duyệt, IdP liên kết, cơ chế khôi phục tài khoản, đăng nhập lại từ phiên còn hiệu lực, yêu cầu nâng mức xác thực và các grant được bật cho client.
+Testing a single password login does not prove MFA is enforced. Enumerate real login paths: browsers, linked IdPs, account-recovery mechanisms, re-logins from active sessions, step-up auth requests, and grants enabled on clients.
 
-Service account không đi qua MFA của người dùng; kiểm thử nó bằng chính sách xác thực client và giới hạn quyền dành cho máy. Nếu một grant không nằm trong thiết kế thì kiểm tra nó bị tắt hoặc bị từ chối. Không bật thêm grant chỉ để thuận tiện viết bài kiểm thử.
+Service accounts do not traverse human user MFA; test them against client authentication policies and machine-scoped permission limits. If a grant is outside design, verify it is disabled or rejected. Never enable extra grants solely to simplify writing tests.
 
-### 7.4. Xoay khóa cần xét cả bên phát hành và bên xác minh
+### 7.4. Key Rotation Requires Checking Both Issuer and Verifiers
 
-Keycloak quản lý trạng thái khóa và có quy trình xoay khóa; ứng dụng nhận token còn có bộ nhớ đệm khóa riêng. Khi sự cố liên quan khóa, lập bảng thời điểm phát hành, `kid`, thời hạn token và thời điểm bên nhận cập nhật tập khóa. Kiểm thử token dùng khóa mới, token hợp lệ trong giai đoạn chuyển tiếp và token không còn được tin cậy theo chính sách đã chọn. Các chi tiết quản trị khóa được mô tả trong [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_realm_keys).
+Keycloak manages key states and rotation workflows; token-consuming apps maintain their own key caches. For key-related incidents, tabulate issuance times, `kid`, token lifetimes, and when recipients update key sets. Test tokens signed by the new key, tokens valid during transition, and tokens no longer trusted per chosen policy. Key management details are described in the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_realm_keys).
 
-Không mặc định “đổi khóa ký đang hoạt động” đồng nghĩa mọi token ký bằng khóa cũ lập tức bị từ chối. Với khóa bị lộ, tiêu chí an toàn và trình tự xử lý có thể khác quy trình xoay khóa định kỳ; kiểm thử phải phản ánh đúng loại sự cố.
+Do not assume “changing active signing key” means tokens signed by the old key are immediately rejected. For compromised keys, security criteria and handling sequences can differ from routine key rotation; tests must reflect the exact incident type.
 
-## 8. Chọn hành động sửa chữa theo hiệu quả
+## 8. Selecting Remediation Actions by Effectiveness
 
-Mỗi phát hiện nên dẫn tới một hoặc nhiều lớp cải tiến:
+Every finding should lead to one or more layers of improvement:
 
-| Lớp | Ví dụ hành động | Bằng chứng nghiệm thu |
+| Layer | Example Action | Acceptance Evidence |
 | --- | --- | --- |
-| Thiết kế | Ràng buộc tenant tại dịch vụ sở hữu tài nguyên | Ca truy cập chéo tenant bị chặn trên các đường đọc và xuất |
-| Cấu hình | Giới hạn composite role và quyền quản trị | So sánh cấu hình hiệu lực; kiểm thử danh tính ngoài phạm vi |
-| Phòng ngừa thay đổi | Chặn cấu hình client không đáp ứng chính sách trước triển khai | Cấu hình lỗi mẫu làm bước kiểm tra thất bại |
-| Phát hiện | Bổ sung quan sát quyết định truy cập nhạy cảm | Sự kiện thử nghiệm tạo cảnh báo đúng và đủ bối cảnh |
-| Khôi phục | Bổ sung runbook xử lý bí mật và phiên theo loại tích hợp | Diễn tập chứng minh chặn được đường truy cập mục tiêu |
-| Tổ chức | Phân công người duy trì ca kiểm thử và quyền phê duyệt | Có người nhận việc, hạn hoàn thành và tiêu chí đóng |
+| Design | Bind tenant checks at the resource-owning service | Cross-tenant access cases blocked across read and export paths |
+| Configuration | Restrict composite roles and admin rights | Diff effective config; test out-of-scope identities |
+| Change prevention | Block non-compliant client configs pre-deploy | Sample faulty config fails check step |
+| Detection | Add observability on sensitive access decisions | Test events trigger accurate alerts with sufficient context |
+| Recovery | Add secret and session runbooks per integration type | Drills prove target access paths can be blocked |
+| Organization | Assign test-case maintainers and approval authority | Assigned owner, due date, and closure criteria |
 
-Ưu tiên theo mức tác động, khả năng xảy ra, khả năng khai thác và độ bao phủ của biện pháp. Một bản hướng dẫn “cẩn thận khi chỉnh role” có thể hữu ích, nhưng không thay thế kiểm tra tự động hoặc giới hạn quyền khi những cơ chế đó khả thi.
+Prioritize by impact, likelihood, exploitability, and control coverage. A guideline saying “be careful when editing roles” may help, yet cannot replace automated checks or permission bounds where feasible.
 
-Đừng đóng hành động bằng “đã thêm log” nếu chưa chứng minh log có thể trả lời câu hỏi điều tra. Đừng đóng bằng “đã thêm test” nếu chưa xác nhận test phát hiện được trạng thái lỗi.
+Never close an action with “added logging” without proving logs can answer investigative questions. Never close with “added tests” without confirming the test detects the failure state.
 
-## 9. Đưa kiểm thử vào vòng đời thay đổi
+## 9. Embedding Tests into the Change Lifecycle
 
-Một phân bổ thực tế có thể gồm:
+A practical cadence may include:
 
-- Mỗi thay đổi cấu hình: kiểm tra cấu trúc và chính sách, tính tác động của role/mapper, kiểm thử các điều kiện từ chối liên quan.
-- Trước triển khai: thử luồng đăng nhập và nghiệp vụ quan trọng với bản Keycloak, proxy và client tích hợp dự kiến sử dụng.
-- Sau triển khai: kiểm tra tổng hợp bằng tài khoản chuyên dụng quyền tối thiểu và dữ liệu tổng hợp; xác nhận cảnh báo không bị mất.
-- Định kỳ hoặc trước thay đổi lớn: diễn tập mất nút, lỗi IdP, xoay khóa và khôi phục trong phạm vi đã hoạch định.
+- Every config change: validate structure and policy, compute role/mapper impact, and test relevant deny conditions.
+- Pre-deployment: test critical logins and business flows against the target Keycloak, proxy, and client integration versions.
+- Post-deployment: run synthetic checks with dedicated least-privilege accounts and synthetic data; verify alerts are intact.
+- Periodically or before major changes: drill node loss, IdP failure, key rotation, and recovery within planned scope.
 
-Tần suất phụ thuộc rủi ro và chi phí. Không chạy kiểm thử gây tải, khóa tài khoản hoặc gây lỗi hạ tầng như một phép kiểm tra sức khỏe thường xuyên trên tài khoản thật.
+Frequency depends on risk and cost. Never run load-inducing, account-locking, or infrastructure-breaking checks as routine health checks against real accounts.
 
-Môi trường thử nghiệm cần cố định dữ liệu ban đầu và ghi rõ phiên bản cấu hình. Tránh để các ca cùng sửa một realm, thay khóa hoặc thay chính sách phiên của nhau. Nếu kiểm thử có thay đổi toàn cục, cấp phạm vi riêng hoặc chạy tuần tự với bước phục hồi được kiểm chứng.
+Test environments need deterministic baseline data and documented configuration versions. Prevent tests from concurrently mutating the same realm, rotating keys, or altering each other's session policies. If tests make global changes, isolate scopes or run sequentially with verified restoration steps.
 
-Với nâng cấp Keycloak, chạy lại ca hồi quy phát sinh từ sự cố trên phiên bản đích. Tên tùy chọn, mặc định và hành vi tính năng có thể thay đổi giữa các phiên bản; báo cáo phải gắn kết quả với phiên bản thực tế đã chạy.
+For Keycloak upgrades, re-run incident-derived regression tests against the target version. Option names, defaults, and feature behavior can change across versions; tie reports to the exact executed version.
 
-## 10. Mẫu báo cáo và theo dõi hành động
+## 10. Report and Action-Tracking Template
 
-Có thể dùng cấu trúc ngắn sau:
+A concise structure can be used:
 
 ```text
 Incident ID:
-Mức độ và phạm vi tác động:
-Thời gian xảy ra / phát hiện / khống chế / khôi phục:
-Các realm, client và tài nguyên nghiệp vụ liên quan:
-Tóm tắt tác động đã xác nhận:
-Điều chưa biết và giới hạn của bằng chứng:
-Diễn tiến cùng tham chiếu bằng chứng:
-Tác nhân kích hoạt:
-Cơ chế gây lỗi:
-Điều kiện góp phần:
-Kiểm soát đã hoạt động và kiểm soát còn thiếu:
-Biện pháp đã thực hiện và rủi ro còn lại:
-Bất biến cần bảo đảm:
-Ca kiểm thử phòng ngừa và nơi chạy:
-Hành động / người phụ trách / hạn / tiêu chí nghiệm thu:
-Kết quả kiểm chứng, phiên bản và cấu hình sử dụng:
-Ngày rà soát hiệu quả tiếp theo:
+Severity and impact scope:
+Occurrence / detection / containment / recovery timestamps:
+Involved realms, clients, and business resources:
+Summary of confirmed impact:
+Unknowns and evidence limitations:
+Timeline with evidence references:
+Trigger:
+Failure mechanism:
+Contributing factors:
+Controls that worked and controls missing:
+Actions taken and residual risk:
+Safety invariants to guarantee:
+Preventive test cases and execution locations:
+Actions / owners / due dates / acceptance criteria:
+Verification results, versions, and configs used:
+Next effectiveness review date:
 ```
 
-Ví dụ một hành động cụ thể:
+Example concrete action:
 
-> Trong lần phát hành kế tiếp, đội sở hữu API báo cáo bổ sung kiểm tra tenant trên cả tạo tác vụ xuất và tải tệp. Hoàn thành khi IR-011-03 và IR-011-04 thất bại trên trạng thái cũ ở môi trường cô lập, đạt trên bản sửa, đồng thời IR-011-01 vẫn thành công. Kết quả lưu cùng phiên bản API và cấu hình realm đã kiểm tra.
+> In the next release, the reporting API team will add tenant checks to both export job creation and file download. Complete when IR-011-03 and IR-011-04 fail on the old state in an isolated environment, pass on the fixed build, while IR-011-01 still succeeds. Results saved alongside tested API version and realm config.
 
-Một hành động khác có thể xử lý mô hình role với người phụ trách riêng. Việc chia trách nhiệm rõ giúp tránh sửa một lớp rồi bỏ quên lớp còn lại.
+Another action can address the role model with a separate owner. Clear ownership avoids fixing one layer while leaving another unaddressed.
 
-## 11. Đánh giá hiệu quả sau khi triển khai
+## 11. Evaluating Effectiveness Post-Deployment
 
-Theo dõi số liệu gắn với cơ chế sự cố, chẳng hạn:
+Track metrics tied to the incident mechanism, such as:
 
-- Tỷ lệ các đường truy cập nhạy cảm có ca cho phép và ca từ chối tương ứng.
-- Thời gian từ phát sinh hành vi mẫu tới cảnh báo có đủ thông tin điều tra.
-- Thời gian thực tế để chặn quyền truy cập theo từng loại phiên và token.
-- Tỷ lệ hành động đã nghiệm thu so với các hành động còn quá hạn.
-- Số lần kiểm tra cấu hình hoặc kiểm thử đầu cuối chặn được lỗi tương tự trước triển khai.
+- Share of sensitive access paths covered by matching allow and deny tests.
+- Time from sample behavior occurrence to alerts containing investigative context.
+- Actual time to block access by each session and token type.
+- Ratio of accepted-complete actions vs. overdue actions.
+- Count of configuration checks or end-to-end tests catching similar faults pre-deploy.
 
-Không dùng số lượng test hoặc số trang báo cáo làm thước đo chính. Một ca từ chối đúng ranh giới tin cậy có thể giá trị hơn nhiều ca đăng nhập thành công giống nhau.
+Do not use test counts or report page counts as primary metrics. One negative test verifying a true trust boundary can outweigh many identical happy-path login tests.
 
-Không thấy tái diễn trong một thời gian ngắn cũng chưa chứng minh đã loại bỏ nguyên nhân. Cần kết hợp kết quả tái hiện, kiểm thử sau sửa, trạng thái triển khai thực tế và tín hiệu theo dõi đủ đại diện.
+Seeing no recurrence over a short period does not prove the root cause is gone. Combine reproduction outcomes, post-fix test results, live deployment state, and sufficiently representative monitoring signals.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-1. Vì sao “proxy mới làm lỗi đăng nhập” là mô tả chưa đủ để đóng rà soát nguyên nhân?
-2. Trong sự cố cấp quyền vượt tenant, kiểm thử tại Keycloak và tại API khác nhau ở điểm nào?
-3. Vì sao cần chạy cả token cũ và token mới sau khi gỡ role?
-4. Một test trả 403 đã đủ chứng minh thao tác xuất báo cáo bị chặn hoàn toàn chưa?
-5. Làm thế nào xác nhận test vừa bổ sung thực sự có khả năng phát hiện lỗi cũ?
-6. Khi thiếu log, cần diễn đạt phạm vi kết luận như thế nào để không biến “chưa thấy” thành “không xảy ra”?
+1. Why is “the new proxy broke login” an insufficient description to close a root-cause review?
+2. In a cross-tenant privilege-escalation incident, how do tests at Keycloak differ from tests at the API?
+3. Why must both old tokens and new tokens be tested after removing a role?
+4. Is a single test returning 403 enough to prove report exporting is completely blocked?
+5. How do you confirm a newly added test can actually detect the old bug?
+6. When logs are missing, how should conclusion scope be phrased so “not observed” is not turned into “did not happen”?
 
-Sau bài học, người học cần có thể tạo một chuỗi truy vết rõ ràng: **bằng chứng → cơ chế gây lỗi → bất biến an toàn → hành động sửa → ca kiểm thử → kết quả nghiệm thu**. Chuỗi này biến kinh nghiệm ứng phó sự cố thành khả năng phòng ngừa có thể duy trì trong quá trình vận hành Keycloak.
+After this lesson, learners should be able to build a clear traceability chain: **evidence → failure mechanism → safety invariant → remediation action → test case → acceptance result**. This chain turns incident-response experience into sustainable preventive capability across Keycloak operations.

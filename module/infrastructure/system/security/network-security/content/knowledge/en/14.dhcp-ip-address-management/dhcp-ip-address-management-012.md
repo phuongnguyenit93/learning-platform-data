@@ -1,50 +1,50 @@
-# Không dùng IP làm identity duy nhất trong DHCP và IP management
+# Never Use IP as the Sole Identity in DHCP and IP Management
 
-## 1. Vấn đề cốt lõi: IP cho biết đường đến, không đủ cho biết “ai”
+## 1. The Core Problem: IP Shows Where, Not Sufficiently "Who"
 
-**Địa chỉ IP** là một định danh dùng trong **định tuyến và chuyển tiếp gói tin ở tầng mạng**: thiết bị mạng dùng địa chỉ nguồn, đích và bảng định tuyến để chuyển lưu lượng tới một giao diện hoặc điểm cuối mạng. Tuy nhiên, trong bảo mật, **identity (danh tính)** trả lời câu hỏi khác: *người dùng, thiết bị, workload hoặc dịch vụ cụ thể nào đang thực hiện hành động, đã được xác thực ra sao và được cấp quyền gì?*
+An **IP address** is an identifier used in **network-layer routing and packet forwarding**: network devices inspect source/destination addresses and routing tables to deliver traffic to an interface or network endpoint. In security, however, **identity** answers a different question: *which specific user, device, workload, or service is performing this action, how was it authenticated, and what is it authorized to do?*
 
-Địa chỉ IP có thể là một **tín hiệu ngữ cảnh quan trọng** cho firewall, ACL, IDS/IPS, DNS security, VPN và giám sát mạng. Nó **không nên là chứng cứ duy nhất** để kết luận một người đã đăng nhập, một thiết bị là đáng tin cậy hay một ứng dụng có quyền truy cập dữ liệu.
+An IP address can serve as a valuable **contextual signal** for firewalls, ACLs, IDS/IPS, DNS security, VPNs, and monitoring. It **should never be the sole evidence** proving a person signed in, a device is trustworthy, or an application is authorized to access data.
 
-Xét ví dụ:
+Consider an example:
 
-- Lúc 08:00, laptop của nhân viên A được DHCP cấp `10.20.4.55`.
-- Lúc 13:00, A ngắt kết nối; sau khi lease được giải phóng và địa chỉ trở lại pool, DHCP có thể cấp `10.20.4.55` cho thiết bị B.
-- Hệ thống ghi nhận một kết nối vào lúc 14:00 từ `10.20.4.55`.
+- At 08:00, employee A's laptop receives `10.20.4.55` via DHCP.
+- At 13:00, A disconnects; once the lease is released and returns to the pool, DHCP leases `10.20.4.55` to device B.
+- A system logs a connection at 14:00 from `10.20.4.55`.
 
-Nếu hệ thống chỉ lưu “IP `10.20.4.55` thuộc về A”, điều tra sẽ **quy sai người hoặc thiết bị**. Muốn biết kết nối thuộc về ai còn phải có **thời điểm, dữ liệu lease, VLAN/subnet/VRF, danh tính đã xác thực, phiên mạng và log điểm truy cập**.
+If the system merely stores "IP `10.20.4.55` belongs to A," the investigation will **blame the wrong person or device**. Knowing who initiated the connection requires **timestamps, lease data, VLAN/subnet/VRF, authenticated identity, network sessions, and access-point logs**.
 
-Ví dụ thứ hai: hàng trăm người dùng ở một chi nhánh đi Internet qua **một public IP sau NAT**. Website thấy cùng địa chỉ nguồn nhưng họ là những người, thiết bị và phiên hoàn toàn khác nhau. Cho toàn bộ người dùng của public IP đó quyền quản trị là một **quyết định ủy quyền quá rộng**.
+Second example: hundreds of branch users reach the Internet behind **one public IP via NAT**. The destination website sees one shared source IP, yet behind it sit completely different people, devices, and sessions. Granting administrative rights to that entire public IP is an **overly broad authorization decision**.
 
-> **Nguyên tắc:** IP là **network locator và một thuộc tính của phiên kết nối**; quyền truy cập cần gắn với **principal được xác thực** và được đánh giá trong **ngữ cảnh cụ thể**. Không loại bỏ IP khỏi security policy, nhưng không dùng nó làm **identity duy nhất**.
+> **Principle:** An IP is a **network locator and a session attribute**; access rights must bind to an **authenticated principal** evaluated in **explicit context**. Do not remove IPs from security policies, but never use them as the **sole identity**.
 
-## 2. Phân biệt địa chỉ, danh tính, xác thực và ủy quyền
+## 2. Distinguishing Address, Identity, Authentication, and Authorization
 
-Các thuật ngữ dễ bị trộn lẫn:
+Commonly conflated terms:
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ | Giới hạn |
+| Concept | Question Answered | Example | Limitation |
 |---|---|---|---|
-| **IP address / locator** | Gói tin đến/đi qua địa chỉ nào? | `10.20.4.55`; IPv6 của thiết bị | có thể đổi, chia sẻ, NAT hoặc lặp giữa các vùng |
-| **MAC address** | Địa chỉ link-layer của interface trong miền L2 nào? | MAC của NIC Wi-Fi | có thể thay đổi/randomize/spoof; không xác thực người |
-| **Device identity** | Đây là thiết bị nào do tổ chức quản lý? | device certificate, managed device ID | cần kiểm tra vòng đời chứng chỉ, quản lý enrollment và trạng thái thiết bị |
-| **User identity** | Ai đang dùng hoặc thao tác? | tài khoản IdP/AD, subject ID | phải được xác thực; tài khoản có thể bị chia sẻ hoặc xâm nhập |
-| **Workload identity** | Dịch vụ/tiến trình nào đang gọi? | service account, SPIFFE ID, cloud role | phải ràng buộc với môi trường thực thi và quyền cụ thể |
-| **Authentication (AuthN)** | Principal có chứng minh danh tính không? | 802.1X/EAP-TLS, mTLS, MFA | xác thực thành công không có nghĩa được làm mọi thứ |
-| **Authorization (AuthZ)** | Principal được phép làm gì với tài nguyên nào? | được đọc API A, không được truy vấn DB B | cần đánh giá theo resource và action |
-| **Session / connection** | Sự kiện cụ thể xảy ra khi nào và theo đường nào? | RADIUS session ID, VPN session, flow 5-tuple | phiên có hạn, có thể chấm dứt hoặc được tạo lại |
-| **IPAM inventory** | Địa chỉ/subnet được cấp và quản lý thế nào? | prefix, lease, reservation, owner | không tự xác nhận danh tính tại thời điểm request |
+| **IP address / locator** | Which network address carried the packet? | `10.20.4.55`; device IPv6 | Can change, be shared, NATted, or overlap across zones |
+| **MAC address** | Which link-layer interface in which L2 domain? | Wi-Fi NIC MAC | Can change/randomize/spoof; never authenticates a human |
+| **Device identity** | Which organization-managed device is this? | Device certificate, managed device ID | Requires checking cert lifecycle, enrollment, and device state |
+| **User identity** | Who is operating or requesting? | IdP/AD account, subject ID | Must be authenticated; accounts can be shared or compromised |
+| **Workload identity** | Which service/process is calling? | Service account, SPIFFE ID, cloud role | Must bind tightly to runtime environment and scoped permissions |
+| **Authentication (AuthN)** | Did the principal prove its identity? | 802.1X/EAP-TLS, mTLS, MFA | Authentication success does not grant universal permissions |
+| **Authorization (AuthZ)** | What may this principal do on which resource? | Read API A, denied query on DB B | Must evaluate per resource and per action |
+| **Session / connection** | When and along which path did this occur? | RADIUS session ID, VPN session, flow 5-tuple | Sessions expire, terminate, or re-establish |
+| **IPAM inventory** | How are addresses/subnets allocated and governed? | Prefixes, leases, reservations, owners | Does not verify identity at request time |
 
-Ba câu hỏi nên tách riêng trong kiến trúc:
+Separate three architectural questions:
 
-1. **Reachability:** có route và network policy cho kết nối từ A đến B không?
-2. **Authentication:** ai đang thực hiện kết nối, với bằng chứng nhận dạng nào?
-3. **Authorization:** chủ thể đó có quyền thực hiện hành động cụ thể đối với B không?
+1. **Reachability:** do routes and network policies allow A to reach B?
+2. **Authentication:** who is initiating the connection, backed by what proof?
+3. **Authorization:** does that principal have permission to perform that action on B?
 
-Firewall cho phép từ subnet quản trị tới cổng HTTPS chỉ trả lời **một phần của câu hỏi thứ nhất**. Ứng dụng vẫn phải xác thực phiên và kiểm tra quyền trên từng API/object.
+A firewall allowing the management subnet to reach HTTPS answers only **part of question one**. The application must still authenticate the session and enforce authorization on every API and object.
 
-### 2.1. Identity không phải một chuỗi duy nhất
+### 2.1. Identity Is Not a Single Bare String
 
-Một username hoặc một certificate serial cũng không đủ nếu hệ thống không xác minh **nguồn cấp, hiệu lực, đối tượng gắn với credential, thời gian phiên và trạng thái thu hồi**. Danh tính an ninh thường là một **tập thuộc tính có bằng chứng**, chứ không phải một nhãn tự khai báo:
+Even a username or certificate serial fails if the system neglects to verify **issuer, validity, credential binding, session window, and revocation status**. Security identity is an **evidence-backed attribute bundle**, not a self-asserted label:
 
 ```text
 principal = {
@@ -58,208 +58,208 @@ principal = {
 }
 ```
 
-Đây là mô hình khái niệm, không phải cấu hình của một sản phẩm cụ thể. Ngay cả **subject ổn định** cũng phải có lifecycle và kiểm soát cấp phát để tránh sử dụng lại hoặc gắn sai chủ sở hữu.
+This is a conceptual model, not a vendor config. Even a **stable subject** requires lifecycle governance and issuance controls to prevent reuse or mis-ownership.
 
-## 3. DHCP cấp địa chỉ động: tại sao IP không bền vững?
+## 3. Dynamic DHCP Allocation: Why IPs Are Transient
 
-**Dynamic Host Configuration Protocol (DHCP)** phân phối cấu hình IP cho client. Trong IPv4, một phiên cấp phát phổ biến được mô tả bằng **DORA**:
+**Dynamic Host Configuration Protocol (DHCP)** distributes IP settings to clients. In IPv4, initial allocation is typically described as **DORA**:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant R as DHCP relay (nếu có)
+    participant R as DHCP relay (if present)
     participant S as DHCP server
     C->>R: DHCPDISCOVER
-    R->>S: Chuyển tiếp request
+    R->>S: Forward request
     S-->>R: DHCPOFFER
-    R-->>C: Offer địa chỉ và cấu hình
+    R-->>C: Offer address and config
     C->>R: DHCPREQUEST
-    R->>S: Chuyển tiếp yêu cầu
+    R->>S: Forward request
     S-->>R: DHCPACK
-    R-->>C: Lease + tùy chọn cấu hình
+    R-->>C: Lease + config options
 ```
 
-Nếu không có relay, client và DHCP server có thể trao đổi trực tiếp trong cùng miền broadcast; sơ đồ relay chỉ minh họa trường hợp server nằm ở mạng khác. Khi gia hạn, client có thể dùng luồng thông điệp khác, không nhất thiết lặp toàn bộ DORA.
+Without a relay, client and DHCP server communicate directly within the broadcast domain; the relay illustrates cross-network servers. During renewals, clients use shorter flows without repeating full DORA.
 
-Một **lease** ghi rằng DHCP server đã cấp cấu hình địa chỉ cho một client theo dữ liệu và khoảng thời gian nhất định. Điều đó **không chứng minh** người dùng thực tế, phiên ứng dụng hoặc thiết bị đã hoàn toàn được xác thực.
+A **lease** records that a DHCP server granted address configuration to a client under specific parameters and timeframes. It **does not prove** the human user, application session, or device was fully authenticated.
 
-### 3.1. Những trường của lease cần hiểu
+### 3.1. Lease Fields to Understand
 
-| Trường/nguồn | Ý nghĩa | Hạn chế |
+| Field / Source | Meaning | Limitation |
 |---|---|---|
-| `assigned_ip` | địa chỉ được cấp | có thể được tái cấp; trùng với mạng khác |
-| `lease_start`, `lease_end` | khoảng thời gian lease có hiệu lực theo ghi nhận server | không chứng minh thiết bị dùng IP trong suốt khoảng đó |
-| `client_identifier` | định danh client theo DHCP, tùy kiểu triển khai | có thể không ổn định/không phải danh tính tin cậy |
-| `hardware_address` | MAC/hardware address quan sát trong quy trình | có thể spoof/randomize |
-| `relay_information` | thông tin từ relay như giaddr/Option 82 khi có | giá trị chỉ đáng tin theo topology và cấu hình relay/switch |
-| `scope` / `subnet` | vùng cấp phát và policy liên quan | cùng IP private có thể tồn tại ở nhiều VRF/tenant |
-| `server_id` | DHCP server cấp phát | hữu ích khi nhiều server/failover |
-| `reservation` | ánh xạ theo quy tắc quản trị | không đồng nghĩa xác thực thiết bị |
-| `session_binding` | liên hệ lease với 802.1X/NAC/VPN, nếu có | cần tham chiếu tới nguồn xác thực có thẩm quyền |
+| `assigned_ip` | Address allocated | Can be reassigned; may overlap other networks |
+| `lease_start`, `lease_end` | Server-recorded lease validity window | Does not prove device used the IP throughout that window |
+| `client_identifier` | DHCP client identifier per implementation | May be unstable or untrusted identity |
+| `hardware_address` | MAC/hardware address observed in exchange | Can be spoofed or randomized |
+| `relay_information` | Relay metadata such as `giaddr`/Option 82 if present | Trustworthy only per topology and relay/switch governance |
+| `scope` / `subnet` | Allocation range and associated policy | Identical private IPs can coexist across VRFs/tenants |
+| `server_id` | Issuing DHCP server | Vital in multi-server/failover setups |
+| `reservation` | Administrative mapping rule | Not equivalent to device authentication |
+| `session_binding` | Links lease to 802.1X/NAC/VPN if available | Must point back to an authoritative authentication source |
 
-**DHCP reservation** theo MAC/client ID giúp vận hành ổn định nhưng **không phải thiết bị được xác thực**. Một thiết bị không được phép có thể trình bày một địa chỉ MAC tùy ý nếu môi trường không có lớp kiểm soát khác.
+A **DHCP reservation** by MAC/client ID aids operational stability yet **does not authenticate a device**. An unauthorized device can present an arbitrary MAC if the environment lacks additional access controls.
 
-### 3.2. Tái sử dụng IP không phải trường hợp hiếm
+### 3.2. IP Reuse Is Routine, Not Rare
 
-DHCP pool có thể thay đổi vì hết lease, client đổi mạng, pool bị thu nhỏ, failover, thiết bị bị khôi phục, subnet tái thiết kế hoặc chính sách phát địa chỉ đổi. Nhiều hệ thống còn chạy **IPv4 private addresses giống nhau trong các VRF/VPC/tenant khác nhau**.
+DHCP pools churn due to lease expirations, client network switches, pool resizing, failovers, device wipes, subnet redesigns, or policy updates. Organizations also run **identical private IPv4 addresses across separate VRFs, VPCs, and tenants**.
 
-Vì vậy, khóa tra cứu kiểu:
+Consequently, a lookup key like:
 
 ```text
 ip_address = "10.20.4.55"
 ```
 
-thường **không đủ duy nhất** cho điều tra hay cấp quyền. Cần thêm **scope, thời gian, nguồn ghi nhận và session context**.
+is rarely **unique enough** for investigations or authorization. Include **scope, timestamp, recording source, and session context**.
 
-## 4. IPv6 còn làm giả định “một thiết bị = một IP” yếu hơn
+## 4. IPv6 Weakens "One Device = One IP" Even Further
 
-Trong IPv6, thiết bị có thể có **nhiều địa chỉ trên cùng interface**: link-local, global/ULA, temporary privacy address, địa chỉ từ DHCPv6 hoặc cấu hình thủ công, tùy hệ thống.
+In IPv6, a device often holds **multiple addresses on the same interface**: link-local, global/ULA, temporary privacy addresses, DHCPv6 leases, or static configs depending on the OS.
 
-### 4.1. SLAAC, DHCPv6 và privacy addresses
+### 4.1. SLAAC, DHCPv6, and Privacy Addresses
 
-- **SLAAC** cho phép client tự cấu hình một số địa chỉ IPv6 dựa trên Router Advertisement (RA) và quy trình tương ứng.
-- **DHCPv6** có thể cấp địa chỉ hoặc thông tin cấu hình bổ sung; không phải mạng IPv6 nào cũng lấy địa chỉ từ DHCPv6.
-- **Temporary privacy addresses** có thể được tạo/thay đổi để giảm khả năng theo dõi lâu dài từ một interface identifier cố định.
-- **Stable interface identifiers** theo một cơ chế nhất định có thể bền hơn temporary addresses nhưng vẫn không phải bằng chứng danh tính người dùng.
-- **IPv6 link-local** có phạm vi interface/link, không thể dùng làm khóa duy nhất trên toàn mạng.
+- **SLAAC** lets clients self-configure IPv6 addresses from Router Advertisements (RAs) and protocol rules.
+- **DHCPv6** assigns addresses or supplemental settings; not every IPv6 network uses DHCPv6 for addresses.
+- **Temporary privacy addresses** generate and rotate to curb long-term tracking via a static interface identifier.
+- **Stable interface identifiers** persist longer than temporary ones yet remain insufficient proof of user identity.
+- **IPv6 link-local** addresses are link/interface-scoped and cannot serve as network-wide unique keys.
 
-Ví dụ, một laptop có thể trong cùng thời điểm phát sinh một số kết nối từ địa chỉ IPv6 temporary khác nhau; một thiết bị đa homing còn có Wi-Fi, Ethernet và VPN với các địa chỉ riêng.
+For example, one laptop may simultaneously initiate connections from multiple temporary IPv6 addresses; multi-homed devices also hold distinct Wi-Fi, Ethernet, and VPN addresses.
 
-**Điều tra IPv6 không thể chỉ tìm trong DHCP lease database.** Phải xem **RA/SLAAC, Neighbor Discovery, log switch/router, NAC session và endpoint/flow telemetry** phù hợp. Một số môi trường không có bảng ánh xạ đầy đủ từng IPv6 temporary address về người dùng nếu chưa thiết kế thu thập.
+**IPv6 investigations cannot search only a DHCP lease database.** Inspect **RA/SLAAC, Neighbor Discovery, switch/router logs, NAC sessions, and endpoint/flow telemetry**. Many environments lack full mappings tying every temporary IPv6 back to users unless collection is explicitly engineered.
 
-### 4.2. Dual stack và thay đổi đường đi
+### 4.2. Dual Stack and Path Shifts
 
-Ứng dụng có thể kết nối qua IPv4 hoặc IPv6 tùy resolver, network stack và khả năng tiếp cận. Nếu policy an ninh chỉ chặn/cấp quyền IPv4, người dùng hoặc workload có thể có **đường khác qua IPv6** do cấu hình chưa đồng nhất.
+Applications connect over IPv4 or IPv6 depending on resolvers, network stacks, and reachability. If security policies restrict or allow only IPv4, users or workloads may take an **alternate path over IPv6** due to inconsistent rules.
 
-Khi triển khai zero-trust hoặc microsegmentation, cần xem cả:
+When implementing zero-trust or microsegmentation, verify:
 
-- Firewall/ACL và security group cho IPv4 lẫn IPv6.
-- Mạng khách/Wi-Fi, các cơ chế Router Advertisement và DHCPv6.
-- DNS `A`/`AAAA`, DNS logs và đường VPN.
-- Danh tính/ngữ cảnh áp dụng có nhất quán dù client đổi họ địa chỉ không?
+- Firewalls/ACLs and security groups for both IPv4 and IPv6.
+- Guest/Wi-Fi networks, Router Advertisements, and DHCPv6.
+- DNS `A`/`AAAA`, DNS logs, and VPN paths.
+- Whether identity/context policies stay consistent regardless of address family.
 
-Đừng coi việc “không thấy DHCPv6 lease” là bằng chứng không có thiết bị IPv6 đang hoạt động.
+Never treat "no DHCPv6 lease seen" as proof no IPv6 devices are active.
 
-## 5. NAT, CGNAT, proxy và VPN khiến nhiều identity chung một IP
+## 5. NAT, CGNAT, Proxies, and VPNs Share One IP Across Many Identities
 
 ### 5.1. NAT/PAT
 
-**Network Address Translation (NAT)** ánh xạ địa chỉ, và trong **Port Address Translation (PAT)** một public IP có thể đại diện cho nhiều phiên nội bộ thông qua các cổng nguồn khác nhau.
+**Network Address Translation (NAT)** maps addresses, and in **Port Address Translation (PAT)** one public IP represents many internal sessions via distinct source ports.
 
 ```mermaid
 flowchart LR
     A["Laptop A — 10.0.1.11"] --> N["NAT gateway"]
     B["Laptop B — 10.0.1.12"] --> N
     C["Phone C — 10.0.1.13"] --> N
-    N -->|"Public source IP giống nhau"| W["Internet web API"]
+    N -->|"Same public source IP"| W["Internet web API"]
 ```
 
-Một website chỉ thấy public IP thường **không đủ** phân biệt A/B/C. Trong điều tra được cấp phép, có thể cần **timestamp, source/destination IP, source/destination port, protocol và NAT translation logs** của gateway tương ứng, kết hợp ứng dụng và log mạng nội bộ.
+A website seeing only the public IP **cannot distinguish** A, B, and C. Authorized investigations require **timestamps, source/destination IPs, source/destination ports, protocol, and NAT translation logs** from the gateway, correlated with application and internal logs.
 
-**CGNAT** của nhà mạng làm tình huống rộng hơn: nhiều thuê bao có thể chia sẻ public IP; ngay cả port/time chỉ có ý nghĩa nếu có dữ liệu và cơ chế gắn phiên phù hợp của nhà mạng. Không dùng **public IP một mình** để kết luận một cá nhân thực hiện hành động.
+Carrier-grade **CGNAT** amplifies this: many subscribers share a public IP, and even port/time holds meaning only alongside provider session mappings. Never attribute an action to an individual solely from a **public IP**.
 
-### 5.2. Reverse proxy và client IP headers
+### 5.2. Reverse Proxies and Client IP Headers
 
-Ở ứng dụng nằm sau CDN/WAF/load balancer, backend có thể thấy **địa chỉ IP của proxy**, không phải client. Các header `X-Forwarded-For` hoặc `Forwarded` có thể ghi chuỗi địa chỉ trung gian, nhưng nội dung do **client gửi vào có thể tự khai**.
+For applications behind a CDN, WAF, or load balancer, backends observe the **proxy's IP**, not the client's. Headers like `X-Forwarded-For` or `Forwarded` record proxy chains, yet **client-supplied header content can be forged**.
 
-Biện pháp:
+Mitigations:
 
-1. Xác định chính xác **proxy/gateway tin cậy** trong đường đi.
-2. Bảo đảm proxy được cấu hình **xóa hoặc chuẩn hóa header client không đáng tin** theo thiết kế.
-3. Chỉ suy ra client IP từ trường và chuỗi proxy đáng tin trong phạm vi đã cấu hình.
-4. Dù client IP được xác minh qua proxy, vẫn dùng **session/authentication principal** cho quyền ứng dụng.
-5. Gắn `request_id`/`trace_id` để truy request qua proxy/WAF/backend, không phụ thuộc IP là khóa duy nhất.
+1. Identify exact **trusted proxies/gateways** on the path.
+2. Ensure edge proxies **strip or normalize untrusted client headers** per design.
+3. Extract client IPs strictly from trusted fields and verified proxy hops within configured bounds.
+4. Even with a verified client IP, enforce **session/authentication principals** for app authorization.
+5. Propagate `request_id`/`trace_id` across proxies, WAFs, and backends instead of keying solely on IP.
 
-### 5.3. VPN và Wi-Fi/roaming
+### 5.3. VPNs and Wi-Fi / Roaming
 
-Người dùng di chuyển giữa Wi-Fi, mạng di động và VPN có thể đổi IP trong một ngày hoặc có **nhiều IP đồng thời**. VPN concentrator có thể phân phát private tunnel IP theo pool và **tái sử dụng** địa chỉ sau khi phiên kết thúc.
+Users moving across Wi-Fi, cellular, and VPNs change IPs throughout the day or hold **multiple active IPs concurrently**. VPN concentrators allocate private tunnel IPs from pools and **recycle** them once sessions end.
 
-Muốn điều tra phiên VPN cần đối chiếu **identity được xác thực, session ID, login/logout time, địa chỉ tunnel, public source ở bên ngoài VPN, tư thế thiết bị nếu được thu và log gateway**. Không kết luận hai request cùng tunnel IP ở hai thời điểm thuộc cùng người nếu IP đã được cấp lại.
+Investigating a VPN session requires correlating **authenticated identity, session ID, login/logout timestamps, tunnel IP, outer public IP, device posture if captured, and gateway logs**. Never assume two requests sharing a tunnel IP at different times came from the same user if the IP was reassigned.
 
-## 6. Cloud, container và workload có identity khác IP
+## 6. Cloud, Containers, and Workloads Have Identities Separate from IPs
 
-### 6.1. Virtual machines và cloud networking
+### 6.1. Virtual Machines and Cloud Networking
 
-Trong cloud, IP của VM có thể thay đổi khi recreate, scale, failover hoặc đổi attachment. Một VM có thể có nhiều NIC/IP, một IP public có thể kết thúc ở load balancer dùng chung, và private IP có thể được cấp lại.
+In cloud platforms, VM IPs shift upon recreation, scaling, failover, or ENI swaps. One VM can carry multiple NICs/IPs, one public IP can terminate on a shared load balancer, and private IPs get recycled.
 
-Những định danh hữu ích hơn cho **workload attribution** có thể gồm:
+Stronger identifiers for **workload attribution** include:
 
-- Cloud account/subscription/project và region.
-- Instance/VM ID, NIC/ENI ID, VPC/VNet và subnet/VRF.
-- IAM role, managed identity hoặc service account của workload.
-- Image, deployment, owner, environment và resource tags/labels đã được quản lý.
-- Phiên mTLS/identity ở service mesh hoặc dịch vụ.
+- Cloud account/subscription/project and region.
+- Instance/VM ID, NIC/ENI ID, VPC/VNet, and subnet/VRF.
+- Workload IAM role, managed identity, or service account.
+- Image, deployment, owner, environment, and governed resource tags/labels.
+- Service mesh or service-level mTLS/identity sessions.
 
-**Resource ID** giúp liên kết tài sản theo lifecycle nhưng vẫn có thể thay đổi khi tái tạo. **IAM/service identity** là cơ sở chính cho authorization nếu được xác thực và ràng buộc đúng vào workload đang chạy.
+**Resource IDs** track lifecycle yet change upon rebuilds. **IAM/service identities** serve as the primary basis for authorization when cryptographically authenticated and bound to the running workload.
 
 ### 6.2. Kubernetes
 
-Pod IP là địa chỉ **của phiên bản Pod tại một thời điểm**, không phải danh tính bền vững của ứng dụng. Pod được tạo lại, scale, reschedule sẽ thay IP; nhiều pod cung cấp cùng một Kubernetes Service, và ingress/service mesh có thể che IP nguồn.
+A Pod IP belongs to **one Pod instance at one point in time**, not the application's durable identity. Pods change IPs on recreate, scale, or reschedule; multiple pods back a single Kubernetes Service; ingress/service meshes obscure source IPs.
 
 ```text
 Client workload
     ↓
 Kubernetes Service / Ingress / Proxy
     ↓
-Pod hiện tại (IP có thể thay đổi)
+Current Pod (IP may change)
     ↓
 Backend
 ```
 
-Khi bảo vệ traffic east–west:
+To secure east–west traffic:
 
-- **Kubernetes NetworkPolicy** dùng selector để chọn tập Pod/namespace theo các quy tắc của CNI; selector/label phải được quản lý đáng tin, không tự là identity có mã hóa.
-- **Service account + workload identity + mTLS** giúp xác thực dịch vụ ở mức phù hợp với nền tảng.
-- Logs cần chứa namespace, pod UID, service account, deployment/workload owner, trace ID và thời điểm.
-- Không đánh đồng **Service ClusterIP** với user, container hoặc instance cụ thể.
+- **Kubernetes NetworkPolicy** selects Pods/namespaces per CNI rules; labels/selectors must be tightly governed and are not cryptographic identities on their own.
+- **Service accounts + workload identity + mTLS** authenticate services appropriately for the platform.
+- Logs should capture namespace, pod UID, service account, deployment/workload owner, trace ID, and timestamp.
+- Never equate a **Service ClusterIP** with a specific user, container, or instance.
 
-Nếu attacker có quyền thay đổi label hoặc service account binding, policy dựa trên nhãn có thể bị ảnh hưởng. Do đó, **Kubernetes RBAC, admission control, workload attestation và network policy** là các lớp cần thiết phối hợp.
+If an attacker can alter labels or service-account bindings, label-based policies fail. Thus **Kubernetes RBAC, admission control, workload attestation, and network policies** must work together.
 
-## 7. Khi dùng IP làm identity duy nhất, có những rủi ro nào?
+## 7. Risks of Using IP as Sole Identity
 
-| Rủi ro | Ví dụ giả định | Hệ quả |
+| Risk | Hypothetical Example | Consequence |
 |---|---|---|
-| **False attribution** | lease được cấp lại, SOC gán log hôm nay cho người dùng hôm qua | điều tra sai, xử lý nhầm người |
-| **Shared-source ambiguity** | hàng trăm thiết bị dùng một NAT public IP | không phân biệt client thật |
-| **Authorization too broad** | một office IP được allow vào API quản trị | bất cứ ai ra Internet qua gateway đó có thêm đường truy cập |
-| **Address reuse** | IP cũ của máy quản trị được cấp cho máy thử nghiệm | rule cũ cho thiết bị không dự kiến reachability |
-| **Spoofing** | thiết bị trên mạng thiếu phòng vệ sử dụng địa chỉ nguồn không được cấp | traffic/ACL/log có thể bị hiểu sai |
-| **IP mobility** | nhân viên đổi Wi-Fi/VPN/mobile data | user hợp lệ bị từ chối hoặc policy bị mở rộng quá mức |
-| **IPv6 blind spot** | chỉ quản lý IPv4 DHCP/ACL | bỏ sót luồng và địa chỉ IPv6 |
-| **Proxy identity loss** | backend chỉ ghi IP ingress | không truy được client/session gốc |
-| **Cloud ephemeral IP** | IP Pod/VM được tái cấp cho workload khác | rule và điều tra không còn đúng |
-| **Tenant collisions** | hai VPC/VRF đều dùng `10.0.0.5` | gộp nhầm hai tài sản khi không giữ scope |
+| **False attribution** | Lease recycled; SOC blames yesterday's user for today's log | Wrongful investigation or disciplinary action |
+| **Shared-source ambiguity** | Hundreds of devices share one NAT public IP | Cannot distinguish real client |
+| **Overly broad authorization** | Office IP allowlisted for admin API | Anyone egressing that gateway gains reachability |
+| **Address reuse** | Retired admin host IP leased to test VM | Legacy rules grant unintended reachability |
+| **Spoofing** | Host on unprotected segment sends forged source IP | Traffic/ACLs/logs misled |
+| **IP mobility** | Employee switches Wi-Fi/VPN/cellular | Valid user blocked or policy over-widened |
+| **IPv6 blind spot** | Controls cover only IPv4 DHCP/ACLs | Misses IPv6 addresses and flows |
+| **Proxy identity loss** | Backend logs only ingress IP | Loses original client/session trail |
+| **Cloud ephemeral IP** | Pod/VM IP reassigned to new workload | Rules and investigations break |
+| **Tenant collisions** | Two VPCs/VRFs both use `10.0.0.5` | Merges distinct assets when scope is omitted |
 
-Điều cần nhấn mạnh: **IP-based control không vô dụng**. Rule mạng như “tài nguyên DB chỉ được nhận kết nối từ phân đoạn ứng dụng” vẫn là một lớp phòng vệ mạnh. Sai lầm nằm ở việc **nâng giả định network reachability thành kết luận identity hoặc authority cuối cùng**.
+To be clear: **IP-based controls are not useless.** Network rules like "databases accept traffic only from the app segment" remain a vital defense layer. The mistake is **elevating network reachability into conclusive identity or final authorization**.
 
-### 7.1. Những quyết định không nên chỉ dựa trên IP
+### 7.1. Decisions That Must Never Rest Solely on IP
 
-- Cho phép thay đổi cấu hình production hoặc truy cập bảng dữ liệu nhạy cảm.
-- Quy trách nhiệm hành vi cho một **nhân viên cụ thể**.
-- Đánh giá mức độ tin cậy của thiết bị đang kết nối mạng.
-- Miễn MFA hoặc bỏ qua xác thực vì “đang ở mạng nội bộ”.
-- Cấp quyền dài hạn cho VM/Pod bằng public/private IP tạm.
-- Kết luận sự kiện từ IP đích là do một process/user cụ thể mà không xem log host.
+- Permitting production configuration changes or access to sensitive tables.
+- Attributing actions to a **specific employee**.
+- Assessing the trust posture of a connecting device.
+- Bypassing MFA or authentication because "it's on the internal network."
+- Granting long-term access to VMs/Pods by transient public/private IPs.
+- Concluding a destination event came from a specific user/process without host telemetry.
 
-Trong các trường hợp này, IP nên là **một điều kiện bổ trợ**, bên cạnh danh tính đã xác thực và chính sách tại tài nguyên.
+In all such cases, IP should be a **supporting signal** alongside authenticated identity and resource-level policy.
 
-## 8. Mô hình dữ liệu: sự kiện + IP + thời gian + scope + principal
+## 8. Data Model: Event + IP + Time + Scope + Principal
 
-Nếu cần **truy vết**, hệ thống phải biết **tại thời điểm sự kiện** địa chỉ được gắn với thiết bị hoặc phiên nào, trên đúng vùng mạng nào.
+Reliable **attribution** requires knowing **at the exact time of the event** which device or session held that IP in that exact network scope.
 
-### 8.1. Ví dụ timeline cấp lại địa chỉ
+### 8.1. Address Reassignment Timeline Example
 
-| Thời gian UTC | Sự kiện | IP trong scope Corp-VLAN20 | Bằng chứng |
+| UTC Time | Event | IP in Scope Corp-VLAN20 | Evidence |
 |---|---|---|---|
-| 08:00 | Client A được cấp lease | `10.20.4.55` | DHCP server lease record |
-| 08:02 | A xác thực 802.1X thành công | `10.20.4.55` | RADIUS/NAC session |
-| 12:10 | A ngắt kết nối, lease còn có thể tồn tại cho tới thời điểm nhất định | `10.20.4.55` | switch/NAC disconnect event |
-| 13:30 | địa chỉ được cấp lại cho B sau khi hết/hủy lease theo thực tế | `10.20.4.55` | DHCP lease transition |
-| 14:05 | Firewall ghi nhận kết nối | `10.20.4.55` | flow 5-tuple + timestamp |
+| 08:00 | Client A granted lease | `10.20.4.55` | DHCP server lease record |
+| 08:02 | A passes 802.1X auth | `10.20.4.55` | RADIUS/NAC session |
+| 12:10 | A disconnects; lease may linger briefly | `10.20.4.55` | Switch/NAC disconnect event |
+| 13:30 | Address reassigned to B after expiry/release | `10.20.4.55` | DHCP lease transition |
+| 14:05 | Firewall logs connection | `10.20.4.55` | Flow 5-tuple + timestamp |
 
-Trong ví dụ, kết nối lúc 14:05 phù hợp hơn với **B**, nhưng vẫn cần kiểm tra lease, phiên xác thực, cổng switch, nguồn log và thời gian hệ thống trước khi kết luận chắc chắn. Nếu A dùng IP tĩnh trái phép hoặc có bất thường lớp mạng, kết luận chỉ dựa trên DHCP vẫn có thể sai.
+Here, the 14:05 flow aligns far better with **B**, yet still verify leases, auth sessions, switch ports, log sources, and clocks before finalizing. If A statically spoofed an IP or L2 anomalies occurred, DHCP-only conclusions could still err.
 
-### 8.2. Mô hình liên kết có điều kiện thời gian
+### 8.2. Time-Conditioned Correlation Model
 
 ```text
 event = {
@@ -283,11 +283,11 @@ lookup(
   → application_authorization_event
 ```
 
-Không phải lúc nào chuỗi cũng nối được đầy đủ. Kết quả truy vết nên cho phép **nhiều ứng viên và mức độ tin cậy**, thay vì tự động trả về một tên người dùng rồi coi là sự thật.
+Not every chain resolves completely. Attribution outputs should support **multiple candidates and confidence tiers**, rather than returning a single guessed username as fact.
 
-### 8.3. Khóa kết hợp theo ngữ cảnh
+### 8.3. Context-Aware Composite Keys
 
-Đối với IPv4 private network, một bản ghi tốt thường cần:
+For private IPv4 networks, durable records typically require:
 
 ```text
 (network_id / tenant_id / VRF,
@@ -298,25 +298,25 @@ Không phải lúc nào chuỗi cũng nối được đầy đủ. Kết quả t
  source_of_truth)
 ```
 
-Nếu cùng một IP được dùng ở nhiều VPC, namespace hoặc địa điểm, `network_id` là thiết yếu. Đối với NAT/PAT, nhiều kết nối cần thêm **source/destination port, protocol, mapping và timestamp**, không thể join chỉ với IP.
+When identical IPs exist across VPCs, namespaces, or sites, `network_id` is mandatory. For NAT/PAT, joins also need **source/destination ports, protocol, translation mapping, and timestamp**, never IP alone.
 
-## 9. IP Address Management (IPAM) là nguồn thông tin gì?
+## 9. What Information Does IP Address Management (IPAM) Provide?
 
-**IPAM** giúp quản lý **prefix, subnet, pool, reservation, assignment, lifecycle và ownership**. Khi phối hợp DHCP/DNS, mô hình thường gọi là **DDI (DNS, DHCP and IP Address Management)**.
+**IPAM** manages **prefixes, subnets, pools, reservations, assignments, lifecycles, and ownership**. Combined with DHCP and DNS, this is commonly called **DDI (DNS, DHCP, and IP Address Management)**.
 
-Một hệ thống IPAM tốt có thể trả lời:
+An effective IPAM answers:
 
-- Dải `10.20.0.0/16` được phân cho tổ chức, môi trường hay site nào?
-- Subnet nào phục vụ server, Wi-Fi khách, VPN, branch hoặc thiết bị IoT?
-- Pool/lease nào đã được cấp; lúc nào và bởi server nào?
-- Ai chịu trách nhiệm cho prefix hoặc DHCP scope?
-- IP hiện có đang là static reservation, dynamic lease, VIP, NAT hoặc allocation của cloud?
-- Có subnet trùng/route leak hoặc address pool gần cạn không?
-- Cấu hình thực tế có lệch khỏi trạng thái mong muốn trong IPAM/IaC không?
+- Which organization, environment, or site owns `10.20.0.0/16`?
+- Which subnets serve servers, guest Wi-Fi, VPNs, branches, or IoT?
+- Which pool/lease issued an IP, when, and by which server?
+- Who is accountable for a prefix or DHCP scope?
+- Is an IP currently a static reservation, dynamic lease, VIP, NAT, or cloud allocation?
+- Are there overlapping subnets, route leaks, or nearly exhausted pools?
+- Does live runtime state drift from desired IPAM/IaC plans?
 
-Nhưng IPAM **không tự là Identity Provider**. “Owner của subnet” không phải người gửi request; “lease có MAC” không phải chứng cứ user; “IP static” không đồng nghĩa asset an toàn hoặc credential hợp lệ.
+Yet IPAM **is not an Identity Provider**. "Subnet owner" is not the request actor; "lease MAC" is not user proof; "static IP" does not mean a secure asset or valid credentials.
 
-### 9.1. Gợi ý schema tài sản và bằng chứng
+### 9.1. Suggested Asset and Evidence Schema
 
 ```json
 {
@@ -342,9 +342,9 @@ Nhưng IPAM **không tự là Identity Provider**. “Owner của subnet” khô
 }
 ```
 
-Tất cả ID, MAC và ngày trong JSON **chỉ minh họa**, không phải dữ liệu người dùng thật. `observed_mac` là thuộc tính quan sát được; không nâng nó thành bằng chứng không thể giả mạo.
+All IDs, MACs, and dates in this JSON are **illustrative only**, not real user data. `observed_mac` is an observed attribute; never elevate it to unforgeable proof.
 
-### 9.2. Từ DDI tới Identity-Aware Network Security
+### 9.2. From DDI to Identity-Aware Network Security
 
 ```mermaid
 flowchart LR
@@ -357,93 +357,93 @@ flowchart LR
     CORR --> SOC[SOC: principal + network path + confidence]
 ```
 
-Mục đích không phải tạo một bảng “IP → người” vĩnh viễn, mà là xây **chuỗi chứng cứ có thời gian**, giữ thông tin nguồn, mức tin cậy và lý do suy luận.
+The goal is not an immutable "IP → human" table, but a **time-aware evidence chain** preserving provenance, confidence, and inference logic.
 
-## 10. DHCP Snooping, DAI và IP Source Guard: bảo vệ sự nhất quán L2/L3
+## 10. DHCP Snooping, DAI, and IP Source Guard: Protecting L2/L3 Consistency
 
-Ở mạng LAN, **DHCP Snooping** trên switch có thể giới hạn nơi cho phép phản hồi DHCP server và tạo **binding table** từ những giao dịch DHCP hợp lệ đã được quan sát. Một số thiết bị dùng dữ liệu này cho:
+On LANs, **DHCP Snooping** on switches restricts where DHCP server replies are accepted and constructs a **binding table** from observed legitimate exchanges. Devices can feed this table into:
 
-- **Dynamic ARP Inspection (DAI):** kiểm tra một số ánh xạ IP↔MAC trong ARP nhằm giảm ARP spoofing ở miền hỗ trợ.
-- **IP Source Guard (IPSG):** giới hạn nguồn IP/MAC/port theo binding hoặc cấu hình đã được phép.
-- Các cơ chế NAC/switch access policy hoặc quản trị vị trí kết nối.
+- **Dynamic ARP Inspection (DAI):** validates IP↔MAC ARP mappings to curb ARP spoofing where supported.
+- **IP Source Guard (IPSG):** restricts port source IP/MAC against authorized bindings or static config.
+- NAC/switch access policies and attachment location tracking.
 
-**Cần hiểu phạm vi bảo vệ:**
+**Understand protection boundaries:**
 
-| Cơ chế | Điều có thể giảm | Điều không tự chứng minh |
+| Mechanism | What It Helps Reduce | What It Does Not Prove |
 |---|---|---|
-| DHCP Snooping | server DHCP không được phép trên port untrusted, hỗ trợ binding cho các tính năng khác | danh tính người dùng, độ an toàn hệ điều hành |
-| DAI | ARP poisoning theo phạm vi cấu hình và thiết bị hỗ trợ | thiết bị có đúng là người/host được ủy quyền không |
-| IP Source Guard | dùng IP ngoài binding trên port trong phạm vi hỗ trợ | kết nối ứng dụng đó là hợp lệ theo business |
-| Port security | một số hành vi dùng MAC khác policy cổng | MAC là danh tính không thể giả mạo |
-| 802.1X / EAP-TLS | xác thực client theo credential/chứng chỉ được chấp nhận | ứng dụng được phép đọc mọi dữ liệu ở phía sau |
+| DHCP Snooping | Unauthorized DHCP servers on untrusted ports; builds bindings for other features | User identity, OS security posture |
+| DAI | ARP poisoning within supported config and hardware | Whether the host is actually operated by the authorized person |
+| IP Source Guard | Off-binding source IPs on supported ports | Whether the application session is business-authorized |
+| Port security | Certain MAC violations against port policy | That MAC is an unforgeable identity |
+| 802.1X / EAP-TLS | Authenticates client via accepted credentials/certificates | That the app allows reading all backend data |
 
-### 10.1. Trust ports và DHCP relay
+### 10.1. Trusted Ports and DHCP Relays
 
-DHCP Snooping thường phân biệt **trusted ports** (ví dụ đường tới DHCP server/relay hợp lệ) và **untrusted ports** (client-facing). Cấu hình trust sai có thể cho rogue DHCP traffic đi qua hoặc làm đứt cấp địa chỉ hợp lệ.
+DHCP Snooping distinguishes **trusted ports** (paths toward legitimate DHCP servers/relays) from **untrusted ports** (client-facing). Wrong trust configuration either lets rogue DHCP through or breaks valid allocations.
 
-**DHCP relay agent** cho phép client ở subnet khác trao đổi với DHCP server; DHCPv4 có thể dùng `giaddr` và tùy chọn relay-agent information **Option 82** để mô tả ngữ cảnh đường vào theo thiết kế. Nhưng dữ liệu relay cũng chỉ đáng tin khi được tạo và bảo vệ ở **hạ tầng mạng đã tin cậy**, không phải do mọi client tự khai đều đáng tin.
+A **DHCP relay agent** lets off-subnet clients reach DHCP servers; DHCPv4 uses `giaddr` and optional **Option 82** metadata to signal ingress context per design. Yet relay metadata is trustworthy only when **generated and protected by trusted network infrastructure**, not accepted blindly from arbitrary clients.
 
-Khi dùng DHCP snooping/DAI/IPSG cần tính đến thiết bị **IP tĩnh, DHCP failover, phone + PC nối tiếp, Wi-Fi controller, hypervisor, trunk, uplink và voice VLAN**. Một policy áp dụng cứng khi thiếu binding có thể gây outage.
+When deploying DHCP snooping/DAI/IPSG, plan for **static-IP hosts, DHCP failover, daisy-chained IP phones + PCs, Wi-Fi controllers, hypervisors, trunks, uplinks, and voice VLANs**. Strict enforcement without bindings can cause outages.
 
-### 10.2. IPv6 có vấn đề riêng
+### 10.2. IPv6 Has Distinct Challenges
 
-IPv6 không dùng ARP như IPv4; Neighbor Discovery (ND), Router Advertisement và DHCPv6 có cơ chế khác. Cần xem các lớp bảo vệ như **RA Guard**, **DHCPv6 Shield** hoặc nguồn telemetry/ND inspection tương ứng nếu switch hỗ trợ.
+IPv6 has no IPv4-style ARP; Neighbor Discovery (ND), Router Advertisements, and DHCPv6 work differently. Evaluate **RA Guard**, **DHCPv6 Shield**, or equivalent ND inspection/telemetry if supported by your switches.
 
-Chúng không thay thế **xác thực thiết bị**. Một số mạng có tunnel, extension header hoặc thiết kế switch khác nhau; phải xác minh khả năng và giới hạn theo tài liệu phiên bản đang triển khai.
+They do not replace **device authentication**. Tunnels, extension headers, and switch architectures vary; verify capabilities and caveats against exact firmware/hardware docs.
 
-## 11. 802.1X, NAC và danh tính thiết bị/người dùng
+## 11. 802.1X, NAC, and Device/User Identity
 
-**IEEE 802.1X** là khung **port-based network access control**. Các vai trò thường gồm:
+**IEEE 802.1X** is a **port-based network access control** framework with three roles:
 
-1. **Supplicant:** client/thiết bị muốn kết nối.
-2. **Authenticator:** switch hoặc Wi-Fi AP/controller kiểm soát quyền kết nối.
-3. **Authentication server:** thường RADIUS server xác minh danh tính và trả quyết định/chính sách.
+1. **Supplicant:** client/device requesting network access.
+2. **Authenticator:** switch or Wi-Fi AP/controller gating port/wireless access.
+3. **Authentication server:** typically a RADIUS server verifying identity and returning policy decisions.
 
 ```mermaid
 sequenceDiagram
-    participant U as Thiết bị / Supplicant
+    participant U as Device / Supplicant
     participant S as Switch / AP Authenticator
     participant R as RADIUS / NAC
     participant D as DHCP
-    U->>S: Kết nối mạng / EAPOL
-    S->>R: Chuyển yêu cầu xác thực theo 802.1X/RADIUS
+    U->>S: Network attach / EAPOL
+    S->>R: Forward 802.1X/RADIUS auth request
     R-->>S: Access decision + role / VLAN policy
-    S-->>U: Cấp quyền mạng theo policy
-    U->>D: DHCP request khi được phép
+    S-->>U: Grant network access per policy
+    U->>D: DHCP request when permitted
     D-->>U: IP lease / network configuration
 ```
 
-Luồng trên minh họa thứ tự hợp lý trong một thiết kế thông dụng; **chi tiết EAP, cấp IP, trạng thái cổng và RADIUS accounting phụ thuộc sản phẩm**. Một số thiết kế còn dùng guest/quarantine VLAN, pre-auth ACL hoặc cơ chế cho phép traffic DHCP/DNS ban đầu.
+This diagram shows a clean logical order in common designs; **EAP details, IP acquisition, port states, and RADIUS accounting vary by product**. Many designs also use guest/quarantine VLANs, pre-auth ACLs, or limited initial DHCP/DNS allowances.
 
-### 11.1. EAP-TLS và device certificates
+### 11.1. EAP-TLS and Device Certificates
 
-Khi dùng **EAP-TLS**, client và authentication server có thể xác thực dựa trên chứng chỉ theo cấu hình PKI và phiên bản giao thức được hỗ trợ. Mô hình này có thể tăng độ tin cậy so với chỉ dùng địa chỉ MAC, với điều kiện:
+With **EAP-TLS**, clients and authentication servers authenticate mutually using certificates per PKI config and protocol version. This raises assurance markedly over bare MAC addresses, provided:
 
-- Quy trình **enrollment** bảo vệ việc cấp và gắn khóa riêng vào thiết bị/identity đúng.
-- CA/trust anchors và xác minh server certificate đúng.
-- Chứng chỉ có vòng đời, gia hạn và cơ chế thu hồi phù hợp.
-- Client không được phép bỏ qua xác thực danh tính của máy chủ RADIUS/EAP.
-- NAC policy gắn với **principal và posture**, không chỉ “có một cert bất kỳ”.
+- **Enrollment** protects issuing and binding private keys to the right device/identity.
+- CAs/trust anchors and server certificate validation are enforced strictly.
+- Certificates have proper lifetimes, renewal, and revocation mechanisms.
+- Clients are forbidden from skipping RADIUS/EAP server identity validation.
+- NAC policies bind to **principal and posture**, not merely "possesses any valid cert."
 
-**Có chứng chỉ hợp lệ không đồng nghĩa thiết bị an toàn tuyệt đối**: khóa có thể bị lộ, thiết bị có thể nhiễm mã độc hoặc trạng thái compliance thay đổi. Vì vậy doanh nghiệp có thể kết hợp certificate với MDM/EDR, posture check và phân quyền theo role.
+**Holding a valid certificate does not guarantee a secure host**: private keys can leak, endpoints can get infected, or compliance state can drift. Pair certificates with MDM/EDR, posture checks, and role-based access.
 
 ### 11.2. MAC Authentication Bypass (MAB)
 
-Một số thiết bị IoT, máy in hoặc thiết bị chuyên dụng không hỗ trợ 802.1X, nên môi trường có thể dùng **MAB**, trong đó MAC đóng vai trò tín hiệu để đưa ra quyết định. Đây thường là **ngoại lệ độ tin cậy thấp hơn**, vì MAC có thể được thay đổi/spoof.
+Some IoT devices, printers, or specialized gear lack 802.1X support, prompting **MAB**, where the MAC acts as the decision signal. Treat this as a **lower-trust exception**, as MACs can be spoofed.
 
-Giảm rủi ro bằng **phân đoạn IoT, allowlist đích dịch vụ, giám sát lưu lượng, kiểm kê thiết bị và review ngoại lệ**. Không nên cấp cùng mức quyền của laptop nhân viên đã xác thực EAP-TLS cho thiết bị chỉ dựa MAC.
+Mitigate via **IoT segmentation, destination service allowlists, traffic monitoring, strict asset inventory, and exception reviews**. Never grant EAP-TLS-level employee access to a MAB-only device.
 
-### 11.3. Dynamic authorization và thay đổi phiên
+### 11.3. Dynamic Authorization and Session Changes
 
-NAC có thể gán role/VLAN/ACL dựa trên chính sách; một số nền tảng hỗ trợ cập nhật quyền phiên hoặc **CoA (Change of Authorization)**. Tuy nhiên, việc thay role/VLAN hay thu hồi session có thể cần **reauthentication, thay đổi DHCP lease và cập nhật IPAM**.
+NAC assigns roles/VLANs/ACLs dynamically by policy; platforms may also support mid-session updates or **CoA (Change of Authorization)**. Changing roles/VLANs or revoking sessions can require **reauthentication, DHCP lease changes, and IPAM updates**.
 
-Nếu hệ thống SIEM chỉ nhìn vào IP cũ mà bỏ qua thời điểm reauth/CoA, mapping người dùng ↔ IP có thể bị sai khi thiết bị chuyển vùng.
+If a SIEM tracks only the old IP while ignoring reauth/CoA timestamps, user ↔ IP attribution breaks when devices transition zones.
 
-## 12. Identity-aware access thay vì allow “IP tin cậy”
+## 12. Identity-Aware Access Instead of Allowing "Trusted IPs"
 
-**Zero Trust** đề xuất không mặc định tin một yêu cầu chỉ vì nguồn ở “bên trong mạng”. Quyết định truy cập được đánh giá dựa trên **danh tính, trạng thái thiết bị, tài nguyên, hành động và ngữ cảnh rủi ro**, tùy chính sách của tổ chức.
+**Zero Trust** advises never trusting a request implicitly simply because it came from "inside the network." Access decisions evaluate **identity, device state, target resource, requested action, and risk context** per organizational policy.
 
-Ví dụ thay cho “mọi client từ office public IP được vào admin API”:
+Example replacement for "all clients from office public IP may call admin API":
 
 ```text
 ALLOW admin-action ON production-service WHEN:
@@ -458,22 +458,22 @@ Network source IP is used as an additional risk/context signal,
 not as the sole identity.
 ```
 
-Đây là **policy khái niệm**, không phải ngôn ngữ cấu hình thực thi. Một hệ thống có thể không thu được đủ thuộc tính ở mọi request; khi thiếu tín hiệu bắt buộc, chính sách phải định nghĩa **hành vi mặc định** phù hợp mức nhạy cảm, cùng phương án vận hành khi IdP/NAC không khả dụng.
+This is a **conceptual policy**, not an executable policy language. Systems may not receive every attribute on every request; when mandatory signals are missing, policies must define **safe default behavior** matched to sensitivity plus contingency procedures when IdP/NAC are unavailable.
 
-### 12.1. Không loại bỏ network segmentation
+### 12.1. Do Not Discard Network Segmentation
 
-Identity-aware policy **bổ sung**, không thay hoàn toàn:
+Identity-aware policies **complement**, never replace:
 
-- Network firewall: chỉ cho application zone đến đúng DB port.
-- NAC/802.1X: chỉ thiết bị đáp ứng điều kiện mới vào VLAN/role phù hợp.
-- VPN/ZTNA: truy cập theo danh tính và ứng dụng, không mở toàn subnet không cần thiết.
-- Application: AuthN/AuthZ trên từng endpoint, tenant, object.
-- mTLS: dịch vụ xác thực đối tác kết nối; quyền vẫn phải xét action.
-- IDS/IPS/SIEM: ghi nhận dấu hiệu bất thường và điều tra theo ngữ cảnh.
+- Network firewalls: permit only the application zone to the exact DB port.
+- NAC/802.1X: permit only compliant devices into the right VLAN/role.
+- VPN/ZTNA: grant identity- and app-scoped access rather than opening broad subnets.
+- Applications: enforce AuthN/AuthZ per endpoint, tenant, and object.
+- mTLS: services authenticate peers mutually while still validating actions.
+- IDS/IPS/SIEM: capture anomalies and correlate context.
 
-Thiết kế tốt kết hợp **khả năng tiếp cận tối thiểu** ở mạng với **ủy quyền tối thiểu** ở ứng dụng và **bằng chứng danh tính**.
+Strong architecture combines **least network reachability**, **least application privilege**, and **verified identity evidence**.
 
-## 13. Một kiến trúc tham chiếu: IPAM + NAC + Policy Enforcement
+## 13. A Reference Architecture: IPAM + NAC + Policy Enforcement
 
 ```mermaid
 flowchart LR
@@ -494,44 +494,44 @@ flowchart LR
     API -. "object access audit" .-> LOG
 ```
 
-**Giải thích chức năng:**
+**Functional breakdown:**
 
-- **DHCP/IPAM:** cấp/quản lý địa chỉ và lịch sử sử dụng theo subnet/scope; không quyết định người dùng được xem dữ liệu nào.
-- **802.1X/NAC:** xác thực thiết bị/user theo khả năng nền tảng và quyết định role/kết nối mạng.
-- **Firewall/segmentation:** giới hạn luồng nào có thể đi tới ứng dụng/dữ liệu; giữ lớp phòng vệ kể cả khi App AuthZ có lỗi.
-- **ZTNA/app gateway/IdP:** đánh giá phiên truy cập theo danh tính và ngữ cảnh, nếu kiến trúc có triển khai.
-- **Ứng dụng:** thực thi authorization ở cấp tác vụ/đối tượng — ví dụ người dùng A không được đọc hóa đơn của B.
-- **SIEM/SOC:** ghép bằng chứng theo thời gian/nguồn, hỗ trợ cảnh báo và điều tra, không biến IP thành người dùng.
+- **DHCP/IPAM:** assigns/governs addresses and history by subnet/scope; never decides which data a user can read.
+- **802.1X/NAC:** authenticates devices/users per platform capability and assigns network roles/connectivity.
+- **Firewalls/segmentation:** constrain flows reaching apps/data, preserving defense even if App AuthZ has a flaw.
+- **ZTNA/app gateway/IdP:** evaluates session access by identity and context where deployed.
+- **Applications:** enforce task/object authorization—e.g., user A cannot read user B's invoices.
+- **SIEM/SOC:** correlate evidence by timestamp/source to drive alerts and investigations, never treating IP as the user.
 
-Điểm quan trọng là **không tạo một “single source of truth” giả** có dạng IP → human bất biến. Mỗi nguồn có một thẩm quyền khác nhau: DHCP cho lease, RADIUS cho phiên xác thực mạng, IdP cho principal, ứng dụng cho action, cloud control plane cho resource identity.
+The key is **avoiding a false "single source of truth"** shaped like an immutable IP → human map. Each system holds distinct authority: DHCP for leases, RADIUS for network auth sessions, IdP for principals, apps for actions, and cloud control planes for resource identities.
 
-## 14. Threat modeling những đường bỏ qua identity
+## 14. Threat Modeling Identity-Bypass Paths
 
-Trong STRIDE, giả định “IP là identity” gây rủi ro ở nhiều nhóm:
+Under STRIDE, treating "IP as identity" creates risks across categories:
 
-| Nhóm | Tình huống cần hỏi |
+| Category | Questions to Ask |
 |---|---|
-| **Spoofing** | địa chỉ nguồn/MAC hoặc header client IP có thể tự khai hay bị giả mạo không? |
-| **Tampering** | DHCP/DNS/IPAM bindings, NAC role hoặc log có thể bị sửa trái phép không? |
-| **Repudiation** | log có đủ thời gian, scope và principal để tránh quy trách nhiệm sai không? |
-| **Information Disclosure** | một allowlist theo NAT IP có cho quá nhiều user truy cập dữ liệu nhạy cảm không? |
-| **Denial of Service** | rogue DHCP hoặc hết pool làm thiết bị hợp lệ mất địa chỉ/kết nối không? |
-| **Elevation of Privilege** | một IP cũ của máy quản trị có được cấp lại cho client không có quyền nhưng vẫn khớp ACL không? |
+| **Spoofing** | Can source IP/MAC or client IP headers be self-asserted or forged? |
+| **Tampering** | Can DHCP/DNS/IPAM bindings, NAC roles, or logs be modified improperly? |
+| **Repudiation** | Do logs capture sufficient timestamps, scope, and principal to prevent misattribution? |
+| **Information Disclosure** | Does a NAT-IP allowlist expose sensitive data to too many users? |
+| **Denial of Service** | Can rogue DHCP or pool exhaustion strip valid devices of addresses/connectivity? |
+| **Elevation of Privilege** | Can an admin host's old IP be reassigned to an unprivileged client that still matches an ACL? |
 
-### 14.1. Đường lạm dụng IP-only authorization
+### 14.1. IP-Only Authorization Abuse Path
 
 ```text
-User hoặc device chưa được xác thực
-  → có được đường ra qua shared NAT / trusted subnet
-  → hệ thống đích nhìn thấy "trusted IP"
-  → nếu policy chỉ kiểm tra IP: cấp quyền không đúng principal
+Unauthenticated user or device
+  → obtains egress through shared NAT / trusted subnet
+  → target system observes "trusted IP"
+  → if policy checks IP alone: grants access to wrong principal
 ```
 
-**Không phải mọi client trong trusted subnet có thể làm mọi việc**: nếu backend còn AuthN/AuthZ, network IP-only allow có thể chỉ làm tăng reachability, không tự tạo quyền ứng dụng. Trong threat model cần ghi rõ giả định **“backend bỏ qua xác thực khi thấy IP nội bộ”** có tồn tại không; không kết luận exploit chỉ dựa trên sơ đồ route.
+**Not every client in a trusted subnet can do everything**: if the backend enforces AuthN/AuthZ, an IP-only allowlist widens reachability without automatically granting app privilege. Threat models should explicitly verify whether **"backend skips auth for internal IPs"** exists; never assume an exploit solely from a routing diagram.
 
-### 14.2. Asset và trust boundaries
+### 14.2. Assets and Trust Boundaries
 
-Một bản threat model nên ghi:
+A threat model entry should record:
 
 ```text
 Asset:              Production admin API
@@ -545,25 +545,25 @@ Evidence:           IdP session + device ID + request ID + NAT/flow logs
 Residual risk:      Compromised privileged identity or device
 ```
 
-Điều tra cần xem cả **quyền được cấp** và **ngữ cảnh tại thời điểm thực hiện**, không chỉ danh sách địa chỉ “được tin cậy”.
+Assess both **granted privileges** and **context at execution time**, not merely a list of "trusted" addresses.
 
-## 15. Identity correlation trong SOC: đừng quy trách nhiệm theo IP thô
+## 15. Identity Correlation in SOC: Never Attribute by Raw IP
 
-Mục tiêu của phân tích sự kiện là **thu hẹp tập principal có thể liên quan** dựa trên bằng chứng. Nó không phải tự động suy ra danh tính pháp lý của người dùng từ mỗi gói tin.
+Event analysis aims to **narrow the set of plausible principals** using evidence—not blindly deduce legal user attribution from a single packet.
 
-### 15.1. Các bước phân tích một event
+### 15.1. Event Analysis Steps
 
-1. **Bảo toàn event gốc:** timestamp UTC, IP nguồn/đích, source/destination port, protocol, network scope, sensor/enforcement point, action và ID.
-2. **Xác định điểm quan sát:** log ở phía trước/sau NAT, proxy, VPN, firewall, load balancer hay workload?
-3. **Tìm ánh xạ đúng thời gian:** DHCP lease, cloud IP assignment, NAT translation, VPN address pool hoặc proxy request ID tương ứng.
-4. **Liên kết phiên xác thực:** RADIUS accounting, 802.1X, IdP/VPN session, device certificate/MDM hoặc workload identity.
-5. **Kiểm tra log đích:** ứng dụng và database đã nhận principal nào và thực hiện thao tác gì?
-6. **Đánh giá độ chắc chắn:** có time drift, sampling, log thiếu, IP trùng scope hoặc hành vi đổi mạng không?
-7. **Ghi kết luận có bằng chứng:** tách “IP được cấp cho thiết bị X theo DHCP” khỏi “user Y đã thực hiện thao tác Z”.
+1. **Preserve raw event:** UTC timestamp, source/destination IPs, ports, protocol, network scope, sensor/enforcement point, action, and ID.
+2. **Identify vantage point:** was the log captured pre- or post-NAT, proxy, VPN, firewall, load balancer, or workload?
+3. **Locate time-aligned mappings:** DHCP lease, cloud IP assignment, NAT translation, VPN pool record, or proxy request ID.
+4. **Join auth sessions:** RADIUS accounting, 802.1X, IdP/VPN session, device cert/MDM, or workload identity.
+5. **Inspect destination logs:** which principal did the app/database authenticate, and what action ran?
+6. **Evaluate certainty:** check clock drift, sampling, log gaps, scope collisions, or network roaming.
+7. **State evidence-backed findings:** separate "IP was leased to device X via DHCP" from "user Y executed action Z."
 
-### 15.2. NAT logs và tính đủ dữ kiện
+### 15.2. NAT Logs and Sufficient Fields
 
-Đối với nhiều luồng PAT dùng chung public IP, ít nhất có thể cần:
+Across shared-IP PAT flows, investigations generally require at least:
 
 ```text
 observed_at_utc
@@ -574,111 +574,111 @@ translation_mapping / private_source_ip:private_source_port
 gateway_id
 ```
 
-Không phải mọi log hay provider ghi được đầy đủ dữ kiện, và packet capture ở một bên gateway có thể chỉ thấy phiên đã dịch địa chỉ. Nếu không có mapping đáng tin, **kết luận phải ghi “không xác định đủ”**, không tự giả định.
+Not every gateway or provider logs all fields, and captures on one side may see only translated addresses. Lacking reliable translation mappings, **state "insufficient data to attribute"** rather than guessing.
 
-### 15.3. Clock synchronization
+### 15.3. Clock Synchronization
 
-Để ghép dữ liệu giữa DHCP, firewall, RADIUS, VPN và application, cần:
+Correlating DHCP, firewalls, RADIUS, VPNs, and applications requires:
 
-- Định dạng **UTC**, chỉ rõ timestamp có múi giờ hay không.
-- Đồng bộ thời gian (NTP hoặc nguồn phù hợp) và theo dõi drift.
-- Ghi **event time** khác với **ingest time** (thời gian SIEM nhận log).
-- Giữ dấu mốc bắt đầu/kết thúc lease, reauthentication, disconnect, NAT mapping và thời điểm request.
-- Ghi độ trễ sự kiện, sampling, missing logs và nguồn không xác thực.
+- **UTC** formatting with explicit timezone markers.
+- Time synchronization (NTP or equivalent) and drift monitoring.
+- Separating **event time** from **ingest time** (when SIEM received the log).
+- Retaining lease start/end, reauthentication, disconnect, NAT mappings, and request timestamps.
+- Recording event lag, sampling, missing feeds, and unauthenticated sources.
 
-Chênh lệch vài phút có thể làm mapping IP quay sang một người/thiết bị khác khi lease ngắn hoặc VPN pool có nhiều phiên.
+A skew of just a few minutes can shift IP attribution to another user or device under short leases or busy VPN pools.
 
-## 16. Quyền riêng tư, retention và kiểm soát truy cập log
+## 16. Privacy, Retention, and Log Access Control
 
-Kết hợp IP + DHCP + MAC + RADIUS + IdP + ứng dụng giúp điều tra chính xác hơn, nhưng cũng tạo **dữ liệu liên kết cá nhân và hành vi sử dụng mạng**. Vì vậy cần thiết kế bảo vệ dữ liệu:
+Combining IP + DHCP + MAC + RADIUS + IdP + app logs boosts accuracy yet builds **rich personal and behavioral profiles**. Design data protections accordingly:
 
-- Chỉ thu trường cần thiết cho mục đích an ninh/vận hành đã xác định.
-- Phân quyền truy cập theo vai trò, audit truy vấn và export dữ liệu mapping.
-- Mã hóa log trên đường truyền và khi lưu theo mức độ nhạy cảm.
-- Thời hạn lưu phù hợp yêu cầu nghiệp vụ, pháp lý và chính sách; không giữ vô thời hạn chỉ vì dễ thu.
-- Pseudonymization/ẩn danh hóa có kiểm soát cho dashboard không cần danh tính người dùng cụ thể.
-- Tách khả năng xem flow/network metadata khỏi quyền xem lịch sử gắn người dùng nếu không cần.
-- Quy trình phê duyệt và bằng chứng truy cập khi điều tra liên quan đến nhân viên/khách hàng.
+- Collect only fields required for defined security/operational goals.
+- Enforce role-based access control and audit queries/exports of identity mappings.
+- Encrypt logs in transit and at rest proportional to sensitivity.
+- Align retention with operational, legal, and policy requirements rather than retaining indefinitely out of convenience.
+- Apply controlled pseudonymization/anonymization on dashboards not needing raw user identities.
+- Separate network-flow metadata access from user-history query privileges where unneeded.
+- Require approval and audit trails for investigations touching employee/customer records.
 
-**Địa chỉ IP không luôn là dữ liệu không nhạy cảm**: khi liên kết với thời gian và tài khoản, nó có thể cho biết thói quen hoặc vị trí tương đối. Cách xử lý phải tuân thủ luật và chính sách hiện hành của tổ chức; không suy đoán thời hạn retention bắt buộc cho mọi quốc gia.
+**IP addresses are not always non-sensitive**: paired with timestamps and accounts, they reveal habits and physical locations. Comply with applicable laws and organizational policy; never guess universal statutory retention periods.
 
-## 17. Vận hành DHCP/IPAM và NAC một cách an toàn
+## 17. Operating DHCP/IPAM and NAC Securely
 
-### 17.1. Quản trị lifecycle
+### 17.1. Lifecycle Governance
 
-- Mỗi DHCP scope/pool/subnet có owner, site, VRF, purpose và phạm vi cấp phát.
-- DHCP failover, backup và xung đột IP được giám sát.
-- Static assignments, reservations và dải loại trừ được quản lý trong IPAM.
-- Tích hợp DHCP/DNS cập nhật có xác thực/phân quyền phù hợp khi sử dụng dynamic DNS.
-- Quản trị 802.1X/RADIUS/IdP certificate và device enrollment/revocation.
-- Mọi ngoại lệ MAB, fallback VLAN hoặc IP-based allow có owner, lý do, thời hạn review/expiration.
-- Firewall và NAC policies được kiểm thử cho IPv4/IPv6, mạng khách, IoT, VPN, Wi-Fi và cloud.
-- Khi thiết bị hoặc nhân viên offboard, thu hồi **credential/quyền phiên**; xóa IP reservation đơn thuần không thu hồi identity.
+- Every DHCP scope/pool/subnet has an owner, site, VRF, purpose, and allocation range.
+- Monitor DHCP failover, backups, and IP conflicts.
+- Manage static assignments, reservations, and exclusions inside IPAM.
+- Enforce authenticated/scoped DHCP/DNS updates when using dynamic DNS.
+- Govern 802.1X/RADIUS/IdP certificates and device enrollment/revocation.
+- Every MAB exception, fallback VLAN, or IP allowlist has an owner, rationale, and review/expiration date.
+- Test firewall and NAC policies across IPv4/IPv6, guest, IoT, VPN, Wi-Fi, and cloud.
+- When offboarding devices or staff, revoke **credentials/session entitlements**; deleting an IP reservation alone does not revoke identity.
 
-### 17.2. Phụ thuộc tính sẵn sàng
+### 17.2. Availability Dependencies
 
-DHCP, DNS, RADIUS/IdP và IPAM là **shared infrastructure**. Khi một thành phần lỗi, hệ thống có thể mất cấp địa chỉ, xác thực mạng hoặc tra cứu identity. Cần quyết định rõ **fail-open/fail-closed và fallback** theo độ nhạy của vùng.
+DHCP, DNS, RADIUS/IdP, and IPAM are **shared infrastructure**. Failures disrupt address allocation, network auth, or identity lookup. Explicitly decide **fail-open vs. fail-closed and fallback behavior** by zone sensitivity.
 
-Ví dụ, cho thiết bị chưa xác thực vào VLAN quản trị chỉ vì RADIUS đang lỗi là rủi ro nghiêm trọng. Ngược lại, chặn mọi thiết bị công nghiệp trong sự cố NAC có thể tạo nguy cơ vận hành nếu chưa chuẩn bị quy trình khôi phục. Cần phân vùng, loại thiết bị, giới hạn quyền fallback, giám sát và tabletop exercise.
+For instance, letting unauthenticated devices into the management VLAN because RADIUS failed is a severe risk. Conversely, locking out all industrial gear during a NAC outage poses operational hazards without tested recovery procedures. Design zoning, device tiers, bounded fallback access, monitoring, and tabletop drills.
 
-### 17.3. Change management
+### 17.3. Change Management
 
-Mỗi thay đổi DHCP pool, VLAN assignment, VPN address pool, NAT gateway, proxy trust chain hoặc cloud subnet nên đặt câu hỏi:
+For every edit to DHCP pools, VLAN assignments, VPN pools, NAT gateways, proxy trust chains, or cloud subnets, ask:
 
-1. Địa chỉ/phiên nào có thể bị tái cấp hoặc thay scope?
-2. Rule nào đang dựa vào IP như thể đó là principal?
-3. SIEM/CMDB có giữ được tương quan lịch sử sau migration không?
-4. Tài sản IPv6, IoT, DHCP reservation và kết nối có IP tĩnh có bị bỏ sót không?
-5. Có cần reauth, đổi cert, cập nhật NAC role hoặc thu hồi session không?
-6. Kế hoạch rollback và kiểm chứng kết nối hợp lệ là gì?
+1. Which addresses/sessions may be reassigned or shift scope?
+2. Which rules rely on IP as if it were a principal?
+3. Will SIEM/CMDB preserve historical correlation across the migration?
+4. Are IPv6, IoT, DHCP reservations, or static-IP links overlooked?
+5. Are reauth, cert rotation, NAC role updates, or session revocations needed?
+6. What are the rollback plan and valid-connectivity checks?
 
-Đừng tự động xóa toàn bộ IP-based ACL: hãy **phân loại theo rủi ro và phụ thuộc**, bổ sung identity checks, rồi thay đổi có kiểm soát.
+Do not blindly purge all IP-based ACLs: **classify by risk and dependencies**, layer in identity checks, and migrate safely.
 
-## 18. Quy trình chuyển từ IP-only access sang identity-aware controls
+## 18. Migrating from IP-Only Access to Identity-Aware Controls
 
-### Bước 1 — Kiểm kê
+### Step 1 — Inventory
 
-Liệt kê các rule có ý nghĩa “trusted subnet/IP”:
+List every rule expressing "trusted subnet/IP":
 
-- Firewall/ACL allowlist cho cổng quản trị, DB, API.
-- WAF/IP allowlist hoặc API keys bị bỏ qua theo IP.
-- SSH/RDP/bastion, VPN routes, cloud security group ingress.
-- Các tích hợp SaaS dựa trên public egress IP.
-- Static reservations được coi như chứng cứ thiết bị.
+- Firewall/ACL allowlists for admin ports, DBs, APIs.
+- WAF/IP allowlists or IP-based API key bypasses.
+- SSH/RDP/bastions, VPN routes, cloud security group ingress.
+- SaaS integrations keyed on public egress IPs.
+- Static reservations treated as proof of device identity.
 
-Đánh dấu **mục đích, owner, thời điểm review, nguồn authentication hiện có, tác động khi bỏ IP-only trust**.
+Record **purpose, owner, review date, existing authentication sources, and impact of dropping IP-only trust**.
 
-### Bước 2 — Phân loại mức rủi ro
+### Step 2 — Classify Risk
 
-| Loại rule | Ví dụ | Ưu tiên |
+| Rule Type | Example | Priority |
 |---|---|---|
-| IP-only bypass authentication | mọi request từ office IP được coi là admin | cao: sửa AuthN/AuthZ ở điểm đích |
-| IP-only privileged access | server quản trị chấp nhận mọi host từ subnet rộng | cao: PAM/ZTNA/802.1X và scope hẹp |
-| IP-based network segmentation | API subnet được tới DB port | giữ như lớp phòng vệ, bổ sung service identity và DB auth |
-| Vendor egress allowlist | đối tác cho công ty truy cập từ một NAT IP | phối hợp nhà cung cấp, thêm mTLS/OAuth/API key nếu phù hợp |
-| Lab/legacy device reservation | máy in/IoT theo MAC/IP | cô lập vùng, hạn chế port, giám sát, lộ trình modernize |
+| IP-only auth bypass | All requests from office IP treated as admin | High: enforce AuthN/AuthZ at target |
+| IP-only privileged access | Admin server accepts any host from broad subnet | High: PAM/ZTNA/802.1X and tighten scope |
+| IP-based network segmentation | App subnet allowed to DB port | Keep as defense-in-depth; add service identity & DB auth |
+| Vendor egress allowlist | Partner allows company via one NAT IP | Coordinate with partner; add mTLS/OAuth/API key as fit |
+| Lab/legacy device reservation | Printer/IoT keyed by MAC/IP | Isolate zone, restrict ports, monitor, plan modernization |
 
-### Bước 3 — Thiết kế identity và quyền
+### Step 3 — Design Identity and Permissions
 
-Chọn **IdP, EAP-TLS/cert hoặc workload identity** phù hợp; xác định subject và issuer, policy theo resource/action, device posture, thời hạn session và kịch bản thiếu khả năng xác thực.
+Select appropriate **IdP, EAP-TLS/certs, or workload identities**; define subjects and issuers, resource/action policies, device posture, session lifetimes, and unauthenticated fallback handling.
 
-### Bước 4 — Chạy song song và quan sát
+### Step 4 — Shadow Run and Observe
 
-Triển khai **monitor mode hoặc policy shadow evaluation** nếu hệ thống hỗ trợ: ghi nhận request nào sẽ bị từ chối theo identity policy mới, nhưng chưa chặn production traffic cho tới khi hiểu false positive và phụ thuộc.
+Enable **monitor mode or shadow policy evaluation** where supported: log which requests the new identity policy would deny without blocking live traffic until false positives and dependencies are understood.
 
-### Bước 5 — Enforce và giữ network guardrails
+### Step 5 — Enforce While Retaining Network Guardrails
 
-Từng bước bật xác thực/ủy quyền bắt buộc, thắt chặt subnet/port nếu an toàn, kiểm tra IPv6/NAT/proxy và đường dự phòng; có canary, rollback, on-call owner và giám sát SLO.
+Progressively enforce required authentication/authorization, tighten subnets/ports safely, test IPv6/NAT/proxies and fallback paths; maintain canary rollouts, rollback, on-call owners, and SLO monitoring.
 
-### Bước 6 — Thu hồi ngoại lệ và xác minh
+### Step 6 — Retire Exceptions and Verify
 
-Xóa quyền IP-only không còn cần sau khi chứng minh luồng hợp lệ hoạt động, bảo đảm các tài khoản/thiết bị không đủ quyền bị từ chối. Ghi change ID, bằng chứng, ngoại lệ có hạn và review định kỳ.
+Remove unneeded IP-only entitlements once valid flows are verified, confirming under-privileged accounts/devices are denied. Record change IDs, evidence, time-bounded exceptions, and periodic reviews.
 
-## 19. Tình huống thực hành 1: firewall log chỉ có private IP
+## 19. Practice Scenario 1: Firewall Log Shows Only Private IP
 
-**Bối cảnh giả định:** SOC nhận cảnh báo một kết nối đáng ngờ từ `10.77.8.24` tới cổng quản trị trong vùng server lúc `2026-11-28T10:15:00Z`.
+**Hypothetical context:** SOC receives an alert for a suspicious connection from `10.77.8.24` to an admin port in the server zone at `2026-11-28T10:15:00Z`.
 
-Thông tin ban đầu:
+Initial details:
 
 ```text
 Firewall event:
@@ -691,139 +691,139 @@ Firewall event:
   ingress_zone: corp-wifi
 ```
 
-**Sai lầm:** tìm trong file Excel “IP của nhân viên” rồi kết luận người từng sở hữu `10.77.8.24` đang đăng nhập server.
+**Mistake:** checking an Excel sheet of "employee IPs" and concluding whoever once owned `10.77.8.24` logged into the server.
 
-**Cách làm có bằng chứng:**
+**Evidence-based approach:**
 
-1. Xác định `corp-wifi` thuộc site, VLAN/VRF và DHCP pool nào.
-2. Tra lease có hiệu lực **tại 10:15Z**, kiểm tra có IP conflict hoặc sự kiện DHCP failover không.
-3. Đối chiếu Wi-Fi controller và RADIUS/NAC session: thiết bị/identity nào đang kết nối vào thời điểm đó?
-4. Kiểm tra firewall log ở hai chiều; nếu có NAT/proxy, tra bản ghi ánh xạ tương ứng.
-5. Kiểm tra ứng dụng quản trị: request có được **xác thực** không, subject nào, đã thực hiện hành động gì? Firewall “allow” không chứng minh đăng nhập thành công.
-6. Nếu evidence thiếu/sai thời gian, ghi **mức độ tin cậy hạn chế**; không quy trách nhiệm cá nhân trước khi kiểm chứng.
+1. Identify which site, VLAN/VRF, and DHCP pool own `corp-wifi`.
+2. Query the lease valid **at 10:15Z**; check for IP conflicts or DHCP failover events.
+3. Cross-check Wi-Fi controller and RADIUS/NAC sessions: which device/identity was connected at that exact time?
+4. Inspect bidirectional firewall logs; if NAT/proxies sit in path, retrieve matching translation records.
+5. Inspect admin application logs: was the request **authenticated**, by which subject, and what action occurred? Firewall "allow" does not prove successful login.
+6. If evidence is missing or time-skewed, record **limited confidence**; never blame an individual before verification.
 
-**Câu hỏi quan trọng:** nếu cùng IP được cấp cho một thiết bị khác lúc 10:20Z, một truy vấn “IP hiện tại thuộc ai” lúc 15:00Z sẽ gây sai lệch thế nào?
+**Key question:** if the same IP was reassigned to another device at 10:20Z, how would querying "who owns this IP right now" at 15:00Z mislead the investigation?
 
-## 20. Tình huống thực hành 2: một NAT IP được coi là admin
+## 20. Practice Scenario 2: One NAT IP Treated as Admin
 
-**Bối cảnh:** API quản trị cho phép bỏ qua xác thực người dùng khi thấy request đến từ public IP của văn phòng. Hệ thống văn phòng có hàng trăm thiết bị, gồm guest Wi-Fi, nhân viên và máy in, đi Internet qua một NAT gateway.
+**Context:** An admin API skips user authentication whenever requests arrive from the office public IP. The office hosts hundreds of devices—guest Wi-Fi, employees, and printers—egressing through one NAT gateway.
 
-**Phân tích:**
+**Analysis:**
 
-1. Source IP tại API chỉ xác minh được **đường egress có vẻ đến từ gateway**, không xác minh người dùng hoặc thiết bị.
-2. Nếu guest và nhân viên cùng đi qua public IP, allowlist sẽ gộp hai nhóm có độ tin cậy khác nhau.
-3. Nếu reverse proxy chuyển request, client IP header chưa được kiểm soát, tín hiệu IP còn có thể bị diễn giải sai.
-4. Rule mạng vẫn có thể là defense-in-depth cho endpoint quản trị, nhưng backend phải **xác thực và ủy quyền**.
+1. Source IP at the API proves only **that egress appears to originate from that gateway**, not user or device identity.
+2. If guests and employees share that public IP, the allowlist merges different trust tiers.
+3. If a reverse proxy forwards requests with uncontrolled client IP headers, the IP signal can be further spoofed.
+4. Network rules remain useful defense-in-depth for admin endpoints, yet the backend must **authenticate and authorize**.
 
-**Thiết kế cải thiện:** đặt admin API sau privileged-access gateway/ZTNA, yêu cầu IdP + MFA khi phù hợp, role cụ thể, device posture, session timeout và application audit; giữ subnet/egress restrictions **như yếu tố bổ sung**, không làm cơ sở bỏ AuthN.
+**Improved design:** place the admin API behind a privileged-access gateway/ZTNA, require IdP + MFA where appropriate, enforce specific roles, device posture, session timeouts, and application auditing; retain subnet/egress limits **as an extra guardrail**, never to skip AuthN.
 
-**Test chấp nhận:**
+**Acceptance tests:**
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Admin hợp lệ, thiết bị phù hợp, từ office | được vào đúng chức năng |
-| Nhân viên không có role admin, cùng NAT IP | bị từ chối |
-| Thiết bị guest Wi-Fi, cùng NAT IP | bị từ chối |
-| Admin hợp lệ đổi từ Wi-Fi sang VPN theo policy | quyết định dựa trên session và ngữ cảnh, không tự mặc định mất identity |
-| Client tự đặt `X-Forwarded-For` giống trusted IP | không được vượt qua proxy trust chain |
-| Identity provider hoặc posture signal lỗi | áp chính sách fallback/fail behavior đã được phê duyệt |
+| Valid admin, compliant device, from office | Granted exact authorized functions |
+| Non-admin employee, same NAT IP | Denied |
+| Guest Wi-Fi device, same NAT IP | Denied |
+| Valid admin switches from Wi-Fi to VPN per policy | Evaluated on session and context, not broken by IP shift |
+| Client sets `X-Forwarded-For` to trusted IP | Cannot bypass proxy trust chain |
+| Identity provider or posture signal fails | Enforces approved fail-behavior/fallback policy |
 
-Không cần mô phỏng tấn công vào tài sản không được cấp phép; các test có thể chạy trên môi trường staging và tài khoản thử nghiệm được tổ chức kiểm soát.
+No attacks on unauthorized assets are needed; tests run cleanly in staging using organization-controlled test accounts.
 
-## 21. Thực hành quan sát địa chỉ và cấu hình, không xâm nhập
+## 21. Non-Intrusive Address and Configuration Inspection Practice
 
-Các lệnh sau giúp **đọc thông tin mạng trên chính thiết bị được cấp quyền**; không phải công cụ chứng minh identity:
+The commands below **read network details on machines you are authorized to inspect**; they are not tools to prove identity:
 
 ### 21.1. Linux
 
 ```bash
-# Liệt kê IPv4 và IPv6 trên các interface
+# List IPv4 and IPv6 addresses across interfaces
 ip -br address show
 
-# Xem route IPv4/IPv6
+# View IPv4/IPv6 routes
 ip route show
 ip -6 route show
 
-# Xem tình trạng kết nối và địa chỉ/port nguồn-đích
+# View active sockets and source/destination addresses/ports
 ss -tun
 ```
 
-Để xem lease DHCP trong hệ thống dùng NetworkManager/systemd-networkd hoặc DHCP client khác, cần dùng **công cụ phù hợp với hệ điều hành và quyền được cấp**; đường dẫn lưu lease không đồng nhất trên mọi bản phân phối.
+To inspect DHCP leases under NetworkManager, systemd-networkd, or other DHCP clients, use **OS-appropriate tools under granted privileges**; lease file paths vary across distributions.
 
 ### 21.2. Windows PowerShell
 
 ```powershell
-# Đọc cấu hình IPv4/IPv6 và thông tin DHCP
+# Read IPv4/IPv6 config and DHCP info
 Get-NetIPConfiguration -Detailed
 
-# Xem địa chỉ IP trên interface
+# View IP addresses per interface
 Get-NetIPAddress
 
-# Xem bảng route hiện hành
+# View active routing table
 Get-NetRoute
 ```
 
-Lưu ý output thể hiện **trạng thái hiện tại** của máy, không cung cấp toàn bộ lịch sử ai sở hữu IP trước đó. Muốn điều tra lịch sử DHCP phải dùng DHCP server/IPAM, network access session và những nguồn log được quản lý.
+Note that output reflects the host's **current state**, not historical ownership of the IP. Investigating DHCP history requires DHCP servers/IPAM, network access sessions, and managed logs.
 
-### 21.3. Kiểm tra an toàn trong lab
+### 21.3. Safe Lab Verification
 
-Một bài lab có thể cấp IP động cho hai thiết bị thử nghiệm liên tiếp, lưu **lease history, RADIUS session ID và firewall flow** rồi chứng minh tại sao tìm mapping theo IP hiện tại làm sai attribution cho event quá khứ. Thực hiện trên DHCP pool riêng, không phá lease của thiết bị sản xuất.
+A lab can lease a dynamic IP to two test devices sequentially, record **lease history, RADIUS session IDs, and firewall flows**, and demonstrate how looking up by current IP misattributes the earlier event. Run on an isolated DHCP pool without disrupting production leases.
 
-## 22. Những hiểu lầm phổ biến
+## 22. Common Misconceptions
 
-1. **“IP tĩnh nghĩa là identity tĩnh.”** Static IP là cấu hình địa chỉ, không có bằng chứng cryptographic về chủ thể.
-2. **“DHCP reservation theo MAC xác thực thiết bị.”** MAC có thể được thay đổi; reservation phục vụ cấp phát.
-3. **“IP nội bộ là đáng tin.”** Workload nội bộ vẫn có thể bị xâm nhập hoặc được cấp quyền sai.
-4. **“Một IP nguồn là một người.”** NAT, CGNAT, proxy, VPN và shared hosts phá giả định đó.
-5. **“DHCP lease còn hiệu lực nghĩa là thiết bị vẫn kết nối.”** Client có thể đã offline hoặc dùng interface khác.
-6. **“Chỉ cần DHCP logs để truy IPv6.”** SLAAC và temporary addresses có thể không đi qua DHCPv6.
-7. **“NAC có MAC address là đủ.”** 802.1X/certificate và posture nâng mức tin cậy so với MAC-only policy.
-8. **“Đã xác thực thiết bị nghĩa là mọi user trên máy có quyền.”** Device identity và user authorization là hai lớp.
-9. **“mTLS đã xác thực nên không cần AuthZ.”** Cần kiểm tra quyền đối với dịch vụ, action, tenant và dữ liệu.
-10. **“Firewall allow nghĩa là user đăng nhập thành công.”** Allow chỉ xác nhận network policy cho luồng đi qua điểm đó.
-11. **“Lấy IP từ header client tự gửi là tin cậy.”** Phải có proxy trust chain hợp lệ.
-12. **“IPAM chứa owner nên xác định được người thực hiện mọi hành động.”** Owner của pool/resource không đồng nghĩa actor tại thời điểm event.
-13. **“Cloud VM/Pod giữ IP mãi.”** Scaling/recreation/mobility thay đổi IP và resource lifecycle.
-14. **“Zero Trust không cần network ACL.”** Identity policy và segmentation bổ sung nhau.
-15. **“Log có username và IP là đủ.”** Cần timestamp, issuer, session, scope, event type và chất lượng nguồn.
-16. **“Không join được IP thì đoán theo người dùng gần nhất.”** Thiếu bằng chứng phải được báo cáo rõ, không suy diễn.
+1. **"Static IP means static identity."** Static IPs are address config lacking cryptographic proof of entity.
+2. **"MAC-based DHCP reservations authenticate devices."** MACs can be changed; reservations handle address assignment.
+3. **"Internal IPs are trustworthy."** Internal workloads can be compromised or overly privileged.
+4. **"One source IP equals one person."** NAT, CGNAT, proxies, VPNs, and multi-user hosts break that assumption.
+5. **"An active DHCP lease means the device is connected."** Clients may be offline or using another NIC.
+6. **"DHCP logs alone trace IPv6."** SLAAC and temporary addresses bypass DHCPv6.
+7. **"MAC addresses in NAC are sufficient."** 802.1X/certificates and posture raise assurance far above MAC-only rules.
+8. **"Device authentication means every user on it is authorized."** Device identity and user authorization are distinct layers.
+9. **"mTLS authenticated the client, so AuthZ isn't needed."** You still must verify permissions per service, action, tenant, and data.
+10. **"Firewall allow means user login succeeded."** Allow confirms only network policy along that hop.
+11. **"Client-sent IP headers are reliable."** A validated proxy trust chain is required.
+12. **"IPAM lists owners, so it identifies who ran every action."** Pool/resource owner does not equal the actor at event time.
+13. **"Cloud VMs/Pods keep IPs forever."** Scaling, recreation, and mobility rotate IPs and resource lifecycles.
+14. **"Zero Trust eliminates network ACLs."** Identity policies and segmentation reinforce each other.
+15. **"Logs with username and IP suffice."** Timestamp, issuer, session, scope, event type, and source quality are also needed.
+16. **"If IP can't be joined, guess the most recent user."** Missing evidence must be flagged explicitly, never guessed.
 
-## 23. Câu hỏi tự kiểm tra và bài tập
+## 23. Self-Check Questions and Exercises
 
-**Câu 1.** Phân biệt **network locator**, **user/device/workload identity**, **authentication** và **authorization** bằng một tình huống kết nối vào API quản trị.
+**Q1.** Distinguish **network locator**, **user/device/workload identity**, **authentication**, and **authorization** using an admin-API connection scenario.
 
-**Câu 2.** DHCP lease `10.20.4.55` được cấp cho A vào buổi sáng, sau đó B nhận lại cùng IP. Một SIEM không lưu `valid_from/valid_until` có thể quy trách nhiệm sai như thế nào?
+**Q2.** DHCP lease `10.20.4.55` went to A in the morning and later to B. How could a SIEM lacking `valid_from`/`valid_until` misattribute an event?
 
-**Câu 3.** Tại sao public IP của văn phòng không chứng minh request đến từ một quản trị viên, dù website xác định IP đó đúng là của công ty?
+**Q3.** Why doesn't an office public IP prove a request came from an administrator, even when the website confirms the IP belongs to the company?
 
-**Câu 4.** DHCP Snooping, DAI, IP Source Guard và 802.1X có vai trò khác nhau thế nào? Cơ chế nào có thể cung cấp bằng chứng authentication mạnh hơn MAC address?
+**Q4.** How do DHCP Snooping, DAI, IP Source Guard, and 802.1X differ? Which provides stronger authentication evidence than a MAC address?
 
-**Câu 5.** Một laptop dùng nhiều IPv6 temporary addresses và chuyển giữa Wi-Fi/VPN. Cần các nguồn log nào để liên kết kết nối với một thiết bị/phiên?
+**Q5.** A laptop uses multiple temporary IPv6 addresses and switches between Wi-Fi and VPN. Which log sources are required to tie connections to one device/session?
 
-**Câu 6.** Pod IP thay đổi sau redeploy. Bạn nên chọn những định danh và policy nào để cấp quyền dịch vụ truy cập database?
+**Q6.** Pod IPs change on redeploy. Which identifiers and policies should govern service access to a database?
 
-**Câu 7.** Đối với log từ CGNAT, vì sao **source port, protocol, timestamp và NAT mapping** có thể cần thiết bên cạnh public IP?
+**Q7.** For CGNAT logs, why are **source port, protocol, timestamp, and NAT mapping** often needed alongside the public IP?
 
-**Câu 8.** Khi IdP/RADIUS không hoạt động, vì sao fail-open cho tất cả VLAN là lựa chọn nguy hiểm? Thiết kế fallback cần cân nhắc gì?
+**Q8.** During an IdP/RADIUS outage, why is failing open across all VLANs dangerous? What should fallback design weigh?
 
-**Câu 9.** Điều gì khiến `X-Forwarded-For` trở thành tín hiệu đáng tin hoặc không đáng tin? Tại sao vẫn không dùng nó như cơ chế user authentication?
+**Q9.** What makes `X-Forwarded-For` trustworthy or untrustworthy? Why is it still never used as user authentication?
 
-**Câu 10.** Một firewall rule cho application subnet tới database có nhất thiết phải xóa khi chuyển sang Zero Trust không? Giải thích vai trò defense in depth.
+**Q10.** Must a firewall rule allowing the application subnet to the database be deleted when adopting Zero Trust? Explain defense in depth.
 
-**Bài tập A — attribution timeline:** vẽ bảng 10 event gồm DHCP lease, 802.1X login/logout, VPN connect, NAT translation, firewall flow và API request. Thiết kế quy tắc join theo **time + scope + session**, đánh dấu ít nhất hai trường hợp thiếu bằng chứng và không tự gán người dùng.
+**Exercise A — Attribution timeline:** table 10 events covering DHCP leases, 802.1X login/logout, VPN connect, NAT translation, firewall flows, and API requests. Write join rules by **time + scope + session**, marking at least two cases lacking sufficient proof without guessing a user.
 
-**Bài tập B — policy redesign:** một hệ thống chỉ cho phép IP chi nhánh gọi API tài chính. Thiết kế thay bằng **user/service identity + MFA/mTLS khi phù hợp + per-action authorization**, giữ network restrictions tối thiểu, bổ sung logging và test các trường hợp đổi mạng, dùng chung NAT, tài khoản sai role và mất IdP.
+**Exercise B — Policy redesign:** a system lets only branch IPs call a finance API. Redesign it with **user/service identity + MFA/mTLS as fit + per-action authorization**, retaining minimal network restrictions, adding logging, and testing network switches, shared NAT, wrong-role accounts, and IdP outages.
 
-**Bài tập C — mạng hỗn hợp:** xây kiến trúc có Wi-Fi doanh nghiệp, guest Wi-Fi, IoT MAB, DHCP relay, IPv6 SLAAC, VPN, NAT gateway và Kubernetes. Xác định **nguồn xác thực**, **nguồn cấp IP**, **điểm thực thi network policy** và **nguồn log** tại mỗi trust boundary; kiểm tra trường hợp một IP bị tái cấp.
+**Exercise C — Mixed network:** architect enterprise Wi-Fi, guest Wi-Fi, IoT MAB, DHCP relays, IPv6 SLAAC, VPN, NAT gateway, and Kubernetes. Specify **authentication source**, **IP source**, **network policy enforcement point**, and **log source** at each trust boundary; test an IP reassignment case.
 
-**Bài tập D — thiết kế dữ liệu:** dùng JSON schema minh họa trong bài và bổ sung `source_of_truth`, `evidence_collected_at`, `clock_skew_tolerance`, `network_scope`, `valid_from`, `valid_until`. Giải thích vì sao một đối tượng `IP → username` đơn giản không đủ cho forensic investigation.
+**Exercise D — Data design:** take the JSON schema in this lesson and add `source_of_truth`, `evidence_collected_at`, `clock_skew_tolerance`, `network_scope`, `valid_from`, `valid_until`. Explain why a bare `IP → username` map fails forensic investigations.
 
-## 24. Tổng kết
+## 24. Summary
 
-Trong **DHCP và IP management**, địa chỉ IP là thông tin cốt lõi để cấu hình mạng và kiểm soát reachability, nhưng **không phải identity duy nhất hoặc bằng chứng xác thực đủ mạnh**. DHCP lease có thời hạn và có thể được cấp lại; NAT/CGNAT, proxy và VPN khiến nhiều client chia sẻ địa chỉ; IPv6, cloud và Kubernetes làm ánh xạ IP↔thiết bị hoặc workload thay đổi liên tục.
+In **DHCP and IP management**, IP addresses are vital for configuring networks and controlling reachability, yet **are never a standalone identity or strong proof of authentication**. DHCP leases expire and recycle; NAT/CGNAT, proxies, and VPNs share addresses across many clients; IPv6, cloud, and Kubernetes keep IP↔device or workload mappings in constant flux.
 
-Thiết kế phòng thủ cần kết hợp **IPAM/DDI và dữ liệu DHCP theo thời gian** với **802.1X/NAC, RADIUS, device certificate, IdP, VPN/ZTNA session, mTLS/workload identity và application authorization**. Các lớp **DHCP Snooping, DAI, IP Source Guard, RA Guard, firewall, segmentation, IDS/IPS** giúp giảm spoofing và giới hạn đường kết nối, nhưng không thay thế xác thực/ủy quyền thực sự.
+Defensive architecture combines **time-aware IPAM/DDI and DHCP data** with **802.1X/NAC, RADIUS, device certificates, IdPs, VPN/ZTNA sessions, mTLS/workload identities, and application authorization**. Layers like **DHCP Snooping, DAI, IP Source Guard, RA Guard, firewalls, segmentation, and IDS/IPS** curb spoofing and restrict paths without replacing true authentication and authorization.
 
-Đối với SOC, truy vết đáng tin phải dựa trên **timestamp, network scope, session, NAT mapping và bằng chứng từ nhiều nguồn**, đồng thời ghi rõ độ chắc chắn và bảo vệ quyền riêng tư. Đối với kiến trúc, **IP là điều kiện kiểm soát mạng; principal đã xác thực mới là nền tảng quyết định quyền truy cập**. Đây là cách duy trì an ninh mạng trong khi DHCP, địa chỉ và workload thay đổi liên tục.
+For SOCs, trustworthy attribution relies on **timestamps, network scope, sessions, NAT mappings, and multi-source evidence**, explicitly stating certainty levels and safeguarding privacy. Architecturally, **IP is a network-control condition; an authenticated principal is the foundation for access decisions**. That is how network security endures while DHCP, addresses, and workloads continually change.
 
-**Tài liệu tham khảo để học sâu:** RFC 2131 (*Dynamic Host Configuration Protocol*); RFC 8415 (*DHCP for IPv6*); RFC 4862 (*IPv6 Stateless Address Autoconfiguration*); RFC 8981 (*Temporary Address Extensions for Stateless Address Autoconfiguration in IPv6*); RFC 7217 (*A Method for Generating Semantically Opaque Interface Identifiers with IPv6 SLAAC*); RFC 3046 (*DHCP Relay Agent Information Option*); RFC 6105 (*IPv6 Router Advertisement Guard*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-63 (Digital Identity Guidelines); tài liệu IEEE 802.1X, RADIUS, mTLS và cloud workload identity của nền tảng đang triển khai.
+**Further reading:** RFC 2131 (*Dynamic Host Configuration Protocol*); RFC 8415 (*DHCP for IPv6*); RFC 4862 (*IPv6 Stateless Address Autoconfiguration*); RFC 8981 (*Temporary Address Extensions for Stateless Address Autoconfiguration in IPv6*); RFC 7217 (*A Method for Generating Semantically Opaque Interface Identifiers with IPv6 SLAAC*); RFC 3046 (*DHCP Relay Agent Information Option*); RFC 6105 (*IPv6 Router Advertisement Guard*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-63 (*Digital Identity Guidelines*); IEEE 802.1X, RADIUS, mTLS, and cloud workload identity documentation for your deployed platforms.

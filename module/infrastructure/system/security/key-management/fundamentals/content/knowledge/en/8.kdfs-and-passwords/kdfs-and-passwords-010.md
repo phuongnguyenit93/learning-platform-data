@@ -1,180 +1,180 @@
-# Password reset và key derivation — Đặt lại mật khẩu và dẫn xuất khóa an toàn
+# Password reset and key derivation — Safe password resets and key derivation
 
-## 1. Tại sao password reset liên quan đến key derivation?
+## 1. Why does password reset relate to key derivation?
 
-**Password reset** là quy trình cấp cho người dùng cách thiết lập **mật khẩu mới** khi họ không còn dùng được hoặc không nhớ mật khẩu hiện tại. **Key derivation** là quá trình tạo ra một hoặc nhiều khóa/vật liệu mật mã từ đầu vào khác theo một **hàm dẫn xuất khóa (Key Derivation Function — KDF)**.
+**Password reset** is the process allowing users to establish a **new password** when they can no longer use or remember their current password. **Key derivation** is the process of producing one or more cryptographic keys/materials from another input via a **Key Derivation Function (KDF)**.
 
-Hai khái niệm liên quan nhưng **không đồng nhất**. Trong một hệ thống đơn giản, mật khẩu chỉ dùng **xác thực tài khoản**: máy chủ lưu một giá trị kiểm tra mật khẩu, còn dữ liệu người dùng được mã hóa bằng các khóa độc lập do KMS/HSM quản lý. Khi đặt lại mật khẩu, máy chủ thay giá trị kiểm tra; các khóa mã hóa dữ liệu **không nhất thiết thay đổi**.
+These two concepts are related yet **not identical**. In a simple system, the password is used solely for **account authentication**: the server stores a password verifier, while user data is encrypted under independent keys managed by KMS/HSM. Upon password reset, the server replaces the verifier; data encryption keys **do not necessarily change**.
 
-Nhưng trong một hệ thống mã hóa đầu cuối (*end-to-end encryption*) hoặc kho dữ liệu được bảo vệ bằng khóa dẫn xuất từ mật khẩu, mật khẩu cũ có thể là **đầu vào duy nhất** để khôi phục khóa giải mã. Khi người dùng quên mật khẩu, hệ thống **không thể đơn giản sinh lại khóa cũ** từ một mật khẩu mới.
+However, in an *end-to-end encrypted* system or a vault protected by a password-derived key, the old password may be the **only input** capable of recovering the decryption key. When a user forgets their password, the system **cannot simply re-generate the old key** from a new password.
 
-Đây là một điểm nối quan trọng giữa chương **KDF và mật khẩu** với mục tiêu tổng thể của quản lý khóa mật mã: bảo vệ vòng đời **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi, hủy**, kết hợp mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This is a critical intersection between the **KDFs and Passwords** chapter and the broader objectives of cryptographic key management: protecting the lifecycle across **generation, provisioning, storage, usage, rotation, revocation, and destruction**, integrating symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-> **Nguyên tắc cốt lõi:** **Reset mật khẩu đăng nhập** chỉ chứng minh người dùng đã đi qua một quy trình khôi phục tài khoản đủ điều kiện. Nó **không tự cung cấp lại khóa giải mã** được dẫn xuất từ mật khẩu cũ. Muốn khôi phục dữ liệu đã mã hóa mà không biết mật khẩu cũ, hệ thống phải có **đường phục hồi khóa được thiết kế từ trước**, hoặc chấp nhận dữ liệu không thể phục hồi.
+> **Core principle:** **Resetting a login password** only proves the user completed an eligible account-recovery workflow. It **does not automatically reproduce decryption keys** derived from the old password. Recovering encrypted data without the old password requires a **pre-designed key recovery path**—or accepting that the data is unrecoverable.
 
-### Ba câu hỏi hệ thống phải trả lời
+### Three questions a system must answer
 
-1. Mật khẩu đang dùng để **đăng nhập**, để **dẫn xuất khóa giải mã**, hay cho **cả hai** mục đích?
-2. Ai đang nắm **DEK (Data Encryption Key)** thực sự mã hóa dữ liệu, và DEK được bảo vệ bằng cách nào?
-3. Khi người dùng quên mật khẩu, ai có thể phục hồi DEK mà **không dựa vào mật khẩu cũ**, nếu chính sách cho phép?
+1. Is the password used for **login**, for **deriving decryption keys**, or for **both**?
+2. Who holds the **DEK (Data Encryption Key)** actually encrypting the data, and how is that DEK protected?
+3. When a user forgets their password, who can recover the DEK **without relying on the old password**, if policy allows?
 
-Nếu chưa trả lời ba câu này, việc thiết kế màn hình “Quên mật khẩu?” có thể vô tình tạo lỗ hổng bảo mật hoặc khiến dữ liệu bị mất vĩnh viễn.
+Without answering these three questions, designing a "Forgot password?" screen can inadvertently introduce a security vulnerability or cause permanent data loss.
 
-## 2. Các thuật ngữ cần phân biệt
+## 2. Terms to distinguish
 
-| Khái niệm | Mục đích | Điều dễ nhầm |
+| Concept | Purpose | Common confusion |
 | --- | --- | --- |
-| **Password change** | Người dùng còn biết mật khẩu cũ, tự đổi sang mật khẩu mới | Không giống *reset* không cần cung cấp mật khẩu cũ |
-| **Password reset** | Người dùng qua một quy trình khôi phục danh tính để tạo mật khẩu mới | Không tự chứng minh họ còn khả năng giải mã dữ liệu bằng khóa cũ |
-| **Password verifier/hash** | Giá trị lưu để kiểm tra mật khẩu khi đăng nhập | Không phải password và không nên được dùng như DEK/KEK |
-| **Password hashing / password KDF** | Hàm có chi phí tính toán và thường dùng salt để chống đoán mật khẩu hàng loạt | Không giống gọi SHA-256 một lần lên password |
-| **KDF dùng cho khóa phiên** | Dẫn xuất khóa từ vật liệu bí mật đủ entropy hoặc shared secret | **HKDF** không phải lựa chọn mặc định để xử lý mật khẩu ít entropy |
-| **Salt** | Giá trị độc lập gắn với mỗi trường hợp dẫn xuất/hash | Có thể công khai; **không** phải khóa bí mật |
-| **Pepper** | Bí mật cấp hệ thống dùng bổ sung khi bảo vệ password verifier theo kiến trúc phù hợp | Không thay thế salt, password hashing hoặc MFA |
-| **DEK** | Khóa đối xứng trực tiếp mã hóa dữ liệu | Không nên tạo lại DEK bằng hash đơn giản của mật khẩu |
-| **KEK** | Khóa dùng để bọc/giải bọc DEK hoặc khóa khác | Có thể dẫn xuất từ mật khẩu hoặc được KMS quản lý |
-| **Wrapped DEK** | DEK đã được bảo vệ bằng cơ chế bọc khóa/AEAD phù hợp | Không thể giải bọc khi đã mất **mọi** đường tới KEK hợp lệ |
-| **Recovery key / recovery secret** | Bí mật hoặc khóa phục hồi độc lập được cấp theo chính sách | Không nên tạo từ cùng mật khẩu đã quên mà không có bản sao khác |
-| **Reset token** | Bằng chứng **tạm thời, một lần** cho phép đi vào quy trình reset | Không phải session token và không phải khóa mã hóa dữ liệu |
+| **Password change** | User still knows the old password and updates to a new one | Not the same as a *reset* without supplying the old password |
+| **Password reset** | User passes an identity recovery flow to set a new password | Does not automatically prove ability to decrypt data under old keys |
+| **Password verifier/hash** | Value stored to check a password at login | Not a password and should never serve as a DEK/KEK |
+| **Password hashing / password KDF** | Costly function, usually salted, deterring bulk password guessing | Not the same as calling SHA-256 once on a password |
+| **Session-key KDF** | Derives keys from high-entropy secret material or a shared secret | **HKDF** is not the default choice for low-entropy passwords |
+| **Salt** | Independent value bound to each derivation/hash instance | Can be public; **not** a secret key |
+| **Pepper** | System-level additional secret protecting password verifiers in suitable architectures | Does not replace salt, password hashing, or MFA |
+| **DEK** | Symmetric key directly encrypting data | Should not be formed via a simple hash of a password |
+| **KEK** | Key used to wrap/unwrap DEKs or other keys | Can be password-derived or KMS-managed |
+| **Wrapped DEK** | DEK protected via an appropriate key-wrapping/AEAD scheme | Cannot be unwrapped once **every** path to a valid KEK is lost |
+| **Recovery key / recovery secret** | Independent recovery secret/key issued per policy | Should not depend on the same forgotten password without an independent copy |
+| **Reset token** | **Temporary, single-use** proof authorizing entry into a reset flow | Not a session token and not a data encryption key |
 
-### Phân biệt dữ liệu bí mật và metadata
+### Distinguishing secrets from metadata
 
-Các **salt**, key ID, thuật toán, KDF parameters, phiên bản định dạng và IV/nonce thường có thể được lưu cùng bản ghi để phục vụ xác minh/giải mã. Ngược lại, **mật khẩu rõ, recovery secret, DEK rõ, KEK rõ, private key và token reset chưa sử dụng** phải được xử lý như bí mật, không đưa vào log hoặc bản ghi telemetry.
+**Salts**, key IDs, algorithms, KDF parameters, format versions, and IVs/nonces can usually be stored alongside records for verification and decryption. Conversely, **plaintext passwords, recovery secrets, plaintext DEKs, plaintext KEKs, private keys, and unused reset tokens** must be treated as secrets and kept out of logs and telemetry.
 
-## 3. Ba kiến trúc thường gặp và tác động của reset
+## 3. Three common architectures and how resets affect them
 
-### 3.1. Mô hình A — Mật khẩu chỉ dùng để đăng nhập
+### 3.1. Model A — Password used strictly for login
 
 ~~~mermaid
 flowchart LR
-    P[Mật khẩu người dùng] --> V[Password hashing/KDF + salt]
+    P[User password] --> V[Password hashing/KDF + salt]
     V --> DB[(Password verifier)]
-    L[Ứng dụng sau khi xác thực] --> K[KMS/HSM quản lý KEK]
-    K --> D[Giải bọc DEK theo quyền]
-    D --> E[Giải mã dữ liệu bằng DEK]
+    L[Application after auth] --> K[KMS/HSM manages KEK]
+    K --> D[Authorized DEK unwrap]
+    D --> E[Decrypt data with DEK]
 ~~~
 
-Hệ thống lưu password verifier bằng Argon2id, scrypt hoặc PBKDF2 được cấu hình phù hợp. DEK/KEK **không được dẫn xuất trực tiếp từ mật khẩu**; chúng do hệ thống quản lý khóa độc lập.
+The system stores a password verifier using properly configured Argon2id, scrypt, or PBKDF2. DEKs/KEKs **are not derived directly from the password**; they are managed independently.
 
-**Khi reset:** sau khi xác minh yêu cầu khôi phục, máy chủ cập nhật password verifier và session/token theo chính sách. Dữ liệu có thể tiếp tục truy cập bởi người dùng đã được xác thực, **vì việc truy cập DEK được kiểm soát bởi IAM/KMS và chính sách nghiệp vụ**, không phải bởi mật khẩu cũ.
+**On reset:** after verifying the recovery request, the server updates the password verifier and sessions/tokens per policy. Authenticated users retain access to their data **because DEK access is governed by IAM/KMS and business policies**, not by the old password.
 
-**Đánh đổi:** Nhà vận hành dịch vụ hoặc danh tính được cấp quyền KMS có thể có khả năng giải mã dữ liệu theo kiến trúc. Không được mô tả đây là hệ thống “server không bao giờ có thể giải mã”.
+**Trade-off:** service operators or identities granted KMS privileges can technically decrypt data per the architecture. Never market this as "the server can never decrypt your data."
 
-### 3.2. Mô hình B — Mật khẩu dẫn xuất khóa để giải mã
+### 3.2. Model B — Password derives the decryption key
 
 ~~~mermaid
 flowchart LR
-    P[Mật khẩu của người dùng] --> F[Password KDF: salt, parameters]
-    F --> KEK[KEK dẫn xuất từ mật khẩu]
-    KEK --> U[Giải bọc DEK]
+    P[User password] --> F[Password KDF: salt, parameters]
+    F --> KEK[Password-derived KEK]
+    KEK --> U[Unwrap DEK]
     W[(Wrapped DEK)] --> U
-    U --> D[DEK rõ trong phạm vi xử lý được phép]
-    D --> E[Giải mã dữ liệu AEAD]
+    U --> D[Plaintext DEK within allowed scope]
+    D --> E[AEAD data decryption]
 ~~~
 
-DEK có thể được tạo ngẫu nhiên rồi **bọc bởi KEK dẫn xuất từ mật khẩu**, thay vì dùng thẳng đầu ra KDF làm khóa mã hóa mọi bản ghi. Đây là một dạng **envelope encryption** có lớp KEK dựa vào mật khẩu.
+A random DEK is generated and **wrapped by a password-derived KEK**, rather than using the KDF output directly to encrypt every record. This is **envelope encryption** with a password-based KEK layer.
 
-**Khi đổi mật khẩu và còn mật khẩu cũ:** hệ thống có thể dẫn xuất KEK cũ để giải bọc DEK; sau đó dẫn xuất KEK mới từ mật khẩu mới và salt mới, rồi **bọc lại DEK**. Dữ liệu không nhất thiết phải mã hóa lại toàn bộ.
+**On password change with the old password:** the system derives the old KEK to unwrap the DEK, then derives a new KEK from the new password and a fresh salt, and **rewraps the DEK**. Data need not be re-encrypted in full.
 
-**Khi quên mật khẩu cũ:** nếu không có recovery key, thiết bị đã được ủy quyền đang giữ một đường khôi phục hợp lệ, hoặc một đường bọc DEK độc lập khác, hệ thống **không thể tính lại KEK cũ**. Tạo verifier mới không giúp lấy lại DEK. Đây là hệ quả có chủ đích của mô hình bảo mật chứ không phải lỗi giao diện reset.
+**When the old password is forgotten:** without a recovery key, an authorized device holding a valid recovery path, or another independent DEK wrapping path, the system **cannot recompute the old KEK**. Creating a new login verifier will not unlock the DEK. This is an intentional consequence of the security model, not a UI bug.
 
-### 3.3. Mô hình C — Mật khẩu cộng một đường recovery độc lập
+### 3.3. Model C — Password plus an independent recovery path
 
 ~~~mermaid
 flowchart TD
-    D[DEK ngẫu nhiên] --> P[Wrapped DEK theo password-derived KEK]
-    D --> R[Wrapped DEK theo recovery KEK]
+    D[Random DEK] --> P[DEK wrapped under password-derived KEK]
+    D --> R[DEK wrapped under recovery KEK]
     PW[Password + password KDF] --> P
-    REC[Recovery secret/thiết bị hợp lệ hoặc KMS có quyền] --> R
-    P --> U[Chọn một đường giải bọc hợp lệ]
+    REC[Recovery secret / valid device or authorized KMS] --> R
+    P --> U[Choose one valid unwrap path]
     R --> U
-    U --> DATA[DEK dùng giải mã dữ liệu]
+    U --> DATA[DEK used to decrypt data]
 ~~~
 
-DEK được bọc **nhiều lần độc lập**: một bản dưới KEK từ mật khẩu, một bản dưới recovery KEK do thiết bị khác, hardware-backed key, recovery code có entropy cao hoặc KMS quản lý theo chính sách. Khi reset do quên mật khẩu, hệ thống chỉ có thể giải bọc DEK nếu người dùng/đơn vị phục hồi **được phép sử dụng đường recovery đó**.
+The DEK is wrapped **multiple times independently**: once under the password-derived KEK, and once under a recovery KEK held on another device, a hardware-backed key, a high-entropy recovery code, or a policy-governed KMS key. During a forgotten-password reset, the system can unwrap the DEK only if the user or recovery actor **is authorized to use that recovery path**.
 
-**Đánh đổi bảo mật:** Một đường phục hồi giúp tăng khả năng lấy lại dữ liệu nhưng cũng trở thành **đường truy cập cần bảo vệ nghiêm ngặt**. Nếu tổ chức giữ recovery KEK trong KMS và có quyền giải bọc, không được quảng bá hệ thống là “không ai ngoài người dùng có thể giải mã” theo nghĩa tuyệt đối. Nếu không giữ đường phục hồi ở phía server, cần nói rõ khả năng mất dữ liệu khi mất password và recovery secret.
+**Security trade-off:** a recovery path restores data access yet also becomes a **high-value access path needing strict protection**. If the organization holds a recovery KEK in KMS with unwrap rights, never claim "no one besides the user can ever decrypt" in an absolute sense. If no server-side recovery path is retained, clearly communicate that losing both password and recovery secret causes data loss.
 
-## 4. Password hashing và key derivation khác nhau thế nào?
+## 4. How do password hashing and key derivation differ?
 
-Cùng tên **KDF**, nhưng mục tiêu và đầu vào rất khác.
+Both share the term **KDF**, yet their goals and inputs differ sharply.
 
-| Nhu cầu | Đầu vào | Thuật toán có thể phù hợp | Đầu ra | Cần chú ý |
+| Need | Input | Suitable algorithms | Output | Things to watch |
 | --- | --- | --- | --- | --- |
-| **Lưu verifier đăng nhập** | Mật khẩu có entropy hạn chế + salt | **Argon2id** ưu tiên trong nhiều thiết kế hiện đại; scrypt; PBKDF2 khi cần tương thích/tuân thủ | Giá trị xác minh có thể lưu trong DB | Cost/memory/iterations, salt riêng, nâng cấp parameters |
-| **Dẫn xuất KEK từ mật khẩu** | Mật khẩu + salt + ngữ cảnh | Password KDF như Argon2id/scrypt/PBKDF2, cấu hình riêng | Khóa dùng bọc/giải bọc DEK | Mất password có thể mất KEK; cần recovery path nếu yêu cầu |
-| **Dẫn xuất khóa phiên từ shared secret** | Shared secret đủ mạnh của (EC)DH | **HKDF** theo giao thức | Khóa phiên cho từng mục đích | Binding ngữ cảnh, transcript, algorithm |
-| **Dẫn xuất khóa con từ master key** | Bí mật có entropy cao | HKDF hoặc KDF chuẩn do hệ thống quy định | Các khóa tách mục đích | Không dùng lại context/info gây va chạm vai trò |
-| **Bọc DEK bằng KEK** | DEK và KEK | AES-KW, cơ chế key wrap/KMS hoặc AEAD phù hợp | Wrapped DEK | Quyền unwrap, thuật toán, IV/nonce nếu có |
+| **Storing login verifiers** | Low-entropy password + salt | **Argon2id** preferred in modern designs; scrypt; PBKDF2 for compatibility/compliance | Verifiable value storable in DB | Cost/memory/iterations, unique salt, parameter upgrades |
+| **Deriving a KEK from a password** | Password + salt + context | Password KDF such as Argon2id/scrypt/PBKDF2, tuned separately | Key for wrapping/unwrapping DEKs | Losing password can lose KEK; plan recovery path if required |
+| **Deriving session keys from a shared secret** | Strong (EC)DH shared secret | Protocol-defined **HKDF** | Purpose-specific session keys | Context, transcript, and algorithm binding |
+| **Deriving child keys from a master key** | High-entropy secret | HKDF or system-standard KDF | Purpose-separated keys | Avoid context/info collisions across roles |
+| **Wrapping a DEK with a KEK** | DEK and KEK | AES-KW, KMS key wrap, or proper AEAD | Wrapped DEK | Unwrap permissions, algorithm, IV/nonce if applicable |
 
-### 4.1. Tại sao không dùng SHA-256(password)?
+### 4.1. Why not use `SHA-256(password)`?
 
-Mật khẩu do con người đặt thường có **entropy thấp** và có thể đoán bằng từ điển. Tính một hash nhanh như:
+Human-chosen passwords usually have **low entropy** and fall to dictionary attacks. Computing a fast hash like:
 
 ~~~text
 verifier = SHA-256(password)
 ~~~
 
-giúp kẻ tấn công có bản dump database thử một lượng lớn ứng viên rất nhanh. Thêm salt nhưng chỉ hash một lần vẫn có tốc độ thử cao. **Password KDF** được thiết kế để tăng chi phí mỗi lần đoán; nhiều lựa chọn hiện đại còn dùng **memory-hardness**, làm cho thử mật khẩu hàng loạt trên phần cứng song song tốn kém hơn.
+lets an attacker with a database dump evaluate huge numbers of candidates rapidly. Even adding salt with a single fast hash permits high guess throughput. **Password KDFs** raise per-guess cost; many modern choices use **memory-hardness** to make parallel guessing on specialized hardware costly.
 
-Một password hash an toàn vẫn **không thể biến mật khẩu yếu thành bí mật entropy cao**. Cần kết hợp chính sách mật khẩu, kiểm tra mật khẩu phổ biến/bị lộ, rate limit, MFA và phát hiện đăng nhập bất thường.
+A secure password hash still **cannot turn a weak password into a high-entropy secret**. Pair it with password policies, common/breached password checks, rate limiting, MFA, and anomalous login detection.
 
-### 4.2. Argon2id, scrypt, PBKDF2 và HKDF
+### 4.2. Argon2id, scrypt, PBKDF2, and HKDF
 
-- **Argon2id:** Password hashing/KDF memory-hard phổ biến; thường là lựa chọn ưu tiên cho hệ thống mới khi môi trường và chính sách cho phép. Cần điều chỉnh **memory cost, time cost và parallelism** theo hiệu năng/độ an toàn thực tế.
-- **scrypt:** Password KDF memory-hard, có thể sử dụng khi đáp ứng yêu cầu nền tảng và chính sách.
-- **PBKDF2-HMAC-SHA-256:** Password KDF dựa trên HMAC với số vòng lặp; có sẵn trong JCA/JCE phổ biến. Phù hợp trong môi trường cần tương thích hoặc yêu cầu cụ thể nhưng phải cấu hình và đánh giá cost; không có đặc tính memory-hard như Argon2id/scrypt.
-- **HKDF:** Rất hữu ích để dẫn xuất các khóa từ **nguồn vật liệu bí mật phù hợp**. **Không dùng HKDF đơn độc như cơ chế làm chậm đoán mật khẩu** trong lưu verifier hay dẫn xuất KEK từ password dễ đoán.
+- **Argon2id:** popular memory-hard password hashing/KDF; typically preferred for new systems when environment and policy allow. Tune **memory cost, time cost, and parallelism** to real performance/security budgets.
+- **scrypt:** memory-hard password KDF usable where platform and policy requirements fit.
+- **PBKDF2-HMAC-SHA-256:** HMAC-based iterated password KDF; widely built into JCA/JCE. Fits environments needing compatibility or specific compliance, though cost must be tuned and reviewed; lacks Argon2id/scrypt memory-hardness.
+- **HKDF:** ideal for deriving keys from **suitable high-entropy secret material**. **Never use HKDF alone as a slow password-guessing deterrent** for verifiers or deriving KEKs from guessable passwords.
 
-**Không dùng chung đầu ra password verifier làm KEK.** Nếu giá trị verifier được lưu trong database và cũng chính là KEK, người có database có thể giải bọc DEK **mà không cần đoán mật khẩu**. Dùng hai quá trình với **salt/label/mục đích độc lập** hoặc một thiết kế KDF có domain separation được đánh giá kỹ, bảo đảm vật liệu khóa giải mã **không xuất hiện trong bản ghi xác thực**.
+**Never reuse a password verifier output as a KEK.** If the verifier stored in the database is identical to the KEK, anyone obtaining the database can unwrap DEKs **without even guessing the password**. Use two derivations with **independent salts/labels/purposes** or an evaluated domain-separated KDF design ensuring decryption keying material **never appears in authentication records**.
 
-### 4.3. Salt và pepper
+### 4.3. Salt and pepper
 
-**Salt** nên được tạo ngẫu nhiên cho từng password verifier hoặc từng mục đích dẫn xuất, thường tối thiểu 16 byte khi phù hợp thiết kế. Salt **không phải bí mật** và phải được giữ cùng algorithm, version, parameters để xác minh.
+**Salt** should be randomly generated per verifier or derivation purpose, commonly at least 16 bytes where appropriate. Salt **is not secret** and must stay alongside algorithm, version, and parameters for verification.
 
-**Pepper** là bí mật cấp hệ thống có thể được dùng bổ sung nhằm tăng chi phí khi chỉ database bị lộ, ví dụ dùng HMAC có khóa pepper lên kết quả password hashing theo thiết kế được đánh giá. Pepper phải nằm ngoài database cùng verifier, trong secret manager/KMS/HSM thích hợp, với chính sách truy cập và rotation riêng.
+**Pepper** is an optional system-wide secret added to raise costs if only the database leaks—for instance, applying keyed HMAC with pepper to password hashing outputs under an evaluated design. Pepper must sit outside the verifier database in an appropriate secrets manager/KMS/HSM with dedicated access policies and rotation.
 
-Pepper **không thay thế salt**, không làm phép SHA-256(password) thành một cấu trúc password hashing mạnh, và việc xoay pepper có thể phải xác minh lại từng mật khẩu hoặc triển khai chuyển đổi có kiểm soát theo sơ đồ đã chọn.
+Pepper **does not replace salt**, does not make `SHA-256(password)` secure, and rotating pepper may require re-verifying passwords on login or running a controlled transition flow.
 
-## 5. Password reset cho xác thực tài khoản: luồng an toàn
+## 5. Password reset for account authentication: a secure flow
 
-Đây là trường hợp **mật khẩu chỉ là thông tin xác thực**, không dùng để mở một DEK vốn chỉ có thể truy cập qua mật khẩu cũ.
+This covers the case where **the password is strictly an authentication credential**, not the sole unwrapper of a DEK.
 
-### Các bước cơ bản
+### Core steps
 
-1. **Nhận yêu cầu quên mật khẩu** với định danh tài khoản như email; không tiết lộ tài khoản tồn tại hay không qua thông báo/trạng thái đáp ứng.
-2. **Kiểm soát lạm dụng** bằng giới hạn tần suất theo tài khoản/nguồn, phát hiện bot, giám sát và cơ chế phù hợp; không tạo cơ chế khóa tài khoản cho phép người ngoài cố tình gây từ chối dịch vụ.
-3. **Phát hành reset token ngẫu nhiên khó đoán**, đủ entropy (ví dụ **32 byte từ CSPRNG**), chỉ trao qua kênh phục hồi đã được kiểm soát.
-4. **Lưu dạng bảo vệ của token** trên server, chẳng hạn SHA-256 của token ngẫu nhiên có entropy cao, kèm user ID, thời điểm hết hạn, loại mục đích và trạng thái đã dùng. Không cần dùng Argon2id cho token ngẫu nhiên thật sự đủ entropy; bài toán khác mật khẩu người dùng.
-5. **Gửi liên kết qua kênh được chọn**, ví dụ email đã xác minh; tránh link tùy tiện hình thành từ `Host` header chưa kiểm tra, tránh chuyển hướng mở và không đặt token trong log/analytics.
-6. **Xác minh token**: đúng mục đích, chưa hết hạn, chưa bị dùng/thu hồi, đúng tài khoản/quy trình; tiêu thụ token **một lần theo cơ chế nguyên tử** để chặn hai yêu cầu đồng thời cùng thành công.
-7. **Nhận mật khẩu mới** qua HTTPS, kiểm tra chính sách và mật khẩu đã bị lộ/phổ biến nếu áp dụng; hash bằng password KDF với salt mới và parameters phù hợp.
-8. **Cập nhật credential**, đánh dấu token đã dùng và cập nhật trạng thái bảo mật trong một giao dịch hoặc cơ chế tương đương có tính nhất quán.
-9. **Vô hiệu hóa session/refresh token hoặc yêu cầu tái xác thực** theo chính sách; tránh tự đăng nhập ngay chỉ vì có reset token, đặc biệt với tài khoản rủi ro cao.
-10. **Thông báo cho chủ tài khoản** rằng mật khẩu đã thay đổi qua kênh độc lập khi khả thi, ghi audit và cảnh báo hoạt động bất thường. Không gửi mật khẩu mới trong email.
+1. **Accept the reset request** given an account identifier like email; never disclose whether the account exists via message text or status codes.
+2. **Prevent abuse** via per-account/source rate limits, bot detection, monitoring, and tailored controls; avoid lockouts that let outsiders trivially DoS legitimate users.
+3. **Issue an unguessable random reset token** with sufficient entropy (e.g., **32 bytes from a CSPRNG**), delivered only over an approved recovery channel.
+4. **Store a protected form of the token** server-side—such as the SHA-256 digest of a high-entropy random token—with user ID, expiration timestamp, purpose, and consumed status. Argon2id is unnecessary for truly high-entropy random tokens; the threat model differs from human passwords.
+5. **Send the link over the chosen channel**, e.g., verified email; never construct links from unvalidated `Host` headers, prevent open redirects, and exclude tokens from logs/analytics.
+6. **Validate the token:** matching purpose, unexpired, unconsumed/unrevoked, matching account/flow; consume the token **atomically for single-use** so concurrent requests cannot both succeed.
+7. **Accept the new password** over HTTPS, enforce policy and breached/common-password checks if applicable; hash with a password KDF, fresh salt, and approved parameters.
+8. **Update credentials**, mark the token consumed, and update security state within a consistent transaction or equivalent atomic mechanism.
+9. **Invalidate active sessions/refresh tokens or require re-authentication** per policy; avoid automatically logging users in solely via a reset token, especially on high-risk accounts.
+10. **Notify the account owner** that their password changed over an independent channel where feasible, write audit logs, and alert on anomalies. Never include the new password in emails.
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Người dùng
+    participant User as User
     participant App as Account service
     participant DB as Credential/Reset store
-    participant Channel as Kênh phục hồi
-    User->>App: Yêu cầu reset
-    App->>DB: Kiểm tra giới hạn, phát hành token entropy cao nếu phù hợp
-    DB-->>App: Metadata reset + token digest
-    App->>Channel: Gửi liên kết reset qua kênh được chấp nhận
-    App-->>User: Phản hồi chung, không lộ trạng thái tài khoản
-    User->>App: Token + mật khẩu mới qua HTTPS
-    App->>DB: Xác minh token, kiểm tra TTL và dùng một lần
-    App->>App: Password KDF + salt mới
-    App->>DB: Giao dịch: cập nhật verifier, tiêu thụ token
-    App->>DB: Thu hồi phiên/refresh token theo chính sách
-    App-->>User: Kết quả + thông báo an ninh
+    participant Channel as Recovery channel
+    User->>App: Request reset
+    App->>DB: Check limits, issue high-entropy token if eligible
+    DB-->>App: Reset metadata + token digest
+    App->>Channel: Send reset link over approved channel
+    App-->>User: Generic response, no account state leak
+    User->>App: Token + new password over HTTPS
+    App->>DB: Verify token, check TTL and single-use
+    App->>App: Password KDF + fresh salt
+    App->>DB: Transaction: update verifier, consume token
+    App->>DB: Revoke sessions/refresh tokens per policy
+    App-->>User: Result + security alert
 ~~~
 
-### Tính một lần phải được bảo đảm ở server
+### Single-use must be enforced server-side
 
-Không thể chỉ làm:
+You cannot simply write:
 
 ~~~text
 if resetToken.used == false:
@@ -182,13 +182,13 @@ if resetToken.used == false:
     updatePassword()
 ~~~
 
-mà không xét **race condition**. Hai yêu cầu đồng thời có thể cùng đọc `used=false`. Nên thiết kế cơ chế tiêu thụ token atomically, trong transaction đảm bảo tính nhất quán. Ví dụ **mã giả SQL khái niệm**:
+without addressing **race conditions**. Two concurrent requests can both read `used=false`. Implement atomic token consumption inside a transaction ensuring consistency. Example **conceptual SQL pseudocode**:
 
 ~~~sql
 BEGIN;
 
--- Chỉ một yêu cầu được phép đánh dấu token còn hiệu lực là đã sử dụng.
--- Cú pháp RETURNING và cơ chế khóa hàng phụ thuộc hệ quản trị CSDL.
+-- Only one request may mark a valid token as consumed.
+-- RETURNING syntax and row locking depend on the DBMS.
 UPDATE password_reset_request
 SET consumed_at = CURRENT_TIMESTAMP
 WHERE token_digest = :sha256_of_submitted_token
@@ -197,8 +197,8 @@ WHERE token_digest = :sha256_of_submitted_token
   AND expires_at > CURRENT_TIMESTAMP
 RETURNING user_id;
 
--- Yêu cầu cập nhật đúng một token hợp lệ; nếu không, ROLLBACK.
--- Sau đó tạo password verifier mới với salt/parameters mới.
+-- Require exactly one valid token updated; otherwise ROLLBACK.
+-- Then create new password verifier with fresh salt/parameters.
 UPDATE user_credentials
 SET password_hash_record = :new_phc_or_equivalent_record
 WHERE user_id = :validated_user_id;
@@ -206,67 +206,67 @@ WHERE user_id = :validated_user_id;
 COMMIT;
 ~~~
 
-Trong hệ thống thật, cần xử lý việc `user_id` bị thay đổi hoặc xóa, các giao dịch lồng ghép, rollback khi lưu verifier thất bại và lịch sử token cùng danh tính được ủy quyền. Không copy mã giả trên vào một DB không hỗ trợ `RETURNING`; triển khai transaction theo dialect phù hợp.
+Production systems must also handle changed/deleted `user_id`s, nested transactions, rollback on verifier persistence failure, and token history bound to authorized identities. Do not copy the pseudocode verbatim into a DBMS lacking `RETURNING`; adapt transactions to your SQL dialect.
 
-### Reset token phải có giới hạn quyền
+### Reset tokens must have tightly scoped permissions
 
-Reset token chỉ là quyền **thực hiện hành động reset cụ thể**, không phải quyền xem hồ sơ, giải mã dữ liệu hay gọi KMS. Nên gắn token với một mục đích và tài khoản, hết hạn ngắn theo chính sách, bị vô hiệu hóa sau khi dùng. Đừng dùng cùng token cho **reset MFA, đổi email, xác thực thanh toán hoặc xuất recovery key** nếu không có thiết kế xác thực/phê duyệt tách biệt.
+A reset token authorizes only **executing the specific reset action**, never reading profiles, decrypting data, or calling KMS. Bind tokens to one purpose and account, give them short TTLs per policy, and invalidate them upon use. Never reuse the same token for **MFA reset, email change, payment confirmation, or recovery key export** without dedicated authentication and approval flows.
 
-## 6. Chi tiết bảo mật cho reset link và kênh khôi phục
+## 6. Security details for reset links and recovery channels
 
-### 6.1. Không lộ tài khoản tồn tại
+### 6.1. Preventing account enumeration
 
-Thông báo cho người yêu cầu nên có nội dung tương đương: “Nếu tài khoản phù hợp tồn tại, hướng dẫn sẽ được gửi qua kênh đã đăng ký.” Cần giảm cả **sự khác biệt về HTTP status, timing và hành vi rate limit** có thể làm lộ sự tồn tại của email.
+Responses to reset requests should state something like: "If a matching account exists, instructions will be sent to the registered address." Minimize **differences in HTTP status, timing, and rate-limit behavior** that reveal whether an email exists.
 
-Đây không phải lý do để bỏ qua quan sát nội bộ. Hệ thống vẫn cần audit có phân quyền để phát hiện email bị spam, enumeration và yêu cầu reset không bình thường.
+This is no reason to skip internal observability. Systems still need access-controlled auditing to catch email flooding, enumeration attempts, and abnormal reset bursts.
 
-### 6.2. Chống rò rỉ reset token trong URL
+### 6.2. Preventing reset token leaks in URLs
 
-Token trong link có thể bị lộ qua browser history, reverse proxy log, analytics, Referer header tới tài nguyên bên thứ ba, extension hoặc ảnh chụp màn hình. Các biện pháp:
+Tokens in URLs can leak via browser history, reverse proxy logs, analytics, `Referer` headers to third-party assets, browser extensions, or screenshots. Mitigations:
 
-- Chỉ dùng **HTTPS/HSTS** và origin reset cố định được cấu hình, không xây link từ header do client kiểm soát.
-- Không nhúng script/ảnh bên thứ ba vào trang chứa reset token nếu không có biện pháp giảm rủi ro; dùng **Referrer-Policy** phù hợp như `no-referrer`.
-- Sau khi token được xác minh bước đầu, có thể chuyển sang trạng thái phiên reset ngắn hạn được bảo vệ, rồi **loại token khỏi URL** theo thiết kế.
-- Không log query string chứa token; lọc secret khỏi APM, crash reports và email support/ticket.
-- Chống **CSRF** và thay đổi trạng thái trái phép trong luồng reset; token trong link và CSRF token giải quyết các bài toán khác nhau.
+- Enforce **HTTPS/HSTS** and a fixed configured reset origin—never build links from client-controlled headers.
+- Do not embed third-party scripts/images on pages handling reset tokens without risk controls; set an appropriate **Referrer-Policy** such as `no-referrer`.
+- After initial token validation, exchange into a short-lived protected reset session state and **strip the token from the URL** per design.
+- Never log query strings containing tokens; scrub secrets from APM, crash reports, and support tickets.
+- Defend against **CSRF** and unauthorized state changes throughout the reset flow; link tokens and CSRF tokens solve different problems.
 
-### 6.3. MFA và phương thức phục hồi cấp cao
+### 6.3. MFA and high-assurance recovery
 
-Với tài khoản quản trị hoặc tài khoản có quyền xuất khóa/giải mã dữ liệu nhạy cảm, reset mật khẩu có thể là bước **khôi phục quyền lực rất lớn**. Không được coi email access là bằng chứng đủ để vượt qua mọi yêu cầu MFA mà không có chính sách. Tổ chức có thể cần recovery codes, thiết bị đã đăng ký, thủ tục xác minh độc lập hoặc phê duyệt nhiều người.
+For admin accounts or accounts authorized to export keys or decrypt sensitive data, a password reset can represent a **major privilege recovery step**. Email access alone must not automatically bypass all MFA requirements without explicit policy. Organizations may need recovery codes, registered devices, out-of-band identity verification, or multi-party approvals.
 
-**MFA recovery** nên được xem là quy trình riêng, có mức bảo đảm tương ứng, tránh biến chức năng quên mật khẩu thành đường vòng bỏ qua MFA, passkeys hoặc xác thực mạnh.
+**MFA recovery** should be treated as a separate workflow with matching assurance, preventing "Forgot password?" from becoming a backdoor around MFA, passkeys, or strong authentication.
 
-## 7. Thay mật khẩu khi còn mật khẩu cũ: rewrap DEK đúng cách
+## 7. Changing passwords when the old password is known: proper DEK rewrapping
 
-Nếu dữ liệu được mã hóa bằng **DEK ngẫu nhiên** và DEK được bọc bằng **KEK dẫn xuất từ mật khẩu cũ**, luồng đổi mật khẩu có thể được thực hiện mà không mã hóa lại từng bản ghi:
+If data is encrypted with a **random DEK** wrapped by a **KEK derived from the old password**, password changes can proceed without re-encrypting every record:
 
-1. Người dùng xác thực lại theo chính sách và cung cấp **mật khẩu cũ** (hoặc có đường giải bọc độc lập hợp lệ).
-2. Dẫn xuất **old KEK** từ mật khẩu cũ với **salt, algorithm, parameters và version cũ** đã lưu.
-3. Dùng old KEK **giải bọc DEK** với cơ chế có kiểm tra tính toàn vẹn. Nếu giải bọc thất bại, **không** cập nhật credential hoặc ghi đè wrapped DEK.
-4. Sinh **salt mới** và dẫn xuất **new KEK** từ mật khẩu mới bằng password KDF được phê duyệt, tách biệt với verifier đăng nhập.
-5. Bọc lại **cùng DEK** bằng new KEK với key wrapping hoặc AEAD được định nghĩa. Nếu dùng AEAD để bọc, tạo nonce mới, quản lý AAD và tag đúng quy tắc.
-6. Cập nhật **wrapped DEK mới + KDF metadata + password verifier mới** theo giao dịch hoặc quy trình nguyên tử/khôi phục nhất quán.
-7. Thử giải bọc với mật khẩu mới trong một luồng được kiểm soát, thu hồi bản bọc/phiên cũ theo chính sách, xóa các bản sao KEK/DEK dạng rõ trong phạm vi có thể.
+1. Re-authenticate the user per policy and obtain the **old password** (or a valid independent unwrap path).
+2. Derive the **old KEK** from the old password using the stored **old salt, algorithm, parameters, and version**.
+3. Use the old KEK to **unwrap the DEK** with integrity verification. If unwrapping fails, **do not** update credentials or overwrite the wrapped DEK.
+4. Generate a **fresh salt** and derive the **new KEK** from the new password via an approved password KDF, independent of the login verifier.
+5. Rewrap the **same DEK** under the new KEK using a defined key-wrapping or AEAD scheme. If using AEAD for wrapping, generate a fresh nonce and handle AAD and tags properly.
+6. Persist the **new wrapped DEK + KDF metadata + new password verifier** in a transaction or consistent atomic/recoverable step.
+7. Test unwrapping with the new password in a controlled check, revoke old wrappers/sessions per policy, and clear plaintext copies of KEK/DEK where possible.
 
 ~~~mermaid
 flowchart LR
-    Old[Password cũ] --> O[Password KDF với salt cũ]
+    Old[Old password] --> O[Password KDF with old salt]
     O --> OK[Old KEK]
-    W[(Wrapped DEK cũ)] --> U[Unwrap + kiểm tra toàn vẹn]
+    W[(Old wrapped DEK)] --> U[Unwrap + integrity check]
     OK --> U
-    U --> D[DEK không đổi]
-    New[Password mới] --> N[Password KDF với salt mới]
+    U --> D[Unchanged DEK]
+    New[New password] --> N[Password KDF with fresh salt]
     N --> NK[New KEK]
     D --> R[Rewrap DEK]
     NK --> R
-    R --> W2[(Wrapped DEK mới + metadata)]
+    R --> W2[(New wrapped DEK + metadata)]
 ~~~
 
-**Rewrap không nhất thiết là re-encrypt.** Nếu DEK của dữ liệu không đổi, bản mã dữ liệu và nonce/IV tương ứng thường có thể giữ nguyên. Tuy nhiên, nếu old KEK hoặc DEK bị nghi **lộ cho kẻ tấn công**, chỉ rewrap không xóa bỏ khả năng họ đã giữ DEK hoặc plaintext. Khi đó cần **đánh giá thay DEK và mã hóa lại dữ liệu**, cùng phạm vi exfiltration và backup.
+**Rewrapping does not mean re-encrypting.** When the data DEK stays the same, data ciphertexts and their nonces/IVs can usually stay untouched. However, if the old KEK or DEK is suspected **compromised**, rewrapping does not eliminate the possibility an attacker kept the DEK or plaintext. In that case, **evaluate rotating the DEK and re-encrypting data**, alongside exfiltration and backup scope.
 
-### Tách password verifier khỏi password-derived KEK
+### Separating the password verifier from the password-derived KEK
 
-Ngay cả khi cùng một mật khẩu người dùng cấp hai mục đích, nên thiết kế **đường dẫn xuất riêng** và không lưu kết quả KEK trong database. Ví dụ:
+Even when one user password serves both purposes, design **separate derivation paths** and never store the KEK in the database. Example:
 
 ~~~text
 authVerifier = PasswordHash(
@@ -279,38 +279,38 @@ wrapKEK = PasswordKDF(
     password,
     wrapSalt,
     wrapParameters,
-    context="data-wrap/v1" theo sơ đồ hỗ trợ
+    context="data-wrap/v1" per supported scheme
 )
 ~~~
 
-Nếu KDF không có tham số `context` chuẩn hóa, sử dụng **salt độc lập** và định nghĩa cơ chế domain separation được đánh giá; không tự thêm một chuỗi vào password rồi giả định đã an toàn. Thông số và cách biểu diễn các trường cần tuân theo thuật toán/KDF thực tế.
+If the KDF lacks a standardized `context` parameter, use **independent salts** and an evaluated domain-separation scheme rather than prepending ad-hoc strings to the password and assuming safety. Parameters and field encodings must follow the actual algorithm/KDF.
 
-## 8. Quên mật khẩu cũ khi dữ liệu bị khóa theo password
+## 8. Forgotten old password when data is locked under the password
 
-Đây là tình huống đòi quyết định kiến trúc và chính sách rõ ràng.
+This scenario requires explicit architectural and policy decisions.
 
-| Thiết kế | Server có thể reset credential? | Có thể truy cập lại dữ liệu cũ khi mất password cũ? |
+| Design | Can server reset login credential? | Can historical data be accessed after losing old password? |
 | --- | --- | --- |
-| **Xác thực bằng password verifier; dữ liệu dùng DEK trong KMS** | Có | Có thể, nếu danh tính đã phục hồi được cấp quyền KMS theo chính sách |
-| **Password-derived KEK là đường duy nhất để unwrap DEK** | Có thể cập nhật verifier | **Không**, nếu không còn password, KEK cũ, recovery secret hoặc bản DEK hợp lệ |
-| **Wrapped DEK có thêm recovery key được người dùng lưu** | Có | Có, nếu người dùng còn recovery key và cơ chế unwrap hợp lệ |
-| **Wrapped DEK có thêm recovery key trong KMS của tổ chức** | Có | Có, nếu tổ chức được phép và đủ kiểm soát sử dụng recovery KEK |
-| **Thiết bị khác còn phiên/khóa phục hồi hợp lệ** | Có | Có thể, nếu giao thức hỗ trợ xuất/rewrap DEK có kiểm soát |
-| **Người dùng mất mọi recovery path trong hệ thống zero-knowledge** | Có thể | Không nên hứa khôi phục được dữ liệu |
+| **Auth via password verifier; data uses KMS DEK** | Yes | Potentially yes, once recovered identity is granted KMS access per policy |
+| **Password-derived KEK is the only path to unwrap DEK** | Can update verifier | **No**, if old password, old KEK, recovery secret, and valid DEK copies are gone |
+| **Wrapped DEK has a user-held recovery key** | Yes | Yes, if user still holds the recovery key and a valid unwrap flow |
+| **Wrapped DEK has an org KMS recovery key** | Yes | Yes, if organization is authorized and meets recovery KEK controls |
+| **Another device holds an active session/recovery key** | Yes | Potentially yes, if protocol supports controlled DEK export/rewrap |
+| **User loses all recovery paths in a zero-knowledge system** | Yes | Must never promise data recovery |
 
-### Hai phương án quản trị phổ biến
+### Two common governance models
 
-**Phương án ưu tiên phục hồi nghiệp vụ:** Hệ thống giữ một recovery wrap do KMS/HSM quản lý, với MFA, dual control hoặc phê duyệt theo chính sách để dùng. Cần nói rõ nhà vận hành có **khả năng kỹ thuật phục hồi**, hạn chế quyền, audit và quản lý rủi ro nội bộ.
+**Business-recovery-first model:** the system maintains a recovery wrap managed by KMS/HSM, gated by MFA, dual control, or policy approvals. Clearly disclose that operators have the **technical capability to recover**, restrict privileges, audit usage, and manage insider risk.
 
-**Phương án ưu tiên bí mật đầu cuối:** Hệ thống không giữ recovery key giải mã. Người dùng được cung cấp recovery code/secret có entropy cao hoặc thiết bị ủy quyền để tự quản lý; khi mất tất cả đường phục hồi, dữ liệu có thể **không thể lấy lại**. Cần truyền đạt điều này trước khi người dùng lưu dữ liệu quan trọng.
+**End-to-end-secrecy-first model:** the system retains no decryption recovery key. Users receive high-entropy recovery codes/secrets or authorized devices to manage themselves; losing all recovery paths makes data **unrecoverable**. Communicate this clearly before users store critical data.
 
-Không có một công thức KDF nào biến password mới thành old KEK khi không biết password cũ hoặc vật liệu phục hồi. Nếu một sản phẩm tuyên bố “server hoàn toàn không có khóa mà vẫn khôi phục toàn bộ dữ liệu đã mã hóa chỉ từ email reset”, cần xem xét **đường phục hồi ẩn hoặc giới hạn của tuyên bố zero-knowledge**.
+No KDF formula turns a new password into an old KEK without the old password or recovery material. If a product claims "the server holds zero keys yet recovers all encrypted data solely from an email reset," inspect for **hidden recovery paths or overstated zero-knowledge claims**.
 
-## 9. Ví dụ Java: PBKDF2 và token reset ngẫu nhiên
+## 9. Java example: PBKDF2 and a random reset token
 
-Ví dụ sau nhằm làm rõ hai bài toán riêng: **dẫn xuất từ password** bằng PBKDF2-HMAC-SHA-256 và **tạo token reset** bằng CSPRNG rồi lưu **digest của token**. Java SE phổ biến hỗ trợ PBKDF2; trong hệ thống mới nên đánh giá **Argon2id** với thư viện đã được thẩm định khi chính sách cho phép.
+The example below clarifies two distinct problems: **password derivation** via PBKDF2-HMAC-SHA-256 and **generating a CSPRNG reset token** while storing the **token digest**. Standard Java SE includes PBKDF2; for new systems, evaluate **Argon2id** via a vetted library where policy allows.
 
-**Không coi số vòng lặp trong ví dụ là ngưỡng chuẩn production**; phải benchmark và cập nhật theo môi trường, mô hình tấn công và hướng dẫn hiện hành. Đoạn mã chưa có persistence, email, CSRF, MFA, database transaction, rate limit hoặc quá trình reset hoàn chỉnh.
+**Do not treat the iteration count in this example as a production threshold**; benchmark and tune to your environment, threat model, and current guidance. The snippet omits persistence, email, CSRF, MFA, DB transactions, rate limiting, and full reset orchestration.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -339,7 +339,7 @@ public final class PasswordResetKdfDemo {
         }
 
         PBEKeySpec spec = new PBEKeySpec(
-                password, salt, iterations, 256); // output 256 bit
+                password, salt, iterations, 256); // 256-bit output
         try {
             return SecretKeyFactory
                     .getInstance("PBKDF2WithHmacSHA256")
@@ -356,10 +356,10 @@ public final class PasswordResetKdfDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // CHỈ ĐỂ DEMO: password thật không được hard-code.
+        // DEMO ONLY: real passwords must never be hard-coded.
         char[] password = { 'D', 'e', 'm', 'o', '-', 'N', 'o', 't', '-', 'R', 'e', 'a', 'l' };
         byte[] authSalt = randomBytes(16);
-        int demoIterations = 100_000; // không phải khuyến nghị production
+        int demoIterations = 100_000; // not a production recommendation
 
         byte[] verifier = deriveWithPbkdf2(
                 password, authSalt, demoIterations);
@@ -369,27 +369,27 @@ public final class PasswordResetKdfDemo {
         System.out.println("Verifier matches: "
                 + MessageDigest.isEqual(verifier, again));
 
-        // Reset token là dữ liệu NGẪU NHIÊN entropy cao,
-        // không phải mật khẩu do con người chọn.
+        // Reset tokens are HIGH-ENTROPY random data,
+        // not human-chosen passwords.
         byte[] rawToken = randomBytes(32);
         String resetToken = Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(rawToken);
 
-        // Lưu token digest, userId, expiresAt, usedAt ở DB,
-        // chỉ gửi resetToken qua kênh phục hồi được chấp nhận.
+        // Store token digest, userId, expiresAt, usedAt in DB;
+        // send resetToken only over an approved recovery channel.
         byte[] tokenDigestForStorage = sha256(
                 resetToken.getBytes(StandardCharsets.US_ASCII));
 
-        // Minh họa kiểm tra digest; TTL, one-time và transaction
-        // bắt buộc được thực thi riêng ở tầng lưu trữ.
+        // Illustrates digest check; TTL, single-use, and transactions
+        // must be enforced separately at the persistence layer.
         byte[] receivedDigest = sha256(
                 resetToken.getBytes(StandardCharsets.US_ASCII));
         System.out.println("Reset token digest matches: "
                 + MessageDigest.isEqual(
                         tokenDigestForStorage, receivedDigest));
 
-        // Best effort đối với các mảng do ứng dụng quản lý.
+        // Best-effort cleanup of application-managed arrays.
         Arrays.fill(password, '\0');
         Arrays.fill(verifier, (byte) 0);
         Arrays.fill(again, (byte) 0);
@@ -397,23 +397,23 @@ public final class PasswordResetKdfDemo {
         Arrays.fill(tokenDigestForStorage, (byte) 0);
         Arrays.fill(receivedDigest, (byte) 0);
 
-        // Không in resetToken hoặc giá trị dẫn xuất ra log.
+        // Never print resetToken or derived values to logs.
     }
 }
 ~~~
 
-### Cách hiểu đúng ví dụ
+### Interpreting the example accurately
 
-- Password được người dùng đặt nên cần password KDF **có chi phí tính toán**. Trong demo, PBKDF2 tạo 32 byte đầu ra; ở production, phải dùng thuật toán và parameters được chính sách phê duyệt.
-- Reset token được tạo từ **32 byte CSPRNG** và có entropy cao. Lưu SHA-256 digest cho token ngẫu nhiên là khác với việc lưu SHA-256(password) vốn có nguy cơ đoán offline.
-- `Base64.getUrlEncoder().withoutPadding()` chỉ mã hóa biểu diễn cho URL; **không mã hóa bảo mật token**. Bảo mật đến từ entropy, TTL, phạm vi và tính một lần.
-- `MessageDigest.isEqual()` hỗ trợ so sánh giá trị nhạy cảm theo cách phù hợp hơn so với tự dùng so sánh byte dừng sớm; tầng database vẫn cần bảo đảm chọn đúng bản ghi và xử lý giao dịch.
-- Xóa `char[]` và `byte[]` chỉ **best effort**: Java runtime/provider và `String resetToken` có thể có bản sao trong bộ nhớ không xóa trực tiếp được.
-- Không dùng cùng `verifier` trong ví dụ làm **KEK giải mã dữ liệu**. Luồng dẫn xuất KEK cần thiết kế độc lập, salt riêng, kiểm tra toàn vẹn khi unwrap và cơ chế recovery phù hợp.
+- User passwords require a **computationally costly** password KDF. In the demo, PBKDF2 outputs 32 bytes; production must use policy-approved algorithms and parameters.
+- Reset tokens come from **32 CSPRNG bytes** and carry high entropy. Storing a SHA-256 digest for a high-entropy random token differs fundamentally from storing `SHA-256(password)`, which suffers offline guessing.
+- `Base64.getUrlEncoder().withoutPadding()` only encodes bytes safely for URLs; **it does not encrypt the token**. Security comes from entropy, TTL, scope, and single-use enforcement.
+- `MessageDigest.isEqual()` compares sensitive digests more safely than early-exit byte loops; the database layer must still select the exact record and enforce transactions.
+- Zeroing `char[]` and `byte[]` is **best effort**: Java runtime/providers and `String resetToken` may retain un-erasable copies in memory.
+- Never reuse `verifier` here as a **data-decryption KEK**. KEK derivation needs an independent flow, separate salt, integrity verification on unwrap, and proper recovery mechanisms.
 
-## 10. Lưu metadata KDF và wrapped DEK đúng cách
+## 10. Storing KDF metadata and wrapped DEKs properly
 
-Trong password hashing, cần lưu đủ thông tin để **kiểm tra và nâng cấp** password verifier. Một bản ghi khái niệm:
+In password hashing, persist enough metadata to **verify and upgrade** password verifiers. Conceptual record:
 
 ~~~yaml
 userId: user-123
@@ -421,129 +421,129 @@ passwordVerifier:
   algorithm: argon2id
   version: "profile-2026-01"
   parameters:
-    memoryCost: "<theo chính sách đã benchmark>"
-    timeCost: "<theo chính sách đã benchmark>"
-    parallelism: "<theo chính sách đã benchmark>"
-  salt: "<bytes mã hóa Base64>"
-  hash: "<bytes mã hóa Base64>"
+    memoryCost: "<per benchmarked policy>"
+    timeCost: "<per benchmarked policy>"
+    parallelism: "<per benchmarked policy>"
+  salt: "<Base64-encoded bytes>"
+  hash: "<Base64-encoded bytes>"
 
 encryption:
   dekId: "user-123-data-key"
   wrappedDek:
-    algorithm: "được KMS hoặc thư viện phê duyệt"
-    kdfAlgorithm: "argon2id hoặc password KDF đã chọn"
-    kdfParameters: "<tham số riêng cho chức năng wrap>"
-    wrapSalt: "<salt độc lập với passwordVerifier.salt>"
+    algorithm: "KMS or library approved"
+    kdfAlgorithm: "argon2id or chosen password KDF"
+    kdfParameters: "<parameters dedicated to wrapping>"
+    wrapSalt: "<salt independent of passwordVerifier.salt>"
     wrappedKey: "<bytes>"
-    nonceAndTag: "<nếu thuật toán wrap/AEAD yêu cầu>"
-  recoveryWrap: "<chỉ nếu đã thiết kế và phê duyệt recovery path>"
+    nonceAndTag: "<if required by wrap/AEAD algorithm>"
+  recoveryWrap: "<only if a recovery path is designed and approved>"
 ~~~
 
-Đây là **mô hình dữ liệu minh họa**, không phải cấu hình có thể chạy hoặc gói JSON/YAML production. Với Argon2id password verifier, nhiều thư viện hỗ trợ **định dạng encoded hash chuẩn** chứa tham số, salt và kết quả; ưu tiên khả năng nâng cấp và tính tương thích của thư viện đã chọn. **Không đặt giá trị bí mật thật** trong bản mẫu, log hay tài liệu hướng dẫn.
+This is an **illustrative data model**, not runnable config or production JSON/YAML. For Argon2id verifiers, many libraries support a **standard encoded hash format** containing parameters, salt, and output; favor upgradability and library compatibility. **Never place real secrets** in templates, logs, or docs.
 
-Với dữ liệu đã mã hóa cần giữ:
+Encrypted data must preserve:
 
-- `keyId`, `keyVersion` của DEK/KEK tương ứng;
-- thuật toán và tham số AEAD/key wrap, cùng IV/nonce/tag nếu có;
-- AAD/context ràng buộc với đúng dữ liệu, tenant, version và mục đích;
-- phiên bản KDF, salt và policy để khôi phục **đúng khóa**, không phụ thuộc cấu hình mặc định hiện tại;
-- metadata về đường recovery, trạng thái và retention.
+- Corresponding DEK/KEK `keyId` and `keyVersion`;
+- AEAD/key-wrap algorithm and parameters, plus IV/nonce/tag if applicable;
+- AAD/context bound to the exact data, tenant, version, and purpose;
+- KDF version, salt, and policy to recover the **exact key**, independent of current defaults;
+- Recovery path metadata, state, and retention.
 
-**Không đồng nhất thay đổi tham số password KDF với việc có thể tính lại KEK cũ.** Khi nâng cấp parameters dùng bảo vệ DEK, cần giải bọc bằng **thông số cũ** rồi bọc lại theo thông số mới, tương tự quy trình đổi mật khẩu.
+**Never equate changing password KDF parameters with still being able to recompute the old KEK.** When upgrading parameters protecting a DEK, unwrap under the **old parameters** and rewrap under the new parameters, just like changing passwords.
 
-## 11. Quản lý khóa trong KMS/HSM và phân tách quyền
+## 11. Key management in KMS/HSM and separation of duties
 
-Khi KMS/HSM tham gia quản lý DEK, KEK hoặc recovery KEK, mỗi vai trò có phạm vi quyền riêng:
+When KMS/HSM helps manage DEKs, KEKs, or recovery KEKs, each role holds distinct boundaries:
 
-| Vai trò | Trách nhiệm thường gặp | Không nên mặc nhiên có |
+| Role | Typical responsibilities | Should not have by default |
 | --- | --- | --- |
-| **Key owner** | Chọn yêu cầu phục hồi, cryptoperiod, retention, mức rủi ro, quy trình reset nhạy cảm | Quyền tự xuất DEK hoặc bỏ qua phê duyệt |
-| **Key custodian** | Tạo/cấu hình khóa, quản lý IAM/key policy, rotation, vô hiệu hóa và hủy theo phê duyệt | Quyền tự yêu cầu recovery trái mục đích |
-| **Account service** | Xác minh reset token và cập nhật password verifier | Quyền giải mã toàn bộ dữ liệu nếu không cần |
-| **Encryption service** | `Encrypt`, `Decrypt`, `Wrap`, `Unwrap` theo đúng key ID và tenant | Quyền tự sửa policy hoặc xóa khóa |
-| **Recovery operator/service** | Kích hoạt đường recovery có kiểm soát, ghi nhận chấp thuận và điều kiện | Quyền khôi phục mọi DEK bằng một thao tác không kiểm soát |
-| **Security/auditor** | Rà soát sự kiện, trách nhiệm và bằng chứng phục hồi | Khả năng tự sửa log hoặc dùng key material |
+| **Key owner** | Define recovery requirements, cryptoperiod, retention, risk tolerance, sensitive reset policies | Ability to export DEKs unilaterally or bypass approvals |
+| **Key custodian** | Create/configure keys, manage IAM/key policies, rotation, disabling, and approved destruction | Ability to trigger recovery unauthorized for personal use |
+| **Account service** | Verify reset tokens and update password verifiers | Broad permission to decrypt all user data unnecessarily |
+| **Encryption service** | `Encrypt`, `Decrypt`, `Wrap`, `Unwrap` scoped to exact key ID and tenant | Ability to edit policies or delete keys |
+| **Recovery operator/service** | Trigger controlled recovery with recorded approvals and conditions | Unaudited bulk DEK recovery capability |
+| **Security/auditor** | Review events, accountability, and recovery evidence | Ability to tamper with logs or use key material |
 
-Một tài khoản vừa được reset mật khẩu **không nên tự động nhận lại mọi quyền nhạy cảm** mà không có bước đánh giá cần thiết. Với quyền xuất dữ liệu đặc biệt, sử dụng recovery KEK, thay email phục hồi hoặc thu hồi MFA, có thể yêu cầu **step-up authentication**, giới hạn thời gian, nhiều người phê duyệt hoặc trì hoãn theo chính sách.
+An account whose password was just reset **should not automatically regain every sensitive privilege** without review. Special data exports, recovery KEK invocation, changing recovery email, or revoking MFA may warrant **step-up authentication**, time limits, multi-party approvals, or policy cooling-off delays.
 
-### Liên hệ với envelope encryption
+### Connection to envelope encryption
 
-Hệ thống có thể dùng **AES-GCM** để mã hóa dữ liệu bằng DEK ngẫu nhiên; DEK được bọc bởi KEK trong KMS. Password reset của tài khoản truy cập hệ thống chỉ thay đổi quyền xác thực, **không tự thay DEK/KEK**. Nhưng nếu password-derived KEK là một đường wrap của DEK, thì cần rewrap khi đổi mật khẩu; muốn reset khi quên password cũ phải có đường recovery độc lập.
+Systems may use **AES-GCM** to encrypt data with random DEKs wrapped by a KMS KEK. Resetting the login account's password changes authentication credentials only, **without altering DEKs/KEKs**. However, if a password-derived KEK wraps the DEK, password changes require rewrapping, and resetting after forgetting the old password requires an independent recovery path.
 
-**Chữ ký số** cũng là khía cạnh riêng: reset mật khẩu tài khoản không tự thu hồi private signing key, chứng thư hay chữ ký đã tạo. Nếu người dùng có chứng thư để ký hóa đơn/artefact, cần chính sách xác thực việc sử dụng private signing key, xử lý khóa bị lộ và cập nhật chứng thư độc lập với mật khẩu login.
+**Digital signatures** are also distinct: resetting an account password does not automatically revoke private signing keys, certificates, or prior signatures. If users hold signing keys/certificates for invoices or artifacts, enforce private signing key usage controls, compromise handling, and certificate lifecycle separately from login passwords.
 
-## 12. Xử lý sự cố và vòng đời khóa khi reset
+## 12. Incident handling and key lifecycle during resets
 
-Một yêu cầu reset có thể là hoạt động bình thường, cũng có thể là tín hiệu **account takeover**, credential stuffing hoặc đường vòng tấn công dữ liệu mã hóa.
+A reset request may be legitimate user activity, or a sign of **account takeover**, credential stuffing, or an attempt to bypass encryption controls.
 
-### Một kịch bản cụ thể
+### Concrete scenario
 
-Giả sử tài khoản dùng email để nhận reset link và DEK của khách hàng được bọc bằng recovery KEK trong KMS. Kẻ tấn công chiếm được hộp thư, reset password thành công và tìm cách yêu cầu hệ thống phục hồi DEK.
+Suppose accounts receive reset links via email and customer DEKs are wrapped under a KMS recovery KEK. An attacker compromises the email inbox, completes a password reset, and tries to request DEK recovery.
 
-Nếu account service xem việc reset email là đủ để cấp **quyền Unwrap bằng recovery KEK**, đối thủ có thể lấy dữ liệu dù không biết password cũ. Đây là lý do cần **phân tách chứng minh quyền kiểm soát email khỏi quyền khôi phục vật liệu khóa**, đặc biệt với dữ liệu nhạy cảm.
+If the account service treats an email reset as sufficient to grant **Unwrap rights via the recovery KEK**, the adversary accesses encrypted data without knowing the old password. This is why **proving email control must be separated from key-material recovery**, especially for sensitive data.
 
-**Biện pháp:** xác minh yếu tố mạnh độc lập khi yêu cầu recovery, giới hạn quyền KMS, phát hiện bất thường, phê duyệt đối với trường hợp rủi ro cao, audit và thông báo ngoài băng khi thích hợp.
+**Mitigations:** independent strong-factor verification on recovery requests, strict KMS permissions, anomaly detection, approvals for high-risk recoveries, auditing, and out-of-band notifications where feasible.
 
-### Phân loại sự cố và hành động
+### Incident classification and response
 
-| Tình huống | Nguy cơ | Hành động ưu tiên |
+| Scenario | Risk | Priority action |
 | --- | --- | --- |
-| Có nhiều yêu cầu reset bất thường | Enumeration, quấy rối, dò quyền | Rate limit, giám sát, không lộ trạng thái tài khoản |
-| Reset token lộ trước khi sử dụng | Account takeover trong TTL | Thu hồi token, điều tra log/kênh rò rỉ, tăng bảo vệ reset |
-| Mật khẩu cũ bị lộ nhưng DEK chưa chắc bị lộ | Đoán/đăng nhập trái phép, nguy cơ unwrap nếu có wrapped DEK | Thay credential, rà soát phiên, đánh giá có phải xoay KEK/DEK |
-| Attacker đã lấy **old KEK hoặc DEK** | Có thể đã giải mã dữ liệu cũ | Không chỉ rewrap; đánh giá rotate DEK/re-encrypt, ảnh hưởng và thông báo |
-| Recovery KEK trong KMS bị lạm dụng | Mở rộng phạm vi truy cập dữ liệu nhiều người | Cô lập quyền, điều tra event KMS, thay/thu hồi đường recovery nếu cần |
-| Không còn password cũ hay recovery path | Không thể giải bọc DEK | Không hứa khôi phục; thực thi chính sách mất dữ liệu/khôi phục từ đường hợp lệ khác |
-| KMS key bị hủy nhầm | Dữ liệu có thể mất khả năng giải mã vĩnh viễn | Kiểm kê phụ thuộc, retention, backup và phê duyệt trước khi hủy |
+| Unusual spike in reset requests | Enumeration, harassment, privilege probing | Rate limit, monitor, avoid leaking account status |
+| Reset token leaked before use | Account takeover within TTL | Revoke token, investigate logs/leak vector, harden reset delivery |
+| Old password leaked, DEK status uncertain | Unauthorized login, unwrap risk if wrapped DEK is reachable | Rotate credentials, audit sessions, evaluate rotating KEK/DEK |
+| Attacker obtained **old KEK or DEK** | Historical data may already be decrypted | Do not just rewrap; evaluate DEK rotation/re-encryption, impact, and notifications |
+| KMS recovery KEK abused | Broad multi-user data exposure | Isolate permissions, audit KMS events, rotate/revoke recovery path if needed |
+| Neither old password nor recovery path remains | Cannot unwrap DEK | Do not promise recovery; follow data-loss or alternate valid recovery policies |
+| KMS key deleted by mistake | Data may become permanently undecryptable | Inventory dependencies, retention, backups, and require approvals before deletion |
 
-### Vòng đời thành phần liên quan
+### Lifecycle of involved components
 
-- **Password verifier:** cập nhật khi đổi/reset mật khẩu, nâng cấp password KDF khi người dùng đăng nhập hợp lệ hoặc qua quy trình di chuyển được đánh giá.
-- **Reset token:** tạo, cấp qua kênh phục hồi, hết hạn nhanh, dùng một lần, thu hồi/hủy sau sử dụng; chỉ giữ log metadata an toàn.
-- **Password-derived KEK:** dẫn xuất theo phiên/mục đích, không ghi rõ ra DB/log; sau reset/change chỉ dùng KEK mới khi đã thực hiện rewrap hợp lệ.
-- **DEK:** có cryptoperiod, key ID/version, chính sách AEAD nonce, retention và khả năng giải mã dữ liệu cũ. **Đổi password không mặc nhiên là đổi DEK**.
-- **Recovery KEK:** cần chính sách truy cập riêng, backup/HA/DR, dual control khi thích hợp, audit và kế hoạch thay thế khi bị lộ.
-- **Signing key/private key:** có thể liên quan xác thực hoặc ký giao dịch, nhưng không nên xử lý vòng đời chỉ bằng thay mật khẩu đăng nhập.
+- **Password verifier:** updated on password change/reset; password KDF upgraded on valid login or evaluated migration.
+- **Reset token:** generated, delivered over recovery channel, short-lived, single-use, revoked/invalidated after use; log safe metadata only.
+- **Password-derived KEK:** derived per session/purpose, never persisted plaintext to DB/logs; after reset/change, use new KEK only after valid rewrapping.
+- **DEK:** has cryptoperiod, key ID/version, AEAD nonce rules, retention, and historical decryption support. **Changing passwords does not inherently rotate DEKs**.
+- **Recovery KEK:** needs separate access policies, backup/HA/DR, dual control where appropriate, auditing, and a compromise replacement plan.
+- **Signing key/private key:** may relate to auth or transaction signing, yet its lifecycle must not hinge solely on login password resets.
 
-## 13. Những sai lầm phổ biến
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Coi password reset là tự động khôi phục dữ liệu E2EE | Hứa sai tính năng hoặc làm mất dữ liệu khi cập nhật wrapped DEK | Phân biệt authentication và encryption; thiết kế recovery path từ đầu |
-| Lưu `SHA-256(password)` làm verifier | Dò mật khẩu offline nhanh nếu database bị lộ | Password KDF mạnh + salt riêng + chính sách bổ sung |
-| Dùng HKDF đơn độc để “làm chậm” đoán mật khẩu | Không tăng chi phí guess theo ý định | Argon2id/scrypt/PBKDF2 được cấu hình phù hợp |
-| Lấy password verifier đã lưu làm KEK | Lộ verifier đồng nghĩa lộ khóa giải mã | Tách mục đích và đường dẫn xuất; không lưu KEK trong DB |
-| Giữ nguyên salt và parameters nhưng mặc định đầu ra KDF không đổi khi password đổi | Đọc dữ liệu cũ không được hoặc sai key wrapping | Dùng old KEK unwrap, new KEK rewrap, lưu metadata |
-| Đổi password rồi xóa wrapped DEK cũ trước khi verify | Không thể khôi phục sau crash/sự cố | Giao dịch nhất quán, kiểm thử trước commit và recovery strategy |
-| Reset token quá ngắn, dùng timestamp/UUID yếu | Có thể đoán token | CSPRNG với entropy cao, TTL, hạn mức và dùng một lần |
-| Lưu reset token dạng rõ | Database leak cho phép reset tài khoản | Lưu token digest, không ghi token vào log |
-| Token dùng nhiều lần hoặc không xử lý race condition | Nhiều yêu cầu reset cùng hợp lệ | Atomic consume + transaction |
-| Trả “email không tồn tại” | Liệt kê tài khoản | Phản hồi chung, giảm khác biệt timing/trạng thái |
-| Link reset dựa trên Host header đầu vào | Reset URL bị tiêm domain độc hại | Origin cấu hình cố định và allowlist |
-| Cho phép reset email rồi lập tức `Unwrap` recovery DEK | Chiếm email dẫn tới giải mã dữ liệu | Recovery policy/step-up riêng và audit KMS |
-| Chỉ thay password khi nghi DEK đã lộ | Đối thủ vẫn có thể giữ DEK hoặc plaintext | Đánh giá khóa/dữ liệu đã lộ và thực hiện rotate/re-encrypt khi cần |
-| Xóa KMS/recovery KEK khi còn backup cũ | Không thể mở dữ liệu lưu trữ | Inventory phụ thuộc, kiểm thử restore, retention trước khi hủy |
-| Mã hóa mật khẩu bằng khóa đối xứng để “xác thực” | Server giữ khả năng giải mã password, tăng rủi ro | Lưu password verifier bằng password hashing đúng mục đích |
+| Assuming password reset automatically recovers E2EE data | False product promises or data loss when overwriting wrapped DEKs | Separate auth from encryption; design recovery paths upfront |
+| Storing `SHA-256(password)` as verifier | Fast offline password cracking if DB leaks | Strong password KDF + unique salt + layered policies |
+| Using HKDF alone to "slow down" password guessing | Does not add intended guessing cost | Appropriately configured Argon2id/scrypt/PBKDF2 |
+| Reusing stored password verifier as KEK | DB leak immediately exposes decryption key | Separate purposes and derivation paths; never persist KEK in DB |
+| Keeping salt and parameters unchanged while assuming KDF output stays constant across password changes | Fails to read old data or breaks key wrapping | Unwrap with old KEK, rewrap with new KEK, persist metadata |
+| Changing password and deleting old wrapped DEK before verifying new one | Unrecoverable state after crash/failure | Consistent transactions, pre-commit checks, and recovery strategy |
+| Short reset tokens, timestamps, or weak UUIDs | Predictable tokens | High-entropy CSPRNG, TTL, rate caps, and single-use |
+| Storing plaintext reset tokens | DB leak enables account resets | Store token digests, never log tokens |
+| Reusable tokens or ignoring race conditions | Multiple reset attempts succeed on one token | Atomic consumption + transactions |
+| Returning "email does not exist" | Account enumeration | Generic responses, minimize timing/status differences |
+| Building reset links from untrusted `Host` headers | Malicious domain injection into reset URLs | Configured fixed origin and allowlists |
+| Letting email reset immediately `Unwrap` recovery DEKs | Email compromise grants data decryption | Dedicated recovery policy/step-up and KMS auditing |
+| Only changing password when DEK is suspected leaked | Adversary may retain DEK or plaintext | Assess exposed keys/data and rotate/re-encrypt as needed |
+| Deleting KMS/recovery KEK while old backups exist | Archived data becomes unreadable | Dependency inventory, restore tests, retention before destruction |
+| Encrypting passwords symmetrically for "authentication" | Server can decrypt passwords, raising risk | Store password verifiers via proper password hashing |
 
-## 14. Checklist thiết kế và vận hành
+## 14. Design and operations checklist
 
-Trước khi đưa chức năng **Password reset và key derivation** vào production, đội kỹ thuật nên kiểm tra:
+Before shipping **Password reset and key derivation** to production, verify:
 
-1. **Phân biệt mục đích:** Mật khẩu chỉ xác thực hay còn dẫn xuất KEK giải mã dữ liệu? Tài liệu có ghi rõ hậu quả khi quên mật khẩu?
-2. **Password hashing:** Có thuật toán password KDF được phê duyệt, salt riêng, parameters được benchmark, định dạng có version và kế hoạch nâng cấp?
-3. **Tách khóa:** Password verifier, password-derived KEK, DEK, recovery KEK và signing key có được tách về chức năng và quyền không?
-4. **Token reset:** Token đủ entropy, lưu digest, mục đích giới hạn, TTL hợp lý, **atomic single-use** và không xuất hiện trong log/analytics?
-5. **Kênh phục hồi:** Reset URL từ origin tin cậy, HTTPS, không lộ email tồn tại, chống spam/rate limit và xử lý token rò rỉ?
-6. **MFA/step-up:** Reset tài khoản quản trị hay quyền khôi phục khóa có yêu cầu xác thực mạnh hơn việc sở hữu email không?
-7. **Đổi mật khẩu:** Nếu có password-wrapped DEK, quy trình có thể dùng old KEK unwrap, new KEK rewrap, salt mới và kiểm tra toàn vẹn không?
-8. **Quên mật khẩu:** Nếu không có old KEK, hệ thống có **recovery path thực sự độc lập** hay phải báo dữ liệu không thể phục hồi?
-9. **Tính nhất quán:** Cập nhật verifier và wrapped DEK có giao dịch/chiến lược khôi phục không? Retry có làm mất bản bọc còn hợp lệ?
-10. **KMS/HSM:** Có key owner/custodian, IAM least privilege, audit và phê duyệt riêng cho `Unwrap` bằng recovery KEK?
-11. **Mã hóa dữ liệu:** DEK dùng AEAD đúng nonce, key ID/version, dữ liệu cũ và backup vẫn truy cập được theo chính sách?
-12. **Khóa bị lộ:** Phát hiện lộ password, old KEK, DEK hay recovery KEK có dẫn tới đúng quy trình rotate/re-encrypt và đánh giá sự cố?
-13. **Session và thông báo:** Reset có thu hồi phiên thích hợp, gửi cảnh báo bảo mật và không tự động trao quyền nhạy cảm ngoài dự kiến?
-14. **Kiểm toán:** Có log request/complete reset, thay credential, sự kiện recovery, thao tác KMS mà không ghi token, password, KEK/DEK hay plaintext?
+1. **Purpose clarity:** Is the password purely for authentication or also deriving a data-decrypting KEK? Do docs accurately state forgotten-password consequences?
+2. **Password hashing:** Approved password KDF, unique salts, benchmarked parameters, versioned format, and upgrade plan?
+3. **Key separation:** Are password verifiers, password-derived KEKs, DEKs, recovery KEKs, and signing keys separated by role and permissions?
+4. **Reset tokens:** High entropy, digest stored, scoped purpose, short TTL, **atomic single-use**, and excluded from logs/analytics?
+5. **Recovery channel:** Reset URL from trusted origin, HTTPS, anti-enumeration, spam/rate limits, and leaked-token handling?
+6. **MFA/step-up:** Do admin resets or key recovery require stronger authentication than email possession alone?
+7. **Password change:** For password-wrapped DEKs, can the flow unwrap with old KEK, rewrap with new KEK and fresh salt, and verify integrity?
+8. **Forgotten password:** Without the old KEK, is there a **genuinely independent recovery path**, or clear disclosure that data cannot be recovered?
+9. **Consistency:** Do verifier and wrapped DEK updates use transactions/recovery strategies so retries never clobber valid wraps?
+10. **KMS/HSM:** Key owners/custodians, least-privilege IAM, auditing, and dedicated approvals for `Unwrap` with recovery KEKs?
+11. **Data encryption:** Do DEKs use AEAD with proper nonces, key IDs/versions, and preserve access to historical data and backups per policy?
+12. **Compromise response:** Do leaks of passwords, old KEKs, DEKs, or recovery KEKs trigger the right rotation/re-encryption and incident workflows?
+13. **Sessions and alerts:** Do resets revoke sessions appropriately, send security alerts, and avoid silently granting sensitive rights?
+14. **Auditing:** Logging reset requests/completions, credential changes, recovery events, and KMS calls without exposing tokens, passwords, KEKs/DEKs, or plaintext?
 
-### Ghi nhớ
+### Takeaways
 
-**Password reset** là quá trình khôi phục quyền thiết lập mật khẩu mới; **key derivation** là cách sinh vật liệu mật mã từ đầu vào. Nếu mật khẩu **chỉ dùng xác thực**, reset verifier có thể độc lập với DEK/KEK trong KMS. Nếu mật khẩu **dùng dẫn xuất KEK để mở DEK**, đổi mật khẩu có thể thực hiện bằng **unwrap rồi rewrap**, nhưng quên mật khẩu cũ đòi một **đường phục hồi độc lập**; nếu không có, dữ liệu có thể không thể giải mã. Sử dụng password KDF phù hợp (**Argon2id, scrypt hoặc PBKDF2 theo chính sách**), không nhầm với **HKDF**, bảo vệ reset token, quản lý quyền KMS/HSM và vòng đời khóa, đồng thời duy trì **kiểm toán, xoay vòng, thu hồi và hủy có kiểm soát**. Đây là cách thiết kế bảo vệ dữ liệu và tài khoản nhất quán thay vì chỉ triển khai một biểu mẫu “Quên mật khẩu?”.
+**Password reset** restores access to establish a new password; **key derivation** generates cryptographic material from inputs. When passwords **serve authentication only**, resetting verifiers stays independent of KMS DEKs/KEKs. When passwords **derive a KEK unlocking a DEK**, changing passwords can proceed via **unwrap then rewrap**, whereas forgetting the old password requires an **independent recovery path**—otherwise data may be undecryptable. Select an appropriate password KDF (**Argon2id, scrypt, or PBKDF2 per policy**), never confuse it with **HKDF**, protect reset tokens, govern KMS/HSM permissions and key lifecycles, and maintain **auditing, rotation, revocation, and controlled destruction**. This builds coherent data and account protection rather than merely shipping a "Forgot password?" form.

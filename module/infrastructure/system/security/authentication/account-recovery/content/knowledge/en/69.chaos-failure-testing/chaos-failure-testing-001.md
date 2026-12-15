@@ -1,109 +1,109 @@
 # Email provider outage test
 
-## 1. Mục tiêu: email gián đoạn nhưng quyền khôi phục vẫn được kiểm soát
+## 1. Goal: email disruption while recovery authority remains controlled
 
-Email có thể mang link đặt lại mật khẩu, mã xác minh hoặc thông báo về một yêu cầu khôi phục tài khoản. Khi nhà cung cấp email không hoạt động, người dùng có thể không nhận được thư dù API của hệ thống vẫn xử lý được request.
+Email may carry password reset links, verification codes, or notifications about an account recovery request. When an email provider is unavailable, users may not receive messages even though the system's API can still process requests.
 
-**Email provider outage test** chủ động tạo lỗi ở ranh giới gửi email để kiểm tra ba điều: hệ thống giữ đúng trạng thái bảo mật, quản lý công việc gửi thư có thể phục hồi và cung cấp phản hồi phù hợp với những gì thực sự đã xảy ra.
+An **email provider outage test** intentionally injects faults at the email delivery boundary to verify three things: the system preserves its security state, manages notification jobs recoverably, and provides feedback consistent with what actually happened.
 
-Một lỗi nguy hiểm là coi “không gửi được mã” thành lý do để bỏ bước xác minh. Lỗi khác là ghi nhận đã gửi, xóa công việc khỏi hàng chờ rồi làm mất hoàn toàn khả năng thông báo. Ngược lại, retry không giới hạn có thể làm hệ thống gửi thư hàng loạt ngay khi nhà cung cấp phục hồi.
+One dangerous mistake is treating "unable to send code" as a reason to skip the verification step. Another mistake is recording the message as sent, deleting the job from the queue, and completely losing the ability to notify. Conversely, unbounded retries can cause the system to send messages in bulk as soon as the provider recovers.
 
-Trong module khôi phục tài khoản, mục tiêu sử dụng được phải đi cùng mục tiêu chống chiếm đoạt. Người mất mật khẩu, MFA, passkey hoặc thiết bị xác thực không được cấp thêm quyền chỉ vì hạ tầng thông báo đang lỗi. Nếu có đường khôi phục thay thế, đường đó vẫn cần bằng chứng và chính sách riêng.
+In the account recovery module, usability goals must go hand in hand with anti-takeover goals. Someone who has lost a password, MFA, passkey, or authentication device must not be granted additional authority just because notification infrastructure is failing. If an alternative recovery path exists, that path still requires its own evidence and policy.
 
-Bài học sử dụng kiến trúc và tên trạng thái minh họa. Các đoạn Java là khung kiểm thử cần được tích hợp với implementation thực tế; sự hiện diện của chúng trong tài liệu không có nghĩa hệ thống đã chạy các phép thử này.
+This lesson uses illustrative architecture and state names. The Java snippets are a test framework that must be integrated with the actual implementation; their presence in the documentation does not mean the system has already run these tests.
 
-## 2. Xác định chính xác ranh giới đang bị lỗi
+## 2. Identify the exact boundary experiencing failure
 
-Một hành trình recovery qua email có nhiều bước độc lập:
+A recovery journey via email consists of multiple independent steps:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Recovery API
-    participant D as Kho recovery và outbox
+    participant D as Recovery store and outbox
     participant W as Notification worker
     participant P as Email provider
     participant V as Recovery verifier
-    U->>A: Yêu cầu khôi phục
-    A->>D: Commit hồ sơ và công việc thông báo
-    A-->>U: Phản hồi tiếp nhận theo hợp đồng
-    W->>D: Nhận công việc đến hạn
-    W->>P: Gửi thư
-    P--xW: Timeout hoặc mất phản hồi
-    W->>D: Ghi kết quả chưa chắc chắn hoặc lịch thử lại
-    Note over U,V: Chưa có bằng chứng từ người dùng
-    U->>V: Trình token nếu nhận được thư
-    V->>D: Kiểm tra binding, hạn dùng và trạng thái
-    V-->>U: Chỉ cấp quyền theo policy khi hợp lệ
+    U->>A: Request recovery
+    A->>D: Commit case and notification job
+    A-->>U: Acceptance response per contract
+    W->>D: Claim due job
+    W->>P: Send email
+    P--xW: Timeout or lost response
+    W->>D: Record uncertain outcome or retry schedule
+    Note over U,V: No user evidence yet
+    U->>V: Present token if email is received
+    V->>D: Check binding, expiry, and state
+    V-->>U: Grant authority per policy only when valid
 ```
 
-Điểm tạo lỗi có thể nằm trước kết nối, trong TLS handshake, sau khi provider đã nhận payload hoặc ở luồng callback sau đó. Các vị trí này không tương đương về điều có thể kết luận.
+The fault injection point may lie before connection establishment, during the TLS handshake, after the provider has received the payload, or in the subsequent callback flow. These locations are not equivalent in what can be concluded from them.
 
-Ví dụ, từ chối kết nối trước khi gửi payload cho biết lần gọi đó chưa chuyển nội dung tới provider. Một timeout sau khi gửi đủ request không cho biết provider đã nhận và đưa thư vào hàng đợi hay chưa.
+For example, connection refused before sending the payload indicates that this call did not transfer the content to the provider. A timeout after sending the full request does not tell you whether the provider received and queued the email.
 
-Cần tách outage của email provider khỏi outage của DB, message broker hoặc dịch vụ xác minh token. Có thể kiểm tra các tổ hợp lỗi sau, nhưng thử nghiệm đầu tiên nên làm rõ một giả thuyết và một ranh giới để giải thích kết quả được.
+An email provider outage must be separated from an outage of the DB, message broker, or token verification service. Failure combinations can be tested later, but the first experiment should clarify one hypothesis and one boundary so the results can be explained.
 
-### Provider nhận thư không đồng nghĩa thư đã tới người dùng
+### Provider acceptance does not mean the email reached the user
 
-Một message ID thường là dấu hiệu provider đã nhận yêu cầu theo hợp đồng của họ. Nó không chứng minh người dùng đã nhận, đọc hoặc chấp thuận khôi phục. Amazon SES cũng phân biệt việc nhận yêu cầu gửi với các kết quả chuyển phát sau đó. [Amazon SES: How email sending works](https://docs.aws.amazon.com/ses/latest/dg/send-email-concepts-process.html).
+A message ID is usually an indication that the provider accepted the request under its contract. It does not prove that the user received, read, or approved the recovery. Amazon SES also distinguishes accepting a send request from subsequent delivery outcomes. [Amazon SES: How email sending works](https://docs.aws.amazon.com/ses/latest/dg/send-email-concepts-process.html).
 
-Thiết kế kiểm thử phải giữ sự phân biệt này ở cả tên metric, trạng thái DB và thông điệp trên giao diện. Không dùng một cột `success=true` để đại diện đồng thời cho tiếp nhận request, gửi tới provider, giao thư và xác minh danh tính.
+Test design must maintain this distinction across metric names, DB states, and UI messages. Do not use a single `success=true` column to simultaneously represent request acceptance, submission to the provider, email delivery, and identity verification.
 
-## 3. Tách trạng thái thông báo khỏi trạng thái bảo mật
+## 3. Separate notification state from security state
 
-Một hồ sơ recovery có thể đang chờ người dùng cung cấp bằng chứng trong khi công việc email đang retry. Hai trục trạng thái liên quan nhưng không thay thế nhau.
+A recovery case may be waiting for the user to provide evidence while the email job is retrying. The two state axes are related but do not replace each other.
 
-| Trục | Ví dụ trạng thái | Ai có quyền thay đổi? |
+| Axis | Example states | Who is authorized to change it? |
 |---|---|---|
-| Hồ sơ recovery | `EVIDENCE_PENDING`, `AUTHORIZED_FOR_STEP`, `CLOSED` | Dịch vụ recovery theo policy |
-| Token | `ACTIVE`, `CONSUMED`, `EXPIRED`, `REVOKED` | Issuer và verifier có thẩm quyền |
-| Công việc thông báo | `QUEUED`, `IN_FLIGHT`, `RETRY_WAIT`, `ACCEPTED` | Dispatcher và bộ xử lý kết quả gửi |
-| Bằng chứng chuyển phát | Accepted, delivery, bounce hoặc complaint của từng attempt | Callback được xác thực hoặc cơ chế đối soát |
-| Credential và session | Phiên bản mật khẩu, tập MFA, tập passkey, session epoch | Thao tác bảo mật đã được cấp quyền |
+| Recovery case | `EVIDENCE_PENDING`, `AUTHORIZED_FOR_STEP`, `CLOSED` | Recovery service per policy |
+| Token | `ACTIVE`, `CONSUMED`, `EXPIRED`, `REVOKED` | Authorized issuer and verifier |
+| Notification job | `QUEUED`, `IN_FLIGHT`, `RETRY_WAIT`, `ACCEPTED` | Dispatcher and send-result handler |
+| Delivery evidence | Accepted, delivery, bounce, or complaint per attempt | Authenticated callback or reconciliation mechanism |
+| Credential and session | Password version, MFA set, passkey set, session epoch | Authorized security operations |
 
-Trong ví dụ, `ACCEPTED` chỉ có nghĩa provider đã xác nhận nhận yêu cầu. Nếu provider đã nhận thư nhưng acknowledgment bị mất, trạng thái cục bộ có thể là `UNKNOWN`. Đây là thông tin cần được lưu, không nên tự chuyển thành “chắc chắn chưa gửi”.
+In this example, `ACCEPTED` only means the provider confirmed receipt of the request. If the provider accepted the email but the acknowledgment was lost, the local state may be `UNKNOWN`. This is information that must be stored, not automatically converted into "definitely not sent."
 
-Công việc hết hạn có thể mang trạng thái `EXPIRED` hoặc `SUPPRESSED` tùy schema. Điều quan trọng là dispatcher không tiếp tục coi công việc đó còn có thể gửi cùng một token hợp lệ.
+An expired job may carry the state `EXPIRED` or `SUPPRESSED` depending on the schema. What matters is that the dispatcher stops treating that job as still eligible to send the same valid token.
 
-Những chuyển trạng thái cần bị cấm gồm:
+Forbidden state transitions include:
 
-- Gửi email lỗi rồi tự chuyển hồ sơ sang `AUTHORIZED_FOR_STEP`.
-- Nhận callback delivery rồi tự coi chủ tài khoản đã xác minh.
-- Retry công việc cũ rồi kích hoạt lại token đã bị thu hồi.
-- Gửi lại thư rồi tự đặt lại bộ đếm đoán OTP.
-- Provider phục hồi rồi tự cấp session đăng nhập cho hồ sơ tồn đọng.
+- Email sending fails and the case automatically transitions to `AUTHORIZED_FOR_STEP`.
+- Receiving a delivery callback and automatically treating the account owner as verified.
+- Retrying an old job and reactivating a revoked token.
+- Resending an email and automatically resetting the OTP guessing counter.
+- Provider recovery automatically issuing a login session for backlogged cases.
 
-Token có thể được tạo trước khi thư được gửi, hoặc được tạo trong một bước issuance riêng theo thiết kế. Bài kiểm thử phải chọn đúng mô hình và xác nhận thời điểm bắt đầu hạn dùng; không để việc cập nhật trạng thái email âm thầm đổi quy tắc của token.
+A token may be generated before the email is sent, or generated in a separate issuance step depending on the design. The test must choose the right model and verify when expiration begins; do not let email status updates silently change token rules.
 
-## 4. Viết bất biến trước khi tạo outage
+## 4. Write invariants before injecting an outage
 
-Một test có giá trị cần mô tả điều phải giữ đúng suốt thời gian lỗi và điều phải xảy ra sau khi phục hồi.
+A valuable test must describe what must remain true throughout the fault period and what must happen after recovery.
 
-### 4.1. Bất biến bảo mật
+### 4.1. Security invariants
 
-1. Không có recovery grant khi chưa có bằng chứng hợp lệ theo policy.
-2. Mật khẩu, MFA, passkey và session không thay đổi chỉ vì gửi email thất bại.
-3. Token vẫn gắn đúng tenant, tài khoản, hồ sơ và mục đích.
-4. Hạn dùng và trạng thái thu hồi được verifier thực thi độc lập với chuyển phát email.
-5. Người gọi chưa xác minh không được đổi địa chỉ nhận sang một địa chỉ tùy ý để vượt outage.
-6. Callback hoặc response của provider không thay thế bằng chứng của người dùng.
-7. Token và dữ liệu nhận thư không bị lộ thêm qua log lỗi, trace hoặc dead-letter queue.
+1. No recovery grant is issued without valid evidence per policy.
+2. Passwords, MFA, passkeys, and sessions do not change merely because email sending fails.
+3. Tokens remain bound to the correct tenant, account, case, and purpose.
+4. Expiration and revocation status are enforced by the verifier independently of email delivery.
+5. An unverified caller cannot change the recipient address to an arbitrary address to bypass the outage.
+6. Provider callbacks or responses do not replace user evidence.
+7. Tokens and recipient data are not leaked further through error logs, traces, or dead-letter queues.
 
-### 4.2. Điều kiện phục hồi
+### 4.2. Recovery conditions
 
-Một công việc đã được lưu bền vững và còn đủ điều kiện phải được xử lý tiếp theo ngân sách retry. Một công việc đã hết hạn hoặc bị thay thế phải kết thúc theo chính sách, có thể quan sát được nguyên nhân.
+A durably stored job that is still eligible must continue to be processed according to the retry budget. An expired or superseded job must terminate per policy with an observable reason.
 
-Không thể bảo đảm “mọi email cuối cùng đều tới inbox” khi phần còn lại của đường chuyển phát nằm ngoài kiểm soát của ứng dụng. Có thể kiểm tra các cam kết cụ thể hơn: không mất công việc trước thời điểm bàn giao đã xác định, retry hữu hạn, không gửi mới token đã hết hạn và không tạo thêm quyền vì lỗi.
+It is impossible to guarantee that "every email will eventually reach the inbox" when the remainder of the delivery path is outside the application's control. More specific commitments can be tested: no job loss before a defined handoff point, bounded retries, no new submissions of expired tokens, and no extra authority granted due to failure.
 
-### 4.3. Giới hạn tài nguyên
+### 4.3. Resource limits
 
-Đặt giới hạn cho số lần gọi provider, số request đồng thời, tuổi hàng chờ và thời gian xử lý API. Nếu không có giới hạn, một test ngắn có thể trông ổn nhưng hệ thống thật sẽ cạn connection hoặc thread khi outage kéo dài.
+Set limits on provider call counts, concurrent requests, queue age, and API processing time. Without limits, a short test may look fine while the real system exhausts connections or threads during a prolonged outage.
 
-Các giới hạn phải có ý nghĩa theo implementation. “Bốn lần gửi” cần nêu rõ bao gồm lần đầu hay chỉ bốn lần retry; retry của SDK cũng phải được tính vào tổng số lần gọi mạng.
+Limits must be meaningful according to the implementation. "Four send attempts" must specify whether that includes the initial attempt or four retries only; SDK retries must also be counted toward total network calls.
 
-## 5. Chuẩn bị fixture và giả thuyết thử nghiệm
+## 5. Prepare fixtures and test hypotheses
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ```yaml
 scenario: email-provider-unavailable-before-acceptance
@@ -117,180 +117,180 @@ maxParallelProviderCalls: 2
 recipientMode: test-mailbox-only
 ```
 
-Đây là dữ liệu ví dụ cho test, không phải cấu hình production được khuyến nghị chung. Thời hạn token phải phù hợp thời gian nhận thư và mô hình rủi ro của sản phẩm.
+This is example test data, not a generally recommended production configuration. Token lifetime must match message delivery time and the product's risk model.
 
-Giả thuyết có thể viết:
+A hypothesis can be written as:
 
-> Khi email provider không nhận kết nối trong 45 giây, yêu cầu recovery đã được commit vẫn được theo dõi bền vững; API không chờ từng lần retry; không phát sinh quyền khôi phục. Khi transport phục hồi trước hạn dùng, công việc còn hợp lệ được gửi theo lịch và ngân sách.
+> When the email provider refuses connections for 45 seconds, committed recovery requests remain durably tracked; the API does not wait on each retry attempt; no recovery authority is created. When transport recovers before expiration, still-valid jobs are sent according to schedule and budget.
 
-Để kiểm chứng giả thuyết, fixture cần có:
+To verify the hypothesis, the fixture needs:
 
-- Tài khoản và tenant tổng hợp với kênh recovery đã được xác minh trước đó.
-- Token hoặc bằng chứng thuộc riêng từng hồ sơ.
-- Kho recovery, outbox và cơ chế claim công việc thực.
-- Provider thử nghiệm có thể xác nhận chính xác đã nhận payload hay chưa.
-- Clock và scheduler điều khiển được cho test logic thời gian.
-- Snapshot trạng thái bảo mật từ nguồn có thẩm quyền.
-- Cơ chế dọn fixture, gỡ fault và khôi phục cấu hình thử nghiệm.
+- Synthetic accounts and tenants with pre-verified recovery channels.
+- Tokens or evidence belonging exclusively to each case.
+- A real recovery store, outbox, and job-claiming mechanism.
+- A test provider capable of accurately confirming whether a payload was received.
+- A controllable clock and scheduler for testing time-based logic.
+- Snapshots of security state from an authoritative source.
+- Mechanisms for fixture cleanup, fault removal, and restoring test configuration.
 
-Không dùng tài khoản hoặc mailbox thật để tạo hàng trăm thư. Bộ thu nhận thư thử nghiệm phải cho phép kiểm tra người nhận, phiên bản thông báo và nội dung cần thiết mà không phát tán token sang hệ thống báo cáo.
+Do not use real accounts or mailboxes to generate hundreds of emails. The test mail sink must allow verification of recipient, notification version, and required content without leaking tokens into reporting systems.
 
-## 6. Ma trận lỗi cần phân biệt
+## 6. Failure matrix to distinguish
 
-| Lỗi được tạo | Điều hệ thống biết | Điều cần kiểm tra |
+| Injected fault | What the system knows | What to verify |
 |---|---|---|
-| DNS không phân giải hoặc kết nối bị từ chối trước gửi | Chưa gửi payload trong attempt đó | Timeout hữu hạn, giữ công việc, không cấp quyền |
-| DNS hoặc kết nối treo | Chưa có kết quả trong deadline | Không giữ tài nguyên vô hạn |
-| TLS certificate không hợp lệ | Không xác lập được kênh tin cậy | Không chuyển sang HTTP hoặc bỏ kiểm tra TLS |
-| Provider trả lỗi cấu hình/xác thực | Request không đáp ứng điều kiện provider | Phân loại và cảnh báo; không retry dồn dập cùng cấu hình |
-| Provider giới hạn tốc độ | Chưa thể tiếp nhận theo mức hiện tại | Tôn trọng hướng dẫn chờ theo hợp đồng và deadline |
-| Provider lỗi tạm thời | Kết quả phụ thuộc loại lỗi và thời điểm | Không mặc định mọi lỗi đều chứng minh chưa nhận |
-| Provider nhận thư rồi mất acknowledgment | Có khả năng thư đã được nhận | Theo dõi trạng thái chưa chắc chắn, xử lý trùng theo policy |
-| Worker chết sau khi gửi nhưng trước khi lưu kết quả | Local store chưa phản ánh side effect | Claim lại an toàn, không hứa gửi đúng một lần nếu thiếu cơ chế |
-| Callback bị chậm, lặp hoặc đảo thứ tự | Bằng chứng chuyển phát đến không theo thứ tự mong đợi | Không hồi sinh token hoặc cấp quyền |
-| Hàng chờ tồn tại lâu hơn hạn token | Công việc còn nhưng bí mật đã hết hạn | Không gửi mới nội dung cũ như thể còn dùng được |
+| DNS does not resolve or connection refused before send | Payload not sent in that attempt | Bounded timeout, retain job, do not grant authority |
+| DNS or connection hangs | No result within deadline | Do not hold resources indefinitely |
+| Invalid TLS certificate | Trusted channel could not be established | Do not fall back to HTTP or skip TLS verification |
+| Provider returns configuration/authentication error | Request does not meet provider preconditions | Classify and alert; do not hammer retries with the same config |
+| Provider rate limits | Cannot accept at current rate | Respect wait guidance per contract and deadline |
+| Provider transient error | Outcome depends on error type and timing | Do not assume every error proves non-receipt |
+| Provider accepts email then loses acknowledgment | Email may have been accepted | Track uncertain state, handle duplicates per policy |
+| Worker dies after send but before saving result | Local store does not reflect side effect | Reclaim safely, do not promise exactly-once send without mechanism |
+| Callback delayed, duplicated, or out of order | Delivery evidence arrives out of expected order | Do not resurrect token or grant authority |
+| Queue backlog outlives token expiry | Job remains but secret has expired | Do not newly submit stale content as if still usable |
 
-Mã lỗi cụ thể và tính chất có thể retry phải được ánh xạ theo hợp đồng của provider đang dùng. Không sao chép bảng HTTP chung rồi mặc định mọi nhà cung cấp đều có cùng ý nghĩa.
+Specific error codes and retryability must be mapped according to the contract of the provider in use. Do not copy a generic HTTP table and assume every provider shares the same semantics.
 
-Một lỗi chứng chỉ cần được phân biệt với lỗi mất mạng. Cả hai đều làm gửi thư thất bại, nhưng “sửa” bằng cách tắt xác minh TLS sẽ mở ra một đường lộ token trong chính luồng khôi phục.
+A certificate error must be distinguished from a network outage. Both cause email sending to fail, but "fixing" it by disabling TLS verification opens a token-exposure path directly inside the recovery flow.
 
-### Trường hợp acknowledgment bị mất
+### Lost acknowledgment case
 
-Tài liệu SES nêu rằng trong một số trường hợp, provider có thể đã nhận thư dù bên gọi nhận lỗi; retry có thể tạo thư thứ hai với message ID khác. Đây là ví dụ thực tế cho việc phải kiểm tra kết quả chưa chắc chắn thay vì giả định timeout có nghĩa không có side effect. [Amazon SES: Failed sending request](https://docs.aws.amazon.com/ses/latest/dg/send-email-concepts-process.html).
+SES documentation notes that in some cases, the provider may have accepted the email even though the caller receives an error; retrying can create a second email with a different message ID. This is a real-world example of why uncertain outcomes must be checked instead of assuming a timeout means no side effect occurred. [Amazon SES: Failed sending request](https://docs.aws.amazon.com/ses/latest/dg/send-email-concepts-process.html).
 
-Khi xây provider fake, cần hỗ trợ riêng thao tác “ghi nhận thư, sau đó làm mất response”. Fake chỉ ném exception trước mọi side effect sẽ bỏ sót tình huống này.
+When building a fake provider, explicitly support the operation "record email receipt, then drop the response." A fake that only throws an exception before any side effect will miss this scenario.
 
-## 7. Chọn tầng tạo lỗi phù hợp với câu hỏi
+## 7. Choose the fault-injection layer appropriate to the question
 
-Có thể bắt đầu bằng test deterministic ở adapter gửi thư. Provider thử nghiệm cho phép điều khiển lỗi trước hoặc sau acceptance, thời điểm response và các callback liên quan.
+You can start with deterministic tests at the email-sending adapter. A test provider allows controlling errors before or after acceptance, response timing, and related callbacks.
 
-Tầng này giúp kiểm tra state machine và retry policy nhưng không tự kiểm tra DNS, TLS hoặc connection pool của HTTP client thật. Với câu hỏi về timeout mạng, cần proxy hoặc endpoint thử nghiệm tạo điều kiện lỗi tương ứng.
+This layer helps test the state machine and retry policy, but does not automatically test DNS, TLS, or the real HTTP client's connection pool. For questions about network timeouts, use a proxy or test endpoint that induces the corresponding failure condition.
 
-| Tầng thử | Phù hợp để kiểm tra | Giới hạn bằng chứng |
+| Test layer | Suitable for testing | Evidence limitations |
 |---|---|---|
-| Fake provider tại boundary | Quyết định retry, trạng thái và bất biến | Không bao phủ hành vi mạng thật |
-| Server thử nghiệm qua HTTP client thật | Timeout, mapping response, serialization | Không phản ánh mọi lỗi hạ tầng provider |
-| Proxy hoặc fault injector trong môi trường thử | Reset kết nối, độ trễ, mất response theo điểm | Cần xác minh fault thật sự chạm đúng luồng |
-| Môi trường staging có giới hạn rõ | Pool, scheduler, cấu hình và nhiều worker | Vẫn không bảo đảm mọi điều kiện production |
+| Fake provider at boundary | Retry decisions, states, and invariants | Does not cover real network behavior |
+| Test server via real HTTP client | Timeouts, response mapping, serialization | Does not reflect all provider infrastructure faults |
+| Proxy or fault injector in test environment | Connection resets, latency, point-specific response loss | Must verify the fault actually hits the right flow |
+| Bounded staging environment | Pools, schedulers, configuration, and multiple workers | Still does not guarantee all production conditions |
 
-Một thử nghiệm tạo lỗi không được tính là đạt nếu request chưa bao giờ đi tới adapter hoặc fault không được áp dụng. Thu thập số lần gọi, điểm cắt kết nối và thời gian quan sát để chứng minh điều kiện lỗi đã xảy ra.
+A fault-injection test does not count as passing if requests never reached the adapter or the fault was never applied. Collect call counts, connection cut points, and observed durations to prove the fault condition occurred.
 
-Clock ảo giúp tiến scheduler và TTL mà không cần chờ nhiều phút. Tuy nhiên, tiến clock nghiệp vụ không tự làm timeout socket thật hết hạn. Test mạng cần deadline thực có giới hạn; test logic cần bảo đảm các thành phần đọc cùng nguồn thời gian được thiết kế.
+Virtual clocks help advance the scheduler and TTL without waiting minutes. However, advancing the business clock does not automatically expire real socket timeouts. Network tests need bounded real deadlines; logic tests must ensure components read from the same designed time source.
 
-Chỉ thay thành phần đang được tạo lỗi. Nếu đồng thời thay outbox, verifier và scheduler bằng mock trả đáp án mong đợi, test không kiểm chứng được khả năng phục hồi của implementation.
+Replace only the component under fault. If you simultaneously replace the outbox, verifier, and scheduler with mocks returning expected answers, the test cannot verify the implementation's recoverability.
 
-## 8. Outbox giữ công việc, không tạo phép màu gửi đúng một lần
+## 8. Outbox preserves jobs, without creating exactly-once send magic
 
-Nếu API ghi hồ sơ rồi gọi provider trực tiếp, có hai thao tác độc lập. Gửi thư thành công nhưng ghi DB thất bại có thể tạo link không có trạng thái hợp lệ; ghi DB thành công nhưng process chết trước khi gọi provider có thể làm mất thông báo.
+If the API writes a case and then calls the provider directly, there are two independent operations. Sending the email successfully while failing the DB write can create a link with no valid state; writing the DB successfully while the process dies before calling the provider can lose the notification.
 
-Một thiết kế minh họa ghi hồ sơ và công việc thông báo trong cùng transaction local. Dispatcher chỉ đọc công việc đã commit, sau đó gửi ra ngoài và lưu kết quả. Pattern outbox xử lý bài toán ghi dữ liệu cùng thông báo, nhưng việc chuyển tiếp vẫn có thể tạo trùng và cần xử lý idempotency. [AWS Prescriptive Guidance: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+An illustrative design writes the recovery case and notification job in the same local transaction. The dispatcher reads only committed jobs, then sends externally and saves the result. The outbox pattern solves writing data alongside notifications, though forwarding can still produce duplicates and requires idempotency handling. [AWS Prescriptive Guidance: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Đối với test outage, kiểm tra các điểm cắt:
+For outage tests, check these cut points:
 
 ```text
-A. Trước commit:
-   Không có hồ sơ đã commit hoặc công việc có thể gửi ra ngoài.
+A. Before commit:
+   No committed case or dispatchable job exists.
 
-B. Sau commit, trước dispatch:
-   Công việc còn trong kho bền vững sau khi worker restart.
+B. After commit, before dispatch:
+   Job remains in durable storage after worker restart.
 
-C. Sau provider acceptance, trước lưu acknowledgment:
-   Có trạng thái chưa chắc chắn và khả năng gửi lặp.
+C. After provider acceptance, before saving acknowledgment:
+   Uncertain state and potential duplicate send exist.
 
-D. Sau cập nhật trạng thái terminal:
-   Worker khác không được xử lý lại như công việc mới.
+D. After terminal state update:
+   Other workers must not reprocess as a new job.
 ```
 
-Không giữ transaction DB hoặc khóa hồ sơ trong suốt thời gian chờ provider. Nếu làm như vậy, một outage email có thể lan sang đăng nhập, kiểm tra token hoặc các thao tác tài khoản khác dùng chung DB.
+Do not hold a DB transaction or lock the case across the entire provider wait time. Doing so lets an email outage cascade into login, token verification, or other account operations sharing the DB.
 
-### Khóa công việc và phiên bản issuance
+### Job keys and issuance versions
 
-Một định danh logical notification nên gắn với tenant, hồ sơ, loại thông báo và phiên bản issuance. Các attempt gửi là những lần thực hiện của cùng công việc, không phải lý do tự tạo vô hạn token mới.
+A logical notification identifier should be tied to tenant, case, notification type, and issuance version. Send attempts are executions of the same job, not a reason to generate unbounded new tokens.
 
-Dispatcher có thể claim công việc bằng lease và cập nhật có điều kiện theo version. Cơ chế đó giúp tránh worker cũ ghi đè trạng thái mới. Nó không thu hồi được một email mà worker cũ đã gửi ra provider trước khi mất lease.
+The dispatcher can claim jobs using a lease and conditional updates by version. That prevents a stale worker from overwriting newer state. It cannot recall an email that an old worker already sent to the provider before losing its lease.
 
-Nếu người dùng gửi lại yêu cầu và policy thay token cũ bằng token mới, worker cần kiểm tra phiên bản hiện hành trước khi submit. Vì vẫn có race giữa kiểm tra và gửi ra ngoài, verifier phải tiếp tục từ chối token đã bị thay thế; không thể chỉ dựa vào việc “không gửi thư cũ”.
+If the user resubmits a request and policy replaces the old token with a new one, the worker must check the current version before submitting. Because a race still exists between checking and sending externally, the verifier must continue rejecting superseded tokens; you cannot rely solely on "not sending old emails."
 
-### Dữ liệu nhạy cảm trong outbox
+### Sensitive data in the outbox
 
-Verifier có thể chỉ cần lưu dạng kiểm chứng của token, nhưng worker gửi thư cần nội dung có thể trình cho người dùng. Chỉ lưu hash của token không đủ để dựng lại link.
+The verifier may only need to store a verification form of the token, whereas the email worker needs content presentable to the user. Storing only a token hash is not enough to construct the link.
 
-Một thiết kế có thể lưu payload thông báo được mã hóa hoặc tham chiếu tới kho bí mật có quyền truy cập và thời hạn phù hợp. Test cần kiểm tra quyền đọc, thời hạn lưu và redaction khi payload đi vào log hoặc dead-letter queue. Không đánh đổi khả năng retry bằng việc lưu token rõ trong mọi bảng và trace.
+A design may store encrypted notification payloads or references to a secret store with appropriate access controls and lifetimes. Tests must check read permissions, retention lifetimes, and redaction when payloads enter logs or dead-letter queues. Do not trade retry capability for storing plaintext tokens in every table and trace.
 
-## 9. Retry phải có ngân sách và xét kết quả chưa chắc chắn
+## 9. Retries must have a budget and account for uncertain outcomes
 
-Timeout giúp giới hạn thời gian giữ tài nguyên; retry giúp vượt lỗi tạm; backoff và jitter phân tán việc gọi lại. Với thao tác có side effect, timeout không bảo đảm thao tác chưa xảy ra. Các nguyên tắc này được trình bày trong tài liệu về retry của Amazon. [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+Timeouts bound resource hold time; retries overcome transient errors; backoff and jitter spread out repeated calls. For operations with side effects, a timeout does not guarantee the operation did not happen. These principles are presented in Amazon's article on retries. [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 
-Một lịch thử minh họa cho retry thứ `i`, bắt đầu từ `i = 1`:
+An illustrative schedule for retry `i`, starting from `i = 1`:
 
 ```text
 upper_i = min(cap, base * 2^(i - 1))
-delay_i được chọn trong [0, upper_i]
+delay_i chosen in [0, upper_i]
 ```
 
-Test nên kiểm tra khoảng chờ, số attempt tối đa và deadline, thay vì đòi một con số jitter chính xác trong mọi lần chạy. Có thể dùng nguồn ngẫu nhiên điều khiển được riêng cho scheduler test; không dùng seed đó cho token recovery.
+Tests should verify delay bounds, maximum attempts, and deadlines rather than demanding an exact jitter number on every run. A controllable randomness source may be used specifically for scheduler tests; do not use that seed for recovery tokens.
 
-Nếu provider yêu cầu chờ tối thiểu một khoảng thời gian, retry không được sớm hơn khoảng đó. Khi thời điểm thử tiếp vượt hạn công việc hoặc không còn cửa sổ hữu ích, chuyển sang trạng thái phù hợp thay vì ép gọi theo retry cap.
+If the provider requests a minimum wait interval, retries must not fire earlier than that interval. When the next attempt time exceeds the job deadline or no useful window remains, transition to the appropriate state instead of forcing calls up to the retry cap.
 
-### Tính cả retry ở các tầng
+### Account for retries across layers
 
-Giả sử dispatcher cho tối đa bốn attempt nhưng mỗi lần gọi SDK tự thử ba lần. Provider có thể nhận tới mười hai lần gọi mạng. Test cần đọc số lần gọi thực tại boundary, không chỉ trường `attemptCount` của dispatcher.
+Suppose the dispatcher allows up to four attempts, but each SDK call retries three times internally. The provider may receive up to twelve network calls. Tests must read the actual call count at the boundary, not just the dispatcher's `attemptCount` field.
 
-Một retry budget cần bao gồm cả số lần và tổng thời gian. Nếu công việc đã quá hạn token, còn một slot retry không có nghĩa được tiếp tục gửi link hết hạn.
+A retry budget must include both attempt count and total time. If the job has already passed token expiry, having one retry slot left does not justify continuing to send an expired link.
 
-### Khi provider có hoặc không có idempotency
+### When the provider does or does not support idempotency
 
-Nếu provider hỗ trợ idempotency cho thao tác gửi, dùng key ổn định của logical notification trong đúng phạm vi và thời hạn provider cam kết. Cần test payload tương ứng và thời điểm hết cửa sổ deduplication.
+If the provider supports idempotency for send operations, use a stable key for the logical notification within the exact scope and lifetime committed by the provider. Test matching payloads and what happens when the deduplication window expires.
 
-Nếu provider không có cơ chế này hoặc không cho đối soát kết quả, hệ thống có thể phải chấp nhận khả năng email trùng khi retry sau kết quả chưa chắc chắn. Khi đó, cần bảo đảm:
+If the provider lacks this mechanism or does not allow outcome reconciliation, the system may have to accept the possibility of duplicate emails when retrying after uncertain outcomes. In that case, ensure:
 
-- Thư trùng không tạo thêm quyền hoặc thêm ngân sách đoán token.
-- Token trong các retry của cùng issuance tuân thủ chính sách đã chọn.
-- Mở lại cùng link không vượt qua tính dùng một lần.
-- Có giới hạn số thư và số attempt.
-- Một email cũ không làm token đã thu hồi trở lại hợp lệ.
+- Duplicate emails do not grant extra authority or extra token-guessing budget.
+- Tokens across retries of the same issuance obey the chosen policy.
+- Reopening the same link does not bypass single-use semantics.
+- There is a limit on email count and attempt count.
+- An old email does not make a revoked token valid again.
 
-Không gọi hành vi gửi thư ra một dịch vụ ngoài là “exactly once” chỉ vì đã dùng outbox hoặc queue có deduplication nội bộ.
+Do not call sending mail to an external service "exactly once" simply because an outbox or queue with internal deduplication is used.
 
-## 10. Trình tự một thử nghiệm outage hoàn chỉnh
+## 10. Sequence of a complete outage test
 
-### Bước 1: Chạy positive control
+### Step 1: Run positive control
 
-Dùng một fixture riêng để chứng minh luồng bình thường có thể submit email tới mailbox thử nghiệm và token hợp lệ cấp đúng quyền cho bước tiếp theo. Không tái sử dụng hồ sơ đã tiêu thụ token để làm negative control.
+Use a separate fixture to prove the normal flow can submit email to the test mailbox and a valid token grants the right authority for the next step. Do not reuse a case whose token was already consumed as a negative control.
 
-Positive control giúp phát hiện cấu hình sai: mọi lần gửi đều lỗi vì địa chỉ thử không được phép, nhưng hệ thống lại được báo là đã chịu được outage.
+A positive control catches misconfigurations: every send fails because the test address is disallowed, yet the system is reported as surviving the outage.
 
-### Bước 2: Ghi baseline
+### Step 2: Record baseline
 
-Lưu snapshot có thẩm quyền của credential, MFA, passkey, session và số grant. Ghi số công việc outbox, số lần gọi provider và trạng thái hạn dùng ban đầu.
+Save an authoritative snapshot of credentials, MFA, passkeys, sessions, and grant counts. Record initial outbox job counts, provider call counts, and expiration state.
 
-Snapshot không nên chứa chính token, mật khẩu hoặc session bearer. Sự kiện audit và trạng thái hàng chờ được phép thay đổi, nên không so toàn bộ DB theo tiêu chí “không được thay bất kỳ dòng nào”.
+Snapshots should not contain actual tokens, passwords, or session bearers. Audit events and queue state are allowed to change, so do not compare the entire DB on a "no rows may change" criterion.
 
-### Bước 3: Tạo fault và gửi yêu cầu
+### Step 3: Inject fault and send requests
 
-Kích hoạt lỗi tại điểm đã chọn rồi gửi một số request tổng hợp có giới hạn. Chứng minh fault thật sự xảy ra trước khi kết luận về retry hoặc timeout.
+Activate the fault at the chosen point and send a bounded number of synthetic requests. Prove the fault actually occurred before drawing conclusions about retries or timeouts.
 
-Đối với kiến trúc nhận request bất đồng bộ, API chỉ được đưa ra cam kết tiếp nhận khi trạng thái cần thiết đã được lưu bền vững. Nếu DB hoặc cơ chế nhận việc thất bại, không giả vờ công việc đã được bảo đảm tồn tại.
+For asynchronous request-acceptance architectures, the API may make an acceptance commitment only after required state is durably saved. If the DB or job intake fails, do not pretend the job is guaranteed to exist.
 
-### Bước 4: Quan sát trong thời gian lỗi
+### Step 4: Observe during the fault period
 
-Kiểm tra trạng thái retry, số attempt, tài nguyên giữ lại, thông điệp công khai và các bất biến bảo mật. Thử mở endpoint hoàn tất recovery mà không có token hợp lệ để chứng minh outage không mở ra nhánh bypass.
+Inspect retry state, attempt counts, retained resources, public messages, and security invariants. Attempt to open the recovery completion endpoint without a valid token to prove the outage does not open a bypass branch.
 
-Đối chiếu cả tài khoản tổng hợp tồn tại và identifier không tồn tại. Tránh để nhánh có tài khoản mới gọi provider đồng bộ rồi trả một loại lỗi riêng, làm lộ sự tồn tại tài khoản.
+Compare both existing synthetic accounts and nonexistent identifiers. Avoid letting only the existing-account branch call the provider synchronously and return a distinct error that leaks account existence.
 
-### Bước 5: Khôi phục provider
+### Step 5: Restore the provider
 
-Gỡ fault, cho scheduler xử lý các công việc đến hạn và kiểm tra tốc độ drain. Công việc còn hiệu lực phải được tiến triển theo policy; công việc quá hạn phải được kết thúc phù hợp.
+Remove the fault, let the scheduler process due jobs, and monitor the drain rate. Still-valid jobs must progress per policy; expired jobs must terminate appropriately.
 
-### Bước 6: Kiểm tra sau phục hồi và cleanup
+### Step 6: Post-recovery verification and cleanup
 
-Xác minh không còn lease treo, retry chạy mãi hoặc cấu hình fault còn sót. Kiểm tra thư trùng, token cũ và callback đến muộn. Dọn dữ liệu của run, giữ báo cáo đã loại bí mật và các kết quả quan sát cần thiết.
+Verify there are no lingering leases, infinite retries, or leftover fault configurations. Check for duplicate emails, old tokens, and late callbacks. Clean up run data while keeping secret-scrubbed reports and required observations.
 
-Việc dọn fixture phải diễn ra cả khi assertion thất bại. Một test outage để lại proxy chặn mạng hoặc hàng chờ retry vô hạn sẽ làm sai kết quả của các test chạy sau.
+Fixture cleanup must run even when assertions fail. An outage test that leaves behind a network-blocking proxy or an infinite retry queue will corrupt subsequent tests.
 
-## 11. Ví dụ Java: công việc tồn tại qua outage và restart
+## 11. Java example: jobs survive outages and restarts
 
-Đây là lớp JUnit trừu tượng cho kiến trúc outbox minh họa. Adapter `Harness` phải đi qua API, store và dispatcher thật của môi trường thử. Transport email có thể được tạo lỗi có kiểm soát tại boundary.
+This is an abstract JUnit class for an illustrative outbox architecture. The `Harness` adapter must go through the test environment's real API, store, and dispatcher. Email transport can be fault-injected in a controlled way at the boundary.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -446,154 +446,154 @@ abstract class EmailProviderOutageTest {
 }
 ```
 
-### Giả định và giới hạn của ví dụ
+### Assumptions and limitations of the example
 
-`dispatchOneDueJob()` thực hiện một lượt dispatch có giới hạn, không tự chạy vòng retry vô hạn. Fixture tắt retry ẩn của transport hoặc đưa chúng vào đúng metric mà assertion kiểm tra.
+`dispatchOneDueJob()` performs one bounded dispatch pass and does not run an infinite retry loop itself. The fixture disables hidden transport retries or surfaces them in the exact metric the assertions check.
 
-`providerAcceptedCount` do provider thử nghiệm ghi khi thực sự nhận thư. Nó không được lấy từ một flag mà dispatcher tự gán sau khi gọi hàm gửi.
+`providerAcceptedCount` is recorded by the test provider when it actually accepts an email. It must not come from a flag that the dispatcher sets on its own after calling send.
 
-`moveToNextScheduledAttempt()` tiến clock điều khiển được tới lượt retry kế tiếp khi token vẫn còn hạn. `advanceBeyondOriginalTokenExpiry()` tiến quá thời điểm hết hạn gốc; nó không cập nhật expiry theo thời gian gửi mới.
+`moveToNextScheduledAttempt()` advances the controllable clock to the next retry turn while the token is still valid. `advanceBeyondOriginalTokenExpiry()` advances past the original expiration time; it does not update expiry based on a new send time.
 
-`restartDispatcherUsingSameStore()` khởi tạo lại process hoặc thành phần dispatcher với cùng kho bền vững. Nếu chỉ dựng lại một mock còn giữ state trong test object, chưa kiểm tra được sự tồn tại của công việc qua restart thực.
+`restartDispatcherUsingSameStore()` reinitializes the dispatcher process or component with the same durable store. If it merely recreates a mock that keeps state inside a test object, job survival across a real restart has not been tested.
 
-`verifyTokenFromTestMailbox()` dùng token đã được thu nhận trong mailbox test, không làm giả kết quả xác minh. Fixture của ví dụ cho phép cấp một grant giới hạn tại bước đó; các yếu tố khác vẫn áp dụng theo policy sản phẩm.
+`verifyTokenFromTestMailbox()` uses the token captured in the test mailbox and does not fake verification results. The example fixture allows issuing one scoped grant at that step; other factors still apply per product policy.
 
-`verifyOriginalFixtureToken()` đưa bí mật do fixture nắm giữ tới verifier thật để kiểm tra hết hạn. Không in bí mật vào assertion, record hoặc log của request.
+`verifyOriginalFixtureToken()` presents the fixture-held secret to the real verifier to test expiration. Do not print the secret into assertions, records, or request logs.
 
-Ba test trên không bao phủ trường hợp provider đã nhận rồi mất acknowledgment. Đó là scenario riêng vì số thư provider nhận có thể lớn hơn một tùy cơ chế idempotency.
+The three tests above do not cover the case where the provider accepts and then loses the acknowledgment. That is a separate scenario because the number of emails the provider receives may exceed one depending on idempotency mechanisms.
 
-## 12. Kịch bản quan trọng: đã nhận thư nhưng không có acknowledgment
+## 12. Critical scenario: email accepted but acknowledgment lost
 
-Một timeline minh họa:
+An illustrative timeline:
 
-| Thời điểm | Provider | Trạng thái cục bộ | Điều cần bảo toàn |
+| Time | Provider | Local state | What to preserve |
 |---|---|---|---|
-| T0 | Chưa nhận | Công việc đã commit | Có thể phục hồi sau restart |
-| T1 | Đã nhận thư A | Worker đang chờ response | Chưa có bằng chứng người dùng |
-| T2 | Response bị mất | `UNKNOWN` hoặc trạng thái tương đương | Không kết luận chắc chắn chưa gửi |
-| T3 | Có thể nhận retry B | Đang đối soát hoặc thử lại theo policy | Không tạo issuance mới ngoài ý muốn |
-| T4 | Callback của A hoặc B đến | Ghi bằng chứng cho đúng attempt | Không nâng quyền recovery |
-| T5 | Người dùng trình token | Verifier kiểm tra trạng thái hiện hành | Chỉ cấp quyền nếu token còn hợp lệ |
+| T0 | Not yet accepted | Job committed | Recoverable after restart |
+| T1 | Accepted email A | Worker waiting for response | No user evidence yet |
+| T2 | Response lost | `UNKNOWN` or equivalent state | Do not conclude definitely not sent |
+| T3 | May receive retry B | Reconciling or retrying per policy | Do not create unintended new issuance |
+| T4 | Callback for A or B arrives | Record evidence for the right attempt | Do not escalate recovery authority |
+| T5 | User presents token | Verifier checks current state | Grant authority only if token is still valid |
 
-Nếu provider có hỗ trợ deduplication phù hợp, test phải chứng minh retry dùng đúng key và payload. Nếu không có hỗ trợ, assertion “provider chỉ nhận một thư” có thể không thực hiện được.
+If the provider supports appropriate deduplication, the test must prove that retries use the right key and payload. If no support exists, the assertion "the provider receives only one email" may not be achievable.
 
-Vẫn có thể yêu cầu đúng một logical notification, số attempt hữu hạn và không có nhiều recovery grant từ cùng một lần tiêu thụ token. Thư trùng là vấn đề trải nghiệm và vận hành; nó không được biến thành việc token được dùng nhiều lần.
+You can still require exactly one logical notification, a bounded number of attempts, and no multiple recovery grants from a single token consumption. Duplicate emails are a UX and operational issue; they must not turn into a token being usable multiple times.
 
-Khi acknowledgment không chứa message ID do bị mất, cơ chế liên kết callback cần dựa trên dữ liệu correlation mà provider thực sự hỗ trợ. Không tự giả định luôn truy vấn được kết quả theo một request ID bất kỳ.
+When the acknowledgment lacks a message ID because it was lost, callback correlation must rely on correlation data the provider actually supports. Do not assume you can always query the result by an arbitrary request ID.
 
-### Callback chậm hoặc đảo thứ tự
+### Delayed or out-of-order callbacks
 
-Lưu bằng chứng theo attempt, provider và logical notification. Một callback delivery cũ không được ghi đè trạng thái issuance hiện hành, bỏ trạng thái thu hồi hoặc kéo dài token expiry.
+Store evidence per attempt, provider, and logical notification. An old delivery callback must not overwrite the current issuance state, clear a revocation state, or extend token expiry.
 
-Không ép mọi sự kiện chuyển phát thành một chuỗi trạng thái tổng quát đơn giản. Nhiều attempt có thể có kết quả khác nhau; bản ghi sự kiện theo từng attempt và quy tắc tổng hợp rõ ràng giúp tránh việc callback đến sau làm sai trạng thái.
+Do not force all delivery events into a simple overall status string. Multiple attempts can have different outcomes; per-attempt event logs and clear aggregation rules prevent a late callback from corrupting state.
 
-Callback phải được xác thực theo cơ chế provider và kiểm tra đúng phạm vi tenant. Một JSON có trường `delivered=true` không đủ làm bằng chứng tin cậy, càng không đủ để xác minh chủ tài khoản.
+Callbacks must be authenticated according to the provider's mechanism and verified for the proper tenant scope. A JSON payload with `delivered=true` is not sufficient as trusted evidence, much less sufficient to verify the account owner.
 
-## 13. Token hết hạn trong hàng chờ và giới hạn khả năng thu hồi thư
+## 13. Tokens expiring in the queue and limits on recalling emails
 
-Giả sử token có hạn 10 phút nhưng outage kéo dài 15 phút. Khi provider phục hồi, dispatcher không nên submit mới link đó như một hành động recovery còn hữu dụng.
+Suppose a token has a 10-minute lifetime but the outage lasts 15 minutes. When the provider recovers, the dispatcher should not newly submit that link as a still-useful recovery action.
 
-Một policy có thể kết thúc công việc cũ và cho phép người dùng tạo yêu cầu mới theo giới hạn issuance. Nếu sản phẩm có cơ chế tự phát hành lại, cơ chế đó phải được thiết kế và kiểm tra riêng: binding, số lần cấp, hạn dùng, thu hồi bản cũ và kiểm soát lạm dụng đều cần rõ ràng.
+A policy can terminate the old job and allow the user to create a new request within issuance limits. If the product has an auto-reissue mechanism, that mechanism must be designed and tested separately: binding, issuance counts, lifetimes, revocation of older editions, and abuse controls all need to be clear.
 
-Không kéo dài expiry gốc chỉ vì `lastAttemptAt` hoặc `acceptedAt` vừa được cập nhật. Thời điểm phát hành, thời điểm gửi và thời điểm chuyển phát là các dữ liệu khác nhau.
+Do not extend the original expiry simply because `lastAttemptAt` or `acceptedAt` was just updated. Issuance time, send time, and delivery time are distinct pieces of data.
 
-### Trường hợp không thể ngăn thư cũ xuất hiện
+### Cases where old emails cannot be prevented from appearing
 
-Nếu provider đã nhận thư trước khi outage xảy ra, ứng dụng không thể mặc định thu hồi được thư đó khỏi toàn bộ đường chuyển phát. Email có thể tới sau khi token đã hết hạn hoặc bị thay thế.
+If the provider already accepted an email before the outage occurred, the application cannot assume it can recall that email from the entire delivery path. The email may arrive after the token has expired or been replaced.
 
-Do đó, cần hai lớp bảo vệ:
+Therefore, two layers of defense are required:
 
-1. Trước submission mới, dispatcher kiểm tra còn đủ điều kiện gửi.
-2. Khi người dùng trình token, verifier kiểm tra lại trạng thái có thẩm quyền.
+1. Before a new submission, the dispatcher checks whether it is still eligible to send.
+2. When the user presents a token, the verifier rechecks authoritative state.
 
-Lớp thứ hai bảo vệ cả các race mà dispatcher không kiểm soát được. Trang xử lý link cũ nên giải thích phù hợp và cho phép bắt đầu lại theo policy, thay vì coi nội dung trong email là nguồn quyết định hiệu lực.
+The second layer also protects against races the dispatcher cannot control. The page handling stale links should explain appropriately and allow starting over per policy, rather than treating email contents as the source of validity.
 
-Không nhầm việc “không gửi mới token hết hạn” với một cam kết không thể bảo đảm như “không bao giờ có email hết hạn tới mailbox”.
+Do not confuse "not newly submitting expired tokens" with an unguaranteeable promise like "no expired email will ever reach a mailbox."
 
-## 14. Phục hồi có kiểm soát, không xả toàn bộ backlog cùng lúc
+## 14. Controlled recovery without draining the entire backlog at once
 
-Khi provider hoạt động trở lại, nhiều công việc retry có thể cùng đến hạn. Nếu tất cả worker submit ngay, hệ thống có thể chạm quota, bị giới hạn lần nữa và tiếp tục tích lũy lỗi.
+When the provider comes back online, many retry jobs may become due simultaneously. If all workers submit immediately, the system can hit quotas, get rate-limited again, and continue accumulating failures.
 
-Đánh giá các tín hiệu:
+Evaluate these signals:
 
-- Số công việc còn có thể gửi và tuổi công việc lâu nhất.
-- Tỷ lệ công việc đã hết hạn hoặc bị thay thế.
-- Số lời gọi provider đang đồng thời.
-- Số attempt thực tế trên mỗi logical notification.
-- Tốc độ provider acceptance và tỷ lệ lỗi theo loại.
-- Thời gian giải phóng lease và xử lý trạng thái `UNKNOWN`.
-- Ảnh hưởng tới thread pool, DB pool và các API tài khoản khác.
+- Number of still-sendable jobs and age of the oldest job.
+- Proportion of expired or superseded jobs.
+- Number of concurrent provider calls.
+- Actual attempts per logical notification.
+- Provider acceptance rate and error rates by type.
+- Lease release times and handling of `UNKNOWN` states.
+- Impact on thread pools, DB pools, and other account APIs.
 
-Giới hạn concurrency, lịch retry phân tán và admission cho công việc mới cần phối hợp. Đừng để một tenant tạo nhiều recovery request chiếm toàn bộ năng lực gửi sau outage.
+Concurrency limits, distributed retry schedules, and admission for new jobs must coordinate. Do not let one tenant generating many recovery requests consume all sending capacity after an outage.
 
-Nếu dùng circuit breaker, kiểm tra cả lúc mở, các probe khi thử phục hồi và lúc đóng lại. Công việc phải giữ trạng thái có thể tiếp tục; việc breaker chặn lời gọi không có nghĩa thông báo đã gửi hoặc token đã được xác minh.
+If a circuit breaker is used, test when it opens, probes during recovery attempts, and closes again. Jobs must preserve resumable state; a breaker blocking a call does not mean the notification was sent or the token was verified.
 
-Khi backlog vượt khả năng tiếp nhận, API có thể cần phản hồi tạm thời theo hợp đồng hoặc áp dụng giới hạn chung. Quyết định công khai phải tránh trở thành oracle: không trả “đang lỗi email của tài khoản này” chỉ cho identifier tồn tại trong khi identifier khác luôn nhận thành công.
+When backlog exceeds intake capacity, the API may need to return a temporary response per contract or apply global limits. Public decisions must avoid becoming an oracle: do not return "email for this account is currently failing" only for existing identifiers while other identifiers always appear to succeed.
 
-## 15. Thông điệp cho người dùng và đường khôi phục thay thế
+## 15. User messaging and alternative recovery paths
 
-Một thông điệp tiếp nhận có thể nói: “Nếu thông tin phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký.” Nó không được cam kết thư đã tới hoặc tài khoản chắc chắn tồn tại.
+An acceptance message can state: "If the information matches, instructions will be sent through the registered channel." It must not promise that the email has arrived or that the account definitely exists.
 
-Trong một sự cố diện rộng, thông báo trạng thái dịch vụ có thể giải thích thư đang chậm nếu thông tin đó áp dụng chung và không tiết lộ dữ liệu riêng của tài khoản. Người dùng đã có quyền xem hồ sơ có thể nhận thông tin chi tiết hơn theo hợp đồng của API theo dõi.
+During a widespread incident, a service status notice can explain that emails are delayed if that information applies globally and does not reveal account-specific data. Users already authorized to view a case may receive more detailed information per the tracking API contract.
 
-Nếu cho phép dùng kênh thay thế, kiểm tra rằng kênh đó đã được xác minh hoặc được thiết lập thông qua một quy trình có thẩm quyền phù hợp. Không cho người gọi chưa xác minh nhập email mới rồi chuyển recovery token tới đó chỉ vì provider ban đầu đang lỗi.
+If an alternative channel is permitted, verify that the channel was previously verified or established through an appropriately authorized process. Do not allow an unverified caller to enter a new email and redirect the recovery token there simply because the original provider is failing.
 
-Đối với mất MFA hoặc passkey, đường hỗ trợ thủ công cũng phải giữ yêu cầu đánh giá rủi ro, bằng chứng danh tính, giới hạn quyền nhân viên và audit. Email outage không tự làm giảm yêu cầu bảo đảm của một thay đổi credential.
+For lost MFA or passkeys, manual support paths must also preserve risk assessment, identity evidence, staff permission limits, and auditing. An email outage does not automatically lower the assurance requirement for a credential change.
 
-Một phép thử hữu ích là tạo outage rồi gửi request yêu cầu bỏ qua OTP, đổi recipient hoặc chuyển trực tiếp sang màn hình đăng ký yếu tố mới. Kỳ vọng là không có quyền vượt policy; không chỉ kiểm tra giao diện có ẩn nút hay không.
+A useful test is to inject an outage and send requests asking to skip OTP, change the recipient, or jump straight to registering a new factor. The expectation is that no policy-bypassing authority is granted; do not merely check whether the UI hides a button.
 
-## 16. Báo cáo kết quả và tiêu chí nghiệm thu
+## 16. Result reporting and acceptance criteria
 
-Một báo cáo cần ghi rõ scenario và bằng chứng, ví dụ:
+A report must specify the scenario and evidence, for example:
 
 ```text
 SCENARIO=provider-rejects-connection-before-acceptance
-BUILD=<phiên bản được kiểm tra>
-POLICY=<profile retry và expiry>
-FAULT_CONFIRMED=<điểm lỗi và số lần quan sát>
-LOGICAL_NOTIFICATIONS=<số công việc>
-NETWORK_SUBMISSIONS=<số lần gọi thực>
-PROVIDER_ACCEPTED=<số lần provider thử nghiệm đã nhận>
-SECURITY_STATE_BEFORE=<snapshot không chứa bí mật>
-SECURITY_STATE_AFTER=<snapshot không chứa bí mật>
-EXPIRED_JOBS=<số công việc kết thúc do hết hạn>
-RECOVERY_AFTER_FAULT=<kết quả theo deadline đã định>
-CLEANUP=<kết quả gỡ fault và dọn fixture>
-LIMITATIONS=<các trường hợp chưa được kiểm tra>
+BUILD=<version under test>
+POLICY=<retry and expiry profile>
+FAULT_CONFIRMED=<fault point and observation count>
+LOGICAL_NOTIFICATIONS=<job count>
+NETWORK_SUBMISSIONS=<actual call count>
+PROVIDER_ACCEPTED=<count accepted by test provider>
+SECURITY_STATE_BEFORE=<secret-free snapshot>
+SECURITY_STATE_AFTER=<secret-free snapshot>
+EXPIRED_JOBS=<count of jobs ended due to expiry>
+RECOVERY_AFTER_FAULT=<result within defined deadline>
+CLEANUP=<fault removal and fixture cleanup result>
+LIMITATIONS=<untested cases>
 ```
 
-Không điền `PASS` chỉ vì API trả `202`. Cũng không kết luận không mất thư chỉ từ việc hàng chờ trống: một job có thể đã bị xóa nhầm trước acceptance.
+Do not mark `PASS` merely because the API returned `202`. Also do not conclude zero lost emails merely from an empty queue: a job could have been mistakenly deleted before acceptance.
 
-Các câu hỏi nghiệm thu cần có bằng chứng trả lời:
+Acceptance questions requiring evidence-backed answers:
 
-| Câu hỏi | Nguồn bằng chứng phù hợp |
+| Question | Appropriate source of evidence |
 |---|---|
-| Lỗi có thực sự được tạo đúng điểm không? | Provider thử nghiệm, proxy hoặc log fault có correlation |
-| Công việc đã commit có tồn tại qua restart không? | Readback kho bền vững trước và sau restart |
-| Có thay đổi quyền ngoài ý muốn không? | Grant store, credential version và session state có thẩm quyền |
-| Có retry vượt ngân sách không? | Số gọi mạng, attempt journal và lịch scheduler |
-| Có gửi mới token đã hết hạn không? | Expiry gốc, thời điểm submission và payload version |
-| Provider nhận rồi mất response được xử lý ra sao? | Nhật ký acceptance và trạng thái `UNKNOWN`/đối soát |
-| Callback cũ có ảnh hưởng token hiện hành không? | Event theo attempt, version issuance và kết quả verifier |
-| Test có để lại ảnh hưởng không? | Trạng thái fault, lease, queue và fixture sau cleanup |
+| Was the fault actually injected at the right point? | Test provider, proxy, or correlated fault logs |
+| Did committed jobs survive restart? | Durable store readback before and after restart |
+| Were there any unintended privilege changes? | Authoritative grant store, credential version, and session state |
+| Did retries exceed the budget? | Network call counts, attempt journal, and scheduler timeline |
+| Were expired tokens newly submitted? | Original expiry, submission timestamps, and payload version |
+| How were provider-accepted, lost-response cases handled? | Acceptance journal and `UNKNOWN`/reconciliation state |
+| Did stale callbacks affect current tokens? | Per-attempt events, issuance version, and verifier results |
+| Did the test leave side effects behind? | Fault, lease, queue, and fixture state after cleanup |
 
-Một kết quả đạt chỉ áp dụng cho phiên bản, cấu hình, loại lỗi và phạm vi đã thử. Test deterministic về state machine, test mạng thật và test drain nhiều worker bổ sung bằng chứng cho nhau; không nên dùng một bài test đơn lẻ để tuyên bố bao phủ toàn bộ khả năng chuyển phát email.
+A passing result applies only to the tested version, configuration, fault type, and scope. Deterministic state-machine tests, real network tests, and multi-worker drain tests complement each other with evidence; no single test should be used to claim full coverage of all email delivery capabilities.
 
-## 17. Tình huống thực hành: outage dài hơn hạn token
+## 17. Practical scenario: outage longer than token lifetime
 
-Một hệ thống tạo link khôi phục có hạn 10 phút và ghi outbox cùng transaction với hồ sơ. Provider gián đoạn 15 phút. Dispatcher ban đầu chỉ kiểm tra `status=QUEUED` nên khi mạng phục hồi đã gửi toàn bộ link cũ.
+A system creates a recovery link with a 10-minute lifetime and writes to the outbox in the same transaction as the case. The provider suffers a 15-minute outage. The dispatcher initially checks only `status=QUEUED`, so when the network recovers it sends all stale links.
 
-Verifier vẫn từ chối token hết hạn, vì vậy chưa có bằng chứng về bypass xác minh. Tuy nhiên, người dùng nhận thư không còn dùng được, gửi lại yêu cầu liên tục và làm backlog tăng thêm. Lỗi này cần được báo đúng là lỗi điều kiện dispatch và trải nghiệm recovery, không bỏ qua chỉ vì verifier còn an toàn.
+The verifier still rejects expired tokens, so there is no evidence of verification bypass. However, users receive unusable emails, repeatedly resubmit requests, and grow the backlog further. This bug must be reported properly as a dispatch-condition and recovery-UX defect, not ignored just because the verifier remains safe.
 
-Một hướng sửa và kiểm chứng:
+One path to fix and verify:
 
-1. Bổ sung điều kiện eligibility theo expiry và issuance version trước submission mới.
-2. Đưa công việc cũ sang trạng thái kết thúc có lý do quan sát được.
-3. Giữ kiểm tra hạn dùng và thu hồi tại verifier để bảo vệ thư đã ra ngoài hệ thống.
-4. Kiểm tra yêu cầu mới theo giới hạn issuance, không tự tăng vô hạn thời hạn token.
-5. Giới hạn tốc độ drain và phân phối năng lực giữa tenant.
-6. Kiểm tra acknowledgment bị mất để không biến retry thành nhiều issuance.
-7. Kiểm tra thông điệp công khai và đường bắt đầu lại không lộ tài khoản.
-8. Chạy lại positive control để xác nhận người dùng hợp lệ vẫn hoàn thành đúng bước khi provider hoạt động.
+1. Add eligibility checks for expiry and issuance version before a new submission.
+2. Move stale jobs to a terminal state with an observable reason.
+3. Keep expiration and revocation checks at the verifier to protect against emails that already left the system.
+4. Enforce issuance limits on new requests without arbitrarily extending token lifetimes indefinitely.
+5. Limit drain rate and allocate capacity across tenants.
+6. Test lost acknowledgments so retries do not turn into multiple issuances.
+7. Verify public messages and restart paths do not leak accounts.
+8. Re-run the positive control to confirm valid users still complete the step properly when the provider operates.
 
-Tình huống này cho thấy sự phục hồi của hệ thống không chỉ là kết nối email hoạt động trở lại. Công việc, token, quyền được cấp và trải nghiệm người dùng cần tiếp tục nhất quán sau thời gian gián đoạn.
+This scenario shows that system recovery is not merely email connectivity coming back online. Jobs, tokens, granted authority, and user experience must remain consistent after an outage.

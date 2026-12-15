@@ -1,39 +1,39 @@
-# Startup security check — Đặc tả kiểm tra bảo mật khi khởi động
+# Startup security check — Specifying startup security checks
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Một ứng dụng có thể khởi động thành công về mặt kỹ thuật nhưng chưa an toàn để phục vụ. Tiến trình đã chạy, cổng HTTP đã mở và kết nối cơ sở dữ liệu đã tạo không chứng minh rằng xác thực được bật, credential đúng môi trường hay cấu hình phân quyền đã được nạp đầy đủ.
+An application can start up successfully in technical terms yet remain unsafe to serve. A running process, open HTTP port, and established database connection do not prove authentication is enabled, credentials match the environment, or authorization config loaded completely.
 
-Startup security check là tập kiểm tra dùng để quyết định một instance có đáp ứng các điều kiện bảo mật bắt buộc trước khi được phép thực hiện công việc nghiệp vụ hay không. Kết quả phải điều khiển hành vi thực tế, thay vì chỉ ghi cảnh báo rồi tiếp tục.
+Startup security checks are a set of checks deciding whether an instance meets mandatory security conditions before being allowed to perform business work. Results must govern actual behavior rather than merely logging warnings and continuing.
 
-Trong chương **Configuration security**, bài học này chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu khởi động cụ thể, đo được và có thể kiểm chứng. Các yêu cầu cần liên kết với cấu hình, danh tính, phân quyền, dữ liệu, logging, phục hồi, kiến trúc và tiêu chí kiểm thử trong vòng đời phát triển.
+In the **Configuration security** chapter, this lesson translates information security goals and threat models into concrete, measurable, and verifiable startup requirements. Requirements must link with configuration, identity, authorization, data, logging, recovery, architecture, and test criteria in the development lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định điều kiện bảo mật bắt buộc trước khi mở một khả năng nghiệp vụ.
-- Phân biệt kiểm tra cấu hình, kiểm tra hiệu lực và bằng chứng thuộc môi trường triển khai.
-- Thiết kế cổng chặn cho API, worker, scheduler và tác vụ khởi tạo.
-- Đặc tả timeout, retry, trạng thái chưa xác định và phục hồi khi kiểm tra thất bại.
-- Xây dựng ma trận truy vết giữa rủi ro, yêu cầu và phép kiểm chứng.
+- Identify mandatory security conditions before opening a business capability.
+- Distinguish configuration checks, validity checks, and deployment-environment evidence.
+- Design blocking gates for APIs, workers, schedulers, and initialization tasks.
+- Specify timeouts, retries, undetermined states, and recovery when checks fail.
+- Build a traceability matrix across risks, requirements, and verification tests.
 
-Các con số và tên thuộc tính trong ví dụ là giả định học tập. Dự án cần xác định lại theo mức độ rủi ro, kiến trúc và cơ chế thực thi thực tế.
+Numbers and property names in examples are learning assumptions. Projects must re-determine them based on risk, architecture, and real enforcement mechanisms.
 
-## 2. Điều kiện khởi động an toàn khác với “ứng dụng đã chạy”
+## 2. Safe startup conditions differ from "app is running"
 
-### 2.1. Bốn câu hỏi khác nhau
+### 2.1. Four distinct questions
 
-| Câu hỏi | Ví dụ bằng chứng | Điều chưa thể kết luận |
+| Question | Example evidence | What cannot yet be concluded |
 | --- | --- | --- |
-| Tiến trình còn sống không? | Vòng lặp xử lý còn hoạt động | Tiến trình đã sẵn sàng hoặc an toàn để phục vụ |
-| Thành phần kỹ thuật đã khởi tạo chưa? | HTTP server và pool kết nối đã tạo | Cấu hình có đúng môi trường, quyền có phù hợp không |
-| Instance đủ điều kiện nhận công việc chưa? | Các điều kiện readiness đã đạt | Mọi bất biến bảo mật đều đã được kiểm chứng nếu readiness không bao phủ chúng |
-| Các điều kiện bảo mật bắt buộc đã đạt chưa? | Kết quả kiểm tra có phạm vi, revision và thời hạn | Trạng thái sẽ tiếp tục đúng mãi sau khởi động |
+| Is the process alive? | Event loop still running | Process is ready or safe to serve |
+| Are technical components initialized? | HTTP server and connection pools created | Configuration matches environment or permissions are right |
+| Is the instance eligible for work? | Readiness conditions passed | All security invariants are verified if readiness omits them |
+| Are mandatory security conditions met? | Check results with scope, revision, and expiration | State will stay valid forever after startup |
 
-Startup security check là một đầu vào cho quyết định sẵn sàng. Nó không thay thế toàn bộ readiness, kiểm thử triển khai hoặc giám sát bảo mật khi chạy.
+Startup security checks are one input to readiness decisions. They do not replace overall readiness, deployment tests, or runtime security monitoring.
 
-### 2.2. Không đồng nhất “đã kiểm tra” với “đã chặn”
+### 2.2. Do not equate "checked" with "blocked"
 
-Đoạn logic dưới đây chỉ tạo tín hiệu, chưa thực thi yêu cầu:
+The logic below emits only a signal without enforcing the requirement:
 
 ```text
 if authenticationConfigurationIsInvalid:
@@ -41,217 +41,217 @@ if authenticationConfigurationIsInvalid:
 startBusinessProcessing()
 ```
 
-Yêu cầu đúng cần nêu hành vi:
+A proper requirement must state behavior:
 
-> **START-GATE-01:** Instance không được tiếp nhận hoặc thực hiện công việc nghiệp vụ trong phạm vi bảo vệ trước khi mọi kiểm tra bảo mật bắt buộc hoàn tất với kết quả hợp lệ. Kiểm tra thất bại, quá hạn hoặc không xác định không được tự mở cổng nghiệp vụ.
+> **START-GATE-01:** An instance must not accept or execute business work within protected scope before all mandatory security checks complete with valid outcomes. Failed, timed-out, or undetermined checks must not open business gates.
 
-Phạm vi bảo vệ bao gồm API, consumer hàng đợi, scheduler, batch, công cụ nội bộ và tác vụ khởi tạo có tác động nghiệp vụ. Chỉ giữ readiness ở trạng thái chưa sẵn sàng chưa đủ nếu consumer vẫn nhận message.
+Protected scope includes APIs, queue consumers, schedulers, batches, internal tools, and initialization tasks with business impact. Keeping readiness unready alone is insufficient if consumers still pull messages.
 
-### 2.3. Kiểm tra lúc khởi động có giới hạn thời gian hiệu lực
+### 2.3. Startup checks have bounded validity time
 
-Credential có thể bị thu hồi, cấu hình có thể được nạp lại và rule mạng có thể thay đổi sau khi kiểm tra thành công. Vì vậy:
+Credentials can be revoked, configuration reloaded, and network rules altered after checks pass. Therefore:
 
-- Startup check quyết định khả năng phục vụ tại thời điểm khởi động.
-- Kiểm soát tại từng request hoặc thao tác vẫn phải tồn tại.
-- Cấu hình nạp động cần được xác minh trước khi áp dụng.
-- Giám sát drift và credential phải tiếp tục trong vòng đời instance.
+- Startup checks govern serving eligibility at startup time.
+- Per-request or per-operation controls must still exist.
+- Dynamically loaded config must be validated before taking effect.
+- Drift and credential monitoring must continue throughout the instance lifecycle.
 
-Không dùng kết quả “đã qua startup check” để bỏ xác thực hoặc phân quyền ở các bước xử lý về sau.
+Never use a "passed startup check" outcome to skip authentication or authorization in later processing steps.
 
-## 3. Mô hình đe dọa và tình huống xuyên suốt
+## 3. Threat model and running scenario
 
-Giả sử một dịch vụ thanh toán có REST API, worker xử lý webhook và job đối soát. Dịch vụ nạp cấu hình từ nhiều nguồn, lấy credential từ secret manager và kết nối tới cơ sở dữ liệu cùng nhà cung cấp thanh toán.
+Suppose a payment service has a REST API, a webhook worker, and a reconciliation job. The service loads config from multiple sources, fetches credentials from a secret manager, and connects to a database plus a payment provider.
 
-Các bất biến bảo mật gồm:
+Security invariants include:
 
-- Mọi thao tác nhạy cảm phải được xác thực và phân quyền.
-- Webhook phải được xác minh trước khi tạo thay đổi trạng thái.
-- Instance production không dùng credential sandbox hoặc ngược lại.
-- Credential phải có phạm vi phù hợp và không xuất hiện trong log.
-- Bề mặt quản trị phải tuân theo chính sách được phê duyệt.
-- Tác động cần audit không được thực hiện khi thiếu khả năng ghi audit bắt buộc.
+- All sensitive actions must be authenticated and authorized.
+- Webhooks must be verified before making state changes.
+- Production instances never use sandbox credentials or vice versa.
+- Credentials must have appropriate scope and never appear in logs.
+- Management surfaces must follow approved policy.
+- Auditable side effects must not execute when mandatory audit recording is unavailable.
 
-| Đe dọa hoặc lỗi | Tác động | Điều cần kiểm tra hoặc chặn |
+| Threat or flaw | Impact | What to check or block |
 | --- | --- | --- |
-| Biến môi trường ghi đè giá trị xác thực | API hoặc webhook chạy với kiểm soát bị tắt | Cấu hình có hiệu lực và điểm thực thi thực tế |
-| Dùng sai profile hoặc môi trường | Dữ liệu thật đi tới hệ thống thử nghiệm | Ràng buộc danh tính, endpoint và môi trường |
-| Thiếu khóa nhưng mã dùng giá trị mặc định yếu | Chấp nhận thông điệp không hợp lệ hoặc không xác thực | Đủ cấu hình bắt buộc, kiểu dữ liệu và chính sách mật mã |
-| Không tải được policy nên ứng dụng bỏ phân quyền | Cấp quyền ngoài dự định | Trạng thái chưa xác định phải chặn khả năng liên quan |
-| Consumer chạy trước khi kiểm tra hoàn tất | Tác động nghiệp vụ xuất hiện trong cửa sổ khởi động | Gate cho mọi đường tạo tác động |
-| Startup log in nguyên cấu hình | Lộ secret và dữ liệu nội bộ | Hợp đồng dữ liệu log đã lọc |
-| Kiểm tra từ bên trong được hiểu là chứng minh mạng bên ngoài an toàn | Endpoint quản trị vẫn mở qua proxy | Bằng chứng triển khai và phép thử từ vị trí phù hợp |
-| Retry đồng loạt khi dependency lỗi | Quá tải secret manager hoặc dịch vụ danh tính | Deadline, backoff, jitter và giới hạn đồng thời |
+| Env var overrides authentication value | API or webhook runs with controls disabled | Effective configuration and actual enforcement points |
+| Wrong profile or environment used | Real data flows to test systems | Identity, endpoint, and environment bindings |
+| Missing key causes code to use weak default | Accepts invalid messages or skips verification | Complete required config, data types, and crypto policy |
+| Policy fails to load so app skips authz | Unintended permissions granted | Undetermined states must block related capabilities |
+| Consumer starts before checks finish | Business side effects occur during startup window | Gate all side-effect-producing paths |
+| Startup log prints full configuration | Exposes secrets and internal data | Filtered log data contract |
+| Internal checks treated as proving external network safety | Admin endpoint remains open via proxy | Deployment evidence and tests from proper vantage points |
+| Synchronized retries during dependency outage | Overloads secret manager or identity service | Deadlines, backoff, jitter, and concurrency limits |
 
-Một lỗi cấu hình có thể là vô ý hoặc do tấn công. Thiết kế không nên phụ thuộc vào việc biết ý định của người tạo ra trạng thái sai.
+Misconfigurations can be accidental or adversarial. Designs must not rely on knowing the intent behind the bad state.
 
-## 4. Đặc tả từng kiểm tra như một hợp đồng
+## 4. Specifying each check as a contract
 
-Mỗi kiểm tra cần có mô tả đủ để nhóm phát triển, kiểm thử và vận hành cùng hiểu kết quả.
+Each check needs a description sufficient for development, testing, and operations teams to interpret outcomes identically.
 
-| Thuộc tính | Nội dung cần nêu |
+| Attribute | Content to state |
 | --- | --- |
-| ID và mục tiêu | Điều kiện nào phải đúng, xử lý rủi ro nào |
-| Phạm vi | Instance, môi trường, capability hoặc workload nào |
-| Nguồn bằng chứng | Cấu hình hiệu lực, metadata danh tính, policy hoặc kiểm thử triển khai |
-| Predicate | Điều kiện chính xác để đạt hoặc vi phạm |
-| Mức bắt buộc | Chặn toàn bộ instance, chặn một capability hay chỉ tạo cảnh báo |
-| Kết quả không xác định | Thiếu dữ liệu, timeout, sai schema hoặc nguồn không đáng tin được xử lý thế nào |
-| Thời hạn | Deadline, retry và tuổi tối đa của bằng chứng |
-| Tác động kiểm tra | Có ghi dữ liệu, gửi thao tác ra ngoài hoặc cần quyền đặc biệt không |
-| Phản ứng | Đóng gate, dừng tiến trình, chờ phục hồi hoặc chạy chế độ hạn chế |
-| Audit | Trường được ghi, người nhận cảnh báo và thời hạn lưu |
-| Chủ sở hữu | Ai sửa cấu hình, xử lý sự cố và phê duyệt ngoại lệ |
+| ID and goal | Which condition must hold, which risk is addressed |
+| Scope | Which instances, environments, capabilities, or workloads |
+| Evidence source | Effective config, identity metadata, policy, or deployment tests |
+| Predicate | Exact pass or violation condition |
+| Enforcement level | Block entire instance, block one capability, or alert only |
+| Undetermined outcome | How missing data, timeouts, bad schemas, or untrusted sources are handled |
+| Timeouts | Deadline, retries, and max evidence age |
+| Check side effects | Whether it writes data, calls external ops, or needs special privileges |
+| Response | Close gate, exit process, wait for recovery, or run restricted mode |
+| Audit | Logged fields, alert recipients, and retention |
+| Owner | Who fixes config, handles incidents, and approves exceptions |
 
-Ví dụ một yêu cầu:
+Example requirement:
 
-> **START-CFG-01:** Trước khi cho phép xử lý webhook ở production, instance phải xác minh cấu hình hiệu lực yêu cầu chữ ký, tham chiếu khóa thuộc nguồn được phê duyệt và chính sách xác minh tương thích với hợp đồng tích hợp. Thiếu trường, sai kiểu hoặc không xác định được cấu hình hiệu lực phải giữ capability xử lý webhook ở trạng thái bị chặn.
+> **START-CFG-01:** Before enabling webhook processing in production, the instance must verify effective config requires signatures, key references belong to approved sources, and verification policy matches the integration contract. Missing fields, wrong types, or inability to determine effective config must keep webhook-processing capability blocked.
 
-Tiêu chí chấp nhận cần cố ý đưa vào trường bị thiếu, chuỗi thay cho boolean, nguồn khóa sai môi trường và biến môi trường ghi đè. Trong mỗi trường hợp, kiểm tra cả kết quả báo cáo lẫn việc không có thay đổi trạng thái thanh toán.
+Acceptance criteria must intentionally supply missing fields, strings instead of booleans, wrong-environment key sources, and overriding environment variables. In each case, check both reported outcomes and absence of payment state changes.
 
-Một kiểm tra chỉ đọc file mẫu không đủ nếu ứng dụng dùng giá trị đã được ghi đè từ nguồn khác.
+A check reading only a template file is insufficient if the app uses overridden values from another source.
 
-### 4.1. Kết quả kiểm tra cần rõ nghĩa
+### 4.1. Check outcomes must have unambiguous meanings
 
-Có thể dùng bốn trạng thái logic:
+Four logical states can be used:
 
-- **PASS:** có bằng chứng hợp lệ và predicate được thỏa mãn.
-- **FAIL:** có bằng chứng cho thấy predicate bị vi phạm.
-- **UNKNOWN:** không đủ bằng chứng, dữ liệu quá hạn hoặc không đánh giá được.
-- **NOT_APPLICABLE:** kiểm tra không áp dụng theo phạm vi đã được xác định và phê duyệt.
+- **PASS:** valid evidence exists and the predicate is satisfied.
+- **FAIL:** evidence shows the predicate is violated.
+- **UNKNOWN:** insufficient evidence, stale data, or unable to evaluate.
+- **NOT_APPLICABLE:** check does not apply under a defined and approved scope.
 
-Với kiểm tra bắt buộc, UNKNOWN không được tự đổi thành PASS. NOT_APPLICABLE cũng không phải lựa chọn tùy ý của instance để bỏ một kiểm soát khó thực hiện.
+For mandatory checks, UNKNOWN must never convert automatically to PASS. NOT_APPLICABLE is also not an arbitrary choice for instances to skip difficult controls.
 
-Một kết quả PASS cần gắn với phiên bản policy, revision cấu hình và ngữ cảnh môi trường. Khi những đầu vào đó thay đổi, phải đánh giá liệu kết quả còn hiệu lực hay không.
+A PASS outcome must bind to policy version, config revision, and environment context. When those inputs change, evaluate whether the result remains valid.
 
-## 5. Các nhóm kiểm tra bảo mật cần xem xét
+## 5. Security check groups to examine
 
-### 5.1. Cấu hình hiệu lực và nguồn tin cậy
+### 5.1. Effective configuration and trusted sources
 
-Kiểm tra schema, kiểu dữ liệu, trường bắt buộc, quan hệ giữa các trường và thứ tự ưu tiên cấu hình. Ví dụ, môi trường production không được chấp nhận chế độ debug có thể bỏ qua kiểm soát hoặc ghi dữ liệu nhạy cảm.
+Check schema, data types, required fields, cross-field constraints, and configuration precedence. For example, production must not accept debug modes capable of bypassing controls or logging sensitive data.
 
-> **START-CFG-02:** Instance phải xác định được cấu hình có hiệu lực từ các nguồn được cho phép, với revision và phạm vi môi trường phù hợp. Giá trị không hiểu được hoặc tổ hợp không hợp lệ phải được xử lý theo chính sách chặn đã định.
+> **START-CFG-02:** The instance must resolve effective configuration from permitted sources with matching revision and environment scope. Unrecognized values or invalid combinations must be handled per the defined blocking policy.
 
-Nếu dùng cấu hình có chữ ký, cần kiểm tra nguồn khóa, nội dung được ký, môi trường, phiên bản và độ mới theo hợp đồng. Chữ ký đúng không tự chứng minh đây là cấu hình mới nhất hoặc an toàn nhất.
+If using signed configuration, verify key source, signed content, environment, version, and freshness per contract. A valid signature does not itself prove it is the latest or safest config.
 
-Bản cấu hình lưu cục bộ chỉ được dùng khi chính sách cho phép và vẫn đáp ứng điều kiện nguồn gốc, tương thích và thời hạn. Không kéo dài hiệu lực của cache bằng cách đặt lại thời điểm nhận khi đọc từ đĩa.
+Locally cached configs may be used only when policy allows and provenance, compatibility, and expiration conditions hold. Never extend cache validity by resetting receipt timestamps upon reading from disk.
 
-### 5.2. Danh tính workload, secret và credential
+### 5.2. Workload identity, secrets, and credentials
 
-Cần xác minh workload lấy đúng danh tính, được cấp credential qua đường được phê duyệt và sử dụng cho đúng môi trường.
+Verify workloads obtain the right identity, receive credentials through approved paths, and use them for the right environment.
 
-Một kết nối xác thực thành công chứng minh credential được phía đích chấp nhận, nhưng chưa chứng minh credential có quyền tối thiểu. Đánh giá least privilege cần bằng chứng từ policy hoặc nguồn quyền phù hợp.
+A successful authenticated connection proves the target accepted the credential without proving least privilege. Assessing least privilege requires evidence from policies or appropriate permission sources.
 
-> **START-ID-01:** Instance không được mở capability cần credential nếu không xác định được nguồn, môi trường và trạng thái hợp lệ của credential theo chính sách. Không được rơi về credential mặc định, credential nhúng hoặc chế độ bỏ xác thực.
+> **START-ID-01:** An instance must not open credential-requiring capabilities if credential source, environment, and validity status cannot be determined per policy. Never fall back to default credentials, embedded credentials, or unauthenticated modes.
 
-Không ghi giá trị secret hoặc token để chứng minh kiểm tra đã chạy. Có thể ghi loại nguồn, kết quả và tham chiếu đã được xử lý phù hợp.
+Never log secret values or tokens to prove checks ran. Record source types, outcomes, and appropriately redacted references.
 
-Kiểm tra kết nối không nên gọi một nghiệp vụ tài chính thật hoặc tạo dữ liệu khách hàng để thử quyền. Dùng thao tác không tạo tác động đã được phê duyệt, metadata quyền hoặc bằng chứng kiểm thử tích hợp thích hợp.
+Connectivity checks should not execute real financial ops or create customer data to test permissions. Use approved zero-side-effect operations, permission metadata, or suitable integration test evidence.
 
-Nếu workload không có quyền đọc policy hiệu lực, không nên cấp quyền quản trị rộng chỉ để startup check thuận tiện. Có thể dùng bằng chứng triển khai được xác thực và kiểm tra độc lập; cần ghi rõ giới hạn của từng nguồn.
+If a workload lacks permission to read effective policies, never grant broad admin privileges solely for startup check convenience. Authenticated and independently checked deployment evidence can be used; clearly document each source's limitations.
 
-### 5.3. Xác thực, phân quyền và ràng buộc tenant
+### 5.3. Authentication, authorization, and tenant isolation
 
-Ứng dụng cần biết các thành phần bắt buộc đã được khởi tạo: bộ xác minh token hoặc chữ ký, nguồn khóa tin cậy, policy phân quyền và ánh xạ tenant.
+Applications must confirm mandatory components initialized: token or signature verifiers, trusted key sources, authorization policies, and tenant mappings.
 
-Kiểm tra không chỉ là “đã tạo một bean bảo mật”. Cần xác nhận đường xử lý thực sự sử dụng thành phần đó và không có nhánh fallback cho phép vượt kiểm soát.
+Checks are not merely "a security bean exists." Confirm execution paths actually use those components with no control-bypassing fallback branches.
 
-Yêu cầu mẫu:
+Example requirement:
 
-> **START-AUTHZ-01:** Capability xử lý nghiệp vụ chỉ được mở khi policy phân quyền bắt buộc đã được tải, kiểm tra phiên bản và gắn với đúng môi trường. Không tải được policy không được làm phát sinh chế độ cho phép tất cả.
+> **START-AUTHZ-01:** Business-processing capabilities may open only after mandatory authorization policies are loaded, version-checked, and bound to the right environment. Failing to load policy must never trigger an allow-all mode.
 
-Kiểm thử các request trái phép trên đường xử lý thật là bằng chứng quan trọng trong môi trường tích hợp hoặc kiểm chứng triển khai. Startup check không nên tự tạo các tác động trái phép trên production để kiểm tra chúng có bị từ chối hay không.
+Testing unauthorized requests along real processing paths provides vital evidence in integration or deployment verification. Startup checks should not generate unauthorized actions in production to test whether they get denied.
 
-### 5.4. TLS, trust và đích kết nối
+### 5.4. TLS, trust, and connection destinations
 
-Tùy kiến trúc, cần kiểm tra:
+Depending on architecture, check:
 
-- Đích giao tiếp thuộc tập được phê duyệt.
-- Cấu hình client không bỏ xác minh chứng thư hoặc hostname.
-- Trust store và danh tính được sử dụng đúng mục đích.
-- Khóa và chứng thư còn đáp ứng điều kiện hiệu lực cần thiết.
-- Chính sách thuật toán phù hợp với baseline.
-- TLS kết thúc ở đâu và đoạn kết nối còn lại được bảo vệ thế nào.
+- Communication targets belong to the approved set.
+- Client configs do not skip certificate or hostname verification.
+- Trust stores and identities are used for their intended purpose.
+- Keys and certificates satisfy required validity conditions.
+- Algorithm policies match the baseline.
+- Where TLS terminates and how remaining segments are protected.
 
-Không mặc định mọi kết nối TLS tự ký đều không hợp lệ: hệ thống nội bộ có thể dùng nguồn tin cậy riêng được quản lý. Điều cần chứng minh là chuỗi tin cậy và danh tính peer phù hợp với chính sách.
+Do not treat all self-signed TLS connections as invalid: internal systems may use managed private trust anchors. What must be proven is that trust chains and peer identities satisfy policy.
 
-Một lần handshake thành công không chứng minh mọi endpoint hoặc đường redirect đều được kiểm soát. Những yêu cầu đó vẫn cần cơ chế thực thi trong HTTP client, mạng và kiểm thử tương ứng.
+One successful handshake does not prove all endpoints or redirect paths are controlled. Those requirements still need enforcement in HTTP clients, networks, and matching tests.
 
-### 5.5. Bề mặt quản trị và khả năng chẩn đoán
+### 5.5. Management surfaces and diagnostic capabilities
 
-Cần xác minh cấu hình hiệu lực không mở endpoint, cổng hoặc chế độ chẩn đoán ngoài danh mục được phê duyệt. Những khả năng có thể làm lộ môi trường, cấu hình hoặc bộ nhớ cần đánh giá riêng.
+Verify effective config opens no endpoints, ports, or diagnostic modes outside the approved catalog. Capabilities able to expose environments, configurations, or memory require separate assessment.
 
-Tuy nhiên, instance không thể chỉ tự nhìn cấu hình bind rồi kết luận Internet không truy cập được cổng quản trị. Service, ingress, reverse proxy và chính sách mạng thuộc bằng chứng triển khai.
+However, an instance cannot inspect only its bind config and conclude the Internet cannot reach the management port. Services, ingresses, reverse proxies, and network policies belong to deployment evidence.
 
-> **START-SCOPE-01:** Mỗi kết luận kiểm tra phải nêu đúng phạm vi bằng chứng. Điều kiện cần bằng chứng ngoài instance không được đánh dấu đạt chỉ từ kiểm tra cục bộ.
+> **START-SCOPE-01:** Every check conclusion must state the exact scope of evidence. Conditions needing off-instance evidence must not be marked passed solely from local checks.
 
-Nếu một điều kiện mạng là bắt buộc trước khi phục vụ, quy trình triển khai cần cung cấp bước xác minh phù hợp và liên kết kết quả với đúng instance hoặc revision triển khai.
+If a network condition is mandatory before serving, deployment workflows must supply corresponding verification steps and link results to exact instances or deployment revisions.
 
-### 5.6. Logging, audit và bảo vệ dữ liệu
+### 5.6. Logging, audit, and data protection
 
-Kiểm tra cơ chế lọc log và khả năng ghi audit bắt buộc. Không cần phụ thuộc mọi khả năng quan sát nâng cao nếu điều đó làm mất khả dụng ngoài mức đã được chấp nhận.
+Check log filtering mechanisms and mandatory audit write capability. Do not depend on every advanced observability feature if that causes unacceptable availability loss.
 
-Phải phân biệt:
+Distinguish:
 
-- Dashboard tạm lỗi nhưng audit bắt buộc vẫn được lưu bền vững.
-- Không thể ghi bằng chứng bắt buộc cho giao dịch nhạy cảm.
-- Log chẩn đoán đang có nguy cơ chứa secret hoặc dữ liệu khách hàng.
+- Dashboards temporarily fail yet mandatory audits still persist durably.
+- Unable to record mandatory evidence for sensitive transactions.
+- Diagnostic logs risk containing secrets or customer data.
 
-Một chế độ suy giảm chỉ hợp lệ khi có giới hạn và bằng chứng đáp ứng yêu cầu còn lại. Ví dụ, lưu audit vào bộ đệm bền vững đã được phê duyệt có thể phù hợp trong thời hạn nhất định; bỏ audit mà vẫn xử lý giao dịch không tự trở thành chấp nhận được.
+A degraded mode is valid only with bounds and evidence meeting remaining requirements. For example, writing audits to an approved durable buffer may fit within a defined deadline; skipping audits while still processing transactions is not automatically acceptable.
 
-Startup cũng cần một đường báo lỗi tối thiểu đã lọc dữ liệu để chẩn đoán khi hệ thống log đầy đủ chưa sẵn sàng.
+Startup also needs a minimal data-filtered error reporting path for diagnostics when full logging systems are not yet ready.
 
-## 6. Thiết kế thứ tự khởi động và cổng chặn
+## 6. Designing startup ordering and gates
 
-### 6.1. Trạng thái mặc định phải chưa được phép xử lý
+### 6.1. Default state must disallow processing
 
-Một máy trạng thái minh họa:
+An illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> STARTING
-    STARTING --> CHECKING: Nạp đầu vào và policy
-    CHECKING --> READY: Mọi điều kiện bắt buộc hợp lệ
-    CHECKING --> RETRY_WAIT: Lỗi tạm thời còn ngân sách
-    RETRY_WAIT --> CHECKING: Bắt đầu lần thử mới
-    CHECKING --> BLOCKED: Vi phạm hoặc hết deadline
-    RETRY_WAIT --> BLOCKED: Hết ngân sách
-    BLOCKED --> CHECKING: Có đầu vào sửa hợp lệ và được phép thử lại
-    READY --> BLOCKED: Điều kiện bắt buộc không còn hợp lệ
+    STARTING --> CHECKING: Load inputs and policy
+    CHECKING --> READY: All mandatory conditions valid
+    CHECKING --> RETRY_WAIT: Transient error with budget left
+    RETRY_WAIT --> CHECKING: Start new attempt
+    CHECKING --> BLOCKED: Violation or deadline reached
+    RETRY_WAIT --> BLOCKED: Budget exhausted
+    BLOCKED --> CHECKING: Fixed valid input and retry permitted
+    READY --> BLOCKED: Mandatory condition no longer valid
 ```
 
-Nhánh từ READY về BLOCKED thuộc cơ chế duy trì điều kiện an toàn khi chạy. Nó cần được thiết kế riêng, không tự xuất hiện chỉ vì có startup check.
+The transition from READY to BLOCKED belongs to runtime safety-maintenance mechanisms. It requires dedicated design rather than appearing automatically from having startup checks.
 
-Với hệ thống có nhiều capability, có thể duy trì gate riêng. Ví dụ, cho phép API tra cứu đã đủ điều kiện nhưng vẫn chặn worker hoàn tiền thiếu credential. Chế độ này chỉ hợp lệ nếu phân tách không làm mất một điều kiện bảo mật dùng chung hoặc tạo đường vòng sang nghiệp vụ bị chặn.
+Systems with multiple capabilities can maintain separate gates. For example, allow eligible lookup APIs while keeping refund workers missing credentials blocked. This mode is valid only if separation neither breaks a shared security condition nor creates a side path into blocked operations.
 
-### 6.2. Các đường thực thi phải cùng tuân thủ gate
+### 6.2. Execution paths must obey the gate uniformly
 
-| Đường thực thi | Yêu cầu cần kiểm chứng |
+| Execution path | Requirement to verify |
 | --- | --- |
-| HTTP API | Không tạo tác động nghiệp vụ trước khi capability được mở |
-| Queue consumer | Không bắt đầu xử lý tác động khi còn bị chặn; chính sách nhận hoặc giữ message phải rõ |
-| Scheduler và batch | Không tự chạy sớm hơn gate chỉ vì thread đã được tạo |
-| Tác vụ khởi tạo | Không thực hiện thay đổi nghiệp vụ trước điều kiện tương ứng |
-| Công cụ hoặc API nội bộ | Không trở thành đường bỏ qua gate |
-| Health tối thiểu | Chỉ cung cấp tín hiệu được phép, không tạo tác động nghiệp vụ |
-| Quản trị khẩn cấp | Có xác thực, quyền và phạm vi riêng; không mặc nhiên mở vì instance đang lỗi |
+| HTTP API | No business side effects prior to capability opening |
+| Queue consumer | Do not begin processing side effects while blocked; message intake/retention policy clear |
+| Scheduler and batch | Do not start running ahead of gate merely because threads spawned |
+| Initialization tasks | Execute no business modifications before corresponding conditions pass |
+| Internal tools or APIs | Do not become gate-bypass paths |
+| Minimal health | Provide only permitted signals, producing no business side effects |
+| Emergency admin | Dedicated auth, permissions, and scope; never implicitly open because instance is failing |
 
-Readiness thường điều khiển định tuyến nhưng không nhất thiết chặn kết nối trực tiếp hoặc tác vụ nội bộ. Bởi vậy, cần biện pháp chặn tại ứng dụng hoặc lớp thực thi phù hợp, cùng kiểm soát triển khai.
+Readiness typically steers routing without necessarily blocking direct connections or internal tasks. Hence enforce gates at the application or appropriate execution layer alongside deployment controls.
 
-Nếu nền tảng khởi động HTTP server trước callback kiểm tra, phải bảo đảm gate đã đóng ngay từ đầu và không có cửa sổ request lọt vào. Không suy luận thứ tự an toàn từ tên như “startup runner” hoặc “application ready” mà chưa kiểm tra vòng đời thực tế.
+If the platform starts the HTTP server prior to check callbacks, ensure gates start closed from the beginning with zero window for requests to slip through. Never infer safe ordering from names like "startup runner" or "application ready" without checking the real lifecycle.
 
-Các thao tác migration hoặc chuẩn bị dữ liệu có quyền cao cần vòng đời và danh tính được thiết kế riêng. Không cấp tài khoản cơ sở dữ liệu toàn quyền cho ứng dụng chỉ để vừa migration vừa chạy kiểm tra.
+High-privilege migration or data-prep ops need separate lifecycles and identities. Never grant full database privileges to the application merely so it can both migrate and run checks.
 
-### 6.3. Gắn quyết định với đúng snapshot
+### 6.3. Binding decisions to the exact snapshot
 
-Kiểm tra cấu hình A rồi mở gate cho cấu hình B là một dạng sai lệch giữa kiểm tra và sử dụng.
+Checking config A then opening gates for config B is a check-to-use mismatch.
 
-> **START-ATOM-01:** Quyết định mở capability phải gắn với đúng snapshot cấu hình, policy và ngữ cảnh đã được kiểm tra. Nếu đầu vào thay đổi trước khi công bố trạng thái, kết quả cũ không được tự cấp phép cho đầu vào mới.
+> **START-ATOM-01:** Decisions to open capabilities must bind to the exact checked configuration snapshot, policy, and context. If inputs change prior to publishing state, stale results must not authorize new inputs.
 
-Có thể dùng snapshot bất biến, revision và cơ chế công bố trạng thái có điều kiện. Cấu hình được nạp động phải được kiểm tra theo quy trình tương ứng trước khi thay thế bản đang dùng.
+Use immutable snapshots, revisions, and conditional state publication. Dynamically loaded configuration must undergo matching checks before replacing active versions.
 
-Nguồn bên ngoài vẫn có thể đổi sau đó, như credential bị thu hồi. Snapshot không loại bỏ nhu cầu xác thực thực tế ở mỗi tương tác và giám sát vòng đời.
+External sources can still change later, such as revoked credentials. Snapshots do not eliminate per-interaction verification and lifecycle monitoring.
 
-### 6.4. Mã giả cho bộ điều phối
+### 6.4. Orchestrator pseudocode
 
 ```text
 startup():
@@ -286,75 +286,75 @@ startup():
     followBlockedOrExitPolicy()
 ```
 
-Đây là mô tả trách nhiệm, không phải API có sẵn của một framework. Việc kiểm tra và mở gate phải có cơ chế đồng bộ tương ứng; không triển khai thành các biến boolean rời rạc không được bảo vệ khỏi race condition.
+This describes responsibilities, not built-in framework APIs. Checking and gate opening need matching synchronization; never implement them as scattered booleans unprotected against race conditions.
 
-Kết quả của một lần thử đã timeout hoặc bị hủy không được đến trễ rồi mở gate. Cần gắn callback với epoch hoặc cơ chế nhận diện vòng kiểm tra để từ chối kết quả cũ.
+Results from a timed-out or canceled attempt must not arrive late and open gates. Tie callbacks to epochs or check-cycle IDs to reject stale outcomes.
 
-Bộ điều phối cũng không được chỉ dựa vào một trường PASS không có nguồn gốc. Kết quả phải thuộc đúng kiểm tra, phiên bản, snapshot và thời hạn yêu cầu.
+Orchestrators also must not rely solely on an unattributed PASS field. Outcomes must belong to the exact check, version, snapshot, and required timeframe.
 
-## 7. Timeout, retry và chính sách khi không đạt
+## 7. Timeouts, retries, and failure policies
 
-### 7.1. Phân loại lỗi để chọn phản ứng
+### 7.1. Classifying failures to pick responses
 
-| Loại kết quả | Ví dụ | Phản ứng minh họa |
+| Outcome type | Example | Illustrative response |
 | --- | --- | --- |
-| Vi phạm xác định | Cấu hình cho phép bỏ xác thực ở production | Chặn capability và yêu cầu sửa cấu hình |
-| Lỗi tạm thời có thể phục hồi | Dịch vụ cấp secret không đáp ứng | Retry có giới hạn, gate vẫn đóng |
-| Chưa xác định | Không đọc được policy hoặc không hiểu schema | Không coi là đạt; báo đúng lý do |
-| Cảnh báo được phép | Hệ thống dashboard lỗi nhưng audit bắt buộc vẫn hoạt động | Chạy chế độ đã được phê duyệt và phát cảnh báo |
-| Không áp dụng hợp lệ | Capability tương ứng không được triển khai theo profile đã duyệt | Ghi rõ phạm vi và căn cứ |
+| Definite violation | Config permits disabling auth in production | Block capability and require config fix |
+| Recoverable transient error | Secret provisioning service unresponsive | Bounded retry, gate stays closed |
+| Undetermined | Unable to read policy or unrecognized schema | Do not mark passed; report accurate reason |
+| Permitted warning | Dashboard system failing yet mandatory audit works | Run approved mode and emit alert |
+| Valid not-applicable | Corresponding capability not deployed under approved profile | Document scope and rationale |
 
-Phân loại phải theo hợp đồng thực tế. Không coi mọi lỗi HTTP là tạm thời, và không tiếp tục retry vô hạn với cấu hình sai hoặc credential không phù hợp.
+Classification must match real contracts. Never treat all HTTP errors as transient, and never retry indefinitely on bad configs or wrong credentials.
 
-Lỗi TLS không được “khắc phục” bằng cách bỏ kiểm tra chứng thư. Không tải được khóa xác minh không được làm chuyển sang chấp nhận mọi chữ ký.
+TLS errors must not be "resolved" by disabling certificate checks. Failure to load verification keys must not switch to accepting all signatures.
 
-### 7.2. Ngân sách thời gian phải có tổng
+### 7.2. Time budgets must have an overall bound
 
-Ví dụ cho một dịch vụ minh họa:
+Example for an illustrative service:
 
-- Các kiểm tra cục bộ có ngân sách tổng 5 giây.
-- Nhóm kiểm tra phụ thuộc từ xa dùng chung ngân sách tối đa 45 giây.
-- Tổng quy trình, bao gồm điều phối và công bố trạng thái, không vượt 60 giây.
-- Mỗi kiểm tra từ xa chỉ được thử lại tối đa 2 lần sau lần đầu nếu loại lỗi cho phép và còn ngân sách.
-- Backoff và jitter phải nằm trong deadline, không cộng thêm sau deadline.
+- Local checks share a total budget of 5 seconds.
+- Remote-dependency check group shares a max budget of 45 seconds.
+- Full workflow, including orchestration and state publication, does not exceed 60 seconds.
+- Each remote check retries at most 2 times after the first attempt if error type allows and budget remains.
+- Backoff and jitter sit inside the deadline, never added past the deadline.
 
-Các giá trị cần được điều chỉnh dựa trên thử nghiệm. Tăng timeout quá cao có thể làm rollout kéo dài; quá thấp có thể khiến nhiều instance bị chặn trong một dao động ngắn.
+Values must be tuned from testing. Setting timeouts too high prolongs rollouts; too low causes many instances to block on brief blips.
 
-> **START-TIME-01:** Mọi kiểm tra phải có giới hạn thực thi và chịu deadline tổng. Hết thời hạn phải giữ gate đóng, tạo kết quả có thể chẩn đoán và ngăn callback muộn cấp phép xử lý.
+> **START-TIME-01:** Every check must have execution limits and obey the total deadline. Expiration keeps gates closed, emits diagnosable results, and prevents late callbacks from permitting processing.
 
-Đặt timeout ở caller chưa chắc dừng được công việc bên dưới. Cần xem khả năng hủy của client, tài nguyên còn giữ và mức đồng thời. Kiểm tra nên tránh tạo tác động ngay từ đầu, để timeout không để lại giao dịch nghiệp vụ chưa rõ kết quả.
+Setting caller timeouts does not guarantee underlying work stops. Check client cancellation capability, retained resources, and concurrency. Checks should avoid causing side effects upfront so timeouts leave no ambiguous business transactions.
 
-### 7.3. Tránh vòng lặp restart làm nặng sự cố
+### 7.3. Avoiding restart loops that worsen incidents
 
-Nếu nhiều instance cùng lỗi vì một dependency dùng chung, restart liên tục có thể làm dependency nhận thêm tải.
+When many instances fail together due to a shared dependency, continuous restarts add extra load to that dependency.
 
-Cần quy định:
+Specify:
 
-- Khi nào tiến trình thoát và khi nào giữ trạng thái bị chặn để quan sát.
-- Backoff của cơ chế restart và các lần thử lại.
-- Giới hạn số instance đồng thời khởi tạo hoặc gọi dịch vụ cấp credential.
-- Cách giảm tải, cảnh báo và xử lý thủ công khi vượt ngưỡng.
-- Điều kiện cho phép thử lại sau khi cấu hình đã được sửa.
+- When processes exit vs. remain in a blocked observable state.
+- Restart mechanism backoff and retry attempts.
+- Concurrency caps for instances initializing or calling credential services simultaneously.
+- Load shedding, alerting, and manual handling when thresholds are exceeded.
+- Conditions allowing retries after configuration fixes.
 
-Startup probe, liveness và readiness của nền tảng cần phối hợp với thời hạn khởi tạo. Không dùng liveness để restart một instance chỉ vì dependency bên ngoài đang lỗi mà restart không thể giải quyết.
+Platform startup, liveness, and readiness probes must align with initialization deadlines. Never use liveness to restart an instance solely because an external dependency failed when restarts cannot fix it.
 
-Việc kéo dài thời gian probe không được biến thành bỏ startup security check. Dù tiến trình tiếp tục tồn tại để chờ, khả năng nghiệp vụ vẫn bị chặn khi điều kiện bắt buộc chưa đạt.
+Extending probe windows must not turn into skipping startup security checks. Even while processes stay alive waiting, business capabilities stay blocked while mandatory conditions are unmet.
 
-## 8. Logging, cảnh báo và bằng chứng
+## 8. Logging, alerting, and evidence
 
-### 8.1. Báo lỗi đủ để xử lý
+### 8.1. Actionable failure reporting
 
-Một kết quả kiểm tra nên ghi được:
+A check outcome should record:
 
-- ID kiểm tra và phiên bản policy.
-- Môi trường, dịch vụ, instance và lần khởi động.
-- Revision cấu hình hoặc tham chiếu phù hợp.
-- Kết quả, loại lỗi, thời điểm và thời gian thực hiện.
-- Capability đang bị chặn.
-- Hành động khắc phục hoặc tham chiếu runbook.
-- Nguồn bằng chứng và giới hạn của kết luận.
+- Check ID and policy version.
+- Environment, service, instance, and startup attempt.
+- Configuration revision or appropriate reference.
+- Outcome, error type, timestamp, and duration.
+- Blocked capabilities.
+- Remediation action or runbook reference.
+- Evidence source and conclusion limits.
 
-Ví dụ bản ghi đã lọc:
+Filtered record example:
 
 ```json
 {
@@ -368,129 +368,129 @@ Ví dụ bản ghi đã lọc:
 }
 ```
 
-Không ghi nguyên token, connection string có mật khẩu, khóa ký, nội dung secret hoặc toàn bộ cấu hình. Exception từ thư viện có thể chứa URL, header hoặc giá trị đầu vào; cần lọc cả đường log lỗi.
+Never log raw tokens, connection strings with passwords, signing keys, secret contents, or full configs. Library exceptions can contain URLs, headers, or input values; filter error log paths as well.
 
-API health hoặc trang trạng thái không dành cho chẩn đoán chỉ nên trả thông tin tối thiểu. Chi tiết kiểm tra thuộc kênh có quyền đọc phù hợp.
+Non-diagnostic health APIs or status pages should return minimal info only. Detailed check output belongs in appropriately authorized channels.
 
-### 8.2. Phân biệt audit với metric
+### 8.2. Distinguishing audits from metrics
 
-Metric hữu ích cho tỷ lệ instance khởi động thất bại, thời gian từng nhóm kiểm tra và số capability bị chặn. Tránh dùng secret reference đầy đủ, user ID hoặc nội dung lỗi không giới hạn làm nhãn.
+Metrics help track instance startup failure rates, per-check-group durations, and blocked capability counts. Avoid full secret references, user IDs, or unbounded error texts as labels.
 
-Audit cần liên kết được lần khởi động, policy, cấu hình và quyết định mở gate. Với quyền mở khẩn cấp hoặc ngoại lệ, phải xác định người thực hiện, phạm vi, lý do và thời hạn.
+Audits must link startup attempt, policy, config, and gate-opening decisions. For emergency overrides or exceptions, identify actor, scope, rationale, and expiration.
 
-Nếu không thể ghi audit bắt buộc, chính sách cần xác định có được dùng cơ chế lưu bền vững thay thế hay phải tiếp tục chặn. Không đánh dấu “đã lưu bằng chứng” chỉ vì từng gọi hàm log.
+If mandatory audits cannot be recorded, policy must specify whether an alternate durable store is permitted or blocking must continue. Never mark "evidence saved" merely because a log call was invoked.
 
-### 8.3. Cảnh báo phải đến đúng nơi
+### 8.3. Alerts must reach the right destination
 
-Ví dụ yêu cầu dự án:
+Example project requirement:
 
-> **START-OBS-01:** Khi instance production bị chặn vì vi phạm bảo mật xác định, hệ thống phải gửi cảnh báo tới người trực trong thời hạn đã quy định, kèm ID kiểm tra và metadata đã lọc. Lỗi tạm thời kéo dài vượt ngưỡng cũng phải được cảnh báo theo chính sách riêng.
+> **START-OBS-01:** When a production instance is blocked due to a definite security violation, the system must alert on-call responders within the specified deadline with check ID and filtered metadata. Prolonged transient errors exceeding thresholds must also trigger alerts under a separate policy.
 
-Thời hạn, ngưỡng và nơi nhận cần được điền cụ thể trong đặc tả. Có thể gom các instance cùng nguyên nhân để giảm nhiễu nhưng vẫn phải thấy phạm vi ảnh hưởng.
+Deadlines, thresholds, and recipients must be filled in concretely in the specification. Instances sharing a root cause can be grouped to reduce noise while still showing blast radius.
 
-Nếu ứng dụng lỗi trước khi hệ thống log đầy đủ khởi tạo, đường báo lỗi tối thiểu và giám sát triển khai cần tạo tín hiệu thay thế. Không để kết quả kiểm tra biến mất cùng tiến trình.
+If the application fails before full logging initializes, minimal error reporting and deployment monitoring must produce an alternate signal. Never let check results vanish with the process.
 
-## 9. Phục hồi và ngoại lệ
+## 9. Recovery and exceptions
 
-### 9.1. Sửa nguyên nhân rồi kiểm tra lại
+### 9.1. Fix root cause then re-verify
 
-Sau khi sửa cấu hình hoặc credential, cần chạy lại các kiểm tra có liên quan với đầu vào mới và bằng chứng còn hiệu lực. Một kết quả PASS cũ không được dùng lại nếu dependency hoặc policy đã đổi.
+After fixing configuration or credentials, re-run relevant checks with fresh inputs and valid evidence. A stale PASS result must not be reused if dependencies or policies changed.
 
-> **START-REC-01:** Capability chỉ được mở sau phục hồi khi kết quả hợp lệ gắn với cấu hình hiện tại. Việc xóa cảnh báo, đổi ticket sang trạng thái hoàn tất hoặc nhận xác nhận cập nhật từ control plane không tự mở gate.
+> **START-REC-01:** Capabilities may open post-recovery only when valid outcomes bind to current configuration. Clearing alerts, marking tickets done, or receiving update confirmations from the control plane does not open gates automatically.
 
-Nếu tiến trình cần restart mới áp dụng cấu hình, runbook phải thể hiện điều đó. Không kết luận sửa thành công từ file trên đĩa khi tiến trình vẫn dùng cache cũ.
+If processes require restarts to apply configuration, runbooks must reflect that. Never conclude a fix succeeded from files on disk while processes hold stale caches.
 
-### 9.2. Ngoại lệ không được biến thành bỏ bảo mật
+### 9.2. Exceptions must not become disabling security
 
-Một kiểm tra có thể có ngoại lệ được phê duyệt khi rủi ro và biện pháp thay thế đã rõ. Ngoại lệ cần gắn với ID kiểm tra, môi trường, phạm vi, người chịu trách nhiệm và thời hạn.
+A check may receive an approved exception once risks and compensating measures are clear. Exceptions must bind to check ID, environment, scope, accountable owner, and expiration.
 
-Các bất biến bắt buộc không được trở thành tùy chọn chỉ vì đang có sự cố. Nếu chưa thể đáp ứng, có thể cần giữ một capability bị chặn trong khi phục vụ các khả năng khác đã được tách biệt và đánh giá.
+Mandatory invariants must not become optional merely because an incident is underway. If unmeetable yet, keep one capability blocked while serving isolated, evaluated capabilities.
 
-Không cung cấp tham số tổng quát kiểu “bỏ qua mọi kiểm tra production”. Nếu có đường khẩn cấp, cần giới hạn hành động, xác thực mạnh phù hợp, audit và điều kiện chấm dứt rõ ràng.
+Never provide a blanket flag like "skip all production checks." If emergency paths exist, bound actions, require matching strong auth, audit, and set clear end conditions.
 
-Hết hạn ngoại lệ phải dẫn tới đánh giá lại theo chính sách. Không tự gia hạn và không biến cấu hình đang chạy thành baseline mới mà thiếu phê duyệt.
+Exception expiration must trigger policy re-evaluation. Never auto-renew and never promote running configurations into a new baseline without approval.
 
-### 9.3. Rollback phải xét dữ liệu và credential
+### 9.3. Rollback must consider data and credentials
 
-Quay lại bản ứng dụng cũ có thể không tương thích với schema, policy hoặc credential mới. Không dùng rollback như phản xạ duy nhất.
+Reverting to an older app version may be incompatible with new schemas, policies, or credentials. Do not use rollback as an automatic reflex.
 
-Cần xác định:
+Determine:
 
-- Bản cũ còn thỏa baseline hiện hành không.
-- Dữ liệu đã ghi có tương thích không.
-- Credential cũ có còn được phép dùng hay đã bị thu hồi.
-- Tác vụ đang chờ sẽ được giữ hoặc xử lý thế nào.
-- Cần đối soát tác động nào đã xảy ra trước khi instance bị chặn.
+- Does the old version still satisfy the current baseline?
+- Is already-written data compatible?
+- Are old credentials still permitted or already revoked?
+- How will queued tasks be kept or handled?
+- Which side effects occurred before the instance blocked need reconciliation?
 
-Startup check của bản cũ cũng phải được kiểm chứng. Việc từng chạy an toàn trong quá khứ không chứng minh nó an toàn với môi trường hiện tại.
+Old versions' startup checks must also be verified. Having run safely in the past does not prove safety in the current environment.
 
-## 10. Ma trận yêu cầu — rủi ro — kiểm chứng
+## 10. Requirement — risk — verification matrix
 
-| ID | Rủi ro chính | Điểm thực thi | Tiêu chí chấp nhận tiêu biểu |
+| ID | Primary risk | Enforcement point | Representative acceptance criteria |
 | --- | --- | --- | --- |
-| START-GATE-01 | Xử lý nghiệp vụ trước khi an toàn | API, worker, scheduler và tác vụ khởi tạo | Trong lúc kiểm tra chậm hoặc lỗi, mọi đường được bảo vệ không tạo tác động |
-| START-CFG-01 | Mất xác minh webhook | Bộ nạp cấu hình và capability gate | Thiếu trường, sai kiểu và ghi đè nguy hiểm đều chặn xử lý |
-| START-CFG-02 | Sai môi trường hoặc cấu hình không tin cậy | Snapshot và schema validator | Sai scope, revision không được chấp nhận hoặc cấu hình quá hạn không được dùng |
-| START-ID-01 | Sai credential hoặc fallback yếu | Nguồn danh tính và integration adapter | Credential thiếu hoặc sai môi trường không mở capability; log không lộ secret |
-| START-AUTHZ-01 | Bỏ phân quyền khi thiếu policy | Policy loader và lớp thực thi | Policy không tải được không làm request trái phép thành công |
-| START-SCOPE-01 | Kết luận vượt quá bằng chứng | Quy trình triển khai và báo cáo kiểm tra | Điều kiện mạng có bằng chứng từ đúng vị trí; tự kiểm tra local không đủ để xác nhận Internet bị chặn |
-| START-ATOM-01 | Kiểm tra A nhưng chạy B | Công bố snapshot và gate | Đổi cấu hình trước lúc mở gate làm kết quả cũ mất hiệu lực |
-| START-TIME-01 | Treo khởi động hoặc callback muộn mở gate | Bộ điều phối và client phụ thuộc | Hết deadline vẫn bị chặn; kết quả từ lần thử cũ không mở khả năng nghiệp vụ |
-| START-OBS-01 | Lỗi không được phát hiện hoặc làm lộ dữ liệu | Log tối thiểu, audit và cảnh báo | Cảnh báo tới đúng người; dữ liệu secret thử nghiệm không xuất hiện trong log |
-| START-REC-01 | Mở lại khi chưa sửa có hiệu lực | Runbook và quy trình đánh giá lại | Xác nhận cập nhật nhưng runtime chưa đổi không được coi là phục hồi |
+| START-GATE-01 | Processing business work before safe | API, workers, schedulers, and init tasks | While checks are slow or failing, protected paths produce zero side effects |
+| START-CFG-01 | Missing webhook verification | Config loader and capability gate | Missing fields, mistyped values, and dangerous overrides block processing |
+| START-CFG-02 | Wrong environment or untrusted config | Snapshots and schema validator | Wrong scope, unaccepted revision, or stale config never used |
+| START-ID-01 | Wrong credentials or weak fallbacks | Identity source and integration adapters | Missing or wrong-env credentials open no capabilities; logs hide secrets |
+| START-AUTHZ-01 | Skipping authz on missing policy | Policy loader and enforcement layer | Unloadable policy never lets unauthorized requests succeed |
+| START-SCOPE-01 | Conclusions exceeding evidence | Deployment workflow and test reports | Network conditions carry evidence from right locations; local self-checks cannot claim Internet is blocked |
+| START-ATOM-01 | Check A yet run B | Snapshot publication and gates | Editing config before opening gates invalidates stale outcomes |
+| START-TIME-01 | Startup hangs or late callbacks open gates | Orchestrator and dependency clients | Timeout keeps blocked; results from old attempts open no business capabilities |
+| START-OBS-01 | Unnoticed failures or data leaks | Minimal logs, audits, and alerts | Alerts reach right recipients; test secret markers absent from logs |
+| START-REC-01 | Reopening without effective fix | Runbooks and re-evaluation workflow | Update confirmation with unchanged runtime is not treated as recovered |
 
-Trong đặc tả triển khai, mỗi dòng cần bổ sung chủ sở hữu, thời hạn cụ thể, mức ưu tiên và nơi lưu bằng chứng. Các nhóm kiểm tra như TLS, quản trị và audit cần được tách thành yêu cầu riêng khi áp dụng, thay vì chỉ để trong mô tả chung.
+In implementation specifications, each row needs an owner, concrete deadline, priority, and evidence location. Groups such as TLS, management surfaces, and audit must be broken into separate requirements when applicable rather than left in generic descriptions.
 
-## 11. Kiểm chứng trong vòng đời phát triển
+## 11. Verification in the development lifecycle
 
-### 11.1. Trước khi triển khai
+### 11.1. Prior to deployment
 
-Từ mô hình đe dọa, xác định bất biến và capability cần bảo vệ. Với mỗi kiểm tra, làm rõ bằng chứng nào nằm trong instance và bằng chứng nào phải do pipeline hoặc nền tảng cung cấp.
+From the threat model, identify invariants and capabilities needing protection. For each check, clarify which evidence sits inside the instance and which must come from pipelines or platforms.
 
-Rà soát cấu hình trước triển khai giúp phát hiện sớm nhưng không thay thế kiểm tra cấu hình hiệu lực. Ngược lại, startup check không thay thế kiểm thử bảo mật của mã, kiểm soát dependency hoặc đánh giá toàn bộ hạ tầng.
+Pre-deployment config review catches issues early without replacing effective config checks. Conversely, startup checks do not replace code security testing, dependency controls, or full infrastructure assessment.
 
-Các chứng nhận hoặc kết quả pipeline phải gắn với đúng artifact, cấu hình và phạm vi. Một lần kiểm tra thành công của bản phát hành trước không tự được áp dụng cho bản mới.
+Pipeline attestations or outcomes must bind to the exact artifact, configuration, and scope. A passing check on a prior release does not carry over automatically to a new release.
 
-### 11.2. Các tình huống kiểm thử có ý nghĩa
+### 11.2. Meaningful test scenarios
 
-1. Trì hoãn kiểm tra và gửi request ngay khi cổng bắt đầu lắng nghe.
-2. Cho consumer hoặc scheduler được khởi tạo trước kết quả kiểm tra.
-3. Dùng biến môi trường ghi đè một thuộc tính bảo mật đã đúng trong file.
-4. Cung cấp policy sai phiên bản, sai môi trường hoặc không đọc được.
-5. Dùng credential sandbox trong cấu hình production.
-6. Mô phỏng timeout, retry hết ngân sách và phản hồi đến muộn.
-7. Thay snapshot trong khoảng giữa kiểm tra và mở gate.
-8. Restart nhiều instance khi dịch vụ cấp secret đang lỗi.
-9. Cho control plane báo cập nhật xong nhưng trì hoãn reload của tiến trình.
-10. Kiểm tra một nguồn quan sát bị mất hoặc bằng chứng đã hết hạn.
-11. Dùng secret thử nghiệm có thể nhận diện để xác nhận log và cảnh báo đã lọc.
-12. Thử phục hồi rồi xác nhận chỉ capability đủ điều kiện mới được mở.
+1. Delay checks and send requests the instant the listening port opens.
+2. Let consumers or schedulers initialize prior to check completion.
+3. Use an env var to override a security property that was right in the file.
+4. Supply policies with wrong version, wrong environment, or unreadable content.
+5. Supply sandbox credentials in production configuration.
+6. Simulate timeouts, exhausted retry budgets, and late-arriving responses.
+7. Swap snapshots between checking and opening gates.
+8. Restart multiple instances while the credential service is down.
+9. Have control plane report update complete while delaying process reload.
+10. Test a lost observation source or expired evidence.
+11. Use identifiable test secrets to confirm logs and alerts are redacted.
+12. Attempt recovery and verify only eligible capabilities open.
 
-Các phép thử tạo tác động hoặc thay đổi quyền cần thực hiện trong môi trường cô lập phù hợp. Không tạo giao dịch thật hoặc làm lộ secret thật để chứng minh cơ chế chặn.
+Tests producing side effects or altering permissions must run in properly isolated environments. Never create real transactions or leak real secrets to prove blocking mechanisms.
 
-Kiểm thử một hàm validator chỉ xác nhận logic cục bộ. Muốn chứng minh không có cửa sổ xử lý sớm, cần kiểm thử tích hợp qua vòng đời thật của ứng dụng, listener, consumer và scheduler.
+Testing one validator function verifies only local logic. To prove zero early-processing windows exist, run integration tests across the real lifecycle of the app, listeners, consumers, and schedulers.
 
-### 11.3. Khi thay đổi và vận hành
+### 11.3. During change and operations
 
-Đánh giá lại thiết kế khi thêm nguồn cấu hình, thay thứ tự khởi tạo, đổi framework, thêm consumer, chuyển secret manager hoặc đổi mô hình mạng. Những thay đổi này có thể làm gate không còn nằm trước mọi đường tạo tác động.
+Re-evaluate design when adding config sources, changing initialization order, swapping frameworks, adding consumers, changing secret managers, or changing network models. Such changes can leave gates no longer preceding every side-effect path.
 
-Theo dõi thời gian khởi động và tần suất lỗi để điều chỉnh năng lực, nhưng không tự giảm kiểm tra bắt buộc chỉ để đạt chỉ tiêu rollout. Nếu một kiểm tra gây phụ thuộc quá mạnh, cần xem lại kiến trúc bằng chứng hoặc tách capability theo yêu cầu nghiệp vụ.
+Monitor startup times and failure frequencies to tune capacity, without weakening mandatory checks merely to hit rollout targets. If a check creates excessive coupling, revisit evidence architecture or split capabilities per business need.
 
-Kiểm soát liên tục sau khởi động cần phát hiện cấu hình drift, credential hết hiệu lực và mất điều kiện bắt buộc. Startup check tạo điểm bắt đầu có kiểm chứng; việc duy trì trạng thái an toàn cần các kiểm soát khi chạy.
+Continuous post-startup controls must detect configuration drift, expired credentials, and lost mandatory conditions. Startup checks provide a verified starting point; maintaining a safe state requires runtime controls.
 
-## 12. Bài tập áp dụng
+## 12. Practice exercise
 
-Một dịch vụ xuất dữ liệu khách hàng có API tạo yêu cầu, worker ghi file vào storage và scheduler xóa file hết hạn. Khi khởi động, dịch vụ lấy policy tenant, credential storage và khóa mã hóa từ các nguồn khác nhau.
+A customer-data export service has an API creating requests, a worker writing files to storage, and a scheduler deleting expired files. At startup, the service fetches tenant policies, storage credentials, and encryption keys from different sources.
 
-Hãy xây dựng đặc tả gồm:
+Build a specification containing:
 
-1. Danh sách bất biến bảo mật và capability phải bị chặn khi chưa đủ điều kiện.
-2. Sơ đồ thứ tự khởi động cho API, worker, scheduler và kênh health tối thiểu.
-3. Sáu kiểm tra có ID, nguồn bằng chứng, predicate và cách xử lý UNKNOWN.
-4. Chính sách timeout, retry và phản ứng khi dependency dùng chung lỗi.
-5. Quy tắc gắn kết quả với snapshot cấu hình và lần khởi động.
-6. Ma trận truy vết tới rủi ro, thành phần và bằng chứng kiểm thử.
-7. Runbook phục hồi khi control plane đã cập nhật nhưng tiến trình vẫn giữ cấu hình cũ.
-8. Hai phép thử chứng minh không có tác động nghiệp vụ trước khi gate mở.
+1. List of security invariants and capabilities that must stay blocked until conditions are met.
+2. Startup ordering diagram for the API, worker, scheduler, and minimal health channel.
+3. Six checks with IDs, evidence sources, predicates, and UNKNOWN handling.
+4. Timeout, retry, and response policies when shared dependencies fail.
+5. Rules binding outcomes to config snapshots and startup attempts.
+6. Traceability matrix to risks, components, and test evidence.
+7. Recovery runbook when the control plane updated yet processes hold old configuration.
+8. Two tests proving zero business side effects occur prior to gate opening.
 
-Đặc tả cần giải thích được vì sao tiến trình còn sống chưa đủ để nhận công việc, vì sao thiếu bằng chứng không được coi là đạt và điều gì xác nhận mọi đường thực thi đều tuân theo quyết định khởi động. Những câu trả lời có hành vi đo được, điểm thực thi và bằng chứng rõ ràng sẽ biến startup security check thành yêu cầu bảo mật có thể sử dụng trong thiết kế, phát triển và vận hành.
+The specification must explain why a live process is insufficient to accept work, why missing evidence never counts as passed, and what confirms all execution paths obey startup decisions. Answers with measurable behavior, enforcement points, and clear evidence turn startup security checks into security requirements usable in design, development, and operations.

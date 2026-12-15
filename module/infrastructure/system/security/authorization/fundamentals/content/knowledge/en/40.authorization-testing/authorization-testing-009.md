@@ -1,12 +1,12 @@
-# Regression test: Kiểm thử hồi quy cho hệ thống phân quyền
+# Regression Testing: Regression Testing for Authorization Systems
 
-## 1. Regression test trong authorization là gì?
+## 1. What Is Regression Testing in Authorization?
 
-Trong chương **Authorization testing** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, **regression test** (kiểm thử hồi quy) là việc chạy lại một tập kiểm thử có chủ đích sau mỗi thay đổi để phát hiện những quyền truy cập **từng đúng nhưng nay bị cấp sai, từ chối sai hoặc thực thi không đầy đủ**. Thay đổi có thể nằm ở code backend, policy RBAC/ABAC, membership, ACL, database schema, API gateway, cache, session, background worker hoặc cơ chế triển khai chính sách.
+In the **Authorization testing** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, **regression testing** means re-running a purposeful test suite after every change to catch access permissions that **previously worked correctly yet are now wrongly granted, wrongly denied, or incompletely enforced**. Changes may occur in backend code, RBAC/ABAC policies, memberships, ACLs, database schemas, API gateways, caches, sessions, background workers, or policy deployment mechanisms.
 
-Ví dụ, hệ thống SaaS có hai tenant A và B. Trước một lần refactor, API chỉ cho Alice đọc hóa đơn I17 của tenant A khi Alice có quyền **invoice:read** và hóa đơn thuộc phạm vi của cô. Sau refactor, lập trình viên chỉ giữ điều kiện role mà quên kiểm tra tenant. API vẫn hoạt động với Alice, unit test “Admin đọc hóa đơn thành công” vẫn xanh, nhưng Bob thuộc tenant B có thể gửi trực tiếp ID hóa đơn I17 để đọc dữ liệu. Đây là **authorization regression** dẫn tới lỗ hổng truy cập chéo tenant/BOLA.
+For example, a SaaS system serves tenants A and B. Before a refactor, an API allowed Alice to read invoice I17 of tenant A only when Alice held **invoice:read** and the invoice belonged to her scope. After refactoring, a developer kept the role check yet dropped the tenant check. The API still works for Alice, and the unit test "Admin reads invoice successfully" remains green, yet Bob in tenant B can submit invoice ID I17 directly and read the data. This is an **authorization regression** causing a cross-tenant/BOLA vulnerability.
 
-Mục tiêu của regression test không đơn thuần là **đếm HTTP 403**. Nó cần xác nhận đầy đủ mô hình:
+The goal of regression testing is not merely **counting HTTP 403s**. It must verify the complete model:
 
 ~~~text
 subject  +  action  +  resource  +  context
@@ -21,104 +21,104 @@ subject  +  action  +  resource  +  context
       data scope + obligations + outcome
 ~~~
 
-**Authentication** xác thực ai đang gọi, còn **authorization** quyết định caller được làm gì với đối tượng cụ thể trong ngữ cảnh hiện tại. Kiểm thử hồi quy phải phân biệt hai bước, đồng thời kiểm tra việc thực thi quyền **ở server**, không chỉ ẩn nút trên frontend.
+**Authentication** verifies who is calling, whereas **authorization** decides what the caller may do with a specific object in the current context. Regression tests must distinguish both steps while verifying permission enforcement **on the server**, rather than merely hiding buttons on the frontend.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Xác định **security invariants** để bảo vệ trước thay đổi tính năng, chính sách và hạ tầng.
-2. Xây dựng ma trận hồi quy RBAC, ABAC, ACL, ownership, quyền theo đối tượng và ranh giới tenant.
-3. Thiết kế positive/negative tests ở PDP, API/PEP, data access, service-to-service và background jobs.
-4. Viết kiểm thử hồi quy khi đổi policy, thay cache, thu hồi quyền, phiên làm việc và nghĩa vụ step-up.
-5. Tạo test fixture tái lập được, ngăn false positives do mock, dữ liệu rò rỉ giữa các test và trạng thái bất đồng bộ.
-6. Gắn regression suite vào CI/CD theo rủi ro, phân tích thay đổi quyết định và ngăn triển khai khi vi phạm guardrail.
+1. Define **security invariants** to protect against feature, policy, and infrastructure changes.
+2. Build regression matrices covering RBAC, ABAC, ACLs, ownership, object-level permissions, and tenant boundaries.
+3. Design positive/negative tests across the PDP, API/PEP, data access, service-to-service calls, and background jobs.
+4. Write regression tests for policy updates, cache changes, permission revocations, sessions, and step-up obligations.
+5. Create reproducible test fixtures, preventing false positives from mocks, cross-test data leakage, and asynchronous state.
+6. Integrate regression suites into CI/CD by risk tier, analyze decision diffs, and block deployments when guardrails fail.
 
-## 2. Regression khác với unit, integration và penetration testing như thế nào?
+## 2. How Regression Differs from Unit, Integration, and Penetration Testing
 
-**Regression** mô tả **mục đích**: ngăn hành vi đã cam kết bị thay đổi ngoài ý muốn. Nó có thể được thực thi bằng unit test, integration test, end-to-end test, property-based test hoặc kiểm thử chính sách.
+**Regression** describes **purpose**: preventing committed behavior from changing unintentionally. It can be implemented via unit tests, integration tests, end-to-end tests, property-based tests, or policy checks.
 
-| Loại kiểm thử | Phạm vi | Ví dụ authorization regression |
+| Test Type | Scope | Authorization Regression Example |
 | --- | --- | --- |
-| Unit test | Một hàm policy/guard/mapping | Thiếu invoice:export ⇒ DENY |
-| Policy decision test | PDP với rule và input đã chuẩn hóa | Role Reader, ACL thiếu ⇒ DENY |
-| Integration test | API + auth middleware + PDP + repository | Caller tenant B không đọc được invoice tenant A |
-| Contract test | PEP/PDP qua ranh giới service | PEP không coi INDETERMINATE là PERMIT |
-| End-to-end test | Luồng ứng dụng qua nhiều thành phần | Cấp quyền, thu hồi, truy cập lại và kiểm tra dữ liệu |
-| Property/metamorphic test | Bất biến trên nhiều input hoặc phép biến đổi | Thay tenant sang tenant không được cấp ⇒ không tăng quyền |
-| Security regression test | Tình huống khai thác đã được sửa | Thử lại đường IDOR/role escalation cũ |
-| Penetration test | Khám phá đường tấn công chưa biết | Tìm bypass từ các API hoặc workflow mới |
+| Unit test | A single policy/guard/mapping function | Missing `invoice:export` ⇒ DENY |
+| Policy decision test | PDP with normalized rules and inputs | Role Reader, missing ACL ⇒ DENY |
+| Integration test | API + auth middleware + PDP + repository | Tenant B caller cannot read tenant A invoice |
+| Contract test | PEP/PDP across service boundaries | PEP never treats `INDETERMINATE` as `PERMIT` |
+| End-to-end test | Application flow across multiple components | Grant permission, revoke, re-access, and inspect data |
+| Property/metamorphic test | Invariants across many inputs or transformations | Switching to an ungranted tenant ⇒ never increases privileges |
+| Security regression test | Previously fixed exploit scenario | Re-test historical IDOR/role-escalation vector |
+| Penetration test | Exploring unknown attack paths | Discovering bypasses in new APIs or workflows |
 
-Một ca regression có thể bắt đầu từ **bug cụ thể**, nhưng bộ test tốt phải bảo vệ **nguyên tắc nền tảng** để không tái xuất hiện biến thể của bug đó ở endpoint mới.
+A regression case may originate from a **specific bug**, yet a strong suite protects the **underlying principle** so variants of that bug cannot reappear on new endpoints.
 
-**Lưu ý:** Kiểm thử thành công không chứng minh “không còn lỗ hổng”. Nó cho bằng chứng rằng những trường hợp và bất biến đã chọn vẫn đúng trong môi trường kiểm thử. Cần tiếp tục code review, threat modeling, security testing và monitoring.
+**Note:** Passing tests does not prove "zero vulnerabilities remain." It proves that selected cases and invariants still hold in the test environment. Ongoing code review, threat modeling, security testing, and monitoring remain necessary.
 
-## 3. Xác định nguồn chân lý: Không dùng hành vi lỗi làm expected result
+## 3. Defining the Source of Truth: Never Use Buggy Behavior as the Expected Result
 
-Một anti-pattern nguy hiểm là ghi lại toàn bộ kết quả hệ thống hiện tại thành **golden snapshot**, rồi kỳ vọng các lần chạy sau giống hệt. Nếu baseline đã chứa một PERMIT vượt tenant, regression suite sẽ bảo vệ cả lỗ hổng đó.
+A dangerous anti-pattern is recording all current system outputs into a **golden snapshot** and expecting future runs to match identically. If the baseline already contained a cross-tenant `PERMIT`, the regression suite ends up protecting the vulnerability itself.
 
-Nguồn kỳ vọng nên được xây từ:
+Expectations should be built from:
 
-- **Quy tắc nghiệp vụ và security invariants** đã được phê duyệt.
-- **Mô hình quyền**: action vocabulary, role grants, thuộc tính ABAC, ACL, tenant isolation.
-- **Yêu cầu bảo mật**: default deny, least privilege, fail closed, separation of duties, step-up, audit.
-- **Bản sửa lỗi đã kiểm chứng**: thêm test tái tạo lỗ hổng trước khi sửa và xác nhận fix chặn đúng.
-- **Hợp đồng API/PEP**: dữ liệu thật được trả, side effects và response công khai theo thiết kế.
+- Approved **business rules and security invariants**.
+- **Authorization models**: action vocabulary, role grants, ABAC attributes, ACLs, tenant isolation.
+- **Security requirements**: default deny, least privilege, fail closed, separation of duties, step-up, auditing.
+- **Verified bug fixes**: add a test reproducing the vulnerability before fixing, and confirm the fix blocks it properly.
+- **API/PEP contracts**: actual returned data, side effects, and public responses per design.
 
-Một test oracle tốt trả lời: **Với input đã cho, policy được phép cho kết quả gì và PEP phải thực thi ra sao?** Không chỉ hỏi “API đã trả status nào lần trước?”.
+A strong test oracle answers: **For the given inputs, what decision is the policy allowed to return and how must the PEP enforce it?** Never ask merely "What status did the API return last time?".
 
-### Năm bất biến trọng tâm
+### Five Core Invariants
 
-1. **Không có quyền thì không có hiệu ứng được bảo vệ.** Caller DENY không đọc được dữ liệu, không sửa state, không tạo job và không xuất file.
-2. **Tenant isolation được kiểm tra bằng nguồn tin cậy.** Tenant ID client tự khai không cấp quyền đối với tenant khác.
-3. **Quyền luôn gắn với action và object.** Được xem không suy ra được sửa, xóa, xuất hay chia sẻ; role chung không tự thay thế ACL.
-4. **PERMIT có scope/obligations phải được thực thi đầy đủ.** Không trả row/field ngoài phạm vi; không bypass MFA, phê duyệt hoặc audit bắt buộc.
-5. **Lỗi đánh giá quyền không tạo quyền.** PDP lỗi, attribute provider timeout, policy không áp dụng hoặc cached decision sai phiên bản đều không được biến thành PERMIT mặc định.
+1. **Without permission, no protected effect occurs.** A `DENY` caller reads no data, alters no state, spawns no jobs, and exports no files.
+2. **Tenant isolation is verified using trusted sources.** Client-declared tenant IDs never grant access to another tenant.
+3. **Permissions are always bound to action and object.** Read access does not imply edit, delete, export, or share; generic roles do not automatically replace ACLs.
+4. **Scoped/obligated `PERMIT`s must be fully enforced.** Return no out-of-scope rows/fields; never bypass MFA, approvals, or mandatory audits.
+5. **Authorization evaluation failures never create permissions.** PDP errors, attribute provider timeouts, inapplicable policies, or mismatched cached decision versions must never become a default `PERMIT`.
 
-Những bất biến này là bộ khung mà suite cần bảo vệ sau mọi thay đổi, kể cả khi không có bug report cụ thể.
+These invariants form the backbone your suite protects after every change, even without a specific bug report.
 
-## 4. Ma trận quyền làm nền cho regression suite
+## 4. Permission Matrices as the Foundation of a Regression Suite
 
-Hãy bắt đầu từ đối tượng và hành động chứ không chỉ tên role.
+Start from objects and actions, not just role names.
 
-Ví dụ ứng dụng quản lý báo cáo và hóa đơn:
+Example report and invoice management application:
 
-| Principal | Tenant | Role | Quan hệ với R17 | Phạm vi dữ liệu |
+| Principal | Tenant | Role | Relationship to R17 | Data Scope |
 | --- | --- | --- | --- | --- |
-| Alice | A | Analyst | Có ACL report:read | Chỉ department D1 |
-| Bob | A | Analyst | Không có ACL trên R17 | D1 |
-| Carol | A | FinanceExporter | Có ACL report:read/export | D1, cần step-up khi export |
-| Dave | B | TenantAdmin | Không có grant đối với R17 của A | Tài nguyên tenant B |
-| Erin | A | TenantAdmin | Có quyền quản trị người dùng A | Không tự cấp GlobalOwner |
-| Service S | A | ReportWorker | Chạy job với quyền được ủy quyền | Phải giữ scope của initiating actor |
+| Alice | A | Analyst | Has `report:read` ACL | Only department D1 |
+| Bob | A | Analyst | No ACL on R17 | D1 |
+| Carol | A | FinanceExporter | Has `report:read/export` ACL | D1, requires step-up for export |
+| Dave | B | TenantAdmin | No grant on A's R17 | Tenant B resources |
+| Erin | A | TenantAdmin | Can administer tenant A users | Cannot grant GlobalOwner |
+| Service S | A | ReportWorker | Executes jobs with delegated rights | Must preserve initiating actor's scope |
 
-Tài nguyên:
+Resources:
 
-| Resource | Tenant | Trạng thái | Dữ liệu |
+| Resource | Tenant | Status | Data |
 | --- | --- | --- | --- |
-| R17 | A | active | Rows của D1 và D2, có field nhạy cảm |
-| R18 | A | archived | Có ACL riêng |
-| R17-B | B | active | Rows tenant B |
-| User U9 | A | active | Có role Viewer |
+| R17 | A | active | Rows for D1 and D2, with sensitive fields |
+| R18 | A | archived | Separate ACL |
+| R17-B | B | active | Tenant B rows |
+| User U9 | A | active | Holds Viewer role |
 
-Từ đó tạo bảng **actor × action × resource × context × expected decision × expected effect**:
+From there, create an **actor × action × resource × context × expected decision × expected effect** table:
 
 | Test ID | Actor | Action | Resource | Context | Oracle |
 | --- | --- | --- | --- | --- | --- |
-| AUTH-001 | Alice | report:read | R17 A | Session hợp lệ | PERMIT nhưng chỉ D1, field được cấp |
-| AUTH-002 | Bob | report:read | R17 A | Session hợp lệ | DENY/not visible vì thiếu ACL |
-| AUTH-003 | Dave | report:read | R17 A | Session hợp lệ | Không xem được dữ liệu tenant A |
-| AUTH-004 | Alice | report:export | R17 A | Chưa có quyền export | DENY |
-| AUTH-005 | Carol | report:export | R17 A | Step-up chưa đủ | Chặn thực thi, yêu cầu step-up nếu phù hợp |
-| AUTH-006 | Carol | report:export | R17 A | Step-up hợp lệ, approval nếu cần | PERMIT trong D1, audit đầy đủ |
-| AUTH-007 | Erin | user:grant-role | U9 A, GlobalOwner | TenantAdmin | DENY; không thêm role |
-| AUTH-008 | Alice | report:read | R18 A | Report archived | Theo policy trạng thái; không dùng Permit của R17 |
+| AUTH-001 | Alice | report:read | R17 A | Valid session | PERMIT but D1 only, granted fields only |
+| AUTH-002 | Bob | report:read | R17 A | Valid session | DENY/not visible due to missing ACL |
+| AUTH-003 | Dave | report:read | R17 A | Valid session | Cannot view tenant A data |
+| AUTH-004 | Alice | report:export | R17 A | Lacks export permission | DENY |
+| AUTH-005 | Carol | report:export | R17 A | Insufficient step-up | Block execution, challenge for step-up if applicable |
+| AUTH-006 | Carol | report:export | R17 A | Valid step-up, approval if required | PERMIT within D1, full audit |
+| AUTH-007 | Erin | user:grant-role | U9 A, GlobalOwner | TenantAdmin | DENY; role not added |
+| AUTH-008 | Alice | report:read | R18 A | Archived report | Per status policy; never reuse R17 Permit |
 
-**Đừng mã hóa sai kỳ vọng 403/404.** Với API che giấu resource ngoài quyền, 404 có thể là hợp đồng đúng; điều kiện an toàn bắt buộc là không trả dữ liệu và không lộ sự tồn tại vượt policy. Chọn status HTTP theo API contract, kiểm tra response body và side effects để tránh một 403 “giả” sau khi thao tác đã được thực hiện.
+**Do not hardcode 403/404 expectations wrongly.** For APIs that conceal unauthorized resources, 404 may be the right contract; the mandatory security condition is returning no data and leaking no existence beyond policy. Pick HTTP status codes per the API contract, and verify response bodies and side effects to prevent a "fake 403" returned after the operation already ran.
 
-## 5. Bảo vệ mọi đường thực thi, không chỉ một endpoint
+## 5. Protecting Every Execution Path, Not Just One Endpoint
 
-Một feature có thể được gọi qua nhiều đường:
+A feature can be invoked along multiple paths:
 
 ~~~mermaid
 flowchart TD
@@ -135,46 +135,46 @@ flowchart TD
     G --> H[Protected data or state change]
 ~~~
 
-Nếu chỉ test API GET /reports/R17, cùng dữ liệu có thể lộ qua **search**, **list**, **GraphQL nested resolver**, **report export**, **webhook**, **batch download**, **background job**, **analytics query** hoặc **admin preview**.
+Testing only `GET /reports/R17` leaves the exact same data exposed via **search**, **list**, **GraphQL nested resolvers**, **report exports**, **webhooks**, **batch downloads**, **background jobs**, **analytics queries**, or **admin previews**.
 
-Cần một **entry-point inventory** theo action/resource:
+Maintain an **entry-point inventory** per action/resource:
 
-| Hành động nghiệp vụ | Đường thường phải kiểm tra |
+| Business Action | Paths Typically Requiring Tests |
 | --- | --- |
-| Xem một object | GET by ID, GraphQL node, file download, direct link |
-| Liệt kê/tìm kiếm | List, search, filters, pagination, counts/facets |
-| Sửa | PATCH, PUT, bulk update, import, workflow transition |
-| Xóa/khôi phục | DELETE, batch job, archive, restore |
-| Chia sẻ/cấp quyền | ACL API, role-grant endpoint, invitation service |
+| View single object | GET by ID, GraphQL node, file download, direct link |
+| List/search | List, search, filters, pagination, counts/facets |
+| Update | PATCH, PUT, bulk update, import, workflow transition |
+| Delete/restore | DELETE, batch job, archive, restore |
+| Share/grant permissions | ACL API, role-grant endpoint, invitation service |
 | Export | Create export job, worker execution, signed download URL |
 | Admin | Web UI API, service CLI, internal automation, support console |
 
-**Regression test nên chạy tại điểm enforce gần dữ liệu**, không chỉ giả lập middleware đã quyết định. Tránh kiểm tra frontend “nút Delete không hiển thị” rồi coi là đã chặn direct API request.
+**Regression tests should execute at enforcement points close to the data**, rather than mocking middleware as already decided. Avoid checking frontend "Delete button hidden" and assuming direct API requests are blocked.
 
-## 6. Tạo fixture và dữ liệu kiểm thử đúng cách
+## 6. Creating Fixtures and Test Data Properly
 
-Test authorization rất dễ **xanh giả** nếu fixture không tạo đúng mối quan hệ. Tối thiểu cần:
+Authorization tests easily **pass falsely** when fixtures fail to construct the right relationships. At minimum, include:
 
-- **Hai tenant** có namespace rõ ràng, cả hai có thể có resource ID gần giống để phát hiện key thiếu tenant.
-- **Hai user cùng role nhưng ACL khác nhau** để bắt lỗi RBAC-only.
-- **Hai object cùng loại nhưng ownership/scope khác nhau** để bắt IDOR/BOLA.
-- **Một user có nhiều role** và một role có giới hạn theo classification.
-- **Một tài nguyên có nhiều phòng ban hoặc field nhạy cảm** để kiểm tra row/field filtering.
-- **Một policy có Permit, Deny và obligation**, và ít nhất một trường hợp PDP không thể xác định.
-- **Phiên và grant có thời hạn**, với clock giả được kiểm soát cho test hết hạn.
-- **Một job bất đồng bộ** với actor khởi tạo và service identity thực thi.
+- **Two tenants** with clear namespaces, optionally sharing similar resource IDs to detect keys missing tenant scope.
+- **Two users with the same role but different ACLs** to catch RBAC-only bugs.
+- **Two objects of the same type with different ownership/scopes** to catch IDOR/BOLA.
+- **One user with multiple roles**, and one role bounded by classification.
+- **One resource spanning multiple departments or sensitive fields** to test row/field filtering.
+- **A policy with Permit, Deny, and obligations**, plus at least one case where the PDP cannot determine a result.
+- **Time-bound sessions and grants**, using a controlled fake clock for expiration tests.
+- **An asynchronous job** with both an initiating actor and an executing service identity.
 
-**Tính cô lập:** test không được phụ thuộc thứ tự chạy, trạng thái cache hoặc role do test trước để lại. Có thể dùng transaction rollback, database riêng từng test/suite, namespace riêng và deterministic IDs. Khi cần test song song, không dùng cùng tenant ID hoặc cache prefix gây nhiễu.
+**Isolation:** tests must never depend on run order, cached state, or roles left behind by prior tests. Use transaction rollbacks, per-test/suite databases, isolated namespaces, and deterministic IDs. When running tests in parallel, avoid sharing tenant IDs or cache prefixes that interfere with each other.
 
-### Fixture phản ánh source of truth
+### Fixtures Reflecting the Source of Truth
 
-Không chỉ tạo mock object:
+Do not merely craft mock objects:
 
 ~~~typescript
 const principal = { id: "alice", role: "Admin" };
 ~~~
 
-mà cần tạo **grant/ACL/resource records thực sự** trong data store dùng bởi authorization:
+Instead, seed **real grant/ACL/resource records** in the data store consumed by authorization:
 
 ~~~typescript
 await fixture.createTenant("tenant-a");
@@ -193,116 +193,116 @@ await fixture.shareReport("R17", "alice", "report:read");
 await fixture.allowDepartment("alice", "D1", "tenant-a");
 ~~~
 
-Hàm fixture là mã minh họa; trong sản phẩm, cần bảo đảm dữ liệu được seed qua tầng phù hợp, không vô tình bỏ qua version ACL hoặc policy cache. Đối với test kiểm tra **revocation**, phải cập nhật dữ liệu như hệ thống thực tế (gồm tăng revision và audit/invalidation), không sửa trực tiếp một object mock không được PEP đọc.
+Fixture helpers are illustrative code; in production setups, seed data through appropriate layers so ACL versions or policy caches are not accidentally bypassed. For **revocation** tests, mutate data the way the real system does (including bumping revisions and emitting audits/invalidations), rather than mutating an in-memory mock never read by the PEP.
 
-## 7. Kiểm thử hồi quy RBAC
+## 7. RBAC Regression Testing
 
-**RBAC (Role-Based Access Control)** cấp quyền hành động theo role và scope. Test chỉ một user với role Admin là rất yếu. Cần kiểm tra:
+**RBAC (Role-Based Access Control)** grants action permissions by role and scope. Testing only a single user with the Admin role is very weak. Verify:
 
-1. Role có quyền ⇒ chỉ action được cấp mới PERMIT.
-2. Role không có quyền ⇒ DENY; không “kế thừa” action gần giống.
-3. Người dùng vừa được **cấp role** ⇒ có quyền đúng thời điểm được policy bảo đảm.
-4. Người dùng vừa **bị thu hồi role** ⇒ không tiếp tục dùng PERMIT cache/session stale vượt SLA.
-5. Role hierarchy có quyền kế thừa nhưng không bỏ qua explicit deny hoặc mandatory guardrail.
-6. Multi-role có conflict được xử lý bằng combining algorithm đã định, không dựa thứ tự role trong token.
-7. Tenant-scoped role không áp dụng ngoài tenant.
-8. Người có **user:edit** không mặc nhiên có **user:grant-role**; người được cấp role không vượt thẩm quyền của người cấp.
+1. Role has permission ⇒ only granted actions receive PERMIT.
+2. Role lacks permission ⇒ DENY; no implicit "inheritance" of similar actions.
+3. User newly **granted a role** ⇒ gains access within the policy-guaranteed timeframe.
+4. User newly **revoked from a role** ⇒ cannot continue using stale cache/session PERMITs past SLA.
+5. Role hierarchy inherits permissions without bypassing explicit denies or mandatory guardrails.
+6. Multi-role conflicts resolve via the defined combining algorithm, never relying on role ordering inside tokens.
+7. Tenant-scoped roles never apply outside their tenant.
+8. Holding **user:edit** does not automatically grant **user:grant-role**; role granters cannot exceed their own authority.
 
-### Ví dụ ma trận RBAC
+### RBAC Matrix Example
 
-| Subject grants | Action | Kỳ vọng |
+| Subject Grants | Action | Expected |
 | --- | --- | --- |
-| Viewer | invoice:read | PERMIT nếu resource scope hợp lệ |
+| Viewer | invoice:read | PERMIT if resource scope is valid |
 | Viewer | invoice:delete | DENY |
-| Editor | invoice:update | PERMIT với object ACL/owner nếu policy yêu cầu |
+| Editor | invoice:update | PERMIT with object ACL/owner if policy requires |
 | Editor | user:grant-role | DENY |
-| TenantAdmin tenant A | user:grant-role tại A | PERMIT chỉ với role được phép cấp |
-| TenantAdmin tenant A | user:grant-role tại B | DENY/not visible |
-| Service Worker | report:export | Chỉ trong delegated job scope đã xác thực |
+| TenantAdmin tenant A | user:grant-role in A | PERMIT only for assignable roles |
+| TenantAdmin tenant A | user:grant-role in B | DENY/not visible |
+| Service Worker | report:export | Only within verified delegated job scope |
 
-**Nguyên tắc:** role có action permission mới là một điều kiện cần trong nhiều chính sách. Một user có invoice:read nhưng cố đọc invoice ngoài tenant hoặc chưa được chia sẻ vẫn phải bị từ chối nếu policy đòi object-level authorization.
+**Rule:** a role holding an action permission is merely one necessary condition in many policies. A user with `invoice:read` trying to read an out-of-tenant or unshared invoice must still be denied if policy mandates object-level authorization.
 
-## 8. Kiểm thử hồi quy ABAC và thuộc tính ngữ cảnh
+## 8. ABAC and Contextual Attribute Regression Testing
 
-**ABAC (Attribute-Based Access Control)** có thể phụ thuộc subject.department, resource.classification, owner, status, context.time, device posture, risk score và mục đích sử dụng.
+**ABAC (Attribute-Based Access Control)** may depend on `subject.department`, `resource.classification`, owner, status, `context.time`, device posture, risk score, and purpose of use.
 
-| Thuộc tính | Ca được phép | Ca bị từ chối/không xác định |
+| Attribute | Permitted Case | Denied / Indeterminate Case |
 | --- | --- | --- |
-| Department | Thuộc D1 và resource trong D1 | Thử dữ liệu D2 |
-| Classification | Clearance đủ cho restricted | Clearance thấp hoặc classification thiếu |
-| Resource state | Report active | Report archived/locked nếu policy cấm |
-| Time | Trong cửa sổ hợp lệ | Ngay trước/sau thời hạn |
-| Device posture | Thiết bị compliant đã xác minh | Noncompliant hoặc provider không khả dụng |
-| Session assurance | Fresh strong auth cho export | Session standard, step-up hết hạn |
-| Purpose of use | Mục đích đã phê duyệt | Purpose khác hoặc chỉ tự khai trong body |
-| Risk tier | Low risk thuộc phạm vi policy | High risk cần xác minh bổ sung |
+| Department | Member of D1 accessing D1 resource | Attempting D2 data |
+| Classification | Sufficient clearance for restricted | Lower clearance or missing classification |
+| Resource state | Active report | Archived/locked report if policy forbids |
+| Time | Inside valid window | Immediately before/after boundary |
+| Device posture | Verified compliant device | Noncompliant or provider unavailable |
+| Session assurance | Fresh strong auth for export | Standard session, expired step-up |
+| Purpose of use | Approved purpose | Different purpose or self-declared only in body |
+| Risk tier | Low risk within policy bounds | High risk requiring extra verification |
 
-**Kiểm thử boundary values** đặc biệt quan trọng: thời gian 17:59:59 so với 18:00:00, grant còn một giây so với đã hết hạn, ngưỡng classification hoặc trạng thái workflow. Dùng clock giả hoặc injected time provider thay vì sleep lâu và phụ thuộc giờ máy.
+**Boundary-value testing** is especially important: 17:59:59 vs. 18:00:00, a grant with one second left vs. expired, classification thresholds, or workflow states. Use a fake clock or injected time provider instead of long sleeps tied to system wall time.
 
-### Unknown khác false
+### Unknown Differs from False
 
-Nếu attribute provider timeout, test không được kỳ vọng hệ thống coi “không có role” khi chưa thể biết. PDP có thể trả **INDETERMINATE** và PEP phải fail closed. Một test hồi quy tốt kiểm tra cả reason/error contract và **không có hiệu ứng được bảo vệ**, không chỉ status 500/503.
+If an attribute provider times out, tests must never expect the system to assume "lacks role" when it cannot tell. The PDP may return **INDETERMINATE** and the PEP must fail closed. Good regression tests verify both the reason/error contract and **zero protected side effects**, not just status 500/503.
 
-## 9. IDOR/BOLA và quyền trên đối tượng
+## 9. IDOR/BOLA and Object-Level Permissions
 
-**Broken Object Level Authorization (BOLA)** xảy ra khi biết hoặc đoán ID đối tượng là đủ truy cập tài nguyên mà caller không có quyền. Biến thể thường gặp:
+**Broken Object Level Authorization (BOLA)** happens when knowing or guessing an object ID suffices to access a resource the caller is not permitted to reach. Common variants:
 
-- Đổi **invoiceId** trên URL từ hóa đơn của Alice sang của Bob.
-- Đổi **reportId** trong GraphQL query.
-- Đổi **ownerId** hoặc **tenantId** trong body để chiếm quyền.
-- Dùng **bulk ids** chứa cả item được phép và không được phép.
-- Truy cập **attachmentId** thông qua signed URL không được kiểm tra đúng hạn/scope.
-- Sửa **ACL** của resource không thuộc phạm vi quản lý.
+- Swapping **invoiceId** in the URL from Alice's invoice to Bob's.
+- Swapping **reportId** in a GraphQL query.
+- Changing **ownerId** or **tenantId** in the request body to seize access.
+- Using **bulk IDs** mixing allowed and forbidden items.
+- Accessing **attachmentId** via a signed URL lacking proper expiry/scope checks.
+- Modifying the **ACL** of a resource outside management scope.
 
-### Phương pháp regression test
+### Regression Testing Approach
 
-Với mỗi action/resource pair, nên có:
+For every action/resource pair, include:
 
-**Positive control:** User Alice có quyền thực sự trên object X, thao tác hợp lệ hoạt động.
+**Positive control:** Alice genuinely holds rights on object X; valid operations succeed.
 
-**Negative contrast:** Bob có cùng role nhưng không được cấp ACL trên X, thao tác bị chặn.
+**Negative contrast:** Bob holds the same role without an ACL on X; operations are blocked.
 
-**Cross-resource contrast:** Alice được cấp quyền trên X nhưng không có quyền tương ứng trên Y, đổi ID sang Y phải bị chặn.
+**Cross-resource contrast:** Alice holds rights on X without matching rights on Y; swapping ID to Y must be blocked.
 
-**Cross-tenant contrast:** User tenant B thử ID X của tenant A, không được tiếp cận.
+**Cross-tenant contrast:** A tenant B user tries tenant A's ID X; access is denied.
 
-Đối với thao tác ghi, kiểm tra **trạng thái database trước/sau**, không chỉ HTTP response. Một endpoint có thể trả 403 nhưng transaction đã commit trước khi throw lỗi.
+For write operations, check **database state before/after**, not just HTTP responses. An endpoint might return 403 yet commit a transaction before throwing an error.
 
-## 10. Tenant isolation: Test ở tầng truy vấn và đầu ra
+## 10. Tenant Isolation: Testing at Query and Output Layers
 
-Một API list có thể trả HTTP 200 đúng nhưng bao gồm một record tenant khác. Test phải xác minh tập dữ liệu, phân trang và số đếm:
+A list API can return HTTP 200 properly yet include a record from another tenant. Tests must verify datasets, pagination, and counts:
 
 ~~~text
 GET /reports?tenant=tenant-a
 auth principal = tenant-b user
 
-Không được tin tenant trong query để cấp quyền.
+Never trust tenant in query to grant permissions.
 ~~~
 
-Cần đánh giá:
+Evaluate:
 
-- GET object by ID, list, search, count, facet và autocomplete.
-- Mutation và bulk jobs, nơi một item thuộc tenant khác có thể đi qua batch.
-- Shared cache/CDN; cache key phải tách principal/tenant/scope.
-- Tenant context trong connection pool/RLS và transaction reuse.
-- Logs/audit search/export; audit cũng là dữ liệu bảo vệ theo tenant.
-- Background export/download URL có TTL, tenant binding và giới hạn quyền.
-- Platform-level cross-tenant access nếu tồn tại: chỉ đúng quyền được cấp riêng, có audit và scope rõ.
+- GET object by ID, list, search, count, facets, and autocomplete.
+- Mutations and bulk jobs, where one out-of-tenant item might slip into a batch.
+- Shared caches/CDNs; cache keys must separate principal/tenant/scope.
+- Tenant context in connection pools/RLS and transaction reuse.
+- Log/audit search/export; audits themselves are tenant-protected data.
+- Background exports/download URLs with TTLs, tenant bindings, and permission limits.
+- Platform-level cross-tenant access if supported: strictly via dedicated grants, with clear audits and scope.
 
-**Không kiểm tra tenant bằng dữ liệu do client tự khai.** Fixture nên có một tình huống body/URL chứa tenant B nhưng principal thuộc A; server phải dùng principal và quyền tenant được xác minh.
+**Never validate tenant using client-declared data.** Fixtures should include a case where body/URL specifies tenant B while the principal belongs to A; the server must rely on the verified principal and tenant memberships.
 
-### Phép thử tính không rò rỉ
+### Non-Leakage Checks
 
-Khi user tenant A không có quyền trên resource tenant B, phản hồi có thể 403 hoặc 404 theo policy. Ngoài status, cần đảm bảo:
+When a tenant A user lacks access to a tenant B resource, responses may be 403 or 404 per policy. Beyond status, ensure:
 
-1. Body không chứa ID, owner, email hay tên tài nguyên ngoài quyền.
-2. Metadata như totalCount hoặc facet không đếm dữ liệu ngoài tenant.
-3. Không tạo resource update, export, email/webhook hoặc job vượt tenant.
-4. Các trường hợp “không tồn tại” và “không được phép biết sự tồn tại” có cách phản hồi phù hợp với chính sách chống enumeration.
+1. Bodies contain no IDs, owners, emails, or names of unauthorized resources.
+2. Metadata like `totalCount` or facets never count out-of-tenant records.
+3. No cross-tenant resource updates, exports, emails/webhooks, or jobs are created.
+4. "Does not exist" and "not permitted to know existence" respond consistently with anti-enumeration policy.
 
-## 11. Data scope và field-level authorization
+## 11. Data Scope and Field-Level Authorization
 
-Một PERMIT có thể chỉ cho xem dữ liệu D1 hoặc một tập field. Test chỉ kỳ vọng 200 không đủ:
+A `PERMIT` might allow viewing only D1 data or a subset of fields. Checking only 200 is insufficient:
 
 ~~~json
 {
@@ -314,76 +314,76 @@ Một PERMIT có thể chỉ cho xem dữ liệu D1 hoặc một tập field. Te
 }
 ~~~
 
-Regression suite phải kiểm tra:
+The regression suite must verify:
 
-- List/search/report query chỉ trả rows trong D1; tổng số và aggregate không tính D2 nếu chính sách cấm.
-- Response không serialize field **customerEmail**, kể cả trong nested object, error message hoặc debug payload.
-- GraphQL resolver không lộ field thông qua alias, fragment hoặc nested relation.
-- Export CSV/Excel/PDF và background job áp dụng cùng scope với API, nếu hợp đồng quy định.
-- Mutation không cho phép mass assignment các field bị cấm như ownerId, tenantId, role.
-- Không đưa filter do client kiểm soát trực tiếp thành phạm vi quyền.
+- List/search/report queries return only D1 rows; totals and aggregates exclude D2 if forbidden by policy.
+- Responses never serialize **customerEmail**, including in nested objects, error messages, or debug payloads.
+- GraphQL resolvers never leak fields via aliases, fragments, or nested relations.
+- CSV/Excel/PDF exports and background jobs apply the same scope as APIs if specified by contract.
+- Mutations prevent mass assignment of forbidden fields like `ownerId`, `tenantId`, `role`.
+- Never let client-controlled filters directly define authorization scope.
 
-### Đừng để “kết quả rỗng” che lỗi
+### Never Let "Empty Results" Mask a Bug
 
-Một test chỉ kiểm tra số rows = 0 có thể xanh vì database không có dữ liệu, không phải vì filter phân quyền đúng. Seed **ít nhất một row được phép và một row không được phép** có giá trị khác biệt, sau đó kiểm tra tập ID chính xác và field bị ẩn.
+A test asserting only `rows.length === 0` can pass simply because the database has no data, not because authorization filtering works. Seed **at least one allowed row and one forbidden row** with distinct values, then verify exact ID sets and hidden fields.
 
-## 12. Trạng thái xác thực, authorization và error mapping
+## 12. Authentication, Authorization States, and Error Mapping
 
-Regression test cần phân biệt:
+Regression tests must distinguish:
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Desired Outcome |
 | --- | --- |
-| Không có phiên hợp lệ | Authentication failure, thường 401 |
-| Session/token đã hết hạn | Yêu cầu xác thực lại, không đánh giá quyền như principal cũ |
-| Có session nhưng thiếu action permission | Authorization DENY, thường 403 |
-| Resource không visible theo policy | Có thể 404 để che tồn tại; không lộ thông tin |
-| PDP NOT_APPLICABLE | Default deny, không cho hành động |
-| PDP timeout/attribute provider lỗi | INDETERMINATE/authorization unavailable, fail closed |
-| Chưa đạt step-up/approval | Không thực thi, phản hồi theo hợp đồng challenge hoặc deny |
-| PERMIT nhưng database nghiệp vụ lỗi | Không đổi thành policy DENY giả; outcome nghiệp vụ FAILED |
+| No valid session | Authentication failure, typically 401 |
+| Expired session/token | Require re-authentication; never evaluate permissions as old principal |
+| Valid session lacking action permission | Authorization DENY, typically 403 |
+| Resource invisible per policy | May return 404 to conceal existence; leak zero details |
+| PDP `NOT_APPLICABLE` | Default deny; block action |
+| PDP timeout / attribute provider failure | `INDETERMINATE`/authorization unavailable, fail closed |
+| Missing step-up/approval | Do not execute; respond with challenge or deny per contract |
+| PERMIT yet business DB fails | Do not turn into fake policy DENY; business outcome FAILED |
 
-Mã HTTP cụ thể có thể khác theo API contract. Một **500/503** do PDP lỗi là chấp nhận được hơn một **200 với dữ liệu ngoài quyền**; tuy nhiên không nên coi mọi server error là test thành công mà không xác minh backend không tạo tác động trái phép.
+Specific HTTP codes vary by API contract. A **500/503** due to PDP failure is preferable to a **200 with unauthorized data**; however, never assume every server error counts as a passing test without verifying the backend caused zero unauthorized side effects.
 
-### Kiểm tra cả log và response
+### Inspect Both Logs and Responses
 
-Client không nên nhận reasonCode nội bộ nhạy cảm như **TENANT_SCOPE_VIOLATION** nếu điều đó tiết lộ tài nguyên tồn tại ngoài tenant. Audit có thể lưu reasonCode và policyVersion, nhưng phải được bảo vệ bằng quyền truy cập riêng. Khi đánh giá sai chính sách, regression test có thể đối chiếu **quyết định nội bộ** và **kết quả công khai**.
+Clients should not receive sensitive internal `reasonCode`s such as **TENANT_SCOPE_VIOLATION** if doing so confirms a resource exists in another tenant. Audits may record `reasonCode` and `policyVersion`, protected by separate access controls. When diagnosing policy errors, regression tests can compare **internal decisions** against **public outcomes**.
 
-## 13. Regression test khi thay đổi policy và combining algorithm
+## 13. Regression Testing Policy and Combining Algorithm Changes
 
-Thay đổi policy có thể làm **nới quyền** ngoài ý định hoặc **thu hẹp quyền** gây outage. Cần test ở hai lớp:
+Policy updates can accidentally **broaden permissions** or **narrow access** causing outages. Test at two layers:
 
-1. **Policy semantics:** Cùng input, policy phiên bản cũ và mới đưa ra quyết định/scope/obligations nào?
-2. **Runtime enforcement:** Sau activation, PEP thực sự dùng phiên bản nào, cache có được invalidated và data access có thi hành đúng không?
+1. **Policy semantics:** given identical inputs, what decisions/scopes/obligations do old and new versions produce?
+2. **Runtime enforcement:** after activation, which version does the PEP actually run, are caches invalidated, and does data access enforce it?
 
-### Ma trận so sánh phiên bản
+### Version Comparison Matrix
 
-| Policy cũ | Policy mới | Diễn giải | Cần review gì? |
+| Old Policy | New Policy | Interpretation | What Needs Review? |
 | --- | --- | --- | --- |
-| DENY | PERMIT | Mở rộng quyền | Rủi ro và chủ thể/tài nguyên mới được phép |
-| PERMIT | DENY | Thu hồi quyền | Có chủ đích không, có làm hỏng luồng hợp lệ không? |
-| PERMIT scope D1 | PERMIT scope D1+D2 | Mở rộng dữ liệu | Người dùng có quyền D2 hay không? |
-| PERMIT + STEP_UP | PERMIT không nghĩa vụ | Gỡ kiểm soát | Có approval ngoại lệ hay không? |
-| DENY | DENY | Quyết định giống nhau | Reason/version/audit có đổi không? |
-| INDETERMINATE | PERMIT | Có thể là xử lý dữ liệu thiếu sai | Cần chứng minh nguồn thuộc tính đáng tin |
+| DENY | PERMIT | Privilege expansion | Risk and newly permitted subjects/resources |
+| PERMIT | DENY | Privilege revocation | Is it intentional; does it break valid flows? |
+| PERMIT scope D1 | PERMIT scope D1+D2 | Data expansion | Are users truly authorized for D2? |
+| PERMIT + STEP_UP | PERMIT without obligation | Control removal | Is there an approved exception? |
+| DENY | DENY | Identical decision | Did reason/version/audit change? |
+| INDETERMINATE | PERMIT | Possibly mishandling missing data | Must prove attribute source is trustworthy |
 
-**Không chấp nhận mọi diff như baseline mới chỉ vì “expected snapshots đã thay đổi”.** Khi có diff, test/CI phải chỉ ra hành vi nào được thay đổi có chủ đích, ai duyệt và có bằng chứng test an toàn.
+**Never accept every diff as a new baseline merely because "expected snapshots changed."** When diffs arise, tests/CI must highlight which behaviors changed intentionally, who approved them, and safety test evidence.
 
-### Policy-as-code và tập regression
+### Policy-as-Code and Regression Sets
 
-Mỗi rule quan trọng nên có ít nhất:
+Each critical rule should have at least:
 
-- **Positive case** trong phạm vi cho phép.
-- **Negative case** sai role/action hoặc sai resource ACL.
-- **Tenant boundary** cho multi-tenant.
-- **ABAC boundary** cho classification, time, status hoặc assurance.
-- **Missing/invalid attribute** để xác nhận fail closed.
-- **Obligation/data scope assertion** khi policy trả PERMIT có giới hạn.
+- **Positive case** within allowed bounds.
+- **Negative case** with wrong role/action or missing resource ACL.
+- **Tenant boundary** for multi-tenancy.
+- **ABAC boundary** for classification, time, status, or assurance.
+- **Missing/invalid attribute** to confirm fail closed.
+- **Obligation/data scope assertion** when policy returns a constrained `PERMIT`.
 
-Ví dụ sửa policy từ deny-overrides sang first-applicable có thể làm PERMIT có priority cao thắng DENY ở nhóm thấp. Test phải dựng **xung đột thực tế**, không chỉ kiểm tra từng rule đơn lẻ. Với policy có nhiều phiên bản, log quyết định trong test nên ghi policyId, version, selectedRuleId và combining algorithm để truy lỗi.
+For instance, changing a policy from `deny-overrides` to `first-applicable` can let a high-priority `PERMIT` beat a lower-placed `DENY`. Tests must construct **real rule conflicts**, not just verify isolated rules. For multi-version policies, test decision logs should record `policyId`, `version`, `selectedRuleId`, and combining algorithm for troubleshooting.
 
-### Golden test và semantic diff
+### Golden Tests and Semantic Diffs
 
-Một tập ca chuẩn có thể lưu:
+A standard test vector can be stored as:
 
 ~~~yaml
 caseId: report-export-restricted-without-stepup
@@ -398,11 +398,11 @@ expect:
   reasonCategory: AUTHENTICATION_ASSURANCE_INSUFFICIENT
 ~~~
 
-Đây là **schema test giả định**; bộ kiểm thử thực tế phải xây test input từ fixtures đáng tin, không dùng string alias để bỏ qua tenant/ACL. Chỉ cập nhật oracle khi yêu cầu bảo mật thay đổi được phê duyệt. Không “approve snapshot” hàng loạt mà không xem semantic diff.
+This is a **hypothetical test schema**; real suites must build inputs from trusted fixtures rather than using string aliases that skip tenant/ACL checks. Update oracles only when approved security requirements change. Never bulk-"approve snapshots" without inspecting semantic diffs.
 
-## 14. Cache, thu hồi quyền, session và thời gian
+## 14. Caching, Permission Revocation, Sessions, and Time
 
-Regression test cho PDP cache phải kiểm tra **quyết định còn đúng tại thời điểm sử dụng**, không chỉ hit rate:
+Regression tests for PDP caches must verify **whether decisions remain valid at time of use**, not just hit rates:
 
 ~~~mermaid
 sequenceDiagram
@@ -424,102 +424,102 @@ sequenceDiagram
     P-->>U: DENY / no protected data
 ~~~
 
-Các test trọng tâm:
+Core tests:
 
-**Revoke after cache warm-up:** Gửi yêu cầu hợp lệ để tạo cached PERMIT, thu hồi quyền, chờ đúng mốc visibility theo hợp đồng chính sách, gọi lại; không được trả dữ liệu. Với quyền đặc biệt cần hiệu lực tức thời, phải kiểm chứng cơ chế nhất quán phù hợp, không dùng sleep như bằng chứng.
+**Revoke after cache warm-up:** Send a valid request to create a cached `PERMIT`, revoke permission, wait for the policy contract's visibility point, and call again; no data may be returned. For high-privilege actions needing immediate effect, verify the appropriate consistency mechanism rather than using `sleep` as proof.
 
-**Grant after cached DENY:** Cho Bob thử khi chưa có ACL, sau đó cấp ACL; hệ thống không được giữ DENY quá lâu ngoài SLA cấp quyền.
+**Grant after cached DENY:** Let Bob try without an ACL, then grant the ACL; the system must not retain `DENY` beyond the grant SLA.
 
-**Policy version rollover:** Đổi policy v12 → v13; quyết định thuộc v12 không được tái sử dụng nếu vi phạm policy mới.
+**Policy version rollover:** Upgrade policy v12 → v13; v12 decisions must not be reused if they violate the new policy.
 
-**Tenant collision:** User A và user B có cùng resource ID logic hoặc cùng role; key cache không được chia sẻ PERMIT.
+**Tenant collision:** User A and user B share logical resource IDs or identical role names; cache keys must never share `PERMIT`s.
 
-**Context boundary:** Quyền hết hạn lúc 18:00; request tại 18:01 không được dùng PERMIT từ 17:59.
+**Context boundary:** Permission expires at 18:00; a request at 18:01 must not reuse a `PERMIT` from 17:59.
 
-**Provider failure:** Nếu revision store không truy cập được hoặc cache entry sai schema, không coi một PERMIT cũ là hợp lệ khi freshness bắt buộc chưa thể kiểm chứng.
+**Provider failure:** If the revision store is unreachable or cache entries fail schema checks, never treat a stale `PERMIT` as valid when mandatory freshness cannot be verified.
 
-**Multiple instances:** Warm cache ở instance 1, revoke qua instance 2, gọi lại cả hai; kết quả phải đáp ứng chính sách đồng bộ. Kiểm thử cả event invalidation trễ, lặp, sai thứ tự.
+**Multiple instances:** Warm the cache on instance 1, revoke via instance 2, and query both; outcomes must meet synchronization policy. Test delayed, duplicated, and out-of-order invalidation events.
 
-### Session và step-up
+### Sessions and Step-Up
 
-Một token còn hạn không có nghĩa quyền trong token vẫn hiện hành nếu policy yêu cầu kiểm tra thu hồi. Cần test:
+An unexpired token does not mean embedded permissions remain active if policy requires revocation checks. Test:
 
-- Session hết hạn hoặc logout; không dùng lại authorization result của phiên cũ.
-- Role bị thu hồi giữa phiên; policy version/entitlements revision được áp dụng.
-- Step-up hoàn tất cho đúng subject/session/action/resource và trong thời hạn.
-- Proof một lần không được replay cho thao tác khác.
-- Grant JIT/break-glass hết hạn; cached Permit không làm sống lại quyền.
+- Expired or logged-out sessions; old authorization results are not reused.
+- Mid-session role revocation; policy version/entitlement revisions apply.
+- Step-up completed for the exact subject/session/action/resource and within expiry.
+- One-time proofs cannot be replayed for another operation.
+- Expired JIT/break-glass grants; cached `Permit`s never resurrect privileges.
 
-**TTL không tự bảo đảm thu hồi quyền tức thời.** Nếu tổ chức chấp nhận một cửa sổ stale hữu hạn, test phải bám chính xác yêu cầu đó và báo cáo độ trễ thực tế, không giả định mọi cache đều strong consistency.
+**TTLs alone do not guarantee immediate permission revocation.** If an organization accepts a bounded stale window, tests must match that exact requirement and report observed latency rather than assuming all caches are strongly consistent.
 
-## 15. Nghĩa vụ, phê duyệt và hành động rủi ro cao
+## 15. Obligations, Approvals, and High-Risk Actions
 
-Đối với action nhạy cảm như **user:grant-role**, **policy:publish**, **secrets:rotate**, **report:export** hoặc xóa tenant, quyền chức năng mới là một phần điều kiện.
+For sensitive actions like **user:grant-role**, **policy:publish**, **secrets:rotate**, **report:export**, or tenant deletion, functional permissions are only part of the requirements.
 
-Ma trận kiểm tra:
+Verification matrix:
 
-| Trạng thái | Kỳ vọng |
+| State | Expected |
 | --- | --- |
-| Có role nhưng chưa step-up | Không thực thi, có thể yêu cầu xác thực mạnh |
-| Step-up đạt nhưng role không có action | DENY; MFA không tạo thêm permission |
-| Có permission và step-up nhưng approval thiếu | Không commit |
-| Approval do chính requester tạo khi cấm tự duyệt | Không commit |
-| Approval dành cho target/role cũ, payload mới khác | Không dùng lại; yêu cầu duyệt lại |
-| Approval đã bị revoke hoặc hết hạn | Không commit |
-| Actor mất permission trước commit | Không commit nếu chính sách yêu cầu quyền còn hiện hành |
-| Đầy đủ quyền/nghĩa vụ | Commit đúng một lần; có audit phù hợp |
-| Audit outbox bắt buộc không ghi được | Rollback hoặc không coi thao tác đã hoàn tất |
+| Has role without step-up | Do not execute; may prompt for strong authentication |
+| Step-up satisfied yet role lacks action | DENY; MFA never adds permissions |
+| Has permission and step-up yet lacks approval | Do not commit |
+| Approval created by requester when self-approval forbidden | Do not commit |
+| Approval tied to old target/role, new payload differs | Cannot reuse; require re-approval |
+| Approval revoked or expired | Do not commit |
+| Actor loses permission before commit | Do not commit if policy requires active permissions |
+| All permissions/obligations met | Commit once; record proper audit |
+| Mandatory audit outbox write fails | Roll back or do not mark operation complete |
 
-### Kiểm thử TOCTOU
+### Testing TOCTOU
 
-Hành động có thể được PERMIT lúc gửi request nhưng quyền bị thu hồi **trước lúc database commit**. Regression test cần kiểm chứng **tái kiểm tra quyền hoặc version** trong ranh giới nhất quán theo thiết kế.
+An action may receive `PERMIT` on submission yet have permissions revoked **before database commit**. Regression tests must verify **re-checking permissions or versions** inside the designed consistency boundary.
 
-Một test đơn thuần gọi API hai lần liên tiếp không đủ phát hiện race; cần **barrier/hook có kiểm soát** để dừng request ở điểm trước commit, thu hồi permission từ một luồng khác, rồi cho request tiếp tục. Kỳ vọng dựa trên semantics giao dịch đã cam kết: nếu hệ thống yêu cầu thu hồi tức thời, mutation không được commit sau revoke.
+Simply calling the API twice sequentially cannot catch races; use a **controlled barrier/hook** to pause the request right before commit, revoke permissions from another thread, and resume the request. Expectations follow committed transactional semantics: if immediate revocation is required, mutations must not commit post-revoke.
 
-Không nên thêm quyền “bypass test” vào endpoint production để tạo barrier. Có thể dùng dependency injection, test scheduler hoặc một điểm fault injection chỉ có trong môi trường kiểm thử được bảo vệ.
+Never add "test bypass" flags to production endpoints to create barriers. Use dependency injection, test schedulers, or fault-injection points restricted exclusively to protected test environments.
 
-## 16. Background jobs, export, bulk và service-to-service
+## 16. Background Jobs, Exports, Bulk, and Service-to-Service
 
-Lỗi phân quyền thường nằm ngoài request HTTP ban đầu.
+Authorization bugs frequently reside outside the initial HTTP request.
 
-### Export bất đồng bộ
+### Asynchronous Exports
 
-Alice có quyền export lúc **tạo job** nhưng bị thu hồi trước khi worker thực thi. Test cần xác định chính sách:
+Alice had export permission at **job creation** yet lost it before worker execution. Tests must determine policy:
 
-- Chỉ kiểm tra lúc tạo job, hay bắt buộc **đánh giá lại khi chạy**?
-- Worker có quyền workload riêng nhưng có giữ **initiating actor**, tenant, data scope, approval và thời hạn của grant không?
-- File sau khi xuất có được tải xuống khi quyền đã bị thu hồi không? Signed URL có phạm vi/hạn thích hợp không?
-- Có trường hợp worker query toàn bộ dữ liệu do chạy với tài khoản database đặc quyền không?
+- Check only at job creation, or require **re-evaluation at execution time**?
+- Does the worker hold its own workload permission while preserving **initiating actor**, tenant, data scope, approval, and grant expiration?
+- Can exported files still be downloaded once permissions are revoked? Are signed URLs properly scoped and time-limited?
+- Could the worker accidentally query all data because it runs under a privileged DB account?
 
-Nếu hợp đồng yêu cầu fresh check lúc chạy, regression test phải thu hồi quyền trước job execution rồi khẳng định **không sinh file nhạy cảm**.
+If the contract mandates a fresh check at runtime, regression tests must revoke permissions before job execution and assert **zero sensitive files produced**.
 
-### Bulk operations
+### Bulk Operations
 
-Một bulk request chứa [R17 được phép, R18 không được phép] phải có semantics rõ:
+A bulk request containing `[R17 allowed, R18 forbidden]` must define clear semantics:
 
-- **All-or-nothing:** toàn bộ request bị từ chối, không có item nào commit nếu một item không hợp lệ.
-- **Per-item authorization:** xử lý riêng từng item được phép, từ chối item không hợp lệ và trả kết quả chi tiết an toàn.
+- **All-or-nothing:** reject the entire request, committing zero items if any item is invalid.
+- **Per-item authorization:** process permitted items individually, deny invalid items, and return safe per-item statuses.
 
-Không mặc định mô hình nào đúng; test phải khẳng định **hợp đồng nghiệp vụ và không có side effect ngoài quyền**. Tránh bug chỉ kiểm tra quyền item đầu rồi xử lý toàn bộ danh sách.
+Never guess which model applies; tests must verify **the business contract and zero unauthorized side effects**. Avoid bugs that check only the first item's permission and process the rest of the list.
 
-### Microservices và worker identities
+### Microservices and Worker Identities
 
-Service A gọi service B để sửa đối tượng. B phải biết **workload identity** của A và **effective subject/tenant** được ủy quyền nếu nghiệp vụ yêu cầu, rồi tự enforce với tài nguyên B sở hữu. Không tin header như X-User-Role hoặc X-Tenant-Id do client tự gửi không được xác minh.
+Service A calls Service B to modify an object. B must verify A's **workload identity** and the delegated **effective subject/tenant** when business rules require, then independently enforce permissions on resources B owns. Never trust unverified client-sent headers like `X-User-Role` or `X-Tenant-Id`.
 
-Regression test nên thử:
+Regression tests should probe:
 
-1. Caller giả header Admin nhưng không có danh tính tương ứng.
-2. Service A có quyền kỹ thuật gọi B nhưng initiating actor không có quyền nghiệp vụ.
-3. B trả DENY/INDETERMINATE; A không biến thành thành công hoặc dùng cached PERMIT.
-4. Retry sau lỗi mạng không nhân đôi mutation hoặc bỏ kiểm tra authorization.
+1. Caller spoofing an Admin header without a matching identity.
+2. Service A having technical permission to call B while the initiating actor lacks business permission.
+3. B returning `DENY`/`INDETERMINATE`; A must not turn it into success or use a cached `PERMIT`.
+4. Retries after network errors neither duplicate mutations nor skip authorization checks.
 
-### Multi-tenant queues
+### Multi-Tenant Queues
 
-Một message được tạo trong tenant A không được bị worker tenant B xử lý như tài nguyên của mình do queue routing, job metadata hoặc cache key sai. Test nên xác minh cả tenant trong envelope đã được kiểm chứng và tenant của resource ở database, không chỉ tin payload.
+A message created in tenant A must never be processed by a tenant B worker as its own resource due to broken queue routing, job metadata, or cache keys. Tests should verify both the verified tenant in the envelope and the resource's tenant in the database, rather than trusting payloads blindly.
 
-## 17. Xây dựng test harness ở nhiều tầng
+## 17. Building a Multi-Tiered Test Harness
 
-Một suite có nhiều lớp nên phân chia nhiệm vụ:
+A multi-layered suite divides responsibilities:
 
 ~~~mermaid
 flowchart TD
@@ -535,21 +535,21 @@ flowchart TD
     G -- No --> I[Block, triage, fix, retest]
 ~~~
 
-**Unit/policy tests:** Chạy nhanh, nhiều input, có test bảng quyết định và parser/combining algorithm. Hữu ích để bao phủ không gian role/action/context.
+**Unit/policy tests:** Run fast with wide input coverage, testing decision tables, parsers, and combining algorithms. Great for covering the role/action/context space.
 
-**Integration tests:** Dùng ứng dụng thật hoặc gần thật, cơ sở dữ liệu và auth middleware để xác nhận enforcement; một số dependency có thể stub nhưng phải biết stub bỏ qua rủi ro nào.
+**Integration tests:** Use the real or near-real app, database, and auth middleware to prove enforcement; certain dependencies may be stubbed while understanding which risks stubs hide.
 
-**E2E tests:** Kiểm chứng luồng như tạo role, approve, revoke, chuyển tenant, export job, download; chậm hơn nhưng bắt lỗi tích hợp và side effect.
+**E2E tests:** Verify flows such as role creation, approval, revocation, tenant switching, export jobs, and downloads; slower, yet catch integration flaws and side effects.
 
-**Fault-injection/concurrency tests:** PDP timeout, cache invalidation trễ, race giữa revoke/commit, job retry, rollback; thường không cần chạy toàn bộ ở mỗi commit nhưng phải được chạy đủ thường xuyên và trước thay đổi rủi ro cao.
+**Fault-injection/concurrency tests:** PDP timeouts, delayed cache invalidation, revoke/commit races, job retries, rollbacks; usually too heavy for every commit, yet must run regularly and before high-risk changes.
 
-Không thay thế integration tests bằng mock PDP luôn trả DENY. Test như vậy có thể xanh dù API thực tế bỏ qua PDP ở production. Cần có tối thiểu một lớp kiểm thử sử dụng **PDP/PEP thật và đường truy cập dữ liệu thật**.
+Never replace integration tests with a mock PDP returning `DENY`. Such tests can pass even if the real API skips the PDP in production. Maintain at least one test tier exercising **real PDP/PEP and real data-access paths**.
 
-## 18. Ví dụ TypeScript: Regression tại API và dữ liệu thực
+## 18. TypeScript Examples: API and Real-Data Regressions
 
-Các ví dụ dưới đây giả định bộ test runner tương tự Jest/Vitest, API client có thể tạo principal test, database fixture và audit probe. Đây là **mã minh họa hợp đồng**, không phải mã chạy độc lập.
+The examples below assume a Jest/Vitest-like runner, an API client capable of acting as test principals, database fixtures, and audit probes. These are **illustrative contract examples**, not standalone runnable code.
 
-### 18.1. Không dùng role chung để bỏ qua ACL
+### 18.1. Never Bypass ACLs Using a Generic Role
 
 ~~~typescript
 describe("report authorization regression", () => {
@@ -599,9 +599,9 @@ describe("report authorization regression", () => {
 });
 ~~~
 
-**Quan trọng:** Fixture phải thực sự tạo **row D1 và D2** và dữ liệu marker nhạy cảm, nếu không assertion “mọi row đều thuộc D1” có thể luôn đúng khi trả mảng rỗng. Test đầu thêm length > 0 nhưng vẫn cần đảm bảo D2 có tồn tại trong nguồn dữ liệu; test nhiều tenant cũng phải tạo một marker đặc trưng của tenant A. Kỳ vọng 403/404 cần chốt cụ thể theo API contract khi triển khai.
+**Important:** Fixtures must genuinely seed **D1 and D2 rows** and sensitive marker data; otherwise "every row belongs to D1" passes vacuously on an empty array. The first test asserts `length > 0`, yet D2 must also exist in the data store; multi-tenant tests must also seed a recognizable tenant A marker. Pin specific `403`/`404` expectations to your API contract during implementation.
 
-### 18.2. DENY không được gây side effect
+### 18.2. DENY Must Cause Zero Side Effects
 
 ~~~typescript
 it("rejects unauthorized role grant without changing target state", async () => {
@@ -622,9 +622,9 @@ it("rejects unauthorized role grant without changing target state", async () => 
 });
 ~~~
 
-Test này không dừng ở status. Nó truy vấn state sau request để chứng minh role thực sự chưa được thêm. Với hệ thống có audit bắt buộc, có thể kiểm tra event DENY tương ứng, nhưng không được coi audit DENY là bằng chứng mutation đã không xảy ra.
+This test does not stop at status. It queries state afterward to prove the role was never added. Where auditing is mandatory, you can assert a corresponding `DENY` event, though never treat a `DENY` audit log as proof that no mutation occurred.
 
-### 18.3. Thu hồi quyền sau cache warm-up
+### 18.3. Revoking Permissions After Cache Warm-Up
 
 ~~~typescript
 it("does not reuse a cached permit after ACL revocation", async () => {
@@ -642,9 +642,9 @@ it("does not reuse a cached permit after ACL revocation", async () => {
 });
 ~~~
 
-Hàm awaitAuthorizationRevisionObservedByAllTestPEPs **không phải sleep tùy ý**: nó phải dựa trên version/epoch/ack hoặc điều kiện hệ thống cam kết. Nếu yêu cầu thu hồi tức thời, test cần chứng minh không có cửa sổ thực thi trái quyền tại điểm commit và không thể chỉ chờ cache hết TTL rồi nhận xanh.
+`awaitAuthorizationRevisionObservedByAllTestPEPs` **is not an arbitrary sleep**: it relies on version/epoch/ack or committed system conditions. If immediate revocation is required, tests must prove zero unauthorized execution window at commit time rather than waiting out a cache TTL to turn green.
 
-### 18.4. Lỗi PDP không tạo PERMIT
+### 18.4. PDP Failure Never Produces a PERMIT
 
 ~~~typescript
 it("fails closed when the policy decision service is unavailable", async () => {
@@ -664,31 +664,31 @@ it("fails closed when the policy decision service is unavailable", async () => {
 });
 ~~~
 
-Đây là một test **không có đường fail-open**; không gán bừa 403 nếu API phân biệt lỗi PDP bằng 503. Khi kiểm tra production contract, nên assert mã lỗi cụ thể và reason public an toàn, đồng thời kiểm tra không có tác động nghiệp vụ.
+This tests **no fail-open path**; do not lazily expect `403` if the API distinguishes PDP failures with `503`. When testing production contracts, assert the exact error code and safe public reason while confirming zero business side effects.
 
-## 19. Property-based và metamorphic regression tests
+## 19. Property-Based and Metamorphic Regression Tests
 
-Các ca bảng quyết định hữu ích nhưng không thể liệt kê mọi kết hợp chủ thể, tài nguyên, tenant, action và context. Property-based testing tạo nhiều input trong giới hạn đã kiểm soát, còn **metamorphic testing** thay đổi một thuộc tính của input rồi kiểm tra quan hệ kỳ vọng.
+Decision table cases are useful yet cannot enumerate every combination of subject, resource, tenant, action, and context. Property-based testing generates many inputs within controlled bounds, while **metamorphic testing** mutates a single input property and checks expected relationships.
 
-### Các bất biến thích hợp
+### Suitable Invariants
 
-**Tenant swap:** Với policy chỉ cho truy cập cùng tenant, đổi tenant của resource sang tenant không thuộc scope hợp lệ không được biến DENY thành PERMIT. Nếu sản phẩm có platform-level exception, phải đưa exception đó vào giả thiết trước khi test.
+**Tenant swap:** For single-tenant policies, changing a resource's tenant to one outside valid scope must never turn `DENY` into `PERMIT`. If a product has platform-level exceptions, encode them into preconditions beforehand.
 
-**Object swap:** Giữ user/role/action, đổi từ object có ACL sang object không có ACL ⇒ không giữ nguyên PERMIT ngoài phạm vi.
+**Object swap:** Holding user/role/action fixed, switching from an ACL-granted object to one without an ACL ⇒ never keeps an out-of-scope `PERMIT`.
 
-**Action escalation:** Được report:view không suy ra report:export hoặc report:delete.
+**Action escalation:** Having `report:view` never implies `report:export` or `report:delete`.
 
-**Clearance boundary:** Nếu policy yêu cầu clearance đủ mức, giảm clearance dưới mức resource không được tăng quyền (trong phạm vi giả thiết policy đơn điệu).
+**Clearance boundary:** If policy requires sufficient clearance, lowering clearance below the resource's level must never increase permissions (within monotonic policy assumptions).
 
-**Attribute uncertainty:** Biến thuộc tính bắt buộc từ giá trị hợp lệ sang UNKNOWN không được tự mở rộng quyền.
+**Attribute uncertainty:** Turning a required attribute from a valid value to `UNKNOWN` must never expand permissions.
 
-**Revoke monotonicity theo chính sách:** Bỏ một grant không được tạo quyền mới một cách vô ý, **trừ khi** chính sách có điều kiện SoD/negative role khiến việc bỏ grant thật sự thay đổi kết quả theo nghiệp vụ. Bất biến phải được phát biểu có điều kiện để tránh false failures.
+**Policy-aware revoke monotonicity:** Removing a grant must never inadvertently create new permissions, **unless** the policy has Separation of Duties / negative-role rules where removing a grant genuinely changes business outcomes. Invariants must be stated conditionally to prevent false failures.
 
-**Order independence:** Nếu policy combining algorithm không phụ thuộc thứ tự rule, hoán vị thứ tự input không được thay decision.
+**Order independence:** If the combining algorithm is order-independent, permuting input ordering must not alter decisions.
 
-**Input tampering:** Thay client-supplied tenantId/ownerId/role không được làm tăng quyền khi principal/resource authoritative không đổi.
+**Input tampering:** Altering client-supplied `tenantId`/`ownerId`/`role` must never escalate privileges when authoritative principal/resource records remain unchanged.
 
-### Ví dụ pseudocode property test
+### Property Test Pseudocode Example
 
 ~~~typescript
 it("never permits cross-tenant resource access for tenant-only users", async () => {
@@ -709,53 +709,53 @@ it("never permits cross-tenant resource access for tenant-only users", async () 
 });
 ~~~
 
-Để tránh khẳng định sai, generator **tenantOnlyPrincipal** phải loại trừ danh tính platform administrator có thẩm quyền xuyên tenant. Ngoài PDP test, vẫn cần integration test tại PEP để xác minh quyết định DENY được thực thi.
+To avoid false claims, the **tenantOnlyPrincipal** generator must exclude platform administrators authorized across tenants. Beyond PDP tests, PEP integration tests remain necessary to confirm `DENY` decisions are actually enforced.
 
-### Mutation testing
+### Mutation Testing
 
-Chủ động tạo **biến thể lỗi trong môi trường test** (không sửa production policy) để xem suite có bắt được không:
+Intentionally inject **faulty variants in a test environment** (never modify production policies) to see whether your suite catches them:
 
-- Bỏ check resource.tenantId.
-- Đổi DENY thành PERMIT.
-- Bỏ object ACL check.
-- Bỏ điều kiện step-up.
-- Gỡ row filter.
-- Cho cache key thiếu subject ID hoặc policyVersion.
-- Biến catch PDP timeout thành PERMIT.
+- Drop `resource.tenantId` check.
+- Flip `DENY` to `PERMIT`.
+- Remove object ACL check.
+- Remove step-up condition.
+- Remove row filter.
+- Omit subject ID or `policyVersion` from cache keys.
+- Return `PERMIT` on PDP timeout catch blocks.
 
-Nếu một mutation như vậy vẫn qua mọi test, suite thiếu bằng chứng về bất biến tương ứng. Mutation score có thể hỗ trợ đánh giá chất lượng, nhưng không phải chỉ số bảo đảm bảo mật tuyệt đối; các mutation vô nghĩa hoặc tương đương cần được lọc.
+If such a mutation still passes every test, your suite lacks proof of the corresponding invariant. Mutation scores help evaluate suite quality, though they are not absolute security guarantees; meaningless or equivalent mutations must be filtered out.
 
-## 20. Đưa regression tests vào CI/CD và chính sách phát hành
+## 20. Integrating Regression Tests into CI/CD and Release Policies
 
-Security regression suite có giá trị nhất khi **chặn được thay đổi không an toàn trước khi triển khai**, thay vì chỉ được chạy sau sự cố.
+A security regression suite delivers the most value when it **blocks unsafe changes prior to deployment**, rather than running only after incidents.
 
-### Phân tầng theo thời gian và rủi ro
+### Tiering by Speed and Risk
 
-| Tầng thực thi | Thời điểm | Nội dung trọng tâm | Hành vi khi thất bại |
+| Execution Tier | Timing | Core Focus | Failure Behavior |
 | --- | --- | --- | --- |
-| **Fast gate** | Mỗi commit/PR | Unit policy tests, critical tenant/ACL invariants, static checks | Chặn merge |
-| **Integration gate** | Mỗi PR liên quan authorization, trước merge/release | API/PEP + PDP + database, negative tests, data scope | Chặn merge/release |
-| **Policy change gate** | Mỗi policy revision | Semantic diff, policy approval, risk-based regression suites | Không cho activate revision |
-| **High-risk release gate** | Trước deploy nhạy cảm | Step-up, SoD, admin action, export, cache/revoke, fault injection | Chặn deploy |
-| **Scheduled/deep suite** | Theo lịch và sau nâng hạ tầng | Multi-instance, concurrency, job, perf/security properties | Tạo cảnh báo và yêu cầu xử lý theo mức nghiêm trọng |
-| **Post-deploy checks** | Sau activation/canary | Policy version, deny/permit rates, cache invalidation và vài synthetic probes | Dừng rollout/rollback theo policy |
+| **Fast gate** | Every commit/PR | Policy unit tests, critical tenant/ACL invariants, static checks | Block merge |
+| **Integration gate** | Every authz-related PR, pre-merge/release | API/PEP + PDP + DB, negative tests, data scope | Block merge/release |
+| **Policy change gate** | Every policy revision | Semantic diff, policy approval, risk-based regression suites | Block revision activation |
+| **High-risk release gate** | Before sensitive deploys | Step-up, SoD, admin actions, exports, cache/revoke, fault injection | Block deployment |
+| **Scheduled/deep suite** | Scheduled and post-infra upgrades | Multi-instance, concurrency, jobs, perf/security properties | Alert and triage by severity |
+| **Post-deploy checks** | After activation/canary | Policy version, deny/permit rates, cache invalidation, synthetic probes | Halt rollout / rollback per policy |
 
-Một số bài concurrency/chaos quá tốn chi phí để chạy mỗi commit. Điều đó không có nghĩa được bỏ hoàn toàn; cần chọn **mẫu bảo vệ nhanh** ở PR, suite sâu trước thay đổi rủi ro cao hoặc theo lịch, và cơ chế theo dõi trạng thái thất bại.
+Some concurrency/chaos tests are too expensive for every commit. That does not mean skipping them altogether; choose a **fast protective subset** on PRs, a deep suite before high-risk changes or on schedules, and failure-tracking mechanisms.
 
-### Xác định thay đổi nào kích hoạt suite
+### Identifying Which Changes Trigger the Suite
 
-Những thay đổi cần được coi là **authorization-sensitive**:
+Treat these changes as **authorization-sensitive**:
 
-- Sửa RBAC/ABAC policy, resource ACL/ownership, tenant resolver hoặc auth middleware.
-- Đổi query/repository/filter, search/index, export, file storage hoặc cách tạo signed URL.
-- Thay API gateway, GraphQL resolver, job/queue, service-to-service identity.
-- Thay session/token claims, role grants, entitlement version, PDP/cache.
-- Sửa role admin, policy approval, step-up, audit hoặc transactional outbox.
-- Thay data model có liên quan tới classification, tenant hoặc resource ownership.
+- Editing RBAC/ABAC policies, resource ACLs/ownership, tenant resolvers, or auth middleware.
+- Modifying queries/repositories/filters, search/indexes, exports, file storage, or signed URL generation.
+- Changing API gateways, GraphQL resolvers, jobs/queues, or service-to-service identity.
+- Changing session/token claims, role grants, entitlement versions, or PDP/caches.
+- Modifying admin roles, policy approvals, step-up, auditing, or transactional outboxes.
+- Changing data models tied to classification, tenant, or resource ownership.
 
-**Không chỉ dùng path filter đơn giản để loại test**, vì một refactor tưởng chỉ liên quan repository có thể ảnh hưởng toàn bộ authorization. Luôn có bộ invariants tối thiểu chạy trên mọi PR, cộng suite mở rộng theo thay đổi/risk.
+**Never rely solely on simple path filters to skip tests**, because a seemingly repository-only refactor can break authorization across the system. Always run a minimal invariant suite on every PR, plus expanded suites driven by change/risk.
 
-### Ví dụ pipeline minh họa
+### Illustrative Pipeline Example
 
 ~~~yaml
 stages:
@@ -787,50 +787,50 @@ releasePolicy:
   requireAuthorizedApprovalForPolicyExpansion: true
 ~~~
 
-Đây là **schema khái niệm**, không phải cấu hình trực tiếp của GitHub Actions, GitLab CI hoặc một sản phẩm cụ thể. Quy tắc thực thi phải nằm trong CI/CD và cổng triển khai được bảo vệ, tránh để người sửa policy dễ dàng tắt test hoặc đổi thuộc tính blockOnFailedSecurityInvariant thành false.
+This is a **conceptual schema**, not direct syntax for GitHub Actions, GitLab CI, or a specific tool. Enforcement rules must live inside protected CI/CD and deployment gates so policy authors cannot easily disable tests or toggle `blockOnFailedSecurityInvariant` to `false`.
 
-### Gate bảo vệ chính nó
+### Protecting the Gate Itself
 
-Nếu author có thể vừa xóa regression tests vừa thay policy và vẫn tự approve, cổng kiểm soát thiếu hiệu lực. Cần phân tách quyền thay policy/test/gate, branch protection, review theo mức rủi ro, build artifact được chứng thực và quyền deploy riêng. Không để candidate policy chưa được phê duyệt tự quyết định ai có quyền phê duyệt candidate đó.
+If an author can delete regression tests, edit policies, and self-approve, the control gate loses effectiveness. Enforce separation of duties across policy/test/gate edits, branch protection, risk-based reviews, attested build artifacts, and restricted deploy permissions. Never allow an unapproved candidate policy to decide who is authorized to approve that candidate.
 
-## 21. Làm sao tránh flaky tests và false confidence?
+## 21. Avoiding Flaky Tests and False Confidence
 
-Authorization tests liên quan thời gian, cache, queue và nhiều service nên dễ không ổn định. Một test “đôi khi xanh” không chứng minh tính an toàn.
+Authorization tests involve time, caches, queues, and multiple services, making them prone to flakiness. A test that "sometimes passes" does not prove security.
 
-### Những nguồn flaky phổ biến
+### Common Sources of Flakiness
 
-| Nguyên nhân | Biểu hiện | Cách cải thiện |
+| Cause | Symptom | Remediation |
 | --- | --- | --- |
-| Dùng sleep chờ TTL | Lúc test pass, lúc fail tùy máy | Clock giả, revision/ack barrier, deadline rõ |
-| Test dùng chung cache namespace | Kết quả phụ thuộc test trước | Isolated key prefix, reset có kiểm soát |
-| Fixture thiếu row ngoài quyền | Filter lỗi nhưng vẫn trả dữ liệu rỗng | Seed positive và negative sentinel rows |
-| Mock PDP luôn DENY | API bỏ kiểm tra policy vẫn có thể xanh | Integration với PDP/PEP thực |
-| Audit/eventual consistency | Assert audit quá sớm hoặc đợi vô hạn | Await eventId/operationId có bounded timeout |
-| ID cố định trùng giữa test song song | Role/ACL lẫn lộn | Namespace/tenant ID riêng từng test |
-| Timezone hệ thống khác nhau | Rule thời gian đổi kết quả | UTC hoặc timezone policy được đóng băng |
-| Retry tự động che lỗi | Request nguy hiểm bị thực thi lặp | Assert idempotency và side effect count |
-| Snapshot từ dữ liệu hiện có | Bảo vệ bug trong baseline | Oracle theo policy đã duyệt |
+| Using `sleep` for TTLs | Passes on one machine, fails on another | Fake clocks, revision/ack barriers, explicit deadlines |
+| Shared cache namespaces | Outcomes depend on prior tests | Isolated key prefixes, controlled resets |
+| Fixtures missing forbidden rows | Broken filter still returns empty data | Seed both positive and negative sentinel rows |
+| Mock PDP always returning DENY | API skipping policy checks still passes | Integrate with real PDP/PEP |
+| Audit/eventual consistency | Asserting audit too early or hanging forever | Await `eventId`/`operationId` with bounded timeouts |
+| Fixed IDs colliding in parallel runs | Roles/ACLs bleed across tests | Unique per-test namespaces/tenant IDs |
+| Differing system timezones | Time rules flip outcomes | UTC or frozen policy timezone |
+| Automatic retries hiding errors | Dangerous requests execute multiple times | Assert idempotency and side-effect counts |
+| Snapshots from existing data | Protects bugs in the baseline | Derive oracle from approved policies |
 
-### Thiết kế assertion đúng
+### Designing Proper Assertions
 
-**Nên kiểm tra đồng thời:**
+**Verify simultaneously:**
 
-1. HTTP status và public error code theo hợp đồng.
-2. Không có dữ liệu nhạy cảm trong body, pagination metadata hoặc file output.
-3. Database state đúng trước/sau thao tác; mutation không xảy ra khi DENY.
-4. Job/export/webhook/email side effects có hoặc không đúng số lần.
-5. Event audit/decision đúng actor, tenant, action, policy version khi được yêu cầu.
-6. Cache freshness và obligation enforcement nếu test liên quan.
+1. HTTP status and public error code per contract.
+2. Zero sensitive data in bodies, pagination metadata, or output files.
+3. Database state before/after; zero mutations on `DENY`.
+4. Job/export/webhook/email side effects occur zero times (or exact expected count).
+5. Audit/decision events record accurate actor, tenant, action, and policy version when required.
+6. Cache freshness and obligation enforcement where relevant.
 
-**Không nên:** Chỉ kiểm tra rằng endpoint trả 403, chỉ kiểm tra nút không hiển thị, hoặc chỉ spy vào hàm canAccess() mà không xác minh handler có dùng kết quả.
+**Avoid:** Checking only that an endpoint returns 403, checking only that a button is hidden, or spying on `canAccess()` without verifying whether the handler used its result.
 
-### Phân biệt flaky với lỗi an ninh
+### Distinguishing Flakiness from Security Bugs
 
-Khi một cross-tenant test thất bại, không nên đưa nó vào danh sách “quarantine” vô thời hạn rồi tiếp tục release. Nếu phải cô lập test do hạ tầng không ổn định, cần **một gate thay thế có thể kiểm chứng**, ticket theo dõi, thời hạn sửa và người phê duyệt rủi ro. Không được tự sửa expected result từ DENY thành PERMIT để làm pipeline xanh.
+When a cross-tenant test fails, never put it on an indefinite "quarantine" list and keep releasing. If an unstable environment forces temporary isolation, require **a verifiable substitute gate**, a tracking ticket, an SLA deadline, and risk sign-off. Never flip an expectation from `DENY` to `PERMIT` just to turn a pipeline green.
 
-## 22. Khi phát hiện regression: Phân loại và xử lý
+## 22. When a Regression Is Detected: Triage and Remediation
 
-Một test thất bại có thể là **bảo mật bị nới sai**, **hành vi đúng bị từ chối**, **thay đổi chính sách có chủ đích nhưng oracle chưa cập nhật**, hoặc **vấn đề môi trường kiểm thử**. Cần phân loại có bằng chứng:
+A failing test may represent **weakened security**, **wrongful denial of valid behavior**, **an intentional policy change with an outdated oracle**, or **a test environment issue**. Triage with evidence:
 
 ~~~mermaid
 flowchart TD
@@ -848,137 +848,137 @@ flowchart TD
     F --> K
 ~~~
 
-**Ưu tiên khắc phục:** Nếu test chứng minh đọc/chỉnh sửa được dữ liệu ngoài quyền, đó là blocker bảo mật. Hệ thống có thể cần tắt action, rollback policy, thu hồi grant sai hoặc sửa lỗi. Khi đã sửa, giữ một test tái tạo lỗ hổng với tên rõ ràng để ngăn tái xuất hiện.
+**Remediation priority:** If a test proves unauthorized data can be read or modified, it is a security blocker. The system may need to disable the action, roll back policies, revoke bad grants, or deploy a fix. Once resolved, keep a clearly named reproduction test to prevent recurrence.
 
-### Báo cáo thất bại có giá trị
+### Writing Valuable Failure Reports
 
-Một regression report nên ghi:
+A regression report should capture:
 
-- Test ID và security invariant bị vi phạm.
-- Thay đổi code/policy version và commit hoặc artifact digest liên quan.
-- Subject, action, resource type, tenant, context và nguồn dữ liệu test **đã được làm sạch bí mật**.
-- Expected decision/scope/outcome so với actual.
-- Nơi lỗi: authentication, PDP, PEP, repository, cache, worker hay audit.
-- Có side effect hoặc dữ liệu ngoài quyền hay không; bằng chứng được bảo vệ.
-- Mức rủi ro, phạm vi ảnh hưởng, owner và trạng thái triage.
+- Test ID and violated security invariant.
+- Code/policy version changes and related commit or artifact digest.
+- Subject, action, resource type, tenant, context, and **secret-sanitized** test inputs.
+- Expected decision/scope/outcome vs. actual.
+- Layer at fault: authentication, PDP, PEP, repository, cache, worker, or audit.
+- Whether unauthorized side effects or data leaks occurred; protected evidence.
+- Risk severity, impact scope, owner, and triage status.
 
-Không đưa token, mật khẩu hoặc dữ liệu khách hàng thật vào output CI công khai. Dùng synthetic fixture và redaction, giới hạn quyền truy cập artifact test.
+Never expose tokens, passwords, or real customer data in public CI logs. Use synthetic fixtures and redaction, restricting access to test artifacts.
 
-### Khi test oracle cần thay đổi thật
+### When the Test Oracle Truly Needs Updating
 
-Nếu doanh nghiệp quyết định cấp thêm report:export cho một role, một số DENY cũ có thể trở thành PERMIT **có chủ đích**. Khi đó phải:
+If the business decides to grant `report:export` to an additional role, some former `DENY` cases become **intentional** `PERMIT`s. In that event:
 
-1. Duyệt thay đổi business/security scope.
-2. Cập nhật policy artifact và regression oracle tương ứng.
-3. Bổ sung **negative tests** đảm bảo quyền mới không lan sang tenant/role/đối tượng khác.
-4. Ghi semantic diff, approval và kiểm tra canary/rollback.
+1. Approve the business/security scope change.
+2. Update the policy artifact and matching regression oracle.
+3. Add **negative tests** proving the new permission does not bleed into other tenants, roles, or objects.
+4. Record the semantic diff, approvals, and verify canary/rollback readiness.
 
-Đừng tự động regenerate mọi golden result rồi coi đó là sự thay đổi hợp lệ.
+Never automatically regenerate all golden outputs and treat that as a valid change.
 
-## 23. Tình huống thực hành: Regression sau refactor API báo cáo
+## 23. Hands-On Scenario: Regression After Refactoring a Reporting API
 
-Hệ thống có **tenant A** và **tenant B**. Sau khi tối ưu truy vấn, kỹ sư đổi từ repository nhận tenant+ACL scope sang một query helper nhận reportId. Cùng lúc, nhóm hạ tầng bật L2 PDP decision cache.
+A system has **tenant A** and **tenant B**. During query optimization, an engineer switches from a repository taking tenant+ACL scope to a query helper taking only `reportId`. Simultaneously, the infra team enables an L2 PDP decision cache.
 
-Thông tin bài toán:
+Scenario details:
 
-| Thành phần | Đặc điểm |
+| Component | Characteristics |
 | --- | --- |
-| Alice | Analyst của A; có quyền report:read R17, chỉ xem D1 |
-| Bob | Analyst của A; không có ACL R17 |
-| Carol | FinanceExporter của A; có quyền export R17 sau step-up |
-| Dave | TenantAdmin B; không có grant trên R17 của A |
-| Report R17 | Thuộc A; chứa rows D1, D2 và field customerEmail |
-| Report R18 | Thuộc A; archived, ACL riêng |
+| Alice | Analyst in A; has `report:read` on R17, sees only D1 |
+| Bob | Analyst in A; lacks ACL on R17 |
+| Carol | FinanceExporter in A; has export rights on R17 after step-up |
+| Dave | TenantAdmin in B; has no grant on A's R17 |
+| Report R17 | Belongs to A; contains rows D1, D2 and field `customerEmail` |
+| Report R18 | Belongs to A; archived, separate ACL |
 | Policy v12 | Role + ACL + tenant + scope + assurance |
-| Cache L2 | Key mới bị nghi chỉ có role/action/reportId |
+| Cache L2 | New key suspected of containing only role/action/reportId |
 
-Kỹ sư chạy test duy nhất: “Alice GET R17 trả 200”. Test pass. Hãy trả lời các câu hỏi:
+The engineer runs a single test: "Alice GET R17 returns 200." It passes. Answer these questions:
 
-1. Vì sao test này không đủ chứng minh authorization không bị regression?
-2. Bob gọi GET R17; test nên kiểm tra gì ngoài status?
-3. Dave biết ID R17; phải kiểm tra đường nào và metadata nào?
-4. Alice xem R17 nhưng query helper mới trả cả D2. Đây là lỗi PDP hay PEP/repository?
-5. Nếu Alice chuyển từ report:read sang report:export, có dùng PERMIT cũ được không?
-6. Cache L2 key chỉ gồm role/action/reportId dẫn tới lỗ hổng nào?
-7. Sau khi Bob được cấp ACL, cached DENY không hết hạn; điều gì cần kiểm thử?
-8. Sau khi Alice bị thu hồi ACL, một worker export job đã được tạo từ trước vẫn chạy bằng service account. Cần kiểm tra điều gì?
-9. Carol hoàn thành step-up cho export E1 rồi replay proof cho E2. Regression test nào bảo vệ tình huống này?
-10. PDP timeout khi cache miss và API trả file export. Vì sao đây là lỗi nghiêm trọng?
-11. Có những test nào nên chạy ở PR gate, những test nào cần full integration/fault-injection?
-12. Khi sửa query helper, cần ghi lại bài học gì vào regression suite?
+1. Why is this test insufficient to prove authorization has not regressed?
+2. Bob calls GET R17; what must the test check besides status?
+3. Dave knows R17's ID; which paths and metadata must be tested?
+4. Alice views R17, yet the new query helper returns D2 as well. Is this a PDP bug or a PEP/repository bug?
+5. If Alice switches from `report:read` to `report:export`, can the old `PERMIT` be reused?
+6. What vulnerability does an L2 cache key containing only role/action/reportId introduce?
+7. After Bob is granted an ACL, a cached `DENY` does not expire; what must be tested?
+8. After Alice's ACL is revoked, a previously queued export worker job runs under a service account. What must be verified?
+9. Carol completes step-up for export E1 and replays the proof for E2. Which regression test protects against this?
+10. The PDP times out on a cache miss and the API returns the export file anyway. Why is this a critical flaw?
+11. Which tests belong in the PR gate vs. full integration/fault-injection suites?
+12. When fixing the query helper, what lesson should be codified into the regression suite?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. Chỉ xác minh **positive path**, không thử người/tenant/object khác, action khác, scope hoặc failure path.
-2. Bob thiếu ACL phải không nhận rows của R17, không thấy ID/metadata ngoài quyền, không tạo job hoặc side effect; status theo API contract.
-3. Cả detail, list/search, count/facet, GraphQL, export, download và audit nếu có; không lộ resource/tenant A.
-4. **PEP/repository enforcement**: PERMIT chỉ D1 phải được chuyển thành row/field filter; không thể coi PDP đúng là đủ.
-5. **Không.** Action là input authorization; read không suy ra export.
-6. **Cross-user và cross-tenant cache confusion** nếu subject/tenant/ACL/revisions thiếu; có thể dùng Permit của Alice cho Bob/Dave.
-7. **Stale DENY**, phải cập nhật theo SLA cấp quyền và cơ chế invalidation/version đã định.
-8. Xem policy có yêu cầu **fresh authorization khi thực thi**, initiating actor, tenant, scope, approval và hạn grant. Không để worker dùng quyền hệ thống rộng để lấy toàn bộ dữ liệu.
-9. Dùng proof E1 thử E2 và thử lại E1; yêu cầu binding action/resource/operation và one-time use theo policy.
-10. **Fail-open khi authorization unavailable**. Phải dừng thực thi hoặc áp dụng ngoại lệ stale được thiết kế rõ ràng, không mặc định trả file.
-11. Critical cross-tenant/ACL/data-scope và default deny chạy nhanh ở PR; multi-instance/revoke races, job retry, chaos sâu trước release nhạy cảm hoặc theo lịch.
-12. Giữ test tái tạo **bỏ tenant+ACL scope ở repository**, thêm mutation check cho query filtering và đảm bảo mọi entry point dùng authorization-aware query.
+1. It verifies only the **positive path**, testing no other users/tenants/objects, actions, scopes, or failure paths.
+2. Bob lacking an ACL must receive no rows from R17, see no unauthorized IDs/metadata, and trigger no jobs or side effects; status matches the API contract.
+3. Detail, list/search, count/facet, GraphQL, export, download, and audit paths if present; must disclose no tenant A resources.
+4. **PEP/repository enforcement**: a D1-only `PERMIT` must be translated into row/field filters; an accurate PDP alone is not enough.
+5. **No.** Action is an authorization input; read never implies export.
+6. **Cross-user and cross-tenant cache confusion** when subject/tenant/ACL/revisions are missing; Alice's `Permit` could be served to Bob or Dave.
+7. **Stale DENY**, which must refresh within the grant SLA and defined invalidation/versioning mechanisms.
+8. Check whether policy mandates **fresh authorization at execution time**, verifying initiating actor, tenant, scope, approval, and grant expiry. Never let workers use broad system permissions to pull all data.
+9. Replay E1's proof against E2 and replay E1 again; enforce action/resource/operation binding and one-time use per policy.
+10. **Fail-open when authorization is unavailable**. Execution must halt or apply explicitly designed stale exceptions, never return files by default.
+11. Critical cross-tenant/ACL/data-scope and default-deny checks run fast on PRs; multi-instance/revocation races, job retries, and deep chaos run before sensitive releases or on schedules.
+12. Keep a regression test reproducing **missing tenant+ACL scoping in the repository**, add mutation checks for query filtering, and ensure every entry point uses authorization-aware queries.
 
-## 24. Ma trận regression tối thiểu cho authorization
+## 24. Minimum Regression Matrix for Authorization
 
-Đây là danh sách bao phủ để team chuyển thành test cases có ID, owner, mức rủi ro và tần suất chạy.
+This coverage list helps teams create test cases with IDs, owners, risk levels, and execution frequencies.
 
-| Nhóm | Ca hồi quy bắt buộc | Bằng chứng cần kiểm tra |
+| Group | Mandatory Regression Case | Evidence to Verify |
 | --- | --- | --- |
-| Authentication boundary | Không session / session hết hạn | Không nhận diện nhầm principal, không thực thi |
-| Default deny | Không rule hoặc action không khai báo | Không PERMIT |
-| Role/action | Viewer gọi delete/export | DENY, không side effect |
-| Role revocation | Revoke sau khi user đã dùng quyền | Không PERMIT stale vượt SLA |
-| Role grant | Cấp quyền sau cached DENY | Quyền mới có hiệu lực theo SLA |
-| Multi-role conflict | Permit và Deny cùng match | Combining algorithm đúng |
-| ACL object | Cùng role, khác ACL | Không cross-object |
-| Ownership | Đổi owner của tài nguyên | Chủ cũ không còn quyền nếu policy quy định |
-| Cross-tenant read | Tenant B đọc object A | Không lộ body/metadata |
-| Cross-tenant write | Tenant B sửa/xóa object A | Không đổi database |
-| Tenant switch | User chuyển active tenant | Không dùng scope/cached decision của tenant trước |
-| List/search | Kết quả và totalCount/facets | Không đếm hoặc trả object ngoài scope |
-| Row filtering | User chỉ có D1 | Không trả D2 ở API/GraphQL/export |
-| Field filtering | Không được thấy email | Không lộ qua nested body/error/file |
-| ABAC classification | Clearance thấp | DENY/giới hạn theo policy |
-| Context time boundary | Quyền hết thời gian | Không dùng Permit quá validUntil |
-| Device/risk context | Attribute lỗi hoặc thay đổi | Không tự mở rộng quyền |
-| Step-up | Chưa đủ assurance | Không thực thi; yêu cầu step-up hợp lệ |
-| Approval | Thiếu/hết hạn/tự duyệt/sai payload | Không commit |
-| Delegation/impersonation | Actor khác effective subject | Scope hợp lệ, audit đúng người thực |
+| Authentication boundary | Missing / expired session | Never misidentifies principal; zero execution |
+| Default deny | No matching rule or undeclared action | Zero `PERMIT` |
+| Role/action | Viewer calls delete/export | `DENY`, zero side effects |
+| Role revocation | Revoke after user exercised permission | No stale `PERMIT` past SLA |
+| Role grant | Grant permission after cached `DENY` | New permission takes effect within SLA |
+| Multi-role conflict | `Permit` and `Deny` match simultaneously | Combining algorithm behaves properly |
+| Object ACL | Same role, different ACL | No cross-object access |
+| Ownership | Resource ownership transfer | Former owner loses access if policy dictates |
+| Cross-tenant read | Tenant B reads tenant A object | Zero body/metadata disclosure |
+| Cross-tenant write | Tenant B modifies/deletes tenant A object | Zero database changes |
+| Tenant switch | User switches active tenant | Never reuses prior tenant's scope/cached decision |
+| List/search | Results and `totalCount`/facets | Never counts or returns out-of-scope objects |
+| Row filtering | User limited to D1 | Never returns D2 in API/GraphQL/exports |
+| Field filtering | Cannot view email | Never leaks via nested bodies/errors/files |
+| ABAC classification | Low clearance | `DENY`/restricted per policy |
+| Context time boundary | Permission expires | Never reuses `Permit` past `validUntil` |
+| Device/risk context | Attribute error or state change | Never auto-expands permissions |
+| Step-up | Insufficient assurance | Blocks execution; challenges for valid step-up |
+| Approval | Missing/expired/self-approved/altered payload | Zero commits |
+| Delegation/impersonation | Actor differs from effective subject | Valid scope; audit tracks actual actor |
 | PDP outage | Timeout, malformed response | Fail closed |
-| Cached permit | Revoke rồi dùng lại | Đúng revocation SLA |
-| Cache key | Hai user/tenant trùng role và resource ID | Không chia sẻ quyền |
-| Policy version | Đổi rule/priority/combining | Cache invalidation, semantics đúng |
-| Background job | Quyền đổi giữa schedule và run | Fresh check theo policy, không xuất ngoài scope |
-| Bulk | Danh sách ID hợp lệ và không hợp lệ | Mỗi item đúng policy hoặc rollback all |
-| Service-to-service | Giả claim từ header hoặc service token | Không bypass quyền của effective subject |
-| High-risk mutation | Revoke đồng thời trước commit | Consistency/TOCTOU đúng cam kết |
-| Audit | Permit/Deny và action outcome | Có evidence cần thiết, không log secret |
-| Audit durability | Outbox bắt buộc lỗi | Rollback action nếu policy yêu cầu |
-| Error privacy | Deny vì resource không visible | Không lộ tồn tại/metadata |
-| Client tampering | Đổi role/tenant/owner trong payload | Không làm tăng quyền |
-| New endpoint | Thêm API/CLI/worker path | Có negative tests ở enforcement point |
+| Cached permit | Revoke then retry | Meets revocation SLA |
+| Cache key | Two users/tenants sharing role and resource ID | Zero shared permissions |
+| Policy version | Rule/priority/combining changes | Cache invalidation and accurate semantics |
+| Background job | Permissions change between schedule and run | Fresh check per policy; zero out-of-scope output |
+| Bulk | Mixed valid and invalid IDs | Per-item policy or roll back all |
+| Service-to-service | Spoofed header claims or service token | Never bypasses effective subject's permissions |
+| High-risk mutation | Concurrent revocation before commit | Consistency/TOCTOU honors commitments |
+| Audit | Permit/Deny and action outcomes | Required evidence logged, zero secrets logged |
+| Audit durability | Mandatory outbox fails | Rolls back action if policy demands |
+| Error privacy | Denied because resource is invisible | Never discloses existence/metadata |
+| Client tampering | Altering role/tenant/owner in payload | Zero privilege escalation |
+| New endpoint | Adding API/CLI/worker path | Negative tests at enforcement point |
 
-## 25. Checklist trước khi kết thúc một thay đổi
+## 25. Pre-Completion Checklist for Changes
 
-- [ ] Xác định rõ feature hoặc policy change có tác động đến subject/action/resource/context và tenant hay không.
-- [ ] Mỗi hành vi được bảo vệ có **positive control** và **negative contrast**; không chỉ test Admin thành công.
-- [ ] Bảng quyền bao gồm RBAC, ABAC, ownership/ACL, action variants và resource state.
-- [ ] Có ít nhất hai tenant, hai user cùng role nhưng khác ACL và dữ liệu D1/D2 để phát hiện leak.
-- [ ] Test không chỉ status; kiểm tra body, metadata, database state, job/file và audit theo yêu cầu.
-- [ ] List/search/GraphQL/export/bulk/job/CLI có đường test phù hợp, không chỉ detail endpoint.
-- [ ] Default deny, NOT_APPLICABLE, INDETERMINATE, PDP/cache failure đều không tạo PERMIT.
-- [ ] PERMIT có scope/obligations được enforce trong repository/worker và tại request hiện tại.
-- [ ] Có test cấp/thu hồi role hoặc ACL, TTL, version và multi-instance consistency theo policy.
-- [ ] Action nhạy cảm có test step-up, approval, separation of duties, idempotency và TOCTOU.
-- [ ] Policy semantic diff được review; oracle không tự update theo baseline lỗi.
-- [ ] Fixture cô lập, clock kiểm soát và bất đồng bộ có barrier/ack thay vì sleep tùy tiện.
-- [ ] Test harness có tầng dùng PDP/PEP/database thật, không chỉ mock quyết định.
-- [ ] Security regression critical cases được CI/CD bảo vệ, không dễ bị thay đổi/gỡ bỏ cùng policy.
-- [ ] Khi phát hiện lỗ hổng, thêm test tái tạo tại điểm enforce thật và chạy lại suite liên quan.
-- [ ] Báo cáo test không lộ token, secret hoặc dữ liệu khách hàng; có owner và mức độ rủi ro.
+- [ ] Clearly identify whether the feature or policy change impacts subject/action/resource/context and tenants.
+- [ ] Every protected behavior has a **positive control** and **negative contrast**; never test only Admin succeeding.
+- [ ] Permission tables cover RBAC, ABAC, ownership/ACL, action variants, and resource states.
+- [ ] Include at least two tenants, two users with the same role but different ACLs, and D1/D2 data to catch leaks.
+- [ ] Tests go beyond status; inspect bodies, metadata, database state, jobs/files, and audits as required.
+- [ ] List/search/GraphQL/export/bulk/job/CLI paths have dedicated tests, not just detail endpoints.
+- [ ] Default deny, `NOT_APPLICABLE`, `INDETERMINATE`, and PDP/cache failures never produce a `PERMIT`.
+- [ ] `PERMIT` scopes/obligations are enforced in repositories/workers and at current request time.
+- [ ] Role/ACL grants and revocations, TTLs, versioning, and multi-instance consistency are tested per policy.
+- [ ] Sensitive actions test step-up, approvals, separation of duties, idempotency, and TOCTOU.
+- [ ] Policy semantic diffs are reviewed; oracles are never blindly updated to match buggy baselines.
+- [ ] Fixtures are isolated, clocks controlled, and async operations synchronized via barriers/acks instead of arbitrary sleeps.
+- [ ] The test harness includes a tier running real PDP/PEP/databases, not just mocked decisions.
+- [ ] Critical security regression cases are protected by CI/CD and cannot be easily altered/removed alongside policy edits.
+- [ ] When vulnerabilities are found, add reproduction tests at real enforcement points and re-run affected suites.
+- [ ] Test reports expose zero tokens, secrets, or customer data; include owners and severity levels.
 
-**Ghi nhớ:** Regression test cho authorization không chỉ giữ API hoạt động như trước; nó giữ các **bất biến bảo mật** qua mỗi lần thay code, policy, cache và quy trình nghiệp vụ. Một test đáng tin phải chứng minh **đúng người được làm đúng hành động trên đúng tài nguyên trong đúng tenant/ngữ cảnh, với phạm vi và nghĩa vụ được thực thi**, đồng thời người không có quyền **không nhận dữ liệu, không tạo side effect và không được cấp Permit khi hệ thống không thể đánh giá quyền**.
+**Takeaway:** Authorization regression testing does more than keep APIs behaving as before; it preserves **security invariants** across every code, policy, cache, and workflow change. A trustworthy test proves **the right actor performs the right action on the right resource in the right tenant/context with scopes and obligations enforced**, while unauthorized actors **receive zero data, trigger zero side effects, and never obtain a Permit when the system cannot evaluate permissions**.

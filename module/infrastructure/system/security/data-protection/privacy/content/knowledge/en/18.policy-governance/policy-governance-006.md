@@ -1,165 +1,165 @@
-# Quản lý phiên bản chính sách
+# Policy Version Management
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **quản lý phiên bản chính sách (policy version management)** là một phần thiết yếu của quản trị quyền riêng tư, không chỉ là thao tác sửa một trang văn bản.
-2. Phân biệt **chính sách nội bộ, thông báo quyền riêng tư công khai, văn bản đồng ý, quy tắc kỹ thuật, lịch lưu giữ, tài liệu nhà cung cấp và bản ghi bằng chứng** để quản lý phiên bản đúng đối tượng.
-3. Thiết kế vòng đời **đề xuất → đánh giá → phê duyệt → công bố → triển khai → kiểm chứng → giám sát → thay thế/lưu trữ** cho mỗi thay đổi.
-4. Phân biệt **số phiên bản, ngày phê duyệt, ngày công bố, ngày hiệu lực, thời điểm người dùng thấy nội dung và phiên bản chính sách thực thi**.
-5. Xây dựng cơ chế lưu **lịch sử không bị ghi đè, bằng chứng thông báo/đồng ý khi áp dụng, phiên bản theo khu vực/ngôn ngữ và truy xuất chính sách tại thời điểm quá khứ**.
-6. Đồng bộ những thay đổi về **mục đích, quyền truy cập, bên nhận, lưu giữ, xóa, hạn chế xử lý và dữ liệu dùng cho AI** tới quy trình và hệ thống thật.
-7. Kiểm thử phát hành, thay đổi khẩn cấp, rollback, tương thích ngược và phát hiện **policy drift**: văn bản nói một điều nhưng hệ thống vẫn làm điều khác.
-8. Phân công trách nhiệm giữa product, privacy/legal, DPO, security, data governance, engineering, vendor management và lãnh đạo theo nguyên tắc **Privacy by Design**.
+1. Explain why **policy version management** is an essential part of privacy governance, not merely editing a text page.
+2. Distinguish **internal policies, public privacy notices, consent wording, technical rules, retention schedules, vendor documents, and evidence records** so each artifact is versioned appropriately.
+3. Design a lifecycle of **propose → assess → approve → publish → deploy → verify → monitor → supersede/archive** for every change.
+4. Distinguish **version number, approval date, publication date, effective date, time the user saw the content, and enforced policy version**.
+5. Build mechanisms to retain **non-overwritten history, notice/consent evidence where applicable, regional/language variants, and point-in-time historical lookup**.
+6. Synchronize changes in **purposes, access rights, recipients, retention, deletion, processing restriction, and AI data use** across real processes and systems.
+7. Test releases, emergency changes, rollbacks, backward compatibility, and detect **policy drift**: when documents say one thing while systems do another.
+8. Assign responsibilities across product, privacy/legal, DPO, security, data governance, engineering, vendor management, and leadership under **Privacy by Design**.
 
-> **Ý chính:** Một chính sách quyền riêng tư chỉ có giá trị vận hành khi tổ chức biết **phiên bản nào được duyệt, có hiệu lực khi nào, áp dụng cho ai và hoạt động nào, đã được công bố ra sao, hệ thống nào thực thi, và bằng chứng nào chứng minh điều đó**. “Đã cập nhật trang chính sách” không đồng nghĩa đã thay đổi việc xử lý dữ liệu.
+> **Core Idea:** A privacy policy has operational value only when the organization knows **which version was approved, when it takes effect, whom and which activities it covers, how it was published, which systems enforce it, and what evidence proves it**. “Updated the policy webpage” does not mean data processing changed.
 
-**Lưu ý pháp lý:** Bài học tập trung vào thiết kế hệ thống và quản trị. Quy định về nội dung thông báo, căn cứ xử lý, đồng ý, quyền của chủ thể, thời hạn, lưu trữ bằng chứng hoặc thông báo khi thay đổi **tùy hệ thống pháp luật và bối cảnh**. Một số ví dụ nhắc tới GDPR để giải thích khái niệm; không được mặc định mọi yêu cầu của GDPR áp dụng nguyên vẹn tại Việt Nam. Tổ chức cần thẩm định văn bản hiện hành theo khu vực, vai trò xử lý, ngành và loại dữ liệu trước khi chốt quy tắc.
+**Legal Note:** This lesson focuses on system design and governance. Rules on notice content, processing basis, consent, subject rights, deadlines, evidence retention, or change notifications **vary across legal systems and contexts**. Some examples cite GDPR to illustrate concepts; do not assume every GDPR requirement applies identically in Vietnam. Organizations must review active legislation by jurisdiction, processing role, sector, and data category before locking rules.
 
-## 2. “Quản lý phiên bản chính sách” thực sự là gì?
+## 2. What Is “Policy Version Management” Really?
 
-**Quản lý phiên bản chính sách** là quá trình kiểm soát sự hình thành, thay đổi, phê duyệt, thời điểm hiệu lực, phạm vi áp dụng, công bố, triển khai, lưu trữ và truy vết **các quy tắc và cam kết điều chỉnh việc xử lý dữ liệu**.
+**Policy version management** is the process of controlling the creation, modification, approval, effective timing, applicability scope, publication, deployment, archiving, and traceability of **rules and commitments governing data processing**.
 
-Nó cần trả lời đồng thời:
+It must simultaneously answer:
 
-- **Chính sách nào?** Thông báo công khai, quy trình nội bộ hay quy tắc kỹ thuật?
-- **Nội dung nào thay đổi?** Mục đích, loại dữ liệu, bên nhận, thời hạn, quyền, lựa chọn hay trách nhiệm?
-- **Phiên bản nào?** Có mã và lịch sử rõ, không ghi đè bản cũ.
-- **Áp dụng từ lúc nào và cho ai?** Theo loại người dùng, vùng pháp lý, sản phẩm, kênh, loại dữ liệu và thời gian.
-- **Ai đã đánh giá/phê duyệt?** Có thể truy vết trách nhiệm.
-- **Người bị ảnh hưởng được thông tin ra sao?** Có bằng chứng phù hợp khi pháp luật yêu cầu.
-- **Các hệ thống thực thi phiên bản nào?** SDK, API, data pipeline, AI, retention, đối tác.
-- **Nếu có lỗi thì xử lý thế nào?** Ngừng phát hành, rollback, khắc phục, thông báo và kiểm chứng.
+- **Which policy?** Public notice, internal procedure, or technical rule?
+- **What changed?** Purpose, data types, recipients, retention, rights, choices, or accountability?
+- **Which version?** Clear ID and history without overwriting prior versions.
+- **Effective from when and for whom?** By user type, legal region, product, channel, data type, and time.
+- **Who assessed/approved it?** Traceable accountability.
+- **How were affected individuals informed?** Appropriate evidence where required by law.
+- **Which systems enforce which version?** SDKs, APIs, data pipelines, AI, retention, partners.
+- **If errors occur, how do we respond?** Halt release, rollback, remediate, notify, and verify.
 
-### 2.1. Một ví dụ điển hình
+### 2.1. A Typical Example
 
-Nền tảng học tập đang thu tiến độ để hiển thị bài cần hoàn thành. Nhóm sản phẩm muốn bổ sung sử dụng tiến độ cho **đánh giá khả năng bỏ học bằng AI**.
+A learning platform collects progress to show lessons to complete. The product team wants to also use progress for **AI-based dropout risk scoring**.
 
-Nếu chỉ sửa câu “chúng tôi có thể phân tích dữ liệu để cải thiện dịch vụ” trong trang quyền riêng tư rồi bật pipeline AI, tổ chức chưa chứng minh được:
+Merely adding “we may analyze data to improve services” to the privacy page and enabling the AI pipeline fails to prove:
 
-1. Mục đích mới đã được đánh giá về tính cần thiết và điều kiện pháp lý.
-2. Dữ liệu đầu vào, đầu ra dự đoán, thời hạn và bên nhận được xác định.
-3. Người học đã được cung cấp thông tin phù hợp.
-4. Lựa chọn hoặc đồng ý nếu cần được thực hiện theo điều kiện áp dụng.
-5. Quyền hạn chế/chỉnh sửa/xóa có thể tác động tới dữ liệu dẫn xuất.
-6. Pipeline chỉ bật khi điều kiện cho **đúng mục đích** đã đáp ứng.
+1. The new purpose was assessed for necessity and legal conditions.
+2. Input data, predicted outputs, retention, and recipients were defined.
+3. Learners received appropriate disclosures.
+4. Choice or consent, if needed, operates under applicable conditions.
+5. Restriction/rectification/deletion rights reach derived data.
+6. The pipeline enables only when conditions for **that exact purpose** are met.
 
-**Versioning tốt** liên kết thay đổi chính sách với thay đổi sản phẩm và bằng chứng; nó không dùng một câu chữ mới để hợp thức hóa hoạt động cũ hoặc mục đích chưa đủ điều kiện.
+**Good versioning** ties policy changes to product changes and evidence; it never uses fresh wording to retroactively legitimize past activities or unready purposes.
 
-## 3. Những loại “chính sách” cần phân biệt
+## 3. Types of “Policies” That Must Be Distinguished
 
-Từ *policy* thường bị dùng cho nhiều đối tượng khác nhau. Chúng liên quan nhưng **không nên được thay thế hoặc phiên bản hóa như cùng một file**.
+The word *policy* is often overloaded for distinct artifacts. They relate, yet **must not be swapped or versioned as one monolithic file**.
 
-| Loại tài liệu/quy tắc | Đối tượng sử dụng | Ví dụ thay đổi | Bằng chứng cần liên kết |
+| Document / Rule Type | Audience / Users | Change Example | Evidence to Link |
 | --- | --- | --- | --- |
-| **Thông báo quyền riêng tư (privacy notice)** | Cá nhân có dữ liệu | Bổ sung thông tin về loại bên nhận hoặc mục đích | Bản công bố, phạm vi, thời điểm hiển thị/thông báo |
-| **Chính sách bảo vệ dữ liệu nội bộ** | Nhân viên/bộ phận | Yêu cầu đánh giá trước khi chia sẻ cho vendor | Phiên bản được duyệt, phổ biến và đào tạo |
-| **Danh mục mục đích xử lý** | Product, privacy, hệ thống | Thêm mục đích phân tích đã thẩm định | Đánh giá căn cứ/điều kiện và owner |
-| **Chính sách đồng ý/lựa chọn** | Product, consent service | Thay đổi lựa chọn theo mục đích | Văn bản hiển thị, trạng thái lựa chọn, bằng chứng sự kiện |
-| **Chính sách truy cập theo mục đích** | IAM, API, data/ML | Giáo viên chỉ đọc tiến độ của lớp phụ trách | Policy code, test, deploy và audit |
-| **Lịch lưu giữ/xóa** | Data governance, engineering | Rút ngắn thời hạn giữ sự kiện phân tích | Data inventory, job, xác nhận dọn dữ liệu |
-| **Quy trình quyền chủ thể** | Bộ phận hỗ trợ/privacy | Bổ sung luồng hạn chế xử lý | SOP, đào tạo, ticket và xác nhận downstream |
-| **Quy trình ứng phó sự cố** | Security/legal/privacy | Đổi đầu mối và điều kiện escalation | Diễn tập, phiên bản runbook |
-| **Điều khoản với vendor / DPA** | Procurement, legal, đối tác | Bổ sung nhà thầu phụ hoặc mục đích | Hợp đồng hiệu lực, thông báo thay đổi, data flow |
-| **DPIA/PIA và hồ sơ đánh giá** | Quản trị rủi ro | Đánh giá lại sau khi tích hợp AI | Bản đánh giá, rủi ro, quyết định và biện pháp |
-| **Bản ghi hoạt động xử lý** | Quản trị/tuân thủ | Thêm nguồn dữ liệu hoặc nơi lưu | Data map, chủ sở hữu, lịch sử thay đổi |
+| **Privacy notice** | Data subjects | Adding info on recipient categories or purposes | Published artifact, scope, display/notification timing |
+| **Internal data protection policy** | Staff/departments | Requiring assessment before sharing with vendors | Approved version, communication, training |
+| **Processing purpose register** | Product, privacy, systems | Adding an assessed analytics purpose | Basis/condition review and owner |
+| **Consent/choice policy** | Product, consent service | Changing per-purpose choices | Displayed wording, choice state, event evidence |
+| **Purpose-scoped access policy** | IAM, API, data/ML | Instructors read only assigned class progress | Policy code, tests, deploy, audit |
+| **Retention/deletion schedule** | Data governance, engineering | Shortening analytics event retention | Data inventory, jobs, purge confirmations |
+| **Subject rights SOP** | Support/privacy teams | Adding processing-restriction workflow | SOP, training, tickets, downstream confirmations |
+| **Incident response runbook** | Security/legal/privacy | Updating contacts and escalation criteria | Drills, runbook version |
+| **Vendor terms / DPA** | Procurement, legal, partners | Adding subprocessors or purposes | Effective contract, change notices, data flow |
+| **DPIA/PIA and assessment records** | Risk governance | Re-assessing after AI integration | Assessment record, risks, decisions, safeguards |
+| **Record of processing activities** | Governance/compliance | Adding data source or storage location | Data map, owners, change history |
 
-**Điểm quan trọng:** Thay đổi **privacy notice** không tự thay đổi **consent**, không tự cập nhật **retention job**, và không tự sửa **quyền của một nhà cung cấp**. Các đối tượng này cần có liên kết và người chịu trách nhiệm riêng.
+**Key point:** Changing a **privacy notice** does not automatically change **consent**, update **retention jobs**, or fix **a vendor’s permissions**. Each artifact needs links and separate accountable owners.
 
-## 4. Chính sách nội bộ và thông báo công khai không đồng nhất
+## 4. Internal Policies and Public Notices Are Not Identical
 
-### 4.1. Chính sách nội bộ
+### 4.1. Internal Policies
 
-Chính sách nội bộ xác định **quy tắc và trách nhiệm tổ chức**. Ví dụ:
+Internal policies establish **organizational rules and accountability**. For example:
 
-- Bất kỳ mục đích mới nào cũng phải có owner và đánh giá điều kiện xử lý.
-- Quyền truy cập dữ liệu nhạy cảm phải giới hạn theo nhiệm vụ.
-- Không đưa dữ liệu sản xuất vào công cụ AI chưa được đánh giá.
-- Nhà cung cấp phải được kiểm tra về khả năng xử lý yêu cầu xóa.
-- Dữ liệu đến hạn phải được xóa/giảm định danh theo lịch đã duyệt.
+- Every new purpose must have an owner and processing condition assessment.
+- Access to sensitive data must be restricted by task assignment.
+- Never paste production data into unassessed AI tools.
+- Vendors must be verified for deletion-request capability.
+- Expired data must be deleted/de-identified per approved schedule.
 
-Việc phổ biến tài liệu nội bộ có thể yêu cầu nhân viên hoàn thành đào tạo hoặc xác nhận đã đọc theo chính sách của tổ chức, nhưng **xác nhận của nhân viên không thay cho việc kiểm soát hệ thống**.
+Rolling out internal policies may require staff training or read-receipt acknowledgments per corporate rules, yet **employee sign-off does not replace system enforcement**.
 
-### 4.2. Thông báo quyền riêng tư công khai
+### 4.2. Public Privacy Notices
 
-Thông báo công khai mô tả cho cá nhân **cách dữ liệu của họ được xử lý** ở mức chi tiết và hình thức được pháp luật áp dụng yêu cầu. Nó cần phản ánh tình hình thực tế; không nên dùng để mở một quyền xử lý mới chỉ bằng cách thêm câu chữ quá rộng.
+Public notices describe to individuals **how their data is processed** at the detail and format required by applicable law. They must reflect reality; never use broad phrasing just to create a pretext for new processing rights.
 
-### 4.3. Văn bản đồng ý là đối tượng khác
+### 4.3. Consent Wording Is a Distinct Artifact
 
-Khi một xử lý dựa vào đồng ý, **nội dung lời đề nghị đồng ý**, mục đích, lựa chọn, thời điểm và bằng chứng cá nhân đã thực hiện hành động là một phần lịch sử cần quản lý riêng.
+When processing relies on consent, **the consent prompt wording**, purpose, choices, timestamp, and proof of the individual’s action form separate history requiring dedicated management.
 
-Người dùng bấm “Đồng ý” với phiên bản A **không mặc nhiên đồng ý** với mục đích mới xuất hiện trong phiên bản B. Ngược lại, **mỗi lần sửa lỗi chính tả hoặc bố cục** cũng không tự động có nghĩa phải thu lại sự đồng ý. Phải đánh giá sự thay đổi về bản chất, điều kiện luật và phạm vi lựa chọn.
+Clicking “Agree” to version A **does not automatically imply consenting** to a new purpose appearing in version B. Conversely, **every typo fix or layout tweak** does not automatically require re-collecting consent. Evaluate substantive changes, legal conditions, and choice scope.
 
-## 5. Vì sao quản lý phiên bản là yêu cầu quản trị thực chất?
+## 5. Why Is Version Management a Substantive Governance Requirement?
 
-### 5.1. Tái dựng lời cam kết tại một thời điểm
+### 5.1. Reconstructing Commitments at a Point in Time
 
-Khi một người hỏi “Ngày tôi đăng ký, công ty thông báo điều gì về việc dùng điểm học tập?”, tổ chức cần có thể xác định **bản thông báo và nội dung lựa chọn đúng thời điểm đó**, không chỉ bản trang web đang hiển thị hôm nay.
+When someone asks “On the day I signed up, what did the company disclose about using learning scores?”, the organization must retrieve **the exact notice and choice text from that moment**, not merely today’s webpage.
 
-### 5.2. Ngăn trôi lệch giữa văn bản và phần mềm
+### 5.2. Preventing Drift Between Documents and Software
 
-Nếu chính sách mới ghi “không chia sẻ mã thiết bị cho SDK phân tích” nhưng thư viện vẫn gửi mã này, hệ thống có **policy drift**. Version control giúp định danh thay đổi kỳ vọng, nhưng chỉ có kiểm thử luồng thật mới phát hiện chênh lệch.
+If a new policy states “do not share device IDs with analytics SDKs,” yet the library still transmits them, the system suffers **policy drift**. Version control identifies shifting expectations, while live flow testing catches discrepancies.
 
-### 5.3. Tránh cập nhật âm thầm làm thay đổi quyền của cá nhân
+### 5.3. Avoiding Silent Updates That Alter Individual Rights
 
-Thay đổi một đoạn về mục đích hoặc bên nhận có thể ảnh hưởng đáng kể tới kỳ vọng và quyền. Cần đánh giá việc thông tin, lựa chọn hoặc thủ tục bổ sung **trước khi mở rộng xử lý**, trong phạm vi pháp luật áp dụng.
+Changing a paragraph on purposes or recipients can materially affect expectations and rights. Assess disclosures, choices, or extra procedures **before expanding processing**, within applicable legal bounds.
 
-### 5.4. Tăng năng lực xử lý sự cố và kiểm toán
+### 5.4. Strengthening Incident Response and Audits
 
-Khi một sự cố xảy ra, đội ứng cứu cần biết:
+During an incident, responders must know:
 
-- Quy tắc nào đang có hiệu lực.
-- Cấu hình thực tế dùng phiên bản nào.
-- Ai phê duyệt thay đổi và triển khai lúc nào.
-- Những người dùng/luồng dữ liệu bị ảnh hưởng.
-- Có thể tắt tính năng hoặc khôi phục cấu hình an toàn không.
+- Which rules were effective.
+- Which version live configs ran.
+- Who approved the change and when it deployed.
+- Which users/data flows were affected.
+- Whether features can be disabled or safe configs restored.
 
-### 5.5. Bảo đảm việc xóa và lưu giữ có lịch sử
+### 5.5. Ensuring Deletion and Retention Have History
 
-Nếu lịch giữ dữ liệu chuyển từ một thời hạn sang thời hạn khác, cần biết **dữ liệu nào chịu quy tắc mới**, cách xử lý dữ liệu cũ và các nghĩa vụ khác còn hiệu lực. Một thay đổi trên bảng tài liệu không tự xóa dữ liệu đã lưu quá hạn.
+If a retention schedule shifts from one duration to another, know **which data falls under the new rule**, how legacy data is handled, and which other obligations remain active. Editing a table cell in a document does not purge already-stored overdue records.
 
-## 6. Từ vựng cốt lõi: không chỉ có “v1” và “v2”
+## 6. Core Vocabulary: More Than Just “v1” and “v2”
 
-| Thuật ngữ | Ý nghĩa | Sai lầm thường gặp |
+| Term | Meaning | Common Mistake |
 | --- | --- | --- |
-| **Policy ID** | Định danh một chính sách/nhóm quy tắc ổn định | Dùng tên file có thể đổi như mã duy nhất |
-| **Revision** | Bản sửa trong quá trình soạn hoặc sau khi phát hành | Đồng nhất mọi revision với bản có hiệu lực |
-| **Version** | Bản được định danh, có nội dung đóng băng | Ghi đè nội dung v1 nhưng vẫn giữ nhãn v1 |
-| **Draft** | Đang soạn, chưa có hiệu lực | Dùng bản nháp để điều khiển production |
-| **Review / approved** | Đang thẩm định / đã phê duyệt | Cho rằng được duyệt đồng nghĩa đã công bố và triển khai |
-| **Published** | Bản được công bố tới phạm vi liên quan | Công bố trước nhưng hệ thống đã thực thi sau hoặc ngược lại |
-| **Effective** | Thời điểm quy tắc có hiệu lực theo đánh giá áp dụng | Coi ngày chỉnh file là ngày hiệu lực |
-| **Retired / superseded** | Được thay thế đối với phạm vi tương ứng | Xóa mất bản cũ nên không thể tái dựng lịch sử |
-| **Archived** | Lưu bản lịch sử có kiểm soát | Mở bản lưu trữ như thể là chính sách hiện hành |
-| **Applicable scope** | Khu vực, sản phẩm, chủ thể, mục đích, dữ liệu bị chi phối | Một phiên bản toàn cầu mặc định phù hợp mọi nơi |
-| **Enforced version** | Phiên bản đang được hệ thống thực thi | Tin rằng số trên website luôn bằng số trong dịch vụ |
-| **Evidence / attestation** | Bằng chứng thông báo, lựa chọn, phê duyệt hoặc kiểm chứng | Một checkbox “đã thông báo” không có thời điểm và nội dung |
+| **Policy ID** | Stable identifier for a policy/rule group | Using mutable filenames as unique IDs |
+| **Revision** | Edits during drafting or post-release | Equating every revision with the effective version |
+| **Version** | Identified snapshot with frozen content | Overwriting v1 content while keeping the v1 label |
+| **Draft** | In progress, not effective | Using drafts to govern production |
+| **Review / approved** | Under assessment / approved | Assuming approval means published and deployed |
+| **Published** | Made public to relevant audience | Publishing before systems enforce, or vice versa |
+| **Effective** | Moment rules take effect per assessment | Treating file edit date as effective date |
+| **Retired / superseded** | Replaced within corresponding scope | Deleting old versions, breaking historical reconstruction |
+| **Archived** | Controlled historical storage | Treating archived copies as active policy |
+| **Applicable scope** | Regions, products, subjects, purposes, data covered | Assuming one global version fits everywhere |
+| **Enforced version** | Version actively executed by systems | Assuming website version number equals service version |
+| **Evidence / attestation** | Proof of notice, choice, approval, or verification | A “notified” checkbox lacking timestamp and wording |
 
-### 6.1. Một chính sách có thể “được duyệt” nhưng chưa “có hiệu lực”
+### 6.1. A Policy Can Be “Approved” Yet Not “Effective”
 
-Ví dụ:
-- Ngày 1/12: legal và privacy phê duyệt bản `3.0`.
-- Ngày 3/12: thông báo bản mới được công bố cho nhóm người dùng liên quan.
-- Ngày 10/12: những thay đổi đủ điều kiện mới được áp dụng trong hệ thống theo mốc hiệu lực được phê duyệt.
-- Trong khoảng 3–10/12: phải biết chính xác **quy tắc nào tiếp tục áp dụng**, không thể dựa vào số lớn nhất.
+Example:
+- Dec 1: legal and privacy approve `3.0`.
+- Dec 3: notice of the upcoming version is published to relevant users.
+- Dec 10: qualifying changes take effect in systems per the approved effective milestone.
+- Dec 3–10: systems must know **exactly which rules continue applying**, never just pick the highest number.
 
-Không nên đặt `latest_version` đồng nghĩa `effective_version` trong mọi trường hợp.
+Never assume `latest_version` equals `effective_version` across all cases.
 
-### 6.2. Một bản được thay thế vẫn có giá trị lịch sử
+### 6.2. A Superseded Version Retains Historical Value
 
-Không xóa bản thông báo cũ chỉ vì không còn hiện trên trang chính. Những bản cũ có thể cần để giải thích **tại thời điểm một hoạt động diễn ra, cá nhân được thông tin gì**, theo mục đích và thời hạn giữ bằng chứng phù hợp.
+Do not delete old notices simply because they left the main page. Past versions may be needed to explain **what individuals were informed at the time an activity occurred**, within appropriate evidence purposes and retention limits.
 
-## 7. Mô hình gói chính sách và các quan hệ phụ thuộc
+## 7. Policy Package Model and Dependencies
 
-Thay vì quản lý một file khổng lồ, có thể xây một **policy package** theo chức năng.
+Instead of managing one giant file, construct a functional **policy package**.
 
 ```mermaid
 flowchart TD
-    A["Policy package release"] --> B["Thông báo quyền riêng tư"]
-    A --> C["Purpose registry và cơ sở xử lý"]
-    A --> D["Quy tắc consent / lựa chọn"]
-    A --> E["Retention và deletion schedule"]
+    A["Policy package release"] --> B["Privacy notice"]
+    A --> C["Purpose registry & processing basis"]
+    A --> D["Consent / choice rules"]
+    A --> E["Retention & deletion schedule"]
     A --> F["Access-control rules"]
     A --> G["Vendor / subprocessor mapping"]
     A --> H["Rights handling SOP"]
@@ -168,14 +168,14 @@ flowchart TD
     E --> I
     F --> I
     G --> I
-    B --> J["Công bố / thông tin cho cá nhân"]
-    I --> K["Kiểm thử và bằng chứng thực thi"]
+    B --> J["Publication / individual disclosures"]
+    I --> K["Testing & execution evidence"]
     J --> K
 ```
 
-**Policy package release** là một khái niệm quản trị để **khóa những phiên bản liên quan** tại một lần thay đổi. Nó không yêu cầu mọi tài liệu phải tăng số phiên bản cùng lúc.
+A **policy package release** is a governance concept to **lock related versions together** for a change. It does not force every document to bump version numbers simultaneously.
 
-Ví dụ gói `PRIVACY-RELEASE-2026-12-A` có thể tham chiếu:
+For example, package `PRIVACY-RELEASE-2026-12-A` may reference:
 - Privacy notice: `4.1`.
 - Purpose registry: `8`.
 - Consent copy: `2.3`.
@@ -183,200 +183,200 @@ Ví dụ gói `PRIVACY-RELEASE-2026-12-A` có thể tham chiếu:
 - Vendor registry: `12`.
 - Access policy: `7.2`.
 
-Nếu chỉ privacy notice sửa lỗi hiển thị, không nhất thiết phải phát hành lại mọi policy kỹ thuật. Nhưng **quan hệ phụ thuộc phải được đánh giá và ghi rõ**.
+If only a display typo in the privacy notice is fixed, technical policies need not re-release. Still, **dependencies must be evaluated and recorded**.
 
-## 8. Vòng đời quản lý phiên bản từ đề xuất tới lưu trữ
+## 8. Version Management Lifecycle From Proposal to Archive
 
 ```mermaid
 flowchart TD
-    A["Trigger: luật, sản phẩm, dữ liệu, vendor, sự cố"] --> B["Tạo đề xuất và bản nháp"]
-    B --> C["Phân loại thay đổi và lập data flow"]
-    C --> D["Đánh giá quyền, mục đích, tác động, điều kiện pháp lý"]
-    D --> E{"Cần sửa hoặc bổ sung đánh giá?"}
-    E -- "Có" --> B
-    E -- "Không" --> F["Review chuyên môn và phê duyệt có thẩm quyền"]
-    F --> G["Đóng băng nội dung và phiên bản"]
-    G --> H["Lập kế hoạch công bố, hiệu lực và rollout"]
-    H --> I["Kiểm thử trước production và thông báo khi áp dụng"]
-    I --> J["Triển khai đồng bộ văn bản + hệ thống"]
-    J --> K["Đối soát, theo dõi drift và quyền cá nhân"]
-    K --> L{"Có lỗi hoặc thay đổi đáng kể?"}
-    L -- "Có" --> M["Ngừng luồng / sửa hoặc rollback có kiểm soát"]
+    A["Trigger: law, product, data, vendor, incident"] --> B["Create proposal and draft"]
+    B --> C["Classify change and map data flow"]
+    C --> D["Assess rights, purpose, impact, legal conditions"]
+    D --> E{"Need edits or more assessment?"}
+    E -- "Yes" --> B
+    E -- "No" --> F["Specialist review & authorized approval"]
+    F --> G["Freeze content and version"]
+    G --> H["Plan publication, effective date, and rollout"]
+    H --> I["Pre-prod testing & notify where applicable"]
+    I --> J["Synchronized release of text + systems"]
+    J --> K["Reconcile, monitor drift, and subject rights"]
+    K --> L{"Errors or material shift?"}
+    L -- "Yes" --> M["Halt flow / fix or controlled rollback"]
     M --> C
-    L -- "Không" --> N["Lưu bản lịch sử, lên lịch rà soát"]
+    L -- "No" --> N["Archive history, schedule review"]
     N --> A
 ```
 
-### 8.1. Mỗi cổng phải có điều kiện đầu ra
+### 8.1. Every Gate Needs Exit Criteria
 
-- **Draft:** Có tác giả, lý do, phạm vi, so sánh thay đổi.
-- **Review:** Có đánh giá của các bên chịu trách nhiệm, đặc biệt khi dữ liệu nhạy cảm hoặc mục đích mới.
-- **Approved:** Có quyết định đúng thẩm quyền; phiên bản không còn bị sửa âm thầm.
-- **Ready:** Có kiểm thử, lịch hiệu lực, kế hoạch thông báo và rollback khi thích hợp.
-- **Released:** Có bằng chứng công bố, cấu hình vận hành và phạm vi được bật.
-- **Verified:** Có đối soát hoạt động thực tế, không chỉ thông báo “deploy succeeded”.
-- **Archived:** Có bản lịch sử và metadata truy vấn trong thời hạn phù hợp.
+- **Draft:** author, rationale, scope, change comparison.
+- **Review:** input from accountable functions, especially for sensitive data or new purposes.
+- **Approved:** authorized decision; content frozen against silent edits.
+- **Ready:** tests passed, effective schedule, notice plan, rollback plan where appropriate.
+- **Released:** publication proof, operational config, activated scope.
+- **Verified:** live operational reconciliation, not just “deploy succeeded.”
+- **Archived:** historical copy and queryable metadata retained for appropriate duration.
 
-### 8.2. Không cho phát hành một chiều
+### 8.2. Prevent One-Sided Releases
 
-Nếu một bản đã công bố nhưng hệ thống kỹ thuật chưa sẵn sàng, phải có cơ chế **điều phối/giảm chức năng** để không tuyên bố sai. Nếu hệ thống bật trước khi hoạt động đủ điều kiện, cần ngăn luồng ngay và đánh giá hậu quả đã phát sinh.
+If text is published while technical systems remain unready, use **gating/degraded modes** so claims are never false. If systems turn on before conditions pass, halt the flow immediately and assess resulting impact.
 
-## 9. Những thay đổi nào cần tạo phiên bản mới?
+## 9. Which Changes Require a New Version?
 
-Không chỉ khi luật thay đổi. Những sự kiện thường phải đưa vào quy trình:
+Not only legal amendments. Events typically entering the workflow include:
 
-1. **Mục đích xử lý** mới, thay đổi hoặc bị dừng.
-2. Thêm/bớt **loại dữ liệu** hoặc nguồn thu, kể cả dữ liệu dẫn xuất.
-3. Bổ sung **AI, profiling hoặc quyết định tự động**.
-4. Thêm bên nhận hoặc thay đổi khả năng sử dụng lại dữ liệu của vendor.
-5. Chuyển dữ liệu sang nơi lưu/truy cập hoặc subprocessor khác.
-6. Thay đổi **thời hạn lưu**, xóa hoặc quy trình archive.
-7. Thay đổi **quyền của chủ thể, cách liên hệ hoặc quy trình thực thi**.
-8. Thay đổi cơ chế **đồng ý/lựa chọn**, văn bản hoặc mục đích.
-9. Sửa điều khoản **bảo vệ trẻ em, dữ liệu nhạy cảm** hoặc nhóm dễ bị tổn thương.
-10. Phát hiện văn bản hiện tại mô tả sai hoạt động thực tế.
-11. Thay đổi nghĩa vụ theo luật áp dụng hoặc yêu cầu của cơ quan có thẩm quyền.
-12. Sự cố làm phát lộ thiếu sót, cần cập nhật chính sách và kiểm soát.
-13. Chỉnh sửa **ngôn ngữ, hình thức, khả năng truy cập** mà không đổi nghĩa.
-14. Thay đổi **đầu mối liên hệ, đơn vị pháp lý hoặc tên dịch vụ**.
+1. New, altered, or retired **processing purposes**.
+2. Added/removed **data categories** or collection sources, including derived data.
+3. Introducing **AI, profiling, or automated decision-making**.
+4. Adding recipients or altering vendor reuse rights.
+5. Moving data to different storage/access regions or subprocessors.
+6. Changing **retention periods**, deletion, or archiving workflows.
+7. Changing **subject rights, contact channels, or execution processes**.
+8. Modifying **consent/choice** mechanisms, wording, or scope.
+9. Revising clauses protecting **children, sensitive data**, or vulnerable groups.
+10. Discovering current text misdescribes actual processing.
+11. Regulatory changes under applicable law or orders from authorities.
+12. Incidents exposing gaps requiring policy and control updates.
+13. **Language, formatting, or accessibility** edits not altering meaning.
+14. Changing **contact points, legal entities, or service names**.
 
-**Không phải tất cả đều cần cùng cách thông báo hoặc cùng cơ chế cấp lại sự đồng ý.** Mức ảnh hưởng và điều kiện phải được đánh giá theo từng trường hợp.
+**Not all changes require the same notification method or re-consent.** Impact and legal conditions must be assessed case by case.
 
-## 10. Phân loại mức độ thay đổi theo bản chất
+## 10. Classifying Change Severity by Substance
 
-Có thể dùng bốn nhóm **quản trị nội bộ**, không coi là phân loại pháp luật cứng:
+Four **internal governance** tiers can be used, without treating them as rigid statutory categories:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Tier | Example | Handling Path |
 | --- | --- | --- |
-| **Editorial** | Chính tả, liên kết, dễ đọc hơn nhưng không đổi nội dung thực chất | Peer review, lưu diff, kiểm tra bản dịch |
-| **Clarification** | Làm rõ bên nhận đã có, mô tả chính xác cách xử lý | Đánh giá có thay đổi thông tin trọng yếu hay không |
-| **Operational** | Đổi đầu mối quyền cá nhân, quy trình nội bộ, kiểm soát mới | Kiểm tra các hệ thống và trách nhiệm liên quan |
-| **Material** | Mục đích mới, loại dữ liệu mới, vendor dùng lại, retention tăng, AI ảnh hưởng cá nhân | Thẩm định sâu, có thể cần thông tin/đồng ý/thủ tục khác trước thực thi |
+| **Editorial** | Spelling, links, readability without changing substance | Peer review, save diff, verify translations |
+| **Clarification** | Clarifying existing recipients, more accurate processing description | Check whether material disclosures changed |
+| **Operational** | Changing rights contact, internal workflow, adding controls | Check affected systems and accountabilities |
+| **Material** | New purpose, new data category, vendor reuse, longer retention, impactful AI | Deep review; may need notices/consent/procedures before execution |
 
-### 10.1. Không xác định “material” chỉ bằng số dòng đổi
+### 10.1. Do Not Judge “Material” by Diff Size
 
-Một sửa đổi ngắn như “có thể dùng điểm học tập để nhắm quảng cáo” có tác động lớn hơn việc viết lại hàng chục đoạn nhằm tăng khả năng đọc.
+A short edit like “may use learning scores for ad targeting” carries far greater impact than rewriting ten paragraphs for clarity.
 
-**So sánh phải đặt trên hành vi xử lý và tác động tới cá nhân**, không chỉ độ dài văn bản hoặc cách đánh số.
+**Comparisons must weigh processing behavior and impact on individuals**, not text length or numbering schemes.
 
-### 10.2. Thay đổi câu chữ có thể chỉ là dấu hiệu của một xử lý đã diễn ra sai
+### 10.2. Wording Changes May Signal Past Uncontrolled Processing
 
-Nếu đội kiểm tra phát hiện SDK thực tế thu vị trí từ lâu nhưng notice chưa đề cập, không được đơn giản đánh dấu “clarification” rồi tiếp tục như chưa có gì. Cần đánh giá **lịch sử hoạt động, phạm vi ảnh hưởng, nghĩa vụ và biện pháp khắc phục**, có thể gồm xử lý sự cố privacy.
+If checks reveal an SDK has long been collecting location unnoticed in disclosures, never simply tag it “clarification” and move on. Assess **historical activity, impact scope, obligations, and remediation**, potentially including privacy incident response.
 
-## 11. Quy trình đánh giá tác động của mỗi thay đổi
+## 11. Change Impact Assessment Process
 
-Một **change request** nên trả lời:
+A **change request** should answer:
 
-- **Lý do:** Yêu cầu luật, chức năng, lỗi hay cải thiện trải nghiệm?
-- **Trước/sau:** Mô tả xử lý hiện tại và dự kiến bằng ngôn ngữ cụ thể.
-- **Phạm vi:** Sản phẩm, nhóm người, khu vực, bản dữ liệu, kênh và khoảng thời gian.
-- **Mục đích:** Thay đổi mới có tương thích mục đích ban đầu không?
-- **Tính cần thiết:** Có thể không thu hoặc giảm dữ liệu/bên nhận không?
-- **Điều kiện xử lý:** Căn cứ pháp lý, consent khi áp dụng, các ngoại lệ và quyền.
-- **Minh bạch:** Thông báo cần thay đổi những gì, người dùng phải nhận thế nào?
-- **Hệ thống:** API, SDK, warehouse, ML, cache, queue, search, backup, vendor.
-- **Retention:** Dữ liệu mới và cũ chịu lịch nào?
-- **Rủi ro:** Tác động trực tiếp/gián tiếp với cá nhân; có cần PIA/DPIA không?
-- **Thực thi:** Policy code, migration, test, owner, rollback/kill switch.
-- **Bằng chứng:** Cần lưu các sự kiện/phê duyệt/kiểm chứng nào?
+- **Rationale:** legal mandate, feature, bug, or UX improvement?
+- **Before/after:** concrete description of current vs. planned processing.
+- **Scope:** products, cohorts, regions, datasets, channels, and timeframe.
+- **Purpose:** is the change compatible with the original purpose?
+- **Necessity:** can collection be avoided or data/recipients reduced?
+- **Processing conditions:** legal basis, consent if applicable, exceptions, and rights.
+- **Transparency:** what notices change and how must users receive them?
+- **Systems:** APIs, SDKs, warehouses, ML, caches, queues, search, backups, vendors.
+- **Retention:** which schedule governs new and historical data?
+- **Risk:** direct/indirect impact on individuals; is PIA/DPIA needed?
+- **Execution:** policy code, migrations, tests, owners, rollback/kill switch.
+- **Evidence:** which events/approvals/verifications must be stored?
 
-### 11.1. Ma trận impact mapping
+### 11.1. Impact Mapping Matrix
 
-| Thành phần thay đổi | Đầu ra thường cần |
+| Changed Component | Typical Required Outputs |
 | --- | --- |
-| Privacy notice | Bản nội dung, bản dịch, phạm vi áp dụng |
-| Consent | Lựa chọn đúng mục đích, bằng chứng, xử lý bản ghi trước đó |
-| Purpose registry | Mã mục đích, mô tả, căn cứ tham chiếu, owner |
-| API/access policy | Quyền thao tác/bản ghi/trường, deny tests |
-| SDK | Điều kiện khởi tạo, payload allowlist, kiểm tra traffic |
-| Analytics/AI | Mục đích huấn luyện/suy luận, nguồn, đầu ra dẫn xuất |
-| Vendor | Phạm vi dữ liệu, nơi xử lý, subprocessor, điều khoản |
-| Retention | Lịch giữ/xóa, migration và backup |
-| DSAR/rights | Khả năng tiếp nhận, thực thi và phản hồi với dữ liệu mới |
-| Incident response | Phân loại lỗi, giám sát và kênh escalation |
+| Privacy notice | Updated text, translations, applicability scope |
+| Consent | Per-purpose choices, evidence, handling prior records |
+| Purpose registry | Purpose ID, description, basis ref, owner |
+| API/access policy | Operation/record/field permissions, deny tests |
+| SDK | Init conditions, payload allowlist, traffic checks |
+| Analytics/AI | Training/inference purpose, sources, derived outputs |
+| Vendor | Data scope, processing location, subprocessors, terms |
+| Retention | Retention/deletion schedule, migration, backups |
+| DSAR/rights | Intake, execution, and response covering new data |
+| Incident response | Issue classification, monitoring, escalation path |
 
-Không nên đóng change request chỉ với dấu tick “privacy reviewed” mà thiếu **các đầu ra cần cập nhật thực tế**.
+Never close a change request with a bare “privacy reviewed” tick lacking **actual updated artifacts**.
 
-## 12. Phiên bản là mã định danh, không phải kết luận pháp lý
+## 12. Version Numbers Are Identifiers, Not Legal Conclusions
 
-### 12.1. Cách đặt phiên bản
+### 12.1. Versioning Schemes
 
-Các nhóm có thể dùng:
-- `2026.12` theo đợt phát hành.
-- `4.2.1` theo ba mức thay đổi.
-- `privacy-notice-2026-12-10-en` cho biến thể ngôn ngữ.
-- `POLICY-ACCESS-v18` cho quy tắc kỹ thuật.
-- Commit hash hoặc immutable artifact ID để nhận diện nội dung chính xác.
+Teams may use:
+- `2026.12` by release train.
+- `4.2.1` for three tiers of change.
+- `privacy-notice-2026-12-10-en` for language variants.
+- `POLICY-ACCESS-v18` for technical rules.
+- Commit hashes or immutable artifact IDs to pinpoint exact content.
 
-Không có một chuẩn phiên bản chung bắt buộc cho mọi privacy policy.
+No single universal versioning scheme is mandated for all privacy policies.
 
-### 12.2. Mượn Semantic Versioning một cách có giới hạn
+### 12.2. Borrowing Semantic Versioning With Limits
 
-Có thể quy ước:
-- **Major:** thay đổi phạm vi/mục đích đáng kể.
-- **Minor:** bổ sung quy trình/điều kiện không nhất thiết làm đổi nền tảng.
-- **Patch:** sửa câu chữ không đổi nghĩa.
+Conventions may map:
+- **Major:** significant scope/purpose changes.
+- **Minor:** adding processes/conditions not altering fundamentals.
+- **Patch:** non-substantive wording edits.
 
-Tuy nhiên, **major/minor/patch không quyết định có cần thông báo, thu lại đồng ý hay thực hiện DPIA**. Điều đó phụ thuộc bản chất thay đổi và điều kiện pháp lý. Một bản `4.2.1` đôi khi vẫn tác động tới quyền nếu cách phân loại ban đầu sai.
+Still, **major/minor/patch does not dictate whether notice, re-consent, or DPIA is required**. That depends on substantive change and legal conditions. A `4.2.1` release may still affect rights if initially misclassified.
 
-### 12.3. Bản giống số nhưng khác nội dung là lỗi nghiêm trọng
+### 12.3. Same Version Number With Different Content Is a Severe Error
 
-Không nên sửa nội dung một bản `v3.0` đang có hiệu lực rồi tiếp tục gọi là `v3.0`. Nó phá khả năng trả lời “người dùng đã thấy bản nào?” và khiến hash hoặc bằng chứng phê duyệt vô nghĩa.
+Never edit live `v3.0` content while keeping the label `v3.0`. It destroys the ability to answer “which version did the user see?” and invalidates hashes and approval evidence.
 
-Khi cần đính chính, phát hành **revision/erratum có ID mới** và liên kết bản trước.
+When corrections are needed, issue a **new revision/erratum ID** linked to the prior artifact.
 
-## 13. Thời gian của chính sách: ít nhất bốn mốc khác nhau
+## 13. Policy Timestamps: At Least Four Distinct Milestones
 
-Một hệ thống quản trị tốt có thể lưu:
+A robust governance system can track:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| `created_at` | Tạo bản nháp |
-| `approved_at` | Được duyệt về nội dung/phạm vi |
-| `published_at` | Được công bố ở kênh xác định |
-| `effective_from` | Quy tắc bắt đầu có hiệu lực cho phạm vi được xác định |
-| `effective_to` | Mốc hết hiệu lực hoặc được thay thế, nếu có |
-| `deployed_at` | Hệ thống bắt đầu chạy bản policy/config |
-| `verified_at` | Kiểm chứng các hệ thống liên quan đã hoạt động đúng |
-| `viewed_at` | Cá nhân được ghi nhận đã mở/xem bản nếu có chứng cứ phù hợp |
-| `notified_at` | Thông báo được gửi/phát hành theo kênh |
-| `acknowledged_at` | Cá nhân xác nhận nhận/đọc nếu cơ chế đó có |
-| `consent_action_at` | Cá nhân thực hiện hành vi đồng ý/rút lại nếu áp dụng |
-| `recorded_at` | Sự kiện được lưu vào hệ thống bằng chứng |
+| `created_at` | Draft created |
+| `approved_at` | Content/scope approved |
+| `published_at` | Published to specified channel |
+| `effective_from` | Rules take effect for defined scope |
+| `effective_to` | Expiry or supersession time, if any |
+| `deployed_at` | Systems begin running policy/config version |
+| `verified_at` | Related systems verified operating properly |
+| `viewed_at` | Individual recorded opening/viewing if evidenced |
+| `notified_at` | Notice sent/delivered via channel |
+| `acknowledged_at` | Individual acknowledged receipt/reading if supported |
+| `consent_action_at` | Individual granted/withdrew consent if applicable |
+| `recorded_at` | Event persisted in evidence store |
 
-### 13.1. Không đồng nhất “đã gửi” với “đã đọc”
+### 13.1. Never Equate “Sent” With “Read”
 
-`notified_at` chứng minh có hoạt động thông báo theo kênh, **không tự chứng minh** người nhận đã đọc, hiểu hoặc đồng ý. `acknowledged_at` cũng không tự tương đương **consent hợp lệ cho mục đích mới**.
+`notified_at` proves delivery attempt on a channel, **not** that recipients read, understood, or consented. Nor does `acknowledged_at` automatically equal **valid consent for a new purpose**.
 
-### 13.2. Hai chiều thời gian trong bản ghi
+### 13.2. Two Time Dimensions in Records
 
-Một kỹ thuật quản trị gọi là **bitemporal modeling** phân biệt:
-- **Thời gian hiệu lực (valid/effective time):** Quy tắc được xem là áp dụng cho hoạt động trong khoảng nào.
-- **Thời gian ghi nhận (transaction/record time):** Hệ thống biết hoặc ghi thay đổi lúc nào.
+A technique called **bitemporal modeling** separates:
+- **Valid/effective time:** when rules apply to activities.
+- **Transaction/record time:** when systems learned or recorded the change.
 
-Ví dụ ngày 12/12 mới phát hiện một cấu hình đã sai kể từ 10/12. Không nên bí mật ghi đè lịch sử thành “đã đúng từ 10/12”. Phải lưu **phát hiện, sửa, hiệu lực mới và sự kiện đã xảy ra** để có thể điều tra.
+For instance, on Dec 12 you discover a config has been wrong since Dec 10. Never secretly rewrite history to “fixed since Dec 10.” Record **discovery, fix, new effective time, and past events** so investigations stay truthful.
 
-### 13.3. Kỹ thuật sử dụng mốc chuẩn
+### 13.3. Timestamp Engineering Hygiene
 
-- Dùng timestamp có timezone rõ, ví dụ UTC ISO 8601.
-- Mốc hiệu lực **do hệ thống có thẩm quyền xác lập**, không tin đồng hồ trình duyệt.
-- Định nghĩa quy tắc khoảng thời gian rõ, ví dụ `[effective_from, effective_to)`.
-- Quản lý trạng thái thay thế để không có hai chính sách mâu thuẫn cùng hiệu lực trong cùng phạm vi.
-- Kiểm thử khi người dùng đang ở múi giờ khác, job batch trễ hoặc event đến sai thứ tự.
+- Use explicit timezone timestamps, e.g., UTC ISO 8601.
+- Effective timestamps **must come from authoritative servers**, never browser clocks.
+- Define clean interval semantics, e.g., `[effective_from, effective_to)`.
+- Manage supersession states so two conflicting policies are never concurrently active for the same scope.
+- Test across user timezones, delayed batch jobs, and out-of-order events.
 
-## 14. Phạm vi áp dụng: cùng lúc có thể nhiều phiên bản hợp lệ
+## 14. Applicability Scope: Multiple Valid Versions May Coexist
 
-Một chính sách có thể khác theo **quốc gia/vùng áp dụng, sản phẩm, nhóm chủ thể, mục đích, pháp nhân hoặc kênh**.
+Policies can differ by **country/jurisdiction, product, subject group, purpose, legal entity, or channel**.
 
-Ví dụ:
-- Bản thông báo dành cho học viên ở khu vực A.
-- Phần thông tin bổ sung về xử lý dữ liệu trẻ em.
-- Quy trình nội bộ dành cho nhân viên.
-- Bản mới có hiệu lực với một mục đích từ 10/12, trong khi hoạt động khác vẫn theo bộ quy tắc chưa đổi.
+Examples:
+- Notice for learners in Region A.
+- Supplemental disclosures for children’s data.
+- Internal procedures for staff.
+- New version effective Dec 10 for one purpose while another activity continues under unchanged rules.
 
-### 14.1. Định nghĩa scope rõ, không chỉ “global”
+### 14.1. Define Explicit Scope, Not Just “Global”
 
-Một scope có thể gồm:
+A scope object might specify:
 
 ```yaml
 scope:
@@ -388,118 +388,118 @@ scope:
   channel: web_app
 ```
 
-Ví dụ chỉ cho thấy mô hình, không chỉ ra nghĩa vụ pháp luật cụ thể của khu vực A.
+This example illustrates structure only, not specific legal obligations of Region A.
 
-### 14.2. Xử lý chồng lấn chính sách
+### 14.2. Resolving Overlapping Scopes
 
-Khi một người dùng thuộc nhiều phạm vi, phải xác định **quy tắc ưu tiên dựa trên đánh giá pháp lý và nghiệp vụ có thẩm quyền**. Không nên mặc định “phiên bản số lớn nhất thắng” hoặc tự chọn quy tắc ít hạn chế nhất.
+When a user matches multiple scopes, establish **precedence rules grounded in legal and business authority**. Never default to “highest version wins” or pick the least restrictive rule.
 
-### 14.3. Đổi khu vực hoặc pháp nhân
+### 14.3. Changing Regions or Legal Entities
 
-Nếu doanh nghiệp triển khai tại khu vực mới, không nên sao chép nguyên notice cũ, đổi tên nước rồi coi điều kiện xử lý tương đương. Cần thẩm định điều khoản áp dụng, vai trò, quyền chủ thể và khả năng thực thi trong sản phẩm.
+When expanding to a new country, never copy the old notice, swap the country name, and assume identical rules. Assess applicable statutes, roles, subject rights, and product enforcement.
 
-## 15. Quản lý phiên bản nhiều ngôn ngữ
+## 15. Multilingual Version Management
 
-### 15.1. “Cùng nghĩa” quan trọng hơn chỉ cùng số
+### 15.1. “Same Meaning” Matters More Than Matching Numbers
 
-Một văn bản tiếng Việt, tiếng Anh và ngôn ngữ khác có thể cùng thuộc **cùng một bản chính sách logic**, nhưng cần xác định bản dịch có thực sự phản ánh đúng:
-- Mục đích.
-- Loại dữ liệu.
-- Bên nhận.
-- Quyền và lựa chọn.
-- Thời hạn/tiêu chí lưu.
-- Kênh liên hệ.
-- Ngôn ngữ dễ hiểu cho nhóm người dùng.
+Vietnamese, English, and other language texts may share **one logical policy version**, yet translations must faithfully reflect:
+- Purposes.
+- Data categories.
+- Recipients.
+- Rights and choices.
+- Retention periods/criteria.
+- Contact channels.
+- Plain comprehension for the target audience.
 
-Không nên công bố bản tiếng Anh đã có mục đích AI mới trong khi bản tiếng Việt còn mô tả cũ, rồi cho người dùng Việt Nam chịu điều kiện của bản họ chưa nhận được.
+Never publish an English version introducing new AI purposes while Vietnamese users still see old wording and yet are subjected to the unnotified processing.
 
-### 15.2. Bản logic và bản ngôn ngữ
+### 15.2. Logical Version vs. Locale Artifact
 
-Có thể quản lý:
-- `logical_policy_version`: bản nội dung đã được thẩm định.
-- `locale_artifact_version`: bản dịch cụ thể.
+Track separately:
+- `logical_policy_version`: assessed source content.
+- `locale_artifact_version`: specific translation artifact.
 - `translation_status`: draft/reviewed/approved.
-- `content_hash`: dấu vết nguyên vẹn của văn bản ngôn ngữ đó.
-- `effective_scope`: người dùng/kênh chịu phạm vi.
-- `canonical_reference`: bản gốc để đối chiếu khi cần.
+- `content_hash`: integrity digest of that language text.
+- `effective_scope`: impacted users/channels.
+- `canonical_reference`: authoritative base for comparison.
 
-### 15.3. Không dùng dịch máy chưa kiểm tra cho thay đổi quan trọng
+### 15.3. Never Ship Unreviewed Machine Translations for Material Changes
 
-Một cách dịch sai “may” thành “will”, “if” thành “always” hoặc nhầm “được chọn” thành “bắt buộc” có thể làm sai quyền của người dùng. Những thay đổi ảnh hưởng căn cứ, quyền và lựa chọn cần **review ngôn ngữ và pháp lý** thích hợp trước khi công bố.
+Mistranslating “may” as “will,” “if” as “always,” or “optional” as “mandatory” can distort user rights. Changes affecting bases, rights, and choices require appropriate **linguistic and legal review** prior to publication.
 
-## 16. Chính sách mới có áp dụng hồi tố không?
+## 16. Do New Policies Apply Retroactively?
 
-### 16.1. Tránh suy luận “đổi notice hôm nay hợp thức hóa hôm qua”
+### 16.1. Avoid Assuming “Updating Notice Today Legalizes Yesterday”
 
-Nếu một nhà cung cấp đã dùng dữ liệu vào mục đích chưa được đánh giá từ tháng trước, việc hôm nay viết thêm mục đích đó trong notice **không tự biến hoạt động quá khứ thành phù hợp**.
+If a vendor processed data for an unassessed purpose last month, adding that purpose to the notice today **does not retroactively validate past processing**.
 
-Cần:
-1. Xác định hoạt động đã xảy ra, số người và dữ liệu bị ảnh hưởng.
-2. Đánh giá điều kiện pháp lý và nghĩa vụ thực tế tại thời điểm xử lý.
-3. Ngăn hoặc điều chỉnh những hoạt động không phù hợp đang tiếp tục.
-4. Xem xét thông tin/khắc phục/sự cố hoặc quyền chủ thể khi cần.
-5. Lưu hồ sơ về thay đổi, không viết lại lịch sử.
+Instead:
+1. Identify past activity, affected subjects, and data scope.
+2. Assess legal conditions and actual obligations at processing time.
+3. Stop or adjust ongoing non-compliant flows.
+4. Evaluate notifications/remediation/incidents or subject rights where needed.
+5. Record change history without rewriting past facts.
 
-### 16.2. Dữ liệu cũ không tự được dùng cho mục đích mới
+### 16.2. Historical Data Is Not Automatically Usable for New Purposes
 
-Thay đổi chính sách có thể áp dụng cho dữ liệu đã thu trước đây **chỉ khi có cơ sở và điều kiện xử lý phù hợp**. Không thể kết luận phổ quát là “được” hoặc “không được” chỉ từ ngày thu. Cần đánh giá mục đích, tính tương thích, minh bạch, lựa chọn, loại dữ liệu và những giới hạn luật định.
+Policy changes may apply to previously collected data **only when supported by proper basis and processing conditions**. Neither “always allowed” nor “never allowed” holds universally from collection date alone. Assess purpose, compatibility, transparency, choice, data type, and statutory limits.
 
-### 16.3. Chính sách retention thay đổi cũng cần xử lý lịch sử
+### 16.3. Retention Changes Also Affect Historical Data
 
-Nếu quy tắc lưu giữ được rút ngắn, có thể phải rà soát **dữ liệu cũ đã vượt tiêu chí mới** và cách xóa/giảm định danh trong phạm vi áp dụng.
+If retention shortens, assess **existing records exceeding the new criterion** and how to delete/de-identify them within scope.
 
-Nếu quy tắc được kéo dài, không nên mặc định tiếp tục giữ toàn bộ dữ liệu cũ chỉ vì ngày hiệu lực mới đã đến. Cần thẩm định mục đích, tính cần thiết, nghĩa vụ thông tin, điều kiện và quyền còn hiệu lực.
+If retention lengthens, never automatically keep all historical records solely because a new effective date arrived. Evaluate purpose, necessity, disclosure duties, conditions, and ongoing rights.
 
-## 17. Thông báo thay đổi chính sách cho người dùng
+## 17. Notifying Users of Policy Changes
 
-### 17.1. Trước hết phải biết thay đổi có ý nghĩa gì với cá nhân
+### 17.1. First Understand What the Change Means to Individuals
 
-Không phải mọi chỉnh sửa đều cần cùng mức thông báo; điều này phụ thuộc pháp luật, bối cảnh và sự thay đổi thực chất. Nên đánh giá:
-- Người dùng sẽ bất ngờ hoặc chịu tác động đáng kể không?
-- Có thêm mục đích, bên nhận hoặc loại dữ liệu không?
-- Quyền hoặc cách thực hiện quyền có thay đổi không?
-- Có cần hành động từ cá nhân, ví dụ lựa chọn khi điều kiện pháp lý yêu cầu?
-- Thời điểm nào cần thông tin để cá nhân có thể lựa chọn thực chất?
-- Có những kênh nào bảo đảm thông tin đến đúng nhóm chịu ảnh hưởng?
+Not every edit requires identical notice; this depends on law, context, and substantive impact. Assess:
+- Will users be surprised or materially affected?
+- Are new purposes, recipients, or data types added?
+- Do rights or ways to exercise them change?
+- Is user action needed, such as choice/consent if legally required?
+- When must info arrive for choices to be meaningful?
+- Which channels reliably reach affected users?
 
-### 17.2. Mô hình thông báo nhiều lớp
+### 17.2. Layered Notification Model
 
-Có thể dùng:
-1. **Tóm tắt ngắn:** Những thay đổi chính, vì sao và ngày hiệu lực.
-2. **Liên kết tới bản đầy đủ:** Có mã version, ngày cập nhật và phạm vi.
-3. **Chi tiết theo mục đích:** Dữ liệu, xử lý, bên nhận, retention và quyền liên quan.
-4. **Công cụ lựa chọn:** Khi cần, cho người dùng thực hiện lựa chọn cụ thể.
-5. **Kênh hỗ trợ:** Hỏi đáp và thực hiện quyền.
+Consider:
+1. **Short summary:** key changes, reasons, and effective date.
+2. **Link to full version:** with version ID, update date, and scope.
+3. **Per-purpose breakdown:** data, processing, recipients, retention, and rights.
+4. **Choice controls:** enabling specific choices where needed.
+5. **Support channel:** Q&A and rights requests.
 
-Không nên dùng một banner “chúng tôi có chính sách mới, tiếp tục dùng nghĩa là đồng ý mọi mục đích” như cơ chế chung cho mọi hoạt động. **Việc tiếp tục sử dụng dịch vụ không mặc nhiên đáp ứng điều kiện của sự đồng ý theo mọi chế độ pháp lý**.
+Never rely universally on a banner saying “we updated our policy; continued use means you agree to everything.” **Continued service use does not automatically satisfy consent conditions across legal regimes.**
 
-### 17.3. Bằng chứng thông báo không phải bằng chứng đồng ý
+### 17.3. Notification Evidence Is Not Consent Evidence
 
-| Sự kiện | Có thể chứng minh | Không tự chứng minh |
+| Event | May Prove | Does Not Prove by Itself |
 | --- | --- | --- |
-| Công bố trang chính sách | Bản tồn tại tại URL/kênh ở mốc tương ứng | Cá nhân đã đọc |
-| Gửi email | Một hoạt động gửi thông báo | Email đã được đọc hoặc đồng ý |
-| Hiện banner | Giao diện có thể hiển thị theo điều kiện kỹ thuật | Người dùng đã hiểu và đồng ý |
-| Click xem chi tiết | Người dùng mở nội dung | Họ đồng ý một mục đích mới |
-| Hành vi consent hợp lệ theo điều kiện áp dụng | Một sự lựa chọn cho phạm vi được trình bày | Mọi xử lý khác cùng hợp lệ |
+| Publishing policy page | Artifact existed at URL/channel at timestamp | Individual read it |
+| Sending email | Notification dispatch attempted | Email was opened or agreed to |
+| Displaying banner | UI could render under technical rules | User understood and consented |
+| Clicking details | User opened content | User agreed to a new purpose |
+| Valid consent action under conditions | Choice for presented scope | All unrelated processing is valid |
 
-**Hãy lưu đúng loại sự kiện**, không đổi tên `notified` thành `consented` vì dễ triển khai hơn.
+**Record the true event type**—never rename `notified` to `consented` for implementation convenience.
 
-## 18. Consent gắn với phiên bản nào?
+## 18. Which Version Does Consent Bind To?
 
-### 18.1. Không đủ nếu chỉ lưu `consent=true`
+### 18.1. Storing `consent=true` Alone Is Insufficient
 
-Với hoạt động thực sự dựa trên đồng ý, có thể cần:
-- Chủ thể hoặc tài khoản liên quan.
-- **Mục đích cụ thể** và phạm vi lựa chọn.
-- Bản nội dung/wording đã được hiển thị hoặc tham chiếu nguyên vẹn.
-- Phiên bản, ngôn ngữ và kênh thu lựa chọn.
-- Hành động và thời điểm.
-- Trạng thái thay đổi/rút lại.
-- Nguồn bằng chứng phù hợp, không quá mức.
-- Cách áp dụng lựa chọn cho downstream và vendor.
+For consent-based activities, records often need:
+- Associated subject or account.
+- **Specific purpose** and choice scope.
+- Exact wording/copy shown or immutable reference.
+- Version, language, and collection channel.
+- Action and timestamp.
+- Change/withdrawal state.
+- Proportionate evidence source without over-collecting.
+- Propagation to downstream systems and vendors.
 
-### 18.2. Ví dụ sự kiện lựa chọn
+### 18.2. Example Choice Event
 
 ```json
 {
@@ -516,92 +516,92 @@ Với hoạt động thực sự dựa trên đồng ý, có thể cần:
 }
 ```
 
-Đây là ví dụ dữ liệu giả. **Không suy ra hành vi grant đủ hợp lệ chỉ từ các trường JSON**: vẫn cần xem điều kiện pháp lý về nội dung, tính tự nguyện, nhận thức, quyền lựa chọn và cơ chế thực tế. Tránh đưa tên, email, vị trí hoặc toàn bộ hồ sơ vào event không cần thiết.
+This example uses mock data. **Never infer valid grant solely from JSON fields**: legal conditions on content, voluntariness, awareness, freedom of choice, and real enforcement still require verification. Avoid packing names, emails, location, or full profiles unnecessarily into choice events.
 
-### 18.3. Khi chính sách thay đổi có cần xin lại đồng ý?
+### 18.3. Does a Policy Change Require Re-Collecting Consent?
 
-Câu trả lời không dựa vào version `major` hay `minor`, mà vào **bản chất mục đích và điều kiện áp dụng**.
+The answer depends not on `major` vs. `minor` numbers, but on **purpose nature and applicable conditions**.
 
-- Chỉnh dấu câu, bố cục hoặc liên kết không đổi phạm vi xử lý **không tự** là lý do yêu cầu mọi người đồng ý lại.
-- Thêm một **mục đích tùy chọn độc lập** đang dựa vào đồng ý có thể cần cơ chế thu lựa chọn riêng trước khi xử lý.
-- Thay đổi cách sử dụng, bên nhận hoặc đặc điểm quan trọng của một mục đích có thể cần đánh giá lại **tính đầy đủ của lời đồng ý trước**.
-- Rút lại đồng ý phải có tác dụng theo điều kiện pháp luật áp dụng; không được tự bật lại chỉ vì notice có phiên bản mới.
+- Punctuation, layout, or broken-link fixes leaving scope intact **do not automatically** require re-consenting everyone.
+- Adding an **independent optional purpose** relying on consent may require dedicated opt-in before processing.
+- Changing usage, recipients, or key characteristics of a purpose may require reassessing **sufficiency of prior consent**.
+- Withdrawals must hold effect under applicable law; never auto-re-enable simply because a new notice version launched.
 
-**Hãy lưu kết luận và lý do về việc cần hay không cần thu lại lựa chọn** như một quyết định có trách nhiệm.
+**Document conclusions and rationale on whether re-consent is required** as accountable decisions.
 
-## 19. Ma trận RACI cho quản lý phiên bản
+## 19. RACI Matrix for Version Management
 
-RACI: **R – Responsible** (trực tiếp làm), **A – Accountable** (chịu trách nhiệm cuối trong quy trình), **C – Consulted** (tham vấn), **I – Informed** (được thông tin).
+RACI: **R – Responsible** (executes), **A – Accountable** (final workflow accountability), **C – Consulted**, **I – Informed**.
 
-Bảng là ví dụ quản trị; trách nhiệm pháp lý của controller/processor không bị thay đổi bởi cách gán RACI nội bộ.
+This table is a governance example; legal duties of controllers/processors are unaffected by internal RACI assignments.
 
-| Hoạt động | Product | Privacy/Legal | DPO | Engineering/Data | Security | Lãnh đạo có thẩm quyền |
+| Activity | Product | Privacy/Legal | DPO | Engineering/Data | Security | Authorized Leadership |
 | --- | --- | --- | --- | --- | --- | --- |
-| Đề xuất mục đích mới | R | C | C | C | C | A |
-| Đánh giá điều kiện pháp lý | C | R | C/giám sát | C | I | A theo cơ cấu |
-| Soạn/review notice | C | R | C | C | I | A theo quy trình |
-| Xây policy kỹ thuật | C | C | C | R | R/C | A thuộc owner |
-| Thiết kế consent UX | R | C | C | R | C | A thuộc owner |
-| DPIA/PIA khi cần | R | R | C/giám sát | C | C | A theo cơ cấu |
-| Phê duyệt phát hành | R | C | C | C | C | A |
-| Triển khai và đối soát | I | C | I/giám sát | R | R/C | A thuộc owner |
-| Thông báo thay đổi | R | R/C | C | C | I | A theo cơ cấu |
-| Kiểm tra drift | C | R/C | C/giám sát | R | R | A thuộc owner |
-| Rollback/ứng cứu | R | C | C | R | R | A theo mức sự cố |
-| Lưu bản lịch sử/bằng chứng | I | R/C | C | R | C | A theo owner |
+| Propose new purpose | R | C | C | C | C | A |
+| Assess legal conditions | C | R | C/oversight | C | I | A per structure |
+| Draft/review notice | C | R | C | C | I | A per workflow |
+| Build technical policy | C | C | C | R | R/C | A by owner |
+| Design consent UX | R | C | C | R | C | A by owner |
+| DPIA/PIA when needed | R | R | C/oversight | C | C | A per structure |
+| Approve release | R | C | C | C | C | A |
+| Deploy and reconcile | I | C | I/oversight | R | R/C | A by owner |
+| Notify changes | R | R/C | C | C | I | A per structure |
+| Check drift | C | R/C | C/oversight | R | R | A by owner |
+| Rollback/response | R | C | C | R | R | A per severity |
+| Retain history/evidence | I | R/C | C | R | C | A by owner |
 
-### 19.1. DPO không tự trở thành người phê duyệt mọi hoạt động
+### 19.1. DPO Does Not Become Approver of Every Activity
 
-Nếu DPO được chỉ định trong khuôn khổ yêu cầu độc lập, DPO có chức năng tư vấn/giám sát và tránh xung đột lợi ích theo quy định áp dụng. **DPO được tham vấn không tự thay thế người có trách nhiệm quyết định** hoặc làm hợp pháp một hoạt động chưa đủ điều kiện.
+Where a DPO operates under statutory independence, they advise/monitor and avoid conflicts of interest under applicable rules. **Consulting a DPO never replaces accountable decision-makers** or legalizes unready processing.
 
-### 19.2. Có một owner điều phối toàn bộ release
+### 19.2. Designate One Release Coordinator
 
-Có thể chỉ định **policy release owner** theo từng nhóm thay đổi, chịu trách nhiệm bảo đảm văn bản, hệ thống, kênh thông báo, vendor và bằng chứng được kiểm tra trước khi chuyển trạng thái hoàn thành.
+Assign a **policy release owner** per change batch accountable for verifying text, systems, notices, vendors, and evidence prior to completion.
 
-## 20. Nguồn sự thật và kho lưu chính sách
+## 20. Source of Truth and Policy Repository
 
-### 20.1. Không dùng trang web hiện tại làm kho lịch sử duy nhất
+### 20.1. Never Use the Live Website as the Sole Archive
 
-Nếu CMS chỉ giữ nội dung cuối, người quản trị không thể tái dựng bản cá nhân đã thấy tại một ngày cũ. Cần **nguồn sự thật có phiên bản** và cơ chế xuất bản có truy vết.
+If a CMS retains only current text, admins cannot reconstruct what an individual saw on a past date. Maintain a **versioned source of truth** and traceable publishing.
 
-Một thiết kế có thể gồm:
-- Kho version control hoặc document management có lịch sử tin cậy.
-- Mã policy ID và version bất biến.
-- Metadata phê duyệt, scope, ngày hiệu lực.
-- Bản PDF/HTML/Markdown nguyên vẹn của mỗi bản công bố.
-- Hash hoặc chữ ký/biện pháp nguyên vẹn phù hợp.
-- Tham chiếu tới phiên bản hệ thống triển khai.
-- Quyền đọc lịch sử được phân tách với quyền sửa chính sách.
-- Retention cho bằng chứng theo mục đích và nghĩa vụ.
+Design elements:
+- Version-controlled or document management store with reliable history.
+- Immutable policy IDs and versions.
+- Approval, scope, and effective metadata.
+- Intact PDF/HTML/Markdown artifacts per published version.
+- Appropriate hashes or signatures for integrity.
+- References to deployed system versions.
+- Separation between history read access and policy edit permissions.
+- Purpose-aligned retention for governance evidence.
 
-### 20.2. Git hữu ích nhưng không đủ
+### 20.2. Git Helps, Yet Is Not Enough
 
-Git hỗ trợ diff, review, lịch sử commit và tag. Tuy nhiên:
-- Commit không tự chứng minh **người có thẩm quyền pháp lý đã phê duyệt**.
-- Tag không tự chứng minh nội dung **đã công bố cho cá nhân**.
-- Merge không tự chứng minh **API và SDK đã áp dụng**.
-- Repository không tự cung cấp **bằng chứng lựa chọn theo mục đích**.
-- Quyền rewrite lịch sử hoặc xóa nhánh cần kiểm soát.
+Git gives diffs, reviews, commits, and tags. However:
+- Commits do not prove **legal authority approved**.
+- Tags do not prove text **was published to individuals**.
+- Merges do not prove **APIs and SDKs enforced rules**.
+- Repos do not supply **per-purpose choice evidence**.
+- History-rewriting or branch deletion rights must be locked down.
 
-Cần kết hợp công cụ kỹ thuật với **quy trình phê duyệt và lưu sự kiện công bố/triển khai**.
+Pair technical tools with **approval workflows and publication/deployment event logs**.
 
-### 20.3. Tách nội dung và metadata
+### 20.3. Separate Content From Metadata
 
-Nội dung văn bản có thể lưu thành artifact bất biến, còn metadata lưu:
-- Policy identity và version.
-- Scope và locale.
-- Hash, vị trí bản nguyên.
-- Reviewer/approver role.
-- Trạng thái công bố/hiệu lực.
-- Quan hệ với bản trước và release package.
-- Link tới impact assessment và test.
-- Ngày dự kiến rà soát tiếp theo.
+Text can live as immutable artifacts, while metadata tracks:
+- Policy identity and version.
+- Scope and locale.
+- Hash and canonical location.
+- Reviewer/approver roles.
+- Publication/effective status.
+- Links to prior versions and release packages.
+- Links to impact assessments and tests.
+- Next scheduled review date.
 
-Không nhúng dữ liệu cá nhân của người dùng vào một file policy dùng rộng trong nội bộ nếu chỉ cần ID và tham chiếu.
+Never embed user personal data into broadly shared policy files when IDs and references suffice.
 
-## 21. Mô hình dữ liệu policy registry
+## 21. Policy Registry Data Model
 
-Một ví dụ YAML **giả lập**, thiên về quản lý phát hành:
+An **illustrative mock YAML** focused on release management:
 
 ```yaml
 policy_id: PRIVACY_NOTICE_LEARNERS
@@ -637,55 +637,55 @@ required_checks:
   - downstream_vendor_review
 ```
 
-### 21.1. Các trường dữ liệu quan trọng
+### 21.1. Key Data Fields
 
-- `artifact_hash` là giá trị minh họa; thực tế cần tạo từ **bytes của bản công bố chính xác**.
-- `approved_not_effective` nghĩa nội dung được duyệt nhưng **chưa được sử dụng như bản hiệu lực**.
-- `supersedes` giúp tìm bản trước.
-- `required_dependencies` thể hiện những nơi khác cần kiểm tra; không chứng minh chúng đã được cập nhật.
-- `jurisdiction_profile` phải trỏ tới một đánh giá pháp lý được quản trị, không chỉ mã do client chọn.
+- `artifact_hash` is illustrative; compute from **exact published bytes**.
+- `approved_not_effective` means content is approved yet **not active as effective policy**.
+- `supersedes` traces prior versions.
+- `required_dependencies` lists dependencies to check; it does not prove they are updated.
+- `jurisdiction_profile` must point to a governed legal assessment, never a client-supplied code.
 
-### 21.2. Không sửa trực tiếp bản đã đóng băng
+### 21.2. Never Mutate Frozen Versions
 
-Sau khi `approved` và đặc biệt khi đã `published`, thay đổi nội dung nên tạo **artifact/version mới**. Nếu cần bổ sung metadata phát hành, dùng sự kiện hoặc bản ghi phụ có lịch sử, tránh âm thầm thay nội dung mà không đổi ID.
+Once `approved` and especially `published`, content edits must create a **new artifact/version**. If release metadata updates are needed, append history events rather than silently editing content without changing IDs.
 
-## 22. Versioned policy as code
+## 22. Versioned Policy as Code
 
-### 22.1. Chính sách có thể điều khiển phần mềm
+### 22.1. Policies Can Drive Software
 
-Những quy tắc như “đối với mục đích analytics tùy chọn, chỉ được gửi các sự kiện đã duyệt khi điều kiện còn hiệu lực” có thể được triển khai như **policy-as-code**.
+Rules like “for optional analytics, send only approved events while conditions hold” can be implemented as **policy-as-code**.
 
-Tuy nhiên cần phân biệt:
-- **Văn bản công khai:** giải thích cho cá nhân.
-- **Đánh giá pháp lý:** xác định điều kiện và ràng buộc.
-- **Cấu hình/policy code:** thực thi giới hạn đã được phê duyệt.
-- **Runtime state:** consent, hạn chế, quyền truy cập hoặc dữ liệu cần xóa hiện hành.
+Still distinguish:
+- **Public text:** explains to individuals.
+- **Legal assessment:** establishes conditions and constraints.
+- **Config/policy code:** enforces approved bounds.
+- **Runtime state:** live consent, restrictions, access rights, or pending deletions.
 
-**Mã kiểm tra không tạo căn cứ pháp lý**, và **thông báo công khai không tự ngăn hành vi kỹ thuật**.
+**Validation code does not create legal basis**, and **public notices do not block technical actions**.
 
-### 22.2. Hợp đồng giữa policy registry và PEP
+### 22.2. Contract Between Policy Registry and PEP
 
-Một request xử lý dữ liệu có thể cần:
-- Mục đích gắn với workflow đáng tin.
-- Phiên bản quy tắc có hiệu lực đối với phạm vi.
-- Actor/role/quan hệ với dữ liệu.
-- Dữ liệu và thao tác tối thiểu.
-- Trạng thái quyền của cá nhân **tại thời điểm thực hiện**.
-- Đích nhận và thỏa thuận liên quan.
-- Quy tắc retention và những ngoại lệ được thẩm định.
-- Kết quả allow/deny/review có lý do và phạm vi.
+A data processing request may require:
+- Purpose tied to a trusted workflow.
+- Effective rule version for the scope.
+- Actor/role/data relationship.
+- Minimal data and operation.
+- Individual’s rights state **at execution time**.
+- Recipient and related agreements.
+- Retention rules and assessed exceptions.
+- Allow/deny/review outcome with reason and scope.
 
-Không nên cho frontend tự điền `policy_version=4.1` hoặc `purpose=research` rồi tin đó là quyền hợp lệ.
+Never let frontends pass `policy_version=4.1` or `purpose=research` and trust it as valid permission.
 
-### 22.3. Một chính sách cũ không được dùng để bypass quyền mới
+### 22.3. An Old Policy Cannot Bypass New Rights
 
-Một job được lên lịch khi bản A còn hiệu lực có thể thực hiện sau khi người dùng rút lại lựa chọn hoặc xuất hiện hạn chế xử lý. Không được tự dùng “pinned old policy” để tiếp tục hoạt động không còn đủ điều kiện.
+A job queued when version A was effective might run after a user withdraws choice or places a restriction. Never use a “pinned old policy” to continue processing that no longer qualifies.
 
-**Version pinning để tái hiện quyết định lịch sử** khác với **áp dụng chính sách/điều kiện mới nhất phải xét tại thời điểm thực thi**.
+**Version pinning to reconstruct past decisions** differs from **enforcing the latest applicable rights/conditions at execution time**.
 
-## 23. Ví dụ thuật toán chọn phiên bản có hiệu lực
+## 23. Example Algorithm for Resolving Effective Version
 
-Đoạn JavaScript dưới đây minh họa **chọn bản được phê duyệt và có hiệu lực theo một scope tin cậy**. Nó không tự xác định quyền hoặc điều kiện pháp lý.
+The JavaScript snippet below illustrates **resolving an approved, effective version for a trusted scope**. It neither determines rights nor assesses legal conditions.
 
 ```javascript
 const policyVersions = [
@@ -726,7 +726,7 @@ function resolveEffectivePolicy({ scopeKey, at }) {
   });
 
   if (matches.length !== 1) {
-    // Không tự chọn policy có số lớn nhất nếu scope chồng lấn.
+    // Never auto-pick the highest policy number if scopes overlap.
     return { status: "deny_or_review", reason: "POLICY_AMBIGUOUS" };
   }
 
@@ -740,36 +740,36 @@ resolveEffectivePolicy({
 // { status: "resolved", policyId: "analytics-policy-v3" }
 ```
 
-### 23.1. Giới hạn quan trọng
+### 23.1. Important Limitations
 
-1. `at` phải đến từ **thời gian tin cậy** theo loại quyết định; không nhận timestamp tự do từ client để bypass bản hiện hành.
-2. Ví dụ không tự xét consent, hạn chế, căn cứ pháp lý, dữ liệu nào, bên nhận nào và thao tác nào.
-3. Một trạng thái `effective` là metadata nội bộ; không tự chứng minh đã công bố/thực thi đủ.
-4. Với dữ liệu đa phạm vi, cần thiết kế quy tắc scope, ưu tiên và xung đột đã được thẩm định; không chỉ nối chuỗi.
-5. Nếu có hai bản chồng lấn hoặc không có bản nào, hệ thống minh họa trả **deny_or_review**, không mở quyền.
-6. Việc xử lý thực tế phải kiểm tra **runtime rights state mới** ở điểm cần thiết, kể cả khi chính sách đã xác định được phiên bản.
-7. Mã này là **ví dụ kiến trúc**; hệ thống sản xuất cần persistence, concurrency, kiểm soát thay đổi, phân phối và kiểm toán tương ứng.
+1. `at` must come from **trusted server time** per decision type; never accept arbitrary client timestamps to bypass active policies.
+2. This snippet does not evaluate consent, restrictions, legal basis, data fields, recipients, or operations.
+3. An internal `effective` status does not prove adequate publication/enforcement.
+4. Multi-scope data requires assessed precedence and conflict rules, not naive string concatenation.
+5. On overlap or missing matches, the sample returns **deny_or_review** rather than granting access.
+6. Real execution must inspect **fresh runtime rights state** where needed even after resolving policy version.
+7. This is an **architectural example**; production needs persistence, concurrency, change controls, distribution, and auditing.
 
-## 24. Audit trail của vòng đời chính sách
+## 24. Policy Lifecycle Audit Trail
 
-### 24.1. Những sự kiện nên có
+### 24.1. Recommended Events
 
-| Sự kiện | Điều cần chứng minh |
+| Event | What It Evidences |
 | --- | --- |
-| `policy_drafted` | Có đề xuất, tác giả và phạm vi |
-| `impact_assessed` | Đã đánh giá mục đích, dữ liệu, quyền và rủi ro |
-| `policy_reviewed` | Ý kiến của các chức năng cần tham vấn |
-| `policy_approved` | Người có thẩm quyền phê duyệt nội dung |
-| `artifact_frozen` | Nội dung bản được đóng băng/hash |
-| `policy_published` | Kênh/phạm vi và thời điểm công bố |
-| `notification_sent` | Đã gửi thông tin tới nhóm chịu tác động theo kênh |
-| `runtime_deployed` | Hệ thống bắt đầu dùng cấu hình/policy liên quan |
-| `runtime_verified` | Đã kiểm tra trạng thái thực thi thật |
-| `policy_superseded` | Bản bị thay thế trong phạm vi |
-| `rollback_initiated` | Quyết định và nguyên nhân khôi phục/điều chỉnh |
-| `remediation_completed` | Đã xử lý hậu quả và đối soát khi có lỗi |
+| `policy_drafted` | Proposal, author, and scope |
+| `impact_assessed` | Purpose, data, rights, and risk evaluated |
+| `policy_reviewed` | Input from consulted functions |
+| `policy_approved` | Authorized approval of content |
+| `artifact_frozen` | Content frozen/hashed |
+| `policy_published` | Channel/scope and publication timestamp |
+| `notification_sent` | Disclosures sent to affected cohorts via channel |
+| `runtime_deployed` | Systems adopted relevant config/policy |
+| `runtime_verified` | Live execution verified |
+| `policy_superseded` | Version replaced within scope |
+| `rollback_initiated` | Decision and cause for rollback/adjustment |
+| `remediation_completed` | Consequences handled and reconciled after errors |
 
-### 24.2. Mẫu event không lộ dữ liệu thừa
+### 24.2. Minimal Event Sample Avoiding Excess Data
 
 ```json
 {
@@ -786,21 +786,21 @@ resolveEffectivePolicy({
 }
 ```
 
-Các giá trị giả lập. Có thể dùng ID tham chiếu tới bằng chứng xuất bản, screenshot kiểm chứng hoặc log đã bảo vệ. Không cần ghi toàn bộ hồ sơ cá nhân hay token truy cập vào event này.
+Mock values. Reference IDs can point to publication proof, verification screenshots, or protected logs. Avoid dumping full personal profiles or access tokens into these events.
 
-### 24.3. Bất biến và quyền sửa
+### 24.3. Immutability and Edit Permissions
 
-Với bản ghi dùng để chứng minh lịch sử, nên hạn chế quyền ghi đè, dùng append-only event hoặc cơ chế audit tương đương khi phù hợp, phân quyền người phê duyệt và người triển khai. Nếu phát hiện lỗi metadata, ghi **event đính chính** có liên kết thay vì xóa âm thầm.
+For historical proof records, restrict overwrite rights using append-only events or equivalent audit controls, separating approver and deployer permissions. If metadata errors occur, append a **linked correction event** rather than deleting silently.
 
-**Bất biến không có nghĩa giữ vĩnh viễn:** Các bằng chứng có chứa dữ liệu cá nhân vẫn cần mục đích, chính sách lưu và biện pháp bảo vệ phù hợp.
+**Immutability does not mean infinite retention:** evidence containing personal data still requires a purpose, retention policy, and safeguards.
 
-## 25. Triển khai chính sách trên nhiều hệ thống
+## 25. Deploying Policies Across Multiple Systems
 
-### 25.1. Một thay đổi có thể đòi rollout nhiều đích
+### 25.1. One Change May Span Many Targets
 
 ```mermaid
 flowchart LR
-    A["Release đã được duyệt"] --> B["CMS / privacy notice"]
+    A["Approved release"] --> B["CMS / privacy notice"]
     A --> C["Consent service"]
     A --> D["Purpose registry"]
     A --> E["API / access-control PEP"]
@@ -814,483 +814,483 @@ flowchart LR
     F --> I
     G --> I
     H --> I
-    I --> J{"Mọi điều kiện bắt buộc đã đáp ứng?"}
-    J -- "Chưa" --> K["Giữ luồng nhạy cảm ở trạng thái an toàn"]
-    J -- "Rồi" --> L["Xác nhận release theo phạm vi"]
+    I --> J{"All mandatory conditions met?"}
+    J -- "Not yet" --> K["Keep sensitive flows in safe state"]
+    J -- "Yes" --> L["Confirm scoped release"]
 ```
 
-Nếu một bản privacy notice được công bố nhưng consent service và SDK chưa sẵn sàng, **không mặc định bật luồng xử lý mới**. Cần chiến lược điều phối đã duyệt, ví dụ feature flag giữ tính năng tắt tới khi đủ điều kiện.
+If a privacy notice publishes while the consent service and SDK remain unready, **do not enable new processing by default**. Follow an approved orchestration strategy, such as holding feature flags off until prerequisites pass.
 
-### 25.2. Đừng nhầm “cùng version” là “cùng hành vi”
+### 25.2. Do Not Confuse “Same Version” With “Same Behavior”
 
-Hai dịch vụ cùng báo `v3` vẫn có thể dùng các phiên bản cấu hình khác nhau hoặc hoạt động sai do cache, biến môi trường, schema và job cũ. Kiểm chứng cần xem **hành vi và dữ liệu thực tế**.
+Two services both reporting `v3` can still run different configs or behave differently due to caches, env vars, schemas, and stale jobs. Verify **actual behavior and data**.
 
-### 25.3. Kiểm soát thay đổi tại điểm xử lý
+### 25.3. Change Checks at Processing Points
 
-- API: kiểm tra mục đích, trường trả về, bên nhận.
-- SDK: kiểm tra khi nào khởi tạo, endpoint và payload.
-- Warehouse: kiểm tra job, bản sao, quyền export.
-- ML/AI: kiểm tra dữ liệu huấn luyện/suy luận, output, log và mục đích mới.
-- Retention: kiểm tra lịch chạy, dữ liệu đã quá hạn và backup/restore.
-- Vendor: kiểm tra hợp đồng, subprocessor và khả năng xóa.
-- Rights service: kiểm tra việc thay đổi chính sách có ảnh hưởng tới yêu cầu đang chờ không.
+- API: verify purpose, returned fields, recipients.
+- SDK: verify init timing, endpoints, payloads.
+- Warehouse: verify jobs, copies, export permissions.
+- ML/AI: verify training/inference data, outputs, logs, new purposes.
+- Retention: verify run schedules, overdue records, backups/restores.
+- Vendors: verify contracts, subprocessors, deletion capability.
+- Rights service: verify whether policy changes affect pending requests.
 
-## 26. Phiên bản chính sách và quyền chủ thể dữ liệu
+## 26. Policy Versions and Data Subject Rights
 
-### 26.1. Khi nhận một yêu cầu, đôi khi phải nhìn vào lịch sử
+### 26.1. Requests Often Require Looking Back in History
 
-Ví dụ người dùng hỏi: “Tại sao dữ liệu tôi đã chia sẻ vào tháng 9 được dùng cho gợi ý từ tháng 11?”
+For example, a user asks: “Why was data I shared in September used for recommendations in November?”
 
-Đội xử lý quyền có thể cần truy xuất:
-1. Nội dung notice và lựa chọn tại **thời điểm thu**.
-2. Mục đích/cơ sở xử lý được đánh giá khi **sử dụng**.
-3. Những thay đổi chính sách giữa hai mốc.
-4. Bằng chứng thông báo, consent hoặc cơ chế khác nếu áp dụng.
-5. Dữ liệu đã chuyển cho những bên nhận nào.
-6. Cơ chế sửa, xóa, hạn chế hoặc phản đối theo điều kiện quyền thực tế.
+Rights handlers may need to retrieve:
+1. Notice wording and choices at **collection time**.
+2. Assessed purpose/basis at **use time**.
+3. Policy changes between those dates.
+4. Proof of notification, consent, or other mechanisms if applicable.
+5. Which recipients received the data.
+6. Rectification, deletion, restriction, or objection paths under actual rights conditions.
 
-Chỉ đưa link notice hiện tại có thể không đủ trả lời câu hỏi lịch sử.
+Sending a link to today’s notice rarely answers historical questions.
 
-### 26.2. Chính sách mới không được xóa trạng thái quyền còn hiệu lực
+### 26.2. New Policies Must Not Erase Active Rights States
 
-Một yêu cầu **hạn chế xử lý** đang có hiệu lực không tự hết chỉ vì hệ thống chuyển sang policy version mới. Tương tự, **rút đồng ý** không tự bị hủy hoặc được ghi đè thành `granted` khi đổi tên mục đích.
+An active **restriction of processing** does not expire merely because the system upgrades to a new policy version. Likewise, **consent withdrawal** must never reset or flip to `granted` when renaming a purpose.
 
-Cần thiết kế migration để liên kết những trạng thái quyền cũ với mục đích mới, và **không tự cho phép** khi không xác định được tương đương hợp lệ.
+Design migrations to carry prior rights states forward to new purposes, and **never auto-permit** when no valid mapping exists.
 
-### 26.3. Luồng xóa phải xem dữ liệu lịch sử
+### 26.3. Deletion Flows Must Account for Historical Data
 
-Nếu bản mới giới hạn lưu ngắn hơn, đội rights/deletion phải biết dữ liệu còn thuộc phạm vi và xử lý những bản sao đã tạo trước đó theo điều kiện liên quan.
+If a new version shortens retention, rights/deletion teams must identify previously created in-scope data and handle prior copies per relevant conditions.
 
-## 27. Chính sách lưu giữ: quản lý phiên bản khó ở đâu?
+## 27. Retention Policies: Where Versioning Gets Hard
 
-### 27.1. Đổi quy tắc không tự dọn dữ liệu
+### 27.1. Changing Rules Does Not Automatically Purge Data
 
-Giả sử phiên bản A cho giữ sự kiện phân tích tới một tiêu chí; bản B giảm đáng kể thời gian lưu. Những nguồn cần xét:
-- Sự kiện đang ở database hoạt động.
-- Data warehouse và bảng tổng hợp mức cá nhân.
-- File export của nhà phân tích.
-- Cache, search index.
-- Log, backup và snapshot.
-- Vendor và subprocessor.
-- Feature store và dữ liệu dẫn xuất.
+Suppose version A kept analytics events up to one criterion; version B shortens retention significantly. Places to check:
+- Events in operational databases.
+- Data warehouses and individual-level summary tables.
+- Analyst export files.
+- Caches and search indexes.
+- Logs, backups, and snapshots.
+- Vendors and subprocessors.
+- Feature stores and derived data.
 
-### 27.2. Migration phải phân biệt dữ liệu cũ và mới
+### 27.2. Migrations Must Separate Old and New Data
 
-Một change request tốt ghi rõ:
-- Những tập dữ liệu nào chịu lịch mới.
-- Có căn cứ/điều kiện giữ nào khác cần xét không.
-- Dữ liệu lịch sử nào cần xóa/giảm định danh.
-- Bản sao có cách xử lý và giới hạn riêng nào.
-- Mốc đối soát và trách nhiệm owner.
-- Hành vi của restore từ backup cũ.
+A thorough change request states:
+- Which datasets fall under the new schedule.
+- Whether other retention bases/conditions apply.
+- Which historical data must be deleted/de-identified.
+- Special handling and restrictions for copies.
+- Reconciliation milestones and owner duties.
+- Behavior when restoring old backups.
 
-### 27.3. Không coi retention ngắn hơn là đủ để xóa mọi hồ sơ
+### 27.3. Shorter Retention Does Not Mandate Purging All Records
 
-Có thể có những dữ liệu phải giữ vì nghĩa vụ khác hoặc cần cho tranh chấp hợp lệ. Hãy phân tách **loại dữ liệu, mục đích, phạm vi và điều kiện giữ**, tránh chạy job xóa toàn bộ chỉ vì đổi một số ngày.
+Some data must remain under other obligations or valid disputes. Separate **data categories, purposes, scope, and retention conditions** instead of running blanket delete jobs simply because a day count changed.
 
-### 27.4. “Lịch mới” phải gắn với hành vi thực thi
+### 27.4. “New Schedule” Must Match Live Execution
 
-Một bản `retention-policy-v5` được duyệt nhưng cron `delete-old-analytics` vẫn dùng tham số cũ là ví dụ policy drift. Cần kiểm thử job trên dữ liệu giả, kiểm tra số lượng/loại bản ghi bị ảnh hưởng và có phương án sửa nếu lỗi.
+Approving `retention-policy-v5` while cron `delete-old-analytics` still runs v4 parameters is classic policy drift. Test jobs on mock data, check affected record counts/types, and prepare failure handling.
 
-## 28. Vendor và hợp đồng khi chính sách thay đổi
+## 28. Vendors and Contracts When Policies Change
 
-### 28.1. Bên ngoài không tự biết phiên bản nội bộ mới
+### 28.1. External Parties Do Not Know Internal Releases Automatically
 
-Khi tổ chức đổi mục đích, thời hạn, cơ chế ngừng xử lý hoặc quyền chủ thể, các bên nhận có thể cần thay đổi tương ứng theo vai trò và nghĩa vụ.
+When purposes, retention, halt mechanisms, or rights change, external recipients may need aligned updates per roles and obligations.
 
-Ví dụ: bên gửi SMS đang giữ tệp xuất từ trước. Một chính sách mới quy định gửi theo lựa chọn hiện hành nhưng vendor vẫn dùng danh sách cũ. **Bản notice mới không chặn được chiến dịch** nếu không có cơ chế cập nhật/đối soát.
+Example: an SMS vendor holds an earlier export file. A new policy requires checking live preferences, yet the vendor still mails the old list. **A new notice will not stop the campaign** without update/reconciliation mechanisms.
 
-### 28.2. Kiểm tra hợp đồng/điều khoản theo bản
+### 28.2. Track Contract/Clause Versions
 
-Có thể phải quản lý:
-- Version của DPA hoặc điều khoản chia sẻ.
-- Điều kiện sử dụng lại, xử lý phụ và nơi dữ liệu được lưu.
-- Retention/deletion và cách chứng minh.
-- Thời hạn/kênh thông báo thay đổi nhà thầu phụ.
-- Trách nhiệm xử lý quyền của cá nhân.
-- Yêu cầu sự cố và thông báo theo chế độ áp dụng.
-- Cơ chế chấm dứt, trả/xóa dữ liệu.
-- Phiên bản cấu hình tương ứng trong dịch vụ.
+Track:
+- DPA or sharing agreement versions.
+- Reuse limits, subprocessors, and storage locations.
+- Retention/deletion and proof methods.
+- Subprocessor change notice timelines/channels.
+- Subject rights support responsibilities.
+- Incident reporting and notification per applicable regimes.
+- Termination, return/deletion mechanics.
+- Matching service configuration versions.
 
-**Đừng chỉ cập nhật hợp đồng mà bỏ hành vi thực tế**, hoặc chỉ thay API mà không kiểm tra quyền nhà cung cấp.
+**Never update contracts without checking runtime**, or change APIs without checking vendor rights.
 
-### 28.3. Thay đổi từ phía vendor cũng là trigger
+### 28.3. Vendor-Side Changes Are Also Triggers
 
-Nếu một SDK hoặc API AI bổ sung mục đích huấn luyện, log dài hơn hoặc subprocessor mới, **hồ sơ chính sách của tổ chức có thể phải đánh giá lại**, kể cả khi tổ chức chưa sửa code của mình.
+If an SDK or AI API adds training uses, longer logs, or new subprocessors, **the organization’s policy records may need reassessment** even if internal code did not change.
 
-## 29. Rollback: khi nào khôi phục được, khi nào không?
+## 29. Rollback: What Can Be Reverted and What Cannot?
 
-### 29.1. Phân biệt rollback tài liệu và rollback xử lý
+### 29.1. Distinguish Document Rollback From Processing Rollback
 
-Một chính sách có thể được thay thế bằng bản đính chính. Nhưng **dữ liệu đã gửi cho bên nhận** hoặc những quyết định đã đưa ra không thể được “undo” chỉ bằng đổi lại một file.
+Policy text can be superseded by a corrective version. Yet **data already sent to recipients** or decisions already executed cannot be “undone” by reverting a file.
 
-Do đó cần phân biệt:
-- **Rollback nội dung:** Đưa lại bản công bố phù hợp hoặc phát hành bản sửa có ID mới.
-- **Rollback cấu hình:** Tắt feature flag, policy code hoặc SDK.
-- **Khắc phục hậu quả:** Xác định dữ liệu đã xử lý, bên nhận, người bị ảnh hưởng, quyền và nghĩa vụ liên quan.
-- **Bằng chứng:** Ghi rõ các mốc và quyết định, không xóa lịch sử phiên bản lỗi.
+Separate:
+- **Content rollback:** restore appropriate text or publish a corrective version with a new ID.
+- **Config rollback:** disable feature flags, policy code, or SDKs.
+- **Consequence remediation:** identify processed data, recipients, affected people, rights, and obligations.
+- **Evidence:** record exact timestamps and decisions without erasing faulty-version history.
 
-### 29.2. Không ghi đè phiên bản cũ để “quay về”
+### 29.2. Never Overwrite an Old Version to “Go Back”
 
-Nếu `v4` có lỗi, không nên sửa nội dung v4 thành nội dung v3 nhưng vẫn gọi là v4. Tốt hơn là tạo **bản điều chỉnh/rollback release có ID riêng** trỏ tới artifact đã biết, kèm thời điểm và phạm vi.
+If `v4` is flawed, never overwrite v4’s content with v3 while still calling it v4. Issue a **corrective/rollback release with its own ID** pointing to a known artifact, with timestamps and scope.
 
-### 29.3. Chính sách khẩn cấp
+### 29.3. Emergency Policy Actions
 
-Đôi khi tổ chức cần **chặn ngay** một hoạt động có rủi ro cao trong khi tài liệu đang chờ phê duyệt. Quy trình có thể cho phép hành động bảo vệ khẩn cấp đã được ủy quyền, rồi bổ sung đánh giá/đính chính đầy đủ. Không dùng lý do “khẩn cấp” để **tự mở rộng xử lý dữ liệu** hoặc bỏ qua các điều kiện bắt buộc.
+Organizations sometimes must **block high-risk processing immediately** while documentation awaits formal approval. Workflows may allow authorized emergency protection followed by full review/correction. Never use “emergency” to **expand data processing** or bypass mandatory conditions.
 
-### 29.4. Kiểm chứng sau rollback
+### 29.4. Post-Rollback Verification
 
-- Feature thực sự đã dừng?
-- SDK có còn gửi dữ liệu hay giữ queue?
-- Dữ liệu đã được chuyển tới vendor nào?
-- Có cần xử lý quyền, thông tin, điều tra hoặc thông báo theo luật?
-- Có chính sách nào khác phụ thuộc bản bị rollback?
-- Có ai đang dùng bản cache hoặc đường dẫn tài liệu cũ?
-- Có bản ghi giải thích điều gì đã xảy ra và biện pháp khắc phục?
+- Did the feature actually stop?
+- Are SDKs still sending data or buffering queues?
+- Which vendors already received data?
+- Are rights actions, notifications, investigations, or statutory notices needed?
+- Do dependent policies rely on the rolled-back version?
+- Are clients serving cached versions or stale links?
+- Does a record explain what happened and remediation steps?
 
-## 30. Policy drift: phát hiện và xử lý sự không khớp
+## 30. Policy Drift: Detecting and Fixing Mismatches
 
-**Policy drift** là sự khác nhau giữa **quy tắc được phê duyệt/công bố** và **hành vi xử lý thực tế**.
+**Policy drift** is the divergence between **approved/published rules** and **actual processing behavior**.
 
-### 30.1. Ví dụ drift thường gặp
+### 30.1. Common Drift Examples
 
-| Cam kết hoặc quy tắc | Hành vi sai lệch | Kiểm tra |
+| Commitment or Rule | Deviating Behavior | Check |
 | --- | --- | --- |
-| “Chỉ gửi sự kiện tổng hợp” | SDK gửi ID mức cá nhân | Traffic và payload test |
-| “Rút đồng ý sẽ ngừng analytics” | Event cũ vẫn đi qua queue | Consumer test và audit |
-| “Giữ dữ liệu theo lịch v5” | Job xóa còn tham số v4 | Runtime config và số liệu dọn dữ liệu |
-| “Giáo viên chỉ xem lớp mình” | API export trả toàn bộ trường | Access/authorization test |
-| “Không dùng ticket để huấn luyện” | Vendor bật training reuse | Cấu hình, hợp đồng, audit vendor |
-| “Chỉ đối tác A nhận” | Subprocessor B được thêm | Danh mục bên nhận và giám sát |
-| “Đã xóa hồ sơ theo quyền” | Warehouse chứa bản sao đang dùng | Data lineage và đối soát |
-| “Chính sách v4.1 đã có hiệu lực” | Một ứng dụng mobile hiển thị v3.8 | Test version theo kênh/vùng |
+| “Send only aggregated events” | SDK transmits individual-level IDs | Traffic and payload tests |
+| “Withdrawing consent stops analytics” | Stale events keep flowing through queues | Consumer tests and audits |
+| “Retain per v5 schedule” | Purge job still runs v4 parameters | Runtime config and purge metrics |
+| “Instructors view only own class” | Export API returns all fields | Access/authorization tests |
+| “Do not use tickets for training” | Vendor enabled training reuse | Vendor configs, contracts, audits |
+| “Share only with Partner A” | Subprocessor B was added | Recipient register and monitoring |
+| “Deleted per subject right” | Warehouse still uses active copy | Data lineage and reconciliation |
+| “Policy v4.1 is effective” | Mobile app displays v3.8 | Version checks across channels/regions |
 
-### 30.2. Phát hiện tự động và kiểm tra con người
+### 30.2. Automated Detection and Human Checks
 
-Có thể:
-- Đối chiếu version runtime với release manifest.
-- Kiểm thử contract của API/SDK và danh sách trường cho phép.
-- Kiểm tra thay đổi schema, URL và endpoint.
-- Chạy test có các trạng thái consent/hạn chế khác nhau.
-- Kiểm tra bản dịch và ngày hiệu lực ở nhiều kênh.
-- Theo dõi phản hồi vendor về thay đổi retention/subprocessor.
-- Kiểm toán mẫu quyết định quan trọng và yêu cầu quyền đã xử lý.
+Combine:
+- Comparing runtime versions against release manifests.
+- Testing API/SDK contracts and field allowlists.
+- Monitoring schema, URL, and endpoint changes.
+- Running tests across varied consent/restriction states.
+- Checking translations and effective dates across channels.
+- Tracking vendor updates on retention/subprocessors.
+- Auditing samples of key decisions and fulfilled rights requests.
 
-Tuy nhiên, công cụ kỹ thuật có thể không tự phân biệt **một mục đích có hợp lý về mặt pháp lý hay tác động tới cá nhân**; cần thẩm định chuyên môn.
+Still, automated tools cannot judge **whether a purpose is legally sound or impacts individuals fairly**; specialist review remains required.
 
-## 31. Kiểm thử phát hành theo ma trận
+## 31. Release Testing Matrix
 
-| Trường hợp | Điều cần thử | Kết quả mong đợi |
+| Case | What to Test | Expected Outcome |
 | --- | --- | --- |
-| Bản nháp chưa duyệt | API/CMS nhận ID draft | Không tự trở thành policy đang hiệu lực |
-| Approved nhưng chưa published/effective | Thử xử lý dựa vào mục đích mới | Không tự cấp quyền trước khi đủ điều kiện |
-| Hai bản chồng hiệu lực cùng scope | Resolver gặp xung đột | Chặn/chuyển xem xét, không tự chọn bản mới nhất |
-| Thiếu bản dịch đã duyệt | Người dùng chọn ngôn ngữ liên quan | Không hiển thị bản sai hoặc ngầm áp bản khác |
-| Consent cũ với mục đích mới | User đã grant bản A | Không tự suy grant cho mục đích B |
-| Rút consent sau khi job lên lịch | Consumer chạy muộn | Dùng trạng thái quyền phù hợp ở điểm thực thi |
-| Hạn chế xử lý còn hiệu lực | Policy release mới | Không tự gỡ hạn chế |
-| API export vượt trường | Quy tắc mới chặn PII thừa | Trả đúng scope/deny |
-| SDK bổ sung trường | Bản nâng cấp có payload mới | Phát hiện/chặn trước gửi nếu chưa duyệt |
-| Warehouse dùng retention cũ | Batch job sau release | Phát hiện sai lệch, không tuyên bố hoàn tất |
-| Mobile offline dùng notice cũ | Client không cập nhật | Có chiến lược đồng bộ/giới hạn xử lý đã duyệt |
-| Vendor chưa xác nhận thay đổi | Điều kiện phụ thuộc chưa hoàn tất | Không mở luồng nhạy cảm phụ thuộc |
-| Khôi phục từ backup | Registry/consent bị lùi phiên bản | Tái đồng bộ trạng thái quyền trước khi xử lý |
-| Rollback config | Tính năng bị tắt | Không gửi thêm dữ liệu; ghi vết và đánh giá dữ liệu cũ |
-| Truy vấn lịch sử | Tìm nội dung ngày trước | Trả đúng artifact và mốc có bằng chứng |
+| Unapproved draft | API/CMS receives draft ID | Never activates as effective policy |
+| Approved but not published/effective | Attempt processing under new purpose | Permission blocked until conditions pass |
+| Two overlapping active scopes | Resolver sees conflict | Block/route to review; never auto-pick latest |
+| Missing approved translation | User selects that locale | Never show wrong text or silently swap versions |
+| Old consent vs. new purpose | User granted version A | Never auto-infer grant for purpose B |
+| Withdraw consent after job queued | Consumer runs later | Enforce fresh rights state at execution point |
+| Active processing restriction | New policy release | Never clear existing restrictions automatically |
+| API export exceeds fields | New rule blocks extra PII | Returns scoped fields or denies |
+| SDK adds new field | Upgrade sends expanded payload | Detected/blocked before transmission if unapproved |
+| Warehouse runs old retention | Batch job post-release | Drift flagged; never declare complete |
+| Mobile offline shows stale notice | Client misses update | Approved sync or processing-cap strategy enforced |
+| Vendor yet to confirm change | Dependency incomplete | Dependent sensitive flows remain off |
+| Restore from backup | Registry/consent rolls back | Re-sync rights state before resuming processing |
+| Config rollback | Feature disabled | Stops new sends; logs and assesses prior data |
+| Historical lookup | Query past-date content | Returns exact artifact and evidenced timestamps |
 
-### 31.1. Test nội dung và hành vi
+### 31.1. Content Tests vs. Behavioral Tests
 
-Một snapshot test trang HTML không chứng minh API đã dừng xử lý. Một unit test policy quyết định “deny” không chứng minh bản sao trong warehouse bị xóa. Cần phối hợp:
-- Review nội dung và bản dịch.
-- Test luồng dữ liệu thật bằng dữ liệu giả.
-- Test quyền truy cập và các trạng thái quyền.
-- Test tích hợp vendor và đồng bộ.
-- Đối soát dữ liệu dẫn xuất.
-- Kiểm chứng lịch hiệu lực, thông báo và evidence.
+An HTML snapshot test does not prove an API stopped processing. A policy unit test returning “deny” does not prove warehouse copies vanished. Coordinate:
+- Content and translation review.
+- Live flow tests with synthetic data.
+- Access and rights-state tests.
+- Vendor integration and sync tests.
+- Reconciliation of derived data.
+- Verification of effective schedules, notices, and evidence.
 
-## 32. Tình huống thực hành 1: Thêm SDK phân tích hành vi
+## 32. Practical Scenario 1: Adding a Behavioral Analytics SDK
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Nền tảng học tập đã có notice `v2.4` mô tả việc hiển thị tiến độ và nhắc học. Nhóm sản phẩm muốn thêm SDK đo tương tác để “cải thiện trải nghiệm”. SDK mặc định gửi **mã thiết bị, trang đã xem và thời gian hoạt động** tới nhà cung cấp.
+The platform has notice `v2.4` describing progress display and study reminders. Product wants an engagement SDK to “improve experience.” By default, the SDK sends **device ID, pages viewed, and session time** to a vendor.
 
-### 32.2. Vì sao đây có thể là thay đổi trọng yếu?
+### 32.2. Why Might This Be a Material Change?
 
-- Bổ sung một **bên nhận/luồng dữ liệu**.
-- Phát sinh **theo dõi hành vi** và khả năng liên kết người dùng.
-- Cần xác định mục đích phân tích có riêng với vận hành cốt lõi không.
-- Có thể cần điều kiện lựa chọn/đồng ý theo luật áp dụng.
-- Có thể có **subprocessor và retention** riêng.
-- Dữ liệu sự kiện đã gửi có thể khó xóa nếu không thiết kế từ đầu.
-- Nếu có trẻ em, mức tác động và điều kiện có thể nghiêm ngặt hơn.
+- Adds a **new recipient/data flow**.
+- Introduces **behavioral tracking** and user linkability.
+- Must determine whether analytics is distinct from core service operations.
+- May trigger choice/consent conditions under applicable law.
+- May introduce separate **subprocessors and retention**.
+- Dispatched events may be hard to erase unless designed upfront.
+- If minors use the app, impacts and rules may be stricter.
 
-### 32.3. Kế hoạch phiên bản
+### 32.3. Versioning Plan
 
-| Thành phần | Hành động |
+| Component | Action |
 | --- | --- |
-| Privacy notice | Đánh giá bổ sung mục đích, loại dữ liệu và bên nhận; tạo artifact mới |
-| Purpose registry | Tạo/điều chỉnh mục đích `OPTIONAL_ANALYTICS` có đánh giá |
-| Consent/lựa chọn | Xem cần cơ chế riêng không; lưu phiên bản wording khi áp dụng |
-| SDK | Chặn khởi tạo ngoài điều kiện, gửi event allowlist |
-| Vendor | Đánh giá hợp đồng, reuse, log, subprocessor và quyền xóa |
-| Retention | Định thời hạn cần thiết cho event/log/vendor |
-| Rights | Bảo đảm xử lý lựa chọn thay đổi và yêu cầu quyền |
-| Release | Chỉ mở feature sau kiểm chứng cấu hình, nội dung và điều kiện |
+| Privacy notice | Assess adding purpose, data types, and recipients; create new artifact |
+| Purpose registry | Create/update assessed `OPTIONAL_ANALYTICS` purpose |
+| Consent/choice | Evaluate need for dedicated control; version wording if applied |
+| SDK | Block init until conditions pass; enforce event allowlist |
+| Vendor | Assess contract, reuse, logs, subprocessors, deletion rights |
+| Retention | Set necessary periods across events/logs/vendor |
+| Rights | Support choice updates and rights requests |
+| Release | Open feature only after verifying configs, wording, and conditions |
 
-### 32.4. Một kịch bản lỗi
+### 32.4. An Error Scenario
 
-CMS báo notice `v3.0` được published ngày 5/12, nhưng app phát hành SDK ngay 4/12. Không nên sửa `published_at` thành 4/12 để che lỗi. Phải **ghi nhận mốc thật**, khoanh dữ liệu bị gửi sớm, đánh giá nghĩa vụ, khắc phục và ngăn lặp lại.
+CMS shows notice `v3.0` published Dec 5, while the app shipped the SDK on Dec 4. Never edit `published_at` to Dec 4 to hide the mistake. **Record true timestamps**, isolate early transmissions, evaluate obligations, remediate, and prevent recurrence.
 
-**Bài học:** Quản lý phiên bản là quản lý **thời gian và phạm vi thực thi**, không chỉ lịch sử câu chữ.
+**Lesson:** Version management governs **timing and scope of enforcement**, not just wording history.
 
-## 33. Tình huống thực hành 2: Dùng dữ liệu hỗ trợ để huấn luyện AI
+## 33. Practical Scenario 2: Using Support Data to Train AI
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Tổ chức đang lưu ticket để giải quyết yêu cầu của học viên. Bản notice hiện tại mô tả mục đích hỗ trợ. Một nhóm muốn gửi ticket cũ cho API AI bên ngoài để **huấn luyện mô hình tóm tắt và phân loại khiếu nại**.
+The organization stores support tickets to resolve learner issues. The current notice describes support purposes. A team wants to send old tickets to an external AI API to **train a summarization and complaint-triage model**.
 
-### 33.2. Những câu hỏi trước khi sửa notice
+### 33.2. Questions Before Editing the Notice
 
-1. Đây là **mục đích mới** hay được đánh giá tương thích theo điều kiện nào?
-2. Ticket có dữ liệu của **trẻ em, người thứ ba, sức khỏe hoặc hoàn cảnh gia đình** không?
-3. Có cần **toàn bộ văn bản** hay chỉ dữ liệu đã được giảm đáng kể?
-4. Đầu ra mô hình, embedding và log có liên quan cá nhân không?
-5. Vendor có dùng dữ liệu cho **mô hình chung/khách hàng khác** không?
-6. Điều kiện xử lý/đồng ý nếu áp dụng có được đáp ứng không?
-7. Quyền truy cập, xóa, hạn chế và phản đối có thể thực hiện với dữ liệu cũ và bên ngoài không?
-8. Cần PIA/DPIA hoặc đánh giá rủi ro nào?
-9. Bản notice mới có đủ thông tin và có cần thông báo/lựa chọn trước khi xử lý không?
-10. Điều kiện nào buộc không triển khai hoặc chọn phương án nội bộ?
+1. Is this a **new purpose** or assessed compatible under specific conditions?
+2. Do tickets contain **children’s, third-party, health, or family-context** data?
+3. Is **full raw text** needed or heavily minimized data?
+4. Do model outputs, embeddings, and logs relate to individuals?
+5. Does the vendor use data for **shared models/other customers**?
+6. Are processing/consent conditions met if applicable?
+7. Can access, deletion, restriction, and objection apply to historical and external data?
+8. Is a PIA/DPIA or risk assessment required?
+9. Does the new notice inform adequately, and is prior notice/choice needed?
+10. Which conditions require rejecting or using an internal alternative?
 
-### 33.3. Cách phát hành có kiểm soát
+### 33.3. Controlled Release Approach
 
-Không dùng quy trình “update đoạn AI trong notice → send all historical tickets”. Thay vào đó:
-- Đánh giá mục đích và giảm dữ liệu.
-- Quản lý release package cho notice, purpose registry, API AI, vendor và retention.
-- Kiểm chứng lựa chọn/quyền và điều kiện cho dữ liệu lịch sử.
-- Test với dữ liệu giả.
-- Chỉ bật xử lý đủ phạm vi được phê duyệt.
-- Lưu kết luận và bằng chứng thực thi.
+Reject the workflow “update AI paragraph in notice → send all historical tickets.” Instead:
+- Assess purpose and minimize data.
+- Coordinate release package across notice, purpose registry, AI API, vendor, and retention.
+- Verify choices/rights and conditions for historical records.
+- Test with mock data.
+- Enable only within approved scope.
+- Store conclusions and execution evidence.
 
-**Bài học:** Thay đổi version **không tự mở quyền hồi tố** để huấn luyện từ dữ liệu đã thu cho mục đích khác.
+**Lesson:** Bumping a version **never grants retroactive permission** to train on data collected for another purpose.
 
-## 34. Tình huống thực hành 3: Rút ngắn lịch lưu dữ liệu
+## 34. Practical Scenario 3: Shortening Data Retention
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Một tổ chức nhận thấy bản ghi tương tác dùng cho báo cáo chỉ cần một thời hạn ngắn hơn. Nhóm privacy duyệt bản retention `v5`. Tuy nhiên, warehouse, job export và một đối tác phân tích vẫn dùng lịch cũ.
+An organization realizes interaction logs for reporting need a shorter retention period. Privacy approves retention `v5`. However, the warehouse, export jobs, and an analytics partner still apply the old schedule.
 
-### 34.2. Cần quản lý nhiều bản đồng thời
+### 34.2. Managing Multiple Concurrent Versions
 
-- Retention policy `v5` đã được duyệt.
-- Job xóa trên database đã chuyển cấu hình.
-- Pipeline warehouse chưa đổi.
-- Vendor chưa xác nhận cách xóa lịch sử.
-- Backup tồn tại theo cơ chế khác.
-- Trang notice có mô tả thời hạn cần được đánh giá và cập nhật khi áp dụng.
+- Retention policy `v5` approved.
+- Database purge job updated.
+- Warehouse pipeline unchanged.
+- Vendor has not confirmed historical deletion.
+- Backups operate on another lifecycle.
+- Notice descriptions of retention require evaluation and updates where applicable.
 
-**Không ghi release “đã hoàn thành”** chỉ vì job ở database chính chạy thành công.
+**Never mark the release “complete”** solely because the primary DB job succeeded.
 
-### 34.3. Quy trình xử lý
+### 34.3. Handling Process
 
-1. Khoanh loại dữ liệu và nguồn/bản sao.
-2. Xác định mục đích/điều kiện giữ và ngoại lệ thực sự áp dụng.
-3. Tạo migration cho dữ liệu cũ theo phạm vi.
-4. Cập nhật job và policy ở từng đích.
-5. Kiểm thử dữ liệu giả, đo số lượng tác động và các trường hợp lỗi.
-6. Theo dõi ACK hoặc bằng chứng đối soát vendor.
-7. Kiểm tra restore không hồi sinh dữ liệu ngoài điều kiện.
-8. Phản hồi quyền chủ thể và mô tả công khai chính xác nếu liên quan.
+1. Scope data categories and sources/copies.
+2. Confirm retention purposes/conditions and truly applicable exceptions.
+3. Plan migration for in-scope historical records.
+4. Update jobs and policies at every target.
+5. Test on synthetic data, measure affected counts, and test failure modes.
+6. Track vendor ACKs or reconciliation evidence.
+7. Verify restores do not resurrect out-of-condition data.
+8. Align subject rights responses and public descriptions if relevant.
 
-**Bài học:** Chính sách lưu giữ có phiên bản mới chỉ có ý nghĩa khi **vòng đời dữ liệu cũng thay đổi đúng**.
+**Lesson:** A new retention policy version matters only when the **actual data lifecycle changes accordingly**.
 
-## 35. Tình huống thực hành 4: Hai ngôn ngữ, hai phiên bản khác nhau
+## 35. Practical Scenario 4: Two Languages, Two Divergent Versions
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Một ứng dụng cung cấp privacy notice bằng tiếng Việt và tiếng Anh. Bản tiếng Anh `v4.0` đã cập nhật về nhà cung cấp phân tích mới; bản tiếng Việt `v3.6` chưa được sửa. Người dùng Việt Nam vẫn nhìn thấy bản v3.6, nhưng backend đã gửi dữ liệu theo tích hợp mới.
+An app offers notices in Vietnamese and English. English `v4.0` added a new analytics vendor; Vietnamese `v3.6` was left unedited. Vietnamese users still see v3.6 while the backend already streams data to the new integration.
 
-### 35.2. Những vấn đề cần xem
+### 35.2. Issues to Examine
 
-- Phạm vi người dùng bị ảnh hưởng và **ngôn ngữ thông tin phù hợp**.
-- Mục đích và bên nhận mới có đủ điều kiện xử lý không.
-- Các bản ngôn ngữ cần được review/đồng bộ logic thế nào.
-- CMS, app mobile, trang web và email đang hiển thị bản nào.
-- Bằng chứng thực tế về công bố, thông tin và lựa chọn khi áp dụng.
-- Có cần ngừng luồng, khắc phục hoặc đánh giá xử lý đã xảy ra không.
+- Affected user cohort and **appropriate language of disclosure**.
+- Whether new purpose and recipient meet processing conditions.
+- How language artifacts must be reviewed and logically synchronized.
+- Which versions CMS, mobile apps, web, and emails actually render.
+- Actual evidence of publication, disclosure, and choices where applicable.
+- Whether to pause flows, remediate, or assess past processing.
 
-### 35.3. Quy tắc phát hành
+### 35.3. Release Rule
 
-Nếu một thay đổi trọng yếu đòi bản tiếng Việt được cung cấp phù hợp cho người dùng trong phạm vi, **không bật tích hợp chỉ vì bản tiếng Anh đã sẵn**. Cần release gate bảo đảm các artifact cần thiết đã được duyệt và công bố trước mốc vận hành được xác lập.
+If a material change requires Vietnamese disclosures to reach users in scope appropriately, **do not turn on the integration merely because English is ready**. Release gates must verify all required locale artifacts are approved and published prior to activation.
 
-**Bài học:** Quản lý version đa ngôn ngữ không phải sao chép nhãn `4.0`; phải kiểm tra **nội dung, phạm vi và thời điểm người dùng thực sự có thể tiếp cận**.
+**Lesson:** Multilingual versioning is not copy-pasting the tag `4.0`; verify **meaning, scope, and actual user accessibility**.
 
-## 36. Tình huống thực hành 5: Chính sách mới và quyền hạn chế cũ
+## 36. Practical Scenario 5: New Policy vs. Prior Processing Restriction
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-Học viên A tranh chấp điểm bài số 5 và đã có một yêu cầu hạn chế xử lý được đánh giá và áp dụng đối với việc dùng điểm đó cho quyết định học bổng. Một đợt triển khai policy mới đưa ra mô hình xét học bổng cải tiến, có endpoint và data mart mới.
+Learner A disputes Lesson 5’s grade and has an active restriction applied against using that grade for scholarship decisions. A new policy release introduces an upgraded scholarship model with new endpoints and a new data mart.
 
-### 36.2. Nguy cơ khi thay version
+### 36.2. Version-Change Risk
 
-- Restriction registry vẫn có hạn chế.
-- Endpoint mới chỉ kiểm tra version access policy mà không kiểm tra restriction registry.
-- Data mart dùng bản sao điểm từ trước yêu cầu.
-- Pipeline tự động tái tính và quyết định học bổng.
+- Restriction registry still holds the restriction.
+- New endpoint checks only access policy version, ignoring the restriction registry.
+- Data mart pulls an older grade snapshot predating the request.
+- Pipeline automatically recomputes and decides scholarships.
 
-**Lỗi:** Thay đổi phiên bản phần mềm vô tình bỏ qua **trạng thái quyền cá nhân còn hiệu lực**.
+**Failure:** Software version rollout bypassed an **active individual rights state**.
 
-### 36.3. Biện pháp
+### 36.3. Safeguards
 
-- Trong release checklist, xác định các trạng thái quyền phải được bảo toàn.
-- Test dữ liệu có hạn chế/chỉnh sửa/consent đã rút.
-- Dùng data lineage để truy vết điểm nguồn và đầu ra.
-- Không cho quy tắc mới tự xóa/mặc định hóa các hạn chế cũ.
-- Có người chịu trách nhiệm đánh giá điều kiện gỡ hạn chế theo luật áp dụng.
-- Đối soát trước khi cho quyết định mới chạy trên dữ liệu nhạy cảm.
+- List preserved rights states in release checklists.
+- Test records carrying restrictions/rectifications/withdrawn consent.
+- Use data lineage to trace source grades and outputs.
+- Prevent new rules from erasing/resetting prior restrictions.
+- Assign an owner to evaluate lifting restrictions only under applicable law.
+- Reconcile before running new decisions on sensitive data.
 
-**Bài học:** Phiên bản policy là một chiều của điều kiện xử lý; **quyền cá nhân là trạng thái độc lập phải được tôn trọng xuyên release**.
+**Lesson:** Policy version is one dimension of processing conditions; **individual rights are independent states respected across releases**.
 
-## 37. Checklist quản trị phiên bản chính sách
+## 37. Policy Version Management Checklist
 
-- [ ] Mỗi policy có **ID, owner, loại, phạm vi và nguồn sự thật**.
-- [ ] Tách thông báo công khai, nội dung consent, policy nội bộ, purpose, access, retention và vendor.
-- [ ] Lưu **artifact bất biến** cho từng bản đã được duyệt/công bố; không ghi đè lịch sử.
-- [ ] Có diff mô tả thay đổi **hành vi xử lý**, không chỉ thay câu chữ.
-- [ ] Có đánh giá mức độ ảnh hưởng và điều kiện pháp lý theo phạm vi thực tế.
-- [ ] Mục đích mới được thẩm định trước khi cho phép xử lý.
-- [ ] Đã xác định cần **thông báo, lựa chọn hoặc đồng ý mới** hay không, theo điều kiện áp dụng.
-- [ ] Tài liệu dịch được review, đúng nghĩa và đúng phạm vi người dùng.
-- [ ] Tách `approved_at`, `published_at`, `effective_from`, `deployed_at` và `verified_at`.
-- [ ] Không tự coi bản mới nhất là bản đang hiệu lực ở mọi nơi.
-- [ ] Có cách xác định phiên bản theo khu vực, pháp nhân, sản phẩm, ngôn ngữ và nhóm chủ thể.
-- [ ] Có mapping từ release package sang phiên bản consent/purpose/retention/vendor/access.
-- [ ] Policy-as-code được kiểm soát tại PEP và không tin trường mục đích do client khai.
-- [ ] Không tự cho phép dùng dữ liệu lịch sử cho mục đích mới.
-- [ ] Consent cũ không tự chuyển thành consent cho mục đích khác.
-- [ ] Hạn chế/xóa/chỉnh sửa và lựa chọn hiện hành được bảo toàn xuyên migration.
-- [ ] API, SDK, warehouse, AI và retention job được kiểm chứng với dữ liệu giả.
-- [ ] Có đối soát bên nhận và subprocessor khi phạm vi chia sẻ thay đổi.
-- [ ] Kiểm tra bản sao, backup, restore và feature store khi đổi retention/mục đích.
-- [ ] Không tuyên bố đã thông báo/được đồng ý dựa trên một log không đủ chứng minh.
-- [ ] Audit trail phân biệt đề xuất, duyệt, công bố, triển khai và hiệu lực thực tế.
-- [ ] Có cơ chế rollback và xử lý hậu quả, không viết lại lịch sử phiên bản lỗi.
-- [ ] Có người có thẩm quyền quyết định rủi ro và DPO được tham vấn khi phù hợp.
-- [ ] Cần PIA/DPIA hoặc đánh giá tương đương theo tiêu chí áp dụng đã được sàng lọc.
-- [ ] Có lịch rà soát và trigger khi luật, vendor, SDK, AI hoặc hoạt động dữ liệu thay đổi.
-- [ ] Khi chưa đủ điều kiện, các luồng nhạy cảm vẫn ở trạng thái an toàn thay vì mở quyền.
-- [ ] Có bằng chứng **runtime thực thi đúng bản được áp dụng**, không chỉ cùng số version.
-- [ ] Hồ sơ lịch sử có retention, bảo mật và giới hạn truy cập phù hợp.
-- [ ] Người dùng có thể tiếp cận thông tin rõ ràng về bản hiện hành và kênh thực hiện quyền.
-
-## 38. Những hiểu nhầm thường gặp
-
-**“Quản lý phiên bản chính sách là đổi ngày ở chân trang.”** Không đúng. Cần quản lý nội dung, hiệu lực, phạm vi, phê duyệt, công bố, thực thi và lịch sử.
-
-**“Cứ viết thêm mục đích vào privacy notice là được sử dụng dữ liệu cũ.”** Không đúng. Cần đánh giá mục đích, điều kiện áp dụng và những ràng buộc đối với dữ liệu đã thu.
-
-**“V3 luôn có hiệu lực hơn V2.”** Không nhất thiết. Version số lớn hơn có thể còn draft, chỉ áp dụng tại khu vực khác hoặc chưa đến mốc hiệu lực.
-
-**“Đã phê duyệt nghĩa là đã thông báo.”** Không đúng. Phê duyệt nội bộ và việc cá nhân được cung cấp thông tin là các sự kiện khác.
-
-**“Đã gửi email thì có thể xem là người dùng đồng ý.”** Không đúng. Thông báo và consent là hai loại sự kiện có nội dung và điều kiện khác nhau.
-
-**“Mọi thay đổi chính sách đều bắt buộc thu lại đồng ý.”** Không có kết luận chung như vậy. Phải đánh giá bản chất thay đổi và căn cứ xử lý.
-
-**“Đổi số phiên bản consent tự làm thay đổi trạng thái đồng ý.”** Không đúng. Lựa chọn thực tế và phạm vi của nó phải được quản lý độc lập.
-
-**“Đã dùng Git thì đủ tuân thủ.”** Không đủ. Git không tự chứng minh công bố, lựa chọn, runtime và nghĩa vụ pháp lý.
-
-**“Bản tiếng Anh cập nhật rồi thì người dùng đọc tiếng Việt đã được thông tin.”** Không tự động. Cần bảo đảm thông tin phù hợp và phạm vi ngôn ngữ thực tế.
-
-**“Sửa chữ nhỏ không thể là thay đổi trọng yếu.”** Không đúng. Một cụm từ ngắn có thể thay toàn bộ mục đích hoặc bên nhận.
-
-**“Rollback code sẽ thu hồi dữ liệu đã gửi.”** Không đúng. Dữ liệu đã chuyển/đầu ra đã tạo có thể cần xử lý hậu quả riêng.
-
-**“Một job được tạo trước ngày hiệu lực có thể bỏ qua quyền mới mãi mãi.”** Không đúng. Cần xét trạng thái quyền khi thao tác thực sự chạy và quy định áp dụng.
-
-**“Đổi retention policy là dữ liệu cũ tự xóa.”** Không đúng. Cần migration, job, backup và đối soát.
-
-**“Mọi hệ thống hiển thị cùng version thì hành vi chắc chắn giống nhau.”** Không đúng. Cấu hình, cache, dữ liệu và đường phụ có thể gây drift.
-
-**“Tất cả chính sách phải có cùng số version.”** Không cần thiết. Nên quản lý quan hệ phụ thuộc và release package.
-
-**“Bản cũ không còn hiệu lực thì nên xóa khỏi kho.”** Không mặc định. Có thể cần tái dựng lời cam kết và quyết định tại thời điểm lịch sử, trong phạm vi lưu bằng chứng hợp lệ.
-
-**“Cờ `published=true` chứng minh người dùng đã đọc.”** Không đúng. Cần phân biệt chứng cứ công bố, gửi, xem, xác nhận và consent.
-
-**“Policy-as-code thay được đội privacy/pháp chế.”** Không đúng. Mã chỉ thực thi ràng buộc đã được xác định; việc đánh giá điều kiện pháp luật vẫn cần chuyên môn và trách nhiệm.
-
-**“DPO đã xem chính sách thì công ty hết trách nhiệm.”** Không đúng. Chức năng DPO không thay nghĩa vụ của tổ chức và người quyết định.
-
-**“Có thể ghi đè ngày hiệu lực quá khứ để sửa hồ sơ.”** Không nên. Phải ghi nhận sự kiện và đính chính với lịch sử trung thực.
-
-## 39. Câu hỏi tự kiểm tra
-
-1. Phân biệt privacy notice, nội dung consent, access policy và retention schedule. Vì sao không nên coi chúng là một file?
-2. Một bản `v4` đã được duyệt nhưng chưa có hiệu lực. Bản nào nên áp dụng cho hoạt động hôm nay?
-3. Vì sao **số version** không đủ để suy ra một hoạt động có hợp pháp hoặc đã được thông báo?
-4. Nêu các mốc cần tách giữa phê duyệt, công bố, hiệu lực, triển khai và kiểm chứng.
-5. Tại sao cập nhật notice không tự làm dữ liệu đã thu cho mục đích A được dùng cho mục đích B?
-6. Mỗi change request nên chứa những thông tin nào để đánh giá tác động?
-7. Một câu sửa ngắn có thể là thay đổi trọng yếu không? Nêu ví dụ.
-8. Privacy notice có hai ngôn ngữ nhưng bản dịch chưa cập nhật. Rủi ro vận hành là gì?
-9. `consent=true` có đủ để chứng minh người dùng đã đồng ý cho mục đích phân tích mới không?
-10. Khi thay đổi lời đề nghị đồng ý, dựa vào điều gì để quyết định có cần yêu cầu lựa chọn mới?
-11. Policy registry cần lưu gì để tái dựng bản hiệu lực vào một ngày trong quá khứ?
-12. Vì sao phải phân biệt `notified_at` và `consent_action_at`?
-13. Nếu API cho phép mục đích mới nhưng SDK chưa được kiểm tra, đã nên công bố release “verified” chưa?
-14. Một bản mới giảm thời hạn retention. Những nơi nào phải được kiểm tra ngoài database nguồn?
-15. Nếu một vendor chưa xác nhận dừng xử lý sau khi rút lựa chọn, có thể xem yêu cầu đã hoàn tất không?
-16. “Policy drift” là gì? Hãy nêu ví dụ liên quan SDK hoặc job xóa.
-17. Một job batch được lên lịch trước ngày effective nhưng chạy sau đó. Cần lưu ý gì?
-18. Khi rollback, tại sao không được đơn giản thay nội dung v4 bằng v3 mà giữ nhãn v4?
-19. Một người dùng yêu cầu lý do dữ liệu tháng 9 được xử lý tháng 11. Cần dữ liệu lịch sử nào?
-20. Một hạn chế xử lý đang còn hiệu lực; vì sao policy mới không được tự gỡ nó?
-21. Những ai cần được tham gia thay đổi mục đích mới, vendor mới hoặc AI?
-22. Git cung cấp những lợi ích gì và còn thiếu bằng chứng gì?
-23. Vì sao việc hiệu lực có thể cần hai trục thời gian valid và transaction?
-24. Một bản policy nhận được trạng thái `approved`; có nên cho production dùng ngay không?
-25. Nêu các loại kiểm thử tối thiểu để chứng minh bản chính sách mới thực sự được thực thi đúng.
-
-**Gợi ý trả lời:**
-
-1. Notice giải thích cho cá nhân; consent ghi lời mời/lựa chọn; access giới hạn thao tác; retention quy định giữ/xóa. Chúng có vòng đời và bằng chứng khác.
-2. Bản được xác định đang hiệu lực cho **đúng scope và thời điểm**, không mặc định v4.
-3. Version là ID quản trị; chưa chứng minh đủ căn cứ, điều kiện, việc công bố hoặc hành vi thực tế.
-4. `approved_at`, `published_at`, `effective_from`, `deployed_at`, `verified_at`; thêm mốc thông báo/lựa chọn khi cần.
-5. Mục đích mới có điều kiện và quyền riêng; văn bản không hợp thức hóa xử lý không đủ điều kiện.
-6. Before/after, mục đích, dữ liệu, người bị ảnh hưởng, bên nhận, điều kiện pháp lý, rủi ro, hệ thống, retention, owner và bằng chứng.
-7. Có. Một câu mở thêm “dữ liệu học tập được dùng quảng cáo” có thể thay đổi lớn.
-8. Người dùng không nhận được thông tin phù hợp, runtime xử lý khác lời công bố; có thể phải ngừng luồng và khắc phục.
-9. Không; cần phạm vi mục đích, wording, thời điểm và bằng chứng hành động theo điều kiện pháp luật.
-10. Bản chất mục đích, sự thay đổi phạm vi và điều kiện đồng ý áp dụng; không chỉ major/minor.
-11. ID, version, artifact nguyên vẹn, scope, thời điểm, trạng thái, bản trước và lịch sử công bố/hiệu lực.
-12. Gửi thông báo không tự chứng minh sự đồng ý; hai sự kiện khác bản chất.
-13. Chưa; cần kiểm chứng các thành phần và điều kiện liên quan trước khi nói đã thực thi.
-14. Cache, warehouse, export, log, backup, vendor, subprocessor và dữ liệu dẫn xuất khi có.
-15. Không nên tự coi đã hoàn tất trong phạm vi cần đối soát; phải xử lý lỗi/ngoại lệ theo điều kiện liên quan.
-16. Văn bản/quy tắc không khớp hành vi; ví dụ SDK vẫn gửi ID khi notice nói chỉ thống kê tổng hợp.
-17. Kiểm tra mốc hiệu lực, trạng thái quyền và policy ở điểm thực thi thay vì chỉ lúc lên lịch.
-18. Phá lịch sử và bằng chứng; cần bản điều chỉnh/rollback riêng có ID và thời điểm rõ.
-19. Notice, purpose, consent/lựa chọn, access/runtime, vendor/luồng và đánh giá tại cả hai thời điểm.
-20. Quyền của cá nhân có trạng thái độc lập; chỉ gỡ theo điều kiện áp dụng.
-21. Product, privacy/legal, DPO khi phù hợp, engineering, security, data governance, vendor và người phê duyệt.
-22. Git có diff/review/history; chưa tự chứng minh thông báo, consent, hiệu lực hoặc runtime.
-23. Để phân biệt khi quy tắc được xem là áp dụng với khi hệ thống ghi nhận nó, tránh viết lại lịch sử.
-24. Không mặc định; cần công bố, mốc hiệu lực, kiểm tra phụ thuộc và các điều kiện khác.
-25. Nội dung/bản dịch, phạm vi/thời gian, consent/rights, API/SDK/ETL/AI, vendor, retention, rollback và audit.
-
-## 40. Ghi nhớ
-
-- **Quản lý phiên bản chính sách là quản trị sự thay đổi của hoạt động xử lý**, không phải chỉ sửa câu chữ và số version.
-- **Mỗi loại policy có phạm vi riêng**: thông báo công khai, lời mời consent, mục đích, truy cập, retention, vendor và quy trình quyền. Cần liên kết bằng release package và hồ sơ thay đổi.
-- **Ngày phê duyệt, công bố, hiệu lực, triển khai và kiểm chứng không đồng nhất**. Chính sách mới nhất chưa chắc là bản áp dụng cho một cá nhân ở thời điểm cụ thể.
-- **Bản lịch sử phải có thể tái dựng** mà không ghi đè nội dung, đồng thời vẫn bảo vệ và giới hạn thời hạn lưu bằng chứng.
-- **Thay notice không tự tạo căn cứ, consent hoặc quyền dùng dữ liệu cũ cho mục đích mới**; phải đánh giá điều kiện pháp lý và tác động thực tế.
-- **Privacy by Design đòi đồng bộ văn bản với hệ thống**: API, SDK, data pipeline, AI, bên nhận, retention, backup và cơ chế thực hiện quyền.
-- **Công bố không bằng thông báo; thông báo không bằng đồng ý; deploy không bằng kiểm chứng.** Cần bằng chứng phù hợp cho từng sự kiện.
-- **Rollback không làm mất dữ liệu đã chuyển**, vì vậy phải có khả năng ngừng luồng, điều tra, khắc phục và ghi vết trung thực.
-- **Policy drift là tín hiệu phải hành động**, không chỉ là chênh lệch tài liệu; cần owner, test, monitoring và giải trình.
-
-Câu hỏi tổng kết: **“Nếu ngày mai một người hỏi chính sách nào đã áp dụng cho dữ liệu của họ tại một thời điểm trong quá khứ, chúng ta có truy xuất được bản nội dung chính xác, căn cứ và phạm vi, bằng chứng thông báo/lựa chọn nếu cần, các hệ thống đã thực thi, cùng người chịu trách nhiệm về thay đổi hay không?”**
+- [ ] Each policy has an **ID, owner, type, scope, and source of truth**.
+- [ ] Public notices, consent wording, internal policies, purposes, access, retention, and vendors are separated.
+- [ ] **Immutable artifacts** stored per approved/published version; history never overwritten.
+- [ ] Diffs explain **processing behavior** changes, not just wording edits.
+- [ ] Impact severity and legal conditions assessed for actual scope.
+- [ ] New purposes vetted before enabling processing.
+- [ ] Evaluated whether **new notice, choice, or consent** is needed under applicable conditions.
+- [ ] Translations reviewed for accurate meaning and user scope.
+- [ ] `approved_at`, `published_at`, `effective_from`, `deployed_at`, and `verified_at` tracked separately.
+- [ ] Latest version never assumed automatically active everywhere.
+- [ ] Version resolution handles region, legal entity, product, language, and subject group.
+- [ ] Release packages map to consent/purpose/retention/vendor/access versions.
+- [ ] Policy-as-code enforced at PEP without trusting client-supplied purpose fields.
+- [ ] Historical data never automatically opened to new purposes.
+- [ ] Prior consent never automatically stretched to new purposes.
+- [ ] Restrictions/deletions/rectifications and active choices preserved across migrations.
+- [ ] APIs, SDKs, warehouses, AI, and retention jobs verified with mock data.
+- [ ] Recipients and subprocessors reconciled when sharing scope changes.
+- [ ] Copies, backups, restores, and feature stores checked on retention/purpose updates.
+- [ ] Notification/consent never claimed from insufficient logs.
+- [ ] Audit trail distinguishes draft, approval, publication, deployment, and live effect.
+- [ ] Rollback and consequence-remediation procedures exist without rewriting flawed history.
+- [ ] Authorized risk decision-maker assigned and DPO consulted where appropriate.
+- [ ] Screened for PIA/DPIA or equivalent assessments per applicable criteria.
+- [ ] Review schedules and triggers exist for changes in law, vendors, SDKs, AI, or data flows.
+- [ ] Sensitive flows remain in safe state when conditions are incomplete.
+- [ ] Evidence proves **runtime enforces the applicable version**, not just matching version numbers.
+- [ ] Historical records have appropriate retention, security, and access limits.
+- [ ] Users have clear access to active version info and rights channels.
+
+## 38. Common Misconceptions
+
+**“Policy versioning just means updating the footer date.”** False. Content, effective dates, scope, approvals, publication, enforcement, and history all require management.
+
+**“Adding a purpose to the privacy notice lets us use historical data.”** False. Must assess purpose, applicable conditions, and constraints on prior data.
+
+**“V3 always supersedes V2.”** Not necessarily. Higher numbers may be drafts, scoped to another region, or not yet effective.
+
+**“Approved means users have been notified.”** False. Internal approval and informing individuals are separate events.
+
+**“Sending an email counts as user consent.”** False. Notification and consent differ in substance and legal conditions.
+
+**“Every policy update requires re-collecting consent.”** No universal rule exists. Weigh change substance and processing basis.
+
+**“Updating the consent version number changes consent state.”** False. Actual choices and scopes must be managed independently.
+
+**“Using Git means compliance is covered.”** Insufficient. Git does not prove publication, choices, runtime behavior, or legal duties.
+
+**“English is updated, so Vietnamese users are informed.”** Not automatic. Ensure proper disclosures across active user languages.
+
+**“Small wording edits cannot be material.”** False. A brief phrase can alter entire purposes or recipients.
+
+**“Rolling back code recalls transferred data.”** False. Transferred data or generated outputs require separate remediation.
+
+**“Jobs queued before the effective date can ignore new rights forever.”** False. Check live rights state at execution time and applicable rules.
+
+**“Changing retention policy auto-deletes old data.”** False. Requires migrations, jobs, backups, and reconciliation.
+
+**“All systems showing the same version behave identically.”** False. Configs, caches, data, and side paths cause drift.
+
+**“All policies must share the exact same version number.”** Unnecessary. Manage dependencies and release packages instead.
+
+**“Retired versions should be deleted from storage.”** Not by default. Historical reconstruction may be needed within valid evidence retention.
+
+**“`published=true` proves users read it.”** False. Distinguish publication, delivery, viewing, acknowledgment, and consent evidence.
+
+**“Policy-as-code replaces privacy/legal teams.”** False. Code enforces defined rules; legal conditions require expert assessment and accountability.
+
+**“DPO reviewed the policy, so the company has no remaining responsibility.”** False. DPO functions do not replace organizational and decision-maker duties.
+
+**“We can overwrite past effective dates to fix records.”** Never. Log discovery and corrective events with an honest timeline.
+
+## 39. Self-Check Questions
+
+1. Distinguish privacy notice, consent text, access policy, and retention schedule. Why should they not be one file?
+2. Version `v4` is approved but not yet effective. Which version governs today’s activity?
+3. Why is a **version number** insufficient to prove an activity is lawful or notified?
+4. List the milestones to separate across approval, publication, effectiveness, deployment, and verification.
+5. Why does updating a notice not automatically permit reusing Purpose A data for Purpose B?
+6. What information should a change request capture for impact assessment?
+7. Can a short sentence edit be a material change? Give an example.
+8. A privacy notice has two languages, yet one translation lags. What operational risks arise?
+9. Is `consent=true` enough to prove a user agreed to a new analytics purpose?
+10. When consent wording changes, what determines whether fresh choice collection is needed?
+11. What must a policy registry retain to reconstruct the active version on a past date?
+12. Why separate `notified_at` from `consent_action_at`?
+13. If an API allows a new purpose while the SDK remains unchecked, should the release be marked “verified”?
+14. A new version shortens retention. Which locations beyond the source DB must be checked?
+15. If a vendor has not confirmed halting processing after withdrawal, can the request be marked complete?
+16. What is “policy drift”? Give an example involving an SDK or deletion job.
+17. A batch job was scheduled before the effective date and runs afterward. What must be checked?
+18. On rollback, why not simply overwrite v4 content with v3 while keeping the v4 label?
+19. A user asks why September data was processed in November. Which historical artifacts are needed?
+20. A processing restriction is active; why must a new policy never auto-clear it?
+21. Who must participate when changing purposes, adding vendors, or introducing AI?
+22. What benefits does Git provide, and what evidence does it lack?
+23. Why might effectiveness tracking need both valid and transaction time axes?
+24. A policy enters `approved` status; should production adopt it immediately?
+25. List minimum test types to prove a new policy version actually executes properly.
+
+**Answer Hints:**
+
+1. Notice informs individuals; consent records prompts/choices; access restricts operations; retention governs keeping/deleting. Each has a separate lifecycle and evidence.
+2. Whichever version is active for **that exact scope and timestamp**, not v4 by default.
+3. Version is a governance ID; it proves neither basis, conditions, disclosure, nor runtime behavior.
+4. `approved_at`, `published_at`, `effective_from`, `deployed_at`, `verified_at`; plus notification/choice timestamps when needed.
+5. New purposes carry separate conditions and rights; text does not legitimize ungrounded processing.
+6. Before/after, purpose, data, affected subjects, recipients, legal conditions, risks, systems, retention, owner, and evidence.
+7. Yes. Adding “learning data may be used for ads” changes scope significantly.
+8. Users lack appropriate disclosures, runtime diverges from public claims; flows may require halting and remediation.
+9. No; needs purpose scope, wording, timestamp, and action evidence per legal conditions.
+10. Substance of purpose, scope shift, and applicable consent conditions; not just major/minor tags.
+11. ID, version, intact artifact, scope, timestamps, status, prior link, and publication/effective history.
+12. Sending notice does not prove consent; two distinct event types.
+13. Not yet; verify all linked components and conditions before claiming verified.
+14. Caches, warehouses, exports, logs, backups, vendors, subprocessors, and derived data where present.
+15. Never assume completion within reconciliation scope; handle errors/exceptions per conditions.
+16. Text/rules mismatching behavior; e.g., SDK sending IDs while notice claims aggregates only.
+17. Check effective dates, rights state, and policy at execution time rather than only at enqueue time.
+18. Breaks history and evidence; issue a separate corrective/rollback version with clear ID and timestamp.
+19. Notices, purposes, consent/choices, access/runtime configs, vendor flows, and assessments at both dates.
+20. Subject rights hold independent state; lift only per applicable conditions.
+21. Product, privacy/legal, DPO where appropriate, engineering, security, data governance, vendor ops, and approvers.
+22. Git gives diffs/reviews/history; does not prove notice, consent, effectiveness, or runtime enforcement.
+23. To separate when rules applied from when systems recorded them without rewriting history.
+24. Not automatically; requires publication, effective milestone, dependency checks, and other conditions.
+25. Content/translations, scope/time, consent/rights, API/SDK/ETL/AI, vendors, retention, rollback, and audits.
+
+## 40. Takeaways
+
+- **Policy version management governs processing changes**, not merely wording tweaks and version numbers.
+- **Each policy type has its own scope**: public notices, consent prompts, purposes, access, retention, vendors, and rights workflows. Tie them together with release packages and change records.
+- **Approval, publication, effective, deployment, and verification dates are distinct.** The newest version is not always the one governing an individual at a specific moment.
+- **Historical artifacts must be reconstructible** without overwriting content, while still protecting and bounding evidence retention.
+- **Editing a notice never creates legal basis, consent, or permission to reuse old data for new purposes**; assess legal conditions and actual impacts.
+- **Privacy by Design demands keeping text synced with systems**: APIs, SDKs, data pipelines, AI, recipients, retention, backups, and rights execution.
+- **Publication does not equal notification; notification does not equal consent; deployment does not equal verification.** Gather fitting evidence per event.
+- **Rollbacks do not erase already-transferred data**, so sustain capabilities to halt flows, investigate, remediate, and log truthfully.
+- **Policy drift is a call to action**, not just a documentation discrepancy; keep owners, tests, monitoring, and accountability in place.
+
+Summary question: **“If someone asks tomorrow which policy governed their data at a past moment, can we retrieve the exact text, basis and scope, notice/choice evidence if needed, systems that enforced it, and the owners accountable for the change?”**

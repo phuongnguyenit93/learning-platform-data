@@ -1,42 +1,42 @@
-# Checklist khôi phục tài khoản trước khi vận hành production
+# Account Recovery Production Readiness Checklist
 
-## 1. Checklist này kiểm tra điều gì?
+## 1. What does this checklist verify?
 
-Một luồng khôi phục tài khoản chạy được trong môi trường phát triển chưa chứng minh rằng nó an toàn khi vận hành production. Một request đúng có thể đặt lại mật khẩu thành công, nhưng hai request đồng thời lại dùng được cùng token. Email kiểm thử có thể đến nơi, nhưng worker production vẫn dùng credential cũ. Một trình duyệt có thể bị đăng xuất, trong khi session của kẻ tấn công ở thiết bị khác vẫn hoạt động.
+An account recovery flow working in development does not prove it is safe in production. One valid request may reset a password cleanly, yet two concurrent requests might reuse the same token. Test emails may arrive, yet production workers might still run on old credentials. One browser may be signed out while an attacker's session on another device stays active.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, production recovery checklist là tập hợp các điều kiện cần kiểm chứng trước và trong khi đưa những luồng khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực vào sử dụng. Checklist đánh giá hành vi của hệ thống với bằng chứng thực tế, không chỉ sự hiện diện của một cấu hình hoặc một annotation.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the production recovery checklist is the set of conditions to verify before and during rollout of password, MFA, passkey, or authentication-device recovery flows. The checklist evaluates actual system behavior with empirical evidence, not merely the presence of a configuration or annotation.
 
-Từ “recovery” trong bài trước hết chỉ việc người dùng lấy lại quyền kiểm soát tài khoản. Phục hồi dữ liệu sau sự cố hạ tầng được xét ở phần vận hành vì nó có thể vô tình làm token đã dùng hoặc credential đã thu hồi sống lại.
+The word “recovery” here refers primarily to users regaining control of their accounts. Infrastructure disaster recovery is covered in operations because it can inadvertently resurrect consumed tokens or revoked credentials.
 
-Một checklist tốt phải trả lời được:
+A sound checklist must answer:
 
-- Ai được phép recovery tài khoản nào và bằng tổ hợp bằng chứng nào?
-- Điều gì ngăn proof bị đoán, sử dụng lại hoặc dùng sang mục đích khác?
-- Những thay đổi an ninh nào được commit cùng nhau?
-- Session, token và authenticator cũ mất hiệu lực ở đâu?
-- Khi provider, database hoặc cache lỗi, hệ thống tiếp tục theo điều kiện nào?
-- Có bằng chứng nào cho phép phát hành, dừng rollout hoặc xử lý sự cố?
+- Who may recover which accounts, and with which combinations of evidence?
+- What prevents proofs from being guessed, reused, or repurposed?
+- Which security changes commit atomically together?
+- Where are old sessions, tokens, and authenticators invalidated?
+- When providers, databases, or caches fail, under what conditions does the system proceed?
+- What evidence authorizes release, halts a rollout, or drives incident response?
 
-Các mã kiểm tra và mẫu báo cáo trong bài là một thiết kế tham khảo để nhóm phát triển cụ thể hóa theo sản phẩm. Chúng không tự chứng nhận việc tuân thủ một tiêu chuẩn và không thay thế kiểm thử của triển khai thực tế.
+Check IDs and report templates here are a reference design for engineering teams to adapt to their products. They do not certify compliance with a standard and do not substitute for testing the real implementation.
 
-## 2. Cách ghi kết quả để checklist có thể kiểm toán
+## 2. Recording results so the checklist is auditable
 
-### 2.1. Mỗi mục cần có kết quả và bằng chứng
+### 2.1. Every item needs an outcome and evidence
 
-Một dòng “token là one-time” không có test hoặc vị trí thực thi chỉ là một khẳng định. Một dòng có test hai request song song, kết quả database và request sử dụng lại sau commit có thể kiểm chứng được.
+A line claiming “tokens are one-time” without a test or enforcement location is merely an assertion. A line backed by a concurrent two-request test, database results, and post-commit reuse rejections is verifiable.
 
-Mỗi mục nên ghi ít nhất mã kiểm tra, phạm vi, người chịu trách nhiệm, kết quả, bằng chứng đã loại secret và bản release hoặc cấu hình được kiểm tra.
+Each item should record at least check ID, scope, owner, result, secret-redacted evidence, and tested release or configuration version.
 
-| Kết quả | Ý nghĩa | Cách sử dụng khi ra quyết định |
+| Outcome | Meaning | How to use in decision-making |
 |---|---|---|
-| `PASS` | Có bằng chứng phù hợp với điều kiện đã định | Chỉ áp dụng cho đúng phạm vi và phiên bản đã kiểm tra |
-| `FAIL` | Hành vi không đáp ứng điều kiện | Chặn luồng có điều kiện an ninh bắt buộc bị vi phạm |
-| `UNKNOWN` | Chưa có hoặc chưa đủ bằng chứng | Không được diễn giải thành PASS |
-| `NOT_APPLICABLE` | Cơ chế hoặc luồng không nằm trong phạm vi phát hành | Phải có lý do và chứng minh đường đó không thể được sử dụng |
+| `PASS` | Evidence exists matching defined criteria | Applies only to the exact tested scope and version |
+| `FAIL` | Behavior fails to meet criteria | Blocks flows whose mandatory security conditions are violated |
+| `UNKNOWN` | Missing or insufficient evidence | Must never be interpreted as PASS |
+| `NOT_APPLICABLE` | Mechanism or flow is outside release scope | Requires rationale and proof that path cannot be invoked |
 
-Ví dụ, không phát hành SMS recovery có thể là lý do hợp lệ để một mục riêng của SMS không áp dụng. Nhưng không thể đánh dấu kiểm tra account binding là không áp dụng chỉ vì “token đã đủ ngẫu nhiên”. Tính ngẫu nhiên và ràng buộc chủ thể giải quyết hai vấn đề khác nhau.
+For example, not shipping SMS recovery can legitimately mark an SMS-specific item not applicable. However, you cannot mark account-binding checks not applicable just because “tokens have enough randomness”. Randomness and subject binding solve two separate problems.
 
-### 2.2. Mẫu một mục kiểm tra
+### 2.2. Sample checklist item
 
 ```yaml
 checkId: REC-CONS-02
@@ -48,51 +48,51 @@ scope:
 owner: identity-backend
 result: UNKNOWN
 acceptanceCriterion: >-
-  Hai request đồng thời với cùng proof không thể cùng commit
-  một thay đổi credential hợp lệ.
+  Two concurrent requests using the same proof cannot both commit
+  a valid credential change.
 evidenceRefs: []
 blocking: true
 ```
 
-Mẫu này không chứa proof, password, session cookie hoặc địa chỉ nhận thật. Khi đính kèm request/response, cần loại dữ liệu nhạy cảm cả trong header, body, query string, ảnh chụp và trace.
+This template holds no proofs, passwords, session cookies, or real recipient addresses. When attaching requests/responses, strip sensitive data across headers, bodies, query strings, screenshots, and traces.
 
-### 2.3. Phân công theo trách nhiệm
+### 2.3. Ownership by responsibility group
 
-| Nhóm trách nhiệm | Phần cần chứng minh |
+| Responsibility group | What must be proven |
 |---|---|
-| Backend danh tính | State machine, kiểm tra proof, transaction, cấp và thu hồi quyền |
-| Security | Mô hình đe dọa, mức bảo đảm, các đường vượt kiểm tra và xử lý sự cố |
-| Platform/SRE | Secret, cấu hình runtime, provider, quan sát, rollout và phục hồi |
-| QA và người kiểm thử | Kịch bản đầu cuối, trường hợp âm tính, concurrency và bằng chứng |
-| Support và product | Quy trình hỗ trợ, thông báo, khả năng sử dụng và đường tiếp tục hợp lệ |
+| Identity backend | State machine, proof verification, transactions, authority grants and revocations |
+| Security | Threat model, assurance levels, bypass paths, and incident handling |
+| Platform/SRE | Secrets, runtime config, providers, observability, rollout, and recovery |
+| QA and testers | End-to-end scenarios, negative cases, concurrency, and evidence |
+| Support and product | Support workflows, notifications, usability, and valid continuation paths |
 
-Một mục có thể cần nhiều nhóm tham gia, nhưng vẫn phải có một nơi chịu trách nhiệm đóng kết quả. Không dùng việc “đã chuyển cho nhóm khác” thay cho bằng chứng mục đó đạt.
+An item may involve multiple teams, yet one owner must remain accountable for closing it. Never treat “handed off to another team” as evidence that an item passed.
 
-## 3. Chốt phạm vi và các bất biến an ninh
+## 3. Locking scope and security invariants
 
-### 3.1. Liệt kê các luồng thực sự phát hành
+### 3.1. Listing flows actually being released
 
-- [ ] **REC-POL-01:** Có danh sách rõ ràng các luồng: quên mật khẩu, mất MFA, mất passkey, mất thiết bị, tài khoản nghi bị chiếm quyền và hỗ trợ thủ công nếu sản phẩm cung cấp.
-- [ ] **REC-POL-02:** Với từng luồng, có tổ hợp bằng chứng được chấp nhận, điều kiện rủi ro, hành động được phép và trạng thái sau khi hoàn tất.
-- [ ] **REC-POL-03:** Có chính sách riêng cho tài khoản đặc quyền hoặc đối tượng rủi ro cao nếu sản phẩm phân loại như vậy.
-- [ ] **REC-POL-04:** Những luồng chưa hỗ trợ không thể gọi được qua endpoint cũ, mobile API, công cụ support hoặc feature flag bỏ sót.
+- [ ] **REC-POL-01:** Clear inventory of flows: forgot password, lost MFA, lost passkey, lost device, suspected account takeover, and manual support if offered.
+- [ ] **REC-POL-02:** For each flow, documented accepted evidence combinations, risk conditions, permitted actions, and post-completion states.
+- [ ] **REC-POL-03:** Dedicated policies for privileged accounts or high-risk users if the product classifies them.
+- [ ] **REC-POL-04:** Unsupported flows cannot be invoked via legacy endpoints, mobile APIs, support tools, or forgotten feature flags.
 
-Bằng chứng phù hợp gồm sơ đồ state machine, ma trận policy và phép thử gọi các đường ngoài phạm vi. Một nút trên giao diện bị ẩn chưa chứng minh backend đã ngừng cho phép thao tác.
+Appropriate evidence includes state-machine diagrams, policy matrices, and negative tests calling out-of-scope paths. A hidden UI button does not prove the backend stopped permitting the action.
 
-Nếu sản phẩm áp dụng NIST SP 800-63B-4, cần đối chiếu đúng yêu cầu recovery theo IAL/AAL và phương thức sử dụng. Tài liệu phân biệt recovery với xác thực thường lệ và mô tả những tổ hợp bằng chứng khác nhau theo ngữ cảnh; không suy ra rằng một email đơn lẻ đủ cho mọi mức bảo đảm. Xem [NIST: Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
+If applying NIST SP 800-63B-4, align recovery requirements with IAL/AAL and the authenticators in use. That standard distinguishes recovery from routine authentication and describes differing evidence combinations by context; never assume a single email satisfies every assurance level. See [NIST: Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
 
-### 3.2. Bất biến phải giữ trên mọi đường đi
+### 3.2. Invariants that must hold across every path
 
-Các điều kiện sau cần được thể hiện trong thiết kế và test của những luồng liên quan:
+The following conditions must appear in the design and tests of relevant flows:
 
-1. Bằng chứng chỉ có hiệu lực với đúng account, tenant, mục đích và trạng thái được phép.
-2. Bằng chứng một lần không tạo được hai kết quả an ninh độc lập trái chính sách.
-3. Credential không thay đổi khi điều kiện xác minh chưa đạt.
-4. Quyền tiếp tục recovery không tự trở thành quyền truy cập nghiệp vụ đầy đủ.
-5. Bằng chứng đã hết hạn, đã dùng hoặc đã thu hồi không được chấp nhận trở lại vì retry, rollback hay failover.
-6. Lỗi vận hành không tự làm giảm điều kiện chứng minh danh tính.
+1. Evidence is valid only for the right account, tenant, purpose, and permitted state.
+2. Single-use evidence cannot produce two independent security outcomes against policy.
+3. Credentials do not change unless verification conditions are met.
+4. Authority to continue recovery never silently becomes full business access.
+5. Expired, consumed, or revoked evidence is never re-accepted due to retries, rollbacks, or failovers.
+6. Operational failures never automatically lower identity-proofing requirements.
 
-Một state machine cơ sở có thể được mô tả như sau:
+A baseline state machine can be depicted as:
 
 ```mermaid
 stateDiagram-v2
@@ -105,47 +105,47 @@ stateDiagram-v2
     ProofVerified --> Expired
     CompletionCommitted --> SignInRequired
     CompletionCommitted --> EnrollmentRequired
-    EnrollmentRequired --> SignInRequired: Hoàn thành điều kiện enrollment
+    EnrollmentRequired --> SignInRequired: Enrollment requirements completed
     SignInRequired --> NormalAuthentication
-    NormalAuthentication --> AuthorizedSession: Đủ chính sách xác thực hiện tại
+    NormalAuthentication --> AuthorizedSession: Meets current auth policy
 ```
 
-Đây là mô hình minh họa. Nếu hệ thống cấp phiên ngay sau recovery, phải có nhánh riêng chứng minh đủ điều kiện xác thực, thay vì bỏ qua bước đó chỉ vì đã commit thay đổi credential.
+This is an illustrative model. If the system issues a session immediately post-recovery, include an explicit branch proving authentication requirements are satisfied rather than skipping that step just because credential changes committed.
 
-## 4. Checklist proof, token và recovery code
+## 4. Proof, token, and recovery code checklist
 
-### 4.1. Phát hành và ràng buộc
+### 4.1. Issuance and binding
 
-- [ ] **REC-PROOF-01:** Nguồn sinh proof có độ ngẫu nhiên và độ dài phù hợp với kiểu proof; không dùng timestamp, account ID hoặc bộ sinh phục vụ mô phỏng làm secret.
-- [ ] **REC-PROOF-02:** Bản ghi phía server ràng buộc proof với account, tenant khi có, mục đích, thời hạn, trạng thái và chính sách sử dụng.
-- [ ] **REC-PROOF-03:** Token đặt lại mật khẩu không được dùng như token đăng nhập, token đổi email hoặc quyền tắt MFA.
-- [ ] **REC-PROOF-04:** Cách lưu hoặc xác minh proof không làm lộ secret từ database, log hay công cụ support; với mã ngắn, mô hình đe dọa còn xét khả năng đoán offline và bảo vệ tương ứng.
+- [ ] **REC-PROOF-01:** Proof generation uses sufficient randomness and length for the proof type; never use timestamps, account IDs, or simulation generators for secrets.
+- [ ] **REC-PROOF-02:** Server-side records bind proofs to account, tenant where applicable, purpose, expiration, state, and usage policy.
+- [ ] **REC-PROOF-03:** Password-reset tokens cannot be used as login tokens, email-change tokens, or authority to disable MFA.
+- [ ] **REC-PROOF-04:** Proof storage and verification do not expose secrets from databases, logs, or support tools; for short codes, threat models address offline guessing and matching protections.
 
-Kiểm thử âm tính phải đổi từng binding riêng: proof của account A sang B, tenant T1 sang T2, mục đích password-reset sang MFA-reset, hoặc operation cũ sang operation mới. Test chỉ sửa một ký tự token chưa kiểm tra được các binding này.
+Negative tests must swap each binding independently: proof from account A to B, tenant T1 to T2, purpose password-reset to MFA-reset, or old operation to new operation. Tests that only flip one character of a token fail to verify these bindings.
 
-OWASP khuyến nghị reset token khó đoán, có liên kết với người dùng, được lưu an toàn và bị vô hiệu sau khi dùng. Checklist cần biến những đặc tính đó thành test và điều kiện lưu trữ cụ thể. Xem [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends reset tokens be unpredictable, bound to the user, stored securely, and invalidated after use. Checklists must turn those properties into concrete tests and storage constraints. See [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### 4.2. Thời gian và chính sách phát lại
+### 4.2. Timing and reissuance policy
 
-- [ ] **REC-PROOF-05:** Quy tắc hết hạn được thực thi phía server tại bước sử dụng; không chỉ dựa vào đồng hồ trình duyệt hoặc lịch xóa dữ liệu.
-- [ ] **REC-PROOF-06:** Có quyết định rõ khi gửi lại challenge: bằng chứng cũ còn hợp lệ hay bị thay thế, và quyết định đó được kiểm chứng.
-- [ ] **REC-PROOF-07:** Có giới hạn số lần thử phù hợp cho mã ngắn và các bước xác minh liên quan; lỗi thử và giới hạn được xử lý nhất quán giữa các node.
-- [ ] **REC-PROOF-08:** Proof đã dùng, bị hủy hoặc bị thay thế bị từ chối ở một request độc lập sau đó.
+- [ ] **REC-PROOF-05:** Expiration rules are enforced server-side at use time; never rely solely on browser clocks or cleanup jobs.
+- [ ] **REC-PROOF-06:** Explicit decision on resending challenges: whether old evidence stays valid or is superseded, and that decision is verified.
+- [ ] **REC-PROOF-07:** Appropriate attempt limits for short codes and related verification steps; attempt counts and limits apply consistently across nodes.
+- [ ] **REC-PROOF-08:** Consumed, cancelled, or superseded proofs are rejected in subsequent independent requests.
 
-Đừng nhầm TTL của cache với điều kiện an ninh. Một entry còn nằm trong cache không có nghĩa nó còn hạn; một entry đã bị dọn cũng không chứng minh các bản sao khác đã bị thu hồi.
+Do not confuse cache TTL with security validity. An entry remaining in cache does not mean it is unexpired; an evicted entry does not prove other copies were revoked.
 
-Kiểm thử thời gian cần bao gồm ngay trước và ngay tại ranh giới hết hạn, sai lệch đồng hồ trong mức hệ thống cho phép, worker gửi trễ và request retry. Quy tắc dùng thời điểm nào phải rõ ràng; không để mỗi node tự áp dụng một cách khác nhau.
+Timing tests must cover right before and right at expiration boundaries, allowed system clock skew, delayed delivery workers, and request retries. Rules governing which timestamp applies must be explicit; never let each node decide differently.
 
-## 5. Checklist transaction, concurrency và idempotency
+## 5. Transaction, concurrency, and idempotency checklist
 
-### 5.1. Xác minh bằng kết quả commit
+### 5.1. Verifying via commit outcomes
 
-- [ ] **REC-CONS-01:** Ranh giới transaction bao phủ đúng những thay đổi cần giữ nhất quán, như tiêu thụ proof, cập nhật credential và trạng thái thu hồi hoặc version an ninh.
-- [ ] **REC-CONS-02:** Hai request đồng thời dùng cùng proof không cùng commit các thay đổi trái bất biến.
-- [ ] **REC-CONS-03:** Rollback ở giữa quá trình không để lại credential đã đổi nhưng proof vẫn có thể dùng lại, hoặc ngược lại, ngoài chính sách đã được thiết kế rõ.
-- [ ] **REC-CONS-04:** Timeout sau commit có cách xử lý retry an toàn; retry không tự mở lại proof đã tiêu thụ.
+- [ ] **REC-CONS-01:** Transaction boundaries cover changes that must stay consistent, such as proof consumption, credential updates, and revocation states or security versions.
+- [ ] **REC-CONS-02:** Two concurrent requests submitting the same proof cannot both commit conflicting changes against invariants.
+- [ ] **REC-CONS-03:** Mid-flight rollbacks never leave a credential changed with the proof still reusable, or vice versa, outside explicitly designed policies.
+- [ ] **REC-CONS-04:** Post-commit timeouts have safe retry handling; retries never reopen consumed proofs.
 
-Ví dụ sau chỉ minh họa một thao tác claim có điều kiện trong database:
+The following example illustrates only a conditional database claim:
 
 ```sql
 UPDATE recovery_grant
@@ -161,246 +161,246 @@ WHERE id = :grant_id
   AND version = :expected_version;
 ```
 
-Ứng dụng phải kiểm tra số hàng cập nhật đúng bằng một. Việc xác minh secret, kiểm tra policy và binding đã diễn ra theo hợp đồng trước đó; câu SQL này không tự xác minh token. Với tenant không tồn tại hoặc có thể null, điều kiện và schema cần được thiết kế tương ứng, không sao chép nguyên ví dụ rồi dựa vào phép so sánh null.
+The application must verify exactly one row was updated. Secret verification, policy evaluation, and bindings occurred earlier per contract; this SQL statement does not verify tokens itself. Where tenants may be absent or nullable, design predicates and schemas accordingly rather than copying the snippet verbatim and relying on null comparisons.
 
-Cập nhật credential và các thay đổi cùng bất biến phải nằm trong transaction phù hợp. Nếu database hoặc kho trạng thái khác nhau, cần mô hình phối hợp rõ ràng; một chuỗi lời gọi API không tự có tính nguyên tử chỉ vì nằm trong cùng một phương thức Java.
+Credential updates and co-invariant changes must sit inside appropriate transactions. Across separate databases or state stores, establish explicit coordination models; a sequence of API calls is not atomic merely by sitting inside one Java method.
 
-### 5.2. Retry không đồng nghĩa làm lại mọi tác động
+### 5.2. Retries do not mean repeating every side effect
 
-- [ ] **REC-CONS-05:** Operation ID và quyền xem kết quả được ràng buộc với giao dịch, không biến thành API tra cứu tài khoản công khai.
-- [ ] **REC-CONS-06:** Tác động phụ quan trọng có ý định xử lý bền vững, retry và chống xử lý trùng theo yêu cầu của hệ thống.
-- [ ] **REC-CONS-07:** Event hoặc job cũ không làm lùi trạng thái tài khoản mới hơn.
+- [ ] **REC-CONS-05:** Operation IDs and status-viewing permissions are transaction-bound rather than becoming public account-lookup APIs.
+- [ ] **REC-CONS-06:** Critical side effects have durable intent persistence, retries, and deduplication matching system needs.
+- [ ] **REC-CONS-07:** Stale events or jobs never regress newer account state.
 
-Nếu dùng outbox, cần kiểm tra bản ghi được commit cùng thay đổi nghiệp vụ, dispatcher tiếp tục sau restart và consumer chịu được giao lại. Ghi một dòng outbox chưa chứng minh email được giao hoặc session đã thu hồi.
+When using an outbox, verify entries commit alongside business changes, dispatchers resume after restarts, and consumers handle redelivery. Writing an outbox row does not prove an email arrived or a session was revoked.
 
-Một test hữu ích là ngắt kết nối client sau thời điểm server commit, rồi gửi lại cùng yêu cầu. Kết quả cần giữ đúng trạng thái an ninh dù người dùng chưa nhìn thấy thông báo thành công lần đầu.
+A useful test disconnects the client right after server commit and resends the identical request. Security state must remain accurate even though the user missed the first success response.
 
-## 6. Checklist HTTP, trình duyệt và ranh giới tin cậy
+## 6. HTTP, browser, and trust-boundary checklist
 
-### 6.1. URL và dữ liệu đi qua nhiều tầng
+### 6.1. URLs and data crossing multiple layers
 
-- [ ] **REC-WEB-01:** Link recovery được tạo từ public origin đã cấu hình hoặc allowlist tin cậy; không lấy Host hay forwarded header tùy ý làm nguồn tạo link.
-- [ ] **REC-WEB-02:** Những nơi có thể thu thập URL, header và body đã được kiểm tra: load balancer, reverse proxy, ứng dụng, APM, analytics và công cụ support.
-- [ ] **REC-WEB-03:** Trang có proof hạn chế rò qua referrer, cache và tài nguyên bên thứ ba theo thiết kế; response nhạy cảm có chính sách cache phù hợp.
-- [ ] **REC-WEB-04:** Return URL hoặc redirect đích được kiểm soát, không dùng recovery để tạo open redirect hoặc chuyển secret sang origin ngoài ý muốn.
+- [ ] **REC-WEB-01:** Recovery links are built from configured public origins or trusted allowlists; never derive link origins from arbitrary Host or forwarded headers.
+- [ ] **REC-WEB-02:** Places that may capture URLs, headers, and bodies have been audited: load balancers, reverse proxies, apps, APM, analytics, and support tools.
+- [ ] **REC-WEB-03:** Pages holding proofs restrict leakage via referrers, caches, and third-party resources per design; sensitive responses carry appropriate cache headers.
+- [ ] **REC-WEB-04:** Return URLs or redirect targets are constrained so recovery cannot become an open redirect or leak secrets to unintended origins.
 
-Bằng chứng cần chứa kiểm tra ở cả lớp ngoài ứng dụng. Việc code Java không log token không ngăn một access log phía proxy ghi nguyên query string.
+Evidence must include checks outside the application tier. Keeping Java logs clean of tokens does not stop a proxy access log from recording full query strings.
 
-Với link có token trên URL, cần xác định vòng đời của token trong lịch sử trình duyệt và quá trình chuyển sang một form hoặc trạng thái tiếp tục hạn chế. Không gọi một URL đã bị log là an toàn chỉ vì token có thời hạn ngắn.
+For URLs containing tokens, define token lifetimes in browser history and transitions into a form or scoped continuation state. Never call a logged URL safe merely because the token is short-lived.
 
-### 6.2. Request thay đổi trạng thái
+### 6.2. State-changing requests
 
-- [ ] **REC-WEB-05:** Không đổi credential hoặc tiêu thụ bằng chứng hoàn tất chỉ bằng một lượt GET do email scanner hoặc link preview có thể tự thực hiện.
-- [ ] **REC-WEB-06:** Luồng dùng cookie trình duyệt có biện pháp CSRF phù hợp cho thao tác thay đổi trạng thái; không coi `permitAll` là lý do tắt CSRF.
-- [ ] **REC-WEB-07:** CORS, cookie và session được kiểm tra theo đúng cách frontend production gọi API, bao gồm bước lấy lại CSRF token khi cần.
-- [ ] **REC-WEB-08:** Endpoint hiển thị trạng thái operation không trả account, địa chỉ recovery hoặc dữ liệu riêng tư cho người chỉ biết một ID.
+- [ ] **REC-WEB-05:** Never change credentials or consume completion evidence on a single GET request that email scanners or link previews can trigger automatically.
+- [ ] **REC-WEB-06:** Cookie-based browser flows enforce proper CSRF protection on state-changing operations; never treat `permitAll` as a reason to disable CSRF.
+- [ ] **REC-WEB-07:** CORS, cookies, and sessions are tested exactly as the production frontend calls the API, including fetching fresh CSRF tokens when needed.
+- [ ] **REC-WEB-08:** Operation-status endpoints never expose accounts, recovery addresses, or private data to callers holding only an ID.
 
-Spring Security có cơ chế CSRF cho request thay đổi trạng thái. Khi tùy biến chain, endpoint hoặc cách gửi token từ frontend, cần kiểm thử cấu hình thực tế thay vì chỉ nhìn thấy dependency security đã tồn tại. Xem [Spring Security: CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
+Spring Security enforces CSRF on state-changing requests. When customizing security chains, endpoints, or frontend token transport, test actual configurations rather than assuming presence of the security dependency suffices. See [Spring Security: CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
 
-Request trình duyệt và bearer-token API có mô hình khác nhau. Checklist cần nêu cơ chế đang dùng và bảo vệ ranh giới tương ứng, không áp dụng một cấu hình tắt/bật toàn cục chỉ để vượt qua lỗi tích hợp.
+Browser requests and bearer-token APIs follow different models. Checklists must identify the active mechanism and protect matching boundaries rather than toggling global settings solely to fix integration errors.
 
-## 7. Checklist chống dò tài khoản và lạm dụng
+## 7. Anti-enumeration and anti-abuse checklist
 
-- [ ] **REC-ABUSE-01:** Response công khai của request bắt đầu recovery không tiết lộ account tồn tại qua nội dung, mã phản hồi, redirect hoặc khác biệt hiển thị ngoài ý muốn.
-- [ ] **REC-ABUSE-02:** Đã đo đường xử lý giữa account tồn tại và không tồn tại; không chỉ thêm một khoảng sleep cố định rồi coi như loại bỏ được khác biệt thời gian.
-- [ ] **REC-ABUSE-03:** Có giới hạn tần suất ở các bước phát challenge, gửi lại, xác minh proof và hỗ trợ thủ công theo phạm vi phù hợp.
-- [ ] **REC-ABUSE-04:** Các giới hạn quan trọng có hiệu lực với nhiều node và request đồng thời; không chỉ dùng biến trong bộ nhớ của một replica.
-- [ ] **REC-ABUSE-05:** Không để attacker dễ khóa tài khoản nạn nhân hoặc làm ngập thông báo bằng cách lặp lại identifier của nạn nhân.
-- [ ] **REC-ABUSE-06:** Địa chỉ mạng và thông tin proxy chỉ được tin theo cấu hình proxy tin cậy; attacker không tự chọn khóa rate limit qua header.
+- [ ] **REC-ABUSE-01:** Public responses starting recovery do not reveal account existence via content, status codes, redirects, or unintended rendering differences.
+- [ ] **REC-ABUSE-02:** Execution paths are measured between existing and non-existing accounts; never add a fixed sleep and assume timing differences disappeared.
+- [ ] **REC-ABUSE-03:** Rate limits exist across challenge issuance, resends, proof verification, and manual support at appropriate scopes.
+- [ ] **REC-ABUSE-04:** Critical limits operate across multiple nodes and concurrent requests; never rely solely on in-memory variables in a single replica.
+- [ ] **REC-ABUSE-05:** Attackers cannot easily lock out victims' accounts or flood notifications by repeating a victim's identifier.
+- [ ] **REC-ABUSE-06:** Client IPs and proxy headers are trusted only per trusted-proxy configuration; attackers cannot pick rate-limit keys via headers.
 
-Bằng chứng cần gồm thử tải theo nhiều identifier, nhiều nguồn và trường hợp người dùng hợp lệ bị dùng chung IP. Một CAPTCHA đơn lẻ không thay thế giới hạn proof và chính sách chống tự động hóa ở các bước còn lại.
+Evidence must cover load testing across varied identifiers, varied sources, and legitimate users sharing IPs. A single CAPTCHA never substitutes for proof limits and automation defenses across remaining steps.
 
-Nếu risk engine là bất đồng bộ, cần ghi rõ nó phản hồi sau bao lâu và đâu là hàng rào bắt buộc ở request hiện tại. Không gọi một cảnh báo đến sau khi credential đã bị đổi là biện pháp ngăn chặn trước commit.
+If a risk engine runs asynchronously, document its response latency and mandatory barriers on live requests. Never call an alert arriving after credentials already changed a pre-commit prevention control.
 
-## 8. Checklist MFA, passkey và quyền tiếp tục hạn chế
+## 8. MFA, passkey, and scoped continuation checklist
 
-### 8.1. Tách việc phục hồi yếu tố khỏi việc bỏ yêu cầu yếu tố
+### 8.1. Separating factor recovery from dropping factor requirements
 
-- [ ] **REC-FACTOR-01:** Reset mật khẩu không tự tắt MFA hoặc công nhận yếu tố bị mất là đã hoàn thành.
-- [ ] **REC-FACTOR-02:** Luồng mất MFA có bằng chứng phục hồi được đánh giá theo rủi ro của sản phẩm; không chỉ dựa vào một session đang tồn tại hoặc thông tin dễ tìm công khai.
-- [ ] **REC-FACTOR-03:** Quyền enrollment sau recovery chỉ cho phép đăng ký hoặc xác nhận yếu tố theo giao dịch đã cấp; không mở quyền nghiệp vụ không liên quan.
-- [ ] **REC-FACTOR-04:** Authenticator đã xác định là bị chiếm quyền bị đình chỉ hoặc vô hiệu hóa tại nguồn xác thực tương ứng theo chính sách.
+- [ ] **REC-FACTOR-01:** Password reset never automatically disables MFA or treats a lost factor as satisfied.
+- [ ] **REC-FACTOR-02:** Lost-MFA flows require recovery evidence evaluated against product risk; never rely solely on an existing session or easily found public info.
+- [ ] **REC-FACTOR-03:** Post-recovery enrollment privileges allow registering or confirming factors strictly within the granted transaction; never unlock unrelated business authority.
+- [ ] **REC-FACTOR-04:** Authenticators confirmed compromised are suspended or disabled at the corresponding authentication source per policy.
 
-OWASP nhấn mạnh rằng cơ chế reset MFA phải giúp người dùng lấy lại quyền truy cập mà không trở thành đường vượt MFA. Cách triển khai cần được đánh giá theo đối tượng và mức rủi ro của ứng dụng. Xem [OWASP: Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+OWASP emphasizes that MFA reset mechanisms must restore user access without creating MFA-bypass paths. Implementations must be evaluated against the audience and application risk profile. See [OWASP: Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-### 8.2. Enrollment phải được xác minh phía server
+### 8.2. Enrollment must be verified server-side
 
-- [ ] **REC-FACTOR-05:** TOTP hoặc yếu tố mới chỉ được kích hoạt sau bước chứng minh sở hữu theo giao thức và chính sách của hệ thống.
-- [ ] **REC-FACTOR-06:** Với passkey, server xác minh challenge, origin, RP ID, thuộc tính authenticator và yêu cầu user verification phù hợp; không chấp nhận kết quả frontend chỉ vì nó có hình dạng JSON đúng.
-- [ ] **REC-FACTOR-07:** Credential mới gắn đúng account và tenant; grant enrollment không thể bị dùng để thêm credential vào tài khoản khác.
-- [ ] **REC-FACTOR-08:** Có hành vi rõ ràng khi người dùng bỏ dở enrollment, làm mất yếu tố mới hoặc thực hiện hai enrollment đồng thời.
+- [ ] **REC-FACTOR-05:** TOTP or new factors activate only after proof of possession per system protocol and policy.
+- [ ] **REC-FACTOR-06:** For passkeys, the server verifies challenges, origins, RP IDs, authenticator properties, and required user verification; never trust frontend results merely for matching JSON shape.
+- [ ] **REC-FACTOR-07:** New credentials bind strictly to the right account and tenant; enrollment grants cannot add credentials to another account.
+- [ ] **REC-FACTOR-08:** Clear handling when users abandon enrollment, lose the new factor, or run two concurrent enrollments.
 
-WebAuthn định nghĩa quy trình phía Relying Party để kiểm tra kết quả tạo và sử dụng public-key credential. Nên dùng thư viện được duy trì và đối chiếu đúng giao thức thay vì tự diễn giải một trường “success” từ browser. Xem [W3C Web Authentication](https://www.w3.org/TR/webauthn-3/).
+WebAuthn defines Relying Party procedures to verify public-key credential creation and use. Use maintained libraries and validate protocols accurately instead of trusting a browser “success” field. See [W3C Web Authentication](https://www.w3.org/TR/webauthn-3/).
 
-Checklist không yêu cầu server lấy private key của passkey; đó không phải dữ liệu mà quy trình public-key authentication này cần đưa về ứng dụng. Việc xóa một passkey trên server và việc thu hồi session đã đăng nhập bằng passkey đó vẫn là hai phạm vi cần kiểm tra riêng.
+The checklist does not require the server to obtain passkey private keys; this public-key authentication model never sends private keys to the application. Deleting a passkey on the server and revoking sessions authenticated with that passkey remain two separate scopes to verify.
 
-## 9. Checklist SecurityContext, session và token hậu recovery
+## 9. Post-recovery SecurityContext, session, and token checklist
 
-### 9.1. Phân biệt phiên hiện tại và toàn bộ quyền truy cập cũ
+### 9.1. Distinguishing the current session from all old access
 
-- [ ] **REC-SESS-01:** Có quyết định rõ sau mỗi luồng: đăng nhập lại, tiếp tục enrollment hạn chế hay cấp phiên mới sau khi đủ chính sách.
-- [ ] **REC-SESS-02:** Cleanup xử lý đúng holder, repository và session của request hiện tại; request sau không nạp lại authentication cũ trái chính sách.
-- [ ] **REC-SESS-03:** Nếu có nhánh tạo phiên mới, authentication có nguồn tin cậy, session strategy được áp dụng và context được lưu theo cơ chế đang dùng.
-- [ ] **REC-SESS-04:** Quyền và mức bảo đảm của phiên mới không được sao chép mù từ context trước recovery.
+- [ ] **REC-SESS-01:** Explicit decision after each flow: re-authenticate, continue scoped enrollment, or issue a new session once policy is satisfied.
+- [ ] **REC-SESS-02:** Cleanup properly clears holders, repositories, and sessions for the current request; subsequent requests never reload old authentication against policy.
+- [ ] **REC-SESS-03:** If a branch creates a new session, authentication stems from a trusted source, session strategies run, and context persists via the configured mechanism.
+- [ ] **REC-SESS-04:** Privileges and assurance levels of new sessions are never blindly copied from pre-recovery contexts.
 
-Khi dùng mô hình explicit save, việc đặt context vào `SecurityContextHolder` không tự bảo đảm nó được duy trì giữa các request. Ngược lại, chỉ xóa holder chưa chứng minh bản lưu không bị nạp lại. Xem [Spring Security: Persisting Authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/persistence.html).
+With explicit-save patterns, setting a context in `SecurityContextHolder` does not guarantee persistence across requests. Conversely, clearing only the holder does not prove persisted state will not reload. See [Spring Security: Persisting Authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/persistence.html).
 
-Với reset mật khẩu, một thiết kế cơ sở là kết thúc luồng recovery rồi yêu cầu đăng nhập qua cơ chế thông thường. Nếu sản phẩm có ngoại lệ tạo phiên ngay, bằng chứng kiểm thử phải bao gồm đầy đủ MFA, risk policy và thiết lập phiên của ngoại lệ đó.
+For password resets, a baseline design ends recovery and requires normal sign-in. If the product has an exception creating an immediate session, test evidence must cover full MFA, risk policies, and session creation for that exception.
 
-### 9.2. Thu hồi theo từng nguồn thực thi
+### 9.2. Revoking at every enforcement source
 
-- [ ] **REC-SESS-05:** Session của thiết bị khác bị từ chối theo phạm vi và thời hạn đã cam kết, không chỉ session của trình duyệt recovery.
-- [ ] **REC-SESS-06:** Remember-me, refresh token, access token và API credential liên quan có chính sách riêng phù hợp với phạm vi sự cố.
-- [ ] **REC-SESS-07:** JWT còn hạn được xử lý đúng chính sách thu hồi thực tế ở resource server; không giả định xóa HTTP session làm JWT mất hiệu lực.
-- [ ] **REC-SESS-08:** Session SSO tại identity provider không âm thầm tạo lại quyền trái mục tiêu recovery; nguồn credential và chính sách tái xác thực đã được xác định.
-- [ ] **REC-SESS-09:** Request đã nạp authentication trước recovery không được vượt hàng rào của thao tác nhạy cảm sau thời điểm thu hồi mà thiết kế bảo đảm.
+- [ ] **REC-SESS-05:** Sessions on other devices are rejected within the committed scope and deadline, not just the recovery browser's session.
+- [ ] **REC-SESS-06:** Remember-me, refresh tokens, access tokens, and related API credentials have dedicated policies matching incident scope.
+- [ ] **REC-SESS-07:** Unexpired JWTs follow real revocation policies at resource servers; never assume deleting an HTTP session invalidates JWTs.
+- [ ] **REC-SESS-08:** SSO sessions at identity providers do not silently re-mint authority against recovery goals; credential sources and re-auth policies are defined.
+- [ ] **REC-SESS-09:** Requests that loaded authentication prior to recovery cannot bypass barriers on sensitive actions after the guaranteed revocation point.
 
-Bằng chứng mạnh là một request độc lập bằng session hoặc token cũ bị từ chối tại tài nguyên được bảo vệ. Không chỉ kiểm tra một phương thức logout đã được gọi. Các nguyên tắc về vô hiệu hóa và vòng đời session có thể đối chiếu tại [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Strong evidence is an independent request using an old session or token being rejected at a protected resource—not just asserting a logout method was invoked. Session invalidation and lifecycle principles are covered in [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Nếu dùng `securityVersion` hoặc epoch, cần biết thành phần nào so sánh nó với trạng thái hiện tại, cache có thể cũ bao lâu và hành vi khi nguồn trạng thái không truy cập được. Có field trong principal mà không có nơi thực thi so sánh thì chưa tạo được thu hồi.
+If using `securityVersion` or epochs, document which components compare it to current state, maximum cache staleness, and behavior when state stores are unreachable. Having a field in the principal without an enforcement comparator achieves no revocation.
 
-## 10. Checklist provider, thông báo và công việc nền
+## 10. Provider, notification, and background-job checklist
 
-### 10.1. Khả năng gửi trong môi trường production
+### 10.1. Production sending capability
 
-- [ ] **REC-PROV-01:** Provider account, region, endpoint, sender, scope và quota đúng với môi trường phát hành.
-- [ ] **REC-PROV-02:** Credential được lấy từ nơi quản lý phù hợp; runtime không có quyền quản trị provider không cần thiết.
-- [ ] **REC-PROV-03:** Đã thử credential mới, rotation, restart consumer và thu hồi credential cũ bằng quy trình có bằng chứng.
-- [ ] **REC-PROV-04:** Lỗi xác thực, lỗi permission, quota, timeout và delivery failure được phân loại; không retry mọi lỗi bằng mọi key.
+- [ ] **REC-PROV-01:** Provider account, region, endpoint, sender, scope, and quota match the release environment.
+- [ ] **REC-PROV-02:** Credentials come from managed stores; runtime holds no unnecessary provider admin privileges.
+- [ ] **REC-PROV-03:** Tested new credentials, rotation, consumer restarts, and old-credential revocation with documented evidence.
+- [ ] **REC-PROV-04:** Auth errors, permission errors, quotas, timeouts, and delivery failures are classified; never retry arbitrary errors across every key.
 
-Canary cần sử dụng account tổng hợp và nơi nhận được kiểm soát. Không lấy một tài khoản thật ngẫu nhiên để gửi thử link có quyền thay credential. Một response provider chấp nhận request không đồng nghĩa người dùng đã nhận thông điệp.
+Canaries must use synthetic accounts and controlled recipients. Never pick a random real user account to test-send links capable of changing credentials. An accepted provider response does not guarantee the user received the message.
 
-### 10.2. Hàng đợi và callback
+### 10.2. Queues and callbacks
 
-- [ ] **REC-PROV-05:** Job không đóng gói raw provider secret; worker chọn cấu hình được phép khi xử lý theo hợp đồng thiết kế.
-- [ ] **REC-PROV-06:** Worker kiểm tra trạng thái và deadline của challenge trước khi gửi; queue trễ không tự gia hạn proof.
-- [ ] **REC-PROV-07:** Timeout có kết quả gửi chưa rõ được đối soát hoặc xử lý bằng cơ chế idempotency đúng hợp đồng provider.
-- [ ] **REC-PROV-08:** Callback được xác thực, ràng buộc đúng provider account và chịu được giao lại hoặc sai thứ tự.
-- [ ] **REC-PROV-09:** Consumer không coi delivery callback là bằng chứng người dùng đã xác minh quyền sở hữu tài khoản.
+- [ ] **REC-PROV-05:** Jobs do not embed raw provider secrets; workers select permitted configs at processing time per design contract.
+- [ ] **REC-PROV-06:** Workers verify challenge state and deadlines before sending; queue lag never extends proof lifetimes.
+- [ ] **REC-PROV-07:** Timeouts with ambiguous send outcomes are reconciled or handled via idempotency matching provider contracts.
+- [ ] **REC-PROV-08:** Callbacks are authenticated, bound to the right provider account, and tolerant of redelivery or out-of-order arrival.
+- [ ] **REC-PROV-09:** Consumers never treat delivery callbacks as proof the user verified account ownership.
 
-Một callback báo SMS được giao không chứng minh người nhận đã nhập đúng OTP. Một callback từ dịch vụ xác minh danh tính cũng chỉ được dùng cho operation đã liên kết và điều kiện policy tương ứng, không cho một account tùy ý trong payload client.
+An SMS-delivered callback does not prove the recipient entered the right OTP. Callbacks from identity-verification services also apply strictly to their correlated operation and policy checks, never an arbitrary account in client payloads.
 
-### 10.3. Thông báo an ninh
+### 10.3. Security notifications
 
-- [ ] **REC-NOTIFY-01:** Có thông báo phù hợp khi credential hoặc yếu tố xác thực bị thay đổi theo chính sách sản phẩm và profile áp dụng.
-- [ ] **REC-NOTIFY-02:** Thông báo đi tới các kênh đã được thiết lập và còn được tin cậy; không chỉ địa chỉ vừa được thay trong giao dịch có rủi ro.
-- [ ] **REC-NOTIFY-03:** Nội dung không chứa mật khẩu hoặc secret có thể tái sử dụng; có hướng dẫn báo cáo recovery trái phép.
-- [ ] **REC-NOTIFY-04:** Có cơ chế giới hạn và chống xử lý trùng để attacker không biến cảnh báo thành công cụ quấy rối.
+- [ ] **REC-NOTIFY-01:** Appropriate notifications fire when credentials or authentication factors change per product policy and applicable profile.
+- [ ] **REC-NOTIFY-02:** Notifications go to established, still-trusted channels—not solely an address just modified in a risky transaction.
+- [ ] **REC-NOTIFY-03:** Content contains no passwords or reusable secrets; includes instructions to report unauthorized recovery.
+- [ ] **REC-NOTIFY-04:** Rate limits and deduplication prevent attackers from turning alerts into harassment tools.
 
-## 11. Checklist cấu hình, triển khai và dữ liệu phục hồi
+## 11. Configuration, deployment, and data-recovery checklist
 
-### 11.1. Cấu hình thực tế và phiên bản chạy đồng thời
+### 11.1. Live configuration and concurrent versions
 
-- [ ] **REC-DEPLOY-01:** Giá trị production của TTL, giới hạn thử, public origin, provider route và policy generation đã được kiểm tra, không chỉ giá trị mặc định trong source.
-- [ ] **REC-DEPLOY-02:** Endpoint thử nghiệm, mã bypass, tài khoản kiểm thử và công cụ reset nội bộ không tạo đường vượt policy ngoài phạm vi cho phép.
-- [ ] **REC-DEPLOY-03:** Migration tương thích với các phiên bản ứng dụng cùng tồn tại trong rolling deployment.
-- [ ] **REC-DEPLOY-04:** Instance mới, worker scale từ 0 và môi trường dự phòng nạp đúng cấu hình hiện hành.
+- [ ] **REC-DEPLOY-01:** Production values for TTL, attempt limits, public origins, provider routes, and policy generations are verified—not just defaults in source code.
+- [ ] **REC-DEPLOY-02:** Test endpoints, bypass codes, test accounts, and internal reset tools cannot bypass policies outside permitted scope.
+- [ ] **REC-DEPLOY-03:** Migrations are compatible with application versions coexisting during rolling deployments.
+- [ ] **REC-DEPLOY-04:** Fresh instances, workers scaling from zero, and standby environments load accurate current configs.
 
-Một migration thêm trạng thái `VERIFIED` hoặc `CONSUMED` cần xét cách phiên bản cũ xử lý nó. Nếu binary cũ bỏ qua điều kiện mới, rollback binary có thể mở lại đường lỗi dù database migration vẫn còn.
+A migration adding `VERIFIED` or `CONSUMED` states must consider how old builds interpret them. If old binaries ignore new conditions, rolling back binaries can reopen defective paths even while the database migration stays applied.
 
-Feature flag cũng là một phần của cấu hình an ninh. Nếu tắt một flow trên web, cần kiểm tra mobile, API trực tiếp, retry worker và support tool có còn thực hiện cùng chuyển trạng thái hay không.
+Feature flags are also security configuration. Disabling a flow on web requires checking whether mobile, direct APIs, retry workers, and support tools can still drive the same state transitions.
 
-### 11.2. Backup không được làm hồi sinh quyền cũ
+### 11.2. Backups must never resurrect old privileges
 
-- [ ] **REC-RESTORE-01:** Đã diễn tập phục hồi có dữ liệu proof đã tiêu thụ, credential đã thu hồi và session cũ để kiểm tra chúng không được chấp nhận trở lại trái chính sách.
-- [ ] **REC-RESTORE-02:** Có cách đối soát hoặc vô hiệu hóa bằng chứng cũ khi restore làm lùi trạng thái an ninh; không dựa vào một bảng version cũng vừa bị restore lùi.
-- [ ] **REC-RESTORE-03:** Secret và cấu hình DR không khôi phục provider credential đã bị thu hồi hoặc bị xác định là lộ.
-- [ ] **REC-RESTORE-04:** Sau restore, mở traffic chỉ khi điều kiện chặn quyền cũ đã được thực thi và kiểm chứng.
+- [ ] **REC-RESTORE-01:** Executed restore drills containing consumed proofs, revoked credentials, and old sessions to prove they cannot be re-accepted against policy.
+- [ ] **REC-RESTORE-02:** Mechanism exists to reconcile or invalidate old evidence when restores roll back security state; never rely solely on a version table that also rolled back.
+- [ ] **REC-RESTORE-03:** DR secrets and configs do not restore revoked or compromised provider credentials.
+- [ ] **REC-RESTORE-04:** Post-restore, open traffic only after old-privilege blocking is enforced and verified.
 
-Ví dụ, backup được tạo trước lúc token T bị dùng. Restore nguyên snapshot có thể làm T trở lại trạng thái chưa dùng. Kế hoạch có thể cần đối soát với nguồn đáng tin cậy còn giữ lịch sử, hoặc vô hiệu hóa toàn bộ lớp bằng chứng liên quan bằng cơ chế phát hành mới phù hợp. Cơ chế cụ thể phải được thiết kế trước; tự tăng một counter từ dữ liệu cũ chưa chứng minh giá trị đó vượt mọi version đã phát hành.
+For instance, a backup predates token T's consumption. Restoring the raw snapshot can return T to unused state. Plans may require reconciling against a trusted historical log or invalidating entire evidence classes via appropriate new issuance generations. Specific mechanisms must be pre-designed; bumping a counter from old data alone does not prove it exceeds every version ever issued.
 
-Khả năng phục hồi an ninh khác với việc database khởi động được. RTO hoặc RPO của dữ liệu cần được đánh giá cùng hậu quả đối với credential, token và trạng thái thu hồi.
+Security recoverability differs from whether the database boots. Data RTO and RPO must be evaluated alongside impact on credentials, tokens, and revocation state.
 
-## 12. Checklist quan sát và phản ứng sự cố
+## 12. Observability and incident-response checklist
 
-### 12.1. Sự kiện và metric cần phản ánh đúng mốc
+### 12.1. Events and metrics must reflect real milestones
 
-- [ ] **REC-OBS-01:** Phân biệt request được tiếp nhận, challenge được phát hành, proof được xác minh, thay đổi đã commit và quyền truy cập được cấp hoặc thu hồi.
-- [ ] **REC-OBS-02:** Correlation ID, operation ID và event ID có vai trò rõ ràng; ID client cung cấp không tự trở thành quyền xem dữ liệu.
-- [ ] **REC-OBS-03:** Audit quan trọng có cách lưu và bảo vệ phù hợp; application event trong bộ nhớ không bị coi là bảo đảm giao nhận sau restart.
-- [ ] **REC-OBS-04:** Metric không dùng token, email, account ID hoặc raw URL làm nhãn có cardinality cao.
-- [ ] **REC-OBS-05:** Có cảnh báo cho lỗi provider, tăng proof rejection, queue quá hạn, lỗi thu hồi và mất tín hiệu quan sát.
+- [ ] **REC-OBS-01:** Distinguish requests received, challenges issued, proofs verified, changes committed, and access granted or revoked.
+- [ ] **REC-OBS-02:** Correlation IDs, operation IDs, and event IDs have clear roles; client-supplied IDs never confer permission to view data.
+- [ ] **REC-OBS-03:** Critical audits have durable storage and protection; in-memory application events are not treated as delivery guarantees across restarts.
+- [ ] **REC-OBS-04:** Metrics avoid tokens, emails, account IDs, or raw URLs as high-cardinality labels.
+- [ ] **REC-OBS-05:** Alerts exist for provider errors, rising proof rejections, over-age queues, revocation failures, and lost observability signals.
 
-Không ghi mật khẩu, recovery code, session identifier nguyên vẹn hoặc bearer token vào log. Cần kiểm tra cả exception message và đối tượng được serialize, không chỉ câu lệnh log trực tiếp. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Never log passwords, recovery codes, intact session identifiers, or bearer tokens. Audit exception messages and serialized objects as well, not just direct log statements. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-### 12.2. Định nghĩa chỉ số trước khi chọn ngưỡng
+### 12.2. Define metrics before choosing thresholds
 
-Một chỉ số “recovery success rate” cần định nghĩa tử số, mẫu số và cửa sổ quan sát. Nếu mẫu số gồm mọi request do bot gửi nhưng tử số chỉ gồm người dùng đủ điều kiện, tỷ lệ thấp chưa chắc là lỗi triển khai. Nếu chỉ đo các request đã thành công, tỷ lệ đẹp cũng có thể che việc hàng loạt người dùng bị chặn trước đó.
+A “recovery success rate” requires defined numerators, denominators, and observation windows. If the denominator includes bot traffic while the numerator counts eligible users, low rates do not necessarily indicate a deployment bug. Measuring only completed requests can produce healthy-looking percentages while masking masses of blocked users earlier in the funnel.
 
-Nên theo dõi những mốc có nghĩa riêng, chẳng hạn độ trễ từ phát hành challenge tới dispatch, tỷ lệ provider chấp nhận theo route, tuổi job chưa xử lý và thời gian bằng chứng cũ bị từ chối sau recovery commit.
+Track meaningful granular milestones, such as challenge-issuance-to-dispatch latency, provider acceptance rates by route, age of pending jobs, and time until old evidence fails after a recovery commit.
 
-Ngưỡng dừng rollout phải gắn với baseline và yêu cầu của sản phẩm. Một canary không có traffic không cung cấp bằng chứng rằng tỷ lệ lỗi bằng không. Cần có số mẫu hoặc phép thử tổng hợp đủ cho điều kiện quyết định đã chọn.
+Rollout stop thresholds must tie to baselines and product requirements. A canary with zero traffic provides zero evidence of a zero error rate. Require sufficient sample sizes or synthetic probes for decision criteria.
 
-### 12.3. Runbook phải dùng được khi dependency đang lỗi
+### 12.3. Runbooks must work during dependency outages
 
-- [ ] **REC-OPS-01:** Có người hoặc nhóm trực, kênh tiếp nhận và cách xác định flow, tenant hoặc provider đang bị ảnh hưởng.
-- [ ] **REC-OPS-02:** Có biện pháp dừng phát challenge hoặc dừng completion theo phạm vi mà vẫn giữ được hàng rào xác minh.
-- [ ] **REC-OPS-03:** Có hướng dẫn xử lý secret bị lộ, gửi nhầm thông báo, replay proof và thu hồi không đạt thời hạn.
-- [ ] **REC-OPS-04:** Công cụ điều tra không yêu cầu sao chép secret vào ticket, chat hỗ trợ hoặc báo cáo sự cố.
+- [ ] **REC-OPS-01:** On-call ownership, intake channels, and methods to pinpoint affected flows, tenants, or providers exist.
+- [ ] **REC-OPS-02:** Capability to pause challenge issuance or completion by scope while preserving verification barriers.
+- [ ] **REC-OPS-03:** Runbooks exist for exposed secrets, misdirected notifications, proof replays, and missed revocation deadlines.
+- [ ] **REC-OPS-04:** Diagnostic tools never require pasting secrets into tickets, support chats, or incident reports.
 
-Khả năng giảm hoạt động cần cụ thể. Tạm dừng gửi challenge qua SMS khác với bỏ yêu cầu mã SMS ở bước completion. Một fallback chỉ hợp lệ khi phương thức thay thế đã được chính sách chấp nhận và liên kết với người dùng.
+Degraded modes must be explicit. Pausing SMS challenge issuance differs from dropping the SMS code requirement at completion. A fallback is valid only when the alternative method is policy-approved and already bound to the user.
 
-## 13. Checklist support và khả năng sử dụng
+## 13. Support and usability checklist
 
-- [ ] **REC-SUPPORT-01:** Support không thể hoàn tất recovery chỉ từ tên, email, thông tin công khai hoặc một yêu cầu khẩn cấp chưa được xác minh.
-- [ ] **REC-SUPPORT-02:** Quyền thao tác của support bị giới hạn theo vai trò, đối tượng và quy trình; có audit cho thay đổi an ninh.
-- [ ] **REC-SUPPORT-03:** Những thao tác yêu cầu kiểm tra bổ sung hoặc phê duyệt theo policy được thực thi bởi hệ thống, không chỉ ghi trong tài liệu hướng dẫn.
-- [ ] **REC-SUPPORT-04:** Người dùng nhận được thông báo rõ về bước tiếp theo, thời hạn và đường báo cáo recovery trái phép mà không nhận thêm quyền ngoài policy.
-- [ ] **REC-SUPPORT-05:** Luồng hoàn tất được kiểm tra trên thiết bị và phương thức hỗ trợ tiếp cận mà sản phẩm cam kết, bao gồm lỗi, timeout và quay lại sau khi gián đoạn.
+- [ ] **REC-SUPPORT-01:** Support cannot complete recovery solely from name, email, public info, or an unverified urgent request.
+- [ ] **REC-SUPPORT-02:** Support privileges are scoped by role, target, and workflow; security changes are audited.
+- [ ] **REC-SUPPORT-03:** Actions requiring extra checks or approvals per policy are system-enforced rather than merely written in SOP docs.
+- [ ] **REC-SUPPORT-04:** Users receive clear notices on next steps, deadlines, and how to report unauthorized recovery without gaining out-of-policy privileges.
+- [ ] **REC-SUPPORT-05:** Completion flows are tested on committed devices and accessibility tools, including errors, timeouts, and resuming after interruption.
 
-Khả năng sử dụng ảnh hưởng trực tiếp tới an ninh. Nếu giao diện làm người dùng không thể nhập recovery code hoặc không hiểu enrollment chưa hoàn tất, họ có thể phải đi qua support thường xuyên. Quy trình hỗ trợ khi đó trở thành một đường recovery chính cần được bảo vệ tương xứng.
+Usability directly affects security. If UI prevents users from entering recovery codes or obscures incomplete enrollments, they will route through support constantly. Support workflows then become a primary recovery path requiring commensurate protection.
 
-Một khoản thanh toán, thông tin liên hệ mới hoặc việc người gọi biết dữ liệu hồ sơ không tự tạo ra cùng loại bằng chứng với yếu tố xác thực đã được thiết lập. Nếu sản phẩm có phương thức recovery đặc thù, cần đánh giá và kiểm thử nó trong policy thay vì để nhân viên tự suy luận theo từng cuộc gọi.
+A billing record, new contact detail, or a caller knowing profile data does not produce the same assurance as established authenticators. If the product offers specialized recovery methods, evaluate and test them in policy rather than letting agents improvise per call.
 
-## 14. Bộ kiểm thử đầu cuối tối thiểu
+## 14. Minimum end-to-end test suite
 
-### 14.1. Một kịch bản chuẩn có kiểm tra quyền cũ
+### 14.1. Standard scenario verifying old privileges
 
-Chạy bằng tài khoản tổng hợp và phạm vi kiểm thử được kiểm soát:
+Run with synthetic accounts in controlled test scope:
 
-1. Tạo trạng thái trước recovery: credential hợp lệ, session ở trình duyệt A và một nguồn truy cập khác nếu hệ thống hỗ trợ.
-2. Chứng minh các nguồn đó thực hiện được thao tác được bảo vệ trước thay đổi.
-3. Bắt đầu recovery và nhận proof qua kênh kiểm thử đã chuẩn bị.
-4. Hoàn tất xác minh rồi thực hiện thay đổi theo đúng flow.
-5. Kiểm tra trạng thái đã commit và thử lại proof trong request mới.
-6. Gửi request độc lập bằng session, token hoặc credential cũ theo phạm vi cần thu hồi.
-7. Hoàn thành enrollment hoặc đăng nhập lại theo policy, rồi kiểm tra quyền của phiên mới.
-8. Kiểm tra thông báo, audit và tác vụ nền bằng metadata đã loại secret.
+1. Establish pre-recovery state: valid credentials, browser A session, and another access source if supported.
+2. Prove both sources can access protected operations beforehand.
+3. Initiate recovery and retrieve proof via the staged test channel.
+4. Complete verification and execute changes per flow.
+5. Verify committed state and replay the proof in a fresh request.
+6. Send independent requests using old sessions, tokens, or credentials per revocation scope.
+7. Complete enrollment or re-sign-in per policy, then verify new session privileges.
+8. Inspect notifications, audits, and background tasks via secret-redacted metadata.
 
-Nếu dùng Spring Security test support, không tiêm một authentication mới vào request dùng để kiểm tra phiên cũ. Một tiện ích test tạo sẵn user có thể che lỗi nạp lại context hoặc làm test thất bại vì lý do không liên quan tới session đang kiểm tra.
+When using Spring Security test support, never inject fresh authentication into requests testing old sessions. Pre-populating a mock user can mask context-loading bugs or cause tests to fail for reasons unrelated to the session under test.
 
-### 14.2. Ma trận kịch bản âm tính và lỗi vận hành
+### 14.2. Matrix of negative and operational-failure scenarios
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Proof sai | Không đổi credential, không lộ thêm thông tin tài khoản |
-| Proof hết hạn | Bị từ chối tại nơi sử dụng dù entry chưa được cleanup |
-| Proof đã dùng | Không tạo thêm thay đổi hoặc quyền ngoài chính sách retry |
-| Account/tenant sai | Binding bị từ chối, không truy cập được dữ liệu của chủ thể khác |
-| Hai completion song song | Bảo toàn bất biến và kết quả commit được xác định |
-| Resend rồi dùng proof cũ | Hành vi khớp chính sách thay thế hoặc cùng hiệu lực đã chọn |
-| Email scanner mở link | Không tự hoàn tất thay credential |
-| CSRF không hợp lệ ở flow dùng cookie | Bị chặn theo cấu hình bảo vệ phù hợp |
-| MFA chưa hoàn thành | Quyền recovery không truy cập được vùng yêu cầu xác thực đầy đủ |
-| Provider timeout | Không coi kết quả chưa rõ là gửi chắc chắn thất bại rồi gửi trùng vô hạn |
-| Database rollback | Không có trạng thái credential/proof mâu thuẫn với bất biến |
-| Cache hoặc kho thu hồi lỗi | Hành vi giữ đúng mức bảo đảm đã cam kết |
-| Node khác dùng session cũ | Nguồn thực thi từ chối đúng phạm vi và thời hạn |
-| Event giao lại hoặc sai thứ tự | Không làm lùi trạng thái hoặc lặp tác động trái chính sách |
-| Restart và autoscale | Không quay về cấu hình hoặc credential provider đã bị cấm |
-| Restore snapshot cũ | Bằng chứng và credential đã vô hiệu không sống lại trái policy |
+| Wrong proof | Credentials unchanged, no extra account details leaked |
+| Expired proof | Rejected at use time even before cleanup runs |
+| Used proof | No extra changes or privileges outside retry policy |
+| Wrong account/tenant | Binding rejected, zero access to another subject's data |
+| Two parallel completions | Invariants preserved and deterministic commit outcome |
+| Resend then submit old proof | Matches chosen superseding or co-valid policy |
+| Email scanner opens link | Does not automatically complete credential change |
+| Invalid CSRF in cookie flow | Blocked by proper protection configuration |
+| Incomplete MFA | Recovery privileges cannot reach full-auth resources |
+| Provider timeout | Ambiguous outcome not treated as guaranteed failure for unbounded retries |
+| Database rollback | Zero credential/proof states violating invariants |
+| Cache or revocation store failure | Behavior maintains committed assurance levels |
+| Another node receives old session | Enforcement rejects within committed scope and deadline |
+| Redelivered or out-of-order events | Never regresses state or duplicates effects against policy |
+| Restart and autoscale | Never reverts to banned configs or provider credentials |
+| Old snapshot restore | Invalidated evidence and credentials do not revive against policy |
 
-Không yêu cầu một mã HTTP duy nhất cho mọi trường hợp. Browser có thể được chuyển tới login, API có thể trả lỗi theo hợp đồng riêng. Bằng chứng quan trọng là hành động bị bảo vệ không thể được thực hiện bằng quyền cũ hoặc proof không hợp lệ.
+Do not require a single HTTP status code for all cases. Browsers may redirect to login while APIs return contract errors. The critical evidence is that protected actions cannot execute using old privileges or invalid proofs.
 
-## 15. Go/no-go, canary và rollback
+## 15. Go/no-go, canary, and rollback
 
-### 15.1. Điều kiện chặn trước khi mở traffic
+### 15.1. Blocking gates before opening traffic
 
-Một flow không nên được phát hành khi còn `FAIL` hoặc `UNKNOWN` ở các điều kiện bắt buộc về binding, xác minh proof, one-time semantics, chuyển trạng thái, quyền sau recovery hoặc thu hồi đã cam kết.
+A flow should not ship with `FAIL` or `UNKNOWN` on mandatory checks for binding, proof verification, single-use semantics, state transitions, post-recovery privileges, or committed revocations.
 
-Một lỗi vận hành như canary chưa tới nơi cũng cần quyết định theo phạm vi và điều kiện phát hành đã định, thay vì đánh dấu PASS vì code không ném exception. Nếu chưa đủ bằng chứng cho một luồng, có thể giữ luồng đó ngoài phạm vi bằng biện pháp thực thi và test tương ứng.
+Operational defects like a canary failing to reach targets also require explicit scope and gate decisions rather than marking PASS because code threw no exceptions. If evidence is lacking for one flow, keep that flow excluded via enforced controls and matching tests.
 
-Mẫu quyết định sau chỉ minh họa một candidate chưa đủ điều kiện phát hành:
+The sample decision below illustrates an ineligible release candidate:
 
 ```yaml
 releaseDecision: BLOCKED
@@ -418,46 +418,46 @@ blockingChecks:
     evidenceRef: null
 ```
 
-Không cộng số mục PASS để làm trung bình cho lỗi cho phép chiếm quyền. Một lỗi nghiêm trọng ở ranh giới xác minh không được bù bằng nhiều mục vận hành khác đã đạt.
+Never average PASS counts against takeover-enabling failures. A critical boundary defect cannot be offset by passing unrelated operational items.
 
-### 15.2. Canary phải kiểm tra được cả kết quả an ninh
+### 15.2. Canaries must verify security outcomes too
 
-Triển khai canary có phạm vi, số mẫu, cửa sổ quan sát và ngưỡng dừng đã xác định. Ngoài tỷ lệ lỗi, cần chạy phép thử tổng hợp cho replay proof, quyền hạn chế và quyền cũ sau recovery nếu những hành vi này thuộc thay đổi.
+Canary deployments have defined scope, sample sizes, observation windows, and stop thresholds. Beyond error rates, run synthetic tests for proof replay, scoped privileges, and old-session rejection when those behaviors are part of the change.
 
-Giữ policy an ninh nhất quán giữa canary và phần còn lại. Không cho canary dùng mã bypass hoặc tắt MFA để dễ tạo lưu lượng, rồi lấy kết quả đó làm bằng chứng cho production flow đầy đủ.
+Keep security policy consistent between canary and general traffic. Never give canaries bypass codes or disabled MFA to ease traffic generation and treat those results as evidence for full production flows.
 
-Tính lặp lại của quy trình build, deployment và kiểm chứng giúp kết quả canary gắn được với artifact cụ thể. Các nguyên tắc về release có thể tham khảo tại [Google SRE: Release Engineering](https://sre.google/sre-book/release-engineering/).
+Reproducible builds, deployments, and verification tie canary outcomes directly to specific artifacts. Release principles are detailed in [Google SRE: Release Engineering](https://sre.google/sre-book/release-engineering/).
 
-### 15.3. Rollback không được làm lùi trạng thái an ninh
+### 15.3. Rollbacks must never regress security state
 
-Trước rollout cần biết binary cũ đọc schema mới thế nào, feature flag nào còn hiệu lực và token format nào được chấp nhận. Rollback code không phải lý do khôi phục password hash cũ, mở lại proof đã dùng hoặc chấp nhận provider credential đã thu hồi.
+Before rollout, know how old binaries read new schemas, which feature flags remain active, and which token formats remain accepted. Code rollback is never grounds to restore old password hashes, reopen consumed proofs, or accept revoked provider credentials.
 
-Nếu sự cố liên quan tới bỏ qua xác minh hoặc thu hồi không hoạt động, dừng phần flow gây ảnh hưởng theo runbook và điều tra phạm vi thay đổi đã commit. Không chỉ rollback rồi tuyên bố mọi tài khoản đã an toàn: những session hoặc credential được cấp trong cửa sổ lỗi có thể vẫn cần xử lý.
+If an incident involves verification bypasses or broken revocations, halt the affected flow per runbook and investigate committed changes. Never just roll back and declare all accounts safe: sessions or credentials minted during the defect window may still require remediation.
 
-Sau khi mở rộng rollout, tiếp tục đối chiếu trạng thái vận hành với những cam kết đã dùng để phát hành. Mốc “deployment hoàn tất” và mốc “đã quan sát đủ điều kiện production” có thể khác nhau.
+After expanding rollout, continue reconciling operational state against release commitments. “Deployment finished” and “production criteria observed” can be two different milestones.
 
-## 16. Ví dụ đọc checklist để đưa ra quyết định
+## 16. Example: reading the checklist to reach a decision
 
-Một nhóm chuẩn bị phát hành luồng mất MFA. Password reset đã chạy từ trước; luồng mới cho phép dùng recovery code để đăng ký yếu tố mới và sau đó đăng nhập lại.
+A team prepares to ship a lost-MFA flow. Password reset is already live; the new flow allows using recovery codes to enroll a new factor and then sign in again.
 
-Kết quả kiểm tra như sau: proof hết hạn và replay đều bị từ chối; hai completion song song chỉ có một commit; enrollment đúng account. Tuy nhiên, session cũ ở node thứ hai vẫn truy cập dữ liệu vì node đó chưa thực thi kiểm tra version an ninh. Ngoài ra, callback của provider mới chưa được kiểm thử xác thực.
+Test results show: expired proofs and replays fail; two parallel completions commit only once; enrollment binds to the right account. However, an old session on a second node still accesses data because that node does not yet enforce security-version checks. Additionally, authentication for the new provider's callbacks has not been tested.
 
-Quyết định phù hợp là giữ luồng mới chưa mở cho người dùng. Sửa và kiểm tra lại nguồn thực thi session ở mọi node; hoàn tất bằng chứng callback hoặc giữ phần tích hợp đó ngoài phạm vi bằng một cấu hình được kiểm chứng. Không đánh dấu các mục này là không áp dụng chỉ vì phép thử trên node đầu tiên đã thành công.
+The right decision is holding the new flow closed to users. Fix and re-verify session enforcement across every node; complete callback evidence or isolate that integration out of scope using verified configuration. Never mark these items not applicable simply because tests succeeded on the first node.
 
-Nếu cần tiếp tục phát hành các thay đổi khác, phạm vi phải được thu hẹp thực sự: endpoint, worker, công cụ support và flag của luồng mất MFA đều không cho phép người dùng đi qua. Sau đó kiểm tra candidate còn lại theo chính phạm vi mới.
+To continue shipping other changes, narrow the scope genuinely: endpoints, workers, support tools, and flags for lost-MFA must remain unreachable to users. Then re-verify the remaining candidate under that narrowed scope.
 
-Khi sửa xong, nhóm cần chạy lại những phép thử bị ảnh hưởng và lưu bằng chứng gắn với artifact/configuration mới. Không tái sử dụng kết quả của một candidate trước khi sửa lỗi như thể nó đã kiểm tra binary hiện tại.
+After fixes, re-run affected tests and attach evidence tied to the new artifact/configuration. Never reuse results from a pre-fix candidate as though they tested the current binary.
 
-## 17. Điều kiện kết thúc đợt kiểm tra production
+## 17. Production readiness exit criteria
 
-- [ ] Phạm vi phát hành và policy recovery đã được xác định, bao gồm các đường không được hỗ trợ.
-- [ ] Các bất biến về proof, transaction và quyền truy cập có bằng chứng trong đúng candidate.
-- [ ] Password, MFA, passkey và support flow liên quan đều giữ ranh giới xác minh đã cam kết.
-- [ ] Session, token và authenticator cũ bị xử lý tại đúng nguồn thực thi, với thời hạn rõ ràng.
-- [ ] Provider, queue, callback, secret rotation và restart đã được kiểm chứng theo phạm vi sử dụng.
-- [ ] Audit, metric, cảnh báo và runbook giúp nhận biết và xử lý sự cố mà không cần làm lộ secret.
-- [ ] Rollback và restore không được dùng để khôi phục bằng chứng hoặc quyền đã mất hiệu lực.
-- [ ] Những mục bắt buộc không còn FAIL/UNKNOWN; mọi mục không áp dụng có lý do và bằng chứng giới hạn phạm vi.
-- [ ] Quyết định phát hành ghi rõ artifact, policy generation, người chịu trách nhiệm và các bằng chứng cần thiết.
+- [ ] Release scope and recovery policies are defined, including unsupported paths.
+- [ ] Invariants for proofs, transactions, and access rights have evidence on the exact candidate.
+- [ ] Password, MFA, passkey, and related support flows preserve committed verification boundaries.
+- [ ] Old sessions, tokens, and authenticators are handled at true enforcement points with clear deadlines.
+- [ ] Providers, queues, callbacks, secret rotation, and restarts are verified within scope.
+- [ ] Audits, metrics, alerts, and runbooks detect and handle incidents without leaking secrets.
+- [ ] Rollbacks and restores cannot reinstate invalidated evidence or privileges.
+- [ ] Zero mandatory items remain FAIL/UNKNOWN; any not-applicable items have rationale and scope-restriction proof.
+- [ ] Release decision records artifacts, policy generations, owners, and required evidence.
 
-Production recovery checklist có giá trị khi mỗi dấu kiểm tương ứng với một hành vi đã được quan sát và một ranh giới an ninh được thực thi. Một luồng recovery đáng tin cậy phải giúp người dùng lấy lại quyền kiểm soát tài khoản, đồng thời ngăn proof cũ, phiên cũ, lỗi triển khai hoặc đường hỗ trợ trở thành lối quay lại của kẻ tấn công.
+A production recovery checklist has value when every check mark maps to observed behavior and an enforced security boundary. A trustworthy recovery flow restores account control to legitimate users while preventing stale proofs, old sessions, deployment errors, or support paths from becoming an attacker's way back in.

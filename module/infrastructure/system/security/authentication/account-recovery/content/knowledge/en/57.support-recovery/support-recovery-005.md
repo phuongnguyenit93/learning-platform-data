@@ -1,90 +1,90 @@
-# Support approval workflow — Luồng phê duyệt khôi phục tài khoản qua bộ phận hỗ trợ
+# Support approval workflow — Account recovery approval workflow through support
 
-## 1. Phê duyệt của hỗ trợ có ý nghĩa gì?
+## 1. What does support approval mean?
 
-**Support approval workflow** là quy trình trong đó nhân viên có thẩm quyền xem xét một yêu cầu khôi phục, đưa ra quyết định dựa trên bằng chứng và chính sách, rồi để hệ thống cấp quyền thực hiện một tác vụ cụ thể trong giới hạn đã được xác định.
+**Support approval workflow** is a process in which authorized staff review a recovery request, make a decision based on evidence and policy, and let the system grant permission to perform a specific action within defined boundaries.
 
-Trong dịch vụ khôi phục tài khoản, tác vụ có thể là đặt lại mật khẩu, thay MFA, cho phép đăng ký passkey mới hoặc lấy lại quyền truy cập sau khi mất thiết bị xác thực. Mỗi tác vụ có tác động khác nhau; không nên gộp thành một quyền chung mang tên “khôi phục mọi thứ”.
+In an account recovery service, the action may be resetting a password, replacing MFA, allowing new passkey enrollment, or regaining access after losing an authentication device. Each action has a different impact; they should not be bundled into a single generic permission called "recover everything".
 
-Một ticket được tạo không chứng minh người mở là chủ tài khoản. Một nhân viên đánh dấu “đã kiểm tra” cũng không tự là bằng chứng. Quy trình cần xác định điều gì đã được xác minh, ai được ra quyết định và hệ thống được phép làm gì sau quyết định đó.
+A created ticket does not prove the opener is the account owner. An agent marking "checked" is also not evidence by itself. The workflow must determine what was verified, who is allowed to decide, and what the system is permitted to do after that decision.
 
-Cần tách ba kết quả:
+Three outcomes need to be separated:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Review completed | Một người hoặc thành phần đã hoàn tất bước xem xét |
-| Support approval recorded | Một quyết định phê duyệt hợp lệ được lưu cho phạm vi cụ thể |
-| Recovery action completed | Tác vụ được bảo vệ đã thực sự hoàn tất |
+| Review completed | A person or component has completed the review step |
+| Support approval recorded | A valid approval decision is stored for a specific scope |
+| Recovery action completed | The protected action has actually finished |
 
-Phê duyệt không tự đổi mật khẩu, xóa MFA hoặc cấp session đăng nhập đầy đủ. Nó là một điều kiện đầu vào của bước thực thi có kiểm soát.
+Approval does not automatically change passwords, delete MFA, or issue a full login session. It is an input condition for a controlled execution step.
 
-[OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) nêu phương án liên hệ hỗ trợ với quy trình xác minh danh tính chặt chẽ. Việc có nhân viên tham gia không tự làm phương thức khôi phục an toàn; chính các kiểm soát của quy trình mới quyết định điều đó.
+[OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) mentions contacting support with a strict identity verification process. Having staff involved does not automatically make a recovery method secure; the workflow's controls determine that.
 
-## 2. Phân vai và giới hạn quyền
+## 2. Role separation and permission boundaries
 
-Một mô hình minh họa có thể có các vai trò sau:
+An illustrative model may have the following roles:
 
-| Vai trò | Trách nhiệm | Giới hạn |
+| Role | Responsibility | Limit |
 | --- | --- | --- |
-| Intake agent | Tiếp nhận case, hướng dẫn bước hợp lệ, kiểm tra đủ hồ sơ | Không tự đánh dấu bằng chứng đã đạt chỉ vì người yêu cầu cung cấp |
-| Evidence verifier | Đánh giá bằng chứng theo phương pháp được phê duyệt | Không tự mở rộng phạm vi tác vụ |
-| Approver | Chấp thuận hoặc từ chối hồ sơ thuộc quyền xét duyệt | Không tự thực hiện mọi thay đổi bằng công cụ quản trị |
-| Recovery executor | Thực thi quyền tác vụ còn hợp lệ | Không bỏ kiểm tra vì ticket mang nhãn APPROVED |
-| Policy administrator | Quản lý chính sách và quyền của nhân viên | Không mặc nhiên có quyền khôi phục tài khoản tùy ý |
-| Security reviewer | Xử lý dấu hiệu chiếm đoạt hoặc ngoại lệ thuộc thẩm quyền | Không dùng nhãn khẩn cấp để xóa điều kiện xác minh |
+| Intake agent | Intake case, guide valid steps, check record completeness | Do not mark evidence as met merely because the requester provided it |
+| Evidence verifier | Evaluate evidence using approved methods | Do not expand action scope on their own |
+| Approver | Approve or reject cases within review authority | Do not perform arbitrary changes via admin tools |
+| Recovery executor | Execute still-valid action authority | Do not skip checks because the ticket carries an `APPROVED` label |
+| Policy administrator | Manage policies and staff permissions | Do not implicitly hold authority to recover arbitrary accounts |
+| Security reviewer | Handle takeover indicators or authorized exceptions | Do not use an emergency label to erase verification conditions |
 
-Một người có thể giữ nhiều vai trò nếu chính sách cho phép, nhưng hệ thống phải kiểm tra xung đột nhiệm vụ. Việc cùng một người đăng nhập bằng hai tài khoản không tạo ra hai người phê duyệt độc lập.
+One person may hold multiple roles if policy permits, but the system must check separation-of-duties conflicts. The same person logging in with two accounts does not create two independent approvers.
 
-Quyền cần được kiểm tra theo loại tác vụ, tenant, nhóm tài khoản, mức rủi ro và trạng thái case. Có quyền mở ticket không đồng nghĩa có quyền xem toàn bộ hồ sơ hoặc phê duyệt thay MFA.
+Permissions must be checked by action type, tenant, account group, risk level, and case state. Permission to open a ticket does not mean permission to view the entire record or approve an MFA change.
 
-Các kiểm tra phải nằm ở server. Ẩn nút Approve trên giao diện không ngăn một lời gọi API trực tiếp. Role hoặc tenant do trình duyệt gửi không được coi là nguồn quyền đáng tin cậy.
+Checks must reside on the server. Hiding the Approve button in the UI does not prevent a direct API call. Roles or tenants sent by the browser must not be trusted as authoritative sources of permission.
 
-## 3. Ràng buộc yêu cầu với phạm vi tác vụ rõ ràng
+## 3. Binding requests to an explicit action scope
 
-Trước khi xét duyệt, hệ thống cần biết chính xác đối tượng và tác động đang được đề nghị.
+Before review, the system must know the exact subject and proposed impact.
 
-Một hồ sơ xem xét có thể chứa:
+A review record may contain:
 
-- Account và tenant do server xác định.
-- Recovery request liên quan.
-- Mục đích: chẳng hạn RESET_PASSWORD hoặc REBIND_MFA.
-- Những thay đổi được phép và những thay đổi ngoài phạm vi.
-- Kênh hoặc ngữ cảnh tiếp tục khôi phục đã được thiết lập phù hợp.
-- Tập bằng chứng và kết quả kiểm tra.
-- Phiên bản ngữ cảnh bảo mật của tài khoản.
-- Policy áp dụng và thời hạn của hồ sơ.
+- Server-determined account and tenant.
+- Related recovery request.
+- Purpose: such as `RESET_PASSWORD` or `REBIND_MFA`.
+- Permitted changes and out-of-scope changes.
+- Appropriately established continuation channel or context.
+- Evidence set and check results.
+- Account security context version.
+- Applicable policy and case expiration.
 
-Ví dụ, chấp thuận cho đăng ký lại MFA không tự cho phép đổi email bảo mật. Nếu người yêu cầu bổ sung yêu cầu đổi email trong khi chờ, đó là thay đổi đáng kể cần được xử lý như phạm vi mới hoặc phiên bản xét duyệt mới.
+For example, approving MFA re-enrollment does not automatically permit changing the security email. If the requester adds an email-change request while waiting, that is a material change requiring handling as a new scope or new review version.
 
-Một email mới khai báo để trao đổi cũng chưa mặc nhiên là đích nhận quyền khôi phục. Nếu quyền được gửi tới một địa chỉ do người yêu cầu tự chọn mà chưa có kiểm soát tương ứng, người yêu cầu có thể điều khiển nơi tiếp nhận dù hồ sơ ban đầu được xét đúng.
+A newly declared email for communication is also not implicitly a destination for receiving recovery authority. If authority is sent to an address chosen by the requester without corresponding controls, the requester can control where the authority arrives even if the initial case was reviewed properly.
 
-Phê duyệt cần gắn với một **snapshot xét duyệt** có phiên bản: tập dữ kiện mà người phê duyệt thực sự đã xem. Snapshot không nhất thiết chứa bản sao mọi giấy tờ; nó có thể giữ các tham chiếu được kiểm soát cùng kết quả xác minh.
+Approval must bind to a versioned **review snapshot**: the set of facts the approver actually viewed. A snapshot does not necessarily contain copies of every document; it can hold controlled references alongside verification results.
 
-Một digest của snapshot có thể giúp phát hiện thay đổi dữ liệu, nhưng không thay thế việc kiểm tra quyền hoặc chất lượng bằng chứng. Băm một hồ sơ không hợp lệ không làm hồ sơ đó hợp lệ.
+A digest of the snapshot can help detect data modification, but does not replace permission checks or evidence quality. Hashing an invalid record does not make it valid.
 
-## 4. Tiếp nhận và kiểm tra bằng chứng
+## 4. Collecting and checking evidence
 
-Luồng hỗ trợ cần hướng người dùng tới các phương thức được sản phẩm hỗ trợ. Không yêu cầu họ gửi mật khẩu, mã dự phòng hoặc OTP cho nhân viên qua chat, email hay cuộc gọi. Nếu có bước nhập mã, người dùng nhập vào giao diện chính thức của cơ chế xác minh tương ứng.
+The support flow must guide users to product-supported methods. Do not ask them to send passwords, backup codes, or OTPs to staff over chat, email, or phone calls. If a code-entry step exists, the user enters it in the official interface of the corresponding verification mechanism.
 
-Thông tin công khai, nội dung trong một email cũ hoặc ảnh chụp màn hình không tự chứng minh quyền sở hữu tài khoản. Một người tấn công có thể biết tên, nơi làm việc, số điện thoại hoặc lịch sử trao đổi.
+Public information, contents of an old email, or screenshots do not by themselves prove account ownership. An attacker may know names, workplaces, phone numbers, or correspondence history.
 
-Bằng chứng cần được đánh giá theo những câu hỏi cụ thể:
+Evidence must be evaluated against specific questions:
 
-1. Phương pháp này có được policy cho phép cho loại tài khoản và tác vụ đó không?
-2. Nguồn bằng chứng có đáng tin cậy và được kiểm tra đúng cách không?
-3. Bằng chứng liên kết người yêu cầu với chính tài khoản đã tồn tại như thế nào?
-4. Kết quả còn hiệu lực, đã bị thu hồi hoặc có dấu hiệu bị lạm dụng không?
-5. Có điều kiện bổ sung nào chưa được đáp ứng?
+1. Is this method permitted by policy for that account type and action?
+2. Is the evidence source trustworthy and properly checked?
+3. How does the evidence bind the requester to the exact existing account?
+4. Is the result still valid, revoked, or showing signs of abuse?
+5. Are there unmet additional conditions?
 
-[NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery) phân biệt các phương thức khôi phục và việc lặp lại xác minh danh tính đối với tài khoản đã có liên kết danh tính phù hợp. Không nên coi việc xuất trình giấy tờ mới là đủ để chứng minh sở hữu một tài khoản vốn chưa được gắn với danh tính đó.
+[NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery) distinguishes recovery methods from repeating identity verification for accounts with an appropriate existing identity binding. Presenting a new ID document should not be treated as sufficient to prove ownership of an account not originally bound to that identity.
 
-Kết quả kiểm tra nên có cấu trúc, chẳng hạn VERIFIED, REJECTED, INCONCLUSIVE hoặc EXPIRED theo hợp đồng. INCONCLUSIVE không phải VERIFIED. Nhân viên ghi chú “có vẻ đúng” không được tự chuyển kết quả máy hoặc quy trình thành đạt.
+Check results should be structured, such as `VERIFIED`, `REJECTED`, `INCONCLUSIVE`, or `EXPIRED` per contract. `INCONCLUSIVE` is not `VERIFIED`. An agent writing a note "looks right" must not turn a machine or workflow result into a pass.
 
-Hồ sơ nhạy cảm nên được giữ trong kho bằng chứng chuyên biệt với quyền và thời hạn riêng. Ticket và log vận hành chỉ cần các tham chiếu hoặc kết luận được phép xem, không sao chép toàn bộ tài liệu.
+Sensitive records should be kept in a dedicated evidence store with separate permissions and retention limits. Tickets and operational logs only need viewable references or conclusions, without copying full documents.
 
-## 5. Trạng thái quy trình và các điều kiện chuyển
+## 5. Workflow states and transition conditions
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 flowchart TD
@@ -92,9 +92,9 @@ flowchart TD
     B --> C[REVIEWABLE]
     C --> D[PENDING_APPROVAL]
     D --> E[APPROVED]
-    E --> F[Kiểm tra điều kiện cấp quyền]
+    E --> F[Check grant conditions]
     F --> G[GRANT_ISSUED]
-    G --> H[Kiểm tra quyền tại bước thực thi]
+    G --> H[Check authority at execution step]
     H --> I[ACTION_COMPLETED]
     D --> J[REJECTED]
     D --> B
@@ -102,51 +102,51 @@ flowchart TD
     K --> C
 ~~~
 
-Sơ đồ trình bày nhánh chính. Các trạng thái hủy, hết hạn và sự cố cần được định nghĩa cho những bước thích hợp.
+The diagram shows the main path. Cancellation, expiration, and incident states must be defined for appropriate steps.
 
-| Chuyển trạng thái | Điều kiện minh họa |
+| State transition | Illustrative condition |
 | --- | --- |
-| WAITING_EVIDENCE → REVIEWABLE | Đủ đầu vào để xét theo hợp đồng, chưa khẳng định chắc chắn được chấp thuận |
-| REVIEWABLE → PENDING_APPROVAL | Snapshot được chốt phiên bản và phân công người có quyền |
-| PENDING_APPROVAL → APPROVED | Tập quyết định hợp lệ thỏa policy cho đúng snapshot |
-| APPROVED → GRANT_ISSUED | Các điều kiện còn hiệu lực, thời gian chờ nếu có đã kết thúc |
-| GRANT_ISSUED → ACTION_COMPLETED | Quyền được kiểm tra và tác vụ hoàn tất theo cơ chế thực thi |
-| APPROVED → REVIEW_REQUIRED | Có thay đổi đáng kể hoặc điều kiện đã mất hiệu lực |
+| `WAITING_EVIDENCE` → `REVIEWABLE` | Sufficient inputs to review under contract, not yet guaranteeing approval |
+| `REVIEWABLE` → `PENDING_APPROVAL` | Snapshot version locked and assigned to authorized personnel |
+| `PENDING_APPROVAL` → `APPROVED` | Valid decision set satisfies policy for the exact snapshot |
+| `APPROVED` → `GRANT_ISSUED` | Conditions remain valid, waiting period if any has ended |
+| `GRANT_ISSUED` → `ACTION_COMPLETED` | Authority checked and action finished per execution mechanism |
+| `APPROVED` → `REVIEW_REQUIRED` | Material change occurred or conditions became invalid |
 
-Không để client gửi trực tiếp state = APPROVED hoặc requiredApprovals = 0 để điều khiển luồng. Trạng thái và điều kiện chuyển là dữ liệu server quản lý.
+Do not let clients send `state = APPROVED` or `requiredApprovals = 0` directly to control the flow. States and transition conditions are server-managed data.
 
-Nếu người yêu cầu rút case, request hết hạn hoặc phát hiện dấu hiệu chiếm đoạt, các quyết định và quyền chưa dùng cần được xử lý theo policy. Không chỉ đổi nhãn ticket mà để một grant cũ tiếp tục dùng được.
+If the requester withdraws the case, the request expires, or takeover signs are detected, unused decisions and grants must be handled per policy. Do not merely relabel the ticket while leaving an old grant usable.
 
-Thời hạn đợi bổ sung hồ sơ, thời hạn quyết định và thời hạn quyền thực thi là những đại lượng khác nhau. Việc kéo dài một thời hạn không tự kéo dài những thời hạn còn lại.
+Deadlines for waiting on supplemental records, decision expiration, and execution-grant expiration are distinct quantities. Extending one deadline does not automatically extend the others.
 
-## 6. Chính sách phê duyệt và tính độc lập
+## 6. Approval policy and independence
 
-Số người cần phê duyệt phải dựa trên tác động, mô hình rủi ro và khả năng tổ chức, không có một con số phù hợp cho mọi hệ thống.
+The required number of approvers must be based on impact, risk model, and organizational capacity; there is no single number fitting all systems.
 
-Ví dụ, một policy nội bộ có thể yêu cầu hai người độc lập cho nhánh hỗ trợ thay MFA của nhóm tài khoản có quyền cao. Đây là lựa chọn minh họa, không phải khẳng định mọi case đều phải có hai approver.
+For example, an internal policy may require two independent people for the support MFA-replacement branch on high-privilege accounts. This is an illustrative choice, not a claim that every case must have two approvers.
 
-Một chính sách nhiều người cần quy định:
+A multi-person policy must specify:
 
-- Ai đủ điều kiện tham gia.
-- Ai không được tự xét case mình tạo hoặc bằng chứng mình xác nhận.
-- Những cặp nhiệm vụ nào bị coi là xung đột.
-- Các quyết định phải thuộc cùng snapshot và cùng phạm vi.
-- Có yêu cầu về nhóm quyền hoặc trách nhiệm khác nhau không.
-- Cách xử lý khi xuất hiện quyết định từ chối.
-- Quyền bị thu hồi sau phê duyệt được xử lý thế nào.
-- Thời hạn áp dụng của từng quyết định.
+- Who is eligible to participate.
+- Who cannot self-review a case they created or evidence they verified.
+- Which pairs of duties are considered conflicting.
+- Decisions must belong to the same snapshot and same scope.
+- Whether different permission groups or responsibilities are required.
+- How to handle a denial decision when it occurs.
+- How permissions revoked after approval are handled.
+- Applicability window of each decision.
 
-Hai chữ ký không đủ nếu cả hai người chỉ xác nhận thông tin do một nguồn không đáng tin cung cấp. Kiểm soát nhiều người giúp giảm một số rủi ro sai sót và lạm quyền; nó không thay chất lượng bằng chứng.
+Two signatures are insufficient if both people merely confirm information from an untrusted source. Multi-person controls reduce certain error and abuse risks; they do not replace evidence quality.
 
-Không tự chọn các phiếu thuận và bỏ qua phiếu từ chối để đạt đủ số. Policy phải xác định rõ một từ chối có chặn, buộc xem xét lại hay có quy trình giải quyết nào.
+Do not cherry-pick approvals and ignore rejections to meet a count. Policy must define clearly whether a rejection blocks, forces re-review, or follows a resolution process.
 
-Nếu chuyển case sang nhóm khác, giữ lịch sử quyết định và lý do chuyển. Không tạo ticket mới để xóa dấu vết những lần từ chối trước đó. Những case liên quan cần được phát hiện ở phạm vi nội bộ có quyền truy cập phù hợp, không công khai thông tin tài khoản cho người yêu cầu.
+If transferring a case to another team, preserve decision history and transfer reasons. Do not create a new ticket to erase traces of prior rejections. Related cases must be discovered internally under proper access controls without exposing account info to the requester.
 
-## 7. Ghi quyết định như một dữ kiện có ràng buộc
+## 7. Recording decisions as bound facts
 
-Một quyết định phê duyệt cần thể hiện không chỉ “ai bấm nút” mà còn “đã chấp thuận điều gì”.
+An approval decision must reflect not only "who clicked the button" but also "what was approved".
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~json
 {
@@ -166,183 +166,183 @@ Ví dụ dữ liệu:
 }
 ~~~
 
-Mọi ID và thời điểm ở đây là dữ liệu minh họa. Khoảng hiệu lực một giờ không phải khuyến nghị chung.
+All IDs and timestamps here are illustrative data. The one-hour validity window is not a general recommendation.
 
-approverRef, thời điểm server và quyền áp dụng phải được xác lập từ ngữ cảnh tin cậy. Trình duyệt không được tự chọn danh tính người phê duyệt.
+`approverRef`, server timestamp, and applicable permissions must be established from trusted context. The browser must not choose the approver's identity.
 
-Những dữ kiện quan trọng:
+Important facts:
 
-- snapshotVersion xác định bộ thông tin đã được xem.
-- scope giới hạn tác vụ.
-- accountSecurityContextVersion gắn quyết định với ngữ cảnh bảo mật liên quan.
-- policyVersion giúp giải thích điều kiện dùng để xét.
-- evidenceAssessmentRef trỏ tới kết quả đánh giá, không chứa nguyên tài liệu.
-- validUntil giới hạn khả năng dùng lại một quyết định cũ.
+- `snapshotVersion` identifies the set of information that was viewed.
+- `scope` limits the action.
+- `accountSecurityContextVersion` binds the decision to the relevant security context.
+- `policyVersion` helps explain the criteria used for review.
+- `evidenceAssessmentRef` points to the evaluation result, without containing raw documents.
+- `validUntil` limits reusing an old decision.
 
-Có thể dùng version riêng cho ngữ cảnh bảo mật thay vì version thay đổi theo mọi cập nhật không liên quan. Một lần ghi chú hỗ trợ không nhất thiết làm mất hiệu lực quyết định, nhưng đổi yếu tố xác thực hoặc đích nhận quyền có thể là thay đổi đáng kể.
+A dedicated version for security context can be used instead of a version that changes on every unrelated update. A support note does not necessarily invalidate a decision, but changing an auth factor or authority destination can be a material change.
 
-Ghi chú tự do có thể bổ sung giải thích nhưng không thay thế các trường ràng buộc. Nó cũng không nên chứa bí mật hoặc toàn bộ hồ sơ xác minh.
+Free-form notes can add explanation without replacing binding fields. They should also not contain secrets or full verification records.
 
-## 8. Chống quyết định trùng và thay đổi đồng thời
+## 8. Preventing duplicate decisions and concurrent changes
 
-Một approver có thể bấm hai lần, trình duyệt có thể gửi lại hoặc một request mạng có thể timeout sau khi server đã lưu quyết định.
+An approver may click twice, a browser may retry, or a network request may time out after the server already saved the decision.
 
-API cần có cơ chế idempotency cho cùng một thao tác, đồng thời ràng buộc một người chỉ đóng góp số quyết định mà policy cho phép trên cùng snapshot. Hai request HTTP không được biến thành hai phiếu của hai người.
+The API needs idempotency for the same operation while constraining one person to contribute only the policy-permitted number of decisions on the same snapshot. Two HTTP requests must not turn into two votes from two people.
 
-Khi hai approver xử lý cùng lúc:
+When two approvers act concurrently:
 
-1. Server kiểm tra cả hai đang xem cùng snapshot.
-2. Mỗi quyết định được lưu với actor và phiên bản đúng.
-3. Phép đánh giá tập quyết định được thực hiện dưới cơ chế đồng thời phù hợp.
-4. Chuyển sang APPROVED chỉ xảy ra khi điều kiện thực sự thỏa.
-5. Việc tạo quyền thực thi không bị lặp do hai luồng cùng thấy đủ số.
+1. The server verifies both are viewing the same snapshot.
+2. Each decision is saved with the proper actor and version.
+3. Evaluating the decision set runs under appropriate concurrency control.
+4. Transitioning to `APPROVED` happens only when conditions truly pass.
+5. Creating execution authority is not duplicated due to two threads both seeing the quota met.
 
-Nếu trong lúc xét, người yêu cầu đổi mục đích hoặc thêm đích liên hệ mới, quyết định cũ không tự áp dụng cho snapshot mới. Những phần thay đổi ảnh hưởng đến quyền phải được đưa vào xem xét lại theo policy.
+If during review the requester changes the purpose or adds a new contact destination, old decisions do not automatically apply to the new snapshot. Changes affecting permissions must be re-reviewed per policy.
 
-Không dùng một cờ approved trên ticket để bỏ qua những vấn đề này. Cờ đó không thể hiện phạm vi, phiên bản, số phiếu hợp lệ hoặc thời hạn.
+Do not use a boolean `approved` flag on a ticket to skip these issues. That flag fails to represent scope, version, valid vote count, or expiration.
 
-Nhân viên mất quyền hoặc rời nhóm trong lúc case chờ cũng là một thay đổi cần policy xử lý. Có thể phải đánh giá lại tính hợp lệ của tập quyết định trước khi cấp hoặc sử dụng quyền, thay vì chỉ kiểm tra quyền tại lần bấm đầu tiên.
+An employee losing permissions or leaving a group while a case waits is also a change policy must handle. Validity of the decision set may need re-evaluation before issuing or exercising authority, rather than checking permissions only on the first click.
 
-## 9. Phê duyệt được chuyển thành quyền tác vụ có giới hạn
+## 9. Turning approval into bounded action authority
 
-Sau APPROVED, hệ thống có thể tạo một recovery grant để cho phép bước tiếp theo. Grant cần được ràng buộc với:
+After `APPROVED`, the system can create a recovery grant allowing the next step. The grant must bind to:
 
-- Account, tenant và request.
-- Tác vụ cụ thể.
-- Phiên bản hồ sơ hoặc quyết định có hiệu lực.
-- Ngữ cảnh người yêu cầu hoặc kênh tiếp tục đã được thiết lập phù hợp.
-- Thời hạn.
-- Cơ chế dùng một lần hoặc giới hạn sử dụng theo hợp đồng.
-- Điều kiện thu hồi và điều kiện kiểm tra lại.
+- Account, tenant, and request.
+- Specific action.
+- Valid case or decision version.
+- Appropriately established requester context or continuation channel.
+- Expiration.
+- Single-use or contract-defined usage limit.
+- Revocation and re-check conditions.
 
-Grant không nên là quyền quản trị chung. Quyền cho đăng ký một yếu tố mới không tự cho phép xem dữ liệu tài khoản, thay email bảo mật hoặc xóa mọi session.
+A grant should not be general admin authority. Permission to enroll a new factor does not automatically allow viewing account data, changing the security email, or deleting all sessions.
 
-Nếu grant được biểu diễn bằng token, việc sinh, lưu, chuyển giao và sử dụng token phải có cơ chế bảo vệ tương ứng. Nhân viên không cần đọc token rồi gửi thủ công qua một kênh tùy ý.
+If the grant is represented by a token, generating, storing, delivering, and using the token must have corresponding protections. Staff should not read the token and send it manually over an arbitrary channel.
 
-Không mặc định gửi grant tới địa chỉ mới mà người yêu cầu cung cấp. Việc chọn đích nhận quyền phải thuộc chính phạm vi đã được xác minh và phê duyệt.
+Do not send a grant by default to a new address provided by the requester. Selecting the authority destination must belong to the verified and approved scope itself.
 
-Một phiên khôi phục hạn chế có thể cho phép nhập challenge hoặc hoàn thành đăng ký credential mới. Nó không phải session đăng nhập đầy đủ. Chỉ sau khi mọi điều kiện của luồng đã thỏa mới áp dụng chính sách đăng nhập tiếp theo.
+A restricted recovery session may allow entering a challenge or completing new credential enrollment. It is not a full login session. Only after all flow conditions are satisfied does the subsequent sign-in policy apply.
 
-Với passkey, người dùng cần hoàn tất quy trình đăng ký credential mới theo cơ chế của sản phẩm. Hỗ trợ không được yêu cầu người dùng gửi khóa riêng, và phê duyệt không có nghĩa hệ thống đã phục hồi một khóa riêng bị mất.
+For passkeys, the user must complete enrolling a new credential via the product's mechanism. Support must not ask the user to send a private key, and approval does not mean the system recovered a lost private key.
 
-## 10. Kiểm tra cuối cùng tại điểm thực thi
+## 10. Final checks at execution time
 
-Giữa lúc phê duyệt và lúc thực thi, tài khoản hoặc hồ sơ có thể thay đổi. Một grant chưa dùng có thể hết hạn, bị thu hồi hoặc không còn phù hợp vì chủ tài khoản đã tự khôi phục qua nhánh khác.
+Between approval and execution, the account or case may change. An unused grant may expire, be revoked, or become inappropriate because the account owner self-recovered via another branch.
 
-[OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) đề cập kiểm soát ở server, ràng buộc dữ liệu giao dịch và bước kiểm tra cuối trước thực thi. Trong luồng hỗ trợ, các nguyên tắc đó được áp dụng cho đúng tác vụ khôi phục, không chỉ cho trạng thái ticket.
+[OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) covers server-side controls, transaction data binding, and final pre-execution checks. In the support flow, those principles apply to the exact recovery action, not merely to ticket status.
 
-Một giao dịch minh họa khi tác vụ và dữ liệu kiểm soát nằm trong cùng cơ sở dữ liệu:
+An illustrative transaction when the action and control data reside in the same database:
 
 ~~~text
 BEGIN
 
-  Khóa hoặc kiểm soát đồng thời phù hợp trên account, request và grant
-  Nạp quyết định và policy áp dụng từ nguồn tin cậy
-  Kiểm tra request chưa bị hủy, đóng hoặc hết hạn
-  Kiểm tra grant còn hiệu lực, chưa dùng, chưa bị thu hồi
-  Kiểm tra scope, người nhận quyền và phiên bản ngữ cảnh
-  Kiểm tra tập quyết định vẫn đủ điều kiện theo policy
-  Thực hiện đúng tác vụ được cho phép
-  Tiêu thụ grant và cập nhật trạng thái
-  Lưu audit bắt buộc
-  Lưu công việc thông báo hoặc chuyển tiếp nếu cần
+  Lock or apply appropriate concurrency control on account, request, and grant
+  Load decision and applicable policy from trusted source
+  Verify request is not cancelled, closed, or expired
+  Verify grant is valid, unused, and unrevoked
+  Verify scope, grantee, and context version
+  Verify decision set still meets policy conditions
+  Execute the exact permitted action
+  Consume grant and update state
+  Persist mandatory audit record
+  Enqueue notification or follow-up work if needed
 
 COMMIT
 ~~~
 
-Không giữ khóa cơ sở dữ liệu trong một cuộc gọi mạng kéo dài rồi giả định toàn bộ các hệ thống cùng rollback được.
+Do not hold database locks across a long network call and assume all systems can roll back together.
 
-Nếu tác vụ đi qua nhiều kho hoặc nhà cung cấp, cần mô hình thực thi bền vững, idempotency và xử lý kết quả chưa biết phù hợp. Timeout không luôn đồng nghĩa tác vụ chưa xảy ra. Không tự phát lại grant hoặc cấp một grant khác chỉ để thử lại từ đầu.
+If the action spans multiple stores or providers, durable execution models, idempotency, and proper handling of unknown outcomes are required. A timeout does not always mean the action did not happen. Do not reissue a grant or grant another one just to retry from scratch.
 
-Những tác động như vô hiệu hóa yếu tố cũ, thay credential và xử lý session phải được mô tả rõ trong phạm vi thực thi. Phê duyệt thay MFA không tự quyết định mọi chính sách session; nhưng hệ thống cũng không được quên xử lý session khi policy của tình huống bị chiếm đoạt yêu cầu.
+Effects such as invalidating old factors, changing credentials, and handling sessions must be explicitly described in the execution scope. Approving an MFA replacement does not decide all session policies on its own; yet the system must not forget session handling when a takeover-scenario policy requires it.
 
-Nếu policy thay đổi sau lúc phê duyệt, cần có quy tắc xác định quyết định cũ còn được phép dùng hay phải xét lại. Không để client chọn một phiên bản policy dễ hơn.
+If policy changes after approval, rules must determine whether old decisions remain usable or must be re-reviewed. Do not let clients pick an easier policy version.
 
-## 11. Trải nghiệm của approver phải giúp ra quyết định đúng
+## 11. Approver experience must aid correct decisions
 
-Giao diện xét duyệt nên trình bày những thông tin người có quyền cần biết:
+The review UI should present what authorized staff need to know:
 
-- Tác vụ và tác động chính xác.
-- Tài khoản, tenant và phạm vi công việc phù hợp.
-- Kết quả bằng chứng cùng nguồn và thời hạn.
-- Những dữ kiện chưa kết luận được.
-- Những thay đổi so với snapshot đã xem trước đó.
-- Quyết định khác và các xung đột liên quan.
-- Policy áp dụng và lý do hệ thống yêu cầu thêm bước.
+- Exact action and impact.
+- Account, tenant, and appropriate work scope.
+- Evidence results along with source and expiration.
+- Inconclusive facts.
+- Changes compared to the previously viewed snapshot.
+- Other decisions and related conflicts.
+- Applicable policy and why the system requires extra steps.
 
-Không chỉ hiển thị nút Approve cạnh một ghi chú “khách hàng đang gấp”. Việc thúc ép về thời gian không chứng minh danh tính.
+Do not just show an Approve button next to a note saying "customer is in a hurry". Time pressure does not prove identity.
 
-Đối với thao tác nhạy cảm, có thể yêu cầu xác thực lại hoặc mức xác thực phù hợp cho nhân viên theo policy. Một session bị đánh cắp của nhân viên không nên có khả năng duyệt vô hạn mà không có các kiểm soát khác.
+For sensitive actions, re-authentication or an appropriate assurance level for staff may be required per policy. A stolen staff session should not be able to approve indefinitely without other controls.
 
-API cần kiểm tra trạng thái, version và quyền kể cả khi giao diện đã kiểm tra. Các cơ chế bảo vệ request của phiên nhân viên, nguồn thao tác và việc hiển thị xác nhận phải được thiết kế phù hợp; không phụ thuộc vào một trường ẩn trong form.
+The API must check status, version, and permissions even when the UI already checked. Protections for the staff session request, action origin, and confirmation display must be designed properly, without relying on a hidden form field.
 
-Người phê duyệt không nhất thiết phải xem nguyên tài liệu nếu kết quả đánh giá tin cậy và tham chiếu đủ cho nhiệm vụ. Khi cần xem chi tiết, quyền mở hồ sơ cần được kiểm tra riêng và có dấu vết.
+Approvers do not necessarily need to view raw documents if trusted assessment results and references suffice for the task. When viewing details is required, access to open the record must be checked separately and audited.
 
-## 12. Ngoại lệ, khẩn cấp và thất bại phải có đường xử lý
+## 12. Exceptions, emergencies, and failures must have handling paths
 
-Những câu như “tôi là giám đốc”, “đang ở sân bay” hoặc “quản lý của bạn đã đồng ý qua điện thoại” là dữ kiện cần xử lý theo quy trình, không phải quyền bỏ qua xác minh.
+Statements like "I'm the director", "I'm at the airport", or "your manager agreed over the phone" are facts to handle per process, not authority to skip verification.
 
-Một quy trình ngoại lệ được thiết kế trước có thể quy định:
+A pre-designed exception process can specify:
 
-- Ai có thẩm quyền xử lý.
-- Những điều kiện nào vẫn không được bỏ.
-- Bằng chứng hoặc kiểm soát thay thế được chấp nhận.
-- Phạm vi quyền được cấp.
-- Thời hạn và yêu cầu theo dõi.
-- Cách ghi nhận lý do và các quyết định.
+- Who has authority to handle it.
+- Which conditions still cannot be skipped.
+- Acceptable alternative evidence or controls.
+- Scope of granted authority.
+- Expiration and monitoring requirements.
+- How reasons and decisions are recorded.
 
-Nhãn khẩn cấp không được tự đặt requiredApprovals về không hoặc mở một endpoint quản trị bỏ kiểm tra. Người quản lý không được chuyển lời chấp thuận qua ghi chú rồi làm mất nguồn gốc quyết định.
+An emergency label must not automatically set `requiredApprovals` to zero or open an unchecked admin endpoint. Managers must not pass verbal approval via a note and lose decision provenance.
 
-Nếu thiếu bằng chứng, kết quả đúng có thể là cần bổ sung, không kết luận được hoặc từ chối. Không chuyển INCONCLUSIVE thành APPROVE chỉ để giảm thời gian xử lý.
+If evidence is lacking, the right outcome may be needing additions, inconclusive, or denied. Do not turn `INCONCLUSIVE` into `APPROVE` just to reduce handling time.
 
-Quy trình cũng cần có lối kết thúc rõ: case không đủ điều kiện không nên nằm vô thời hạn trong hàng chờ không ai chịu trách nhiệm. Người yêu cầu cần biết bước tiếp theo hoặc kết quả ở mức thông tin được phép cung cấp.
+The process also needs clear termination paths: ineligible cases should not sit indefinitely in an unowned queue. The requester needs to know next steps or outcomes within permitted disclosure limits.
 
-Việc thiếu nhân sự phê duyệt không tự tạo quyền cho một người tự duyệt. Nếu có cơ chế thay thế, nó phải thuộc policy; nếu không có, hệ thống giữ trạng thái chờ hoặc kết thúc theo hợp đồng thay vì lách điều kiện.
+A shortage of approvers does not automatically grant one person permission to self-approve. If a fallback mechanism exists, it must belong to policy; otherwise, the system stays waiting or closes under contract rather than bypassing conditions.
 
-## 13. Thông báo, audit và số liệu vận hành
+## 13. Notifications, audit, and operational metrics
 
-Thông báo cần gắn với đúng sự kiện:
+Notifications must tie to exact events:
 
-- Case được tiếp nhận.
-- Cần bổ sung đầu vào.
-- Quyết định được lưu.
-- Quyền tiếp tục được cấp nếu phù hợp.
-- Tác vụ thực sự hoàn tất.
-- Request bị hủy, hết hạn hoặc bị thu hồi quyền.
+- Case received.
+- Supplemental input needed.
+- Decision recorded.
+- Continuation authority issued if applicable.
+- Action actually completed.
+- Request cancelled, expired, or authority revoked.
 
-Không gửi thư “MFA đã thay thành công” chỉ vì approver vừa chấp thuận. Không gửi cảnh báo bảo mật duy nhất tới địa chỉ mới chưa được thiết lập phù hợp.
+Do not send "MFA changed successfully" just because an approver approved. Do not send security alerts solely to a newly added, improperly established address.
 
-Thông báo về thay đổi nhạy cảm nên tới những kênh được policy chọn từ nguồn tin cậy. Người khởi xướng không được tự thay danh sách người nhận cảnh báo để che hoạt động.
+Notifications of sensitive changes should go to policy-selected channels from trusted sources. The initiator must not alter the alert recipient list on their own to hide activity.
 
-Audit cần giữ được:
+Audit trails must preserve:
 
-- Actor thực sự của bước tiếp nhận, đánh giá, phê duyệt và thực thi.
-- Snapshot, scope, policy và ngữ cảnh liên quan.
-- Những quyết định thuận, từ chối, yêu cầu bổ sung và thu hồi.
-- Lý do xét lại sau thay đổi.
-- Sự kiện grant được cấp, dùng, hết hạn hoặc thu hồi.
-- Kết quả tác vụ đã được xác nhận.
+- Actual actors for intake, evaluation, approval, and execution.
+- Snapshot, scope, policy, and relevant context.
+- Approvals, denials, requests for additions, and revocations.
+- Reasons for re-review after changes.
+- Grant issuance, usage, expiration, or revocation events.
+- Confirmed action outcomes.
 
-Không sửa quyết định cũ để trông như người phê duyệt đã xem snapshot mới. Nếu cần đính chính, lưu bản bổ sung và liên kết phù hợp.
+Do not edit old decisions to look as if the approver saw the new snapshot. If corrections are needed, store an addendum and link it properly.
 
-Metrics có thể đo thời gian chờ, số hồ sơ theo trạng thái và nhóm kết quả. Không gắn email, giấy tờ hoặc case ID làm label. Một tỷ lệ chấp thuận cao không tự chứng minh quy trình tốt; nó có thể phản ánh giảm điều kiện xét duyệt.
+Metrics can measure wait times, case counts by state, and outcome groups. Do not attach emails, documents, or case IDs as labels. A high approval rate does not by itself prove a good workflow; it may reflect lowered review criteria.
 
-Mục tiêu vận hành cần cân bằng thời gian hỗ trợ với việc giữ đủ kiểm soát. Không thưởng cho nhân viên chỉ dựa trên tốc độ đóng hoặc số case được approve.
+Operational targets must balance support time with maintaining sufficient controls. Do not reward staff solely on closing speed or number of approved cases.
 
-## 14. Tình huống vận dụng
+## 14. Operational scenario
 
-Một người báo mất điện thoại có MFA và passkey. Họ mở case yêu cầu đăng ký lại MFA, đồng thời đưa một địa chỉ email mới để nhận kết quả.
+Someone reports losing a phone containing MFA and a passkey. They open a case requesting MFA re-enrollment, while providing a new email address to receive results.
 
-Luồng minh họa xử lý như sau:
+Illustrative processing flow:
 
-1. Intake tạo case và hướng dẫn phương thức xác minh được policy hỗ trợ; email mới chưa thành kênh nhận quyền.
-2. Bằng chứng được đánh giá và liên kết với tài khoản theo phương pháp phù hợp. Hồ sơ chưa đủ không được đưa thành VERIFIED.
-3. Snapshot phiên bản 7 được chốt cho phạm vi REBIND_MFA.
-4. Policy của nhóm tài khoản này yêu cầu hai approver độc lập; các quyết định đều phải thuộc phiên bản 7.
-5. Trong lúc chờ, người yêu cầu bổ sung đề nghị đổi email bảo mật. Hệ thống không tự mở rộng hai quyết định cũ sang thay đổi đó.
-6. Sau khi phạm vi được xử lý đúng quy trình, hệ thống chỉ cấp quyền tác vụ tương ứng, với thời hạn và ngữ cảnh tiếp tục được ràng buộc.
-7. Trước khi thực thi, hệ thống kiểm tra request, grant, phiên bản bảo mật và các điều kiện hiện tại.
-8. Tác vụ hoàn tất mới tạo sự kiện hoàn tất, thông báo liên quan và xử lý session theo policy.
-9. Nếu người dùng đã tự khôi phục qua nhánh khác hoặc request bị hủy trước bước 7, grant cũ không được tiếp tục thay yếu tố.
+1. Intake creates the case and guides policy-supported verification methods; the new email does not yet become an authority-receiving channel.
+2. Evidence is evaluated and bound to the account via appropriate methods. Insufficient records are not marked `VERIFIED`.
+3. Snapshot version 7 is locked for scope `REBIND_MFA`.
+4. Policy for this account group requires two independent approvers; both decisions must belong to version 7.
+5. While waiting, the requester adds a request to change the security email. The system does not automatically extend the two old decisions to that change.
+6. After the scope is processed properly, the system issues only the corresponding action authority, with expiration and continuation context bound.
+7. Before execution, the system checks the request, grant, security version, and current conditions.
+8. Only upon action completion are completion events, related notifications, and policy-based session handling triggered.
+9. If the user already self-recovered via another branch or the request was cancelled before step 7, the old grant cannot proceed to change factors.
 
-Trong toàn bộ quá trình, cần giữ rõ **ai có quyền quyết định, quyết định dựa trên dữ kiện nào, cho phép tác vụ nào và còn hiệu lực tới đâu**. Quy trình hỗ trợ chỉ hoàn thành vai trò bảo vệ khi những ràng buộc đó tiếp tục được kiểm tra tại thời điểm hành động.
+Throughout the entire process, keep clear **who has decision authority, what facts the decision rests on, which action it permits, and how long it remains valid**. The support workflow fulfills its protective role only when those constraints continue to be checked at the time of action.

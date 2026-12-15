@@ -1,312 +1,312 @@
-# Inventory freshness
+# Inventory Freshness
 
-Danh mục bề mặt tấn công chỉ phản ánh đúng hệ thống trong một khoảng thời gian. Một dịch vụ mới có thể được triển khai trong vài phút, một API có thể được mở thêm qua gateway, một tài khoản cloud có thể tạo host tạm thời, hoặc một nhà cung cấp có thể thay đổi endpoint và quyền tích hợp. Nếu danh mục không được cập nhật, nhóm bảo mật sẽ ưu tiên dựa trên một bức tranh đã cũ: điểm vào mới có thể bị bỏ sót, tài sản đã thu hồi vẫn bị tính là đang hoạt động và các kiểm soát được ghi nhận có thể không còn đúng.
+An attack surface catalog reflects the system accurately only for a limited window. A new service can deploy in minutes, an API can be exposed via a gateway, a cloud account can spin up temporary hosts, or a vendor can change endpoints and integration permissions. If the catalog is not updated, security teams prioritize based on an outdated picture: new entry points may be missed, retired assets still counted as active, and documented controls may no longer hold true.
 
-**Inventory freshness** là mức độ cập nhật, đầy đủ và có thể xác minh của thông tin trong danh mục tài sản và bề mặt tấn công tại thời điểm sử dụng. Một bản ghi mới về ngày sửa đổi chưa chắc đã mới về mặt thực tế. Điều quan trọng là dữ liệu có phản ánh trạng thái đang chạy, có nguồn đáng tin cậy, có thời điểm quan sát rõ ràng và đã được xác minh khi cần hay không.
+**Inventory freshness** is the degree to which information in the asset and attack surface catalogs is up to date, complete, and verifiable at the time of use. A record with a recent modification date is not necessarily fresh in reality. What matters is whether the data reflects the running state, comes from reliable sources, has explicit observation timestamps, and has been verified where needed.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, duy trì inventory freshness giúp tổ chức theo dõi thay đổi của ứng dụng, API, host, cloud, danh tính, mạng và chuỗi cung ứng. Mục tiêu là phát hiện sai lệch sớm, ưu tiên kiểm tra các bản ghi có khả năng đã lỗi thời và bảo đảm quyết định gia cố hoặc kiểm thử có phạm vi dựa trên thông tin đủ mới.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, maintaining inventory freshness enables organizations to track changes across applications, APIs, hosts, cloud, identities, networks, and the supply chain. The goal is to catch drift early, prioritize inspecting potentially stale records, and ensure hardening decisions or scoped testing rely on sufficiently current information.
 
-## 1. Freshness có nghĩa gì?
+## 1. What Does Freshness Mean?
 
-Một bản ghi inventory có thể được đánh giá theo nhiều khía cạnh:
+An inventory record can be evaluated across several dimensions:
 
-- **Tính mới (freshness):** thông tin được quan sát hoặc xác minh gần đây đến mức phù hợp với tốc độ thay đổi và mức rủi ro của tài sản.
-- **Tính đầy đủ (completeness):** các trường và mối quan hệ cần thiết đã có, chẳng hạn owner, môi trường, mức phơi bày, danh tính và phụ thuộc.
-- **Tính chính xác (accuracy):** thông tin khớp với trạng thái thực tế và không bị suy đoán từ dữ liệu cũ.
-- **Khả năng truy nguyên (traceability):** biết dữ liệu đến từ nguồn nào, được thu thập lúc nào, ai xác minh và có bằng chứng gì.
-- **Tính nhất quán (consistency):** các nguồn khác nhau không mâu thuẫn chưa được giải thích, ví dụ CMDB ghi host đã tắt trong khi cloud inventory cho thấy instance vẫn chạy.
+- **Freshness:** information was observed or verified recently enough to match the asset's rate of change and risk level.
+- **Completeness:** required fields and relationships are populated, such as owner, environment, exposure, identities, and dependencies.
+- **Accuracy:** information matches actual state rather than being inferred from stale data.
+- **Traceability:** knowing which source supplied the data, when it was collected, who verified it, and what evidence exists.
+- **Consistency:** different sources do not exhibit unexplained contradictions, e.g., the CMDB marking a host stopped while cloud inventory shows the instance still running.
 
-Các khía cạnh này liên quan nhưng không thay thế nhau. Một bản ghi có thể được cập nhật hôm nay nhưng vẫn thiếu owner; một bản ghi đầy đủ có thể chứa IP đã thay đổi từ tuần trước; một nguồn runtime mới có thể đáng tin cậy về trạng thái máy nhưng không biết chức năng nghiệp vụ của máy. Vì vậy, không nên dùng riêng trường ngày cập nhật để kết luận rằng inventory đã đáng tin cậy.
+These dimensions are related but not interchangeable. A record updated today might still lack an owner; a complete record might hold an IP that changed last week; a fresh runtime source may accurately reflect machine state without knowing business function. Therefore, never rely solely on an updated-date field to conclude an inventory is trustworthy.
 
-### Freshness phụ thuộc vào tốc độ thay đổi
+### Freshness Depends on Rate of Change
 
-Không có một thời hạn chung phù hợp cho mọi tài sản. Một API Internet-facing có thể thay đổi theo từng lần phát hành; một máy chủ vật lý trong vùng kiểm soát có thể thay đổi chậm hơn; một pod hoặc container có vòng đời ngắn; quyền OAuth hoặc IAM có thể thay đổi ngay khi một ứng dụng được cấp scope mới.
+No single retention threshold fits every asset. An Internet-facing API can change with every release; a physical server in a controlled zone may change more slowly; a pod or container has a short lifetime; OAuth or IAM permissions can change the moment an application receives a new scope.
 
-Tần suất xác minh nên dựa trên:
+Verification frequency should be based on:
 
-1. Tốc độ tạo, sửa và thu hồi tài sản.
-2. Khả năng tiếp cận từ Internet, đối tác hoặc mạng nội bộ.
-3. Mức nhạy cảm của dữ liệu và mức đặc quyền.
-4. Mức độ kết nối tới hệ thống khác và khả năng tạo đường tấn công.
-5. Khả năng tự động thu thập dữ liệu đáng tin cậy.
-6. Thời gian tối đa mà tổ chức có thể chấp nhận một thay đổi chưa được phát hiện.
+1. Rate of asset creation, modification, and retirement.
+2. Reachability from the Internet, partners, or internal networks.
+3. Data sensitivity and privilege level.
+4. Connectivity to other systems and attack-path potential.
+5. Ability to automatically collect reliable data.
+6. Maximum duration the organization can tolerate an undetected change.
 
-## 2. Vì sao inventory nhanh chóng lỗi thời?
+## 2. Why Does Inventory Become Stale Rapidly?
 
-Các thay đổi có thể diễn ra ngoài quy trình kiểm kê thủ công:
+Changes can happen outside manual inventory workflows:
 
-| Nguồn thay đổi | Ví dụ | Nguy cơ đối với inventory |
+| Change Source | Examples | Risk to Inventory |
 |---|---|---|
-| Phát hành ứng dụng | Thêm API route, bật feature flag, đổi hostname | Endpoint mới không có bản ghi hoặc owner |
-| Hạ tầng cloud | Tạo VM, load balancer, bucket, serverless function hoặc security group | Tài sản mới không được đưa vào CMDB |
-| Container và orchestration | Pod, node, service hoặc ingress được tạo tự động | Danh mục tĩnh không phản ánh workload hiện tại |
-| Danh tính | Thêm service account, OAuth app, role hoặc token scope | Quyền mới và đường truy cập không được đánh giá |
-| Mạng | Mở port, thêm peering, thay route hoặc VPN | Mức phơi bày thay đổi nhưng nhãn cũ vẫn được giữ |
-| Chuỗi cung ứng | Thêm dependency, runner, registry hoặc pipeline | Điểm đưa mã và artifact vào hệ thống bị bỏ sót |
-| Bên thứ ba | Nhà cung cấp đổi API, chứng thư, region hoặc bên phụ trợ | Luồng dữ liệu và trách nhiệm không còn khớp |
-| Vòng đời tài sản | Tắt host, ngừng API, chấm dứt hợp đồng | Tài sản hoặc quyền tồn dư vẫn được ghi là hoạt động |
-| Quy trình khẩn cấp | Mở quyền tạm thời để xử lý sự cố | Ngoại lệ không được thu hồi sau khi công việc kết thúc |
+| Application releases | Adding API routes, enabling feature flags, changing hostnames | New endpoints lack records or owners |
+| Cloud infrastructure | Provisioning VMs, load balancers, buckets, serverless functions, or security groups | New assets omit entry into CMDB |
+| Containers and orchestration | Pods, nodes, services, or ingresses created automatically | Static catalogs fail to reflect current workloads |
+| Identities | Adding service accounts, OAuth apps, roles, or token scopes | New permissions and access paths go unassessed |
+| Networks | Opening ports, adding peering, changing routes or VPNs | Exposure shifts while old labels remain |
+| Supply chain | Adding dependencies, runners, registries, or pipelines | Code and artifact entry points are missed |
+| Third parties | Vendors changing APIs, certificates, regions, or sub-processors | Data flows and responsibilities no longer align |
+| Asset lifecycle | Shutting down hosts, retiring APIs, terminating contracts | Residual assets or permissions remain marked active |
+| Emergency procedures | Opening temporary privileges to handle incidents | Exceptions go unrevoked after work concludes |
 
-Ngoài thay đổi thực tế, inventory còn lỗi thời do vấn đề dữ liệu: nguồn đồng bộ bị ngắt, agent ngừng gửi, API thu thập thất bại, quyền đọc inventory bị thu hẹp, ánh xạ ID sai hoặc hai nguồn cập nhật không cùng thời điểm.
+Beyond real-world changes, inventories also go stale due to data issues: disconnected sync pipelines, stopped agents, failing collection APIs, narrowed inventory read permissions, bad ID mappings, or two sources updating at different times.
 
-## 3. Phân biệt thời điểm cập nhật và thời điểm quan sát
+## 3. Distinguishing Update Time from Observation Time
 
-Mỗi bản ghi nên phân biệt ít nhất ba mốc:
+Each record should distinguish at least three timestamps:
 
-| Mốc thời gian | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| Last observed | Lần gần nhất nguồn kỹ thuật quan sát thấy tài sản hoặc cấu hình |
-| Last verified | Lần gần nhất người hoặc quy trình có thẩm quyền xác minh thông tin quan trọng |
-| Last changed | Lần gần nhất phát hiện trạng thái thực tế thay đổi |
+| Last observed | Most recent time a technical source observed the asset or configuration |
+| Last verified | Most recent time an authorized person or process verified critical information |
+| Last changed | Most recent time actual state was detected to have changed |
 
-Có thể bổ sung thời điểm đồng bộ vào inventory và thời điểm cập nhật hồ sơ. Những mốc này giúp phân biệt một bản ghi vừa được đồng bộ lại với một tài sản thực sự vừa được kiểm tra.
+Catalog sync timestamps and record modification timestamps can be added. These milestones distinguish a record merely re-synced from an asset actually re-inspected.
 
-Ví dụ, CMDB được đồng bộ lúc 09:00 nhưng cloud inventory chỉ được thu thập lần cuối ba ngày trước. Dòng dữ liệu trong CMDB có thể mang timestamp hôm nay trong khi trạng thái cloud bên dưới vẫn cũ. Nếu hệ thống chỉ hiển thị ngày đồng bộ, người dùng dễ hiểu nhầm rằng tài sản đã được xác minh hôm nay.
+For example, the CMDB syncs at 09:00, yet the underlying cloud inventory was last collected three days ago. The CMDB row may bear today's timestamp while underlying cloud state remains outdated. If the system displays only the sync date, users easily misunderstand that the asset was verified today.
 
-Với dữ liệu thay đổi nhanh, nên lưu lịch sử quan sát thay vì chỉ ghi đè giá trị mới nhất. Lịch sử giúp trả lời cấu hình thay đổi khi nào, nguồn nào phát hiện và thay đổi đó có được phê duyệt hay không.
+For fast-changing data, store observation history rather than overwriting with only the latest value. History answers when a configuration changed, which source detected it, and whether the change was approved.
 
-## 4. Thiết kế chính sách freshness theo loại tài sản
+## 4. Designing Freshness Policies by Asset Type
 
-Chính sách cần xác định chu kỳ thu thập, chu kỳ xác minh, ngưỡng cảnh báo và hành động khi dữ liệu quá hạn. Có thể bắt đầu bằng các nhóm sau rồi điều chỉnh theo môi trường:
+Policies must define collection cadence, verification cadence, alert thresholds, and actions when data is overdue. Start with the following groupings and tailor to the environment:
 
-| Nhóm thông tin | Ví dụ nguồn | Cách duy trì phù hợp |
+| Information Group | Example Sources | Appropriate Maintenance Approach |
 |---|---|---|
-| Cloud resource và network exposure | Cloud inventory, API nền tảng, firewall và load balancer | Thu thập tự động thường xuyên và phát hiện sự kiện tạo/sửa/xóa |
-| Endpoint ứng dụng và API | Gateway, schema, runtime telemetry, release pipeline | Cập nhật theo mỗi lần phát hành và đối chiếu runtime theo lịch |
-| Host và thiết bị | CMDB, EDR, endpoint management, hypervisor | Đồng bộ trạng thái định kỳ; xác minh owner và vai trò theo lịch hoặc khi có thay đổi |
-| Danh tính và quyền | IAM, SSO, OAuth, secrets management | Theo dõi thay đổi quyền gần thời gian thực nếu có; rà soát quyền định kỳ theo mức rủi ro |
-| Mạng và kết nối | IPAM, DNS, firewall, VPN, service mesh | Thu thập sau thay đổi cấu hình và đối chiếu thường xuyên |
-| Third-party integration | Danh mục nhà cung cấp, cấu hình tenant, hợp đồng và API | Cập nhật khi thay đổi scope, dữ liệu, endpoint, nhà cung cấp hoặc trách nhiệm |
-| Dependency và artifact | SBOM, package registry, CI/CD và image registry | Cập nhật theo mỗi build/release và theo dõi thông báo thay đổi/lỗ hổng |
+| Cloud resources and network exposure | Cloud inventory, platform APIs, firewalls, and load balancers | Frequent automated collection and event detection for create/modify/delete |
+| Application endpoints and APIs | Gateways, schemas, runtime telemetry, release pipelines | Update on every release and reconcile runtime on schedule |
+| Hosts and devices | CMDB, EDR, endpoint management, hypervisors | Periodic state sync; verify owners and roles on schedule or upon change |
+| Identities and permissions | IAM, SSO, OAuth, secrets management | Monitor permission changes near real-time where available; review permissions periodically by risk |
+| Networks and connectivity | IPAM, DNS, firewalls, VPNs, service meshes | Collect after configuration changes and reconcile regularly |
+| Third-party integrations | Vendor catalogs, tenant configs, contracts, and APIs | Update when scopes, data, endpoints, vendors, or responsibilities change |
+| Dependencies and artifacts | SBOMs, package registries, CI/CD, and image registries | Update per build/release and monitor change/vulnerability advisories |
 
-Không nên áp dụng một chu kỳ giống nhau cho mọi trường. Ví dụ, IP động cần được quan sát thường xuyên, còn business owner có thể được xác minh theo quý hoặc khi tổ chức thay đổi. Quyền quản trị và endpoint công khai cần được theo dõi sát hơn trường mô tả ít ảnh hưởng.
+Do not apply an identical cadence to every field. For instance, dynamic IPs require frequent observation, whereas business owners may be verified quarterly or upon organizational changes. Administrative privileges and public endpoints must be tracked more closely than low-impact descriptive fields.
 
-Một chính sách khả thi cần trả lời:
+An actionable policy must answer:
 
-- Trường nào phải được tự động thu thập?
-- Trường nào cần owner xác nhận?
-- Nguồn nào được xem là nguồn chuẩn cho từng thuộc tính?
-- Dữ liệu quá bao lâu thì bị đánh dấu stale?
-- Ai nhận cảnh báo và ai chịu trách nhiệm xử lý?
-- Khi nguồn dữ liệu mất kết nối, inventory hiển thị trạng thái nào?
-- Bằng chứng nào cho phép chuyển bản ghi từ stale về verified?
+- Which fields must be collected automatically?
+- Which fields require owner confirmation?
+- Which source is considered authoritative for each attribute?
+- After how long without fresh data is a record marked `stale`?
+- Who receives alerts and who is accountable for handling them?
+- When a data source loses connectivity, what status does the inventory display?
+- What evidence allows moving a record from `stale` back to `verified`?
 
-## 5. Cập nhật theo sự kiện thay đổi
+## 5. Updating on Change Events
 
-Rà soát định kỳ giúp phát hiện những thay đổi bị bỏ sót, nhưng nhiều thay đổi quan trọng nên kích hoạt cập nhật ngay khi xảy ra. Đây là cách giảm khoảng thời gian giữa thay đổi thực tế và lúc inventory phản ánh thay đổi.
+Periodic reviews catch missed changes, but many critical changes should trigger updates immediately when they occur. This shrinks the gap between actual change and inventory reflection.
 
-### Sự kiện cần theo dõi
+### Events to Monitor
 
-- Tạo, xóa hoặc thay đổi host, VM, container node, serverless function và cloud resource.
-- Thêm hoặc gỡ API route, method, hostname, listener và webhook.
-- Thay đổi DNS, IP, firewall, security group, route, VPN hoặc peering.
-- Cấp, sửa, thu hồi role, service account, OAuth scope, token và chứng thư.
-- Thay đổi dữ liệu được chia sẻ, vị trí xử lý hoặc nhà cung cấp phụ trợ.
-- Thêm dependency, package, container image, runner hoặc quyền pipeline.
-- Đổi owner, môi trường, mức phân loại hoặc trạng thái vòng đời.
-- Mở quyền tạm thời, thay đổi khẩn cấp hoặc cấu hình ngoài quy trình.
+- Creation, deletion, or modification of hosts, VMs, container nodes, serverless functions, and cloud resources.
+- Addition or removal of API routes, methods, hostnames, listeners, and webhooks.
+- Changes to DNS, IPs, firewalls, security groups, routes, VPNs, or peering.
+- Granting, modifying, or revoking roles, service accounts, OAuth scopes, tokens, and certificates.
+- Changes to shared data, processing locations, or sub-processors.
+- Addition of dependencies, packages, container images, runners, or pipeline permissions.
+- Changes to owner, environment, classification, or lifecycle status.
+- Opening temporary privileges, emergency changes, or out-of-process configurations.
 
-### Luồng cập nhật mẫu
+### Sample Update Flow
 
 ~~~~mermaid
 flowchart TD
-    A["Sự kiện thay đổi từ cloud, code, IAM, mạng hoặc nhà cung cấp"] --> B["Thu thập sự kiện và định danh tài sản"]
-    B --> C["Đối chiếu với inventory hiện tại"]
-    C --> D{"Có thay đổi hoặc sai lệch?"}
-    D -->|Không| E["Lưu thời điểm kiểm tra và nguồn"]
-    D -->|Có| F["Cập nhật bản ghi và lịch sử"]
-    F --> G["Đánh giá phơi bày, quyền, dữ liệu và owner"]
-    G --> H{"Cần xác minh hoặc xử lý?"}
-    H -->|Có| I["Tạo nhiệm vụ cho owner và cảnh báo"]
-    H -->|Không| J["Ghi lý do và bằng chứng"]
-    I --> K["Xác minh sau khắc phục"]
-    J --> L["Inventory phản ánh trạng thái mới"]
+    A["Change event from cloud, code, IAM, network, or vendor"] --> B["Ingest event and asset identifier"]
+    B --> C["Reconcile with current inventory"]
+    C --> D{"Change or drift detected?"}
+    D -->|No| E["Save check timestamp and source"]
+    D -->|Yes| F["Update record and history"]
+    F --> G["Assess exposure, permissions, data, and owner"]
+    G --> H{"Verification or action needed?"}
+    H -->|Yes| I["Create owner task and alert"]
+    H -->|No| J["Record rationale and evidence"]
+    I --> K["Verify post-remediation"]
+    J --> L["Inventory reflects new state"]
     K --> L
     E --> L
 ~~~~
 
-Sơ đồ mô tả một quy trình tổng quát. Tổ chức có thể tích hợp sự kiện từ cloud audit log, source control, CI/CD, IAM và hệ thống quản lý thay đổi vào một luồng cập nhật tập trung.
+The diagram describes a general workflow. Organizations can feed events from cloud audit logs, source control, CI/CD, IAM, and change management systems into a centralized update stream.
 
-## 6. Đối chiếu nhiều nguồn và xử lý sai lệch
+## 6. Reconciling Multiple Sources and Handling Drift
 
-Một nguồn đơn lẻ thường chỉ quan sát được một phần hệ thống. Cần xác định nguồn chuẩn cho từng loại thông tin và cách xử lý khi các nguồn mâu thuẫn.
+A single source usually observes only part of the system. Define the authoritative source for each information type and how to resolve conflicts across sources.
 
-| Thuộc tính | Nguồn có thể ưu tiên | Nguồn đối chiếu |
+| Attribute | Preferred Authoritative Source | Cross-Check Source |
 |---|---|---|
-| Trạng thái cloud instance | Cloud control plane/inventory API | CMDB, EDR, network telemetry |
-| Endpoint đang phục vụ | API gateway, load balancer, runtime discovery | API specification, mã nguồn, WAF log |
-| Owner nghiệp vụ | CMDB hoặc hệ thống quản lý dịch vụ đã được giao trách nhiệm | Nhóm sản phẩm, hồ sơ thay đổi |
-| Owner kỹ thuật | Service catalog hoặc CMDB | CODEOWNERS, nhóm vận hành, on-call |
-| Quyền danh tính | IAM/identity provider | Cloud audit log, ứng dụng sử dụng token |
-| Mức phơi bày mạng | Firewall, routing, load balancer và cloud network config | Quan sát kết nối từ vùng kiểm thử được phép |
-| Thành phần phần mềm | Build manifest, SBOM và artifact registry | Repository, image đang chạy |
-| Quan hệ nhà cung cấp | Danh mục tích hợp và cấu hình tenant | Hợp đồng, tài liệu dịch vụ và xác nhận nhà cung cấp |
+| Cloud instance state | Cloud control plane / inventory API | CMDB, EDR, network telemetry |
+| Active serving endpoints | API gateway, load balancer, runtime discovery | API specification, source code, WAF logs |
+| Business owner | CMDB or designated service management system | Product teams, change records |
+| Technical owner | Service catalog or CMDB | CODEOWNERS, operations team, on-call |
+| Identity permissions | IAM / identity provider | Cloud audit logs, token-consuming applications |
+| Network exposure | Firewalls, routing, load balancers, and cloud network configs | Connection observation from authorized test zones |
+| Software components | Build manifests, SBOMs, and artifact registries | Repositories, running images |
+| Vendor relationships | Integration catalog and tenant configuration | Contracts, service documentation, and vendor confirmation |
 
-Khi có sai lệch, không tự động chọn giá trị mới nhất nếu nguồn đó không có thẩm quyền cho thuộc tính. Ví dụ, log mạng có thể chứng minh một IP đã phát sinh lưu lượng, nhưng không đủ để xác định owner nghiệp vụ. CMDB có thể biết owner nhưng không đủ để chứng minh host vẫn đang chạy.
+When discrepancies occur, do not automatically pick the newest value if that source lacks authority for the attribute. For example, network logs can prove an IP generated traffic, yet are insufficient to establish business ownership. The CMDB may know the owner, yet is insufficient to prove a host is still running.
 
-Quy trình xử lý sai lệch:
+Discrepancy-handling workflow:
 
-1. Ghi nhận hai hoặc nhiều giá trị mâu thuẫn cùng nguồn và timestamp.
-2. Xác định nguồn chuẩn cho thuộc tính đang tranh chấp.
-3. Kiểm tra độ trễ đồng bộ, phạm vi thu thập và khả năng nguồn bị thiếu dữ liệu.
-4. Giao owner xác minh nếu sai lệch ảnh hưởng quyền, dữ liệu hoặc vận hành.
-5. Cập nhật giá trị đã xác minh, giữ lịch sử và lý do quyết định.
-6. Sửa luồng tích hợp nếu sai lệch lặp lại do lỗi đồng bộ hoặc ánh xạ.
+1. Record two or more conflicting values with sources and timestamps.
+2. Identify the authoritative source for the disputed attribute.
+3. Check sync latency, collection scope, and potential missing data from sources.
+4. Assign an owner to verify if the drift affects permissions, data, or operations.
+5. Update the verified value, preserving history and decision rationale.
+6. Fix integration pipelines if drift recurs due to sync or mapping bugs.
 
-Không xóa bản ghi chỉ vì một nguồn không còn thấy tài sản. Tài sản có thể tạm ngắt mạng, agent bị lỗi hoặc API thu thập không có quyền đọc. Trạng thái nên thể hiện rõ “không quan sát được”, “đang xác minh”, “đã ngừng” và “đã thu hồi” để tránh biến thiếu dữ liệu thành kết luận sai.
+Do not delete records solely because a source stops seeing an asset. The asset may be temporarily offline, an agent broken, or collection APIs lacking read rights. Statuses should clearly distinguish "not observed", "verifying", "inactive", and "retired" to avoid turning missing data into wrong conclusions.
 
-## 7. Phát hiện bản ghi stale và khoảng trống inventory
+## 7. Detecting Stale Records and Inventory Gaps
 
-Một bản ghi nên có trạng thái freshness dễ hiểu. Ví dụ:
+A record should carry clear freshness statuses. For example:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| Current | Được quan sát hoặc xác minh trong ngưỡng áp dụng | Tiếp tục theo dõi |
-| Due for review | Sắp tới hạn xác minh | Đưa vào hàng đợi rà soát |
-| Stale | Quá ngưỡng freshness hoặc thiếu lần quan sát cần thiết | Cảnh báo owner và yêu cầu xác minh |
-| Conflicting | Các nguồn có thông tin không nhất quán | Điều tra nguồn và cập nhật bằng chứng |
-| Unmanaged | Được phát hiện nhưng chưa có owner hoặc bản ghi chuẩn | Tạo bản ghi và giao owner |
-| Not observed | Nguồn không còn quan sát được, chưa rõ đã thu hồi hay chưa | Xác minh trạng thái trước khi đóng |
-| Retired | Đã xác minh ngừng hoạt động và hoàn tất xử lý quyền/tài nguyên | Lưu lịch sử và kiểm tra tài sản tồn dư |
+| Current | Observed or verified within applicable threshold | Continue monitoring |
+| Due for review | Approaching verification deadline | Place in review queue |
+| Stale | Past freshness threshold or missing required observations | Alert owner and require verification |
+| Conflicting | Sources show inconsistent information | Investigate sources and update evidence |
+| Unmanaged | Discovered but lacking owner or canonical record | Create record and assign owner |
+| Not observed | Source no longer observes it; unclear if retired | Verify state before closing |
+| Retired | Confirmed decommissioned with permissions/resources handled | Retain history and check for residual assets |
 
-Các tín hiệu có thể dùng để phát hiện stale:
+Signals indicating staleness:
 
-- Last observed hoặc last verified vượt ngưỡng của nhóm tài sản.
-- Nguồn dữ liệu không đồng bộ hoặc agent không gửi dữ liệu trong khoảng thời gian quy định.
-- Hostname, IP, owner, endpoint hoặc role thay đổi nhưng bản ghi chưa được cập nhật.
-- Tài sản hoạt động trong cloud hoặc runtime nhưng không có trong inventory chuẩn.
-- Bản ghi ghi hoạt động nhưng nguồn runtime xác nhận đã bị xóa hoặc tắt.
-- Owner không còn thuộc nhóm chịu trách nhiệm hoặc không có kênh liên hệ.
-- Endpoint có lưu lượng mới nhưng chưa có mô tả, owner hoặc đánh giá quyền.
-- Ngoại lệ tạm thời quá ngày hết hạn.
+- `Last observed` or `last verified` exceeds the asset group's threshold.
+- Data sources fail to sync or agents stop reporting within the expected interval.
+- Hostname, IP, owner, endpoint, or role changed without updating the record.
+- Active assets in cloud or runtime absent from the canonical inventory.
+- Record states active while runtime sources confirm deletion or shutdown.
+- Owner no longer belongs to the accountable team or lacks contact channels.
+- Endpoint receives new traffic without description, owner, or permission assessment.
+- Temporary exceptions past expiration dates.
 
-Một tín hiệu freshness là dấu hiệu cần xác minh, không tự động là phát hiện xâm nhập. Tuy vậy, tài sản công khai hoặc có quyền cao mà mất tín hiệu quan sát trong thời gian dài cần được ưu tiên điều tra.
+A freshness signal indicates a need for verification, not automatically an intrusion finding. However, public or high-privilege assets losing observation telemetry for extended periods warrant prioritized investigation.
 
-## 8. Đo lường inventory freshness
+## 8. Measuring Inventory Freshness
 
-Chỉ số nên giúp nhóm biết phạm vi nào đáng tin cậy, nơi nào đang thiếu dữ liệu và thời gian xử lý sai lệch. Một số chỉ số hữu ích:
+Metrics should show teams which scopes are reliable, where data is missing, and how fast drift is resolved. Useful metrics include:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Tỷ lệ bản ghi current | Số bản ghi còn trong ngưỡng freshness chia cho tổng số bản ghi đang hoạt động trong phạm vi |
-| Tỷ lệ có owner đã xác nhận | Bản ghi có business/technical owner hợp lệ trên tổng số tài sản cần owner |
-| Tỷ lệ có nguồn và timestamp | Bản ghi có nguồn dữ liệu và thời điểm quan sát rõ ràng |
-| Số unmanaged assets | Tài sản đang hoạt động được phát hiện nhưng chưa có bản ghi hoặc owner |
-| Số conflicting records | Bản ghi có mâu thuẫn giữa các nguồn chưa được giải quyết |
-| Thời gian phát hiện thay đổi | Khoảng thời gian từ thay đổi thực tế đến khi inventory ghi nhận |
-| Thời gian xử lý stale | Khoảng thời gian từ lúc bản ghi quá hạn đến khi được xác minh hoặc xử lý |
-| Tỷ lệ ngoại lệ quá hạn | Ngoại lệ chưa được đóng sau ngày hết hạn trên tổng ngoại lệ đang mở |
-| Tỷ lệ đồng bộ nguồn thành công | Số lần thu thập thành công trên tổng lần chạy dự kiến |
+| Current record rate | Records within freshness threshold divided by total active in-scope assets |
+| Confirmed owner rate | Records with valid business/technical owners over total assets needing owners |
+| Sourced and timestamped rate | Records with clear data source and observation timestamp |
+| Unmanaged asset count | Active discovered assets lacking records or owners |
+| Conflicting record count | Records with unresolved cross-source conflicts |
+| Time to detect changes | Duration from actual change to inventory reflection |
+| Time to resolve stale records | Duration from overdue threshold to verification or remediation |
+| Overdue exception rate | Unclosed exceptions past expiration over total open exceptions |
+| Source sync success rate | Successful collection runs over total scheduled runs |
 
-Ví dụ, nếu có 1.000 tài sản đang hoạt động và 920 bản ghi được xác minh trong ngưỡng freshness, tỷ lệ current là 92%. Con số này không có nghĩa 8% còn lại đều nguy hiểm như nhau. Cần phân nhóm theo phơi bày, quyền, dữ liệu và mức quan trọng để xác định nơi xử lý trước.
+For example, if 1,000 assets are active and 920 records were verified within freshness thresholds, the current rate is 92%. That number does not mean the remaining 8% pose equal risk. Segment by exposure, permissions, data, and criticality to decide where to act first.
 
-Tránh đặt mục tiêu chỉ để tăng tỷ lệ. Nếu tự động đánh dấu mọi bản ghi là current khi đồng bộ thành công, chỉ số sẽ đẹp nhưng không phản ánh việc dữ liệu có đúng hay không. Định nghĩa phải chỉ rõ loại xác minh được chấp nhận và phạm vi mẫu số.
+Avoid targeting percentage growth alone. Automatically marking every record `current` upon a successful sync inflates metrics without reflecting whether the data is true. Definitions must specify accepted verification methods and denominator scope.
 
-## 9. Giao trách nhiệm và xử lý dữ liệu quá hạn
+## 9. Assigning Accountability and Handling Overdue Data
 
-Mỗi bản ghi cần owner chịu trách nhiệm về tính chính xác của thông tin nghiệp vụ và kỹ thuật. Nhóm bảo mật có thể điều phối tiêu chuẩn và theo dõi, nhưng không thể tự xác nhận chức năng hoặc trạng thái của mọi tài sản.
+Each record needs an owner responsible for the accuracy of business and technical facts. The security team can coordinate standards and tracking, yet cannot independently confirm the function or state of every asset.
 
-Phân chia trách nhiệm thường gặp:
+Common division of responsibilities:
 
-- **Asset owner:** xác nhận mục đích, mức quan trọng, môi trường và trạng thái sử dụng.
-- **Technical owner:** xác nhận endpoint, cấu hình, quyền, phụ thuộc và trạng thái triển khai.
-- **Platform/cloud/network team:** cung cấp dữ liệu runtime và xác minh hạ tầng, kết nối.
-- **Identity team:** xác minh tài khoản, role, scope, token và vòng đời danh tính.
-- **Security team:** định nghĩa tiêu chuẩn freshness, đánh giá mức phơi bày, theo dõi ngoại lệ và phối hợp xử lý.
-- **Vendor/partner owner:** xác minh dữ liệu, quyền, endpoint và trách nhiệm ở ranh giới bên thứ ba.
+- **Asset owner:** confirms purpose, criticality, environment, and usage status.
+- **Technical owner:** confirms endpoints, configurations, permissions, dependencies, and deployment status.
+- **Platform/cloud/network team:** supplies runtime data and verifies infrastructure and connectivity.
+- **Identity team:** verifies accounts, roles, scopes, tokens, and identity lifecycles.
+- **Security team:** defines freshness standards, evaluates exposure, tracks exceptions, and coordinates remediation.
+- **Vendor/partner owner:** verifies data, permissions, endpoints, and accountability at third-party boundaries.
 
-Khi một bản ghi quá hạn, quy trình nên có:
+When a record is overdue, the workflow should include:
 
-1. Cảnh báo owner cùng trường cần xác minh và nguồn dữ liệu hiện tại.
-2. Đặt thời hạn phù hợp với mức rủi ro.
-3. Yêu cầu cập nhật giá trị hoặc xác nhận rằng thông tin vẫn đúng.
-4. Lưu bằng chứng và người xác minh.
-5. Chuyển cấp nếu không có phản hồi hoặc phát hiện rủi ro trọng yếu.
-6. Đóng cảnh báo chỉ khi đã có xác minh hoặc hành động khắc phục được kiểm chứng.
+1. Alerting the owner with fields needing verification and current data sources.
+2. Setting a deadline commensurate with risk level.
+3. Requiring value updates or confirmation that info remains accurate.
+4. Saving evidence and verifier identity.
+5. Escalating if no response arrives or critical risk is found.
+6. Closing the alert only after verified confirmation or validated remediation.
 
-Nếu không xác định được owner, giao trách nhiệm tạm thời cho nhóm quản lý nền tảng hoặc dịch vụ tương ứng để tìm chủ sở hữu. Không để bản ghi vô chủ tồn tại vô thời hạn.
+If no owner can be identified, assign interim responsibility to the corresponding platform or service management team to locate an owner. Never allow unowned records to linger indefinitely.
 
-## 10. Tích hợp freshness vào quy trình kỹ thuật
+## 10. Integrating Freshness into Engineering Workflows
 
-Để tránh phụ thuộc vào việc nhắc nhở thủ công, hãy đưa việc cập nhật inventory vào quy trình tạo và thay đổi tài sản.
+To avoid relying on manual reminders, embed inventory updates into asset creation and change workflows.
 
-### Phát triển và phát hành ứng dụng
+### Application Development and Releases
 
-- Yêu cầu API specification hoặc route manifest được cập nhật cùng thay đổi mã.
-- So sánh danh sách endpoint trước và sau release.
-- Ghi nhận hostname, version, gateway route và owner khi triển khai.
-- Đánh giá endpoint mới hoặc thay đổi quyền trước khi mở production.
-- Đánh dấu endpoint cũ deprecated, theo dõi phụ thuộc và xác minh khi gỡ.
+- Require API specifications or route manifests to update alongside code changes.
+- Diff endpoint lists before and after each release.
+- Record hostnames, versions, gateway routes, and owners upon deployment.
+- Evaluate new endpoints or permission changes before opening to production.
+- Mark legacy endpoints `deprecated`, track dependencies, and verify upon removal.
 
-### Cloud và hạ tầng
+### Cloud and Infrastructure
 
-- Thu thập sự kiện tạo, sửa, xóa resource từ control plane.
-- Liên kết resource ID với CMDB và owner ngay khi cấp phát.
-- Đối chiếu IaC với cấu hình đang chạy để phát hiện drift.
-- Cập nhật inventory khi thay đổi network exposure, IAM role hoặc public address.
-- Kiểm tra disk, snapshot, IP và danh tính tồn dư khi thu hồi host.
+- Ingest resource create, modify, and delete events from the control plane.
+- Link resource IDs to CMDB and owners immediately upon provisioning.
+- Reconcile IaC against running configurations to detect drift.
+- Update the inventory whenever network exposure, IAM roles, or public addresses change.
+- Check for residual disks, snapshots, IPs, and identities when retiring hosts.
 
-### Danh tính và quyền
+### Identities and Permissions
 
-- Theo dõi thay đổi role, group, OAuth scope, service account và federation.
-- Lưu owner, mục đích và thời hạn cho quyền đặc biệt.
-- Rà soát quyền theo lịch và khi ứng dụng hoặc nhà cung cấp thay đổi.
-- Cập nhật quan hệ giữa danh tính và tài sản mà danh tính có thể truy cập.
+- Track changes to roles, groups, OAuth scopes, service accounts, and federation.
+- Store owners, purposes, and expirations for special privileges.
+- Review permissions on schedule and when applications or vendors change.
+- Update relationships between identities and the assets they can access.
 
-### Chuỗi cung ứng và bên thứ ba
+### Supply Chain and Third Parties
 
-- Cập nhật SBOM và dependency theo từng build hoặc release.
-- Theo dõi nguồn artifact, registry, runner và quyền triển khai.
-- Ghi nhận khi nhà cung cấp thay đổi API, region, chứng thư hoặc subprocessors.
-- Đánh giá lại dữ liệu và quyền khi thêm tích hợp hoặc mở rộng mục đích sử dụng.
+- Update SBOMs and dependencies per build or release.
+- Track artifact sources, registries, runners, and deployment permissions.
+- Record when vendors change APIs, regions, certificates, or sub-processors.
+- Re-evaluate data and permissions when adding integrations or expanding usage scope.
 
-## 11. Ví dụ thực tế: phát hiện endpoint mới sau release
+## 11. Real-World Example: Detecting a New Endpoint After Release
 
-Một nhóm phát triển phát hành phiên bản mới của dịch vụ khách hàng. Bản phát hành thêm endpoint cho phép tải báo cáo và một worker mới đọc dữ liệu từ kho lưu trữ. Pipeline triển khai thành công, nhưng inventory chưa được cập nhật vì quy trình release chỉ kiểm tra mã và trạng thái triển khai.
+A development team releases a new version of a customer service. The release adds an endpoint for downloading reports and a new worker reading data from storage. The deployment pipeline succeeds, yet the inventory is not updated because the release workflow checks only code and deployment status.
 
-Ngày hôm sau, so sánh API gateway với inventory phát hiện một route mới chưa có bản ghi. Cloud inventory cũng cho thấy worker mới có workload identity. Quy trình freshness thực hiện các bước:
+The next day, reconciling the API gateway against the inventory catches an unrecorded route. Cloud inventory also reveals the new worker carrying a workload identity. The freshness workflow executes:
 
-| Phát hiện | Cần xác minh | Kết quả inventory cần có |
+| Finding | Needs Verification | Required Inventory Outcome |
 |---|---|---|
-| Route tải báo cáo xuất hiện ở gateway | Owner, nguồn gọi, method, dữ liệu và quyền truy cập | Bản ghi endpoint có mức phơi bày, kiểm soát và ngày xác minh |
-| Worker mới xuất hiện trong cloud | Host/workload, owner, image và môi trường | Bản ghi tài sản và quan hệ với endpoint |
-| Workload identity mới được cấp | Scope, resource, thời hạn và lý do | Bản ghi danh tính liên kết với worker |
-| Worker đọc object storage | Bucket, prefix, loại dữ liệu và quyền thực tế | Quan hệ luồng dữ liệu và kiểm soát quyền |
-| Chưa có owner xác nhận báo cáo | Nhóm chịu trách nhiệm và mục đích nghiệp vụ | Owner được giao và xác minh |
+| Report-download route appears at gateway | Owner, callers, method, data, and access permissions | Endpoint record with exposure, controls, and verification date |
+| New worker appears in cloud | Host/workload, owner, image, and environment | Asset record and relationship to endpoint |
+| New workload identity issued | Scope, resources, lifetime, and rationale | Identity record linked to worker |
+| Worker reads object storage | Bucket, prefix, data types, and actual permissions | Data-flow relationship and permission controls |
+| No owner confirmed for reporting | Accountable team and business purpose | Owner assigned and verified |
 
-Nhóm phát triển xác nhận route thuộc dịch vụ báo cáo; nhóm nền tảng xác minh worker và quyền; nhóm bảo mật đánh giá mức phơi bày và phạm vi dữ liệu. Inventory được cập nhật với nguồn phát hiện, thời điểm quan sát và bằng chứng. Nếu quyền worker rộng hơn yêu cầu, nhóm thu hẹp quyền và xác minh lại. Sau đó, pipeline được bổ sung bước so sánh endpoint manifest để những lần phát hành sau tạo sự kiện cập nhật tự động.
+The development team confirms the route belongs to the reporting service; the platform team verifies the worker and permissions; the security team assesses exposure and data scope. The inventory is updated with discovery source, observation timestamp, and evidence. If the worker's permissions exceed requirements, the team narrows them and re-verifies. Afterward, the pipeline adds an endpoint-manifest diff step so future releases emit automatic update events.
 
-Ví dụ này cho thấy freshness có giá trị khi nó phát hiện khoảng trống giữa trạng thái triển khai và hồ sơ bảo mật, rồi chuyển khoảng trống đó thành việc xác minh có owner.
+This example shows freshness delivers value when it catches gaps between deployed reality and security records, then converts those gaps into owner-backed verification.
 
-## 12. Quản lý ngoại lệ và giới hạn nguồn dữ liệu
+## 12. Managing Exceptions and Data Source Limits
 
-Không phải lúc nào cũng có thể thu thập hoặc xác minh mọi thuộc tính tự động. Một thiết bị cũ có thể không hỗ trợ agent; nhà cung cấp có thể chỉ cung cấp báo cáo định kỳ; một hệ thống biệt lập có thể không gửi telemetry liên tục.
+Automated collection or verification of every attribute is not always possible. Legacy devices may lack agent support; vendors may supply only periodic reports; isolated systems may not emit continuous telemetry.
 
-Với mỗi ngoại lệ, ghi nhận:
+For each exception, record:
 
-- Tài sản hoặc nhóm bản ghi bị ảnh hưởng.
-- Trường dữ liệu hoặc nguồn không thể cập nhật.
-- Lý do kỹ thuật hoặc nghiệp vụ.
-- Rủi ro do thiếu thông tin và tác động tới quyết định bảo mật.
-- Biện pháp bù trừ, chẳng hạn xác minh thủ công, phân đoạn mạng hoặc giám sát tại điểm kết nối.
-- Người phê duyệt, owner và ngày hết hạn.
-- Điều kiện để đóng ngoại lệ hoặc đánh giá lại.
+- Affected assets or record groups.
+- Data fields or sources unable to update.
+- Technical or business rationale.
+- Risk from missing data and impact on security decisions.
+- Compensating controls, such as manual verification, network segmentation, or monitoring at connection boundaries.
+- Approver, owner, and expiration date.
+- Conditions for closing or re-evaluating the exception.
 
-Nếu nguồn thu thập bị lỗi, hiển thị trạng thái dữ liệu không khả dụng hoặc quá hạn. Không tự động giữ trạng thái current vô thời hạn. Khi nguồn phục hồi, cần thu thập lại, so sánh khoảng thời gian bị thiếu và điều tra các thay đổi có thể đã xảy ra.
+If a collection source fails, display a data-unavailable or overdue status. Never maintain `current` status indefinitely by default. When the source recovers, re-collect, compare the missed window, and investigate changes that may have occurred.
 
-## 13. Danh sách tự kiểm tra
+## 13. Self-Check List
 
-Trước khi coi inventory freshness đã được quản lý, hãy kiểm tra:
+Before considering inventory freshness managed, verify:
 
-1. Mỗi nhóm tài sản có ngưỡng freshness phù hợp với tốc độ thay đổi và mức rủi ro chưa?
-2. Bản ghi có phân biệt last observed, last verified và last changed không?
-3. Nguồn chuẩn cho từng thuộc tính đã được xác định chưa?
-4. Sự kiện từ code, cloud, IAM, mạng và nhà cung cấp có kích hoạt cập nhật không?
-5. Dữ liệu khai báo có được đối chiếu với trạng thái runtime không?
-6. Bản ghi stale, conflicting, unmanaged và not observed có trạng thái riêng không?
-7. Owner có nhận cảnh báo, thời hạn và tiêu chí đóng rõ ràng không?
-8. Chỉ số freshness có định nghĩa mẫu số và loại xác minh được chấp nhận không?
-9. Ngoại lệ có owner, biện pháp bù trừ và ngày hết hạn không?
-10. Có bằng chứng cho thấy inventory đã được cập nhật sau thay đổi và sau khắc phục không?
+1. Does each asset group have freshness thresholds suited to its change rate and risk level?
+2. Do records distinguish `last observed`, `last verified`, and `last changed`?
+3. Is an authoritative source defined for each attribute?
+4. Do events from code, cloud, IAM, networks, and vendors trigger updates?
+5. Is declared data reconciled against runtime state?
+6. Do `stale`, `conflicting`, `unmanaged`, and `not observed` records have distinct statuses?
+7. Do owners receive alerts, deadlines, and clear closure criteria?
+8. Do freshness metrics define denominators and accepted verification types?
+9. Do exceptions have owners, compensating controls, and expiration dates?
+10. Is there evidence that the inventory is updated after changes and remediations?
 
-Nếu chưa trả lời được, hãy ghi rõ nhóm tài sản, nguồn còn thiếu, người phụ trách và thời hạn xử lý. Inventory đáng tin cậy phải phản ánh trạng thái hệ thống đủ mới để hỗ trợ quyết định, cho thấy phần nào chưa chắc chắn và giữ lại bằng chứng để có thể kiểm tra lại.
+If any question cannot be answered, record the asset group, missing sources, accountable person, and resolution deadline. A reliable inventory must reflect system state freshly enough to support decisions, surface uncertainties, and retain evidence for independent inspection.

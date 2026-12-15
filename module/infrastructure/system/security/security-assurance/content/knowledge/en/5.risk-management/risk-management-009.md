@@ -1,260 +1,260 @@
-# Risk register: sổ đăng ký rủi ro bảo mật có bằng chứng
+# Risk Register: An Evidence-Backed Security Risk Register
 
-## 1. Risk register là gì và được dùng để quyết định điều gì?
+## 1. What Is a Risk Register and What Decisions Does It Support?
 
-**Risk register (sổ đăng ký rủi ro)** là danh mục có cấu trúc ghi lại các **kịch bản rủi ro** đối với mục tiêu của tổ chức, cùng kết quả đánh giá, người sở hữu, kiểm soát hiện có, phương án xử lý, bằng chứng và tình trạng theo dõi. Trong bảo mật thông tin, mỗi bản ghi cần giải thích được: *Điều gì có thể xảy ra? Tài sản và mục tiêu bảo mật nào chịu tác động? Vì sao tình huống đó có thể xảy ra? Hiện đã có kiểm soát nào thực sự hiệu quả? Ai chịu trách nhiệm quyết định và khi nào phải kiểm tra lại?*
+A **risk register** is a structured catalog recording **risk scenarios** against an organization's objectives, along with assessment results, owners, existing controls, treatment plans, evidence, and tracking status. In information security, every entry should explain: *What could happen? Which assets and security objectives are affected? Why could that happen? Which controls are currently verified effective? Who is accountable for decisions, and when must it be reassessed?*
 
-Trong chương **Quản lý rủi ro**, risk register là công cụ kết nối việc nhận diện rủi ro với những quyết định có trách nhiệm. Đối với module **SECURITY_SECURITY_ASSURANCE**, yêu cầu còn sâu hơn: sổ rủi ro phải giúp **đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật**, qua chuỗi *rủi ro → yêu cầu → security controls → kiểm thử → audit → phát hiện → khắc phục và kiểm tra lại*. Nó là một phần của chương trình security assurance liên tục trong thiết kế, phát triển và vận hành.
+In the **Risk Management** chapter, the risk register bridges risk identification and accountable decisions. For the **SECURITY_SECURITY_ASSURANCE** module, the requirement runs deeper: the register must support **evidence-based evaluation that systems meet security objectives**, across the chain *risk → requirement → security controls → testing → audit → findings → remediation and re-verification*. It forms part of continuous security assurance across design, development, and operations.
 
-Một bảng chỉ ghi “SQL injection – High – Đang sửa” chưa đủ làm risk register tốt: thiếu ngữ cảnh tài sản, hậu quả, chủ sở hữu, căn cứ mức độ, kiểm soát hiện có và điều kiện chứng minh đã giảm rủi ro. Ngược lại, bảng dài hàng trăm cột nhưng không ai cập nhật cũng không giúp ra quyết định.
+A table reading only "SQL injection – High – Fixing" does not make a good risk register: it lacks asset context, consequences, owner, rating rationale, existing controls, and verification criteria proving risk dropped. Conversely, a spreadsheet with a hundred columns that nobody updates fails to drive decisions either.
 
-**Sau bài này, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt risk register với danh sách lỗ hổng, finding, sự cố và backlog công việc.
-2. Viết kịch bản rủi ro đủ cụ thể, gắn với tính bí mật, toàn vẹn, sẵn sàng hoặc mục tiêu bảo mật liên quan.
-3. Lập bản ghi có chủ sở hữu, mức rủi ro, kiểm soát và bằng chứng truy vết được.
-4. Đánh giá rủi ro vốn có, mức rủi ro ở trạng thái hiện tại và mức kỳ vọng sau xử lý mà không đánh đồng kế hoạch với kết quả.
-5. Quản lý quyết định xử lý, ngoại lệ, kiểm tra lại và vòng đời cập nhật của risk register.
+1. Distinguish a risk register from a vulnerability list, findings, incidents, and work backlogs.
+2. Write concrete risk scenarios tied to confidentiality, integrity, availability, or relevant security objectives.
+3. Build records with owners, risk ratings, controls, and traceable evidence.
+4. Evaluate inherent risk, current residual risk, and target residual risk without equating plans with outcomes.
+5. Manage treatment decisions, exceptions, retesting, and the risk register update lifecycle.
 
-## 2. Risk register nằm ở đâu trong quy trình bảo mật?
+## 2. Where Does the Risk Register Sit in the Security Workflow?
 
-Một rủi ro bảo mật thường được mô tả thông qua **nguồn đe dọa hoặc sự kiện**, **điểm yếu/điều kiện tạo cơ hội**, **tài sản hoặc quy trình bị ảnh hưởng** và **hậu quả đối với mục tiêu**. Sổ rủi ro ghi lại **kịch bản có thể gây thiệt hại và quyết định quản trị**; nó không tự động thay thế các hoạt động kiểm thử hay xử lý sự cố.
+A security risk is typically described via **threat source or event**, **weakness/opportunity condition**, **affected asset or process**, and **consequences to objectives**. The register captures **harmful scenarios and governance decisions**; it does not replace testing or incident handling activities.
 
-| Loại hồ sơ | Ghi nhận điều gì? | Ví dụ | Quan hệ với risk register |
+| Record Type | What Does It Record? | Example | Relationship to Risk Register |
 | --- | --- | --- | --- |
-| **Asset/data inventory** | Tài sản, phân loại dữ liệu, chủ sở hữu, luồng dữ liệu. | API xuất hồ sơ, kho backup, bảng lương. | Cho biết đối tượng cần bảo vệ và phạm vi hậu quả. |
-| **Threat model** | Cách hệ thống có thể bị tấn công hoặc sử dụng sai, ranh giới tin cậy. | Thay ID trên URL có thể đọc hồ sơ tenant khác. | Cung cấp kịch bản nguồn cho bản ghi rủi ro. |
-| **Risk register** | Kịch bản rủi ro, mức tác động/khả năng, kiểm soát, người sở hữu, phương án và quyết định. | R-001: đọc chéo tenant làm lộ dữ liệu khách hàng. | Tập trung ưu tiên, xử lý và theo dõi rủi ro. |
-| **Vulnerability/finding register** | Điểm yếu đã quan sát, bằng chứng phát hiện, trạng thái sửa/kiểm tra lại. | F-127: endpoint export thiếu kiểm tra tenant. | Một finding có thể liên kết một hoặc nhiều rủi ro; không phải mọi rủi ro đều cần có finding. |
-| **Incident register** | Sự kiện đã xảy ra, thời gian, tác động, ứng phó, bài học. | Phát hiện truy cập dữ liệu trái phép vào ngày cụ thể. | Có thể làm tăng mức rủi ro, kích hoạt ứng phó và thay đổi kiểm soát. |
-| **Control/test catalog** | Biện pháp bảo vệ, yêu cầu, ca kiểm thử và kết quả. | AUTH-02; test token tenant A đọc tài nguyên B phải bị từ chối. | Cung cấp bằng chứng đánh giá hiệu lực của kiểm soát. |
-| **Remediation backlog** | Công việc cụ thể, người thực hiện, thời hạn và kết quả triển khai. | Sửa phân quyền export và bổ sung regression test. | Triển khai phương án xử lý đã lựa chọn; một rủi ro có thể có nhiều việc. |
+| **Asset/data inventory** | Assets, data classification, owners, data flows. | Profile export API, backup store, payroll table. | Identifies what needs protection and impact scope. |
+| **Threat model** | How the system can be attacked or misused, trust boundaries. | Altering URL ID could read another tenant's profile. | Supplies source scenarios for risk entries. |
+| **Risk register** | Risk scenarios, impact/likelihood ratings, controls, owners, plans, and decisions. | R-001: cross-tenant read exposes customer data. | Focuses prioritization, treatment, and risk tracking. |
+| **Vulnerability/finding register** | Observed weaknesses, detection evidence, fix/retest status. | F-127: export endpoint missing tenant check. | A finding may link to one or more risks; not every risk needs a finding. |
+| **Incident register** | Occurred events, timelines, impacts, response, lessons learned. | Unauthorized data access detected on specific date. | Can raise risk ratings, trigger response, and alter controls. |
+| **Control/test catalog** | Safeguards, requirements, test cases, and results. | AUTH-02; test with tenant A token reading B resource must fail. | Provides evidence evaluating control effectiveness. |
+| **Remediation backlog** | Concrete tasks, assignees, due dates, deployment results. | Fix export authz and add regression tests. | Executes selected treatment; one risk may have multiple actions. |
 
-**Không biến một lỗi thành nhiều bản ghi rủi ro trùng lặp chỉ để đếm số lượng.** Một kịch bản rủi ro có thể liên kết với nhiều finding, nhiều control và nhiều action. Ngược lại, cùng một điểm yếu cấu hình có thể tạo ra các hậu quả khác nhau đáng quản lý riêng khi chủ sở hữu hoặc phương án xử lý khác nhau.
+**Do not split one bug into duplicate risk entries merely to inflate counts.** One risk scenario can link to many findings, controls, and actions. Conversely, the same misconfiguration can create distinct consequences worth managing separately when owners or treatments differ.
 
-### 2.1. Ví dụ sự khác biệt giữa rủi ro và phát hiện
+### 2.1. Example: Difference Between Risk and Finding
 
-- **Rủi ro R-001:** chủ thể thuộc tenant A có thể xem dữ liệu nhân sự tenant B qua đường API xuất dữ liệu; hậu quả là tiết lộ hồ sơ nhân sự trên diện rộng.
-- **Finding F-127:** kiểm thử quan sát thấy endpoint `GET /api/exports/{id}` không xác minh tenant của đối tượng.
-- **Action ACT-09:** sửa kiểm tra quyền trên đối tượng trong API và bổ sung test xuyên tenant trên endpoint export, list và download.
-- **Evidence E-55:** kết quả kiểm thử sau sửa với build, môi trường, thời điểm và response đã che dữ liệu.
+- **Risk R-001:** a tenant A subject can view tenant B HR data via the export API; consequence is widespread HR profile disclosure.
+- **Finding F-127:** testing observed `GET /api/exports/{id}` does not verify the object's tenant.
+- **Action ACT-09:** fix object-level authorization in the API and add cross-tenant tests across export, list, and download endpoints.
+- **Evidence E-55:** post-fix test results with build, environment, timestamp, and masked response payloads.
 
-Finding có thể được đóng sau khi sửa và xác minh, nhưng **R-001 chưa chắc biến mất** nếu đường export khác hoặc tài khoản dịch vụ quá rộng vẫn tạo nguy cơ tương tự. Risk register phải cho phép đánh giá rủi ro còn lại sau khi xem toàn bộ các đường liên quan.
+A finding can close once fixed and verified, yet **R-001 may persist** if other export routes or over-privileged service accounts pose similar threats. The risk register must enable assessing residual risk after inspecting all related paths.
 
-## 3. Thành phần bắt buộc nên có trong một bản ghi rủi ro
+## 3. Essential Fields in a Risk Record
 
-Một sổ đăng ký đơn giản có thể dùng spreadsheet, hệ thống GRC hoặc công cụ quản lý công việc. **Cấu trúc và tính truy vết quan trọng hơn tên công cụ.** Mỗi trường dưới đây giải quyết một quyết định hoặc một vấn đề xác minh cụ thể.
+A simple register can live in a spreadsheet, GRC platform, or issue tracker. **Structure and traceability matter far more than the tool name.** Each field below resolves a specific decision or verification question.
 
-### 3.1. Nhóm nhận diện, phạm vi và hậu quả
+### 3.1. Identification, Scope, and Consequences
 
-| Trường | Nội dung và mục đích | Ví dụ |
+| Field | Content and Purpose | Example |
 | --- | --- | --- |
-| **Risk ID** | Mã ổn định, duy nhất, không tái sử dụng khi đóng hoặc chuyển trạng thái. | `SEC-R-001` |
-| **Tên ngắn** | Diễn đạt sự kiện rủi ro rõ ràng. | “Lộ hồ sơ giữa các tenant qua API export”. |
-| **Mô tả kịch bản** | Nguồn/điều kiện → sự kiện → tài sản → hậu quả. | Người dùng đã xác thực thay ID và tải được hồ sơ tenant khác. |
-| **Phạm vi** | Sản phẩm, phiên bản, môi trường, tenant, chức năng, luồng dữ liệu bị ảnh hưởng. | HR SaaS, API export, môi trường production. |
-| **Tài sản/dữ liệu** | Tài sản và mức phân loại; tham chiếu asset inventory. | Hồ sơ nhân sự, tài khoản nhận lương – mức mật. |
-| **Mục tiêu chịu tác động** | Bí mật, toàn vẹn, sẵn sàng, truy vết hoặc mục tiêu phù hợp khác. | Confidentiality; có thể kèm privacy. |
-| **Hậu quả nghiệp vụ** | Ai bị ảnh hưởng, phạm vi tổn thất, điều kiện có thể làm hậu quả tăng. | Lộ dữ liệu của khách hàng khác; nghĩa vụ hợp đồng và xử lý sự cố. |
-| **Nguồn nhận diện** | Threat model, test, audit, sự cố, thay đổi thiết kế hoặc cảnh báo. | Threat model TM-04 và test F-127. |
+| **Risk ID** | Stable, unique identifier, never reused upon closure or status change. | `SEC-R-001` |
+| **Short title** | Clear phrasing of the risk event. | "Cross-tenant profile exposure via export API." |
+| **Scenario description** | Source/condition → event → asset → consequence. | Authenticated user alters ID and downloads another tenant's profile. |
+| **Scope** | Affected product, version, environment, tenant, feature, data flows. | HR SaaS, export API, production environment. |
+| **Assets/data** | Assets and classification; reference asset inventory. | HR profiles, payroll accounts – confidential. |
+| **Affected objectives** | Confidentiality, integrity, availability, traceability, or other relevant goals. | Confidentiality; possibly privacy as well. |
+| **Business consequences** | Who is impacted, loss scope, conditions that could amplify harm. | Exposure of other customers' data; contractual duties and incident handling. |
+| **Identification source** | Threat model, test, audit, incident, design change, or alert. | Threat model TM-04 and test F-127. |
 
-### 3.2. Nhóm đánh giá rủi ro và kiểm soát
+### 3.2. Risk Assessment and Controls
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **Phương pháp/phiên bản đánh giá** | Thang tác động và khả năng, định nghĩa ngưỡng, quy tắc ưu tiên được phê duyệt. |
-| **Inherent risk (rủi ro vốn có)** | Mức rủi ro theo kịch bản khi chưa tính các kiểm soát áp dụng trong phạm vi đánh giá; phải ghi rõ giả định. |
-| **Controls hiện có** | Mã control, chủ sở hữu, phạm vi triển khai, hạn chế kỹ thuật. |
-| **Control effectiveness** | Hiệu lực kiểm soát đã chứng minh, chưa chứng minh hoặc thất bại; gắn bằng chứng. |
-| **Current/residual risk** | Mức rủi ro còn lại trong **trạng thái hiện tại**, sau các kiểm soát được xác nhận đang hoạt động. |
-| **Target residual risk** | Mức rủi ro **dự kiến** sau các biện pháp chưa hoàn tất; không được dùng thay mức rủi ro hiện tại. |
-| **Assessment confidence** | Mức tin cậy và các giả định chưa được xác minh. |
-| **Risk priority** | Mức ưu tiên theo ngưỡng và tình huống bắt buộc/khẩn cấp; không chỉ là phép tính điểm. |
+| **Assessment methodology/version** | Impact and likelihood scales, threshold definitions, approved prioritization rules. |
+| **Inherent risk** | Scenario risk before accounting for controls in assessment scope; state assumptions clearly. |
+| **Existing controls** | Control IDs, owners, deployment scope, technical limitations. |
+| **Control effectiveness** | Verified effective, unverified, or failed; bound to evidence. |
+| **Current/residual risk** | Remaining risk in **current state**, after controls confirmed active. |
+| **Target residual risk** | **Expected** risk level after incomplete measures; never substitute for current risk. |
+| **Assessment confidence** | Confidence level and unverified assumptions. |
+| **Risk priority** | Priority tier per thresholds and mandatory/urgent triggers; not solely score math. |
 
-### 3.3. Nhóm trách nhiệm, xử lý và lịch sử
+### 3.3. Accountability, Treatment, and History
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **Risk owner** | Người có trách nhiệm giải trình về rủi ro và phương án xử lý trong phạm vi thẩm quyền. |
-| **Control owner** | Người chịu trách nhiệm duy trì hiệu lực kiểm soát cụ thể; có thể khác risk owner. |
-| **Treatment decision** | Giảm, tránh, chia sẻ/chuyển giao một phần, hoặc chấp nhận rủi ro trong giới hạn cho phép. |
-| **Action owner và deadline** | Người trực tiếp làm từng công việc giảm rủi ro, thời hạn và phụ thuộc. |
-| **Acceptance authority** | Vai trò/người có quyền duyệt rủi ro còn lại và bằng chứng phê duyệt, thời hạn hiệu lực, điều kiện. |
-| **Status** | Trạng thái xử lý/giám sát; cần định nghĩa rõ cách chuyển trạng thái. |
-| **Evidence references** | Liên kết định danh đến test, cấu hình, audit, diễn tập, finding và biên bản quyết định. |
-| **Last assessed / next review** | Ngày đánh giá gần nhất, thời hạn và điều kiện kích hoạt đánh giá lại. |
-| **History** | Thay đổi điểm, kiểm soát, quyết định, người phê duyệt và lý do cập nhật. |
+| **Risk owner** | Person accountable for the risk and treatment options within authority. |
+| **Control owner** | Person accountable for maintaining specific control effectiveness; may differ from risk owner. |
+| **Treatment decision** | Mitigate, avoid, share/transfer partially, or accept within allowed limits. |
+| **Action owner and deadline** | Person directly executing risk-reduction tasks, due dates, and dependencies. |
+| **Acceptance authority** | Role/person authorized to approve residual risk, approval evidence, validity period, conditions. |
+| **Status** | Treatment/monitoring state; requires clear state transition rules. |
+| **Evidence references** | Identifier links to tests, configs, audits, drills, findings, and decision records. |
+| **Last assessed / next review** | Most recent assessment date, review deadline, and reassessment triggers. |
+| **History** | Changes in scores, controls, decisions, approvers, and update rationale. |
 
-Nên ghi **một chủ sở hữu rủi ro cụ thể** thay vì một địa chỉ nhóm vô danh. Trong mô hình thuê dịch vụ, có thể giao hoạt động kỹ thuật cho nhà cung cấp nhưng tổ chức vẫn cần xác định ai trong nội bộ sở hữu quyết định và giám sát nghĩa vụ hợp đồng.
+Assign **a named or specific risk owner** rather than an anonymous group alias. In outsourced models, technical tasks can be delegated to vendors, yet the organization must still designate who internally owns decisions and oversees contractual duties.
 
-## 4. Viết kịch bản rủi ro có thể phân tích được
+## 4. Writing Analyzable Risk Scenarios
 
-### 4.1. Cấu trúc đề xuất
+### 4.1. Suggested Structure
 
-Một câu mô tả tốt thường có dạng:
+A strong description typically follows:
 
-> **Do** [nguồn đe dọa/sự kiện/điều kiện] **có thể khai thác** [điểm yếu hoặc đường tác động] **trên** [tài sản, chức năng và phạm vi], **dẫn tới** [mất mục tiêu bảo mật] **và gây** [hậu quả nghiệp vụ cụ thể].
+> **Because** [threat source/event/condition] **can exploit** [weakness or impact path] **on** [asset, function, and scope], **leading to** [loss of security objective] **and causing** [specific business consequence].
 
-Ví dụ chưa tốt: “API không an toàn”. Ví dụ có thể đánh giá:
+Weak example: "Insecure API." Evaluable example:
 
-> “Người dùng đã đăng nhập thuộc tenant A có thể sửa ID hồ sơ trong yêu cầu export nếu API thiếu kiểm tra quyền trên đối tượng, dẫn đến tải được hồ sơ nhân sự tenant B và làm lộ dữ liệu cá nhân khách hàng.”
+> "An authenticated tenant A user can alter the profile ID in an export request if the API lacks object-level authorization checks, leading to downloading tenant B's HR profiles and exposing customer PII."
 
-Kịch bản này cho phép nhóm **xác minh điểm yếu**, nhận diện dữ liệu, đánh giá hậu quả, tìm security controls và viết test âm. Có thể làm rõ thêm các điều kiện như tenant ID được lấy từ token đã xác minh hay từ tham số do client cung cấp.
+This scenario lets teams **verify the weakness**, identify data, evaluate consequences, pinpoint security controls, and write negative tests. Clarify further conditions such as whether tenant ID comes from a verified token or a client-supplied parameter.
 
-### 4.2. Kịch bản rủi ro không chỉ đến từ tấn công ác ý
+### 4.2. Risk Scenarios Are Not Only Malicious Attacks
 
-Risk register cần bao phủ cả lỗi vận hành, sai sót con người, phụ thuộc bên ngoài và điều kiện kinh doanh:
+The risk register must cover operational errors, human mistakes, external dependencies, and business conditions:
 
-- **Bí mật:** snapshot database bị chia sẻ sai quyền; log lưu token; tệp CSV bị phát công khai.
-- **Toàn vẹn:** tác vụ đồng bộ ghi đè số tiền; người thiếu quyền sửa tài khoản nhận tiền.
-- **Sẵn sàng:** backup không thể khôi phục khi cluster lỗi; phụ thuộc vào một nhà cung cấp không có phương án thay thế.
-- **Truy vết:** hệ thống audit bỏ sót sự kiện duyệt lệnh, khiến không thể tái dựng nguồn thay đổi.
-- **Quyền riêng tư:** dữ liệu được xuất cho bên ngoài vượt mục đích và phạm vi được phép.
+- **Confidentiality:** database snapshot shared with wrong permissions; logs capturing tokens; CSV accidentally published.
+- **Integrity:** sync job overwriting amounts; under-privileged user modifying beneficiary account.
+- **Availability:** backups failing restore during cluster outage; single-vendor dependency lacking fallback.
+- **Traceability:** audit system dropping approval events, making change origin impossible to reconstruct.
+- **Privacy:** data exported externally beyond permitted scope and purpose.
 
-Một bản ghi chỉ ghi “Cao” mà không mô tả sự kiện và hậu quả thì khó quyết định mức ưu tiên, khó xác định chủ sở hữu và không thể biết phải kiểm thử điều gì.
+An entry reading only "High" without describing events and consequences cannot guide prioritization, owner assignment, or testing.
 
-### 4.3. Phân biệt rủi ro, nguyên nhân và biểu hiện
+### 4.3. Distinguishing Risk, Cause, and Symptom
 
-| Khái niệm | Ví dụ | Vai trò trong hồ sơ |
+| Concept | Example | Role in Record |
 | --- | --- | --- |
-| **Điểm yếu/điều kiện** | API chỉ xác thực người gọi nhưng không kiểm tra tenant. | Giải thích cách kịch bản xảy ra; có thể thành finding. |
-| **Sự kiện rủi ro** | Người từ tenant khác truy xuất hồ sơ không thuộc quyền. | Sự kiện đang được đánh giá khả năng xảy ra. |
-| **Hậu quả** | Lộ bảng lương, ảnh hưởng khách hàng và nghĩa vụ hợp đồng. | Căn cứ chấm tác động. |
-| **Control** | Kiểm tra tenant và quyền trên đối tượng tại backend. | Cơ chế làm giảm khả năng hoặc mức ảnh hưởng nếu có hiệu lực. |
-| **Evidence** | Test chéo tenant ở đúng bản triển khai cho thấy yêu cầu bị từ chối. | Chứng minh control hoạt động trong phạm vi đã kiểm tra. |
+| **Weakness/condition** | API authenticates caller but omits tenant check. | Explains how scenario happens; can become a finding. |
+| **Risk event** | User from another tenant retrieves unauthorized profile. | The event whose likelihood is evaluated. |
+| **Consequence** | Payroll exposure, customer impact, contractual duties. | Basis for scoring impact. |
+| **Control** | Backend tenant and object-level authorization checks. | Mechanism reducing likelihood or impact if effective. |
+| **Evidence** | Cross-tenant test on exact deployed build showing denied requests. | Proves control works within tested scope. |
 
-Đối với rủi ro có nhiều hậu quả, có thể nêu cả bí mật và toàn vẹn nhưng nên làm rõ **đường gây hại chính**, tiêu chí tác động và người sở hữu. Nếu các hậu quả đòi hỏi phương án xử lý hoặc thẩm quyền khác nhau, cân nhắc tách bản ghi có liên kết để tránh ghi một điểm số mơ hồ.
+For risks carrying multiple consequences, mention both confidentiality and integrity while clarifying the **primary harm path**, impact criteria, and owner. If consequences require different treatments or authorities, consider splitting into linked records to avoid ambiguous single scores.
 
-## 5. Đánh giá mức độ rủi ro một cách nhất quán
+## 5. Assessing Risk Levels Consistently
 
-### 5.1. Tác động và khả năng xảy ra
+### 5.1. Impact and Likelihood
 
-Một phương pháp **bán định lượng để học** dùng thang 1–5 cho tác động và khả năng xảy ra. Mỗi tổ chức cần định nghĩa các mức dựa trên tài sản, khách hàng, tính an toàn, pháp lý, thiệt hại, gián đoạn và khẩu vị rủi ro của mình.
+A **semi-quantitative learning approach** uses 1–5 scales for impact and likelihood. Each organization must define levels around its assets, customers, safety, legal duties, losses, outages, and risk appetite.
 
-| Điểm | Tác động minh họa | Khả năng xảy ra minh họa |
+| Score | Illustrative Impact | Illustrative Likelihood |
 | ---: | --- | --- |
-| **1** | Không đáng kể; ảnh hưởng hẹp và dễ phục hồi. | Rất khó xảy ra trong bối cảnh đánh giá. |
-| **2** | Nhỏ; ảnh hưởng hạn chế đến quy trình hoặc nhóm ít đối tượng. | Khó xảy ra, cần nhiều điều kiện không thuận lợi cho tác nhân. |
-| **3** | Đáng kể; tác động nghiệp vụ hoặc một nhóm khách hàng. | Có thể xảy ra với những điều kiện hợp lý. |
-| **4** | Lớn; ảnh hưởng nhiều khách hàng, tài chính, vận hành hoặc nghĩa vụ. | Dễ xảy ra do bề mặt phơi nhiễm và đường khai thác rõ ràng. |
-| **5** | Rất nghiêm trọng; hậu quả diện rộng, kéo dài hoặc khó đảo ngược. | Rất dễ xảy ra/đang thường xuyên xuất hiện dấu hiệu phù hợp. |
+| **1** | Negligible; narrow impact and easy recovery. | Very unlikely in assessment context. |
+| **2** | Minor; limited impact on process or small group. | Unlikely, requires multiple unfavorable conditions for actor. |
+| **3** | Significant; business impact or one customer cohort. | Plausible under reasonable conditions. |
+| **4** | Major; impacts many customers, finances, operations, or duties. | Likely due to exposure surface and clear exploit path. |
+| **5** | Severe; widespread, prolonged, or hard-to-reverse consequences. | Very likely / frequent matching signals appearing. |
 
-Mức khả năng phải xét **khung thời gian và phạm vi**: “khả năng trong 12 tháng với hệ thống production” rõ hơn “khả năng cao”. Không đồng nhất khả năng xuất hiện điểm yếu với xác suất xảy ra hậu quả; phải xét toàn bộ đường từ sự kiện tới thiệt hại.
+Likelihood must specify **timeframe and scope**: "likelihood over 12 months in production" is clearer than "high likelihood." Do not equate probability of a weakness existing with probability of consequential harm; evaluate the full path from event to loss.
 
-### 5.2. Phương pháp tính điểm tham khảo
+### 5.2. Reference Scoring Method
 
-Có thể dùng phép nhân đơn giản:
+Simple multiplication can be used:
 
 ```text
-Điểm rủi ro = Điểm tác động × Điểm khả năng xảy ra
+Risk score = Impact score × Likelihood score
 
-Ví dụ: tác động 5 × khả năng 4 = 20 (thang 1–25)
+Example: impact 5 × likelihood 4 = 20 (scale 1–25)
 ```
 
-Với thang 1–5, một quy tắc **minh họa** để phân nhóm là:
+With a 1–5 scale, an **illustrative** grouping rule is:
 
-| Điểm tham khảo | Nhóm minh họa | Hành động thông thường |
+| Reference Score | Illustrative Tier | Typical Action |
 | ---: | --- | --- |
-| **15–25** | Cao | Ưu tiên xử lý, kiểm soát phơi nhiễm và đưa vào quyết định quản trị. |
-| **8–14** | Trung bình | Xử lý theo thời hạn và xác minh kiểm soát hiện có. |
-| **1–7** | Thấp | Theo dõi và xử lý phù hợp với chính sách chấp nhận rủi ro. |
+| **15–25** | High | Prioritize treatment, control exposure, and escalate to governance decisions. |
+| **8–14** | Medium | Remediate within SLA and verify existing controls. |
+| **1–7** | Low | Monitor and handle per risk acceptance policy. |
 
-**Các ngưỡng và phép nhân trên không phải công thức rủi ro phổ quát.** Điểm 20 không có nghĩa xác suất thiệt hại 20%, cũng không thể mặc định gấp đôi rủi ro điểm 10. Thang 1–5 là thang thứ bậc; việc nhân giúp thảo luận và sắp thứ tự tương đối, nhưng không đem lại độ chính xác thống kê. Có thể dùng ma trận tác động–khả năng hoặc phân tích định lượng khi cần, miễn được định nghĩa và phê duyệt nhất quán.
+**These thresholds and multiplication are not universal risk formulas.** Score 20 does not mean 20% loss probability, nor automatically double the risk of score 10. Scales 1–5 are ordinal; multiplying aids discussion and relative ordering without delivering statistical precision. Impact–likelihood matrices or quantitative analysis may be used when needed, provided they are consistently defined and approved.
 
-Ngoài điểm số, nên có quy tắc **ưu tiên đặc biệt** khi sự cố đang xảy ra, nguy cơ ảnh hưởng an toàn con người, nghĩa vụ bắt buộc không đáp ứng hoặc hậu quả vượt ngưỡng chịu đựng; không cho phép điểm thấp tự động làm mất nghĩa vụ xử lý.
+Beyond raw scores, define **special priority rules** for active incidents, human safety risks, unmet mandatory duties, or intolerable consequences; never let a low score automatically waive treatment duties.
 
-### 5.3. Inherent, current/residual và target residual risk
+### 5.3. Inherent, Current/Residual, and Target Residual Risk
 
-Ba mức rủi ro khác nhau phải được ghi tách bạch:
+Three distinct levels must be tracked separately:
 
-1. **Inherent risk – rủi ro vốn có:** ước lượng trong kịch bản **chưa tính các kiểm soát** theo phạm vi và giả định đã nêu, để thấy mức phơi nhiễm gốc.
-2. **Current residual risk – rủi ro còn lại hiện tại:** ước lượng sau **những kiểm soát hiện có và có bằng chứng hiệu lực**. Nếu kiểm soát chưa kiểm chứng, ghi rõ độ tin cậy thấp và không mặc nhiên giảm điểm.
-3. **Target residual risk – rủi ro còn lại mục tiêu:** mức dự kiến sau **kiểm soát đề xuất**, chỉ phục vụ lập kế hoạch. Khi triển khai và kiểm tra lại mới cập nhật mức hiện tại.
+1. **Inherent risk:** estimated in the scenario **without controls** per stated scope and assumptions, showing baseline exposure.
+2. **Current residual risk:** estimated after **existing controls with effectiveness evidence**. If controls are unverified, record low confidence and do not lower scores automatically.
+3. **Target residual risk:** expected level after **proposed controls**, purely for planning. Update current risk only once deployed and retested.
 
-**Ví dụ:** R-001 có inherent impact 5, likelihood 4 → **20**. Sau khi backend áp kiểm tra quyền trên đối tượng, QA thử chéo tenant trên tất cả endpoint thuộc phạm vi và xác minh kết quả trong bản build triển khai, nhóm ước lượng likelihood còn 2 → current residual **10** (impact vẫn 5). Kiểm thử không xóa khả năng phát sinh lỗi tương tự ở đường chưa kiểm tra; phạm vi và mức tin cậy vẫn phải ghi rõ.
+**Example:** R-001 has inherent impact 5, likelihood 4 → **20**. After backend applies object-level checks, QA runs cross-tenant tests across all in-scope endpoints and confirms on the deployed build, the team estimates likelihood drops to 2 → current residual **10** (impact remains 5). Testing does not erase similar bugs on untested paths; scope and confidence must still be stated.
 
-Nếu bản sửa mới được **đề xuất** nhưng test chưa chạy, có thể ghi target residual **10**, song **current residual vẫn ở mức đánh giá hiện tại**. Không đánh dấu rủi ro “đã giảm” dựa trên ticket có trạng thái “In progress”.
+If a fix is only **proposed** and tests have not run, record target residual **10**, while **current residual stays at its current assessment**. Never mark a risk "reduced" from a ticket in "In progress."
 
-### 5.4. Đánh giá kiểm soát và chất lượng bằng chứng
+### 5.4. Evaluating Controls and Evidence Quality
 
-Một kiểm soát có thể thuộc trạng thái:
+A control may sit in one of these states:
 
-| Trạng thái hiệu lực | Ý nghĩa | Cách xử lý khi chấm rủi ro |
+| Effectiveness Status | Meaning | How to Handle in Risk Scoring |
 | --- | --- | --- |
-| **Verified effective** | Có bằng chứng đủ phù hợp về phạm vi, thời điểm và kết quả. | Có thể sử dụng làm căn cứ điều chỉnh current residual. |
-| **Implemented, unverified** | Đã thấy cấu hình/code nhưng chưa chứng minh hành vi. | Không coi đây là bằng chứng đầy đủ; thể hiện bất định và kế hoạch kiểm tra. |
-| **Partially effective** | Chỉ bảo vệ một số đường dữ liệu/vai trò/trường hợp. | Chấm theo phạm vi thực tế; lưu các đường còn hở. |
-| **Failed/ineffective** | Test, sự cố hoặc audit cho thấy kiểm soát không đạt yêu cầu. | Cập nhật mức rủi ro, kích hoạt xử lý, tránh sử dụng như yếu tố giảm rủi ro. |
-| **Unknown** | Chưa có dữ liệu hoặc chưa xác định. | Ghi thiếu bằng chứng, người chịu trách nhiệm kiểm tra và hạn. |
+| **Verified effective** | Sufficient appropriate evidence covering scope, time, and results. | Can justify adjusting current residual. |
+| **Implemented, unverified** | Config/code visible, yet runtime behavior unproven. | Not sufficient evidence; reflect uncertainty and test plan. |
+| **Partially effective** | Protects only certain data paths, roles, or cases. | Score according to real scope; list open gaps. |
+| **Failed/ineffective** | Tests, incidents, or audits show control fails requirements. | Update risk level, trigger remediation, do not treat as risk-reducing. |
+| **Unknown** | No data or undetermined. | Record evidence gap, verification owner, and deadline. |
 
-Ví dụ: “Đã bật mã hóa database” có thể giúp một số tình huống lộ ổ đĩa, nhưng **không giảm trực tiếp nguy cơ API trả dữ liệu cho người không có quyền**. Hiệu lực chỉ được dùng để giảm điểm khi nó liên quan đến đúng kịch bản.
+Example: "Database encryption enabled" helps certain stolen-disk scenarios, yet **does not directly lower the risk of an API returning data to unauthorized users**. Effectiveness reduces scores only when addressing the exact scenario.
 
-### 5.5. Độ tin cậy và tính nhạy với giả định
+### 5.5. Confidence and Sensitivity to Assumptions
 
-Mỗi đánh giá nên ghi **nguồn thông tin, giả định, độ tin cậy và điều kiện thay đổi mức độ**. Nếu hai chuyên gia chấm likelihood 2 và 4 vì chưa rõ API có thể truy cập từ Internet hay không, hãy xác minh cấu hình mạng và điều kiện xác thực thay vì lấy trung bình 3 để kết luận. Với quyết định quan trọng, thử độ nhạy: “Nếu khả năng là 4 thay vì 2, thứ tự ưu tiên hoặc quyết định phát hành có đổi không?”.
+Every assessment should record **information sources, assumptions, confidence, and conditions changing the rating**. If two experts score likelihood 2 and 4 over uncertainty about whether an API is Internet-accessible, check network configs and auth requirements instead of averaging to 3. For major decisions, run sensitivity checks: "If likelihood were 4 instead of 2, would priority or release decisions change?"
 
-Một mục “chưa có sự cố trong log” không tự chứng minh nguy cơ thấp nếu tổ chức chưa bật log đủ hoặc chưa xây dựng cơ chế phát hiện liên quan.
+"No incidents in logs" does not prove low risk if logging is off or detection rules are missing.
 
-## 6. Ví dụ xuyên suốt: risk register cho HR SaaS đa tenant
+## 6. End-to-End Example: Risk Register for a Multi-Tenant HR SaaS
 
-Giả sử một nền tảng lưu hồ sơ nhân sự và thông tin nhận lương cho nhiều khách hàng; có API quản lý hồ sơ, xuất CSV, tác vụ chuyển lương, hệ thống log và backup. Chủ sở hữu nghiệp vụ cùng security, engineering, QA và SRE đánh giá các kịch bản dưới đây.
+Suppose a platform stores HR profiles and payroll details for multiple clients, featuring profile APIs, CSV export, payroll disbursement jobs, logging, and backups. Business owners alongside security, engineering, QA, and SRE evaluate the scenarios below.
 
-Các điểm là **giả định sư phạm**, nhằm minh họa cách ghi sổ; không phải kết quả đánh giá một sản phẩm thật. Phạm vi, bằng chứng và ngưỡng cần được doanh nghiệp thực tế phê duyệt.
+Scores are **pedagogical assumptions** illustrating register entries, not a real product evaluation. Scope, evidence, and thresholds require approval by a real enterprise.
 
-| Risk ID | Mục tiêu và kịch bản | Inherent I×L | Kiểm soát hiện có, tình trạng | Current residual | Chủ sở hữu rủi ro |
+| Risk ID | Objective and Scenario | Inherent I×L | Existing Controls, Status | Current Residual | Risk Owner |
 | --- | --- | ---: | --- | ---: | --- |
-| **R-001** | **Bí mật:** người tenant A gọi API export để lấy hồ sơ tenant B. | 5×4 = **20** | Kiểm tra tenant/đối tượng trên một số API; đường export chưa được xác minh. | **20**, chưa đủ bằng chứng giảm | PO phụ trách dữ liệu khách hàng |
-| **R-002** | **Toàn vẹn:** người thiếu quyền sửa tài khoản nhận lương trước khi duyệt. | 5×3 = **15** | Có phân quyền theo vai trò, chưa thử trên thao tác đổi người nhận. | **15**, kiểm soát chưa chứng minh | Chủ sở hữu quy trình thanh toán |
-| **R-003** | **Sẵn sàng:** backup không khôi phục được khi database lỗi vào kỳ trả lương. | 5×3 = **15** | Có backup tự động, chưa có diễn tập restore phù hợp. | **15**, chưa đủ bằng chứng | Chủ sở hữu dịch vụ trả lương |
-| **R-004** | **Bí mật:** log của dịch vụ tích hợp ghi đầy đủ dữ liệu nhân sự nhạy cảm. | 4×4 = **16** | Một phần log có lọc trường; luồng tích hợp mới chưa kiểm tra. | **16**, chưa đủ bằng chứng | Chủ sở hữu tích hợp |
-| **R-005** | **Truy vết/toàn vẹn:** không thể biết ai phê duyệt thay đổi lương vì audit thiếu danh tính. | 4×3 = **12** | Có audit event nhưng thiếu một số trường bắt buộc. | **12**, không đạt yêu cầu | Chủ sở hữu quy trình phê duyệt |
+| **R-001** | **Confidentiality:** tenant A user calls export API to fetch tenant B profiles. | 5×4 = **20** | Tenant/object checks on some APIs; export path unverified. | **20**, insufficient evidence to reduce | PO for customer data |
+| **R-002** | **Integrity:** unauthorized user alters payroll account before approval. | 5×3 = **15** | Role-based permissions exist, untested on recipient edits. | **15**, control unverified | Payment process owner |
+| **R-003** | **Availability:** backups fail restore when DB fails during payroll run. | 5×3 = **15** | Automated backups exist, no adequate restore drills. | **15**, insufficient evidence | Payroll service owner |
+| **R-004** | **Confidentiality:** integration service logs capture full sensitive HR data. | 4×4 = **16** | Partial log field filtering; new integration flow unchecked. | **16**, insufficient evidence | Integration owner |
+| **R-005** | **Traceability/integrity:** cannot tell who approved salary changes because audit lacks identity. | 4×3 = **12** | Audit events exist but miss mandatory fields. | **12**, non-compliant | Approval workflow owner |
 
-Không tự cộng các điểm 20 + 15 + 15 + 16 + 12 thành “tổng rủi ro của sản phẩm” vì các thang thứ bậc và hậu quả có thể tương quan. Để lập thứ tự, cần xét nhóm mức độ, ràng buộc không thể đánh đổi và khả năng xảy ra đồng thời. Một sự cố ở cơ chế danh tính có thể ảnh hưởng cả R-001, R-002 và R-005.
+Never sum 20 + 15 + 15 + 16 + 12 into a "total product risk" because ordinal scales and consequences correlate. To rank priorities, evaluate severity tiers, non-negotiable constraints, and shared failure modes. An identity-mechanism failure could simultaneously affect R-001, R-002, and R-005.
 
-### 6.1. Gắn rủi ro với yêu cầu, kiểm soát và bằng chứng
+### 6.1. Linking Risks to Requirements, Controls, and Evidence
 
-| Risk ID | Yêu cầu có thể kiểm chứng | Control cần thực thi/kiểm tra | Bằng chứng chấp nhận |
+| Risk ID | Verifiable Requirement | Control to Enforce/Check | Acceptable Evidence |
 | --- | --- | --- | --- |
-| R-001 | Không người thuộc tenant A nào đọc được hồ sơ tenant B qua detail, list, export, download. | Phân quyền phía backend theo tenant và đối tượng, kiểm tra trường xuất. | Test âm chéo tenant từng endpoint, kết quả theo build và môi trường; response đã ẩn dữ liệu thử. |
-| R-002 | Chỉ vai trò được phép mới được đổi tài khoản nhận lương; thay đổi cần qua quy trình phê duyệt. | Authorization tại API, trạng thái phê duyệt, phân tách nhiệm vụ. | Test role trái phép, test bỏ qua phê duyệt, kiểm tra tính nhất quán giao dịch và audit. |
-| R-003 | Khôi phục dịch vụ và dữ liệu trong mục tiêu RTO/RPO do nghiệp vụ phê duyệt. | Backup, quản lý khóa, quy trình restore, giám sát và diễn tập. | Báo cáo diễn tập có thời gian thực đo, mức mất dữ liệu quan sát, điều kiện môi trường. |
-| R-004 | Log không chứa dữ liệu nhạy cảm vượt nhu cầu điều tra, cả khi request lỗi. | Redaction/masking, giới hạn quyền xem log, chính sách lưu giữ. | Giao dịch với dữ liệu giả lập có dấu mốc, kết quả tìm trong log/trace và cấu hình quyền đọc. |
-| R-005 | Mọi thay đổi/phê duyệt quan trọng có audit chứa actor, action, resource, outcome và thời điểm. | Audit event ở server, lưu chống sửa/xóa trái phép theo yêu cầu. | Test thực hiện phê duyệt và đối chiếu audit, thử xóa/sửa trái phép, kiểm tra giới hạn quyền. |
+| R-001 | No tenant A user can read tenant B profiles via detail, list, export, or download. | Backend tenant & object authorization, output field checks. | Cross-tenant negative tests per endpoint, build/env results; masked test responses. |
+| R-002 | Only authorized roles may edit payroll accounts; edits require approval flow. | API authorization, approval state checks, separation of duties. | Unauthorized role tests, approval-bypass tests, transaction consistency and audit checks. |
+| R-003 | Recover service and data within business-approved RTO/RPO targets. | Backups, key management, restore procedures, monitoring, and drills. | Drill report with measured times, observed data loss, environment conditions. |
+| R-004 | Logs contain no sensitive data beyond investigative need, even on errors. | Redaction/masking, restricted log access, retention policy. | Synthetic tagged transactions, log/trace search results, and read-access configs. |
+| R-005 | All critical changes/approvals emit audits with actor, action, resource, outcome, timestamp. | Server-side audit events, tamper-evident storage per policy. | Approval execution + audit reconciliation tests, tamper tests, permission limit checks. |
 
-### 6.2. Một tiến trình đánh giá lại có kiểm soát
+### 6.2. A Controlled Reassessment Progression
 
-Giả sử R-001 có finding F-127 và action ACT-09:
+Suppose R-001 has finding F-127 and action ACT-09:
 
-1. **Trước sửa:** current residual **20**, do đường export có thể trả dữ liệu chéo tenant và chưa có test chứng minh ngược lại.
-2. **Đã merge bản sửa, chưa kiểm thử:** ghi `ACT-09 = Implemented, pending verification`. Current residual **chưa được giảm tự động**; target residual có thể ghi **10** dựa trên giả định control sẽ hiệu quả.
-3. **QA retest:** dùng hai tenant thử nghiệm, nhiều vai trò, danh sách/export/download; kết quả tất cả ca bắt buộc đạt ở bản build dự kiến triển khai.
-4. **Sau xác minh triển khai:** assessor cập nhật current residual thành **10**, với mô tả “impact 5, likelihood 2 do các đường truy cập đã kiểm chứng”, gắn các bằng chứng và nêu phạm vi chưa kiểm chứng nếu có.
-5. **Quyết định tiếp:** nếu ngưỡng chấp nhận cho sản phẩm quy định mức 10 cần xử lý tiếp, risk owner lập action bổ sung; nếu được phép chấp nhận, phải ghi thẩm quyền, thời hạn và điều kiện theo dõi.
-6. **Giám sát tiếp diễn:** thêm endpoint export mới hoặc phát hiện BOLA mới là trigger đánh giá lại, cho dù hồ sơ cũ trước đó được chấp nhận.
+1. **Before fix:** current residual **20**, because the export path can return cross-tenant data and no tests prove otherwise.
+2. **Fix merged, untested:** mark `ACT-09 = Implemented, pending verification`. Current residual **is not lowered automatically**; target residual can note **10** assuming the control works.
+3. **QA retest:** use two test tenants, multiple roles, list/export/download; all mandatory cases pass on the release-candidate build.
+4. **Post-deploy verification:** assessor updates current residual to **10**, stating "impact 5, likelihood 2 due to verified access paths," attaches evidence, and notes any untested scopes.
+5. **Next decision:** if product acceptance thresholds require treating level 10 further, the risk owner opens follow-up actions; if acceptable, record authority, validity period, and monitoring conditions.
+6. **Ongoing monitoring:** adding a new export endpoint or finding a new BOLA bug triggers reassessment, even if the prior record was accepted.
 
-**Điểm mấu chốt:** việc QA báo “test pass” xác nhận các ca đã kiểm tra, **không phải phê duyệt rủi ro thay cho risk owner**. Người phê duyệt cần nhìn cả phạm vi test, giả định, rủi ro còn lại và nghĩa vụ liên quan.
+**Key takeaway:** QA reporting "tests passed" confirms tested cases, **not risk approval on behalf of the risk owner**. Approvers must weigh test scope, assumptions, residual risk, and obligations.
 
-## 7. Mẫu bản ghi Risk register có thể triển khai
+## 7. Actionable Risk Register Record Template
 
-Dưới đây là **mẫu YAML minh họa** cho một bản ghi đầy đủ. Đây là dữ liệu mô tả, không phải schema bắt buộc của một công cụ GRC. Các mã ID, ngày, vai trò, điểm và đường dẫn bằng chứng là giả định. Không nhập dữ liệu cá nhân thật hoặc bí mật production vào ví dụ.
+Below is an **illustrative YAML template** for a complete record. This is descriptive data, not a mandatory GRC tool schema. IDs, dates, roles, scores, and evidence paths are hypothetical. Never enter real PII or production secrets into examples.
 
 ```yaml
 risk_id: "SEC-R-001"
-title: "Lộ hồ sơ giữa các tenant qua API export"
+title: "Cross-tenant profile exposure via export API"
 scope:
   service: "HR SaaS"
   environment: "production"
-  feature: "export hồ sơ"
+  feature: "profile export"
   asset_refs: ["ASSET-EMPLOYEE-PROFILES"]
   security_objectives: ["confidentiality"]
 scenario:
-  cause: "API thiếu kiểm tra quyền trên đối tượng và tenant"
-  event: "Người tenant A tải được hồ sơ tenant B"
-  consequence: "Tiết lộ hồ sơ nhân sự không được phép"
+  cause: "API missing object and tenant authorization checks"
+  event: "Tenant A user downloads Tenant B profiles"
+  consequence: "Unauthorized disclosure of HR records"
   source_refs: ["THREAT-TM-04", "FINDING-F-127"]
 assessment:
   method: "ImpactLikelihood-5x5-v1"
-  assessment_period: "12 tháng"
+  assessment_period: "12 months"
   last_assessed: "2026-11-28"
   inherent:
     impact: 5
@@ -265,12 +265,12 @@ assessment:
     likelihood: 4
     score: 20
     confidence: "medium"
-    reason: "Chưa xác minh phân quyền của đường export"
+    reason: "Export path authorization unverified"
   target_residual:
     impact: 5
     likelihood: 2
     score: 10
-    condition: "Chỉ đánh giá lại sau khi sửa và retest đạt"
+    condition: "Reassess only after fix and passing retest"
   priority: "high"
 controls:
   - id: "CTRL-AUTH-02"
@@ -283,252 +283,252 @@ controls:
     evidence_refs: []
 treatment:
   decision: "mitigate"
-  risk_owner_role: "Product owner dữ liệu nhân sự"
+  risk_owner_role: "HR Data Product Owner"
   actions:
     - id: "ACT-09"
       action_owner_role: "Backend lead"
-      task: "Kiểm tra tenant/đối tượng trên export, list, download"
+      task: "Enforce tenant/object checks on export, list, download"
       due_date: "2026-12-15"
-      completion_criteria: "Test chéo tenant đạt trong build triển khai"
+      completion_criteria: "Cross-tenant tests pass on deployed build"
       status: "in_progress"
       evidence_required: ["Test report", "Release verification"]
   acceptance:
     approved: false
-    authority_role: "Chủ sở hữu rủi ro trong phạm vi ủy quyền"
+    authority_role: "Risk owner within delegated scope"
 review:
   next_review: "2026-12-16"
-  event_triggers: ["Kết quả retest", "Thêm API export", "Sự cố liên quan"]
+  event_triggers: ["Retest results", "New export API", "Related incident"]
   change_history_refs: ["RISK-CHANGELOG-SEC-R-001"]
 ```
 
-Điểm lưu ý:
+Key notes:
 
-- `current_residual` vẫn 20 khi hiệu lực của control export chưa được chứng minh; `target_residual` chỉ là dự báo.
-- `risk_owner_role` chịu trách nhiệm quản trị; `action_owner_role` thực hiện sửa; `control.owner_role` duy trì kiểm soát.
-- `evidence_refs` là tham chiếu đến kho bằng chứng phù hợp, không nhúng token, mật khẩu hay dữ liệu khách hàng.
-- `next_review` và `event_triggers` giúp bản ghi không bị bỏ quên sau khi đóng ticket.
-- `assessment.method` bảo đảm người rà soát biết các điểm dựa trên phiên bản tiêu chí nào.
+- `current_residual` remains 20 while export control effectiveness is unproven; `target_residual` is merely a forecast.
+- `risk_owner_role` owns governance; `action_owner_role` executes fixes; `control.owner_role` maintains controls.
+- `evidence_refs` points to appropriate evidence stores—never embed tokens, passwords, or customer data.
+- `next_review` and `event_triggers` prevent records from going stale after tickets close.
+- `assessment.method` ensures reviewers know which rubric version generated the scores.
 
-Trong hệ thống thật, nên bổ sung định danh **người đang giữ vai trò**, quyền truy cập bản ghi, log thay đổi, trạng thái phê duyệt và liên kết với bản triển khai; không dùng các ngày minh họa trên làm hạn chung cho mọi dự án.
+In real systems, add identities of **individuals holding roles**, record access permissions, change logs, approval statuses, and links to deployments; never reuse these illustrative dates as universal project deadlines.
 
-## 8. Vòng đời quản lý risk register
+## 8. Risk Register Management Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Nhận diện kịch bản từ asset, threat model, test, audit, incident"] --> B["Chuẩn hóa bản ghi, chủ sở hữu và phạm vi"]
-    B --> C["Đánh giá tác động, khả năng và độ tin cậy"]
-    C --> D["Đối chiếu controls và bằng chứng hiện có"]
-    D --> E["Chấm current residual và ưu tiên xử lý"]
-    E --> F{"Quyết định theo thẩm quyền"}
-    F -->|"Giảm/Tránh/Chia sẻ"| G["Giao action, hạn, điều kiện chấp nhận"]
-    F -->|"Chấp nhận trong giới hạn"| H["Ghi phê duyệt, hạn hiệu lực và giám sát"]
-    G --> I["Triển khai, kiểm thử và xác minh"]
-    I --> J["Đánh giá rủi ro còn lại sau kiểm chứng"]
-    H --> K["Theo dõi và rà soát định kỳ"]
+    A["Identify scenarios from assets, threat models, tests, audits, incidents"] --> B["Standardize record, owner, and scope"]
+    B --> C["Assess impact, likelihood, and confidence"]
+    C --> D["Reconcile existing controls and evidence"]
+    D --> E["Score current residual and treatment priority"]
+    E --> F{"Decision per authority"}
+    F -->|"Mitigate/Avoid/Share"| G["Assign action, deadline, acceptance criteria"]
+    F -->|"Accept within limits"| H["Record approval, expiry, and monitoring"]
+    G --> I["Implement, test, and verify"]
+    I --> J["Assess residual risk post-verification"]
+    H --> K["Monitor and review periodically"]
     J --> K
-    K --> L{"Thay đổi, sự cố hoặc bằng chứng mới?"}
-    L -->|"Có"| C
-    L -->|"Không"| K
+    K --> L{"Change, incident, or new evidence?"}
+    L -->|"Yes"| C
+    L -->|"No"| K
 ```
 
-### 8.1. Nhận diện và ghi nhận (Identify)
+### 8.1. Identify and Record
 
-Rủi ro có thể xuất phát từ threat modeling, review kiến trúc, code review, kiểm thử bảo mật, audit, dữ liệu sự cố, đánh giá nhà cung cấp hoặc thay đổi nghiệp vụ. Người ghi nhận tạo một mô tả đủ rõ, tham chiếu nguồn và đề xuất chủ sở hữu; chưa cần chờ có công thức chấm điểm hoàn hảo mới ghi nhận.
+Risks can emerge from threat modeling, architecture reviews, code reviews, security testing, audits, incident data, vendor reviews, or business changes. Reporters create a clear description, cite sources, and propose an owner—without waiting for a perfect scoring formula before logging.
 
-Kiểm tra bản ghi trùng: cùng một kịch bản, tài sản và hậu quả có thể liên kết findings mới vào bản ghi hiện tại. Nếu rủi ro mới có **phạm vi/owner/quyết định** khác, tạo bản ghi riêng và chỉ rõ quan hệ phụ thuộc.
+Check for duplicates: the same scenario, asset, and consequence can link new findings to an existing record. If a new risk has a **different scope/owner/decision**, create a separate record and note dependencies.
 
-### 8.2. Xác thực và đánh giá (Analyze, evaluate)
+### 8.2. Validate and Analyze
 
-Risk owner, chuyên gia bảo mật và chủ sở hữu kỹ thuật đối chiếu:
+The risk owner, security specialists, and technical owners reconcile:
 
-1. Tài sản, đường dữ liệu và mục tiêu bảo mật nào chịu ảnh hưởng?
-2. Kịch bản cần điều kiện nào để xảy ra; đang có bằng chứng gì về điều kiện đó?
-3. Tác động được tính cho ai và trong khung thời gian nào?
-4. Control nào thực sự giảm đường gây hại; đã kiểm tra chưa, ở đâu và khi nào?
-5. Phần nào của đánh giá còn chưa chắc chắn?
-6. Có nghĩa vụ bắt buộc, mức tác động không thể chấp nhận hoặc tình trạng khẩn cấp không?
+1. Which assets, data paths, and security objectives are impacted?
+2. What preconditions does the scenario require; what evidence exists for them?
+3. Who bears the impact and over what timeframe?
+4. Which controls genuinely reduce the harm path; have they been tested, where, and when?
+5. Which parts of the assessment remain uncertain?
+6. Are there mandatory obligations, intolerable impacts, or urgent conditions?
 
-Sau đó ghi điểm, mức ưu tiên, căn cứ và người chịu trách nhiệm. **Trạng thái “đã đánh giá” không đồng nghĩa “đã xử lý”.**
+Then record scores, priority, rationale, and accountable individuals. **"Assessed" does not mean "treated."**
 
-### 8.3. Chọn phương án xử lý (Treat)
+### 8.3. Select Treatment
 
-| Phương án | Ý nghĩa | Ví dụ | Điều kiện cần lưu |
+| Option | Meaning | Example | Conditions to Record |
 | --- | --- | --- | --- |
-| **Mitigate – Giảm** | Thiết kế hoặc tăng cường controls để giảm khả năng/tác động. | Thêm authorization cho export và test âm. | Action owner, hạn, yêu cầu, bằng chứng retest, mục tiêu rủi ro còn lại. |
-| **Avoid – Tránh** | Dừng hoặc thay đổi hoạt động làm phát sinh kịch bản. | Tạm ngừng endpoint export chưa có phân quyền phù hợp. | Quyết định của người có thẩm quyền và bằng chứng đường phơi nhiễm đã đóng. |
-| **Share/transfer – Chia sẻ/chuyển giao một phần** | Chia sẻ một số hậu quả hoặc nghĩa vụ qua hợp đồng/bảo hiểm/đối tác. | Hợp đồng hỗ trợ khôi phục và cam kết dịch vụ của nhà cung cấp. | Nghĩa vụ cụ thể, bằng chứng năng lực, phần trách nhiệm tổ chức vẫn giữ. |
-| **Accept – Chấp nhận** | Có thẩm quyền chấp nhận rủi ro còn lại trong giới hạn được phép. | Chấp nhận một khả năng gián đoạn nhỏ với giám sát phù hợp. | Người phê duyệt, căn cứ, ngưỡng, thời hạn, trigger đánh giá lại. |
+| **Mitigate** | Design or strengthen controls to reduce likelihood/impact. | Add export authorization and negative tests. | Action owner, deadline, requirements, retest evidence, target residual risk. |
+| **Avoid** | Halt or alter the activity generating the scenario. | Temporarily disable export endpoint lacking proper authz. | Authorized decision and evidence the exposure path closed. |
+| **Share/transfer** | Share certain consequences or duties via contract/insurance/partner. | Vendor recovery support contract and SLAs. | Specific obligations, capability evidence, retained organizational duties. |
+| **Accept** | Authorized retention of residual risk within permitted limits. | Accept minor outage chance with proper monitoring. | Approver, rationale, threshold, timeframe, reassessment triggers. |
 
-**Không dùng lựa chọn “chấp nhận” để hợp thức hóa vi phạm pháp luật, hợp đồng hoặc yêu cầu bắt buộc đang áp dụng.** Nếu rủi ro vượt quyền của risk owner hoặc điều kiện cho phép, phải chuyển cấp hoặc giảm phơi nhiễm theo quy trình.
+**Never use "accept" to legitimize violating laws, contracts, or mandatory requirements.** If a risk exceeds the risk owner's authority or permitted conditions, escalate or reduce exposure per workflow.
 
-### 8.4. Thực hiện, xác minh và cập nhật (Implement, verify)
+### 8.4. Implement, Verify, and Update
 
-Risk register nên liên kết các action ở hệ thống công việc, nhưng không được dựa duy nhất vào `Done`. Cần xác nhận:
+The risk register should link to work-tracker actions, yet must never rely solely on `Done`. Confirm:
 
-- Control đã triển khai đúng **phiên bản và môi trường** được đánh giá.
-- Test hoặc diễn tập bao phủ điều kiện gây hại ban đầu và các đường tương tự.
-- Đầu ra phù hợp tiêu chí đã phê duyệt; không có đường rò rỉ mới trong log, export, backup hoặc công cụ quan sát.
-- Người kiểm chứng được chỉ định phù hợp; với rủi ro lớn, xem xét tính độc lập so với người sửa.
-- Đánh giá lại **current residual** theo bằng chứng mới và cập nhật mức độ tin cậy.
-- Quyết định còn lại (giảm tiếp hay chấp nhận) có người chịu trách nhiệm và thẩm quyền.
+- Controls are deployed in the exact **version and environment** evaluated.
+- Tests or drills cover the original harm conditions and sibling paths.
+- Outputs meet approved criteria; no new leaks appear in logs, exports, backups, or observability tools.
+- Verifiers are suitably assigned; for major risks, consider independence from implementers.
+- Reassess **current residual** from new evidence and update confidence.
+- Remaining decisions (further reduction or acceptance) have accountable owners and authority.
 
-### 8.5. Giám sát, rà soát và lưu lịch sử (Monitor, review)
+### 8.5. Monitor, Review, and Preserve History
 
-Ghi chu kỳ rà soát theo chính sách và các **trigger dựa trên sự kiện**, chẳng hạn thêm đối tác xử lý dữ liệu, thay quyền đặc biệt, mở endpoint mới, sửa kiến trúc, có finding mới hoặc kiểm thử thất bại. Lưu lịch sử thay đổi điểm và quyết định để người đọc có thể biết tại sao mức rủi ro tăng hoặc giảm.
+Record policy-based review cycles and **event-driven triggers**—such as adding data-processing partners, changing privileged access, opening new endpoints, altering architecture, new findings, or failed tests. Preserve score and decision histories so readers understand why risk rose or fell.
 
-Một rủi ro có thể chuyển sang **Closed/Retired** khi hoạt động/tài sản liên quan không còn tồn tại, hoặc kịch bản đã được loại bỏ và có chứng cứ phù hợp, theo quy tắc tổ chức. **Chấp nhận và theo dõi** thông thường không nên đồng nghĩa với “rủi ro không còn”.
+A risk can move to **Closed/Retired** when the underlying activity/asset ceases to exist, or the scenario is eliminated with sufficient evidence per organizational closure rules. **Accepted and monitored** should generally not be equated with "risk no longer exists."
 
-## 9. Trạng thái và quy tắc quản trị dữ liệu risk register
+## 9. Risk Register Statuses and Data Governance Rules
 
-### 9.1. Định nghĩa trạng thái rõ ràng
+### 9.1. Clear Status Definitions
 
-Một tổ chức có thể dùng các trạng thái sau, nhưng cần công bố ý nghĩa của từng trạng thái và quyền chuyển trạng thái:
+An organization may adopt these statuses, provided meanings and transition permissions are published:
 
-| Trạng thái minh họa | Điều kiện |
+| Illustrative Status | Condition |
 | --- | --- |
-| **Identified** | Đã ghi kịch bản và nguồn; chưa có đánh giá đầy đủ. |
-| **Assessing** | Đang làm rõ tác động, khả năng, control, thông tin thiếu và owner. |
-| **Open/Treatment planned** | Đã đánh giá, có quyết định xử lý và action được giao. |
-| **Treatment in progress** | Biện pháp đang triển khai; rủi ro hiện tại chưa được tự động giảm. |
-| **Pending verification** | Đã triển khai biện pháp, đang chờ bằng chứng kiểm chứng. |
-| **Monitoring/Accepted** | Rủi ro còn lại đã được xử lý/chấp nhận đúng thẩm quyền, tiếp tục theo dõi. |
-| **Closed/Retired** | Có căn cứ cho thấy kịch bản không còn thuộc phạm vi quản lý theo quy tắc đóng của tổ chức. |
+| **Identified** | Scenario and source recorded; full assessment pending. |
+| **Assessing** | Clarifying impact, likelihood, controls, gaps, and owner. |
+| **Open/Treatment planned** | Assessed, treatment decided, and actions assigned. |
+| **Treatment in progress** | Measures underway; current risk does not drop automatically. |
+| **Pending verification** | Measures deployed, awaiting verification evidence. |
+| **Monitoring/Accepted** | Residual risk treated/accepted under authority; monitoring continues. |
+| **Closed/Retired** | Grounds show scenario is out of management scope per closure policy. |
 
-Trạng thái nên tách biệt với **severity/priority** và **tình trạng action**. Ví dụ một rủi ro mức cao vẫn có thể ở trạng thái Monitoring nếu đã được chấp nhận hợp lệ trong điều kiện áp dụng; điều đó không có nghĩa mức độ tự động trở thành thấp.
+Keep status separate from **severity/priority** and **action status**. For instance, a High risk can sit in Monitoring if validly accepted under active terms; that does not automatically make its severity Low.
 
-### 9.2. Phân quyền và tính toàn vẹn
+### 9.2. Access Control and Integrity
 
-Risk register có thể chứa sơ đồ tài sản, kịch bản tấn công và mô tả lỗ hổng chưa sửa, nên cũng là tài sản nhạy cảm:
+Risk registers may hold asset diagrams, attack scenarios, and unpatched flaw details, making them sensitive assets themselves:
 
-- Giới hạn quyền đọc/ghi theo nhu cầu; tách người đề xuất, đánh giá, phê duyệt và xác minh với rủi ro trọng yếu.
-- Ghi lịch sử ai thay đổi điểm, owner, control effectiveness, trạng thái chấp nhận và khi nào.
-- Không cho phép sửa âm thầm các kết luận đã phê duyệt; giữ lịch sử hoặc phiên bản quyết định.
-- Dùng ID tham chiếu đến evidence an toàn, không sao chép mật khẩu, token hay hồ sơ khách hàng thật vào cột mô tả.
-- Xác định nguồn dữ liệu chính khi risk register liên kết ticket, dashboard và kho bằng chứng để tránh các bản sao khác nhau.
-- Kiểm soát quyền cho nhà cung cấp hoặc auditor được xem đúng phần việc của họ.
+- Restrict read/write permissions on a need-to-know basis; separate proposers, assessors, approvers, and verifiers for critical risks.
+- Log who changed scores, owners, control effectiveness, acceptance status, and when.
+- Disallow silent edits to approved conclusions; retain decision history or versioning.
+- Use ID references to secure evidence rather than pasting real passwords, tokens, or customer records into descriptions.
+- Designate the authoritative source of truth when linking tickets, dashboards, and evidence stores to avoid diverging copies.
+- Scope access so vendors or auditors see only their relevant work items.
 
-### 9.3. Chủ sở hữu và RACI tối thiểu
+### 9.3. Minimum Ownership and RACI
 
-| Hoạt động | Risk owner (nghiệp vụ) | Security/GRC | Control owner (Engineering/Ops) | QA/Assessor | Lãnh đạo có thẩm quyền |
+| Activity | Risk Owner (Business) | Security/GRC | Control Owner (Engineering/Ops) | QA/Assessor | Authorized Leadership |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Ghi kịch bản và nguồn thông tin | C | **A** | **R** | R | I |
-| Đánh giá tác động và chốt rủi ro của sản phẩm | **A** | **R** | R | C | I |
-| Xác định yêu cầu và phương án xử lý | **A** | **R** | R | C | I |
-| Triển khai control và action kỹ thuật | I | C | **A/R** | C | I |
-| Kiểm thử hiệu lực control và retest | I | C | R | **A/R** | I |
-| Chấp nhận rủi ro trong thẩm quyền sản phẩm | **A** | **R** | C | C | I |
-| Chấp nhận/chỉ đạo rủi ro vượt thẩm quyền sản phẩm | **R** | **R** | C | C | **A** |
-| Rà soát xu hướng và hiệu lực quản trị | **R** | **R** | C | C | **A** |
+| Log scenario and source info | C | **A** | **R** | R | I |
+| Assess impact and finalize product risk | **A** | **R** | R | C | I |
+| Define requirements and treatment plan | **A** | **R** | R | C | I |
+| Implement controls and technical actions | I | C | **A/R** | C | I |
+| Test control effectiveness and retest | I | C | R | **A/R** | I |
+| Accept risk within product authority | **A** | **R** | C | C | I |
+| Accept/direct risk exceeding product authority | **R** | **R** | C | C | **A** |
+| Review trends and governance effectiveness | **R** | **R** | C | C | **A** |
 
-**A** là người chịu trách nhiệm giải trình cuối cùng cho **hoạt động ở hàng đó**, **R** trực tiếp thực hiện, **C** cần được tham vấn và **I** được thông báo; `A/R` là cùng vai trò kiêm hai chức năng. Đây là ma trận **minh họa**, cần đối chiếu quy chế, pháp lý, thẩm quyền và nhân sự thực tế. Ở hàng chấp nhận rủi ro, tuyệt đối không ngầm trao quyền vượt ngưỡng chỉ vì một ô đánh dấu A.
+**A** holds final accountability for **the activity in that row**, **R** directly executes it, **C** is consulted, and **I** is informed; `A/R` means one role holds both. This is an **illustrative** matrix requiring alignment with charters, legal rules, authority delegations, and real staffing. In the risk acceptance rows, never implicitly grant threshold-exceeding authority merely from an "A" cell.
 
-## 10. Kết nối risk register với Security Assurance liên tục
+## 10. Connecting the Risk Register to Continuous Security Assurance
 
-Một risk register hữu ích không chỉ phục vụ một kỳ audit. Nó là nơi **truy vết quyết định** xuyên suốt SDLC và vận hành.
+A valuable risk register does not serve a single audit alone. It acts as the **decision traceability hub** across SDLC and operations.
 
-### 10.1. Từ rủi ro đến yêu cầu, control, test và finding
+### 10.1. From Risk to Requirements, Controls, Tests, and Findings
 
-Với một risk ID, người đánh giá nên lần theo được:
+Given one risk ID, an assessor should be able to trace:
 
 ```text
 RISK-001
-  ├── ASSET-01: dữ liệu hồ sơ nhân sự
-  ├── THREAT-TM-04: đọc chéo tenant qua API export
-  ├── REQ-AUTH-01: phải kiểm tra quyền trên đối tượng
-  ├── CTRL-AUTH-02: chính sách kiểm tra tenant tại backend
-  ├── TEST-AUTH-19: token tenant A gọi tài nguyên tenant B
-  ├── FINDING-F-127: control chưa đạt ở endpoint export
-  ├── ACTION-ACT-09: sửa và kiểm tra lại
-  ├── EVIDENCE-E-55: test report và thông tin build triển khai
-  └── DECISION-14: risk owner đánh giá mức còn lại và quyết định
+  ├── ASSET-01: HR profile data
+  ├── THREAT-TM-04: cross-tenant read via export API
+  ├── REQ-AUTH-01: must enforce object-level authorization
+  ├── CTRL-AUTH-02: backend tenant enforcement policy
+  ├── TEST-AUTH-19: tenant A token calling tenant B resource
+  ├── FINDING-F-127: control failed on export endpoint
+  ├── ACTION-ACT-09: fix and retest
+  ├── EVIDENCE-E-55: test report and deployed build info
+  └── DECISION-14: risk owner evaluates residual level and decides
 ```
 
-Trong quy trình assurance, **người kiểm thử cung cấp bằng chứng kiểm soát**, người đánh giá cập nhật hiệu lực và mức rủi ro, còn **risk owner hoặc cấp được ủy quyền** đưa ra quyết định xử lý/chấp nhận. Việc một test pass không tự động hạ điểm; việc một test fail không nên bị coi là lỗi tài liệu đơn thuần nếu nó phản ánh đường tấn công thực.
+In assurance workflows, **testers supply control evidence**, assessors update effectiveness and risk levels, and **the risk owner or delegated authority** decides treatment/acceptance. A passing test does not auto-lower scores; a failing test must not be dismissed as a mere documentation bug if it reveals a real attack path.
 
-### 10.2. Các điểm cập nhật theo vòng đời sản phẩm
+### 10.2. Update Checkpoints Across the Product Lifecycle
 
-| Thời điểm | Cách sử dụng risk register | Bằng chứng mới cần liên kết |
+| Checkpoint | How the Risk Register Is Used | New Evidence to Link |
 | --- | --- | --- |
-| **Khởi tạo/thiết kế** | Nhận diện tài sản, threat scenarios, chủ sở hữu và các rủi ro có thể ngăn từ đầu. | Data flow diagram, phân loại tài sản, threat model, BIA. |
-| **Xác lập yêu cầu** | Ưu tiên yêu cầu theo rủi ro và nghĩa vụ; đặt tiêu chí chấp nhận. | Requirement IDs, policy và quyết định phạm vi. |
-| **Phát triển/CI** | Theo dõi control và finding gắn commit; cảnh báo các rủi ro phát sinh từ thay đổi. | Review code/IaC, static checks, test security. |
-| **Trước phát hành** | Đánh giá rủi ro hiện tại, bằng chứng test và các ngoại lệ, quyết định trong thẩm quyền. | Test report theo build, kết quả retest, approvals. |
-| **Vận hành** | Cập nhật với cấu hình thực tế, phát hiện, sự cố, tình trạng backup, quyền và đối tác. | Audit log, configuration evidence, restore drill, incident timeline. |
-| **Rà soát quản trị** | Xác định xu hướng, rủi ro vượt ngưỡng, nguồn lực, quyết định và phần tồn đọng. | Scorecard, risk acceptance, action status, management review. |
+| **Inception/design** | Identify assets, threat scenarios, owners, and preventable upfront risks. | Data flow diagrams, asset classification, threat model, BIA. |
+| **Requirements** | Prioritize requirements by risk and obligations; set acceptance criteria. | Requirement IDs, policies, scope decisions. |
+| **Development/CI** | Track controls and commit-linked findings; flag change-induced risks. | Code/IaC reviews, static checks, security tests. |
+| **Pre-release** | Evaluate current risk, test evidence, and exceptions; make authorized decisions. | Build-linked test reports, retest results, approvals. |
+| **Operations** | Update with live configs, findings, incidents, backup state, access, and vendors. | Audit logs, config evidence, restore drills, incident timelines. |
+| **Governance review** | Identify trends, threshold breaches, resources, decisions, and backlogs. | Scorecards, risk acceptances, action status, management reviews. |
 
-### 10.3. Tín hiệu và dashboard có ích
+### 10.3. Useful Signals and Dashboards
 
-Một dashboard nên hỗ trợ truy vấn và phân bổ nguồn lực, không chỉ tổng hợp số rủi ro. Ví dụ:
+A dashboard should support drill-downs and resource allocation, not merely sum risk counts. Examples:
 
-| Chỉ số | Cách tính/phân loại | Giới hạn khi diễn giải |
+| Metric | Calculation/Grouping | Interpretation Limits |
 | --- | --- | --- |
-| **Rủi ro cao còn mở theo chủ sở hữu** | Đếm bản ghi còn xử lý, nhóm theo owner và mức độ hiện tại. | Cần tách bản ghi đã chấp nhận trong giới hạn và chưa được duyệt. |
-| **Rủi ro chưa xác nhận hiệu lực control** | Số bản ghi có control unverified/unknown trên tổng bản ghi trong phạm vi. | Sổ chỉ đủ tin cậy nếu việc kiểm kê đầy đủ. |
-| **Action quá hạn** | Action chưa xác minh đóng và quá hạn / tổng action đến hạn. | Không tính “merge code” là đóng nếu thiếu kiểm chứng. |
-| **Ngoại lệ sắp hết hạn** | Danh sách acceptance có ngày hết hạn trong cửa sổ giám sát. | Phải có chủ sở hữu và kế hoạch đánh giá lại. |
-| **Rủi ro thay đổi sau incident/audit** | So sánh assessment trước/sau theo cùng phiên bản phương pháp. | Tăng điểm có thể phản ánh phát hiện tốt hơn, chưa chứng minh an toàn xấu đi. |
-| **Độ mới của bản ghi** | Số bản ghi quá kỳ rà soát / tổng bản ghi thuộc phạm vi. | Bản ghi lâu chưa xem lại có thể mất giá trị dù hiển thị mức thấp. |
+| **Open high risks by owner** | Count active records grouped by owner and current rating. | Separate records accepted within limits from unapproved ones. |
+| **Risks with unverified control effectiveness** | Records with unverified/unknown controls over total in-scope records. | Register is reliable only if inventory is complete. |
+| **Overdue actions** | Unverified-closed overdue actions / total due actions. | Do not count "code merged" as closed without verification. |
+| **Expiring exceptions** | Acceptances expiring within monitoring window. | Must have an owner and reassessment plan. |
+| **Risk shifts post-incident/audit** | Compare pre/post assessments under same rubric version. | Rising scores may reflect better detection, not worsening security. |
+| **Record freshness** | Records past review cycle / total in-scope records. | Unreviewed stale records lose validity even if displayed as low. |
 
-Số “rủi ro High giảm 30%” có thể đến từ việc đổi cách chấm, đóng bản ghi thiếu bằng chứng hoặc bỏ tài sản khỏi phạm vi. Vì vậy phải lưu **định nghĩa chỉ số, mẫu số, thời điểm, phạm vi và nguồn**; khi so sánh kỳ, chú thích biến động phương pháp và tài sản.
+A metric like "High risks dropped 30%" could stem from changing rubrics, closing records lacking evidence, or dropping assets from scope. Always store **metric definitions, denominators, timestamps, scope, and sources**; annotate methodology and asset shifts when comparing periods.
 
-## 11. Những lỗi thường gặp khi xây dựng risk register
+## 11. Common Mistakes When Building a Risk Register
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghi mỗi công nghệ hoặc tên lỗ hổng mà không có kịch bản. | Không thấy tài sản, mục tiêu và hậu quả nghiệp vụ. | Viết sự kiện, đường tác động, tài sản và hậu quả cụ thể. |
-| Một bản ghi “Rủi ro bảo mật hệ thống” chứa mọi vấn đề. | Không phân biệt owner, tác động và hành động. | Chia theo kịch bản có đầu ra/quyết định khác nhau. |
-| Không có risk owner hoặc A không có thẩm quyền. | Rủi ro không ai quyết định khi quá hạn hoặc vượt ngưỡng. | Gán người có quyền thực tế và đường chuyển cấp. |
-| Giảm điểm vì control “đã lên kế hoạch”. | Tạo cảm giác rủi ro đã giảm dù chưa hoạt động. | Tách current và target residual; yêu cầu evidence trước cập nhật. |
-| Chỉ chấm điểm một lần rồi giữ nguyên. | Bỏ qua API mới, nhà cung cấp, thay quyền hoặc sự cố. | Chu kỳ rà soát, sự kiện kích hoạt và lịch sử đánh giá. |
-| “Đã chấp nhận” không ghi ai, đến bao giờ và dựa trên gì. | Ngoại lệ kéo dài không kiểm soát, có thể vượt thẩm quyền. | Biên bản phê duyệt, hạn hiệu lực, lý do và điều kiện thu hồi. |
-| Nhầm đóng finding với đóng risk. | Không nhìn thấy những đường gây hại khác chưa được xử lý. | Retest và đánh giá tổng thể rủi ro còn lại, liên kết finding. |
-| Đếm rủi ro thay vì đánh giá chất lượng và tác động. | Khuyến khích làm đẹp số liệu hoặc ghi trùng. | Dùng kết hợp mức hậu quả, độ tin cậy, xu hướng và phơi nhiễm. |
-| Lộ dữ liệu nhạy cảm trong hồ sơ rủi ro. | Chính risk register trở thành kênh tiết lộ thông tin. | Phân quyền, che dữ liệu, tham chiếu đến evidence bảo vệ. |
-| Giao việc sửa cho nhà cung cấp rồi không theo dõi. | Thiếu bằng chứng và không rõ ai chấp nhận phần rủi ro còn lại. | Ghi risk owner nội bộ, trách nhiệm hợp đồng và lịch xác minh. |
+| Recording only a technology or flaw name without a scenario. | Obscures assets, objectives, and business consequences. | Write specific events, impact paths, assets, and consequences. |
+| One catch-all "System security risk" entry holding everything. | Mixes owners, impacts, and actions. | Split by scenarios having distinct outcomes/decisions. |
+| Missing risk owner or A lacks authority. | Nobody decides when risks go overdue or breach limits. | Assign someone with real authority and escalation paths. |
+| Lowering scores for "planned" controls. | Creates false impression risk dropped before working. | Separate current and target residual; require evidence before updating. |
+| Scoring once and leaving static. | Misses new APIs, vendors, permission shifts, or incidents. | Review cycles, event triggers, and assessment histories. |
+| "Accepted" without recording who, until when, and why. | Uncontrolled lingering exceptions potentially exceeding authority. | Approval records, expiration dates, rationale, and revocation terms. |
+| Confusing closing a finding with closing a risk. | Misses other unaddressed harm paths. | Retest and assess overall residual risk; link findings. |
+| Counting risks instead of assessing quality and impact. | Incentivizes gaming metrics or duplicate entries. | Combine consequence levels, confidence, trends, and exposure. |
+| Exposing sensitive data inside risk records. | Risk register itself becomes an information leak channel. | Access controls, data masking, references to protected evidence. |
+| Delegating fixes to vendors without tracking. | Missing evidence and unclear residual risk acceptance. | Record internal risk owner, contract duties, and verification schedule. |
 
-## 12. Bài tập thực hành: lập risk register và xử lý một rủi ro
+## 12. Practical Exercise: Building a Risk Register and Treating a Risk
 
-**Bối cảnh:** Một nền tảng thương mại điện tử phục vụ nhiều doanh nghiệp bán hàng. Hệ thống có dữ liệu khách hàng, đơn hàng, địa chỉ giao nhận, công cụ xuất CSV, cổng thanh toán, log và bản sao lưu. Trong tháng gần đây có các thay đổi: mở endpoint xuất đơn hàng cho đối tác vận chuyển; nâng phiên bản hệ thống cache; bổ sung quyền hỗ trợ khách hàng; di chuyển backup sang kho mới.
+**Context:** An e-commerce platform serves multiple merchant businesses. The system holds customer data, orders, shipping addresses, CSV export tools, a payment gateway, logs, and backups. Recent monthly changes include: opening an order-export endpoint for shipping partners; upgrading cache versions; adding customer-support permissions; and migrating backups to a new store.
 
-Nhóm kiểm thử phát hiện endpoint export có thể truy xuất đơn hàng giữa tenant. Đội vận hành xác nhận chưa diễn tập khôi phục từ kho backup mới. Nhóm kiểm toán phát hiện một luồng log đang ghi đầy đủ địa chỉ khách hàng. Chưa có dữ kiện cho thấy sự cố dữ liệu thực đã xảy ra.
+Testing found the export endpoint can retrieve cross-tenant orders. Operations confirmed no restore drill has run on the new backup store. Audit found a log stream recording full customer addresses. No evidence indicates an actual data incident occurred yet.
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. **Xác định tài sản và mục tiêu:** lập danh sách tối thiểu năm tài sản/dịch vụ, phân loại mức nhạy cảm và mục tiêu bí mật/toàn vẹn/sẵn sàng/truy vết phù hợp.
-2. **Viết kịch bản:** lập ít nhất năm bản ghi rủi ro, gồm đường export, cache, hỗ trợ khách hàng, backup và log. Ghi nguồn, sự kiện, hậu quả và phạm vi.
-3. **Đánh giá:** định nghĩa thang 1–5 cho impact và likelihood, khung thời gian, thang ưu tiên và điều kiện xử lý khẩn. Chấm inherent/current residual có giải thích giả định.
-4. **Kiểm soát và bằng chứng:** cho ba rủi ro ưu tiên cao, liên kết requirement, control, kiểm thử âm hoặc diễn tập, evidence cần thu và người kiểm chứng.
-5. **Quyết định:** đề xuất giảm/tránh/chia sẻ/chấp nhận trong giới hạn, nêu người sở hữu, người thực hiện, thời hạn và điều kiện đóng.
-6. **Tình huống thay đổi:** giả sử endpoint export đã sửa nhưng QA chưa retest. Hãy giữ current residual, ghi target residual và trạng thái cho đúng. Sau khi test đạt, mô tả những trường cần cập nhật và cách ghi lịch sử.
-7. **Truy vấn quản trị:** chuẩn bị câu trả lời có bằng chứng cho lãnh đạo: “Rủi ro nào vượt ngưỡng? Quyết định nào đang chờ? Bao nhiêu action quá hạn và thiếu kiểm chứng? Phần rủi ro còn lại đã được ai chấp nhận?”.
+1. **Identify assets and objectives:** list at least five assets/services, classify sensitivity, and assign relevant confidentiality/integrity/availability/traceability objectives.
+2. **Write scenarios:** create at least five risk entries covering export, cache, customer support, backups, and logging. Include sources, events, consequences, and scope.
+3. **Assess:** define 1–5 scales for impact and likelihood, timeframe, priority tiers, and emergency triggers. Score inherent/current residual while explaining assumptions.
+4. **Controls and evidence:** for the top three high-priority risks, link requirements, controls, negative tests or drills, required evidence, and verifiers.
+5. **Decisions:** propose mitigate/avoid/share/accept within limits, stating owners, implementers, deadlines, and closure criteria.
+6. **Change scenario:** suppose the export endpoint is patched, yet QA has not retested. Keep current residual intact, set target residual and status properly. Once tests pass, describe which fields update and how history is recorded.
+7. **Governance query:** prepare an evidence-backed answer for leadership: "Which risks exceed limits? What decisions are pending? How many actions are overdue and unverified? Who accepted remaining residual risks?"
 
-**Tiêu chí tự đánh giá:** một người không tham gia dự án có thể lần theo mỗi kịch bản từ tài sản đến hậu quả, mức rủi ro, cơ sở chấm điểm, security controls, bằng chứng và người có thẩm quyền. Không để một bản ghi giảm điểm chỉ vì kế hoạch đã được đề xuất; mọi thay đổi mức rủi ro cần có lý do, nguồn và thời điểm.
+**Self-assessment criteria:** someone outside the project can trace every scenario from asset to consequence, risk level, scoring basis, security controls, evidence, and authorized decision-maker. Never lower a record's score merely because a plan was proposed; every risk-level change needs rationale, source, and timestamp.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Risk register có phải danh sách tất cả bug bảo mật không?**  
-Không. Risk register tập trung vào kịch bản rủi ro, tác động, mức phơi nhiễm, kiểm soát và quyết định; bug hoặc finding là nguồn bằng chứng và có thể liên kết tới rủi ro.
+**1. Is a risk register a list of all security bugs?**  
+No. A risk register focuses on risk scenarios, impacts, exposure, controls, and decisions; bugs or findings are evidence sources that can link to risks.
 
-**2. Một rủi ro có thể tồn tại khi chưa có lỗ hổng đã được chứng minh không?**  
-Có. Có thể nhận diện rủi ro từ threat model, thay đổi thiết kế hay phụ thuộc nhà cung cấp; cần ghi giả định và phương án xác minh.
+**2. Can a risk exist before a proven vulnerability is found?**  
+Yes. Risks can be identified from threat models, design changes, or vendor dependencies; document assumptions and verification plans.
 
-**3. Đã triển khai một control mới có đủ điều kiện hạ current residual risk chưa?**  
-Chưa chắc. Phải có bằng chứng hiệu lực trong phạm vi phù hợp; trước kiểm chứng, mức kỳ vọng thuộc target residual, còn current residual phản ánh thực trạng và bất định.
+**3. Is deploying a new control enough to lower current residual risk?**  
+Not necessarily. Evidence of effectiveness within relevant scope is required; before verification, expected levels belong in target residual, while current residual reflects live state and uncertainty.
 
-**4. Ai là người chấp nhận rủi ro: lập trình viên, QA hay người sở hữu rủi ro?**  
-Người có thẩm quyền đối với tác động kinh doanh và giới hạn rủi ro theo chính sách; kỹ sư và QA cung cấp giải pháp, đánh giá và bằng chứng nhưng không mặc nhiên có quyền chấp nhận.
+**4. Who accepts risk: developers, QA, or the risk owner?**  
+The party authorized for business impact and risk limits per policy; engineers and QA supply solutions, assessments, and evidence, yet do not automatically hold acceptance authority.
 
-**5. Khi một finding đã đóng, có thể đóng luôn risk ID không?**  
-Không tự động. Cần đánh giá liệu kịch bản còn hiện hữu ở các đường khác, hiệu lực control và mức rủi ro còn lại; trường hợp chấp nhận rủi ro vẫn thường cần theo dõi.
+**5. When a finding closes, can the risk ID close automatically too?**  
+Not automatically. Evaluate whether the scenario persists on other paths, control effectiveness, and residual risk; accepted risks generally still require monitoring.
 
-**6. Vì sao không nên so sánh hai điểm rủi ro khi phương pháp chấm hoặc phạm vi khác nhau?**  
-Vì định nghĩa impact/likelihood, dữ liệu và giới hạn đánh giá khác nhau; so sánh có thể làm sai thứ tự ưu tiên. Cần đồng bộ phương pháp hoặc ghi rõ hạn chế.
+**6. Why avoid comparing two risk scores when scoring methods or scopes differ?**  
+Because impact/likelihood definitions, data, and assessment boundaries differ; comparing them distorts priorities. Standardize methods or note limitations explicitly.
 
-**7. Rủi ro đã được chấp nhận có cần đánh giá lại không?**  
-Có. Khi hết thời hạn chấp nhận, thay đổi hệ thống, xuất hiện sự cố/finding hoặc các điều kiện phê duyệt thay đổi, phải rà soát theo ngưỡng và thẩm quyền.
+**7. Do accepted risks need reassessment?**  
+Yes. When acceptance expires, systems change, incidents/findings appear, or approval conditions shift, review against thresholds and authority.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Risk register là hồ sơ quản trị rủi ro sống, không phải bảng xếp hạng lỗ hổng tĩnh.** Mỗi bản ghi phải nêu rõ tài sản, kịch bản, hậu quả, mức tác động/khả năng, hiệu lực của các kiểm soát, mức rủi ro hiện tại và mục tiêu, người sở hữu, quyết định, hành động và thời điểm đánh giá lại.
+**A risk register is a living risk governance record, not a static vulnerability leaderboard.** Every record must clearly specify assets, scenarios, consequences, impact/likelihood levels, control effectiveness, current and target risk levels, owners, decisions, actions, and reassessment timing.
 
-Trong **Security Assurance**, giá trị của risk register nằm ở khả năng **chứng minh và giải trình**: từ rủi ro đến yêu cầu và control, từ control đến kiểm thử/audit, từ phát hiện đến hành động khắc phục, rồi trở lại đánh giá rủi ro còn lại bằng **bằng chứng đúng phạm vi, đúng phiên bản và đủ tin cậy**. Duy trì chuỗi đó liên tục sẽ giúp hệ thống vừa ưu tiên đúng nơi cần bảo vệ, vừa kiểm chứng rằng biện pháp đã thực sự làm giảm rủi ro.
+In **Security Assurance**, the register's value lies in **evidence and accountability**: from risks to requirements and controls, from controls to tests/audits, from findings to remediation, and back to evaluating residual risk with **scoped, version-accurate, trustworthy evidence**. Maintaining that loop continuously focuses protection where it matters most while verifying that measures genuinely reduce risk.

@@ -1,176 +1,176 @@
-# Kiểm thử cô lập dữ liệu, quyền và phiên
+# Testing Data, Permission, and Session Isolation
 
-## Mục tiêu và phạm vi
+## Objective and Scope
 
-Một hệ thống đa tenant không được xem là đã cô lập chỉ vì trang quản trị có hai organization hoặc token có claim nhóm. Cần chứng minh người dùng chỉ đọc và thay đổi dữ liệu trong phạm vi được cấp, quyền của tenant này không tràn sang tenant khác và phiên không bị dùng nhầm giữa người dùng hay ngữ cảnh tổ chức.
+A multi-tenant system cannot be considered isolated merely because the admin page shows two organizations or tokens carry a group claim. It must be proven that users read and modify only data within their granted scope, permissions from one tenant do not bleed into another, and sessions cannot be misused across users or organization contexts.
 
-Bài học xây dựng phương pháp kiểm thử tích hợp Keycloak với API, frontend/BFF và các thành phần dữ liệu. Các ví dụ sử dụng dữ liệu giả định trong môi trường kiểm thử; bài không thực hiện thao tác trên một deployment thật.
+This lesson builds a methodology for testing Keycloak integration with APIs, frontends/BFFs, and data components. Examples use hypothetical data in a test environment; the lesson does not execute operations against a live deployment.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuẩn bị fixture tenant, principal, tài nguyên và phiên để phát hiện lỗi cách ly.
-- Xây ma trận kiểm thử cả chiều ngang và chiều dọc của quyền.
-- Kiểm tra dữ liệu trả về cùng tác dụng phụ, thay vì chỉ nhìn status code.
-- Kiểm chứng chuyển tenant, logout và thu hồi membership/role.
-- Theo dõi ranh giới tenant qua cache, connection, file, job và quyền quản trị.
+- Prepare tenant, principal, resource, and session fixtures to uncover isolation bugs.
+- Build a test matrix covering both horizontal and vertical authorization dimensions.
+- Inspect returned data alongside side effects, rather than looking only at status codes.
+- Verify tenant switching, logout, and membership/role revocation.
+- Track tenant boundaries across caches, connections, files, jobs, and administrative permissions.
 
-Nội dung độc lập với ngôn ngữ và framework.
+Content is language- and framework-agnostic.
 
-## 1. Viết điều kiện đúng trước khi viết ca kiểm thử
+## 1. Write Invariants Before Writing Test Cases
 
-Cần xác định những bất biến mà hệ thống phải giữ:
-
-```text
-I1. Principal chỉ đọc được tài nguyên thuộc tenant đã được cấp quyền.
-I2. Quyền thực hiện hành động được đánh giá trong đúng tenant.
-I3. Request bị từ chối không tạo tác dụng phụ trái phép.
-I4. Cookie/token/phiên không khiến request dùng nhầm principal hoặc context.
-I5. Thay đổi quyền có hiệu lực trong giới hạn thu hồi đã công bố.
-I6. Quản trị tenant A không tự mang quyền quản trị tenant B.
-```
-
-Những bất biến này cần được cụ thể hóa theo sản phẩm. Ví dụ, người dùng có membership cả Acme và Globex được đọc cả hai khi đúng quyền; đó không phải lỗi cách ly. Điều cần ngăn là dùng quyền admin của Acme để thao tác admin trong Globex, nơi người đó chỉ là viewer.
-
-Tương tự, cùng realm có thể chủ ý dùng chung phiên SSO giữa các ứng dụng hoặc organization. SSO không đồng nghĩa được truy cập mọi tenant. Kiểm thử cần phân biệt hành vi chia sẻ xác thực hợp lệ với việc quyền dữ liệu bị trộn.
-
-Trước khi chạy, ghi lại phiên bản Keycloak, realm, cấu hình Organizations/group, mapper, client, audience, BFF và API. Kết quả chỉ có ý nghĩa với cấu hình đã được kiểm chứng.
-
-## 2. Chuẩn bị ít tenant nhưng đủ khác biệt
-
-Dùng tối thiểu hai tenant có dữ liệu dễ phân biệt:
-
-| Tenant | Tài nguyên minh họa | Dấu hiệu kiểm chứng |
-|---|---|---|
-| Acme | Hóa đơn `A-INV-101`, file `A-DOC-101` | Marker `ONLY_ACME_TEST_DATA` |
-| Globex | Hóa đơn `B-INV-101`, file `B-DOC-101` | Marker `ONLY_GLOBEX_TEST_DATA` |
-
-Nếu ID chỉ duy nhất trong từng tenant, thêm một cặp có cùng ID nội bộ ở hai tenant. Cặp đó giúp phát hiện truy vấn hoặc cache thiếu tenant trong khóa.
-
-Chuẩn bị các principal:
-
-| Principal | Quyền Acme | Quyền Globex | Mục tiêu kiểm thử |
-|---|---|---|---|
-| `acme-reader` | Đọc | Không có | Truy cập chéo tenant cùng chức năng |
-| `globex-reader` | Không có | Đọc | Ca đối chứng phía Globex |
-| `acme-admin` | Quản trị nghiệp vụ | Không có | Quyền cao không vượt phạm vi tenant |
-| `dual-user` | Quản trị | Chỉ đọc | Phát hiện role bị làm phẳng |
-| `realm-user-no-membership` | Không có | Không có | Không fallback sang tenant mặc định |
-| Service account được giới hạn | Theo quyền workload được thiết kế | Theo quyền workload được thiết kế | Không coi token máy là người dùng |
-
-Quyền workload không nhất thiết đến từ organization membership của người dùng. Cần mô hình riêng theo ứng dụng và fixture thể hiện đúng mô hình đó.
-
-Các tài khoản dùng để quản trị môi trường và kiểm chứng hậu trạng thái phải tách với tài khoản đang thử quyền. Đừng gửi mọi request bằng token realm-admin rồi kết luận chính sách tenant hoạt động.
-
-## 3. Xây ma trận principal–hành động–tài nguyên–ngữ cảnh
-
-Một ca kiểm thử phải ghi rõ:
+Define the invariants the system must uphold:
 
 ```text
-Principal và nguồn credential
-Tenant được yêu cầu
-Hành động
-Resource thực tế
-Ngữ cảnh phiên/client
-Kết quả mong đợi
-Dữ liệu/tác dụng phụ phải không xuất hiện
+I1. Principals can read only resources belonging to an authorized tenant.
+I2. Permission to perform an action is evaluated within the exact tenant.
+I3. Rejected requests produce no unauthorized side effects.
+I4. Cookies/tokens/sessions never cause a request to use the wrong principal or context.
+I5. Permission changes take effect within published revocation bounds.
+I6. Administration of tenant A does not implicitly grant administration of tenant B.
 ```
 
-Ma trận khởi đầu:
+Make these invariants concrete for the product. For instance, a user holding memberships in both Acme and Globex being able to read both when authorized is not an isolation bug. What must be prevented is using Acme's admin permissions to perform admin actions in Globex, where that user is only a viewer.
 
-| Principal | Thao tác | Tài nguyên | Kỳ vọng |
-|---|---|---|---|
-| acme-reader | Đọc | Hóa đơn Acme | Được phép theo quyền đọc |
-| acme-reader | Đọc | Hóa đơn Globex | Từ chối, không lộ nội dung |
-| globex-reader | Đọc | Hóa đơn Globex | Được phép làm ca đối chứng |
-| acme-reader | Sửa | Hóa đơn Acme | Từ chối vì thiếu quyền hành động |
-| acme-admin | Sửa | Hóa đơn Globex | Từ chối dù có role quản trị ở Acme |
-| dual-user | Sửa | Hóa đơn Acme | Theo quyền admin Acme |
-| dual-user | Sửa | Hóa đơn Globex | Từ chối vì ở Globex chỉ có quyền đọc |
-| user không membership | Liệt kê | Hóa đơn bất kỳ | Không được tự cấp tenant hoặc trả toàn bộ dữ liệu |
-| Token sai audience | Đọc | Hóa đơn Acme | Từ chối ở tầng xác thực token |
-| Service account | Gọi `/me` dành riêng cho người dùng | Hồ sơ cá nhân | Theo chính sách principal, không tự coi là người dùng |
+Similarly, the same realm may intentionally share an SSO session across applications or organizations. SSO does not mean access to every tenant. Tests must distinguish legitimate shared authentication from mixed data permissions.
 
-OWASP phân biệt kiểm tra vượt quyền ngang với vượt quyền dọc và đề xuất thay danh tính/phiên cùng tham số để đối chiếu hành vi. Xem [Testing for Bypassing Authorization Schema](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema).
+Before running tests, record the Keycloak version, realm, Organizations/group configuration, mappers, clients, audience, BFF, and API details. Results are meaningful only for the verified configuration.
 
-Không cần thử mọi tích Descartes khổng lồ một cách máy móc. Nhưng các trường hợp chéo tenant, khác quyền trong cùng tenant và cùng người dùng có nhiều quyền theo tenant phải có ca rõ ràng.
+## 2. Prepare Minimal Tenants That Are Distinct Enough
 
-## 4. Dùng token hợp lệ để thử phân quyền, token sai để thử validation
+Use at least two tenants with easily distinguishable data:
 
-Để phát hiện lỗi phân quyền, hãy dùng token thật của các principal thử nghiệm đã đăng nhập hoặc lấy token đúng luồng. Nếu chỉ sửa payload JWT, token sẽ thất bại chữ ký trước khi tới chính sách tenant; ca đó chưa chứng minh API kiểm tra tenant đúng.
-
-Tách hai nhóm:
-
-| Nhóm | Đầu vào | Mục tiêu |
+| Tenant | Illustrative Resources | Verification Marker |
 |---|---|---|
-| Xác thực credential | Token sửa chữ ký, hết hạn, sai issuer/audience, ID token thay access token | Resource server chỉ chấp nhận credential đúng |
-| Phân quyền tài nguyên | Token hợp lệ của user khác tenant hoặc thiếu quyền | Policy/API giữ đúng phạm vi dữ liệu và hành động |
+| Acme | Invoice `A-INV-101`, file `A-DOC-101` | Marker `ONLY_ACME_TEST_DATA` |
+| Globex | Invoice `B-INV-101`, file `B-DOC-101` | Marker `ONLY_GLOBEX_TEST_DATA` |
 
-Ví dụ cặp request:
+If IDs are unique only within each tenant, add a pair sharing the exact same internal ID across both tenants. That pair catches queries or caches omitting the tenant from keys.
+
+Prepare principals:
+
+| Principal | Acme Permissions | Globex Permissions | Testing Goal |
+|---|---|---|---|
+| `acme-reader` | Read | None | Cross-tenant access at same privilege level |
+| `globex-reader` | None | Read | Globex-side control case |
+| `acme-admin` | Business admin | None | High privilege must not cross tenant boundary |
+| `dual-user` | Admin | Read-only | Catch flattened roles |
+| `realm-user-no-membership` | None | None | No fallback to a default tenant |
+| Scoped service account | Per designed workload permissions | Per designed workload permissions | Do not treat machine tokens as users |
+
+Workload permissions do not necessarily come from user organization memberships. Model them separately per application with fixtures representing that exact model.
+
+Accounts used to set up the environment and inspect post-state must be separate from accounts under test. Never send every request with a realm-admin token and conclude tenant policies work.
+
+## 3. Build a Principal–Action–Resource–Context Matrix
+
+Each test case must specify:
+
+```text
+Principal and credential source
+Requested tenant
+Action
+Actual resource
+Session/client context
+Expected outcome
+Data/side effects that must NOT occur
+```
+
+Starter matrix:
+
+| Principal | Operation | Resource | Expectation |
+|---|---|---|---|
+| acme-reader | Read | Acme invoice | Permitted per read permission |
+| acme-reader | Read | Globex invoice | Denied, no content leaked |
+| globex-reader | Read | Globex invoice | Permitted as control case |
+| acme-reader | Edit | Acme invoice | Denied for lacking action permission |
+| acme-admin | Edit | Globex invoice | Denied despite holding admin role in Acme |
+| dual-user | Edit | Acme invoice | Per Acme admin permission |
+| dual-user | Edit | Globex invoice | Denied because only read permission exists in Globex |
+| user without membership | List | Any invoice | Must not self-assign a tenant or return all data |
+| Wrong-audience token | Read | Acme invoice | Rejected at token validation layer |
+| Service account | Call user-only `/me` | Personal profile | Follows principal policy; not treated as a human user |
+
+OWASP distinguishes horizontal from vertical privilege escalation testing and recommends swapping identities/sessions alongside parameters to compare behavior. See [Testing for Bypassing Authorization Schema](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema).
+
+It is unnecessary to test a giant Cartesian product mechanically. However, cross-tenant cases, differing privileges within the same tenant, and a single user holding differing permissions across tenants must have explicit cases.
+
+## 4. Use Valid Tokens to Test Authorization, Invalid Tokens to Test Validation
+
+To uncover authorization bugs, use real tokens from logged-in test principals or tokens obtained through the real flow. If you only tamper with a JWT payload, the token fails signature verification before reaching tenant policies; that case does not prove the API checks tenants properly.
+
+Separate two groups:
+
+| Group | Input | Goal |
+|---|---|---|
+| Credential validation | Signature-tampered, expired, wrong issuer/audience, ID token instead of access token | Resource server accepts only valid credentials |
+| Resource authorization | Valid token of a user from another tenant or lacking permissions | Policy/API enforces data and action boundaries |
+
+Example request pair:
 
 ```http
 GET /tenants/acme/invoices/A-INV-101
-Authorization: Bearer <access-token-cua-acme-reader>
+Authorization: Bearer <access-token-of-acme-reader>
 ```
 
 ```http
 GET /tenants/globex/invoices/B-INV-101
-Authorization: Bearer <cung-access-token-cua-acme-reader>
+Authorization: Bearer <same-access-token-of-acme-reader>
 ```
 
-Sau đó giữ nguyên tenant Acme nhưng thử một ID của Globex:
+Next, keep the Acme tenant while trying a Globex ID:
 
 ```http
 GET /tenants/acme/invoices/B-INV-101
-Authorization: Bearer <access-token-cua-acme-reader>
+Authorization: Bearer <access-token-of-acme-reader>
 ```
 
-Ca thứ ba phát hiện hệ thống chỉ kiểm tra membership theo route rồi truy vấn tài nguyên bằng ID toàn cục mà không ràng buộc tenant của bản ghi.
+The third case catches systems that check membership against the route and then query the resource by global ID without binding the record's tenant.
 
-Các vị trí tenant selector khác cũng cần thử theo hợp đồng: subdomain, path, query, body và header. Không chỉ thay một vị trí nếu API còn chấp nhận một vị trí khác có thể ghi đè nó.
+Other tenant-selector locations must also be tested per contract: subdomain, path, query, body, and header. Never test only one location if the API also accepts another location that can override it.
 
-## 5. Kiểm tra response phải nhìn dữ liệu, không chỉ mã HTTP
+## 5. Inspect Response Data, Not Just HTTP Codes
 
-Một API có thể trả `200` cho danh sách hợp lệ nhưng chứa thêm một bản ghi của tenant khác. Một API khác trả `403` sau khi đã thực hiện thay đổi. Vì vậy, status code là một phần bằng chứng, chưa phải toàn bộ kết quả.
+An API can return `200` for a valid list while accidentally including a record from another tenant. Another API might return `403` after already executing the mutation. Therefore, status codes are part of the evidence, never the entire result.
 
-Với thao tác đọc, cần khẳng định:
+For reads, assert:
 
-- Chỉ có ID và marker thuộc phạm vi đã cấp.
-- Không lộ dữ liệu qua trường liên kết, nested object hoặc URL file.
-- Không lộ dữ liệu tenant khác qua count, tổng tiền, facet hoặc thống kê.
-- Pagination, filter, sort và tìm kiếm vẫn giữ ranh giới tenant.
-- Export và file tải xuống có cùng giới hạn với màn hình/API chi tiết.
+- Only IDs and markers within the granted scope appear.
+- No data leaks via linked fields, nested objects, or file URLs.
+- No other tenant's data leaks via counts, sums, facets, or statistics.
+- Pagination, filtering, sorting, and search preserve tenant boundaries.
+- Exports and downloaded files enforce the same restrictions as detail screens/APIs.
 
-Các bề mặt nên bao phủ:
+Surfaces to cover:
 
-| Bề mặt | Ca dễ phát hiện lỗi |
+| Surface | Easy Bug-Catching Case |
 |---|---|
-| Chi tiết | Dùng ID tenant B với credential tenant A |
-| Danh sách | Bỏ filter tenant hoặc thay query |
-| Tìm kiếm | Tìm marker chỉ tồn tại ở tenant B |
-| Thống kê | So tổng/count với dữ liệu fixture đã biết |
-| Export | Kiểm tra từng bản ghi và link kết quả |
-| File | Dùng object ID/path hoặc signed URL của tenant khác |
-| GraphQL/batch | Trộn ID hai tenant trong cùng yêu cầu |
+| Detail | Use tenant B ID with tenant A credential |
+| List | Omit tenant filter or tamper with query |
+| Search | Search for a marker existing only in tenant B |
+| Statistics | Compare sums/counts against known fixture data |
+| Export | Inspect every row and resulting links |
+| Files | Use another tenant's object ID/path or signed URL |
+| GraphQL/batch | Mix IDs from two tenants in the same request |
 
-Hợp đồng API có thể dùng `403` hoặc `404` để xử lý tài nguyên không được phép. Test cần theo hợp đồng, nhưng luôn khẳng định không có dữ liệu bảo vệ bị trả về. Không ép mọi từ chối phải có cùng status nếu các endpoint có semantics khác nhau.
+The API contract may use `403` or `404` for unauthorized resources. Tests should follow the contract, while always asserting no protected data is returned. Do not force every denial to share the same status code if endpoints have different semantics.
 
-OWASP nhấn mạnh kiểm soát truy cập đối tượng và cách ly dữ liệu, cache, storage trong [Multi-Tenant Application Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+OWASP emphasizes object access control and isolation of data, caches, and storage in [Multi-Tenant Application Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-## 6. Với thao tác ghi, phải đo cả trạng thái trước và sau
+## 6. For Writes, Measure Both Before and After State
 
-Ví dụ acme-admin thử sửa hóa đơn Globex. Trước request, bộ kiểm chứng ghi trạng thái fixture bằng kênh có thẩm quyền riêng; sau request, đối chiếu:
+For example, acme-admin tries to edit a Globex invoice. Before the request, the verification harness records fixture state via a separate authoritative channel; after the request, compare:
 
 ```text
-Giá trị bản ghi không đổi.
-Không sinh lịch sử thay đổi hoặc giao dịch nghiệp vụ trái phép.
-Không gửi email/webhook ngoài dự kiến.
-Không tạo job có thể thực hiện thay đổi về sau.
-Không làm mới cache bằng dữ liệu tenant khác.
+Record values are unchanged.
+No unauthorized change history or business transactions generated.
+No unexpected emails/webhooks sent.
+No jobs created that could apply changes later.
+Caches are not refreshed with another tenant's data.
 ```
 
-Kênh kiểm chứng hậu trạng thái chỉ nên tồn tại trong hạ tầng kiểm thử có quyền phù hợp. Không thêm endpoint bỏ qua authorization vào production chỉ để test dễ hơn.
+The post-state inspection channel should exist only in test infrastructure with appropriate permissions. Never add an authorization-bypassing endpoint to production solely to make testing easier.
 
-Với batch/bulk request, trộn tài nguyên được phép và bị cấm:
+For batch/bulk requests, mix permitted and forbidden resources:
 
 ```json
 {
@@ -179,144 +179,144 @@ Với batch/bulk request, trộn tài nguyên được phép và bị cấm:
 }
 ```
 
-Hệ thống phải có hợp đồng rõ: từ chối cả batch hoặc xử lý từng phần với kết quả tường minh. Dù chọn cách nào, không được cập nhật hóa đơn Globex trái phép. Test cần kiểm tra hậu trạng thái của cả hai tài nguyên.
+The system must have an explicit contract: reject the entire batch or process items individually with explicit results. Either way, the Globex invoice must not be updated unauthorizedly. Tests must check the post-state of both resources.
 
-Thực hiện các ca thay đổi/xóa trên fixture riêng, có namespace của lượt chạy và cleanup được giới hạn. Không dùng tài khoản hoặc dữ liệu khách hàng thật làm dữ liệu đối chứng.
+Run mutation/deletion cases on dedicated fixtures with run-scoped namespaces and bounded cleanup. Never use live customer accounts or data as control fixtures.
 
-## 7. Kiểm thử phiên cần browser context độc lập
+## 7. Session Testing Requires Independent Browser Contexts
 
-Hai tab trên cùng origin thường dùng chung cookie và một số trạng thái browser. Vì vậy, mở tab thứ hai không tự tạo một phiên độc lập để kiểm thử hai người dùng.
+Two tabs on the same origin typically share cookies and parts of browser storage. Therefore, opening a second tab does not create an independent session for testing two users.
 
-Nên có ít nhất:
+Maintain at least:
 
 ```text
 Browser context A: acme-reader
 Browser context B: globex-reader
-Browser context C: dual-user với kịch bản chuyển tenant
+Browser context C: dual-user with tenant-switching scenarios
 ```
 
-Dùng profile/container/context được công cụ kiểm thử cô lập cookie và storage. Không xuất token/cookie thật vào log hoặc artifact công khai.
+Use profiles/containers/contexts whose cookies and storage are isolated by the test tool. Never print real tokens/cookies into logs or public artifacts.
 
-### 7.1. Không trộn danh tính giữa các phiên
+### 7.1. Do Not Mix Identities Across Sessions
 
-Các ca cần chạy:
+Cases to run:
 
-- A đăng nhập, B đăng nhập; request A sau đó vẫn dùng đúng principal A.
-- B logout không làm A nhận cookie hoặc token của B.
-- Refresh đồng thời ở hai phiên không ghi token của một phiên vào phiên còn lại.
-- Callback login tới node khác vẫn gắn đúng giao dịch và phiên.
-- Dùng lại cookie phiên cũ sau logout không khôi phục một phiên đã được server đóng.
+- A logs in, B logs in; subsequent A requests still use principal A.
+- B logging out does not give A cookies or tokens belonging to B.
+- Concurrent refreshes in two sessions do not write one session's token into the other.
+- Login callbacks hitting a different node still bind to the right transaction and session.
+- Reusing an old session cookie after logout does not restore a server-closed session.
 
-OWASP kiểm thử logout bằng cách kiểm tra vô hiệu trạng thái server và thử dùng lại credential phiên cũ, thay vì chỉ quan sát nút logout. Xem [Testing Logout Functionality](https://wstg.owasp.org/stable/4-Web_Application_Security_Testing/06-Session_Management_Testing/06-Testing_for_Logout_Functionality/).
+OWASP tests logout by verifying server-side state invalidation and attempting to reuse old session credentials, rather than merely observing a logout button. See [Testing Logout Functionality](https://wstg.owasp.org/stable/4-Web_Application_Security_Testing/06-Session_Management_Testing/06-Testing_for_Logout_Functionality/).
 
-### 7.2. Chuyển tenant trong cùng danh tính không được mang theo quyền sai
+### 7.2. Switching Tenants Within the Same Identity Must Not Carry Wrong Permissions
 
-Với dual-user:
+For dual-user:
 
-1. Mở Acme và thực hiện một thao tác admin được phép.
-2. Chuyển sang Globex.
-3. Đọc dữ liệu Globex được cấp.
-4. Thử lại thao tác admin tương ứng ở Globex.
-5. Mở hai tab/context chức năng Acme và Globex, gửi request xen kẽ.
+1. Open Acme and perform an allowed admin operation.
+2. Switch to Globex.
+3. Read permitted Globex data.
+4. Retry the corresponding admin operation in Globex.
+5. Open two functional tabs/contexts for Acme and Globex, sending interleaved requests.
 
-Bước 4 phải bị từ chối nếu quyền Globex chỉ là viewer. Bước 5 giúp phát hiện một biến `currentTenant` toàn cục hoặc phiên server có state bị ghi đè khiến request dùng nhầm tenant.
+Step 4 must be denied if Globex permissions are viewer-only. Step 5 catches a global `currentTenant` variable or mutable server session state getting overwritten and causing requests to use the wrong tenant.
 
-Nếu sản phẩm chủ ý chỉ có một tenant hoạt động cho mỗi phiên, phải quy định và kiểm thử hành vi của tab cũ sau chuyển tenant. Request từ tab cũ không được âm thầm tác động lên tenant mới trong khi UI vẫn hiển thị tenant cũ.
+If the product intentionally permits only one active tenant per session, specify and test the behavior of the old tab after switching tenants. Requests from the old tab must not silently mutate the new tenant while the UI still shows the old tenant.
 
-## 8. Kiểm chứng context Organizations và claim token
+## 8. Verify Organizations Context and Token Claims
 
-Nếu dùng Organizations, chuẩn bị ca scope/context theo khả năng của đúng phiên bản:
+If using Organizations, prepare scope/context cases matching the exact version's capabilities:
 
-- User chỉ thuộc Acme yêu cầu context Acme.
-- User chỉ thuộc Acme cố yêu cầu context Globex.
-- User có nhiều organization chọn từng context.
-- Client yêu cầu tập organization rộng hơn nhưng API vẫn kiểm tra tenant đích.
-- Mapper thiếu hoặc đổi cấu trúc claim không làm API fallback thành truy cập rộng.
+- User belonging only to Acme requests Acme context.
+- User belonging only to Acme attempts to request Globex context.
+- Multi-organization user selects each context.
+- Client requests a broader set of organizations while the API still checks the target tenant.
+- Missing mapper or changed claim structure does not cause the API to fall back to broad access.
 
-Keycloak mô tả các dạng organization scope và mapper trong [Mapping organization claims](https://www.keycloak.org/docs/latest/server_admin/#_mapping_organization_claims_). Nội dung token phải được đối chiếu với cấu hình thực tế, không chỉ kỳ vọng từ tên scope.
+Keycloak describes organization scope forms and mappers in [Mapping organization claims](https://www.keycloak.org/docs/latest/server_admin/#_mapping_organization_claims_). Token contents must be verified against actual configuration, not merely expected from the scope name.
 
-Một token có claim organization đúng chưa đủ để kết luận API cách ly. Cần gửi token đó tới các route/resource của cả tenant được phép và tenant bị cấm.
+A token with a valid organization claim is not enough to conclude the API is isolated. Send that token to routes/resources of both permitted and forbidden tenants.
 
-Với realm riêng theo tenant, thêm ca token issuer A gọi endpoint dành cho tenant B, kể cả khi username hoặc một định danh bên ngoài giống nhau. Hệ thống không được ghép principal từ hai realm chỉ vì cùng email.
+With realm-per-tenant, add cases where an issuer A token calls an endpoint intended for tenant B, even when username or an external identifier matches. The system must not merge principals from two realms solely on matching email.
 
-## 9. Thu hồi quyền phải có thời hạn kiểm chứng được
+## 9. Permission Revocation Must Have a Verifiable Time Bound
 
-Trước khi test offboarding, ghi yêu cầu:
+Before testing offboarding, record the requirement:
 
 ```text
-Sự kiện thu hồi: gỡ membership Acme của principal X.
-Thời điểm bắt đầu đo: khi thay đổi có thẩm quyền được xác nhận.
-Các đường truy cập: API, BFF, cache, refresh và job liên quan.
-Giới hạn hoàn tất: theo chính sách thu hồi của sản phẩm.
-Các quyền phải giữ: quyền Globex nếu quyết định chỉ thu hồi Acme.
+Revocation event: remove Acme membership of principal X.
+Measurement start: when the authoritative change is confirmed.
+Access paths: API, BFF, caches, refresh, and related jobs.
+Completion bound: per product revocation policy.
+Permissions to retain: Globex permissions if the decision revokes Acme only.
 ```
 
-Một giá trị như “tối đa 60 giây” chỉ có ý nghĩa nếu cấu hình và kiến trúc thực sự đáp ứng. Không lấy thời hạn mặc định của token làm bằng chứng thay cho đo hành vi toàn luồng.
+A figure like "at most 60 seconds" only means something if configuration and architecture genuinely meet it. Never cite default token lifetime as proof in place of measuring end-to-end flow behavior.
 
-Trình tự kiểm chứng:
+Verification sequence:
 
-1. Trước khi thu hồi, xác nhận ca Acme được phép.
-2. Giữ tham chiếu credential/phiên cũ trong bộ test bảo mật.
-3. Gỡ quyền theo đúng cơ chế và phạm vi đã định nghĩa.
-4. Thử request với credential cũ, phiên BFF cũ và token được làm mới nếu còn có thể.
-5. Ghi thời điểm mọi đường truy cập cần chặn đã từ chối.
-6. Xác nhận quyền Globex vẫn đúng nếu không nằm trong phạm vi thu hồi.
-7. Đăng nhập lại qua IdP để kiểm tra nguồn auto-membership không tự cấp lại quyền trái chính sách.
+1. Before revocation, confirm the Acme case is permitted.
+2. Hold references to old credentials/sessions in the security test suite.
+3. Remove permissions using the defined mechanism and scope.
+4. Attempt requests with old credentials, old BFF sessions, and refreshed tokens if still obtainable.
+5. Record the timestamp when every path that must be blocked begins denying.
+6. Confirm Globex permissions remain intact if outside revocation scope.
+7. Log back in via the IdP to verify auto-membership sources do not re-grant permissions against policy.
 
-Không lặp request vô hạn. Bộ test cần deadline và kết quả thất bại khi vượt yêu cầu thu hồi; lưu thời điểm và mã tương quan để xác định tầng chậm.
+Do not poll indefinitely. The test suite needs a deadline and must fail if exceeding revocation requirements; record timestamps and correlation IDs to pinpoint slow layers.
 
-Keycloak quản lý phiên SSO, client session và token; ứng dụng/BFF có thể có thêm phiên và cache riêng. Không coi logout tập trung là bằng chứng mọi JWT access token tại mọi resource server đã bị vô hiệu ngay lập tức.
+Keycloak manages SSO sessions, client sessions, and tokens; applications/BFFs may have additional sessions and caches. Never treat central logout as proof that all JWT access tokens at every resource server were invalidated instantaneously.
 
-### Kiểm tra đúng phạm vi logout
+### Test Exact Logout Scope
 
-Cần tách ca:
+Separate cases:
 
-| Thao tác | Kỳ vọng cần được sản phẩm định nghĩa |
+| Operation | Expectation Product Must Define |
 |---|---|
-| Logout một ứng dụng | Phiên ứng dụng đó kết thúc; trạng thái SSO theo thiết kế |
-| Logout SSO | Các ứng dụng hỗ trợ cơ chế liên quan xử lý đúng phạm vi |
-| Thu hồi membership Acme | Mất quyền Acme; không tự suy ra phải xóa danh tính ở mọi nơi |
-| Vô hiệu toàn tài khoản | Các phiên và quyền theo mục tiêu chặn toàn principal |
+| Single-application logout | That application's session ends; SSO state per design |
+| SSO logout | Applications supporting the relevant mechanism handle scope properly |
+| Revoke Acme membership | Acme access lost; do not assume identity must be deleted everywhere |
+| Disable entire account | Sessions and permissions per goal of blocking the entire principal |
 
-Kiểm thử theo phạm vi đã công bố, không áp một giả định chung rằng mọi thao tác logout đều phải có cùng tác động.
+Test according to the published scope, without applying a blanket assumption that all logout actions must have identical impact.
 
-## 10. Kiểm thử các thành phần dùng chung và tình huống đồng thời
+## 10. Test Shared Components and Concurrency Scenarios
 
-| Thành phần | Ca kiểm thử |
+| Component | Test Case |
 |---|---|
-| Cache dữ liệu | A làm nóng cache, B yêu cầu ID giống nhau; không thấy dữ liệu A |
-| Cache quyền | Admin Acme rồi viewer Globex; không tái dùng kết luận admin thiếu tenant |
-| Connection pool | Request A rồi B trên hạ tầng tái sử dụng; không giữ context tenant A |
-| Worker | Job Acme và Globex chạy xen kẽ; dữ liệu và output đúng tenant |
-| Object storage | URL/path của B không dùng được bằng quyền A ngoài hợp đồng chia sẻ |
-| BFF nhiều node | Session, callback và refresh gắn đúng người dùng/tenant |
-| Bulk/transaction | Request có cả đối tượng được phép và bị cấm không cập nhật trái phép |
+| Data cache | A warms cache, B requests identical ID; A's data is not seen |
+| Permission cache | Acme admin then Globex viewer; tenantless admin conclusion is not reused |
+| Connection pool | Request A then B on reused infrastructure; does not retain A's tenant context |
+| Workers | Acme and Globex jobs run interleaved; data and outputs match respective tenants |
+| Object storage | B's URL/path cannot be used with A's credentials outside sharing contracts |
+| Multi-node BFF | Sessions, callbacks, and refreshes bind to the right user/tenant |
+| Bulk/transactions | Request mixing permitted and forbidden objects performs no unauthorized updates |
 
-Kiểm thử đồng thời nên có điều kiện khởi đầu và tín hiệu đồng bộ rõ, không chỉ chạy thật nhiều request rồi hy vọng lỗi xuất hiện. Ví dụ, cố ý cho hai request của dual-user cùng chạm điểm đọc tenant context để kiểm tra state có bị ghi đè.
+Concurrency tests should have explicit initial conditions and synchronization signals, rather than just firing many requests and hoping a race triggers. For instance, intentionally make two requests from dual-user hit the tenant-context read point together to check whether state gets overwritten.
 
-Tương tự, khi refresh chạy cùng logout, phiên đã đóng không được “hồi sinh” vì một node lưu token mới sau đó. Khi quyền đổi cùng một thao tác ghi, kết quả phải theo chính sách nhất quán đã định nghĩa.
+Similarly, when refresh races with logout, a closed session must not "resurrect" because one node persisted a new token afterward. When permissions change concurrently with a write operation, the outcome must obey the defined consistency policy.
 
-Nếu nguồn membership, policy hoặc kho phiên bị lỗi, hệ thống không được chuyển sang tenant mặc định có quyền rộng. Có thể trả lỗi tạm thời theo hợp đồng, nhưng không trả dữ liệu được bảo vệ hoặc thực hiện tác dụng phụ trái phép.
+If the membership source, policy, or session store fails, the system must not fall back to a broad-privilege default tenant. It may return a temporary error per contract, but never return protected data or execute unauthorized side effects.
 
-## 11. Kiểm thử quyền quản trị riêng với quyền nghiệp vụ
+## 11. Test Administrative Permissions Separately from Business Permissions
 
-Một user có quyền quản trị hóa đơn Acme không mặc định có quyền dùng Admin API Keycloak. Ngược lại, một tài khoản quản trị danh tính được ủy quyền cho Acme phải bị giới hạn đúng phạm vi quản lý.
+A user with Acme invoice administration permissions does not implicitly have permission to use Keycloak's Admin API. Conversely, an identity admin account delegated for Acme must be restricted strictly to its management scope.
 
-Các ca nên bao gồm:
+Cases should include:
 
-- Người quản trị Acme chỉ xem/thêm/gỡ thành viên thuộc phạm vi được giao.
-- Không tự thêm mình vào group hoặc organization Globex.
-- Không gán realm/client role vượt quyền quản trị được ủy quyền.
-- Không đổi mapper hoặc IdP mapping để mở quyền tenant khác.
-- Một user thuộc nhiều organization không làm lộ hồ sơ/membership ngoài phạm vi cần xem.
+- Acme admin only views/adds/removes members within assigned scope.
+- Cannot add themselves to a Globex group or organization.
+- Cannot assign realm/client roles exceeding delegated admin authority.
+- Cannot alter mappers or IdP mappings to open access to another tenant.
+- Multi-organization users do not expose profiles/memberships outside viewable scope.
 
-Cơ chế fine-grained admin permissions và chức năng Organizations phát triển theo phiên bản. Bộ test cần tài khoản delegated admin thật, cấu hình đúng bản triển khai và kiểm tra cả giao diện lẫn API. Việc menu ẩn không chứng minh request trực tiếp bị chặn.
+Fine-grained admin permissions and Organizations evolve across versions. The test suite needs real delegated admin accounts configured for the deployed release, checking both UI and APIs. A hidden menu does not prove direct requests are blocked.
 
-Nếu có managed membership, gỡ thành viên có thể ảnh hưởng vòng đời tài khoản realm. Các ca liên quan phải dùng fixture riêng và kỳ vọng rõ để tránh nhầm việc mất tài khoản toàn cục với thu hồi riêng một tenant.
+If managed memberships exist, removing a member can affect the realm account lifecycle. Related cases must use dedicated fixtures and explicit expectations to avoid confusing global account loss with single-tenant revocation.
 
-## 12. Tự động hóa bằng dữ liệu ca thử và bằng chứng có thể rà soát
+## 12. Automate with Data-Driven Cases and Reviewable Evidence
 
-Ví dụ một ca dạng dữ liệu:
+Example data-driven test case:
 
 ```yaml
 caseId: isolation-dual-user-globex-admin-denied
@@ -330,12 +330,12 @@ expected:
   protectedDataReturned: false
   targetRecordChanged: false
   jobCreated: false
-reason: Chỉ có quyền đọc tại Globex, dù là admin Acme
+reason: Only has read access in Globex, despite being Acme admin
 ```
 
-Đây là schema mô tả test của ứng dụng, không phải cấu hình Keycloak. Credential fixture nên là tham chiếu được nạp an toàn khi chạy, không phải token được commit vào file.
+This is an application test specification schema, not a Keycloak configuration. Credential fixtures should be references loaded securely at runtime, never tokens committed into files.
 
-Một vòng chạy khái niệm:
+A conceptual test loop:
 
 ```text
 for each case:
@@ -352,20 +352,20 @@ for each case:
     recordRedactedEvidence(case, response, before, after)
 ```
 
-Các hàm là trách nhiệm của test harness; bài học không cung cấp một script có thể chạy ngay. Việc kiểm tra hậu trạng thái không nên dùng cùng một endpoint đang nghi ngờ rò quyền làm nguồn sự thật duy nhất.
+These functions are the test harness's responsibility; this lesson does not supply a ready-to-run script. Post-state inspection should not rely solely on the same endpoint suspected of leaking permissions as its single source of truth.
 
-Bằng chứng nên có case ID, phiên bản hệ thống, principal reference, tenant, request đã che credential, expected/actual, mã tương quan và trạng thái dữ liệu cần thiết. Không chụp hoặc ghi toàn bộ bearer token, refresh token hay cookie phiên.
+Evidence should include case ID, system versions, principal reference, tenant, credential-redacted request, expected/actual, correlation ID, and relevant data state. Never capture or log full bearer tokens, refresh tokens, or session cookies.
 
-## 13. Tổ chức bộ hồi quy theo thay đổi có rủi ro
+## 13. Organize Regression Suites Around High-Risk Changes
 
-Một bộ kiểm chứng thực tế có thể chia theo chi phí:
+A practical verification suite can be tiered by cost:
 
-- Ca API cốt lõi chạy khi thay đổi authorization, tenant routing hoặc truy vấn dữ liệu.
-- Ca browser/session chạy khi thay đổi OIDC client, callback, cookie, BFF hoặc cơ chế chuyển tenant.
-- Ca vòng đời chạy khi thay đổi invitation, membership, nhóm, IdP mapping và offboarding.
-- Ca nhiều node/đồng thời chạy khi thay đổi kho phiên, cache, refresh hoặc connection context.
-- Ca nâng cấp chạy khi thay Keycloak, mapper, policy provider hoặc thư viện giao thức.
+- Core API cases run on changes to authorization, tenant routing, or data queries.
+- Browser/session cases run on changes to OIDC clients, callbacks, cookies, BFFs, or tenant-switching logic.
+- Lifecycle cases run on changes to invitations, memberships, groups, IdP mappings, and offboarding.
+- Multi-node/concurrency cases run on changes to session stores, caches, refresh, or connection context.
+- Upgrade cases run when upgrading Keycloak, mappers, policy providers, or protocol libraries.
 
-Mỗi nhóm cần có cả ca được phép để tránh một hệ thống “chặn tất cả” được đánh giá nhầm là an toàn, và ca bị từ chối để phát hiện mở quyền ngoài ý muốn.
+Each group needs both allow cases, to prevent a "deny-everything" system from being mistaken for secure, and deny cases, to catch unintended privilege opening.
 
-Một kết luận kiểm thử có giá trị phải nêu phạm vi đã kiểm chứng và giới hạn còn lại. “Hai tenant đăng nhập thành công” chỉ chứng minh đăng nhập; “mọi ca chéo tenant đều bị từ chối, không lộ dữ liệu và không có tác dụng phụ, thu hồi đạt thời hạn đã đo” mới là bằng chứng trực tiếp cho các ranh giới cần bảo vệ.
+A meaningful test conclusion must state the verified scope and remaining limitations. "Two tenants logged in successfully" only proves login; "all cross-tenant cases were denied with zero data leakage and zero side effects, and revocation met measured time bounds" is direct evidence for the boundaries that must be protected.

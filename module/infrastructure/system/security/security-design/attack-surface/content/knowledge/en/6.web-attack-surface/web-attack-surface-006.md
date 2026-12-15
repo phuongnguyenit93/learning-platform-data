@@ -1,14 +1,14 @@
 # HTTP method
 
-Một endpoint web không chỉ được xác định bằng URL. Cùng một đường dẫn có thể hỗ trợ nhiều hành động tùy theo HTTP method mà client gửi. Ví dụ, GET có thể đọc đơn hàng, POST có thể tạo đơn mới, PATCH có thể cập nhật một phần thông tin và DELETE có thể yêu cầu xóa tài nguyên. Vì vậy, khi kiểm kê bề mặt tấn công web, cần ghi nhận tổ hợp method, path, host, phiên bản API, danh tính và quyền tương ứng.
+A web endpoint is not defined by its URL alone. The same path can support multiple actions depending on the HTTP method sent by the client. For example, GET may read an order, POST may create a new order, PATCH may update partial information, and DELETE may request deletion of a resource. Therefore, when inventorying the web attack surface, record the combination of method, path, host, API version, identity, and corresponding permissions.
 
-**HTTP method** mô tả ý định của client đối với tài nguyên được định danh bởi request target. Danh sách method được hỗ trợ xác định những hành động mà endpoint có thể thực hiện, đồng thời ảnh hưởng đến cách trình duyệt, proxy, cache, gateway và ứng dụng xử lý yêu cầu. Một method bị cấu hình sai, được mở rộng ngoài nhu cầu hoặc được kiểm soát quyền không nhất quán có thể tạo ra điểm vào và đường tấn công mới.
+An **HTTP method** describes the client's intended action against the resource identified by the request target. The list of supported methods defines what actions an endpoint can perform and affects how browsers, proxies, caches, gateways, and applications process requests. A misconfigured, overly exposed, or inconsistently authorized method can introduce new entry points and attack paths.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, rà soát HTTP method là một phần của việc kiểm kê endpoint và đánh giá web attack surface. Mục tiêu là biết mỗi route hỗ trợ hành động nào, hành động đó có cần xác thực và phân quyền ra sao, các lớp trung gian có xử lý nhất quán không và phương thức nào cần tắt hoặc giới hạn.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, reviewing HTTP methods is part of endpoint inventorying and web attack surface assessment. The goal is to know which actions each route supports, how those actions require authentication and authorization, whether intermediary layers handle them consistently, and which methods must be disabled or restricted.
 
-## 1. HTTP method là gì?
+## 1. What is an HTTP method?
 
-HTTP method là token nằm trong request line hoặc pseudo-header tương ứng của giao thức HTTP, thể hiện hành động client muốn thực hiện trên tài nguyên. Trong HTTP/1.1, một request thường có dạng:
+An HTTP method is a token in the request line or corresponding pseudo-header of the HTTP protocol that expresses the action a client wants to perform on a resource. In HTTP/1.1, a request typically looks like:
 
 ~~~~http
 GET /api/v1/orders/123 HTTP/1.1
@@ -16,338 +16,338 @@ Host: shop.example.test
 Accept: application/json
 ~~~~
 
-Trong ví dụ này, GET là method, còn /api/v1/orders/123 là request target. Máy chủ định tuyến request theo method và target, sau đó áp dụng xác thực, phân quyền, xử lý nghiệp vụ và trả response.
+In this example, GET is the method, and `/api/v1/orders/123` is the request target. The server routes the request by method and target, then applies authentication, authorization, business logic, and returns a response.
 
-Method là một phần của định danh hành vi endpoint. Hai request tới cùng một path nhưng dùng method khác nhau có thể thực hiện thao tác và yêu cầu quyền hoàn toàn khác nhau. Do đó, inventory chỉ liệt kê URL mà không ghi method sẽ bỏ sót một phần quan trọng của bề mặt tấn công.
+The method is part of an endpoint's behavioral identity. Two requests to the same path using different methods can perform completely different operations and require different permissions. Consequently, an inventory listing only URLs without recording methods misses a critical portion of the attack surface.
 
-### Các thuộc tính ngữ nghĩa quan trọng
+### Key semantic properties
 
-HTTP định nghĩa một số thuộc tính ngữ nghĩa cho method:
+HTTP defines several semantic properties for methods:
 
-- **Safe:** phương thức được định nghĩa là chỉ đọc hoặc không yêu cầu thay đổi trạng thái nghiệp vụ của máy chủ. Các tác động phụ như ghi log hoặc cập nhật bộ đếm truy cập vẫn có thể xảy ra.
-- **Idempotent:** gửi cùng một request nhiều lần có cùng hiệu quả dự kiến trên trạng thái máy chủ như gửi một lần. Response của từng lần gọi không nhất thiết giống nhau.
-- **Cacheable:** response có thể được lưu cache theo ngữ nghĩa HTTP và các chỉ thị cache áp dụng. Điều này không có nghĩa mọi response của method đó đều được cache.
+- **Safe:** a method defined as read-only or not requesting a business-state change on the server. Side effects such as logging or updating access counters may still occur.
+- **Idempotent:** sending the same request multiple times has the same intended effect on server state as sending it once. Individual call responses do not necessarily have to be identical.
+- **Cacheable:** responses can be cached according to HTTP semantics and applicable cache directives. This does not mean every response for that method is cached.
 
-Safe và idempotent là ngữ nghĩa giao thức, không phải bằng chứng rằng endpoint được triển khai an toàn. Một endpoint GET được viết sai có thể vẫn thay đổi dữ liệu; một endpoint PUT idempotent vẫn có thể cho phép ghi đè tài nguyên nếu thiếu phân quyền.
+Safe and idempotent are protocol semantics, not proof that an endpoint is implemented securely. A poorly written GET endpoint can still mutate data; an idempotent PUT endpoint can still allow overwriting resources if authorization is missing.
 
-## 2. Các method phổ biến và ý nghĩa bảo mật
+## 2. Common methods and security significance
 
-| Method | Mục đích thường gặp | Safe | Idempotent | Điểm cần rà soát |
+| Method | Common purpose | Safe | Idempotent | Review points |
 |---|---|---:|---:|---|
-| GET | Lấy representation hoặc dữ liệu của tài nguyên | Có | Có | Không thực hiện thay đổi nghiệp vụ; kiểm tra quyền đọc và dữ liệu trả về |
-| HEAD | Như GET nhưng chỉ trả metadata của response, không có response body | Có | Có | Header có thể tiết lộ kích thước, trạng thái, cache hoặc metadata |
-| POST | Gửi dữ liệu để xử lý, tạo tài nguyên hoặc kích hoạt hành động | Không | Không được bảo đảm | Xác thực, phân quyền, chống lặp, CSRF, validation và rate limit |
-| PUT | Tạo hoặc thay thế trạng thái tài nguyên tại URI đích | Không | Có | Quyền ghi/ghi đè, phạm vi đối tượng, validation và cập nhật đồng thời |
-| PATCH | Áp dụng thay đổi một phần lên tài nguyên | Không | Không được bảo đảm | Quyền theo trường, loại patch, validation và tác động của request lặp |
-| DELETE | Yêu cầu xóa tài nguyên được định danh | Không | Có | Quyền xóa, xác nhận nghiệp vụ, xử lý phụ thuộc và khôi phục |
-| OPTIONS | Hỏi các tùy chọn giao tiếp được hỗ trợ | Có | Có | Phản hồi Allow, CORS preflight và thông tin cấu hình bị lộ |
-| TRACE | Phản hồi lại request để chẩn đoán đường đi | Có theo ngữ nghĩa HTTP | Có | Có thể làm lộ header hoặc thông tin xác thực; thường nên tắt nếu không cần |
-| CONNECT | Yêu cầu tạo tunnel tới đích qua proxy | Không | Không | Có thể mở đường tunnel; chỉ bật trên proxy và đích được phép |
+| GET | Retrieve a resource representation or data | Yes | Yes | Perform no business mutations; verify read permissions and returned data |
+| HEAD | Same as GET but returns only response metadata, with no response body | Yes | Yes | Headers may leak size, status, cache, or metadata |
+| POST | Submit data for processing, create a resource, or trigger an action | No | Not guaranteed | Authentication, authorization, duplicate protection, CSRF, validation, and rate limits |
+| PUT | Create or replace resource state at the target URI | No | Yes | Write/overwrite permissions, object scope, validation, and concurrent updates |
+| PATCH | Apply partial modifications to a resource | No | Not guaranteed | Field-level permissions, patch type, validation, and impact of repeated requests |
+| DELETE | Request deletion of the identified resource | No | Yes | Delete permissions, business confirmation, dependency handling, and recovery |
+| OPTIONS | Query supported communication options | Yes | Yes | Allow header responses, CORS preflight, and leaked configuration details |
+| TRACE | Echo back the request for path diagnostics | Yes per HTTP semantics | Yes | Can leak headers or authentication info; usually should be disabled if unneeded |
+| CONNECT | Request establishing a tunnel to a destination via a proxy | No | No | Can open a tunnel; enable only on proxies and for permitted destinations |
 
-Một số ứng dụng còn dùng method mở rộng hoặc method do giao thức khác định nghĩa. WebDAV có các method như PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK và UNLOCK. Nếu dịch vụ không cần WebDAV, không nên để các method này hoạt động ngoài dự kiến. Nếu cần, phải kiểm soát quyền và phạm vi tài nguyên tương ứng.
+Some applications also use extended methods or methods defined by other protocols. WebDAV includes methods such as PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, and UNLOCK. If a service does not require WebDAV, these methods must not remain enabled unexpectedly. If needed, permissions and resource scopes must be controlled accordingly.
 
-### GET và HEAD
+### GET and HEAD
 
-GET được dùng để đọc representation của tài nguyên. Theo ngữ nghĩa HTTP, GET là safe và idempotent. Hệ thống không nên dùng GET để thực hiện thao tác như xóa tài khoản, phê duyệt giao dịch hoặc thay đổi cấu hình. Nếu thay đổi được kích hoạt qua GET, trình duyệt, crawler, prefetcher hoặc hệ thống cache có thể gọi URL ngoài ý định của người dùng.
+GET is used to read a resource's representation. By HTTP semantics, GET is safe and idempotent. Systems should not use GET to perform operations such as deleting accounts, approving transactions, or changing configurations. If mutations are triggered via GET, browsers, crawlers, prefetchers, or caches may invoke the URL unintendedly on the user's behalf.
 
-HEAD tương tự GET nhưng response không có body. Nó hữu ích để kiểm tra metadata như status, content type, content length hoặc cache headers. HEAD cũng cần được kiểm soát quyền phù hợp; không nên cho phép HEAD tiết lộ metadata của tài nguyên mà caller không được phép biết.
+HEAD is similar to GET except the response carries no body. It is useful for checking metadata such as status, content type, content length, or cache headers. HEAD also requires proper authorization controls; it must not disclose metadata for resources the caller is unauthorized to know about.
 
 ### POST
 
-POST thường dùng để gửi dữ liệu cho tài nguyên xử lý, tạo đối tượng hoặc kích hoạt hành động. POST không được bảo đảm idempotent theo ngữ nghĩa chung. Client có thể gửi lại request sau timeout và vô tình tạo nhiều giao dịch nếu ứng dụng không có cơ chế chống lặp.
+POST is typically used to submit data for resource processing, create objects, or trigger actions. POST is not guaranteed idempotent under general semantics. Clients may retry requests after timeouts and accidentally create duplicate transactions if the application lacks deduplication controls.
 
-Với các hành động quan trọng như thanh toán, hoàn tiền, tạo đơn hoặc gửi lời mời, cần xác định cách xử lý request lặp, ví dụ idempotency key, mã giao dịch duy nhất hoặc kiểm tra trạng thái trước khi thực hiện.
+For critical actions such as payments, refunds, order creation, or sending invitations, determine how retries are handled, such as idempotency keys, unique transaction IDs, or pre-execution state checks.
 
-### PUT và PATCH
+### PUT and PATCH
 
-PUT thường thay thế trạng thái tài nguyên tại URI đích hoặc tạo tài nguyên tại URI đó nếu thiết kế cho phép. Một request PUT giống nhau được lặp lại có cùng hiệu quả dự kiến, nhưng quyền ghi và phạm vi thay thế vẫn cần được kiểm soát.
+PUT typically replaces the state of a resource at the target URI or creates it there if the design permits. Repeating an identical PUT request has the same intended effect, yet write permissions and replacement scope still require control.
 
-PATCH áp dụng thay đổi một phần. Ngữ nghĩa idempotency của PATCH phụ thuộc vào loại patch và cách triển khai; không nên mặc định rằng mọi PATCH đều an toàn khi gửi lại. Cần kiểm tra từng trường có thể thay đổi, quyền trên từng trường và khả năng cập nhật thuộc tính nhạy cảm như role, owner, trạng thái thanh toán hoặc quyền truy cập.
+PATCH applies partial changes. Idempotency semantics of PATCH depend on the patch type and implementation; do not assume every PATCH is safe to retry. Inspect every modifiable field, per-field permissions, and the ability to update sensitive attributes such as role, owner, payment status, or access rights.
 
 ### DELETE
 
-DELETE yêu cầu xóa quan hệ hoặc tài nguyên tại URI đích. Method được định nghĩa là idempotent, nhưng response có thể khác nhau giữa lần đầu và lần sau. Việc lặp lại request không nên tạo thêm tác động ngoài ý muốn.
+DELETE requests removal of the relationship or resource at the target URI. The method is defined as idempotent, although responses may differ between the first and subsequent calls. Repeating the request must not cause additional unintended side effects.
 
-Rà soát DELETE cần xác định quyền xóa, kiểm tra owner hoặc tenant, tác động tới tài nguyên phụ thuộc, chính sách lưu giữ dữ liệu và khả năng phục hồi. Không dùng một kiểm tra quyền ở giao diện người dùng thay cho kiểm tra phía máy chủ.
+Reviewing DELETE requires checking deletion permissions, owner or tenant verification, effects on dependent resources, data retention policies, and recoverability. Never rely on a UI permission check in place of server-side checks.
 
-### OPTIONS, TRACE và CONNECT
+### OPTIONS, TRACE, and CONNECT
 
-OPTIONS cho phép client hỏi các tùy chọn giao tiếp mà tài nguyên hoặc server hỗ trợ. Response có thể chứa header Allow. OPTIONS cũng được trình duyệt dùng trong CORS preflight để hỏi server có chấp nhận một cross-origin request với method và header dự kiến hay không.
+OPTIONS lets clients query communication options supported by a resource or server. The response may include an Allow header. OPTIONS is also used by browsers in CORS preflight requests to ask whether the server accepts a cross-origin request with the intended method and headers.
 
-TRACE là method chẩn đoán, có thể phản hồi lại thông tin request. Nếu không có nhu cầu vận hành rõ ràng, nên tắt TRACE để giảm nguy cơ làm lộ header hoặc thông tin nhạy cảm.
+TRACE is a diagnostic method that can echo back request details. Without a clear operational need, disable TRACE to reduce the risk of exposing headers or sensitive information.
 
-CONNECT được dùng để thiết lập tunnel qua proxy, thường cho kết nối TLS tới đích. Chỉ proxy có vai trò phù hợp mới nên hỗ trợ CONNECT, với chính sách giới hạn đích, port và danh tính. Một web application thông thường không nên vô tình xử lý CONNECT như một chức năng công khai.
+CONNECT is used to establish a tunnel through a proxy, typically for TLS connections to a destination. Only proxies with that role should support CONNECT, with policies restricting destination, port, and identity. A typical web application should never accidentally handle CONNECT as a public feature.
 
-## 3. Vì sao method là một phần của attack surface?
+## 3. Why methods are part of the attack surface
 
-Mỗi method có thể làm thay đổi khả năng mà endpoint cung cấp:
+Each method can change the capabilities an endpoint exposes:
 
-- Một route chỉ dự kiến đọc dữ liệu có thể vô tình cho phép PUT hoặc DELETE.
-- Một method quản trị có thể được bật ở upstream dù gateway chỉ công bố GET.
-- Một method PATCH có thể cho phép thay đổi trường nhạy cảm mà giao diện không hiển thị.
-- Một endpoint GET có thể gây thay đổi trạng thái, tạo rủi ro CSRF hoặc bị crawler kích hoạt.
-- Một method mở rộng có thể được bật bởi module hoặc framework nhưng không được ghi trong inventory.
-- Các lớp proxy, WAF, gateway và backend có thể hiểu method khác nhau, tạo ra lỗ hổng kiểm soát hoặc định tuyến.
+- A route intended only for reading data may inadvertently permit PUT or DELETE.
+- An administrative method may be enabled upstream even when the gateway publishes only GET.
+- A PATCH method may allow modifying sensitive fields hidden from the UI.
+- A GET endpoint may mutate state, creating CSRF risk or unintended crawler activation.
+- An extended method may be enabled by a module or framework while absent from the inventory.
+- Proxies, WAFs, gateways, and backends may interpret methods differently, creating control or routing gaps.
 
-Rà soát method giúp xác định bề mặt hành động thực tế thay vì chỉ biết đường dẫn. Điều này quan trọng khi lập phạm vi kiểm thử, đánh giá quyền, thiết kế WAF policy và kiểm tra thay đổi sau release.
+Reviewing methods identifies the actual operational surface rather than just paths. This is essential for scoping tests, assessing permissions, designing WAF policies, and verifying post-release changes.
 
-## 4. Xây dựng HTTP method inventory
+## 4. Building an HTTP method inventory
 
-Với mỗi endpoint, ghi nhận method được hỗ trợ ở từng lớp và trạng thái của method. Các trường đề xuất:
+For each endpoint, record supported methods at each layer and their status. Suggested fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Endpoint ID | Mã định danh của endpoint |
-| Host và path | Hostname, base path, route và API version |
-| Method | GET, POST, PUT, PATCH, DELETE, OPTIONS hoặc method mở rộng |
-| Chức năng | Hành động nghiệp vụ hoặc mục đích giao thức |
-| Trạng thái | Enabled, disabled, blocked, unsupported hoặc unknown |
-| Mức phơi bày | Internet-facing, partner-facing, internal hoặc management |
-| Xác thực | Anonymous, session, token, mutual TLS hoặc cơ chế khác |
-| Phân quyền | Vai trò, tenant, đối tượng và trường có thể thao tác |
-| Dữ liệu | Request body, response data và phân loại dữ liệu |
-| Idempotency | Cách xử lý request lặp và khóa chống lặp nếu có |
-| CSRF/CORS | Cơ chế chống CSRF và chính sách cross-origin phù hợp |
-| Lớp xử lý | CDN, WAF, API gateway, reverse proxy, application server và upstream |
-| Bằng chứng | OpenAPI, cấu hình route, log, kết quả kiểm thử và thời điểm xác minh |
-| Owner | Nhóm kỹ thuật và chủ sở hữu nghiệp vụ |
+| Endpoint ID | Endpoint identifier |
+| Host and path | Hostname, base path, route, and API version |
+| Method | GET, POST, PUT, PATCH, DELETE, OPTIONS, or extended method |
+| Function | Business action or protocol purpose |
+| Status | Enabled, disabled, blocked, unsupported, or unknown |
+| Exposure | Internet-facing, partner-facing, internal, or management |
+| Authentication | Anonymous, session, token, mutual TLS, or other mechanism |
+| Authorization | Roles, tenants, objects, and modifiable fields |
+| Data | Request body, response data, and data classification |
+| Idempotency | Retry handling and deduplication keys if applicable |
+| CSRF/CORS | CSRF defenses and applicable cross-origin policy |
+| Processing layers | CDN, WAF, API gateway, reverse proxy, application server, and upstream |
+| Evidence | OpenAPI, route configs, logs, test results, and verification timestamp |
+| Owner | Technical team and business owner |
 
-Nên phân biệt:
+Distinguish between:
 
-- **Declared methods:** method được khai báo trong API specification, framework route hoặc tài liệu thiết kế.
-- **Allowed methods at edge:** method mà CDN, WAF, gateway hoặc reverse proxy cho phép.
-- **Accepted methods at application:** method mà ứng dụng và upstream thực sự xử lý.
-- **Observed methods:** method xuất hiện trong log hoặc telemetry trong một khoảng thời gian.
+- **Declared methods:** methods declared in API specifications, framework routes, or design docs.
+- **Allowed methods at edge:** methods permitted by the CDN, WAF, gateway, or reverse proxy.
+- **Accepted methods at application:** methods actually processed by the application and upstream.
+- **Observed methods:** methods appearing in logs or telemetry over a given timeframe.
 
-Các danh sách này có thể khác nhau. Một method không xuất hiện trong log chưa chắc không được hỗ trợ; một method bị gateway chặn vẫn có thể được upstream chấp nhận nếu có đường truy cập trực tiếp.
+These lists can diverge. A method absent from logs is not necessarily unsupported; a method blocked by the gateway may still be accepted upstream if a direct access path exists.
 
-### Ví dụ inventory
+### Example inventory
 
-| Endpoint | Method | Hành động | Quyền cần kiểm tra |
+| Endpoint | Method | Action | Permissions to verify |
 |---|---|---|---|
-| /api/v1/orders | GET | Liệt kê đơn của người dùng | Chỉ đọc đơn thuộc tenant và tài khoản hiện tại |
-| /api/v1/orders | POST | Tạo đơn | Tạo đơn trong tenant hiện tại; chống request lặp |
-| /api/v1/orders/{id} | GET | Xem chi tiết đơn | Kiểm tra quyền truy cập đối tượng |
-| /api/v1/orders/{id} | PATCH | Cập nhật một phần | Chỉ cho phép trường được nghiệp vụ phê duyệt |
-| /api/v1/orders/{id} | DELETE | Hủy hoặc xóa đơn theo chính sách | Quyền hủy, trạng thái đơn và audit log |
-| /api/v1/admin/users | POST | Tạo người dùng quản trị | Vai trò đặc quyền, phê duyệt và ghi nhận thao tác |
+| /api/v1/orders | GET | List user orders | Read only orders belonging to current tenant and account |
+| /api/v1/orders | POST | Create order | Create order in current tenant; duplicate request protection |
+| /api/v1/orders/{id} | GET | View order details | Verify object access permission |
+| /api/v1/orders/{id} | PATCH | Partial update | Allow only business-approved fields |
+| /api/v1/orders/{id} | DELETE | Cancel or delete order per policy | Cancellation rights, order status, and audit log |
+| /api/v1/admin/users | POST | Create admin user | Privileged role, approval, and action logging |
 
-Đây là ví dụ minh họa. Method và quyền thực tế phải lấy từ thiết kế, cấu hình và hành vi đã xác minh của hệ thống.
+This is an illustrative example. Actual methods and permissions must come from the system's verified design, configurations, and observed behavior.
 
-## 5. Xác thực và phân quyền theo từng method
+## 5. Authentication and authorization per method
 
-Không nên gắn một kết luận “endpoint đã xác thực” cho toàn bộ path nếu từng method có chức năng và quyền khác nhau. GET có thể cho phép người dùng đã đăng nhập đọc dữ liệu của chính họ, trong khi DELETE cần quyền cao hơn hoặc điều kiện trạng thái riêng.
+Do not apply a blanket "authenticated endpoint" conclusion to an entire path when each method has different functionality and permissions. GET may let logged-in users read their own data, whereas DELETE may require higher privileges or specific state conditions.
 
-Với từng tổ hợp method và route, hãy xác minh:
+For each method-and-route combination, verify:
 
-1. Có cho phép truy cập ẩn danh không? Nếu có, dữ liệu và hành động được giới hạn thế nào?
-2. Danh tính được xác thực ở gateway, ứng dụng hay cả hai?
-3. Quyền được kiểm tra theo vai trò, tenant, đối tượng và thao tác ra sao?
-4. Có kiểm tra quyền ở phía máy chủ cho mọi request, kể cả khi giao diện không hiển thị nút tương ứng?
-5. Có thuộc tính nào chỉ một số vai trò được sửa qua PATCH hoặc PUT không?
-6. DELETE có cần xác nhận trạng thái, phê duyệt hoặc kiểm tra quan hệ phụ thuộc không?
-7. OPTIONS có tiết lộ thông tin nhạy cảm hoặc danh sách chức năng không cần công khai không?
-8. Method quản trị có bị giới hạn theo nguồn mạng hoặc danh tính mạnh hơn không?
+1. Is anonymous access permitted? If so, how are data and actions bounded?
+2. Is identity authenticated at the gateway, the application, or both?
+3. How are permissions checked by role, tenant, object, and operation?
+4. Are server-side permission checks enforced on every request, even when the UI does not show the corresponding button?
+5. Are any properties editable via PATCH or PUT only by specific roles?
+6. Does DELETE require state confirmation, approval, or dependency checks?
+7. Does OPTIONS reveal sensitive information or functionality lists that should not be public?
+8. Are administrative methods restricted by network source or stronger identity controls?
 
-Kiểm tra quyền phải thực hiện ở phía máy chủ. Việc ẩn nút Delete trong giao diện không ngăn người dùng gửi request DELETE trực tiếp. Tương tự, API specification hoặc tài liệu nội bộ không phải là cơ chế thực thi quyền.
+Permission checks must happen server-side. Hiding a Delete button in the UI does not stop users from sending a DELETE request directly. Similarly, an API specification or internal documentation is not a permission enforcement mechanism.
 
-### Phân quyền theo đối tượng và trường
+### Object- and field-level authorization
 
-Với API nhiều tenant, cần kiểm tra quyền truy cập đối tượng ở từng method. Người dùng có thể được phép GET đơn của họ nhưng không được GET đơn của tenant khác; có thể được PATCH địa chỉ giao hàng nhưng không được PATCH giá trị hoàn tiền hoặc trạng thái thanh toán.
+For multi-tenant APIs, verify object access permissions on every method. A user may be allowed to GET their own order but not GET another tenant's order; they may be allowed to PATCH a shipping address but not PATCH a refund amount or payment status.
 
-Một ma trận quyền giúp phát hiện khoảng trống:
+A permission matrix helps reveal gaps:
 
-| Vai trò | GET | POST | PUT/PATCH | DELETE |
+| Role | GET | POST | PUT/PATCH | DELETE |
 |---|---|---|---|---|
-| Người dùng | Đọc tài nguyên được sở hữu | Tạo tài nguyên trong phạm vi của mình | Sửa trường được phép | Hủy nếu nghiệp vụ cho phép |
-| Nhân viên hỗ trợ | Đọc dữ liệu theo nhiệm vụ | Tạo yêu cầu hỗ trợ | Sửa trường được giao | Không xóa dữ liệu nghiệp vụ nếu không được cấp quyền |
-| Quản trị nghiệp vụ | Đọc trong phạm vi quản lý | Tạo theo chức năng | Sửa theo chính sách | Xóa hoặc hủy theo phê duyệt |
-| Service identity | Chỉ đọc tài nguyên cần thiết | Tạo sự kiện hoặc tài nguyên được giao | Chỉ sửa thuộc tính cần thiết | Không cấp quyền xóa nếu không cần |
+| User | Read owned resources | Create resources within own scope | Edit permitted fields | Cancel if business rules allow |
+| Support staff | Read data per duty | Create support requests | Edit assigned fields | Do not delete business data unless granted |
+| Business admin | Read within managed scope | Create per function | Edit per policy | Delete or cancel per approval |
+| Service identity | Read only required resources | Create assigned events or resources | Edit only required attributes | Do not grant delete rights unless needed |
 
-Ma trận này là điểm bắt đầu để xác định quyền cần có. Quyền cụ thể phải dựa trên nghiệp vụ, dữ liệu và mô hình phân quyền của hệ thống.
+This matrix is a starting point for defining required permissions. Concrete permissions must reflect business logic, data, and the system's authorization model.
 
-## 6. Method confusion giữa gateway, proxy và backend
+## 6. Method confusion across gateway, proxy, and backend
 
-Một request thường đi qua nhiều lớp trước khi tới ứng dụng. Mỗi lớp có thể áp dụng allowlist, route matching, xác thực hoặc biến đổi request. Nếu các lớp không thống nhất, attacker có thể tìm cách khiến một method bị chặn ở lớp ngoài nhưng được chấp nhận ở lớp trong.
+A request typically traverses multiple layers before reaching the application. Each layer may apply allowlists, route matching, authentication, or request transformations. If layers disagree, an attacker may find ways to have a method blocked at an outer layer yet accepted at an inner layer.
 
-Các tình huống cần kiểm tra:
+Scenarios to inspect:
 
-- Gateway chỉ cho GET và POST nhưng backend vẫn chấp nhận PUT, PATCH hoặc DELETE.
-- WAF kiểm tra method theo quy tắc khác với framework định tuyến.
-- Proxy và ứng dụng chuẩn hóa method hoặc request target không giống nhau.
-- Method override qua header hoặc query parameter khiến ứng dụng xử lý hành động khác với method nhìn thấy ở gateway.
-- Cấu hình route wildcard hoặc fallback vô tình chuyển method không dự kiến tới handler.
-- Một phiên bản API cũ vẫn chấp nhận method đã bị tắt ở phiên bản mới.
+- The gateway permits only GET and POST, yet the backend still accepts PUT, PATCH, or DELETE.
+- The WAF inspects methods under rules differing from the routing framework.
+- The proxy and application normalize methods or request targets differently.
+- Method override via headers or query parameters causes the application to execute a different action than the method seen by the gateway.
+- Wildcard or fallback route configurations inadvertently route unexpected methods to handlers.
+- An older API version still accepts a method disabled in newer versions.
 
 ### Method override
 
-Một số framework hoặc ứng dụng hỗ trợ header như X-HTTP-Method-Override hoặc trường tương tự để biểu diễn method khác khi client hoặc proxy có giới hạn. Cơ chế này có thể hữu ích trong môi trường đặc thù, nhưng tạo ra khác biệt giữa method trên đường truyền và method mà ứng dụng thực thi.
+Some frameworks or applications support headers such as `X-HTTP-Method-Override` or similar fields to express another method when clients or proxies have limitations. This mechanism can help in specialized environments, yet it creates a discrepancy between the method on the wire and the method executed by the application.
 
-Nếu sử dụng method override:
+If method override is used:
 
-- Chỉ bật ở nơi thực sự cần thiết.
-- Chỉ chấp nhận từ client hoặc kênh đã xác thực phù hợp.
-- Giới hạn các method có thể được override.
-- Bảo đảm WAF, gateway, audit log và backend ghi nhận cùng một hành động hiệu lực.
-- Kiểm tra rằng override không thể biến request được phép thành thao tác quản trị hoặc xóa ngoài dự kiến.
+- Enable it only where genuinely required.
+- Accept it only from appropriately authenticated clients or channels.
+- Restrict which methods can be overridden.
+- Ensure the WAF, gateway, audit logs, and backend record the same effective action.
+- Verify that an override cannot turn an allowed request into an unintended administrative or delete operation.
 
-Nếu không có nhu cầu rõ ràng, tắt cơ chế override để giảm độ phức tạp.
+Without a clear requirement, disable override mechanisms to reduce complexity.
 
-### Kiểm soát nhất quán
+### Consistent enforcement
 
-Tạo một nguồn cấu hình chuẩn cho danh sách method của từng route. Đảm bảo allowlist được áp dụng ở gateway và backend, đồng thời có kiểm tra tự động phát hiện khác biệt. Không dựa riêng vào WAF để thay thế phân quyền trong ứng dụng.
+Maintain a canonical configuration source for each route's method list. Ensure allowlists are enforced at both the gateway and backend, with automated checks to detect discrepancies. Do not rely on a WAF alone to replace in-application authorization.
 
-## 7. OPTIONS, CORS và CSRF
+## 7. OPTIONS, CORS, and CSRF
 
-OPTIONS có vai trò đặc biệt trong trình duyệt vì CORS preflight thường dùng OPTIONS trước một cross-origin request không thuộc nhóm simple request. Trình duyệt gửi thông tin về origin, method dự kiến và các header dự kiến; server trả các CORS response header để cho biết request có được phép từ origin đó hay không.
+OPTIONS plays a special role in browsers because CORS preflight requests typically use OPTIONS before non-simple cross-origin requests. The browser sends the origin, intended method, and intended headers; the server returns CORS response headers indicating whether the request is permitted from that origin.
 
-Một số điểm quan trọng:
+Key points:
 
-- CORS là cơ chế mà trình duyệt dùng để kiểm soát việc JavaScript đọc response cross-origin; CORS không phải cơ chế xác thực hoặc phân quyền API.
-- Một response preflight thành công không có nghĩa người gọi đã được xác thực hoặc có quyền thao tác tài nguyên.
-- Server vẫn phải xác thực và phân quyền request thực tế.
-- Không phản chiếu mọi Origin một cách vô điều kiện, đặc biệt khi cho phép credentials.
-- Chỉ cho phép method và header cần thiết; tránh dùng wildcard hoặc cấu hình quá rộng nếu không phù hợp.
-- Không xem việc OPTIONS trả về danh sách method là lỗ hổng tự thân; đánh giá thông tin tiết lộ và khả năng thực thi method thực tế.
+- CORS is a mechanism browsers use to control JavaScript reading cross-origin responses; CORS is not an API authentication or authorization mechanism.
+- A successful preflight response does not mean the caller is authenticated or authorized to act on the resource.
+- The server must still authenticate and authorize the actual request.
+- Do not reflect every Origin unconditionally, especially when credentials are permitted.
+- Allow only necessary methods and headers; avoid wildcards or overly broad settings when inappropriate.
+- Do not treat OPTIONS returning a method list as a vulnerability by itself; evaluate disclosed information and actual method execution capability.
 
-CSRF có thể xảy ra khi trình duyệt tự động gửi thông tin xác thực như cookie trong request tới một site. Nếu một thao tác thay đổi trạng thái được triển khai bằng GET hoặc một method safe khác, crawler, prefetch hoặc liên kết do người dùng mở có thể kích hoạt ngoài ý muốn. Các thao tác thay đổi trạng thái cần dùng method phù hợp và cơ chế chống CSRF tương ứng, chẳng hạn token CSRF, SameSite cookie và kiểm tra Origin/Referer theo thiết kế.
+CSRF can occur when browsers automatically attach credentials such as cookies in requests to a site. If a state-changing operation is implemented with GET or another safe method, crawlers, prefetching, or user-opened links can trigger it unintentionally. State-changing operations require appropriate methods and corresponding CSRF defenses, such as CSRF tokens, SameSite cookies, and Origin/Referer checks as designed.
 
-Không nên dựa vào việc chỉ dùng POST để tuyên bố đã chống CSRF. POST cũng có thể được gửi từ trang khác; cần đánh giá cookie, token, CORS và kiểm tra nguồn request theo mô hình ứng dụng.
+Do not rely solely on using POST to claim CSRF protection. POST can also be submitted from another site; evaluate cookies, tokens, CORS, and request-origin checks according to the application model.
 
-## 8. Xử lý method không được hỗ trợ
+## 8. Handling unsupported methods
 
-Response status giúp client hiểu server xử lý method như thế nào:
+Response status codes help clients understand how the server treats a method:
 
-- **405 Method Not Allowed:** server nhận biết method nhưng tài nguyên không hỗ trợ method đó. Response nên cung cấp Allow để liệt kê các method được hỗ trợ cho tài nguyên.
-- **501 Not Implemented:** server không hỗ trợ hoặc không nhận diện chức năng method cần thiết để xử lý request.
-- **404 Not Found:** tài nguyên không được tìm thấy hoặc ứng dụng cố ý không tiết lộ sự tồn tại của tài nguyên. Không nên dùng 404 như một cách thay thế nhất quán cho xử lý method nếu điều đó gây khó vận hành.
+- **405 Method Not Allowed:** the server recognizes the method, but the resource does not support it. The response should provide an Allow header listing supported methods for the resource.
+- **501 Not Implemented:** the server does not support or recognize the method capability required to fulfill the request.
+- **404 Not Found:** the resource is not found or the application intentionally avoids disclosing resource existence. Do not use 404 as a blanket substitute for method handling if doing so hinders operations.
 
-Phản hồi cần nhất quán giữa gateway và backend, tránh để response tiết lộ thông tin nhạy cảm. Không nên trả 200 cho method không được hỗ trợ hoặc âm thầm thực hiện một hành động khác.
+Responses should be consistent between gateway and backend and avoid leaking sensitive details. Do not return 200 for unsupported methods or silently execute a different action.
 
-Với 405, header Allow có thể giúp client hiểu method hợp lệ. Tuy nhiên, danh sách này phải phản ánh đúng chính sách công bố và không được dùng thay cho kiểm soát quyền.
+With 405, the Allow header helps clients know valid methods. However, that list must reflect published policy and must never substitute for permission controls.
 
-## 9. Rà soát HTTP method có kiểm soát
+## 9. Controlled HTTP method review
 
-Trước khi kiểm tra, xác định hostname, path, môi trường, nguồn kiểm tra, cửa sổ thời gian và method được phép. Ưu tiên kiểm tra cấu hình và tài liệu trước, sau đó mới gửi request đọc trong phạm vi được phê duyệt.
+Before testing, confirm the hostname, path, environment, testing source, schedule window, and permitted methods. Check configurations and documentation first, then send read requests within approved scope.
 
-### Nguồn kiểm tra
+### Inspection sources
 
-| Nguồn | Thông tin có thể cung cấp |
+| Source | Information it can provide |
 |---|---|
-| OpenAPI hoặc API specification | Method được khai báo, schema, security scheme và operation |
-| Framework route configuration | Method gắn với handler và middleware |
-| API gateway/WAF | Allowlist, route policy, method filtering và CORS policy |
-| Reverse proxy/web server | Cấu hình location, verb restriction và upstream |
-| Application logs | Method đã được gọi, status và danh tính/request ID nếu có |
-| WAF/security logs | Request bị chặn, nguồn và rule đã kích hoạt |
-| Kiểm tra trực tiếp được phê duyệt | Hành vi response của endpoint tại điểm quan sát cụ thể |
+| OpenAPI or API specification | Declared methods, schemas, security schemes, and operations |
+| Framework route configuration | Methods bound to handlers and middleware |
+| API gateway/WAF | Allowlists, route policies, method filtering, and CORS policies |
+| Reverse proxy/web server | Location configurations, verb restrictions, and upstreams |
+| Application logs | Invoked methods, statuses, and identity/request IDs where available |
+| WAF/security logs | Blocked requests, sources, and triggered rules |
+| Approved direct testing | Endpoint response behavior at a specific observation point |
 
-### Ví dụ request đọc
+### Example read requests
 
-Với endpoint được phép kiểm tra, có thể hỏi các tùy chọn bằng OPTIONS:
+For an endpoint authorized for inspection, options can be queried using OPTIONS:
 
 ~~~~bash
 curl -i -X OPTIONS https://service.example.test/api/v1/orders
 ~~~~
 
-Response có thể chứa header Allow hoặc CORS header. Kết quả chỉ cho biết điều endpoint công bố tại điểm quan sát; nó không chứng minh mọi method trong danh sách đều có thể thực hiện thành công với mọi danh tính.
+The response may contain an Allow header or CORS headers. The output only shows what the endpoint advertises at the observation point; it does not prove every listed method can succeed for every identity.
 
-Có thể dùng HEAD để kiểm tra metadata của endpoint nếu hệ thống hỗ trợ:
+HEAD can be used to inspect endpoint metadata if supported:
 
 ~~~~bash
 curl -I --max-time 5 https://service.example.test/api/v1/orders
 ~~~~
 
-Không gửi PUT, PATCH hoặc DELETE tới production chỉ để thử xem method có hoạt động hay không. Không gửi POST tạo giao dịch hoặc thao tác thay đổi dữ liệu nếu chưa có môi trường, dữ liệu thử, tài khoản và phạm vi được phê duyệt. Với các method có tác động, xác minh trước bằng cấu hình, sau đó thử trong môi trường kiểm thử được chỉ định.
+Do not send PUT, PATCH, or DELETE to production merely to probe whether a method works. Do not send state-changing POST transactions or data-modifying requests without an approved environment, test data, accounts, and scope. For impactful methods, verify via configuration first, then test in a designated test environment.
 
-### Các bước đánh giá
+### Assessment steps
 
-1. So sánh method trong specification với route configuration.
-2. So sánh allowlist tại CDN, WAF, gateway, proxy và backend.
-3. Kiểm tra response OPTIONS và 405 bằng request đọc phù hợp.
-4. Xác định method override, custom method và module mở rộng đang bật.
-5. Kiểm tra xác thực và phân quyền theo từng method bằng tài khoản thử được cấp.
-6. Xác minh method safe không gây thay đổi trạng thái nghiệp vụ.
-7. Kiểm tra request lặp và idempotency trong môi trường phù hợp.
-8. Ghi nhận khác biệt, owner, bằng chứng và hành động khắc phục.
+1. Compare methods in specifications with route configurations.
+2. Compare allowlists across CDN, WAF, gateway, proxy, and backend.
+3. Inspect OPTIONS and 405 responses using appropriate read requests.
+4. Identify enabled method overrides, custom methods, and extension modules.
+5. Verify authentication and authorization per method using assigned test accounts.
+6. Verify safe methods do not cause business-state mutations.
+7. Verify duplicate requests and idempotency in an appropriate environment.
+8. Record discrepancies, owners, evidence, and remediation actions.
 
-## 10. Những lỗi cấu hình và cách giảm rủi ro
+## 10. Configuration errors and risk mitigation
 
-| Tình huống | Rủi ro | Biện pháp |
+| Situation | Risk | Mitigation |
 |---|---|---|
-| PUT hoặc DELETE được mở ngoài nhu cầu | Tạo hoặc xóa tài nguyên ngoài dự kiến | Allowlist method theo route; tắt method không cần tại gateway và backend |
-| GET làm thay đổi dữ liệu | Crawler, prefetch hoặc CSRF có thể kích hoạt hành động | Chuyển thao tác sang method phù hợp và bổ sung bảo vệ CSRF |
-| PATCH cho phép sửa mọi trường | Có thể thay đổi role, owner hoặc trạng thái nhạy cảm | Allowlist trường và kiểm tra quyền theo thuộc tính |
-| POST tạo giao dịch không chống lặp | Retry có thể tạo nhiều giao dịch hoặc đơn | Idempotency key, mã giao dịch duy nhất và kiểm tra trạng thái |
-| Backend nhận method mà gateway không công bố | Có thể bỏ qua kiểm soát ở lớp biên qua đường truy cập khác | Đồng bộ allowlist và chặn đường truy cập trực tiếp không cần thiết |
-| Method override không được kiểm soát | Hành động thực thi khác method được log hoặc lọc | Tắt nếu không cần; nếu dùng, giới hạn và log method hiệu lực |
-| TRACE bật công khai | Có thể phản hồi thông tin request không cần thiết | Tắt TRACE trừ khi có nhu cầu vận hành được phê duyệt |
-| CONNECT bật trên web server không phải proxy | Có thể tạo tunnel ngoài ý muốn | Tắt CONNECT ở lớp không có vai trò proxy; giới hạn đích và port ở proxy |
-| CORS cho phép origin và method quá rộng | Mở rộng bề mặt tương tác từ trình duyệt | Chỉ cho phép origin, method, header và credentials cần thiết |
-| Quyền chỉ kiểm tra ở frontend | Người gọi có thể gửi request trực tiếp | Thực thi xác thực và phân quyền phía máy chủ cho từng method |
+| PUT or DELETE enabled beyond need | Unexpected resource creation or deletion | Allowlist methods per route; disable unneeded methods at gateway and backend |
+| GET mutates data | Crawlers, prefetching, or CSRF can trigger actions | Move actions to appropriate methods and add CSRF protection |
+| PATCH permits editing any field | Role, owner, or sensitive state can be altered | Allowlist fields and check property-level permissions |
+| State-changing POST without duplicate defense | Retries may create multiple transactions or orders | Idempotency keys, unique transaction IDs, and state checks |
+| Backend accepts methods unpublished by gateway | Edge controls can be bypassed via alternative access paths | Synchronize allowlists and block unneeded direct access paths |
+| Uncontrolled method override | Executed action differs from logged or filtered method | Disable if unneeded; if used, restrict and log the effective method |
+| Publicly enabled TRACE | May echo unnecessary request details | Disable TRACE unless there is an approved operational need |
+| CONNECT enabled on non-proxy web server | Could create unintended tunnels | Disable CONNECT on non-proxy layers; restrict targets and ports on proxies |
+| Overly broad CORS origins and methods | Expands browser-initiated interaction surface | Allow only required origins, methods, headers, and credentials |
+| Permissions checked only on frontend | Callers can send direct requests | Enforce server-side authentication and authorization per method |
 
-Method không dùng nên được tắt ở cả lớp biên và ứng dụng. Tuy nhiên, trước khi tắt cần xác minh phụ thuộc của client, tích hợp và công cụ vận hành để tránh làm gián đoạn chức năng hợp lệ.
+Unused methods should be disabled at both the edge and the application. Before disabling, however, verify client, integration, and operational tool dependencies to avoid breaking legitimate functionality.
 
-## 11. Theo dõi thay đổi và kiểm thử trong quy trình phát hành
+## 11. Tracking changes and testing in the release pipeline
 
-Method inventory cần được cập nhật khi:
+The method inventory must be updated when:
 
-- Thêm route hoặc operation mới.
-- Thay đổi method, schema hoặc quyền của operation hiện có.
-- Bật module WebDAV hoặc chức năng quản trị.
-- Thay đổi gateway, WAF, reverse proxy hoặc framework.
-- Bật/tắt method override.
-- Cập nhật CORS policy hoặc cookie/session configuration.
-- Thêm phiên bản API hoặc ngừng phiên bản cũ.
-- Thay đổi cơ chế idempotency hoặc xử lý request lặp.
+- Adding new routes or operations.
+- Changing methods, schemas, or permissions of existing operations.
+- Enabling WebDAV modules or administrative features.
+- Changing gateways, WAFs, reverse proxies, or frameworks.
+- Enabling or disabling method overrides.
+- Updating CORS policies or cookie/session configurations.
+- Adding API versions or retiring legacy versions.
+- Changing idempotency or duplicate-request handling.
 
-Nên lưu baseline method theo từng route và so sánh trong CI/CD hoặc API review. Một thay đổi mở thêm PUT, DELETE, TRACE hoặc method mở rộng cần có lý do, owner và đánh giá quyền trước khi triển khai. Nếu một method bị loại bỏ, kiểm tra client và tích hợp còn phụ thuộc trước khi đóng.
+Maintain a per-route method baseline and diff it in CI/CD or API reviews. Any change opening PUT, DELETE, TRACE, or extended methods requires justification, an owner, and a permission review before deployment. If a method is removed, check dependent clients and integrations before closing it.
 
-Các kiểm tra tự động có thể xác nhận:
+Automated checks can verify:
 
-- Method được khai báo trong specification khớp route được triển khai.
-- Gateway và backend có allowlist tương thích.
-- Method không cần thiết bị từ chối với response phù hợp.
-- Route thay đổi trạng thái không được triển khai bằng GET hoặc HEAD.
-- Method đặc quyền có xác thực và phân quyền phù hợp.
-- CORS chỉ cho phép origin, method và header cần thiết.
-- Thay đổi method được ghi vào change record và inventory.
+- Methods declared in specifications match deployed routes.
+- Gateways and backends enforce compatible allowlists.
+- Unneeded methods are rejected with appropriate responses.
+- State-changing routes are not implemented using GET or HEAD.
+- Privileged methods enforce appropriate authentication and authorization.
+- CORS permits only required origins, methods, and headers.
+- Method changes are captured in change records and the inventory.
 
-Kiểm tra tự động không thay thế xác minh nghiệp vụ. Owner cần xác nhận rằng method cho phép đúng hành động và đúng đối tượng.
+Automated checks do not replace business-logic verification. Owners must confirm that methods permit the right actions on the right objects.
 
-## 12. Ví dụ áp dụng: rà soát API quản lý đơn hàng
+## 12. Applied example: reviewing an order management API
 
-Một ứng dụng thương mại điện tử có API đơn hàng. Inventory ban đầu ghi nhận path và mô tả chung, nhưng chưa phân biệt method. Khi rà soát, nhóm xác định:
+An e-commerce application has an orders API. The initial inventory records paths and generic descriptions without distinguishing methods. Upon review, the team identifies:
 
-| Route và method | Hành động dự kiến | Vấn đề cần xác minh |
+| Route and method | Intended action | Issues to verify |
 |---|---|---|
-| GET /api/v1/orders/{id} | Đọc đơn hàng | Kiểm tra quyền sở hữu và tenant |
-| POST /api/v1/orders | Tạo đơn | Chống request lặp và kiểm tra giá/sản phẩm phía server |
-| PATCH /api/v1/orders/{id} | Cập nhật địa chỉ giao hàng | Chỉ cho phép sửa trường hợp lệ và trạng thái đơn phù hợp |
-| DELETE /api/v1/orders/{id} | Hủy đơn trong điều kiện nghiệp vụ | Kiểm tra quyền, trạng thái và chính sách hoàn tiền |
-| OPTIONS /api/v1/orders | Công bố tùy chọn giao tiếp | CORS và Allow có phù hợp không |
+| GET /api/v1/orders/{id} | Read order | Ownership and tenant checks |
+| POST /api/v1/orders | Create order | Duplicate request protection and server-side price/product validation |
+| PATCH /api/v1/orders/{id} | Update shipping address | Allow only valid fields and appropriate order states |
+| DELETE /api/v1/orders/{id} | Cancel order per business rules | Permission, status, and refund policy checks |
+| OPTIONS /api/v1/orders | Advertise communication options | Are CORS and Allow headers appropriate? |
 
-Nhóm đối chiếu OpenAPI với gateway và backend. Gateway chỉ cho phép GET và POST, nhưng route backend vẫn có handler DELETE. Nhóm xác minh rằng không có client hợp lệ cần DELETE trực tiếp và cập nhật allowlist ở backend để nhất quán. Họ cũng phát hiện PATCH cho phép thay đổi trường status dù giao diện chỉ cho sửa địa chỉ. Owner nghiệp vụ xác nhận status chỉ được cập nhật bởi workflow thanh toán; nhóm thu hẹp schema và quyền PATCH.
+The team reconciles OpenAPI with the gateway and backend. The gateway allows only GET and POST, yet the backend route still has a DELETE handler. The team confirms no legitimate client requires direct DELETE and updates the backend allowlist for consistency. They also discover PATCH allows modifying the `status` field even though the UI only permits editing the address. The business owner confirms `status` should only be updated by the payment workflow; the team narrows the PATCH schema and permissions.
 
-Các thử nghiệm thay đổi dữ liệu được thực hiện trong staging với tài khoản và đơn thử. Nhóm xác nhận người dùng không thể đọc đơn của tenant khác, PATCH không sửa được trường status, request POST lặp không tạo đơn trùng và DELETE chỉ hoạt động trong điều kiện hủy được phê duyệt. Inventory được cập nhật theo từng method, kèm bằng chứng và ngày xác minh.
+Data-modifying tests are executed in staging using test accounts and test orders. The team confirms users cannot read another tenant's orders, PATCH cannot modify `status`, repeated POST requests do not create duplicate orders, and DELETE works only under approved cancellation conditions. The inventory is updated per method along with evidence and verification dates.
 
-Ví dụ cho thấy kiểm kê method giúp phát hiện chức năng backend còn mở và quyền theo trường bị rộng hơn nhu cầu, dù URL và tài liệu tổng quát ban đầu có vẻ đúng.
+This example shows how method inventorying uncovers open backend handlers and overly broad field permissions even when URLs and high-level documentation initially appear accurate.
 
-## 13. Danh sách tự kiểm tra
+## 13. Self-check list
 
-Trước khi kết thúc một lượt rà soát HTTP method, hãy kiểm tra:
+Before concluding an HTTP method review, check:
 
-1. Inventory có ghi method riêng cho từng route và môi trường không?
-2. Đã phân biệt method được khai báo, được phép ở edge, được backend chấp nhận và quan sát trong log chưa?
-3. Ý nghĩa safe, idempotent và cacheable có được hiểu đúng cho từng method không?
-4. GET và HEAD có tránh thay đổi trạng thái nghiệp vụ không?
-5. PUT, PATCH và DELETE có xác thực, phân quyền theo đối tượng và giới hạn trường phù hợp không?
-6. POST có xử lý request lặp cho các giao dịch quan trọng không?
-7. OPTIONS, CORS và CSRF được đánh giá đúng vai trò không?
-8. TRACE, CONNECT, WebDAV và method mở rộng có được tắt hoặc giới hạn khi không cần không?
-9. Gateway, proxy và backend có xử lý method nhất quán không?
-10. Method override có được kiểm soát hoặc tắt khi không cần không?
-11. Kiểm thử method có nằm trong phạm vi, môi trường và tài khoản được phê duyệt không?
-12. Thay đổi method có owner, change record, bằng chứng và cập nhật inventory không?
+1. Does the inventory record individual methods per route and environment?
+2. Have declared methods, edge-allowed methods, backend-accepted methods, and log-observed methods been distinguished?
+3. Are safe, idempotent, and cacheable semantics properly understood for each method?
+4. Do GET and HEAD avoid mutating business state?
+5. Do PUT, PATCH, and DELETE enforce authentication, object-level authorization, and field restrictions?
+6. Does POST handle duplicate requests for critical transactions?
+7. Are OPTIONS, CORS, and CSRF evaluated in their proper roles?
+8. Are TRACE, CONNECT, WebDAV, and extended methods disabled or restricted when unneeded?
+9. Do the gateway, proxy, and backend handle methods consistently?
+10. Is method override controlled or disabled when unneeded?
+11. Is method testing kept within approved scope, environments, and test accounts?
+12. Do method changes have owners, change records, evidence, and inventory updates?
 
-Nếu chưa thể trả lời, hãy ghi rõ route, method, nguồn cần xác minh và người chịu trách nhiệm. Một HTTP method inventory hữu ích phải mô tả chính xác những hành động mà endpoint cung cấp, ai có thể thực hiện chúng và các lớp hệ thống có thực thi cùng một chính sách hay không.
+If any item cannot be answered, record the route, method, source needing verification, and responsible owner. A useful HTTP method inventory accurately describes what actions an endpoint offers, who can perform them, and whether every system layer enforces the same policy.

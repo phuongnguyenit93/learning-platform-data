@@ -1,101 +1,101 @@
 # Impersonation permission
 
-## 1. Impersonation permission là quyền gì?
+## 1. What is impersonation permission?
 
-**Impersonation permission** là quyền cho phép một danh tính đã được xác thực thực hiện yêu cầu trong ngữ cảnh của một danh tính khác, theo cơ chế mà hệ thống hỗ trợ. Trong ứng dụng, chức năng này thường xuất hiện dưới các tên như “đăng nhập thay người dùng”, “hỗ trợ dưới ngữ cảnh khách hàng” hoặc “thực thi bằng service account”.
+**Impersonation permission** is permission allowing an authenticated identity to execute requests within the context of another identity, using a mechanism supported by the system. In applications, this feature often appears under names such as "log in as user," "support under customer context," or "execute as service account."
 
-Trong phạm vi quản lý truy cập đặc quyền, đây là một khả năng nhạy cảm: người được cấp quyền có thể tiếp cận dữ liệu hoặc thao tác mà tài khoản cá nhân của họ không có quyền làm trực tiếp. Vì vậy, quyền impersonation cần được kiểm kê và quản lý như một đường dẫn tới quyền của danh tính đích.
+Within privileged access management, this is a sensitive capability: someone granted this permission can access data or operations that their personal account is not permitted to perform directly. Therefore, impersonation permissions must be inventoried and managed as a path leading to the target identity's permissions.
 
-Ví dụ, nhân viên hỗ trợ cần tái hiện lỗi hiển thị hóa đơn của một khách hàng. Ứng dụng có thể cho nhân viên mở một phiên hỗ trợ gắn với người dùng đó. Nếu thiết kế chỉ thay toàn bộ danh tính hiện tại bằng người dùng khách hàng, nhân viên có thể vô tình nhận cả quyền đổi thông tin thanh toán, xuất dữ liệu hoặc quản lý thành viên.
+For example, a support agent needs to reproduce an invoice display bug for a customer. The application might allow the agent to open a support session attached to that user. If the design simply swaps the entire current identity for the customer user, the agent might inadvertently receive permission to change payment information, export data, or manage members.
 
-Một thiết kế phù hợp phải trả lời riêng các câu hỏi:
+An appropriate design must answer these questions separately:
 
-- Ai thực sự khởi tạo phiên hoặc yêu cầu?
-- Đang sử dụng ngữ cảnh của danh tính nào?
-- Được phép xem tài nguyên và thực hiện hành động nào?
-- Quyền này có hiệu lực trong khoảng thời gian và điều kiện nào?
-- Bằng chứng nào cho biết người khởi tạo đã làm gì?
-- Khi cần kết thúc, những credential, phiên và tác vụ nào vẫn có thể tiếp tục?
+- Who actually initiated the session or request?
+- Which identity's context is being used?
+- Which resources may be viewed and which actions may be performed?
+- During what time window and under what conditions is this permission valid?
+- What evidence shows what the initiator did?
+- When termination is needed, which credentials, sessions, and tasks may still continue?
 
-Mục tiêu không phải che giấu người thao tác sau danh tính đích. Mục tiêu là cho phép một công việc cụ thể với phạm vi rõ ràng và vẫn truy được trách nhiệm.
+The goal is not to hide the operator behind the target identity. The goal is to allow a specific piece of work with a clear scope while maintaining accountability.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt actor, subject, quyền impersonation và quyền trên tài nguyên.
-2. Nhận diện đường leo thang đặc quyền qua danh tính đích và chuỗi ủy quyền.
-3. Thiết kế quyền hỗ trợ hoặc quyền thực thi thay mặt theo least privilege, JIT và JEA.
-4. Giữ được chuỗi bằng chứng từ phê duyệt tới hành động ở hệ thống đích.
-5. Đánh giá giới hạn của hết hạn phiên, thu hồi quyền và token đã được cấp.
+1. Distinguish actor, subject, impersonation permission, and resource-level permissions.
+2. Identify privilege escalation paths through target identities and delegation chains.
+3. Design support permissions or on-behalf-of execution permissions according to least privilege, JIT, and JEA.
+4. Preserve the evidence chain from approval to actions at the target system.
+5. Evaluate limits of session expiration, permission revocation, and already-issued tokens.
 
-## 2. Các danh tính và phạm vi cần phân biệt
+## 2. Identities and scopes to distinguish
 
-### 2.1. Actor và subject
+### 2.1. Actor and subject
 
-Trong bài này, sử dụng các thuật ngữ:
+In this lesson, the following terms are used:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Actor | Danh tính thực sự khởi tạo yêu cầu | Nhân viên hỗ trợ Lan |
-| Subject | Danh tính có ngữ cảnh hoặc quyền được sử dụng khi impersonate | Người dùng khách hàng Minh |
-| Broker | Thành phần kiểm tra và cấp khả năng impersonation | Dịch vụ cấp phiên hỗ trợ |
-| Resource server | Thành phần bảo vệ tài nguyên và quyết định thao tác | Backend hóa đơn |
-| Grant | Bản cấp quyền có phạm vi và thời hạn | Được xem hóa đơn cụ thể trong phiên hỗ trợ |
-| Approver | Chủ thể có thẩm quyền phê duyệt | Trưởng ca hoặc chủ sở hữu dữ liệu |
+| Actor | The identity actually initiating the request | Support agent Lan |
+| Subject | The identity whose context or permissions are used during impersonation | Customer user Minh |
+| Broker | Component checking and issuing impersonation capability | Support session issuance service |
+| Resource server | Component protecting resources and deciding operations | Billing backend |
+| Grant | Scoped and time-bounded permission assignment | Permitted to view a specific invoice in a support session |
+| Approver | Principal with authority to approve | Shift lead or data owner |
 
-Tên gọi và mô hình thực tế phụ thuộc nền tảng. Một sản phẩm có thể không dùng chữ actor hoặc grant, nhưng hệ thống quản trị vẫn cần phân biệt được các vai trò này.
+Names and actual models depend on the platform. A product might not use the words actor or grant, yet governance systems still need to distinguish these roles.
 
-Actor cũng có thể là workload. Ví dụ, pipeline triển khai được phép nhận credential ngắn hạn cho một service account triển khai. Khi đó cần giữ được cả danh tính workload khởi tạo và danh tính service account đích, thay vì chỉ ghi một tên tài khoản dùng chung.
+An actor can also be a workload. For example, a deployment pipeline allowed to receive short-lived credentials for a deployment service account. In that case, preserve both the initiating workload identity and the target service account identity, rather than logging only a single shared account name.
 
-### 2.2. Quyền thực thi không đồng nghĩa quyền impersonation
+### 2.2. Execution permission does not equate to impersonation permission
 
-Một người có quyền quản trị màn hình hỗ trợ chưa chắc đã được phép mở phiên thay mặt khách hàng. Một người được impersonate tài khoản A cũng chưa chắc được impersonate tài khoản B.
+Someone with permission to administer a support screen is not necessarily allowed to open a session on behalf of customers. Someone allowed to impersonate account A is also not necessarily allowed to impersonate account B.
 
-Ngược lại, actor có thể được phép impersonate một subject có quyền trên tài nguyên mà actor không có trực tiếp. Đây có thể là mục đích hợp lệ của cơ chế. Vì vậy, không thể mặc định rằng mọi thao tác phải đồng thời nằm trong tập quyền trực tiếp thông thường của actor.
+Conversely, an actor may be permitted to impersonate a subject holding resource permissions that the actor lacks directly. That can be a legitimate purpose of the mechanism. Therefore, it cannot be assumed by default that every operation must simultaneously belong to the actor's normal direct permission set.
 
-Điều cần kiểm soát là:
+What must be controlled is:
 
-1. Actor có quyền tạo đúng loại ngữ cảnh impersonation cho đúng subject hay không.
-2. Subject có quyền thực hiện thao tác trên tài nguyên hay không.
-3. Grant và chính sách của phiên có cho phép thao tác đó trong ngữ cảnh hiện tại hay không.
+1. Whether the actor is permitted to create the exact type of impersonation context for the exact subject.
+2. Whether the subject has permission to perform the operation on the resource.
+3. Whether the session's grant and policy permit that operation in the current context.
 
-### 2.3. Các thuật ngữ dễ bị nhầm
+### 2.3. Easily confused terms
 
-| Cơ chế | Điểm phân biệt | Điều cần kiểm chứng |
+| Mechanism | Distinguishing point | What needs verification |
 |---|---|---|
-| Truy cập trực tiếp | Danh tính được xác thực tự thực hiện thao tác | Quyền của chính danh tính đó |
-| Impersonation | Yêu cầu được xử lý dưới ngữ cảnh danh tính khác | Quyền chuyển ngữ cảnh, quyền đích và actor gốc |
-| Delegation | Một bên được giao thực hiện công việc thay bên khác | Phạm vi và chuỗi ủy quyền thực tế |
-| Chia sẻ password hoặc key | Nhiều bên dùng cùng bí mật để xác thực | Khả năng phân biệt từng người thường bị suy giảm |
-| Phiên hỗ trợ chuyên biệt | Ứng dụng cung cấp khả năng hỗ trợ có giới hạn | Backend có thực thi giới hạn độc lập hay không |
+| Direct access | Authenticated identity executes the operation itself | Permissions of that identity itself |
+| Impersonation | Request is processed under another identity's context | Context-switching permission, target permissions, and original actor |
+| Delegation | One party is entrusted to act on behalf of another | Actual scope and delegation chain |
+| Password or key sharing | Multiple parties use the same secret to authenticate | Individual distinguishability is typically degraded |
+| Dedicated support session | Application provides bounded support capabilities | Whether the backend enforces limits independently |
 
-Impersonation và delegation không phải hai thuật ngữ luôn loại trừ nhau. Một số nền tảng dùng impersonation để hiện thực một dạng delegation. Khi thiết kế, cần đọc đúng ngữ nghĩa của cơ chế đang dùng, thay vì suy luận từ tên gọi.
+Impersonation and delegation are not always mutually exclusive terms. Some platforms use impersonation to implement a form of delegation. When designing, read the exact semantics of the mechanism in use rather than inferring from its name.
 
-Việc lưu actor trong một trường log cũng không tự biến một cơ chế chia sẻ password thành impersonation có kiểm soát. Trường đó phải được tạo từ nguồn xác thực đáng tin cậy và gắn với hành động thực sự.
+Storing actor in a log field also does not by itself turn password sharing into controlled impersonation. That field must originate from a trusted authentication source and bind to the actual action.
 
-## 3. Hai cửa kiểm tra quyền
+## 3. Two authorization gates
 
-### 3.1. Cửa thứ nhất: được phép mở ngữ cảnh impersonation
+### 3.1. First gate: allowed to open an impersonation context
 
-Trước khi tạo phiên hoặc credential, hệ thống cần đánh giá các điều kiện phù hợp với loại công việc:
+Before creating a session or credential, the system needs to evaluate conditions fitting the work type:
 
-- Actor đã được xác thực và còn hoạt động.
-- Actor thuộc đúng nhóm được phép yêu cầu loại quyền này.
-- Subject nằm trong phạm vi được phê duyệt.
-- Tenant, môi trường và ứng dụng đích khớp với yêu cầu.
-- Lý do và yêu cầu hỗ trợ hoặc thay đổi có thể kiểm chứng.
-- Phê duyệt hợp lệ nếu loại công việc yêu cầu.
-- Xác thực tăng cường còn đủ mới nếu chính sách yêu cầu.
-- Không vi phạm quy tắc tách nhiệm vụ hoặc danh sách subject bị cấm.
+- Actor is authenticated and active.
+- Actor belongs to the exact group permitted to request this permission type.
+- Subject falls within approved scope.
+- Target tenant, environment, and application match the request.
+- Verifiable justification and support or change request.
+- Valid approval if required by the work type.
+- Enhanced authentication is sufficiently recent if policy requires it.
+- Does not violate separation-of-duties rules or prohibited subject lists.
 
-Với workload, điều kiện xác thực cần dựa trên danh tính workload và bằng chứng phù hợp của nền tảng. Không áp dụng máy móc quy trình MFA của con người cho một tác vụ tự động.
+For workloads, authentication conditions must rely on workload identity and appropriate platform evidence. Do not mechanically apply human MFA workflows to an automated task.
 
-### 3.2. Cửa thứ hai: được phép thực hiện từng thao tác
+### 3.2. Second gate: allowed to execute each operation
 
-Một phiên đã được mở không có nghĩa mọi yêu cầu tiếp theo đều được phép.
+An opened session does not mean every subsequent request is permitted.
 
-Với một thiết kế ứng dụng có giới hạn phiên được thực thi tại backend, có thể diễn đạt điều kiện cho phép như sau:
+For an application design with backend-enforced session limits, the allow condition can be expressed as:
 
 ```text
 ALLOW_OPERATION =
@@ -108,96 +108,96 @@ ALLOW_OPERATION =
     AND NO_APPLICABLE_DENY
 ```
 
-Đây là mô hình thiết kế minh họa, không phải khẳng định mọi sản phẩm impersonation đều tự kiểm tra đủ những điều kiện trên.
+This is an illustrative design model, not a claim that every impersonation product automatically checks all of these conditions.
 
-Ví dụ, subject có thể có quyền sửa hóa đơn, nhưng grant hỗ trợ chỉ cho xem một hóa đơn. Backend phải từ chối yêu cầu sửa trong phiên đó. Việc ẩn nút sửa ở giao diện chưa thực thi được giới hạn này.
+For example, the subject may have permission to edit invoices, yet the support grant only allows viewing one invoice. The backend must deny edit requests in that session. Hiding the edit button in the UI does not enforce this limit.
 
-### 3.3. Giới hạn phải tồn tại tại nơi ra quyết định
+### 3.3. Limits must exist where decisions are made
 
-Một nhãn như `read_only: true` trong cơ sở dữ liệu không có tác dụng nếu resource server chỉ kiểm tra token của subject rồi bỏ qua grant.
+A label such as `read_only: true` in a database has no effect if the resource server only checks the subject's token and ignores the grant.
 
-Nếu cơ chế gốc cấp toàn bộ quyền của subject, có thể cần:
+If the underlying mechanism grants all of the subject's permissions, it may be necessary to:
 
-- Dùng danh tính đích chuyên biệt với quyền hẹp hơn.
-- Cung cấp endpoint hỗ trợ chỉ thực hiện tập thao tác đã định nghĩa.
-- Đặt một lớp thực thi chính sách có khả năng chặn mọi đường truy cập liên quan.
-- Sử dụng cơ chế giới hạn credential nếu nền tảng thực sự hỗ trợ cho tài nguyên cần truy cập.
+- Use a dedicated target identity with narrower permissions.
+- Provide support endpoints that perform only a defined set of operations.
+- Place a policy enforcement layer capable of intercepting all related access paths.
+- Use credential-bounding mechanisms if the platform genuinely supports them for the resources being accessed.
 
-Nếu token đầy đủ được chuyển cho trình duyệt hoặc công cụ của actor và có thể gọi thẳng hệ thống đích, một kiểm tra tại gateway riêng không đủ bảo đảm giới hạn. Cần xét cả đường truy cập bỏ qua gateway.
+If a full token is handed to the actor's browser or tool and can call the target system directly, checks at a separate gateway alone do not guarantee limits. Access paths bypassing the gateway must also be considered.
 
-## 4. Vì sao impersonation tạo đường tới đặc quyền?
+## 4. Why does impersonation create paths to privilege?
 
-### 4.1. Quyền của subject quyết định mức rủi ro
+### 4.1. The subject's permissions determine risk level
 
-Một quyền có tên nghe nhỏ như “được tạo token cho tài khoản triển khai” có thể dẫn tới khả năng thay đổi production nếu tài khoản đó có quyền triển khai.
+A small-sounding permission such as "allowed to generate tokens for the deployment account" can lead to the ability to alter production if that account holds deployment permissions.
 
-Không chỉ kiểm kê những role của actor. Cần lập cả quan hệ actor có thể sử dụng danh tính nào, và danh tính đó có thể làm gì.
+Do not inventory only the actor's roles. Map which identities the actor can use, and what those identities can do.
 
 ```mermaid
 flowchart LR
-    A["Nhân viên hoặc workload A"] -->|"Được impersonate"| B["Danh tính B"]
-    B -->|"Quyền trên tài nguyên"| R["Tài nguyên nhạy cảm"]
-    B -->|"Nếu được phép tiếp tục ủy quyền"| C["Danh tính C"]
-    C -->|"Quyền quản trị"| P["Hệ thống đặc quyền"]
+    A["Employee or workload A"] -->|"Allowed to impersonate"| B["Identity B"]
+    B -->|"Resource permissions"| R["Sensitive resource"]
+    B -->|"If further delegation permitted"| C["Identity C"]
+    C -->|"Admin permissions"| P["Privileged system"]
 ```
 
-Cạnh B sang C chỉ tồn tại khi nền tảng và chính sách cho phép. Không được mặc định mọi cơ chế impersonation đều hỗ trợ chuỗi, cũng không được bỏ qua chuỗi khi cơ chế có hỗ trợ.
+The edge from B to C exists only when the platform and policy allow it. Do not assume every impersonation mechanism supports chaining, nor overlook chaining when the mechanism supports it.
 
-### 4.2. Quyền có thể thay đổi sau khi cấp grant
+### 4.2. Permissions can change after a grant is issued
 
-Giả sử hôm nay subject chỉ có quyền xem báo cáo. Ngày mai subject được thêm quyền quản trị dữ liệu. Một quan hệ impersonation tồn tại lâu dài có thể trở nên nguy hiểm hơn dù quyền của actor không được sửa.
+Suppose today the subject only has report-viewing permission. Tomorrow the subject is added data-administration permissions. A long-lived impersonation relationship can become more dangerous even if the actor's permissions were not edited.
 
-Vì vậy, rà soát cần xem xét cả:
+Therefore, reviews must examine:
 
-- Thay đổi quyền trực tiếp và quyền kế thừa của subject.
-- Thay đổi nhóm hoặc role mà subject tham gia.
-- Thay đổi chính sách ủy quyền tiếp.
-- Khả năng tạo credential mới hoặc thay chính sách truy cập.
-- Những hệ thống mới mà subject có thể truy cập.
+- Direct and inherited permission changes of the subject.
+- Group or role changes that the subject participates in.
+- Further delegation policy changes.
+- Abilities to create new credentials or alter access policies.
+- New systems the subject can access.
 
-JIT làm ngắn thời gian actor được mở phiên, nhưng không tự giới hạn quyền của subject trong khoảng đó. JEA yêu cầu xác định rõ những công việc nào được thực thi.
+JIT shortens the time an actor can open sessions, but does not automatically restrict the subject's permissions during that window. JEA requires explicitly defining which work may be executed.
 
-### 4.3. Đường gián tiếp cũng cần được tính
+### 4.3. Indirect paths must also be counted
 
-Actor có thể không có quyền impersonate trực tiếp nhưng lại có quyền sửa cấu hình broker, triển khai mã chạy bằng danh tính đích hoặc cấp cho mình quyền tạo credential.
+An actor might lack direct impersonation permission yet hold permission to edit broker configuration, deploy code running under the target identity, or grant themselves credential-creation permissions.
 
-Những khả năng đó cần được kiểm kê như đường tiếp cận danh tính đặc quyền. Chỉ rà soát một permission mang tên impersonate sẽ bỏ sót các đường khác.
+Those capabilities must be inventoried as access paths to privileged identities. Reviewing only permissions named impersonate will miss other paths.
 
-Ví dụ, người quản lý pipeline có thể thay mã mà pipeline chạy bằng service account đặc quyền. Quyền sửa pipeline khi đó là một phần của bề mặt quản trị cần kiểm soát, dù không xuất hiện trên màn hình cấp quyền impersonation.
+For example, someone managing a pipeline can change the code the pipeline runs under a privileged service account. Pipeline edit permission is then part of the administrative surface needing control, even if it does not appear on the impersonation grant screen.
 
-## 5. Chọn đúng trường hợp sử dụng
+## 5. Choosing the right use case
 
-### 5.1. Hỗ trợ người dùng
+### 5.1. User support
 
-Công việc hợp lệ có thể là tái hiện lỗi giao diện, kiểm tra trạng thái một đơn hàng hoặc xác minh một thông báo sai.
+Legitimate work may be reproducing a UI bug, checking an order's status, or verifying an erroneous notification.
 
-Cần xác định việc hỗ trợ có thật sự cần ngữ cảnh người dùng hay chỉ cần một màn hình hỗ trợ riêng. Nếu chỉ cần kiểm tra một hóa đơn, endpoint hỗ trợ đọc đúng hóa đơn đó có thể dễ giới hạn hơn việc nhận toàn bộ quyền của người dùng.
+Determine whether support truly needs user context or merely needs a dedicated support screen. If only checking an invoice is needed, a support endpoint reading that exact invoice can be easier to bound than receiving all of the user's permissions.
 
-Khi dùng phiên impersonation, giao diện cần hiển thị rõ actor đang ở chế độ hỗ trợ và subject nào đang được chọn. Việc kết thúc phiên phải đưa ứng dụng trở về ngữ cảnh cá nhân đã được xác thực, không trộn lẫn hai ngữ cảnh.
+When using an impersonation session, the UI should clearly display that the actor is in support mode and which subject is selected. Ending the session must return the application to the authenticated personal context without mixing the two contexts.
 
-### 5.2. Kiểm tra chính sách truy cập
+### 5.2. Testing access policies
 
-Một quản trị viên có thể cần kiểm tra vì sao người dùng bị từ chối một chức năng. Nếu mục tiêu chỉ là đánh giá quyền, công cụ mô phỏng hoặc đánh giá chính sách có thể phù hợp hơn việc thực sự thực hiện thao tác dưới danh tính người đó.
+An administrator may need to test why a user is denied a function. If the goal is only permission evaluation, simulation or policy evaluation tools may be more appropriate than actually executing operations under that person's identity.
 
-Nếu phải gọi API thật, cần phân biệt thao tác đọc trạng thái với thao tác có tác động nghiệp vụ. Một endpoint dùng HTTP GET vẫn có thể tạo tác vụ hoặc lộ dữ liệu nhạy cảm nếu ứng dụng thiết kế như vậy.
+If a real API must be called, distinguish status-reading operations from operations with business impact. An HTTP GET endpoint can still create tasks or expose sensitive data if the application is designed that way.
 
-### 5.3. Workload thực thi bằng service account
+### 5.3. Workloads executing under a service account
 
-Pipeline hoặc dịch vụ có thể nhận credential ngắn hạn cho một service account thay vì lưu key dài hạn.
+Pipelines or services can obtain short-lived credentials for a service account instead of storing long-lived keys.
 
-Thiết kế cần giới hạn workload nào được yêu cầu, service account nào được chọn và môi trường nào được phép. Quyền của danh tính đích vẫn phải phù hợp công việc, thay vì dùng một service account quản trị chung cho mọi pipeline.
+Design must restrict which workloads may request, which service accounts may be selected, and which environments are permitted. Target identity permissions must still fit the job, instead of using one shared administrative service account for all pipelines.
 
-### 5.4. Tình huống khẩn cấp
+### 5.4. Emergency situations
 
-Một sự cố có thể cần quyền cao hơn phiên hỗ trợ thông thường. Khi đó nên có luồng break-glass được định nghĩa riêng với thẩm quyền, thời hạn, cảnh báo và hậu kiểm phù hợp.
+An incident may require higher permissions than a routine support session. In that case, have a separately defined break-glass flow with appropriate authority, expiration, alerts, and post-review.
 
-Không biến quyền hỗ trợ thường ngày thành quyền khẩn cấp mặc định. Mỗi luồng cần thể hiện đúng mục đích và phạm vi mà người phê duyệt đã chấp thuận.
+Do not turn everyday support permissions into default emergency permissions. Each flow must reflect the exact purpose and scope the approver accepted.
 
-## 6. Thiết kế một grant có phạm vi rõ ràng
+## 6. Designing a clearly scoped grant
 
-Một grant tốt gắn actor, subject và công việc thành một hợp đồng có thể thực thi.
+A good grant binds actor, subject, and work into an enforceable contract.
 
-Ví dụ dưới đây là dữ liệu minh họa cho ứng dụng giả định. Đây không phải cấu hình áp dụng trực tiếp cho sản phẩm PAM hoặc IAM nào.
+The example below is illustrative data for a hypothetical application. It is not a configuration directly applicable to any PAM or IAM product.
 
 ```yaml
 grant_reference: GRANT-DEMO-042
@@ -242,83 +242,83 @@ controls:
   audit_required: true
 ```
 
-Các thời điểm và thời lượng chỉ để minh họa cấu trúc. Thời hạn thực tế cần dựa vào công việc, khả năng thực thi thu hồi và mức nhạy cảm.
+Timestamps and durations only illustrate structure. Actual durations must depend on the job, revocation enforcement capability, and sensitivity level.
 
-### 6.1. Allowlist hành động là thành phần chính
+### 6.1. An action allowlist is the primary component
 
-Danh sách loại trừ giúp thể hiện ý định, nhưng không nên là cách duy nhất giới hạn quyền. Nếu một chức năng mới được thêm vào ứng dụng mà không nằm trong danh sách cấm, phiên hỗ trợ không nên tự nhận được chức năng đó.
+Exclusion lists help express intent, but should not be the sole way to restrict permissions. If a new feature is added to the application without appearing on the deny list, support sessions should not automatically inherit that feature.
 
-Trong ví dụ, chỉ `invoice.view` trên đúng tài nguyên được phép. Các thao tác khác bị từ chối theo mặc định.
+In the example, only `invoice.view` on the exact resource is permitted. Other operations are denied by default.
 
-Phạm vi “xem” cũng cần làm rõ: xem trường dữ liệu nào, có được tải file đính kèm không, có được xuất hàng loạt không. Đọc dữ liệu vẫn có thể tạo tác động bảo mật lớn.
+"View" scope also needs clarification: which data fields may be viewed, whether attachments may be downloaded, and whether bulk export is allowed. Reading data can still create major security impact.
 
-### 6.2. Approval phải ràng buộc đúng yêu cầu
+### 6.2. Approvals must bind to the exact request
 
-Một phê duyệt xem hóa đơn trong tenant A không được tái sử dụng để thay thông tin thanh toán trong tenant B.
+An approval to view an invoice in tenant A must not be reused to alter payment details in tenant B.
 
-Khi actor đổi subject, tài nguyên, loại hành động hoặc thời hạn vượt phạm vi đã duyệt, hệ thống cần đánh giá lại và có thể yêu cầu phê duyệt mới.
+When the actor changes the subject, resource, action type, or duration beyond the approved scope, the system must re-evaluate and may require new approval.
 
-Mã ticket chỉ là tham chiếu tới quy trình. Một chuỗi ký tự trông giống mã ticket không chứng minh ticket tồn tại, actor được phân công hoặc nội dung đã được phê duyệt.
+A ticket ID is only a reference to a workflow. A string resembling a ticket ID does not prove the ticket exists, the actor was assigned, or the content was approved.
 
-### 6.3. Phân biệt các đồng hồ hết hạn
+### 6.3. Distinguish expiration clocks
 
-Grant, token, phiên trình duyệt và tác vụ nền có thể có vòng đời khác nhau.
+Grants, tokens, browser sessions, and background tasks can have different lifecycles.
 
-Ví dụ, grant hết hạn lúc 08:15 nhưng một credential vẫn được hệ thống đích chấp nhận đến 09:00. Nếu đích không kiểm tra grant và token không bị vô hiệu hóa theo cơ chế hỗ trợ, quyền sử dụng có thể kéo dài hơn cửa sổ đã phê duyệt.
+For example, a grant expires at 08:15 while a credential is still accepted by the target system until 09:00. If the target does not check the grant and the token is not invalidated via supported mechanisms, usable permissions can extend beyond the approved window.
 
-Thiết kế phải chọn và kiểm chứng cơ chế thực thi thời hạn, thay vì chỉ hiển thị đồng hồ đếm ngược trên giao diện.
+Design must choose and verify expiration enforcement mechanisms, rather than merely showing a countdown timer in the UI.
 
-## 7. Luồng xử lý đề xuất cho ứng dụng
+## 7. Recommended processing flow for applications
 
 ```mermaid
 sequenceDiagram
     participant A as Actor
-    participant B as Broker hỗ trợ
-    participant P as Nguồn chính sách và phê duyệt
-    participant R as Backend tài nguyên
-    participant L as Hệ thống audit
-    A->>B: Yêu cầu subject và công việc cụ thể
-    B->>P: Xác minh quyền, phạm vi và phê duyệt
-    P-->>B: Quyết định cùng phạm vi được cấp
-    B->>L: Ghi sự kiện cấp grant
-    B-->>A: Ngữ cảnh thực thi có giới hạn
-    A->>R: Yêu cầu thao tác trong ngữ cảnh đó
-    R->>P: Kiểm tra grant và điều kiện còn hiệu lực
-    P-->>R: Kết quả chính sách
-    R->>R: Kiểm tra quyền subject và tài nguyên
-    R->>L: Ghi quyết định và tham chiếu yêu cầu
-    R-->>A: Kết quả được phép hoặc từ chối
+    participant B as Support broker
+    participant P as Policy and approval source
+    participant R as Resource backend
+    participant L as Audit system
+    A->>B: Request specific subject and task
+    B->>P: Verify permission, scope, and approval
+    P-->>B: Decision with granted scope
+    B->>L: Record grant issuance event
+    B-->>A: Bounded execution context
+    A->>R: Request operation in that context
+    R->>P: Check grant and active conditions
+    P-->>R: Policy result
+    R->>R: Check subject and resource permissions
+    R->>L: Record decision and request reference
+    R-->>A: Allowed or denied result
 ```
 
-Đây là mô hình tham khảo. Các hệ thống có thể dùng policy engine nhúng, cache hoặc thành phần cấp token khác nhau. Nếu dùng cache, thời gian cache và cơ chế vô hiệu hóa phải tương thích với yêu cầu kết thúc quyền.
+This is a reference model. Systems may use embedded policy engines, caches, or different token-issuing components. If using caching, cache duration and invalidation mechanisms must be compatible with permission termination requirements.
 
-### 7.1. Tạo phiên bằng danh tính đã xác thực
+### 7.1. Create sessions using verified identity
 
-Actor phải lấy từ ngữ cảnh xác thực đáng tin cậy ở server. Không lấy actor từ một tham số như `requestedBy` do client tự gửi.
+The actor must come from trusted server authentication context. Do not take the actor from a client-supplied parameter like `requestedBy`.
 
-Subject do client yêu cầu chỉ là đầu vào cần kiểm tra. Server cần xác định subject tồn tại, tenant phù hợp và actor có quyền yêu cầu đúng subject đó.
+The client-requested subject is only an input needing verification. The server must confirm the subject exists, the tenant matches, and the actor is permitted to request that exact subject.
 
-Với các thao tác mở phiên hỗ trợ trên web, cần áp dụng bảo vệ phù hợp cho endpoint thay đổi trạng thái, bao gồm bảo vệ chống giả mạo yêu cầu theo cơ chế xác thực đang dùng.
+For web-based support session creation operations, apply appropriate protections for state-changing endpoints, including anti-CSRF protection matching the authentication mechanism in use.
 
-### 7.2. Không chuyển nguyên quyền quản trị của broker
+### 7.2. Do not pass the broker's full administrative permissions through
 
-Broker có thể có khả năng kỹ thuật rộng để phục vụ nhiều yêu cầu, nhưng từng phiên chỉ được nhận đúng phạm vi đã duyệt.
+The broker may have broad technical capabilities to serve many requests, yet each session must receive only the approved scope.
 
-Nếu broker dùng quyền của mình để thực hiện một yêu cầu mà không kiểm tra actor được phép tác động tới subject và tài nguyên nào, broker có thể trở thành một confused deputy: thành phần có quyền bị dẫn dắt làm việc vượt thẩm quyền của người yêu cầu.
+If the broker uses its own permissions to execute a request without checking which subjects and resources the actor may affect, the broker can become a confused deputy: a privileged component tricked into acting beyond the requester's authority.
 
-Mỗi yêu cầu phải ràng buộc actor, subject, tenant, công việc và tài nguyên. Việc actor có quyền gọi broker không đủ để cho phép mọi thao tác broker có thể làm.
+Each request must bind actor, subject, tenant, task, and resource. The actor's permission to call the broker is insufficient to permit every operation the broker can do.
 
-### 7.3. Mỗi yêu cầu cần một ngữ cảnh đáng tin cậy
+### 7.3. Every request needs a trusted context
 
-Ngữ cảnh thực thi có thể được giữ ở server hoặc truyền bằng cơ chế được bảo vệ về tính toàn vẹn. Cách triển khai phải xác thực nguồn cấp, đối tượng nhận và những ràng buộc cần thiết.
+Execution context can be held server-side or transmitted via an integrity-protected mechanism. Implementation must validate issuer, audience, and required constraints.
 
-Một token có chữ ký chỉ chứng minh nội dung đã được bên phát hành ký và chưa bị sửa theo cơ chế xác minh. Nó không tự chứng minh grant chưa bị thu hồi hoặc người đang cầm token chính là actor ban đầu.
+A signed token only proves content was signed by the issuer and unmodified per verification mechanisms. It does not by itself prove the grant was not revoked or that the bearer holding the token is the original actor.
 
-Nếu thiết kế cần ràng buộc token với client hoặc phiên cụ thể, phải có cơ chế chứng minh và kiểm tra tương ứng. Một trường `actor_id` trong bearer token không tự ngăn người khác sử dụng token bị lấy cắp.
+If the design requires binding tokens to a specific client or session, corresponding proof and verification mechanisms must exist. An `actor_id` field inside a bearer token does not by itself prevent another party from using a stolen token.
 
-## 8. Pseudocode kiểm tra ở backend
+## 8. Backend verification pseudocode
 
-Đoạn sau mô tả thiết kế ứng dụng, không phải API của thư viện cụ thể. Các hàm mang tên kiểm tra chỉ đại diện cho những kiểm soát cần được hiện thực và kiểm chứng.
+The snippet below describes application design, not the API of a specific library. Functions named as checks only represent controls that must be implemented and verified.
 
 ```text
 function executeSupportOperation(request, authenticatedContext):
@@ -370,85 +370,85 @@ function executeSupportOperation(request, authenticatedContext):
     return filterResponseForSupportScope(result, grant)
 ```
 
-### 8.1. Những điều pseudocode muốn làm rõ
+### 8.1. What the pseudocode aims to clarify
 
-Thứ nhất, resource được tìm trong ranh giới tenant đã xác định. Chỉ kiểm tra một ID tài nguyên toàn cục mà không kiểm tra tenant có thể tạo lỗ hổng truy cập chéo khách hàng.
+First, resources are looked up within the established tenant boundary. Checking only a global resource ID without checking the tenant can create cross-customer access vulnerabilities.
 
-Thứ hai, quyền hiện tại của subject và phạm vi grant được đánh giá riêng. Grant cho phép xem không làm subject có quyền xem một tài nguyên mà subject vốn không được phép truy cập.
+Second, current subject permissions and grant scope are evaluated separately. A grant allowing viewing does not give the subject permission to view a resource the subject was never allowed to access.
 
-Thứ ba, kết quả trả về vẫn phải chịu kiểm soát dữ liệu. Cho phép gọi endpoint không nhất thiết cho phép trả mọi trường, liên kết tải xuống hoặc dữ liệu nhúng.
+Third, returned results remain subject to data controls. Allowing an endpoint call does not necessarily permit returning all fields, download links, or embedded data.
 
-Thứ tư, nhánh từ chối cũng cần có audit phù hợp, mặc dù được lược khỏi pseudocode để dễ đọc.
+Fourth, denial branches also need appropriate auditing, though omitted from the pseudocode for readability.
 
-### 8.2. Audit và thao tác nghiệp vụ không tự nguyên tử
+### 8.2. Audit and business operations are not automatically atomic
 
-Việc ghi quyết định trước thao tác chưa chứng minh thao tác thành công. Việc ghi kết quả sau thao tác có thể gặp lỗi sau khi nghiệp vụ đã hoàn tất.
+Recording a decision before an operation does not prove the operation succeeded. Recording an outcome after an operation can fail after business execution completed.
 
-Thiết kế cần phân biệt trạng thái “đã cho phép”, “đã bắt đầu”, “đã hoàn tất”, “thất bại” và “chưa xác định kết quả”. Có thể cần cơ chế ghi nhận bền vững, outbox hoặc đối soát tùy kiến trúc.
+Design must distinguish "allowed," "started," "completed," "failed," and "outcome unknown." Durable recording, an outbox, or reconciliation mechanisms may be required depending on architecture.
 
-Với loại quyền yêu cầu audit bắt buộc, chính sách phải xác định cách xử lý khi đường ghi audit không đáp ứng yêu cầu. Không mặc định cho phép tiếp tục rồi ghi thành công dù chưa lưu được bằng chứng.
+For permission types requiring mandatory auditing, policy must define how to handle cases where the audit write path fails to meet requirements. Do not default to allowing continuation and recording success despite failing to persist evidence.
 
-### 8.3. Quyết định không được tái sử dụng vô hạn
+### 8.3. Decisions must not be reused indefinitely
 
-Một kiểm tra thành công ở đầu phiên không thay thế mọi kiểm tra sau đó. Subject có thể bị vô hiệu hóa, tài nguyên có thể đổi trạng thái hoặc grant có thể được thu hồi.
+A successful check at session start does not replace all subsequent checks. The subject may be disabled, resources may change state, or the grant may be revoked.
 
-Với thao tác có tác động lớn, cần cân nhắc thời điểm đánh giá gần lúc thực thi và cơ chế giao dịch phù hợp để giảm khoảng trống giữa kiểm tra và sử dụng. Không thể giải quyết mọi thay đổi đồng thời chỉ bằng một lần kiểm tra khi đăng nhập.
+For high-impact operations, consider evaluation timing close to execution and appropriate transactional mechanisms to reduce the time-of-check to time-of-use gap. Concurrent changes cannot all be solved with a single check at login.
 
-## 9. Giữ ranh giới danh tính qua các tầng ứng dụng
+## 9. Preserving identity boundaries across application tiers
 
-### 9.1. Không tin header từ client chỉ vì tên header hợp lý
+### 9.1. Do not trust client headers merely because header names look reasonable
 
-Một client có thể tự gửi các header như `X-Actor`, `X-User` hoặc `X-Tenant`. Các giá trị đó không trở thành danh tính đáng tin chỉ vì gateway hoặc backend có đọc chúng.
+A client can send headers such as `X-Actor`, `X-User`, or `X-Tenant`. Those values do not become trusted identities merely because a gateway or backend reads them.
 
-Nếu kiến trúc dùng trusted proxy để chuyển danh tính:
+If the architecture uses a trusted proxy to forward identity:
 
-- Proxy phải xác thực client theo cơ chế đã định nghĩa.
-- Header nhạy cảm từ nguồn không tin cậy phải bị loại bỏ hoặc được xử lý theo chính sách rõ ràng.
-- Backend phải xác thực đúng proxy được phép cung cấp ngữ cảnh đó.
-- Các đường gọi trực tiếp vào backend phải được xét tới.
-- Ngữ cảnh actor và subject phải có nguồn gốc và tính toàn vẹn có thể kiểm chứng.
+- The proxy must authenticate clients per defined mechanisms.
+- Sensitive headers from untrusted sources must be stripped or handled per explicit policy.
+- The backend must authenticate the exact proxy allowed to supply that context.
+- Direct call paths to the backend must be accounted for.
+- Actor and subject contexts must have verifiable origin and integrity.
 
-Các yêu cầu trên là nguyên tắc thiết kế. Cấu hình cụ thể phụ thuộc nền tảng và cách triển khai.
+The above requirements are design principles. Specific configurations depend on the platform and deployment.
 
-### 9.2. Không làm rò ngữ cảnh giữa các yêu cầu
+### 9.2. Do not leak context across requests
 
-Ứng dụng phục vụ nhiều người dùng có thể tái sử dụng thread, connection hoặc đối tượng trong pool. Nếu ngữ cảnh impersonation được giữ ở biến toàn cục hoặc không được dọn đúng, một yêu cầu sau có thể chạy nhầm dưới subject trước.
+Multi-user applications may reuse threads, connections, or pooled objects. If impersonation context is held in global variables or improperly cleaned up, a later request may erroneously run under the previous subject.
 
-Cần truyền ngữ cảnh theo phạm vi yêu cầu hoặc cơ chế context của framework, và quản lý vòng đời phù hợp cả với xử lý bất đồng bộ.
+Pass context per request scope or framework context mechanisms, and manage lifecycles properly for asynchronous processing as well.
 
-Đối với kết nối cơ sở dữ liệu có hỗ trợ thay ngữ cảnh phiên, cần kiểm chứng việc khôi phục trước khi trả kết nối vào pool. Không suy luận rằng xóa một biến trong ứng dụng đã tự khôi phục mọi trạng thái ở hệ thống đích.
+For database connections supporting session-context switching, verify restoration before returning connections to the pool. Do not infer that clearing a variable in the application automatically restores all state on the target system.
 
-### 9.3. Tác vụ bất đồng bộ cần hợp đồng riêng
+### 9.3. Asynchronous tasks need a separate contract
 
-Một yêu cầu trong phiên hỗ trợ có thể tạo job tiếp tục chạy sau khi người dùng đóng trình duyệt.
+A request inside a support session may create a job that continues running after the user closes the browser.
 
-Cần quyết định trước:
+Decide in advance:
 
-- Grant có cho phép tạo job đó không.
-- Job thực thi dưới danh tính nào.
-- Job có phải kiểm tra lại grant khi bắt đầu hoặc trong quá trình chạy không.
-- Hết hạn phiên có hủy job, chặn hành động mới hay không tác động tới job đã được chấp thuận.
-- Bằng chứng có giữ actor và subject gốc khi đi qua hàng đợi không.
+- Whether the grant allows creating that job.
+- Under which identity the job executes.
+- Whether the job must re-check the grant when starting or mid-run.
+- Whether session expiration cancels the job, blocks new actions, or does not affect already-accepted jobs.
+- Whether evidence preserves the original actor and subject when passing through queues.
 
-Không chuyển ngầm một grant xem dữ liệu ngắn hạn thành quyền chạy tác vụ xuất dữ liệu dài hạn.
+Do not implicitly convert a short-lived data-view grant into permission to run a long-lived data-export job.
 
-## 10. Audit: truy được cả actor và subject
+## 10. Auditing: tracing both actor and subject
 
-Một sự kiện chỉ ghi “Minh đã xem hóa đơn” là thiếu nếu người thực sự thao tác là Lan trong phiên hỗ trợ.
+An event stating only "Minh viewed invoice" is incomplete if the actual operator was Lan in a support session.
 
-Tối thiểu nên xác định các trường phù hợp với hệ thống:
+At minimum, determine fields appropriate for the system:
 
-| Nhóm | Thông tin cần giữ |
+| Group | Information to retain |
 |---|---|
-| Danh tính | Actor, subject, loại danh tính, miền hoặc tenant |
-| Quyền | Grant, quyết định phê duyệt, phiên bản chính sách nếu có |
-| Hành động | Loại thao tác, tài nguyên, môi trường |
-| Thời gian | Thời điểm sự kiện, thời điểm tiếp nhận |
-| Kết quả | Cho phép hoặc từ chối, kết quả nghiệp vụ, lý do |
-| Liên kết | Session, request, job và nguồn log liên quan |
-| Chất lượng | Trường bị thiếu và độ tin cậy của việc quy nguồn |
+| Identity | Actor, subject, identity type, domain or tenant |
+| Permission | Grant, approval decision, policy version if any |
+| Action | Operation type, resource, environment |
+| Time | Event timestamp, intake timestamp |
+| Outcome | Allow or deny, business outcome, reason |
+| Linkage | Session, request, job, and related log sources |
+| Quality | Missing fields and attribution confidence |
 
-Ví dụ sự kiện giả định:
+Hypothetical event example:
 
 ```yaml
 event_type: support-operation
@@ -471,213 +471,213 @@ request_reference: REQUEST-DEMO-773
 approval_reference: APPROVAL-DEMO-089
 ```
 
-Không đưa access token, password, session cookie hoặc toàn bộ nội dung hóa đơn vào sự kiện này.
+Do not put access tokens, passwords, session cookies, or full invoice contents into this event.
 
-### 10.1. Liên kết phê duyệt, cấp quyền và sử dụng
+### 10.1. Linking approval, grant issuance, and usage
 
-Cần có thể đi từ sự kiện sử dụng về grant và phê duyệt, đồng thời từ grant tìm được những thao tác đã thực hiện.
+It must be possible to trace from usage events back to grants and approvals, and from grants to find executed operations.
 
-Một bản ghi “token đã được cấp” không chứng minh token đã được sử dụng. Một bản ghi thao tác tại đích cũng không luôn tự chứa đầy đủ actor gốc. Cần hiểu trường nào do từng nguồn cung cấp và cách nối chúng.
+A "token issued" record does not prove the token was used. An operation record at the target also does not always self-contain the full original actor. Understand which fields each source provides and how to join them.
 
-Nếu một nền tảng không ghi được actor ở đích, không tự điền actor từ suy đoán rồi coi đó là sự thật. Có thể giữ tham chiếu liên kết, giới hạn độ tin cậy và bổ sung bằng chứng từ broker.
+If a platform cannot record the actor at the target, do not fill in the actor by guessing and treat it as fact. Keep linkage references, state confidence limits, and supplement evidence from the broker.
 
-### 10.2. Bảo vệ hệ thống audit
+### 10.2. Protecting the audit system
 
-Người sử dụng quyền impersonation không nên đồng thời tự xóa bằng chứng hoạt động của mình.
+Users exercising impersonation permissions should not simultaneously be able to delete evidence of their own activities.
 
-Cần quản lý quyền đọc, quyền thay cấu hình, thời gian lưu giữ và khả năng bảo vệ tính toàn vẹn theo yêu cầu tổ chức. Nhật ký có thể chứa dữ liệu nhạy cảm nên quyền đọc cũng cần được giới hạn.
+Manage read permissions, configuration-change permissions, retention periods, and integrity protection capabilities per organizational requirements. Logs can contain sensitive data, so read permissions must also be restricted.
 
-Session recording có thể bổ sung ngữ cảnh cho một số phiên tương tác, nhưng không thay thế audit ở API hoặc tài nguyên đích. Một hành động nền hoặc lời gọi API trực tiếp có thể không xuất hiện trong bản ghi màn hình.
+Session recording can supplement context for some interactive sessions, but does not replace auditing at the API or target resource. A background action or direct API call may not appear in screen recordings.
 
-## 11. Hết hạn và thu hồi: phải kiểm tra hiệu lực thực tế
+## 11. Expiration and revocation: verify actual effectiveness
 
-### 11.1. Thu hồi quyền cấp mới khác với chặn quyền đang dùng
+### 11.1. Revoking new issuance vs. blocking active permissions
 
-Khi xóa quyền impersonation của actor, hệ thống có thể chỉ ngăn actor xin credential mới. Credential đã cấp hoặc phiên đã mở có thể còn hiệu lực tùy cơ chế.
+When removing an actor's impersonation permission, the system may only stop the actor from requesting new credentials. Already-issued credentials or opened sessions may remain valid depending on mechanisms.
 
-Cần phân biệt:
+Distinguish:
 
-1. Quyền yêu cầu grant mới.
-2. Grant đã tồn tại.
-3. Token hoặc credential đã cấp.
-4. Phiên ở ứng dụng hoặc hệ thống đích.
-5. Tác vụ nền đã được tạo.
-6. Quyền hoặc credential khác đã được tạo trong thời gian có quyền.
+1. Permission to request new grants.
+2. Existing grants.
+3. Issued tokens or credentials.
+4. Sessions at the application or target system.
+5. Created background tasks.
+6. Other permissions or credentials created while privileged.
 
-Không khẳng định một thao tác logout, xóa role hoặc rotate bí mật sẽ tự xử lý cả sáu lớp.
+Do not claim a single logout, role deletion, or secret rotation automatically handles all six layers.
 
-### 11.2. Kết thúc phiên có kiểm soát
+### 11.2. Controlled session termination
 
-Một quy trình kết thúc có thể cần:
+A termination workflow may need to:
 
-- Chặn tạo grant hoặc token mới.
-- Đánh dấu grant không còn hoạt động.
-- Làm resource server nhận biết thay đổi theo cơ chế hỗ trợ.
-- Vô hiệu hóa phiên hoặc credential có thể thu hồi.
-- Xử lý tác vụ nền theo hợp đồng đã định nghĩa.
-- Xác minh các thử truy cập tiếp theo bị từ chối ở đúng nơi.
-- Ghi sự kiện kết thúc và kết quả thực thi.
+- Block creation of new grants or tokens.
+- Mark grants inactive.
+- Make resource servers aware of changes per supported mechanisms.
+- Invalidate revocable sessions or credentials.
+- Handle background tasks per defined contracts.
+- Verify subsequent access attempts are denied in the right places.
+- Record termination events and execution outcomes.
 
-Nếu một loại bearer token chỉ hết hiệu lực theo thời gian và không có kiểm tra trạng thái bổ sung, thiết kế phải tính đến cửa sổ đó. Thời hạn ngắn giúp giảm cửa sổ sử dụng nhưng không có nghĩa token đã bị thu hồi ngay.
+If a bearer token type expires only by time with no additional state checks, design must account for that window. Short lifetimes reduce the usage window, but do not mean the token was revoked immediately.
 
-### 11.3. Rà soát thay đổi do phiên đã tạo
+### 11.3. Reviewing changes created by the session
 
-Kết thúc phiên không hoàn tác dữ liệu hoặc quyền đã bị thay đổi trước đó.
+Ending a session does not undo data or permissions altered earlier.
 
-Nếu phiên có thể thêm credential, tạo thành viên hoặc sửa chính sách, cần điều tra các thay đổi đó khi xử lý sự cố. Một subject có quyền quá rộng có thể tạo đường truy cập tồn tại lâu hơn phiên impersonation ban đầu.
+If the session could add credentials, create memberships, or edit policies, investigate those changes during incident response. An overly broad subject can create access paths outliving the initial impersonation session.
 
-## 12. Tình huống xuyên suốt: hỗ trợ hóa đơn
+## 12. End-to-end scenario: invoice support
 
-Ứng dụng Billing Portal có hai tenant A và B. Người dùng Minh thuộc tenant A và có quyền xem hóa đơn, đổi phương thức thanh toán. Nhân viên Lan cần xử lý ticket về lỗi hiển thị hóa đơn 105 của Minh.
+The Billing Portal application has two tenants, A and B. User Minh belongs to tenant A and has permission to view invoices and change payment methods. Agent Lan needs to handle a ticket about an error displaying Minh's invoice 105.
 
-### 12.1. Thiết kế ban đầu
+### 12.1. Initial design
 
-Nút “Login as user” tạo một phiên có toàn bộ quyền của Minh. Giao diện hỗ trợ ẩn nút đổi thanh toán, nhưng backend chỉ nhìn thấy danh tính Minh.
+A "Login as user" button creates a session holding all of Minh's permissions. The support UI hides the payment-change button, but the backend sees only Minh's identity.
 
-Hệ quả:
+Consequences:
 
-- Lan có thể gọi trực tiếp API đổi thanh toán nếu biết endpoint.
-- Log nghiệp vụ chỉ ghi Minh, khó truy được Lan.
-- Nếu client thay user ID, hệ thống có thể chọn nhầm subject.
-- Đóng cửa sổ hỗ trợ không chắc chấm dứt credential đã cấp.
+- Lan can call the payment-change API directly if knowing the endpoint.
+- Business logs record only Minh, making it hard to trace Lan.
+- If the client changes the user ID, the system might select the wrong subject.
+- Closing the support window does not necessarily terminate issued credentials.
 
-Vấn đề nằm ở cách thực thi quyền, không chỉ ở cách bố trí nút trên màn hình.
+The problem lies in how permissions are enforced, not just button placement on screen.
 
-### 12.2. Thiết kế có giới hạn được thực thi
+### 12.2. Enforced bounded design
 
-Hệ thống cấp grant ràng buộc Lan, Minh, tenant A, ticket cụ thể và thao tác xem hóa đơn 105.
+The system issues a grant binding Lan, Minh, tenant A, the specific ticket, and the operation to view invoice 105.
 
-Backend kiểm tra grant ở từng lời gọi hỗ trợ, kiểm tra quyền hiện tại của Minh và trả về dữ liệu theo phạm vi hỗ trợ. Thao tác đổi thanh toán hoặc xem tài nguyên thuộc tenant B bị từ chối.
+The backend checks the grant on each support call, checks Minh's current permissions, and returns data within support scope. Operations to change payment or view resources belonging to tenant B are denied.
 
-Nhật ký giữ actor Lan và subject Minh, đồng thời gắn cùng grant và request để tra cứu.
+Logs retain actor Lan and subject Minh, alongside grant and request links for lookup.
 
-Nếu nền tảng hiện có không thể thực thi giới hạn khi cấp token của Minh, nhóm phải chọn một đường hỗ trợ chuyên biệt hoặc danh tính đích có quyền thích hợp. Không cấp token đầy đủ rồi mô tả phiên đó là chỉ đọc.
+If the current platform cannot enforce limits when issuing Minh's token, the team must choose a dedicated support path or a target identity with appropriate permissions. Do not issue a full token and then describe that session as read-only.
 
-### 12.3. Kết quả mong đợi
+### 12.3. Expected outcomes
 
-| Yêu cầu | Kết quả | Lý do |
+| Request | Result | Reason |
 |---|---|---|
-| Lan xem hóa đơn 105 trong tenant A khi grant còn hạn | Cho phép nếu quyền subject cũng hợp lệ | Đúng subject, tài nguyên và hành động |
-| Lan đổi thanh toán của Minh | Từ chối | Ngoài phạm vi grant |
-| Lan xem hóa đơn 106 dù Minh có quyền xem | Từ chối trong grant hiện tại | Tài nguyên chưa được cấp |
-| Lan thay subject bằng người dùng tenant B | Từ chối | Sai subject và tenant |
-| Người khác dùng ngữ cảnh không thỏa cơ chế xác thực hoặc ràng buộc phiên | Từ chối | Không xác minh được ngữ cảnh thực thi |
-| Lan tiếp tục gọi sau khi grant bị thu hồi | Từ chối theo cơ chế kiểm tra grant của thiết kế này | Grant không còn hoạt động |
-| Subject Minh mất quyền xem hóa đơn | Từ chối | Grant không tự cấp lại quyền cho subject |
+| Lan views invoice 105 in tenant A while grant is valid | Allow if subject permission is also valid | Exact subject, resource, and action |
+| Lan changes Minh's payment | Deny | Outside grant scope |
+| Lan views invoice 106 though Minh can view it | Deny in current grant | Resource not granted |
+| Lan swaps subject for a tenant B user | Deny | Wrong subject and tenant |
+| Another person uses context failing auth or session binding | Deny | Execution context cannot be verified |
+| Lan continues calling after grant revocation | Deny per this design's grant-check mechanism | Grant no longer active |
+| Subject Minh loses permission to view invoice | Deny | Grant does not re-grant permission to subject |
 
-Ví dụ giả định backend kiểm tra trạng thái grant trực tiếp. Nếu triển khai dùng cache, cần đo và công bố độ trễ thu hồi thực tế thay vì hứa hiệu lực tức thời.
+The example assumes the backend checks grant status directly. If deployment uses caching, measure and publish actual revocation latency rather than promising immediate effect.
 
-## 13. Giám sát quyền impersonation trong vận hành
+## 13. Monitoring impersonation permissions in operations
 
-### 13.1. Kiểm kê quan hệ thay vì chỉ đếm role
+### 13.1. Inventory relationships rather than just counting roles
 
-Danh mục quản trị nên trả lời được:
+An administrative catalog should answer:
 
-- Actor hoặc nhóm nào được yêu cầu impersonation.
-- Có thể chọn những subject nào.
-- Subject có quyền thực tế tới đâu.
-- Quan hệ có giới hạn môi trường, tenant hoặc tài nguyên không.
-- Có chuỗi ủy quyền hoặc đường thay đổi chính sách nào liên quan không.
-- Chủ sở hữu nghiệp vụ và kỹ thuật là ai.
-- Ngày hết hạn hoặc kỳ rà soát gần nhất.
-- Cơ chế nào thực thi phạm vi và kết thúc quyền.
+- Which actors or groups may request impersonation.
+- Which subjects may be selected.
+- How far the subject's effective permissions reach.
+- Whether the relationship has environment, tenant, or resource limits.
+- Whether delegation chains or policy-change paths are involved.
+- Who the business and technical owners are.
+- Expiration date or most recent review cycle.
+- Which mechanism enforces scope and permission termination.
 
-Một quan hệ wildcard tới nhiều subject thường cần được đánh giá kỹ hơn một quan hệ tới một danh tính có nhiệm vụ rõ ràng.
+A wildcard relationship to many subjects usually requires closer evaluation than a relationship to a single identity with clear duties.
 
-### 13.2. Tín hiệu cần điều tra
+### 13.2. Signals to investigate
 
-Có thể xây dựng phát hiện cho:
+Detections can be built for:
 
-- Mở phiên đối với subject đặc quyền ngoài phạm vi công việc thông thường.
-- Một actor chọn nhiều subject hoặc tenant trong thời gian ngắn.
-- Sử dụng mà không tìm thấy grant hoặc phê duyệt liên quan.
-- Thao tác bị từ chối lặp lại ngoài phạm vi grant.
-- Tạo credential, đổi quyền hoặc bật khả năng ủy quyền tiếp trong phiên.
-- Hoạt động sau thu hồi theo thời điểm sự kiện thực tế.
-- Thay đổi cấu hình audit hoặc broker bởi bên đang sử dụng quyền.
-- Chuỗi ủy quyền mới xuất hiện ngoài mô hình đã phê duyệt.
+- Opening sessions against privileged subjects outside normal work scope.
+- One actor selecting many subjects or tenants in a short period.
+- Usage with no matching grant or approval found.
+- Repeated denied operations outside grant scope.
+- Creating credentials, changing permissions, or enabling further delegation inside a session.
+- Post-revocation activity by actual event timestamps.
+- Audit or broker configuration changes by parties using the permission.
+- New delegation chains appearing outside the approved model.
 
-Đây là tín hiệu cần đối chiếu ngữ cảnh. Một đợt hỗ trợ sự cố lớn có thể giải thích số phiên tăng, nhưng không tự giải thích việc tạo credential quản trị mới.
+These are signals needing contextual correlation. A major incident support surge may explain increased session counts, but does not by itself explain creating new administrative credentials.
 
-### 13.3. Chỉ số hữu ích
+### 13.3. Useful metrics
 
-Có thể theo dõi tỷ lệ quan hệ có owner, tỷ lệ phiên liên kết được actor và subject, tỷ lệ phiên có phê duyệt đúng phạm vi và độ trễ thu hồi đo tại đích.
+Track the percentage of relationships with owners, percentage of sessions linking actor and subject, percentage of sessions with properly scoped approvals, and revocation latency measured at the target.
 
-Các chỉ số về mất log, thiếu actor hoặc phiên không có kết quả đóng cũng quan trọng. Ít cảnh báo không chứng minh quyền đã được kiểm soát nếu nguồn dữ liệu đang thiếu.
+Metrics on lost logs, missing actors, or sessions without closure outcomes are also important. Few alerts do not prove permissions are controlled if data sources are missing.
 
-## 14. Kiểm chứng thiết kế trước khi đưa vào sử dụng
+## 14. Verifying design before production use
 
-Các kiểm chứng sau dùng danh tính và dữ liệu thử nghiệm được phép. Mục tiêu là xác nhận backend thực thi đúng hợp đồng, không chỉ kiểm tra giao diện.
+The following verifications use permitted test identities and data. The goal is to confirm the backend enforces the exact contract, not merely check the UI.
 
-| Nhóm kiểm chứng | Thử nghiệm | Bằng chứng mong đợi |
+| Verification group | Test | Expected evidence |
 |---|---|---|
-| Quyền mở phiên | Actor không có quyền yêu cầu impersonation | Không tạo grant hoặc credential có thể sử dụng |
-| Phạm vi subject | Thay subject ngoài danh sách được phép | Bị từ chối trước khi chuyển ngữ cảnh |
-| Ranh giới tenant | Thay tenant hoặc tài nguyên sang tenant khác | Backend từ chối và log đúng actor |
-| Phạm vi hành động | Gọi API ghi trực tiếp trong grant chỉ xem | Bị từ chối dù giao diện đã ẩn chức năng |
-| Phạm vi dữ liệu | Yêu cầu trường, file hoặc tài nguyên ngoài grant | Không trả dữ liệu vượt phạm vi |
-| Hết hạn | Gọi trước, tại và sau mốc hết hạn theo chính sách | Kết quả khớp ranh giới thời gian đã định nghĩa |
-| Thu hồi | Thu hồi khi token hoặc phiên còn tồn tại | Đo được thời điểm truy cập thực sự bị chặn |
-| Thay đổi quyền | Gỡ quyền của subject trong khi grant còn hạn | Quyền mới được phản ánh theo thiết kế |
-| Audit | Thực hiện cả yêu cầu cho phép và từ chối | Liên kết được actor, subject, grant và kết quả |
-| Tác vụ nền | Tạo job rồi đóng phiên hoặc thu hồi grant | Job tuân theo hợp đồng vòng đời đã công bố |
-| Cách ly ngữ cảnh | Xen kẽ yêu cầu của nhiều actor và subject | Không rò ngữ cảnh qua thread hoặc connection pool |
-| Gián đoạn kiểm soát | Mô phỏng lỗi nguồn grant hoặc audit | Hành vi lỗi phù hợp chính sách, không âm thầm bỏ kiểm tra |
+| Session opening permission | Actor lacking permission requests impersonation | No usable grant or credential created |
+| Subject scope | Swap subject outside permitted list | Denied before switching context |
+| Tenant boundary | Switch tenant or resource to another tenant | Backend denies and logs exact actor |
+| Action scope | Call write API directly under view-only grant | Denied even though UI hid the function |
+| Data scope | Request fields, files, or resources outside grant | Does not return out-of-scope data |
+| Expiration | Call before, at, and after expiration per policy | Outcomes match defined time boundaries |
+| Revocation | Revoke while token or session still exists | Measured time when access is actually blocked |
+| Permission change | Remove subject permissions while grant is valid | New permissions reflected per design |
+| Auditing | Execute both allowed and denied requests | Links actor, subject, grant, and outcome |
+| Background tasks | Create job then close session or revoke grant | Job obeys published lifecycle contract |
+| Context isolation | Interleave requests from multiple actors and subjects | No context leakage across threads or connection pools |
+| Control disruption | Simulate grant source or audit failure | Error behavior matches policy, does not silently skip checks |
 
-Cần đặc biệt kiểm tra đường gọi bỏ qua giao diện và gateway dự kiến. Một đường hỗ trợ an toàn không bù được một endpoint trực tiếp vẫn chấp nhận credential có quyền rộng.
+Pay special attention to testing call paths that bypass the UI and intended gateway. One safe support path does not compensate for a direct endpoint still accepting broadly privileged credentials.
 
-Không chỉ ghi “thu hồi PASS”. Nên giữ thời điểm thu hồi, thời điểm thử lại, kết quả tại đích và những loại token hoặc phiên đã được thử.
+Do not record only "revocation PASS." Retain revocation timestamp, retry timestamp, target results, and which token or session types were tested.
 
-## 15. Đối chiếu với cơ chế trên nền tảng thực tế
+## 15. Cross-referencing mechanisms on real platforms
 
-Những ví dụ sau minh họa sự khác biệt về cách thực thi; chúng không phải cấu hình thay thế cho thiết kế của ứng dụng.
+The following examples illustrate differences in enforcement; they are not configurations substituting for application design.
 
 ### 15.1. Kubernetes
 
-Trong luồng impersonation của Kubernetes, API server xác thực người gọi, kiểm tra quyền impersonation rồi đánh giá yêu cầu với thông tin danh tính được impersonate. Điều này cho thấy quyền chuyển ngữ cảnh và quyết định quyền của yêu cầu là các bước khác nhau. Các chế độ và khả năng giới hạn cần được đối chiếu với phiên bản và cấu hình cụm đang dùng. [Tài liệu Kubernetes về User Impersonation](https://kubernetes.io/docs/reference/access-authn-authz/user-impersonation/).
+In Kubernetes impersonation flows, the API server authenticates the caller, checks impersonation permissions, and then evaluates the request using the impersonated identity information. This shows that context-switching permission and request authorization decisions are distinct steps. Modes and bounding capabilities must be cross-checked against the cluster version and configuration in use. [Kubernetes User Impersonation Documentation](https://kubernetes.io/docs/reference/access-authn-authz/user-impersonation/).
 
 ### 15.2. Google Cloud service account impersonation
 
-Google Cloud mô tả luồng principal đã xác thực nhận credential ngắn hạn cho service account rồi dùng credential đó truy cập tài nguyên. Vì thế cần rà soát cả quyền tạo credential cho service account và quyền của service account trên tài nguyên đích. Không coi việc thay key dài hạn bằng token ngắn hạn là đã giải quyết mọi vấn đề về phạm vi quyền. [Tài liệu Google Cloud về service account impersonation](https://docs.cloud.google.com/iam/docs/service-account-impersonation).
+Google Cloud describes flows where an authenticated principal obtains short-lived credentials for a service account and uses them to access resources. Thus, review both permission to create credentials for the service account and the service account's permissions on target resources. Do not treat replacing long-lived keys with short-lived tokens as having solved all permission-scope issues. [Google Cloud Service Account Impersonation Documentation](https://docs.cloud.google.com/iam/docs/service-account-impersonation).
 
-### 15.3. Khả năng truy vết phụ thuộc dịch vụ
+### 15.3. Traceability depends on the service
 
-Google Cloud cũng lưu ý rằng khả năng ghi cả danh tính cấp credential và service account trong audit log không đồng nhất trên mọi dịch vụ. Khi triển khai cần kiểm tra log thực tế của loại API đang dùng, thay vì mặc định mọi sự kiện đều có đủ actor gốc. [Tài liệu Google Cloud về audit log cho service account](https://docs.cloud.google.com/iam/docs/audit-logging/examples-service-accounts).
+Google Cloud also notes that recording both credential-issuing identity and service account in audit logs is not uniform across all services. During implementation, inspect actual logs of the API type in use rather than assuming every event contains the full original actor. [Google Cloud Audit Logging Examples for Service Accounts](https://docs.cloud.google.com/iam/docs/audit-logging/examples-service-accounts).
 
-Bài học chung là phải kiểm chứng cơ chế ở nơi thực thi. Một permission có tên tương tự trên hai sản phẩm không bảo đảm cùng phạm vi, cùng cách hết hạn hoặc cùng bằng chứng audit.
+The general lesson is to verify mechanisms where execution happens. Similarly named permissions across two products do not guarantee identical scope, expiration behavior, or audit evidence.
 
-## 16. Bài tập phân tích
+## 16. Analytical exercise
 
-Một công ty cấp cho nhóm hỗ trợ quyền impersonate mọi người dùng trong production. Phiên hỗ trợ hiển thị nhãn “chỉ xem”, hết hạn trên giao diện sau 10 phút, nhưng backend chỉ xác minh token của subject. Audit ghi subject và tên ticket; không ghi actor.
+A company grants its support team permission to impersonate any user in production. The support session displays a "view only" label and expires in the UI after 10 minutes, yet the backend only verifies the subject's token. Audit logs record the subject and ticket name; they do not record the actor.
 
-Trong một phiên, nhân viên mở chức năng xuất danh sách khách hàng. File được tạo bởi job nền và liên kết tải có hiệu lực sau khi giao diện đã kết thúc phiên.
+During a session, an agent opens a customer-list export function. The file is generated by a background job and the download link remains valid after the UI ends the session.
 
-Hãy trả lời:
+Answer:
 
-1. Có thể kết luận phiên thực sự chỉ xem từ nhãn giao diện không?
-2. Những phạm vi nào đang thiếu giới hạn?
-3. Vì sao thông tin subject và ticket chưa đủ để quy trách nhiệm?
-4. Hết hạn giao diện có giải quyết được job nền và liên kết tải không?
-5. Cần thay đổi gì để công việc hỗ trợ được thực thi với quyền phù hợp?
+1. Can we conclude the session is truly view-only from the UI label?
+2. Which scopes are missing limits?
+3. Why are subject and ticket information insufficient for accountability?
+4. Does UI expiration resolve the background job and download link?
+5. What must change so support work executes with appropriate permissions?
 
-### Hướng phân tích
+### Analysis guide
 
-Nhãn giao diện không chứng minh có kiểm soát ở backend. Xuất dữ liệu phải là một hành động nghiệp vụ được cấp riêng; dữ liệu và số lượng được xuất cũng cần nằm trong phạm vi được phê duyệt.
+UI labels do not prove backend controls. Data export must be a separately granted business action; exported data and quantities must also fall within approved scope.
 
-Quyền impersonate mọi người dùng mở rộng cả số subject và mức quyền có thể tiếp cận. Cần giới hạn quan hệ actor tới subject, tenant, môi trường, hành động và tài nguyên theo nhu cầu công việc.
+Permission to impersonate all users expands both subject count and reachable privilege levels. Restrict actor-to-subject relationships, tenants, environments, actions, and resources according to work needs.
 
-Ticket có thể mô tả lý do nhưng không thay thế danh tính actor đã xác thực. Audit phải gắn actor gốc, subject, grant, hành động và kết quả, đồng thời bảo vệ được tính toàn vẹn của chuỗi liên kết.
+Tickets can describe justification, but do not replace authenticated actor identity. Audits must bind original actor, subject, grant, action, and outcome, while protecting the integrity of the linkage chain.
 
-Job nền và liên kết tải có vòng đời riêng. Thiết kế cần quyết định ai được tạo job, điều kiện job tiếp tục chạy, ai được tải kết quả và cách hết hạn hoặc thu hồi quyền tải. Đóng phiên giao diện không tự chứng minh các khả năng đó đã bị chặn.
+Background jobs and download links have separate lifecycles. Design must decide who may create jobs, conditions for jobs to continue running, who may download results, and how to expire or revoke download permissions. Closing the UI session does not by itself prove those capabilities were blocked.
 
-Nếu cơ chế impersonation hiện tại không hỗ trợ giới hạn cần thiết, có thể xây đường hỗ trợ chuyên biệt hoặc dùng danh tính có tập quyền hẹp hơn. Chỉ đưa vào sử dụng sau khi đã kiểm chứng các đường trực tiếp, tác vụ nền, hết hạn, thu hồi và audit.
+If the current impersonation mechanism does not support necessary limits, build a dedicated support path or use an identity with a narrower permission set. Deploy to production only after verifying direct paths, background tasks, expiration, revocation, and auditing.
 
-## 17. Những điểm cần nhớ
+## 17. Key points to remember
 
-Impersonation permission là một đường tiếp cận quyền của danh tính khác và cần được quản lý như quyền đặc biệt.
+Impersonation permission is an access path to another identity's permissions and must be governed as a special privilege.
 
-Thiết kế hiệu quả giữ riêng actor và subject, kiểm tra quyền mở ngữ cảnh lẫn quyền trên từng thao tác, đồng thời thực thi phạm vi tại backend hoặc hệ thống đích có thẩm quyền.
+Effective design keeps actor and subject separate, checks both context-opening permission and per-operation permissions, and enforces scope at an authoritative backend or target system.
 
-JIT giới hạn thời gian được sử dụng quyền; JEA giới hạn công việc có thể thực hiện. Hai điều này phải gắn với cơ chế thực thi thật, không chỉ với nhãn giao diện hoặc dữ liệu cấu hình không được kiểm tra.
+JIT limits how long permissions may be used; JEA limits what work may be performed. Both must tie to real enforcement mechanisms, not just UI labels or unchecked configuration data.
 
-Khả năng truy vết cần nối được phê duyệt, grant, credential hoặc phiên và hành động thực tế. Khi kết thúc quyền, phải kiểm chứng cả token, phiên, tác vụ nền và những thay đổi đã được tạo trong thời gian sử dụng.
+Traceability must connect approvals, grants, credentials or sessions, and actual actions. When ending permissions, verify tokens, sessions, background tasks, and any changes created during usage.

@@ -1,28 +1,28 @@
-# Authentication filter trong Spring Security cho HMAC Request Authentication
+# Authentication Filter in Spring Security for HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, the learner will be able to:
 
-- Giải thích vai trò của **authentication filter** trong Spring Security: chuyển một HTTP request chưa đáng tin thành một `Authentication` đã xác minh, đặt vào `SecurityContext` cho **request hiện tại**, trước khi Spring Security đưa ra quyết định authorization.
-- Chọn đúng vị trí của filter trong **`SecurityFilterChain`**, phân biệt `FilterChainProxy`, `OncePerRequestFilter`, `SecurityContextHolderFilter`, `ExceptionTranslationFilter` và `AuthorizationFilter`.
-- Thiết kế một **HMAC authentication filter cho Servlet stack** (Spring Boot 3.x / Spring Security 6.x, `jakarta.servlet`): đọc `Authorization: HMAC-V1`, kiểm tra cú pháp, lấy raw body với giới hạn, dựng server canonical request và xác minh HMAC-SHA256.
-- Tránh lỗi đọc body trước controller: `ContentCachingRequestWrapper` **không tự tạo input stream đọc lại được** khi filter đã tiêu thụ stream; hiểu lúc nào cần **repeatable-body wrapper** hoặc xác minh ở boundary trước body transformation.
-- Dùng `Mac.getInstance("HmacSHA256")` và `MessageDigest.isEqual` với **tag 32 raw bytes**, lựa chọn secret theo đúng `(environment,audience,tenantId,clientId,keyId)` và áp key-state/expiration theo server clock.
-- Chống replay bằng signed timestamp + nonce, kiểm tra freshness, **atomic nonce claim** trước business side effect và chọn namespace/TTL không vô tình reset khi key rotation.
-- Thiết lập **stateless SecurityFilterChain**, không dựa vào HTTP session, không cài filter hai lần do auto-registration, không tự động cho phép anonymous/fallback khi thiếu chữ ký.
-- Xây `VerifiedPrincipal` từ bản ghi khóa đã xác minh; tách **HMAC authentication** khỏi **authorization theo tenant, route, action và resource owner**.
-- Lập test matrix cho Spring `MockMvc`, filter ordering, duplicate headers, exception mapping, proxy/gateway, multi-replica nonce store và các tình huống failure/rotation.
+- Explain the role of an **authentication filter** in Spring Security: turning an untrusted HTTP request into a verified `Authentication`, placed into `SecurityContext` for **the current request**, before Spring Security makes authorization decisions.
+- Choose the right position for the filter inside **`SecurityFilterChain`**, distinguishing `FilterChainProxy`, `OncePerRequestFilter`, `SecurityContextHolderFilter`, `ExceptionTranslationFilter`, and `AuthorizationFilter`.
+- Design an **HMAC authentication filter for the Servlet stack** (Spring Boot 3.x / Spring Security 6.x, `jakarta.servlet`): read `Authorization: HMAC-V1`, validate syntax, read the raw body with size bounds, construct the server canonical request, and verify HMAC-SHA256.
+- Avoid the pitfall of reading the body before the controller: `ContentCachingRequestWrapper` **does not automatically create a re-readable input stream** once a filter has consumed the stream; understand when a **repeatable-body wrapper** or boundary verification prior to body transformation is needed.
+- Use `Mac.getInstance("HmacSHA256")` and `MessageDigest.isEqual` over **32 raw tag bytes**, select secrets by exact `(environment,audience,tenantId,clientId,keyId)`, and enforce key state/expiration using the server clock.
+- Prevent replay with signed timestamp + nonce, freshness validation, **atomic nonce claim** before business side effects, and choose namespaces/TTLs that do not inadvertently reset during key rotation.
+- Configure a **stateless SecurityFilterChain** without relying on HTTP sessions, without double-registering the filter via auto-registration, and without silently permitting anonymous/fallback access when a signature is missing.
+- Build a `VerifiedPrincipal` from the verified key record; separate **HMAC authentication** from **authorization by tenant, route, action, and resource owner**.
+- Build a test matrix covering Spring `MockMvc`, filter ordering, duplicate headers, exception mapping, proxies/gateways, multi-replica nonce stores, and failure/rotation scenarios.
 
-**Bối cảnh:** Bài thuộc chương **Spring Security**, chủ đề **Authentication filter**, trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module là thiết kế xác thực HTTP request bằng **HMAC với shared secret và canonical request** gồm HTTP method, URI, headers/body theo hợp đồng ký; người học thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+**Context:** This lesson belongs to the **Spring Security** chapter, topic **Authentication filter**, in the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module scope covers designing HTTP request authentication with **HMAC using a shared secret and canonical request** comprising HTTP method, URI, and signed headers/body per a signing contract; learners practice signature verification, timestamp/nonce anti-replay, key rotation, proxy/gateway testing, and distinguishing authentication from authorization.
 
-> Bài dùng **Spring MVC/Servlet** với API `jakarta.servlet` và DSL `SecurityFilterChain` kiểu Spring Security 6.x, **không phải Spring WebFlux** (`SecurityWebFilterChain`/`WebFilter`). Phiên bản Spring mới hơn có thể thay đổi chi tiết DSL; cần kiểm tra API của dự án khi tích hợp. `HMAC-V1` và canonical profile `hmac-spring-filter-v1` dưới đây là **giao thức mẫu tự thiết kế**, không phải format chuẩn của mọi API HMAC.
+> This lesson uses **Spring MVC/Servlet** with `jakarta.servlet` APIs and Spring Security 6.x `SecurityFilterChain` DSL, **not Spring WebFlux** (`SecurityWebFilterChain`/`WebFilter`). Newer Spring versions may alter DSL details; verify against your project's API when integrating. `HMAC-V1` and the canonical profile `hmac-spring-filter-v1` below are **illustrative self-designed protocols**, not a universal standard format for all HMAC APIs.
 
-## 1. Authentication filter giải quyết vấn đề gì?
+## 1. What Problem Does an Authentication Filter Solve?
 
-Một ứng dụng Spring MVC phục vụ `POST /api/hmac/orders`. Đối tác gửi request kèm HMAC tag; Spring Security phải từ chối request chưa xác thực **trước khi controller tạo order**.
+A Spring MVC application serves `POST /api/hmac/orders`. Partners send requests with an HMAC tag; Spring Security must reject unauthenticated requests **before the controller creates an order**.
 
-Luồng mong muốn:
+Desired flow:
 
 ```text
 HTTPS request
@@ -37,7 +37,7 @@ Spring Security FilterChainProxy
 HmacAuthenticationFilter
    |- Validate HTTP framing/header cardinality (trusted adapter)
    |- Parse clientId, keyId, timestamp, nonce, signature
-   |- Lookup secret/key state theo đúng scope
+   |- Lookup secret/key state by exact scope
    |- Server canonical bytes + HMAC verification
    |- Shared nonce claim
    |- Set authenticated SecurityContext
@@ -50,62 +50,62 @@ Controller -> Domain service -> Tenant/resource authorization
                                    -> Idempotency -> Transaction
 ```
 
-**Authentication** trả lời “Ai có khả năng dùng đúng HMAC secret cho request này, theo key record nào?”. **Authorization** trả lời “Principal đã xác thực có quyền thao tác resource này không?”.
+**Authentication** answers "Who has demonstrated possession of the right HMAC secret for this request, under which key record?". **Authorization** answers "Is the authenticated principal allowed to perform this operation on this resource?".
 
-Nếu chỉ kiểm tra chữ ký trong controller mà bỏ qua Spring Security context:
+If you only verify signatures inside controllers while bypassing Spring Security context:
 
-- `@PreAuthorize`, authorization rules và các lớp auditing khó dùng identity đồng nhất.
-- Lỗi authentication dễ bị lẫn với lỗi nghiệp vụ.
-- Những endpoint khác hoặc async/forward dispatch có thể bỏ sót kiểm tra.
-- Code có nguy cơ tự lấy `X-Client-Id` chưa xác thực làm principal.
+- `@PreAuthorize`, authorization rules, and auditing layers struggle to rely on a consistent identity.
+- Authentication errors easily get mixed up with business errors.
+- Other endpoints or async/forward dispatches may miss verification checks.
+- Code risks treating an unauthenticated `X-Client-Id` directly as the principal.
 
-Filter thích hợp để **thiết lập ranh giới xác thực tập trung**. Tuy nhiên filter **không tự làm request an toàn** nếu HTTP parsing/canonicalization và backend authorization vẫn không thống nhất.
+A filter is the right place to **establish a centralized authentication boundary**. However, the filter **does not make requests safe by itself** if HTTP parsing/canonicalization and backend authorization remain inconsistent.
 
-## 2. Vai trò của từng thành phần Spring Security
+## 2. Role of Each Spring Security Component
 
-| Thành phần | Vai trò | Lưu ý cho HMAC |
+| Component | Role | Notes for HMAC |
 |---|---|---|
-| `DelegatingFilterProxy` | Cầu nối từ Servlet filter registration sang Spring Security | Không phải nơi đặt HMAC logic |
-| `FilterChainProxy` | Chọn `SecurityFilterChain` đầu tiên khớp request | Phải cấu hình matcher và fallback rõ ràng |
-| `SecurityFilterChain` | Danh sách security filters theo thứ tự | HMAC filter phải nằm **trước authorization** |
-| `OncePerRequestFilter` | Base class giúp tránh lặp filter trong một dispatch theo contract | **Không** tự xác thực, tự cache body hoặc bảo đảm global exactly-once |
-| `SecurityContextHolderFilter` | Chuẩn bị và dọn `SecurityContext` theo lifecycle chain | Trong Spring Security 6, không mặc định tự lưu context sau khi code set |
-| `UsernamePasswordAuthenticationFilter` | Xử lý form-login khi được bật | Dùng làm **điểm chèn theo order**; không có nghĩa API đang bật form login |
-| `ExceptionTranslationFilter` | Chuyển một số exception từ downstream filters thành entry-point/access-denied response | Filter đứng **trước** nó cần tự xử lý authentication failure |
-| `AuthorizationFilter` | Thực thi authorization policy của chain | Phải thấy `Authentication` đã xác minh |
-| `AuthenticationEntryPoint` | Khởi tạo phản hồi authentication failure, thường 401 | Không leak secret/key existence |
-| `SecurityContextHolder` | Nơi giữ context theo chiến lược hiện hành, thường thread-local | Không đặt secret vào context, không giả định tự truyền qua mọi async thread |
+| `DelegatingFilterProxy` | Bridge from Servlet filter registration to Spring Security | Not where HMAC logic belongs |
+| `FilterChainProxy` | Selects the first `SecurityFilterChain` matching the request | Matchers and fallback must be configured explicitly |
+| `SecurityFilterChain` | Ordered list of security filters | The HMAC filter must run **before authorization** |
+| `OncePerRequestFilter` | Base class helping prevent duplicate filter execution within a dispatch per contract | Does **not** authenticate, cache bodies, or guarantee global exactly-once execution on its own |
+| `SecurityContextHolderFilter` | Prepares and clears `SecurityContext` along the chain lifecycle | In Spring Security 6, does not persist context by default after code sets it |
+| `UsernamePasswordAuthenticationFilter` | Handles form login when enabled | Used as an **ordering anchor**; does not imply the API enables form login |
+| `ExceptionTranslationFilter` | Converts certain exceptions from downstream filters into entry-point/access-denied responses | Filters placed **before** it must handle their own authentication failures |
+| `AuthorizationFilter` | Enforces the chain's authorization policy | Must observe the verified `Authentication` |
+| `AuthenticationEntryPoint` | Generates authentication failure responses, typically 401 | Never leak secrets or key existence |
+| `SecurityContextHolder` | Holds the context per current strategy, typically thread-local | Never store secrets in context; never assume automatic propagation across all async threads |
 
-### `OncePerRequestFilter` khác `AuthenticationFilter` thế nào?
+### How Does `OncePerRequestFilter` Differ from `AuthenticationFilter`?
 
-Có thể triển khai một credential scheme bằng:
+A credential scheme can be implemented via:
 
-1. **`OncePerRequestFilter`**: tự đọc HTTP, gọi verifier, xây `Authentication`, set `SecurityContext`, xử lý lỗi. Phù hợp để **học rõ toàn pipeline**, nhất là khi cần giữ raw body bytes.
-2. **`AuthenticationFilter` + `AuthenticationConverter` + `AuthenticationManager`/`AuthenticationProvider`**: converter chuyển request thành unauthenticated token, provider làm verify; Spring filter hỗ trợ failure/success handlers. Phù hợp để tách thành phần trong sản phẩm lớn.
-3. **`AbstractAuthenticationProcessingFilter`**: lớp nền matcher + auth manager có thể dùng cho protocol chuyên biệt.
+1. **`OncePerRequestFilter`**: parses HTTP directly, calls the verifier, constructs `Authentication`, sets `SecurityContext`, and handles failures. Well suited for **seeing the entire pipeline clearly**, especially when preserving raw body bytes.
+2. **`AuthenticationFilter` + `AuthenticationConverter` + `AuthenticationManager`/`AuthenticationProvider`**: the converter turns the request into an unauthenticated token, the provider verifies it; Spring's filter supports success/failure handlers. Well suited for modular separation in larger products.
+3. **`AbstractAuthenticationProcessingFilter`**: base class combining a matcher and auth manager, usable for specialized protocols.
 
-**Trong bài dùng `OncePerRequestFilter`** để nhìn rõ mọi trust boundary. Không phải cứ subclass filter là Spring tự gọi verifier; phải **đăng ký vào đúng SecurityFilterChain và thiết lập context sau xác minh thành công**.
+**This lesson uses `OncePerRequestFilter`** to expose every trust boundary clearly. Simply subclassing a filter does not make Spring invoke your verifier automatically; you must **register it in the right `SecurityFilterChain` and establish the context after verification succeeds**.
 
-## 3. Filter ordering và những sai lầm thường gặp
+## 3. Filter Ordering and Common Pitfalls
 
-### Filter phải chạy trước authorization
+### The Filter Must Run Before Authorization
 
 ```mermaid
 flowchart TD
     A["Servlet request"] --> B["SecurityContextHolderFilter"]
-    B --> C["HmacAuthenticationFilter<br/>bổ sung vào SecurityFilterChain"]
+    B --> C["HmacAuthenticationFilter<br/>added to SecurityFilterChain"]
     C --> D{"HMAC + nonce pass?"}
-    D -- Không --> E["AuthenticationEntryPoint: 401<br/>hoặc 503 nếu dependency lỗi"]
-    D -- Có --> F["SecurityContext chứa authenticated token"]
+    D -- No --> E["AuthenticationEntryPoint: 401<br/>or 503 on dependency failure"]
+    D -- Yes --> F["SecurityContext holds authenticated token"]
     F --> G["ExceptionTranslationFilter"]
     G --> H["AuthorizationFilter"]
-    H --> I{"Có quyền dùng endpoint?"}
-    I -- Không --> J["403 hoặc 401 tùy trạng thái xác thực"]
-    I -- Có --> K["MVC Controller / method authorization"]
+    H --> I{"Authorized for endpoint?"}
+    I -- No --> J["403 or 401 depending on auth state"]
+    I -- Yes --> K["MVC Controller / method authorization"]
     K --> L["Resource-level authorization + idempotency"]
 ```
 
-Mẫu cấu hình thường gặp:
+Common configuration pattern:
 
 ```java
 http.addFilterBefore(
@@ -114,28 +114,28 @@ http.addFilterBefore(
 );
 ```
 
-Điểm chèn này đặt HMAC filter **trước các filter xác thực form login theo thứ tự chuẩn** và trước `AuthorizationFilter` trong cấu hình mẫu. Không suy ra rằng `UsernamePasswordAuthenticationFilter` phải thực sự có mặt trong chain: Spring Security có bảng order đã biết. **Cần xem cấu hình chain thực tế**, nhất là khi ứng dụng thêm OAuth2/Bearer/basic/custom filters khác.
+This insertion point places the HMAC filter **ahead of standard form-login authentication filters** and ahead of `AuthorizationFilter` in the sample setup. Do not infer that `UsernamePasswordAuthenticationFilter` must actually exist in the chain: Spring Security maintains a known filter order table. **Inspect your actual chain configuration**, especially when adding OAuth2/Bearer/Basic/other custom filters.
 
-### Tại sao `ExceptionTranslationFilter` có thể không bắt lỗi của custom HMAC filter?
+### Why Might `ExceptionTranslationFilter` Miss Errors from a Custom HMAC Filter?
 
-Một filter nằm **upstream** `ExceptionTranslationFilter` gọi `chain.doFilter(...)`. `ExceptionTranslationFilter` chỉ xử lý exceptions từ **phần chain chạy sau vị trí của nó**, không đi ngược để bắt mọi exception phát sinh trước khi nó được gọi.
+A filter placed **upstream** of `ExceptionTranslationFilter` invokes `chain.doFilter(...)`. `ExceptionTranslationFilter` only handles exceptions from **the portion of the chain running after its own position**, and does not reach backward to catch exceptions thrown before it was invoked.
 
-Do đó **không** viết code giả định “ném `BadCredentialsException` ở filter trước đó là Spring sẽ luôn trả 401”. Với filter trong bài, hãy:
+Therefore, **do not** assume "throwing `BadCredentialsException` in an earlier filter always makes Spring return 401." In this lesson's filter:
 
-- Catch `AuthenticationException` từ **riêng bước HMAC verification**.
-- Gọi `AuthenticationEntryPoint.commence` hoặc trả lỗi có chủ đích.
-- `return`, **không gọi controller/next chain** sau thất bại.
-- **Không catch trùm `chain.doFilter`** rồi biến mọi lỗi quyền/nghiệp vụ downstream thành “HMAC sai”.
+- Catch `AuthenticationException` specifically from **the HMAC verification step**.
+- Call `AuthenticationEntryPoint.commence` or write an intentional error response.
+- `return`, **never invoking the controller or next chain** after failure.
+- **Do not wrap `chain.doFilter` in a broad catch** that turns downstream permission or business errors into "invalid HMAC."
 
-### Tránh đăng ký filter hai lần
+### Avoiding Double Filter Registration
 
-Nếu subclass `Filter` vừa là `@Component`/`@Bean` trong Spring Boot, Boot có thể **auto-register** nó như một Servlet filter **ngoài** Spring Security chain. Nếu tiếp tục `addFilterBefore(...)` cùng instance, request có thể đi qua hai đường, dẫn đến đọc body hai lần, claim nonce trùng và 401 khó hiểu.
+If a `Filter` subclass is also a `@Component`/`@Bean` in Spring Boot, Boot can **auto-register** it as a Servlet filter **outside** the Spring Security chain. If you also pass that same instance to `addFilterBefore(...)`, requests can traverse it twice, leading to reading the body twice, claiming the nonce twice, and confusing 401 errors.
 
-**Trong ví dụ:** instantiate filter **trực tiếp trong method tạo `SecurityFilterChain`**, **không** khai báo nó như một `@Bean Filter` độc lập. Nếu cần injection thành bean, hãy kiểm soát Servlet auto-registration bằng `FilterRegistrationBean` disabled và bảo đảm chỉ một đường security filter chạy.
+**In the example:** instantiate the filter **directly inside the `SecurityFilterChain` factory method**, and **do not** declare it as a standalone `@Bean Filter`. If you need it as an injectable bean, suppress Servlet auto-registration via a disabled `FilterRegistrationBean` and ensure only a single security filter path executes.
 
-## 4. Chốt contract HMAC trước khi viết Spring code
+## 4. Locking Down the HMAC Contract Before Writing Spring Code
 
-Một request HTTP minh họa (mọi giá trị `<...>` chỉ là placeholder):
+Illustrative HTTP request (all `<...>` values are placeholders):
 
 ```http
 POST /api/hmac/orders HTTP/1.1
@@ -148,21 +148,21 @@ Authorization: HMAC-V1 client="integrator-7", keyid="k2", ts="<epoch-seconds>", 
 {"orderId":"A-42","amountMinor":120000}
 ```
 
-**Profile của bài:**
+**Lesson profile:**
 
-- Method đúng `POST`; raw request URI đúng `/api/hmac/orders`; **không có query string**.
-- Public `Host` cố định `api.example.test`; việc xác định Host khi ở sau gateway là trách nhiệm của một **trusted boundary**.
-- Bắt buộc đúng một occurrence của `Authorization`, `Host`, `Content-Type`, `X-Tenant-Id`, `Idempotency-Key`.
-- `Content-Type` phải đúng `application/json`, không accept nhiều biến thể/charset theo kiểu “đoán” khi protocol không cho.
-- `Content-Encoding` vắng mặt hoặc `identity`; không tự decompress/serialize body làm canonical bytes thay đổi.
-- Raw body phải có từ 1 đến **16.384 bytes**, giới hạn ngay ở filter/ingress trước khi cấp phát lớn.
-- `client`, `keyid` và `X-Tenant-Id` là ASCII identifier theo `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, **case-sensitive**.
-- `ts` là Unix epoch seconds ASCII decimal không leading zero, trong cửa sổ **±300 giây** theo server clock.
-- `nonce` là 16 random bytes → Base64URL no padding **22 chars**, `sig` là full 32-byte HMAC-SHA256 tag → Base64URL no padding **43 chars**.
-- Scheme `HMAC-V1` và tên auth-params **case-insensitive**, values case-sensitive; profile chỉ nhận **một serialization fixed order/spacing** để tránh parser ambiguity.
-- `environment=production` và `audience=orders-api` được cấu hình **phía server**, không lấy từ untrusted request header.
+- Method must be `POST`; raw request URI must be `/api/hmac/orders`; **no query string**.
+- Fixed public `Host` `api.example.test`; resolving Host behind a gateway is the responsibility of a **trusted boundary**.
+- Exactly one occurrence required for `Authorization`, `Host`, `Content-Type`, `X-Tenant-Id`, `Idempotency-Key`.
+- `Content-Type` must be exact `application/json`, without guessing/accepting arbitrary charset variants outside the protocol.
+- `Content-Encoding` absent or `identity`; do not silently decompress/re-serialize bodies in ways that alter canonical bytes.
+- Raw body must be between 1 and **16,384 bytes**, bounded at the filter/ingress before large allocations.
+- `client`, `keyid`, and `X-Tenant-Id` are **case-sensitive** ASCII identifiers matching `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
+- `ts` is Unix epoch seconds in ASCII decimal with no leading zeros, within a **±300-second** window of the server clock.
+- `nonce` is 16 random bytes → unpadded Base64URL **22 chars**; `sig` is the full 32-byte HMAC-SHA256 tag → unpadded Base64URL **43 chars**.
+- Scheme `HMAC-V1` and auth-param names are **case-insensitive**, while values are case-sensitive; the profile accepts only **one fixed order/spacing serialization** to prevent parser ambiguity.
+- `environment=production` and `audience=orders-api` are configured **server-side**, never read from untrusted request headers.
 
-### Canonical text, byte-level
+### Canonical Text, Byte-Level
 
 ```text
 hmac-spring-filter-v1
@@ -182,15 +182,15 @@ nonce:<22-base64url-chars>
 body-sha256:<base64url-sha256-of-exact-raw-body>
 ```
 
-**Rules không được ngầm thay đổi:**
+**Rules that must never be silently altered:**
 
-1. Mỗi dòng phân cách bằng **LF 0x0A**, **không có newline cuối**.
-2. Canonical text encode **UTF-8 không BOM**, không dùng `System.lineSeparator()`.
-3. `body-sha256` là `SHA-256` trên **exact raw HTTP body bytes** sau khi HTTP framing kết thúc, trước mọi JSON parse/serialization.
-4. `host`, signed header values và raw target phải khớp **những gì backend thực sự xử lý**; gateway rewrite phải có hợp đồng rõ.
-5. `environment`/`audience` là server-side domain separation, ràng buộc service/region chính sách.
-6. `client`, `keyid`, `ts`, `nonce` là giá trị sau strict parse; `sig` **không** được đưa vào canonical text vì đang được tính.
-7. Không tồn tại `alg=none`, `skipBody` hay tùy chọn unsigned header do client điều khiển.
+1. Lines are separated by **LF 0x0A**, with **no trailing newline**.
+2. Canonical text is encoded as **UTF-8 without BOM**; never use `System.lineSeparator()`.
+3. `body-sha256` is `SHA-256` over **exact raw HTTP body bytes** after HTTP framing ends, prior to any JSON parsing/serialization.
+4. `host`, signed header values, and raw target must match **what the backend actually processes**; gateway rewrites require an explicit contract.
+5. `environment`/`audience` provide server-side domain separation, binding policy to service/region.
+6. `client`, `keyid`, `ts`, `nonce` are values after strict parsing; `sig` is **excluded** from canonical text since it is the value being computed.
+7. There is no `alg=none`, `skipBody`, or client-controlled unsigned header option.
 
 ```text
 digest  = SHA256(rawBodyBytes)
@@ -199,48 +199,48 @@ tag     = HMAC-SHA256(secretFromExactKeyRef, message)
 sig     = Base64URL_NoPadding(tag)    // 32 bytes -> 43 chars
 ```
 
-**Quan trọng:** tenant ID được ký và key directory tra `(environment,audience,tenantId,clientId,keyId)`. Trước khi HMAC pass, tenant/client/key ID chỉ là **candidate lookup hints**. Sau đó mới gắn principal và tenant đã được issuer ràng buộc.
+**Important:** the tenant ID is signed and the key directory looks up `(environment,audience,tenantId,clientId,keyId)`. Before HMAC passes, tenant/client/key ID are merely **candidate lookup hints**. Only afterward are the issuer-bound principal and tenant attached.
 
-## 5. Vì sao đọc request body trong filter dễ gây lỗi?
+## 5. Why Is Reading the Request Body in a Filter Error-Prone?
 
-Trong Servlet API, `HttpServletRequest.getInputStream()` thường đại diện cho **một luồng body**. Khi filter đọc đến EOF để tính SHA-256, controller `@RequestBody` phía sau có thể thấy **stream đã bị tiêu thụ**.
+In the Servlet API, `HttpServletRequest.getInputStream()` typically represents **a single-read body stream**. Once a filter reads it to EOF to compute SHA-256, a downstream controller's `@RequestBody` may see **an already consumed stream**.
 
-### Anti-pattern: đọc hết body rồi gọi chain với request gốc
+### Anti-Pattern: Reading the Whole Body Then Passing the Original Request Downstream
 
 ```java
-// SAI: controller thường không thể tự đọc lại input stream.
+// WRONG: the controller typically cannot re-read the input stream.
 byte[] raw = request.getInputStream().readAllBytes();
 byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw);
-filterChain.doFilter(request, response); // @RequestBody có thể rỗng
+filterChain.doFilter(request, response); // @RequestBody may be empty
 ```
 
-Đoạn trên còn đọc không giới hạn kích thước, có thể gây memory pressure/DoS.
+This snippet also reads without a size bound, creating memory-pressure/DoS risk.
 
-### `ContentCachingRequestWrapper` không tự làm stream lặp lại
+### `ContentCachingRequestWrapper` Does Not Automatically Make the Stream Repeatable
 
-`ContentCachingRequestWrapper` hữu ích khi muốn **quan sát content mà các tầng sau đã đọc**, nhưng nếu filter **tự đọc toàn bộ body trước**, việc wrap rồi gọi `chain.doFilter(wrapper,...)` không khiến downstream `getInputStream()` tự quay lại đầu như một input stream mới.
+`ContentCachingRequestWrapper` is useful for **observing content after downstream layers read it**, yet if a filter **reads the entire body upfront**, wrapping and calling `chain.doFilter(wrapper, ...)` does not automatically rewind downstream `getInputStream()` like a fresh input stream.
 
-**Lựa chọn của bài:** filter đọc body **có giới hạn**, rồi truyền xuống chain một `HttpServletRequestWrapper` mà `getInputStream()` và `getReader()` trả stream mới từ **byte[] đã lưu**.
+**Lesson choice:** the filter reads the body **with a size cap**, then passes an `HttpServletRequestWrapper` down the chain whose `getInputStream()` and `getReader()` return new streams over **the stored `byte[]`**.
 
-### Những giới hạn cần chỉ rõ
+### Explicit Limitations to Note
 
-- Bọc body theo hướng này hợp với **request synchronous JSON cỡ nhỏ**; buffering toàn bộ payload không phù hợp streaming/file upload và nonblocking Servlet I/O nếu không thiết kế riêng.
-- `getInputStream()` và `getReader()` có contract/encoding riêng. Mẫu wrapper minh họa **UTF-8 JSON only**, không dùng cho multipart/form-data và async read listener.
-- Bộ lọc/proxy upstream có thể đã tiêu thụ/giải nén/transform body; filter không thể “khôi phục exact bytes” nếu trust boundary đã mất.
-- Nếu dùng request size cap 16 KiB trong app, gateway vẫn nên có giới hạn connection/body/header tương ứng; chặn ở app **không thay thế** edge limits.
+- Buffering the body this way suits **small synchronous JSON requests**; buffering entire payloads is unsuitable for streaming/file uploads or nonblocking Servlet I/O without a dedicated design.
+- `getInputStream()` and `getReader()` have distinct contracts/encodings. The sample wrapper illustrates **UTF-8 JSON only**, not multipart/form-data or async read listeners.
+- Upstream filters/proxies may already have consumed/decompressed/transformed the body; a filter cannot "recover exact bytes" once the trust boundary is broken.
+- Even with a 16 KiB app cap, the gateway should still enforce matching connection/body/header limits; app-level checks **do not replace** edge limits.
 
-## 6. Kiến trúc ví dụ Java/Spring Security
+## 6. Java/Spring Security Example Architecture
 
-Bộ ví dụ gồm **bốn file Java riêng** trong package `com.example.orders.security`:
+The example set consists of **four separate Java files** in package `com.example.orders.security`:
 
-1. `HmacVerifier.java`: parse Authorization, kiểm tra key lifecycle/timestamp, canonical HMAC, nonce store, tạo authenticated token.
-2. `ReplayableBodyRequest.java`: wrapper hỗ trợ controller đọc lại body đã được filter kiểm tra.
-3. `HmacAuthenticationFilter.java`: `OncePerRequestFilter`, bounded body read, gọi verifier, chọn 401/413/503 và set `SecurityContext`.
-4. `HmacSecurityConfiguration.java`: chọn chain cho `/api/hmac/**`, bật stateless, đặt thứ tự filter và deny-by-default cho routes khác trong ví dụ.
+1. `HmacVerifier.java`: parses Authorization, checks key lifecycle/timestamp, canonical HMAC, nonce store, and produces an authenticated token.
+2. `ReplayableBodyRequest.java`: wrapper enabling the controller to re-read the body verified by the filter.
+3. `HmacAuthenticationFilter.java`: `OncePerRequestFilter`, bounded body read, invokes verifier, selects 401/413/503, and sets `SecurityContext`.
+4. `HmacSecurityConfiguration.java`: selects the chain for `/api/hmac/**`, enables stateless mode, configures filter order, and denies other routes by default in the example.
 
-**Dữ liệu giả định có sẵn từ tầng tin cậy:** một `HmacVerifier.KeyDirectory` tra key theo scope; một `HmacVerifier.NonceStore` có **atomic insert-if-absent + TTL**, shared giữa mọi verifier replicas. Không có “production database/KMS/Redis code” trá hình trong ví dụ.
+**Trusted dependencies assumed available:** an `HmacVerifier.KeyDirectory` resolving keys by scope, and an `HmacVerifier.NonceStore` providing **atomic insert-if-absent + TTL**, shared across all verifier replicas. No disguised "production database/KMS/Redis code" is included in the examples.
 
-### 6.1. Domain model và verifier — `HmacVerifier.java`
+### 6.1. Domain Model and Verifier — `HmacVerifier.java`
 
 ```java
 package com.example.orders.security;
@@ -577,22 +577,22 @@ public final class HmacVerifier {
 }
 ```
 
-### 6.2. Những điều `HmacVerifier` bảo đảm và chưa bảo đảm
+### 6.2. What `HmacVerifier` Guarantees and Does Not Guarantee
 
-**Đã biểu diễn trong code:**
+**Shown in the code:**
 
-- Client/tenant/key ID bị giới hạn format trước lookup; `ENV`/`AUDIENCE` chỉ từ server.
-- `KeyRef` tách nhiều tenant và key versions, không có try-all hoặc fallback secret.
-- `KeyRecord.mayVerify` enforce `ACTIVE`/`VERIFY_ONLY` và hard `verifyUntil` theo **server `Clock`**, không dùng signed timestamp làm key lifetime.
-- Nonce 16 bytes và signature full 32 bytes đều decode/re-encode Base64URL canonical; timestamp strict decimal.
-- Canonical text ký tenant, client, key ID, timestamp, nonce, method/URI/Host, Content-Type, Idempotency-Key, exact raw body digest.
-- HMAC-SHA256 tính bằng JCA; full tag compare bằng `MessageDigest.isEqual` (tránh early-exit compare trực tiếp của code ứng dụng).
-- Nonce claim **sau khi MAC đúng**, trước khi tạo authenticated token.
-- Token có principal/authorities từ **verified key record**, không lấy role do caller khai.
+- Client/tenant/key IDs are format-validated prior to lookup; `ENV`/`AUDIENCE` come strictly from the server.
+- `KeyRef` isolates multiple tenants and key versions, with no try-all or fallback secrets.
+- `KeyRecord.mayVerify` enforces `ACTIVE`/`VERIFY_ONLY` and a hard `verifyUntil` against **server `Clock`**, never using the signed timestamp as key lifetime.
+- 16-byte nonce and full 32-byte signature are decoded/re-encoded as canonical Base64URL; timestamp is strict decimal.
+- Canonical text signs tenant, client, key ID, timestamp, nonce, method/URI/Host, Content-Type, Idempotency-Key, and exact raw body digest.
+- HMAC-SHA256 is computed via JCA; full tag comparison uses `MessageDigest.isEqual` (avoiding application-level early-exit comparisons).
+- Nonce claim happens **after valid MAC**, before constructing the authenticated token.
+- The token receives principal/authorities from the **verified key record**, never caller-declared roles.
 
-**Chưa được code này giải quyết:** HTTP framing, gateway rewrite, nhập nhằng duplicate header, secret injection nguồn thật, distributed nonce store, business authorization, idempotency transaction và đảm bảo revocation state nhất quán giữa các replicas. Những nhiệm vụ đó được giao cho các thành phần khác trong kiến trúc.
+**Not yet solved by this code:** HTTP framing, gateway rewrites, duplicate header ambiguities, real secret injection sources, distributed nonce stores, business authorization, idempotency transactions, and consistent revocation state across replicas. Those tasks belong to other components in the architecture.
 
-### 6.3. Repeatable body — `ReplayableBodyRequest.java`
+### 6.3. Repeatable Body — `ReplayableBodyRequest.java`
 
 ```java
 package com.example.orders.security;
@@ -661,9 +661,9 @@ public final class ReplayableBodyRequest extends HttpServletRequestWrapper {
 }
 ```
 
-**Cảnh báo:** wrapper này chỉ minh họa **synchronous JSON endpoint**. Nó cố ý không hỗ trợ `setReadListener` cho Servlet nonblocking I/O; không áp dụng nguyên xi cho async controllers, streaming uploads, multipart/form hoặc request có encoding khác. Body được giữ trong RAM và `body.clone()` tạo thêm bản sao; chính vì vậy filter/ingress giới hạn 16 KiB. Ở app thực, cân nhắc framework/body API phù hợp, hash streaming ở trusted boundary hoặc mô hình verify riêng cho tải lớn.
+**Warning:** this wrapper illustrates **synchronous JSON endpoints only**. It intentionally does not support `setReadListener` for nonblocking Servlet I/O; do not apply it verbatim to async controllers, streaming uploads, multipart forms, or requests with other encodings. The body is kept in RAM and `body.clone()` creates an extra copy; that is why the filter/ingress caps it at 16 KiB. In real applications, consider appropriate framework/body APIs, streaming hashing at a trusted boundary, or a separate verification model for large payloads.
 
-### 6.4. Authentication filter — `HmacAuthenticationFilter.java`
+### 6.4. Authentication Filter — `HmacAuthenticationFilter.java`
 
 ```java
 package com.example.orders.security;
@@ -814,20 +814,20 @@ public final class HmacAuthenticationFilter extends OncePerRequestFilter {
 }
 ```
 
-### 6.5. Quan sát ba nhánh phản hồi của filter
+### 6.5. Observing the Filter's Three Response Branches
 
-| Điều kiện | Hành vi | Có gọi `chain.doFilter`? |
+| Condition | Behavior | Calls `chain.doFilter`? |
 |---|---|---|
-| Malformed/missing Authorization, bad HMAC, revoked/expired key, stale timestamp, duplicate signed header, replay | Gọi `AuthenticationEntryPoint` → 401 chung | **Không** |
-| Body lớn hơn limit | `413 Payload Too Large` | **Không** |
-| Trusted key directory, JCA provider hoặc nonce store không đáp ứng tin cậy | `503 Service Unavailable` / fail closed | **Không** |
-| HMAC + key state + timestamp + nonce hợp lệ | Tạo `SecurityContext` rồi gọi chain với repeatable body | **Có** |
-| Downstream authorization deny | `AuthorizationFilter`/method security xử lý | Filter **không tự chuyển thành 401 HMAC** |
-| Downstream business exception | Lỗi trả về qua cơ chế MVC/security phù hợp | Filter chỉ dọn SecurityContext khi kết thúc |
+| Malformed/missing Authorization, bad HMAC, revoked/expired key, stale timestamp, duplicate signed header, replay | Calls `AuthenticationEntryPoint` → generic 401 | **No** |
+| Body exceeds limit | `413 Payload Too Large` | **No** |
+| Trusted key directory, JCA provider, or nonce store fails to respond reliably | `503 Service Unavailable` / fail closed | **No** |
+| Valid HMAC + key state + timestamp + nonce | Creates `SecurityContext` then calls chain with repeatable body | **Yes** |
+| Downstream authorization denial | `AuthorizationFilter`/method security handles it | Filter **does not convert it into a 401 HMAC error** |
+| Downstream business exception | Error returned via appropriate MVC/security mechanism | Filter only clears `SecurityContext` at completion |
 
-**Không catch `Exception` quanh toàn bộ `chain.doFilter`**. Nếu downstream ném `AccessDeniedException` hoặc logic nghiệp vụ lỗi, filter không được “nuốt” lỗi rồi ghi “bad signature”; điều đó có thể che lỗ hổng authorization và làm audit sai.
+**Do not catch `Exception` around the entire `chain.doFilter`**. If downstream code throws `AccessDeniedException` or a business logic error, the filter must never swallow it and report "bad signature"; doing so can mask authorization bugs and corrupt audit logs.
 
-**Nếu Servlet `InputStream` ném `IOException`**, filter để lỗi đi qua container/error handling; request **không** được chuyển tiếp tới controller. Production nên có exception logging/response policy hợp lý nhưng không in raw body/credential.
+**If the Servlet `InputStream` throws `IOException`**, the filter lets the error propagate to container/error handling; the request is **not** forwarded to the controller. Production should apply a reasonable exception logging/response policy without printing raw bodies or credentials.
 
 ### 6.6. SecurityFilterChain — `HmacSecurityConfiguration.java`
 
@@ -909,20 +909,20 @@ public class HmacSecurityConfiguration {
 }
 ```
 
-**Các điểm cần đọc đúng từ cấu hình:**
+**Points to read carefully from the configuration:**
 
-- `securityMatcher("/api/hmac/**")` chỉ định **chain nào xử lý request**, không phải yêu cầu tự động áp HMAC cho toàn bộ ứng dụng.
-- `@Order(1)` chọn HMAC chain trước; fallback `@Order(2)` **deny all** trong bài để tránh đường không khớp chain trở thành công khai.
-- `sessionCreationPolicy(STATELESS)` và `NullSecurityContextRepository` thể hiện không dựa vào `HttpSession` để duy trì authentication. Mỗi HTTP attempt phải ký, không dùng session để bỏ qua HMAC.
-- `new HmacAuthenticationFilter(...)` được tạo **trong chain**, tránh Boot tự đăng ký như một Servlet filter độc lập.
-- `@EnableMethodSecurity` cho phép dùng `@PreAuthorize` trong service/controller; annotation này **không tự thay thế** resource-level checks.
-- `csrf(disable)` chỉ áp cho chain stateless HMAC nơi credential không được browser tự động gắn như cookie. Nếu ứng dụng có cookie/session-based endpoints, không tắt CSRF toàn cục vô điều kiện.
-- `AuthenticationEntryPoint` trả 401 cho lỗi authentication; với permission deny trên authenticated caller, Spring Security có thể trả 403 theo handler/policy.
-- Code cấu hình **không định nghĩa `KeyDirectory`/`NonceStore` production beans** vì mỗi deployment phải gắn với hệ thống lưu khóa và nonce phù hợp. Khi chưa có implementation đáng tin, **ứng dụng phải fail startup**, không dùng hardcoded dev secret hoặc local replay set làm fallback.
+- `securityMatcher("/api/hmac/**")` specifies **which chain handles the request**, not an automatic requirement applying HMAC across the whole application.
+- `@Order(1)` selects the HMAC chain first; fallback `@Order(2)` **denies all** in this lesson so unmatched routes never become public accidentally.
+- `sessionCreationPolicy(STATELESS)` and `NullSecurityContextRepository` ensure `HttpSession` is not used to retain authentication. Every HTTP attempt must be signed; sessions cannot bypass HMAC.
+- `new HmacAuthenticationFilter(...)` is constructed **inside the chain**, preventing Boot from auto-registering it as a standalone Servlet filter.
+- `@EnableMethodSecurity` enables `@PreAuthorize` on services/controllers; this annotation **does not replace** resource-level checks.
+- `csrf(disable)` applies only to the stateless HMAC chain where credentials are not automatically attached by browsers like cookies. If the application has cookie/session-based endpoints, never disable CSRF globally.
+- `AuthenticationEntryPoint` returns 401 on authentication errors; on permission denials for an authenticated caller, Spring Security can return 403 per handler/policy.
+- The configuration code **does not define production `KeyDirectory`/`NonceStore` beans** because each deployment must connect to its actual key and nonce storage systems. Without a trusted implementation, **startup should fail**, never falling back to a hardcoded dev secret or local replay set.
 
-## 7. SecurityContext và Authentication principal: không đưa secret vào context
+## 7. SecurityContext and Authentication Principal: Never Put Secrets in Context
 
-`SecurityContextHolder` giữ một `SecurityContext` thường **gắn với thread xử lý request**. Bài dùng:
+`SecurityContextHolder` holds a `SecurityContext` typically **bound to the request-processing thread**. The lesson uses:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -936,54 +936,54 @@ try {
 }
 ```
 
-### `Authentication` nên chứa gì?
+### What Should `Authentication` Contain?
 
-| Thuộc tính | Nguồn đáng tin | Có được đưa vào `Authentication`? |
+| Attribute | Trusted Source | Allowed in `Authentication`? |
 |---|---|---|
-| `VerifiedPrincipal.tenantId` | `KeyRecord.ref` đã được HMAC xác minh | Có |
-| `VerifiedPrincipal.clientId` | `KeyRecord.ref` đã được HMAC xác minh | Có |
-| `VerifiedPrincipal.account` | Issuer/identity mapping trong key directory | Có |
-| `VerifiedPrincipal.keyId` | Phiên bản key đã verify | Có nếu cần audit hạn chế |
-| `GrantedAuthority` | Trusted server-side entitlement registry | Có, sau khi kiểm tra policy |
-| Raw HMAC secret | Secret manager/KMS/JCA temporary use | **Không** |
-| Expected HMAC tag | Kết quả tính verifier | **Không** |
-| Raw `Authorization` header | HTTP input có signature/timestamp/nonce | **Không** |
-| Role/tenant do caller tự gửi và chưa đối chiếu | Untrusted input | **Không** |
+| `VerifiedPrincipal.tenantId` | `KeyRecord.ref` verified by HMAC | Yes |
+| `VerifiedPrincipal.clientId` | `KeyRecord.ref` verified by HMAC | Yes |
+| `VerifiedPrincipal.account` | Issuer/identity mapping in key directory | Yes |
+| `VerifiedPrincipal.keyId` | Verified key version | Yes if needed for bounded auditing |
+| `GrantedAuthority` | Trusted server-side entitlement registry | Yes, after policy evaluation |
+| Raw HMAC secret | Secret manager/KMS/JCA temporary use | **No** |
+| Expected HMAC tag | Verifier calculation result | **No** |
+| Raw `Authorization` header | HTTP input carrying signature/timestamp/nonce | **No** |
+| Caller-sent role/tenant not yet cross-checked | Untrusted input | **No** |
 
-`UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities)` là một cách tạo token đã xác thực trong ví dụ. **Không** set `authenticated=true` cho token chứa chưa kiểm tra HMAC, và không lấy authorities từ `X-Roles` hoặc nội dung JSON của client.
+`UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities)` is one way to create an authenticated token in the example. **Never** set `authenticated=true` on a token containing unverified HMAC inputs, and never take authorities from `X-Roles` or client JSON content.
 
-### Stateless và thread-local không đồng nghĩa “tự bảo vệ mọi luồng”
+### Stateless and Thread-Local Do Not Mean "All Threads Are Automatically Protected"
 
-- Spring Security filters quản lý context theo request/thread; `OncePerRequestFilter` không bảo đảm run đúng một lần trong **mọi async/error dispatch**.
-- Nếu controller/service dùng `@Async`, executor tự tạo thread hoặc reactive bridge, phải dùng **cơ chế context propagation được kiểm soát** (ví dụ `DelegatingSecurityContext...` khi phù hợp), hoặc truyền identity object đã xác minh rõ ràng.
-- Không mặc định gửi raw `SecurityContext` sang message broker hoặc job bất đồng bộ; chỉ truyền các claims có thể kiểm tra và gắn với service identity/hop security.
-- Không dùng `ThreadLocal` tùy tiện để lưu secret, và không truyền inherited security context sang child thread mà không quản lý cleanup.
-- `SecurityContextHolderFilter` trong Spring Security 6 hỗ trợ lifecycle nhưng không đồng nghĩa context sau khi `setAuthentication` sẽ được lưu vào session. Bài cố ý chọn **stateless**.
+- Spring Security filters manage context per request/thread; `OncePerRequestFilter` does not guarantee single execution across **every async/error dispatch**.
+- If controllers/services use `@Async`, custom thread executors, or reactive bridges, use **controlled context propagation** (such as `DelegatingSecurityContext...` where appropriate), or pass an explicit verified identity object.
+- Never blindly send raw `SecurityContext` over a message broker or async job queue; pass only verifiable claims bound to service identity and hop security.
+- Never use `ThreadLocal` carelessly to store secrets, and never propagate inherited security contexts to child threads without lifecycle cleanup.
+- `SecurityContextHolderFilter` in Spring Security 6 assists lifecycle management, yet calling `setAuthentication` does not mean the context will be saved into a session. This lesson intentionally chooses **stateless**.
 
-## 8. Authorization sau HMAC: từ endpoint tới resource owner
+## 8. Authorization After HMAC: From Endpoint to Resource Owner
 
-Đưa identity vào `SecurityContext` mới giải quyết bước đầu. Ví dụ sau minh họa method security:
+Putting an identity into `SecurityContext` only solves the first step. The following snippet illustrates method security:
 
 ```java
-// Đoạn minh họa trong một @RestController / @Service đã được cấu hình.
+// Illustrative snippet inside a configured @RestController / @Service.
 @PreAuthorize("hasAuthority('orders:create')")
 public OrderReceipt createOrder(
         @AuthenticationPrincipal HmacVerifier.VerifiedPrincipal caller,
         CreateOrderCommand command,
         String idempotencyKey) {
 
-    // Service tiếp tục kiểm tra quyền theo action/tenant/resource.
-    // caller.tenantId() xuất phát từ KeyRecord đã verify.
-    // Tuyệt đối không tin riêng X-Tenant-Id để truy vấn dữ liệu tenant.
+    // The service continues checking permissions by action/tenant/resource.
+    // caller.tenantId() comes from the verified KeyRecord.
+    // Never trust X-Tenant-Id alone to query tenant data.
     return orderService.createForVerifiedTenant(
             caller.tenantId(), caller.account(),
             command, idempotencyKey);
 }
 ```
 
-Đây là **đoạn minh họa tích hợp**, không phải source file hoàn chỉnh: `OrderReceipt`, `CreateOrderCommand`, `orderService` do ứng dụng định nghĩa.
+This is an **integration snippet**, not a complete source file: `OrderReceipt`, `CreateOrderCommand`, and `orderService` are defined by the application.
 
-**Không chỉ dùng annotation rồi bỏ qua data-level authz.** Với endpoint đọc hoặc cập nhật order:
+**Never rely solely on annotations while skipping data-level authz.** For endpoints reading or updating orders:
 
 ```sql
 SELECT id, tenant_id, amount_minor
@@ -992,26 +992,26 @@ WHERE id = :order_id
   AND tenant_id = :verified_tenant_id;
 ```
 
-`:verified_tenant_id` phải đến từ `VerifiedPrincipal`/**trusted authorization context**, không phải raw request header do caller tự chọn. Ngay cả khi tenant đúng, backend còn cần kiểm tra **principal role/scope/operation** và các business constraints.
+`:verified_tenant_id` must come from `VerifiedPrincipal`/**trusted authorization context**, not a raw request header chosen by the caller. Even when the tenant matches, the backend must still check **principal role/scope/operation** and business constraints.
 
-### Các lỗi cần tách biệt
+### Errors That Must Be Kept Distinct
 
-- Bad HMAC/unknown key/expired key → **authentication failure** (thường 401).
-- Correct HMAC nhưng principal không có `orders:create` → **authorization failure** (thường 403).
-- Correct HMAC, authority hợp lệ, nhưng order thuộc tenant khác → **resource authorization failure**, không trả dữ liệu tenant khác.
-- Correct HMAC/nonce nhưng retry cùng Idempotency-Key đã commit → **idempotency outcome**, không phải replay attack nếu attempt có nonce mới.
+- Bad HMAC / unknown key / expired key → **authentication failure** (typically 401).
+- Valid HMAC, but principal lacks `orders:create` → **authorization failure** (typically 403).
+- Valid HMAC and valid authority, but order belongs to another tenant → **resource authorization failure**; never return another tenant's data.
+- Valid HMAC/nonce, yet retry with the same `Idempotency-Key` already committed → **idempotency outcome**, not a replay attack if the attempt carries a new nonce.
 
-## 9. Replay protection nằm ở filter hay tầng riêng?
+## 9. Does Replay Protection Belong in the Filter or a Separate Layer?
 
-### Timestamp freshness và nonce atomic claim
+### Timestamp Freshness and Atomic Nonce Claim
 
-Filter gọi verifier ở **điểm authentication**. Verifier kiểm tra signed timestamp `t` trong:
+The filter calls the verifier at the **authentication step**. The verifier checks the signed timestamp `t` against:
 
 \[
 now-300 \le t \le now+300
 \]
 
-Sau MAC đúng, claim nonce trong store:
+After the MAC passes, claim the nonce in the store:
 
 ```text
 ReplayScope = (
@@ -1023,19 +1023,19 @@ ReplayScope = (
 )
 ```
 
-Không đặt `keyId` vào namespace nếu cần nonce **không thể dùng lại xuyên k1→k2** cùng tenant/client. Với time window ±W, nonce có thể cần giữ **ít nhất `2W + margin`** kể từ lúc claim. Profile này chọn `605 s` = 2×300 + 5 giây cho lab; production cần xét clock drift, store TTL resolution và failover.
+Do not include `keyId` in the namespace if nonces must remain **non-reusable across k1→k2** for the same tenant/client. With a ±W time window, the nonce may need to be retained for **at least `2W + margin`** from the moment of claim. This profile chooses `605 s` = 2×300 + 5 seconds for the lab; production must account for clock drift, store TTL resolution, and failover.
 
-Redis minh họa nguyên tắc atomic:
+Redis example illustrating the atomic principle:
 
 ```redis
 SET replay:<encoded-scope>:<nonce> 1 NX EX 605
 ```
 
-`SET NX EX` là atomic trong một Redis instance/consistency domain phù hợp, nhưng **replication/failover bất đồng bộ có thể làm mất claim**, không tự có exactly-once trên nhiều vùng. Shared nonce store phải có semantics đủ mạnh cho threat model. Nếu timeout không rõ claim outcome, **fail closed** trước business side effect.
+`SET NX EX` is atomic within a matching single Redis instance/consistency domain, yet **asynchronous replication/failover can lose a claim**, so it does not automatically provide cross-region exactly-once guarantees. The shared nonce store must offer semantics strong enough for your threat model. If a timeout leaves the claim outcome uncertain, **fail closed** before any business side effect.
 
-### Vì sao claim nonce sau HMAC?
+### Why Claim the Nonce After HMAC?
 
-Nếu claim sớm từ untrusted `clientId/nonce`, attacker có thể gửi MAC rác để chiếm nonce của client/tenant khác. Đường đúng:
+If claimed early using untrusted `clientId/nonce`, an attacker could send junk MACs to exhaust or pre-occupy nonces belonging to another client/tenant. Correct pipeline:
 
 ```text
 strict parse -> key scoped lookup -> verify state/timestamp
@@ -1043,27 +1043,27 @@ strict parse -> key scoped lookup -> verify state/timestamp
   -> authenticated SecurityContext -> authorization -> business
 ```
 
-**Không cố rollback nonce claim sau response 403/429/5xx** trừ khi có protocol riêng đã được phân tích an toàn. Đối với request signed attempt đã qua HMAC, retry cần **nonce mới, timestamp mới, HMAC mới**.
+**Do not try to roll back a nonce claim after a 403/429/5xx response** unless a dedicated protocol has been analyzed for safety. For signed attempts that already passed HMAC, retries require a **new nonce, new timestamp, and new HMAC**.
 
-### Nonce khác Idempotency-Key
+### Nonce vs. Idempotency-Key
 
-`Nonce` chống chấp nhận lại **cùng signed attempt**. `Idempotency-Key` chống chạy lại **cùng logical business operation** sau khi client ký attempt mới. Khi rotate từ k1 sang k2:
+`Nonce` prevents re-accepting **the same signed attempt**. `Idempotency-Key` prevents re-executing **the same logical business operation** after the client signs a new attempt. When rotating from k1 to k2:
 
 ```text
 Operation = create-order-A-42
-Idempotency-Key = order-alpha-001  // giữ nguyên
+Idempotency-Key = order-alpha-001  // kept unchanged
 
 Attempt 1: keyid=k1, nonce=N1, ts=T1, sig=HMAC(K1,M1)
 Attempt 2: keyid=k2, nonce=N2, ts=T2, sig=HMAC(K2,M2)
 ```
 
-Hai attempts có thể đều qua authentication/replay gate nếu keys còn hợp lệ vào lúc xác minh; backend phải dùng **tenant/principal/operation/idempotency-key + business fingerprint** để tạo tối đa một order.
+Both attempts may pass the authentication/replay gate if both keys are valid at verification time; the backend must use **tenant/principal/operation/idempotency-key + business fingerprint** to create at most one order.
 
-## 10. Key rotation và secret injection trong Spring application
+## 10. Key Rotation and Secret Injection in a Spring Application
 
-### Secret theo version, không thay value sau cùng key ID
+### Versioned Secrets Rather Than Swapping Values Under the Same Key ID
 
-Một bản ghi khóa ví dụ:
+Example key records:
 
 ```text
 KeyRef(production, orders-api, tenant-alpha, integrator-7, k1)
@@ -1071,41 +1071,41 @@ KeyRef(production, orders-api, tenant-alpha, integrator-7, k1)
   -> VERIFY_ONLY, verifyUntil = T2
 
 KeyRef(production, orders-api, tenant-alpha, integrator-7, k2)
-  -> Secret K2 (mới, độc lập)
+  -> Secret K2 (new, independent)
   -> ACTIVE, verifyUntil = T3
 ```
 
-- `KeyRef` phải map bất biến tới đúng secret material/algorithm policy.
-- Client được chuyển sang ký bằng K2; server tiếp tục verify K1 trong overlap **có hard deadline**.
-- `VERIFY_ONLY` là **policy hạn chế signer**, không phải phép chứng minh người giữ K1 không thể tạo MAC mới; ai có K1 vẫn ký mới được đến lúc verifier ngừng nhận.
-- Sau `serverNow >= verifyUntil`, k1 bị reject **dù HMAC toán học vẫn đúng**.
-- Key bị compromise phải **REVOKED ngay**, không chờ overlap.
-- Không “cứu” request `keyid=k2` sai tag bằng cách tự thử K1: explicit key ID chọn **duy nhất một secret**.
+- `KeyRef` must map immutably to the exact secret material/algorithm policy.
+- Clients switch to signing with K2; the server continues verifying K1 during the overlap **with a hard deadline**.
+- `VERIFY_ONLY` is a **policy restricting the signer**, not proof that holders of K1 cannot generate new MACs; anyone holding K1 can still sign until the verifier stops accepting it.
+- Once `serverNow >= verifyUntil`, k1 is rejected **even if the HMAC is mathematically valid**.
+- Compromised keys must be **REVOKED immediately**, without waiting for an overlap window.
+- Never "rescue" a `keyid=k2` request with a bad tag by trying K1: an explicit key ID selects **only one secret**.
 
-### Secret injection
+### Secret Injection
 
-Source của `KeyDirectory` phải dùng **workload identity + allowlisted secret references**, ví dụ secret manager, KMS/HSM hoặc protected volume. Không:
+The `KeyDirectory` source must use **workload identity + allowlisted secret references**, such as a secret manager, KMS/HSM, or protected volume. Never:
 
-- Hardcode K1/K2 vào `@Configuration`, `application.yml` công khai, git, Docker image hoặc test logs.
-- Nhận `X-Secret-Path`/`keyId` từ HTTP rồi ghép thành file path hoặc provider resource name tùy ý.
-- Đưa raw secret vào `Authentication.credentials`/`principal` hoặc metrics.
-- Fallback sang dev secret khi KMS unavailable; nếu không biết key state đáng tin, **fail closed**.
+- Hardcode K1/K2 in `@Configuration`, public `application.yml`, git, Docker images, or test logs.
+- Take `X-Secret-Path`/`keyId` from HTTP and concatenate it into an arbitrary file path or provider resource name.
+- Place raw secrets into `Authentication.credentials`/`principal` or metrics.
+- Fall back to a dev secret when KMS is unavailable; if trusted key state cannot be determined, **fail closed**.
 
-### Cache key state khi ứng dụng có nhiều replica
+### Caching Key State Across Multiple Application Replicas
 
-`Map<KeyRef, KeyRecord>` local có thể giúp đọc nhanh nhưng nếu key directory báo K1 `REVOKED`, một replica vẫn cache `VERIFY_ONLY` sẽ còn chấp nhận kẻ có K1. Muốn revocation đáng tin:
+A local `Map<KeyRef, KeyRecord>` speeds up reads, yet if the key directory marks K1 `REVOKED`, a replica still caching `VERIFY_ONLY` will continue accepting a holder of K1. For reliable revocation:
 
-1. Versioned policy/key snapshot và hard verification deadline theo server clock.
-2. Cache invalidation/push hoặc bounded freshness; quarantine instance không cập nhật revoke barrier.
-3. Key rotation: **provision K2 trên toàn fleet trước khi client ký K2**.
-4. Failover/restore không phục hồi K1 từ backup cũ để tái chấp nhận.
-5. Theo dõi by-key acceptance sau revoke; không chỉ kiểm tra một node.
+1. Versioned policy/key snapshots and hard verification deadlines against the server clock.
+2. Cache invalidation/push or bounded freshness; quarantine instances that fail to update past the revocation barrier.
+3. Key rotation: **provision K2 across the entire fleet before the client signs with K2**.
+4. Failover/restore must never resurrect K1 from an old backup for re-acceptance.
+5. Monitor per-key acceptance after revocation; do not check only a single node.
 
-**`SecurityContext` stateless không giải quyết key cache stale**: context mới cho mỗi request vẫn có thể được tạo từ một key record lỗi thời.
+**A stateless `SecurityContext` does not solve stale key caches**: a brand-new context for each request can still be built from an outdated key record.
 
-## 11. Proxy/gateway và signed request semantics
+## 11. Proxies/Gateways and Signed Request Semantics
 
-Bên ngoài Spring filter, HTTP có thể đã bị thay đổi:
+Outside the Spring filter, HTTP may already have been altered:
 
 ```mermaid
 sequenceDiagram
@@ -1136,30 +1136,30 @@ sequenceDiagram
     end
 ```
 
-| Tình huống | Lỗi nguy hiểm | Biện pháp |
+| Scenario | Dangerous Failure | Mitigation |
 |---|---|---|
-| Gateway thay public Host bằng internal Host | Client ký khác host verifier thấy | Verify tại edge hoặc dùng trusted public authority snapshot |
-| `X-Forwarded-Host` do caller gửi | Tự chọn audience/host lookup | Strip/overwrite tại ingress; không đọc untrusted forwarded header |
-| Path decoding/normalization khác | Spring controller chạy trên route B, HMAC ký route A | Chốt raw target contract; reject ambiguity; test encoded slash/`%2F` |
-| Query parameter reorder | Một bên canonicalize khác bên kia | Profile này reject query; profile khác phải định nghĩa canonical query |
-| HTTP/2 `:authority` khác `Host` | Gateway route khác verifier lookup | Reject conflicts ở protocol boundary |
-| Hai Authorization occurrences | Container/proxy chọn first/last khác nhau | Reject trước khi bị merge, kiểm tra downstream cardinality |
-| Duplicate signed header | Verifier ký giá trị A, controller dùng B | Reject; chỉ tạo một signed snapshot |
-| Chunked/content-length smuggling | Proxy/backend hiểu số bytes khác nhau | Reject malformed framing ở ingress, thống nhất request boundary |
-| Body JSON được serialize lại | SHA-256 khác hoặc backend thực thi JSON khác | Hash đúng representation được chuyển tiếp, không mutate sau verify |
-| Transparent compression/decompression | Raw bytes được ký không còn giống downstream | Contract Content-Encoding; reject unsupported transforms |
-| Proxy tự retry POST | Gửi lại nguyên tag/nonce | Shared replay gate reject, client retry bằng nonce mới |
-| Backend đi đường khác filter | Endpoint bỏ HMAC authentication | Bảo vệ internal routes, multiple chain matchers và hop authorization |
-| Auth principal header do caller khai | Backend tin `X-Authenticated-User` giả | Xóa external copy; chỉ dùng context từ trusted filter |
-| TLS termination trước app | Servlet `isSecure` có thể không phản ánh public TLS | Enforce HTTPS trên trusted gateway, bảo vệ hop nội bộ |
+| Gateway replaces public Host with internal Host | Client signs a different host than verifier sees | Verify at edge or forward trusted public authority snapshot |
+| Caller sends `X-Forwarded-Host` | Caller picks audience/host lookup | Strip/overwrite at ingress; never read untrusted forwarded headers |
+| Path decoding/normalization mismatch | Spring controller runs route B while HMAC signed route A | Lock down raw target contract; reject ambiguity; test encoded slashes/`%2F` |
+| Query parameter reordering | One side canonicalizes differently | This profile rejects queries; other profiles must define canonical query rules |
+| HTTP/2 `:authority` differs from `Host` | Gateway routes differently from verifier lookup | Reject conflicts at protocol boundary |
+| Two `Authorization` occurrences | Container/proxy picks first vs. last differently | Reject before merging; check downstream cardinality |
+| Duplicate signed header | Verifier signs value A, controller uses value B | Reject; produce a single signed snapshot |
+| Chunked/content-length smuggling | Proxy and backend disagree on byte count | Reject malformed framing at ingress; align request boundaries |
+| JSON body re-serialized | SHA-256 differs or backend executes different JSON | Hash exact forwarded representation; never mutate after verification |
+| Transparent compression/decompression | Signed raw bytes no longer match downstream | Enforce `Content-Encoding` contract; reject unsupported transforms |
+| Proxy auto-retries POST | Re-sends identical tag/nonce | Shared replay gate rejects; client retries with new nonce |
+| Backend reachable via another path bypassing filter | Endpoint skips HMAC authentication | Protect internal routes, chain matchers, and hop authorization |
+| Caller supplies auth principal header | Backend trusts spoofed `X-Authenticated-User` | Strip external copies; accept context only from trusted filter |
+| TLS terminated ahead of app | Servlet `isSecure` may not reflect public TLS | Enforce HTTPS at trusted gateway and secure internal hops |
 
-**Không mặc định `HttpServletRequest.getRequestURI()` là nguồn “raw wire target” tuyệt đối sau mọi proxy/container.** Code khóa chặt `/api/hmac/orders` và không query để giảm ambiguity; production cần chứng minh container, reverse proxy và endpoint thực thi **cùng target** (hoặc verify tại boundary có original target được bảo vệ).
+**Do not assume `HttpServletRequest.getRequestURI()` is an infallible "raw wire target" behind every proxy/container.** The code locks down `/api/hmac/orders` with no query to reduce ambiguity; production must prove the container, reverse proxy, and executing endpoint see **the same target** (or verify at the boundary preserving the original protected target).
 
-## 12. Một số lựa chọn Spring Security thay thế
+## 12. Alternative Spring Security Options
 
 ### `AuthenticationManager` + `AuthenticationProvider`
 
-Nếu muốn chia code, có thể thiết kế:
+If you want to split the code further, you can structure it as:
 
 ```text
 HmacAuthenticationConverter
@@ -1176,65 +1176,65 @@ AuthenticationFilter
   -> success context handler / failure entry point
 ```
 
-Lợi điểm: tái sử dụng cách Spring xử lý authenticate/failure, unit test provider độc lập, phù hợp nhiều authentication schemes. Nhưng vẫn cần **bounded repeatable body**, HTTP cardinality và raw target trust boundary. Đừng dùng `UsernamePasswordAuthenticationToken` với `principal=clientId` và `credentials=raw secret from request` để biến HMAC thành mật khẩu được gửi lên server.
+Benefits: reuses Spring's authenticate/failure handling, unit-tests the provider independently, and fits multi-scheme setups. Yet you still need **bounded repeatable bodies**, HTTP cardinality checks, and raw target trust boundaries. Never use `UsernamePasswordAuthenticationToken` with `principal=clientId` and `credentials=raw secret from request`, turning HMAC into a password sent to the server.
 
-### Khi nào dùng WebFlux?
+### When to Use WebFlux?
 
-`SecurityWebFilterChain` và `WebFilter` có mô hình reactive body (một lần subscribe, `DataBuffer` ownership/retention) và `ReactiveSecurityContextHolder`. **Không copy nguyên `OncePerRequestFilter`, `HttpServletRequestWrapper` hoặc `ThreadLocal` của bài sang WebFlux**. HMAC canonicalization và security invariants vẫn giống về mặt mật mã, nhưng implementation phải quản lý reactive body và cancellation/backpressure riêng.
+`SecurityWebFilterChain` and `WebFilter` use a reactive body model (single subscription, `DataBuffer` ownership/retention) and `ReactiveSecurityContextHolder`. **Do not copy this lesson's `OncePerRequestFilter`, `HttpServletRequestWrapper`, or `ThreadLocal` into WebFlux**. Cryptographic HMAC canonicalization and security invariants remain the same, yet the implementation must manage reactive bodies and cancellation/backpressure separately.
 
-### Khi nào xác minh ở API gateway thay vì service?
+### When to Verify at the API Gateway Instead of the Service?
 
-Nếu gateway được tin, có thể verify HMAC tại edge rồi gửi authenticated identity sang Spring service. Khi đó cần **xác thực service-to-service hop** (mTLS hoặc signed/internal identity context), bảo vệ request semantics và ngăn client kết nối thẳng backend hoặc giả `X-Authenticated-*`. Đừng đồng thời tin một header identity không bảo vệ và bỏ filter trong backend.
+If the gateway is trusted, you can verify HMAC at the edge and pass an authenticated identity to the Spring service. This requires **authenticating the service-to-service hop** (mTLS or signed/internal identity context), preserving request semantics, and blocking direct client connections to the backend or spoofed `X-Authenticated-*` headers. Never simultaneously trust an unprotected identity header and remove the backend filter.
 
-## 13. Observability và failure policy trong authentication filter
+## 13. Observability and Failure Policy in the Authentication Filter
 
-| Sự kiện | Phản hồi công khai gợi ý | Log/metric nội bộ an toàn |
+| Event | Recommended Public Response | Safe Internal Log / Metric |
 |---|---|---|
-| Missing/malformed Authorization | 401 chung | `hmac_auth_malformed` |
-| Unknown client/tenant/key ID | 401 chung | `hmac_key_not_found`, ID được pseudonymize |
-| HMAC mismatch | 401 chung | `hmac_signature_mismatch` |
-| Timestamp ngoài cửa sổ | 401 chung | `hmac_timestamp_invalid` |
-| Key PREPARED/REVOKED/expired | 401 chung | `hmac_key_state_rejected` |
-| Nonce duplicate | 401 chung | `hmac_nonce_replay` |
+| Missing/malformed Authorization | Generic 401 | `hmac_auth_malformed` |
+| Unknown client/tenant/key ID | Generic 401 | `hmac_key_not_found`, pseudonymized ID |
+| HMAC mismatch | Generic 401 | `hmac_signature_mismatch` |
+| Timestamp outside window | Generic 401 | `hmac_timestamp_invalid` |
+| Key PREPARED/REVOKED/expired | Generic 401 | `hmac_key_state_rejected` |
+| Duplicate nonce | Generic 401 | `hmac_nonce_replay` |
 | Body >16 KiB | 413 | `hmac_body_oversize` |
 | Key directory unavailable | 503 / fail closed | `hmac_key_source_unavailable` |
 | Nonce store unavailable | 503 / fail closed | `hmac_nonce_store_unavailable` |
-| Authenticated, thiếu quyền | 403 | `hmac_resource_forbidden` |
-| Authenticated, vượt quota | 429 | `hmac_rate_limited` |
-| Idempotency fingerprint mismatch | 409 theo API contract | `idempotency_conflict` |
+| Authenticated, lacks permission | 403 | `hmac_resource_forbidden` |
+| Authenticated, exceeds quota | 429 | `hmac_rate_limited` |
+| Idempotency fingerprint mismatch | 409 per API contract | `idempotency_conflict` |
 
-**Public response không nên lộ key có tồn tại, secret version, expected signature, nonce store key hoặc tenant khác**. Phân biệt 401/503 theo loại lỗi dependency là hữu ích, nhưng cần tránh tạo oracle thông qua response latency, body hoặc headers.
+**Public responses must not disclose whether a key exists, secret versions, expected signatures, nonce store keys, or other tenants.** Distinguishing 401/503 by dependency failure type is helpful, yet avoid creating timing, body, or header oracles.
 
-### Secret và body trong logs
+### Secrets and Bodies in Logs
 
-Không log:
+Never log:
 
-- Shared secret, kết quả trả về của secret manager/KMS hoặc provider tokens.
-- Raw `Authorization` header, full HMAC tag hay expected tag.
-- Canonical request có dữ liệu cá nhân nếu không có redaction được kiểm soát.
-- Raw body order chứa PII.
-- SecurityContext như một object chứa mọi metadata nhạy cảm khi logger tự động gọi `toString()`.
+- Shared secrets, secret manager/KMS responses, or provider tokens.
+- Raw `Authorization` headers, full HMAC tags, or expected tags.
+- Canonical requests containing personal data without controlled redaction.
+- Raw order bodies containing PII.
+- `SecurityContext` as an object exposing sensitive metadata when a logger calls `toString()`.
 
-Chỉ log reason category, trace ID, server-side policy revision/hashed key ref và khoảng thời gian cần thiết. `MessageDigest.isEqual` giúp tránh early-exit compare trên tag; **không hứa toàn pipeline có timing hoàn toàn constant-time**, vì key lookup, parser, KMS, nonce store và authorization có runtime khác nhau.
+Log only reason categories, trace IDs, server-side policy revisions/hashed key refs, and required durations. `MessageDigest.isEqual` avoids early-exit tag comparisons; **never promise the entire pipeline runs in constant time**, since key lookups, parsers, KMS, nonce stores, and authorization have varying runtimes.
 
-## 14. Chiến lược kiểm thử filter với MockMvc và integration
+## 14. Testing Strategy for the Filter with MockMvc and Integration
 
-Một test HMAC filter **không** chỉ gọi `Mac.doFinal` thành công. Nó phải chứng minh **Spring chain chặn/cho qua đúng lúc** và body không bị filter tiêu thụ trước controller.
+An HMAC filter test does **not** merely verify `Mac.doFinal` returns true. It must prove **the Spring chain blocks/allows at the right moment** and the body is not consumed by the filter before reaching the controller.
 
-### 14.1. Arrange fixtures
+### 14.1. Arranging Fixtures
 
-- Sử dụng `Clock.fixed` và key fixture 32 random bytes; không dùng production secret.
-- Fake `KeyDirectory` chứa đúng một tenant/client/key ID, keyState ACTIVE và verifyUntil còn hạn.
-- Fake `NonceStore` có atomic claim trong một JVM để test điều kiện logic, **không dùng làm production**.
-- Test signer **độc lập** dựng đúng canonical text rồi HMAC, không chỉ gọi lại chính method verifier một cách làm cùng lỗi ở hai phía.
-- `MockMvc` được thiết lập qua Spring Security filter chain thật, không gọi controller trực tiếp bỏ qua filter.
-- Một controller test trả checksum/body length (dữ liệu giả) để xác nhận `@RequestBody` vẫn nhận raw bytes sau authentication.
+- Use `Clock.fixed` and a 32-random-byte fixture key; never use production secrets.
+- Fake `KeyDirectory` holding a single tenant/client/key ID with `ACTIVE` keyState and unexpired `verifyUntil`.
+- Fake `NonceStore` supporting atomic claims within a single JVM to test logic conditions—**never for production**.
+- An **independent** test signer constructing the canonical text and computing HMAC, rather than calling the verifier's own helper (which would replicate the same bug on both sides).
+- `MockMvc` configured through the real Spring Security filter chain, not calling controllers directly bypassing filters.
+- A test controller returning a checksum/body length (synthetic data) to confirm `@RequestBody` still receives exact raw bytes post-authentication.
 
-### 14.2. Một skeleton MockMvc
+### 14.2. A MockMvc Skeleton
 
 ```java
-// Minh họa test body và security filter; test fixture
-// signedHeaderForFixture(...) do test client riêng xây bằng raw key.
+// Illustrates body and security filter testing; test fixture
+// signedHeaderForFixture(...) is built by a separate test client using raw key.
 @AutoConfigureMockMvc
 @SpringBootTest
 class SignedOrdersHttpTest {
@@ -1264,115 +1264,115 @@ class SignedOrdersHttpTest {
 }
 ```
 
-**Đây là skeleton**, chưa thể chạy độc lập vì chưa khai báo `fixtureFreshNonce`, `signedHeaderForFixture`, test beans và controller. Để có test runnable hoàn chỉnh, triển khai test signer theo **cùng byte contract nhưng độc lập code path**, fake key directory/nonce store và một handler tại endpoint. Kiểm tra exact body bytes trong controller bằng SHA-256 hoặc so mảng bytes, không chỉ status 200.
+**This is a skeleton**, not runnable standalone because `fixtureFreshNonce`, `signedHeaderForFixture`, test beans, and the controller are not declared. For a full runnable test, implement a test signer following **the exact byte contract via an independent code path**, a fake key directory/nonce store, and an endpoint handler. Verify exact body bytes inside the controller using SHA-256 or byte-array comparison, not merely HTTP status 200.
 
-### 14.3. Điều cần khẳng định từ test
+### 14.3. What Tests Must Assert
 
-- Khi chữ ký thiếu/sai: **controller không được chạy**.
-- Khi nonce trùng: controller chỉ chạy ở attempt đầu.
-- Khi body đã được filter đọc: `@RequestBody byte[]` của controller vẫn nhận nguyên bytes.
-- Khi body bị sửa 1 byte: HMAC mismatch, bất kể JSON vẫn parse được.
-- Khi key revoked hoặc hết hạn: reject dù MAC đúng.
-- Khi filter đưa principal vào context: `@PreAuthorize`/controller thấy account/tenant/authorities từ server key record; request không thể tự đặt role.
-- Khi handler ném `AccessDeniedException`: filter **không đổi** lỗi này thành “bad signature” do catch trùm.
-- Khi user đã xác thực nhưng thiếu quyền: 403; khi chưa xác thực: 401.
-- Đúng một `HmacAuthenticationFilter` trong security chain; không duplicate Servlet registration.
+- When signature is missing/invalid: **the controller must not execute**.
+- When nonce is duplicated: the controller runs only on the first attempt.
+- When the filter has already read the body: the controller's `@RequestBody byte[]` still receives the intact bytes.
+- When the body is modified by 1 byte: HMAC mismatch, even if the JSON still parses.
+- When the key is revoked or expired: rejected even if the MAC matches.
+- When the filter populates the context: `@PreAuthorize`/controller sees account/tenant/authorities from the server key record; the request cannot declare its own role.
+- When a handler throws `AccessDeniedException`: the filter **does not convert** it into "bad signature" via an overly broad catch.
+- When authenticated user lacks permission: 403; when unauthenticated: 401.
+- Exactly one `HmacAuthenticationFilter` in the security chain; no duplicate Servlet registration.
 
-## 15. Ma trận kiểm thử HMAC Authentication filter
+## 15. HMAC Authentication Filter Test Matrix
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test Case | Action | Expectation |
 |---|---|---|
-| Missing Authorization | Không gửi auth header | 401, controller không chạy |
-| Wrong auth scheme | Dùng `Bearer` trên HMAC-only route | 401, không fallback |
-| Bad auth syntax | Sai quote/comma/order/extra param | Reject |
-| Duplicate Authorization | Hai header occurrences | Reject tại gateway/filter |
-| Duplicate `keyid` auth-param | `keyid=k1, KEYID=k2` | Reject parser |
-| Uppercase scheme/name | `hmac-v1 CLIENT=...` | Names được xử lý đúng theo grammar |
-| Uppercase values | `tenant-alpha` → `TENANT-ALPHA` | ID khác, lookup/MAC fail |
-| Unknown tenant | Tenant chưa provision | 401, không tiết lộ tenant tồn tại |
-| Unknown client | Client chưa có key trong tenant | 401 |
-| Unknown keyId | `keyid=k999` | 401, không try-all keys |
-| Same keyId across tenants | Alpha và beta đều có k1 | Lookup đúng secret theo tenant |
-| Key ID modified | Đổi k1→k2, giữ HMAC cũ | Reject |
-| Tenant modified | Đổi `X-Tenant-Id`, giữ HMAC cũ | Reject |
-| Timestamp outside window | `ts=now−301` hoặc `now+301` | Reject |
-| Timestamp at boundary | `now±300` | Pass freshness nếu các điều kiện khác pass |
-| Millisecond timestamp | `ts` có 13 chữ số | Reject |
-| Noncanonical nonce | Base64URL padding/pad bits sai | Reject |
-| Truncated MAC | Tag <32 bytes raw | Reject |
-| Body modified | Thay amountMinor, giữ tag | Reject |
-| Wrong Host | Không phải `api.example.test` | Reject |
-| Duplicate Host | Hai occurrences | Reject ingress/filter |
-| Raw target with query | `/api/hmac/orders?x=1` | Reject theo profile |
-| Percent-encoded path ambiguity | Route cùng logic nhưng raw URI khác | Reject/canonical mismatch |
-| `Content-Type` khác | `application/json; charset=utf-8` | Reject theo strict profile |
-| Signed header duplicate | Hai `X-Tenant-Id` | Reject |
-| Compressed body | `Content-Encoding: gzip` | Reject theo profile |
-| 16 KiB body | Hợp lệ nếu HMAC đúng và body nonempty | Có thể pass |
-| 16 KiB +1 byte | Vượt bounded read | 413, không controller |
-| Filter reads body first | Controller dùng `@RequestBody` | Vẫn nhận exact body bytes |
-| Key PREPARED | Có secret nhưng chưa activate | Reject |
-| Key VERIFY_ONLY | HMAC đúng, còn deadline | Verify tạm thời |
-| Key REVOKED | HMAC đúng/nonce mới | Reject |
-| Key at verifyUntil | ServerNow đúng deadline | Reject upper-exclusive |
-| Key lookup outage | Registry trả lỗi | 503/fail closed |
+| Missing Authorization | Omit auth header | 401, controller does not run |
+| Wrong auth scheme | Use `Bearer` on HMAC-only route | 401, no fallback |
+| Bad auth syntax | Invalid quotes/commas/order/extra param | Rejected |
+| Duplicate Authorization | Two header occurrences | Rejected at gateway/filter |
+| Duplicate `keyid` auth-param | `keyid=k1, KEYID=k2` | Rejected by parser |
+| Uppercase scheme/names | `hmac-v1 CLIENT=...` | Names handled per grammar |
+| Uppercase values | `tenant-alpha` → `TENANT-ALPHA` | Different ID, lookup/MAC fails |
+| Unknown tenant | Unprovisioned tenant | 401, no tenant existence leak |
+| Unknown client | Client has no key in tenant | 401 |
+| Unknown keyId | `keyid=k999` | 401, no try-all keys |
+| Same keyId across tenants | Both alpha and beta have k1 | Looks up right secret per tenant |
+| Key ID modified | Change k1→k2, keep old HMAC | Rejected |
+| Tenant modified | Change `X-Tenant-Id`, keep old HMAC | Rejected |
+| Timestamp outside window | `ts=now−301` or `now+301` | Rejected |
+| Timestamp at boundary | `now±300` | Passes freshness if other checks pass |
+| Millisecond timestamp | `ts` has 13 digits | Rejected |
+| Noncanonical nonce | Wrong Base64URL padding/pad bits | Rejected |
+| Truncated MAC | Tag <32 raw bytes | Rejected |
+| Body modified | Change amountMinor, keep tag | Rejected |
+| Wrong Host | Not `api.example.test` | Rejected |
+| Duplicate Host | Two occurrences | Rejected at ingress/filter |
+| Raw target with query | `/api/hmac/orders?x=1` | Rejected per profile |
+| Percent-encoded path ambiguity | Logically identical route with different raw URI | Rejected/canonical mismatch |
+| Different `Content-Type` | `application/json; charset=utf-8` | Rejected per strict profile |
+| Signed header duplicate | Two `X-Tenant-Id` headers | Rejected |
+| Compressed body | `Content-Encoding: gzip` | Rejected per profile |
+| 16 KiB body | Valid if HMAC matches and body non-empty | May pass |
+| 16 KiB +1 byte | Exceeds bounded read | 413, no controller |
+| Filter reads body first | Controller uses `@RequestBody` | Still receives exact body bytes |
+| Key PREPARED | Secret exists but not yet activated | Rejected |
+| Key VERIFY_ONLY | Valid HMAC, within deadline | Temporarily accepted |
+| Key REVOKED | Valid HMAC/fresh nonce | Rejected |
+| Key at verifyUntil | ServerNow equals exact deadline | Rejected (upper-exclusive) |
+| Key lookup outage | Registry returns error | 503/fail closed |
 | Nonce duplicate | Replay signed attempt | 401, no business side effect |
-| Nonce store unavailable | Không chắc claim outcome | 503/fail closed |
-| Nonce k1→k2 | Cùng nonce, khác key ID | Reject trong cùng tenant/client |
-| Nonce same text alpha/beta | Hai valid credentials khác tenant | Namespace độc lập |
-| HMAC valid, role missing | Principal không có authority | 403 |
-| HMAC valid, wrong resource owner | Signed tenant alpha, order thuộc beta | Backend authorization deny |
-| Request for non-HMAC route | Không khớp chain HMAC | Fallback chain deny theo bài |
-| Auto-registered filter duplicate | Filter vừa bean Servlet vừa in chain | Phải phát hiện và sửa |
-| Async/error dispatch | Re-dispatch hoặc executor khác | Test context propagation/lifecycle rõ |
-| Two concurrent same nonce | Hai verifier replicas | Tối đa một atomic claim pass |
-| Multi-region nonce failover | Claim đã ACK bị mất | Test replay risk/consistency |
-| K1 revoked on one replica | Replica khác cache stale | Must invalidate/quarantine/fail closed |
-| Retry after timeout | Same Idempotency-Key, new timestamp/nonce/tag | Không tạo duplicate order |
-| Proxy rewrites Host/path/body | Signed bytes/route khác | Reject hoặc verify tại trusted boundary |
-| Untrusted forwarded identity | Client tự thêm `X-Authenticated-Tenant` | Không được bypass |
-| Secret logs | Log line chứa raw key/Authorization | Test phải fail/redact |
+| Nonce store unavailable | Claim outcome uncertain | 503/fail closed |
+| Nonce k1→k2 | Same nonce, different key ID | Rejected within same tenant/client |
+| Same nonce text alpha/beta | Two valid credentials in different tenants | Independent namespaces |
+| Valid HMAC, missing role | Principal lacks authority | 403 |
+| Valid HMAC, wrong resource owner | Signed tenant alpha, order belongs to beta | Backend authorization denies |
+| Request for non-HMAC route | Does not match HMAC chain | Fallback chain denies per lesson |
+| Auto-registered duplicate filter | Filter both Servlet bean and in chain | Must detect and fix |
+| Async/error dispatch | Re-dispatch or different executor | Explicit context propagation/lifecycle tested |
+| Two concurrent identical nonces | Two verifier replicas | At most one atomic claim passes |
+| Multi-region nonce failover | ACKed claim lost | Test replay risk/consistency |
+| K1 revoked on one replica | Another replica holds stale cache | Must invalidate/quarantine/fail closed |
+| Retry after timeout | Same Idempotency-Key, new timestamp/nonce/tag | Does not create duplicate order |
+| Proxy rewrites Host/path/body | Different signed bytes/route | Rejected or verified at trusted boundary |
+| Untrusted forwarded identity | Client injects `X-Authenticated-Tenant` | Cannot bypass |
+| Secret logs | Log line contains raw key/Authorization | Test must fail/redact |
 
-### Bốn cấp test
+### Four Test Levels
 
-1. **Unit:** parser strict, Base64URL canonical, time window, key lifecycle, canonical bytes/JCA HMAC, nonce scope.
-2. **Filter/Web MVC:** `MockMvc` với Spring Security chain, 401/403/413/503, controller call count, body replay, authorization annotations.
-3. **Integration:** secret manager/key directory, nonce store atomic TTL, key cache invalidation, multi-client/tenant policy, idempotency DB transaction.
-4. **E2E/chaos:** HTTPS client qua proxy/gateway và ít nhất hai verifier instances, clock skew, Redis/KMS failure, key rotation, node failover và route bypass.
+1. **Unit:** strict parser, canonical Base64URL, time window, key lifecycle, canonical bytes/JCA HMAC, nonce scope.
+2. **Filter/Web MVC:** `MockMvc` with Spring Security chain, 401/403/413/503, controller invocation count, body replay, authorization annotations.
+3. **Integration:** secret manager/key directory, atomic TTL nonce store, key cache invalidation, multi-client/tenant policies, idempotency DB transactions.
+4. **E2E/chaos:** HTTPS client through proxy/gateway and at least two verifier instances, clock skew, Redis/KMS outages, key rotation, node failover, and route bypass attempts.
 
-### Không chứng minh nhầm “test pass = an toàn production”
+### Avoid Falsely Concluding "Tests Pass = Production Safe"
 
-- `MockMvc` có thể không tái hiện đầy đủ HTTP/1.1 smuggling, HTTP/2 pseudo-headers hay reverse-proxy rewrites.
-- Một local `ConcurrentHashMap` không chứng minh atomic replay claim trên đa replica.
-- Một filter thành công trên một API route không chứng minh không có **route khác** bypass security matcher.
-- Test `MessageDigest.isEqual` không chứng minh toàn HTTP endpoint có thời gian phản hồi constant-time.
-- Mọi thay đổi canonical contract cần **test vectors cross-language**, không chỉ unit test Java client và Java server dùng chung helper.
+- `MockMvc` may not fully reproduce HTTP/1.1 smuggling, HTTP/2 pseudo-headers, or reverse-proxy rewrites.
+- A local `ConcurrentHashMap` does not prove atomic replay claims across multiple replicas.
+- A filter succeeding on one API route does not prove **other routes** cannot bypass the security matcher.
+- Testing `MessageDigest.isEqual` does not prove the entire HTTP endpoint responds in constant time.
+- Any canonical contract change requires **cross-language test vectors**, not just Java client and server unit tests sharing a helper.
 
-## 16. Bài tập thực hành: Authentication filter cho Orders API
+## 16. Hands-On Exercise: Authentication Filter for the Orders API
 
-**Bối cảnh:** Dịch vụ Spring Boot MVC xử lý `POST /api/hmac/orders` cho hai tenant. Gateway kết thúc TLS bên ngoài và chuyển request tới ba Java replicas; các clients ký bằng HMAC-SHA256, có timestamp ±300 s, nonce ngẫu nhiên, key rotation và retry với Idempotency-Key. Service dùng Spring Security method authorization và database đa tenant.
+**Context:** A Spring Boot MVC service handles `POST /api/hmac/orders` for two tenants. A gateway terminates TLS externally and forwards requests to three Java replicas; clients sign using HMAC-SHA256, with ±300 s timestamp, random nonce, key rotation, and retries using Idempotency-Key. The service uses Spring Security method authorization and a multi-tenant database.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. **Chốt profile HMAC**: method, raw target, trusted Host, Content-Type, X-Tenant-Id, Idempotency-Key, client/key ID, timestamp, nonce, SHA-256 raw body, LF/UTF-8, HMAC-SHA256, Base64URL no padding.
-2. **Tạo các interfaces** `KeyDirectory` và `NonceStore` với source of truth đáng tin, key state có hard expiry và atomic claim with TTL; không dùng secret từ HTTP.
-3. **Cài `HmacVerifier`** bằng JCA `Mac` và `MessageDigest.isEqual`; strict parse duplicate auth-param, key lookup theo `(env,audience,tenant,client,keyId)`.
-4. **Tạo `ReplayableBodyRequest`** hoặc giải pháp thay thế phù hợp: filter đọc bounded body và controller vẫn nhận exact bytes; không dùng unlimited `readAllBytes()`.
-5. **Tạo `HmacAuthenticationFilter`** kế thừa `OncePerRequestFilter`, xử lý 401/413/503 đúng nhánh, set `SecurityContext` sau MAC và nonce, clear trong finally.
-6. **Đăng ký `SecurityFilterChain`** stateless, chỉ áp HMAC với `/api/hmac/**`, addFilterBefore authorization, fallback deny không có route hở; kiểm tra filter không được đăng ký hai lần.
-7. **Thử negative cases:** malformed signature/nonce, timestamp stale, body bị sửa, duplicate Authorization, wrong Host, key revoked, replay và KMS outage.
-8. **Kiểm tra principal:** chỉ từ verified key record và trusted authorities; thử fake `X-Roles: ADMIN`/`X-Authenticated-Tenant` để bảo đảm không nâng quyền.
-9. **Kết hợp authorization:** method permission `orders:create` và DB query predicate theo verified tenant; HMAC đúng nhưng truy cập order tenant khác vẫn bị deny.
-10. **Multi-replica nonce:** gửi cùng request song song qua hai instances và failover; tối đa một nonce claim được chấp nhận, không double side effect.
-11. **Key rotation:** verifier đã provision k2 trước signer; k1 VERIFY_ONLY hữu hạn; revoke k1 khẩn cấp phải làm mọi replica từ chối, không fallback.
-12. **Proxy/gateway:** test Host/`:authority`, raw path percent encoding, request smuggling, duplicate signed headers, body reserialization, forwarded metadata và hop security.
-13. **Retry/idempotency:** request k1 đã commit nhưng response mất, client re-sign bằng k2 với nonce/tag mới, Idempotency-Key giữ nguyên → chỉ một logical order.
-14. **Async/streaming review:** giải thích lý do wrapper synchronous chỉ phù hợp JSON 16 KiB; nếu cần Servlet async/WebFlux/upload lớn, thiết kế đúng body/event lifecycle thay vì copy mẫu.
+1. **Lock down the HMAC profile:** method, raw target, trusted Host, Content-Type, X-Tenant-Id, Idempotency-Key, client/key ID, timestamp, nonce, raw body SHA-256, LF/UTF-8, HMAC-SHA256, unpadded Base64URL.
+2. **Define `KeyDirectory` and `NonceStore` interfaces** backed by a trusted source of truth, key states with hard expiry, and atomic claim with TTL; never take secrets from HTTP.
+3. **Implement `HmacVerifier`** using JCA `Mac` and `MessageDigest.isEqual`; strictly parse duplicate auth-params, look up keys by `(env,audience,tenant,client,keyId)`.
+4. **Implement `ReplayableBodyRequest`** or an equivalent alternative: the filter reads a bounded body and the controller still receives exact bytes; never use unbounded `readAllBytes()`.
+5. **Implement `HmacAuthenticationFilter`** extending `OncePerRequestFilter`, handling 401/413/503 branches properly, setting `SecurityContext` after MAC and nonce, and clearing it in `finally`.
+6. **Register a stateless `SecurityFilterChain`** applying HMAC only to `/api/hmac/**`, `addFilterBefore` authorization, fallback deny with no open routes; verify the filter is not registered twice.
+7. **Test negative cases:** malformed signature/nonce, stale timestamp, altered body, duplicate Authorization, wrong Host, revoked key, replay, and KMS outage.
+8. **Verify principal:** strictly from verified key record and trusted authorities; test spoofed `X-Roles: ADMIN`/`X-Authenticated-Tenant` to confirm no privilege escalation.
+9. **Combine authorization:** method permission `orders:create` and DB query predicate by verified tenant; valid HMAC attempting to access another tenant's order must still be denied.
+10. **Multi-replica nonce:** send the same request concurrently through two instances and during failover; at most one nonce claim succeeds, with no double side effects.
+11. **Key rotation:** provision k2 on verifiers before signer uses it; finite `VERIFY_ONLY` window for k1; emergency revocation of k1 must cause all replicas to reject with no fallback.
+12. **Proxy/gateway:** test Host/`:authority`, raw path percent-encoding, request smuggling, duplicate signed headers, body re-serialization, forwarded metadata, and hop security.
+13. **Retry/idempotency:** k1 request committed but response lost; client re-signs with k2 using new nonce/tag and same Idempotency-Key → only one logical order created.
+14. **Async/streaming review:** explain why the synchronous wrapper fits only 16 KiB JSON; if Servlet async/WebFlux/large uploads are required, design proper body/event lifecycles instead of copying the sample.
 
-**Tiêu chí hoàn thành:** một HTTP request chưa xác thực **không thể tới controller với authenticated SecurityContext**; request HMAC hợp lệ tạo **`VerifiedPrincipal` từ trusted key record** sau khi nonce atomic claim; controller nhận **đúng signed raw body**; Spring authorization và backend resource checks tách biệt; key rotation, proxy và nhiều replica không mở đường replay/bypass.
+**Completion criteria:** an unauthenticated HTTP request **cannot reach the controller with an authenticated `SecurityContext`**; a valid HMAC request produces a **`VerifiedPrincipal` from the trusted key record** after atomic nonce claim; the controller receives **the exact signed raw body**; Spring authorization and backend resource checks remain separate; key rotation, proxies, and multiple replicas leave no replay or bypass paths open.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Authentication filter** là điểm nối **HTTP HMAC verification** với **Spring SecurityContext**. Một `OncePerRequestFilter` phải được đặt trong đúng `SecurityFilterChain`, kiểm tra **một Authorization hợp lệ + exact canonical bytes + đúng scoped HMAC secret + key lifecycle + signed timestamp/nonce**, claim nonce nguyên tử **trước khi tạo authenticated principal**, sau đó mới cho `AuthorizationFilter`/controller chạy với body nguyên vẹn. Với Servlet API, chú ý **body stream chỉ đọc một lần**, filter ordering, xử lý lỗi 401/503 tại đúng vị trí và tránh double registration. **Authentication không phải authorization**: tenant/resource rights, idempotency, multi-replica replay state, key rotation và sự nhất quán của proxy/gateway vẫn cần kiểm soát riêng.
+In `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, the **Authentication filter** bridges **HTTP HMAC verification** with **Spring `SecurityContext`**. A `OncePerRequestFilter` must be placed in the right `SecurityFilterChain`, verify **one valid `Authorization` + exact canonical bytes + exact scoped HMAC secret + key lifecycle + signed timestamp/nonce**, atomically claim the nonce **before creating an authenticated principal**, and only then let `AuthorizationFilter`/controllers run with the intact body. In the Servlet API, watch out for **single-read body streams**, filter ordering, 401/503 error handling at the right position, and avoiding double registration. **Authentication is not authorization**: tenant/resource rights, idempotency, multi-replica replay state, key rotation, and proxy/gateway consistency still require dedicated controls.

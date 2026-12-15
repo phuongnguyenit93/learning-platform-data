@@ -1,26 +1,26 @@
 # NameID
 
-Trong SAML, Identity Provider (IdP) xác thực người dùng rồi gửi assertion cho Service Provider (SP). SP còn phải giải quyết một việc: chủ thể được mô tả trong assertion tương ứng với tài khoản nào trong ứng dụng? `NameID` là một cách biểu diễn định danh chủ thể để phục vụ việc đó.
+In SAML, the Identity Provider (IdP) authenticates the user and sends an assertion to the Service Provider (SP). The SP still has to solve one task: which account in the application corresponds to the subject described in the assertion? `NameID` is one way of representing a subject identifier for that purpose.
 
-Chọn sai định danh có thể khiến người dùng mất liên kết với dữ liệu sau khi đổi email, sinh tài khoản trùng hoặc nhận nhầm tài khoản của người khác. Bài học tập trung vào ý nghĩa của NameID và cách thiết kế liên kết danh tính trong một hệ thống IAM.
+Choosing the wrong identifier can cause users to lose their link to data after changing emails, generate duplicate accounts, or receive someone else's account by mistake. This lesson focuses on the meaning of NameID and how to design identity linking in an IAM system.
 
-## 1. Phân biệt định danh, thông tin hồ sơ và quyền
+## 1. Distinguishing identifier, profile data, and permissions
 
-Giả sử ứng dụng quản lý đào tạo có tài khoản nội bộ `usr_2048`. Nhân viên Lan đăng nhập qua IdP của công ty. Ứng dụng cần liên kết danh tính bên ngoài với `usr_2048`; tên hiển thị và email được dùng cho giao diện, thông báo.
+Suppose a training management application has internal account `usr_2048`. Employee Lan signs in through the company's IdP. The application needs to link the external identity to `usr_2048`; display name and email are used for the UI and notifications.
 
-Ba câu hỏi cần tách riêng:
+Three questions must be kept separate:
 
-| Câu hỏi | Dữ liệu cần xem xét |
+| Question | Data to examine |
 |---|---|
-| Đây là chủ thể nào trong quan hệ liên kết? | NameID và ngữ cảnh kết nối IdP–SP |
-| Hồ sơ hiện tại của chủ thể là gì? | Email, họ tên, phòng ban và các thuộc tính được phát hành |
-| Chủ thể được làm gì trong ứng dụng? | Chính sách phân quyền, vai trò, thuộc tính và trạng thái tài khoản |
+| Which subject is this in the federation relationship? | NameID and context of the IdP–SP connection |
+| What is the subject's current profile? | Email, full name, department, and issued attributes |
+| What is the subject allowed to do in the application? | Authorization policy, roles, attributes, and account status |
 
-Không suy luận rằng chuỗi NameID chứa từ `admin` thì người dùng có quyền quản trị. Trong thiết kế ứng dụng, bước tìm tài khoản và bước quyết định quyền phải có trách nhiệm riêng.
+Do not deduce that if a NameID string contains the word `admin`, the user has administrative privileges. In application design, account lookup and permission decisions must have separate responsibilities.
 
-## 2. Đọc một NameID
+## 2. Reading a NameID
 
-Ví dụ dưới đây chỉ minh họa một phần `Subject`, không phải assertion đầy đủ hay thông điệp có thể dùng để đăng nhập:
+The example below only illustrates part of `Subject`, not a complete assertion or a message usable for sign-in:
 
 ```xml
 <saml:Subject xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
@@ -32,20 +32,20 @@ Ví dụ dưới đây chỉ minh họa một phần `Subject`, không phải as
 </saml:Subject>
 ```
 
-Nội dung phần tử là giá trị định danh; `Format` mô tả cách diễn giải. `NameQualifier` bổ sung miền định danh, còn `SPNameQualifier` bổ sung phạm vi SP hoặc nhóm SP. Ý nghĩa cụ thể phụ thuộc format. `SPProvidedID`, nếu được sử dụng, là một định danh thay thế do SP cung cấp. Xem định nghĩa `NameIDType` tại [SAML Core, mục 2.2.2–2.2.3](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+The element content is the identifier value; `Format` describes how to interpret it. `NameQualifier` adds the identifier domain, while `SPNameQualifier` adds the SP or SP-group scope. Specific meanings depend on the format. `SPProvidedID`, if used, is an alternative identifier provided by the SP. See the `NameIDType` definition in [SAML Core, Sections 2.2.2–2.2.3](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Các URL trong ví dụ là định danh cấu hình. Khi xử lý NameID, ứng dụng không cần tự truy cập những URL do thông điệp mang đến để quyết định có tin người dùng hay không.
+The URLs in the example are configuration identifiers. When processing NameID, the application does not need to fetch URLs carried by the message to decide whether to trust the user.
 
-## 3. Các format thường gặp
+## 3. Common formats
 
-| Format | Ý nghĩa chính | Điểm cần chú ý khi thiết kế |
+| Format | Core meaning | Design considerations |
 |---|---|---|
-| `persistent` | Định danh giả danh, ổn định trong quan hệ IdP–SP hoặc nhóm SP | Phù hợp liên kết lâu dài khi được cấp phát đúng ngữ nghĩa |
-| `transient` | Định danh tạm thời, được xử lý như giá trị opaque | Không dùng làm khóa tài khoản lâu dài |
-| `emailAddress` | Giá trị có dạng địa chỉ email | Cần tính đến đổi địa chỉ và tái cấp phát hộp thư |
-| `unspecified` | Cách diễn giải do triển khai thỏa thuận | Phải có hợp đồng ánh xạ rõ ràng |
+| `persistent` | Pseudonymous identifier, stable within an IdP–SP relationship or SP group | Suitable for long-term linking when provisioned with proper semantics |
+| `transient` | Temporary identifier, treated as an opaque value | Do not use as a long-term account key |
+| `emailAddress` | Value formatted as an email address | Must account for address changes and mailbox reassignment |
+| `unspecified` | Interpretation agreed upon by the deployment | Must have an explicit mapping contract |
 
-URI đầy đủ cần dùng đúng:
+Full URIs must be used accurately:
 
 ```text
 persistent   = urn:oasis:names:tc:SAML:2.0:nameid-format:persistent
@@ -54,26 +54,26 @@ emailAddress = urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress
 unspecified  = urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified
 ```
 
-Phần `1.1` trong hai URI cuối vẫn xuất hiện trong định nghĩa của SAML 2.0. Các format được mô tả tại [SAML Core, mục 8.3](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+The `1.1` portion in the last two URIs still appears in SAML 2.0 definitions. Formats are described in [SAML Core, Section 8.3](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-### Persistent và tính pairwise
+### Persistent and pairwise properties
 
-Một persistent NameID đúng ngữ nghĩa có tính opaque và pairwise: SP thường nhận một giá trị riêng cho người dùng đó, thay vì mọi SP cùng nhận một mã công khai. Tài liệu [Shibboleth về persistent NameID](https://shibboleth.atlassian.net/wiki/spaces/IDP5/pages/3199507892/PersistentNameIDGenerationConfiguration) giải thích các đặc tính này và những chiến lược sinh định danh.
+A semantically proper persistent NameID is opaque and pairwise: an SP typically receives a value specific to that user, rather than all SPs receiving the same public ID. The [Shibboleth documentation on persistent NameID](https://shibboleth.atlassian.net/wiki/spaces/IDP5/pages/3199507892/PersistentNameIDGenerationConfiguration) explains these properties and identifier generation strategies.
 
-Ví dụ minh họa quan hệ, không phải thuật toán sinh NameID:
+Example illustrating the relationship, not a NameID generation algorithm:
 
-| Người dùng tại IdP | SP nhận assertion | Persistent NameID |
+| User at IdP | Receiving SP | Persistent NameID |
 |---|---|---|
-| Lan | Ứng dụng đào tạo | `p_N8vQ6xR2mL7cT9sK4aH5` |
-| Lan | Ứng dụng đặt lịch | `p_B3dF7wJ9rA2uE6zC8kM4` |
+| Lan | Training app | `p_N8vQ6xR2mL7cT9sK4aH5` |
+| Lan | Booking app | `p_B3dF7wJ9rA2uE6zC8kM4` |
 
-Ứng dụng đào tạo không nên giả định có thể lấy NameID của mình để tìm Lan bên ứng dụng đặt lịch. Tính pairwise giảm khả năng đối chiếu danh tính chỉ dựa vào định danh được chia sẻ; nó không tự loại bỏ thông tin nhận dạng nằm trong những thuộc tính khác.
+The training app should not assume it can take its NameID to look up Lan in the booking app. The pairwise property reduces the ability to correlate identities solely from shared identifiers; it does not remove identifying information located in other attributes.
 
-Trong vận hành, cần bảo vệ dữ liệu ánh xạ hoặc đầu vào sinh định danh. Nếu thay cấu hình làm giá trị đổi hàng loạt, SP có thể nhìn thấy nhiều danh tính bên ngoài chưa từng được liên kết.
+Operationally, mapping data or identifier-generation inputs must be protected. If a configuration change alters values across the board, the SP may see many external identities that have never been linked before.
 
-## 4. NameIDPolicy là yêu cầu về định danh
+## 4. NameIDPolicy is a request for an identifier
 
-SP có thể nêu yêu cầu trong `AuthnRequest`:
+The SP can state a requirement in `AuthnRequest`:
 
 ```xml
 <samlp:NameIDPolicy
@@ -82,20 +82,20 @@ SP có thể nêu yêu cầu trong `AuthnRequest`:
     AllowCreate="true" />
 ```
 
-`Format` đề nghị dạng NameID mong muốn. `AllowCreate` liên quan đến việc IdP được phép tạo định danh mới để biểu diễn chủ thể; không phải chỉ thị cấp tài khoản hay quyền tại SP. Khả năng đáp ứng còn phụ thuộc IdP và cấu hình kết nối. Ví dụ, [tài liệu giao thức SAML của Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-on-saml-protocol) mô tả riêng các giá trị NameIDPolicy mà sản phẩm hỗ trợ.
+`Format` suggests the desired NameID form. `AllowCreate` relates to whether the IdP is permitted to create a new identifier to represent the subject; it is not a directive to provision an account or permissions at the SP. Fulfillment also depends on the IdP and connection configuration. For example, [Microsoft Entra ID SAML protocol documentation](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-on-saml-protocol) separately describes the NameIDPolicy values supported by the product.
 
-Phân biệt hai tình huống:
+Distinguish two situations:
 
-- IdP tạo một định danh liên kết mới cho Lan.
-- SP tạo tài khoản ứng dụng mới cho Lan theo chính sách Just-in-Time provisioning.
+- The IdP creates a new federation identifier for Lan.
+- The SP creates a new application account for Lan under a Just-in-Time provisioning policy.
 
-Đây là hai quyết định khác nhau. SP có thể yêu cầu tài khoản được cấp trước, dù IdP đã trả về NameID hợp lệ. Khi SP cần persistent nhưng nhận transient, cần xử lý lỗi cấu hình hoặc chính sách; không âm thầm dùng transient như định danh ổn định.
+These are two different decisions. The SP can require pre-provisioned accounts even though the IdP returned a valid NameID. When the SP needs persistent but receives transient, it must handle the configuration or policy error; do not silently treat transient as a stable identifier.
 
-## 5. Thiết kế ánh xạ vào tài khoản nội bộ
+## 5. Designing mapping to internal accounts
 
-Phần này là một phương án thiết kế minh họa, không phải schema bắt buộc của SAML.
+This section presents an illustrative design approach, not a mandatory SAML schema.
 
-Nên tách khóa nội bộ của ứng dụng khỏi định danh bên ngoài. Một bản ghi liên kết có thể chứa:
+Separate the application's internal key from the external identifier. A link record might contain:
 
 ```json
 {
@@ -110,91 +110,91 @@ Nên tách khóa nội bộ của ứng dụng khỏi định danh bên ngoài. 
 }
 ```
 
-`connectionId` đại diện cho kết nối đã được ứng dụng cấu hình và tin cậy. Không cho phép dữ liệu chưa xác minh trong assertion tự chọn tenant hay kết nối có đặc quyền hơn.
+`connectionId` represents a connection configured and trusted by the application. Do not allow unverified data in an assertion to choose a tenant or a higher-privileged connection.
 
-Một quy trình ánh xạ đề xuất:
+A recommended mapping workflow:
 
-1. Thư viện SAML xác minh thông điệp theo cấu hình kết nối và profile được hỗ trợ.
-2. Ứng dụng kiểm tra NameID đáp ứng hợp đồng định danh của kết nối đó.
-3. Hệ thống tra liên kết trong đúng tenant và namespace đã cấu hình.
-4. Nếu có đúng một liên kết, lấy `localUserId` và kiểm tra trạng thái tài khoản.
-5. Nếu chưa có, áp dụng chính sách cấp phát hoặc chuyển sang quy trình liên kết được kiểm soát.
-6. Nếu dữ liệu ánh xạ mâu thuẫn, từ chối và ghi nhận sự kiện để xử lý.
+1. The SAML library verifies the message against the connection configuration and supported profile.
+2. The application checks that the NameID satisfies that connection's identifier contract.
+3. The system looks up the link within the exact configured tenant and namespace.
+4. If there is exactly one link, retrieve `localUserId` and check account status.
+5. If none exists yet, apply provisioning policy or route to a controlled linking workflow.
+6. If mapping data conflicts, reject and log an event for investigation.
 
-Đặt ràng buộc duy nhất cho khóa liên kết theo thiết kế để tránh hai yêu cầu đăng nhập đồng thời sinh hai tài khoản. Với qualifier bị lược bỏ, sử dụng quy tắc suy ra từ ngữ cảnh đã được thống nhất cho format và kết nối; đừng tự coi mọi chuỗi rỗng là cùng một miền định danh.
+Enforce a uniqueness constraint on the link key per design to avoid two concurrent sign-in requests creating two accounts. When qualifiers are omitted, use rules derived from the context agreed for the format and connection; do not automatically treat all empty strings as the same identifier domain.
 
-### Không tra tài khoản chỉ bằng chuỗi NameID
+### Do not look up accounts solely by NameID string
 
-Giả sử hai đối tác có IdP riêng đều phát hành NameID `user-17`. Nếu ứng dụng chỉ truy vấn `WHERE external_id = 'user-17'`, người dùng của đối tác B có thể bị ghép vào tài khoản đối tác A.
+Suppose two partners have separate IdPs that both issue NameID `user-17`. If the application only queries `WHERE external_id = 'user-17'`, partner B's user could be matched to partner A's account.
 
-Vì vậy, khóa tra cứu cần bao gồm phạm vi kết nối và tenant phù hợp. Với dữ liệu opaque, thiết kế mặc định nên bảo toàn giá trị, thay vì tự lowercase, cắt tiền tố hoặc biến đổi thành email. Mọi phép chuẩn hóa cần có hợp đồng và đánh giá nguy cơ làm hai định danh khác nhau trở thành một.
+Therefore, lookup keys must include the appropriate connection and tenant scope. For opaque data, the default design should preserve the value verbatim, rather than lowercasing, stripping prefixes, or transforming into an email. Any normalization needs a contract and evaluation of the risk of collapsing two distinct identifiers into one.
 
-## 6. Chỉ sử dụng NameID từ thông điệp đã được xác minh
+## 6. Only use NameID from a verified message
 
-Một XML chứa NameID trông hợp lệ chưa đủ để đăng nhập. Cần kiểm tra chữ ký với trust đã cấu hình, phạm vi audience, thời hạn, recipient và tương quan request khi luồng yêu cầu; đồng thời có biện pháp chống replay. NameID mà ứng dụng tiêu thụ phải thuộc đúng nội dung được chữ ký hợp lệ bảo vệ, tránh lỗi XML Signature Wrapping. Những nguyên tắc này được trình bày tại [OWASP SAML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html).
+An XML containing a plausible-looking NameID is insufficient for sign-in. One must check the signature against configured trust, audience scope, expiration, recipient, and request correlation when required by the flow; and also have anti-replay measures. The NameID consumed by the application must belong to the exact content protected by a valid signature, avoiding XML Signature Wrapping flaws. These principles are presented in the [OWASP SAML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html).
 
-Với ví dụ đào tạo ở trên, ứng dụng chỉ tìm `usr_2048` sau khi lớp xác minh trả về chủ thể đáng tin cậy. Không tự quét XML bằng cách lấy phần tử `NameID` đầu tiên rồi dùng nó làm người dùng hiện hành.
+In the training example above, the application only looks up `usr_2048` after the verification layer returns a trusted subject. Do not scan XML manually by taking the first `NameID` element and treating it as the current user.
 
-Việc xác định danh tính cũng không thay thế quản lý trạng thái. Nếu `usr_2048` đã bị khóa, ứng dụng cần áp dụng chính sách khóa dù dữ liệu định danh vẫn ánh xạ thành công.
+Identifying the identity also does not replace status management. If `usr_2048` has been locked, the application needs to enforce the lock policy even though the identifier data still maps successfully.
 
-## 7. Email không phải lúc nào cũng là khóa phù hợp
+## 7. Email is not always a suitable key
 
-Trong nhiều sản phẩm, nguồn dữ liệu phát hành NameID có thể được cấu hình từ thuộc tính hồ sơ. Cần phân biệt nguồn dữ liệu với format được khai báo. [Microsoft Entra ID: tùy chỉnh SAML claims](https://learn.microsoft.com/en-us/entra/identity-platform/saml-claims-customization) mô tả riêng việc chọn format, thuộc tính nguồn và hành vi khi nguồn hoặc phép biến đổi không có giá trị hợp lệ.
+In many products, the data source for issuing NameID can be configured from profile attributes. One must distinguish the data source from the declared format. [Microsoft Entra ID: customize SAML claims](https://learn.microsoft.com/en-us/entra/identity-platform/saml-claims-customization) separately describes choosing format, source attribute, and behavior when the source or transformation lacks a valid value.
 
-Một tình huống thiết kế cần tránh:
+A design scenario to avoid:
 
-1. Lan có email `lan@example.org`, được ứng dụng dùng làm khóa liên kết.
-2. Lan nghỉ việc; hộp thư sau đó được cấp cho Mai.
-3. Mai đăng nhập với cùng địa chỉ.
-4. Ứng dụng ghép Mai vào tài khoản cũ của Lan và mở dữ liệu lịch sử.
+1. Lan has email `lan@example.org`, used by the application as the linking key.
+2. Lan leaves the company; the mailbox is later assigned to Mai.
+3. Mai signs in with the same address.
+4. The application matches Mai to Lan's old account and exposes historical data.
 
-Đây là lý do cần thỏa thuận rõ tính ổn định, tính duy nhất và chính sách tái sử dụng của thuộc tính định danh. Khai báo format email không giải quyết được vòng đời tài khoản của tổ chức.
+This is why stability, uniqueness, and reuse policies of the identifier attribute must be clearly agreed. Declaring the email format does not solve the organization's account lifecycle.
 
-Nếu một tích hợp bắt buộc dùng email, hãy đưa rủi ro đổi và tái cấp phát email vào quy trình vận hành. Không tự động gộp hai tài khoản hiện hữu chỉ vì địa chỉ email của chúng giống nhau.
+If an integration is forced to use email, incorporate email change and reassignment risks into operational processes. Do not automatically merge two existing accounts just because their email addresses match.
 
-## 8. Xử lý thay đổi trong vòng đời danh tính
+## 8. Handling changes in the identity lifecycle
 
-Các quyết định sau là khuyến nghị thiết kế cho hệ thống minh họa:
+The following decisions are design recommendations for the illustrative system:
 
-| Sự kiện | Cách xử lý đề xuất |
+| Event | Recommended handling |
 |---|---|
-| Lan đổi email, persistent NameID giữ nguyên | Cập nhật hồ sơ theo nguồn được phép; giữ liên kết với `usr_2048` |
-| Ứng dụng nhận NameID mới sau thay đổi cấu hình IdP | Điều tra thay đổi; dùng kế hoạch migration thay vì tự tạo trùng tài khoản |
-| Tài khoản IdP bị xóa rồi tạo lại | Xem đây có thể là chủ thể mới; yêu cầu bằng chứng trước khi khôi phục liên kết cũ |
-| Lan chuyển bộ phận | Đánh giá lại quyền theo chính sách; không dùng việc đổi NameID để thay thế quản lý quyền |
-| Doanh nghiệp chuyển sang IdP khác | Lập ánh xạ được kiểm chứng giữa liên kết cũ, liên kết mới và tài khoản nội bộ |
-| Lan rời tổ chức | Thực hiện thu hồi quyền và phiên theo quy trình offboarding của ứng dụng |
+| Lan changes email, persistent NameID stays same | Update profile per authorized source; keep link to `usr_2048` |
+| Application receives new NameID after IdP config change | Investigate change; use a migration plan rather than auto-creating duplicate accounts |
+| IdP account deleted and recreated | Treat as potentially a new subject; require proof before restoring old link |
+| Lan transfers departments | Re-evaluate permissions per policy; do not use NameID change to replace permission management |
+| Enterprise migrates to another IdP | Establish verified mapping between old link, new link, and internal account |
+| Lan leaves the organization | Revoke permissions and sessions per the application's offboarding process |
 
-Một migration nên có kiểm kê liên kết, nguồn chứng minh chủ thể, khả năng quay lại, nhật ký người phê duyệt và kiểm tra tài khoản trùng. Với tài khoản quản trị, quy trình liên kết mới cần kiểm soát tương xứng với đặc quyền đang giữ.
+A migration should include an inventory of links, proof of subject source, rollback capability, approver audit log, and duplicate account checks. For administrative accounts, the re-linking process requires controls commensurate with the privileges held.
 
-NameID cũng cần được đối xử như dữ liệu danh tính. Trong log vận hành thông thường, nên ưu tiên mã kết nối, mã yêu cầu và mã tài khoản nội bộ phù hợp; hạn chế ghi assertion hoặc NameID nguyên văn, giới hạn quyền xem và thời gian lưu.
+NameID must also be treated as identity data. In normal operational logs, prefer connection IDs, request IDs, and appropriate internal account IDs; limit logging verbatim assertions or NameIDs, and restrict viewing permissions and retention periods.
 
-## 9. Khoanh vùng lỗi tích hợp
+## 9. Isolating integration failures
 
-Ví dụ, người dùng đăng nhập thành công tại IdP nhưng ứng dụng báo không tìm thấy tài khoản. Cách điều tra đề xuất là đối chiếu theo từng lớp:
+For example, a user signs in successfully at the IdP but the application reports account not found. The recommended investigation approach is checking layer by layer:
 
-| Hiện tượng | Câu hỏi cần kiểm tra |
+| Symptom | Question to check |
 |---|---|
-| Chỉ một người không có NameID như dự kiến | Thuộc tính nguồn có thiếu hoặc có phép biến đổi thất bại không? |
-| Mọi người bắt đầu có NameID mới | Có thay cấu hình generator, dữ liệu nguồn hoặc định danh SP không? |
-| Cứ đăng nhập lại là tạo tài khoản khác | Ứng dụng có đang dùng transient làm khóa lâu dài không? |
-| Một số người bị trùng tài khoản sau đổi email | Khóa liên kết có phụ thuộc email và thiếu quy trình đổi địa chỉ không? |
-| Người của tenant B nhìn thấy tài khoản tenant A | Truy vấn ánh xạ có bỏ qua tenant hoặc kết nối IdP không? |
+| Only one person lacks the expected NameID | Is the source attribute missing or did a transformation fail? |
+| Everyone starts getting new NameIDs | Was generator config, source data, or SP identifier changed? |
+| Every sign-in creates a different account | Is the application using transient as a long-term key? |
+| Some people get duplicate accounts after email change | Does the linking key depend on email and lack an address-change workflow? |
+| Someone from tenant B sees tenant A's account | Does the mapping query omit tenant or IdP connection? |
 
-Chỉ dùng thông điệp chẩn đoán được thu thập trong phạm vi cho phép, che dữ liệu cá nhân khi chia sẻ. Mục tiêu là tìm khác biệt giữa hợp đồng định danh và giá trị thực nhận, sau đó sửa đúng lớp cấu hình hoặc ánh xạ.
+Only use diagnostic messages collected within authorized scope, masking personal data when sharing. The goal is to find the discrepancy between the identifier contract and the actual received value, then fix the exact configuration or mapping layer.
 
-## 10. Tự kiểm tra qua tình huống
+## 10. Check your understanding through scenarios
 
-**Tình huống 1:** Lan đổi email nhưng NameID và liên kết bên ngoài không đổi. Có cần tạo tài khoản ứng dụng mới không?
+**Scenario 1:** Lan changes email, but NameID and the external link do not change. Is a new application account needed?
 
-Không, trong thiết kế minh họa, liên kết vẫn trỏ tới `usr_2048`. Chỉ cập nhật thuộc tính hồ sơ theo chính sách; quyền được đánh giá độc lập.
+No, in the illustrative design, the link still points to `usr_2048`. Only update profile attributes per policy; permissions are evaluated independently.
 
-**Tình huống 2:** Một ứng dụng dùng transient NameID làm khóa lưu kết quả học tập. Cần sửa điểm nào?
+**Scenario 2:** An application uses a transient NameID as the key to store learning results. What needs to be fixed?
 
-Cần có hợp đồng định danh ổn định cho tài khoản và kế hoạch chuyển các liên kết hiện có. Không giải quyết bằng cách kéo dài thời gian sống của phiên rồi coi transient là persistent.
+A stable identifier contract for accounts and a migration plan for existing links are needed. Do not solve it by extending session lifetime and treating transient as persistent.
 
-**Tình huống 3:** IdP mới gửi email giống tài khoản quản trị cũ. Có nên tự gộp không?
+**Scenario 3:** A new IdP sends an email matching an old administrative account. Should it auto-merge?
 
-Không. Cần xác minh việc liên kết qua quy trình được kiểm soát, chứng minh chủ thể và ghi nhận thay đổi. Sự trùng email không đủ để trao tài khoản quản trị.
+No. Linking must be verified through a controlled workflow proving subject ownership and logging the change. Email collision is insufficient to hand over an administrative account.
 
-Khi triển khai SSO, hãy coi NameID là một phần của hợp đồng liên kết danh tính: xác định rõ nguồn cấp, format, phạm vi, độ ổn định và cách xử lý thay đổi. Chất lượng hợp đồng đó quyết định ứng dụng có nhận diện đúng người qua nhiều lần đăng nhập và nhiều thay đổi tổ chức hay không.
+When deploying SSO, treat NameID as part of the identity linking contract: clearly define source, format, scope, stability, and change handling. The quality of that contract determines whether the application recognizes the right person across multiple sign-ins and organizational changes.

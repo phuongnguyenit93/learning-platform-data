@@ -1,86 +1,86 @@
-# ID token — Bằng chứng xác thực dành cho OpenID Connect client
+# ID Token — Authentication Proof for OpenID Connect Clients
 
-> **Chương:** OpenID Connect  
-> **Chủ đề:** ID token  
-> **Phạm vi:** Security Authentication Fundamentals — hiểu ý nghĩa ID token, cấu trúc claim, cách OpenID Connect client xác minh kết quả đăng nhập, phân biệt ID token với access token và bảo vệ phiên ứng dụng sau federation.
+> **Chapter:** OpenID Connect  
+> **Topic:** ID Token  
+> **Scope:** Security Authentication Fundamentals — understanding the meaning of an ID token, claim structure, how an OpenID Connect client verifies login results, distinguishing an ID token from an access token, and protecting the application session after federation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ID token là gì, được phát hành bởi OpenID Provider (OP) cho client nào và chứng minh điều gì.
-2. Phân biệt ID token với OAuth access token, refresh token và dữ liệu từ UserInfo endpoint.
-3. Đọc các claim cốt lõi như issuer, subject, audience, issued-at, expiration, nonce, auth_time, acr và amr.
-4. Thiết kế luồng Authorization Code với PKCE và xác minh ID token theo OpenID Connect Core.
-5. Nhận diện các lỗi như bỏ qua audience, không kiểm tra issuer, nonce mismatch, algorithm confusion, key confusion và token replay.
-6. Ánh xạ subject federated với tài khoản nội bộ, tạo session an toàn và xử lý logout/thu hồi.
-7. Xây dựng bộ kiểm thử chứng minh ID token không thể bị dùng nhầm làm access token hoặc chuyển sang client khác.
+1. Explain what an ID token is, which OpenID Provider (OP) issues it, for which client, and what it proves.
+2. Distinguish an ID token from an OAuth access token, refresh token, and data from the UserInfo endpoint.
+3. Read core claims such as `issuer`, `subject`, `audience`, `issued-at`, `expiration`, `nonce`, `auth_time`, `acr`, and `amr`.
+4. Design an Authorization Code flow with PKCE and validate ID tokens according to OpenID Connect Core.
+5. Identify flaws such as skipping audience checks, omitting issuer validation, nonce mismatch, algorithm confusion, key confusion, and token replay.
+6. Map a federated subject to an internal account, establish a secure session, and handle logout/revocation.
+7. Build a test suite proving an ID token cannot be misused as an access token or transferred to another client.
 
-## 1. ID token là gì?
+## 1. What Is an ID Token?
 
-**ID token (Identity Token)** là một security token do **OpenID Provider (OP)** phát hành cho một **Relying Party / OpenID Connect client**. Nó mang các claim về sự kiện xác thực của End-User và định danh chủ thể mà OP đã xác thực. Client dùng ID token để xác nhận rằng OP đã thực hiện một lần xác thực theo ngữ cảnh giao thức và để biết subject nào đã đăng nhập.
+An **ID token (Identity Token)** is a security token issued by an **OpenID Provider (OP)** to a **Relying Party / OpenID Connect client**. It carries claims about an End-User's authentication event and the identifier of the subject that the OP authenticated. The client uses the ID token to confirm that the OP performed an authentication event within the protocol context and to know which subject signed in.
 
-OpenID Connect (OIDC) xây dựng trên OAuth 2.0. OAuth chủ yếu giải quyết việc client nhận quyền truy cập resource; OIDC bổ sung một lớp định danh/xác thực có chuẩn hóa. ID token là phần cốt lõi giúp client biết kết quả xác thực.
+OpenID Connect (OIDC) builds on OAuth 2.0. OAuth primarily solves how a client obtains permission to access resources; OIDC adds a standardized identity/authentication layer. The ID token is the core artifact that conveys the authentication result to the client.
 
-Ví dụ: Người dùng chọn “Đăng nhập bằng tài khoản doanh nghiệp” trong ứng dụng. Ứng dụng chuyển browser tới OP. Sau khi người dùng xác thực bằng passkey hoặc MFA, OP trả authorization response và client đổi authorization code lấy token response. Trong response có ID token. Client xác minh token, ánh xạ subject với tài khoản nội bộ rồi tạo session.
+Example: A user selects “Sign in with corporate account” in an application. The application redirects the browser to the OP. After the user authenticates with a passkey or MFA, the OP returns an authorization response and the client exchanges the authorization code for a token response. The response contains an ID token. The client verifies the token, maps the subject to an internal account, and creates a session.
 
-### ID token trả lời câu hỏi nào?
+### What Questions Does an ID Token Answer?
 
-ID token giúp client xác định:
+An ID token helps the client determine:
 
-- Token do issuer nào phát hành?
-- Subject nào đã được xác thực trong phạm vi issuer đó?
-- Token được phát hành cho client nào?
-- Token được phát hành lúc nào và hết hạn lúc nào?
-- Token có gắn với nonce của giao dịch đăng nhập mà client đã khởi tạo không?
-- Có thông tin ngữ cảnh xác thực nào được OP cung cấp theo thỏa thuận không?
+- Which issuer issued the token?
+- Which subject was authenticated within that issuer's scope?
+- Which client was the token issued for?
+- When was the token issued and when does it expire?
+- Is the token bound to the nonce of the login transaction the client initiated?
+- Was any authentication context information provided by the OP under agreement?
 
-ID token **không tự cấp quyền** cho người dùng trên mọi chức năng của ứng dụng. Nó cũng không tự chứng minh người dùng có quyền đọc dữ liệu, chuyển tiền, quản trị tenant hoặc gọi một API cụ thể. Authorization vẫn do ứng dụng và resource server thực hiện theo policy riêng.
+An ID token **does not by itself grant permissions** to the user across all application features. Nor does it prove the user is authorized to read data, transfer funds, administer a tenant, or call a specific API. Authorization remains the responsibility of the application and resource server under their own policies.
 
-## 2. Phân biệt ID token với các loại token khác
+## 2. Distinguishing the ID Token from Other Token Types
 
-OIDC/OAuth có nhiều token và dữ liệu định danh. Chúng không thể thay thế lẫn nhau.
+OIDC/OAuth involves multiple tokens and identity artifacts. They are not interchangeable.
 
-| Loại | Bên phát hành | Bên sử dụng dự kiến | Mục đích |
+| Type | Issuer | Intended Consumer | Purpose |
 | --- | --- | --- | --- |
-| **ID token** | OpenID Provider | OIDC client | Thông tin xác thực và định danh subject dành cho client |
-| **Access token** | Authorization server | Resource server/API | Truy cập tài nguyên theo scope/authorization đã cấp |
-| **Refresh token** | Authorization server | OAuth client tại token endpoint | Yêu cầu access token mới theo grant và policy |
-| **UserInfo response** | OpenID Provider | OIDC client có access token hợp lệ | Cung cấp thêm claims về End-User |
-| **Authorization code** | Authorization server | Client tại token endpoint | Mã dùng một lần để đổi lấy token response |
-| **Local session cookie** | Ứng dụng/RP | Browser gửi lại ứng dụng | Duy trì phiên đăng nhập của chính ứng dụng |
+| **ID token** | OpenID Provider | OIDC client | Authentication info and subject identity intended for the client |
+| **Access token** | Authorization server | Resource server/API | Resource access per granted scope/authorization |
+| **Refresh token** | Authorization server | OAuth client at token endpoint | Request a new access token per grant and policy |
+| **UserInfo response** | OpenID Provider | OIDC client with a valid access token | Provides additional claims about the End-User |
+| **Authorization code** | Authorization server | Client at token endpoint | One-time code exchanged for a token response |
+| **Local session cookie** | Application/RP | Browser sending back to application | Maintains the application's own login session |
 
-### ID token không phải access token
+### An ID Token Is Not an Access Token
 
-ID token được phát hành cho client. Access token được phát hành để resource server chấp nhận. Hai token có audience và semantics khác nhau:
+An ID token is issued for the client. An access token is issued to be accepted by a resource server. The two tokens have different audiences and semantics:
 
-- ID token thường có audience là client ID của ứng dụng;
-- Access token có thể dành cho một API/resource hoặc được quản lý theo profile của authorization server;
-- ID token mang thông tin xác thực/subject;
-- Access token mang quyền truy cập theo grant/scope hoặc policy;
-- Resource API phải kiểm tra access token theo hợp đồng của nó, không chấp nhận ID token chỉ vì chữ ký hợp lệ.
+- An ID token typically has the application's client ID as its audience;
+- An access token may be intended for an API/resource or governed by the authorization server's profile;
+- An ID token carries authentication/subject information;
+- An access token carries access permissions per grant/scope or policy;
+- Resource APIs must validate access tokens according to their contract and must not accept an ID token merely because its signature is valid.
 
-**Không gửi ID token tới API như bearer access token.** Đây là một dạng token substitution/cross-JWT confusion có thể khiến API chấp nhận bằng chứng được phát hành cho sai bên nhận.
+**Do not send an ID token to an API as a bearer access token.** This is a form of token substitution / cross-JWT confusion that can cause an API to accept proof issued for the wrong recipient.
 
-### Ví dụ
+### Example
 
-Một ứng dụng có client ID là **staff-portal**, còn API có audience là **https://hr-api.example.com**.
+An application has client ID **staff-portal**, while an API has audience **https://hr-api.example.com**.
 
-- ID token với audience **staff-portal** được client kiểm tra để hoàn tất đăng nhập.
-- Access token được phát hành cho **https://hr-api.example.com** được gửi tới HR API theo scope đã cấp.
-- HR API từ chối ID token dành cho staff-portal, dù token đó có chữ ký hợp lệ.
+- An ID token with audience **staff-portal** is verified by the client to complete login.
+- An access token issued for **https://hr-api.example.com** is sent to the HR API with the granted scopes.
+- The HR API rejects the ID token issued for `staff-portal`, even though that token has a valid signature.
 
-## 3. Cấu trúc ID token
+## 3. Structure of an ID Token
 
-ID token thường được biểu diễn dưới dạng JWT. Trong trường hợp phổ biến, JWT dùng JWS để bảo vệ tính toàn vẹn và xác thực nguồn phát hành. Một số triển khai có thể mã hóa ID token bằng JWE theo cấu hình client và OP.
+An ID token is typically represented as a JWT. In the common case, the JWT uses JWS to protect integrity and authenticate the issuing source. Some deployments may encrypt the ID token using JWE based on client and OP configuration.
 
-JWS compact serialization có ba phần được ngăn cách bằng dấu chấm:
+JWS compact serialization consists of three dot-separated parts:
 
-1. **Protected header:** thuật toán ký và thông tin chọn khóa như kid;
-2. **Payload:** các claim;
-3. **Signature:** chữ ký trên header và payload đã mã hóa.
+1. **Protected header:** signing algorithm and key selection metadata such as `kid`;
+2. **Payload:** the claims;
+3. **Signature:** the signature over the encoded header and payload.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 `````````json
 {
@@ -97,11 +97,11 @@ Ví dụ payload minh họa:
 }
 `````````
 
-Đây là ví dụ để học cách đọc claim, không phải token dùng trong môi trường thật. Payload JWT thường chỉ được Base64URL encode; bất kỳ ai có token cũng có thể đọc phần payload nếu token không được mã hóa. Chữ ký bảo vệ tính toàn vẹn, **không che giấu nội dung**.
+This is an example for learning how to read claims, not a token used in a real environment. JWT payloads are typically only Base64URL-encoded; anyone possessing the token can read the payload if the token is not encrypted. A signature protects integrity; **it does not conceal contents**.
 
-### Header và thuật toán
+### Header and Algorithms
 
-Header có thể chứa:
+The header may contain:
 
 `````````json
 {
@@ -111,167 +111,167 @@ Header có thể chứa:
 }
 `````````
 
-Client cần:
+The client must:
 
-- Chỉ chấp nhận thuật toán nằm trong allowlist đã cấu hình;
-- Lấy khóa từ JWKS của issuer đã được tin cậy;
-- Dùng kid để chọn khóa phù hợp trong bộ khóa tin cậy;
-- Không tải khóa từ URL tùy ý trong token header;
-- Không chấp nhận alg=none hoặc chuyển thuật toán ngoài policy;
-- Xử lý key rotation và JWKS cache có kiểm soát.
+- Accept only algorithms on the configured allowlist;
+- Fetch keys from the JWKS of a trusted issuer;
+- Use `kid` to select the appropriate key from the trusted key set;
+- Never fetch keys from an arbitrary URL in the token header;
+- Never accept `alg=none` or switch algorithms outside policy;
+- Handle key rotation and JWKS caching in a controlled manner.
 
-Không tự viết bộ xác minh chữ ký JWT. Dùng thư viện OIDC/JWT đã được kiểm chứng và cấu hình profile rõ ràng.
+Do not write your own JWT signature verifier. Use a vetted OIDC/JWT library and configure an explicit profile.
 
-## 4. Các claim cốt lõi
+## 4. Core Claims
 
-OIDC Core định nghĩa các claim có ý nghĩa đặc biệt trong ID token. Một số claim bắt buộc trong ID token cơ bản; một số claim xuất hiện theo yêu cầu của request hoặc theo chính sách OP.
+OIDC Core defines claims with special meaning in an ID token. Some claims are required in a basic ID token; others appear depending on request parameters or OP policy.
 
-| Claim | Ý nghĩa | Cách client sử dụng |
+| Claim | Meaning | How the Client Uses It |
 | --- | --- | --- |
-| **iss** | Issuer phát hành token | So khớp chính xác issuer được cấu hình |
-| **sub** | Định danh subject tại issuer | Dùng làm định danh federated cùng issuer |
-| **aud** | Audience/recipient của ID token | Phải chứa client ID của RP |
-| **exp** | Thời điểm hết hạn | Từ chối token đã hết hạn |
-| **iat** | Thời điểm phát hành | Kiểm tra hợp lý và áp dụng freshness policy nếu cần |
-| **nonce** | Giá trị gắn token với authentication request | Nếu client gửi nonce, phải so khớp chính xác |
-| **auth_time** | Thời điểm người dùng được xác thực | Kiểm tra freshness khi yêu cầu max_age hoặc policy tương ứng |
-| **acr** | Authentication Context Class Reference | Diễn giải mức/ngữ cảnh xác thực theo hợp đồng với OP |
-| **amr** | Authentication Methods References | Diễn giải phương thức xác thực theo semantics đã thỏa thuận |
-| **azp** | Authorized party | Kiểm tra theo quy tắc OIDC, đặc biệt khi aud có nhiều giá trị |
-| **at_hash** | Hash liên quan access token trong một số flow | Kiểm tra khi flow/response type yêu cầu |
-| **c_hash** | Hash liên quan authorization code trong một số flow | Kiểm tra khi flow/response type yêu cầu |
-| **sid** | Session ID tại OP trong ngữ cảnh logout | Hỗ trợ liên kết session theo logout protocol |
+| **iss** | Issuer that issued the token | Exact match against configured issuer |
+| **sub** | Subject identifier at the issuer | Used as federated identifier together with issuer |
+| **aud** | Audience/recipient of the ID token | Must contain the RP's client ID |
+| **exp** | Expiration time | Reject expired tokens |
+| **iat** | Issued-at time | Validate reasonableness and apply freshness policy if needed |
+| **nonce** | Value binding token to authentication request | If client sent nonce, must match exactly |
+| **auth_time** | Time when user authenticated | Check freshness when `max_age` or equivalent policy requires it |
+| **acr** | Authentication Context Class Reference | Interpret authentication level/context per agreement with OP |
+| **amr** | Authentication Methods References | Interpret authentication methods per agreed semantics |
+| **azp** | Authorized party | Validate per OIDC rules, especially when `aud` is multi-valued |
+| **at_hash** | Hash related to access token in certain flows | Validate when required by flow/response type |
+| **c_hash** | Hash related to authorization code in certain flows | Validate when required by flow/response type |
+| **sid** | Session ID at OP in logout context | Supports session correlation per logout protocol |
 
-### iss — issuer
+### iss — Issuer
 
-Issuer xác định OP phát hành ID token. Client phải so khớp với issuer đã cấu hình trong trust relationship/discovery metadata. Không tin issuer chỉ vì token có chữ ký hợp lệ bằng một khóa nào đó; khóa phải thuộc issuer mà client đã chủ động tin.
+The issuer identifies the OP that issued the ID token. The client must match it against the issuer configured in the trust relationship / discovery metadata. Do not trust an issuer simply because the token has a valid signature under some key; the key must belong to an issuer the client explicitly trusts.
 
-### sub — subject
+### sub — Subject
 
-Subject là định danh End-User trong phạm vi issuer. Cặp **(iss, sub)** là khóa định danh federated quan trọng. Giá trị sub không nhất thiết là username hoặc email; thường là định danh opaque, không nên suy luận danh tính ngoài ý nghĩa được OP cam kết.
+Subject is the End-User identifier within the scope of the issuer. The **(iss, sub)** pair is the critical federated identity key. The `sub` value is not necessarily a username or email; it is typically an opaque identifier and should not be used to infer identity beyond what the OP guarantees.
 
-Một người dùng có thể có sub khác nhau ở hai issuer. Một issuer cũng có thể cung cấp pairwise subject để giảm khả năng liên kết hoạt động của người dùng giữa các client.
+A user may have different `sub` values across two issuers. An issuer may also provide pairwise subjects to reduce cross-client tracking of user activity.
 
-### aud — audience
+### aud — Audience
 
-Audience cho biết client nào được phép nhận ID token. Client phải xác minh client ID của chính nó có trong aud. Nếu có nhiều audience, phải áp dụng quy tắc OIDC cho azp và không bỏ qua kiểm tra authorized party.
+Audience indicates which client is authorized to receive the ID token. The client must verify that its own client ID is present in `aud`. If there are multiple audiences, OIDC rules for `azp` must be enforced and the authorized party check must not be skipped.
 
-### exp và iat
+### exp and iat
 
-exp là giới hạn thời gian chấp nhận token. iat giúp biết token được phát hành lúc nào và hỗ trợ đánh giá tính mới. Client nên áp dụng clock skew nhỏ, có kiểm soát; không kéo dài thời hạn token bằng cách nới sai lệch đồng hồ quá rộng.
+`exp` sets the time limit for accepting the token. `iat` indicates when the token was issued and helps assess freshness. Clients should apply a small, bounded clock skew; do not extend token validity by setting overly wide clock skew tolerances.
 
-## 5. Nonce, state và PKCE: ba cơ chế khác nhau
+## 5. Nonce, State, and PKCE: Three Different Mechanisms
 
-Các giá trị này thường xuất hiện cùng nhau trong Authorization Code Flow nhưng bảo vệ các phần khác nhau của giao dịch.
+These values often appear together in the Authorization Code Flow, but they protect different parts of the transaction.
 
-| Cơ chế | Được tạo bởi | Được kiểm tra ở đâu? | Mục tiêu |
+| Mechanism | Created By | Checked Where? | Purpose |
 | --- | --- | --- | --- |
-| **state** | Client/RP | Callback của client | Ràng buộc authorization response với browser transaction, giảm login CSRF |
-| **nonce** | Client/RP | Claim nonce trong ID token | Ràng buộc ID token với authentication request, giảm replay/substitution |
-| **PKCE code verifier** | Client | Token endpoint khi đổi code | Chứng minh bên đổi authorization code là client đã khởi tạo request |
+| **state** | Client/RP | Client callback | Binds the authorization response to the browser transaction, mitigating login CSRF |
+| **nonce** | Client/RP | `nonce` claim in ID token | Binds the ID token to the authentication request, mitigating replay/substitution |
+| **PKCE code verifier** | Client | Token endpoint during code exchange | Proves the party exchanging the authorization code is the client that initiated the request |
 
-Không dùng state thay nonce hoặc nonce thay PKCE. Một flow an toàn có thể cần cả ba.
+Do not use `state` instead of `nonce`, or `nonce` instead of PKCE. A secure flow may need all three.
 
-### Yêu cầu với giá trị transaction
+### Transaction Value Requirements
 
-- Sinh ngẫu nhiên bằng CSPRNG, đủ entropy;
-- Gắn với đúng browser session hoặc client transaction;
-- Có thời hạn và trạng thái pending/consumed;
-- Chỉ chấp nhận một lần;
-- Không đặt giá trị bí mật hoặc dữ liệu cá nhân trực tiếp trong state;
-- Không dùng state làm URL redirect tự do;
-- Không log code verifier, authorization code hoặc token thô.
+- Generated randomly via CSPRNG with sufficient entropy;
+- Bound to the specific browser session or client transaction;
+- Given an expiration and a pending/consumed state;
+- Accepted only once;
+- Never embed secrets or personal data directly in `state`;
+- Never use `state` as an unrestricted redirect URL;
+- Never log the code verifier, authorization code, or raw tokens.
 
-### Minh họa
+### Illustration
 
 `````````mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as OIDC Client
     participant OP as OpenID Provider
-    U->>C: Chọn đăng nhập
-    C->>C: Tạo state, nonce, PKCE verifier/challenge
-    C-->>U: Redirect tới authorization endpoint
-    U->>OP: Gửi authorization request
-    OP->>U: Xác thực người dùng
-    OP-->>U: Redirect về client với code và state
+    U->>C: Select login
+    C->>C: Generate state, nonce, PKCE verifier/challenge
+    C-->>U: Redirect to authorization endpoint
+    U->>OP: Send authorization request
+    OP->>U: Authenticate user
+    OP-->>U: Redirect to client with code and state
     U->>C: Callback
-    C->>C: So khớp state với transaction
-    C->>OP: Đổi code + PKCE verifier
-    OP-->>C: ID token và access token
-    C->>C: Xác minh ID token, nonce, issuer, audience, thời hạn
-    C-->>U: Tạo local session nếu hợp lệ
+    C->>C: Match state against transaction
+    C->>OP: Exchange code + PKCE verifier
+    OP-->>C: ID token and access token
+    C->>C: Verify ID token, nonce, issuer, audience, expiry
+    C-->>U: Create local session if valid
 `````````
 
-## 6. Authorization Code Flow và ID token
+## 6. Authorization Code Flow and the ID Token
 
-Đối với ứng dụng web có backend, **Authorization Code Flow** là lựa chọn phổ biến. PKCE nên được sử dụng để bảo vệ authorization code, bao gồm cả các client có thể giữ secret.
+For web applications with a backend, the **Authorization Code Flow** is the common choice. PKCE should be used to protect the authorization code, including for clients capable of holding a secret.
 
-### Các bước
+### Steps
 
-1. Client xác định issuer/OP đã đăng ký và endpoint từ discovery metadata đã xác minh.
-2. Client tạo state, nonce, PKCE verifier và challenge; lưu transaction server-side hoặc trong cơ chế an toàn gắn với browser.
-3. Client gửi authorization request với response_type=code, client_id, redirect_uri, scope gồm openid, state, nonce và code_challenge.
-4. OP xác thực người dùng theo policy.
-5. OP trả authorization code và state về redirect URI.
-6. Client xác minh state và transaction; từ chối callback không hợp lệ.
-7. Client đổi code tại token endpoint đã cấu hình, gửi code_verifier và phương thức xác thực client phù hợp.
-8. Client nhận token response, xác minh ID token và xử lý access/refresh token theo policy.
-9. Client ánh xạ (iss, sub) với local account, kiểm tra trạng thái tài khoản và tạo session mới.
+1. The client identifies the registered issuer/OP and endpoints from verified discovery metadata.
+2. The client generates `state`, `nonce`, and a PKCE verifier and challenge; stores the transaction server-side or in a secure mechanism bound to the browser.
+3. The client sends the authorization request with `response_type=code`, `client_id`, `redirect_uri`, `scope` including `openid`, `state`, `nonce`, and `code_challenge`.
+4. The OP authenticates the user according to policy.
+5. The OP returns the authorization code and `state` to the redirect URI.
+6. The client verifies `state` and the transaction; rejects invalid callbacks.
+7. The client exchanges the code at the configured token endpoint, sending `code_verifier` and appropriate client authentication.
+8. The client receives the token response, verifies the ID token, and handles access/refresh tokens per policy.
+9. The client maps `(iss, sub)` to a local account, checks account status, and creates a new session.
 
-### Vì sao không dùng Implicit Flow cho ứng dụng mới?
+### Why Avoid Implicit Flow for New Applications?
 
-Implicit Flow từng trả token trực tiếp qua front channel. Token có thể xuất hiện trong browser context, history, extension, referrer hoặc các thành phần quan sát URL. Authorization Code Flow giảm việc đưa token qua front channel và cho phép đổi code tại token endpoint; PKCE ràng buộc code với client đã khởi tạo.
+The Implicit Flow historically returned tokens directly over the front channel. Tokens could end up exposed in browser contexts, history, extensions, referrers, or URL-observing components. The Authorization Code Flow avoids exposing tokens over the front channel and enables exchanging the code at the token endpoint; PKCE binds the code to the initiating client.
 
-Không nên thiết kế luồng mới dựa vào việc ID token hoặc access token xuất hiện trực tiếp trong URL fragment.
+New flows should not be designed around ID tokens or access tokens appearing directly in URL fragments.
 
-## 7. Xác minh ID token theo từng lớp
+## 7. Layered ID Token Verification
 
-Client chỉ được coi người dùng đã đăng nhập sau khi kiểm chứng ID token theo OIDC và policy của ứng dụng.
+The client must consider the user logged in only after verifying the ID token according to OIDC and application policy.
 
-### Bước 1: Xác định đúng issuer và khóa
+### Step 1: Identify the Right Issuer and Key
 
-- Lấy discovery metadata từ issuer được cấu hình trước;
-- Xác minh issuer trong metadata khớp issuer mong đợi;
-- Lấy JWKS từ jwks_uri đã được metadata tin cậy chỉ định;
-- Chọn khóa theo kid trong bộ khóa của issuer;
-- Nếu gặp kid chưa biết, refresh JWKS theo cách có giới hạn; không đi theo jku/x5u tùy ý trong token;
-- Chỉ chấp nhận thuật toán ký được cấu hình.
+- Fetch discovery metadata from a preconfigured issuer;
+- Verify the issuer in the metadata matches the expected issuer;
+- Fetch the JWKS from the `jwks_uri` specified by the trusted metadata;
+- Select the key by `kid` from the issuer's key set;
+- If an unknown `kid` is encountered, perform a bounded JWKS refresh; never follow arbitrary `jku`/`x5u` in the token;
+- Accept only configured signing algorithms.
 
-### Bước 2: Xác minh chữ ký và nội dung
+### Step 2: Verify Signature and Payload Integrity
 
-- Xác minh JWS bằng khóa tin cậy và thuật toán cho phép;
-- Nếu client đăng ký yêu cầu mã hóa ID token, xử lý JWE theo cấu hình và tiếp tục xác minh các điều kiện cần thiết;
-- Từ chối token bị sửa, sai định dạng hoặc dùng thuật toán ngoài policy.
+- Verify the JWS using the trusted key and an allowed algorithm;
+- If client registration requires an encrypted ID token, decrypt JWE per configuration and continue verifying required conditions;
+- Reject tampered tokens, malformed tokens, or tokens using disallowed algorithms.
 
-### Bước 3: Kiểm tra claim định danh và recipient
+### Step 3: Validate Identity and Recipient Claims
 
-- iss phải khớp chính xác issuer;
-- sub phải có mặt và đúng kiểu;
-- aud phải chứa client ID;
-- Nếu aud có nhiều giá trị, kiểm tra azp theo OIDC; nếu azp có mặt, xác minh giá trị phù hợp với client;
-- Không dùng client_id của access token để thay cho aud của ID token.
+- `iss` must match the issuer exactly;
+- `sub` must be present and of the expected type;
+- `aud` must contain the client ID;
+- If `aud` is multi-valued, check `azp` per OIDC; if `azp` is present, verify it matches the client;
+- Never use an access token's `client_id` as a substitute for the ID token's `aud`.
 
-### Bước 4: Kiểm tra thời gian và transaction
+### Step 4: Validate Time and Transaction Claims
 
-- exp phải còn hiệu lực;
-- iat phải hợp lý theo policy;
-- Nếu nbf xuất hiện, xử lý theo profile và kiểm tra thời gian;
-- Nếu client gửi nonce, nonce trong ID token phải khớp transaction;
-- Nếu request có max_age, kiểm tra auth_time đáp ứng freshness được yêu cầu;
-- Với flow/response type có at_hash hoặc c_hash theo profile, kiểm tra các claim hash tương ứng.
+- `exp` must still be valid;
+- `iat` must be reasonable per policy;
+- If `nbf` is present, handle per profile and check time;
+- If the client sent `nonce`, the `nonce` in the ID token must match the transaction;
+- If the request included `max_age`, verify `auth_time` meets the required freshness;
+- For flows/response types involving `at_hash` or `c_hash` per profile, verify the corresponding hash claims.
 
-### Bước 5: Chỉ sau đó mới tạo principal/session
+### Step 5: Only Then Establish Principal and Session
 
-- Ánh xạ subject theo cặp issuer+subject;
-- Kiểm tra local account còn active;
-- Áp dụng policy tenant, account linking và risk;
-- Regenerate session ID;
-- Tạo cookie/session theo cấu hình bảo mật;
-- Ghi audit bằng transaction ID và subject reference, không ghi token thô.
+- Map the subject by the `issuer + subject` pair;
+- Check that the local account is active;
+- Enforce tenant, account linking, and risk policies;
+- Regenerate the session ID;
+- Create the cookie/session according to security settings;
+- Log an audit record using the transaction ID and subject reference, without logging raw tokens.
 
-### Pseudocode kiểm tra
+### Verification Pseudocode
 
 `````````
 validateIdToken(idToken, transaction, clientConfig):
@@ -294,280 +294,280 @@ validateIdToken(idToken, transaction, clientConfig):
     return VERIFIED_IDENTITY(claims.iss, claims.sub)
 `````````
 
-Đây là pseudocode mô tả yêu cầu bảo mật, không phải mã triển khai hoàn chỉnh. Thư viện OIDC cần xử lý đúng các profile và quy tắc của flow; ứng dụng không nên tự viết logic cryptography hoặc parser JWT.
+This pseudocode illustrates security requirements, not a complete implementation. The OIDC library must properly handle flow-specific profiles and rules; applications should not write custom cryptography logic or JWT parsers.
 
-## 8. JWKS và vòng đời khóa ký
+## 8. JWKS and Signing Key Lifecycle
 
-OP thường công bố khóa công khai trong **JSON Web Key Set (JWKS)**. Client dùng JWKS để xác minh chữ ký ID token.
+OPs typically publish public keys in a **JSON Web Key Set (JWKS)**. Clients use the JWKS to verify ID token signatures.
 
-### kid dùng để làm gì?
+### What Is `kid` Used For?
 
-Header kid giúp client chọn khóa tương ứng trong JWKS. kid không phải bằng chứng khóa đáng tin và không phải URL. Client phải chọn trong bộ khóa lấy từ issuer đã được xác minh.
+The `kid` header helps the client select the corresponding key in the JWKS. `kid` is neither proof that a key is trustworthy nor a URL. The client must select from the key set fetched from a verified issuer.
 
-### Xử lý key rotation
+### Handling Key Rotation
 
-1. OP công bố khóa mới trong JWKS trước hoặc trong giai đoạn chuyển đổi.
-2. Client refresh JWKS khi cần, có cache TTL và giới hạn retry.
-3. OP bắt đầu ký token bằng khóa mới.
-4. Client xác minh bằng khóa mới sau khi cập nhật JWKS.
-5. OP giữ khóa cũ đủ lâu cho token còn hiệu lực, trừ khi khóa bị compromise.
-6. Khi khóa cũ bị compromise, cần xử lý khẩn cấp và đánh giá token/session đã phát hành.
+1. The OP publishes the new key in the JWKS before or during the transition period.
+2. The client refreshes the JWKS when needed, with a cache TTL and retry limits.
+3. The OP begins signing tokens with the new key.
+4. The client verifies with the new key after updating the JWKS.
+5. The OP keeps the old key long enough for still-valid tokens, unless the key was compromised.
+6. When an old key is compromised, emergency response and assessment of issued tokens/sessions are required.
 
-Client không nên tải JWKS liên tục theo mỗi request, cũng không nên giữ cache vô thời hạn. Cần có chính sách refresh, timeout, stale-key behavior và cảnh báo khi issuer thay đổi khóa bất thường.
+Clients should neither fetch the JWKS on every request nor cache it indefinitely. A policy for refresh, timeouts, stale-key behavior, and alerts on abnormal issuer key changes is required.
 
-### Khi không thể lấy JWKS
+### When the JWKS Cannot Be Fetched
 
-Nếu client chưa có khóa tin cậy phù hợp để xác minh token mới, không được chấp nhận token chỉ vì endpoint JWKS tạm thời lỗi. Có thể dùng khóa đã cache trong giới hạn policy nếu kid và issuer đã được tin cậy; khi không có đủ bằng chứng xác minh, không tạo session.
+If the client lacks a suitable trusted key to verify a new token, it must not accept the token simply because the JWKS endpoint is temporarily failing. Cached keys may be used within policy bounds if the `kid` and issuer are already trusted; when verification evidence is insufficient, do not create a session.
 
-## 9. Subject, pairwise identifier và quyền riêng tư
+## 9. Subject, Pairwise Identifiers, and Privacy
 
-Claim sub là định danh subject trong phạm vi issuer. Không giả định nó là email hoặc ID toàn cục.
+The `sub` claim is the subject identifier scoped to the issuer. Do not assume it is an email address or a global ID.
 
-### Public và pairwise subject
+### Public and Pairwise Subjects
 
-- **Public subject:** cùng một định danh có thể được dùng giữa nhiều client của một OP, theo cấu hình.
-- **Pairwise subject:** OP tạo định danh khác nhau theo sector/client group để giảm khả năng các RP liên kết hoạt động người dùng với nhau.
+- **Public subject:** the same identifier may be used across multiple clients of an OP, depending on configuration.
+- **Pairwise subject:** the OP generates different identifiers per sector/client group to reduce the ability of RPs to correlate user activity across clients.
 
-Với pairwise subject, cùng một người có thể có sub khác nhau ở hai client. Điều này là chủ đích về quyền riêng tư, không phải lỗi đồng bộ.
+With pairwise subjects, the same person can have different `sub` values at two clients. This is an intentional privacy feature, not a synchronization bug.
 
-### Liên kết với tài khoản nội bộ
+### Linking to Internal Accounts
 
-RP nên dùng cặp issuer+sub làm khóa liên kết federated. Email, tên hiển thị hoặc số điện thoại là thuộc tính hỗ trợ liên hệ; chúng có thể đổi, trùng hoặc được tái cấp.
+The RP should use the `issuer + sub` pair as the federated linking key. Email, display name, or phone number are contact attributes; they can change, collide, or be reassigned.
 
-Quy trình link:
+Linking process:
 
-1. Người dùng đăng nhập vào local account hiện có bằng phương thức đáng tin;
-2. Người dùng chủ động thêm OIDC provider;
-3. RP khởi tạo transaction link riêng, có state/nonce;
-4. RP xác minh ID token theo đúng client/issuer;
-5. RP kiểm tra issuer+sub chưa liên kết với account khác;
-6. RP ghi liên kết và audit;
-7. RP thông báo thay đổi qua kênh hiện có.
+1. The user signs in to an existing local account using a trusted method;
+2. The user explicitly initiates adding an OIDC provider;
+3. The RP creates a separate link transaction with `state`/`nonce`;
+4. The RP verifies the ID token for the right client/issuer;
+5. The RP checks that `issuer + sub` is not already linked to another account;
+6. The RP records the link and writes an audit log;
+7. The RP notifies the user of the change over an existing channel.
 
-Không tự động gộp tài khoản chỉ vì email giống nhau hoặc email_verified=true. Nếu có xung đột, cần quy trình xác minh quyền sở hữu cả hai tài khoản.
+Do not automatically merge accounts simply because emails match or `email_verified=true`. If there is a conflict, require a workflow that verifies ownership of both accounts.
 
-## 10. Claims về thông tin người dùng và UserInfo endpoint
+## 10. User Profile Claims and the UserInfo Endpoint
 
-ID token có thể mang các claim như name, preferred_username, email, email_verified, locale hoặc picture nếu OP cung cấp theo scope và policy. Client chỉ nên yêu cầu dữ liệu cần thiết.
+An ID token may carry claims such as `name`, `preferred_username`, `email`, `email_verified`, `locale`, or `picture` if provided by the OP based on scope and policy. Clients should request only the data they need.
 
-**UserInfo endpoint** là endpoint được bảo vệ bằng access token, trả thêm claims về End-User. Nếu client dùng UserInfo response để bổ sung profile, cần kiểm tra claim sub trong response khớp sub đã xác minh từ ID token.
+The **UserInfo endpoint** is an access-token-protected endpoint returning additional claims about the End-User. If the client uses the UserInfo response to enrich a profile, it must verify that the `sub` claim in the response matches the verified `sub` from the ID token.
 
-### Quy tắc an toàn
+### Safety Rules
 
-- Chỉ gọi UserInfo endpoint được discovery metadata của issuer chỉ định;
-- Gửi access token qua HTTPS theo cách thức được hỗ trợ;
-- Không gửi ID token thay access token;
-- Kiểm tra sub của UserInfo response khớp ID token;
-- Không dùng profile claims làm authorization nếu chưa có policy;
-- Chỉ yêu cầu scope như profile/email khi thực sự cần;
-- Bảo vệ dữ liệu cá nhân và tuân thủ retention/consent policy.
+- Call only the UserInfo endpoint specified in the issuer's discovery metadata;
+- Send the access token over HTTPS using a supported mechanism;
+- Never send the ID token in place of the access token;
+- Verify that `sub` in the UserInfo response matches the ID token;
+- Never use profile claims for authorization without an explicit policy;
+- Request scopes like `profile`/`email` only when genuinely needed;
+- Protect personal data and comply with retention/consent policies.
 
-### Email không phải khóa định danh
+### Email Is Not an Identity Key
 
-Ngay cả khi email_verified=true, RP vẫn nên liên kết tài khoản theo issuer+sub. Email đã xác minh là tín hiệu về trạng thái email theo OP; nó không bảo đảm email không đổi, không tái cấp hoặc không trùng trong một hệ thống khác.
+Even when `email_verified=true`, the RP should still link accounts by `issuer + sub`. A verified email is a signal about email status according to the OP; it does not guarantee the email will never change, be reassigned, or collide in another system.
 
-## 11. ACR, AMR và thời điểm xác thực
+## 11. ACR, AMR, and Authentication Time
 
-ID token có thể mang thông tin về ngữ cảnh xác thực:
+An ID token can carry information about the authentication context:
 
-- **acr:** lớp/ngữ cảnh xác thực theo profile mà OP công bố;
-- **amr:** phương thức được sử dụng để xác thực;
-- **auth_time:** thời điểm End-User được xác thực.
+- **acr:** authentication class/context according to a profile published by the OP;
+- **amr:** methods used for authentication;
+- **auth_time:** time at which the End-User was authenticated.
 
-RP có thể yêu cầu max_age để buộc xác thực đủ mới hoặc dùng acr_values để yêu cầu một ngữ cảnh xác thực theo thỏa thuận với OP. OP có thể hỗ trợ hoặc không hỗ trợ yêu cầu đó; RP phải xử lý trường hợp không đạt theo policy.
+An RP can request `max_age` to require sufficiently fresh authentication or use `acr_values` to request an authentication context as agreed with the OP. The OP may or may not fulfill the request; the RP must handle unmet requirements per policy.
 
-### Không suy diễn assurance từ chuỗi claim
+### Do Not Infer Assurance from Claim Strings Alone
 
-Giá trị amr chứa “mfa” không tự chứng minh MFA chống phishing hoặc có mức assurance cụ thể. Giá trị acr cũng chỉ có ý nghĩa khi RP và OP thống nhất semantics, cách kiểm chứng và cách thay đổi policy.
+An `amr` value containing “mfa” does not by itself prove phishing-resistant MFA or a specific assurance level. An `acr` value is meaningful only when the RP and OP agree on its semantics, verification criteria, and policy change handling.
 
-Ví dụ, ứng dụng yêu cầu xác thực lại bằng phương thức chống phishing trước khi thay đổi thông tin nhận lương. Ứng dụng phải biết OP biểu diễn kết quả đó bằng acr/amr nào, auth_time có đủ mới không và có bằng chứng nào bảo đảm claim không bị diễn giải sai.
+For example, an application requires reauthentication using a phishing-resistant method before changing payroll deposit information. The application must know which `acr`/`amr` values the OP emits to represent that outcome, whether `auth_time` is fresh enough, and what guarantees prevent misinterpretation of the claim.
 
-## 12. Session của ứng dụng sau khi nhận ID token
+## 12. Application Session After Receiving an ID Token
 
-ID token thường phục vụ hoàn tất đăng nhập; ứng dụng nên tạo **local session** riêng. Không nên dùng ID token làm session cookie hoặc gửi ID token trong mỗi request ứng dụng.
+The ID token normally serves to complete login; the application should create a separate **local session**. Do not use the ID token as a session cookie or send the ID token on every application request.
 
-### Web application
+### Web Applications
 
-- Tạo session ID ngẫu nhiên mới sau khi xác thực thành công;
-- Cookie cần Secure và HttpOnly; chọn SameSite phù hợp với callback và kiến trúc;
-- Đặt Domain/Path hẹp;
-- Có idle timeout và absolute timeout;
-- Thu hồi session khi logout, account disable, unlink identity hoặc phát hiện compromise;
-- Chống CSRF và XSS theo threat model;
-- Không lưu ID token/access token trong URL, log hoặc analytics;
-- Nếu browser cần access token, dùng kiến trúc client phù hợp và lưu giữ theo hướng dẫn bảo mật của nền tảng.
+- Generate a fresh random session ID after successful authentication;
+- Cookies require `Secure` and `HttpOnly`; choose `SameSite` appropriate to the callback and architecture;
+- Set narrow `Domain`/`Path`;
+- Enforce idle timeout and absolute timeout;
+- Revoke sessions on logout, account disablement, identity unlinking, or detected compromise;
+- Defend against CSRF and XSS according to the threat model;
+- Never store ID tokens/access tokens in URLs, logs, or analytics;
+- If the browser needs an access token, use an appropriate client architecture and store it per platform security guidance.
 
-### Native/mobile client
+### Native/Mobile Clients
 
-Ứng dụng native cần dùng external user-agent/browser theo best practice OIDC/OAuth cho nền tảng, PKCE và redirect URI được kiểm soát. Không nhúng client secret vào ứng dụng công khai như thể nó là bí mật đáng tin cậy.
+Native apps should use an external user-agent/browser following platform OIDC/OAuth best practices, PKCE, and controlled redirect URIs. Do not embed a client secret in a public application as if it were a trusted confidential secret.
 
-Token nên được bảo vệ bằng secure storage của hệ điều hành nếu cần lưu. Tránh ghi token vào crash report, clipboard, notification hoặc log debug.
+Tokens should be protected in OS secure storage when persistence is needed. Avoid writing tokens into crash reports, clipboards, notifications, or debug logs.
 
-## 13. Logout và vòng đời phiên liên quan tới OP
+## 13. Logout and Session Lifecycle Relative to the OP
 
-Logout có thể diễn ra ở nhiều nơi:
+Logout can happen in multiple places:
 
-- **Local logout:** ứng dụng kết thúc session của chính nó;
-- **RP-initiated logout:** ứng dụng yêu cầu OP kết thúc phiên OP theo giao thức;
-- **Front-channel/back-channel logout:** OP thông báo tới các RP về sự kiện logout theo cấu hình hỗ trợ.
+- **Local logout:** the application ends its own session;
+- **RP-initiated logout:** the application asks the OP to end the OP session per protocol;
+- **Front-channel/back-channel logout:** the OP notifies RPs of a logout event per supported configuration.
 
-Không nên giả định local logout tự động đăng xuất người dùng khỏi OP. Người dùng có thể còn phiên SSO tại OP và lần đăng nhập sau được hoàn tất mà không nhập credential lại.
+Do not assume local logout automatically logs the user out of the OP. The user may still have an active SSO session at the OP, allowing subsequent logins to complete without re-entering credentials.
 
-### Logout token và session reference
+### Logout Token and Session Reference
 
-Khi hỗ trợ OIDC logout protocol, RP cần xác minh logout token theo profile: chữ ký, issuer, audience, thời gian, event claim và session/user reference phù hợp. Nếu token chứa sid hoặc sub, RP phải ánh xạ đúng session cần kết thúc; không xóa mọi session của người dùng nếu policy chỉ yêu cầu một session.
+When supporting OIDC logout protocols, the RP must verify the logout token per profile: signature, issuer, audience, timestamps, event claim, and appropriate session/user reference. If the token contains `sid` or `sub`, the RP must map accurately to the session to terminate; do not delete all sessions for the user if policy targets a single session.
 
-### Thu hồi không chỉ là xóa cookie
+### Revocation Is More Than Deleting Cookies
 
-Khi account bị disable hoặc federation trust bị thu hồi, ứng dụng cần vô hiệu hóa session/token theo SLA. Xóa cookie ở browser không làm session server-side tự biến mất nếu server vẫn coi session ID là active.
+When an account is disabled or federation trust is revoked, the application must invalidate sessions/tokens within the required SLA. Deleting a cookie in the browser does not invalidate a server-side session if the server still treats that session ID as active.
 
-## 14. Threat model và lỗi xác minh ID token
+## 14. Threat Model and ID Token Verification Flaws
 
-| Rủi ro | Nguyên nhân | Kiểm soát |
+| Risk | Cause | Control |
 | --- | --- | --- |
-| **Issuer confusion** | Chấp nhận token từ issuer không được cấu hình | Exact issuer match và khóa gắn với issuer |
-| **Audience confusion** | Token của client khác được chấp nhận | Kiểm tra aud chứa đúng client ID |
-| **ID/access token confusion** | API hoặc client dùng nhầm loại token | Tách token profile, audience và verifier |
-| **Nonce replay** | Không kiểm tra nonce hoặc tái sử dụng transaction | Nonce ngẫu nhiên, transaction-bound, single-use |
-| **Login CSRF** | Callback không gắn với browser transaction | State ngẫu nhiên, kiểm tra session |
-| **Code interception** | Authorization code bị chặn hoặc đánh cắp | PKCE và redirect URI chính xác |
-| **Algorithm confusion** | Client chấp nhận alg không mong muốn | Algorithm allowlist, thư viện đã kiểm chứng |
-| **Key confusion** | Lấy khóa từ URL tùy ý hoặc nhầm issuer | JWKS chỉ từ issuer đã tin |
-| **Stale/revoked account** | ID token đúng nhưng local account đã disable | Kiểm tra account state trước session và tại API |
-| **Email account linking** | Gộp account theo email | Dùng issuer+sub, link có xác minh |
-| **Claim over-trust** | Coi group/email/acr/amr là quyền hoặc assurance tuyệt đối | Attribute mapping và semantics agreement |
-| **Token leakage** | ID/access token xuất hiện trong log/browser storage | Redaction, secure storage, hạn chế telemetry |
-| **Session fixation** | Giữ session ID trước và sau login | Regenerate session ID |
-| **JWKS outage** | Bỏ qua xác minh khi không lấy được khóa | Cache có policy; không chấp nhận token chưa xác minh |
+| **Issuer confusion** | Accepting tokens from an unconfigured issuer | Exact issuer match and issuer-bound keys |
+| **Audience confusion** | Accepting a token intended for another client | Verify `aud` contains exact client ID |
+| **ID/access token confusion** | API or client misuses token type | Separate token profiles, audiences, and verifiers |
+| **Nonce replay** | Skipping nonce check or reusing transactions | Random, transaction-bound, single-use nonce |
+| **Login CSRF** | Callback not bound to browser transaction | Random `state`, session binding check |
+| **Code interception** | Authorization code intercepted or stolen | PKCE and exact redirect URI |
+| **Algorithm confusion** | Client accepts unintended `alg` | Algorithm allowlist, vetted library |
+| **Key confusion** | Fetching keys from arbitrary URL or wrong issuer | JWKS only from trusted issuer |
+| **Stale/revoked account** | Valid ID token but local account disabled | Check account state before session and at API |
+| **Email account linking** | Merging accounts by email | Use `issuer + sub`, verified linking flow |
+| **Claim over-trust** | Treating group/email/`acr`/`amr` as absolute rights or assurance | Attribute mapping and semantics agreement |
+| **Token leakage** | ID/access token exposed in logs/browser storage | Redaction, secure storage, restricted telemetry |
+| **Session fixation** | Reusing session ID before and after login | Regenerate session ID |
+| **JWKS outage** | Bypassing verification when keys cannot be fetched | Policy-bounded cache; never accept unverified tokens |
 
-### Fail closed
+### Fail Closed
 
-Nếu chữ ký, issuer, audience, thời hạn hoặc nonce không thể xác minh, client không được tạo session. Thông báo cho người dùng nên đủ rõ để hỗ trợ khắc phục nhưng không tiết lộ chi tiết nội bộ hoặc thông tin có thể giúp dò tài khoản.
+If signature, issuer, audience, expiration, or nonce cannot be verified, the client must not create a session. User-facing messages should be clear enough to support troubleshooting without exposing internal details or aiding account enumeration.
 
-## 15. Tình huống thiết kế: cổng nhân viên đăng nhập bằng OIDC
+## 15. Design Scenario: Employee Portal Signing In with OIDC
 
-Một doanh nghiệp có cổng nhân viên và HR API. OP xác thực nhân viên bằng passkey/MFA. Cổng nhân viên là OIDC client với client ID staff-portal. HR API nhận access token riêng.
+An enterprise has an employee portal and an HR API. The OP authenticates employees using passkey/MFA. The employee portal is an OIDC client with client ID `staff-portal`. The HR API accepts its own access tokens.
 
-### Thiết kế ban đầu có vấn đề
+### Flawed Initial Design
 
-1. Frontend nhận ID token rồi gửi token đó trong Authorization header tới HR API.
-2. HR API chỉ kiểm tra chữ ký và exp, không kiểm tra audience.
-3. Frontend decode payload và dùng email làm khóa tìm local account.
-4. Client không gửi nonce; callback chỉ kiểm tra code tồn tại.
-5. Ứng dụng giữ ID token trong localStorage và in token vào log debug.
-6. Session ID trước login được giữ nguyên sau khi đăng nhập.
+1. The frontend receives the ID token and sends it in the `Authorization` header to the HR API.
+2. The HR API checks only the signature and `exp`, skipping audience validation.
+3. The frontend decodes the payload and uses `email` as the lookup key for the local account.
+4. The client omits `nonce`; the callback only checks that `code` is present.
+5. The application stores the ID token in `localStorage` and prints tokens to debug logs.
+6. The pre-login session ID is kept unchanged after login.
 
-### Thiết kế lại
+### Redesigned Architecture
 
-1. Backend client khởi tạo Authorization Code Flow với state, nonce và PKCE.
-2. Callback kiểm tra state và đổi code tại token endpoint đã cấu hình.
-3. Client xác minh ID token: chữ ký, iss, aud, exp, iat, nonce và các claim cần thiết.
-4. Danh tính được ánh xạ bằng (iss, sub); email chỉ dùng để hiển thị/liên hệ theo policy.
-5. Client tạo local session mới, cookie Secure/HttpOnly/SameSite và timeout phù hợp.
-6. Khi gọi HR API, client gửi access token có audience dành cho HR API; API xác minh chữ ký/issuer/audience/scope và tenant.
-7. Token được redaction khỏi log, tracing và browser telemetry.
-8. Khi tài khoản bị disable, session và quyền API bị thu hồi theo SLA.
+1. The backend client initiates Authorization Code Flow with `state`, `nonce`, and PKCE.
+2. The callback validates `state` and exchanges the code at the configured token endpoint.
+3. The client verifies the ID token: signature, `iss`, `aud`, `exp`, `iat`, `nonce`, and required claims.
+4. Identity is mapped via `(iss, sub)`; email is used only for display/contact per policy.
+5. The client creates a fresh local session with `Secure`/`HttpOnly`/`SameSite` cookies and appropriate timeouts.
+6. When calling the HR API, the client sends an access token whose audience is the HR API; the API validates signature/issuer/audience/scope and tenant.
+7. Tokens are redacted from logs, tracing, and browser telemetry.
+8. When an account is disabled, sessions and API access are revoked within SLA.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-- ID token chỉ được dùng bởi staff-portal;
-- HR API từ chối ID token và chỉ chấp nhận access token đúng audience;
-- Callback state/nonce sai không tạo session;
-- Subject từ issuer khác không bị gộp chỉ vì email trùng;
-- Token hết hạn hoặc account disabled bị từ chối;
-- Session ID được thay sau login và có thể thu hồi;
-- Không có token thô trong log.
+- The ID token is consumed only by `staff-portal`;
+- The HR API rejects ID tokens and accepts only access tokens with the right audience;
+- Callbacks with invalid `state`/`nonce` create no session;
+- Subjects from different issuers are never merged simply due to matching emails;
+- Expired tokens or disabled accounts are rejected;
+- The session ID is rotated after login and can be revoked;
+- No raw tokens appear in logs.
 
-## 16. Bộ kiểm thử chấp nhận
+## 16. Acceptance Test Suite
 
-| Trường hợp | Đầu vào/cách thử | Kết quả kỳ vọng |
+| Case | Input / Test Method | Expected Result |
 | --- | --- | --- |
-| **ID token hợp lệ** | Token đúng issuer, chữ ký, audience, nonce và thời gian | Client xác minh và tiếp tục login |
-| **Issuer sai** | Token từ OP khác | Từ chối |
-| **Chữ ký sai** | Sửa payload hoặc dùng khóa không tin cậy | Từ chối |
-| **Algorithm không cho phép** | Token dùng alg ngoài allowlist hoặc alg=none | Từ chối |
-| **kid không tồn tại** | Token trỏ tới khóa không có trong JWKS tin cậy | Refresh có giới hạn rồi từ chối |
-| **Audience sai** | Token dành cho client khác | Từ chối |
-| **Audience thiếu** | Token không có aud | Từ chối |
-| **Nhiều audience** | aud có nhiều giá trị, azp thiếu/sai theo profile | Từ chối theo quy tắc OIDC |
-| **Token hết hạn** | exp đã qua | Từ chối |
-| **Token chưa hiệu lực** | nbf trong tương lai nếu profile sử dụng | Từ chối |
-| **Nonce sai** | Claim nonce khác transaction | Từ chối |
-| **Nonce replay** | Gửi lại ID token/transaction đã tiêu thụ | Từ chối |
-| **State sai** | Callback không gắn browser transaction | Từ chối |
-| **PKCE sai** | Code verifier không khớp challenge | Token endpoint từ chối đổi code |
-| **Auth time cũ** | max_age yêu cầu mới hơn auth_time | Yêu cầu xác thực lại hoặc từ chối |
-| **ID token gửi tới API** | Gửi ID token tới HR API | API từ chối do token type/audience |
-| **Access token gửi làm ID token** | Đưa access token vào luồng client ID token validation | Client từ chối |
-| **UserInfo sub mismatch** | UserInfo sub khác ID token sub | Không gắn profile vào session |
-| **Email collision** | Hai issuer phát cùng email nhưng sub khác | Không tự động gộp tài khoản |
-| **Account disabled** | ID token hợp lệ nhưng local account disabled | Không tạo session |
-| **JWKS rotation** | OP công bố khóa mới và khóa cũ trong overlap | Client refresh và xác minh theo policy |
-| **JWKS outage** | Không có khóa tin cậy phù hợp | Không bỏ qua xác minh |
-| **Token logging** | Kiểm tra application/APM logs | ID token, access token và refresh token không xuất hiện |
-| **Session fixation** | Giữ session ID trước login | Session ID được regenerate sau xác thực |
-| **Logout** | Nhận logout event/token hợp lệ | Chỉ session đúng phạm vi bị kết thúc |
+| **Valid ID token** | Token with valid issuer, signature, audience, nonce, and time | Client verifies and proceeds with login |
+| **Wrong issuer** | Token from another OP | Reject |
+| **Invalid signature** | Modified payload or untrusted key | Reject |
+| **Disallowed algorithm** | Token using non-allowlisted `alg` or `alg=none` | Reject |
+| **Nonexistent `kid`** | Token references a key absent from trusted JWKS | Bounded refresh, then reject |
+| **Wrong audience** | Token intended for another client | Reject |
+| **Missing audience** | Token without `aud` | Reject |
+| **Multiple audiences** | Multi-valued `aud` with missing/wrong `azp` per profile | Reject per OIDC rules |
+| **Expired token** | `exp` in the past | Reject |
+| **Not-yet-valid token** | `nbf` in the future if profile uses it | Reject |
+| **Wrong nonce** | `nonce` claim differs from transaction | Reject |
+| **Nonce replay** | Resubmitting an ID token/consumed transaction | Reject |
+| **Wrong state** | Callback not bound to browser transaction | Reject |
+| **Wrong PKCE** | Code verifier does not match challenge | Token endpoint rejects code exchange |
+| **Stale `auth_time`** | `max_age` requires fresher auth than `auth_time` | Require reauthentication or reject |
+| **ID token sent to API** | Send ID token to HR API | API rejects due to token type/audience |
+| **Access token sent as ID token** | Feed access token into client ID token validation | Client rejects |
+| **UserInfo `sub` mismatch** | UserInfo `sub` differs from ID token `sub` | Do not attach profile to session |
+| **Email collision** | Two issuers emit same email with different `sub` | Do not auto-merge accounts |
+| **Disabled account** | Valid ID token but local account disabled | Do not create session |
+| **JWKS rotation** | OP publishes new key alongside old key during overlap | Client refreshes and verifies per policy |
+| **JWKS outage** | No suitable trusted key available | Do not bypass verification |
+| **Token logging** | Inspect application/APM logs | ID token, access token, and refresh token do not appear |
+| **Session fixation** | Keep pre-login session ID | Session ID is regenerated after authentication |
+| **Logout** | Receive valid logout event/token | Only in-scope session(s) are terminated |
 
-Kiểm thử cần chạy ở client callback, session layer và resource API. Chỉ kiểm tra token endpoint trả HTTP 200 không chứng minh client đã xác minh ID token đúng.
+Tests must run across the client callback, session layer, and resource API. Verifying only that the token endpoint returns HTTP 200 does not prove the client validates ID tokens properly.
 
-## 17. Audit và giám sát OIDC client
+## 17. Auditing and Monitoring the OIDC Client
 
-Client nên ghi nhận sự kiện đủ để truy nguyên mà không lưu bearer credential.
+The client should record events sufficient for traceability without storing bearer credentials.
 
-| Event | Trường gợi ý |
+| Event | Suggested Fields |
 | --- | --- |
-| oidc.login.started | Transaction ID, issuer ID, client ID, redirect URI reference |
-| oidc.callback.received | Transaction ID, state result, response issuer context |
-| oidc.token.validation.failed | Reason code: signature, issuer, audience, nonce, time, type |
-| oidc.login.succeeded | Issuer, subject reference, client ID, auth_time/assurance context nếu cần |
-| oidc.userinfo.sub_mismatch | Issuer ID, subject references, request ID |
-| oidc.jwks.refreshed | Issuer ID, key IDs/fingerprint, refresh result |
-| oidc.session.created/revoked | Local session reference, subject reference, reason |
-| oidc.logout.received | Issuer, sid/subject reference, validation result |
+| `oidc.login.started` | Transaction ID, issuer ID, client ID, redirect URI reference |
+| `oidc.callback.received` | Transaction ID, state result, response issuer context |
+| `oidc.token.validation.failed` | Reason code: signature, issuer, audience, nonce, time, type |
+| `oidc.login.succeeded` | Issuer, subject reference, client ID, `auth_time`/assurance context if needed |
+| `oidc.userinfo.sub_mismatch` | Issuer ID, subject references, request ID |
+| `oidc.jwks.refreshed` | Issuer ID, key IDs/fingerprint, refresh result |
+| `oidc.session.created/revoked` | Local session reference, subject reference, reason |
+| `oidc.logout.received` | Issuer, `sid`/subject reference, validation result |
 
-Không ghi ID token, access token, refresh token, authorization code, PKCE verifier, cookie hoặc client secret. Claim sub/email có thể là dữ liệu cá nhân; dùng reference hoặc pseudonymized value theo chính sách.
+Do not log ID tokens, access tokens, refresh tokens, authorization codes, PKCE verifiers, cookies, or client secrets. Claims like `sub`/`email` may be personal data; use references or pseudonymized values per policy.
 
-### Chỉ số vận hành
+### Operational Metrics
 
-- **ID token validation failure rate:** số token bị từ chối theo reason code;
-- **Issuer/audience mismatch count:** phát hiện token bị gửi nhầm client hoặc cấu hình OP sai;
-- **Nonce/state mismatch count:** theo dõi login CSRF, replay hoặc lỗi transaction;
-- **JWKS refresh failure and unknown kid rate:** phát hiện rotation/outage hoặc issuer bất thường;
-- **UserInfo subject mismatch count:** phát hiện lỗi liên kết profile;
-- **Post-disable session acceptance:** request được chấp nhận sau khi local account disable có hiệu lực;
-- **Session revocation latency:** thời gian từ quyết định revoke tới khi session bị từ chối.
+- **ID token validation failure rate:** number of rejected tokens by reason code;
+- **Issuer/audience mismatch count:** detects tokens sent to the wrong client or misconfigured OPs;
+- **Nonce/state mismatch count:** tracks login CSRF, replay, or transaction errors;
+- **JWKS refresh failure and unknown `kid` rate:** detects rotation/outages or abnormal issuers;
+- **UserInfo subject mismatch count:** detects profile-binding errors;
+- **Post-disable session acceptance:** requests accepted after local account disablement took effect;
+- **Session revocation latency:** time from revocation decision until session rejection.
 
-Tỷ lệ validation failure cao có thể do OP outage, clock drift, cấu hình client hoặc tấn công. Cần phân loại reason code và đối chiếu thay đổi cấu hình trước khi kết luận.
+High validation failure rates may indicate an OP outage, clock drift, client misconfiguration, or an attack. Classify reason codes and correlate with configuration changes before drawing conclusions.
 
-## 18. Checklist triển khai ID token
+## 18. ID Token Implementation Checklist
 
-- **Purpose:** Client hiểu ID token là bằng chứng xác thực dành cho OIDC client, không phải access token?
-- **Issuer:** iss được so khớp chính xác với issuer đã cấu hình?
-- **Signature:** Chữ ký được xác minh bằng khóa JWKS tin cậy và thuật toán allowlist?
-- **Audience:** aud chứa client ID; azp được kiểm tra khi cần theo OIDC?
-- **Subject:** sub có mặt, được lưu trong namespace issuer và không dùng email thay thế?
-- **Time:** exp, iat, nbf nếu có, auth_time/max_age và clock skew được kiểm tra?
-- **Nonce/state:** Nonce và state gắn transaction, ngẫu nhiên, có expiry và single-use?
-- **PKCE:** Authorization Code Flow có PKCE và redirect URI exact match?
-- **Token type:** ID token, access token, refresh token và UserInfo response có verifier/đích sử dụng riêng?
-- **JWKS:** kid chỉ chọn khóa trong JWKS tin cậy; refresh và rotation có policy?
-- **Claims:** acr/amr/email/group được diễn giải theo semantics đã thỏa thuận?
-- **Identity mapping:** Dùng issuer+sub; account linking có step-up và audit?
-- **Session:** Local session mới, cookie flags, timeout, logout và revoke đầy đủ?
-- **Privacy:** Token và claim nhạy cảm không bị ghi log; chỉ yêu cầu scope cần thiết?
-- **Testing:** Đã thử issuer/audience/nonce/signature sai, ID/access token confusion, JWKS outage, account disable và session fixation?
+- **Purpose:** Does the client treat the ID token as authentication proof for the OIDC client rather than an access token?
+- **Issuer:** Is `iss` matched exactly against the configured issuer?
+- **Signature:** Is the signature verified using a trusted JWKS key and an allowlisted algorithm?
+- **Audience:** Does `aud` contain the client ID; is `azp` checked when required per OIDC?
+- **Subject:** Is `sub` present, stored within the issuer namespace, and never replaced by email?
+- **Time:** Are `exp`, `iat`, `nbf` (if present), `auth_time`/`max_age`, and clock skew validated?
+- **Nonce/state:** Are `nonce` and `state` transaction-bound, random, expiring, and single-use?
+- **PKCE:** Does Authorization Code Flow enforce PKCE and exact redirect URI matching?
+- **Token type:** Do ID tokens, access tokens, refresh tokens, and UserInfo responses have separate verifiers/destinations?
+- **JWKS:** Does `kid` select keys only from the trusted JWKS; do refreshes and rotations follow policy?
+- **Claims:** Are `acr`/`amr`/`email`/`group` interpreted according to agreed semantics?
+- **Identity mapping:** Is `issuer + sub` used; does account linking require step-up and auditing?
+- **Session:** Is there a fresh local session with cookie flags, timeouts, logout, and complete revocation?
+- **Privacy:** Are tokens and sensitive claims excluded from logs; are only necessary scopes requested?
+- **Testing:** Have invalid issuer/audience/nonce/signature, ID/access token confusion, JWKS outage, account disablement, and session fixation been tested?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. ID token chứng minh điều gì và được phát hành cho bên nhận nào?
-2. Vì sao API resource server không nên nhận ID token?
-3. iss, sub và aud lần lượt trả lời những câu hỏi nào?
-4. State, nonce và PKCE bảo vệ các phần nào của Authorization Code Flow?
-5. Khi aud chứa nhiều giá trị, client cần quan tâm điều gì tới azp?
-6. Vì sao cặp issuer+sub đáng tin hơn email để liên kết tài khoản?
-7. UserInfo response cần được đối chiếu claim nào với ID token?
-8. Vì sao ID token hợp lệ vẫn không đủ để cấp quyền quản trị hoặc truy cập mọi tenant?
+1. What does an ID token prove and to which recipient is it issued?
+2. Why should an API resource server not accept an ID token?
+3. What questions do `iss`, `sub`, and `aud` each answer?
+4. Which parts of the Authorization Code Flow do `state`, `nonce`, and PKCE protect?
+5. When `aud` contains multiple values, what must the client check regarding `azp`?
+6. Why is the `issuer + sub` pair more reliable than email for account linking?
+7. Which claim in the UserInfo response must be cross-checked against the ID token?
+8. Why is a valid ID token still insufficient to grant administrative privileges or access across all tenants?
 
-## Kết luận
+## Conclusion
 
-**ID token là bằng chứng xác thực do OpenID Provider phát hành cho đúng OIDC client, mang issuer, subject, audience và thông tin thời gian/ngữ cảnh của lần xác thực.** Client phải xác minh chữ ký bằng khóa của issuer đã tin, kiểm tra iss, aud, exp, transaction và nonce, đồng thời áp dụng quy tắc OIDC cho các claim liên quan. ID token không phải access token và không được dùng thay credential gọi API. Sau khi xác minh, ứng dụng liên kết danh tính bằng issuer+subject, kiểm tra local account và policy, rồi tạo local session được bảo vệ. An toàn của OIDC phụ thuộc vào cả token validation, transaction binding, key lifecycle, identity mapping và session management; bỏ qua một lớp có thể làm mất ý nghĩa của bằng chứng xác thực.
+**An ID token is authentication evidence issued by an OpenID Provider to the right OIDC client, carrying issuer, subject, audience, and timestamp/context information about the authentication event.** The client must verify the signature using keys from a trusted issuer, validate `iss`, `aud`, `exp`, transaction binding, and `nonce`, and apply OIDC rules to relevant claims. An ID token is not an access token and must not be used in place of an API credential. After verification, the application links the identity via `issuer + subject`, checks the local account and policies, and establishes a protected local session. OIDC security depends on token validation, transaction binding, key lifecycle, identity mapping, and session management alike; skipping any one layer undermines the meaning of the authentication proof.

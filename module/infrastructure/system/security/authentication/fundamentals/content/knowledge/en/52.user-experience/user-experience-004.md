@@ -1,656 +1,656 @@
 # Error message usability
 
-> **Chương:** Trải nghiệm người dùng  
+> **Chapter:** User Experience  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Thiết kế thông báo lỗi xác thực dễ hiểu, có hướng dẫn hành động phù hợp và bảo vệ thông tin tài khoản, credential cũng như trạng thái bảo mật.
+> **Focus:** Designing authentication error messages that are easy to understand, provide appropriate next steps, and protect account details, credentials, and security state.
 
-## 1. Error message usability là gì?
+## 1. What is error message usability?
 
-**Error message usability** là khả năng giúp người dùng hiểu điều gì vừa xảy ra, biết bước tiếp theo và tiếp tục công việc mà không phải đoán hoặc lặp lại thao tác vô ích. Trong luồng xác thực, thông báo lỗi còn phải bảo vệ thông tin nhạy cảm: không tiết lộ tài khoản có tồn tại, factor nào đã đăng ký, token nào được chấp nhận hoặc chi tiết nội bộ của hệ thống.
+**Error message usability** is the ability to help users understand what just happened, know their next step, and continue without guessing or repeating futile actions. In authentication flows, error messages must also protect sensitive information: never reveal whether an account exists, which factors are enrolled, which tokens are accepted, or internal system details.
 
-Ví dụ, khi người dùng nhập sai password, thông báo nên nói rõ thông tin đăng nhập chưa được chấp nhận và gợi ý kiểm tra hoặc dùng quy trình khôi phục chính thức. Không nên cho biết email có tồn tại hay không. Khi một người đã xác minh quyền kiểm soát tài khoản và đang đăng ký passkey, hệ thống có thể hiển thị hướng dẫn cụ thể hơn về bước tiếp theo vì lúc đó ngữ cảnh và mức tin cậy đã khác.
+For example, when a user enters a wrong password, the message should state clearly that the sign-in details were not accepted and suggest checking them or using the official recovery process—without indicating whether the email exists. Once a user has verified control of the account and is registering a passkey, the system can show more specific guidance on the next step because the context and trust level have changed.
 
-Một thông báo như “Authentication error 401” có thể đúng với lập trình viên nhưng không giúp người dùng giải quyết vấn đề. Ngược lại, một thông báo quá chi tiết có thể vô tình tiết lộ trạng thái tài khoản hoặc tạo cơ hội cho attacker. Thiết kế tốt phải cân bằng tính rõ ràng, khả năng hành động, bảo mật, khả năng tiếp cận và tính nhất quán.
+A message like “Authentication error 401” may be accurate for a developer but fails to help the user resolve the issue. Conversely, an overly detailed message can accidentally disclose account state or create opportunities for attackers. Good design balances clarity, actionability, security, accessibility, and consistency.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Viết thông báo lỗi ngắn gọn, cụ thể và hướng người dùng tới hành động tiếp theo.
-- Phân biệt thông báo ở trạng thái chưa xác thực và sau khi đã xác minh người dùng.
-- Giảm account enumeration qua nội dung, status, redirect và timing.
-- Thiết kế thông báo cho password, MFA, passkey, token, session, federation và recovery.
-- Giải thích lỗi dependency mà không quy nhầm thành lỗi credential.
-- Xây dựng nội dung đa ngôn ngữ, dễ đọc và hỗ trợ công nghệ trợ năng.
-- Kiểm thử usability, privacy và security của thông báo lỗi.
+- Write concise, specific error messages that guide users to the next step.
+- Distinguish messages shown in unauthenticated states from those shown after user verification.
+- Reduce account enumeration across copy, status codes, redirects, and timing.
+- Design messages for passwords, MFA, passkeys, tokens, sessions, federation, and recovery.
+- Explain dependency failures without misattributing them as credential errors.
+- Build multilingual, readable content compatible with assistive technologies.
+- Test the usability, privacy, and security of error messages.
 
-## 2. Một thông báo lỗi tốt cần làm gì?
+## 2. What must a good error message do?
 
-Một thông báo hữu ích thường trả lời được ba câu hỏi:
+A helpful message typically answers three questions:
 
-1. **Điều gì vừa xảy ra?** Mô tả trạng thái bằng từ ngữ người dùng hiểu.
-2. **Người dùng có thể làm gì tiếp theo?** Đưa ra hành động khả thi và an toàn.
-3. **Nếu vẫn không được thì tìm trợ giúp ở đâu?** Cung cấp đường hỗ trợ chính thức hoặc mã tham chiếu không nhạy cảm.
+1. **What just happened?** Describe the state in words users understand.
+2. **What can the user do next?** Offer a feasible, safe action.
+3. **If it still fails, where can they get help?** Provide official support channels or a non-sensitive reference code.
 
-Ví dụ:
+Examples:
 
-| Thông báo yếu | Thông báo hữu ích hơn |
+| Weak message | More helpful message |
 |---|---|
-| Error 401 | Thông tin đăng nhập chưa được chấp nhận. Hãy kiểm tra và thử lại. |
-| Invalid input | Hãy nhập địa chỉ email theo định dạng hợp lệ. |
-| Session error | Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để tiếp tục. |
-| MFA failed | Chưa thể xác minh mã. Hãy kiểm tra mã mới nhất hoặc thử phương thức khác đã thiết lập. |
-| Internal server error | Dịch vụ đăng nhập tạm thời không khả dụng. Hãy thử lại sau ít phút. |
+| Error 401 | Your sign-in details were not accepted. Please check and try again. |
+| Invalid input | Please enter an email address in a valid format. |
+| Session error | Your session has expired. Please sign in again to continue. |
+| MFA failed | Unable to verify the code. Check the latest code or try another configured method. |
+| Internal server error | The sign-in service is temporarily unavailable. Please try again in a few minutes. |
 
-Thông báo không cần giải thích toàn bộ cơ chế mật mã hoặc cấu trúc backend. Nó cần cho người dùng biết trạng thái và hành động phù hợp.
+Messages do not need to explain entire cryptographic mechanisms or backend architectures. They need to tell users the status and the appropriate action.
 
-### Nguyên tắc viết
+### Writing principles
 
-- Dùng câu ngắn, từ phổ thông và giọng điệu bình tĩnh.
-- Nêu hành động, không đổ lỗi cho người dùng.
-- Tránh mã lỗi kỹ thuật ở phần nội dung chính.
-- Không dùng câu mơ hồ như “Có lỗi xảy ra” nếu có thể hướng dẫn rõ hơn.
-- Không hứa chắc điều hệ thống chưa xác minh.
-- Không đưa nhiều hướng dẫn mâu thuẫn trong cùng một thông báo.
-- Giữ nhất quán tên gọi cho password, passkey, mã xác minh, phiên và tài khoản.
+- Use short sentences, everyday words, and a calm tone.
+- State the action; do not blame the user.
+- Avoid technical error codes in the primary message body.
+- Avoid vague lines like “An error occurred” when clearer guidance is possible.
+- Never promise certainty about things the system has not verified.
+- Do not mix conflicting instructions inside one message.
+- Keep naming consistent for passwords, passkeys, verification codes, sessions, and accounts.
 
-## 3. Bảo mật phụ thuộc vào trạng thái xác thực
+## 3. Security depends on authentication state
 
-Không phải lúc nào cũng có thể hiển thị cùng một mức chi tiết. Nội dung phù hợp phụ thuộc vào điều hệ thống đã biết và bằng chứng người dùng đã cung cấp.
+Not every context permits the same level of detail. Appropriate content depends on what the system already knows and what proof the user has supplied.
 
-### Trước khi xác minh tài khoản
+### Before verifying the account
 
-Ở login, forgot password hoặc public registration, người gửi request có thể là attacker. Không tiết lộ:
+During login, forgot password, or public registration, the requester could be an attacker. Do not disclose:
 
-- Tài khoản hoặc email có tồn tại hay không.
-- Tài khoản đang active, disabled hay locked.
-- Người dùng đã đăng ký TOTP, push, SMS, passkey hay recovery email nào.
-- Tên, số lượng hoặc định danh factor của một account.
-- Lý do nội bộ khiến một account cụ thể bị hạn chế.
+- Whether an account or email exists.
+- Whether an account is active, disabled, or locked.
+- Whether the user has enrolled TOTP, push, SMS, passkeys, or a recovery email.
+- Names, counts, or identifiers of an account’s factors.
+- Internal reasons a specific account is restricted.
 
-Dùng thông báo công khai nhất quán cho các trường hợp có thể bị dùng để enumeration. Ví dụ, yêu cầu reset password có thể trả lời: “Nếu thông tin này gắn với tài khoản, hướng dẫn khôi phục sẽ được gửi tới kênh đã đăng ký.”
+Use consistent public messages for scenarios that could enable enumeration. For example, a password reset request can reply: “If these details match an account, recovery instructions will be sent to the registered channel.”
 
-### Sau khi xác minh quyền kiểm soát
+### After verifying control
 
-Khi người dùng đã hoàn tất một proof phù hợp, ứng dụng có thể đưa ra hướng dẫn cụ thể hơn, chẳng hạn:
+Once a user completes an appropriate proof, the application can provide more specific guidance, such as:
 
-- “Thiết bị bảo mật này chưa hoàn tất đăng ký. Hãy bắt đầu lại quy trình thêm passkey.”
-- “Mã khôi phục này đã được sử dụng. Hãy tạo bộ mã mới sau khi đăng nhập.”
-- “Bạn cần xác minh lại trước khi thay đổi email khôi phục.”
+- “This security key did not complete registration. Please restart the process to add a passkey.”
+- “This recovery code has already been used. Generate a new set after signing in.”
+- “You must re-verify before changing your recovery email.”
 
-Mức chi tiết phải phù hợp với assurance đã đạt. Chỉ xác minh một email hoặc một yếu tố yếu không nhất thiết đủ để tiết lộ toàn bộ cấu hình bảo mật.
+The level of detail must match the assurance achieved. Verifying only an email or a weak factor may not be sufficient to disclose the entire security configuration.
 
-## 4. Tránh account enumeration mà vẫn hữu ích
+## 4. Preventing account enumeration while staying helpful
 
-**Account enumeration** là việc dùng phản hồi của ứng dụng để suy ra tài khoản nào tồn tại, đang hoạt động hoặc có phương thức xác thực nào. Attacker có thể dùng thông tin đó cho phishing, credential stuffing, social engineering và recovery abuse.
+**Account enumeration** is using an application’s responses to infer which accounts exist, are active, or have specific authentication methods. Attackers use that information for phishing, credential stuffing, social engineering, and recovery abuse.
 
-### Các điểm cần nhất quán
+### Points requiring consistency
 
-- Nội dung phản hồi khi username không tồn tại và password sai.
-- Status code và cấu trúc response của API công khai.
-- Redirect sau login hoặc recovery.
-- Cookie được tạo hoặc xóa.
-- Thời gian xử lý có thể quan sát.
-- Phản hồi của endpoint gửi OTP hoặc reset link.
-- Thông báo khi đăng ký email đã được dùng.
+- Response content when a username does not exist vs. when the password is wrong.
+- Public API status codes and response shapes.
+- Redirects after login or recovery.
+- Cookies set or cleared.
+- Observable processing times.
+- Responses from endpoints sending OTPs or reset links.
+- Messages when registering with an already-used email.
 
-Không chỉ thay câu chữ nhưng để status code, response size hoặc redirect khác nhau rõ rệt. Các khác biệt này vẫn có thể tiết lộ thông tin.
+Do not just swap text while leaving status codes, response sizes, or redirects noticeably different. Those differences can still leak information.
 
-### Ví dụ login
+### Login example
 
-Thông báo công khai:
+Public message:
 
-> Thông tin đăng nhập không hợp lệ. Hãy kiểm tra và thử lại hoặc dùng quy trình khôi phục chính thức.
+> Invalid sign-in details. Please check and try again, or use the official recovery process.
 
-Backend vẫn có thể ghi reason code riêng như account_not_found hoặc password_mismatch trong hệ thống log được bảo vệ. Không đưa các reason code nhạy cảm đó vào response cho unauthenticated caller.
+The backend can still record distinct reason codes such as `account_not_found` or `password_mismatch` in protected logs. Never include such sensitive reason codes in responses to unauthenticated callers.
 
-### Ví dụ forgot password
+### Forgot password example
 
-Thông báo công khai:
+Public message:
 
-> Nếu thông tin bạn nhập gắn với tài khoản, hướng dẫn khôi phục sẽ được gửi tới kênh đã đăng ký.
+> If the details you entered match an account, recovery instructions will be sent to the registered channel.
 
-Không hiển thị “Email chưa được đăng ký” hoặc “Đã gửi đến m***@example.com” trước khi người dùng chứng minh quyền kiểm soát account. Khi đã xác minh, có thể hiển thị kênh che bớt thông tin theo policy.
+Never show “Email not registered” or “Sent to m***@example.com” before the user proves account control. Once verified, partially masked channels can be displayed per policy.
 
-## 5. Thông báo lỗi password
+## 5. Password error messages
 
-Password có nhiều trường hợp lỗi khác nhau nhưng không phải trường hợp nào cũng nên phân biệt công khai.
+Passwords have several failure modes, not all of which should be distinguished publicly.
 
-### Password không đúng
+### Incorrect password
 
-Gợi ý:
+Suggestion:
 
-> Thông tin đăng nhập không hợp lệ. Hãy kiểm tra và thử lại.
+> Invalid sign-in details. Please check and try again.
 
-Có thể kèm liên kết “Quên mật khẩu?” nếu đây là đường recovery chính thức. Không nói email có tồn tại, password sai hay account bị khóa trong phản hồi public.
+You may include a “Forgot password?” link if that is the official recovery path. Do not say whether the email exists, the password was wrong, or the account is locked in public responses.
 
-### Input không hợp lệ
+### Invalid input
 
-Nếu lỗi chỉ liên quan định dạng trước khi xác định account, có thể hướng dẫn cụ thể:
+If the error involves only formatting before account lookup, specific guidance can be given:
 
-- “Hãy nhập địa chỉ email theo định dạng hợp lệ.”
-- “Trường mật khẩu không được để trống.”
-- “Giá trị vượt quá độ dài tối đa được hỗ trợ.”
+- “Please enter an email address in a valid format.”
+- “The password field cannot be empty.”
+- “The value exceeds the maximum supported length.”
 
-Không cắt ngắn password âm thầm. Nếu hệ thống có giới hạn đầu vào, thông báo rõ giới hạn mà không phản ánh password đã nhập.
+Do not silently truncate passwords. If the system enforces an input limit, state the limit clearly without echoing the entered password.
 
-### Password mới không đạt policy
+### New password fails policy
 
-Trong một flow đã xác minh người dùng, có thể nói:
+In an authenticated flow, you can state:
 
-> Mật khẩu mới chưa đáp ứng yêu cầu. Hãy dùng mật khẩu dài hơn và tránh mật khẩu phổ biến hoặc đã bị lộ.
+> The new password does not meet requirements. Use a longer password and avoid common or breached passwords.
 
-Hiển thị yêu cầu trước khi submit nếu có thể. Không bắt người dùng thử đi thử lại mà không biết tiêu chí. Hỗ trợ password manager, paste và autofill.
+Show requirements before submission if possible. Do not force users into trial-and-error without telling them the criteria. Support password managers, paste, and autofill.
 
-### Password bị từ chối do rate limit
+### Password rejected due to rate limit
 
-Thông báo:
+Message:
 
-> Bạn đã thử nhiều lần trong thời gian ngắn. Hãy đợi một lúc rồi thử lại hoặc dùng kênh hỗ trợ chính thức.
+> Too many attempts in a short time. Please wait a moment and try again, or use official support channels.
 
-Không tiết lộ số lần thử còn lại, ngưỡng khóa chính xác hoặc account state cho unauthenticated caller. Không khóa vĩnh viễn chỉ dựa vào số lần nhập sai vì attacker có thể gây denial of service cho người dùng.
+Do not expose remaining attempts, exact lockout thresholds, or account state to unauthenticated callers. Never lock accounts permanently based solely on wrong attempts, as attackers can cause denial of service for users.
 
-## 6. Thông báo lỗi MFA và mã xác minh
+## 6. MFA and verification code error messages
 
-MFA có thể gồm TOTP, push, security key, passkey, certificate hoặc yếu tố do tổ chức quản lý. Mỗi loại có hành động khắc phục khác nhau.
+MFA can involve TOTP, push, security keys, passkeys, certificates, or organization-managed factors. Each type has different remediation steps.
 
-### TOTP sai hoặc hết hạn
+### Wrong or expired TOTP
 
-Gợi ý:
+Suggestion:
 
-> Chưa thể xác minh mã. Hãy nhập mã mới nhất từ ứng dụng xác thực và kiểm tra thời gian trên thiết bị đang đặt tự động.
+> Unable to verify the code. Enter the latest code from your authenticator app and check that your device time is set automatically.
 
-Không cho biết mã sai ở chữ số nào hoặc tiết lộ cửa sổ thời gian nội bộ. Nếu có khả năng clock skew, hướng dẫn kiểm tra thời gian tự động thay vì nới cửa sổ chấp nhận vô hạn.
+Do not indicate which digits were wrong or reveal internal time windows. If clock skew is possible, instruct users to check automatic time settings rather than widening acceptance windows indefinitely.
 
-### Push bị từ chối hoặc hết hạn
+### Denied or expired push
 
-Gợi ý:
+Suggestion:
 
-> Yêu cầu xác minh chưa được chấp thuận. Nếu bạn không khởi tạo yêu cầu này, hãy từ chối và báo cáo qua kênh bảo mật chính thức.
+> Verification request was not approved. If you did not initiate this request, deny it and report it through the official security channel.
 
-Không khuyến khích người dùng approve một prompt cũ chỉ để hoàn tất login. Hiển thị rõ context như tên ứng dụng hoặc hành động nếu thiết kế hỗ trợ, đồng thời có cách báo cáo prompt không mong muốn.
+Do not encourage users to approve a stale prompt just to finish logging in. Display clear context such as application name or action if the design supports it, alongside a way to report unwanted prompts.
 
-### Không nhận được mã
+### Code not received
 
-Gợi ý:
+Suggestion:
 
-> Chưa nhận được mã? Hãy kiểm tra kết nối và thử gửi lại sau khi bộ đếm cho phép. Nếu vẫn không nhận được, dùng phương thức dự phòng đã thiết lập.
+> Didn’t receive a code? Check your connection and try resending once the timer allows. If you still do not receive it, use another configured backup method.
 
-Nút gửi lại phải có cooldown và rate limit. Không tạo nhiều OTP đồng thời khiến người dùng không biết mã nào còn hiệu lực.
+Resend buttons must have cooldowns and rate limits. Never generate multiple concurrent OTPs that leave users unsure which code is valid.
 
-### Không thể dùng factor hiện tại
+### Current factor unusable
 
-Trước khi người dùng được xác minh, không liệt kê các factor account đang có. Sau proof phù hợp, có thể hướng dẫn dùng phương thức dự phòng hoặc quy trình recovery.
+Before the user is verified, do not list the account’s enrolled factors. After suitable proof, guide them to backup methods or the recovery workflow.
 
-## 7. Thông báo lỗi passkey và WebAuthn
+## 7. Passkey and WebAuthn error messages
 
-Passkey phụ thuộc browser, hệ điều hành, authenticator, RP ID, origin và trạng thái thiết bị. Lỗi kỹ thuật có thể có nhiều nguyên nhân; người dùng cần được hướng dẫn bằng hành động dễ thực hiện.
+Passkeys depend on the browser, OS, authenticator, RP ID, origin, and device state. Technical errors can have multiple causes; users need actionable instructions.
 
-### Ví dụ thông báo
+### Message examples
 
-| Tình huống | Thông báo gợi ý |
+| Situation | Suggested message |
 |---|---|
-| Người dùng hủy hộp thoại | Bạn đã hủy xác minh. Hãy thử lại khi sẵn sàng. |
-| Không tìm thấy passkey phù hợp | Không thể hoàn tất bằng thiết bị này. Hãy thử thiết bị hoặc phương thức đã thiết lập khác. |
-| Thiết bị không hỗ trợ | Trình duyệt hoặc thiết bị hiện tại chưa hỗ trợ phương thức này. Hãy cập nhật hoặc dùng phương thức khác. |
-| Challenge hết hạn | Yêu cầu xác minh đã hết hạn. Hãy bắt đầu lại từ trang đăng nhập. |
-| Lỗi origin/RP ID | Không hiển thị chi tiết nội bộ; ghi reason code để đội kỹ thuật điều tra. |
-| Cần user verification | Hãy mở khóa thiết bị hoặc hoàn tất xác minh sinh trắc học/PIN theo hướng dẫn của thiết bị. |
+| User cancels dialog | You cancelled verification. Try again when ready. |
+| No matching passkey found | Could not complete with this device. Try another configured device or method. |
+| Unsupported device | This browser or device does not currently support this method. Update or use another method. |
+| Challenge expired | The verification request has expired. Start again from the sign-in page. |
+| Origin/RP ID error | Do not display internal details; log a reason code for engineering investigation. |
+| User verification required | Unlock your device or complete biometric/PIN verification as prompted by your device. |
 
-Không nói rằng server đã nhận hoặc lưu private key. WebAuthn không gửi private key lên website. Không yêu cầu người dùng gửi credential ID, authenticator response hoặc ảnh chứa thông tin bảo mật cho helpdesk.
+Never say the server received or stored a private key. WebAuthn never sends private keys to websites. Never ask users to send credential IDs, authenticator responses, or screenshots containing security details to helpdesk.
 
-### Khi đăng ký passkey
+### During passkey registration
 
-Giải thích trước:
+Explain upfront:
 
-- Passkey được dùng để đăng nhập vào dịch vụ này.
-- Người dùng cần hoàn tất thao tác trên thiết bị/authenticator.
-- Không chia sẻ PIN thiết bị hoặc thông tin sinh trắc học.
-- Có phương thức recovery phù hợp nếu mất thiết bị.
+- The passkey is used to sign in to this service.
+- The user needs to complete the action on their device/authenticator.
+- Never share device PINs or biometric data.
+- Appropriate recovery methods exist if a device is lost.
 
-Nếu registration thất bại, giữ dữ liệu form không nhạy cảm khi an toàn để tránh nhập lại, nhưng không lưu hoặc log raw assertion.
+If registration fails, preserve non-sensitive form data when safe to avoid re-entry, but never store or log raw assertions.
 
-## 8. Thông báo lỗi token và session
+## 8. Token and session error messages
 
-Người dùng thường không cần biết JWT, signature hay introspection. Họ cần biết phiên có còn dùng được và cách tiếp tục.
+Users rarely need to know about JWTs, signatures, or introspection. They need to know whether their session still works and how to proceed.
 
-### Session hết hạn
+### Expired session
 
-Gợi ý:
+Suggestion:
 
-> Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để tiếp tục.
+> Your session has expired. Please sign in again to continue.
 
-Nếu có dữ liệu chưa lưu, cảnh báo trước khi session hết hạn và cho phép lưu bản nháp an toàn khi phù hợp. Không tự động giữ session vô thời hạn chỉ để tránh làm phiền.
+If unsaved data exists, warn before session expiry and allow saving safe drafts when appropriate. Do not keep sessions alive indefinitely just to avoid inconvenience.
 
-### Bị đăng xuất do bảo vệ tài khoản
+### Signed out for account protection
 
-Gợi ý:
+Suggestion:
 
-> Vì lý do bảo mật, bạn cần đăng nhập lại trước khi tiếp tục.
+> For security reasons, you need to sign in again before continuing.
 
-Không hiển thị chi tiết risk signal, IP hoặc detection rule cho unauthenticated caller. Sau khi người dùng xác minh lại, cung cấp hướng dẫn kiểm tra hoạt động tài khoản nếu policy cho phép.
+Do not show detailed risk signals, IPs, or detection rules to unauthenticated callers. Once the user re-verifies, provide guidance to review account activity if policy permits.
 
-### Token không hợp lệ hoặc dependency lỗi
+### Invalid token or dependency failure
 
-Với end-user, có thể yêu cầu đăng nhập lại nếu token hết hạn. Nếu IdP hoặc dịch vụ xác minh đang không khả dụng, thông báo đúng trạng thái:
+For end-users, prompt re-authentication if a token expired. If an IdP or verification service is unavailable, report the true status:
 
-> Dịch vụ đăng nhập tạm thời không khả dụng. Hãy thử lại sau ít phút.
+> The sign-in service is temporarily unavailable. Please try again in a few minutes.
 
-Không báo “Mật khẩu không đúng” khi backend không thể liên hệ IdP. Không yêu cầu người dùng đổi password để khắc phục lỗi hệ thống.
+Never report “Incorrect password” when the backend cannot reach the IdP. Never tell users to change their password to resolve a system outage.
 
-## 9. Thông báo lỗi đăng nhập liên kết và SSO
+## 9. Federated login and SSO error messages
 
-Luồng OpenID Connect hoặc SSO có thể chuyển người dùng qua nhiều domain. Thông báo phải giúp họ hiểu bước tiếp theo và tránh tạo cơ hội phishing.
+OpenID Connect or SSO flows can route users across multiple domains. Messages must help them understand the next step and avoid creating phishing opportunities.
 
-### Các trạng thái
+### States
 
-- IdP yêu cầu đăng nhập hoặc MFA.
-- Người dùng hủy đăng nhập tại IdP.
-- Callback không hoàn tất.
-- Phiên IdP hết hạn.
-- Ứng dụng không nhận được phản hồi từ IdP.
-- Tài khoản không được phép truy cập ứng dụng theo policy.
+- IdP requires sign-in or MFA.
+- User cancels sign-in at the IdP.
+- Callback fails to complete.
+- IdP session expires.
+- Application receives no response from the IdP.
+- Account is not permitted to access the application by policy.
 
-### Copy gợi ý
+### Suggested copy
 
-- “Bạn đã hủy đăng nhập. Hãy quay lại ứng dụng nếu muốn thử lại.”
-- “Không thể kết nối tới dịch vụ đăng nhập của tổ chức. Hãy thử lại sau.”
-- “Bạn chưa thể truy cập ứng dụng này. Nếu cho rằng đây là nhầm lẫn, hãy liên hệ quản trị viên qua kênh chính thức.”
+- “You cancelled sign-in. Return to the application if you want to try again.”
+- “Unable to connect to your organization’s sign-in service. Please try again later.”
+- “You cannot access this application yet. If you believe this is a mistake, contact your administrator through official channels.”
 
-Không hiển thị authorization code, state, nonce, ID token, access token, issuer metadata hoặc redirect URL nội bộ. Không hướng người dùng tới một domain đăng nhập không được xác minh.
+Never display authorization codes, `state`, `nonce`, ID tokens, access tokens, issuer metadata, or internal redirect URLs. Never direct users to an unverified sign-in domain.
 
-## 10. Thông báo lỗi account recovery
+## 10. Account recovery error messages
 
-Recovery là thời điểm người dùng dễ lo lắng và dễ bị lừa. Thông báo phải rõ ràng nhưng không tiết lộ account state hoặc trao quyền qua một link không an toàn.
+Recovery is when users are anxious and vulnerable to deception. Messages must be clear without disclosing account state or granting access via an unsafe link.
 
-### Request reset
+### Reset requests
 
-Thông báo public:
+Public message:
 
-> Nếu thông tin bạn nhập gắn với tài khoản, hướng dẫn sẽ được gửi tới kênh đã đăng ký.
+> If the details you entered match an account, instructions will be sent to the registered channel.
 
-Không xác nhận account tồn tại. Không hiển thị địa chỉ email/số điện thoại đầy đủ trước khi proof-of-control phù hợp.
+Do not confirm account existence. Do not show full email addresses or phone numbers before proper proof-of-control.
 
-### Link hết hạn hoặc đã dùng
+### Expired or used links
 
-Trong trang recovery sau khi người dùng mở link:
+On the recovery page after the user opens a link:
 
-> Liên kết khôi phục không còn hiệu lực. Hãy bắt đầu yêu cầu mới từ trang chính thức.
+> This recovery link is no longer valid. Start a new request from the official page.
 
-Không hiển thị token hoặc query string. Khi link được dùng thành công, vô hiệu hóa token và không tái sử dụng nó để tự động cấp session ngoài policy.
+Never display tokens or query strings. Once a link is successfully used, invalidate the token and do not reuse it to automatically grant a session outside policy.
 
-### Cần xác minh bổ sung
+### Additional verification required
 
-Gợi ý:
+Suggestion:
 
-> Chúng tôi cần xác minh thêm trước khi thay đổi phương thức khôi phục. Hãy tiếp tục theo hướng dẫn trên trang chính thức.
+> We need additional verification before changing your recovery method. Follow the instructions on the official page.
 
-Không yêu cầu người dùng gửi password, OTP, recovery code hoặc private key cho nhân viên hỗ trợ.
+Never ask users to send passwords, OTPs, recovery codes, or private keys to support staff.
 
-## 11. Thông báo lỗi do policy và quyền truy cập
+## 11. Policy and access permission error messages
 
-Một người dùng có thể xác thực thành công nhưng không được phép thực hiện hành động. Không nên gọi đó là lỗi password.
+A user may authenticate successfully yet lack authorization for an action. Never call that a password error.
 
 ### Authentication failure
 
-Không xác minh được credential hoặc challenge. Hướng dẫn người dùng thử lại, kiểm tra factor hoặc recovery theo trạng thái.
+Credentials or challenges could not be verified. Guide users to retry, check factors, or recover based on state.
 
 ### Authorization denial
 
-Principal đã được xác minh nhưng thiếu quyền. Thông báo:
+The principal is verified but lacks permissions. Message:
 
-> Bạn không có quyền thực hiện thao tác này. Nếu bạn cần quyền truy cập, hãy gửi yêu cầu qua quy trình được tổ chức phê duyệt.
+> You do not have permission to perform this action. If you need access, submit a request through your organization’s approved process.
 
-Không tiết lộ role, group hoặc permission nội bộ nếu người dùng không cần biết. Không tự động chuyển hướng sang login khi user chỉ thiếu permission, vì điều đó khiến họ lặp lại xác thực mà không giải quyết vấn đề.
+Do not expose internal roles, groups, or permissions if users do not need to know them. Do not automatically redirect to login when a user merely lacks permission, as that forces repeated authentication without solving the problem.
 
-### Account bị hạn chế
+### Restricted accounts
 
-Trước xác minh, dùng thông báo public nhất quán. Sau khi xác minh phù hợp, có thể đưa hướng dẫn liên hệ support, thời điểm thử lại hoặc yêu cầu review. Không hiển thị chi tiết detection rule hay bằng chứng có thể giúp attacker né kiểm soát.
+Before verification, use consistent public messages. After suitable verification, provide guidance on contacting support, retry timing, or requesting review. Do not expose detection rule details or evidence that helps attackers evade controls.
 
-## 12. Thông báo lỗi do hệ thống và dependency
+## 12. System and dependency error messages
 
-Các lỗi như IdP timeout, session store unavailable, KMS/HSM failure hoặc network outage không phải lỗi người dùng.
+Failures such as IdP timeouts, unavailable session stores, KMS/HSM failures, or network outages are not user errors.
 
-### Cách viết
+### How to phrase
 
-- “Dịch vụ đăng nhập tạm thời không khả dụng. Hãy thử lại sau ít phút.”
-- “Không thể hoàn tất xác minh lúc này. Thông tin của bạn chưa được thay đổi.”
-- “Yêu cầu chưa hoàn tất. Hãy thử lại sau; nếu vấn đề tiếp diễn, liên hệ hỗ trợ và cung cấp mã tham chiếu.”
+- “The sign-in service is temporarily unavailable. Please try again in a few minutes.”
+- “Unable to complete verification right now. Your details have not been changed.”
+- “Request not completed. Try again later; if the issue persists, contact support and provide the reference code.”
 
-Chỉ nói “thông tin chưa được thay đổi” nếu hệ thống biết chắc giao dịch chưa commit. Với thao tác có kết quả chưa xác định, hãy nói rõ cần kiểm tra trạng thái trước khi retry để tránh tạo hành động trùng.
+Say “your details have not been changed” only if the system knows for certain the transaction did not commit. For operations with indeterminate outcomes, explicitly state to check status before retrying to avoid duplicate actions.
 
-### Retry an toàn
+### Safe retries
 
-- Có retry delay hoặc Retry-After khi phù hợp.
-- Không yêu cầu refresh liên tục.
-- Với hành động tạo giao dịch hoặc thay đổi credential, dùng idempotency hoặc trạng thái kiểm tra để tránh thực hiện hai lần.
-- Không retry vô hạn với IdP/MFA provider.
-- Khi dependency lỗi, không fail-open và không bỏ qua MFA.
+- Provide retry delays or `Retry-After` when appropriate.
+- Do not instruct users to refresh continuously.
+- For actions creating transactions or modifying credentials, use idempotency or status checks to prevent double execution.
+- Do not retry IdP/MFA providers infinitely.
+- When dependencies fail, never fail open and never skip MFA.
 
-## 13. Cấu trúc một error message
+## 13. Structure of an error message
 
-Một thành phần lỗi có thể gồm:
+An error component can include:
 
-1. **Title:** tên trạng thái ngắn.
-2. **Description:** điều vừa xảy ra bằng ngôn ngữ đơn giản.
-3. **Action:** nút hoặc liên kết tiếp theo.
-4. **Help:** đường hỗ trợ chính thức nếu cần.
-5. **Reference:** mã tham chiếu không nhạy cảm để hỗ trợ điều tra.
+1. **Title:** brief status name.
+2. **Description:** what just happened in plain language.
+3. **Action:** next button or link.
+4. **Help:** official support path if needed.
+5. **Reference:** non-sensitive reference code to aid investigation.
 
-Ví dụ:
+Example:
 
 ~~~text
-Không thể hoàn tất đăng nhập
+Unable to complete sign-in
 
-Dịch vụ xác minh tạm thời không khả dụng. Tài khoản của bạn chưa được đăng nhập.
+The verification service is temporarily unavailable. Your account has not been signed in.
 
-[Thử lại]
+[Try again]
 
-Nếu vấn đề tiếp diễn, liên hệ bộ phận hỗ trợ qua cổng trợ giúp chính thức.
-Mã tham chiếu: RQ-7F31
+If the problem continues, contact support through the official help portal.
+Reference code: RQ-7F31
 ~~~
 
-Chỉ hiển thị nút hành động khi nó thực sự khả dụng. Nếu retry có thể tạo giao dịch trùng hoặc khóa account, cần kiểm tra trạng thái trước khi đề xuất.
+Display an action button only when it is genuinely available. If retrying could create duplicate transactions or lock an account, check status before suggesting it.
 
-## 14. Inline error, form-level error và page-level error
+## 14. Inline errors, form-level errors, and page-level errors
 
-Đặt lỗi ở vị trí giúp người dùng tìm thấy và hiểu nó.
+Place errors where users can find and understand them.
 
-| Vị trí | Dùng khi | Ví dụ |
+| Placement | When to use | Example |
 |---|---|---|
-| Inline | Một trường cụ thể có lỗi định dạng hoặc thiếu dữ liệu | Email không đúng định dạng |
-| Form-level | Cả thao tác không thành công | Thông tin đăng nhập không hợp lệ |
-| Page-level | Dịch vụ hoặc toàn bộ flow không khả dụng | Dịch vụ đăng nhập tạm thời không khả dụng |
-| Field hint | Hướng dẫn trước khi nhập | Dùng mã mới nhất từ ứng dụng xác thực |
-| Toast/status | Kết quả ngắn của thao tác không làm mất ngữ cảnh | Yêu cầu đã được gửi |
+| Inline | A specific field has a format error or missing data | Invalid email format |
+| Form-level | The overall action failed | Invalid sign-in details |
+| Page-level | Service or entire flow is unavailable | Sign-in service temporarily unavailable |
+| Field hint | Guidance prior to input | Use the latest code from your authenticator app |
+| Toast/status | Brief result of an action without losing context | Request has been sent |
 
-Không chỉ dựa vào màu đỏ để biểu thị lỗi. Kết hợp icon, nhãn, văn bản và vị trí. Khi lỗi nằm ở field, liên kết thông báo với input để screen reader đọc được.
+Do not rely solely on red color to signify errors. Combine icons, labels, text, and placement. When an error sits on a field, link the message to the input so screen readers can announce it.
 
-### Giữ dữ liệu đã nhập
+### Retaining entered data
 
-Nếu submit thất bại vì lỗi mạng hoặc dependency, có thể giữ identifier và các trường không nhạy cảm để người dùng không nhập lại. Password, OTP và recovery code cần được xử lý theo policy; không lưu vào local storage, analytics hoặc form state kéo dài ngoài nhu cầu an toàn.
+If submission fails due to a network or dependency error, you can retain the identifier and non-sensitive fields so users do not retype them. Passwords, OTPs, and recovery codes must follow policy; never persist them in local storage, analytics, or form state beyond safe necessity.
 
-## 15. Accessibility và trải nghiệm bàn phím
+## 15. Accessibility and keyboard experience
 
-Thông báo lỗi phải dùng được với người sử dụng screen reader, keyboard, zoom và thiết bị hỗ trợ.
+Error messages must work for users of screen readers, keyboards, zoom, and assistive devices.
 
-- Dùng văn bản rõ, không chỉ màu sắc hoặc icon.
-- Đặt focus vào summary lỗi hoặc trường cần sửa theo hành vi nhất quán.
-- Liên kết lỗi với trường nhập bằng cơ chế accessibility của nền tảng.
-- Thông báo thay đổi trạng thái bằng live region phù hợp, tránh đọc lặp quá nhiều.
-- Giữ thứ tự tab hợp lý.
-- Nút retry, recovery và help có tên dễ hiểu.
-- Không tự động xóa nội dung người dùng nhập khi có lỗi không liên quan.
-- Cho phép paste và password manager.
-- Không yêu cầu thao tác kéo-thả hoặc tương tác khó tiếp cận làm phương thức xác thực duy nhất.
-- Với timeout, cảnh báo trước và hỗ trợ gia hạn an toàn khi policy cho phép.
+- Use clear text, not color or icons alone.
+- Move focus to the error summary or field needing correction consistently.
+- Link errors to input fields via platform accessibility mechanisms.
+- Announce state changes via appropriate live regions without excessive repetition.
+- Maintain logical tab order.
+- Name retry, recovery, and help buttons clearly.
+- Do not automatically clear user-entered content on unrelated errors.
+- Allow paste and password managers.
+- Do not require drag-and-drop or inaccessible interactions as the sole verification method.
+- For timeouts, warn beforehand and support safe extensions when policy permits.
 
-### Tránh thông báo gây nhầm
+### Avoid confusing messages
 
-Không dùng “Invalid” mà không chỉ rõ trường hoặc hành động. Không đặt focus vào một control đã biến mất. Không hiển thị lỗi chỉ trong toast tự biến mất nếu người dùng cần đọc hoặc thực hiện hành động.
+Never use “Invalid” without specifying the field or action. Never move focus to a control that has vanished. Never show errors only in auto-dismissing toasts if users need time to read or act on them.
 
-## 16. Localization và ngôn ngữ nhất quán
+## 16. Localization and consistent language
 
-Thông báo xác thực thường xuất hiện ở thời điểm người dùng căng thẳng. Dịch máy từng câu mà không thống nhất thuật ngữ có thể làm người dùng hiểu sai.
+Authentication errors often appear when users are stressed. Machine-translating sentence by sentence without consistent terminology can mislead users.
 
-### Quy tắc localization
+### Localization rules
 
-- Dùng từ phổ thông và câu ngắn.
-- Giữ một thuật ngữ nhất quán cho tài khoản, phiên, mã xác minh, passkey và phương thức khôi phục.
-- Không ghép chuỗi bằng cách nối các mảnh ngôn ngữ khiến câu sai ngữ pháp.
-- Hỗ trợ ký tự Unicode và tên người dùng hợp lệ.
-- Không giả định mọi người dùng có cùng định dạng ngày, giờ hoặc số điện thoại.
-- Không đặt thông tin nhạy cảm vào chuỗi dịch.
-- Kiểm tra độ dài vì bản dịch có thể dài hơn và làm vỡ giao diện.
-- Có người bản ngữ hoặc reviewer hiểu lĩnh vực xác minh nội dung quan trọng.
+- Use everyday words and short sentences.
+- Maintain consistent terminology for account, session, verification code, passkey, and recovery method.
+- Never build sentences by concatenating fragmented strings that break grammar.
+- Support Unicode characters and valid user names.
+- Never assume all users share the same date, time, or phone formats.
+- Never embed sensitive data inside translation strings.
+- Check string lengths because translations may expand and break layouts.
+- Have native speakers or domain-savvy reviewers verify critical copy.
 
-### Ví dụ thuật ngữ
+### Terminology examples
 
-| Thuật ngữ | Cách dùng nhất quán |
+| Term | Consistent usage |
 |---|---|
-| Password | Mật khẩu |
-| Passkey | Passkey (khóa truy cập) khi cần giải thích lần đầu |
-| Session | Phiên đăng nhập |
-| Verification code | Mã xác minh |
-| Recovery code | Mã khôi phục |
-| Sign in | Đăng nhập |
-| Sign out | Đăng xuất |
-| Identity provider | Nhà cung cấp danh tính (IdP) |
+| Password | Password |
+| Passkey | Passkey (explain when first introduced if needed) |
+| Session | Sign-in session |
+| Verification code | Verification code |
+| Recovery code | Recovery code |
+| Sign in | Sign in |
+| Sign out | Sign out |
+| Identity provider | Identity provider (IdP) |
 
-Không dịch passkey thành mật khẩu hoặc mã OTP. Đây là các cơ chế khác nhau và hướng dẫn khắc phục cũng khác nhau.
+Never translate passkey as password or OTP code. They are distinct mechanisms with different troubleshooting steps.
 
-## 17. Error message và chống phishing
+## 17. Error messages and phishing defense
 
-Thông báo lỗi có thể bị attacker giả mạo trong email, SMS, trang web hoặc cuộc gọi hỗ trợ.
+Error messages can be spoofed by attackers in emails, SMS, web pages, or support calls.
 
-### Thiết kế an toàn
+### Safe design
 
-- Không đưa link đăng nhập tới domain không quen thuộc hoặc không được tổ chức công bố.
-- Khi cần recovery, hướng người dùng tự mở ứng dụng/website chính thức.
-- Không yêu cầu người dùng gửi OTP, recovery code hoặc password qua email/chat/phone.
-- Không hiển thị toàn bộ email hoặc số điện thoại trước khi xác minh phù hợp.
-- Không dùng giọng đe dọa như “Tài khoản sẽ bị xóa ngay” để thúc ép.
-- Thông báo bảo mật nên nêu hoạt động và hành động bảo vệ mà người dùng có thể thực hiện.
-- Cung cấp đường báo cáo login/MFA prompt không do người dùng khởi tạo.
+- Never include sign-in links pointing to unfamiliar or unpublished domains.
+- For recovery, instruct users to open the official app/website themselves.
+- Never ask users to send OTPs, recovery codes, or passwords via email/chat/phone.
+- Never display full email addresses or phone numbers prior to suitable verification.
+- Never use threatening tones like “Your account will be deleted immediately” to pressure users.
+- Security alerts should state the activity and protective actions users can take.
+- Provide a path to report uninitiated login/MFA prompts.
 
-### Ví dụ thông báo bảo mật
+### Security alert example
 
-> Có một yêu cầu đăng nhập cần xác minh. Nếu bạn không khởi tạo yêu cầu này, hãy từ chối và mở trang bảo mật chính thức để kiểm tra hoạt động tài khoản.
+> A sign-in request requires verification. If you did not initiate this request, deny it and open the official security page to check your account activity.
 
-Không gửi link chứa bearer recovery token dài hạn trong thông báo nếu có thể dùng đường dẫn tới trang chính thức để người dùng tự bắt đầu quy trình.
+Do not send links containing long-lived bearer recovery tokens in notifications if a link to the official site lets users initiate the workflow safely themselves.
 
-## 18. Error message trong API và machine client
+## 18. Error messages in APIs and machine clients
 
-API error contract dành cho developer/client cần ổn định và có thể xử lý tự động. Nội dung kỹ thuật không nên được hiển thị nguyên xi cho end-user.
+API error contracts for developers/clients must be stable and machine-processable. Technical payloads must never be displayed verbatim to end-users.
 
-### Phân tách field
+### Field separation
 
-- HTTP status: phân loại kết quả giao thức.
-- Stable error code: cho client biết nhóm xử lý.
-- Safe detail: thông điệp công khai.
-- Request reference: liên hệ support.
-- Retry metadata: chỉ khi client có thể retry an toàn.
+- HTTP status: categorizes protocol outcome.
+- Stable error code: tells clients the handling group.
+- Safe detail: public message.
+- Request reference: for contacting support.
+- Retry metadata: only when clients can retry safely.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/session-expired",
   "title": "Session expired",
   "status": 401,
-  "detail": "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để tiếp tục.",
+  "detail": "Your session has expired. Please sign in again to continue.",
   "code": "SESSION_EXPIRED",
   "request_id": "req-7f31"
 }
 ~~~
 
-Không trả stack trace, SQL error, token claim đầy đủ, key ID bí mật hoặc thông tin account nội bộ. Client không nên phân tích chuỗi detail để quyết định logic; dùng status và code đã tài liệu hóa.
+Never return stack traces, SQL errors, full token claims, secret key IDs, or internal account details. Clients should not parse the `detail` string for control flow; rely on documented `status` and `code`.
 
-### Phân biệt lỗi thường gặp
+### Distinguishing common errors
 
-- 401: credential thiếu, không hợp lệ hoặc hết hạn theo contract.
-- 403: đã xác thực nhưng không đủ quyền.
-- 429: rate limit hoặc cooldown.
-- 5xx/503: dịch vụ hoặc dependency không thể xử lý.
+- 401: missing, invalid, or expired credentials per contract.
+- 403: authenticated but insufficient permissions.
+- 429: rate limit or cooldown.
+- 5xx/503: service or dependency unable to process.
 
-Status cụ thể cần theo API contract và protocol đang dùng. Không đổi một dependency outage thành 401 chỉ để buộc người dùng đăng nhập lại.
+Exact statuses should follow the API contract and protocol in use. Never convert a dependency outage into a 401 just to force users to sign in again.
 
-## 19. Nội dung cho helpdesk và hỗ trợ
+## 19. Copy for helpdesk and support
 
-Thông báo nên giúp người dùng tìm được kênh trợ giúp chính thức, đồng thời bảo vệ nhân viên hỗ trợ khỏi social engineering.
+Messages should help users reach official support channels while protecting support agents from social engineering.
 
-### Hướng dẫn helpdesk
+### Helpdesk guidance
 
-- Nêu cách mở cổng hỗ trợ chính thức.
-- Yêu cầu mã tham chiếu, thời điểm và bước đã thực hiện; không yêu cầu secret.
-- Không yêu cầu password, OTP, recovery code hoặc private key.
-- Xác minh danh tính theo quy trình độc lập trước khi reset MFA hoặc thay recovery method.
-- Không tiết lộ account state qua một cuộc gọi chưa xác minh.
-- Ghi nhận hành động hỗ trợ và người phê duyệt trong audit.
+- Explain how to open the official support portal.
+- Ask for reference codes, timestamps, and steps taken; never ask for secrets.
+- Never ask for passwords, OTPs, recovery codes, or private keys.
+- Verify identity using an independent process before resetting MFA or changing recovery methods.
+- Never disclose account state on an unverified call.
+- Record support actions and approvers in audit logs.
 
-### Ví dụ
+### Example
 
-> Nếu bạn vẫn không đăng nhập được, hãy mở cổng hỗ trợ nội bộ từ bookmark hoặc trang chủ của tổ chức và cung cấp mã tham chiếu RQ-7F31. Nhân viên hỗ trợ sẽ không yêu cầu bạn đọc mật khẩu hoặc mã xác minh.
+> If you still cannot sign in, open the internal support portal from your bookmark or organization homepage and provide reference code RQ-7F31. Support staff will never ask you for your password or verification code.
 
-Không dùng mã tham chiếu tuần tự có thể đoán để lộ số lượng incident hoặc thông tin người dùng.
+Never use predictable sequential reference codes that leak incident volumes or user information.
 
-## 20. Thông báo cho thao tác nhạy cảm
+## 20. Messages for sensitive operations
 
-Khi người dùng đổi password, thêm passkey, thay recovery method hoặc revoke session, thông báo phải xác nhận kết quả và chỉ rõ hành động tiếp theo.
+When users change passwords, add passkeys, modify recovery methods, or revoke sessions, messages must confirm the outcome and indicate next steps.
 
-### Thành công
+### Success
 
-- “Mật khẩu đã được cập nhật.”
-- “Passkey đã được thêm vào tài khoản.”
-- “Phiên đăng nhập trên thiết bị đã được kết thúc.”
-- “Phương thức khôi phục đã được cập nhật.”
+- “Your password has been updated.”
+- “Passkey added to your account.”
+- “Device session ended.”
+- “Recovery method updated.”
 
-Chỉ hiển thị thành công sau khi server xác nhận thao tác đã commit.
+Show success only after the server confirms the operation committed.
 
-### Kết quả chưa xác định
+### Indeterminate outcome
 
-Nếu request timeout sau khi server có thể đã commit, không khẳng định thất bại hoặc thành công. Hướng dẫn kiểm tra trạng thái:
+If a request times out after the server may already have committed, claim neither failure nor success. Instruct users to check status:
 
-> Chưa thể xác nhận kết quả thao tác. Hãy kiểm tra trạng thái trong trang bảo mật trước khi thử lại.
+> Could not confirm the outcome of this action. Check your status on the security page before trying again.
 
-Điều này tránh người dùng lặp thao tác thêm factor, rotate key hoặc tạo recovery code ngoài ý muốn.
+This prevents users from unintentionally repeating factor additions, key rotations, or recovery code generation.
 
-### Bị từ chối theo policy
+### Denied by policy
 
-Gợi ý:
+Suggestion:
 
-> Không thể hoàn tất thay đổi này lúc này. Hãy xác minh lại danh tính hoặc liên hệ quản trị viên qua kênh chính thức.
+> Unable to complete this change right now. Re-verify your identity or contact an administrator through official channels.
 
-Không tiết lộ rule nội bộ, risk score hoặc điều kiện detection có thể bị né tránh.
+Never expose internal rules, risk scores, or detection conditions that could be evaded.
 
-## 21. Content pattern và thư viện thông báo
+## 21. Content patterns and message libraries
 
-Tổ chức nên duy trì một thư viện thông báo đã được review thay vì để từng màn hình tự viết copy.
+Organizations should maintain a reviewed message library rather than letting every screen author ad-hoc copy.
 
-Một content entry có thể gồm:
+A content entry can include:
 
 - Stable message ID.
-- Ngữ cảnh và trạng thái authentication.
-- Audience: end-user, admin hoặc machine client.
-- Title, description và action.
-- Mức độ nhạy cảm và enumeration consideration.
-- Bản dịch đã review.
+- Authentication context and state.
+- Audience: end-user, admin, or machine client.
+- Title, description, and action.
+- Sensitivity level and enumeration considerations.
+- Reviewed translations.
 - Accessibility notes.
-- Owner và version.
-- Test case liên quan.
+- Owner and version.
+- Associated test cases.
 
-### Ví dụ thư viện
+### Library example
 
-| Message ID | Ngữ cảnh | Nội dung chính |
+| Message ID | Context | Primary copy |
 |---|---|---|
-| AUTH-LOGIN-01 | Credential không được chấp nhận | Thông tin đăng nhập không hợp lệ. Hãy thử lại. |
-| AUTH-LOGIN-02 | Dịch vụ đăng nhập lỗi | Dịch vụ đăng nhập tạm thời không khả dụng. |
-| AUTH-MFA-01 | Mã xác minh chưa hợp lệ | Chưa thể xác minh mã. Hãy kiểm tra mã mới nhất. |
-| AUTH-SESSION-01 | Phiên hết hạn | Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại. |
-| AUTH-RECOVERY-01 | Yêu cầu recovery public | Nếu thông tin gắn với tài khoản, hướng dẫn sẽ được gửi tới kênh đã đăng ký. |
-| AUTH-ACCESS-01 | Thiếu quyền | Bạn không có quyền thực hiện thao tác này. |
+| AUTH-LOGIN-01 | Credentials rejected | Invalid sign-in details. Please try again. |
+| AUTH-LOGIN-02 | Login service failure | Sign-in service is temporarily unavailable. |
+| AUTH-MFA-01 | Invalid verification code | Unable to verify the code. Check the latest code. |
+| AUTH-SESSION-01 | Session expired | Your session has expired. Please sign in again. |
+| AUTH-RECOVERY-01 | Public recovery request | If those details match an account, instructions will be sent to the registered channel. |
+| AUTH-ACCESS-01 | Insufficient permissions | You do not have permission to perform this action. |
 
-Không tái sử dụng một message ID cho các trạng thái có ý nghĩa khác nhau. Khi thay nội dung, kiểm tra ảnh hưởng tới localization, automation test và support documentation.
+Never reuse one message ID for states with different meanings. When changing copy, review impacts on localization, automated tests, and support documentation.
 
-## 22. Những anti-pattern cần tránh
+## 22. Anti-patterns to avoid
 
-- **Chỉ hiển thị mã lỗi:** người dùng không biết phải làm gì.
-- **Đổ lỗi:** “Bạn đã nhập sai” trong khi dependency có thể đang lỗi.
-- **Tiết lộ account state:** giúp attacker dò tài khoản.
-- **Quá kỹ thuật:** hiển thị stack trace, claim hoặc exception.
-- **Quá chung chung:** “Có lỗi xảy ra” mà không có hướng xử lý.
-- **Retry không an toàn:** yêu cầu bấm lại thao tác có thể đã commit.
-- **Mất dữ liệu form:** xóa identifier hoặc thông tin không nhạy cảm sau lỗi mạng.
-- **Chỉ dùng màu:** người mù màu hoặc screen reader không nhận biết.
-- **Toast tự biến mất:** thông tin quan trọng biến mất trước khi đọc.
-- **Link recovery đáng ngờ:** đưa người dùng tới domain không xác minh.
-- **Hứa quá mức:** “Tài khoản của bạn hoàn toàn an toàn” khi hệ thống chưa điều tra.
-- **Nói sai nguyên nhân:** báo password sai khi IdP timeout.
-- **Dùng thuật ngữ lẫn lộn:** gọi passkey là OTP hoặc session là token.
+- **Showing only error codes:** users have no idea what to do.
+- **Blaming:** “You entered it wrong” when a dependency could be down.
+- **Exposing account state:** aids account enumeration.
+- **Overly technical:** displaying stack traces, claims, or exceptions.
+- **Overly generic:** “Something went wrong” with no remediation guidance.
+- **Unsafe retries:** asking users to re-trigger operations that may have committed.
+- **Losing form data:** wiping identifiers or non-sensitive input after network failures.
+- **Color-only cues:** color-blind or screen reader users cannot perceive them.
+- **Auto-dismissing toasts:** critical details vanish before being read.
+- **Suspicious recovery links:** sending users to unverified domains.
+- **Overpromising:** “Your account is completely safe” before investigation.
+- **Misstating causes:** reporting wrong password during an IdP timeout.
+- **Mixing terminology:** calling passkeys OTPs or sessions tokens.
 
-## 23. Kiểm thử usability và security của error message
+## 23. Testing error message usability and security
 
-Kiểm thử với các trạng thái và người dùng khác nhau, không chỉ review câu chữ trong tài liệu.
+Test across different states and users, not merely by reviewing copy in a document.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Account tồn tại, password sai | Thông báo public an toàn |
-| Account không tồn tại | Nội dung/shape không tiết lộ account state |
-| Forgot password cho account khác nhau | Response công khai nhất quán |
-| IdP timeout | Báo dịch vụ tạm thời lỗi, không báo password sai |
-| MFA code sai/hết hạn | Hướng dẫn lấy mã mới, không tiết lộ secret |
-| Push không do user khởi tạo | Hướng dẫn từ chối và báo cáo |
-| Passkey bị hủy | Có thể thử lại mà không hiểu nhầm là compromise |
-| Passkey origin mismatch | Public message an toàn; internal reason đủ điều tra |
-| Session hết hạn | Hướng dẫn đăng nhập lại |
-| User thiếu permission | Thông báo access denied, không bắt login lặp |
-| Rate limit | Có hướng dẫn chờ/thử lại phù hợp |
-| Recovery token hết hạn | Hướng dẫn bắt đầu quy trình mới từ trang chính thức |
-| Dependency lỗi sau thao tác nhạy cảm | Không khẳng định kết quả nếu chưa biết trạng thái commit |
-| API trả stack trace | Test phải thất bại |
-| Response chứa token hoặc account detail | Test privacy phải thất bại |
-| Screen reader đọc lỗi | Nội dung và focus được thông báo đúng |
-| Chỉ dùng màu đỏ để báo lỗi | Accessibility test phát hiện |
-| Ngôn ngữ dài hơn | Layout không che nội dung/action |
-| Retry action có thể tạo giao dịch trùng | Có kiểm tra trạng thái hoặc idempotency |
-| Link hỗ trợ giả mạo | Chỉ dùng domain/kênh chính thức đã công bố |
+| Existing account, wrong password | Safe public message |
+| Nonexistent account | Content/shape reveals no account state |
+| Forgot password for different accounts | Consistent public response |
+| IdP timeout | Reports temporary service issue, not wrong password |
+| Wrong/expired MFA code | Guides to get new code without revealing secrets |
+| Uninitiated push | Guides to deny and report |
+| Passkey cancelled | Can retry without mistaking for compromise |
+| Passkey origin mismatch | Safe public message; internal reason supports investigation |
+| Session expired | Guides user to sign in again |
+| User lacks permission | Shows access denied, does not force repeated login |
+| Rate limit | Appropriate wait/retry instructions |
+| Recovery token expired | Guides starting a new flow from the official page |
+| Dependency fails after sensitive action | Does not assert outcome when commit state is unknown |
+| API returns stack trace | Test must fail |
+| Response contains tokens or account details | Privacy test must fail |
+| Screen reader reads error | Content and focus announced properly |
+| Color-only red error | Accessibility test flags it |
+| Longer language translation | Layout does not clip text/actions |
+| Retry might duplicate transaction | Status check or idempotency enforced |
+| Spoofed support link | Only official published domains/channels used |
 
-### Usability test với người dùng
+### Usability testing with users
 
-Đặt câu hỏi sau mỗi tình huống:
+Ask after each scenario:
 
-- Người dùng hiểu điều gì vừa xảy ra không?
-- Họ biết bước tiếp theo không?
-- Họ có phân biệt được lỗi của mình với lỗi dịch vụ không?
-- Họ có biết nơi tìm trợ giúp chính thức không?
-- Họ có bị yêu cầu chia sẻ secret không?
-- Thông báo có thể đọc bằng bàn phím và screen reader không?
+- Did the user understand what just happened?
+- Did they know the next step?
+- Could they distinguish their own mistake from a service failure?
+- Did they know where to find official help?
+- Were they ever asked to share a secret?
+- Were messages readable with keyboard and screen reader?
 
-Không yêu cầu người tham gia dùng password hoặc tài khoản thật. Dùng test identity và dữ liệu giả lập.
+Never ask participants to use real passwords or real accounts. Use test identities and mock data.
 
-## 24. Đo lường chất lượng thông báo
+## 24. Measuring message quality
 
-Metric usability có thể giúp nhận ra thông báo khó hiểu hoặc flow tạo nhiều lỗi lặp.
+Usability metrics can surface confusing messages or flows causing repeated errors.
 
-Có thể theo dõi:
+Track:
 
-- Tỷ lệ người dùng hoàn tất bước tiếp theo sau khi thấy lỗi.
-- Tỷ lệ thử lại thành công sau thông báo.
-- Tỷ lệ abandon theo loại trạng thái.
-- Số lần mở help link hoặc bắt đầu recovery.
-- Tỷ lệ lỗi lặp lại cùng một attempt.
-- Số ticket hỗ trợ liên quan đến một message ID.
-- Tỷ lệ accessibility test pass.
+- Rate of users completing the next step after seeing an error.
+- Successful retry rate following a message.
+- Abandonment rate by status type.
+- Help link opens or recovery initiations.
+- Repeated error rate within the same attempt.
+- Support tickets linked to a message ID.
+- Accessibility test pass rate.
 
-Không thu thập nội dung password, OTP, token hoặc toàn bộ text người dùng nhập để phân tích usability. Metric nên dùng message ID và nhóm trạng thái hữu hạn; drill-down tới account chỉ qua quy trình có quyền.
+Never collect passwords, OTPs, tokens, or full user-entered text for usability analysis. Metrics should use message IDs and bounded status groups; drilling down to individual accounts must occur only via authorized processes.
 
-Không tối ưu chỉ số retry thành công bằng cách nới lỏng kiểm soát xác thực. Mục tiêu là giảm nhầm lẫn và giúp người dùng hợp lệ hoàn tất đúng quy trình.
+Never optimize retry success rates by loosening authentication controls. The goal is reducing confusion and helping legitimate users complete the flow properly.
 
-## 25. Checklist thiết kế error message usability
+## 25. Error message usability design checklist
 
-- [ ] Thông báo nói rõ trạng thái bằng ngôn ngữ người dùng hiểu.
-- [ ] Có hành động tiếp theo an toàn và khả thi.
-- [ ] Không tiết lộ account existence, lock state hoặc MFA enrollment trước proof phù hợp.
-- [ ] Nội dung, status, redirect và timing được xem xét chống enumeration.
-- [ ] Phân biệt credential failure, authorization denial và dependency error.
-- [ ] Password error không tiết lộ chi tiết password hoặc account.
-- [ ] MFA message hướng dẫn đúng loại factor và không khuyến khích approve prompt lạ.
-- [ ] Passkey/WebAuthn message có hướng dẫn thiết bị mà không lộ protocol secret.
-- [ ] Session/token expiry có hướng dẫn đăng nhập lại phù hợp.
-- [ ] Recovery message không lộ account và không gửi người dùng tới domain không tin cậy.
-- [ ] API error code ổn định; detail không chứa stack trace hoặc secret.
-- [ ] Retry chỉ được gợi ý khi an toàn; thao tác chưa rõ kết quả có cách kiểm tra trạng thái.
-- [ ] Inline/form/page error được đặt đúng vị trí.
-- [ ] Hỗ trợ keyboard, screen reader, zoom và không chỉ dựa vào màu.
-- [ ] Thuật ngữ và bản dịch nhất quán.
-- [ ] Helpdesk không yêu cầu password, OTP, recovery code hoặc private key.
-- [ ] Thao tác nhạy cảm chỉ báo thành công sau khi server xác nhận commit.
-- [ ] Có thư viện message ID, owner, version và test.
-- [ ] Có usability test và security test cho enumeration/privacy.
-- [ ] Metric không thu thập secret hoặc dữ liệu cá nhân không cần thiết.
+- [ ] Messages state the status in plain language users understand.
+- [ ] Safe, feasible next steps are provided.
+- [ ] Account existence, lock state, or MFA enrollment is never revealed before appropriate proof.
+- [ ] Content, status codes, redirects, and timing are reviewed against enumeration.
+- [ ] Credential failures, authorization denials, and dependency errors are distinguished.
+- [ ] Password errors do not disclose password or account details.
+- [ ] MFA messages guide the right factor type and do not encourage approving unfamiliar prompts.
+- [ ] Passkey/WebAuthn messages give device guidance without exposing protocol secrets.
+- [ ] Session/token expirations guide re-authentication appropriately.
+- [ ] Recovery messages do not expose accounts or send users to untrusted domains.
+- [ ] API error codes are stable; details contain no stack traces or secrets.
+- [ ] Retries are suggested only when safe; indeterminate actions offer status checks.
+- [ ] Inline/form/page errors are placed appropriately.
+- [ ] Keyboard, screen reader, zoom, and non-color indicators are supported.
+- [ ] Terminology and translations are consistent.
+- [ ] Helpdesk never requests passwords, OTPs, recovery codes, or private keys.
+- [ ] Sensitive operations report success only after server commit confirmation.
+- [ ] Message IDs, owners, versions, and tests exist in a library.
+- [ ] Usability tests and security tests cover enumeration/privacy.
+- [ ] Metrics collect no secrets or unnecessary personal data.
 
-## Ghi nhớ
+## Key Takeaways
 
-Error message tốt giúp người dùng hiểu trạng thái và biết bước tiếp theo, nhưng chỉ tiết lộ mức thông tin phù hợp với trạng thái xác thực. Trước khi xác minh, thông báo login và recovery cần nhất quán để tránh account enumeration. Sau khi proof phù hợp, có thể đưa hướng dẫn cụ thể hơn về factor, thiết bị hoặc quy trình hỗ trợ.
+Good error messages help users understand the situation and know their next step, while revealing only the amount of information appropriate for the authentication state. Prior to verification, login and recovery messages must be consistent to prevent account enumeration. After suitable proof, more specific guidance on factors, devices, or support procedures can be given.
 
-Hãy phân biệt lỗi credential, quyền truy cập và dependency; không yêu cầu người dùng chia sẻ secret; không khẳng định kết quả khi giao dịch chưa rõ trạng thái. Viết ngắn gọn, hỗ trợ accessibility và localization, kiểm thử cả usability lẫn side channel để trải nghiệm tốt không làm suy yếu bảo mật.
+Distinguish credential failures, access permissions, and dependency failures; never ask users to share secrets; never assert outcomes when transaction status is unknown. Write concisely, support accessibility and localization, and test both usability and side channels so a great experience never weakens security.

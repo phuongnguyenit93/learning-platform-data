@@ -1,120 +1,120 @@
-# Credential checkout không hiển thị plaintext
+# Credential Checkout Without Plaintext Disclosure
 
-## 1. Checkout để sử dụng quyền, không nhất thiết để nhận secret
+## 1. Checkout to Use Privileges, Not Necessarily to Receive Secrets
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), credential checkout thường gắn với việc cho một chủ thể sử dụng tài khoản được quản lý trong một phạm vi và thời gian nhất định. Tùy sản phẩm, từ “checkout” có thể chỉ thao tác lấy giá trị secret, giữ chỗ tài khoản hoặc cấp quyền mở một phiên. Cần xác định rõ ngữ nghĩa trước khi thiết kế.
+In a Privileged Access Management (PAM) system, credential checkout is commonly tied to allowing a principal to use a managed account within a defined scope and duration. Depending on the product, the word "checkout" may refer to retrieving a secret value, reserving an account, or granting permission to open a session. The exact semantics must be clearly defined before designing.
 
-Trong bài này, **checkout không hiển thị plaintext** là luồng cấp quyền sử dụng credential thông qua một thành phần được tin cậy, trong đó người dùng không cần được nhận giá trị password, private key hoặc token của tài khoản đích. Broker, proxy hoặc cơ chế tích hợp thực hiện xác thực với tài nguyên thay cho người dùng theo policy.
+In this lesson, **checkout without plaintext disclosure** is a flow for granting credential usage privileges through a trusted component, in which the user does not need to receive the target account's password, private key, or token value. A broker, proxy, or integration mechanism performs authentication to the resource on the user's behalf according to policy.
 
-Ví dụ, một kỹ sư được phép mở phiên quản trị máy chủ trong 15 phút. Họ xác thực bằng danh tính cá nhân, được phê duyệt theo yêu cầu và nhận phiên SSH qua PAM. Password hoặc private key của tài khoản máy chủ được broker sử dụng, không được trả về trình duyệt để kỹ sư sao chép.
+For example, an engineer is allowed to open a server administration session for 15 minutes. They authenticate using their personal identity, receive approval for the request, and obtain an SSH session via PAM. The target server account's password or private key is used by the broker and is not returned to the browser for the engineer to copy.
 
-Mục tiêu là giảm việc chia sẻ, sao chép và sử dụng credential ngoài đường kiểm soát, đồng thời giữ khả năng gắn hoạt động đặc quyền với đúng người và mục đích. Checkout vẫn phải tuân theo least privilege, JIT/JEA, giám sát phiên, thu hồi và lưu bằng chứng.
+The goal is to reduce sharing, copying, and using credentials outside controlled paths while maintaining the ability to attribute privileged activity to the right person and purpose. Checkout must still comply with least privilege, JIT/JEA, session monitoring, revocation, and evidence retention.
 
-### Phân biệt ba tình huống
+### Distinguishing Three Scenarios
 
-| Tình huống | Secret có đến phía người dùng không? | Mức bảo vệ thực tế |
+| Scenario | Does the secret reach the user's side? | Actual level of protection |
 |---|---|---|
-| Giao diện thay password bằng dấu chấm nhưng API đã trả giá trị | Có | Chỉ che hiển thị; có thể vẫn lấy từ phản hồi, bộ nhớ hoặc công cụ trình duyệt |
-| Launcher cục bộ nhận credential và điền vào ứng dụng | Có thể có ở endpoint hoặc tiến trình cục bộ | Phụ thuộc khả năng bảo vệ endpoint, launcher và công cụ được mở |
-| Broker/proxy phía máy chủ xác thực thay, client chỉ nhận phiên hoặc kết nối được ủy quyền | Không cần trả credential đích cho client | Giảm khả năng lấy credential từ client; broker/proxy trở thành ranh giới tin cậy quan trọng |
+| UI replaces password with dots, but the API already returned the value | Yes | Display masking only; can still be extracted from the response, memory, or browser tools |
+| Local launcher receives the credential and fills it into an application | Potentially present on the endpoint or local process | Depends on endpoint protection, launcher, and opened tool |
+| Server-side broker/proxy authenticates on behalf; client receives only an authorized session or connection | No need to return target credential to the client | Reduces ability to extract the credential from the client; the broker/proxy becomes a critical trust boundary |
 
-Ẩn nút “copy” hoặc đặt trường password ở chế độ không nhìn thấy không chứng minh credential chưa được phân phối. Cần kiểm tra dữ liệu thực sự đi qua những thành phần nào.
+Hiding a "copy" button or setting a password field to invisible mode does not prove the credential has not been distributed. You must check which components the data actually passes through.
 
-## 2. Xác định mục tiêu bảo vệ và giới hạn
+## 2. Defining Protection Objectives and Boundaries
 
-Thiết kế nên nêu một mục tiêu có thể kiểm chứng, chẳng hạn:
+The design should state a verifiable objective, for example:
 
-> Người yêu cầu chỉ nhận quyền bắt đầu một phiên trên tài nguyên được duyệt. Credential tái sử dụng của tài khoản đích không được trả trong API, URL, file tải xuống, clipboard hoặc cấu hình client. Thành phần thực hiện xác thực dùng credential trong phạm vi và thời hạn đã cấp.
+> The requester receives only the authorization to start a session on the approved resource. Reusable credentials of the target account are not returned in APIs, URLs, downloaded files, clipboards, or client configurations. The component performing authentication uses the credential within the granted scope and duration.
 
-Mục tiêu này khác với khẳng định credential không bao giờ tồn tại ở dạng có thể sử dụng trong toàn hệ thống. Password thường phải được xử lý ở thành phần thực hiện xác thực; khóa phần mềm có thể được nạp vào bộ nhớ; token cần được xuất trình theo giao thức. Một số thiết kế dùng phần cứng hoặc dịch vụ ký để giữ private key không xuất được, nhưng đó là cơ chế riêng phải được xác minh.
+This objective differs from claiming that the credential never exists in usable form anywhere in the system. Passwords typically must be handled by the authenticating component; software keys may be loaded into memory; tokens must be presented per protocol. Some designs use hardware or signing services to keep private keys non-exportable, but that is a separate mechanism that must be verified.
 
-Những mối đe dọa cần xem xét gồm:
+Threats to consider include:
 
-- Người dùng cố lấy credential từ phản hồi ứng dụng, launcher hoặc log.
-- Endpoint người dùng bị xâm nhập và đọc được bộ nhớ, file hoặc cấu hình cục bộ.
-- Broker/proxy bị chiếm dụng và quan sát hoặc lạm dụng credential trong lúc xử lý.
-- Người dùng sử dụng grant cho sai tài nguyên hoặc phát lại grant đã dùng.
-- Tài khoản đích quá mạnh, cho phép tạo đường truy cập mới hoặc đọc secret khác.
-- Credential từng bị lộ trước checkout vẫn có thể được dùng qua đường trực tiếp.
+- A user attempting to extract the credential from application responses, launchers, or logs.
+- A user endpoint being compromised and reading local memory, files, or configurations.
+- A broker/proxy being compromised and observing or abusing credentials during processing.
+- A user applying a grant to the wrong resource or replaying an already used grant.
+- An overly powerful target account allowing creation of new access paths or reading other secrets.
+- A credential previously exposed before checkout still being usable via direct paths.
 
-Không hiển thị credential không tự làm tài khoản đích ít quyền hơn. Một phiên root hoặc quản trị toàn quyền có thể cho phép thay cấu hình xác thực, tạo tài khoản mới hoặc lấy secret khác trên máy chủ. Phải giới hạn quyền/tác vụ tại đích theo nhu cầu và đánh giá những khả năng còn lại.
+Not disclosing the credential does not by itself make the target account less privileged. A root or full-admin session may allow changing authentication configs, creating new accounts, or extracting other secrets on the server. Target permissions/tasks must be restricted based on need, and remaining capabilities must be evaluated.
 
-## 3. Những thành phần tham gia
+## 3. Participating Components
 
-| Thành phần | Trách nhiệm | Dữ liệu cần hạn chế |
+| Component | Responsibility | Data to restrict |
 |---|---|---|
-| Người dùng hoặc workload | Đề nghị hành động, xác thực và sử dụng quyền được cấp | Không mặc nhiên nhận credential đích hoặc quyền sửa policy |
-| Policy engine | Đánh giá danh tính, tài nguyên, hành động, điều kiện và thời hạn | Chỉ cần dữ liệu quyết định; không nhất thiết cần giá trị secret |
-| Dịch vụ lease/grant | Ghi phạm vi quyền, trạng thái kích hoạt và thu hồi | Không dùng một lease ID đơn giản làm bằng chứng đủ quyền |
-| Broker / session proxy | Xác minh grant, dùng credential và thực thi giới hạn | Credential, trạng thái phiên và khả năng chọn đích |
-| Vault | Lưu/giữ hoặc cung cấp cơ chế sử dụng credential theo quyền | Không cấp quyền đọc toàn kho cho mọi broker |
-| Connector hoặc endpoint | Kết nối, thiết lập quyền tạm, thực thi profile hoặc thu hồi | Chỉ được thao tác tài nguyên/tài khoản được giao |
-| Hệ thống đích | Xác thực và cưỡng chế quyền thực tế | Không dựa riêng vào metadata PAM để giới hạn quyền |
-| Hệ thống bằng chứng | Liên kết quyết định, checkout, phiên và kết quả thu hồi | Không ghi credential vào log hoặc bản ghi phiên |
+| User or workload | Propose action, authenticate, and use granted privileges | Should not by default receive target credentials or policy-edit rights |
+| Policy engine | Evaluate identity, resource, action, conditions, and duration | Needs decision data only; does not necessarily need secret values |
+| Lease/grant service | Record privilege scope, activation state, and revocation | Do not use a simple lease ID as sufficient proof of authorization |
+| Broker / session proxy | Verify grant, use credential, and enforce limits | Credentials, session state, and target selection capability |
+| Vault | Store/hold or provide mechanisms to use credentials per permissions | Do not grant vault-wide read access to every broker |
+| Connector or endpoint | Connect, establish temporary privileges, enforce profiles, or revoke | May operate only on assigned resources/accounts |
+| Target system | Authenticate and enforce actual permissions | Do not rely solely on PAM metadata to restrict permissions |
+| Evidence system | Correlate decision, checkout, session, and revocation outcome | Do not record credentials in logs or session recordings |
 
-Broker có thể vừa gọi control plane để kiểm tra quyết định vừa nằm trên data plane chuyển tiếp phiên. Điều này không cho phép broker tự phát hành quyền, sửa policy hoặc đọc mọi secret. Quyền của nó cần được giới hạn theo tài nguyên, môi trường và hành động.
+The broker may both call the control plane to check decisions and sit on the data plane forwarding sessions. This does not allow the broker to self-issue privileges, modify policies, or read arbitrary secrets. Its permissions must be restricted by resource, environment, and action.
 
-## 4. Chọn mô hình sử dụng phù hợp
+## 4. Choosing the Appropriate Usage Model
 
-| Mô hình | Cách sử dụng credential | Điều kiện và giới hạn |
+| Model | How the credential is used | Conditions and limits |
 |---|---|---|
-| SSH/RDP qua proxy hoặc gateway | Thành phần phía máy chủ xác thực đến đích, người dùng dùng phiên được điều phối | Cần hỗ trợ giao thức, bảo vệ proxy, xác minh đích và cơ chế ghi/giới hạn phiên phù hợp |
-| Proxy cơ sở dữ liệu | Kết nối đến database theo ánh xạ danh tính và tài khoản được phép | Không phải mọi proxy chuyển tiếp TCP đều có thể thay mặt xác thực hoặc giới hạn truy vấn |
-| API broker | Thực hiện lời gọi hoặc cấp khả năng sử dụng API trong phạm vi được duyệt | Phải giới hạn hành động, đích và dữ liệu đầu vào; không biến broker thành công cụ gọi tùy ý |
-| Launcher trên endpoint | Lấy hoặc nhận credential rồi mở client cục bộ | Người có quyền đủ mạnh trên endpoint có thể tiếp cận credential tùy cách triển khai |
-| Workload nhận secret từ vault | Ứng dụng dùng secret để xác thực đến đích | Người vận hành có thể không thấy qua giao diện, nhưng ứng dụng vẫn là bên nhận secret |
-| Dịch vụ ký / khóa không xuất theo khả năng nền tảng | Bên được phép yêu cầu thao tác mật mã thay vì lấy private key | Phải ràng buộc quyền ký và ngữ cảnh; không xuất khóa không có nghĩa không thể lạm dụng thao tác ký |
+| SSH/RDP via proxy or gateway | Server-side component authenticates to target; user uses mediated session | Requires protocol support, proxy protection, target verification, and appropriate session recording/limits |
+| Database proxy | Connects to database per identity mapping and allowed account | Not every TCP-forwarding proxy can authenticate on behalf or restrict queries |
+| API broker | Executes calls or grants API usage capability within approved scope | Must restrict actions, targets, and input data; do not turn broker into an arbitrary call tool |
+| Endpoint launcher | Fetches or receives credential and opens local client | Users with sufficient privileges on the endpoint may access the credential depending on implementation |
+| Workload receiving secret from vault | Application uses secret to authenticate to target | Operators may not see it via UI, but the application is still the secret recipient |
+| Signing service / non-exportable keys per platform capability | Authorized party requests cryptographic operations instead of retrieving private key | Must bind signing permissions and context; non-exportable keys do not mean signing operations cannot be abused |
 
-Nếu yêu cầu là credential đích không được chuyển đến máy người dùng, phải chọn một luồng đáp ứng điều kiện đó. Một launcher tự điền password có thể giảm thao tác thủ công, nhưng không nên được mô tả là không phân phối credential nếu nó vẫn nhận giá trị tại endpoint.
+If the requirement is that the target credential must not be transferred to the user's machine, you must select a flow that satisfies that condition. A launcher that auto-fills passwords can reduce manual effort, but it should not be described as non-disclosing if it still receives the value on the endpoint.
 
-Với workload tự động, cần phân biệt “không hiển thị cho con người” với “không chuyển secret cho workload”. Nếu ứng dụng phải nhận secret, cần kiểm soát danh tính workload, bộ nhớ, cấu hình, log, thời hạn và rotation phù hợp. Tài khoản máy không cần dùng luồng MFA tương tác cho mỗi lần chạy; nó cần cơ chế xác thực máy được kiểm chứng.
+For automated workloads, distinguish "not displayed to humans" from "not transferred to the workload." If an application must receive a secret, control workload identity, memory, configs, logs, duration, and rotation accordingly. Machine accounts do not need an interactive MFA flow per run; they need a verified machine authentication mechanism.
 
-## 5. Luồng checkout qua broker/proxy
+## 5. Checkout Flow via Broker/Proxy
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant P as Policy và lease
+    participant U as User
+    participant P as Policy and lease
     participant B as Broker / proxy
     participant V as Vault
-    participant T as Tài nguyên đích
-    participant A as Bằng chứng
-    U->>P: Yêu cầu phiên với danh tính cá nhân
-    P->>P: Kiểm tra policy, MFA, phê duyệt, phạm vi
-    P-->>U: Thông tin bắt đầu phiên, không có secret đích
-    U->>B: Kết nối và chứng minh quyền mở phiên
-    B->>P: Xác minh grant/lease theo cơ chế thiết kế
-    P-->>B: Phạm vi và ràng buộc còn hiệu lực
-    B->>B: Kiểm tra đích, profile và khả năng ghi phiên
-    B->>V: Yêu cầu dùng credential đúng phạm vi
-    V-->>B: Credential hoặc dịch vụ xác thực tương ứng
-    B->>T: Xác thực và mở kết nối được phép
-    B-->>U: Phiên hoặc kết quả trong phạm vi
-    B->>A: Checkout, session ID và kết quả thực thi
-    P->>B: Hết hạn / yêu cầu thu hồi
-    B->>T: Đóng phiên hoặc xử lý quyền theo cơ chế
-    B->>A: Kết quả kết thúc và phần chưa xác minh
+    participant T as Target resource
+    participant A as Evidence
+    U->>P: Request session with personal identity
+    P->>P: Check policy, MFA, approval, scope
+    P-->>U: Session start info, no target secret
+    U->>B: Connect and prove permission to open session
+    B->>P: Verify grant/lease per design mechanism
+    P-->>B: Valid scope and constraints
+    B->>B: Verify target, profile, and session recording capability
+    B->>V: Request properly scoped credential usage
+    V-->>B: Corresponding credential or authentication service
+    B->>T: Authenticate and open allowed connection
+    B-->>U: Scoped session or outcome
+    B->>A: Checkout, session ID, and execution result
+    P->>B: Expiration / revocation request
+    B->>T: Close session or handle privileges per mechanism
+    B->>A: Termination outcome and unverified portions
 ```
 
-Sơ đồ là luồng logic. Một nền tảng có thể dùng quyết định có chữ ký và xác minh cục bộ thay vì gọi trực tuyến mỗi lần; chính sách phải xác định độ mới dữ liệu và hành vi thu hồi tương ứng.
+The diagram is a logical flow. A platform may use signed decisions and local verification instead of calling online every time; policy must define data freshness and corresponding revocation behavior.
 
-### Các cổng trước khi kết nối
+### Pre-Connection Gates
 
-1. Xác định chủ thể từ nguồn xác thực đáng tin cậy, không tin một trường username do client tự gửi.
-2. Chuẩn hóa tài nguyên, tài khoản và hành động theo danh mục quản lý; không dùng tùy ý hostname hoặc tài khoản do người dùng chỉ định.
-3. Đánh giá policy với quyền, MFA, ticket, phê duyệt, thiết bị và tín hiệu liên quan.
-4. Chỉ cấp grant/lease sau khi đủ điều kiện; trạng thái chờ phê duyệt chưa cho phép lấy secret hay mở phiên.
-5. Broker xác minh grant, người kết nối, phạm vi, audience, thời hạn và trạng thái sử dụng/thu hồi.
-6. Xác nhận profile quyền, khả năng ghi phiên và các ràng buộc bắt buộc có thể thực thi.
-7. Xác minh tài nguyên đích bằng cơ chế phù hợp, chẳng hạn host key hoặc chứng thư được tin cậy theo giao thức, trước khi dùng credential.
+1. Identify the principal from a trusted authentication source; do not trust a client-supplied username field.
+2. Normalize the resource, account, and action against a managed catalog; do not use arbitrary user-specified hostnames or accounts.
+3. Evaluate policy with entitlements, MFA, tickets, approvals, device, and relevant signals.
+4. Issue the grant/lease only after all conditions are met; pending approval does not yet allow retrieving secrets or opening sessions.
+5. The broker verifies the grant, connecting user, scope, audience, lifetime, and usage/revocation state.
+6. Confirm that the privilege profile, session recording capability, and mandatory constraints can be enforced.
+7. Verify the target resource via an appropriate mechanism, such as host keys or trusted certificates per protocol, before using the credential.
 
-Nếu broker dùng credential với một máy chủ giả mạo hoặc đích sai, việc không hiển thị cho người dùng vẫn không đạt mục tiêu bảo vệ. Chọn đúng tài nguyên và kiểm tra danh tính đích là một phần của luồng sử dụng secret.
+If the broker uses the credential against an imposter host or the wrong target, keeping it hidden from the user still fails the protection objective. Selecting the right resource and checking target identity are part of the secret usage flow.
 
-## 6. Hợp đồng checkout: tham chiếu thay vì giá trị secret
+## 6. Checkout Contract: References Instead of Secret Values
 
-Client có thể cần một định danh phiên hoặc dữ liệu bắt đầu kết nối. Phản hồi không nên chứa password, private key hoặc credential tái sử dụng của tài khoản đích.
+The client may need a session identifier or connection-initiation data. The response should not contain passwords, private keys, or reusable credentials of the target account.
 
-Ví dụ phản hồi minh họa:
+Illustrative response example:
 
 ```json
 {
@@ -137,223 +137,223 @@ Ví dụ phản hồi minh họa:
 }
 ```
 
-Đây không phải schema của một sản phẩm, cũng không phải bằng chứng xác thực tự thân. Các ID giúp liên kết; quyền mở phiên cần được chứng minh bằng giao thức có xác thực và bảo vệ tính toàn vẹn. Một người biết `checkout_id` không được vì thế chiếm phiên của người khác.
+This is not a product schema, nor is it authentication proof by itself. The IDs aid correlation; permission to open a session must be proven with an authenticated, integrity-protected protocol. Someone knowing `checkout_id` must not be able to hijack another person's session.
 
-Nếu client nhận một token bắt đầu phiên, token đó vẫn là dữ liệu nhạy cảm dù không phải password đích. Cần giới hạn chủ thể/audience, thời hạn, phạm vi, số lần sử dụng theo thiết kế và tránh rò qua URL, log, lịch sử trình duyệt hoặc header chẩn đoán. Mã hóa đường truyền không tự ngăn phát lại một token bị lộ.
+If the client receives a session-initiation token, that token is still sensitive data even though it is not the target password. Restrict subject/audience, lifetime, scope, and usage count per design, and avoid leaking via URLs, logs, browser history, or diagnostic headers. Transport encryption alone does not prevent replay of a leaked token.
 
-Hạn kích hoạt và hạn truy cập là hai khái niệm khác nhau. Một grant chỉ được bắt đầu dùng trước mốc quy định; quyền truy cập không tự kéo dài thêm toàn bộ thời lượng nếu người dùng kích hoạt gần cuối khoảng được duyệt. Thời hạn cụ thể cần lấy nhỏ nhất trong những giới hạn áp dụng.
+Activation deadline and access expiration are two distinct concepts. A grant may only begin being used before the specified deadline; access does not automatically extend for the full duration if the user activates near the end of the approved window. The concrete lifetime must take the minimum of the applicable limits.
 
-## 7. Tách quyền sử dụng khỏi quyền xem và quyền quản trị
+## 7. Separating Usage Permissions from View and Administrative Permissions
 
-Trong policy PAM, nên phân biệt ít nhất những hành động sau nếu nền tảng hỗ trợ:
+In PAM policy, at least the following actions should be distinguished if the platform supports them:
 
-| Hành động logic | Ý nghĩa |
+| Logical action | Meaning |
 |---|---|
-| Đề nghị checkout | Gửi yêu cầu cho tài khoản hoặc profile được phép đề nghị |
-| Sử dụng qua broker | Cho broker mở kết nối hoặc thực hiện tác vụ trong phạm vi |
-| Đọc/xuất secret | Trả giá trị credential cho người gọi; cần quyền riêng |
-| Luân chuyển credential | Thay credential tại đích và đồng bộ trạng thái |
-| Quản trị policy | Thay đối tượng, điều kiện và chủ thể được cấp quyền |
-| Phê duyệt | Xác nhận một yêu cầu theo phạm vi trách nhiệm |
-| Xem bằng chứng | Đọc metadata hoặc bản ghi phiên được phép |
+| Propose checkout | Submit a request for an account or profile allowed to be requested |
+| Use via broker | Allow the broker to open a connection or perform a scoped task |
+| Read/export secret | Return the credential value to the caller; requires separate permission |
+| Rotate credential | Change the credential at the target and synchronize state |
+| Administer policy | Modify objects, conditions, and authorized principals |
+| Approve | Confirm a request within scope of responsibility |
+| View evidence | Read permitted metadata or session recordings |
 
-Không nên ánh xạ mọi hành động thành một quyền “checkout” rộng rồi trông chờ giao diện ngăn xem password. Cần kiểm tra cả API, CLI, launcher, download, phiên bản secret cũ, chức năng export và đường truy cập trực tiếp khác.
+Do not map every action to a broad `"checkout"` permission and rely on the UI to hide the password. Check APIs, CLIs, launchers, downloads, old secret versions, export features, and other direct access paths.
 
-Một người có quyền sửa policy hoặc tự gán role có thể mở đường đọc credential dù role hiện tại không cho đọc. Quyền quản trị danh tính, nhóm, broker, plugin và runtime cũng phải được xem xét như những quyền có tác động gián tiếp.
+Someone with permission to edit policies or self-assign roles can open a path to read credentials even if their current role disallows reading. Administrative permissions over identities, groups, brokers, plugins, and runtimes must also be treated as permissions with indirect impact.
 
-Quy tắc mặc định, quyền kế thừa và cách kết hợp rule khác nhau giữa nền tảng. Phải kiểm tra quyền hiệu lực và các trường hợp từ chối, không suy ra rằng một rule hẹp tự động vô hiệu mọi quyền cấp rộng khác.
+Default rules, inherited permissions, and rule-combination behavior differ across platforms. You must verify effective permissions and deny cases rather than inferring that a narrow rule automatically disables all other broadly granted permissions.
 
-## 8. Thực thi phiên và giới hạn tác vụ
+## 8. Session Enforcement and Task Restrictions
 
-Không hiển thị credential giúp hạn chế sao chép secret, nhưng mục đích cuối cùng vẫn là kiểm soát quyền tại hệ thống đích. Cần kết hợp checkout với profile, role hoặc cơ chế thực thi phù hợp.
+Not disclosing credentials helps limit secret copying, yet the ultimate goal remains controlling privileges at the target system. Pair checkout with appropriate profiles, roles, or enforcement mechanisms.
 
-Ví dụ, một kỹ sư chỉ cần khởi động lại dịch vụ không nên mặc nhiên nhận shell root toàn quyền. Policy có thể chỉ cấp profile JEA cho tác vụ đó, qua endpoint hoặc quyền hệ thống hỗ trợ. Một danh sách lệnh đơn giản có thể bị vượt nếu công cụ được phép mở shell, thực thi code hoặc truy cập tệp có quyền cao; cần đánh giá ranh giới thật.
+For example, an engineer who only needs to restart a service should not by default receive a full-privilege root shell. Policy might grant only a JEA profile for that task via a supported endpoint or system privilege. A simple command allowlist can be bypassed if an allowed tool can open a shell, execute code, or access privileged files; real boundaries must be evaluated.
 
-Với một phiên proxy, các giới hạn có thể gồm:
+For a proxy session, limits may include:
 
-- Chỉ kết nối đúng tài nguyên và tài khoản đã được duyệt.
-- Thời hạn truy cập, giới hạn không hoạt động và quy tắc kết nối lại.
-- Ghi phiên hoặc sự kiện theo yêu cầu, bắt đầu trước hoạt động cần kiểm soát.
-- Chuyển tệp, clipboard, forwarding, tunnel hoặc chức năng khác theo khả năng giao thức và policy.
-- Đánh giá lại hoặc kết thúc khi có tín hiệu thu hồi/rủi ro theo cơ chế được thiết kế.
+- Connecting only to the approved resource and account.
+- Access lifetime, inactivity timeout, and reconnection rules.
+- Recording the session or events as required, starting before controlled activity.
+- File transfer, clipboard, forwarding, tunneling, or other features per protocol capability and policy.
+- Re-evaluating or terminating upon revocation/risk signals per the designed mechanism.
 
-Không giả định mọi giao thức hoặc client đều hỗ trợ đầy đủ các giới hạn này. Nếu một ràng buộc bắt buộc không được thực thi, phải chặn luồng tương ứng hoặc chọn mô hình khác đáp ứng được yêu cầu.
+Do not assume every protocol or client fully supports these limits. If a mandatory constraint is not enforced, block the corresponding flow or choose another model that satisfies the requirement.
 
-### Lưu ý theo kiểu xác thực
+### Notes by Authentication Type
 
-Trong SSH dùng public key, private key không cần được gửi sang máy chủ đích; thành phần giữ khóa thực hiện thao tác xác thực tương ứng. Điều này không tự bảo vệ khóa phần mềm khỏi người kiểm soát máy broker. Khóa không xuất được hoặc dịch vụ ký có thể thay đổi cách bảo vệ, nhưng quyền yêu cầu ký vẫn phải được giới hạn.
+In SSH using public keys, the private key does not need to be sent to the target host; the component holding the key performs the corresponding authentication operation. This does not by itself protect a software key from someone controlling the broker host. Non-exportable keys or signing services can change how protection works, but permission to request signing must still be restricted.
 
-Với RDP hoặc cơ chế đăng nhập khác, cách xử lý và ủy quyền credential phụ thuộc chế độ xác thực và nền tảng. Không nên khẳng định một gateway bất kỳ loại bỏ mọi dạng credential delegation. Cần xác minh đúng luồng đang triển khai.
+With RDP or other login mechanisms, credential handling and delegation depend on the authentication mode and platform. Do not claim that an arbitrary gateway eliminates all forms of credential delegation. Verify the exact deployed flow.
 
-Với database hoặc API, proxy phải thực sự hỗ trợ cơ chế xác thực và ánh xạ quyền cần dùng. Một đường chuyển tiếp được mã hóa chỉ bảo vệ truyền tải, không tự tạo chức năng checkout, thay danh tính hoặc giới hạn truy vấn.
+With databases or APIs, the proxy must genuinely support the required authentication mechanism and permission mapping. An encrypted forwarding tunnel only protects transit; it does not create checkout functionality, identity substitution, or query restrictions.
 
-### Quyền mạnh có thể tạo đường truy cập mới
+### Strong Permissions Can Create New Access Paths
 
-Nếu tài khoản đích được phép tạo user, thêm khóa đăng nhập hoặc sửa cơ chế xác thực, người dùng có thể tạo một đường không còn phụ thuộc checkout ban đầu. Việc secret gốc chưa bao giờ hiển thị không ngăn được hành động này.
+If the target account is allowed to create users, add login keys, or modify authentication mechanisms, the user can create a path no longer dependent on the initial checkout. Never having seen the original secret does not prevent these actions.
 
-Do đó, cần kiểm kê quyền thật, giới hạn tác vụ, kiểm soát thay đổi và đối soát cấu hình/đường truy cập tồn dư. Các đường trực tiếp như SSH bằng khóa cũ, API quản trị hoặc tài khoản cục bộ cũng phải được quản lý theo policy.
+Therefore, inventory actual privileges, restrict tasks, control changes, and reconcile residual configurations/access paths. Direct paths such as SSH with old keys, management APIs, or local accounts must also be managed per policy.
 
-## 9. Lease, check-in và quyền truy cập đồng thời
+## 9. Leases, Check-in, and Concurrent Access
 
-Checkout cần có trạng thái đủ rõ để phân biệt yêu cầu, quyền đã cấp và phiên đang sử dụng. Có thể dùng mô hình khái niệm sau:
+Checkout needs sufficiently clear states to distinguish requests, granted privileges, and active sessions. The following conceptual model can be used:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Chờ điều kiện | Yêu cầu chưa đủ phê duyệt/xác thực; chưa được dùng credential |
-| Đã cấp, chưa kích hoạt | Có grant hợp lệ nhưng chưa mở phiên; bị giới hạn bởi hạn kích hoạt |
-| Đang sử dụng | Broker đã xác minh và phiên/tác vụ đã hoạt động |
-| Đang kết thúc/thu hồi | Đã yêu cầu đóng nhưng còn chờ xác nhận hoặc dọn quyền |
-| Đã kết thúc | Những điều kiện kết thúc bắt buộc đã được xác minh |
-| Chưa xác minh kết quả | Có lỗi/timeout khiến chưa biết đầy đủ trạng thái đích |
+| Pending conditions | Request lacks sufficient approval/authentication; credential cannot be used yet |
+| Granted, not activated | Valid grant exists, but session not yet opened; bounded by activation deadline |
+| In use | Broker verified and session/task is active |
+| Terminating/revoking | Closure requested, awaiting confirmation or privilege cleanup |
+| Terminated | Mandatory termination conditions have been verified |
+| Unverified outcome | Error/timeout leaves full target state unknown |
 
-Tên trạng thái tùy nền tảng. Điều quan trọng là không báo kết thúc thành công chỉ vì người dùng bấm check-in hoặc một message đã được gửi.
+State names vary by platform. What matters is not reporting successful completion merely because the user clicked check-in or a message was sent.
 
-**Check-in** trong mô hình này là kết thúc quyền sử dụng/lease theo quy trình; nó không phải thao tác gửi trả password từ người dùng, vì người dùng chưa nhận password đó. Check-in có thể kích hoạt đóng phiên, gỡ quyền tạm, rotation hoặc những tác vụ đã được policy quy định.
+**Check-in** in this model means ending the usage privilege/lease per workflow; it is not the act of the user returning the password, since the user never received that password. Check-in may trigger session closure, temporary privilege removal, rotation, or other policy-defined tasks.
 
-### Một tài khoản có được checkout đồng thời không?
+### Can an Account Be Checked Out Concurrently?
 
-Cần quyết định theo tác vụ và tài khoản. Một số quy trình yêu cầu sử dụng độc quyền để tránh xung đột và làm rõ trách nhiệm. Một số tài khoản hoặc hệ thống hỗ trợ nhiều phiên, nhưng vẫn phải liên kết từng phiên với người yêu cầu.
+Decide by task and account. Some workflows require exclusive use to prevent conflicts and clarify accountability. Some accounts or systems support multiple sessions, yet each session must still be linked to its requester.
 
-Giữ chỗ độc quyền trong PAM chỉ kiểm soát những đường tuân theo PAM. Nó không ngăn người đã biết credential đăng nhập trực tiếp nếu đường đó vẫn mở. Nếu cần bảo đảm chặt hơn, phải kết hợp kiểm soát kết nối, quyền tại đích và vòng đời credential.
+Exclusive reservation in PAM only controls paths that obey PAM. It does not prevent someone who already knows the credential from logging in directly if that path remains open. If stronger assurances are needed, combine connection controls, target permissions, and credential lifecycle management.
 
-Việc kích hoạt grant một lần hoặc giành quyền sử dụng tài khoản phải được thực hiện có kiểm soát đồng thời. Hai yêu cầu đến gần nhau không được cùng vượt qua một kiểm tra “chưa ai dùng” rồi mở hai phiên trái policy. Nếu nền tảng hỗ trợ retry, cần ID tác vụ và cách đối soát để tránh tạo phiên trùng.
+One-time grant activation or acquiring exclusive account usage must be executed with concurrency control. Two closely arriving requests must not both pass an "unused" check and open two sessions contrary to policy. If the platform supports retries, task IDs and reconciliation mechanisms are needed to avoid creating duplicate sessions.
 
-## 10. Rotation và thu hồi sau checkout
+## 10. Rotation and Revocation After Checkout
 
-Không hiển thị plaintext giảm phân phối credential nhưng không loại bỏ nhu cầu quản lý vòng đời. Credential vẫn có thể bị lộ ở broker, hệ thống đích, tích hợp cũ hoặc một lần truy cập trước đó.
+Not disclosing plaintext reduces credential distribution, but does not eliminate the need for lifecycle management. A credential can still be exposed at the broker, target system, legacy integrations, or a previous access instance.
 
-Policy có thể yêu cầu rotation theo lịch, sau một lần sử dụng nhạy cảm hoặc khi nghi ngờ lộ lọt. Không nên mặc định đổi password sau mọi check-in là phù hợp cho tất cả tài khoản: tài khoản dịch vụ dùng chung có thể có consumer khác bị ảnh hưởng.
+Policy may require rotation on a schedule, after sensitive use, or upon suspected compromise. Do not assume changing passwords after every check-in is appropriate for all accounts: a shared service account may have other consumers affected.
 
-Trước khi rotation, cần biết:
+Before rotating, know:
 
-- Tài khoản còn phiên hoặc lease hợp lệ nào không.
-- Workload nào sử dụng cùng credential và cập nhật bản mới bằng cách nào.
-- Hệ thống đích có hỗ trợ nhiều credential trong giai đoạn chuyển đổi không.
-- Connector nào được phép đổi và kết quả được xác minh ra sao.
-- Cách xử lý khi đích đã đổi nhưng vault hoặc consumer chưa đồng bộ.
+- Whether the account still has any active sessions or valid leases.
+- Which workloads use the same credential and how they receive the new version.
+- Whether the target system supports multiple credentials during a cutover phase.
+- Which connector is authorized to rotate and how results are verified.
+- How to handle cases where the target changed, but the vault or consumers are not yet synchronized.
 
-Một luồng kết thúc có thể gồm:
+A termination flow may include:
 
 ```text
-Nhận check-in / hết hạn / sự kiện thu hồi
-    -> Chặn kích hoạt hoặc cấp quyền mới theo phạm vi
-    -> Yêu cầu đóng phiên và xử lý quyền tại đích
-    -> Xác minh kết quả ở các điểm thực thi
-    -> Rotation hoặc vô hiệu credential nếu policy yêu cầu
-    -> Đối soát vault, tài nguyên và các consumer liên quan
-    -> Ghi kết quả hoặc giữ trạng thái chưa xác minh để khắc phục
+Receive check-in / expiration / revocation event
+    -> Block activation or new privilege grants within scope
+    -> Request session closure and handle target privileges
+    -> Verify outcomes at enforcement points
+    -> Rotate or invalidate credential if policy requires
+    -> Reconcile vault, resource, and related consumers
+    -> Record result or retain unverified state for remediation
 ```
 
-Đổi password thường không tự đóng mọi phiên đã xác thực. Gỡ thành viên nhóm có thể không làm token đang dùng mất quyền ngay. Thời hạn của lease trong PAM cũng không tự cưỡng chế thời hạn của phiên tại đích.
+Changing a password typically does not close all already authenticated sessions. Removing group membership may not immediately strip permissions from an active token. Lease expiration in PAM also does not automatically enforce session expiration at the target.
 
-Cần xác định cơ chế thực sự dừng quyền: proxy đóng kết nối, endpoint gỡ quyền, dịch vụ vô hiệu token hoặc hệ thống đích chấm dứt phiên theo khả năng hỗ trợ. Độ trễ từ quyết định thu hồi đến khi quyền không còn sử dụng được phải được quan sát.
+Identify the mechanism that actually stops access: the proxy closing the connection, an endpoint removing privileges, a service invalidating tokens, or the target system terminating the session per supported capabilities. Latency from the revocation decision until privileges are no longer usable must be observable.
 
-Nếu một bước thu hồi chưa hoàn tất, lưu rõ phần còn sống và kích hoạt khắc phục. Không nên chỉ đánh dấu checkout “returned” rồi bỏ qua tài khoản hoặc phiên vẫn hoạt động.
+If a revocation step is incomplete, explicitly save the remaining live portion and trigger remediation. Do not simply mark the checkout `"returned"` and ignore an account or session that remains active.
 
-## 11. Xử lý lỗi mà không chuyển sang lộ credential
+## 11. Handling Errors Without Falling Back to Credential Disclosure
 
-| Tình huống | Hành vi cần thiết kế |
+| Scenario | Behavior to design |
 |---|---|
-| Không lấy được quyết định hợp lệ | Không dùng lỗi làm lý do cấp quyền; trả trạng thái có thể theo dõi |
-| Vault không sẵn sàng | Không mở phiên cần credential chưa lấy được; chỉ dùng cơ chế đệm nếu đã được cho phép và có giới hạn |
-| Broker không ghi được phiên bắt buộc | Không mở phiên mới yêu cầu ghi; phiên đang chạy xử lý theo policy mất ghi nhận |
-| Xác minh danh tính đích thất bại | Chặn trước khi dùng credential với đích không tin cậy |
-| Kết nối timeout sau bước xác thực | Đối soát vì phiên tại đích có thể đã được tạo; không retry mù quáng |
-| Grant hết hạn hoặc bị thu hồi trước kích hoạt | Từ chối kích hoạt; không tái sử dụng quyết định cũ |
-| Broker khởi động lại | Đánh dấu phiên gián đoạn và đối soát lease/quyền còn tồn tại |
-| Không ghi được bằng chứng theo yêu cầu | Áp dụng cơ chế chặn hoặc đệm bền vững đã được chấp thuận, không tự bỏ qua |
+| Unable to retrieve a valid decision | Do not use an error as a reason to grant access; return a trackable status |
+| Vault unavailable | Do not open a session needing an unretrieved credential; use caching only if authorized and bounded |
+| Broker cannot record mandatory session | Do not open a new session requiring recording; handle active sessions per recording-loss policy |
+| Target identity verification fails | Block before using the credential with an untrusted target |
+| Connection times out after authentication step | Reconcile because the target session may have been created; do not blindly retry |
+| Grant expired or revoked before activation | Deny activation; do not reuse an old decision |
+| Broker restarts | Mark session interrupted and reconcile surviving leases/privileges |
+| Unable to record required evidence | Apply approved blocking or durable buffering mechanisms; do not silently skip |
 
-Một lỗi proxy không nên tự làm xuất hiện nút “xem password” cho mọi người có quyền kết nối. Nếu cần đường tiết lộ credential cho tình huống đặc biệt, đó phải là hành động riêng, có quyền, điều kiện, bằng chứng và xử lý sau sử dụng tương ứng.
+A proxy error should not automatically make a "view password" button appear for everyone permitted to connect. If a credential-disclosure path is needed for exceptional situations, it must be a separate action with its own permissions, conditions, evidence, and post-use handling.
 
-Đường break-glass cần được thiết kế trước cho các lỗi dự kiến. Nếu nó cho phép nhận credential, phải thừa nhận rằng luồng đó có mức phân phối secret khác với checkout qua broker và áp dụng kiểm soát phù hợp.
+Break-glass paths must be designed upfront for anticipated failures. If they allow receiving credentials, acknowledge that the flow has a different level of secret distribution than brokered checkout and apply corresponding controls.
 
-### Dọn dẹp trạng thái một phần
+### Partial State Cleanup
 
-Mở phiên có thể thất bại sau khi đã tạo quyền JIT, lấy credential hoặc giữ chỗ tài khoản. Luồng lỗi cần dọn quyền tạm, đóng kết nối một phần và cập nhật lease khi có thể. Nếu chưa biết kết quả, giữ trạng thái chưa xác minh và đối soát thay vì báo đã hoàn tác.
+Opening a session can fail after JIT privileges were granted, credentials retrieved, or accounts reserved. Error paths must clean up temporary privileges, close partial connections, and update leases when possible. If the outcome is unknown, keep an unverified state and reconcile rather than reporting a rollback succeeded.
 
-Không đưa raw exception, chuỗi kết nối có password hoặc payload từ vault vào thông báo lỗi. Dùng mã lỗi và định danh tương quan đủ cho vận hành, đồng thời bảo vệ thông tin chi tiết cần thiết trong phạm vi được phép.
+Do not place raw exceptions, connection strings containing passwords, or vault payloads in error messages. Use error codes and correlation identifiers sufficient for operations while protecting necessary details within authorized scope.
 
-## 12. Giữ secret ngoài log, URL và bằng chứng phiên
+## 12. Keeping Secrets Out of Logs, URLs, and Session Evidence
 
-Một luồng không trả credential cho người dùng vẫn có thể làm lộ nó qua các kênh phụ. Thiết kế phải xem xét toàn bộ đường xử lý, không chỉ phản hồi chính.
+A flow that does not return credentials to users can still leak them via side channels. Design must examine the entire processing path, not just the primary response.
 
-| Kênh có thể lộ | Điểm cần kiểm soát |
+| Potential leak channel | Control point |
 |---|---|
-| API và phản hồi lỗi | Không đưa trường secret hoặc đối tượng nội bộ chứa secret vào kết quả |
-| URL và cấu hình client | Không nhúng password/token tái sử dụng trong đường dẫn, file launcher hoặc chuỗi kết nối tải xuống |
-| Log ứng dụng/APM | Không ghi body secret, header nhạy cảm hoặc tham số xác thực |
-| Dòng lệnh và tiến trình | Tránh truyền credential theo cách lộ qua kiểm tra tiến trình hoặc công cụ vận hành |
-| File tạm, dump và bộ nhớ | Hạn chế quyền, vòng đời và khả năng thu thập; không coi việc xóa một biến là bảo đảm xóa mọi bản sao |
-| Clipboard và tự điền | Xác minh credential có thực sự được chuyển đến endpoint hay không |
-| Ghi phiên | Không để bước điền/xác thực credential bị đưa vào bản ghi không được phép |
-| Chẩn đoán và support bundle | Kiểm soát nội dung, quyền tải và cách xử lý dữ liệu nhạy cảm |
+| APIs and error responses | Do not include secret fields or internal objects holding secrets in results |
+| URLs and client configs | Do not embed reusable passwords/tokens in paths, launcher files, or downloadable connection strings |
+| App/APM logs | Do not log secret bodies, sensitive headers, or authentication parameters |
+| Command lines and processes | Avoid passing credentials in ways exposed via process inspection or operational tools |
+| Temp files, dumps, and memory | Restrict permissions, lifetime, and collection; do not treat deleting a variable as guaranteed erasure of all copies |
+| Clipboard and autofill | Verify whether the credential is actually transferred to the endpoint |
+| Session recording | Prevent credential entry/authentication steps from entering unauthorized recordings |
+| Diagnostics and support bundles | Control contents, download permissions, and sensitive data handling |
 
-Redaction là lớp bổ trợ, không nên là lý do ghi secret trước rồi hy vọng mọi nơi đều che đúng. Thiết kế nên hạn chế việc secret đi vào hệ thống log ngay từ nguồn.
+Redaction is a supplementary layer, not an excuse to log secrets first and hope every place masks them properly. Designs should prevent secrets from entering logging systems at the source.
 
-Bản ghi phiên còn có thể chứa dữ liệu ứng dụng hoặc secret khác mà người dùng hiển thị từ tài nguyên đích. Không nên hứa mọi nội dung nhạy cảm sẽ tự động được che chỉ vì credential đăng nhập không hiển thị. Cần quyền xem, bảo vệ tính toàn vẹn và chính sách lưu giữ phù hợp.
+Session recordings can also capture application data or other secrets displayed by the user from the target resource. Do not promise all sensitive content is automatically masked simply because the login credential is not displayed. Appropriate viewing permissions, integrity protection, and retention policies are needed.
 
-### Bằng chứng cần nối với nhau
+### Evidence Must Link Together
 
-Hồ sơ kiểm toán nên liên kết chủ thể cá nhân/workload, yêu cầu, phê duyệt, policy/phiên bản, checkout ID, grant ID, tài nguyên, tài khoản, broker, session ID, thời hạn và kết quả thu hồi. Giá trị credential không phải dữ liệu cần thiết để tạo chuỗi liên kết đó.
+Audit records should correlate the personal/workload principal, request, approval, policy/version, checkout ID, grant ID, resource, account, broker, session ID, duration, and revocation outcome. The credential value is not required to establish that correlation chain.
 
-Khi nhiều người dùng cùng một tài khoản đích, log ở đích có thể chỉ ghi tên tài khoản chung. Bằng chứng PAM giúp ánh xạ phiên với người yêu cầu, nhưng cần bảo đảm tính liên kết và độ tin cậy. Không nên giả định hệ thống đích tự biết danh tính cá nhân nếu giao thức không truyền hoặc ánh xạ được thông tin đó.
+When multiple people use a shared target account, target logs may only record the shared account name. PAM evidence helps map the session to the requester, provided linkage and reliability are ensured. Do not assume the target system knows personal identities if the protocol cannot pass or map that information.
 
-## 13. Kiểm chứng luồng không hiển thị plaintext
+## 13. Verifying the Non-Plaintext Checkout Flow
 
-Các tình huống dưới đây là hướng dẫn kiểm tra khi triển khai trong môi trường được phép. Mục tiêu là xác minh luồng dữ liệu và giới hạn quyền thật, không chỉ quan sát giao diện.
+The scenarios below serve as testing guidance during deployment in an authorized environment. The objective is to verify actual data flows and real permission boundaries, not merely observe the UI.
 
-| Tình huống | Bằng chứng mong đợi |
+| Scenario | Expected evidence |
 |---|---|
-| Người dùng hợp lệ mở phiên qua broker | Hoạt động đúng phạm vi; client không nhận credential đích |
-| Kiểm tra phản hồi và cấu hình client | Không có password, private key hoặc secret đích trong các dữ liệu được trả |
-| Người có quyền kết nối gọi API reveal/export | Bị từ chối nếu không có quyền riêng |
-| Sửa resource/account/broker trong yêu cầu | Không dùng được grant cho phạm vi khác |
-| Một người khác dùng checkout ID hoặc token đã lấy | Không chiếm được quyền ngoài ràng buộc danh tính/giao thức |
-| Kích hoạt lại grant một lần đã dùng | Bị từ chối hoặc xử lý lặp theo đúng ngữ nghĩa đã thiết kế, không tạo phiên ngoài policy |
-| Grant hết hạn hoặc bị thu hồi | Không mở được phiên mới; phiên hiện hữu được xử lý theo cơ chế thu hồi |
-| Hai checkout cùng tranh một tài khoản độc quyền | Không cùng kích hoạt trái policy |
-| Đích giả mạo hoặc sai danh tính | Broker không dùng credential với đích đó |
-| Recorder hoặc audit lỗi | Luồng áp dụng đúng hành vi đã quy định, không bỏ ràng buộc bắt buộc |
-| Mở phiên thất bại sau khi cấp quyền JIT | Quyền một phần được dọn hoặc ghi rõ chưa xác minh để khắc phục |
-| Rotation sau sử dụng | Vault/đích/consumer đồng bộ theo kế hoạch; không coi phiên cũ tự hết chỉ vì password đổi |
+| Valid user opens session via broker | Works within scope; client does not receive target credential |
+| Inspect responses and client configs | No target password, private key, or secret in returned data |
+| User with connection rights calls reveal/export API | Denied if lacking separate permission |
+| Modifying resource/account/broker in request | Grant cannot be used for a different scope |
+| Another person uses captured checkout ID or token | Cannot hijack privileges outside identity/protocol bindings |
+| Re-activating an already used one-time grant | Denied or handled as idempotent repeat per designed semantics; no extra session outside policy |
+| Grant expired or revoked | Cannot open new session; existing session handled per revocation mechanism |
+| Two checkouts contend for one exclusive account | Do not both activate contrary to policy |
+| Imposter or mismatched-identity target | Broker does not use credential with that target |
+| Recorder or audit fails | Flow applies specified behavior, does not drop mandatory constraints |
+| Session open fails after JIT privilege grant | Partial privileges cleaned up or clearly logged unverified for remediation |
+| Post-usage rotation | Vault/target/consumers synchronized per plan; old sessions not assumed closed merely because password changed |
 
-Nếu kiểm tra phát hiện launcher nhận secret trên máy người dùng, cần mô tả đúng mô hình và đánh giá rủi ro endpoint. Không đổi tên tính năng để coi đó là broker phía máy chủ.
+If testing discovers that a launcher receives the secret on the user's machine, describe the model accurately and assess endpoint risk. Do not rename the feature to treat it as a server-side broker.
 
-Nếu phát hiện secret trong log hoặc payload đã phát, sửa luồng và xử lý credential có thể đã lộ theo phạm vi ảnh hưởng. Chỉ thêm dấu che cho log tương lai không vô hiệu các bản sao cũ.
+If a secret is detected in logs or issued payloads, fix the flow and handle the potentially exposed credential according to impact scope. Merely adding masking to future logs does not invalidate old copies.
 
-### Tình huống minh họa
+### Illustrative Scenario
 
-Kỹ sư An cần khởi động lại một dịch vụ thanh toán production. Họ có quyền đề nghị profile `service-restart`, không có quyền đọc credential. Policy yêu cầu MFA, ticket đúng tài nguyên và phê duyệt độc lập; thời hạn trong tình huống là 15 phút.
+Engineer An needs to restart a production payment service. They are authorized to request the `service-restart` profile and have no permission to read credentials. Policy requires MFA, a ticket matching the resource, and independent approval; the duration in this scenario is 15 minutes.
 
-An nhận dữ liệu bắt đầu phiên, kết nối tới broker và được ánh xạ với grant đã duyệt. Broker xác minh đích, chuẩn bị ghi phiên, dùng credential từ vault và mở đúng profile. Một yêu cầu đổi resource ID sang máy chủ khác bị từ chối. Một lời gọi API đọc password bằng danh tính của An cũng bị từ chối.
+An receives session-initiation data, connects to the broker, and is mapped to the approved grant. The broker verifies the target, prepares session recording, uses the credential from the vault, and opens the proper profile. A request changing the resource ID to another server is denied. An API call reading the password under An's identity is also denied.
 
-Khi kết thúc, broker đóng phiên, hệ thống gỡ quyền tạm và đối soát. Rotation được thực hiện nếu policy của tài khoản yêu cầu, sau khi xử lý các consumer hoặc phiên còn liên quan. Hồ sơ ghi người phê duyệt, policy, checkout, phiên và kết quả thu hồi, không ghi password.
+Upon completion, the broker closes the session, and the system removes temporary privileges and reconciles. Rotation executes if account policy requires it, after handling any remaining related consumers or sessions. Records log the approver, policy, checkout, session, and revocation outcome without recording the password.
 
-Nếu profile thực tế vẫn cho An mở shell root và tạo khóa đăng nhập riêng, luồng chưa đạt mục tiêu giới hạn tác vụ dù password không hiển thị. Nhóm cần sửa cơ chế thực thi tại đích và xử lý đường truy cập mới được tạo nếu có.
+If the actual profile still lets An open a root shell and create a personal login key, the flow fails the task-restriction goal even though the password was never displayed. The team must fix target enforcement and handle any newly created access paths.
 
-## 14. Lỗi thường gặp và câu hỏi tự kiểm tra
+## 14. Common Mistakes and Self-Check Questions
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Che ô password nhưng API vẫn trả giá trị | Người dùng hoặc mã độc vẫn lấy được secret | Kiểm tra payload và giữ credential khỏi client theo mô hình đã chọn |
-| Cho quyền kết nối đồng thời với quyền reveal | Secret có thể bị lấy ra dùng ngoài đường giám sát | Tách hành động và kiểm tra mọi API/đường export |
-| Coi launcher cục bộ tương đương broker phía máy chủ | Đánh giá sai rủi ro endpoint | Vẽ luồng dữ liệu và xác định nơi credential được xử lý |
-| Broker tin hostname hoặc account do client tự khai | Có thể sử dụng credential sai đích | Ánh xạ tài nguyên từ danh mục tin cậy, ràng buộc grant và kiểm tra đích |
-| Không bảo vệ token bắt đầu phiên | Quyền mở phiên có thể bị chiếm hoặc phát lại | Giới hạn và bảo vệ token như một khả năng truy cập nhạy cảm |
-| Cấp shell mạnh cho tác vụ hẹp | Người dùng vượt mục đích và tạo đường truy cập tồn dư | Least privilege/JEA được cưỡng chế tại điểm phù hợp |
-| Check-in chỉ đổi trạng thái trên portal | Phiên hoặc quyền vẫn hoạt động | Xác nhận đóng phiên, gỡ quyền và đối soát tại đích |
-| Rotation sau mọi checkout mà không kiểm kê consumer | Gián đoạn dịch vụ hoặc trạng thái credential không nhất quán | Policy theo loại tài khoản, dependency và khả năng cập nhật |
-| Log toàn bộ dữ liệu để tiện điều tra | Secret rò vào bằng chứng hoặc hệ thống chẩn đoán | Thu thập tối thiểu cần thiết, ngăn secret vào log từ nguồn |
+| Mask password field while API returns value | Users or malware can still extract the secret | Inspect payloads and keep credentials off the client per chosen model |
+| Grant connect permission alongside reveal permission | Secret can be extracted and used outside monitored paths | Separate actions and check all APIs/export paths |
+| Treat local launcher as equivalent to server-side broker | Misjudges endpoint risk | Diagram data flow and identify where credentials are processed |
+| Broker trusts client-supplied hostname or account | Credential may be used against wrong target | Resolve resources from trusted catalog, bind grants, and verify targets |
+| Fail to protect session-initiation tokens | Session opening rights can be hijacked or replayed | Restrict and protect tokens as sensitive access capabilities |
+| Grant powerful shell for narrow task | User exceeds intent and creates persistent access paths | Enforce least privilege/JEA at appropriate points |
+| Check-in only updates status on portal | Sessions or privileges remain active | Confirm session closure, privilege removal, and target reconciliation |
+| Rotate after every checkout without inventorying consumers | Service disruption or inconsistent credential state | Tailor policy by account type, dependencies, and update capability |
+| Log all data for easier investigation | Secrets leak into evidence or diagnostic systems | Minimal necessary collection; prevent secrets entering logs at source |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-check your design, answer:
 
-1. Credential đích có đi qua API, endpoint hoặc tiến trình nào do người dùng kiểm soát không?
-2. Quyền dùng credential và quyền xem credential được cưỡng chế khác nhau ở đâu?
-3. Điều gì ngăn một grant bị dùng cho tài nguyên khác, người khác hoặc một lần mở phiên bổ sung?
-4. Broker kiểm chứng danh tính đích và khả năng thực thi ràng buộc trước khi dùng secret như thế nào?
-5. Khi check-in hoặc hết hạn, điểm nào thực sự đóng phiên và gỡ quyền tại đích?
-6. Một tài khoản dịch vụ dùng chung chịu tác động gì khi credential được luân chuyển sau checkout?
-7. Nếu proxy hoặc recorder lỗi, có đường nào tự động tiết lộ credential mà không qua quyền riêng không?
-8. Bằng chứng nào chứng minh client không nhận secret và phiên đã kết thúc đúng phạm vi?
+1. Does the target credential pass through any user-controlled API, endpoint, or process?
+2. Where are credential-usage permissions and credential-viewing permissions enforced differently?
+3. What prevents a grant from being used for another resource, another person, or an additional session?
+4. How does the broker verify target identity and constraint enforceability before using the secret?
+5. Upon check-in or expiration, which point actually closes the session and removes target privileges?
+6. How is a shared service account impacted when credentials are rotated after checkout?
+7. If the proxy or recorder fails, is there any path that automatically discloses the credential without separate authorization?
+8. What evidence proves the client did not receive the secret and the session ended within scope?
 
-Credential checkout không hiển thị plaintext cần được thiết kế như một luồng cấp và thực thi quyền. Việc giữ credential ở thành phần được tin cậy phải đi cùng phạm vi rõ, quyền sử dụng tách biệt, kiểm soát phiên, vòng đời credential và bằng chứng xác nhận kết quả thực tế.
+Credential checkout without plaintext disclosure must be designed as a privilege-granting and enforcement flow. Keeping credentials inside trusted components must go hand in hand with clear scope, separated usage permissions, session control, credential lifecycle management, and evidence confirming actual outcomes.

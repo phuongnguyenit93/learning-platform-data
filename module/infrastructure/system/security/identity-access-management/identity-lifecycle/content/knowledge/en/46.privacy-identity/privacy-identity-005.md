@@ -1,277 +1,277 @@
-# Retention identity: Quản lý thời hạn lưu giữ dữ liệu danh tính trong IAM
+# Retention identity: Managing identity data retention in IAM
 
-> **Chương:** Privacy và identity  
+> **Chapter:** Privacy and identity  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Phạm vi:** Lưu giữ, hạn chế sử dụng, lưu trữ có kiểm soát, xóa và đối soát dữ liệu danh tính trong vòng đời **Joiner–Mover–Leaver (JML)**. Nội dung kết nối HRIS, Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và nguy cơ truy cập tồn dư.
+> **Scope:** Retention, use restriction, controlled archival, deletion, and reconciliation of identity data across the **Joiner–Mover–Leaver (JML)** lifecycle. Content connects HRIS, Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, service accounts, auditing, and residual access risks.
 
-## 1. Retention identity là gì?
+## 1. What is identity data retention?
 
-**Identity data retention** là tập chính sách và quy trình quy định **thông tin danh tính nào được giữ, ở đâu, cho mục đích gì, trong bao lâu, ai được sử dụng và điều gì xảy ra khi thời hạn hoặc mục đích lưu giữ kết thúc**.
+**Identity data retention** is the set of policies and processes defining **which identity information is kept, where, for what purpose, for how long, who may use it, and what happens when the retention period or purpose expires**.
 
-Đối với IAM, dữ liệu danh tính không chỉ là hồ sơ của một người. Nó còn là ánh xạ từ danh tính gốc đến tài khoản ứng dụng, thông tin về nhóm/role/entitlement, phương tiện xác thực, dữ liệu xác minh danh tính, sự kiện Joiner–Mover–Leaver, log đăng nhập, bản ghi phê duyệt và bằng chứng một yêu cầu thu hồi đã được thực hiện.
+For IAM, identity data is not just a person's profile. It also encompasses mappings from core identity to application accounts, group/role/entitlement details, authenticators, identity proofing data, Joiner–Mover–Leaver events, login logs, approval records, and evidence that a revocation request was executed.
 
-Ví dụ, khi nhân viên nghỉ việc, ba hành động sau khác nhau:
+For example, when an employee departs, three actions are distinct:
 
-- **Revoke/deactivate:** chặn đăng nhập, phiên, API token, SSH key, quyền trên ứng dụng.
-- **Restrict/archive:** ngừng sử dụng hồ sơ để vận hành quyền thường ngày; giữ những bản ghi thực sự cần để đối soát hoặc chứng minh nghĩa vụ.
-- **Delete/anonymize:** loại bỏ dữ liệu không còn cần thiết theo chính sách, kể cả bản sao ở hệ thống đích, cache và công cụ quan sát khi áp dụng.
+- **Revoke/deactivate:** block login, sessions, API tokens, SSH keys, and application permissions.
+- **Restrict/archive:** stop using the profile for routine access operations; retain records genuinely needed for reconciliation or proving obligations.
+- **Delete/anonymize:** remove no-longer-needed data per policy, including copies in target systems, caches, and observability tools where applicable.
 
-Không nên suy ra rằng tài khoản bị vô hiệu hóa thì dữ liệu đã được xóa. Cũng không nên suy ra rằng một số bản ghi cần lưu cho kiểm toán thì người dùng cũ vẫn được phép đăng nhập.
+Do not assume a deactivated account means its data was deleted. Likewise, do not assume retaining certain records for audit means the former user can still log in.
 
-### 1.1. Những nguyên tắc cần kết hợp
+### 1.1. Principles to combine
 
-| Nguyên tắc | Câu hỏi cần trả lời trong IAM |
+| Principle | Question to answer in IAM |
 |---|---|
-| **Purpose limitation** | Giữ dữ liệu để thực hiện mục đích cụ thể nào? |
-| **Data minimization** | Trường nào và mức chi tiết nào là đủ cho mục đích đó? |
-| **Storage limitation** | Khi nào mục đích lưu giữ kết thúc? |
-| **Least privilege** | Ai được xem, sửa, xuất hoặc giải mã dữ liệu đã lưu? |
-| **Accuracy/integrity** | Bản ghi có phản ánh đúng sự kiện và trạng thái ở thời điểm liên quan? |
-| **Accountability** | Có bằng chứng về việc cấp, thay đổi, thu hồi và xóa dữ liệu? |
-| **Security lifecycle** | Có chắc credential và quyền truy cập đã hết hiệu lực dù bản ghi còn lưu? |
+| **Purpose limitation** | For which specific purpose is the data retained? |
+| **Data minimization** | Which fields and granularity suffice for that purpose? |
+| **Storage limitation** | When does the retention purpose expire? |
+| **Least privilege** | Who can view, modify, export, or decrypt retained data? |
+| **Accuracy/integrity** | Do records accurately reflect events and state at the relevant point in time? |
+| **Accountability** | Is there evidence of granting, modifying, revoking, and deleting data? |
+| **Security lifecycle** | Is it certain that credentials and access rights have expired even while records remain retained? |
 
-**Điểm mấu chốt:** retention là vòng đời của **dữ liệu**; JML là vòng đời của **quan hệ danh tính và quyền truy cập**. Hai vòng đời liên quan nhưng có trạng thái và thời hạn khác nhau.
+**Key takeaway:** retention is the lifecycle of **data**; JML is the lifecycle of **identity relationships and access rights**. Both lifecycles are related yet carry different states and durations.
 
-## 2. Định nghĩa đúng đối tượng cần lưu giữ
+## 2. Properly defining objects to retain
 
-Hệ thống IAM thường tạo nhiều loại bản ghi với đặc tính retention khác nhau:
+IAM systems typically generate many record types with distinct retention characteristics:
 
-| Nhóm dữ liệu | Ví dụ | Giá trị nghiệp vụ/bảo mật | Câu hỏi retention |
+| Data group | Examples | Business/security value | Retention questions |
 |---|---|---|---|
-| **Core identity** | `personId`, `identityType`, trạng thái vòng đời | Liên kết đúng một chủ thể, tránh cấp nhầm quyền | Giữ khóa bao lâu để đối soát, tái tuyển dụng hoặc phát hiện trùng? |
-| **Thuộc tính tổ chức** | `orgUnitId`, `managerId`, loại quan hệ, ngày hiệu lực | Tính quyền RBAC/ABAC | Cần giá trị hiện tại, lịch sử hay chỉ kết quả quyết định? |
-| **Identity proofing** | Kết quả xác minh, ảnh giấy tờ, bằng chứng liveness | Chứng minh đủ điều kiện cấp danh tính | Có thật sự cần giữ bằng chứng thô sau khi xác minh? |
-| **IdP/SSO** | `issuer`, `subject`, phương thức MFA, session ID | Xác thực, liên kết SSO, thu hồi phiên | Giữ metadata để điều tra nhưng xóa credential như thế nào? |
-| **Account mapping** | `applicationId`, `tenantId`, `scimId` | Tìm đúng account đích khi mover/leaver | Chỉ xóa sau khi xác nhận mọi đích đã xử lý? |
-| **Entitlement** | Nhóm, role, permission, approval, `expiresAt` | Xác định và chứng minh quyền | Giữ lịch sử quyền bao lâu sau khi đã revoke? |
-| **Audit/security events** | Login event, access review, policy decision, outcome | Điều tra, chứng minh tuân thủ và khôi phục | Thời hạn từng loại log có cần khác nhau? |
-| **Service identity** | Workload ID, owner team, secret reference, lịch sử rotation | Quản lý hệ thống phi con người | Khi service nghỉ, cần giữ bản ghi nào mà không giữ secret? |
-| **Dữ liệu xuất/bản sao** | CSV, backup, trace, dead-letter event, cache | Phục hồi, vận hành, phân tích | Có được bao phủ bởi retention policy chính không? |
+| **Core identity** | `personId`, `identityType`, lifecycle state | Accurately link one subject, prevent mistaken grants | How long to keep the key for reconciliation, rehires, or duplicate detection? |
+| **Organizational attributes** | `orgUnitId`, `managerId`, relationship type, effective date | Compute RBAC/ABAC access | Are current values, history, or merely decision results needed? |
+| **Identity proofing** | Verification outcome, document photos, liveness evidence | Prove eligibility to hold an identity | Is retaining raw evidence post-verification truly needed? |
+| **IdP/SSO** | `issuer`, `subject`, MFA method, session ID | Authentication, SSO linking, session revocation | How to keep metadata for investigation while deleting credentials? |
+| **Account mapping** | `applicationId`, `tenantId`, `scimId` | Locate exact target accounts on mover/leaver | Delete only after confirming all targets are processed? |
+| **Entitlements** | Groups, roles, permissions, approvals, `expiresAt` | Determine and prove access rights | How long to retain access history after revocation? |
+| **Audit/security events** | Login events, access reviews, policy decisions, outcomes | Investigation, compliance proof, and recovery | Should retention durations vary across log types? |
+| **Service identities** | Workload ID, owner team, secret reference, rotation history | Manage non-human systems | When a service retires, which records stay without keeping secrets? |
+| **Exports/replicas** | CSVs, backups, traces, dead-letter events, caches | Recovery, operations, analytics | Are they covered by the main retention policy? |
 
-Một bản ghi có thể liên quan nhiều mục đích. Ví dụ `personId` tồn tại trong HRIS, IdP và IAM audit, nhưng **mỗi bản sao có thể có thời hạn và quyền đọc khác nhau**. Không được áp một TTL duy nhất cho tất cả trường chỉ vì chúng đều thuộc “user data”.
+A single record may relate to multiple purposes. For instance, `personId` exists in HRIS, IdP, and IAM audit, yet **each copy can have different retention limits and read permissions**. Never apply a single TTL to every field merely because it falls under "user data."
 
-### 2.1. Dữ liệu gốc, bản sao và tham chiếu
+### 2.1. Source data, copies, and references
 
-Cần phân biệt:
+Distinguish:
 
-1. **Dữ liệu gốc có thẩm quyền:** ví dụ trạng thái việc làm ở HRIS.
-2. **Dữ liệu đồng bộ:** ví dụ `orgUnitId` ở IdP hoặc SCIM target.
-3. **Mã tham chiếu:** ví dụ `proofingReferenceId` thay cho ảnh giấy tờ.
-4. **Dữ liệu suy ra:** ví dụ `accessEligible=true` hoặc nhóm `finance-reader`.
-5. **Bằng chứng lịch sử:** kết quả quyết định policy tại thời điểm sự kiện.
+1. **Authoritative source data:** e.g., employment status in HRIS.
+2. **Synchronized copies:** e.g., `orgUnitId` in the IdP or a SCIM target.
+3. **Reference identifiers:** e.g., `proofingReferenceId` replacing document photos.
+4. **Derived data:** e.g., `accessEligible=true` or the `finance-reader` group.
+5. **Historical evidence:** policy decision outputs at event time.
 
-Việc xóa một bản sao đồng bộ không nhất thiết yêu cầu xóa dữ liệu gốc còn mục đích hợp lệ; tuy nhiên cũng không cho phép bên nhận tiếp tục giữ bản sao không có căn cứ riêng.
+Deleting a synchronized copy does not necessarily require deleting source data that retains a valid purpose; conversely, it does not allow recipients to keep copies lacking an independent basis.
 
-## 3. Xây dựng retention schedule theo mục đích và điểm bắt đầu
+## 3. Building a retention schedule by purpose and trigger
 
-Một **retention schedule** là bảng quy định đối tượng dữ liệu, mục đích, sự kiện kích hoạt, khoảng lưu, điều kiện xóa, người phụ trách và ngoại lệ.
+A **retention schedule** is a table specifying data categories, purposes, trigger events, retention durations, deletion conditions, owners, and exceptions.
 
-Không có mốc cố định như “giữ mọi identity data trong 90 ngày” phù hợp cho tất cả tổ chức. Thời hạn phải được xác định từ nhu cầu nghiệp vụ, nghĩa vụ pháp lý/hợp đồng, rủi ro an ninh và phạm vi khu vực pháp lý.
+No fixed threshold such as "keep all identity data for 90 days" fits every organization. Durations must derive from business needs, legal/contractual obligations, security risk, and jurisdictional scope.
 
-### 3.1. Xác định retention trigger
+### 3.1. Defining retention triggers
 
-| Dữ liệu | Sự kiện bắt đầu tính thời hạn có thể phù hợp |
+| Data | Potentially appropriate trigger event to start the clock |
 |---|---|
-| Đơn đăng ký Joiner bị hủy | Khi quyết định hủy được xác nhận |
-| Bằng chứng xác minh danh tính | Khi hoàn tất xác minh, khi kết thúc quan hệ hoặc mốc khác theo căn cứ áp dụng |
-| Thuộc tính của Mover đã lỗi thời | Khi giá trị mới có hiệu lực và không còn mục đích giữ bản sao cũ |
-| Tài khoản đã deprovision | Khi từng ứng dụng xác nhận deactivate/delete và đối soát xong |
-| Entitlement đã thu hồi | Khi quyền được thu hồi thực tế, hoặc khi kết thúc kỳ kiểm toán liên quan |
-| Login/audit event | Từ thời điểm sự kiện hoặc mốc lưu giữ do chính sách quy định |
-| Sự cố bảo mật | Khi đóng vụ việc hoặc kết thúc nghĩa vụ bảo tồn bằng chứng phù hợp |
-| Service identity đã ngừng hoạt động | Khi hoàn tất thu hồi credential, chuyển owner/tài nguyên và đối soát |
+| Canceled Joiner application | When cancellation decision is confirmed |
+| Identity proofing evidence | Upon verification completion, relationship end, or another milestone per applicable basis |
+| Stale Mover attributes | When the new value takes effect and no purpose remains for the old copy |
+| Deprovisioned accounts | When each application confirms deactivation/deletion and reconciliation finishes |
+| Revoked entitlements | When access is actually revoked, or when the related audit period ends |
+| Login/audit events | From event timestamp or policy-specified retention milestone |
+| Security incidents | Upon case closure or end of appropriate evidence-preservation obligations |
+| Retired service identities | When credential revocation, owner/resource transfer, and reconciliation complete |
 
-Cần ghi rõ trường thời gian đại diện cho **sự kiện nghiệp vụ** hay **thời điểm hệ thống nhìn thấy sự kiện**.
+Specify clearly whether timestamps represent the **business event** or **when the system observed the event**.
 
-Ví dụ:
+Example:
 
 ```text
-employmentEndAt = 2026-11-30T17:00:00+07:00   # thời điểm quan hệ kết thúc
-eventReceivedAt = 2026-11-30T17:01:20+07:00    # thời điểm IAM nhận tin
-deactivatedAt   = 2026-11-30T17:02:00+07:00    # IdP đã khóa
+employmentEndAt = 2026-11-30T17:00:00+07:00   # relationship termination time
+eventReceivedAt = 2026-11-30T17:01:20+07:00    # time IAM received notice
+deactivatedAt   = 2026-11-30T17:02:00+07:00    # IdP locked
 lastTargetConfirmedAt = 2026-12-01T08:00:00+07:00
 ```
 
-Nếu chính sách giữ **bằng chứng hoàn tất deprovision** kể từ khi mọi ứng dụng xác nhận, mốc 17:00 ngày 30/11 chưa phải điểm bắt đầu phù hợp. Nếu chính sách lưu **log truy cập**, retention có thể tính từ thời điểm từng event phát sinh.
+If policy retains **deprovisioning completion evidence** from the time all applications confirm, 17:00 on Nov 30 is not yet the proper starting point. If policy retains **access logs**, retention can be measured from when each event occurred.
 
-### 3.2. Trường tối thiểu của một retention rule
+### 3.2. Minimum fields of a retention rule
 
-Một rule nên có:
+A rule should include:
 
-- **`dataCategory`:** loại dữ liệu.
-- **`purposeId`:** mục đích giữ và sử dụng được phép.
-- **`sourceSystem` / `storageLocation`:** nơi quản lý.
-- **`retentionTrigger`:** mốc kích hoạt.
-- **`retentionPeriod`:** khoảng giữ, kèm căn cứ và phiên bản chính sách.
-- **`classification`:** độ nhạy.
-- **`allowedReaders`:** nhóm người hoặc dịch vụ được truy cập.
-- **`endOfRetentionAction`:** delete, anonymize, archive có điều kiện hoặc chuyển sang trạng thái hạn chế.
-- **`exceptionPolicy`:** legal hold, sự cố hoặc nghĩa vụ lưu bổ sung.
-- **`owner`, `reviewedAt`:** người chịu trách nhiệm và lịch rà soát.
-- **`downstreamHandling`:** cách xử lý bản sao, SaaS, backup và queue.
+- **`dataCategory`:** category of data.
+- **`purposeId`:** permitted retention and usage purpose.
+- **`sourceSystem` / `storageLocation`:** where it is managed.
+- **`retentionTrigger`:** starting milestone.
+- **`retentionPeriod`:** retention duration, with basis and policy version.
+- **`classification`:** sensitivity level.
+- **`allowedReaders`:** personnel or services authorized to access.
+- **`endOfRetentionAction`:** delete, anonymize, conditional archive, or move to restricted state.
+- **`exceptionPolicy`:** legal holds, incidents, or supplemental retention duties.
+- **`owner`, `reviewedAt`:** accountable owner and review schedule.
+- **`downstreamHandling`:** how copies, SaaS, backups, and queues are handled.
 
-Rule cần giải thích **tại sao giữ** và **điều kiện nào chấm dứt việc giữ**. Một thời hạn nhưng thiếu mục đích không đủ để quản trị.
+Rules must explain **why data is kept** and **what conditions terminate retention**. A duration without a purpose is insufficient for governance.
 
-## 4. Bảng mẫu retention theo từng lớp danh tính
+## 4. Sample retention table by identity layer
 
-Bảng sau là **mẫu quyết định chính sách, không phải thời hạn pháp lý mặc định**. Các ô “thời hạn” được mô tả dưới dạng điều kiện thay vì gán một con số tùy tiện.
+The table below is a **policy decision template, not a default legal timeframe**. "Duration" cells are framed as conditions rather than arbitrary numbers.
 
-| Nhóm | Giữ để làm gì | Hạn chế sau khi hết hoạt động | Điều kiện xử lý cuối vòng đời |
+| Group | Why retain | Post-activity restrictions | End-of-lifecycle processing conditions |
 |---|---|---|---|
-| Identity core | Liên kết chủ thể, tránh nhầm khi deprovision/rehire | Khóa quyền tương tác; giảm trường hiện diện | Kết thúc nhu cầu liên kết và mọi nghĩa vụ giữ |
-| Identity proofing result | Chứng minh đã xác minh theo chính sách | Chỉ người/dịch vụ được phép đọc trạng thái | Hết thời hạn chứng minh hoặc nghĩa vụ liên quan |
-| Raw proofing evidence | Xác minh hoặc giải quyết sai lệch theo mục đích | Kho tách biệt, kiểm soát export | Xóa sớm nhất khi không còn lý do giữ |
-| IdP account | Quản lý đăng nhập, phiên và trạng thái | Disable/lock, bỏ khỏi nhóm hoạt động | Hoàn tất thu hồi và retention cần thiết |
-| SCIM account mapping | Tìm/đối soát tài khoản đích | Chỉ lifecycle service/audit được đọc | Các đích đã xác nhận, hết mục đích kiểm soát |
-| Entitlement/approval | Chứng minh quyền nào tồn tại vào thời điểm nào | Không dùng làm quyền hiện tại | Hết thời hạn audit/giải quyết tranh chấp áp dụng |
-| Session/token | Xác thực và quản lý phiên | Thu hồi hoặc hết hiệu lực; bảo vệ credential | Xóa credential và session data theo chính sách |
-| Security event | Phát hiện/điều tra sự cố | Giới hạn phân tích ngoài mục đích | Hết thời gian phát hiện, điều tra và nghĩa vụ giữ |
-| Service identity metadata | Quản lý owner, quyền và workload | Disable, chuyển owner khi cần | Không còn workload/tài nguyên liên quan và nghĩa vụ audit |
-| Service secret | Xác thực workload | Rotate/revoke khi không còn cần | Hủy/tiêu hủy secret theo hệ thống quản lý bí mật |
+| Identity core | Link subject, prevent errors on deprovision/rehire | Disable interactive rights; reduce exposed fields | Linking need and all retention obligations end |
+| Identity proofing result | Prove verification occurred per policy | Only authorized people/services read status | Proofing validity period or related obligations end |
+| Raw proofing evidence | Verify or resolve discrepancies per purpose | Segregated store, export controls | Delete as early as possible when no reason remains |
+| IdP account | Manage login, sessions, and status | Disable/lock, remove from active groups | Revocation and required retention complete |
+| SCIM account mapping | Locate/reconcile target accounts | Readable only by lifecycle service/audit | Targets confirmed, control purpose ends |
+| Entitlements/approvals | Prove which access existed at a given time | Never use as active authorization | Applicable audit/dispute resolution window ends |
+| Sessions/tokens | Authenticate and manage sessions | Revoke or expire; protect credentials | Delete credentials and session data per policy |
+| Security events | Detect/investigate incidents | Restrict out-of-purpose analytics | Detection, investigation, and retention duties end |
+| Service identity metadata | Manage owner, rights, and workloads | Disable, transfer owner when needed | No remaining workloads/resources or audit duties |
+| Service secrets | Authenticate workloads | Rotate/revoke when no longer needed | Destroy/purge secrets via secret management system |
 
-**Ví dụ lựa chọn hợp lý:** ứng dụng quản lý công việc có thể xóa thuộc tính HRIS dư thừa ngay khi ngừng cần, nhưng dịch vụ IAM có thể giữ mapping tối thiểu trong một thời hạn đủ để kiểm chứng việc thu hồi account. Một hệ thống audit có thể giữ sự kiện `entitlement.revoked` mà không cần lưu ảnh giấy tờ hoặc token của chủ thể.
+**Example of a sound choice:** a work-management app can delete redundant HRIS attributes immediately when no longer needed, whereas the IAM service retains minimal mappings long enough to verify account revocation. An audit system can retain `entitlement.revoked` events without storing document scans or subject tokens.
 
-## 5. Retention trong Joiner: tạo account và xử lý onboarding dở dang
+## 5. Retention in Joiner: creating accounts and handling aborted onboarding
 
-### 5.1. Joiner thành công
+### 5.1. Successful Joiner
 
-Quy trình Joiner thường gồm xác minh, tạo identity, đăng ký MFA, cấp nhóm quyền cơ sở và provision tài khoản. Đối với mỗi bước cần phân biệt dữ liệu:
+Joiner workflows typically include verification, identity creation, MFA enrollment, baseline group grants, and account provisioning. Distinguish data at each step:
 
-- **Phải dùng khi triển khai:** `personId`, trạng thái quan hệ, vai trò/đơn vị cần tính quyền, ngày hiệu lực, mã yêu cầu.
-- **Dữ liệu kết quả cần quản lý:** `issuer` + `sub` trong IdP; `id` và `externalId` của SCIM; các account mapping.
-- **Bằng chứng xác minh:** mức bảo đảm hoặc `proofingStatus`, không mặc định gửi ảnh giấy tờ đến mọi đích.
-- **Vật liệu xác thực:** MFA seed, recovery code, private key phải ở hệ thống chuyên trách, không nằm trong hồ sơ đồng bộ.
-- **Bằng chứng cấp quyền:** chính sách, phiên bản, phê duyệt và kết quả từng ứng dụng.
+- **Needed during execution:** `personId`, relationship status, role/unit for access calculation, effective date, request ID.
+- **Outcome data to manage:** `issuer` + `sub` in IdP; SCIM `id` and `externalId`; account mappings.
+- **Verification evidence:** assurance level or `proofingStatus`; do not send document scans to every target by default.
+- **Authentication material:** MFA seeds, recovery codes, private keys belong in dedicated systems, not synced profiles.
+- **Provisioning evidence:** policy, version, approvals, and per-application results.
 
-Không nên giữ hồ sơ proofing thô vô hạn chỉ vì có một account đã được tạo. Đích nhận chỉ nên có những trường thực sự cần và thời hạn theo mục đích của chính đích đó.
+Do not retain raw proofing dossiers indefinitely just because an account was created. Recipients should hold only genuinely needed fields with retention aligned to each recipient's purpose.
 
-### 5.2. Onboarding bị hủy hoặc không hoàn thành
+### 5.2. Canceled or incomplete onboarding
 
-Ví dụ người được tuyển dụng không bắt đầu làm việc. Hệ thống có thể đã tạo IdP identity, mời đăng ký MFA hoặc tạo tài khoản SaaS trước ngày bắt đầu.
+For example, a new hire never starts work. Systems may have already created an IdP identity, sent an MFA invite, or pre-created SaaS accounts ahead of the start date.
 
-Một luồng xử lý cần:
+A workflow must:
 
-1. Đánh dấu onboarding bị hủy bằng sự kiện có nguồn xác thực.
-2. Disable hoặc xóa account tạo trước, hủy lời mời, revoke credential phát sinh.
-3. Kiểm tra ứng dụng đích đã xử lý, kể cả account local không dùng SSO.
-4. Xử lý chứng cứ proofing, ticket và file tạm theo retention schedule riêng.
-5. Giữ bằng chứng hủy ở mức cần để giải thích trạng thái tài khoản, không giữ toàn bộ hồ sơ tải lên mặc định.
+1. Mark onboarding as canceled via an event from an authoritative source.
+2. Disable or delete pre-created accounts, cancel invites, and revoke issued credentials.
+3. Verify target applications have processed it, including local non-SSO accounts.
+4. Process proofing evidence, tickets, and temporary files under their own retention schedules.
+5. Keep cancellation evidence minimally as needed to explain account state, rather than retaining all uploaded records by default.
 
-Tình huống này cho thấy retention **không chỉ bắt đầu từ Leaver**. Dữ liệu có thể cần xử lý ngay khi một quy trình Joiner bị hủy.
+This scenario shows that retention **does not begin only at Leaver**. Data may need processing as soon as a Joiner workflow is canceled.
 
-## 6. Retention trong Mover: lịch sử khác trạng thái dùng để cấp quyền
+## 6. Retention in Mover: history differs from live authorization state
 
-Khi nhân viên chuyển vai trò, `orgUnitId`, `managerId` hoặc nhóm quyền có thể thay đổi. Một số trạng thái trước đây cần được giữ để giải thích quyết định cũ, nhưng không thể được sử dụng để cấp quyền hiện tại.
+When an employee changes roles, `orgUnitId`, `managerId`, or access groups may change. Some past state must be retained to explain past decisions, yet must never be used to grant current access.
 
-Ví dụ:
+Example:
 
-| Thuộc tính/quyền | Trước Mover | Sau Mover | Cách xử lý dữ liệu cũ |
+| Attribute/access | Before Mover | After Mover | How to handle old data |
 |---|---|---|---|
-| `orgUnitId` | `support` | `finance` | Policy dùng `finance`; lịch sử chỉ ở kho có mục đích hợp lệ |
-| `managerId` | `person-12` | `person-85` | Workflow mới dùng người quản lý mới |
-| `support-ticket-reader` | Đang hiệu lực | Không còn cần | Revoke; giữ sự kiện thu hồi thay cho quyền hoạt động |
-| `finance-report-reader` | Không có | Cấp sau phê duyệt | Giữ bằng chứng phê duyệt/hiệu lực |
-| Claim SSO/cache | Có thông tin Support | Phải phản ánh trạng thái mới | Làm mới hoặc vô hiệu hóa theo thiết kế |
+| `orgUnitId` | `support` | `finance` | Policy uses `finance`; history sits only in authorized stores |
+| `managerId` | `person-12` | `person-85` | New workflows use the new manager |
+| `support-ticket-reader` | Active | No longer needed | Revoke; keep revocation event rather than live permission |
+| `finance-report-reader` | Absent | Granted post-approval | Keep approval/effective evidence |
+| SSO claims/cache | Held Support info | Must reflect new state | Refresh or invalidate per design |
 
-Dữ liệu của Mover có ít nhất hai góc nhìn:
+Mover data has at least two perspectives:
 
-- **Current state:** phục vụ authorization tại thời điểm hiện tại.
-- **Historical evidence:** phục vụ điều tra/quyết định đã diễn ra trong quá khứ.
+- **Current state:** serves authorization at the present moment.
+- **Historical evidence:** serves investigations or decisions that occurred in the past.
 
-Phải tách rõ đường sử dụng hai loại. Nếu policy engine vô tình lấy một snapshot cũ để tính quyền, retention đã tạo ra rủi ro **privilege accumulation** (tích lũy quyền).
+Keep usage paths for the two strictly separated. If a policy engine accidentally reads an old snapshot to compute privileges, retention creates **privilege accumulation** risk.
 
-### 6.1. Quyền ngoại lệ khi bàn giao
+### 6.1. Handover exception rights
 
-Một người chuyển bộ phận có thể cần đọc một số tài liệu cũ trong thời gian bàn giao. Ngoại lệ phải có phạm vi, owner, căn cứ, ngày hết hạn và điều kiện thu hồi.
+Someone transferring departments may need to read specific old documents during a handover window. Exceptions must specify scope, owner, justification, expiration date, and revocation conditions.
 
-**Hết thời hạn bàn giao** là sự kiện thu hồi quyền; bằng chứng lịch sử có thể được giữ theo quy tắc khác. Không coi quyền tạm thời là lý do giữ group membership vĩnh viễn.
+**Handover expiration** triggers privilege revocation; historical evidence may be retained under separate rules. Never treat temporary access as a reason to retain group membership permanently.
 
-## 7. Retention trong Leaver: bảo đảm thu hồi trước, xử lý dữ liệu theo chính sách
+## 7. Retention in Leaver: ensure revocation first, then process data per policy
 
-**Leaver** gồm chấm dứt quyền tương tác và làm sạch dữ liệu còn lại. Cần tách các bước vì hệ thống đích có trạng thái thực tế khác nhau.
+**Leaver** involves terminating interactive access and cleaning up residual data. Separate these steps because target systems hold varying actual states.
 
-### 7.1. Trình tự logic
+### 7.1. Logical sequence
 
 ```mermaid
 flowchart TD
-    E["Nguồn HRIS xác nhận Leaver"] --> I["IAM xác định identity + account mapping"]
-    I --> D["Vô hiệu hóa IdP / xác thực mới"]
-    D --> R["Thu hồi session, token, key theo khả năng"]
-    R --> T["SCIM/API/Runbook revoke quyền tại các đích"]
-    T --> C{"Tất cả đích đã xác nhận?"}
-    C -- "Chưa" --> Q["Retry, cảnh báo, xử lý ngoại lệ"]
+    E["Authoritative HRIS confirms Leaver"] --> I["IAM resolves identity + account mappings"]
+    I --> D["Disable IdP / block new auth"]
+    D --> R["Revoke sessions, tokens, keys as supported"]
+    R --> T["SCIM/API/Runbook revokes access across targets"]
+    T --> C{"All targets confirmed?"}
+    C -- "No" --> Q["Retry, alert, handle exceptions"]
     Q --> C
-    C -- "Rồi" --> A["Đóng đối soát và lưu chứng cứ tối thiểu"]
-    A --> H{"Có căn cứ giữ thêm?"}
-    H -- "Có" --> X["Lưu hạn chế theo mục đích / legal hold"]
-    H -- "Không" --> P["Purge/anonymize theo retention schedule"]
-    X --> Z["Rà soát điều kiện kết thúc việc giữ"]
+    C -- "Yes" --> A["Close reconciliation and save minimal evidence"]
+    A --> H{"Basis to retain further?"}
+    H -- "Yes" --> X["Store restricted per purpose / legal hold"]
+    H -- "No" --> P["Purge/anonymize per retention schedule"]
+    X --> Z["Review conditions ending hold"]
     Z --> P
 ```
 
-Sơ đồ phản ánh trình tự logic; ở môi trường thực tế các thao tác có thể chạy song song theo mức khẩn cấp và phụ thuộc. **Không trì hoãn chặn truy cập chỉ vì đang chờ quyết định xóa dữ liệu.**
+The diagram reflects logical order; in real environments steps can run in parallel depending on urgency and dependencies. **Never delay blocking access while waiting for data deletion decisions.**
 
-### 7.2. Deactivation, soft delete và hard delete
+### 7.2. Deactivation, soft delete, and hard delete
 
-| Hành động | Tác động | Giới hạn |
+| Action | Effect | Limitations |
 |---|---|---|
-| **Deactivation** | Ngăn một account hoạt động theo khả năng ứng dụng | Có thể vẫn còn session/key khác |
-| **Soft delete** | Ẩn hoặc đánh dấu deleted nhưng giữ dữ liệu | Thường vẫn có PII, credential hoặc quyền cần thu hồi riêng |
-| **Hard delete** | Loại bản ghi khỏi kho vận hành | Chưa chắc xóa backup, audit, export, SaaS khác |
-| **Anonymization** | Loại khả năng nhận diện bằng kỹ thuật và tổ chức thích hợp | Khó chứng minh nếu còn linkable metadata |
-| **Pseudonymization** | Thay định danh bằng mã có thể liên kết ngược | Vẫn có thể là dữ liệu cá nhân; cần retention và ACL |
-| **Credential revocation** | Vô hiệu hóa secret/token/phiên theo hệ thống | Không phụ thuộc việc bản ghi hồ sơ đã xóa chưa |
+| **Deactivation** | Prevents an account from operating per app capabilities | Other sessions/keys may persist |
+| **Soft delete** | Hides or flags as deleted while keeping data | Often still retains PII, credentials, or access needing separate revocation |
+| **Hard delete** | Removes record from operational store | Not guaranteed to clear backups, audits, exports, other SaaS |
+| **Anonymization** | Removes identifiability via appropriate technical and organizational means | Hard to prove if linkable metadata remains |
+| **Pseudonymization** | Replaces identifiers with reverse-linkable codes | May still constitute personal data; needs retention and ACLs |
+| **Credential revocation** | Invalidates secrets/tokens/sessions per system | Independent of whether the profile record was deleted |
 
-**Cấm “khôi phục” quyền bằng cách restore hồ sơ:** nếu backup lưu trạng thái `active=true` từ trước Leaver, quy trình khôi phục phải đối soát lại trạng thái lifecycle mới nhất trước khi hệ thống phục vụ truy cập.
+**Forbid "restoring" access by restoring profiles:** if a backup stores `active=true` from before Leaver, recovery procedures must reconcile the latest lifecycle state before allowing the system to serve access.
 
-### 7.3. Tại sao cần giữ account mapping sau khi disable?
+### 7.3. Why retain account mappings after disabling?
 
-Khi IdP đã khóa tài khoản, IAM vẫn có thể phải tìm các account ở:
+Once the IdP locks an account, IAM may still need to locate accounts in:
 
-- Ứng dụng SCIM.
-- Công cụ dùng local account.
-- Kho mã nguồn hoặc môi trường cloud có tài khoản quản trị.
-- VPN, SSH, secrets và hệ thống kiểm soát thiết bị.
-- Các tenant SaaS hoặc tổ chức đối tác được liên kết.
+- SCIM applications.
+- Tools using local accounts.
+- Source repositories or cloud environments with admin accounts.
+- VPN, SSH, secrets, and device management systems.
+- Linked SaaS tenants or partner organizations.
 
-Nếu xóa `personId → applicationAccountId` quá sớm, không thể xác định đường truy cập nào còn tồn dư. Giữ **mapping tối thiểu và có thời hạn** có thể là yêu cầu bảo mật; giữ chi tiết hồ sơ nhân sự đầy đủ không phải hệ quả tất yếu.
+Deleting `personId → applicationAccountId` too early makes it impossible to find remaining access paths. Keeping **minimal, time-bound mappings** can be a security requirement; keeping complete HR profiles is not an inevitable consequence.
 
-### 7.4. Rehire: dữ liệu lịch sử không phải quyền hiện tại
+### 7.4. Rehire: historical data is not current privilege
 
-Người quay lại có thể có mã nhân sự mới hoặc email đã đổi. Rehire cần xác minh danh tính theo quy trình, ghép/không ghép identity theo chính sách và **tính quyền từ quan hệ mới**. Không khôi phục mọi quyền cũ chỉ vì account mapping hoặc lịch sử entitlements vẫn còn.
+A returning individual may receive a new employee ID or changed email. Rehire requires identity verification per workflow, linking or separating identities per policy, and **computing privileges from the new relationship**. Never restore all old rights merely because account mappings or historical entitlements still exist.
 
-## 8. Phân biệt nơi giữ dữ liệu trong IdP, SSO và provisioning
+## 8. Distinguishing where data resides across IdP, SSO, and provisioning
 
-### 8.1. IdP và authenticator
+### 8.1. IdP and authenticators
 
-IdP quản lý account, `issuer` + `subject`, thông tin xác thực, MFA và phiên. Retention của từng thành phần khác nhau:
+The IdP manages accounts, `issuer` + `subject`, authentication info, MFA, and sessions. Retention varies by component:
 
-- Identity subject có thể cần giữ để tránh nhầm chủ thể và phục vụ audit.
-- Metadata phương thức MFA có thể giữ có giới hạn để điều tra hoặc quản lý thiết bị.
-- Refresh token, recovery code hoặc secret phải bị thu hồi/hủy theo vòng đời credential.
-- Login history có retention riêng cho `security-monitoring`.
-- ID token đã phát hành có `exp`, nhưng **việc tài khoản bị disable không bảo đảm token đã phát hành vô hiệu tức thời**.
+- Identity subjects may need retention to prevent subject confusion and support audits.
+- MFA method metadata may be retained within limits for investigation or device management.
+- Refresh tokens, recovery codes, or secrets must be revoked/destroyed per credential lifecycles.
+- Login history carries its own retention for `security-monitoring`.
+- Issued ID tokens carry `exp`, yet **account deactivation does not guarantee already-issued tokens become invalid instantaneously**.
 
-SSO giải quyết xác thực liên kết, **không** tự xử lý đầy đủ retention của ứng dụng đích.
+SSO handles federated authentication; it does **not** automatically manage target application retention comprehensively.
 
-### 8.2. OIDC/SAML: hạn chế claim và bản sao
+### 8.2. OIDC/SAML: limiting claims and copies
 
-Các ứng dụng có thể nhận claims như `sub`, `email`, `name` hoặc role. Thời gian tồn tại của **token** khác thời gian ứng dụng lưu **hồ sơ cục bộ** được tạo từ token.
+Applications may receive claims such as `sub`, `email`, `name`, or roles. **Token** lifetime differs from how long an application retains a **local profile** built from tokens.
 
-Trong OIDC, dùng cặp `iss` + `sub` để nhận diện trong phạm vi issuer; email có thể đổi hoặc bị tái sử dụng. Khi IdP dùng pairwise subject identifier, mỗi sector có thể nhận subject khác nhau nhằm giảm liên kết chéo không cần thiết.
+In OIDC, use `iss` + `sub` to identify within the issuer's scope; emails can change or be recycled. When the IdP uses pairwise subject identifiers, each sector can receive distinct subjects to reduce unnecessary cross-linking.
 
-Đối với một claim nhạy cảm, cần trả lời:
+For any sensitive claim, answer:
 
-1. Bên nhận có thật sự cần claim này?
-2. Bên nhận lưu claim hay chỉ sử dụng khi quyết định?
-3. Token, log, cache và database đích có thời hạn ra sao?
-4. Nếu claim đổi hoặc người dùng rời tổ chức, làm sao làm mới hoặc xóa bản sao?
+1. Does the recipient genuinely need this claim?
+2. Does the recipient store the claim or only evaluate it at decision time?
+3. What are the retention periods in target tokens, logs, caches, and databases?
+4. If the claim changes or the user departs, how are copies refreshed or deleted?
 
-JWT được ký để xác minh tính toàn vẹn, **không tự che nội dung payload**. Không đưa giấy tờ định danh, recovery secret hoặc thông tin đời tư vào token chỉ vì lưu trữ token có TTL ngắn.
+JWTs are signed to verify integrity, **not to conceal payload contents**. Never put identity documents, recovery secrets, or private-life details in tokens simply because tokens have short TTLs.
 
-### 8.3. SCIM và account ở SaaS
+### 8.3. SCIM and SaaS accounts
 
-Ví dụ vô hiệu hóa User bằng SCIM 2.0:
+Example deactivating a User with SCIM 2.0:
 
 ```http
 PATCH /scim/v2/Users/app-user-172 HTTP/1.1
@@ -286,73 +286,73 @@ Authorization: Bearer <redacted>
 }
 ```
 
-`active=false` thường dùng để deactivate theo ngữ nghĩa SCIM, nhưng từng provider có thể có hành vi, khả năng hỗ trợ và cơ chế quản lý session khác nhau. Sau khi nhận thành công cần kiểm tra trạng thái thực tế, group/role trực tiếp, API token và chính sách giữ dữ liệu của ứng dụng.
+`active=false` typically deactivates per SCIM semantics, though individual providers vary in behavior, capabilities, and session handling. After receiving success, verify actual state, direct groups/roles, API tokens, and the application's data retention policy.
 
-Trong SCIM, `id` là mã do service provider cấp; `externalId` có thể do provisioning client cung cấp. IAM phải giữ ánh xạ có scope theo `applicationId`/`tenantId` để revoke đúng. Việc xóa bản ghi tại SaaS phải xem xét hành vi API, thỏa thuận xử lý dữ liệu và nghĩa vụ của vendor; **deactivate User không đồng nghĩa SaaS đã xóa hồ sơ và backup**.
+In SCIM, `id` is assigned by the service provider; `externalId` may be supplied by the provisioning client. IAM must retain mappings scoped by `applicationId`/`tenantId` to revoke accurately. Deleting records in SaaS must account for API behavior, data processing agreements, and vendor obligations; **deactivating a User does not mean the SaaS deleted profiles and backups**.
 
-## 9. RBAC/ABAC: retention của entitlement và dữ liệu ra quyết định
+## 9. RBAC/ABAC: retention of entitlements and decision data
 
-**RBAC** dùng role và nhóm; **ABAC** dùng thuộc tính chủ thể, tài nguyên, hành động và môi trường. Nếu quyền phụ thuộc `orgUnitId`, `lifecycleState`, `deviceCompliant` hoặc `approvalTier`, dữ liệu đó phải có độ mới phù hợp.
+**RBAC** uses roles and groups; **ABAC** uses subject, resource, action, and environmental attributes. If permissions rely on `orgUnitId`, `lifecycleState`, `deviceCompliant`, or `approvalTier`, those data points must have adequate freshness.
 
-Một access decision đơn giản:
+A simple access decision:
 
 ```text
-permit nếu:
+permit when:
     subject.lifecycleState == "active"
     AND subject.orgUnitId == resource.ownerOrgUnitId
     AND action == "read"
     AND environment.deviceCompliant == true
 ```
 
-Khi Leaver, giá trị `active` phải chuyển về false hoặc policy phải chặn tương đương, dù audit vẫn giữ sự kiện người đó **từng** thuộc đơn vị X.
+On Leaver, `active` must switch to false or policy must equivalently block, even while audit keeps the event that the person **previously** belonged to unit X.
 
-### 9.1. Quyền hiện tại và bằng chứng lịch sử
+### 9.1. Current rights versus historical evidence
 
-| Dữ liệu | Dùng để ra quyết định hiện tại? | Có thể dùng cho kiểm toán? |
+| Data | Used for current decisions? | Usable for audit? |
 |---|---|---|
-| Role/group đang hoạt động | Có | Có, với snapshot hoặc event khi cần |
-| Role đã thu hồi | Không | Có, chứng minh giai đoạn đã được cấp |
-| Thuộc tính HRIS phiên bản cũ | Không | Có, giải thích quyết định quá khứ |
-| Entitlement exception đã hết hạn | Không | Có, chứng minh quá trình phê duyệt và thu hồi |
-| Policy version đã thay thế | Không để ra quyết định mới | Có, tái dựng chính sách tại thời điểm cũ |
+| Active roles/groups | Yes | Yes, via snapshots or events when needed |
+| Revoked roles | No | Yes, proves the period during which it was granted |
+| Old HRIS attribute versions | No | Yes, explains past decisions |
+| Expired entitlement exceptions | No | Yes, proves approval and revocation steps |
+| Superseded policy versions | No, not for new decisions | Yes, reconstructs policy at an earlier timestamp |
 
-Không được để **retention vì audit** trở thành **nguồn quyền sống**. Kiến trúc nên tách kho current entitlement với lịch sử event, giới hạn consumer và khả năng đọc.
+Never let **retention for auditing** become a **live privilege source**. Architecture should separate the current-entitlement store from event history, restricting consumers and read access.
 
-### 9.2. Thời hạn của quyền khác thời hạn của dữ liệu
+### 9.2. Privilege duration differs from data duration
 
-Quyền `prod-admin` có thể hết hạn ở `expiresAt`, nhưng bản ghi phê duyệt cấp quyền có thể cần lưu thêm. Khi đến hạn, hệ thống phải thu hồi quyền trước; chỉ sau đó xử lý retention của bản ghi.
+A `prod-admin` entitlement may expire at `expiresAt`, while its grant approval record may need longer retention. Upon expiration, the system must revoke the privilege first; only afterward does record retention take over.
 
-Nếu giữ quyền mà không có expiry hoặc owner, có thể tạo **residual access**. Nếu xóa bản ghi cấp quyền quá sớm, có thể mất khả năng điều tra ai đã phê duyệt. Thiết kế phải giải quyết cả hai.
+Keeping privileges without expirations or owners risks **residual access**. Deleting grant records too early loses the ability to investigate who approved them. Design must solve both.
 
-## 10. Dữ liệu xác minh nhạy cảm và credentials
+## 10. Sensitive verification data and credentials
 
 ### 10.1. Raw proofing evidence
 
-Ảnh giấy tờ, dữ liệu liveness, biometric sample/template có thể nhạy cảm và khó thay đổi khi lộ. Nên cân nhắc tách:
+Document scans, liveness data, and biometric samples/templates can be sensitive and hard to change if exposed. Consider separating:
 
-- **Kho proofing:** chỉ nhận dữ liệu cần theo mức bảo đảm và giữ có kiểm soát.
-- **IAM lifecycle:** nhận `proofingStatus`, `verifiedAt`, mã tham chiếu và mức bảo đảm đủ dùng.
-- **Ứng dụng đích:** thường chỉ biết account đã đủ điều kiện, không nhận bằng chứng thô.
+- **Proofing store:** receives only data needed for the assurance level and stores it under control.
+- **IAM lifecycle:** receives `proofingStatus`, `verifiedAt`, a reference ID, and sufficient assurance level.
+- **Target apps:** typically learn only that the account is eligible, receiving no raw evidence.
 
-Khi purpose xác minh đã hoàn tất, cần kiểm tra còn nghĩa vụ hay mục đích hợp lệ nào để giữ bản gốc không. Nếu không có, lên lịch xóa và xử lý bản sao theo chính sách. Giữ `proofingStatus` trong IAM không có nghĩa tiếp tục giữ ảnh giấy tờ ở mọi nơi.
+Once the proofing purpose completes, check if any obligation or valid purpose remains to retain originals. If none, schedule deletion and handle copies per policy. Keeping `proofingStatus` in IAM does not mean keeping document photos everywhere.
 
-### 10.2. Authentication secrets không phải “hồ sơ lưu trữ”
+### 10.2. Authentication secrets are not "archival records"
 
-Mật khẩu, passkey private key, TOTP seed, API token, refresh token, recovery code và service secret phải có vòng đời credential riêng.
+Passwords, passkey private keys, TOTP seeds, API tokens, refresh tokens, recovery codes, and service secrets must follow separate credential lifecycles.
 
-- Mật khẩu người dùng nên được lưu dưới dạng verifier bằng cơ chế password hashing phù hợp, không lưu giá trị rõ.
-- Private key của passkey thường ở authenticator của người dùng; dịch vụ giữ public-key credential và metadata cần thiết.
-- Recovery codes hoặc TOTP seed không được xuất sang hồ sơ IAM/SCIM hay log.
-- Khi account kết thúc, revoke/hủy phương tiện xác thực theo khả năng hệ thống; không giữ token còn khả năng sử dụng chỉ vì cần log.
-- Khi có nghĩa vụ điều tra, lưu **mã sự kiện, hash/identifier an toàn hoặc metadata cần thiết**, không giữ plaintext secret.
+- User passwords should be stored as verifiers via appropriate password hashing, never in plaintext.
+- Passkey private keys normally remain on the user's authenticator; the service stores public-key credentials and required metadata.
+- Recovery codes or TOTP seeds must never be exported into IAM/SCIM profiles or logs.
+- When an account terminates, revoke/destroy authenticators per system capabilities; do not retain usable tokens merely for logging needs.
+- When investigative obligations exist, store **event IDs, secure hashes/identifiers, or needed metadata**, never plaintext secrets.
 
-Một policy có thể giữ bản ghi “credential X bị thu hồi lúc T” sau khi vật liệu credential đã bị xóa. Hai mục đích không nên bị gộp.
+A policy can keep a record stating "credential X was revoked at time T" after credential material has been erased. Do not conflate those two purposes.
 
-## 11. Retention của tài khoản dịch vụ và danh tính phi con người
+## 11. Retention of service accounts and non-human identities
 
-Service account, workload identity, bot và pipeline không có vòng đời nhân sự trực tiếp, nhưng vẫn cần quản lý **mục đích**, **owner**, **ngày đánh giá**, **quyền** và **credential**.
+Service accounts, workload identities, bots, and pipelines lack direct HR lifecycles, yet still require governing **purpose**, **owner**, **review date**, **permissions**, and **credentials**.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -366,64 +366,64 @@ Ví dụ:
 }
 ```
 
-Khi một service ngừng hoạt động:
+When a service retires:
 
-1. Kiểm tra phụ thuộc giữa workload, job, API, secret và tài nguyên.
-2. Ngừng phát hành credential mới; revoke key, token/certificate phù hợp.
-3. Thu hồi IAM role, policy, SaaS access và quyền kho dữ liệu.
-4. Đối soát các thành phần sản xuất để không gây hỏng dịch vụ liên quan.
-5. Giữ bằng chứng về chủ sở hữu, quyền và quyết định thu hồi trong thời hạn có căn cứ.
-6. Xóa registry entry, secret references và bản sao không còn mục đích.
+1. Check dependencies across workloads, jobs, APIs, secrets, and resources.
+2. Stop issuing new credentials; revoke keys, tokens, and certificates appropriately.
+3. Revoke IAM roles, policies, SaaS access, and data-store rights.
+4. Reconcile production components so related services do not break.
+5. Retain evidence of ownership, privileges, and revocation decisions for a justified period.
+6. Delete registry entries, secret references, and copies with no remaining purpose.
 
-Khi owner là nhân viên rời công ty, cần **chuyển trách nhiệm và rà soát quyền**, không tự xóa một service production đang được dùng. Ngược lại, không được giữ một API key cá nhân của người đã nghỉ làm credential lâu dài cho workload.
+When an individual owner leaves the company, **transfer ownership and review permissions**, rather than automatically deleting a production service in active use. Conversely, never keep a departed individual's personal API key as a long-lived workload credential.
 
-## 12. Thiết kế trạng thái dữ liệu và retention hold
+## 12. Designing data states and retention holds
 
-Một bản ghi danh tính có thể có trạng thái vòng đời như `pending`, `active`, `suspended`, `deactivated`; trong khi retention có trạng thái `operational`, `restricted`, `eligible-for-purge` hoặc `purged`.
+An identity record may have lifecycle states such as `pending`, `active`, `suspended`, `deactivated`, whereas retention has states such as `operational`, `restricted`, `eligible-for-purge`, or `purged`.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Operational: Identity được tạo
-    Operational --> Restricted: Không còn mục đích vận hành
-    Restricted --> Eligible: Hết các retention rule
-    Restricted --> Hold: Có căn cứ giữ / legal hold
-    Hold --> Restricted: Hold được dỡ
-    Eligible --> Purged: Xóa hoặc anonymize + xác minh
+    [*] --> Operational: Identity created
+    Operational --> Restricted: Operational purpose ends
+    Restricted --> Eligible: Retention rules expire
+    Restricted --> Hold: Retention basis / legal hold exists
+    Hold --> Restricted: Hold lifted
+    Eligible --> Purged: Delete or anonymize + verify
     Purged --> [*]
     note right of Operational
-        Account có thể active hoặc disabled;
-        retention state là trục độc lập
+        Account can be active or disabled;
+        retention state is an independent axis
     end note
 ```
 
-Ví dụ account có thể đã `deactivated` nhưng record retention còn `restricted` để xử lý deprovision. Không nên đưa mọi trường vào cùng một enum với ý nghĩa mơ hồ như `deleted=false`.
+For example, an account can already be `deactivated` while retention state remains `restricted` to finish deprovisioning. Never cram everything into one ambiguous flag like `deleted=false`.
 
-### 12.1. Legal hold và retention exception
+### 12.1. Legal holds and retention exceptions
 
-**Legal hold** hoặc các ngoại lệ lưu có căn cứ là lý do tạm ngưng xóa đối với **phạm vi dữ liệu cụ thể**. Cần ghi:
+A **legal hold** or justified retention exception temporarily suspends deletion for a **specific data scope**. Record:
 
-- Ai yêu cầu và ai phê duyệt.
-- Mục đích/căn cứ và loại bản ghi thuộc phạm vi giữ.
-- Thời điểm bắt đầu, điều kiện rà soát và cách dỡ hold.
-- Nhóm người được xem và hạn chế việc sử dụng.
-- Bằng chứng cập nhật/lift hold và tác động đến lịch purge.
+- Who requested and who approved.
+- Purpose/basis and record categories within hold scope.
+- Start timestamp, review criteria, and how the hold lifts.
+- Authorized readers and usage restrictions.
+- Evidence of hold updates/lifts and impact on purge schedules.
 
-Không sử dụng “legal hold” như nhãn mặc định không thời hạn cho toàn bộ kho danh tính. **Hold giữ dữ liệu, không giữ quyền đăng nhập**; credential bị thu hồi vẫn phải vô hiệu.
+Never apply "legal hold" as an indefinite default label across the entire identity repository. **Holds retain data, not login rights**; revoked credentials must remain disabled.
 
-### 12.2. Xử lý nhiều quy tắc cùng áp dụng
+### 12.2. Handling multiple overlapping rules
 
-Một bản ghi có thể chịu nhiều retention obligation. Ví dụ một audit event phục vụ cả điều tra sự cố và kiểm toán định kỳ. Khi xác định eligibility:
+A single record may fall under multiple retention obligations. For instance, an audit event may serve both incident investigation and periodic compliance audits. When evaluating eligibility:
 
-- Không xóa khi một nghĩa vụ giữ hợp lệ vẫn đang có hiệu lực.
-- Không cho một purpose đã kết thúc tiếp tục truy cập bản ghi chỉ vì purpose khác còn cần giữ.
-- Giới hạn quyền theo **mục đích còn hiệu lực**.
-- Khi mọi căn cứ giữ kết thúc, thực hiện xử lý cuối vòng đời theo policy.
+- Do not delete while a valid retention obligation remains active.
+- Do not let an expired purpose keep accessing the record simply because another purpose still requires retention.
+- Restrict permissions to **currently valid purposes**.
+- When all retention bases end, execute end-of-lifecycle processing per policy.
 
-Cần có cách đánh giá xung đột giữa chính sách xóa và nghĩa vụ giữ qua owner/privacy/legal thay vì tự chọn mốc ngắn nhất hoặc dài nhất một cách máy móc.
+Resolve conflicts between deletion policies and retention obligations through owners/privacy/legal rather than mechanically picking the shortest or longest date.
 
-## 13. Retention policy as code: minh họa dữ liệu cấu hình
+## 13. Retention policy as code: illustrative configuration data
 
-Một thiết kế có thể quản lý retention rules bằng cấu hình được review, version và triển khai qua pipeline kiểm soát.
+A design can manage retention rules via configuration that is reviewed, versioned, and deployed through controlled pipelines.
 
 ```yaml
 policyId: iam-identity-retention
@@ -467,9 +467,9 @@ records:
     holdPolicy: scoped-hold-check
 ```
 
-Đây là **YAML minh họa** cho tài liệu thiết kế nội bộ, không phải schema chuẩn và không ấn định thời hạn pháp lý cụ thể. Trong thực tế phải gắn `retentionPeriodRef` với các quy tắc đã được phê duyệt, định nghĩa cách tính thời gian và phạm vi điều chỉnh theo khu vực pháp lý.
+This is **illustrative YAML** for internal design documentation, not a standard schema and does not prescribe specific statutory periods. In production, bind `retentionPeriodRef` to approved rules, defining time-calculation logic and jurisdictional scope.
 
-### 13.1. Đầu vào tối thiểu cho bộ máy đánh giá retention
+### 13.1. Minimum inputs for the retention evaluation engine
 
 ```json
 {
@@ -486,11 +486,11 @@ records:
 }
 ```
 
-`targetConfirmationId` quan trọng vì nó thể hiện thời điểm đích đã xác nhận deprovision, không chỉ thời điểm đã gửi yêu cầu. Nếu thiếu xác nhận, bản ghi cần nằm trong **hàng đợi xử lý sai lệch**, không được âm thầm xóa rồi đóng ticket.
+`targetConfirmationId` matters because it marks when the target confirmed deprovisioning, not merely when the request was sent. If confirmation is missing, the record must stay in a **discrepancy resolution queue**, rather than being silently purged and closing the ticket.
 
-## 14. Ví dụ logic xử lý retention an toàn
+## 14. Safe retention processing logic example
 
-Pseudo-Java minh họa cách kiểm tra điều kiện trước khi một record đủ điều kiện purge:
+Pseudo-Java illustrating condition checks before a record qualifies for purge:
 
 ```java
 enum RetentionDecision {
@@ -525,43 +525,43 @@ RetentionDecision evaluate(
 }
 ```
 
-Đây là **pseudocode để diễn giải điều kiện**, không phải Java chạy độc lập hoặc thuật toán bảo đảm đúng luật. Một hệ thống thực tế cần:
+This is **pseudocode to illustrate conditions**, not standalone runnable Java or a legally guaranteed algorithm. A real system needs to:
 
-- Xác thực nguồn sự kiện, policy version và phạm vi tenant.
-- Áp kiểm tra policy tại **thời điểm thực thi purge**, không chỉ lúc đưa job vào queue.
-- Xử lý giao dịch đồng thời khi có hold mới hoặc event muộn.
-- Phân biệt bản ghi account mapping đang vướng sự cố với bằng chứng audit đã có đầy đủ.
-- Thực thi delete/anonymization ở tất cả storage và ghi nhận kết quả.
-- Hỗ trợ retry/idempotency, thất bại từng phần, reconciliation và giám sát.
+- Authenticate event sources, policy versions, and tenant scope.
+- Re-check policy at **purge execution time**, not just when enqueuing the job.
+- Handle concurrent transactions when new holds or late events arrive.
+- Distinguish account mapping records stuck in incidents from complete audit evidence.
+- Execute deletion/anonymization across all stores and record outcomes.
+- Support retries/idempotency, partial failures, reconciliation, and monitoring.
 
-Không nên dùng job “DELETE WHERE createdAt < now - N days” trực tiếp trên toàn bộ IAM database vì `createdAt` chưa chắc là mốc phù hợp, và job có thể xóa mapping cần cho sự cố leaver chưa giải quyết.
+Do not run a raw job like "DELETE WHERE createdAt < now - N days" across the entire IAM database, because `createdAt` is not necessarily the right trigger and the job could wipe mappings needed for an unresolved leaver incident.
 
-### 14.1. Tách eligibility và thực thi purge
+### 14.1. Separating eligibility from purge execution
 
-Có thể dùng hai pha:
+A two-phase approach works well:
 
-1. **Evaluate:** xác định record nào đủ điều kiện, ghi policy version, căn cứ, deadline, hold và trạng thái các đích.
-2. **Execute:** kiểm tra lại điều kiện, xóa/ẩn danh theo kế hoạch từng hệ thống, đối soát và ghi kết quả.
+1. **Evaluate:** identify eligible records, recording policy version, basis, deadline, holds, and target states.
+2. **Execute:** re-verify conditions, delete/anonymize per system plan, reconcile, and record outcomes.
 
-Tách hai pha giúp kiểm soát thay đổi policy, tránh race condition và hỗ trợ review đối với dữ liệu rủi ro cao. Nếu purge thất bại ở một hệ thống, không đánh dấu toàn bộ hoạt động là hoàn tất.
+Separating the two phases controls policy changes, prevents race conditions, and supports reviews for high-risk data. If a purge fails in one system, never mark the overall operation as complete.
 
-## 15. Deletion, pseudonymization và anonymization
+## 15. Deletion, pseudonymization, and anonymization
 
-### 15.1. Delete không phải lúc nào cũng xóa ngay mọi bản sao
+### 15.1. Delete does not always remove all copies immediately
 
-Có thể có dữ liệu tại:
+Data may reside in:
 
-- Database vận hành.
-- IdP directory và SaaS target.
-- Data warehouse và bản xuất CSV.
-- Cache, search index, event stream và dead-letter queue.
-- Log, trace, monitoring.
-- Backup, snapshot hoặc archive.
-- Hệ thống của nhà cung cấp proofing và các bên xử lý khác.
+- Operational databases.
+- IdP directories and SaaS targets.
+- Data warehouses and CSV exports.
+- Caches, search indexes, event streams, and dead-letter queues.
+- Logs, traces, monitoring.
+- Backups, snapshots, or archives.
+- Proofing provider systems and other processors.
 
-Chính sách phải xác định khả năng xóa hoặc ngừng sử dụng ở từng nơi. Với backup không thể chỉnh từng bản ghi ngay, cần quy trình **retention/expiry, kiểm soát restore và áp lại trạng thái xóa** phù hợp.
+Policies must specify deletion or discontinuation capabilities at each location. For backups that cannot edit single records immediately, apply appropriate **retention/expiry, restore controls, and re-application of deletion state**.
 
-### 15.2. Pseudonymization chưa phải anonymization
+### 15.2. Pseudonymization is not yet anonymization
 
 ```text
 personId = person-42
@@ -569,35 +569,35 @@ pseudonym = ref-9c81
 lookup: ref-9c81 -> person-42
 ```
 
-Nếu còn bảng tra ngược hoặc có thể nhận diện qua kết hợp dữ liệu khác, bản ghi vẫn có khả năng liên kết về cá nhân. Pseudonymization giảm rủi ro nhưng không phải chứng cứ dữ liệu đã vô danh.
+If a reverse lookup table remains or identification is possible by combining other data, the record remains linkable to an individual. Pseudonymization reduces risk yet is not proof of anonymous data.
 
-Không nên gọi dữ liệu là **anonymous** chỉ vì đã xóa họ tên hoặc băm email. Khi thiết kế anonymization cần đánh giá khả năng tái nhận diện, tập dữ liệu còn lại, dữ liệu liên kết khác và mục đích sử dụng.
+Do not call data **anonymous** simply because names were removed or emails were hashed. When designing anonymization, evaluate re-identification risk, remaining fields, joinable datasets, and usage purpose.
 
-### 15.3. Tombstone và ngăn tái tạo nhầm identity
+### 15.3. Tombstones and preventing accidental identity recreation
 
-Đôi khi tổ chức cần một record tối thiểu ghi rằng subject/account đã bị xóa hoặc vô hiệu, để tránh:
+Occasionally an organization needs a minimal record noting that a subject/account was deleted or disabled, to prevent:
 
-- Event provisioning cũ tạo lại account.
-- Tái sử dụng ID đã bị thu hồi.
-- Backup restore làm sống lại quyền.
-- Reconciliation xem dữ liệu cũ là trạng thái mong muốn.
+- Stale provisioning events from recreating the account.
+- Reusing a revoked ID.
+- Backup restores from reviving access.
+- Reconciliation from treating stale data as desired state.
 
-Một **tombstone** có thể chứa opaque key, mốc hiệu lực, số phiên bản và mã quyết định phù hợp, nhưng vẫn phải có purpose, giới hạn truy cập và retention. Không tự giữ tombstone vĩnh viễn nếu không có căn cứ.
+A **tombstone** can hold an opaque key, effective timestamp, version number, and relevant decision ID, yet must still have a purpose, access restrictions, and retention. Do not retain tombstones forever without basis.
 
 ### 15.4. Cryptographic erasure
 
-Một số kiến trúc mã hóa phân vùng dữ liệu với khóa riêng, có thể dùng hủy khóa để làm dữ liệu khó thể khôi phục. Khả năng này phụ thuộc thiết kế key management, bản sao khóa, backup, cách mã hóa và threat model. **Không coi xóa một key là bằng chứng đủ về việc xóa mọi bản sao dữ liệu** khi vẫn còn plaintext export, token, log hoặc khóa dự phòng.
+Some encryption architectures partition data with dedicated keys, enabling key destruction to render data difficult to recover. Effectiveness depends on key management design, key copies, backups, encryption scheme, and threat model. **Never treat deleting one key as sufficient proof of erasing every data copy** when plaintext exports, tokens, logs, or backup keys still exist.
 
-## 16. Backup, restore và chống “hồi sinh” quyền
+## 16. Backup, restore, and preventing privilege "resurrection"
 
-Khôi phục hệ thống từ snapshot cũ đặc biệt nguy hiểm trong IAM:
+Restoring a system from an old snapshot is particularly hazardous in IAM:
 
-- HRIS đã đánh dấu nhân viên nghỉ nhưng bản sao IAM cũ còn `active=true`.
-- SCIM mapping cũ chứa account từng được tạo.
-- Token/secret đã bị revoke nhưng backup chứa vật liệu hoặc trạng thái cũ.
-- Nhóm quyền trước Mover được khôi phục.
+- HRIS already marked an employee as departed, yet the old IAM snapshot still shows `active=true`.
+- Old SCIM mappings list accounts that had been created.
+- Revoked tokens/secrets sit inside the backup as old material or state.
+- Pre-Mover permission groups get restored.
 
-### 16.1. Restore an toàn ở mức khái niệm
+### 16.1. Conceptual safe restore
 
 ```mermaid
 sequenceDiagram
@@ -607,35 +607,35 @@ sequenceDiagram
     participant REC as Reconciliation service
     participant APP as IdP / Applications
     DR->>DB: Restore snapshot
-    DR->>SRC: Lấy trạng thái JML mới nhất và revocation ledger
+    DR->>SRC: Fetch latest JML state and revocation ledger
     SRC-->>DR: Effective events + source versions
-    DR->>DB: Áp lại disable/revoke/tombstone/policy
-    DR->>REC: Đối soát tài khoản và quyền
-    REC->>APP: Kiểm tra, sửa lệch trạng thái
-    APP-->>REC: Xác nhận từng đích
-    REC-->>DR: Kết quả và lỗi cần xử lý
-    DR->>DR: Chỉ mở dịch vụ theo quy trình kiểm soát
+    DR->>DB: Re-apply disable/revoke/tombstone/policy
+    DR->>REC: Reconcile accounts and permissions
+    REC->>APP: Inspect and fix state drift
+    APP-->>REC: Confirm per target
+    REC-->>DR: Results and errors needing action
+    DR->>DR: Open service only under controlled workflow
 ```
 
-Các bước có thể thay đổi theo kiến trúc, nhưng nguyên tắc là **trạng thái được khôi phục phải được đối chiếu với nguồn vòng đời và các quyết định thu hồi mới nhất trước khi cho phép quyền có tác động**.
+Steps vary by architecture, yet the principle holds: **restored state must be reconciled against lifecycle sources and the latest revocation decisions before permissions take effect**.
 
-### 16.2. Deletion ledger có kiểm soát
+### 16.2. Controlled deletion ledger
 
-Một **deletion/revocation ledger** giữ các sự kiện đã xóa hoặc thu hồi đủ để phát hiện việc khôi phục sai. Ledger cũng là dữ liệu có thể liên quan đến cá nhân và phải có quyền truy cập, mục đích và retention riêng. Không đưa PII/secret vào ledger khi mã tham chiếu và thông tin hiệu lực đã đủ.
+A **deletion/revocation ledger** preserves deleted or revoked events enough to detect erroneous restoration. The ledger itself can still relate to individuals and requires its own access controls, purpose, and retention. Do not put PII/secrets into the ledger when reference IDs and effective metadata suffice.
 
-## 17. Audit và chứng minh việc thực thi retention
+## 17. Auditing and proving retention enforcement
 
-Bằng chứng cần trả lời:
+Evidence must answer:
 
-- **Ai/điều gì** kích hoạt xóa hoặc giữ?
-- **Record nào**, nguồn nào, tenant nào bị tác động?
-- **Policy version** và mục đích nào được áp dụng?
-- **Điều kiện, deadline và hold** đã được kiểm tra ra sao?
-- **Hệ thống nào** đã xác nhận xóa/ẩn danh; hệ thống nào còn lỗi?
-- **Thời điểm** quyết định và thực thi là khi nào?
-- **Ai phê duyệt** ngoại lệ, khi nào hết hiệu lực?
+- **Who/what** triggered the deletion or hold?
+- **Which records**, sources, and tenants were impacted?
+- **Which policy version** and purpose applied?
+- How were **conditions, deadlines, and holds** evaluated?
+- **Which systems** confirmed deletion/anonymization; which still fail?
+- **When** did the decision and execution happen?
+- **Who approved** exceptions, and when do they expire?
 
-Ví dụ audit sự kiện purge có giới hạn:
+Scoped purge audit event example:
 
 ```json
 {
@@ -652,154 +652,153 @@ Ví dụ audit sự kiện purge có giới hạn:
 }
 ```
 
-Đây là dữ liệu minh họa, không ấn định thời hạn hợp lệ nào cho `application-account-mapping`. Audit event cũng cần retention của chính nó và chỉ nên chứa metadata cần thiết, không nhúng bản ghi đã bị xóa vào log.
+This is illustrative data and sets no valid timeframe for `application-account-mapping`. Audit events need their own retention and should hold only required metadata, never embedding deleted records inside logs.
 
-### 17.1. Audit trail và sự kiện xóa không mâu thuẫn
+### 17.1. Audit trails and deletion events do not conflict
 
-Việc giữ “đã xóa record X vào thời điểm T theo policy V” có thể phục vụ trách nhiệm giải trình, trong khi dữ liệu chi tiết trong record X đã bị xóa. Tuy nhiên, event audit vẫn có thể nhận diện một người; phải bảo vệ và lưu trong thời hạn có căn cứ.
+Retaining "deleted record X at time T per policy V" supports accountability even after record X's detailed contents are erased. However, the audit event may still identify a person; protect and retain it for a justified duration.
 
-### 17.2. Không để log trở thành kho PII thứ hai
+### 17.2. Never let logs become a second PII store
 
-Tránh:
+Avoid:
 
-- Ghi nguyên SCIM body hoặc HRIS event chứa thông tin nhạy cảm.
-- Ghi access token, refresh token, TOTP seed, private key.
-- Ghi giấy tờ định danh vào error message.
-- Lưu toàn bộ profile “để tiện debug” trong telemetry.
-- Cho phép export audit hàng loạt không cần phê duyệt.
+- Writing full SCIM bodies or sensitive HRIS events.
+- Writing access tokens, refresh tokens, TOTP seeds, or private keys.
+- Writing identity document numbers into error messages.
+- Storing full profiles "for convenient debugging" in telemetry.
+- Allowing bulk audit exports without approval.
 
-Dùng allowlist thuộc tính cho log, redaction và phân quyền tra cứu, kèm cơ chế điều tra có kiểm soát.
+Use attribute allowlists for logs, redaction, and query permissions paired with controlled investigation workflows.
 
-## 18. Quyền của chủ thể dữ liệu và legal/contractual obligations
+## 18. Data subject rights and legal/contractual obligations
 
-Các quyền như truy cập, sửa, xóa hoặc hạn chế xử lý dữ liệu có thể được áp dụng khác nhau tùy luật, khu vực, vai trò của tổ chức và loại bản ghi. Một yêu cầu xóa phải được xử lý theo **quy trình xác minh người yêu cầu, phân loại dữ liệu, căn cứ xử lý và các nghĩa vụ lưu giữ liên quan**.
+Rights such as access, rectification, erasure, or restriction of processing may apply differently depending on law, jurisdiction, organizational role, and record type. An erasure request must follow a workflow covering **requester verification, data classification, processing basis, and related retention obligations**.
 
-Một workflow có thể gồm:
+A workflow may include:
 
-1. Nhận yêu cầu và xác minh thẩm quyền của người yêu cầu ở mức phù hợp.
-2. Tìm bản ghi theo identity mapping có phân quyền, không dùng một email duy nhất làm khóa.
-3. Phân loại bản ghi hoạt động, audit, security event, bằng chứng xác minh, bản sao SaaS.
-4. Kiểm tra căn cứ lưu giữ, mục đích còn tồn tại, hold và ngoại lệ hợp lệ.
-5. Xử lý xóa/sửa/hạn chế theo từng hệ thống và thời hạn áp dụng.
-6. Ghi kết quả ở mức tối thiểu, thông báo theo quy trình phù hợp.
-7. Kiểm tra backup, vendor và dữ liệu phát sinh muộn.
+1. Receive request and verify requester authority appropriately.
+2. Locate records via permission-controlled identity mappings rather than relying on a single email key.
+3. Classify operational, audit, security event, verification evidence, and SaaS replica records.
+4. Check retention bases, active purposes, holds, and valid exceptions.
+5. Execute deletion/rectification/restriction across each system within applicable timelines.
+6. Record minimal outcomes and notify per appropriate procedure.
+7. Check backups, vendors, and late-arriving data.
 
-**Không nên tuyên bố mọi log bảo mật đều phải xóa ngay theo yêu cầu**, cũng không nên mặc định mọi log được miễn mọi yêu cầu xóa. Cần đánh giá quy định áp dụng và mục đích thực tế.
+**Never claim all security logs must be deleted immediately on request**, nor assume all logs are exempt from every erasure request. Evaluate applicable regulations and actual purposes.
 
-## 19. Hợp đồng và trách nhiệm của bên thứ ba
+## 19. Contracts and third-party responsibilities
 
-Khi HRIS, IdP, cloud, proofing provider hoặc SaaS lưu identity data, tổ chức phải biết **ai chịu trách nhiệm chính**, ai là bên xử lý, các dữ liệu được phép giữ, retention và khả năng xóa ở đích.
+When HRIS, IdP, cloud, proofing providers, or SaaS apps store identity data, the organization must know **who is primarily accountable**, who acts as processor, which data may be kept, retention limits, and deletion capabilities at the target.
 
-Một hợp đồng hoặc checklist kỹ thuật nên xem xét:
+A contract or technical checklist should examine:
 
-| Hạng mục | Câu hỏi cho bên nhận |
+| Item | Questions for the recipient |
 |---|---|
-| **Purpose** | Bên nhận dùng attribute vào chức năng nào? Có tái sử dụng cho analytics/marketing không? |
-| **Storage** | Dữ liệu lưu tại đâu, bản sao và subprocessor nào liên quan? |
-| **Deprovision** | `active=false` chỉ chặn login hay còn vô hiệu session, API key? |
-| **Deletion** | Có API xóa account/profile và dữ liệu phát sinh không? |
-| **Retention** | Khi hết hợp đồng hoặc account bị xóa, dữ liệu giữ bao lâu theo thỏa thuận? |
-| **Backup** | Backup có chu kỳ hết hạn và biện pháp khi restore? |
-| **Audit** | Có bằng chứng xóa/disable và xử lý lỗi? |
-| **Security** | Hạn chế export, ACL, mã hóa, kiểm soát support access? |
-| **Requests** | Hỗ trợ yêu cầu chủ thể dữ liệu và sự cố bảo mật ra sao? |
+| **Purpose** | Which functions does the recipient use attributes for? Are they reused for analytics/marketing? |
+| **Storage** | Where is data stored, and which replicas and subprocessors are involved? |
+| **Deprovision** | Does `active=false` only block login or also invalidate sessions and API keys? |
+| **Deletion** | Are there APIs to delete accounts/profiles and derived data? |
+| **Retention** | When the contract ends or an account is deleted, how long is data retained per agreement? |
+| **Backup** | Do backups have expiration cycles and restore safeguards? |
+| **Audit** | Is deletion/disablement evidence and error handling provided? |
+| **Security** | Are exports restricted, ACLs, encryption, and support access controlled? |
+| **Requests** | How are data subject requests and security incidents supported? |
 
-Một đích chỉ hỗ trợ deactivate mà không có API delete cần được đưa vào thiết kế retention theo thực tế nhà cung cấp. Không giả lập trạng thái “đã xóa toàn bộ” chỉ dựa trên HTTP 200 của lệnh disable.
+A target supporting only deactivation without a delete API must be factored into retention design according to vendor reality. Never simulate a "fully deleted" state solely from an HTTP 200 on a disable call.
 
-## 20. Quan sát vận hành và chỉ số nên theo dõi
+## 20. Operational observability and metrics to track
 
-| Chỉ số | Cách hiểu | Rủi ro khi tăng bất thường |
+| Metric | Meaning | Risk when spiking abnormally |
 |---|---|---|
-| **Overdue retention records** | Số bản ghi vượt deadline mà chưa có lý do giữ hợp lệ | Dữ liệu tồn dư, vận hành purge lỗi |
-| **Pending deprovision confirmations** | Số account đích chưa xác nhận thu hồi | Truy cập tồn dư |
-| **Orphaned accounts** | Account không ánh xạ được identity/owner hợp lệ | Không quản được JML |
-| **Stale attribute copies** | Bản sao thuộc tính không theo kịp nguồn | Authorization sai khi Mover/Leaver |
-| **Open retention holds** | Hold còn hoạt động, có owner và ngày review | Hold bị lãng quên làm dữ liệu lưu lâu |
-| **Purge job error rate** | Tỷ lệ xóa/ẩn danh thất bại tại từng store | Xóa không đồng bộ, audit lệch |
-| **Restored revoked access findings** | Trường hợp restore tạo lại quyền đã thu hồi | Nguy cơ security nghiêm trọng |
-| **Downstream deletion acknowledgements** | Số đích đã xác nhận xử lý theo yêu cầu | Sai lệch giữa IAM và SaaS |
-| **Sensitive-data-in-logs findings** | Bản ghi log chứa dữ liệu/secret không được phép | Lộ PII/credential do quan sát hệ thống |
+| **Overdue retention records** | Records past deadline lacking a valid retention reason | Residual data, broken purge jobs |
+| **Pending deprovision confirmations** | Target accounts lacking revocation confirmation | Residual access |
+| **Orphaned accounts** | Accounts unmapped to a valid identity or owner | Cannot govern JML |
+| **Stale attribute copies** | Attribute copies lagging behind source | Wrongful authorization on Mover/Leaver |
+| **Open retention holds** | Active holds with owners and review dates | Forgotten holds keeping data too long |
+| **Purge job error rate** | Deletion/anonymization failure rate per store | Unsynchronized deletion, audit drift |
+| **Restored revoked access findings** | Cases where restores recreated revoked privileges | Severe security risk |
+| **Downstream deletion acknowledgements** | Targets confirming requested processing | Drift between IAM and SaaS |
+| **Sensitive-data-in-logs findings** | Log records containing unauthorized data/secrets | PII/credential leaks via observability |
 
-Một hệ thống có “100% purge hoàn thành” nhưng còn account SaaS hoạt động hoặc còn secret trong log là chưa đạt mục tiêu tổng thể. Cần theo dõi cả **retention compliance** và **deprovisioning completeness**.
+A system showing "100% purges completed" while SaaS accounts remain active or secrets sit in logs misses the overall goal. Track both **retention compliance** and **deprovisioning completeness**.
 
-## 21. Tình huống xuyên suốt: từ Joiner tới xóa theo chính sách
+## 21. End-to-end scenario: from Joiner to policy-driven deletion
 
-Giả sử **Minh** gia nhập công ty, sau đó đổi bộ phận và nghỉ việc. Các thời gian trong bảng chỉ dùng để minh họa thứ tự nghiệp vụ, **không phải thời hạn lưu bắt buộc**.
+Suppose **Minh** joins the company, later switches departments, and then leaves. Dates in the table illustrate business sequence only, **not mandatory retention durations**.
 
-| Thời điểm | Sự kiện | Hành động truy cập | Hành động retention |
+| Time | Event | Access action | Retention action |
 |---|---|---|---|
-| 01/11/2026 | Joiner được xác minh và tạo account | IdP tạo subject; SaaS provision qua SCIM | Chỉ giữ kết quả proofing/ánh xạ cần thiết; bằng chứng thô theo lịch riêng |
-| 15/11/2026 | Mover từ Engineering sang Finance | Recalculate RBAC/ABAC; revoke quyền Engineering không còn cần | Snapshot quyền cũ ở audit, không làm nguồn quyền hiện tại |
-| 30/11/2026 | Leaver có hiệu lực | Chặn IdP; revoke session/token/key; disable các đích | Account mapping chuyển sang phạm vi xử lý deprovision và audit |
-| 01/12/2026 | SaaS cuối cùng xác nhận disable | Đối soát không còn account hoạt động hoặc quyền truy cập | Ghi `lastTargetConfirmedAt`; bắt đầu/tiếp tục các retention trigger liên quan |
-| Sau đó | Các mục đích lưu đến hạn | Không khôi phục account cũ | Kiểm tra hold, nghĩa vụ còn hiệu lực, purge/anonymize và ghi confirmation |
+| 2026-11-01 | Joiner verified and account created | IdP creates subject; SaaS provisioned via SCIM | Keep only needed proofing results/mappings; raw evidence follows separate schedule |
+| 2026-11-15 | Mover from Engineering to Finance | Recalculate RBAC/ABAC; revoke unneeded Engineering access | Snapshot old rights in audit, never as live permission source |
+| 2026-11-30 | Leaver takes effect | Block IdP; revoke sessions/tokens/keys; disable targets | Account mappings enter deprovisioning and audit scope |
+| 2026-12-01 | Final SaaS confirms disable | Reconcile no remaining active accounts or access | Record `lastTargetConfirmedAt`; start/continue relevant retention triggers |
+| Afterward | Retention purposes expire | Never restore old account | Check holds, valid obligations, purge/anonymize, and log confirmation |
 
-Có thể có một ngoại lệ đang mở: một SaaS chưa phản hồi. Lúc này IAM phải tiếp tục xử lý truy cập tồn dư, không xóa account mapping dẫn tới mất khả năng kiểm tra. Nếu có legal hold cho một số audit events, chỉ phạm vi đó tiếp tục được giữ; chứng từ khác hết mục đích vẫn cần được đánh giá riêng.
+An open exception may occur: one SaaS has not responded. At that moment IAM must keep resolving residual access without deleting the account mapping and losing visibility. If a legal hold applies to specific audit events, only that scope stays retained; other records whose purposes have ended still require separate evaluation.
 
-### 21.1. Rehire sau khi dữ liệu đã thu hẹp
+### 21.1. Rehire after data reduction
 
-Nếu Minh quay lại, hệ thống dùng quy trình xác minh và liên kết identity phù hợp. Nếu cần tra cứu tombstone hoặc lịch sử mapping, quyền truy cập tới dữ liệu đó phải được kiểm soát và có mục đích cụ thể. Quyền đã thu hồi ở lần làm việc trước **không tự động sống lại**.
+If Minh returns, the system applies the appropriate proofing and identity-linking workflow. If consulting tombstones or mapping history is needed, access to that data must be controlled and purpose-bound. Access revoked during prior employment **does not automatically resurrect**.
 
-## 22. Các anti-pattern cần tránh
+## 22. Anti-patterns to avoid
 
-**“Leaver thì DELETE mọi bảng ngay.”** Xóa toàn bộ ánh xạ trước khi xác nhận các ứng dụng có thể khiến tài khoản tồn dư không còn tìm được. Cần ưu tiên chặn truy cập, đối soát và xử lý retention theo loại dữ liệu.
+**"On Leaver, immediately DELETE every table."** Wiping all mappings before confirming apps can leave residual accounts impossible to locate. Prioritize blocking access, reconciling, and processing retention by data category.
 
-**“Chỉ cần disable IdP là đã xóa dữ liệu.”** SCIM user, local account, token, SaaS profile, log và backup vẫn có thể tồn tại. Cần một quy trình riêng cho deprovision, session revocation và deletion.
+**"Disabling the IdP means data is deleted."** SCIM users, local accounts, tokens, SaaS profiles, logs, and backups may remain. Run dedicated deprovisioning, session revocation, and deletion processes.
 
-**“Để an toàn, giữ toàn bộ hồ sơ vĩnh viễn.”** Lưu không thời hạn làm tăng tác động khi lộ dữ liệu và không bảo đảm purpose limitation; cần retention schedule, owner và ngoại lệ rõ ràng.
+**"To be safe, keep every record forever."** Indefinite storage expands breach impact and violates purpose limitation; establish clear retention schedules, owners, and exceptions.
 
-**“Chỉ nhìn createdAt để xóa.”** Nhiều bản ghi có mốc tính khác nhau: nhận sự kiện, đóng workflow, xác nhận đích, hết quyền hoặc đóng điều tra.
+**"Delete based only on createdAt."** Records use different clocks: event receipt, workflow closure, target confirmation, entitlement expiry, or investigation closure.
 
-**“Pseudonymization đồng nghĩa dữ liệu vô danh.”** Khả năng liên kết qua key, thời gian, nhóm hoặc log vẫn có thể nhận diện cá nhân.
+**"Pseudonymization equals anonymous data."** Linkability via keys, timestamps, cohorts, or logs can still identify individuals.
 
-**“Audit phải lưu toàn bộ request/response.”** Chỉ cần đủ metadata tái dựng quyết định và trạng thái; không biến audit thành kho token hoặc giấy tờ.
+**"Audit must save full requests/responses."** Keep only enough metadata to reconstruct decisions and state; do not turn audit into a vault of tokens or documents.
 
-**“Đã xóa database hiện tại nên xóa hoàn tất.”** Backup, search, queue, data warehouse và bên thứ ba có thể còn bản sao. Phải định nghĩa và kiểm tra phạm vi thực thi.
+**"Current database deleted means deletion complete."** Backups, search indexes, queues, data warehouses, and third parties may retain copies. Define and verify execution scope.
 
-**“Legal hold giữ lại mọi quyền.”** Hold chỉ là điều kiện giữ **dữ liệu**, không phải cấp quyền đăng nhập hay cho tiếp tục dùng dữ liệu cho mục đích cũ.
+**"Legal hold keeps all privileges alive."** A hold is solely a condition to retain **data**, not a license to keep login rights or continue using data for expired purposes.
 
-**“Restore snapshot không ảnh hưởng JML.”** Snapshot cũ có thể chứa active state/role/secret đã bị thu hồi. Cần replay và đối soát trạng thái mới nhất.
+**"Snapshot restore has no JML impact."** Old snapshots can carry active states, roles, or secrets already revoked. Replay and reconcile the latest state.
 
-**“Retention là việc của compliance, không liên quan kỹ thuật.”** Thực thi retention đòi hỏi schema, event timestamps, policy engine, workflow, API, access control, backup, monitoring và reconciliation.
+**"Retention is compliance's job, unrelated to engineering."** Enforcing retention requires schemas, event timestamps, policy engines, workflows, APIs, access controls, backups, monitoring, and reconciliation.
 
-## 23. Checklist thiết kế retention identity
+## 23. Retention identity design checklist
 
-| Câu hỏi kiểm tra | Bằng chứng nên có |
+| Check question | Recommended evidence |
 |---|---|
-| Đã phân loại các loại identity data? | Inventory theo nguồn, store, tenant, consumer |
-| Mỗi loại có mục đích giữ rõ ràng? | Retention schedule và purpose ID |
-| Có nguồn thời gian và trigger xác định? | `effectiveAt`, `confirmedAt`, event ID, policy version |
-| Có tách quyền truy cập khỏi trạng thái lưu dữ liệu? | Lifecycle state và retention state độc lập |
-| Đã hạn chế field nhạy cảm? | Attribute contract, allowlist, masked logging |
-| Có quy trình với Joiner bị hủy? | Thu hồi account, credential, tài liệu tạm |
-| Có quy trình Mover xóa quyền/claim cũ? | RBAC/ABAC reconciliation và cache invalidation |
-| Leaver có đối soát từng đích? | Xác nhận disable/revoke theo account/tenant |
-| Có xử lý session và service secrets? | Revocation/rotation logs, owner handoff |
-| Có bảo vệ lịch sử audit khỏi việc dùng cấp quyền? | Phân tách current state và historical store |
-| Có legal hold/exception với scope/owner? | Mã yêu cầu, phạm vi, review và release |
-| Có tiêu chí eligibility trước purge? | Policy decision và xác minh điều kiện |
-| Đã bao phủ SaaS, queue, backup, warehouse? | Data flow map và confirmation per store |
-| Có cơ chế chống resurrect sau restore? | Revocation ledger, replay events, reconciliation |
-| Có đo lỗi purge và dữ liệu tồn dư? | Dashboard + alert + owner xử lý |
-| Có bằng chứng xóa nhưng không lộ PII? | Audit event giới hạn và retention riêng |
-| Có xét yêu cầu chủ thể dữ liệu? | Quy trình xác minh, phân loại, xử lý theo luật áp dụng |
-| Chính sách được rà soát khi thay đổi hệ thống? | Version, owner, approval, migration plan |
+| Have identity data types been classified? | Inventory by source, store, tenant, consumer |
+| Does each category have a clear retention purpose? | Retention schedule and purpose IDs |
+| Are time sources and triggers defined? | `effectiveAt`, `confirmedAt`, event ID, policy version |
+| Is access privilege separated from data storage state? | Independent lifecycle state and retention state |
+| Are sensitive fields restricted? | Attribute contract, allowlists, masked logging |
+| Is there a workflow for canceled Joiners? | Revoking accounts, credentials, temporary files |
+| Does Mover delete stale rights/claims? | RBAC/ABAC reconciliation and cache invalidation |
+| Does Leaver reconcile every target? | Disable/revoke confirmations by account/tenant |
+| Are sessions and service secrets handled? | Revocation/rotation logs, owner handoff |
+| Is audit history protected from granting live access? | Separation of current state and historical store |
+| Do legal holds/exceptions have scope/owners? | Request ID, scope, review, and release |
+| Are eligibility criteria checked prior to purge? | Policy decision and condition verification |
+| Are SaaS, queues, backups, and warehouses covered? | Data flow map and per-store confirmations |
+| Is there an anti-resurrection mechanism after restore? | Revocation ledger, replay events, reconciliation |
+| Are purge failures and residual data measured? | Dashboards, alerts, and handling owners |
+| Is deletion proven without leaking PII? | Scoped audit events and separate retention |
+| Are data subject requests addressed? | Verification, classification, and handling per applicable law |
+| Is policy reviewed on system changes? | Versioning, owners, approvals, migration plans |
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-**Retention identity** là kiểm soát vòng đời dữ liệu danh tính từ khi thu thập đến khi hết mục đích, với thời hạn và hành động cuối phù hợp cho từng lớp dữ liệu. Không nên dùng một quy tắc xóa chung cho hồ sơ HRIS, proofing, IdP, SSO, SCIM mapping, entitlement, audit, secret và dữ liệu dịch vụ.
+**Retention identity** governs the identity data lifecycle from collection until purpose expiry, with appropriate retention durations and end-of-life actions per data layer. Avoid applying a single deletion rule across HRIS profiles, proofing, IdP, SSO, SCIM mappings, entitlements, audit, secrets, and service data.
 
-Trong **Joiner**, chỉ giữ bằng chứng và thuộc tính cần cho xác minh, cấp tài khoản và kiểm toán. Trong **Mover**, quyền và claim cũ phải hết hiệu lực dù lịch sử vẫn được lưu có kiểm soát. Trong **Leaver**, phải nhanh chóng chặn và thu hồi toàn bộ đường truy cập, đối soát các đích, rồi xử lý dữ liệu còn lại theo mục đích, nghĩa vụ giữ và lịch purge. Đối với tài khoản dịch vụ, luôn quản lý ownership, credential và quyền song song với retention record.
+In **Joiner**, keep only evidence and attributes needed for verification, account provisioning, and auditing. In **Mover**, old privileges and claims must expire even while history remains retained under control. In **Leaver**, rapidly block and revoke all access paths, reconcile targets, and process remaining data per purpose, retention obligations, and purge schedules. For service accounts, always manage ownership, credentials, and privileges alongside record retention.
 
-Một thiết kế vững trả lời được bốn câu hỏi cho từng record: **“Giữ để làm gì?”**, **“Giữ đến khi nào?”**, **“Ai được phép dùng trong thời gian giữ?”** và **“Làm sao chứng minh đã thu hồi quyền và xử lý dữ liệu ở mọi nơi liên quan?”**
+A resilient design answers four questions per record: **"Why keep it?"**, **"Until when?"**, **"Who may use it while retained?"**, and **"How do we prove access was revoked and data processed everywhere relevant?"**
 
-### Tài liệu tham khảo
+### References
 
-- [GDPR, Article 5](https://gdpr-info.eu/art-5-gdpr/) — tham khảo cách một khung pháp lý diễn đạt *storage limitation*, *purpose limitation* và *data minimization*; phạm vi áp dụng cần được xác định riêng.
-- [GDPR, Article 17](https://gdpr-info.eu/art-17-gdpr/) — tham khảo quyền xóa và các điều kiện/ngoại lệ trong khuôn khổ tương ứng.
-- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) — định nghĩa thuộc tính User, Group, `id` và `externalId`.
-- [IETF RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644) — quản lý tài nguyên, PATCH, update và delete theo khả năng triển khai.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) — ID token, subject identifier, claims và federation.
-- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/) — hướng dẫn về identity proofing, authentication và federation.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — thiết kế audit/log mà giảm dữ liệu nhạy cảm.
-
+- [GDPR, Article 5](https://gdpr-info.eu/art-5-gdpr/) — reference for how one legal framework expresses *storage limitation*, *purpose limitation*, and *data minimization*; applicability must be assessed separately.
+- [GDPR, Article 17](https://gdpr-info.eu/art-17-gdpr/) — reference for the right to erasure and related conditions/exceptions within that framework.
+- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) — definitions of User, Group, `id`, and `externalId` attributes.
+- [IETF RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644) — resource management, PATCH, update, and delete per implementation capabilities.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) — ID tokens, subject identifiers, claims, and federation.
+- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/) — guidance on identity proofing, authentication, and federation.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — designing audits/logs while reducing sensitive data.

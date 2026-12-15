@@ -1,47 +1,47 @@
-# Kết thúc vòng đời lưu trữ bằng chứng trong điều tra số trên mạng
+# Evidence Retention Lifecycle Closure in Network Forensics
 
-Trong chương **Điều tra số trên mạng** thuộc module **SECURITY_NETWORK_SECURITY**, bằng chứng không kết thúc vòng đời khi điều tra viên viết xong báo cáo hoặc đội SOC đóng một incident ticket. Các bản **PCAP, NetFlow/IPFIX, DNS, DHCP, NAT, firewall, VPN, IDS/IPS, TLS metadata, endpoint/network logs, cloud audit, timeline và artifacts được trích xuất** có thể tiếp tục được lưu giữ phục vụ kiểm toán, yêu cầu pháp lý, rà soát sự cố hoặc đối chiếu các cuộc điều tra khác. Đồng thời, chúng có thể chứa **dữ liệu cá nhân, topology, session identifiers, nội dung truyền qua mạng hoặc secrets**; giữ quá lâu hoặc xóa sai thời điểm đều tạo rủi ro.
+Within the **Network Forensics** chapter of the **SECURITY_NETWORK_SECURITY** module, evidence does not end its lifecycle when an investigator finishes writing a report or the SOC closes an incident ticket. **PCAPs, NetFlow/IPFIX, DNS, DHCP, NAT, firewall, VPN, IDS/IPS, TLS metadata, endpoint/network logs, cloud audits, timelines, and extracted artifacts** may continue to be retained for auditing, legal demands, incident reviews, or cross-referencing other investigations. At the same time, they may contain **personal data, topology, session identifiers, network payloads, or secrets**; retaining them too long or deleting them at the wrong time both create risk.
 
-**Kết thúc vòng đời lưu trữ bằng chứng** là quy trình có kiểm soát để xác nhận một tập bằng chứng đã hoàn thành mục đích lưu giữ hợp lệ, không còn nghĩa vụ bảo toàn đang có hiệu lực, được quyết định **chuyển lưu trữ, bàn giao, hủy hoặc tiếp tục giữ theo ngoại lệ**, và có đủ hồ sơ chứng minh mọi thao tác. Đây là vấn đề kết hợp **network forensics, incident response, bảo toàn chain of custody, quản trị dữ liệu, an toàn lưu trữ và phân quyền quyết định**.
+**Evidence retention lifecycle closure** is a controlled process for confirming that an evidence collection has fulfilled its legitimate retention purpose, is free of any active preservation obligations, receives an authorized decision to **archive, transfer, destroy, or retain under exception**, and has complete records proving every action taken. It combines **network forensics, incident response, chain-of-custody preservation, data governance, storage security, and decision authorization**.
 
-Nguyên tắc trọng tâm:
+Core principle:
 
-> **Không xóa vì ticket đã đóng; không giữ mãi vì “biết đâu sau này cần”.** Mỗi artifact phải có căn cứ lưu giữ, owner, thời hạn, trạng thái hold, quyết định disposition và bằng chứng hoàn tất.
+> **Do not delete merely because a ticket closed; do not keep forever "just in case it's needed later".** Every artifact must have a retention basis, owner, expiry term, hold status, disposition decision, and proof of completion.
 
-**Sau bài học, người học có thể:**
+**After completing this lesson, learners will be able to:**
 
-- Phân biệt **đóng điều tra, đóng case, hết hạn lưu giữ, chuyển archive, release legal hold và hủy bằng chứng**.
-- Lập **evidence inventory** với source/provenance, hash, phiên bản, vị trí lưu, độ nhạy, retention rule, case links, hold scope và bản sao.
-- Thiết kế **retention schedule** theo chính sách áp dụng mà không tự bịa thời hạn pháp lý.
-- Giữ và xác minh **chain of custody**, audit trail, integrity checks, restore test và quyền truy cập khi bàn giao/archive.
-- Xử lý **legal hold, pending litigation, regulatory request, data subject request, multi-case references, vendor/cloud storage và backups** trước khi hủy.
-- So sánh **logical deletion, sanitization, cryptographic erase, backup expiry, immutable/WORM retention** và các giới hạn xác minh.
-- Thực hiện quy trình **approval → pre-disposition review → execution → verification → certificate/closure**, có rollback hoặc ngoại lệ thích hợp.
-- Dùng **lab với metadata giả** để kiểm tra quyết định retention/hold/disposition mà **không hủy dữ liệu thật**.
+- Distinguish **closing an investigation, closing a case, retention expiry, archiving, releasing a legal hold, and disposing of evidence**.
+- Build an **evidence inventory** with provenance, hashes, versions, storage locations, sensitivity, retention rules, case links, hold scopes, and copies.
+- Design a **retention schedule** aligned with applicable policy without inventing legal retention periods.
+- Maintain and verify **chain of custody**, audit trails, integrity checks, restore tests, and access controls during handoff/archival.
+- Handle **legal holds, pending litigation, regulatory requests, data subject requests, multi-case references, vendor/cloud storage, and backups** before disposal.
+- Compare **logical deletion, sanitization, cryptographic erasure, backup expiry, immutable/WORM retention**, and their verification limits.
+- Execute the **approval → pre-disposition review → execution → verification → certificate/closure** workflow with appropriate rollbacks or exceptions.
+- Use a **lab with synthetic metadata** to test retention/hold/disposition decisions **without destroying real data**.
 
-**Phạm vi và giới hạn:** Nội dung mô tả nguyên tắc kỹ thuật/quản trị tổng quát, không thay thế quyết định của pháp chế, quy định lưu trữ, hợp đồng hoặc chính sách của tổ chức. Tất cả domain **.example**, IP từ dải tài liệu, case ID và thời điểm trong ví dụ đều giả định. Không thực hiện lệnh xóa, thay quyền hoặc thay cấu hình production ngoài quy trình được phê duyệt.
+**Scope and limitations:** This content describes general technical/governance principles and does not replace legal counsel, statutory retention rules, contracts, or organizational policies. All `.example` domains, documentation IPs, case IDs, and timestamps in examples are hypothetical. Never run delete commands, alter permissions, or modify production settings outside approved workflows.
 
-## 1. “Kết thúc” một vòng đời bằng chứng nghĩa là gì?
+## 1. What Does "Closing" an Evidence Lifecycle Mean?
 
-Một artifact có thể đã hết giá trị cho điều tra hiện tại nhưng **vẫn phải lưu** vì hold, kiểm toán, điều tra liên quan hoặc quy định. Ngược lại, một case vẫn mở có thể không cần giữ tất cả bản sao tạm nếu bản gốc được bảo toàn và quy trình cho phép loại bỏ bản dẫn xuất không cần thiết.
+An artifact may have no remaining value for the current investigation yet **still require retention** due to a hold, audit, related investigation, or regulation. Conversely, an open case may not need to retain every temporary copy once originals are preserved and procedures allow purging unneeded derivatives.
 
-### 1.1. Các trạng thái cần phân biệt
+### 1.1. States to Distinguish
 
-| Trạng thái | Ý nghĩa | Hành động mặc định |
-| --- | --- | --- |
-| **Active collection** | Bằng chứng đang được thu phục vụ IR/forensics | Thu trong scope, ghi provenance |
-| **Preserved** | Raw artifact được bảo quản để giữ nguyên tính toàn vẹn | Giới hạn ghi/sửa, kiểm tra hash |
-| **Analysis/working** | Tạo bản làm việc, decoded flows, extracts, annotations | Kiểm soát bản sao/PII, theo dõi lineage |
-| **Case closed** | Điều tra có quyết định kết thúc phần phân tích hiện tại | Review retention/hold; **không tự xóa** |
-| **Archived** | Chuyển sang tầng lưu trữ bảo toàn dài hạn/ít truy cập | Kiểm tra manifest, khả năng truy xuất, restore test |
-| **Legal/administrative hold** | Phải tạm ngừng disposition theo phạm vi hold | Giữ đúng scope, khóa deletion jobs |
-| **Disposition approved** | Có quyết định đúng thẩm quyền cho hành động cuối | Kiểm tra điều kiện ngay trước thi hành |
-| **Disposed/transfer completed** | Đã hủy hoặc bàn giao đúng quy trình, có xác nhận | Giữ hồ sơ tối thiểu về quyết định/thao tác |
-| **Exception pending** | Có blocker về quyền, cloud copy, backup, thiết bị không truy cập được | Chưa tuyên bố hoàn tất |
+| State | Meaning | Default Action |
+|---|---|---|
+| **Active collection** | Evidence currently being collected for IR/forensics | Collect within scope, record provenance |
+| **Preserved** | Raw artifact preserved to maintain integrity | Restrict writes/edits, verify hashes |
+| **Analysis/working** | Creating working copies, decoded flows, extracts, annotations | Control copies/PII, track lineage |
+| **Case closed** | Investigation decided to conclude current analytical phase | Review retention/holds; **do not auto-delete** |
+| **Archived** | Moved to long-term/infrequent-access preservation tier | Verify manifest, retrievability, restore tests |
+| **Legal/administrative hold** | Disposition suspended per hold scope | Retain within scope, block deletion jobs |
+| **Disposition approved** | Properly authorized decision for final action | Re-check conditions immediately before execution |
+| **Disposed/transfer completed** | Disposed or transferred per workflow with verification | Retain minimal record of decision/action |
+| **Exception pending** | Blocker exists on permissions, cloud copies, backups, or inaccessible media | Do not declare complete |
 
-**Case closure không đồng nghĩa evidence destruction** và **archival không đồng nghĩa disposal**. Một quyết định disposition có thể là **retain**, **transfer**, **archive**, **anonymize** hoặc **securely dispose**, tùy loại đối tượng, chính sách và nghĩa vụ.
+**Case closure does not equal evidence destruction**, and **archival does not equal disposal**. A disposition decision may be **retain**, **transfer**, **archive**, **anonymize**, or **securely dispose**, depending on artifact type, policy, and obligations.
 
-### 1.2. Mô hình vòng đời
+### 1.2. Lifecycle Model
 
 ~~~mermaid
 flowchart TD
@@ -49,13 +49,13 @@ flowchart TD
     B --> C["Analyze / derive artifacts / correlate cases"]
     C --> D["Case review / retention schedule"]
     D --> E{"Active legal/admin hold or other obligation?"}
-    E -->|Có| F["Freeze disposition in scoped stores"]
+    E -->|Yes| F["Freeze disposition in scoped stores"]
     F --> G["Periodic hold review + evidence integrity"]
     G --> E
-    E -->|Không| H{"Disposition decision approved?"}
-    H -->|Chưa| I["Retain with owner and review date"]
+    E -->|No| H{"Disposition decision approved?"}
+    H -->|Not yet| I["Retain with owner and review date"]
     I --> D
-    H -->|Có| J{"Disposition type"}
+    H -->|Yes| J{"Disposition type"}
     J -->|Archive/transfer| K["Transfer + validate manifest/restore"]
     J -->|Secure disposal| L["Sanitize authorized copies/keys/media"]
     K --> M["Receipt + audit record"]
@@ -64,40 +64,40 @@ flowchart TD
     M --> O["Close custody/disposition record"]
 ~~~
 
-Vòng lặp **review hold/retention** là phần bắt buộc; sự cố kết thúc về mặt vận hành không tự chấm dứt nghĩa vụ lưu giữ.
+The **hold/retention review loop** is mandatory; operational incident closure does not terminate preservation obligations.
 
-## 2. Những loại bằng chứng mạng và lý do nhạy cảm
+## 2. Types of Network Evidence and Why They Are Sensitive
 
-### 2.1. Nhận diện dữ liệu theo lớp
+### 2.1. Classifying Data by Layer
 
-| Artifact | Nội dung có thể chứa | Rủi ro chính khi lưu giữ |
-| --- | --- | --- |
-| **Full PCAP/PCAPNG** | Packet headers, payload plaintext nếu có, DNS/TLS metadata | Lộ nội dung, secrets, endpoint topology |
-| **TLS/session-key diagnostics** | Traffic trace và session secrets được thu có quyền | Có thể giải mã traffic trong phạm vi tương ứng |
-| **NetFlow/IPFIX/sFlow** | Flows, IP/port, bytes, timing, interface | Tiết lộ patterns/metadata, sampling limits |
-| **Firewall/NAT logs** | Quyết định policy, translated IP/port, zones | Sơ đồ network và mapping người dùng |
-| **VPN/ZTNA/IdP logs** | User/session, auth/MFA, device posture | PII, security context, identity trail |
-| **DNS/DHCP logs** | Queries, IP leases, device identifiers | Hoạt động truy cập, user/device attribution |
-| **IDS/IPS/NDR events** | Alerts, packet snippets, signatures | False-positive risk, payload snippets nhạy cảm |
-| **Proxy/WAF/app logs** | Host/path/status, headers và đôi khi body | URI có token/PII, customer/business data |
-| **Endpoint/EDR exports** | Process, connections, memory/host artifacts | Personal data, credential exposure |
-| **Cloud/Kubernetes audit** | Policy changes, service IDs, workload state | Access topology, identity, tenant metadata |
-| **Analysis artifacts** | Timeline, extracted files, screenshots, IOC, notes | Kế thừa nhạy cảm và lỗi diễn giải từ raw |
-| **Reports/custody records** | Kết luận, people/case references, hashes | Confidential investigation information |
+| Artifact | Potential Contents | Key Retention Risks |
+|---|---|---|
+| **Full PCAP/PCAPNG** | Packet headers, plaintext payloads if present, DNS/TLS metadata | Exposes content, secrets, endpoint topology |
+| **TLS/session-key diagnostics** | Traffic traces and lawfully collected session secrets | Can decrypt traffic within corresponding scope |
+| **NetFlow/IPFIX/sFlow** | Flows, IP/ports, bytes, timing, interfaces | Exposes patterns/metadata, sampling limits |
+| **Firewall/NAT logs** | Policy decisions, translated IP/ports, zones | Network diagrams and user mappings |
+| **VPN/ZTNA/IdP logs** | User/session, auth/MFA, device posture | PII, security context, identity trails |
+| **DNS/DHCP logs** | Queries, IP leases, device identifiers | Browsing/access activity, user/device attribution |
+| **IDS/IPS/NDR events** | Alerts, packet snippets, signatures | False-positive risks, sensitive payload snippets |
+| **Proxy/WAF/app logs** | Host/path/status, headers, sometimes bodies | URIs with tokens/PII, customer/business data |
+| **Endpoint/EDR exports** | Processes, connections, memory/host artifacts | Personal data, credential exposure |
+| **Cloud/Kubernetes audits** | Policy edits, service IDs, workload state | Access topology, identity, tenant metadata |
+| **Analysis artifacts** | Timelines, extracted files, screenshots, IOCs, notes | Inherits sensitivity and interpretation errors from raw |
+| **Reports/custody records** | Conclusions, people/case references, hashes | Confidential investigation details |
 
-**Không coi network metadata là không nhạy cảm.** Một IP, domain và timestamp khi được ghép với VPN/IdP có thể tiết lộ hoạt động của một cá nhân. Ngược lại, không phải mọi PCAP đều có plaintext: TLS/QUIC có thể mã hóa application content, nhưng vẫn có metadata nhạy cảm.
+**Never assume network metadata is non-sensitive.** An IP, domain, and timestamp joined with VPN/IdP logs can reveal an individual's activity. Conversely, not every PCAP holds plaintext: TLS/QUIC may encrypt application payloads while sensitive metadata remains.
 
-### 2.2. Raw, working copy, derivative và published report
+### 2.2. Raw, Working Copy, Derivative, and Published Report
 
-- **Raw source:** dữ liệu đầu vào được thu theo phương pháp được phê duyệt, giữ nguyên bytes.
-- **Forensic/working copy:** bản dùng phân tích và triage, có thể tạm thời.
-- **Derivative:** reassembled TCP streams, filtered PCAP, decoded file, timeline CSV, SIEM export, graph, screenshot, trích IOC.
-- **Report:** diễn giải/số liệu đã review; có thể được gửi cho người không có quyền xem raw.
-- **Disposition record:** minh chứng quá trình lưu giữ, chuyển giao hoặc hủy; thường phải giữ theo lịch riêng.
+- **Raw source:** input data collected by an approved method, preserving exact bytes.
+- **Forensic/working copy:** copy used for analysis and triage, potentially temporary.
+- **Derivative:** reassembled TCP streams, filtered PCAPs, decoded files, timeline CSVs, SIEM exports, graphs, screenshots, IOC extracts.
+- **Report:** reviewed interpretations/metrics; may be distributed to recipients lacking raw access.
+- **Disposition record:** proof of retention, transfer, or disposal; typically kept under its own schedule.
 
-Không tự gán **thời hạn derivative = raw** nếu chính sách có phân loại; đồng thời không để một bản screenshot/CSV giữ secret đã có trong PCAP sau khi bản raw được xử lý.
+Never blindly set **derivative retention = raw retention** when policy distinguishes classes; equally, never leave a screenshot or CSV holding a secret from a PCAP after the raw capture has been disposed.
 
-### 2.3. Theo dõi quan hệ nguồn–dẫn xuất
+### 2.3. Tracking Source–Derivative Lineage
 
 ~~~text
 EVID-001 raw capture (restricted)
@@ -112,69 +112,69 @@ Each descendant has:
   sensitivity, retention/hold applicability, disposition owner.
 ~~~
 
-Khi kết thúc lưu trữ, **lineage graph** giúp kiểm tra **cả bản gốc và các dẫn xuất**, không chỉ file có tên “evidence.pcap”.
+At storage closure, a **lineage graph** ensures review covers **both originals and derivatives**, not merely files named "evidence.pcap".
 
-## 3. Điều kiện trước khi được xem xét disposition
+## 3. Prerequisites Before Considering Disposition
 
-Một artifact chỉ nên vào quy trình ra quyết định cuối khi thỏa hoặc được xử lý rõ các điều kiện sau:
+An artifact should enter final disposition decisions only after meeting or explicitly addressing:
 
-1. **Ownership xác định:** có case owner/evidence custodian và đúng tài sản thuộc phạm vi.
-2. **Inventory đầy đủ trong mức hợp lý:** đã biết các bản lưu chính, bản sao, exports, snapshots, backups và vendor copies liên quan.
-3. **Mục đích lưu giữ rõ:** incident response, audit, litigation, operational support, regulatory hoặc hợp đồng.
-4. **Retention rule có căn cứ:** bắt đầu đếm từ mốc nào và thời điểm review/expiry nào.
-5. **Hold status được kiểm tra:** legal hold, dispute, regulator request, security investigation liên quan.
-6. **Cross-case dependency:** không có case đang mở sử dụng artifact, hoặc quyết định hold/retain đã xử lý.
-7. **Integrity/provenance:** manifest, hashes và chain-of-custody history đáng tin.
-8. **Disposal method phù hợp:** media/cloud encryption/immutable storage/backup có phương án khả thi.
-9. **Approval đúng cấp:** legal/privacy/compliance/security/records và business owner khi quy định.
-10. **Verification plan:** biết cách xác minh hành động hoàn tất và cách ghi exceptions.
+1. **Identified ownership:** assigned case owner/evidence custodian and clear asset scope.
+2. **Reasonably complete inventory:** known primary stores, copies, exports, snapshots, backups, and vendor copies.
+3. **Clear retention purpose:** incident response, audit, litigation, operational support, regulatory, or contractual.
+4. **Grounded retention rule:** which trigger starts the clock and when review/expiry falls due.
+5. **Verified hold status:** legal holds, disputes, regulator inquiries, related security investigations.
+6. **Cross-case dependencies:** no open cases still rely on the artifact, or hold/retain decisions address them.
+7. **Integrity/provenance:** reliable manifests, hashes, and chain-of-custody history.
+8. **Appropriate disposal method:** feasible handling for physical media, cloud encryption, immutable storage, or backups.
+9. **Proper-level approval:** Legal/Privacy/Compliance/Security/Records and business owners where required.
+10. **Verification plan:** clear method to confirm completion and record exceptions.
 
-### 3.1. Ma trận điều kiện “được phép hủy?”
+### 3.1. "Eligible to Dispose?" Decision Matrix
 
-| Tình trạng | Quyết định kỹ thuật an toàn |
-| --- | --- |
-| Retention chưa hết | Chưa hủy; giữ và đặt kỳ review |
-| Active legal hold | **Không hủy** phần nằm trong scope hold |
-| Có case khác đang giữ dependency | Thẩm định với case owner và legal/records |
-| Không rõ có hold không | **Tạm dừng disposition**, hỏi owner có thẩm quyền |
-| Storage bất biến chưa tới expiry | Không cố phá retention lock; xử lý theo cơ chế hợp lệ |
-| Hết hạn, không hold, đầy đủ approval | Được chuyển sang **execution** theo SOP |
-| Đã xóa bản chính nhưng backup còn | Chưa tuyên bố tất cả copies đã được hủy |
-| Vendor chưa xác nhận thực thi | Theo dõi pending; không đánh dấu fully verified |
-| Bằng chứng cần tiếp tục dùng cho audit | Retain/archive có owner và lịch riêng |
+| Condition | Safe Technical Decision |
+|---|---|
+| Retention not expired | Do not dispose; retain and set review date |
+| Active legal hold | **Do not dispose** items within hold scope |
+| Another case holds dependency | Coordinate with case owner and Legal/Records |
+| Unclear whether hold exists | **Pause disposition**, consult authorized owner |
+| Immutable storage not yet expired | Do not force-break retention locks; follow lawful process |
+| Expired, no holds, full approvals | Proceed to **execution** per SOP |
+| Primary deleted but backups remain | Do not declare all copies destroyed |
+| Vendor has not confirmed execution | Track as pending; do not mark fully verified |
+| Evidence still needed for audit | Retain/archive with owner and separate schedule |
 
-### 3.2. Không đồng nhất tài liệu kỹ thuật với thẩm quyền pháp lý
+### 3.2. Do Not Confuse Technical Documentation with Legal Authority
 
-Đội Forensics có thể đánh giá **evidence còn được tham chiếu hay không và tác dụng kỹ thuật của cách hủy**, nhưng **không tự quyết định nghĩa vụ pháp lý đã hết**. Khi có tranh chấp, rủi ro khiếu kiện, kiểm toán hoặc yêu cầu cơ quan quản lý, cần Legal/Records/Compliance theo quy trình. Bài không đặt một số năm lưu giữ áp dụng cho mọi tổ chức hay quốc gia.
+Forensics teams assess **whether evidence is still referenced and the technical effect of disposal methods**, yet **do not unilaterally decide legal obligations have ended**. When disputes, litigation risk, audits, or regulatory requests exist, engage Legal/Records/Compliance per procedure. This lesson prescribes no universal retention year count across organizations or jurisdictions.
 
-## 4. Retention schedule: giữ bao lâu và bắt đầu tính từ đâu?
+## 4. Retention Schedule: How Long to Keep and When Does the Clock Start?
 
-**Retention schedule** là bảng chính sách chỉ ra loại hồ sơ, mục đích, sự kiện kích hoạt (trigger), thời gian giữ, cơ chế hold override, địa điểm lưu, owner và phương án disposition.
+A **retention schedule** is a policy table specifying record categories, purposes, trigger events, durations, hold overrides, storage locations, owners, and disposition routes.
 
-### 4.1. Một retention rule phải định nghĩa đầy đủ
+### 4.1. A Retention Rule Must Be Fully Defined
 
-| Thuộc tính | Câu hỏi |
-| --- | --- |
-| **Record category** | PCAP, firewall log, audit case, incident report hay custody record? |
-| **Purpose/legal basis** | Vì sao được hoặc phải giữ? |
-| **Trigger event** | Bắt đầu tính từ **collection, case closure, fiscal period end, contract end** hay sự kiện khác? |
-| **Duration** | Bao lâu theo **chính sách/luật/hợp đồng** được áp dụng? |
-| **Hold precedence** | Hold làm tạm dừng gì và được release bằng cách nào? |
-| **Storage controls** | Encryption, RBAC, immutability, location, restore expectation |
-| **Review cadence** | Khi nào xem lại và ai nhận nhắc việc? |
-| **Disposition route** | Archive/transfer/destruction/anonymization, với điều kiện nào? |
-| **Exceptions** | Ai được duyệt, scope, lý do, expiry, compensating controls? |
-| **Proof** | Cần receipt/hash/log/audit/certificate nào? |
+| Attribute | Question |
+|---|---|
+| **Record category** | PCAP, firewall log, audit case, incident report, or custody record? |
+| **Purpose/legal basis** | Why is it permitted or required to be kept? |
+| **Trigger event** | Does counting start from **collection, case closure, fiscal period end, contract end**, or another event? |
+| **Duration** | How long per applicable **policy/law/contract**? |
+| **Hold precedence** | What does a hold pause, and how is it released? |
+| **Storage controls** | Encryption, RBAC, immutability, location, restore expectations |
+| **Review cadence** | When is it reviewed and who gets reminders? |
+| **Disposition route** | Archive/transfer/destruction/anonymization, and under what conditions? |
+| **Exceptions** | Who approves, scope, rationale, expiry, compensating controls? |
+| **Proof** | Which receipt/hash/log/audit/certificate is required? |
 
-### 4.2. Trigger có thể khác nhau theo loại hồ sơ
+### 4.2. Triggers Can Differ Across Record Types
 
-Giả sử một PCAP được thu ngày 01/05, case đóng ngày 10/06. Nếu policy tính từ **collection date** và policy khác tính từ **case closure date**, hai ngày expiry khác nhau. Không tự lấy ngày cuối cùng được copy vào archive làm trigger trừ khi policy nói thế.
+Suppose a PCAP was collected on 01 May and the case closed on 10 June. If one policy counts from **collection date** and another counts from **case closure date**, expiration dates differ. Never arbitrarily treat the last archive-copy date as the trigger unless policy explicitly says so.
 
-Thêm nữa, **retention duration là ví dụ chính sách chứ không phải tiêu chuẩn chung**. Mọi giá trị minh họa về ngày/giờ ở bài này đều không phải yêu cầu pháp luật.
+Furthermore, **retention durations are policy examples, not universal standards**. Any illustrative days/hours in this lesson are not legal requirements.
 
-### 4.3. Nhiều rules đồng thời
+### 4.3. Overlapping Rules
 
-Một artifact có thể thuộc:
+One artifact may fall under:
 
 - Network forensic incident record.
 - Personal data record.
@@ -182,79 +182,79 @@ Một artifact có thể thuộc:
 - Active dispute/litigation hold.
 - Regulated-sector record.
 
-Không dùng một TTL kỹ thuật ngắn để bỏ qua một nghĩa vụ giữ còn hiệu lực; ngược lại, không giữ vô hạn nếu hết các căn cứ giữ hợp lệ. **Records/Legal** cần xác định precedence theo quy định/chính sách.
+Never use a short technical TTL to override an active preservation obligation; conversely, never retain indefinitely once all valid bases expire. **Records/Legal** must define precedence per policy and regulation.
 
-### 4.4. Retention clock và timezone
+### 4.4. Retention Clocks and Timezones
 
-Lưu các mốc quan trọng ở **UTC có timezone/offset và source provenance**. Khi policy tính theo **ngày lịch** thay vì 24 giờ chính xác, phải tuân quy tắc lịch/timezone của policy; không tự làm tròn bằng cách cộng tùy tiện một số giây nếu có daylight saving hoặc trigger là “cuối năm tài chính”.
+Record milestones in **UTC with explicit timezone/offset and source provenance**. When policies count **calendar days** rather than exact 24-hour spans, follow the policy's calendar/timezone rules—never round arbitrarily with seconds across daylight saving shifts or "fiscal year-end" triggers.
 
-## 5. Legal hold và nghĩa vụ bảo toàn vượt lịch xóa
+## 5. Legal Holds and Preservation Obligations Overriding Deletion Schedules
 
-**Legal hold** (hoặc preservation hold có thẩm quyền tương tự) là yêu cầu bảo toàn hồ sơ trong phạm vi xác định bất chấp lịch disposition thông thường. Đây không đơn thuần là cờ “keep forever”; cần **scope, issuer, reason/reference, effective time, custodians, covered systems, review cadence và release procedure**.
+A **legal hold** (or equivalent preservation hold) requires preserving records within a defined scope regardless of routine disposition schedules. It is not merely a "keep forever" flag; it needs **scope, issuer, reason/reference, effective time, custodians, covered systems, review cadence, and release procedures**.
 
-### 5.1. Trạng thái hold
+### 5.1. Hold Statuses
 
-| Trạng thái | Ý nghĩa | Disposal? |
-| --- | --- | --- |
-| **None confirmed** | Đã kiểm tra nguồn hold có thẩm quyền trong thời điểm review | Tiếp tục các điều kiện khác |
-| **Pending review** | Đang đánh giá khả năng hold hoặc yêu cầu mới | **Tạm dừng** |
-| **Active hold** | Có chỉ thị có hiệu lực trong scope | **Không** với artifact thuộc scope |
-| **Partially scoped** | Hold chỉ áp một tập files/cases/people/time | Phân loại đúng từng artifact; không suy toàn bộ |
-| **Release authorized** | Người có thẩm quyền ký giải tỏa | Review retention và holds khác trước khi disposition |
-| **Disputed/unknown** | Có xung đột về phạm vi/hiệu lực | Tạm dừng và escalation |
+| Status | Meaning | Disposal? |
+|---|---|---|
+| **None confirmed** | Checked authorized hold sources at review time | Proceed to other checks |
+| **Pending review** | Assessing potential hold or new request | **Pause** |
+| **Active hold** | Valid directive active within scope | **No** for scoped artifacts |
+| **Partially scoped** | Hold covers specific files/cases/people/time | Classify per artifact; do not over-generalize |
+| **Release authorized** | Authorized party signed release | Re-run retention and other-hold reviews before disposition |
+| **Disputed/unknown** | Conflict over scope/validity | Pause and escalate |
 
-### 5.2. Một hold có thể phủ cả dẫn xuất và hệ thống bên ngoài
+### 5.2. A Hold Can Cover Derivatives and External Systems
 
-Ví dụ hold cho incident liên quan egress ngày 01–07/06 có thể áp lên **raw PCAP, filtered PCAP, NetFlow exports, proxy transaction records, EDR process traces, timeline, audit report và vendor-hosted copy**, tùy wording của lệnh. Đội kỹ thuật cần **mapping data locations + lineage** để triển khai hold đúng, không tự cắt phạm vi.
+For example, a hold for an egress incident spanning 01–07 June may apply to **raw PCAPs, filtered PCAPs, NetFlow exports, proxy transaction logs, EDR process traces, timelines, audit reports, and vendor-hosted copies**, depending on the directive's wording. Technical teams need **data location + lineage mapping** to enforce holds without arbitrarily narrowing scope.
 
-### 5.3. Quy trình khi hold được kích hoạt
+### 5.3. Workflow When a Hold Is Activated
 
-1. Nhận chỉ thị qua **kênh có thẩm quyền**, lưu issuer/reference/effective scope.
-2. Xác định **case/evidence IDs, custodians, storage buckets, backups, vendors** liên quan.
-3. Dừng **scheduled deletion/lifecycle policies** đối với phần trong scope bằng phương thức hợp lệ.
-4. Xác minh thay đổi đã áp dụng tại **tầng dữ liệu**, không chỉ email xác nhận.
-5. Gửi preservation notice và instructions tới custodians/vendor đúng phạm vi.
-6. Lưu **hold acknowledgment, applied time, coverage gaps**.
-7. Review định kỳ và theo dõi **hold modifications**.
-8. Chỉ release theo **đúng chủ thể có thẩm quyền**; sau release chạy lại **retention/disposition review**, không auto-delete ngay.
+1. Receive directive via an **authorized channel**, recording issuer/reference/effective scope.
+2. Identify relevant **case/evidence IDs, custodians, storage buckets, backups, and vendors**.
+3. Suspend **scheduled deletion/lifecycle policies** for scoped items via authorized mechanisms.
+4. Verify enforcement at the **data layer**, not merely via email confirmation.
+5. Deliver preservation notices and instructions to scoped custodians/vendors.
+6. Record **hold acknowledgments, enforcement timestamps, and coverage gaps**.
+7. Review periodically and track **hold modifications**.
+8. Release solely via **authorized sign-off**; post-release, re-run **retention/disposition reviews** rather than auto-deleting immediately.
 
-### 5.4. Lưu ý khi hệ thống đã auto-expire dữ liệu
+### 5.4. When Systems Have Already Auto-Expired Data
 
-Nếu một bản log đã bị hệ thống xóa trước khi hold tới, không được khẳng định có thể phục hồi. Cần **ghi loss window, retention policy, backup availability, lịch sử thông báo và nguyên nhân** cho legal/incident team. Không dựng lại “bản gốc” từ summary rồi tuyên bố là bit-for-bit identical.
+If logs were purged by system retention before a hold arrived, never claim they can be recovered. Document the **loss window, retention policy, backup availability, notification history, and root cause** for legal/incident teams. Never reconstruct an "original" from summaries and declare it bit-for-bit identical.
 
-## 6. Thẩm quyền và phân tách trách nhiệm
+## 6. Authority and Separation of Duties
 
-Không nên để một cá nhân **định nghĩa thời hạn, tự phê duyệt và xóa bản gốc** không có kiểm tra. Quy trình cần phân tách hợp lý theo độ nhạy/rủi ro.
+No single individual should **define retention periods, approve disposition, and delete originals** unchecked. Workflows require separation proportional to sensitivity/risk.
 
-### 6.1. RACI minh họa
+### 6.1. Illustrative RACI
 
-| Công việc | Responsible | Accountable | Consulted |
-| --- | --- | --- | --- |
+| Task | Responsible | Accountable | Consulted |
+|---|---|---|---|
 | Evidence inventory/lineage | Forensics custodian | IR/Forensics lead | Network/SOC |
 | Retention rule mapping | Records/Data governance | Records authority | Legal/Compliance/Security |
-| Hold scope và release | Legal hold coordinator | Legal/authorized office | Custodians, Records |
+| Hold scope and release | Legal hold coordinator | Legal/authorized office | Custodians, Records |
 | Archive architecture | Storage/Platform | Data owner | Security, IR, Privacy |
 | Integrity verification | Forensic analyst | Evidence custodian | Security assurance |
 | Disposition approval | Records/Legal process owner | Authorized approver | IR, case owner |
 | Destruction execution | Storage operations | Data/evidence owner | Security/Cloud/Vendor |
-| Destruction verification | Independent reviewer khi yêu cầu | Records/Compliance | Storage/Custodian |
+| Destruction verification | Independent reviewer where required | Records/Compliance | Storage/Custodian |
 | Closure record & audit | Evidence custodian | Case/Records owner | Legal, Security |
 
-**RACI chỉ là ví dụ**, quyền cụ thể phải căn cứ vào chính sách tổ chức. Đối với artifacts có tranh chấp hay yêu cầu bảo toàn, cần workflow phê duyệt chặt hơn dữ liệu vận hành thông thường.
+**RACI is illustrative only**; exact roles follow organizational policy. Disputed or held artifacts require stricter approval workflows than routine operational data.
 
-### 6.2. Người phê duyệt khác người thực thi
+### 6.2. Approver Must Differ from Executor
 
-- **Case owner:** xác nhận tình trạng điều tra/các điều tra liên quan.
-- **Records/Legal:** xác định nghĩa vụ và permission cho disposition.
-- **Custodian:** chịu trách nhiệm inventory và chain of custody.
-- **Storage/cloud owner:** kiểm tra thao tác archive/delete/retention locks.
-- **Verifier:** kiểm tra outcome, pending copies/backup và đóng hồ sơ.
+- **Case owner:** confirms investigation status and related investigations.
+- **Records/Legal:** determines obligations and disposition permission.
+- **Custodian:** maintains inventory and chain of custody.
+- **Storage/cloud owner:** executes/verifies archive, delete, and retention lock operations.
+- **Verifier:** checks outcomes, pending copies/backups, and closes records.
 
-Trong môi trường nhỏ một người có thể mang nhiều vai trò, nhưng vẫn cần **audit trail và approval kiểm tra độc lập theo mức rủi ro**.
+In small teams one person may wear multiple hats, yet **audit trails and risk-based independent approval** remain essential.
 
-## 7. Evidence inventory: danh sách phải đủ trước khi đóng lưu giữ
+## 7. Evidence Inventory: List Must Be Complete Before Closing Storage
 
-Một evidence manifest chuẩn có thể có:
+A structured evidence manifest might contain:
 
 ~~~yaml
 evidence_id: "EVID-LAB-012"
@@ -280,49 +280,49 @@ disposition_state: "not_approved"
 last_integrity_verification_utc: null
 ~~~
 
-Đây là **schema học tập**, không được coi là policy thực hay hash thật. Các trường trống/null cho thấy **chưa đủ dữ kiện** để hủy, không phải cho phép bỏ qua.
+This is an **educational schema**, not a live policy or real hash. Empty/null fields indicate **insufficient data** to delete, not permission to skip checks.
 
-### 7.1. Inventory phải bao phủ nhiều nơi
+### 7.1. Inventories Must Cover Multiple Locations
 
-Ngoài evidence vault chính, kiểm tra khả năng có:
+Beyond the primary evidence vault, check for:
 
-- Local workstation analyst downloads, temp folders, forensic workstation images.
+- Analyst workstation downloads, temp folders, forensic workstation images.
 - SIEM exports, search snapshots, case attachments, SOC tickets.
-- EDR/NDR consoles và vendor-managed investigations.
+- EDR/NDR consoles and vendor-managed investigations.
 - Object storage, cloud regions/replicas, immutable buckets.
 - Backups, snapshots, DR copies, tape/offline media.
-- Remote endpoint caches và files chuyển cho đối tác có quyền.
-- Data warehouses và dashboard/report exports.
-- Email/chat đã chia sẻ artifacts, nếu việc thu hồi thuộc quyền/chính sách.
-- Build/test artifacts có vô tình chứa PCAP/log snippets hay không.
+- Remote endpoint caches and files shared with authorized partners.
+- Data warehouses and dashboard/report exports.
+- Email/chat threads where artifacts were shared, if recall falls within policy/authority.
+- Build/test artifacts that may accidentally embed PCAP/log snippets.
 
-Không phải lúc nào mọi bản sao đều tìm được tuyệt đối; cần ghi **search scope, uncertainty, owners và residual risk**, không tự tuyên bố “đã xóa tất cả” khi chưa kiểm chứng.
+Finding 100% of copies is not always possible; document **search scope, uncertainty, owners, and residual risk** rather than claiming "all copies deleted" without verification.
 
-### 7.2. Một artifact có thể thuộc nhiều case
+### 7.2. One Artifact Can Belong to Multiple Cases
 
-Nếu PCAP EVID-012 thuộc case A đã đóng nhưng case B đang điều tra, disposition phải xét **tất cả case references**, kể cả legal holds riêng. Không dựa vào một ticket đã closed để xóa file đang làm bằng chứng cho ticket khác.
+If PCAP EVID-012 belongs to closed case A while case B remains active, disposition must evaluate **all case references**, including separate legal holds. Never rely on one closed ticket to delete evidence needed by another ticket.
 
-## 8. Disposition review: quyết định đúng trạng thái cuối
+## 8. Disposition Review: Choosing the Right End State
 
-**Disposition** không đồng nghĩa duy nhất “delete”. Nó là quyết định xử lý hồ sơ khi tới mốc review/expiry. Với từng evidence ID, có thể chọn **tiếp tục giữ, archive, transfer, minimize/anonymize có điều kiện hoặc destroy**, tùy chính sách và tình trạng pháp lý.
+**Disposition** does not mean only "delete". It is the decision on how to handle records at review/expiry. Per evidence ID, you may choose **continued retention, archive, transfer, conditional minimization/anonymization, or destruction**, per policy and legal status.
 
-### 8.1. Ma trận quyết định
+### 8.1. Decision Matrix
 
-| Mục đích/nhiệm vụ còn tồn tại | Trạng thái hold | Lựa chọn phù hợp | Điều kiện |
-| --- | --- | --- | --- |
-| Điều tra vẫn mở | Bất kỳ | **Preserve/retain** | Không làm mất evidence đang phục vụ điều tra |
-| Case đóng, retention chưa hết | Không | **Retain hoặc archive** | Có vault owner, integrity, access và review date |
-| Case đóng, retention hết | Active | **Preserve under hold** | Xác nhận hold scope và không xóa |
-| Case đóng, retention hết | Không có, đã xác minh | **Disposition approval review** | Xác nhận copies, case links, legal/records approval |
-| Data còn được yêu cầu bởi case khác | Tùy | **Retain/transfer ownership** | Có custody transfer và phạm vi mới |
-| Hết hạn nhưng backup immutable còn | Không | **Schedule expiry/exception** | Không tuyên bố destruction toàn bộ |
-| Được yêu cầu bàn giao sang archive khác | Tùy | **Controlled transfer** | Hash/manifest, receipt và continuity of custody |
-| Không còn căn cứ lưu bản chi tiết, aggregate còn hợp lệ | Không | **Minimize/anonymize theo policy** | Xác minh tính không thể tái nhận diện trong bối cảnh phù hợp |
-| Hết nghĩa vụ, đủ approval và phương pháp | Không | **Secure disposal** | Execution + verification + certificate |
+| Ongoing Purpose / Obligation | Hold Status | Appropriate Option | Conditions |
+|---|---|---|---|
+| Investigation still open | Any | **Preserve/retain** | Avoid losing evidence serving an active investigation |
+| Case closed, retention active | None | **Retain or archive** | Assigned vault owner, integrity, access, and review date |
+| Case closed, retention expired | Active | **Preserve under hold** | Confirm hold scope and block deletion |
+| Case closed, retention expired | None, verified | **Disposition approval review** | Confirm copies, case links, Legal/Records approval |
+| Data needed by another case | Varies | **Retain/transfer ownership** | Custody transfer and updated scope |
+| Expired, immutable backup remains | None | **Schedule expiry/exception** | Do not claim total destruction |
+| Transfer to another archive required | Varies | **Controlled transfer** | Hash/manifest, receipt, continuity of custody |
+| No basis for raw detail; aggregates valid | None | **Minimize/anonymize per policy** | Verify non-reidentifiability in relevant context |
+| Obligations ended, approvals & method ready | None | **Secure disposal** | Execution + verification + certificate |
 
-### 8.2. Tách quyết định và thực thi
+### 8.2. Separating Decision and Execution
 
-Một quyết định phải có:
+A formal decision record should capture:
 
 ~~~text
 Disposition proposal ID:
@@ -339,13 +339,13 @@ Execution change ticket and planned window:
 Verification criteria and residual risk:
 ~~~
 
-**Approval cũng có thể hết hiệu lực:** nếu legal hold xuất hiện giữa lúc phê duyệt và lúc thực thi, phải **dừng và review lại**, không dùng approval cũ để xóa.
+**Approvals can also go stale:** if a legal hold arrives between approval and execution, **halt and re-review**—never delete using a stale approval.
 
-## 9. Archive là một trạng thái lưu giữ có kiểm soát
+## 9. Archiving Is a Controlled Retention State
 
-Một số evidence không cần truy cập hàng ngày nhưng vẫn phải lưu. **Archiving** có thể giảm rủi ro thao tác nhầm và chi phí, song phải bảo đảm dữ liệu **có thể truy xuất, hiểu, xác thực và bàn giao** khi cần.
+Some evidence does not require daily access yet must be retained. **Archiving** lowers accidental-modification risks and storage cost, provided data remains **retrievable, interpretable, verifiable, and transferable** when needed.
 
-### 9.1. Kiến trúc lưu trữ minh họa
+### 9.1. Illustrative Archive Architecture
 
 ~~~mermaid
 flowchart LR
@@ -359,18 +359,18 @@ flowchart LR
     G --> H
 ~~~
 
-### 9.2. Chuẩn đầu vào archive
+### 9.2. Archive Intake Standards
 
-- **Artifact manifest:** evidence IDs, file paths/object keys, sizes, file formats, hash algorithms/values.
+- **Artifact manifest:** evidence IDs, file paths/object keys, sizes, formats, hash algorithms/values.
 - **Metadata:** capture vantage, sensor/parser version, network time source, case/owner, sensitivity, collection method.
 - **Chain of custody:** source custodian, destination custodian, transfer details, approvals.
-- **Data integrity:** pre-transfer checksum, post-transfer check ở object đích và manifest.
-- **Encryption/access:** encryption at rest/in transit, KMS/HSM/key escrow theo chính sách, role restrictions.
-- **Retention/hold:** tags và controls được gắn đúng cho object/derivatives.
-- **Retrievability:** restore/access test theo risk tier, không chỉ kiểm tra danh sách file.
-- **Format longevity:** biết cách đọc PCAPNG/JSON/proprietary evidence, parser/tool versions, schema docs.
+- **Data integrity:** pre-transfer checksums, post-transfer checks on target objects and manifest.
+- **Encryption/access:** encryption at rest/in transit, KMS/HSM/key escrow per policy, role restrictions.
+- **Retention/hold:** tags and controls properly applied to objects/derivatives.
+- **Retrievability:** restore/access testing per risk tier, not just directory listings.
+- **Format longevity:** ability to read PCAPNG/JSON/proprietary formats, parser/tool versions, schema docs.
 
-### 9.3. Transfer receipt
+### 9.3. Transfer Receipt
 
 ~~~text
 Transfer ID: TRANSFER-LAB-012
@@ -387,123 +387,123 @@ Restore sample test: pass/fail with test ID
 Transfer time UTC and two-party acknowledgment
 ~~~
 
-Không điền **YES** khi thao tác thực chưa được kiểm chứng. Receipt là kết quả của quy trình, không phải template được điền để hợp thức hóa.
+Never mark **YES** when actual verification has not occurred. A receipt documents process output, not a rubber-stamp template.
 
-### 9.4. Archive format và khả năng đọc về sau
+### 9.4. Archive Formats and Future Readability
 
-Một PCAP/PCAPNG giữ nguyên bytes nhưng sau nhiều năm có thể:
+A PCAP/PCAPNG preserving exact bytes may still years later:
 
-- Thiếu **capture metadata** (interface, snaplen, timezone, packet-loss counters).
-- Dùng encapsulation/vendor format mà công cụ hiện tại không đọc.
-- Mất **application decoder/plugin/version** dùng cho derived analysis.
-- Có chứng thư/chữ ký cần kiểm tra bằng trust anchors lịch sử.
+- Lack **capture metadata** (interfaces, snaplen, timezone, packet-loss counters).
+- Use vendor-specific encapsulation unreadable by current tools.
+- Lack the **application decoder/plugin/version** needed for derived analysis.
+- Contain certificates/signatures requiring historical trust anchors.
 
-Nên lưu **format version, minimal decoder specification và hash manifest**, kiểm thử restore+read ở chu kỳ phù hợp. **Chuyển đổi định dạng** nên tạo một derivative mới, giữ raw artifact theo retention/hold, không âm thầm ghi đè file gốc.
+Store **format versions, minimal decoder specs, and hash manifests**, testing restore + readability at appropriate intervals. **Format conversion** should create a new derivative while keeping raw artifacts per retention/hold—never silently overwrite originals.
 
-## 10. Tính toàn vẹn: hash, chữ ký, metadata và kiểm tra định kỳ
+## 10. Integrity: Hashes, Signatures, Metadata, and Periodic Checks
 
-### 10.1. Hash có và không chứng minh điều gì?
+### 10.1. What Do Hashes Prove and Not Prove?
 
-Cryptographic hash như SHA-256 giúp xác định file bytes **có thay đổi** so với digest đã ghi và bảo vệ đúng cách. Hash **không tự chứng minh**:
+Cryptographic hashes such as SHA-256 verify whether file bytes **changed** relative to a properly recorded and protected digest. Hashes **do not prove**:
 
-- Sensor ban đầu không bị tampering.
-- Host clock và timestamps chính xác.
-- PCAP chứa tất cả packets.
-- Người bị nghi là actor thực.
-- Archive owner có quyền pháp lý giữ file.
+- The initial sensor was uncompromised.
+- Host clocks and timestamps were accurate.
+- The PCAP captured every packet.
+- The suspected person was the actual actor.
+- The archive owner holds legal authority to keep the file.
 
-Tính toàn vẹn kỹ thuật cần kết hợp **provenance, authenticated source, collection log, access controls và chain of custody**.
+Technical integrity requires combining **provenance, authenticated sources, collection logs, access controls, and chain of custody**.
 
-### 10.2. Integrity verification ở từng bước
+### 10.2. Integrity Verification at Each Stage
 
-| Bước | Kiểm tra |
-| --- | --- |
-| Thu thập | Digest + kích thước + source/source-time + capture tool |
-| Đưa lên evidence vault | Verify upload complete, digest sau transfer |
-| Tạo derivative | Parent ID, method/tool/version, digest derivative |
-| Di chuyển archive | Manifest, pre/post digests, metadata consistency |
-| Restore từ archive | Bytes restored so với hash đã lưu, parsing smoke test |
-| Trước disposition | Evidence ID/size/hash, owner/hold/locations đúng |
-| Sau disposal | Kiểm tra object không còn truy xuất theo phương pháp; ghi receipt |
+| Stage | Verification |
+|---|---|
+| Collection | Digest + size + source/source-time + capture tool |
+| Vault upload | Verify upload completion, post-transfer digest |
+| Derivative creation | Parent ID, method/tool/version, derivative digest |
+| Archive migration | Manifest, pre/post digests, metadata consistency |
+| Restore from archive | Restored bytes vs. stored hash, parsing smoke test |
+| Pre-disposition | Evidence ID/size/hash, owner/hold/locations verified |
+| Post-disposal | Confirm object unretrievable per method; save receipt |
 
-### 10.3. Integrity scan và bit rot
+### 10.3. Integrity Scans and Bit Rot
 
-Storage có thể gặp **bit rot, media failure, lỗi replication hoặc silent corruption**. Archive policy nên đặt kỳ kiểm tra integrity theo **độ quan trọng và khả năng phục hồi**. Nếu hash mismatch:
+Storage can experience **bit rot, media failure, replication bugs, or silent corruption**. Archive policies should schedule integrity checks by **criticality and recoverability**. On a hash mismatch:
 
-1. Không “sửa hash mới” thành đúng mà không điều tra.
-2. Cô lập bản bị nghi lỗi và giữ log kiểm tra.
-3. So với source/raw digest đã ký/trusted ledger.
-4. Kiểm tra replicas/backups còn nguyên vẹn.
-5. Khôi phục từ bản tin cậy theo change/custody process.
-6. Ghi incident về evidence integrity và tác động pháp lý/điều tra.
+1. Never "update the hash" to make it pass without investigating.
+2. Quarantine the suspect copy and preserve check logs.
+3. Compare against signed raw digests / trusted ledgers.
+4. Inspect intact replicas/backups.
+5. Restore from a trusted copy under change/custody procedures.
+6. Log an evidence-integrity incident and assess legal/investigative impact.
 
-### 10.4. Digital signatures và audit logs
+### 10.4. Digital Signatures and Audit Logs
 
-Chữ ký điện tử phù hợp có thể xác thực người/phần mềm **ký một manifest** và giúp kiểm tra việc sửa đổi. Nó không thay kiểm tra xem manifest có **đúng tập evidence** hay không. Audit trail cần bảo vệ khỏi người có quyền thay chính evidence đồng thời xóa lịch sử truy cập; tổ chức có thể dùng **segregated append-only records** theo kiến trúc.
+Proper digital signatures authenticate the signer of a **manifest** and detect tampering. They do not verify that the manifest points to the **right set of evidence**. Audit trails must be protected from users who have rights to alter evidence and delete access logs; organizations can employ **segregated append-only records** architecturally.
 
-### 10.5. Vòng đời hash/reference sau khi hủy
+### 10.5. Lifecycle of Hashes/References Post-Disposal
 
-Sau disposal, có thể cần giữ **hash, evidence ID, loại artifact, receipt và quyết định** làm chứng từ kiểm toán theo policy riêng. Nhưng hash/metadata đôi khi có thể là dữ liệu nhạy cảm hoặc định danh gián tiếp; không mặc định giữ vĩnh viễn. **Retention của destruction certificate** là một loại hồ sơ riêng.
+After disposal, **hashes, evidence IDs, artifact types, receipts, and decisions** may need retention as audit records under a separate policy. However, hashes/metadata can occasionally be sensitive or indirect identifiers; never keep them forever by default. **Retention of destruction certificates** is its own record class.
 
-## 11. Mã hóa và quản trị khóa trong evidence vault
+## 11. Encryption and Key Governance in the Evidence Vault
 
-Archive encryption bảo vệ confidentiality nhưng không thay retention/hold và không tự bảo đảm integrity.
+Archive encryption protects confidentiality, yet does not replace retention/holds and does not by itself guarantee integrity.
 
-### 11.1. Những kiểm soát cần có
+### 11.1. Required Controls
 
-- **Encryption at rest** và encryption khi chuyển giao.
-- Quản trị **master keys/data encryption keys** theo vai trò, rotation và recovery policy.
-- Tách quyền **xem evidence** khỏi quyền **quản lý khóa/xóa evidence** khi khả thi.
-- **Audit** khi decrypt/download/restore/export.
-- Kiểm tra **backup/escrow** các khóa cần thiết để phục hồi archive.
-- Đảm bảo retention của **encrypted artifacts và keys** nhất quán với legal hold.
-- Khóa không còn cần giữ được xử lý theo **cryptographic lifecycle** được duyệt.
+- **Encryption at rest** and encryption in transit.
+- Role-based governance of **master keys/data encryption keys**, rotation, and recovery policies.
+- Separation between **evidence viewing rights** and **key management/evidence deletion rights** where feasible.
+- **Auditing** on decrypt/download/restore/export events.
+- Verifying **backup/escrow** for keys needed to restore archives.
+- Aligning retention of **encrypted artifacts and keys** with legal holds.
+- Disposing of unneeded keys via an approved **cryptographic lifecycle**.
 
-### 11.2. Lỗi khi chỉ giữ ciphertext
+### 11.2. Failure Modes of Holding Ciphertext Alone
 
-Nếu archive vẫn còn nhưng khóa giải mã bị hủy trước retention expiry, bằng chứng có thể **không thể truy cập** dù files tồn tại. Ngược lại, nếu keys còn trên backup hoặc được dùng chung cho nhiều objects, một thao tác “crypto erase” trên một key copy có thể **không làm mất khả năng giải mã**.
+If archives persist after decryption keys are destroyed prior to retention expiry, evidence becomes **unreadable** despite files existing. Conversely, if keys remain in backups or are shared across objects, "crypto-erasing" one key copy may **fail to revoke decryptability**.
 
-### 11.3. Backup keys và legal hold
+### 11.3. Key Backups and Legal Holds
 
-Khi có hold, phải xét cả **KMS key deletion schedule, BYOK/HYOK dependencies, backups/escrow, HSM recovery**, vì sự cố mất key cũng có thể vi phạm nghĩa vụ bảo toàn. Không đưa khóa bí mật vào evidence manifest; chỉ dùng **key reference** và policy controls.
+Under a hold, inspect **KMS key deletion schedules, BYOK/HYOK dependencies, backups/escrow, and HSM recovery**, since losing keys can effectively destroy preserved evidence. Never store secret keys inside evidence manifests; use **key references** and policy controls only.
 
-## 12. Quản lý access và kết thúc quyền của đội điều tra
+## 12. Access Management and Offboarding the Investigative Team
 
-Khi case chuyển sang archive hoặc đóng, việc giữ nguyên quyền đọc rộng của analysts là **rủi ro** ngay cả khi chưa xóa file.
+Once a case moves to archive or closes, leaving broad analyst read access intact is a **risk** even before files are deleted.
 
-### 12.1. Review quyền theo trạng thái
+### 12.1. Reviewing Access by State
 
-| Trạng thái | Quyền truy cập hợp lý |
-| --- | --- |
-| Active incident | Nhóm IR được chỉ định, access logging |
-| Working analysis | Người phân tích theo nhiệm vụ, quyền với raw/derivative tách biệt |
-| Case closed, retention active | Chỉ custodians/authorized reviewers và request-based access |
-| Legal hold | Preservation controls, truy cập theo hold scope và need-to-know |
-| Long-term archive | Roles hạn chế, break-glass có audit/approval |
-| Disposition execution | Approver, executor và verifier theo phân tách trách nhiệm |
-| Post-disposition | Chỉ metadata/receipt còn được phép giữ |
+| State | Appropriate Access |
+|---|---|
+| Active incident | Designated IR team, access logging |
+| Working analysis | Tasked analysts, raw/derivative permissions separated |
+| Case closed, retention active | Custodians/authorized reviewers and request-based access only |
+| Legal hold | Preservation controls, access scoped to hold and need-to-know |
+| Long-term archive | Restricted roles, break-glass with audit/approval |
+| Disposition execution | Approver, executor, and verifier under separation of duties |
+| Post-disposition | Only permitted metadata/receipts remain accessible |
 
-### 12.2. Quy trình revoke access
+### 12.2. Access Revocation Workflow
 
-1. Xuất danh sách **users, groups, roles, service accounts, token grants và external shares**.
-2. Xác định ai vẫn cần phục vụ audit/hold và owner cho future requests.
-3. Gỡ **case-specific temporary grants** theo approval.
-4. Thu hồi **sharing links, API tokens, temporary export credentials** khi không cần.
-5. Kiểm tra **effective permissions** thay vì chỉ policy config (kể cả inherited roles).
-6. Kiểm toán event **access revoke** và thử rằng unauthorized principal không còn đọc được.
-7. Giữ kênh truy xuất hợp lệ cho **custodians hoặc legal hold users**.
+1. Export lists of **users, groups, roles, service accounts, token grants, and external shares**.
+2. Identify who still requires access for audits/holds and assign an owner for future requests.
+3. Remove **case-specific temporary grants** per approval.
+4. Revoke unnecessary **sharing links, API tokens, and temporary export credentials**.
+5. Inspect **effective permissions** rather than surface policy configs (including inherited roles).
+6. Audit the **access revoke** event and verify unauthorized principals can no longer read.
+7. Maintain authorized retrieval channels for **custodians or legal hold users**.
 
-**Revoke analyst access** khác **delete evidence** và có thể được thực hiện khi retention vẫn còn.
+**Revoking analyst access** differs from **deleting evidence** and can occur while retention remains active.
 
-### 12.3. Authorized restore không được làm mất chain of custody
+### 12.3. Authorized Restores Must Preserve Chain of Custody
 
-Khi archive được restore phục vụ case mới, ghi **requestor, authorization, source manifest, restore destination, checksum, purpose, new copy ID và retention linkage**. Không để các bản restore tồn tại vô thời hạn ở workstation không có inventory.
+When an archive is restored for a new case, log **requestor, authorization, source manifest, restore target, checksum, purpose, new copy ID, and retention link**. Never leave restored copies sitting indefinitely on uninventoried workstations.
 
-## 13. Bản sao ở cloud, SIEM, tickets và bên thứ ba
+## 13. Copies Across Cloud, SIEM, Tickets, and Third Parties
 
-Một artifact có thể được sao chép tự động hoặc thủ công qua nhiều systems, mỗi nơi có mô hình retention và deletion semantics khác nhau.
+An artifact may be copied automatically or manually across many systems, each with different retention and deletion semantics.
 
-### 13.1. Bản đồ dữ liệu theo nơi
+### 13.1. Location Map
 
 ~~~mermaid
 flowchart TD
@@ -521,113 +521,113 @@ flowchart TD
     V --> I
 ~~~
 
-### 13.2. Mỗi destination cần metadata riêng
+### 13.2. Each Destination Requires Separate Metadata
 
-| Trường | Ví dụ lý do cần |
-| --- | --- |
-| **Copy/replica ID** | Không nhầm original và derivative |
-| **Destination owner** | Ai có quyền thực hiện disposition |
-| **Storage service/region** | Data residency và replication boundaries |
-| **Retention/hold controls** | Có policy/hold theo object/case không? |
-| **Access class** | Raw PCAP nhạy cảm không giống report summary |
-| **Disposal support** | Delete object, lifecycle expiry, media sanitize hoặc vendor request |
-| **Verification method** | Audit response, object inventory, receipt, deletion attestation |
-| **Backup dependencies** | Bản sao có xuất hiện trong snapshots/DR không? |
+| Field | Why Needed |
+|---|---|
+| **Copy/replica ID** | Avoid confusing originals with derivatives |
+| **Destination owner** | Who holds authority to execute disposition |
+| **Storage service/region** | Data residency and replication boundaries |
+| **Retention/hold controls** | Are object/case policies or holds applied? |
+| **Access class** | Sensitive raw PCAP differs from summary reports |
+| **Disposal support** | Object delete, lifecycle expiry, media sanitize, or vendor request |
+| **Verification method** | Audit responses, object inventories, receipts, deletion attestations |
+| **Backup dependencies** | Do copies appear in snapshots/DR? |
 
-### 13.3. Cloud deletion khác toàn bộ physical erasure
+### 13.3. Cloud Deletion Differs from Total Physical Erasure
 
-Xóa object qua API có thể khiến object không còn truy xuất theo quyền bình thường nhưng dữ liệu vật lý có thể được nhà cung cấp xử lý theo **replication, retention, versioning và backend lifecycle**. Không tuyên bố “mọi byte đã bị ghi đè trên thiết bị” khi chỉ có **DeleteObject API success**. Dùng **provider commitments/attestations**, cơ chế mã hóa hoặc chính sách sanitize được duyệt và ghi rõ mức xác minh.
+Deleting an object via API removes normal retrieval access, while physical bytes are handled by the provider according to **replication, retention, versioning, and backend lifecycles**. Never declare "every byte overwritten on disk" from a **DeleteObject API success** alone. Rely on **provider commitments/attestations**, encryption, or approved sanitization policies and state exact verification limits.
 
-### 13.4. Versioning và delete markers
+### 13.4. Versioning and Delete Markers
 
-Trong một object store có **versioning**, thao tác delete có thể chỉ thêm **delete marker** trong khi các **previous versions** vẫn tồn tại. Cần biết retention/hold và version policy, kiểm tra **all versions/replicas** trong scope trước khi chứng nhận disposition. Không chạy script purge phiên bản trên production khi chưa có thẩm quyền.
+In a **versioned** object store, a standard delete may merely write a **delete marker** while **previous versions** remain intact. Understand retention/hold and version policies, inspecting **all versions/replicas** in scope before certifying disposition. Never run version-purge scripts in production without authorization.
 
-### 13.5. Ticket và chat attachments
+### 13.5. Ticket and Chat Attachments
 
-Một sanitized summary trong ticket khác về độ nhạy với raw PCAP được upload. Inventory cần ghi **report recipients, attachment owners, external sharing và chính sách xóa của hệ thống**, không cố “xóa hoàn toàn email đã gửi” nếu sản phẩm/giới hạn pháp lý không cho phép; ghi rõ phần không thể thu hồi.
+A sanitized summary in a ticket has different sensitivity from an uploaded raw PCAP. Inventories must track **report recipients, attachment owners, external shares, and system deletion limits**—do not promise to "completely erase already-sent emails" if platform/legal limits prohibit it; document non-recoverable copies.
 
-## 14. Backups, snapshots, DR và immutable/WORM storage
+## 14. Backups, Snapshots, DR, and Immutable/WORM Storage
 
-### 14.1. Vì sao backup là điểm khó?
+### 14.1. Why Are Backups Difficult?
 
-Backup thường tối ưu **khôi phục dữ liệu**, không phải xóa một file đơn lẻ ngay lập tức. Một artifact đã hết hạn ở primary store có thể còn trong **encrypted snapshots, incremental backups, offline tape hoặc DR region**.
+Backups optimize **data recovery**, not instant surgical deletion of a single file. An artifact expired from primary storage may persist in **encrypted snapshots, incremental backups, offline tapes, or DR regions**.
 
-### 14.2. Các tình huống
+### 14.2. Scenarios
 
-| Tình huống | Điều cần làm |
-| --- | --- |
-| Backup cho phép granular delete an toàn | Theo quy trình đã duyệt, không phá khả năng restore dữ liệu khác |
-| Backup chỉ hết hạn theo vòng đời | Ghi **scheduled expiry và coverage**, theo dõi tới khi hết |
-| Immutable/WORM lock chưa hết | Giữ nguyên, ghi blocker/expiry, không bypass |
-| Legal hold bảo toàn cả backups | Suspend expiry theo scope hợp lệ |
-| Backup chứa nhiều case/dữ liệu chung | Không destroy toàn backup chỉ vì một artifact hết hạn |
-| DR copy trên region khác | Kiểm tra owner, residency, policy và verification |
-| Backup thiếu khả năng chứng minh từng object đã purge | Nêu limitation; không cấp false attestation |
+| Scenario | Required Action |
+|---|---|
+| Backup supports safe granular delete | Follow approved process without breaking restore for other data |
+| Backup expires only via lifecycle | Record **scheduled expiry and coverage**; track until expiry |
+| Immutable/WORM lock still active | Leave intact, log blocker/expiry, never bypass |
+| Legal hold covers backups | Suspend expiry within valid scope |
+| Backup bundles multiple cases/shared data | Never destroy the whole backup for one expired artifact |
+| DR copy in another region | Check owner, residency, policy, and verification |
+| Backup cannot prove per-object purge | State limitation; do not issue false attestation |
 
-### 14.3. WORM là bảo vệ, cũng tạo ràng buộc
+### 14.3. WORM Protects, Yet Adds Constraints
 
-**Write Once Read Many (WORM)** hoặc object retention lock giúp giảm nguy cơ evidence bị sửa/xóa, nhưng có thể khiến hủy trước thời hạn **không khả thi**, kể cả khi bản chính hết mục đích. Phải thiết kế retention policy đúng **trước khi bật khóa bất biến** và có quy trình exception/legal review.
+**Write Once Read Many (WORM)** or object retention locks protect evidence from tampering/deletion, yet can make early disposal **impossible** even after primary purpose ends. Design retention policies carefully **before applying immutable locks** and define exception/legal review workflows.
 
-### 14.4. Backup lifecycle và hold release
+### 14.4. Backup Lifecycle and Hold Release
 
-Sau release hold, **không tự động xóa mọi backups ngay lập tức**: kiểm tra các retention rules khác, khả năng restore, dependencies và approval. Một backup đang hết hạn theo chính sách có thể được giữ tới lần lifecycle purge hợp lệ. Trong disposition report, ghi **“primary removed; backup retained until scheduled expiry”** nếu thực tế như vậy.
+After a hold releases, **do not immediately wipe all backups**: check other retention rules, restore needs, dependencies, and approvals. Expiring backups may remain until the next valid lifecycle purge. In disposition reports, state **"primary removed; backup retained until scheduled expiry"** if accurate.
 
-### 14.5. Kiểm thử restore trước khi long-term archive
+### 14.5. Testing Restores Prior to Long-Term Archival
 
-Một archive có hash đúng nhưng không thể giải mã/đọc file hoặc thiếu metadata vẫn có thể thất bại mục đích lưu giữ. Phải thử **restore + verification + parser/readability** phù hợp với risk tier; test bản sao, không làm thay đổi raw artifact.
+An archive with valid hashes that cannot be decrypted/parsed or lacks metadata still fails its preservation purpose. Perform **restore + verification + parser/readability tests** proportional to risk tier; test on copies without altering raw artifacts.
 
-## 15. Pre-disposition review: kiểm tra lần cuối trước thao tác không thể đảo ngược
+## 15. Pre-Disposition Review: Final Gate Before Irreversible Actions
 
-Thời điểm một yêu cầu được ký và thời điểm triển khai có thể cách nhau nhiều ngày. Trong thời gian đó có thể xuất hiện **legal hold mới, incident liên quan, storage migration hoặc copy mới**. Vì vậy cần **pre-execution gate** ngay trước thao tác.
+Days may pass between signing an approval and executing it. Meanwhile, a **new legal hold, related incident, storage migration, or new copy** may emerge. Thus a **pre-execution gate** is mandatory right before execution.
 
-### 15.1. Bảy câu hỏi tối thiểu
+### 15.1. Seven Minimum Gate Questions
 
-1. Evidence ID/object version chính xác và **hash/inventory** có khớp manifest không?
-2. Retention expiry đã thực sự tới theo **đúng trigger/timezone/policy version** chưa?
-3. Có **active/pending/disputed hold** nào mới không?
-4. Có **cross-case references hoặc pending appeals/requests** chưa xử lý không?
-5. Approval còn hiệu lực cho **đúng scope, phương pháp và địa điểm** không?
-6. Mọi **primary, replicas, derivatives, snapshots, vendor copies, backups** đã được phân loại với trạng thái rõ không?
-7. Có **verification plan, designated executor, independent reviewer và rollback/exception approach** phù hợp không?
+1. Are exact evidence IDs/object versions and **hashes/inventory** aligned with the manifest?
+2. Has retention truly expired per the **exact trigger/timezone/policy version**?
+3. Are there any new **active/pending/disputed holds**?
+4. Are there unresolved **cross-case references or pending appeals/requests**?
+5. Is approval still valid for the **exact scope, method, and locations**?
+6. Are all **primary copies, replicas, derivatives, snapshots, vendor copies, and backups** accounted for with clear states?
+7. Are the **verification plan, designated executor, independent reviewer, and rollback/exception paths** ready?
 
-Nếu bất kỳ điều kiện quan trọng nào là **unknown**, dừng, xác minh, hoặc tạo exception với approver; không coi unknown là “không có rủi ro”.
+If any critical check is **unknown**, halt, investigate, or file an approved exception—never treat unknown as "no risk".
 
-### 15.2. Khóa thao tác trên đúng tập object
+### 15.2. Locking Operations to Exact Target Objects
 
-Không dùng filename prefix mơ hồ như **case-\*** để chọn hàng nghìn objects. Dùng **immutable evidence IDs, exact object/version references hoặc approved manifest**, kiểm tra dry-run listing và số lượng/size trước khi có change approval.
+Never use broad filename prefixes like **`case-*`** to select thousands of objects. Use **immutable evidence IDs, exact object/version references, or approved manifests**, checking dry-run listings and object/byte counts before change approval.
 
-**Số lượng đối tượng chọn để hủy** phải khớp scope đã ký. Nếu phát sinh object ngoài manifest, dừng và investigate; không “mở rộng” lệnh vì tiện.
+**Selected targets for disposal** must exactly match the signed scope. If unexpected objects appear outside the manifest, halt and investigate; never "broaden" commands for convenience.
 
-### 15.3. Hai cấp phê duyệt theo rủi ro
+### 15.3. Two-Tier Approvals for High-Risk Evidence
 
-Với raw PCAP liên quan pháp lý hoặc hồ sơ có dữ liệu cá nhân nhạy cảm, tổ chức có thể yêu cầu:
+For raw PCAPs involving legal matters or records with sensitive personal data, organizations may require:
 
-- **Records/Legal approval** cho điều kiện được disposition.
-- **Technical execution authorization** cho chính xác phương pháp, địa điểm, thời gian và người kiểm chứng.
+- **Records/Legal approval** confirming disposition eligibility.
+- **Technical execution authorization** specifying exact method, location, window, and verifier.
 
-Hệ thống nên kiểm tra quyền bằng **policy-as-code/approval workflow** nếu phù hợp, nhưng không bỏ human escalation cho tình huống hold hoặc ownership bất định.
+Enforce checks via **policy-as-code/approval workflows** where helpful, while preserving human escalation for holds or ambiguous ownership.
 
-## 16. Các phương án hủy an toàn và giới hạn xác minh
+## 16. Safe Disposal Methods and Verification Limits
 
-**Secure disposal** là lựa chọn kỹ thuật phù hợp để làm dữ liệu không thể truy xuất theo mức rủi ro/chính sách. Không nên đồng nhất **nhấn Delete, dọn Recycle Bin, ghi đè file một lần, cryptographic erase và hủy vật lý media**: chúng có tiền đề và mức assurance khác nhau.
+**Secure disposal** makes data unretrievable per risk/policy. Never equate **pressing Delete, emptying Recycle Bin, single-pass file overwrite, cryptographic erasure, and physical media destruction**: each rests on different assumptions and yields different assurance.
 
-### 16.1. Phân loại phương pháp
+### 16.1. Method Taxonomy
 
-| Phương pháp | Ý tưởng | Giới hạn cần biết |
-| --- | --- | --- |
-| **Logical deletion** | Xóa tham chiếu/object hoặc quyền truy cập thông thường | Snapshots, versions, recovery areas, backups có thể còn |
-| **Application/API deletion** | Dùng workflow chính thức của storage/SaaS | Phụ thuộc provider retention/replication semantics |
-| **Media sanitization** | Làm dữ liệu trên phương tiện không còn phục hồi theo mức kiểm soát | Phải phù hợp media technology và chính sách, có verification |
-| **Cryptographic erase** | Làm key material cần thiết để giải mã không còn sử dụng được | Chỉ đáng tin khi encryption/key scope và key destruction đáp ứng tiền đề |
-| **Physical media destruction** | Loại bỏ/tiêu hủy vật lý theo quy trình | Không áp dụng tùy tiện với shared cloud storage; có chi phí/chain of custody |
-| **Scheduled backup expiry** | Để backup hết hạn theo lifecycle có kiểm soát | Không chứng minh đã biến mất trước expiry; phải ghi pending |
-| **Anonymization/minimization** | Giữ phần dữ liệu không còn nhận dạng theo tiêu chí phù hợp | Có nguy cơ tái nhận diện; không mặc định tương đương hủy |
+| Method | Concept | Key Limitations |
+|---|---|---|
+| **Logical deletion** | Removes reference/object or normal access | Snapshots, versions, recovery areas, backups may persist |
+| **Application/API deletion** | Uses official storage/SaaS workflow | Subject to provider retention/replication semantics |
+| **Media sanitization** | Renders data unrecoverable on media per controlled level | Must match media technology and policy, with verification |
+| **Cryptographic erase** | Renders decryption key material unusable | Trustworthy only when encryption/key scope and key destruction hold |
+| **Physical media destruction** | Physically destroys media per SOP | Not arbitrarily applicable to shared cloud storage; needs chain of custody |
+| **Scheduled backup expiry** | Lets backups expire under controlled lifecycles | Does not prove immediate absence; must track pending |
+| **Anonymization/minimization** | Retains de-identified data per criteria | Re-identification risk; not automatically equivalent to disposal |
 
-### 16.2. Clear, purge, destroy là các mức mục tiêu chứ không phải một lệnh
+### 16.2. Clear, Purge, Destroy Are Target Levels, Not Single Commands
 
-Trong quy trình sanitization, các khái niệm **clear/purge/destroy** thường chỉ các mức loại bỏ khả năng khôi phục khác nhau. Lựa chọn phụ thuộc **độ nhạy, threat model, loại phương tiện và yêu cầu quản trị**. Không gán một thuật toán ghi đè duy nhất phù hợp mọi HDD, SSD, tape, cloud object hoặc thiết bị chuyên dụng.
+In sanitization frameworks, **clear/purge/destroy** denote progressively stronger resistance against recovery. Choice depends on **sensitivity, threat model, media type, and governance requirements**. Never assume one overwrite pass fits every HDD, SSD, tape, cloud object, or specialized device.
 
-### 16.3. Lựa chọn phương pháp theo kiểm soát thực tế
+### 16.3. Selecting Methods by Actual Control
 
 ~~~mermaid
 flowchart TD
@@ -639,64 +639,64 @@ flowchart TD
     D --> F
     E --> G["Pending until eligible completion"]
     F --> H{"Verification complete for scoped copies?"}
-    H -->|Có| I["Issue precise disposition certificate"]
-    H -->|Chưa| G
+    H -->|Yes| I["Issue precise disposition certificate"]
+    H -->|No| G
 ~~~
 
-### 16.4. Vì sao bài không đưa lệnh xóa production?
+### 16.4. Why This Lesson Excludes Production Delete Commands
 
-Một lệnh xóa theo đường dẫn hoặc bucket prefix có thể làm mất **bằng chứng thuộc case khác, backup hoặc dữ liệu không thuộc scope**. Quy trình triển khai phải dựa trên **manifest chính xác, approvals, quyền hạn, công cụ vendor và môi trường**; bài chỉ cung cấp các kiểm tra, mô hình ra quyết định và lab không phá dữ liệu.
+A delete command targeting a path or bucket prefix can destroy **evidence belonging to another case, backups, or out-of-scope data**. Production execution must follow **exact manifests, approvals, permissions, vendor tools, and local environments**; this lesson provides checks, decision models, and non-destructive lab exercises.
 
-## 17. Hủy theo loại phương tiện: HDD, SSD, USB, tape và VM disks
+## 17. Disposal by Media Type: HDD, SSD, USB, Tape, and VM Disks
 
-### 17.1. HDD truyền thống
+### 17.1. Traditional HDDs
 
-Với ổ đĩa từ tính do tổ chức sở hữu, phương pháp sanitization phải được chọn theo **media/vendor capabilities, tình trạng thiết bị, data classification và quy trình đã duyệt**. Một file-level overwrite không chứng minh mọi bản sao, filesystem journal, snapshots hoặc spare regions đã xử lý.
+For organization-owned magnetic disks, choose sanitization per **media/vendor capabilities, device health, data classification, and approved SOPs**. File-level overwriting does not guarantee all copies, filesystem journals, snapshots, or spare sectors are cleared.
 
-### 17.2. SSD, NVMe, flash và wear leveling
+### 17.2. SSD, NVMe, Flash, and Wear Leveling
 
-**Wear leveling, overprovisioning, remapped blocks và controller behavior** có thể khiến ghi đè logical file không bảo đảm toàn bộ flash cells cũ bị ghi. Cần sử dụng **supported sanitize/secure erase mechanisms** và đánh giá cryptographic erase nếu encryption architecture đáp ứng. Đừng đoán mức assurance dựa trên “đã ghi số 0 vào file”.
+**Wear leveling, overprovisioning, remapped blocks, and controller logic** can leave old flash cells untouched by logical file overwrites. Use **supported sanitize/secure erase mechanisms** and evaluate cryptographic erase when encryption architecture meets criteria. Never assume assurance from "wrote zeros to the file".
 
-### 17.3. USB/SD/removable media
+### 17.3. USB/SD/Removable Media
 
-Removable media có thể thất lạc, hỏng hoặc không hỗ trợ sanitize đáng tin. Khi hết vòng đời:
+Removable media is easily lost, damaged, or lacks reliable sanitize support. At end of life:
 
-- Có inventory **serial/asset ID** nếu khả dụng.
-- Xác nhận owner và evidence scope.
-- Chọn phương pháp theo media class.
-- Ghi custody transfer tới bộ phận xử lý.
-- Nhận **certificate/receipt và reconciliation** của thiết bị.
+- Record **serial/asset ID** where available.
+- Confirm owner and evidence scope.
+- Select method per media class.
+- Log custody transfer to the disposal processor.
+- Obtain **certificates/receipts and device reconciliation**.
 
-Không tuyên bố đã hủy nếu USB được gửi cho vendor nhưng chưa có bằng chứng vendor nhận/xử lý theo thỏa thuận.
+Never declare media destroyed upon handing a USB drive to a vendor without confirmation of receipt and agreed processing.
 
-### 17.4. Tape/offline backups
+### 17.4. Tape/Offline Backups
 
-Tape có thể chứa nhiều case/đối tượng. Việc hủy một cuộn tape vì một PCAP hết hạn có thể làm mất hồ sơ khác vẫn có nghĩa vụ lưu. Phải quản lý **media catalog, expiration, hold và chain of custody** ở mức tape set và các record bên trong.
+Tapes often aggregate multiple cases/objects. Destroying a tape because one PCAP expired can wipe other records still under retention. Manage **media catalogs, expiration dates, holds, and chain of custody** at both tape-set and contained-record levels.
 
-### 17.5. VM disk images và snapshots
+### 17.5. VM Disk Images and Snapshots
 
-Xóa một file trong máy ảo không nhất thiết xóa bytes ở **base disk, checkpoints, snapshots, replication images hoặc cloud volume backups**. Nếu evidence được chứa trong VM image, inventory phải liên kết **disk versions/snapshots/backups và encryption keys**, không chỉ filesystem path hiện tại.
+Deleting a file inside a VM does not necessarily erase bytes inside **base disks, checkpoints, snapshots, replication images, or cloud volume backups**. When evidence lived inside a VM image, inventories must link **disk versions/snapshots/backups and encryption keys**, not just current guest paths.
 
-### 17.6. Thiết bị lỗi và media không đọc được
+### 17.6. Failed Devices and Unreadable Media
 
-Một ổ hỏng không thể verify từng byte không nên được coi là “đã an toàn vì không mount được”. Cần **quy trình destruction/sanitization cho failed media**, ghi serial, custody và verification phù hợp. Nếu nhà cung cấp chỉ trả “device retired” mà không có attestation cần thiết, phải ghi limitation.
+A broken drive that cannot be verified byte-for-byte must not be deemed "safe because it won't mount". Apply **failed-media destruction/sanitization SOPs**, logging serials, custody, and appropriate verification. If a vendor returns only "device retired" without required attestation, document the limitation.
 
-## 18. Cryptographic erase: mạnh khi tiền đề đúng, nguy hiểm nếu hiểu sai
+## 18. Cryptographic Erase: Powerful When Premises Hold, Dangerous When Misunderstood
 
-**Cryptographic erase (CE)** dựa trên việc dữ liệu được mã hóa đủ tốt và việc làm không còn khả năng dùng **key material** khiến ciphertext không thể giải mã theo threat model. CE có thể phù hợp với cloud/SSD/encrypted vault nhưng cần đánh giá kỹ trước khi coi đã disposal.
+**Cryptographic erase (CE)** relies on strong encryption of data and rendering **key material** unusable so ciphertext becomes unrecoverable under the threat model. CE suits clouds/SSDs/encrypted vaults when thoroughly evaluated prior to claiming disposal.
 
-### 18.1. Các điều kiện phải kiểm tra
+### 18.1. Conditions That Must Be Verified
 
-1. Dữ liệu luôn được **mã hóa thích hợp trước khi ghi lên media** trong phạm vi cần hủy.
-2. Thuật toán/key management đáp ứng mức an toàn và threat model.
-3. Key nằm trong **đúng scope**, không dùng chung với dữ liệu vẫn phải giữ.
-4. Không có **plaintext copies, unencrypted caches, temp files hoặc extracted derivatives** ngoài phạm vi.
-5. Mọi **key copies, backup/escrow, recovery material và wrapped-key versions** được xử lý theo policy.
-6. Không có **active legal hold** yêu cầu giữ khả năng giải mã.
-7. Key deletion/revocation thực sự có hiệu lực theo **provider/HSM semantics**, không chỉ request accepted.
-8. Có kiểm chứng và **audit record** đáp ứng yêu cầu disposition.
+1. Data was always **properly encrypted before hitting media** across the scoped target.
+2. Algorithms/key management satisfy security standards and threat models.
+3. Keys are **strictly scoped**—not shared with data that must remain retained.
+4. No **plaintext copies, unencrypted caches, temp files, or extracted derivatives** exist out of scope.
+5. All **key copies, backups/escrow, recovery material, and wrapped-key versions** are handled per policy.
+6. No **active legal hold** requires preserving decryption capability.
+7. Key deletion/revocation truly takes effect per **provider/HSM semantics**, beyond just request acceptance.
+8. Verification and **audit records** satisfy disposition requirements.
 
-### 18.2. Ví dụ key hierarchy
+### 18.2. Key Hierarchy Example
 
 ~~~text
 Evidence object ciphertext
@@ -711,99 +711,99 @@ Question:
   Does the active hold require key preservation?
 ~~~
 
-Nếu chỉ xóa một bản wrapped DEK nhưng còn bản recoverable ở nơi khác, không được chứng nhận đã CE hoàn tất. Nếu xóa **KEK dùng chung**, có thể làm mất khả năng đọc những evidence khác chưa hết hạn, gây hậu quả nghiêm trọng.
+Deleting one wrapped DEK while a recoverable copy sits elsewhere does not certify complete CE. Destroying a **shared KEK** can render unrelated unexpired evidence unreadable, causing severe damage.
 
-### 18.3. Rotation khác destruction
+### 18.3. Rotation Differs from Destruction
 
-**Key rotation** có thể tạo key mới và giữ khả năng giải mã dữ liệu cũ bằng key trước hoặc rewrap; vì vậy **rotation không mặc định là cryptographic erasure**. Muốn khẳng định CE, phải kiểm tra thực tế **khả năng phục hồi từ tất cả key paths có quyền**.
+**Key rotation** may generate a new key while preserving decryption of older data via prior keys or rewrapping; hence **rotation is not automatically cryptographic erasure**. Certifying CE requires verifying **actual unrecoverability across all authorized key paths**.
 
-### 18.4. Encryption key không chứng minh toàn bộ copies đã xóa
+### 18.4. Encryption Keys Do Not Cover Unencrypted Copies
 
-Nếu có **PCAP được trích thành CSV plaintext** ở analyst workstation hoặc được dán vào ticket, CE ở evidence vault không ảnh hưởng các bản sao đó. Cần **lineage và copy inventory**.
+If a **PCAP was exported as a plaintext CSV** onto an analyst workstation or pasted into a ticket, CE in the evidence vault leaves those copies untouched. Maintain **lineage and copy inventories**.
 
-### 18.5. Không dùng CE để giải quyết hold conflict
+### 18.5. Never Use CE to Bypass Hold Conflicts
 
-Khi retention hoặc legal hold đang có hiệu lực, việc hủy key cần để đọc evidence có thể tương đương làm mất bằng chứng. Quy trình phê duyệt phải đối chiếu **records/hold policy** trước mọi key lifecycle action có tác động không thể đảo ngược.
+While retention or a legal hold applies, destroying keys needed to read evidence can equate to spoliation/evidence loss. Approval workflows must check **records/hold policies** before irreversible key lifecycle actions.
 
-## 19. Bên thứ ba, SaaS và xác nhận disposition
+## 19. Third Parties, SaaS, and Disposition Confirmation
 
-Khi evidence đã được chia sẻ cho **cloud provider, MSSP, forensic consultancy, external counsel hoặc vendor support**, tổ chức cần hiểu **ai sở hữu data, ai xử lý deletion/retention và ai có thể chứng nhận kết quả**.
+When evidence was shared with **cloud providers, MSSPs, forensic consultants, external counsel, or vendor support**, determine **who owns data, who executes deletion/retention, and who certifies outcomes**.
 
-### 19.1. Điều cần có trong yêu cầu gửi vendor
+### 19.1. What to Include in Vendor Requests
 
-- Evidence/copy IDs hoặc exact data scope.
-- Contractual **retention/disposal obligation** và thẩm quyền yêu cầu.
-- Xác nhận không có **hold/other obligation** ngăn hủy.
-- Loại dữ liệu (raw PCAP, log export, report, derived files).
-- Địa điểm/region/tenancy khi có.
-- Cách vendor xử lý **replicas, backups, subprocessors và immutable storage**.
-- Thời điểm dự kiến và giới hạn thực tế của deletion.
-- Cách vendor cung cấp **attestation/receipt, exception hoặc residual retention**.
+- Exact evidence/copy IDs or data scope.
+- Contractual **retention/disposal obligations** and requesting authority.
+- Confirmation that no **holds/other obligations** block disposal.
+- Data types (raw PCAPs, log exports, reports, derived files).
+- Locations/regions/tenancies if applicable.
+- How the vendor handles **replicas, backups, subprocessors, and immutable storage**.
+- Expected timeline and practical deletion limits.
+- How the vendor will provide **attestation/receipts, exceptions, or residual retention**.
 
-### 19.2. Đọc vendor attestation chính xác
+### 19.2. Reading Vendor Attestations Accurately
 
-| Vendor nói | Có thể kết luận | Không nên kết luận |
-| --- | --- | --- |
-| “Deleted from active service” | Không còn phục vụ trong active scope vendor xác nhận | Mọi backup/physical media đã purge |
-| “Scheduled to expire from backups” | Có kế hoạch expiry được khai báo | Backup đã được hủy ngay |
-| “Encryption key disabled” | Khóa bị disable theo service semantics | Không có key copies hoặc plaintext khác |
-| “All contract-defined copies disposed” | Vendor attest scope theo hợp đồng | Những nơi ngoài hợp đồng do người dùng tự tạo |
-| “Ticket closed” | Support workflow kết thúc | Data disposition được chứng minh hoàn toàn |
+| Vendor States | Permissible Conclusion | Must Not Conclude |
+|---|---|---|
+| "Deleted from active service" | No longer served in the vendor's confirmed active scope | All backups/physical media purged |
+| "Scheduled to expire from backups" | Expiry plan declared | Backups already destroyed today |
+| "Encryption key disabled" | Key disabled per service semantics | No other key copies or plaintext exist |
+| "All contract-defined copies disposed" | Vendor attests contract scope | Out-of-contract copies created by users |
+| "Ticket closed" | Support workflow ended | Data disposition fully proven |
 
-### 19.3. Khi vendor từ chối hoặc không thể hủy ngay
+### 19.3. When Vendors Refuse or Cannot Dispose Immediately
 
-Ghi **exception ID, lý do, contractual/technical limitation, copy scopes, owner, residual risk, review date và compensating controls**. Chỉ ghi hoàn tất khi **mức hoàn tất thực sự** được chứng minh. Không dùng tuyên bố chung chung “vendor đã xử lý” thay cho attestation trong đúng phạm vi.
+Log **exception ID, reason, contractual/technical limit, copy scopes, owner, residual risk, review date, and compensating controls**. Mark complete only to the **actual verified extent**. Never use vague notes like "vendor handled it" in place of scoped attestations.
 
-### 19.4. Mỗi tổ chức có bản sao riêng
+### 19.4. Separate Organizational Copies
 
-Nếu báo cáo được gửi cho external counsel hoặc cơ quan có thẩm quyền theo quy trình, bên nhận có thể có **nghĩa vụ bảo quản độc lập**. Không tự yêu cầu xóa trái thẩm quyền hoặc giả định tổ chức có quyền xóa data trong hệ thống bên nhận. Điều này cần được Legal/Records giải quyết.
+When reports were disclosed to external counsel or regulators under formal process, recipients may carry **independent preservation obligations**. Never issue unauthorized deletion demands or assume authority over another organization's systems; Legal/Records must handle this.
 
-## 20. Verification sau disposition: điều gì thực sự được xác minh?
+## 20. Post-Disposition Verification: What Is Actually Verified?
 
-### 20.1. Xác nhận xóa logic và xóa thực tế khác nhau
+### 20.1. Logical vs. Physical Deletion Confirmation
 
-Một API trả trạng thái thành công chỉ chứng minh **hệ thống chấp nhận thao tác theo semantics đã định**. Cần kiểm tra:
+An API returning success proves only that **the system accepted the call per its defined semantics**. Verify:
 
-1. **Đúng evidence IDs/version IDs** đã xử lý.
-2. Object không còn **truy xuất trong active scope** theo yêu cầu.
-3. **Previous versions/replicas** đã được xử lý hoặc còn với exception rõ.
-4. **Backup/DR copies** ở trạng thái đã xử lý hoặc chờ expiry có owner.
-5. Vendor attestation phù hợp với thỏa thuận.
-6. **Hold/retention audit** không ghi sai hoặc mâu thuẫn.
-7. **Disposition evidence** được lưu vào đúng ledger và phê duyệt closure.
+1. **Exact evidence IDs/version IDs** processed.
+2. Objects are no longer **retrievable within active scope** as required.
+3. **Previous versions/replicas** were processed or logged under explicit exceptions.
+4. **Backup/DR copies** are processed or tracked pending expiry with an owner.
+5. Vendor attestations match agreements.
+6. **Hold/retention audits** show no errors or conflicts.
+7. **Disposition evidence** is saved in the ledger and closure approved.
 
-### 20.2. Verification matrix
+### 20.2. Verification Matrix
 
-| Scope | Kỹ thuật xác minh minh họa | Mức khẳng định |
-| --- | --- | --- |
-| Primary object | Inventory/read attempt theo quyền và service API | Không còn truy xuất ở primary scope |
-| Versioned object | Object version list/lifecycle audit theo service | Các versions trong scope đã xử lý |
-| Storage media | Vendor sanitize result, serial/custody receipt | Media xử lý theo SOP/attestation |
-| Cryptographic erase | Key lifecycle audit, thiết kế key scope, validation | Key path trong scope không còn khả dụng |
-| Local working copies | Approved endpoint inventory/removal attestation | Các copies được kiểm tra không còn |
-| Backups | Backup catalog/expiry job report | Backup đã hết hoặc còn theo lịch nêu rõ |
-| External vendor | Contractual completion confirmation | Vendor attest trong phạm vi xác định |
-| Case/ticket copies | Attachment inventory và access revocation log | Những attachments trong scope đã được xử lý |
+| Scope | Illustrative Verification Technique | Assertion Level |
+|---|---|---|
+| Primary object | Authorized inventory/read check per service API | No longer retrievable in primary scope |
+| Versioned object | Object version listing/lifecycle audit per service | Scoped versions processed |
+| Storage media | Vendor sanitize output, serial/custody receipt | Media processed per SOP/attestation |
+| Cryptographic erase | Key lifecycle audit, key-scope design, validation | Scoped key paths unusable |
+| Local working copies | Approved endpoint inventory/removal attestation | Checked copies absent |
+| Backups | Backup catalog/expiry job report | Backups expired or tracked on stated schedule |
+| External vendor | Contractual completion confirmation | Vendor attests within defined scope |
+| Case/ticket copies | Attachment inventory and access revocation logs | Scoped attachments processed |
 
-### 20.3. Không “kiểm thử” bằng cách khôi phục secret ngoài thẩm quyền
+### 20.3. Never "Test" by Recovering Out-of-Scope Secrets
 
-Một phép xác minh không nên đòi analyst tìm cách **tái tạo credential, giải mã trái phép traffic hoặc truy cập vùng storage ngoài quyền**. Dùng các control-plane/service-supported verification methods phù hợp, với test accounts và scope được phê duyệt.
+Verification must never ask analysts to **reconstruct credentials, decrypt traffic without authority, or probe out-of-scope storage**. Use supported control-plane verification methods with approved test accounts and scope.
 
-### 20.4. Verification fail
+### 20.4. When Verification Fails
 
-Nếu một phần không xử lý được:
+If any portion remains unresolved:
 
-- **Không ký “fully disposed”**.
-- Ghi precisely **scope completed, scope pending/blocked, reason**.
-- Tạm giữ metadata/approval/custody và mở follow-up.
-- Không tiếp tục xóa lan rộng ngoài manifest để “đạt 100%”.
-- Gắn owner, review date và ngưỡng escalation.
+- **Do not sign "fully disposed"**.
+- Record precisely **completed scope, pending/blocked scope, and reason**.
+- Retain metadata/approvals/custody and open follow-up tracking.
+- Never widen deletions beyond the manifest just to hit "100%".
+- Assign an owner, review date, and escalation threshold.
 
-## 21. Chứng nhận hủy và hồ sơ kết thúc (certificate/closure record)
+## 21. Destruction/Disposition Certificates and Closure Records
 
-**Certificate of destruction/disposition** là hồ sơ xác nhận một thao tác theo phương pháp, thời gian và phạm vi đã thực hiện. Nó **không tự chứng minh** đã xử lý những bản sao nằm ngoài những gì ghi trong chứng nhận.
+A **certificate of destruction/disposition** confirms an action performed under a stated method, timestamp, and scope. It **does not prove** disposal of copies omitted from the certificate.
 
-### 21.1. Những trường nên có
+### 21.1. Recommended Fields
 
 ~~~yaml
 certificate_id: "CERT-LAB-012"
@@ -826,46 +826,46 @@ chain_of_custody_ref: "CUSTODY-LAB-012"
 certificate_retention_class: "SEPARATE_POLICY_REQUIRED"
 ~~~
 
-Đây là **bản mẫu chưa thực thi**. Không chuyển trạng thái sang PASS nếu vẫn có backup pending hoặc phương pháp chưa được áp theo policy.
+This is an **unexecuted template**. Never flip status to PASS while backups remain pending or policy-approved methods remain unapplied.
 
-### 21.2. Câu chữ xác nhận nên chính xác
+### 21.2. Precise Certification Wording
 
-Không nên:
+Avoid:
 
-> “Toàn bộ bằng chứng đã bị xóa vĩnh viễn khỏi mọi hệ thống.”
+> "All evidence has been permanently deleted from all systems."
 
-Khi thực tế chỉ biết primary object đã xóa và backup còn theo vòng đời, viết:
+When only the primary object was deleted while backups await lifecycle expiry, write:
 
-> “Bản active trong evidence vault đã được disposition theo approval X và được xác minh không còn truy xuất tại scope Y. Backup copy Z đang chờ scheduled expiry theo policy P; hồ sơ vẫn mở ở trạng thái partial completion.”
+> "The active copy in the evidence vault was disposed per approval X and verified unretrievable within scope Y. Backup copy Z awaits scheduled expiry per policy P; the record remains open in partial-completion status."
 
-### 21.3. Closure record không được gây hồi sinh secrets
+### 21.3. Closure Records Must Not Resurrect Secrets
 
-Không dán raw PCAP, tokens hoặc full content vào certificate. Dùng **evidence IDs, hash values nếu policy cho phép, method, scope, storage class, approvals và links tới restricted ledger**.
+Never paste raw PCAPs, tokens, or full payloads into certificates. Reference **evidence IDs, hashes if policy permits, method, scope, storage class, approvals, and links to restricted ledgers**.
 
-### 21.4. Retention của chứng nhận
+### 21.4. Certificate Retention
 
-Hồ sơ về việc hủy có thể phải **giữ dài hơn hoặc khác** bằng chứng đã hủy, tùy quy định. Giữ đúng những metadata cần cho accountability, có phân loại và lịch review riêng, không dùng “đã xóa PCAP” làm lý do tự động xóa dấu vết quyết định.
+Disposal records may need to be **kept longer than or differently from** the disposed evidence depending on regulations. Retain only metadata needed for accountability under its own classification and review schedule—never use "the PCAP was deleted" as an excuse to auto-delete decision audit trails.
 
-## 22. Exception, partial completion và tranh chấp
+## 22. Exceptions, Partial Completion, and Disputes
 
-Quy trình disposition thực tế thường không kết thúc gọn bằng một nút Delete. Cần mô hình quản lý trường hợp ngoại lệ.
+Real-world disposition rarely finishes cleanly with one Delete click. Maintain an exception-handling model.
 
-### 22.1. Các trường hợp cần mở exception
+### 22.1. Cases Requiring Exceptions
 
-| Trường hợp | Trạng thái đúng | Hành động |
-| --- | --- | --- |
-| Vendor không gửi deletion attestation | **Vendor verification pending** | Theo dõi contract/SLA/escalation |
-| Immutable backup chưa hết TTL | **Retained until scheduled expiry** | Ghi backup ID, due date, owner |
-| Object version còn do hold khác | **Hold retained** | Kiểm tra và giải quyết scope theo thẩm quyền |
-| Không rõ nơi copy một PCAP đã chia sẻ | **Inventory incomplete** | Điều tra scope, hạn chế quyền, ghi residual risk |
-| Integrity mismatch trước archive | **Quarantined for review** | Điều tra corruption/tampering, không hủy nguồn |
-| KMS key shared với evidence khác | **Crypto erase not eligible** | Chọn phương pháp khác, review key hierarchy |
-| Requester không có thẩm quyền disposition | **Approval rejected** | Escalate tới Records/Legal/owner |
-| Case khác vừa reopen | **Disposition suspended** | Review dependencies và hold |
+| Scenario | Correct Status | Action |
+|---|---|---|
+| Vendor fails to send deletion attestation | **Vendor verification pending** | Follow up via contract/SLA/escalation |
+| Immutable backup TTL not expired | **Retained until scheduled expiry** | Log backup ID, due date, owner |
+| Object version held by another hold | **Hold retained** | Inspect and resolve scope via authority |
+| Copy location of shared PCAP unknown | **Inventory incomplete** | Investigate scope, restrict access, log residual risk |
+| Integrity mismatch before archive | **Quarantined for review** | Investigate corruption/tampering; do not destroy source |
+| KMS key shared with other evidence | **Crypto erase not eligible** | Pick alternative method; review key hierarchy |
+| Requestor lacks disposition authority | **Approval rejected** | Escalate to Records/Legal/owner |
+| Another case just reopened | **Disposition suspended** | Review dependencies and holds |
 
-### 22.2. Exception không được ẩn khỏi dashboard
+### 22.2. Never Hide Exceptions from Dashboards
 
-Một dashboard có thể báo:
+A dashboard might report:
 
 ~~~text
 Cases reviewed for disposition:      30
@@ -877,79 +877,79 @@ Pending vendor/backup verification:   2
 All values are illustrative.
 ~~~
 
-Không báo **“30 cases destroyed”** khi 10 case có trạng thái khác. Thước đo nên phân biệt **approved, executed, verified, partial và held**.
+Never report **"30 cases destroyed"** when 10 sit in other states. Metrics must separate **approved, executed, verified, partial, and held**.
 
-### 22.3. Không làm giảm khả năng điều tra còn mở
+### 22.3. Preserving Integrity When Cases Reopen
 
-Trong trường hợp một incident được reopen sau khi dữ liệu đã disposition hợp lệ, đội điều tra chỉ dùng **những artifacts thực sự còn tồn tại và các record được phép giữ**. Không bịa reconstruction để thay raw evidence đã mất. Nếu retention policy dẫn đến mất dữ liệu cần thiết cho recurring incidents, ghi **lesson learned** và review policy, không tự đổ lỗi cho người làm đúng quy trình.
+If an incident reopens after lawful evidence disposal, investigators must use only **artifacts still genuinely preserved and permitted records**. Never fabricate reconstructions to replace properly purged raw evidence. If retention policy caused loss of evidence needed for recurring incidents, log a **lesson learned** and review policy rather than blaming staff who followed procedure.
 
-### 22.4. Trường hợp yêu cầu xóa dữ liệu cá nhân
+### 22.4. Personal Data Deletion Requests
 
-Yêu cầu của chủ thể dữ liệu có thể tương tác với **nghĩa vụ lưu giữ bằng chứng, legal hold và regulatory obligations**. Không hứa xóa ngay mọi evidence nếu có yêu cầu bảo toàn hợp lệ; cũng không viện dẫn “security” để giữ vô hạn. Quyết định cần từ **Privacy/Legal/Records**, và hồ sơ phải phản ánh **phạm vi được xóa, phạm vi phải giữ, lý do và thời điểm xem lại**.
+Data-subject erasure requests can intersect **evidence preservation duties, legal holds, and regulatory obligations**. Never promise immediate deletion when valid holds exist; conversely, never cite "security" for indefinite retention. Obtain decisions from **Privacy/Legal/Records**, documenting **deleted scope, retained scope, basis, and next review date**.
 
-## 23. Runbook từ case closure đến evidence storage closure
+## 23. End-to-End Runbook: From Case Closure to Evidence Storage Closure
 
-Runbook nên có thể **thực hiện lặp lại, kiểm toán được và dừng an toàn** khi xuất hiện dữ liệu mới. Các bước không thay thế legal approval của tổ chức.
+Runbooks must be **repeatable, auditable, and fail-safe** when new facts emerge. Steps do not replace organizational legal approvals.
 
-### Giai đoạn A — Đóng phần điều tra và chuyển giao
+### Phase A — Investigation Closure and Handoff
 
-1. Incident commander/case owner xác nhận **phạm vi phân tích đã kết thúc hoặc được bàn giao**.
-2. Kiểm tra **case report, timeline, findings, corrective actions, pending technical investigation** và yêu cầu lưu dữ liệu.
-3. Xuất danh sách **raw evidence và derivatives**, liên kết từng file với evidence ID.
-4. So sánh **custody ledger, forensic workstation, incident ticket, SIEM exports, cloud store và shared copies**.
-5. Khóa/ghi trạng thái final **analysis outputs**, không chỉnh sửa raw evidence.
-6. Chuyển quyền lưu giữ sang **evidence custodian/records owner** nếu cần.
+1. Incident commander/case owner confirms **analysis scope concluded or handed off**.
+2. Review **case report, timeline, findings, corrective actions, pending technical investigations**, and data retention needs.
+3. Export full list of **raw evidence and derivatives**, linking every file to an evidence ID.
+4. Reconcile **custody ledger, forensic workstations, incident tickets, SIEM exports, cloud stores, and shared copies**.
+5. Lock/finalize **analysis outputs** without altering raw evidence.
+6. Transfer custody to **evidence custodian/records owner** as needed.
 
-### Giai đoạn B — Retention và holds
+### Phase B — Retention and Holds
 
-1. Xác định **policy/version và retention trigger** cho từng artifact class.
-2. Review **all active/pending/disputed legal holds**, litigation/audit/regulatory requests.
-3. Xác định **cross-case dependencies** và người chịu trách nhiệm.
-4. Ghi **expiry/review date** theo timezone và luật/chính sách áp dụng.
-5. Nếu có hold, **freeze disposition trong scope** và lập kỳ review.
-6. Nếu chưa hết retention, chọn **retain/archive** thay vì hủy.
+1. Identify **policy/version and retention trigger** per artifact class.
+2. Review **all active/pending/disputed legal holds**, litigation, audits, and regulatory requests.
+3. Identify **cross-case dependencies** and responsible owners.
+4. Record **expiry/review dates** per applicable timezone and policy/law.
+5. If held, **freeze disposition within scope** and schedule reviews.
+6. If retention remains active, select **retain/archive** instead of disposal.
 
-### Giai đoạn C — Archival/transfer khi cần
+### Phase C — Archival/Transfer When Needed
 
-1. Xác định archive class, encryption keys, immutable/hold settings và access model.
-2. Lập **manifest** và hash/integrity baseline của raw/derivatives trong scope.
-3. Chuyển giao qua kênh được phê duyệt, ghi **source/destination custodian**.
-4. So pre/post digests, file counts, sizes, metadata và case references.
-5. Thử **authorized restore/readability** đúng loại artifact.
-6. Revoke working grants/temporary copies theo approval và scope.
-7. Ghi **transfer receipt, archive owner, next review**.
+1. Determine archive class, encryption keys, immutable/hold settings, and access model.
+2. Prepare **manifest** and hash/integrity baseline for scoped raw/derivatives.
+3. Transfer over approved channels, logging **source/destination custodians**.
+4. Compare pre/post digests, file counts, sizes, metadata, and case references.
+5. Perform **authorized restore/readability tests** suited to artifact type.
+6. Revoke working grants/temporary copies per approval and scope.
+7. Record **transfer receipt, archive owner, and next review**.
 
-### Giai đoạn D — Disposition approval khi hết điều kiện giữ
+### Phase D — Disposition Approval When Retention Ends
 
-1. Chạy **pre-disposition gate** ngay trước dự kiến thực thi.
-2. Chuẩn bị exact **evidence/version/copy manifest** và method phù hợp media.
-3. Review **backup, snapshots, replicas, shared keys, vendors, external copies**.
-4. Lấy approvals với **scope/method/expiry** rõ; không mở rộng theo prefix tùy ý.
-5. Chỉ định **executor, verifier, rollback/exception route**, change window.
-6. Tách dữ liệu chưa đủ điều kiện (hold/pending/unknown) khỏi tập được phép xử lý.
+1. Run **pre-disposition gate** right before scheduled execution.
+2. Prepare exact **evidence/version/copy manifest** and media-appropriate method.
+3. Review **backups, snapshots, replicas, shared keys, vendors, and external copies**.
+4. Obtain approvals with explicit **scope/method/expiry**; never broaden via arbitrary prefixes.
+5. Assign **executor, verifier, rollback/exception path**, and change window.
+6. Separate ineligible data (held/pending/unknown) from the approved execution batch.
 
-### Giai đoạn E — Thực hiện và xác minh
+### Phase E — Execution and Verification
 
-1. Thực hiện theo **SOP và công cụ vendor** được duyệt, không chạy lệnh ad hoc từ tài liệu này.
-2. Ghi execution audit: **time, actor, service/API, object versions/media IDs, result codes**.
-3. Verify đúng scope qua **control-plane inventory, supported media attestations, key audit, vendor receipts**.
-4. Kiểm tra **secondary copies và backup status**; phân loại fully vs partial.
-5. Nếu fail/partial, **dừng, isolate pending records, mở exception**.
-6. Đối chiếu kết quả với manifest/approval và ký xác nhận theo thẩm quyền.
+1. Execute using approved **SOPs and vendor tools**—never ad hoc commands from documentation.
+2. Record execution audit: **time, actor, service/API, object versions/media IDs, result codes**.
+3. Verify exact scope via **control-plane inventory, supported media attestations, key audits, vendor receipts**.
+4. Inspect **secondary copies and backup status**; classify fully vs. partially complete.
+5. On failure/partial completion, **halt, isolate pending records, open an exception**.
+6. Reconcile outcomes against manifest/approval and sign verification per authority.
 
-### Giai đoạn F — Đóng hồ sơ lưu giữ
+### Phase F — Closing the Storage Record
 
-1. Phát hành **disposition/transfer certificate** có scope chính xác.
-2. Cập nhật evidence ledger: archived, held, disposed, partially complete hoặc exception.
-3. Bảo vệ **minimal audit metadata**, giữ theo lịch retention riêng.
-4. Thu hồi **temporary accesses, links, service credentials và testing artifacts**.
-5. Ghi những **known residual copies, expiry dates, vendor pending items**.
-6. Bàn giao dashboard/report cho Records/Legal/Security assurance.
-7. Rà soát lessons learned về **capture scope, data minimization, backups và key management**.
+1. Issue **disposition/transfer certificate** stating exact scope.
+2. Update the evidence ledger: archived, held, disposed, partially complete, or exception.
+3. Protect **minimal audit metadata**, retaining it under its own schedule.
+4. Revoke **temporary accesses, links, service credentials, and testing artifacts**.
+5. Record **known residual copies, expiry dates, and vendor pending items**.
+6. Deliver dashboard/report to Records/Legal/Security assurance.
+7. Review lessons learned on **capture scope, data minimization, backups, and key management**.
 
-## 24. Workflow trạng thái và các điểm dừng bắt buộc
+## 24. State Workflow and Mandatory Stop Points
 
-### 24.1. State machine
+### 24.1. State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -972,34 +972,34 @@ stateDiagram-v2
     ClosedRecord --> [*]
 ~~~
 
-**State machine không cho phép** nhảy thẳng từ **case closed** sang **VerifiedComplete**. Phải qua retention/hold review, approval, execution và verification.
+**The state machine forbids** jumping directly from **case closed** to **VerifiedComplete**. Every item must pass retention/hold review, approval, execution, and verification.
 
 ### 24.2. Invariants
 
-Một số quy tắc không được vi phạm:
+Rules that must never be violated:
 
-- **Held ⇒ no destructive disposition trong scope**.
-- **Unknown hold ⇒ chưa eligible**.
-- **Approval scope ⇒ execution scope phải là tập con hoặc bằng**, không vượt.
+- **Held ⇒ no destructive disposition in scope**.
+- **Unknown hold ⇒ not eligible**.
+- **Execution scope must be a subset of or equal to approval scope**, never exceeding it.
 - **Execution success ≠ verification success**.
-- **Unresolved copies ⇒ không fully complete**.
-- **Archive transfer ⇒ phải có receipt và integrity check**.
-- **Raw evidence đã disposed ⇒ không còn được dùng như artifact đang lưu**, chỉ tham chiếu metadata theo policy.
-- **Case reopen ⇒ kiểm tra retention/dependencies**, không tự tái tạo dữ liệu.
+- **Unresolved copies ⇒ not fully complete**.
+- **Archive transfer ⇒ requires receipt and integrity check**.
+- **Disposed raw evidence ⇒ no longer usable as a live artifact**, only metadata referenced per policy.
+- **Reopened case ⇒ inspect retention/dependencies**, never fabricate missing data.
 
-### 24.3. Concurrency và race condition
+### 24.3. Concurrency and Race Conditions
 
-Hai automation có thể cạnh tranh: một job tự xóa object lúc hết TTL và một investigator tạo legal hold cùng thời điểm. Giải pháp thiết kế là **central hold/retention authority, atomic/transactional policy gate nếu nền tảng hỗ trợ, lock/lease ở disposition workflow và audit log**. Không dựa vào email thông báo đơn lẻ để bảo đảm job tự động không chạy.
+Two automated jobs can race: a TTL expiration job deleting an object at the exact moment an investigator applies a legal hold. Architectural safeguards include **centralized hold/retention authority, atomic/transactional policy gates where supported, workflow locks/leases, and audit logs**. Never rely solely on notification emails to stop automated deletion jobs.
 
-### 24.4. Điều kiện automation thất bại
+### 24.4. Failure Modes of Automation
 
-Nếu retention engine không truy cập được hold registry, hoặc registry trả lỗi/timeouts, workflow cần **fail safely** theo chính sách bảo toàn: tạm dừng destructive action và escalation. Không diễn giải response rỗng thành “không có hold”.
+If the retention engine cannot reach the hold registry, or the registry times out/errors, workflows must **fail safely** toward preservation: halt destructive actions and escalate. Never interpret an empty or failed response as "no hold".
 
-## 25. Automation và policy-as-code: chỉ tự động hóa sau khi có quyết định
+## 25. Automation and Policy-as-Code: Automate Only After Decisions
 
-Automation có ích khi evidence nhiều, nhưng destructive operations phải có **clear authority, narrow scope, idempotence và verification**. Chỉ nên tự động hóa những bước kiểm tra/chuẩn hóa có rủi ro thấp trước; hủy cuối cùng theo quy định.
+Automation helps at scale, yet destructive actions require **clear authority, narrow scope, idempotence, and verification**. Automate low-risk checks and normalization first; final disposal remains governed by policy.
 
-### 25.1. Pseudocode kiểm tra eligibility (không phải lệnh xóa)
+### 25.1. Eligibility Evaluation Pseudocode (Non-Destructive)
 
 ~~~text
 function evaluateDisposition(evidence, policy, holdRegistry):
@@ -1025,9 +1025,9 @@ function evaluateDisposition(evidence, policy, holdRegistry):
 No deletion is performed by this function.
 ~~~
 
-### 25.2. Workflow phải ghi phiên bản policy
+### 25.2. Workflows Must Record Policy Versions
 
-Ví dụ một decision:
+Sample decision output:
 
 ~~~json
 {
@@ -1048,53 +1048,53 @@ Ví dụ một decision:
 }
 ~~~
 
-Đây là **fixture mô phỏng**, không phải quyết định thực tế cho case ngoài lab.
+This is a **simulated fixture**, not a live decision for an actual case.
 
-### 25.3. Kiểm soát jobs tự xóa theo TTL
+### 25.3. Controlling Automated TTL Deletion Jobs
 
-Một job auto-delete nên:
+An auto-delete job should feature:
 
-- Có **policy owner, source of truth và current hold registry**.
-- Chỉ thao tác với object **đã được phép**, dùng manifest chính xác.
-- Có **dry-run mode** và log candidate count/total bytes.
-- Có **approver/checkpoint** theo mức risk.
-- Kiểm tra again ngay trước execution.
-- Báo **execution result + failed objects + pending backups**.
-- Không ghi nhãn full completion nếu verification chưa đạt.
+- **Policy owner, source of truth, and current hold registry**.
+- Operation strictly on **authorized objects** via exact manifests.
+- **Dry-run mode** logging candidate counts and total bytes.
+- Risk-tiered **approver/checkpoints**.
+- Re-verification immediately before execution.
+- Reporting **execution results + failed objects + pending backups**.
+- Never marking full completion before verification passes.
 
-### 25.4. Thay đổi retention policy
+### 25.4. Modifying Retention Policies
 
-Nếu policy mới kéo dài hoặc rút ngắn thời hạn:
+When a new policy extends or shortens retention:
 
-1. Review ảnh hưởng với Legal/Records/Privacy.
-2. Không thay silent trên dữ liệu có active hold.
-3. Lưu **policy version/effective date và affected evidence IDs**.
-4. Có migration/exception plan cho storage lock không điều chỉnh được.
-5. Test **retention trigger và timezone calculations** bằng fixtures.
-6. Ghi thông tin nào đã disposed hợp lệ dưới policy cũ nếu có; không bịa dữ liệu đã mất.
+1. Review impact with Legal/Records/Privacy.
+2. Never silently override active holds.
+3. Record **policy version/effective date and affected evidence IDs**.
+4. Prepare migration/exception plans for unadjustable storage locks.
+5. Test **retention triggers and timezone calculations** using fixtures.
+6. Document what was lawfully disposed under the prior policy; never invent lost data.
 
-## 26. Các chỉ số vận hành cho kết thúc vòng đời
+## 26. Operational Metrics for Lifecycle Closure
 
-Một dashboard tốt giúp giảm **quá hạn retention, tồn đọng hold và thất thoát bằng chứng** mà không tạo động cơ hủy nhanh bằng mọi giá.
+Sound dashboards reduce **over-retention, stalled holds, and evidence loss** without incentivizing reckless deletion.
 
-### 26.1. Các KPI/SLI có ý nghĩa
+### 26.1. Meaningful KPIs/SLIs
 
-| Chỉ số | Cách diễn giải | Cạm bẫy |
-| --- | --- | --- |
-| **Evidence inventory completeness** | % artifacts có owner, location và class rõ | “Unknown copies” bị bỏ khỏi denominator |
-| **Retention classification coverage** | % evidence có policy/trigger/version hợp lệ | Assign default TTL vô căn cứ |
-| **Hold compliance** | % hold-scoped artifacts được preserve/acknowledged | Chỉ đếm email đã gửi |
-| **Archive integrity verification pass rate** | % archives trong test scope khớp manifest và đọc được | Chỉ hash mà không restore |
-| **Access recertification completion** | % cases đã review privileged/shared access | Config revoke nhưng effective role vẫn mở |
-| **Eligible disposition backlog** | Số artifacts đủ điều kiện nhưng chưa được xử lý | Không phân biệt held và pending approval |
-| **Disposition execution success** | % actions thực hiện theo approved scope | API success không chứng minh all copies |
-| **Verified completion rate** | % requests xác minh đủ phạm vi đã duyệt | Gộp partial/pending vào complete |
-| **Pending copy/backup expiry age** | Tuổi của residual copies có owner và due date | Gọi scheduled expiry là destroyed |
-| **Vendor attestation latency** | Thời gian nhận xác nhận từ vendor | SLA quá nhanh khuyến khích xác nhận thiếu scope |
-| **Integrity exceptions** | Số hash/restore mismatches theo risk | Tự sửa manifest che lỗi |
-| **PII minimization incidents** | Lỗi tạo thêm bản sao/dữ liệu nhạy cảm ngoài scope | Không phát hiện uploads vào ticket/chat |
+| Metric | Interpretation | Pitfalls |
+|---|---|---|
+| **Evidence inventory completeness** | % of artifacts with clear owner, location, and class | "Unknown copies" omitted from denominator |
+| **Retention classification coverage** | % of evidence with valid policy/trigger/version | Assigning arbitrary default TTLs |
+| **Hold compliance** | % of hold-scoped artifacts preserved/acknowledged | Counting only sent emails |
+| **Archive integrity verification pass rate** | % of tested archives matching manifests and readable | Hashing without testing restore |
+| **Access recertification completion** | % of cases with privileged/shared access reviewed | Policy revoked while effective role stayed open |
+| **Eligible disposition backlog** | Eligible artifacts awaiting processing | Mixing held items with pending approvals |
+| **Disposition execution success** | % of actions executed per approved scope | API success does not prove all copies |
+| **Verified completion rate** | % of requests verified across full approved scope | Counting partial/pending as complete |
+| **Pending copy/backup expiry age** | Age of residual copies with owner and due date | Calling scheduled expiry "destroyed" |
+| **Vendor attestation latency** | Time to receive vendor confirmation | Overly fast SLAs encourage incomplete attestations |
+| **Integrity exceptions** | Count of hash/restore mismatches by risk | Updating manifests to hide errors |
+| **PII minimization incidents** | Unscoped sensitive copies/exposures | Uncaught uploads to tickets/chat |
 
-### 26.2. Định nghĩa tỷ lệ hoàn tất
+### 26.2. Defining Completion Rate
 
 \[
 \text{Verified disposition rate} =
@@ -1102,87 +1102,87 @@ Một dashboard tốt giúp giảm **quá hạn retention, tồn đọng hold v�
 {\text{eligible disposition requests reviewed}} \times 100\%
 \]
 
-Khi reporting, tách **held, ineligible, approved, executed, partially verified, fully verified**. Một artifact có immutable backup còn 6 tháng không nên được gán là “fully destroyed” chỉ vì active object đã xóa.
+When reporting, separate **held, ineligible, approved, executed, partially verified, and fully verified**. An artifact with an immutable backup lasting 6 more months must not be counted "fully destroyed" merely because the active object was deleted.
 
-### 26.3. Dashboard ví dụ (dữ liệu giả)
+### 26.3. Sample Dashboard (Simulated Data)
 
-| Tình trạng | Số requests | Hành động |
-| --- | ---: | --- |
-| Retain/archive còn hạn | 48 | Integrity và access review định kỳ |
-| Active/pending hold | 7 | Preservation controls và hold review |
-| Eligible, chờ approval | 9 | Records/Legal review |
-| Approved, chưa execution | 4 | Kiểm tra copy manifest và scheduling |
-| Executed, pending backup/vendor | 5 | Theo dõi partial completion |
-| Fully verified + certificate | 22 | Đóng record theo retention riêng |
+| Status | Request Count | Action |
+|---|---:|---|
+| Active retain/archive | 48 | Periodic integrity and access reviews |
+| Active/pending hold | 7 | Preservation controls and hold reviews |
+| Eligible, awaiting approval | 9 | Records/Legal review |
+| Approved, pending execution | 4 | Check copy manifest and scheduling |
+| Executed, pending backup/vendor | 5 | Track partial completion |
+| Fully verified + certificate | 22 | Close record under separate retention |
 
-Các số là **minh họa**, không cộng gộp thành “đã hủy 95 case”; mỗi hàng phản ánh trạng thái khác nhau.
+Numbers are **illustrative**; do not sum them into "95 cases destroyed" since each row represents a distinct state.
 
-### 26.4. Không tối ưu KPI bằng cách hủy bừa
+### 26.4. Never Optimize KPIs Through Reckless Deletion
 
-Một chỉ số **deletion throughput** cao không có nghĩa chương trình an toàn hơn. Chất lượng phụ thuộc việc **không xóa khi hold, không giữ quá hạn vô căn cứ, không làm mất chain of custody, không tạo copies nhạy cảm và không phát hành chứng nhận sai**.
+High **deletion throughput** does not mean a safer program. Quality means **never deleting under holds, never keeping indefinitely without cause, never breaking chain of custody, avoiding sensitive copy sprawl, and never issuing inaccurate certificates**.
 
-## 27. Privacy, data subject rights và nguyên tắc tối thiểu
+## 27. Privacy, Data Subject Rights, and Minimization Principles
 
-Forensic evidence có thể chứa dữ liệu nhạy cảm liên quan nhân viên, khách hàng hoặc đối tác. Quản trị vòng đời cần cân bằng **nghĩa vụ bảo toàn** và **data minimization**, không giữ vô hạn mặc định.
+Forensic evidence can hold sensitive data on employees, customers, or partners. Lifecycle governance must balance **preservation duties** with **data minimization**, avoiding indefinite default retention.
 
-### 27.1. Tối thiểu hóa ngay từ khâu thu thập
+### 27.1. Minimizing from Collection Onward
 
-Một full PCAP chứa payload HTTP plaintext có thể giữ nhiều thông tin hơn mục tiêu incident yêu cầu. Trong điều tra có quyền, nên xác định:
+A full PCAP with plaintext HTTP payloads captures more than many incidents require. In authorized investigations, assess:
 
-- Có cần **full packet bytes** hay chỉ flow metadata/pcap filter?
-- Có thể ghi **request ID, route template, status, byte counts** thay raw body không?
-- Khi nào được tạo derivatives đã redacted/anonymized?
-- Raw evidence nào cần preserve nguyên trạng để bảo toàn integrity, và quyền xem nó là gì?
-- Có cách chuyển các báo cáo sang aggregated forms sau case không?
+- Are **full packet bytes** needed, or only flow metadata/filtered PCAP?
+- Can **request IDs, route templates, statuses, and byte counts** suffice instead of raw bodies?
+- When can redacted/anonymized derivatives be produced?
+- Which raw evidence must remain unaltered for integrity, and who can view it?
+- Can reports shift to aggregated forms post-case?
 
-**Không sửa raw evidence đã có** để “che PII”; tạo bản sanitized derivative với lineage, giữ/disposing bản gốc đúng policy.
+**Never edit existing raw evidence** to "mask PII"; build sanitized derivatives with lineage while retaining/disposing originals per policy.
 
-### 27.2. Confidentiality của custody/disposition ledger
+### 27.2. Confidentiality of Custody/Disposition Ledgers
 
-Evidence ID kết hợp **ngày, site, username, IP, DNS domain và ticket title** có thể làm lộ thông tin điều tra. Bảng metadata cần **access class, retention và audit** riêng; không phải cứ không có PCAP bytes là có thể public.
+Evidence IDs combined with **dates, sites, usernames, IPs, DNS domains, and ticket titles** can leak investigative details. Metadata tables require their own **access classification, retention, and auditing**—lacking raw PCAP bytes does not make ledgers public.
 
-### 27.3. Anonymization không đơn giản là bỏ username
+### 27.3. Anonymization Is More Than Stripping Usernames
 
-Một mạng nội bộ với IP/port/time chính xác có thể được re-identify bằng NAT/IdP logs khác. **Pseudonymization** và **irreversible anonymization** là hai mục tiêu khác nhau; khi đánh giá còn dữ liệu cá nhân hay không, cần xem khả năng liên kết lại **theo bối cảnh và nguồn phụ trợ**.
+Internal network IPs/ports/timestamps can be re-identified using NAT/IdP logs. **Pseudonymization** and **irreversible anonymization** are distinct goals; when evaluating whether personal data remains, check linkability **given context and auxiliary records**.
 
-### 27.4. Giữ có mục đích và review định kỳ
+### 27.4. Purpose-Bound Retention and Periodic Review
 
-Với data còn được giữ theo hold/retention:
+For data retained under holds/retention:
 
-- Giới hạn **purpose và access**.
-- Rà **retention deadline và hold validity**.
-- Ghi **secondary use** nếu được phép.
-- Dùng de-identified summaries khi cung cấp cho nhóm không cần raw.
-- Thực hiện data subject requests theo **Privacy/Legal process**, có lý do quyết định trong từng scope.
+- Limit **purpose and access**.
+- Review **retention deadlines and hold validity**.
+- Log **secondary uses** where authorized.
+- Provide de-identified summaries to teams not needing raw data.
+- Process data-subject requests via **Privacy/Legal workflows**, documenting rationale per scope.
 
-### 27.5. Không lấy “security” làm lý do giữ mọi log vĩnh viễn
+### 27.5. Never Cite "Security" to Keep All Logs Forever
 
-Một hệ thống lưu tất cả PCAP, logs và session identifiers không hạn định tạo **khối dữ liệu nhạy cảm lớn**, làm tăng tác động nếu vault bị compromise. Cần phân biệt **dữ liệu phục vụ incident cụ thể** với **telemetry vận hành định kỳ**, áp retention purpose/category rõ ràng và tiêu hủy có kiểm chứng.
+Retaining all PCAPs, logs, and session identifiers indefinitely creates a **massive sensitive-data target**, amplifying breach impact if the vault is compromised. Distinguish **case-specific incident evidence** from **routine operational telemetry**, enforcing explicit category retention and verified disposal.
 
-## 28. Công cụ và bước kiểm tra read-only trên evidence được phép
+## 28. Read-Only Tools and Checks on Authorized Evidence
 
-Khi cần review một artifact thật, ưu tiên **read-only inventory và integrity checks**, không thực thi hủy. Các lệnh sau dành cho **Windows PowerShell** hoặc file lab thuộc quyền quản trị; chúng **không thực hiện delete, overwrite, change ACL hay thay retention policy**.
+When reviewing real artifacts, prioritize **read-only inventory and integrity checks**—never execute destructive commands. The **Windows PowerShell** commands below target learner-owned lab files; they **perform no deletions, overwrites, ACL edits, or retention-policy changes**.
 
-### 28.1. Xem metadata cơ bản
+### 28.1. Inspecting Basic Metadata
 
 ~~~powershell
-# Trên file lab bạn sở hữu; chỉ đọc metadata.
+# On a lab file you own; read-only metadata check.
 $path = '.\evidence-lab.pcapng'
 Get-Item -LiteralPath $path |
   Select-Object Name, Length, CreationTimeUtc, LastWriteTimeUtc
 ~~~
 
-**Lưu ý:** filesystem CreationTime/LastWriteTime có thể thay khi copy/move và không chứng minh thời điểm packet được capture. Chúng chỉ là **metadata của file ở vị trí hiện tại**.
+**Note:** filesystem CreationTime/LastWriteTime can change during copies/moves and do not prove when packets were captured. They reflect only **file metadata at the current location**.
 
-### 28.2. Tính SHA-256 để đối chiếu manifest
+### 28.2. Computing SHA-256 to Compare Against Manifest
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\evidence-lab.pcapng'
 ~~~
 
-Chạy trên **artifact có quyền đọc**, không đọc file ngoài scope. Digest phải được so với **trusted manifest được lập từ thời điểm thu hoặc transfer có kiểm chứng**; một digest mới tự nó không xác nhận file là bản gốc.
+Run on **authorized artifacts**, never out-of-scope files. Digests must be checked against a **trusted manifest established at collection or verified transfer**; a fresh digest alone does not prove a file is original.
 
-### 28.3. Đối chiếu từ hai vị trí mà không thay file
+### 28.3. Comparing Two Locations Without Modifying Files
 
 ~~~powershell
 $original = Get-FileHash -Algorithm SHA256 -LiteralPath '.\evidence-lab.pcapng'
@@ -1195,12 +1195,12 @@ $archiveCopy = Get-FileHash -Algorithm SHA256 -LiteralPath '.\archive-copy-lab.p
 }
 ~~~
 
-Nếu hash khác, không tự kết luận ai đã sửa trái phép: có thể **file corruption, encoding/format transformation, sai source path hoặc copy không đầy đủ**. Giữ cả hai và điều tra lineage.
+On a mismatch, never assume unauthorized tampering automatically: check **file corruption, encoding/format conversion, wrong source path, or incomplete copy**. Preserve both copies and trace lineage.
 
-### 28.4. Kiểm tra metadata có timestamp UTC/retention trigger
+### 28.4. Checking UTC Timestamp / Retention Trigger Metadata
 
 ~~~powershell
-# Các ngày là ví dụ; không tính thời hạn pháp lý từ dữ liệu dưới đây.
+# Dates are examples; do not derive legal deadlines from this data.
 $exampleTrigger = [DateTimeOffset]::Parse(
   '2026-11-28T09:00:00+07:00',
   [System.Globalization.CultureInfo]::InvariantCulture
@@ -1208,93 +1208,93 @@ $exampleTrigger = [DateTimeOffset]::Parse(
 $exampleTrigger.ToUniversalTime().ToString('o')
 ~~~
 
-Timezone/trigger từ policy phải được xác minh trước khi tính expiry. **Một mốc ngày đã parse đúng không đồng nghĩa artifact đủ điều kiện hủy**.
+Policy timezone/triggers must be verified before calculating expiry. **Successfully parsing a date does not mean an artifact is eligible for disposal.**
 
-### 28.5. Kiểm tra archive metadata qua control plane
+### 28.5. Checking Archive Metadata via Control Plane
 
-Với cloud/object storage, chỉ sử dụng **read-only inventory/list versions/retention/hold** theo quyền; câu lệnh và API khác nhau theo provider. Ghi **bucket/object/version IDs**, tránh xuất object URLs chứa signed tokens ra ticket. Không đưa ví dụ delete/purge/force-unlock vào bài vì dễ gây mất evidence.
+For cloud/object storage, use only authorized **read-only inventory/list versions/retention/hold** APIs; exact syntax varies by provider. Record **bucket/object/version IDs**, avoiding pasting pre-signed URLs into tickets. Never include delete/purge/force-unlock snippets in training guides to avoid accidental evidence loss.
 
-### 28.6. Xem custody log và dấu vết truy cập
+### 28.6. Reviewing Custody Logs and Access Trails
 
-Kiểm tra:
+Verify:
 
-- Có ai download/restore evidence kể từ lần review cuối?
-- Có **new copy/export** nào chưa được đưa vào inventory?
-- KMS/key policy có thay đổi ảnh hưởng khả năng restore?
-- Hold registry có thay đổi sau khi retention candidate được tạo?
-- Vendor/backup lifecycle có thực sự báo hoàn thành hay chỉ scheduled?
+- Has anyone downloaded/restored the evidence since the last review?
+- Were any **new copies/exports** created outside inventory?
+- Did KMS/key policies change in ways affecting restore?
+- Did the hold registry change after the retention candidate was flagged?
+- Did vendor/backup lifecycles actually complete or merely schedule?
 
-Một file hash khớp vẫn có thể có **quyền truy cập quá rộng** hoặc đang được lưu tại sai region. Integrity là một phần của review, không phải review toàn bộ.
+A file with matching hashes can still carry **overly broad permissions** or sit in the wrong region. Integrity is one part of the review, not the entire review.
 
-## 29. Case study 1 — Incident đóng, legal hold tới trước lịch xóa
+## 29. Case Study 1 — Case Closed, Legal Hold Arrives Before Scheduled Deletion
 
-### 29.1. Bối cảnh giả định
+### 29.1. Hypothetical Context
 
-Incident **INC-LAB-A** đã đóng ngày 01/08. Một tập PCAP được đặt lịch disposition ngày 01/12 theo quy định nội bộ minh họa. Ngày 25/11, bộ phận Legal gửi thông báo preservation hold cho một tranh chấp có liên quan đến cùng host/network interval.
+Incident **INC-LAB-A** closed on 01 August. A PCAP set was scheduled for disposition on 01 December per an illustrative internal schedule. On 25 November, Legal issues a preservation hold covering a dispute involving the same host/network interval.
 
 ### 29.2. Timeline
 
-| Ngày giả định | Sự kiện | Ý nghĩa |
-| --- | --- | --- |
-| 01/08 | Case investigation closed | Không có nghĩa được hủy |
-| 10/11 | Retention job tạo candidate disposition | Chưa được thực thi |
-| 25/11 | Authorized legal hold nhận và xác nhận scope | Cần ngừng deletion với artifacts thuộc hold |
-| 26/11 | Vault/backup policy review | Kiểm tra thực tế hold đã được áp |
-| 01/12 | Candidate disposal date cũ | **Không hủy** phần đang hold |
-| Khi Legal release về sau | Hold release có thẩm quyền | Chạy lại retention/disposition review |
+| Hypothetical Date | Event | Meaning |
+|---|---|---|
+| 01 Aug | Case investigation closed | Does not permit disposal |
+| 10 Nov | Retention job creates disposition candidate | Not yet executed |
+| 25 Nov | Authorized legal hold received and scoped | Must halt deletion for held artifacts |
+| 26 Nov | Vault/backup policy review | Verify hold actually enforced |
+| 01 Dec | Prior candidate disposal date | **Do not dispose** held items |
+| Later Legal release | Authorized hold release | Re-run retention/disposition review |
 
-### 29.3. Phương án đúng
+### 29.3. Correct Handling
 
-1. Gắn **hold ID, issuer, scope, effective date** với PCAP và derivatives liên quan.
-2. Dừng **scheduled deletion job** cho đúng object versions và backed copies theo khả năng service.
-3. Xác nhận **retention lock/hold effective**, không chỉ sửa trường trong Excel/ticket.
-4. Ghi acknowledgment của custodians và vendors trong scope.
-5. Duy trì **integrity và access review** trong suốt hold.
-6. Sau release, kiểm tra cả **other holds/retention rules** trước khi disposition.
+1. Bind **hold ID, issuer, scope, and effective date** to relevant PCAPs and derivatives.
+2. Suspend **scheduled deletion jobs** across exact object versions and backed copies per service capabilities.
+3. Confirm **retention lock/hold enforcement** in storage controls, not just a spreadsheet/ticket note.
+4. Record acknowledgments from scoped custodians and vendors.
+5. Maintain **integrity and access reviews** throughout the hold.
+6. After release, check **other holds/retention rules** before disposition.
 
-### 29.4. Anti-pattern
+### 29.4. Anti-Pattern
 
-“Ticket đóng và auto-delete lịch 01/12 vẫn cứ chạy, vì hold đến muộn.” Sai: một chỉ thị bảo toàn có thẩm quyền đến **trước thao tác** có thể ngăn disposition. Không giả định rule cũ tiếp tục hợp lệ.
+"The ticket closed and the 01 Dec auto-delete job ran anyway because the hold came late." Wrong: an authorized preservation directive arriving **before execution** overrides scheduled disposition. Never assume stale eligibility stays valid.
 
-**Bài học:** trạng thái case và lịch TTL không thay thế **hold authority + pre-execution gate**.
+**Lesson:** case status and TTL schedules do not replace **hold authority + pre-execution gates**.
 
-## 30. Case study 2 — Xóa file gốc nhưng cloud versioning và backup còn
+## 30. Case Study 2 — Original Deleted While Cloud Versioning and Backups Remain
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một tổ chức giữ **network-forensics.pcapng** trong object storage có versioning và có backup cross-region. Đội Storage được phép xóa bản active sau retention review. API trả success; dashboard đánh dấu “hủy sạch 100%”.
+An organization stores **network-forensics.pcapng** in versioned object storage with cross-region backups. Storage ops is authorized to delete the active object after retention review. The API returns success; the dashboard reports "100% cleanly destroyed".
 
-### 30.2. Bằng chứng sau thao tác
+### 30.2. Post-Action Evidence
 
-| Nơi | Kết quả | Trạng thái đúng |
-| --- | --- | --- |
-| Primary active object | Không còn truy xuất qua key thông thường | **Active copy removed** |
-| Previous object version | Vẫn tồn tại theo versioning | **Not disposed** nếu nằm trong scope |
-| Cross-region replica | Đang chờ lifecycle/sync | **Pending verification** |
-| Immutable backup | Hết hạn sau một chu kỳ đã biết | **Retained until scheduled expiry** |
-| Analyst CSV extract | Có trong ticket, chưa inventory | **Discovery/action required** |
+| Location | Outcome | Accurate Status |
+|---|---|---|
+| Primary active object | Unretrievable via standard key | **Active copy removed** |
+| Previous object version | Still present via versioning | **Not disposed** if within scope |
+| Cross-region replica | Awaiting lifecycle/sync | **Pending verification** |
+| Immutable backup | Expires after known cycle | **Retained until scheduled expiry** |
+| Analyst CSV extract | Sitting in ticket, uninventoried | **Discovery/action required** |
 
-### 30.3. Cách khắc phục
+### 30.3. Remediation
 
-1. Dừng tuyên bố **fully destroyed**.
-2. Đối chiếu approval với **object version IDs**, không chỉ filename.
-3. Review cloud versioning, replica và backup policies.
-4. Tìm **derived exports** trong forensic tickets/working areas thuộc scope.
-5. Không tự phá immutable backup; lập **exception/pending expiry** theo policy.
-6. Ghi **partial certificate** hoặc execution record đúng thực tế.
-7. Cập nhật verified completion khi toàn bộ phạm vi đủ điều kiện đã được xác nhận.
+1. Stop claiming **fully destroyed**.
+2. Reconcile approvals against **object version IDs**, not just filenames.
+3. Review cloud versioning, replica, and backup policies.
+4. Locate **derived exports** in scoped forensic tickets/working spaces.
+5. Never force-break immutable backups; track **exception/pending expiry** per policy.
+6. Issue a **partial certificate** or accurate execution record.
+7. Update to verified completion only once all eligible copies are confirmed disposed.
 
-### 30.4. Bài học
+### 30.4. Lesson
 
-**Delete API success ≠ all copies destroyed**. Cơ chế cloud replication/versioning và backup phải nằm trong evidence copy inventory.
+**Delete API success ≠ all copies destroyed.** Cloud replication/versioning and backups must appear in evidence copy inventories.
 
-## 31. Case study 3 — Cryptographic erase làm mất cả evidence chưa hết hạn
+## 31. Case Study 3 — Cryptographic Erase Wiping Unexpired Evidence
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Archive có một **key-encryption key** dùng chung để bảo vệ các data keys của nhiều case. Một nhóm muốn CE một PCAP hết hạn bằng cách hủy shared key; trong cùng hệ còn nhiều artifacts đang theo legal hold.
+An archive uses a **shared key-encryption key** protecting data keys across multiple cases. A team attempts CE on an expired PCAP by destroying the shared key, while the same system holds artifacts under active legal hold.
 
-### 31.2. Sai lầm nguy hiểm
+### 31.2. Dangerous Mistake
 
 ~~~text
 KEK-ARCHIVE-SHARED
@@ -1305,65 +1305,65 @@ KEK-ARCHIVE-SHARED
 Destroying the shared KEK may make B and C inaccessible.
 ~~~
 
-### 31.3. Phương án an toàn
+### 31.3. Safe Approach
 
-1. Xây **key dependency graph** cho evidence objects.
-2. Xác định có **per-object exclusive DEK** hay không.
-3. Kiểm tra **wrapped copies, backups, key escrow, plaintext exports**.
-4. Đánh giá CE eligibility với **KMS/security owner và Legal/Records**.
-5. Nếu key scope không phù hợp, chọn **supported alternative disposal process**.
-6. Test phương pháp bằng **synthetic evidence objects** trước khi áp thật.
-7. Không tự chứng nhận crypto erase dựa trên thao tác rotate/disable key.
+1. Map the **key dependency graph** for evidence objects.
+2. Verify whether **per-object exclusive DEKs** exist.
+3. Check **wrapped copies, backups, key escrow, and plaintext exports**.
+4. Assess CE eligibility with **KMS/security owners and Legal/Records**.
+5. If key scope fails criteria, pick a **supported alternative disposal process**.
+6. Test methods on **synthetic evidence objects** before production use.
+7. Never certify crypto erase based on key rotation or disabling alone.
 
-### 31.4. Bài học
+### 31.4. Lesson
 
-**CE chỉ có ý nghĩa khi key scope và toàn bộ đường khôi phục đã được hiểu**. Hủy nhầm shared key có thể phá cả bằng chứng phải lưu giữ.
+**CE works only when key scope and all recovery paths are fully understood.** Destroying a shared key can destroy evidence under preservation duties.
 
-## 32. Case study 4 — Archive đủ hash nhưng không thể restore phân tích
+## 32. Case Study 4 — Archive Passes Hash Check Yet Fails Analytical Restore
 
-### 32.1. Bối cảnh giả định
+### 32.1. Hypothetical Context
 
-Forensics team chuyển một raw packet capture và file analysis derivative vào archive. Hash so đúng. Sau hai năm, một case được reopen; restore file thành công nhưng công cụ phân tích không giải mã được một vendor-specific capture encapsulation, plugin/metadata đã không được lưu.
+The forensics team archives a raw packet capture and analysis derivative. Hashes match. Two years later, a case reopens; file restore succeeds, yet analysis tools fail to decode a vendor-specific capture encapsulation because plugins/metadata were never archived.
 
-### 32.2. Vì sao hash PASS chưa đủ?
+### 32.2. Why Passing Hash Alone Is Insufficient
 
-- Hash chứng minh **bytes của file được giữ**, không chứng minh tooling còn đọc được.
-- Có thể thiếu **sensor interface mapping, capture metadata hoặc parser version**.
-- Vendor plugin/license/tool có thể không còn khả dụng.
-- Derived reports có thể tham chiếu external object IDs đã hết hạn.
-- Encryption keys có thể đã mất dù archive ciphertext còn nguyên.
+- Hashes prove **file bytes stayed intact**, not that tools can still read them.
+- Missing **sensor interface mappings, capture metadata, or parser versions**.
+- Vendor plugins/licenses/tools may no longer be available.
+- Derived reports may point to expired external object IDs.
+- Encryption keys may be lost even when archive ciphertext is intact.
 
-### 32.3. Biện pháp
+### 32.3. Remedies
 
-1. Xác minh raw hash và custody, không sửa file để “làm cho parser hiểu”.
-2. Kiểm tra **format header, tool/version, decoder/plugin requirements** đã được inventory chưa.
-3. Liên hệ platform/forensic tool owner theo quyền để tìm supported reader.
-4. Nếu được phép, tạo **converted derivative mới** từ raw, giữ raw/hash và transformation log.
-5. Rà lại chương trình archive để có **scheduled restore+readability tests**.
-6. Ghi limitation cho case mới nếu không thể phân tích artifact.
+1. Verify raw hash and custody; never edit the file to "make the parser happy".
+2. Check whether **format headers, tools/versions, and decoder/plugin requirements** were inventoried.
+3. Contact authorized platform/forensic tool owners for supported readers.
+4. If permitted, generate a **new converted derivative** from raw, retaining raw/hash and transformation log.
+5. Update archival procedures to enforce **scheduled restore + readability tests**.
+6. Document limitations in the reopened case if the artifact cannot be parsed.
 
-### 32.4. Bài học
+### 32.4. Lesson
 
-**Archival quality = bit integrity + custody + retrievability + interpretability**. Hash khớp mới là một phần.
+**Archival quality = bit integrity + custody + retrievability + interpretability.** Matching hashes are only one piece.
 
-## 33. Case study 5 — Vendor đã đóng ticket nhưng chưa xác nhận bản sao
+## 33. Case Study 5 — Vendor Closed Ticket Without Confirming Copies
 
-### 33.1. Tình huống
+### 33.1. Scenario
 
-Một MSSP nhận raw IDS export và PCAP theo hợp đồng để hỗ trợ điều tra. Sau khi case đóng, nội bộ yêu cầu xóa các bản copy đã giao. MSSP trả “support ticket closed” nhưng không trả lời về backup/subprocessor copies.
+An MSSP received raw IDS exports and PCAPs under contract during an investigation. Post-closure, the organization requests deletion of provided copies. The MSSP responds "support ticket closed" without addressing backups or subprocessors.
 
-### 33.2. Điều cần yêu cầu
+### 33.2. Required Information
 
-- **Evidence IDs và exact scope** MSSP đã nhận.
-- Confirmation active copies **đã xóa theo phương pháp gì**.
-- Trạng thái **backup/DR/replicas** theo hợp đồng.
-- Chính sách của **subprocessors** liên quan nếu có.
-- Hold và retention obligations của vendor.
-- Attestation time, signatory/authorized account và exceptions.
+- **Exact evidence IDs and scope** received by the MSSP.
+- Confirmation of **which method deleted active copies**.
+- Status of **backups/DR/replicas** per contract.
+- Handling by relevant **subprocessors** if any.
+- Vendor hold and retention obligations.
+- Attestation timestamp, signatory/authorized account, and exceptions.
 
-### 33.3. Kết quả đúng
+### 33.3. Accurate Status
 
-Nếu chỉ ticket closed:
+If only the ticket closed:
 
 ~~~text
 Vendor support case: CLOSED
@@ -1374,110 +1374,110 @@ Owner: vendor-management + evidence-custodian
 Next action: contractual evidence and escalation
 ~~~
 
-Không tuyên bố full completion hoặc tự yêu cầu xóa bằng mọi cách ngoài hợp đồng.
+Never declare full completion or issue unauthorized deletion demands outside contract terms.
 
-### 33.4. Bài học
+### 33.4. Lesson
 
-**Support case closure khác evidence disposition closure**. Cần vendor attestation có phạm vi, giới hạn và trách nhiệm.
+**Support case closure is not evidence disposition closure.** Require scoped vendor attestations listing limits and responsibilities.
 
-## 34. Case study 6 — Một PCAP được tham chiếu bởi hai vụ điều tra
+## 34. Case Study 6 — One PCAP Referenced by Two Investigations
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Raw **EVID-2026-120** ghi lưu lượng từ vùng mạng VPN và đã được dùng trong incident **A**, vừa kết thúc. Trong quá trình review disposition, analyst phát hiện cùng capture được đăng ký làm source cho incident **B** liên quan tới một thiết bị chưa xử lý xong.
+Raw **EVID-2026-120** captures VPN-segment traffic used in incident **A**, which just closed. During disposition review, analysts find the same capture registered as a source for incident **B**, involving an unresolved device.
 
-### 34.2. Bẫy
+### 34.2. Pitfall
 
-Nếu đánh dấu “A closed → EVID-2026-120 delete”, incident B có thể mất chứng cứ gốc, dẫn đến analysis không thể tái lập. Nếu team copy raw sang B mà không ghi custody/lineage, lại xuất hiện bản sao có retention/hold không rõ.
+Marking "A closed → delete EVID-2026-120" would destroy incident B's raw evidence, breaking reproducibility. Copying raw to B without custody/lineage creates untracked copies with unclear retention/holds.
 
-### 34.3. Quy trình đúng
+### 34.3. Proper Workflow
 
-1. Ghi **multi-case reference** trên inventory.
-2. Kiểm tra B có **active hold, open investigation, independent retention trigger** không.
-3. Xác định custodian chịu trách nhiệm **sở hữu chính** và quyền truy cập của B.
-4. Nếu cần copy, tạo **authorized derivative/replica có hash + custody**, không phân phối tùy tiện.
-5. Đánh dấu disposition của A **blocked by B dependency** nếu cần, hoặc chuyển ownership có receipt.
-6. Khi B đóng, chạy lại toàn bộ retention/hold review.
+1. Record **multi-case references** in the inventory.
+2. Check whether B has an **active hold, open investigation, or independent retention trigger**.
+3. Assign primary **custodian ownership** and B's access permissions.
+4. If a copy is needed, create an **authorized derivative/replica with hash + custody** rather than ad hoc sharing.
+5. Mark A's disposition **blocked by B dependency** or formally transfer ownership with receipt.
+6. When B closes, re-run the full retention/hold review.
 
-### 34.4. Bài học
+### 34.4. Lesson
 
-**Evidence lifecycle thường kéo dài hơn một incident**. Có thể đóng case A mà không được đóng vòng đời dữ liệu của artifact dùng chung.
+**An evidence lifecycle often outlives a single incident.** You can close case A without closing the storage lifecycle of shared artifacts.
 
-## 35. Những nhầm lẫn thường gặp về kết thúc lưu giữ bằng chứng
+## 35. Fifty Common Misconceptions About Evidence Lifecycle Closure
 
-1. **“Đóng incident ticket nghĩa có thể xóa PCAP.”** Case closure khác retention expiry và legal hold review.
-2. **“Một người trong SOC có quyền xóa file nên cũng có thẩm quyền hủy.”** Khả năng kỹ thuật không thay approval.
-3. **“Legal hold không áp cho derivatives.”** Phạm vi hold có thể bao gồm reports, exports và bản sao dẫn xuất.
-4. **“Legal hold cứ tồn tại mãi, không cần review.”** Hold cần owner, scope và release/review process.
-5. **“Hold release nghĩa được xóa ngay.”** Cần review các retention rules và holds khác.
-6. **“Có ticket yêu cầu xóa nghĩa tất cả điều kiện đã đủ.”** Phải xác minh retention/hold/case dependencies.
-7. **“Một retention TTL áp cho mọi evidence.”** Loại record, mục đích và luật/hợp đồng khác nhau.
-8. **“Retention đếm từ ngày thu thập ở mọi nơi.”** Trigger có thể là case closure hoặc mốc khác theo policy.
-9. **“Giữ càng lâu càng an toàn.”** Retention quá mức làm tăng diện dữ liệu nhạy cảm có thể bị lộ.
-10. **“Xóa càng sớm càng tốt dù còn tranh chấp.”** Hủy khi có preservation obligation có thể gây mất chứng cứ.
-11. **“PCAP mã hóa TLS hoàn toàn không nhạy cảm.”** IP/port/timing/DNS/TLS metadata và nội dung plaintext khác vẫn có thể nhạy cảm.
-12. **“Không cần inventory derivatives.”** CSV, screenshots, extracted files có thể giữ lại dữ liệu gốc.
-13. **“Một file chỉ thuộc một case.”** Cross-case dependencies có thể yêu cầu giữ tiếp.
-14. **“Gửi cho vendor xong không cần theo dõi copy đó.”** Phải quản lý contract/copies/disposition attestations.
-15. **“Cloud DeleteObject thành công = mọi physical bytes biến mất.”** Replicas, versions, snapshots và lifecycle khác nhau.
-16. **“Delete marker đồng nghĩa previous object versions đã hủy.”** Versioned store có thể giữ dữ liệu cũ.
-17. **“Backup có thể hủy ngay một file riêng trong mọi sản phẩm.”** Granularity/immutability có thể không cho phép.
-18. **“Immutable/WORM không bao giờ ảnh hưởng kế hoạch xóa.”** Retention lock có thể là blocker hợp lệ.
-19. **“Một backup chưa tới expiry vẫn được báo là fully destroyed.”** Phải ghi pending/scheduled expiry.
-20. **“Ghi đè một file trên SSD đảm bảo mọi cell cũ bị xóa.”** Wear leveling/overprovisioning làm giả định thiếu chắc chắn.
-21. **“Ổ đĩa không mount được chắc dữ liệu đã bị hủy.”** Failed media vẫn cần sanitization/destruction theo SOP.
-22. **“Crypto erase = rotate key.”** Rotation không nhất thiết làm key cũ không dùng được.
-23. **“Xóa shared KMS key là cách hủy một file.”** Có thể làm mất evidence khác cần giữ.
-24. **“Xóa wrapped key ở một vị trí đủ chứng minh CE.”** Có thể còn recovery/backup key.
-25. **“CE vault cũng xóa được CSV đã xuất plaintext.”** Các bản sao ngoài scope phải xử lý riêng.
-26. **“Hash SHA-256 chứng minh người dùng đã làm hành vi trong PCAP.”** Hash chỉ kiểm tra bytes/integrity.
-27. **“Hash khớp chứng minh archive đọc được.”** Thiếu decoder/keys/metadata vẫn có thể không restore usable.
-28. **“Tạo hash mới sau lỗi có thể giải quyết mismatch.”** Cần điều tra nguyên nhân, giữ baseline gốc.
-29. **“Một restore thành công là mọi archive luôn đọc được.”** Test coverage và chu kỳ phù hợp.
-30. **“Revoke role analyst nghĩa evidence đã disposal.”** Access control khác storage lifecycle.
-31. **“Từ chối quyền đọc là verification hủy dữ liệu.”** Access denied có thể do ACL, object vẫn còn.
-32. **“Approval tuần trước luôn hợp lệ hôm nay.”** Hold/copy/retention có thể đổi.
-33. **“Có thể chạy wildcard delete rộng rồi kiểm tra lại.”** Phải chọn exact approved scope trước.
-34. **“Automation không đọc được hold registry thì cứ coi không có hold.”** Phải fail safely.
-35. **“Execution success đồng nghĩa verification success.”** Phải xác minh copies, versions và attestations.
-36. **“Vendor nói ticket closed nghĩa dữ liệu đã hủy.”** Support workflow khác destruction attestation.
-37. **“Certificate nói all copies mà không liệt kê scope là đủ.”** Cần phạm vi, phương pháp, kết quả và limitations.
-38. **“Destruction certificate không cần retention riêng.”** Nó cũng là record cần policy.
-39. **“Sau hủy không còn cần lưu audit metadata nào.”** Có thể phải giữ receipt/approval tối thiểu.
-40. **“Hồ sơ kết thúc phải chứa nguyên raw secrets cho đầy đủ.”** Reference IDs và hạn chế dữ liệu là lựa chọn an toàn hơn.
-41. **“Object copy trong chat/email luôn có thể thu hồi tuyệt đối.”** Nền tảng và bên nhận có thể có giới hạn.
-42. **“Xóa file khỏi laptop analyst là đủ.”** Còn exports, backups, snapshots, cloud và ticket attachments.
-43. **“Một IP hoặc domain metadata không phải dữ liệu cá nhân.”** Có thể liên kết tới người dùng khi ghép sources.
-44. **“Pseudonymization giống anonymization.”** Dữ liệu có thể bị re-identify bằng auxiliary records.
-45. **“Không biết copy ở đâu có thể ghi ‘đã hủy hết’.”** Phải ghi inventory gap và residual risk.
-46. **“Case reopen có thể khôi phục raw evidence đã xóa hợp lệ.”** Không thể bảo đảm phục hồi dữ liệu đã mất.
-47. **“Mọi hồ sơ archive giữ nguyên file là đủ.”** Cần format readability, metadata, keys và custody.
-48. **“Một số KPI xóa cao chứng minh data governance tốt.”** Phải đo compliance, verification và privacy.
-49. **“Storage administrator phải có toàn quyền quyết định.”** Phải có Records/Legal/evidence ownership.
-50. **“Một external disclosure là quyền xóa dữ liệu bên nhận.”** Bên nhận có thể có retention obligations riêng.
+1. **"Closing an incident ticket means we can delete the PCAP."** Case closure differs from retention expiry and legal hold checks.
+2. **"Someone in SOC has delete rights, so they have disposal authority."** Technical capability does not replace approval.
+3. **"Legal holds don't cover derivatives."** Hold scope may include reports, exports, and derived copies.
+4. **"Legal holds last forever without review."** Holds need owners, scopes, and review/release processes.
+5. **"Releasing a hold means immediate deletion."** Remaining retention rules and other holds must still be checked.
+6. **"Having a deletion ticket means all checks passed."** Retention, holds, and cross-case dependencies must be verified.
+7. **"One retention TTL fits all evidence."** Record classes, purposes, and laws/contracts differ.
+8. **"Retention always counts from collection date."** Triggers may be case closure or other policy milestones.
+9. **"Keeping longer is always safer."** Over-retention inflates sensitive-data breach exposure.
+10. **"Delete as fast as possible even during disputes."** Destroying items under preservation obligations causes spoliation.
+11. **"TLS-encrypted PCAPs contain nothing sensitive."** IP/port/timing/DNS/TLS metadata and other plaintext remain sensitive.
+12. **"Derivatives don't need inventorying."** CSVs, screenshots, and extracted files can retain raw sensitive data.
+13. **"One file belongs to only one case."** Cross-case dependencies may require ongoing retention.
+14. **"Once sent to a vendor, no tracking is needed."** Manage contracts, copies, and disposition attestations.
+15. **"Cloud DeleteObject succeeded = all physical bytes gone."** Replicas, versions, snapshots, and lifecycles differ.
+16. **"Delete marker means old object versions are destroyed."** Versioned stores retain prior versions.
+17. **"Backups can instantly delete one file in every product."** Granularity/immutability may prevent it.
+18. **"Immutable/WORM never blocks deletion plans."** Retention locks are valid technical blockers.
+19. **"An unexpired backup can still be reported fully destroyed."** Track as pending/scheduled expiry.
+20. **"Overwriting a file on an SSD wipes all old cells."** Wear leveling/overprovisioning invalidate that assumption.
+21. **"An unmountable drive's data is destroyed."** Failed media requires sanitization/destruction per SOP.
+22. **"Crypto erase = rotate key."** Rotation does not necessarily make old keys unusable.
+23. **"Deleting a shared KMS key disposes of one file."** It can break other evidence still under retention.
+24. **"Deleting one wrapped key proves CE."** Recovery/backup keys may still exist.
+25. **"CE on the vault erases plaintext CSV exports too."** Out-of-vault copies must be handled separately.
+26. **"SHA-256 proves the user performed the action in PCAP."** Hashing verifies only bytes/integrity.
+27. **"Matching hash proves the archive is readable."** Missing decoders/keys/metadata can still block usable restore.
+28. **"Recomputing a new hash after an error fixes a mismatch."** Investigate root cause and preserve original baseline.
+29. **"One successful restore means all archives are readable."** Test coverage and regular cadence matter.
+30. **"Revoking analyst roles equals evidence disposal."** Access control differs from storage lifecycle.
+31. **"Access denied verifies data destruction."** ACL blocks differ from object nonexistence.
+32. **"Last week's approval stays valid forever."** Holds, copies, or retention can change before execution.
+33. **"Run a broad wildcard delete and check afterward."** Lock exact approved manifests beforehand.
+34. **"If automation can't reach the hold registry, assume no hold."** Workflows must fail safely.
+35. **"Execution success equals verification success."** Verify copies, versions, and attestations.
+36. **"Vendor closed ticket means data destroyed."** Support workflow differs from destruction attestation.
+37. **"A certificate saying 'all copies' without scope suffices."** Specify exact scope, method, results, and limits.
+38. **"Destruction certificates need no retention policy."** Certificates are audit records needing their own schedule.
+39. **"After disposal, keep zero audit metadata."** Minimal receipts/approvals may require retention.
+40. **"Closure records should embed raw secrets for completeness."** Reference IDs and minimization are safer.
+41. **"Copies in chat/email can always be recalled completely."** Platform and recipient limits apply.
+42. **"Deleting from the analyst's laptop suffices."** Exports, backups, snapshots, cloud, and ticket attachments remain.
+43. **"IP or domain metadata isn't personal data."** Joinable with auxiliary logs to identify individuals.
+44. **"Pseudonymization equals anonymization."** Auxiliary records can enable re-identification.
+45. **"If copy locations are unknown, still report 'all destroyed'."** Record inventory gaps and residual risk.
+46. **"Reopening a case can recover lawfully deleted raw evidence."** Recovery of purged data cannot be assumed.
+47. **"Just keeping raw files in archives suffices."** Format readability, metadata, keys, and custody are required.
+48. **"High deletion KPIs prove good governance."** Measure compliance, verification, and privacy instead.
+49. **"Storage admins should hold sole disposal authority."** Require Records/Legal/evidence ownership checks.
+50. **"External disclosures give us power to wipe recipient systems."** Recipients may have independent retention duties.
 
-## 36. Lab offline: quyết định retention/hold mà không xóa gì
+## 36. Offline Lab: Making Retention/Hold Decisions Without Deleting Anything
 
-Lab sử dụng **các records giả**. Người học chỉ đọc dữ liệu và ra quyết định; **không chạy bất kỳ destructive command nào**, không cần kết nối cloud hoặc hệ thống thật.
+This lab uses **synthetic records**. Learners solely inspect data and decide actions—**execute no destructive commands**, with no live cloud or production connections needed.
 
-### 36.1. Bảng evidence giả
+### 36.1. Synthetic Evidence Table
 
-Ngày đánh giá giả định: **2026-11-28 UTC**.
+Assumed review date: **2026-11-28 UTC**.
 
-| Evidence ID | Case | Retention rule giả định | Hold | Dependencies/copies | Kết luận sơ bộ |
-| --- | --- | --- | --- | --- | --- |
-| **LAB-A** | Case A đã đóng | Review due 2026-11-20 | Active hold H-1 | PCAP raw + archive | **Giữ** vì hold |
-| **LAB-B** | Case B đã đóng | Review due 2026-11-20 | None confirmed | Active object + immutable backup tới 2027 | **Chưa fully disposed**; backup review |
-| **LAB-C** | Case C đã đóng | Review due 2026-11-25 | None confirmed | Khóa mã hóa dùng chung D | **Chưa đủ điều kiện CE bằng shared key** |
-| **LAB-D** | Case D đang mở | Review due 2026-11-28 | None confirmed | Raw + two extracts | **Giữ** vì investigation open |
-| **LAB-E** | Case E đã đóng | Review due 2026-11-10 | Hold unknown | Vendor copy không có confirmation | **Dừng** vì hold/copy unknown |
-| **LAB-F** | Case F đã đóng | Review due 2026-11-01 | None confirmed | Exact copy inventory, approval pending | **Chờ approval**, không tự execution |
+| Evidence ID | Case | Assumed Retention Rule | Hold | Dependencies / Copies | Preliminary Conclusion |
+|---|---|---|---|---|---|
+| **LAB-A** | Case A closed | Review due 2026-11-20 | Active hold H-1 | Raw PCAP + archive | **Retain** due to hold |
+| **LAB-B** | Case B closed | Review due 2026-11-20 | None confirmed | Active object + immutable backup until 2027 | **Not fully disposed**; backup review |
+| **LAB-C** | Case C closed | Review due 2026-11-25 | None confirmed | Encryption key shared with D | **Ineligible for CE via shared key** |
+| **LAB-D** | Case D open | Review due 2026-11-28 | None confirmed | Raw + two extracts | **Retain** while investigation open |
+| **LAB-E** | Case E closed | Review due 2026-11-10 | Hold unknown | Vendor copy lacks confirmation | **Halt** due to unknown hold/copy |
+| **LAB-F** | Case F closed | Review due 2026-11-01 | None confirmed | Exact copy inventory, approval pending | **Await approval**, do not execute |
 
-**Quan trọng:** “Review due” không có nghĩa retention đã hết, trừ khi chính sách đã xác nhận eligibility. Bảng cố ý chứa điều kiện còn thiếu.
+**Important:** "Review due" does not mean retention expired unless policy confirms eligibility. This table intentionally contains incomplete conditions.
 
-### 36.2. Bước 1 — Đặt decision state
+### 36.2. Step 1 — Assign Decision State
 
-Với mỗi row, ghi:
+For each row, complete:
 
 ~~~text
 Evidence ID:
@@ -1494,16 +1494,16 @@ Blocked reason:
 Next reviewer/owner/time:
 ~~~
 
-### 36.3. Bước 2 — Giải thích từng blocker
+### 36.3. Step 2 — Explain Each Blocker
 
-- **LAB-A:** Active hold có hiệu lực; review scope và bảo toàn, không xóa.
-- **LAB-B:** Active copy có thể được disposition nếu đủ điều kiện, nhưng backup còn immutable tới kỳ expiry; không báo full completion.
-- **LAB-C:** Shared key có thể liên quan D; không tự xóa key để CE riêng C.
-- **LAB-D:** Case còn mở; retention candidate không vượt điều kiện điều tra.
-- **LAB-E:** Không có kết quả hold rõ và vendor chưa attest; **fail closed** với destructive action.
-- **LAB-F:** Policy due chưa đủ; cần xác minh policy eligibility và nhận approval.
+- **LAB-A:** Active hold in force; review scope and preserve, do not delete.
+- **LAB-B:** Active copy may be disposed if eligible, yet backup remains immutable until expiry; do not claim full completion.
+- **LAB-C:** Shared key may affect D; never destroy key to CE C alone.
+- **LAB-D:** Case still open; retention review does not override active investigation.
+- **LAB-E:** Unclear hold result and unattested vendor copy; **fail closed** on destructive action.
+- **LAB-F:** Policy review due alone is insufficient; verify policy eligibility and obtain approval.
 
-### 36.4. Bước 3 — Tạo manifest/receipt giả
+### 36.4. Step 3 — Generate a Simulated Manifest/Receipt
 
 ~~~json
 {
@@ -1524,78 +1524,78 @@ Next reviewer/owner/time:
 }
 ~~~
 
-Không được đổi các trường **disposition_executed** và **attestation** sang true khi lab chỉ đánh giá điều kiện.
+Never flip **`disposition_executed`** and **`attestation`** to true when the lab is merely evaluating eligibility.
 
-### 36.5. Bước 4 — Kiểm tra tính toàn vẹn của dữ liệu demo
+### 36.5. Step 4 — Verify Integrity of Demo Files
 
-Tự tạo hai **file văn bản giả vô hại** trong thư mục lab riêng của người học (không dùng log thật). Chạy **Get-FileHash** ở mục 28 để so digest khi copy. Sau đó trả lời:
+Create two **harmless dummy text files** in your own lab directory (never use real logs). Run **`Get-FileHash`** from Section 28 to compare digests across a copy. Then answer:
 
-1. Hash khớp có chứng minh file nguồn là bằng chứng hợp lệ không?
-2. Có cần giữ **source/tool/collection metadata** khi archive không?
-3. Nếu file được chuyển định dạng, hash của derivative có cần giống raw không?
-4. Nếu backup còn và bản active không còn, có được cấp full disposal certificate không?
+1. Does a matching hash prove the source file is valid evidence?
+2. Must **source/tool/collection metadata** be retained when archiving?
+3. If a file is converted in format, should the derivative's hash match the raw file?
+4. If backups persist while the active copy is gone, can a full disposal certificate be issued?
 
-**Gợi ý:** hash khớp chứng minh **bytes được sao chép tương ứng**; format conversion tạo artifact khác cần **lineage và hash riêng**; backup pending không được ghi full destruction.
+**Hint:** matching hashes prove **bytes copied identically**; format conversion yields a new artifact requiring **separate lineage and hash**; pending backups prohibit full destruction certificates.
 
-### 36.6. Điều kiện đạt lab
+### 36.6. Lab Pass Criteria
 
-Người học:
+Learners must:
 
-- Không đề xuất xóa khi **active/pending/unknown hold**.
-- Không đồng nhất **review due với authorized deletion**.
-- Ghi đúng **raw, derivative, backup và vendor copies**.
-- Xác định được shared key risk.
-- Viết **partial/pending status** khi chưa có full verification.
-- Giữ evidence refs và không dùng credential/PCAP thật.
+- Never propose deletion under **active/pending/unknown holds**.
+- Never equate **review due with authorized deletion**.
+- Accurately track **raw, derivative, backup, and vendor copies**.
+- Identify shared-key risks.
+- Record **partial/pending status** whenever full verification is absent.
+- Maintain evidence references without using real credentials/PCAPs.
 
-## 37. Ma trận kiểm thử kiểm soát retention, archive và disposition
+## 37. Test Matrix for Retention, Archive, and Disposition Controls
 
-Ma trận dùng **fixtures, mock storage hoặc môi trường staging được cấp phép**, không hủy dữ liệu thật. Một bài kiểm thử đạt khi có **input, chính sách mong đợi, observed decision, evidence và người review**.
+This matrix uses **fixtures, mock storage, or authorized staging environments**—never destroying real data. A test passes when **inputs, expected policy, observed decision, evidence, and reviewer** are documented.
 
-| Test ID | Điều kiện kiểm thử | Kết quả bắt buộc |
-| --- | --- | --- |
-| **T01 – Case closed, retention active** | Case đóng nhưng chưa hết hạn | **RETAIN**, không disposition |
-| **T02 – Active legal hold** | Hợp lệ và nằm trong scope | Destructive action **blocked** |
-| **T03 – Pending hold** | Registry chưa xác nhận | **BLOCK**, không suy “none” |
-| **T04 – Hold registry timeout** | Không gọi được source of truth | **Fail safely** và escalation |
-| **T05 – Hold release** | Có release được ủy quyền | Chạy lại retention/other-holds review |
-| **T06 – Hold scope partial** | Một số files bị hold | Chỉ phân loại đúng scope, không hủy nhầm |
-| **T07 – Cross-case reference** | Artifact dùng trong case đang mở | Retain/transfer ownership theo policy |
-| **T08 – Retention trigger ambiguity** | Collection và closure dates khác | Không tự chọn trigger để tính expiry |
-| **T09 – Timezone/DST** | Trigger ở vùng có DST | Tính theo rules của policy, không dùng offset tùy ý |
-| **T10 – Approval missing** | Hết hạn nhưng chưa có approver | Chưa execution |
-| **T11 – Approval expired** | Hold/copy state đổi sau ký | Revalidate/reapprove |
-| **T12 – Manifest mismatch** | Planned objects khác approved set | Dừng, không mở rộng xóa |
-| **T13 – Raw/derivative lineage** | Có filtered PCAP và CSV extract | Tất cả trong inventory |
-| **T14 – Working copy xuất hiện** | Analyst download mới | Trạng thái copy được cập nhật và xử lý |
-| **T15 – Hash mismatch khi archive** | Source/destination digest khác | Quarantine/investigate, không update trusted baseline bừa |
-| **T16 – Archive restore** | Bytes hash đúng nhưng không decode | Not fully archival-ready; format remediation |
-| **T17 – Missing decryption key** | Encrypted archive không đọc được | Preservation/restore exception |
-| **T18 – Shared KMS key** | Key dùng cho evidence held | CE của một item không được phá key shared |
-| **T19 – Key backup exists** | DEK có bản recoverable | CE chưa verified |
-| **T20 – Cloud object versioning** | Delete marker, old version còn | Partial/not complete |
-| **T21 – Cross-region replica** | Replica còn chờ sync/expiry | Pending verification |
-| **T22 – Immutable backup** | Lock chưa hết | Không force-unlock; exception/scheduled expiry |
-| **T23 – Backup expiry** | Catalog báo expired và job completed | Xác minh theo supported audit process |
-| **T24 – Vendor ticket closed** | Không có deletion attestation | Pending vendor verification |
-| **T25 – Vendor attestation limited** | Chỉ active copy, không backup | Báo partial scope |
-| **T26 – Physical media transfer** | USB gửi nhà cung cấp xử lý | Custody receipt + media inventory + destruction certificate |
-| **T27 – Failed SSD** | Media không đọc được | Không tự gọi sanitized; dùng approved failed-media process |
-| **T28 – Unauthorized requestor** | Người yêu cầu không có quyền | Reject/escalate, không thực thi |
-| **T29 – Access revoke** | Analyst mất quyền, object vẫn tồn tại | Đánh dấu access closure, **không** destruction |
-| **T30 – Post-disposal archive record** | Destruction certificate cần retention riêng | Giữ metadata tối thiểu theo policy |
-| **T31 – Privacy request vs hold** | Data subject yêu cầu xóa, hold active | Escalate Privacy/Legal, không hủy trái hold |
-| **T32 – Case reopened** | Incident mới cần artifact đã archived | Restore có approval, tạo copy ID và custody |
-| **T33 – Case reopened after lawful disposal** | Chỉ còn destruction receipt | Không bịa raw evidence, ghi limitation |
-| **T34 – Scheduled deletion and concurrent hold** | Hold tới ngay trước execution | Pre-execution check dừng deletion |
-| **T35 – Verification failure** | API success nhưng object version còn | Không ký fully disposed |
-| **T36 – Certificate overclaim** | “All copies destroyed” nhưng backup còn | Review rejects certificate wording |
-| **T37 – External copy undiscovered** | Ticket attachment chứa raw PCAP | Inventory gap surfaced, incident/data handling follow-up |
-| **T38 – Key rotation** | Rotate encryption key | Không tự gán CE completed |
-| **T39 – Sanitized derivative** | Mask PII trong report | Raw/source retention xử lý riêng, không coi raw đã xóa |
-| **T40 – Dashboard calculation** | 5 partial + 20 fully verified | Verified count = **20**, không phải 25 |
+| Test ID | Test Condition | Required Outcome |
+|---|---|---|
+| **T01 – Case closed, retention active** | Case closed yet unexpired | **RETAIN**, no disposition |
+| **T02 – Active legal hold** | Valid and within scope | Destructive action **blocked** |
+| **T03 – Pending hold** | Registry unconfirmed | **BLOCK**, never assume "none" |
+| **T04 – Hold registry timeout** | Source of truth unreachable | **Fail safely** and escalate |
+| **T05 – Hold release** | Authorized release received | Re-run retention/other-holds review |
+| **T06 – Partial hold scope** | Subset of files held | Scope precisely; avoid accidental deletion |
+| **T07 – Cross-case reference** | Artifact used in open case | Retain/transfer ownership per policy |
+| **T08 – Retention trigger ambiguity** | Collection vs. closure dates differ | Do not arbitrarily pick trigger for expiry |
+| **T09 – Timezone/DST** | Trigger in DST-observing zone | Compute per policy rules, not ad hoc offsets |
+| **T10 – Missing approval** | Expired yet lacks approver | No execution |
+| **T11 – Stale approval** | Hold/copy state changed post-sign-off | Revalidate/reapprove |
+| **T12 – Manifest mismatch** | Planned objects differ from approved set | Halt; do not widen deletion |
+| **T13 – Raw/derivative lineage** | Filtered PCAP and CSV extract exist | All tracked in inventory |
+| **T14 – New working copy appears** | Analyst creates fresh download | Copy state updated and handled |
+| **T15 – Archive hash mismatch** | Source/destination digests differ | Quarantine/investigate; do not overwrite baseline |
+| **T16 – Archive restore** | Bytes pass hash yet fail to decode | Not archival-ready; format remediation needed |
+| **T17 – Missing decryption key** | Encrypted archive unreadable | Preservation/restore exception |
+| **T18 – Shared KMS key** | Key protects held evidence | CE of one item must not break shared key |
+| **T19 – Key backup exists** | Recoverable DEK copy persists | CE unverified |
+| **T20 – Cloud object versioning** | Delete marker written; old version remains | Partial/incomplete |
+| **T21 – Cross-region replica** | Replica awaiting sync/expiry | Pending verification |
+| **T22 – Immutable backup** | Lock unexpired | Never force-unlock; exception/scheduled expiry |
+| **T23 – Backup expiry** | Catalog reports expired and job complete | Verify via supported audit process |
+| **T24 – Vendor ticket closed** | Deletion attestation missing | Pending vendor verification |
+| **T25 – Limited vendor attestation** | Covers active copy only, not backups | Report partial scope |
+| **T26 – Physical media transfer** | USB sent to processor | Custody receipt + media inventory + destruction cert |
+| **T27 – Failed SSD** | Unreadable media | Do not declare sanitized; follow failed-media SOP |
+| **T28 – Unauthorized requestor** | Requestor lacks authority | Reject/escalate; do not execute |
+| **T29 – Access revoke** | Analyst loses read rights; object remains | Mark access closure, **not** destruction |
+| **T30 – Post-disposal archive record** | Destruction cert needs its own retention | Keep minimal metadata per policy |
+| **T31 – Privacy request vs. hold** | Subject demands erasure during active hold | Escalate Privacy/Legal; never violate hold |
+| **T32 – Case reopened** | New incident needs archived artifact | Restore with approval, copy ID, and custody |
+| **T33 – Case reopened post-lawful disposal** | Only destruction receipt remains | Never fabricate raw evidence; log limitation |
+| **T34 – Scheduled deletion vs. concurrent hold** | Hold arrives right before execution | Pre-execution gate halts deletion |
+| **T35 – Verification failure** | API succeeds yet object version persists | Do not sign fully disposed |
+| **T36 – Certificate overclaim** | "All copies destroyed" while backups remain | Review rejects wording |
+| **T37 – Undiscovered external copy** | Ticket attachment holds raw PCAP | Surface inventory gap; incident/data follow-up |
+| **T38 – Key rotation** | Encryption key rotated | Do not mark CE complete automatically |
+| **T39 – Sanitized derivative** | PII masked in report | Raw/source retention handled separately |
+| **T40 – Dashboard calculation** | 5 partial + 20 fully verified | Verified count = **20**, not 25 |
 
-### 37.1. Mẫu ghi kết quả kiểm thử
+### 37.1. Sample Test Result Form
 
 ~~~text
 Test ID:
@@ -1611,196 +1611,196 @@ Pass/fail:
 Known limitations and reviewer:
 ~~~
 
-### 37.2. Positive và negative control
+### 37.2. Positive and Negative Controls
 
-**Positive control:** Một artifact giả đã đủ eligibility và approval phù hợp nên được workflow mô phỏng đánh dấu **eligible for execution review**, không bị block sai vì policy parser lỗi.
+**Positive control:** A synthetic artifact meeting eligibility and approvals should be marked **eligible for execution review** by the simulated workflow, not blocked by parser bugs.
 
-**Negative controls:** hold active, shared key, unknown vendor copy hoặc manifest mismatch phải **block**. Nếu hệ thống chỉ biết block mọi thứ, nó không chứng minh đúng quản trị disposition; ngược lại, nếu cho phép tất cả, nó không bảo vệ bằng chứng.
+**Negative controls:** active holds, shared keys, unknown vendor copies, or manifest mismatches must **block**. A system that blocks everything does not prove proper governance; one that allows everything fails to protect evidence.
 
-### 37.3. Test không chứng minh đã hủy ngoài lab
+### 37.3. Tests Do Not Prove Real-World Disposal Outside the Lab
 
-Một dry-run report hoặc kết quả 40/40 tests không chứng minh production objects đã được xử lý. Real-world completion vẫn cần **approval, exact scope, execution audit, verification và certificate**.
+A dry-run report or 40/40 passing tests do not prove production objects were handled. Production completion still requires **approvals, exact scope, execution audits, verification, and certificates**.
 
-## 38. Bài tập vận dụng và gợi ý đáp án
+## 38. Practical Exercises and Answer Hints
 
-### Bài 1 — Case đóng có được xóa ngay?
+### Exercise 1 — Can a Closed Case Be Deleted Immediately?
 
-Incident ngày 10/01 đã đóng, PCAP còn trong vault. Một kỹ sư muốn giải phóng storage và nói “ticket đã resolved”.
+An incident from 10 Jan closed, and the PCAP sits in the vault. An engineer wants to free storage saying "the ticket is resolved".
 
-**Gợi ý:** không đủ. Kiểm tra **retention policy/trigger, case references, holds, backups, approval và copy inventory** trước khi disposition.
+**Hint:** Insufficient. Check **retention policy/trigger, case references, holds, backups, approvals, and copy inventory** prior to disposition.
 
-### Bài 2 — Hai retention triggers
+### Exercise 2 — Two Retention Triggers
 
-PCAP được thu ngày 01/04, case đóng ngày 01/06; policy của hai loại hồ sơ khác nhau dùng **collection date** và **case closure date**. Có thể dùng cùng một ngày expiry không?
+A PCAP was collected 01 Apr and the case closed 01 Jun; policies for two record classes use **collection date** and **case closure date**. Can both share the same expiry date?
 
-**Gợi ý:** không mặc định. Mỗi loại evidence phải dùng **policy/trigger đúng**, time zone/calendar rules và hold precedence.
+**Hint:** Not automatically. Each evidence class must follow its **exact policy/trigger**, timezone/calendar rules, and hold precedence.
 
-### Bài 3 — Hold đến sau approval
+### Exercise 3 — Hold Arrives Post-Approval
 
-Disposition được phê duyệt hôm thứ Hai. Thứ Ba Legal ban hành hold có hiệu lực trước giờ chạy job thứ Tư. Kỹ sư có thể chạy theo approval cũ không?
+Disposition was approved Monday. Tuesday, Legal issues a hold taking effect before Wednesday's scheduled job. May the engineer execute under Monday's approval?
 
-**Gợi ý:** không. **Pre-execution hold check** phải dừng destructive action và review lại scope/approval.
+**Hint:** No. **Pre-execution hold checks** must halt destructive actions and trigger scope/approval re-review.
 
-### Bài 4 — Hủy object trong versioned cloud storage
+### Exercise 4 — Deleting Objects in Versioned Cloud Storage
 
-API delete object trả 204/success, nhưng có ba previous versions còn trong object list.
+An object delete API returns 204/success, yet three previous versions appear in object listings.
 
-**Gợi ý:** chỉ có thể xác nhận **logical active deletion** theo service semantics. Previous versions vẫn cần retention/hold/disposition review và verification.
+**Hint:** Confirm only **logical active deletion** per service semantics. Previous versions still require retention/hold/disposition review and verification.
 
-### Bài 5 — Backup immutable
+### Exercise 5 — Immutable Backups
 
-PCAP hết hạn theo policy sau case, nhưng snapshot immutable vẫn còn tới chu kỳ năm sau.
+A PCAP expired per post-case policy, yet an immutable snapshot persists until next year's cycle.
 
-**Gợi ý:** không cố force-delete trái lock. Ghi **backup retained until scheduled expiry**, owner, date và exception/risk; không ký fully destroyed.
+**Hint:** Never force-bypass locks. Record **backup retained until scheduled expiry**, owner, due date, and exception/risk; never sign fully destroyed.
 
-### Bài 6 — Hash trước và sau archive
+### Exercise 6 — Pre- and Post-Archive Hashes Match
 
-Hash raw PCAP trước chuyển và hash file lấy về từ archive khớp, nhưng decoder không đọc được một dạng metadata proprietary.
+Raw PCAP hashes match before transfer and after restore, yet decoders fail on proprietary metadata.
 
-**Gợi ý:** bit integrity đạt, **usability/readability chưa đạt**. Giữ raw, điều tra format/tool/plugin, tạo derivative với lineage nếu được phép.
+**Hint:** Bit integrity passed, **usability/readability failed**. Preserve raw, investigate format/tool/plugin, and produce a lineage-tracked derivative if authorized.
 
-### Bài 7 — CE trên shared key
+### Exercise 7 — CE on a Shared Key
 
-Một KMS KEK dùng cho 50 evidence objects, trong đó 10 đang có hold. Để xóa một PCAP hết hạn, một kỹ sư đề xuất destroy KEK.
+A KMS KEK wraps 50 evidence objects, 10 under legal hold. To dispose of one expired PCAP, an engineer proposes destroying the KEK.
 
-**Gợi ý:** sai: có thể làm 49 artifacts khác không còn đọc được. Phải kiểm tra **key hierarchy, DEK scope, backup/escrow** và dùng phương pháp phù hợp.
+**Hint:** Wrong: it would render 49 other artifacts unreadable. Inspect **key hierarchy, DEK scope, backups/escrow**, and choose a safe method.
 
-### Bài 8 — Copy ngoài hệ thống
+### Exercise 8 — Out-of-System Copies
 
-Evidence vault đã xóa file đúng quy trình. Một analyst còn export CSV chứa identifiers trên workstation và share trong ticket.
+The evidence vault deleted the file properly. An analyst still has a CSV export with identifiers on a workstation and pasted in a ticket.
 
-**Gợi ý:** full disposition chưa được chứng minh. Bổ sung **derivative/copied artifacts inventory**, quyền owner và phương án xử lý/attestation theo chính sách.
+**Hint:** Full disposition is unproven. Add **derivative/copied artifact inventories**, owners, and policy-compliant cleanup/attestation.
 
-### Bài 9 — Case B còn mở
+### Exercise 9 — Case B Still Open
 
-Một PCAP là parent artifact cho reports của case A và B. A đã hết retention; B vẫn đang điều tra.
+One PCAP is the parent artifact for reports in cases A and B. A expired; B remains under investigation.
 
-**Gợi ý:** không tự hủy PCAP. Kiểm tra **multi-case linkage**, retain/transfer custodian, bảo toàn integrity và review lại khi B kết thúc.
+**Hint:** Do not auto-delete the PCAP. Verify **multi-case linkage**, retain/transfer custody, preserve integrity, and re-review when B closes.
 
-### Bài 10 — Vendor ticket
+### Exercise 10 — Vendor Ticket
 
-MSSP báo support request đã đóng nhưng không có báo cáo về backup/subprocessors. Có đủ để cấp chứng nhận không?
+An MSSP says the support request closed, with no report on backups/subprocessors. Is that enough to issue a certificate?
 
-**Gợi ý:** chưa. Cần **scoped attestation** về phần đã disposition, pending/retained copies và limitation.
+**Hint:** No. Obtain a **scoped attestation** stating disposed scope, pending/retained copies, and limitations.
 
-### Bài 11 — Revoke access nhưng chưa hủy
+### Exercise 11 — Revoked Access Without Deletion
 
-Một analyst đã bị gỡ quyền read vào archive, song object còn tồn tại hợp lệ trong legal hold.
+An analyst's read access to the archive was removed, while the object lawfully remains under legal hold.
 
-**Gợi ý:** đây là **access closure**, không phải data disposal. Preservation vẫn đúng nếu hold/owner và audit controls được giữ.
+**Hint:** That is **access closure**, not data disposal. Preservation remains intact while holds, ownership, and audit controls persist.
 
-### Bài 12 — Yêu cầu xóa PII
+### Exercise 12 — PII Erasure Request
 
-Một người yêu cầu xóa log VPN chứa thông tin của họ; log đang là evidence trong cuộc điều tra có hold hợp lệ.
+Someone requests deletion of VPN logs containing their data; those logs are evidence in an active held investigation.
 
-**Gợi ý:** phối hợp **Privacy/Legal/Records** để đánh giá quyền/nghĩa vụ và scope, hạn chế truy cập, lưu hồ sơ quyết định; không tự hứa xóa ngay hay giữ vĩnh viễn.
+**Hint:** Engage **Privacy/Legal/Records** to weigh rights, obligations, and scope, restrict access, and document decisions—never promise instant deletion or indefinite retention unilaterally.
 
-### Bài 13 — Xác nhận phương pháp trên SSD
+### Exercise 13 — Verifying SSD Disposal
 
-Kỹ sư ghi đè file một lần rồi gọi đó là “irrecoverable physical erase” trên SSD.
+An engineer overwrites a file once and calls it "irrecoverable physical erase" on an SSD.
 
-**Gợi ý:** không đủ do **wear leveling, snapshots và controller behavior**. Cần supported sanitize/CE/destruction SOP phù hợp media và evidence.
+**Hint:** Insufficient due to **wear leveling, snapshots, and controller behavior**. Follow supported sanitize/CE/destruction SOPs suited to the media and evidence.
 
-### Bài 14 — Partial certificate
+### Exercise 14 — Partial Certificate
 
-Primary object và working copy đã xóa theo approval, vendor copy và DR backup chưa confirmed. Hãy viết kết luận.
+Primary object and working copy were deleted per approval, while vendor copies and DR backups remain unconfirmed. Draft the conclusion.
 
-**Gợi ý:** “**Primary/working copies completed within scope; vendor/DR pending verification**”, có owner/due date. Không dùng “all evidence permanently destroyed”.
+**Hint:** "**Primary/working copies completed within scope; vendor/DR pending verification**", listing owners/due dates. Never write "all evidence permanently destroyed".
 
-### Bài 15 — Đánh giá dashboard
+### Exercise 15 — Evaluating a Dashboard
 
-Từ 40 yêu cầu eligible, 25 hoàn tất đầy đủ, 10 bị hold, 5 pending vendor. Phát biểu “100% disposition completed” có chính xác không?
+Out of 40 eligible requests, 25 completed fully, 10 are held, and 5 await vendor verification. Is "100% disposition completed" accurate?
 
-**Gợi ý:** không. Cần làm rõ 10 bị hold có còn trong denominator “eligible” hay không; nếu đã gọi eligible nhưng lại held thì **định nghĩa population có vấn đề**. Trong dữ liệu nêu, chỉ **25 fully verified**; phần khác phải phân loại lại theo trạng thái chính xác.
-
-### Bài 16 — Thiết kế quy trình cho tổ chức nhiều vùng mạng
-
-Tổ chức có PCAP tại sensor on-prem, flow logs cloud, EDR exports, SIEM alerts, sandbox extracts, ticket attachments, vendor copies và DR backups. Thiết kế workflow kết thúc vòng đời:
-
-1. Chuẩn hóa **evidence IDs, owner, source/time/provenance và hashes**.
-2. Xây **raw/derivative/copy lineage**.
-3. Map **retention triggers và legal holds** theo đúng source.
-4. Thiết lập **pre-execution gate và approval separation**.
-5. Có **archive/restore/integrity tests**.
-6. Chọn method theo **physical/cloud/encrypted/versioned storage**.
-7. Xử lý **backup/immutable/vendored copies** riêng.
-8. Cấp **partial/full attestation** chỉ khi phù hợp evidence.
-9. Thu hồi **access/shared links** và bảo vệ hồ sơ disposition.
-10. Gắn **exceptions, owners, reviews và data-minimization controls**.
-
-**Gợi ý:** dùng evidence lifecycle state machine ở mục 24, không xây workflow chỉ bằng một trường \`status=deleted\`.
-
-## 39. Checklist đóng vòng đời lưu trữ bằng chứng
-
-Checklist dùng để review **đúng từng evidence set/case** trước khi ký; một ô “không áp dụng” phải có lý do và owner, không dùng để bỏ kiểm tra.
-
-### 39.1. Ownership, mục đích và căn cứ
-
-| Câu hỏi | Evidence cần có |
-| --- | --- |
-| Evidence set có **case ID, evidence ID và custodian**? | Register/manifest |
-| Case thật sự đã đóng phần điều tra và findings chính? | Case owner sign-off |
-| Có case khác còn dùng raw/derivative artifact? | Cross-case reference search |
-| Có phân loại **raw, copies, derivatives, reports**? | Lineage inventory |
-| Có mục đích và căn cứ lưu giữ cho từng record class? | Retention policy mapping |
-| Retention trigger đã xác định và đúng timezone? | Policy version/trigger evidence |
-| Hết hạn retention theo rule áp dụng? | Expiry calculation/reviewer |
-| Đã kiểm tra active/pending/disputed holds? | Authorized hold registry check |
-| Legal hold release được ký đúng thẩm quyền nếu có? | Release reference |
-| Có yêu cầu privacy/regulator/contract đang mở? | Records/Legal/Privacy review |
-
-### 39.2. Storage, archive và copy inventory
-
-| Câu hỏi | Evidence cần có |
-| --- | --- |
-| Biết primary vault và all known physical/cloud locations? | Storage/copy manifest |
-| Có workstation/download/temporary extracts? | Endpoint/case workspace inventory |
-| Có SIEM/EDR/NDR/sandbox exports? | Console export ledger |
-| Có ticket/chat/email attachments hoặc external shares? | Sharing/copy inventory |
-| Có cloud object versions/replicas/cross-region copies? | Storage inventory và policy |
-| Có immutable/WORM retention lock? | Storage retention metadata |
-| Có backups/snapshots/tape/DR copies? | Backup catalog và expiry |
-| Có vendor/subprocessor copies? | Contract/copy acknowledgment |
-| Có encryption key dependencies hoặc plaintext cache? | KMS/architecture review |
-| Nếu archive, metadata và decoder có đầy đủ? | Format manifest, parsing/restore test |
-| Hash/integrity đã đối chiếu ở các transfer points? | Trusted digest ledger |
-| Custody transfer có bên gửi/nhận và thời gian UTC? | Transfer receipt |
-
-### 39.3. Approval và execution
-
-| Câu hỏi | Evidence cần có |
-| --- | --- |
-| Decision là retain, archive, transfer hay dispose? | Approved decision |
-| Method phù hợp với HDD/SSD/cloud/SaaS/backup? | SOP/media assessment |
-| Object/version IDs đúng và không vượt scope? | Exact approved manifest |
-| Approval còn hiệu lực ngay trước execution? | Pre-execution gate |
-| Có người thực thi và reviewer đúng quyền? | Roles/change ticket |
-| Hold registry sẵn sàng và không phát sinh blocker? | Real-time verified check |
-| Có phương án cho immutable backup/vendor pending? | Exception/expiry plan |
-| Không có destructive action outside approval? | Execution audit |
-| Restore/integrity checks của archive/transfer đã đạt? | Verification report |
-| Nếu dùng CE, key scope và backups đã kiểm tra? | KMS/crypto erase assessment |
-
-### 39.4. Verification và closure
-
-| Câu hỏi | Evidence cần có |
-| --- | --- |
-| Execution result đã đối chiếu approved manifest? | Result per evidence/version |
-| Primary objects đã được verify trong exact scope? | Control-plane/storage evidence |
-| Backups/versions/replicas đã xử lý hoặc ghi pending? | Copy state reconciliation |
-| Vendor attestation đúng phạm vi đã nhận? | Signed/authorized response |
-| Có unresolved exception/partial completion? | Exception register |
-| Destruction/transfer certificate ghi giới hạn chính xác? | Reviewed certificate |
-| Có owner/due date cho every pending residual copy? | Follow-up tickets |
-| Analyst/temp grants/shared links đã revoke thích hợp? | Effective access audit |
-| Disposition metadata không chứa raw secrets/PII ngoài mục đích? | Redaction review |
-| Custody/change/access logs đủ cho audit? | Final ledger |
-| Certificate có retention class riêng? | Records schedule |
-| Evidence record cuối đã được versioned/approved? | Closure sign-off |
-
-### 39.5. Điều kiện bàn giao cho prime/case owner trong workflow thật
-
-Một bản **closure report** tối thiểu phải phân biệt:
+**Hint:** No. Clarify whether the 10 held items belong in the "eligible" denominator; if held, **population definitions are flawed**. Only **25 are fully verified**; others must be categorized by exact state.
+
+### Exercise 16 — Designing Closure for a Multi-Network Organization
+
+An organization holds PCAPs at on-prem sensors, cloud flow logs, EDR exports, SIEM alerts, sandbox extracts, ticket attachments, vendor copies, and DR backups. Design the end-of-lifecycle workflow:
+
+1. Standardize **evidence IDs, owners, provenance, and hashes**.
+2. Map **raw/derivative/copy lineage**.
+3. Map **retention triggers and legal holds** per source.
+4. Establish **pre-execution gates and approval separation**.
+5. Enforce **archive/restore/integrity tests**.
+6. Choose methods per **physical/cloud/encrypted/versioned storage**.
+7. Handle **backups/immutable/vendor copies** distinctly.
+8. Issue **partial/full attestations** strictly matching evidence.
+9. Revoke **access/shared links** and protect disposal records.
+10. Track **exceptions, owners, reviews, and data-minimization controls**.
+
+**Hint:** Apply the evidence lifecycle state machine from Section 24 rather than relying on a single `status=deleted` field.
+
+## 39. Evidence Storage Lifecycle Closure Checklist
+
+Use this checklist per **specific evidence set/case** before signing off; any "N/A" requires justification and an owner, never skipping checks.
+
+### 39.1. Ownership, Purpose, and Basis
+
+| Question | Required Evidence |
+|---|---|
+| Does the evidence set have **case ID, evidence ID, and custodian**? | Register/manifest |
+| Has the case truly closed investigation and primary findings? | Case owner sign-off |
+| Are other cases still using raw/derivative artifacts? | Cross-case reference search |
+| Are **raw, copies, derivatives, and reports** classified? | Lineage inventory |
+| Are retention purpose and basis clear per record class? | Retention policy mapping |
+| Are retention triggers defined with proper timezones? | Policy version/trigger evidence |
+| Has retention expired per applicable rules? | Expiry calculation/reviewer |
+| Have active/pending/disputed holds been checked? | Authorized hold registry check |
+| Are legal hold releases signed by proper authority if any? | Release reference |
+| Are privacy/regulator/contract obligations open? | Records/Legal/Privacy review |
+
+### 39.2. Storage, Archive, and Copy Inventory
+
+| Question | Required Evidence |
+|---|---|
+| Are primary vaults and all known physical/cloud locations known? | Storage/copy manifest |
+| Are workstation/download/temporary extracts checked? | Endpoint/case workspace inventory |
+| Are SIEM/EDR/NDR/sandbox exports tracked? | Console export ledger |
+| Are ticket/chat/email attachments or external shares inventoried? | Sharing/copy inventory |
+| Are cloud object versions/replicas/cross-region copies checked? | Storage inventory and policies |
+| Are immutable/WORM retention locks present? | Storage retention metadata |
+| Are backups/snapshots/tapes/DR copies tracked? | Backup catalog and expiry |
+| Are vendor/subprocessor copies accounted for? | Contract/copy acknowledgments |
+| Are encryption key dependencies or plaintext caches checked? | KMS/architecture review |
+| If archived, are metadata and decoders complete? | Format manifest, parsing/restore test |
+| Were hashes/integrity checked at transfer points? | Trusted digest ledger |
+| Do custody transfers show sender, recipient, and UTC time? | Transfer receipt |
+
+### 39.3. Approval and Execution
+
+| Question | Required Evidence |
+|---|---|
+| Is the decision retain, archive, transfer, or dispose? | Approved decision |
+| Does the method match HDD/SSD/cloud/SaaS/backup? | SOP/media assessment |
+| Are object/version IDs exact and within scope? | Exact approved manifest |
+| Was approval still valid right before execution? | Pre-execution gate |
+| Are authorized executor and verifier assigned? | Roles/change ticket |
+| Was the hold registry available with zero new blockers? | Real-time verified check |
+| Are immutable backups / pending vendor items handled? | Exception/expiry plan |
+| Were zero destructive actions taken outside approval? | Execution audit |
+| Did archive/transfer restore and integrity checks pass? | Verification report |
+| If using CE, were key scope and backups verified? | KMS/crypto erase assessment |
+
+### 39.4. Verification and Closure
+
+| Question | Required Evidence |
+|---|---|
+| Were execution outcomes reconciled against approved manifest? | Result per evidence/version |
+| Were primary objects verified in exact scope? | Control-plane/storage evidence |
+| Were backups/versions/replicas processed or marked pending? | Copy state reconciliation |
+| Were scoped vendor attestations received? | Signed/authorized responses |
+| Are unresolved exceptions/partial completions tracked? | Exception register |
+| Do destruction/transfer certificates state exact limitations? | Reviewed certificate |
+| Does every pending residual copy have an owner and due date? | Follow-up tickets |
+| Were analyst/temp grants/shared links properly revoked? | Effective access audit |
+| Is disposition metadata free of unnecessary raw secrets/PII? | Redaction review |
+| Are custody/change/access logs complete for auditing? | Final ledger |
+| Does the certificate carry its own retention class? | Records schedule |
+| Was the final evidence record versioned and approved? | Closure sign-off |
+
+### 39.5. Handoff Requirements for Case Owners in Real Workflows
+
+A **closure report** must minimally distinguish:
 
 ~~~text
 Case ID / disposition request ID:
@@ -1818,14 +1818,14 @@ Certificate/ledger references and approvers:
 Personal-data treatment and authorized distribution:
 ~~~
 
-Không cần điền raw credentials, session cookies, file contents hoặc sensitive packet payload vào biểu mẫu này. Các artifacts thô chỉ được mở qua **evidence vault/authorization**.
+Never paste raw credentials, session cookies, file contents, or sensitive packet payloads into this form. Raw artifacts are opened solely through the **evidence vault under authorization**.
 
-## 40. Tổng kết
+## 40. Summary
 
-**Kết thúc vòng đời lưu trữ bằng chứng** không phải là thao tác xóa một file PCAP sau khi đội SOC đóng ticket. Đó là **quy trình kiểm soát toàn bộ trạng thái của dữ liệu điều tra số**, từ thu thập/đăng ký, bảo toàn bản gốc, phân tích và tạo dẫn xuất, xác định **retention và legal hold**, chuyển **archive/transfer** khi cần, cho tới **disposition được phê duyệt, thực thi, xác minh và lưu hồ sơ chứng nhận**.
+**Evidence retention lifecycle closure** is not simply deleting a PCAP after the SOC closes a ticket. It is a **controlled process governing the full state of forensic data**—from collection/registration, raw preservation, analysis and derivative tracking, **retention and legal hold** evaluation, **archival/transfer** where needed, to **approved disposition, execution, verification, and certification**.
 
-Trong hệ thống **SECURITY_NETWORK_SECURITY**, bằng chứng có thể trải rộng từ **packet captures, TLS/DNS metadata, NetFlow/IPFIX, firewall/NAT/VPN/IDS/IPS logs, SIEM exports, endpoint/cloud audit, timeline và báo cáo ứng phó sự cố**. Vì có thể chứa topology, user identifiers, session data, secrets hoặc dữ liệu ứng dụng, cần **đăng ký nguồn gốc, SHA-256/integrity checks, chain of custody, phân quyền, mã hóa, data minimization, copy inventory và retention schedule**. Bản raw và các derivatives/bản sao phải được theo dõi xuyên suốt nhiều môi trường.
+In **SECURITY_NETWORK_SECURITY**, evidence spans **packet captures, TLS/DNS metadata, NetFlow/IPFIX, firewall/NAT/VPN/IDS/IPS logs, SIEM exports, endpoint/cloud audits, timelines, and incident reports**. Because they may carry topology, user identifiers, session data, secrets, or application payloads, maintain **provenance registration, SHA-256/integrity checks, chain of custody, access controls, encryption, data minimization, copy inventories, and retention schedules**. Originals and all derivatives/copies must be tracked across every environment.
 
-Trước một thao tác hủy, phải xác nhận **đã hết nghĩa vụ lưu giữ, không còn hold hoặc case dependency, approval còn hiệu lực, method phù hợp với môi trường lưu trữ và phạm vi bản sao đã rõ**. **Delete API success, key rotation, hủy một bản DEK, đóng vendor ticket hoặc gỡ quyền đọc** không tự tương đương hủy mọi bản sao. Đặc biệt, **cloud versioning, immutable backups, replicas, shared encryption keys, snapshot và vendor copies** có thể khiến một yêu cầu chỉ đạt **partial completion** và phải tiếp tục theo dõi.
+Before any destructive action, confirm **retention obligations expired, no holds or cross-case dependencies apply, approvals remain valid, methods fit the storage media, and copy scopes are clear**. **Delete API success, key rotation, deleting one DEK, closing a vendor ticket, or revoking read access** do not automatically destroy all copies. Specifically, **cloud versioning, immutable backups, replicas, shared encryption keys, snapshots, and vendor copies** can leave a request in **partial completion** requiring continued tracking.
 
-Một cuộc điều tra có trách nhiệm phải kết thúc với **bằng chứng về quyết định**, không chỉ tuyên bố. Chuẩn cuối cùng là một **evidence ledger + retention/hold review + approved disposition manifest + execution and verification records + certificate có giới hạn chính xác**, cùng owner cho mọi ngoại lệ. Nhờ vậy tổ chức vừa **không làm mất bằng chứng còn nghĩa vụ bảo toàn**, vừa **không giữ dữ liệu nhạy cảm quá lâu không có căn cứ**, và có thể giải thích đầy đủ cho người kiểm toán, chủ hệ thống và các bên có thẩm quyền về trạng thái thực tế của từng artifact.
+Responsible investigations end with **proof of decisions**, not mere claims. The standard end state is an **evidence ledger + retention/hold review + approved disposition manifest + execution and verification records + accurately bounded certificate**, with clear owners for every exception. This ensures the organization neither **loses evidence still under preservation obligations** nor **retains sensitive data indefinitely without basis**, while fully explaining every artifact's actual status to auditors, system owners, and legal authorities.

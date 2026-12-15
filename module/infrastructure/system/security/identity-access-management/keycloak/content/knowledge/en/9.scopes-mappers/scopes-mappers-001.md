@@ -1,25 +1,25 @@
-# Client scope khác với role và scope tài nguyên
+# How client scopes differ from roles and resource scopes
 
-Trong Keycloak, từ `scope` xuất hiện ở nhiều nơi nhưng không phải lúc nào cũng mang cùng ý nghĩa. **Client scope** là đơn vị cấu hình phục vụ việc phát dữ liệu và giới hạn phạm vi cho client. **Role** thể hiện một vai trò được cấp cho danh tính. **Scope tài nguyên** mô tả một khả năng hoặc hành động trong mô hình phân quyền trên resource.
+In Keycloak, the word `scope` appears in many places, but it does not always carry the same meaning. A **client scope** is a configuration unit used for issuing data and limiting scope for a client. A **role** represents a role granted to an identity. A **resource scope** describes a capability or action in a resource-based authorization model.
 
-Nhầm ba khái niệm này dễ dẫn đến lỗi như tạo client scope tên `admin` rồi tưởng người dùng đã có quyền quản trị, yêu cầu `scope=edit` rồi tưởng API bắt buộc cho sửa mọi tài nguyên, hoặc gán role nhưng không kiểm tra role có thực sự được phát và được ứng dụng sử dụng hay không.
+Confusing these three concepts easily leads to mistakes such as creating a client scope named `admin` and assuming users now have administrative privileges, requesting `scope=edit` and assuming an API must allow editing every resource, or assigning a role without verifying whether that role is actually issued and used by the application.
 
-Bài học mở đầu chương **Scopes và mappers**, xây dựng mô hình khái niệm để cấu hình và kiểm tra token trong Keycloak. Nội dung áp dụng cho nền tảng danh tính tập trung và nhiều loại ứng dụng, không phụ thuộc ngôn ngữ hay framework bảo mật.
+This lesson opens the **Scopes and mappers** chapter, building a conceptual model to configure and inspect tokens in Keycloak. The content applies to a centralized identity platform and many types of applications, independent of programming language or security framework.
 
-## 1. Bốn thuật ngữ cần phân biệt
+## 1. Four terms to distinguish
 
-Ngoài ba khái niệm chính, cần tách riêng tham số OAuth `scope` vì đây là nơi người tích hợp thường gặp từ này đầu tiên.
+Beyond the three main concepts, the OAuth `scope` parameter must be separated out because that is where integrators usually encounter the word first.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary question | Example |
 |---|---|---|
-| Client scope trong Keycloak | Một nhóm cấu hình nào được áp dụng cho client/yêu cầu? | `profile`, `learning-context` |
-| Role | Danh tính được cấp vai trò hoặc khả năng nào? | `course-api:course.edit` |
-| Scope tài nguyên | Hành động hoặc khả năng nào đang xét trên resource? | `view`, `edit`, `publish` |
-| OAuth/OIDC scope trong giao thức | Client đang yêu cầu phạm vi nào theo hợp đồng giao thức? | `scope=openid profile learning-context` |
+| Client scope in Keycloak | Which group of configurations is applied to a client/request? | `profile`, `learning-context` |
+| Role | Which role or capability is granted to the identity? | `course-api:course.edit` |
+| Resource scope | Which action or capability is being evaluated on the resource? | `view`, `edit`, `publish` |
+| OAuth/OIDC scope in the protocol | Which scope is the client requesting per the protocol contract? | `scope=openid profile learning-context` |
 
-Các khái niệm có thể được kết nối bằng cấu hình và chính sách, nhưng không tự động tương đương chỉ vì dùng cùng một chuỗi tên.
+These concepts can be connected through configuration and policies, but they are not automatically equivalent merely because they share the same name string.
 
-Ví dụ, ba đối tượng sau có thể cùng tồn tại:
+For example, the following three objects can coexist:
 
 ```text
 Client scope: editor-context
@@ -27,30 +27,30 @@ Client role: course.edit
 Resource scope: edit
 ```
 
-Quan hệ giữa chúng phải được thiết kế rõ. Không có quy tắc chung rằng client scope `editor-context` tự gán role `course.edit`, hoặc role `course.edit` tự cho phép scope `edit` trên mọi khóa học.
+The relationship between them must be explicitly designed. There is no universal rule that the `editor-context` client scope automatically assigns the `course.edit` role, or that the `course.edit` role automatically grants the `edit` scope on every course.
 
-## 2. Client scope là nhóm cấu hình
+## 2. A client scope is a group of configurations
 
-Client scope cho phép tái sử dụng các cấu hình liên quan đến dữ liệu được phát cho client. Những thành phần quan trọng thường gồm:
+Client scopes allow reusing configurations related to data issued to a client. Important components usually include:
 
-- **Protocol mapper:** cách lấy dữ liệu và biểu diễn thành claim hoặc attribute.
-- **Role scope mapping:** những role được phép tham gia vào phạm vi phát hành theo cơ chế tương ứng.
-- **Các thiết lập về hiển thị, consent hoặc cách scope xuất hiện trong token**, tùy giao thức và phiên bản.
+- **Protocol mapper:** how data is retrieved and represented as a claim or attribute.
+- **Role scope mapping:** which roles are allowed to participate in the issuance scope according to the corresponding mechanism.
+- **Settings for display, consent, or how the scope appears in tokens**, depending on the protocol and version.
 
-Một client scope có thể được gắn với nhiều client. Khi thay đổi scope dùng chung, token của nhiều ứng dụng có thể thay đổi theo.
+A single client scope can be attached to multiple clients. When a shared scope is modified, tokens of multiple applications may change accordingly.
 
-### 2.1. Ví dụ scope cung cấp dữ liệu hồ sơ
+### 2.1. Example of a scope providing profile data
 
-Client scope `learning-context` có mapper đưa ngôn ngữ ưu tiên của người dùng vào claim:
+The `learning-context` client scope has a mapper that puts the user's preferred language into a claim:
 
 ```text
-Nguồn: thuộc tính preferred_language
-Claim đích: preferred_language
-Kiểu dữ liệu: chuỗi
-Token nhận claim: theo cấu hình mapper
+Source: preferred_language attribute
+Target claim: preferred_language
+Data type: string
+Token receiving the claim: per mapper configuration
 ```
 
-Khi scope được áp dụng và có dữ liệu phù hợp, token có thể chứa:
+When the scope is applied and matching data exists, the token may contain:
 
 ```json
 {
@@ -58,88 +58,88 @@ Khi scope được áp dụng và có dữ liệu phù hợp, token có thể ch
 }
 ```
 
-Điều đó không cấp quyền xem hoặc sửa khóa học. Nó chỉ bổ sung thông tin theo hợp đồng token.
+This does not grant permission to view or edit courses. It only adds information according to the token contract.
 
-### 2.2. Có client scope không đồng nghĩa mọi claim luôn được phát
+### 2.2. Having a client scope does not mean every claim is always issued
 
-Một mapper có thể chỉ phát vào access token, ID token hoặc UserInfo theo thiết lập được hỗ trợ. Thuộc tính nguồn cũng có thể không có giá trị.
+A mapper may issue only to the access token, ID token, or UserInfo depending on supported settings. The source attribute may also have no value.
 
-Vì vậy:
+Therefore:
 
 ```text
-Scope đã áp dụng
-≠ mọi claim đều tồn tại
-≠ mọi loại token đều có cùng claim
-≠ dữ liệu trong claim đã được xác minh theo mọi nghĩa nghiệp vụ
+Applied scope
+≠ every claim exists
+≠ every token type has the same claims
+≠ data in the claim is verified in every business sense
 ```
 
-Phải kiểm tra nguồn dữ liệu, loại dữ liệu, điều kiện áp dụng và nơi mapper phát dữ liệu.
+You must inspect the data source, data type, applicability conditions, and where the mapper emits the data.
 
-## 3. Default client scope và optional client scope
+## 3. Default client scopes and optional client scopes
 
 ### 3.1. Default client scope
 
-Default client scope được áp dụng mặc định cho client theo cấu hình, với các điều kiện sử dụng liên quan. Client không cần yêu cầu nó như một optional scope ở từng lần đăng nhập.
+A default client scope is applied to the client by default per its configuration, subject to the associated usage conditions. The client does not need to request it as an optional scope on every login.
 
-Ví dụ, một client có thể được gắn scope cung cấp thông tin hồ sơ cơ bản và scope chứa mapper role.
+For example, a client can be attached to a scope providing basic profile information and a scope containing role mappers.
 
-Cần phân biệt scope được gắn mặc định cho một client cụ thể với cấu hình mặc định ở cấp realm dùng khi đăng ký client. Không suy ra một thay đổi chính sách mặc định luôn cập nhật mọi client đã tồn tại theo cách mong muốn; phải đọc lại trạng thái thực tế.
+Distinguish between scopes attached by default to a specific client and realm-level default configurations used when registering a client. Do not infer that a change to the default policy always updates every existing client in the intended way; always read back the actual state.
 
 ### 3.2. Optional client scope
 
-Optional client scope được áp dụng khi được yêu cầu phù hợp và đáp ứng điều kiện của hệ thống.
+An optional client scope is applied when requested appropriately and when system conditions are met.
 
-Ví dụ:
+For example:
 
 ```text
 scope=openid profile learning-context
 ```
 
-Client đang yêu cầu chế độ OIDC và các phạm vi được đặt tên theo hợp đồng của hệ thống. Nếu `learning-context` là optional scope đã gắn với client, cấu hình của nó có thể tham gia vào lần phát token này.
+The client is requesting OIDC mode and the named scopes per the system's contract. If `learning-context` is an optional scope attached to the client, its configuration can participate in this token issuance.
 
-Tự thêm tên scope vào URL không tạo quyền sử dụng một scope chưa được cấp cho client. Nếu scope có điều kiện role, cần kiểm tra người dùng có đủ điều kiện để scope được áp dụng hay không.
+Simply adding a scope name to the URL does not grant permission to use a scope not assigned to the client. If the scope has role conditions, verify whether the user meets the conditions for the scope to be applied.
 
-### 3.3. Tên client scope không nhất thiết nằm trong claim scope
+### 3.3. A client scope name does not necessarily appear in the scope claim
 
-Cấu hình có thể quyết định client scope có được đưa vào claim `scope` hay không. Scope vẫn có thể tham gia cung cấp mapper dù tên của nó không hiện trong chuỗi `scope` như người kiểm tra dự đoán.
+Configuration can control whether a client scope is included in the `scope` claim. A scope can still participate in providing mappers even if its name does not appear in the `scope` string as an inspector might expect.
 
-Ngược lại, thấy một tên trong claim `scope` không cho biết đầy đủ mọi mapper, role mapping hoặc chính sách tài nguyên đã áp dụng. Claim này cần được đọc theo hợp đồng thực tế của hệ thống.
+Conversely, seeing a name in the `scope` claim does not show all applied mappers, role mappings, or resource policies. This claim must be interpreted according to the system's actual contract.
 
-## 4. Role là quan hệ cấp quyền cho danh tính
+## 4. A role is a permission-granting relationship for an identity
 
-Role trả lời câu hỏi danh tính có vai trò hoặc khả năng gì trong mô hình phân quyền.
+Roles answer the question of what role or capability an identity holds in the authorization model.
 
-Keycloak có thể quản lý:
+Keycloak can manage:
 
-- Realm role, như `employee`.
-- Client role, như `course-api:course.edit`.
-- Composite role chứa các role thành phần.
+- Realm roles, such as `employee`.
+- Client roles, such as `course-api:course.edit`.
+- Composite roles containing member roles.
 
-Người dùng nhận role trực tiếp hoặc qua group và các quan hệ kế thừa. Service account cũng có tập role phục vụ danh tính máy theo cấu hình.
+Users receive roles directly or through groups and inheritance relationships. Service accounts also have a set of roles for machine identities per configuration.
 
-### 4.1. Role không phải yêu cầu dữ liệu hồ sơ
+### 4.1. A role is not a profile data requirement
 
-Gán role `course.edit` không nhất thiết làm token có email, số điện thoại hoặc thông tin tổ chức. Các dữ liệu đó do mapper, scope và nguồn hồ sơ quyết định.
+Assigning the `course.edit` role does not necessarily put an email, phone number, or organization details into the token. Those data fields are determined by mappers, scopes, and profile sources.
 
-### 4.2. Client scope không tự gán role
+### 4.2. A client scope does not automatically assign a role
 
-Nếu An không có `course.edit`, việc `editor-web` được phép nhận role đó không tự làm An trở thành biên tập viên.
+If An does not have `course.edit`, allowing `editor-web` to receive that role does not automatically make An an editor.
 
-Có thể suy luận theo hai lớp:
+You can reason in two layers:
 
 ```text
-Quyền gốc:
-An có những role nào?
+Underlying permissions:
+Which roles does An have?
 
-Phạm vi phát hành:
-Trong ngữ cảnh client này, role nào đủ điều kiện được đưa vào token?
+Issuance scope:
+In this client context, which roles are eligible to be included in the token?
 ```
 
-Cấu hình role scope mapping chủ yếu tham gia lớp thứ hai. Thao tác gán role cho người dùng/group mới trực tiếp tạo ra quan hệ cấp role trong mô hình thông thường.
+Role scope mapping configuration primarily participates in the second layer. Assigning a role to a user/group directly creates the role-granting relationship in the standard model.
 
-### 4.3. Role trong token cần được ứng dụng sử dụng đúng
+### 4.3. Roles in a token must be used properly by the application
 
-Một cấu trúc OIDC thường gặp khi mapper được cấu hình tương ứng:
+A common OIDC structure when mappers are configured accordingly:
 
 ```json
 {
@@ -151,91 +151,91 @@ Một cấu trúc OIDC thường gặp khi mapper được cấu hình tương �
 }
 ```
 
-API phải xác minh token rồi đọc đúng namespace và kiểm tra các điều kiện tài nguyên. Chỉ có role trong payload không tự thực thi bảo vệ endpoint.
+The API must verify the token, read the correct namespace, and check resource conditions. Having roles in the payload alone does not enforce endpoint protection.
 
-Các mapper hardcoded hoặc tùy biến có thể tạo claim theo quy tắc khác. Vì vậy, phải rà soát toàn bộ đường tạo claim, không mặc định mọi chuỗi nằm trong một mảng tên `roles` đều được sinh từ cùng quan hệ gán role.
+Hardcoded or custom mappers can generate claims using different rules. Therefore, review the entire claim generation path instead of assuming every string in an array named `roles` comes from the same role assignment relationship.
 
-## 5. Role scope mapping là cầu nối có giới hạn
+## 5. Role scope mapping is a bounded bridge
 
-Tên `role scope mapping` dễ khiến người đọc nghĩ đây là một loại role mới. Thực tế nó là cấu hình liên quan đến phạm vi role mà client hoặc client scope được phép sử dụng trong quá trình phát token.
+The name `role scope mapping` can easily lead readers to think it is a new kind of role. In reality, it is a configuration concerning the scope of roles that a client or client scope is allowed to use during token issuance.
 
-Mô hình khái niệm cho đường role tiêu chuẩn:
+Conceptual model for the standard role path:
 
 ```text
-U = role hiệu lực của người dùng, có xét composite
-A = role nằm trong phạm vi client và client scope áp dụng
+U = effective roles of the user, including composites
+A = roles within the scope of the client and applied client scopes
 
-Role đủ điều kiện để mapper phát ≈ U ∩ A
+Eligible roles for the mapper to emit ≈ U ∩ A
 ```
 
-Token thực tế còn phụ thuộc mapper, loại token và cấu hình khác. Với `Full Scope Allowed`, cách giới hạn theo allowlist role cũng khác với khi tắt tính năng này.
+The actual token also depends on mappers, token type, and other settings. With `Full Scope Allowed`, how role allowlisting is bounded also differs from when this feature is turned off.
 
-Ví dụ:
+For example:
 
 ```text
-An có: course.read, course.edit, course.publish
-reader-web được nhận: course.read
+An has: course.read, course.edit, course.publish
+reader-web is allowed to receive: course.read
 
-Token cho reader-web có thể chỉ mang course.read
+The token for reader-web may carry only course.read
 ```
 
-An vẫn có role xuất bản trong mô hình danh tính, nhưng ứng dụng đọc không cần mang quyền đó theo.
+An still holds the publish role in the identity model, but the reader application does not need to carry that permission along.
 
-### 5.1. Role mapping của client scope còn ảnh hưởng điều kiện áp dụng
+### 5.1. A client scope's role mapping also affects applicability conditions
 
-Khi client scope có role scope mapping, cần kiểm tra quan hệ giữa role hiệu lực của người dùng và role của scope để xác định scope có được phép áp dụng không.
+When a client scope has role scope mappings, you must check the relationship between the user's effective roles and the scope's roles to determine whether the scope is allowed to apply.
 
-Do đó, có hai vấn đề riêng:
+Thus, there are two separate questions:
 
-1. Client scope này có áp dụng cho yêu cầu của người dùng hiện tại không?
-2. Nếu có, nó đóng góp mapper và phạm vi role nào?
+1. Does this client scope apply to the current user's request?
+2. If so, which mappers and role scope does it contribute?
 
-Thêm role mapping vào một scope dùng chung có thể thay đổi cả điều kiện sử dụng scope, không chỉ nội dung token.
+Adding a role mapping to a shared scope can change the conditions for using the scope itself, not just the token contents.
 
-### 5.2. Full Scope Allowed không cấp role mới
+### 5.2. Full Scope Allowed does not grant new roles
 
-Bật `Full Scope Allowed` có thể làm client nhận phạm vi role rộng hơn của người dùng theo mapper và cấu hình tương ứng. Nó không tạo ra role mà người dùng chưa được cấp.
+Enabling `Full Scope Allowed` can allow a client to receive a broader scope of the user's roles according to the corresponding mappers and configuration. It does not create roles that the user has not been granted.
 
-Không dùng công tắc này như giải pháp mặc định cho mọi lỗi thiếu claim hoặc `403`. Cần xác định vấn đề nằm ở role gốc, phạm vi, mapper hay kiểm tra của ứng dụng.
+Do not use this toggle as a default fix for every missing claim or `403` error. Determine whether the issue lies in underlying roles, scopes, mappers, or application checks.
 
-## 6. Scope tài nguyên mô tả khả năng trên resource
+## 6. Resource scopes describe capabilities on a resource
 
-Trong mô hình phân quyền tài nguyên, một resource là đối tượng được bảo vệ và scope mô tả khả năng liên quan tới đối tượng đó.
+In a resource authorization model, a resource is a protected object, and a scope describes a capability associated with that object.
 
-Ví dụ:
+For example:
 
 ```text
-Resource: khóa học course-417
+Resource: course course-417
 Scopes: view, edit, publish
 ```
 
-Ở Keycloak Authorization Services, resource server có thể định nghĩa resource, scope, policy và permission theo cấu hình. Scope tài nguyên không phải chỉ là một nhãn tùy ý trong yêu cầu đăng nhập.
+In Keycloak Authorization Services, a resource server can define resources, scopes, policies, and permissions per configuration. A resource scope is not just an arbitrary label in a login request.
 
-### 6.1. Scope không tự cho biết ai được phép
+### 6.1. A scope alone does not state who is allowed
 
-Tạo scope `edit` mới chỉ định nghĩa khả năng cần được xét. Cần có chính sách và permission liên kết để quyết định ai được làm gì trong ngữ cảnh cụ thể.
+Creating the `edit` scope only defines the capability to be evaluated. Associated policies and permissions are needed to decide who can do what in a specific context.
 
-Ví dụ quyết định:
+Decision example:
 
 ```text
-Cho phép edit course-417 nếu:
-- danh tính có role course.edit;
-- thuộc tổ chức có quyền với khóa học;
-- khóa học đang ở trạng thái cho sửa;
-- các điều kiện bổ sung của chính sách được đáp ứng.
+Allow edit on course-417 if:
+- the identity has the course.edit role;
+- belongs to an organization with rights to the course;
+- the course is in an editable state;
+- additional policy conditions are satisfied.
 ```
 
-Role là một đầu vào có thể dùng trong chính sách. Resource scope là hành động đang xin phép. Quyết định cho phép là kết quả của việc đánh giá chúng cùng ngữ cảnh.
+A role is one input that can be used in a policy. A resource scope is the action being requested. The allow decision is the result of evaluating them together with context.
 
-### 6.2. Quyền trên một resource không tự mở rộng ra mọi resource
+### 6.2. Permission on one resource does not automatically extend to all resources
 
-Permission cho scope `edit` của `course-417` không đồng nghĩa được sửa `course-999`. Ứng dụng phải kiểm tra đúng định danh tài nguyên, không chỉ tìm một chuỗi `edit` ở bất kỳ đâu trong token.
+A permission for the `edit` scope on `course-417` does not mean editing `course-999` is allowed. The application must check the exact resource identifier, not merely search for an `edit` string anywhere in the token.
 
-Tương tự, có role `course.edit` có thể chỉ là điều kiện cần. Giới hạn tenant, chủ sở hữu và trạng thái vẫn phải được thực thi tại nơi đưa ra quyết định.
+Similarly, having the `course.edit` role may only be a necessary condition. Tenant boundaries, ownership, and state constraints must still be enforced at the decision point.
 
-### 6.3. Ví dụ permission trong token
+### 6.3. Example of permissions in a token
 
-Trong một luồng Authorization Services được cấu hình phù hợp, token có thể có phần permission như:
+In a properly configured Authorization Services flow, a token may contain a permissions section such as:
 
 ```json
 {
@@ -251,31 +251,31 @@ Trong một luồng Authorization Services được cấu hình phù hợp, toke
 }
 ```
 
-Đây là phần claim minh họa, không phải token hoàn chỉnh. Không phải mọi access token Keycloak đều có cấu trúc này; nó phụ thuộc luồng và cấu hình phân quyền đã triển khai.
+This is an illustrative claim snippet, not a complete token. Not every Keycloak access token has this structure; it depends on the deployed authorization flow and configuration.
 
-API cần xác minh token và đối chiếu đúng resource/scope theo hợp đồng. Không bỏ kiểm tra audience hoặc định danh tài nguyên chỉ vì thấy mảng `permissions`.
+The API must verify the token and match the exact resource/scope per contract. Do not skip audience or resource identifier checks just because a `permissions` array is present.
 
-## 7. OAuth scope là yêu cầu giao thức với ý nghĩa do hợp đồng quyết định
+## 7. An OAuth scope is a protocol request whose meaning is determined by contract
 
-Trong một authorization request OIDC:
+In an OIDC authorization request:
 
 ```text
 scope=openid profile email
 ```
 
-`openid` đưa yêu cầu vào ngữ cảnh OIDC. Các scope như `profile` hoặc `email` liên quan đến các nhóm thông tin theo hợp đồng OIDC và mapper đang cấu hình. Chúng không phải role nghiệp vụ như `course.edit`.
+`openid` places the request into an OIDC context. Scopes such as `profile` or `email` relate to information groups per the OIDC contract and configured mappers. They are not business roles like `course.edit`.
 
-Một hệ thống OAuth cũng có thể thiết kế scope API mang tên `courses.read`. Tuy nhiên, tên scope đó phải được gắn với một chính sách và cách thực thi rõ ràng. Không có phép biến đổi chung:
+An OAuth system can also design an API scope named `courses.read`. However, that scope name must be tied to a clear policy and enforcement mechanism. There is no universal transformation:
 
 ```text
-Yêu cầu courses.read
-→ tự có role courses.read
-→ tự được đọc mọi khóa học
+Requesting courses.read
+→ automatically having the courses.read role
+→ automatically allowed to read all courses
 ```
 
-### 7.1. Cùng tên không có nghĩa cùng đối tượng
+### 7.1. The same name does not mean the same object
 
-Giả sử hệ thống có đồng thời:
+Suppose a system simultaneously has:
 
 ```text
 Client scope: edit
@@ -283,9 +283,9 @@ Client role: edit
 Resource scope: edit
 ```
 
-Ba đối tượng có thể có định danh, chủ sở hữu và hành vi khác nhau. Một thay đổi vào client scope không tự sửa định nghĩa resource scope hoặc role mapping của người dùng.
+The three objects can have different identifiers, owners, and behaviors. A change to the client scope does not automatically modify the resource scope definition or the user's role mappings.
 
-Nên dùng tên có ngữ nghĩa rõ và tài liệu chỉ ra loại đối tượng:
+Prefer semantically clear names and documentation indicating the object type:
 
 ```text
 Client scope: course-api-context
@@ -293,26 +293,26 @@ Client role: course-api:course.edit
 Resource scope: edit
 ```
 
-Không nhất thiết phải đặt tên khác nhau trong mọi hệ thống, nhưng khi trùng tên phải giải thích rõ quan hệ thực sự.
+It is not strictly mandatory to use different names in every system, but when names overlap, the actual relationship must be explained clearly.
 
-### 7.2. Yêu cầu scope không tự chứng minh quyền
+### 7.2. Requesting a scope does not prove entitlement
 
-Client có thể gửi một tên scope trong request. Keycloak và tài nguyên phải quyết định yêu cầu đó có hợp lệ, có áp dụng được và có được cấp quyền không.
+A client can send a scope name in a request. Keycloak and the resource must decide whether that request is valid, applicable, and authorized.
 
-Nếu một API dựa vào claim `scope` để phân quyền, tổ chức cần bảo đảm quá trình cấp scope đã kiểm tra đúng điều kiện và client không thể nhận scope nhạy cảm chỉ vì nó được gắn mặc định cho mọi người.
+If an API relies on the `scope` claim for authorization, the organization must ensure the scope-granting process checks the right conditions and that a client cannot obtain a sensitive scope simply because it is attached by default for everyone.
 
-## 8. Ví dụ tổng hợp: biên soạn khóa học
+## 8. End-to-end example: course authoring
 
-### 8.1. Các đối tượng
+### 8.1. The objects
 
 ```text
-Client đăng nhập: editor-web
+Login client: editor-web
 Resource server: course-api
 
-Người dùng An:
+User An:
   role course-api:course.edit
 
-Client scope:
+Client scopes:
   profile
   learning-context
   course-api-access
@@ -322,150 +322,150 @@ Resource:
   scopes: view, edit
 ```
 
-`learning-context` có mapper thông tin ngôn ngữ hoặc tổ chức theo chính sách hồ sơ. `course-api-access` có thể đóng góp phạm vi role và mapper/audience cần thiết theo thiết kế. Role `course.edit` được gán cho An qua group biên tập viên.
+`learning-context` has mappers for language or organization details per profile policy. `course-api-access` can contribute the required role scope and mappers/audience per design. The `course.edit` role is assigned to An through an editors group.
 
-### 8.2. Khi An đăng nhập
+### 8.2. When An logs in
 
-1. `editor-web` khởi tạo yêu cầu OIDC.
-2. Keycloak xác thực An.
-3. Keycloak xác định client scope áp dụng cho yêu cầu.
-4. Mapper phát các claim được cho phép vào đúng loại token.
-5. Role được lựa chọn theo quyền hiệu lực và phạm vi cấu hình.
-6. Ứng dụng nhận token, xác minh và thiết lập trạng thái phù hợp.
+1. `editor-web` initiates the OIDC request.
+2. Keycloak authenticates An.
+3. Keycloak determines which client scopes apply to the request.
+4. Mappers emit allowed claims into the appropriate token types.
+5. Roles are selected based on effective permissions and configured scope.
+6. The application receives the token, verifies it, and establishes appropriate state.
 
-Đến đây chưa thể kết luận An được sửa mọi khóa học.
+At this point, it cannot yet be concluded that An is allowed to edit every course.
 
-### 8.3. Khi An yêu cầu sửa course-417
+### 8.3. When An requests to edit course-417
 
-API hoặc cơ chế phân quyền được triển khai cần xác định:
+The API or deployed authorization mechanism must determine:
 
 ```text
-Chủ thể: An
-Hành động/scope tài nguyên: edit
+Subject: An
+Action/resource scope: edit
 Resource: course-417
-Tenant: tổ chức sở hữu khóa học
-Bằng chứng: access token hợp lệ và dữ liệu chính sách liên quan
+Tenant: organization owning the course
+Evidence: valid access token and relevant policy data
 ```
 
-Nếu dùng Authorization Services, policy và permission được đánh giá theo luồng đã thiết kế. Nếu ứng dụng tự thực thi chính sách, ứng dụng phải kiểm tra các điều kiện tương ứng. Hai mô hình không nên bị trộn lẫn một cách ngầm định.
+If using Authorization Services, policies and permissions are evaluated per the designed flow. If the application enforces policies itself, the application must check the corresponding conditions. The two models should not be mixed implicitly.
 
 ```mermaid
 flowchart LR
-    R[Role được cấp cho An] --> T[Token cho editor-web]
-    C[Client scope áp dụng] --> M[Mapper và phạm vi phát]
+    R[Roles granted to An] --> T[Token for editor-web]
+    C[Applied client scopes] --> M[Mappers and issuance scope]
     M --> T
-    T --> V[Xác minh tại tài nguyên]
-    V --> P[Đánh giá quyền]
-    S[Resource course-417 và scope edit] --> P
-    X[Tenant và điều kiện nghiệp vụ] --> P
-    P --> D[Cho phép hoặc từ chối]
+    T --> V[Verification at resource]
+    V --> P[Permission evaluation]
+    S[Resource course-417 and scope edit] --> P
+    X[Tenant and business conditions] --> P
+    P --> D[Allow or deny]
 ```
 
-### 8.4. Khi Bình không có role chỉnh sửa
+### 8.4. When Binh does not have the edit role
 
-Bình có thể vẫn nhận `profile` và `learning-context` nếu được phép. Điều đó không tự biến Bình thành biên tập viên.
+Binh may still receive `profile` and `learning-context` if permitted. That does not automatically turn Binh into an editor.
 
-Nếu token của Bình có claim ngôn ngữ và thông tin tổ chức, API vẫn phải từ chối thao tác sửa khi thiếu quyền. Client scope cung cấp dữ liệu không phải giấy phép thực hiện mọi hành động có thể suy ra từ dữ liệu đó.
+If Binh's token contains language and organization claims, the API must still deny edit operations when permissions are lacking. A client scope that supplies data is not a license to perform every action inferable from that data.
 
-## 9. Consent không thay thế cấp quyền nghiệp vụ
+## 9. Consent does not replace business authorization
 
-Một client scope có thể tham gia cách hiển thị chấp thuận với người dùng theo cấu hình. Người dùng đồng ý chia sẻ email cho client không có nghĩa người đó tự cấp cho mình quyền quản trị ứng dụng.
+A client scope can participate in how consent is displayed to the user per configuration. A user agreeing to share their email with a client does not mean they grant themselves administrative privileges in the application.
 
-Cần phân biệt:
+Distinguish:
 
-- **Chấp thuận chia sẻ dữ liệu:** người dùng đồng ý cho client tiếp cận dữ liệu theo luồng.
-- **Quyền của chủ thể:** tổ chức hoặc hệ thống đã cấp vai trò nào.
-- **Quyền trên tài nguyên:** chính sách cho phép thao tác cụ thể nào.
+- **Consent to share data:** the user agrees to let the client access data according to the flow.
+- **Subject permissions:** which roles the organization or system has granted.
+- **Resource permissions:** which specific operations policies allow.
 
-Thu hồi consent cũng không tự xóa dữ liệu mà ứng dụng đã nhận trước đó. Tác động tới các lần cấp token và phiên cần được kiểm tra theo thao tác và cấu hình thực tế.
+Revoking consent also does not automatically delete data the application received earlier. The impact on future token issuances and sessions must be verified against actual operations and configuration.
 
-Nhãn hiển thị của scope phải mô tả trung thực tác động. Không dùng một nhãn chung như `Thông tin cơ bản` cho scope đang phát thêm dữ liệu nhạy cảm mà người dùng khó nhận biết.
+A scope's display label must truthfully describe its impact. Do not use a generic label like `Basic information` for a scope that also emits sensitive data users cannot easily recognize.
 
-## 10. Giới hạn dữ liệu và kiểm soát nguồn claim
+## 10. Data minimization and claim source control
 
-Client scope là nơi thuận tiện để tái sử dụng mapper, nhưng cũng có thể khiến dữ liệu bị phát rộng hơn cần thiết.
+Client scopes are a convenient place to reuse mappers, but they can also cause data to be issued more broadly than necessary.
 
-Trước khi thêm mapper vào scope dùng chung, hỏi:
+Before adding a mapper to a shared scope, ask:
 
-1. Client nào thực sự cần dữ liệu này?
-2. Dữ liệu cần ở access token, ID token hay UserInfo?
-3. Nguồn thuộc tính có đáng tin cho mục đích sử dụng không?
-4. Người dùng có tự sửa thuộc tính đó không?
-5. Có làm token lớn hoặc lộ cấu trúc tổ chức ngoài ý muốn không?
-6. Thay đổi có ảnh hưởng các client đang dùng chung scope không?
+1. Which clients actually need this data?
+2. Is the data needed in the access token, ID token, or UserInfo?
+3. Is the attribute source trustworthy for the intended purpose?
+4. Can users edit that attribute themselves?
+5. Will it bloat tokens or unintentionally expose organizational structure?
+6. Will the change affect other clients sharing the scope?
 
-Một claim `tenant_id` từ thuộc tính người dùng có thể chỉnh sửa không nên được tin như quyết định cấp quyền tenant. Tương tự, mapper đưa toàn bộ group path vào token không tự tạo ra chính sách cách ly tenant.
+A `tenant_id` claim from a user-editable attribute must not be trusted as a tenant authorization decision. Similarly, a mapper putting full group paths into the token does not automatically create a tenant isolation policy.
 
-Với claim ảnh hưởng phân quyền, phải kiểm soát nguồn có thẩm quyền và quyền chỉnh sửa ở máy chủ. Ẩn trường khỏi giao diện hồ sơ không đủ để chứng minh người dùng không thể ghi giá trị.
+For authorization-affecting claims, authoritative sources and server-side write permissions must be controlled. Hiding a field from the profile UI is not enough to prove a user cannot write the value.
 
-## 11. Kiểm tra cấu hình theo từng lớp
+## 11. Layer-by-layer configuration verification
 
-### 11.1. Lớp danh tính
+### 11.1. Identity layer
 
-Xác định đúng realm, user-id và role hiệu lực. Kiểm tra mapping trực tiếp, group, composite và nguồn đồng bộ.
+Identify the exact realm, user ID, and effective roles. Check direct mappings, groups, composites, and synchronization sources.
 
-### 11.2. Lớp client
+### 11.2. Client layer
 
-Xác định đúng client yêu cầu token. Kiểm tra default/optional scope, điều kiện áp dụng, role scope mapping và `Full Scope Allowed`.
+Identify the exact client requesting the token. Check default/optional scopes, applicability conditions, role scope mappings, and `Full Scope Allowed`.
 
-### 11.3. Lớp mapper
+### 11.3. Mapper layer
 
-Kiểm tra nguồn dữ liệu, kiểu claim, tên claim và loại token nhận dữ liệu. Phân biệt mapper role với mapper thuộc tính người dùng.
+Check the data source, claim type, claim name, and token types receiving the data. Distinguish role mappers from user attribute mappers.
 
-### 11.4. Lớp token
+### 11.4. Token layer
 
-Phát token mới với đúng tập scope. Xác minh token trước khi tin payload. Kiểm tra issuer, audience, thời hạn và claim theo hợp đồng.
+Issue a new token with the exact set of scopes. Verify the token before trusting the payload. Check issuer, audience, expiration, and claims against the contract.
 
-Token cũ không tự thay đổi khi thêm scope, sửa mapper hoặc thu hồi role. Đừng dùng một token đã phát trước thay đổi để kết luận cấu hình mới chưa có tác dụng.
+Old tokens do not automatically change when scopes are added, mappers are edited, or roles are revoked. Do not use a token issued before a change to conclude the new configuration has not taken effect.
 
-### 11.5. Lớp tài nguyên
+### 11.5. Resource layer
 
-Xác nhận API hoặc Service Provider kiểm tra đúng role, scope hoặc permission và các điều kiện tài nguyên. Nếu dùng dịch vụ phân quyền, đối chiếu đầu vào đánh giá với yêu cầu thật.
+Confirm the API or Service Provider checks the right roles, scopes, or permissions and resource conditions. If using an authorization service, verify evaluation inputs against the real request.
 
-Một kết quả introspection cho biết token active không thay thế quyết định người đó được sửa tài nguyên cụ thể.
+An introspection result indicating an active token does not replace deciding whether the user may edit a specific resource.
 
-## 12. Các lỗi nhầm khái niệm thường gặp
+## 12. Common conceptual mistakes
 
-| Hiện tượng hoặc cách làm | Nhầm lẫn | Cách xử lý đúng hướng |
+| Symptom or practice | Confusion | Proper remediation |
 |---|---|---|
-| Tạo client scope `admin` rồi mong có quyền quản trị | Nhầm nhóm cấu hình với role | Xác định role, quan hệ gán và chính sách thực thi |
-| Gửi `scope=edit` rồi cho sửa mọi tài nguyên | Nhầm yêu cầu scope với kết quả cấp quyền | Kiểm tra quy trình cấp scope và quyền trên resource |
-| Người có role nhưng token không có | Bỏ qua role scope mapping và mapper | Kiểm tra client scope áp dụng, phạm vi và loại token |
-| Claim hồ sơ xuất hiện nên coi là đáng tin để cấp quyền | Nhầm có dữ liệu với dữ liệu có thẩm quyền | Kiểm tra nguồn và quyền sửa thuộc tính |
-| Có scope `edit` trên resource A rồi dùng cho B | Bỏ qua định danh tài nguyên | Đối chiếu đúng resource và scope |
-| Bật Full Scope Allowed để sửa mọi lỗi | Nhầm mở phạm vi với sửa nguồn quyền | Chẩn đoán từng lớp và giữ token tối thiểu |
-| Không thấy tên scope trong claim scope nên kết luận mapper không chạy | Bỏ qua cấu hình biểu diễn scope | Kiểm tra claim đích và cấu hình scope tương ứng |
-| Thêm mapper vào scope dùng chung cho một client | Bỏ qua các client khác bị ảnh hưởng | Kiểm kê nơi sử dụng hoặc tách cấu hình phù hợp |
-| Consent được chấp nhận nên bỏ kiểm tra role | Nhầm chấp thuận dữ liệu với quyền nghiệp vụ | Giữ hai quyết định riêng và kiểm tra tại tài nguyên |
+| Creating an `admin` client scope and expecting admin rights | Confusing a configuration group with a role | Identify roles, assignment relationships, and enforcement policies |
+| Sending `scope=edit` and allowing edits on all resources | Confusing a scope request with an authorization result | Check the scope-granting process and resource permissions |
+| User has the role, but the token does not | Ignoring role scope mapping and mappers | Check applied client scopes, scope boundaries, and token types |
+| Profile claim appears, so it is trusted for authorization | Confusing presence of data with authoritative data | Check source and attribute edit permissions |
+| Having `edit` scope on resource A and using it for B | Ignoring resource identifiers | Match the exact resource and scope |
+| Enabling Full Scope Allowed to fix every error | Confusing scope expansion with fixing permission sources | Diagnose layer by layer and keep tokens minimal |
+| Not seeing the scope name in the scope claim and concluding the mapper did not run | Ignoring scope representation settings | Check target claims and corresponding scope configuration |
+| Adding a mapper to a shared scope for one client | Ignoring other affected clients | Inventory usage or separate configurations appropriately |
+| Consent accepted, so role checks are skipped | Confusing data consent with business permissions | Keep both decisions separate and check at the resource |
 
-## 13. OIDC và SAML không dùng cùng biểu diễn giao thức
+## 13. OIDC and SAML do not use the same protocol representation
 
-Client scope là khái niệm cấu hình trong Keycloak với mapper và giao thức liên quan. Khi tích hợp OIDC, tham số `scope` và claim trong token có vai trò cụ thể. Khi tích hợp SAML, dữ liệu thường được biểu diễn bằng attribute trong assertion theo mapper SAML.
+Client scope is a configuration concept in Keycloak with associated mappers and protocols. When integrating OIDC, the `scope` parameter and claims in tokens have specific roles. When integrating SAML, data is usually represented as attributes in assertions via SAML mappers.
 
-Không yêu cầu một SAML Service Provider đọc `resource_access` như JSON OIDC nếu hợp đồng thực tế dùng attribute khác. Cũng không coi tham số OAuth `scope` là một tham số phổ quát của mọi lần đăng nhập SAML.
+Do not require a SAML Service Provider to read `resource_access` like OIDC JSON if the actual contract uses different attributes. Likewise, do not treat the OAuth `scope` parameter as a universal parameter for all SAML logins.
 
-Mô hình phân biệt vẫn hữu ích cho cả hai: danh tính có quyền gì, cấu hình nào phát dữ liệu và tài nguyên đưa ra quyết định thế nào. Phần giao thức phải được triển khai theo từng chuẩn và cấu hình tương ứng.
+The distinction model remains useful for both: what permissions an identity has, which configuration emits data, and how the resource makes decisions. The protocol portion must be implemented according to each standard and its corresponding configuration.
 
-## 14. Bài thực hành có đối chiếu
+## 14. Comparative lab exercise
 
-Trong một realm thử nghiệm:
+In a test realm:
 
-1. Tạo client `editor-web` và client biểu diễn API `course-api` theo kiến trúc phòng thực hành.
-2. Tạo client role `course.edit`, gán cho An và không gán cho Bình.
-3. Tạo optional client scope `learning-context` với một mapper thuộc tính không nhạy cảm.
-4. Phát token khi không yêu cầu scope và khi có yêu cầu scope.
-5. So sánh claim hồ sơ; xác nhận thay đổi này không tự gán role cho Bình.
-6. Giới hạn role scope của client và quan sát role có thể bị loại khỏi token dù vẫn hiệu lực với An.
-7. Kiểm tra mapper và phát token mới để thấy khác biệt với token cũ.
-8. Nếu môi trường dùng Authorization Services, thêm một resource với scope `edit` và policy phù hợp, rồi kiểm tra trên hai resource có điều kiện khác nhau.
+1. Create client `editor-web` and a client representing API `course-api` per lab architecture.
+2. Create client role `course.edit`, assign it to An, and do not assign it to Binh.
+3. Create optional client scope `learning-context` with a non-sensitive attribute mapper.
+4. Issue tokens without requesting the scope and with requesting the scope.
+5. Compare profile claims; confirm this change does not automatically grant roles to Binh.
+6. Restrict the client's role scope and observe that the role can be excluded from the token even though it remains effective for An.
+7. Inspect mappers and issue a new token to observe the difference from the old token.
+8. If the environment uses Authorization Services, add a resource with the `edit` scope and appropriate policies, then test against two resources with different conditions.
 
-Ma trận kết quả cần quan sát:
+Expected result matrix to observe:
 
-| Danh tính/ngữ cảnh | Dữ liệu từ client scope | Role hiệu lực | Quyền edit resource |
+| Identity/context | Data from client scope | Effective role | Resource edit permission |
 |---|---|---|---|
-| An, scope được áp dụng | Theo mapper và dữ liệu nguồn | Có nếu đã được cấp | Còn phụ thuộc policy và resource |
-| Bình, scope được áp dụng | Có thể vẫn có | Không tự phát sinh | Không được suy ra từ claim hồ sơ |
-| An, scope không áp dụng | Mapper của scope đó không đóng góp như khi áp dụng | Role gốc không vì thế bị xóa | Tùy token và chính sách thực tế |
-| An, resource ngoài tenant | Claim có thể vẫn đầy đủ | Có thể vẫn có role edit | Phải từ chối nếu không có quan hệ được cấp |
+| An, scope applied | Per mapper and source data | Present if granted | Still depends on policy and resource |
+| Binh, scope applied | May still be present | Not automatically generated | Must not be inferred from profile claims |
+| An, scope not applied | That scope's mappers do not contribute as when applied | Underlying role is not deleted | Depends on actual token and policy |
+| An, resource outside tenant | Claims may still be complete | May still have edit role | Must be denied if no granted relationship exists |
 
-Kết quả cần đạt là giải thích được vì sao một thay đổi ở client scope làm token đổi nhưng không tự cấp role, hoặc vì sao một role hợp lệ vẫn chưa đủ cho scope thao tác trên tài nguyên cụ thể. Khi ba lớp cấu hình, vai trò và quyết định tài nguyên được tách rõ, thiết kế phân quyền và chẩn đoán tích hợp sẽ có cơ sở kiểm chứng.
+The expected outcome is being able to explain why a change to a client scope alters the token without automatically granting roles, or why a valid role is still insufficient for an operation scope on a specific resource. When the three layers—configuration, roles, and resource decisions—are kept clearly separate, authorization design and integration troubleshooting have a verifiable foundation.

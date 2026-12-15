@@ -1,155 +1,155 @@
-# Administrator dual control trong khôi phục tài khoản
+# Administrator dual control in account recovery
 
-## 1. Vì sao một quản trị viên không nên tự hoàn tất khôi phục?
+## 1. Why should a single administrator not complete recovery alone?
 
-Khôi phục tài khoản có thể thay đổi người nắm quyền truy cập mà không cần trình bày đủ yếu tố xác thực cũ. Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, quản trị viên có thể được phép mở một con đường khôi phục thay thế. Quyền này cần được kiểm soát chặt chẽ vì nó có thể trở thành đường vòng để chiếm tài khoản.
+Account recovery can change who holds access without requiring presentation of all old authentication factors. When a user loses their password, MFA, passkey, or authentication device, administrators may be permitted to open an alternative recovery path. This authority must be tightly controlled because it can become a bypass for account takeover.
 
-Một nhân viên hỗ trợ bị lừa có thể chấp nhận bằng chứng yếu. Một phiên quản trị bị đánh cắp có thể được dùng để xóa MFA. Một quản trị viên nội bộ có thể tự đổi địa chỉ nhận mã rồi chiếm tài khoản. Nếu cùng một người được tiếp nhận yêu cầu, đánh giá bằng chứng, phê duyệt và thực thi, mọi lớp kiểm tra đều nằm trong một điểm thất bại.
+A deceived support agent may accept weak evidence. A stolen administrative session may be used to remove MFA. An insider administrator may change the code-delivery address themselves and take over an account. If the same person can intake the request, evaluate evidence, approve, and execute, every layer of verification sits behind a single point of failure.
 
-**Administrator dual control** yêu cầu ít nhất hai chủ thể quản trị độc lập cùng tham gia quyết định đối với một thao tác nhạy cảm. Với khôi phục tài khoản, mục tiêu là ngăn một người hoặc một danh tính quản trị đơn lẻ tự tạo ra toàn bộ quyền khôi phục.
+**Administrator dual control** requires at least two independent administrative subjects to participate in the decision for a sensitive operation. For account recovery, the goal is to prevent a single person or a single administrative identity from unilaterally creating full recovery access.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, cơ chế này bổ sung cho đánh giá rủi ro, xác minh danh tính, token dùng một lần, chống lạm dụng và kiểm soát phiên. Nó không thay thế những cơ chế đó. Hai người cùng phê duyệt một yêu cầu có bằng chứng giả vẫn có thể tạo ra một vụ chiếm tài khoản.
+Within the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this mechanism complements risk assessment, identity verification, single-use tokens, abuse prevention, and session controls. It does not replace those mechanisms. Two people both approving a request backed by forged evidence can still result in an account takeover.
 
-Một điều kiện thực thi điển hình là:
+A typical execution condition is:
 
 ```text
-Được thực thi =
-    bằng chứng danh tính còn hợp lệ
-    AND đánh giá rủi ro cho phép
-    AND đủ người phê duyệt độc lập theo policy
-    AND mọi phê duyệt gắn đúng phiên bản yêu cầu
-    AND quyền quản trị vẫn hợp lệ tại thời điểm thực thi
-    AND chưa hết hạn, chưa bị hủy và chưa từng được tiêu thụ
+Executed =
+    identity evidence is still valid
+    AND risk assessment permits
+    AND sufficient independent approvers per policy
+    AND all approvals bind to the exact request version
+    AND administrative permissions remain valid at execution time
+    AND not expired, not cancelled, and never previously consumed
 ```
 
-## 2. Dual control và phân tách nhiệm vụ
+## 2. Dual control and separation of duties
 
-Hai khái niệm có liên quan nhưng không hoàn toàn giống nhau:
+The two concepts are related but not identical:
 
-- **Dual control** đặt điều kiện nhiều chủ thể phải cùng cho phép một hành động.
-- **Separation of duties** chia các nhiệm vụ để một chủ thể không kiểm soát trọn chuỗi xử lý.
+- **Dual control** requires multiple subjects to jointly authorize an action.
+- **Separation of duties** divides tasks so that one subject does not control the entire processing chain.
 
-Một mô hình đơn giản là **maker–checker**: một người lập đề xuất khôi phục, người khác kiểm tra và phê duyệt đề xuất đó. Tuy nhiên, việc người thứ nhất có được tính vào số phiếu phê duyệt hay không phải được quy định rõ. “Có hai người tham gia” không đồng nghĩa “có hai phê duyệt độc lập”.
+A simple model is **maker–checker**: one person creates a recovery proposal, and another reviews and approves that proposal. However, whether the first person counts toward the approval vote count must be explicitly defined. “Two people participated” does not mean “two independent approvals.”
 
-Ví dụ, một policy có thể yêu cầu:
+For example, a policy might require:
 
-| Vai trò | Trách nhiệm | Giới hạn |
+| Role | Responsibility | Limits |
 | --- | --- | --- |
-| Người lập yêu cầu | Tạo hồ sơ, thu thập bằng chứng, đề xuất phạm vi | Không phê duyệt chính đề xuất của mình |
-| Người phê duyệt A | Kiểm tra bằng chứng và quyết định đề xuất có hợp lý không | Phải khác người lập yêu cầu và chủ tài khoản đích |
-| Người phê duyệt B | Kiểm tra độc lập rủi ro, phạm vi và điều kiện khôi phục | Phải khác A; có thể thuộc nhóm kiểm soát khác theo policy |
-| Dịch vụ thực thi | Áp dụng đúng hành động đã được cho phép | Không tự thêm hành động hoặc thay tài khoản đích |
+| Requester | Create case, collect evidence, propose scope | Cannot approve their own proposal |
+| Approver A | Review evidence and decide if the proposal is justified | Must differ from the requester and the target account owner |
+| Approver B | Independently verify risk, scope, and recovery conditions | Must differ from A; may belong to a different control group per policy |
+| Execution service | Apply the exact authorized action | Cannot add actions or change the target account |
 
-Mô hình trên có người lập yêu cầu cộng hai người phê duyệt, vì vậy cần ba người. Một tổ chức khác có thể dùng maker–checker chỉ với hai người cho một thao tác ít rủi ro hơn. Không nên dùng chung một nhãn “dual control” rồi để mỗi giao diện tự hiểu số người cần có.
+The model above has a requester plus two approvers, thus requiring three people. Another organization might use maker–checker with just two people for a lower-risk operation. Do not share a single “dual control” label and leave each UI to interpret the required headcount on its own.
 
-Policy cần mô tả cụ thể số người, quan hệ giữa các vai trò, quyền được tính phiếu và điều kiện độc lập. Ví dụ:
+Policy must specify the headcount, relationships between roles, eligible votes, and independence conditions. For example:
 
 ```text
-Policy minh họa: RESET_LOST_MFA
-  requester không được là approver
-  target account owner không được là approver
-  cần 2 approver khác nhau theo person_id
-  một approver thuộc Recovery Operations
-  một approver thuộc Security Operations
-  cả hai phải có quyền trên đúng tenant và loại tài khoản đích
-  thực thi bằng dịch vụ, không thực thi tùy ý từ trình duyệt quản trị
+Illustrative policy: RESET_LOST_MFA
+  requester cannot be an approver
+  target account owner cannot be an approver
+  requires 2 distinct approvers by person_id
+  one approver belongs to Recovery Operations
+  one approver belongs to Security Operations
+  both must hold permissions on the exact target tenant and account type
+  executed by service, not arbitrarily executed from the admin browser
 ```
 
-Các ngưỡng này là ví dụ thiết kế, không phải giá trị bắt buộc cho mọi hệ thống. Tài khoản đặc quyền hoặc tài khoản có khả năng quản lý nhiều tenant có thể cần quy trình chặt hơn.
+These thresholds are design examples, not mandatory values for every system. Privileged accounts or accounts capable of managing multiple tenants may require stricter workflows.
 
-## 3. Độc lập phải dựa trên con người, không chỉ tài khoản đăng nhập
+## 3. Independence must be based on human identity, not just login accounts
 
-Kiểm tra `approverA.userId != approverB.userId` chưa đủ. Một người có thể sở hữu tài khoản hỗ trợ thông thường và tài khoản quản trị đặc quyền. Hai tài khoản dịch vụ cũng có thể dùng chung một bí mật hoặc nằm dưới quyền điều khiển của cùng một người.
+Checking `approverA.userId != approverB.userId` is insufficient. One person may own both a standard support account and a privileged administrative account. Two service accounts may also share a secret or be under the control of the same person.
 
-Hệ thống nên sử dụng định danh con người ổn định từ hệ thống quản trị danh tính, chẳng hạn `person_id`, bên cạnh định danh principal đăng nhập. Không dùng email làm khóa duy nhất vì email có thể thay đổi hoặc được cấp lại. Dữ liệu về người sở hữu, vai trò và miền quản trị phải được bảo vệ khỏi việc chỉnh sửa bởi chính người đang xin phê duyệt.
+Systems should use a stable human identifier from the identity management system, such as `person_id`, alongside the login principal identifier. Do not use email as the unique key because emails can change or be reassigned. Data about owners, roles, and administrative domains must be protected from modification by the person requesting approval.
 
-Các điều kiện độc lập có thể gồm:
+Independence conditions may include:
 
-- Hai phiếu thuộc hai `person_id` khác nhau.
-- Người lập yêu cầu không được đổi sang tài khoản khác của mình để phê duyệt.
-- Chủ tài khoản đích không được tự phê duyệt việc khôi phục tài khoản đó.
-- Người phê duyệt không được tự cấp quyền để đáp ứng policy của cùng yêu cầu.
-- Một số thao tác cần người phê duyệt từ hai nhóm hoặc miền quản trị khác nhau.
-- Tài khoản dùng chung không được tính là một phiếu cá nhân có thể truy trách nhiệm.
+- Two votes belong to two different `person_id` values.
+- The requester cannot switch to another account of their own to approve.
+- The target account owner cannot self-approve recovery of that account.
+- An approver cannot self-grant permissions to satisfy the policy of the same request.
+- Certain operations require approvers from two different teams or administrative domains.
+- Shared accounts must not count as an individually accountable vote.
 
-Không thể chứng minh hai người độc lập chỉ vì họ dùng hai địa chỉ IP. Hai người trong cùng văn phòng có thể dùng chung IP hợp lệ; kẻ tấn công cũng có thể dùng nhiều IP. Tín hiệu thiết bị, phiên và mạng phục vụ đánh giá rủi ro, không thay thế định danh và phân quyền.
+Two people cannot be proven independent simply because they use two IP addresses. Two people in the same office may legitimately share an IP; an attacker can also use multiple IPs. Device, session, and network signals support risk assessment rather than replacing identity and authorization.
 
-Dual control làm tăng chi phí của lạm dụng đơn lẻ nhưng không loại bỏ thông đồng hoặc việc đồng thời chiếm hai danh tính quản trị. Vì vậy vẫn cần giám sát, quyền tối thiểu, quản trị quyền độc lập và nhật ký có khả năng phát hiện sửa đổi.
+Dual control raises the cost of unilateral abuse, but it does not eliminate collusion or simultaneous compromise of two administrative identities. Therefore, monitoring, least privilege, independent permission governance, and tamper-evident logs remain necessary.
 
-## 4. Phê duyệt một đề xuất bất biến, không phê duyệt một ticket chung chung
+## 4. Approve an immutable proposal, not a generic ticket
 
-Một nút “Approve recovery” gắn với ticket có nội dung thay đổi tự do là nguy hiểm. Người phê duyệt có thể nhìn thấy đề xuất xóa một MFA đã mất, nhưng sau đó người lập yêu cầu đổi thành xóa toàn bộ MFA và chuyển email chính.
+An “Approve recovery” button attached to a ticket whose content can be freely edited is dangerous. An approver may see a proposal to remove one lost MFA factor, only for the requester to later change it to deleting all MFA factors and changing the primary email.
 
-Hãy tạo một **snapshot đề xuất khôi phục** gồm ít nhất:
+Create a **recovery proposal snapshot** containing at least:
 
-| Nhóm dữ liệu | Ví dụ |
+| Data group | Example |
 | --- | --- |
-| Đích | Tenant, account ID ổn định, loại tài khoản |
-| Hành động | Thu hồi yếu tố đã mất; cấp phiên chỉ dùng đăng ký lại MFA |
-| Giới hạn | Không đổi email; không cấp quyền quản trị; không tạo phiên truy cập đầy đủ |
-| Bằng chứng | Tham chiếu hồ sơ xác minh, kết quả, thời điểm và hạn hiệu lực |
-| Rủi ro | Kết quả đánh giá, phiên bản và điều kiện cần xử lý |
-| Policy | ID, phiên bản và yêu cầu về người phê duyệt |
-| Vòng đời | Request ID, proposal version, thời điểm hết hạn |
-| Hậu xử lý | Thu hồi phiên nào, gửi thông báo qua kênh nào |
+| Target | Tenant, stable account ID, account type |
+| Action | Revoke lost factor; issue session solely for MFA re-enrollment |
+| Limits | No email change; no admin privilege grant; no full-access session creation |
+| Evidence | Verification case reference, outcome, timestamp, and validity window |
+| Risk | Assessment outcome, version, and conditions requiring resolution |
+| Policy | ID, version, and approver requirements |
+| Lifecycle | Request ID, proposal version, expiration timestamp |
+| Post-processing | Which sessions to revoke, which channels to notify |
 
-Phê duyệt phải gắn với `request_id`, phiên bản snapshot và dấu vân tay nội dung được tạo bằng cách tuần tự hóa nhất quán. Hash giúp phát hiện nội dung thay đổi khi được lưu và kiểm tra đúng cách; hash tự nó không chứng minh ai đã phê duyệt. Danh tính người phê duyệt, xác thực, phân quyền và bản ghi phía máy chủ vẫn là nền tảng.
+Approval must bind to `request_id`, proposal version, and a content fingerprint produced via consistent serialization. A hash helps detect modified content when stored and verified properly; a hash by itself does not prove who approved. Approver identity, authentication, authorization, and server-side records remain foundational.
 
-Khi có thay đổi có ý nghĩa bảo mật — tài khoản đích, hành động, kênh khôi phục, phạm vi, bằng chứng, rủi ro hoặc policy được áp dụng — tạo snapshot mới và yêu cầu phê duyệt lại. Ghi chú hành chính không ảnh hưởng quyết định có thể được quản lý riêng để không vô tình sửa snapshot.
+Whenever a security-relevant change occurs—target account, action, recovery channel, scope, evidence, risk, or applicable policy—create a new snapshot and require re-approval. Administrative notes that do not affect the decision can be managed separately so they do not inadvertently alter the snapshot.
 
-Mỗi bản ghi quyết định nên thể hiện người phê duyệt, danh tính con người, snapshot đã duyệt, kết quả, thời gian, hạn hiệu lực và tham chiếu đến sự kiện xác thực tăng cường. Không nhận một cờ `approved=true` do trình duyệt tự khai báo làm bằng chứng phê duyệt.
+Each decision record should reflect the approver, human identity, approved snapshot, outcome, timestamp, validity window, and reference to the step-up authentication event. Do not accept a browser-declared `approved=true` flag as proof of approval.
 
-## 5. Luồng xử lý từ tiếp nhận đến thực thi
+## 5. Processing flow from intake to execution
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu] --> B[Xác minh danh tính và đánh giá rủi ro]
-    B --> C[Tạo snapshot đề xuất có phạm vi cụ thể]
-    C --> D[Thu thập phê duyệt độc lập]
-    D --> E{Đủ điều kiện hiện tại?}
-    E -->|Chưa đủ| D
-    E -->|Bị từ chối hoặc hết hạn| X[Đóng hoặc tạo lại yêu cầu theo policy]
-    E -->|Đủ| F[Tiêu thụ quyền thực thi một lần]
-    F --> G[Áp dụng đúng kế hoạch khôi phục]
-    G --> H[Thu hồi phiên và thông báo theo kế hoạch]
-    H --> I[Ghi nhận kết quả và đóng hồ sơ]
+    A[Intake request] --> B[Verify identity and assess risk]
+    B --> C[Create scoped proposal snapshot]
+    C --> D[Collect independent approvals]
+    D --> E{Current conditions met?}
+    E -->|Not yet| D
+    E -->|Rejected or expired| X[Close or recreate request per policy]
+    E -->|Met| F[Consume single-use execution authority]
+    F --> G[Apply exact recovery plan]
+    G --> H[Revoke sessions and notify per plan]
+    H --> I[Record outcome and close case]
 ```
 
-### Bước 1: Tiếp nhận và phân loại
+### Step 1: Intake and triage
 
-Gắn yêu cầu với tài khoản đích và tenant bằng định danh phía máy chủ. Phân loại mất mật khẩu, mất MFA, mất passkey, mất thiết bị hay mất nhiều yếu tố cùng lúc. Xác định mức đặc quyền của tài khoản và các hoạt động bất thường liên quan.
+Bind the request to the target account and tenant using server-side identifiers. Classify whether it is a lost password, lost MFA, lost passkey, lost device, or simultaneous loss of multiple factors. Identify the account's privilege level and related anomalous activity.
 
-Người liên hệ qua tổng đài chưa được coi là chủ tài khoản chỉ vì cung cấp đúng tên, email hoặc mã nhân viên. Những dữ liệu này thường có thể bị thu thập từ nguồn công khai hoặc vụ rò rỉ khác.
+Someone contacting via support desk is not yet treated as the account owner simply for providing the right name, email, or employee ID. Such data can often be collected from public sources or other data breaches.
 
-### Bước 2: Xác minh và lập đề xuất
+### Step 2: Verification and proposal creation
 
-Thu thập bằng chứng qua kênh được policy cho phép. Ghi kết quả và nguồn gốc thay vì sao chép bí mật vào ticket. Nếu cần gọi lại, sử dụng kênh đã được xác minh độc lập, không mặc nhiên sử dụng số điện thoại do người gọi vừa cung cấp.
+Collect evidence via policy-permitted channels. Record outcomes and provenance rather than copying secrets into the ticket. If a callback is needed, use an independently verified channel rather than defaulting to a phone number just supplied by the caller.
 
-Đề xuất nên cấp khả năng nhỏ nhất đủ để khôi phục. Ví dụ: thu hồi yếu tố MFA bị mất và cấp một phiên hạn chế để đăng ký yếu tố mới. Không gộp đổi email, xóa tất cả passkey và bỏ qua mọi kiểm tra chỉ để thao tác nhanh hơn.
+The proposal should grant the smallest capability sufficient for recovery. For example: revoke the lost MFA factor and issue a restricted session to enroll a new factor. Do not bundle email changes, deleting all passkeys, and bypassing all checks just to move faster.
 
-### Bước 3: Kiểm tra độc lập và phê duyệt
+### Step 3: Independent review and approval
 
-Mỗi người phê duyệt xem cùng một snapshot từ hệ thống chính thức. Giao diện cần hiển thị rõ tài khoản đích, mức đặc quyền, hành động, hậu quả, bằng chứng đã được kiểm tra và tín hiệu rủi ro chưa được giải quyết.
+Each approver views the same snapshot from the authoritative system. The UI should clearly display the target account, privilege level, actions, consequences, verified evidence, and unresolved risk signals.
 
-Yêu cầu xác thực tăng cường phù hợp trước quyết định nhạy cảm. Một phiên đăng nhập quản trị kéo dài nhiều giờ không tự động là bằng chứng hiện diện hiện tại. Máy chủ kiểm tra độ mới của xác thực và ràng buộc sự kiện xác thực với quyết định, thay vì tin một timestamp gửi từ client.
+Require appropriate step-up authentication before sensitive decisions. An administrative login session lasting several hours is not automatically proof of current presence. The server checks authentication freshness and binds the authentication event to the decision, rather than trusting a timestamp sent by the client.
 
-Người phê duyệt cần quyền từ chối hoặc yêu cầu bổ sung bằng chứng. Policy phải nêu rõ cách xử lý từ chối, rút phiếu và thay đổi người phê duyệt. Một thiết kế đơn giản là từ chối kết thúc snapshot hiện tại; muốn xem xét lại thì tạo đề xuất mới có liên kết đến hồ sơ cũ.
+Approvers need the ability to reject or request additional evidence. Policy must specify how rejections, vote withdrawals, and approver changes are handled. A simple design is that rejection terminates the current snapshot; to reconsider, a new proposal linked to the old case is created.
 
-### Bước 4: Kiểm tra lại ngay trước thực thi
+### Step 4: Re-check immediately before execution
 
-Đủ phiếu ở thời điểm trước không đảm bảo hiện tại còn đủ điều kiện. Người phê duyệt có thể bị thu hồi quyền, yêu cầu có thể hết hạn hoặc hệ thống có thể phát hiện dấu hiệu chiếm tài khoản.
+Having enough votes earlier does not guarantee current eligibility. An approver may have had permissions revoked, the request may have expired, or the system may have detected signs of account compromise.
 
-Tại điểm thực thi, kiểm tra lại trạng thái yêu cầu, snapshot, phiên bản policy được chấp nhận hiện hành, hiệu lực bằng chứng, rủi ro và quyền của những người được tính phiếu. Nếu policy đổi theo hướng làm đề xuất không còn đáp ứng, chuyển lại quy trình xem xét; không dùng phiên bản cũ để lách yêu cầu mới.
+At the execution point, re-verify request status, snapshot, currently accepted policy version, evidence validity, risk, and permissions of the actors counted as votes. If policy changes such that the proposal no longer complies, route back through review; do not use an old version to circumvent new requirements.
 
-### Bước 5: Thực thi và hậu xử lý
+### Step 5: Execution and post-processing
 
-Dịch vụ thực thi chỉ nhận kế hoạch đã được cố định và quyền thực thi do máy chủ phát hành. Nó không nhận thêm lệnh tùy ý như `disableAllSecurity=true` từ trang quản trị sau khi phê duyệt xong.
+The execution service accepts only the finalized plan and server-issued execution authority. It does not accept arbitrary extra parameters like `disableAllSecurity=true` from the admin portal after approval completes.
 
-Sau khi áp dụng thay đổi, xử lý thu hồi phiên, vô hiệu hóa token khôi phục cũ và thông báo theo policy. Phân biệt rõ “thao tác khôi phục đã áp dụng” với “mọi thông báo đã gửi thành công” để lỗi nhà cung cấp email không khiến hệ thống chạy lại việc đặt lại yếu tố xác thực.
+After applying changes, handle session revocation, invalidation of old recovery tokens, and notifications per policy. Clearly distinguish “recovery operation applied” from “all notifications sent successfully” so an email provider error does not cause the system to rerun factor resetting.
 
-## 6. Mô hình dữ liệu và các bất biến
+## 6. Data model and invariants
 
-Một thiết kế có thể sử dụng các thực thể sau:
+A design may use the following entities:
 
 ```text
 RecoveryRequest
@@ -172,51 +172,51 @@ RecoveryAuditEvent
   proposal_version, execution_id, reason_code
 ```
 
-Các tham chiếu bằng chứng không nên cho mọi người đọc tùy ý toàn bộ giấy tờ hay dữ liệu cá nhân. Tách quyền xem bằng chứng, quyền phê duyệt và quyền thực thi theo nhu cầu công việc.
+Evidence references should not let everyone arbitrarily read full documents or personal data. Separate evidence-viewing permissions, approval permissions, and execution permissions on a need-to-know basis.
 
-Những bất biến cần được giữ ở máy chủ:
+Invariants that must be enforced server-side:
 
-1. Chỉ phiếu khớp chính xác snapshot hiện tại mới được tính.
-2. Một người chỉ đóng góp tối đa một phiếu cho một snapshot, kể cả khi dùng nhiều principal.
-3. Người bị loại trừ bởi policy không thể đóng góp phiếu.
-4. Người phê duyệt vẫn phải có quyền trên đúng tenant, tài khoản và hành động khi thực thi.
-5. Đủ phiếu không thể bù cho bằng chứng hết hạn hoặc rủi ro không được chấp nhận.
-6. Mỗi đề xuất được chấp nhận chỉ tạo một kết quả thực thi có hiệu lực theo contract.
-7. Quyết định cũ được lưu lại để truy vết, không chỉnh trực tiếp thành quyết định mới.
+1. Only votes matching the exact current snapshot are counted.
+2. One person contributes at most one vote per snapshot, even when using multiple principals.
+3. Anyone excluded by policy cannot contribute a vote.
+4. Approvers must still hold permissions on the exact tenant, account, and action at execution time.
+5. Enough votes cannot compensate for expired evidence or unacceptable risk.
+6. Each accepted proposal produces at most one effective execution outcome per contract.
+7. Old decisions are preserved for traceability rather than being edited directly into new decisions.
 
-Ràng buộc duy nhất theo `(request_id, proposal_version, approver_person_id)` giúp chống đếm trùng. Tuy nhiên, ràng buộc cơ sở dữ liệu này không tự kiểm tra quyền, tính độc lập hay thời hạn; các điều kiện đó vẫn cần được đánh giá.
+A unique constraint on `(request_id, proposal_version, approver_person_id)` helps prevent double counting. However, this database constraint does not itself check permissions, independence, or expiration; those conditions still need to be evaluated.
 
-Nếu cho phép thay đổi quyết định, dùng các sự kiện quyết định và thu hồi riêng, rồi suy ra quyết định còn hiệu lực theo quy tắc rõ ràng. Không cộng tất cả các dòng `APPROVE` trong lịch sử.
+If decision changes are allowed, use separate decision and withdrawal events, then derive effective decisions under clear rules. Do not simply count all `APPROVE` rows in history.
 
-## 7. Tránh khoảng trống giữa kiểm tra và thực thi
+## 7. Avoiding the gap between check and execution
 
-Một lỗi phổ biến là kiểm tra đủ hai phiếu ở API A, trả `canExecute=true` cho client, rồi API B thực thi dựa trên cờ đó. Giữa hai lời gọi, snapshot có thể đã thay đổi hoặc một phiếu đã bị rút. Đây là vấn đề **time of check to time of use**, thường viết tắt là TOCTOU.
+A common flaw is checking that two votes exist in API A, returning `canExecute=true` to the client, and then having API B execute based on that flag. Between the two calls, the snapshot may have changed or a vote may have been withdrawn. This is the **time of check to time of use** problem, commonly abbreviated as TOCTOU.
 
-Với dữ liệu cùng một cơ sở dữ liệu giao dịch, luồng khái niệm có thể là:
+With data in the same transactional database, the conceptual flow may be:
 
 ```text
 BEGIN TRANSACTION
-  khóa bản ghi yêu cầu và snapshot đang được xem xét
-  đọc các quyết định còn hiệu lực theo cùng quy ước đồng bộ
-  kiểm tra lại policy, bằng chứng, rủi ro, quyền và tính độc lập
-  nếu không đủ điều kiện: từ chối
-  tiêu thụ quyền thực thi cho đúng request + snapshot
-  ghi kế hoạch thực thi cố định với khóa chống trùng
-  ghi sự kiện outbox để dịch vụ thực thi nhận kế hoạch
+  lock the request record and snapshot under consideration
+  read effective decisions under the same synchronization convention
+  re-check policy, evidence, risk, permissions, and independence
+  if ineligible: deny
+  consume execution authority for the exact request + snapshot
+  write the fixed execution plan with deduplication key
+  write outbox event for the execution service to receive the plan
 COMMIT
 ```
 
-Mọi đường ghi quyết định, hủy yêu cầu hoặc đổi snapshot phải tuân thủ cùng cơ chế đồng bộ để không chèn thay đổi trái với kết quả kiểm tra. Khóa hàng của yêu cầu chỉ có tác dụng nếu các thao tác liên quan thực sự phối hợp với khóa đó. Có thể dùng khóa, kiểm tra phiên bản hoặc mức cô lập phù hợp; không mặc định một lần `SELECT` đã giải quyết mọi cạnh tranh.
+Every path that writes decisions, cancels requests, or changes snapshots must follow the same synchronization mechanism so changes cannot slip in against check results. Locking the request row only works if related operations actually coordinate with that lock. Locks, version checks, or appropriate isolation levels can be used; do not assume a single `SELECT` solves all concurrency races.
 
-Nếu quyền quản trị đến từ hệ thống bên ngoài, một giao dịch cơ sở dữ liệu cục bộ không khóa được trạng thái bên ngoài đó. Thiết kế cần quy định rõ độ mới của dữ liệu quyền, thời điểm hiệu lực thu hồi và cách xử lý khi nguồn quyền không sẵn sàng. Nếu không xác minh được điều kiện bắt buộc, không phát hành quyền thực thi mới.
+If administrative permissions come from an external system, a local database transaction cannot lock that external state. The design must clearly specify permission data freshness, revocation effective timing, and how to handle unavailability of the authority source. If mandatory conditions cannot be verified, do not issue new execution authority.
 
-Với dịch vụ thực thi tách biệt, outbox hỗ trợ giao kế hoạch đáng tin cậy nhưng sự kiện có thể được giao lại nhiều lần. Bên nhận phải có cơ chế chống trùng và chỉ chấp nhận kế hoạch đúng snapshot. Không tuyên bố có “exactly once” xuyên nhiều hệ thống chỉ vì đã dùng một hàng outbox.
+With a separate execution service, an outbox supports reliable plan delivery, though events may be redelivered multiple times. The receiver must deduplicate and accept only plans matching the snapshot. Do not claim “exactly once” across multiple systems solely because an outbox row was used.
 
-Khi thực thi gặp timeout, dùng `execution_id` để hỏi lại kết quả hoặc tiếp tục kế hoạch đã được chấp nhận. Không tạo một quyền khôi phục mới chỉ vì phía gọi chưa nhận phản hồi. Nếu một phần kế hoạch đã áp dụng, ghi rõ phần đã hoàn thành và thực hiện bước phục hồi có kiểm soát; không tự đảo ngược bảo mật hoặc bỏ qua phê duyệt.
+When execution encounters a timeout, use `execution_id` to query the outcome or resume the accepted plan. Do not create a new recovery authority simply because the caller missed a response. If part of the plan has already been applied, clearly record what completed and execute controlled remediation; do not silently undo security or bypass approval.
 
-## 8. Ví dụ kiểm tra tính độc lập bằng Java
+## 8. Example independence check in Java
 
-Đoạn mã dưới minh họa riêng việc kiểm tra hai người được chọn có độc lập hay không trong policy yêu cầu hai approver. Nó không phải toàn bộ bộ máy phê duyệt. Các bản ghi phải được nạp từ nguồn phía máy chủ, không được dựng trực tiếp từ JSON mà client gửi.
+The snippet below illustrates only checking whether two selected individuals are independent under a two-approver policy. It is not the entire approval engine. Records must be loaded from server-side sources, not constructed directly from client-sent JSON.
 
 ```java
 import java.util.Set;
@@ -279,79 +279,79 @@ final class IndependentApprovers {
 }
 ```
 
-Điểm đáng chú ý là so sánh cả principal lẫn con người, đồng thời loại trừ người lập đề xuất và chủ tài khoản đích. Các miền được lấy từ nguồn phân quyền đáng tin cậy. Với tài khoản phi cá nhân hoặc tài khoản có nhiều người chịu trách nhiệm, cần policy định danh và loại trừ riêng; không bỏ kiểm tra chỉ vì thiếu một `person_id` đơn giản.
+Notably, both principals and humans are compared, while excluding the proposer and target account owner. Domains are sourced from an authoritative authorization store. For non-personal accounts or accounts with multiple responsible owners, dedicated identification and exclusion policies are required; do not skip checks simply for lacking a simple `person_id`.
 
-Kết quả `true` ở ví dụ trên chỉ nói cặp người đáp ứng một phần điều kiện độc lập. Trước thực thi vẫn phải kiểm tra quyết định là chấp thuận, chữ ký hoặc bản ghi quyết định hợp lệ theo kiến trúc, snapshot khớp, thời hạn, xác thực tăng cường, quyền hiện tại, bằng chứng và rủi ro. Không dùng riêng phương thức này để mở khóa tài khoản.
+A `true` result in the example above only states that the pair satisfies part of the independence condition. Before execution, the system must still verify that the decisions are approvals, signatures or decision records are valid per architecture, snapshots match, expiration has not passed, step-up authentication is valid, current permissions hold, and evidence and risk checks pass. Do not use this method alone to unlock an account.
 
-## 9. Phạm vi khôi phục và kiểm soát phiên
+## 9. Recovery scope and session controls
 
-Một phê duyệt tốt cho phép một hành động cụ thể, có thời hạn và không thể tái sử dụng cho mục đích khác. Có thể thiết kế một recovery grant gắn với:
+A good approval permits a specific action, has an expiration time, and cannot be reused for another purpose. A recovery grant can be designed bound to:
 
 ```text
 request_id + proposal_version + target_account_id
 allowed_actions + audience + expires_at + single_use_identifier
 ```
 
-Nếu grant là token tự chứa, xác minh tính toàn vẹn của token chưa đủ để bảo đảm dùng một lần. Cần trạng thái phía máy chủ hoặc cơ chế tiêu thụ tương đương để từ chối phát lại, đồng thời hỗ trợ hủy grant theo policy.
+If the grant is a self-contained token, verifying token integrity is not enough to guarantee single-use. Server-side state or an equivalent consumption mechanism is required to reject replay, while supporting grant revocation per policy.
 
-Người phê duyệt không cần nhìn thấy mật khẩu mới, mã MFA hoặc token khôi phục của người dùng. Nếu nhân viên có thể đọc token rồi dùng nó đăng nhập thay người dùng, dual control ở khâu phê duyệt sẽ không ngăn được sự lạm dụng sau đó.
+Approvers do not need to see the user's new password, MFA codes, or recovery tokens. If staff can read the token and use it to sign in on the user's behalf, dual control at the approval stage will not prevent subsequent abuse.
 
-Một phiên khôi phục hạn chế có thể chỉ được phép đăng ký yếu tố xác thực thay thế đã được duyệt. Nó không nên tự động cho phép đọc dữ liệu nhạy cảm, đổi email, tạo API key hoặc cấp quyền. Sau khi người dùng hoàn tất, vô hiệu hóa phiên khôi phục và yêu cầu xác thực theo chính sách để mở phiên thông thường.
+A restricted recovery session may only be allowed to enroll the approved replacement authentication factor. It should not automatically permit reading sensitive data, changing email, creating API keys, or granting permissions. Once the user completes enrollment, invalidate the recovery session and require authentication per policy to open a normal session.
 
-Thu hồi phiên cần bao phủ cả phiên web, refresh token và các thông tin truy cập liên quan theo phạm vi sự cố. Access token đã phát hành có thể chưa mất hiệu lực ngay nếu dịch vụ chỉ kiểm tra chữ ký và thời hạn. Kiến trúc phải có cách thực thi yêu cầu thu hồi, chẳng hạn kiểm tra phiên bản phiên hoặc trạng thái tập trung khi cần; nút “revoke all” trên giao diện không tự chứng minh điều đó đã xảy ra.
+Session revocation must cover web sessions, refresh tokens, and related access credentials according to the incident scope. Already-issued access tokens may not immediately become invalid if services only verify signatures and expiration. The architecture must have a way to enforce revocation requests, such as checking session version or centralized state when needed; a “revoke all” button in the UI does not itself prove that revocation occurred.
 
-## 10. Thông báo, bằng chứng và nhật ký
+## 10. Notifications, evidence, and logging
 
-Thông báo giúp chủ tài khoản phát hiện khôi phục trái phép nhưng không tự là bằng chứng danh tính. Gửi thông báo qua kênh đã đăng ký và được policy cho phép, có cân nhắc khả năng kênh đó đã bị chiếm. Không đổi kênh thông báo sang địa chỉ người gọi vừa cung cấp rồi coi thông báo thành công là dấu hiệu an toàn.
+Notifications help the account owner detect unauthorized recovery, but they are not themselves identity evidence. Send notifications via registered and policy-permitted channels, taking into account the possibility that the channel is compromised. Do not switch the notification channel to an address just supplied by the caller and treat successful delivery as a sign of safety.
 
-Nhật ký cần đủ để trả lời:
+Logs must be sufficient to answer:
 
-- Ai tạo yêu cầu, ai xác minh và ai phê duyệt?
-- Các danh tính đó thuộc những con người nào tại thời điểm quyết định?
-- Họ đã nhìn thấy và phê duyệt snapshot nào?
-- Dựa trên bằng chứng, mức rủi ro và policy nào?
-- Dịch vụ thực thi hành động gì, với kết quả nào?
-- Khi nào phiên hoặc token bị vô hiệu hóa, thông báo được gửi hay gửi lại?
+- Who created the request, who verified, and who approved?
+- Which human individuals did those identities belong to at the time of the decision?
+- Which snapshot did they view and approve?
+- Based on which evidence, risk level, and policy?
+- What action did the service execute, and with what outcome?
+- When were sessions or tokens invalidated, and were notifications sent or resent?
 
-Ghi cả sự kiện bị từ chối: tự phê duyệt, phiếu trùng người, snapshot sai, quyền hết hiệu lực và thực thi lặp. Dùng mã lý do có cấu trúc để điều tra, không chỉ ghi một dòng “recovery failed”.
+Log denied events as well: self-approval, duplicate-person votes, mismatched snapshots, expired permissions, and duplicate executions. Use structured reason codes for investigation rather than logging a generic “recovery failed” line.
 
-Không ghi mật khẩu, OTP, token đầy đủ hoặc tài liệu định danh thô vào log vận hành. Tách hồ sơ bằng chứng có kiểm soát truy cập khỏi sự kiện audit; dùng tham chiếu phù hợp. Nhật ký nên được chuyển tới nơi người thực hiện khôi phục không thể tự ý sửa hoặc xóa, có thời hạn lưu giữ theo chính sách dữ liệu.
+Do not log passwords, OTPs, full tokens, or raw identity documents in operational logs. Separate access-controlled evidence records from audit events using appropriate references. Logs should be shipped where recovery operators cannot arbitrarily modify or delete them, with retention periods set by data policy.
 
-## 11. Khi khẩn cấp hoặc thiếu người phê duyệt
+## 11. Emergencies or missing approvers
 
-Khẩn cấp không nên được biểu diễn bằng một checkbox bỏ qua mọi kiểm tra. Nếu cùng một quản trị viên có thể chọn `emergency=true` để tự hoàn tất, hệ thống vẫn có một đường đơn kiểm soát.
+Emergencies should not be represented by a checkbox that bypasses all checks. If the same administrator can select `emergency=true` to self-complete, the system still has a single-control path.
 
-Quy trình ngoại lệ cần được thiết kế trước: trường hợp được kích hoạt, người có quyền, hành động tối đa, thời hạn, kênh liên hệ dự phòng và cơ chế ghi nhận. Có thể duy trì nhóm phê duyệt trực ca hoặc một quy trình hai người qua kênh dự phòng đã xác minh. Việc xem xét sau sự kiện là lớp bổ sung, không tương đương với phê duyệt độc lập trước khi thực thi.
+Exception workflows must be designed in advance: trigger scenarios, authorized personnel, maximum actions, duration, backup contact channels, and recording mechanisms. An on-call approver pool or a two-person procedure over a verified backup channel can be maintained. Post-incident review is an additional layer, not equivalent to independent pre-execution approval.
 
-Nếu tổ chức chấp nhận một ngoại lệ chỉ có một người trong tình huống đặc biệt, phải gọi đúng đó là ngoại lệ làm giảm bảo đảm của dual control. Không mô tả nó là vẫn giữ nguyên mô hình hai người. Giới hạn tài khoản, quyền, thời gian và khả năng tái sử dụng theo quyết định quản trị rủi ro đã được phê duyệt trước.
+If the organization accepts a single-person exception in an extraordinary situation, it must explicitly label it as an exception that reduces dual-control assurance. Do not describe it as maintaining the two-person model. Restrict accounts, permissions, duration, and reusability according to pre-approved risk governance decisions.
 
-Khi không có quy trình ngoại lệ hợp lệ, giữ yêu cầu chờ hoặc từ chối an toàn. Không tự hạ ngưỡng phiếu vì hết ca trực, mất kết nối hệ thống danh tính hoặc áp lực từ người tự xưng là lãnh đạo.
+When no valid exception workflow exists, keep the request pending or fail safely. Do not unilaterally lower the vote threshold because a shift ended, the identity system lost connectivity, or someone claiming to be leadership applied pressure.
 
-## 12. Những thiết kế dễ tạo cảm giác an toàn giả
+## 12. Designs that easily create a false sense of security
 
-| Thiết kế | Vấn đề | Hướng xử lý |
+| Design | Problem | Proper handling |
 | --- | --- | --- |
-| Hai tài khoản của cùng một nhân viên cùng duyệt | Chỉ có một người kiểm soát quyết định | Kiểm tra `person_id` và quan hệ sở hữu |
-| Người lập yêu cầu tự duyệt bằng vai trò khác | Phân vai trên giao diện nhưng không phân tách thực tế | Loại trừ ở máy chủ theo danh tính con người |
-| Duyệt ticket rồi sửa hành động | Quyết định không còn gắn với nội dung đã xem | Snapshot bất biến và phê duyệt lại khi thay đổi |
-| Chỉ đếm số dòng APPROVE | Đếm cả phiếu trùng, cũ hoặc đã rút | Tính quyết định hiệu lực theo snapshot và người |
-| Giữ phiếu của quản trị viên đã bị thu hồi quyền | Quyền không còn hợp lệ lúc dùng | Kiểm tra lại quyền trước thực thi |
-| Hai phiếu bỏ qua bằng chứng yếu | Nhiều người cùng hợp thức hóa sai lầm | Giữ cổng xác minh danh tính và rủi ro riêng |
-| Kiểm tra rồi cho client gọi reset tùy ý | Có khoảng trống TOCTOU và mở rộng phạm vi | Tiêu thụ quyền cho kế hoạch cố định ở máy chủ |
-| Retry tạo một lượt reset mới | Tác dụng phụ bị áp dụng nhiều lần | Execution ID, khóa chống trùng và truy vấn kết quả |
-| Nhân viên nhìn thấy token khôi phục | Có thể chiếm tài khoản sau phê duyệt | Giao bí mật qua kênh cho người dùng phù hợp |
-| Ngoại lệ khẩn cấp không giới hạn | Đường tắt trở thành quy trình mặc định | Policy ngoại lệ riêng, phạm vi hẹp và truy vết |
+| Two accounts of the same employee both approve | Only one person controls the decision | Check `person_id` and ownership relationships |
+| Requester self-approves under a different role | UI role split without real separation | Exclude server-side by human identity |
+| Approve ticket then edit actions | Decision no longer bound to viewed content | Immutable snapshot and re-approval upon changes |
+| Simply counting `APPROVE` rows | Counts duplicate, stale, or withdrawn votes | Compute effective decisions per snapshot and person |
+| Retaining votes of an admin whose rights were revoked | Permissions are no longer valid at time of use | Re-verify permissions before execution |
+| Two votes overriding weak evidence | Multiple people legitimizing a mistake | Keep identity verification and risk gates separate |
+| Check then let client call arbitrary reset | TOCTOU gap and scope expansion | Consume authority for fixed plan on server |
+| Retry creates a new reset attempt | Side effects applied multiple times | Execution ID, deduplication lock, and outcome lookup |
+| Staff viewing recovery token | Can take over account after approval | Deliver secrets via channels meant for the appropriate user |
+| Unbounded emergency exceptions | Shortcut becomes the default workflow | Dedicated exception policy, narrow scope, and traceability |
 
-## 13. Tình huống xuyên suốt
+## 13. End-to-end scenario
 
-Một nhân viên mất điện thoại chứa MFA và báo không thể đăng nhập. Nhân viên hỗ trợ Lan tạo yêu cầu khôi phục. Tài khoản đích không có quyền quản trị nhưng truy cập dữ liệu nội bộ quan trọng.
+An employee loses their MFA phone and reports being unable to sign in. Support agent Lan creates a recovery request. The target account lacks administrative rights but accesses important internal data.
 
-Lan hoàn tất quy trình thu thập bằng chứng được phép và tạo snapshot phiên bản 1: thu hồi đúng yếu tố bị mất, cấp phiên ngắn hạn chỉ để đăng ký MFA thay thế, xử lý các phiên liên quan theo policy và gửi thông báo qua kênh đã xác minh. Lan không được tự phê duyệt snapshot do mình tạo.
+Lan completes the permitted evidence collection process and creates snapshot version 1: revoke only the lost factor, issue a short-lived session solely to enroll replacement MFA, handle related sessions per policy, and send notifications via verified channels. Lan is blocked from self-approving the snapshot she created.
 
-Minh thuộc Recovery Operations và Hà thuộc Security Operations xem snapshot, kiểm tra bằng chứng, xác thực tăng cường và phê duyệt độc lập. Máy chủ xác minh họ là hai người khác nhau và có quyền trong đúng phạm vi.
+Minh from Recovery Operations and Ha from Security Operations view the snapshot, inspect the evidence, complete step-up authentication, and independently approve. The server verifies they are two different people with permissions in the exact scope.
 
-Trước khi thực thi, người liên hệ đề nghị chuyển token sang email cá nhân mới vì không truy cập được email cũ. Đây là thay đổi kênh và có ảnh hưởng trực tiếp đến rủi ro. Hệ thống không dùng hai phiếu cũ để thực hiện. Nếu việc đổi kênh được policy cho phép, cần xác minh bổ sung, snapshot mới và các quyết định mới.
+Before execution, the caller asks to redirect the token to a new personal email because they cannot access the old email. This is a channel change with direct risk impact. The system does not execute using the two prior votes. If the channel change is permitted by policy, additional verification, a new snapshot, and fresh decisions are required.
 
-Khi snapshot hợp lệ cuối cùng đủ điều kiện, dịch vụ tiêu thụ quyền thực thi một lần. Nếu kết nối bị ngắt sau khi thu hồi MFA, lần gọi lại tra cứu hoặc tiếp tục execution cũ, không tạo lượt khôi phục thứ hai. Người dùng hoàn tất đăng ký yếu tố thay thế qua phiên hạn chế; nhật ký liên kết mọi quyết định và tác dụng phụ với cùng hồ sơ.
+When the final valid snapshot becomes eligible, the service consumes execution authority once. If the connection drops after revoking MFA, the retry queries or resumes the existing execution rather than creating a second recovery attempt. The user completes replacement factor enrollment via the restricted session; logs link every decision and side effect to the same case.
 
-Giá trị của dual control nằm ở việc các quyết định độc lập được ràng buộc với đúng hành động và vẫn được kiểm tra tại lúc thực thi. Chỉ thêm hai nút phê duyệt lên giao diện mà không có các ràng buộc đó sẽ không bảo vệ được đường khôi phục tài khoản.
+The value of dual control lies in independent decisions being bound to the exact action and still checked at execution time. Merely adding two approval buttons to the UI without those bindings will not protect the account recovery path.

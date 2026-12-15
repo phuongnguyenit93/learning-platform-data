@@ -1,367 +1,367 @@
-# Độ trễ mạng cùng yêu cầu của kiến trúc được hỗ trợ
+# Network Latency and Requirements of Supported Architectures
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Keycloak có thể chạy nhiều instance, nhiều availability zone hoặc theo các mô hình nhiều cluster. Tuy nhiên, khoảng cách địa lý và số lượng node không tự tạo HA. Những kiến trúc có thao tác đồng bộ cần mạng đủ nhanh, ổn định và phù hợp các yêu cầu của release đang triển khai.
+Keycloak can run across multiple instances, multiple availability zones, or in multi-cluster models. However, geographic distance and node count do not create HA by themselves. Architectures with synchronous operations require networks that are fast, stable, and compliant with the requirements of the deployed release.
 
-Bài học thuộc chương **HA và hiệu năng**, giúp bạn:
+This lesson is part of the **HA and Performance** chapter, helping you:
 
-- Phân biệt RTT, độ trễ một chiều, jitter, packet loss và thời gian commit database.
-- Chỉ ra các đường mạng ảnh hưởng login, refresh và phục hồi sự cố.
-- Đối chiếu topology với yêu cầu được công bố, thay vì chỉ kiểm tra kết nối thành công.
-- Giải thích vì sao độ trễ nhỏ có thể bị khuếch đại thành timeout và queue lớn.
-- Lập kế hoạch đo, thử lỗi và quyết định kiến trúc theo bằng chứng.
+- Distinguish RTT, one-way latency, jitter, packet loss, and database commit time.
+- Identify network paths affecting login, refresh, and incident recovery.
+- Check topologies against published requirements rather than merely verifying connection success.
+- Explain why small latencies can amplify into timeouts and large queues.
+- Plan measurements, fault tests, and evidence-based architecture decisions.
 
-Ví dụ dùng Keycloak cho nền tảng học tập có nhiều ứng dụng OIDC/SAML và nguồn danh tính bên ngoài. Nội dung tập trung hạ tầng bảo mật chung, không phụ thuộc ngôn ngữ/framework ứng dụng. Các phép tính minh họa không phải benchmark hoặc bảo đảm hiệu năng sản phẩm.
+Examples use Keycloak for a learning platform with multiple OIDC/SAML applications and external identity sources. Content focuses on shared security infrastructure, independent of application language/framework. Illustrative calculations are not product benchmarks or performance guarantees.
 
-## 1. “Mạng nhanh” phải được định nghĩa bằng phép đo
+## 1. "Fast Network" Must Be Defined by Measurement
 
-### 1.1. Các đại lượng khác nhau
+### 1.1. Distinct Metrics
 
-| Đại lượng | Ý nghĩa | Vì sao cần phân biệt? |
+| Metric | Meaning | Why Distinguish It? |
 |---|---|---|
-| Độ trễ một chiều | Thời gian đi từ A tới B | Đo chính xác cần đồng bộ thời gian/công cụ phù hợp |
-| RTT | Thời gian đi-về của một trao đổi | Không phải toàn bộ thời gian xử lý request |
-| Jitter | Mức biến động độ trễ | Những đỉnh ngắn có thể gây timeout dù trung bình thấp |
-| Packet loss | Gói bị mất trên đường | Gây truyền lại/chờ và ảnh hưởng độ trễ đuôi |
-| Bandwidth/throughput | Khả năng truyền dữ liệu theo thời gian | Băng thông lớn không xóa được RTT cao |
-| Connection establishment | DNS, TCP, TLS và các bước tạo kết nối | Quan trọng khi pool lạnh, reconnect hoặc failover |
-| Database commit latency | Thời gian hoàn tất commit theo cơ chế DB | Có thể gồm lưu bền và chờ replica, không chỉ truyền mạng |
-| Response time | Thời gian client quan sát cho một thao tác | Gồm network, queue và xử lý tại nhiều thành phần |
+| One-way latency | Travel time from A to B | Accurate measurement requires clock sync / specialized tools |
+| RTT | Round-trip time of an exchange | Not the entire request processing time |
+| Jitter | Variance in latency | Short spikes can cause timeouts despite a low average |
+| Packet loss | Packets dropped along the path | Causes retransmissions/waits and impacts tail latency |
+| Bandwidth/throughput | Data transfer capacity over time | High bandwidth does not eliminate high RTT |
+| Connection establishment | DNS, TCP, TLS, and setup steps | Critical during cold pools, reconnects, or failover |
+| Database commit latency | Time to complete commit per DB mechanism | May include durable writes and replica waits, not just network transfer |
+| Response time | Time the client observes for an operation | Includes network, queues, and processing across components |
 
-Một đường truyền 10 Gbit/s vẫn có thể có RTT cao. Một mạng ping trung bình thấp vẫn có thể có đỉnh trễ, mất gói hoặc lỗi chỉ xuất hiện với payload và giao thức thực.
+A 10 Gbit/s link can still have high RTT. A network with low average ping can still suffer latency spikes, packet loss, or bugs that only appear with real payloads and protocols.
 
-### 1.2. Đo theo phân phối
+### 1.2. Measure by Distribution
 
-Cần theo dõi p50, p95/p99, tỷ lệ lỗi và thời gian xuất hiện spike, thay vì chỉ một số trung bình. Đo trong cả trạng thái yên tĩnh lẫn lúc có tải, backup, rolling update hoặc failover.
+Track p50, p95/p99, error rates, and spike durations rather than just a single average. Measure both at idle and under load, backups, rolling updates, or failover.
 
-Một spike hiếm có thể ảnh hưởng nhiều người nếu nó làm nghẽn một phụ thuộc chung. Nếu request đã vào hàng đợi, tác động có thể kéo dài sau khi đường mạng trở lại bình thường.
+A rare spike can affect many users if it congests a shared dependency. Once requests enter a queue, the impact can linger long after the network path returns to normal.
 
-### 1.3. Mỗi phép đo có vị trí và phạm vi
+### 1.3. Every Measurement Has Location and Scope
 
-Luôn ghi:
+Always record:
 
 ```text
-Nguồn và đích, kể cả zone/site
-Giao thức, port và đường proxy/mesh
-Kết nối mới hay kết nối đã có
-Payload và tải đồng thời
-Khoảng thời gian và phân vị
-Có retry, timeout hoặc lỗi bị loại khỏi thống kê không
+Source and destination, including zone/site
+Protocol, port, and proxy/mesh paths
+New connections or existing pooled connections
+Payload and concurrent load
+Time window and percentiles
+Whether retries, timeouts, or errors were excluded from statistics
 ```
 
-Một kết quả từ laptop người vận hành không thay thế kết quả từ network namespace của workload Keycloak.
+A result from an operator's laptop does not replace measurements from the Keycloak workload's network namespace.
 
-## 2. Vẽ mọi đường phụ thuộc trong request
+## 2. Map Every Dependency Path in a Request
 
 ```mermaid
 flowchart LR
-    B[Browser / Ứng dụng] --> E[Edge / Load balancer]
+    B[Browser / Application] --> E[Edge / Load balancer]
     E --> K1[Keycloak zone A]
     E --> K2[Keycloak zone B]
-    K1 <-->|Cluster traffic nếu topology dùng| K2
+    K1 <-->|Cluster traffic if topology uses it| K2
     K1 --> D[Database writer]
     K2 --> D
-    D -->|Replication theo thiết kế| R[Database replica]
+    D -->|Replication per design| R[Database replica]
     K1 --> I[IdP / LDAP / SMTP]
     K2 --> I
 ```
 
-Tùy flow, một request có thể đi qua một số hoặc nhiều đường trong sơ đồ.
+Depending on the flow, a request may traverse some or many paths in the diagram.
 
-| Đường | Ảnh hưởng thường gặp |
+| Path | Common Impact |
 |---|---|
-| Browser → edge/Keycloak | Tải trang, form, redirect và trải nghiệm người dùng |
-| Edge → instance | TLS, health check, routing và thời gian chuyển backend |
-| Instance → database | Đọc/ghi phiên, người dùng, cấu hình và transaction |
-| Database → replica | Điều kiện commit/khả năng failover theo cấu hình |
-| Instance ↔ instance/cache | Trạng thái phân tán, invalidation và phát hiện thành viên |
-| Instance → IdP/LDAP | Xác thực nguồn ngoài, callback/backchannel và truy vấn |
-| Instance → SMTP | Gửi email trong các luồng cần thiết |
-| Workload → DNS/nguồn secret | Tạo kết nối, khởi động và áp dụng thay đổi |
+| Browser → edge/Keycloak | Page loads, forms, redirects, and user experience |
+| Edge → instance | TLS, health checks, routing, and backend switching time |
+| Instance → database | Reading/writing sessions, users, configuration, and transactions |
+| Database → replica | Commit conditions/failover capability per configuration |
+| Instance ↔ instance/cache | Distributed state, invalidation, and member detection |
+| Instance → IdP/LDAP | External authentication, callbacks/backchannel, and queries |
+| Instance → SMTP | Sending emails in required flows |
+| Workload → DNS/secret source | Connection establishment, startup, and applying changes |
 
-Không áp một ngân sách mạng chung cho tất cả đường. RTT trình duyệt có thể cao hơn nhiều RTT được yêu cầu cho các thao tác đồng bộ nội bộ, nhưng vẫn cần đạt mục tiêu trải nghiệm riêng.
+Do not apply a single network budget across all paths. Browser RTT can be much higher than RTT required for internal synchronous operations, yet still needs to meet its own experience goals.
 
-## 3. Yêu cầu kiến trúc được hỗ trợ có phạm vi cụ thể
+## 3. Supported Architecture Requirements Have Specific Scopes
 
-### 3.1. Dùng tài liệu của đúng release và topology
+### 3.1. Use Documentation for the Exact Release and Topology
 
-Điểm bắt đầu là [High availability overview của Keycloak](https://www.keycloak.org/high-availability/introduction). Tên kiến trúc, feature flag, trạng thái hỗ trợ và blueprint có thể thay đổi theo phiên bản.
+The starting point is [Keycloak's High Availability overview](https://www.keycloak.org/high-availability/introduction). Architecture names, feature flags, support status, and blueprints can change by version.
 
-Khi chốt thiết kế, ghi rõ:
+When finalizing a design, document:
 
-- Bản phân phối và release Keycloak.
-- Single-cluster hay mô hình multi-cluster cụ thể.
-- Cách lưu session/state và thành phần cache liên quan.
-- Database engine/version và replication.
-- Yêu cầu transparent networking, load balancer và đồng bộ đồng hồ.
-- Phạm vi tải/failure đã được tài liệu hoặc bằng chứng triển khai bao phủ.
+- Keycloak distribution and release.
+- Single-cluster or specific multi-cluster model.
+- Session/state storage approach and relevant cache components.
+- Database engine/version and replication.
+- Transparent networking, load balancer, and clock synchronization requirements.
+- Load/failure scopes covered by documentation or deployment evidence.
 
-Không lấy một thông báo preview hoặc một thử nghiệm cộng đồng làm bằng chứng rằng mọi cấu hình tương tự đã được hỗ trợ production.
+Do not take a preview announcement or community experiment as proof that every similar configuration is production-supported.
 
-### 3.2. Ví dụ ngưỡng của hướng dẫn single-cluster
+### 3.2. Single-Cluster Guide Threshold Example
 
-Hướng dẫn building blocks cho single-cluster nêu kết nối liên zone cần độ trễ thấp để phục vụ replication đồng bộ của database và clustering. Tài liệu gợi ý RTT **dưới 5 ms** và yêu cầu **dưới 10 ms**, cùng mạng tin cậy. Xem [Building blocks single-cluster deployments](https://www.keycloak.org/high-availability/single-cluster/building-blocks).
+The building blocks guide for single-cluster deployments states inter-zone links need low latency to serve synchronous database replication and clustering. The documentation recommends RTT **under 5 ms** and requires **under 10 ms**, along with a reliable network. See [Building blocks single-cluster deployments](https://www.keycloak.org/high-availability/single-cluster/building-blocks).
 
-Đây là điều kiện của kiến trúc được mô tả, không phải cam kết rằng RTT 9 ms sẽ cho mọi request dưới một thời gian nhất định. Tải, số tương tác, khả năng xử lý và spike vẫn phải được đánh giá.
+This is a prerequisite for the described architecture, not a promise that 9 ms RTT will keep every request under a specific duration. Load, interaction count, processing capacity, and spikes still need evaluation.
 
-Không diễn giải “dưới 10 ms” thành “10 ms trung bình là đủ”, cũng không tự áp nó thành giới hạn bắt buộc cho mọi người dùng Internet trên toàn cầu.
+Do not interpret "under 10 ms" as "10 ms average is enough," nor turn it into a mandatory limit for every global Internet user.
 
-### 3.3. Ví dụ yêu cầu database của multi-cluster v2
+### 3.3. Multi-Cluster v2 Database Requirement Example
 
-Hướng dẫn multi-cluster v2 hiện hành nêu database HA có replication đồng bộ, độ trễ đọc/ghi/commit thấp và đồng bộ đồng hồ. Riêng commit latency được gợi ý **dưới 5 ms**, yêu cầu **dưới 10 ms**. Xem [Multi-cluster deployments (v2)](https://www.keycloak.org/high-availability/multi-cluster-v2/introduction).
+The current multi-cluster v2 guide specifies an HA database with synchronous replication, low read/write/commit latency, and clock synchronization. Specifically, commit latency is recommended **under 5 ms**, required **under 10 ms**. See [Multi-cluster deployments (v2)](https://www.keycloak.org/high-availability/multi-cluster-v2/introduction).
 
-Không thay phép đo commit bằng ping. Một network RTT thấp vẫn có thể đi cùng commit chậm vì storage, replication hoặc tải database. Cũng không suy rằng hai cluster không cần kết nối trực tiếp với nhau thì có thể đặt database đồng bộ qua bất kỳ WAN nào.
+Do not substitute ping for commit measurement. Low network RTT can still coexist with slow commits due to storage, replication, or database load. Also do not infer that because two clusters need no direct connection to each other, a synchronous database can span any arbitrary WAN.
 
-Trước khi áp dụng, xác nhận release/bản phân phối của bạn hỗ trợ đúng mô hình, trạng thái tính năng và mọi điều kiện kèm theo. Các yêu cầu của v1, v2 và single-cluster không được trộn thành một cấu hình tự phát.
+Before applying, confirm your release/distribution supports the exact model, feature status, and all accompanying conditions. Requirements from v1, v2, and single-cluster must not be mixed into an improvised configuration.
 
-### 3.4. Availability zone, site và region không thay cho phép đo
+### 3.4. Availability Zone, Site, and Region Do Not Replace Measurement
 
-Hai zone trong cùng region có thể là ứng viên phù hợp, nhưng tên vùng không chứng minh RTT, packet loss hoặc commit latency đã đạt. Hai datacenter “gần nhau” cũng có thể đi qua đường vòng, firewall hoặc tunnel làm tăng độ trễ.
+Two zones in the same region can be good candidates, yet zone names do not prove RTT, packet loss, or commit latency targets are met. Two "nearby" datacenters may also traverse detours, firewalls, or tunnels that add latency.
 
-Ngược lại, việc tài liệu cho phép một topology tương đương có nghĩa bạn cần chứng minh các đặc tính tương đương, không chỉ đổi nhãn tên hệ thống.
+Conversely, documentation permitting an equivalent topology means you need to prove equivalent characteristics, not just rename system labels.
 
-## 4. Vì sao độ trễ bị khuếch đại?
+## 4. Why Latency Gets Amplified
 
-### 4.1. Các tương tác nối tiếp cộng vào đường găng
+### 4.1. Sequential Interactions Add to the Critical Path
 
-Mô hình đơn giản:
+Simple model:
 
 ```text
-Thời gian request
-≈ xử lý cục bộ
-+ chờ tài nguyên/hàng đợi
-+ tổng thời gian các thao tác từ xa nằm nối tiếp trên đường găng
+Request time
+≈ local processing
++ resource/queue wait
++ sum of remote operations executing sequentially on the critical path
 ```
 
-Với mỗi thao tác từ xa, thời gian có thể gồm mạng và xử lý tại hệ thống đích. Những bước chạy song song không được cộng như thể chúng luôn nối tiếp.
+For each remote operation, time may include both network and target-system processing. Steps running in parallel must not be summed as if always sequential.
 
-Ví dụ học tập: một thao tác có 4 tương tác database nối tiếp mà phần RTT mỗi tương tác tăng từ 2 ms lên 20 ms. Riêng phần mạng tăng thêm gần:
+Learning example: an operation has 4 sequential database interactions where the RTT portion per interaction increases from 2 ms to 20 ms. The network portion alone increases by nearly:
 
 ```text
 4 × (20 - 2) = 72 ms
 ```
 
-Con số này chưa gồm queue, xử lý SQL, commit, cluster traffic hoặc IdP. Nó không khẳng định mọi login của Keycloak luôn có 4 lần gọi database.
+This figure excludes queues, SQL processing, commits, cluster traffic, or IdP calls. It does not claim every Keycloak login always makes 4 database calls.
 
-### 4.2. Commit đồng bộ làm mạng giữa database tham gia request
+### 4.2. Synchronous Commits Bring Inter-Database Networking Into Requests
 
-Khi commit phải chờ điều kiện ở replica, thời gian mạng và xử lý replication có thể nằm trên đường găng. Đặt Keycloak gần primary không tự loại tác động của replica ở xa.
+When commits must wait on replica conditions, replication network and processing time can sit on the critical path. Placing Keycloak close to the primary does not eliminate the impact of a distant replica.
 
-Nếu dùng các span/metric đo thời gian DB call đã bao gồm commit phía server, đừng cộng lại toàn bộ replication latency lần nữa. Xác định ranh giới phép đo để tránh double counting.
+If using spans/metrics measuring DB call duration that already includes server-side commit time, do not add full replication latency a second time. Define measurement boundaries to avoid double counting.
 
-Không tắt replication đồng bộ chỉ để benchmark đẹp hơn nếu kiến trúc và RPO đã yêu cầu nó. Đó là thay đổi mô hình nhất quán/độ bền, phải được đánh giá lại như một quyết định kiến trúc.
+Do not disable synchronous replication just to make benchmarks look prettier if the architecture and RPO require it. That is a change to the consistency/durability model and must be re-evaluated as an architectural decision.
 
-### 4.3. Độ trễ giữ tài nguyên lâu hơn
+### 4.3. Latency Holds Resources Longer
 
-Khi một request chờ DB/cache/IdP, nó có thể giữ connection, slot xử lý hoặc trạng thái đang chạy lâu hơn. Với cùng tốc độ tới, số request đang tồn tại tăng, khiến người đến sau phải chờ.
+When a request waits on DB/cache/IdP, it may hold connections, worker slots, or active state longer. At the same arrival rate, the number of in-flight requests grows, causing subsequent requests to wait.
 
-Ví dụ, nếu 100 request/giây có thời gian tồn tại trung bình tăng từ 0,1 lên 0,4 giây trong một trạng thái ổn định đơn giản, số request đồng thời trung bình tương ứng có thể tăng từ khoảng 10 lên khoảng 40. Đây là mô hình hàng đợi khái niệm, không phải sizing rule đầy đủ cho Keycloak.
+For example, if 100 requests/second sees average residence time rise from 0.1 to 0.4 seconds in a simple steady state, average concurrent requests can jump from roughly 10 to roughly 40. This is a conceptual queuing model, not a complete Keycloak sizing rule.
 
-Tăng pool hoặc số thread không xóa được thời gian chờ mạng. Nó có thể chỉ làm nhiều request cùng đợi một phụ thuộc đã chậm.
+Increasing pools or thread counts does not erase network wait times. It may simply cause more requests to pile up waiting on an already slow dependency.
 
-## 5. Jitter, mất gói và mạng không đối xứng
+## 5. Jitter, Packet Loss, and Asymmetric Networks
 
-### 5.1. Spike quan trọng dù RTT trung bình thấp
+### 5.1. Spikes Matter Even With Low Average RTT
 
-Một đường có p50 2 ms nhưng thường xuyên spike hàng trăm mili giây có thể gây timeout dây chuyền. Sau timeout, reconnect/retry đồng loạt có thể làm database và node còn lại quá tải.
+A link with a 2 ms p50 that regularly spikes to hundreds of milliseconds can trigger cascading timeouts. Following timeouts, synchronized reconnects/retries can overload the database and remaining nodes.
 
-Cần theo dõi thời gian spike, tần suất, mức đồng thời và tác động đến login/refresh. Một biểu đồ trung bình theo 5 phút có thể làm các đợt ngắn biến mất.
+Track spike duration, frequency, concurrency, and impact on logins/refreshes. A 5-minute average chart can hide brief bursts completely.
 
-### 5.2. Mất gói không chỉ là giảm throughput
+### 5.2. Packet Loss Is More Than Reduced Throughput
 
-Mất gói có thể gây truyền lại và chờ ở tầng transport, đặc biệt ảnh hưởng tail latency. Với TLS, MTU hoặc đường tunnel sai, có trường hợp bắt tay nhỏ được nhưng request/payload lớn bị treo.
+Packet loss causes retransmissions and waits at the transport layer, heavily impacting tail latency. With TLS, MTU mismatches, or misconfigured tunnels, small handshakes may succeed while large requests/payloads hang.
 
-Không kết luận mạng tốt chỉ vì TCP connect thành công. Thử payload, kết nối và tải thực của topology. Không tắt TLS để né một lỗi MTU hoặc chứng thư.
+Do not conclude the network is healthy merely because TCP connect succeeds. Test real payloads, connections, and topology load. Do not turn off TLS to dodge an MTU or certificate issue.
 
-### 5.3. Hai chiều và các đường đi khác nhau
+### 5.3. Bidirectional Paths and Asymmetric Routes
 
-A→B tốt không chứng minh B→A có cùng đường. Một sidecar, firewall, NAT hoặc policy có thể gây khác biệt theo hướng, port và loại kết nối.
+A→B performing well does not prove B→A follows the same path. Sidecars, firewalls, NAT, or policies can create differences by direction, port, and connection type.
 
-Trong cluster cần giao tiếp giữa thành viên, phải kiểm tra đúng các đường mà cơ chế clustering/failure detection yêu cầu. Database discovery thành công không tự chứng minh node-to-node transport đã hoạt động đúng.
+In clusters requiring inter-member communication, test the exact paths demanded by clustering/failure detection. Successful database discovery does not prove node-to-node transport works properly.
 
-### 5.4. Đồng bộ đồng hồ khác độ trễ mạng
+### 5.4. Clock Synchronization Differs from Network Latency
 
-Đồng hồ sai có thể ảnh hưởng token time, timeout và cơ chế dùng timestamp của kiến trúc. Ping thấp không chứng minh clock skew nhỏ.
+Drifted clocks can affect token timestamps, timeouts, and architecture timestamp mechanisms. Low ping does not prove clock skew is small.
 
-Duy trì đồng bộ thời gian theo hướng dẫn topology. Không tăng clock skew của bộ xác minh token thành một giá trị lớn để che lỗi đồng hồ hoặc lỗi mạng; đó là nới cửa sổ chấp nhận chứng thực.
+Maintain time synchronization per topology guidance. Do not inflate clock skew tolerance in token verifiers to a large value to mask clock or network errors; that widens the credential acceptance window.
 
-## 6. Chọn topology phù hợp với đường mạng thật
+## 6. Match Topology to Real Network Paths
 
-### 6.1. Single-cluster cần mạng trong suốt theo thiết kế
+### 6.1. Single-Cluster Needs Transparent Networking by Design
 
-Nếu các instance thuộc cùng một cluster, chúng cần discovery, transport và khả năng liên lạc phù hợp. Một Kubernetes cluster, VPC hoặc VPN không tự bảo đảm mọi đặc tính đó.
+If instances belong to the same cluster, they need appropriate discovery, transport, and reachability. A Kubernetes cluster, VPC, or VPN does not guarantee all of those properties automatically.
 
-Đánh giá firewall, NAT, địa chỉ quảng bá, DNS, MTU và đường giữa các failure domain. Dùng cấu hình clustering được hỗ trợ, không tự kéo dài timeout vô hạn để ép cluster hoạt động qua một mạng ngoài giả định.
+Evaluate firewalls, NAT, advertised addresses, DNS, MTU, and paths between failure domains. Use supported clustering configurations rather than extending timeouts indefinitely to force a cluster across a network outside its assumptions.
 
-### 6.2. Multi-cluster có yêu cầu riêng
+### 6.2. Multi-Cluster Has Distinct Requirements
 
-Mô hình nhiều cluster có thể giải quyết một số ranh giới hạ tầng/mạng, nhưng không xóa yêu cầu nhất quán và độ trễ của datastore dùng chung/replication.
+Multi-cluster models can address certain infrastructure/network boundaries, yet they do not remove consistency and latency requirements of shared datastores/replication.
 
-Một kiến trúc bỏ thành phần cache ngoài có thể chuyển thêm state và tải sang database. Cần đánh giá lại connection pool, CPU/IOPS và commit latency theo guide tương ứng, không chỉ xóa một hop khỏi sơ đồ rồi giữ nguyên sizing.
+An architecture omitting external cache components may shift more state and load onto the database. Re-evaluate connection pools, CPU/IOPS, and commit latency per the relevant guide rather than erasing one hop from a diagram and keeping old sizing.
 
-### 6.3. Trải nhiều region không phải mở rộng tự nhiên của multi-zone
+### 6.3. Spanning Regions Is Not a Natural Extension of Multi-Zone
 
-Nếu RTT giữa các nơi vượt giới hạn kiến trúc, không nên gọi hệ thống là “HA theo blueprint” chỉ vì nó khởi động được. Cần chọn lại failure domain, vị trí database hoặc một kiến trúc khác có phạm vi hỗ trợ và mục tiêu RPO/RTO rõ.
+If RTT between locations exceeds architectural limits, do not label the system "HA per blueprint" just because it boots. Re-select failure domains, database placement, or a different architecture with explicit support scope and RPO/RTO targets.
 
-Yêu cầu “người dùng toàn cầu” và “một cụm nhất quán đồng bộ trên toàn cầu” là hai vấn đề khác nhau. Có thể phục vụ người dùng ở xa qua endpoint ổn định trong khi các thành phần đồng bộ nằm trong mạng đáp ứng yêu cầu. Vẫn phải đo trải nghiệm login và những phụ thuộc ngoài.
+Serving "global users" and running "one globally synchronous consistent cluster" are two separate problems. You can serve distant users via a stable endpoint while synchronous components sit within a compliant network. Still measure login experience and external dependencies.
 
-Không tự thay bằng replication bất đồng bộ rồi giữ nguyên tuyên bố không mất dữ liệu hoặc thu hồi quyền tức thời. Độ trễ sao chép có thể ảnh hưởng cấu hình, phiên và quyết định truy cập.
+Do not swap in asynchronous replication while keeping zero-data-loss or instant permission revocation claims. Replication lag can affect configuration, sessions, and access decisions.
 
-### 6.4. DB và cache không đặt theo tiện ích riêng lẻ
+### 6.4. Do Not Place DB and Caches Based on Isolated Convenience
 
-Một lựa chọn chi phí thấp cho database ở vùng xa có thể làm mọi thao tác đắt hơn. Một proxy trung gian có thể giúp vận hành nhưng cũng thêm timeout, TLS và một failure domain mới.
+A low-cost database option in a remote zone can make every operation more expensive. An intermediate proxy may aid operations while adding timeouts, TLS, and a new failure domain.
 
-Đánh giá tổng đường request và recovery, không tối ưu từng thành phần mà không nhìn tương tác. Ghi rõ nơi primary/writer, replica và node Keycloak thực sự chạy, không chỉ tên logical endpoint.
+Evaluate the total request and recovery path rather than optimizing single components without seeing interactions. Record where primary/writer, replicas, and Keycloak nodes actually run, not just logical endpoint names.
 
-## 7. Đo bằng nhiều lớp bằng chứng
+## 7. Measure Across Multiple Evidence Layers
 
-### 7.1. Đo mạng nền
+### 7.1. Measure Underlying Network
 
-Công cụ mạng có thể giúp tìm RTT, packet loss và đường đi. Tuy nhiên, ICMP có thể được xử lý khác lưu lượng database hoặc cluster; một kết quả ping tốt là tín hiệu, không phải chứng nhận kiến trúc.
+Network tools can help measure RTT, packet loss, and routing paths. However, ICMP may be handled differently from database or cluster traffic; a good ping result is a signal, not architectural certification.
 
-Đo theo từng cặp zone/site và giao thức liên quan. Bao phủ đường qua firewall, service mesh, proxy và VPN thực tế. Thực hiện đủ lâu để thấy tải định kỳ, không chỉ vài gói khi hệ thống rảnh.
+Measure per zone/site pair and relevant protocol. Cover actual paths through firewalls, service meshes, proxies, and VPNs. Run long enough to catch periodic load rather than just a few packets when idle.
 
-### 7.2. Đo database thật
+### 7.2. Measure the Actual Database
 
-Theo dõi latency đọc/ghi/commit, replication, số kết nối, lock và storage ở tải đại diện. Nếu có failover, đo từ thời điểm writer thay đổi tới lúc node mở được kết nối mới và các luồng phục hồi.
+Monitor read/write/commit latency, replication, connection counts, locks, and storage under representative load. If failover exists, measure from the moment the writer changes until nodes open new connections and flows recover.
 
-Một kết nối pool đã tồn tại có thể che DNS/TLS/setup latency. Cần thử cả warm pool, cold start và reconnect. Không dùng riêng một truy vấn rẻ để đại diện toàn bộ transaction của Keycloak.
+An existing pooled connection can mask DNS/TLS/setup latency. Test warm pools, cold starts, and reconnects. Do not use a single cheap query to represent all Keycloak transactions.
 
-### 7.3. Đo các luồng Keycloak
+### 7.3. Measure Keycloak Flows
 
-| Luồng | Vì sao cần thử riêng? |
+| Flow | Why Test Separately? |
 |---|---|
-| Login local mới | Có chi phí credential và tạo trạng thái |
-| Login qua LDAP/IdP | Thêm phụ thuộc và hop ngoài |
-| SSO tới client khác | Khác đường với nhập password mới |
-| Refresh | Tần suất cao, nhạy với pool và retry |
-| Offline refresh | Có vòng đời và trạng thái khác |
-| Logout/revocation | Cần xem hiệu lực ở các client/API liên quan |
-| Quản trị/cập nhật hồ sơ | Ghi dữ liệu, invalidation và có thể transaction khác |
-| Cold cache/node mới | Tăng truy cập nguồn bền và state transfer theo chế độ |
+| New local login | Involves credential cost and state creation |
+| LDAP/IdP login | Adds external dependencies and hops |
+| SSO to another client | Different path from entering a new password |
+| Refresh | High frequency, sensitive to pools and retries |
+| Offline refresh | Different lifecycle and state |
+| Logout/revocation | Must inspect effect across relevant clients/APIs |
+| Admin/profile updates | Writes data, triggers invalidation, potentially different transactions |
+| Cold cache/new node | Increases durable source reads and state transfer per mode |
 
-Giữ hỗn hợp tải, dữ liệu và cấu hình đại diện. Không tắt MFA, TLS hoặc kiểm tra token chỉ để số đo nhanh hơn mà vẫn gọi đó là benchmark production.
+Keep load mix, data, and configuration representative. Do not turn off MFA, TLS, or token checks just for faster numbers and still call it a production benchmark.
 
-### 7.4. Đo end-to-end và server-side riêng
+### 7.4. Measure End-to-End and Server-Side Separately
 
-Độ trễ người dùng có thể gồm nhiều redirect và thời gian họ nhập dữ liệu. Server response time không bao gồm mọi thành phần đó. Ngược lại, tổng thời gian flow không cho biết nút thắt nằm ở DB hay IdP.
+User latency may include multiple redirects and human input time. Server response time excludes many of those parts. Conversely, total flow duration does not pinpoint whether the bottleneck is in the DB or the IdP.
 
-Kết hợp số liệu ở edge, node, DB và phụ thuộc bằng mã tương quan an toàn. Không ghi token, cookie, authorization code hoặc credential đầy đủ vào trace.
+Correlate metrics across edge, nodes, DB, and dependencies using safe correlation IDs. Do not record full tokens, cookies, authorization codes, or credentials in traces.
 
-## 8. Thử lỗi mạng có kiểm soát
+## 8. Controlled Network Fault Testing
 
-### 8.1. Các kịch bản cần phân biệt
+### 8.1. Scenarios to Distinguish
 
-| Kịch bản | Câu hỏi kiểm chứng |
+| Scenario | Verification Question |
 |---|---|
-| Tăng RTT ổn định trên một đường | Latency/throughput tăng thế nào, có còn trong giới hạn kiến trúc? |
-| Jitter ngắn lặp lại | p99, queue và retry có khuếch đại không? |
-| Mất gói ít nhưng kéo dài | Có timeout/reconnect hoặc thành viên bị loại sai không? |
-| Mất kết nối hoàn toàn một node | Load balancer và cluster phục hồi trong bao lâu? |
-| Một zone bị cô lập một phần | Thành phần nào còn đọc/ghi được, có trạng thái không nhất quán không? |
-| Database replication chậm | Commit latency và request bị ảnh hưởng ra sao? |
-| IdP/LDAP chậm | Chỉ flow liên quan hay toàn bộ workload bị kéo chậm? |
-| Node phục hồi/cold cache | Có reconnect storm hoặc đỉnh DB load không? |
+| Steady RTT increase on one path | How do latency/throughput shift; are they still within architectural limits? |
+| Repeated brief jitter | Do p99, queues, and retries amplify? |
+| Low but sustained packet loss | Are there timeouts/reconnects or false member evictions? |
+| Complete connectivity loss to one node | How fast do load balancer and cluster recover? |
+| Partial isolation of one zone | Which components can still read/write; is there inconsistent state? |
+| Slow database replication | How are commit latency and requests impacted? |
+| Slow IdP/LDAP | Are only related flows affected or the entire workload dragged down? |
+| Node recovery/cold cache | Is there a reconnect storm or DB load spike? |
 
-Phạm vi phải được cho phép, ưu tiên môi trường thử và tải hữu hạn. Ghi điểm dừng, khả năng khôi phục đường mạng và người theo dõi. Không thử partition production tùy ý chỉ vì có nhiều instance.
+Scope must be authorized, preferring test environments and bounded load. Document stop criteria, network restore capabilities, and observers. Do not arbitrarily partition production just because multiple instances exist.
 
-### 8.2. Giữ nguyên thuộc tính an ninh trong thử nghiệm
+### 8.2. Preserve Security Properties During Tests
 
-Trong lỗi mạng, hệ thống không được tự chuyển sang issuer môi trường thấp, bỏ kiểm tra chứng thư, chấp nhận token chưa xác minh hoặc bỏ state/nonce để flow “qua được”.
+During network faults, the system must not fall back to lower-environment issuers, skip certificate validation, accept unverified tokens, or drop state/nonce to let flows "pass."
 
-Nếu một phụ thuộc không truy cập được, hành vi từ chối/khôi phục phải theo thiết kế. “Có response thành công” không phải thành công nếu cơ chế xác thực đã bị bỏ qua.
+If a dependency is unreachable, rejection/recovery behavior must match design. "Got a successful response" is not success if authentication checks were bypassed.
 
-### 8.3. Quan sát cả lúc lỗi đã hết
+### 8.3. Observe After the Fault Clears
 
-Sau khi gỡ fault injection, đo thời gian queue giảm, pool ổn định, cluster/state trở về hoạt động và người dùng hoàn tất flow. Không chỉ dừng đo khi ping trở lại bình thường.
+After removing fault injection, measure queue drain time, pool stabilization, cluster/state return to operation, and flow completion by users. Do not stop measuring as soon as pings return to normal.
 
-Một lỗi ngắn có thể để lại nhiều request retry, node chưa ready hoặc trạng thái giao thức phải bắt đầu lại. Đánh giá recovery như một phần của SLO.
+A brief fault can leave behind retry waves, unready nodes, or protocol states needing restarts. Evaluate recovery as part of the SLO.
 
-## 9. Timeout và retry không thay yêu cầu topology
+## 9. Timeouts and Retries Do Not Replace Topology Requirements
 
-### 9.1. Tăng timeout chỉ đổi cách chờ
+### 9.1. Increasing Timeouts Only Changes How Long You Wait
 
-Timeout quá thấp có thể từ chối request hợp lệ khi có biến động. Timeout quá cao giữ tài nguyên lâu và kéo dài thời gian phát hiện lỗi. Chọn theo phân phối đo được và mục tiêu end-to-end, không tăng vô hạn để che mạng không đáp ứng guide.
+Timeouts too low can reject valid requests during fluctuations. Timeouts too high hold resources longer and delay failure detection. Choose based on measured distributions and end-to-end goals rather than inflating indefinitely to mask a network failing the guide.
 
-Có nhiều lớp: connect timeout, read/socket timeout, transaction timeout, queue wait, proxy timeout và timeout phía client. Nếu chúng mâu thuẫn, client có thể bỏ cuộc trong khi server tiếp tục làm việc.
+There are multiple layers: connect timeout, read/socket timeout, transaction timeout, queue wait, proxy timeout, and client-side timeout. If they conflict, clients may give up while the server keeps working.
 
-### 9.2. Retry có thể khuếch đại sự cố
+### 9.2. Retries Can Amplify Incidents
 
-Một request đi qua nhiều lớp có retry có thể tạo nhiều lần gọi tới phụ thuộc hơn dự kiến. Cần số lần thử hữu hạn, backoff/jitter và một ngân sách tổng.
+A request traversing multiple layers with retries can trigger far more dependency calls than intended. Enforce finite attempts, backoff/jitter, and an overall budget.
 
-Không retry vô điều kiện việc trao đổi authorization code, refresh có rotation hoặc thao tác thay đổi dữ liệu khi không biết lần trước đã hoàn tất hay chưa. Mất response không chứng minh server chưa xử lý.
+Do not unconditionally retry authorization code exchanges, rotated refreshes, or mutating operations when it is unknown whether the previous attempt completed. A lost response does not prove the server did not process it.
 
-### 9.3. Bảo vệ queue và capacity
+### 9.3. Protect Queues and Capacity
 
-Giữ hàng đợi hữu hạn và từ chối sớm theo cấu hình hỗ trợ. Load shedding giúp phục hồi khi tài nguyên không đủ, nhưng không làm một topology có RTT vượt yêu cầu trở thành được hỗ trợ.
+Keep queues bounded and fail fast per supported configuration. Load shedding aids recovery when resources are insufficient, yet it does not turn a topology exceeding RTT requirements into a supported one.
 
-Tương tự, thêm instance không sửa được database commit chậm. Nó có thể tạo thêm kết nối và làm datastore chịu tải cao hơn. Cần tìm đúng đường găng trước khi scale.
+Similarly, adding instances cannot fix slow database commits. It can create more connections and put higher load on the datastore. Find the true critical path before scaling.
 
-## 10. Cách ra quyết định theo bằng chứng
+## 10. Evidence-Based Decision Making
 
-### 10.1. Ma trận chấp nhận
+### 10.1. Acceptance Matrix
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required Evidence |
 |---|---|
-| Release/topology | Guide đúng phiên bản và phạm vi hỗ trợ |
-| Network giữa failure domain | RTT/phân vị/loss/đường đi và thử nghiệm ổn định |
-| Database | Commit/read/write latency, replication và failover |
-| Cluster connectivity | Discovery, transport, membership và recovery đúng kiến trúc |
-| End-to-end | Login/refresh/SSO/IdP đạt mục tiêu trong tải đại diện |
-| Failure | Kịch bản lỗi, RTO/RPO đo được và giới hạn |
-| Security | TLS, issuer, state/nonce/quyền vẫn được kiểm tra |
-| Capacity | Headroom khi mất node/zone và khi reconnect/cold cache |
-| Observability | Metric/trace/cảnh báo nhận diện được nguồn chậm |
+| Release/topology | Version-accurate guide and support scope |
+| Inter-failure-domain network | RTT/percentiles/loss/routes and stability tests |
+| Database | Commit/read/write latency, replication, and failover |
+| Cluster connectivity | Discovery, transport, membership, and recovery per architecture |
+| End-to-end | Login/refresh/SSO/IdP meeting goals under representative load |
+| Failure | Failure scenarios, measured RTO/RPO, and limits |
+| Security | TLS, issuer, state/nonce/permissions remain enforced |
+| Capacity | Headroom on node/zone loss and during reconnect/cold cache |
+| Observability | Metrics/traces/alerts identify latency sources |
 
-Không đổi một kiểm tra chức năng thành một chứng nhận hỗ trợ. “Tạo được realm và login được” là một bước nhỏ trong ma trận này.
+Do not convert a functional check into support certification. "Created a realm and logged in" is one small step in this matrix.
 
-### 10.2. Ghi rõ điều kiện xem xét lại
+### 10.2. Record Re-Evaluation Triggers
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Chuyển zone/region hoặc đổi nhà cung cấp mạng.
-- Thêm proxy, mesh, tunnel hoặc TLS inspection.
-- Thay database/topology replication hoặc endpoint failover.
-- Nâng Keycloak, đổi chế độ lưu state/cache hoặc dùng tính năng khác.
-- Tăng đáng kể tải, số client hoặc lưu lượng đồng bộ.
-- Thấy latency tail/retry/queue xấu đi dù trung bình chưa đổi.
+- Moving zones/regions or changing network providers.
+- Adding proxies, meshes, tunnels, or TLS inspection.
+- Changing database/replication topology or failover endpoints.
+- Upgrading Keycloak, changing state/cache modes, or enabling different features.
+- Significantly increasing load, client count, or synchronization traffic.
+- Seeing tail latency/retries/queues worsen even if averages have not moved.
 
-Không dựa vào kết quả benchmark nhiều tháng trước khi đường mạng và kiến trúc đã thay đổi.
+Do not rely on benchmark results from months ago when network paths and architecture have changed.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-Một nhóm đặt hai cụm Keycloak ở hai nơi khác nhau. Họ đo ping trung bình 8 ms, cho rằng đã đạt yêu cầu “dưới 10 ms”, rồi dùng database có replica ở nơi xa hơn. Quan sát sau triển khai:
+A team places two Keycloak clusters in two different locations. They measure an 8 ms average ping, conclude they met the "under 10 ms" requirement, and use a database with a replica even farther away. Post-deployment observations:
 
-- p99 network có spike 120 ms.
-- Commit database thường 18 ms.
-- Login qua IdP thêm độ trễ lớn.
-- Khi mất một node, reconnect làm queue tăng và nhiều client retry cùng lúc.
+- Network p99 has 120 ms spikes.
+- Database commits are routinely 18 ms.
+- IdP logins add major latency.
+- Upon losing one node, reconnects grow queues and multiple clients retry simultaneously.
 
-**Yêu cầu:** xác định vì sao kết luận kiến trúc đạt chưa có cơ sở và cần làm gì tiếp.
+**Task:** explain why concluding the architecture passes lacks basis and what should be done next.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Phải xác định đúng release/topology và phép đo mà guide yêu cầu; ping trung bình một đường không bao phủ mọi điều kiện.
-2. Cần đo phân phối và độ tin cậy liên tục. Spike 120 ms có thể ảnh hưởng tail latency/failure detection dù trung bình 8 ms.
-3. Commit latency 18 ms không thể được thay thế bằng số ping 8 ms khi kiến trúc có yêu cầu commit riêng.
-4. IdP là phụ thuộc khác; ngân sách nội bộ đạt cũng chưa đủ cho end-to-end login.
-5. Reconnect/queue/retry cần được thử trong failure scenario với capacity còn lại, không chỉ khi hệ thống khỏe.
-6. Hướng xử lý có thể là thay vị trí/thành phần mạng hoặc database, chọn topology phù hợp, giảm lỗi phân phối tải và chỉnh retry/queue dựa trên bằng chứng. Không chỉ tăng timeout rồi giữ nguyên tuyên bố HA.
+1. Identify the exact release/topology and measurements required by the guide; average ping on a single path does not cover all conditions.
+2. Measure distributions and sustained reliability. 120 ms spikes can impact tail latency/failure detection despite an 8 ms average.
+3. 18 ms commit latency cannot be substituted by an 8 ms ping when the architecture has explicit commit requirements.
+4. The IdP is another dependency; meeting internal budgets alone is not enough for end-to-end login.
+5. Reconnects/queues/retries must be tested in failure scenarios with remaining capacity, not only when healthy.
+6. Remediation may involve relocating network/database components, picking a suitable topology, fixing load distribution bugs, and tuning retries/queues based on evidence. Do not just raise timeouts while keeping HA claims unchanged.
 
-Mẫu hồ sơ đường mạng:
+Network path record template:
 
 ```text
-Release và topology được đối chiếu:
-Nguồn/đích và failure domain:
-Mục đích giao tiếp, giao thức và các lớp trung gian:
-Yêu cầu guide áp dụng cho đường này:
-RTT p50/p95/p99, loss, jitter và thời gian đo:
-Read/write/commit latency nếu liên quan DB:
-Load và phương pháp kiểm thử:
-Kết quả spike/partition/recovery:
-Tác động login/refresh/SSO và kiểm tra an ninh:
-Ngoại lệ còn lại, chủ sở hữu và hạn xử lý:
+Referenced release and topology:
+Source/destination and failure domains:
+Communication purpose, protocol, and intermediate layers:
+Guide requirements applicable to this path:
+RTT p50/p95/p99, loss, jitter, and measurement duration:
+Read/write/commit latency if DB-related:
+Load and testing methodology:
+Spike/partition/recovery results:
+Impact on login/refresh/SSO and security checks:
+Remaining exceptions, owner, and resolution deadline:
 ```
 
-Độ trễ mạng trong HA là một điều kiện kiến trúc có thể kiểm chứng, không chỉ là một thông số tiện ích. Cần đối chiếu đúng phạm vi yêu cầu, đo toàn bộ đường phụ thuộc và thử cả lúc lỗi lẫn lúc phục hồi để biết hệ thống duy trì được tính liên tục và tính đúng đắn của xác thực đến mức nào.
+Network latency in HA is a verifiable architectural condition, not just a convenience parameter. Match the exact scope of requirements, measure the entire dependency path, and test both during failures and during recovery to know how well the system maintains continuity and authentication correctness.

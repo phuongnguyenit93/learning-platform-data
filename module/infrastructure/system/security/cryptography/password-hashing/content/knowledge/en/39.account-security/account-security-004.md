@@ -1,346 +1,346 @@
-# Credential rotation: thay mới thông tin xác thực an toàn
+# Credential rotation: replacing authentication credentials safely
 
-Một tổ chức phát hiện mật khẩu của một nhóm người dùng có thể đã bị lộ. Đội vận hành cần thay đổi credential, thu hồi phiên đăng nhập, cập nhật khóa pepper và bảo đảm người dùng lấy lại quyền truy cập an toàn. Nếu chỉ chạy một câu SQL thay chuỗi hash hoặc yêu cầu mọi người đổi mật khẩu ngay lập tức mà không có kế hoạch, hệ thống có thể làm hỏng verifier, khóa nhầm tài khoản hoặc tạo ra một luồng reset dễ bị chiếm dụng.
+An organization discovers that passwords for a group of users may have been exposed. Operations needs to rotate credentials, revoke active sessions, update the pepper key, and ensure legitimate users regain access safely. Simply running an SQL query to swap hash strings or forcing everyone to change passwords immediately without a plan can corrupt verifiers, lock out accounts by mistake, or open an easily hijacked reset flow.
 
-**Credential rotation** là quá trình thay mới một thông tin xác thực hoặc bí mật được dùng để chứng minh danh tính, giới hạn thời gian credential cũ còn hiệu lực và kiểm soát việc chuyển đổi giữa các phiên bản. Trong hệ thống password hashing, cần phân biệt rõ **đổi mật khẩu**, **rehash verifier**, **xoay pepper**, **xoay session/refresh token**, **xoay API key** và **xoay khóa mã hóa dữ liệu**. Chúng có liên quan nhưng không phải cùng một thao tác.
+**Credential rotation** is the process of replacing an authentication credential or secret used to prove identity, bounding how long the old credential remains valid, and controlling transitions across versions. In password hashing systems, one must clearly distinguish **password change**, **verifier rehash**, **pepper rotation**, **session/refresh token rotation**, **API key rotation**, and **data encryption key rotation**. They are related, yet they are not the same operation.
 
-Module **Security Cryptography Password Hashing** hướng dẫn lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, work factor, nâng cấp hash và bảo vệ luồng đăng nhập. Bài **“Credential rotation”** thuộc chương **Account security**, tập trung vào cách thay credential có kiểm soát mà vẫn bảo toàn khả năng xác minh, quản lý phiên và khôi phục tài khoản.
+The **Security Cryptography Password Hashing** module covers storing and verifying passwords securely against offline guessing; distinguishing password hashing from general-purpose encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, work factors, hash upgrades, and securing login flows. The **“Credential rotation”** lesson belongs to the **Account security** chapter and focuses on replacing credentials in a controlled manner while preserving verification capability, session management, and account recovery.
 
-Nguyên tắc cốt lõi: **không thể biến một password hash một chiều thành verifier mới của cùng mật khẩu nếu không có lại mật khẩu gốc**. Hãy dùng rehash-on-login khi người dùng cung cấp mật khẩu đúng, hoặc recovery có xác thực để đặt mật khẩu mới. Với pepper và các loại token, phải có kế hoạch riêng cho key version, thời gian overlap, revoke, audit và rollback.
+Core principle: **you cannot turn a one-way password hash into a new verifier for the same password without having the original password again**. Use rehash-on-login when the user supplies a valid password, or authenticated recovery to set a new password. For peppers and tokens, maintain dedicated plans for key versions, overlap windows, revocation, auditing, and rollback.
 
-## 1. Credential là gì?
+## 1. What is a credential?
 
-Credential là dữ liệu hoặc yếu tố được dùng để chứng minh một chủ thể có quyền truy cập. Trong một hệ thống có password authentication, nhiều loại credential có thể cùng tồn tại:
+A credential is data or an authenticator used to prove a principal has access rights. In a system with password authentication, multiple credential types can coexist:
 
-| Credential | Vai trò | Ví dụ | Cách lưu/quản lý thường gặp |
+| Credential | Role | Examples | Common storage/management |
 | --- | --- | --- | --- |
-| **Mật khẩu** | Bí mật người dùng biết | Passphrase | Không lưu plaintext; lưu password verifier bằng KDF |
-| **Password verifier** | Dữ liệu để xác minh ứng viên mật khẩu | Argon2id PHC string, bcrypt string | CSDL credential, salt/cost tự mô tả |
-| **Pepper** | Bí mật bổ sung ngoài CSDL | HMAC key trong KMS/HSM | Secret manager/HSM, có key version |
-| **Session token** | Chứng minh phiên đã xác thực | Opaque cookie token | Token ngẫu nhiên; thường lưu digest/hash để tra cứu |
-| **Refresh token** | Cấp access token mới | Opaque refresh token | Rotation khi sử dụng, phát hiện reuse, revoke family |
-| **API key** | Cho phép ứng dụng/service gọi API | Secret key có prefix và secret | Lưu digest, scope, owner, expiration và trạng thái |
-| **MFA factor** | Yếu tố xác thực bổ sung | TOTP seed, passkey credential | Lưu và bảo vệ theo giao thức; không đưa vào password hash |
-| **Khóa mã hóa dữ liệu** | Bảo vệ dữ liệu at rest/in transit | DEK/KEK | KMS/HSM, key hierarchy và quy trình rotation riêng |
+| **Password** | Secret the user knows | Passphrase | Never store plaintext; store a password verifier via KDF |
+| **Password verifier** | Data to verify candidate passwords | Argon2id PHC string, bcrypt string | Credential DB, self-describing salt/cost |
+| **Pepper** | Additional secret outside DB | HMAC key in KMS/HSM | Secret manager/HSM, versioned by key ID |
+| **Session token** | Proves an authenticated session | Opaque cookie token | Random token; usually store digest/hash for lookup |
+| **Refresh token** | Mints new access tokens | Opaque refresh token | Rotate on use, detect reuse, revoke family |
+| **API key** | Allows apps/services to call APIs | Secret key with prefix and secret | Store digest, scope, owner, expiration, and status |
+| **MFA factor** | Additional authentication factor | TOTP seed, passkey credential | Store and protect per protocol; never embed in password hash |
+| **Data encryption key** | Protects data at rest/in transit | DEK/KEK | KMS/HSM, key hierarchy, and dedicated rotation flow |
 
-**Password verifier không phải mật khẩu**, và session token cũng không phải password hash. Nếu dùng cùng một cơ chế rotation cho mọi loại credential, có thể dẫn tới sai lầm như “rehash session token bằng Argon2id” hoặc “đổi pepper bằng cách đổi prefix trong PHC”.
+**A password verifier is not a password**, and a session token is not a password hash. Applying the same rotation mechanism to every credential type leads to mistakes like “rehashing session tokens with Argon2id” or “rotating a pepper by editing a prefix in PHC.”
 
-## 2. Phân biệt các thao tác rotation
+## 2. Distinguishing rotation operations
 
-| Thao tác | Điều gì thay đổi? | Cần biết mật khẩu bản rõ? | Tác động tới phiên |
+| Operation | What changes? | Plaintext password needed? | Impact on sessions |
 | --- | --- | --- | --- |
-| **Password change** | Người dùng chọn mật khẩu mới; tạo verifier mới | Có mật khẩu mới; thường xác minh mật khẩu hiện tại hoặc step-up | Thường tăng credential version và revoke phiên theo policy |
-| **Password reset** | Đặt lại mật khẩu sau recovery | Không cần mật khẩu cũ; cần xác minh quyền recovery | Thường thu hồi phiên và reset token cũ |
-| **Verifier rehash** | Cùng mật khẩu, thuật toán/cost/salt mới | **Có**, thường từ lần login đúng | Có thể giữ phiên hiện tại nếu policy cho phép; cần CAS/version |
-| **Pepper rotation** | Thay key bí mật bổ sung | Phụ thuộc cách pepper được dùng; nhiều thiết kế cần password lúc verify/reset | Không nhất thiết đổi session, trừ khi có sự cố lộ key |
-| **Session rotation** | Thay session ID/token | Không cần mật khẩu nếu phiên còn hợp lệ | Token cũ bị vô hiệu hóa hoặc chuyển trạng thái |
-| **Refresh token rotation** | Mỗi lần dùng phát token mới | Không cần mật khẩu ở mỗi lần refresh | Token cũ bị đánh dấu đã dùng; reuse có thể revoke cả family |
-| **API key rotation** | Cấp key mới, overlap rồi revoke key cũ | Không | Ảnh hưởng client/service dùng API key |
-| **Encryption key rotation** | Thay khóa mã hóa dữ liệu | Không nhất thiết | Không trực tiếp thay password verifier hoặc phiên |
+| **Password change** | User picks a new password; new verifier created | New password required; usually verifies current password or step-up | Usually increments credential version and revokes sessions per policy |
+| **Password reset** | Resets password after recovery | Old password not needed; requires verified recovery authority | Usually revokes sessions and old reset tokens |
+| **Verifier rehash** | Same password, new algorithm/cost/salt | **Yes**, usually from a valid login | Can keep current session if policy allows; needs CAS/version |
+| **Pepper rotation** | Replaces supplemental secret key | Depends on how pepper is applied; many designs need password at verify/reset | Does not necessarily alter sessions unless key was exposed |
+| **Session rotation** | Replaces session ID/token | No password needed if session is valid | Old token invalidated or transitioned |
+| **Refresh token rotation** | Issues new token on every use | No password needed per refresh | Old token marked consumed; reuse can revoke entire family |
+| **API key rotation** | Issues new key, overlaps, then revokes old key | No | Affects clients/services using the API key |
+| **Encryption key rotation** | Replaces data encryption keys | Not necessarily | Does not directly alter password verifiers or sessions |
 
-### Ba khái niệm không được đánh đồng
+### Three concepts that must not be conflated
 
-1. **Rehash** không đổi mật khẩu người dùng. Nó thay cách biểu diễn verifier của cùng một mật khẩu sau khi ứng dụng đã xác minh đúng.
-2. **Password change/reset** thay bí mật mà người dùng dùng để đăng nhập.
-3. **Pepper rotation** thay một khóa bổ sung của hệ thống. Khả năng xoay mà không cần người dùng đăng nhập phụ thuộc cấu trúc pepper cụ thể; không thể giả định luôn làm được.
+1. **Rehashing** does not change the user's password. It updates the verifier representation of the same password after the application verifies it successfully.
+2. **Password change/reset** replaces the secret the user uses to log in.
+3. **Pepper rotation** replaces a supplemental system key. Whether it can be rotated without users logging in depends on the specific pepper construction; never assume it is always possible.
 
-## 3. Khi nào nên yêu cầu người dùng đổi mật khẩu?
+## 3. When should users be asked to change passwords?
 
-Không nên buộc người dùng thay mật khẩu theo một chu kỳ tùy tiện nếu không có bằng chứng hoặc yêu cầu rủi ro cụ thể. Việc đổi thường xuyên có thể khiến người dùng chọn mật khẩu dễ đoán, thêm số thứ tự hoặc tái sử dụng bí mật cũ.
+Do not force users to change passwords on an arbitrary schedule without specific evidence or risk requirements. Frequent forced rotation encourages predictable passwords, sequential digits, or reusing old secrets.
 
-Những tình huống có cơ sở để yêu cầu thay mật khẩu:
+Valid grounds for requiring a password change:
 
-- Có bằng chứng hoặc nghi ngờ đáng tin cậy rằng mật khẩu bị lộ.
-- Phát hiện credential stuffing hoặc đăng nhập trái phép có liên quan.
-- Một hệ thống lưu mật khẩu sai cách và cần xử lý rủi ro.
-- Người dùng báo mật khẩu bị lộ hoặc thiết bị/kênh khôi phục bị chiếm.
-- Tổ chức có yêu cầu pháp lý/chính sách đã được phê duyệt cho một nhóm cụ thể.
-- Tài khoản dùng verifier legacy quá yếu và đến hạn ngừng hỗ trợ.
+- Credible evidence or suspicion that the password was exposed.
+- Credential stuffing or related unauthorized login detected.
+- A system stored passwords improperly and needs risk remediation.
+- A user reports password exposure or compromise of a device/recovery channel.
+- Regulatory/approved policy requirements for a specific cohort.
+- An account uses a legacy verifier that is too weak and reaches end-of-support.
 
-**Tăng work factor hoặc đổi thư viện không tự động yêu cầu người dùng đổi mật khẩu.** Nếu người dùng đăng nhập thành công bằng mật khẩu hiện tại, ứng dụng có thể rehash verifier từ candidate đó. Nếu password đã bị lộ, rehash chỉ bảo vệ bản ghi mới tốt hơn; nó **không làm cho bí mật đã bị đối thủ biết trở nên bí mật lại**. Trong trường hợp đó phải thay mật khẩu và đánh giá việc thu hồi phiên.
+**Increasing a work factor or switching libraries does not automatically require users to change passwords.** When a user successfully logs in with their current password, the app can rehash the verifier from that candidate. If the password was already exposed, rehashing only protects the new record better; it **does not make an adversary-known secret secret again**. In that case, change the password and evaluate session revocation.
 
-## 4. Password change: đổi mật khẩu khi người dùng còn đăng nhập
+## 4. Password change: changing passwords while signed in
 
-Luồng đổi mật khẩu thường cần xác minh lại người dùng trước khi thay credential. Với tài khoản có MFA, policy có thể yêu cầu **step-up authentication** hoặc xác minh yếu tố bổ sung.
+A password change flow typically requires re-verifying the user before replacing credentials. For MFA-enabled accounts, policy may require **step-up authentication** or additional factor verification.
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Người dùng gửi yêu cầu đổi mật khẩu qua HTTPS.
-2. Kiểm tra session hợp lệ, CSRF protection và trạng thái account.
-3. Yêu cầu mật khẩu hiện tại hoặc step-up/MFA theo policy.
-4. Kiểm tra mật khẩu mới theo chính sách độ dài, blocklist mật khẩu bị lộ và giới hạn byte.
-5. Tạo verifier mới bằng Argon2id hoặc password KDF được phê duyệt, salt CSPRNG riêng.
-6. Trong transaction, cập nhật verifier và tăng credential_version.
-7. Thu hồi hoặc xoay các phiên theo policy; ghi audit event không chứa bí mật.
-8. Thông báo thay đổi qua kênh liên hệ đã xác minh; không gửi mật khẩu mới.
+1. User submits a password change request over HTTPS.
+2. Verify valid session, CSRF protection, and account status.
+3. Require current password or step-up/MFA per policy.
+4. Validate the new password against length rules, breached-password blocklists, and byte limits.
+5. Create a new verifier using Argon2id or an approved password KDF with a fresh CSPRNG salt.
+6. Within a transaction, update the verifier and increment `credential_version`.
+7. Revoke or rotate sessions per policy; log an audit event without secrets.
+8. Notify via a verified contact channel; never send the new password.
 
-### Không làm lộ mật khẩu trong quá trình đổi
+### Do not leak passwords during the change flow
 
-- Không đưa password cũ/mới vào log, trace, analytics hoặc error report.
-- Không ghi mật khẩu vào queue để hash sau.
-- Không gửi mật khẩu mới trong email hoặc tin nhắn thông báo.
-- Không tự trim, lowercase, bỏ dấu hoặc cắt password.
-- Không dùng password mới làm session token hay reset token.
-- Không lưu password tạm thời trong cache phân tán để một worker khác xử lý.
+- Do not put old/new passwords in logs, traces, analytics, or error reports.
+- Do not push passwords onto a queue to be hashed later.
+- Do not send the new password in emails or notification messages.
+- Do not silently trim, lowercase, strip accents, or truncate passwords.
+- Do not use the new password as a session token or reset token.
+- Do not temporarily store passwords in a distributed cache for another worker to process.
 
-**Đổi mật khẩu phải là một thao tác nguyên tử ở tầng credential**: nếu cập nhật verifier thành công nhưng tăng version/revoke state thất bại theo thiết kế, hệ thống có thể để lại trạng thái không nhất quán. Dùng transaction và cơ chế outbox cho các tác vụ phụ thuộc khi phù hợp.
+**Password change must be atomic at the credential layer**: if updating the verifier succeeds while incrementing version or revoking state fails, the system can be left inconsistent. Use transactions and an outbox mechanism for dependent tasks where appropriate.
 
-## 5. Password reset: recovery là một đường xác thực
+## 5. Password reset: recovery is an authentication path
 
-Reset mật khẩu dành cho người dùng không còn nhớ mật khẩu hiện tại hoặc phải thay mật khẩu do sự cố. Nó không phải form nhập email rồi cho đổi ngay.
+Password reset is for users who no longer remember their current password or must replace it after an incident. It is not simply an email form that immediately lets anyone change the password.
 
-Một luồng reset an toàn thường gồm:
+A secure reset flow typically includes:
 
-1. Người dùng yêu cầu khôi phục.
-2. API trả thông điệp chung, không tiết lộ email/account có tồn tại.
-3. Hệ thống tạo reset token bằng CSPRNG với entropy cao, gắn account và mục đích.
-4. Lưu digest token thay vì token bản rõ; đặt TTL ngắn, một lần sử dụng và trạng thái revoke.
-5. Gửi link tới kênh khôi phục đã xác minh; cố định domain và route, dùng HTTPS.
-6. GET chỉ hiển thị trang; không tiêu thụ token vì email scanner có thể mở link tự động.
-7. POST xác nhận token, kiểm tra hạn, trạng thái, account và mật khẩu mới.
-8. Trong transaction, đổi verifier, tăng credential_version, đánh dấu token đã dùng và tạo sự kiện revoke session.
-9. Thu hồi các reset token khác và phiên cũ theo policy; thông báo thay đổi bảo mật.
+1. User requests recovery.
+2. API returns a generic message without revealing whether the email/account exists.
+3. System generates a high-entropy reset token via CSPRNG, bound to the account and purpose.
+4. Store the token digest instead of the plaintext token; set a short TTL, single-use, and revocation state.
+5. Deliver the link to a verified recovery channel; pin domain and route, use HTTPS.
+6. GET renders the page only; never consume the token on GET because email scanners may prefetch links automatically.
+7. POST validates the token, checks expiry, status, account, and new password.
+8. Inside a transaction, update the verifier, increment `credential_version`, mark the token consumed, and emit a session revocation event.
+9. Revoke other reset tokens and old sessions per policy; send a security change notice.
 
-**Reset token là bearer credential**: ai có token hợp lệ có thể sử dụng nó. Không ghi token vào log, referrer, analytics, trace hoặc URL được chuyển tiếp sang domain bên thứ ba. Nếu token xuất hiện trong URL, cấu hình Referrer-Policy, không tải tài nguyên bên thứ ba trên trang reset và đổi token lấy phiên reset giới hạn quyền một cách an toàn.
+**Reset tokens are bearer credentials**: anyone holding a valid token can use it. Never put tokens in logs, referrers, analytics, traces, or URLs forwarded to third-party domains. If a token appears in a URL, configure `Referrer-Policy`, load no third-party assets on the reset page, and exchange the token safely for a narrowly scoped reset session.
 
-### Không bỏ MFA chỉ vì người dùng quên password
+### Do not drop MFA merely because a user forgot their password
 
-Nếu tài khoản có MFA, recovery cần xét cả rủi ro mất yếu tố MFA. Một email khôi phục đơn lẻ không mặc nhiên có mức đảm bảo tương đương mật khẩu + MFA. Thiết kế recovery phải có quy trình riêng cho mất thiết bị, mã dự phòng, xác minh danh tính hoặc hỗ trợ thủ công có audit.
+If an account has MFA, recovery must account for lost MFA factors too. A single recovery email does not inherently provide assurance equal to password + MFA. Recovery design needs separate audited flows for lost devices, backup codes, identity verification, or manual support.
 
-## 6. Password hashing không thể tự rotation offline
+## 6. Password hashing cannot rotate itself offline
 
-Giả sử verifier cũ là:
+Suppose the old verifier is:
 
 \[
 V_{\mathrm{old}}=\operatorname{bcrypt}(P,s_{\mathrm{old}},c_{\mathrm{old}}).
 \]
 
-Mục tiêu là verifier mới:
+The target is the new verifier:
 
 \[
 V_{\mathrm{new}}=\operatorname{Argon2id}(P,s_{\mathrm{new}},m,t,p).
 \]
 
-Nếu hệ thống chỉ có V_old, salt và cost, **không thể tạo V_new chuẩn của cùng password bằng một phép chuyển đổi tổng quát**. Password hashing được thiết kế là hàm một chiều; database không lưu password để đọc lại.
+If the system has only `V_old`, salt, and cost, **it cannot produce a canonical `V_new` of the same password via any general transformation**. Password hashing is designed as a one-way function; the database does not store passwords to read back.
 
-### Hai cách nâng cấp hợp lệ
+### Two valid upgrade paths
 
-| Cách | Điều kiện | Kết quả |
+| Path | Requirement | Outcome |
 | --- | --- | --- |
-| **Rehash-on-login** | Người dùng nhập password và verifier cũ xác minh thành công | Hash cùng password với thuật toán/cost mới, salt mới |
-| **Reset password** | Người dùng hoàn tất recovery và chọn password mới | Hash password mới bằng policy hiện tại |
+| **Rehash-on-login** | User enters password and old verifier verifies successfully | Hash the same password with new algorithm/cost and new salt |
+| **Password reset** | User completes recovery and chooses a new password | Hash the new password under current policy |
 
-Không được:
+Never:
 
-- Đổi prefix bcrypt thành Argon2id.
-- Sửa cost trong chuỗi PHC nhưng giữ digest cũ.
-- Lấy hash cũ rồi gọi Argon2id và tuyên bố đó là verifier chuẩn của password gốc.
-- Brute-force toàn bộ password để lấy plaintext làm migration.
-- Rehash khi password candidate không khớp.
+- Swap a bcrypt prefix for Argon2id.
+- Edit cost numbers inside a PHC string while keeping the old digest.
+- Pass an old hash into Argon2id and claim it is a standard verifier of the original password.
+- Brute-force all user passwords to recover plaintexts for migration.
+- Rehash when a candidate password did not match.
 
-### Hash-of-hash là một scheme khác
+### Hash-of-hash is a different scheme
 
-Có thể tính Argon2id(old_verifier) về mặt kỹ thuật, nhưng đó là verifier theo cấu trúc khác. Muốn verify phải tính legacy hash của candidate trước rồi xác minh lớp ngoài. Cách này vẫn phụ thuộc thuật toán cũ, format cũ và semantics cũ; bản dump legacy đã bị đánh cắp trước khi wrapping vẫn có thể bị dò theo chi phí cũ.
+Computing `Argon2id(old_verifier)` is technically possible, but it creates a different verifier structure. Verification must compute the legacy hash of the candidate first and then verify the outer layer. This still depends on legacy algorithms, legacy formats, and legacy semantics; any legacy dump stolen prior to wrapping can still be cracked at the old cost.
 
-**Không dùng hash-of-hash làm giải pháp rotation mặc định.** Rehash-on-login và forced reset dễ giải thích, dễ kiểm thử và dễ gỡ bỏ legacy hơn.
+**Do not use hash-of-hash as the default rotation strategy.** Rehash-on-login and forced resets are easier to explain, test, and retire legacy support from.
 
-## 7. Rehash-on-login: nâng cấp mà không đổi password
+## 7. Rehash-on-login: upgrading without changing passwords
 
-Khi người dùng nhập password đúng, ứng dụng đã có candidate trong request được bảo vệ. Đây là thời điểm có thể tạo verifier mới:
+When a user enters the right password, the application holds the candidate inside a protected request. This is when a new verifier can be generated:
 
 ```mermaid
 flowchart TD
-    A[Nhận password candidate qua TLS] --> B[Đọc verifier và credential version]
+    A[Receive password candidate over TLS] --> B[Read verifier and credential version]
     B --> C[Validate format/cost allowlist]
-    C --> D[Verify theo scheme và tham số đã lưu]
-    D --> E{Password đúng?}
-    E -->|Không| F[AUTH_FAILED chung]
-    E -->|Có| G{Cần và được phép rehash?}
-    G -->|Không| H[MFA và session policy]
-    G -->|Có| I[Hash candidate bằng policy mới, salt mới]
+    C --> D[Verify using stored scheme and parameters]
+    D --> E{Password matched?}
+    E -->|No| F[Generic AUTH_FAILED]
+    E -->|Yes| G{Rehash needed and allowed?}
+    G -->|No| H[MFA and session policy]
+    G -->|Yes| I[Hash candidate with new policy, fresh salt]
     I --> J[CAS update verifier/version]
-    J --> K{CAS thành công?}
-    K -->|Có| H
-    K -->|Không| L[Credential stale; đọc lại và xử lý]
+    J --> K{CAS succeeded?}
+    K -->|Yes| H
+    K -->|No| L[Stale credential; reload and handle]
 ```
 
-Các bước quan trọng:
+Key steps:
 
-1. Đọc verifier từ database và nhận diện scheme bằng allowlist.
-2. Kiểm tra giới hạn kích thước, cost, memory và phiên bản trước khi chạy KDF.
-3. Xác minh password candidate bằng **đúng thuật toán, salt, cost và input policy cũ**.
-4. Chỉ sau khi verify thành công mới đánh giá needs_rehash.
-5. Tạo verifier mới từ candidate đã xác minh bằng policy hiện tại.
-6. Cập nhật bằng CAS/version để tránh ghi đè password vừa được đổi/reset.
-7. Hoàn tất MFA và kiểm tra trạng thái account trước khi cấp session.
+1. Read the verifier from the database and identify its scheme via an allowlist.
+2. Check size, cost, memory, and version bounds before running the KDF.
+3. Verify the candidate password using the **exact legacy algorithm, salt, cost, and input policy**.
+4. Only after verification succeeds, evaluate `needs_rehash`.
+5. Generate a new verifier from the verified candidate under current policy.
+6. Update via CAS/version to avoid overwriting a concurrent password change/reset.
+7. Complete MFA and account state checks before issuing a session.
 
-### Không dùng check_needs_rehash() như lệnh downgrade
+### Do not use `check_needs_rehash()` as a downgrade command
 
-API check_needs_rehash() có thể trả true khi verifier khác cấu hình writer hiện tại. Nếu cấu hình đã rollback từ Argon2id 128 MiB xuống 64 MiB, một hash 128 MiB có thể bị coi là khác cấu hình và rehash xuống thấp hơn.
+A `check_needs_rehash()` API can return true whenever a verifier differs from the current writer configuration. If configuration was rolled back from Argon2id 128 MiB to 64 MiB, a 128 MiB hash might look “different from config” and get rehashed downward.
 
-Tách:
+Separate:
 
-- **Format/cost khác writer:** chỉ là thông tin.
-- **Verifier yếu hơn baseline được phê duyệt:** có thể đủ điều kiện nâng cấp.
-- **Verifier mạnh hơn writer do rollback:** không tự hạ cost.
-- **Thuật toán/version không hỗ trợ hoặc record hỏng:** xử lý unavailable/recovery, không fail-open.
+- **Format/cost differs from writer:** informational only.
+- **Verifier weaker than approved baseline:** eligible for upgrade.
+- **Verifier stronger than writer due to rollback:** never automatically downgrade cost.
+- **Unsupported algorithm/version or corrupted record:** handle as unavailable/recovery, never fail open.
 
-Không có một phép so sánh đơn giản áp dụng cho mọi combination Argon2id m/t/p, scrypt N/r/p, bcrypt cost và PBKDF2 iterations. Chính sách nâng cấp cần review profile cụ thể.
+No single simple comparison covers all combinations of Argon2id `m/t/p`, scrypt `N/r/p`, bcrypt cost, and PBKDF2 iterations. Upgrade policies require reviewing specific profiles.
 
-## 8. Xoay pepper: key rotation khác rehash
+## 8. Pepper rotation: key rotation differs from rehashing
 
-Salt và pepper có vai trò khác nhau:
+Salts and peppers serve different roles:
 
-| Thành phần | Salt | Pepper |
+| Component | Salt | Pepper |
 | --- | --- | --- |
-| Tính chất | Ngẫu nhiên riêng cho từng verifier | Bí mật dùng chung hoặc theo phạm vi/key version |
-| Nơi lưu | Cùng verifier/metadata trong CSDL | Tách khỏi CSDL, ví dụ secret manager/HSM |
-| Mục đích | Ngăn hash trùng và làm giảm hiệu quả bảng tính trước | Thêm một lớp bảo vệ khi chỉ database bị lộ |
-| Có cần bí mật? | Không | Có |
-| Rotation | Salt mới khi tạo verifier mới | Quy trình key rotation riêng, phụ thuộc construction |
+| Nature | Unique random value per verifier | Shared or scoped secret keyed by version |
+| Where stored | Alongside verifier/metadata in DB | Separate from DB, e.g. secret manager/HSM |
+| Purpose | Prevents duplicate hashes and defeats simple precomputed tables | Adds a defense layer if only the database is exposed |
+| Must stay secret? | No | Yes |
+| Rotation | Fresh salt whenever creating a new verifier | Dedicated key rotation process, construction-dependent |
 
-### Pepper được dùng ở đâu?
+### Where is a pepper applied?
 
-Một thiết kế có thể dùng HMAC với pepper trước password KDF, hoặc HMAC bảo vệ kết quả sau KDF. Những construction này **không tương đương** và có đặc tính rotation khác nhau.
+A design may apply HMAC with a pepper before the password KDF, or apply an HMAC protecting the output after the KDF. These constructions are **not equivalent** and have different rotation properties.
 
-- Nếu pepper được dùng **trước KDF** để biến đổi password thành input, thường cần password candidate để tính lại theo pepper mới. Có thể giữ key cũ chỉ để verify trong overlap rồi rehash khi login/reset.
-- Nếu dùng MAC ở **lớp ngoài** và lưu intermediate value để xác minh, khả năng tính lại MAC có thể khác; đây là format tùy chỉnh, phải đánh giá việc lưu intermediate và threat model.
-- Nếu chỉ mã hóa dữ liệu ở trạng thái lưu bằng DEK/KEK, đó là encryption key rotation; không tự động thay đổi password KDF.
+- If the pepper is applied **before the KDF** to transform the password input, rotating to a new pepper normally requires the candidate password to recompute. Keep old keys verify-only during an overlap window and rehash on login/reset.
+- If a MAC is applied on the **outer layer** and an intermediate value is stored to verify, MAC recomputation properties differ; this is a custom format requiring assessment of storing intermediates and the threat model.
+- If data at rest is merely encrypted with DEK/KEK, that is encryption key rotation; it does not directly change the password KDF.
 
-**Không giả định có thể xoay mọi pepper offline.** Trước khi chọn construction, cần ghi rõ input/output, key ID, encoding, cách verify legacy, cách thay key và phương án khi KMS không truy cập được.
+**Never assume every pepper can be rotated offline.** Before selecting a construction, document inputs/outputs, key IDs, encodings, legacy verification, key replacement, and behavior when KMS is unreachable.
 
 ### Dual-read, single-write
 
-Một quy trình pepper rotation thường có các giai đoạn:
+A pepper rotation procedure typically has these phases:
 
-1. Tạo key version mới trong KMS/HSM và kiểm tra quyền truy cập.
-2. Triển khai code có thể **đọc/verify** credential dùng key cũ và key mới theo pepper_key_id.
-3. Chuyển mọi thao tác tạo verifier mới sang key mới.
-4. Khi người dùng đăng nhập đúng, verify với key cũ rồi tạo verifier theo key mới nếu construction cho phép.
-5. Theo dõi số credential còn phụ thuộc key cũ.
-6. Khi không còn record cần key cũ hoặc đã xử lý recovery, thu hồi key cũ theo quy trình.
+1. Provision a new key version in KMS/HSM and verify access permissions.
+2. Deploy code capable of **reading/verifying** credentials under both old and new keys via `pepper_key_id`.
+3. Switch all new verifier creation to the new key.
+4. When users log in validly, verify under the old key and regenerate the verifier under the new key if the construction permits.
+5. Track how many credentials still rely on the old key.
+6. Once no records depend on the old key or recovery has handled stragglers, retire the old key per procedure.
 
-Không để client chọn pepper_key_id. Key ID phải là metadata server-side đã được kiểm soát, không phải bí mật nhưng không được tin dữ liệu do client gửi.
+Never let clients supply `pepper_key_id`. Key IDs are controlled server-side metadata—not secrets, yet never trusted from client input.
 
 ### KMS unavailable
 
-Nếu không truy cập được pepper cần thiết:
+If the required pepper cannot be accessed:
 
-- Không bỏ qua pepper rồi thử xác minh yếu hơn.
-- Không ghi một verifier mới không pepper trong khi policy yêu cầu pepper.
-- Không tính sự cố KMS là password mismatch.
-- Trả trạng thái dịch vụ không thể xác minh, giám sát và khôi phục phụ thuộc.
-- Chỉ dùng recovery theo quy trình đã xác minh nếu cần.
+- Do not skip the pepper and attempt a weaker verification.
+- Do not write a new unpeppered verifier when policy requires a pepper.
+- Do not count KMS failures as password mismatches.
+- Return a service-unable-to-verify state, monitor, and restore dependencies.
+- Fall back to recovery only via verified procedures if necessary.
 
-## 9. Session rotation và thu hồi phiên
+## 9. Session rotation and session revocation
 
-Sau password change/reset, câu hỏi tiếp theo là: **các phiên đã đăng nhập trước đó có còn hiệu lực không?**
+After a password change/reset, the next question is: **do previously logged-in sessions remain valid?**
 
-Một hệ thống có thể:
+A system can:
 
-- Revoke tất cả session của account.
-- Giữ session hiện tại sau step-up, nhưng revoke các phiên khác.
-- Tăng credential_version hoặc session_epoch và yêu cầu phiên kiểm tra version.
-- Xoay session ID sau khi xác thực lại để ngăn session fixation.
-- Thu hồi refresh token family và yêu cầu đăng nhập lại.
+- Revoke all sessions for the account.
+- Keep the current session after step-up, while revoking all other sessions.
+- Increment `credential_version` or `session_epoch` and require sessions to verify the version.
+- Rotate the session ID after re-authentication to prevent session fixation.
+- Revoke refresh token families and require fresh login.
 
-Lựa chọn phụ thuộc mức độ sự cố, loại session, thiết bị và UX. Nếu password bị nghi lộ, thường cần xem xét **thu hồi toàn bộ phiên và refresh token**; chỉ thay password mà giữ mọi bearer token cũ có thể không đủ.
+The choice depends on incident severity, session types, devices, and UX. If password compromise is suspected, consider **revoking all sessions and refresh tokens**; changing the password while leaving old bearer tokens valid can be insufficient.
 
-### Session token không phải password verifier
+### Session tokens are not password verifiers
 
-Session token thường là giá trị ngẫu nhiên có entropy cao, không phải password do người dùng chọn. Có thể lưu digest của token để so khớp token khi request đến; không cần Argon2id với memory cost cao cho mỗi token tra cứu nếu token được sinh đủ entropy và hệ thống dùng cơ chế phù hợp.
+Session tokens are typically high-entropy random values, not user-chosen passwords. Storing a token digest for matching incoming requests is usually sufficient; running memory-heavy Argon2id on every token lookup is unnecessary if tokens have sufficient entropy and appropriate mechanisms are used.
 
-Không log cookie hoặc Authorization. Không dùng trace ID, request ID hoặc account ID làm session secret.
+Never log cookies or `Authorization` headers. Never use trace IDs, request IDs, or account IDs as session secrets.
 
 ### Credential version
 
-Một schema có thể có:
+A schema may include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| credential_version | Tăng khi password/verifier thay đổi |
-| session_epoch | Tăng khi cần vô hiệu hóa nhiều session |
-| password_changed_at | Thời điểm đổi/reset mật khẩu |
-| pepper_key_id | Phiên bản pepper cần để verify, nếu áp dụng |
+| `credential_version` | Incremented when password/verifier changes |
+| `session_epoch` | Incremented when bulk session invalidation is needed |
+| `password_changed_at` | Timestamp of password change/reset |
+| `pepper_key_id` | Pepper version needed for verification, if applicable |
 
-Session có thể lưu version lúc phát hành và kiểm tra version hiện tại khi cần. Cách kiểm tra mỗi request hay dùng cache có TTL là trade-off giữa hiệu năng và thời gian revoke; phải được định nghĩa trong threat model.
+Sessions can record the version at issuance and verify it against the current version as needed. Checking on every request vs. using a TTL-bounded cache is a trade-off between performance and revocation latency; define this in the threat model.
 
-## 10. Refresh token rotation và reuse detection
+## 10. Refresh token rotation and reuse detection
 
-Refresh token sống lâu hơn access token và có thể tạo access token mới. Nếu refresh token bị đánh cắp, attacker có thể tiếp tục duy trì quyền truy cập.
+Refresh tokens outlive access tokens and can mint new access tokens. If stolen, an attacker can maintain persistent access.
 
-Một mô hình rotation:
+A rotation pattern:
 
-1. Client gửi refresh token hiện tại.
-2. Server xác minh token và trạng thái token family.
-3. Server phát refresh token mới, lưu digest của token mới.
-4. Đánh dấu token cũ đã dùng/revoked trong cùng transaction.
-5. Nếu token cũ đã dùng lại, có thể là dấu hiệu replay; revoke cả family và yêu cầu xác thực lại theo policy.
+1. Client sends the current refresh token.
+2. Server verifies the token and token family state.
+3. Server issues a new refresh token and stores the new token's digest.
+4. Marks the old token consumed/revoked within the same transaction.
+5. If an already-used token is presented again, treat it as possible replay; revoke the entire family and require re-authentication per policy.
 
-**Không chỉ đơn giản xóa token cũ sau khi phát token mới mà không giữ trạng thái reuse** nếu hệ thống cần phát hiện token bị replay. Thiết kế token family, grace period và retry phải tránh việc request mạng lặp hợp lệ khiến khóa nhầm người dùng.
+**Do not simply delete the old token after minting a new one without retaining reuse state** if the system needs replay detection. Token family, grace period, and retry handling must prevent legitimate network retries from falsely locking out users.
 
-Refresh token rotation là cơ chế cho bearer token; không áp dụng Argon2id password hashing cho token ngẫu nhiên như thể chúng là mật khẩu con người.
+Refresh token rotation applies to bearer tokens; do not apply Argon2id password hashing to random tokens as if they were human passwords.
 
-## 11. API key rotation cho service và integration
+## 11. API key rotation for services and integrations
 
-API key thường được dùng bởi ứng dụng, job hoặc đối tác. Một quy trình rotation cần tránh downtime:
+API keys are typically used by apps, jobs, or partners. A rotation workflow must avoid downtime:
 
-1. Tạo key mới gắn với cùng owner/scope cần thiết.
-2. Cấp key mới qua kênh secret delivery phù hợp.
-3. Cho client chuyển sang key mới; theo dõi usage theo key ID không bí mật.
-4. Xác nhận traffic hợp lệ đã dùng key mới.
-5. Revoke key cũ sau thời gian overlap đã phê duyệt.
-6. Nếu key cũ bị lộ, rút ngắn overlap hoặc revoke ngay và xử lý sự cố.
+1. Create a new key bound to the same required owner/scope.
+2. Deliver the new key via an appropriate secret delivery channel.
+3. Migrate clients to the new key; monitor usage via non-secret key IDs.
+4. Confirm legitimate traffic is using the new key.
+5. Revoke the old key after the approved overlap window.
+6. If the old key was exposed, shorten overlap or revoke immediately and run incident response.
 
-Lưu digest của API key nếu token có entropy cao và được sinh ngẫu nhiên; chỉ hiển thị secret một lần theo policy. Có thể dùng prefix không bí mật để định tuyến record. Không ghi key vào log, trace hoặc source code.
+Store an API key digest if the token is randomly generated with high entropy; display the secret only once per policy. A non-secret prefix can be used for record routing. Never write keys to logs, traces, or source code.
 
-API key rotation không tự động đổi password verifier của user. Hai hệ credential cần inventory, owner, expiry và audit riêng.
+API key rotation does not automatically rotate user password verifiers. The two credential systems require separate inventories, owners, expirations, and audits.
 
-## 12. Quy trình incident: credential bị lộ
+## 12. Incident procedure: compromised credentials
 
-Khi có dấu hiệu mật khẩu, pepper hoặc token bị lộ, cần đánh giá **loại credential nào bị ảnh hưởng** trước khi chọn biện pháp:
+When signs indicate a password, pepper, or token leak, determine **which credential types are affected** before choosing actions:
 
-| Tình huống | Hành động có thể cần |
+| Situation | Potentially required actions |
 | --- | --- |
-| Password plaintext bị lộ | Bắt buộc đổi password; kiểm tra reuse; revoke sessions/tokens; thông báo theo policy |
-| Password DB dump bị lộ | Đánh giá thuật toán/cost, crack exposure, yêu cầu đổi password theo risk; bảo vệ backup; giám sát account takeover |
-| Pepper bị lộ nhưng DB chưa rõ | Xem phạm vi key, loại verifier phụ thuộc, rotate key, yêu cầu password reset/rehash tùy construction |
-| Session cookie/token bị lộ | Revoke session/token family, xoay phiên, điều tra request sử dụng |
-| Refresh token bị replay | Revoke token family, yêu cầu xác thực lại và điều tra thiết bị |
-| API key bị lộ | Revoke key, cấp key mới, giới hạn scope và rà usage |
-| KMS/HSM compromise | Kích hoạt incident key management, xác định key version/data phụ thuộc và kế hoạch recovery |
+| Plaintext password exposed | Force password change; check reuse; revoke sessions/tokens; notify per policy |
+| Password DB dump exposed | Assess algorithm/cost and cracking exposure, require password changes by risk; secure backups; monitor account takeover |
+| Pepper exposed while DB status unclear | Check key scope, dependent verifiers, rotate key, require password reset/rehash depending on construction |
+| Session cookie/token exposed | Revoke session/token family, rotate sessions, investigate usage requests |
+| Refresh token replayed | Revoke token family, require re-authentication and inspect devices |
+| API key exposed | Revoke key, issue new key, restrict scope, and audit usage |
+| KMS/HSM compromise | Trigger key management incident, identify dependent key versions/data, and execute recovery plan |
 
-### Các bước ứng phó
+### Response steps
 
-1. **Xác nhận tín hiệu và phạm vi**: loại secret, hệ thống, thời điểm, nhóm account, key version và bản sao dữ liệu.
-2. **Containment**: vô hiệu hóa token/key bị lộ, chặn nguồn abuse, giảm quyền truy cập vào kho credential.
-3. **Preserve evidence**: giữ audit log và telemetry an toàn; không tạo thêm bản sao password/verifier.
-4. **Rotate/recover**: thực hiện password change/reset, pepper rotation hoặc session/API token revoke đúng loại.
-5. **Invalidate**: tăng session epoch/credential version theo policy, thu hồi token cũ.
-6. **Notify**: thông báo qua kênh đã xác minh, không gửi secret mới trong thông báo.
-7. **Monitor**: theo dõi đăng nhập bất thường, reset request, refresh token reuse và KDF errors.
-8. **Review**: xác định nguyên nhân, sửa control và kiểm tra các backup/replica có chứa dữ liệu cũ.
+1. **Confirm signal and scope:** secret type, systems, timeline, affected accounts, key versions, and data copies.
+2. **Containment:** disable compromised tokens/keys, block abuse sources, restrict access to credential stores.
+3. **Preserve evidence:** secure audit logs and telemetry; do not create extra copies of passwords/verifiers.
+4. **Rotate/recover:** execute password change/reset, pepper rotation, or session/API token revocation of the proper kind.
+5. **Invalidate:** increment session epoch/credential version per policy, revoke old tokens.
+6. **Notify:** alert via verified channels without sending new secrets in notices.
+7. **Monitor:** watch for unusual logins, reset requests, refresh token reuse, and KDF errors.
+8. **Review:** identify root cause, fix controls, and inspect backups/replicas that may still hold stale data.
 
-**Rehash password verifier không xử lý được mọi sự cố lộ credential.** Nếu đối thủ đã biết plaintext password, verifier mới của cùng password không ngăn họ đăng nhập. Nếu token bị đánh cắp, đổi password mà không revoke token có thể để attacker giữ phiên.
+**Rehashing password verifiers does not solve every credential leak.** If an adversary already knows the plaintext password, a new verifier of the same password will not block them from logging in. If tokens were stolen, changing the password without revoking tokens can leave the attacker logged in.
 
-## 13. Database transaction và concurrency khi rotation
+## 13. Database transactions and concurrency during rotation
 
-Một password change thường cập nhật nhiều trạng thái:
+A password change often updates multiple pieces of state:
 
-- verifier mới;
+- new verifier;
 - credential version;
 - password changed timestamp;
 - reset token state;
 - session epoch/revoke event;
 - audit/outbox event.
 
-Nếu cập nhật từng bước không nguyên tử, có thể xuất hiện trạng thái một phần. Ví dụ password mới đã lưu nhưng reset token vẫn dùng được, hoặc session revoke event thất bại mà hệ thống vẫn báo thành công.
+If updated non-atomically step by step, partial states can occur—for instance, the new password is saved while the reset token remains usable, or the session revocation event fails while the system reports success.
 
-### SQL CAS minh họa
+### Illustrative CAS SQL
 
 ```sql
--- Pseudocode PostgreSQL: new_verifier đã được tạo sau khi
--- kiểm tra password mới và xác minh quyền thay đổi credential.
+-- PostgreSQL pseudocode: new_verifier was already computed after
+-- validating the new password and verifying authorization to rotate credentials.
 BEGIN;
 
 UPDATE local_password_credentials
@@ -350,8 +350,8 @@ SET password_verifier = :new_verifier,
 WHERE account_id = :account_id
   AND credential_version = :observed_version;
 
--- Ứng dụng phải kiểm tra đúng 1 row được cập nhật.
--- Nếu 0 row: ROLLBACK và xử lý stale credential.
+-- Application must verify exactly 1 row was updated.
+-- If 0 rows: ROLLBACK and handle stale credential.
 
 UPDATE password_reset_tokens
 SET consumed_at = CURRENT_TIMESTAMP
@@ -360,42 +360,42 @@ WHERE token_id = :token_id
   AND consumed_at IS NULL
   AND expires_at > CURRENT_TIMESTAMP;
 
--- Kiểm tra đúng 1 token được tiêu thụ trước COMMIT.
--- Ghi outbox event để worker revoke session sau commit.
+-- Confirm exactly 1 token consumed before COMMIT.
+-- Write outbox event so workers revoke sessions post-commit.
 INSERT INTO security_outbox(event_type, account_id, created_at)
 VALUES ('credential.rotated', :account_id, CURRENT_TIMESTAMP);
 
 COMMIT;
 ```
 
-Đây là **pseudocode**: phải điều chỉnh schema, isolation level và cách kiểm tra row count theo DB thật. Không giữ transaction mở trong khi chạy Argon2id; tính KDF ngoài transaction, sau đó CAS/transaction ngắn để ghi kết quả.
+This is **pseudocode**: adjust schema, isolation level, and row-count checks for your real database. Never hold transactions open while running Argon2id; compute the KDF outside the transaction, then use a short CAS/transaction to persist results.
 
-### Rehash-on-login và reset đồng thời
+### Concurrent rehash-on-login and reset
 
-Kịch bản:
+Scenario:
 
-1. Request A đọc verifier cũ và verify password đúng.
-2. Request B hoàn tất reset bằng mật khẩu mới, tăng credential_version.
-3. Request A tính rehash từ mật khẩu cũ.
-4. A cập nhật không điều kiện và ghi đè B.
+1. Request A reads the old verifier and verifies the password validly.
+2. Request B completes a reset with a new password and increments `credential_version`.
+3. Request A finishes hashing the old password.
+4. A updates unconditionally and overwrites B.
 
-CAS ngăn A ghi đè B. Nếu CAS thất bại, **không cấp session dựa trên credential cũ**. Đọc lại trạng thái và xác minh theo policy hoặc yêu cầu thử lại.
+CAS prevents A from overwriting B. If CAS fails, **never issue a session based on the stale credential**. Reload state and verify per policy or ask to retry.
 
 ### Transactional outbox
 
-Nếu revoke session diễn ra ở service khác, không thể giả định một transaction DB bao trùm được mọi dịch vụ. Một transactional outbox có thể ghi sự kiện credential.rotated cùng transaction cập nhật verifier; worker xử lý revoke theo kiểu idempotent. Cần có retry, dead-letter handling, audit và giới hạn thời gian để session cũ không còn hiệu lực quá lâu ngoài dự kiến.
+If session revocation occurs in another service, one DB transaction cannot span every service. A transactional outbox can record `credential.rotated` in the same transaction that updates the verifier; workers then execute revocations idempotently. Ensure retries, dead-letter handling, auditing, and time bounds so old sessions do not stay valid unexpectedly long.
 
-## 14. Python: rehash-on-login với Argon2id và CAS contract
+## 14. Python: rehash-on-login with Argon2id and CAS contract
 
-Ví dụ dưới đây minh họa:
+The example below demonstrates:
 
-- Verify verifier đã lưu.
-- Chỉ rehash sau khi password đúng.
-- Tạo verifier mới từ candidate với salt mới.
-- Dùng callback CAS để cập nhật có điều kiện.
-- Phân biệt mismatch, unavailable và credential stale.
+- Verifying the stored verifier.
+- Rehashing only after the password matches.
+- Generating a new verifier from the candidate with a fresh salt.
+- Using a CAS callback for conditional updates.
+- Distinguishing mismatch, unavailable, and credential stale.
 
-Đây là mã giáo dục, không phải endpoint production hoàn chỉnh. Nó chỉ minh họa Argon2id-to-Argon2id; legacy bcrypt/PBKDF2/scrypt phải được xử lý bằng thư viện và format tương ứng.
+This is educational code, not a complete production endpoint. It illustrates Argon2id-to-Argon2id only; legacy bcrypt/PBKDF2/scrypt must be handled with their respective libraries and formats.
 
 ```python
 from dataclasses import dataclass
@@ -434,24 +434,24 @@ class LoginResult:
 
 old_policy = PasswordHasher(
     type=Type.ID,
-    memory_cost=32768,  # KiB: profile ví dụ
+    memory_cost=32768,  # KiB: example profile
     time_cost=2,
     parallelism=1,
 )
 
 current_policy = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB: profile ví dụ; cần benchmark
+    memory_cost=65536,  # KiB: example profile; must benchmark
     time_cost=3,
     parallelism=1,
 )
 
-# Hợp đồng callback: cập nhật nếu account, version và verifier
-# vẫn đúng như bản ghi đã đọc; thao tác phải atomic ở DB.
+# Callback contract: update only if account, version, and verifier
+# still match the read record; operation must be atomic in DB.
 CasUpdate = Callable[[Credential, str], bool]
 
-# Parser minh họa chỉ chấp nhận các profile Argon2id đã duyệt.
-# Production cần parser PHC được kiểm chứng và cost/resource caps.
+# Illustrative parser accepting only approved Argon2id profiles.
+# Production requires a validated PHC parser and cost/resource caps.
 PHC_PATTERN = re.compile(
     r"\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)"
     r"\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}"
@@ -483,8 +483,8 @@ def verify_and_rehash(
     if not isinstance(candidate, str):
         return LoginResult(LoginStatus.UNAVAILABLE)
 
-    # Validate format/cost trước KDF; admission control và input
-    # byte caps vẫn phải được áp dụng ở tầng service.
+    # Validate format/cost before KDF; admission control and input
+    # byte caps must still be enforced at the service layer.
     try:
         stored_profile = parse_profile(row.verifier)
     except ValueError:
@@ -501,8 +501,8 @@ def verify_and_rehash(
         return LoginResult(LoginStatus.MISMATCH)
 
     try:
-        # Ví dụ chỉ nâng profile legacy cụ thể lên baseline.
-        # Hash baseline giữ nguyên; hash canary mạnh hơn không bị hạ.
+        # Example upgrades only a specific legacy profile to baseline.
+        # Baseline hashes stay unchanged; stronger canary hashes are not downgraded.
         needs_upgrade = stored_profile == (32768, 2, 1)
         if not needs_upgrade:
             return LoginResult(
@@ -517,27 +517,27 @@ def verify_and_rehash(
     if not cas_update(row, replacement):
         return LoginResult(LoginStatus.CREDENTIAL_STALE)
 
-    # Đây mới chỉ là bước password. Service vẫn phải xác minh MFA,
-    # account state và session policy trước khi cấp quyền.
+    # Password step only. Service must still verify MFA,
+    # account state, and session policy before granting access.
     return LoginResult(
         LoginStatus.PASSWORD_MATCH_PENDING_MFA,
         row.version + 1,
     )
 ```
 
-### Giới hạn và điều chỉnh trước production
+### Limitations and adjustments before production
 
-- Ví dụ không xử lý nhiều thuật toán legacy. Cần dispatch theo scheme/version từ server-side record và allowlist.
-- old_policy.verify() dùng tham số được encode trong verifier, nhưng **đầu vào record vẫn phải được giới hạn trước KDF** để tránh memory exhaustion.
-- check_needs_rehash() trong ví dụ chỉ minh họa một luồng tăng policy; khi rollback, cần upgrade policy độc lập để không tự hạ cost.
-- Callback CAS phải kiểm tra account ID, credential version và verifier cũ trong một UPDATE/transaction nguyên tử.
-- Không lưu candidate vào queue, session, log, trace hoặc exception.
-- PASSWORD_MATCH_PENDING_MFA không phải trạng thái đã đăng nhập; chưa cấp session đầy đủ.
-- Nếu CAS conflict, phải kiểm tra lại credential state; không bỏ qua conflict để cấp session.
+- The example does not handle multiple legacy algorithms. Dispatch by scheme/version from server-side records and an allowlist.
+- `old_policy.verify()` uses parameters encoded in the verifier, yet **record input must still be bounded before the KDF** to prevent memory exhaustion.
+- `check_needs_rehash()` in the example illustrates only an upward policy progression; on rollback, an independent upgrade policy is needed so costs are not downgraded.
+- The CAS callback must verify account ID, credential version, and old verifier in one atomic UPDATE/transaction.
+- Never store candidates in queues, sessions, logs, traces, or exceptions.
+- `PASSWORD_MATCH_PENDING_MFA` is not a logged-in state; full sessions must not be issued yet.
+- On CAS conflict, recheck credential state; never ignore conflicts to issue sessions.
 
-## 15. Python: thiết kế API rotation cho refresh token
+## 15. Python: refresh token rotation API design
 
-Ví dụ rút gọn sau minh họa refresh token ngẫu nhiên và lưu digest để tra cứu. Nó **không phải password hashing** và không thay thế thiết kế OAuth/OIDC hoặc session store của framework.
+The condensed example below illustrates random refresh tokens stored as digests for lookup. It is **not password hashing** and does not replace your framework's OAuth/OIDC or session store design.
 
 ```python
 import hashlib
@@ -545,17 +545,17 @@ import secrets
 
 
 def issue_refresh_token() -> tuple[str, str]:
-    # Token entropy cao, do CSPRNG sinh; chỉ trả plaintext một lần
-    # qua kênh bảo vệ cho client.
+    # High-entropy token generated by CSPRNG; return plaintext once
+    # over a protected channel to the client.
     raw = secrets.token_urlsafe(32)
     digest = hashlib.sha256(raw.encode("ascii")).hexdigest()
     return raw, digest
 
 
 def rotate_refresh_token(current_token: str, token_store):
-    # Tạo token mới trước, nhưng chỉ trả cho client nếu thao tác
-    # rotate_atomic xác nhận token cũ và lưu digest mới trong một
-    # transaction nguyên tử (consume old + insert new + family).
+    # Generate new token first, but only return to client if
+    # rotate_atomic confirms old token and stores new digest in one
+    # atomic transaction (consume old + insert new + family).
     old_digest = hashlib.sha256(current_token.encode("ascii")).hexdigest()
     new_raw, new_digest = issue_refresh_token()
     if not token_store.rotate_atomic(
@@ -566,231 +566,231 @@ def rotate_refresh_token(current_token: str, token_store):
     return new_raw
 ```
 
-**Chú ý:** rotate_atomic là hợp đồng giả định của token store, không phải API chuẩn có sẵn. Implementation production phải kiểm tra token cũ còn hiệu lực/chưa dùng/đúng family, consume nó và insert digest mới trong **một transaction nguyên tử**. Chỉ trả token plaintext cho client sau khi transaction thành công; không ghi log hoặc lưu lại.
+**Note:** `rotate_atomic` is a hypothetical token store contract, not a built-in standard API. A production implementation must verify the old token is valid/unused/in the right family, consume it, and insert the new digest within **one atomic transaction**. Return the plaintext token to the client only after the transaction succeeds; never log or retain it.
 
-Vì refresh token có entropy cao, SHA-256 digest thường đủ để tránh lưu token bản rõ trong token store nếu thiết kế phù hợp. Không dùng cùng kết luận đó cho password do người dùng chọn; password cần password KDF chậm như Argon2id.
+Because refresh tokens have high entropy, a SHA-256 digest is usually sufficient to avoid storing plaintext tokens in the token store when properly designed. Never draw the same conclusion for user-chosen passwords; passwords require a slow password KDF such as Argon2id.
 
-## 16. Chính sách overlap và thu hồi credential cũ
+## 16. Overlap policies and retiring old credentials
 
-Rotation thường cần một khoảng thời gian để client hoặc service chuyển sang credential mới. Nhưng overlap quá dài sẽ kéo dài cửa sổ mà credential cũ còn có thể bị lạm dụng.
+Rotation often needs a window for clients or services to switch to new credentials. However, overly long overlap windows prolong the time an old credential can be abused.
 
-| Loại credential | Overlap có thể dùng? | Cách kết thúc |
+| Credential type | Is overlap usable? | How to conclude |
 | --- | --- | --- |
-| Password | Không nên cho hai password cùng đăng nhập như hai secret độc lập nếu không có yêu cầu đặc biệt | Verifier mới thay verifier cũ trong transaction |
-| Pepper key | Có thể dual-read cũ/mới trong giai đoạn chuyển tiếp | Không còn verifier phụ thuộc key cũ; thu hồi theo key lifecycle |
-| Session token | Tùy policy, có thể giữ phiên hiện tại hoặc revoke tất cả | Revoke theo session epoch hoặc token record |
-| Refresh token | Token cũ bị consume; phát hiện reuse | Revoke token family khi reuse theo policy |
-| API key | Có thể cho key mới và cũ chạy đồng thời trong thời gian ngắn | Revoke key cũ sau xác nhận client đã chuyển |
-| Encryption key | Có thể cần đọc dữ liệu cũ và ghi bằng key mới | Re-encrypt/rewrap theo kế hoạch, sau đó retire key |
+| Password | Should not allow two passwords to sign in as two independent secrets without special cause | New verifier replaces old verifier in a transaction |
+| Pepper key | Can dual-read old/new during transition | No verifiers depend on old key; retire per key lifecycle |
+| Session token | Policy-dependent; can keep current session or revoke all | Revoke by session epoch or token records |
+| Refresh token | Old token consumed; reuse detected | Revoke token family on reuse per policy |
+| API key | Can run new and old keys concurrently for a short period | Revoke old key after confirming clients migrated |
+| Encryption key | May need to read old data and write with new key | Re-encrypt/rewrap per plan, then retire key |
 
-**Dual-read/single-write** là mẫu phổ biến cho key hoặc format rotation: đọc được phiên bản cũ và mới trong thời gian chuyển tiếp, nhưng chỉ tạo record mới bằng phiên bản đã chọn. Nó không có nghĩa giữ vô thời hạn mọi key cũ.
+**Dual-read/single-write** is a common pattern for key or format rotation: read both old and new versions during transition, while writing new records solely with the chosen version. It does not mean keeping every old key indefinitely.
 
-### Deadline và exception
+### Deadlines and exceptions
 
-Đặt ngày hết hỗ trợ credential cũ, theo dõi số lượng còn lại và xác định ai có quyền gia hạn. Mọi exception phải có owner, lý do, thời hạn và biện pháp bù. Không để key cũ tồn tại chỉ vì một tài khoản dormant chưa được xử lý; có thể cần forced recovery hoặc quy trình account lifecycle phù hợp.
+Set a support end date for old credentials, monitor remaining counts, and define who may approve extensions. Every exception needs an owner, rationale, expiration, and compensating controls. Do not keep old keys alive merely because a dormant account has not been handled; forced recovery or an appropriate account lifecycle workflow may be needed.
 
-## 17. Quản lý mật khẩu bị lộ và blocklist
+## 17. Managing breached passwords and blocklists
 
-Password rotation có hiệu quả khi mật khẩu mới **không tiếp tục nằm trong danh sách dễ đoán hoặc đã bị lộ**.
+Password rotation is effective only if new passwords **do not keep coming from predictable or leaked lists**.
 
-Khi đặt/đổi mật khẩu:
+When setting/changing passwords:
 
-- Kiểm tra mật khẩu mới với blocklist các password phổ biến/đã biết bị lộ theo chính sách.
-- Cho phép passphrase dài và password manager.
-- Không áp dụng quy tắc bắt buộc đổi định kỳ tùy tiện nếu không có căn cứ rủi ro.
-- Không cắt hoặc trim input; quy tắc Unicode/UTF-8 phải nhất quán.
-- Giới hạn byte đầu vào để bảo vệ tài nguyên, nhưng tránh khóa tài khoản legacy ngoài dự kiến.
-- Thông báo khi password change/reset thành công và cung cấp kênh báo cáo nếu người dùng không thực hiện.
+- Check new passwords against a blocklist of common/known-breached passwords per policy.
+- Allow long passphrases and password managers.
+- Do not impose arbitrary periodic forced rotation rules without risk justification.
+- Do not truncate or trim input; Unicode/UTF-8 rules must remain consistent.
+- Bound input bytes to protect resources, while avoiding unexpected lockouts on legacy accounts.
+- Notify on successful password change/reset and provide a reporting channel if the user did not initiate it.
 
-Nếu sử dụng dịch vụ kiểm tra mật khẩu bị lộ bên ngoài, cần bảo vệ truy vấn để không gửi plaintext password. Có thể dùng cơ chế privacy-preserving như k-anonymity range query hoặc giải pháp nội bộ phù hợp; không truyền password đầy đủ tới bên thứ ba.
+If using an external breached-password check service, protect queries so plaintext passwords are never sent. Privacy-preserving mechanisms such as k-anonymity range queries or suitable internal solutions can be used; never transmit full passwords to third parties.
 
-## 18. Rate limiting và bảo vệ các endpoint rotation
+## 18. Rate limiting and protecting rotation endpoints
 
-| Endpoint | Rủi ro | Kiểm soát |
+| Endpoint | Risk | Control |
 | --- | --- | --- |
-| Login | Brute force, credential stuffing | Rate limit đa chiều, MFA/risk controls, KDF concurrency cap |
-| Password change | CSRF, session bị chiếm, password mới yếu | Re-auth/step-up, CSRF, blocklist, audit |
-| Password reset request | Email/SMS flooding, enumeration | Response chung, rate limit theo account/source/device |
+| Login | Brute force, credential stuffing | Multi-dimensional rate limit, MFA/risk controls, KDF concurrency cap |
+| Password change | CSRF, hijacked session, weak new password | Re-auth/step-up, CSRF, blocklist, audit |
+| Password reset request | Email/SMS flooding, enumeration | Generic response, rate limit by account/source/device |
 | Reset completion | Token brute force/replay, token leak | CSPRNG, TTL, one-time use, digest-at-rest, atomic consume |
-| Pepper rotation operation | Sai key version, mất khả năng verify | RBAC, approval, audit, staged rollout |
-| Session revoke | Abuse để logout hàng loạt | Authorization chặt, idempotency, audit |
-| API key create/revoke | Privilege escalation hoặc key leak | Scope tối thiểu, step-up, one-time secret display |
+| Pepper rotation operation | Wrong key version, loss of verify ability | RBAC, approval, audit, staged rollout |
+| Session revoke | Abuse to mass-logout | Strict authorization, idempotency, audit |
+| API key create/revoke | Privilege escalation or key leak | Least-privilege scope, step-up, one-time secret display |
 
-Argon2id/scrypt tốn RAM; endpoint login và reset cần admission control. Không để một bot buộc service chạy hàng nghìn KDF đồng thời. Khi thiếu tài nguyên, trả trạng thái unavailable/rate-limited theo đúng nguyên nhân; không giảm work factor hoặc bypass verification.
+Argon2id/scrypt consume RAM; login and reset endpoints require admission control. Do not let a bot force the service to run thousands of concurrent KDFs. When resources are exhausted, return unavailable/rate-limited states for the right cause; never lower work factors or bypass verification.
 
-## 19. Logging, trace và audit trong rotation
+## 19. Logging, tracing, and auditing in rotation
 
-Rotation là hành động bảo mật quan trọng, cần audit nhưng **không ghi secret**.
+Rotation is a critical security action that requires auditing **without recording secrets**.
 
-### Log/trace có thể ghi
+### Safe to log/trace
 
-- Event name: password.changed, password.reset.completed, pepper.version.activated, session.family.revoked.
-- Kết quả: success, denied, conflict, unavailable.
-- Service, environment, policy version và thời điểm.
-- Request/trace ID ngẫu nhiên để liên kết.
-- Account reference nội bộ trong **audit store có kiểm soát** nếu thật sự cần.
-- Loại credential và key version, không ghi key value.
+- Event name: `password.changed`, `password.reset.completed`, `pepper.version.activated`, `session.family.revoked`.
+- Outcome: `success`, `denied`, `conflict`, `unavailable`.
+- Service, environment, policy version, and timestamp.
+- Random request/trace ID for correlation.
+- Internal account reference inside a **controlled audit store** if truly necessary.
+- Credential type and key version, never key values.
 
-### Không ghi
+### Never log
 
-- Password cũ/mới hoặc candidate.
-- Encoded verifier đầy đủ, salt nếu không cần.
-- Pepper, HMAC key, KMS plaintext output.
-- Reset token, OTP, recovery code, session/refresh token, API key.
-- Cookie, Authorization, request body hoặc SQL parameter values.
+- Old/new passwords or candidates.
+- Full encoded verifiers, or salts when unnecessary.
+- Peppers, HMAC keys, KMS plaintext outputs.
+- Reset tokens, OTPs, recovery codes, session/refresh tokens, API keys.
+- Cookies, `Authorization`, request bodies, or SQL parameter values.
 
-Trace sampling không thay audit. Sự kiện đổi password, revoke session và rotate API key cần audit event bền vững theo policy, kể cả khi trace bị drop.
+Trace sampling is no substitute for auditing. Password changes, session revocations, and API key rotations need durable audit events per policy, even when traces are dropped.
 
-## 20. Runbook mẫu: rotate password verifier policy
+## 20. Sample runbook: rotating password verifier policy
 
-Giả sử tổ chức chuyển từ bcrypt cost cũ sang Argon2id với baseline đã benchmark.
+Suppose an organization migrates from legacy bcrypt cost to a benchmarked Argon2id baseline.
 
-### Trước triển khai
+### Pre-deployment
 
-1. Inventory số lượng verifier theo scheme/version/cost; không export password hoặc hash vào báo cáo.
-2. Xác định phiên bản thư viện, input encoding, bcrypt 72-byte behavior và legacy prehash/pepper.
-3. Chọn Argon2id policy và benchmark p50/p95/p99, peak RSS, concurrency trên hạ tầng đại diện.
-4. Mở rộng schema để lưu PHC string; kiểm tra driver/ORM round-trip byte-exact.
-5. Deploy reader có thể verify legacy và Argon2id; kiểm thử tất cả phiên bản có thể rollback.
-6. Thiết lập feature flag write policy, allowlist read, KDF concurrency cap và metric.
-7. Chuẩn bị recovery cho account dormant và quy trình incident nếu phát hiện password compromise.
+1. Inventory verifier counts by scheme/version/cost; never export passwords or hashes into reports.
+2. Verify library versions, input encoding, bcrypt 72-byte behavior, and legacy prehashes/peppers.
+3. Choose the Argon2id policy and benchmark p50/p95/p99, peak RSS, and concurrency on representative hardware.
+4. Expand schema to store PHC strings; verify byte-exact driver/ORM round-tripping.
+5. Deploy readers able to verify both legacy and Argon2id; test every version a rollback could hit.
+6. Set up write-policy feature flags, read allowlists, KDF concurrency caps, and metrics.
+7. Prepare recovery for dormant accounts and an incident process if password compromise is discovered.
 
-### Khi triển khai
+### During deployment
 
-1. Bật Argon2id cho đăng ký, đổi và reset password mới.
-2. Bật rehash-on-login cho legacy verifier khi password verify đúng.
-3. Cập nhật bằng CAS, tăng credential version và bảo toàn MFA.
-4. Theo dõi login success, mismatch, unavailable, rehash count, CAS conflict, p99, RSS và 429/503.
-5. Không tự động downgrade hash mạnh hơn nếu writer policy bị rollback.
-6. Nếu có sự cố, dừng **ghi mới** theo policy canary; giữ khả năng verify các record đã ghi.
+1. Enable Argon2id for new signups, password changes, and resets.
+2. Enable rehash-on-login for legacy verifiers upon successful verification.
+3. Update via CAS, increment credential version, and preserve MFA.
+4. Monitor login success, mismatch, unavailable, rehash count, CAS conflicts, p99, RSS, and 429/503s.
+5. Never automatically downgrade stronger hashes if the writer policy rolls back.
+6. On incident, stop **new writes** under the canary policy while preserving verification of already-written records.
 
-### Sau triển khai
+### Post-deployment
 
-1. Theo dõi tỷ lệ verifier legacy theo account, không chỉ số lượt login.
-2. Gửi thông báo và thực hiện forced reset khi tới deadline hoặc có incident.
-3. Thu hồi key/session/token cũ theo từng loại credential.
-4. Khi không còn dependency, retire thuật toán/key cũ có phê duyệt.
-5. Kiểm tra backup, replica và telemetry vẫn còn dữ liệu cũ hay không.
-6. Ghi nhận quyết định, người chịu trách nhiệm và bằng chứng kiểm thử.
+1. Track legacy verifier ratio per account, not merely per login attempt.
+2. Send notices and execute forced resets upon deadlines or incidents.
+3. Revoke old keys/sessions/tokens per credential type.
+4. Once dependencies reach zero, retire legacy algorithms/keys with approval.
+5. Check whether backups, replicas, and telemetry still retain old data.
+6. Document decisions, owners, and test evidence.
 
-## 21. Ma trận kiểm thử credential rotation
+## 21. Credential rotation test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Password change với password hiện tại đúng | Verifier mới được tạo, version tăng |
-| Password change với password hiện tại sai | Không đổi credential |
-| Password mới nằm trong blocklist | Từ chối và không lưu |
-| Password mới Unicode | Encode/normalization nhất quán theo policy |
-| Rehash-on-login đúng password | Verifier mới được tạo từ candidate, salt mới |
-| Rehash-on-login sai password | Không rehash |
-| Legacy bcrypt/PBKDF2/scrypt | Verify theo đúng metadata và semantics đã lưu |
-| Cost/hash format bị sửa | Từ chối trước KDF hoặc trả unavailable |
-| check_needs_rehash sau rollback | Không tự hạ cost của verifier mạnh hơn |
-| Reset token hết hạn | Không đổi password |
-| Reset token dùng lại | Không thành công lần thứ hai |
-| Hai request consume cùng token | Chỉ một request thành công |
-| Reset và login/rehash đồng thời | CAS ngăn ghi đè credential mới |
-| Password change thành công | Session revoke/rotation theo policy |
-| MFA chưa hoàn tất | Không cấp session đầy đủ |
-| Pepper cũ trong overlap | Verify được theo key ID cũ |
-| Pepper mới tạo verifier | Writer chỉ dùng key version mới |
-| KMS unavailable | Không bỏ pepper hoặc coi là mismatch |
-| Pepper cũ hết dependency | Retire key theo approval và recovery plan |
-| Refresh token reuse | Phát hiện replay và revoke family theo policy |
-| API key overlap | Client chuyển key mới, key cũ bị revoke đúng hạn |
-| Outbox worker lỗi | Retry idempotent; không mất sự kiện revoke |
-| Trace/log redaction | Không xuất password, verifier, pepper hoặc token |
-| Rate limiting | Không cho phép KDF concurrency vô hạn |
-| Rollback deployment | Bản rollback verify được mọi format đã ghi |
-| Account dormant | Có recovery/forced reset khi legacy support kết thúc |
+| Password change with right current password | New verifier created, version incremented |
+| Password change with wrong current password | Credential unchanged |
+| New password in blocklist | Rejected and not saved |
+| Unicode new password | Encoded/normalized consistently per policy |
+| Rehash-on-login right password | New verifier built from candidate, fresh salt |
+| Rehash-on-login wrong password | No rehash |
+| Legacy bcrypt/PBKDF2/scrypt | Verified using exact stored metadata and semantics |
+| Tampered cost/hash format | Rejected before KDF or returns unavailable |
+| `check_needs_rehash` after rollback | Does not downgrade stronger verifiers |
+| Expired reset token | Password not changed |
+| Reused reset token | Fails on second use |
+| Two requests consume same token | Only one request succeeds |
+| Concurrent reset and login/rehash | CAS prevents overwriting new credential |
+| Successful password change | Sessions revoked/rotated per policy |
+| Incomplete MFA | Full session not issued |
+| Old pepper during overlap | Verified under old key ID |
+| New pepper creates verifier | Writer uses new key version only |
+| KMS unavailable | Does not skip pepper or count as mismatch |
+| Old pepper reaches zero dependency | Key retired per approval and recovery plan |
+| Refresh token reuse | Replay detected and family revoked per policy |
+| API key overlap | Clients migrate to new key, old key revoked on schedule |
+| Outbox worker failure | Idempotent retries; no lost revoke events |
+| Trace/log redaction | No passwords, verifiers, peppers, or tokens emitted |
+| Rate limiting | Unbounded KDF concurrency disallowed |
+| Deployment rollback | Rolled-back build verifies all written formats |
+| Dormant accounts | Recovery/forced reset ready when legacy support ends |
 
-## 22. Tình huống tự đánh giá
+## 22. Self-assessment scenarios
 
-### Tình huống A — Đổi cost có phải đổi password?
+### Scenario A — Does changing cost require changing passwords?
 
-Hệ thống tăng Argon2id memory cost từ baseline lên mức mới. Nhóm sản phẩm muốn bắt tất cả người dùng đặt password mới.
+A system raises Argon2id memory cost from baseline to a new level. The product team wants to force every user to pick a new password.
 
-**Câu hỏi:** Có cần thiết không?
+**Question:** Is that necessary?
 
-**Gợi ý trả lời:** Không nhất thiết. Nếu người dùng đăng nhập đúng, ứng dụng có thể rehash cùng password với salt/cost mới. Password change chỉ cần khi có bằng chứng password bị lộ hoặc policy rủi ro yêu cầu.
+**Suggested answer:** Not necessarily. When users log in validly, the app can rehash the same password with a fresh salt and cost. Password changes are needed only when there is evidence of password exposure or risk policy demands it.
 
-### Tình huống B — Password DB dump đã bị lấy
+### Scenario B — Password DB dump stolen
 
-Một attacker lấy được bcrypt verifier cũ. Hệ thống rehash-on-login thành Argon2id nhưng người dùng vẫn giữ password cũ.
+An attacker steals old bcrypt verifiers. The system rehashes-on-login to Argon2id, yet users keep their old passwords.
 
-**Câu hỏi:** Rehash có làm password đã bị crack trở nên bí mật lại không?
+**Question:** Does rehashing make an already-cracked password secret again?
 
-**Gợi ý trả lời:** Không. Attacker có thể đã biết plaintext từ dump cũ. Cần đánh giá forced password reset, revoke session và incident response; rehash chỉ bảo vệ bản ghi mới tốt hơn.
+**Suggested answer:** No. The attacker may already know plaintexts from the old dump. Evaluate forced password resets, session revocation, and incident response; rehashing only protects new records better.
 
-### Tình huống C — Pepper rotation offline
+### Scenario C — Offline pepper rotation
 
-Nhóm dùng HMAC pepper trước Argon2id và muốn thay pepper cho mọi verifier bằng một script chỉ đọc database.
+A team applies an HMAC pepper before Argon2id and wants to rotate the pepper across all verifiers using a script that only reads the database.
 
-**Câu hỏi:** Có thể tính verifier mới chuẩn mà không có password không?
+**Question:** Can valid new verifiers be computed without passwords?
 
-**Gợi ý trả lời:** Thông thường không. Phải verify bằng pepper cũ khi người dùng nhập password, rồi tạo verifier với pepper mới; hoặc recovery/reset. Giữ key cũ chỉ trong overlap được kiểm soát.
+**Suggested answer:** Normally no. You must verify with the old pepper when users enter their passwords and then create verifiers with the new pepper; or use recovery/reset. Retain old keys only during a controlled overlap window.
 
-### Tình huống D — Session vẫn sống sau reset
+### Scenario D — Sessions survive after reset
 
-Người dùng reset password do nghi bị chiếm tài khoản, nhưng session cookie cũ vẫn hoạt động.
+A user resets their password due to suspected takeover, yet old session cookies keep working.
 
-**Câu hỏi:** Đã rotation đầy đủ chưa?
+**Question:** Is rotation complete?
 
-**Gợi ý trả lời:** Chưa nếu threat model yêu cầu revoke. Cần thu hồi session/refresh token family, tăng session epoch hoặc kiểm tra credential version, đồng thời điều tra hành vi trước reset.
+**Suggested answer:** Not if the threat model requires revocation. Revoke session/refresh token families, increment session epoch or check credential version, and investigate pre-reset activity.
 
-### Tình huống E — Reset token bị mở bởi email scanner
+### Scenario E — Reset token opened by email scanner
 
-Email gateway tự động mở link reset bằng GET, làm token bị tiêu thụ trước khi người dùng nhấn.
+An email gateway automatically fetches reset links with GET, consuming the token before the user clicks.
 
-**Câu hỏi:** Thiết kế cần đổi gì?
+**Question:** What must change in the design?
 
-**Gợi ý trả lời:** GET chỉ hiển thị trang; chỉ POST có CSRF protection và token hợp lệ mới tiêu thụ token. Dùng token one-time, TTL, digest-at-rest và kiểm tra transaction.
+**Suggested answer:** GET must only display the page; only a CSRF-protected POST with a valid token consumes the token. Use one-time tokens, TTL, digest-at-rest, and transactional checks.
 
-### Tình huống F — Rehash ghi đè password mới
+### Scenario F — Rehash overwrites new password
 
-Login A verify password cũ. Reset B cập nhật password mới. A hoàn thành Argon2id hash và UPDATE không điều kiện.
+Login A verifies the old password. Reset B updates to a new password. A finishes Argon2id hashing and issues an unconditional UPDATE.
 
-**Câu hỏi:** Cơ chế nào ngăn việc này?
+**Question:** What mechanism prevents this?
 
-**Gợi ý trả lời:** CAS trên credential version/verifier cũ. Nếu version đổi, A không được ghi đè hoặc cấp session dựa trên credential stale.
+**Suggested answer:** CAS on `credential_version`/old verifier. If version changed, A must neither overwrite nor issue a session from the stale credential.
 
-### Tình huống G — KMS lỗi
+### Scenario G — KMS outage
 
-Pepper key không truy cập được. Nhóm tạm bỏ pepper để người dùng vẫn đăng nhập.
+The pepper key is unreachable. The team temporarily drops the pepper so users can keep logging in.
 
-**Câu hỏi:** Vì sao không an toàn?
+**Question:** Why is this unsafe?
 
-**Gợi ý trả lời:** Đường verify đã thay đổi semantics và có thể cho phép xác minh yếu hơn. Trả unavailable, phục hồi KMS hoặc dùng recovery đã xác minh; không fail-open.
+**Suggested answer:** The verification path changed semantics and can allow weaker verification. Return unavailable, restore KMS, or use verified recovery; never fail open.
 
-### Tình huống H — API key và password dùng chung bảng
+### Scenario H — API keys and passwords share a table
 
-Nhóm phát triển muốn chạy Argon2id trên API key để rotation đồng nhất.
+A dev team wants to run Argon2id on API keys for uniform rotation.
 
-**Câu hỏi:** Có cần cùng cơ chế không?
+**Question:** Is the same mechanism needed?
 
-**Gợi ý trả lời:** Không. Password do con người chọn có entropy thấp nên cần password KDF chậm. API key nên được sinh ngẫu nhiên với entropy cao, lưu digest phù hợp, quản lý scope/owner/expiry và overlap/revoke riêng.
+**Suggested answer:** No. Human-chosen passwords have low entropy and need slow password KDFs. API keys should be randomly generated with high entropy, stored as appropriate digests, and managed with dedicated scopes/owners/expiries and overlap/revocation.
 
-## 23. Checklist credential rotation
+## 23. Credential rotation checklist
 
-1. **Phân loại credential:** password, verifier, pepper, session, refresh token, API key và encryption key.
-2. **Xác định trigger:** user request, suspected compromise, policy expiry, algorithm/work factor upgrade hoặc key incident.
-3. **Chọn hành động đúng:** password change/reset khác verifier rehash; pepper rotation khác session revoke.
-4. **Không kỳ vọng đảo ngược hash:** rehash cùng password chỉ khi có candidate đúng; nếu không, recovery/reset.
-5. **Giữ semantics legacy:** bcrypt 72 byte, Unicode, prehash, salt, cost và pepper key ID.
-6. **Tạo verifier mới an toàn:** Argon2id hoặc KDF được phê duyệt, salt riêng, cost benchmark.
-7. **Không downgrade:** upgrade policy riêng; không dùng needs_rehash đơn độc khi rollback.
-8. **Bảo vệ recovery:** token CSPRNG, TTL, one-time use, digest-at-rest, CSRF và account enumeration controls.
-9. **Atomic update:** transaction, CAS, credential version và outbox cho revoke event.
-10. **Quản lý session:** revoke/rotate cookie, refresh token family và credential/session epoch theo policy.
-11. **Pepper lifecycle:** KMS/HSM, dual-read/single-write, key version, overlap và retirement.
-12. **API key lifecycle:** scope tối thiểu, one-time secret display, overlap ngắn, usage tracking và revoke.
-13. **Rate limiting:** login/reset/change/refresh/revoke, KDF concurrency cap và bounded queue.
-14. **Audit/logging:** ghi hành động và kết quả, không ghi password, verifier, pepper, reset/session token.
-15. **Monitoring:** rehash count, legacy fraction theo account, CAS conflict, KMS errors, token reuse và login p95/p99.
-16. **Incident response:** phân biệt lộ password, DB hash, pepper, session token và API key.
-17. **Rollback:** giữ reader tương thích với format/key đã ghi; dừng write canary nhưng không phá read path.
-18. **Kiểm thử:** reset replay, concurrent requests, KMS failure, MFA, rollback, Unicode và redaction.
-19. **Xử lý dormant accounts:** deadline, thông báo, forced recovery và owner rõ ràng.
-20. **Retire an toàn:** chỉ bỏ key/algorithm/token cũ sau khi không còn dependency hoặc đã xử lý account còn lại.
+1. **Classify credentials:** passwords, verifiers, peppers, sessions, refresh tokens, API keys, and encryption keys.
+2. **Identify triggers:** user request, suspected compromise, policy expiry, algorithm/work-factor upgrade, or key incident.
+3. **Pick the right action:** password change/reset differs from verifier rehash; pepper rotation differs from session revocation.
+4. **Never expect to reverse a hash:** rehash the same password only with a verified candidate; otherwise, recovery/reset.
+5. **Preserve legacy semantics:** bcrypt 72-byte limits, Unicode, prehashes, salts, costs, and pepper key IDs.
+6. **Build new verifiers safely:** Argon2id or approved KDF, unique salt, benchmarked cost.
+7. **Do not downgrade:** keep upgrade policy independent; never rely on `needs_rehash` alone during rollbacks.
+8. **Protect recovery:** CSPRNG tokens, TTL, one-time use, digest-at-rest, CSRF, and anti-enumeration controls.
+9. **Atomic updates:** transactions, CAS, credential versions, and outbox for revoke events.
+10. **Manage sessions:** revoke/rotate cookies, refresh token families, and credential/session epochs per policy.
+11. **Pepper lifecycle:** KMS/HSM, dual-read/single-write, key versions, overlap, and retirement.
+12. **API key lifecycle:** least-privilege scopes, one-time secret display, short overlap, usage tracking, and revocation.
+13. **Rate limiting:** login/reset/change/refresh/revoke, KDF concurrency caps, and bounded queues.
+14. **Audit/logging:** log actions and outcomes without logging passwords, verifiers, peppers, or reset/session tokens.
+15. **Monitoring:** rehash counts, legacy fraction by account, CAS conflicts, KMS errors, token reuse, and login p95/p99.
+16. **Incident response:** distinguish exposures of passwords, DB hashes, peppers, session tokens, and API keys.
+17. **Rollback:** keep readers compatible with already-written formats/keys; stop canary writes without breaking the read path.
+18. **Testing:** reset replay, concurrent requests, KMS failures, MFA, rollbacks, Unicode, and redaction.
+19. **Handle dormant accounts:** deadlines, notices, forced recovery, and clear owners.
+20. **Retire safely:** drop old keys/algorithms/tokens only once zero dependencies remain or remaining accounts are handled.
 
-**Credential rotation là một quy trình quản lý vòng đời xác thực, không phải một lệnh hash lại tất cả dữ liệu.** Password verifier chỉ được nâng cấp chuẩn khi ứng dụng có mật khẩu đã xác minh hoặc người dùng đặt mật khẩu mới qua recovery. Pepper cần key lifecycle riêng; session và refresh token cần rotation/revocation; API key cần scope, overlap và thu hồi; mọi cập nhật credential phải chống race bằng version/CAS và bảo toàn MFA. Khi kết hợp các bước này với Argon2id hoặc password KDF phù hợp, salt riêng, rate limiting, audit và kế hoạch incident, hệ thống có thể thay credential cũ có kiểm soát mà không làm lộ bí mật hoặc vô tình giữ quyền truy cập cho attacker.
+**Credential rotation is an authentication lifecycle process, not a single command to rehash all data.** Password verifiers can only be properly upgraded when the application has a verified password or the user sets a new password via recovery. Peppers require their own key lifecycle; sessions and refresh tokens require rotation/revocation; API keys require scoping, overlap, and revocation; every credential update must prevent races via versions/CAS and preserve MFA. Combining these steps with Argon2id or an appropriate password KDF, unique salts, rate limiting, auditing, and incident planning allows systems to replace old credentials safely without leaking secrets or accidentally preserving attacker access.

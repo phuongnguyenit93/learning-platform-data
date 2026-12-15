@@ -1,116 +1,116 @@
 # KeyPairGenerator
 
-Trong Java Cryptography Architecture (JCA), **KeyPairGenerator** là API dùng để sinh một cặp khóa bất đối xứng gồm khóa công khai (public key) và khóa riêng (private key). Hai khóa có quan hệ toán học với nhau nhưng đảm nhiệm vai trò khác nhau: khóa riêng phải được giữ bí mật, còn khóa công khai có thể phân phối cho các bên cần xác minh chữ ký hoặc thiết lập khóa chung.
+In the Java Cryptography Architecture (JCA), **KeyPairGenerator** is the API used to generate an asymmetric key pair consisting of a public key and a private key. The two keys are mathematically related but serve distinct roles: the private key must remain secret, whereas the public key can be distributed to parties needing to verify signatures or establish a shared key.
 
-Lớp **java.security.KeyPairGenerator** cung cấp giao diện thống nhất để ứng dụng yêu cầu sinh khóa cho các thuật toán như RSA, EC, Ed25519 hoặc X25519 khi provider hỗ trợ. Ứng dụng chọn thuật toán và tham số phù hợp, cung cấp nguồn ngẫu nhiên mật mã, rồi nhận về đối tượng **KeyPair**. Provider thực hiện phần sinh khóa thực tế.
+The **java.security.KeyPairGenerator** class provides a uniform interface for applications to request key generation for algorithms such as RSA, EC, Ed25519, or X25519 when supported by a provider. The application selects an algorithm and appropriate parameters, supplies a cryptographic random source, and receives a **KeyPair** object. The provider executes the actual key generation.
 
-Trong quản lý khóa, việc sinh được một cặp khóa mới chỉ là bước đầu. Hệ thống còn phải bảo vệ khóa riêng, phân phối khóa công khai có xác thực, gắn khóa với danh tính hoặc mục đích sử dụng, sao lưu khi phù hợp, xoay vòng và thu hồi khi khóa không còn an toàn.
+In key management, generating a new key pair is only the first step. The system must also protect the private key, distribute the public key authentically, bind the key to an identity or intended purpose, back it up when appropriate, rotate it, and revoke it when no longer secure.
 
-## 1. Cặp khóa bất đối xứng là gì?
+## 1. What is an Asymmetric Key Pair?
 
-Một cặp khóa bất đối xứng gồm hai thành phần liên kết về mặt toán học:
+An asymmetric key pair consists of two mathematically linked components:
 
-- **Public key:** khóa công khai, có thể phân phối cho đối tác hoặc công bố trong chứng chỉ số.
-- **Private key:** khóa riêng, chỉ chủ thể được cấp quyền mới được phép sử dụng. Việc lộ khóa riêng có thể làm mất khả năng bảo đảm danh tính hoặc bí mật mà hệ thống dựa vào khóa đó.
+- **Public key:** can be distributed to partners or published in digital certificates.
+- **Private key:** only authorized entities may use it. Compromising a private key undermines the identity or confidentiality guarantees the system relies on.
 
-Tác vụ được phép thực hiện phụ thuộc thuật toán và mục đích của cặp khóa:
+Permitted operations depend on the algorithm and the key pair's purpose:
 
-- Với **chữ ký số**, chủ thể dùng khóa riêng để ký; bên xác minh dùng khóa công khai tương ứng để kiểm tra chữ ký.
-- Với **mã hóa khóa công khai kiểu RSA**, bên gửi có thể mã hóa bằng khóa công khai và bên nhận giải mã bằng khóa riêng, nếu dùng đúng scheme và padding an toàn.
-- Với **trao đổi khóa hoặc thỏa thuận khóa**, các bên dùng cặp khóa phù hợp để tạo bí mật chung. Khóa công khai phải được xác thực để ngăn tấn công trung gian.
-- Với **mật mã đường cong elliptic**, cùng họ đường cong có thể hỗ trợ các thuật toán khác nhau. Chẳng hạn Ed25519 dùng cho chữ ký, còn X25519 dùng cho thỏa thuận khóa; không thể thay thế vai trò của chúng cho nhau.
+- For **digital signatures**, the holder signs with the private key; verifiers check the signature using the corresponding public key.
+- For **RSA-style public-key encryption**, the sender encrypts with the public key and the recipient decrypts with the private key, using a secure scheme and padding.
+- For **key exchange or key agreement**, parties use compatible key pairs to establish a shared secret. Public keys must be authenticated to prevent man-in-the-middle attacks.
+- For **elliptic curve cryptography**, the same curve family may support distinct algorithms. For instance, Ed25519 is used for signatures while X25519 is used for key agreement; their roles are not interchangeable.
 
-Không phải mọi cặp khóa đều dùng được cho mọi tác vụ. Khóa được tạo cho Ed25519 không phải khóa mã hóa RSA; khóa X25519 không phải khóa ký Ed25519. Ứng dụng cần gắn thuật toán, mục đích và chính sách sử dụng với từng khóa.
+Not every key pair works for every operation. A key generated for Ed25519 is not an RSA encryption key; an X25519 key is not an Ed25519 signing key. Applications must bind algorithms, purposes, and usage policies to each key.
 
-## 2. KeyPairGenerator trong kiến trúc JCA
+## 2. KeyPairGenerator in the JCA Architecture
 
-JCA tách giao diện ứng dụng khỏi phần triển khai thuật toán. Với sinh cặp khóa, các thành phần chính gồm:
+JCA separates the application interface from algorithm implementations. For key pair generation, core components include:
 
-- **java.security.KeyPairGenerator:** engine class mà ứng dụng gọi để chọn thuật toán, khởi tạo tham số và sinh cặp khóa.
-- **java.security.KeyPairGeneratorSpi:** lớp SPI (Service Provider Interface) mà nhà cung cấp mật mã kế thừa để triển khai chức năng sinh khóa.
-- **java.security.Provider:** đăng ký dịch vụ KeyPairGenerator cùng tên thuật toán và lớp triển khai tương ứng.
-- **java.security.KeyPair:** đối tượng chứa khóa công khai và khóa riêng được sinh ra.
-- **PublicKey và PrivateKey:** các giao diện biểu diễn hai thành phần của cặp khóa.
+- **java.security.KeyPairGenerator:** engine class called by applications to choose an algorithm, initialize parameters, and generate key pairs.
+- **java.security.KeyPairGeneratorSpi:** Service Provider Interface (SPI) class extended by cryptographic providers to implement key generation.
+- **java.security.Provider:** registers the KeyPairGenerator service along with algorithm names and implementation classes.
+- **java.security.KeyPair:** container object holding the generated public and private keys.
+- **PublicKey and PrivateKey:** interfaces representing the two components of the key pair.
 
-Luồng xử lý cơ bản:
+Basic processing flow:
 
-1. Ứng dụng gọi **KeyPairGenerator.getInstance("RSA")** hoặc tên thuật toán khác.
-2. JCA tìm provider có đăng ký dịch vụ KeyPairGenerator cho thuật toán được yêu cầu.
-3. Ứng dụng khởi tạo bộ sinh bằng kích thước khóa hoặc bộ tham số thuật toán.
-4. Ứng dụng gọi **generateKeyPair()**.
-5. Provider sinh khóa và trả về một đối tượng KeyPair.
+1. The application calls **KeyPairGenerator.getInstance("RSA")** or another algorithm name.
+2. JCA locates a provider that registers a KeyPairGenerator service for the requested algorithm.
+3. The application initializes the generator with a key size or algorithm parameter specification.
+4. The application calls **generateKeyPair()**.
+5. The provider generates the keys and returns a KeyPair object.
 
-Có thể chỉ định provider bằng overload của **getInstance** khi cần một triển khai cụ thể, ví dụ provider kết nối HSM. Nếu không có yêu cầu ràng buộc, để JCA lựa chọn theo cấu hình provider của môi trường giúp ứng dụng linh hoạt hơn. Dù chọn cách nào, cần kiểm tra provider thực tế trên môi trường triển khai vì khả năng hỗ trợ thuật toán và tham số có thể khác nhau.
+A specific provider can be requested via **getInstance** overloads when a particular implementation is needed, such as an HSM-backed provider. If no strict constraint applies, letting JCA choose according to environment provider configuration keeps applications more flexible. Either way, verify the actual provider in the deployment environment because algorithm and parameter support may differ.
 
-## 3. Chọn thuật toán và tham số sinh khóa
+## 3. Choosing Key Generation Algorithms and Parameters
 
-Tên thuật toán truyền cho **getInstance** xác định họ khóa cần sinh. Tham số khởi tạo tiếp tục xác định kích thước hoặc bộ tham số toán học cụ thể.
+The algorithm name passed to **getInstance** selects the key family to generate. Initialization parameters further specify the size or exact mathematical parameter set.
 
-| Thuật toán | Mục đích điển hình | Cách cấu hình thường dùng |
+| Algorithm | Typical Purpose | Common Configuration |
 |---|---|---|
-| **RSA** | Chữ ký số hoặc mã hóa khóa công khai theo scheme phù hợp | Kích thước modulus, ví dụ 2048 hoặc 3072 bit theo chính sách |
-| **EC** | Chữ ký ECDSA hoặc thỏa thuận khóa ECDH | Tên đường cong, ví dụ secp256r1 |
-| **Ed25519** | Chữ ký số EdDSA | Tham số cố định theo thuật toán; thường không cần chỉ định kích thước |
-| **X25519** | Thỏa thuận khóa | Tham số cố định theo thuật toán; dùng với KeyAgreement |
+| **RSA** | Digital signatures or public-key encryption under suitable schemes | Modulus size, e.g., 2048 or 3072 bits per policy |
+| **EC** | ECDSA signatures or ECDH key agreement | Named curve, e.g., secp256r1 |
+| **Ed25519** | EdDSA digital signatures | Fixed parameters per algorithm; typically no size argument needed |
+| **X25519** | Key agreement | Fixed parameters per algorithm; used with KeyAgreement |
 
-Bảng trên mô tả các lựa chọn thường gặp, không phải cam kết mọi provider đều hỗ trợ tất cả thuật toán. Hãy kiểm tra phiên bản JDK, provider, chính sách mật mã và yêu cầu tương thích của hệ thống.
+The table above lists common choices, not a guarantee that every provider supports every algorithm. Check JDK version, provider, cryptographic policy, and system compatibility requirements.
 
 ### 3.1. RSA
 
-RSA sử dụng một cặp khóa dựa trên bài toán phân tích thừa số số nguyên. Kích thước khóa thường được biểu diễn bằng số bit của modulus. Ứng dụng cần chọn kích thước theo chính sách an toàn và thời gian bảo vệ dữ liệu. Kích thước 2048 bit vẫn được nhiều hệ thống hỗ trợ; 3072 bit có thể được chọn khi cần biên an toàn dài hơn hoặc theo yêu cầu tổ chức.
+RSA uses a key pair based on the integer factorization problem. Key size is typically expressed as the modulus bit length. Applications must choose key sizes based on security policy and required data protection lifetime. 2048 bits remains supported by many systems; 3072 bits may be chosen for longer security margins or organizational requirements.
 
-Không dùng RSA thô. Khi ký, dùng scheme chữ ký phù hợp như RSASSA-PSS nếu giao thức hỗ trợ. Khi mã hóa hoặc bọc khóa, dùng RSA-OAEP với tham số hash và MGF được thống nhất; RSA thường phù hợp để bảo vệ một lượng dữ liệu nhỏ như khóa phiên, còn dữ liệu lớn nên dùng mã hóa lai với thuật toán đối xứng. KeyPairGenerator chỉ sinh cặp khóa; nó không tự quyết định scheme ký hoặc mã hóa mà ứng dụng sẽ sử dụng.
+Never use raw RSA. When signing, use an appropriate signature scheme such as RSASSA-PSS if supported by the protocol. When encrypting or wrapping keys, use RSA-OAEP with agreed hash and MGF parameters; RSA is generally suited for protecting small payloads such as session keys, while bulk data should use hybrid encryption with symmetric algorithms. KeyPairGenerator only generates the key pair; it does not enforce which signing or encryption scheme the application uses later.
 
 ### 3.2. Elliptic Curve (EC)
 
-Với thuật toán **EC**, ứng dụng thường chọn đường cong bằng **ECGenParameterSpec** thay vì truyền một số nguyên biểu thị kích thước. Ví dụ secp256r1 là một đường cong được dùng phổ biến. Hai phía tham gia ECDH phải dùng tham số tương thích và xác thực khóa công khai của nhau.
+For the **EC** algorithm, applications typically specify a curve using **ECGenParameterSpec** rather than passing an integer size. For example, secp256r1 is a widely used curve. Both parties in ECDH must use compatible parameters and authenticate each other's public keys.
 
-Đường cong và thuật toán sử dụng khóa cần được chọn theo giao thức. Không tự tạo tham số đường cong tùy ý nếu không có chuyên môn và quy trình đánh giá phù hợp.
+Curves and key usage algorithms must follow protocol standards. Do not invent custom curve parameters without specialized cryptographic expertise and formal review.
 
-### 3.3. Ed25519 và X25519
+### 3.3. Ed25519 and X25519
 
-Ed25519 là thuật toán chữ ký số thuộc họ Edwards-curve Digital Signature Algorithm. X25519 là cơ chế thỏa thuận khóa dựa trên Curve25519. Chúng có tên, mục đích và API sử dụng khác nhau dù cùng thuộc họ thuật toán đường cong elliptic hiện đại.
+Ed25519 is a digital signature algorithm from the Edwards-curve Digital Signature Algorithm family. X25519 is a key agreement mechanism based on Curve25519. They have distinct names, purposes, and API usages despite belonging to modern elliptic curve families.
 
-Với các thuật toán có tham số cố định như Ed25519 và X25519, provider thường biết bộ tham số từ tên thuật toán. Ứng dụng không nên cố áp dụng cách cấu hình kích thước RSA hoặc đường cong EC cho các thuật toán này.
+For fixed-parameter algorithms like Ed25519 and X25519, providers typically infer parameter sets from the algorithm name. Applications should not attempt to apply RSA key sizes or EC curve configs to these algorithms.
 
-## 4. SecureRandom và chất lượng ngẫu nhiên
+## 4. SecureRandom and Randomness Quality
 
-Sinh khóa phụ thuộc vào số ngẫu nhiên mật mã. Nếu nguồn ngẫu nhiên có thể dự đoán, khóa có thể bị suy ra hoặc không đạt độ an toàn mong muốn dù thuật toán được chọn đúng.
+Key generation relies on cryptographic randomness. If the random source is predictable, keys can be deduced or fail to achieve intended security despite choosing the right algorithm.
 
-Java cung cấp **java.security.SecureRandom** để tạo dữ liệu ngẫu nhiên dùng trong các thao tác mật mã. Có thể truyền SecureRandom vào phương thức khởi tạo của KeyPairGenerator để chỉ rõ nguồn ngẫu nhiên cho quá trình sinh khóa.
+Java provides **java.security.SecureRandom** for generating random data in cryptographic operations. SecureRandom can be passed to KeyPairGenerator's initialization methods to explicitly specify the random source for key generation.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Dùng SecureRandom do JDK/provider tin cậy cung cấp hoặc nguồn ngẫu nhiên đã được môi trường bảo mật phê duyệt.
-- Không dùng java.util.Random, timestamp, bộ đếm, UUID tự ghép hoặc dữ liệu dễ đoán làm nguồn sinh khóa.
-- Không tự viết thuật toán sinh số ngẫu nhiên.
-- Tránh tự gieo (seed) SecureRandom bằng dữ liệu ít entropy hoặc seed cố định.
-- Trong môi trường HSM, để thiết bị và provider thực hiện việc sinh khóa trong vùng bảo vệ khi kiến trúc hỗ trợ.
+- Use SecureRandom provided by a trusted JDK/provider or a security-approved random source.
+- Never use java.util.Random, timestamps, counters, manually constructed UUIDs, or predictable data as a key generation source.
+- Never write custom random number generation algorithms.
+- Avoid manually seeding SecureRandom with low-entropy data or fixed seeds.
+- In HSM environments, let the device and provider generate keys inside the protected boundary when supported by the architecture.
 
-Khi gọi overload **initialize(int, SecureRandom)** hoặc **initialize(AlgorithmParameterSpec, SecureRandom)**, ứng dụng đưa nguồn ngẫu nhiên vào bộ sinh. Nếu không truyền SecureRandom, provider sẽ dùng cơ chế mặc định của nó; điều này có thể hợp lệ nhưng cần hiểu cấu hình và chính sách của môi trường.
+Calling **initialize(int, SecureRandom)** or **initialize(AlgorithmParameterSpec, SecureRandom)** supplies the random source to the generator. If SecureRandom is omitted, the provider uses its default mechanism; this can be valid, provided environment configuration and policy are understood.
 
-## 5. Các phương thức quan trọng
+## 5. Key Methods
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| **getInstance(algorithm)** | Lấy bộ sinh khóa cho thuật toán chỉ định |
-| **getInstance(algorithm, provider)** | Lấy bộ sinh từ provider cụ thể |
-| **initialize(keysize)** | Khởi tạo bằng kích thước khóa |
-| **initialize(keysize, random)** | Khởi tạo kích thước khóa và nguồn ngẫu nhiên |
-| **initialize(params)** | Khởi tạo bằng bộ tham số thuật toán |
-| **initialize(params, random)** | Khởi tạo tham số và nguồn ngẫu nhiên |
-| **generateKeyPair()** | Sinh và trả về một cặp khóa mới |
-| **genKeyPair()** | Phương thức tiện ích tương đương generateKeyPair |
-| **getAlgorithm()** | Trả về tên thuật toán |
-| **getProvider()** | Trả về provider đang cung cấp triển khai |
+| **getInstance(algorithm)** | Obtains a key pair generator for the specified algorithm |
+| **getInstance(algorithm, provider)** | Obtains a generator from a specific provider |
+| **initialize(keysize)** | Initializes with a key size |
+| **initialize(keysize, random)** | Initializes with a key size and random source |
+| **initialize(params)** | Initializes with an algorithm parameter spec |
+| **initialize(params, random)** | Initializes with parameters and a random source |
+| **generateKeyPair()** | Generates and returns a new key pair |
+| **genKeyPair()** | Convenience method equivalent to generateKeyPair |
+| **getAlgorithm()** | Returns the algorithm name |
+| **getProvider()** | Returns the provider supplying the implementation |
 
-Không phải mọi thuật toán đều hỗ trợ mọi kiểu initialize. Ví dụ, RSA thường nhận kích thước khóa dạng số nguyên, trong khi EC thường dùng **ECGenParameterSpec**. Nếu provider không hỗ trợ thuật toán hoặc tham số, ứng dụng có thể nhận **NoSuchAlgorithmException** hoặc **InvalidAlgorithmParameterException**.
+Not every algorithm supports every initialize overload. For example, RSA typically takes an integer key size, while EC typically uses **ECGenParameterSpec**. If a provider does not support the algorithm or parameters, the application may receive **NoSuchAlgorithmException** or **InvalidAlgorithmParameterException**.
 
-Nếu không gọi initialize, provider có thể dùng giá trị mặc định riêng. Không nên phụ thuộc vào mặc định đó trong hệ thống yêu cầu cấu hình rõ ràng, trừ khi thuật toán có tham số cố định và provider quy định cách khởi tạo mặc định phù hợp.
+If initialize is omitted, the provider may apply its own defaults. Do not rely on implicit defaults in systems requiring explicit configuration, unless the algorithm uses fixed parameters and the provider defines suitable default initialization.
 
-## 6. Sinh cặp khóa RSA bằng Java
+## 6. Generating an RSA Key Pair in Java
 
-Ví dụ sau sinh cặp khóa RSA 3072 bit bằng SecureRandom. Kích thước thực tế phải tuân theo chính sách của hệ thống và yêu cầu tương thích với bên sử dụng khóa.
+The example below generates a 3072-bit RSA key pair using SecureRandom. Actual key sizes must follow system policy and compatibility requirements of key consumers.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -130,17 +130,17 @@ public final class RsaKeyPairFactory {
 }
 ~~~
 
-Quy trình gồm ba bước:
+The workflow has three steps:
 
-1. **getInstance("RSA")** yêu cầu JCA tìm provider hỗ trợ sinh khóa RSA.
-2. **initialize(3072, new SecureRandom())** cấu hình kích thước modulus và nguồn ngẫu nhiên.
-3. **generateKeyPair()** tạo cặp khóa mới.
+1. **getInstance("RSA")** asks JCA to locate a provider supporting RSA key generation.
+2. **initialize(3072, new SecureRandom())** configures modulus size and the random source.
+3. **generateKeyPair()** produces the new key pair.
 
-Đối tượng trả về có thể được truy cập qua **getPublic()** và **getPrivate()**. Không nên in nội dung khóa ra console hoặc log để kiểm tra. Trong môi trường sản xuất, cần chuyển khóa riêng vào vùng lưu trữ được bảo vệ và phân phối khóa công khai qua một kênh có xác thực.
+The returned object exposes keys via **getPublic()** and **getPrivate()**. Never print key contents to consoles or logs for inspection. In production environments, store the private key in protected storage and distribute the public key over an authenticated channel.
 
-## 7. Sinh cặp khóa EC bằng đường cong chỉ định
+## 7. Generating an EC Key Pair with a Named Curve
 
-Với EC, nên chỉ rõ đường cong được giao thức hỗ trợ bằng **ECGenParameterSpec**.
+For EC, explicitly specify a protocol-supported curve using **ECGenParameterSpec**.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -165,11 +165,11 @@ public final class EcKeyPairFactory {
 }
 ~~~
 
-Trong ví dụ, **ECGenParameterSpec** xác định tên đường cong. Provider phải hỗ trợ đường cong này. Nếu cần ECDSA, khóa được chuyển cho **Signature** với thuật toán chữ ký tương ứng; nếu cần ECDH, khóa được chuyển cho **KeyAgreement**. KeyPairGenerator không thực hiện ký hoặc thỏa thuận khóa.
+In the example, **ECGenParameterSpec** specifies the curve name. The provider must support this curve. For ECDSA, pass the keys to **Signature** with the matching signature algorithm; for ECDH, pass them to **KeyAgreement**. KeyPairGenerator itself performs neither signing nor key agreement.
 
-## 8. Sinh khóa Ed25519
+## 8. Generating Ed25519 Keys
 
-Ed25519 sử dụng bộ tham số cố định, vì vậy ví dụ thông thường không cần gọi initialize với kích thước khóa.
+Ed25519 uses fixed parameters, so typical examples do not require calling initialize with a key size.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -189,9 +189,9 @@ public final class Ed25519KeyPairFactory {
 }
 ~~~
 
-Ed25519 được dùng với **Signature**, chẳng hạn chữ ký và xác minh bằng thuật toán Ed25519. Không dùng cặp khóa Ed25519 cho KeyAgreement hoặc mã hóa dữ liệu. Nếu ứng dụng cần thỏa thuận khóa trên Curve25519, hãy chọn X25519 và API KeyAgreement tương ứng.
+Ed25519 is used with **Signature**, such as signing and verifying with the Ed25519 algorithm. Never use an Ed25519 key pair for KeyAgreement or data encryption. If the application requires key agreement on Curve25519, select X25519 and the corresponding KeyAgreement API.
 
-Ví dụ sinh cặp khóa X25519:
+Example generating an X25519 key pair:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -211,11 +211,11 @@ public final class X25519KeyPairFactory {
 }
 ~~~
 
-X25519 sinh khóa dùng cho thỏa thuận khóa. Sau khi có cặp khóa, ứng dụng dùng **KeyAgreement.getInstance("X25519")** để tính bí mật chung với public key đã được xác thực của bên kia. Bí mật chung thường được đưa qua KDF để tạo khóa phiên; không dùng trực tiếp như khóa mã hóa nếu giao thức yêu cầu dẫn xuất khóa.
+X25519 generates keys for key agreement. Once a key pair is created, the application uses **KeyAgreement.getInstance("X25519")** to compute a shared secret with the peer's authenticated public key. The shared secret is typically passed through a KDF to derive session keys; never use it directly as an encryption key when the protocol requires key derivation.
 
-## 9. Sử dụng KeyPair sau khi sinh
+## 9. Using a KeyPair After Generation
 
-KeyPair chỉ đóng gói hai đối tượng khóa. Việc sử dụng khóa phụ thuộc mục đích và thuật toán.
+KeyPair simply wraps two key objects. How the keys are used depends on purpose and algorithm.
 
 ~~~java
 import java.security.KeyPair;
@@ -239,84 +239,84 @@ public final class KeyPairAccess {
 }
 ~~~
 
-Đoạn mã chỉ đọc tên thuật toán để minh họa việc truy cập hai thành phần. Trong hệ thống thật, tránh đưa thông tin nhạy cảm hoặc biểu diễn khóa riêng vào log. Có thể kiểm tra thuật toán và định dạng khóa để phát hiện cấu hình sai, nhưng không nên coi tên thuật toán là bằng chứng khóa đã được xác thực hoặc được cấp đúng danh tính.
+This snippet reads only algorithm names to illustrate accessing both components. In real systems, avoid logging sensitive information or private key representations. Checking algorithm and key format helps detect misconfigurations, though algorithm names alone do not prove a key has been authenticated or issued to the right identity.
 
-Các API thường dùng tiếp theo:
+Common downstream APIs:
 
-- **Signature:** ký bằng PrivateKey và xác minh bằng PublicKey.
-- **KeyAgreement:** tạo bí mật chung từ khóa riêng của một bên và khóa công khai của bên kia.
-- **Cipher:** thực hiện thao tác mã hóa/giải mã phù hợp với thuật toán và scheme.
-- **KeyFactory:** chuyển đổi giữa biểu diễn khóa chuẩn hóa và đối tượng PublicKey/PrivateKey khi khóa có thể xuất và provider hỗ trợ.
+- **Signature:** signs with PrivateKey and verifies with PublicKey.
+- **KeyAgreement:** computes a shared secret from one party's private key and the other party's public key.
+- **Cipher:** executes encryption/decryption appropriate for the algorithm and scheme.
+- **KeyFactory:** converts between standardized key representations and PublicKey/PrivateKey objects when keys are exportable and supported by the provider.
 
-Không dùng KeyFactory để sinh một cặp khóa mới; nhiệm vụ đó thuộc KeyPairGenerator. Cũng không dùng KeyPairGenerator thay cho KeyGenerator, vì KeyGenerator sinh khóa bí mật đối xứng.
+Do not use KeyFactory to generate a new key pair; that belongs to KeyPairGenerator. Nor should KeyPairGenerator replace KeyGenerator, as KeyGenerator creates symmetric secret keys.
 
-## 10. Lưu trữ và phân phối khóa
+## 10. Storing and Distributing Keys
 
-Sau khi sinh, khóa riêng cần được bảo vệ theo giá trị và mục đích sử dụng. Có một số mô hình phổ biến:
+Once generated, private keys must be protected according to their value and intended use. Common models include:
 
-- **KeyStore:** lưu trữ khóa và chứng chỉ. Khi đã có chứng chỉ phù hợp, khóa riêng có thể được lưu trong **PrivateKeyEntry** cùng chuỗi chứng chỉ.
-- **HSM hoặc token PKCS#11:** sinh và giữ khóa riêng trong phần cứng, có thể hạn chế hoặc cấm xuất khóa.
-- **KMS:** quản lý quyền sử dụng, phiên bản, audit và vòng đời khóa. Cách biểu diễn cặp khóa phụ thuộc dịch vụ và provider tích hợp.
-- **Kho bí mật của nền tảng:** chỉ phù hợp khi cơ chế đó có kiểm soát truy cập, mã hóa, sao lưu và kiểm toán đáp ứng yêu cầu của khóa.
+- **KeyStore:** stores keys and certificates. Once an appropriate certificate is obtained, the private key can be stored in a **PrivateKeyEntry** alongside its certificate chain.
+- **HSM or PKCS#11 token:** generates and retains private keys in hardware, potentially restricting or prohibiting key export.
+- **KMS:** manages usage permissions, versioning, auditing, and key lifecycle. Key pair representation depends on the service and integrated provider.
+- **Platform secret store:** suitable only when access control, encryption, backup, and auditing meet the key's security requirements.
 
-Với KeyStore, một cặp khóa vừa sinh chưa tự có chuỗi chứng chỉ. Ứng dụng thường cần tạo yêu cầu ký chứng chỉ (CSR), gửi đến CA hoặc quy trình cấp chứng chỉ nội bộ, nhận chứng chỉ đã ký rồi lưu khóa riêng cùng chuỗi chứng chỉ trong PrivateKeyEntry.
+With KeyStore, a freshly generated key pair does not yet have a certificate chain. Applications typically generate a Certificate Signing Request (CSR), submit it to a CA or internal issuance workflow, receive the signed certificate, and store the private key with its certificate chain in a PrivateKeyEntry.
 
-Khóa công khai cần được phân phối có xác thực. Có thể dùng chứng chỉ X.509, cơ chế pinning hoặc một kênh trao đổi khóa đã được xác thực. Nếu kẻ tấn công thay khóa công khai bằng khóa của họ, các bên có thể xác minh chữ ký hoặc thiết lập khóa với nhầm chủ thể.
+Public keys must be distributed authentically. Use X.509 certificates, pinning mechanisms, or an authenticated key exchange channel. If an attacker swaps a public key for their own, parties may verify signatures or establish keys with the wrong entity.
 
-## 11. Khả năng xuất khóa và khóa trong HSM
+## 11. Key Exportability and Keys in HSMs
 
-Nhiều đối tượng khóa Java triển khai **Key** và có thể cung cấp các phương thức như **getAlgorithm()**, **getFormat()** và **getEncoded()**. Tuy nhiên, không nên giả định mọi khóa đều có thể xuất ra byte.
+Many Java key objects implement **Key** and expose methods such as **getAlgorithm()**, **getFormat()**, and **getEncoded()**. However, never assume every key can be exported as bytes.
 
-Với khóa phần mềm có thể xuất, khóa công khai thường có định dạng X.509 SubjectPublicKeyInfo; khóa riêng thường dùng PKCS#8. Với khóa được giữ trong HSM, **getEncoded()** có thể trả về null hoặc provider có thể chỉ cung cấp một đối tượng tham chiếu tới khóa bên trong thiết bị.
+For exportable software keys, public keys typically use X.509 SubjectPublicKeyInfo format; private keys typically use PKCS#8. For keys kept inside an HSM, **getEncoded()** may return null or the provider may supply only a reference object pointing to the key inside the device.
 
-Khi khóa không thể xuất:
+When a key is non-exportable:
 
-- Ứng dụng vẫn có thể truyền đối tượng PrivateKey cho Signature hoặc API mật mã tương thích.
-- Provider thực hiện thao tác bên trong HSM và chỉ trả về kết quả như chữ ký.
-- Việc sao lưu, phục hồi và hủy khóa phải tuân theo khả năng của thiết bị và chính sách vận hành.
-- Không cố chuyển khóa thành byte bằng cách gọi getEncoded nhiều lần hoặc dùng cách trích xuất ngoài API được hỗ trợ.
+- The application can still pass the PrivateKey object to Signature or compatible cryptographic APIs.
+- The provider executes the operation inside the HSM and returns only the output, such as a signature.
+- Backup, recovery, and destruction must follow device capabilities and operational policies.
+- Never attempt to convert keys to bytes by repeatedly calling getEncoded or using unsupported extraction workarounds.
 
-Khả năng không xuất khóa giúp giảm nguy cơ lộ vật liệu khóa, nhưng không tự bảo vệ khỏi việc một tài khoản bị cấp quyền sử dụng khóa trái phép. Cần kiểm soát danh tính, quyền gọi, mục đích sử dụng, giới hạn thao tác và kiểm toán ở cả ứng dụng lẫn HSM/KMS.
+Non-exportability reduces the risk of leaking key material, yet does not by itself prevent an authorized account from abusing the key. Enforce identity checks, invocation permissions, purpose limits, rate limits, and auditing across both the application and the HSM/KMS.
 
-## 12. Quản lý vòng đời cặp khóa
+## 12. Managing the Key Pair Lifecycle
 
-Cặp khóa phải được quản lý như một tài sản mật mã có vòng đời rõ ràng:
+Key pairs must be managed as cryptographic assets with an explicit lifecycle:
 
-1. **Tạo:** chọn thuật toán, tham số, provider và nguồn ngẫu nhiên phù hợp. Sinh khóa trong phần mềm hoặc trực tiếp trong HSM theo yêu cầu bảo vệ.
-2. **Đăng ký và gắn danh tính:** tạo CSR hoặc quy trình đăng ký tương ứng; xác thực chủ thể trước khi cấp chứng chỉ hay công bố khóa công khai.
-3. **Lưu trữ:** giữ khóa riêng trong KeyStore, KMS hoặc HSM; giới hạn quyền sử dụng và bảo vệ bản sao lưu.
-4. **Phân phối:** công bố khóa công khai hoặc chứng chỉ qua kênh đáng tin cậy. Gắn định danh khóa để các bên lựa chọn đúng khóa.
-5. **Sử dụng:** chỉ dùng khóa cho mục đích được phê duyệt. Tách khóa ký, khóa thỏa thuận và khóa mã hóa theo chính sách.
-6. **Xoay vòng:** sinh cặp khóa mới, cấp chứng chỉ hoặc cập nhật khóa công khai, chuyển các bên phụ thuộc sang phiên bản mới. Duy trì khóa cũ trong thời gian cần xác minh chữ ký hoặc xử lý dữ liệu cũ theo chính sách.
-7. **Thu hồi:** thu hồi chứng chỉ hoặc vô hiệu hóa quyền sử dụng khi khóa riêng bị lộ, chủ thể thay đổi hoặc khóa không còn đáng tin cậy. Cập nhật các bên phụ thuộc và cơ chế kiểm tra trạng thái.
-8. **Hủy:** loại bỏ khóa khỏi kho hoạt động, bản sao lưu, thiết bị và các nơi lưu trữ liên quan theo quy trình hủy. Cân nhắc tác động tới dữ liệu cần giải mã hoặc chữ ký cần xác minh trước khi hủy.
+1. **Creation:** select appropriate algorithm, parameters, provider, and random source. Generate in software or directly inside an HSM per protection requirements.
+2. **Registration and identity binding:** generate a CSR or follow registration workflows; verify subject identity before issuing certificates or publishing public keys.
+3. **Storage:** retain private keys in KeyStore, KMS, or HSM; restrict usage permissions and protect backups.
+4. **Distribution:** publish public keys or certificates over a trusted channel. Attach key identifiers so consumers select the right key.
+5. **Usage:** use keys strictly for approved purposes. Separate signing, key agreement, and encryption keys per policy.
+6. **Rotation:** generate a new key pair, issue certificates or update public keys, and migrate dependent consumers to the new version. Retain old keys while required to verify historical signatures or process legacy data per policy.
+7. **Revocation:** revoke certificates or disable usage permissions if a private key is compromised, subject details change, or trust lapses. Update dependents and status checks.
+8. **Destruction:** remove keys from active stores, backups, devices, and related locations per destruction procedures. Assess impact on decryptable data or verifiable signatures before destroying.
 
-Không phải lúc nào cũng có thể hủy ngay khóa cũ sau khi tạo khóa mới. Ví dụ, khóa công khai cũ có thể cần giữ để xác minh chữ ký đã tạo trước thời điểm xoay vòng. Chính sách cần phân biệt việc ngừng ký mới, ngừng xác minh, thu hồi chứng chỉ và hủy vật liệu khóa riêng.
+Old keys cannot always be destroyed immediately after generating replacements. For example, old public keys may need retention to verify signatures created prior to rotation. Policies must distinguish between halting new signing, halting verification, revoking certificates, and destroying private key material.
 
-## 13. Lỗi thường gặp và cách phòng tránh
+## 13. Common Mistakes and Mitigations
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Impact | Mitigation |
 |---|---|---|
-| Dùng Random hoặc timestamp để sinh khóa | Khóa có thể dự đoán được | Dùng SecureRandom và provider đáng tin cậy |
-| Không cấu hình tham số khóa rõ ràng | Kết quả phụ thuộc mặc định provider hoặc không tương thích giữa môi trường | Khởi tạo bằng kích thước hoặc AlgorithmParameterSpec phù hợp |
-| Dùng cùng một cặp khóa cho mọi mục đích | Tăng tác động khi lộ khóa và dễ vi phạm yêu cầu giao thức | Tách khóa theo thuật toán, dịch vụ và mục đích |
-| Nhầm Ed25519 với X25519 | Gọi sai API hoặc dùng sai mục đích khóa | Ed25519 cho chữ ký; X25519 cho thỏa thuận khóa |
-| Phân phối public key không xác thực | Kẻ tấn công có thể thay khóa và mạo danh chủ thể | Dùng chứng chỉ hoặc kênh phân phối đã xác thực |
-| Cho rằng getEncoded luôn trả về dữ liệu | Lỗi khi dùng khóa HSM hoặc khóa không thể xuất | Thiết kế để sử dụng đối tượng Key trực tiếp |
-| Ghi private key vào log hoặc cấu hình | Lộ vật liệu khóa | Giữ khóa trong vùng lưu trữ được bảo vệ và không log nội dung |
-| Dùng RSA mà không chọn scheme an toàn | Có thể tạo lỗ hổng do padding hoặc cách sử dụng sai | Dùng scheme phù hợp như RSA-PSS hoặc RSA-OAEP theo mục đích |
-| Hủy khóa cũ quá sớm | Không thể xác minh chữ ký hoặc truy cập dữ liệu cũ | Lập kế hoạch chuyển đổi, lưu giữ và hủy theo vòng đời |
+| Using Random or timestamps to generate keys | Keys can be predicted | Use SecureRandom and a trusted provider |
+| Omitting explicit key parameters | Results depend on provider defaults or fail across environments | Initialize with appropriate key size or AlgorithmParameterSpec |
+| Reusing one key pair for all purposes | Increases compromise blast radius and violates protocol boundaries | Separate keys by algorithm, service, and purpose |
+| Confusing Ed25519 with X25519 | Calling wrong APIs or misusing keys | Ed25519 for signatures; X25519 for key agreement |
+| Distributing unauthenticated public keys | Attackers can swap keys and impersonate subjects | Use certificates or authenticated distribution channels |
+| Assuming getEncoded always returns data | Fails with HSM or non-exportable keys | Design to consume Key objects directly |
+| Writing private keys to logs or config | Leaks key material | Keep keys in protected storage and never log contents |
+| Using RSA without choosing a safe scheme | Can introduce padding or usage vulnerabilities | Use appropriate schemes like RSA-PSS or RSA-OAEP per purpose |
+| Destroying old keys too early | Unable to verify historical signatures or access older data | Plan transitions, retention, and lifecycle-driven destruction |
 
-## 14. Nguyên tắc triển khai an toàn
+## 14. Secure Implementation Principles
 
-- Chọn thuật toán và tham số theo giao thức, chính sách mật mã và thời gian bảo vệ dữ liệu.
-- Dùng SecureRandom và provider được tin cậy; không tự xây dựng bộ sinh khóa.
-- Với RSA, chọn kích thước khóa và scheme an toàn; với EC, chỉ định đường cong chuẩn được hỗ trợ.
-- Dùng đúng họ khóa cho đúng tác vụ: Ed25519 cho chữ ký, X25519 cho thỏa thuận khóa, RSA hoặc EC theo scheme tương ứng.
-- Tạo khóa riêng trong HSM nếu yêu cầu bảo vệ cao và provider hỗ trợ.
-- Xác thực public key trước khi sử dụng; không tin một khóa chỉ vì nó được nhận qua mạng.
-- Giới hạn quyền sử dụng private key theo danh tính dịch vụ và mục đích; ghi nhận các thao tác quan trọng trong audit log.
-- Thiết kế key ID, quy trình cấp chứng chỉ, xoay vòng, thu hồi, sao lưu và hủy trước khi đưa khóa vào vận hành.
-- Không xuất hoặc sao chép private key nếu không cần thiết; không ghi nội dung khóa vào log, ticket hoặc mã nguồn.
+- Select algorithms and parameters based on protocol, cryptographic policy, and data protection lifetime.
+- Use SecureRandom and trusted providers; never build custom key generators.
+- For RSA, choose appropriate key sizes and safe schemes; for EC, specify standard supported curves.
+- Match key families to tasks: Ed25519 for signatures, X25519 for key agreement, RSA or EC with corresponding schemes.
+- Generate private keys inside an HSM when strong protection is required and supported by providers.
+- Authenticate public keys before use; never trust a key solely because it arrived over the network.
+- Restrict private key usage by service identity and purpose; record critical operations in audit logs.
+- Define key IDs, certificate issuance, rotation, revocation, backup, and destruction procedures before going live.
+- Avoid exporting or copying private keys unnecessarily; never place key contents in logs, tickets, or source code.
 
-KeyPairGenerator cung cấp bước sinh cặp khóa trong JCA. Để xây dựng hệ thống an toàn, ứng dụng cần kết hợp bộ sinh với provider phù hợp, nguồn ngẫu nhiên tin cậy, cơ chế lưu trữ và xác thực khóa công khai, cùng chính sách quản lý vòng đời khóa.
+KeyPairGenerator handles the key-pair generation step in JCA. To build a secure system, combine the generator with a suitable provider, trusted random source, secure storage and public-key authentication, and full key lifecycle governance.

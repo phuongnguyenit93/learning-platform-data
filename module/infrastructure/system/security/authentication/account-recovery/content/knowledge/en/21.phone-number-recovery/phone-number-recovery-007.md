@@ -1,239 +1,239 @@
-# Phone number recovery evidence — Bằng chứng trong khôi phục số điện thoại
+# Phone number recovery evidence
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and scope
 
-Trong khôi phục tài khoản, câu hỏi quan trọng không chỉ là “người yêu cầu có nhận được SMS không?”, mà còn là “bằng chứng nào cho phép người này thay đổi số điện thoại của tài khoản đã tồn tại?”. Nhận được mã tại số mới, biết số cũ và có ảnh giấy tờ là những dữ kiện khác nhau; chúng không tự tạo ra cùng một quyền.
+In account recovery, the critical question is not just "can the requester receive an SMS?", but also "what evidence authorizes this person to change the phone number of an existing account?". Receiving a code at a new number, knowing the old number, and having a document photo are different facts; they do not automatically produce the same authority.
 
-Bài học thuộc chương **Phone Number Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, với phạm vi thiết kế luồng khôi phục an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Trọng tâm ở đây là cách thu thập, xác minh và kết hợp bằng chứng trước khi thêm, thay thế hoặc loại bỏ quyền bảo mật gắn với một số điện thoại.
+This lesson belongs to the **Phone Number Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, within the scope of designing secure recovery workflows when users lose their password, MFA, passkey, or authentication device. The focus here is how to collect, verify, and combine evidence before adding, replacing, or removing security privileges tied to a phone number.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt lời khai, dữ liệu thô, bằng chứng đã xác minh và tín hiệu rủi ro.
-- Xác định chính xác mỗi bằng chứng hỗ trợ khẳng định nào và không hỗ trợ khẳng định nào.
-- Đánh giá nguồn gốc, liên kết tài khoản, tính mới, trạng thái và sự độc lập của bằng chứng.
-- Thiết kế hồ sơ bằng chứng có phạm vi sử dụng và vòng đời rõ ràng.
-- Ra quyết định có căn cứ mà không biến nhánh hỗ trợ thành đường bỏ qua MFA hoặc thu thập quá nhiều dữ liệu cá nhân.
+- Distinguish claims, raw data, verified evidence, and risk signals.
+- Identify precisely which claim each piece of evidence supports and which claims it does not support.
+- Evaluate provenance, subject binding, freshness, status, and independence of evidence.
+- Design an evidence record with explicit usage scope and lifecycle.
+- Make grounded decisions without turning the support branch into an MFA bypass or collecting excessive personal data.
 
-Các schema, quy tắc và ví dụ trong bài là thiết kế minh họa. Chúng không phải một bộ điểm chuẩn để tự tuyên bố đạt mức bảo đảm NIST hay một yêu cầu thu thập giấy tờ cho mọi sản phẩm.
+The schemas, rules, and examples in this lesson are illustrative designs. They are not a scorecard for self-asserting NIST assurance compliance or a requirement to collect identity documents for every product.
 
-## 2. Bắt đầu từ khẳng định cần chứng minh
+## 2. Starting from the claim to be proved
 
-### 2.1. Các khẳng định thường bị trộn lẫn
+### 2.1. Claims commonly conflated
 
-| Khẳng định | Ví dụ bằng chứng liên quan | Giới hạn cần giữ |
+| Claim | Related evidence example | Limit to preserve |
 | --- | --- | --- |
-| Người yêu cầu đang kiểm soát một kênh | Đã trả đúng challenge gửi tới số điện thoại đích | Chưa chứng minh họ có quyền sửa tài khoản cũ |
-| Người yêu cầu kiểm soát credential đã gắn với tài khoản | Kết quả xác thực mới bằng authenticator đã đăng ký | Cần xét loại credential, trạng thái và mức xác thực thực tế |
-| Người yêu cầu có quyền khôi phục tài khoản | Tổ hợp bằng chứng đáp ứng chính sách khôi phục của tài khoản | Không tự cấp mọi quyền quản trị hoặc bỏ qua mọi MFA |
-| Người yêu cầu là người gắn với danh tính đã xác minh trước đây | Kết quả xác minh lại có thể nối về hồ sơ danh tính ban đầu | Giấy tờ thật chưa tự nối với tài khoản bí danh |
-| Số cũ không còn an toàn | Báo cáo có căn cứ, sự kiện hoặc thông tin từ nguồn phù hợp | Mức bằng chứng để đình chỉ kênh có thể khác mức để thêm kênh mới |
-| Số mới đáp ứng chính sách gắn authenticator | Xác minh quyền kiểm soát số và kiểm tra điều kiện binding | Không có nghĩa số đó mãi thuộc một người hoặc chống được mọi SIM swap |
+| Requester currently controls a channel | Returned the exact challenge sent to target phone number | Does not prove authority to modify the existing account |
+| Requester controls a credential bound to the account | Fresh authentication result using registered authenticator | Must inspect credential type, status, and actual auth level |
+| Requester has account recovery authority | Evidence bundle satisfying the account's recovery policy | Does not automatically grant all admin rights or bypass all MFA |
+| Requester matches a previously verified identity | Re-verification result linkable to initial identity record | Genuine document does not automatically link to a pseudonymous account |
+| Old number is no longer safe | Grounded report, event, or info from appropriate source | Evidence threshold to suspend a channel may differ from adding a new one |
+| New number meets authenticator binding policy | Number control verification and binding condition checks | Does not mean the number stays with one person forever or resists all SIM swaps |
 
-Một số điện thoại có thể dùng làm bí danh đăng nhập, yếu tố SMS, kênh khôi phục và địa chỉ thông báo. Quyền thay một thông tin liên hệ trong hồ sơ không mặc nhiên là quyền thay yếu tố xác thực hoặc gỡ MFA.
+A phone number can serve as a sign-in alias, SMS factor, recovery channel, and notification address. Authority to change contact info in a profile is not inherently authority to replace authentication factors or remove MFA.
 
-### 2.2. Tách năm lớp dữ liệu
+### 2.2. Separating five data layers
 
-Xét người yêu cầu nói: “Tôi mất số cũ, đây là hóa đơn điện thoại và số mới của tôi”.
+Consider a requester saying: "I lost my old number; here is my phone bill and my new number."
 
-1. **Lời khai:** người đó nói họ đã mất số và sở hữu tài khoản. Đây là thông tin đầu vào để chọn cách xử lý.
-2. **Dữ liệu thô:** ảnh hóa đơn, nội dung form, mã nhập và tài liệu tải lên. Chúng chưa tự có tính xác thực.
-3. **Kết quả xác minh:** hệ thống đã kiểm tra một nguồn hoặc giao thức cụ thể và ghi nhận điều được xác nhận.
-4. **Bằng chứng trong hồ sơ:** kết quả đã xác minh cùng nguồn gốc, đối tượng, phạm vi, thời điểm, trạng thái và giới hạn sử dụng.
-5. **Quyết định:** chính sách đánh giá một tập bằng chứng để cho phép, yêu cầu bổ sung, chuyển đánh giá hoặc từ chối một hành động cụ thể.
+1. **Claim:** the person states they lost the number and own the account. This is input context for choosing how to proceed.
+2. **Raw data:** bill image, form contents, entered codes, and uploaded files. They carry no inherent authenticity.
+3. **Verification outcome:** the system checked a specific source or protocol and recorded what was confirmed.
+4. **Evidence on record:** verified outcome together with provenance, subject, scope, timestamp, status, and usage limits.
+5. **Decision:** policy evaluates an evidence set to allow, request additions, escalate for review, or deny a specific action.
 
-Ảnh chụp màn hình hiện chữ “verified” không tương đương một kết quả xác minh do server tin cậy tạo ra. Tương tự, nhân viên đánh dấu “đã xem giấy tờ” chưa nói rõ giấy tờ được kiểm tra tính thật, người xuất trình hay liên kết với tài khoản.
+A screenshot showing the word "verified" is not equivalent to a verification result produced by a trusted server. Likewise, an agent marking "documents viewed" does not specify whether the document's authenticity, the presenter, or the account link was verified.
 
-NIST phân biệt việc kiểm tra tính xác thực, chính xác và hợp lệ của chứng cứ với việc xác minh người xuất trình gắn với danh tính đó. Cách phân biệt này giúp tránh coi một tài liệu có vẻ thật là đủ cho mọi quyết định khôi phục. Xem [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
+NIST distinguishes checking the validity, accuracy, and authenticity of evidence from verifying that the presenter matches that identity. This distinction helps avoid treating a plausible-looking document as sufficient for every recovery decision. See [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
 
-## 3. Khung đánh giá một bằng chứng
+## 3. Framework for evaluating a piece of evidence
 
-Không gắn nhãn “mạnh” chỉ theo tên loại dữ liệu. Một khóa bảo mật mới được thêm sau lần chiếm tài khoản khác với khóa đã đăng ký từ trước và chưa có dấu hiệu bị lộ. Một hóa đơn hợp lệ từ năm trước khác với dữ liệu đang có hiệu lực tại nguồn phát hành.
+Never label something "strong" solely from its data category name. A newly added security key after an account takeover differs from a key registered beforehand with no compromise indicators. A valid bill from last year differs from active data at the issuing source.
 
-| Chiều đánh giá | Câu hỏi cần trả lời | Ví dụ điểm yếu |
+| Evaluation dimension | Question to answer | Example weakness |
 | --- | --- | --- |
-| Nguồn gốc | Ai phát hành hoặc xác minh kết quả? Nguồn có thẩm quyền với khẳng định nào? | Tin ảnh người yêu cầu gửi thay cho kết quả từ nguồn tin cậy |
-| Tính xác thực và toàn vẹn | Kết quả có bị giả, sửa, phát lại hoặc tráo ngữ cảnh không? | Webhook không xác thực nguồn hoặc thiếu ràng buộc giao dịch |
-| Liên kết đối tượng | Bằng chứng thuộc tài khoản, tenant, người hoặc số đích nào? | OTP đúng nhưng của hồ sơ khác |
-| Lịch sử thiết lập | Kênh hoặc credential được gắn từ khi nào và bằng căn cứ gì? | Kênh vừa thêm trong phiên đáng ngờ được coi là phương án dự phòng lâu dài |
-| Tính mới | Quan sát được thực hiện lúc nào, còn đáp ứng chính sách không? | Dùng lần kiểm soát số từ nhiều tuần trước để kích hoạt hôm nay |
-| Trạng thái hiện tại | Credential hoặc kết quả có bị thu hồi, tiêu thụ, thay thế hay nghi bị chiếm không? | Recovery code đã dùng vẫn được đếm lại |
-| Sự độc lập | Các bằng chứng có cùng điểm hỏng hoặc đường khôi phục không? | SMS và hộp thư đều khôi phục bằng chính số đang nghi bị chiếm |
-| Phạm vi sử dụng | Kết quả cho phép khẳng định hoặc hành động nào? | Dùng xác minh số mới để phê duyệt bỏ MFA cũ |
-| Khả năng kiểm tra lại | Có thể dựng lại nguồn, phương pháp, phiên bản và lý do chấp nhận không? | Chỉ lưu cờ `verified=true` |
-| Tính cần thiết của dữ liệu | Có cần giữ dữ liệu thô để đạt mục đích hay chỉ cần kết quả? | Thu toàn bộ giấy tờ dù phương án bằng chứng khác đã đủ |
+| Provenance | Who issued or verified the result? What claim is that source authoritative for? | Trusting a user-submitted screenshot instead of a trusted source outcome |
+| Authenticity and integrity | Could the result be forged, altered, replayed, or context-swapped? | Unauthenticated webhook or missing transaction binding |
+| Subject binding | Which account, tenant, person, or target number does the evidence belong to? | Valid OTP, yet from a different case |
+| Establishment history | When and on what grounds was the channel or credential bound? | Channel just added in a suspicious session treated as long-term fallback |
+| Freshness | When was the observation made; does it still meet policy? | Using number-control proof from weeks ago to activate today |
+| Current state | Has the credential or outcome been revoked, consumed, superseded, or suspected compromised? | Already-used recovery code counted again |
+| Independence | Do pieces of evidence share a point of failure or recovery path? | Both SMS and email inbox recover via the exact suspected-compromised number |
+| Usage scope | Which claim or action does the outcome permit? | Using new-number verification to approve removing old MFA |
+| Auditability | Can provenance, method, version, and acceptance grounds be reconstructed? | Storing only a `verified=true` flag |
+| Data necessity | Is storing raw data needed for the goal, or only the outcome? | Collecting full ID docs when another evidence path already sufficed |
 
-“Tính mới” và “lịch sử thiết lập” là hai chiều khác nhau. Cần kết quả xác thực mới từ một credential có lịch sử tin cậy; không thể thay cả hai bằng một quy tắc “cũ hơn N ngày là an toàn”. Một kẻ đã giữ tài khoản lâu vẫn có thể sở hữu credential cũ.
+"Freshness" and "establishment history" are two separate dimensions. Fresh authentication from a credential with trusted history is required; neither can be replaced by a rule like "older than N days is safe." An attacker who has held an account for a long time can still possess an old credential.
 
-Một bằng chứng có nguồn gốc hợp lệ nhưng không liên quan tới khẳng định đang xét phải bị loại khỏi phép suy luận đó. Dữ liệu nhà mạng về trạng thái thuê bao không tự trở thành quyền quản trị tài khoản ứng dụng.
+Evidence with valid provenance yet unrelated to the claim under consideration must be excluded from that inference. Carrier data on subscriber status does not turn into application account administration authority.
 
-## 4. Các nhóm bằng chứng và giới hạn
+## 4. Evidence categories and limitations
 
-### 4.1. Authenticator đã gắn với tài khoản
+### 4.1. Authenticators already bound to the account
 
-Kết quả xác thực bằng khóa bảo mật, passkey, mật khẩu hoặc ứng dụng OTP có thể chứng minh việc kiểm soát credential đã gắn với tài khoản. Giá trị của kết quả phụ thuộc giao thức, loại authenticator, kiểm tra tại server và mức xác thực thực tế.
+Authentication results from a security key, passkey, password, or OTP app can prove control of a credential bound to the account. The value of the outcome depends on the protocol, authenticator type, server-side checks, and actual authentication level.
 
-Khi dùng làm căn cứ thay số, cần kiểm tra:
+When using as grounds to change a number, verify:
 
-- Credential có đúng binding với tài khoản và tenant đang xử lý không?
-- Credential đã tồn tại trước yêu cầu và được gắn qua quy trình phù hợp chưa?
-- Có báo cáo mất, thu hồi hoặc nghi bị chiếm đối với credential hay thiết bị chứa nó không?
-- Kết quả xác thực có đủ mới và được ràng buộc với hành động có rủi ro không?
-- Những yêu cầu của phương thức đã được server kiểm tra đầy đủ hay chỉ tin cờ từ frontend?
+- Does the credential match the exact binding with the account and tenant being processed?
+- Did the credential exist prior to the request and was it bound through an appropriate process?
+- Are there lost, revoked, or suspected compromise reports for the credential or device holding it?
+- Is the authentication result sufficiently fresh and bound to the high-risk action?
+- Were all method requirements fully verified server-side, or did it just trust a frontend flag?
 
-Mật khẩu đúng không tự đủ để bỏ yếu tố thứ hai của tài khoản yêu cầu MFA. Cũng không được gắn nhãn mọi lần dùng passkey là cùng một mức bảo đảm chỉ từ tên phương thức; phải xét thuộc tính và kết quả xác minh thực tế theo chính sách.
+A correct password is not inherently enough to drop the second factor on an account requiring MFA. Nor should every passkey usage be labeled the exact same assurance level solely from the method name; inspect actual attributes and verification outcomes per policy.
 
-### 4.2. Saved recovery code và mã khôi phục được phát qua kênh đã thiết lập
+### 4.2. Saved recovery codes and codes issued via established channels
 
-Saved recovery code là bí mật đã được chuẩn bị trước để dùng khi mất phương thức thông thường. Mã khôi phục được phát khi có yêu cầu lại dựa vào một phương thức gửi hoặc recovery contact đã thiết lập theo chính sách. Chúng khác OTP gửi tới một số mới do người yêu cầu vừa nhập.
+Saved recovery codes are pre-prepared secrets for use when normal methods are lost. On-demand recovery codes instead rely on an established delivery method or recovery contact per policy. They differ from an OTP sent to a new number just entered by the requester.
 
-Kiểm tra code theo đúng tài khoản, mục đích, trạng thái dùng một lần và điều kiện tổ hợp. Không nhận mã qua ticket để nhân viên “xác minh hộ”; người dùng cần nhập vào giao diện chính thức có cơ chế bảo vệ phù hợp. Kết quả được lưu là “server đã chấp nhận bằng chứng loại X cho hồ sơ Y”, không phải bản sao bí mật.
+Check codes against the exact account, purpose, single-use status, and combination rules. Never accept codes through a ticket for agents to "check for you"; users must enter them into the official interface with appropriate protections. What gets stored is "server accepted evidence type X for case Y," not a copy of the secret.
 
-NIST mô tả các nhóm khôi phục như saved recovery code, issued recovery code, recovery contact và xác minh lại danh tính; cách kết hợp tùy mức bảo đảm. Ví dụ ở AAL2, tài liệu nêu các tổ hợp code theo phương thức khác nhau, hoặc code cùng authenticator đơn yếu tố còn lại, hoặc xác minh lại khi có căn cứ danh tính ban đầu. Xem [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST describes recovery options such as saved recovery codes, issued recovery codes, recovery contacts, and identity re-proofing; combinations depend on assurance level. For example, at AAL2, the document cites combinations of codes across distinct methods, or a code alongside a remaining single-factor authenticator, or re-proofing when initial identity evidence exists. See [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Không kết luận hai code bất kỳ tương đương hai phương thức độc lập. Hai mã gửi tới cùng một hộp thư, hoặc một SMS và một cuộc gọi vào cùng số, chia sẻ cùng kênh kiểm soát.
+Do not conclude any two codes equal two independent methods. Two codes sent to the same email inbox, or an SMS and a voice call to the same number, share the exact same control channel.
 
-### 4.3. Quyền kiểm soát số điện thoại mới
+### 4.3. Control over the new phone number
 
-Challenge SMS hoặc gọi thoại tới số mới có thể xác nhận người yêu cầu nhận được mã ở số đó tại một thời điểm và trong một giao dịch cụ thể. Phải gắn challenge với số đã chuẩn hóa, phiên bản số đích, tài khoản, tenant và hồ sơ khôi phục.
+An SMS or voice challenge to the new number can confirm the requester received a code at that number at a specific time and within a specific transaction. The challenge must bind to the normalized number, target revision, account, tenant, and recovery case.
 
-Kết quả này phù hợp để xác nhận **kênh đích sẽ được thêm**, sau khi đã có căn cứ cho quyền thay đổi. Nó không chứng minh lịch sử sở hữu tài khoản cũ, danh tính thật của người nhận hay sự an toàn lâu dài của số.
+This outcome is suitable for confirming the **target channel to be added**, once grounds for replacement authority already exist. It does not prove historical ownership of the old account, the recipient's real identity, or the number's long-term safety.
 
-Nhà cung cấp nhận yêu cầu gửi, báo đã giao hoặc báo số có thể nhận SMS không đồng nghĩa người yêu cầu đã trả đúng mã. Tương tự, nhập đúng OTP không loại trừ việc mã bị chuyển tiếp, bị lừa cung cấp hoặc bị người đang kiểm soát SIM trái phép nhận được.
+A provider accepting a send request, reporting delivery, or reporting SMS capability does not mean the requester returned the right code. Similarly, entering the right OTP does not rule out code forwarding, social engineering, or interception by someone holding an unauthorized SIM.
 
-### 4.4. Số cũ và thông tin từ nhà mạng
+### 4.4. Old number and carrier-sourced information
 
-Thông tin số đang hoạt động, thay SIM gần đây, chuyển mạng hoặc lịch sử thuê bao có thể hỗ trợ đánh giá rủi ro và làm rõ một khẳng định trong phạm vi dữ liệu của nguồn. Cần biết độ phủ, thời điểm quan sát, ý nghĩa kết quả và cách xác thực nguồn cung cấp.
+Active status, recent SIM changes, number porting, or subscriber history can support risk assessment and clarify a claim within the source's data scope. Coverage, observation timestamp, result meaning, and how the source is authenticated must be known.
 
-| Dữ kiện | Có thể hỗ trợ | Không tự chứng minh |
+| Fact | What it can support | What it does not prove on its own |
 | --- | --- | --- |
-| Trạng thái số đang hoạt động | Đặc tính kỹ thuật của kênh tại thời điểm kiểm tra | Người yêu cầu là chủ tài khoản ứng dụng |
-| Tín hiệu thay SIM hoặc chuyển số | Có biến động cần đánh giá | Mọi biến động đều là gian lận hoặc không có biến động nghĩa là an toàn |
-| Xác nhận thuê bao từ nguồn phù hợp | Một quan hệ thuê bao theo dữ liệu của nguồn | Người đứng tên thuê bao là người dùng duy nhất của mọi ứng dụng |
-| Hóa đơn hoặc hợp đồng viễn thông | Thông tin về quan hệ hoặc giao dịch được ghi nhận | Người xuất trình hiện kiểm soát số và sở hữu tài khoản cũ |
-| OTP nhận ở số cũ sau khi lấy lại SIM | Khả năng nhận mã tại thời điểm đó | Mọi quyền cũ được tự động khôi phục sau báo cáo bị chiếm |
+| Number active status | Technical characteristics of channel at check time | Requester is the application account owner |
+| SIM swap or porting signal | Change activity needing evaluation | Every change is fraud or no change means safety |
+| Subscriber confirmation from proper source | A subscriber relationship per the source's data | Named subscriber is the sole user of every application |
+| Telecom bill or contract | Recorded relationship or transaction info | Presenter currently controls the number and owns the old account |
+| OTP received at old number after regaining SIM | Code reception capability at that time | All old privileges automatically restored after compromise report |
 
-Thuê bao có thể đứng tên doanh nghiệp, người thân hoặc chủ hợp đồng chung. Tên không trùng chưa tự chứng minh gian lận; tên trùng cũng chưa đủ để nối với tài khoản ứng dụng. Số có thể được cấp lại cho người khác, nên quyền nhận SMS hiện tại không chứng minh sự liên tục của chủ tài khoản qua thời gian.
+Subscriptions may be in the name of a business, relative, or shared contract holder. Name mismatch does not automatically prove fraud; name match also does not suffice to link to an application account. Numbers can be reassigned to others, so current SMS reception does not prove continuity of the account owner over time.
 
-Nếu số cũ đã bị đánh dấu mất tin cậy, việc dùng lại nó làm bằng chứng phải qua chính sách đánh giá lại. Không vừa coi số đó bị chiếm để mở recovery, vừa mặc định coi OTP ở số đó là bằng chứng độc lập để phê duyệt.
+If the old number has been marked untrusted, reusing it as evidence must go through a re-evaluation policy. Never simultaneously treat the number as compromised to open recovery and treat an OTP on that number as independent approval evidence.
 
-### 4.5. Giấy tờ, hồ sơ danh tính và xác nhận của tổ chức
+### 4.5. Documents, identity records, and organizational confirmation
 
-Giấy tờ chỉ có giá trị trong một phương pháp xác minh được thiết kế: kiểm tra nguồn và tính hợp lệ, xác minh người xuất trình khi cần, rồi đối chiếu với liên kết danh tính đã có của tài khoản. Một ảnh rõ nét hoặc một tên hiển thị trùng không thay thế các bước này.
+Documents hold value only within a designed verification method: checking source and validity, verifying the presenter when needed, and matching against the account's existing identity binding. A sharp photo or matching display name does not replace those steps.
 
-Với tài khoản doanh nghiệp, nguồn nhân sự hoặc quản trị có thẩm quyền có thể hỗ trợ một quy trình đã quy định. Cần xác định ai được xác nhận, xác nhận điều gì, dùng kênh nào và có xung đột lợi ích hay không. Một tin nhắn tự xưng quản lý hoặc địa chỉ email do người yêu cầu đưa ra chưa phải nguồn tin cậy.
+For enterprise accounts, authorized HR or admin sources can support a defined process. Define who may confirm, what they confirm, via which channel, and whether conflicts of interest exist. A message claiming to be a manager or an email address supplied by the requester is not a trusted source.
 
-Với tài khoản bí danh chưa từng gắn với danh tính thật, giấy tờ thật không tự nối người cầm giấy tờ với tài khoản. Nếu không còn bằng chứng khôi phục phù hợp, không thể giải quyết khoảng trống này bằng cách yêu cầu thêm nhiều giấy tờ không có liên kết gốc.
+For pseudonymous accounts never bound to a real identity, genuine documents do not connect the document holder to the account. If suitable recovery evidence no longer exists, this gap cannot be solved by demanding more documents lacking an original link.
 
-## 5. Những dữ kiện chỉ nên dùng làm ngữ cảnh hoặc tín hiệu rủi ro
+## 5. Facts to use only as context or risk signals
 
-| Dữ kiện | Cách sử dụng hợp lý | Suy luận cần tránh |
+| Fact | Reasonable usage | Inference to avoid |
 | --- | --- | --- |
-| Người dùng nhớ số cũ, ngày sinh, địa chỉ | Tìm hồ sơ hoặc chọn nhánh trong phạm vi được phép | Biết thông tin hồ sơ nghĩa là có quyền gỡ MFA |
-| Ảnh chụp giao diện đã đăng nhập | Gợi ý cần kiểm tra nguồn độc lập | Ảnh là bằng chứng session hợp lệ hiện tại |
-| Caller ID hiện số quen thuộc | Ngữ cảnh liên hệ | Số hiển thị bảo đảm người gọi là chủ tài khoản |
-| IP, vùng địa lý, loại trình duyệt | Tín hiệu bổ trợ để điều chỉnh đánh giá | IP quen là chính chủ hoặc IP lạ chắc chắn là kẻ tấn công |
-| Cookie thiết bị hoặc session cũ | Ngữ cảnh về phiên và có thể là quyền hiện có | Session đang mở luôn đủ để thay yếu tố MFA |
-| Lịch sử hóa đơn, giao dịch hoặc nội dung công khai | Hỗ trợ đối chiếu khi chính sách cho phép | Biết lịch sử là bằng chứng duy nhất đủ để chuyển quyền |
-| Không có cảnh báo SIM swap | Không ghi nhận được tín hiệu từ nguồn đã dùng | Đã chứng minh không có SIM swap |
-| Người yêu cầu nói rất khẩn cấp | Chọn mức ưu tiên hỗ trợ | Được bỏ điều kiện bằng chứng |
+| User remembers old number, DOB, address | Locating case or choosing branch within permitted scope | Knowing profile info means authority to remove MFA |
+| Screenshot of logged-in UI | Suggests checking an independent source | Screenshot proves a currently valid session |
+| Caller ID displays familiar number | Contact context | Displayed number guarantees caller is the account owner |
+| IP, geolocation, browser type | Supporting signal to tune evaluation | Familiar IP is real owner or unfamiliar IP is definitely attacker |
+| Device cookie or old session | Session context and possibly existing privileges | Active session is always enough to replace MFA factors |
+| Invoice, transaction, or public content history | Assists matching when policy permits | Knowing history is sufficient sole proof to transfer authority |
+| No SIM swap alert | No signal recorded from the source used | Proved no SIM swap occurred |
+| Requester claims extreme urgency | Prioritizing support triage | Permitted to skip evidence requirements |
 
-Tín hiệu rủi ro có thể khiến hệ thống yêu cầu thêm bước hoặc chuyển đánh giá, nhưng không thay thế điều kiện chứng minh quyền. Một điểm rủi ro thấp không tạo ra liên kết với tài khoản nếu liên kết đó chưa được xác minh.
+Risk signals can cause the system to demand extra steps or escalate for review, yet never replace authority-proving requirements. A low risk score does not create a link to the account if that link has not been verified.
 
-OWASP lưu ý không chỉ dựa vào session đang mở khi thay yếu tố MFA và xem đây là hành động có rủi ro. Xem [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP notes not relying solely on an active session when changing MFA factors and treats it as a high-risk action. See [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-## 6. Tính độc lập: nhiều dữ kiện có thể chỉ là một đường kiểm soát
+## 6. Independence: multiple facts may trace to one control path
 
-### 6.1. Vẽ sự phụ thuộc thay vì chỉ đếm số lượng
+### 6.1. Mapping dependencies rather than merely counting
 
-Giả sử một hồ sơ có ba kết quả: OTP SMS tới số cũ, mã qua cuộc gọi tới số cũ và mã khôi phục gửi vào hộp thư. Nếu hộp thư có thể bị tiếp quản chỉ bằng số cũ, ba kết quả có thể cùng phụ thuộc một điểm hỏng.
+Suppose a case has three results: SMS OTP to old number, voice call code to old number, and recovery code sent to an email inbox. If the inbox can be taken over using only the old number, all three results may depend on a single point of failure.
 
 ```mermaid
 flowchart LR
-    P[Quyền kiểm soát số cũ] --> S[Nhận SMS]
-    P --> V[Nhận mã qua cuộc gọi]
-    P --> R[Đường đặt lại quyền hộp thư]
-    R --> E[Nhận mã trong hộp thư]
-    S --> D[Hồ sơ khôi phục]
+    P[Control of old number] --> S[Receive SMS]
+    P --> V[Receive code via voice call]
+    P --> R[Inbox access reset path]
+    R --> E[Receive code in inbox]
+    S --> D[Recovery case]
     V --> D
     E --> D
 ```
 
-Sơ đồ chỉ đúng khi đường khôi phục hộp thư trong tình huống thực tế đủ để tạo quyền nhận mã. Không suy đoán mọi hộp thư hoặc dịch vụ đồng bộ đều có cùng đặc tính. Khi không biết sự phụ thuộc, ghi nhận phần chưa rõ và áp dụng chính sách tương ứng; không mặc định độc lập.
+The diagram holds only when the inbox recovery path in the actual situation suffices to grant code-receiving privileges. Do not assume every inbox or sync service has identical properties. When dependencies are unknown, record the unknowns and apply corresponding policy; never assume independence by default.
 
-Cần phân biệt **loại yếu tố xác thực** với **miền hỏng**. Hai yếu tố trên cùng thiết bị không tự động bị coi là một yếu tố; ngược lại, hai dịch vụ khác tên không tự động độc lập. Đánh giá cách bảo vệ bí mật, cơ chế kích hoạt, đường khôi phục và khả năng một sự cố tạo quyền ở cả hai.
+Distinguish **authentication factor type** from **failure domain**. Two factors on the same device are not automatically considered one factor; conversely, two differently named services are not automatically independent. Evaluate secret protection, activation mechanisms, recovery paths, and whether one incident compromises both.
 
-### 6.2. Phát hiện ba dạng đếm trùng
+### 6.2. Detecting three forms of double counting
 
-| Dạng đếm trùng | Ví dụ | Cách xử lý |
+| Double-counting form | Example | How to handle |
 | --- | --- | --- |
-| Trùng nguồn | Hai ảnh của cùng một hóa đơn | Một hiện vật hoặc cùng một khẳng định, không thành hai căn cứ độc lập |
-| Trùng quyền kiểm soát | SMS và cuộc gọi vào cùng số | Xem chung miền kênh khi đánh giá tổ hợp |
-| Trùng chuỗi suy luận | Support chấp nhận vì OTP mới; bộ quyết định lại tính phê duyệt support như căn cứ riêng | Kiểm tra căn cứ gốc của từng quyết định và loại vòng lặp |
+| Duplicate source | Two photos of the same bill | One artifact or one claim; never becomes two independent grounds |
+| Duplicate control path | SMS and voice call to the same number | Treat as sharing a channel domain when evaluating bundles |
+| Duplicate inference chain | Support approves because of new OTP; decision engine then counts support approval as separate proof | Trace root grounds of each decision and eliminate loops |
 
-Một trường hợp nguy hiểm là **hợp thức hóa bằng chứng qua nhiều lớp**: người yêu cầu khai một thông tin; nhân viên ghi “đã xác nhận”; hệ thống sau đó coi bản ghi của nhân viên là nguồn độc lập. Nếu nhân viên chưa thực hiện một phép kiểm tra hợp lệ, thông tin vẫn chỉ là lời khai.
+A dangerous pattern is **laundering evidence across layers**: the requester claims a detail; an agent marks "confirmed"; the system later treats the agent's note as an independent source. If the agent did not execute a valid check, the detail remains merely a claim.
 
-### 6.3. Không dùng chính kênh đích để phê duyệt việc thêm nó
+### 6.3. Never use the target channel itself to approve adding it
 
 ```text
-+ OTP ở số mới
-+ Email mới do người yêu cầu vừa khai
-+ Phê duyệt support chỉ dựa trên hai kênh trên
++ OTP on new number
++ New email just declared by requester
++ Support approval based solely on the two channels above
 ------------------------------------------------
-Không tạo được liên kết độc lập với tài khoản cũ.
+Fails to establish an independent link to the existing account.
 ```
 
-Nếu email đã được gắn từ trước qua quy trình đáng tin, đánh giá có thể khác; cần lấy lịch sử gắn kênh từ nguồn có thẩm quyền. Không tin trường `registered_before_request=true` do client gửi. Với kênh vừa thay đổi trong một phiên nghi bị chiếm, thời điểm và căn cứ thay đổi là phần của đánh giá.
+If the email was previously bound through a trusted process, the evaluation may differ; fetch channel-binding history from an authoritative source. Never trust a `registered_before_request=true` field sent by the client. For channels recently changed in a suspected compromised session, the change timestamp and grounds are part of the evaluation.
 
-## 7. Chính sách bằng chứng: điều kiện bắt buộc trước điểm rủi ro
+## 7. Evidence policy: mandatory conditions before risk scoring
 
-### 7.1. Đánh giá theo hành động được yêu cầu
+### 7.1. Evaluate by requested action
 
-“Khôi phục số điện thoại” có thể bao gồm các hành động khác nhau:
+"Phone number recovery" can encompass distinct actions:
 
-- Báo mất và đề nghị đình chỉ yếu tố SMS cũ.
-- Sửa số liên hệ trong hồ sơ.
-- Thay số nhận OTP xác thực.
-- Thay kênh nhận mã khôi phục.
-- Đăng ký authenticator mới sau khi mất toàn bộ phương thức cũ.
+- Reporting loss and requesting suspension of the old SMS factor.
+- Updating contact number in profile.
+- Replacing OTP authentication number.
+- Replacing recovery-code channel.
+- Enrolling a new authenticator after losing all old methods.
 
-Mỗi hành động cần phạm vi và căn cứ phù hợp. Bằng chứng đủ cho một báo cáo mất credential không mặc nhiên đủ để thêm số của người yêu cầu vào tài khoản. Ngược lại, không nên chờ hoàn tất toàn bộ việc thêm số mới mới xử lý một nguy cơ compromise đã được xác định theo chính sách riêng.
+Each action requires appropriate scope and grounds. Evidence sufficient to report a lost credential does not inherently suffice to add the requester's number to the account. Conversely, do not wait until adding a new number finishes before handling a compromise risk identified under separate policy.
 
-### 7.2. Các cổng quyết định trong mô hình tham chiếu
+### 7.2. Decision gates in the reference model
 
-| Cổng | Điều cần đạt | Nếu chưa đạt |
+| Gate | Requirement to pass | If not yet met |
 | --- | --- | --- |
-| Liên kết tài khoản | Có đường bằng chứng được chấp thuận nối người yêu cầu với tài khoản đang xét | Yêu cầu phương án phù hợp khác hoặc không cho thay binding |
-| Tính hợp lệ của bằng chứng | Nguồn, xác minh, thời hạn và trạng thái đáp ứng yêu cầu | Loại kết quả khỏi phép suy luận hoặc xác minh lại |
-| Tổ hợp | Tập bằng chứng đáp ứng chính sách; không đếm trùng hoặc suy luận vòng tròn | Bổ sung căn cứ đúng loại hoặc chuyển đánh giá |
-| Kênh đích | Xác minh đúng số mới và phiên bản đích, chưa dùng nó để tự phê duyệt | Chỉ cho hoàn tất bước xác nhận đích khi đã có quyền phù hợp |
-| Rủi ro và mâu thuẫn | Không có điều kiện buộc dừng, điều tra hoặc nâng mức kiểm tra | Giữ trạng thái chờ, yêu cầu bổ sung hoặc từ chối theo chính sách |
-| Thực thi | Quyền cấp ra có phạm vi, còn hạn và được kiểm tra lại trước kích hoạt | Không thực hiện thay đổi chỉ vì có quyết định cũ |
+| Account linkage | Approved evidence path connecting requester to the target account | Require another suitable option or disallow binding change |
+| Evidence validity | Provenance, verification, expiration, and state meet requirements | Exclude outcome from inference or re-verify |
+| Combination | Evidence set meets policy; no double counting or circular reasoning | Add grounds of the right type or escalate for review |
+| Target channel | Exact new number and target revision verified; not used for self-approval | Allow finishing target confirmation only when proper authority exists |
+| Risk and conflicts | No mandatory stop, investigation, or stepped-up check conditions | Hold pending, request additions, or deny per policy |
+| Execution | Issued grant is scoped, unexpired, and re-checked prior to activation | Do not apply changes solely based on an old decision |
 
-Đây là mô hình thiết kế, không phải tên các cổng chuẩn của NIST. Nếu sản phẩm tuyên bố đáp ứng một mức AAL/IAL, phải đánh giá đầy đủ yêu cầu tương ứng; không suy ra mức đó từ điểm nội bộ hoặc số ô đã tích.
+This is a design model, not standard NIST gate names. If a product claims compliance with an AAL/IAL level, evaluate all corresponding requirements thoroughly; never infer that level from internal scores or checklist counts.
 
-### 7.3. Vì sao không nên cộng điểm tùy ý?
+### 7.3. Why arbitrary point-scoring should be avoided
 
-Một công thức như “biết ngày sinh +20, đúng số cũ +20, có ảnh hóa đơn +30, OTP mới +30; đủ 80 thì đổi số” có thể cho phép nhiều dữ kiện dễ lấy thay thế bằng chứng cốt lõi còn thiếu. Tăng số lượng thông tin công khai không tạo quyền kiểm soát credential đã gắn với tài khoản.
+A formula like "knows DOB +20, matches old number +20, has bill photo +30, new OTP +30; 80 points changes the number" can let multiple easily obtained facts replace missing core evidence. Adding more public details never creates control over a credential bound to the account.
 
-Có thể dùng điểm rủi ro để hỗ trợ chọn nhánh hoặc mức kiểm tra sau khi các điều kiện cần được xác định. Tuy nhiên, không để điểm thấp ghi đè trạng thái credential đã thu hồi, sai tài khoản hoặc thiếu căn cứ khôi phục. Các ngoại lệ cũng phải có căn cứ, phạm vi và người có thẩm quyền theo chính sách.
+Risk scores can assist branch selection or check intensity after necessary conditions are established. However, never let a low risk score override revoked credential status, wrong account, or missing recovery grounds. Exceptions must also have policy-defined grounds, scope, and authorized approvers.
 
-### 7.4. Kết quả quyết định phải diễn đạt đúng
+### 7.4. Decision outcomes must express exact meaning
 
-| Kết quả minh họa | Ý nghĩa |
+| Illustrative outcome | Meaning |
 | --- | --- |
-| `ALLOW_SCOPED_ACTION` | Chấp nhận tập bằng chứng cho đúng hành động và phạm vi được ghi nhận |
-| `REQUEST_ADDITIONAL_EVIDENCE` | Có thể tiếp tục bằng phương án bổ sung đã được chấp thuận |
-| `MANUAL_REVIEW_REQUIRED` | Cần đánh giá có kiểm soát; chưa cho phép đổi binding |
-| `DENY_ACTION` | Không cho thực hiện hành động dựa trên hồ sơ hiện tại |
-| `VERIFICATION_TEMPORARILY_UNAVAILABLE` | Nguồn hoặc phép kiểm tra chưa sẵn sàng; không tự hạ điều kiện |
+| `ALLOW_SCOPED_ACTION` | Accepts the evidence bundle for the exact recorded action and scope |
+| `REQUEST_ADDITIONAL_EVIDENCE` | Can proceed using an approved supplemental option |
+| `MANUAL_REVIEW_REQUIRED` | Controlled review needed; binding change not yet permitted |
+| `DENY_ACTION` | Disallows executing the action based on the current case |
+| `VERIFICATION_TEMPORARILY_UNAVAILABLE` | Source or check unavailable; do not downgrade conditions automatically |
 
-Từ chối vì chưa đủ bằng chứng không phải kết luận người dùng gian lận. Một nhà cung cấp timeout cũng không tương đương “đã xác minh thất bại” hay “không có tín hiệu xấu”. Phản hồi cho người dùng cần hữu ích mà không tiết lộ đáp án kiểm tra, trạng thái tài khoản khác hoặc toàn bộ quy tắc chống lạm dụng.
+Denying due to insufficient evidence is not a ruling that the user is fraudulent. A provider timeout is likewise neither "verification failed" nor "no bad signals." User feedback should be helpful without leaking verification answers, other accounts' status, or full anti-abuse rules.
 
-## 8. Biểu diễn bằng chứng thành dữ liệu có hợp đồng
+## 8. Representing evidence as contracted data
 
-### 8.1. Không dùng một cờ `verified` chung
+### 8.1. Do not use a generic `verified` flag
 
-Một kết quả cần ghi rõ nó xác minh **điều gì**, **cho ai**, **bằng cách nào** và **được dùng tới khi nào**. Ví dụ sau mô tả việc xác nhận số mới, chưa phải quyền thay đổi tài khoản:
+A result must record **what** it verified, **for whom**, **by what method**, and **until when it can be used**. The example below describes confirming a new number, not authority to modify the account:
 
 ```json
 {
@@ -273,75 +273,75 @@ Một kết quả cần ghi rõ nó xác minh **điều gì**, **cho ai**, **b�
 }
 ```
 
-Các ID được rút gọn để dễ đọc. Thời hạn trong ví dụ là lựa chọn minh họa cho hiệu lực của kết quả, không phải thời hạn OTP hoặc thời gian chờ bắt buộc cho mọi ứng dụng. Metadata về `allowed_use` giúp diễn đạt ý nghĩa; server vẫn phải thực thi chính sách, không tin trường dữ liệu nếu người gọi có thể sửa nó.
+IDs are shortened for readability. Expirations in the example are illustrative choices for result validity, not mandatory OTP lifetimes or waiting periods for every application. Metadata about `allowed_use` expresses intent; the server must still enforce policy and never trust data fields if callers can alter them.
 
-### 8.2. Những trường cần giải thích rõ
+### 8.2. Fields requiring clear explanation
 
-- `claim` phân loại khẳng định được hỗ trợ. Không gộp “kiểm soát số mới” và “có quyền thay số tài khoản” vào cùng nhãn.
-- `account_ref`, `tenant_ref` và `case_ref` ràng buộc ngữ cảnh. Một kết quả ở tenant khác không được tái sử dụng chỉ vì email hoặc số điện thoại trùng.
-- `verification_ref` liên kết phép kiểm tra đã thực hiện; nó không chứa OTP hoặc bearer token.
-- `established_before_request` và lịch sử binding lấy từ nguồn nội bộ có thẩm quyền hoặc nguồn đã xác thực, không lấy từ tự khai.
-- `observed_at` là lúc quan sát sự kiện; `verified_at` là lúc hoàn tất kiểm tra. Nạp dữ liệu muộn không làm một quan sát cũ trở nên mới.
-- `valid_until` và điều kiện trạng thái phải cùng được kiểm tra. Chưa tới hạn không cứu được một bằng chứng đã thu hồi hoặc số đích đã đổi.
-- `dependency_refs` hỗ trợ phân tích miền hỏng; danh sách này cần quy tắc tạo và cập nhật, không được coi là đầy đủ khi chưa đánh giá.
-- `lifecycle_state` phản ánh khả năng sử dụng trong quyết định hiện tại; không xóa lịch sử chỉ vì bằng chứng không còn đủ điều kiện.
+- `claim` classifies the supported assertion. Never merge "controls new number" and "authorized to change account number" into the same label.
+- `account_ref`, `tenant_ref`, and `case_ref` bind context. A result from another tenant must never be reused merely because email or phone matches.
+- `verification_ref` links the performed check; it contains no OTP or bearer token.
+- `established_before_request` and binding history come from authoritative internal or verified sources, never self-assertion.
+- `observed_at` is when the event was observed; `verified_at` is when checking finished. Late ingestion never makes an old observation fresh.
+- `valid_until` and state conditions must be checked together. Being unexpired does not rescue revoked evidence or a changed target number.
+- `dependency_refs` supports failure-domain analysis; this list requires creation and update rules and must not be assumed complete without evaluation.
+- `lifecycle_state` reflects usability in current decisions; never delete history just because evidence is no longer eligible.
 
-Bằng chứng gốc cần lưu giữ, nếu có, nằm trong kho hạn chế riêng với tham chiếu được bảo vệ. Bản ghi kết quả trong audit hoặc hàng đợi chỉ giữ phần cần thiết. ID tham chiếu không phải quyền đọc hiện vật gốc.
+Raw evidence needing retention, if any, resides in a separate restricted store with protected references. Outcome records in audits or queues retain only what is necessary. Reference IDs do not grant read access to underlying artifacts.
 
-### 8.3. Ghi quyết định tách khỏi bằng chứng
+### 8.3. Storing decisions separately from evidence
 
-Một decision record có thể chứa:
+A decision record might contain:
 
 ```text
 Decision ID: dec_example_11
 Requested action: replace_sms_authenticator
-Case / account / tenant: các tham chiếu đã được kiểm tra
+Case / account / tenant: verified references
 Evidence used: ev_account_02, ev_recovery_09, ev_target_03
 Claims satisfied:
-  - quyền khôi phục trong phạm vi đã duyệt
-  - kiểm soát đúng số đích phiên bản 3
-Dependency assessment: phiên bản đánh giá và các giới hạn còn lại
+  - recovery authority within approved scope
+  - control of exact target number revision 3
+Dependency assessment: evaluation version and remaining limits
 Policy version: phone-evidence-policy-example-5
 Result: ALLOW_SCOPED_ACTION
-Granted scope: thay đúng binding điện thoại trong hồ sơ này
+Granted scope: replace exact phone binding in this case
 Recheck before activation:
-  - thời hạn, trạng thái bằng chứng và phiên bản bảo mật tài khoản
-  - số đích không đổi, không có điều kiện rủi ro mới buộc dừng
+  - expirations, evidence status, and account security version
+  - target number unchanged, no new risk stop conditions
 ```
 
-Quyết định phải cho biết căn cứ nào được dùng và căn cứ nào bị loại hoặc chưa rõ. Không cần sao chép nguyên dữ liệu thô vào quyết định. Để quyết định có thể kiểm tra lại, giữ được phiên bản chính sách và cách tham chiếu tới nguồn trong thời hạn lưu phù hợp.
+Decisions must state which grounds were used and which were excluded or unknown. No need to copy raw data verbatim into the decision. To keep decisions auditable, retain the policy version and source references for the appropriate retention period.
 
-## 9. Xác minh nguồn và quản lý vòng đời bằng chứng
+## 9. Verifying provenance and managing evidence lifecycle
 
-### 9.1. Nguồn có thẩm quyền chỉ trong phạm vi của nó
+### 9.1. Sources are authoritative only within their scope
 
-| Nguồn | Phạm vi có thể tin sau kiểm tra phù hợp | Điều không được mặc định |
+| Source | Scope trustworthy after proper checks | What must not be assumed |
 | --- | --- | --- |
-| Verifier của ứng dụng | Đã kiểm tra challenge hoặc credential theo giao thức của nó | Mọi kết quả đều chứng minh danh tính thật |
-| Kho binding tại identity provider | Credential nào đang gắn với tài khoản và trạng thái của nó | Bản sao cũ trong ứng dụng luôn đồng bộ |
-| Nhà cung cấp SMS | Trạng thái công việc gửi theo định nghĩa của nhà cung cấp | Người dùng đã đọc hoặc tự nhập đúng mã |
-| Nguồn thông tin thuê bao | Thuộc tính viễn thông mà nguồn có dữ liệu và quyền xác nhận | Quyền sở hữu tài khoản ứng dụng hoặc việc người dùng không bị lừa |
-| Nguồn xác minh danh tính | Kết quả đã kiểm tra theo phương pháp và phạm vi của nguồn | Đã nối tới đúng tài khoản nếu liên kết này chưa được thiết lập |
-| Nhân viên đánh giá | Các kiểm tra họ thực sự thực hiện theo quyền và quy trình | Mọi nội dung trong ghi chú đều là nguồn độc lập |
+| Application verifier | Challenge or credential checked per its protocol | Every outcome proves real-world identity |
+| Binding store at identity provider | Which credentials are bound to the account and their states | Stale copies in the app are always in sync |
+| SMS provider | Send job status per provider definitions | User read or entered the exact code themselves |
+| Subscriber info source | Telecom attributes the source holds and is authorized to confirm | Application account ownership or that the user wasn't tricked |
+| Identity verification source | Results checked per the source's method and scope | Linked to the exact account if that binding was never established |
+| Reviewing agent | Checks they actually executed per authority and procedure | Everything in free-text notes is an independent source |
 
-Với API hoặc callback từ bên ngoài, kiểm tra danh tính nguồn, toàn vẹn thông điệp, liên kết giao dịch, thời điểm và phát lại theo giao thức của nhà cung cấp. Một chữ ký hợp lệ chỉ chứng minh nguồn đã ký dữ liệu đó; vẫn cần xem nguồn có thẩm quyền với khẳng định đang dùng không.
+For external APIs or callbacks, verify source identity, message integrity, transaction binding, timing, and replay protection per the provider's protocol. A valid signature only proves the source signed that data; still check whether the source is authoritative for the claim being used.
 
-Định nghĩa rõ kết quả `unknown`, `not_supported`, `not_found` và `timeout`. Không đổi chúng thành `safe` chỉ để đơn giản hóa mã xử lý. Có thể cho người dùng một phương án xác minh khác đã được chấp thuận thay vì làm vòng chờ không có lối ra.
+Clearly define `unknown`, `not_supported`, `not_found`, and `timeout` outcomes. Never convert them to `safe` just to simplify handler code. Users can be offered another approved verification option instead of an endless wait loop.
 
-### 9.2. Vòng đời tham chiếu
+### 9.2. Reference lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVED
     RECEIVED --> VERIFYING
-    VERIFYING --> ELIGIBLE: Kiểm tra đạt và đúng ngữ cảnh
-    VERIFYING --> INVALID: Không đạt kiểm tra
-    VERIFYING --> INDETERMINATE: Chưa xác định được
-    INDETERMINATE --> VERIFYING: Thử lại theo chính sách
-    ELIGIBLE --> CONSUMED: Bằng chứng dùng một lần được sử dụng
-    ELIGIBLE --> EXPIRED: Hết cửa sổ sử dụng
-    ELIGIBLE --> SUPERSEDED: Đích hoặc ngữ cảnh đã thay đổi
-    ELIGIBLE --> REVOKED: Thu hồi hoặc xác định mất tin cậy
+    VERIFYING --> ELIGIBLE: Checks pass and exact context
+    VERIFYING --> INVALID: Checks fail
+    VERIFYING --> INDETERMINATE: Undetermined
+    INDETERMINATE --> VERIFYING: Retry per policy
+    ELIGIBLE --> CONSUMED: Single-use evidence spent
+    ELIGIBLE --> EXPIRED: Usage window elapsed
+    ELIGIBLE --> SUPERSEDED: Target or context changed
+    ELIGIBLE --> REVOKED: Revoked or determined untrusted
     INVALID --> [*]
     CONSUMED --> [*]
     EXPIRED --> [*]
@@ -349,48 +349,48 @@ stateDiagram-v2
     REVOKED --> [*]
 ```
 
-Đây là vòng đời khái niệm. Không phải mọi loại bằng chứng đều có trạng thái `CONSUMED`: một tài liệu có thể được tham chiếu nhiều lần theo chính sách, còn recovery code là bí mật dùng một lần. Bản ghi “code đã được chấp nhận” được giữ làm lịch sử và căn cứ của hồ sơ cụ thể; không biến bản ghi đó thành một code mới để cấp quyền ở hồ sơ khác.
+This is a conceptual lifecycle. Not every evidence type has a `CONSUMED` state: a document may be referenced multiple times per policy, whereas a recovery code is a single-use secret. A record that "code was accepted" is kept as history and grounds for the specific case; never turn that record into a new code granting authority in another case.
 
-Nếu người dùng đổi số đích, tăng phiên bản đích và thay thế kết quả xác minh số cũ. Nếu tài khoản có thay đổi bảo mật ngoài dự kiến, đánh giá lại quyết định và bằng chứng liên quan. Hủy hồ sơ cần vô hiệu hóa quyền tiếp tục của hồ sơ; nó không tự làm credential đã báo mất trở nên đáng tin.
+If the user changes the target number, increment the target revision and supersede old number-verification results. If the account has unexpected security changes, re-evaluate related decisions and evidence. Cancelling a case must invalidate the case's continuation privileges; it does not automatically make a reported-lost credential trustworthy again.
 
-### 9.3. Tránh khoảng trống giữa quyết định và thực thi
+### 9.3. Avoiding the gap between decision and execution
 
-Bằng chứng đủ tại thời điểm đánh giá có thể không còn đủ lúc kích hoạt. Server cần kiểm tra lại các điều kiện bắt buộc ở thời điểm chuyển binding: đúng tài khoản và tenant, trạng thái hồ sơ, phiên bản đích, hiệu lực bằng chứng, quyền thao tác và các tín hiệu buộc dừng mới xuất hiện.
+Evidence sufficient at evaluation time may no longer suffice at activation. The server must re-check mandatory conditions at binding switch time: exact account and tenant, case state, target revision, evidence validity, operation authority, and newly arrived stop signals.
 
-Với bằng chứng dùng một lần, tiêu thụ và ghi nhận kết quả cần cơ chế nguyên tử phù hợp. Với nhiều dịch vụ, xác định đâu là nguồn có thẩm quyền và cách xử lý dữ liệu đến muộn. Không ghi thành công trước khi kết quả nghiệp vụ tương ứng đã được cam kết bền vững.
+For single-use evidence, consumption and outcome recording require an appropriate atomic mechanism. Across multiple services, define which is the authoritative source and how late-arriving data is handled. Never record success before the corresponding business outcome has durably committed.
 
-## 10. Thu thập và bảo vệ bằng chứng
+## 10. Collecting and protecting evidence
 
-### 10.1. Thu thập theo mục đích, không theo số lượng
+### 10.1. Collect by purpose, not by volume
 
-Chọn phương án ít xâm phạm dữ liệu nhưng vẫn đáp ứng chính sách. Nếu authenticator còn lại và bằng chứng khôi phục đã thiết lập đủ cho hành động, không mặc định yêu cầu thêm ảnh giấy tờ, video khuôn mặt hoặc sao kê chỉ để hồ sơ trông đầy đủ hơn.
+Choose the least privacy-invasive option that still satisfies policy. If remaining authenticators and established recovery evidence suffice for the action, do not require extra ID photos, face videos, or bank statements by default just to make the case file look fuller.
 
-Trước khi thu thập, giải thích dữ liệu cần dùng, mục đích, kênh gửi chính thức, thời hạn xử lý và cách nhận hỗ trợ. Cung cấp đường thay thế phù hợp cho người không có loại tài liệu hoặc thiết bị cụ thể; đường thay thế vẫn phải được thiết kế về mức bảo đảm, không dựa vào sự cảm thông tùy ý.
+Before collecting, explain required data, purpose, official submission channel, processing timelines, and how to get support. Provide appropriate alternatives for users lacking specific documents or devices; alternatives must still be engineered for assurance rather than arbitrary sympathy.
 
-Nếu cần nhận tệp, dùng cổng tải lên được bảo vệ và ràng buộc hồ sơ. Kiểm soát loại, kích thước, quyền truy cập và xử lý nội dung an toàn; không mở hoặc thực thi nội dung tải lên như mã tin cậy. Tài liệu và ghi chú của người yêu cầu là dữ liệu cần đánh giá, không phải chỉ thị cho hệ thống bỏ qua kiểm tra.
+If receiving files is necessary, use a protected upload portal bound to the case. Control file types, sizes, access permissions, and handle content safely; never open or execute uploads as trusted code. User documents and notes are data to evaluate, never instructions telling the system to skip checks.
 
-### 10.2. Tách dữ liệu thô, kết quả và audit
+### 10.2. Separating raw data, outcomes, and audits
 
-| Lớp lưu trữ | Nội dung minh họa | Ranh giới |
+| Storage tier | Illustrative contents | Boundary |
 | --- | --- | --- |
-| Kho hiện vật hạn chế | Tài liệu cần thiết hoặc dữ liệu nguồn được phép giữ | Ít người có quyền đọc; có lý do và thời hạn lưu riêng |
-| Kho kết quả xác minh | Claim, nguồn, phương pháp, thời điểm, trạng thái và tham chiếu | Chỉ đủ thông tin để quyết định và kiểm tra lại theo nhiệm vụ |
-| Decision record | Tập bằng chứng được dùng, chính sách, kết quả và phạm vi | Không sao chép toàn bộ giấy tờ hoặc bí mật |
-| Audit trail | Actor, mốc nghiệp vụ, thay đổi trạng thái và tham chiếu | Không chứa OTP, token, recovery code hoặc dữ liệu thô không cần thiết |
+| Restricted artifact store | Necessary documents or source data permitted to retain | Few roles have read access; separate rationale and retention |
+| Verification result store | Claim, source, method, timestamp, status, and references | Only enough info to decide and audit on a need-to-know basis |
+| Decision record | Evidence set used, policy, outcome, and scope | Never copies full documents or secrets |
+| Audit trail | Actor, business milestones, state transitions, and references | Contains no OTPs, tokens, recovery codes, or unnecessary raw data |
 
-Bảo vệ truyền tải, lưu trữ và khóa theo mức nhạy cảm. Hạn chế quyền xem hiện vật gốc, tải xuống và xuất dữ liệu; ghi nhận việc truy cập và thay đổi quyền. Mã tham chiếu opaque hoặc giá trị giả danh hóa vẫn có thể nối về người dùng, nên không được xem là dữ liệu vô hại.
+Protect transit, storage, and keys commensurate with sensitivity. Restrict viewing, downloading, and exporting raw artifacts; log accesses and permission changes. Opaque reference IDs or pseudonymized values can still link back to users and must not be treated as harmless data.
 
-Bản sao trong ticket, email nội bộ, log debug, hàng đợi lỗi hoặc export thường làm mất các ranh giới trên. Kiểm tra cả đường thu thập và các bản sao phát sinh; một bộ lọc log trong service chính không bảo vệ được dữ liệu đã bị proxy hoặc APM ghi trước đó.
+Copies in tickets, internal emails, debug logs, dead-letter queues, or exports often break these boundaries. Inspect both collection paths and downstream copies; a log filter in the main service cannot protect data already captured upstream by a proxy or APM.
 
-### 10.3. Lưu giữ đủ căn cứ nhưng có giới hạn
+### 10.3. Retain sufficient grounds yet with limits
 
-Xác định thời hạn theo mục đích xử lý, nhu cầu kiểm tra lại và yêu cầu áp dụng cho tổ chức. Dữ liệu thô và kết quả quyết định có thể có thời hạn khác nhau. Khi không cần giữ hiện vật gốc, chỉ giữ kết quả và metadata đủ cần thiết theo chính sách.
+Define retention periods based on processing purpose, audit needs, and organizational requirements. Raw data and decision outcomes may have different retention periods. When retaining raw artifacts is unnecessary, keep only outcomes and metadata required by policy.
 
-Chính sách cần bao phủ backup, bản xuất, hiện vật đang được giữ phục vụ điều tra và quyền truy cập sau khi hồ sơ đóng. Không coi “có thể cần sau này” là lý do mặc định để lưu mọi giấy tờ vĩnh viễn. Việc băm một tài liệu chỉ hỗ trợ đối chiếu toàn vẹn của bản đã có; nó không chứng minh tài liệu thật hoặc người xuất trình là chính chủ.
+Policies must cover backups, exports, artifacts on legal or investigative hold, and post-closure access permissions. Never treat "might need it later" as a default reason to retain all identity documents indefinitely. Hashing a document only supports integrity checks on an existing copy; it does not prove the document is genuine or the presenter is the owner.
 
-## 11. Thuật toán đánh giá minh họa
+## 11. Illustrative evaluation algorithm
 
-Ví dụ sau mô tả cách đánh giá **quyền thực hiện một hành động**, không phải triển khai chuẩn của một framework. Các kết quả xác minh được lấy từ kho tin cậy; client không được tự gửi cấu trúc `evidence.accepted=true` để cấp quyền.
+The example below describes evaluating **authority to perform an action**, not a standard framework implementation. Verification outcomes come from a trusted store; clients must never submit an `evidence.accepted=true` structure to grant privileges.
 
 ```text
 evaluatePhoneRecoveryEvidence(caseId, requestedAction):
@@ -446,99 +446,99 @@ evaluatePhoneRecoveryEvidence(caseId, requestedAction):
     )
 ```
 
-Các quy tắc chính sách phải định nghĩa rõ bằng chứng xác nhận số đích không tự tham gia như bằng chứng quyền tài khoản. Nếu xét credential đã gắn từ trước, verifier kiểm tra binding thực tế và đặc tính được yêu cầu, thay vì chỉ nhìn tên loại evidence.
+Policy rules must explicitly state that target-number confirmation proof does not participate as account-authority evidence. When considering pre-bound credentials, the verifier checks actual bindings and required attributes rather than merely inspecting the evidence type name.
 
-`persistScopedDecisionWithAtomicProofUseRules` đại diện cho cơ chế xử lý bằng chứng dùng một lần và phát lại trong một ranh giới nhất quán. Tùy thiết kế, code có thể đã được tiêu thụ nguyên tử ở bước verifier; kết quả chấp nhận sau đó chỉ được tham chiếu trong đúng hồ sơ đã ràng buộc. Không tiêu thụ lại như một code mới và không cấp nhiều quyền ngoài dự kiến khi xử lý đồng thời.
+`persistScopedDecisionWithAtomicProofUseRules` represents handling single-use evidence and replays within a consistent boundary. Depending on design, a code may already have been atomically consumed at the verifier step; the accepted outcome afterward is referenced strictly inside the exact bound case. Never re-consume it as a fresh code or grant unexpected multiple privileges under concurrency.
 
-Quyết định này chưa tự sửa số hoặc tạo session đăng nhập. Khi thực hiện thay binding, hệ thống kiểm tra các điều kiện còn hiệu lực và áp dụng chính sách đối với số cũ, challenge đang chờ và session. Bằng chứng đủ để thay đúng số không tự cấp quyền gỡ passkey, tạo API key hoặc đọc mọi dữ liệu tài khoản.
+This decision does not yet modify the number or create a login session. When executing the binding switch, the system checks remaining valid conditions and applies policy to the old number, pending challenges, and sessions. Evidence sufficient to replace the exact number does not automatically grant authority to remove passkeys, create API keys, or read all account data.
 
-## 12. Ví dụ đánh giá ba bộ hồ sơ
+## 12. Evaluating three example cases
 
-### 12.1. Hồ sơ A — Có bằng chứng gắn trước với tài khoản
+### 12.1. Case A — Pre-bound account evidence available
 
-Lan mất quyền dùng số SMS cũ, còn mật khẩu và một saved recovery code đã phát trước khi xảy ra sự cố. Lan muốn thay yếu tố SMS bằng số mới.
+Lan lost access to her old SMS number, yet still has her password and a saved recovery code issued before the incident. Lan wants to replace the SMS factor with a new number.
 
-| Thành phần | Kết quả kiểm tra | Vai trò trong quyết định |
+| Component | Verification result | Role in decision |
 | --- | --- | --- |
-| Mật khẩu | Đúng tài khoản, xác minh mới qua kênh chính thức | Một phần tổ hợp bằng chứng theo chính sách |
-| Saved recovery code | Đúng tài khoản, chưa dùng khi xác minh, đã được tiêu thụ đúng quy tắc | Bằng chứng khôi phục đã chuẩn bị trước |
-| OTP số mới | Đúng challenge và phiên bản đích hiện tại | Xác nhận kênh đích, không thay thế hai căn cứ trên |
-| Lịch sử kênh và credential | Không có thay đổi ngoài dự kiến cần dừng theo chính sách | Ngữ cảnh để đánh giá rủi ro |
+| Password | Matches account, freshly verified via official channel | Part of evidence bundle per policy |
+| Saved recovery code | Matches account, unused at check time, consumed per rules | Pre-prepared recovery evidence |
+| New number OTP | Matches challenge and current target revision | Confirms target channel; does not replace the two grounds above |
+| Channel and credential history | No unexpected changes requiring stop per policy | Context for risk assessment |
 
-Nếu tổ hợp này đáp ứng chính sách cụ thể và không có điều kiện buộc dừng, hệ thống có thể phê duyệt quyền thay binding trong phạm vi. Một lần kiểm tra code thành công không được sao chép sang tài khoản hoặc hồ sơ khác. Trước kích hoạt vẫn phải kiểm tra phiên bản, thời hạn và các điều kiện còn lại.
+If this combination satisfies specific policy with no stop conditions, the system can approve scoped binding replacement authority. One successful code check must not be copied to another account or case. Before activation, versions, expirations, and remaining conditions must still be checked.
 
-Nếu phát hiện mật khẩu và recovery code đều được lấy từ thiết bị đã bị chiếm, cần đánh giá nguy cơ chung đó. Nhãn “đã có từ trước” không loại bỏ thông tin compromise mới xuất hiện.
+If it is discovered that both the password and recovery code were extracted from a compromised device, that shared risk must be evaluated. A "pre-existing" label does not eliminate newly surfaced compromise info.
 
-### 12.2. Hồ sơ B — Nhiều dữ kiện nhưng thiếu liên kết tài khoản
+### 12.2. Case B — Multiple facts yet missing account linkage
 
-Dũng đưa ra số điện thoại mới nhận được từ nhà mạng, trả đúng OTP ở số đó, biết tên hiển thị của một tài khoản cũ và cung cấp ảnh giấy tờ mang tên tương tự. Số này trước đây từng gắn với tài khoản mà Dũng yêu cầu khôi phục.
+Dũng provides a new phone number received from a carrier, enters the correct OTP on that number, knows the display name of an old account, and provides a document photo bearing a similar name. This number was previously bound to the account Dũng asks to recover.
 
-- OTP xác nhận khả năng nhận mã tại số hiện tại trong phạm vi phép thử.
-- Tên hiển thị là dữ kiện có thể công khai hoặc không duy nhất.
-- Giấy tờ cần được xác minh; ngay cả khi thật, vẫn thiếu căn cứ nối Dũng với tài khoản cũ.
-- Việc số từng gắn với tài khoản không chứng minh người đang được cấp lại số là người đã sử dụng tài khoản trước đây.
+- The OTP confirms ability to receive codes at the current number within the test scope.
+- Display name is potentially public or non-unique info.
+- The document must be verified; even if genuine, grounds linking Dũng to the old account are missing.
+- The fact that the number was once bound to the account does not prove the newly assigned number holder is the person who previously used the account.
 
-Không cho phép chuyển quyền chỉ từ bộ dữ kiện này. Cung cấp phương án khôi phục đã thiết lập nếu có, đồng thời giữ phản hồi không tiết lộ dữ liệu của chủ tài khoản cũ. Đây là ví dụ cho thấy ba dữ kiện đúng vẫn có thể không chứng minh được khẳng định cần thiết.
+Never permit transferring authority solely from this data set. Offer established recovery options if any, while keeping responses from disclosing the previous account owner's data. This is an example showing three true facts can still fail to prove the required claim.
 
-### 12.3. Hồ sơ C — Tài liệu phù hợp nhưng kết quả chưa xác định
+### 12.3. Case C — Appropriate documents yet undetermined outcome
 
-Mai có tài khoản đã từng xác minh danh tính. Mai mất số và phương thức xác thực thường dùng, rồi thực hiện nhánh xác minh lại được sản phẩm hỗ trợ. Dữ liệu liên kết ban đầu có tồn tại, nhưng một nguồn kiểm tra tài liệu đang timeout; tên trên tài liệu cũng thay đổi so với hồ sơ trước do thay đổi thông tin cá nhân.
+Mai has an account that previously underwent identity proofing. Mai lost her number and usual authentication methods, then runs a product-supported re-verification branch. Initial binding data exists, yet one document verification source times out; the name on the document also differs from the prior record due to personal info updates.
 
-Không đổi timeout thành “đạt”, cũng không kết luận tên khác nghĩa là gian lận. Hồ sơ cần phương án kiểm tra lại hoặc xử lý sai khác theo quy trình có thẩm quyền. Nhân viên ghi rõ điều đã xác minh, điều còn thiếu, nguồn đã dùng và căn cứ xử lý ngoại lệ.
+Do not turn a timeout into a "pass," nor conclude a name difference means fraud. The case needs a re-check option or discrepancy handling through an authoritative workflow. Agents explicitly record what was verified, what is missing, sources used, and grounds for exception handling.
 
-Nếu cuối cùng đủ bằng chứng nối người yêu cầu với danh tính đã gắn ở tài khoản, chính sách có thể cho phép bước tiếp theo trong phạm vi. Nếu chưa đủ, giữ kết quả chưa xác định hoặc từ chối hành động theo chính sách, thay vì thêm số mới làm kênh tin cậy để hoàn tất bằng chính số đó.
+If sufficient evidence eventually links the requester to the identity bound on the account, policy may allow the next step within scope. If insufficient, keep an indeterminate outcome or deny the action per policy, rather than adding the new number as a trusted channel to finish using that very number.
 
-## 13. Ma trận kiểm thử tập trung vào bằng chứng
+## 13. Evidence-focused test matrix
 
-Các tình huống sau dùng để kiểm tra hợp đồng dữ liệu, phép xác minh và chính sách quyết định trong môi trường được kiểm soát.
+The following scenarios test data contracts, verifications, and decision policies in a controlled environment.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Client gửi `verified=true` hoặc tự khai lịch sử kênh | Không được coi là kết quả từ nguồn tin cậy |
-| Kết quả có nguồn hợp lệ nhưng thuộc tenant hoặc tài khoản khác | Không tham gia quyết định của hồ sơ đang xét |
-| OTP số mới đúng nhưng không có quyền khôi phục tài khoản | Chỉ xác nhận kênh đích trong phạm vi được phép, không cấp quyền thay binding |
-| Hai code từ cùng một kênh được khai là độc lập | Phát hiện sự phụ thuộc theo chính sách tổ hợp |
-| Nhân viên phê duyệt chỉ dựa trên thông tin tự khai | Không biến phê duyệt đó thành căn cứ độc lập mới |
-| Kênh được thêm trong phiên nghi bị chiếm trước khi mở recovery | Lịch sử và căn cứ binding được đưa vào đánh giá |
-| Nhà cung cấp timeout hoặc trả `unknown` | Không tự chuyển thành kết quả an toàn hoặc đã xác minh |
-| Kết quả hợp lệ nhưng quan sát quá cũ | Xử lý theo yêu cầu tính mới, không dùng thời điểm nạp làm thời điểm quan sát |
-| Người dùng đổi số đích sau khi xác minh | Kết quả cũ bị thay thế, cần xác minh đúng phiên bản mới |
-| Credential bị thu hồi sau khi ra quyết định | Không dùng quyết định cũ để bỏ qua kiểm tra trạng thái trước kích hoạt |
-| Hai yêu cầu đồng thời dùng cùng code một lần | Không cấp hai quyền ngoài quy tắc dùng một lần |
-| Phát lại callback hoặc kết quả verifier | Có idempotency và ràng buộc giao dịch phù hợp |
-| Giấy tờ thật nhưng tài khoản không có liên kết danh tính gốc | Không tự suy ra quyền tài khoản từ giấy tờ |
-| Chỉ có tên thuê bao không trùng | Không tự kết luận gian lận; xét loại quan hệ và phương án hợp lệ khác |
-| Số đã cấp lại vẫn còn gắn với tài khoản cũ | Không tự chuyển quyền hoặc gộp tài khoản theo quyền nhận OTP hiện tại |
-| Tệp, OTP hoặc token đi vào log và ticket | Phát hiện rò dữ liệu; bảo vệ và xử lý theo chính sách |
-| Người đọc audit có ID hiện vật gốc | Vẫn phải qua kiểm tra quyền đọc hiện vật, không truy cập trực tiếp bằng ID |
-| Quyết định cho phép thay số được dùng để gỡ mọi MFA hoặc cấp session đầy đủ | Bị từ chối do sai phạm vi hành động |
+| Client sends `verified=true` or self-asserts channel history | Not treated as an outcome from a trusted source |
+| Valid-source outcome from another tenant or account | Excluded from the decision of the case under evaluation |
+| New number OTP valid yet no account recovery authority | Confirms target channel only within permitted scope; grants no binding change authority |
+| Two codes from the same channel claimed independent | Dependency detected per combination policy |
+| Agent approves based solely on self-claimed info | Does not turn that approval into a new independent ground |
+| Channel added in suspected compromised session prior to recovery | Binding history and grounds included in evaluation |
+| Provider times out or returns `unknown` | Never auto-converted to safe or verified outcome |
+| Valid outcome yet observation too stale | Handled per freshness requirements; ingestion time never used as observation time |
+| User edits target number after verification | Old outcome superseded; exact new revision must be verified |
+| Credential revoked after decision made | Old decision cannot bypass pre-activation status check |
+| Two concurrent requests use same single-use code | Never grants two privileges outside single-use rule |
+| Replayed callback or verifier outcome | Appropriate idempotency and transaction binding present |
+| Genuine document yet account lacks original identity link | Does not infer account authority from document |
+| Only subscriber name mismatches | Does not auto-conclude fraud; inspects relationship type and other valid options |
+| Recycled number still bound to old account | Does not auto-transfer authority or merge accounts from current OTP reception |
+| File, OTP, or token enters logs and tickets | Leak detected; protected and handled per policy |
+| Audit reader possesses raw artifact ID | Still requires artifact read authorization; no direct access by ID |
+| Authority to replace number used to remove all MFA or issue full session | Rejected for wrong action scope |
 
-Ghi bằng chứng thử gồm môi trường, phiên bản triển khai, chính sách, ID hồ sơ và kết quả đã loại dữ liệu nhạy cảm. Kiểm tra cả đường hỗ trợ thủ công và tích hợp với identity provider, không chỉ nhánh tự động thuận lợi.
+Record test evidence including environment, deployment version, policy, case ID, and sanitized results. Test both manual support paths and identity provider integrations, not just the happy automated path.
 
-## 14. Những lỗi suy luận cần tránh
+## 14. Reasoning fallacies to avoid
 
-| Lỗi | Vì sao sai | Cách diễn đạt hoặc xử lý đúng |
+| Fallacy | Why it is wrong | Proper framing or handling |
 | --- | --- | --- |
-| “OTP đúng nên là chủ tài khoản” | Chỉ xác nhận quyền nhận mã ở một ngữ cảnh | Nêu đúng kênh, tài khoản và claim được chứng minh |
-| “Nhiều giấy tờ hơn thì chắc hơn” | Có thể trùng nguồn, không liên quan hoặc tăng rò dữ liệu | Chọn bằng chứng cần thiết và có liên kết với khẳng định |
-| “Tên thuê bao trùng tên hồ sơ là đủ” | Tên có thể không duy nhất và quan hệ thuê bao khác quan hệ ứng dụng | Kiểm tra liên kết có thẩm quyền, không suy ra từ tên |
-| “Không có tín hiệu xấu là đã xác minh” | Thiếu dữ liệu không chứng minh an toàn | Ghi rõ điều chưa biết và chính sách xử lý |
-| “Support đã duyệt nên độc lập” | Quyết định có thể chỉ lặp lại căn cứ yếu ban đầu | Truy về phép kiểm tra gốc và quyền của người duyệt |
-| “Kết quả từng đạt thì dùng mãi” | Credential, kênh, đích hoặc trạng thái có thể thay đổi | Quản lý thời hạn, trạng thái và kiểm tra lại khi kích hoạt |
-| “HMAC, hash hoặc chữ ký làm mọi bằng chứng đáng tin” | Cơ chế bảo vệ dữ liệu không tự chứng minh nội dung hoặc thẩm quyền | Kiểm tra cả nguồn, phương pháp và khẳng định được hỗ trợ |
-| “Đủ bằng chứng thay số nghĩa là đã đăng nhập đầy đủ” | Quyền thay đổi có thể là quyền khôi phục có phạm vi hẹp | Cấp và thực thi đúng phạm vi, xử lý session theo luồng riêng |
+| "Valid OTP means account owner" | Confirms only code reception in one context | State exact channel, account, and claim proved |
+| "More documents means more certainty" | May duplicate sources, be irrelevant, or increase data exposure | Choose necessary evidence linked to the claim |
+| "Subscriber name matches profile name so it's enough" | Names are non-unique and subscriber ties differ from app ties | Verify authoritative linkage; never infer from name |
+| "No bad signal means verified" | Missing data does not prove safety | Record unknowns explicitly and policy handling |
+| "Support approved so it's independent" | Decision may merely echo weak initial grounds | Trace back to root checks and approver authority |
+| "Once passed, usable forever" | Credentials, channels, targets, or states can change | Manage expirations, states, and re-check at activation |
+| "HMAC, hash, or signature makes all evidence trustworthy" | Data protection does not prove content or provenance | Verify source, method, and supported claim as well |
+| "Sufficient evidence to replace number means fully signed in" | Modification authority may be a narrowly scoped recovery grant | Issue and enforce exact scope; handle sessions in a separate flow |
 
-## 15. Tiêu chí cho một hồ sơ bằng chứng có thể bảo vệ được
+## 15. Criteria for a defensible evidence file
 
-Một hồ sơ được thiết kế tốt cần trả lời được các câu sau trước khi cho phép hành động:
+A well-designed file should answer these questions before permitting an action:
 
-1. Hành động chính xác là gì, tác động tới vai trò nào của số điện thoại và mức bảo đảm nào được yêu cầu?
-2. Bằng chứng nào nối người yêu cầu với tài khoản cũ, và bằng chứng nào chỉ xác nhận số mới?
-3. Kết quả đến từ nguồn nào, được kiểm tra bằng phương pháp nào và có ràng buộc đúng đối tượng không?
-4. Những căn cứ có thật sự độc lập theo chính sách, hay cùng phụ thuộc một kênh hoặc quyết định trước đó?
-5. Các quan sát còn đủ mới, credential chưa bị thu hồi và số đích chưa thay đổi tại thời điểm hành động không?
-6. Điều gì chưa biết hoặc mâu thuẫn; kết quả là chấp nhận, cần bổ sung, chuyển đánh giá hay từ chối?
-7. Quyền được cấp có đúng phạm vi, còn hạn, chống phát lại và không tự mở rộng sang bỏ MFA hoặc cấp session không?
-8. Có thể giải thích quyết định bằng metadata và tham chiếu cần thiết mà không giữ hoặc làm lộ quá nhiều dữ liệu cá nhân không?
+1. What is the exact action, which phone number roles does it impact, and what assurance level is required?
+2. Which evidence connects the requester to the existing account, and which evidence confirms only the new number?
+3. Which source produced the outcome, by what method was it verified, and is it bound to the exact subject?
+4. Are the grounds genuinely independent under policy, or do they share a channel or prior decision?
+5. Are observations still fresh, credentials unrevoked, and target number unchanged at action time?
+6. What is unknown or conflicting; is the outcome allow, require additions, escalate for review, or deny?
+7. Is the issued grant properly scoped, unexpired, replay-resistant, and prevented from expanding to MFA removal or session issuance?
+8. Can the decision be explained via necessary metadata and references without retaining or exposing excessive personal data?
 
-Chất lượng của bằng chứng nằm ở điều nó chứng minh được trong đúng ngữ cảnh và giới hạn được giữ khi sử dụng. Quyết định khôi phục phải dựa trên mối liên kết đã được xác minh với tài khoản, cùng quyền kiểm soát kênh đích và chính sách phù hợp cho hành động cần thực hiện.
+The quality of evidence lies in what it proves within the exact context and the limits upheld when used. Recovery decisions must rest on verified linkage to the account, alongside target-channel control and policy suited to the action being executed.

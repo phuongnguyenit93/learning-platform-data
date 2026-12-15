@@ -1,10 +1,10 @@
-# Thu thập context trong vòng đời yêu cầu Authorization
+# Context Collection in the Authorization Request Lifecycle
 
-## 1. Context là gì và được thu thập khi nào?
+## 1. What Is Context and When Is It Collected?
 
-Một yêu cầu **authorization** thường được mô hình hóa bằng bốn thành phần: **subject (chủ thể) – action (hành động) – resource (tài nguyên) – context (ngữ cảnh)**. Trong đó, **context** là tập dữ kiện về **lần truy cập đang diễn ra** mà chính sách cần biết để ra quyết định đúng.
+An **authorization** request is commonly modeled with four components: **subject – action – resource – context**. Within it, **context** is the set of facts about the **ongoing access attempt** that policy needs to reach the right decision.
 
-Ví dụ, cùng một người quản lý và cùng một hóa đơn có thể được phép phê duyệt khi phiên đăng nhập đã xác minh MFA, nhưng bị từ chối khi MFA chưa được xác minh; hoặc được phép lúc hóa đơn còn `pending`, nhưng không còn được phép sau khi hóa đơn đã `approved`.
+For example, the same manager and the same invoice may be permitted to approve when the login session has verified MFA, yet denied when MFA has not been verified; or allowed while the invoice is `pending`, yet disallowed once the invoice is `approved`.
 
 ```text
 Authorization request:
@@ -14,121 +14,121 @@ Authorization request:
   context:
     activeTenantId: T1
     mfaVerified: true
-    requestTime: <thời điểm tin cậy của server>
+    requestTime: <trusted server timestamp>
 
 Decision = evaluate(policy, subject, action, resource, context)
 ```
 
-**Thu thập context** là giai đoạn lấy, kiểm chứng và chuẩn hóa các dữ kiện cần thiết từ **phiên đã xác thực, hệ thống quản lý quyền, cơ sở dữ liệu tài nguyên và môi trường xử lý đáng tin cậy**, trước khi PDP (Policy Decision Point) đánh giá chính sách. Giai đoạn này thường diễn ra sau bước xác thực và có thể tiếp tục theo yêu cầu của PDP khi cần thêm thuộc tính từ PIP (Policy Information Point).
+**Context collection** is the stage of retrieving, verifying, and normalizing the necessary facts from the **authenticated session, permission management system, resource database, and trusted runtime environment**, before the PDP (Policy Decision Point) evaluates policy. This stage typically follows authentication and may continue on demand when the PDP needs extra attributes from a PIP (Policy Information Point).
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, chủ đề này liên kết việc phân biệt authentication và authorization với RBAC, ABAC, phân quyền theo từng đối tượng, ranh giới tenant, thực thi tại server, quản lý policy, kiểm toán và kiểm thử lỗi truy cập.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this topic connects distinguishing authentication from authorization with RBAC, ABAC, object-level permissions, tenant boundaries, server-side enforcement, policy governance, auditing, and access-control testing.
 
-**Lưu ý về thuật ngữ:** tùy policy engine, vai trò, `resource.status` và `resource.tenantId` có thể được gọi là *subject attributes*, *resource attributes* thay vì *context attributes*. Khi nói “thu thập context của request”, bài này bao quát **mọi dữ kiện liên quan mà PDP cần**; lúc chuẩn hóa phải giữ rõ nguồn gốc và loại của từng thuộc tính, không dồn tất cả thành một JSON tùy ý.
+**Terminology note:** depending on the policy engine, roles, `resource.status`, and `resource.tenantId` may be termed *subject attributes* or *resource attributes* rather than *context attributes*. When referring to "collecting request context," this lesson covers **all relevant facts the PDP requires**; during normalization, keep the origin and type of each attribute clear instead of dumping everything into arbitrary JSON.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **tham số do client khai báo** với **dữ kiện đã được server xác minh** phục vụ authorization.
-2. Xác định những thuộc tính cần thu thập cho một policy RBAC/ABAC có scope theo tenant và object.
-3. Thiết kế luồng PEP–PIP–PDP bảo đảm dữ liệu có đúng nguồn, đúng kiểu, đúng thời điểm và đủ độ tươi.
-4. Xử lý an toàn khi thuộc tính vắng mặt, không hợp lệ, đã lỗi thời hoặc không thể tải vì lỗi dịch vụ.
-5. Kiểm thử khả năng chống giả mạo context, BOLA/IDOR, chéo tenant, lỗi MFA và TOCTOU.
+1. Distinguish **client-asserted parameters** from **server-verified facts** used for authorization.
+2. Identify the attributes that must be collected for a tenant- and object-scoped RBAC/ABAC policy.
+3. Design a PEP–PIP–PDP flow ensuring data has the right provenance, type, timing, and freshness.
+4. Safely handle missing, invalid, stale, or service-unavailable attributes.
+5. Test resilience against context spoofing, BOLA/IDOR, cross-tenant access, MFA flaws, and TOCTOU.
 
-## 2. Context nằm ở bước nào trong request lifecycle?
+## 2. Where Does Context Fit in the Request Lifecycle?
 
-Vòng đời một yêu cầu có thể được mô tả như sau:
+A request lifecycle can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A["Client gọi API"] --> B["PEP: xác thực session/token"]
-    B --> C["Chuẩn hóa action, resource ID, tenant đề xuất"]
-    C --> D["Xác minh tenant hoạt động và membership"]
-    D --> E["PIP: lấy thuộc tính resource, role, MFA, môi trường"]
-    E --> F{"Dữ kiện bắt buộc đầy đủ, tin cậy, đúng kiểu?"}
-    F -->|Không| G["Không thực thi; DENY hoặc lỗi đánh giá tùy nguyên nhân"]
-    F -->|Có| H["Dựng authorization input chuẩn hóa"]
-    H --> I["PDP đánh giá policy và trả decision"]
-    I --> J{"PERMIT cuối cùng hợp lệ?"}
-    J -->|Không| K["PEP từ chối; không trả dữ liệu/không ghi"]
-    J -->|Có| L["PEP thực thi với scope/precondition phù hợp"]
-    G --> M["Audit hoặc metric phù hợp"]
+    A["Client calls API"] --> B["PEP: authenticate session/token"]
+    B --> C["Normalize action, resource ID, proposed tenant"]
+    C --> D["Verify active tenant and membership"]
+    D --> E["PIP: fetch resource attributes, role, MFA, environment"]
+    E --> F{"Required facts complete, trusted, well-typed?"}
+    F -->|No| G["Do not execute; DENY or evaluation error depending on cause"]
+    F -->|Yes| H["Build normalized authorization input"]
+    H --> I["PDP evaluates policy and returns decision"]
+    I --> J{"Valid final PERMIT?"}
+    J -->|No| K["PEP denies; no data returned / no write"]
+    J -->|Yes| L["PEP executes with matching scope/preconditions"]
+    G --> M["Appropriate audit or metric"]
     K --> M
     L --> M
 ```
 
-Các bước không nhất thiết là những service độc lập. Chẳng hạn, PEP và PDP có thể ở cùng backend; PIP có thể gọi database qua repository. Một PDP cũng có thể **tự yêu cầu** thêm thuộc tính từ PIP trong lúc đánh giá. Dù triển khai theo cách nào, **không được dùng context chưa xác minh để cấp `PERMIT`**.
+These steps do not have to be separate services. For instance, the PEP and PDP can live in the same backend; the PIP can query the database via a repository. A PDP may also **pull** extra attributes from a PIP on its own during evaluation. Regardless of architecture, **unverified context must never be used to grant `PERMIT`**.
 
-### Các mốc cần xác định
+### Key Milestones to Identify
 
-| Mốc | Công việc | Sản phẩm đầu ra |
+| Milestone | Work | Output |
 | --- | --- | --- |
-| **Tiếp nhận** | Nhận route, resource ID, payload, header; áp giới hạn và kiểm tra cấu trúc | Tham số yêu cầu **chưa được tin cậy** |
-| **Authentication** | Xác minh token/phiên, chữ ký, hạn dùng, audience, issuer theo hệ thống | Danh tính subject và trạng thái phiên đáng tin cậy |
-| **Xác định action/scope** | Gán action nghiệp vụ từ route đã được server khai báo; chọn tenant hiện hành và kiểm chứng quyền ở tenant đó | Action chuẩn, tenant được xác minh |
-| **Thu thập dữ kiện** | Tải membership, resource thực, quan hệ owner/ACL, trạng thái MFA, thời gian hoặc mức rủi ro nếu policy yêu cầu | Bộ thuộc tính có nguồn và kiểu rõ ràng |
-| **Đánh giá** | PDP áp rule, combining algorithm, default deny | `PERMIT`, `DENY` hoặc kết quả không thể quyết định |
-| **Thực thi** | PEP chỉ tiếp tục với quyết định cuối hợp lệ; bảo vệ điều kiện có thể đổi trước khi ghi | Tác vụ đúng phạm vi hoặc từ chối |
-| **Audit** | Ghi quyết định, version policy, nguyên nhân lỗi và kết quả thực thi | Bằng chứng điều tra, không lộ bí mật |
+| **Reception** | Accept route, resource ID, payload, headers; enforce limits and structural checks | **Untrusted** request parameters |
+| **Authentication** | Verify token/session, signature, expiry, audience, issuer per system rules | Trusted subject identity and session state |
+| **Action/scope resolution** | Assign business action from server-declared route; pick active tenant and verify standing there | Normalized action, verified tenant |
+| **Fact collection** | Load membership, real resource, owner/ACL links, MFA status, time, or risk level if policy requires | Attribute set with clear provenance and types |
+| **Evaluation** | PDP applies rules, combining algorithm, default deny | `PERMIT`, `DENY`, or indeterminate outcome |
+| **Enforcement** | PEP proceeds only on valid final decision; guards conditions that can change before write | Scoped execution or denial |
+| **Audit** | Record decision, policy version, failure cause, and execution outcome | Forensic evidence without leaking secrets |
 
-Không nên coi `activeTenantId` lấy từ URL hay `X-Tenant-ID` là đã được xác minh ở mốc tiếp nhận; đó mới là **tenant mà client yêu cầu sử dụng**.
+Never treat `activeTenantId` taken from the URL or `X-Tenant-ID` as verified at reception; that is merely the **tenant the client is requesting to use**.
 
-## 3. Thu thập những nhóm context nào?
+## 3. Which Context Groups Should Be Collected?
 
-Không phải request nào cũng cần tất cả dữ kiện. Thu thập **đủ để chính sách đánh giá**, tránh kéo thêm dữ liệu không cần thiết, nhưng mọi điều kiện đã chọn là bắt buộc phải có bằng chứng.
+Not every request needs every fact. Collect **enough for policy evaluation** while avoiding unnecessary fetches, yet every selected condition must have proof.
 
-| Nhóm dữ kiện | Ví dụ | Nguồn đáng tin cậy | Khi nào cần? |
+| Fact group | Examples | Trusted source | When needed? |
 | --- | --- | --- | --- |
-| **Danh tính và phiên** | `subjectId`, session ID tham chiếu, `authTime` | Session/token đã được backend xác minh | Mọi hành động của người dùng |
-| **Entitlement và membership** | `role`, `active`, nhóm, phạm vi tenant | IAM, membership store, ACL service | RBAC, quyền tenant và quan hệ |
-| **Mức bảo đảm xác thực** | `mfaVerified`, thời điểm xác thực mạnh | Phiên đã được xác minh, IdP đáng tin cậy | Xuất báo cáo mật, chuyển tiền, thay quyền |
-| **Tenant đang hoạt động** | `activeTenantId=T1` | Server kiểm tra user có membership/scope hợp lệ | Hệ thống đa tenant |
-| **Thuộc tính resource** | `tenantId`, `ownerId`, `status`, `classification`, `version` | Database/backend sở hữu resource | Quyền cấp object, ABAC, TOCTOU |
-| **Quan hệ** | `assigneeId`, `projectId`, `sharedWith` | Dữ liệu quan hệ/ACL được xác thực | Owner, assignee, ReBAC, chia sẻ |
-| **Thời điểm** | `requestTime`, giờ làm việc, hạn ủy quyền | Clock đáng tin cậy tại server/infra | Quy tắc có giới hạn thời gian |
-| **Nguồn mạng** | Client IP đã chuẩn hóa, mạng nội bộ | Reverse proxy/gateway tin cậy với cấu hình đúng | Policy có giới hạn mạng |
-| **Thiết bị/rủi ro** | Device posture, risk level | Nguồn đánh giá thiết bị/rủi ro được tin cậy | Truy cập có điều kiện, step-up authentication |
-| **Ủy quyền/delegation** | Acting-on-behalf-of, scope, expiry | Token/capability đã kiểm chứng hoặc grant store | Service call, đại diện, job nền |
-| **Thay đổi dự kiến** | Các field và giá trị định sửa | Payload đã parse/validate **nhưng chưa tự được cấp quyền** | Update/assign/approve/transition |
+| **Identity and session** | `subjectId`, session reference ID, `authTime` | Backend-verified session/token | Every user action |
+| **Entitlement and membership** | `role`, `active`, groups, tenant scope | IAM, membership store, ACL service | RBAC, tenant permissions, relationships |
+| **Authentication assurance** | `mfaVerified`, strong-auth timestamp | Verified session, trusted IdP | Exporting sensitive reports, transfers, permission changes |
+| **Active tenant** | `activeTenantId=T1` | Server verifies user has valid membership/scope | Multi-tenant systems |
+| **Resource attributes** | `tenantId`, `ownerId`, `status`, `classification`, `version` | Database/backend owning the resource | Object-level permissions, ABAC, TOCTOU |
+| **Relationships** | `assigneeId`, `projectId`, `sharedWith` | Verified relationship/ACL data | Owner, assignee, ReBAC, sharing |
+| **Time** | `requestTime`, business hours, delegation expiry | Trusted server/infra clock | Time-bounded rules |
+| **Network origin** | Normalized client IP, internal network | Properly configured trusted reverse proxy/gateway | Network-restricted policies |
+| **Device/risk** | Device posture, risk level | Trusted device/risk evaluation source | Conditional access, step-up authentication |
+| **Delegation** | Acting-on-behalf-of, scope, expiry | Verified token/capability or grant store | Service calls, proxies, background jobs |
+| **Proposed change** | Fields and values intended for update | Parsed/validated payload **not yet self-authorized** | Update/assign/approve/transition |
 
-**Context không chỉ là header hoặc thông số HTTP.** Một thuộc tính như `mfaVerified` có thể được giữ trong session, còn `resource.status` phải truy vấn database. Đồng thời, một giá trị từ client như `proposedChange.amount` có thể cần dùng khi đánh giá policy nhưng phải được **kiểm tra cấu trúc và giá trị**, không tự xem là thông tin về quyền.
+**Context is not limited to headers or HTTP parameters.** An attribute like `mfaVerified` may reside in the session, while `resource.status` must be queried from the database. Likewise, a client value such as `proposedChange.amount` may be needed during policy evaluation, but must be **structurally and value-validated**, never treated as permission information itself.
 
-### Ghi đúng độ hạt của dữ kiện
+### Record Facts at the Right Granularity
 
-Một subject có role `admin` ở `T1` nhưng là `viewer` ở `T2`; vì thế `role=admin` **không có nghĩa** “admin toàn hệ thống”. Một tài liệu có `ownerId=u17` nhưng thuộc tenant `T2` không tự cho phép `u17` thuộc `T1` đọc. Dữ kiện phải mang scope để tránh kết hợp các giá trị đúng nhưng thuộc **những phạm vi khác nhau**.
+A subject may hold `admin` in `T1` yet `viewer` in `T2`; hence `role=admin` **does not mean** "system-wide admin." A document with `ownerId=u17` belonging to tenant `T2` does not grant read access to `u17` operating in `T1`. Facts must carry scope to prevent combining true values from **different scopes**.
 
-## 4. Ranh giới tin cậy: đầu vào được khai báo khác dữ kiện đã xác minh
+## 4. Trust Boundary: Declared Input vs. Verified Facts
 
-Client có thể tự điều chỉnh URL, query, body, cookie và nhiều header. Chúng là **đầu vào của request**, không phải nguồn quyết định độc lập.
+Clients can alter URLs, queries, bodies, cookies, and many headers. These are **request inputs**, not independent decision authorities.
 
-| Giá trị đi vào API | Nguy cơ | Cách xử lý |
+| Incoming API value | Risk | How to handle |
 | --- | --- | --- |
-| `tenantId` trong URL hoặc header | Client đổi từ `T1` sang `T2` | Xác minh membership ở tenant được chọn và đối chiếu tenant thực của resource |
-| `role`, `isAdmin`, `permissions` trong JSON | Client tự nâng quyền | Lấy role/entitlement từ nguồn server có thẩm quyền |
-| `mfaVerified=true` trong body | Tự giả xác thực mạnh | Chỉ dùng trạng thái MFA từ session/IdP đã kiểm chứng |
-| `ownerId`, `status`, `classification` trong payload | Giả thuộc tính resource hiện tại | Đọc trạng thái trước khi cập nhật từ database |
-| ID resource khó đoán | Client có thể biết ID của người khác | Vẫn phải kiểm tra quyền mức đối tượng (BOLA/IDOR) |
-| `X-Forwarded-For` / `Forwarded` | Giả IP để vượt policy mạng | Chỉ tin proxy nằm trong trust chain được cấu hình; loại bỏ header trực tiếp không đáng tin |
-| JWT claim chưa được kiểm chứng | Giả issuer/subject/scope | Xác minh chữ ký, issuer, audience, hạn dùng và ý nghĩa claim |
-| Timestamp do client gửi | Giả giờ trong khung cho phép | Sử dụng clock phía server hoặc nguồn thời gian được tin cậy |
-| `X-User-ID` do frontend gửi | Giả danh tính | Lấy subject từ xác thực server; header nội bộ chỉ đáng tin sau gateway xác thực và cách ly thích hợp |
+| `tenantId` in URL or header | Client switches from `T1` to `T2` | Verify membership in selected tenant and match resource's real tenant |
+| `role`, `isAdmin`, `permissions` in JSON | Client self-escalates privilege | Load roles/entitlements from authoritative server store |
+| `mfaVerified=true` in body | Spoofing strong authentication | Use MFA state strictly from verified session/IdP |
+| `ownerId`, `status`, `classification` in payload | Spoofing current resource attributes | Read pre-update state from database |
+| Unpredictable resource ID | Client may still learn someone else's ID | Still enforce object-level authorization (BOLA/IDOR) |
+| `X-Forwarded-For` / `Forwarded` | Spoofing IP to bypass network policy | Trust only proxies in configured trust chain; strip direct untrusted headers |
+| Unverified JWT claims | Spoofing issuer/subject/scope | Verify signature, issuer, audience, expiry, and claim semantics |
+| Client-sent timestamp | Forging time inside allowed window | Use server clock or trusted time source |
+| `X-User-ID` sent by frontend | Spoofing identity | Derive subject from server auth; internal headers trusted only behind authenticated and isolated gateway |
 
-**Ví dụ sai:**
+**Wrong example:**
 
 ```ts
-// SAI: body và header do client gửi được coi là dữ kiện đã xác minh.
+// WRONG: client-sent body and headers are treated as verified facts.
 const allowed =
   request.headers.get("x-user-role") === "admin" &&
   (await request.json()).mfaVerified === true;
 ```
 
-Ví dụ này cho phép client tự đặt role và trạng thái MFA. Tương tự, việc frontend đã khóa ô `tenantId` hay ẩn nút “Approve” không ngăn một request được tạo thủ công.
+This example lets the client set its own role and MFA status. Similarly, disabling the `tenantId` input or hiding the "Approve" button on the frontend does not stop a hand-crafted request.
 
-**Ví dụ đúng về nguyên tắc:** xác thực phiên để lấy `subjectId`; tải membership đang hoạt động ở tenant đã được server xác minh; đọc resource thực theo ID và tenant; lấy dấu hiệu MFA từ nguồn xác thực đáng tin cậy; chỉ sau đó dựng authorization input.
+**Principled approach:** authenticate the session to obtain `subjectId`; load active membership in the server-verified tenant; read the real resource by ID and tenant; fetch MFA indicators from a trusted authentication source; only then construct the authorization input.
 
-## 5. Thiết kế schema context và dấu vết nguồn gốc
+## 5. Designing a Context Schema and Provenance Trail
 
-Một schema rõ ràng ngăn việc nhầm thuộc tính hoặc bỏ qua dữ liệu thiếu. Dạng JSON sau **chỉ minh họa khối dữ liệu logic** do server đã tổng hợp, không phải payload client được phép tự gửi:
+A strict schema prevents confusing attributes or overlooking missing data. The JSON below **illustrates only the logical data block** assembled by the server, not a payload clients are allowed to submit:
 
 ```json
 {
@@ -154,25 +154,25 @@ Một schema rõ ràng ngăn việc nhầm thuộc tính hoặc bỏ qua dữ li
 }
 ```
 
-Trong hệ thống thực, có thể cần thêm **provenance** (nguồn dữ liệu), `fetchedAt`, `policyVersion`, dấu vết/ID của thuộc tính hoặc mức đảm bảo để chẩn đoán. Không nhất thiết phải chuyển toàn bộ những trường này cho PDP nếu không dùng trong chính sách; tránh đưa token, mật khẩu, bí mật MFA hoặc dữ liệu cá nhân không cần thiết vào log hay request qua mạng.
+In production systems, you may also need **provenance** (data source), `fetchedAt`, `policyVersion`, attribute IDs/traces, or assurance levels for diagnostics. You do not necessarily pass all of these to the PDP if unused in policy; avoid sending tokens, passwords, MFA secrets, or unnecessary personal data into logs or over the network.
 
-### Đặt hợp đồng cho từng thuộc tính
+### Defining a Contract for Each Attribute
 
-| Thuộc tính | Kiểu và điều kiện | Bắt buộc? | Nếu không có/không hợp lệ |
+| Attribute | Type and constraints | Required? | If missing or invalid |
 | --- | --- | --- | --- |
-| `subject.id` | ID từ session đã xác minh | Có | Không xác thực được; không tiếp tục |
-| `membership` | Đúng tenant, role hợp lệ, `active` boolean | Có cho các action dùng membership | Tra cứu thành công không có → từ chối; lỗi tải → lỗi đánh giá |
-| `resource.tenantId` | ID từ bản ghi thuộc quyền quản lý của backend | Có cho resource cấp tenant | Không thể kiểm chứng → không cấp quyền |
-| `resource.status` | Giá trị enum được hỗ trợ | Có nếu policy phụ thuộc status | Sai schema/thiếu → lỗi đánh giá |
-| `context.mfaVerified` | Boolean từ phiên đáng tin cậy | Có cho thao tác yêu cầu MFA | `false` xác định → không đạt; không thể xác minh → lỗi đánh giá |
-| `context.evaluationTime` | Thời gian UTC từ server | Chỉ khi policy phụ thuộc thời gian | Clock không tin cậy → không đánh giá rule thời gian theo hướng nới quyền |
-| `sourceIp` | IP đã qua trusted proxy chain | Chỉ khi policy thực sự dùng IP | Không xác minh được → không tự coi là mạng tin cậy |
+| `subject.id` | ID from verified session | Yes | Unauthenticated; do not proceed |
+| `membership` | Exact tenant, valid role, `active` boolean | Yes for membership-based actions | Clean lookup not found → deny; load error → evaluation error |
+| `resource.tenantId` | ID from backend-managed record | Yes for tenant-scoped resources | Unverifiable → do not grant |
+| `resource.status` | Supported enum value | Yes if policy depends on status | Bad schema/missing → evaluation error |
+| `context.mfaVerified` | Boolean from trusted session | Yes for MFA-protected actions | Confirmed `false` → unmet; unverifiable → evaluation error |
+| `context.evaluationTime` | UTC time from server | Only when policy depends on time | Untrusted clock → never evaluate time rules permissively |
+| `sourceIp` | IP via trusted proxy chain | Only if policy actually uses IP | Unverifiable → never treat as internal trusted network |
 
-**Không phải mọi thuộc tính thiếu đều phải là `INDETERMINATE`.** Nếu policy định nghĩa chúng là tùy chọn và có nhánh xử lý hợp lệ, evaluator có thể tiếp tục. Tuy nhiên, không được biến **lỗi không thể tải giá trị bắt buộc** thành một default có lợi cho việc cấp quyền.
+**Not every missing attribute must yield `INDETERMINATE`.** If policy defines it as optional with valid branches, the evaluator may continue. However, **a failure to load a required value** must never turn into a permissive default.
 
-## 6. Ví dụ nghiệp vụ: thu thập context khi phê duyệt hóa đơn
+## 6. Business Example: Collecting Context for Invoice Approval
 
-Giả sử doanh nghiệp có hai tenant `T1`, `T2`, với vai trò `employee`, `finance_approver`, `finance_admin`. Một hóa đơn có:
+Suppose an enterprise has two tenants `T1`, `T2`, with roles `employee`, `finance_approver`, `finance_admin`. An invoice has:
 
 ```text
 Invoice {
@@ -181,52 +181,52 @@ Invoice {
 status = pending | approved | rejected
 ```
 
-Policy minh họa cho `invoice:approve`:
+Illustrative policy for `invoice:approve`:
 
-1. Subject có membership **active** trong tenant hiện hành đã xác minh.
-2. Role tại tenant đó là `finance_approver`.
-3. Invoice thực sự thuộc tenant hiện hành và đang `pending`.
-4. Giá trị hóa đơn không vượt `approvalLimitMinorUnits` của membership đang có hiệu lực.
-5. Phiên đăng nhập đã xác minh MFA ở mức chính sách yêu cầu.
-6. Action `invoice:approve` chỉ được thực thi nếu **quyết định cuối cùng `PERMIT` hợp lệ** và trạng thái tại thời điểm ghi còn cho phép chuyển sang `approved`.
+1. Subject holds an **active** membership in the verified current tenant.
+2. Role in that tenant is `finance_approver`.
+3. Invoice actually belongs to the current tenant and is `pending`.
+4. Invoice amount does not exceed the active membership's `approvalLimitMinorUnits`.
+5. The login session has verified MFA at the level required by policy.
+6. Action `invoice:approve` executes only if a **valid final `PERMIT` decision** is returned and the state at write time still allows transitioning to `approved`.
 
-### Dữ kiện phải thu thập
+### Facts That Must Be Collected
 
-| Thuộc tính | Vai trò | Nguồn đáng tin cậy | Cần kiểm tra |
+| Attribute | Role | Trusted source | Must verify |
 | --- | --- | --- | --- |
-| `subject.id` | Xác định ai phê duyệt | Session đã xác thực | Không được do client giả |
-| `membership.tenantId` | Ràng buộc scope quyền | Membership store/IAM | Trùng tenant đã xác minh |
-| `membership.role` | RBAC | Membership store/IAM | Bằng `finance_approver` |
-| `membership.active` | Hiệu lực quyền | Membership store/IAM | `true` tại thời điểm cần thiết |
-| `membership.approvalLimitMinorUnits` | ABAC theo hạn mức | Hệ thống có thẩm quyền | Số nguyên không âm; đúng đơn vị |
-| `invoice.tenantId` | Chặn truy cập chéo tenant | Database invoice | Trùng tenant đã xác minh |
-| `invoice.status`, `invoice.version` | Điều kiện workflow, concurrency | Database invoice | `pending`, version hiện hành |
-| `invoice.amountMinorUnits` | ABAC theo giá trị resource | Database invoice | Kiểu số nguyên và đơn vị tiền tệ thống nhất |
-| `context.mfaVerified` | Xác thực tăng cường | Phiên/IdP đáng tin cậy | `true` theo chính sách MFA |
+| `subject.id` | Identify approver | Authenticated session | Never spoofed by client |
+| `membership.tenantId` | Bind permission scope | Membership store/IAM | Matches verified tenant |
+| `membership.role` | RBAC | Membership store/IAM | Equals `finance_approver` |
+| `membership.active` | Permission validity | Membership store/IAM | `true` at required time |
+| `membership.approvalLimitMinorUnits` | Limit-based ABAC | Authoritative system | Non-negative integer; matching units |
+| `invoice.tenantId` | Block cross-tenant access | Invoice database | Matches verified tenant |
+| `invoice.status`, `invoice.version` | Workflow, concurrency conditions | Invoice database | `pending`, current version |
+| `invoice.amountMinorUnits` | Resource-value ABAC | Invoice database | Integer type and consistent currency unit |
+| `context.mfaVerified` | Step-up assurance | Trusted session/IdP | `true` per MFA policy |
 
-Nếu hệ thống hỗ trợ nhiều đồng tiền, điều kiện hạn mức phải quy định **đồng tiền, đơn vị nhỏ nhất và cách quy đổi**. Không so sánh `amount` bằng chuỗi hoặc số thực tùy tiện. Các giá trị `amount`, `status` do client khai báo chỉ là đề nghị cập nhật, **không thay thế** invoice thực được tải từ database.
+If the system supports multiple currencies, limit conditions must specify **currency, minor unit, and conversion rules**. Never compare `amount` as strings or arbitrary floats. Client-submitted `amount` or `status` are merely proposed updates, **never replacing** the real invoice loaded from the database.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Tình huống | Dữ kiện được xác minh | Kết quả | Giải thích |
+| Scenario | Verified facts | Outcome | Explanation |
 | --- | --- | --- | --- |
-| Người duyệt hợp lệ | Cùng tenant, đúng role, `pending`, trong hạn mức, MFA | `PERMIT` | Đủ điều kiện |
-| Sai tenant | Membership `T1` nhưng invoice `T2` | `DENY` | Vi phạm boundary |
-| Role không hợp lệ | `employee` tại đúng tenant | `DENY` | Không có permission phê duyệt |
-| Hóa đơn đã duyệt | `status=approved` | `DENY` hoặc workflow conflict | Không còn chuyển trạng thái hợp lệ |
-| Vượt hạn mức | Số tiền lớn hơn hạn mức đã xác minh | `DENY` | Điều kiện ABAC không thỏa |
-| Chưa MFA | Trạng thái MFA đáng tin cậy bằng `false` | `DENY` | Điều kiện ngữ cảnh không đạt |
-| Không lấy được MFA | Provider MFA timeout | `INDETERMINATE` hoặc lỗi đánh giá | Không thể xác minh yêu cầu bắt buộc |
-| Membership không tồn tại | Tra cứu hoàn thành, không có bản ghi | `DENY` | Không có quyền tại tenant |
-| Membership service lỗi | Không thể kết luận membership | `INDETERMINATE` hoặc lỗi đánh giá | Không tự coi là `finance_approver` |
+| Valid approver | Same tenant, right role, `pending`, within limit, MFA | `PERMIT` | All conditions satisfied |
+| Wrong tenant | Membership `T1` but invoice `T2` | `DENY` | Boundary violation |
+| Invalid role | `employee` in the right tenant | `DENY` | Lacks approval permission |
+| Already approved invoice | `status=approved` | `DENY` or workflow conflict | Invalid state transition |
+| Exceeds limit | Amount greater than verified limit | `DENY` | ABAC condition unmet |
+| No MFA | Trusted MFA state is `false` | `DENY` | Context condition unmet |
+| MFA unavailable | MFA provider timeout | `INDETERMINATE` or evaluation error | Cannot verify mandatory requirement |
+| No membership | Lookup succeeded, no record | `DENY` | No permission in tenant |
+| Membership service error | Cannot establish membership | `INDETERMINATE` or evaluation error | Never assume `finance_approver` |
 
-Trong ví dụ, câu hỏi **“người dùng đã đăng nhập chưa?”** đã được authentication xử lý. Các câu hỏi **“role còn hiệu lực trong tenant này không, hóa đơn đang thế nào, MFA đủ chưa?”** mới quyết định authorization.
+In this example, **"is the user logged in?"** was already handled by authentication. **"Is the role still active in this tenant, what is the invoice's state, and is MFA satisfied?"** are what decide authorization.
 
-## 7. Thực hành TypeScript: dựng context đáng tin cậy ở server
+## 7. TypeScript Practice: Building Trusted Context on the Server
 
-Ví dụ sau diễn tả một API phê duyệt hóa đơn với cơ chế thu thập context tách khỏi evaluator. Các hàm `requireAuthenticatedSession`, `resolveVerifiedActiveTenant`, `loadMembership`, `loadInvoiceWithinTenant`, `readVerifiedMfaFromSession`, `auditAuthz` và `approveInvoiceAtomically` là **giao diện minh họa do ứng dụng cung cấp**.
+The following example models an invoice-approval API with context collection separated from the evaluator. `requireAuthenticatedSession`, `resolveVerifiedActiveTenant`, `loadMembership`, `loadInvoiceWithinTenant`, `readVerifiedMfaFromSession`, `auditAuthz`, and `approveInvoiceAtomically` are **illustrative application-provided interfaces**.
 
-### 7.1. Định nghĩa kiểu dữ liệu và kết quả
+### 7.1. Data Types and Result Definitions
 
 ```ts
 type Role = "employee" | "finance_approver" | "finance_admin";
@@ -265,9 +265,9 @@ class ForbiddenError extends Error {}
 class ConflictError extends Error {}
 ```
 
-Các kiểu của TypeScript chỉ có hiệu lực khi lập trình/biên dịch; dữ liệu thực nhận từ database, token hoặc HTTP vẫn phải được **validate ở runtime**.
+TypeScript types apply only at authoring/compile time; real data from databases, tokens, or HTTP must still be **validated at runtime**.
 
-### 7.2. Phân giải context và kiểm tra tính toàn vẹn dữ liệu
+### 7.2. Resolving Context and Verifying Data Integrity
 
 ```ts
 async function collectInvoiceContext(
@@ -275,17 +275,17 @@ async function collectInvoiceContext(
   request: Request,
   invoiceId: string,
 ): Promise<AuthzInput | null> {
-  // Tenant có thể được client chọn, nhưng resolver phải xác minh được quyền.
+  // Client may select a tenant, but resolver must verify standing.
   const tenantId = await resolveVerifiedActiveTenant(session, request);
 
-  // Cần phân biệt null (đã tra cứu, không tồn tại) với lỗi truy vấn (throw).
+  // Distinguish null (clean lookup, not found) from query error (throw).
   const [membership, invoice] = await Promise.all([
     loadMembership(session.userId, tenantId),
     loadInvoiceWithinTenant(invoiceId, tenantId),
   ]);
   if (membership === null || invoice === null) return null;
 
-  // Kiểm tra schema trước khi dùng. Trường lạ không được ép kiểu ngầm.
+  // Validate schema before use. Unexpected fields must not be implicitly coerced.
   if (
     (membership.active !== true && membership.active !== false) ||
     (membership.role !== "employee" &&
@@ -305,10 +305,10 @@ async function collectInvoiceContext(
   ) throw new ContextUnavailableError("invalid-attribute-schema");
 
   if (membership.tenantId !== tenantId || invoice.tenantId !== tenantId) {
-    return null; // Không dùng quyền ở tenant này cho resource tenant khác.
+    return null; // Never apply permissions from one tenant to another tenant's resource.
   }
 
-  // Không tin cờ MFA từ body; lấy từ phiên đã xác thực và có độ tươi phù hợp.
+  // Never trust MFA flag from body; retrieve from verified session with proper freshness.
   const mfaVerified = await readVerifiedMfaFromSession(session);
   if (typeof mfaVerified !== "boolean") {
     throw new ContextUnavailableError("mfa-not-verifiable");
@@ -316,21 +316,21 @@ async function collectInvoiceContext(
 
   return {
     subject: { id: session.userId, membership },
-    action: "invoice:approve", // Action do route trên server quyết định.
+    action: "invoice:approve", // Action determined by server route.
     resource: invoice,
     context: { activeTenantId: tenantId, mfaVerified },
   };
 }
 ```
 
-**Chi tiết cần chú ý:**
+**Key details to note:**
 
-- `resolveVerifiedActiveTenant` không chỉ trả một chuỗi client gửi; nó phải kiểm tra scope của user theo hợp đồng hệ thống. Nếu không xác minh được vì lỗi, phải ném lỗi thay vì chọn tenant tùy ý.
-- `loadInvoiceWithinTenant` phải truy vấn theo **cả ID và tenant** hoặc dùng cơ chế tương đương, giảm khả năng lộ đối tượng tenant khác.
-- Giá trị `membership.active=false` phải được giữ nguyên để policy trả `DENY`, không nên trộn với lỗi `unavailable`. Schema phải xác thực cả ID/tenant, enum trạng thái và kiểu dữ liệu quan trọng.
-- Nếu session token đã xác minh chứa thông tin MFA, vẫn cần cân nhắc **độ tươi** theo action (ví dụ MFA gần đây). Tên claim và cách kiểm chứng phụ thuộc IdP/kiến trúc, không nên tin một cờ boolean chưa rõ ngữ nghĩa.
+- `resolveVerifiedActiveTenant` must not merely return a client-supplied string; it must verify the user's scope per system contract. If unverifiable due to error, throw rather than picking an arbitrary tenant.
+- `loadInvoiceWithinTenant` must query by **both ID and tenant** or an equivalent mechanism, reducing the risk of exposing out-of-tenant objects.
+- `membership.active=false` must be preserved so policy returns `DENY`, not conflated with `unavailable`. Schema validation must cover IDs/tenants, status enums, and critical data types.
+- If a verified session token carries MFA info, still consider **freshness** per action (e.g., recent MFA). Claim names and verification depend on the IdP/architecture; never trust a boolean flag with unclear semantics.
 
-### 7.3. PDP đánh giá chính sách trên context đã chuẩn hóa
+### 7.3. PDP Evaluating Policy on Normalized Context
 
 ```ts
 function evaluateInvoiceApproval(input: AuthzInput): Decision {
@@ -355,14 +355,14 @@ function evaluateInvoiceApproval(input: AuthzInput): Decision {
 }
 ```
 
-Policy không tự cấp quyền khi action/resource lạ: trong ví dụ, action có kiểu cố định `invoice:approve` và route chỉ dùng evaluator này. Trong engine hỗ trợ nhiều action, cần kiểm tra action tường minh và **default deny** khi không có rule phù hợp.
+Policy never auto-grants on unknown actions/resources: in this example, the action is fixed as `invoice:approve` and the route uses only this evaluator. In multi-action engines, explicitly check the action and **default-deny** when no rule matches.
 
-### 7.4. PEP chặn khi không có PERMIT và ghi có điều kiện
+### 7.4. PEP Blocking Without PERMIT and Writing Conditionally
 
 ```ts
 async function approveInvoice(request: Request, invoiceId: string) {
-  // Authentication được xử lý riêng; session không hợp lệ không bị
-  // nhầm thành lỗi PIP/PDP và có thể trả 401 theo hợp đồng API.
+  // Authentication is handled separately; invalid session is not
+  // confused with PIP/PDP error and can return 401 per API contract.
   const session = await requireAuthenticatedSession(request);
   let input: AuthzInput | null;
   let decision: Decision;
@@ -373,7 +373,7 @@ async function approveInvoice(request: Request, invoiceId: string) {
     decision = evaluateInvoiceApproval(input);
   } catch (error) {
     if (error instanceof ForbiddenError) throw error;
-    // Không biến lỗi PIP/PDP thành quyền truy cập.
+    // Never turn PIP/PDP errors into access grants.
     await recordEvaluationFailureBestEffort({
       action: "invoice:approve",
       resourceId: invoiceId,
@@ -398,38 +398,38 @@ async function approveInvoice(request: Request, invoiceId: string) {
     tenantId: input.context.activeTenantId,
     invoiceId: input.resource.id,
     expectedVersion: input.resource.version,
-    // Kiểm tra lại status, hạn mức, membership/quyền và điều kiện
-    // cần hiệu lực tại lúc commit bên trong giao dịch/DB.
+    // Re-check status, limit, membership/permissions, and conditions
+    // that must remain valid at commit time inside the DB/transaction.
   });
   if (!updated) throw new ConflictError("Approval conditions changed");
   return toAuthorizedInvoiceView(updated);
 }
 ```
 
-Điểm cần thiết kế thêm khi triển khai thật: exception của hàm `auditAuthz` có thể làm dừng thao tác; nếu audit bền vững là bắt buộc trước lúc phê duyệt, hãy dùng **transaction/outbox** phù hợp để không ghi thay đổi thiếu dấu vết. Với audit best-effort, cần xử lý lỗi ghi log ở kênh riêng và không làm thay đổi ý nghĩa của decision.
+Additional production design considerations: an exception from `auditAuthz` can halt the operation; if durable auditing is mandatory before approval, use an appropriate **transaction/outbox** so changes are never committed without a trace. For best-effort auditing, handle logging failures on a separate path without altering the meaning of the decision.
 
-`approveInvoiceAtomically` phải thực hiện lại những điều kiện có thể đổi trước khi ghi. Nếu một policy dựa vào trạng thái MFA/role đã được kiểm tra trước đó nhưng doanh nghiệp yêu cầu quyền còn hiệu lực chính xác tại commit, cần bảo đảm tính nhất quán với phiên và cơ sở quyền, không chỉ kiểm tra `invoice.version`.
+`approveInvoiceAtomically` must re-enforce conditions that could change before write. If policy relies on MFA/role states checked earlier and the business requires permissions to remain valid at commit time, ensure consistency with the session and permission store rather than checking `invoice.version` alone.
 
-## 8. Độ tươi, hiệu lực và nhất quán của context
+## 8. Context Freshness, Validity, and Consistency
 
-Context luôn được thu thập **tại một thời điểm**. Nhiều thuộc tính có thể thay đổi ngay sau khi được lấy: người dùng bị thu hồi role, tài liệu đổi owner, invoice được duyệt bởi người khác hoặc trạng thái MFA/session hết hiệu lực.
+Context is always collected **at a point in time**. Many attributes can change right after being fetched: a user's role is revoked, a document changes owner, an invoice is approved by someone else, or MFA/session validity expires.
 
-| Thuộc tính | Có thể thay đổi do | Chiến lược bảo vệ cần cân nhắc |
+| Attribute | Can change due to | Protection strategy to consider |
 | --- | --- | --- |
-| Membership/role | Admin thu hồi quyền hoặc chuyển tenant | Tra cứu quyền hiện hành, cache invalidation, giới hạn tuổi cache |
-| Owner/assignee | Giao việc hoặc chia sẻ lại | Đánh giá trên bản ghi thật và recheck khi ghi |
-| Resource status | Chuyển `pending → approved` / `draft → published` | `version`, transaction, điều kiện UPDATE |
-| MFA/authentication age | Phiên hết hạn, step-up không còn hợp lệ | Kiểm tra thời điểm và mức xác thực theo policy |
-| Risk/device posture | Thiết bị thay trạng thái, risk service cập nhật | TTL ngắn hoặc đánh giá lại với thao tác rủi ro cao |
-| Địa chỉ mạng | Proxy, VPN, kết nối đổi | Chỉ dùng thông tin nguồn tin cậy tại ingress của lần request |
-| Policy version | PAP phát hành chính sách mới | Pin phiên bản khi đánh giá, quản lý rollout/rollback |
+| Membership/role | Admin revokes permission or switches tenant | Query live permissions, cache invalidation, bound cache age |
+| Owner/assignee | Reassignment or re-sharing | Evaluate on real record and re-check at write time |
+| Resource status | `pending → approved` / `draft → published` | `version`, transactions, conditional UPDATE |
+| MFA/authentication age | Session expiry, step-up expiration | Check timestamps and assurance level per policy |
+| Risk/device posture | Device state changes, risk service updates | Short TTL or re-evaluation on high-risk operations |
+| Network address | Proxy, VPN, connection changes | Use only trusted ingress origin for that specific request |
+| Policy version | PAP publishes new policy | Pin version at evaluation, manage rollout/rollback |
 
-**TOCTOU (time-of-check to time-of-use)** xảy ra khi điều kiện đúng lúc kiểm tra nhưng sai trước khi thực hiện. Thu thập context tốt **không tự giải quyết TOCTOU**; hành động ghi cần ràng buộc tại DB và giao dịch phù hợp.
+**TOCTOU (time-of-check to time-of-use)** occurs when a condition holds during evaluation yet fails before execution. Good context collection **does not by itself solve TOCTOU**; writes must enforce constraints at the DB and transaction layer.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```sql
--- Tenant, status và version được kiểm tra ngay tại thời điểm ghi.
+-- Tenant, status, and version are checked right at write time.
 UPDATE invoices
 SET status = 'approved',
     version = version + 1
@@ -440,102 +440,102 @@ WHERE id = :invoice_id
 RETURNING id, tenant_id, status, version;
 ```
 
-Câu SQL này **chưa bao gồm** điều kiện role, MFA hoặc approval limit; những điều kiện đó phải được bảo đảm bởi luồng authorize và cơ chế nhất quán phù hợp với yêu cầu nghiệp vụ. Khi membership có thể đổi đồng thời, cần transaction hoặc mô hình authorization tại thời điểm commit đủ mạnh; không tuyên bố “đã chống mọi race” chỉ bằng `expected_version`.
+This SQL **does not yet include** role, MFA, or approval-limit conditions; those must be guaranteed by the authorization flow and consistency mechanisms suited to business requirements. When membership can change concurrently, use transactions or commit-time authorization strong enough for the threat; never claim "race-proof" solely via `expected_version`.
 
-### Context theo thời gian và đồng bộ đồng hồ
+### Time-Based Context and Clock Synchronization
 
-Rule như “chỉ cho phép trong giờ làm việc” cần thống nhất **múi giờ, lịch làm việc, nguồn clock, xử lý thời điểm DST nếu có** và thời điểm nào được dùng để đánh giá. Không dùng `Date.now()` do client cung cấp; đồng hồ server phải được đồng bộ và policy phải có cách xử lý an toàn khi clock không đáng tin.
+Rules like "allow only during business hours" require agreement on **time zone, business calendar, clock source, DST handling if applicable**, and which timestamp is evaluated. Never use a client-supplied `Date.now()`; server clocks must be synchronized and policies must handle untrusted clocks safely.
 
-## 9. Context thiếu, lỗi nguồn dữ liệu và fail-closed
+## 9. Missing Context, Data Source Failures, and Fail-Closed Behavior
 
-Phân biệt các tình huống sau là nền tảng để hệ thống an toàn và vận hành được:
+Distinguishing the following cases is fundamental to building a secure and operable system:
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Scenario | Meaning | How to handle |
 | --- | --- | --- |
-| Membership lookup trả “không tìm thấy” hợp lệ | Không có entitlement trong tenant | `DENY` |
-| Membership store timeout | Chưa biết entitlement có tồn tại không | Lỗi đánh giá/`INDETERMINATE`, không cấp quyền |
-| MFA được xác minh là `false` | Điều kiện MFA không đạt | `DENY` |
-| Không truy xuất được tình trạng MFA | Không thể xác minh điều kiện | Lỗi đánh giá, không cấp quyền |
-| Resource lookup theo tenant trả `null` hợp lệ | Không có object thuộc phạm vi được phép | Không trả resource; `404` hoặc chính sách phản hồi phù hợp |
-| Resource trả `status` sai schema | Dữ liệu đánh giá không đáng tin | Lỗi validate/đánh giá; không cấp quyền |
-| Policy chỉ dùng role, không phụ thuộc IP | IP không có không nhất thiết làm fail | Không thêm điều kiện không thuộc policy |
-| Policy yêu cầu nguồn mạng đáng tin nhưng không kiểm chứng được proxy | Thiếu điều kiện bắt buộc | Không suy ra request đến từ mạng nội bộ |
-| PIP trả dữ kiện từ cache đã hết hạn | Chưa có bằng chứng hợp lệ theo chính sách freshness | Fetch lại hoặc từ chối thực thi |
+| Membership lookup legitimately returns "not found" | No entitlement in tenant | `DENY` |
+| Membership store timeout | Unknown whether entitlement exists | Evaluation error/`INDETERMINATE`, do not grant |
+| Verified MFA is `false` | MFA condition unmet | `DENY` |
+| Cannot retrieve MFA state | Unable to verify condition | Evaluation error, do not grant |
+| Tenant-scoped resource lookup legitimately returns `null` | No object within allowed scope | Do not return resource; `404` or defined response policy |
+| Resource returns schema-invalid `status` | Untrustworthy evaluation data | Validation/evaluation error; do not grant |
+| Policy uses only role, not IP | Missing IP need not fail | Do not invent conditions outside the policy |
+| Policy requires trusted network origin yet proxy cannot be verified | Required condition missing | Never infer request comes from internal network |
+| PIP returns facts from expired cache | Lacks valid proof per freshness policy | Re-fetch or deny execution |
 
-Khi engine dùng `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`, hãy giữ **kết quả policy** tách biệt với **hành vi PEP**. PEP **không thực thi** với mọi kết quả cuối khác `PERMIT`, nhưng log cần phân biệt “không đủ quyền” với “hệ thống không thể đánh giá”.
+When an engine uses `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`, keep **policy result** distinct from **PEP behavior**. The PEP **never executes** on any final result other than `PERMIT`, while logs must distinguish "insufficient permissions" from "system unable to evaluate."
 
-**Không có quy tắc cứng rằng mọi thuộc tính thiếu đều tạo `INDETERMINATE`.** Nó phụ thuộc tính bắt buộc, biểu thức policy và hợp đồng engine. Điều bất biến là: **không được tự lấp một giá trị không tin cậy để làm điều kiện cấp quyền trở thành đúng**.
+**There is no rigid rule that every missing attribute produces `INDETERMINATE`.** It depends on whether the attribute is required, policy expressions, and the engine contract. The invariant is: **never backfill an untrusted value to make an authorization condition evaluate to true**.
 
-## 10. Cache context: tăng tốc nhưng phải đúng khóa và đúng scope
+## 10. Caching Context: Speeding Up with the Right Key and Scope
 
-Thu thập context ở mỗi request có thể tốn nhiều lần truy vấn. Cache thường hữu ích, nhưng một dữ kiện đã cũ có thể tạo `PERMIT` sai:
+Collecting context on every request can require many lookups. Caching helps, yet stale facts can cause an erroneous `PERMIT`:
 
 ```text
-cacheKey gợi ý:
+Suggested cacheKey:
   subjectId
   + activeTenantId
   + attributeType
-  + resourceId (nếu là thuộc tính resource)
-  + policy/context version phù hợp
+  + resourceId (if a resource attribute)
+  + relevant policy/context version
 ```
 
-Không phải mọi dữ liệu dùng cùng một key hay TTL: membership theo tenant, quyền chia sẻ theo object, thông tin MFA theo **phiên**, risk score theo lần truy cập và policy version có nhu cầu freshness khác nhau. Khi cache **decision**, cần thêm action, các thuộc tính context ảnh hưởng tới quyết định và cơ chế invalidation; chỉ cache role không tương đương cache một `PERMIT`.
+Not all data shares the same key or TTL: tenant membership, per-object shares, **per-session** MFA state, per-access risk scores, and policy versions have different freshness requirements. When caching **decisions**, include action, context attributes affecting the decision, and invalidation hooks; caching a role alone does not equate to caching a `PERMIT`.
 
-### Những sai lầm thường gặp
+### Common Pitfalls
 
-- Dùng key chỉ gồm `userId` rồi áp role `admin` của `T1` cho request tại `T2`.
-- Dùng `resourceId` mà thiếu tenant trong hệ thống ID có thể trùng giữa tenant.
-- Dùng `mfaVerified=true` từ session trước cho một session mới chưa MFA.
-- Tiếp tục sử dụng membership đã bị thu hồi vì cache không có invalidation/TTL thích hợp.
-- Khi PIP lỗi, mặc định dùng **cached `PERMIT` vô thời hạn** để giữ tỷ lệ thành công.
-- Cache dữ kiện phân quyền với phạm vi user nhưng dùng chung cho service account hoặc job đại diện user khác.
+- Keying only by `userId` and applying `T1`'s `admin` role to a request in `T2`.
+- Using `resourceId` without tenant in systems where IDs can collide across tenants.
+- Reusing `mfaVerified=true` from an earlier session in a new session without MFA.
+- Continuing to use a revoked membership because cache lacks proper invalidation/TTL.
+- Falling back to **indefinitely cached `PERMIT`** during PIP outages to preserve success rates.
+- Caching user-scoped authorization facts and sharing them across service accounts or jobs acting for other users.
 
-Tổ chức phải xác định **giới hạn độ trễ thu hồi quyền** phù hợp với rủi ro từng action. Với phê duyệt tiền, quản trị policy hay xuất dữ liệu nhạy cảm, yêu cầu freshness có thể cao hơn việc xem thông tin ít nhạy cảm.
+Organizations must define **revocation latency limits** matched to each action's risk. Financial approvals, policy administration, or sensitive exports generally demand stricter freshness than viewing low-sensitivity info.
 
-## 11. Context của danh sách, batch, job nền và API phụ
+## 11. Context for Lists, Batches, Background Jobs, and Secondary APIs
 
-Thu thập context cho một object không đủ bảo vệ mọi đường đến dữ liệu.
+Collecting context for a single object does not protect every path to data.
 
-### Truy vấn danh sách và tìm kiếm
+### List and Search Queries
 
-Trong `GET /invoices`, người dùng có thể gửi `tenantId`, `ownerId`, khoảng thời gian và bộ lọc trạng thái. Backend phải giữ tenant được xác minh và lọc tập object theo quyền, **trước khi phân trang, thống kê hoặc trả `totalCount`**. Đừng coi query filter của client là rào chắn phân quyền.
+In `GET /invoices`, users can supply `tenantId`, `ownerId`, date ranges, and status filters. The backend must enforce the verified tenant and filter objects by permission **before pagination, statistics, or returning `totalCount`**. Never treat client query filters as an authorization barrier.
 
-### Thao tác hàng loạt
+### Bulk Operations
 
-Với `POST /invoices/bulk-approve`, các invoice có thể khác tenant, trạng thái hoặc hạn mức. Phải kiểm tra context **cho từng resource**, hoặc xây phép lọc/tập điều kiện tương đương và kiểm chứng được. Một `PERMIT` của invoice đầu tiên không cấp quyền cho cả batch. Hợp đồng API cần xác định **atomic all-or-nothing** hay **cho phép kết quả một phần**.
+In `POST /invoices/bulk-approve`, invoices may differ in tenant, status, or amount limits. Context must be checked **for each resource**, or via an equivalent, verifiable filter/predicate set. A `PERMIT` on the first invoice does not authorize the whole batch. The API contract must specify **atomic all-or-nothing** vs. **partial results allowed**.
 
-### Job bất đồng bộ
+### Asynchronous Jobs
 
-Khi tạo job export, context ở lúc enqueue **không chắc còn đúng lúc worker chạy**. Worker cần biết user khởi tạo, tenant, action và resource, rồi tái kiểm tra những điều kiện mà nghiệp vụ yêu cầu còn hiệu lực. Service account không được dùng quyền hạ tầng của mình để tự động bỏ qua quyền của người khởi tạo.
+When creating an export job, the context at enqueue time **may no longer hold when the worker runs**. Workers need the initiating user, tenant, action, and resources, and must re-check conditions required by the business to still hold. A service account must never use its infrastructure privileges to bypass the initiator's permissions.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant API as API / PEP
     participant Queue as Job queue
     participant Worker as Worker / PEP
     participant PDP as PDP / PIP
     participant Store as Resource store
-    User->>API: Yêu cầu export invoice
-    API->>PDP: Evaluate với context hiện tại
-    PDP-->>API: PERMIT tạo job
-    API->>Queue: Ghi userId, tenantId, action, resource IDs
-    Queue->>Worker: Nhận job
-    Worker->>PDP: Thu thập và kiểm tra context lúc thực thi
-    alt Có PERMIT cuối hợp lệ
-        Worker->>Store: Đọc/xuất dữ liệu đúng scope
-    else DENY / lỗi thu thập
-        Worker->>Worker: Không công bố dữ liệu
+    User->>API: Request invoice export
+    API->>PDP: Evaluate with current context
+    PDP-->>API: PERMIT job creation
+    API->>Queue: Record userId, tenantId, action, resource IDs
+    Queue->>Worker: Dequeue job
+    Worker->>PDP: Collect and verify context at execution time
+    alt Valid final PERMIT
+        Worker->>Store: Read/export scoped data
+    else DENY / collection failure
+        Worker->>Worker: Do not release data
     end
 ```
 
-Với GraphQL, WebSocket, webhook, tệp đính kèm và object-storage URL, phải có quy tắc tương đương về **nguồn context đáng tin, ranh giới tenant và điểm enforcement**. Một endpoint được bảo vệ không bù được một đường tải file trực tiếp thiếu policy.
+GraphQL, WebSockets, webhooks, attachments, and object-storage URLs must follow equivalent rules for **trusted context sources, tenant boundaries, and enforcement points**. A protected endpoint does not compensate for an unguarded direct file download path.
 
-## 12. Kiểm toán và bảo vệ dữ liệu context
+## 12. Auditing and Protecting Context Data
 
-Để điều tra vì sao policy cho phép hoặc từ chối, hệ thống cần dấu vết đủ rõ về **nguồn và chất lượng dữ kiện**, nhưng không nên ghi mọi thứ thu thập được.
+To investigate why policy allowed or denied a request, the system needs a clear trail of **attribute sources and quality**, without logging everything collected.
 
-Một sự kiện audit minh họa:
+Illustrative audit event:
 
 ```json
 {
@@ -552,94 +552,94 @@ Một sự kiện audit minh họa:
 }
 ```
 
-Tập `contextSources` ở ví dụ giúp hiểu **nguồn dữ kiện**, không có nghĩa log chứa nội dung session, token, số tiền hoặc dữ liệu nhạy cảm. Có thể ghi thời điểm evaluation, request ID, độ trễ PIP và cờ “schema validated” nếu phục vụ điều tra; cần tuân thủ nguyên tắc tối thiểu hóa dữ liệu, bảo vệ log theo tenant/vai trò và quy định lưu trữ.
+`contextSources` here clarifies **where facts came from**, without putting session contents, tokens, amounts, or sensitive data into logs. Evaluation timestamp, request ID, PIP latency, and a "schema validated" flag can be recorded if useful for forensics; adhere to data minimization, tenant/role-scoped log access, and retention policies.
 
-Khi gặp lỗi PIP hoặc dữ liệu sai schema, mã lý do nội bộ có thể cụ thể như `membership-provider-timeout`, `resource-tenant-unavailable`; **response cho client** thường không nên tiết lộ resource của tenant khác có tồn tại hay không. Thiết kế phản hồi `403`, `404`, `500` hoặc `503` tùy hợp đồng API, nhưng không có lỗi nào được dẫn tới cấp quyền mặc định.
+When PIP failures or schema errors occur, internal reason codes can be specific like `membership-provider-timeout` or `resource-tenant-unavailable`; **client responses** generally should not disclose whether another tenant's resource exists. Choose `403`, `404`, `500`, or `503` per the API contract, ensuring no error ever defaults to granting access.
 
-## 13. Ma trận kiểm thử bước thu thập context
+## 13. Context Collection Test Matrix
 
-Kiểm thử không chỉ xác nhận decision mà cần xác minh **dữ liệu trả về và side effect thực tế** khi context bị giả mạo hoặc không sẵn sàng.
+Tests must verify not only the decision, but also **returned data and actual side effects** when context is spoofed or unavailable.
 
-| Ca kiểm thử | Thay đổi đầu vào hoặc lỗi mô phỏng | Kết quả mong đợi |
+| Test case | Simulated input change or failure | Expected outcome |
 | --- | --- | --- |
-| Chủ thể hợp lệ, đúng tenant | Session, membership, invoice, MFA đều hợp lệ | Có thể `PERMIT` nếu policy thỏa |
-| Client giả `role=finance_approver` | Body/header tự khai role cao | Không dùng role client; không được nâng quyền |
-| Client đổi `tenantId` | User chỉ ở `T1` nhưng request ghi `T2` | Tenant chưa được xác minh không được dùng để cấp quyền |
-| Invoice thuộc tenant khác | Đổi invoice ID sang resource `T2` | Không đọc/phê duyệt chéo tenant |
-| Membership bị thu hồi | `active=false` tại nguồn có thẩm quyền | `DENY` |
-| Lookup không có membership | PIP trả kết quả vắng mặt hợp lệ | `DENY`, không nhầm với timeout |
-| Membership provider timeout | Không biết role/active | `INDETERMINATE` hoặc lỗi tương đương; không thực thi |
-| Giả MFA qua body | Client gửi `mfaVerified=true` | Không thay đổi MFA đã được server xác minh |
-| MFA xác minh được là false | Phiên chưa đáp ứng step-up | `DENY` |
-| MFA không thể xác minh | Session provider lỗi | Không tự dùng `true`; không thực thi |
-| Dữ kiện sai kiểu | `active="true"` hoặc hạn mức là chuỗi | Validation từ chối; không tạo `PERMIT` |
-| Resource status đổi sau check | `pending → approved` trước khi ghi | Precondition lúc commit chặn phê duyệt lần hai |
-| Token hết hạn hoặc issuer sai | Xác thực thất bại | Không tạo subject tin cậy |
-| Giả IP qua header | Client đặt `X-Forwarded-For` giả mạng nội bộ | Không tin ngoài trusted proxy chain |
-| Cache sai scope | Role ở `T1` được truy vấn khi user ở `T2` | Cache key/scope không cho nhầm tenant |
-| Cache MFA cũ | `PERMIT` từ session MFA cũ được dùng cho session mới | Quyết định không được tái sử dụng sai |
-| Action không được định nghĩa | `invoice:delete` gửi qua API | Default deny; không tự suy ra từ role |
-| Batch lẫn resource sai tenant | Một invoice thuộc `T2` | Không tác động invoice không có quyền |
-| Job chạy sau khi quyền bị thu hồi | Actor đã mất membership | Theo chính sách tại thời điểm thực thi, không xuất dữ liệu trái quyền |
+| Valid subject, right tenant | Session, membership, invoice, MFA all valid | May `PERMIT` if policy satisfied |
+| Client spoofs `role=finance_approver` | Body/header self-asserts elevated role | Client role ignored; no privilege escalation |
+| Client swaps `tenantId` | User only in `T1`, request sends `T2` | Unverified tenant never used to grant access |
+| Invoice in another tenant | Swap invoice ID to `T2` resource | No cross-tenant read/approval |
+| Membership revoked | `active=false` at authoritative source | `DENY` |
+| Lookup finds no membership | PIP legitimately returns absent | `DENY`, not confused with timeout |
+| Membership provider timeout | Role/active unknown | `INDETERMINATE` or equivalent error; no execution |
+| Spoofing MFA in body | Client sends `mfaVerified=true` | Does not alter server-verified MFA |
+| Verified MFA is false | Session lacks step-up | `DENY` |
+| MFA unverifiable | Session provider error | Never assume `true`; no execution |
+| Wrongly typed facts | `active="true"` or limit is a string | Validation rejects; no `PERMIT` |
+| Resource status changed after check | `pending → approved` before write | Commit-time precondition blocks second approval |
+| Expired token or wrong issuer | Authentication fails | No trusted subject created |
+| Spoofing IP via header | Client sets `X-Forwarded-For` to internal IP | Not trusted outside trusted proxy chain |
+| Wrongly scoped cache | Role in `T1` read when user acts in `T2` | Cache key/scope prevents tenant mixing |
+| Stale MFA cache | `PERMIT` from old MFA session reused in new session | Decision never reused improperly |
+| Undefined action | `invoice:delete` sent to API | Default deny; never inferred from role |
+| Batch mixes out-of-tenant resource | One invoice belongs to `T2` | Unauthorized invoice untouched |
+| Job runs after permission revocation | Actor lost membership | Follow execution-time policy; no unauthorized export |
 
-### Các bất biến cần kiểm chứng
+### Invariants to Verify
 
 ```text
-Không có context bắt buộc được xác minh
-  => Không có PERMIT hợp lệ.
+Missing verified required context
+  => No valid PERMIT.
 
-Membership chỉ có ở T1, resource chỉ thuộc T2,
-không có chính sách chia sẻ liên tenant hợp lệ
-  => Không được thực thi action.
+Membership only in T1, resource only in T2,
+no valid cross-tenant sharing policy
+  => Action must not execute.
 
-Client thay role, MFA, tenant, owner hoặc thời điểm
-  => Không thay đổi thuộc tính đáng tin cậy do server thu thập.
+Client alters role, MFA, tenant, owner, or timestamp
+  => Does not alter trusted attributes collected by server.
 ```
 
-Ngoài unit test cho hàm policy, cần kiểm thử tích hợp với IAM/PIP, route thực, cơ sở dữ liệu, cache và job nền. Fault injection như timeout, sai schema, lỗi clock hoặc ngắt mạng giúp phát hiện nhánh `catch` vô tình trả `ALLOW`. Các ca bị từ chối thao tác ghi cần đọc lại bản ghi để xác minh không có cập nhật ngầm.
+Beyond unit tests on policy functions, run integration tests against IAM/PIP, real routes, database, cache, and background jobs. Fault injection—timeouts, bad schemas, clock errors, or network disconnects—catches `catch` blocks that accidentally return `ALLOW`. For denied writes, re-read records to confirm no silent updates occurred.
 
-## 14. Bài tập vận dụng: thu thập context cho ticket nhạy cảm
+## 14. Practice Exercise: Collecting Context for Sensitive Tickets
 
-Một hệ thống hỗ trợ khách hàng có ticket thuộc tenant `A` hoặc `B`. Vai trò của user theo tenant là `agent`, `lead`, `auditor`. Resource `Ticket` gồm `id`, `tenantId`, `assigneeId`, `classification`, `status`, `version`.
+A customer support system has tickets belonging to tenant `A` or `B`. Per-tenant user roles are `agent`, `lead`, `auditor`. Resource `Ticket` has `id`, `tenantId`, `assigneeId`, `classification`, `status`, `version`.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-1. `agent` được đọc ticket `internal` được phân công cho mình trong tenant hiện hành.
-2. `lead` được đọc ticket `restricted` của tenant mình khi đã xác minh MFA.
-3. `lead` được phân công ticket `open` cho một user có membership active trong cùng tenant.
-4. Ticket `deleted` không được thao tác qua các API thông thường.
-5. Truy vấn danh sách và job export phải chặn ticket ngoài scope dù client tự chọn filter hoặc resource ID.
+1. `agent` may read `internal` tickets assigned to them in the current tenant.
+2. `lead` may read `restricted` tickets in their tenant when MFA is verified.
+3. `lead` may assign `open` tickets to a user with an active membership in the same tenant.
+4. `deleted` tickets cannot be operated on via normal APIs.
+5. List queries and export jobs must block out-of-scope tickets even if the client picks custom filters or resource IDs.
 
-**Hãy thiết kế bước thu thập context** trước khi viết PDP:
+**Design the context collection step** before writing the PDP:
 
-1. Liệt kê thuộc tính nào thuộc subject, resource, context và proposed change cho các action `ticket:read`, `ticket:assign`.
-2. Chỉ ra nguồn tin cậy của `activeTenantId`, `assigneeId`, `status`, membership người nhận và MFA.
-3. Đề xuất schema dữ liệu đã chuẩn hóa, các thuộc tính bắt buộc và xử lý khi thiếu/sai kiểu.
-4. Phân biệt: **không có membership**, **PIP timeout**, **MFA=false** và **MFA không xác minh được**.
-5. Nêu vị trí PEP/PIP/PDP và cách chặn TOCTOU nếu ticket chuyển sang `closed` ngay trước khi phân công.
-6. Thiết kế ít nhất tám test cho giả role, đổi tenant, đổi ticket ID, sai assignee, MFA, stale cache và job chạy muộn.
+1. List which attributes belong to subject, resource, context, and proposed change for `ticket:read` and `ticket:assign`.
+2. Identify the trusted source for `activeTenantId`, `assigneeId`, `status`, recipient membership, and MFA.
+3. Propose a normalized data schema, required attributes, and handling for missing/mistyped fields.
+4. Distinguish: **no membership**, **PIP timeout**, **MFA=false**, and **MFA unverifiable**.
+5. Specify PEP/PIP/PDP placement and how to stop TOCTOU if a ticket flips to `closed` right before assignment.
+6. Design at least eight tests covering spoofed roles, tenant switching, swapped ticket IDs, invalid assignee, MFA, stale cache, and delayed jobs.
 
-**Gợi ý tự đối chiếu:** `tenantId` ở URL là phạm vi đề xuất, không tự là bằng chứng; `ticket.tenantId` và `assigneeId` phải đọc từ bản ghi thật; việc đổi người phụ trách cần kiểm tra cả membership của **người nhận**, không chỉ role người gọi; giá trị MFA cần được chứng minh bởi session/IdP. Mọi lỗi thu thập thuộc tính bắt buộc phải khiến PEP không thực thi action.
+**Self-check hints:** `tenantId` in the URL is a proposed scope, not proof itself; `ticket.tenantId` and `assigneeId` must come from the real record; changing the assignee must check the **recipient's** membership as well, not just the caller's role; MFA must be proven by session/IdP. Any failure to collect required attributes must prevent the PEP from executing the action.
 
-## 15. Checklist thực hành thu thập context
+## 15. Context Collection Implementation Checklist
 
-Trước khi đưa dữ kiện cho PDP, hãy kiểm tra:
+Before handing facts to the PDP, check:
 
-- [ ] Subject đã được xác thực và session/token được xác minh đúng hợp đồng.
-- [ ] Action được xác định từ nghiệp vụ và route phía server, không tin action do client tự nhận.
-- [ ] Resource được tra cứu từ nguồn dữ liệu có thẩm quyền theo ID và phạm vi đã xác minh.
-- [ ] Tenant hiện hành được xác minh và role/membership được lấy ở **đúng tenant**.
-- [ ] Các thuộc tính dùng trong policy có kiểu, giá trị, nguồn và tính bắt buộc rõ ràng.
-- [ ] MFA, thời gian, nguồn mạng, trạng thái thiết bị chỉ dùng khi chúng có nguồn chứng minh phù hợp.
-- [ ] Không coi dữ liệu từ URL/query/body/header là thuộc tính quyền đã được xác minh.
-- [ ] Trường hợp tra cứu thành công nhưng không có dữ liệu được phân biệt với lỗi PIP/dependency.
-- [ ] Context còn đủ độ tươi; cache có scope/TTL/invalidation đúng và đáp ứng yêu cầu thu hồi.
-- [ ] PDP có đủ dữ kiện để áp policy; PEP không thực thi khi thiếu `PERMIT` cuối hợp lệ.
-- [ ] Action ghi có precondition nhất quán tại thời điểm commit để hạn chế TOCTOU.
-- [ ] Danh sách, batch, tải file, webhook và job nền cũng thu thập context theo phạm vi đúng.
-- [ ] Audit ghi đủ nguồn, version, quyết định và lỗi cần thiết nhưng không làm lộ bí mật.
-- [ ] Bộ test bao gồm giả mạo context, chéo tenant, lỗi schema, timeout, stale cache và cập nhật đồng thời.
+- [ ] Subject is authenticated and session/token is verified per contract.
+- [ ] Action is determined from business logic and server routes, never trusting client-asserted actions.
+- [ ] Resource is looked up from authoritative data sources using verified IDs and scope.
+- [ ] Active tenant is verified and roles/memberships are fetched in the **exact tenant**.
+- [ ] Attributes used in policy have explicit types, values, provenance, and requiredness.
+- [ ] MFA, time, network origin, and device posture are used only when backed by appropriate proof.
+- [ ] Data from URLs/queries/bodies/headers is never treated as verified permission attributes.
+- [ ] Clean lookups returning no data are distinguished from PIP/dependency failures.
+- [ ] Context is sufficiently fresh; caches have proper scope/TTL/invalidation meeting revocation needs.
+- [ ] PDP receives sufficient facts to apply policy; PEP never executes without a valid final `PERMIT`.
+- [ ] Write actions enforce consistent preconditions at commit time to mitigate TOCTOU.
+- [ ] Lists, batches, file downloads, webhooks, and background jobs also collect properly scoped context.
+- [ ] Audits capture necessary sources, versions, decisions, and errors without exposing secrets.
+- [ ] Test suite covers context spoofing, cross-tenant access, schema errors, timeouts, stale caches, and concurrent updates.
 
-## 16. Ghi nhớ
+## 16. Key Takeaway
 
-**Thu thập context là xây dựng bằng chứng đáng tin cậy cho một quyết định phân quyền tại thời điểm request.** Server cần biết không chỉ người dùng là ai mà còn họ đang hoạt động ở tenant nào, resource thực là gì, quyền và trạng thái còn hiệu lực không, và các điều kiện như MFA, thời gian hoặc rủi ro có được chứng minh hay không. Tách dữ liệu do client khai báo khỏi thuộc tính đã xác minh, kiểm tra schema và độ tươi, giữ đúng ranh giới tenant/object, xử lý lỗi PIP/PDP theo hướng **không cấp quyền khi chưa có `PERMIT` hợp lệ**, và bảo vệ lần thực thi bằng điều kiện cập nhật phù hợp. Đó là nền tảng để RBAC, ABAC, kiểm toán và các kiểm thử truy cập hoạt động đúng trong toàn vòng đời authorization request.
+**Context collection is the construction of trustworthy evidence for an authorization decision at request time.** The server must know not only who the user is, but which tenant they operate in, what the real resource is, whether permissions and state are still active, and whether conditions like MFA, time, or risk are proven. Separate client-declared data from verified attributes, enforce schemas and freshness, preserve tenant/object boundaries, handle PIP/PDP failures by **granting no access without a valid `PERMIT`**, and protect execution with proper update conditions. This forms the foundation for RBAC, ABAC, auditing, and access-control testing throughout the authorization request lifecycle.

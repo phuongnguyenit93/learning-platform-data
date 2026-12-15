@@ -1,83 +1,83 @@
 # Temporary file cleanup
 
-## 1. Dọn tệp tạm là một yêu cầu bảo mật có vòng đời
+## 1. Temporary file cleanup is a lifecycle security requirement
 
-Temporary file cleanup là quá trình kết thúc quyền sử dụng, thu hồi khả năng truy cập và loại bỏ những bản dữ liệu trung gian không còn cần thiết theo hợp đồng. Tệp tạm có thể là phần upload chưa hoàn tất, tệp giải nén, ảnh preview, đầu ra converter, bản export hoặc một object trung gian trên storage từ xa.
+Temporary file cleanup is the process of ending usage rights, revoking access capability, and eliminating intermediate data copies no longer needed under contract. Temporary files can be incomplete upload parts, extracted files, preview images, converter outputs, exports, or intermediate objects in remote storage.
 
-Trong module yêu cầu bảo mật, mục tiêu không dừng ở “chạy cron xóa thư mục tmp”. Cần chứng minh dữ liệu không tồn tại hoặc còn truy cập lâu hơn phạm vi đã chấp thuận, việc dọn không xóa dữ liệu hợp lệ và hệ thống vẫn hoạt động khi cleanup gặp lỗi. Điều này liên quan đồng thời tới bí mật, toàn vẹn, tính sẵn sàng và bằng chứng vận hành.
+In the security requirements module, the goal goes beyond "run cron to delete the tmp folder." It requires proving data neither persists nor stays accessible longer than approved scope, cleanup never deletes valid data, and the system keeps operating when cleanup fails. This touches confidentiality, integrity, availability, and operational evidence simultaneously.
 
-Ví dụ một nền tảng học tập tạo ZIP chứa dữ liệu học viên cho người có quyền. Link tải hết hạn sau 15 phút nhưng ZIP còn nằm ở thư mục public thì dữ liệu chưa được thu hồi đúng. Một job khác vừa hoàn tất chuyển bài nộp sang kho chính thức; nếu sweeper vẫn coi cùng object là tệp tạm, nó có thể xóa bài đã được xác nhận tiếp nhận.
+For example, a learning platform generates a ZIP containing student data for an authorized user. The download link expires after 15 minutes, yet if the ZIP lingers in a public folder, data has not been properly revoked. Another job just finished promoting a submission into permanent storage; if a sweeper still treats that same object as a temp file, it might delete an acknowledged submission.
 
-[CWE-459 — Incomplete Cleanup](https://cwe.mitre.org/data/definitions/459.html) mô tả lớp điểm yếu khi tài nguyên không được dọn đầy đủ sau khi sử dụng. Với tệp tạm, yêu cầu cần bao phủ cả đường thành công, exception, hủy, timeout, process chết và khởi động lại; một nhánh `finally` chỉ giải quyết được một phần vòng đời đó.
+[CWE-459 — Incomplete Cleanup](https://cwe.mitre.org/data/definitions/459.html) describes the weakness class where resources are not cleaned up thoroughly after use. For temporary files, requirements must cover happy paths, exceptions, cancellations, timeouts, process crashes, and restarts; a `finally` block covers only part of that lifecycle.
 
-Bài dùng nền tảng học tập nhiều tenant và các ngưỡng giả định để minh họa đặc tả. Thời hạn, quota và cách xử lý ngoại lệ phải được quyết định theo độ nhạy dữ liệu, nghiệp vụ và storage thực tế, không suy từ tên thư mục hoặc cấu hình mặc định của hệ điều hành.
+This lesson uses a multi-tenant learning platform and assumed thresholds to illustrate specification writing. Deadlines, quotas, and exception handling must be chosen based on data sensitivity, business logic, and actual storage rather than inferred from folder names or OS defaults.
 
-## 2. Kiểm kê dữ liệu tạm và rủi ro ở từng nơi
+## 2. Inventorying temp data and risks at each location
 
-Một file mang hậu tố `.tmp` chưa chắc được phép xóa; một file `.zip` có thể chỉ tồn tại tạm vài phút. Phân loại dựa trên nguồn tạo, mục đích, owner, vòng đời và nghĩa vụ giữ dữ liệu, thay vì chỉ dựa vào phần mở rộng hoặc `mtime`.
+A file ending in `.tmp` is not automatically safe to delete; a `.zip` file might need to exist for only a few minutes. Classify by creator, purpose, owner, lifecycle, and retention obligations rather than solely by extension or `mtime`.
 
-| Loại dữ liệu | Nguồn tạo | Khi có thể kết thúc nhu cầu | Điều cần bảo vệ |
+| Data type | Creator | When need can end | What must be protected |
 |---|---|---|---|
-| Upload staging | API, proxy multipart, SDK | Upload hủy/hết hạn hoặc nội dung đã được chốt vào luồng bền vững | Không mất bài đã nhận; không giữ part bỏ dở vô hạn |
-| Scratch của scanner/converter | Worker, thư viện xử lý | Worker đã kết thúc sử dụng và đóng tài nguyên | Không lộ nội dung, không xóa khi worker còn dùng |
-| Thư mục giải nén | Import job | Đã hoàn tất/không còn dùng hoặc job bị chấm dứt có kiểm soát | Không thoát root, không để link dẫn cleanup ra ngoài phạm vi |
-| ZIP/CSV export | Dịch vụ xuất dữ liệu | Hết cửa sổ tải và kết thúc reader theo policy | Thu hồi truy cập, xóa bản sao dữ liệu cá nhân |
-| Preview trung gian | Image/document pipeline | Đã tạo bản dẫn xuất chính thức hoặc công việc thất bại | Không nhầm bản trung gian với asset phục vụ lâu dài |
-| Multipart object chưa hoàn tất | Object storage | Upload bị hủy hoặc vượt thời hạn được phép | Dọn cả part và upload session, không chỉ object hoàn chỉnh |
-| Bản sao ở cache/snapshot | Proxy, volume, nền tảng backup | Theo policy riêng của bản sao | Không tuyên bố hết dữ liệu chỉ từ xóa file nguồn |
+| Upload staging | API, multipart proxy, SDK | Upload cancelled/expired or content committed to durable flow | Avoid losing received submissions; never hold abandoned parts forever |
+| Scanner/converter scratch | Worker, processing library | Worker finished usage and closed handles | Never leak contents, never delete while worker still reads |
+| Extraction directory | Import job | Completed/no longer needed or job stopped cleanly | Never escape root, never let links steer cleanup out of scope |
+| ZIP/CSV export | Data export service | Download window ends and readers close per policy | Revoke access, remove personal-data copies |
+| Intermediate previews | Image/document pipeline | Official derived artifact created or job failed | Never confuse intermediates with long-term served assets |
+| Incomplete multipart objects | Object storage | Upload cancelled or exceeded allowed lifetime | Clean both parts and upload session, not just finished objects |
+| Cache/snapshot copies | Proxy, volume, backup platform | Per copy-specific policy | Never claim data eradication solely from deleting source file |
 
-Mỗi nơi cần người sở hữu và cơ chế kiểm chứng. Framework upload có thể ghi spool file trước khi ứng dụng tạo bản ghi job; thư viện preview có thể tạo tệp phụ hoặc dump khi lỗi. Danh mục phải bao phủ những bản sao này, cùng cấu hình và điểm cleanup của thư viện tương ứng.
+Each location needs an owner and verification mechanism. Upload frameworks may write spool files before the application creates a job record; preview libraries may create auxiliary files or crash dumps. Inventories must cover these copies alongside library configs and cleanup hooks.
 
-| Mã rủi ro | Diễn biến | Bất biến cần giữ |
+| Risk ID | Scenario | Invariant to preserve |
 |---|---|---|
-| R-TMP-01 | Tệp tạm nhạy cảm tồn tại hoặc còn truy cập quá lâu | Có thời hạn truy cập và loại bỏ được đo bằng bằng chứng |
-| R-TMP-02 | Cleanup chọn nhầm path, tenant hoặc asset đã promote | Chỉ xóa đúng tài nguyên tạm thuộc phạm vi được giao |
-| R-TMP-03 | Sweeper xóa khi worker/reader vẫn hoạt động | Vòng đời sử dụng và quyền dọn có thứ tự được kiểm soát |
-| R-TMP-04 | Crash bỏ lại tệp không có đường thu hồi | Có cơ chế phát hiện orphan và tiếp tục dọn độc lập process cũ |
-| R-TMP-05 | Backlog cleanup hoặc upload bỏ dở làm đầy storage | Quota, admission và năng lực cleanup có giới hạn rõ |
-| R-TMP-06 | Link/path bị thay giữa kiểm tra và xóa | Thao tác I/O giữ containment và đúng identity tại thời điểm thực hiện |
-| R-TMP-07 | Xóa tên file nhưng bản sao/handle/phiên bản còn dữ liệu | Mức hoàn tất được định nghĩa theo đúng phạm vi, không báo xóa sạch giả |
-| R-TMP-08 | Lỗi xóa bị bỏ qua hoặc audit làm lộ nội dung | Có trạng thái lỗi, cảnh báo và bằng chứng tối thiểu được bảo vệ |
+| R-TMP-01 | Sensitive temp files persist or remain accessible too long | Access deadlines and removal proven by evidence |
+| R-TMP-02 | Cleanup picks wrong path, tenant, or already-promoted asset | Delete only exact temp resources inside assigned scope |
+| R-TMP-03 | Sweeper deletes while worker/reader remains active | Usage lifecycle and cleanup authority follow controlled ordering |
+| R-TMP-04 | Crash orphans files with no reclamation path | Orphan detection and continued cleanup independent of old process |
+| R-TMP-05 | Cleanup backlog or abandoned uploads fill storage | Quotas, admission, and cleanup capacity have explicit bounds |
+| R-TMP-06 | Link/path mutated between check and delete | I/O operations preserve containment and exact identity at execution time |
+| R-TMP-07 | Filename deleted while copies/handles/versions remain | Completion level defined for exact scope, avoiding false clean reports |
+| R-TMP-08 | Delete errors ignored or audits leak content | Error states, alerts, and protected minimal evidence exist |
 
-Threat model xét cả lỗi vô ý lẫn lạm dụng: tạo nhiều upload rồi bỏ, cố làm cleanup retry vô hạn, gửi path/link vào archive, hoặc khai thác tài khoản vận hành có quyền xóa quá rộng. Quy trình cleanup có quyền tác động dữ liệu nên bản thân nó là một thành phần cần được phân quyền và kiểm chứng.
+Threat models cover both accidental bugs and abuse: initiating many uploads and abandoning them, forcing infinite cleanup retries, putting paths/links into archives, or exploiting an operations account with overly broad delete rights. Because cleanup can destroy data, the cleanup process itself requires authorization and verification.
 
-## 3. Mô hình trạng thái tách sử dụng, truy cập và xóa
+## 3. State model separating use, access, and deletion
 
-Không dùng một boolean `deleted` để diễn tả toàn bộ vòng đời. Ít nhất cần biết tài nguyên có được tạo chưa, ai còn dùng, đã ngừng cấp quyền truy cập mới chưa, cleanup đang chờ hay đã kiểm chứng kết quả tại storage.
+Never use a single boolean `deleted` to model the entire lifecycle. At minimum, track whether the resource was allocated, who still uses it, whether new access grants stopped, whether cleanup is pending, or whether results were verified at storage.
 
-| Trạng thái quản lý | Ý nghĩa trong profile | Điều cần kiểm tra |
+| Managed state | Meaning in profile | What to verify |
 |---|---|---|
-| `ALLOCATED` | Đã lưu ý định cấp vùng tạm, có thể chưa tạo nội dung | Crash giữa các bước vẫn đối soát được phạm vi cấp |
-| `ACTIVE` | Producer hoặc reader đang sử dụng theo lease hợp lệ | Hạn dùng tối đa, generation và quyền truy cập |
-| `RELEASED` | Nhu cầu sử dụng đã kết thúc, tài nguyên liên quan đã đóng theo hợp đồng | Có đủ điều kiện dọn và không có tham chiếu cần giữ |
-| `DELETE_PENDING` | Đã ngừng nhận sử dụng mới; cần dọn | Hạn dọn, quyền sở hữu, ngoại lệ retention và retry |
-| `DELETING` | Một cleaner đã claim tác vụ dọn | Claim có thời hạn, version, scope và bảo vệ race |
-| `DELETED` | Đã xác minh không còn bản cần xóa trong active store theo phạm vi cam kết | Bằng chứng đích/version, không đồng nghĩa media sanitization |
-| `BLOCKED` | Chưa thể dọn an toàn hoặc không đạt điều kiện | Nguyên nhân, người xử lý, cảnh báo và lịch đối soát |
-| `PROMOTED` | Tài nguyên đã chuyển quyền quản lý sang dữ liệu bền vững | Không còn là mục tiêu của cleanup tạm theo bản ghi cũ |
+| `ALLOCATED` | Intent to allocate temp space persisted; content may not exist yet | Crashes mid-step remain reconcilable within allocated scope |
+| `ACTIVE` | Producer or reader operating under valid lease | Max lifetime, generation, and access permissions |
+| `RELEASED` | Usage need ended; related resources closed per contract | Eligible for cleanup with no active holds/references |
+| `DELETE_PENDING` | Stopped admitting new usage; awaiting cleanup | Cleanup deadline, ownership, retention exceptions, and retries |
+| `DELETING` | Cleaner claimed deletion task | Bounded claim lease, version, scope, and race guards |
+| `DELETED` | Verified absent from active store within committed scope | Target/version evidence; not synonymous with media sanitization |
+| `BLOCKED` | Unable to clean safely or failed safety preconditions | Cause, owner, alert, and reconciliation schedule |
+| `PROMOTED` | Resource ownership transferred to durable storage | No longer targeted by temporary cleanup under old record |
 
 ```mermaid
 stateDiagram-v2
     [*] --> ALLOCATED
-    ALLOCATED --> ACTIVE: Tạo tài nguyên thành công
-    ACTIVE --> RELEASED: Kết thúc và đóng sử dụng
-    ACTIVE --> DELETE_PENDING: Chấm dứt sử dụng có kiểm soát
-    ACTIVE --> PROMOTED: Chuyển quyền quản lý hợp lệ
-    RELEASED --> DELETE_PENDING: Đạt điều kiện dọn
-    DELETE_PENDING --> DELETING: Claim đúng version
-    DELETING --> DELETED: Xác minh kết quả theo phạm vi
-    DELETING --> DELETE_PENDING: Lỗi tạm, lên lịch thử lại
-    DELETING --> BLOCKED: Không đủ điều kiện xóa an toàn
-    BLOCKED --> DELETE_PENDING: Đã xử lý và đánh giá lại
+    ALLOCATED --> ACTIVE: Resource created successfully
+    ACTIVE --> RELEASED: End and close usage
+    ACTIVE --> DELETE_PENDING: Controlled usage termination
+    ACTIVE --> PROMOTED: Valid management transfer
+    RELEASED --> DELETE_PENDING: Eligible for cleanup
+    DELETE_PENDING --> DELETING: Claim matching version
+    DELETING --> DELETED: Result verified per scope
+    DELETING --> DELETE_PENDING: Transient error, schedule retry
+    DELETING --> BLOCKED: Failed safe-deletion preconditions
+    BLOCKED --> DELETE_PENDING: Handled and re-evaluated
 ```
 
-Hạn truy cập nên là thuộc tính độc lập, ví dụ `accessExpiresAt`, vì một object còn tồn tại có thể đã bị chặn tải mới. `DELETED` chỉ được dùng đúng nghĩa mà hợp đồng nêu; nếu backend chỉ tiếp nhận yêu cầu xóa, trạng thái còn là pending verification. Không lấy HTTP thành công của API quản lý làm bằng chứng mọi bản sao vật lý đã bị triệt tiêu.
+Access expiration should be an independent attribute, such as `accessExpiresAt`, because an existing object may already be blocked from new downloads. `DELETED` must be used strictly per contract; if the backend only accepted a delete request, state remains pending verification. Never treat an HTTP success from a management API as proof all physical copies disappeared.
 
-Retention exception hoặc hold là điều kiện chặn cần có owner, lý do, phạm vi và thời hạn/đánh giá lại, không phải cờ tùy ý do client đặt để giữ dữ liệu mãi. Có thể quản lý nó bằng thuộc tính riêng để không trộn với trạng thái sử dụng. Dữ liệu được giữ theo ngoại lệ vẫn phải bị chặn truy cập ngoài mục đích được duyệt.
+Retention exceptions or holds are blocking conditions requiring owner, reason, scope, and expiration/review date—never an arbitrary client-set flag to hold data forever. Store them in separate attributes rather than mixing with usage state. Held data must still remain blocked from access outside the approved purpose.
 
-## 4. Metadata tối thiểu để dọn đúng tài nguyên
+## 4. Minimum metadata to clean the right resource
 
-Một cleanup record cần định danh nội bộ và vị trí do server quản lý. Không cho API cleanup nhận raw path từ người dùng rồi xóa với quyền của service. Người yêu cầu chỉ được tác động job/asset trong scope đã được xác minh.
+A cleanup record needs internal identifiers and server-managed locations. Never let a cleanup API take raw user paths and delete under service privileges. Callers may affect only jobs/assets within verified scope.
 
 ```json
 {
@@ -104,81 +104,81 @@ Một cleanup record cần định danh nội bộ và vị trí do server quả
 }
 ```
 
-Các giá trị chỉ minh họa. `storageGeneration` có thể là version ID, định danh object/file phù hợp hoặc một token quản lý được backend hỗ trợ; không coi chuỗi tùy ý là cơ chế bảo đảm đúng đối tượng. Tên zone/key phải được tạo và kiểm tra ở server. Thời gian tạo/hết hạn do nguồn thời gian được quản lý xác lập.
+Values are illustrative. `storageGeneration` can be a version ID, an appropriate object/file identifier, or a backend-supported management token; never rely on arbitrary strings as proof of exact object identity. Zone/key names must be server-generated and validated. Creation/expiration timestamps come from managed clock sources.
 
-Metadata cần sống đủ lâu để đối soát sau crash. Có thể lưu intent `ALLOCATED` trước khi tạo một namespace tạm riêng cho job, rồi ghi identity của tài nguyên đã tạo. Khi crash giữa hai bước, reconciler có căn cứ đối chiếu vùng cấp đó. Không giả định filesystem create và database commit là một transaction chung.
+Metadata must outlive crashes for reconciliation. Persist `ALLOCATED` intent before creating a job-dedicated temp namespace, then record the created resource's identity. On crashes between steps, reconcilers have grounds to inspect that allocated area. Never assume filesystem creation and database commit share one atomic transaction.
 
-Cần biết các tệp con/bản dẫn xuất do cùng job tạo, bytes đã dùng và vị trí chứa. Nếu converter tự sinh tên ngoài danh sách dự kiến, ghi nhận qua cơ chế quản lý hoặc kiểm kê trong namespace riêng có quyền được kiểm soát. Một root dùng chung với dữ liệu không được nhận diện không cho phép sweeper xóa mọi thứ chỉ vì tên trông cũ.
+Track child/derived files created by the same job, bytes used, and storage locations. If converters generate unexpected filenames, capture them via managed mechanisms or inventory within a permission-controlled dedicated namespace. A shared root holding unrecognized data never gives sweepers license to delete everything simply because timestamps look old.
 
-`mtime` hoặc thời điểm object được liệt kê có thể hỗ trợ kiểm kê nhưng không thay thời hạn nghiệp vụ và lease. Producer có thể cập nhật file liên tục; công cụ copy có thể giữ timestamp cũ; metadata từ client có thể không tin cậy. Không để thay timestamp tùy ý gia hạn giữ bản export nhạy cảm.
+`mtime` or object listing timestamps can assist inventory, but never replace business deadlines and leases. Producers may keep touching files; copy tools may preserve old timestamps; client metadata can be untrusted. Never let arbitrary timestamp edits extend retention of sensitive exports.
 
-## 5. Định nghĩa thời hạn truy cập và thời hạn cleanup riêng
+## 5. Defining access deadlines and cleanup deadlines separately
 
-Cần phân biệt lúc dừng cho phép tải mới, lúc producer/reader phải kết thúc và lúc dọn đạt mức kiểm chứng. Một TTL duy nhất thường che cả ba thời điểm, khiến yêu cầu không thể đo rõ.
+Distinguish when new downloads stop, when producers/readers must finish, and when deletion reaches verified completion. A single TTL often blurs all three milestones, making requirements unmeasurable.
 
-Profile export minh họa chọn các mốc sau:
+The illustrative export profile sets these milestones:
 
 ```text
-readyAt              = lúc export đã sẵn sàng theo hợp đồng
-accessExpiresAt      = readyAt + 15 phút
-latestReaderEnd      = accessExpiresAt + 5 phút
-cleanupDueAt         = latestReaderEnd + 10 phút
+readyAt              = when export is ready per contract
+accessExpiresAt      = readyAt + 15 minutes
+latestReaderEnd      = accessExpiresAt + 5 minutes
+cleanupDueAt         = latestReaderEnd + 10 minutes
 
-Không tạo lượt tải mới khi now >= accessExpiresAt.
-Lượt tải đang chạy phải kết thúc hoặc bị dừng theo policy trước latestReaderEnd.
-Trong điều kiện fixture đã định, cleanup active store hoàn tất trước cleanupDueAt.
+Issue no new downloads when now >= accessExpiresAt.
+Active downloads must finish or be stopped per policy before latestReaderEnd.
+Under defined fixture conditions, active-store cleanup completes before cleanupDueAt.
 ```
 
-Đây là policy tải qua dịch vụ có khả năng thực thi các mốc đó. Nếu dùng direct signed URL/provider khác, phải kiểm chứng lại cách provider xử lý request đã bắt đầu trước khi URL hết hạn. Link hết hạn không tự thu hồi byte đã gửi hoặc dừng mọi luồng đang chạy. Không tuyên bố kiểm soát điều mà đường phục vụ thực tế không hỗ trợ.
+This applies to downloads served through a service capable of enforcing those milestones. If using direct signed URLs/external providers, verify how the provider handles requests started before URL expiration. Expired links neither recall already-sent bytes nor automatically kill active streams. Never claim controls the real delivery path does not support.
 
-Scratch của converter có hợp đồng khác: dọn trong 10 phút sau khi job kết thúc và đã đóng sử dụng; thời gian hoạt động tối đa của producer là một giờ trong profile. Khi chạm trần hoạt động, hệ thống phải dừng/fence producer theo thiết kế và đưa vào dọn hoặc trạng thái chặn có owner. Không gia hạn lease vô hạn để biến tệp tạm thành kho giữ lâu dài.
+Converter scratch has a different contract: clean within 10 minutes after job completion and usage closure; max producer lifetime is one hour in the profile. Upon hitting the activity cap, stop/fence the producer per design and move to cleanup or an owned blocked state. Never renew leases indefinitely to turn temp files into long-term storage.
 
-Với multipart bỏ dở, ứng dụng có thể đặt thời hạn hoạt động tối đa và ngưỡng không tiến triển riêng. Hết ngưỡng là điều kiện đánh giá/hủy có kiểm soát, không phải bằng chứng rằng producer đã ngừng. Quy tắc lifecycle của provider là lớp hỗ trợ và phải được phân biệt với deadline tính bằng phút của ứng dụng.
+For abandoned multipart uploads, applications may set max active lifetimes and idle-progress thresholds. Exceeding thresholds triggers controlled evaluation/abort, not proof the producer halted. Provider lifecycle rules serve as a supporting layer and must be distinguished from minute-level application deadlines.
 
-Định nghĩa SLO cleanup cần nêu tập tài nguyên đủ điều kiện, tỷ lệ hoàn tất, độ trễ, phạm vi bản sao và trường hợp ngoại lệ được báo riêng. Ví dụ đo số resource vượt cleanupDueAt và số byte tồn quá hạn trong active store. Không loại toàn bộ lỗi permission hoặc locked file khỏi mẫu để dashboard luôn đạt.
+Cleanup SLO definitions must state the eligible resource set, completion rate, latency, copy scope, and separately reported exceptions. For instance, track resources past `cleanupDueAt` and overdue bytes lingering in the active store. Never exclude all permission or locked-file errors from the denominator just to make dashboards green.
 
-Nếu retention exception được duyệt, ghi rõ deadline nào được thay bằng policy giữ riêng. Báo cáo số resource ngoại lệ và tuổi của chúng; không gộp vào `DELETED`. Job cleanup chết hoặc storage unavailable không làm thời gian tồn dữ liệu ngừng có ý nghĩa; đó là vi phạm hoặc rủi ro phải được phát hiện và xử lý.
+When retention exceptions are approved, explicitly record which deadline shifts to a dedicated retention policy. Report exception counts and ages separately rather than lumping them into `DELETED`. Dead cleanup jobs or unavailable storage do not pause data-retention risk; they are violations or risks requiring detection and action.
 
-## 6. Tạo vùng tạm đủ an toàn để cleanup có phạm vi rõ
+## 6. Creating temp zones securely enough to give cleanup clear scope
 
-Nền tảng nên cấp namespace tạm riêng theo service/job/generation với quyền tối thiểu, tên do server tạo và quota. Không đặt dữ liệu học viên vào webroot hoặc một share công khai chỉ vì sẽ xóa sau vài phút. Bảo mật trong thời gian tồn tại vẫn là điều kiện bắt buộc.
+Platforms should provision dedicated temp namespaces per service/job/generation with least privilege, server-generated names, and quotas. Never put student data into the web root or a public share merely because it will be deleted in minutes. Security during existence remains mandatory.
 
-Tạo file phải tránh tách “chọn tên chưa tồn tại” và “mở để ghi” theo cách cho phép bên khác chèn vào giữa. Quyền file/thư mục cần có hiệu lực từ lúc tạo hoặc thông qua một cơ chế tương đương được kiểm chứng. Tạo xong rồi mới siết permission có thể để lộ dữ liệu trong khoảng giữa.
+File creation must avoid separating "pick unused name" from "open for write" in ways allowing interleaving. File/directory permissions must take effect at creation or via a verified equivalent mechanism. Creating first and tightening permissions later leaves an exposure gap.
 
-Với Java, [Files API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#createTempFile(java.nio.file.Path,java.lang.String,java.lang.String,java.nio.file.attribute.FileAttribute...)) hỗ trợ tạo tệp tạm trong thư mục chỉ định và nhận thuộc tính khi tạo. Cần chọn thư mục, provider và permission/ACL đúng môi trường; tên API không tự bảo đảm cùng một bộ quyền trên mọi nền tảng.
+In Java, the [Files API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#createTempFile(java.nio.file.Path,java.lang.String,java.lang.String,java.nio.file.attribute.FileAttribute...)) supports creating temporary files in a specified directory with creation-time attributes. Choose directory, provider, and permissions/ACLs suited to the environment; the API name alone does not guarantee identical permissions across all platforms.
 
-Nếu dùng permission POSIX ở một provider không hỗ trợ hoặc ACL không áp được theo yêu cầu, không âm thầm fallback sang vùng tạm rộng quyền hơn. Profile cần xác định hành vi thất bại, môi trường được hỗ trợ và cách kiểm tra quyền thực tế. Process cleanup chỉ có quyền trong các zone được giao, không cần quyền quản trị toàn máy để thực hiện dọn thường xuyên.
+If POSIX permissions are used on an unsupported provider or required ACLs fail to apply, never silently fall back to a broader-permission temp area. Profiles must specify failure behavior, supported environments, and real permission checks. Cleanup processes need privileges only inside assigned zones, never host-wide admin rights for routine sweeps.
 
-Tách các lớp dữ liệu có thời hạn khác nhau. Bài nộp đã nhận, audit, tệp cần giữ theo ngoại lệ và scratch không nên nằm cùng một cây để một lệnh xóa đệ quy bao phủ tất cả. Nếu cần cùng backend vật lý, ranh giới key/namespace và quyền vẫn phải đủ rõ để áp policy khác nhau.
+Separate data classes with differing lifetimes. Accepted submissions, audits, held files, and scratch must not share one directory tree covered by a single recursive delete. When sharing physical storage, key/namespace boundaries and permissions must remain distinct enough to enforce separate policies.
 
-Không để người dùng hoặc worker không tin cậy đổi root cleanup, cấu hình exclude hoặc `cleanupDueAt` tùy ý. Prefix server tạo cũng cần gắn với record có thẩm quyền; trùng tên prefix không tự chứng minh owner. Khi root/zone không xác minh được hoặc cấu hình bị thiếu, cleaner phải dừng phạm vi đó và cảnh báo, không tự chọn thư mục hiện tại làm mặc định.
+Never allow users or untrusted workers to change cleanup roots, exclusion rules, or `cleanupDueAt` arbitrarily. Server-generated prefixes must still tie to authoritative records; matching prefix names do not prove ownership. When roots/zones cannot be verified or configs are missing, cleaners must halt that scope and alert rather than defaulting to the current working directory.
 
-## 7. Lease, reader và chuyển quyền quản lý phải được kiểm soát
+## 7. Leases, readers, and ownership promotion must be controlled
 
-Không xóa dựa trên tuổi file khi công việc vẫn dùng nó. Cần giao thức giữa producer, reader và cleaner: ai có lease, có được cấp sử dụng mới không, cách gia hạn, trần sống và thời điểm cleaner có quyền nhận dọn.
+Never delete solely by file age while a job still uses it. Establish a protocol among producers, readers, and cleaners: who holds a lease, whether new usages can be granted, renewal mechanics, max lifetime, and when cleaners may claim disposal.
 
-Một lease hết hạn không chứng minh process cũ đã dừng. Worker có thể bị pause rồi tiếp tục hoặc đang giữ handle local. Khi thu hồi, cần cơ chế ngăn worker cũ publish/ghi theo generation cũ, và với tài nguyên local cần đóng hoặc chấm dứt các bên sử dụng theo bảo đảm đã chọn. Token epoch trong database không tự chặn mọi ghi trực tiếp qua file descriptor đã mở.
+An expired lease does not prove the old process stopped. A worker might pause and resume or hold an open local handle. On revocation, prevent old workers from publishing/writing under stale generations, and for local resources close or terminate active users per chosen guarantees. Epoch tokens in a database do not block direct writes through already-open file descriptors.
 
-| Cạnh tranh | Điều cần giữ |
+| Race condition | Invariant to hold |
 |---|---|
-| Worker gia hạn và cleaner claim | Chỉ một phía thắng theo state/version/generation có thẩm quyền |
-| Reader mới và hết hạn truy cập | Không cấp reader mới sau điểm hết hạn; reader cũ có hạn kết thúc |
-| Worker cũ trở lại sau mất lease | Không tạo kết quả hợp lệ hoặc khôi phục quyền dùng bằng lease cũ |
-| Promote và delete | Tài nguyên đã được chuyển quyền quản lý không còn bị record tạm cũ nhắm tới |
-| Hai cleaner cùng nhận job | Tác vụ idempotent, không đổi đích hoặc xóa một generation mới |
-| Xóa xong nhưng chưa ghi trạng thái | Retry/đối soát xác nhận đúng mục tiêu đã vắng, không coi là lỗi cần mở rộng phạm vi |
+| Worker renewal vs. cleaner claim | Only one side wins under authoritative state/version/generation |
+| New reader vs. access expiry | Grant no new readers past expiry; existing readers have end bounds |
+| Old worker resumes post-lease loss | Cannot produce valid results or revive usage rights via stale lease |
+| Promote vs. delete | Resources promoted to permanent storage are immune to old temp records |
+| Two cleaners claim same job | Idempotent execution, never alters targets or deletes a newer generation |
+| Deleted before status persisted | Retry/reconciliation verifies target absence without widening scope |
 
-Nếu không chứng minh được resource đã ngừng dùng hoặc không thể fence an toàn, chuyển `BLOCKED`, tiếp tục chặn truy cập mới và điều tra. Đừng giải quyết xung đột bằng cách chạy xóa mạnh hơn với quyền rộng hơn. Mục tiêu cleanup phải đi cùng bất biến không mất dữ liệu hợp lệ.
+If usage cessation cannot be proven or safe fencing fails, transition to `BLOCKED`, keep new access blocked, and investigate. Never resolve conflicts by running a heavier delete with broader privileges. Cleanup goals must coexist with the invariant of never losing valid data.
 
-Khi promote upload thành bài nộp chính thức, cần điểm chuyển quyền quản lý rõ. Một thiết kế có thể copy vào đích bền vững, xác minh nội dung/điều kiện lưu, commit tham chiếu chính thức rồi dọn bản staging độc lập. Một thiết kế chuyển cùng object cần bảo đảm record tạm không còn quyền xóa object đã promote. Không giả định move xuyên filesystem và commit metadata luôn nguyên tử.
+When promoting an upload to an official submission, define an explicit transfer point. One design copies to durable destination, verifies content/storage conditions, commits the official reference, and cleans staging independently. Another moving the same object must strip the temporary record's right to delete the promoted object. Never assume cross-filesystem moves and metadata commits are atomic together.
 
-Không dọn nguồn chỉ vì đã gửi lệnh copy. Cần đủ bằng chứng đích đạt bảo đảm lưu của hợp đồng tiếp nhận. Nếu kết quả copy/commit chưa xác định, đối soát bằng ID/version phù hợp; không đánh dấu đã promote hoặc xóa cả hai bản để làm sạch trạng thái.
+Never clean the source solely because a copy command was sent. Require sufficient evidence the destination satisfies the ingestion storage contract. If copy/commit outcomes are unknown, reconcile via ID/version rather than marking promoted or deleting both copies to tidy state.
 
-## 8. Cleanup trong luồng bình thường và giới hạn của cơ chế Java
+## 8. Cleanup in normal flows and limits of Java mechanisms
 
-Luồng xử lý phải kết thúc việc dùng tài nguyên và yêu cầu dọn trên cả đường thành công lẫn lỗi. Nếu đã tạo vùng tạm nhưng bước kế tiếp thất bại, trách nhiệm dọn vẫn tồn tại. Đừng chỉ đặt cleanup sau câu lệnh cuối của đường thành công.
+Processing flows must close resource usage and trigger cleanup on both success and failure paths. Once temp space is allocated, cleanup obligations exist even if subsequent steps fail. Never put cleanup only after the final happy-path statement.
 
-Giả mã dùng một bộ quản lý tài nguyên của domain:
+Pseudocode using a domain resource manager:
 
 ```text
 processJob(job):
@@ -204,56 +204,56 @@ processJob(job):
         exposeCleanupPendingOrFailureToOperations()
 ```
 
-Các hàm trong giả mã là hợp đồng cần triển khai, không phải API chuẩn của Java. Nếu registry không ghi được, allocation intent/namespace đã có phải cho reconciler phát hiện phần việc còn lại. Một hàm tên `persistCleanup` không được coi là bảo đảm khi process có thể chết trước hoặc trong lần ghi đó.
+Functions in pseudocode represent contracts to implement and verify, not built-in Java APIs. If registry persistence fails, existing allocation intent/namespaces must allow reconcilers to discover remaining work. A function named `persistCleanup` is no guarantee if the process dies before or during that write.
 
-Cần tách kết quả nghiệp vụ khỏi kết quả cleanup. Export có thể tạo thành công nhưng cleanup đang pending; conversely job nghiệp vụ đã lỗi và cleanup cũng lỗi. Không để lỗi xóa che mất nguyên nhân nghiệp vụ ban đầu, đồng thời không nuốt lỗi xóa như chưa từng xảy ra. Trả kết quả đúng hợp đồng cho caller và lưu tình trạng dọn riêng để xử lý tiếp.
+Separate business outcomes from cleanup outcomes. An export may succeed while cleanup stays pending; conversely, a business job may fail and cleanup may also fail. Never let deletion failures mask the original business error, nor swallow deletion errors as if nothing happened. Return contract-accurate results to callers and record cleanup state separately for follow-up.
 
-| Cơ chế trong Java | Có thể hỗ trợ | Giới hạn đối với yêu cầu cleanup |
+| Java mechanism | What it helps with | Limits regarding cleanup requirements |
 |---|---|---|
-| `try-with-resources` | Đóng stream/channel/resource có vòng đời được quản lý | Đóng handle không tự đồng nghĩa xóa file hoặc hết mọi bản sao |
-| `finally` | Chạy nhánh kết thúc khi control flow thông thường/exception đi qua | Không phải bảo đảm khi process bị chấm dứt đột ngột, máy mất nguồn hoặc node biến mất |
-| `DELETE_ON_CLOSE` | Yêu cầu implementation cố gắng xóa khi đóng | Là best effort; phải có cách kiểm chứng và thu hồi phần còn lại |
-| Shutdown hook/`deleteOnExit` | Hỗ trợ khi vòng đời JVM kết thúc theo điều kiện cơ chế đó | Không đáp ứng riêng deadline cho JVM chạy dài và không thay reconciler sau crash |
-| Cleaner/sweeper độc lập | Thu hồi công việc bị bỏ lại | Cần scope, identity, lease, retry và bằng chứng; không chỉ quét tuổi file |
+| `try-with-resources` | Closes streams/channels/lifecycle-managed resources | Closing handles does not delete files or remove all copies |
+| `finally` | Runs cleanup branches during normal/exception control flow | No guarantee when process is killed, loses power, or node vanishes |
+| `DELETE_ON_CLOSE` | Requests implementation best-effort delete on close | Best-effort only; requires verification and orphan reclamation |
+| Shutdown hooks/`deleteOnExit` | Assists when JVM exits under hook-eligible conditions | Misses deadlines on long-lived JVMs and never replaces crash reconcilers |
+| Independent cleaner/sweeper | Reclaims abandoned work | Needs scope, identity, leases, retries, and evidence; not just file-age sweeps |
 
-[StandardOpenOption.DELETE_ON_CLOSE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html#DELETE_ON_CLOSE) mô tả nỗ lực best effort của implementation. Khi chọn cơ chế này, yêu cầu không được ghi “luôn xóa chắc chắn khi process chết” nếu chưa có bảo đảm bổ sung từ môi trường và cách kiểm chứng phù hợp.
+[StandardOpenOption.DELETE_ON_CLOSE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html#DELETE_ON_CLOSE) describes best-effort implementation behavior. When using it, requirements must not state "guaranteed deletion on process crash" without additional environmental guarantees and verification.
 
-Cần kiểm kê handle của thư viện, subprocess và tác vụ bất đồng bộ. Handler HTTP kết thúc không nhất thiết làm converter con hoặc upload SDK dừng ngay. Nếu luồng mới vẫn có thể mở lại file theo path cũ, việc close một handle của caller chưa đủ kết thúc nhu cầu sử dụng.
+Inventory library handles, subprocesses, and asynchronous tasks. An HTTP handler ending does not necessarily stop child converters or upload SDKs immediately. Where new threads can reopen files by old path, closing one caller handle does not end usage.
 
-## 9. Dọn sau crash bằng reconciler có phạm vi
+## 9. Post-crash cleanup using scoped reconcilers
 
-Reconciler là đường phục hồi độc lập với lời hứa cleanup của process đã tạo dữ liệu. Nó đối chiếu allocation/job registry, storage namespace và trạng thái runtime để xác định tài nguyên nào còn dùng, đã promote, đủ điều kiện dọn hoặc chưa đủ bằng chứng.
+Reconcilers provide a recovery path independent of the creating process's cleanup promises. They compare allocation/job registries, storage namespaces, and runtime states to determine what remains active, was promoted, is eligible for cleanup, or lacks sufficient evidence.
 
-Một chu kỳ có thể gồm:
+A cycle may proceed as:
 
-1. Lấy trang các record tới hạn từ registry theo cursor ổn định và ngân sách xử lý.
-2. Đối chiếu lease, generation, trạng thái job, truy cập mới, hold và tham chiếu bền vững tại nguồn có thẩm quyền.
-3. Với tài nguyên chưa rõ, đánh dấu cần điều tra hoặc fence job theo hợp đồng; không suy “không heartbeat” thành “được xóa”.
-4. Claim cleanup bằng cập nhật có điều kiện và giao cho adapter đúng zone/đích.
-5. Ghi kết quả, lịch retry hoặc trạng thái chặn; tiếp tục từ cursor khi bị gián đoạn.
-6. Định kỳ kiểm kê phần storage thuộc các allocation namespace được quản lý để phát hiện orphan không còn được truy vấn trực tiếp từ đường chính.
+1. Page due records from the registry using stable cursors and processing budgets.
+2. Reconcile leases, generations, job states, recent accesses, holds, and durable references at authoritative sources.
+3. For unclear resources, mark for investigation or fence jobs per contract; never equate "missing heartbeat" with "safe to delete."
+4. Claim cleanup via conditional updates and dispatch to zone/target-specific adapters.
+5. Record results, retry schedules, or blocked states; resume from cursors if interrupted.
+6. Periodically inventory storage across managed allocation namespaces to catch orphans no longer referenced via primary paths.
 
-Phải xử lý cửa sổ crash: có intent chưa tạo file, đã tạo file chưa ghi xong identity, đã dọn file chưa ghi `DELETED`, hoặc đã promote nhưng callback hoàn thành chưa tới. Mỗi trường hợp cần một cách đối soát; không sửa tất cả thành `DELETE_PENDING` mà bỏ qua trạng thái dữ liệu chính thức.
+Handle crash windows: intent exists without file, file created before identity persisted, file deleted before `DELETED` recorded, or promoted before completion callback arrived. Each requires targeted reconciliation rather than resetting everything to `DELETE_PENDING` and ignoring official data states.
 
-Namespace được cấp theo allocation ID giúp giới hạn nơi tìm, nhưng cleaner vẫn cần bảo vệ cấu hình root và nhận diện loại entry. Tài nguyên không nhận diện được phải có trạng thái báo cáo và owner xử lý. Không tự nhận ownership của file lạ trong một thư mục dùng chung chỉ vì ngày sửa đổi đã cũ.
+Allocation-ID namespaces constrain search scope, yet cleaners still need root-config protections and entry-type verification. Unrecognized resources need reporting states and owners. Never claim ownership of strange files in shared folders merely because modification dates look old.
 
-Danh sách storage có thể phân trang, lỗi giữa chừng hoặc thiếu một phần kết quả theo API/provider. Reconciler cần ghi phạm vi đã quét và lỗi, không đánh dấu “không còn orphan” khi mới đọc một trang. Lỗi permission, timeout và vùng storage không truy cập được khác với kết quả xác nhận mục tiêu không tồn tại.
+Storage listings can paginate, fail mid-scan, or return partial provider results. Reconcilers must record scanned scope and errors rather than reporting "zero orphans" after reading one page. Permission errors, timeouts, and unreachable storage differ from confirmed absence.
 
-Lease của cleaner cũng cần hạn và cơ chế phục hồi. Nếu cleaner chết sau khi claim, cleaner khác chỉ tiếp quản theo version/generation phù hợp. Khóa cũ không được dùng để xóa object mới ở cùng key; profile tránh tái sử dụng key/namespace của allocation đã đóng và vẫn đối chiếu identity backend khi thao tác.
+Cleaner leases also need bounds and recovery. If a cleaner dies mid-claim, another takes over under matching version/generation. Stale claims must never delete new objects at reused keys; profiles avoid reusing closed allocation keys/namespaces while still verifying backend identity at operation time.
 
-Startup sweep hoặc job theo lịch có thể bổ sung, nhưng không nên để mỗi lần pod khởi động đều quét toàn bộ storage và gây bão I/O. Phân trang, giới hạn concurrency, backoff và phân vùng công việc phải nằm trong kế hoạch năng lực. Dọn sau crash cần tiến triển được ngay cả khi producer ban đầu không quay lại.
+Startup sweeps or scheduled jobs can supplement, provided pod restarts do not scan all storage and cause I/O storms. Pagination, concurrency limits, backoffs, and work partitioning belong in capacity plans. Crash recovery must make progress even if original producers never return.
 
-## 10. Xóa đúng mục tiêu trên filesystem và object storage
+## 10. Deleting the exact target on filesystems and object storage
 
-Cleaner là một thành phần có khả năng phá hủy dữ liệu. Trước mỗi tác vụ cần xác định root/zone tuyệt đối được phép, bản ghi sở hữu, identity/generation, trạng thái đủ điều kiện, hạn claim và các điều kiện ngăn xóa. Mọi thao tác phải giới hạn vào target đã được xác minh; không lấy path tùy ý từ payload hoặc log lỗi.
+Cleaners can destroy data. Before every action, confirm allowed absolute roots/zones, ownership records, identity/generation, eligibility state, claim expiration, and hold blockers. Every operation must stay restricted to verified targets; never pull arbitrary paths from payloads or error logs.
 
-[CWE-367 — TOCTOU Race Condition](https://cwe.mitre.org/data/definitions/367.html) mô tả nguy cơ đối tượng thay đổi giữa kiểm tra và sử dụng. Với cleanup, kiểm `realPath` hoặc `isFile` rồi xóa bằng path ở bước sau chưa tự giải quyết được việc thư mục cha/link bị đổi. Cần bảo đảm tại thời điểm thao tác, bằng quyền thư mục, handle/relative operation phù hợp, namespace bất biến hoặc cơ chế tương đương đã kiểm chứng.
+[CWE-367 — TOCTOU Race Condition](https://cwe.mitre.org/data/definitions/367.html) describes objects changing between check and use. For cleanup, checking `realPath` or `isFile` and later deleting by path does not address parent-directory or link swaps. Guarantee containment at operation time via directory permissions, appropriate handle/relative operations, immutable namespaces, or verified equivalents.
 
-Trên filesystem, không follow symlink/junction/reparse point ngoài policy. Không biến thao tác xóa một file thành xóa đệ quy khi gặp lỗi “is directory”. Nếu cần xóa cây workspace, chỉ được đi trong cây allocation được quản lý, có giới hạn depth/entry/thời gian, nhận diện entry bất ngờ và không mở rộng sang sibling/root khác.
+On filesystems, never follow symlinks, junctions, or reparse points out of policy. Never escalate a single-file delete into recursive deletion upon hitting "is directory." When cleaning workspace trees, stay inside the managed allocation tree with depth/entry/time caps, detecting unexpected entries without expanding to siblings or other roots.
 
-[Files.delete và deleteIfExists](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#delete(java.nio.file.Path)) có hành vi và lỗi phụ thuộc provider; một file đang mở có thể chưa xóa được trên một số hệ điều hành. Không coi mọi exception là “đã biến mất”. `deleteIfExists` trả false do mục tiêu không có là trường hợp khác với permission/I/O error cần xử lý.
+[Files.delete and deleteIfExists](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#delete(java.nio.file.Path)) exhibit provider-dependent behavior and errors; open files may remain undeletable on some OSes. Never treat every exception as "already gone." `deleteIfExists` returning false because target is absent differs from permission/I/O errors requiring handling.
 
-Quy trình logic minh họa:
+Illustrative logical flow:
 
 ```text
 cleanupOne(resourceId):
@@ -273,75 +273,75 @@ cleanupOne(resourceId):
         recordRetryableOrBlockedOutcome(claim, result)
 ```
 
-Hàm adapter trong giả mã là yêu cầu để xây dựng và kiểm chứng, không phải một lời gọi có tên an toàn sẽ tự giải quyết race. Nếu hold/promotion được phép cập nhật đồng thời, phải định nghĩa điểm mà cleanup đã claim quyền không còn đảo ngược và cách trả kết quả xung đột. Không chấp nhận hold thành công giả sau khi tác vụ xóa đã vượt điểm đó.
+Adapter functions in pseudocode represent requirements to build and verify rather than a safely named call solving races automatically. If holds or promotions can update concurrently, define the irreversible point after cleanup claims authority and how conflicts are returned. Never falsely report hold success after deletion passed that point.
 
-Với object storage, định rõ bucket/container, key, version/generation và thao tác áp dụng. Một delete marker hoặc việc không lấy được current object không tự chứng minh noncurrent versions đã hết. Nếu hợp đồng cleanup bao phủ nhiều phiên bản, cần policy và kiểm chứng đúng tập phiên bản đó, cùng quyền quản lý thích hợp.
+For object storage, specify bucket/container, key, version/generation, and exact operation. A delete marker or inability to `GET` the current object does not prove noncurrent versions are gone. If cleanup covers multiple versions, enforce policies and verification across that exact version set with appropriate management permissions.
 
-Tài liệu [Amazon S3 Lifecycle configuration elements](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html) phân biệt expiration, noncurrent version expiration và hành động abort incomplete multipart upload; expiration thông thường không dọn upload chưa hoàn tất. Vì vậy, danh mục kiểm chứng của ứng dụng phải có các loại tài nguyên riêng, không chỉ danh sách object hoàn chỉnh.
+[Amazon S3 Lifecycle configuration elements](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html) distinguish expiration, noncurrent version expiration, and aborting incomplete multipart uploads; standard expiration does not clean incomplete uploads. Application verification inventories must therefore track distinct resource classes rather than finished objects alone.
 
-Lifecycle của provider có thể là lớp thu hồi bổ sung theo đơn vị/thời điểm của provider, không phải bộ hẹn giờ chính xác cho mọi SLO tính bằng phút. Nếu ứng dụng cam kết abort/dọn sớm hơn, cần đường chủ động và đối soát tương ứng. Những part hoặc request còn đang xử lý phải được quản lý theo hợp đồng backend, không chỉ coi việc gửi abort là bằng chứng mọi byte đã được giải phóng ngay.
+Provider lifecycle rules act as a supplementary layer on provider-defined schedules and units, not precise minute-level SLO timers. When applications commit to faster aborts/cleanups, implement active deletion and reconciliation. In-flight parts or requests must follow backend contracts rather than assuming sending abort frees all bytes instantaneously.
 
-## 11. Phân biệt xóa logic, giải phóng dung lượng và sanitization
+## 11. Distinguishing logical deletion, space reclamation, and sanitization
 
-Có nhiều mức “đã xóa” khác nhau:
+Different levels of "deleted" exist:
 
-| Mức | Bằng chứng cần có | Điều chưa được suy ra |
+| Level | Required evidence | What cannot be inferred |
 |---|---|---|
-| Ngừng truy cập mới | Gate quyền/thời hạn đã có hiệu lực trên đường phục vụ | Reader cũ hoặc byte đã tải không còn tồn tại |
-| Xóa khỏi active namespace | Target/version không còn theo API/contract đã chọn | Mọi handle, phiên bản, replica hoặc bản sao đã biến mất |
-| Giải phóng dung lượng | Chỉ số backend/hệ điều hành phản ánh phần dữ liệu được thu hồi theo phạm vi | Dữ liệu trên mọi media không thể phục hồi |
-| Kết thúc lưu ở các bản sao được quản lý | Bằng chứng policy cho cache, version, snapshot, backup liên quan | Không còn bản sao ngoài phạm vi kiểm soát hoặc byte người dùng đã nhận |
-| Media sanitization | Quy trình và validation phù hợp loại storage/độ nhạy | Một lệnh delete hoặc ghi đè ứng dụng đơn lẻ tự đạt mọi bảo đảm |
+| Stop new access | Authorization/expiry gates active on serving paths | Old readers or downloaded bytes no longer exist |
+| Remove from active namespace | Target/version absent under chosen API/contract | All handles, versions, replicas, or copies vanished |
+| Reclaim capacity | Backend/OS metrics reflect freed storage within scope | Data unrecoverable across all physical media |
+| End retention across managed copies | Policy evidence for related caches, versions, snapshots, backups | Zero copies outside control scope or user-downloaded bytes |
+| Media sanitization | Process and validation matching storage type/sensitivity | A single delete or app overwrite satisfies all guarantees |
 
-[NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/800/88/r2/final) định nghĩa media sanitization theo việc làm khả năng truy cập dữ liệu mục tiêu không khả thi ở mức nỗ lực xác định. Đây là mục tiêu khác với xóa một tên file. Đặc tả cleanup phải nêu mức nó thực sự cam kết và liên kết tới chương trình xử lý storage thích hợp khi cần bảo đảm mạnh hơn.
+[NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/800/88/r2/final) defines media sanitization as rendering target data access infeasible for a given level of effort. That goal differs from deleting a filename. Cleanup specs must state the exact committed level and link to storage-appropriate sanitization programs where stronger guarantees are needed.
 
-Đừng mặc định ghi đè file nhiều lần sẽ xóa mọi dữ liệu trên storage có snapshot, copy-on-write hoặc các lớp trừu tượng khác. Cần hiểu khả năng backend và cách quản lý bản sao. Với cloud/object store, ứng dụng thường quan sát được API và policy của provider chứ không trực tiếp điều khiển từng block vật lý.
+Never assume overwriting a file multiple times erases all data on snapshot, copy-on-write, or abstracted storage. Understand backend capabilities and copy management. On cloud/object stores, applications typically observe provider APIs and policies rather than directly controlling physical blocks.
 
-Mã hóa giảm rủi ro dữ liệu còn lại nhưng không làm cleanup trở nên tùy chọn. Cryptographic erase cần các điều kiện về khóa và bản sao khóa; không thể chỉ xóa một tham chiếu khóa trong database rồi kết luận mọi plaintext/key copy đều không còn. Không phá một khóa dùng chung cho dữ liệu chính thức của nhiều job chỉ để dọn một workspace.
+Encryption reduces residual data exposure without making cleanup optional. Cryptographic erasure requires strict key and key-copy conditions; never delete one key reference in a database and conclude all plaintext/key copies are gone. Never destroy a key shared across multiple jobs' permanent data just to clean one workspace.
 
-Nếu backup chứa tệp tạm, policy phải xác định retention và quyền phục hồi của những bản sao đó. Nếu chủ đích loại vùng tạm khỏi backup/snapshot, cần kiểm chứng cấu hình và các lớp khác như spool, dump hoặc cache. Sau khôi phục backup, hệ thống phải áp lại trạng thái hết hạn/cleanup để không làm sống lại một export đã bị thu hồi.
+If backups capture temporary files, policies must define retention and restore permissions for those copies. If intending to exclude temp zones from backups/snapshots, verify configs and extra layers like spools, dumps, or caches. After backup restores, reapply expiration/cleanup states so revoked exports never resurrect.
 
-Không thể thu hồi byte người nhận đã tải bằng việc xóa file nguồn. Điều có thể cam kết là đường phục vụ, bản sao do hệ thống quản lý và bằng chứng tương ứng. Truyền thông trong API/audit cần giữ đúng giới hạn đó; không báo “đã xóa mọi dấu vết” khi mới hoàn thành active-store cleanup.
+Bytes already downloaded by recipients cannot be recalled by deleting source files. What can be promised covers serving paths, system-managed copies, and matching evidence. API/audit communications must respect those bounds; never report "all traces erased" when only active-store cleanup completed.
 
-## 12. Quota, lỗi dọn và quan sát tiến độ thực tế
+## 12. Quotas, cleanup errors, and observing real progress
 
-Cleanup là một phần của quản lý tài nguyên, nhưng admission không được chờ đến khi đĩa đầy mới hành động. Đặt quota theo job, tenant và zone; giới hạn số workspace, bytes tạm, dung lượng giải nén và số export đồng thời. Những bản đang chờ xóa nhưng còn chiếm tài nguyên vẫn phải nằm trong phép tính phù hợp.
+Cleanup supports resource governance, yet admission must not wait until disks fill before acting. Set quotas per job, tenant, and zone; cap workspaces, temp bytes, extraction capacity, and concurrent exports. Items pending deletion that still occupy storage remain in appropriate accounting.
 
-Một mô hình dung lượng đơn giản là `bytes_pending(t+1) = bytes_pending(t) + bytes_created - bytes_actually_reclaimed` trong cùng phạm vi đo. Xóa tên nhưng file còn handle hoặc version còn được giữ có thể chưa làm phần reclaimed tăng như kỳ vọng. Chỉ số đếm request delete thành công không thay số liệu tồn dữ liệu/dung lượng.
+A simple capacity model is `bytes_pending(t+1) = bytes_pending(t) + bytes_created - bytes_actually_reclaimed` within the same measurement scope. Deleting names while open handles or retained versions hold data may leave reclaimed bytes unchanged. Counting successful delete requests does not replace real retained-data/capacity metrics.
 
-Profile vận hành có thể cảnh báo khi zone đạt 70%, hạn chế nhận tác vụ tạm lớn từ 85% và kích hoạt xử lý sự cố khi tới 95%, với mức cụ thể được hiệu chỉnh bằng thử tải. Đây là ngưỡng minh họa. Khi áp lực cao, ưu tiên dọn đúng tập đã đủ điều kiện và dừng nhận thêm việc theo hợp đồng, không xóa bài nộp chính thức hoặc dữ liệu đang dùng chỉ vì nó cũ.
+An operational profile might warn at 70% zone capacity, throttle large temp tasks at 85%, and trigger incident response at 95%, calibrated via load testing. These are illustrative thresholds. Under high pressure, prioritize cleaning eligible items and shedding new work per contract rather than deleting permanent submissions or active data merely because it looks old.
 
-Phân loại lỗi tối thiểu gồm: mục tiêu đã vắng đúng scope, sharing/locked handle, permission, transient I/O, storage unavailable, identity mismatch, record đã promote và hold. Lỗi tạm có backoff/jitter, trần concurrency và lịch retry. Identity/scope mismatch cần chặn và điều tra, không tự sửa ACL hoặc nâng quyền toàn service để thử lại.
+Minimum error classifications include: target already absent in scope, sharing/locked handle, permission, transient I/O, storage unavailable, identity mismatch, already promoted, and hold. Transient errors receive backoff/jitter, concurrency caps, and retry schedules. Identity/scope mismatches must halt and trigger investigation rather than loosening ACLs or escalating service privileges to retry.
 
-Số lần thử tối đa không có nghĩa bỏ obligation. Khi chuyển sang hàng chờ lỗi hoặc `BLOCKED`, tài nguyên vẫn có owner, deadline bị vượt vẫn được tính/báo theo policy và cần lịch đối soát. Worker restart không được đặt lại tuổi tài nguyên hoặc xóa sạch số lần lỗi để che backlog.
+Exhausting max attempts never cancels the obligation. Moving to dead-letter queues or `BLOCKED` preserves ownership, overdue deadline tracking/reporting per policy, and reconciliation schedules. Worker restarts must not reset resource age or wipe retry counts to hide backlogs.
 
-Chỉ số cần gồm số lượng/bytes theo trạng thái và zone, tuổi tài nguyên quá hạn lớn nhất, độ trễ từ eligible đến verified deletion, tỷ lệ lỗi theo nguyên nhân, số orphan chưa nhận diện, số hold và thời gian quét phủ hết tập. Phân biệt không có tài nguyên quá hạn với không thu thập được telemetry hoặc không quét được storage.
+Metrics should include counts/bytes by state and zone, oldest overdue resource age, latency from eligible to verified deletion, error rates by cause, unrecognized orphans, holds, and full-sweep duration. Distinguish zero overdue items from broken telemetry or failing storage scans.
 
-Audit cleanup nên có resource ID, scope/zone được quản lý, generation, policy version, claim/actor, thời điểm, kết quả và error category. Không ghi nội dung tệp, token tải, credential storage hoặc raw filename nhạy cảm nếu không cần. Đối soát bằng identity cần thiết, không dùng việc đọc toàn bộ dữ liệu nhạy cảm để chứng minh nó đã bị xóa.
+Cleanup audits should include resource ID, managed scope/zone, generation, policy version, claim/actor, timestamp, outcome, and error category. Omit file contents, download tokens, storage credentials, or sensitive raw filenames when unneeded. Reconcile using identity rather than reading full sensitive payloads to verify deletion.
 
-Ví dụ cảnh báo khi một resource vượt cleanupDueAt hoặc cleaner không tiến triển qua hai chu kỳ theo lịch, kèm zone và nguyên nhân. Cảnh báo không thay retry/owner, và việc gửi được thông báo không được dùng làm tiêu chí cleanup đã hoàn tất.
+For instance, alert when any resource passes `cleanupDueAt` or cleaners fail to progress across two scheduled cycles, including zone and cause. Alerts do not replace retries or owners, and sending an alert never counts as cleanup completion.
 
-## 13. Viết yêu cầu gắn với rủi ro và tiêu chí nghiệm thu
+## 13. Writing risk-linked requirements and acceptance criteria
 
-| ID | Yêu cầu minh họa | Rủi ro | Bằng chứng |
+| ID | Illustrative requirement | Risks | Evidence |
 |---|---|---|---|
-| TMP-01 | Mọi lớp dữ liệu tạm có owner, purpose, zone, policy thời hạn và đường cleanup/reconcile | R-TMP-01, R-TMP-04 | Danh mục và kiểm kê các producer/thư viện |
-| TMP-02 | Tạo namespace/key ở server, quyền tối thiểu từ lúc tạo; không nhận raw path để xóa | R-TMP-02, R-TMP-06 | Test tạo và quyền trên môi trường thực |
-| TMP-03 | Intent/identity/version cho phép đối soát sau crash ở mọi điểm giữa tạo storage và ghi registry | R-TMP-04 | Tiêm crash và đối chiếu allocation/storage |
-| TMP-04 | Export ngừng nhận tải mới tại readyAt + 15 phút; reader cũ kết thúc trước mốc đó + 5 phút | R-TMP-01, R-TMP-03 | Clock-controlled test và phép đo reader thực |
-| TMP-05 | Trong fixture export không hold, active-store cleanup hoàn tất trong 10 phút sau latestReaderEnd | R-TMP-01 | Bằng chứng đích/generation đã vắng trước cleanupDueAt |
-| TMP-06 | Scratch được dọn trong 10 phút sau kết thúc/đóng sử dụng; producer có trần hoạt động một giờ trong profile | R-TMP-01, R-TMP-05 | Test job dài, cancel và resource handle |
-| TMP-07 | Lease hết hạn không đủ quyền xóa; worker cũ phải bị fence/chấm dứt theo bảo đảm backend trước khi dọn | R-TMP-03 | Pause/resume producer và kiểm tra ghi/publish cũ |
-| TMP-08 | Promote và cleanup không cùng có quyền xóa một asset đã chính thức; nguồn chỉ dọn sau đủ bằng chứng chuyển giao | R-TMP-02 | Race promote/delete, copy/commit timeout |
-| TMP-09 | Cleaner claim theo state version/generation; retry/tiếp quản không xóa generation mới hoặc tài nguyên đã đổi scope | R-TMP-02, R-TMP-06 | Hai cleaner và key/generation mismatch |
-| TMP-10 | I/O cleanup giữ containment, link policy và giới hạn đệ quy tại thao tác; không tự mở rộng phạm vi khi lỗi | R-TMP-06 | Symlink/reparse/race và entry bất ngờ |
-| TMP-11 | Registry chỉ ghi DELETED khi có bằng chứng đúng active-store scope; error/partial list không được coi là vắng | R-TMP-07, R-TMP-08 | Mock/provider fault và inventory phân trang |
-| TMP-12 | Multipart, version, cache và bản sao có policy kiểm chứng riêng; mức cleanup không bị gọi nhầm là media sanitization | R-TMP-07 | Đối soát từng loại tài nguyên và cấu hình backend |
-| TMP-13 | Quota/admission giữ hoạt động khi cleanup chậm; lỗi có retry/owner/cảnh báo, không bỏ obligation sau hết attempt | R-TMP-05, R-TMP-08 | Test backlog, hết quota và dead-letter cleanup |
-| TMP-14 | Audit giữ identity/policy/kết quả tối thiểu; không lộ payload, credential hoặc link tải nhạy cảm | R-TMP-08 | Bản ghi mẫu và quyền đọc log |
-| TMP-15 | Hold/retention exception có quyền, scope và owner; khôi phục dữ liệu không tái mở tài nguyên hết hạn | R-TMP-01, R-TMP-07 | Hold race và diễn tập restore |
+| TMP-01 | Every temp-data class has owner, purpose, zone, lifetime policy, and cleanup/reconcile path | R-TMP-01, R-TMP-04 | Inventory and audit of producers/libraries |
+| TMP-02 | Create namespaces/keys server-side with least privilege at creation; never accept raw paths for deletion | R-TMP-02, R-TMP-06 | Creation and permission tests in real environment |
+| TMP-03 | Intent/identity/version enable post-crash reconciliation at any point between storage creation and registry write | R-TMP-04 | Crash injection and allocation/storage reconciliation |
+| TMP-04 | Exports stop admitting new downloads at `readyAt + 15 min`; old readers terminate before that mark `+ 5 min` | R-TMP-01, R-TMP-03 | Clock-controlled tests and real reader measurements |
+| TMP-05 | In export fixtures without holds, active-store cleanup completes within 10 min after `latestReaderEnd` | R-TMP-01 | Evidence target/generation absent before `cleanupDueAt` |
+| TMP-06 | Scratch cleaned within 10 min after finish/usage closure; producers capped at 1h lifetime in profile | R-TMP-01, R-TMP-05 | Long-job, cancel, and resource-handle tests |
+| TMP-07 | Expired leases alone do not authorize deletion; old workers must be fenced/terminated per backend guarantees pre-cleanup | R-TMP-03 | Producer pause/resume and stale write/publish checks |
+| TMP-08 | Promote and cleanup never hold simultaneous rights to delete permanent assets; sources clean only after transfer evidence | R-TMP-02 | Promote/delete race, copy/commit timeouts |
+| TMP-09 | Cleaners claim by state version/generation; retries/takeovers never delete newer generations or out-of-scope resources | R-TMP-02, R-TMP-06 | Dual cleaners and key/generation mismatches |
+| TMP-10 | Cleanup I/O enforces containment, link policy, and recursion limits at operation time; never widens scope on error | R-TMP-06 | Symlinks/reparse/races and unexpected entries |
+| TMP-11 | Registry marks `DELETED` only with exact active-store-scope evidence; errors/partial lists never count as absent | R-TMP-07, R-TMP-08 | Mock/provider faults and paginated inventory |
+| TMP-12 | Multiparts, versions, caches, and copies have separate verification policies; cleanup level never mislabeled as media sanitization | R-TMP-07 | Reconciliation per resource class and backend config |
+| TMP-13 | Quotas/admission stay active when cleanup slows; errors carry retries/owners/alerts without dropping obligations past max attempts | R-TMP-05, R-TMP-08 | Backlog, quota exhaustion, and cleanup dead-letter tests |
+| TMP-14 | Audits retain minimal identity/policy/outcome; never leak payloads, credentials, or sensitive download links | R-TMP-08 | Sample records and log read permissions |
+| TMP-15 | Holds/retention exceptions carry permissions, scope, and owner; restores never reopen expired resources | R-TMP-01, R-TMP-07 | Hold races and restore drills |
 
-Một đặc tả cleanup trọng tâm có thể viết như sau. Đây là tài liệu yêu cầu, không phải cấu hình nạp vào một scheduler cụ thể:
+A focal cleanup specification can be written as follows. This is a requirements artifact, not configuration loaded into a specific scheduler:
 
 ```yaml
 id: TMP-11
@@ -369,59 +369,59 @@ verification:
 owner: learning_resource_platform_team
 ```
 
-Fixture cần nêu topology, số resource/bytes, tốc độ tạo, concurrency reader/producer/cleaner, lịch quét, loại storage, lỗi tiêm và nguồn clock. Nếu SLO yêu cầu dọn trong 10 phút, phải chứng minh năng lực quét/xóa đủ với fixture và backlog đã cam kết. Chạy cron mỗi phút chưa chứng minh hoàn tất trong một phút khi có hàng triệu target.
+Fixtures must document topology, resource/byte counts, creation rate, reader/producer/cleaner concurrency, sweep schedule, storage type, injected faults, and clock source. If an SLO requires 10-minute cleanup, prove scan/delete throughput matches the committed fixture and backlog. Running cron every minute does not prove 1-minute completion across millions of targets.
 
-## 14. Ma trận kiểm thử từ kết thúc bình thường tới phục hồi sự cố
+## 14. Test matrix from normal completion to failure recovery
 
-Kiểm thử cần quan sát trạng thái truy cập, registry và backend, không chỉ lời gọi hàm `delete`. Dùng namespace riêng và dữ liệu giả lập trong môi trường được phép; các ca sau là kế hoạch kiểm chứng, không phải tuyên bố đã thực hiện trên storage thật.
+Tests must observe access states, registries, and backends rather than just `delete` function calls. Use dedicated namespaces and synthetic data in authorized environments; the following cases are a verification plan, not claims of execution against live storage.
 
-| Ca | Kích thích | Kết quả cần chứng minh |
+| Case | Stimulus | Outcome to prove |
 |---|---|---|
-| T01 — Kết thúc bình thường | Job hoàn thành, đóng mọi sử dụng | Có obligation, dọn đúng target trong hạn và có bằng chứng |
-| T02 — Exception | Lỗi ở bước ghi/xử lý sau khi đã cấp workspace | Không rơi mất obligation, không che lỗi nghiệp vụ chính |
-| T03 — Client hủy | Upload/download ngắt giữa chừng | Producer/reader còn lại có vòng đời giới hạn; cleanup đúng sau kết thúc |
-| T04 — Timeout caller | Caller kết thúc nhưng converter/SDK còn chạy | Không nhầm timeout với đã đóng tài nguyên; có trần/fencing |
-| T05 — Crash lúc cấp | Chết trước/sau create và trước ghi identity đầy đủ | Intent/namespace cho phép nhận diện và thu hồi an toàn |
-| T06 — Crash lúc dọn | Chết sau delete, trước commit DELETED | Retry xác minh đúng mục tiêu đã vắng, không mở rộng phạm vi |
-| T07 — Restart/node loss | Process cũ không trở lại hoặc volume còn lại | Reconciler độc lập tiếp tục phát hiện và dọn |
-| T08 — Hết hạn tải | Trước, bằng, sau accessExpiresAt | Không cấp tải mới ở hoặc sau hạn; không dựa vào sweeper chạy đúng lúc |
-| T09 — Reader kéo dài | Reader mở trước expiry và cố đọc quá latestReaderEnd | Thực thi giới hạn thực tế; không chỉ xóa tên trong lúc handle vẫn dùng |
-| T10 — Lease cạnh tranh | Renewal và cleanup claim đồng thời | Thứ tự nhất quán, không xóa workspace còn được dùng hợp lệ |
-| T11 — Worker cũ | Pause, lease hết, tiếp quản rồi worker cũ resume | Epoch cũ không publish/ghi ngoài hợp đồng; cleanup không coi lease đơn lẻ là đủ |
-| T12 — Hai cleaner | Cùng target/claim được nhận lặp | Idempotent, không báo sai hoặc xóa generation khác |
-| T13 — Promote cạnh tranh | Commit asset chính thức và delete tranh nhau | Asset đã được bảo vệ theo điểm chuyển giao không bị cleaner tạm xóa |
-| T14 — Copy chưa biết | Mất phản hồi trước/sau đích copy hoặc commit tham chiếu | Không xóa nguồn trước đủ bằng chứng, có đối soát |
-| T15 — Path/link | Link/reparse thay ở file hoặc thư mục cha | Không thoát root, không xóa target ngoài scope |
-| T16 — Cây bất ngờ | Thư mục con/entry không dự kiến, vòng link | Không chuyển sang xóa đệ quy rộng hơn; giới hạn scan có hiệu lực |
-| T17 — Path do client | Gửi target tenant khác, root rỗng hoặc parent path | Reject, không thay cấu hình zone đáng tin cậy |
-| T18 — Locked/permission | Open handle không xóa được hoặc mất quyền | Không ghi DELETED; có retry/blocked và owner |
-| T19 — Storage unavailable | Timeout, lỗi mạng hoặc kết quả không đầy đủ | Không coi error là absent; truy cập mới theo policy được giữ |
-| T20 — Inventory phân trang | Orphan ở trang sau, lỗi giữa các trang | Có cursor/coverage và không kết luận sạch giả |
-| T21 — Multipart/version | Part bỏ dở, current bị ẩn nhưng version còn | Đúng policy từng lớp, không chỉ đếm object hoàn chỉnh |
-| T22 — Quota/backlog | Nhiều job bỏ dở và cleaner giảm năng lực | Admission giới hạn; không xóa dữ liệu hợp lệ để giải phóng tùy ý |
-| T23 — Retry hết lượt | Lỗi tồn tại qua nhiều attempt | Obligation còn, quá hạn được báo và có hướng xử lý |
-| T24 — Clock/timestamp | Client đổi mtime, clock lệch hoặc job chạy expiry trễ | Không kéo dài giữ dữ liệu ngoài hợp đồng; deadline đánh giá đúng nguồn |
-| T25 — Hold race | Đặt/gỡ hold cạnh tranh với claim | Kết quả đúng điểm quyết định, không báo giữ thành công giả |
-| T26 — Restore | Phục hồi backup chứa export cũ | Không tái mở truy cập; tái áp expiry/cleanup theo policy |
-| T27 — Bằng chứng | Delete accepted nhưng verification chưa xong | Không báo đã loại bỏ mọi bản sao hoặc media đã sanitize |
-| T28 — Telemetry | Mất log/metric transport hoặc tên có dữ liệu nhạy cảm | Không thành công giả; giữ bằng chứng cần thiết và không lộ secret |
+| T01 — Normal completion | Job completes, closes all usages | Obligation created, exact target cleaned in time with evidence |
+| T02 — Exception | Error during write/processing after workspace allocation | Obligation never dropped, primary business error preserved |
+| T03 — Client abort | Upload/download disconnected mid-way | Remaining producers/readers have bounded lifetimes; cleaned post-exit |
+| T04 — Caller timeout | Caller times out while converter/SDK keeps running | Never confuse timeout with closed resources; caps/fencing apply |
+| T05 — Crash during allocation | Crash before/after create and before full identity persisted | Intent/namespace allow safe discovery and reclamation |
+| T06 — Crash during cleanup | Crash post-delete, pre-`DELETED` commit | Retry verifies exact target absence without widening scope |
+| T07 — Restart/node loss | Old process never returns or volume remains | Independent reconciler continues detection and cleanup |
+| T08 — Download expiry | Before, at, and after `accessExpiresAt` | No new downloads issued at or past expiry; never relies solely on punctual sweeper |
+| T09 — Long reader | Reader opens pre-expiry and tries reading past `latestReaderEnd` | Enforces real bounds; never just unlinks name while handle runs |
+| T10 — Lease race | Renewal and cleanup claim concurrently | Consistent ordering; never deletes actively valid workspace |
+| T11 — Stale worker | Pause, lease expires, takeover, then old worker resumes | Stale epoch cannot publish/write out of contract; cleanup does not trust lease alone |
+| T12 — Dual cleaners | Same target/claim picked up redundantly | Idempotent, no false errors or deleting another generation |
+| T13 — Promote race | Permanent asset commit and delete race | Promoted asset protected at handoff point from temp cleaner |
+| T14 — Unknown copy | Lost response pre/post destination copy or reference commit | Never deletes source prior to sufficient evidence; reconciles |
+| T15 — Path/links | Link/reparse swapped at file or parent folder | Never escapes root, never deletes out-of-scope targets |
+| T16 — Unexpected tree | Unexpected subfolders/entries, link loops | Never escalates to broader recursive delete; scan caps hold |
+| T17 — Client-sent path | Send another tenant's target, empty root, or parent path | Rejected; trusted zone config unchanged |
+| T18 — Locked/permission | Open handle prevents delete or permission lost | Never records `DELETED`; enters retry/blocked with owner |
+| T19 — Storage unavailable | Timeout, network error, or partial result | Never treats error as absent; new access remains blocked per policy |
+| T20 — Paginated inventory | Orphans on later page, errors mid-pagination | Tracks cursor/coverage and avoids false clean verdicts |
+| T21 — Multipart/versions | Abandoned parts, current hidden yet noncurrent versions remain | Obeys per-layer policy rather than counting only complete objects |
+| T22 — Quota/backlog | Many abandoned jobs and degraded cleaner capacity | Admission bounded; never deletes valid data arbitrarily to free space |
+| T23 — Retries exhausted | Errors persist across max attempts | Obligation stays, overdue items reported with resolution path |
+| T24 — Clock/timestamps | Client alters `mtime`, clock skew, or late expiry job | Never extends retention past contract; deadlines check authoritative clocks |
+| T25 — Hold race | Place/remove hold racing with claim | Verdict matches decision boundary; never falsely reports hold success |
+| T26 — Restore | Restore backup containing old exports | Never reopens access; reapplies expiry/cleanup per policy |
+| T27 — Evidence | Delete accepted while verification incomplete | Never reports all copies purged or media sanitized |
+| T28 — Telemetry | Log/metric transport loss or names with sensitive data | Never fails falsely; keeps required evidence without leaking secrets |
 
-Các thuộc tính kiểm chứng có thể gồm: mọi DELETE có resource ID/zone/generation và claim hợp lệ; không resource `PROMOTED` bị dọn bởi policy tạm cũ; không `DELETED` khi còn lỗi kiểm chứng; retry giữ nguyên target identity; và mọi allocation không còn hoạt động đều được hoàn tất hoặc có obligation/ngoại lệ có owner rõ.
+Verifiable properties may include: every `DELETE` carries valid resource ID/zone/generation and claim; zero `PROMOTED` resources deleted by stale temp policy; zero `DELETED` verdicts while verification errors remain; retries preserve target identity; and every inactive allocation completes or carries an owned exception/obligation.
 
-Để kiểm race, cần tạo cạnh tranh thật tại điểm renewal/claim, promote/delete và hold/delete, trên môi trường có cùng loại storage/permission. Hai thao tác chạy tuần tự không đủ chứng minh ranh giới đồng thời. Với reader/open handle, đo cả quyền mở mới, việc kết thúc luồng và dung lượng/tài nguyên còn bị giữ theo backend.
+To test races, create genuine contention at renewal/claim, promote/delete, and hold/delete boundaries on environments matching real storage/permission types. Sequential operations cannot verify concurrent invariants. For readers/open handles, measure new-open denials, stream termination, and backend-retained capacity/resources.
 
-Một diễn tập toàn luồng có thể tạo export, bắt đầu reader, làm process producer chết, gây lỗi permission ở một target và mất một phần inventory, rồi khôi phục cleaner. Sau đó đối chiếu access gate, registry, lease/generation, số target/bytes còn lại, deadline bị vượt và bằng chứng retry. Mục đích là thấy được tiến triển cùng các trường hợp chưa hoàn tất, không chỉ một tổng số “files deleted”.
+An end-to-end drill can create an export, start a reader, kill the producer process, inject a permission error on one target and partial inventory loss, then recover the cleaner. Next, reconcile access gates, registry, leases/generations, remaining targets/bytes, overdue deadlines, and retry evidence. The aim is observing real progress alongside unresolved items rather than a single `"files deleted"` total.
 
-Bằng chứng cần kèm phiên bản ứng dụng/policy, môi trường, zone riêng, thời điểm tiêm lỗi, danh sách target được phép và trạng thái dữ liệu trước/sau. Đối với media sanitization hoặc bản sao provider ngoài active-store scope, cần quy trình/bằng chứng tương ứng; không suy từ kết quả test cleanup ứng dụng.
+Evidence must include app/policy versions, environment, dedicated zone, fault-injection timestamps, permitted target list, and before/after data states. Media sanitization or provider copies outside active-store scope require dedicated processes/evidence rather than extrapolating from app cleanup tests.
 
-## 15. Duy trì chính sách trong vòng đời phát triển
+## 15. Maintaining policy across the development lifecycle
 
-Ở giai đoạn yêu cầu, xác định dữ liệu tạm nào được tạo, vì sao cần, ai sở hữu, ai có thể truy cập và khi nào phải kết thúc. Threat model nối các điểm này với lưu dữ liệu quá hạn, xóa nhầm, race, orphan và cạn dung lượng. Chọn mức hoàn tất có thể kiểm chứng và thời hạn tương ứng với độ nhạy dữ liệu.
+At requirements, define which temp data is created, why it is needed, who owns it, who may access it, and when it must end. Threat models connect these to overdue data retention, wrong-target deletion, races, orphans, and capacity exhaustion. Pick verifiable completion levels and lifetimes aligned with data sensitivity.
 
-Trong thiết kế, đặt metadata/intent, ranh giới namespace, lease, điểm chuyển quyền promote và cleanup/reconcile. Trong triển khai, kiểm tra những gì framework, converter, SDK và hệ điều hành thực sự tạo ra; thử cả lỗi ở bước trung gian. Định nghĩa rõ bảo đảm local, object store, cache và backup thay vì dùng chung một cờ `deleted`.
+In design, establish metadata/intent, namespace boundaries, leases, promote handoffs, and cleanup/reconciliation. In implementation, verify what frameworks, converters, SDKs, and OSes actually write; test mid-step failures too. Explicitly define guarantees for local storage, object stores, caches, and backups rather than sharing one `deleted` flag.
 
-Khi vận hành, theo dõi tuổi tài nguyên và byte quá hạn, xử lý các trạng thái `BLOCKED`, kiểm tra coverage của sweeper và khả năng phục hồi sau crash. Mọi lần đổi storage, permission, converter, cách tải trực tiếp, backup hoặc retention đều cần xem lại giả định và ca kiểm chứng liên quan.
+In operations, monitor overdue resource age and bytes, resolve `BLOCKED` states, verify sweeper coverage, and test crash recovery. Every change to storage, permissions, converters, direct downloads, backups, or retention requires reviewing assumptions and affected verification cases.
 
-Những dấu hiệu đặc tả chưa đủ gồm “xóa cuối request” không xét tác vụ nền; “TTL 15 phút” không tách truy cập và tồn dữ liệu; “lease hết là xóa” không xét worker cũ; “dọn tmp hàng ngày” không có scope/identity; hoặc “đã xóa an toàn” chỉ dựa vào một phản hồi API. Mỗi câu cần bổ sung ranh giới, điều kiện, thời điểm và bằng chứng.
+Insufficient specification signs include "delete at end of request" ignoring background tasks; "15-minute TTL" conflating access with data persistence; "delete when lease expires" ignoring stale workers; "daily tmp sweep" lacking scope/identity; or "safely deleted" based on one API response. Every phrasing needs boundaries, conditions, timing, and evidence.
 
-Temporary file cleanup đạt mục tiêu khi dữ liệu tạm có vòng đời hữu hạn, quyền truy cập kết thúc đúng hợp đồng, quá trình dọn không làm mất dữ liệu hợp lệ và mọi phần chưa hoàn tất vẫn được nhận diện để xử lý. Những điều kiện đó phải tiếp tục đúng khi process chết, storage lỗi, tác vụ cạnh tranh và hệ thống được khôi phục.
+Temporary file cleanup achieves its goal when temp data has a finite lifecycle, access rights terminate per contract, cleanup never destroys valid data, and all unfinished items remain surfaced for handling. Those invariants must continue holding across process crashes, storage failures, concurrent operations, and system restores.

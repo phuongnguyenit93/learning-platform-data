@@ -1,66 +1,66 @@
-# Backup credential — Sao lưu credential an toàn và khôi phục có kiểm soát
+# Backup credential — Secure credential backup and controlled recovery
 
-## 1. Backup credential là gì?
+## 1. What is credential backup?
 
-**Backup credential** là việc bảo vệ khả năng khôi phục thông tin và trạng thái cần thiết để người dùng hoặc dịch vụ tiếp tục xác thực sau khi thiết bị, kho dữ liệu hoặc hệ thống chính bị mất, hỏng hay gián đoạn. Dữ liệu cần backup có thể gồm bản ghi credential, public key, metadata, trạng thái thu hồi, cấu hình authenticator, recovery code verifier và các khóa bí mật được phép sao lưu theo policy.
+**Backup credential** (credential backup) is protecting the ability to recover the information and state needed for users or services to continue authenticating after a device, data store, or primary system is lost, damaged, or disrupted. Data requiring backup may include credential records, public keys, revocation status, authenticator configurations, recovery code verifiers, and secret keys permitted for backup by policy.
 
-Ví dụ: một nhân viên mất điện thoại chứa ứng dụng TOTP. Nếu tổ chức đã chuẩn bị phương thức dự phòng, người dùng có thể xác minh qua passkey dự phòng hoặc recovery code, sau đó đăng ký TOTP secret mới. Hệ thống vẫn giữ bản ghi binding cũ để điều tra và đánh dấu nó đã thu hồi. Việc khôi phục không có nghĩa sao chép secret cũ sang thiết bị mới một cách tự động.
+For example: an employee loses a phone containing a TOTP app. If the organization has prepared backup methods, the user can verify via a backup passkey or recovery code and then enroll a new TOTP secret. The system retains the old binding record for investigation and marks it as revoked. Recovery does not mean automatically copying the old secret to the new device.
 
-Trong chương **Lưu trữ credential** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, backup credential kết nối mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần phân biệt dữ liệu có thể sao lưu với bí mật không nên xuất, mô hình hóa ranh giới tin cậy của backup, bảo vệ khóa mã hóa, chống rollback và replay, đồng thời kiểm thử quy trình restore.
+Within the **Credential Storage** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, credential backup connects passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners need to distinguish backupable data from secrets that must never be exported, model backup trust boundaries, protect encryption keys, prevent rollback and replay, and test restore procedures.
 
-**Backup không đồng nghĩa với nhân bản mọi private key hoặc secret.** Một số credential được thiết kế không thể xuất khỏi authenticator; một số khác có thể được đồng bộ qua hệ sinh thái được bảo vệ; có loại nên thu hồi và cấp mới khi mất. Quyết định backup phải dựa trên loại credential, threat model, yêu cầu khôi phục và mức assurance.
+**Backup does not mean cloning every private key or secret.** Some credentials are designed not to be exportable from an authenticator; others may sync across a protected ecosystem; and others should be revoked and reissued when lost. Backup decisions must depend on credential type, threat model, recovery requirements, and assurance level.
 
-## 2. Vì sao cần backup credential?
+## 2. Why do we need credential backups?
 
-Backup và recovery chuẩn bị cho nhiều tình huống:
+Backups and recovery prepare for many scenarios:
 
-- Người dùng mất hoặc làm hỏng điện thoại, máy tính hay khóa bảo mật.
-- Ứng dụng bị gỡ cài đặt hoặc thiết bị được thay mới.
-- Kho credential, database hoặc vùng triển khai gặp sự cố.
-- Hệ thống bị ransomware hoặc xóa nhầm dữ liệu.
-- Khóa mã hóa backup bị mất hoặc cần rotation.
-- Một authenticator bị compromise và phải thay thế.
-- Tổ chức cần khôi phục dịch vụ sau disaster recovery.
-- Người dùng mất phương thức MFA chính nhưng vẫn cần khôi phục quyền truy cập.
+- A user loses or breaks a phone, computer, or security key.
+- An app is uninstalled or a device is replaced.
+- A credential store, database, or deployment region suffers an outage.
+- Systems are hit by ransomware or accidental data deletion.
+- Backup encryption keys are lost or require rotation.
+- An authenticator is compromised and must be replaced.
+- An organization must restore services during disaster recovery.
+- A user loses their primary MFA method yet still needs to regain access.
 
-Không có backup phù hợp có thể khiến người dùng mất quyền truy cập lâu dài hoặc khiến tổ chức không thể phục hồi dịch vụ. Nhưng backup bí mật quá rộng lại tạo thêm một mục tiêu có giá trị cao cho attacker. Thiết kế cần cân bằng khả năng phục hồi với nguy cơ tạo bản sao có thể bị đánh cắp.
+Lacking proper backups can lock users out long-term or prevent an organization from restoring services. However, backing up secrets too broadly creates another high-value target for attackers. Designs must balance recoverability against the risk of creating stealable copies.
 
-## 3. Phân loại dữ liệu credential cần bảo vệ
+## 3. Classifying credential data to protect
 
-Không phải mọi dữ liệu trong credential registry đều là bí mật:
+Not all data in a credential registry is a secret:
 
-| Dữ liệu | Có thể backup? | Cách bảo vệ |
+| Data | Can it be backed up? | How to protect |
 | --- | --- | --- |
-| Credential ID, principal, tenant, status | Có | Kiểm soát truy cập, integrity, version và retention. |
-| Public key của passkey/WebAuthn | Có | Bảo vệ integrity và liên kết đúng credential/account. |
-| Private key không exportable | Không xuất trực tiếp | Giữ trong authenticator/secure hardware; chuẩn bị credential dự phòng hoặc re-enrollment. |
-| TOTP secret | Có thể, nếu policy cho phép | Mã hóa mạnh, giới hạn người đọc, quản lý wrapping key riêng. |
-| Password hash | Có | Mã hóa backup, kiểm soát quyền và bảo vệ chống offline cracking nếu backup bị lộ. |
-| Recovery code verifier/hash | Có | Bảo vệ integrity/confidentiality; không thể suy ra mã bản rõ. |
-| Recovery code bản rõ | Thông thường không lưu server | Hiển thị một lần để người dùng lưu an toàn; cấp bộ mới khi cần. |
-| Client certificate/public certificate | Có | Bảo vệ chain, trạng thái và mapping tới private key. |
-| Certificate private key | Chỉ khi được phép | HSM/KMS hoặc backup mã hóa theo PKI policy; nhiều key nên reissue thay vì export. |
-| API key/client secret | Có thể, theo secret-management policy | Secret manager, envelope encryption, access audit và rotation. |
-| Session cookie/access token | Không nên backup để phục hồi đăng nhập | Revoke/expire và tạo session/token mới qua authentication. |
-| Refresh token | Thường không backup như dữ liệu khôi phục | Quản lý token family; revoke hoặc reauthenticate sau sự cố. |
+| Credential ID, principal, tenant, status | Yes | Access control, integrity, versioning, and retention. |
+| Passkey/WebAuthn public key | Yes | Protect integrity and binding to the right credential/account. |
+| Non-exportable private key | Do not export directly | Keep in authenticator/secure hardware; prepare backup credentials or re-enrollment. |
+| TOTP secret | Possible, if policy permits | Strong encryption, restricted readers, separate wrapping key management. |
+| Password hash | Yes | Encrypt backups, control access, and protect against offline cracking if backups leak. |
+| Recovery code verifier/hash | Yes | Protect integrity/confidentiality; plaintext codes cannot be derived. |
+| Plaintext recovery code | Usually not stored server-side | Display once for the user to store safely; issue a new set when needed. |
+| Client/public certificate | Yes | Protect chain, status, and mapping to private key. |
+| Certificate private key | Only when permitted | HSM/KMS or encrypted backup per PKI policy; many keys should be reissued rather than exported. |
+| API key/client secret | Possible, per secret-management policy | Secret manager, envelope encryption, access auditing, and rotation. |
+| Session cookie/access token | Should not be backed up to restore logins | Revoke/expire and issue new sessions/tokens via authentication. |
+| Refresh token | Generally not backed up as recovery data | Manage token families; revoke or reauthenticate after incidents. |
 
-Backup public key và metadata thường giúp phục hồi registry. Backup private key hoặc shared secret có thể tạo thêm bản sao có khả năng xác thực, vì vậy cần tiêu chuẩn bảo vệ cao hơn.
+Backing up public keys and metadata typically enables registry recovery. Backing up private keys or shared secrets creates additional copies capable of authenticating, demanding stricter protection standards.
 
-## 4. Phân biệt backup, synchronization, escrow và recovery
+## 4. Distinguishing backup, synchronization, escrow, and recovery
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Backup** | Tạo bản sao có thể khôi phục sau mất mát hoặc hỏng dữ liệu. | Snapshot credential registry và bản mã hóa của secret được phép backup. |
-| **Synchronization** | Đồng bộ credential giữa các thiết bị theo mô hình của nền tảng. | Passkey sync qua hệ sinh thái nhà cung cấp. |
-| **Escrow** | Gửi hoặc giữ khóa trong một cơ chế lưu ký có kiểm soát để đáp ứng nhu cầu được định nghĩa. | Private key mã hóa được lưu trong HSM backup domain theo policy. |
-| **Recovery** | Quy trình xác minh và khôi phục quyền kiểm soát tài khoản/credential. | Dùng passkey dự phòng để đăng ký authenticator mới. |
-| **Reissuance** | Cấp credential mới và thu hồi credential cũ. | Cấp certificate mới sau khi private key cũ bị mất. |
+| **Backup** | Creates recoverable copies after data loss or corruption. | Snapshot of the credential registry and encrypted backups of allowed secrets. |
+| **Synchronization** | Syncs credentials across devices under a platform model. | Passkey sync via a vendor ecosystem. |
+| **Escrow** | Deposits or holds keys in a controlled custody mechanism to fulfill defined needs. | Encrypted private key stored in an HSM backup domain per policy. |
+| **Recovery** | Process to verify and restore control over an account/credential. | Using a backup passkey to register a new authenticator. |
+| **Reissuance** | Issues a new credential and revokes the old credential. | Issuing a new certificate after the old private key is lost. |
 
-Các khái niệm này không thể thay thế lẫn nhau. Sync không nhất thiết là backup độc lập; backup không chứng minh người yêu cầu restore là chủ tài khoản; escrow không tự động được phép sử dụng để impersonate người dùng. Recovery cần identity verification và policy riêng.
+These concepts are not interchangeable. Sync is not necessarily an independent backup; a backup does not prove the person requesting a restore is the account owner; escrow does not automatically grant permission to impersonate users. Recovery requires dedicated identity verification and policies.
 
-## 5. Ranh giới tin cậy trong kiến trúc backup
+## 5. Trust boundaries in backup architecture
 
-Một hệ thống có thể gồm credential service, secret store, encryption/KMS, backup service, kho backup tách biệt và quy trình restore:
+A system may comprise a credential service, secret store, encryption/KMS, backup worker, isolated backup vault, and restore environment:
 
 ~~~mermaid
 flowchart LR
@@ -84,133 +84,133 @@ flowchart LR
     ENC --> AUDIT
 ~~~
 
-Credential service quyết định dữ liệu nào được backup. Backup worker đọc dữ liệu theo quyền tối thiểu, mã hóa và ghi integrity metadata. KMS/HSM quản lý wrapping key. Backup vault lưu bản sao tách biệt khỏi hệ thống vận hành. Restore operator chỉ được khôi phục theo runbook có phê duyệt; môi trường restore phải kiểm tra trạng thái thu hồi và version trước khi phục vụ xác thực.
+The credential service decides which data is backed up. The backup worker reads data with least privilege, encrypts it, and records integrity metadata. The KMS/HSM manages wrapping keys. The backup vault stores copies isolated from operational systems. Restore operators may only restore under an approved runbook; the restore environment must check revocation status and versions before serving authentication.
 
-Không để cùng một tài khoản quản trị có quyền đọc secret bản rõ, xuất wrapping key, xóa backup và tự phê duyệt restore. Tách nhiệm vụ giúp giảm rủi ro insider và tài khoản quản trị bị chiếm.
+Never allow a single admin account to read plaintext secrets, export wrapping keys, delete backups, and self-approve restores. Separation of duties reduces insider and compromised-admin risks.
 
-## 6. Quyết định credential nào nên backup
+## 6. Deciding which credentials should be backed up
 
-Phân loại theo khả năng xuất, hậu quả nếu bị lộ và cách thay thế:
+Classify by exportability, impact of exposure, and replacement path:
 
-| Loại credential | Hướng xử lý khi mất |
+| Credential type | Handling when lost |
 | --- | --- |
-| Passkey đồng bộ | Dựa trên cơ chế sync/recovery của nền tảng và policy; quản lý thiết bị/tài khoản đồng bộ. |
-| Passkey device-bound hoặc khóa bảo mật không exportable | Dùng authenticator dự phòng hoặc recovery; đăng ký khóa mới nếu mất. |
-| TOTP secret | Có thể backup mã hóa theo policy; nếu nghi lộ, revoke và tạo secret mới. |
-| Password | Không backup bản rõ; password hash có thể nằm trong backup database được bảo vệ. |
-| Recovery code | Người dùng lưu bản cấp một lần; server lưu verifier và trạng thái tiêu thụ. |
-| Client certificate | Backup certificate/public metadata; private key theo PKI policy hoặc reissue. |
-| API key/client secret | Secret manager có version/rotation; không đưa vào bản backup không kiểm soát. |
-| Session/access token | Không dùng backup để khôi phục session; xác thực lại và phát hành mới. |
+| Synced passkey | Rely on platform sync/recovery mechanisms and policy; manage synced devices/accounts. |
+| Device-bound passkey or non-exportable security key | Use backup authenticators or recovery; register a new key if lost. |
+| TOTP secret | May be backed up encrypted per policy; if compromise suspected, revoke and create a new secret. |
+| Password | Never back up plaintext; password hashes may reside in protected database backups. |
+| Recovery codes | User stores the one-time set; server stores verifiers and consumption state. |
+| Client certificate | Back up certificate/public metadata; private key handled per PKI policy or reissued. |
+| API key/client secret | Secret manager with versioning/rotation; never place in uncontrolled backups. |
+| Session/access token | Do not use backups to restore sessions; reauthenticate and issue fresh ones. |
 
-Nếu một credential không thể backup an toàn, hãy thiết kế khả năng re-enrollment trước khi người dùng mất nó: đăng ký nhiều authenticator độc lập, recovery code, quy trình helpdesk hoặc certificate reissuance.
+If a credential cannot be backed up safely, design re-enrollment capabilities before users lose it: enrolling multiple independent authenticators, recovery codes, helpdesk procedures, or certificate reissuance.
 
-## 7. Backup passkey và WebAuthn credential
+## 7. Backing up passkeys and WebAuthn credentials
 
-WebAuthn credential thường gồm credential ID, public key và metadata ở phía relying party; private key được giữ bởi authenticator. Server thường chỉ cần backup public key, credential status, user handle, RP ID, sign counter/metadata liên quan và mapping tới principal.
+A WebAuthn credential typically stores credential ID, public key, and metadata at the relying party; the private key stays on the authenticator. The server usually only needs to back up the public key, credential status, user handle, RP ID, sign counter/relevant metadata, and principal mapping.
 
-### Passkey đồng bộ
+### Synced passkeys
 
-Một số nền tảng hỗ trợ passkey sync giữa các thiết bị thông qua tài khoản/hệ sinh thái của nhà cung cấp. Trong mô hình này, credential có thể được phục hồi trên thiết bị khác theo cơ chế bảo vệ và xác thực của nền tảng. Ứng dụng relying party không nên tự xuất private key hoặc giả định nó kiểm soát quy trình sync.
+Some platforms support passkey sync across devices via the provider's account/ecosystem. In this model, credentials can be recovered on another device through the platform's protection and authentication mechanisms. Relying party applications should not export private keys themselves or assume they control the sync process.
 
-Cần đánh giá:
+Evaluate:
 
-- Tài khoản nền tảng dùng để sync có MFA/recovery đủ mạnh không?
-- Thiết bị mới có cần xác minh bổ sung không?
-- Người dùng có thể thu hồi thiết bị hoặc phiên sync bị mất không?
-- Credential có thuộc loại syncable hay device-bound?
-- Policy assurance của ứng dụng có chấp nhận mô hình sync đó không?
+- Does the platform account used for sync have sufficiently strong MFA/recovery?
+- Does a new device require additional verification?
+- Can the user revoke a lost synced device or sync session?
+- Is the credential syncable or device-bound?
+- Does the application's assurance policy accept that sync model?
 
-### Passkey device-bound
+### Device-bound passkeys
 
-Với khóa không exportable hoặc gắn với một authenticator cụ thể, server không thể tái tạo private key từ public key backup. Khi thiết bị mất, dùng credential dự phòng hoặc account recovery để đăng ký passkey mới. Không cố backup bằng cách đọc private key từ authenticator.
+For non-exportable keys or keys bound to a specific authenticator, the server cannot reconstruct the private key from a public key backup. When the device is lost, use a backup credential or account recovery to register a new passkey. Never attempt to back up by reading private keys out of the authenticator.
 
-### Counter và metadata
+### Counters and metadata
 
-Một số authenticator cung cấp sign counter hoặc metadata giúp phát hiện clone theo semantics của giao thức. Không được rollback metadata một cách tùy tiện khi restore. Với passkey sync, counter có thể có semantics khác; relying party cần tuân thủ hướng dẫn WebAuthn và không coi một giá trị counter đơn lẻ là bằng chứng tuyệt đối về compromise.
+Some authenticators provide sign counters or metadata to help detect cloning under protocol semantics. Never arbitrarily roll back metadata during a restore. With synced passkeys, counters may carry different semantics; relying parties should follow WebAuthn guidance and never treat a single counter value as absolute proof of compromise.
 
-## 8. Backup TOTP và authenticator secret
+## 8. Backing up TOTP and authenticator secrets
 
-TOTP secret là bí mật dùng chung giữa authenticator và verifier. Ai có secret có thể tạo mã hợp lệ, nên backup secret tạo thêm bản sao có khả năng xác thực.
+A TOTP secret is a shared secret between authenticator and verifier. Anyone holding the secret can generate valid codes, so backing up secrets creates additional copies capable of authentication.
 
-Nếu policy cho phép backup:
+If policy permits backups:
 
-- Mã hóa secret trước khi ghi vào backup vault.
-- Dùng envelope encryption với data encryption key (DEK) riêng cho từng đối tượng hoặc nhóm phù hợp.
-- Wrapping DEK bằng key được quản lý trong KMS/HSM.
-- Giới hạn ai và dịch vụ nào có thể decrypt.
-- Ghi audit cho thao tác export, decrypt và restore.
-- Không đưa secret vào log, analytics, ticket hoặc notification.
-- Không hiển thị QR provisioning lần nữa chỉ vì restore database.
+- Encrypt secrets before writing to the backup vault.
+- Use envelope encryption with dedicated Data Encryption Keys (DEKs) per object or appropriate group.
+- Wrap DEKs with keys managed in a KMS/HSM.
+- Restrict which people and services can decrypt.
+- Audit export, decrypt, and restore operations.
+- Never include secrets in logs, analytics, tickets, or notifications.
+- Never redisplay provisioning QR codes simply because a database was restored.
 
-Nếu thiết bị mất hoặc secret nghi bị sao chép, revoke TOTP binding và enrollment secret mới. Khôi phục secret cũ chỉ phù hợp khi có bằng chứng rằng bản sao backup vẫn được bảo vệ và policy cho phép; cần đánh giá replay state và trạng thái binding.
+If a device is lost or a secret is suspected copied, revoke the TOTP binding and enroll a new secret. Restoring an old secret is only appropriate when there is evidence the backup copy remained protected and policy allows it; evaluate replay state and binding status.
 
-## 9. Backup password và password hash
+## 9. Backing up passwords and password hashes
 
-Không bao giờ backup hoặc gửi mật khẩu bản rõ như một phần của quy trình khôi phục tài khoản.
+Never back up or transmit plaintext passwords as part of account recovery.
 
-Password database thường lưu password hash cùng salt và tham số thuật toán. Backup database vẫn nhạy cảm vì attacker có thể thực hiện offline guessing nếu lấy được bản sao:
+Password databases typically store password hashes with salts and algorithm parameters. Database backups remain sensitive because attackers can perform offline guessing if they steal a copy:
 
-- Mã hóa backup bằng key riêng và quản lý key tách biệt.
-- Giữ cấu hình Argon2id, scrypt hoặc bcrypt và metadata cần thiết.
-- Không dùng MD5/SHA-1/SHA-256 trực tiếp làm password hash.
-- Bảo vệ pepper nếu hệ thống dùng pepper; không lưu pepper cùng backup database.
-- Kiểm soát quyền đọc backup và giới hạn thời gian retention.
-- Theo dõi truy cập bất thường và có quy trình rotate/upgrade hash parameters.
+- Encrypt backups with a dedicated key and manage keys separately.
+- Preserve Argon2id, scrypt, or bcrypt configurations and necessary metadata.
+- Never use MD5/SHA-1/SHA-256 directly as password hashes.
+- Protect the pepper if the system uses one; never store the pepper alongside database backups.
+- Control backup read permissions and cap retention duration.
+- Monitor anomalous access and maintain procedures to rotate/upgrade hash parameters.
 
-Sau restore, nếu backup cũ có thể chứa password hash trước một sự cố compromise, cần cân nhắc buộc reset mật khẩu, tăng security epoch và revoke session/token được phát hành sau mốc không đáng tin.
+After a restore, if an older backup might hold password hashes predating a compromise incident, consider forcing password resets, bumping the security epoch, and revoking sessions/tokens issued after the untrusted point in time.
 
-## 10. Recovery code và backup phía người dùng
+## 10. Recovery codes and user-side backups
 
-Recovery code thường được tạo một lần khi người dùng thiết lập MFA hoặc quản lý tài khoản. Mỗi mã có entropy đủ cao, dùng một lần và server lưu verifier/hash cùng trạng thái consumed.
+Recovery codes are typically generated once when users configure MFA or manage accounts. Each code has sufficiently high entropy, is single-use, and the server stores verifiers/hashes alongside consumed status.
 
-Hệ thống nên:
+The system should:
 
-- Hiển thị mã bản rõ một lần sau khi tạo.
-- Hướng dẫn người dùng lưu offline hoặc trong password manager được bảo vệ.
-- Không gửi recovery code qua email hoặc SMS.
-- Không log mã hoặc yêu cầu người dùng đọc mã cho helpdesk.
-- Khi tạo bộ mới, consume/revoke bộ cũ theo policy.
-- Khi dùng mã, cập nhật trạng thái nguyên tử để chống hai request đồng thời.
+- Display plaintext codes once after generation.
+- Guide users to store them offline or in a protected password manager.
+- Never send recovery codes via email or SMS.
+- Never log codes or ask users to read codes to helpdesk staff.
+- When generating a new set, consume/revoke the old set per policy.
+- When a code is used, update status atomically to block concurrent race requests.
 
-Backup recovery code là trách nhiệm bảo vệ bản sao phía người dùng. Server không thể khôi phục lại mã bản rõ từ verifier/hash; nếu người dùng mất toàn bộ mã, cần recovery flow mới và cấp bộ mã mới sau khi xác minh.
+Backing up recovery codes is the user-side responsibility of protecting their copy. The server cannot recover plaintext codes from verifiers/hashes; if a user loses all codes, run a fresh recovery flow and issue a new set after verification.
 
-## 11. Backup certificate và private key
+## 11. Backing up certificates and private keys
 
-Certificate có thể được sao lưu dưới dạng public certificate, chain, metadata và trạng thái PKI. Private key là tài sản riêng cần policy nghiêm ngặt:
+Certificates can be backed up as public certificates, chains, metadata, and PKI status. Private keys are separate assets requiring strict policies:
 
-- Nếu private key được tạo non-exportable trong HSM/TPM/secure hardware, thường không thể và không nên xuất ra file backup thông thường.
-- HSM có thể hỗ trợ backup/replication key theo cơ chế wrapping và quorum của nhà cung cấp.
-- Với certificate không cần giữ private key cũ, có thể reissue certificate và revoke certificate cũ.
-- Nếu key compromise, không restore key đó để tiếp tục sử dụng.
-- Backup phải giữ mapping certificate, subject/SAN, issuer, serial, validity và revocation state.
-- CA/PKI signing key cần quy trình backup, custody, quorum và disaster recovery riêng.
+- If a private key was created non-exportable inside an HSM/TPM/secure hardware, it usually cannot and should not be exported to regular backup files.
+- HSMs may support key backup/replication via vendor-specific wrapping and quorum mechanisms.
+- For certificates that do not require retaining the old private key, reissue the certificate and revoke the old one.
+- If a key is compromised, never restore that key for continued use.
+- Backups must retain certificate mappings, subject/SAN, issuer, serial, validity, and revocation state.
+- CA/PKI signing keys require dedicated backup, custody, quorum, and disaster recovery procedures.
 
-Không nhầm backup certificate với backup private key. Public certificate không đủ để ký hoặc giải mã; private key backup có thể mở rộng khả năng giả mạo danh tính hoặc giải mã dữ liệu.
+Never confuse certificate backups with private key backups. Public certificates alone cannot sign or decrypt; private key backups expand identity spoofing or data decryption capabilities.
 
-## 12. Backup API key, client secret và workload credential
+## 12. Backing up API keys, client secrets, and workload credentials
 
-API key và client secret thường là bearer secret. Nên quản lý bằng secret manager có version, access policy và rotation:
+API keys and client secrets are usually bearer secrets. Manage them in a secret manager with versioning, access policies, and rotation:
 
-- Tách key theo workload, tenant, môi trường và scope.
-- Lưu secret đã mã hóa; chỉ workload được cấp quyền mới có thể lấy.
-- Ghi metadata như owner, purpose, created/expiry, version và status.
-- Có thể khôi phục version cũ trong tình huống vận hành nếu key chưa bị compromise và policy cho phép.
-- Không restore secret đã bị revoke hoặc nghi lộ.
-- Sau restore phải kiểm tra consumer nào còn dùng version cũ.
-- Có kế hoạch rotate và revoke nhanh khi phát hiện lộ secret.
+- Separate keys by workload, tenant, environment, and scope.
+- Store secrets encrypted; only authorized workloads can retrieve them.
+- Record metadata such as owner, purpose, created/expiry timestamps, version, and status.
+- Old versions may be restored operationally if the key was not compromised and policy permits.
+- Never restore a revoked or suspected-compromised secret.
+- Post-restore, verify which consumers still use old versions.
+- Maintain rapid rotation and revocation plans upon secret exposure.
 
-Không đưa API key vào file cấu hình, source code, image container hoặc bản backup không mã hóa. Nếu secret đã lộ, backup cũ không phải cách phục hồi; phải tạo key mới và cập nhật consumer.
+Never put API keys into configuration files, source code, container images, or unencrypted backups. If a secret leaked, old backups are not the recovery path; create a new key and update consumers.
 
-## 13. Mã hóa backup: envelope encryption
+## 13. Encrypting backups: envelope encryption
 
-Backup chứa secret cần mã hóa trước khi rời vùng dữ liệu tin cậy. Một mô hình phổ biến là **envelope encryption**:
+Backups containing secrets must be encrypted before leaving trusted data boundaries. A common model is **envelope encryption**:
 
-1. Sinh DEK ngẫu nhiên cho đối tượng hoặc tập backup.
-2. Dùng AEAD như AES-GCM hoặc ChaCha20-Poly1305 để mã hóa payload.
-3. Dùng KMS/HSM wrapping key (KEK) để wrap DEK.
-4. Lưu ciphertext, wrapped DEK, thuật toán, nonce, tag và metadata version.
-5. Khi restore, dịch vụ có quyền yêu cầu KMS unwrap DEK rồi xác minh AEAD trước khi sử dụng dữ liệu.
+1. Generate a random DEK for an object or backup set.
+2. Use an AEAD algorithm like AES-GCM or ChaCha20-Poly1305 to encrypt the payload.
+3. Use a KMS/HSM wrapping key (KEK) to wrap the DEK.
+4. Store the ciphertext, wrapped DEK, algorithm, nonce, tag, and version metadata.
+5. Upon restore, an authorized service asks the KMS to unwrap the DEK and verifies AEAD before using the data.
 
 ~~~mermaid
 flowchart TD
@@ -229,164 +229,164 @@ flowchart TD
     W --> V
 ~~~
 
-Metadata quan trọng như backup ID, object type, schema version, tenant reference và purpose nên được xác thực bằng associated data hoặc integrity mechanism phù hợp. Nếu metadata không được bảo vệ, attacker có thể tráo ciphertext giữa tenant hoặc loại credential.
+Important metadata such as backup ID, object type, schema version, tenant reference, and purpose should be authenticated via associated data or an appropriate integrity mechanism. Without metadata protection, attackers can swap ciphertexts across tenants or credential types.
 
-Không tự thiết kế thuật toán mã hóa hoặc dùng cùng một nonce dưới cùng key AEAD khi thuật toán yêu cầu nonce duy nhất. Dùng thư viện và dịch vụ quản lý khóa được duy trì.
+Never invent encryption algorithms or reuse a nonce under the same AEAD key when the algorithm requires uniqueness. Use maintained libraries and key management services.
 
-## 14. Quản lý encryption key và separation of duties
+## 14. Encryption key management and separation of duties
 
-Backup an toàn phụ thuộc vào bảo vệ khóa mã hóa:
+Secure backups depend on protecting encryption keys:
 
-- Wrapping key nằm trong KMS/HSM hoặc hệ thống quản lý khóa tách biệt.
-- Quyền encrypt, decrypt, rotate và destroy được phân tách.
-- Backup operator không mặc nhiên có quyền decrypt nội dung.
-- Restore cần approval độc lập hoặc dual control cho secret rủi ro cao.
-- Key rotation có version và kế hoạch decrypt bản backup cũ.
-- Có bản sao/escrow key theo quy trình disaster recovery đã kiểm thử.
-- Audit mọi lần sử dụng key và cảnh báo truy cập bất thường.
-- Không lưu KEK bản rõ cạnh ciphertext hoặc trong cùng backup vault.
+- Wrapping keys reside inside a KMS/HSM or isolated key management system.
+- Encrypt, decrypt, rotate, and destroy permissions are separated.
+- Backup operators do not implicitly hold permission to decrypt contents.
+- Restores require independent approval or dual control for high-risk secrets.
+- Key rotation includes versioning and plans to decrypt older backups.
+- Key copies/escrow follow tested disaster recovery procedures.
+- Audit all key usage and alert on anomalous access.
+- Never store plaintext KEKs beside ciphertexts or inside the same backup vault.
 
-Nếu mất KEK, ciphertext có thể không thể phục hồi. Nếu KEK bị lộ, attacker có thể giải mã nhiều backup. Vì vậy key recovery và key custody cần được thiết kế cùng backup strategy, không phải bổ sung sau.
+If the KEK is lost, ciphertexts may become unrecoverable. If the KEK is exposed, attackers can decrypt many backups. Therefore, key recovery and custody must be designed alongside the backup strategy, not bolted on afterward.
 
-## 15. Integrity, authenticity và chống rollback
+## 15. Integrity, authenticity, and rollback protection
 
-Mã hóa confidentiality không tự bảo đảm backup là bản mới nhất hoặc đến từ nguồn đáng tin. Backup cần integrity/authenticity và cơ chế phát hiện rollback:
+Confidentiality encryption does not guarantee a backup is the latest version or came from a trusted source. Backups require integrity/authenticity and rollback detection:
 
-- AEAD tag hoặc chữ ký manifest bảo vệ nội dung và metadata.
-- Manifest ghi backup ID, source, thời điểm, schema version, object count và hash/checksum.
-- Version hoặc monotonic epoch giúp phát hiện snapshot cũ bị phục hồi trái phép.
-- Chữ ký manifest dùng khóa ký riêng được bảo vệ.
-- Restore kiểm tra manifest và provenance trước khi nhập dữ liệu.
-- Audit restore ghi rõ snapshot, version, approver và kết quả.
+- AEAD tags or manifest signatures protect contents and metadata.
+- Manifests record backup ID, source, timestamp, schema version, object counts, and hashes/checksums.
+- Versions or monotonic epochs detect unauthorized restoration of stale snapshots.
+- Manifest signatures use dedicated, protected signing keys.
+- Restore validates the manifest and provenance before importing data.
+- Restore audits record snapshot, version, approver, and outcome.
 
-### Rollback attack
+### Rollback attacks
 
-Attacker có thể thay bản registry hiện tại bằng snapshot cũ, trong đó credential đã revoke lại mang trạng thái active hoặc recovery code đã dùng trở lại unused. Nếu chỉ kiểm tra checksum của snapshot, bản cũ vẫn có thể hợp lệ về integrity.
+An attacker may replace the current registry with an older snapshot in which revoked credentials appear active again or consumed recovery codes revert to unused. Checking only snapshot checksums allows an old snapshot to pass integrity verification.
 
-Biện pháp:
+Countermeasures:
 
-- Duy trì revocation log hoặc security epoch ngoài backup snapshot.
-- Không để restore làm lùi trạng thái revoke/consumed.
-- Hợp nhất tombstone và event phát sinh sau thời điểm snapshot.
-- Nếu không thể chứng minh trạng thái mới nhất, vô hiệu hóa credential/session không chắc chắn và yêu cầu reauthentication/re-enrollment.
-- Kiểm tra snapshot sequence/version với nguồn độc lập hoặc immutable log.
+- Maintain a revocation log or security epoch outside the backup snapshot.
+- Never let a restore roll back revoked/consumed states.
+- Merge tombstones and events occurring after the snapshot timestamp.
+- If the latest state cannot be proven, invalidate uncertain credentials/sessions and require reauthentication/re-enrollment.
+- Verify snapshot sequence/version against an independent source or immutable log.
 
-## 16. Backup consistency và transaction boundary
+## 16. Backup consistency and transaction boundaries
 
-Credential registry có thể thay đổi liên tục trong khi backup đang chạy. Nếu snapshot lấy các bảng ở những thời điểm khác nhau, có thể tạo trạng thái không nhất quán:
+A credential registry changes continuously while backups run. Taking snapshots of tables at different timestamps can produce inconsistent states:
 
-- Credential mới được backup nhưng account mapping chưa có.
-- Session đã revoke nhưng refresh token family vẫn active trong snapshot.
-- Recovery code đã consume nhưng verifier snapshot vẫn ghi unused.
-- Certificate đã revoke nhưng revocation state không nằm cùng backup set.
+- A new credential is backed up before its account mapping exists.
+- A session was revoked, yet the refresh token family remains active in the snapshot.
+- A recovery code was consumed, yet the verifier snapshot still marks it unused.
+- A certificate was revoked, yet its revocation state sits outside the backup set.
 
-Cần snapshot nhất quán hoặc quy trình capture có watermark:
+Use consistent snapshots or watermarked capture workflows:
 
-1. Xác định transaction boundary và version/watermark.
-2. Snapshot các bảng liên quan theo cùng điểm nhất quán.
-3. Ghi event log/outbox sau watermark để replay khi restore.
-4. Bảo đảm thứ tự sự kiện và xử lý idempotent.
-5. Kiểm tra ràng buộc principal, tenant, credential, session và token family sau restore.
+1. Define transaction boundaries and version/watermark checkpoints.
+2. Snapshot related tables at the same consistent point.
+3. Capture post-watermark event logs/outboxes to replay during restore.
+4. Preserve event ordering and idempotent processing.
+5. Validate relationships among principals, tenants, credentials, sessions, and token families post-restore.
 
-Không khôi phục riêng bảng credential mà bỏ qua trạng thái revocation hoặc account lifecycle liên quan.
+Never restore a credential table in isolation while ignoring related revocation states or account lifecycles.
 
-## 17. Immutable/offline backup và chống ransomware
+## 17. Immutable/offline backups and ransomware defense
 
-Nếu attacker chiếm quyền quản trị production, họ có thể cố xóa cả dữ liệu chính và backup. Một số biện pháp:
+If attackers gain production admin privileges, they may attempt to delete both primary data and backups. Defenses include:
 
-- Immutable/WORM retention hoặc object lock.
-- Bản sao offline hoặc tài khoản/vùng quản trị độc lập.
-- Tách backup identity khỏi production identity.
-- MFA chống phishing và dual control cho thao tác xóa/retention change.
-- Alert khi số lượng object bị xóa hoặc retention policy bị thay đổi bất thường.
-- Kiểm tra restore từ bản sao độc lập, không chỉ backup trong cùng account.
-- Mã hóa backup trước khi truyền và khi lưu.
+- Immutable/WORM retention or object lock.
+- Offline copies or isolated administrative accounts/regions.
+- Separating backup identities from production identities.
+- Phishing-resistant MFA and dual control for deletions or retention changes.
+- Alerts on unusual object deletion spikes or retention policy modifications.
+- Testing restores from independent copies, not just backups in the same account.
+- Encrypting backups in transit and at rest.
 
-Immutable backup vẫn có thể chứa credential đã bị compromise hoặc trạng thái đã lỗi thời. Không tự động đưa snapshot trở lại production mà chưa hợp nhất revocation và incident timeline.
+Immutable backups can still contain compromised credentials or stale state. Never push a snapshot straight back into production without merging revocations and incident timelines.
 
-## 18. Retention, deletion và privacy
+## 18. Retention, deletion, and privacy
 
-Backup có thể giữ dữ liệu lâu hơn bản ghi production. Cần quy định:
+Backups may retain data longer than production records. Define:
 
-- Mục đích và thời hạn retention cho từng loại credential data.
-- Xóa/ẩn danh dữ liệu khi hết hạn theo chính sách và nghĩa vụ áp dụng.
-- Cách xử lý yêu cầu xóa khi dữ liệu vẫn nằm trong immutable backup.
-- Quyền truy cập và vị trí lưu trữ theo tenant/data residency.
-- Không backup metadata thiết bị hoặc thông tin cá nhân không cần thiết.
-- Không dùng backup làm nguồn analytics hoặc theo dõi người dùng.
-- Khi restore, áp dụng lại deletion/tombstone đã phát sinh sau snapshot.
+- Purpose and retention period for each type of credential data.
+- Data deletion/anonymization upon expiry per policies and applicable obligations.
+- How deletion requests are handled while data remains inside immutable backups.
+- Access rights and storage locations aligned with tenant/data residency.
+- Never back up unnecessary device metadata or personal data.
+- Never use backups as sources for analytics or user tracking.
+- Upon restore, reapply deletions/tombstones recorded after the snapshot.
 
-Một bản backup immutable có thể cần chờ hết retention mới bị xóa vật lý, nhưng dữ liệu đã có yêu cầu xóa phải được đánh dấu để không phục hồi lại vào hệ thống hoạt động. Cần tài liệu hóa thời gian và cách áp dụng tombstone.
+An immutable backup may have to wait for retention expiry before physical deletion, yet data flagged for deletion must be marked so it is never restored into an active system. Document timelines and tombstone enforcement mechanisms.
 
-## 19. Quy trình restore an toàn
+## 19. Secure restore workflow
 
-Restore credential data cần nhiều bước hơn việc giải nén database:
+Restoring credential data takes more than unpacking a database dump:
 
-1. Mở incident/change record và xác định lý do, phạm vi, RPO/RTO.
-2. Chọn snapshot có provenance, integrity và version phù hợp.
-3. Xác minh approver, operator và quyền truy cập KMS/HSM.
-4. Restore vào môi trường cô lập trước khi đưa traffic vào.
-5. Kiểm tra schema, checksum, AEAD tag, manifest và quan hệ dữ liệu.
-6. Hợp nhất revocation log, security epoch, tombstone và sự kiện sau snapshot.
-7. Revoke session/token/credential không thể xác minh trạng thái.
-8. Reconcile credential registry với IdP, PKI, secret manager và nguồn authoritative.
-9. Chạy kiểm thử xác thực, thu hồi và recovery trên môi trường restore.
-10. Phê duyệt cutover; theo dõi lỗi và có rollback plan an toàn.
+1. Open an incident/change record and define reason, scope, and RPO/RTO.
+2. Select a snapshot with verified provenance, integrity, and version.
+3. Verify approvers, operators, and KMS/HSM access permissions.
+4. Restore into an isolated environment before admitting live traffic.
+5. Verify schemas, checksums, AEAD tags, manifests, and data relationships.
+6. Merge post-snapshot revocation logs, security epochs, tombstones, and events.
+7. Revoke sessions/tokens/credentials whose current status cannot be verified.
+8. Reconcile the credential registry with IdP, PKI, secret managers, and authoritative sources.
+9. Run authentication, revocation, and recovery tests in the restore environment.
+10. Approve cutover; monitor errors and keep a safe rollback plan.
 
-Không cho phép người vận hành dùng snapshot cũ để làm sống lại account, passkey, API key hoặc refresh token đã bị revoke.
+Never allow operators to use an old snapshot to resurrect revoked accounts, passkeys, API keys, or refresh tokens.
 
-## 20. RPO, RTO và lựa chọn backup
+## 20. RPO, RTO, and backup choices
 
-Hai chỉ số vận hành quan trọng:
+Two key operational metrics:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể mất, thường biểu thị khoảng thời gian dữ liệu.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss, typically expressed as a time interval.
+- **RTO (Recovery Time Objective):** target duration to restore service operations.
 
-RPO thấp cần snapshot/log thường xuyên hoặc replication phù hợp. RTO thấp cần runbook, automation, key availability và restore test. Nhưng replication không thay thế backup: lỗi hoặc xóa nhầm có thể được nhân bản sang replica.
+A low RPO requires frequent snapshots/logs or appropriate replication. A low RTO requires runbooks, automation, key availability, and restore drills. However, replication does not replace backups: bugs or accidental deletions propagate directly to replicas.
 
-| Loại dữ liệu | Yêu cầu cần cân nhắc |
+| Data type | Considerations |
 | --- | --- |
-| Credential registry/status | RPO thấp; giữ event revoke và version bền vững. |
-| Secret/TOTP binding | Backup mã hóa, access hạn chế, key recovery được kiểm thử. |
-| Public key/certificate metadata | Snapshot nhất quán và mapping đúng principal/issuer. |
-| Password hash | Confidentiality cao; kiểm soát offline cracking và retention. |
-| Session/refresh token state | Cân nhắc không restore session cũ; có thể buộc reauthentication sau DR. |
-| Recovery code verifier | Giữ consumed state; chống rollback để không tái dùng mã. |
+| Credential registry/status | Low RPO; durably preserve revocation events and versions. |
+| Secret/TOTP bindings | Encrypted backups, restricted access, tested key recovery. |
+| Public key/certificate metadata | Consistent snapshots and accurate principal/issuer mappings. |
+| Password hashes | High confidentiality; control offline cracking risks and retention. |
+| Session/refresh token state | Consider not restoring old sessions; force reauthentication after DR. |
+| Recovery code verifiers | Preserve consumed states; enforce anti-rollback so codes are not reused. |
 
-Không cần giữ mọi session lâu dài trong backup. Sau disaster recovery, việc yêu cầu đăng nhập lại có thể an toàn và đơn giản hơn khôi phục các phiên không chắc chắn.
+There is no need to preserve all sessions long-term in backups. After disaster recovery, requiring users to log in again can be safer and simpler than restoring uncertain sessions.
 
-## 21. Kiểm thử backup và restore
+## 21. Testing backups and restores
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Backup credential registry | Snapshot có manifest, version, integrity và mapping đầy đủ. |
-| Backup chứa TOTP secret được phép | Secret được mã hóa bằng DEK; DEK được wrap bằng KMS/HSM. |
-| Operator không có quyền decrypt | Không thể đọc secret bản rõ. |
-| Restore với manifest sai hoặc AEAD tag lỗi | Từ chối; không nhập dữ liệu. |
-| Restore snapshot cũ có credential đã revoke | Revocation log/epoch giữ trạng thái revoke; credential không sống lại. |
-| Restore snapshot có recovery code đã dùng | Consumed state không bị rollback. |
-| KMS key rotation | Bản backup cũ vẫn decrypt theo quy trình được phê duyệt; key version được kiểm soát. |
-| KMS/HSM unavailable | Không fail open hoặc bỏ qua xác minh integrity. |
-| Một bảng restore thiếu quan hệ | Validation phát hiện orphan/mismatch trước cutover. |
-| Ransomware xóa production | Có bản immutable/offline độc lập để khôi phục. |
-| Restore session/token cũ | Chỉ phục hồi nếu policy cho phép và trạng thái revoke được xác minh; nếu không thì buộc reauthentication. |
-| Secret bị xác nhận compromise | Không restore để tái sử dụng; rotate/reissue credential. |
-| Concurrent backup/update | Snapshot nhất quán hoặc có watermark/event replay. |
-| Deletion phát sinh sau snapshot | Tombstone được áp dụng để dữ liệu không bị phục hồi trái phép. |
-| Restore diễn tập | Đạt RPO/RTO mục tiêu và có audit/approval. |
+| Credential registry backup | Snapshot includes manifest, version, integrity, and complete mappings. |
+| Backup containing permitted TOTP secrets | Secrets encrypted with DEKs; DEKs wrapped by KMS/HSM. |
+| Operator lacking decrypt permissions | Cannot read plaintext secrets. |
+| Restore with invalid manifest or AEAD tag | Rejected; zero data imported. |
+| Restoring old snapshot with revoked credentials | Revocation log/epoch preserves revoked state; credentials do not revive. |
+| Restoring snapshot with consumed recovery codes | Consumed states are not rolled back. |
+| KMS key rotation | Older backups still decrypt via approved procedures; key versions tracked. |
+| KMS/HSM unavailable | Never fails open or skips integrity checks. |
+| Restored table missing foreign relationships | Validation detects orphans/mismatches before cutover. |
+| Ransomware wipes production | Independent immutable/offline copy available for recovery. |
+| Restoring old sessions/tokens | Restored only if policy allows and revocation state verified; otherwise force reauthentication. |
+| Confirmed compromised secret | Never restored for reuse; credential rotated/reissued. |
+| Concurrent backup/updates | Snapshot consistent or paired with watermark/event replay. |
+| Post-snapshot deletions | Tombstones applied so deleted data is not improperly restored. |
+| Restore drill | Meets target RPO/RTO with full audit/approvals. |
 
-### Kiểm thử định kỳ
+### Periodic testing
 
-- Thực hiện restore drill theo lịch và sau thay đổi lớn.
-- Kiểm tra quyền KMS/HSM và quy trình key recovery.
-- Kiểm tra bản immutable/offline từ tài khoản quản trị độc lập.
-- Đo thời gian restore thực tế, không chỉ thời gian tạo backup.
-- Xác minh credential revoked, session invalid và recovery code consumed sau restore.
-- Diễn tập mất key mã hóa, mất region và ransomware.
+- Conduct scheduled restore drills and drills after major changes.
+- Verify KMS/HSM permissions and key recovery procedures.
+- Test immutable/offline copies from an independent admin account.
+- Measure actual restore time, not just backup creation time.
+- Verify revoked credentials, invalid sessions, and consumed recovery codes post-restore.
+- Rehearse encryption key loss, regional outages, and ransomware scenarios.
 
-## 22. Mã giả: backup và restore credential data
+## 22. Pseudocode: backing up and restoring credential data
 
-Mã giả dưới đây mô tả nguyên tắc, không thay thế hệ thống backup, KMS/HSM hoặc thư viện mã hóa được kiểm thử:
+The pseudocode below illustrates principles and does not replace tested backup systems, KMS/HSM services, or cryptographic libraries:
 
 ~~~text
 createCredentialBackup(snapshot):
@@ -439,94 +439,94 @@ restoreCredentialBackup(backupId, approval):
     appendAudit("backup_restored", backupId)
 ~~~
 
-Trong triển khai thật:
+In real implementations:
 
-- Payload phải được allowlist; không tự động backup mọi secret trong database.
-- KMS unwrap chỉ thực hiện dưới role và approval phù hợp.
-- Manifest và associated data phải canonical, có version và được xác thực.
-- DEK phải được quản lý trong memory an toàn nhất có thể và không log.
-- Restore phải chạy trong môi trường cô lập trước cutover.
-- Revocation/tombstone/security epoch mới hơn snapshot phải thắng dữ liệu cũ.
-- Nếu không thể chứng minh trạng thái hiện tại, vô hiệu hóa credential/session không chắc chắn và yêu cầu reauthentication.
+- Payloads must be allowlisted; never blindly back up every secret in the database.
+- KMS unwrapping executes only under authorized roles and approvals.
+- Manifests and associated data must be canonical, versioned, and authenticated.
+- DEKs must be handled as safely as possible in memory and never logged.
+- Restores must run in an isolated environment prior to cutover.
+- Revocations/tombstones/security epochs newer than the snapshot must override stale data.
+- If current state cannot be proven, invalidate uncertain credentials/sessions and require reauthentication.
 
-## 23. Tình huống thực tế: khôi phục sau khi mất kho credential
+## 23. Practical scenario: recovering after losing a credential store
 
-Một tổ chức gặp sự cố ở vùng lưu trữ chính. Database credential registry và secret store không thể truy cập. Backup vault vẫn có snapshot gần nhất, nhưng sau snapshot đã có một số credential bị revoke và một nhân viên báo mất thiết bị.
+An organization suffers an outage in its primary storage region. The credential registry database and secret store are unreachable. The backup vault holds a recent snapshot, but after that snapshot several credentials were revoked and an employee reported a lost device.
 
-### Rủi ro nếu restore trực tiếp
+### Risks of restoring directly
 
-- Credential đã revoke có thể trở lại active.
-- Recovery code đã dùng có thể trở lại trạng thái unused.
-- Session/token cũ có thể được chấp nhận lại.
-- TOTP secret hoặc API key bị compromise có thể được phục hồi.
-- Account đã deprovision có thể xuất hiện như đang active.
+- Revoked credentials may become active again.
+- Used recovery codes may revert to unused.
+- Old sessions/tokens may be accepted again.
+- Compromised TOTP secrets or API keys may be restored.
+- Deprovisioned accounts may reappear as active.
 
-### Quy trình xử lý
+### Handling procedure
 
-1. Mở incident và khóa quyền ghi vào hệ thống restore.
-2. Chọn snapshot có manifest và integrity hợp lệ.
-3. Khôi phục vào môi trường cô lập bằng KMS/HSM role được phê duyệt.
-4. Đối chiếu immutable audit/revocation log và event sau snapshot.
-5. Áp dụng tombstone, security epoch và trạng thái account mới nhất.
-6. Thu hồi hoặc rotate credential nghi bị compromise; không phục hồi private key đã lộ.
-7. Không restore session/refresh token nếu không xác minh được trạng thái; yêu cầu đăng nhập lại.
-8. Reconcile với IdP, HR/SCIM, PKI và secret manager.
-9. Chạy test login, MFA, revoke, recovery và authorization.
-10. Phê duyệt cutover, theo dõi anomaly và thông báo người dùng theo incident plan.
+1. Open an incident and lock write access to the restore environment.
+2. Select a snapshot with a valid manifest and integrity checks.
+3. Restore into an isolated environment using an approved KMS/HSM role.
+4. Reconcile against immutable audit/revocation logs and post-snapshot events.
+5. Apply tombstones, security epochs, and the latest account statuses.
+6. Revoke or rotate suspected compromised credentials; never restore exposed private keys.
+7. Do not restore sessions/refresh tokens if state cannot be verified; require re-login.
+8. Reconcile with IdP, HR/SCIM, PKI, and secret managers.
+9. Run login, MFA, revocation, recovery, and authorization tests.
+10. Approve cutover, monitor anomalies, and notify users per incident plan.
 
-Backup chỉ giúp khôi phục dữ liệu; nó không thay thế việc xác minh timeline và trạng thái bảo mật phát sinh sau snapshot.
+Backups only recover data; they do not replace verifying timelines and security states arising after the snapshot.
 
-## 24. Checklist thiết kế backup credential
+## 24. Credential backup design checklist
 
-- [ ] Phân loại dữ liệu credential và xác định loại nào được backup, loại nào phải reissue.
-- [ ] Không backup mật khẩu bản rõ hoặc session cookie/access token để tái sử dụng.
-- [ ] Phân biệt backup, sync, escrow, recovery và reissuance.
-- [ ] Xác định nguồn authoritative và snapshot consistency/watermark.
-- [ ] Mã hóa backup bằng AEAD và envelope encryption.
-- [ ] Quản lý KEK trong KMS/HSM; DEK riêng và wrapping có version.
-- [ ] Bảo vệ manifest, metadata, tenant mapping và provenance.
-- [ ] Tách backup operator, decrypt role, restore approver và key custodian.
-- [ ] Có immutable/offline copy tách khỏi production account.
-- [ ] Có revocation log, security epoch và tombstone chống rollback.
-- [ ] Không phục hồi credential đã compromise; rotate/reissue khi cần.
-- [ ] Giữ consumed state của recovery code và token.
-- [ ] Kiểm soát retention, deletion, data residency và privacy.
-- [ ] Restore vào môi trường cô lập, kiểm tra integrity/schema/relationships trước cutover.
-- [ ] Reconcile account, credential, session, token, PKI và federation state sau restore.
-- [ ] Xác định RPO/RTO và đo qua restore drill thực tế.
-- [ ] Kiểm thử mất KMS key, ransomware, replica lag, snapshot cũ và event replay.
-- [ ] Ghi audit backup/restore nhưng không ghi secret hoặc key material.
+- [ ] Classify credential data and decide which items are backed up vs. reissued.
+- [ ] Never back up plaintext passwords or session cookies/access tokens for reuse.
+- [ ] Distinguish backup, sync, escrow, recovery, and reissuance.
+- [ ] Identify authoritative sources and snapshot consistency/watermarks.
+- [ ] Encrypt backups with AEAD and envelope encryption.
+- [ ] Manage KEKs in KMS/HSM; use dedicated DEKs and versioned wrapping.
+- [ ] Protect manifests, metadata, tenant mappings, and provenance.
+- [ ] Separate backup operators, decrypt roles, restore approvers, and key custodians.
+- [ ] Maintain immutable/offline copies isolated from production accounts.
+- [ ] Maintain revocation logs, security epochs, and tombstones against rollbacks.
+- [ ] Never restore compromised credentials; rotate/reissue when needed.
+- [ ] Preserve consumed state of recovery codes and tokens.
+- [ ] Enforce retention, deletion, data residency, and privacy controls.
+- [ ] Restore into isolated environments and verify integrity/schemas/relationships before cutover.
+- [ ] Reconcile account, credential, session, token, PKI, and federation states post-restore.
+- [ ] Define RPO/RTO and measure them in real restore drills.
+- [ ] Test KMS key loss, ransomware, replica lag, stale snapshots, and event replay.
+- [ ] Audit backups/restores without logging secrets or key material.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-**Câu 1.** Vì sao backup public key không giúp khôi phục private key của passkey device-bound?
+**Q1.** Why does backing up a public key not recover the private key of a device-bound passkey?
 
-**Gợi ý:** Public key chỉ dùng để xác minh chữ ký; private key có thể không exportable và cần authenticator dự phòng hoặc re-enrollment.
+**Hint:** Public keys only verify signatures; private keys may be non-exportable and require backup authenticators or re-enrollment.
 
-**Câu 2.** Vì sao TOTP secret cần được mã hóa riêng trong backup?
+**Q2.** Why must TOTP secrets be encrypted separately in backups?
 
-**Gợi ý:** Secret có thể tạo mã xác thực hợp lệ; backup tạo thêm bản sao có khả năng xác thực nếu bị giải mã.
+**Hint:** The secret can generate valid authentication codes; backups create additional copies capable of authenticating if decrypted.
 
-**Câu 3.** Vì sao không nên backup password bản rõ?
+**Q3.** Why should plaintext passwords never be backed up?
 
-**Gợi ý:** Nó tạo kho bí mật có thể bị sử dụng trực tiếp. Hệ thống lưu password hash chuyên dụng và cần bảo vệ cả bản backup khỏi offline guessing.
+**Hint:** It creates a directly usable secret store. Systems store dedicated password hashes and must still protect backups against offline guessing.
 
-**Câu 4.** Envelope encryption giúp gì cho backup credential?
+**Q4.** How does envelope encryption help credential backups?
 
-**Gợi ý:** DEK mã hóa payload, KEK trong KMS/HSM wrap DEK; quyền truy cập và rotation được quản lý tách biệt.
+**Hint:** A DEK encrypts the payload while a KEK inside KMS/HSM wraps the DEK; access permissions and rotation are managed separately.
 
-**Câu 5.** Vì sao snapshot cũ có thể làm sống lại credential đã revoke?
+**Q5.** Why can an old snapshot resurrect revoked credentials?
 
-**Gợi ý:** Snapshot có thể chứa trạng thái active trước khi revoke; cần merge revocation log, epoch và tombstone mới hơn.
+**Hint:** The snapshot may reflect an active state prior to revocation; newer revocation logs, epochs, and tombstones must be merged.
 
-**Câu 6.** Có nên restore refresh token sau disaster recovery không?
+**Q6.** Should refresh tokens be restored after disaster recovery?
 
-**Gợi ý:** Chỉ khi policy và trạng thái token family có thể được xác minh. Thường an toàn hơn khi revoke và yêu cầu reauthentication.
+**Hint:** Only if policy and token family state can be verified. It is usually safer to revoke them and require reauthentication.
 
-**Câu 7.** Immutable backup có tự bảo đảm restore an toàn không?
+**Q7.** Do immutable backups guarantee safe restores on their own?
 
-**Gợi ý:** Không. Nó bảo vệ bản sao khỏi sửa/xóa, nhưng có thể chứa dữ liệu cũ hoặc credential đã compromise; cần integrity, provenance và reconciliation.
+**Hint:** No. They protect copies from tampering/deletion, but may contain stale data or compromised credentials; integrity, provenance, and reconciliation are still required.
 
-## 26. Ghi nhớ
+## 26. Takeaway
 
-**Backup credential phải bảo vệ khả năng khôi phục mà không tạo thêm một kho bí mật dễ bị chiếm.** Hãy phân loại public metadata, password hash, TOTP secret, passkey, certificate, API key, recovery code và session theo cách lưu trữ phù hợp; không xuất private key không exportable hoặc phục hồi credential đã compromise. Backup secret cần AEAD/envelope encryption, KMS/HSM, separation of duties, immutable/offline copy và audit. Restore phải xác minh provenance/integrity, giữ trạng thái revoke/consumed/deprovision mới hơn snapshot, reconcile session/token và chạy trong môi trường cô lập trước cutover. Backup chỉ hoàn tất khi quy trình restore được diễn tập, đạt RPO/RTO và chứng minh không làm sống lại credential hoặc phiên đã bị thu hồi.
+**Credential backup must protect recoverability without creating another easily compromised secret store.** Classify public metadata, password hashes, TOTP secrets, passkeys, certificates, API keys, recovery codes, and sessions to apply appropriate storage mechanisms; never export non-exportable private keys or restore compromised credentials. Secret backups require AEAD/envelope encryption, KMS/HSM, separation of duties, immutable/offline copies, and auditing. Restores must verify provenance/integrity, preserve revocation/consumed/deprovision states newer than the snapshot, reconcile sessions/tokens, and run in an isolated environment before cutover. Backups are only complete when restore procedures are rehearsed, meet RPO/RTO, and prove they do not resurrect revoked credentials or sessions.

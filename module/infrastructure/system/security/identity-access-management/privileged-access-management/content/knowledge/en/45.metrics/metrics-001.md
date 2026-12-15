@@ -1,78 +1,78 @@
-# Số privileged account
+# Privileged account count
 
-## 1. Vì sao PAM cần đo số tài khoản đặc quyền?
+## 1. Why does PAM need to measure the number of privileged accounts?
 
-Một chương trình quản lý truy cập đặc quyền (Privileged Access Management — PAM) phải trả lời được câu hỏi: **Trong phạm vi đang quản lý, có bao nhiêu tài khoản mang quyền đặc biệt, và bao nhiêu tài khoản có thể dùng quyền đó tại thời điểm báo cáo?**
+A Privileged Access Management (PAM) program must answer the question: **Within the managed scope, how many accounts hold special privileges, and how many of those accounts can exercise those privileges at the time of reporting?**
 
-Đây là hai câu hỏi khác nhau. Một tài khoản đã bị vô hiệu hóa có thể vẫn còn trong nhóm quản trị. Một tài khoản được phép kích hoạt quyền theo cơ chế Just-in-Time (JIT) chưa chắc đang có phiên quyền đặc biệt. Một tài khoản quản trị miền xuất hiện trong nhiều nguồn khám phá vẫn chỉ là một tài khoản, dù nó có quyền trên nhiều hệ thống.
+These are two different questions. A disabled account may still remain in an administrative group. An account eligible to activate privileges via Just-in-Time (JIT) does not necessarily have an active privileged session. A domain administrator account appearing across multiple discovery sources is still a single account, even if it holds permissions across many systems.
 
-Nếu chỉ cộng số dòng xuất từ directory, hệ điều hành, cơ sở dữ liệu và vault, kết quả có thể vừa đếm trùng, vừa bỏ sót tài khoản ngoài PAM. Khi đó số liệu giảm chưa chắc chứng minh rằng rủi ro đã giảm; cũng có thể một nguồn thu thập vừa bị lỗi.
+If you simply sum exported rows from directories, operating systems, databases, and vaults, the result can both double-count accounts and miss accounts outside PAM. In that case, a drop in numbers does not necessarily prove that risk has decreased; it could also mean a collection source just failed.
 
-Trong chương Metrics, bài học này xây dựng cách đo số privileged account từ định nghĩa, mô hình dữ liệu, công thức và ví dụ đến cách vận hành báo cáo. Các tên chỉ số và ngưỡng minh họa là quy ước nội bộ để thực hành, không phải một chuẩn bắt buộc cho mọi tổ chức.
+In the Metrics chapter, this lesson establishes how to measure the privileged account count from definitions, data models, formulas, and examples to operating the report. The metric names and illustrative thresholds are internal conventions for practice, not a mandatory standard for every organization.
 
-Sau bài học, người học cần làm được những việc sau:
+After this lesson, learners should be able to:
 
-- Chọn đơn vị đếm và ranh giới quản lý tài khoản.
-- Phân biệt tài khoản, người sử dụng, lần cấp quyền, secret và phiên truy cập.
-- Tách tài khoản có quyền thường trực, quyền đủ điều kiện kích hoạt và quyền JIT đang hoạt động.
-- Khử trùng dữ liệu từ nhiều nguồn mà vẫn giữ bằng chứng nguồn.
-- Giải thích sự thay đổi của số lượng tài khoản bằng dữ liệu kiểm kê và thay đổi thực tế.
+- Choose the counting unit and account management boundary.
+- Distinguish between accounts, human users, privilege grants, secrets, and access sessions.
+- Separate accounts with standing privileges, eligible-to-activate privileges, and active JIT privileges.
+- Deduplicate data across multiple sources while preserving source evidence.
+- Explain changes in account counts using inventory data and actual changes.
 
-## 2. Privileged account là gì trong phép đo?
+## 2. What is a privileged account in measurement?
 
-### 2.1. Phân loại theo khả năng thực hiện hành động
+### 2.1. Classification by action capability
 
-Trong bài học này, một tài khoản được phân loại là đặc quyền khi nó gắn với ít nhất một khả năng quản trị nằm trong danh mục quyền đặc biệt đã phê duyệt của tổ chức.
+In this lesson, an account is classified as privileged when it is associated with at least one administrative capability in the organization's approved catalog of special privileges.
 
-Ví dụ về khả năng cần xem xét:
+Examples of capabilities to consider:
 
-| Nhóm khả năng | Ví dụ trong phạm vi PAM |
+| Capability group | Examples within PAM scope |
 | --- | --- |
-| Quản trị danh tính | Tạo tài khoản quản trị, đặt lại thông tin xác thực của tài khoản khác, cấp vai trò đặc quyền |
-| Quản trị hệ thống | Cấu hình hệ điều hành, chạy tác vụ với quyền quản trị, thay đổi cơ chế kiểm soát truy cập |
-| Quản trị dữ liệu | Quản lý tài khoản cơ sở dữ liệu, thay đổi phân quyền, truy cập dữ liệu nhạy cảm ngoài chức năng thông thường |
-| Quản trị nền tảng | Quản lý tài nguyên cloud, cụm container hoặc cấu hình mạng trong phạm vi được giao |
-| Kiểm soát cơ chế bảo vệ | Thay đổi chính sách vault, cấu hình ghi phiên, cấu hình audit hoặc điều khiển công cụ bảo mật |
+| Identity administration | Creating administrative accounts, resetting credentials of other accounts, assigning privileged roles |
+| System administration | Configuring the operating system, running tasks with administrative privileges, modifying access control mechanisms |
+| Data administration | Managing database accounts, altering permissions, accessing sensitive data outside normal functions |
+| Platform administration | Managing cloud resources, container clusters, or network configurations within assigned scope |
+| Protection mechanism control | Modifying vault policies, session recording settings, audit settings, or controlling security tools |
 
-Không chỉ dựa vào tên tài khoản như `admin`, `root` hay hậu tố `-adm`. Một tài khoản có tên bình thường vẫn có thể được cấp quyền quản trị qua nhóm lồng nhau hoặc vai trò kế thừa. Ngược lại, một tên chứa chữ `admin` không tự chứng minh rằng tài khoản còn có đặc quyền.
+Do not rely solely on account names such as `admin`, `root`, or the `-adm` suffix. An account with an ordinary name can still be granted administrative rights through nested groups or inherited roles. Conversely, a name containing `admin` does not by itself prove that the account still holds privileges.
 
-Danh mục phải nêu rõ quyền nào được tính, trên tài nguyên nào, trong môi trường nào. Nếu phạm vi bao gồm quyền đọc đặc biệt đối với dữ liệu nhạy cảm thì phải ghi rõ; không ngầm giả định chỉ quyền ghi hoặc quyền quản trị toàn hệ thống mới là đặc quyền.
+The catalog must specify which privileges are counted, on which resources, and in which environments. If the scope includes special read access to sensitive data, this must be stated explicitly; do not implicitly assume that only write permissions or system-wide administrative rights are privileged.
 
-### 2.2. Phân loại theo loại danh tính
+### 2.2. Classification by identity type
 
-PAM không chỉ quản lý tài khoản của con người. Phép đo cần bao phủ các loại danh tính phù hợp với phạm vi tổ chức:
+PAM does not manage only human accounts. Measurement must cover the identity types relevant to the organization's scope:
 
-- Tài khoản quản trị cá nhân, tách biệt với tài khoản làm việc thông thường.
-- Tài khoản quản trị dùng chung hoặc tài khoản được truy cập qua cơ chế checkout.
-- Tài khoản dịch vụ, tài khoản ứng dụng và tài khoản tự động hóa.
-- Danh tính workload hoặc service principal có khả năng thực hiện hành động đặc quyền.
-- Tài khoản khẩn cấp, còn gọi là break-glass.
-- Tài khoản của nhà cung cấp hoặc bên thứ ba.
+- Personal administrative accounts, separate from standard working accounts.
+- Shared administrative accounts or accounts accessed via checkout mechanisms.
+- Service accounts, application accounts, and automation accounts.
+- Workload identities or service principals capable of performing privileged actions.
+- Emergency accounts, also called break-glass accounts.
+- Vendor or third-party accounts.
 
-Các nhóm trên có thể giao nhau. Một tài khoản khẩn cấp có thể đồng thời là tài khoản dùng chung. Một danh tính tự động hóa có thể thuộc hệ thống của nhà cung cấp. Vì vậy, nên có một chiều phân loại chính, chẳng hạn `HUMAN` hoặc `NON_HUMAN`, cùng các thuộc tính độc lập như `is_shared`, `is_break_glass`, `is_vendor`.
+These groups can overlap. An emergency account can simultaneously be a shared account. An automation identity can belong to a vendor system. Therefore, there should be one primary classification dimension, such as `HUMAN` or `NON_HUMAN`, along with independent attributes like `is_shared`, `is_break_glass`, and `is_vendor`.
 
-Nếu dùng những thuộc tính giao nhau để chia biểu đồ, không cộng các cột rồi gọi đó là tổng số tài khoản duy nhất.
+If overlapping attributes are used to break down a chart, do not sum the bars and call that the total number of unique accounts.
 
-### 2.3. Phân biệt tài khoản với các đối tượng liên quan
+### 2.3. Distinguishing accounts from related objects
 
-| Đối tượng | Câu hỏi trả lời | Có phải đơn vị của chỉ số số tài khoản? |
+| Object | Question answered | Is it the unit of the account count metric? |
 | --- | --- | --- |
-| Tài khoản hoặc principal | Danh tính nào được hệ thống nhận diện? | Có, theo khóa chuẩn hóa đã chọn |
-| Người sử dụng | Ai có thể sử dụng hoặc yêu cầu tài khoản? | Không |
-| Quan hệ cấp quyền | Tài khoản có quyền gì trên tài nguyên nào? | Không |
-| Vai trò hoặc nhóm | Quyền được tập hợp và trao qua cấu trúc nào? | Không tự động; chỉ đếm nếu mô hình xác thực thực sự coi nó là principal thuộc phạm vi |
-| Secret, khóa hoặc chứng thư | Tài khoản xác thực bằng thông tin nào? | Không |
-| Phiên hoặc lần kích hoạt | Đã sử dụng quyền trong khoảng thời gian nào? | Không |
+| Account or principal | Which identity is recognized by the system? | Yes, according to the chosen canonical key |
+| User | Who can use or request the account? | No |
+| Entitlement / grant relationship | What permissions does the account have on which resources? | No |
+| Role or group | Through what structure are permissions grouped and granted? | Not automatically; only count if the authentication model actually treats it as an in-scope principal |
+| Secret, key, or certificate | What credential does the account authenticate with? | No |
+| Session or activation | During what time window were permissions used? | No |
 
-Một tài khoản dùng chung cho mười kỹ sư vẫn là một tài khoản, nhưng có vấn đề riêng về truy vết người sử dụng. Một tài khoản dịch vụ có ba phiên bản secret do luân chuyển vẫn là một tài khoản. Hai tài khoản có cùng mật khẩu không vì thế trở thành một tài khoản.
+One shared account used by ten engineers is still one account, though it raises separate user-attribution issues. One service account with three secret versions due to rotation is still one account. Two accounts sharing the same password do not thereby become one account.
 
-Đối với nền tảng hỗ trợ vai trò có thể được assume hoặc danh tính liên kết, phải công bố cách mô hình hóa principal. Không cộng một người, một vai trò có thể assume và từng phiên tạm thời vào cùng một tổng mà không phân biệt đơn vị.
+For platforms that support assumable roles or federated identities, the principal modeling approach must be published. Do not add a user, an assumable role, and each temporary session into the same total without distinguishing units.
 
-## 3. Khóa đếm: cùng tên chưa chắc cùng tài khoản
+## 3. Counting key: same name does not necessarily mean same account
 
-### 3.1. Chọn ranh giới cấp phát danh tính
+### 3.1. Choosing the identity issuance boundary
 
-Một khóa tài khoản chuẩn hóa nên kết hợp:
+A canonical account key should combine:
 
 ```text
 account_key =
@@ -81,258 +81,258 @@ account_key =
     + lifecycle_discriminator_if_needed
 ```
 
-Trong đó:
+Where:
 
-- `identity_authority_key` xác định nơi cấp phát danh tính: directory, tenant, hệ thống cục bộ hoặc miền quản lý tương ứng.
-- `principal_identifier` ưu tiên mã định danh ổn định do nguồn cấp.
-- `lifecycle_discriminator_if_needed` giúp phân biệt tài khoản bị xóa rồi được tạo lại nếu nguồn tái sử dụng tên hoặc mã.
+- `identity_authority_key` identifies where the identity is issued: the directory, tenant, local system, or corresponding management domain.
+- `principal_identifier` prefers the stable identifier assigned by the source.
+- `lifecycle_discriminator_if_needed` helps distinguish an account that was deleted and recreated if the source reuses names or IDs.
 
-Đây là mô hình logic. Định dạng kỹ thuật cụ thể phải phù hợp với từng nguồn; không có một khóa ghép duy nhất dùng đúng cho mọi nền tảng.
+This is a logical model. The specific technical format must suit each source; there is no single composite key that works identically across all platforms.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Quy tắc đếm |
+| Scenario | Counting rule |
 | --- | --- |
-| Một principal directory xuất hiện trong directory và vault | Ánh xạ về cùng khóa, đếm một |
-| Cùng một principal directory có quyền trên 200 máy | Một tài khoản, nhiều quan hệ quyền và tài nguyên |
-| Tài khoản local `root` trên hai máy độc lập | Hai tài khoản thuộc hai ranh giới quản lý cục bộ |
-| Hai principal có cùng tên hiển thị ở hai tenant | Hai tài khoản |
-| Một tài khoản được đổi tên nhưng giữ định danh nguồn | Vẫn một tài khoản |
-| Tài khoản bị xóa, sau đó tạo lại cùng tên | Hai thực thể qua hai vòng đời; báo cáo tại một thời điểm chỉ tính thực thể còn hiện diện |
+| One directory principal appears in both directory and vault | Map to the same key, count as one |
+| Same directory principal has permissions on 200 machines | One account, multiple permission and resource relationships |
+| Local `root` account on two independent machines | Two accounts belonging to two local management boundaries |
+| Two principals with the same display name in two tenants | Two accounts |
+| One account is renamed while keeping its source identifier | Still one account |
+| Account is deleted, then recreated with the same name | Two entities across two lifecycles; point-in-time reporting counts only the entity currently present |
 
-Với tài khoản local, chỉ dùng tên máy có thể sai khi máy được dựng lại hoặc đổi tên. Chỉ dùng UID hoặc tên đăng nhập cũng có thể sai nếu giá trị được tái sử dụng. Cần kết hợp thông tin định danh tài sản, nguồn quản lý và vòng đời theo khả năng của nguồn.
+For local accounts, using only the machine name can fail when a machine is rebuilt or renamed. Using only the UID or login name can also fail if values are reused. Combine asset identification, management authority, and lifecycle information according to the source's capabilities.
 
-### 3.2. Tách khóa nguồn với khóa chuẩn hóa
+### 3.2. Separating source keys from canonical keys
 
-Hệ thống thu thập nên giữ cả hai lớp:
+The collection system should maintain both layers:
 
 ```text
 source_record_id -> canonical_account_key
 ```
 
-Một tài khoản có thể có nhiều `source_record_id` vì được phát hiện qua directory, endpoint và PAM. Các bản ghi nguồn vẫn phải được giữ để truy nguyên; thao tác khử trùng không có nghĩa là xóa mất bằng chứng.
+One account can have multiple `source_record_id` values because it is discovered via directory, endpoint, and PAM. Source records must still be retained for traceability; deduplication does not mean deleting evidence.
 
-Nếu chưa đủ dữ liệu để ghép an toàn, đưa bản ghi vào hàng chờ đối soát. Không ghép chỉ vì tên gần giống, cùng email hoặc cùng chủ sở hữu. Ghép sai có thể làm tổng số tài khoản đặc quyền thấp giả tạo.
+If there is insufficient data to match safely, send the record to a reconciliation queue. Do not merge solely based on similar names, shared email, or shared owner. Incorrect merging can artificially lower the total privileged account count.
 
-Bản ghi chưa xác định được khóa phải được công bố trong số liệu chất lượng dữ liệu. Không âm thầm loại chúng ra rồi trình bày tổng còn lại như số lượng đầy đủ của toàn tổ chức.
+Records whose keys cannot be resolved must be published in data-quality metrics. Do not silently drop them and present the remaining total as the complete count for the entire organization.
 
-## 4. Định nghĩa một hợp đồng đo lường
+## 4. Defining a measurement contract
 
-Trước khi viết truy vấn, cần thống nhất một hợp đồng đo lường. Hợp đồng này giúp hai nhóm độc lập có thể tính lại cùng một chỉ số từ cùng một bộ dữ liệu.
+Before writing queries, a measurement contract must be agreed upon. This contract enables two independent teams to recompute the exact same metric from the same dataset.
 
-| Thành phần | Nội dung cần xác định |
+| Component | Content to specify |
 | --- | --- |
-| Tên chỉ số | Ví dụ: số tài khoản đặc quyền đã xác nhận trong production |
-| Đơn vị | Tài khoản/principal duy nhất theo `account_key` |
-| Phạm vi | Tenant, hệ thống, môi trường và loại tài sản được đưa vào |
-| Mốc thời gian | Snapshot tại thời điểm nào, theo múi giờ nào |
-| Tiêu chí đặc quyền | Phiên bản danh mục quyền, cách xử lý kế thừa và nhóm lồng nhau |
-| Trạng thái tài khoản | Enabled, disabled và unknown được xử lý thế nào |
-| Chế độ quyền | Standing, eligible và JIT đang hoạt động |
-| Nguồn chứng cứ | Directory, endpoint, cloud, cơ sở dữ liệu, vault và các nguồn liên quan |
-| Độ mới dữ liệu | Thời gian quan sát gần nhất và giới hạn chấp nhận của từng nguồn |
-| Giới hạn | Nguồn thiếu, quyền chưa phân giải, tài khoản chưa ghép khóa |
-| Chủ sở hữu | Ai duy trì định nghĩa và ai xác nhận báo cáo |
+| Metric name | Example: confirmed privileged accounts in production |
+| Unit | Unique account/principal by `account_key` |
+| Scope | Tenants, systems, environments, and asset types included |
+| Timestamp | Snapshot at what point in time, in which time zone |
+| Privilege criteria | Privilege catalog version, how inheritance and nested groups are handled |
+| Account state | How enabled, disabled, and unknown are handled |
+| Privilege mode | Standing, eligible, and active JIT |
+| Evidence sources | Directory, endpoint, cloud, database, vault, and relevant sources |
+| Data freshness | Most recent observation time and acceptable staleness limit per source |
+| Limitations | Missing sources, unresolved permissions, unmatched account keys |
+| Owner | Who maintains the definition and who certifies the report |
 
-Ví dụ một mô tả đủ rõ:
+Example of a sufficiently clear description:
 
-> Tại mốc báo cáo 00:00 UTC của ngày được chọn, đếm các principal đã xác nhận còn tồn tại, có ít nhất một quan hệ quyền thường trực, quyền đủ điều kiện kích hoạt hoặc quyền JIT đang hoạt động thuộc production. Khử trùng theo authority và định danh principal. Công bố riêng trạng thái enabled, disabled và unknown. Các quan hệ chưa phân giải không được trộn vào tổng đã xác nhận.
+> At the reporting timestamp 00:00 UTC of the selected day, count confirmed existing principals that have at least one standing, eligible-to-activate, or active JIT privilege relationship in production. Deduplicate by authority and principal identifier. Publish enabled, disabled, and unknown states separately. Unresolved relationships must not be mixed into the confirmed total.
 
-Nếu một nguồn đã quá hạn thu thập, báo cáo phải hiển thị trạng thái thiếu độ mới. Giá trị từ snapshot cũ có thể còn hữu ích như thông tin gần nhất đã biết, nhưng không được mô tả là trạng thái hiện tại đã xác minh.
+If a source is overdue for collection, the report must display a staleness warning. Values from an old snapshot may still be useful as last known information, but must not be described as the verified current state.
 
-## 5. Một chỉ số tổng và các tập con cần đi cùng
+## 5. One total metric and the subsets that must accompany it
 
-### 5.1. Tập tài khoản đặc quyền trong kiểm kê
+### 5.1. Privileged accounts in inventory
 
-Gọi:
+Let:
 
-- `t` là mốc snapshot báo cáo.
-- `S` là phạm vi đã chọn.
-- `A(t, S)` là tập tài khoản đã xác nhận còn hiện diện trong phạm vi.
-- `P(a, t, S)` là tập quan hệ đặc quyền hợp lệ của tài khoản `a`, đã phân giải theo quy tắc báo cáo.
+- `t` be the reporting snapshot timestamp.
+- `S` be the selected scope.
+- `A(t, S)` be the set of confirmed accounts currently present in scope.
+- `P(a, t, S)` be the set of valid privileged relationships of account `a`, resolved according to reporting rules.
 
-Định nghĩa số tài khoản đặc quyền đã xác nhận trong kiểm kê:
-
-```text
-I(t, S) = { a thuộc A(t, S) | P(a, t, S) khác rỗng }
-
-N_inventory(t, S) = số phần tử của I(t, S)
-```
-
-Trong quy ước của bài học, `P` bao gồm quyền thường trực, quyền eligible và quyền JIT đang hoạt động. Tài khoản disabled vẫn có thể thuộc `I` nếu còn quan hệ quyền hợp lệ trong kiểm kê. Lý do là việc vô hiệu hóa đăng nhập không đồng nghĩa với việc đã dọn sạch mọi quan hệ đặc quyền.
-
-Đây là số tài khoản được xác nhận, không phải khẳng định mọi tài khoản đặc quyền trong thực tế đều đã được phát hiện.
-
-### 5.2. Tập tài khoản có khả năng sử dụng quyền tại snapshot
-
-Tách các tập sau trong số tài khoản đã xác nhận enabled:
+Define confirmed privileged accounts in inventory:
 
 ```text
-S_standing = tài khoản enabled có ít nhất một quyền thường trực
-J_active   = tài khoản enabled có ít nhất một quyền JIT đang hoạt động
-E_eligible = tài khoản enabled có ít nhất một quyền đủ điều kiện kích hoạt
+I(t, S) = { a in A(t, S) | P(a, t, S) is non-empty }
 
-C_current  = S_standing hợp J_active
+N_inventory(t, S) = number of elements in I(t, S)
 ```
 
-Khi đó:
+Under this lesson's convention, `P` includes standing, eligible, and active JIT privileges. A disabled account can still belong to `I` if valid privilege relationships remain in inventory. The reason is that disabling login does not automatically mean all privilege relationships have been cleaned up.
+
+This is the count of confirmed accounts, not a claim that every privileged account in reality has already been discovered.
+
+### 5.2. Accounts capable of using privileges at the snapshot
+
+Separate the following sets among accounts confirmed as enabled:
+
+```text
+S_standing = enabled accounts with at least one standing privilege
+J_active   = enabled accounts with at least one active JIT privilege
+E_eligible = enabled accounts with at least one eligible-to-activate privilege
+
+C_current  = S_standing union J_active
+```
+
+Then:
 
 ```text
 N_current =
     N_standing + N_jit_active - N_standing_and_jit_active
 ```
 
-Không cộng `N_eligible` vào `N_current`: quyền eligible chưa kích hoạt không phải quyền đang hoạt động. Một tài khoản có thể đồng thời thuộc cả ba tập; ví dụ quyền đọc quản trị thường trực, quyền triển khai JIT đang hoạt động và quyền quản trị khác còn ở trạng thái eligible.
+Do not add `N_eligible` into `N_current`: unactivated eligible privileges are not active privileges. An account may belong to all three sets simultaneously; for example, standing administrative read access, an active JIT deployment privilege, and another administrative role still in eligible state.
 
-Tên `N_current` ở đây là kết quả theo mô hình dữ liệu đã phân giải. Nó không chứng minh rằng mỗi tài khoản chắc chắn đăng nhập thành công, cũng không chứng minh tài khoản ngoài tập không thể dùng token hoặc phiên còn hiệu lực chưa được nguồn dữ liệu phản ánh.
+The name `N_current` here represents the result according to the resolved data model. It does not prove that every account can definitely log in successfully, nor does it prove that accounts outside the set cannot use still-valid tokens or sessions not yet reflected by the data sources.
 
-Nếu trạng thái enabled chưa xác định, không tự quy thành disabled. Công bố nhóm unknown để người đọc thấy phần chưa chắc chắn.
+If the enabled state is undetermined, do not automatically treat it as disabled. Publish the unknown group so readers see the uncertain portion.
 
-### 5.3. Không nhầm trạng thái quyền với thời gian sử dụng
+### 5.3. Do not confuse privilege state with usage time
 
-Cần phân biệt:
+Distinguish between:
 
-- Tài khoản có quyền: được xác định từ quan hệ cấp quyền.
-- Tài khoản đã sử dụng: được xác định từ sự kiện xác thực hoặc thao tác trong một khoảng thời gian.
-- Tài khoản chưa sử dụng gần đây: vẫn có thể còn quyền đặc biệt.
-- Tài khoản hết hạn kích hoạt JIT: có thể vẫn đủ điều kiện yêu cầu quyền lại.
+- Accounts with privilege: determined from entitlement relationships.
+- Accounts used: determined from authentication events or actions within a time window.
+- Accounts not used recently: may still hold special privileges.
+- Accounts whose JIT activation expired: may still be eligible to request privileges again.
 
-Một tài khoản break-glass không được sử dụng trong nhiều tháng không thể tự động bị xem là không đặc quyền. Việc giữ hoặc thu hồi nó là quyết định về kiểm soát và khả năng khôi phục, không phải hệ quả của phép đếm đăng nhập.
+A break-glass account unused for months cannot automatically be considered non-privileged. Retaining or revoking it is a control and recovery decision, not a consequence of login counts.
 
-### 5.4. Các chỉ số bổ trợ
+### 5.4. Supporting metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `N_inventory` | Biết quy mô tập tài khoản đặc quyền đã xác nhận |
-| `N_current` | Theo dõi tập tài khoản enabled có quyền hoạt động theo mô hình |
-| `N_standing` | Theo dõi quyền tồn tại thường xuyên |
-| `N_eligible` | Biết tập tài khoản có thể yêu cầu hoặc kích hoạt quyền |
-| `N_jit_active` | Biết tập tài khoản đang có quyền JIT hoạt động |
-| `N_disabled_privileged` | Theo dõi tài khoản disabled nhưng vẫn còn quan hệ quyền |
-| `N_unknown_state` | Công bố phần chưa xác định trạng thái tài khoản |
-| `N_without_owner` | Nhận diện tài khoản chưa có chủ sở hữu hợp lệ |
-| `N_candidate_unresolved` | Theo dõi ứng viên đặc quyền chưa đủ bằng chứng phân loại |
+| `N_inventory` | Know the size of the confirmed privileged account set |
+| `N_current` | Track enabled accounts with active modeled privileges |
+| `N_standing` | Track persistently existing privileges |
+| `N_eligible` | Know the set of accounts able to request or activate privileges |
+| `N_jit_active` | Know the set of accounts currently holding active JIT privileges |
+| `N_disabled_privileged` | Track disabled accounts that still retain privilege relationships |
+| `N_unknown_state` | Publish the portion with undetermined account state |
+| `N_without_owner` | Identify accounts lacking a valid owner |
+| `N_candidate_unresolved` | Track privileged candidates lacking sufficient classification evidence |
 
-Không cộng các dòng của bảng thành một tổng. Chúng là các góc nhìn khác nhau, một số chồng lấn. Với ứng viên chưa phân giải, cần nêu rõ đang đếm bản ghi nguồn hay principal đã có khóa; không đặt cùng nhãn đơn vị khi bản chất khác nhau.
+Do not sum the rows of this table into a grand total. They are different perspectives, some overlapping. For unresolved candidates, specify whether you are counting source records or keyed principals; do not apply the same unit label when their nature differs.
 
-## 6. Ví dụ đếm trên một snapshot nhỏ
+## 6. Counting example on a small snapshot
 
-Giả sử tổ chức đã chuẩn hóa được chín tài khoản sau trong phạm vi báo cáo:
+Suppose an organization has normalized the following nine accounts within the reporting scope:
 
-| Khóa rút gọn | Loại tài khoản | Trạng thái | Quan hệ đặc quyền |
+| Short key | Account type | Status | Privilege relationship |
 | --- | --- | --- | --- |
-| `dir:lan-adm` | Cá nhân | Enabled | Standing trên ba nhóm tài nguyên |
+| `dir:lan-adm` | Personal | Enabled | Standing across three resource groups |
 | `host-a:root` | Local | Enabled | Standing |
 | `host-b:root` | Local | Enabled | Standing |
-| `dir:svc-deploy` | Dịch vụ | Enabled | Standing |
-| `tenant:vendor-ops` | Nhà cung cấp | Enabled | Eligible và JIT đang hoạt động |
+| `dir:svc-deploy` | Service | Enabled | Standing |
+| `tenant:vendor-ops` | Vendor | Enabled | Eligible and active JIT |
 | `tenant:emergency` | Break-glass | Enabled | Standing |
-| `dir:old-admin` | Cá nhân | Disabled | Còn quan hệ standing |
-| `tenant:cloud-operator` | Cá nhân | Enabled | Chỉ eligible |
-| `db:legacy-operator` | Dịch vụ | Unknown | Quan hệ standing đã xác nhận |
+| `dir:old-admin` | Personal | Disabled | Standing relationship still present |
+| `tenant:cloud-operator` | Personal | Enabled | Eligible only |
+| `db:legacy-operator` | Service | Unknown | Confirmed standing relationship |
 
-Bản ghi `dir:lan-adm` được directory và vault cùng phát hiện. Vì hai nguồn được đối chiếu về cùng principal, không đếm hai lần.
+The record `dir:lan-adm` is discovered by both directory and vault. Because the two sources reconcile to the same principal, do not count it twice.
 
-Kết quả:
+Results:
 
 ```text
-N_inventory            = 9
-N_enabled_inventory    = 7
-N_disabled_privileged  = 1
-N_unknown_state        = 1
+N_inventory               = 9
+N_enabled_inventory       = 7
+N_disabled_privileged     = 1
+N_unknown_state           = 1
 
-N_standing             = 5
-N_jit_active           = 1
+N_standing                = 5
+N_jit_active              = 1
 N_standing_and_jit_active = 0
-N_current              = 5 + 1 - 0 = 6
-N_eligible             = 2
+N_current                 = 5 + 1 - 0 = 6
+N_eligible                = 2
 ```
 
-Bảy tài khoản enabled gồm sáu tài khoản có quyền đang hoạt động và một tài khoản chỉ eligible. Hai tài khoản eligible là `vendor-ops` và `cloud-operator`; `vendor-ops` đã nằm trong `N_current`.
+The seven enabled accounts consist of six accounts with active privileges and one eligible-only account. The two eligible accounts are `vendor-ops` and `cloud-operator`; `vendor-ops` is already included in `N_current`.
 
-Một số kết luận sai cần tránh:
+Some incorrect conclusions to avoid:
 
-- “Có tám tài khoản hiện có quyền vì sáu current cộng hai eligible.” Sai vì eligible chưa kích hoạt khác current và còn chồng lấn.
-- “Hai tài khoản root giống tên nên chỉ tính một.” Sai vì chúng thuộc hai hệ thống local độc lập.
-- “Tài khoản Lan quản trị ba nhóm tài nguyên nên tính ba.” Sai vì đang đo tài khoản, không đo quan hệ quyền.
-- “Tài khoản cũ đã disabled nên xóa khỏi mọi báo cáo.” Sai với định nghĩa inventory đang dùng; nó cần được nhìn thấy trong nhóm disabled còn quan hệ quyền.
-- “Unknown tương đương không thể truy cập.” Chưa đủ bằng chứng.
+- "There are eight accounts currently holding privileges because six current plus two eligible." Incorrect because unactivated eligible differs from current and overlaps with it.
+- "The two root accounts have the same name so count as one." Incorrect because they belong to two independent local systems.
+- "Lan's account administers three resource groups so count as three." Incorrect because we are measuring accounts, not privilege relationships.
+- "The old account is disabled so remove it from all reports." Incorrect under the active inventory definition; it must remain visible in the disabled-with-privileges group.
+- "Unknown is equivalent to inaccessible." Insufficient evidence.
 
-Phép đếm đúng phải bảo toàn đơn vị từ dữ liệu nguồn đến biểu đồ cuối cùng.
+Accurate counting must preserve the counting unit from source data through to the final chart.
 
-## 7. Thu thập và chuẩn hóa dữ liệu
+## 7. Data collection and normalization
 
-### 7.1. Bắt đầu từ nguồn quyền, không chỉ từ vault
+### 7.1. Start from privilege sources, not only from the vault
 
-Vault cho biết những tài khoản hoặc secret đã được đưa vào một cơ chế quản lý cụ thể. Nó không tự chứng minh toàn bộ tài khoản đặc quyền trong tổ chức đã được phát hiện.
+A vault shows which accounts or secrets have been onboarded into a specific management mechanism. It does not by itself prove that all privileged accounts in the organization have been discovered.
 
-Một quy trình kiểm kê cần kết hợp nguồn phù hợp với phạm vi:
+An inventory process must combine sources appropriate to the scope:
 
-1. Nguồn định danh cung cấp principal và trạng thái vòng đời.
-2. Nguồn phân quyền cung cấp vai trò, nhóm, quyền trực tiếp, quyền kế thừa và điều kiện kích hoạt.
-3. Nguồn tài sản cung cấp ranh giới hệ thống và môi trường.
-4. PAM hoặc vault cung cấp quan hệ quản lý, luân chuyển và truy cập.
-5. Nguồn audit hoặc phiên truy cập hỗ trợ đối soát hoạt động.
+1. Identity sources provide principals and lifecycle states.
+2. Authorization sources provide roles, groups, direct permissions, inherited permissions, and activation conditions.
+3. Asset sources provide system and environment boundaries.
+4. PAM or vault provides management, rotation, and access relationships.
+5. Audit or session sources support activity reconciliation.
 
-Báo cáo chỉ lấy tài khoản trong vault nên mang tên “tài khoản đặc quyền đang được vault quản lý”, không nên đặt tên “toàn bộ tài khoản đặc quyền”.
+A report drawing only from accounts inside the vault should be titled "privileged accounts currently managed by the vault," not "all privileged accounts."
 
-### 7.2. Chuẩn hóa quan hệ quyền trước khi đếm
+### 7.2. Normalize privilege relationships before counting
 
-Đường đi từ principal đến quyền có thể gồm nhiều bước:
+The path from principal to privilege can involve multiple hops:
 
 ```text
 principal
-    -> nhóm trực tiếp
-    -> nhóm lồng nhau hoặc vai trò kế thừa
-    -> quyền quản trị
-    -> phạm vi tài nguyên
+    -> direct group
+    -> nested group or inherited role
+    -> administrative privilege
+    -> resource scope
 ```
 
-Chỉ quét một lớp membership có thể bỏ sót quyền gián tiếp. Ngược lại, cùng một tài khoản có nhiều đường đến cùng quyền không được nhân số tài khoản.
+Scanning only one layer of membership can miss indirect privileges. Conversely, a single account having multiple paths to the same privilege must not multiply the account count.
 
-Với quyền có điều kiện, deny, ràng buộc ngữ cảnh hoặc cơ chế đặc thù nền tảng, cần một bước phân giải theo semantics của nguồn. Nếu chưa xác định được khả năng thực tế, đánh dấu chưa phân giải thay vì suy luận đơn giản rằng có một dòng role assignment nghĩa là có toàn quyền.
+For conditional permissions, denies, context constraints, or platform-specific mechanisms, a resolution step following source semantics is required. If effective capability cannot be determined, mark it as unresolved rather than naively inferring that a role assignment row means full privileges.
 
-Bài học dùng bảng quan hệ đã chuẩn hóa để minh họa phép đếm. Truy vấn tổng hợp không thay thế bộ phân giải quyền của từng hệ thống.
+This lesson uses a normalized relationship table to illustrate counting. Aggregation queries do not replace per-system privilege resolvers.
 
-### 7.3. Xử lý tài khoản biến mất và dữ liệu cũ
+### 7.3. Handling disappeared accounts and stale data
 
-Một lần quét không thấy tài khoản có thể do:
+A scan failing to see an account may be due to:
 
-- Tài khoản đã bị xóa.
-- Nguồn thu thập thiếu quyền đọc.
-- Một trang phân trang chưa được tải.
-- Kết nối đến một vùng hoặc tenant bị lỗi.
-- Tài khoản được chuyển sang phạm vi khác.
-- Bộ lọc nguồn thay đổi.
+- The account was deleted.
+- The collection source lacked read permissions.
+- A pagination page was not fetched.
+- Connection to a region or tenant failed.
+- The account moved to a different scope.
+- Source filters changed.
 
-Chỉ xác nhận đã xóa khi có bằng chứng phù hợp, chẳng hạn sự kiện vòng đời hoặc kết quả kiểm kê đầy đủ theo chính sách. Không biến lỗi thu thập thành sự kiện giảm tài khoản.
+Only confirm deletion when supported by appropriate evidence, such as lifecycle events or a complete inventory scan per policy. Do not turn collection errors into account-reduction events.
 
-Mỗi nguồn cần có thời điểm quan sát, trạng thái hoàn tất và thông tin độ mới. Có thể báo “số gần nhất đã biết” khi nguồn thiếu, nhưng phải tách biệt với “snapshot đã xác minh đầy đủ”.
+Each source needs an observation timestamp, completion status, and freshness information. You may report "last known count" when a source is missing, but keep it separate from "fully verified snapshot."
 
-### 7.4. Đếm tài khoản tồn tại ngắn
+### 7.4. Counting short-lived accounts
 
-Danh tính tạm thời có thể được tạo và hủy giữa hai lần quét. Khi đó snapshot cuối ngày có thể bằng không dù trong ngày từng có nhiều tài khoản đặc quyền.
+Ephemeral identities can be created and destroyed between two scans. In that case, an end-of-day snapshot may be zero even though many privileged accounts existed during the day.
 
-Nên phân biệt:
+Distinguish between:
 
 ```text
 Snapshot count:
-    Số tài khoản hiện diện tại một mốc.
+    Number of accounts present at a single point in time.
 
 Period distinct count:
-    Số account_key khác nhau từng hiện diện trong khoảng thời gian.
+    Number of distinct account_key values present at any point during the period.
 
 Peak concurrent count:
-    Số tài khoản cùng hiện diện lớn nhất trong khoảng thời gian.
+    Maximum number of accounts simultaneously present during the period.
 ```
 
-Không dùng ba chỉ số này thay thế nhau. Với principal tạm thời, còn phải phân biệt tài khoản tạm được cấp phát thực sự với các session của cùng một principal; chỉ đếm session như tài khoản nếu hợp đồng đo lường quy định một loại đối tượng khác và đặt tên rõ.
+Do not use these three metrics interchangeably. For ephemeral principals, also distinguish genuinely provisioned temporary accounts from multiple sessions of the same principal; only count sessions as accounts if the measurement contract defines a different object type and names it explicitly.
 
-## 8. Mô hình dữ liệu và truy vấn minh họa
+## 8. Data model and illustrative queries
 
-### 8.1. Ba tập dữ liệu đầu vào
+### 8.1. Three input datasets
 
-Giả sử kho dữ liệu có ba bảng snapshot:
+Suppose the data warehouse has three snapshot tables:
 
 ```text
 account_snapshot
@@ -358,21 +358,21 @@ report_scope_snapshot
     in_scope
 ```
 
-Các điều kiện đầu vào:
+Input invariants:
 
-- `account_snapshot` có đúng một dòng cho mỗi cặp `report_id, account_key`.
-- `report_scope_snapshot` có đúng một dòng cho mỗi cặp `report_id, scope_key`.
-- Mỗi snapshot dùng cùng một phiên bản phạm vi và quy tắc phân loại quyền.
-- `privilege_path_snapshot` có thể có nhiều dòng cho cùng tài khoản vì nhiều đường quyền.
-- Một dòng `JIT_ACTIVE` chỉ hợp lệ nếu việc kích hoạt còn hiệu lực tại mốc snapshot.
-- Một dòng `ELIGIBLE` mô tả điều kiện kích hoạt hợp lệ, không tự động là quyền đang hoạt động.
-- Dữ liệu đầu vào đã được kiểm tra độ mới và trạng thái thu thập; lỗi nguồn không được giải quyết bằng cách mặc định không có tài khoản.
+- `account_snapshot` has exactly one row per `report_id, account_key` pair.
+- `report_scope_snapshot` has exactly one row per `report_id, scope_key` pair.
+- Each snapshot uses a single version of scope and privilege classification rules.
+- `privilege_path_snapshot` may have multiple rows for the same account due to multiple privilege paths.
+- A `JIT_ACTIVE` row is valid only if the activation is still in effect at the snapshot timestamp.
+- An `ELIGIBLE` row describes a valid activation condition, not automatically an active privilege.
+- Input data has been checked for freshness and collection status; source errors are not resolved by defaulting to zero accounts.
 
-Cần giữ dữ liệu quan sát gốc và thời điểm nguồn riêng để truy vết. Các cột trên chỉ là phần tối thiểu dùng trong ví dụ.
+Raw observation data and source timestamps must be retained separately for traceability. The columns above are only the minimal subset used in the example.
 
-### 8.2. Đếm theo tài khoản thay vì theo dòng join
+### 8.2. Counting by account rather than by joined row
 
-Truy vấn sau là SQL minh họa; `:report_id` là tham số do công cụ truy vấn truyền vào.
+The following query is illustrative SQL; `:report_id` is a parameter supplied by the query engine.
 
 ```sql
 WITH per_account AS (
@@ -450,151 +450,151 @@ SELECT
 FROM per_account;
 ```
 
-Bước `per_account` đưa dữ liệu về đúng một dòng trên mỗi tài khoản. Vì thế tài khoản có mười đường quyền vẫn đóng góp một đơn vị vào tổng inventory.
+The `per_account` step reduces the data to exactly one row per account. Thus an account with ten privilege paths still contributes one unit to the inventory total.
 
-`COALESCE` giúp tổng bằng không khi cohort hợp lệ nhưng không có dòng dữ liệu. Điều này chỉ có ý nghĩa sau khi xác nhận snapshot đã thu thập thành công; không dùng số không để che việc nguồn không chạy.
+`COALESCE` ensures totals equal zero when the cohort is valid but contains no rows. This is meaningful only after verifying that the snapshot collected successfully; do not use zero to hide a source that did not run.
 
-Trong ví dụ, `owner_id IS NULL` chỉ nhận diện dữ liệu thiếu chủ sở hữu. Để đánh giá chủ sở hữu còn hợp lệ hay đã nghỉ việc, cần đối chiếu nguồn vòng đời riêng và định nghĩa một chỉ số rõ hơn.
+In the example, `owner_id IS NULL` only identifies missing owner data. Evaluating whether an owner is still valid or has left the organization requires reconciling against a separate lifecycle source and defining a clearer metric.
 
-Các tài khoản chỉ có đường quyền chưa phân giải không đi vào `per_account`. Phải có một báo cáo riêng cho chúng, kèm số trường hợp chưa xác định trạng thái tồn tại, để tổng đã xác nhận không che phần thiếu chứng cứ.
+Accounts with only unresolved privilege paths do not enter `per_account`. There must be a separate report for them, along with cases of undetermined existence state, so the confirmed total does not conceal missing evidence.
 
-### 8.3. Các lỗi truy vấn thường gặp
+### 8.3. Common query mistakes
 
 ```sql
--- Không phải số tài khoản duy nhất:
+-- Not a count of unique accounts:
 SELECT COUNT(*)
 FROM account_snapshot a
 JOIN privilege_path_snapshot p
   ON p.account_key = a.account_key;
 ```
 
-Truy vấn trên có hai vấn đề: một tài khoản bị nhân theo số đường quyền và các snapshot khác nhau có thể bị ghép chéo do thiếu `report_id`.
+The query above has two issues: one account is multiplied by its number of privilege paths, and different snapshots may be cross-joined because `report_id` is missing.
 
-Một lỗi khác là dùng `COUNT(DISTINCT username)`. Cách này dễ gộp nhầm tài khoản local trên nhiều máy hoặc principal cùng tên ở nhiều tenant. Phải dùng khóa tài khoản đã chuẩn hóa.
+Another mistake is using `COUNT(DISTINCT username)`. That easily merges local accounts across different machines or principals sharing a name across different tenants. Always use the canonical account key.
 
-Ngay cả `COUNT(DISTINCT account_key)` cũng chưa đủ nếu không lọc phạm vi, thời gian và trạng thái quan hệ quyền đúng với hợp đồng đo lường.
+Even `COUNT(DISTINCT account_key)` is insufficient if scope, timestamp, and privilege relationship states are not filtered according to the measurement contract.
 
-## 9. Chia nhỏ số liệu để điều hành PAM
+## 9. Breaking down figures to govern PAM
 
-### 9.1. Các chiều phân tích hữu ích
+### 9.1. Useful analytical dimensions
 
-Tổng module hoặc toàn tổ chức nên cho phép xem theo:
+Module or organization-wide totals should allow slicing by:
 
-- Môi trường: production, staging, development.
-- Loại danh tính: human, non-human, unknown.
-- Chế độ quyền: standing, eligible, JIT active.
-- Mức độ nhạy cảm hoặc tầng quản trị của tài nguyên.
-- Đơn vị chịu trách nhiệm.
-- Tình trạng quản lý PAM đã định nghĩa.
-- Tình trạng có chủ sở hữu và chu kỳ rà soát.
+- Environment: production, staging, development.
+- Identity type: human, non-human, unknown.
+- Privilege mode: standing, eligible, JIT active.
+- Resource sensitivity level or administrative tier.
+- Responsible business unit.
+- Defined PAM management status.
+- Ownership status and review cycle.
 
-Không cần đưa mọi chiều vào một biểu đồ. Chọn chiều giúp người vận hành nhận ra tập tài khoản cần xử lý, chẳng hạn tài khoản dịch vụ standing ở production chưa có chủ sở hữu.
+Not every dimension needs to appear in a single chart. Choose dimensions that help operators identify actionable cohorts, such as standing service accounts in production without an owner.
 
-### 9.2. Tổng các nhóm có thể lớn hơn tổng duy nhất
+### 9.2. Group totals can exceed the unique total
 
-Một tài khoản có thể có quyền ở cả production và staging. Khi xem từng môi trường, tài khoản đó có thể xuất hiện ở cả hai nhóm; tổng hai nhóm khi đó lớn hơn số tài khoản duy nhất toàn tổ chức.
+An account may hold privileges in both production and staging. When viewed per environment, that account can appear in both groups; the sum of the two groups then exceeds the unique account count across the organization.
 
-Có hai cách trình bày hợp lệ:
+There are two valid ways to present this:
 
-1. Đếm theo phạm vi quyền, chấp nhận giao nhau và ghi rõ các nhóm không cộng được.
-2. Gán mỗi tài khoản vào đúng một nhóm chính theo quy tắc công bố trước, dùng khi cần một biểu đồ cộng được.
+1. Count by privilege scope, accepting overlap and explicitly stating that the groups are not additive.
+2. Assign each account to a single primary group according to a pre-published rule, used when an additive chart is required.
 
-Cách thứ hai chỉ là phân loại phục vụ báo cáo, không xóa các quan hệ quyền ở nhóm phụ. Nếu gán theo mức nhạy cảm cao nhất, phải giữ được bằng chứng tại sao tài khoản được đưa vào tầng đó.
+The second approach is only a reporting classification; it does not remove privilege relationships in secondary groups. If assigning by highest sensitivity tier, preserve the evidence explaining why the account was placed in that tier.
 
-### 9.3. Có trong vault chưa có nghĩa là được kiểm soát đầy đủ
+### 9.3. Being in the vault does not mean fully controlled
 
-Nếu theo dõi tỷ lệ tài khoản được PAM quản lý, cần định nghĩa thế nào là “được quản lý”:
+If tracking the percentage of accounts managed by PAM, define what "managed" means:
 
-- Chỉ đã đăng ký tài khoản?
-- Credential có được kiểm soát theo chính sách?
-- Luân chuyển có hoạt động theo yêu cầu?
-- Truy cập có đi qua cơ chế phù hợp?
-- Ngoại lệ có được phê duyệt và còn hạn?
+- Is the account merely registered?
+- Are credentials controlled according to policy?
+- Is rotation functioning as required?
+- Does access go through the appropriate mechanism?
+- Are exceptions approved and unexpired?
 
-Không suy từ một bản ghi vault sang kết luận đã đáp ứng mọi kiểm soát PAM. Với danh tính dùng credential ngắn hạn hoặc cơ chế xác thực khác, điều kiện quản lý có thể khác tài khoản dùng mật khẩu.
+Do not infer from a vault record that all PAM controls have been satisfied. For identities using short-lived credentials or other authentication mechanisms, management criteria may differ from password-based accounts.
 
-Chỉ số số tài khoản đặc quyền cung cấp tập đối tượng nền. Những chỉ số về độ bao phủ vault, luân chuyển, JIT hoặc ghi phiên cần định nghĩa riêng trên tập đó.
+The privileged account count metric provides the baseline target population. Metrics for vault coverage, rotation, JIT, or session recording must be defined separately on top of that population.
 
-## 10. Đọc xu hướng mà không hiểu sai
+## 10. Reading trends without misinterpretation
 
-### 10.1. Giải thích chênh lệch bằng các nhóm thay đổi
+### 10.1. Explaining deltas via change categories
 
-Một phép đối soát thực hành:
-
-```text
-Số cuối kỳ =
-    Số đầu kỳ
-    + tài khoản đặc quyền mới được tạo
-    + tài khoản cũ mới được phát hiện
-    + tài khoản được cấp đặc quyền lần đầu
-    + tài khoản chuyển vào phạm vi
-    - tài khoản bị xóa
-    - tài khoản bị thu hồi quan hệ đặc quyền cuối cùng
-    - tài khoản chuyển ra khỏi phạm vi
-    + điều chỉnh định danh hoặc định nghĩa
-```
-
-Các nhóm phải được thiết kế để mỗi thay đổi chỉ được tính một lần. Ví dụ, tài khoản mới tạo rồi được phát hiện trong cùng kỳ phải được xếp vào một nhóm đối soát đã chọn, không cộng vừa “mới tạo” vừa “mới phát hiện”.
-
-Việc disable một tài khoản không làm giảm `N_inventory` theo định nghĩa của bài nếu tài khoản vẫn tồn tại và còn quan hệ đặc quyền. Nó có thể làm giảm `N_current` khi dữ liệu trạng thái và quyền được cập nhật phù hợp.
-
-### 10.2. Ví dụ số tăng nhưng khả năng quan sát tốt hơn
-
-Giả sử đầu tháng có 180 tài khoản đặc quyền đã xác nhận. Trong tháng:
-
-- Bổ sung nguồn khám phá giúp tìm thấy 60 tài khoản đã tồn tại từ trước.
-- Có 8 tài khoản đặc quyền mới được tạo.
-- Có 24 tài khoản bị xóa hoặc được thu hồi quan hệ đặc quyền cuối cùng.
-- Không có thay đổi phạm vi và các nhóm biến động không chồng lấn.
-
-Khi đó:
+A practical reconciliation formula:
 
 ```text
-N_inventory cuối tháng = 180 + 60 + 8 - 24 = 224
+Ending count =
+    Starting count
+    + newly created privileged accounts
+    + existing accounts newly discovered
+    + accounts granted privileges for the first time
+    + accounts moved into scope
+    - deleted accounts
+    - accounts whose last privilege relationship was revoked
+    - accounts moved out of scope
+    + identity or definition adjustments
 ```
 
-Không nên kết luận đội PAM làm tăng rủi ro chỉ vì tổng tăng từ 180 lên 224. Báo cáo cần cho thấy phần tăng do phát hiện thêm và phần giảm do xử lý thực tế.
+Categories must be designed so each change is counted only once. For example, an account created and discovered in the same period must be placed into one chosen reconciliation category, not added as both "newly created" and "newly discovered."
 
-Ngược lại, nếu tổng giảm mạnh vì connector directory không thu thập được, đó là suy giảm độ tin cậy dữ liệu chứ không phải kết quả least privilege.
+Disabling an account does not reduce `N_inventory` under this lesson's definition if the account still exists and retains privilege relationships. It can reduce `N_current` when status and entitlement data are updated accordingly.
 
-### 10.3. Số lượng tài khoản không đo toàn bộ mức rủi ro
+### 10.2. Example where count rises due to better visibility
 
-Giảm số tài khoản không tự động làm hệ thống an toàn hơn. Hợp nhất nhiều tài khoản cá nhân vào một tài khoản dùng chung có thể giảm số đếm nhưng làm suy yếu trách nhiệm cá nhân và tăng phạm vi ảnh hưởng.
+Suppose at the start of the month there are 180 confirmed privileged accounts. During the month:
 
-Một tài khoản có quyền quản trị rất rộng có thể nguy hiểm hơn nhiều tài khoản có quyền giới hạn. Đánh giá cần kết hợp số lượng với phạm vi quyền, mức nhạy cảm, thời gian quyền tồn tại, chủ sở hữu và bằng chứng sử dụng.
+- Adding a discovery source uncovers 60 pre-existing accounts.
+- 8 new privileged accounts are created.
+- 24 accounts are deleted or have their last privilege relationship revoked.
+- There are no scope changes and change categories do not overlap.
 
-Mục tiêu điều hành nên gắn với hành động cụ thể: thu hồi tài khoản không còn nhu cầu, giảm quyền standing không cần thiết, xử lý tài khoản không chủ và mở rộng kiểm kê. Không đặt mục tiêu “tổng tài khoản phải giảm mọi tháng” mà bỏ qua thay đổi quy mô hệ thống.
-
-## 11. Dashboard và cảnh báo
-
-### 11.1. Những thông tin nên xuất hiện cùng nhau
-
-Một dashboard cơ bản có thể hiển thị:
+Then:
 
 ```text
-Snapshot: mốc thời gian báo cáo và phiên bản định nghĩa
-Phạm vi: danh sách hoặc mã phạm vi đã chọn
-
-Tài khoản đặc quyền đã xác nhận trong kiểm kê: 9
-Trong đó enabled: 7 | disabled: 1 | unknown: 1
-
-Enabled có quyền đang hoạt động theo mô hình: 6
-Standing: 5 | JIT active: 1 | giao hai tập: 0
-Eligible: 2, có thể chồng lấn với các tập trên
-
-Nguồn thu thập: trạng thái hoàn tất và độ mới từng nguồn
-Ngoại lệ dữ liệu: principal chưa ghép khóa, quyền chưa phân giải
+End-of-month N_inventory = 180 + 60 + 8 - 24 = 224
 ```
 
-Ví dụ này không bổ sung số ứng viên chưa phân giải giả định. Dashboard thực tế phải điền từ dữ liệu nguồn, kể cả bằng không sau khi đã xác minh nguồn đầy đủ.
+Do not conclude that the PAM team increased risk simply because the total rose from 180 to 224. The report should separate the increase from new discovery and the decrease from actual remediation.
 
-Người xem cần biết giá trị nào là số tài khoản, giá trị nào là số bản ghi lỗi, và tổng nào có thể cộng được.
+Conversely, if the total drops sharply because a directory connector failed to collect, that is a degradation in data reliability, not a least-privilege achievement.
 
-### 11.2. Số tài khoản tại snapshot là gauge
+### 10.3. Account count does not measure total risk
 
-Số tài khoản có thể tăng hoặc giảm, nên là đại lượng biểu diễn trạng thái tại thời điểm đo. Nếu xuất sang hệ thống metrics, có thể dùng kiểu gauge.
+Reducing the number of accounts does not automatically make a system safer. Consolidating multiple individual accounts into one shared account can lower the count while weakening individual accountability and increasing blast radius.
 
-Ví dụ tên và nhãn minh họa:
+One account with very broad administrative rights can be more dangerous than multiple accounts with constrained permissions. Evaluation must combine count with privilege scope, sensitivity, privilege duration, ownership, and usage evidence.
+
+Operational targets should tie to concrete actions: removing unneeded accounts, reducing unnecessary standing privileges, resolving ownerless accounts, and expanding inventory coverage. Do not set a goal that "total accounts must drop every month" while ignoring changes in system scale.
+
+## 11. Dashboards and alerting
+
+### 11.1. Information that should appear together
+
+A basic dashboard can display:
+
+```text
+Snapshot: reporting timestamp and definition version
+Scope: selected scope list or code
+
+Confirmed privileged accounts in inventory: 9
+Of which enabled: 7 | disabled: 1 | unknown: 1
+
+Enabled with modeled active privileges: 6
+Standing: 5 | JIT active: 1 | intersection: 0
+Eligible: 2, may overlap with the sets above
+
+Collection sources: completion status and freshness per source
+Data exceptions: unkeyed principals, unresolved privileges
+```
+
+This example does not fabricate an arbitrary unresolved-candidate number. A real dashboard must populate it from source data, including zero after verifying source completeness.
+
+Viewers need to know which values are account counts, which values are error record counts, and which totals can be summed.
+
+### 11.2. Account count at snapshot is a gauge
+
+Account counts can rise or fall, so they represent state at the measurement timestamp. If exported to a metrics system, a gauge type can be used.
+
+Illustrative metric names and labels:
 
 ```text
 # TYPE pam_privileged_accounts gauge
@@ -606,105 +606,105 @@ pam_privileged_accounts{scope="production",view="jit_active_enabled"} 1
 pam_privileged_accounts{scope="production",view="state_unknown"} 1
 ```
 
-Các `view` giao nhau, vì vậy không cộng toàn bộ series để lấy tổng. Nếu hệ thống giám sát hoặc đội vận hành dễ tổng hợp nhầm, nên tách thành các tên metric rõ nghĩa hoặc công bố quy tắc truy vấn đi kèm.
+The `view` values overlap, so do not sum all series to get a total. If the monitoring system or operations teams are prone to summing them by mistake, separate them into clearly named metrics or publish accompanying query rules.
 
-Không đặt username, email, secret, token hoặc từng `account_key` vào nhãn. Chi tiết từng tài khoản nên nằm ở kho kiểm kê hoặc báo cáo có phân quyền; metrics tổng hợp chỉ cần các nhãn hữu hạn phục vụ điều hành.
+Do not place usernames, emails, secrets, tokens, or individual `account_key` values into labels. Per-account details belong in the inventory store or access-controlled reports; aggregated metrics only need bounded labels for operational management.
 
-Thời điểm thu thập và độ mới nguồn cần metric riêng. Một giá trị tổng hợp còn được exporter xuất ra không chứng minh dữ liệu nền vừa được cập nhật.
+Collection timestamps and source freshness require separate metrics. An aggregated value still being emitted by an exporter does not prove the underlying data was freshly updated.
 
-### 11.3. Cảnh báo cần xem cả dữ liệu và nghiệp vụ
+### 11.3. Alerts must examine both data and business context
 
-Có thể xây cảnh báo cho:
+Alerts can be built for:
 
-- Tổng tăng bất thường trong một phạm vi nhạy cảm.
-- Tài khoản standing mới xuất hiện ở tầng quản trị quan trọng.
-- Tài khoản đặc quyền không có chủ sở hữu.
-- Số tài khoản giảm đột ngột đồng thời nguồn thu thập bị lỗi.
-- Nhóm unknown hoặc quyền chưa phân giải tăng.
-- Dữ liệu nguồn quá hạn so với yêu cầu vận hành.
+- Unusual total increases within a sensitive scope.
+- New standing accounts appearing in critical administrative tiers.
+- Privileged accounts without an owner.
+- Sudden drops in account count coinciding with a collection source failure.
+- Increases in the unknown group or unresolved privileges.
+- Source data stale beyond operational requirements.
 
-Ngưỡng phải dựa trên quy mô và nhịp thay đổi của tổ chức. Ví dụ mức tăng 10% chỉ là tín hiệu để điều tra nếu được tổ chức chọn; nó không tự xác định có sự cố.
+Thresholds must reflect the organization's scale and rate of change. For instance, a 10% increase is merely an investigation signal if chosen by the organization; it does not by itself define an incident.
 
-Một cảnh báo số lượng nên dẫn tới danh sách chênh lệch tài khoản có quyền xem phù hợp và bằng chứng nguồn. Chỉ gửi con số tổng mà không chỉ ra đối tượng thay đổi sẽ làm người vận hành khó xử lý.
+A count alert should link to the account diff list with appropriate view permissions and source evidence. Sending only a summary number without identifying what changed makes remediation difficult for operators.
 
-## 12. Bằng chứng và trách nhiệm vận hành
+## 12. Evidence and operational accountability
 
-Để số liệu có thể phục vụ kiểm toán hoặc ứng phó sự cố, cần giữ được chuỗi truy nguyên:
+For metrics to support audits or incident response, a traceability chain must be maintained:
 
 ```text
-Giá trị trên báo cáo
-    -> report_id và phiên bản định nghĩa
-    -> tập account_key đóng góp vào giá trị
-    -> quan hệ quyền và phạm vi
-    -> bản ghi nguồn, thời điểm quan sát, trạng thái thu thập
+Value on report
+    -> report_id and definition version
+    -> set of account_key values contributing to the value
+    -> privilege relationships and scope
+    -> source record, observation timestamp, collection status
 ```
 
-Một gói bằng chứng có thể bao gồm:
+An evidence package may include:
 
-- Mốc thời gian báo cáo và phiên bản danh mục đặc quyền.
-- Phiên bản bộ phân giải, truy vấn hoặc cấu hình dùng để tính.
-- Danh sách nguồn đã thu thập thành công và nguồn đang thiếu.
-- Ánh xạ khử trùng cùng các trường hợp chưa giải quyết.
-- Danh sách tài khoản đóng góp vào từng chỉ số, theo quyền truy cập báo cáo.
-- Danh sách thay đổi so với kỳ trước và lý do đối soát.
-- Người chịu trách nhiệm nguồn và người tiếp nhận hành động xử lý.
+- Reporting timestamp and privilege catalog version.
+- Resolver, query, or configuration version used for calculation.
+- List of successfully collected sources and missing sources.
+- Deduplication mappings along with unresolved cases.
+- List of accounts contributing to each metric, subject to report access controls.
+- List of changes compared to the previous period and reconciliation reasons.
+- Source owner and remediation action assignee.
 
-Không cần đưa credential hoặc secret vào bằng chứng để chứng minh một tài khoản đã được đếm. Dùng mã định danh và thông tin quan hệ đủ để kiểm tra, áp dụng quyền truy cập phù hợp cho dữ liệu danh tính.
+Do not include credentials or secrets in evidence to prove an account was counted. Using identifiers and relationship metadata is sufficient for verification while applying appropriate access controls to identity data.
 
-Nên phân công rõ trách nhiệm: đội sở hữu nền tảng giải thích quyền thực tế; đội quản lý danh tính xác nhận vòng đời; đội PAM theo dõi biện pháp kiểm soát; đội dữ liệu duy trì phép tính và độ mới. Một con số thiếu chủ sở hữu vận hành thường không tạo ra hành động khắc phục bền vững.
+Responsibilities should be clearly assigned: platform owners explain actual entitlements; identity management teams confirm lifecycle status; PAM teams track controls; data teams maintain calculation logic and freshness. A number without an operational owner rarely drives sustained remediation.
 
-## 13. Bài thực hành
+## 13. Practice exercise
 
-### 13.1. Đề bài
+### 13.1. Problem statement
 
-Trong một phạm vi production, thu được các dữ kiện sau:
+In a production scope, the following facts are collected:
 
-1. Tài khoản directory `mai-adm` xuất hiện ở hai nguồn, cùng định danh principal. Nó có standing trên bốn hệ thống.
-2. Hai máy độc lập đều có tài khoản local `root`, enabled và standing.
-3. Một tài khoản dịch vụ enabled có hai secret trong thời gian luân chuyển, quyền standing.
-4. Một tài khoản nhà cung cấp enabled có eligible, chưa kích hoạt.
-5. Một tài khoản break-glass enabled có standing, không có sự kiện đăng nhập trong kỳ.
-6. Một tài khoản quản trị disabled vẫn còn membership cấp đặc quyền.
-7. Một tài khoản enabled vừa có standing vừa có JIT đang hoạt động.
+1. Directory account `mai-adm` appears in two sources with the same principal identifier. It holds standing privileges on four systems.
+2. Two independent machines each have a local `root` account, enabled and standing.
+3. One enabled service account has two secrets during rotation, with standing privilege.
+4. One enabled vendor account has eligible privilege, not yet activated.
+5. One enabled break-glass account has standing privilege, with no login events during the period.
+6. One disabled administrative account still retains privileged membership.
+7. One enabled account has both standing privilege and active JIT privilege.
 
-Hãy tính `N_inventory`, `N_current`, `N_standing`, `N_eligible`, `N_jit_active` và số tài khoản disabled còn quan hệ đặc quyền. Giả sử mọi principal đã có khóa chuẩn hóa, nguồn đầy đủ, không có trạng thái unknown và không có tài khoản nào khác.
+Calculate `N_inventory`, `N_current`, `N_standing`, `N_eligible`, `N_jit_active`, and the count of disabled accounts still retaining privilege relationships. Assume all principals have canonical keys, sources are complete, there are no unknown states, and no other accounts exist.
 
-### 13.2. Đáp án và giải thích
+### 13.2. Solution and explanation
 
-Tổng inventory:
+Inventory total:
 
 ```text
 mai-adm                  1
-root trên hai máy        2
-tài khoản dịch vụ        1
-nhà cung cấp eligible    1
+root on two machines     2
+service account          1
+eligible vendor          1
 break-glass              1
-quản trị disabled        1
-standing và JIT          1
+disabled admin           1
+standing and JIT         1
 --------------------------
 N_inventory              8
 ```
 
-Các tập còn lại:
+Remaining sets:
 
 ```text
-N_standing               = 6
-N_eligible               = 1
-N_jit_active             = 1
+N_standing                = 6
+N_eligible                = 1
+N_jit_active              = 1
 N_standing_and_jit_active = 1
-N_current                = 6 + 1 - 1 = 6
-N_disabled_privileged    = 1
+N_current                 = 6 + 1 - 1 = 6
+N_disabled_privileged     = 1
 ```
 
-Sáu tài khoản standing enabled gồm `mai-adm`, hai `root`, tài khoản dịch vụ, break-glass và tài khoản vừa standing vừa JIT. Tài khoản JIT đã nằm trong tập standing nên không làm tăng số tài khoản current.
+The six enabled standing accounts are `mai-adm`, the two `root` accounts, the service account, break-glass, and the account with both standing and JIT. The JIT account is already in the standing set, so it does not increase the current account count.
 
-Hai secret không tạo thành hai tài khoản. Không có đăng nhập của break-glass không làm mất đặc quyền. Tài khoản nhà cung cấp chỉ eligible được tính trong inventory nhưng chưa đi vào current.
+Two secrets do not create two accounts. Lack of break-glass logins does not remove its privilege. The eligible-only vendor account is counted in inventory but does not enter current.
 
-### 13.3. Câu hỏi mở rộng
+### 13.3. Extension questions
 
-- Nếu một nguồn mất kết nối, vì sao không thể lập tức kết luận tài khoản của nguồn đó đã bị xóa?
-- Nếu một tài khoản có quyền ở hai môi trường, làm thế nào giải thích việc tổng các cột môi trường lớn hơn tổng duy nhất?
-- Khi chuyển từ standing sang JIT, chỉ số nào có thể giảm trong khi inventory không đổi?
-- Nếu giảm số tài khoản bằng cách chuyển sang tài khoản dùng chung, cần đánh giá thêm những yếu tố nào?
+- If a source loses connectivity, why can we not immediately conclude that accounts from that source were deleted?
+- If an account holds privileges in two environments, how do you explain why the sum of environment columns exceeds the unique total?
+- When migrating from standing to JIT, which metric can decrease while inventory remains unchanged?
+- If reducing account count by consolidating into shared accounts, what additional factors must be evaluated?
 
-Câu trả lời cần gắn với đơn vị đếm, mốc thời gian, phạm vi quyền và độ tin cậy dữ liệu. Một báo cáo PAM hữu ích không chỉ trả lời “có bao nhiêu”, mà còn cho phép truy ra tài khoản nào được đếm, vì sao được đếm và thay đổi nào cần người chịu trách nhiệm xử lý.
+Answers must tie back to the counting unit, timestamp, privilege scope, and data reliability. A useful PAM report does not only answer "how many," but also enables tracing which accounts were counted, why they were counted, and which changes require an accountable owner to act.

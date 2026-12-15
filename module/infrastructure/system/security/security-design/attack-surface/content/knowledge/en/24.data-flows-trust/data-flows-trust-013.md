@@ -1,47 +1,47 @@
 # Third-party data flow
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Data flow và trust**. Bài học hướng dẫn cách nhận diện và bảo vệ luồng dữ liệu đi qua nhà cung cấp, nền tảng SaaS, dịch vụ xử lý thanh toán, hệ thống phân tích, nhà cung cấp danh tính và các API đối tác. Những luồng này mở rộng bề mặt tấn công ra ngoài ranh giới hạ tầng do tổ chức trực tiếp vận hành, vì vậy cần được kiểm kê, phân loại, giới hạn và theo dõi xuyên suốt vòng đời tích hợp.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Data Flows and Trust** chapter. It explains how to identify and protect data flows passing through vendors, SaaS platforms, payment processors, analytics systems, identity providers, and partner APIs. These flows extend the attack surface beyond infrastructure directly operated by your organization, so they must be inventoried, classified, constrained, and monitored throughout the integration lifecycle.
 
-## 1. Third-party data flow là gì?
+## 1. What Is a Third-Party Data Flow?
 
-Third-party data flow là luồng dữ liệu mà ứng dụng hoặc hệ thống của tổ chức gửi cho, nhận từ hoặc trao đổi thông qua một bên thứ ba. Bên thứ ba có thể là nhà cung cấp dịch vụ, đối tác kinh doanh, nền tảng cloud, cổng thanh toán, dịch vụ gửi email/SMS, hệ thống định danh, công cụ giám sát, SDK phân tích hoặc nhà thầu phụ của một nhà cung cấp.
+A third-party data flow is any flow where an organization's application or system sends data to, receives data from, or exchanges data through a third party. A third party can be a service provider, business partner, cloud platform, payment gateway, email/SMS provider, identity system, monitoring tool, analytics SDK, or a vendor's subprocessor.
 
-Một tích hợp thường có nhiều chiều dữ liệu:
+An integration often involves multiple data directions:
 
-- **Outbound:** hệ thống gửi dữ liệu sang API hoặc nền tảng của nhà cung cấp, ví dụ gửi thông tin đơn hàng cho cổng thanh toán.
-- **Inbound:** hệ thống nhận dữ liệu từ bên thứ ba, ví dụ nhận kết quả thanh toán hoặc sự kiện webhook.
-- **Bidirectional:** hai bên đồng bộ trạng thái, ví dụ hệ thống quản lý khách hàng (CRM) trao đổi thông tin liên hệ và trạng thái hỗ trợ.
-- **Delegated processing:** nhà cung cấp xử lý dữ liệu thay mặt tổ chức, sau đó trả kết quả hoặc lưu trữ dữ liệu trong tài khoản dịch vụ.
+- **Outbound:** the system sends data to a vendor's API or platform, such as sending order details to a payment gateway.
+- **Inbound:** the system receives data from a third party, such as payment outcomes or webhook events.
+- **Bidirectional:** both sides synchronize state, such as a customer relationship management (CRM) system exchanging contact details and support status.
+- **Delegated processing:** a vendor processes data on the organization's behalf and either returns results or stores data inside a service account.
 
-Không nên coi một tích hợp là an toàn chỉ vì nhà cung cấp có thương hiệu lớn, chứng nhận bảo mật hoặc kết nối qua HTTPS. Rủi ro còn phụ thuộc vào dữ liệu được chia sẻ, quyền credential, cách xác minh thông điệp, cấu hình tenant, nhà thầu phụ, thời gian lưu giữ và khả năng ứng phó khi nhà cung cấp gặp sự cố.
+Never assume an integration is safe simply because a vendor has a major brand, security certifications, or HTTPS connectivity. Risk depends on what data is shared, credential privileges, message verification, tenant configuration, subprocessors, retention periods, and incident response readiness if the vendor suffers a breach.
 
-## 2. Vì sao luồng bên thứ ba làm tăng bề mặt tấn công?
+## 2. Why Third-Party Flows Expand the Attack Surface
 
-Khi dữ liệu rời khỏi hệ thống, tổ chức mất một phần khả năng kiểm soát trực tiếp đối với nơi lưu trữ, nhân sự có thể truy cập, bản sao dự phòng, log và quy trình xử lý. Khi dữ liệu đi vào từ bên ngoài, hệ thống phải đối mặt với payload, danh tính và trạng thái mà nó không tự tạo ra. Các rủi ro thường gặp gồm:
+When data leaves the system, the organization loses some direct control over storage locations, personnel access, backups, logs, and processing workflows. When data enters from outside, the system confronts payloads, identities, and states it did not generate itself. Common risks include:
 
-| Rủi ro | Tình huống | Hậu quả có thể xảy ra |
+| Risk | Scenario | Potential Consequences |
 |---|---|---|
-| Lộ dữ liệu | Gửi quá nhiều trường khách hàng cho công cụ phân tích | Lộ thông tin cá nhân hoặc bí mật kinh doanh |
-| Credential bị chiếm | API key bị commit vào repository hoặc lộ trong log | Kẻ tấn công truy cập API đối tác bằng quyền của tổ chức |
-| Giả mạo callback | Kẻ tấn công gửi webhook giả báo giao dịch thành công | Giao hàng hoặc cấp quyền khi chưa thanh toán |
-| Tích hợp bị xâm nhập | Tài khoản quản trị nhà cung cấp bị chiếm | Dữ liệu hoặc thao tác của tổ chức bị truy cập trái phép |
-| Quyền quá rộng | Token có quyền đọc và ghi toàn bộ tài khoản đối tác | Một lỗi ở dịch vụ tích hợp gây ảnh hưởng trên diện rộng |
-| Lạm dụng outbound | Dữ liệu do người dùng kiểm soát khiến server gọi đến địa chỉ nội bộ | SSRF, dò quét mạng hoặc rò rỉ thông tin nội bộ |
-| Sai lệch dữ liệu | Nhà cung cấp gửi sự kiện trùng, chậm hoặc sai thứ tự | Trạng thái nghiệp vụ không nhất quán |
-| Rủi ro nhà thầu phụ | Nhà cung cấp chuyển dữ liệu cho một bên xử lý khác | Phạm vi chia sẻ và nơi xử lý vượt khỏi hiểu biết ban đầu |
-| Ngừng dịch vụ | API đối tác chậm, lỗi hoặc thay đổi hợp đồng | Giao dịch treo, hàng đợi tăng hoặc quy trình gián đoạn |
+| Data leakage | Sending excessive customer fields to an analytics tool | Exposure of personal data or trade secrets |
+| Compromised credentials | API key committed to a repository or leaked in logs | Attackers call partner APIs under the organization's authority |
+| Callback spoofing | Attacker sends a forged webhook claiming payment succeeded | Goods shipped or entitlements granted without payment |
+| Compromised integration | Vendor administrative account hijacked | Unauthorized access to organizational data or actions |
+| Overly broad privileges | Token holds read/write permissions across the entire partner account | One integration bug causes wide-ranging damage |
+| Outbound abuse | User-controlled input causes the server to call internal addresses | SSRF, network scanning, or internal data leakage |
+| Data inconsistency | Vendor sends duplicate, delayed, or out-of-order events | Inconsistent business state |
+| Subprocessor risk | Vendor forwards data to another processor | Sharing scope and processing locations exceed initial understanding |
+| Service outage | Partner API slows down, errors, or changes contract | Hung transactions, growing queues, or disrupted workflows |
 
-Điểm quan trọng là đánh giá cả hai hướng dữ liệu. Kiểm soát outbound giúp giảm lượng dữ liệu bị lộ và ngăn server gửi request tùy ý. Kiểm soát inbound giúp ngăn thông điệp giả, dữ liệu độc hại hoặc sự kiện lỗi tác động đến nghiệp vụ.
+The key is evaluating both directions. Outbound controls minimize exposed data and stop the server from issuing arbitrary requests. Inbound controls stop forged messages, malicious payloads, or stale events from corrupting business state.
 
-## 3. Lập bản đồ luồng dữ liệu và ranh giới tin cậy
+## 3. Mapping Data Flows and Trust Boundaries
 
-Với mỗi tích hợp, hãy xác định hệ thống nguồn, hệ thống đích, chủ sở hữu nghiệp vụ, nhà cung cấp, loại dữ liệu, chiều truyền, giao thức, danh tính dịch vụ, quyền được cấp, nơi lưu trữ và thời gian lưu giữ. Đánh dấu ranh giới ở nơi dữ liệu rời khỏi vùng kiểm soát của tổ chức và nơi dữ liệu từ nhà cung cấp đi vào hệ thống nội bộ.
+For each integration, identify the source system, destination system, business owner, vendor, data types, transmission direction, protocol, service identity, granted permissions, storage locations, and retention periods. Mark boundaries where data leaves organizational control and where vendor data enters internal systems.
 
-Sơ đồ dưới đây minh họa tích hợp với cổng thanh toán. Callback từ nhà cung cấp phải được xác minh độc lập trước khi cập nhật trạng thái đơn hàng.
+The diagram below illustrates a payment gateway integration. Callbacks from the provider must be verified independently before updating order status.
 
 ```mermaid
 flowchart LR
-    subgraph ORG[Hệ thống của tổ chức]
+    subgraph ORG[Organization system]
         A[Order service]
         Q[Integration queue]
         V[Webhook verifier]
@@ -51,7 +51,7 @@ flowchart LR
         Q -->|Outbound API request| EXT
         V --> P --> DB
     end
-    subgraph THIRD[Miền bên thứ ba]
+    subgraph THIRD[Third-party domain]
         EXT[Payment provider API]
         EVT[Provider event service]
         EXT --> EVT
@@ -60,80 +60,80 @@ flowchart LR
     DB --> A
 ```
 
-Trong sơ đồ thực tế, nên bổ sung gateway, secret manager, hệ thống quản lý khóa, hàng đợi lỗi, kho log và các vùng lưu trữ của nhà cung cấp khi chúng ảnh hưởng đến luồng. Ghi rõ điểm kiểm tra ở từng ranh giới: xác thực credential, xác minh chữ ký, kiểm tra schema, kiểm tra quyền, lọc egress, mã hóa và ghi audit.
+In real diagrams, include gateways, secret managers, key management systems, dead-letter queues, log stores, and vendor storage locations whenever they affect the flow. Annotate checkpoints at every boundary: credential authentication, signature verification, schema validation, authorization checks, egress filtering, encryption, and audit logging.
 
-Một bản ghi kiểm kê tối thiểu có thể gồm:
+A minimal inventory record may include:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Integration ID | Mã định danh ổn định của tích hợp |
-| Provider và service | Tên pháp nhân, sản phẩm và môi trường sử dụng |
-| Business owner / technical owner | Người chịu trách nhiệm nghiệp vụ và kỹ thuật |
-| Data subjects | Khách hàng, nhân viên, người dùng hoặc hệ thống bị ảnh hưởng |
-| Data categories | Dữ liệu định danh, liên hệ, tài chính, telemetry, bí mật hoặc dữ liệu công khai |
-| Direction and endpoints | Chiều truyền, hostname, endpoint và loại giao thức |
-| Identity and permissions | Service account, OAuth client, certificate, scope và quyền tài nguyên |
-| Storage and region | Vị trí xử lý, lưu trữ, bản sao và khu vực địa lý đã xác nhận |
-| Retention and deletion | Thời hạn, điều kiện xóa và bằng chứng xóa nếu có |
-| Subprocessors | Nhà thầu phụ có tham gia xử lý dữ liệu |
-| Security controls | Mã hóa, xác minh thông điệp, lọc egress, audit và giới hạn |
-| Lifecycle | Ngày phê duyệt, ngày rà soát, trạng thái và ngày dự kiến ngừng |
+| Integration ID | Stable identifier for the integration |
+| Provider and service | Legal entity, product name, and environment used |
+| Business owner / technical owner | Accountable business and technical owners |
+| Data subjects | Customers, employees, users, or affected systems |
+| Data categories | Identity, contact, financial, telemetry, secrets, or public data |
+| Direction and endpoints | Flow direction, hostnames, endpoints, and protocols |
+| Identity and permissions | Service accounts, OAuth clients, certificates, scopes, and resource rights |
+| Storage and region | Confirmed processing locations, storage, copies, and geography |
+| Retention and deletion | Duration, deletion triggers, and deletion proof if available |
+| Subprocessors | Subprocessors involved in handling the data |
+| Security controls | Encryption, message verification, egress filtering, audits, and limits |
+| Lifecycle | Approval date, review date, status, and planned retirement date |
 
-Nếu một trường chưa được xác nhận, ghi rõ trạng thái chưa biết và người cần xác minh. Không tự suy ra nơi lưu trữ hoặc nhà thầu phụ chỉ từ tên sản phẩm.
+If a field is unconfirmed, mark it explicitly as unknown with an assignee to verify. Never infer storage locations or subprocessors from a product name alone.
 
-## 4. Phân loại dữ liệu và giới hạn mục đích chia sẻ
+## 4. Data Classification and Purpose Limitation
 
-Trước khi kết nối, xác định dữ liệu nào thực sự cần gửi để hoàn thành mục đích nghiệp vụ. Chia dữ liệu thành các nhóm theo chính sách nội bộ, chẳng hạn dữ liệu công khai, dữ liệu nội bộ, dữ liệu cá nhân, dữ liệu tài chính và bí mật xác thực. Đánh giá mức độ nhạy cảm, số lượng bản ghi, khả năng liên kết danh tính và hậu quả nếu dữ liệu bị lộ.
+Before connecting, determine which data genuinely needs to be sent to fulfill the business purpose. Classify data into internal policy categories such as public, internal, personal, financial, and authentication secrets. Assess sensitivity, record volume, identifiability, and impact if exposed.
 
-Áp dụng nguyên tắc tối thiểu hóa dữ liệu:
+Apply data minimization principles:
 
-- Chỉ gửi các trường cần thiết cho mục đích đã được phê duyệt.
-- Loại bỏ trường không sử dụng, thông tin debug, token và bí mật khỏi payload.
-- Dùng định danh giả hoặc dữ liệu tổng hợp khi nhà cung cấp không cần biết danh tính thật.
-- Che hoặc giảm độ chi tiết của dữ liệu telemetry, ví dụ không đưa email, số điện thoại hay nội dung nhập liệu vào analytics nếu không có nhu cầu hợp lệ.
-- Giới hạn bản ghi, tần suất đồng bộ và thời gian lưu trữ theo mục đích.
-- Kiểm tra cả dữ liệu trong request, response, log, trace, bản sao và export.
+- Send only fields needed for the approved purpose.
+- Strip unused fields, debug details, tokens, and secrets from payloads.
+- Use pseudonymous identifiers or aggregated data when vendors do not need real identities.
+- Mask or reduce granularity of telemetry—for example, avoid sending emails, phone numbers, or user input contents to analytics without valid justification.
+- Bound record counts, sync frequency, and retention periods to the purpose.
+- Inspect data across requests, responses, logs, traces, copies, and exports.
 
-Ví dụ, dịch vụ gửi email cần địa chỉ nhận và nội dung thông điệp đã được duyệt. Nó không cần access token của người dùng, lịch sử thanh toán đầy đủ hoặc toàn bộ hồ sơ khách hàng. Dịch vụ phân tích có thể chỉ cần mã sự kiện, thời điểm và thuộc tính đã giảm định danh thay vì toàn bộ request nghiệp vụ.
+For instance, an email provider needs the recipient address and approved message content. It does not need the user's access tokens, full payment history, or entire customer profile. An analytics tool may need only event codes, timestamps, and pseudonymized attributes instead of full business requests.
 
-Không coi việc mã hóa là lý do để chia sẻ dữ liệu không cần thiết. Mã hóa giảm nguy cơ đọc trái phép trong một số tình huống, nhưng không loại bỏ rủi ro từ tài khoản hợp lệ, quyền truy cập của nhà cung cấp hoặc xử lý dữ liệu sai mục đích.
+Do not treat encryption as an excuse to share unnecessary data. Encryption reduces unauthorized reading in certain scenarios, but does not eliminate risks from valid accounts, vendor personnel access, or purpose misuse.
 
-## 5. Bảo vệ luồng outbound
+## 5. Protecting Outbound Flows
 
-### Xác thực dịch vụ và quản lý credential
+### Service Authentication and Credential Management
 
-Mỗi tích hợp cần danh tính riêng theo môi trường và mục đích. Ưu tiên cơ chế danh tính workload hoặc OAuth client credentials với scope giới hạn khi nhà cung cấp hỗ trợ. Nếu phải dùng API key hoặc secret tĩnh, lưu trong secret manager, giới hạn quyền, giới hạn nguồn sử dụng nếu có thể, đặt thời hạn và có quy trình luân chuyển, thu hồi.
+Each integration needs a dedicated identity per environment and purpose. Prefer workload identity mechanisms or narrowly scoped OAuth client credentials where supported by the vendor. If static API keys or secrets must be used, store them in a secret manager, restrict permissions, restrict allowed source IPs/origins if supported, set expirations, and maintain rotation and revocation procedures.
 
-Không nhúng secret trong mã frontend, ứng dụng di động, file cấu hình công khai, image container, repository, URL hoặc thông báo lỗi. Mã client được phân phối đến thiết bị người dùng có thể bị trích xuất; vì vậy không thể giữ bí mật khóa dùng chung trong đó. Không dùng chung một credential cho nhiều tích hợp hoặc nhiều môi trường nếu việc tách riêng khả thi.
+Never embed secrets in frontend code, mobile apps, public config files, container images, repositories, URLs, or error messages. Client code distributed to user devices can be extracted; shared secrets cannot remain secret there. Never share one credential across multiple integrations or environments when separation is feasible.
 
-### Kiểm soát đích đến và egress
+### Destination and Egress Controls
 
-Server chỉ nên kết nối đến hostname và endpoint cần thiết đã được phê duyệt. Dùng egress policy, firewall hoặc proxy để giới hạn đích, cổng và giao thức. Kiểm tra DNS và địa chỉ đích sau phân giải; ngăn request đến loopback, link-local, metadata endpoint, private network hoặc địa chỉ không được phép khi URL có thể bị tác động bởi dữ liệu đầu vào.
+Servers should connect only to approved hostnames and endpoints. Use egress policies, firewalls, or proxies to restrict destinations, ports, and protocols. Check DNS and resolved IP addresses; block requests to loopback, link-local, metadata endpoints, private networks, or disallowed addresses whenever URLs can be influenced by input data.
 
-Đặc biệt, không cho người dùng cung cấp URL tùy ý rồi để backend tải URL đó mà không có kiểm soát. Đây là mẫu rủi ro SSRF. Nếu nghiệp vụ bắt buộc tải tài nguyên từ URL, dùng allowlist hostname, giới hạn scheme và cổng, kiểm tra mọi địa chỉ IP sau phân giải, xử lý redirect an toàn, giới hạn kích thước và timeout, đồng thời chặn truy cập mạng nội bộ ở lớp mạng. Kiểm tra chuỗi URL đơn thuần không đủ để ngăn DNS rebinding hoặc redirect đến địa chỉ cấm.
+In particular, never let users supply arbitrary URLs for the backend to fetch without safeguards. That is the classic SSRF pattern. If business requirements demand fetching resources from URLs, enforce hostname allowlists, scheme and port restrictions, post-resolution IP checks across all resolved addresses, safe redirect handling, size and timeout limits, and network-layer blocks against internal networks. String checks on URLs alone fail to prevent DNS rebinding or redirects to forbidden addresses.
 
-### Bảo vệ dữ liệu khi truyền và xử lý phản hồi
+### Transport Protection and Response Handling
 
-Dùng TLS với xác minh chứng thư hợp lệ. Với tích hợp có yêu cầu bảo đảm danh tính hai chiều, cân nhắc mutual TLS (mTLS) và quy trình cấp, gia hạn, thu hồi certificate. Không tắt xác minh hostname hoặc bỏ qua lỗi chứng thư để khắc phục sự cố tạm thời.
+Use TLS with proper certificate validation. For integrations requiring mutual identity assurance, consider mutual TLS (mTLS) along with certificate issuance, renewal, and revocation workflows. Never disable hostname verification or ignore certificate errors as a temporary workaround.
 
-Phản hồi từ nhà cung cấp cũng là dữ liệu bên ngoài. Kiểm tra schema, kiểu, kích thước, mã trạng thái và giới hạn số lượng phần tử. Không tin nội dung response để thay đổi quyền hoặc trạng thái nhạy cảm nếu chưa xác minh theo quy tắc nghiệp vụ. Tránh ghi toàn bộ response vào log; loại bỏ dữ liệu cá nhân, token và thông tin thanh toán.
+Vendor responses are also external data. Validate schemas, types, sizes, status codes, and element counts. Never trust response content to alter sensitive privileges or state without verifying against business rules. Avoid logging full responses; strip personal data, tokens, and payment details.
 
-## 6. Bảo vệ luồng inbound và webhook
+## 6. Protecting Inbound Flows and Webhooks
 
-Webhook và callback thường đi từ nhà cung cấp vào endpoint công khai. Chúng có thể kích hoạt thanh toán, giao hàng, hoàn tiền, cấp quyền hoặc đồng bộ trạng thái. Do đó, không được tin payload chỉ vì nó chứa mã giao dịch hợp lệ hoặc đến từ một URL được cho là của nhà cung cấp.
+Webhooks and callbacks typically travel from vendors to public endpoints. They can trigger payments, shipping, refunds, entitlement grants, or state syncs. Never trust a payload merely because it contains a valid transaction ID or claims to originate from a vendor URL.
 
-Một quy trình xác minh webhook nên thực hiện các bước sau:
+A webhook verification workflow should execute these steps:
 
-1. Xác định nhà cung cấp và cấu hình xác minh tương ứng với endpoint nhận.
-2. Đọc đúng raw request body theo yêu cầu thuật toán chữ ký; tránh parse rồi serialize lại trước khi kiểm tra chữ ký nếu điều đó làm thay đổi byte đầu vào.
-3. Xác minh chữ ký bằng secret hoặc public key đã được lấy từ nguồn tin cậy, dùng so sánh an toàn theo thời gian khi áp dụng.
-4. Kiểm tra timestamp, nonce hoặc event identifier để hạn chế replay theo cơ chế nhà cung cấp hỗ trợ.
-5. Kiểm tra schema, phiên bản sự kiện, kích thước, loại sự kiện và các trường bắt buộc.
-6. Đối chiếu event với giao dịch nội bộ bằng định danh ổn định; kiểm tra số tiền, đơn vị tiền tệ, tài khoản merchant và trạng thái kỳ vọng.
-7. Lưu event ID có tính duy nhất và xử lý idempotent để webhook gửi lại không tạo tác động nghiệp vụ trùng lặp.
-8. Chỉ sau khi xác minh đầy đủ mới đưa sự kiện vào luồng cập nhật nghiệp vụ; ghi audit phù hợp.
+1. Identify the vendor and load the verification config matching the receiving endpoint.
+2. Read the exact raw request body required by the signing algorithm; avoid parsing and re-serializing before checking signatures if doing so alters raw bytes.
+3. Verify the signature using a secret or public key fetched from a trusted source, using constant-time comparison where applicable.
+4. Check timestamps, nonces, or event identifiers to mitigate replay per vendor-supported mechanisms.
+5. Validate schema, event version, payload size, event type, and required fields.
+6. Reconcile the event against internal transactions via stable identifiers; verify amount, currency, merchant account, and expected state.
+7. Persist unique event IDs and process idempotently so redelivered webhooks do not trigger duplicate business effects.
+8. Only after full verification passes, pass the event into state-update logic and write appropriate audit logs.
 
-Ví dụ header webhook có thể trông như sau; tên header và thuật toán thực tế phải theo tài liệu chính thức của nhà cung cấp:
+An example webhook request might look like this; exact header names and algorithms must follow the vendor's official docs:
 
 ```http
 POST /integrations/payment/webhook
@@ -151,7 +151,7 @@ X-Provider-Signature: v1=<signature>
 }
 ```
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 raw_body = request.read_raw_body(max_bytes = WEBHOOK_LIMIT)
@@ -176,48 +176,48 @@ else:
     process_event_idempotently(event, payment)
 ```
 
-Đây là pseudocode, không thay thế tài liệu xác thực cụ thể của nhà cung cấp. Một số dịch vụ ký trên chuỗi gồm timestamp và raw body; một số dùng định dạng hoặc khóa khác. Phải triển khai đúng thuật toán, cách xoay khóa và cửa sổ thời gian do nhà cung cấp quy định. Danh sách IP nguồn có thể là lớp lọc bổ sung, nhưng không nên thay thế xác minh chữ ký vì địa chỉ mạng không chứng minh tính toàn vẹn của payload.
+This is pseudocode, not a substitute for vendor-specific authentication docs. Some providers sign a string combining timestamp and raw body; others use different formats or keys. Implement the exact algorithm, key rotation mechanism, and time window specified by the provider. Source IP allowlists can serve as an extra filter, but should never replace signature verification because network addresses do not prove payload integrity.
 
-## 7. Kiểm soát quyền, tenant và phạm vi truy cập
+## 7. Access Control, Tenants, and Scope
 
-Credential tích hợp cần quyền nhỏ nhất để thực hiện nhiệm vụ. Tách quyền đọc, ghi, hoàn tiền, quản trị và truy cập dữ liệu cá nhân. Nếu nhà cung cấp hỗ trợ scope, resource-level permission hoặc tài khoản con, cấu hình đúng phạm vi cần thiết. Tránh dùng token quản trị toàn tài khoản cho một tác vụ đồng bộ đơn giản.
+Integration credentials require the minimum privileges needed for the task. Separate read, write, refund, administrative, and personal-data permissions. Where a vendor supports scopes, resource-level permissions, or sub-accounts, configure the exact scope required. Avoid using account-wide admin tokens for a simple sync job.
 
-Đối với nền tảng phục vụ nhiều tenant, gắn rõ tenant nội bộ với tài khoản hoặc workspace bên thứ ba. Khi xử lý callback, không chọn tenant chỉ dựa vào một trường `tenantId` do payload tự khai báo. Phải đối chiếu merchant account, credential, mapping đã lưu và đối tượng giao dịch trong hệ thống. Kiểm tra quyền ở cả lúc phát request lẫn lúc nhận response hoặc event.
+For multi-tenant platforms, explicitly bind internal tenants to third-party accounts or workspaces. When processing callbacks, never pick the tenant solely from a self-asserted `tenantId` field inside the payload. Reconcile against merchant account, credential, stored mappings, and internal transaction objects. Enforce authorization both when issuing requests and when handling responses or events.
 
-Nếu tích hợp hỗ trợ người dùng ủy quyền truy cập, lưu mối liên hệ giữa chủ thể, tenant, consent, scope và credential. Khi người dùng thu hồi quyền hoặc rời tổ chức, cần thu hồi token, dừng đồng bộ và xử lý dữ liệu đã lưu theo chính sách.
+If an integration supports user-delegated access, store the binding among subject, tenant, consent, scope, and credential. When a user revokes access or leaves the organization, revoke tokens, halt syncs, and handle stored data per policy.
 
-## 8. Nhà cung cấp, nhà thầu phụ và vòng đời dữ liệu
+## 8. Vendors, Subprocessors, and Data Lifecycle
 
-Đánh giá nhà cung cấp theo loại dữ liệu, mức độ quan trọng của dịch vụ và tác động nếu tích hợp bị xâm nhập hoặc ngừng hoạt động. Các câu hỏi cần có câu trả lời và bằng chứng phù hợp gồm:
+Evaluate vendors based on data types, service criticality, and impact if the integration is compromised or goes down. Questions requiring concrete answers and evidence include:
 
-- Dữ liệu được xử lý ở đâu, có chuyển qua khu vực địa lý khác hay không?
-- Nhà cung cấp sử dụng nhà thầu phụ nào và có cơ chế thông báo khi danh sách thay đổi không?
-- Ai có thể truy cập dữ liệu tại nhà cung cấp, và việc truy cập được phê duyệt, ghi nhận, rà soát thế nào?
-- Dữ liệu được mã hóa khi truyền và khi lưu trữ ra sao; ai kiểm soát khóa?
-- Thời hạn lưu giữ, bản sao dự phòng và quy trình xóa dữ liệu sau khi chấm dứt dịch vụ là gì?
-- Nhà cung cấp thông báo sự cố bảo mật theo kênh và thời hạn nào?
-- Có lịch sử thay đổi API, quy trình vá lỗi, kiểm thử bảo mật và báo cáo độc lập phù hợp không?
-- Có thể xuất dữ liệu, thu hồi credential và ngừng dịch vụ mà không làm mất khả năng vận hành cần thiết không?
+- Where is data processed, and does it cross geographic regions?
+- Which subprocessors does the vendor use, and is there advance notification when that list changes?
+- Who at the vendor can access data, and how is access approved, logged, and reviewed?
+- How is data encrypted in transit and at rest; who controls the keys?
+- What are retention periods, backups, and data deletion workflows upon termination?
+- Through which channels and timelines does the vendor notify of security incidents?
+- Is there a track record of API versioning, patching, security testing, and independent reports?
+- Can data be exported, credentials revoked, and service terminated without losing essential operations?
 
-Các điều khoản hợp đồng, thỏa thuận xử lý dữ liệu (DPA), cam kết bảo mật và quy trình thông báo sự cố cần phù hợp với loại dữ liệu và nghĩa vụ áp dụng. Chứng nhận hoặc báo cáo đánh giá của nhà cung cấp là bằng chứng hỗ trợ; cần xem phạm vi, thời hạn, ngoại lệ và dịch vụ thực sự được bao phủ.
+Contracts, Data Processing Agreements (DPAs), security commitments, and incident notification clauses must match data types and applicable obligations. Vendor certifications or audit reports are supporting evidence; inspect their scope, validity dates, exclusions, and exact covered services.
 
-Thiết kế vòng đời dữ liệu từ đầu: thu thập, truyền, xử lý, lưu trữ, truy cập, chia sẻ tiếp, sao lưu, xóa và xác nhận xóa. Khi chấm dứt tích hợp, thu hồi credential, tắt webhook, xóa hoặc yêu cầu xóa dữ liệu theo thỏa thuận, xử lý bản sao và log, đồng thời cập nhật kiểm kê tài sản và sơ đồ luồng.
+Plan the data lifecycle upfront: collection, transmission, processing, storage, access, onward sharing, backups, deletion, and deletion confirmation. Upon terminating an integration, revoke credentials, disable webhooks, delete or request deletion of data per agreement, clean up copies and logs, and update asset inventories and flow diagrams.
 
-## 9. Độ tin cậy, lỗi và khả năng phục hồi
+## 9. Reliability, Failures, and Resilience
 
-Một bên thứ ba có thể chậm, ngừng hoạt động, trả lỗi không ổn định hoặc thay đổi API. Thiết kế tích hợp cần giới hạn timeout, số lần retry, khoảng chờ tăng dần và thời gian retry tối đa. Chỉ retry thao tác an toàn hoặc có idempotency key; retry một lệnh tạo giao dịch không có kiểm soát có thể gây tác động lặp.
+Third parties can slow down, go offline, return flaky errors, or alter APIs. Integration designs must bound timeouts, retry counts, exponential backoff, and total retry durations. Retry only safe operations or requests carrying idempotency keys; uncontrolled retries on transaction-creating commands can cause duplicate effects.
 
-Với xử lý bất đồng bộ, dùng hàng đợi bền vững, dead-letter queue và quy trình đối soát. Theo dõi độ trễ, số lần retry, số sự kiện lỗi, độ sâu hàng đợi và chênh lệch trạng thái giữa hai hệ thống. Không để một nhà cung cấp lỗi khiến worker chiếm hết tài nguyên hoặc làm tắc các luồng không liên quan; cân nhắc circuit breaker và giới hạn concurrency.
+For asynchronous handling, use durable queues, dead-letter queues, and reconciliation jobs. Track latency, retry counts, error counts, queue depth, and state drift between systems. Never let a failing vendor exhaust worker pools or block unrelated flows; consider circuit breakers and concurrency caps.
 
-Xác định nguồn dữ liệu có thẩm quyền cho từng trạng thái. Nếu nhà cung cấp gửi sự kiện trễ hoặc sai thứ tự, không mặc định sự kiện đến sau luôn mới hơn. Có thể cần kiểm tra phiên bản, thời điểm nghiệp vụ, trạng thái hiện tại và truy vấn đối soát từ API chính thức. Các thao tác hoàn tiền, hủy hoặc đảo trạng thái cần quy tắc chuyển trạng thái rõ ràng.
+Identify the authoritative source for each state. If a vendor delivers events late or out of order, never assume a later arrival is always newer. You may need version checks, business timestamps, current state checks, and reconciliation queries against the official API. Refunds, cancellations, and state reversals require explicit transition rules.
 
-## 10. Ví dụ: tích hợp cổng thanh toán
+## 10. Example: Payment Gateway Integration
 
-Giả sử ứng dụng tạo đơn hàng và sử dụng một nhà cung cấp thanh toán. Luồng được chia thành hai giai đoạn:
+Suppose an application creates orders and uses a payment provider. The flow splits into two phases:
 
-**Gửi yêu cầu thanh toán:** order service kiểm tra đơn hàng, tính số tiền và đơn vị tiền tệ từ dữ liệu nội bộ, sau đó đưa yêu cầu vào integration service. Integration service dùng credential riêng có scope giới hạn để gọi API nhà cung cấp qua TLS. Request có reference nội bộ và idempotency key. Log chỉ lưu mã tương quan và kết quả cần thiết, không lưu secret hoặc dữ liệu thẻ.
+**Sending payment requests:** the order service validates the order, calculates amount and currency from internal data, and hands the request to an integration service. The integration service uses a dedicated, narrowly scoped credential to call the provider API over TLS, passing an internal reference and idempotency key. Logs record only correlation IDs and needed outcomes, never secrets or card data.
 
-**Nhận kết quả:** nhà cung cấp gửi webhook. Webhook verifier xác minh chữ ký và timestamp, kiểm tra event ID, đối chiếu payment reference, merchant account, số tiền và currency. Event được lưu bền vững trước khi xử lý. Handler cập nhật trạng thái đơn hàng bằng transaction hoặc cập nhật có điều kiện, đảm bảo một event không thể ghi nhận thanh toán hai lần.
+**Receiving results:** the provider sends a webhook. The webhook verifier validates signature and timestamp, checks event ID, and reconciles payment reference, merchant account, amount, and currency. The event is persisted durably before processing. The handler updates order status within a transaction or conditional update, ensuring one event cannot credit payment twice.
 
 ```text
 create_payment(order_id, principal):
@@ -238,45 +238,45 @@ create_payment(order_id, principal):
     save_provider_reference(order.id, provider_result.reference)
 ```
 
-Không chuyển đơn hàng sang `PAID` chỉ vì response tạo phiên thanh toán thành công hoặc client quay lại trang xác nhận. Chỉ cập nhật trạng thái đã thanh toán sau khi có bằng chứng hợp lệ theo thiết kế, ví dụ webhook đã xác minh hoặc truy vấn trạng thái giao dịch trực tiếp đến API nhà cung cấp. Khi hai nguồn báo trạng thái khác nhau, đưa vào quy trình đối soát và xử lý ngoại lệ.
+Never transition an order to `PAID` merely because creating a checkout session succeeded or the client returned to a confirmation page. Update paid status only upon verified evidence per design—such as a verified webhook or direct transaction-status query to the provider API. When two sources report conflicting states, route to reconciliation and exception handling.
 
-## 11. Kiểm thử và giám sát luồng bên thứ ba
+## 11. Testing and Monitoring Third-Party Flows
 
-Kiểm thử phải bao gồm trường hợp bình thường, dữ liệu bất thường, credential sai, nhà cung cấp lỗi và sự kiện bị phát lại. Chỉ kiểm thử trên sandbox hoặc môi trường được cho phép; không tạo giao dịch thật hoặc gửi dữ liệu cá nhân thật khi không có phê duyệt và kiểm soát phù hợp.
+Testing must cover normal cases, malformed data, invalid credentials, vendor outages, and replayed events. Test only in sandboxes or authorized environments; never generate live transactions or send real personal data without proper approvals and controls.
 
-Các tình huống kiểm thử nên gồm:
+Test scenarios should include:
 
-1. Credential hết hạn, bị thu hồi, sai scope hoặc thuộc môi trường khác phải bị từ chối.
-2. Endpoint outbound không thể gọi hostname, IP, port hoặc scheme ngoài allowlist.
-3. URL do người dùng cung cấp không thể khiến server truy cập loopback, mạng nội bộ, metadata endpoint hoặc đích bị chặn qua redirect.
-4. Webhook sai chữ ký, thiếu timestamp, timestamp quá cũ hoặc sai định dạng không làm thay đổi trạng thái nghiệp vụ.
-5. Webhook hợp lệ gửi lặp chỉ tạo một tác động; event đến sai thứ tự được xử lý theo quy tắc trạng thái.
-6. Event có merchant, tenant, số tiền, currency hoặc reference không khớp được cách ly và cảnh báo.
-7. Payload quá lớn, sai schema, chứa trường không hỗ trợ hoặc dữ liệu độc hại không vượt qua lớp xác thực đầu vào.
-8. API nhà cung cấp timeout, trả 429, 5xx hoặc ngắt kết nối được xử lý bằng retry có giới hạn và không tạo giao dịch trùng.
-9. Log, trace, dead-letter queue và thông báo lỗi không làm lộ secret hoặc dữ liệu nhạy cảm.
-10. Khi thu hồi credential hoặc tắt tích hợp, các luồng mới bị chặn và quy trình xóa dữ liệu được kích hoạt theo chính sách.
+1. Expired, revoked, wrong-scope, or cross-environment credentials must be rejected.
+2. Outbound endpoints cannot reach hostnames, IPs, ports, or schemes outside the allowlist.
+3. User-supplied URLs cannot trick the server into accessing loopback, internal networks, metadata endpoints, or blocked destinations via redirects.
+4. Webhooks with bad signatures, missing timestamps, stale timestamps, or malformed payloads must not mutate business state.
+5. Replayed valid webhooks trigger only one effect; out-of-order events follow state transition rules.
+6. Events with mismatched merchant, tenant, amount, currency, or reference are quarantined and alerted.
+7. Oversized, schema-invalid, extra-field, or malicious payloads fail input validation.
+8. Provider API timeouts, 429s, 5xx errors, or dropped connections trigger bounded retries without creating duplicate transactions.
+9. Logs, traces, dead-letter queues, and error messages leak no secrets or sensitive data.
+10. Revoking credentials or disabling integrations blocks new flows and triggers data deletion per policy.
 
-Giám sát theo từng integration ID và môi trường. Thu thập số request, tỷ lệ lỗi, latency, timeout, retry, webhook signature failure, event duplicate, event bị cách ly, độ sâu hàng đợi và lần xoay credential gần nhất. Gắn correlation ID xuyên suốt request và event để điều tra, nhưng không dùng token hay dữ liệu cá nhân làm ID tương quan.
+Monitor per integration ID and environment. Track request counts, error rates, latency, timeouts, retries, webhook signature failures, duplicate events, quarantined events, queue depth, and last credential rotation. Attach correlation IDs across requests and events for investigation, without using tokens or personal data as correlation IDs.
 
-Khi phát hiện bất thường, cần có khả năng tạm dừng tích hợp, thu hồi hoặc xoay credential, chặn endpoint, cô lập event, đối soát giao dịch và thông báo cho chủ sở hữu. Ghi lại thời điểm, dữ liệu bị ảnh hưởng, hệ thống liên quan và quyết định khôi phục. Quy trình ứng phó cần được diễn tập trước khi xảy ra sự cố.
+When anomalies appear, maintain the ability to pause the integration, revoke or rotate credentials, block endpoints, quarantine events, reconcile transactions, and notify owners. Record timestamps, affected data, involved systems, and recovery decisions. Incident procedures should be rehearsed before real incidents strike.
 
-## 12. Checklist thiết kế third-party data flow
+## 12. Third-Party Data Flow Design Checklist
 
-- [ ] Tích hợp có business owner, technical owner và mục đích được phê duyệt.
-- [ ] Đã lập sơ đồ outbound, inbound, nơi lưu trữ và các ranh giới tin cậy.
-- [ ] Dữ liệu được phân loại, tối thiểu hóa và giới hạn theo mục đích.
-- [ ] Đã xác nhận khu vực xử lý, thời hạn lưu giữ, nhà thầu phụ và quy trình xóa.
-- [ ] Mỗi tích hợp có danh tính và credential riêng, scope nhỏ nhất, lưu trữ an toàn và lịch xoay vòng.
-- [ ] Outbound dùng TLS, xác minh chứng thư, egress allowlist và kiểm soát SSRF khi có URL đầu vào.
-- [ ] Inbound webhook xác minh chữ ký, timestamp, schema, event ID và idempotency.
-- [ ] Tenant, merchant, tài nguyên, số tiền và trạng thái được đối chiếu với dữ liệu có thẩm quyền.
-- [ ] Timeout, retry, rate limit, queue, dead-letter và đối soát được thiết kế.
-- [ ] Log, trace và alert không làm lộ secret hoặc dữ liệu vượt nhu cầu.
-- [ ] Có kiểm thử cho credential sai, payload giả, replay, dữ liệu sai lệch và nhà cung cấp ngừng hoạt động.
-- [ ] Có quy trình tạm dừng tích hợp, thu hồi credential, ứng phó sự cố và chấm dứt dịch vụ.
-- [ ] Kiểm kê và sơ đồ được rà soát khi endpoint, scope, dữ liệu hoặc nhà thầu phụ thay đổi.
+- [ ] Integration has a business owner, technical owner, and approved purpose.
+- [ ] Outbound paths, inbound paths, storage locations, and trust boundaries are mapped.
+- [ ] Data is classified, minimized, and restricted to the approved purpose.
+- [ ] Processing regions, retention limits, subprocessors, and deletion workflows are confirmed.
+- [ ] Each integration uses a dedicated identity and credential with least privilege, secure storage, and rotation.
+- [ ] Outbound calls enforce TLS, certificate validation, egress allowlists, and SSRF controls for input URLs.
+- [ ] Inbound webhooks verify signatures, timestamps, schemas, event IDs, and idempotency.
+- [ ] Tenants, merchants, resources, amounts, and states reconcile against authoritative records.
+- [ ] Timeouts, retries, rate limits, queues, dead-letter queues, and reconciliation are engineered.
+- [ ] Logs, traces, and alerts do not leak secrets or unnecessary data.
+- [ ] Tests cover bad credentials, forged payloads, replays, inconsistent data, and vendor outages.
+- [ ] Procedures exist to pause integrations, revoke credentials, respond to incidents, and offboard services.
+- [ ] Inventories and diagrams are reviewed whenever endpoints, scopes, data, or subprocessors change.
 
-## Kết luận
+## Conclusion
 
-Mỗi kết nối bên thứ ba tạo thêm một đường dữ liệu và một ranh giới tin cậy cần quản lý. Hãy biết dữ liệu nào đi đâu, ai có thể truy cập, credential cấp quyền gì, thông điệp được xác minh ra sao và dữ liệu được giữ trong bao lâu. Kiểm soát outbound, inbound, quyền, nhà thầu phụ, khả năng phục hồi và quy trình ngừng tích hợp giúp giới hạn tác động khi một thành phần bên ngoài bị lỗi hoặc bị xâm nhập.
+Every third-party connection adds a data path and a trust boundary that must be governed. Know what data goes where, who can access it, which privileges credentials carry, how messages are verified, and how long data is retained. Controlling outbound flows, inbound flows, permissions, subprocessors, resilience, and offboarding limits the blast radius when an external component fails or is compromised.

@@ -1,20 +1,20 @@
-# Đánh cắp token, phát lại và lạm dụng token chưa hết hạn
+# Token Theft, Replay, and Abuse of Unexpired Tokens
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Tấn công JWT  
-> **Phạm vi:** Phân tích việc đánh cắp, phát lại và lạm dụng token còn hiệu lực ở mức JWT, OAuth và bảo mật hệ thống; không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** JWT Attacks  
+> **Scope:** Analysis of theft, replay, and abuse of active tokens at the JWT, OAuth, and system-security layers; independent of Java, Spring, or any specific framework.
 
-Một access token có thể được ký hoàn toàn hợp lệ nhưng vẫn bị sử dụng trái phép nếu attacker đánh cắp được nó. Với **bearer token**, bên nắm giữ token có thể gửi token tới resource server và được xử lý như bên sở hữu hợp lệ, miễn là token còn hiệu lực và các điều kiện xác minh khác đạt.
+An access token can be completely validly signed and still be abused if an attacker steals it. With a **bearer token**, whoever holds the token can present it to a resource server and be treated as the legitimate holder, provided the token has not expired and all remaining verification checks pass.
 
-Tấn công này không cần phá chữ ký JWT, biết private key của issuer hoặc sửa payload. Attacker chỉ cần lấy được một bản sao token hợp lệ rồi phát lại trước khi token hết hạn hoặc bị thu hồi. Nếu token có scope rộng, audience lớn, lifetime dài hoặc có thể dùng để lấy token mới, thiệt hại có thể vượt xa một request đơn lẻ.
+This attack requires neither breaking JWT signatures, knowing the issuer's private key, nor altering the payload. An attacker merely obtains a copy of a valid token and replays it before it expires or is revoked. If the token carries broad scopes, wide audiences, long lifetimes, or can obtain fresh tokens, the damage can extend far beyond a single request.
 
-Phòng vệ cần xử lý cả chuỗi: **ngăn token rò rỉ → hạn chế giá trị token → ràng buộc token với bên gửi khi phù hợp → phát hiện replay → thu hồi nhanh → điều tra hành động đã xảy ra**. Chỉ kiểm tra chữ ký và claim exp là chưa đủ để phát hiện token đã bị sao chép.
+Defense requires addressing the entire chain: **prevent token leakage → limit token value → bind tokens to senders where appropriate → detect replay → revoke quickly → investigate actions taken**. Checking only signatures and `exp` cannot detect that a token has been copied.
 
-## 1. Bearer token và bản chất của replay
+## 1. Bearer Tokens and the Nature of Replay
 
-### 1.1. Vì sao người giữ token có thể sử dụng nó?
+### 1.1. Why Can Anyone Holding the Token Use It?
 
-Bearer token là credential mà quyền sử dụng gắn với việc nắm giữ token. Client gửi token trong request, thường qua Authorization header:
+A bearer token is a credential whose authority comes from possession. Clients send the token in requests, typically via the `Authorization` header:
 
 ~~~http
 GET /accounts/42 HTTP/1.1
@@ -22,185 +22,185 @@ Host: api.example.com
 Authorization: Bearer eyJhbGciOi...
 ~~~
 
-Resource server kiểm tra token theo profile: chữ ký hoặc trạng thái introspection, issuer, audience, token type, thời hạn, scope và quyền trên tài nguyên. Nếu mọi điều kiện đạt, request có thể được chấp nhận.
+The resource server validates the token per profile: signature or introspection status, issuer, audience, token type, expiration, scopes, and resource permissions. If all checks pass, the request may be accepted.
 
-Trong mô hình bearer thông thường, server không có bằng chứng mật mã cho biết người gửi hiện tại có phải đúng thiết bị hoặc tiến trình đã nhận token ban đầu hay không. Một bản sao token có thể được gửi từ thiết bị khác.
+In the standard bearer model, the server lacks cryptographic proof of whether the current sender is the original device or process that received the token. A copied token can be transmitted from a different device.
 
-### 1.2. Token replay là gì?
+### 1.2. What Is Token Replay?
 
-**Token replay** là việc sử dụng lại một token đã được phát hành và còn được chấp nhận để thực hiện request khác hoặc lặp lại request trước đó.
+**Token replay** is reusing an already issued and still-accepted token to make another request or repeat an earlier request.
 
-Có hai dạng thường gặp:
+Two common forms:
 
-- **Replay credential:** attacker lấy access token rồi dùng nó cho request mới trong phạm vi audience/scope của token.
-- **Replay request:** attacker ghi lại một request đã được xác thực rồi gửi lại request đó, có thể nhằm lặp lại một hành động như tạo đơn hàng hoặc chuyển trạng thái.
+- **Credential replay:** an attacker steals an access token and uses it for new requests within the token's audience/scope.
+- **Request replay:** an attacker captures an authenticated request and resends it, potentially aiming to repeat an action such as creating an order or transitioning state.
 
-Hai dạng này có thể cùng xảy ra nhưng không giống nhau. Một access token bearer thường được thiết kế để dùng cho nhiều request trong thời gian hiệu lực; vì vậy, chỉ đánh dấu token đã dùng một lần không phù hợp với mọi access token. Với hành động nghiệp vụ không được phép lặp, cần thêm chống replay ở cấp request/giao dịch.
+Both can occur together, yet they are not identical. A bearer access token is typically designed for reuse across many requests during its validity window; hence marking a token single-use does not fit every access token. For non-repeatable business actions, add request/transaction-level anti-replay.
 
-### 1.3. JWT hợp lệ không đồng nghĩa request hợp lệ
+### 1.3. A Valid JWT Does Not Equal a Valid Request
 
-Chữ ký JWT xác nhận payload được ký bởi khóa tương ứng và chưa bị thay đổi kể từ khi ký, theo giả định khóa an toàn. Nó không chứng minh:
+A JWT signature confirms the payload was signed by the corresponding key and has remained unaltered since signing, assuming the key is secure. It does not prove:
 
-- Token vẫn thuộc về người đang gửi request.
-- Token chưa bị sao chép.
-- Session hoặc grant chưa bị thu hồi.
-- Người dùng vẫn còn quyền ở thời điểm hiện tại.
-- Request chưa từng được thực hiện.
-- Nội dung giao dịch hiện tại là ý định thật của người dùng.
+- The token still belongs to the sender making the request.
+- The token has not been copied.
+- The session or grant has not been revoked.
+- The user still holds those permissions right now.
+- The request has never been executed before.
+- The current transaction reflects the user's genuine intent.
 
-Nếu token bị đánh cắp, attacker có thể gửi nguyên token không chỉnh sửa. Chữ ký vẫn hợp lệ; resource server cần các tín hiệu khác để ngăn hoặc phát hiện việc sử dụng trái phép.
+If a token is stolen, the attacker can send the intact token unmodified. The signature remains valid; resource servers need additional signals to prevent or detect unauthorized use.
 
-## 2. Điều kiện để token bị đánh cắp có thể bị lạm dụng
+## 2. Conditions Required to Abuse a Stolen Token
 
-Attacker thường cần đồng thời có:
+An attacker typically needs simultaneously:
 
-1. Một bản sao token hoặc khả năng sử dụng token trong runtime của nạn nhân.
-2. Token chưa hết hạn và chưa bị thu hồi/chặn.
-3. Một resource server chấp nhận token đó.
-4. Audience phù hợp với resource server.
-5. Scope/permission đủ cho hành động mục tiêu.
-6. Không có sender constraint mà attacker không thể đáp ứng.
-7. Không có kiểm tra trạng thái, replay hoặc risk signal đủ mạnh để từ chối request.
+1. A copy of the token or the ability to invoke it inside the victim's runtime.
+2. A token that is unexpired and not revoked/blocked.
+3. A resource server that accepts the token.
+4. An audience matching that resource server.
+5. Scopes/permissions sufficient for the target action.
+6. Absence of a sender constraint the attacker cannot satisfy.
+7. Absence of state, replay, or risk checks strong enough to reject the request.
 
 ~~~mermaid
 flowchart TD
-    A[Token bị lộ] --> B{Token còn hiệu lực?}
-    B -->|Không| X[Từ chối]
-    B -->|Có| C{Audience và token type phù hợp?}
-    C -->|Không| X
-    C -->|Có| D{Có sender constraint?}
-    D -->|Có| E{Attacker chứng minh được key/certificate?}
-    E -->|Không| X
-    E -->|Có| F[Kiểm tra quyền và trạng thái]
-    D -->|Không| F
-    F --> G{Scope, resource và trạng thái đạt?}
-    G -->|Có| H[Request có thể được chấp nhận]
-    G -->|Không| X
+    A[Token exposed] --> B{Is token still valid?}
+    B -->|No| X[Reject]
+    B -->|Yes| C{Audience and token type match?}
+    C -->|No| X
+    C -->|Yes| D{Has sender constraint?}
+    D -->|Yes| E{Can attacker prove key/certificate?}
+    E -->|No| X
+    E -->|Yes| F[Check permissions and state]
+    D -->|No| F
+    F --> G{Scope, resource, and state pass?}
+    G -->|Yes| H[Request may be accepted]
+    G -->|No| X
 ~~~
 
-Sơ đồ mô tả các lớp kiểm tra điển hình. Một hệ thống có thể thêm kiểm tra session, risk score, thiết bị, giao dịch hoặc xác thực tăng cường.
+This diagram shows typical verification layers. Systems may add session checks, risk scores, device signals, transaction checks, or step-up authentication.
 
-### 2.1. Token phải còn trong cửa sổ chấp nhận
+### 2.1. The Token Must Still Be Within Its Acceptance Window
 
-Attacker thường tận dụng khoảng thời gian từ lúc token bị lộ tới lúc token hết hạn hoặc bị thu hồi. Cửa sổ này phụ thuộc:
+Attackers exploit the window between token exposure and expiration or revocation. That window depends on:
 
-- Thời hạn access token.
-- Clock skew/leeway của verifier.
-- Thời gian cache trạng thái active.
-- Độ trễ truyền sự kiện thu hồi.
-- Thời gian phát hiện và phản ứng của đội vận hành.
-- Khả năng refresh hoặc exchange token.
+- Access token lifetime.
+- Verifier clock skew/leeway.
+- Active-state cache TTL.
+- Revocation event propagation delay.
+- Operations detection and response time.
+- Ability to refresh or exchange tokens.
 
-Claim exp không tự xóa token khỏi thiết bị và không tự thu hồi bản sao đã bị đánh cắp. Nó chỉ giúp verifier từ chối token sau thời điểm hết hạn theo policy.
+The `exp` claim neither deletes tokens from devices nor revokes stolen copies. It only instructs verifiers to reject tokens past expiration per policy.
 
-### 2.2. Audience và scope quyết định phạm vi thiệt hại
+### 2.2. Audience and Scope Bound the Blast Radius
 
-Token có audience hẹp chỉ dùng được ở resource server được chỉ định. Scope tối thiểu giới hạn hành động attacker có thể thử thực hiện.
+A token with a narrow audience works only at the designated resource server. Minimal scopes restrict which actions an attacker can attempt.
 
-Một token có nhiều audience hoặc quyền quản trị rộng sẽ tạo phạm vi lạm dụng lớn hơn. Không cấp một access token dùng chung cho nhiều API chỉ để đơn giản hóa client nếu các resource có ranh giới tin cậy khác nhau.
+A token carrying multiple audiences or broad admin permissions creates a larger abuse surface. Never mint a shared access token across unrelated APIs merely to simplify clients when resources have distinct trust boundaries.
 
-### 2.3. Access token và refresh token có giá trị khác nhau
+### 2.3. Access Tokens and Refresh Tokens Have Different Value
 
-Access token thường cấp quyền truy cập resource trong một khoảng thời gian. Refresh token có thể cho phép lấy access token mới và vì vậy có giá trị lâu dài hơn.
+Access tokens grant resource access for a bounded period. Refresh tokens can obtain fresh access tokens and therefore carry longer-lived value.
 
-Nếu refresh token bị lộ, attacker có thể duy trì quyền truy cập qua nhiều access token kế tiếp, tùy grant, rotation và reuse detection. Việc chỉ rút ngắn access token lifetime không đủ nếu refresh token vẫn bị đánh cắp và có thể tiếp tục dùng.
+If a refresh token leaks, an attacker can sustain access across successive access tokens, depending on grant rules, rotation, and reuse detection. Shortening access token lifetimes alone is insufficient if refresh tokens can still be stolen and used.
 
-## 3. Các nguồn làm lộ token
+## 3. Sources of Token Exposure
 
-### 3.1. Browser storage và XSS
+### 3.1. Browser Storage and XSS
 
-Nếu access token hoặc refresh token được lưu trong localStorage/sessionStorage, JavaScript cùng origin có thể đọc dữ liệu. XSS hoặc script bên thứ ba bị xâm phạm có thể lấy token.
+If access tokens or refresh tokens are stored in `localStorage`/`sessionStorage`, same-origin JavaScript can read them. XSS or compromised third-party scripts can exfiltrate tokens.
 
-Các nguồn XSS gồm:
+XSS vectors include:
 
-- Nội dung do người dùng gửi được render không an toàn.
-- DOM injection hoặc dữ liệu URL được đưa vào HTML.
-- Dependency frontend hoặc script CDN bị xâm phạm.
-- Tag manager, analytics, widget hoặc script nhúng có quyền chạy trong trang.
-- Tài khoản triển khai hoặc pipeline phát hành frontend bị chiếm quyền.
+- Unsafely rendered user-submitted content.
+- DOM injection or URL data fed into HTML.
+- Compromised frontend dependencies or CDN scripts.
+- Tag managers, analytics, widgets, or embedded scripts with page execution rights.
+- Compromised deployment accounts or frontend release pipelines.
 
-Ngay cả khi token không bị exfiltrate, XSS vẫn có thể gọi API trong phiên hiện tại bằng quyền của người dùng. HttpOnly cookie có thể ngăn JavaScript đọc cookie nhưng không ngăn script độc hại thực hiện request same-origin.
+Even if a token is never exfiltrated, XSS can call APIs inside the active session with the user's authority. `HttpOnly` cookies prevent JavaScript from reading the cookie, yet do not prevent malicious scripts from issuing same-origin requests.
 
-### 3.2. Log, tracing và hệ thống quan sát
+### 3.2. Logs, Tracing, and Observability Systems
 
-Token có thể vô tình xuất hiện trong:
+Tokens can accidentally appear in:
 
-- Authorization header được ghi nguyên văn.
-- Log request/response tại gateway, proxy hoặc API.
+- Verbatim `Authorization` headers logged on servers.
+- Gateway, proxy, or API request/response logs.
 - Distributed tracing span attributes.
-- Error report, crash dump hoặc debug snapshot.
-- Analytics event hoặc telemetry frontend.
-- Công cụ hỗ trợ người dùng thu thập request.
+- Error reports, crash dumps, or debug snapshots.
+- Frontend analytics events or telemetry.
+- Support tools capturing request payloads.
 
-Hệ thống quan sát thường được chia sẻ giữa nhiều nhóm và lưu giữ lâu. Một token xuất hiện trong log có thể được sao chép qua nhiều hệ thống và khó thu hồi toàn bộ bản sao.
+Observability systems are often shared across teams and retained long-term. A token written to logs can be replicated across systems and become hard to purge completely.
 
-### 3.3. URL, browser history và referrer
+### 3.3. URLs, Browser History, and Referrers
 
-Không đặt bearer token trong query string hoặc URL. URL có thể xuất hiện trong:
+Never place bearer tokens in query strings or URLs. URLs can end up in:
 
-- Browser history và bookmark.
-- Access log của web server/proxy.
-- Referrer header trong một số luồng điều hướng.
-- Screenshot, clipboard hoặc hệ thống hỗ trợ.
-- Công cụ phân tích lưu trang và sự kiện.
+- Browser history and bookmarks.
+- Web server/proxy access logs.
+- `Referrer` headers during certain navigations.
+- Screenshots, clipboards, or support systems.
+- Analytics tools recording page views and events.
 
-Với OAuth callback, cần tuân thủ đúng authorization flow và bảo vệ authorization code, state, nonce; không biến URL thành nơi truyền access token.
+For OAuth callbacks, adhere to proper authorization flows and protect authorization codes, `state`, and `nonce`; never turn URLs into a transport for access tokens.
 
-### 3.4. Thiết bị đầu cuối và extension
+### 3.4. Endpoints and Browser Extensions
 
-Malware, extension có quyền rộng, phần mềm điều khiển từ xa hoặc tài khoản hệ điều hành bị chiếm có thể đọc dữ liệu trình duyệt, chặn request hoặc điều khiển phiên đã đăng nhập.
+Malware, over-privileged browser extensions, remote-control software, or compromised OS accounts can read browser data, intercept requests, or hijack active sessions.
 
-Sender-constrained token không giúp nhiều nếu attacker kiểm soát chính tiến trình client và có thể gọi thao tác ký bằng private key.
+Sender-constrained tokens offer limited help if an attacker controls the client process itself and can invoke private-key signing operations.
 
-### 3.5. Service-to-service và hạ tầng
+### 3.5. Service-to-Service and Infrastructure
 
-Token có thể bị lộ khi:
+Tokens can leak when:
 
-- Một service ghi token vào log hoặc truyền token qua queue không được bảo vệ.
-- Credential bị nhúng vào image, repository, CI/CD variable hoặc file cấu hình.
-- Backup/snapshot chứa token hoặc dữ liệu phiên.
-- Proxy/gateway bị xâm phạm.
-- Token bị chuyển tiếp tới service không cần quyền sử dụng.
-- Một service có quyền rộng bị lợi dụng làm confused deputy.
+- A service logs tokens or pushes them onto unprotected queues.
+- Credentials are embedded in images, repositories, CI/CD variables, or config files.
+- Backups/snapshots contain tokens or session state.
+- A proxy/gateway is compromised.
+- Tokens are forwarded to downstream services that do not need that authority.
+- An over-privileged service is exploited as a confused deputy.
 
-Không chỉ browser mới là nguồn rò rỉ. Mọi thành phần có thể quan sát hoặc lưu Authorization header đều thuộc threat model.
+Browsers are not the only leak surface. Any component able to observe or store `Authorization` headers belongs in the threat model.
 
-### 3.6. Người dùng và quy trình vận hành
+### 3.6. Users and Operational Workflows
 
-Token có thể bị chia sẻ qua chat, ticket, email, ảnh chụp màn hình hoặc công cụ hỗ trợ. Nhân viên có thể sao chép request mẫu có chứa token thật vào tài liệu hoặc issue công khai.
+Tokens can be pasted into chats, tickets, emails, screenshots, or support tools. Staff may copy sample requests containing live tokens into docs or public issues.
 
-Tài liệu hướng dẫn, bug report và test fixture phải dùng token giả, không dùng bearer credential còn hoạt động.
+Documentation, bug reports, and test fixtures must use mock tokens, never live bearer credentials.
 
-## 4. Chuỗi tấn công đánh cắp và phát lại
+## 4. Token Theft and Replay Chains
 
-### 4.1. Kịch bản: access token bị lộ từ frontend
+### 4.1. Scenario: Access Token Exposed from Frontend
 
-Giả sử một SPA lưu access token trong browser storage:
+Suppose an SPA stores an access token in browser storage:
 
-1. Người dùng đăng nhập và nhận access token.
-2. Ứng dụng lưu token phía client để gọi API.
-3. Một lỗ hổng XSS hoặc script bên thứ ba bị xâm phạm chạy trong origin.
-4. Script đọc được token hoặc gọi API thay người dùng.
-5. Nếu token bị gửi ra ngoài, attacker có thể dùng bản sao từ môi trường khác.
-6. Resource server xác minh chữ ký, issuer, audience và exp; các bước này đều có thể thành công.
-7. Nếu không có sender constraint, trạng thái thu hồi hoặc risk control phù hợp, request trái phép có thể được chấp nhận.
+1. The user logs in and receives an access token.
+2. The app stores the token client-side for API calls.
+3. An XSS flaw or compromised third-party script executes in the origin.
+4. The script reads the token or calls APIs on behalf of the user.
+5. If exfiltrated, the attacker replays the copy from another environment.
+6. The resource server checks signature, issuer, audience, and `exp`; all pass.
+7. Without sender constraints, revocation state, or risk controls, unauthorized requests succeed.
 
-### 4.2. Kịch bản: token lộ trong log
+### 4.2. Scenario: Token Exposed in Logs
 
-1. Gateway ghi nguyên Authorization header để debug.
-2. Log được chuyển tới hệ thống tập trung và cấp quyền cho nhiều nhóm.
-3. Một tài khoản log viewer bị chiếm hoặc log được xuất ra nơi không an toàn.
-4. Attacker lấy token còn hạn.
-5. Attacker phát lại token từ một client khác.
-6. API chỉ kiểm tra token theo bearer semantics nên không biết token đã bị sao chép.
+1. A gateway logs raw `Authorization` headers for debugging.
+2. Logs flow into a centralized platform accessible to many teams.
+3. A log-viewer account is compromised or logs are exported insecurely.
+4. The attacker extracts an unexpired token.
+5. The attacker replays the token from another client.
+6. The API enforces only bearer semantics and cannot tell the token was copied.
 
-### 4.3. Kịch bản: refresh token bị đánh cắp
+### 4.3. Scenario: Refresh Token Stolen
 
-1. Refresh token dài hạn bị lộ từ storage hoặc backup.
-2. Attacker gửi refresh token tới authorization server.
-3. Nếu token còn active và không bị ràng buộc sender, server có thể cấp access token mới.
-4. Attacker tiếp tục dùng access token mới sau khi access token cũ hết hạn.
-5. Nếu hệ thống dùng refresh token rotation nhưng không phát hiện reuse hoặc không thu hồi family đúng cách, attacker có thể duy trì quyền truy cập.
+1. A long-lived refresh token leaks from storage or a backup.
+2. The attacker sends the refresh token to the authorization server.
+3. If active and unconstrained by sender, the server mints a fresh access token.
+4. The attacker continues access after the old access token expires.
+5. If refresh token rotation lacks reuse detection or proper family revocation, the attacker retains persistent access.
 
 ~~~mermaid
 sequenceDiagram
@@ -208,413 +208,413 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Resource Server
     participant A as Attacker
-    U->>AS: Đăng nhập và xin token
+    U->>AS: Authenticate and request tokens
     AS-->>U: Access token + refresh token
-    U->>U: Token bị lưu hoặc rò rỉ
-    U-->>A: Token bị đánh cắp (ngoài ý muốn)
-    A->>RS: Phát lại access token còn hạn
-    RS-->>A: Request có thể được chấp nhận nếu không có lớp chặn
-    A->>AS: Dùng refresh token bị lộ
-    AS-->>A: Có thể cấp access token mới nếu refresh token còn active
+    U->>U: Token stored or leaked
+    U-->>A: Token stolen (unintended)
+    A->>RS: Replay unexpired access token
+    RS-->>A: Request may be accepted if no blocking layer exists
+    A->>AS: Present leaked refresh token
+    AS-->>A: May mint new access token if refresh token remains active
 ~~~
 
-Sơ đồ mô tả một khả năng tấn công. Kết quả thực tế phụ thuộc loại token, sender constraint, rotation, trạng thái grant và policy của authorization/resource server.
+This diagram illustrates one possible attack path. Real outcomes depend on token type, sender constraints, rotation, grant status, and authorization/resource server policies.
 
-## 5. Lạm dụng token theo từng loại
+## 5. Token Abuse by Token Type
 
-| Loại token | Khả năng lạm dụng khi bị lộ | Điều cần kiểm soát |
+| Token type | Abuse potential when exposed | What to control |
 |---|---|---|
-| Access token | Gọi API trong audience, scope và lifetime | Lifetime, audience, scope, revocation, sender constraint |
-| Refresh token | Xin access token mới hoặc duy trì phiên | Rotation, reuse detection, grant/session revocation, sender constraint |
-| ID token | Phát lại thông tin xác thực trong flow sai hoặc làm lộ dữ liệu định danh | OIDC validation, nonce, audience/client binding, session policy |
-| Password reset token | Đặt lại mật khẩu nếu token còn hiệu lực | Một lần dùng, ràng buộc tài khoản, thời hạn ngắn, trạng thái server-side |
-| Email verification token | Xác minh địa chỉ hoặc kích hoạt tài khoản | Một lần dùng, đúng subject/email, thời hạn ngắn |
-| Transaction/action token | Lặp lại hoặc xác nhận hành động | Nonce, transaction binding, atomic consume, xác nhận ý định |
-| Service token | Gọi API nội bộ trong quyền của service | Audience hẹp, workload identity, scope tối thiểu, sender constraint |
+| Access token | Call APIs within audience, scope, and lifetime | Lifetime, audience, scope, revocation, sender constraints |
+| Refresh token | Obtain new access tokens or sustain sessions | Rotation, reuse detection, grant/session revocation, sender constraints |
+| ID token | Replay auth assertions in wrong flows or expose identity data | OIDC validation, `nonce`, audience/client binding, session policy |
+| Password reset token | Reset passwords while still valid | Single-use, account binding, short lifetime, server-side state |
+| Email verification token | Verify addresses or activate accounts | Single-use, exact subject/email, short lifetime |
+| Transaction/action token | Repeat or confirm actions | `nonce`, transaction binding, atomic consume, intent confirmation |
+| Service token | Call internal APIs with service privileges | Narrow audience, workload identity, least-privilege scopes, sender constraints |
 
-Không phải mọi JWT đều là OAuth access token. Cần xác định profile và hành vi của endpoint trước khi quyết định cách thu hồi hoặc chống replay.
+Not every JWT is an OAuth access token. Determine endpoint profiles and behavior before choosing revocation or anti-replay controls.
 
-### 5.1. ID token không phải access token
+### 5.1. ID Tokens Are Not Access Tokens
 
-ID token trong OpenID Connect cung cấp thông tin xác thực cho client. Nó được kiểm tra theo OIDC, bao gồm issuer, audience/client ID, thời hạn, nonce khi áp dụng và các quy tắc flow liên quan.
+OpenID Connect ID Tokens supply authentication context to clients. They are verified under OIDC rules, including issuer, audience/client ID, expiration, `nonce` when applicable, and flow-specific rules.
 
-Không gửi ID token tới resource API như bearer access token. Nếu ID token bị đánh cắp, tác động phụ thuộc cách client quản lý session và liệu hệ thống có nhầm lẫn ID token với access token hay không.
+Never send ID Tokens to resource APIs as bearer access tokens. If an ID Token is stolen, impact depends on how clients manage sessions and whether systems confuse ID Tokens with access tokens.
 
-### 5.2. Token một lần phải có trạng thái server-side
+### 5.2. One-Time Tokens Must Track Server-Side State
 
-Với password reset, email verification hoặc transaction token, chỉ kiểm tra chữ ký và exp không bảo đảm token chỉ dùng một lần. Server cần lưu trạng thái consumed/revoked và cập nhật nguyên tử để hai request đồng thời không cùng sử dụng thành công.
+For password reset, email verification, or transaction tokens, verifying signature and `exp` alone does not enforce single use. The server must store consumed/revoked state and update it atomically so concurrent requests cannot both succeed.
 
-## 6. JWT và giới hạn của exp, jti, chữ ký
+## 6. JWTs and the Limits of `exp`, `jti`, and Signatures
 
-### 6.1. exp giới hạn thời gian, không ngăn replay trong thời hạn
+### 6.1. `exp` Bounds Time, Not Replay Within Lifetime
 
-Claim exp giúp verifier từ chối token sau thời điểm hết hạn. Trước thời điểm đó, token bearer vẫn có thể được dùng lại nhiều lần nếu contract cho phép.
+`exp` lets verifiers reject tokens after expiration. Prior to that instant, bearer tokens can still be replayed repeatedly if permitted by contract.
 
-Access token ngắn hạn giảm cửa sổ khai thác, nhưng:
+Short-lived access tokens shrink the exploitation window, yet:
 
-- Không ngăn attacker dùng token ngay sau khi đánh cắp.
-- Không thu hồi token đã bị sao chép.
-- Không chặn refresh token bị lộ.
-- Không bảo đảm mọi verifier có đồng hồ và leeway giống nhau.
+- They do not stop an attacker using the token immediately after theft.
+- They do not revoke copied tokens.
+- They do not block compromised refresh tokens.
+- They do not guarantee identical clocks and leeway across all verifiers.
 
-### 6.2. jti không tự chống replay
+### 6.2. `jti` Does Not Automatically Prevent Replay
 
-Claim jti là JWT ID. Nó có thể giúp nhận diện token và hỗ trợ denylist hoặc audit, nhưng chỉ có jti không làm token trở thành one-time token.
+`jti` is the JWT ID. It helps identify tokens and supports denylists or auditing, yet having a `jti` does not make a token single-use.
 
-Để dùng jti chống replay, hệ thống phải:
+To use `jti` against replay, a system must:
 
-- Bảo đảm jti duy nhất trong namespace đã định nghĩa.
-- Lưu trạng thái đã dùng/đã thu hồi ở server-side.
-- Tra cứu hoặc đồng bộ trạng thái ở verifier.
-- Xử lý atomic khi nhiều request đến đồng thời.
-- Giữ record đủ lâu theo exp, leeway và policy.
+- Guarantee `jti` uniqueness within a defined namespace.
+- Store used/revoked state server-side.
+- Query or synchronize state across verifiers.
+- Handle concurrency atomically when multiple requests arrive together.
+- Retain records long enough across `exp`, leeway, and policy windows.
 
-Với access token thông thường, cùng một jti có thể xuất hiện trong nhiều request hợp lệ. Không đánh dấu jti đã dùng sau request đầu tiên trừ khi contract định nghĩa token/request chỉ được dùng một lần.
+For standard access tokens, the same `jti` legitimately appears across many requests. Never mark a `jti` consumed after the first request unless the contract explicitly defines the token/request as single-use.
 
-### 6.3. Chữ ký hợp lệ không chứng minh người gửi là chủ token
+### 6.3. A Valid Signature Does Not Prove the Sender Owns the Token
 
-Nếu attacker lấy token nguyên vẹn, chữ ký vẫn hợp lệ. Chữ ký bảo vệ tính toàn vẹn và nguồn phát hành; nó không ràng buộc token với thiết bị hoặc private key của client.
+If an attacker obtains an intact token, its signature remains valid. Signatures protect integrity and origin; they do not bind the token to a client's device or private key.
 
-Để ràng buộc bên gửi, cân nhắc sender-constrained token như DPoP hoặc mTLS certificate-bound access token. Các cơ chế này yêu cầu proof/certificate phù hợp khi sử dụng token.
+To bind the sender, consider sender-constrained tokens such as DPoP or mTLS certificate-bound access tokens. These require matching proof/certificate presentation upon use.
 
-### 6.4. JWT không mặc định được mã hóa
+### 6.4. JWTs Are Not Encrypted by Default
 
-JWS JWT thường chỉ được Base64url-encode header và payload rồi ký/MAC. Bất kỳ ai có token đều có thể đọc payload; chữ ký không che giấu claims.
+JWS JWTs normally merely Base64url-encode the header and payload and sign/MAC them. Anyone holding the token can read the payload; signatures do not conceal claims.
 
-Không đưa mật khẩu, secret, private key hoặc dữ liệu nhạy cảm không cần thiết vào payload. JWE có thể bảo vệ tính bí mật của nội dung, nhưng không ngăn việc sử dụng lại một bearer token đã giải mã/đánh cắp nếu giao thức vẫn cho phép bearer semantics.
+Never put passwords, secrets, private keys, or unnecessary sensitive data inside payloads. JWE protects confidentiality of contents, yet does not prevent replay of a stolen/decrypted bearer token if the protocol still permits bearer semantics.
 
-## 7. Biện pháp giảm nguy cơ đánh cắp token
+## 7. Reducing Token Theft Risk
 
-### 7.1. Bảo vệ token trong quá trình truyền
+### 7.1. Protect Tokens in Transit
 
-- Dùng HTTPS/TLS cho toàn bộ đường truyền có token.
-- Không gửi bearer token trong URL.
-- Không chuyển token tới domain hoặc service không thuộc audience.
-- Không ghi Authorization header nguyên văn vào log.
-- Bảo vệ kết nối giữa gateway và backend.
-- Kiểm soát redirect để token không bị gửi tới host ngoài ý muốn.
-- Tránh đưa token vào query, analytics event, exception hoặc telemetry.
+- Use HTTPS/TLS on all paths carrying tokens.
+- Never pass bearer tokens in URLs.
+- Never forward tokens to domains or services outside their audience.
+- Never log raw `Authorization` headers.
+- Protect connections between gateways and backends.
+- Control redirects so tokens are never sent to unintended hosts.
+- Keep tokens out of query strings, analytics events, exceptions, and telemetry.
 
-TLS bảo vệ token trên đường truyền khỏi người nghe lén thụ động, nhưng không ngăn token bị lấy từ endpoint, log hoặc thiết bị đã bị xâm phạm.
+TLS protects tokens against passive eavesdropping in transit, yet does not protect against compromised endpoints, logs, or devices.
 
-### 7.2. Lưu trữ phía browser
+### 7.2. Browser Storage
 
-Với ứng dụng trình duyệt:
+For browser applications:
 
-- Tránh lưu refresh token dài hạn trong localStorage/sessionStorage nếu kiến trúc có lựa chọn phù hợp hơn.
-- Có thể giữ access token ngắn hạn trong memory để giảm persistence, nhưng XSS vẫn có thể sử dụng token trong runtime.
-- Cân nhắc Backend-for-Frontend (BFF): backend giữ OAuth tokens, browser chỉ giữ session cookie.
-- Nếu dùng cookie, cấu hình Secure, HttpOnly, SameSite và bảo vệ CSRF.
-- Ngăn XSS bằng output encoding, API DOM an toàn, CSP và kiểm soát dependency/script bên thứ ba.
-- Xóa state/token khi logout hoặc đổi tài khoản, đồng thời thu hồi session phía server nếu cần.
+- Avoid keeping long-lived refresh tokens in `localStorage`/`sessionStorage` when safer architectures exist.
+- Short-lived access tokens may be kept in memory to reduce persistence, though XSS can still use them at runtime.
+- Consider Backend-for-Frontend (BFF): the backend holds OAuth tokens while the browser holds only a session cookie.
+- If using cookies, set `Secure`, `HttpOnly`, `SameSite`, and CSRF defenses.
+- Prevent XSS via output encoding, safe DOM APIs, CSP, and dependency/third-party script controls.
+- Clear state/tokens on logout or account switch, and revoke server-side sessions when needed.
 
-HttpOnly giảm khả năng JavaScript đọc cookie nhưng không ngăn XSS thực hiện request same-origin trong phiên.
+`HttpOnly` prevents JavaScript from reading cookies yet does not stop XSS from issuing same-origin requests inside the session.
 
-### 7.3. Bảo vệ token ở backend và service
+### 7.3. Protect Tokens in Backends and Services
 
-- Không lưu token trong source code, image, repository hoặc cấu hình công khai.
-- Dùng secret manager/KMS phù hợp cho credential và khóa.
-- Phân quyền truy cập log, trace, backup và token store theo least privilege.
-- Redact Authorization header và cookie tại gateway, proxy, application log và tracing.
-- Giới hạn thời gian lưu trữ bản sao token.
-- Dùng workload identity hoặc cơ chế cấp token theo service thay vì chia sẻ một token quyền rộng.
-- Không chuyển tiếp token qua nhiều hop nếu service nhận không cần quyền đó.
+- Never store tokens in source code, images, repositories, or public configs.
+- Use secret managers/KMS appropriately for credentials and keys.
+- Restrict access to logs, traces, backups, and token stores under least privilege.
+- Redact `Authorization` headers and cookies at gateways, proxies, application logs, and tracing.
+- Cap retention periods for token copies.
+- Use workload identity or per-service token issuance instead of sharing a single over-privileged token.
+- Never forward tokens across multiple hops to services that do not need that authority.
 
-### 7.4. Hạn chế giá trị của token
+### 7.4. Limit Token Value
 
-- Audience càng hẹp càng tốt.
-- Scope/permission tối thiểu cho đúng thao tác.
-- Lifetime access token ngắn phù hợp mức rủi ro.
-- Không nhúng dữ liệu nhạy cảm không cần thiết.
-- Tách token theo resource hoặc trust domain khi phù hợp.
-- Giới hạn quyền của refresh token và client grant.
-- Với hành động nhạy cảm, yêu cầu xác thực tăng cường hoặc xác nhận giao dịch.
+- Keep audiences as narrow as possible.
+- Grant least-privilege scopes/permissions for the exact operations needed.
+- Keep access token lifetimes short relative to risk.
+- Omit unnecessary sensitive data.
+- Isolate tokens per resource or trust domain where appropriate.
+- Constrain refresh token privileges and client grants.
+- Require step-up authentication or transaction confirmation for sensitive actions.
 
-## 8. Biện pháp giảm khả năng replay
+## 8. Reducing Replay Risk
 
-### 8.1. Sender-constrained token
+### 8.1. Sender-Constrained Tokens
 
-Sender-constrained token gắn access token với public key hoặc certificate của client:
+Sender-constrained tokens bind access tokens to a client's public key or certificate:
 
-- **DPoP (RFC 9449):** client ký proof cho từng request. Proof ràng buộc với key, method, URI và access token; resource server kiểm tra jti, iat, nonce khi áp dụng và key binding.
-- **mTLS (RFC 8705):** access token được ràng buộc với thumbprint client certificate. Resource server xác minh certificate trong kết nối TLS và so khớp với claim cnf.
+- **DPoP (RFC 9449):** the client signs a per-request proof bound to key, method, URI, and access token; the resource server checks `jti`, `iat`, `nonce` if applicable, and key binding.
+- **mTLS (RFC 8705):** the access token is bound to a client certificate thumbprint. The resource server validates the certificate on the TLS connection and matches it against `cnf`.
 
-Attacker chỉ có token mà không có private key/certificate tương ứng khó sử dụng token từ một client khác. Nếu attacker kiểm soát client hoặc lấy cả key, lớp bảo vệ này có thể bị vượt qua.
+An attacker holding only the token without the private key/certificate struggles to use the token from another client. If the attacker compromises the client itself or steals the key as well, this layer can be bypassed.
 
-### 8.2. DPoP proof replay khác access token replay
+### 8.2. DPoP Proof Replay Differs from Access Token Replay
 
-DPoP dùng một proof JWT cho request. Resource server cần kiểm tra:
+DPoP uses one proof JWT per request. The resource server must check:
 
-- Chữ ký proof và public JWK.
-- Thumbprint khớp cnf.jkt trong access token đã xác minh.
-- htm và htu khớp request.
-- ath khớp access token gửi cùng request tại resource server.
-- iat nằm trong cửa sổ cho phép.
-- jti proof chưa được chấp nhận trước đó.
-- Nonce nếu server yêu cầu.
+- Proof signature and public JWK.
+- Thumbprint matches `cnf.jkt` in the verified access token.
+- `htm` and `htu` match the request.
+- `ath` matches the access token sent alongside the request at the resource server.
+- `iat` falls within the allowed window.
+- Proof `jti` has not already been accepted.
+- `nonce` if required by the server.
 
-Replay cache của DPoP proof không đồng nghĩa denylist access token. Access token có thể được dùng cho nhiều request, mỗi request cần proof mới. Ngược lại, một proof đã dùng không được chấp nhận lại trong replay window.
+A DPoP proof replay cache is not an access token denylist. An access token may be used across many requests, each with a fresh proof. Conversely, an already-used proof must not be accepted again within the replay window.
 
-### 8.3. mTLS certificate-bound token
+### 8.3. mTLS Certificate-Bound Tokens
 
-Authorization server ghi certificate thumbprint vào cnf.x5t#S256. Resource server so sánh với certificate client đã xác thực trong kết nối TLS.
+The authorization server embeds the certificate thumbprint in `cnf.x5t#S256`. The resource server compares it against the client certificate authenticated on the TLS connection.
 
-Nếu TLS kết thúc ở gateway, backend chỉ được tin certificate metadata được gateway xác minh và chuyển tiếp qua kênh nội bộ bảo vệ. Không tin header certificate do client tự gửi.
+If TLS terminates at a gateway, backends may trust certificate metadata only when verified by the gateway and forwarded over a protected internal channel. Never trust client-supplied certificate headers.
 
-### 8.4. Nonce và challenge cho hành động nhạy cảm
+### 8.4. Nonces and Challenges for Sensitive Actions
 
-Với hành động một lần hoặc giao dịch nhạy cảm, server có thể phát challenge/nonce gắn với:
+For single-use actions or sensitive transactions, servers can issue challenges/nonces bound to:
 
 - Transaction ID.
 - User/session.
-- Resource và hành động cụ thể.
-- Thời hạn ngắn.
-- Trạng thái chưa sử dụng.
+- Specific resource and action.
+- Short expiration.
+- Unused state.
 
-Client hoặc người dùng phải đáp ứng challenge theo flow được thiết kế. Server cần consume challenge nguyên tử để ngăn hai request đồng thời cùng thành công.
+Clients or users must fulfill the challenge per the designed flow. Servers must consume challenges atomically so concurrent requests cannot both succeed.
 
-Nonce ngẫu nhiên trong request không tự có giá trị nếu server không lưu hoặc xác minh trạng thái tương ứng.
+Random client nonces in requests carry no security value unless the server tracks and verifies corresponding state.
 
-### 8.5. Idempotency key cho request nghiệp vụ
+### 8.5. Idempotency Keys for Business Requests
 
-Idempotency key giúp server nhận diện request lặp lại của cùng một thao tác nghiệp vụ, ví dụ tạo thanh toán hoặc đặt hàng. Server lưu kết quả theo key và principal/resource phù hợp.
+Idempotency keys let servers recognize retries of the same business operation, such as creating a payment or order. The server stores results keyed by idempotency key and appropriate principal/resource.
 
-Idempotency key không phải credential và không thay thế authentication, authorization hoặc sender constraint. Nếu attacker có token hợp lệ và tạo idempotency key mới, request vẫn có thể được thực hiện nếu policy không có lớp kiểm tra khác.
+Idempotency keys are not credentials and never replace authentication, authorization, or sender constraints. An attacker holding a valid token can supply a fresh idempotency key and still execute requests unless blocked by other controls.
 
-### 8.6. IP, User-Agent và fingerprint chỉ là tín hiệu phụ
+### 8.6. IP, User-Agent, and Fingerprints Are Secondary Signals Only
 
-Thay đổi IP hoặc User-Agent có thể giúp phát hiện bất thường, nhưng không nên dùng riêng làm bằng chứng quyết định:
+IP or User-Agent shifts can help spot anomalies, yet should not act alone as decisive proof:
 
-- Người dùng di chuyển giữa mạng di động, Wi-Fi, VPN hoặc proxy.
-- Nhiều người có thể dùng chung IP.
-- User-Agent có thể bị giả mạo.
-- Fingerprint có thể thay đổi và gây tác động quyền riêng tư.
+- Users roam across cellular, Wi-Fi, VPNs, and proxies.
+- Many users share IP addresses.
+- User-Agents are trivial to spoof.
+- Fingerprints drift and raise privacy considerations.
 
-Kết hợp các tín hiệu này trong risk engine, giới hạn tốc độ hoặc step-up authentication; không coi chúng tương đương proof of possession.
+Combine these signals inside risk engines, rate limiters, or step-up triggers; never equate them with proof of possession.
 
-## 9. Thu hồi và giới hạn cửa sổ bị lạm dụng
+## 9. Revocation and Limiting the Abuse Window
 
-### 9.1. Xóa token phía client không đủ
+### 9.1. Client-Side Token Deletion Is Not Enough
 
-Logout có thể xóa token trong browser, nhưng attacker có thể đã sao chép token. Cần trạng thái phía server hoặc một cơ chế khiến token cũ không còn được chấp nhận.
+Logout can wipe tokens from a browser, yet an attacker may already hold a copy. Server-side state or a mechanism rendering old tokens unacceptable is required.
 
-Các lựa chọn:
+Options:
 
-- Denylist theo issuer + jti.
-- Thu hồi session hoặc grant.
-- Thu hồi refresh token/token family.
-- Introspection theo RFC 7662.
-- Credential/session version.
-- Chặn key identity trong sự cố khóa bị lộ.
+- Denylists keyed by issuer + `jti`.
+- Session or grant revocation.
+- Refresh token / token family revocation.
+- Introspection per RFC 7662.
+- Credential/session versioning.
+- Blocking key identities during key-compromise incidents.
 
-### 9.2. Access token ngắn hạn
+### 9.2. Short-Lived Access Tokens
 
-Lifetime ngắn giới hạn thời gian sử dụng của token bị lộ. Tuy nhiên, cần cân bằng:
+Short lifetimes limit how long an exposed token works. However, balance against:
 
-- Rủi ro replay.
-- Tải authorization server do refresh thường xuyên.
-- Khả năng cache và availability.
-- Độ trễ thu hồi.
-- Hành vi khi client offline hoặc mạng không ổn định.
+- Replay risk.
+- Authorization server load from frequent refreshes.
+- Caching and availability requirements.
+- Revocation latency.
+- Behavior when clients go offline or have unstable networks.
 
-Không chọn một thời hạn cố định cho mọi loại token. Refresh token, access token, ID token và token một lần có mục đích khác nhau.
+Do not pick a one-size-fits-all lifetime for every token type. Refresh tokens, access tokens, ID tokens, and one-time tokens serve different purposes.
 
-### 9.3. Refresh token rotation và reuse detection
+### 9.3. Refresh Token Rotation and Reuse Detection
 
-Với refresh token rotation:
+With refresh token rotation:
 
-1. Client dùng refresh token hiện tại.
-2. Authorization server phát refresh token mới và vô hiệu hóa token cũ.
-3. Nếu token cũ bị sử dụng lại, server có thể nhận diện dấu hiệu replay.
-4. Theo policy, server thu hồi token family/grant và yêu cầu xác thực lại.
+1. The client presents the current refresh token.
+2. The authorization server issues a new refresh token and invalidates the old one.
+3. If the old token is presented again, the server detects potential replay.
+4. Per policy, the server revokes the token family/grant and requires re-authentication.
 
-Rotation cần quản lý race condition và retry. Một client hợp lệ có thể gửi lại request do timeout; hệ thống cần phân biệt retry hợp lệ với reuse đáng ngờ theo thiết kế. Với public client, RFC 9700 khuyến nghị sender-constrained refresh token hoặc rotation có reuse detection theo điều kiện áp dụng.
+Rotation must account for race conditions and retries. Legitimate clients may retry timed-out requests; systems should distinguish legitimate retries from suspicious reuse by design. For public clients, RFC 9700 recommends sender-constrained refresh tokens or rotation with reuse detection under applicable conditions.
 
-### 9.4. Hybrid verification
+### 9.4. Hybrid Verification
 
-Resource server có thể xác minh JWT offline rồi tra cứu trạng thái tập trung theo jti, session, grant hoặc subject. Cache active phải bị giới hạn bởi ngân sách thu hồi; sự kiện revoke khẩn cấp phải thắng cache active cũ.
+Resource servers can verify JWTs offline and then query centralized status by `jti`, session, grant, or subject. Active caches must stay bounded by the revocation budget; emergency revocation events must override stale active caches.
 
-Không phải endpoint nào cũng cần cùng mức tra cứu. Endpoint rủi ro cao có thể yêu cầu trạng thái trực tuyến; endpoint ít rủi ro có thể dùng cache ngắn hoặc lifetime ngắn nếu contract cho phép.
+Not every endpoint needs identical lookup depth. High-risk endpoints may require live online checks; lower-risk endpoints may accept short caches or short lifetimes when permitted by contract.
 
-## 10. Phát hiện token bị đánh cắp và lạm dụng
+## 10. Detecting Stolen Tokens and Abuse
 
-### 10.1. Dấu hiệu bất thường
+### 10.1. Anomaly Indicators
 
-- Cùng token/session được dùng đồng thời từ các vị trí hoặc thiết bị không phù hợp.
-- Một token được dùng từ nhiều ASN/quốc gia trong khoảng thời gian ngắn.
-- Tần suất request tăng đột ngột hoặc xuất hiện pattern dò tài nguyên.
-- User-Agent, TLS/client characteristics hoặc thiết bị thay đổi bất thường.
-- Request vượt hành vi bình thường của subject/client.
-- Scope được dùng cho endpoint nhạy cảm mà trước đó không xuất hiện.
-- Refresh token cũ bị dùng lại sau rotation.
-- Một session tiếp tục hoạt động sau logout hoặc revoke.
-- Token có audience/scope hợp lệ nhưng hành vi truy cập không phù hợp.
+- Same token/session used concurrently from incompatible locations or devices.
+- One token used across multiple ASNs/countries within short spans.
+- Sudden request spikes or resource enumeration patterns.
+- Unusual changes in User-Agent, TLS/client traits, or device signals.
+- Requests outside the subject/client's normal behavior.
+- Scopes exercised against sensitive endpoints never previously accessed.
+- Old refresh tokens reused after rotation.
+- Session activity continuing after logout or revocation.
+- Valid audience/scope paired with inappropriate access patterns.
 
-Một tín hiệu đơn lẻ không đủ kết luận token bị đánh cắp. Cần kết hợp risk signal, trạng thái session, audit log và ngữ cảnh người dùng.
+A single signal rarely proves token theft. Correlate risk signals, session state, audit logs, and user context.
 
-### 10.2. Theo dõi ở đâu?
+### 10.2. What to Monitor
 
-Thu thập sự kiện tối thiểu cần thiết:
+Collect the minimum necessary telemetry:
 
-- Issuer/contract ID và loại token profile.
-- Subject/client/session ID đã được xác minh.
-- Audience, scope và resource/action.
-- Thời điểm phát hành được ghi nhận ở server và thời điểm request.
-- Key ID hoặc token identifier phù hợp, không ghi raw token.
-- IP/ASN và thông tin thiết bị ở mức cần thiết, có xét quyền riêng tư.
-- Kết quả xác minh, revocation/introspection và sender constraint.
-- Mã lý do từ chối và request correlation ID.
+- Issuer/contract ID and token profile type.
+- Verified subject/client/session ID.
+- Audience, scope, and resource/action.
+- Server-recorded issuance time and request timestamp.
+- Key ID or safe token identifier, without raw tokens.
+- IP/ASN and device metadata as needed, respecting privacy.
+- Verification, revocation/introspection, and sender-constraint outcomes.
+- Rejection reason codes and request correlation IDs.
 
-Không ghi toàn bộ JWT, refresh token, cookie session hoặc private key vào log. Có thể dùng fingerprint/token ID đã được thiết kế an toàn để tương quan.
+Never write full JWTs, refresh tokens, session cookies, or private keys into logs. Use safely designed fingerprints/token IDs for correlation.
 
-### 10.3. Phân biệt request hợp lệ lặp lại và replay độc hại
+### 10.3. Distinguishing Legitimate Repeated Requests from Malicious Replay
 
-Một access token có thể hợp lệ khi được dùng nhiều lần bởi client. Không cảnh báo chỉ vì cùng jti xuất hiện ở nhiều request.
+An access token may legitimately be reused across many client requests. Never alert solely because the same `jti` appears multiple times.
 
-Hãy phân biệt:
+Distinguish among:
 
-- Nhiều request khác nhau với cùng access token theo đúng thiết kế.
-- Cùng DPoP proof jti được gửi lại.
-- Cùng one-time transaction token được consume nhiều lần.
-- Cùng idempotency key được retry hợp lệ.
-- Một bearer token xuất hiện đồng thời ở thiết bị/vị trí không phù hợp.
+- Distinct requests reusing the same access token as designed.
+- Replayed DPoP proof `jti` values.
+- Repeated consumption attempts on a one-time transaction token.
+- Legitimate retries with the same idempotency key.
+- A bearer token appearing simultaneously across incompatible devices/locations.
 
-Mỗi loại có semantics và biện pháp chống replay riêng.
+Each case carries distinct semantics and anti-replay defenses.
 
-## 11. Ứng phó khi token bị đánh cắp
+## 11. Responding to Token Theft
 
-### 11.1. Xác nhận và khoanh vùng
+### 11.1. Confirm and Scope
 
-1. Ghi incident ID và thời điểm phát hiện.
-2. Xác định loại token, issuer, audience, subject/client và session/grant liên quan.
-3. Bảo toàn log issuer, gateway, resource server, introspection/status service và hệ thống quan sát.
-4. Xác định nguồn rò rỉ: browser, log, endpoint, thiết bị, backup hay service trung gian.
-5. Xác định token còn hạn, refresh capability và các resource có thể bị truy cập.
+1. Record an incident ID and detection timestamp.
+2. Identify token type, issuer, audience, subject/client, and affected sessions/grants.
+3. Preserve logs from issuers, gateways, resource servers, introspection/status services, and observability tools.
+4. Identify the leak source: browser, logs, endpoint, device, backups, or intermediate services.
+5. Determine remaining lifetimes, refresh capabilities, and reachable resources.
 
-Không gửi raw token qua chat/ticket để chứng minh sự cố. Dùng token identifier, request ID hoặc bản test đã redacted.
+Never paste raw tokens into chats or tickets as proof of an incident. Use token identifiers, request IDs, or redacted test artifacts.
 
-### 11.2. Chặn sử dụng tiếp
+### 11.2. Stop Further Abuse
 
-- Thu hồi session/grant hoặc refresh token family.
-- Đưa jti vào denylist nếu cần chặn token cụ thể.
-- Nếu key ký bị compromise, chặn key identity tại mọi verifier; không chỉ thu hồi các jti đã thấy.
-- Nếu client PoP key/certificate bị lộ, thu hồi binding/token liên quan và cấp binding mới.
-- Cập nhật cache và phát sự kiện revoke tới mọi region/verifier.
-- Yêu cầu đăng nhập hoặc xác thực lại khi cần.
+- Revoke affected sessions/grants or refresh token families.
+- Add `jti` to denylists if specific tokens must be blocked.
+- If a signing key was compromised, block the key identity across all verifiers; do not merely revoke observed `jti` values.
+- If a client PoP key/certificate leaked, revoke the binding/related tokens and issue a new binding.
+- Flush caches and propagate revocation events across all regions/verifiers.
+- Require re-login or re-authentication where needed.
 
-### 11.3. Đánh giá hành động đã xảy ra
+### 11.3. Assess Actions Taken
 
-Tìm các request được chấp nhận trong cửa sổ nghi ngờ:
+Search for accepted requests within the exposure window:
 
-- Dữ liệu được đọc/tải xuống/xuất.
-- Tài nguyên được tạo, sửa hoặc xóa.
-- Quyền, role, tenant membership hoặc thông tin xác thực bị thay đổi.
-- Token mới được phát hành hoặc trao đổi.
-- Giao dịch được thực hiện hoặc phê duyệt.
-- Service downstream đã tin token hoặc quyết định của service bị ảnh hưởng.
+- Data read, downloaded, or exported.
+- Resources created, modified, or deleted.
+- Permissions, roles, tenant memberships, or credentials altered.
+- New tokens issued or exchanged.
+- Transactions executed or approved.
+- Downstream services that trusted the token or affected service decisions.
 
-Phân biệt rõ token có thể bị lạm dụng với hành động trái phép đã có bằng chứng. Nếu dữ liệu nhạy cảm bị truy cập, xử lý theo quy trình sự cố dữ liệu của tổ chức.
+Clearly distinguish potential exposure from confirmed unauthorized actions. If sensitive data was accessed, follow the organization's data-incident process.
 
-### 11.4. Khôi phục
+### 11.4. Recovery
 
-- Xử lý nguồn rò rỉ trước khi cấp credential mới.
-- Cấp token/session mới sau khi xác minh lại principal và grant.
-- Thay client key/certificate nếu bị lộ.
-- Xác nhận mọi verifier đã áp dụng trạng thái revoke.
-- Theo dõi token cũ, refresh reuse và hoạt động bất thường.
-- Xóa bản sao token khỏi log/storage theo quy trình lưu giữ và điều tra; không làm mất bằng chứng cần bảo toàn.
+- Fix the leak vector before issuing fresh credentials.
+- Issue fresh tokens/sessions after re-verifying the principal and grant.
+- Rotate compromised client keys/certificates.
+- Verify all verifiers enforce the revocation state.
+- Monitor for old tokens, refresh reuse, and anomalous activity.
+- Purge token copies from logs/storage under retention and investigation policies without destroying preserved evidence.
 
-## 12. Ma trận kiểm thử đánh cắp và replay
+## 12. Theft and Replay Test Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| R01 | Access token hợp lệ được dùng bởi client đúng | Chấp nhận nếu claims và quyền đạt |
-| R02 | Access token bị sao chép và dùng như bearer từ client khác | Có thể bị chấp nhận nếu không có sender constraint; test phải xác nhận rủi ro hiện tại |
-| R03 | Token hết hạn | Từ chối |
-| R04 | Token bị revoke theo jti | Từ chối sau khi trạng thái revoke có hiệu lực |
-| R05 | Token đúng chữ ký nhưng sai audience | Từ chối |
-| R06 | Token đúng audience nhưng thiếu scope | Từ chối quyền |
-| R07 | Refresh token cũ bị dùng lại sau rotation | Phát hiện reuse và xử lý token family theo policy |
-| R08 | Logout session nhưng access token cũ còn exp | Bị từ chối nếu contract yêu cầu session check |
-| R09 | One-time token được gửi hai lần đồng thời | Chỉ một request consume thành công |
-| R10 | Cùng access token dùng nhiều request bình thường | Không coi là replay chỉ vì jti giống nhau |
-| R11 | DPoP proof cũ bị phát lại | Từ chối theo jti/replay window |
-| R12 | Token DPoP bị đánh cắp nhưng attacker không có private key | Không tạo được proof binding hợp lệ |
-| R13 | Attacker có cả token và PoP key | Đánh giá compromise client/key; PoP không còn đủ bảo vệ |
-| R14 | Token xuất hiện trong log | Redaction ngăn credential raw được ghi |
-| R15 | Token nằm trong query string | Kiểm tra bị chặn hoặc không được sử dụng theo policy |
-| R16 | XSS thử nghiệm trong môi trường cô lập | Xác nhận storage/runtime/cookie exposure và hiệu quả biện pháp giảm thiểu |
-| R17 | Status service lỗi, cache active hết TTL | Fail policy được thực thi; không dùng cache cũ |
-| R18 | IP/User-Agent thay đổi nhưng token và proof hợp lệ | Xử lý theo risk policy, không tự động coi tín hiệu đơn lẻ là bằng chứng |
-| R19 | Token giả được tạo do signing key bị lộ | Key identity block chặn; không chỉ dựa vào jti |
-| R20 | Token bị đánh cắp đã thực hiện hành động nhạy cảm | Audit có thể liên kết request, principal, resource và hành động |
+| R01 | Valid access token used by the right client | Accept if claims and permissions pass |
+| R02 | Access token copied and replayed as bearer from another client | May succeed without sender constraints; test confirms current risk posture |
+| R03 | Expired token | Reject |
+| R04 | Token revoked by `jti` | Reject once revocation state propagates |
+| R05 | Valid signature yet wrong audience | Reject |
+| R06 | Right audience yet missing scope | Reject authorization |
+| R07 | Old refresh token reused after rotation | Detect reuse and handle token family per policy |
+| R08 | Session logged out while old access token remains before `exp` | Rejected if contract mandates session checks |
+| R09 | One-time token submitted twice concurrently | At most one request consumes successfully |
+| R10 | Same access token used across multiple normal requests | Not flagged as replay solely for identical `jti` |
+| R11 | Replayed old DPoP proof | Reject via `jti`/replay window |
+| R12 | DPoP token stolen without private key | Cannot generate valid proof binding |
+| R13 | Attacker obtains both token and PoP key | Evaluate client/key compromise; PoP alone no longer protects |
+| R14 | Token appearing in logs | Redaction prevents raw credentials from being written |
+| R15 | Token placed in query string | Check blocked or disallowed per policy |
+| R16 | Isolated XSS simulation | Confirms storage/runtime/cookie exposure and mitigation effectiveness |
+| R17 | Status service fails and active cache TTL expires | Fail policy enforced; stale cache not used |
+| R18 | IP/User-Agent shifts while token and proof validate | Handled per risk policy, not auto-treated as lone proof |
+| R19 | Forged token minted from leaked signing key | Blocked via key identity revocation; not solely `jti` |
+| R20 | Stolen token executed sensitive action | Audit trail links request, principal, resource, and action |
 
-Các ca R02 và R13 là kiểm thử threat model; kết quả “có thể chấp nhận” không phải tiêu chí bảo mật mong muốn cho mọi kiến trúc. Nếu hệ thống cần ngăn replay từ thiết bị khác, phải có sender constraint hoặc lớp trạng thái/risk control tương ứng.
+Cases R02 and R13 are threat-model tests; "may succeed" is not a desired security outcome for every architecture. If a system must prevent cross-device replay, implement sender constraints or matching state/risk controls.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| JWT có chữ ký nên không thể bị giả mạo hoặc lạm dụng | Token nguyên vẹn có thể bị đánh cắp và phát lại mà không cần sửa chữ ký |
-| exp ngăn token replay | exp chỉ giới hạn thời gian chấp nhận |
-| Có jti là token tự động dùng một lần | jti chỉ là định danh; cần trạng thái server-side và semantics one-time |
-| Logout xóa localStorage là đủ | Bản sao token ở attacker vẫn còn dùng được |
-| HTTPS ngăn mọi hình thức đánh cắp token | HTTPS bảo vệ đường truyền, không bảo vệ endpoint, log hoặc thiết bị bị xâm phạm |
-| HttpOnly loại bỏ XSS | HttpOnly ngăn đọc cookie qua JavaScript nhưng XSS vẫn có thể hành động trong phiên |
-| DPoP ngăn mọi replay | Cần kiểm tra proof, jti, iat, nonce và key binding; attacker có cả key vẫn có thể lạm dụng |
-| IP binding đủ chống token theft | IP thay đổi và có thể dùng chung; chỉ là tín hiệu phụ |
-| Thu hồi refresh token làm access token cũ mất hiệu lực ngay | Access token offline có thể còn được chấp nhận tới exp nếu không có central status/key block |
-| Mọi request dùng cùng access token đều là replay | Access token thường được thiết kế cho nhiều request hợp lệ |
+| Signed JWTs cannot be forged or abused | Intact tokens can be stolen and replayed without altering signatures |
+| `exp` stops token replay | `exp` bounds validity duration only |
+| Having `jti` makes a token single-use | `jti` is only an identifier; single-use needs server-side state and one-time semantics |
+| Clearing `localStorage` on logout is enough | Attacker-held copies remain usable |
+| HTTPS stops all token theft | HTTPS protects transit, not compromised endpoints, logs, or devices |
+| `HttpOnly` eliminates XSS | `HttpOnly` blocks JS cookie reads, yet XSS can still act inside the session |
+| DPoP stops all replay | Requires checking proof, `jti`, `iat`, `nonce`, and key binding; attackers holding the key can still abuse it |
+| IP binding suffices against token theft | IPs change and are shared; use only as a secondary signal |
+| Revoking refresh tokens immediately invalidates old access tokens | Offline access tokens remain acceptable until `exp` without central status/key blocks |
+| Every request reusing an access token is replay | Access tokens are normally built for repeated legitimate requests |
 
-## 14. Checklist phòng chống token theft và replay
+## 14. Token Theft and Replay Prevention Checklist
 
-**Giảm khả năng rò rỉ**
+**Reduce leakage**
 
-- [ ] Không log Authorization header, cookie session hoặc raw JWT.
-- [ ] Không đưa token vào URL, analytics hoặc telemetry.
-- [ ] Bảo vệ browser storage và hạn chế XSS/script bên thứ ba.
-- [ ] Bảo vệ token store, backup, CI/CD, gateway và service trung gian.
-- [ ] Chỉ chuyển token tới resource thuộc audience đã định.
+- [ ] Never log `Authorization` headers, session cookies, or raw JWTs.
+- [ ] Keep tokens out of URLs, analytics, and telemetry.
+- [ ] Harden browser storage and mitigate XSS/third-party scripts.
+- [ ] Secure token stores, backups, CI/CD, gateways, and intermediate services.
+- [ ] Forward tokens only to resources within their intended audience.
 
-**Giới hạn giá trị token**
+**Limit token value**
 
-- [ ] Access token có lifetime ngắn phù hợp rủi ro.
-- [ ] Audience và scope được giới hạn tối thiểu.
-- [ ] Refresh token có rotation/reuse detection hoặc sender constraint phù hợp.
-- [ ] Tách ID token, access token và token nghiệp vụ theo profile.
-- [ ] Hành động nhạy cảm có step-up/challenge và transaction binding.
+- [ ] Set short access token lifetimes suited to risk.
+- [ ] Restrict audiences and scopes to least privilege.
+- [ ] Enable refresh token rotation/reuse detection or sender constraints where appropriate.
+- [ ] Separate ID tokens, access tokens, and business tokens by profile.
+- [ ] Protect sensitive actions with step-up/challenge and transaction binding.
 
-**Ngăn replay**
+**Prevent replay**
 
-- [ ] Cân nhắc DPoP hoặc mTLS cho client/token có rủi ro cao.
-- [ ] Nếu dùng DPoP, kiểm tra cnf.jkt, htm, htu, ath, iat, jti và nonce theo profile.
-- [ ] Nếu dùng mTLS, xác minh certificate và cnf.x5t#S256.
-- [ ] Dùng trạng thái server-side cho token một lần.
-- [ ] Idempotency key được dùng đúng mục đích nghiệp vụ, không thay authentication.
-- [ ] Không dùng jti đơn lẻ như cơ chế chống replay.
+- [ ] Consider DPoP or mTLS for high-risk clients/tokens.
+- [ ] If using DPoP, verify `cnf.jkt`, `htm`, `htu`, `ath`, `iat`, `jti`, and `nonce` per profile.
+- [ ] If using mTLS, verify certificates and `cnf.x5t#S256`.
+- [ ] Track server-side state for one-time tokens.
+- [ ] Keep idempotency keys strictly for business retries, never replacing auth.
+- [ ] Never rely on `jti` alone as an anti-replay mechanism.
 
-**Phát hiện và ứng phó**
+**Detect and respond**
 
-- [ ] Có telemetry để phát hiện sử dụng token bất thường mà không ghi raw token.
-- [ ] Có denylist/session/grant revocation hoặc introspection theo rủi ro.
-- [ ] Cache active có TTL nằm trong ngân sách thu hồi.
-- [ ] Có playbook khi access/refresh token hoặc PoP key bị lộ.
-- [ ] Có thể điều tra request và hành động đã thực hiện trong cửa sổ phơi nhiễm.
+- [ ] Collect telemetry spotting anomalous token use without logging raw tokens.
+- [ ] Support denylists/session/grant revocation or introspection per risk level.
+- [ ] Keep active-cache TTLs within the revocation budget.
+- [ ] Maintain playbooks for compromised access/refresh tokens or PoP keys.
+- [ ] Ensure audits can trace requests and actions taken within exposure windows.
 
-**Điều cần nhớ:** Token theft và replay khai thác semantics của credential đang còn hiệu lực. Chữ ký JWT không ngăn người khác dùng một bản sao bearer token. Hãy bảo vệ mọi nơi token đi qua, giới hạn audience/scope/lifetime, dùng sender constraint khi phù hợp, quản lý trạng thái thu hồi và thiết kế chống replay riêng cho từng loại request. Khi token bị lộ, phải thu hồi phía server và điều tra hành động đã xảy ra; xóa token ở client không đủ.
+**Key takeaway:** Token theft and replay exploit the semantics of active credentials. A JWT signature does not stop others from reusing a copied bearer token. Protect every path tokens traverse, bound audiences/scopes/lifetimes, adopt sender constraints where appropriate, manage revocation state, and design replay defenses tailored to each request class. When tokens leak, revoke server-side and investigate actions taken; client-side deletion is never enough.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token semantics và bảo vệ token khi sử dụng.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Access token, refresh token và grant.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Refresh token rotation, reuse detection và sender-constrained token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): Kiểm tra trạng thái token tập trung.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Thu hồi token.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP và request proof.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS và certificate-bound token.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims, exp và jti.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Thực hành xác minh JWT.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): Bảo vệ session credential, vòng đời phiên và xử lý logout.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): Bảo vệ dữ liệu nhạy cảm trong log.
-- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): Rủi ro browser storage.
-- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): Ngăn XSS.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token semantics and protecting tokens in use.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Access tokens, refresh tokens, and grants.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Refresh token rotation, reuse detection, and sender-constrained tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): Centralized token state verification.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Token revocation.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP and request proofs.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS and certificate-bound tokens.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims, `exp`, and `jti`.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification practices.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): Protecting session credentials, session lifecycle, and logout handling.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): Protecting sensitive data in logs.
+- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): Browser storage risks.
+- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): Preventing XSS.

@@ -1,282 +1,282 @@
-# Bảo vệ SMTP credential cùng nội dung email
+# Protecting SMTP Credentials and Email Content
 
-## Mục tiêu và bối cảnh
+## Goals and context
 
-Trong chương **Đăng ký và khôi phục**, Keycloak dùng email để xác minh địa chỉ, đặt lại mật khẩu và yêu cầu người dùng thực hiện những hành động liên quan đến tài khoản. Hạ tầng gửi thư vì vậy là một phần của chuỗi bảo vệ danh tính. Nếu mất thông tin xác thực SMTP, kẻ tấn công có thể gửi thư giả danh dịch vụ hoặc gây gián đoạn luồng khôi phục. Nếu lộ nội dung thư, liên kết hành động có thể rơi vào tay người không được phép.
+Within the **Registration and Recovery** chapter, Keycloak uses email to verify addresses, reset passwords, and prompt users to complete account-related actions. Outbound mail infrastructure is therefore part of the identity protection chain. If SMTP credentials are compromised, attackers can send emails impersonating the service or disrupt recovery flows. If email contents leak, action links can fall into unauthorized hands.
 
-Bài học xem xét cả hai nhóm dữ liệu: **quyền gửi thư** nằm trong SMTP credential và **quyền thực hiện hành động** có thể nằm trong liên kết gửi cho người dùng. Bảo vệ mật khẩu SMTP mà vẫn ghi nguyên liên kết đặt lại mật khẩu vào log là một quy trình chưa hoàn chỉnh.
+This lesson examines both data classes: **sending authority** held in SMTP credentials and **action authority** carried inside links sent to users. Protecting the SMTP password while logging raw password-reset links leaves the workflow incomplete.
 
-Nội dung áp dụng cho Keycloak như một nền tảng quản lý danh tính tập trung, bao gồm nhiều realm, nhiều client, cụm nhiều node và các nhà cung cấp SMTP khác nhau. Các nguyên tắc không phụ thuộc ngôn ngữ lập trình hay framework ứng dụng.
+Content applies to Keycloak as a centralized identity management platform across multiple realms, multiple clients, multi-node clusters, and diverse SMTP providers. Principles do not depend on programming languages or application frameworks.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện các nơi SMTP credential và email chứa token có thể bị lộ.
-- Cấu hình kênh gửi thư có mã hóa, xác minh máy chủ và phạm vi quyền phù hợp.
-- Phân biệt bảo vệ đường truyền SMTP, chống giả mạo tên miền và bảo mật nội dung thư.
-- Quản lý secret trong triển khai, sao lưu, luân chuyển và xử lý sự cố.
-- Thiết kế template thư và khả năng quan sát mà không phát tán dữ liệu nhạy cảm.
+- Identify where SMTP credentials and token-bearing emails can leak.
+- Configure outbound mail channels with encryption, server verification, and least-privilege scope.
+- Distinguish SMTP transport security, domain spoofing defense, and email content security.
+- Manage secrets across deployment, backups, rotation, and incident response.
+- Design email templates and observability without exposing sensitive data.
 
-## 1. Nhìn toàn bộ đường đi của một email
+## 1. View the full path of an email
 
 ```mermaid
 flowchart LR
-    U[Người dùng yêu cầu hành động] --> K[Keycloak]
-    S[Kho secret được kiểm soát] --> K
-    K -->|SMTP qua TLS| R[SMTP relay hoặc nhà cung cấp]
-    R --> D[Hệ thống thư của người nhận]
-    D --> M[Hộp thư người dùng]
-    M -->|HTTPS: liên kết hành động| K
-    K --> O[Sự kiện và số liệu đã lọc dữ liệu]
+    U[User requests action] --> K[Keycloak]
+    S[Controlled secret store] --> K
+    K -->|SMTP over TLS| R[SMTP relay or provider]
+    R --> D[Recipient mail system]
+    D --> M[User mailbox]
+    M -->|HTTPS: action link| K
+    K --> O[Sanitized events and metrics]
 ```
 
-Trong sơ đồ, TLS từ Keycloak đến relay chỉ bảo vệ **một chặng**. Relay và các thành phần xử lý thư sau đó vẫn có thể nhìn thấy nội dung tùy kiến trúc. Thư có thể được lưu trong hàng đợi, kho thư gửi, hệ thống chống spam, cổng bảo mật email hoặc bản sao lưu hộp thư.
+In this diagram, TLS from Keycloak to the relay protects **one hop** only. The relay and downstream mail handlers can still inspect message contents depending on architecture. Messages may persist in queues, sent-mail stores, anti-spam engines, email security gateways, or mailbox backups.
 
-Không nên giả định email thông thường là một kênh mã hóa đầu cuối. Nếu thư chứa liên kết đặt lại mật khẩu, bất kỳ hệ thống nào được quyền đọc nội dung cũng có thể nhìn thấy liên kết đó. Cần giới hạn hiệu lực của liên kết và giảm dữ liệu trong thư, đồng thời chọn nhà cung cấp với mô hình truy cập phù hợp.
+Standard email should never be assumed to be end-to-end encrypted. If a message contains a password-reset link, any system authorized to read message contents can see that link. Limit link validity, minimize data inside emails, and choose providers with an appropriate access model.
 
-### Hai loại bí mật khác nhau
+### Two different kinds of secrets
 
-| Đối tượng | Quyền mà dữ liệu có thể mang lại | Phạm vi ảnh hưởng khi lộ |
+| Asset | Capability the data can grant | Blast radius if exposed |
 |---|---|---|
-| Mật khẩu hoặc khóa dùng xác thực SMTP | Gửi thư qua relay theo quyền được cấp | Nhiều người nhận, uy tín tên miền, hạn mức gửi và độ tin cậy của dịch vụ |
-| Token trong liên kết email | Thực hiện một hành động của tài khoản theo điều kiện token | Tài khoản hoặc yêu cầu cụ thể; có thể rất nghiêm trọng với khôi phục mật khẩu |
-| Dữ liệu hồ sơ trong nội dung thư | Thông tin cá nhân và ngữ cảnh tài khoản | Rò rỉ dữ liệu, hỗ trợ lừa đảo hoặc dò sự tồn tại tài khoản |
-| Khóa ký DKIM | Ký thư cho một miền theo cấu hình | Khả năng giả mạo thư có chữ ký của miền; thường do hạ tầng thư quản lý |
+| SMTP auth password or key | Send mail through relay within granted scope | Many recipients, domain reputation, sending quotas, and service trustworthiness |
+| Token in email link | Execute an account action per token rules | Specific account or request; critical for password recovery |
+| Profile data inside email body | Personal details and account context | Data leakage, phishing assistance, or account enumeration |
+| DKIM signing key | Sign messages for a domain per config | Ability to forge domain-signed mail; typically managed by mail infrastructure |
 
-Bí mật SMTP và khóa DKIM không phải cùng một thứ. Keycloak có thể chỉ giữ thông tin kết nối relay, còn nhà cung cấp thư quản lý khóa DKIM. Cần xác định rõ đội nào sở hữu từng loại bí mật và thao tác nào được phép.
+SMTP secrets and DKIM keys are not the same thing. Keycloak may hold only relay connection credentials while the email provider manages DKIM keys. Clearly define which team owns each secret type and which operations are permitted.
 
-## 2. Mô hình đe dọa thực tế
+## 2. Realistic threat model
 
-| Điểm tấn công | Ví dụ | Kiểm soát cần có |
+| Attack point | Example | Required control |
 |---|---|---|
-| Cấu hình realm | Người có quyền quản trị đổi relay sang máy chủ do họ kiểm soát | Phân quyền tối thiểu, ghi nhận thay đổi và bảo vệ tài khoản quản trị |
-| Database và backup | Bản sao dữ liệu chứa cấu hình nhạy cảm bị chia sẻ ra ngoài | Mã hóa, giới hạn truy cập, quản lý khóa và kiểm soát phục hồi |
-| Pipeline triển khai | Secret nằm trong log của một bước CI/CD | Secret injection, che dữ liệu và hạn chế quyền chạy/chỉnh pipeline |
-| Đường truyền SMTP | Kết nối không mã hóa hoặc không kiểm tra chứng thư | TLS bắt buộc và xác minh danh tính máy chủ |
-| Quan sát hệ thống | Log ghi toàn bộ nội dung thư hoặc URL chứa token | Lọc dữ liệu nhạy cảm, số liệu tổng hợp và mã tương quan |
-| Template email | Dữ liệu người dùng được chèn thành HTML hoặc liên kết không tin cậy | Escape theo ngữ cảnh, kiểm soát nguồn URL và rà soát template |
-| Hệ thống nhận thư thử nghiệm | Mail catcher nhận thư thật từ production | Tách môi trường, chặn gửi nhầm và kiểm soát nội dung test |
-| Tài khoản nhà cung cấp email | Người dùng quản trị provider bị chiếm quyền | MFA, quyền riêng theo chức năng và giám sát thay đổi |
+| Realm configuration | Privileged user switches relay to a server they control | Least privilege, change auditing, and admin account protection |
+| Database and backups | Data copies containing sensitive settings leak externally | Encryption, access restrictions, key management, and restore controls |
+| Deployment pipeline | Secret appears in logs of a CI/CD step | Secret injection, masking, and restricted run/edit permissions |
+| SMTP transport | Unencrypted connection or skipped certificate validation | Mandatory TLS and server identity verification |
+| System observability | Logs record full email bodies or token-bearing URLs | Sensitive data filtering, aggregate metrics, and correlation IDs |
+| Email templates | User-supplied data injected as HTML or untrusted links | Context-aware escaping, URL source control, and template reviews |
+| Test mail reception | Mail catcher receives real production emails | Environment isolation, send-blocking safeguards, and test-data controls |
+| Email provider account | Provider admin user compromised | MFA, function-scoped roles, and change monitoring |
 
-Một rủi ro đáng chú ý là thay cấu hình relay. Kẻ tấn công không nhất thiết phải đọc được mật khẩu SMTP hiện tại. Nếu có thể hướng các thư đặt lại mật khẩu đến một relay của mình, họ đã có thể quan sát nội dung thư trong các lần gửi tiếp theo. Vì vậy, bảo vệ quyền sửa cấu hình SMTP quan trọng ngang với bảo vệ giá trị mật khẩu.
+One notable risk is relay reconfiguration. An attacker need not read the current SMTP password. If they can point password-reset emails toward their own relay, they can observe subsequent message contents directly. Protecting permissions to modify SMTP settings is therefore just as critical as protecting the password value itself.
 
-## 3. Cấp thông tin xác thực với phạm vi nhỏ nhất
+## 3. Issue credentials with least-privilege scope
 
-Tạo tài khoản hoặc credential dành riêng cho việc gửi email của Keycloak. Không dùng tài khoản cá nhân của quản trị viên hoặc một hộp thư doanh nghiệp có nhiều quyền không liên quan.
+Create dedicated accounts or credentials solely for Keycloak's outbound mail. Never use an administrator's personal account or a shared corporate mailbox with broad unrelated permissions.
 
-Tùy nhà cung cấp, quyền gửi thư có thể được giới hạn theo miền, người gửi, ứng dụng, hạn mức hoặc mạng nguồn. Chọn những giới hạn mà nhà cung cấp thực sự hỗ trợ và kiểm tra bằng thử nghiệm. Không giả định mọi SMTP username đều có khả năng phân quyền chi tiết giống nhau.
+Depending on the provider, sending privileges can be scoped by domain, sender address, application, quota, or source network. Pick restrictions the provider genuinely enforces and confirm them through testing. Never assume all SMTP usernames offer identical granular permissions.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Tách credential giữa production, staging và development.
-- Tách các miền gửi có mức độ tin cậy khác nhau khi cần giới hạn phạm vi sự cố.
-- Chỉ cho phép các địa chỉ hoặc miền `From` cần thiết nếu relay hỗ trợ.
-- Giới hạn tốc độ và số lượng thư phù hợp tải bình thường, có khả năng nâng hạn mức theo quy trình.
-- Giới hạn mạng nguồn của máy gửi khi hạ tầng và nhà cung cấp hỗ trợ.
-- Không cấp quyền đọc hộp thư, quản lý người dùng hoặc thay đổi cấu hình toàn tài khoản cho một thành phần chỉ cần gửi email.
-- Dùng tài khoản quản trị nhà cung cấp tách khỏi credential dùng bởi Keycloak.
+- Separate credentials across production, staging, and development.
+- Separate sending domains of different trust tiers when blast-radius containment is needed.
+- Permit only necessary `From` addresses or domains if supported by the relay.
+- Cap send rates and volumes to fit normal load, with a controlled process for quota increases.
+- Restrict source networks of sending hosts when infrastructure and provider support it.
+- Never grant mailbox-reading, user-management, or account-wide configuration permissions to a component that only sends mail.
+- Keep provider admin accounts separate from credentials used by Keycloak.
 
-Nếu relay dùng chính sách tin cậy theo mạng thay vì mật khẩu, rủi ro vẫn tồn tại. Relay phải nhận diện đúng nguồn gửi và không trở thành open relay. Việc không có mật khẩu không có nghĩa là không cần xác thực hoặc kiểm soát nguồn.
+If the relay relies on network-based trust instead of passwords, risk still remains. The relay must accurately identify valid senders and never act as an open relay. Passwordless does not mean unauthenticated or lacking source controls.
 
-Với OAuth hoặc một cơ chế xác thực khác, phải kiểm tra khả năng hỗ trợ của cả relay lẫn phiên bản/cấu hình Keycloak đang dùng. Không chỉ đổi một mật khẩu thành chuỗi access token rồi mặc định việc gia hạn, scope và cơ chế xác thực đã hoạt động.
+With OAuth or alternative authentication schemes, verify support across both the relay and your Keycloak version/configuration. Do not simply swap a password for an access token string and assume renewal, scopes, and auth mechanisms work automatically.
 
-## 4. Bảo vệ kết nối SMTP bằng TLS đúng cách
+## 4. Secure SMTP connections properly with TLS
 
-TLS cần bảo đảm hai thuộc tính: mã hóa đường truyền và xác minh rằng Keycloak đang kết nối tới đúng máy chủ SMTP được tin cậy.
+TLS must ensure two properties: transport encryption and verification that Keycloak is connecting to the exact trusted SMTP server.
 
-### 4.1. STARTTLS và TLS ngay khi kết nối
+### 4.1. STARTTLS vs. implicit TLS
 
-| Mô hình | Cách hoạt động | Cổng thường gặp |
+| Pattern | How it works | Common ports |
 |---|---|---|
-| SMTP với STARTTLS | Bắt đầu phiên SMTP rồi nâng cấp sang TLS trước khi gửi thông tin nhạy cảm | 587 cho message submission; cấu hình khác có thể dùng 25 |
-| TLS ngay khi kết nối | Phiên TLS được thiết lập trước hội thoại SMTP | 465 |
+| SMTP with STARTTLS | Begins SMTP session, then upgrades to TLS before sensitive data | 587 for message submission; other setups may use 25 |
+| Implicit TLS | TLS session establishes before SMTP dialogue | 465 |
 
-Các cổng chỉ là quy ước thường gặp. Cần làm theo cấu hình của relay. Không bật đồng thời những lựa chọn SSL/STARTTLS một cách suy đoán rồi coi việc kết nối được là đủ an toàn.
+Ports are common conventions only. Follow your relay's exact configuration. Never speculatively toggle multiple SSL/STARTTLS flags at once and assume connecting successfully means it is secure.
 
-Trong cấu hình Email/SMTP của realm, kiểm tra host, port, tùy chọn TLS và xác thực theo phiên bản triển khai. Với STARTTLS, yêu cầu phiên triển khai phải từ chối gửi credential hoặc nội dung thư khi không thiết lập được TLS. Xác nhận hành vi này bằng kiểm thử; một tùy chọn có tên liên quan đến STARTTLS chưa tự chứng minh rằng hệ thống không cho phép hạ xuống kết nối rõ.
+In the realm's Email/SMTP configuration, check host, port, TLS options, and authentication for your running version. With STARTTLS, require the deployment to refuse sending credentials or email content if TLS fails to establish. Verify this behavior via testing; an option mentioning STARTTLS does not prove downgrade to cleartext is blocked.
 
-SMTP `AUTH PLAIN` hoặc `AUTH LOGIN` không tự mã hóa mật khẩu. Khi sử dụng các cơ chế này, kênh TLS được xác minh là điều kiện bảo vệ quan trọng. Không gửi credential trước khi kết nối an toàn được thiết lập.
+SMTP `AUTH PLAIN` or `AUTH LOGIN` does not encrypt passwords by itself. When using them, a verified TLS channel is a critical safeguard. Never transmit credentials before the secure connection is established.
 
-### 4.2. Kiểm tra chứng thư và trust
+### 4.2. Certificate validation and trust
 
-Máy chủ phải có chứng thư hợp lệ cho hostname đã cấu hình. Keycloak cần tin cậy chuỗi chứng thư theo cơ chế trust phù hợp của bản triển khai. Nếu dùng CA nội bộ, đưa CA đúng vào cơ chế trust được phiên bản hỗ trợ; không dùng giải pháp tin cậy mọi chứng thư để bỏ qua lỗi.
+The mail server must present a valid certificate matching the configured hostname. Keycloak must trust the certificate chain through the deployment's proper trust mechanism. When using an internal CA, add the exact CA to the version's supported trust store; never disable certificate validation to bypass errors.
 
-Cần thử các trường hợp:
+Test these cases:
 
-- Chứng thư hết hạn hoặc chưa có hiệu lực.
-- Chứng thư không khớp hostname SMTP.
-- Chuỗi chứng thư thiếu thành phần trung gian hoặc dùng CA không được tin cậy.
-- Relay không cung cấp STARTTLS trong một cấu hình yêu cầu TLS.
-- Mạng bị chặn, kết nối bị ngắt hoặc quá thời gian chờ.
+- Expired or not-yet-valid certificates.
+- Certificate mismatching the SMTP hostname.
+- Missing intermediate chain certificates or untrusted CA.
+- Relay failing to offer STARTTLS when TLS is required.
+- Blocked network, dropped connection, or timeout.
 
-Kết quả mong muốn trong các lỗi xác thực máy chủ là không gửi thông tin nhạy cảm. Nếu triển khai không đáp ứng, sửa cấu hình hoặc bổ sung một relay nội bộ được kiểm soát phù hợp, thay vì tắt kiểm tra an toàn.
+The expected result on server verification errors is refusing to send sensitive data. If the deployment cannot satisfy this, fix configuration or introduce a properly controlled internal relay rather than disabling security checks.
 
-## 5. Lưu và phân phối SMTP credential
+## 5. Store and distribute SMTP credentials safely
 
-### 5.1. Không nhầm che giao diện với mã hóa dữ liệu
+### 5.1. Do not confuse UI masking with data encryption
 
-Một trường mật khẩu hiển thị bằng dấu chấm chỉ ngăn người đứng cạnh nhìn thấy trực tiếp. Nó không chứng minh dữ liệu được mã hóa ở database, không chứng minh API luôn che giá trị và cũng không chứng minh realm export đã loại bỏ secret.
+A password field rendered as dots only stops shoulder-surfing. It does not prove the value is encrypted in the database, masked in all APIs, or stripped from realm exports.
 
-Hành vi lưu trữ, trả về cấu hình và hỗ trợ tham chiếu secret có thể thay đổi theo phiên bản, provider và công cụ triển khai. Phải kiểm tra đường đi thật của giá trị trong môi trường đang dùng. Không đưa ra bảo đảm kiểu “Keycloak tự bảo vệ tất cả secret trong mọi bản export” nếu chưa xác nhận.
+Storage, config retrieval, and secret-reference support vary across versions, providers, and deployment tools. Trace the actual path of the value in your environment. Never promise "Keycloak protects all secrets in every export automatically" without verifying it.
 
-Các nơi cần xét gồm:
+Locations to inspect include:
 
-| Vị trí | Rủi ro | Cách giảm rủi ro |
+| Location | Risk | Mitigation |
 |---|---|---|
-| File realm import hoặc cấu hình triển khai | Secret bị commit hoặc đóng gói vào image | Chỉ dùng dữ liệu mẫu, tham chiếu hoặc chèn secret khi triển khai theo cơ chế hỗ trợ |
-| Terraform state/công cụ quản lý cấu hình | Giá trị nhạy cảm được lưu lâu dài ngoài Keycloak | Backend mã hóa, quyền truy cập riêng và chính sách lưu trữ |
-| Biến môi trường hoặc file mount | Người có quyền với tiến trình/container có thể đọc | Giới hạn quyền runtime, tránh dump môi trường và bảo vệ file |
-| Database và bản sao | Cấu hình nhạy cảm theo dữ liệu sao lưu | Mã hóa và quản trị khóa, phân quyền cho tài khoản truy cập |
-| Log, history và tham số lệnh | Giá trị được lưu ngoài dự kiến | Tránh secret trong tham số dễ quan sát, không in payload nhạy cảm |
-| Gói hỗ trợ, heap dump, core dump | Có thể chứa giá trị đang nằm trong bộ nhớ | Hạn chế thu thập, truyền và lưu; lọc hoặc xử lý như dữ liệu nhạy cảm |
+| Realm import files or deploy configs | Secret committed to repo or baked into image | Use placeholders, references, or deploy-time injection via supported mechanisms |
+| Terraform state/config tools | Sensitive values stored long-term outside Keycloak | Encrypted backends, restricted access, and retention policies |
+| Env vars or mounted files | Anyone with process/container access can read | Limit runtime privileges, avoid env dumps, protect files |
+| Database and backups | Sensitive config travels with backups | Encryption, key management, and role-based access |
+| Logs, shell history, CLI args | Values captured unexpectedly | Avoid secrets in visible args; never print sensitive payloads |
+| Support bundles, heap dumps, core dumps | May contain values resident in memory | Restrict collection, transfer, and storage; sanitize or treat as sensitive |
 
-### 5.2. Dùng kho secret theo khả năng được hỗ trợ
+### 5.2. Use secret stores as supported
 
-Nếu dùng cơ chế vault hoặc tích hợp secret manager, xác nhận cả provider lẫn trường cấu hình SMTP có hỗ trợ cơ chế tham chiếu đó trong phiên bản triển khai. Một mẫu tham chiếu dùng được ở cấu hình database không tự có nghĩa là dùng được cho mật khẩu SMTP của realm.
+If using a vault or secret manager integration, confirm both the provider and the SMTP config field support that reference mechanism in your deployed version. A reference syntax that works for database settings does not automatically work for a realm's SMTP password.
 
-Không tự ghi chuỗi dạng `${...}` vào trường mật khẩu rồi cho rằng Keycloak sẽ tra biến môi trường. Nếu đường cấu hình không hỗ trợ nội suy, relay có thể nhận chính chuỗi đó như mật khẩu.
+Never write `${...}` strings into the password field assuming Keycloak will interpolate environment variables. If that field does not support interpolation, the relay will receive the literal string as the password.
 
-Có ba cách tiếp cận thường gặp:
+Three common approaches:
 
-1. **Tham chiếu secret được Keycloak hỗ trợ:** cấu hình chứa tham chiếu; cơ chế được hỗ trợ giải quyết giá trị khi cần.
-2. **Chèn secret lúc triển khai qua công cụ quản trị:** công cụ đọc secret với quyền hẹp và cập nhật cấu hình realm; cần bảo vệ request, log và trạng thái của công cụ.
-3. **Relay nội bộ tách quyền gửi ra ngoài:** Keycloak gửi tới một relay được kiểm soát; relay giữ credential của nhà cung cấp. Cần bảo vệ mạng và xác thực giữa Keycloak với relay, vì trách nhiệm đã chuyển chứ không biến mất.
+1. **Keycloak-supported secret references:** config stores a reference; a supported mechanism resolves the value when needed.
+2. **Deploy-time injection via admin tooling:** tooling reads the secret with narrow permissions and updates realm config; protect requests, logs, and tool state.
+3. **Internal relay isolating external send authority:** Keycloak sends to a controlled relay; the relay holds provider credentials. Secure the network and auth between Keycloak and the relay, since responsibility shifted rather than vanished.
 
-Lựa chọn phụ thuộc môi trường. Mục tiêu là tránh sao chép secret ra nhiều nơi và làm rõ thành phần nào có quyền đọc giá trị thật.
+Choice depends on environment. The goal is avoiding unnecessary secret copies and clarifying which components may read the real value.
 
-### 5.3. Mã hóa backup và quản lý khóa
+### 5.3. Backup encryption and key management
 
-Database được mã hóa trên ổ đĩa vẫn cần kiểm soát người có quyền truy vấn và xuất dữ liệu. Backup được mã hóa vẫn cần phân quyền người có thể giải mã. Nếu khóa giải mã được đặt cạnh bản sao lưu với cùng quyền truy cập, nhiều lợi ích của mã hóa bị mất đi.
+Databases encrypted at rest still require control over who can query and export data. Encrypted backups still require restricting who can decrypt them. Storing decryption keys alongside backups with identical access erodes much of encryption's value.
 
-Kiểm tra cả phục hồi: một bản backup cũ có thể chứa SMTP credential đã bị thu hồi. Không đưa cấu hình cũ vào production rồi vô tình thay lại secret hoặc gửi thư thật trong bài diễn tập. Môi trường phục hồi cần chế độ gửi thư được kiểm soát, địa chỉ thử nghiệm và quy trình cập nhật secret trước khi mở dịch vụ.
+Also test restores: an older backup may contain revoked SMTP credentials. Never restore old config into production and accidentally reintroduce old secrets or send real mail during a drill. Recovery environments need controlled send modes, test addresses, and a secret-refresh procedure before opening service.
 
-## 6. Nội dung email cần được tối thiểu hóa
+## 6. Minimize email content
 
-Email đặt lại mật khẩu không nên chứa mật khẩu mới, mật khẩu tạm có thể tái sử dụng hoặc thông tin xác thực SMTP. Thay vào đó, dùng liên kết hành động do cơ chế được hỗ trợ tạo ra, có phạm vi và thời hạn phù hợp.
+Password-reset emails must not contain new passwords, reusable temporary passwords, or SMTP credentials. Instead, use action links generated by a supported mechanism with appropriate scope and lifespan.
 
-Các nội dung thường đủ cho một thư hành động:
+Typically sufficient content for an action email:
 
-- Tên dịch vụ rõ ràng và mục đích của yêu cầu.
-- Nút hoặc liên kết hành động trỏ tới miền tin cậy.
-- Thời hạn hoặc hướng dẫn rằng liên kết chỉ dùng trong khoảng thời gian giới hạn.
-- Hướng dẫn bỏ qua hoặc báo cáo nếu người nhận không yêu cầu.
-- Kênh hỗ trợ chính thức, không yêu cầu người dùng gửi lại mật khẩu hoặc token.
+- Clear service name and request purpose.
+- Action button or link pointing to the trusted domain.
+- Expiration or note that the link is valid only for a limited time.
+- Guidance to ignore or report if the recipient did not initiate it.
+- Official support channel, explicitly stating not to reply with passwords or tokens.
 
-Ví dụ nội dung văn bản:
+Example plain-text content:
 
 ```text
-Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản trên Cổng học tập.
+You requested a password reset for your Learning Portal account.
 
-Hãy mở liên kết bên dưới để tiếp tục:
-[Liên kết hành động do Keycloak tạo]
+Open the link below to continue:
+[Keycloak-generated action link]
 
-Liên kết có thời hạn. Nếu bạn không yêu cầu thao tác này,
-hãy bỏ qua thư và liên hệ bộ phận hỗ trợ qua kênh chính thức.
+This link expires soon. If you did not request this action,
+ignore this email and contact support through official channels.
 
-Bộ phận hỗ trợ không yêu cầu bạn gửi mật khẩu hoặc liên kết này.
+Support will never ask you to send your password or this link.
 ```
 
-Không cần đưa danh sách role, group, số điện thoại, địa chỉ đầy đủ hoặc chi tiết nội bộ của tài khoản vào thư. Tiêu đề thư và phần xem trước có thể xuất hiện trên màn hình khóa thiết bị; dữ liệu nhạy cảm nên được giảm ngay từ những vị trí này.
+Do not include role lists, groups, phone numbers, full addresses, or internal account details in the email. Subject lines and previews can appear on device lock screens; minimize sensitive data in those spots too.
 
-### Thời hạn và khả năng dùng lại của token
+### Token lifespan and reusability
 
-Action token không phải access token của ứng dụng. Không suy ra thời hạn liên kết từ thời hạn access token. Xác định đúng loại token, cấu hình lifespan và hành vi khi đã hoàn tất action theo phiên bản/luồng đang dùng.
+Action tokens are not application access tokens. Never infer link lifespans from access token lifespans. Verify the exact token type, lifespan settings, and post-completion behavior for your version and flow.
 
-Với thao tác chỉ nên hoàn thành một lần, kiểm thử việc dùng lại liên kết sau khi thành công và sau khi có yêu cầu mới. Không mặc định mọi loại email action có cùng cơ chế vô hiệu hóa hoặc cùng điều kiện phiên.
+For operations meant to succeed only once, test reusing the link after completion and after a newer request. Never assume all email action types share identical invalidation or session rules.
 
-Thư bị chuyển tiếp vẫn mang theo liên kết. Người dùng cần được hướng dẫn không gửi nguyên liên kết cho người khác. Nhân viên hỗ trợ nên tra cứu bằng mã tương quan, thời điểm và định danh nội bộ thay vì yêu cầu chụp toàn bộ email có token.
+Forwarded emails carry their links along. Instruct users never to forward raw links to others. Support staff should investigate using correlation IDs, timestamps, and internal identifiers rather than asking for screenshots of full token-bearing emails.
 
-## 7. Bảo vệ URL hành động và template
+## 7. Protect action URLs and templates
 
-### 7.1. URL phải đến từ cấu hình tin cậy
+### 7.1. URLs must originate from trusted config
 
-Liên kết trong thư phải dùng URL công khai đúng của Keycloak hoặc miền được thiết kế cho luồng hành động. Kiểm tra hostname, HTTPS, reverse proxy và cách xử lý forwarded headers. Proxy phải thiết lập hoặc làm sạch header theo kiến trúc đã cấu hình, tránh để nguồn không tin cậy quyết định host xuất hiện trong thư.
+Links in emails must use Keycloak's true public URL or the domain designed for the action flow. Check hostname, HTTPS, reverse proxies, and forwarded header handling. Proxies must set or sanitize headers per configured architecture so untrusted callers cannot dictate the host appearing in emails.
 
-Không lấy một giá trị `returnUrl` tùy ý từ form rồi đưa thẳng vào email. Redirect sau hành động phải nằm trong cơ chế client và danh sách URI được cho phép. Phân biệt hai vấn đề: miền của liên kết xác nhận và điểm đến sau khi xác nhận; cả hai đều cần được kiểm soát.
+Never take an arbitrary `returnUrl` from a form and place it straight into an email. Post-action redirects must rely on client settings and allowlisted URIs. Separate two concerns: the verification link's domain and the post-verification redirect target; both must be controlled.
 
-### 7.2. Template là mã ảnh hưởng đến bảo mật
+### 7.2. Templates are security-critical code
 
-Keycloak cho phép tùy biến giao diện email qua theme và các thành phần được hỗ trợ. Những thay đổi này cần được quản lý như mã: có phiên bản, người rà soát, triển khai có kiểm soát và đường quay lại.
+Keycloak supports email UI customization via themes and supported components. Treat changes as code: versioned, peer-reviewed, deployed controllably, and reversible.
 
-Các nguyên tắc khi sửa template:
+Template editing rules:
 
-- Escape dữ liệu người dùng theo đúng ngữ cảnh HTML, thuộc tính và URL.
-- Dùng cơ chế escape và helper được theme/template hỗ trợ, kiểm tra hành vi của phiên bản triển khai.
-- Không tắt escape hoặc đánh dấu dữ liệu người dùng là HTML an toàn chỉ để hiển thị đúng định dạng.
-- Không cho người dùng điều khiển `From`, `Reply-To`, tiêu đề hoặc header qua dữ liệu chưa kiểm tra.
-- Không xây URL hành động bằng cách nối chuỗi từ dữ liệu không tin cậy.
-- Kiểm tra cả phần HTML và văn bản thuần, nội dung nhiều ngôn ngữ và phần xem trước.
-- Không đưa script hoặc biểu mẫu thu thập mật khẩu vào thư.
+- Escape user data according to HTML, attribute, and URL context.
+- Use escaping mechanisms and helpers supported by the theme/template engine, verifying behavior on your deployed version.
+- Never disable escaping or mark user input as safe HTML just to preserve formatting.
+- Never allow users to control `From`, `Reply-To`, subject, or headers via unvalidated input.
+- Never build action URLs by concatenating untrusted data.
+- Inspect both HTML and plain-text parts, localized variants, and preview snippets.
+- Never embed scripts or password-collecting forms inside emails.
 
-Chèn tên người dùng vào văn bản HTML và chèn dữ liệu vào thuộc tính `href` là hai ngữ cảnh khác nhau. Một bộ kiểm tra định dạng email ở backend không thay thế việc escape đúng trong template.
+Inserting a username into HTML body text and inserting data into an `href` attribute are different contexts. Backend email syntax validation does not substitute for proper template escaping.
 
-### 7.3. Giảm rò rỉ qua nội dung từ xa và tracking
+### 7.3. Reduce leaks via remote content and tracking
 
-Ảnh từ xa và pixel theo dõi có thể tiết lộ thời điểm mở thư, địa chỉ mạng hoặc mã nhận diện cho bên thứ ba. Thư phục vụ xác thực nên tối thiểu các phụ thuộc đó và không đặt token trong URL ảnh, tham số analytics hoặc mã chiến dịch.
+Remote images and tracking pixels can expose open times, network addresses, or identifiers to third parties. Authentication emails should minimize external dependencies and never place tokens inside image URLs, analytics parameters, or campaign tags.
 
-Một số nhà cung cấp tự viết lại liên kết để đo lượt nhấp. Việc này có thể chuyển URL chứa token qua hệ thống tracking và làm thay đổi trải nghiệm xác minh. Cân nhắc tắt click tracking cho email hành động nếu nhà cung cấp hỗ trợ, rồi kiểm tra lại đường đi của liên kết thực tế.
+Some providers rewrite links to measure clicks. This routes token-bearing URLs through tracking systems and alters verification behavior. Consider disabling click tracking on action emails if supported by your provider, then re-test the actual link path.
 
-Cổng bảo mật email cũng có thể mở hoặc quét liên kết trước người dùng. Không giải quyết bằng cách tắt kiểm tra token. Hãy thử luồng với hạ tầng nhận thư thực tế và bảo đảm bước hoàn thành hành động phù hợp, không bị thực hiện ngoài ý muốn chỉ vì bộ quét truy cập URL.
+Email security gateways may also pre-fetch or scan links before the user clicks. Never "fix" that by disabling token validation. Test the flow against real mail reception infrastructure and ensure action completion requires appropriate user intent rather than triggering unintentionally from a scanner GET.
 
-## 8. Chống giả mạo miền gửi và hiểu giới hạn
+## 8. Anti-spoofing for sending domains and understanding limits
 
-TLS bảo vệ đường truyền không ngăn một kẻ khác tự gửi email giả `From`. Để giúp máy chủ nhận đánh giá nguồn gửi, cấu hình miền gửi cần phối hợp với hạ tầng thư.
+Transport TLS does not stop someone else from sending forged `From` emails. To help receiving servers evaluate sender authenticity, align sending domain configuration with mail infrastructure.
 
-| Cơ chế | Vai trò | Không thay thế được |
+| Mechanism | Role | What it does not replace |
 |---|---|---|
-| SPF | Cho phép máy chủ nhận kiểm tra nguồn gửi có được miền dùng trong kiểm tra SPF cho phép không | Mã hóa nội dung và xác minh người dùng bấm liên kết |
-| DKIM | Dùng chữ ký để kiểm tra tính toàn vẹn những phần được ký và miền ký | Bảo mật nội dung trước bên có thể đọc thư |
-| DMARC | Kiểm tra alignment với miền `From` hiển thị dựa trên SPF hoặc DKIM và công bố chính sách | Bảo đảm mọi thư vào inbox hoặc ngăn mọi hình thức lừa đảo |
+| SPF | Lets receiving servers check if sending IP is authorized for the SPF-checked domain | Content encryption or verifying user clicked link |
+| DKIM | Uses signatures to verify integrity of signed parts and signing domain | Content confidentiality against parties able to read the mail |
+| DMARC | Checks alignment with visible `From` domain via SPF or DKIM and publishes policy | Guaranteeing inbox placement or stopping every form of phishing |
 
-Cần kiểm tra alignment thực tế khi sử dụng relay bên thứ ba: miền trong `From`, miền ký DKIM và danh tính dùng kiểm tra SPF phải đáp ứng chính sách đã chọn. Có chữ ký DKIM hợp lệ cho một miền không liên quan chưa đủ để kết luận thư đã đáp ứng DMARC cho miền hiển thị.
+Verify actual alignment when using third-party relays: the `From` domain, DKIM signing domain, and SPF identity must satisfy the chosen policy. Having a valid DKIM signature for an unrelated domain does not satisfy DMARC for the visible sender domain.
 
-Chọn địa chỉ gửi rõ ràng và ổn định. `Reply-To` nên dẫn đến kênh hỗ trợ phù hợp khi cần phản hồi, không dẫn đến địa chỉ do người dùng tùy ý cung cấp. Việc thiết lập SPF/DKIM/DMARC thường thuộc quản trị DNS và nhà cung cấp thư; phối hợp trách nhiệm thay vì chỉ sửa một trường trong Keycloak.
+Pick a clear, stable sender address. `Reply-To` should point to an appropriate support channel when replies are needed, never to an arbitrary user-supplied address. Configuring SPF/DKIM/DMARC usually belongs to DNS administrators and email providers; coordinate ownership rather than just changing a field in Keycloak.
 
-## 9. Luân chuyển SMTP credential có kiểm soát
+## 9. Controlled rotation of SMTP credentials
 
-Luân chuyển là thay credential mà vẫn duy trì khả năng gửi các email cần thiết. Không chỉ sửa giá trị rồi chờ lỗi xuất hiện.
+Rotation means replacing credentials while preserving delivery of essential emails. Never simply overwrite a value and wait for failures.
 
-### Quy trình khi nhà cung cấp cho phép hai credential cùng tồn tại
+### Procedure when provider allows two concurrent credentials
 
-1. Tạo credential mới với quyền và giới hạn tương đương hoặc hẹp hơn.
-2. Lưu vào kho secret theo quy trình, xác nhận không ghi ra log.
-3. Cập nhật tham chiếu/cấu hình của đúng realm và môi trường.
-4. Xác nhận các node có thể sử dụng giá trị mới theo cơ chế triển khai; không mặc định file được thay là mọi cache đã cập nhật.
-5. Gửi thư thử tới hộp thư kiểm soát, xác nhận nội dung và hoàn tất một luồng hành động thực.
-6. Theo dõi tỷ lệ lỗi xác thực/gửi thư và kiểm tra các realm liên quan.
-7. Thu hồi credential cũ sau khi xác nhận thành công.
-8. Xóa bản sao không còn cần thiết và ghi nhận thời điểm, người thực hiện, phạm vi thay đổi.
+1. Create a new credential with equal or narrower permissions and limits.
+2. Store it in the secret store per procedure, ensuring no log exposure.
+3. Update references/settings for the target realm and environment.
+4. Confirm all nodes pick up the new value per deployment mechanism; never assume modifying a file updates every cache.
+5. Send test mail to a controlled mailbox, inspect contents, and finish a real action flow.
+6. Monitor auth/send error rates and inspect related realms.
+7. Revoke the old credential after successful verification.
+8. Purge unnecessary copies and record timestamp, operator, and change scope.
 
-Nếu nhà cung cấp chỉ có một credential hiệu lực, lên lịch chuyển đổi và xác định rõ cửa sổ có thể gián đoạn. Đường quay lại phải khả thi theo cơ chế của provider; không ghi “rollback bằng mật khẩu cũ” khi mật khẩu cũ đã bị vô hiệu hóa vĩnh viễn.
+If the provider allows only one active credential, schedule the cutover and explicitly define the potential outage window. Rollback paths must match provider mechanics; never document "roll back to old password" if the old password is permanently invalidated.
 
-### Khi nghi ngờ đã lộ credential
+### Suspected credential compromise
 
-Ưu tiên chặn quyền sử dụng trái phép theo mức độ sự cố. Không giữ credential đã lộ chỉ vì chưa hoàn thành một quy trình chuyển đổi thông thường. Có thể cần thu hồi ngay, tạm dừng gửi thư hoặc chuyển sang relay dự phòng đã được chuẩn bị.
+Prioritize stopping unauthorized use commensurate with incident severity. Never keep an exposed credential active simply because a routine cutover procedure isn't finished. Immediate revocation, pausing outbound mail, or failing over to a prepared backup relay may be needed.
 
-Song song, kiểm tra tài khoản nhà cung cấp, thay đổi cấu hình realm, lịch sử gửi, địa chỉ nguồn và các bản sao secret trong pipeline hoặc log. Nếu chỉ đổi secret mà không gỡ điểm rò rỉ, credential mới có thể bị lộ ngay sau đó.
+In parallel, inspect provider account access, realm configuration changes, send history, source IPs, and secret copies in pipelines or logs. Rotating the secret without closing the leak path leaves the new credential exposed immediately afterward.
 
-Thu hồi SMTP credential không tự làm vô hiệu các action token đã được gửi trong thư. Nếu nội dung thư đã bị lộ, phải xử lý phạm vi tài khoản và khả năng sử dụng các liên kết đó bằng biện pháp của đúng luồng, thay vì coi việc đổi mật khẩu SMTP đã kết thúc sự cố.
+Revoking SMTP credentials does not invalidate already-sent action tokens. If email contents were exposed, address affected accounts and link usability via flow-appropriate measures rather than assuming changing the SMTP password closed the incident.
 
-## 10. Tách môi trường và bảo vệ nhiều realm
+## 10. Environment isolation and multi-realm protection
 
-Một mail catcher trong development tiện cho kiểm thử, nhưng thường lưu nguyên nội dung và token để người phát triển xem. Vì vậy, chỉ dùng người dùng thử, địa chỉ thử và dữ liệu phù hợp. Không chuyển bản sao production có người dùng thật sang môi trường này rồi bật gửi thư.
+A mail catcher in development aids testing, yet typically stores raw bodies and tokens for developers to inspect. Therefore, use only test users, test addresses, and test data. Never copy production data with real users into such an environment and turn on outbound mail.
 
-Staging nên có cơ chế chặn gửi nhầm như danh sách người nhận cho phép hoặc relay chỉ nhận miền kiểm thử. Lớp kiểm soát ở relay hữu ích hơn việc chỉ nhắc người vận hành chọn đúng email.
+Staging should enforce anti-misdelivery safeguards such as recipient allowlists or a relay accepting only test domains. Relay-level controls are far more reliable than reminding operators to pick test emails.
 
-Trong mô hình nhiều realm:
+In multi-realm deployments:
 
-- Ghi rõ realm nào dùng credential nào, ai sở hữu và phạm vi gửi được cho phép.
-- Kiểm tra template, `From`, hostname và liên kết hành động cho từng realm.
-- Không coi việc thay SMTP ở một realm là đã thay cho tất cả realm.
-- Cân nhắc tách credential khi cần giới hạn ảnh hưởng giữa các đơn vị hoặc tenant.
-- Bảo vệ công cụ cập nhật hàng loạt để không ghi nhầm cấu hình của production sang tenant khác.
+- Document which realm uses which credential, who owns it, and permitted send scope.
+- Check templates, `From`, hostnames, and action links per realm.
+- Never assume changing SMTP in one realm updates all realms.
+- Consider separating credentials when blast-radius isolation across units or tenants is needed.
+- Protect bulk update tooling so production settings cannot overwrite another tenant.
 
-Dùng chung relay có thể thuận tiện về vận hành, nhưng lỗi hạn mức hoặc sự cố uy tín gửi của một tenant có thể ảnh hưởng tenant khác. Việc chia sẻ nên là quyết định có theo dõi và giới hạn phù hợp.
+Sharing a relay can ease operations, yet quota exhaustion or sender reputation issues in one tenant can affect others. Sharing should be a deliberate decision with proper monitoring and limits.
 
-## 11. Quan sát mà không thu thập nguyên thư
+## 11. Observability without collecting raw emails
 
-Cần biết hệ thống có gửi được email và người dùng có hoàn thành hành động không. Không cần ghi toàn bộ MIME body hoặc token để trả lời hai câu hỏi đó.
+You need to know whether the system sent the email and whether the user completed the action. You do not need to log entire MIME bodies or tokens to answer those two questions.
 
-Các trường quan sát có thể gồm:
+Observability fields can include:
 
 ```json
 {
@@ -289,83 +289,83 @@ Các trường quan sát có thể gồm:
 }
 ```
 
-Đây là ví dụ cho lớp quan sát do hệ thống vận hành thiết kế, không phải schema log mặc định của Keycloak. Nếu địa chỉ đã che vẫn đủ nhận diện trong một tập dữ liệu nhỏ, tiếp tục hạn chế quyền truy cập và lưu trữ.
+This is an example for a custom observability layer, not Keycloak's default log schema. If a masked address still identifies individuals within a small dataset, continue restricting access and retention.
 
-Không ghi các trường sau vào log thông thường:
+Never record these fields in standard logs:
 
 ```text
 smtp_password
 Authorization header
-Nội dung MIME đầy đủ
-URL đầy đủ có action token
-Token trong query string
-Payload cấu hình realm có secret chưa lọc
+Full MIME body
+Full URL with action token
+Token in query string
+Unfiltered realm config payload containing secrets
 ```
 
-Access log của reverse proxy và hệ thống analytics có thể ghi query string dù log ứng dụng đã được lọc. Cần kiểm tra toàn bộ chuỗi: proxy, load balancer, APM, hệ thống lỗi frontend và công cụ hỗ trợ.
+Reverse-proxy access logs and analytics tools can still record query strings even after application logs are filtered. Inspect the entire chain: proxy, load balancer, APM, frontend error trackers, and support tools.
 
-Số liệu nên theo dõi gồm tỷ lệ gửi lỗi, lỗi xác thực SMTP, lỗi TLS, độ trễ gửi, tỷ lệ hoàn tất hành động và mức tiêu thụ hạn ngạch. Phân biệt relay chấp nhận thư với thư đã được giao, được đọc và hành động đã hoàn tất. Mỗi bước là một tín hiệu khác nhau.
+Metrics to monitor include send failure rates, SMTP auth errors, TLS errors, send latency, action completion rates, and quota consumption. Distinguish relay acceptance from delivery, open, and action completion. Each step is a separate signal.
 
-Không bật SMTP debug chi tiết lâu dài trên production để xử lý một lỗi đơn lẻ. Khi thật sự cần chẩn đoán, giới hạn thời gian, người được xem, dữ liệu thử và nơi lưu; kiểm tra đầu ra trước khi đưa vào hệ thống log tập trung.
+Never leave verbose SMTP debugging enabled long-term in production to chase one bug. When truly needed for diagnosis, restrict duration, viewers, test data, and storage; inspect output before shipping to centralized logging.
 
-## 12. Kiểm thử triển khai
+## 12. Deployment testing
 
-Các kiểm thử dưới đây dùng để đánh giá cấu hình và quy trình thực tế. Chúng không phải bảo đảm rằng mọi phiên bản Keycloak đều có cùng cách quản lý secret hoặc cùng hành vi token.
+These tests evaluate actual configuration and processes. They do not guarantee every Keycloak version shares identical secret-handling or token behavior.
 
-### Kênh gửi và credential
+### Channel and credentials
 
-- Thư thử đi qua đúng relay, đúng miền gửi và đúng môi trường.
-- Kết nối lỗi khi chứng thư SMTP không hợp lệ hoặc TLS bắt buộc không thiết lập được.
-- Credential bị thu hồi không còn gửi được; credential mới hoạt động trên các node cần thiết.
-- Credential không có quyền quản trị nhà cung cấp hoặc đọc hộp thư ngoài nhu cầu.
-- Thử gửi với `From` ngoài phạm vi để xác nhận giới hạn nếu provider có hỗ trợ.
-- Kiểm tra output của công cụ triển khai, export, backup và trạng thái cấu hình theo phiên bản thực tế, bằng dữ liệu thử phù hợp.
+- Test messages route through the right relay, sending domain, and environment.
+- Connection fails when SMTP certificate is invalid or required TLS cannot establish.
+- Revoked credentials can no longer send; new credentials work across required nodes.
+- Credentials lack unnecessary provider-admin or mailbox-read permissions.
+- Test sending with an out-of-scope `From` to verify restrictions if supported by provider.
+- Inspect outputs of deployment tools, exports, backups, and config state on the actual version using appropriate test data.
 
-### Nội dung và liên kết
+### Content and links
 
-- Thư HTML và văn bản thuần đều chỉ chứa dữ liệu cần thiết.
-- Tên người dùng có ký tự đặc biệt không trở thành HTML hoặc header ngoài ý muốn.
-- Liên kết dùng đúng hostname công khai, HTTPS và realm.
-- Thử liên kết hết hạn, liên kết đã hoàn tất và liên kết được mở bởi bộ quét email.
-- Thử luồng qua hộp thư và cổng bảo mật email thực tế của tổ chức.
-- Không có token trong tracking, ảnh từ xa, log truy cập hoặc báo cáo lỗi.
+- Both HTML and plain-text messages contain only necessary data.
+- Usernames with special characters never become unintended HTML or headers.
+- Links use the exact public hostname, HTTPS, and realm.
+- Test expired links, already-completed links, and links fetched by email scanners.
+- Test end-to-end through the organization's real mailboxes and email security gateways.
+- Confirm zero tokens appear in tracking, remote images, access logs, or error reports.
 
-### Tính sẵn sàng và phục hồi
+### Availability and recovery
 
-- Relay chậm hoặc mất kết nối không làm luồng người dùng chờ vô hạn.
-- Có thông báo phù hợp khi gửi thất bại, không tiết lộ thông tin tài khoản không cần thiết.
-- Gửi lại có hạn tốc độ và không tạo bão email khi provider khôi phục.
-- Phục hồi backup vào môi trường diễn tập không gửi thư đến người dùng thật.
-- SMTP chấp nhận thư nhưng phản hồi bị mất được xử lý như trạng thái cần đối chiếu, tránh mặc định thất bại tuyệt đối rồi gửi lặp vô hạn.
-- Credential của realm khác hoặc môi trường khác không bị thay nhầm trong quá trình luân chuyển.
+- Slow or unreachable relays do not hang user flows indefinitely.
+- Failure messages are appropriate without leaking unnecessary account details.
+- Resends are rate-limited and do not cause email storms on provider recovery.
+- Restoring backups into drill environments sends zero messages to real users.
+- SMTP accepting mail while response drops is treated as an ambiguous state needing reconciliation rather than assuming total failure and retrying infinitely.
+- Credentials of other realms or environments are never overwritten during rotation.
 
-Kết quả kiểm thử nên gắn với phiên bản Keycloak, relay, loại kết nối, đường cấp secret và môi trường. Thử gửi thành công từ một node chưa chứng minh luồng đặt lại mật khẩu hoạt động đầy đủ trên toàn cụm.
+Link test results to Keycloak version, relay, connection type, secret delivery path, and environment. One successful send from a single node does not prove password reset works across the whole cluster.
 
-## 13. Ví dụ vận hành cho một nền tảng học tập
+## 13. Operational example for a learning platform
 
-Một nền tảng dùng Keycloak cho nhiều cổng học tập và gửi thư xác minh cùng đặt lại mật khẩu. Đội vận hành chọn relay có credential riêng cho production và staging.
+A platform uses Keycloak for several learning portals and sends verification plus password-reset mail. Operations chooses a relay with separate credentials for production and staging.
 
-Thiết kế bảo vệ gồm:
+Defensive design includes:
 
-1. Realm production chỉ dùng địa chỉ gửi thuộc miền đã được cấu hình SPF, DKIM và DMARC phù hợp.
-2. Keycloak kết nối relay bằng TLS được xác minh; triển khai từ chối gửi thông tin nhạy cảm khi không có kênh an toàn.
-3. Credential được lấy từ cơ chế phân phối secret đã kiểm chứng, không nằm trong repository hoặc image.
-4. Template chỉ chứa tên dịch vụ, mục đích, liên kết hành động và hướng dẫn hỗ trợ; không đưa role, group hoặc lịch sử học tập vào thư.
-5. Nhà cung cấp không theo dõi lượt nhấp cho thư hành động nếu tính năng và cấu hình hỗ trợ đáp ứng yêu cầu này; đường liên kết được kiểm thử lại sau thay đổi.
-6. Reverse proxy không ghi query string chứa token vào log thông thường.
-7. Staging gửi qua relay chỉ cho phép người nhận thử nghiệm.
-8. Khi luân chuyển, đội vận hành thử luồng xác minh và đặt lại mật khẩu, kiểm tra nhiều node rồi thu hồi credential cũ.
-9. Khi phát hiện lộ secret, đội xử lý thu hồi quyền gửi và điều tra điểm rò rỉ; nếu lộ cả nội dung thư, đánh giá riêng những action token và tài khoản liên quan.
+1. Production realms use only sender addresses under domains configured with proper SPF, DKIM, and DMARC.
+2. Keycloak connects to the relay over verified TLS; deployment refuses to transmit sensitive data without a secure channel.
+3. Credentials come from a vetted secret distribution mechanism, never from repositories or images.
+4. Templates state only service name, purpose, action link, and support guidance; roles, groups, and learning history stay out of mail.
+5. Provider disables click tracking on action emails if supported by features and settings; link paths are re-tested after changes.
+6. Reverse proxies strip token-bearing query strings from standard logs.
+7. Staging routes via a relay allowing only test recipients.
+8. During rotation, operations tests verification and reset flows, checks multiple nodes, and then revokes the old credential.
+9. Upon secret exposure, responders revoke sending rights and trace leak sources; if mail contents also leaked, affected action tokens and accounts are assessed separately.
 
-Thiết kế này bảo vệ cả quyền gửi, đường truyền, dữ liệu email và khả năng tiếp tục vận hành. Mỗi lớp giải quyết một vấn đề khác nhau và cần được kiểm chứng trên hệ thống thực tế.
+This design protects sending authority, transport, mail data, and operational continuity. Each layer solves a distinct problem and must be verified on the live system.
 
-## 14. Những nguyên tắc cần nhớ
+## 14. Key principles to remember
 
-- Credential SMTP là quyền gửi thư; token trong email có thể là quyền thực hiện hành động tài khoản. Cả hai đều cần được bảo vệ.
-- TLS từ Keycloak tới relay không phải mã hóa đầu cuối cho toàn bộ hành trình email.
-- Che trường mật khẩu trên giao diện không chứng minh database, export, backup hoặc công cụ triển khai không chứa secret.
-- Không giả định cơ chế tham chiếu secret của một loại cấu hình áp dụng cho mọi trường SMTP.
-- Phân quyền sửa relay và template quan trọng như phân quyền đọc mật khẩu.
-- SPF, DKIM và DMARC hỗ trợ chống giả mạo miền gửi; chúng không bảo mật nội dung hoặc bảo đảm email vào inbox.
-- Giảm nội dung nhạy cảm, kiểm soát liên kết và loại token khỏi log giúp giới hạn hậu quả khi một lớp bị lộ.
-- Luân chuyển credential cần kiểm tra luồng gửi thực tế; thu hồi credential không tự thu hồi các liên kết đã phát hành.
+- SMTP credentials grant sending authority; email tokens can grant account action authority. Both require protection.
+- TLS from Keycloak to the relay is not end-to-end encryption for the entire email journey.
+- UI password masking does not prove databases, exports, backups, or deployment tools are secret-free.
+- Never assume a secret-reference mechanism from one config section works for all SMTP fields.
+- Permissions to alter relays and templates matter just as much as permissions to read passwords.
+- SPF, DKIM, and DMARC defend sending-domain spoofing; they neither encrypt content nor guarantee inbox delivery.
+- Minimizing sensitive content, governing links, and keeping tokens out of logs limit blast radius if one layer fails.
+- Credential rotation requires testing real outbound flows; revoking credentials does not revoke already-issued links.

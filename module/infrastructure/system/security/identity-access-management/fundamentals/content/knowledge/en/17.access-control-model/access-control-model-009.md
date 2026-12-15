@@ -1,76 +1,76 @@
-# Row-level access — kiểm soát quyền truy cập trên từng bản ghi
+# Row-level access — controlling access at the individual record level
 
-Một nhân viên đã đăng nhập thành công, có quyền mở màn hình hóa đơn và được phép gọi API đọc hóa đơn. Ba điều đó vẫn chưa trả lời câu hỏi: nhân viên ấy được xem hóa đơn nào?
+An employee has logged in successfully, has permission to open the invoices screen, and is allowed to call the invoice-read API. Those three facts still do not answer the question: which invoices may that employee view?
 
-Trong ứng dụng dùng chung bảng dữ liệu cho nhiều khách hàng, quyền `invoice:read` quá rộng nếu được hiểu là đọc mọi hàng của bảng `invoices`. Người dùng có thể được xem hóa đơn của mình, người phụ trách kế toán được xem hóa đơn trong doanh nghiệp đang làm việc, còn hóa đơn của doanh nghiệp khác phải nằm ngoài phạm vi của cả hai.
+In an application sharing a data table across multiple customers, `invoice:read` is overly broad if interpreted as reading every row in the `invoices` table. Users may view their own invoices, accounting staff may view invoices in their active organization, and another organization’s invoices must remain out of bounds for both.
 
-**Row-level access** là kiểm soát truy cập ở độ hạt từng bản ghi. Khi hệ quản trị cơ sở dữ liệu trực tiếp thực thi chính sách này, cơ chế thường được gọi là **Row-Level Security**, viết tắt là **RLS**. Bài học đặt cơ chế đó trong nền tảng IAM: danh tính cung cấp chủ thể đáng tin cậy; chính sách xác định phạm vi dữ liệu; điểm thực thi kiểm tra phạm vi ấy với mỗi thao tác.
+**Row-level access** is access control at individual-record granularity. When the database management system directly enforces this policy, the mechanism is commonly called **Row-Level Security**, abbreviated **RLS**. This lesson situates that mechanism within an IAM platform: identity provides a trustworthy subject; policy defines data scope; enforcement points verify that scope on every operation.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền gọi một chức năng với quyền truy cập một bản ghi cụ thể.
-- Diễn đạt điều kiện truy cập theo tenant, chủ sở hữu, hành động và trạng thái bản ghi.
-- Giải thích vì sao phải kiểm tra cả bản ghi hiện tại và giá trị được ghi mới.
-- Đọc một ví dụ PostgreSQL RLS có ranh giới tenant, quyền đọc và quyền sửa riêng biệt.
-- Nhận diện lỗi truyền danh tính qua connection pool, cache, báo cáo và tác vụ nền.
-- Xây dựng tình huống kiểm chứng quyền bằng hai người dùng cùng tenant và người dùng ở tenant khác.
+- Distinguish permission to invoke a feature from permission to access a specific record.
+- Express access conditions by tenant, owner, action, and record state.
+- Explain why both the existing record and newly written values must be checked.
+- Read a PostgreSQL RLS example with separate tenant boundary, read policy, and update policy.
+- Identify identity-propagation flaws across connection pools, caches, reports, and background jobs.
+- Design authorization verification scenarios using two users in the same tenant and a user in another tenant.
 
-Kiến thức đầu vào cần có là xác thực, phân quyền, nguyên tắc ít quyền nhất và SQL cơ bản. Các đoạn SQL minh họa sử dụng PostgreSQL; cú pháp RLS và cách kết hợp policy cần được đối chiếu riêng nếu dùng hệ quản trị khác.
+Prerequisites include authentication, authorization, least privilege, and basic SQL. Illustrative SQL uses PostgreSQL; RLS syntax and policy combination rules must be checked separately when using another DBMS.
 
-## 2. Quyền trên chức năng và quyền trên dữ liệu
+## 2. Feature permissions vs. data permissions
 
-### 2.1. Một bảng, nhiều phạm vi được phép
+### 2.1. One table, multiple permitted scopes
 
-Giả sử hệ thống quản lý hóa đơn có dữ liệu sau:
+Suppose an invoicing system contains the following data:
 
-| Hóa đơn | Tenant | Chủ sở hữu | Trạng thái |
-| --- | --- | --- | --- |
+| Invoice | Tenant | Owner | Status |
+|---|---|---|---|
 | I1 | A | An | `draft` |
-| I2 | A | Bình | `draft` |
+| I2 | A | Binh | `draft` |
 | I3 | B | Chi | `draft` |
 | I4 | A | An | `issued` |
 
-Quy tắc nghiệp vụ của ví dụ là:
+The example’s business rules are:
 
-1. Mọi truy cập phải giới hạn trong tenant đang hoạt động mà người dùng đã được xác minh quyền tham gia.
-2. Người dùng có quyền đọc hóa đơn được đọc hóa đơn do mình sở hữu.
-3. Người có thêm quyền đọc toàn tenant được đọc mọi hóa đơn trong tenant đó.
-4. Người dùng chỉ được sửa số tiền và ghi chú của hóa đơn nháp do mình sở hữu, khi có quyền sửa ở tầng ứng dụng.
-5. Luồng này không cung cấp quyền xóa hoặc chuyển chủ sở hữu.
+1. All access must be restricted to the active tenant in which the user has verified membership.
+2. Users with invoice-read permission may read invoices they own.
+3. Users with additional tenant-wide read permission may read every invoice in that tenant.
+4. Users may edit only amount and notes on `draft` invoices they own, provided they hold edit permission at the application tier.
+5. This flow does not provide delete or ownership-transfer permissions.
 
-Nếu An có quyền đọc thông thường, kết quả hợp lệ là I1 và I4. Nếu Bình được cấp quyền đọc toàn tenant A, kết quả là I1, I2 và I4. I3 vẫn phải bị loại, kể cả khi Bình có vai trò kế toán của tenant A.
+If An holds ordinary read permission, valid results are I1 and I4. If Binh is granted tenant-wide read in A, results are I1, I2, and I4. I3 must still be excluded, even when Binh holds an accounting role in tenant A.
 
-Khi An sửa dữ liệu, I1 có thể được sửa, còn I4 đã phát hành nên không được sửa qua luồng chỉnh hóa đơn nháp. Quyền đọc một hàng không kéo theo quyền cập nhật hàng đó.
+When An edits data, I1 can be modified, whereas I4 is already issued and cannot be modified through the draft-editing flow. Permission to read a row does not imply permission to update that row.
 
-### 2.2. Nhìn theo các lớp quyết định
+### 2.2. Viewing across decision layers
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| Xác thực | Ai đang gửi yêu cầu? | Phiên hợp lệ xác định An |
-| Quyền chức năng | Chủ thể có được gọi thao tác này? | Có `invoice:read` |
-| Quyền bản ghi | Chủ thể được tác động đến hàng nào? | Hóa đơn trong A và thuộc An |
-| Quyền trường dữ liệu | Được đọc hoặc sửa cột nào? | Được sửa `note`, không sửa `owner_id` |
-| Ràng buộc nghiệp vụ | Trạng thái hoặc giá trị có hợp lệ? | Chỉ sửa nháp, số tiền không âm |
+| Control layer | Question | Example |
+|---|---|---|
+| Authentication | Who is sending the request? | Valid session identifies An |
+| Feature permission | May the subject invoke this operation? | Holds `invoice:read` |
+| Row permission | Which rows may the subject touch? | Invoices in A owned by An |
+| Column permission | Which columns may be read or modified? | May edit `note`, not `owner_id` |
+| Business constraints | Are state and values valid? | Edit drafts only, non-negative amount |
 
-Một yêu cầu chỉ hợp lệ khi thỏa những lớp áp dụng cho nó. Có quyền `SELECT` trên một bảng cũng chưa chứng minh được quyền đọc tất cả các hàng bên trong bảng đó.
+A request is valid only when all applicable layers pass. Holding `SELECT` privilege on a table does not prove permission to read every row inside that table.
 
-### 2.3. Quan hệ với RBAC, ABAC và ReBAC
+### 2.3. Relationship to RBAC, ABAC, and ReBAC
 
-Row-level access diễn tả độ hạt được bảo vệ. RBAC, ABAC hoặc ReBAC có thể cung cấp cách xây dựng điều kiện ở độ hạt ấy:
+Row-level access describes the granularity being protected. RBAC, ABAC, or ReBAC can supply how conditions at that granularity are constructed:
 
-- RBAC xác định vai trò kế toán có hành động đọc hóa đơn; một ràng buộc bổ sung giới hạn vai trò trong tenant được cấp.
-- ABAC so sánh thuộc tính chủ thể và bản ghi, chẳng hạn `subject.tenant_id == invoice.tenant_id`.
-- ReBAC sử dụng quan hệ như người phụ trách tài khoản khách hàng, thành viên nhóm hoặc người được chia sẻ tài liệu.
+- RBAC specifies that the accountant role includes reading invoices; an extra constraint restricts that role to the granted tenant.
+- ABAC compares subject and record attributes, such as `subject.tenant_id == invoice.tenant_id`.
+- ReBAC uses relationships such as account manager, team member, or shared collaborator.
 
-Một hàng có thể chịu đồng thời nhiều điều kiện. Không nên tạo một role riêng cho từng hóa đơn chỉ để biến toàn bộ bài toán thành RBAC; số lượng role sẽ tăng theo số bản ghi và khó quản lý vòng đời.
+One row can be subject to multiple conditions simultaneously. Never create a dedicated role per invoice solely to turn the entire problem into RBAC; role count would scale with records and complicate lifecycle management.
 
-## 3. Diễn đạt chính sách đủ chính xác
+## 3. Expressing policies accurately
 
-### 3.1. Tách điều kiện bắt buộc khỏi các lý do được cấp quyền
+### 3.1. Separate mandatory constraints from grant paths
 
-Với ví dụ hóa đơn, điều kiện đọc có thể viết như sau:
+For the invoice example, the read condition can be written as:
 
 ```text
 allow_read(subject, invoice, context) =
@@ -84,47 +84,47 @@ allow_read(subject, invoice, context) =
     )
 ```
 
-Điều kiện tenant đứng ngoài nhóm `OR` vì nó phải đúng với mọi lý do được phép đọc. Nếu viết thành:
+The tenant condition sits outside the `OR` group because it must hold for every allow path. Writing:
 
 ```text
 (same_tenant AND is_owner) OR is_accountant
 ```
 
-thì nhánh kế toán có thể mở quyền ra mọi tenant. Đây là lỗi kết hợp biểu thức, dù từng điều kiện nhỏ nghe có vẻ hợp lý.
+lets the accountant branch open access across all tenants. This is a boolean-combination bug even though each individual condition looks sensible.
 
-Quyền như `invoice:read:tenant` phải gắn với tenant đang được đánh giá. Người dùng là kế toán ở A và cộng tác viên ở B không mặc nhiên có quyền kế toán ở B.
+Permissions such as `invoice:read:tenant` must be bound to the evaluated tenant. A user who is an accountant in A and a collaborator in B does not automatically hold accountant privileges in B.
 
-### 3.2. Phân biệt hàng cũ và hàng mới
+### 3.2. Distinguish the old row from the new row
 
-Một thao tác cập nhật có hai đối tượng cần kiểm tra:
+An update operation involves two objects to check:
 
 ```text
-old_row: hàng đang tồn tại và được chọn để cập nhật
-new_row: hàng sau khi áp dụng những giá trị mới
+old_row: existing row selected for update
+new_row: row after applying proposed new values
 ```
 
-Nếu chỉ kiểm tra `old_row.owner_id == subject.id`, An có thể chọn hóa đơn của mình rồi cố đổi `tenant_id` hoặc `owner_id` sang giá trị ngoài phạm vi cho phép. Kiểm tra hàng cũ trả lời “có được chọn hàng này để sửa không”; kiểm tra hàng mới trả lời “kết quả sau sửa có còn nằm trong phạm vi được phép không”.
+Checking only `old_row.owner_id == subject.id` would allow An to select her own invoice and attempt changing `tenant_id` or `owner_id` outside allowed scope. Checking the old row answers “may I pick this row to edit?”; checking the new row answers “does the post-edit result remain within allowed scope?”.
 
-Trong ví dụ, quyền trên cột còn giới hạn thao tác cập nhật vào `amount_cents` và `note`. Điều kiện theo hàng và quyền theo cột giải quyết hai phần khác nhau của cùng một yêu cầu.
+In the example, column privileges also restrict updates to `amount_cents` and `note`. Row conditions and column permissions solve two distinct aspects of the same request.
 
-### 3.3. Phạm vi áp dụng cho cả tập kết quả
+### 3.3. Scope applies across the entire result set
 
-Kiểm tra quyền phải áp dụng nhất quán cho:
+Permission checks must apply consistently to:
 
-- Đọc một bản ghi theo ID và tải danh sách.
-- Đếm số lượng, tìm kiếm, thống kê và phân trang.
-- Cập nhật, chèn và xóa theo khả năng của luồng nghiệp vụ.
-- Xuất báo cáo, xử lý nhiều ID và truy cập bằng tác vụ nền.
+- Reading one record by ID and loading lists.
+- Counts, search, aggregations, and pagination.
+- Updates, inserts, and deletes supported by business flows.
+- Report exports, multi-ID requests, and background-job access.
 
-API trả danh sách đúng nhưng `totalCount` đếm toàn bộ tenant vẫn có thể làm lộ thông tin. API chi tiết đúng nhưng chức năng xuất CSV lấy cả bảng cũng phá vỡ phạm vi truy cập.
+An API returning the right list while `totalCount` counts the whole tenant still leaks information. A safe detail endpoint paired with a CSV export dumping the whole table also breaks access scope.
 
-OWASP mô tả Broken Object Level Authorization là lỗi người dùng tác động đến đối tượng ngoài quyền của mình thông qua định danh trong yêu cầu. ID khó đoán hoặc UUID không thay thế việc kiểm tra quyền trên đối tượng. [Nguồn: OWASP API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
+OWASP defines Broken Object Level Authorization as allowing users to act on objects outside their authority via request identifiers. Unpredictable IDs or UUIDs do not replace object permission checks. [Source: OWASP API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
 
-## 4. Danh tính nào được đưa vào quyết định?
+## 4. Which identity enters the decision?
 
-### 4.1. Dữ liệu request là yêu cầu, chưa phải bằng chứng
+### 4.1. Request data is a claim, not proof
 
-Một request có thể chứa:
+A request may carry:
 
 ```http
 GET /tenants/A/invoices/I1
@@ -132,43 +132,43 @@ Authorization: Bearer <access-token>
 X-User-Id: An
 ```
 
-Đường dẫn nói client muốn truy cập tenant A. Header tự khai nói client muốn được nhận là An. Cả hai chưa đủ để xác định subject hoặc chứng minh tư cách thành viên tenant.
+The path indicates the client wants to access tenant A. The self-declared header says the client wants to be treated as An. Neither suffices to establish the subject or prove tenant membership.
 
-Tầng IAM cần xác minh thông tin xác thực, ánh xạ nó sang subject nội bộ, xác định tenant đang hoạt động, kiểm tra tư cách thành viên và tính quyền trong tenant ấy. Nếu dùng token, còn phải áp dụng các điều kiện xác minh tương ứng với loại token và hệ thống phát hành. Database không tự làm những bước đó chỉ vì một câu SQL đã đặt biến `subject_id`.
+The IAM layer must verify credentials, map them to an internal subject, resolve the active tenant, confirm membership, and compute permissions in that tenant. If using tokens, also enforce verification requirements matching token type and issuer. The database does not perform those steps automatically merely because an SQL statement sets a `subject_id` variable.
 
 ```mermaid
 flowchart LR
-    R[Request và thông tin xác thực] --> I[Xác minh danh tính]
-    I --> T[Kiểm tra tenant và quyền hiện hành]
-    T --> C[Ngữ cảnh truy cập do server tạo]
-    C --> Q[Truy vấn có phạm vi]
-    Q --> D[Database thực thi RLS]
-    D --> O[Kết quả trong phạm vi cho phép]
+    R[Request and credentials] --> I[Verify identity]
+    I --> T[Verify tenant and current permissions]
+    T --> C[Server-built access context]
+    C --> Q[Scoped query]
+    Q --> D[Database enforces RLS]
+    D --> O[Results within permitted scope]
 ```
 
-### 4.2. Ngữ cảnh phải đủ, có vòng đời rõ ràng
+### 4.2. Context must be complete with a clear lifecycle
 
-Một ngữ cảnh điển hình gồm `subject_id`, `tenant_id`, quyền của subject trong tenant và `request_id` để đối chiếu audit. Không dùng giá trị mặc định như tenant đầu tiên hoặc “system user” khi thiếu thông tin.
+A typical context includes `subject_id`, `tenant_id`, the subject’s permissions in that tenant, and `request_id` for audit correlation. Never fall back to defaults like the first tenant or “system user” when values are missing.
 
-Trong lời gọi giữa các dịch vụ, cần xác định hành động đang chạy dưới danh tính dịch vụ hay dưới ủy quyền của người dùng. Một service account không nên tự nhận mọi quyền của mọi người dùng chỉ vì nó có thể kết nối database.
+For service-to-service calls, determine whether the action executes under service identity or user delegation. A service account should never assume every user’s rights merely because it can connect to the database.
 
-Trường hợp hỗ trợ khách hàng cần truy cập rộng hơn cũng phải được biểu diễn bằng phạm vi cụ thể: tenant đích, thời hạn, hành động được phép và lý do truy cập. Một cờ toàn cục `is_admin=true` không diễn đạt đủ những giới hạn này.
+Customer support cases requiring broader access must also be modeled with explicit scope: target tenant, expiration, permitted actions, and reason. A global `is_admin=true` flag does not capture these limits.
 
-## 5. Đặt điểm thực thi ở đâu?
+## 5. Where should enforcement points sit?
 
-| Cách thực thi | Điểm mạnh | Điều phải quản lý |
-| --- | --- | --- |
-| Điều kiện tại repository/query | Gần mô hình nghiệp vụ, dễ kết hợp hành động | Mọi đường truy vấn phải dùng đúng điều kiện |
-| Bộ đánh giá policy ở ứng dụng | Có thể xử lý nhiều thuộc tính và quan hệ | Quyết định phải được áp dụng trước khi trả dữ liệu |
-| View hoặc API dữ liệu được kiểm soát | Thu hẹp giao diện truy cập cho bên gọi | Quyền trên bảng gốc và ngữ nghĩa view |
-| RLS trong database | Kiểm soát hàng tại nơi truy vấn bảng | Role, policy, ngữ cảnh và mọi đường vượt qua |
-| Tách database hoặc schema theo tenant | Có thêm ranh giới tổ chức dữ liệu | Định tuyến kết nối, vận hành và quyền trong tenant |
+| Enforcement mechanism | Strengths | What must be managed |
+|---|---|---|
+| Predicates in repository/query | Close to domain model, easy to combine with actions | Every query path must apply the exact predicates |
+| Application-tier policy evaluator | Handles rich attributes and relationships | Decisions must be enforced before returning data |
+| Controlled database views or data APIs | Narrows caller interface | Base-table rights and view semantics |
+| Database RLS | Enforces row boundaries wherever the table is queried | Roles, policies, context, and any bypass paths |
+| Per-tenant database or schema isolation | Adds physical/logical storage separation | Connection routing, operations, and in-tenant permissions |
 
-Nhiều ứng dụng kết hợp quyền hành động ở service, truy vấn có phạm vi ở repository và RLS ở database. Các lớp này phải thực thi cùng một ý nghĩa nghiệp vụ. Nếu một lớp đọc tenant từ phiên còn lớp khác đọc tenant từ body, việc thêm lớp kiểm tra không tạo ra một chính sách nhất quán.
+Many applications combine action permissions in services, scoped queries in repositories, and RLS in the database. All layers must enforce the same business semantics. If one layer reads tenant from the session while another reads tenant from the body, stacking checks fails to form a consistent policy.
 
-### 5.1. Lỗi tải trước rồi mới lọc
+### 5.1. Load-then-filter anti-pattern
 
-Mã giả sau có vấn đề:
+The following pseudocode is problematic:
 
 ```java
 var invoices = repository.findAll();
@@ -177,9 +177,9 @@ return invoices.stream()
     .toList();
 ```
 
-Dữ liệu vượt quyền đã đi vào bộ nhớ ứng dụng. Nó có thể xuất hiện trong log, cache, trace hoặc bị dùng để tính tổng trước khi lọc. Việc phân trang trước rồi mới lọc cũng khiến trang kết quả thiếu hàng và thông tin tổng không đúng.
+Unauthorized data has already entered application memory. It can leak into logs, caches, traces, or pre-filter totals. Paginating before filtering also causes short or empty pages and inaccurate totals.
 
-Một truy vấn có phạm vi thể hiện ý định rõ hơn:
+A scoped query states intent more clearly:
 
 ```sql
 SELECT invoice_id, status, amount_cents, note
@@ -192,21 +192,21 @@ WHERE tenant_id = :verified_tenant_id
 ORDER BY invoice_id;
 ```
 
-Các giá trị `verified_*` do server tính từ IAM context. Dùng bind parameter giúp xử lý dữ liệu đầu vào trong câu SQL; nó không xác minh quyền của người gửi giá trị đó.
+The `verified_*` values are computed server-side from the IAM context. Bind parameters safely handle input values in SQL; they do not verify the caller’s authority to supply those values.
 
-## 6. Ví dụ PostgreSQL: hóa đơn trong ứng dụng nhiều tenant
+## 6. PostgreSQL example: invoices in a multi-tenant application
 
-### 6.1. Giả định và ranh giới tin cậy
+### 6.1. Assumptions and trust boundaries
 
-Ví dụ sử dụng một role kết nối chung `billing_runtime`. Backend đặt ba giá trị cho mỗi transaction: `app.tenant_id`, `app.subject_id` và `app.can_read_tenant`. Chúng được lấy từ ngữ cảnh đã xác minh của request.
+This example uses a shared connection role `billing_runtime`. The backend sets three transaction-scoped variables: `app.tenant_id`, `app.subject_id`, and `app.can_read_tenant`, derived from the request’s verified context.
 
-**Đây là mô hình backend đáng tin cậy truyền ngữ cảnh vào database.** Các custom setting này không phải bằng chứng danh tính độc lập. Bên có khả năng chạy SQL tùy ý dưới role đó có thể cố thay đổi chúng. Vì vậy không cấp credential này cho trình duyệt, người dùng cuối hoặc công cụ SQL không được kiểm soát; không coi cơ chế này là biện pháp ngăn một backend đã bị chiếm quyền giả danh subject khác.
+**This is a trusted-backend model passing context into the database.** These custom settings are not independent identity proof. Anyone able to run arbitrary SQL under that role could attempt modifying them. Therefore, never hand this credential to browsers, end users, or uncontrolled SQL tools; do not treat this mechanism as defending against a fully compromised backend impersonating another subject.
 
-Mục tiêu của ví dụ là tập trung ràng buộc hàng và giảm rủi ro một đường truy vấn bỏ quên điều kiện. Việc bảo vệ kênh đặt ngữ cảnh, chống SQL injection và kiểm soát credential vẫn nằm trong thiết kế tổng thể.
+The goal of the example is centralizing row constraints and reducing the risk of a query path forgetting a predicate. Protecting context-setting channels, preventing SQL injection, and controlling credentials remain part of the overall design.
 
-Các lệnh quản trị dưới đây dành cho cơ sở dữ liệu thực hành mới. Tài khoản triển khai phải có quyền tạo role, schema và chuyển sang role sở hữu. Không dùng `billing_owner` làm credential phục vụ request.
+The admin commands below target a fresh lab database. The deployment account needs rights to create roles, schemas, and switch to the owning role. Never use `billing_owner` as the request-serving credential.
 
-### 6.2. Schema và dữ liệu thực hành
+### 6.2. Schema and lab data
 
 ```sql
 CREATE ROLE billing_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
@@ -229,7 +229,7 @@ CREATE TABLE billing.invoices (
 CREATE INDEX invoices_by_owner
     ON billing.invoices (tenant_id, owner_id, invoice_id);
 
--- Seed trước khi bật RLS. Các UUID chỉ là dữ liệu thực hành.
+-- Seed before enabling RLS. UUIDs are lab sample data only.
 INSERT INTO billing.invoices
     (tenant_id, invoice_id, owner_id, status, amount_cents, note)
 VALUES
@@ -247,13 +247,13 @@ VALUES
      '11111111-1111-4111-8111-111111111111', 'issued', 40000, 'I4');
 ```
 
-Trong dữ liệu này, UUID bắt đầu bằng `aaaa` là tenant A, `bbbb` là tenant B. Subject có UUID gồm các chữ số `1`, `2`, `3` lần lượt đại diện cho An, Bình và Chi.
+In this dataset, UUIDs starting with `aaaa` represent tenant A, and `bbbb` represent tenant B. Subject UUIDs with digits `1`, `2`, `3` represent An, Binh, and Chi respectively.
 
-`tenant_id` là một phần của khóa chính để biểu diễn rõ phạm vi định danh. Nếu có bảng chi tiết hóa đơn, một khóa ngoại gồm `(tenant_id, invoice_id)` giúp ràng buộc quan hệ cùng tenant. Khóa ngoại hoặc khóa chính tự nó không cấp hay từ chối quyền đọc hàng.
+`tenant_id` is part of the primary key to make identifier scoping explicit. If an invoice-line-items table exists, a foreign key on `(tenant_id, invoice_id)` enforces same-tenant integrity. Foreign or primary keys alone neither grant nor deny row read access.
 
-### 6.3. Bật RLS và tạo hàng rào tenant
+### 6.3. Enable RLS and create a tenant boundary
 
-Tiếp tục trong vai trò sở hữu bảng:
+Continuing under the table-owning role:
 
 ```sql
 ALTER TABLE billing.invoices ENABLE ROW LEVEL SECURITY;
@@ -278,11 +278,11 @@ WITH CHECK (
 );
 ```
 
-Hàng rào này yêu cầu đúng tenant và có subject trong ngữ cảnh. `NULL` hoặc chuỗi rỗng được xử lý thành thiếu thông tin. UUID sai định dạng gây lỗi chuyển kiểu, không mở quyền. Tầng ứng dụng cần từ chối context không hợp lệ trước khi đến SQL và xử lý lỗi theo hướng không cấp quyền.
+This guardrail requires a matching tenant and a present subject in context. `NULL` or empty strings resolve to missing context. Malformed UUIDs trigger cast errors rather than opening access. The application tier must reject invalid contexts before reaching SQL and handle errors without granting access.
 
-`FORCE ROW LEVEL SECURITY` làm chủ sở hữu bảng chịu RLS khi truy cập dữ liệu trong các trường hợp thông thường; nó không vô hiệu hóa đặc quyền superuser hoặc `BYPASSRLS`. Role runtime phải tách khỏi role sở hữu và không được có đường chuyển sang role đặc quyền. PostgreSQL cũng áp dụng cơ chế từ chối mặc định khi RLS đã bật mà không có policy phù hợp. [Nguồn: PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/17/ddl-rowsecurity.html).
+`FORCE ROW LEVEL SECURITY` subjects the table owner to RLS during normal data access; it does not disable `superuser` or `BYPASSRLS` privileges. The runtime role must stay separate from the owning role with no path to switch into privileged roles. PostgreSQL also enforces default deny when RLS is enabled with no matching policies. [Source: PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/17/ddl-rowsecurity.html).
 
-### 6.4. Thêm các lý do cho phép theo hành động
+### 6.4. Add per-action allow policies
 
 ```sql
 CREATE POLICY invoices_select
@@ -331,17 +331,17 @@ GRANT UPDATE (amount_cents, note)
 RESET ROLE;
 ```
 
-Ví dụ không cấp `DELETE`, quyền đổi `owner_id`, `tenant_id` hoặc `status`. Phát hành hóa đơn và chuyển chủ sở hữu cần những luồng được thiết kế riêng; không thể suy ra quyền thực hiện chúng từ quyền sửa ghi chú.
+This example grants neither `DELETE` nor permission to change `owner_id`, `tenant_id`, or `status`. Issuing an invoice and transferring ownership require dedicated workflows; permission to perform them cannot be inferred from editing notes.
 
-PostgreSQL kết hợp các policy permissive áp dụng bằng `OR`, các policy restrictive bằng `AND`; phải có permissive policy cho phép thì restrictive policy mới thu hẹp được tập hàng. `USING` kiểm tra hàng hiện tại, `WITH CHECK` kiểm tra hàng được chèn hoặc giá trị mới sau cập nhật. Một số câu lệnh ghi còn cần policy đọc phù hợp. [Nguồn: PostgreSQL — CREATE POLICY](https://www.postgresql.org/docs/17/sql-createpolicy.html).
+PostgreSQL combines applicable permissive policies with `OR` and restrictive policies with `AND`; a permissive policy must grant access before a restrictive policy narrows the row set. `USING` checks existing rows, while `WITH CHECK` checks inserted rows or new values after updates. Certain write statements also require an appropriate select policy. [Source: PostgreSQL — CREATE POLICY](https://www.postgresql.org/docs/17/sql-createpolicy.html).
 
-Trong ví dụ, điều kiện tenant là restrictive policy, còn các policy theo hành động mặc định là permissive. Bởi vậy, quyền đọc toàn tenant chỉ mở rộng tập hàng bên trong tenant đã xác định. Nó không mở rộng quyền cập nhật.
+In the example, the tenant condition is a restrictive policy, whereas action policies default to permissive. Consequently, tenant-wide read expands rows strictly within the verified tenant and never expands update permissions.
 
-`GRANT` vẫn cần thiết: policy theo hàng không thay thế quyền truy cập đối tượng hoặc cột. Chiều ngược lại cũng đúng: được cấp `UPDATE` trên hai cột không làm mọi hàng trở nên có thể cập nhật.
+`GRANT` remains necessary: row policies do not replace object or column privileges. The converse also holds: holding `UPDATE` on two columns does not make every row updatable.
 
-### 6.5. Thực hiện một request bằng role runtime
+### 6.5. Executing a request with the runtime role
 
-Kết nối phần thực hành này phải đăng nhập bằng `billing_runtime`, không dùng kết nối quản trị đang có đặc quyền vượt RLS.
+Connections in this lab step must authenticate as `billing_runtime`, not an administrative connection that bypasses RLS.
 
 ```sql
 BEGIN;
@@ -359,38 +359,38 @@ FROM billing.invoices
 ORDER BY invoice_id;
 
 UPDATE billing.invoices
-SET note = 'An cập nhật hóa đơn nháp'
+SET note = 'An updated draft invoice'
 WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
   AND invoice_id = '00000000-0000-4000-8000-000000000001';
 
 COMMIT;
 ```
 
-Với dữ liệu khởi tạo và các giả định trên, truy vấn đọc dự kiến trả I1 và I4; câu cập nhật I1 dự kiến tác động một hàng. Cập nhật I2 không chọn được hàng hợp lệ cho An. I4 được đọc nhưng không được sửa vì đã phát hành.
+Given the seed data and assumptions above, the read query is expected to return I1 and I4; the update on I1 is expected to affect one row. Updating I2 selects no valid row for An. I4 is readable yet non-updatable because it is already issued.
 
-Các kết quả này là kỳ vọng để đối chiếu trong môi trường thực hành, không phải khẳng định đoạn SQL đã được chạy trên một database cụ thể.
+These outcomes are lab expectations to verify in practice, not claims that the SQL was executed against a live database here.
 
-Tham số thứ ba `true` của `set_config` giới hạn giá trị ở transaction hiện tại. `current_setting` với `missing_ok=true` trả `NULL` khi setting chưa tồn tại. `nullif(..., '')` còn xử lý trường hợp giá trị quan sát được là chuỗi rỗng. [Nguồn: PostgreSQL — Configuration Settings Functions](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SET).
+The third argument `true` to `set_config` scopes the setting to the current transaction. `current_setting` with `missing_ok=true` returns `NULL` when unset. `nullif(..., '')` also handles cases where an observed setting is an empty string. [Source: PostgreSQL — Configuration Settings Functions](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SET).
 
-## 7. Tích hợp với Java và connection pool
+## 7. Integrating with Java and connection pools
 
-### 7.1. Một transaction phải dùng một ngữ cảnh
+### 7.1. One transaction must use one context
 
-Connection pool tái sử dụng kết nối vật lý. Nếu đặt tenant A ở phạm vi session, trả kết nối về pool rồi giao cho request tenant B, ngữ cảnh cũ có thể ảnh hưởng truy vấn sau.
+Connection pools reuse physical connections. Setting tenant A at session scope, returning the connection to the pool, and handing it to a tenant B request lets stale context affect subsequent queries.
 
-Trình tự cần giữ là:
+The sequence to preserve is:
 
-1. Backend xác minh subject, tenant và quyền trong tenant.
-2. Mượn connection và bắt đầu transaction.
-3. Đặt đầy đủ ngữ cảnh ở phạm vi transaction.
-4. Chạy mọi truy vấn liên quan trên chính connection đó.
-5. Commit hoặc rollback rồi trả connection theo hợp đồng của pool.
+1. Backend verifies subject, tenant, and permissions in that tenant.
+2. Borrow a connection and begin a transaction.
+3. Install the complete context at transaction scope.
+4. Execute all related queries on that exact connection.
+5. Commit or rollback and return the connection per pool contract.
 
-Không đặt ngữ cảnh trên connection thứ nhất rồi để ORM lấy connection thứ hai để truy vấn. Không đổi subject giữa một transaction đã đọc hoặc ghi dữ liệu. Nếu pool hoặc proxy sử dụng chế độ gom connection đặc biệt, cần bảo đảm transaction và phần ngữ cảnh của nó gắn với đúng backend trong toàn bộ đơn vị công việc.
+Never set context on connection one and let an ORM run queries on connection two. Never switch subjects mid-transaction after reading or writing data. If pools or proxies use special multiplexing modes, ensure the transaction and its context remain pinned to the same backend throughout the unit of work.
 
-### 7.2. Mẫu Java cho thao tác đọc
+### 7.2. Java pattern for read operations
 
-Ví dụ dưới dùng JDBC thuần. `VerifiedContext` được tạo bởi tầng IAM của server sau khi kiểm tra tư cách thành viên; không bind record này trực tiếp từ JSON request. Tập quyền bên trong nó đã được tính cho đúng `tenantId`.
+The example below uses plain JDBC. `VerifiedContext` is created by the server’s IAM layer after checking membership; never bind this record directly from request JSON. Permissions inside it are resolved for the exact `tenantId`.
 
 ```java
 import java.sql.Connection;
@@ -424,7 +424,7 @@ public final class InvoiceReader {
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Hàm sở hữu transaction; không gọi trong transaction có sẵn.
+            // This method owns the transaction; do not call inside an existing transaction.
             if (!connection.getAutoCommit()) {
                 throw new SQLException("Expected a fresh pooled connection");
             }
@@ -484,71 +484,71 @@ public final class InvoiceReader {
 }
 ```
 
-Mẫu yêu cầu Java hỗ trợ record và text block. Pool phải reset trạng thái transaction/auto-commit khi connection được trả lại và loại bỏ connection hỏng theo cơ chế của pool. Nếu framework đã quản lý transaction, cần tích hợp phần đặt ngữ cảnh vào đúng transaction ấy thay vì tự mở transaction lồng.
+This sample requires a Java version supporting records and text blocks. The pool must reset transaction/auto-commit state upon return and evict broken connections per pool rules. When a framework manages transactions, integrate context installation into that transaction rather than opening nested transactions.
 
-Điều kiện tenant trong truy vấn vẫn thể hiện ý định của repository; RLS kiểm tra lại phạm vi bản ghi. Cờ đọc toàn tenant luôn được đặt thành `true` hoặc `false` cho mỗi lần gọi, tránh phụ thuộc giá trị còn lại từ một lớp khác.
+The tenant predicate in the query still makes repository intent explicit; RLS re-verifies row scope. The tenant-wide read flag is always explicitly set to `true` or `false` on every call rather than depending on residual state from another layer.
 
-Quyền `invoice:read` được kiểm tra tại ứng dụng. Với một role database dùng chung như ví dụ, database tin backend đã chọn đúng hành động được phép; nó không tự biết toàn bộ quyền chức năng của người dùng cuối. Luồng ghi phải kiểm tra quyền tạo hoặc sửa tương ứng trước khi dùng quyền `INSERT`/`UPDATE` của role runtime.
+`invoice:read` is verified in the application. With a shared database role like this example, the database trusts the backend picked an authorized action; it does not independently know all end-user functional privileges. Write flows must verify create or edit rights before exercising the runtime role’s `INSERT`/`UPDATE` privileges.
 
-### 7.3. Transaction-local không tự xác minh dữ liệu
+### 7.3. Transaction-local does not verify data itself
 
-Nếu backend lấy `subjectId` từ body rồi truyền vào `set_config`, việc dùng đúng transaction vẫn giả danh sai người. Nếu SQL injection cho phép đặt lại `app.can_read_tenant`, policy có thể nhận ngữ cảnh do kẻ tấn công điều khiển.
+If the backend reads `subjectId` from the request body and passes it to `set_config`, transaction scoping still impersonates the wrong user. If SQL injection lets an attacker overwrite `app.can_read_tenant`, policy receives attacker-controlled context.
 
-Vì thế có hai câu hỏi độc lập: giá trị có được cô lập giữa các request không, và ai có quyền quyết định giá trị đó. Transaction-local giải quyết phần vòng đời; việc xác minh và giới hạn điểm đặt context giải quyết phần nguồn tin cậy.
+Thus two independent questions exist: are values isolated between requests, and who is trusted to determine those values? Transaction-local scoping solves lifecycle isolation; verification and restricting context-installation points solve trust provenance.
 
-## 8. Ghi dữ liệu: quyền hàng phải đi cùng tính toàn vẹn
+## 8. Writing data: row permissions must accompany integrity
 
-### 8.1. Chèn mới
+### 8.1. Inserts
 
-Khi tạo hóa đơn, server lấy tenant và owner từ verified context, không cho client tùy ý khai hai trường đó. Policy chèn vẫn kiểm tra hàng mới để bảo vệ trường hợp repository hoặc luồng nhập dữ liệu truyền sai giá trị.
+When creating an invoice, the server populates tenant and owner from verified context rather than letting clients supply them freely. The insert policy still checks the new row to guard against repository or ingestion bugs passing wrong values.
 
-Với policy đã định nghĩa, chèn hóa đơn vào tenant B trong context A bị từ chối. Chèn vào A nhưng nhận Bình làm chủ trong context An cũng bị từ chối. Chèn một hóa đơn ở trạng thái `issued` bị từ chối vì luồng này chỉ được tạo nháp.
+Under the defined policies, inserting an invoice into tenant B under context A is rejected. Inserting into A with Binh as owner under An’s context is also rejected. Inserting an invoice in `issued` status is rejected because this flow only creates drafts.
 
-### 8.2. Cập nhật
+### 8.2. Updates
 
-Tách riêng hai điều kiện là cần thiết:
+Separating both conditions is essential:
 
 ```text
-Được chọn hàng để sửa:
-    cùng tenant, là chủ sở hữu, trạng thái hiện tại là draft
+Allowed to pick row for update:
+    same tenant, is owner, current status is draft
 
-Được chấp nhận kết quả sau sửa:
-    vẫn cùng tenant, đúng chủ sở hữu, vẫn là draft
+Allowed to accept post-update row:
+    still same tenant, exact owner, still draft
 ```
 
-Khi phạm vi cập nhật chỉ gồm số tiền và ghi chú, DB privilege theo cột ngăn thay owner hoặc tenant ngay từ đầu. Nếu sau này mở rộng quyền cập nhật cột, phải đánh giá lại policy kiểm tra hàng mới và luồng chuyển quyền; không xem thay đổi `GRANT` là công việc độc lập với IAM.
+When updates are column-restricted to amount and note, column privileges prevent altering owner or tenant upfront. If column update privileges expand later, re-evaluate the `WITH CHECK` row policy and permission-transfer flows; never treat `GRANT` changes as independent from IAM.
 
-Ràng buộc `CHECK (amount_cents >= 0)` bảo vệ miền giá trị. Policy bảo vệ chủ thể được thao tác. Một hóa đơn có số tiền hợp lệ vẫn có thể là hóa đơn mà người gửi không được sửa.
+`CHECK (amount_cents >= 0)` protects the value domain. Policies protect who may act. An invoice with a valid amount can still be one the sender lacks authority to edit.
 
-### 8.3. Xóa, upsert và thao tác hàng loạt
+### 8.3. Deletes, upserts, and bulk operations
 
-Xóa cần quyền hành động riêng, quyền database tương ứng và policy chọn hàng phù hợp. Ví dụ hiện tại cố ý không cung cấp khả năng đó. Với xóa mềm bằng `UPDATE deleted_at`, quyền xóa mềm cũng phải được xem như một hành động nghiệp vụ, không tự động đi theo quyền sửa ghi chú.
+Deletion requires dedicated action permission, database privilege, and row-selection policy. The current example intentionally omits deletion. For soft deletes via `UPDATE deleted_at`, soft deletion must be treated as a distinct business action rather than piggybacking on note-editing permission.
 
-Upsert, câu lệnh có `RETURNING` và cập nhật hàng loạt có thể liên quan đồng thời đến quyền đọc, chèn và cập nhật. Cần xác định rõ từng đường thực thi; không suy từ việc `SELECT` thành công rằng `INSERT ... ON CONFLICT DO UPDATE` cũng có cùng quyền.
+Upserts, `RETURNING` clauses, and bulk updates can involve read, insert, and update permissions together. Define every execution path explicitly; never assume `SELECT` permission implies `INSERT ... ON CONFLICT DO UPDATE` shares the same authorization.
 
-Khi cập nhật danh sách ID, hợp đồng API phải chọn rõ một trong các hành vi: toàn bộ thành công hoặc rollback, hay chấp nhận kết quả từng phần theo chính sách. Không im lặng báo “cập nhật thành công tất cả” nếu số hàng thực tế khác số hàng yêu cầu.
+When updating a list of IDs, the API contract must choose explicitly between all-or-nothing rollback or per-item results per policy. Never silently report “all updated” when the actual updated row count differs from requested IDs.
 
-### 8.4. Thay đổi quyền và cạnh tranh dữ liệu
+### 8.4. Permission changes and data concurrency
 
-RLS không tự biến kiểm tra quyền thành cơ chế khóa nghiệp vụ. Nếu quyền phụ thuộc bảng thành viên, quan hệ chia sẻ hoặc người phụ trách đang thay đổi đồng thời, phải xác định thời điểm quyết định quyền có hiệu lực.
+RLS does not automatically turn permission checks into business locks. When permissions depend on concurrently changing membership tables, sharing grants, or assignees, define when decisions take effect.
 
-Một yêu cầu chuyển tiền hoặc phê duyệt có thể cần transaction, kiểm tra phiên bản bản ghi hoặc khóa theo nghiệp vụ ngoài policy. Với chính sách tra cứu bảng quyền khác, cũng cần xem xét snapshot và cách thu hồi quyền tác động đến transaction đang chạy. Không hứa “thu hồi tức thì” nếu token, transaction hoặc cache quyền còn giữ trạng thái cũ.
+Transfers or approvals may require transactions, record version checks, or domain locks beyond policy checks. For policies querying external permission tables, also consider snapshot isolation and how revocations interact with in-flight transactions. Never promise “instant revocation” when tokens, transactions, or caches still hold prior state.
 
-## 9. Các đường truy cập cần được xem như một phần của thiết kế
+## 9. Access paths must be treated as part of the design
 
-### 9.1. Đọc theo ID, danh sách và phân trang
+### 9.1. Read-by-ID, listings, and pagination
 
-Endpoint `GET /invoices/{id}` phải áp dụng cùng phạm vi với endpoint danh sách. Không dùng một hàm `findById` không có ngữ cảnh chỉ vì ID đã xuất hiện trong một trang trước đó.
+`GET /invoices/{id}` must enforce the same scope as the listing endpoint. Never expose an unscoped `findById` merely because IDs appeared in an earlier listing page.
 
-Hàm đếm và truy vấn lấy trang phải dùng cùng tenant, subject và điều kiện quyền. Cursor phân trang không được trở thành bằng chứng cấp quyền: chủ thể có thể đã bị thu hồi quyền giữa hai trang. Mỗi yêu cầu trang tiếp theo phải được đánh giá bằng ngữ cảnh hiện hành.
+Count functions and page queries must use identical tenant, subject, and permission predicates. Pagination cursors must never act as proof of authorization: the subject may lose permissions between pages. Every subsequent page request must be evaluated under current context.
 
-Đối với bản ghi không nhìn thấy, một số API chọn trả 404 để giảm phân biệt giữa “không tồn tại” và “không được đọc”; API khác có thể có hợp đồng 403 phù hợp với đối tượng sử dụng. Cần giữ hợp đồng nhất quán và tránh tiết lộ sự tồn tại qua đường kiểm tra phụ.
+For invisible records, some APIs return `404` to avoid distinguishing “does not exist” from “not permitted”; others may use a `403` contract suited to their audience. Keep contracts consistent and avoid existence leaks via side channels.
 
-### 9.2. Join và bảng liên quan
+### 9.2. Joins and related tables
 
-Nếu hóa đơn được bảo vệ nhưng bảng dòng hóa đơn cho phép đọc trực tiếp không giới hạn, người dùng vẫn có đường lấy dữ liệu ngoài quyền. Mỗi bảng có đường truy cập riêng phải có chiến lược bảo vệ tương ứng.
+If invoices are protected yet an invoice-lines table allows unrestricted direct reads, users still have a path to unauthorized data. Every directly queryable table needs a corresponding protection strategy.
 
-Điều kiện join cũng cần phản ánh tenant:
+Join conditions should also reflect tenant boundaries:
 
 ```sql
 SELECT i.invoice_id, l.line_no, l.description
@@ -558,112 +558,112 @@ JOIN billing.invoice_lines AS l
  AND l.invoice_id = i.invoice_id;
 ```
 
-Đây là minh họa nguyên tắc join; bảng `invoice_lines` không thuộc schema thực hành đã tạo ở trên. Việc join đúng không thay thế quyền truy cập trực tiếp vào bảng dòng hóa đơn.
+This illustrates the join principle; `invoice_lines` is not part of the lab schema created earlier. Accurate joins do not replace authorization checks on direct reads of the line-items table.
 
-### 9.3. Cache và chỉ mục tìm kiếm
+### 9.3. Caches and search indexes
 
-Cache được đánh khóa chỉ bằng `invoice_id` có thể trả kết quả của người này cho người khác. Cache toàn bộ response cần tính đến tenant và phạm vi quyền hiệu lực, hoặc phải đánh giá lại quyền trước khi phục vụ dữ liệu đã cache.
+A cache keyed solely by `invoice_id` can serve one user’s data to another. Full-response caches must incorporate tenant and effective permission scope, or re-evaluate authorization before serving cached data.
 
-Nếu quyền khác nhau giữa các người dùng trong cùng tenant, chỉ thêm tenant vào cache key vẫn chưa đủ. Một thay đổi chia sẻ hoặc thu hồi quyền cần có chiến lược làm mất hiệu lực cache phù hợp với yêu cầu của sản phẩm.
+When permissions differ among users within the same tenant, adding only tenant to cache keys is still insufficient. Sharing changes or revocations require invalidation strategies matching product guarantees.
 
-Dữ liệu đã sao chép vào search index không tự tiếp tục chịu policy của bảng nguồn. Tầng tìm kiếm phải thực thi phạm vi tài liệu tương ứng, kể cả đối với đoạn trích, gợi ý tự động và số lượng kết quả.
+Data replicated into a search index does not automatically inherit source-table policies. The search layer must enforce equivalent document scopes, including snippets, autocomplete suggestions, and result counts.
 
-### 9.4. Xuất báo cáo và tác vụ nền
+### 9.4. Report exports and background tasks
 
-Tác vụ nền nên nhận subject hoặc danh tính workload, tenant, hành động, định danh công việc và phạm vi đã được cấp. Khi bắt đầu chạy hoặc phục vụ kết quả xuất, cần áp dụng quy tắc xác minh quyền phù hợp với thời điểm thực thi.
+Background jobs should receive subject or workload identity, tenant, action, job ID, and granted scope. At execution start or export delivery, apply verification rules fitting execution time.
 
-Một job tenant A không được chuyển sang context tenant B chỉ vì đã lấy connection mới. Một worker dùng role quản trị để xuất báo cáo có thể đi ngoài toàn bộ hàng rào RLS của request thông thường.
+A tenant A job must never drift into tenant B context merely because it acquired a fresh connection. A worker using an administrative role to export reports can bypass every RLS guardrail applied to ordinary requests.
 
-File kết quả, kho đối tượng và liên kết tải cũng cần có quyền truy cập. Bảo vệ lúc truy vấn nhưng phát hành một URL tải công khai có thể làm mất giới hạn ở bước cuối.
+Output files, object stores, and download links also require access controls. Protecting the query yet publishing a public download URL breaks boundaries at the final step.
 
-## 10. Những giới hạn cần hiểu đúng về database RLS
+## 10. Limits of database RLS to understand accurately
 
-### 10.1. Tài khoản đặc quyền và đường quản trị
+### 10.1. Privileged accounts and administrative paths
 
-Không dùng tài khoản superuser, role có `BYPASSRLS`, role sở hữu hoặc role có thể tự chuyển sang những vai trò đó để mô phỏng người dùng ứng dụng. Chủ sở hữu còn có khả năng thay đổi chính sách; vì vậy tách tài khoản phục vụ request và tài khoản triển khai là ranh giới quan trọng hơn việc chỉ nhìn một lệnh `FORCE`.
+Never use `superuser`, `BYPASSRLS` roles, owning roles, or roles able to `SET ROLE` into them to run application user requests. Owners can also alter policies; separating request-serving accounts from deployment accounts is a stronger boundary than relying solely on `FORCE`.
 
-RLS theo hàng cũng không áp dụng như một bộ lọc cho mọi thao tác trên toàn bảng. Chẳng hạn, không được cấp quyền `TRUNCATE` cho runtime rồi kỳ vọng chỉ xóa những hàng nó nhìn thấy. Các đặc quyền quản trị và quyền đối tượng cần được cấp theo phạm vi công việc thực tế.
+Row-level policies also do not filter every table-level operation. For example, never grant `TRUNCATE` to runtime expecting it to delete only visible rows. Administrative and object privileges must match actual runtime duties.
 
-### 10.2. View và hàm chạy với quyền khác
+### 10.2. Views and functions running under different privileges
 
-Một view không tự bảo đảm policy được đánh giá theo người gọi như bạn đang giả định. PostgreSQL có tùy chọn `security_invoker` để kiểm tra quyền trên quan hệ bên dưới theo người dùng view; `security_barrier` giải quyết khía cạnh đánh giá điều kiện khác. Cần đọc ngữ nghĩa của từng tùy chọn và quyền trên bảng gốc thay vì coi hai tùy chọn là tương đương. [Nguồn: PostgreSQL — CREATE VIEW](https://www.postgresql.org/docs/17/sql-createview.html).
+A view does not automatically evaluate policies under the caller’s identity as you might assume. PostgreSQL offers `security_invoker` to evaluate permissions on underlying relations as the view caller; `security_barrier` addresses a different predicate-evaluation concern. Read the exact semantics of each option and base-table rights rather than treating them as equivalent. [Source: PostgreSQL — CREATE VIEW](https://www.postgresql.org/docs/17/sql-createview.html).
 
-Tương tự, hàm `SECURITY DEFINER` có thể truy cập dữ liệu bằng quyền của người định nghĩa. Nếu cần một API database dạng này, phải giới hạn quyền thực thi, hành động được phép và cách xử lý tên đối tượng/ngữ cảnh; không biến nó thành cửa chạy SQL tùy ý.
+Similarly, `SECURITY DEFINER` functions access data with the definer’s privileges. If such a database API is needed, restrict execute privileges, allowed actions, and object/context handling; never turn it into an arbitrary SQL runner.
 
-### 10.3. Rò rỉ qua suy luận và thông báo lỗi
+### 10.3. Inference leaks and error messages
 
-RLS không phải lời hứa loại bỏ mọi kênh suy luận. Một lỗi uniqueness hoặc khóa ngoại có thể hé lộ sự tồn tại của dữ liệu mà người dùng không được đọc. Không đưa nguyên văn lỗi database chứa giá trị nhạy cảm ra API.
+RLS does not promise eliminating all inference channels. Uniqueness or foreign-key errors can disclose the existence of rows the user cannot read. Never forward verbatim database error messages containing sensitive values to APIs.
 
-Giảm rò rỉ cần kết hợp mô hình khóa, cách cấp quyền, hợp đồng lỗi và kiểm soát truy vấn. Nếu sản phẩm cho phép thống kê trên tập dữ liệu nhạy cảm, còn phải đánh giá mức độ thông tin có thể suy ra từ những tổng hợp được công bố.
+Reducing leaks requires combining key models, grant patterns, error contracts, and query controls. If the product allows aggregations over sensitive sets, also evaluate what can be inferred from published aggregates.
 
-### 10.4. Dữ liệu sao chép và sao lưu
+### 10.4. Replicated data and backups
 
-RLS bảo vệ tại điểm thực thi chính sách của database đó. Một bản export, bảng tổng hợp, kho dữ liệu hoặc file sao lưu cần có mô hình quyền riêng. Không mặc định policy ở bảng nguồn được chuyển cùng dữ liệu.
+RLS enforces policy at that database’s enforcement point. Exports, summary tables, data warehouses, and backup files need their own authorization models. Never assume source-table policies travel automatically with copied data.
 
-Quy trình sao lưu và phục hồi phải kiểm tra tính đầy đủ dưới đúng vai trò vận hành. Một truy vấn sao lưu bị lọc mà vẫn được xem là “đủ dữ liệu” có thể tạo bản sao không hoàn chỉnh.
+Backup and restore procedures must verify completeness under the proper operational role. A filtered backup query mistakenly treated as “complete” can produce an incomplete backup.
 
-## 11. Hiệu năng và khả năng vận hành
+## 11. Performance and operability
 
-Thiết kế quyền nên đi cùng hình dạng truy vấn. Với truy vấn theo tenant và owner, chỉ mục `(tenant_id, owner_id, invoice_id)` là một ứng viên để đánh giá, không phải cam kết tối ưu cho mọi phân bố dữ liệu.
+Permission design should align with query shape. For tenant-and-owner queries, an index on `(tenant_id, owner_id, invoice_id)` is a candidate to evaluate, not a guarantee of optimality for every data distribution.
 
-Hãy xem kế hoạch truy vấn bằng chính role runtime và các context đại diện: tenant nhỏ, tenant lớn, người chỉ đọc dữ liệu sở hữu và người đọc toàn tenant. Một kế hoạch đo bằng tài khoản quản trị có thể không phản ánh đường thực thi bị giới hạn quyền.
+Inspect query plans using the actual runtime role and representative contexts: small tenants, large tenants, owner-only readers, and tenant-wide readers. Plans measured under administrative accounts may not reflect restricted execution paths.
 
-Các policy gọi hàm hoặc truy vấn bảng quyền cho nhiều hàng có thể làm tăng chi phí. Khi thêm quan hệ chia sẻ, cần đánh giá chỉ mục cho quan hệ đó, khả năng tái sử dụng quyết định và yêu cầu thu hồi quyền. Không loại bỏ điều kiện tenant để xử lý một vấn đề hiệu năng.
+Policies invoking functions or querying permission tables per row can add overhead. When adding sharing relationships, evaluate indexing for those relations, decision reuse, and revocation requirements. Never remove the tenant predicate to work around a performance issue.
 
-Về vận hành, cần phân biệt:
+Operationally, distinguish:
 
-- Hệ thống không có bản ghi phù hợp với truy vấn nghiệp vụ.
-- Chủ thể không nhìn thấy bản ghi do chính sách.
-- Context bị thiếu hoặc không hợp lệ.
-- Truy vấn không có quyền đối tượng, hoặc gặp lỗi dữ liệu.
+- No records match the business query.
+- Subject cannot see the record due to policy.
+- Context is missing or invalid.
+- Query lacks object permission or hits a data error.
 
-API công khai có thể chủ ý gộp một số trường hợp, nhưng telemetry nội bộ cần đủ để phát hiện lỗi triển khai policy và lỗi truyền context. Không ghi access token, thông tin xác thực hoặc toàn bộ hàng dữ liệu vào log để tìm nguyên nhân.
+Public APIs may intentionally collapse some cases, yet internal telemetry must distinguish policy-deployment bugs from context-propagation failures. Never log access tokens, credentials, or entire data rows to debug causes.
 
-## 12. Ma trận tự kiểm chứng quyền
+## 12. Self-verification matrix
 
-Ma trận dưới sử dụng bốn hàng I1–I4 đã nêu. Mỗi tình huống cần bắt đầu từ dữ liệu thực hành đã biết, context đã xác minh và kết nối runtime thực tế. Những thử nghiệm cố ý gây lỗi nên dùng transaction riêng vì lỗi SQL có thể khiến transaction hiện tại phải rollback.
+The matrix below uses the four rows I1–I4 defined earlier. Each case starts from known lab data, verified context, and the real runtime connection. Intentional error tests should run in separate transactions because SQL errors abort the active transaction.
 
-| Context và thao tác | Kỳ vọng | Điều được kiểm chứng |
-| --- | --- | --- |
-| An ở A, đọc thông thường | I1, I4 | Giới hạn theo owner |
-| Bình ở A, đọc thông thường | I2 | Cùng tenant chưa đủ quyền |
-| Bình ở A, đọc toàn tenant | I1, I2, I4 | Mở rộng đọc bên trong tenant |
-| Bình ở A, đọc toàn tenant rồi tìm I3 | Không thấy I3 | Hàng rào tenant luôn bắt buộc |
-| An sửa `note` của I1 | Một hàng được sửa | Chủ sở hữu và hàng nháp |
-| An sửa `note` của I2 | Không có hàng được sửa | Không sửa hóa đơn của người khác |
-| An sửa `note` của I4 | Không có hàng được sửa | Đọc được nhưng trạng thái không cho sửa |
-| Bình có quyền đọc toàn A, sửa I1 | Không có hàng được sửa | Quyền đọc rộng không cấp quyền ghi |
-| An chèn hóa đơn ở B | Lỗi policy | Kiểm tra tenant của hàng mới |
-| An chèn ở A nhưng owner là Bình | Lỗi policy | Kiểm tra chủ sở hữu hàng mới |
-| An chèn hóa đơn `issued` | Lỗi policy | Luồng tạo chỉ cho phép nháp |
-| An đổi `owner_id` qua runtime | Lỗi quyền cột | Giới hạn trường có thể sửa |
-| Runtime gọi `DELETE` | Lỗi quyền | Luồng không có quyền xóa |
-| Runtime đọc mà chưa đặt context | Không thấy hàng | Thiếu ngữ cảnh không mở quyền |
-| Request A kết thúc, kết nối tái dùng cho B | Chỉ dữ liệu theo context B | Cô lập context của connection pool |
-| Client tự gửi quyền đọc toàn tenant | Không được backend chấp nhận | Nguồn quyền phải được xác minh |
+| Context and operation | Expected | What is verified |
+|---|---|---|
+| An in A, normal read | I1, I4 | Restricted by owner |
+| Binh in A, normal read | I2 | Same tenant alone grants no access to others’ rows |
+| Binh in A, tenant-wide read | I1, I2, I4 | Expands read strictly within tenant |
+| Binh in A, tenant-wide read searching for I3 | I3 not visible | Tenant guardrail remains mandatory |
+| An edits `note` on I1 | One row updated | Owner and draft status |
+| An edits `note` on I2 | Zero rows updated | Cannot edit someone else’s invoice |
+| An edits `note` on I4 | Zero rows updated | Readable, yet status forbids edits |
+| Binh has tenant-wide read in A, edits I1 | Zero rows updated | Broad read permission grants no write rights |
+| An inserts invoice in B | Policy error | New-row tenant validation |
+| An inserts in A with owner Binh | Policy error | New-row owner validation |
+| An inserts an `issued` invoice | Policy error | Creation flow allows drafts only |
+| An changes `owner_id` via runtime | Column privilege error | Restricted writable columns |
+| Runtime runs `DELETE` | Privilege error | Flow has no delete permission |
+| Runtime reads without setting context | Zero rows visible | Missing context opens no access |
+| Request A ends, connection reused for B | Only context B data | Pool context isolation |
+| Client self-sends tenant-wide read flag | Ignored by backend | Permission source must be verified |
 
-Ngoài hàng nhìn thấy, hãy đối chiếu `COUNT`, tổng số tiền, phân trang, export và API nhận nhiều ID. Sử dụng ít nhất hai subject trong cùng tenant giúp phát hiện lỗi mà thử nghiệm chỉ với hai tenant có thể bỏ sót.
+Beyond visible rows, verify `COUNT`, total amounts, pagination, exports, and multi-ID APIs. Using at least two subjects inside the same tenant catches bugs that two-tenant-only tests miss.
 
-Một phép thử quan trọng là thêm một policy đọc rộng trong môi trường thử nghiệm rồi xác minh hàng rào tenant vẫn còn hiệu lực. Nếu quyền mới làm lộ dữ liệu ngoài tenant, cách kết hợp policy hoặc role áp dụng chưa phản ánh ràng buộc bắt buộc.
+An important test is adding a broad read policy in a test environment and confirming the tenant guardrail still holds. If a new privilege leaks cross-tenant data, policy combination or role setup failed to enforce mandatory boundaries.
 
-Các tình huống này là hướng dẫn cho người học tự thực hành; việc triển khai và nghiệm thu trên hệ thống thực phải theo quy trình kiểm chứng của hệ thống đó.
+These scenarios are practice guidelines for learners; implementation and sign-off on production systems must follow that system’s verification procedures.
 
-## 13. Tình huống phân tích: danh sách đúng nhưng xuất file sai
+## 13. Case study: listing works yet file export leaks
 
-Một hệ thống hỗ trợ nhiều doanh nghiệp có màn hình danh sách hóa đơn chỉ hiển thị các hàng của người đăng nhập. Nhóm phát triển bổ sung tính năng xuất Excel bằng cách gọi `findAllByTenantId`, với lý do mọi người trong doanh nghiệp đều đã qua SSO.
+A multi-tenant system has an invoice list screen showing only the logged-in user’s rows. The team adds an Excel export feature calling `findAllByTenantId`, reasoning everyone in the company already passed SSO.
 
-An xuất file và nhận cả I2 của Bình. Tenant isolation vẫn đúng: An không thấy I3 của B. Tuy nhiên, quyền ở mức bản ghi trong tenant A đã bị mở rộng ngoài chính sách.
+An exports a file and receives Binh’s I2 as well. Tenant isolation still holds: An does not see I3 from tenant B. However, row-level access inside tenant A expanded beyond policy.
 
-Nguyên nhân gồm hai giả định sai. Thứ nhất, đăng nhập bằng SSO chỉ xác định phiên và danh tính theo cấu hình của hệ thống, không cấp quyền đọc mọi hóa đơn. Thứ hai, đúng tenant chỉ là một điều kiện bắt buộc; chính sách còn yêu cầu sở hữu hoặc có quyền đọc toàn tenant.
+Two false assumptions caused this. First, SSO login verifies session and identity per configuration, not permission to read all invoices. Second, matching tenant is only one mandatory condition; policy also requires ownership or tenant-wide read permission.
 
-Thiết kế phù hợp là cho tác vụ xuất dùng cùng ý nghĩa phạm vi với truy vấn tương tác, truyền context đúng vòng đời và bảo vệ file kết quả. Nếu job thật sự cần quyền tổng hợp rộng hơn, quyền đó phải được cấp cho danh tính workload hoặc luồng ủy quyền rõ ràng, có audit tương ứng.
+The right design makes the export job use the same scope semantics as interactive queries, propagates context with matching lifecycle, and protects the output file. If the job genuinely needs broader aggregation rights, grant them to an explicit workload identity or delegated workflow with matching audits.
 
-Một yêu cầu audit hữu ích có thể lưu subject, tenant, hành động `invoice:export`, định danh job, phiên bản policy và số bản ghi đã xuất. Bản ghi audit giúp giải thích quyết định; nó không thay thế điều kiện lọc dữ liệu.
+A useful audit record might store subject, tenant, action `invoice:export`, job ID, policy version, and exported row count. Audits explain decisions; they do not replace data-filtering predicates.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Row-level access trả lời chủ thể được đọc hoặc thay đổi những bản ghi nào. Xác thực, quyền hành động, quyền trên cột và tính hợp lệ nghiệp vụ đều góp phần vào quyết định nhưng không thay thế phạm vi hàng.
+Row-level access answers which records a subject may read or mutate. Authentication, action rights, column permissions, and business validation all contribute to decisions without replacing row scoping.
 
-Điều kiện tenant phải tồn tại trong mọi nhánh cho phép. Quyền đọc và ghi cần được mô tả riêng; với cập nhật, phải xét cả hàng cũ lẫn kết quả mới. Danh tính và quyền đưa vào database phải đến từ nguồn được xác minh, có vòng đời khớp với request hoặc đơn vị công việc.
+Tenant conditions must hold across every allow branch. Read and write permissions must be defined separately; updates must validate both old rows and resulting new rows. Identities and permissions passed to the database must come from verified sources with lifecycles matching the request or unit of work.
 
-RLS có ích khi database thực thi chính sách bằng đúng role và context. Hiệu quả ấy phụ thuộc cả các đường truy cập liên quan: connection pool, view, hàm, cache, search index, export và workload. Cách tự kiểm chứng tốt là chọn các subject khác nhau, dự đoán chính xác tập bản ghi được phép rồi đối chiếu từng hành động với dự đoán đó.
+RLS helps when the database enforces policies under the right role and context. Its effectiveness still depends on surrounding access paths: connection pools, views, functions, caches, search indexes, exports, and background workloads. A solid self-check is picking distinct subjects, predicting the exact permitted record set, and matching every operation against that prediction.

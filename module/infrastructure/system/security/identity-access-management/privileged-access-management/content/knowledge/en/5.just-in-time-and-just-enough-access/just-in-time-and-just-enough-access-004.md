@@ -1,113 +1,113 @@
-# Just-enough command
+# Just-Enough Command
 
-Trong chương **JIT và JEA** của quản lý truy cập đặc quyền (Privileged Access Management — PAM), *just-enough command* là cách chỉ cho phép thực hiện những thao tác đặc quyền cần thiết để hoàn thành một công việc xác định. Phạm vi cho phép phải bao gồm ý nghĩa của thao tác, tham số, tài nguyên đích, danh tính thực thi và điều kiện sử dụng; chỉ liệt kê tên chương trình chưa đủ.
+In the **JIT and JEA** chapter of Privileged Access Management (PAM), *just-enough command* is the practice of permitting only the privileged operations necessary to complete a defined job. The allowed scope must cover operation semantics, parameters, target resources, execution identity, and usage conditions; simply listing program names is insufficient.
 
-Bài học tập trung vào tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Mục tiêu là chuyển yêu cầu vận hành thành quyền tối thiểu có thể thực thi và kiểm toán: người vận hành làm được việc cần làm, hệ thống giữ được ranh giới quyền, và mỗi lần sử dụng quyền đều có bằng chứng để điều tra.
+This lesson focuses on administrative accounts, service accounts, and sensitive infrastructure. The goal is to translate operational requests into enforceable, auditable least privilege: operators can complete required work, the system maintains privilege boundaries, and every use of privilege leaves evidence for investigation.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt giới hạn thời gian của JIT với giới hạn thao tác của JEA.
-- Biến một yêu cầu như “nạp lại cấu hình dịch vụ” thành một thao tác có hợp đồng đầu vào và đầu ra rõ ràng.
-- Nhận diện các đường mở rộng quyền thông qua tham số, shell, đường dẫn, cấu hình và chương trình được gọi gián tiếp.
-- Thiết kế điểm thực thi chính sách, kiểm thử các yêu cầu được phép và bị từ chối, và lưu bằng chứng phù hợp.
-- Áp dụng cùng nguyên tắc cho người dùng tương tác và tác vụ tự động dùng danh tính dịch vụ.
+- Distinguish the time limits of JIT from the operation limits of JEA.
+- Turn a request such as "reload service configuration" into an operation with an explicit input and output contract.
+- Identify privilege-escalation paths through parameters, shells, paths, configurations, and indirectly invoked programs.
+- Design policy enforcement points, test allowed and denied requests, and retain appropriate evidence.
+- Apply the same principles to interactive users and automated tasks using service identities.
 
-Bạn nên biết khái niệm tài khoản đặc quyền, phân quyền theo vai trò và nhật ký kiểm toán. Không cần một sản phẩm PAM cụ thể để hiểu các ví dụ.
+You should know concepts of privileged accounts, role-based access control, and audit logs. No specific PAM product is required to understand the examples.
 
-## 2. JIT giới hạn khi nào, JEA giới hạn được làm gì
+## 2. JIT restricts when, JEA restricts what can be done
 
-**Just-in-time access (JIT)** cấp hoặc kích hoạt quyền trong khoảng thời gian cần thiết. **Just-enough administration/access (JEA)** thu hẹp những tác vụ mà chủ thể có thể thực hiện. Just-enough command là một cách triển khai JEA ở mức thao tác.
+**Just-in-time access (JIT)** grants or activates permissions for the required duration. **Just-enough administration/access (JEA)** narrows the tasks a subject can perform. Just-enough command is an operation-level implementation of JEA.
 
-| Khía cạnh | Câu hỏi cần trả lời | Ví dụ |
+| Aspect | Question to answer | Example |
 | --- | --- | --- |
-| Chủ thể | Ai được yêu cầu thao tác? | Người trực vận hành đã xác thực |
-| Thời gian | Quyền có hiệu lực lúc nào? | Phiên kích hoạt tối đa 15 phút |
-| Thao tác | Được thực hiện chức năng nào? | Nạp lại cấu hình dịch vụ được chỉ định |
-| Đối tượng | Tác động lên tài nguyên nào? | Nhóm máy chủ thuộc một ứng dụng |
-| Tham số | Những lựa chọn nào hợp lệ? | Chỉ dịch vụ đã đăng ký, không nhận cờ tùy ý |
-| Điều kiện | Cần đáp ứng yêu cầu nào? | Phiếu thay đổi còn hiệu lực, có phê duyệt |
-| Thực thi | Thành phần nào giữ và dùng quyền? | Bộ thực thi đặc quyền được bảo vệ |
-| Bằng chứng | Có thể chứng minh điều gì đã xảy ra? | Quyết định chính sách và kết quả theo từng đích |
+| Subject | Who may request the operation? | Authenticated on-call operator |
+| Time | When is access valid? | Session activated for at most 15 minutes |
+| Operation | Which function may be performed? | Reload configuration of a designated service |
+| Target | Which resources are affected? | Server group belonging to one application |
+| Parameters | Which choices are valid? | Registered service only, no arbitrary flags |
+| Conditions | What requirements must be met? | Active change ticket with approval |
+| Execution | Which component holds and uses privilege? | Protected privileged executor |
+| Evidence | What can be proven to have occurred? | Policy decision and per-target outcomes |
 
-Một phiên quản trị toàn quyền kéo dài năm phút vẫn cho phép nhiều hành động nguy hiểm trong năm phút đó. Ngược lại, một thao tác được giới hạn tốt nhưng cấp vĩnh viễn vẫn có thể bị lạm dụng về sau. Kết hợp JIT và JEA giúp giới hạn cả thời gian lẫn phạm vi quyền.
+A full-privilege administrative session lasting five minutes still permits many dangerous actions during those five minutes. Conversely, a well-scoped operation granted permanently can still be abused later. Combining JIT and JEA limits both duration and privilege scope.
 
-Có thể diễn đạt điều kiện cho phép bằng giao của các ràng buộc:
+The authorization condition can be expressed as an intersection of constraints:
 
 ```text
-Cho phép = đúng chủ thể
-         ∧ đúng thao tác
-         ∧ đúng tham số
-         ∧ đúng tài nguyên đích
-         ∧ đúng khoảng thời gian
-         ∧ đủ điều kiện phê duyệt
-         ∧ đi qua điểm thực thi được kiểm soát
+Allow = right subject
+      ∧ right operation
+      ∧ right parameters
+      ∧ right target resource
+      ∧ right time window
+      ∧ sufficient approval conditions
+      ∧ passes through controlled enforcement point
 ```
 
-Thiếu một điều kiện thì yêu cầu phải bị từ chối theo chính sách. Giao diện chỉ ẩn nút bấm không tạo ra ranh giới bảo mật nếu API phía sau vẫn cho phép gọi thao tác rộng hơn.
+If any condition is missing, the request must be denied per policy. A UI simply hiding a button creates no security boundary if the backend API still permits calling a broader operation.
 
-## 3. Từ tên lệnh đến hợp đồng thao tác
+## 3. From command name to operation contract
 
-### 3.1. Vì sao cho phép một binary là chưa đủ?
+### 3.1. Why allowing a binary is not enough
 
-Một chương trình có thể hỗ trợ nhiều chức năng. Trình soạn thảo có thể mở shell hoặc sửa tệp khởi động; công cụ sao lưu có thể đọc dữ liệu nhạy cảm; công cụ quản lý dịch vụ có thể tác động lên dịch vụ khác; một tiện ích có thể gọi chương trình phụ qua plugin hoặc tùy chọn cấu hình.
+A single program may support many features. An editor can spawn a shell or alter startup files; a backup tool can read sensitive data; a service management tool can affect other services; a utility can invoke helper programs via plugins or configuration options.
 
-Vì vậy, quy tắc “được chạy công cụ X với quyền quản trị” thường quá rộng. Câu hỏi cần đặt ra là:
+Therefore, a rule like "allowed to run tool X with admin rights" is usually too broad. The question to ask is:
 
-> Với mọi đầu vào mà người được cấp quyền có thể kiểm soát, công cụ này có thể làm những việc gì dưới danh tính đặc quyền?
+> Across all inputs controllable by the grantee, what can this tool do under the privileged identity?
 
-Phạm vi thực tế bao gồm cả quyền gián tiếp. Nếu người dùng được nạp lại cấu hình của dịch vụ đặc quyền và đồng thời sửa được cấu hình có khả năng nạp mã, quyền “nạp lại” có thể trở thành đường thực thi mã đặc quyền.
+Effective scope includes indirect privileges. If a user may reload a privileged service's configuration while also able to edit configuration capable of loading code, the "reload" permission can become a path to privileged code execution.
 
-### 3.2. Hợp đồng thao tác cần có gì?
+### 3.2. What an operation contract needs
 
-Thay vì cung cấp một dòng lệnh tự do, hãy định nghĩa một hành động nghiệp vụ hẹp:
+Instead of offering a free-form command line, define a narrow business action:
 
 ```text
-Tên hành động: service.reload
-Đầu vào: service_id, environment, change_id
-Đích: tài nguyên lấy từ danh mục quản lý phía máy chủ
-Danh tính thực thi: danh tính dành riêng cho thao tác
-Tiền điều kiện: quyền JIT còn hiệu lực; thay đổi hợp lệ; đích được phê duyệt
-Hậu điều kiện: ghi kết quả nạp lại và kiểm tra trạng thái theo quy trình
-Đầu ra: kết quả đã lọc, không trả credential hoặc nội dung bí mật
+Action name: service.reload
+Inputs: service_id, environment, change_id
+Targets: resources fetched from server-side managed inventory
+Execution identity: identity dedicated to the operation
+Preconditions: active JIT access; valid change; approved targets
+Postconditions: record reload result and check status per workflow
+Outputs: filtered results, returning no credentials or secret content
 ```
 
-Hợp đồng này không đồng nghĩa thao tác luôn an toàn. Việc nạp lại vẫn có thể gây gián đoạn nếu cấu hình sai. Quy trình cần xác định kiểm tra cấu hình, ngưỡng tác động, cách dừng và phương án khôi phục phù hợp với dịch vụ.
+This contract does not mean the operation is always safe. Reloading can still cause disruption if configuration is faulty. The workflow must define configuration checks, impact thresholds, stop conditions, and recovery options suited to the service.
 
-### 3.3. Những thành phần tạo nên phạm vi lệnh
+### 3.3. Components that form command scope
 
-| Thành phần | Thiết kế có kiểm soát | Ví dụ rủi ro khi bỏ qua |
+| Component | Controlled design | Example risk if omitted |
 | --- | --- | --- |
-| Chương trình | Chỉ định chương trình và nguồn cài đặt tin cậy | Tìm chương trình qua đường dẫn tìm kiếm do người dùng sửa |
-| Hành động | Một tập hữu hạn các hành động nghiệp vụ | Cho gọi mọi lệnh con của công cụ quản trị |
-| Tham số | Kiểu dữ liệu, tập giá trị, độ dài và quan hệ hợp lệ | Thêm cờ nạp plugin hoặc chọn tệp cấu hình tùy ý |
-| Đối tượng | Mã tài nguyên được phân giải và kiểm tra phía máy chủ | Đổi hostname để tác động sang hệ thống khác |
-| Danh tính | Quyền tối thiểu tại hệ điều hành hoặc nền tảng | Mọi thao tác đều chạy dưới tài khoản toàn quyền |
-| Môi trường | Thư mục làm việc, biến môi trường và cấu hình được kiểm soát | Nạp thư viện hoặc tệp khởi tạo từ vị trí có thể ghi |
-| Phụ thuộc | Script, cấu hình, binary và thư viện được bảo vệ | Sửa script rồi chờ bộ thực thi đặc quyền gọi script đó |
-| Đầu ra | Trường thông tin cần thiết được lọc | Đọc được token trong log hoặc bản chẩn đoán |
-| Vòng đời | Giới hạn thời gian, số lần và cơ chế hủy | Quyền hết hạn nhưng vẫn khởi tạo được thao tác mới |
+| Program | Specify program and trusted install source | Searching for binary via user-modifiable search path |
+| Action | A finite set of business actions | Allowing all subcommands of an admin tool |
+| Parameters | Data type, value set, length, and valid relationships | Adding plugin-load flags or selecting arbitrary config files |
+| Target | Resource ID resolved and checked server-side | Changing hostname to affect another system |
+| Identity | Least privilege on OS or platform | All operations run under a full-privilege account |
+| Environment | Controlled working directory, env vars, and configs | Loading libraries or init files from writable locations |
+| Dependencies | Protected scripts, configs, binaries, and libraries | Modifying a script and waiting for privileged executor to invoke it |
+| Output | Necessary fields filtered | Reading tokens in logs or diagnostics |
+| Lifecycle | Limits on duration, attempts, and cancellation | Access expired yet new operations can still be started |
 
-## 4. Ví dụ xuyên suốt: nạp lại cấu hình một dịch vụ
+## 4. End-to-end example: reloading a service configuration
 
-### 4.1. Yêu cầu vận hành
+### 4.1. Operational requirement
 
-Nhóm trực cần nạp lại cấu hình `edge-proxy` trên các máy chủ được ghi trong phiếu thay đổi `CHG-1042`. Người trực không cần sửa cấu hình hệ thống, tạo tài khoản, cài phần mềm hay mở shell quản trị.
+The on-call team needs to reload `edge-proxy` configuration on the hosts listed in change ticket `CHG-1042`. On-call staff do not need to edit system configs, create accounts, install software, or open an admin shell.
 
-Giả định của ví dụ:
+Assumptions of the example:
 
-- Cấu hình đã được kiểm tra và triển khai bằng một quy trình riêng có phê duyệt.
-- Danh mục tài nguyên ánh xạ đúng dịch vụ, môi trường và các máy chủ liên quan.
-- Người trực không có đường truy cập trực tiếp để lấy credential của bộ thực thi.
-- Binary, cấu hình dịch vụ và các phụ thuộc thực thi không cho người trực sửa bằng quyền thông thường hoặc quyền khác mà họ đang có.
-- Chính sách giới hạn thao tác mới chỉ được chấp nhận trong thời gian JIT còn hiệu lực; thao tác đang chạy được xử lý theo quy tắc vòng đời riêng.
+- Configuration has already been checked and deployed through a separate approved workflow.
+- The resource inventory accurately maps service, environment, and related hosts.
+- On-call staff have no direct path to extract the executor's credentials.
+- Binaries, service configs, and execution dependencies cannot be modified by on-call staff using standard permissions or other roles they hold.
+- Policy restricts accepting new operations only while JIT access is valid; in-flight operations follow separate lifecycle rules.
 
-Những giả định này phải được kiểm chứng khi triển khai. Nếu chúng không đúng, giới hạn ở lớp giao diện gọi lệnh sẽ không đủ.
+These assumptions must be verified during deployment. If they do not hold, limits at the command-invocation UI layer will be insufficient.
 
-### 4.2. Giao diện yêu cầu
+### 4.2. Request interface
 
-Ví dụ sau là **giao diện minh họa tự định nghĩa**, không phải công cụ PAM có sẵn và không phải lệnh để chạy trực tiếp:
+The following example is a **self-defined illustrative interface**, not an off-the-shelf PAM tool and not a directly runnable command:
 
 ```text
 pamctl service reload \
@@ -116,13 +116,13 @@ pamctl service reload \
   --change CHG-1042
 ```
 
-Giao diện không nhận `--command`, `--shell`, đường dẫn executable, tài khoản thực thi hay cờ tùy ý chuyển tiếp cho chương trình bên dưới. Người yêu cầu chỉ chọn các trường nghiệp vụ mà chính sách đã mô hình hóa.
+The interface does not accept `--command`, `--shell`, executable paths, execution accounts, or arbitrary flags forwarded to the underlying program. Requesters only select the business fields modeled by policy.
 
-Mã `CHG-1042` không phải bằng chứng phê duyệt chỉ vì có mặt trên dòng lệnh. Máy chủ phải tra cứu nguồn thay đổi tin cậy và kiểm tra người yêu cầu, hành động, tài nguyên, trạng thái phê duyệt và thời gian áp dụng.
+Ticket `CHG-1042` is not proof of approval simply because it appears on the command line. The server must query a trusted change source and check requester, action, resource, approval status, and effective time.
 
-### 4.3. Chính sách minh họa
+### 4.3. Illustrative policy
 
-Cấu trúc YAML dưới đây chỉ diễn đạt ý tưởng. Đây không phải cú pháp cấu hình của một nhà cung cấp hay cấu hình triển khai hoàn chỉnh.
+The YAML structure below only expresses the concept. It is not a vendor's configuration syntax or a complete deployment config.
 
 ```yaml
 policy_id: edge-proxy-reload-v1
@@ -170,51 +170,51 @@ audit:
   output_profile: sanitized-operation-result
 ```
 
-Danh sách nhóm không thay thế kiểm tra danh tính. Tương tự, giới hạn hai đích mỗi yêu cầu không ngăn chia nhỏ thành nhiều yêu cầu; cần thêm hạn mức trên lần kích hoạt hoặc phiếu thay đổi nếu mục tiêu là giới hạn tổng phạm vi tác động.
+A group list does not replace identity checks. Similarly, limiting two targets per request does not prevent splitting into multiple requests; add quotas per activation or change ticket if the goal is to cap total blast radius.
 
-Danh tính thực thi phải có khả năng cần thiết trên hệ thống đích. Việc đặt tên tài khoản là `dedicated-service-reload-identity` không tự tạo ra quyền tối thiểu. Nếu nền tảng không thể cấp quyền nhỏ đến mức mong muốn, bộ thực thi có thể phải giữ quyền rộng hơn; khi đó nó là một thành phần tin cậy quan trọng, cần được cô lập và bảo vệ tương xứng.
+The execution identity must possess the required capabilities on the target system. Naming an account `dedicated-service-reload-identity` does not automatically create least privilege. If the platform cannot grant permissions as granularly as desired, the executor may have to hold broader privileges; it then becomes a critical trusted component needing isolation and commensurate protection.
 
-### 4.4. Luồng quyết định và thực thi
+### 4.4. Decision and execution flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người trực
-    participant P as Cổng PAM
-    participant D as Bộ quyết định chính sách
-    participant C as Nguồn phê duyệt và danh mục
-    participant E as Bộ thực thi đặc quyền
-    participant A as Kho bằng chứng
-    U->>P: Yêu cầu service.reload
-    P->>D: Danh tính đã xác thực và yêu cầu có cấu trúc
-    D->>C: Đối chiếu thay đổi, đích và thời gian
-    C-->>D: Ngữ cảnh tin cậy
-    D-->>P: Cho phép hoặc từ chối theo chính sách
-    P->>E: Yêu cầu đã ràng buộc với quyết định
-    E->>E: Kiểm tra hiệu lực và tiền điều kiện
-    E->>A: Ghi bền vững sự kiện bắt đầu
-    A-->>E: Xác nhận lưu
-    E->>E: Chạy thao tác cố định và kiểm tra kết quả
-    E->>A: Ghi kết quả cùng mã tương quan
-    E-->>U: Trả kết quả đã lọc
+    participant U as On-call operator
+    participant P as PAM portal
+    participant D as Policy decision engine
+    participant C as Approval & inventory source
+    participant E as Privileged executor
+    participant A as Evidence store
+    U->>P: Request service.reload
+    P->>D: Authenticated identity & structured request
+    D->>C: Cross-check change, targets & time
+    C-->>D: Trusted context
+    D-->>P: Allow or deny per policy
+    P->>E: Request bound to decision
+    E->>E: Check validity & preconditions
+    E->>A: Durably record start event
+    A-->>E: Storage ack
+    E->>E: Run fixed operation & check outcome
+    E->>A: Record outcome with correlation ID
+    E-->>U: Return filtered result
 ```
 
-Sơ đồ thể hiện nhánh được phép. Nếu kiểm tra thất bại hoặc không lưu được sự kiện bắt đầu theo chính sách của ví dụ, hệ thống không khởi chạy thao tác đặc quyền.
+The diagram shows the permitted branch. If checks fail or the start event cannot be persisted per the example's policy, the system does not launch the privileged operation.
 
-Bộ thực thi phải xác minh nguồn yêu cầu, tính toàn vẹn và các ràng buộc của quyết định. Không được tin một trường `allowed: true` do phía khách gửi lên. Nếu dùng vé thực thi, vé cần được bảo vệ, có thời hạn, ràng buộc với hành động và đích cụ thể, đồng thời có cơ chế ngăn dùng lại ngoài chính sách.
+The executor must verify request origin, integrity, and decision bindings. Never trust an `allowed: true` field sent from the client side. If execution tickets are used, tickets must be protected, time-bounded, bound to specific actions and targets, and safeguarded against replay outside policy.
 
-## 5. Kiểm soát tham số và tránh mở rộng quyền
+## 5. Parameter control and preventing privilege expansion
 
-### 5.1. Không nối chuỗi để tạo lệnh shell
+### 5.1. Do not concatenate strings to build shell commands
 
-Mẫu giả mã nguy hiểm:
+Dangerous pseudocode pattern:
 
 ```text
 run_as_privileged("service-tool reload " + user_input)
 ```
 
-Nếu chuỗi này được shell diễn giải, đầu vào có thể trở thành cú pháp điều khiển hoặc một lệnh bổ sung. Ngay cả khi không có shell, đầu vào bắt đầu bằng dấu gạch ngang vẫn có thể bị chương trình đích hiểu là tùy chọn.
+If this string is interpreted by a shell, input can become control syntax or an injected command. Even without a shell, input starting with a hyphen may still be parsed by the target program as an option flag.
 
-Mẫu thiết kế phù hợp hơn:
+Better design pattern:
 
 ```text
 request = parse_strict_schema(input)
@@ -234,79 +234,79 @@ invoke_protected_adapter(
 )
 ```
 
-Bên trong adapter, nếu cần tạo tiến trình, hãy gọi chương trình cố định bằng danh sách đối số được tạo từ dữ liệu đã kiểm tra, không dùng shell và không chuyển tiếp tùy chọn thừa. Cần hiểu parser của chương trình đích: mảng đối số giúp tránh diễn giải shell nhưng không tự giải quyết lạm dụng tùy chọn, đọc tệp tùy ý hay chức năng nguy hiểm vốn có của chương trình.
+Inside the adapter, if spawning a process is necessary, invoke a fixed program with an argument array constructed from validated data, without a shell and without forwarding extra options. Understand the target program's parser: an argument array avoids shell interpretation, but does not inherently prevent flag abuse, arbitrary file reads, or hazardous built-in program features.
 
-### 5.2. Kiểm tra ngữ nghĩa, không chỉ hình dạng
+### 5.2. Validate semantics, not just shape
 
-Một mã dịch vụ chỉ chứa chữ và số vẫn có thể trỏ đến dịch vụ ngoài quyền. Một mã phiếu thay đổi đúng định dạng vẫn có thể đã đóng. Một địa chỉ hợp lệ vẫn có thể thuộc hệ thống khác.
+An alphanumeric service ID can still point to an out-of-scope service. A properly formatted change ticket ID can still be closed. A valid address can still belong to another system.
 
-Cần kiểm tra đồng thời:
+Check simultaneously:
 
-1. **Cú pháp:** đúng kiểu, độ dài, mã hóa và tập ký tự cần thiết; không nhận trường lạ hoặc tham số lặp có cách hiểu mơ hồ.
-2. **Ngữ nghĩa:** giá trị tồn tại, thuộc tập cho phép và có ý nghĩa đúng trong nghiệp vụ.
-3. **Quan hệ:** người yêu cầu, thao tác, môi trường, tập đích và phê duyệt phải khớp nhau.
-4. **Thời điểm:** quyền, phê duyệt và trạng thái tài nguyên vẫn hợp lệ ngay trước hành động nhạy cảm.
+1. **Syntax:** correct type, length, encoding, and required character set; reject unknown fields or duplicate parameters with ambiguous handling.
+2. **Semantics:** values exist, belong to the allowed set, and make sense in the business domain.
+3. **Relationships:** requester, action, environment, target set, and approval must align.
+4. **Timing:** permissions, approval, and resource state remain valid right before the sensitive action.
 
-Phân giải đầu vào một lần theo quy tắc nhất quán và dùng cùng biểu diễn đã kiểm tra trong quyết định lẫn thực thi. Nếu hai thành phần giải mã hoặc chuẩn hóa khác nhau, một yêu cầu có thể được duyệt theo một nghĩa và chạy theo nghĩa khác.
+Parse input once using consistent rules and use the exact same validated representation in both decision and execution. If two components decode or normalize differently, a request could be approved under one meaning and executed under another.
 
-### 5.3. Đường dẫn, cấu hình và tài nguyên có thể thay đổi
+### 5.3. Mutable paths, configurations, and resources
 
-Ưu tiên mã tài nguyên do máy chủ ánh xạ thay vì nhận đường dẫn tự do. Khi thao tác bắt buộc xử lý tệp, chính sách phải xác định thư mục gốc, quyền sở hữu, liên kết tượng trưng, điểm gắn kết và khả năng thay thế tệp giữa lúc kiểm tra với lúc sử dụng.
+Prefer server-mapped resource IDs over accepting free-form paths. When an operation must handle files, policy must define root directory, ownership, symbolic links, mount points, and potential file replacement between check time and use time.
 
-Việc kiểm tra chuỗi bắt đầu bằng một thư mục không chứng minh tệp cuối cùng nằm trong phạm vi cho phép. Khi nền tảng hỗ trợ, cần sử dụng cách mở và thao tác trên tài nguyên đã được xác thực mà không mở lại một đường dẫn có thể bị đổi sau kiểm tra. Cách triển khai cụ thể tùy hệ điều hành và API được dùng.
+Checking whether a string starts with a directory path does not prove the final file lies within the allowed scope. Where supported by the platform, use methods that open and operate on an already-verified resource without reopening a path that could change after verification. Specific implementation depends on the OS and APIs used.
 
-Với ví dụ nạp lại dịch vụ, phạm vi cần bảo vệ bao gồm cả định nghĩa dịch vụ, executable, script khởi động, cấu hình, plugin và các thư mục chứa chúng. Một quyền sửa ở nơi khác có thể làm mất ý nghĩa của hạn chế lệnh hiện tại.
+In the service reload example, the protected scope includes service definitions, executables, startup scripts, configurations, plugins, and their containing directories. Write permission elsewhere can defeat the current command restriction.
 
-## 6. Điểm thực thi phải là ranh giới quyền thật
+## 6. Enforcement points must be real privilege boundaries
 
-Một triển khai thường có hai vai trò logic:
+An implementation typically has two logical roles:
 
-- **Bộ quyết định chính sách:** trả lời chủ thể có được thực hiện hành động này trên những đích này trong ngữ cảnh hiện tại không.
-- **Điểm thực thi chính sách:** chỉ thực hiện hành động sau khi đã xác minh quyết định và điều kiện thực tế.
+- **Policy decision point:** answers whether the subject may perform this action on these targets in the current context.
+- **Policy enforcement point:** performs the action only after verifying the decision and actual conditions.
 
-Hai vai trò có thể nằm trong cùng một thành phần hoặc các dịch vụ khác nhau. Điều quan trọng là mọi đường tới quyền đặc biệt đều phải chịu kiểm soát tương đương.
+The two roles can live in the same component or separate services. What matters is that every path to special privilege must undergo equivalent control.
 
-### 6.1. Tránh đường đi vòng
+### 6.1. Avoiding bypass paths
 
-Nếu người trực vẫn đăng nhập được bằng một tài khoản quản trị dùng chung, lấy được khóa SSH đặc quyền hoặc gọi trực tiếp API đích bằng token rộng quyền, cổng just-enough command không chặn được các đường đó. Cần kiểm kê và thu hẹp những đường truy cập đang tồn tại.
+If on-call staff can still log in via a shared admin account, retrieve a privileged SSH key, or call the target API directly using a broad token, a just-enough command portal cannot block those paths. Inventory and narrow existing access paths.
 
-Credential của bộ thực thi nên được cung cấp qua cơ chế quản lý bí mật phù hợp, chẳng hạn vault hoặc danh tính workload. Không trả credential cho người gọi; không nhúng vào mã nguồn, dòng lệnh dễ lộ hoặc log. Việc luân chuyển và thu hồi credential phải phù hợp với khả năng của hệ thống đích và quy trình vận hành.
+The executor's credentials should be supplied through an appropriate secrets management mechanism, such as a vault or workload identity. Do not return credentials to callers; do not embed them in source code, exposed command lines, or logs. Credential rotation and revocation must match target system capabilities and operational workflows.
 
-### 6.2. Bảo vệ chính bộ thực thi
+### 6.2. Protecting the executor itself
 
-Người chỉ được gọi thao tác không được tự sửa adapter, chính sách, danh mục đích hoặc log kiểm toán. Quyền cập nhật những thành phần này cần được tách khỏi quyền vận hành và có quy trình kiểm soát thay đổi.
+Users permitted only to invoke operations must not be able to modify adapters, policies, target inventories, or audit logs. Permissions to update these components must be separated from operational access and placed under change control.
 
-Các thuộc tính cần bảo vệ gồm:
+Attributes needing protection include:
 
-- Nguồn triển khai và phiên bản của chương trình thực thi.
-- Quyền ghi lên tệp, thư mục cha, cấu hình và phụ thuộc.
-- Biến môi trường, thư mục làm việc, đường dẫn tìm chương trình và cơ chế nạp plugin.
-- Kênh giao tiếp giữa cổng PAM, bộ quyết định, bộ thực thi và hệ thống đích.
-- Khả năng đối chiếu chính sách đang thực thi với phiên bản đã phê duyệt.
+- Deployment source and version of the executing program.
+- Write permissions on files, parent directories, configurations, and dependencies.
+- Environment variables, working directory, binary search paths, and plugin loading mechanisms.
+- Communication channels among PAM portal, decision engine, executor, and target systems.
+- Ability to verify the currently enforced policy against the approved version.
 
-Ở môi trường Windows, một endpoint quản trị có tập thao tác hạn chế có thể phục vụ mục tiêu này; ở môi trường Unix, có thể dùng wrapper đặc quyền hoặc cơ chế ủy quyền hẹp. Dù dùng nền tảng nào, công cụ có khả năng gọi shell, chạy script tùy ý hoặc thay cấu hình thực thi cần được phân tích như một đường mở rộng quyền. Không thể suy ra an toàn chỉ từ tên cơ chế.
+In Windows environments, an administration endpoint with a restricted operation set can serve this goal; in Unix environments, a privileged wrapper or narrow delegation mechanism can be used. Regardless of platform, tools capable of invoking shells, running arbitrary scripts, or altering execution configs must be analyzed as privilege-escalation paths. Security cannot be inferred solely from a mechanism's name.
 
-## 7. Ràng buộc thời gian và vòng đời thao tác
+## 7. Time constraints and operation lifecycle
 
-Quyền kích hoạt 15 phút không có nghĩa mọi tiến trình sẽ tự kết thúc sau 15 phút. Phải quy định riêng thời điểm nhận yêu cầu, thời điểm bắt đầu và cách xử lý công việc đang chạy.
+A 15-minute activation does not mean all processes automatically terminate after 15 minutes. Request acceptance time, start time, and handling of running work must each be specified.
 
-Với ví dụ này, có thể chọn:
+For this example, one can choose:
 
-- Chỉ tiếp nhận và bắt đầu thao tác khi quyền JIT còn hiệu lực.
-- Yêu cầu nằm trong hàng đợi phải được kiểm tra lại trước lúc bắt đầu.
-- Mỗi đích có thời gian chờ 30 giây; nếu vượt ngưỡng, dừng chờ và truy vấn trạng thái đích theo quy trình.
-- Khi quyền bị thu hồi, không khởi tạo thao tác trên đích tiếp theo; xử lý thao tác đã bắt đầu theo khả năng hủy an toàn của nền tảng.
-- Không tự tăng quyền, kéo dài phiên hoặc chuyển sang shell khi thao tác thất bại.
+- Accept and start operations only while JIT access is active.
+- Requests sitting in a queue must be re-checked right before starting.
+- Each target has a 30-second timeout; if exceeded, stop waiting and query target state per workflow.
+- When access is revoked, do not start operations on subsequent targets; handle already-started operations according to the platform's safe cancellation capabilities.
+- Never auto-escalate privileges, extend sessions, or fall back to a shell when an operation fails.
 
-Hủy tiến trình phía bộ thực thi không luôn hủy được tác động đã gửi đến máy đích. Mất kết nối cũng không chứng minh thao tác chưa xảy ra. Cần ghi trạng thái `unknown` khi chưa xác nhận được kết quả, đối chiếu trạng thái thực tế rồi mới quyết định thử lại.
+Canceling a process on the executor side does not always cancel effects already sent to the target host. Losing connectivity does not prove the operation did not occur. Record an `unknown` state when outcome is unconfirmed, reconcile actual state, and only then decide on retries.
 
-Lệnh nạp lại cũng không mặc nhiên an toàn khi lặp. Nên dùng mã yêu cầu duy nhất, cơ chế chống lặp và quy tắc thử lại rõ ràng. Nếu đã cấp quyền cho một lần thực hiện, một lần thử lại không được âm thầm biến thành lần thực hiện thứ hai ngoài phạm vi phê duyệt.
+Reload commands are not inherently safe to repeat either. Use unique request IDs, deduplication, and explicit retry rules. If permission was granted for a single execution, a retry must not silently turn into a second execution outside the approved scope.
 
-## 8. Nhật ký, đầu ra và bằng chứng kiểm toán
+## 8. Logs, outputs, and audit evidence
 
-Nhật ký cần giúp trả lời: **ai yêu cầu, được duyệt điều gì, tác động lên đâu, dưới danh tính nào, khi nào, và kết quả thực tế ra sao**.
+Logs must help answer: **who requested, what was approved, what was affected, under which identity, when, and what actually happened**.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -331,111 +331,111 @@ Một sự kiện minh họa:
 }
 ```
 
-Đây là dữ liệu giả định. Trong triển khai thật, cần có sự kiện bắt đầu, kết thúc và từ chối, liên kết được với nguồn phê duyệt và bản ghi trên hệ thống đích. Mã trả về thành công hoặc trạng thái `accepted` chỉ phản ánh một bước; kiểm tra sức khỏe và hành vi dịch vụ cung cấp bằng chứng bổ sung về kết quả vận hành.
+This is hypothetical data. In real deployments, start, finish, and denial events are needed, correlated with the approval source and records on target systems. A success exit code or `accepted` status only reflects one step; health checks and service behavior provide additional evidence of operational outcomes.
 
-Bằng chứng cần được lưu ở nơi người vận hành không thể tùy ý sửa hoặc xóa, có kiểm soát truy cập, đồng bộ thời gian và chính sách lưu giữ phù hợp. Hash đơn lẻ không đủ chứng minh toàn bộ chuỗi sự kiện đầy đủ nếu kẻ tấn công có thể xóa cả bản ghi lẫn hash.
+Evidence must be stored where operators cannot arbitrarily modify or delete it, with access controls, time synchronization, and appropriate retention policies. A single hash is insufficient to prove completeness of an entire event chain if an attacker can delete both records and hashes.
 
-Đầu ra của lệnh cũng là một kênh cấp quyền. Chỉ trả thông tin cần thiết cho nhiệm vụ; lọc token, mật khẩu, chuỗi kết nối và dữ liệu nhạy cảm. Giới hạn kích thước và định dạng đầu ra để tránh đưa nội dung không tin cậy vào terminal hoặc hệ thống xem log một cách nguy hiểm.
+Command output is also a privilege channel. Return only information needed for the task; filter tokens, passwords, connection strings, and sensitive data. Limit output size and formatting to avoid safely/dangerously injecting untrusted content into terminals or log viewers.
 
-Với tác vụ có cấu trúc, bản ghi thao tác thường hữu ích hơn chỉ có video phiên. Nếu có phiên tương tác, giám sát và ghi phiên có thể bổ sung ngữ cảnh, nhưng không thay thế chính sách giới hạn lệnh hay sự kiện từ hệ thống đích.
+For structured tasks, operation logs are often more useful than session video alone. Where interactive sessions exist, monitoring and session recording can add context, but do not replace command-restriction policies or events from target systems.
 
-## 9. Ma trận kiểm thử ranh giới quyền
+## 9. Privilege boundary test matrix
 
-Kiểm thử phải chứng minh cả hai mặt: tác vụ hợp lệ chạy được và các biến thể vượt phạm vi bị chặn. Bảng sau là kế hoạch kiểm thử trong môi trường thực hành được phép, không phải kết quả kiểm thử của một hệ thống đã triển khai.
+Testing must prove both sides: valid tasks run and out-of-scope variants are blocked. The table below is a test plan for an authorized lab environment, not test results from a deployed system.
 
-| Tình huống | Kết quả mong đợi | Bằng chứng cần quan sát |
+| Scenario | Expected outcome | Evidence to observe |
 | --- | --- | --- |
-| Người trực hợp lệ, thay đổi hợp lệ, đúng dịch vụ và đích | Thực hiện theo giới hạn đã duyệt | Quyết định cho phép, bản ghi bắt đầu, kết quả trên đích |
-| Đúng nhóm nhưng chưa kích hoạt JIT | Từ chối trước thực thi | Lý do từ chối, không có tác động trên đích |
-| Phiếu thay đổi đúng định dạng nhưng đã đóng | Từ chối | Kết quả đối chiếu nguồn thay đổi |
-| Đổi môi trường hoặc chọn tài nguyên ngoài phiếu | Từ chối | Phạm vi không khớp, không gọi adapter trên đích lạ |
-| Gửi thêm trường chỉ định shell, executable hoặc danh tính chạy | Từ chối theo schema | Bản ghi đầu vào không hợp lệ đã lọc dữ liệu nhạy cảm |
-| Gửi chuỗi chứa cú pháp điều khiển hoặc cờ ngoài tập cho phép | Từ chối đầu vào | Không tạo lệnh shell, không chuyển tiếp cờ |
-| Gọi trực tiếp API thực thi bỏ qua giao diện | Vẫn yêu cầu xác thực và ủy quyền | Quyết định tại điểm thực thi |
-| Sửa hoặc phát lại vé thực thi | Từ chối theo cơ chế toàn vẹn và chống lặp | Sự kiện vé không hợp lệ hoặc đã sử dụng |
-| Quyền hết hạn trong lúc yêu cầu còn ở hàng đợi | Không khởi chạy | Quyết định kiểm tra lại tại thời điểm bắt đầu |
-| Cố sửa adapter, định nghĩa dịch vụ hoặc phụ thuộc | Bị quyền nền tảng chặn | Quyền tệp và sự kiện truy cập tương ứng |
-| Gửi lại yêu cầu sau khi mất kết nối | Đối chiếu trước khi thực thi lại | Mã yêu cầu, kết quả truy vấn và quyết định thử lại |
-| Kho kiểm toán không xác nhận lưu sự kiện bắt đầu | Không khởi chạy theo chính sách ví dụ | Cảnh báo và bản ghi lỗi kênh kiểm toán |
-| Một đích thành công, một đích chưa xác định | Trả kết quả riêng từng đích | Không gộp toàn bộ thành thành công |
-| Đầu ra chứa dữ liệu bí mật trong môi trường thử nghiệm | Lọc trước khi trả và lưu | Bản ghi đã lọc, không phát tán bí mật thử nghiệm |
+| Valid operator, valid change, right service and target | Executes within approved limits | Allow decision, start record, outcome on target |
+| Right group but JIT not activated | Denied before execution | Denial reason, no effect on target |
+| Well-formed change ticket that is closed | Denied | Change-source reconciliation result |
+| Changing environment or picking asset outside ticket | Denied | Scope mismatch, adapter not called on foreign target |
+| Sending extra field specifying shell, executable, or run-as identity | Denied by schema | Sanitized invalid-input record |
+| Sending string with control syntax or out-of-set flags | Input rejected | No shell command built, no flags forwarded |
+| Calling execution API directly bypassing UI | Still requires authn and authz | Decision at enforcement point |
+| Tampering with or replaying execution ticket | Denied by integrity and anti-replay mechanism | Invalid or already-used ticket event |
+| Access expires while request is in queue | Does not launch | Re-check decision at start time |
+| Attempting to modify adapter, service definition, or dependencies | Blocked by platform permissions | File permissions and corresponding access events |
+| Resending request after disconnect | Reconciles before re-executing | Request ID, query result, and retry decision |
+| Audit store fails to confirm start event persistence | Does not launch per example policy | Alert and audit-channel error record |
+| One target succeeds, one target indeterminate | Returns separate per-target outcomes | Does not collapse all into success |
+| Output contains secret data in test environment | Filtered before return and storage | Filtered record, no test secrets leaked |
 
-Kiểm tra thêm hiệu lực thu hồi, giới hạn đồng thời và tổng số lần chạy. Kiểm thử trực tiếp trên điểm thực thi giúp phát hiện các trường hợp giao diện chặn đúng nhưng API vẫn bỏ lọt.
+Also test revocation effectiveness, concurrency limits, and total execution counts. Testing directly against enforcement points catches cases where the UI blocks properly while the API still lets requests through.
 
-## 10. Áp dụng cho tài khoản dịch vụ và tự động hóa
+## 10. Applying to service accounts and automation
 
-Một pipeline hoặc tác vụ định kỳ cũng có thể yêu cầu thao tác đặc quyền. Nguyên tắc không thay đổi, nhưng chủ thể là danh tính workload thay vì một người dùng tương tác.
+A pipeline or scheduled job can also require privileged operations. The principles stay the same, except the subject is a workload identity rather than an interactive human user.
 
-Ví dụ, pipeline triển khai chỉ được gọi `service.reload` sau khi bản cấu hình đã được phê duyệt. Chính sách cần ràng buộc danh tính workload, nguồn pipeline tin cậy, phiên bản artifact và tập tài nguyên đã duyệt. Không tin trường `pipeline_id` do bất kỳ máy khách nào tự khai báo.
+For example, a deployment pipeline may only call `service.reload` after configuration has been approved. Policy must bind workload identity, trusted pipeline source, artifact version, and approved target set. Never trust a `pipeline_id` field self-reported by an arbitrary client.
 
-Quyền thường trực của tài khoản dịch vụ cần được kiểm kê. Ưu tiên quyền có thời hạn hoặc credential ngắn hạn nếu hệ thống hỗ trợ; quản lý luân chuyển và thu hồi khi phải dùng credential dài hạn. Không để một pipeline chỉ cần nạp lại dịch vụ nắm token quản trị toàn bộ hạ tầng.
+Standing privileges of service accounts must be inventoried. Prefer time-bounded permissions or short-lived credentials if supported; manage rotation and revocation when long-lived credentials must be used. Do not let a pipeline that only needs to reload a service hold an infrastructure-wide admin token.
 
-Khi chuỗi tự động hóa gọi qua nhiều dịch vụ, danh tính và phạm vi được ủy quyền phải được truyền theo cơ chế tin cậy. Một dịch vụ trung gian không được dùng quyền rộng của chính nó để làm mọi điều người gọi yêu cầu. Nó vẫn phải kiểm tra người gọi có quyền yêu cầu đúng hành động và đúng đích hay không.
+When automation chains across multiple services, delegated identity and scope must be propagated through trusted mechanisms. An intermediary service must not use its own broad permissions to do whatever a caller asks. It must still verify the caller is authorized to request that exact action and target.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Thiết kế | Vì sao ranh giới quyền yếu | Hướng cải thiện |
+| Design | Why the boundary is weak | Improvement direction |
 | --- | --- | --- |
-| Cho phép mọi lệnh có tiền tố giống nhau | Không mô hình hóa đầy đủ parser, tham số và chức năng | Dùng hành động có schema, tập giá trị và adapter cố định |
-| Chỉ chặn một vài từ khóa nguy hiểm | Dễ bỏ sót cách biểu diễn hoặc đường thực thi khác | Chỉ cho phép đầu vào cần thiết và loại bỏ lệnh tự do |
-| Cho chạy script nhưng người gọi sửa được script | Quyền thực tế trở thành thực thi mã tùy ý | Bảo vệ tệp, thư mục và quy trình phát hành |
-| Cho sửa cấu hình rồi nạp lại dịch vụ đặc quyền | Cấu hình có thể điều khiển mã hoặc tài nguyên được truy cập | Phân tích ngữ nghĩa cấu hình và tách quyền thay đổi |
-| Chỉ kiểm tra ở phía khách | Có thể gọi trực tiếp API phía máy chủ | Kiểm tra tại mọi điểm vào và điểm thực thi |
-| Cấp shell để người trực tự xử lý khi lỗi | Mở rộng mạnh phạm vi đã duyệt | Cung cấp tác vụ chẩn đoán hẹp hoặc quy trình nâng quyền riêng |
-| Dùng chung danh tính thực thi và mất dấu người gọi | Khó quy trách nhiệm và điều tra | Giữ liên kết chủ thể, lần kích hoạt, yêu cầu và đích |
-| Xem quyền chỉ đọc là vô hại | Có thể đọc secret hoặc dữ liệu nhạy cảm | Giới hạn nguồn dữ liệu, trường được đọc và đầu ra |
-| Tự thử lại khi hết thời gian chờ | Có thể lặp tác động đã xảy ra | Đối chiếu trạng thái và áp dụng quy tắc chống lặp |
-| Ngoại lệ khẩn cấp thành quyền thường trực | Mất ranh giới của tác vụ thông thường | Quản lý break-glass riêng, có thời hạn và xem xét sau sự kiện |
+| Allowing all commands sharing a prefix | Fails to model parser, parameters, and features fully | Use schema-backed actions, value sets, and fixed adapters |
+| Blocking only a few dangerous keywords | Easy to miss alternative representations or execution paths | Permit only required inputs and eliminate free-form commands |
+| Allowing script execution where caller can edit script | Effective permission becomes arbitrary code execution | Protect files, directories, and release workflows |
+| Allowing config edits followed by reloading privileged service | Config may control code loaded or resources accessed | Analyze config semantics and separate change permissions |
+| Checking only on client side | Server API can be called directly | Validate at every entry point and enforcement point |
+| Granting a shell so on-call staff can debug errors | Vastly expands approved scope | Provide narrow diagnostic tasks or separate escalation workflows |
+| Sharing execution identity and losing caller trail | Hard to attribute responsibility and investigate | Preserve links across subject, activation, request, and target |
+| Treating read-only access as harmless | Can read secrets or sensitive data | Restrict data sources, readable fields, and output |
+| Auto-retrying upon timeout | Can repeat an effect that already happened | Reconcile state and apply anti-replay rules |
+| Emergency exceptions becoming standing access | Loses boundaries of normal tasks | Manage break-glass separately with expiration and post-event review |
 
-Break-glass là đường xử lý ngoại lệ có kiểm soát, không phải một cờ cho phép tùy ý bỏ qua chính sách. Việc kích hoạt cần nhận diện được người sử dụng, phạm vi, thời hạn và bằng chứng để xem xét sau sự cố.
+Break-glass is a controlled exception path, not a flag allowing arbitrary policy bypass. Activation must identify the user, scope, expiration, and evidence for post-incident review.
 
-## 12. Bài thực hành thiết kế
+## 12. Design exercise
 
-Giả sử nhóm vận hành cần ba khả năng: xem sức khỏe dịch vụ, nạp lại cấu hình đã duyệt và đọc phần log phục vụ chẩn đoán.
+Suppose the operations team needs three capabilities: viewing service health, reloading approved configurations, and reading partial logs for diagnostics.
 
-### Bước 1: Viết ba hợp đồng riêng
+### Step 1: Write three separate contracts
 
-Không gom thành “quyền quản trị dịch vụ”. Xác định cho từng hành động: danh tính gọi, đầu vào, tài nguyên, thời gian, tiền điều kiện, kết quả trả về và tác động cho phép.
+Do not bundle into "service admin access". Define for each action: calling identity, inputs, resources, timing, preconditions, return values, and permitted effects.
 
-Một phương án:
+One option:
 
-| Hành động | Đầu vào cần thiết | Giới hạn đặc thù |
+| Action | Required inputs | Specific limits |
 | --- | --- | --- |
-| `service.health.read` | Mã dịch vụ, môi trường | Chỉ các chỉ số sức khỏe đã định nghĩa |
-| `service.reload` | Mã dịch vụ, môi trường, phiếu thay đổi | JIT, phê duyệt, đích và hạn mức thực thi |
-| `service.logs.read` | Mã dịch vụ, khoảng thời gian, mức log | Giới hạn thời gian, số dòng và lọc bí mật |
+| `service.health.read` | Service ID, environment | Only defined health metrics |
+| `service.reload` | Service ID, environment, change ticket | JIT, approval, targets, and execution quotas |
+| `service.logs.read` | Service ID, time range, log level | Time range, line count, and secret filtering |
 
-### Bước 2: Liệt kê quyền gián tiếp
+### Step 2: List indirect permissions
 
-Kiểm tra người gọi có sửa được cấu hình, script, binary, plugin, nguồn danh mục hay chính sách không. Kiểm tra đầu ra log có làm lộ credential để đi vòng cổng PAM không. Đánh giá tổng quyền từ nhiều vai trò, không xem từng vai trò như thể chúng tồn tại riêng lẻ.
+Check whether callers can edit configs, scripts, binaries, plugins, inventory sources, or policies. Check whether log output leaks credentials that bypass the PAM portal. Assess aggregate permissions across multiple roles rather than viewing each role as if it existed in isolation.
 
-### Bước 3: Mô tả cơ chế thực thi
+### Step 3: Describe the enforcement mechanism
 
-Vẽ đường đi từ danh tính đến tài nguyên. Tại mỗi điểm, ghi rõ dữ liệu nào do người gọi kiểm soát, dữ liệu nào được lấy từ nguồn tin cậy và thành phần nào có quyền đặc biệt. Đánh dấu nơi xác thực, nơi quyết định quyền và nơi thực thi.
+Trace the path from identity to resource. At each point, note which data is caller-controlled, which comes from trusted sources, and which component holds special privilege. Mark authentication, authorization decision, and enforcement locations.
 
-### Bước 4: Định nghĩa bằng chứng và ca kiểm thử
+### Step 4: Define evidence and test cases
 
-Chọn các trường đủ liên kết người gọi với tác động trên đích. Viết ít nhất một tình huống hợp lệ và một tình huống vượt quyền cho mỗi ràng buộc. Bổ sung trường hợp quyền hết hạn, thu hồi, mất kết nối và kết quả chỉ thành công một phần.
+Select fields sufficient to connect caller to target impact. Write at least one valid case and one out-of-bounds case for each constraint. Add cases for expiration, revocation, disconnection, and partial success.
 
-### Tiêu chí hoàn thành thiết kế
+### Design completion criteria
 
-Thiết kế đủ để xem xét khi mỗi thao tác có phạm vi rõ, người gọi không thể chuyển nó thành lệnh tùy ý, quyền gián tiếp đã được phân tích, và có cách kiểm chứng cả quyết định quyền lẫn kết quả vận hành. Nếu còn cần một tài khoản toàn quyền trực tiếp để hoàn thành công việc thường ngày, cần xác định tác vụ còn thiếu và thiết kế thêm hợp đồng phù hợp.
+The design is ready for review when every operation has an explicit scope, callers cannot convert it into arbitrary commands, indirect privileges have been analyzed, and both access decisions and operational outcomes can be verified. If a direct full-privilege account is still needed for routine work, identify the missing task and design an appropriate contract for it.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Self-check questions
 
-**1. Có quyền JIT trong năm phút thì có cần giới hạn lệnh không?**  
-Có. JIT giới hạn thời gian; trong khoảng đó, quyền rộng vẫn cho phép nhiều tác động ngoài nhiệm vụ. Cần giới hạn cả hành động và tài nguyên.
+**1. If you have JIT access for five minutes, do you still need command restrictions?**  
+Yes. JIT limits time; within that interval, broad privileges still permit many out-of-task impacts. Both actions and resources must be restricted.
 
-**2. Gọi chương trình bằng mảng đối số đã đủ an toàn chưa?**  
-Chưa. Cách này tránh một lớp diễn giải shell, nhưng chương trình vẫn có thể nhận tùy chọn nguy hiểm hoặc truy cập tài nguyên ngoài phạm vi. Cần kiểm soát ngữ nghĩa tham số và chức năng được phép.
+**2. Is invoking a program with an argument array safe enough?**  
+No. This avoids a shell-interpretation layer, yet the program can still accept dangerous flags or access out-of-scope resources. Parameter semantics and permitted features must be controlled.
 
-**3. Vì sao phải bảo vệ cấu hình khi chỉ cấp quyền nạp lại dịch vụ?**  
-Nếu cấu hình điều khiển mã được nạp, đường dẫn executable hoặc tài nguyên nhạy cảm, người sửa được cấu hình có thể kết hợp quyền đó với thao tác nạp lại để mở rộng quyền.
+**3. Why protect configuration files when only granting permission to reload a service?**  
+If configuration controls loaded code, executable paths, or sensitive resources, someone able to edit configs can combine that permission with the reload operation to escalate privileges.
 
-**4. Có thể coi hết thời gian chờ là thao tác thất bại và chạy lại ngay không?**  
-Không. Thao tác có thể đã xảy ra trên hệ thống đích. Cần ghi nhận kết quả chưa xác định, đối chiếu trạng thái và áp dụng quy tắc thử lại.
+**4. Can a timeout be treated as a failed operation and immediately re-run?**  
+No. The operation may already have occurred on the target system. Record an indeterminate outcome, reconcile state, and apply retry rules.
 
-**5. Chỉ lưu video phiên có đủ cho kiểm toán không?**  
-Không. Cần liên kết danh tính, phê duyệt, phiên bản chính sách, yêu cầu, danh tính thực thi, tài nguyên và kết quả. Video có thể bổ sung ngữ cảnh cho phiên tương tác.
+**5. Is storing session video alone enough for auditing?**  
+No. Identity, approval, policy version, request, execution identity, resource, and outcome must be linked. Video can add context for interactive sessions.
 
-Just-enough command có giá trị khi ranh giới được thực thi xuyên suốt từ yêu cầu đến tác động thực tế. Một tác vụ hẹp, được cấp đúng lúc, không làm lộ credential và để lại bằng chứng rõ ràng giúp PAM phục vụ vận hành, kiểm toán và ứng phó sự cố trong cùng một mô hình quyền tối thiểu.
+Just-enough command has value when boundaries are enforced end-to-end from request to actual impact. A narrow task, granted at the right time, exposing no credentials, and leaving clear evidence enables PAM to serve operations, auditing, and incident response under one least-privilege model.

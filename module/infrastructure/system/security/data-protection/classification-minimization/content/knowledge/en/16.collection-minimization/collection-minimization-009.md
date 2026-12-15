@@ -1,79 +1,79 @@
-# Giảm dữ liệu telemetry
+# Telemetry Data Minimization
 
-## 1. Vì sao hệ thống quan sát tốt không cần thu mọi thứ?
+## 1. Why Does Good Observability Not Require Collecting Everything?
 
-Một nền tảng học trực tuyến dùng Spring Boot cung cấp các chức năng đăng nhập, đăng ký khóa học, nộp bài, chấm điểm và cấp chứng chỉ. Đội vận hành muốn biết API nào chậm, khi nào có lỗi, tỷ lệ đăng nhập thất bại, số giao dịch cần xử lý lại và dịch vụ nào gây nghẽn. Để “dễ debug”, một cấu hình cũ đã gửi toàn bộ HTTP request/response body, header, URL, user ID, email, IP, stack trace và session replay tới hệ thống telemetry bên ngoài.
+A Spring Boot e-learning platform provides login, course enrollment, assignment submission, grading, and certificate issuance. Operations wants to know which APIs are slow, when errors occur, login failure rates, how many transactions require retries, and which services cause bottlenecks. For "easy debugging", an old configuration sent entire HTTP request/response bodies, headers, URLs, user IDs, emails, IPs, stack traces, and session replays to an external telemetry system.
 
-Khi xảy ra lỗi nộp bài, log có thể chứa bài làm của học viên; ở luồng đăng nhập, header có thể mang bearer token hoặc cookie; trong trace, URL có thể chứa mã đặt lại mật khẩu. Một dashboard hiệu năng chỉ cần số lần gọi và thời gian phản hồi nhưng hệ thống lại giữ dữ liệu định danh từng người trong nhiều bản sao.
+When a submission fails, logs can capture learner submissions; in the login flow, headers can carry bearer tokens or cookies; in traces, URLs can contain password-reset tokens. A performance dashboard only needs call counts and response latency, yet the system stores per-user identifying data across multiple copies.
 
-Tình huống này cho thấy: **thu thập nhiều telemetry không đồng nghĩa quan sát tốt hơn**. Dữ liệu thừa tăng nguy cơ lộ thông tin, chi phí lưu/index, số người có thể tiếp cận dữ liệu nhạy cảm, độ phức tạp của retention và khả năng tái nhận diện. Một bản ghi “để phòng khi cần” cũng tạo ra nghĩa vụ quản trị ngay từ thời điểm được phát sinh.
+This scenario shows: **collecting more telemetry does not mean better observability**. Excess data increases exposure risk, storage/indexing costs, the number of people able to access sensitive data, retention complexity, and re-identification risk. A record kept "just in case" creates governance obligations from the moment it is emitted.
 
-**Telemetry** là dữ liệu do ứng dụng, hạ tầng, thiết bị hoặc công cụ thu thập tạo ra để hiểu trạng thái, hoạt động và hành vi của hệ thống: logs, metrics, traces, events, health signals, browser monitoring, error reports và các dấu vết kỹ thuật khác. **Giảm dữ liệu telemetry** là thiết kế lại *mục đích, thời điểm, độ hạt, phạm vi, trường dữ liệu, tần suất và vòng đời* để hệ thống thu **ít nhất có thể nhưng vẫn đủ** cho vận hành, an ninh và nghĩa vụ xác định.
+**Telemetry** is data emitted by applications, infrastructure, devices, or collection tools to understand system state, activity, and behavior: logs, metrics, traces, events, health signals, browser monitoring, error reports, and other technical traces. **Telemetry data minimization** means redesigning *purpose, timing, granularity, scope, data fields, frequency, and lifecycle* so the system collects **as little as possible while still sufficient** for operations, security, and defined obligations.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chủ đề **Giảm dữ liệu telemetry** thuộc chương **Data minimization thu thập**. Nó liên kết chính sách **kiểm kê → gắn nhãn nhạy cảm → xác định mục đích và phạm vi chia sẻ → giảm thu thập → masking/kiểm soát dữ liệu dẫn xuất → retention, xóa, log, bản sao và dữ liệu kiểm thử**.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, **Telemetry data minimization** belongs to the **Collection Data Minimization** chapter. It connects the policy chain **inventory → sensitivity labeling → defining purpose and sharing scope → collection minimization → masking/derived-data controls → retention, deletion, logs, copies, and test data**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt log, metric, trace, audit, security event, analytics event và session replay theo mục đích.
-2. Lập **purpose–field contract**: vì sao cần một trường, ai được dùng, độ hạt nào, lưu bao lâu.
-3. Xác định PII, bí mật truy cập, dữ liệu kinh doanh và dữ liệu có thể liên kết trong telemetry.
-4. Thiết kế **allowlist ở nguồn phát sinh**, hạn chế payload, header, URL và thuộc tính có cardinality cao.
-5. Hiểu sampling, aggregation, truncation, bucketization, pseudonymization và các giới hạn của chúng.
-6. Giữ đủ tín hiệu cho vận hành và phát hiện an ninh mà không thu quá mức.
-7. Quản lý đường đi telemetry qua SDK/agent, collector, queue, backend, dashboard, vendor và backup.
-8. Áp dụng cho ứng dụng Spring Boot/Micrometer hoặc instrument tracing theo hướng privacy by design.
-9. Định nghĩa test, chỉ số và quy trình ứng phó khi telemetry đã vô tình chứa dữ liệu nhạy cảm.
+1. Distinguish logs, metrics, traces, audits, security events, analytics events, and session replay by purpose.
+2. Build a **purpose–field contract**: why a field is needed, who may use it, at what granularity, and how long it is kept.
+3. Identify PII, access secrets, business data, and linkable data inside telemetry.
+4. Design **source-side allowlists**, restricting payloads, headers, URLs, and high-cardinality attributes.
+5. Understand sampling, aggregation, truncation, bucketization, pseudonymization, and their limitations.
+6. Retain sufficient signals for operations and security detection without over-collecting.
+7. Manage telemetry paths through SDKs/agents, collectors, queues, backends, dashboards, vendors, and backups.
+8. Apply privacy-by-design to Spring Boot/Micrometer applications or tracing instrumentation.
+9. Define tests, metrics, and incident response workflows when telemetry accidentally captures sensitive data.
 
-## 2. Phân biệt các loại telemetry và mục đích
+## 2. Distinguishing Telemetry Types and Purposes
 
-### 2.1. Không trộn tất cả vào một “observability data lake”
+### 2.1. Do Not Dump Everything into One "Observability Data Lake"
 
-| Loại | Câu hỏi thường trả lời | Dữ liệu tối thiểu thường hữu ích | Rủi ro nếu thu dư |
+| Type | Questions Typically Answered | Minimal Usually Useful Data | Risk If Over-Collected |
 | --- | --- | --- | --- |
-| **Metric** | Tốc độ, tỷ lệ lỗi, độ trễ, mức sử dụng tài nguyên thế nào? | Counter, histogram, gauge và nhãn ít giá trị khác nhau | User ID, URL động, IP tạo cardinality cao, tái nhận diện |
-| **Application log** | Tại sao một bước xử lý thất bại hoặc có thay đổi? | Event type, mã lỗi, service, request/correlation ID phù hợp | Ghi request body, secret, PII hoặc exception chứa dữ liệu thô |
-| **Distributed trace** | Yêu cầu đi qua dịch vụ nào, chậm tại bước nào? | Trace/span ID, tên thao tác chuẩn hóa, thời lượng, trạng thái, service | Baggage, attributes và span events chứa hồ sơ người dùng |
-| **Security audit** | Ai làm hành động nhạy cảm, kết quả và thời điểm nào? | Actor reference, action, object ref, outcome, nguồn tin cậy | Lộ lịch sử cá nhân, không bảo vệ integrity, giữ quá lâu |
-| **Security detection event** | Có hành vi bất thường cần cảnh báo không? | Tín hiệu, thời điểm, scope, mức rủi ro, kết quả | Fingerprinting quá mức hoặc lưu thô mọi request |
-| **Product analytics** | Người dùng hoàn thành quy trình nào? | Sự kiện nghiệp vụ và thuộc tính đã có mục đích | Theo dõi hành vi chi tiết ngoài mục đích |
-| **RUM/browser telemetry** | Trình duyệt có chậm hoặc lỗi không? | Web vitals, route template, loại thiết bị tổng quát, lỗi an toàn | URL đầy đủ, trường nhập liệu, DOM, session ID, IP |
-| **Crash/error report** | Đoạn code nào lỗi, tỷ lệ và tác động? | Exception type an toàn, stack location, release, request ref | Local variables, heap dump, request/response, token |
-| **Session replay** | Tái hiện trải nghiệm tương tác? | Chỉ dữ liệu được cho phép, theo mục đích đặc biệt | Ghi màn hình, văn bản nhập, thông tin người khác, thanh toán |
-| **Infrastructure telemetry** | CPU, RAM, queue, network, storage thế nào? | Số liệu theo node/pool/service, định danh kỹ thuật có kiểm soát | Path, environment variables, process arguments chứa secret |
+| **Metric** | What are throughput, error rate, latency, and resource usage? | Counters, histograms, gauges, and low-cardinality labels | User IDs, dynamic URLs, IPs cause high cardinality, re-identification |
+| **Application log** | Why did a processing step fail or change? | Event type, error code, service, appropriate request/correlation ID | Logging request bodies, secrets, PII, or exceptions carrying raw data |
+| **Distributed trace** | Which services did a request traverse, and where was it slow? | Trace/span IDs, normalized operation names, duration, status, service | Baggage, attributes, and span events holding user profiles |
+| **Security audit** | Who performed a sensitive action, with what outcome, and when? | Actor reference, action, object ref, outcome, trusted source | Exposing personal histories, missing integrity protection, over-retention |
+| **Security detection event** | Is there anomalous behavior requiring alerts? | Signal, timestamp, scope, risk level, outcome | Excessive fingerprinting or storing every raw request |
+| **Product analytics** | Which workflows did users complete? | Business events and purpose-justified properties | Detailed off-purpose behavioral tracking |
+| **RUM/browser telemetry** | Is the browser slow or failing? | Web vitals, route template, coarse device class, safe errors | Full URLs, input fields, DOM, session IDs, IPs |
+| **Crash/error report** | Which code failed, at what rate, and with what impact? | Safe exception type, stack location, release, request ref | Local variables, heap dumps, requests/responses, tokens |
+| **Session replay** | Reproducing interactive experiences? | Permitted data only, under specific purposes | Recording screens, typed text, others' info, payment details |
+| **Infrastructure telemetry** | How are CPU, RAM, queues, network, storage? | Per-node/pool/service metrics, controlled technical IDs | Paths, environment variables, process arguments containing secrets |
 
-Tất cả đều có thể là dữ liệu hữu ích, nhưng không mặc nhiên cần **cùng một mức chi tiết, cùng người xem hoặc cùng thời hạn lưu**. Ví dụ số liệu lỗi API theo service phù hợp với dashboard vận hành; chi tiết sự kiện thay đổi MFA có thể cần kho security audit được bảo vệ riêng.
+All of these can be useful data, yet do not automatically need **the same granularity, the same viewers, or the same retention duration**. For instance, API error rates by service fit operations dashboards; MFA modification details may need a separately protected security audit store.
 
-### 2.2. Telemetry khác business record
+### 2.2. Telemetry Differs from Business Records
 
-Kết quả học tập, chứng chỉ và giao dịch thanh toán là dữ liệu nghiệp vụ chính. Một log “user completed course” chỉ là dấu vết kỹ thuật hoặc sự kiện vận hành nếu mục đích là debug/monitoring. Không nên dùng log thô làm kho chính của kết quả học tập, và càng không nên sao chép toàn bộ bản ghi học viên vào log để “bảo đảm có dữ liệu”.
+Learning outcomes, certificates, and payment transactions are primary business records. A log `"user completed course"` is only a technical trace or operational event if its purpose is debugging/monitoring. Never use raw logs as the primary store for learning outcomes, and certainly never copy entire learner records into logs "to guarantee we have data".
 
-Ngược lại, **audit event** cần cho trách nhiệm giải trình có thể chứa định danh tham chiếu và yêu cầu bảo vệ tính toàn vẹn cao. Tối thiểu hóa không có nghĩa xóa mọi định danh khỏi mọi audit: cần giữ thông tin *thực sự cần thiết* để phát hiện gian lận, đối chiếu hoạt động và xử lý nghĩa vụ phù hợp.
+Conversely, **audit events** needed for accountability may contain reference identifiers and require high integrity protection. Minimization does not mean stripping every identifier from every audit: retain information *truly needed* to detect fraud, reconcile actions, and satisfy applicable obligations.
 
-### 2.3. Ba quyết định độc lập
+### 2.3. Three Independent Decisions
 
-Một dòng telemetry phải trả lời ba vấn đề riêng:
+Every telemetry line must answer three separate questions:
 
-1. **Có cần phát sinh bản ghi này không?** Ví dụ metric tổng đã đủ thì không phát một event chi tiết cho mỗi lần mở trang.
-2. **Nếu có, cần trường và độ hạt nào?** Ví dụ request route template thay vì URL chứa mã người dùng.
-3. **Nếu thu rồi, ai được nhận và giữ bao lâu?** Backend metric, security SIEM, APM bên thứ ba và kho archive có mục đích/retention khác nhau.
+1. **Must this record be emitted at all?** For example, if aggregate metrics suffice, do not emit a detailed event per page load.
+2. **If yes, which fields and granularity are needed?** For example, request route template rather than URLs containing user IDs.
+3. **Once collected, who receives it and for how long is it kept?** Metric backends, security SIEMs, third-party APMs, and archives have distinct purposes/retention.
 
-Chỉ xóa sau khi dữ liệu đã vào nhiều hệ thống không thay thế được hai quyết định đầu.
+Deleting data only after it has spread across multiple systems cannot replace the first two decisions.
 
-## 3. Nguyên tắc collection minimization: giảm ngay trước khi ghi
+## 3. Collection Minimization Principle: Reduce Before Writing
 
-### 3.1. Chuỗi ưu tiên
+### 3.1. Priority Chain
 
-Đối với từng tín hiệu, nên đánh giá theo thứ tự:
+For each signal, evaluate in order:
 
-**Không phát sinh → đo tổng hợp thay vì bản ghi chi tiết → chọn đúng trường → giảm độ hạt → xử lý tại nguồn → lọc khi truyền → giới hạn nơi nhận → retention/xóa.**
+**Do not emit → aggregate instead of detailed records → select exact fields → reduce granularity → process at source → filter in transit → limit destinations → retention/deletion.**
 
-Ví dụ dashboard cần tỷ lệ lỗi theo route. Một bộ đếm theo `service`, `route_template`, `status_class` có thể đủ; không cần tạo log có `email` và URL đầy đủ cho mọi request thành công.
+For example, a dashboard needs error rate by route. A counter by `service`, `route_template`, `status_class` may suffice; no need to log `email` and full URLs for every successful request.
 
-### 3.2. Vì sao filter tại collector chưa đủ?
+### 3.2. Why Collector-Side Filtering Alone Is Insufficient
 
-Giả sử ứng dụng ghi:
+Suppose the application emits:
 
 ```text
 HTTP POST /login
@@ -81,152 +81,152 @@ Authorization: Bearer <token>
 body: {"email":"learner@example.test","password":"<secret>"}
 ```
 
-Collector sau đó xóa `Authorization` và `password`. Nhưng trước khi đến collector, các giá trị nhạy cảm đã có thể đi qua:
+The collector later strips `Authorization` and `password`. Yet before reaching the collector, those sensitive values may already have traversed:
 
-- Buffer trong process/agent.
-- Network tới collector.
-- Sidecar, proxy hoặc queue trung gian.
-- Diagnostic dump khi agent lỗi.
-- Log khác của HTTP middleware hoặc crash handler.
+- In-process/agent buffers.
+- Network links to the collector.
+- Sidecars, proxies, or intermediate queues.
+- Diagnostic dumps if the agent crashes.
+- Other HTTP middleware or crash handler logs.
 
-**Nguyên tắc:** không ghi/đính kèm secret vào tín hiệu ngay từ nơi phát sinh. Bộ lọc collector là lớp bảo vệ bổ sung, không phải biện pháp duy nhất.
+**Principle:** never write/attach secrets to signals at the emission point. Collector filters are defense-in-depth, not the sole control.
 
-### 3.3. Privacy, bảo mật và tính hữu ích
+### 3.3. Privacy, Security, and Utility
 
-Không thu thập mọi trường là tối thiểu hóa, nhưng bỏ quá nhiều thông tin có thể làm hệ thống khó phát hiện truy cập trái phép. Cần xác định **mức tối thiểu đủ dùng theo mục đích có căn cứ**, không áp một chính sách “không có telemetry” cho mọi sự kiện.
+Not collecting every field is minimization, yet dropping too much information can blind systems to unauthorized access. Determine the **minimum sufficient level for justified purposes**, rather than enforcing a blanket "zero telemetry" rule for all events.
 
-Ví dụ:
+For example:
 
-- Metric đăng nhập thất bại thường không cần email thô.
-- Bộ đếm chống brute-force có thể cần khóa theo tài khoản/network trong thời gian ngắn, lưu trong vùng bảo vệ riêng.
-- Audit thay đổi yếu tố xác thực có thể cần actor/object reference và thời điểm để điều tra.
-- Truy vấn được kiểm tra bảo mật phải đủ dữ liệu để phát hiện lạm dụng nhưng không tự lưu request body hoặc credential.
+- Failed-login metrics usually do not need raw emails.
+- Brute-force counters may need short-lived keys by account/network stored in a separately protected zone.
+- Authentication-factor change audits may need actor/object references and timestamps for investigation.
+- Security-monitored queries must hold enough data to detect abuse without storing raw request bodies or credentials.
 
-**Điều chỉnh theo rủi ro, purpose và hiệu lực thực tế**, không gộp security logging vào product analytics.
+**Tune to risk, purpose, and actual effectiveness**, without merging security logging into product analytics.
 
-## 4. Kiểm kê telemetry: nguồn, trường, người nhận và bản sao
+## 4. Telemetry Inventory: Sources, Fields, Recipients, and Copies
 
-### 4.1. Data flow phổ biến
+### 4.1. Common Data Flow
 
 ```mermaid
 flowchart LR
-    BROWSER["Browser / Mobile SDK"] -->|"RUM và analytics có chọn lọc"| EDGE["Telemetry ingress"]
+    BROWSER["Browser / Mobile SDK"] -->|"Selective RUM and analytics"| EDGE["Telemetry ingress"]
     APP["Spring Boot application"] -->|"Logs, metrics, traces"| AGENT["SDK / Agent"]
     AGENT --> COL["Collector / processing"]
     EDGE --> COL
     COL --> MET[("Metric backend")]
     COL --> LOG[("Log backend")]
     COL --> TRACE[("Trace backend")]
-    COL --> SEC[("Security audit/SIEM có phạm vi")]
+    COL --> SEC[("Scoped security audit/SIEM")]
     LOG --> DASH["Dashboard / alert"]
     TRACE --> DASH
     MET --> DASH
     COL --> QUEUE[("Queue / retry / DLQ")]
-    QUEUE --> STORE[("Backup / archive nếu có")]
+    QUEUE --> STORE[("Backup / archive if any")]
 ```
 
-Sơ đồ chỉ là ví dụ. Một hệ thống có thể gửi trực tiếp từ SDK tới vendor, hoặc đi qua nhiều agent/collector. Những nơi đó **đều là data flow cần kiểm kê**, kể cả khi tên sản phẩm có chữ “monitoring”.
+This diagram is illustrative only. A system may send directly from SDKs to vendors, or traverse multiple agents/collectors. All of those **are data flows requiring inventory**, even when the product name contains "monitoring".
 
-### 4.2. Inventory tối thiểu của mỗi telemetry stream
+### 4.2. Minimal Inventory per Telemetry Stream
 
-| Trường inventory | Câu hỏi |
+| Inventory Field | Question |
 | --- | --- |
-| `stream_id` và `schema_version` | Tín hiệu nào, theo hợp đồng dữ liệu nào? |
-| `source_service`, `environment` | Nơi nào phát sinh, prod hay test? |
-| `signal_type` | Log, metric, trace, event, replay hay crash report? |
-| `purpose_id` | Quan sát SLO, điều tra lỗi, phát hiện abuse, audit hay phân tích sản phẩm? |
-| `data_categories` | Có thông tin cá nhân, credential, nội dung học viên hay dữ liệu nhạy cảm nào? |
-| `allowed_fields` | Những field được phát sinh và thu nhận? |
-| `prohibited_fields` | Password, OTP, token, request body và dữ liệu không cần khác? |
-| `collection_frequency` | Mọi request, theo mẫu, theo cửa sổ hay theo sự kiện rủi ro? |
-| `granularity` | Theo service/route/status hay từng người? |
-| `owner`/`steward` | Ai chịu trách nhiệm về mục đích, nhãn và schema? |
-| `recipients` | Collector, backend, vendor, SIEM, dashboard và nhân sự nào? |
-| `retention_policy` | Khi nào xóa/giảm độ hạt, có ngoại lệ nào? |
-| `lineage` | Biến đổi, sao chép, index/aggregate và đường export? |
-| `review_triggers` | Thêm field, bật instrumentation mới, đổi vendor, mở debug? |
+| `stream_id` and `schema_version` | Which signal, under which data contract? |
+| `source_service`, `environment` | Where emitted, prod or test? |
+| `signal_type` | Log, metric, trace, event, replay, or crash report? |
+| `purpose_id` | SLO observation, error investigation, abuse detection, audit, or product analytics? |
+| `data_categories` | Does it contain personal data, credentials, learner content, or any sensitive data? |
+| `allowed_fields` | Which fields are emitted and collected? |
+| `prohibited_fields` | Passwords, OTPs, tokens, request bodies, and other unneeded data? |
+| `collection_frequency` | Every request, sampled, windowed, or risk-triggered? |
+| `granularity` | By service/route/status or per individual? |
+| `owner`/`steward` | Who is accountable for purpose, labels, and schema? |
+| `recipients` | Collectors, backends, vendors, SIEM, dashboards, and which staff? |
+| `retention_policy` | When deleted/downsampled, and what exceptions exist? |
+| `lineage` | Transformations, copies, indexes/aggregates, and export paths? |
+| `review_triggers` | Adding fields, enabling new instrumentation, changing vendors, opening debug? |
 
-Không đưa **giá trị thực** của token, IP cá nhân hoặc email vào catalog chỉ để mô tả schema. Inventory ghi **loại dữ liệu và quy tắc xử lý**, không phải một bản dump dữ liệu.
+Never put **real values** of tokens, personal IPs, or emails into catalogs merely to describe schemas. Inventories record **data categories and handling rules**, not a data dump.
 
-### 4.3. Purpose–field matrix
+### 4.3. Purpose–Field Matrix
 
-| Mục đích | Trường có thể đủ | Thường không cần |
+| Purpose | Fields Potentially Sufficient | Usually Unneeded |
 | --- | --- | --- |
-| Theo dõi API latency | Service, route mẫu, duration bucket, status class | Email, request body, user ID, query string |
-| Theo dõi lỗi nghiệp vụ | Event type, mã lỗi an toàn, request ref, component | Toàn entity, nội dung bài nộp, dữ liệu xác thực |
-| Đo queue backlog | Queue name chuẩn hóa, size, age, consumer group | Nội dung message/payload, ID người học |
-| Điều tra lần reset mật khẩu | Actor/account reference, action, outcome, request ID, thời điểm | Password mới/cũ, reset token, OTP |
-| Theo dõi chứng chỉ cấp lỗi | Workflow ID phù hợp, rule version, failure code | Bản scan giấy tờ trong log |
-| Báo cáo lượng học viên hoàn thành | Course group, kỳ, số đếm sau kiểm tra nhóm nhỏ | Dữ liệu từng lần học, email, IP, thiết bị |
-| RUM đo trải nghiệm | Route template, loại browser tổng quát, LCP/CLS/INP theo kỳ | Text form, DOM đầy đủ, token, URL query cá nhân |
-| Chẩn đoán lỗi truy vấn | Query template/operation ID, duration, error class | SQL bind parameters chứa PII, toàn câu query literal hóa |
+| Monitor API latency | Service, route template, duration bucket, status class | Email, request body, user ID, query string |
+| Monitor business errors | Event type, safe error code, request ref, component | Entire entity, submission contents, auth data |
+| Measure queue backlog | Normalized queue name, size, age, consumer group | Message/payload contents, learner ID |
+| Investigate password resets | Actor/account reference, action, outcome, request ID, timestamp | New/old passwords, reset tokens, OTPs |
+| Track certificate issuance errors | Appropriate workflow ID, rule version, failure code | Document scans in logs |
+| Report learner completion counts | Course group, period, counts after small-group checks | Per-session records, email, IP, device |
+| RUM experience measurement | Route template, coarse browser family, periodic LCP/CLS/INP | Form text, full DOM, tokens, personal query URLs |
+| Diagnose query errors | Query template/operation ID, duration, error class | SQL bind parameters with PII, fully literalized queries |
 
-**Cần phân biệt “có thể đủ” với “luôn đủ”:** với sự cố hiếm, có thể cần cơ chế debug tăng độ chi tiết **có thời hạn và phê duyệt**. Nhưng điều đó không biện minh cho việc bật thu thập mức cao cho mọi người mọi lúc.
+**Distinguish "potentially sufficient" from "always sufficient":** for rare incidents, a **time-bounded, approved** elevated debug mechanism may be needed. That does not justify enabling high-detail collection for everyone at all times.
 
-## 5. Nhận diện dữ liệu nhạy cảm trong telemetry
+## 5. Identifying Sensitive Data in Telemetry
 
-### 5.1. Các nhóm dễ lộ
+### 5.1. Easily Exposed Categories
 
-| Nhóm | Vị trí rủi ro | Hậu quả |
+| Category | Risk Locations | Consequences |
 | --- | --- | --- |
-| **Authentication data** | Header Authorization, Cookie, Set-Cookie, JWT, reset token, OTP, API key | Chiếm quyền hoặc chiếm phiên |
-| **Direct identifiers** | Email, số điện thoại, tên, số định danh, user ID | Liên kết dữ liệu với cá nhân |
-| **Quasi-identifiers** | IP, device ID, user-agent hiếm, timestamp chính xác, route cá nhân | Ghép nhiều dấu vết để nhận diện |
-| **Nội dung nghiệp vụ** | Bài nộp, điểm, ghi chú hỗ trợ, tài liệu xác minh | Xâm phạm quyền riêng tư và bí mật nghiệp vụ |
-| **Secrets hệ thống** | Database URL có credential, token dịch vụ, private key, env var | Xâm phạm hạ tầng |
-| **Dữ liệu liên quan hành vi** | Trang đã xem, thời gian tương tác, hành trình học tập | Tạo hồ sơ theo dõi ngoài mục đích |
-| **Kết quả suy luận** | Phân nhóm rủi ro, score, dự đoán hành vi | Quyền riêng tư và nguy cơ quyết định sai |
-| **Địa chỉ/đường dẫn** | URL có token, file path chứa email, object key có tên người | Lộ dữ liệu qua error log hoặc trace |
+| **Authentication data** | Authorization header, Cookie, Set-Cookie, JWT, reset token, OTP, API key | Account or session takeover |
+| **Direct identifiers** | Email, phone, name, ID number, user ID | Links data to an individual |
+| **Quasi-identifiers** | IP, device ID, rare user-agent, exact timestamps, personal routes | Correlating multiple traces to identify |
+| **Business content** | Submissions, grades, support notes, verification documents | Privacy breach and business confidentiality loss |
+| **System secrets** | Database URLs with credentials, service tokens, private keys, env vars | Infrastructure compromise |
+| **Behavioral data** | Pages viewed, interaction durations, learning paths | Building off-purpose tracking profiles |
+| **Inferred outputs** | Risk segments, scores, behavioral predictions | Privacy and wrongful decision risk |
+| **Addresses/paths** | URLs with tokens, file paths with emails, object keys with names | Data exposure via error logs or traces |
 
-Một `user_id` giả danh hoặc email đã hash **vẫn có thể là dữ liệu cá nhân** nếu còn liên kết được với người. Đổi sang hash không tự động ẩn danh; hash trực tiếp dữ liệu có tập giá trị nhỏ còn có thể bị dò đối chiếu.
+A pseudonymized `user_id` or hashed email **can still be personal data** if linkable back to a person. Hashing does not automatically anonymize; directly hashing small-domain values can even be reversed via lookup.
 
-### 5.2. Những vị trí lập trình viên ít để ý
+### 5.2. Spots Developers Often Overlook
 
-- `toString()` của request/DTO, ORM entity hoặc exception.
-- Query string trong HTTP URL, redirect location và referer.
-- Header tracing baggage hoặc custom correlation headers.
-- SQL bind variables, message broker key, event payload.
-- Tên span do app ghép trực tiếp với email, product ID hoặc URL động.
-- HTTP client instrumentation tự động ghi header/body khi bật tùy chọn.
-- Debug dump, heap dump, thread dump, core dump, health endpoint.
-- Attribute tùy chỉnh trong browser analytics và session replay.
-- Stack trace chứa exception message được tạo từ raw input.
-- File tải từ support ticket được đính vào telemetry event.
+- `toString()` on requests/DTOs, ORM entities, or exceptions.
+- Query strings in HTTP URLs, redirect locations, and referers.
+- Tracing baggage headers or custom correlation headers.
+- SQL bind variables, message broker keys, event payloads.
+- Span names concatenated directly with emails, product IDs, or dynamic URLs.
+- HTTP client instrumentation auto-logging headers/bodies when options are turned on.
+- Debug dumps, heap dumps, thread dumps, core dumps, health endpoints.
+- Custom attributes in browser analytics and session replay.
+- Stack traces containing exception messages built from raw input.
+- Files uploaded in support tickets attached to telemetry events.
 
-**Không chỉ tìm chuỗi `password`.** Có thể secret nằm trong `authorization`, `credential`, `access_key`, một URL ký trước, message payload hoặc văn bản tự do không có tên trường cố định.
+**Do not search only for the string `password`.** Secrets can sit in `authorization`, `credential`, `access_key`, pre-signed URLs, message payloads, or free text without fixed field names.
 
-### 5.3. Log injection và mất integrity
+### 5.3. Log Injection and Integrity Loss
 
-Khi chèn trực tiếp input người dùng vào log, ký tự newline hoặc nội dung giả mạo có thể tạo dòng log mới, khiến điều tra sai hoặc che sự kiện thật. Structured logging và escaping phù hợp giúp bảo vệ integrity; **việc không log input thừa** còn giảm cả rủi ro này.
+Interpolating raw user input directly into logs allows newline characters or forged text to create fake log lines, misleading investigations or hiding real events. Structured logging and proper escaping protect integrity; **not logging excess input** reduces this risk as well.
 
-Với sự kiện audit an ninh, cần đánh giá bảo vệ chống sửa/xóa trái phép và bảo toàn thứ tự, timestamp, nguồn event. Tối thiểu hóa không nên làm mất khả năng đối soát hoạt động thực sự cần điều tra.
+For security audit events, evaluate protection against unauthorized modification/deletion and preservation of ordering, timestamps, and event provenance. Minimization must not strip accountability needed for genuine investigations.
 
-## 6. Chiến lược giảm thu thập theo từng signal
+## 6. Collection Reduction Strategies per Signal
 
-### 6.1. Metrics: độ hạt tổng hợp, nhãn ít cardinality
+### 6.1. Metrics: Aggregated Granularity, Low-Cardinality Labels
 
-Mục đích chính của nhiều metric là đánh giá **hành vi của hệ thống như một tập hợp**, không phải theo dõi từng người. Chọn các chiều giá trị ổn định như:
+The primary purpose of many metrics is assessing **aggregate system behavior**, not tracking individuals. Choose stable, bounded dimensions such as:
 
-- `service.name` hoặc thành phần.
+- `service.name` or component.
 - `deployment.environment`.
-- Route template, ví dụ `/courses/{courseId}/submit` thay vì `/courses/C-07/submit`.
-- Loại HTTP status như `2xx`, `4xx`, `5xx` khi đủ cho mục đích.
-- Exception class đã allowlist hoặc error code ít giá trị khác nhau.
-- Region/zone ở độ hạt cần cho vận hành.
+- Route template, e.g., `/courses/{courseId}/submit` instead of `/courses/C-07/submit`.
+- HTTP status classes like `2xx`, `4xx`, `5xx` when sufficient for the purpose.
+- Allowlisted exception classes or low-cardinality error codes.
+- Region/zone at operationally needed granularity.
 
-Không đưa `email`, `user_id`, `session_id`, raw URL, token hoặc request ID vào metric labels. Kể cả HMAC của user ID vẫn có cardinality theo số người và vẫn có thể liên kết.
+Never place `email`, `user_id`, `session_id`, raw URLs, tokens, or request IDs into metric labels. Even HMACs of user IDs scale with user count and remain linkable.
 
-### 6.2. Logs: event có schema thay cho raw payload
+### 6.2. Logs: Schema-Driven Events Instead of Raw Payloads
 
-Không làm:
+Avoid:
 
 ```java
-// Không làm: có thể chứa password, token, email, PII của bài nộp.
+// Do not do this: may contain passwords, tokens, emails, or submission PII.
 log.info("request={} response={}", request, response);
 log.error("failed to submit assessment {}", assessmentRequest, exception);
 ```
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```java
 log.info(
@@ -237,11 +237,11 @@ log.info(
 );
 ```
 
-`safeErrorCode` phải được lấy từ tập mã được định nghĩa, không sử dụng nguyên message lỗi có raw input. `requestId` là tham chiếu phục vụ liên kết sự kiện, không phải token xác thực và không nên tự chứa email/số điện thoại.
+`safeErrorCode` must come from a defined code set rather than raw exception messages carrying user input. `requestId` is a correlation reference, not an auth token, and should not encode emails or phone numbers.
 
-### 6.3. Traces: tên span chuẩn hóa và attributes được chọn
+### 6.3. Traces: Normalized Span Names and Selected Attributes
 
-Một trace phục vụ phân tích latency có thể đủ:
+A trace serving latency analysis can suffice with:
 
 ```text
 trace_id: <random trace identifier>
@@ -252,13 +252,13 @@ duration_ms: 218
 error.type: DownstreamTimeout
 ```
 
-Không đặt `learner_email`, bearer token hoặc toàn nội dung bài làm vào span attributes hoặc events. Nếu cần correlation tới hồ sơ nghiệp vụ, dùng tham chiếu được bảo vệ ở một hệ thống riêng, có quyền và retention phù hợp; **không mặc định đưa user ID làm thuộc tính trên mọi span**.
+Do not put `learner_email`, bearer tokens, or full submission text into span attributes or events. If correlation to business records is needed, use a protected reference in a separate system with appropriate permissions and retention; **never attach user IDs to every span by default**.
 
-### 6.4. Product analytics: purpose-specific event
+### 6.4. Product Analytics: Purpose-Specific Events
 
-Không nên biến product analytics thành một dòng dữ liệu chứa mọi thuộc tính của tài khoản và trình duyệt.
+Do not turn product analytics into an event stream carrying every account and browser attribute.
 
-Thay vì:
+Instead of:
 
 ```json
 {
@@ -271,7 +271,7 @@ Thay vì:
 }
 ```
 
-Một mẫu cần đánh giá theo mục đích đo lượt mở bài có thể là:
+A pattern aligned with measuring lesson opens could be:
 
 ```json
 {
@@ -283,48 +283,48 @@ Một mẫu cần đánh giá theo mục đích đo lượt mở bài có thể 
 }
 ```
 
-Nếu thật sự cần đo retention theo nhóm người học, phải thiết kế cơ chế liên kết có mục đích, quyền, hạn lưu và đánh giá rủi ro riêng. Không tự thêm một định danh thiết bị bền vững chỉ vì công cụ analytics hỗ trợ.
+If cohort retention measurement is genuinely needed, design a purpose-scoped linkage mechanism with separate permissions, retention, and risk assessment. Do not add a persistent device identifier simply because the analytics tool supports it.
 
-## 7. Metric cardinality: chi phí kỹ thuật cũng là tín hiệu minimization
+## 7. Metric Cardinality: Technical Cost Is Also a Minimization Signal
 
-### 7.1. Cardinality là gì?
+### 7.1. What Is Cardinality?
 
-Với time-series metrics, mỗi tổ hợp giá trị label có thể tạo một series mới. Nếu một metric có:
+In time-series metrics, each combination of label values can create a new series. If a metric has:
 
-- `method`: 3 giá trị,
-- `status_class`: 5 giá trị,
-- `user_id`: 100.000 giá trị,
+- `method`: 3 values,
+- `status_class`: 5 values,
+- `user_id`: 100,000 values,
 
-thì số tổ hợp lý thuyết có thể lên tới **3 × 5 × 100.000 = 1.500.000 series**, trước khi xét các chiều khác. Đây là ví dụ minh họa, số series thực tế phụ thuộc tổ hợp phát sinh.
+the theoretical combinations can reach **3 × 5 × 100,000 = 1,500,000 series**, before counting other dimensions. This is illustrative; actual series count depends on observed combinations.
 
-Nếu thay `user_id` bằng `route_template` với 20 giá trị ổn định, số tổ hợp lý thuyết chỉ còn **3 × 5 × 20 = 300**. Kết quả là ít dữ liệu cá nhân, chi phí và tải hệ thống thấp hơn, trong khi vẫn có thể theo dõi độ trễ/lỗi theo API.
+Replacing `user_id` with `route_template` having 20 stable values drops theoretical combinations to **3 × 5 × 20 = 300**. The result is less personal data, lower cost, and lighter system load, while still tracking latency/errors per API.
 
-### 7.2. Quy tắc đặt metric label
+### 7.2. Rules for Metric Labels
 
-| Tag/label | Nên? | Lý do |
+| Tag/Label | Recommended? | Rationale |
 | --- | --- | --- |
-| `service` | Thường phù hợp | Ít giá trị, phục vụ tìm nguồn sự cố |
-| `route_template` | Thường phù hợp | Độ hạt API có kiểm soát |
-| `status_class` | Phù hợp nếu đủ mục đích | Giảm cardinality so với lỗi chi tiết vô hạn |
-| `region` | Phụ thuộc nghiệp vụ | Hữu ích cho sự cố theo hạ tầng |
-| `tenant_id` | Không mặc định | Có thể nhiều giá trị, liên kết tổ chức/khách hàng |
-| `user_id` hoặc email | Tránh | Cardinality rất cao, rủi ro riêng tư |
-| `session_id` | Tránh | Không phù hợp metric tổng hợp, định danh phiên |
-| `http.url` | Tránh dùng raw | Query/path có PII/token, số giá trị không giới hạn |
-| `exception.message` | Tránh | Văn bản tự do chứa input và tạo vô số series |
-| `trace_id` | Không làm label metric | Dùng cơ chế liên kết trace có kiểm soát nếu thực sự cần |
+| `service` | Usually appropriate | Few values; locates incident source |
+| `route_template` | Usually appropriate | Controlled API granularity |
+| `status_class` | Appropriate if sufficient | Reduces cardinality vs unbounded error strings |
+| `region` | Depends on business need | Useful for infrastructure-scoped incidents |
+| `tenant_id` | Not by default | Potentially many values; links customer/org |
+| `user_id` or email | Avoid | Very high cardinality, privacy risk |
+| `session_id` | Avoid | Unsuitable for aggregate metrics; identifies sessions |
+| `http.url` | Avoid raw | Queries/paths hold PII/tokens; unbounded values |
+| `exception.message` | Avoid | Free text holds inputs and spawns infinite series |
+| `trace_id` | Never as metric label | Use controlled trace-linking mechanisms if genuinely needed |
 
-### 7.3. Histogram và độ hạt thời gian
+### 7.3. Histograms and Time Granularity
 
-Đối với độ trễ, histogram theo route thường hữu ích hơn danh sách một triệu thời gian yêu cầu gắn với user. Chọn bucket và độ phân giải theo SLO và khả năng phát hiện sự cố. Dữ liệu tổng hợp theo phút/giờ có thể đủ cho báo cáo xu hướng; không cần lưu raw events vô hạn.
+For latency, per-route histograms are usually more useful than listing one million user-linked request timings. Pick buckets and resolution aligned with SLOs and incident detection. Per-minute/hour aggregates may suffice for trend reports; no need to retain raw events indefinitely.
 
-**Không dùng aggregation để che lỗi đếm:** nếu mục đích cần phân tích tail latency, phải chọn histogram có độ phân giải phù hợp; một trung bình chung có thể che những request rất chậm.
+**Do not use aggregation to mask counting errors:** if tail latency analysis is needed, select histograms with adequate resolution; a single overall mean can hide very slow requests.
 
-## 8. Logging theo event contract
+## 8. Logging via Event Contracts
 
-### 8.1. Hợp đồng cho một sự kiện
+### 8.1. Contract for an Event
 
-Ví dụ sự kiện lỗi nộp bài:
+Example submission-failure event:
 
 ```yaml
 telemetry_event:
@@ -359,143 +359,143 @@ telemetry_event:
     - logging_configuration_change
 ```
 
-Nhãn `INTERNAL` là minh họa; nếu nội dung event hoặc khả năng liên kết làm tăng độ nhạy cảm, phải đánh giá và gắn nhãn phù hợp. Event schema là **hợp đồng**, nhưng cần kiểm soát kỹ thuật để ngăn phát sinh field ngoài danh sách.
+The `INTERNAL` label is illustrative; if event contents or linkability increase sensitivity, evaluate and assign an appropriate label. An event schema is a **contract**, yet technical enforcement is needed to prevent out-of-list fields from being emitted.
 
-### 8.2. Allowlists tốt hơn blocklists đơn độc
+### 8.2. Allowlists Are Better Than Blocklists Alone
 
-**Allowlist** định nghĩa rõ các field được phát. **Blocklist/redaction** có thể chặn thêm mẫu nhạy cảm bất ngờ. Nếu chỉ block các tên `password`, `token`, một field mới `secret_value` hoặc log message tự do vẫn có thể đi qua.
+**Allowlists** explicitly define permitted fields. **Blocklists/redaction** catch additional unexpected sensitive patterns. Relying only on blocking `password` and `token` lets a new `secret_value` field or free-form log message slip through.
 
-Một số quy tắc:
+Key practices:
 
-1. Đặt schema version và owner cho mỗi nhóm event.
-2. Dùng enum/error code thay vì raw exception text khi có thể.
-3. Không serialize toàn entity theo `toString()` hoặc JSON generic.
-4. Giới hạn kích thước message, chiều dài string và cardinality.
-5. Thử nghiệm với payload có credential/PII trước khi đưa vào production.
-6. Đặt default khi field không rõ là **không thu**, hoặc chuyển review nếu nghiệp vụ cần.
+1. Assign schema versions and owners to each event family.
+2. Use enums/error codes instead of raw exception text wherever possible.
+3. Never serialize whole entities via `toString()` or generic JSON.
+4. Bound message size, string lengths, and cardinality.
+5. Test with payloads containing mock credentials/PII before production.
+6. Set the default for unknown fields to **do not collect**, or route to review if business logic needs them.
 
-Một log backend hỗ trợ tự động masking không miễn cho ứng dụng trách nhiệm tránh phát sinh dữ liệu thừa.
+A log backend supporting auto-masking does not absolve the application from avoiding excess emission.
 
-### 8.3. Sampling và mức log
+### 8.3. Sampling and Log Levels
 
-Không ghi chi tiết mỗi request thành công ở mức `INFO` khi metric có thể đo đủ. Dùng:
+Do not log details of every successful request at `INFO` when metrics measure it adequately. Use:
 
-- Metric/tổng hợp cho hoạt động thường ngày.
-- Log có cấu trúc cho kết quả bất thường hoặc chuyển trạng thái quan trọng.
-- Audit chuyên biệt cho hoạt động nhạy cảm đã xác định.
-- Debug logging có scope, thời hạn, người chịu trách nhiệm và quyền xem riêng.
+- Metrics/aggregates for routine operations.
+- Structured logs for anomalies or key state transitions.
+- Dedicated audits for defined sensitive operations.
+- Debug logging with explicit scope, duration, owner, and separate read permissions.
 
-Khi tăng log level từ `INFO` lên `DEBUG`, cần kiểm tra thư viện HTTP, ORM, auth và SDK có tự ghi raw header, SQL parameter hoặc payload không. **Bật debug để tìm lỗi không tự tạo quyền thu thập PII hoặc secret.**
+When elevating log levels from `INFO` to `DEBUG`, verify whether HTTP libraries, ORMs, auth modules, and SDKs auto-log raw headers, SQL parameters, or payloads. **Turning on debug to troubleshoot does not grant authority to collect PII or secrets.**
 
-## 9. Distributed tracing và các đường lộ ngoài ý muốn
+## 9. Distributed Tracing and Unintended Leak Paths
 
-### 9.1. Trace context không phải nơi gửi danh tính người học
+### 9.1. Trace Context Is Not a Carrier for Learner Identities
 
-Trace context giúp liên kết các span giữa dịch vụ; ví dụ trace ID và parent span ID được truyền để nối đường đi yêu cầu. **Baggage** hoặc custom header có thể mang thuộc tính bổ sung qua nhiều dịch vụ, nên đặc biệt nguy hiểm nếu chứa email, role chi tiết, token hoặc hồ sơ người dùng.
+Trace context links spans across services; trace IDs and parent span IDs propagate to stitch request paths. **Baggage** or custom headers can carry extra attributes across many services, making them especially hazardous if holding emails, detailed roles, tokens, or user profiles.
 
-Chỉ truyền những thông tin cần thiết và được phê duyệt. Không dùng trace baggage như kênh đồng bộ toàn user profile. Nếu một dịch vụ cần định danh để phân quyền, sử dụng cơ chế authentication/authorization đã thiết kế, không tin vào trường identity trong trace context để cấp quyền.
+Propagate only necessary and approved attributes. Never use trace baggage as a sync channel for full user profiles. If a downstream service needs identity for authorization, use designed authn/authz mechanisms—never trust identity fields in trace context to grant access.
 
-### 9.2. Span names và attributes
+### 9.2. Span Names and Attributes
 
-| Không nên | Nên cân nhắc |
+| Avoid | Prefer Considering |
 | --- | --- |
 | `GET /learners/L-101/grades?email=x@y` | `GET /learners/{learnerId}/grades` |
 | `Auth user learner@example.test` | `Auth verify credentials` |
-| `SELECT ... WHERE email='learner@...'` | `db.operation=SELECT`, query template/ID được kiểm soát |
-| `exception.message=Invalid token abc...` | `error.type=InvalidCredential`, mã lỗi an toàn |
-| `request.body={full submission}` | `request.content_type=application/pdf` nếu thực sự cần |
+| `SELECT ... WHERE email='learner@...'` | `db.operation=SELECT`, controlled query template/ID |
+| `exception.message=Invalid token abc...` | `error.type=InvalidCredential`, safe error code |
+| `request.body={full submission}` | `request.content_type=application/pdf` if truly needed |
 
-Không phải mọi thuộc tính “không có tên người” đều vô hại: một trace ID liên kết được với log chi tiết có thể là cầu nối tới thông tin cá nhân. Giới hạn quyền truy cập, hạn lưu và phạm vi correlation.
+Not every "nameless" attribute is harmless: a trace ID linkable to detailed logs can bridge back to personal data. Restrict access permissions, retention, and correlation scope.
 
-### 9.3. Exemplars và liên kết trace–metric
+### 9.3. Exemplars and Trace–Metric Links
 
-Một số hệ thống metrics hỗ trợ exemplar hoặc tham chiếu từ histogram sang trace. Điều này có thể hữu ích để chẩn đoán tail latency, nhưng không nên đưa user ID hoặc token vào exemplar labels. Nếu trace có thể chứa thông tin nhạy cảm, dashboard metric phải bảo đảm việc mở trace tôn trọng **quyền người xem và policy của trace backend**.
+Some metric systems support exemplars or links from histograms to traces. This aids tail-latency diagnosis, yet never put user IDs or tokens into exemplar labels. If traces may hold sensitive details, metric dashboards must ensure opening a trace respects **viewer permissions and trace backend policies**.
 
-### 9.4. Sampling trước và sau thu thập
+### 9.4. Pre-Collection and Post-Collection Sampling
 
-**Head sampling** quyết định sớm có thu trace hay không; nó có thể giảm dữ liệu được phát/tiếp nhận, nhưng khó biết trước request nào sẽ lỗi hoặc chậm.
+**Head sampling** decides early whether to collect a trace; it reduces emitted/ingested volume, though it cannot predict which requests will fail or run slowly.
 
-**Tail sampling** có thể quyết định sau khi quan sát kết quả của trace, hữu ích để ưu tiên trace lỗi hoặc chậm. Tuy nhiên, dữ liệu có thể đã được instrument, truyền và giữ tạm ở collector trước khi bị bỏ; **tail sampling ở backend không phải minimization tại nguồn**.
+**Tail sampling** decides after observing a trace's outcome, useful for prioritizing slow or error traces. However, data may already have been instrumented, transmitted, and buffered temporarily in collectors before being dropped; **backend tail sampling is not source-side minimization**.
 
-Thiết kế nên kết hợp hạn chế attributes ở SDK, head sampling hợp lý và tail sampling nếu cần. Không tuyên bố “đã sampling 1%” là đã bảo vệ quyền riêng tư nếu 100% trace trước đó có thể mang payload nhạy cảm tới một điểm xử lý.
+Combine SDK attribute restriction, sensible head sampling, and tail sampling where needed. Never claim "1% sampling" protects privacy if 100% of traces previously carried sensitive payloads to a processing point.
 
-## 10. Browser telemetry, RUM và session replay
+## 10. Browser Telemetry, RUM, and Session Replay
 
-### 10.1. Thu web vitals mà không thu văn bản cá nhân
+### 10.1. Collecting Web Vitals Without Collecting Personal Text
 
-Một dashboard trải nghiệm người dùng có thể chỉ cần:
+A user-experience dashboard may need only:
 
-- Tên route chuẩn hóa như `/courses/{courseId}/lesson`.
-- Chỉ số hiệu năng theo nhóm và thời điểm.
-- Browser family/major version khi thực sự giúp tái hiện lỗi.
-- Kết quả tải tài nguyên, error class đã chuẩn hóa.
-- Nhóm thiết bị ở độ hạt thô, nếu có mục đích.
+- Normalized route names like `/courses/{courseId}/lesson`.
+- Performance metrics grouped by cohort and timestamp.
+- Browser family/major version when genuinely aiding bug reproduction.
+- Resource load results and normalized error classes.
+- Coarse device groups, if justified.
 
-Không cần mặc định lấy toàn URL, referrer, query string, form values, text area, DOM snapshot hoặc lịch sử hoạt động của từng người. Có thể có các yêu cầu riêng về notice, consent, căn cứ xử lý hoặc quyền lựa chọn tùy khu vực và thiết kế; không giả định quy tắc giống nhau ở mọi nơi.
+There is no need by default to capture full URLs, referrers, query strings, form values, text areas, DOM snapshots, or individual activity histories. Distinct notice, consent, processing basis, or opt-out rules may apply by jurisdiction and design; never assume uniform rules everywhere.
 
-### 10.2. Session replay là loại thu thập rủi ro cao
+### 10.2. Session Replay Is High-Risk Collection
 
-Session replay có thể ghi tương tác, click, scroll, form, hình ảnh hoặc DOM. Dữ liệu có thể gồm:
+Session replay can record interactions, clicks, scrolls, forms, images, or DOM. Data may include:
 
-- Email, số điện thoại, địa chỉ, bài nộp.
-- Thông tin thanh toán, định danh hoặc chi tiết hỗ trợ.
-- Trang tài khoản có dữ liệu của nhiều người.
-- Nội dung nhạy cảm được render mà người dùng không chủ động nhập.
+- Emails, phone numbers, addresses, assignment submissions.
+- Payment details, identifiers, or support specifics.
+- Account pages displaying data about multiple individuals.
+- Sensitive server-rendered content not typed by the user.
 
-**Đừng mặc định bật toàn bộ màn hình cho mọi phiên.** Đánh giá có thật sự cần replay hay có thể dùng error event, web vitals, thao tác UI tổng hợp và log trạng thái.
+**Never enable full-screen capture across all sessions by default.** Evaluate whether replay is truly necessary or whether error events, web vitals, aggregated UI actions, and state logs suffice.
 
-Nếu cần replay theo mục đích đặc thù, phải thiết kế:
+If replay is needed for a specific purpose, design:
 
-1. Phạm vi trang/nhóm người dùng cụ thể, hạn chế phù hợp.
-2. Masking và chặn thu các trường/DOM nhạy cảm **trước khi truyền**.
-3. Kiểm tra cả nội dung được render từ backend, không chỉ input field.
-4. Quyền xem bản replay, audit, retention và nhà cung cấp nhận dữ liệu.
-5. Test regression sau mỗi thay đổi UI để tránh trường mới bị lộ.
-6. Quy trình tắt nhanh khi phát hiện thu thập ngoài phạm vi.
+1. Strict page/user-segment scoping.
+2. Masking and blocking capture of sensitive fields/DOM **before transmission**.
+3. Inspection of backend-rendered content too, not just input fields.
+4. Viewing permissions, audits, retention, and receiving vendor controls.
+5. Regression tests after every UI change so new fields are not exposed.
+6. A quick kill-switch when out-of-scope capture is detected.
 
-Masking tên field cụ thể có thể bỏ sót phần tử mới; nên chọn mặc định bảo thủ, allowlist vùng được phép nếu khả thi.
+Masking by specific field names can miss newly added elements; adopt conservative defaults and allowlist permitted regions where feasible.
 
-### 10.3. Client-side error reporting
+### 10.3. Client-Side Error Reporting
 
-Browser exception có thể đính:
+Browser exceptions can attach:
 
-- URL đầy đủ với query token.
-- DOM hoặc state chứa profile.
+- Full URLs with query tokens.
+- DOM or state holding profiles.
 - Local/session storage snapshots.
-- Header và network request/response.
-- Dữ liệu môi trường trình duyệt có khả năng fingerprint.
+- Headers and network requests/responses.
+- Browser environment attributes enabling fingerprinting.
 
-Chỉ gửi error class, release, stack location đã được làm sạch, route template và request/correlation reference khi đủ. Kiểm tra SDK “capture context”, breadcrumbs và network instrumentation ở cấu hình thực tế.
+Send only error class, release, sanitized stack location, route template, and request/correlation reference when sufficient. Inspect SDK "capture context", breadcrumbs, and network instrumentation in actual configuration.
 
-## 11. Security telemetry: giữ tín hiệu cần, tránh giám sát quá mức
+## 11. Security Telemetry: Keep Needed Signals, Avoid Over-Surveillance
 
-### 11.1. Không xóa bằng chứng an ninh cần thiết
+### 11.1. Do Not Erase Essential Security Evidence
 
-Để phát hiện brute-force, một hệ thống có thể cần tạm lưu số lần thất bại theo tài khoản hoặc network. Với thay đổi quyền quản trị, cần audit actor, đối tượng, hành động, kết quả và thời điểm. Nếu tối thiểu hóa bằng cách bỏ hết thông tin liên kết, hệ thống có thể mất khả năng phát hiện chiếm quyền hoặc điều tra sai phạm.
+To detect brute-force attacks, a system may need short-term failure counts per account or network. For admin permission changes, audit actor, target, action, outcome, and timestamp. Minimizing by stripping all linkability can blind systems to account takeovers or misconduct investigations.
 
-Cách tiếp cận đúng:
+Right approach:
 
-- Xác định threat model và dữ liệu tối thiểu đủ để phát hiện.
-- Phân vùng bảo vệ security telemetry riêng với dashboard sản phẩm.
-- Thu dữ liệu định danh chính xác **chỉ ở nơi thật sự cần**, không phát rộng sang metrics/tracing.
-- Dùng TTL, hạn truy cập, điều kiện review và audit phù hợp.
-- Xác định dữ liệu giữ lâu hơn để phục vụ nghĩa vụ có căn cứ, không dùng ngoại lệ cho mọi event.
+- Define the threat model and minimum data sufficient for detection.
+- Partition security telemetry separately from product dashboards.
+- Collect exact identifiers **only where genuinely needed**, never broadcasting into metrics/traces.
+- Apply TTLs, access limits, review conditions, and audits.
+- Identify data kept longer for justified obligations rather than making exceptions for all events.
 
-### 11.2. Khóa hạn chế tạm thời và pseudonymous identifiers
+### 11.2. Temporary Rate-Limit Keys and Pseudonymous Identifiers
 
-Trong một số cơ chế rate limiting, có thể cần khóa gắn với tài khoản, IP hoặc thiết bị trong một cửa sổ. Có thể cân nhắc định danh ngắn hạn hoặc **HMAC với khóa quản lý riêng** để hạn chế lộ raw value trong một số hệ thống, nhưng phải hiểu:
+In some rate-limiting schemes, keys tied to account, IP, or device within a window may be needed. Short-lived IDs or **HMAC with a separately managed key** can limit raw value exposure in certain systems, while recognizing:
 
-- HMAC/pseudonymization **không mặc nhiên làm dữ liệu thành vô danh**.
-- Khóa HMAC là secret, cần quyền, rotation và quy trình thay đổi.
-- Tính ổn định của khóa ảnh hưởng khả năng liên kết qua thời gian.
-- Thiết kế không được ngăn sự kiện security cần thiết được điều tra đúng phạm vi.
-- Một đầu ra vẫn có thể có cardinality cao nếu mỗi người có một giá trị riêng.
+- HMAC/pseudonymization **does not automatically make data anonymous**.
+- HMAC keys are secrets needing permissions, rotation, and change procedures.
+- Key stability affects linkability over time.
+- Design must not prevent authorized investigation of security events within proper scope.
+- Outputs can still have high cardinality if each person maps to a distinct value.
 
-Không đưa chuỗi hash user ID vào mọi metric label chỉ để tuyên bố đã bảo vệ riêng tư.
+Never push hashed user IDs into all metric labels just to claim privacy protection.
 
-### 11.3. Phân tách security audit và operational log
+### 11.3. Separating Security Audits from Operational Logs
 
-Ví dụ event thay đổi MFA có thể cần:
+Example MFA change event may require:
 
 ```json
 {
@@ -508,43 +508,43 @@ Ví dụ event thay đổi MFA có thể cần:
 }
 ```
 
-Không đưa TOTP seed, recovery code, token hoặc mật khẩu vào audit. Nếu operational log không cần `actorRef`, nó có thể chỉ giữ `eventType`, kết quả và mã request để liên kết khi được phép. **Khả năng truy ngược có kiểm soát tốt hơn là lặp nguyên định danh trên mọi stream.**
+Never put TOTP seeds, recovery codes, tokens, or passwords into audits. If operational logs do not need `actorRef`, they can keep only `eventType`, outcome, and request reference to correlate when authorized. **Controlled traceability is better than duplicating raw identifiers across every stream.**
 
-## 12. Kiến trúc filtering từ nguồn tới backend
+## 12. Filtering Architecture from Source to Backend
 
-### 12.1. Các tầng phòng vệ
+### 12.1. Defense Layers
 
 ```mermaid
 flowchart TD
     APP["Application / Browser SDK"] -->|"Emit allowlisted fields"| AGENT["Local agent / SDK processor"]
-    AGENT -->|"Chặn secret/PII vượt schema"| COL["Collector / gateway"]
-    COL -->|"Route theo purpose, policy"| ROUTE{"Signal type / classification"}
+    AGENT -->|"Block out-of-schema secrets/PII"| COL["Collector / gateway"]
+    COL -->|"Route by purpose, policy"| ROUTE{"Signal type / classification"}
     ROUTE --> MET[("Metrics: aggregate / low cardinality")]
     ROUTE --> OPS[("Operational logs/traces")]
     ROUTE --> SEC[("Protected security audit")]
     OPS --> RET["Retention + RBAC + audit"]
     MET --> RET
     SEC --> RET
-    COL --> DEAD[("Retry / DLQ cần bảo vệ")]
+    COL --> DEAD[("Retry / DLQ needing protection")]
 ```
 
-**Lớp 1 — Instrumentation:** phát sinh ít field nhất; không thu raw body/header/URL chứa dữ liệu cá nhân.
+**Layer 1 — Instrumentation:** emit minimal fields; never capture raw bodies/headers/URLs containing personal data.
 
-**Lớp 2 — SDK/agent:** giới hạn thuộc tính, kiểm tra schema, loại dữ liệu nhạy cảm nếu SDK hỗ trợ trước khi gửi.
+**Layer 2 — SDK/agent:** limit attributes, validate schemas, strip sensitive data if supported by the SDK before sending.
 
-**Lớp 3 — Collector/gateway:** allowlist, transform, sampling và route theo mục đích/nhãn; kiểm tra cấu hình không làm lộ dữ liệu trong debug.
+**Layer 3 — Collector/gateway:** allowlist, transform, sample, and route by purpose/label; verify configs do not leak data in debug mode.
 
-**Lớp 4 — Backend:** phân quyền đọc, index selection, thời hạn, phân vùng dữ liệu, export restrictions và giám sát truy cập.
+**Layer 4 — Backend:** read authorization, index selection, retention, data partitioning, export restrictions, and access monitoring.
 
-**Lớp 5 — Bản sao:** queue retry, DLQ, file buffer, archive, snapshot, data lake, bản tải dashboard, vendor support và test phải có quản trị riêng.
+**Layer 5 — Copies:** retry queues, DLQs, file buffers, archives, snapshots, data lakes, dashboard downloads, vendor support, and tests require separate governance.
 
-### 12.2. Collector không phải nơi định nghĩa mục đích từ con số không
+### 12.2. Collectors Are Not Where Purpose Is Invented from Scratch
 
-Ứng dụng và data owner phải biết mục đích trước khi instrument. Nếu không có hợp đồng trường và bên nhận, việc đẩy mọi thứ tới collector rồi “để nó tự nhận ra PII” tạo phụ thuộc vào detection không hoàn hảo.
+Applications and data owners must know purposes before instrumenting. Without field and recipient contracts, pushing everything to a collector and "letting it auto-detect PII" creates reliance on imperfect detection.
 
-**Mẫu thiết kế:** mỗi stream có `purpose_id` và `schema_version`; collector chỉ nhận/truyền các field đã đăng ký cho loại tín hiệu tương ứng, log vi phạm ở mức metadata thay vì lưu raw payload để điều tra.
+**Design pattern:** each stream has `purpose_id` and `schema_version`; collectors accept/forward only fields registered for that signal type, logging violations at metadata level instead of storing raw payloads for investigation.
 
-### 12.3. Pseudocode policy ở gateway
+### 12.3. Gateway Policy Pseudocode
 
 ```text
 function processTelemetry(signal, streamContract):
@@ -572,58 +572,58 @@ function processTelemetry(signal, streamContract):
     return routeToApprovedRecipients(sanitized, streamContract)
 ```
 
-Trong triển khai thật cần quyết định rõ **khi quarantine có được lưu raw payload không**. Với secret, phương án an toàn thường là loại khỏi luồng và chỉ ghi metadata cảnh báo; một kho quarantine chứa toàn bộ payload có thể trở thành điểm lộ lớn. Quy trình ứng phó riêng nếu cần bằng chứng phải có thẩm quyền, ranh giới và hạn giữ.
+Real implementations must decide explicitly **whether quarantine may store raw payloads**. For secrets, the safer approach is stripping from the stream and recording only alert metadata; a quarantine store holding raw payloads can become a major breach target. Any evidence-retention workflow requires authority, boundaries, and retention limits.
 
-## 13. Sampling, aggregation và giới hạn thu thập
+## 13. Sampling, Aggregation, and Collection Budgets
 
-### 13.1. Sampling giải quyết điều gì?
+### 13.1. What Does Sampling Solve?
 
-Với một API xử lý rất nhiều request tương tự, sampling giảm số trace/log hoặc event cần lưu và phân tích. Tuy nhiên:
+For an API handling many similar requests, sampling lowers the number of traces/logs or events stored and analyzed. However:
 
-- Ngẫu nhiên 1% có thể bỏ sót lỗi hiếm hoặc sự kiện an ninh.
-- Head sampling không biết trước outcome.
-- Tail sampling có thể vẫn thu thập/truyền dữ liệu trước khi loại.
-- Dữ liệu đã được sampling vẫn có thể chứa PII/secret.
-- Tỷ lệ mẫu có thể gây thiên lệch nếu không đồng nhất giữa route/nhóm người dùng.
+- Random 1% sampling can miss rare errors or security events.
+- Head sampling does not know outcomes beforehand.
+- Tail sampling may still collect/transmit data before dropping.
+- Sampled records can still contain PII/secrets.
+- Sampling rates can skew results if non-uniform across routes/user groups.
 
-**Sampling là một phương thức giảm lượng dữ liệu, không phải kỹ thuật xóa thông tin nhạy cảm khỏi từng bản ghi.**
+**Sampling is a volume-reduction technique, not a method to strip sensitive data from individual records.**
 
-### 13.2. Strategy theo mục đích
+### 13.2. Purpose-Based Strategies
 
-| Tín hiệu | Phương án có thể phù hợp | Lưu ý |
+| Signal | Potentially Suitable Option | Note |
 | --- | --- | --- |
-| Metrics SLO | Tổng hợp counter/histogram liên tục | Không cần identity-level labels |
-| Trace request thành công thường ngày | Head sampling hoặc giới hạn theo route | Kiểm soát attributes trước sampling |
-| Trace lỗi/chậm | Sampling ưu tiên lỗi hoặc tail sampling khi phù hợp | Tác động tới data-in-transit và buffer |
-| Debug log chi tiết | Bật theo service/route/cửa sổ có phê duyệt | Không thu secret, tự hết hạn |
-| Security audit bắt buộc | Thu sự kiện cần thiết theo policy riêng | Không sampling tùy tiện sự kiện quan trọng |
-| Analytics sự kiện phổ biến | Đếm tổng hợp hoặc mẫu đại diện | Đánh giá sai số thống kê và mục đích |
-| Session replay | Mặc định hạn chế, chỉ mục đích đã đánh giá | Masking trước thu, người xem/retention chặt |
+| SLO metrics | Continuous counter/histogram aggregation | No identity-level labels needed |
+| Routine success traces | Head sampling or per-route caps | Control attributes before sampling |
+| Error/slow traces | Error-priority or tail sampling where appropriate | Affects data-in-transit and buffers |
+| Detailed debug logs | Enabled per approved service/route/window | Never collect secrets; auto-expire |
+| Mandatory security audits | Collect needed events per separate policy | Do not arbitrarily sample critical events |
+| High-volume product events | Aggregated counts or representative samples | Assess statistical error and purpose |
+| Session replay | Restricted by default; evaluated purposes only | Mask before capture; tight viewers/retention |
 
-### 13.3. Aggregation và độ chính xác
+### 13.3. Aggregation and Accuracy
 
-Đối với báo cáo học tập, “số người hoàn thành mỗi khóa theo quý” có thể được tạo từ database với query được ủy quyền, thay vì ghi một analytics event đầy đủ về từng người rồi tổng hợp sau.
+For learning reports, "quarterly completions per course" can be generated from the database via an authorized query rather than logging full per-learner analytics events and aggregating later.
 
-Tuy nhiên, nếu mục đích là đếm **người duy nhất**, phải định nghĩa cách khử trùng lặp; không thay một phép tính cần độ chính xác bằng mẫu tùy ý rồi báo là con số chính thức. Với nhóm nhỏ, cần xem rủi ro suy luận từ số đếm và quyền phát hành.
+However, when counting **unique individuals**, define deduplication rules; never replace an exact calculation with arbitrary sampling and report it as official figures. For small groups, assess inference risks from counts and publication permissions.
 
-### 13.4. Budgets như biện pháp kỹ thuật
+### 13.4. Budgets as Technical Guardrails
 
-Một tổ chức có thể định nghĩa ngân sách:
+An organization can define budgets for:
 
-- Số loại event được phép mỗi service.
-- Số field và chiều dài tối đa trên event.
-- Số attributes/span và số giá trị khác nhau trên metric.
-- Số trace trong một khoảng thời gian theo route/service.
-- Khối lượng RUM cho từng loại trang và số người xem replay.
-- Thời gian debug logging được bật trước khi tự trở về mức an toàn.
+- Permitted event types per service.
+- Max fields and string lengths per event.
+- Max attributes/span and distinct values per metric.
+- Trace counts per window by route/service.
+- RUM volume per page type and replay viewer count.
+- Debug logging duration before reverting automatically to a safe baseline.
 
-Các ngưỡng phải được chọn theo tải thật và mục đích. Không có ngân sách chung có thể áp cho mọi hệ thống. Mục đích là **phát hiện dữ liệu mới tràn vào telemetry trước khi thành thói quen**.
+Thresholds must reflect real traffic and purpose; no universal budget fits every system. The goal is **catching data spills into telemetry before they become entrenched**.
 
-## 14. Mô hình thực hành Spring Boot: log và metric tối thiểu
+## 14. Spring Boot Practice Model: Minimal Logs and Metrics
 
-### 14.1. Structured error code thay vì log DTO
+### 14.1. Structured Error Codes Instead of Logging DTOs
 
-Một endpoint học viên nộp bài nên có trạng thái kỹ thuật tách khỏi nội dung bài làm. Ví dụ code minh họa:
+A learner assignment-submission endpoint should separate technical status from submission content. Illustrative code example:
 
 ```java
 import org.slf4j.Logger;
@@ -634,7 +634,7 @@ public final class SubmissionTelemetry {
             LoggerFactory.getLogger(SubmissionTelemetry.class);
 
     public void recordFailure(String safeRequestId, String errorCode) {
-        // Chỉ nhận errorCode từ allowlist nội bộ, không nhận raw exception message.
+        // Accept errorCode only from internal allowlist, never raw exception messages.
         log.warn(
             "event=assessment_submission_failed route={} requestId={} errorCode={}",
             "/courses/{courseId}/submit",
@@ -645,11 +645,11 @@ public final class SubmissionTelemetry {
 }
 ```
 
-Đây là ví dụ về **giới hạn trường được log**, chưa bao gồm tất cả kiểm tra input. `safeRequestId` phải được hệ thống tạo/validate phù hợp, không chứa credential hay thông tin cá nhân; `errorCode` là enum hoặc mã được định nghĩa. Nếu thư viện logging vẫn tự in stack trace/raw request ở tầng khác, biện pháp này chưa đủ.
+This illustrates **limiting logged fields**, not all input validation. `safeRequestId` must be generated/validated appropriately without credentials or personal info; `errorCode` is a defined enum or code. If logging libraries still print stack traces/raw requests at another layer, this measure alone is insufficient.
 
-### 14.2. Micrometer metrics với tag hữu hạn
+### 14.2. Micrometer Metrics with Bounded Tags
 
-Trong ứng dụng Spring Boot có Micrometer, có thể tăng counter theo kết quả và route chuẩn hóa:
+In a Spring Boot app with Micrometer, increment counters by outcome and normalized route:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -680,9 +680,9 @@ public final class SubmissionMetrics {
 }
 ```
 
-Ví dụ dùng cú pháp switch expression của Java hiện đại; nếu dự án dùng phiên bản Java khác cần điều chỉnh. Metric không nhận `learnerId`, email, session ID hoặc request ID làm tag. Đối với ứng dụng lớn, có thể tạo/cached meter phù hợp để giảm overhead; phải xem cấu hình của thư viện và số series phát sinh thực tế.
+This uses modern Java switch expression syntax; adjust if the project targets another Java version. Metrics never take `learnerId`, email, session ID, or request ID as tags. For high-scale apps, pre-register/cache meters to reduce overhead; check library configuration and actual series generated.
 
-### 14.3. Không thu request body trong HTTP logging
+### 14.3. Do Not Capture Request Bodies in HTTP Logging
 
 ```text
 Bad:
@@ -699,17 +699,17 @@ Better:
   request_ref = req-123
 ```
 
-Nếu cần rate limiting theo tài khoản, quản lý dữ liệu khóa chống abuse trong kho/logic được bảo vệ riêng, với hạn lưu và scope phù hợp. Không đưa raw password, mã MFA hoặc bearer token vào error log để phục vụ điều tra.
+If per-account rate limiting is needed, manage anti-abuse lock data in a separately protected store/logic with appropriate retention and scope. Never log raw passwords, MFA codes, or bearer tokens in error logs for troubleshooting.
 
-### 14.4. SQL và query observability
+### 14.4. SQL and Query Observability
 
-Các tính năng “show SQL with parameters” hoặc log ORM bind values có thể làm lộ email, token, nội dung hỗ trợ và dữ liệu học viên. Nên đo query latency, operation name, bảng/thao tác hoặc template/normalized statement ở mức phù hợp. Tránh log raw bind parameters trong production.
+Features like "show SQL with parameters" or logging ORM bind values can expose emails, tokens, support contents, and learner data. Measure query latency, operation names, tables/actions, or normalized statement templates at an appropriate level. Avoid logging raw bind parameters in production.
 
-Việc tắt tham số trong SQL log phải đi cùng kiểm tra logging ở driver, connection pool, APM agent và database audit; không phải chỉ một cờ cấu hình của ứng dụng.
+Disabling parameters in SQL logs must accompany checking logging in drivers, connection pools, APM agents, and database audits—never just a single application flag.
 
-## 15. Mẫu telemetry contract và data governance
+## 15. Sample Telemetry Contract and Data Governance
 
-### 15.1. Cấu hình minh họa theo mục đích
+### 15.1. Illustrative Purpose-Based Configuration
 
 ```yaml
 telemetry_collection_policy:
@@ -777,9 +777,9 @@ telemetry_collection_policy:
     - incident_or_sensitive_data_detection
 ```
 
-Đây là **mẫu chính sách khái niệm**, không phải cấu hình sẵn có cho Micrometer, OpenTelemetry Collector hay một nhà cung cấp APM. Mỗi trường `allowed_*` cần được triển khai vào SDK, app, pipeline hoặc collector bằng cơ chế thực tế; một file YAML không tự chặn sự kiện nếu không có điểm thực thi.
+This is a **conceptual policy example**, not ready-to-run config for Micrometer, OpenTelemetry Collector, or an APM vendor. Every `allowed_*` rule must be implemented in SDKs, apps, pipelines, or collectors via real mechanisms; a YAML file alone blocks nothing without enforcement points.
 
-### 15.2. Bản ghi kiểm soát một stream
+### 15.2. Control Record for a Stream
 
 ```json
 {
@@ -797,187 +797,187 @@ telemetry_collection_policy:
 }
 ```
 
-Những giá trị là minh họa, không phản ánh cấu hình của hệ thống thật. Khi lưu trạng thái `ENFORCED` cần có bằng chứng như test, kiểm tra pipeline và ACL thực tế, không chỉ cờ tự khai.
+These values are illustrative and do not reflect a real system's config. Recording `ENFORCED` requires real evidence such as tests, pipeline checks, and actual ACLs, not just a self-asserted flag.
 
-### 15.3. Sơ đồ trách nhiệm
+### 15.3. Responsibility Matrix
 
-| Vai trò | Quyết định và kiểm soát |
+| Role | Decisions and Controls |
 | --- | --- |
-| Product/data owner | Mục đích thu analytics và phạm vi dữ liệu người dùng |
-| Platform/SRE | SLO, metrics, traces/logs cần cho vận hành; budget |
-| Security | Security audit, detection, bảo vệ integrity và truy cập |
-| Privacy/legal theo phạm vi | Điều kiện xử lý cá nhân, hợp đồng/vùng pháp lý và quyền yêu cầu |
-| Engineering | Implement SDK instrumentation và schema allowlist |
-| Data governance | Taxonomy, inventory, retention và owner |
-| Vendor management | Nơi nhận, phụ xử lý, quyền sử dụng, lưu/giữ/xóa |
-| Reviewer/auditor | Kiểm tra cấu hình hoạt động và bằng chứng |
+| Product/data owner | Analytics collection purposes and user data scope |
+| Platform/SRE | SLOs, metrics, traces/logs needed for operations; budgets |
+| Security | Security audits, detection, integrity protection, and access |
+| Privacy/legal as scoped | Personal data processing conditions, contracts/jurisdictions, and subject rights |
+| Engineering | Implement SDK instrumentation and schema allowlists |
+| Data governance | Taxonomy, inventory, retention, and ownership |
+| Vendor management | Recipients, subprocessors, usage rights, storage/retention/deletion |
+| Reviewer/auditor | Verify active configurations and evidence |
 
-Không mặc định rằng vì SRE quản lý collector nên mọi dữ liệu mà SDK có khả năng gửi đều cần được thu, hoặc vì security muốn audit nên toàn bộ nội dung nghiệp vụ phải được chuyển sang SIEM.
+Never assume that because SRE manages collectors, all data an SDK can emit should be collected, or that because security wants audits, all business payloads must go to SIEM.
 
-## 16. Retention, truy cập và vòng đời telemetry
+## 16. Retention, Access, and Telemetry Lifecycle
 
-### 16.1. Thời hạn khác nhau theo signal
+### 16.1. Different Durations by Signal
 
-| Stream | Nhu cầu vòng đời | Câu hỏi |
+| Stream | Lifecycle Needs | Questions |
 | --- | --- | --- |
-| High-resolution metrics | Điều tra tức thời, SLO theo kỳ | Có thể roll-up và xóa dữ liệu độ phân giải cao sớm hơn không? |
-| Debug logs | Chẩn đoán một sự cố trong phạm vi | Có thể giới hạn thời gian bật và TTL chặt không? |
-| Application error logs | Xác định lỗi, so sánh phiên bản | Có cần raw message hay chỉ error class và reference? |
-| Distributed traces | Điều tra latency, dependency | Giữ bao lâu cho nhu cầu phân tích sự cố? |
-| RUM và product analytics | Đo trải nghiệm, phễu hoạt động | Cần event cá nhân hay dữ liệu theo nhóm? |
-| Security audit | Truy vết hành động quan trọng | Có nghĩa vụ giữ và bảo vệ integrity khác log vận hành không? |
-| Incidents/evidence | Điều tra trường hợp cụ thể | Phạm vi, phê duyệt, lý do giữ và mốc rà soát? |
+| High-resolution metrics | Immediate troubleshooting, periodic SLOs | Can data roll up and expire high-res series earlier? |
+| Debug logs | Scoped incident diagnosis | Can activation window and TTL be tightly bounded? |
+| Application error logs | Identify bugs, compare releases | Are raw messages needed or just error classes and references? |
+| Distributed traces | Latency, dependency investigation | How long needed for incident analysis? |
+| RUM and product analytics | Experience measurement, funnels | Individual events needed or grouped metrics? |
+| Security audits | Trace critical actions | Do retention obligations and integrity controls differ from ops logs? |
+| Incidents/evidence | Case-specific investigations | Scope, approval, retention reason, and review milestone? |
 
-Không đặt một TTL duy nhất cho mọi stream. Không đưa ra thời gian lưu cố định nếu chưa đánh giá mục đích, quy định và khả năng điều tra; nhiều hệ thống có dữ liệu nóng/lạnh, archive, snapshot và bản sao bên cung cấp dịch vụ.
+Do not apply one TTL to all streams. Do not specify fixed durations without assessing purpose, rules, and investigation needs; many systems have hot/cold tiers, archives, snapshots, and vendor copies.
 
-### 16.2. Roll-up thay cho giữ raw vô hạn
+### 16.2. Roll-Up Instead of Indefinite Raw Retention
 
-Với metric, có thể giữ dữ liệu độ phân giải cao trong thời gian cần thiết để chẩn đoán, sau đó chuyển thành số liệu theo giờ/ngày nếu đủ mục đích. Nếu việc chuyển đổi đã được thiết kế đúng, giữ **aggregate** có thể giảm dữ liệu và chi phí dài hạn.
+For metrics, keep high-resolution data for the window needed to diagnose, then roll up to hourly/daily figures if sufficient. When properly designed, keeping **aggregates** reduces long-term data and cost.
 
-Nhưng phải xem:
+However, verify:
 
-- Việc gộp có giữ được thông tin SLO/tail latency cần thiết không?
-- Có nhóm quá nhỏ tạo nguy cơ nhận diện không?
-- Có bản raw khác vẫn được giữ trong warehouse hay backup không?
-- Các dashboard có tự động hiển thị dữ liệu chi tiết cho nhiều người hơn không?
+- Does aggregation preserve needed SLO/tail latency signals?
+- Are small groups created that pose identification risks?
+- Are raw copies still lingering in warehouses or backups?
+- Do dashboards expose detailed data to broader audiences?
 
-### 16.3. Truy cập log cũng là một quyết định riêng
+### 16.3. Log Access Is Also a Separate Decision
 
-Người xem dashboard availability không nhất thiết cần quyền tìm log audit MFA theo tài khoản. Có thể tách:
+Availability dashboard viewers do not necessarily need search access to per-account MFA audit logs. Separate:
 
-- Metric dashboard chung theo service.
-- Operational logs theo nhóm SRE/engineering được giao.
-- Traces theo phạm vi điều tra.
-- Security audit theo người có nhiệm vụ, có audit truy cập.
-- Evidence của sự cố theo ticket/điều kiện được phê duyệt.
+- General service metric dashboards.
+- Operational logs for assigned SRE/engineering teams.
+- Traces scoped to investigation needs.
+- Security audits for authorized personnel, with access auditing.
+- Incident evidence scoped to approved tickets/conditions.
 
-Nhãn phân loại và category tag phải điều khiển **ai tìm kiếm, export, tải và chia sẻ telemetry**, không chỉ ai được ingest.
+Classification labels and category tags must control **who searches, exports, downloads, and shares telemetry**, not just who ingests it.
 
-### 16.4. Xóa và các bản sao
+### 16.4. Deletion and Copies
 
-Khi một yêu cầu xóa hợp lệ hoặc retention đến hạn:
+When a valid deletion request arrives or retention expires:
 
-1. Xác định stream, đối tượng, thời gian và các reference có thể liên kết.
-2. Kiểm tra nghĩa vụ/ngoại lệ cụ thể như security audit hoặc hồ sơ sự cố cần giữ.
-3. Xác định dữ liệu ở agent buffer, collector, queue/DLQ, backend, index, dashboard export, archive và vendor.
-4. Thực hiện xóa, giảm định danh hoặc hết hạn theo khả năng và chính sách từng nơi.
-5. Kiểm tra dữ liệu dẫn xuất như aggregation, correlation tables và tập huấn luyện/kiểm thử nếu có.
-6. Đánh giá các snapshot/backup không thể xóa từng bản ghi và quy trình restore.
-7. Ghi bằng chứng và giới hạn đã xử lý; không hứa “xóa khỏi mọi nơi ngay” nếu chưa xác minh.
+1. Identify affected streams, subjects, timeframes, and linkable references.
+2. Check specific obligations/exceptions such as security audits or retained incident records.
+3. Locate data across agent buffers, collectors, queues/DLQs, backends, indexes, dashboard exports, archives, and vendors.
+4. Execute deletion, de-identification, or expiration per capability and policy at each store.
+5. Check derived data such as aggregations, correlation tables, and training/test sets if any.
+6. Assess snapshots/backups incapable of single-record deletion and restore workflows.
+7. Record evidence and handled limits; never promise "immediately erased everywhere" without verification.
 
-**Giảm dữ liệu ngay lúc thu là chiến lược rẻ và hiệu quả hơn** so với cố truy tìm một chuỗi nhạy cảm đã chảy qua nhiều hệ thống có retention khác nhau.
+**Minimizing data at collection is cheaper and more effective** than hunting for a sensitive string across many systems with mismatched retention.
 
-## 17. Telemetry từ nhà cung cấp và bên thứ ba
+## 17. Telemetry from Vendors and Third Parties
 
-### 17.1. SDK có thể thu nhiều hơn cấu hình trực tiếp của app
+### 17.1. SDKs Can Collect More Than Explicit App Configuration
 
-Khi tích hợp APM, error tracker, session replay hoặc analytics SaaS, cần đánh giá:
+When integrating APM, error trackers, session replay, or analytics SaaS, evaluate:
 
-- SDK mặc định thu gì, gửi khi nào và tới endpoint nào?
-- Có gửi request/response headers, query string, DOM hay breadcrumbs không?
-- Có tự tạo định danh người dùng hoặc thiết bị bền vững không?
-- Dữ liệu có bị lưu ở nhiều khu vực hoặc chuyển tới subprocessor không?
-- Vendor có dùng dữ liệu để cải thiện dịch vụ/huấn luyện không, nếu không được phép?
-- Có API xóa, retention, giới hạn truy cập, log truy cập và điều kiện hợp đồng không?
-- Cần tắt tính năng nào ở production, test, admin portal, trang nhập mật khẩu?
+- What does the SDK capture by default, when does it send, and to which endpoints?
+- Does it send request/response headers, query strings, DOM, or breadcrumbs?
+- Does it generate persistent user or device identifiers?
+- Is data stored across regions or transferred to subprocessors?
+- Does the vendor use data to improve services/train models unless restricted?
+- Are deletion APIs, retention settings, access limits, access logs, and contract terms in place?
+- Which features must be disabled in production, test, admin portals, and password screens?
 
-Không coi lời mô tả “ẩn danh” của SDK là bằng chứng đủ. Kiểm tra payload phát ra và hợp đồng trên dữ liệu thực tế được phép thử; định danh đã hash có thể vẫn liên kết được.
+Do not treat an SDK's "anonymous" marketing claim as sufficient proof. Inspect emitted payloads and contracts using authorized test data; hashed IDs can still be linkable.
 
-### 17.2. Không mở egress chỉ để “phòng khi debug”
+### 17.2. Do Not Open Egress "Just in Case for Debugging"
 
-Với một backend vận hành trong mạng được kiểm soát, có thể gửi metric/log đã tối thiểu hóa tới collector nội bộ trước khi quyết định route. Nếu không có nhu cầu/điều kiện phù hợp, không cần cho phép mọi agent gửi raw telemetry trực tiếp đến endpoint bên ngoài.
+For backends inside controlled networks, route minimized metrics/logs through internal collectors first before deciding egress routes. Without valid demand/conditions, do not let every agent send raw telemetry directly to external endpoints.
 
-Điều này giúp xây dựng **ranh giới thu thập rõ ràng** và theo dõi dữ liệu đi đâu. Tuy nhiên collector nội bộ vẫn cần quyền, retention và bảo vệ; nó không tự khiến dữ liệu trở nên an toàn.
+This builds **clear collection boundaries** and tracks where data goes. Still, internal collectors require permissions, retention, and safeguards; internal hosting does not automatically make data safe.
 
-### 17.3. Kiểm soát export từ backend telemetry
+### 17.3. Controlling Exports from Telemetry Backends
 
-Một dashboard có chức năng `Download all events` có thể tạo bản sao dữ liệu cá nhân, ngay cả khi hệ thống không ghi raw body. Cần policy theo nhãn, quyền export, purpose và người nhận, cùng audit và TTL bản xuất. Người được xem số liệu tổng hợp không mặc định được tải toàn danh sách event.
+A dashboard button `Download all events` can create personal data copies even when raw bodies were excluded. Enforce policies by label, export permission, purpose, and recipients, with auditing and export TTLs. Users allowed to view aggregate figures should not automatically download raw event lists.
 
-## 18. Tình huống xuyên suốt: nền tảng học tập Spring Boot
+## 18. End-to-End Scenario: Spring Boot Learning Platform
 
-### 18.1. Bối cảnh trước khi tối thiểu hóa
+### 18.1. State Before Minimization
 
-Hệ thống có:
+System components:
 
-- `auth-service`: đăng nhập, MFA, reset mật khẩu.
-- `course-service`: hiển thị bài học và tiến độ.
-- `assessment-service`: nộp bài và chấm điểm.
-- `certificate-service`: cấp chứng chỉ.
-- `web-client`: RUM và analytics.
-- Các thành phần quan sát: agent, collector, metric/log/trace backend và một dịch vụ phát hiện an ninh.
+- `auth-service`: login, MFA, password reset.
+- `course-service`: display lessons and progress.
+- `assessment-service`: submit assignments and grade.
+- `certificate-service`: issue certificates.
+- `web-client`: RUM and analytics.
+- Observability stack: agents, collectors, metric/log/trace backends, and a security detection service.
 
-Sau một đợt sự cố, nhóm bật:
+After an incident, the team enabled:
 
-| Nguồn | Cấu hình dư thừa | Vấn đề |
+| Source | Excess Configuration | Issue |
 | --- | --- | --- |
-| Auth HTTP logs | Log toàn header/body đăng nhập | Token, cookie, password/OTP có thể bị lộ |
-| Trace | Span name chứa email học viên | PII nhân bản qua các dịch vụ |
-| API metrics | Tag `learner_id` | Cardinality lớn, dễ liên kết |
-| Assessment error | Serialize toàn DTO bài nộp | Lộ nội dung bài làm trong log |
-| Web analytics | Gửi full URL và form values | PII, query token và theo dõi vượt nhu cầu |
-| Session replay | Bật toàn bộ trang kể cả trang hồ sơ | Ghi hình dữ liệu cá nhân và nội dung người dùng |
-| Warehouse | Copy log thô để tạo dashboard | Bản sao mới, quyền rộng và retention không rõ |
-| Support ticket | Đính kèm log và screenshot production | Bản sao ngoài luồng telemetry chính |
+| Auth HTTP logs | Logs all login headers/bodies | Tokens, cookies, passwords/OTPs exposed |
+| Traces | Span name includes learner email | PII duplicated across services |
+| API metrics | `learner_id` tag | High cardinality, easy linkage |
+| Assessment errors | Serializes full submission DTO | Exposes assignment content in logs |
+| Web analytics | Sends full URLs and form values | PII, query tokens, off-purpose tracking |
+| Session replay | Enabled on all pages including profile | Records personal data and user content |
+| Warehouse | Copies raw logs to build dashboards | New copy, broad permissions, unclear retention |
+| Support tickets | Attaches production logs and screenshots | Copies outside main telemetry lifecycle |
 
-### 18.2. Thiết kế lại theo mục đích
+### 18.2. Redesigning by Purpose
 
-| Mục tiêu | Thu thập cần thiết | Không đưa vào |
+| Goal | Necessary Collection | Exclude |
 | --- | --- | --- |
-| SLO của API | Route chuẩn hóa, method, status class, histogram latency | Email, user ID, raw URL, body |
-| Tỷ lệ nộp bài lỗi | Event type, error code, request ref, service | Bài làm và thông tin liên hệ |
-| Phát hiện brute-force | Counters theo scope phù hợp, outcome, cửa sổ thời gian | Password và OTP, log mọi form input |
-| Điều tra đổi MFA | Audit actor/account refs, action, outcome, time | TOTP seed, recovery code |
-| RUM về tốc độ trang học | Route template, web vitals, browser family khi cần | Full DOM, form values, query token |
-| Báo cáo số lượt hoàn thành | Aggregate có định nghĩa và kiểm tra nhóm nhỏ | Sự kiện cá nhân chi tiết nếu không có mục đích |
-| Điều tra một sự cố hiếm | Debug scope giới hạn, request ref, safe error details | Raw payload không được phép, logging vô thời hạn |
+| API SLOs | Normalized route, method, status class, latency histogram | Email, user ID, raw URL, body |
+| Submission failure rate | Event type, error code, request ref, service | Assignment text and contact info |
+| Brute-force detection | Scoped counters, outcome, time window | Passwords and OTPs; logging all form inputs |
+| Investigate MFA changes | Audit actor/account refs, action, outcome, time | TOTP seeds, recovery codes |
+| RUM page speed | Route template, web vitals, browser family if needed | Full DOM, form values, query tokens |
+| Completion count reports | Defined aggregates with small-group checks | Detailed individual events lacking purpose |
+| Rare incident investigation | Scoped debug, request ref, safe error details | Unapproved raw payloads, indefinite logging |
 
-### 18.3. Mục tiêu thay đổi đo được
+### 18.3. Measurable Change Targets
 
-Đội dự án có thể định nghĩa:
+The project team can define:
 
-1. **0 trường bí mật xác thực** trong telemetry được phép (mục tiêu kiểm soát và test, không là tuyên bố không bao giờ có lỗi).
-2. Metric không có nhãn định danh người dùng/phiên hoặc URL động.
-3. Mỗi stream có purpose, owner, schema, recipient và retention.
-4. Giảm số series và lưu lượng bằng route chuẩn hóa/aggregation mà vẫn đáp ứng SLO.
-5. Mọi tính năng RUM/replay có cấu hình thu thập, masking và review theo trang.
-6. Không dùng raw log trong kho BI chỉ để tính số liệu tổng hợp.
-7. Debug tạm có lịch tự tắt và audit người bật.
-8. Có bài test đối chiếu các điểm phát sinh/collector/vendor, không chỉ test logger của ứng dụng.
+1. **0 authentication secrets** in permitted telemetry (a control and testing target, not claiming perfection).
+2. Metrics carry no user/session identifiers or dynamic URLs.
+3. Every stream has purpose, owner, schema, recipients, and retention.
+4. Reduce series count and volume via normalized routes/aggregation while meeting SLOs.
+5. All RUM/replay features have per-page collection, masking, and review configs.
+6. Stop using raw logs in BI warehouses merely to compute aggregate counts.
+7. Temporary debug has auto-expiry schedules and activation audits.
+8. Tests verify emission points/collectors/vendors, not just application logger calls.
 
-### 18.4. Sự cố A — token rò qua exception message
+### 18.4. Incident A — Token Leaked via Exception Message
 
-Một HTTP client nhận lỗi từ nhà cung cấp SSO. Exception message chứa raw URL có query token và được logger ghi tự động, rồi chuyển tới APM.
+An HTTP client receives an error from an SSO provider. The exception message contains a raw URL with a query token, auto-logged by the logger, and forwarded to APM.
 
-**Xử lý:**
+**Response:**
 
-1. Giới hạn tiếp tục phát sinh và lọc thông điệp lỗi tại nguồn/agent theo quy trình.
-2. Xác định loại credential, thời hạn và phạm vi bị ảnh hưởng; thực hiện thu hồi/rotation nếu cần.
-3. Rà soát log/APM, queue, snapshot và bản export mà tổ chức kiểm soát; xử lý retention/xóa hoặc hạn quyền.
-4. Cập nhật error handling: log error type và request ref, không log raw URL.
-5. Thêm regression test cho query chứa token, header Authorization và exception có input.
-6. Lưu bằng chứng điều tra theo quyền và thời hạn; không dán token vào ticket.
+1. Halt further emission and filter error messages at source/agent per runbook.
+2. Identify credential type, lifetime, and affected scope; revoke/rotate as needed.
+3. Inspect logs/APM, queues, snapshots, and exports controlled by the organization; execute retention/deletion or restrict access.
+4. Fix error handling: log error type and request ref, never raw URL.
+5. Add regression tests for token-bearing queries, Authorization headers, and input-carrying exceptions.
+6. Retain investigation evidence with proper permissions and duration; never paste tokens into tickets.
 
-Chỉ sửa logger **không xóa được dữ liệu đã gửi** vào các kho trước đó.
+Fixing the logger alone **does not erase data already sent** to earlier stores.
 
-### 18.5. Sự cố B — metrics tăng hàng triệu series
+### 18.5. Incident B — Metrics Explode into Millions of Series
 
-Một thay đổi code gắn `user_id` vào tag của histogram độ trễ. Sau đó metric backend báo chi phí và memory tăng mạnh.
+A code change attached `user_id` as a tag on latency histograms. Soon the metric backend reported sharp memory and cost spikes.
 
-**Nguyên nhân kép:** cardinality không giới hạn và dữ liệu liên kết cá nhân tràn vào hệ thống metrics.
+**Dual root cause:** unbounded cardinality and personally linkable data flooding metrics.
 
-**Khắc phục:** loại `user_id` khỏi metric tags, thay bằng `route_template` và `status_class`, rà soát retention/series đã tạo, thêm test kiểm tra allowed label keys và cảnh báo cardinality budget. Nếu thực sự cần phân tích riêng nhóm người học, tạo phép phân tích có purpose và phân quyền riêng, không dùng metric toàn hệ thống như kho dữ liệu hành vi.
+**Remediation:** remove `user_id` from metric tags, replace with `route_template` and `status_class`, review created series/retention, add tests checking allowed label keys and alerting on cardinality budgets. If per-cohort learner analysis is genuinely needed, create a purpose-scoped, permission-restricted analysis rather than turning system-wide metrics into a behavioral store.
 
-### 18.6. Sự cố C — session replay ghi nội dung bài làm
+### 18.6. Incident C — Session Replay Captures Assignment Submissions
 
-SDK RUM mặc định capture phần DOM có text area chứa đáp án của học viên. Dù đội ứng dụng đã tắt input-value logging trong Spring Boot, dữ liệu vẫn rời trình duyệt qua một SDK khác.
+The RUM SDK defaulted to capturing a DOM section containing a text area with learner answers. Although the app team disabled input-value logging in Spring Boot, data still left the browser via another SDK.
 
-**Khắc phục:** xác định trang có nội dung nhạy cảm, ngừng replay/thu thập ngoài phạm vi, cấu hình chặn trước khi truyền, kiểm tra payload trên trình duyệt thử nghiệm, rà soát nhà cung cấp và bản replay đã lưu, đánh giá trách nhiệm/thông báo phù hợp. Đây là bài học rằng **cần kiểm kê mọi nguồn telemetry chứ không chỉ backend logs**.
+**Remediation:** identify pages with sensitive content, halt out-of-scope replay/collection, configure pre-transmission blocking, inspect payloads in a test browser, coordinate with the vendor on stored replays, and assess appropriate obligations/notices. This shows **every telemetry source must be inventoried, not only backend logs**.
 
-### 18.7. Thiết kế hoàn chỉnh sau tối thiểu hóa
+### 18.7. Complete Post-Minimization Design
 
 ```mermaid
 flowchart LR
-    WEB["Web UI: vitals được giới hạn"] --> RUM["Approved RUM ingress"]
+    WEB["Web UI: bounded vitals"] --> RUM["Approved RUM ingress"]
     AUTH["Auth service"] --> INS["Allowlisted instrumentation"]
     COURSE["Course/Assessment service"] --> INS
     CERT["Certificate service"] --> INS
@@ -987,47 +987,47 @@ flowchart LR
     COL --> OPS[("Ops logs/traces: limited")]
     COL --> AUD[("Protected audit: purpose-specific")]
     MET --> DASH["SLO dashboards"]
-    OPS --> DEV["SRE/Engineering có quyền"]
-    AUD --> SEC["Security team có quyền"]
+    OPS --> DEV["Authorized SRE/Engineering"]
+    AUD --> SEC["Authorized Security team"]
     COL --> POLICY["Telemetry contracts / monitoring"]
 ```
 
-Đường telemetry phải được kiểm tra thêm ở các nhánh ít thấy trong sơ đồ như vendor buffers, DLQ, debug dumps, backup và file xuất.
+Telemetry paths must also be verified along less visible branches such as vendor buffers, DLQs, debug dumps, backups, and export files.
 
-## 19. Testing và kiểm chứng collection minimization
+## 19. Testing and Verifying Collection Minimization
 
-### 19.1. Ma trận test
+### 19.1. Test Matrix
 
-| Ca thử | Điều cần kiểm tra | Kết quả mong đợi |
+| Test Case | What to Inspect | Expected Outcome |
 | --- | --- | --- |
-| Login có password, OTP, bearer token | Logger, HTTP instrumentation, agent và collector | Không phát các giá trị bí mật |
-| Request URL chứa email hoặc reset token | Span name, HTTP log, RUM | Chỉ route template/URL đã an toàn |
-| Exception chứa raw input | Error event, stack trace | Không sao chép input nhạy cảm |
-| Nộp bài có văn bản riêng tư | Request DTO, error log, APM | Không có nội dung bài làm trong telemetry |
-| Thêm field mới vào event | Schema validation | Field chưa duyệt không tự đi vào pipeline |
-| Thêm tag `learner_id` vào metric | Metric validation/cardinality budget | Bị phát hiện/ngăn hoặc cảnh báo |
-| Tracing baggage có email | Propagation và collector | Không truyền/trữ thuộc tính ngoài policy |
-| OCR/session replay trang hồ sơ | DOM masking và SDK network payload | Không truyền nội dung hồ sơ nhạy cảm |
-| Debug mode bật theo ticket | Thời hạn, người duyệt, payload | Tự hết hạn; vẫn không log secret |
-| Collector không khả dụng | Buffer/retry/DLQ | Không tạo bản raw bí mật hoặc public fallback |
-| Metrics sampling/roll-up | Chất lượng SLO và nhóm nhỏ | Đủ tín hiệu, không suy diễn sai kết quả |
-| Security audit thay MFA | Integrity, actor/action/outcome, quyền | Có chứng cứ cần thiết, không có secret |
-| Vendor export dashboard | Quyền và bản xuất | Không cho người chỉ có quyền metrics tải audit chi tiết |
-| Hết retention | Hot index, archive, backup và vendor | Xử lý theo policy, trạng thái thực tế được xác minh |
-| Restore snapshot cũ | Quyền, retention, trường đã cấm | Không tái mở đường truy cập hay phát dữ liệu cũ ngoài policy |
-| Tập test/training cho detector | Tài liệu/bản ghi nguồn | Không copy credential hoặc hồ sơ thật không có mục đích |
+| Login with password, OTP, bearer token | Loggers, HTTP instrumentation, agents, collectors | Never emits secret values |
+| Request URL containing email or reset token | Span names, HTTP logs, RUM | Only safe route template/URL |
+| Exception containing raw input | Error events, stack traces | Does not copy sensitive input |
+| Assignment submission with private text | Request DTOs, error logs, APM | No submission text in telemetry |
+| New field added to event | Schema validation | Unreviewed field does not enter pipeline |
+| `learner_id` tag added to metric | Metric validation/cardinality budget | Detected/blocked or alerted |
+| Tracing baggage carrying email | Propagation and collector | Out-of-policy attributes neither passed nor stored |
+| OCR/session replay on profile page | DOM masking and SDK network payloads | Sensitive profile content not transmitted |
+| Ticket-scoped debug mode enabled | Expiry, approver, payload | Auto-expires; still never logs secrets |
+| Collector unavailable | Buffers/retries/DLQs | No raw secret copies or public fallbacks |
+| Metrics sampling/roll-up | SLO fidelity and small groups | Sufficient signal without misleading inference |
+| Security audit of MFA change | Integrity, actor/action/outcome, permissions | Required evidence present, zero secrets |
+| Vendor dashboard export | Permissions and exported files | Metrics-only viewer cannot download detailed audits |
+| Retention expired | Hot indexes, archives, backups, vendors | Handled per policy; actual state verified |
+| Old snapshot restored | Permissions, retention, banned fields | Does not reopen access or emit out-of-policy old data |
+| Test/training sets for detectors | Source documents/records | Does not copy real credentials or profiles needlessly |
 
-Test nên tạo **chuỗi giả lập** có định dạng tương tự secret và PII, không dùng mật khẩu hoặc token production. Đối với việc kiểm tra không ghi field, cần xem cả **payload ra khỏi nguồn và nơi nhận thực tế** bằng phương pháp thử có quyền, không chỉ tìm một câu log trong code.
+Tests should generate **mock strings** matching secret and PII shapes, never using production passwords or tokens. To verify fields are not recorded, inspect both **source egress payloads and actual sinks** with authorized testing, not just grepping one log call in code.
 
-### 19.2. Kiểm chứng negative và positive
+### 19.2. Negative and Positive Verification
 
-**Negative test:** xác nhận những gì **không được xuất hiện** (password, body, user ID tag, URL query, DOM nhạy cảm).
+**Negative tests:** confirm what **must never appear** (passwords, bodies, user ID tags, URL queries, sensitive DOM).
 
-**Positive test:** xác nhận hệ thống **vẫn quan sát được** những gì cần cho công việc (tỷ lệ 5xx theo route, p95/p99 latency, timeout dependency, số lần đăng nhập thất bại theo phạm vi được bảo vệ, audit thay MFA).
+**Positive tests:** confirm the system **still observes** what operations need (5xx rates by route, p95/p99 latency, dependency timeouts, scoped failed login counts, MFA change audits).
 
-Nếu chỉ chạy negative test rồi xóa sạch telemetry, đội vận hành có thể mất khả năng phục hồi sự cố. Nếu chỉ chạy positive test, việc thêm payload nhạy cảm vẫn có thể bị bỏ qua.
+Running only negative tests and wiping all telemetry blinds operations during incidents. Running only positive tests lets sensitive payload additions slip past undetected.
 
-### 19.3. Mẫu test schema theo allowlist
+### 19.3. Allowlist-Based Schema Test Pattern
 
 ```text
 assert keys(metric.tags)
@@ -1042,140 +1042,140 @@ assert not containsRawRequestBody(telemetryPayload)
 assert telemetryContract.hasPurposeAndRetention()
 ```
 
-Đây là **pseudocode test**, không phải khẳng định rằng một bộ quét secret có thể nhận ra mọi bí mật. Cần kết hợp cấu trúc code, schema, kiểm tra cấu hình SDK và dữ liệu thử nghiệm có chủ đích.
+This is **test pseudocode**, not claiming a secret scanner catches every secret. Combine code structure, schemas, SDK config inspection, and intentional test payloads.
 
-## 20. Chỉ số vận hành và review thay đổi
+## 20. Operational Metrics and Change Reviews
 
-### 20.1. Đo lượng và chất lượng
+### 20.1. Measuring Quantity and Quality
 
-| Chỉ số | Đo gì? | Không nên hiểu sai |
+| Metric | What It Measures? | Misinterpretation to Avoid |
 | --- | --- | --- |
-| Số telemetry streams có purpose/owner | Mức bao phủ inventory | Có record chưa bảo đảm policy được thực thi |
-| Tỷ lệ field theo allowlist | Kiểm soát schema | Không bảo đảm giá trị trong field an toàn nếu text tự do |
-| Số phát hiện secret/PII trong pipeline | Cảnh báo rò dữ liệu | Không phát hiện không chứng minh không có rò |
-| Cardinality/series per metric | Chi phí và độ hạt | Ít series không luôn bảo đảm đủ SLO |
-| Bytes/events per request | Khối lượng thu | Giảm bytes chưa chắc giảm dữ liệu nhạy cảm |
-| Error/trace diagnostic coverage | Tính hữu ích vận hành | Coverage cao với raw payload không phải mục tiêu |
-| Debug mode duration | Giới hạn xử lý tạm | Thời hạn ngắn không miễn yêu cầu bảo vệ secret |
-| Số session replay có phê duyệt | Quy mô thu nhạy cảm | Số ít vẫn cần masking và quản trị |
-| Tỷ lệ streams có retention/ACL đúng | Khả năng quản trị | Cấu hình cần kiểm tra ở nơi nhận và bản sao |
-| Số vendor/destination nhận dữ liệu | Diện chia sẻ | Giảm nơi nhận chưa đủ nếu mỗi nơi nhận full payload |
-| Thời gian khắc phục dữ liệu nhạy cảm bị log | Khả năng ứng phó | Cần tính các bản đã phát sinh trước khi sửa |
+| Telemetry streams with purpose/owner | Inventory coverage | Having a record does not guarantee policy enforcement |
+| Allowlist-compliant field ratio | Schema control | Does not guarantee free-text values inside fields are safe |
+| Secret/PII detections in pipeline | Data leak alerts | Zero detections does not prove zero leaks |
+| Cardinality/series per metric | Cost and granularity | Fewer series does not always ensure SLO fidelity |
+| Bytes/events per request | Collection volume | Fewer bytes does not always mean less sensitive data |
+| Error/trace diagnostic coverage | Operational utility | High coverage with raw payloads is not the goal |
+| Debug mode duration | Temporary processing limit | Short duration does not waive secret protection |
+| Approved session replay count | Sensitive capture scale | Even small numbers need masking and governance |
+| Streams with proper retention/ACLs | Governance readiness | Configs must be verified at sinks and copies |
+| Vendors/destinations receiving data | Sharing surface | Fewer destinations fail if each receives full payloads |
+| Time to remediate logged sensitive data | Response capability | Must cover records emitted prior to fix |
 
-### 20.2. Trigger review
+### 20.2. Review Triggers
 
-Những thay đổi nên kích hoạt xem lại telemetry contract:
+Changes that must trigger telemetry contract review:
 
-- Thêm event type/field hoặc tag metric.
-- Cập nhật SDK/agent, framework, HTTP logging filter hoặc APM config.
-- Bật distributed tracing, baggage, session replay, crash capture hoặc SQL parameter logging.
-- Ra mắt tính năng có dữ liệu cá nhân mới, như xác minh giấy tờ hoặc câu trả lời mở.
-- Chuyển service qua collector/vendor/region mới.
-- Tăng log level hoặc bật debug cho nhiều request.
-- Đổi retention, cấp quyền dashboard/export hoặc dùng dữ liệu cho mục đích mới.
-- Phát hiện bí mật trong log, biến động cardinality, phản ánh từ người dùng.
+- Adding event types/fields or metric tags.
+- Updating SDKs/agents, frameworks, HTTP logging filters, or APM configs.
+- Enabling distributed tracing, baggage, session replay, crash capture, or SQL parameter logging.
+- Launching features with new personal data, such as ID verification or open-ended answers.
+- Routing services through new collectors/vendors/regions.
+- Raising log levels or enabling debug for broad requests.
+- Changing retention, granting dashboard/export permissions, or reusing data for new purposes.
+- Discovering secrets in logs, cardinality spikes, or user reports.
 
-Không thay cấu hình thu thập ở production mà không ghi nhận nguồn thay đổi, người phê duyệt phù hợp, kiểm thử và phương án rollback đối với tình huống rủi ro.
+Never alter production collection configuration without recording change provenance, appropriate approvers, tests, and a rollback plan for risky cases.
 
-### 20.3. Chỉ số cân bằng
+### 20.3. Balanced Scorecard
 
-Một giải pháp tốt nên đồng thời:
+A strong solution simultaneously:
 
-1. Giảm dữ liệu cá nhân và secret thu thập/lan truyền.
-2. Giữ đủ khả năng theo dõi SLO và chẩn đoán lỗi.
-3. Không làm mất audit và security detection thật sự cần.
-4. Giảm cardinality, lưu lượng và chi phí hợp lý.
-5. Bảo đảm retention, quyền export và xóa vận hành đúng.
+1. Reduces collected and propagated personal data and secrets.
+2. Preserves enough visibility for SLO monitoring and error diagnostics.
+3. Preserves genuinely needed audits and security detections.
+4. Keeps cardinality, volume, and cost reasonable.
+5. Ensures retention, export permissions, and deletion operate properly.
 
-Không dùng riêng **“số GB đã giảm”** làm mục tiêu duy nhất; có thể giảm các log vô hại nhưng vẫn để một token nhạy cảm lọt vào trace.
+Never use **"GB reduced"** alone as the sole target; you could cut harmless logs while letting one sensitive token leak into traces.
 
-## 21. Các nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-| Nhầm lẫn | Vấn đề | Cách làm phù hợp |
+| Misconception | Problem | Appropriate Practice |
 | --- | --- | --- |
-| “Thu hết rồi redact sau là đủ.” | Bí mật đã qua SDK, agent, mạng và buffer | Giảm field ngay ở nguồn, collector là lớp bổ sung |
-| “Log chỉ lưu trong nội bộ nên không cần minimization.” | Nhiều người, hệ thống, backup hoặc vendor có thể truy cập | Phân loại log, purpose, ACL, retention và export |
-| “Hash email thì hoàn toàn vô danh.” | Có thể bị dò hoặc liên kết bằng khóa | Đánh giá pseudonymization, không tự hạ nhãn |
-| “Trace ID là thông tin cho phép đọc mọi dữ liệu.” | Trace là tham chiếu, không phải authorization | Phân quyền trace/log theo purpose và role |
-| “Baggage là nơi chia sẻ user profile thuận tiện.” | Lan truyền PII tới nhiều dịch vụ | Chỉ truyền thuộc tính được phép, không dùng làm chứng cứ phân quyền |
-| “Sampling 1% nghĩa là riêng tư.” | 1% vẫn có thể chứa secret; tail sampling đã thu trước | Loại secret, giới hạn nguồn và đường truyền |
-| “Metrics có user ID giúp debug hơn.” | Cardinality và khả năng theo dõi cá nhân tăng mạnh | Aggregate theo route/status; correlation riêng có quyền |
-| “Không thấy PII trong log nghĩa là an toàn.” | Có thể nằm ở trace, replay, crash, queue, vendor | Kiểm kê mọi nguồn và điểm nhận |
-| “Debug là ngoại lệ được log password.” | Secret lộ có thể trực tiếp chiếm quyền | Chỉ dùng mã lỗi, tham chiếu và dữ liệu được phê duyệt |
-| “Không thu IP thì không phát hiện được tấn công.” | Có những detection thực sự cần tín hiệu mạng | Thu tối thiểu trong security flow riêng có TTL/quyền |
-| “Audit và product analytics có cùng retention.” | Mục đích/nghĩa vụ khác nhau | Hợp đồng và retention theo từng signal |
-| “Session replay đã mask input thì không có PII.” | DOM text và phần dữ liệu render có thể nhạy cảm | Cấu hình/trắc nghiệm từng trang, mask trước truyền |
-| “Metric backend không phải dữ liệu cá nhân.” | Tags/series có thể chứa định danh | Kiểm soát cardinality và category |
-| “Tắt instrumentation SDK là đủ xử lý log đã lộ.” | Dữ liệu trước đó vẫn ở backend/backup/vender | Ứng phó sự cố và quản lý bản sao |
-| “Retention của nguồn tự áp cho mọi telemetry dẫn xuất.” | Index, queue và vendor có thời hạn khác | Quản trị vòng đời theo từng nơi nhận |
-| “Càng ít log thì càng an toàn.” | Có thể không phát hiện abuse/sự cố | Giữ telemetry đủ mục đích, tách security audit |
+| "Collect everything then redact later is enough." | Secrets traverse SDKs, agents, networks, and buffers | Trim fields at source; collectors are defense-in-depth |
+| "Logs stay internal so minimization is unneeded." | Many staff, systems, backups, or vendors may access | Classify logs, purpose, ACLs, retention, and exports |
+| "Hashed email is completely anonymous." | Can be guessed or linked via keys | Assess pseudonymization; never auto-downgrade labels |
+| "Trace ID grants permission to read everything." | Trace is a reference, not authorization | Role- and purpose-scope traces/logs |
+| "Baggage is a convenient place to share user profiles." | Spreads PII across many services | Carry only permitted attributes; never use as auth proof |
+| "1% sampling means privacy." | 1% still holds secrets; tail sampling already captured | Strip secrets; limit source and transit |
+| "Metrics with user IDs help debugging." | Cardinality and individual tracking explode | Aggregate by route/status; separate authorized correlation |
+| "No PII in logs means safe." | May reside in traces, replay, crash, queues, vendors | Inventory all sources and sinks |
+| "Debug is an exemption allowing password logging." | Leaked secrets directly enable takeover | Use error codes, references, and approved data only |
+| "Without collecting IPs attacks cannot be detected." | Some detections need network signals | Collect minimally in separate TTL/access-scoped security flows |
+| "Audits and product analytics share retention." | Different purposes and obligations | Per-signal contracts and retention |
+| "Session replay masked inputs so zero PII." | DOM text and rendered data can be sensitive | Configure/test per page; mask before transmit |
+| "Metric backends are not personal data." | Tags/series can hold identifiers | Control cardinality and categories |
+| "Disabling SDK instrumentation fixes leaked logs." | Earlier data remains in backends/backups/vendors | Incident response and copy handling |
+| "Source retention auto-applies to all derived telemetry." | Indexes, queues, and vendors have different lifespans | Manage lifecycle per destination |
+| "Fewer logs always mean safer." | May blind abuse/incident detection | Keep purpose-sufficient telemetry; separate security audits |
 
-## 22. Bài tập thực hành
+## 22. Practical Exercise
 
-Một ứng dụng Spring Boot vận hành hệ thống học tập có ba luồng: đăng nhập, nộp bài và xem video bài giảng. Hiện tại:
+A Spring Boot application runs a learning platform with three flows: login, assignment submission, and video lesson viewing. Currently:
 
-- Backend HTTP logging ghi header và body với mọi request.
-- Micrometer có tag `userId`, `fullPath`, `status`.
-- Distributed tracing thêm `learnerEmail` vào mỗi span và truyền qua baggage.
-- Browser SDK thu toàn URL, DOM snapshot và session replay mặc định.
-- Security team dùng log đăng nhập để phát hiện brute-force.
-- Data team sao chép log thô sang warehouse để tính tỷ lệ học viên hoàn thành khóa.
-- Hệ thống support tải file log vào ticket.
+- Backend HTTP logging logs headers and bodies on all requests.
+- Micrometer carries `userId`, `fullPath`, `status` tags.
+- Distributed tracing attaches `learnerEmail` to every span and propagates it via baggage.
+- Browser SDK captures full URLs, DOM snapshots, and session replay by default.
+- Security team uses login logs for brute-force detection.
+- Data team copies raw logs to the warehouse to compute course completion rates.
+- Support system attaches log files into tickets.
 
-### Yêu cầu
+### Requirements
 
-1. Lập inventory tất cả nguồn và nơi nhận telemetry, gồm SDK, agent, collector, queue, dashboard, warehouse, vendor, backup và ticket.
-2. Gắn `purpose_id` cho từng stream; nêu stream nào đang trộn hai mục đích.
-3. Tạo purpose–field matrix cho SLO, debug nộp bài, brute-force detection và báo cáo hoàn thành.
-4. Chỉ ra ít nhất mười field không nên phát trên các stream đang có.
-5. Thay `fullPath` thành `route_template` và giải thích lợi ích.
-6. Với 4 method, 5 status class và 50.000 user IDs, tính số tổ hợp series lý thuyết nếu gắn cả ba chiều; so với phương án dùng 25 route templates.
-7. Thiết kế log nộp bài thất bại không chứa nội dung bài làm nhưng vẫn tìm được mã lỗi.
-8. Nêu cách giữ tín hiệu chống brute-force trong security flow mà không log password, OTP hoặc raw body.
-9. Giải thích khác nhau giữa head sampling và tail sampling về thời điểm dữ liệu đã được thu.
-10. Đề xuất kiểm soát cho RUM/session replay ở trang hồ sơ và trang soạn bài.
-11. Viết schema allowlist cho một metric và một log event, có source, purpose, owner, retention.
-12. Thiết kế kiểm thử khi developer vô tình thêm email vào trace baggage.
-13. Nêu cách xây dashboard hoàn thành khóa từ dữ liệu nghiệp vụ tổng hợp thay vì lưu raw log.
-14. Mô tả ứng phó khi token thật đã lọt vào log của APM vendor.
-15. Thiết kế retention, quyền truy cập, export policy và khả năng xử lý xóa cho ba loại stream.
-16. Nêu các chỉ số để chứng minh telemetry đã giảm PII mà vẫn duy trì chất lượng quan sát.
+1. Inventory all telemetry sources and sinks, including SDKs, agents, collectors, queues, dashboards, warehouse, vendors, backups, and tickets.
+2. Assign `purpose_id` to each stream; identify streams mixing two purposes.
+3. Build a purpose–field matrix for SLOs, submission debugging, brute-force detection, and completion reporting.
+4. Identify at least ten fields that should not be emitted on existing streams.
+5. Replace `fullPath` with `route_template` and explain the benefits.
+6. Given 4 methods, 5 status classes, and 50,000 user IDs, calculate theoretical series combinations with all three dimensions; compare with 25 route templates.
+7. Design a failed-submission log omitting assignment contents while still identifying error codes.
+8. Explain how to retain brute-force signals in security flows without logging passwords, OTPs, or raw bodies.
+9. Explain the difference between head sampling and tail sampling regarding when data has already been collected.
+10. Propose controls for RUM/session replay on profile pages and assignment-editor pages.
+11. Write an allowlist schema for one metric and one log event with source, purpose, owner, and retention.
+12. Design a test catching a developer accidentally adding email to trace baggage.
+13. Explain how to build the course-completion dashboard from aggregated business data instead of raw logs.
+14. Describe incident response when a real token leaked into an APM vendor's logs.
+15. Design retention, access rights, export policies, and deletion handling for three stream types.
+16. List metrics proving telemetry reduced PII while maintaining observability quality.
 
-### Gợi ý đối chiếu
+### Reference Guidance
 
-Với ví dụ ở câu 6, `4 × 5 × 50.000 = 1.000.000` tổ hợp series lý thuyết khi có `userId`; dùng 25 route templates sẽ còn `4 × 5 × 25 = 500`, nếu các tag khác không thay đổi. Không dùng kết quả này để suy ra dung lượng thực tế nếu chưa biết phân bố traffic và backend.
+For Question 6, `4 × 5 × 50,000 = 1,000,000` theoretical series combinations with `userId`; using 25 route templates yields `4 × 5 × 25 = 500`, assuming other tags unchanged. Do not extrapolate storage size from this without knowing traffic distribution and backend storage details.
 
-Một phương án tốt phải **giảm phát sinh thông tin cá nhân trước khi vào telemetry**, giữ đúng metric/log/audit để tìm lỗi và phát hiện tấn công, bảo vệ điểm thu và nơi nhận, có retention và khả năng xử lý bản sao đã tồn tại. “Đã bật sampling” hoặc “đã hash email” không phải đáp án đầy đủ.
+A solid solution **reduces personal data emission before entering telemetry**, retains the right metrics/logs/audits to debug and detect attacks, protects ingress and sinks, and enforces retention plus handling of existing copies. "Sampling enabled" or "emails hashed" are incomplete answers.
 
-### Checklist triển khai Giảm dữ liệu telemetry
+### Telemetry Data Minimization Implementation Checklist
 
-- [ ] Đã kiểm kê logs, metrics, traces, security audit, analytics, RUM, replay, crash và debug dumps.
-- [ ] Mỗi stream có purpose, owner, schema version, nơi nhận và retention.
-- [ ] Đã phân biệt sự kiện nghiệp vụ chính với telemetry vận hành.
-- [ ] Không mặc định log request/response body hoặc sensitive headers.
-- [ ] Có allowlist trường tại nơi phát sinh và kiểm tra ở collector/backend.
-- [ ] Password, OTP, recovery code, bearer token và signing secret không được đưa vào telemetry.
-- [ ] Không dùng email, user ID, session ID, raw URL hoặc request ID làm metric label.
-- [ ] Route/span names được chuẩn hóa; không chứa path/query cá nhân.
-- [ ] Trace baggage và custom headers đã được kiểm tra lan truyền.
-- [ ] Error events dùng mã lỗi an toàn thay vì raw input/exception message khi có thể.
-- [ ] Đã đánh giá PII/secret trong SQL bind params, logs của thư viện, APM và crash capture.
-- [ ] Sampling/aggregation được chọn theo purpose, không coi là thay thế redaction và quyền.
-- [ ] Security audit giữ tín hiệu cần thiết, không thu bí mật xác thực.
-- [ ] Browser SDK không tự thu DOM, form, query string hoặc replay rộng ngoài chính sách.
-- [ ] Session replay có kiểm soát thu/masking trước khi truyền, test theo trang và quyền xem chặt.
-- [ ] Collector, retry buffer, queue, DLQ, archive và vendor được kiểm kê/giới hạn.
-- [ ] Backend telemetry được phân quyền theo signal/category, không mặc định một quyền cho tất cả.
-- [ ] Debug logging có scope, người chịu trách nhiệm và hạn tự tắt.
-- [ ] Đã xác định lifecycle cho raw events, roll-up, index, archive, backup và bản export.
-- [ ] Có test âm tính chống PII/secret và test dương tính bảo đảm đủ SLO/security evidence.
-- [ ] Có kiểm tra khi thay SDK, thêm event/field, đổi vendor, bật logging và phát hiện data leak.
-- [ ] Có quy trình ứng phó khi dữ liệu nhạy cảm đã vào telemetry, xử lý bản sao và bằng chứng đóng.
+- [ ] Inventoried logs, metrics, traces, security audits, analytics, RUM, replay, crashes, and debug dumps.
+- [ ] Every stream has purpose, owner, schema version, recipients, and retention.
+- [ ] Primary business events are separated from operational telemetry.
+- [ ] Request/response bodies and sensitive headers are not logged by default.
+- [ ] Source-side field allowlists exist and are verified at collectors/backends.
+- [ ] Passwords, OTPs, recovery codes, bearer tokens, and signing secrets never enter telemetry.
+- [ ] Email, user ID, session ID, raw URL, and request ID are not used as metric labels.
+- [ ] Route/span names are normalized; no personal paths/queries.
+- [ ] Trace baggage and custom headers are checked for propagation.
+- [ ] Error events use safe error codes instead of raw inputs/exception messages where feasible.
+- [ ] PII/secrets in SQL bind params, library logs, APM, and crash capture are assessed.
+- [ ] Sampling/aggregation match purpose, never substituting for redaction and authorization.
+- [ ] Security audits keep needed signals without capturing auth secrets.
+- [ ] Browser SDKs do not auto-capture DOM, forms, query strings, or broad replays out of policy.
+- [ ] Session replay has pre-transmit capture/masking controls, per-page tests, and strict viewers.
+- [ ] Collectors, retry buffers, queues, DLQs, archives, and vendors are inventoried/bounded.
+- [ ] Telemetry backends enforce permissions per signal/category, not one global role for all.
+- [ ] Debug logging has scope, accountable owner, and auto-expiry.
+- [ ] Lifecycles exist for raw events, roll-ups, indexes, archives, backups, and exports.
+- [ ] Negative tests block PII/secrets and positive tests confirm sufficient SLO/security evidence.
+- [ ] Checks run upon SDK changes, added events/fields, vendor changes, logging toggles, and data leaks.
+- [ ] Incident response exists for sensitive data entering telemetry, handling copies, and closing with evidence.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-**Giảm dữ liệu telemetry là thiết kế đo lường vừa đủ, không phải xóa toàn bộ tín hiệu quan sát.** Một hệ thống tốt xác định mục đích trước, chọn độ hạt phù hợp, tránh phát thông tin nhạy cảm tại nguồn, phân luồng security audit riêng và chỉ lưu/cho truy cập trong thời hạn cần thiết. **“Không thu” mạnh hơn “đã thu rồi cố che”, nhưng vẫn cần kiểm chứng đủ khả năng chẩn đoán và bảo vệ an ninh.**
+**Telemetry data minimization is right-sized observability design, not wiping out all monitoring signals.** Strong systems define purpose first, pick matching granularity, avoid emitting sensitive info at the source, isolate security audits, and limit storage and access to needed durations. **"Not collecting" is stronger than "collecting then trying to mask", yet sufficient diagnostic capability and security protection must still be verified.**
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, quy trình cốt lõi là **inventory telemetry → purpose–field contract → allowlist và giảm độ hạt ở instrumentation → sampling/aggregation hợp lý → lọc và phân loại theo người nhận → hạn chế dashboard/export → retention, xóa, log, backup, dữ liệu kiểm thử và review liên tục**. Hãy đo thành công qua cả **mức giảm dữ liệu nhạy cảm lẫn chất lượng vận hành**, thay vì chỉ giảm số dòng log hoặc số GB.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, the core workflow is **telemetry inventory → purpose–field contract → allowlists and granularity reduction in instrumentation → sensible sampling/aggregation → filtering and classification by recipient → dashboard/export restrictions → retention, deletion, logs, backups, test data, and continuous review**. Measure success by both **sensitive data reduction and operational quality**, rather than just fewer log lines or fewer gigabytes.
 
-**Tài liệu tham khảo định hướng:** OpenTelemetry concepts về signals, attributes và context propagation; Micrometer metrics instrumentation; OWASP Logging Cheat Sheet và các hướng dẫn bảo vệ dữ liệu nhạy cảm trong log; NIST Privacy Framework về minimization và quản trị rủi ro; NIST SP 800-53 về audit, access control và bảo vệ thông tin. Các event, cấu hình, mã Java và số liệu trong bài phục vụ học tập; khi triển khai phải xác minh phiên bản framework/SDK, schema thực tế, chính sách tổ chức và nghĩa vụ áp dụng.
+**Directional References:** OpenTelemetry concepts on signals, attributes, and context propagation; Micrometer metrics instrumentation; OWASP Logging Cheat Sheet and sensitive data logging protection guides; NIST Privacy Framework on minimization and risk governance; NIST SP 800-53 on audit, access control, and information protection. Events, configurations, Java code, and numbers in this lesson are for educational use; production deployments must verify exact framework/SDK versions, schemas, organizational policies, and applicable obligations.

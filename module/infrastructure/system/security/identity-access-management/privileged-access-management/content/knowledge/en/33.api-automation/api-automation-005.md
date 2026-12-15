@@ -1,131 +1,131 @@
 # Ephemeral API token
 
-## 1. Vì sao automation PAM cần token có vòng đời ngắn?
+## 1. Why does PAM automation need short-lived tokens?
 
-Một pipeline triển khai cần gọi PAM để lấy credential của một tài khoản dịch vụ. Một tác vụ bảo trì cần mở phiên quản trị trong mười phút. Một hệ thống ứng phó sự cố cần gọi API để thu hồi quyền của tài khoản bị nghi xâm nhập. Nếu các tác vụ này dùng chung một API key quản trị tồn tại nhiều tháng, việc lộ key trong log, biến môi trường hoặc máy chạy job có thể biến một sự cố ngắn thành quyền truy cập kéo dài.
+A deployment pipeline needs to call PAM to retrieve credentials for a service account. A maintenance job needs to open an administrative session for ten minutes. An incident response system needs to call an API to revoke privileges of a suspected compromised account. If these tasks share an administrative API key lasting many months, exposing the key in logs, environment variables, or job runners can turn a brief incident into prolonged access.
 
-**Ephemeral API token** là token được cấp cho một nhu cầu cụ thể, có thời hạn ngắn và được thiết kế để hết giá trị sau khi nhu cầu đó kết thúc. Trong PAM, token nên gắn với một danh tính automation đã được xác minh, một công việc, một tập quyền tối thiểu và một đích sử dụng rõ ràng. Token không phải bằng chứng rằng mọi hành động của công việc đều đã được phê duyệt.
+An **ephemeral API token** is a token issued for a specific need, with a short lifetime, designed to lose value once that need ends. In PAM, the token should bind to a verified automation identity, a job, a minimal permission set, and a clear intended audience. The token is not proof that every action of the job has been approved.
 
-Ví dụ, job `deploy-orders-742` chỉ được đọc một secret phục vụ triển khai trong năm phút. Token của job này không được tạo tài khoản quản trị, sửa policy PAM, đọc toàn bộ vault hoặc được dùng cho một API khác. Sau khi job kết thúc, tổ chức có thể lần theo ai đã cho phép, workload nào nhận token, token đã được dùng ở đâu và credential lấy ra đã được xử lý ra sao.
+For example, job `deploy-orders-742` is permitted only to read one deployment secret for five minutes. This job's token must not create administrative accounts, edit PAM policies, read the entire vault, or be used against another API. After the job finishes, the organization can trace who authorized it, which workload received the token, where the token was used, and how the retrieved credential was handled.
 
-Token ngắn hạn là một phần của kiểm soát quyền đặc biệt: kiểm kê danh tính, least privilege, quyền đúng thời điểm, quản lý credential trong vault, giám sát và lưu bằng chứng. Nó không tự thay thế các kiểm soát đó.
+Short-lived tokens are one part of privileged access control: identity inventory, least privilege, just-in-time access, vault credential management, monitoring, and evidence retention. They do not replace those controls by themselves.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt thời hạn token với thời hạn phê duyệt, lease credential và thời lượng phiên quản trị.
-- Thiết kế yêu cầu cấp token theo workload, job, scope, tài nguyên và audience.
-- Giải thích khác biệt giữa hết hạn, thu hồi, gia hạn, cấp lại và sử dụng một lần.
-- Tích hợp token vào automation mà không tạo ra một credential dài hạn mới thiếu kiểm soát.
-- Xây dựng luồng kiểm toán và xử lý sự cố cho token bị lộ hoặc bị dùng ngoài phạm vi.
+- Distinguish token lifetime from approval duration, credential lease, and administrative session duration.
+- Design token issuance requests by workload, job, scope, resource, and audience.
+- Explain differences among expiration, revocation, renewal, re-issuance, and single use.
+- Integrate tokens into automation without creating a new uncontrolled long-lived credential.
+- Build audit flows and incident response for exposed or out-of-scope token usage.
 
-## 2. Ngắn hạn là thuộc tính thời gian, không phải toàn bộ mô hình bảo mật
+## 2. Short-lived is a time attribute, not the entire security model
 
-Một bearer token có thể được sử dụng bởi bên đang giữ nó, trừ khi hệ thống yêu cầu thêm bằng chứng ràng buộc với người gửi. Nếu token bị đánh cắp khi còn hiệu lực, kẻ giữ token có thể thử sử dụng quyền của nó. TTL ngắn làm giảm khoảng thời gian có thể sử dụng token, nhưng không ngăn được mọi lần sử dụng trái phép trong khoảng thời gian ấy.
+A bearer token can be used by whoever holds it, unless the system requires additional sender-binding proof. If a token is stolen while still valid, the holder can try to exercise its privileges. A short TTL reduces the usable window; it does not prevent unauthorized usage within that window.
 
-Cần xem xét đồng thời các chiều sau:
+Consider all of the following dimensions simultaneously:
 
-| Chiều kiểm soát | Câu hỏi thiết kế | Ví dụ trong automation PAM |
+| Control dimension | Design question | Example in PAM automation |
 |---|---|---|
-| Danh tính | Ai hoặc workload nào được nhận token? | Workload triển khai từ môi trường production đã được xác minh |
-| Quyền | Token cho phép hành động nào? | Chỉ `credential:read`, không có quyền thay đổi policy |
-| Tài nguyên | Quyền áp dụng cho đối tượng nào? | Chỉ secret `orders-db/deploy` trong vault production |
-| Đích nhận | API nào được phép chấp nhận token? | API credential của PAM, không phải API quản trị danh tính |
-| Thời gian | Token được chấp nhận trong khoảng nào? | Năm phút và không vượt quá cửa sổ quyền JIT |
-| Ngữ cảnh | Yêu cầu phải thuộc công việc nào? | Job `deploy-orders-742`, môi trường production |
-| Ràng buộc sử dụng | Có cần chứng minh bên gửi hoặc giới hạn lần dùng? | Khóa workload được kiểm chứng hoặc token redeem một lần |
-| Thu hồi và bằng chứng | Có thể ngừng chấp nhận và truy vết thế nào? | Thu hồi grant, ghi nhận token ID và quyết định của API |
+| Identity | Who or which workload may receive the token? | Deployment workload from a verified production environment |
+| Permissions | Which actions does the token allow? | Only `credential:read`, no policy-modification rights |
+| Resource | Which object does the permission apply to? | Only secret `orders-db/deploy` in the production vault |
+| Audience | Which API is permitted to accept the token? | PAM credential API, not the identity administration API |
+| Time | During which window is the token accepted? | Five minutes and never exceeding the JIT grant window |
+| Context | Which job must the request belong to? | Job `deploy-orders-742`, production environment |
+| Usage constraints | Is sender proof or usage count limit required? | Verified workload key or single-use redemption token |
+| Revocation and evidence | How can acceptance stop and usage be traced? | Revoke grant, log token ID and API decisions |
 
-Đặt TTL là 60 giây nhưng cho phép đọc mọi secret vẫn tạo ra phạm vi thiệt hại lớn. Ngược lại, scope rất hẹp nhưng token có thể được gia hạn vô thời hạn cũng tạo ra quyền thường trực trên thực tế.
+Setting a 60-second TTL while allowing reads of every secret still creates a large blast radius. Conversely, a very narrow scope whose token can be renewed indefinitely effectively creates standing access.
 
-### 2.1. Các dạng credential thường bị nhầm với nhau
+### 2.1. Credential types commonly confused with each other
 
-| Khái niệm | Ý nghĩa | Điểm cần tránh suy diễn |
+| Concept | Meaning | Inference to avoid |
 |---|---|---|
-| API key tĩnh | Credential dùng để gọi API, thường tồn tại đến khi bị thay hoặc thu hồi | Tên gọi “key” không cho biết thời hạn hay mức quyền |
-| Access token ngắn hạn | Credential được API chấp nhận trong một khoảng thời gian hạn chế | Không mặc nhiên dùng một lần hoặc thu hồi tức thì |
-| Token một lần | Token chỉ được redeem thành công một lần theo cơ chế phía server | TTL ngắn không tự tạo ra tính chất một lần |
-| Refresh credential | Credential có thể dùng để xin access token mới | Có thể sống lâu hơn access token và cần bảo vệ chặt |
-| Lease credential | Khoảng thời gian quản lý một credential do vault cấp hoặc cho mượn | Hết hạn token gọi vault không bảo đảm credential lấy ra đã mất hiệu lực |
-| Grant JIT | Quyền được phê duyệt có giới hạn thời gian và phạm vi | Token không được kéo dài grant khi grant hết hạn |
-| Phiên đặc quyền | Phiên truy cập đang hoạt động trên hệ thống đích | Phiên có thể tiếp tục sau lúc token mở phiên hết hạn nếu thiếu kiểm soát riêng |
+| Static API key | Credential used to call an API, typically lasting until rotated or revoked | The word "key" indicates neither lifetime nor privilege level |
+| Short-lived access token | Credential accepted by an API for a bounded period | Not implicitly single-use or instantly revocable |
+| Single-use token | Token permitted to be redeemed successfully once via server-side state | Short TTL does not automatically create single-use semantics |
+| Refresh credential | Credential usable to request new access tokens | Can live longer than access tokens and requires tight protection |
+| Credential lease | Management period of a credential issued or loaned by a vault | Vault API token expiration does not guarantee the retrieved credential lost validity |
+| JIT grant | Approved privilege with bounded time and scope | Tokens must not extend grants once grants expire |
+| Privileged session | Active access session on a target system | Sessions may continue after session-opening tokens expire unless separately controlled |
 
-“Ephemeral” cần được chuyển thành yêu cầu có thể kiểm chứng: thời hạn tối đa bao lâu, ai cấp, phạm vi nào, điều kiện cấp lại, cách chấm dứt và bằng chứng cần giữ.
+"Ephemeral" must translate into verifiable requirements: maximum lifetime, issuer, scope, re-issuance conditions, termination method, and evidence to retain.
 
-## 3. Mô hình tin cậy của luồng cấp token
+## 3. Trust model of the token issuance flow
 
-Một thiết kế cơ bản gồm năm thành phần:
+A basic design has five components:
 
-1. **Workload**: pipeline, runner hoặc dịch vụ tự động cần thực hiện công việc.
-2. **Bộ xác minh danh tính**: kiểm tra bằng chứng workload, danh tính dịch vụ hoặc cơ chế bootstrap được chấp nhận.
-3. **Bộ cấp token và quyết định policy**: đối chiếu danh tính, job, quyền và phê duyệt để cấp token phù hợp.
-4. **API tài nguyên PAM**: nhận token và thực thi kiểm soát trên từng yêu cầu.
-5. **Hệ thống bằng chứng**: liên kết sự kiện cấp, sử dụng, từ chối, thu hồi và kết quả tác vụ.
+1. **Workload**: pipeline, runner, or automated service needing to perform work.
+2. **Identity verifier**: checks workload proof, service identity, or accepted bootstrap mechanism.
+3. **Token issuer and policy decision point**: cross-checks identity, job, privileges, and approvals to issue an appropriate token.
+4. **PAM resource API**: receives the token and enforces controls on each request.
+5. **Evidence system**: correlates issuance, usage, denial, revocation, and task outcome events.
 
 ```mermaid
 sequenceDiagram
-    participant W as Workload triển khai
-    participant I as Bộ cấp token / policy
-    participant P as API PAM
-    participant V as Vault / hệ thống đích
-    participant A as Nhật ký kiểm toán
-    W->>I: Bằng chứng workload + yêu cầu theo job
-    I->>I: Xác minh danh tính, grant, scope và thời hạn
-    I-->>W: Token ngắn hạn, quyền bị giới hạn
-    I->>A: Sự kiện cấp token, không chứa token
-    W->>P: Token + yêu cầu đến tài nguyên cụ thể
-    P->>P: Kiểm tra token và authorization cho yêu cầu
-    P->>V: Thao tác được cho phép
-    V-->>P: Kết quả / credential theo policy riêng
-    P->>A: Quyết định và kết quả, đã che dữ liệu nhạy cảm
-    P-->>W: Kết quả
-    W->>I: Thông báo kết thúc job / yêu cầu thu hồi
-    I->>A: Kết quả thu hồi và trạng thái grant
+    participant W as Deployment workload
+    participant I as Token issuer / policy
+    participant P as PAM API
+    participant V as Vault / target system
+    participant A as Audit log
+    W->>I: Workload proof + job-scoped request
+    I->>I: Verify identity, grant, scope, and lifetime
+    I-->>W: Short-lived, restricted-privilege token
+    I->>A: Token issuance event, without token
+    W->>P: Token + request to specific resource
+    P->>P: Validate token and request authorization
+    P->>V: Permitted operation
+    V-->>P: Result / credential per separate policy
+    P->>A: Decision and result, sensitive data masked
+    P-->>W: Result
+    W->>I: Job completion notice / revocation request
+    I->>A: Revocation outcome and grant state
 ```
 
-Sơ đồ là mô hình logic, không phải cam kết rằng mọi sản phẩm đều có một endpoint tương ứng. Bộ cấp token, policy engine và API PAM có thể được triển khai trong cùng một hệ thống hoặc nhiều hệ thống.
+The diagram is a logical model, not a guarantee that every product exposes a matching endpoint. The token issuer, policy engine, and PAM API may be deployed in one system or multiple systems.
 
-### 3.1. Bài toán bootstrap: lấy gì để xin token đầu tiên?
+### 3.1. The bootstrap problem: what is presented to request the first token?
 
-Workload phải chứng minh danh tính trước khi nhận token. Nếu runner dùng một API key quản trị cố định để xin token ngắn hạn, credential dài hạn đó vẫn là điểm rủi ro quan trọng. Việc đổi tên credential thành “bootstrap secret” không làm nó ít quyền hơn.
+The workload must prove its identity before receiving a token. If a runner uses a fixed administrative API key to request short-lived tokens, that long-lived credential remains a critical risk point. Renaming the credential "bootstrap secret" does not reduce its privilege.
 
-Các hướng thiết kế có thể gồm:
+Design directions can include:
 
-- Danh tính workload được nền tảng cấp và được bộ cấp token xác minh.
-- Danh tính máy hoặc dịch vụ được quản lý, có cơ chế chứng minh quyền sở hữu.
-- Chứng thư hoặc credential bootstrap nằm trong cơ chế lưu trữ được bảo vệ, có giới hạn quyền cấp token và chu kỳ thay thế.
+- Platform-issued workload identity verified by the token issuer.
+- Managed machine or service identity with proof-of-possession mechanisms.
+- Bootstrap certificates or credentials held in protected storage with restricted token-issuance scope and rotation cycles.
 
-Mục tiêu là giảm số secret dài hạn do ứng dụng tự giữ. Không thể bỏ qua gốc tin cậy: cần quản lý khóa, danh tính nền tảng và quan hệ tin cậy giữa bên phát hành bằng chứng với bên cấp token.
+The goal is reducing long-lived secrets held directly by applications. The root of trust cannot be eliminated: keys, platform identities, and trust relationships between proof issuers and token issuers must be governed.
 
-Ví dụ, chỉ kiểm tra chuỗi tên `production` do job tự gửi là không đủ. Hệ thống phải đối chiếu nó với bằng chứng danh tính đáng tin cậy, môi trường chạy đã được xác minh và policy của tổ chức. Tương tự, một `job_id` trong request body phục vụ liên kết nghiệp vụ nhưng không tự chứng minh rằng caller sở hữu job đó.
+For example, checking only the string name `production` sent by the job itself is insufficient. The system must verify it against trustworthy identity proof, verified execution environment, and organizational policy. Similarly, a `job_id` in the request body serves business correlation but does not prove by itself that the caller owns that job.
 
-### 3.2. Quyền hiệu lực phải là phần giao của các giới hạn
+### 3.2. Effective privilege must be the intersection of limits
 
-Một cách tư duy hữu ích là:
+A helpful mental model is:
 
 ```text
-Quyền hiệu lực
-  = quyền nền của danh tính
-    ∩ quyền trong grant/phê duyệt còn hiệu lực
-    ∩ quyền token yêu cầu và được cấp
-    ∩ policy tài nguyên tại thời điểm xử lý
-    ∩ điều kiện ngữ cảnh còn thỏa mãn
+Effective privilege
+  = baseline identity permissions
+    ∩ permissions in valid grant/approval
+    ∩ permissions requested and granted for the token
+    ∩ resource policy at processing time
+    ∩ contextual conditions still satisfied
 ```
 
-Ký hiệu này mô tả các ràng buộc phải cùng được đáp ứng, không phải thuật toán có thể thay thế authorization thực tế. Không được cộng quyền từ các nguồn mà bỏ qua điều kiện hạn chế của chúng.
+This notation expresses constraints that must hold simultaneously, not an algorithm replacing real authorization. Never union permissions from sources while dropping their limiting conditions.
 
-Nếu workload chỉ được triển khai ứng dụng Orders, yêu cầu cấp token cho secret của hệ thống Payroll phải bị từ chối. Nếu grant chỉ cho đọc credential, token không được thêm quyền tạo account dù caller gửi scope đó trong yêu cầu.
+If a workload is only permitted to deploy the Orders application, a token request for Payroll system secrets must be denied. If the grant only allows reading credentials, the token must not add account-creation rights even if the caller passes that scope in the request.
 
-## 4. Thiết kế hợp đồng cấp token
+## 4. Designing the token issuance contract
 
-Yêu cầu cấp token cần đủ thông tin để server đưa ra quyết định, nhưng client không được tự quyết định quyền cuối cùng.
+Token issuance requests need enough information for the server to decide, while clients must never unilaterally decide final privileges.
 
-Ví dụ dưới đây là **hợp đồng minh họa**, không phải API chuẩn của một nhà cung cấp. Tên endpoint và field phải được ánh xạ theo triển khai thực tế. Các giá trị trong dấu `<...>` là chỗ giữ chỗ, không phải credential để chạy thử.
+The example below is an **illustrative contract**, not a vendor standard API. Endpoint and field names must map to the actual implementation. Values in `<...>` are placeholders, not runnable credentials.
 
 ```http
 POST /example/pam/token-requests HTTP/1.1
 Host: pam.example.invalid
 Content-Type: application/json
-Authorization: Bearer <bang-chung-workload-khong-phai-token-PAM>
+Authorization: Bearer <workload-proof-not-PAM-token>
 
 {
   "audience": "pam-credential-api",
@@ -138,13 +138,13 @@ Authorization: Bearer <bang-chung-workload-khong-phai-token-PAM>
 }
 ```
 
-Server phải kiểm tra danh tính và tính hợp lệ của bằng chứng trước khi tin bất kỳ field nào. `requested_actions` và `requested_ttl_seconds` là đề nghị của client; policy có thể từ chối hoặc cấp mức hẹp hơn, ngắn hơn. Client phải đọc và kiểm tra kết quả cấp, không giả định rằng yêu cầu luôn được đáp ứng nguyên vẹn.
+The server must verify identity and proof validity before trusting any field. `requested_actions` and `requested_ttl_seconds` are client requests; policy may reject or issue narrower, shorter limits. Clients must read and check the issued response rather than assuming the request was granted intact.
 
-Ví dụ phản hồi:
+Example response:
 
 ```json
 {
-  "access_token": "<token-bi-mat-chi-hien-thi-minh-hoa>",
+  "access_token": "<secret-token-for-illustration-only>",
   "token_type": "Bearer",
   "expires_in": 300,
   "token_id": "tok-742-a1",
@@ -154,80 +154,80 @@ Ví dụ phản hồi:
 }
 ```
 
-Phản hồi cấp token chứa secret. Cần dùng kết nối bảo mật, cấu hình không cache theo giao thức áp dụng và ngăn proxy, APM, debug log hoặc bản ghi request/response thu lại nội dung này. `token_id` là định danh phục vụ truy vết, không phải bản sao token.
+Token issuance responses contain secrets. Use secure connections, apply no-cache directives per applicable protocol, and prevent proxies, APMs, debug logs, or request/response recorders from capturing this content. `token_id` is a tracing identifier, not a copy of the token.
 
-### 4.1. Những thông tin cần gắn với token hoặc trạng thái server
+### 4.1. Information to attach to the token or server state
 
-| Thông tin | Vai trò |
+| Information | Role |
 |---|---|
-| Issuer | Xác định nguồn phát hành được API tin cậy |
-| Subject | Danh tính mà token đại diện |
-| Actor hoặc chuỗi ủy quyền | Phân biệt workload đang hành động với người hay dịch vụ đã ủy quyền, khi có delegation |
-| Audience | Giới hạn API đích được chấp nhận token |
-| Actions hoặc scopes | Các thao tác token được phép yêu cầu |
-| Resource boundary | Tài nguyên, vault, account hoặc tenant nằm trong phạm vi |
-| Issued-at, not-before, expires-at | Các mốc thời gian cần kiểm tra theo định dạng token |
-| Token ID | Liên kết sự kiện và hỗ trợ cơ chế thu hồi nếu có |
-| Job và grant reference | Nối token với công việc và quyết định phê duyệt |
-| Sender binding | Thông tin ràng buộc khóa/chứng thư nếu triển khai hỗ trợ |
+| Issuer | Identifies the issuing source trusted by the API |
+| Subject | Identity the token represents |
+| Actor or delegation chain | Distinguishes acting workload from delegating user or service, when delegation exists |
+| Audience | Limits target APIs permitted to accept the token |
+| Actions or scopes | Operations the token is permitted to request |
+| Resource boundary | Resources, vaults, accounts, or tenants in scope |
+| Issued-at, not-before, expires-at | Timestamps to validate per token format |
+| Token ID | Correlates events and supports revocation if available |
+| Job and grant reference | Links token to job and approval decision |
+| Sender binding | Key/certificate binding details if implementation supports it |
 
-Không phải mọi thông tin đều phải nằm trong token tự chứa. Với token opaque, server có thể tra cứu chúng qua trạng thái được quản lý. Với token tự chứa, cần tránh nhét dữ liệu nhạy cảm hoặc quá nhiều thông tin nội bộ vào payload.
+Not all information has to reside inside a self-contained token. For opaque tokens, the server can look them up via managed state. For self-contained tokens, avoid stuffing sensitive data or excessive internal details into payloads.
 
-Token được ký không có nghĩa là payload được mã hóa. Không đưa password, private key hoặc secret lấy từ vault vào claim của token truy cập.
+A signed token does not mean an encrypted payload. Never put passwords, private keys, or vault secrets into access token claims.
 
-## 5. Chọn TTL theo công việc và cửa sổ quyền
+## 5. Choosing TTL by job and privilege window
 
-TTL nên xuất phát từ thời gian cần thực hiện thao tác, độ trễ cấp token, khả năng cấp lại an toàn và mức rủi ro của tài nguyên. Không chọn một con số chung cho toàn tổ chức mà bỏ qua các luồng công việc khác nhau.
+TTL should derive from execution time needed, token issuance latency, safe re-issuance capability, and resource risk level. Do not pick one organization-wide number ignoring different workflows.
 
-Ví dụ nội bộ:
+Internal examples:
 
-| Tác vụ | Thời gian dự kiến | Hướng giới hạn |
+| Task | Expected duration | Restriction direction |
 |---|---|---|
-| Đọc một secret để bắt đầu triển khai | Vài giây | Token chỉ đủ để thực hiện bước đọc, giới hạn tài nguyên |
-| Mở phiên quản trị được phê duyệt | Khoảng một phút để thiết lập | Token mở phiên ngắn hạn; thời lượng phiên có policy riêng |
-| Chạy batch bảo trì | Hai mươi phút | Cấp token theo từng giai đoạn, tái kiểm tra quyền khi cần |
-| Thay đổi quyền nhạy cảm | Thao tác ngắn | Token phạm vi hẹp, grant rõ ràng, có thể cần dual control |
+| Read one secret to begin deployment | A few seconds | Token valid just enough for the read step, resource-scoped |
+| Open an approved administrative session | Around one minute to establish | Short-lived session-opening token; session duration has separate policy |
+| Run maintenance batch | Twenty minutes | Issue tokens per stage, re-check privileges when needed |
+| Sensitive privilege modification | Short operation | Narrow-scoped token, explicit grant, possibly dual control |
 
-Các khoảng thời gian trên chỉ mô tả tình huống; cần đo và điều chỉnh theo hệ thống thực tế.
+The durations above only describe scenarios; measure and tune against the real system.
 
-### 5.1. Không vượt quá thời hạn của quyền gốc
+### 5.1. Do not exceed root privilege expiration
 
-Tại thời điểm cấp, có thể hình dung giới hạn như sau:
+At issuance time, constraints can be pictured as:
 
 ```text
 expires_at(token) <= min(
-    thời_điểm_cấp + TTL_tối_đa_theo_policy,
-    thời_điểm_kết_thúc_grant,
-    thời_điểm_kết_thúc_công_việc_được_cho_phép,
-    các_giới_hạn_ủy_quyền_khác_được_policy_áp_dụng
+    issuance_time + max_TTL_per_policy,
+    grant_end_time,
+    permitted_job_end_time,
+    other_delegation_limits_enforced_by_policy
 )
 ```
 
-Không nhất thiết token luôn phải hết hạn cùng credential dùng để xác thực việc cấp token; quan hệ này phụ thuộc mô hình ủy quyền. Điều bắt buộc là hệ thống xác định rõ giới hạn nào chi phối quyền đã cấp, không âm thầm kéo dài grant hoặc chuỗi ủy quyền trái policy.
+Tokens do not necessarily always expire alongside the credential used to authenticate token issuance; that relationship depends on the delegation model. What is mandatory is clearly defining which bound governs granted privileges and never silently extending grants or delegation chains against policy.
 
-Ví dụ, grant JIT kết thúc lúc 10:20. Workload xin token có TTL năm phút vào 10:18. Nếu quyền yêu cầu phải kết thúc cùng grant, token chỉ được cấp đến 10:20 hoặc yêu cầu bị từ chối. Cấp đến 10:23 sẽ vượt cửa sổ đã cho phép.
+For instance, a JIT grant ends at 10:20. A workload requests a 5-minute TTL token at 10:18. If the requested privilege must end with the grant, the token may only be issued until 10:20 or the request is denied. Issuing until 10:23 exceeds the permitted window.
 
-### 5.2. Thời gian hết hạn và sai lệch đồng hồ
+### 5.2. Expiration and clock skew
 
-API phải kiểm tra thời gian theo quy tắc định dạng token được sử dụng. Với một mốc hết hạn, không chấp nhận token đã qua thời điểm đó. Nếu có dung sai đồng hồ, phải coi dung sai là một phần của cửa sổ chấp nhận thực tế, cấu hình có giới hạn và theo dõi đồng hồ của các thành phần.
+The API must validate time per rules of the token format used. Once past an expiration timestamp, reject the token. If clock skew tolerance exists, treat tolerance as part of the effective acceptance window, configure it tightly, and monitor clocks across components.
 
-Client nên xin token sát lúc dùng và chủ động xin token mới trước khi hết hạn một khoảng an toàn phù hợp. Không trừ hay cộng tùy ý nhiều phút ở từng tầng để “tránh lỗi”, vì các dung sai cộng dồn có thể làm TTL thực tế dài hơn thiết kế.
+Clients should request tokens close to usage time and proactively obtain fresh tokens an appropriate safety margin before expiration. Never arbitrarily add or subtract many minutes at every layer to "avoid errors," as cumulative tolerances make effective TTL much longer than designed.
 
-Thông tin `expires_in` giúp client lập lịch, nhưng quyết định chấp nhận thuộc về server. Đồng hồ client bị sai không được biến token hết hạn thành token hợp lệ.
+`expires_in` helps clients schedule, while acceptance belongs to the server. A wrong client clock must never make an expired token valid.
 
-## 6. API phải xác minh và phân quyền trên từng yêu cầu
+## 6. APIs must validate and authorize on every request
 
-Nhận được token không có nghĩa là API được bỏ qua authorization. Tối thiểu cần kiểm tra:
+Receiving a token does not mean the API can skip authorization. At minimum check:
 
-1. Token có dạng được hỗ trợ và được phát hành bởi nguồn tin cậy.
-2. Tính toàn vẹn hoặc trạng thái token được xác minh theo cơ chế đã chọn.
-3. Token đã đến thời điểm có hiệu lực và chưa hết hạn.
-4. Audience phù hợp với API đang nhận yêu cầu.
-5. Danh tính, tenant và ngữ cảnh token phù hợp với tài nguyên được truy cập.
-6. Action yêu cầu nằm trong quyền được cấp và còn được policy cho phép.
-7. Các điều kiện thu hồi, grant, sender binding hoặc số lần dùng được kiểm tra nếu mô hình yêu cầu.
+1. Token has a supported format and was issued by a trusted source.
+2. Token integrity or status is verified per chosen mechanism.
+3. Token has reached its valid-from time and has not expired.
+4. Audience matches the receiving API.
+5. Identity, tenant, and token context match the accessed resource.
+6. Requested action is within granted permissions and still allowed by policy.
+7. Revocation, grant, sender-binding, or usage-count conditions are checked if required by the model.
 
-Với token được ký, không chỉ giải mã payload rồi tin claim. Phải xác minh chữ ký bằng khóa tin cậy và cấu hình thuật toán được phép. Với token opaque, việc tra cứu phải diễn ra qua thành phần đáng tin cậy, có kiểm soát thời gian chờ và cache.
+For signed tokens, do not merely decode the payload and trust claims. Verify the signature using trusted keys and allowed algorithm configurations. For opaque tokens, lookups must go through a trusted component with bounded timeouts and caching.
 
 ```text
 handle(request):
@@ -247,81 +247,81 @@ handle(request):
     return result
 ```
 
-Đây là giả mã thể hiện các bước kiểm soát; không phải thư viện xác minh token để sao chép vào production. Thứ tự và ranh giới giao dịch phải được thiết kế theo loại thao tác. Với thay đổi nhạy cảm, kiểm tra quyền quá sớm rồi thực thi rất muộn có thể tạo khoảng trống khi grant đã bị thu hồi giữa hai thời điểm.
+This is pseudocode illustrating control steps, not a token verification library to copy into production. Ordering and transaction boundaries must be designed per operation type. For sensitive changes, checking privileges too early and executing much later creates a gap if the grant is revoked in between.
 
-### 6.1. Đừng nhầm scope với quyền trên mọi đối tượng
+### 6.1. Do not confuse scope with access to every object
 
-Scope `credential:read` chỉ mô tả loại hành động. API còn phải kiểm tra token được đọc credential nào. Nếu caller thay đường dẫn từ secret Orders sang secret Payroll và vẫn đọc được, hệ thống có lỗi kiểm soát tài nguyên dù TTL chỉ là một phút.
+Scope `credential:read` only describes an action category. The API must still verify which credentials the token may read. If a caller changes the path from Orders secret to Payroll secret and still reads it, the system has a resource authorization flaw even with a one-minute TTL.
 
-Tương tự, `tenant_id` hay `vault_id` do caller tự gửi không được dùng để vượt ranh giới mà danh tính đã được cấp. Cần đối chiếu danh tính và policy đáng tin cậy, đồng thời ngăn alias, đường dẫn tương đương hoặc định danh đối tượng khác làm lọt kiểm tra.
+Similarly, caller-sent `tenant_id` or `vault_id` must not bypass boundaries granted to the identity. Cross-check trusted identity and policy, while preventing aliases, equivalent paths, or alternate object identifiers from slipping past checks.
 
-## 7. Token tự chứa và token opaque: tác động tới thu hồi
+## 7. Self-contained vs. opaque tokens: impact on revocation
 
-Hai mô hình có thể cùng dùng TTL ngắn nhưng khác cách hệ thống biết token còn được phép sử dụng hay không.
+Two models can both use short TTLs while differing in how the system knows whether a token remains usable.
 
-| Mô hình | Cách xác minh điển hình | Hệ quả cần thiết kế |
+| Model | Typical verification method | Design consequences |
 |---|---|---|
-| Token tự chứa, API xác minh cục bộ | Kiểm tra chữ ký và claim bằng dữ liệu tin cậy | Nếu không tra trạng thái thu hồi, token có thể được chấp nhận đến hết hạn |
-| Token opaque với tra trạng thái | API hoặc gateway hỏi thành phần có trạng thái token | Có thể phản ánh thu hồi nhanh hơn, nhưng phụ thuộc khả năng tra cứu và cache |
-| Mô hình kết hợp | Xác minh cục bộ và kiểm tra trạng thái cho các hành động được chọn | Cần quy định rõ bước nào kiểm tra gì, cache bao lâu và khi lỗi xử lý ra sao |
+| Self-contained token, locally verified by API | Verify signature and claims with trusted data | Without checking revocation state, tokens may stay accepted until expiry |
+| Opaque token with state lookup | API or gateway queries component holding token state | Can reflect revocation faster, but depends on lookup availability and cache |
+| Hybrid model | Local verification plus state checks for selected actions | Must specify what each step checks, cache duration, and failure handling |
 
-Không thể kết luận rằng “JWT không thể thu hồi” hoặc “opaque luôn thu hồi tức thì”. Token tự chứa có thể kết hợp danh sách thu hồi hoặc kiểm tra grant; token opaque vẫn có độ trễ khi trạng thái bị cache hoặc chưa được đồng bộ.
+You cannot conclude "JWTs cannot be revoked" or "opaque tokens always revoke instantaneously." Self-contained tokens can incorporate revocation lists or grant checks; opaque tokens still face delays when state is cached or unsynchronized.
 
-Ví dụ, bộ cấp token đánh dấu thu hồi lúc 10:02 nhưng gateway giữ kết quả cho phép trong 60 giây. Token có thể còn được chấp nhận trong cửa sổ cache đó, tùy cách triển khai. Phải đo thời gian ngừng chấp nhận tại nơi thực thi, không chỉ thời điểm cập nhật cơ sở dữ liệu của issuer.
+For example, the token issuer marks a revocation at 10:02, but the gateway caches allow decisions for 60 seconds. The token may still be accepted during that cache window depending on implementation. Measure acceptance stop times at enforcement points, not merely issuer database update timestamps.
 
-### 7.1. Hết hạn, thu hồi và vô hiệu hóa danh tính là ba việc khác nhau
+### 7.1. Expiration, revocation, and disabling identity are three separate things
 
-- **Hết hạn token**: token không còn được chấp nhận sau giới hạn thời gian của nó.
-- **Thu hồi token hoặc grant**: hệ thống chủ động rút quyền trước thời điểm hết hạn, với hiệu lực phụ thuộc cơ chế thực thi.
-- **Vô hiệu hóa danh tính workload**: ngăn danh tính tiếp tục xin token hoặc thực hiện các quyền liên quan; token đã phát hành có thể cần biện pháp thu hồi riêng.
+- **Token expiration**: token stops being accepted after its time limit.
+- **Token or grant revocation**: system actively withdraws privileges before expiration, with effect depending on enforcement mechanism.
+- **Disabling workload identity**: prevents the identity from requesting further tokens or exercising related privileges; already-issued tokens may require separate revocation measures.
 
-Nếu workload bị xâm nhập, chỉ thu hồi một token trong khi workload vẫn có thể xin token mới sẽ không ngăn được tái cấp. Cần xác định và xử lý cả nguồn cấp quyền.
+If a workload is compromised, revoking one token while the workload can still request new tokens will not stop re-issuance. Identify and handle the issuance source as well.
 
-### 7.2. Không dùng thay khóa ký như cơ chế thu hồi mặc định
+### 7.2. Do not use signing key rotation as the default revocation mechanism
 
-Thay khóa ký có thể ảnh hưởng nhiều token và nhiều API cùng lúc. Nó phù hợp với quản lý khóa và một số tình huống sự cố, nhưng không nên là biện pháp duy nhất để thu hồi một job cụ thể. Hơn nữa, API còn cache khóa cũ có thể chưa phản ánh thay đổi ngay.
+Rotating signing keys can impact many tokens and many APIs simultaneously. It suits key management and certain incidents, but should not be the sole method to revoke one specific job. Moreover, APIs caching old keys may not reflect changes immediately.
 
-Cần phân biệt kế hoạch xoay khóa bình thường, xử lý khóa bị lộ và thu hồi quyền của một workload. Các sự kiện này có phạm vi ảnh hưởng và yêu cầu phối hợp khác nhau.
+Distinguish scheduled key rotation, compromised-key response, and revoking a single workload's privileges. These events have different blast radii and coordination requirements.
 
-## 8. Gia hạn, cấp lại và công việc chạy dài
+## 8. Renewal, re-issuance, and long-running jobs
 
-Một job chạy hai mươi phút không nhất thiết cần token có TTL hai mươi phút. Có thể tách công việc thành các giai đoạn và cấp token sát thời điểm mỗi giai đoạn thực hiện thao tác đặc quyền.
+A twenty-minute job does not necessarily need a twenty-minute token TTL. Split the work into stages and issue tokens close to when each stage performs privileged operations.
 
 ```text
-10:00  Job bắt đầu, xác minh workload và grant
-10:01  Cấp T1 cho bước đọc credential, hết hạn lúc 10:06
-10:02  Bước đọc hoàn thành; không lưu T1 vào artifact
-10:08  Trước bước tiếp theo, kiểm tra lại grant và policy
-10:08  Cấp T2 với quyền cho bước tiếp theo, nếu vẫn được phép
-10:20  Grant kết thúc; từ chối cấp token vượt cửa sổ này
+10:00  Job starts, workload and grant verified
+10:01  T1 issued for credential read step, expires at 10:06
+10:02  Read step finishes; T1 not saved into artifacts
+10:08  Before next step, re-verify grant and policy
+10:08  T2 issued with permissions for next step, if still allowed
+10:20  Grant ends; reject token issuance past this window
 ```
 
-Việc cấp T2 không được coi là tự động chỉ vì T1 từng hợp lệ. Hệ thống phải kiểm tra danh tính còn hoạt động, job còn được phép chạy, grant còn hiệu lực và policy hiện tại có cho phép quyền yêu cầu hay không.
+Issuing T2 must not be automatic just because T1 was once valid. The system must verify the identity remains active, the job remains permitted to run, the grant remains valid, and current policy permits the requested privileges.
 
-### 8.1. Hạn chế của refresh credential
+### 8.1. Limits of refresh credentials
 
-Nếu client giữ một refresh credential tồn tại ba tháng và có thể xin token quản trị liên tục, access token năm phút chưa loại bỏ quyền dài hạn. Cần quản lý refresh credential như một tài sản đặc quyền:
+If a client holds a three-month refresh credential and can continuously request admin tokens, five-minute access tokens have not eliminated long-lived privilege. Govern refresh credentials as privileged assets:
 
-- Quyền xin token phải có phạm vi và thời hạn riêng.
-- Việc gia hạn không được kéo dài grant ngoài phê duyệt.
-- Cần có giới hạn vòng đời tuyệt đối hoặc điều kiện tái xác thực phù hợp.
-- Khi có sự cố, phải thu hồi nguồn cấp lại và token đã phát hành theo khả năng hệ thống.
+- Token-request capability must have its own scope and lifetime.
+- Renewal must never extend a grant past approval.
+- Absolute lifetime limits or appropriate re-authentication conditions are needed.
+- On incident, revoke the re-issuance source and issued tokens per system capability.
 
-Nếu dùng cơ chế thay refresh credential sau mỗi lần sử dụng, cần thiết kế xử lý cạnh tranh và phát hiện tái sử dụng. Không giả định một giá trị refresh credential bị thay ở client là đủ để vô hiệu hóa giá trị cũ ở server.
+If rotating refresh credentials on every use, design concurrency handling and reuse detection. Never assume rotating a refresh value on the client suffices to invalidate the old value on the server.
 
-### 8.2. Nhiều worker trong cùng một job
+### 8.2. Multiple workers within one job
 
-Tránh chia sẻ một bearer token quyền rộng cho mọi tiến trình con. Mỗi thành phần nên nhận quyền cần cho phần việc của nó. Nếu nền tảng hỗ trợ cấp token cho bước hoặc tác vụ con, cần bảo đảm token con không có quyền rộng hơn chuỗi ủy quyền gốc.
+Avoid sharing one broad bearer token across all child processes. Each component should receive only the privileges needed for its part. If the platform supports issuing tokens for sub-steps or sub-tasks, ensure child tokens never hold broader privileges than the original delegation chain.
 
-Client cũng cần phối hợp khi nhiều tiến trình cùng thấy token sắp hết hạn. Việc đồng loạt xin token mới có thể gây quá tải, tạo quá nhiều token đang hoạt động và làm khó truy vết. Có thể điều phối cấp token tại một thành phần được bảo vệ, giới hạn đồng thời hoặc cấp riêng theo danh tính tác vụ. Không đánh đổi việc giảm số request lấy token bằng cách kéo dài TTL thiếu căn cứ.
+Clients must also coordinate when multiple threads notice a token nearing expiration. Simultaneous token requests can cause overload, leave too many active tokens, and hinder tracing. Coordinate issuance in one protected component, limit concurrency, or issue per task identity. Never trade away short TTLs by stretching them arbitrarily just to reduce token-fetch requests.
 
-## 9. Token một lần và ràng buộc người gửi
+## 9. Single-use tokens and sender binding
 
-### 9.1. Token một lần cần trạng thái và thao tác nguyên tử
+### 9.1. Single-use tokens require state and atomic operations
 
-Một token được mô tả là một lần nhưng chỉ có claim `max_uses: 1` sẽ không tự ngăn hai API instance cùng chấp nhận nó. Server cần cơ chế tiêu thụ trạng thái có tính nguyên tử, hoặc cơ chế tương đương bảo đảm chỉ một lần redeem được chấp nhận.
+A token described as single-use yet carrying only a `max_uses: 1` claim will not stop two API instances from accepting it concurrently. The server needs atomic state consumption or an equivalent guarantee ensuring only one redemption succeeds.
 
-Ví dụ trạng thái:
+Example states:
 
 ```text
 ISSUED -> REDEEMED
@@ -329,119 +329,119 @@ ISSUED -> EXPIRED
 ISSUED -> REVOKED
 ```
 
-Hai request đồng thời không được cùng chuyển `ISSUED` sang `REDEEMED`. Tuy nhiên, **redeem một lần không đồng nghĩa thao tác nghiệp vụ thực hiện đúng một lần**. Nếu server đã thay đổi quyền ở hệ thống đích nhưng phản hồi bị mất, client không biết thao tác đã hoàn thành hay chưa.
+Two concurrent requests must not both transition `ISSUED` to `REDEEMED`. However, **redeeming once does not mean the business operation ran once**. If the server already changed permissions on the target system but the response was lost, the client does not know whether the operation completed.
 
-Vì vậy cần phân biệt token một lần với idempotency của thao tác. Hệ thống có thể dùng định danh tác vụ, lưu kết quả và cung cấp cơ chế tra trạng thái. Không tạo token mới rồi lặp lại thay đổi nhạy cảm một cách mù quáng.
+Therefore, distinguish single-use tokens from operation idempotency. Systems can use task identifiers, store outcomes, and provide status-query mechanisms. Never blindly mint a new token and repeat sensitive changes.
 
-### 9.2. Sender-constrained token giảm khả năng dùng token bị đánh cắp
+### 9.2. Sender-constrained tokens reduce stolen-token usability
 
-Trong mô hình ràng buộc người gửi, chỉ có token là chưa đủ; client còn phải chứng minh sở hữu khóa hoặc danh tính kết nối đã được ràng buộc. Thiết kế này chỉ có tác dụng khi API xác minh đúng bằng chứng và liên kết nó với token.
+In a sender-constrained model, holding the token alone is insufficient; the client must also prove possession of a bound key or connection identity. This works only when the API properly verifies the proof and binds it to the token.
 
-Cần xác định nơi kết thúc kết nối bảo mật, cách gateway chuyển bằng chứng, độ tin cậy của header nội bộ và cách ngăn client tự giả mạo header. Ghi một định danh chứng thư vào claim nhưng không kiểm tra tại API không tạo ra ràng buộc.
+Determine where secure connections terminate, how gateways forward proof, trustworthiness of internal headers, and how clients are prevented from spoofing headers. Putting a certificate identifier in a claim without verifying it at the API creates no binding.
 
-Nếu cả token và khóa tương ứng đều bị lấy từ một runner bị xâm nhập, khả năng bảo vệ còn tùy cơ chế lưu khóa và thực thi. Ràng buộc người gửi bổ sung kiểm soát, không thay thế cô lập runner hoặc giới hạn quyền.
+If both the token and corresponding key are stolen from a compromised runner, protection depends on key-storage and execution mechanisms. Sender binding adds control; it does not replace runner isolation or privilege limits.
 
-## 10. Giữ token an toàn trong pipeline và dịch vụ
+## 10. Keeping tokens safe in pipelines and services
 
-### 10.1. Giảm số nơi token có thể xuất hiện
+### 10.1. Minimize places where tokens appear
 
-Ưu tiên cấp token trong tiến trình hoặc phạm vi tác vụ cần dùng, lưu trong bộ nhớ trong thời gian cần thiết và kết thúc phạm vi sử dụng khi bước công việc hoàn thành. Khi framework buộc phải truyền credential qua biến môi trường hoặc tệp tạm, phải giới hạn quyền đọc và vòng đời, đồng thời xem xét cách tiến trình con và công cụ thu thập chẩn đoán truy cập chúng.
+Prefer provisioning tokens within the process or task scope needing them, holding them in memory only as long as needed, and ending usage scope when the step completes. When frameworks require passing credentials via environment variables or temporary files, restrict read permissions and lifetimes, and inspect how child processes and diagnostic tools access them.
 
-Không lưu token vào repository, cấu hình dùng chung, image, cache build, artifact, kết quả test hoặc đầu ra của job. Không truyền bearer token qua query string vì URL dễ bị ghi ở nhiều tầng. Dùng cơ chế truyền credential mà API hỗ trợ qua kết nối bảo mật và cấu hình che thông tin nhạy cảm tại mọi tầng.
+Never store tokens in repositories, shared configs, images, build caches, artifacts, test results, or job outputs. Never pass bearer tokens in query strings because URLs are logged across many layers. Use API-supported credential-passing mechanisms over secure connections and configure redaction across all layers.
 
-Token nằm trong bộ nhớ cũng không được bảo vệ tuyệt đối: crash dump, debugger, tiến trình bị xâm nhập hoặc công cụ quan sát có thể làm lộ dữ liệu. Giảm thời gian tồn tại và hạn chế quyền truy cập môi trường thực thi vẫn cần thiết.
+Tokens in memory are also not absolutely protected: crash dumps, debuggers, compromised processes, or observability tools can expose data. Minimizing lifetimes and restricting execution-environment access remain necessary.
 
-### 10.2. Log che token cần nhiều lớp
+### 10.2. Multi-layered log masking for tokens
 
-Masking của hệ thống CI là một lớp hỗ trợ, không phải bảo đảm rằng mọi dạng biến đổi của token đều bị che. Tránh tạo log chứa secret ngay từ đầu:
+CI system masking is a supporting layer, not a guarantee that every transformed variant of a token is masked. Avoid logging secrets in the first place:
 
-- Không bật shell tracing ở bước xử lý token.
-- Không ghi toàn bộ request/response hoặc header xác thực.
-- Không đính kèm token vào thông báo lỗi, ticket hoặc dữ liệu telemetry.
-- Không xuất token qua output dùng chung giữa các job khi không cần thiết.
-- Cấu hình gateway, APM và bộ thu log để che credential ở vị trí tương ứng.
+- Disable shell tracing in token-handling steps.
+- Do not log full requests/responses or authentication headers.
+- Do not attach tokens to error messages, tickets, or telemetry data.
+- Do not export tokens through cross-job outputs when unnecessary.
+- Configure gateways, APMs, and log collectors to redact credentials at their respective layers.
 
-Với kết quả API chứa password hoặc secret lấy từ vault, quy tắc che dữ liệu phải áp dụng cho cả kết quả đó. Bảo vệ token gọi API nhưng ghi credential trả về vào log vẫn làm thất bại mục tiêu PAM.
+For API results returning passwords or vault secrets, redaction rules must apply to those results as well. Protecting API tokens while logging returned credentials still defeats PAM goals.
 
-### 10.3. Runner tin cậy và ranh giới giữa các tác vụ
+### 10.3. Trusted runners and boundaries between tasks
 
-Nếu một runner nhận cả mã nguồn chưa được tin cậy lẫn token production, mã độc trong bước build có thể đọc token. Cần tách ngữ cảnh không tin cậy khỏi bước được cấp quyền, xác minh nguồn công việc và hạn chế token xuất hiện ở các bước không cần nó.
+If a runner receives both untrusted source code and production tokens, malicious code in a build step can read the token. Separate untrusted contexts from privileged steps, verify job origins, and keep tokens out of steps that do not need them.
 
-Runner được tái sử dụng cần có cơ chế dọn môi trường, tệp tạm, biến và vùng lưu credential giữa các job. Không giả định rằng token đã hết hạn đồng nghĩa môi trường không còn chứa thông tin nhạy cảm khác, đặc biệt là credential đã lấy từ vault.
+Reused runners need mechanisms to wipe environments, temporary files, variables, and credential stores between jobs. Never assume an expired token means the environment holds no other sensitive data, especially credentials retrieved from a vault.
 
-## 11. Lỗi, retry và sự cố giữa chừng
+## 11. Errors, retries, and mid-flight failures
 
-Automation cần phân biệt lỗi xác thực, thiếu quyền, lỗi nghiệp vụ và lỗi hạ tầng để tránh lặp hành động nguy hiểm.
+Automation must distinguish authentication failures, insufficient permissions, business errors, and infrastructure errors to avoid repeating dangerous actions.
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling direction |
 |---|---|
-| Token hết hạn trước khi gửi request | Xin token mới nếu danh tính và grant vẫn hợp lệ |
-| Token bị từ chối do sai audience hoặc bằng chứng không hợp lệ | Dừng, sửa cấu hình; không lặp vô hạn |
-| Danh tính không được phép truy cập tài nguyên | Dừng và ghi quyết định từ chối; không xin scope rộng hơn tự động |
-| Bị giới hạn tốc độ | Theo hướng dẫn retry của API, có backoff và giới hạn lần thử |
-| Timeout sau thao tác thay đổi quyền | Tra trạng thái hoặc dùng cơ chế idempotency; không tự kết luận chưa thực hiện |
-| Bộ cấp token không sẵn sàng | Dừng bước cần token mới; áp dụng policy sự cố đã thiết kế |
-| Hệ thống tra trạng thái token không sẵn sàng | Thực thi quy tắc lỗi đã định; với thao tác đặc quyền nhạy cảm, không tự bỏ kiểm tra |
+| Token expired before sending request | Obtain fresh token if identity and grant remain valid |
+| Token denied due to wrong audience or invalid proof | Stop, fix configuration; do not loop indefinitely |
+| Identity not permitted to access resource | Stop and log denial decision; do not automatically request broader scope |
+| Rate limited | Follow API retry guidance with backoff and attempt cap |
+| Timeout after privilege-changing operation | Query status or use idempotency; do not assume unexecuted |
+| Token issuer unavailable | Stop step needing fresh token; apply designed incident policy |
+| Token status lookup system unavailable | Enforce defined failure rules; for sensitive privileged operations, do not skip checks |
 
-Mã HTTP cụ thể phụ thuộc hợp đồng API. Không chỉ nhìn một mã lỗi rồi tự động gia hạn token; cần đối chiếu loại lỗi được API công bố và giữ số lần thử hữu hạn.
+Exact HTTP codes depend on the API contract. Do not see a single error code and automatically renew tokens; inspect the API-published error category and cap retries.
 
-### 11.1. Không lùi về credential quản trị chung khi lỗi
+### 11.1. Do not fall back to shared admin credentials on error
 
-Một nhánh “nếu cấp token thất bại thì dùng key admin dự phòng” thường biến lỗi hạ tầng thành đường vòng bỏ qua policy. Nếu tổ chức cần break-glass, đó phải là một luồng riêng được quản lý: điều kiện kích hoạt, người chịu trách nhiệm, quyền tối thiểu, thời hạn, giám sát và đối soát sau sử dụng.
+A branch saying "if token issuance fails, use backup admin key" turns infrastructure failures into policy bypasses. If the organization needs break-glass access, it must be a dedicated governed flow: trigger conditions, accountable person, minimal permissions, lifetime, monitoring, and post-use reconciliation.
 
-Sự tồn tại của luồng khẩn cấp không cho phép pipeline tự lựa chọn nó chỉ để hoàn tất một deployment.
+The existence of an emergency flow does not authorize a pipeline to pick it just to finish a deployment.
 
-### 11.2. Job bị hủy hoặc runner biến mất
+### 11.2. Cancelled jobs or vanished runners
 
-Khối cleanup của client có thể không chạy khi runner mất điện, bị hủy cưỡng bức hoặc bị xâm nhập. Do đó:
+Client cleanup blocks may not execute when a runner loses power, is forcibly killed, or is compromised. Therefore:
 
-- Token cần TTL độc lập với việc client có thông báo kết thúc hay không.
-- Grant và trạng thái job cần cơ chế kết thúc hoặc đối soát phía server.
-- Phiên đặc quyền và credential downstream cần thời hạn hoặc cơ chế thu hồi riêng.
-- Khi có API thông báo kết thúc job, cần ghi lại kết quả và xử lý trường hợp thông báo không thành công.
+- Tokens need TTLs independent of whether clients signal completion.
+- Grants and job states need server-side expiration or reconciliation.
+- Privileged sessions and downstream credentials need their own lifetimes or revocation mechanisms.
+- When a job-completion API exists, record outcomes and handle failed notifications.
 
-Không mô tả cleanup theo kiểu “best effort” rồi xem đó là bằng chứng rằng mọi quyền đã được rút.
+Do not describe "best effort" cleanup as proof that all privileges were withdrawn.
 
-## 12. Hết hạn token không thu hồi mọi tác động downstream
+## 12. Token expiration does not revoke all downstream effects
 
-Đây là điểm quan trọng khi kết hợp ephemeral token với vault, rotation và giám sát phiên.
+This is critical when combining ephemeral tokens with vaults, rotation, and session monitoring.
 
-### 12.1. Token đọc vault và credential nhận từ vault
+### 12.1. Vault-reading token and retrieved credentials
 
-Giả sử token T hết hạn sau năm phút. Trong phút đầu, T được dùng để lấy password tài khoản quản trị tồn tại lâu dài. Việc T hết hạn không tự thay password đó. Nếu password đã bị sao chép, kẻ giữ password có thể tiếp tục sử dụng theo điều kiện của hệ thống đích.
+Suppose token T expires after five minutes. In the first minute, T retrieves a long-lived administrative account's password. T expiring does not automatically change that password. If the password was copied, anyone holding it can keep using it under target system rules.
 
-Tùy sản phẩm và loại tài nguyên, tổ chức có thể áp dụng credential động có lease, check-out/check-in, rotation sau sử dụng hoặc một cơ chế truy cập không trả secret cho caller. Cần xác minh khả năng thực tế và kết quả trên hệ thống đích, không suy luận từ TTL token.
+Depending on product and resource type, organizations may apply dynamic leased credentials, check-out/check-in, post-use rotation, or access mechanisms that never return secrets to callers. Verify actual capabilities and target outcomes rather than inferring from token TTL.
 
-### 12.2. Token mở phiên và phiên đang hoạt động
+### 12.2. Session-opening token and active sessions
 
-Token dùng để mở phiên có thể hết hạn trong khi phiên SSH, RDP hoặc phiên API dài hạn vẫn còn. Cần xác định phiên có thời hạn tối đa, idle timeout, kiểm tra lại quyền và khả năng ngắt khi grant bị thu hồi hay không.
+A token used to open a session may expire while an SSH, RDP, or long-lived API session persists. Determine whether sessions have maximum duration, idle timeout, privilege re-checks, and disconnection upon grant revocation.
 
-Nếu token chỉ được kiểm tra lúc thiết lập phiên, không được hứa rằng hết hạn token sẽ ngắt phiên. Nhật ký phải liên kết được token, grant và session ID để điều phối thu hồi hoặc điều tra.
+If tokens are checked only at session setup, never promise token expiration terminates sessions. Logs must correlate token, grant, and session IDs to coordinate revocation or investigation.
 
-### 12.3. Thay đổi tồn tại lâu hơn token
+### 12.3. Changes outliving the token
 
-Một token tồn tại 60 giây nhưng có quyền tạo account, thêm SSH key hoặc cấp role thường trực có thể tạo ra đường truy cập lâu dài. TTL chỉ giới hạn thời gian gửi yêu cầu ban đầu, không hoàn tác các thay đổi mà yêu cầu đã gây ra.
+A token living 60 seconds with permission to create accounts, add SSH keys, or assign standing roles can establish long-lived access paths. TTL limits only the window to send initial requests, not the persistence of changes those requests caused.
 
-Với các hành động đó, cần giới hạn quyền tạo thay đổi bền vững, kiểm soát phê duyệt và ghi nhận trạng thái trước/sau. Nếu yêu cầu là cấp quyền tạm thời, chính quyền trên hệ thống đích cũng cần cơ chế kết thúc và bằng chứng đã thu hồi.
+For such actions, restrict standing-change permissions, control approvals, and record before/after states. If temporary access is required, permissions on the target system themselves need termination mechanisms and revocation evidence.
 
-## 13. Bằng chứng kiểm toán và giám sát
+## 13. Audit evidence and monitoring
 
-Mục tiêu kiểm toán là tái dựng được chuỗi quyết định mà không phải lưu credential. Một chuỗi sự kiện hữu ích gồm:
+Audit aims to reconstruct the decision chain without storing credentials. A useful event chain includes:
 
 ```text
-Định danh workload
-    -> yêu cầu cấp token
-    -> quyết định grant/policy
+Workload identity
+    -> token issuance request
+    -> grant/policy decision
     -> token_id
-    -> yêu cầu API và tài nguyên
-    -> kết quả thực thi
-    -> credential lease hoặc session_id, nếu có
-    -> kết thúc job / thu hồi / hết hạn
+    -> API request and resource
+    -> execution outcome
+    -> credential lease or session_id, if any
+    -> job completion / revocation / expiration
 ```
 
-Mỗi sự kiện nên có thời điểm đáng tin cậy, mã tương quan, định danh tác nhân, action, tài nguyên hoặc tham chiếu được bảo vệ, kết quả và lý do phù hợp. Với quyền được ủy quyền, cần phân biệt người phê duyệt, danh tính đại diện và workload thực thi.
+Each event should include trustworthy timestamps, correlation IDs, actor identifiers, actions, protected resource references, outcomes, and appropriate reason codes. For delegated privileges, distinguish approver, delegating identity, and executing workload.
 
-Ví dụ sự kiện đã loại bỏ credential:
+Example credential-redacted event:
 
 ```json
 {
@@ -459,101 +459,101 @@ Ví dụ sự kiện đã loại bỏ credential:
 }
 ```
 
-Không lưu access token, refresh credential hoặc secret trả về trong sự kiện. Token ID và tham chiếu tài nguyên vẫn là dữ liệu nội bộ cần kiểm soát quyền truy cập, thời gian lưu và tính toàn vẹn. Với token opaque, nên có định danh kiểm toán riêng thay vì dùng chính giá trị token làm mã tương quan.
+Never store access tokens, refresh credentials, or returned secrets in events. Token IDs and resource references remain internal data requiring access control, retention policies, and integrity protection. For opaque tokens, use dedicated audit identifiers rather than raw token values as correlation IDs.
 
-### 13.1. Chỉ số và tín hiệu bất thường
+### 13.1. Metrics and anomaly signals
 
-- Token được cấp cho tài nguyên hoặc môi trường ít khi được workload sử dụng.
-- Một job xin nhiều token ngoài mô hình bình thường hoặc liên tục bị từ chối scope.
-- Token bị thử dùng sai audience, sai tài nguyên hoặc sau khi grant kết thúc.
-- Thời gian từ thu hồi đến lần cuối API còn chấp nhận vượt mục tiêu đã đặt.
-- Phiên đặc quyền hoặc credential lease còn hoạt động sau khi job đã kết thúc.
-- Token hoặc credential xuất hiện trong log và artifact qua cơ chế phát hiện phù hợp.
+- Tokens issued for resources or environments rarely used by the workload.
+- One job requesting abnormally many tokens or repeatedly hitting scope denials.
+- Tokens attempted with wrong audience, wrong resource, or after grant expiration.
+- Latency from revocation to last API acceptance exceeding defined targets.
+- Privileged sessions or credential leases remaining active after job completion.
+- Tokens or credentials detected in logs and artifacts by appropriate scanners.
 
-Số lần cấp token tăng có thể do workload tăng, lỗi retry hoặc hành vi đáng ngờ; cần đối chiếu ngữ cảnh trước khi kết luận. Mục tiêu đo lường phải dựa trên dữ liệu tại nơi ra quyết định và thực thi, không chỉ số lượng bản ghi “đã thu hồi” từ issuer.
+Increased token issuance can stem from workload growth, retry bugs, or suspicious activity; check context before concluding. Measurements must rely on data at decision and enforcement points, not merely "revoked" record counts from the issuer.
 
-## 14. Tình huống thực hành: triển khai Orders qua PAM
+## 14. Practical scenario: deploying Orders via PAM
 
-### 14.1. Yêu cầu
+### 14.1. Requirements
 
-Đội vận hành muốn pipeline triển khai Orders đọc credential phục vụ bước cập nhật cơ sở dữ liệu production. Cửa sổ thay đổi được phê duyệt là 10:00–10:20. Pipeline không được đọc secret của ứng dụng khác, tạo account hoặc thay policy PAM.
+Operations wants the Orders deployment pipeline to read credentials for updating the production database. The approved change window is 10:00–10:20. The pipeline must not read other apps' secrets, create accounts, or alter PAM policies.
 
-Thiết kế đề xuất:
+Proposed design:
 
-1. Workload `orders-deployer-prod` chứng minh danh tính bằng cơ chế được nền tảng và PAM chấp nhận.
-2. Server đối chiếu workload, môi trường, job và grant của cửa sổ thay đổi.
-3. Token chỉ cấp quyền đọc `vault/prod/orders-db/deploy`, audience là API credential PAM, TTL tối đa năm phút và không vượt cửa sổ grant.
-4. Pipeline chỉ nhận token ở bước cần gọi PAM, không chuyển qua artifact hoặc log.
-5. API kiểm tra action, tài nguyên, thời gian và các điều kiện trạng thái theo policy.
-6. Credential lấy ra được quản lý theo lease hoặc rotation phù hợp; bước này có bằng chứng riêng.
-7. Khi job kết thúc hoặc bị hủy, hệ thống đóng quyền của job, xử lý token và các tài nguyên downstream theo khả năng đã thiết kế.
+1. Workload `orders-deployer-prod` proves identity via mechanisms accepted by the platform and PAM.
+2. Server cross-checks workload, environment, job, and the change window's grant.
+3. Token grants read access only to `vault/prod/orders-db/deploy`, audience is the PAM credential API, max TTL five minutes and never exceeding the grant window.
+4. Pipeline receives the token only in the step calling PAM, without passing it through artifacts or logs.
+5. API verifies action, resource, time, and policy state conditions.
+6. Retrieved credentials are managed via lease or appropriate rotation; this step has separate evidence.
+7. When the job ends or is cancelled, the system closes job privileges and handles tokens and downstream resources per designed capabilities.
 
-### 14.2. Diễn biến bình thường
+### 14.2. Normal progression
 
-Lúc 10:03, pipeline nhận token T1 hết hạn lúc 10:08. Lúc 10:04, API cho phép đọc credential của Orders và ghi nhận `token_id`, `job_id`, `grant_id`, quyết định và kết quả. Pipeline dùng credential cho thao tác đã phê duyệt.
+At 10:03, the pipeline receives token T1 expiring at 10:08. At 10:04, the API permits reading the Orders credential and logs `token_id`, `job_id`, `grant_id`, decision, and outcome. The pipeline uses the credential for the approved operation.
 
-Lúc 10:07, job hoàn tất. Hệ thống ghi nhận kết thúc, thu hồi hoặc đánh dấu token/grant theo policy, đồng thời hoàn tất xử lý credential downstream. Trạng thái hoàn thành cần dựa trên kết quả các bước thực thi; token hết hạn lúc 10:08 không đủ để chứng minh password đã được rotate.
+At 10:07, the job completes. The system logs completion, revokes or marks tokens/grants per policy, and completes downstream credential handling. Completion status must reflect actual execution step outcomes; T1 expiring at 10:08 is not enough to prove the password was rotated.
 
-### 14.3. Tình huống token bị lộ lúc 10:05
+### 14.3. Token exposure at 10:05
 
-Đội ứng phó cần xác định:
+Responders must determine:
 
-- Token nào bị lộ, được cấp cho workload và grant nào?
-- Token có được ràng buộc người gửi hay chỉ là bearer token?
-- API nào có thể chấp nhận token và trạng thái thu hồi lan truyền trong bao lâu?
-- Token đã được dùng để lấy credential, mở phiên hoặc thay đổi quyền nào?
-- Workload còn khả năng xin token mới hay không?
+- Which token leaked, and to which workload and grant was it issued?
+- Is the token sender-constrained or merely a bearer token?
+- Which APIs accept the token and how long does revocation state take to propagate?
+- Was the token used to retrieve credentials, open sessions, or alter privileges?
+- Can the workload still request new tokens?
 
-Hành động có thể gồm thu hồi token/grant, vô hiệu hóa nguồn cấp lại đã bị xâm nhập, ngắt phiên liên quan và thay credential đã bị lộ theo quy trình. Cần lưu bằng chứng trước và sau xử lý mà không sao chép token vào ticket.
+Actions may include revoking tokens/grants, disabling compromised re-issuance sources, disconnecting related sessions, and rotating exposed credentials per procedure. Preserve before/after evidence without copying tokens into tickets.
 
-Nếu API chỉ kiểm tra token tự chứa cục bộ và không có trạng thái thu hồi, phải thừa nhận token có thể còn được chấp nhận đến lúc hết hạn trong phạm vi đã cấp. Khi đó, kiểm soát bổ sung phải tác động ở API, tài nguyên, danh tính hoặc phiên theo năng lực thực tế; không báo “đã khóa hoàn toàn” chỉ vì issuer đã nhận lệnh revoke.
+If APIs verify self-contained tokens locally without revocation state, acknowledge that the token may remain accepted until expiration within its granted scope. Additional controls must then act on APIs, resources, identities, or sessions per real capabilities; never report "completely locked" merely because the issuer accepted a revoke command.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design flaws
 
-| Lỗi | Vì sao không đạt mục tiêu | Cách điều chỉnh |
+| Flaw | Why it misses the goal | Adjustment |
 |---|---|---|
-| Token ngắn hạn nhưng scope quản trị toàn hệ thống | Giảm thời gian nhưng giữ phạm vi thiệt hại rất lớn | Giới hạn action và tài nguyên theo công việc |
-| Lấy token bằng key admin chung nằm trong CI | Nguồn cấp quyền dài hạn vẫn dễ bị lộ và khó quy trách nhiệm | Dùng danh tính workload hoặc bootstrap được quản lý, quyền hẹp |
-| Tin `job_id`, `tenant` hay môi trường do client tự khai | Caller có thể giả ngữ cảnh để xin quyền | Đối chiếu với danh tính và nguồn dữ liệu tin cậy |
-| Chỉ kiểm tra chữ ký, bỏ audience và tài nguyên | Token có thể bị dùng nhầm API hoặc vượt ranh giới | Kiểm tra đầy đủ đích nhận và authorization |
-| Gọi token TTL ngắn là token một lần | Token có thể bị phát lại nhiều lần trong TTL | Thiết kế trạng thái redeem nguyên tử nếu cần một lần |
-| Gia hạn tự động không kiểm tra lại grant | Quyền tạm thời thành quyền kéo dài | Tái đánh giá và giới hạn thời hạn tuyệt đối |
-| Cho phép dùng cache không giới hạn khi kiểm tra trạng thái lỗi | Token bị thu hồi vẫn có thể được chấp nhận lâu | Định nghĩa giới hạn cache, điều kiện từ chối và mục tiêu thu hồi |
-| Ghi token vào log để điều tra | Tạo thêm bản sao credential và tăng phạm vi sự cố | Dùng token ID và mã tương quan đã loại bỏ secret |
-| Hết hạn token được xem là đã thu hồi password và phiên | Các quyền downstream có vòng đời riêng | Quản lý lease, rotation, session và xác nhận kết quả |
-| Retry thao tác thay đổi quyền sau mọi timeout | Có thể thực hiện thay đổi lặp hoặc không xác định trạng thái | Dùng idempotency và tra trạng thái nghiệp vụ |
+| Short-lived token with system-wide admin scope | Shrinks time while leaving huge blast radius | Scope actions and resources to the job |
+| Fetching tokens with a shared admin key in CI | Long-lived privilege source stays exposed and hard to attribute | Use workload identities or governed, narrowly scoped bootstrap |
+| Trusting caller-asserted `job_id`, `tenant`, or environment | Callers can spoof context to request privileges | Cross-check against trusted identity and data sources |
+| Verifying signature only, skipping audience and resources | Token can be misused on wrong API or across boundaries | Check full audience and authorization |
+| Calling short-TTL tokens single-use | Token can be replayed multiple times within TTL | Design atomic redemption state if single-use is needed |
+| Auto-renewing without re-checking grant | Temporary access becomes prolonged access | Re-evaluate and enforce absolute lifetime bounds |
+| Allowing unbounded cache during status-check errors | Revoked tokens may remain accepted too long | Define cache limits, fail-closed rules, and revocation targets |
+| Logging tokens to troubleshoot incidents | Creates extra credential copies and expands incident scope | Use token IDs and correlation IDs stripped of secrets |
+| Treating token expiry as revoking passwords and sessions | Downstream privileges have separate lifecycles | Manage leases, rotation, sessions, and verify outcomes |
+| Retrying privilege-changing operations after every timeout | May repeat changes or leave state unclear | Use idempotency and query business state |
 
-## 16. Bài tập thiết kế và tiêu chí tự kiểm tra
+## 16. Design exercises and self-check criteria
 
-### Bài tập 1: Chặn token vượt cửa sổ JIT
+### Exercise 1: Blocking tokens from exceeding the JIT window
 
-Grant kết thúc lúc 14:30. Job xin token năm phút lúc 14:29. Hãy xác định thời hạn token, cách client xử lý nếu chỉ được cấp một phút và điều kiện để job xin quyền tiếp.
+A grant ends at 14:30. A job requests a five-minute token at 14:29. Determine the token lifetime, how the client handles receiving only one minute, and conditions for the job to request further access.
 
-Gợi ý: token không được tự kéo grant đến 14:34. Nếu công việc cần thêm thời gian, phải có quyết định gia hạn grant hợp lệ; client không thể giải quyết bằng cách đổi `requested_ttl_seconds`.
+Hint: the token must not extend the grant to 14:34. If the task needs more time, a valid grant extension decision is required; the client cannot solve it by changing `requested_ttl_seconds`.
 
-### Bài tập 2: Thu hồi trong hệ thống có cache
+### Exercise 2: Revocation in a cached system
 
-API cache kết quả trạng thái token trong một khoảng đã cấu hình. Token bị thu hồi tại issuer nhưng một API instance chưa hết cache. Hãy mô tả cửa sổ có thể còn chấp nhận, điểm cần đo và policy khi thành phần tra trạng thái mất kết nối.
+An API caches token status results for a configured period. A token is revoked at the issuer, but an API instance still holds a warm cache. Describe the possible acceptance window, what must be measured, and policy when the status-lookup component loses connectivity.
 
-Gợi ý: phân biệt thời điểm ghi lệnh thu hồi, thời điểm trạng thái đến các thành phần và thời điểm yêu cầu cuối cùng thực sự được cho phép. Không đặt mục tiêu “tức thì” nếu kiến trúc không đáp ứng.
+Hint: distinguish revocation command recording time, state arrival at components, and timestamp of the last actually permitted request. Never set an "instantaneous" target if the architecture cannot satisfy it.
 
-### Bài tập 3: Token hết hạn nhưng account vẫn tồn tại
+### Exercise 3: Token expired yet account still exists
 
-Một token hai phút tạo được account quản trị không có ngày hết hạn. Hãy giải thích vì sao đây chưa phải quyền tạm thời và đề xuất giới hạn API, phê duyệt, thời hạn account và bằng chứng thu hồi.
+A two-minute token creates an administrative account with no expiration date. Explain why this is not yet temporary access and propose API restrictions, approvals, account lifetimes, and revocation evidence.
 
-Gợi ý: thời hạn gửi yêu cầu tạo account khác với thời hạn của account được tạo. Cần kiểm soát cả hành động ban đầu và trạng thái tồn tại sau hành động.
+Hint: the lifetime to submit an account-creation request differs from the lifetime of the created account. Control both the initial action and persistent state afterward.
 
-### Các kiểm tra cần có trước khi triển khai thực tế
+### Pre-deployment verification checks
 
-- Token hợp lệ thực hiện được đúng action trên đúng tài nguyên đã cấp.
-- Token bị từ chối khi sai audience, sai tenant, vượt scope hoặc bị sửa nội dung.
-- Token hết hạn, token dùng quá sớm và grant hết hạn được xử lý đúng policy thời gian.
-- Workload không thể tự khai job hoặc môi trường khác để nhận quyền rộng hơn.
-- Việc cấp lại bị từ chối khi grant kết thúc hoặc danh tính bị vô hiệu hóa theo thiết kế.
-- Hành vi thu hồi được đo tại các API instance, bao gồm độ trễ cache và tình huống mất kết nối.
-- Token một lần, nếu có, không bị redeem thành công hai lần do request đồng thời.
-- Timeout và retry không gây lặp thay đổi quyền ngoài dự kiến.
-- Token và credential trả về không xuất hiện trong log, artifact, kết quả debug hoặc cache build.
-- Job bị hủy vẫn dẫn đến hết hạn/đối soát phía server, và credential hoặc phiên downstream được xử lý riêng.
+- Valid tokens perform only permitted actions on permitted resources.
+- Tokens are denied when audience mismatches, tenant mismatches, scope is exceeded, or content is tampered with.
+- Expired tokens, not-yet-valid tokens, and expired grants follow time policy accurately.
+- Workloads cannot self-assert another job or environment to obtain broader privileges.
+- Re-issuance is denied when grants end or identities are disabled per design.
+- Revocation behavior is measured across API instances, including cache lag and disconnect cases.
+- Single-use tokens, if used, cannot be redeemed twice by concurrent requests.
+- Timeouts and retries do not cause unintended duplicate privilege changes.
+- Tokens and returned credentials never appear in logs, artifacts, debug outputs, or build caches.
+- Cancelled jobs still trigger server-side expiration/reconciliation, and downstream credentials or sessions are handled separately.
 
-Một triển khai đạt mục tiêu khi có thể chứng minh được chuỗi: **đúng danh tính, đúng công việc, đúng quyền, đúng tài nguyên, đúng thời gian và có bằng chứng kết thúc quyền**. TTL ngắn giúp thu hẹp cửa sổ rủi ro; toàn bộ chuỗi kiểm soát mới quyết định automation PAM có giữ được least privilege trong thực tế hay không.
+An implementation meets its goal when it can prove the chain: **right identity, right job, right privilege, right resource, right time, and evidence of privilege termination**. Short TTLs shrink the risk window; the full control chain determines whether PAM automation preserves least privilege in practice.

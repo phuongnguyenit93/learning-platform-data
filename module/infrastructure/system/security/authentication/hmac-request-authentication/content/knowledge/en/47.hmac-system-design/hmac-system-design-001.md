@@ -1,131 +1,131 @@
-# Xác định threat model cho hệ thống xác thực HTTP request bằng HMAC
+# Defining a Threat Model for an HMAC HTTP Request Authentication System
 
-## 1. Bài toán thiết kế: xác thực HMAC đang chống lại ai?
+## 1. The Design Problem: Who Is HMAC Authentication Defending Against?
 
-Trong chương **Thiết kế HMAC system**, bước **Xác định threat model** đặt nền móng trước khi chọn thuật toán, viết filter hoặc triển khai Redis lưu nonce. HMAC có thể được tính đúng về mặt mật mã mà API vẫn không an toàn: một route không chạy filter, gateway tin header giả, client ký khác request server xử lý, hoặc request đã ký bị phát lại trong cửa sổ hiệu lực. Vì vậy, cần xác định **tài sản cần bảo vệ, kẻ tấn công có thể làm gì, ranh giới tin cậy ở đâu và mỗi biện pháp bảo vệ ngăn chính xác nguy cơ nào**.
+In the **HMAC System Design** chapter, the **Define Threat Model** step lays the foundation before choosing an algorithm, writing a filter, or deploying Redis to store nonces. An HMAC can be computed cryptographically correctly and the API can still be insecure: a route might bypass the filter, a gateway might trust forged headers, a client might sign a different request than the one the server processes, or a signed request might be replayed within the validity window. Therefore, it is necessary to determine **which assets need protection, what attackers can do, where the trust boundaries lie, and which specific threat each control prevents**.
 
-Bài thuộc mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, có mục tiêu thiết kế xác thực HTTP request bằng **HMAC với shared secret**, trên **canonical request** gồm method, URI, header và/hoặc body theo hợp đồng ký; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và tách **authentication** khỏi **authorization**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module and aims to design HTTP request authentication using **HMAC with a shared secret**, over a **canonical request** consisting of method, URI, headers, and/or body according to the signing contract; verify signatures, prevent replay with timestamps/nonces, manage key rotation, test proxies/gateways, and separate **authentication** from **authorization**.
 
-**Threat model** (mô hình đe dọa) không phải danh sách lỗ hổng có sẵn được sao chép vào tài liệu. Nó là giả thiết có thể kiểm chứng về hệ thống cụ thể: tác nhân đối kháng, điểm xâm nhập, tài sản, dữ liệu đi qua các trust boundary, cách tấn công khả thi, tác động, biện pháp giảm thiểu và **rủi ro còn lại**.
+A **threat model** is not a pre-made list of vulnerabilities copied into documentation. It is a testable hypothesis about a specific system: adversarial actors, entry points, assets, data crossing trust boundaries, feasible attack paths, impact, mitigations, and **residual risk**.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giới hạn phạm vi và xác định tài sản, mục tiêu an toàn, yêu cầu nghiệp vụ của API ký HMAC.
-- Phân loại đối thủ không có secret, đối thủ biết secret, insider, caller qua proxy, client bị chiếm và thành phần nội bộ bị xâm nhập.
-- Vẽ data-flow diagram, xác định nơi HMAC được verify và những chỗ không nên tin header/client identity.
-- Dùng phương pháp STRIDE và abuse cases để tìm nguy cơ đối với canonicalization, body, timestamp/nonce, key lookup/rotation và authorization.
-- Chọn security invariants và biến chúng thành kiến trúc, code guard, negative tests, metrics và runbook.
-- Xây risk register có owner và bằng chứng chấp nhận/giảm thiểu rủi ro thay vì phát biểu chung “đã có HMAC nên an toàn”.
+- Bound the scope and identify the assets, security goals, and business requirements of an HMAC-signed API.
+- Classify adversaries without the secret, adversaries who know the secret, insiders, callers through a proxy, compromised clients, and compromised internal components.
+- Draw a data-flow diagram, identify where HMAC is verified, and recognize places where headers/client identity should not be trusted.
+- Use STRIDE and abuse cases to find threats targeting canonicalization, body, timestamp/nonce, key lookup/rotation, and authorization.
+- Select security invariants and turn them into architecture, code guards, negative tests, metrics, and runbooks.
+- Build a risk register with owners and evidence of risk acceptance/mitigation instead of making a generic statement that "having HMAC makes it safe."
 
-**Nguyên tắc xuất phát:** HMAC chứng minh request được tạo bằng một khóa chia sẻ hợp lệ và các **byte thực sự được ký** chưa bị thay đổi, theo giả định khóa vẫn bí mật. Nó **không tự mã hóa dữ liệu, không ngăn replay, không cấp quyền nghiệp vụ và không chứng minh không thể chối bỏ** giữa các bên cùng sở hữu khóa.
+**Starting principle:** HMAC proves that a request was generated using a valid shared key and that the **bytes actually signed** have not been altered, under the assumption that the key remains secret. It **does not encrypt data by itself, does not prevent replay, does not grant business permissions, and does not prove non-repudiation** between parties that share the same key.
 
-## 2. Xác định phạm vi và các giả định
+## 2. Defining Scope and Assumptions
 
-Mọi threat model cần nêu phạm vi trước khi phân tích. Ví dụ xuyên suốt:
+Every threat model needs to state its scope before analysis. Running example:
 
-- Một đối tác gọi `POST /api/v1/orders?source=partner` qua HTTPS.
-- Client được cấp `clientId`, `keyId` và một shared secret riêng theo credential scope.
-- Client ký canonical request bằng HMAC-SHA256, gửi `X-Timestamp`, `X-Nonce`, `X-Signature`.
-- Gateway terminate TLS, có thể rewrite URI và chuyển request tới hai instance Spring Security.
-- Backend kiểm HMAC, key state, timestamp, nonce trên Redis dùng chung; sau đó Spring Security tạo principal và kiểm `orders:write` trước khi tạo đơn.
-- Có API đọc dữ liệu khác, một số health endpoints công khai, và hành vi retry qua gateway/client.
+- A partner calls `POST /api/v1/orders?source=partner` over HTTPS.
+- The client is issued a `clientId`, `keyId`, and a dedicated shared secret per credential scope.
+- The client signs the canonical request with HMAC-SHA256, sending `X-Timestamp`, `X-Nonce`, and `X-Signature`.
+- The gateway terminates TLS, may rewrite the URI, and forwards the request to two Spring Security instances.
+- The backend checks the HMAC, key state, timestamp, and nonce on a shared Redis; Spring Security then creates a principal and checks `orders:write` before creating the order.
+- There are other data-reading APIs, some public health endpoints, and retry behavior across the gateway/client.
 
-**Các giả định này chỉ là mô hình giáo dục**, không phải cấu hình thực tế được xác nhận của một hệ thống nào. Với dự án thật, phải thay thế bằng sơ đồ triển khai, hợp đồng HMAC, loại key store, ingress, số vùng và chính sách nghiệp vụ hiện hành.
+**These assumptions are purely an educational model**, not a verified actual configuration of any system. For a real project, they must be replaced with the actual deployment diagram, HMAC contract, key store type, ingress, number of regions, and current business policies.
 
-### 2.1. In scope / out of scope
+### 2.1. In Scope / Out of Scope
 
-| Nhóm | Trong phạm vi của bài | Ranh giới phải ghi riêng |
+| Group | In Scope for This Lesson | Boundaries to Record Separately |
 | --- | --- | --- |
-| Client signer | Chọn credential, canonical request, ký và gửi bytes chính xác. | Cách OS lưu secret, secure enclave của từng nền tảng có thể cần threat model riêng. |
-| Public HTTP ingress | TLS, gateway path/Host rewrite, rate limiting, identity forwarding. | DDoS volumetric ở hạ tầng mạng lớn cần nhóm network/platform phối hợp. |
-| HMAC verifier | Parser, key lookup, signature comparison, freshness, replay. | Các primitive HMAC/JCA được giả định triển khai đúng, vẫn cần known-answer tests. |
-| Spring Security | Filter chain, principal, authorities, error handling. | Logic nghiệp vụ khác như fraud, thanh toán và kiểm quyền chi tiết cần phân tích riêng. |
-| Key/replay dependencies | Credential lifecycle, KMS/secret store, Redis atomicity/TTL/failover. | Compromise toàn quyền cloud account không thể giải quyết chỉ bằng HMAC code. |
-| Observability | Audit, metric, log không lộ secret/nonce/body. | Hạ tầng SIEM và quy trình lưu chứng cứ cần chính sách tổ chức. |
-| Data operations | Đơn hàng test, idempotency, side-effect guards. | Đảm bảo giao dịch xuyên hệ thống cần thêm mô hình dữ liệu/giao dịch riêng. |
+| Client signer | Credential selection, canonical request, signing, and sending exact bytes. | How the OS stores secrets and platform-specific secure enclaves may need a separate threat model. |
+| Public HTTP ingress | TLS, gateway path/Host rewrite, rate limiting, identity forwarding. | Volumetric DDoS at large network infrastructure scale requires coordination with network/platform teams. |
+| HMAC verifier | Parser, key lookup, signature comparison, freshness, replay. | HMAC/JCA primitives are assumed to be implemented correctly, though known-answer tests are still needed. |
+| Spring Security | Filter chain, principal, authorities, error handling. | Other business logic such as fraud, payments, and fine-grained permission checks require separate analysis. |
+| Key/replay dependencies | Credential lifecycle, KMS/secret store, Redis atomicity/TTL/failover. | Full cloud account compromise cannot be solved by HMAC code alone. |
+| Observability | Audits, metrics, logs that do not leak secrets/nonces/bodies. | SIEM infrastructure and evidence retention workflows require organizational policy. |
+| Data operations | Test orders, idempotency, side-effect guards. | Cross-system transaction guarantees require a dedicated data/transaction model. |
 
-Không tuyên bố “out of scope” đồng nghĩa “không có rủi ro”. Ví dụ khóa bị lộ từ máy client nằm ngoài phạm vi kiểm soát server, nhưng threat model của server **vẫn phải mô tả tác động và biện pháp revoke/rate limit/least privilege**.
+Declaring something "out of scope" does not mean "no risk." For example, a key leaked from a client machine lies outside server control, yet the server's threat model **must still describe the impact and controls such as revocation, rate limiting, and least privilege**.
 
-### 2.2. Các câu hỏi xác định thiết kế
+### 2.2. Questions That Shape the Design
 
-1. API phục vụ B2B server-to-server, mobile app hay browser? **Secret nhúng vào app/browser người dùng cuối không thể coi là bí mật bền vững**.
-2. Dữ liệu nào thay đổi kết quả nghiệp vụ: path, query, body, header chọn tenant, region, scope hay idempotency key?
-3. Client và server có kiểm soát cùng cách canonicalize không, hay có SDK bên thứ ba và proxy khác nhau?
-4. Bên nào sở hữu shared secret? Ai có quyền rotate/revoke? Hạn tồn tại bao lâu và thông qua kênh nào key được cấp?
-5. HMAC được kiểm **ở gateway**, **ở backend**, hay hai tầng? Backend có đường vào bỏ gateway không?
-6. Có nhiều verifier node/region không? Có shared nonce store nhất quán không?
-7. Độ trễ và availability yêu cầu ra sao nếu Redis/key store hỏng? Có thể trả 503 hay cần design HA an toàn?
-8. HTTP requests có side effects không? Retry/idempotency được xử lý thế nào?
-9. Có yêu cầu pháp lý/audit nào cần không thể chối bỏ? **Shared-key HMAC không đáp ứng non-repudiation bằng chứng mật mã giữa hai bên cùng biết key**.
-10. Các hợp đồng HMAC cũ/mới có tồn tại song song? Minimum suite, key state và sunset có được thực thi đồng nhất không?
+1. Does the API serve B2B server-to-server, mobile apps, or browsers? **Secrets embedded in end-user apps/browsers cannot be treated as durable secrets**.
+2. Which data changes business outcomes: path, query, body, tenant-selection header, region, scope, or idempotency key?
+3. Do the client and server control the exact same canonicalization method, or are there third-party SDKs and different proxies?
+4. Who owns the shared secret? Who has permission to rotate/revoke it? How long does it live, and through what channel is the key provisioned?
+5. Is HMAC verified **at the gateway**, **at the backend**, or at both layers? Does the backend have an entry path that bypasses the gateway?
+6. Are there multiple verifier nodes/regions? Is there a consistent shared nonce store?
+7. What are the latency and availability requirements if Redis/the key store fails? Can it return 503, or is a safe HA design required?
+8. Do HTTP requests have side effects? How are retries/idempotency handled?
+9. Are there legal/audit requirements needing non-repudiation? **Shared-key HMAC does not satisfy cryptographic non-repudiation between two parties that both know the key**.
+10. Do old and new HMAC contracts coexist? Are minimum suite, key state, and sunset enforced uniformly?
 
-## 3. Tài sản cần bảo vệ và thuộc tính an toàn
+## 3. Assets to Protect and Security Properties
 
-Threat model nên gắn tài sản với hậu quả cụ thể. Không chỉ liệt kê “API” hoặc “Redis”.
+A threat model should link assets to concrete consequences. Do not just list "API" or "Redis."
 
-| Asset | Mục tiêu an toàn | Tác động khi bị phá |
+| Asset | Security Goal | Impact When Compromised |
 | --- | --- | --- |
-| Shared secret HMAC | **Confidentiality** và integrity trong credential lifecycle. | Người biết key có thể ký request mới giả mạo client hợp lệ. |
-| Mapping `clientId/keyId → secret/tenant` | Binding và isolation giữa khách hàng. | Cross-tenant authentication, principal hoặc quyền sai. |
-| Canonical request contract | Integrity của method, target, signed headers và body. | Signed request có thể được diễn giải thành hành động khác. |
-| Timestamp/nonce | Freshness, uniqueness và replay resistance. | Request đã ký có thể gây nhiều side effects. |
-| Replay store state | Atomicity, consistency và retention đủ thời gian. | Race, TTL/eviction/failover cho phép reuse nonce. |
-| Authentication decision | Chỉ request qua verify đúng mới tạo principal. | Signature bypass tại route/filter/gateway. |
-| Authorization policy và authorities | Đúng quyền cho đúng principal/tenant. | Client có key chỉ đọc vẫn thực hiện giao dịch ghi. |
-| Business operation/transaction ledger | Integrity, availability, idempotency. | Đơn hàng trùng, giao dịch trái phép, dữ liệu sai. |
-| HTTP/TLS channel và gateway assertion | Confidentiality trong truyền dẫn, trusted identity ở service boundary. | Header giả, nghe lén dữ liệu, giả mạo proxy. |
-| Audit/log/metrics | Integrity và giảm lộ dữ liệu nhạy cảm. | Thiếu bằng chứng sự cố, lộ secrets hoặc replay material. |
-| Sự sẵn sàng của key store/Redis/verifier | Availability mà **không fail open**. | Outage hoặc bypass khi hệ thống ưu tiên 2xx bằng mọi giá. |
+| HMAC shared secret | **Confidentiality** and integrity throughout the credential lifecycle. | Anyone knowing the key can sign new requests impersonating a legitimate client. |
+| Mapping `clientId/keyId → secret/tenant` | Binding and isolation between customers. | Cross-tenant authentication, wrong principal, or wrong permissions. |
+| Canonical request contract | Integrity of method, target, signed headers, and body. | A signed request can be interpreted as a different action. |
+| Timestamp/nonce | Freshness, uniqueness, and replay resistance. | A signed request can trigger multiple side effects. |
+| Replay store state | Atomicity, consistency, and sufficient retention time. | Races, eviction/failover, or short TTL allow nonce reuse. |
+| Authentication decision | Only requests passing proper verification create a principal. | Signature bypass at a route, filter, or gateway. |
+| Authorization policy and authorities | Correct permissions for the right principal/tenant. | A client with a read-only key performs write transactions. |
+| Business operation/transaction ledger | Integrity, availability, idempotency. | Duplicate orders, unauthorized transactions, corrupted data. |
+| HTTP/TLS channel and gateway assertion | Confidentiality in transit, trusted identity at the service boundary. | Forged headers, data eavesdropping, proxy spoofing. |
+| Audit/logs/metrics | Integrity and minimizing sensitive data exposure. | Missing incident evidence, leaked secrets, or replay material. |
+| Availability of key store/Redis/verifier | Availability **without failing open**. | Outage or bypass when the system prioritizes 2xx at all costs. |
 
-### 3.1. Mục tiêu bảo mật phải kiểm được
+### 3.1. Testable Security Goals
 
-Ví dụ dùng các bất biến định lượng/logic:
+Examples using quantitative/logical invariants:
 
-- **A1 — Authentication:** Không request nào thuộc protected scope tạo business side effect trước khi HMAC, key state, timestamp và nonce hợp lệ.
-- **A2 — Signed integrity:** Thay một trường **đã ký** trong method/URI/header/body mà giữ MAC cũ không được dẫn đến xác thực thành công.
-- **A3 — Client isolation:** Credential tenant B không bao giờ tạo principal/authority của tenant A.
-- **A4 — Replay:** Với một nonce trong đúng namespace/cửa sổ, **nhiều nhất một** request được chấp nhận qua guard ở toàn bộ verifier fleet.
-- **A5 — Revocation:** Key đã `REVOKED` không được xác thực ngoài giới hạn stale-cache đã được policy cho phép (nếu có).
-- **A6 — Authorization:** Request đã xác thực nhưng thiếu authority không được thực hiện operation bị cấm; HTTP thường là `403`.
-- **A7 — Failure safety:** Khi không thể xác minh key/nonce đúng, protected operation **fail closed**.
-- **A8 — Trust boundary:** Header client tự khai như `X-Authenticated-Client` không thể thay thế decision HMAC đã được gateway/backend xác thực.
-- **A9 — Non-disclosure:** Log/metric/traces không tiết lộ secret, raw signature/nonce, full canonical message hoặc body nhạy cảm.
+- **A1 — Authentication:** No request within the protected scope produces a business side effect before HMAC, key state, timestamp, and nonce are valid.
+- **A2 — Signed integrity:** Modifying a **signed** field in method/URI/header/body while keeping the old MAC must not result in successful authentication.
+- **A3 — Client isolation:** Tenant B's credential must never create Tenant A's principal/authorities.
+- **A4 — Replay:** For a given nonce within the proper namespace/window, **at most one** request is accepted past the guard across the entire verifier fleet.
+- **A5 — Revocation:** A `REVOKED` key must not authenticate beyond the policy-allowed stale-cache bound (if any).
+- **A6 — Authorization:** An authenticated request lacking the required authority must not execute the forbidden operation; HTTP status is typically `403`.
+- **A7 — Failure safety:** When the key/nonce cannot be properly verified, protected operations **fail closed**.
+- **A8 — Trust boundary:** Client-asserted headers like `X-Authenticated-Client` cannot replace an HMAC decision verified by the gateway/backend.
+- **A9 — Non-disclosure:** Logs/metrics/traces do not expose secrets, raw signatures/nonces, full canonical messages, or sensitive bodies.
 
-Những mục tiêu trên phải đi kèm test cụ thể; một bảng “Security goals: yes” không đủ giá trị kiểm chứng.
+The goals above must be accompanied by concrete tests; a table saying "Security goals: yes" has insufficient verification value.
 
-## 4. Năng lực và mục tiêu của tác nhân tấn công
+## 4. Attacker Capabilities and Goals
 
-Threat model phải nói **attacker có những quyền gì**, tránh vừa giả định không có key vừa phân tích mọi hành động như đã chiếm server.
+A threat model must state **what capabilities an attacker has**, avoiding the contradiction of assuming they lack the key while analyzing every action as if they already own the server.
 
-### 4.1. Các nhóm đối thủ
+### 4.1. Adversary Categories
 
-| Tác nhân | Có thể làm gì | Không nên tự mặc định |
+| Actor | What They Can Do | What Should Not Be Assumed by Default |
 | --- | --- | --- |
-| Caller Internet không có secret | Gửi HTTP tùy ý, sửa method/URI/header/body, đo status/latency, spam nonce/key IDs, thử route khác. | Không thể tự tạo MAC đúng với key bí mật entropy đủ, theo giả định crypto. |
-| Đối thủ có bản signed request | Phát lại bytes/request, thử race giữa nhiều node và retry qua gateway. | Không tự sửa signed body rồi giữ tag hợp lệ nếu HMAC đúng. |
-| Client/partner bị chiếm hoặc key bị lộ | Tạo MAC **mới** hợp lệ, timestamp và nonce mới trong scope key. | HMAC một mình không thể phân biệt client thật với attacker có cùng key. |
-| Client hợp lệ nhưng malicious | Ký request trái ý định doanh nghiệp; thử API khác/tenant khác, rate abuse, dùng input hợp lệ gây lỗi. | “MAC hợp lệ” không có nghĩa request **được phép**. |
-| Người kiểm soát mạng/proxy không tin cậy | Trì hoãn, ngắt, replay khi có được bytes, can thiệp header nếu có điểm plaintext/trust boundary yếu. | Khi TLS được xác minh đúng, không được giả định MITM đọc/sửa nội dung một cách dễ dàng. |
-| Insider có quyền vào logs/CI/secrets | Có thể đọc secret nếu lưu sai, thay config/verifier, tạo credential mới tùy quyền. | HMAC không bảo vệ trước quyền quản trị vượt trội nếu không có phân tách nhiệm vụ/audit. |
-| Gateway hoặc service account bị compromise | Có thể forge identity assertion nếu backend tin gateway tuyệt đối. | Bảo mật của edge verification phụ thuộc bảo mật và xác thực hop gateway→backend. |
-| Adversary tạo tải | Body/header quá lớn, nhiều key lookup miss, replay-store contention, cố hết CPU/memory. | Không cần biết secret để tấn công availability. |
+| Internet caller without secret | Send arbitrary HTTP requests, alter method/URI/headers/body, measure status/latency, spam nonce/key IDs, probe other routes. | Cannot forge a valid MAC for a secret key with sufficient entropy, under cryptographic assumptions. |
+| Adversary with a captured signed request | Replay bytes/requests, attempt races across multiple nodes, and trigger gateway retries. | Cannot modify a signed body and keep a valid tag if HMAC is implemented properly. |
+| Compromised client/partner or leaked key | Generate **new** valid MACs, fresh timestamps, and fresh nonces within the key's scope. | HMAC alone cannot distinguish a legitimate client from an attacker holding the same key. |
+| Legitimate but malicious client | Sign requests against business intent; probe other APIs/tenants, abuse rates, send valid inputs to trigger errors. | A "valid MAC" does not mean the request is **authorized**. |
+| Controller of untrusted network/proxy | Delay, drop, replay captured bytes, tamper with headers if there is plaintext or a weak trust boundary. | When TLS is properly verified, do not assume a MITM can easily read/modify content. |
+| Insider with access to logs/CI/secrets | May read improperly stored secrets, alter configs/verifiers, or issue new credentials depending on privileges. | HMAC does not protect against excessive administrative privileges without separation of duties/audit. |
+| Compromised gateway or service account | Can forge identity assertions if the backend trusts the gateway unconditionally. | Security of edge verification depends on securing and authenticating the gateway→backend hop. |
+| Load-generating adversary | Oversized bodies/headers, many key lookup misses, replay-store contention, attempting CPU/memory exhaustion. | Does not need the secret to attack availability. |
 
-### 4.2. Mục tiêu của attacker
+### 4.2. Attacker Goals
 
-- **Giả mạo client** để tạo hoặc đọc dữ liệu.
-- **Sửa ý nghĩa request** được xác thực: đổi người nhận tiền, tenant, route, quantity, body.
-- **Phát lại** một request đã ký để nhân đôi hành động.
-- **Vượt phạm vi quyền** khi có credential hợp lệ nhưng chỉ được dùng một operation.
-- **Làm lộ secret** qua log, exception, CI, snapshot, debug endpoint hoặc telemetry.
-- **Làm suy yếu scheme** qua downgrade, fallback key, body/signature truncation hoặc unsigned field.
-- **Làm dịch vụ không khả dụng** bằng resource exhaustion hoặc phá key/replay store.
-- **Che dấu hành động** bằng audit không đầy đủ, ID giả hoặc route bypass filter.
+- **Impersonate a client** to create or read data.
+- **Alter the meaning of an authenticated request**: change payment recipient, tenant, route, quantity, or body.
+- **Replay** a signed request to duplicate an action.
+- **Escalate privileges** when holding a valid credential restricted to a single operation.
+- **Leak the secret** through logs, exceptions, CI, snapshots, debug endpoints, or telemetry.
+- **Weaken the scheme** via downgrade, key fallback, body/signature truncation, or unsigned fields.
+- **Cause denial of service** via resource exhaustion or disrupting the key/replay store.
+- **Hide actions** through incomplete audits, spoofed IDs, or filter-bypassing routes.
 
-Năng lực attacker thay đổi theo giả định. Nếu shared secret đã bị lộ, hãy chuyển sang **credential-compromise threat model**; không tiếp tục tuyên bố HMAC bảo vệ được identity chỉ vì tag còn “đúng”.
+Attacker capabilities change with assumptions. If the shared secret has been leaked, switch to a **credential-compromise threat model**; do not keep claiming HMAC protects identity just because the tag still "verifies."
 
-## 5. Data-flow diagram và ranh giới tin cậy
+## 5. Data-Flow Diagram and Trust Boundaries
 
-Đặt thành phần đúng trên sơ đồ thực thi, chỉ rõ nơi dữ liệu đi từ **không tin cậy** sang **đã xác minh**.
+Place components accurately on the execution diagram, clearly indicating where data transitions from **untrusted** to **verified**.
 
 ```mermaid
 flowchart LR
@@ -151,142 +151,142 @@ flowchart LR
     H -.-> O
 ```
 
-**Các trust boundary chính:**
+**Key trust boundaries:**
 
-1. **Internet → TLS gateway:** mọi header/body/query/client ID/key ID do caller gửi đều không đáng tin. TLS bảo vệ đường truyền khi kiểm chứng peer đúng, nhưng không tự cấp principal nghiệp vụ.
-2. **Gateway → backend:** ngay cả khi gateway được tin, backend phải xác thực **nguồn gateway và ý nghĩa metadata**. `X-Forwarded-*`, `Forwarded`, `X-Original-URI` hoặc `X-Authenticated-Client` do Internet caller tự gửi không thể được tin chỉ vì tên.
-3. **Verifier → credential store:** key lookup dựa trên lookup hints chưa xác thực; kết quả phải bị ràng buộc với client/tenant và key state từ server.
-4. **Verifier → nonce store:** chỉ nonce của request đã qua MAC/key/freshness mới được reserve; store phải atomic, shared và không bị evict sớm.
-5. **Verifier → authorization:** một authenticated principal mới có thể được tạo; authorizations lấy từ server-side mapping, không copy `X-Roles` hay body do client gửi.
-6. **Service → log/metrics/audit:** log là kênh dữ liệu khác, có thể ít quyền hoặc lưu lâu hơn; phải chủ động giảm dữ liệu nhạy cảm.
-7. **Deploy/control plane → verifier:** config, policies, key revocations và routing có thể thay đổi ngoài code; phải có quyền quản trị, audit và kiểm drift.
+1. **Internet → TLS gateway:** all headers/body/query/client ID/key ID sent by the caller are untrusted. TLS protects transport when peer verification is proper, but does not grant a business principal.
+2. **Gateway → backend:** even when the gateway is trusted, the backend must authenticate the **gateway origin and metadata semantics**. `X-Forwarded-*`, `Forwarded`, `X-Original-URI`, or `X-Authenticated-Client` sent by an Internet caller cannot be trusted merely by name.
+3. **Verifier → credential store:** key lookup relies on unauthenticated lookup hints; the result must be bound to server-side client/tenant and key state.
+4. **Verifier → nonce store:** only the nonce of a request that has passed MAC/key/freshness checks may be reserved; the store must be atomic, shared, and protected from premature eviction.
+5. **Verifier → authorization:** only now can an authenticated principal be created; authorities come from server-side mapping, not by copying client-sent `X-Roles` or body fields.
+6. **Service → logs/metrics/audit:** logs are a separate data channel that may have broader access or longer retention; sensitive data must be actively minimized.
+7. **Deploy/control plane → verifier:** configs, policies, key revocations, and routing can change outside code; administrative access control, auditing, and drift checks are required.
 
-### 5.1. Hai kiến trúc verify khác nhau
+### 5.1. Two Different Verification Architectures
 
-**Backend verify:** Gateway chỉ terminate TLS và forward, backend tái dựng canonical request, kiểm key/MAC/freshness/nonce trước khi tạo principal. Risk lớn nhất thường là proxy rewrite làm biến mất raw target/signed header, hoặc một backend route không chạy security chain.
+**Backend verification:** The gateway only terminates TLS and forwards; the backend reconstructs the canonical request and checks key/MAC/freshness/nonce before creating the principal. The biggest risks are usually proxy rewrites erasing the raw target/signed headers, or a backend route skipping the security chain.
 
-**Gateway verify:** Gateway xác minh HMAC **trước rewrite** và chuyển identity assertion đáng tin tới backend. Risk lớn là backend có direct access hoặc nhận assertion do caller giả mạo. Cần bảo vệ đường gateway→backend (ví dụ mTLS + service authorization), strip/overwrite untrusted identity headers, và ràng buộc assertion với request/audience/policy; backend vẫn kiểm authorization.
+**Gateway verification:** The gateway verifies HMAC **before rewriting** and passes a trusted identity assertion to the backend. The biggest risk is the backend having direct access or accepting forged assertions from callers. The gateway→backend path must be protected (e.g., mTLS + service authorization), untrusted identity headers must be stripped/overwritten, and the assertion must be bound to request/audience/policy; the backend still enforces authorization.
 
-Hai thiết kế đều có thể hợp lệ nếu trust boundary rõ. **Không** giả định “TLS termination = HMAC authentication”.
+Either design can be valid if trust boundaries are clear. **Do not** assume "TLS termination = HMAC authentication."
 
-## 6. Phương pháp STRIDE cho HMAC HTTP
+## 6. STRIDE Methodology for HMAC HTTP
 
-STRIDE là một cách hệ thống hóa câu hỏi đe dọa. Không cần xem nó như checklist đủ mọi rủi ro; mỗi trường hợp vẫn cần mô tả asset, precondition, đường tấn công, tác động và control.
+STRIDE is a way to systematize threat questions. It need not be treated as an exhaustive checklist of all risks; each case still requires describing the asset, precondition, attack path, impact, and control.
 
-| STRIDE | Nguy cơ trong HMAC request | Control cốt lõi |
+| STRIDE | Threat in HMAC Requests | Core Control |
 | --- | --- | --- |
-| **S — Spoofing** | Giả mạo `clientId`, key lookup cross-tenant, identity header giả, secret bị lộ. | HMAC keyed binding, scoped credential lookup, trusted gateway assertion, revoke/rotation. |
-| **T — Tampering** | Đổi method/path/query/signed headers/body sau ký; gateway parser hiểu khác backend. | Canonical contract byte-level, ký đủ trường quan trọng, validate parser consistency, TLS. |
-| **R — Repudiation** | Đối tác phủ nhận request hoặc audit không liên kết được action. | Audit với trusted IDs, decision events; ghi rõ HMAC shared secret **không** cung cấp non-repudiation mật mã. |
-| **I — Information disclosure** | Secret ở logs/CI, raw body/query, key dump, attacker xem response. | Secret manager, least privilege, TLS, redact/allowlist logging, authorization cho tài nguyên đọc. |
-| **D — Denial of service** | Body hashing/buffering lớn, key enumeration, Redis contention, time-skew flood. | Limits, rate/quota, bounded work, cache có TTL, backpressure, capacity, fail-closed. |
-| **E — Elevation of privilege** | MAC hợp lệ nhưng thiếu quyền vẫn được tạo giao dịch, filter bypass, role header giả. | SecurityFilterChain đúng, principal từ verified key, authorization rõ ràng, negative tests. |
+| **S — Spoofing** | Spoofing `clientId`, cross-tenant key lookup, forged identity headers, leaked secret. | Keyed HMAC binding, scoped credential lookup, trusted gateway assertion, revocation/rotation. |
+| **T — Tampering** | Changing method/path/query/signed headers/body after signing; gateway parser disagrees with backend. | Byte-level canonical contract, signing all critical fields, validating parser consistency, TLS. |
+| **R — Repudiation** | Partner denies sending a request or audit cannot link the action. | Audit with trusted IDs and decision events; explicitly document that shared-secret HMAC **does not** provide cryptographic non-repudiation. |
+| **I — Information disclosure** | Secrets in logs/CI, raw body/query exposure, key dump, attacker reading responses. | Secret manager, least privilege, TLS, redaction/allowlist logging, authorization on read resources. |
+| **D — Denial of service** | Large body hashing/buffering, key enumeration, Redis contention, time-skew floods. | Input limits, rate/quotas, bounded work, TTL caching, backpressure, capacity planning, fail-closed. |
+| **E — Elevation of privilege** | Valid MAC but insufficient permissions still creates transactions, filter bypass, forged role headers. | Proper `SecurityFilterChain`, principal from verified key, explicit authorization, negative tests. |
 
-### Phân loại phụ trợ
+### Supplementary Categorization
 
-Có thể xét thêm các threat từ chuỗi cung ứng, cấu hình cloud, dependency failure, privacy và recovery. STRIDE không thay kiểm thử replay hay rotation: hai nguy cơ đó cắt qua nhiều hạng mục và cần được nêu **riêng**.
+Threats from the supply chain, cloud configuration, dependency failures, privacy, and recovery can also be examined. STRIDE does not replace testing replay or rotation: those two risks cut across multiple categories and must be addressed **explicitly**.
 
-## 7. Attack tree: làm sao một operation được thực thi trái phép?
+## 7. Attack Tree: How Can an Operation Be Executed Unauthorizedly?
 
-Giả sử mục tiêu của attacker là **tạo đơn hàng tại endpoint chỉ cho đối tác đã xác thực**.
+Suppose the attacker's goal is to **create an order at an endpoint restricted to authenticated partners**.
 
 ```mermaid
 flowchart TD
     X["Business operation executed without valid HMAC authorization"]
-    X --> A["A. Có request được coi là authenticated"]
-    X --> B["B. Authorization/route guard bị vượt"]
+    X --> A["A. Request is treated as authenticated"]
+    X --> B["B. Authorization/route guard is bypassed"]
 
-    A --> A1["Đánh cắp shared secret và ký mới"]
-    A --> A2["Replay signed request khi nonce guard yếu"]
-    A --> A3["Signature bypass do filter/feature flag"]
-    A --> A4["Giả identity assertion từ gateway"]
+    A --> A1["Steal shared secret and sign anew"]
+    A --> A2["Replay signed request when nonce guard is weak"]
+    A --> A3["Signature bypass via filter/feature flag"]
+    A --> A4["Forge identity assertion from gateway"]
     A --> A5["Parser/canonicalization confusion"]
 
-    B --> B1["Role/scope lấy từ untrusted header"]
-    B --> B2["Endpoint bị permitAll/matcher sai"]
-    B --> B3["Method/route alias không áp policy"]
+    B --> B1["Role/scope taken from untrusted header"]
+    B --> B2["Endpoint permitAll / wrong matcher"]
+    B --> B3["Method/route alias misses policy"]
 ```
 
-Cây mô tả **những hướng có thể dẫn tới hậu quả**, không kết luận đường nào tồn tại trong hệ thống thật. Khi workshop, mỗi nhánh cần được kiểm bằng cấu hình/flow thực và một test an toàn:
+The tree describes **potential paths that can lead to the outcome**, not which paths exist in a real system. During a workshop, each branch should be verified against actual configuration/flows and a safe test:
 
-- `A1` → kiểm key provisioning, secret storage, revoke behavior và least privilege.
-- `A2` → kiểm shared atomic nonce store, TTL, multi-node concurrent replay.
-- `A3`/`B2` → kiểm full security chain, public route allowlist và handler side effects.
-- `A4` → kiểm trust boundary, TLS/mTLS, ingress ACL, header strip/overwrite.
-- `A5` → kiểm golden vectors và gateway request-target/header/body behavior.
-- `B1`/`B3` → kiểm authority mapping server-side, mọi HTTP method/alias.
+- `A1` → check key provisioning, secret storage, revocation behavior, and least privilege.
+- `A2` → check shared atomic nonce store, TTL, and multi-node concurrent replay.
+- `A3`/`B2` → check full security chain, public route allowlist, and handler side effects.
+- `A4` → check trust boundaries, TLS/mTLS, ingress ACLs, and header stripping/overwriting.
+- `A5` → check golden vectors and gateway request-target/header/body behavior.
+- `B1`/`B3` → check server-side authority mapping and all HTTP methods/aliases.
 
-**Một chữ ký HMAC hợp lệ chưa đủ để cho phép business action.** Người có key hạn chế vẫn phải bị giới hạn theo authority, tenant và nghiệp vụ.
+**A valid HMAC signature is not sufficient to permit a business action.** Even someone holding a restricted key must still be constrained by authority, tenant, and business rules.
 
-## 8. Risk register: ưu tiên dựa trên tình huống cụ thể
+## 8. Risk Register: Context-Driven Prioritization
 
-Một threat model vận hành được cần **risk register** có ID, tác động, bằng chứng, biện pháp và owner. Thang điểm minh họa dưới đây dùng Likelihood/Impact từ 1–5, `Risk=L×I`; đây **không phải chuẩn đánh giá bắt buộc hoặc một xác suất thực nghiệm**.
+An operational threat model needs a **risk register** with IDs, impacts, evidence, mitigations, and owners. The illustrative scoring below uses Likelihood/Impact from 1–5, `Risk = L × I`; this is **not a mandatory scoring standard or an empirical probability**.
 
-| ID | Đe dọa / precondition | Tác động | L×I minh họa | Mitigation và test bắt buộc |
+| ID | Threat / Precondition | Impact | Illustrative L×I | Mitigation and Required Test |
 | --- | --- | --- | ---: | --- |
-| `T01` | Secret lộ từ CI/log/config | Forge signed requests trong credential scope | 4×5=20 | Secret manager, log scanning, rotation/revoke, test revoked key. |
-| `T02` | Không ký method/path/query có ý nghĩa | Thay đổi operation/target sau ký | 3×5=15 | Signed-field threat review; method/URI mutation tests. |
-| `T03` | Ký DTO nhưng HTTP gửi raw body khác | MAC không bảo vệ payload thực | 3×4=12 | Hash exact body bytes, regression body/gateway tests. |
-| `T04` | Duplicate header/query parse khác các hop | Signed request mang ý nghĩa khác | 3×5=15 | Reject ambiguity, strict canonicalization, smuggling tests. |
-| `T05` | Nonce local hoặc check-then-set | Concurrent replay qua nhiều node | 4×5=20 | Shared atomic reserve, multi-node race test. |
-| `T06` | TTL nonce ngắn hơn freshness window | Replay sau khi nonce hết hạn | 3×5=15 | TTL proof + boundary tests + Redis capacity. |
-| `T07` | Redis unavailable và verifier fail-open | Request chưa chống replay được nhận | 3×5=15 | Fail-closed fault injection/alert. |
-| `T08` | Revoked key được cache quá lâu | Compromised key vẫn được accept | 4×5=20 | Invalidation/TTL/SLA, revoke-under-load tests. |
-| `T09` | Gateway identity header được tin vô điều kiện | Fake principal không cần MAC | 3×5=15 | Trusted gateway mTLS, strip headers, direct-access tests. |
-| `T10` | Security chain matcher/feature flag bỏ route | Unsigned request đi vào handler | 4×5=20 | Deny-by-default, route inventory, full-chain tests. |
-| `T11` | Lẫn authentication và authorization | Read-only credential thực hiện write | 3×5=15 | Authority từ server, 403/side-effect tests. |
-| `T12` | HMAC suite/version fallback không kiểm policy | Legacy/invalid scheme được dùng | 3×4=12 | Exact allowlist, key-suite binding, downgrade tests. |
-| `T13` | Client/server clock skew và xử lý sai | False rejects hoặc replay window yếu | 3×4=12 | Clock health, fixed-clock tests, TTL margin. |
-| `T14` | Body/header không giới hạn trước verify | CPU/memory/Redis exhaustion | 4×4=16 | Input limits, bounded buffering, rate limits, load tests. |
-| `T15` | Log raw signature/nonce/body | Replay material/PII lộ, forensic risk | 4×4=16 | Safe logging policy, scans/audits. |
-| `T16` | Rollback binary/Redis làm mất security state | Key/suite cũ sống lại hoặc replay state mất | 3×5=15 | Security policy floor, recovery runbook, negative rollback tests. |
+| `T01` | Secret leaked via CI/logs/config | Forge signed requests within credential scope | 4×5=20 | Secret manager, log scanning, rotation/revocation, revoked-key test. |
+| `T02` | Meaningful method/path/query not signed | Alter operation/target after signing | 3×5=15 | Signed-field threat review; method/URI mutation tests. |
+| `T03` | DTO signed while HTTP sends different raw body | MAC does not protect actual payload | 3×4=12 | Hash exact body bytes, body/gateway regression tests. |
+| `T04` | Duplicate header/query parsed differently across hops | Signed request carries a different meaning | 3×5=15 | Reject ambiguity, strict canonicalization, smuggling tests. |
+| `T05` | Local nonce or check-then-set | Concurrent replay across multiple nodes | 4×5=20 | Shared atomic reserve, multi-node race test. |
+| `T06` | Nonce TTL shorter than freshness window | Replay after nonce expires | 3×5=15 | TTL proof + boundary tests + Redis capacity. |
+| `T07` | Redis unavailable and verifier fails open | Unprotected requests accepted without replay check | 3×5=15 | Fail-closed fault injection/alerts. |
+| `T08` | Revoked key cached too long | Compromised key still accepted | 4×5=20 | Invalidation/TTL/SLA, revoke-under-load tests. |
+| `T09` | Gateway identity header trusted unconditionally | Fake principal without MAC | 3×5=15 | Trusted gateway mTLS, header stripping, direct-access tests. |
+| `T10` | Security chain matcher/feature flag skips route | Unsigned request enters handler | 4×5=20 | Deny-by-default, route inventory, full-chain tests. |
+| `T11` | Conflating authentication and authorization | Read-only credential performs write | 3×5=15 | Server-derived authorities, 403/side-effect tests. |
+| `T12` | Uncontrolled HMAC suite/version fallback | Legacy/invalid scheme gets used | 3×4=12 | Exact allowlist, key-suite binding, downgrade tests. |
+| `T13` | Client/server clock skew and mishandling | False rejects or weak replay window | 3×4=12 | Clock health, fixed-clock tests, TTL margin. |
+| `T14` | Unbounded body/headers before verification | CPU/memory/Redis exhaustion | 4×4=16 | Input limits, bounded buffering, rate limits, load tests. |
+| `T15` | Logging raw signature/nonce/body | Replay material/PII leaked, forensic risk | 4×4=16 | Safe logging policy, scans/audits. |
+| `T16` | Binary/Redis rollback loses security state | Old key/suite resurrected or replay state lost | 3×5=15 | Security policy floor, recovery runbook, negative rollback tests. |
 
-Số điểm được **đặt giả định để dạy cách ưu tiên**; nhóm thực tế phải hiệu chỉnh theo exposure, số đối tác, giá trị giao dịch, khả năng attacker thu được request, controls đã có và impact pháp lý. Một nguy cơ có Impact 5 có thể cần xử lý ngay dù likelihood chưa đo được.
+Scores are **assumed for teaching prioritization**; real teams must calibrate them by exposure, partner count, transaction value, attacker ability to capture requests, existing controls, and legal impact. A risk with Impact 5 may need immediate action even if its likelihood is not yet measured.
 
-### 8.1. Cột còn thiếu nếu đem risk register vào production
+### 8.1. Missing Columns When Taking the Risk Register to Production
 
-Mỗi risk thực tế nên thêm: asset, trust boundary, attacker capability, owner, phát hiện, control hiện hữu, residual risk, deadline, đường bằng chứng, test ID, phiên bản deployment và người chấp thuận. Không đánh dấu “mitigated” nếu mới có một ticket chưa được deploy/test.
+Every real-world risk entry should add: asset, trust boundary, attacker capability, owner, detection, existing controls, residual risk, deadline, evidence path, test ID, deployment version, and approver. Do not mark a risk "mitigated" if only a ticket exists that has not been deployed and tested.
 
-## 9. Threat: canonical request không bao phủ đủ dữ liệu
+## 9. Threat: Canonical Request Does Not Cover Enough Data
 
-HMAC chỉ bảo vệ **những byte thật sự nằm trong thông điệp được MAC tính trên đó**. Một API có thể “ký request” nhưng thực chất chỉ ký method + timestamp, bỏ path, query hoặc body. Nếu target/header quyết định tài khoản, tenant hay operation, việc bỏ chúng khỏi signed fields có thể cho phép thay đổi ý nghĩa request mà chữ ký vẫn đúng.
+HMAC protects only **the bytes actually included in the message over which the MAC is computed**. An API might "sign requests" yet actually sign only method + timestamp, omitting path, query, or body. If the target or a header determines the account, tenant, or operation, omitting it from signed fields can allow changing the request's meaning while the signature remains valid.
 
-### 9.1. Chọn phạm vi ký theo tác động nghiệp vụ
+### 9.1. Choosing Signing Scope by Business Impact
 
-| Thành phần | Ví dụ rủi ro khi không ký | Hướng thiết kế |
+| Component | Example Risk When Unsigned | Design Guidance |
 | --- | --- | --- |
-| HTTP method | `GET` thành `POST`/`DELETE` theo routing hợp lệ. | Ký method dạng có grammar cố định. |
-| Path | `/accounts/A` thành `/accounts/B`. | Ký public request-target hoặc canonical target đã đặc tả. |
-| Query | Thay `amount`, `tenant`, `redirect`, `page` hoặc tham số chọn tài nguyên. | Ký toàn bộ query theo quy tắc rõ, không drop duplicate keys. |
-| Host/authority | Đổi virtual host/tenant/routing destination. | Nếu authority có ý nghĩa bảo mật, ràng buộc public authority từ nguồn tin cậy. |
-| Selected headers | `Content-Type`, `X-Tenant`, idempotency key hoặc header ảnh hưởng nghiệp vụ. | Ký đúng signed header list, reject ambiguous duplicates. |
-| Body | Đổi JSON amount, recipient, SKU, file contents. | Ký digest của **raw entity bytes** hoặc bytes theo một canonical-body contract riêng. |
-| Version/algorithm | Thử chuyển suite hoặc canonical rules. | Ràng buộc suite/version vào canonical bytes và server allowlist. |
-| Timestamp/nonce | Sửa freshness metadata để replay. | Bắt buộc ký cùng request và kiểm riêng độ mới. |
-| Client/key ID | Gán một chữ ký sang client/tenant khác. | Ký IDs, scope key lookup đúng và không tạo principal trước verify. |
+| HTTP method | `GET` turned into `POST`/`DELETE` under valid routing. | Sign the method using a fixed grammar. |
+| Path | `/accounts/A` changed to `/accounts/B`. | Sign the public request-target or specified canonical target. |
+| Query | Alter `amount`, `tenant`, `redirect`, `page`, or resource-selection params. | Sign the entire query under clear rules; do not drop duplicate keys. |
+| Host/authority | Switch virtual host/tenant/routing destination. | If authority is security-relevant, bind public authority from a trusted source. |
+| Selected headers | `Content-Type`, `X-Tenant`, idempotency key, or business-impacting headers. | Sign an explicit signed-header list; reject ambiguous duplicates. |
+| Body | Alter JSON amount, recipient, SKU, or file contents. | Sign the digest of **raw entity bytes** or bytes under an explicit canonical-body contract. |
+| Version/algorithm | Attempt to switch suite or canonical rules. | Bind suite/version into canonical bytes and a server allowlist. |
+| Timestamp/nonce | Alter freshness metadata to replay. | Must be signed with the request and checked separately for freshness. |
+| Client/key ID | Reassign a signature to another client/tenant. | Sign IDs, scope key lookup properly, and do not create a principal before verification. |
 
-Không phải mọi API đều cần ký **mọi header**; các hop HTTP có thể thêm header hop-by-hop. Nhưng bất kỳ trường nào ảnh hưởng quyết định business/security cần được đánh giá, ghi rõ vì sao ký hoặc vì sao không ký. Không lấy “header không ký” làm input cho authority hay tài khoản nhận tiền.
+Not every API needs to sign **every header**; HTTP hops may add hop-by-hop headers. However, any field affecting a business/security decision must be evaluated, documenting why it is signed or why it is not. Never use an "unsigned header" as input for authority or recipient account selection.
 
-### 9.2. Canonicalization là một protocol, không phải `toString()`
+### 9.2. Canonicalization Is a Protocol, Not `toString()`
 
-Hai phía phải thống nhất:
+Both sides must agree on:
 
-- Raw URI hay normalized URI; thứ tự query và cách percent-encode.
-- Xử lý `%2F` so với `/`, `%20` so với `+`, upper/lower percent escapes.
-- Duplicate query parameters, empty value, dấu `?` không có query.
-- Header names case-insensitive, signed header order và cách xử lý OWS/duplicate values.
-- Chữ mã hóa UTF-8, Unicode normalization policy, byte LF `0x0A` hay CRLF `0x0D0A`, trailing newline.
-- Byte body nào được hash: entity bytes sau transfer framing, trước hoặc sau content-encoding theo contract.
-- Scheme/authority và vị trí verify trước hoặc sau gateway rewrite.
-- Signature encoding (hex/Base64, padding, tag length) và versioning.
+- Raw URI vs. normalized URI; query ordering and percent-encoding rules.
+- Handling of `%2F` vs. `/`, `%20` vs. `+`, and uppercase/lowercase percent escapes.
+- Duplicate query parameters, empty values, and trailing `?` without a query.
+- Case-insensitive header names, signed header order, and handling of OWS/duplicate values.
+- UTF-8 encoding, Unicode normalization policy, LF `0x0A` vs. CRLF `0x0D0A`, and trailing newline.
+- Which body bytes are hashed: entity bytes after transfer framing, before or after content-encoding per contract.
+- Scheme/authority and whether verification occurs before or after gateway rewrites.
+- Signature encoding (hex/Base64, padding, tag length) and versioning.
 
-**Không dùng một `Map<String,String>` để chuẩn hóa query có keys trùng** nếu contract cần giữ đủ đa giá trị. Không tự deserialize JSON rồi serialize lại và cho rằng body giống byte ban đầu.
+**Do not use a `Map<String,String>` to canonicalize queries that may have duplicate keys** if the contract needs to preserve multi-values. Do not deserialize JSON and re-serialize it assuming the body matches the original bytes.
 
-## 10. Ví dụ signature contract để lập threat model
+## 10. Example Signature Contract for Threat Modeling
 
-Để có một fixture nhất quán, ta định nghĩa một scheme minh họa `HMAC-V1`. **Đây không phải định dạng mặc định của Spring Security**, nên hệ thống thật phải công bố contract riêng và tạo golden vectors độc lập.
+To establish a consistent fixture, we define an illustrative scheme `HMAC-V1`. **This is not a Spring Security default format**, so real systems must publish their own contract and generate independent golden vectors.
 
-### 10.1. Các trường trên wire
+### 10.1. Fields on the Wire
 
 ```http
 POST /api/v1/orders?source=partner HTTP/1.1
@@ -302,11 +302,11 @@ X-Signature: <base64-full-tag-from-test-secret>
 {"sku":"P100","quantity":2}
 ```
 
-Signature placeholder chỉ mang tính mô tả. Đừng đưa một tag giả làm golden vector; golden vector chuẩn phải chứa **test key không có quyền thật** và expected tag đã được tính độc lập.
+The signature placeholder is illustrative only. Never present a fake tag as a golden vector; a proper golden vector must contain a **test key with no real privileges** and an independently computed expected tag.
 
-### 10.2. Cấu trúc canonical request
+### 10.2. Canonical Request Structure
 
-Ví dụ V1 chọn **10 dòng**, nối bằng LF duy nhất, **không có LF cuối**:
+Example V1 uses **10 lines**, joined by a single LF, with **no trailing LF**:
 
 ```text
 HMAC-V1
@@ -321,44 +321,44 @@ x-nonce:8f247364-7d4b-479e-8c36-b640f1ad39a0
 body-sha256:<64 lowercase hex chars of SHA-256 raw body>
 ```
 
-Một dòng version, một method, một target và bảy dòng field bằng **10 dòng**. Version, client ID, key ID, timestamp và nonce đều được MAC bảo vệ. V1 dùng `HmacSHA256` và tag đầy đủ **32 byte**, truyền Base64 chuẩn có padding. Body digest là SHA-256 của chính bytes gửi qua HTTP, không phải object JSON.
+One version line, one method line, one target line, and seven field lines equal **10 lines**. Version, client ID, key ID, timestamp, and nonce are all MAC-protected. V1 uses `HmacSHA256` with a full **32-byte** tag, transmitted as standard padded Base64. The body digest is the SHA-256 of the exact bytes sent over HTTP, not of a parsed JSON object.
 
-Ví dụ JSON `{"a":1}` và `{ "a": 1 }` khác byte nên digest khác. Body 0 byte có SHA-256 hex:
+For example, JSON `{"a":1}` and `{ "a": 1 }` differ in bytes and thus yield different digests. A 0-byte body has SHA-256 hex:
 
 ```text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-**Threat cần test:** client ký bytes A nhưng backend xử lý bytes B. Khi có reverse proxy hoặc body wrapper, verifier và handler **phải có cùng nguồn bytes theo contract**. Nếu handler đọc một payload khác, MAC hợp lệ không còn là bằng chứng cho hành động đã thực thi.
+**Threat to test:** client signs bytes A while backend processes bytes B. When a reverse proxy or body wrapper is present, the verifier and handler **must share the exact same byte source per contract**. If the handler reads a different payload, a valid MAC is no longer evidence for the executed action.
 
-### 10.3. Golden vectors không dùng chung oracle
+### 10.3. Golden Vectors Without a Shared Oracle
 
-Cần lưu cố định secret giả, input request bytes, canonical expected bytes, SHA-256 body và expected HMAC tag. Ít nhất một signer/reference implementation phải **độc lập** với production verifier; không để signer test và server cùng gọi canonicalizer bị lỗi rồi đều chấp nhận.
+Store a fixed dummy secret, input request bytes, expected canonical bytes, body SHA-256, and expected HMAC tag. At least one signer/reference implementation must be **independent** of the production verifier; do not let the test signer and server both call a buggy canonicalizer and both pass.
 
-Đổi LF cuối, thứ tự query hoặc parser xử lý headers phải làm **contract test phát hiện**. Nếu intentional change, version hóa chứ không cập nhật expected vô điều kiện.
+Changing a trailing LF, query order, or header parsing must be **caught by contract tests**. If a change is intentional, version it rather than blindly updating expected values.
 
-## 11. Threat: signature bypass do route và security chain
+## 11. Threat: Signature Bypass via Routes and Security Chains
 
-Một ứng dụng có thể có verifier HMAC rất đúng nhưng **route không đi qua nó**.
+An application can have a rock-solid HMAC verifier yet **a route fails to pass through it**.
 
-Các đường dễ sai:
+Common failure paths:
 
-- Nhiều `SecurityFilterChain` với `securityMatcher` khác nhau; một chain public khớp trước protected chain.
-- Một route mới hoặc alias `/api/v2/orders` không nằm trong matcher cũ.
-- Filter bị disable bằng feature flag/test configuration hoặc chỉ chạy ở một số HTTP method.
-- `permitAll` rộng ngoài ý định, endpoint mới không có deny-by-default.
-- Basic/session/JWT tạo principal trước nên `authenticated()` được thỏa mãn, dù route yêu cầu **HMAC cụ thể**.
-- Custom filter ném exception nhưng error handler cho qua hoặc business side effect đã chạy trước auth.
-- Filter đăng ký cả trong Servlet container và Spring Security gây verify hai lần, nonce bị đánh dấu replay và nhóm vận hành “tắt tạm” guard.
-- Trong reactive pipeline, `switchIfEmpty(chain.filter(exchange))` hoặc `onErrorResume(... -> chain.filter(exchange))` biến verify failure thành success.
+- Multiple `SecurityFilterChain` beans with different `securityMatcher`s; a public chain matches before the protected chain.
+- A new route or alias `/api/v2/orders` is omitted from the old matcher.
+- The filter is disabled via a feature flag/test configuration or runs only on certain HTTP methods.
+- Overly broad `permitAll`, or new endpoints lack deny-by-default.
+- Basic/session/JWT creates a principal beforehand so `authenticated()` is satisfied, even though the route specifically requires **HMAC**.
+- A custom filter throws an exception, but an error handler lets it pass through or business side effects ran before auth.
+- The filter is registered in both the Servlet container and Spring Security, causing double verification so the nonce gets flagged as replay and operations teams "temporarily disable" the guard.
+- In a reactive pipeline, `switchIfEmpty(chain.filter(exchange))` or `onErrorResume(... -> chain.filter(exchange))` turns verification failure into success.
 
-### 11.1. Bất biến cho Spring Security
+### 11.1. Invariant for Spring Security
 
-**Protected handler chỉ được chạy khi đã có kết quả verified HMAC phù hợp scheme yêu cầu**. Không dựa duy nhất vào `Authentication.isAuthenticated()` nếu nhiều cơ chế xác thực có thể đi vào route.
+**A protected handler must execute only when a verified HMAC result matching the required scheme is present.** Do not rely solely on `Authentication.isAuthenticated()` if multiple authentication mechanisms can reach the route.
 
-Trong Spring MVC, một custom `OncePerRequestFilter`/`AuthenticationProvider` cần được đặt đúng trong `SecurityFilterChain`, failure được map qua handler phù hợp. `ExceptionTranslationFilter` không tự bắt mọi exception ở mọi vị trí filter; phải kiểm full chain. Trong WebFlux, `AuthenticationWebFilter`/custom `WebFilter` phải compose asynchronous verification, bảo toàn Reactor Context và đợi completion trước downstream.
+In Spring MVC, a custom `OncePerRequestFilter`/`AuthenticationProvider` must be placed accurately in the `SecurityFilterChain`, with failures mapped via an appropriate handler. `ExceptionTranslationFilter` does not automatically catch every exception at every filter position; the full chain must be tested. In WebFlux, `AuthenticationWebFilter`/custom `WebFilter` must compose asynchronous verification, preserve the Reactor Context, and await completion before downstream execution.
 
-### 11.2. Một skeleton policy khái niệm
+### 11.2. A Conceptual Policy Skeleton
 
 ```java
 @Bean
@@ -379,46 +379,46 @@ SecurityFilterChain partnerApi(
 }
 ```
 
-**Đây chưa phải cấu hình đầy đủ**, vì `HmacAuthenticationFilter` chưa được định nghĩa. Filter phải áp chính sách HMAC riêng cho protected routes, giải quyết public route ngoại lệ, tạo principal **chỉ sau MAC/key/freshness/nonce**, và có failure handling nhất quán. `permitAll` chỉ là rule authorization; nó **không tự động ngăn custom filter chạy**.
+**This is not yet a complete configuration**, because `HmacAuthenticationFilter` is not defined here. The filter must enforce the dedicated HMAC policy for protected routes, handle public route exceptions, create the principal **only after MAC/key/freshness/nonce checks**, and provide consistent failure handling. `permitAll` is only an authorization rule; it **does not automatically prevent a custom filter from running**.
 
-Đối với endpoint tạo đơn, cần thêm authorization theo authority từ server-side credential, ví dụ `orders:write`. Nếu JWT/session cũng hoạt động, test các credential đó **không thể thay thế** HMAC khi route bắt buộc signed request.
+For the order creation endpoint, authorization by server-side credential authority—such as `orders:write`—must also be added. If JWT/session auth are also active, test that those credentials **cannot substitute** for HMAC when a route requires signed requests.
 
-## 12. Threat: replay và race condition ở nhiều verifier
+## 12. Threat: Replay and Race Conditions Across Verifiers
 
-### 12.1. Vì sao MAC đúng vẫn có thể nguy hiểm?
+### 12.1. Why a Valid MAC Can Still Be Dangerous
 
-HMAC không có bộ nhớ. Một attacker có được request đã ký có thể gửi lại y hệt và MAC vẫn đúng. Không phải lúc nào HTTP server biết được đâu là lần gửi đầu.
+HMAC has no memory. An attacker who obtains a signed request can resend it identically and the MAC will still validate. An HTTP server cannot always tell by itself which arrival is the first.
 
-Một thiết kế anti-replay thường kết hợp:
+An anti-replay design typically combines:
 
-- Timestamp đã ký và một cửa sổ freshness hữu hạn.
-- Nonce đã ký có đủ uniqueness trong đúng scope.
-- Shared store chung mọi node verify, thao tác **atomic insert-if-absent**.
-- TTL dài hơn toàn bộ khoảng mà request còn có thể được chấp nhận.
-- Fail-closed behavior khi store không sẵn sàng/không đáng tin.
+- A signed timestamp and a finite freshness window.
+- A signed nonce with sufficient uniqueness within the proper scope.
+- A store shared across all verifier nodes supporting **atomic insert-if-absent**.
+- A TTL longer than the entire interval during which the request can still be accepted.
+- Fail-closed behavior when the store is unavailable or untrusted.
 
-### 12.2. Bẫy check-then-set
+### 12.2. The Check-Then-Set Trap
 
 ```text
-// Không an toàn nếu hai lệnh tách biệt:
+// Unsafe if executed as two separate commands:
 IF NOT EXISTS(replayKey):
     SET(replayKey, "used")
     ACCEPT()
 ```
 
-Node A và B có thể cùng thấy key chưa tồn tại và cùng cho request qua. Một API kho hỗ trợ thao tác nguyên tử như Redis:
+Nodes A and B may both see the key as absent and both allow the request through. A store API supporting atomic operations such as Redis:
 
 ```text
 SET replay:<credential-scope>:<nonce> 1 NX PX <ttlMillis>
 ```
 
-Đây là lệnh **minh họa**, yêu cầu áp `NX` và expiry trong cùng thao tác, đồng thời kiểm kết quả trả về. Nếu timeout xảy ra sau khi Redis đã ghi nhưng response mất, verifier **không được kết luận nonce chưa được reserve và cho request đi tiếp**; phải fail closed hoặc dùng một thiết kế recoverable đã được chứng minh.
+This is an **illustrative** command requiring `NX` and expiry in the same atomic operation while checking the return value. If a timeout occurs after Redis writes but the response is lost, the verifier **must not conclude the nonce is unreserved and let the request proceed**; it must fail closed or use a proven recoverable design.
 
-### 12.3. TTL phải bao phủ freshness window
+### 12.3. TTL Must Cover the Entire Freshness Window
 
-Giả sử server chấp nhận timestamp đến **300 giây trong quá khứ** và **30 giây trong tương lai**. Request đầu được nhận khi timestamp đang ở giới hạn +30 giây có thể vẫn được nhận gần 330 giây tiếp theo theo cùng clock. TTL nonce = 300 giây sẽ có **khoảng replay gap**.
+Suppose the server accepts timestamps up to **300 seconds in the past** and **30 seconds in the future**. A request first accepted when its timestamp is at the +30s boundary could still be accepted for nearly the next 330 seconds on the same clock. A nonce TTL of 300 seconds leaves a **replay gap**.
 
-Ước lượng bảo thủ:
+Conservative estimate:
 
 ```text
 minimumTTL >= maxPast + maxFuture
@@ -426,86 +426,86 @@ minimumTTL >= maxPast + maxFuture
               + operationalMargin
 ```
 
-Công thức là khung lập capacity; cần chứng minh với time semantics của verifier/replay store và biên cho phép. TTL dài không đủ nếu Redis bị eviction/failover mất state; hệ thống phải giám sát resource và xử lý không tin cậy bằng containment/fail closed.
+This formula is a capacity-planning framework; it must be validated against the verifier/replay store's time semantics and allowed bounds. A long TTL is insufficient if Redis loses state on eviction/failover; the system must monitor resources and handle untrusted states via containment/fail-closed behavior.
 
-### 12.4. Nonce không phải idempotency key
+### 12.4. A Nonce Is Not an Idempotency Key
 
-Hai request có **nonce khác nhau** và chữ ký hợp lệ vẫn có thể gây hai lần tạo đơn. Ngăn double execution khi retry cần **idempotency key nghiệp vụ**, transaction/unique constraint hoặc cơ chế reconciliation phù hợp. Nonce bảo vệ cùng request đã ký bị replay; idempotency bảo vệ cùng ý định nghiệp vụ được gửi lại.
+Two requests with **different nonces** and valid signatures can still trigger two order creations. Preventing double execution on retries requires a **business idempotency key**, database transaction/unique constraints, or an appropriate reconciliation mechanism. Nonces prevent the same signed request from being replayed; idempotency prevents the same business intent from being re-executed.
 
-## 13. Threat: timestamp, clock skew và latency
+## 13. Threat: Timestamp, Clock Skew, and Latency
 
-Timestamp phải được ký và kiểm theo **trusted server clock**. Một client bị chỉnh giờ hoặc request bị queue vài phút có thể nhận 401 mà không phải attacker. Nhưng nới cửa sổ thời gian để chữa availability có thể làm tăng nguy cơ replay khi nonce guard yếu.
+Timestamps must be signed and checked against a **trusted server clock**. A client with a skewed clock or a request queued for several minutes may get a 401 without being an attacker. However, widening the time window to improve availability increases replay exposure if the nonce guard is weak.
 
-Threat model phải nêu:
+The threat model must specify:
 
-- Format timestamp được ký (ví dụ UTC `yyyy-MM-dd'T'HH:mm:ss'Z'`, không đoán offset/epoch milliseconds).
-- `maxPast` và `maxFuture` cùng quy tắc biên, theo policy thực tế.
-- Sai số clock được chấp nhận ở client/server/gateway và các node verifier.
-- Nguồn đồng bộ thời gian/monitoring và cách xử lý node clock không còn đáng tin.
-- Nonce TTL đã xét `maxPast + maxFuture + relative skew`.
-- Queueing, retry, load shed và network delay có thể làm signed request hết hạn.
+- Signed timestamp format (e.g., UTC `yyyy-MM-dd'T'HH:mm:ss'Z'`, without guessing offsets/epoch milliseconds).
+- `maxPast` and `maxFuture` with boundary rules, per actual policy.
+- Accepted clock skew across client, server, gateway, and verifier nodes.
+- Time synchronization/monitoring source and handling when a node's clock becomes untrusted.
+- Nonce TTL accounting for `maxPast + maxFuture + relative skew`.
+- Queueing, retries, load shedding, and network delays that can expire signed requests.
 
-Đối với một fixture với `now=03:00:00Z`, `maxPast=300s` và `maxFuture=30s`:
+For a fixture with `now=03:00:00Z`, `maxPast=300s`, and `maxFuture=30s`:
 
-| Signed timestamp | Kết quả freshness minh họa |
+| Signed Timestamp | Illustrative Freshness Outcome |
 | --- | --- |
-| `02:55:00Z` | VALID tại biên dưới |
+| `02:55:00Z` | VALID at lower boundary |
 | `02:54:59Z` | EXPIRED |
-| `03:00:30Z` | VALID tại biên trên |
+| `03:00:30Z` | VALID at upper boundary |
 | `03:00:31Z` | TOO_FAR_IN_FUTURE |
 
-**Test lỗi expired phải ký request hợp lệ trên chính timestamp đã hết hạn**. Nếu sửa timestamp sau ký mà giữ MAC cũ, đó chỉ là test MAC mismatch. Sử dụng Java `Clock.fixed` trong unit/integration tests; không chỉnh system clock của CI/prod để kiểm.
+**Expired-request tests must sign a valid request using the expired timestamp itself**. Mutating the timestamp after signing while keeping the old MAC only tests MAC mismatch. Use Java's `Clock.fixed` in unit/integration tests; never alter the system clock of CI/prod to test.
 
-Nếu không có trusted now vì NTP/host clock lệch vượt chính sách, **không bỏ kiểm timestamp**; gỡ verifier node khỏi protected traffic hoặc fail closed theo khả năng chịu lỗi đã thiết kế.
+If no trusted `now` is available because NTP/host clock drift exceeds policy, **do not skip the timestamp check**; take the verifier node out of protected traffic or fail closed according to the designed fault tolerance.
 
-## 14. Threat: shared secret bị chiếm và vòng đời credential
+## 14. Threat: Shared Secret Compromise and Credential Lifecycle
 
-### 14.1. Các đường rò key
+### 14.1. Key Leakage Vectors
 
-- Hard-code secret trong source/repository, container image, mobile app hoặc browser JavaScript.
-- CI variables bị hiển thị trong console, test artifacts, crash dump hoặc tracing.
-- Log debug toàn bộ HMAC credentials, request headers hoặc cấu hình ứng dụng.
-- Secret manager bị cấp quyền quá rộng; cùng credential dùng nhiều tenant/endpoint.
-- Exfiltration từ client host bị compromise hoặc máy đối tác thiếu bảo vệ.
-- Snapshot/backups hoặc môi trường staging copy key production.
-- Key được truyền qua email/chat/ticket hoặc endpoint provisioning không được bảo vệ.
+- Hard-coding secrets in source/repositories, container images, mobile apps, or browser JavaScript.
+- CI variables exposed in console output, test artifacts, crash dumps, or tracing.
+- Debug logging of full HMAC credentials, request headers, or application configuration.
+- Overly broad secret manager permissions; reusing the same credential across tenants/endpoints.
+- Exfiltration from a compromised client host or inadequately protected partner machine.
+- Snapshots/backups or staging environments copying production keys.
+- Keys transmitted via email/chat/tickets or unprotected provisioning endpoints.
 
-Một shared secret không thể được bảo vệ tuyệt đối ở client không đáng tin; nếu browser/mobile có người dùng cuối kiểm soát thiết bị, cần cân nhắc phương án khác (ví dụ token ngắn hạn, OAuth hoặc khóa bất đối xứng gắn thiết bị tùy threat model), thay vì khẳng định HMAC secret nhúng app là bí mật.
+A shared secret cannot be fully protected on an untrusted client; if browsers or mobile apps have end users controlling the device, consider alternatives (such as short-lived tokens, OAuth, or device-bound asymmetric keys depending on the threat model), rather than claiming an app-embedded HMAC secret is confidential.
 
 ### 14.2. Controls
 
-- Credential riêng theo client/tenant, audience/API và phạm vi quyền; không dùng một secret cho tất cả.
-- Key đủ entropy từ CSPRNG, không là password dễ đoán hoặc chuỗi mẫu.
-- Secret manager/KMS được kiểm quyền, encryption at rest/in transit, audit và phân tách vai trò.
-- Key ID là **lookup hint**, không phải bằng chứng danh tính; lookup phải bị ràng buộc scope.
-- Lifecycle `PREPARED → ACTIVE → VERIFY_ONLY → REVOKED/EXPIRED` theo policy; cấm dùng revoked key dù MAC tính đúng.
-- Rotation có giai đoạn overlap hữu hạn, kiểm cache invalidation/revoke SLA.
-- Không giữ `Mac` JCA stateful chung cho nhiều request/thread; nếu tái sử dụng có kiểm soát phải ràng buộc đúng key/version và concurrency.
-- Khi key compromise, **revoke/rotate** và đánh giá request đã chấp nhận; đổi HMAC-SHA256 thành SHA512 mà giữ key đã lộ không sửa được giả mạo.
+- Separate credentials per client/tenant, audience/API, and permission scope; never use one secret for everything.
+- High-entropy keys from a CSPRNG, not guessable passwords or sample strings.
+- Access-controlled secret manager/KMS with encryption at rest/in transit, auditing, and separation of duties.
+- Key ID is a **lookup hint**, not proof of identity; lookups must be scope-bound.
+- Lifecycle `PREPARED → ACTIVE → VERIFY_ONLY → REVOKED/EXPIRED` per policy; forbid revoked keys even if the MAC computes cleanly.
+- Rotation with a finite overlap period, checking cache invalidation/revocation SLAs.
+- Do not share stateful JCA `Mac` instances across requests/threads; any controlled reuse must strictly bind key/version and concurrency.
+- On key compromise, **revoke/rotate** and audit previously accepted requests; switching from HMAC-SHA256 to SHA512 while keeping the leaked key does not stop forgery.
 
-### 14.3. HMAC và khả năng chối bỏ
+### 14.3. HMAC and Non-Repudiation
 
-Vì **cả client và server cùng biết shared secret**, cả hai về mặt mật mã đều có thể tạo tag. Một bản HMAC tag không thể chứng minh trước bên thứ ba rằng chỉ client đã tạo request. Nếu bài toán cần chữ ký pháp lý/non-repudiation, phải thiết kế thêm chữ ký bất đối xứng, bảo vệ private key, audit và yêu cầu pháp lý phù hợp. Không tô vẽ HMAC thành digital signature có non-repudiation.
+Because **both the client and server know the shared secret**, both can cryptographically generate the tag. An HMAC tag cannot prove to a third party that only the client created the request. If the problem requires legal signatures/non-repudiation, design asymmetric digital signatures, private key protection, auditing, and appropriate legal controls. Do not misrepresent HMAC as a digital signature with non-repudiation.
 
-## 15. Threat: algorithm confusion, downgrade và key binding
+## 15. Threat: Algorithm Confusion, Downgrade, and Key Binding
 
-Trong migration, server có thể hỗ trợ HMAC-V1/V2. Nguy cơ nảy sinh khi thuật toán trên header do client gửi được dùng trực tiếp trong JCA hoặc verifier thử nhiều khóa/thuật toán cho đến khi một tag khớp.
+During migration, the server might support both HMAC-V1 and V2. Risks arise when the algorithm from a client-supplied header is passed directly into JCA or the verifier tries multiple keys/algorithms until one tag matches.
 
-### Bất biến
+### Invariants
 
-1. Mỗi request tuyên bố một **suite/version có grammar**; map bằng server-side allowlist.
-2. Suite/version nằm trong canonical signed data; không cho đổi header version mà giữ tag.
-3. Credential record ràng buộc `allowedSuites` theo client/key và trạng thái key.
-4. Chỉ verify **một** suite được phép, không fallback tùy tiện khi nhận 401/timeout.
-5. Không nhận `none`, truncated tag, weak legacy algorithm ngoài policy.
-6. V1 sau sunset và key revoked phải bị từ chối **dù có MAC đúng**.
-7. Client minimum-suite policy cũng phải xuất phát từ provisioning đáng tin; support V1 không đồng nghĩa mọi client được dùng V1.
+1. Every request declares a **grammatically defined suite/version**; map it through a server-side allowlist.
+2. Suite/version is included in the canonical signed data; changing the version header while keeping the tag must fail.
+3. Credential records bind `allowedSuites` per client/key and key state.
+4. Verify **only one** permitted suite; never fall back arbitrarily on 401/timeout.
+5. Reject `none`, truncated tags, or weak legacy algorithms outside policy.
+6. V1 after sunset and revoked keys must be rejected **even when the MAC is valid**.
+7. Client minimum-suite policy must also come from trusted provisioning; supporting V1 does not mean every client is allowed to use V1.
 
 ```java
-// Không làm: chọn thuật toán trực tiếp từ header chưa tin cậy.
+// Don't: choose algorithm directly from an untrusted header.
 // Mac mac = Mac.getInstance(request.getHeader("X-Hmac-Algorithm"));
 
-// Làm: xác định suite qua enum/allowlist và credential policy.
+// Do: resolve suite via enum/allowlist and credential policy.
 HmacSuite suite = HmacSuite.parseExact(
     declaredVersion, declaredAlgorithm);
 
@@ -514,56 +514,56 @@ if (!credential.allowedSuites().contains(suite)) {
 }
 ```
 
-`HmacSuite` và `credential` là kiểu minh họa do dự án xây dựng. Key ID/version là hai chiều khác nhau: rotate secret không nhất thiết phải thay canonical protocol. Threat model phải phân biệt sự cố key lộ với lỗ hổng downgrade.
+`HmacSuite` and `credential` are illustrative project-defined types. Key ID and protocol version are two orthogonal dimensions: rotating a secret does not necessarily require changing the canonical protocol. The threat model must distinguish a key-leak incident from a downgrade vulnerability.
 
-## 16. Threat: HTTP parser, proxy và request smuggling
+## 16. Threat: HTTP Parsers, Proxies, and Request Smuggling
 
-HMAC không bảo vệ được nếu verifier và handler **không đồng ý về request nào đang được thực thi**.
+HMAC offers no protection if the verifier and handler **disagree on which request is being executed**.
 
-### 16.1. Các kiểu ambiguity cần phân tích
+### 16.1. Types of Ambiguity to Analyze
 
-| Input/hop | Rủi ro | Bất biến |
+| Input/Hop | Risk | Invariant |
 | --- | --- | --- |
-| Path normalization | `/a/%2e%2e/b`, encoded slash hoặc duplicate slash được gateway/backend hiểu khác. | URI mà verifier ký phải là URI có hiệu lực theo route contract. |
-| Query order/duplicates | `a=1&a=2` được parser A lấy đầu, parser B lấy cuối. | Contract xác định raw/normalized form, reject ambiguity nguy hiểm. |
-| Header duplicate/OWS | Hai `X-Timestamp`/`Host`/`Content-Type`, parser gộp khác nhau. | Reject ambiguous signed headers; không tự chọn giá trị tùy hop. |
-| Host/authority | HTTP/2 `:authority`, HTTP/1.1 `Host`, `X-Forwarded-Host` bị giả. | Canonical public authority từ nguồn tin cậy. |
-| Method override | `X-HTTP-Method-Override` làm handler dùng method khác method được ký. | Không chấp nhận override ngoài signed routing policy. |
-| Transfer framing | `Content-Length`/`Transfer-Encoding` mâu thuẫn hoặc nhiều `Content-Length`. | Gateway/backend parse nhất quán, chặn request smuggling; hash đúng entity bytes. |
-| Content-Encoding | Proxy gzip/decompress làm body bytes đổi. | Hợp đồng rõ body bytes ở điểm verify; test biến đổi. |
-| Header canonicalization | Header names case-insensitive nhưng values/duplicates không đồng nhất. | Canonical rules byte-level, versioned và có golden tests. |
-| Error/retry path | Gateway retry POST đã có nonce, request vào handler nhiều lần. | Anti-replay + idempotency nghiệp vụ, không bypass trên retry. |
+| Path normalization | `/a/%2e%2e/b`, encoded slashes, or duplicate slashes interpreted differently by gateway and backend. | The URI signed/verified must match the effective URI under the route contract. |
+| Query order/duplicates | `a=1&a=2` parsed as first-wins by parser A and last-wins by parser B. | Contract defines raw/normalized form and rejects dangerous ambiguity. |
+| Header duplicates/OWS | Two `X-Timestamp`/`Host`/`Content-Type` headers merged differently across parsers. | Reject ambiguous signed headers; do not pick values arbitrarily per hop. |
+| Host/authority | Spoofed HTTP/2 `:authority`, HTTP/1.1 `Host`, `X-Forwarded-Host`. | Canonical public authority derived from a trusted source. |
+| Method override | `X-HTTP-Method-Override` makes the handler use a different method than signed. | Do not accept overrides outside signed routing policy. |
+| Transfer framing | Conflicting `Content-Length`/`Transfer-Encoding` or multiple `Content-Length` headers. | Gateway/backend parse consistently, blocking request smuggling; hash exact entity bytes. |
+| Content-Encoding | Proxy gzipping/decompressing alters body bytes. | Clear contract on where body bytes are measured; test transformations. |
+| Header canonicalization | Case-insensitive header names, but inconsistent values/duplicates. | Byte-level canonical rules, versioned with golden tests. |
+| Error/retry path | Gateway retries a POST that already used its nonce, hitting handler multiple times. | Anti-replay + business idempotency, never bypassed on retry. |
 
-Không cần công bố một chuỗi khai thác request smuggling để xử lý nguy cơ: chỉ cần kiểm các cấu hình bất đồng parser đã được nhận diện, input limits và negative tests trong môi trường được phép.
+You do not need to publish a request-smuggling exploit chain to address the risk: simply audit known parser discrepancy configurations, input limits, and negative tests in authorized environments.
 
-### 16.2. Nếu gateway verify trước rewrite
+### 16.2. When the Gateway Verifies Before Rewrite
 
-Gateway cần xác minh HMAC trên **public target**, kiểm nonce/time/key và chuyển **assertion có ràng buộc** cho backend qua kênh xác thực. Backend phải chống `X-Authenticated-Client` do client tự gửi và chặn direct access ngoài trust boundary.
+The gateway must verify HMAC over the **public target**, check nonce/time/key, and pass a **bound assertion** to the backend over an authenticated channel. The backend must reject client-supplied `X-Authenticated-Client` headers and block direct access outside the trust boundary.
 
-Nếu backend verify sau rewrite, cần một nguồn canonical public target đã được gateway bảo vệ hoặc một hợp đồng cố định về target backend. Không dùng `X-Original-URI` từ caller bất kỳ để “chữa” signature mismatch.
+If the backend verifies after rewrite, it needs a gateway-protected source for the canonical public target or a fixed contract on the backend target. Never use an arbitrary caller's `X-Original-URI` to "fix" signature mismatches.
 
-## 17. Threat: body handling và resource exhaustion
+## 17. Threat: Body Handling and Resource Exhaustion
 
-Một request hợp lệ có body lớn yêu cầu server đọc/hash bytes trước khi tạo principal nếu body nằm trong signed fields. Việc xác minh có thể trở thành **DoS surface** ngay cả khi attacker không biết key.
+A request with a large body requires the server to read/hash bytes before establishing a principal if the body is in the signed fields. Verification can become a **DoS surface** even when the attacker lacks the key.
 
-### 17.1. Input resource controls
+### 17.1. Input Resource Controls
 
-- Giới hạn header count/size, URL/query length, body size và Content-Encoding ngay tại edge và backend.
-- Kiểm format/limits trước các phép tính nặng; không phân bổ mảng theo `Content-Length` chưa tin cậy một cách vô hạn.
-- Bounded buffering/spooling nếu handler cần đọc lại body. Với MVC, `ContentCachingRequestWrapper` **không tự** làm input stream đã tiêu thụ đọc lại được.
-- Với WebFlux, `Flux<DataBuffer>` phải được lưu/forward có giới hạn và quản lý pooled buffer release trên complete/error/cancel.
-- Giới hạn key lookup và replay store I/O cho request chưa chứng minh credential.
-- Không thử nhiều thuật toán/keys và không so MAC theo một cách có thể tạo nhiều nhánh CPU đắt đỏ từ header attacker kiểm soát.
-- Rate limiting, concurrency control, backpressure và deadline/timeouts theo threat model; không thay cho HMAC.
-- Không đưa side effect hoặc decode payload nghiệp vụ có rủi ro cao lên trước verify khi chưa có lý do kiến trúc được kiểm chứng.
+- Enforce header count/size, URL/query length, body size, and Content-Encoding limits at both the edge and backend.
+- Check formats/limits before heavy computation; never allocate buffers based blindly on an untrusted `Content-Length`.
+- Bounded buffering/spooling if the handler must re-read the body. In MVC, `ContentCachingRequestWrapper` **does not automatically** make a consumed input stream re-readable.
+- In WebFlux, `Flux<DataBuffer>` must be cached/forwarded with bounds and pooled buffers released on complete/error/cancel.
+- Limit key lookups and replay store I/O for requests that have not proven a credential.
+- Never try multiple algorithms/keys or compare MACs in a way that creates expensive CPU branches controlled by attacker headers.
+- Apply rate limiting, concurrency control, backpressure, and deadlines/timeouts per threat model; these supplement, not replace, HMAC.
+- Never execute side effects or high-risk business payload decoding prior to verification without a verified architectural justification.
 
-### 17.2. Giới hạn của phân tích hiệu năng
+### 17.2. Limitations of Performance Analysis
 
-Một benchmark `Mac.doFinal()` không đại diện toàn đường HTTP. Chi phí lớn có thể ở body buffering, SHA-256 digest, credential lookup, Redis RTT, TLS/gateway và GC. Khi tải cao, không được **tắt nonce guard hoặc bỏ signed body** để cải thiện p99 mà vẫn quảng cáo là cùng một chính sách xác thực.
+A `Mac.doFinal()` microbenchmark does not represent the full HTTP path. Major costs can lie in body buffering, SHA-256 digests, credential lookups, Redis RTT, TLS/gateway hops, and GC. Under high load, never **disable the nonce guard or drop body signing** to improve p99 while still advertising the same authentication policy.
 
-## 18. Java: guard cho HMAC ở mức byte
+## 18. Java: Byte-Level Guard for HMAC
 
-Ví dụ Java sau chỉ minh họa **primitive xác minh MAC** với contract giả định HMAC-SHA256. Nó không tự tạo authenticated principal hoặc xử lý timestamp/replay. Tất cả đầu vào trước đó phải được parser HTTP kiểm và canonical bytes phải được xây bởi **server** theo đặc tả được version hóa.
+The following Java example illustrates only the **MAC verification primitive** under an assumed HMAC-SHA256 contract. It does not create an authenticated principal or handle timestamps/replay. All prior inputs must be validated by the HTTP parser, and canonical bytes must be built by the **server** per the versioned specification.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -601,8 +601,8 @@ final class HmacSha256Primitive {
             return false;
         }
 
-        // Contract demo yêu cầu Base64 chuẩn có padding;
-        // decoder một mình chưa kiểm canonical encoding.
+        // Demo contract requires standard padded Base64;
+        // decoding alone does not verify canonical encoding.
         if (!Base64.getEncoder()
                 .encodeToString(receivedTag)
                 .equals(signatureBase64)) {
@@ -615,39 +615,39 @@ final class HmacSha256Primitive {
 
         byte[] expectedTag = mac.doFinal(canonicalBytes);
 
-        // Không dùng Arrays.equals() để so secret MAC.
+        // Do not use Arrays.equals() to compare secret MACs.
         return MessageDigest.isEqual(expectedTag, receivedTag);
     }
 }
 ```
 
-Các điểm kiểm bảo mật quan trọng:
+Key security checkpoints:
 
-- Giới hạn trên length của signature chỉ là một **budget minh họa** đủ cho tag HMAC-SHA256 Base64; grammar thực phải ghi rõ giới hạn và reject duplicate header trước đó.
-- Có thể chọn cách parse Base64 nghiêm ngặt khác nhưng không chấp nhận các representation ngoài contract.
-- `MessageDigest.isEqual` giúp tránh phép so sánh ngừng sớm theo byte, nhưng **không** bảo đảm toàn bộ endpoint không rò thời gian qua key lookup, lỗi parse hoặc khác biệt policy.
-- `Mac` là stateful và không mặc định thread-safe; tạo instance riêng hoặc dùng reuse có lifecycle/thread-safety được kiểm chứng.
-- Nếu secret lấy từ `X-Key-Id`, key lookup phải scoped theo client/tenant và key lifecycle. Không log secret hay expected MAC.
-- `verify` trả `true` **chưa đủ**: key state/time/nonce/authorization vẫn cần kiểm trước handler.
+- The signature length upper bound is only an **illustrative budget** sufficient for a Base64 HMAC-SHA256 tag; the real grammar must specify exact limits and reject duplicate headers beforehand.
+- Another strict Base64 parsing approach can be chosen, provided non-contract representations are rejected.
+- `MessageDigest.isEqual` avoids early-exit byte comparisons, but **does not** guarantee the entire endpoint is timing-leak-free across key lookups, parse errors, or policy differences.
+- `Mac` is stateful and not thread-safe by default; instantiate per use or apply verified thread-safe lifecycle reuse.
+- If the secret is fetched via `X-Key-Id`, key lookup must be scoped by client/tenant and key lifecycle. Never log secrets or expected MACs.
+- Returning `true` from `verify` **is not enough**: key state, freshness, nonce, and authorization must still be checked before the handler.
 
-### 18.1. Known-answer vector độc lập cho primitive
+### 18.1. Independent Known-Answer Vector for the Primitive
 
-Với HMAC-SHA256, key gồm 20 byte `0x0b`, input ASCII `Hi There` có tag hex:
+For HMAC-SHA256, a 20-byte key of `0x0b` and ASCII input `Hi There` produce the hex tag:
 
 ```text
 b0344c61d8db38535ca8afceaf0bf12b
 881dc200c9833da726e9376c2e32cff7
 ```
 
-Ghép hai dòng thành 64 ký tự hex. Vector này kiểm **HMAC primitive**; nó **không** chứng minh canonical request của API đúng. Cần thêm golden request vectors độc lập cho method, URI, headers và body.
+Concatenate the two lines into 64 hex characters. This vector tests the **HMAC primitive**; it **does not** prove the API's canonical request is right. Independent golden request vectors covering method, URI, headers, and body are also required.
 
-## 19. Java: thiết kế điều phối không fail open
+## 19. Java: Fail-Closed Orchestration Design
 
-Một cách giảm risk bypass là tách kiểu dữ liệu **chưa xác minh** và **đã xác minh**. Chỉ một component tin cậy được phép tạo kết quả `VerifiedHmacRequest` sau khi đủ điều kiện.
+One way to reduce bypass risk is to separate **unverified** and **verified** types. Only a trusted component may construct a `VerifiedHmacRequest` after all conditions pass.
 
 ```java
-// Pseudocode: các interface/records do ứng dụng định nghĩa.
-// Đường đi không cấp quyền nếu MAC/key/time/nonce không đạt.
+// Pseudocode: application-defined interfaces/records.
+// No path grants access if MAC/key/time/nonce fails.
 
 final class HmacRequestAuthenticator {
 
@@ -657,7 +657,7 @@ final class HmacRequestAuthenticator {
     private final AtomicNonceStore nonceStore;
 
     VerifiedHmacRequest authenticate(SignedHttpRequest req) {
-        // Parse và giới hạn input trước khi gọi service này.
+        // Parse and enforce input limits before calling this service.
         Credential c = credentials.lookupScoped(
             req.claimedClient(), req.keyId());
 
@@ -667,8 +667,8 @@ final class HmacRequestAuthenticator {
         Instant now = clock.requireTrustedInstant();
         req.requireFreshAt(now);
 
-        // Nonce có trong các field đã MAC bảo vệ;
-        // TTL phải được tính theo freshness + skew policy.
+        // Nonce is among the MAC-protected fields;
+        // TTL must follow freshness + skew policy.
         boolean isNew = nonceStore.reserveIfAbsent(
             c.replayScope(), req.signedNonce(),
             c.requiredNonceTtl());
@@ -682,51 +682,51 @@ final class HmacRequestAuthenticator {
 }
 ```
 
-**Pseudocode, không phải lớp Spring có sẵn.** Exception từ credential/replay store **không được catch rồi bỏ qua để tạo principal**. Production cần phân loại store unavailable thành infrastructure/authentication failure theo contract, chẳng hạn 503 fail-closed. Trước khi reserve nonce, cần kiểm giá trị nonce grammar/size và các field đã được MAC bảo vệ; kết quả `VerifiedHmacRequest` chỉ mang identity/authorities từ credential record phía server.
+**Pseudocode, not built-in Spring classes.** Exceptions from the credential or replay store **must never be caught and ignored to create a principal**. Production must map store-unavailable conditions to an infrastructure/authentication failure per contract, such as a 503 fail-closed response. Before reserving a nonce, verify nonce grammar/size and ensure fields were MAC-protected; `VerifiedHmacRequest` must carry identity/authorities solely from the server-side credential record.
 
-Ở MVC/WebFlux, gọi business handler **chỉ sau** khi `authenticate` thành công. Nếu có cơ chế xác thực khác, một `isAuthenticated=true` không đồng nghĩa đạt **yêu cầu HMAC riêng** của route.
+In MVC/WebFlux, invoke business handlers **only after** `authenticate` succeeds. If another auth mechanism exists, `isAuthenticated=true` alone does not prove the route's **HMAC requirement** was satisfied.
 
-## 20. Negative tests biến threat model thành bằng chứng
+## 20. Negative Tests Turn the Threat Model Into Evidence
 
-Một threat model không kết thúc khi viết xong risk register. Mỗi threat phải có một **test có thể chứng minh control**, tốt nhất qua full chain.
+A threat model does not end when the risk register is written. Each threat must have a **test capable of proving the control**, ideally through the full chain.
 
-| Test ID | Threat liên quan | Cách dựng case | Kết quả đúng |
+| Test ID | Related Threat | Case Construction | Expected Outcome |
 | --- | --- | --- | --- |
-| `S01` | `T10` filter/route bypass | Protected request **không có signature**. | Auth reject; handler/DB không đổi. |
-| `S02` | `T02` signed field tampering | Ký method/path A, gửi method/path B còn tới verifier. | MAC mismatch; không side effect. |
-| `S03` | `T03` body tampering | Ký raw body A, gửi raw body B. | MAC mismatch; handler không chạy. |
-| `S04` | `T04` query/header ambiguity | Duplicate query/signed headers, encoded path. | Reject theo grammar, không parser divergence. |
-| `S05` | `T09` gateway assertion spoof | Caller tự gửi `X-Authenticated-Client`. | Không cấp principal; direct backend không bypass. |
-| `S06` | `T05` nonce race | Hai verifier cùng xử lý một nonce đồng thời. | Tối đa một request accepted. |
-| `S07` | `T06` nonce TTL | First accept tại timestamp future boundary, retry trước freshness expiry. | Replay luôn bị từ chối. |
-| `S08` | `T07` replay store outage | MAC/key/time đúng, Redis timeout. | Fail closed; không handler. |
-| `S09` | `T08` key revoke | Tạo **MAC hợp lệ bằng key revoked**. | Reject do key state; không principal. |
-| `S10` | `T01` client/key scope | Client A claim tenant B, tag từ key A. | Không cấp principal tenant B. |
-| `S11` | `T12` algorithm downgrade | Suite V1 còn code nhưng policy V2-only. | V1 rejected dù MAC đúng. |
-| `S12` | `T13` freshness | MAC đúng trên timestamp expired/future. | 401 auth failure, không side effect. |
-| `S13` | `T11` authorization | MAC/key/time/nonce đúng, thiếu `orders:write`. | 403; không thực thi write. |
-| `S14` | `T14` resource exhaustion | Huge body, many headers, malformed tag. | Limits/4xx; không OOM hoặc bypass. |
-| `S15` | `T15` log leakage | Sinh input có marker secret/nonce giả, kiểm telemetry. | Không có marker nhạy cảm trong logs/metrics. |
-| `S16` | `T16` rollback state | Restore replay snapshot cũ hoặc policy cũ ở lab. | Không chấp nhận replay/revoked key. |
-| `S17` | Proxy rewrite | Public path/query/authority khác backend path. | Pass/fail theo verify point, không bỏ ký field. |
-| `S18` | Alternate authentication | Bearer/session principal nhưng route bắt HMAC. | Không bypass HMAC assurance. |
-| `S19` | Cancel / partial body | Client gửi chưa hết body rồi ngắt. | Không cấp authentication, release buffers. |
-| `S20` | Retry/idempotency | Gateway retry signed POST sau upstream timeout. | Không nhân đôi side effects theo business contract. |
+| `S01` | `T10` filter/route bypass | Protected request **without a signature**. | Auth rejected; handler/DB unchanged. |
+| `S02` | `T02` signed field tampering | Sign method/path A, send method/path B reaching verifier. | MAC mismatch; no side effects. |
+| `S03` | `T03` body tampering | Sign raw body A, send raw body B. | MAC mismatch; handler does not run. |
+| `S04` | `T04` query/header ambiguity | Duplicate query/signed headers, encoded path. | Rejected by grammar, no parser divergence. |
+| `S05` | `T09` gateway assertion spoof | Caller sends `X-Authenticated-Client`. | No principal created; direct backend blocked. |
+| `S06` | `T05` nonce race | Two verifiers process the same nonce concurrently. | At most one request accepted. |
+| `S07` | `T06` nonce TTL | First accept at future timestamp boundary, retry before freshness expiry. | Replay always rejected. |
+| `S08` | `T07` replay store outage | Valid MAC/key/time, Redis timeout. | Fail closed; handler does not run. |
+| `S09` | `T08` key revocation | Generate **valid MAC with revoked key**. | Rejected by key state; no principal. |
+| `S10` | `T01` client/key scope | Client A claims tenant B using key A's tag. | Tenant B principal not created. |
+| `S11` | `T12` algorithm downgrade | V1 suite code exists under V2-only policy. | V1 rejected despite valid MAC. |
+| `S12` | `T13` freshness | Valid MAC on expired/future timestamp. | 401 auth failure, no side effects. |
+| `S13` | `T11` authorization | Valid MAC/key/time/nonce, missing `orders:write`. | 403; write not executed. |
+| `S14` | `T14` resource exhaustion | Huge body, many headers, malformed tag. | Bounded limits/4xx; no OOM or bypass. |
+| `S15` | `T15` log leakage | Send input with dummy secret/nonce markers, inspect telemetry. | No sensitive markers in logs/metrics. |
+| `S16` | `T16` state rollback | Restore old replay snapshot or old policy in lab. | Replays/revoked keys not accepted. |
+| `S17` | Proxy rewrite | Public path/query/authority differs from backend path. | Pass/fail per verification point; no dropped signed fields. |
+| `S18` | Alternate authentication | Bearer/session principal on an HMAC-required route. | Cannot bypass HMAC assurance. |
+| `S19` | Cancel / partial body | Client sends partial body then disconnects. | No authentication granted, buffers released. |
+| `S20` | Retry/idempotency | Gateway retries signed POST after upstream timeout. | No duplicate side effects per business contract. |
 
-### 20.1. Test cần chứng minh đúng nguyên nhân
+### 20.1. Tests Must Prove the Exact Cause
 
-- Request có timestamp expired nhưng bị **sửa timestamp sau khi ký** chỉ kiểm MAC mismatch, không kiểm freshness. Phải ký hợp lệ trên chính timestamp cũ.
-- Key revoked mà tag cố ý sai chỉ kiểm signature mismatch, không kiểm revocation.
-- Duplicate nonce bị 429 bởi gateway trước khi tới replay guard không chứng minh atomicity. Cần test hai request thật sự tới cùng replay policy.
-- 404/405 vì route không tồn tại không chứng minh HMAC từ chối method/path tampering. Chọn một route đủ để verifier chạy và kiểm internal reason/spy.
-- Response 401 nhưng database đã tạo đơn vẫn là lỗi nghiêm trọng; assert **không side effect**.
-- Happy-path signer và verifier dùng chung canonicalizer lỗi có thể tạo “test xanh giả”; dùng **reference signer độc lập** và golden vectors.
+- A request with an expired timestamp whose **timestamp was edited after signing** only tests MAC mismatch, not freshness. You must validly sign using the expired timestamp itself.
+- A revoked key with an intentionally wrong tag only tests signature mismatch, not revocation.
+- A duplicate nonce returning 429 from a gateway rate limiter before reaching the replay guard does not prove atomicity. Both requests must actually reach the same replay policy.
+- Returning 404/405 because a route does not exist does not prove HMAC rejected method/path tampering. Choose a route where the verifier runs and assert the internal reason/spy.
+- Returning 401 while the database still created an order is a severe bug; assert **zero side effects**.
+- Happy-path signers and verifiers sharing a buggy canonicalizer can produce "false-green tests"; use an **independent reference signer** and golden vectors.
 
-## 21. Spring MVC và WebFlux: test xuyên security boundary
+## 21. Spring MVC and WebFlux: Testing Across Security Boundaries
 
-### 21.1. MVC full-chain test
+### 21.1. MVC Full-Chain Test
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 @SpringBootTest
@@ -744,16 +744,16 @@ class HmacThreatModelMvcTest {
                 .content("{\"clientOrderId\":\"lab-001\"}"))
             .andExpect(status().isUnauthorized());
 
-        // Trong test đầy đủ:
-        // assert không có OrderService.create()/DB side effect;
-        // kiểm HMAC filter được chạy, reason MISSING_SIGNATURE.
+        // In a complete test:
+        // assert no OrderService.create()/DB side effects;
+        // verify HMAC filter ran with reason MISSING_SIGNATURE.
     }
 }
 ```
 
-Test này chỉ có ý nghĩa khi `SecurityFilterChain` thật được nạp, route tồn tại và được định nghĩa phải dùng HMAC. `MockMvcBuilders.standaloneSetup(...)` không có security chain hoặc `@WithMockUser` có thể che bypass. Phải thêm test signed valid request **được chấp nhận** và signed-but-underprivileged request **bị 403**.
+This test is only meaningful when the real `SecurityFilterChain` is loaded, the route exists, and it is configured to require HMAC. `MockMvcBuilders.standaloneSetup(...)` without the security chain or `@WithMockUser` can mask bypasses. You must add tests where valid signed requests **are accepted** and signed-but-underprivileged requests **get 403**.
 
-### 21.2. WebFlux full-chain test
+### 21.2. WebFlux Full-Chain Test
 
 ```java
 webTestClient.post()
@@ -763,32 +763,32 @@ webTestClient.post()
     .exchange()
     .expectStatus().isUnauthorized();
 
-// Chỉ dùng khi WebTestClient gắn đúng
+// Use only when WebTestClient is wired to the real
 // SecurityWebFilterChain / HTTP test server;
-// đồng thời kiểm không có side effect.
+// also assert no side effects occurred.
 ```
 
-`WebTestClient.bindToController(...)` đơn lẻ không bảo đảm đi qua HMAC `SecurityWebFilterChain`. Với WebFlux, kiểm `Flux<DataBuffer>` body được đọc/hash rồi forward đúng bytes tới handler, pooled buffers được release và Reactor Context không bị mất. Không dùng `block()` trên event loop để gọi Redis/key store; timeout hoặc cancel không được dẫn đến fallback đi tiếp.
+`WebTestClient.bindToController(...)` alone does not guarantee traversal through the HMAC `SecurityWebFilterChain`. In WebFlux, verify `Flux<DataBuffer>` bodies are read/hashed and forwarded intact to the handler, pooled buffers are released, and the Reactor Context is preserved. Never use `block()` on the event loop to call Redis/key stores; timeouts or cancellations must never fall back to letting the request proceed.
 
-### 21.3. End-to-end gateway test
+### 21.3. End-to-End Gateway Test
 
-Chạy một tập golden vectors qua **public HTTPS ingress** với hostname/cert được xác minh; test Host/authority, query encoding, signed headers, path rewrite, mTLS upstream và direct-backend bypass. Khi test concurrent replay, dùng nhiều verifier node với shared nonce store, không chỉ mock một node.
+Run a suite of golden vectors through the **public HTTPS ingress** with verified hostname/certificates; test Host/authority, query encoding, signed headers, path rewrites, upstream mTLS, and direct-backend bypass. When testing concurrent replay, run multiple verifier nodes against a shared nonce store rather than mocking a single node.
 
-Kiểm thử cần được phép và dùng credential/dữ liệu giả; không áp tải hoặc thử route trên môi trường ngoài phạm vi phê duyệt.
+Testing must be authorized and use dummy credentials/data; do not generate load or probe routes in unapproved environments.
 
-## 22. Observability: phát hiện threat mà không lộ dữ liệu
+## 22. Observability: Detecting Threats Without Leaking Data
 
-Một thiết kế khó phát hiện bypass có thể mất event HMAC nhưng vẫn tăng business success. Vì vậy, monitoring cần đến từ **nhiều điểm độc lập**:
+An unobservable bypass might drop HMAC events while business successes rise. Therefore, monitoring must come from **multiple independent points**:
 
-- Gateway: protected route traffic, status, upstream route và TLS errors.
-- Verifier: `accepted/rejected/error`, MAC compare `match/mismatch`, key state, timestamp/replay reason.
-- Credential/nonce store: lookup latency, invalidation, reserve duplicate/error, TTL/eviction.
-- Authorization: 403/allowed decisions với route và authority class.
-- Business audit: transaction IDs và sự kiện side effect với trusted request correlation ID.
-- Deployment: policy generation, signer/verifier version, gateway config revision.
-- Host/runtime: time sync, CPU/GC, memory, event-loop/thread pool saturation.
+- Gateway: protected route traffic, statuses, upstream routing, and TLS errors.
+- Verifier: `accepted/rejected/error`, MAC `match/mismatch`, key state, timestamp/replay reasons.
+- Credential/nonce store: lookup latency, invalidations, duplicate/error reserves, TTL/evictions.
+- Authorization: 403/allowed decisions by route and authority class.
+- Business audit: transaction IDs and side-effect events with trusted request correlation IDs.
+- Deployment: policy generation, signer/verifier versions, gateway config revisions.
+- Host/runtime: time sync, CPU/GC, memory, event-loop/thread-pool saturation.
 
-### 22.1. Schema audit event minh họa
+### 22.1. Illustrative Audit Event Schema
 
 ```json
 {
@@ -803,11 +803,11 @@ Một thiết kế khó phát hiện bypass có thể mất event HMAC nhưng v�
 }
 ```
 
-`request_id` nên do hạ tầng tin cậy tạo hoặc chuẩn hóa, không lấy identity từ client header chưa được verify. `route_id`/`reason`/`contract_version` dùng enum hữu hạn. Không log shared secret, `X-Signature`, expected MAC, raw nonce, body, full canonical text, URI query chứa token hoặc nhiều ID vô hạn làm metric labels.
+`request_id` should be generated or normalized by trusted infrastructure rather than trusting unverified client headers as identity. `route_id`/`reason`/`contract_version` should use bounded enums. Never log shared secrets, `X-Signature`, expected MACs, raw nonces, bodies, full canonical text, query strings containing tokens, or unbounded IDs as metric labels.
 
-### 22.2. PromQL định hướng
+### 22.2. Indicative PromQL
 
-Nếu ứng dụng xuất counters với tên minh họa:
+Assuming the application exports counters with illustrative names:
 
 ```promql
 sum by (route, reason) (
@@ -831,95 +831,95 @@ sum by (route) (
 )
 ```
 
-Các metric name phụ thuộc exporter/Micrometer, không mặc định có sẵn. Một bypass có thể khiến **filter không chạy**, nên metric HMAC giảm về 0; muốn phát hiện cần đối chiếu business operation/ingress audit ở điểm **ngoài filter**. Không trừ mù quáng hai counters khác scope và kết luận breach nếu routing có legitimate gateway verification/retries/sampling.
+Metric names depend on the exporter/Micrometer and are not built-in defaults. A bypass can cause the **filter not to run**, dropping HMAC metrics to 0; detecting this requires cross-checking business operations or ingress audits **outside the filter**. Do not blindly subtract two counters of different scopes and declare a breach if routing includes legitimate gateway verification, retries, or sampling.
 
-## 23. Từ threat model sang security architecture decisions
+## 23. From Threat Model to Security Architecture Decisions
 
-Sau khi liệt kê threats, kiến trúc cần ra quyết định cụ thể, có owner và đường kiểm tra.
+After enumerating threats, architecture requires concrete decisions with owners and verification paths.
 
-| Quyết định | Lý do dựa trên threat | Bằng chứng triển khai |
+| Decision | Threat-Based Rationale | Implementation Evidence |
 | --- | --- | --- |
-| Ký method + public target + critical headers + body digest | Chống tampering đổi hành động/tài khoản/payload. | Signed-field spec và golden/mutation vectors. |
-| Scoped key repository, key status và rotate/revoke | Chống spoofing/cross-tenant và key compromise. | Key lifecycle tests, audit, revoke SLA. |
-| Nonce + signed timestamp + shared atomic store | Chống replay và race nhiều node. | Concurrent replay/TTL/failover tests. |
-| No fail-open on key/replay dependency | Chống bypass lúc hệ thống gặp lỗi. | Fault-injection và no-side-effect assertions. |
-| Verifier bắt buộc ở đúng trust boundary | Chống route/filter/gateway assertion bypass. | Full-chain MVC/WebFlux và edge tests. |
-| Deny-by-default + explicit authorization | Chống elevation of privilege khi MAC đúng nhưng thiếu quyền. | 403 tests, route/authority inventory. |
-| Input limits/backpressure/rate quotas | Giảm resource exhaustion trước authentication. | Load tests, memory/GC metrics. |
-| TLS/mTLS và trusted header policy | Chống dữ liệu lộ trên kênh hoặc identity header giả. | Cert validation, direct-backend tests. |
-| Versioned suite policy | Chống downgrade và algorithm confusion. | Migration matrix, sunset/revoked suite tests. |
-| Safe audit + cross-layer correlation | Phát hiện signature bypass và điều tra được. | Log inspection, synthetic negative canaries. |
+| Sign method + public target + critical headers + body digest | Prevents tampering with action/account/payload. | Signed-field spec and golden/mutation vectors. |
+| Scoped key repository, key status, and rotation/revocation | Prevents spoofing/cross-tenant access and key compromise. | Key lifecycle tests, audits, revocation SLA. |
+| Nonce + signed timestamp + shared atomic store | Prevents replay and multi-node race conditions. | Concurrent replay/TTL/failover tests. |
+| No fail-open on key/replay dependencies | Prevents bypass during infrastructure outages. | Fault-injection and no-side-effect assertions. |
+| Mandatory verifier at the right trust boundary | Prevents route/filter/gateway assertion bypasses. | Full-chain MVC/WebFlux and edge tests. |
+| Deny-by-default + explicit authorization | Prevents privilege escalation when MAC is valid but permissions lack. | 403 tests, route/authority inventory. |
+| Input limits/backpressure/rate quotas | Reduces resource exhaustion before authentication. | Load tests, memory/GC metrics. |
+| TLS/mTLS and trusted header policy | Prevents channel disclosure or forged identity headers. | Cert validation, direct-backend tests. |
+| Versioned suite policy | Prevents downgrade and algorithm confusion. | Migration matrix, sunset/revoked suite tests. |
+| Safe audit + cross-layer correlation | Detects signature bypass and enables investigation. | Log inspection, synthetic negative canaries. |
 
-**Security architecture decision record (ADR)** nên nêu: threat ID, lựa chọn, phương án bị loại, trade-off latency/availability, rủi ro còn lại, người phê duyệt, test bắt buộc và sự kiện cần review lại. Threat model không phải một tài liệu hoàn thành một lần rồi lưu trữ.
+A **Security Architecture Decision Record (ADR)** should capture: threat ID, chosen option, rejected alternatives, latency/availability trade-offs, residual risks, approver, required tests, and review triggers. A threat model is not a one-time document filed away and forgotten.
 
-## 24. Tình huống thực hành A: đổi đường dẫn qua gateway
+## 24. Practical Scenario A: Path Rewrite Across a Gateway
 
-**Bối cảnh:** Client ký `POST /public/api/v1/orders?source=partner`. Gateway strip prefix `/public` trước khi forward `/api/v1/orders`. Backend dùng `request.getRequestURI()` để canonicalize.
+**Context:** Client signs `POST /public/api/v1/orders?source=partner`. The gateway strips the `/public` prefix before forwarding `/api/v1/orders`. The backend uses `request.getRequestURI()` to canonicalize.
 
-**Threat:** ký theo public target nhưng verify theo internal target; nhóm phát triển có thể bị cám dỗ **bỏ path khỏi HMAC** hoặc tin header `X-Original-URI` do caller tự đặt. Hai “fix” đều có thể mở tampering/request confusion.
-
-**Threat-model exercise:**
-
-1. Xác định asset: ý nghĩa routing và integrity của signed target.
-2. Xác định boundary: client→gateway, gateway→backend.
-3. Xác định source authority: gateway verify trước rewrite hay backend nhận public URI đã được xác thực.
-4. Viết positive golden vector qua HTTPS ingress thật.
-5. Viết negative test đổi path/query sau ký nhưng giữ tag.
-6. Thử forged original-URI/header và đường direct backend.
-7. Chốt ADR về điểm verify và header trust, không mở rộng signed-field exceptions.
-
-**Kết luận:** lỗi đường đi không thể được giải quyết bằng việc âm thầm thu hẹp phạm vi MAC.
-
-## 25. Tình huống thực hành B: Redis fail-open để giữ availability
-
-**Bối cảnh:** Khi Redis timeout, code bắt exception rồi bỏ qua reserve nonce. Request có MAC đúng vẫn vào handler, hệ thống tiếp tục trả 201.
-
-**Threat:** một signed request còn trong freshness window có thể được replay qua nhiều node. Kẻ tấn công **không cần biết secret** nếu đã có bản request hợp lệ.
+**Threat:** Signing the public target while verifying the internal target; developers might be tempted to **omit path from HMAC** or trust a caller-supplied `X-Original-URI` header. Both "fixes" can introduce tampering or request confusion.
 
 **Threat-model exercise:**
 
-1. Asset: integrity/idempotency của business operation, state anti-replay.
-2. Attacker capability: nắm request đã ký, có thể gửi lại khi store outage.
-3. Trust boundary: verifier→Redis, trạng thái “nonce mới” chỉ được tin từ thao tác atomic thành công.
-4. Đặt invariant: store uncertain = **không tạo principal**, không side effect.
-5. Fault injection: timeout trước/sau reserve, failover, eviction, node restart.
-6. Kiểm TTL so với freshness window và tương đối clock skew.
-7. Thiết kế outage handling: 503/controlled rejection, alert, HA/recovery và business reconciliation.
+1. Identify asset: routing meaning and integrity of the signed target.
+2. Identify boundaries: client→gateway, gateway→backend.
+3. Identify source authority: either the gateway verifies before rewrite, or the backend receives a gateway-authenticated public URI.
+4. Write a positive golden vector through real HTTPS ingress.
+5. Write negative tests modifying path/query after signing while keeping the tag.
+6. Test forged original-URI/headers and direct backend paths.
+7. Record an ADR on verification placement and header trust without adding signed-field exceptions.
 
-**Kết luận:** availability không thể được khôi phục bằng cách xóa điều kiện chống replay mà vẫn gọi đó là xác thực HMAC đầy đủ.
+**Conclusion:** Path mismatches cannot be solved by silently shrinking MAC coverage.
 
-## 26. Tình huống thực hành C: client có key hợp lệ nhưng thiếu quyền
+## 25. Practical Scenario B: Failing Redis Open to Preserve Availability
 
-**Bối cảnh:** Partner có HMAC credential hợp lệ để đọc tồn kho. Do handler chỉ kiểm `Authentication.isAuthenticated()`, cùng client gọi `POST /orders` và tạo đơn hàng.
+**Context:** On Redis timeout, code catches the exception and skips nonce reservation. Requests with valid MACs still reach the handler, and the system continues returning 201.
 
-**Threat:** elevation of privilege; **không phải signature bypass** nếu MAC/key/time/nonce đúng. Sai ở authorization.
+**Threat:** Any signed request still within the freshness window can be replayed across multiple nodes. An attacker **does not need the secret** if they possess a valid captured request.
 
 **Threat-model exercise:**
 
-1. Xác định authority của mỗi credential từ server-side data.
-2. Viết policy endpoint theo operation/tenant/resource: `inventory:read` khác `orders:write`.
-3. Kiểm HMAC authentication thành công nhưng authorization phải trả `403` cho client đọc.
-4. Assert DB không tạo đơn hàng và không phát outbound event.
-5. Kiểm việc role/tenant không được lấy từ `X-Roles`, query hoặc JSON body.
+1. Asset: integrity/idempotency of business operations and anti-replay state.
+2. Attacker capability: holds a signed request, can resend during store outages.
+3. Trust boundary: verifier→Redis; "fresh nonce" status may only be trusted from a successful atomic reservation.
+4. Establish invariant: uncertain store = **no principal created**, no side effects.
+5. Fault injection: timeout before/after reservation, failover, eviction, node restart.
+6. Verify TTL against the freshness window and relative clock skew.
+7. Design outage handling: 503/controlled rejection, alerting, HA/recovery, and business reconciliation.
 
-**Kết luận:** “đã ký bằng shared secret” không có nghĩa được thực hiện mọi operation.
+**Conclusion:** Availability cannot be restored by removing the anti-replay check while still calling it complete HMAC authentication.
 
-## 27. Runbook duy trì threat model theo vòng đời
+## 26. Practical Scenario C: Valid Key, Insufficient Permissions
 
-Một mô hình đe dọa nên được review ở các mốc:
+**Context:** A partner holds a valid HMAC credential for reading inventory. Because the handler only checks `Authentication.isAuthenticated()`, the same client calls `POST /orders` and creates an order.
 
-1. **Thiết kế API mới:** xác định dữ liệu cần ký, actors và ranh giới trust.
-2. **Thêm route/method/tenant:** cập nhật route inventory và negative tests.
-3. **Đổi gateway/TLS/proxy:** kiểm canonical target, trusted forwarding và direct access.
-4. **Đổi Spring Security/runtime:** kiểm filter order, MVC/WebFlux body handling và exception mapping.
-5. **Rotate/revoke key hoặc đổi suite:** kiểm credential policy, migration/sunset và rollback security floor.
-6. **Đổi Redis/nonce schema/TTL:** kiểm atomicity, time sync, failover và state recovery.
-7. **Phát hiện incident/signature mismatch:** cập nhật threat hypotheses từ bằng chứng, thêm regression.
-8. **Thay business permission/idempotency:** cập nhật authorization và side-effect impact.
-9. **Tăng tải / quy mô đa region:** xét queueing, concurrency, cache, nonces và clock drift.
-10. **Định kỳ:** rà soát owners, open risks, mitigating controls có còn hoạt động sau deploy không.
+**Threat:** Elevation of privilege; **not a signature bypass** if MAC/key/time/nonce are valid. The flaw is in authorization.
 
-### Bản mẫu ngắn cho một threat entry
+**Threat-model exercise:**
+
+1. Determine each credential's authorities from server-side data.
+2. Write endpoint policies by operation/tenant/resource: `inventory:read` differs from `orders:write`.
+3. Test that HMAC authentication succeeds while authorization returns `403` for the read-only client.
+4. Assert the DB creates no order and emits no outbound events.
+5. Verify roles/tenants are never taken from `X-Roles`, query parameters, or JSON body fields.
+
+**Conclusion:** "Signed with a shared secret" does not mean authorized for every operation.
+
+## 27. Runbook for Maintaining the Threat Model Across the Lifecycle
+
+A threat model should be reviewed at key milestones:
+
+1. **New API design:** identify signed data, actors, and trust boundaries.
+2. **Adding routes/methods/tenants:** update route inventory and negative tests.
+3. **Gateway/TLS/proxy changes:** verify canonical targets, trusted forwarding, and direct access.
+4. **Spring Security/runtime changes:** verify filter order, MVC/WebFlux body handling, and exception mapping.
+5. **Key rotation/revocation or suite changes:** check credential policy, migration/sunset, and rollback security floor.
+6. **Redis/nonce schema/TTL changes:** check atomicity, time sync, failover, and state recovery.
+7. **Incidents or signature mismatches:** update threat hypotheses from evidence and add regressions.
+8. **Business permission/idempotency changes:** update authorization and side-effect impact.
+9. **Scaling load / multi-region:** evaluate queueing, concurrency, caches, nonces, and clock drift.
+10. **Periodic review:** check owners, open risks, and whether mitigating controls still work post-deploy.
+
+### Short Template for a Threat Entry
 
 ```yaml
 id: T05
@@ -944,80 +944,80 @@ owner: security_and_platform_team
 residual_risk: review_after_evidence
 ```
 
-Đây là template **trong bài**, không phải file bổ sung. Không để `residual_risk: review_after_evidence` trong tài liệu production rồi coi là đã chấp nhận rủi ro. Owner phải ghi đánh giá có bằng chứng và phê duyệt theo quy trình tổ chức.
+This is an **in-lesson template**, not an extra file. Never leave `residual_risk: review_after_evidence` in production documentation and treat it as an accepted risk. The owner must document an evidence-backed assessment and obtain approval per organizational policy.
 
-## 28. Checklist nghiệm thu threat model HMAC
+## 28. HMAC Threat Model Acceptance Checklist
 
-### Phạm vi và trust boundaries
+### Scope and Trust Boundaries
 
-- [ ] Hệ thống có danh sách protected routes/methods, public routes và owner rõ ràng.
-- [ ] Biết điểm verify HMAC: edge, backend hay cả hai, cùng trusted identity assertions.
-- [ ] Đã vẽ data flows client→gateway→verifier→credential/replay→authorization→handler.
-- [ ] Đã ghi attacker capabilities cả trường hợp **không có key** và **key bị lộ**.
-- [ ] Đã phân loại assets, tác động nghiệp vụ, availability và nguồn dữ liệu nhạy cảm.
+- [ ] The system maintains a clear inventory of protected routes/methods, public routes, and owners.
+- [ ] The HMAC verification point is known: edge, backend, or both, along with trusted identity assertions.
+- [ ] Data flows are diagrammed across client→gateway→verifier→credential/replay→authorization→handler.
+- [ ] Attacker capabilities are documented for both **no-key** and **compromised-key** scenarios.
+- [ ] Assets, business impact, availability, and sensitive data sources are classified.
 
-### Signed request và identity
+### Signed Request and Identity
 
-- [ ] Canonical contract versioned ghi rõ method, URI/query, headers/body, bytes/encoding và tag.
-- [ ] Timestamp, nonce, client/key ID và suite/version được MAC bảo vệ.
-- [ ] Đã phân tích mọi trường **không ký** có thể ảnh hưởng routing/authorization/business.
-- [ ] Duplicate/ambiguous HTTP headers/query, Content-Encoding và proxy rewrite được xử lý rõ.
-- [ ] Credential lookup scoped theo tenant/client/key ID, key state/allowed suite do server kiểm.
-- [ ] Không nhúng shared secret production vào ứng dụng/browser không đáng tin.
-- [ ] HMAC không bị trình bày như encryption hay non-repudiation.
+- [ ] A versioned canonical contract specifies method, URI/query, headers/body, bytes/encoding, and tag.
+- [ ] Timestamp, nonce, client/key ID, and suite/version are MAC-protected.
+- [ ] Every **unsigned** field capable of influencing routing/authorization/business logic has been analyzed.
+- [ ] Duplicate/ambiguous HTTP headers/queries, Content-Encoding, and proxy rewrites are handled explicitly.
+- [ ] Credential lookup is scoped by tenant/client/key ID, with key state/allowed suite enforced server-side.
+- [ ] Production shared secrets are never embedded in untrusted apps/browsers.
+- [ ] HMAC is never represented as providing encryption or non-repudiation.
 
-### Replay, lifecycle và authorization
+### Replay, Lifecycle, and Authorization
 
-- [ ] Signed timestamp có freshness window, time source và clock skew policy.
-- [ ] Shared nonce store atomic, TTL đúng, không fail open khi timeout/eviction/mất state.
-- [ ] Concurrency multi-node/replay/TTL/failover đều có regression tests.
-- [ ] Revoke/rotation và minimum suite không bị rollback vô tình.
-- [ ] Chỉ tạo principal sau MAC/key/time/nonce; quyền lấy từ server.
-- [ ] HMAC đúng nhưng không đủ authority bị 403, không thực hiện side effect.
-- [ ] Có idempotency nghiệp vụ riêng cho operation có retry.
+- [ ] Signed timestamps have a freshness window, time source, and clock skew policy.
+- [ ] Shared nonce store is atomic, has proper TTL, and does not fail open on timeout/eviction/state loss.
+- [ ] Multi-node concurrency, replay, TTL, and failover all have regression tests.
+- [ ] Revocation/rotation and minimum suite policies cannot be accidentally rolled back.
+- [ ] Principal is created only after MAC/key/time/nonce validation; permissions come from the server.
+- [ ] Valid HMAC without sufficient authority returns 403 with zero side effects.
+- [ ] Retried operations have separate business idempotency protection.
 
-### Integration, telemetry và rủi ro còn lại
+### Integration, Telemetry, and Residual Risk
 
-- [ ] Spring MVC/WebFlux full security chain được test, kể cả alternate auth/route.
-- [ ] Gateway/TLS/mTLS/direct-backend access và forged forwarded identity có test.
-- [ ] Body limits, memory/CPU/Redis timeouts và backpressure có controls.
-- [ ] Audit liên kết authentication decision và business side effect bằng trusted IDs.
-- [ ] Không log shared secret, full signature, raw nonce, body/canonical string nhạy cảm.
-- [ ] STRIDE/risk register có owner, impact, mitigations, evidence và residual risk.
-- [ ] Các thay đổi kiến trúc/incident được dùng để cập nhật threat model và test suite.
-- [ ] Những rủi ro chưa kiểm chứng được ghi rõ, không đánh dấu hoàn thành chỉ vì có HMAC.
+- [ ] Full Spring MVC/WebFlux security chains are tested, including alternate auth/routes.
+- [ ] Gateway/TLS/mTLS/direct-backend access and forged forwarded identity headers are tested.
+- [ ] Body limits, memory/CPU/Redis timeouts, and backpressure controls are in place.
+- [ ] Audits link authentication decisions and business side effects via trusted IDs.
+- [ ] Logs do not expose shared secrets, full signatures, raw nonces, or sensitive bodies/canonical strings.
+- [ ] STRIDE/risk register entries include owner, impact, mitigations, evidence, and residual risk.
+- [ ] Architectural changes and incidents feed back into updating the threat model and test suite.
+- [ ] Unverified risks are explicitly recorded rather than marked complete solely because HMAC is present.
 
-## 29. Câu hỏi tự đánh giá
+## 29. Self-Assessment Questions
 
-1. Vì sao việc dùng HMAC-SHA256 đúng chưa đủ chứng minh API an toàn?
-2. Những tài sản nào của một HMAC HTTP system cần được bảo vệ ngoài shared secret?
-3. Khác biệt giữa đối thủ không có secret và đối thủ đã lấy được secret là gì?
-4. HMAC có mã hóa body, bảo vệ response hoặc cung cấp non-repudiation không?
-5. Một trường HTTP không nằm trong signed fields có thể gây tampering khi nào?
-6. Vì sao signed raw target và URI mà backend thực thi phải thống nhất về ý nghĩa?
-7. Duplicate query parameters/header values có thể tạo rủi ro parser disagreement thế nào?
-8. Đâu là trust boundary giữa gateway HMAC verifier và backend chỉ nhận assertion?
-9. Vì sao không thể tin `X-Authenticated-Client` do caller tự gửi?
-10. Khi nhiều SecurityFilterChain cùng tồn tại, một route có thể bypass thế nào?
-11. Vì sao `authenticated()` không nhất thiết chứng minh **HMAC authentication** đã được dùng?
-12. Có MAC đúng nhưng timestamp cũ: đó có được cấp principal không?
-13. Vì sao `EXISTS` rồi `SET` không bảo đảm chống replay ở hai node?
-14. Với freshness past=300s, future=30s, vì sao nonce TTL=300s có thể không đủ?
-15. Khi Redis reserve timeout không rõ đã ghi nonce hay chưa, vì sao fail-open nguy hiểm?
-16. Nonce và business idempotency khác nhau ở đâu?
-17. Nếu key V1 bị lộ, đổi sang HMAC-SHA512 nhưng dùng lại secret có giải quyết spoofing không?
-18. Key revoked nhưng MAC đúng có được chấp nhận không? Vì sao?
-19. Thuật toán trên HTTP header có được truyền trực tiếp vào `Mac.getInstance` không?
-20. Vì sao body hashing trên object JSON serialize lại có thể không bảo vệ raw HTTP body?
-21. Một client có secret hợp lệ nhưng thiếu `orders:write` phải nhận kết quả gì?
-22. Nguy cơ DoS xuất hiện ở đâu trước khi server biết request có HMAC hợp lệ?
-23. Vì sao test signer và verifier cùng dùng canonicalizer có thể cho kết quả xanh giả?
-24. Trong threat model, làm sao biến một threat thành một negative test có bằng chứng?
-25. Những trường nào phải có trong risk register ngoài “likelihood” và “impact”?
-26. Khi rollback gateway hoặc Redis, những security invariants nào phải được giữ?
-27. Tại sao một 401 không nhất thiết chứng minh signature verification đã chạy?
-28. Nếu counter HMAC verification giảm về 0 còn handler successes tăng, cần điều tra gì?
-29. Tại sao threat model cần cập nhật khi đổi Spring MVC sang WebFlux hoặc thay TLS termination?
-30. Trong ba tình huống gateway rewrite, Redis fail-open và thiếu authority, đâu là tampering, replay và authorization risk?
+1. Why is implementing HMAC-SHA256 properly insufficient on its own to prove an API is secure?
+2. Which assets in an HMAC HTTP system must be protected besides the shared secret?
+3. What is the difference between an adversary without the secret and an adversary who has obtained the secret?
+4. Does HMAC encrypt the body, protect the response, or provide non-repudiation?
+5. When can an HTTP field excluded from signed fields enable tampering?
+6. Why must the signed raw target and the URI executed by the backend agree semantically?
+7. How can duplicate query parameters/header values create parser disagreement risks?
+8. What is the trust boundary between a gateway HMAC verifier and a backend that only accepts assertions?
+9. Why can caller-sent `X-Authenticated-Client` headers never be trusted?
+10. When multiple `SecurityFilterChain`s coexist, how can a route bypass protection?
+11. Why does `authenticated()` not necessarily prove **HMAC authentication** was used?
+12. With a valid MAC but an old timestamp: should a principal be granted?
+13. Why do `EXISTS` followed by `SET` fail to prevent replay across two nodes?
+14. With freshness past=300s and future=30s, why can a nonce TTL of 300s be insufficient?
+15. When a Redis reserve times out without clarity on whether the nonce was written, why is failing open dangerous?
+16. How do nonces differ from business idempotency?
+17. If a V1 key leaks, does switching to HMAC-SHA512 while reusing the same secret stop spoofing?
+18. Should a revoked key with a valid MAC be accepted? Why or why not?
+19. Can an algorithm name from an HTTP header be passed directly into `Mac.getInstance`?
+20. Why can hashing a re-serialized JSON object fail to protect the raw HTTP body?
+21. What result should a client with a valid secret but missing `orders:write` receive?
+22. Where do DoS risks arise before the server knows whether a request has a valid HMAC?
+23. Why can tests where signer and verifier share the same canonicalizer give false-green passes?
+24. In a threat model, how do you turn a threat into an evidence-backed negative test?
+25. Which fields belong in a risk register besides "likelihood" and "impact"?
+26. When rolling back a gateway or Redis, which security invariants must be preserved?
+27. Why does a 401 response not necessarily prove signature verification actually ran?
+28. If the HMAC verification counter drops to 0 while handler successes rise, what must be investigated?
+29. Why should the threat model be updated when migrating from Spring MVC to WebFlux or changing TLS termination?
+30. Across the three scenarios—gateway rewrite, Redis fail-open, and missing authority—which corresponds to tampering, replay, and authorization risk?
 
-**Ghi nhớ:** **Xác định threat model** là đưa ra một bản đồ có thể kiểm chứng về **ai có thể làm gì, qua ranh giới tin cậy nào, với tài sản nào và tác động ra sao**. Với hệ thống HMAC, mô hình phải bảo vệ **canonical request đúng bytes, credential scoped, key lifecycle, signed timestamp/nonce chống replay, gateway identity và Spring Security full chain**, đồng thời kiểm authorization riêng. Biến từng giả thuyết thành invariant, mitigation và negative/integration test; giữ fail-closed, không tiết lộ secret và liên tục cập nhật risk register sau mọi thay đổi kiến trúc.
+**Remember:** **Defining a threat model** means producing a testable map of **who can do what, across which trust boundaries, against which assets, and with what impact**. For an HMAC system, the model must protect **exact canonical request bytes, scoped credentials, key lifecycle, signed timestamp/nonce replay resistance, gateway identity, and the full Spring Security chain**, while enforcing authorization separately. Turn each hypothesis into invariants, mitigations, and negative/integration tests; fail closed, never leak secrets, and continuously update the risk register after every architectural change.
